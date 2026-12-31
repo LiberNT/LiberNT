@@ -701,11 +701,21 @@ struct draw_scroll_bar_params
     BOOL vertical;
 };
 
-/* NtUserUpdateInputContext param, not compatible with Window */
+/* NtUserQueryInputContext param */
 enum input_context_attr
 {
-    NtUserInputContextClientPtr,
+    NtUserInputContextProcessId,
     NtUserInputContextThreadId,
+    NtUserInputContextDefaultImeWindow,
+    NtUserInputContextDefaultContext,
+    NtUserInputContextClientPtr = 0x10000,  /* not compatible with Windows */
+};
+
+/* NtUserUpdateInputContext param */
+enum input_context_update_attr
+{
+    NtUserUpdateInputContextClientPtr,
+    NtUserUpdateInputContextImeWindow,
 };
 
 /* NtUserAssociateInputContext result */

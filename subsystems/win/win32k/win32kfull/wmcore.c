@@ -766,8 +766,12 @@ static const PCW32K_SESSION_PART W32kFullSessionParts[] =
 static ULONG W32kFullSessionSize;
 
 /* The atoms of the system classes follow each other in this order */
-static const PCWSTR W32kSystemClassNames[] =
+static const PCWSTR W32kFixedUserAtoms[] =
 {
+    L"USER32", L"ObjectLink", L"OwnerLink", L"Native", L"Binary", L"FileName", L"FileNameW", L"NetworkName",
+    L"DataObject", L"Embedded Object", L"Embed Source", L"Custom Link Source", L"Link Source", L"Object Descriptor",
+    L"Link Source Descriptor", L"OleDraw", L"PBrush", L"MSDraw", L"Ole Private Data", L"Screen Picture",
+    L"OleClipboardPersistOnFlush", L"MoreOlePrivateData", L"AdditionalFGBoostProp",
     L"Button", L"Edit", L"Static", L"ListBox", L"ScrollBar", L"ComboBox", L"MDIClient", L"ComboLBox", L"DDEMLEvent",
     L"DDEMLMom", L"DMGClass", L"DDEMLAnsiClient", L"DDEMLUnicodeClient", L"DDEMLAnsiServer", L"DDEMLUnicodeServer",
     L"IME", L"Ghost"
@@ -780,8 +784,6 @@ W32kFullInitialize(
 {
     PW32K_SESSION_STATE State;
     PVOID Area;
-    ULONG Index;
-    RTL_ATOM Atom;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -807,12 +809,9 @@ W32kFullInitialize(
     Status = RtlCreateAtomTable(0, &W32kUserAtomTable);
     if (!NT_SUCCESS(Status))
         return Status;
-    for (Index = 0; Index < RTL_NUMBER_OF(W32kSystemClassNames); Index++)
-    {
-        Status = RtlAddAtomToAtomTable(W32kUserAtomTable, (PWSTR)W32kSystemClassNames[Index], &Atom);
-        if (!NT_SUCCESS(Status))
-            return Status;
-    }
+    Status = W32kAddFixedAtoms(W32kUserAtomTable, W32kFixedUserAtoms, RTL_NUMBER_OF(W32kFixedUserAtoms));
+    if (!NT_SUCCESS(Status))
+        return Status;
 
     W32kEnterUserExclusive();
     Status = W32kInitializeClasses();

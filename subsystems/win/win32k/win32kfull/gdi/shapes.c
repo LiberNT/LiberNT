@@ -10,40 +10,6 @@
 #define W32K_TAG_PAINT 'tK3W'
 #define W32K_FIX_LIMIT 0x07FFFFFF
 
-typedef enum _W32K_SHAPE_KIND
-{
-    W32kShapeLineTo,
-    W32kShapeRectangle,
-    W32kShapeRoundRect,
-    W32kShapeEllipse,
-    W32kShapeArc,
-    W32kShapeAngleArc,
-    W32kShapePolyPolygon,
-    W32kShapePolyPolyline,
-    W32kShapePolyBezier,
-    W32kShapePolyBezierTo,
-    W32kShapePolylineTo,
-    W32kShapePolyDraw
-} W32K_SHAPE_KIND;
-
-typedef struct _W32K_SHAPE
-{
-    W32K_SHAPE_KIND Kind;
-    INT Value[8];
-    INT Lines;
-    ULONG Radius;
-    FLOAT StartAngle;
-    FLOAT SweepAngle;
-    const POINT *Points;
-    const ULONG *Counts;
-    const BYTE *Types;
-    ULONG Count;
-    BOOLEAN Fill;
-    BOOLEAN InsideFrame;
-    BOOLEAN SetPosition;
-    POINT Position;
-} W32K_SHAPE, *PW32K_SHAPE;
-
 VOID
 W32kResetDcBounds(
     _Out_ PRECT Bounds)
@@ -396,6 +362,38 @@ W32kClampBound(
     return (LONG)Value;
 }
 
+/* The bounds of a DC grow by the part of a box in device units that the clip region of the program leaves */
+static
+VOID
+W32kAddDeviceBounds(
+    _Inout_ PW32K_DC Dc,
+    _In_ const RECT *Box)
+{
+    RECT Part = *Box;
+
+    ASSERT(Dc->Lock != 0);
+    if (Dc->HasClip)
+    {
+        Part.left = max(Part.left, Dc->Clip.Extents.left);
+        Part.top = max(Part.top, Dc->Clip.Extents.top);
+        Part.right = min(Part.right, Dc->Clip.Extents.right);
+        Part.bottom = min(Part.bottom, Dc->Clip.Extents.bottom);
+    }
+    if (Dc->HasMeta)
+    {
+        Part.left = max(Part.left, Dc->Meta.Extents.left);
+        Part.top = max(Part.top, Dc->Meta.Extents.top);
+        Part.right = min(Part.right, Dc->Meta.Extents.right);
+        Part.bottom = min(Part.bottom, Dc->Meta.Extents.bottom);
+    }
+    if (Part.left >= Part.right || Part.top >= Part.bottom)
+        return;
+    Dc->Bounds.left = min(Dc->Bounds.left, Part.left);
+    Dc->Bounds.top = min(Dc->Bounds.top, Part.top);
+    Dc->Bounds.right = max(Dc->Bounds.right, Part.right);
+    Dc->Bounds.bottom = max(Dc->Bounds.bottom, Part.bottom);
+}
+
 /* Bounds count each point of the path, widened by the reach Windows estimates for a geometric pen */
 static
 VOID
@@ -406,6 +404,7 @@ W32kAddPathBounds(
 {
     LONGLONG Reach = 0;
     ULONG Index;
+    RECT Box = { MAXLONG, MAXLONG, MINLONG, MINLONG };
 
     ASSERT(Dc->Lock != 0);
     if (!Dc->BoundsEnabled)
@@ -418,11 +417,112 @@ W32kAddPathBounds(
         LONGLONG X = Flat->Points[Index].x;
         LONGLONG Y = Flat->Points[Index].y;
 
-        Dc->Bounds.left = min(Dc->Bounds.left, W32kClampBound(X - Reach));
-        Dc->Bounds.top = min(Dc->Bounds.top, W32kClampBound(Y - Reach));
-        Dc->Bounds.right = max(Dc->Bounds.right, W32kClampBound(X + Reach + 1));
-        Dc->Bounds.bottom = max(Dc->Bounds.bottom, W32kClampBound(Y + Reach + 1));
+        Box.left = min(Box.left, W32kClampBound(X - Reach));
+        Box.top = min(Box.top, W32kClampBound(Y - Reach));
+        Box.right = max(Box.right, W32kClampBound(X + Reach + 1));
+        Box.bottom = max(Box.bottom, W32kClampBound(Y + Reach + 1));
     }
+    W32kAddDeviceBounds(Dc, &Box);
+}
+
+static
+BOOLEAN
+W32kCopyRegionObject(
+    _In_ HRGN Handle,
+    _Out_ PW32K_RGN Rgn);
+
+/* Longer coordinates would make regions of more rows than any surface has */
+#define W32K_PEN_REGION_LIMIT 0x7FFF
+
+/* The pixels a wide pen covers; FALSE when the line is too long for a region */
+static
+BOOLEAN
+W32kWidePenRegion(
+    _In_ PW32K_DRAW Draw,
+    _In_ const W32K_GDI_PATH *Flat,
+    _In_ const W32K_PEN_INFO *Pen,
+    _In_ FLOAT MiterLimit,
+    _In_reads_(DashCount) const double *Dashes,
+    _In_ ULONG DashCount,
+    _Out_ PW32K_RGN Region)
+{
+    LONG Width = (LONG)Pen->Width;
+    W32K_PEN_STROKE Stroke;
+    W32K_RGN Round;
+    ULONG Index;
+    BOOLEAN Result;
+
+    ASSERT(Pen->Wide);
+    ASSERT(DashCount <= RTL_NUMBER_OF(Stroke.Dashes));
+    W32kRgnInitialize(Region);
+    if (Pen->Width > W32K_PEN_REGION_LIMIT)
+        return FALSE;
+    for (Index = 0; Index < Flat->Count; Index++)
+    {
+        if (Flat->Points[Index].x > W32K_PEN_REGION_LIMIT || Flat->Points[Index].x < -W32K_PEN_REGION_LIMIT ||
+            Flat->Points[Index].y > W32K_PEN_REGION_LIMIT || Flat->Points[Index].y < -W32K_PEN_REGION_LIMIT)
+        {
+            return FALSE;
+        }
+    }
+
+    RtlZeroMemory(&Stroke, sizeof(Stroke));
+    Stroke.Region = Region;
+    Stroke.Round = &Round;
+    Stroke.Width = Width;
+    Stroke.EndCap = Pen->Style & PS_ENDCAP_MASK;
+    Stroke.Join = Pen->Style & PS_JOIN_MASK;
+    Stroke.MiterLimit = MiterLimit;
+    Stroke.Limit.left = Draw->Clip.ClipObj.rclBounds.left - Draw->Dc->Origin.x;
+    Stroke.Limit.top = Draw->Clip.ClipObj.rclBounds.top - Draw->Dc->Origin.y;
+    Stroke.Limit.right = Draw->Clip.ClipObj.rclBounds.right - Draw->Dc->Origin.x;
+    Stroke.Limit.bottom = Draw->Clip.ClipObj.rclBounds.bottom - Draw->Dc->Origin.y;
+    for (Index = 0; Index < DashCount; Index++)
+    {
+        Stroke.Dashes[Index] = (ULONG)min(Dashes[Index], (double)W32K_PEN_REGION_LIMIT * 4);
+        Stroke.DashTotal += Stroke.Dashes[Index];
+    }
+    if (Stroke.DashTotal != 0)
+        Stroke.DashCount = DashCount;
+    if (DashCount & 1)
+        Stroke.DashTotal *= 2;
+
+    W32kRgnInitialize(&Round);
+    if ((Stroke.EndCap == PS_ENDCAP_ROUND || Stroke.Join == PS_JOIN_ROUND) && !W32kRgnSetPenDisc(&Round, Width))
+        return FALSE;
+    Result = W32kPenStrokeRegion(&Stroke, Flat);
+    W32kRgnFree(&Round);
+    if (!Result)
+    {
+        W32kRgnFree(Region);
+        W32kRgnInitialize(Region);
+    }
+    return Result;
+}
+
+static
+BOOL
+W32kPaintDeviceRegion(
+    _Inout_ PW32K_DRAW Draw,
+    _In_ const W32K_RGN *Region,
+    _In_ PW32K_BRUSH Brush,
+    _In_ ULONG Rop3)
+{
+    const RECT *Rects = W32kRgnRects(Region);
+    RECTL Target;
+    ULONG Index;
+    BOOL Result = TRUE;
+
+    for (Index = 0; Index < Region->Count; Index++)
+    {
+        Target.left = Rects[Index].left + Draw->Dc->Origin.x;
+        Target.top = Rects[Index].top + Draw->Dc->Origin.y;
+        Target.right = Rects[Index].right + Draw->Dc->Origin.x;
+        Target.bottom = Rects[Index].bottom + Draw->Dc->Origin.y;
+        if (!W32kDrawBlt(Draw, &Target, NULL, NULL, NULL, Brush, (ROP4)((Rop3 << 8) | Rop3)))
+            Result = FALSE;
+    }
+    return Result;
 }
 
 BOOL
@@ -440,6 +540,7 @@ W32kPaintPath(
     W32K_BRUSH Brush;
     W32K_BRUSH Gap;
     W32K_DRAW Draw;
+    W32K_RGN Region;
     FLOAT Miter;
     MIX Mix;
     BOOL Result = TRUE;
@@ -481,7 +582,16 @@ W32kPaintPath(
             }
             Line = Flat;
             Dashed = NULL;
+            RtlCopyMemory(&Miter, &Context->Attr.MiterLimit, sizeof(Miter));
+            W32kRgnInitialize(&Region);
             Count = Dc->Pen->Extended && Pen.Type == PS_GEOMETRIC ? W32kGeometricDashes(Context, &Pen, Dashes) : 0;
+            if (Pen.Wide && W32kWidePenRegion(&Draw, Flat, &Pen, Miter, Dashes, Count, &Region))
+            {
+                if (!W32kPaintDeviceRegion(&Draw, &Region, &Brush, W32kEngRop2ToRop3(Context->Attr.Rop2)))
+                    Result = FALSE;
+                W32kRgnFree(&Region);
+                goto Stroked;
+            }
             if (Count != 0)
             {
                 Dashed = W32kDashGdiPath(Flat, Dashes, Count, Pen.Wide);
@@ -493,7 +603,6 @@ W32kPaintPath(
             }
             else if (Pen.Wide)
             {
-                RtlCopyMemory(&Miter, &Context->Attr.MiterLimit, sizeof(Miter));
                 Widened = W32kWidenGdiPath(Line, Pen.Style, Pen.Width, Miter);
                 Outline = Widened != NULL ? W32kFlattenGdiPath(Widened) : NULL;
                 W32kFreeGdiPath(Widened);
@@ -518,6 +627,7 @@ W32kPaintPath(
             W32kFreeGdiPath(Dashed);
         }
     }
+Stroked:
     W32kFreeGdiPath(Flat);
     W32kDrawEnd(&Draw);
     return Result;
@@ -531,6 +641,7 @@ W32kBuildShape(
     _In_ const W32K_SHAPE *Shape)
 {
     const INT *v = Shape->Value;
+    INT Direction;
 
     switch (Shape->Kind)
     {
@@ -543,8 +654,11 @@ W32kBuildShape(
         case W32kShapeEllipse:
             return W32kPathEllipse(Context, Path, v[0], v[1], v[2], v[3]);
         case W32kShapeArc:
-            return W32kPathArc(Context, Path, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], Context->Attr.ArcDirection,
-                               Shape->Lines);
+            /* The advanced mode turns around in logical space, the compatible one on the device */
+            Direction = Context->Attr.ArcDirection;
+            if (Context->Attr.GraphicsMode == GM_ADVANCED && W32kPathIsMirrored(Context))
+                Direction = Direction == AD_CLOCKWISE ? AD_COUNTERCLOCKWISE : AD_CLOCKWISE;
+            return W32kPathArc(Context, Path, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], Direction, Shape->Lines);
         case W32kShapeAngleArc:
             return W32kPathAngleArc(Context, Path, v[0], v[1], Shape->Radius, Shape->StartAngle, Shape->SweepAngle);
         case W32kShapePolyPolygon:
@@ -588,6 +702,12 @@ W32kPaintShape(
         ASSERT(Dc->Path != NULL);
         Result = W32kBuildShape(&Context, Dc->Path, Shape);
     }
+    else if (W32kDcRecordsMetafile(Dc))
+    {
+        Result = W32kMetafileShape(&Context, Shape);
+        if (Result && !Shape->SetPosition)
+            W32kDcWriteAttr(Dc, &Context.Attr);
+    }
     else
     {
         Path = W32kAllocGdiPath(0);
@@ -599,6 +719,8 @@ W32kPaintShape(
         }
         Path->Position = Context.Attr.CurrentPosition;
         W32kPathLogicalToDevice(&Context, &Path->Position, 1);
+        /* A mirrored layout maps an edge to the last pixel of a drawn shape, not to the one after it */
+        Context.MirrorEdges = (Context.Attr.Layout & LAYOUT_RTL) != 0;
         if (Shape->InsideFrame)
         {
             W32kPenInfo(Dc, &Context, &Pen);
@@ -1108,7 +1230,8 @@ W32kCopyRegionObject(
     return Result;
 }
 
-/* Paints every rectangle of a region given in logical coordinates with a brush and a binary raster operation */
+/* Paints every rectangle of a region given in logical coordinates with a brush and a binary raster operation. Unlike the
+ * edges of a drawn shape, those of a region do not move by a pixel in a mirrored layout */
 static
 BOOL
 W32kPaintRegionRects(
@@ -1123,6 +1246,7 @@ W32kPaintRegionRects(
     W32K_RGN Device;
     XFORM Page, Full;
     const RECT *Rects;
+    POINT Corners[2];
     RECTL Target;
     PW32K_DC Dc;
     ULONG Rop3;
@@ -1162,7 +1286,15 @@ W32kPaintRegionRects(
                 }
                 else
                 {
-                    W32kDrawLogicalRect(&Draw, &Rects[Index], &Target);
+                    Corners[0].x = Rects[Index].left;
+                    Corners[0].y = Rects[Index].top;
+                    Corners[1].x = Rects[Index].right;
+                    Corners[1].y = Rects[Index].bottom;
+                    W32kDrawLogicalToSurface(&Draw, Corners, 2);
+                    Target.left = min(Corners[0].x, Corners[1].x);
+                    Target.top = min(Corners[0].y, Corners[1].y);
+                    Target.right = max(Corners[0].x, Corners[1].x);
+                    Target.bottom = max(Corners[0].y, Corners[1].y);
                 }
                 if (!W32kDrawBlt(&Draw, &Target, NULL, NULL, NULL, &Realized, (ROP4)((Rop3 << 8) | Rop3)))
                     Result = FALSE;

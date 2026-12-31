@@ -168,7 +168,7 @@ static BOOL icd_is_process_owned_dc( HDC hdc )
     if (index >= W32K_GDI_MAX_HANDLE_COUNT) return FALSE;
 
     entry = &table[index];
-    if (!entry->Type || (HIWORD( hdc ) && HIWORD( hdc ) != entry->Unique)) return FALSE;
+    if (!entry->Type || (entry->Flags & W32K_GDI_SHARED_DELETED) || (HIWORD( hdc ) && HIWORD( hdc ) != entry->Unique)) return FALSE;
     return W32K_GDI_OWNER_PROCESS( entry->Owner ) == LOWORD( GetCurrentProcessId() );
 }
 

@@ -7,6 +7,7 @@
 
 #include "fontp.h"
 #include "../gdi/draw.h"
+#include "../gdi/pathp.h"
 
 #define W32K_TEXT_SCRATCH 4096
 
@@ -52,6 +53,16 @@ W32kFontTextBackground(
     DC *dc,
     const RECT *rect)
 {
+    POINT Corners[4];
+
+    if (dc->Dc->PathOpen)
+    {
+        Corners[0].x = Corners[3].x = rect->left;
+        Corners[0].y = Corners[1].y = rect->top;
+        Corners[1].x = Corners[2].x = rect->right;
+        Corners[2].y = Corners[3].y = rect->bottom;
+        return W32kPathAddPolygon(dc->Dc->Path, Corners, RTL_NUMBER_OF(Corners));
+    }
     return W32kTextFill(dc, rect, dc->attr->background_color);
 }
 
@@ -65,6 +76,8 @@ W32kFontTextLine(
     UINT Index;
 
     ASSERT(count != 0);
+    if (dc->Dc->PathOpen)
+        return W32kPathAddPolygon(dc->Dc->Path, points, count);
     Box.left = Box.right = points[0].x;
     Box.top = Box.bottom = points[0].y;
     for (Index = 1; Index < count; Index++)
@@ -228,6 +241,7 @@ W32kTextDraw(
     String.StrObj.rclBkGround = *Box;
     String.StrObj.pgp = Glyphs;
     String.Glyphs = Glyphs;
+    String.Palette = Draw.Palette;
     RtlZeroMemory(&Font, sizeof(Font));
     Font.flFontType = FO_TYPE_TRUETYPE | (Gray ? FO_GRAY16 : 0);
     RtlZeroMemory(&Foreground, sizeof(Foreground));
@@ -385,6 +399,48 @@ W32kTextSubpixelGlyphs(
     return Result;
 }
 
+static
+BOOL
+W32kTextPath(
+    _In_ DC *dc,
+    _In_ INT x,
+    _In_ INT y,
+    _In_ UINT flags,
+    _In_reads_(count) const WCHAR *str,
+    _In_ UINT count,
+    _In_opt_ const INT *dx)
+{
+    PHYSDEV Dev = GET_DC_PHYSDEV(dc, pGetGlyphOutline);
+    PW32K_DC Object = dc->Dc;
+    UINT Format = GGO_BEZIER | ((flags & ETO_GLYPH_INDEX) ? GGO_GLYPH_INDEX : 0);
+    GLYPHMETRICS Metrics;
+    PUCHAR Outline;
+    DWORD Size;
+    UINT Index;
+    BOOL Result = TRUE;
+
+    ASSERT(Object->FontState.Owner == KeGetCurrentThread());
+    ASSERT(Object->PathOpen);
+    ASSERT(Object->Path != NULL);
+    for (Index = 0; Index < count && Result; Index++)
+    {
+        Size = W32kTextOutline(Dev, str[Index], Format, &Metrics, 0, NULL);
+        if (Size == GDI_ERROR)
+            continue;
+        if (Size != 0)
+        {
+            Outline = W32kFontAlloc(Size, FALSE);
+            if (Outline == NULL)
+                return FALSE;
+            if (W32kTextOutline(Dev, str[Index], Format, &Metrics, Size, Outline) != GDI_ERROR)
+                Result = W32kPathAddOutline(Object->Path, x, y, Outline, Size);
+            W32kFontFree(Outline);
+        }
+        W32kTextAdvance(&x, &y, flags, dx, Index, &Metrics);
+    }
+    return Result;
+}
+
 BOOL
 W32kFontTextGlyphs(
     DC *dc,
@@ -414,6 +470,11 @@ W32kFontTextGlyphs(
         return TRUE;
     if (count > MAXULONG / sizeof(GLYPHPOS))
         return FALSE;
+    /* Clipped text adds nothing to a path */
+    if (Object->PathOpen && (flags & ETO_CLIPPED))
+        return TRUE;
+    if (Object->PathOpen)
+        return W32kTextPath(dc, x, y, flags, str, count, dx);
     if (W32kTextTakesSubpixel(dc))
         return W32kTextSubpixelGlyphs(dc, x, y, flags, rect, str, count, dx);
     Gray = dc->aa_flags != GGO_BITMAP && W32kTextTakesSmoothing(dc);

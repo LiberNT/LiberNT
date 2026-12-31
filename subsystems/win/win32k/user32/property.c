@@ -116,7 +116,7 @@ HANDLE WINAPI GetPropA( HWND hwnd, LPCSTR str )
  */
 HANDLE WINAPI GetPropW( HWND hwnd, LPCWSTR str )
 {
-    return NtUserGetProp( hwnd, str );
+    return IS_INTRESOURCE(str) ? NtUserGetProp( hwnd, str ) : NtUserGetProp2( hwnd, (void *)str );
 }
 
 

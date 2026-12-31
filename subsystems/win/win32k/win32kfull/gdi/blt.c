@@ -7,6 +7,7 @@
 
 #include "bltcoords.h"
 #include "dibinfo.h"
+#include "pathp.h"
 
 #define W32K_ROP_FLAGS (NOMIRRORBITMAP | CAPTUREBLT)
 #define W32K_MAX_STRETCH_EXTENT 127999999
@@ -615,6 +616,12 @@ NtGdiStretchDIBitsInternal(
         return 0;
     }
     Accepted = (Rop & ~NOMIRRORBITMAP) == SRCCOPY ? Height : Header->biHeight;
+    /* An unstretched copy counts the scan lines up to the end of its source span */
+    if ((Rop & ~NOMIRRORBITMAP) == SRCCOPY && TargetWidth == SourceWidth && TargetHeight == SourceHeight &&
+        SourceWidth > 0 && SourceHeight > 0 && (LONGLONG)SourceY + SourceHeight < Height)
+    {
+        Accepted = (LONG)max((LONGLONG)SourceY + SourceHeight, 0);
+    }
     W32kMergeFramesUnderRect(Handle, TargetX, TargetY, TargetWidth, TargetHeight);
     Dc = W32kLockDc(Handle);
     if (Dc == NULL)
@@ -624,9 +631,10 @@ NtGdiStretchDIBitsInternal(
     }
     if (!W32kDrawBegin(Dc, &Target, NULL))
     {
+        Lines = W32kDcRecordsMetafile(Dc) ? Accepted : 0;
         W32kUnlockDc(Dc);
         W32kCloseDibSource(&Dib);
-        return 0;
+        return Lines;
     }
 
     /* FIXME: the rules of oversized extents are known with the identity mapping only */
@@ -671,10 +679,13 @@ NtGdiStretchDIBitsInternal(
         goto NothingDrawn;
     Unstretched = SourceX == 0 && SourceY == 0 && SourceWidth == Dst.width && SourceHeight == Dst.height;
 
-    if (W32kBltDibSource(&Dst, &Src, Header, Rop, &Lines) && W32kBltTargetVisible(&Target, &Dst))
+    if (W32kBltDibSource(&Dst, &Src, Header, Rop, &Lines))
+        Lines = Accepted;
+    else
+        goto Done;
+    if (W32kBltTargetVisible(&Target, &Dst))
     {
-        /* FIXME: a monochrome DDB target takes white as 1 and every other color as 0; the nearest color is used */
-        W32kEngInitXlate(&Xlate, Dib.Palette, Target.Palette);
+        W32kDrawInitDibXlate(&Target, Dib.Palette, &Xlate);
         if (Rle8 && Unstretched && Target.Surface->iBitmapFormat == BMF_1BPP)
             W32kRle8ToMonochrome(&Dib, &Xlate);
         if (Dib.Clipped && Unstretched && Rop == SRCCOPY)
@@ -700,6 +711,16 @@ Done:
     W32kUnlockDc(Dc);
     W32kCloseDibSource(&Dib);
     return Lines;
+}
+
+/* A driver's surface, or one a driver draws for the engine, is read through that driver */
+static
+BOOLEAN
+W32kIsPlainBitmap(
+    _In_ SURFOBJ *Surface)
+{
+    return Surface->pvScan0 != NULL && W32kEngBitsPerPixel(Surface->iBitmapFormat) != 0 &&
+           W32kEngBlitDevice(Surface, NULL, HOOK_BITBLT) == NULL;
 }
 
 COLORREF
@@ -761,6 +782,16 @@ NtGdiGetPixel(
         W32kDrawEnd(&Draw);
         W32kUnlockDc(Dc);
         W32kEndCapture(&Capture);
+        return Color;
+    }
+    if (W32kIsPlainBitmap(Draw.Surface))
+    {
+        ASSERT(Draw.Palette != NULL);
+        Color = W32kEngPaletteToRgb(Draw.Palette, W32kEngGetPixel(Draw.Surface, Point.x, Point.y));
+        W32kDrawEnd(&Draw);
+        W32kUnlockDc(Dc);
+        W32kEndCapture(&Capture);
+        ASSERT((Color & 0xFF000000) == 0);
         return Color;
     }
     PaletteHandle = EngCreatePalette(PAL_RGB, 0, NULL, 0, 0, 0);
@@ -864,6 +895,12 @@ NtGdiSetPixel(
     Dc = W32kLockDcQuiet(hdc);
     if (Dc == NULL)
         return CLR_INVALID;
+    if (W32kDcRecordsMetafile(Dc))
+    {
+        W32kMetafilePixel(Dc, x, y);
+        W32kUnlockDc(Dc);
+        return CLR_INVALID;
+    }
     if (Dc->Bitmap != NULL &&
         W32K_GDI_HANDLE_INDEX(Dc->Bitmap->Surface.Header.Handle) == W32K_GDI_FIRST_STOCK_HANDLE + W32K_DEFAULT_BITMAP)
     {
@@ -985,14 +1022,14 @@ NtGdiSetDIBitsToDeviceInternal(
     if (!W32kCaptureDibInfo(&Dib.Info, pbmi, iUsage, cjMaxInfo,
                             W32K_DIB_ALLOW_COMPRESSION | W32K_DIB_ANY_HEIGHT | W32K_DIB_ANY_RLE_SIZE))
     {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
         return 0;
     }
     Compressed = Header->biCompression == BI_RLE4 || Header->biCompression == BI_RLE8;
     if (Compressed)
     {
         /* compressed sources ignore the scan range; only an empty one draws nothing */
-        if (Header->biHeight <= 0)
-            return 0;
+        ASSERT(Header->biHeight > 0);
         iStartScan = 0;
         cNumScan = (DWORD)Header->biHeight;
     }
@@ -1093,7 +1130,7 @@ NtGdiSetDIBitsToDeviceInternal(
         {
             Src.visrect = Dst.visrect = Visible;
             W32kOffsetRect(&Src.visrect, Src.x - Dst.x, Src.y - Dst.y);
-            W32kEngInitXlate(&Xlate, Dib.Palette, Target.Palette);
+            W32kDrawInitDibXlate(&Target, Dib.Palette, &Xlate);
             TargetRect.left = Dst.visrect.left;
             TargetRect.top = Dst.visrect.top;
             TargetRect.right = Dst.visrect.right;
@@ -1240,7 +1277,7 @@ W32kCreateMirroredCopy(
         Rect.top = Src->y;
         Rect.right = Src->x + Src->width;
         Rect.bottom = Src->y + Src->height;
-        if (W32kEngStretch(*Copy, Source, NULL, NULL, NULL, &Target, &Rect, NULL, COLORONCOLOR, NULL, 0xCCCC, FALSE))
+        if (W32kEngStretch(*Copy, Source, NULL, NULL, NULL, &Target, &Rect, NULL, COLORONCOLOR, NULL, NULL, 0xCCCC, FALSE))
             return Handle;
         EngUnlockSurface(*Copy);
         *Copy = NULL;
@@ -1705,12 +1742,6 @@ NtGdiMaskBlt(
             W32kSetLastError(ERROR_INVALID_HANDLE);
             return FALSE;
         }
-        if (!W32kMaskInside(&Mask->Surface.SurfObj, MaskX, MaskY, Width, Height))
-        {
-            W32kDereferenceGdiObject(Mask);
-            W32kSetLastError(ERROR_INVALID_PARAMETER);
-            return FALSE;
-        }
     }
     else
     {
@@ -1730,7 +1761,13 @@ NtGdiMaskBlt(
         W32kEndCapture(&Capture);
         return FALSE;
     }
-    if (W32kDcHoldsDefaultBitmap(SourceDc))
+    if (Mask != NULL && !W32kDcRecordsMetafile(TargetDc) &&
+        !W32kMaskInside(&Mask->Surface.SurfObj, MaskX, MaskY, Width, Height))
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        Result = FALSE;
+    }
+    else if (W32kDcHoldsDefaultBitmap(SourceDc))
     {
         Result = FALSE;
     }

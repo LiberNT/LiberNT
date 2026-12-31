@@ -61,6 +61,9 @@ typedef struct _W32K_GDI_OBJECT
 #define W32K_GDI_CREATE_PUBLIC 0x00000001UL
 #define W32K_GDI_CREATE_SYSTEM 0x00000002UL
 #define W32K_GDI_CREATE_ENGINE 0x00000004UL
+#define W32K_GDI_CREATE_MEMORY_DC 0x00000008UL
+
+W32KBASEAPI NTSTATUS NTAPI W32kAddFixedAtoms(_Inout_ PVOID Table, _In_reads_(Count) const PCWSTR *Names, _In_ ULONG Count);
 
 typedef VOID (NTAPI *PW32K_GDI_CLEANUP)(_Inout_ PW32K_GDI_OBJECT Object);
 typedef VOID (NTAPI *PW32K_USER_CLEANUP)(_Inout_ PW32K_USER_OBJECT Object);
@@ -73,6 +76,8 @@ typedef struct _W32K_DESKTOP
     ULONG Flags;
     PW32K_WINSTA WindowStation;
     LIST_ENTRY WindowStationLink;
+    /* On the session's list exactly while WindowStationLink is on the list of the window station */
+    LIST_ENTRY SessionLink;
     ULONG HeapSize;
     ULONG DesktopId;
     UNICODE_STRING Name;
@@ -459,6 +464,8 @@ W32KBASEAPI ULONG NTAPI W32kQueryImeHotKeys(_In_ BOOLEAN DefaultUser, _In_ ULONG
 W32KBASEAPI VOID NTAPI W32kQueryCursorScheme(_In_ BOOLEAN DefaultUser, _In_ ULONG Count, _In_reads_(Count) const PCWSTR *Names, _Out_writes_(Count * MAX_PATH) PWCHAR Paths);
 W32KBASEAPI BOOLEAN NTAPI W32kGetMonitorRectsLocked(_In_ const RECT *Rect, _In_ ULONG Flags, _Out_ PRECT Monitor, _Out_ PRECT Work);
 W32KBASEAPI BOOLEAN NTAPI W32kFindDisplayRectLocked(_In_ PCWSTR Device, _Out_ PRECT Monitor);
+W32KBASEAPI ULONG NTAPI W32kGetDisplayTurnsLocked(_Out_ PULONG Turns);
+W32KBASEAPI ULONG NTAPI W32kGetDisplayTurnLocked(_In_ PCWSTR Device);
 W32KBASEAPI ULONG NTAPI W32kQueryMonitorAreas(_Out_writes_(Max) PRECT Monitors, _Out_writes_(Max) PRECT Work, _In_ ULONG Max);
 W32KBASEAPI LONG NTAPI W32kNextCascadeOffset(_In_ const RECT *Rect, _In_ ULONG Flags, _In_ LONG Step, _In_ ULONG VirtualDpi);
 W32KBASEAPI ULONG NTAPI W32kGetMonitorDpiLocked(_In_opt_ HMONITOR Monitor);
@@ -509,6 +516,7 @@ W32KBASEAPI const RECT *NTAPI W32kRgnRects(_In_ const W32K_RGN *Rgn);
 W32KBASEAPI VOID NTAPI W32kRgnInitialize(_Out_ PW32K_RGN Rgn);
 W32KBASEAPI VOID NTAPI W32kRgnFree(_Inout_ PW32K_RGN Rgn);
 W32KBASEAPI VOID NTAPI W32kRgnSetRect(_Inout_ PW32K_RGN Rgn, _In_ LONG Left, _In_ LONG Top, _In_ LONG Right, _In_ LONG Bottom);
+W32KBASEAPI BOOLEAN NTAPI W32kRgnSetPenDisc(_Inout_ PW32K_RGN Rgn, _In_ LONG Width);
 W32KBASEAPI BOOLEAN NTAPI W32kRgnSetRects(_Inout_ PW32K_RGN Rgn, _In_reads_(Count) const RECT *Rects, _In_ ULONG Count);
 W32KBASEAPI BOOLEAN NTAPI W32kRgnSetPolyPolygon(_Inout_ PW32K_RGN Rgn, _In_reads_(Polygons) const ULONG *Counts, _In_ ULONG Polygons, _In_ const POINT *Points, _In_ ULONG PointCount, _In_ INT Mode);
 W32KBASEAPI BOOLEAN NTAPI W32kRgnCopy(_Inout_ PW32K_RGN Dst, _In_ const W32K_RGN *Src);

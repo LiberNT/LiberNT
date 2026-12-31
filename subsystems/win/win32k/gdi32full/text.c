@@ -45,12 +45,15 @@
 
 #include <stdarg.h>
 #include <limits.h>
+#include <stdlib.h>
+#include <wchar.h>
 #include <assert.h>
 
 #include "windef.h"
 #include "winbase.h"
 #include "wingdi.h"
 #include "winnls.h"
+#include "winreg.h"
 #include "usp10.h"
 #include "wine/debug.h"
 #include "gdi_private.h"
@@ -1580,6 +1583,29 @@ BOOL WINAPI GetTextMetricsW( HDC hdc, TEXTMETRICW *metrics )
     return NtGdiGetTextMetricsW( hdc, metrics, 0 );
 }
 
+#define OS2_TABLE_TAG 0x322f534f /* "OS/2" in file order */
+
+/* The first symbol of a font with a range in the F000 block is the character 0x20 */
+static void set_ansi_char_range( HDC hdc, const TEXTMETRICW *tmW, TEXTMETRICA *tmA )
+{
+    BYTE range[4];
+    WORD first, last;
+
+    if (NtGdiGetFontData( hdc, OS2_TABLE_TAG, 64, range, sizeof(range) ) != sizeof(range)) return;
+    first = (range[0] << 8) | range[1];
+    last = (range[2] << 8) | range[3];
+    if (!tmW->tmFirstChar && (tmW->tmLastChar == 0xf0ff || (first >= 0xf000 && first < 0xf100)))
+    {
+        tmA->tmFirstChar = 0x1e;
+        tmA->tmLastChar = min( last - first + 0x20, 0xff );
+    }
+    else
+    {
+        tmA->tmFirstChar = tmW->tmDefaultChar - 1;
+        tmA->tmLastChar = min( last, 0xff );
+    }
+}
+
 /***********************************************************************
  *           GetTextMetricsA    (GDI32.@)
  */
@@ -1590,6 +1616,7 @@ BOOL WINAPI GetTextMetricsA( HDC hdc, TEXTMETRICA *metrics )
     if (!GetTextMetricsW( hdc, &tm32 )) return FALSE;
     text_metric_WtoA( &tm32, metrics );
     metrics->tmDefaultChar = get_ansi_default_char( hdc, metrics );
+    if (tm32.tmPitchAndFamily & (TMPF_TRUETYPE | TMPF_VECTOR)) set_ansi_char_range( hdc, &tm32, metrics );
     return TRUE;
 }
 
@@ -2252,12 +2279,95 @@ static void load_script_name( UINT id, WCHAR buffer[LF_FACESIZE] )
     buffer[i] = 0;
 }
 
-/***********************************************************************
- *           EnumFontFamiliesExW    (GDI32.@)
- */
-INT WINAPI EnumFontFamiliesExW( HDC hdc, LOGFONTW *lf, FONTENUMPROCW efproc,
-                                LPARAM lparam, DWORD flags )
+struct font_alias
 {
+    WCHAR from[LF_FACESIZE];
+    WCHAR to[LF_FACESIZE];
+    BYTE charset;
+};
+
+/* splits a "face,charset" name; returns FALSE when it has no charset */
+static BOOL split_alias_name( const WCHAR *str, WCHAR *face, BYTE *charset )
+{
+    const WCHAR *comma = wcsrchr( str, ',' );
+
+    if (!comma || comma == str || comma - str >= LF_FACESIZE) return FALSE;
+    memcpy( face, str, (comma - str) * sizeof(WCHAR) );
+    face[comma - str] = 0;
+    *charset = wcstoul( comma + 1, NULL, 10 );
+    return TRUE;
+}
+
+/* the substitutes that name a charset on both sides, such as "Arial CYR,204" = "Arial,204" */
+static struct font_alias *load_font_aliases( ULONG *count )
+{
+    WCHAR name[2 * LF_FACESIZE], data[2 * LF_FACESIZE];
+    struct font_alias *aliases = NULL, *new_aliases;
+    DWORD i, name_len, size, type, max = 0;
+    BYTE charset;
+    HKEY key;
+
+    *count = 0;
+    if (RegOpenKeyExW( HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows NT\\CurrentVersion\\FontSubstitutes",
+                       0, KEY_READ, &key ))
+        return NULL;
+    for (i = 0;; i++)
+    {
+        LSTATUS status;
+
+        name_len = ARRAY_SIZE(name);
+        size = sizeof(data) - sizeof(WCHAR);
+        status = RegEnumValueW( key, i, name, &name_len, NULL, &type, (BYTE *)data, &size );
+        if (status == ERROR_MORE_DATA) continue;
+        if (status) break;
+        if (type != REG_SZ) continue;
+        data[size / sizeof(WCHAR)] = 0;
+        if (*count == max)
+        {
+            max = max ? max * 2 : 64;
+            new_aliases = aliases ? HeapReAlloc( GetProcessHeap(), 0, aliases, max * sizeof(*aliases) )
+                                  : HeapAlloc( GetProcessHeap(), 0, max * sizeof(*aliases) );
+            if (!new_aliases) break;
+            aliases = new_aliases;
+        }
+        if (split_alias_name( name, aliases[*count].from, &aliases[*count].charset ) &&
+            split_alias_name( data, aliases[*count].to, &charset ))
+            (*count)++;
+    }
+    RegCloseKey( key );
+    return aliases;
+}
+
+static BOOL is_same_enum_face( const struct font_enum_entry *a, const struct font_enum_entry *b )
+{
+    return a->type == b->type && a->lf.elfLogFont.lfHeight == b->lf.elfLogFont.lfHeight &&
+           a->lf.elfLogFont.lfWidth == b->lf.elfLogFont.lfWidth &&
+           a->lf.elfLogFont.lfWeight == b->lf.elfLogFont.lfWeight &&
+           a->lf.elfLogFont.lfItalic == b->lf.elfLogFont.lfItalic &&
+           !wcscmp( a->lf.elfLogFont.lfFaceName, b->lf.elfLogFont.lfFaceName ) &&
+           !wcscmp( a->lf.elfFullName, b->lf.elfFullName ) && !wcscmp( a->lf.elfStyle, b->lf.elfStyle );
+}
+
+/* EnumFontFamilies lists each face once, under the charset of the system when it has it */
+static ULONG keep_one_charset( struct font_enum_entry *entries, ULONG count )
+{
+    BYTE charset = DEFAULT_CHARSET;
+    ULONG i, ret = 0;
+    CHARSETINFO info;
+
+    if (TranslateCharsetInfo( ULongToPtr(GetACP()), &info, TCI_SRCCODEPAGE )) charset = info.ciCharset;
+    for (i = 0; i < count; i++)
+    {
+        if (!ret || !is_same_enum_face( &entries[ret - 1], &entries[i] )) entries[ret++] = entries[i];
+        else if (entries[i].lf.elfLogFont.lfCharSet == charset) entries[ret - 1] = entries[i];
+    }
+    return ret;
+}
+
+static INT enum_font_families( HDC hdc, const LOGFONTW *lf, FONTENUMPROCW efproc, LPARAM lparam, BOOL all_charsets )
+{
+    struct font_alias *aliases = NULL;
+    ULONG j, alias_count = 0;
     struct font_enum_entry buf[32], *entries = buf;
     const WCHAR *face_name = NULL;
     DWORD charset, face_name_len = 0;
@@ -2285,15 +2395,41 @@ INT WINAPI EnumFontFamiliesExW( HDC hdc, LOGFONTW *lf, FONTENUMPROCW efproc,
         ret = NtGdiEnumFonts( hdc, 0, 0, face_name_len, face_name, charset, &count, entries );
     }
     count /= sizeof(*entries);
+    if (ret && !all_charsets)
+    {
+        count = keep_one_charset( entries, count );
+        aliases = load_font_aliases( &alias_count );
+    }
     for (i = 0; ret && i < count; i++)
     {
         load_script_name( entries[i].lf.elfScript[0], entries[i].lf.elfScript );
         ret = efproc( (const LOGFONTW *)&entries[i].lf, (const TEXTMETRICW *)&entries[i].tm,
                       entries[i].type, lparam );
+        if (!(entries[i].type & TRUETYPE_FONTTYPE)) continue;
+        for (j = 0; ret && j < alias_count; j++)
+        {
+            struct font_enum_entry alias;
+
+            if (wcsicmp( entries[i].lf.elfLogFont.lfFaceName, aliases[j].to )) continue;
+            alias = entries[i];
+            lstrcpyW( alias.lf.elfLogFont.lfFaceName, aliases[j].from );
+            alias.lf.elfLogFont.lfCharSet = alias.tm.ntmTm.tmCharSet = aliases[j].charset;
+            ret = efproc( (const LOGFONTW *)&alias.lf, (const TEXTMETRICW *)&alias.tm, alias.type, lparam );
+        }
     }
 
+    HeapFree( GetProcessHeap(), 0, aliases );
     if (entries != buf) HeapFree( GetProcessHeap(), 0, entries );
     return ret;
+}
+
+/***********************************************************************
+ *           EnumFontFamiliesExW    (GDI32.@)
+ */
+INT WINAPI EnumFontFamiliesExW( HDC hdc, LOGFONTW *lf, FONTENUMPROCW efproc,
+                                LPARAM lparam, DWORD flags )
+{
+    return enum_font_families( hdc, lf, efproc, lparam, TRUE );
 }
 
 struct enum_proc_paramsWtoA
@@ -2340,17 +2476,12 @@ INT WINAPI EnumFontFamiliesExA( HDC hdc, LOGFONTA *lf, FONTENUMPROCA efproc,
  */
 INT WINAPI EnumFontFamiliesA( HDC hdc, const char *family, FONTENUMPROCA efproc, LPARAM data )
 {
-    LOGFONTA lf;
+    struct enum_proc_paramsWtoA param = { data, efproc };
+    WCHAR familyW[LF_FACESIZE];
 
-    if (family)
-    {
-        if (!*family) return 1;
-        lstrcpynA( lf.lfFaceName, family, LF_FACESIZE );
-        lf.lfCharSet = DEFAULT_CHARSET;
-        lf.lfPitchAndFamily = 0;
-    }
-
-    return EnumFontFamiliesExA( hdc, family ? &lf : NULL, efproc, data, 0 );
+    if (!family) return EnumFontFamiliesW( hdc, NULL, enum_proc_WtoA, (LPARAM)&param );
+    if (!MultiByteToWideChar( CP_ACP, 0, family, -1, familyW, LF_FACESIZE )) familyW[LF_FACESIZE - 1] = 0;
+    return EnumFontFamiliesW( hdc, familyW, enum_proc_WtoA, (LPARAM)&param );
 }
 
 /***********************************************************************
@@ -2368,7 +2499,7 @@ INT WINAPI EnumFontFamiliesW( HDC hdc, const WCHAR *family, FONTENUMPROCW efproc
         lf.lfPitchAndFamily = 0;
     }
 
-    return EnumFontFamiliesExW( hdc, family ? &lf : NULL, efproc, data, 0 );
+    return enum_font_families( hdc, family ? &lf : NULL, efproc, data, FALSE );
 }
 
 /***********************************************************************

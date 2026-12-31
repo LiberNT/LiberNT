@@ -387,7 +387,7 @@ NtUserGetProp2(
 {
     PAGED_CODE();
 
-    return NtUserGetProp(Handle, Name);
+    return W32kGetWindowProperty(Handle, Name);
 }
 
 /* FIXME: the meaning of the arguments is not known: SetProp's window, name and data stand in */

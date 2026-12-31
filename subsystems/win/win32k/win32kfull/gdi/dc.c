@@ -476,8 +476,9 @@ W32kDcFollowDesktop(
     W32kDcResetVisible(Dc);
 }
 
-/* A DC of a display whose mode changed, or of the main display when that is another one, draws on the new primary surface,
-   its visible region cut to it; the DC of a display that left the desktop draws nowhere */
+/* A DC of a display whose mode changed, or of the main display when that is another one, draws on the new primary surface.
+   A DC without a window covers all of it; the region of a window's DC is cut to it until the window manager sets the new
+   one. The DC of a display that left the desktop draws nowhere */
 static
 VOID
 W32kDcFollowMode(
@@ -485,6 +486,7 @@ W32kDcFollowMode(
 {
     PW32K_PDEV Pdev = Dc->Pdev;
     PW32K_PDEV Previous = NULL;
+    W32K_DC_ATTR Attr;
     W32K_RGN Cut;
     SURFOBJ *Surface;
     RECT Bounds;
@@ -519,6 +521,14 @@ W32kDcFollowMode(
     Bounds.top = 0;
     Bounds.right = Surface->sizlBitmap.cx;
     Bounds.bottom = Surface->sizlBitmap.cy;
+    if (Dc->Dce == NULL)
+    {
+        W32kDcResetVisible(Dc);
+        W32kDcReadAttr(Dc, &Attr);
+        Attr.VisRect = Bounds;
+        W32kDcWriteAttr(Dc, &Attr);
+        return;
+    }
     W32kRgnInitialize(&Cut);
     if (!W32kRgnCombineRect(&Cut, &Dc->Vis, &Bounds, RGN_AND) || !W32kRgnCopy(&Dc->Vis, &Cut))
         W32kRgnSetRect(&Dc->Vis, 0, 0, 0, 0);
@@ -572,10 +582,9 @@ W32kCreateDcOfType(
             return NULL;
     }
 
-    ASSERT(Type == W32kGdiTypeDc || Type == W32kGdiTypeMemoryDc || Type == W32kGdiTypeEnhMetaDc);
-    ASSERT((Type == W32kGdiTypeMemoryDc) == (Kind == W32kDcMemory));
+    ASSERT(Type == W32kGdiTypeDc || Type == W32kGdiTypeEnhMetaDc);
     ASSERT(Type != W32kGdiTypeEnhMetaDc || Kind == W32kDcInfo);
-    Dc = W32kCreateGdiObject(Type, sizeof(*Dc), Public ? W32K_GDI_CREATE_PUBLIC : 0, &Object);
+    Dc = W32kCreateGdiObject(Type, sizeof(*Dc), (Public ? W32K_GDI_CREATE_PUBLIC : 0) | (Kind == W32kDcMemory ? W32K_GDI_CREATE_MEMORY_DC : 0), &Object);
     if (Dc == NULL)
     {
         if (UserAttr != NULL)
@@ -652,7 +661,7 @@ W32kCreateDc(
     _In_ BOOLEAN Public,
     _Out_ HDC *Handle)
 {
-    return W32kCreateDcOfType(Kind, Kind == W32kDcMemory ? W32kGdiTypeMemoryDc : W32kGdiTypeDc, Pdev, Flags, Public, Handle);
+    return W32kCreateDcOfType(Kind, W32kGdiTypeDc, Pdev, Flags, Public, Handle);
 }
 
 PW32K_DC
@@ -679,7 +688,7 @@ W32kReferenceDc(
     PW32K_GDI_OBJECT Object;
     ULONG Type = W32K_GDI_HANDLE_TYPE(Handle);
 
-    if (Type != W32kGdiTypeDc && Type != W32kGdiTypeMemoryDc && Type != W32kGdiTypeEnhMetaDc)
+    if (Type != W32kGdiTypeDc && Type != W32kGdiTypeEnhMetaDc)
         return NULL;
     Object = W32kReferenceGdiHandle(Handle, (W32K_GDI_TYPE)Type);
     return Object != NULL ? CONTAINING_RECORD(Object, W32K_DC, Header) : NULL;
@@ -3357,7 +3366,6 @@ W32kInitializeDcs(VOID)
 
     W32kDcAttrLock = 0;
     W32kRegisterGdiCleanup(W32kGdiTypeDc, W32kCleanupDc);
-    W32kRegisterGdiCleanup(W32kGdiTypeMemoryDc, W32kCleanupDc);
     W32kRegisterGdiCleanup(W32kGdiTypeEnhMetaDc, W32kCleanupDc);
     return STATUS_SUCCESS;
 }

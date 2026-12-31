@@ -313,6 +313,96 @@ static VOID TestReplace(VOID)
     W32kLeaveUser();
 }
 
+static W32K_DRIVER Driver;
+
+/* A display of 640x480, 800x600 and their turned sizes, and one that has 1024x768 only turned */
+static ULONG Listed;
+static const struct { ULONG Width, Height, Turn; } TurnedModes[] =
+{
+    { 640, 480, DMDO_DEFAULT }, { 800, 600, DMDO_DEFAULT }, { 480, 640, DMDO_90 }, { 600, 800, DMDO_90 },
+    { 640, 480, DMDO_180 }, { 800, 600, DMDO_180 }, { 480, 640, DMDO_270 }, { 600, 800, DMDO_270 }, { 768, 1024, DMDO_90 },
+};
+
+static DWORD APIENTRY GetTurnedModes(HANDLE Driver, DWORD Size, DEVMODEW *Modes)
+{
+    ULONG Index;
+
+    if (Modes == NULL)
+        return sizeof(TurnedModes) / sizeof(TurnedModes[0]) * sizeof(*Modes);
+    HOST_CHECK(Size == RTL_NUMBER_OF(TurnedModes) * sizeof(*Modes));
+    memset(Modes, 0, Size);
+    for (Index = 0; Index < RTL_NUMBER_OF(TurnedModes); Index++)
+    {
+        Modes[Index].dmSize = sizeof(*Modes);
+        Modes[Index].dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_DISPLAYFREQUENCY | DM_DISPLAYORIENTATION | DM_DISPLAYFLAGS;
+        Modes[Index].dmPelsWidth = TurnedModes[Index].Width;
+        Modes[Index].dmPelsHeight = TurnedModes[Index].Height;
+        Modes[Index].dmBitsPerPel = 32;
+        Modes[Index].dmDisplayFrequency = 60;
+        Modes[Index].dmDisplayOrientation = TurnedModes[Index].Turn;
+    }
+    Listed++;
+    return Size;
+}
+
+static BOOLEAN AskMode(ULONG Turn, ULONG Width, ULONG Height, DWORD Fields, ULONG AskedTurn, PDEVMODEW Full)
+{
+    W32K_DISPLAY_SNAPSHOT Snapshot;
+    DEVMODEW Asked;
+
+    memset(&Snapshot, 0, sizeof(Snapshot));
+    memset(&Asked, 0, sizeof(Asked));
+    Snapshot.Pdev = &Pdevs[1];
+    Snapshot.Monitor.right = Turn % 2 ? 480 : 640;
+    Snapshot.Monitor.bottom = Turn % 2 ? 640 : 480;
+    Pdevs[1].DevMode.dmFields |= DM_DISPLAYORIENTATION;
+    Pdevs[1].DevMode.dmDisplayOrientation = Turn;
+    Asked.dmSize = sizeof(Asked);
+    Asked.dmFields = Fields;
+    Asked.dmPelsWidth = Width;
+    Asked.dmPelsHeight = Height;
+    Asked.dmDisplayFrequency = 60;
+    Asked.dmDisplayOrientation = AskedTurn;
+    return W32kFullDisplayMode(&Snapshot, &Asked, Full);
+}
+
+/* A size without an orientation stays in the current one when it has the size, and takes another one otherwise */
+static VOID TestTurnedMode(VOID)
+{
+    const DWORD Size = DM_PELSWIDTH | DM_PELSHEIGHT;
+    DEVMODEW Full;
+    ULONG Turn, Turns, Expected;
+
+    Pdevs[1].GdiInfo.cBitsPixel = 32;
+    Pdevs[1].GdiInfo.cPlanes = 1;
+    Pdevs[1].GdiInfo.ulVRefresh = 60;
+    Driver.Functions[INDEX_DrvGetModes] = (PFN)GetTurnedModes;
+    Pdevs[1].Driver = &Driver;
+    for (Turn = DMDO_DEFAULT; Turn <= DMDO_270; Turn++)
+    {
+        HOST_CHECK(AskMode(Turn, Turn % 2 ? 600 : 800, Turn % 2 ? 800 : 600, Size, 0, &Full));
+        HOST_CHECK_MSG(Full.dmDisplayOrientation == Turn, "a size of orientation %u gives %u", (unsigned)Turn,
+                       (unsigned)Full.dmDisplayOrientation);
+        Expected = Turn % 2 ? DMDO_DEFAULT : DMDO_90;
+        HOST_CHECK_MSG(AskMode(Turn, Turn % 2 ? 800 : 600, Turn % 2 ? 600 : 800, Size, 0, &Full) && Full.dmDisplayOrientation == Expected,
+                       "a turned size at orientation %u gives %u", (unsigned)Turn, (unsigned)Full.dmDisplayOrientation);
+        HOST_CHECK(AskMode(Turn, 768, 1024, Size, 0, &Full) && Full.dmDisplayOrientation == DMDO_90);
+        HOST_CHECK_MSG(!AskMode(Turn, 768, 1024, Size | DM_DISPLAYORIENTATION, DMDO_270, &Full), "a named orientation is not kept");
+        HOST_CHECK(!AskMode(Turn, 1024, 768, Size, 0, &Full));
+        HOST_CHECK(AskMode(Turn, 0, 0, DM_DISPLAYFREQUENCY, 0, &Full));
+        HOST_CHECK_MSG(Full.dmDisplayOrientation == Turn && Full.dmPelsWidth == (Turn % 2 ? 480u : 640u),
+                       "a refresh rate at orientation %u gives %u", (unsigned)Turn, (unsigned)Full.dmDisplayOrientation);
+
+        W32kEnterUserShared();
+        HOST_CHECK(W32kGetDisplayTurnsLocked(&Turns) == 3 && Turns == Turn << 2);
+        HOST_CHECK(W32kGetDisplayTurnLocked(L"\\\\.\\DISPLAY2") == Turn);
+        HOST_CHECK(W32kGetDisplayTurnLocked(L"\\\\.\\DISPLAY1") == DMDO_DEFAULT);
+        HOST_CHECK(W32kGetDisplayTurnLocked(L"\\\\.\\DISPLAY9") == DMDO_DEFAULT);
+        W32kLeaveUser();
+    }
+    HOST_CHECK(Listed != 0);
+}
+
 static BOOL Enumerate(HDC Dc, const RECT *Rect)
 {
     BOOL Result;
@@ -392,6 +482,7 @@ int main(void)
     TestPick();
     TestWorkArea();
     TestEnumerate();
+    TestTurnedMode();
     TestReplace();
     TestNoMonitors();
     HOST_CHECK_MSG(PdevReferences == 0, "%ld references to a display are left", (long)PdevReferences);

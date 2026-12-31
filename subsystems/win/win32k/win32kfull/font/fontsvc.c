@@ -412,8 +412,13 @@ NtGdiGetKerningPairs(
 
     if (!W32kFontIsDc(Handle))
         return 0;
-    if (Pairs == NULL || Count == 0)
+    if (Pairs == NULL)
         return GreGetKerningPairs(Handle, 0, NULL);
+    if (Count == 0)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
     if (!W32kFontArraySize(Count, sizeof(KERNINGPAIR), &Bytes))
         return 0;
     Captured = W32kFontAlloc(Bytes, TRUE);
@@ -849,7 +854,6 @@ NtGdiAddFontMemResourceEx(
     if (!NT_SUCCESS(Status))
     {
         GreRemoveFontMemResourceEx(Result);
-        W32kSetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
     }
     return Result;

@@ -88,7 +88,6 @@ static const UCHAR W32kLightWeight[17] =
 static
 ULONG
 W32kMixColor(
-    _In_ ULONG Format,
     _In_ ULONG Foreground,
     _In_ ULONG Background,
     _In_ ULONG Coverage)
@@ -96,10 +95,6 @@ W32kMixColor(
     ULONG Result = 0, Shift;
 
     ASSERT(Coverage != 0 && Coverage <= 15);
-    /* FIXME: gray text on a 16 bpp surface is drawn without its smoothing */
-    if (Format != BMF_32BPP && Format != BMF_24BPP)
-        return Coverage >= 8 ? Foreground : Background;
-
     for (Shift = 0; Shift < 24; Shift += 8)
     {
         ULONG Fore = (Foreground >> Shift) & 0xFF, Back = (Background >> Shift) & 0xFF;
@@ -108,6 +103,28 @@ W32kMixColor(
         Result |= ((max(Fore, Back) * Weight + min(Fore, Back) * (255 - Weight) + 127) / 255) << Shift;
     }
     return Result | (Background & 0xFF000000);
+}
+
+/* The channels of a pixel are mixed at eight bits, whatever width the surface has them in */
+static
+ULONG
+W32kMixPixel(
+    _In_ SURFOBJ *Surface,
+    _In_opt_ PW32K_PALETTE Palette,
+    _In_ ULONG Foreground,
+    _In_ ULONG Background,
+    _In_ ULONG Coverage)
+{
+    if (Palette != NULL && Palette->Mode == PAL_BITFIELDS &&
+        (Surface->iBitmapFormat == BMF_16BPP || Surface->iBitmapFormat == BMF_32BPP))
+    {
+        return W32kEngPaletteFromRgb(Palette, W32kMixColor(W32kEngPaletteToRgb(Palette, Foreground) & 0x00FFFFFF,
+                                                           W32kEngPaletteToRgb(Palette, Background) & 0x00FFFFFF,
+                                                           Coverage));
+    }
+    if (Surface->iBitmapFormat != BMF_32BPP && Surface->iBitmapFormat != BMF_24BPP)
+        return Coverage >= 8 ? Foreground : Background;
+    return W32kMixColor(Foreground, Background, Coverage);
 }
 
 static
@@ -221,7 +238,7 @@ W32kDrawGrayGlyphs(
         for (X = Box.left; X < Box.right; X++, Pixel++)
         {
             if (*Pixel != 0 && W32kEngClipContains(Clip, X, Y))
-                W32kEngPutPixel(Surface, X, Y, W32kMixColor(Surface->iBitmapFormat, Color,
+                W32kEngPutPixel(Surface, X, Y, W32kMixPixel(Surface, W32K_STRING_OF(StrObj)->Palette, Color,
                                                             W32kEngGetPixel(Surface, X, Y), *Pixel));
         }
     }

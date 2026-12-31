@@ -466,6 +466,21 @@ W32kMoveInputToDesktop(
     return Previous;
 }
 
+static
+VOID
+W32kUnlinkDesktop(
+    _Inout_ PW32K_DESKTOP Desktop)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(!IsListEmpty(&Desktop->WindowStationLink));
+    ASSERT(!IsListEmpty(&Desktop->SessionLink));
+
+    RemoveEntryList(&Desktop->WindowStationLink);
+    InitializeListHead(&Desktop->WindowStationLink);
+    RemoveEntryList(&Desktop->SessionLink);
+    InitializeListHead(&Desktop->SessionLink);
+}
+
 /* The input of a closed desktop goes to the newest one that is left, if there is one */
 static
 PW32K_DESKTOP
@@ -507,8 +522,7 @@ W32kDesktopClose(
         return STATUS_SUCCESS;
     W32kEnterUserExclusive();
     Desktop->Closed = TRUE;
-    RemoveEntryList(&Desktop->WindowStationLink);
-    InitializeListHead(&Desktop->WindowStationLink);
+    W32kUnlinkDesktop(Desktop);
     Left = W32kLeaveClosedInputDesktop(Desktop);
     ASSERT(Left == NULL || Left == Desktop);
     W32kLeaveUser();
@@ -536,7 +550,7 @@ W32kDesktopDelete(
     {
         /* A closed desktop has left the list already */
         if (!IsListEmpty(&Desktop->WindowStationLink))
-            RemoveEntryList(&Desktop->WindowStationLink);
+            W32kUnlinkDesktop(Desktop);
         Desktop->WindowStation = NULL;
     }
     W32kLeaveUser();
@@ -1342,6 +1356,7 @@ W32kCreateStationDesktop(
     Desktop->HeapSize = (HeapSize != 0) ? HeapSize : W32K_DEFAULT_DESKTOP_HEAP;
     Desktop->Name = *Name;
     InitializeListHead(&Desktop->WindowStationLink);
+    InitializeListHead(&Desktop->SessionLink);
 
     Status = W32kCreateDesktopHeap(Desktop);
     if (NT_SUCCESS(Status) && W32kFullCallbacks.DesktopCreate != NULL)
@@ -1364,6 +1379,7 @@ W32kCreateStationDesktop(
     {
         Desktop->WindowStation = WindowStation;
         InsertHeadList(&WindowStation->Desktops, &Desktop->WindowStationLink);
+        InsertHeadList(&W32kSession.Desktops, &Desktop->SessionLink);
     }
     else
     {

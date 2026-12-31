@@ -1585,9 +1585,10 @@ W32kArcInit(
     _In_ LONGLONG P0,
     _In_ LONGLONG P1,
     _In_ LONGLONG P2,
-    _In_ LONGLONG P3)
+    _In_ LONGLONG P3,
+    _In_ LONGLONG Outset)
 {
-    Axis->Value = P0 - W32K_ARC_OUTSET;
+    Axis->Value = P0 - Outset;
     Axis->Step = P3 - P0;
     Axis->Bend = 6 * (P0 - 2 * P1 + P2);
     Axis->NextBend = 6 * (P1 - 2 * P2 + P3);
@@ -1635,33 +1636,23 @@ W32kArcAdvance(
     Axis->Bend = Bend;
 }
 
-/* The rows of the upper left corner of an ellipse of Width by Height pixels: Inset[Row] is how far row Row starts in
- * from the box. FIXME: uneven corners and round ones of 12, 24, 31, 35 and 38 pixels can have rows that differ from Windows by a pixel */
+/* Walks one corner arc: Inset[Row] is the first whole pixel that row Row has inside of it */
 static
 VOID
-W32kEllipseInsets(
-    _In_ LONG Width,
-    _In_ LONG Height,
+W32kArcInsets(
+    _In_ W32K_ARC_AXIS X,
+    _In_ W32K_ARC_AXIS Y,
     _In_ LONG Rows,
     _Out_writes_(Rows) PLONG Inset)
 {
-    LONGLONG RadiusX = (LONGLONG)Width * (W32K_ARC_PIXEL / 2) - W32K_ARC_PIXEL / 8;
-    LONGLONG RadiusY = (LONGLONG)Height * (W32K_ARC_PIXEL / 2) - W32K_ARC_PIXEL / 8;
     LONGLONG Left;
     LONGLONG Top;
     LONGLONG Edge;
-    W32K_ARC_AXIS X;
-    W32K_ARC_AXIS Y;
     W32K_ARC_AXIS WideX;
     W32K_ARC_AXIS WideY;
     ULONG Steps = 1;
     LONG Row = 0;
 
-    ASSERT(Width > 0 && Width <= W32K_MAX_ELLIPSE);
-    ASSERT(Height > 0 && Height <= W32K_MAX_ELLIPSE);
-
-    W32kArcInit(&X, RadiusX, RadiusX - RadiusX * W32K_ARC_HANDLE / 65536, 0, 0);
-    W32kArcInit(&Y, 0, 0, RadiusY - RadiusY * W32K_ARC_HANDLE / 65536, RadiusY);
     while (Steps != 0 && Row < Rows)
     {
         if (W32kArcIsBent(&X) || W32kArcIsBent(&Y))
@@ -1698,6 +1689,75 @@ W32kEllipseInsets(
     }
     for (; Row < Rows; Row++)
         Inset[Row] = 0;
+}
+
+/* The rows of the upper left corner of an ellipse of Width by Height pixels: Inset[Row] is how far row Row starts in
+ * from the box. FIXME: uneven corners and round ones of 12, 24, 31, 35 and 38 pixels can have rows that differ from Windows by a pixel */
+static
+VOID
+W32kEllipseInsets(
+    _In_ LONG Width,
+    _In_ LONG Height,
+    _In_ LONG Rows,
+    _Out_writes_(Rows) PLONG Inset)
+{
+    LONGLONG RadiusX = (LONGLONG)Width * (W32K_ARC_PIXEL / 2) - W32K_ARC_PIXEL / 8;
+    LONGLONG RadiusY = (LONGLONG)Height * (W32K_ARC_PIXEL / 2) - W32K_ARC_PIXEL / 8;
+    W32K_ARC_AXIS X, Y;
+
+    ASSERT(Width > 0 && Width <= W32K_MAX_ELLIPSE);
+    ASSERT(Height > 0 && Height <= W32K_MAX_ELLIPSE);
+    W32kArcInit(&X, RadiusX, RadiusX - RadiusX * W32K_ARC_HANDLE / 65536, 0, 0, W32K_ARC_OUTSET);
+    W32kArcInit(&Y, 0, 0, RadiusY - RadiusY * W32K_ARC_HANDLE / 65536, RadiusY, W32K_ARC_OUTSET);
+    W32kArcInsets(X, Y, Rows, Inset);
+}
+
+/* The disc a round pen of Width device pixels leaves around a point: the pixels whose centers its outline encloses.
+ * FIXME: discs of 6, 29 and 37 pixels have a row that differs from Windows by a pixel */
+#define W32K_PEN_DISC_HANDLE 35940
+#define W32K_PEN_DISC_INSET (3 * W32K_ARC_PIXEL / 64)
+#define W32K_PEN_DISC_SHIFT (W32K_ARC_PIXEL / 32)
+
+BOOLEAN
+NTAPI
+W32kRgnSetPenDisc(
+    _Inout_ PW32K_RGN Rgn,
+    _In_ LONG Width)
+{
+    W32K_ARC_AXIS X, Y;
+    LONGLONG Radius, Handle, Outset;
+    LONG Half = (Width - 1) / 2, Row;
+    PLONG Insets;
+    PRECT Rects;
+    BOOLEAN Result;
+
+    ASSERT(Width > 1);
+    ASSERT(Width <= W32K_MAX_ELLIPSE);
+    Rects = ExAllocatePoolZero(PagedPool, (2 * (SIZE_T)Half + 1) * sizeof(RECT) + ((SIZE_T)Half + 1) * sizeof(LONG),
+                               W32K_TAG_REGION);
+    if (Rects == NULL)
+        return FALSE;
+    Insets = (PLONG)&Rects[2 * Half + 1];
+    Radius = (LONGLONG)Width * (W32K_ARC_PIXEL / 2) - W32K_PEN_DISC_INSET;
+    Handle = Radius - Radius * W32K_PEN_DISC_HANDLE / 65536;
+    Outset = Radius - (LONGLONG)Half * W32K_ARC_PIXEL;
+    W32kArcInit(&X, Radius, Handle, 0, 0, Outset);
+    W32kArcInit(&Y, 0, 0, Handle, Radius, Outset - W32K_PEN_DISC_SHIFT);
+    W32kArcInsets(X, Y, Half + 1, Insets);
+    for (Row = 0; Row <= 2 * Half; Row++)
+    {
+        LONG Inset = Insets[min(Row, 2 * Half - Row)];
+
+        ASSERT(Inset >= 0);
+        ASSERT(Inset <= Half);
+        Rects[Row].left = Inset - Half;
+        Rects[Row].right = Half + 1 - Inset;
+        Rects[Row].top = Row - Half;
+        Rects[Row].bottom = Row - Half + 1;
+    }
+    Result = W32kRgnSetRects(Rgn, Rects, 2 * (ULONG)Half + 1);
+    ExFreePoolWithTag(Rects, W32K_TAG_REGION);
+    return Result;
 }
 
 static

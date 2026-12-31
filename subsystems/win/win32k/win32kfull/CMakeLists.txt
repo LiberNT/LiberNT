@@ -117,13 +117,16 @@ add_library(win32kfull MODULE
     gdi/dcmemory.c
     gdi/dibinfo.c
     gdi/dibits.c
+    gdi/dither.c
     gdi/draw.c
+    gdi/emfbounds.c
     gdi/gdiobj.c
     gdi/icm.c
     gdi/kgdi.c
     gdi/layer.c
     gdi/palette.c
     gdi/path.c
+    gdi/penregion.c
     gdi/print.c
     gdi/shapes.c
     gdi/xform.c

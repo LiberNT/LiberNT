@@ -244,7 +244,7 @@ W32kPublishDialogBaseUnits(VOID)
     Width = W32kGetCharDimensions(Handle, &Height);
     if (Width > 0 && Width <= MAXUSHORT && Height > 0 && Height <= MAXUSHORT)
         W32kSetDialogBaseUnits(MAKELONG(Width, Height));
-    if (!W32kDeleteGdiHandle(Handle, W32kGdiTypeMemoryDc))
+    if (!W32kDeleteGdiHandle(Handle, W32kGdiTypeDc))
         ASSERT(FALSE);
 }
 
@@ -278,7 +278,7 @@ W32kMeasureFont(
         if (!W32kDeleteGdiHandle(Created, W32kGdiTypeFont))
             ASSERT(FALSE);
     }
-    if (!W32kDeleteGdiHandle(Handle, W32kGdiTypeMemoryDc))
+    if (!W32kDeleteGdiHandle(Handle, W32kGdiTypeDc))
         ASSERT(FALSE);
     return *Height > 0 && *AverageWidth > 0;
 }

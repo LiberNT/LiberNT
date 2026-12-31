@@ -156,7 +156,7 @@ ShowComposed(VOID)
         Frame[0][i] = i;
     memset(Screen, 0xCC, sizeof(Screen));
     Generation = 5;
-    HOST_CHECK(DxgkDisplayPresentCrossAdapter(&Adapter, 0, Frame, sizeof(Frame[0]), sizeof(Frame), NULL, 0, 5) == STATUS_SUCCESS);
+    HOST_CHECK(DxgkDisplayPresentCrossAdapter(&Adapter, 0, Frame, sizeof(Frame[0]), sizeof(Frame), NULL, 0, NULL, 0, 5) == STATUS_SUCCESS);
     HOST_CHECK_MSG(memcmp(Frame, Screen, sizeof(Frame)) == 0, "turn %u: the frame of the compositor is turned again", Turn);
     Generation = 0;
     HOST_CHECK(HostPoolAllocations == HostPoolFrees);

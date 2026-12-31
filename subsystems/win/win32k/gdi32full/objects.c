@@ -24,6 +24,7 @@
 #include "ntstatus.h"
 #define WIN32_NO_STATUS
 #include "gdi_private.h"
+#include <w32kshared.h>
 #include "ntuser.h"
 #include "winreg.h"
 #include "winnls.h"
@@ -91,7 +92,7 @@ static inline GDI_HANDLE_ENTRY *handle_entry( HGDIOBJ handle )
     GDI_SHARED_MEMORY *gdi_shared = get_gdi_shared();
     unsigned int idx = LOWORD(handle);
 
-    if (idx < GDI_MAX_HANDLE_COUNT && gdi_shared->Handles[idx].Type)
+    if (idx < GDI_MAX_HANDLE_COUNT && gdi_shared->Handles[idx].Type && !(gdi_shared->Handles[idx].Flags & W32K_GDI_SHARED_DELETED))
     {
         if (!HIWORD( handle ) || HIWORD( handle ) == gdi_shared->Handles[idx].Unique)
             return &gdi_shared->Handles[idx];
@@ -109,7 +110,9 @@ static HGDIOBJ entry_to_handle( GDI_HANDLE_ENTRY *entry )
 static DWORD get_object_type( HGDIOBJ obj )
 {
     GDI_HANDLE_ENTRY *entry = handle_entry( obj );
-    return entry ? entry->ExtType << NTGDI_HANDLE_TYPE_SHIFT : 0;
+    if (!entry) return 0;
+    if (entry->Flags & W32K_GDI_SHARED_MEMORY_DC) return NTGDI_OBJ_MEMDC;
+    return entry->ExtType << NTGDI_HANDLE_TYPE_SHIFT;
 }
 
 struct gdi_client_ptr
@@ -256,7 +259,6 @@ BOOL WINAPI DeleteObject( HGDIOBJ obj )
     switch (gdi_handle_type( obj ))
     {
     case NTGDI_OBJ_DC:
-    case NTGDI_OBJ_MEMDC:
     case NTGDI_OBJ_ENHMETADC:
     case NTGDI_OBJ_METADC:
         return DeleteDC( obj );

@@ -225,7 +225,7 @@ HDC W32kGetDcEx(PW32K_WINDOW Window, HRGN Clip, ULONG Flags)
     HOST_CHECK(W32kIsUserLockedExclusive());
     if (Clip == NULL)
     {
-        HOST_CHECK(Flags == (DCX_WINDOW | DCX_CACHE));
+        HOST_CHECK(Flags == (DCX_WINDOW | DCX_CACHE) || Flags == W32K_DCX_USESTYLE);
     }
     else
     {
@@ -247,6 +247,14 @@ HDC W32kGetDcEx(PW32K_WINDOW Window, HRGN Clip, ULONG Flags)
     return NULL;
 }
 
+VOID W32kClientAreaRect(PW32K_WINDOW Window, PRECT Rect)
+{
+    Rect->left = max(Window->ClientRect.left, Window->WindowRect.left);
+    Rect->top = max(Window->ClientRect.top, Window->WindowRect.top);
+    Rect->right = min(Window->ClientRect.right, Window->WindowRect.right);
+    Rect->bottom = min(Window->ClientRect.bottom, Window->WindowRect.bottom);
+}
+
 INT W32kGetAppClipBox(HDC Dc, PRECT Result, PRECT VisRect)
 {
     FAKE_DC *Fake = FakeDc(Dc);
@@ -254,6 +262,13 @@ INT W32kGetAppClipBox(HDC Dc, PRECT Result, PRECT VisRect)
 
     (VOID)VisRect;
     HOST_CHECK(Fake != NULL && Fake->InUse);
+    if (Fake->Clip == NULL)
+    {
+        HOST_CHECK(Fake->Flags == W32K_DCX_USESTYLE);
+        W32kClientAreaRect(Fake->Window, Result);
+        W32kOffsetRect(Result, -Fake->Window->ClientRect.left, -Fake->Window->ClientRect.top);
+        return SIMPLEREGION;
+    }
     Region = Lookup(Fake->Clip);
     *Result = Region->Region.Rgn.Extents;
     if (W32kRgnComplexity(&Region->Region.Rgn) == NULLREGION)
@@ -272,7 +287,7 @@ BOOLEAN W32kReleaseDc(HDC Dc, BOOLEAN EndPaint)
     HOST_CHECK(W32kIsUserLockedExclusive());
     if (Fake == NULL || !Fake->InUse)
         return FALSE;
-    HOST_CHECK(EndPaint == (Fake->Clip != NULL));
+    HOST_CHECK(EndPaint == ((Fake->Flags & W32K_DCX_USESTYLE) != 0));
     if (Fake->Clip != NULL)
         W32kDeleteGdiHandle(Fake->Clip, W32kGdiTypeRegion);
     Fake->InUse = FALSE;
@@ -387,6 +402,42 @@ static VOID Setup(VOID)
     SetRectFields(&Frame, 414, 137, 514, 237);
     SetRectFields(&Client, 415, 138, 513, 236);
     MakeWindow(&Child, &Parent, &Thread1, WS_CHILD | WS_VISIBLE | WS_BORDER, Frame, Client, 0x10040);
+}
+
+static PW32K_DESKTOP InputDesktop;
+static BOOLEAN InputLeaves;
+static ULONG DisplayMessages, DisplayLastSize, DisplayLastDepth;
+
+PW32K_DESKTOP NTAPI W32kGetInputDesktop(VOID) { return InputDesktop; }
+VOID W32kFlipDisplayChanged(VOID) { HOST_CHECK(LockDepth > 0); }
+VOID W32kInvalidateDces(VOID) { HOST_CHECK(LockDepth > 0); }
+VOID W32kUpdateWindowView(PW32K_WINDOW Window) { HOST_CHECK(Window != NULL); }
+VOID W32kMoveWindowsWithDisplays(PW32K_DESKTOP Desktop, const W32K_OLD_MONITORS *Old) { HOST_CHECK(Desktop == &DesktopObject); (VOID)Old; }
+VOID W32kMoveForegroundToDesktop(PW32K_DESKTOP Desktop) { if (InputLeaves) InputDesktop = NULL; (VOID)Desktop; }
+VOID W32kGetScreenRect(PRECT Rect) { SetRectFields(Rect, 0, 0, 640, 480); }
+BOOLEAN W32kIsCompositorAttached(VOID) { return FALSE; }
+VOID W32kQueueDpiFollow(PW32K_WINDOW Window) { HOST_CHECK(Window == &Main); }
+VOID W32kFreeSnapshot(HWND *Handles, PW32K_POOL_LOCK Lock) { (VOID)Handles; (VOID)Lock; }
+
+ULONG W32kSnapshotTopLevel(PW32K_DESKTOP Desktop, HWND **Handles, PW32K_POOL_LOCK Lock)
+{
+    static HWND TopLevel[1];
+
+    HOST_CHECK(Desktop == &DesktopObject);
+    (VOID)Lock;
+    TopLevel[0] = W32kWindowHandle(&Main);
+    *Handles = TopLevel;
+    return 1;
+}
+
+BOOLEAN W32kSendNotifyMessage(HWND Handle, UINT Message, WPARAM WParam, LPARAM LParam)
+{
+    HOST_CHECK(Handle == W32kWindowHandle(&Main));
+    HOST_CHECK(Message == WM_DISPLAYCHANGE);
+    DisplayMessages++;
+    DisplayLastDepth = (ULONG)WParam;
+    DisplayLastSize = (ULONG)LParam;
+    return TRUE;
 }
 
 static VOID Flush(VOID)
@@ -554,11 +605,65 @@ static VOID TestUpdateRegion(VOID)
     CheckPaintCount(__LINE__, 0);
 }
 
+static VOID CheckHeard(ULONG Count, ULONG Width, ULONG Height)
+{
+    HOST_CHECK_MSG(DisplayMessages == Count, "%u WM_DISPLAYCHANGE, expected %u", (unsigned)DisplayMessages, (unsigned)Count);
+    if (Count != 0)
+        HOST_CHECK(DisplayLastDepth == 32 && LOWORD(DisplayLastSize) == Width && HIWORD(DisplayLastSize) == Height);
+}
+
+/* A desktop follows a display change at once, and its windows hear of it when the input is on it */
+static VOID TestDisplayChange(VOID)
+{
+    static W32K_FULL_DESKTOP Full;
+    static W32K_DESKTOP Other;
+    RECT Frame = DesktopWindow.WindowRect;
+
+    DesktopObject.FullState = &Full;
+    W32kEnterUserExclusive();
+    InputDesktop = &DesktopObject;
+    W32kDesktopDisplayChanged(&DesktopObject, 32, FALSE, 800, 600, NULL);
+    CheckHeard(1, 800, 600);
+    W32kInputDesktopSwitched(&DesktopObject);
+    CheckHeard(1, 800, 600);
+
+    InputDesktop = &Other;
+    DesktopWindow.WindowRect = Frame;
+    W32kDesktopDisplayChanged(&DesktopObject, 32, FALSE, 1024, 768, NULL);
+    W32kDesktopDisplayChanged(&DesktopObject, 32, FALSE, 640, 480, NULL);
+    CheckHeard(1, 800, 600);
+    HOST_CHECK(DesktopWindow.WindowRect.right == 640 && DesktopWindow.WindowRect.bottom == 480);
+    HOST_CHECK(DesktopWindow.ClientRect.right == 640 && DesktopWindow.ClientRect.bottom == 480);
+
+    InputDesktop = &DesktopObject;
+    InputLeaves = TRUE;
+    W32kInputDesktopSwitched(&DesktopObject);
+    CheckHeard(1, 800, 600);
+    InputLeaves = FALSE;
+    InputDesktop = &DesktopObject;
+    W32kInputDesktopSwitched(&DesktopObject);
+    CheckHeard(2, 640, 480);
+    W32kInputDesktopSwitched(&DesktopObject);
+    CheckHeard(2, 640, 480);
+    W32kLeaveUser();
+
+    DesktopWindow.WindowRect = Frame;
+    DesktopWindow.ClientRect = Frame;
+    DesktopObject.FullState = NULL;
+    InputDesktop = NULL;
+    LogCount = 0;
+    Flush();
+    LogCount = 0;
+}
+
 static VOID TestDesktopRedraw(VOID)
 {
     RECT Empty = { 0, 0, 0, 0 };
 
     HOST_CHECK(NtUserInvalidateRect(NULL, &Empty, FALSE));
+    CheckNoUpdate(&Main);
+    CheckEmpty("an empty rectangle of every window");
+    HOST_CHECK(NtUserInvalidateRect(NULL, NULL, FALSE));
     CheckUpdate(&Main, 0, 0, 192, 169);
     CheckSequence("InvalidateErase", SENTW(Main, WM_NCPAINT, 1), SENT(Main, WM_ERASEBKGND));
     Flush();
@@ -987,6 +1092,7 @@ int main(void)
 {
     Setup();
     TestUpdateRegion();
+    TestDisplayChange();
     TestDesktopRedraw();
     TestFrame();
     TestParentChild();

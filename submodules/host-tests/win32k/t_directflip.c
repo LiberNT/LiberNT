@@ -454,6 +454,36 @@ static VOID TestNoOffer(VOID)
     HOST_CHECK_MSG(State.Flip.Stats.Scanout, "a cloaked window keeps the game composed");
 }
 
+/* A turned monitor takes no direct picture, and covers the turned size of its mode */
+static VOID TestTurnedMonitor(VOID)
+{
+    ULONG Turn, Output;
+
+    for (Turn = DMDO_DEFAULT; Turn <= DMDO_270; Turn++)
+    {
+        const LONG Width = Turn % 2 ? 480 : 640;
+        const LONG Height = Turn % 2 ? 640 : 480;
+
+        for (Output = 0; Output < 2; Output++)
+        {
+            Reset(Output);
+            State.Flip.Outputs[0].Turn = Turn;
+            Small.Style &= ~WS_VISIBLE;
+            PlaceRect(&Desktop.WindowRect, 0, 0, Width + 640, 640);
+            PlaceRect(&Child.WindowRect, Width, 0, Width + 640, 480);
+            if (Output == 0)
+                PlaceRect(&Game.WindowRect, 0, 0, Width, Height);
+            else
+                PlaceRect(&Game.WindowRect, Width, 0, Width + 640, 480);
+            Game.ClientRect = Game.WindowRect;
+            Build();
+            HOST_CHECK_MSG((Frame.FlipWindow == 1) == (Output == 1 || Turn == DMDO_DEFAULT), "turn %u, monitor %u: window %u is offered",
+                           (unsigned)Turn, (unsigned)Output, (unsigned)Frame.FlipWindow);
+            HOST_CHECK(!Frame.FlipWindow || (Frame.FlipL == Game.WindowRect.left && Frame.FlipR == Game.WindowRect.right));
+        }
+    }
+}
+
 static VOID TestEnds(VOID)
 {
     W32K_WINDOW_READ Read;
@@ -833,6 +863,7 @@ int main(void)
 {
     TestBetween();
     TestNoOffer();
+    TestTurnedMonitor();
     TestEnds();
     TestPointer();
     TestFrames();

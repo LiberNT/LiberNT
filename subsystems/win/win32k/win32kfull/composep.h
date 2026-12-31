@@ -10,6 +10,7 @@
 #include "gdi/gdip.h"
 #include <libernt/dwmframe.h>
 #include <libernt/dwmflip.h>
+#include <libernt/displayrotate.h>
 #include "../include/w32kdwm.h"
 
 #define W32K_DX_LAYER_COORDINATE_LIMIT 0x1000000
@@ -204,6 +205,8 @@ typedef struct _W32K_GPU_OUTPUT
     ULONG_PTR Window;
     ULONG Width;
     ULONG Height;
+    /* The DMDO_ value of the display; Width and Height are those of the scanout */
+    ULONG Turn;
     W32K_GPU_OUTPUT_OWNER Owner;
 } W32K_GPU_OUTPUT, *PW32K_GPU_OUTPUT;
 

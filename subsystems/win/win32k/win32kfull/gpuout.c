@@ -94,6 +94,7 @@ W32kUnregisterGpuOutput(
     Output->Window = 0;
     Output->Width = 0;
     Output->Height = 0;
+    Output->Turn = DMDO_DEFAULT;
     return W32kReleaseGpuOutputOwner(State, Output);
 }
 
@@ -107,6 +108,7 @@ W32kRegisterGpuOutput(
     W32K_GPU_OUTPUT_OWNER Owner;
     NTSTATUS Status = STATUS_SUCCESS;
     BOOLEAN Live = FALSE;
+    ULONG Turn;
 
     PAGED_CODE();
     ASSERT(State->OutputLockOwner == KeGetCurrentThread());
@@ -118,6 +120,7 @@ W32kRegisterGpuOutput(
         Status = STATUS_ACCESS_DENIED;
     else if (Output->Window != 0)
         Live = Output->Owner.ProcessId == PsGetCurrentProcessId() && W32kIsCompositorWindow(State, Output->Window);
+    Turn = W32kGetDisplayTurnLocked(Request->Device);
     W32kLeaveUser();
     if (!NT_SUCCESS(Status))
         return Status;
@@ -125,7 +128,7 @@ W32kRegisterGpuOutput(
     if (Live)
     {
         if (Output->Window == (ULONG_PTR)Request->Window && Output->Width == Request->Width &&
-            Output->Height == Request->Height)
+            Output->Height == Request->Height && Output->Turn == Turn)
         {
             return STATUS_SUCCESS;
         }
@@ -137,6 +140,7 @@ W32kRegisterGpuOutput(
     Output->Window = 0;
     Output->Width = 0;
     Output->Height = 0;
+    Output->Turn = DMDO_DEFAULT;
     Status = W32kReleaseGpuOutputOwner(State, Output);
     if (!NT_SUCCESS(Status))
         return Status;
@@ -159,6 +163,7 @@ W32kRegisterGpuOutput(
     Output->Window = Owner.Window;
     Output->Width = Request->Width;
     Output->Height = Request->Height;
+    Output->Turn = Turn;
     W32kFlipSetOutput(State, (ULONG)(Output - State->Outputs), Output);
     return STATUS_SUCCESS;
 }
@@ -184,6 +189,7 @@ W32kReleaseGpuOutputs(
         Output->Window = 0;
         Output->Width = 0;
         Output->Height = 0;
+        Output->Turn = DMDO_DEFAULT;
         /* FIXME: a source the graphics kernel refuses to release stays claimed until the compositor exits */
         (VOID)W32kReleaseGpuOutputOwner(State, Output);
     }

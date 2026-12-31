@@ -151,6 +151,8 @@ INT  METADC_StretchDIBits( HDC hdc, INT x_dst, INT y_dst, INT width_dst, INT hei
                            DWORD rop );
 
 HMETAFILE MF_Create_HMETAFILE( METAHEADER *mh );
+void MF_KeepFile( HMETAFILE hmf, HANDLE file );
+HANDLE MF_ReopenForReading( HANDLE file );
 
 /* enhanced metafiles */
 
@@ -275,6 +277,7 @@ BOOL EMFDC_TransparentBlt( DC_ATTR *dc_attr, int x_dst, int y_dst, int width_dst
 BOOL EMFDC_WidenPath( DC_ATTR *dc_attr );
 
 HENHMETAFILE EMF_Create_HENHMETAFILE( ENHMETAHEADER *emh, DWORD filesize, BOOL on_disk );
+void EMF_KeepFile( HENHMETAFILE hmf, HANDLE file );
 
 BOOL spool_start_doc( DC_ATTR *dc_attr, HANDLE hspool, const DOCINFOW *doc_info );
 int spool_start_page( DC_ATTR *dc_attr, HANDLE hspool );

@@ -14,7 +14,9 @@
 #define RCDD_NTSC_GAMMA 22000
 #define RCDD_WHITE_LUMINANCE 100
 
+C_ASSERT(DXGK_DISP_DRIVERSPEC_ORIENTATION(DXGK_DISP_DRIVERSPEC_ORIENTATION_90) == DMDO_90);
 C_ASSERT(DXGK_DISP_DRIVERSPEC_ORIENTATION(DXGK_DISP_DRIVERSPEC_ORIENTATION_180) == DMDO_180);
+C_ASSERT(DXGK_DISP_DRIVERSPEC_ORIENTATION(DXGK_DISP_DRIVERSPEC_ORIENTATION_270) == DMDO_270);
 C_ASSERT(RCDD_PIXEL_ASPECT_DIAGONAL * RCDD_PIXEL_ASPECT_DIAGONAL >= 2 * RCDD_PIXEL_ASPECT * RCDD_PIXEL_ASPECT);
 C_ASSERT((RCDD_PIXEL_ASPECT_DIAGONAL - 1) * (RCDD_PIXEL_ASPECT_DIAGONAL - 1) < 2 * RCDD_PIXEL_ASPECT * RCDD_PIXEL_ASPECT);
 
@@ -336,7 +338,9 @@ RcddInitScreenInfo(
    RcddDescribeDevice(ppdev, Mode, Dpi, pGdiInfo, pDevInfo);
    RcddFreeModeList(&List);
 
-   RcddInitHardwarePointer(ppdev);
+   /* A turned display refuses the shape for the hardware pointer, so the compositor or GDI has to draw it */
+   if (ppdev->Orientation == DMDO_DEFAULT)
+      RcddInitHardwarePointer(ppdev);
    if (ppdev->HwPointerSupported)
       pDevInfo->flGraphicsCaps |= GCAPS_ASYNCMOVE;
    return TRUE;

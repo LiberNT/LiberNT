@@ -99,7 +99,7 @@ W32kEngBrushColor(
         return 0;
     Color = W32kEngGetPixel(Pattern, W32kWrap(X - OriginX, Pattern->sizlBitmap.cx),
                             W32kWrap(Y - OriginY, Pattern->sizlBitmap.cy));
-    if (Engine->PatternXlate.XlateObj.flXlate & (XO_TABLE | XO_TO_MONO))
+    if ((Engine->PatternXlate.XlateObj.flXlate & (XO_TABLE | XO_TO_MONO)) || Engine->PatternXlate.SourcePalette != NULL)
         Color = W32kEngTranslate(&Engine->PatternXlate.XlateObj, Color);
     return Color;
 }

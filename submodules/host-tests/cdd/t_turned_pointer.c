@@ -21,7 +21,7 @@ static BOOL CardPointer, CardShows, SoftwareShows;
 PVOID APIENTRY EngAllocMem(ULONG Flags, ULONG Size, ULONG Tag) { return ExAllocatePoolZero(PagedPool, Size, Tag); }
 VOID APIENTRY EngFreeMem(PVOID Memory) { ExFreePool(Memory); }
 struct _RCDD_DXGK_ADAPTER *RcddDxgkGetAdapter(HANDLE Driver) { return NULL; }
-const VOID *NTAPI RosWddmHandOverEngineInterface(VOID) { return NULL; }
+const VOID *NTAPI W32kWddmHandOverEngineInterface(VOID) { return NULL; }
 
 ULONG APIENTRY
 EngSetPointerShape(SURFOBJ *pso, SURFOBJ *psoMask, SURFOBJ *psoColor, XLATEOBJ *pxlo, LONG xHot, LONG yHot, LONG x, LONG y,

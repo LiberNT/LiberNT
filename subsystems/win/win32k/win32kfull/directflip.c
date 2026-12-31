@@ -31,6 +31,7 @@ W32kFlipMonitor(
     _Out_ PRECT Monitor)
 {
     const W32K_GPU_OUTPUT *Slot = &Flip->Outputs[Output];
+    SIZEL Size = { (LONG)Slot->Width, (LONG)Slot->Height };
     PW32K_WINDOW Window;
 
     ASSERT(W32kIsUserLocked());
@@ -41,10 +42,11 @@ W32kFlipMonitor(
     Window = W32kValidateWindow((HWND)Slot->Window);
     if (Window == NULL)
         return FALSE;
+    DisplayTurnSize(Slot->Turn, &Size, &Size);
     Monitor->left = Window->WindowRect.left;
     Monitor->top = Window->WindowRect.top;
-    Monitor->right = Monitor->left + (LONG)Slot->Width;
-    Monitor->bottom = Monitor->top + (LONG)Slot->Height;
+    Monitor->right = Monitor->left + Size.cx;
+    Monitor->bottom = Monitor->top + Size.cy;
     return TRUE;
 }
 
@@ -459,7 +461,8 @@ W32kFlipChoose(
         return;
     for (Output = 0; Output < DWM_MAX_GPU_OUTPUTS; Output++)
     {
-        if (!W32kFlipMonitor(&State->Flip, Output, &Monitor))
+        /* The compositor turns the picture of a turned display, which no window can do itself */
+        if (!W32kFlipMonitor(&State->Flip, Output, &Monitor) || State->Flip.Outputs[Output].Turn != DMDO_DEFAULT)
             continue;
         for (Index = 0; Index < DWM_MAX_GPU_OUTPUTS; Index++)
         {

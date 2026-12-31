@@ -96,6 +96,7 @@ typedef struct _W32K_SESSION
     PEPROCESS CsrProcess;
     PW32K_WINSTA InteractiveWindowStation;
     PW32K_DESKTOP InputDesktop;
+    LIST_ENTRY Desktops;
     HANDLE WindowStationsDirectory;
     PKEVENT PowerRequestEvent;
     PKEVENT MediaChangeEvent;
@@ -204,7 +205,6 @@ W32kIsGdiType(
         case W32kGdiTypeEnhMetaDc:
         case W32kGdiTypeMetafile:
         case W32kGdiTypePen:
-        case W32kGdiTypeMemoryDc:
         case W32kGdiTypeEnhMetafile:
         case W32kGdiTypeExtPen:
         case W32kGdiTypeMetaDc:

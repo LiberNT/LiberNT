@@ -1043,6 +1043,10 @@ typedef struct _W32K_GDI_HANDLE_ENTRY
     ULONGLONG UserPointer;
 } W32K_GDI_HANDLE_ENTRY, *PW32K_GDI_HANDLE_ENTRY;
 
+/* Flags of a handle entry: a deleted region keeps its type, object and owner in the entry until the slot is used again */
+#define W32K_GDI_SHARED_MEMORY_DC 0x80
+#define W32K_GDI_SHARED_DELETED 0x40
+
 /* The attributes of a DC in the memory of its owner process, which gdi32 reads and writes directly */
 typedef struct _W32K_DC_ATTR
 {
@@ -1105,7 +1109,6 @@ typedef enum _W32K_GDI_TYPE
     W32kGdiTypeEnhMetaDc = 0x21,
     W32kGdiTypeMetafile = 0x26,
     W32kGdiTypePen = 0x30,
-    W32kGdiTypeMemoryDc = 0x41,
     W32kGdiTypeEnhMetafile = 0x46,
     W32kGdiTypeExtPen = 0x50,
     W32kGdiTypeMetaDc = 0x66,

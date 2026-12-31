@@ -676,6 +676,11 @@ typedef struct _W32K_FULL_DESKTOP
     BOOLEAN PointerTargetObserve[4];
     /* The window that had the foreground when the input left the desktop */
     HWND LeftForeground;
+    /* The windows have not heard of a display change that came while the input was elsewhere */
+    BOOLEAN DisplayChangePending;
+    ULONG ChangedBitsPerPixel;
+    ULONG ChangedWidth;
+    ULONG ChangedHeight;
 } W32K_FULL_DESKTOP, *PW32K_FULL_DESKTOP;
 
 typedef struct _W32K_CLIENT_PFNS
@@ -1141,7 +1146,6 @@ VOID W32kValidateWindowTree(_Inout_ PW32K_WINDOW Window);
 VOID W32kEraseNow(_In_ PW32K_WINDOW Window, _In_ ULONG RdwFlags);
 VOID W32kMoveChildSilently(_Inout_ PW32K_WINDOW Window, _In_ LONG X, _In_ LONG Y);
 VOID W32kPlaceLayeredWindow(_Inout_ PW32K_WINDOW Window, _In_ const RECT *Place);
-VOID W32kStyleChanged(_Inout_ PW32K_WINDOW Window);
 BOOLEAN W32kIsInCompositedWindow(_In_ PW32K_WINDOW Window);
 VOID W32kExposeWindowPos(_Inout_ PW32K_WINDOW Window, _In_ const RECT *OldWindow, _In_ const RECT *OldClient, _In_ const W32K_RGN *OldVisible, _In_ UINT SwpFlags, _In_reads_opt_(2) const RECT *Valid);
 
@@ -1574,6 +1578,7 @@ BOOL NTAPI NtUserDestroyCaret(VOID);
 BOOL NTAPI NtUserEnableWindow(_In_ HWND Handle, _In_ BOOL Enable);
 BOOL NTAPI NtUserSetProp(_In_ HWND Handle, _In_ PCWSTR UserString, _In_opt_ HANDLE Data);
 HANDLE NTAPI NtUserGetProp(_In_ HWND Handle, _In_ PCWSTR UserString);
+HANDLE W32kGetWindowProperty(_In_ HWND Handle, _In_ PCWSTR UserString);
 BOOL NTAPI NtUserRegisterHotKey(_In_opt_ HWND Window, _In_ INT Id, _In_ UINT Modifiers, _In_ UINT VirtualKey);
 BOOL NTAPI NtUserSetWindowPos(_In_ HWND Handle, _In_opt_ HWND InsertAfter, _In_ INT X, _In_ INT Y, _In_ INT Width, _In_ INT Height, _In_ UINT Flags);
 VOID W32kTrackMouseMenuBar(_In_ PW32K_WINDOW Window, _In_ INT HitTest, _In_ INT X, _In_ INT Y);

@@ -23,6 +23,7 @@ static jmp_buf ThreadDeath;
 
 static W32K_THREAD Thread;
 static W32K_INPUT_QUEUE Input;
+static W32K_QUEUE Queue;
 static W32K_WINDOW Scope;
 static W32K_WINDOW Window;
 static W32K_USER_OBJECT OldCursor;
@@ -68,6 +69,12 @@ VOID W32kSetCursorObjectLocked(PW32K_INPUT_QUEUE Queue, PVOID Cursor)
 {
     HOST_CHECK(Queue == &Input);
     Input.Cursor = Cursor;
+}
+
+LONG W32kAddCursorLevel(PW32K_QUEUE Target, LONG Change)
+{
+    HOST_CHECK(Target == &Queue && Queue.Input == &Input);
+    return Input.CursorLevel += Change;
 }
 
 HWND W32kSetCaptureLocked(PW32K_INPUT_QUEUE Queue, PW32K_WINDOW Target)
@@ -135,6 +142,8 @@ int main(void)
 {
     HostSessionState.UserState = HOST_SESSION_AREA(HostBaseParts);
     Input.Threads = 1;
+    Queue.Input = &Input;
+    Thread.FullState = &Queue;
     InitializeListHead(&Input.Messages);
     Input.Cursor = &OldCursor;
     Scope.Header.Handle = (HANDLE)SCOPE_HANDLE;

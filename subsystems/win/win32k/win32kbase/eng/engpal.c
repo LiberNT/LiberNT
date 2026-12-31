@@ -28,25 +28,30 @@ W32kMaskShift(
 
 static
 ULONG
-W32kMaskMaximum(
+W32kMaskWidth(
     _In_ FLONG Mask)
 {
-    return Mask == 0 ? 0 : Mask >> W32kMaskShift(Mask);
+    ULONG Width = 0;
+
+    for (Mask >>= W32kMaskShift(Mask); Mask & 1; Mask >>= 1)
+        Width++;
+    return Width;
 }
 
+/* A narrow channel repeats its upper bits below them */
 static
 UCHAR
 W32kExpandChannel(
     _In_ ULONG Color,
     _In_ FLONG Mask)
 {
-    ULONG Maximum = W32kMaskMaximum(Mask);
-    ULONG Value;
+    ULONG Width = W32kMaskWidth(Mask);
+    ULONG Value = (Color & Mask) >> W32kMaskShift(Mask);
 
-    if (Maximum == 0)
-        return 0;
-    Value = (Color & Mask) >> W32kMaskShift(Mask);
-    return (UCHAR)((Value * 255 + Maximum / 2) / Maximum);
+    if (Width >= 8)
+        return (UCHAR)(Value >> (Width - 8));
+    Value <<= 8 - Width;
+    return (UCHAR)(Value | (Value >> Width));
 }
 
 static
@@ -55,11 +60,27 @@ W32kPackChannel(
     _In_ UCHAR Channel,
     _In_ FLONG Mask)
 {
-    ULONG Maximum = W32kMaskMaximum(Mask);
+    ULONG Width = W32kMaskWidth(Mask);
+    ULONG Value = Channel;
 
-    if (Maximum == 0)
-        return 0;
-    return (((ULONG)Channel * Maximum + 127) / 255) << W32kMaskShift(Mask);
+    Value = Width >= 8 ? Value << (Width - 8) : Value >> (8 - Width);
+    return Value << W32kMaskShift(Mask);
+}
+
+/* Pixels copied to a palette of 256 colors are looked up by the upper five bits of each channel and the middle of the rest */
+static
+ULONG
+W32kCopiedColor(
+    _In_ const W32K_PALETTE *Source,
+    _In_ const W32K_PALETTE *Destination,
+    _In_ ULONG Rgb)
+{
+    if (Source->Mode == PAL_INDEXED || (Source->Flags & W32K_PALETTE_SOLID_COLOR) || Destination->Mode != PAL_INDEXED ||
+        Destination->Count != 256)
+    {
+        return Rgb;
+    }
+    return (Rgb & 0x00F8F8F8) | 0x00040404;
 }
 
 static
@@ -340,7 +361,9 @@ W32kEngTranslate(
     Xlate = CONTAINING_RECORD(XlateObj, W32K_XLATE, XlateObj);
     ASSERT(Xlate->SourcePalette != NULL);
     ASSERT(Xlate->DestinationPalette != NULL);
-    return W32kPaletteFromRgb(Xlate->DestinationPalette, W32kPaletteToRgb(Xlate->SourcePalette, Color));
+    return W32kPaletteFromRgb(Xlate->DestinationPalette,
+                              W32kCopiedColor(Xlate->SourcePalette, Xlate->DestinationPalette,
+                                              W32kPaletteToRgb(Xlate->SourcePalette, Color)));
 }
 
 ENGAPI

@@ -155,7 +155,8 @@ W32kSetUpdateRegion(
     W32kRgnFree(&Window->ParentUpdate);
     if (Had)
         W32kAdjustPaintCount(Window, FALSE);
-    Window->PaintFlags &= ~(W32K_PAINT_ERASE | W32K_PAINT_DELAYED_ERASE | W32K_PAINT_NONCLIENT);
+    /* The frame stays to be painted along with the next part of the window that is, until RDW_NOFRAME or a paint */
+    Window->PaintFlags &= ~(W32K_PAINT_ERASE | W32K_PAINT_DELAYED_ERASE);
     if (Region != NULL)
         W32kRgnFree(Region);
     ASSERT(!W32kHasUpdate(Window));
@@ -322,6 +323,7 @@ W32kValidateWholeWindow(
 {
     W32kSetUpdateRegion(Window, NULL);
     W32kSetInternalPaint(Window, FALSE);
+    Window->PaintFlags &= ~W32K_PAINT_NONCLIENT;
 }
 
 static
@@ -440,6 +442,7 @@ W32kRedrawWindowLocked(
         if (Region == NULL && (Flags & RDW_NOFRAME))
         {
             W32kSetUpdateRegion(Window, NULL);
+            Window->PaintFlags &= ~W32K_PAINT_NONCLIENT;
         }
         else if (W32kHasUpdate(Window))
         {
@@ -458,6 +461,8 @@ W32kRedrawWindowLocked(
             if (Flags & RDW_NOERASE)
                 Window->PaintFlags &= ~(W32K_PAINT_ERASE | W32K_PAINT_DELAYED_ERASE);
         }
+        if (Flags & RDW_NOFRAME)
+            Window->PaintFlags &= ~W32K_PAINT_NONCLIENT;
     }
 
     if (Flags & RDW_INTERNALPAINT)
@@ -794,7 +799,9 @@ W32kSendNcPaint(
             return FALSE;
         }
         NonClient = TRUE;
-        if (Type == SIMPLEREGION && RtlEqualMemory(&Box, &Window->WindowRect, sizeof(Box)))
+        /* The region of a window that shrank can reach past the window */
+        if (Type == SIMPLEREGION && Box.left <= Window->WindowRect.left && Box.top <= Window->WindowRect.top &&
+            Box.right >= Window->WindowRect.right && Box.bottom >= Window->WindowRect.bottom)
             Wparam = 1;
     }
     else
@@ -1017,11 +1024,47 @@ W32kUpdateNow(
             break;
         W32kThreadLock(Child, &ChildLock);
         W32kSendMessage(Child, WM_PAINT, 0, 0, FALSE);
+        if (W32kIsPaintThread(Child))
+            W32kPaintAfterDispatch(Child);
         W32kThreadUnlock(&ChildLock);
         if ((RdwFlags & RDW_NOCHILDREN) || (Child->Flags & W32K_WINDOW_KERNEL_DESTROYED))
             break;
     }
     W32kThreadUnlock(&WindowLock);
+}
+
+static
+VOID
+W32kAnnounceDisplayChange(
+    _In_ PW32K_DESKTOP Desktop,
+    _In_ ULONG BitsPerPixel,
+    _In_ ULONG Width,
+    _In_ ULONG Height)
+{
+    PW32K_WINDOW Window;
+    W32K_POOL_LOCK HandlesLock;
+    HWND *Handles;
+    ULONG Count;
+    ULONG Index;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Desktop == W32kGetInputDesktop());
+    ASSERT(Width <= MAXUSHORT);
+    ASSERT(Height <= MAXUSHORT);
+
+    Count = W32kSnapshotTopLevel(Desktop, &Handles, &HandlesLock);
+    for (Index = 0; Index < Count; Index++)
+    {
+        Window = W32kValidateWindow(Handles[Index]);
+        if (Window == NULL || Window->Thread == NULL || (Window->BehaviorFlags & W32K_BEHAVIOR_DISPLAY_CHANGE_SUPPRESSED))
+            continue;
+        /* FIXME: the message is sent without waiting for each window to handle it */
+        W32kQueueDpiFollow(Window);
+        W32kSendNotifyMessage(Handles[Index], WM_DISPLAYCHANGE, BitsPerPixel, MAKELPARAM((WORD)Width, (WORD)Height));
+    }
+    if (Handles != NULL)
+        W32kFreeSnapshot(Handles, &HandlesLock);
 }
 
 /* SwitchDesktop shows the desktop: everything on it repaints, and the windows of the other desktops leave the screen */
@@ -1030,6 +1073,7 @@ NTAPI
 W32kInputDesktopSwitched(
     _In_ PW32K_DESKTOP Desktop)
 {
+    PW32K_FULL_DESKTOP FullDesktop;
     PW32K_WINDOW Window;
 
     PAGED_CODE();
@@ -1043,6 +1087,12 @@ W32kInputDesktopSwitched(
     if (Window != NULL)
         W32kRedrawWindow(Window, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
     W32kMoveForegroundToDesktop(Desktop);
+    /* The calls above can drop the lock, and the input can have left again */
+    FullDesktop = Desktop->FullState;
+    if (Desktop != W32kGetInputDesktop() || FullDesktop == NULL || !FullDesktop->DisplayChangePending)
+        return;
+    FullDesktop->DisplayChangePending = FALSE;
+    W32kAnnounceDisplayChange(Desktop, FullDesktop->ChangedBitsPerPixel, FullDesktop->ChangedWidth, FullDesktop->ChangedHeight);
 }
 
 /* SetSysColors sends WM_SYSCOLORCHANGE to the top-level windows of each desktop; the shown one repaints, the others when switched to */
@@ -1112,12 +1162,8 @@ W32kDesktopDisplayChanged(
     _In_ ULONG Height,
     _In_opt_ const W32K_OLD_MONITORS *Old)
 {
+    PW32K_FULL_DESKTOP FullDesktop;
     PW32K_WINDOW DesktopWindow;
-    PW32K_WINDOW Window;
-    W32K_POOL_LOCK HandlesLock;
-    HWND *Handles;
-    ULONG Count;
-    ULONG Index;
     RECT Screen;
 
     PAGED_CODE();
@@ -1137,18 +1183,18 @@ W32kDesktopDisplayChanged(
     W32kUpdateWindowView(DesktopWindow);
     W32kInvalidateDces();
     W32kMoveWindowsWithDisplays(Desktop, Old);
-    Count = W32kSnapshotTopLevel(Desktop, &Handles, &HandlesLock);
-    for (Index = 0; Index < Count; Index++)
+    FullDesktop = Desktop->FullState;
+    if (FullDesktop == NULL)
+        return;
+    if (Desktop != W32kGetInputDesktop())
     {
-        Window = W32kValidateWindow(Handles[Index]);
-        if (Window == NULL || Window->Thread == NULL || (Window->BehaviorFlags & W32K_BEHAVIOR_DISPLAY_CHANGE_SUPPRESSED))
-            continue;
-        /* FIXME: the message is sent without waiting for each window to handle it */
-        W32kQueueDpiFollow(Window);
-        W32kSendNotifyMessage(Handles[Index], WM_DISPLAYCHANGE, BitsPerPixel, MAKELPARAM((WORD)Width, (WORD)Height));
+        FullDesktop->ChangedBitsPerPixel = BitsPerPixel;
+        FullDesktop->ChangedWidth = Width;
+        FullDesktop->ChangedHeight = Height;
+        FullDesktop->DisplayChangePending = TRUE;
+        return;
     }
-    if (Handles != NULL)
-        W32kFreeSnapshot(Handles, &HandlesLock);
+    W32kAnnounceDisplayChange(Desktop, BitsPerPixel, Width, Height);
     DesktopWindow = W32kGetDesktopWindow(Desktop);
     if (DesktopWindow != NULL && Desktop == W32kGetInputDesktop())
         W32kRedrawChangedScreen(Desktop, DesktopWindow, DepthChanged);
@@ -1589,16 +1635,6 @@ W32kMoveClientUpdate(
     }
     W32kRgnFree(&Moved);
     W32kRgnFree(&Rest);
-}
-
-/* A new style leaves the frame to be painted along with the next part of the window that is */
-VOID
-W32kStyleChanged(
-    _Inout_ PW32K_WINDOW Window)
-{
-    ASSERT(W32kIsUserLockedExclusive());
-
-    Window->PaintFlags |= W32K_PAINT_NONCLIENT;
 }
 
 /* A window with WS_EX_COMPOSITED draws all of its children again when one of them moves or changes its place in the

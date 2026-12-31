@@ -582,6 +582,18 @@ static const WCHAR *get_gdi_font_subst( const WCHAR *from_name, int from_charset
     return NULL;
 }
 
+/* Every charset finds a substitute that is given for one alone */
+static const WCHAR *get_enum_font_subst( const WCHAR *from_name, int charset )
+{
+    const WCHAR *name = get_gdi_font_subst( from_name, charset, NULL );
+    struct gdi_font_subst *subst;
+
+    if (name || charset != DEFAULT_CHARSET) return name;
+    LIST_FOR_EACH_ENTRY( subst, &font_subst_list, struct gdi_font_subst, entry )
+        if (!facename_compare( subst->names, from_name, -1 )) return get_subst_to_name( subst );
+    return NULL;
+}
+
 static BOOL add_gdi_font_subst( const WCHAR *from_name, int from_charset, const WCHAR *to_name, int to_charset )
 {
     struct gdi_font_subst *subst;
@@ -912,7 +924,7 @@ static int remove_font( const WCHAR *file, DWORD flags )
         LIST_FOR_EACH_ENTRY_SAFE( face, face_next, &family->faces, struct gdi_font_face, entry )
         {
             if (!face->file) continue;
-            if (LOWORD(face->flags) != LOWORD(flags)) continue;
+            if (LOWORD(face->flags & ~ADDFONT_NOT_ENUM) != LOWORD(flags)) continue;
             if (!wcsicmp( face->file, file ))
             {
                 TRACE( "removing matching face %s refcount %d\n", debugstr_w(face->file), face->refcount );
@@ -1441,6 +1453,11 @@ static BOOL is_memory_face( const struct gdi_font_face *face )
     return !face->file && face->data_ptr;
 }
 
+static BOOL is_enumerated_face( const struct gdi_font_face *face )
+{
+    return !is_memory_face( face ) && !(face->flags & ADDFONT_NOT_ENUM);
+}
+
 static BOOL can_select_face( const struct gdi_font_face *face, FONTSIGNATURE fs, BOOL can_use_bitmap )
 {
     struct gdi_font_link *font_link;
@@ -1584,6 +1601,21 @@ static struct gdi_font_face *find_any_face( const LOGFONTW *lf, FONTSIGNATURE fs
     return NULL;
 }
 
+/* An unknown face with neither family nor weight gets the face of ANSI_VAR_FONT if that has its height */
+static struct gdi_font_face *find_default_bitmap_face( const LOGFONTW *lf, FONTSIGNATURE fs )
+{
+    static const WCHAR ms_sans_serifW[] = {'M','S',' ','S','a','n','s',' ','S','e','r','i','f',0};
+    struct gdi_font_family *family;
+    struct gdi_font_face *face;
+    LONG height;
+
+    if (!lf->lfFaceName[0] || lf->lfPitchAndFamily || lf->lfWeight != FW_DONTCARE || !lf->lfHeight) return NULL;
+    if (!(family = find_family_from_name( ms_sans_serifW ))) return NULL;
+    if (!(face = find_best_matching_face( family, lf, fs, TRUE )) || face->scalable) return NULL;
+    height = lf->lfHeight > 0 ? face->size.height : (LONG)face->size.internal_leading - (LONG)face->size.height;
+    return lf->lfHeight == height ? face : NULL;
+}
+
 static struct gdi_font_face *find_matching_face( const LOGFONTW *lf, CHARSETINFO *csi, BOOL can_use_bitmap,
                                                  BOOL *substituted, const WCHAR **orig_name )
 {
@@ -1626,6 +1658,7 @@ static struct gdi_font_face *find_matching_face( const LOGFONTW *lf, CHARSETINFO
         }
     }
 
+    if (can_use_bitmap && !want_vertical && (face = find_default_bitmap_face( lf, csi->fs ))) return face;
     if ((face = find_any_face( lf, csi->fs, can_use_bitmap, want_vertical ))) return face;
     if (csi->fs.fsCsb[0])
     {
@@ -2594,7 +2627,7 @@ static BOOL font_EnumFonts( PHYSDEV dev, LOGFONTW *lf, font_enum_proc proc, LPAR
 
     if (lf && lf->lfFaceName[0])
     {
-        const WCHAR *face_name = get_gdi_font_subst( lf->lfFaceName, charset, NULL );
+        const WCHAR *face_name = get_enum_font_subst( lf->lfFaceName, charset );
         const WCHAR *orig_name = NULL;
 
         TRACE( "facename = %s charset %d\n", debugstr_w(lf->lfFaceName), charset );
@@ -2613,7 +2646,7 @@ static BOOL font_EnumFonts( PHYSDEV dev, LOGFONTW *lf, font_enum_proc proc, LPAR
             if (!family_matches(family, face_name)) continue;
             LIST_FOR_EACH_ENTRY( face, get_family_face_list(family), struct gdi_font_face, entry )
             {
-                if (is_memory_face( face )) continue;
+                if (!is_enumerated_face( face )) continue;
                 if (!face_matches( family->family_name, face, face_name )) continue;
                 if (!enum_face_charsets( family, face, enum_charsets, count, proc, lparam, orig_name ))
                     return FALSE; /* enum_face_charsets() unlocked font_lock */
@@ -2626,7 +2659,7 @@ static BOOL font_EnumFonts( PHYSDEV dev, LOGFONTW *lf, font_enum_proc proc, LPAR
         WINE_RB_FOR_EACH_ENTRY( family, &family_name_tree, struct gdi_font_family, name_entry )
         {
             LIST_FOR_EACH_ENTRY( face, get_family_face_list(family), struct gdi_font_face, entry )
-                if (!is_memory_face( face )) break;
+                if (is_enumerated_face( face )) break;
             if (&face->entry == get_family_face_list(family)) continue;
             if (!enum_face_charsets( family, face, enum_charsets, count, proc, lparam, NULL ))
                 return FALSE; /* enum_face_charsets() unlocked font_lock */
@@ -4545,7 +4578,7 @@ BOOL GreExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *lprect,
     RECT rc;
     POINT to_top[3];
     POINT *deltas = NULL, width = {0, 0}, column_start = {0, 0};
-    BOOL column = FALSE, up;
+    BOOL column = FALSE, up, no_path;
     DC * dc = get_dc_ptr( hdc );
     INT breakRem;
     static int quietfixme = 0;
@@ -4592,6 +4625,9 @@ BOOL GreExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *lprect,
 
     if(!(tm.tmPitchAndFamily & TMPF_VECTOR)) /* Non-scalable fonts shouldn't be rotated */
         lf.lfEscapement = 0;
+
+    /* A bitmap font leaves nothing in a path, the box and the lines of its text included */
+    no_path = dc->Dc->PathOpen && !(tm.tmPitchAndFamily & TMPF_VECTOR);
 
     if ((dc->attr->graphics_mode == GM_COMPATIBLE) &&
         (dc->vport2WorldValid && dc->xformWorld2Vport.eM11 * dc->xformWorld2Vport.eM22 < 0))
@@ -4853,7 +4889,7 @@ BOOL GreExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *lprect,
                 }
 
                 if (flags & ETO_CLIPPED) intersect_rect( &text_box, &text_box, &rc );
-                if (!IsRectEmpty( &text_box ))
+                if (!IsRectEmpty( &text_box ) && !no_path)
                     W32kFontTextBackground( dc, &text_box );
             }
         }
@@ -4893,7 +4929,7 @@ done:
         }
 
 
-        if (lf.lfUnderline)
+        if (lf.lfUnderline && !no_path)
         {
             pts[0].x = x - (underlinePos + underlineWidth / 2) * sinEsc;
             pts[0].y = y - (underlinePos + underlineWidth / 2) * cosEsc;
@@ -4908,7 +4944,7 @@ done:
             W32kFontTextLine( dc, pts, 4 );
         }
 
-        if (lf.lfStrikeOut)
+        if (lf.lfStrikeOut && !no_path)
         {
             pts[0].x = x - (strikeoutPos + strikeoutWidth / 2) * sinEsc;
             pts[0].y = y - (strikeoutPos + strikeoutWidth / 2) * cosEsc;
@@ -5169,6 +5205,7 @@ static int add_font_resource( LPCWSTR file, DWORD flags )
         DWORD addfont_flags = ADDFONT_ALLOW_BITMAP | ADDFONT_ADD_RESOURCE;
 
         if (!(flags & FR_PRIVATE)) addfont_flags |= ADDFONT_ADD_TO_CACHE;
+        if (flags & FR_NOT_ENUM) addfont_flags |= ADDFONT_NOT_ENUM;
         W32kFontLock( &font_lock );
         if ((ret = font_funcs->add_font( file, addfont_flags ))) forget_realized_fonts();
         W32kFontUnlock( &font_lock );
@@ -5555,14 +5592,18 @@ static int remove_memory_font_faces( ULONG memory_id )
 BOOL GreRemoveFontMemResourceEx( HANDLE handle )
 {
     ULONG memory_id = (ULONG)(ULONG_PTR)handle;
-    int count = 0;
+    BOOL owned;
 
     if (!font_funcs || !memory_id || (ULONG_PTR)handle != memory_id) return FALSE;
     W32kFontLock( &font_lock );
-    if (W32kMemoryFontOwned( memory_id ) && (count = remove_memory_font_faces( memory_id )))
+    if ((owned = W32kMemoryFontOwned( memory_id )))
+    {
+        /* None is left of a font whose faces were all loaded already */
+        remove_memory_font_faces( memory_id );
         W32kUmfdRemoveMemoryFont( memory_id );
+    }
     W32kFontUnlock( &font_lock );
-    return count != 0;
+    return owned;
 }
 
 void GreRemoveProcessMemoryFonts( HANDLE process_id )
@@ -5704,7 +5745,7 @@ BOOL GreGetFontFileData( DWORD instance_id, DWORD file_index, UINT64 *offset,
 BOOL GreGetFontFileInfo( DWORD instance_id, DWORD file_index, struct font_fileinfo *info,
                                   SIZE_T size, SIZE_T *needed )
 {
-    SIZE_T required_size = 0;
+    SIZE_T i, required_size = 0;
     struct gdi_font *font;
     BOOL ret = FALSE;
 
@@ -5712,13 +5753,16 @@ BOOL GreGetFontFileInfo( DWORD instance_id, DWORD file_index, struct font_filein
 
     if ((font = get_font_from_handle( instance_id )))
     {
-        required_size = sizeof(*info) + lstrlenW( font->file ) * sizeof(WCHAR);
+        const WCHAR *path = font->file;
+
+        if (!wcsncmp( path, nt_prefixW, ARRAY_SIZE(nt_prefixW) )) path += ARRAY_SIZE(nt_prefixW);
+        required_size = sizeof(*info) + lstrlenW( path ) * sizeof(WCHAR);
         if (required_size <= size)
         {
             info->writetime = font->writetime;
             info->size.QuadPart = font->data_size;
-            /* FIXME: the path is the NT path the font was loaded from; Windows reports the upper-case DOS path */
-            lstrcpyW( info->path, font->file );
+            for (i = 0; path[i]; i++) info->path[i] = RtlUpcaseUnicodeChar( path[i] );
+            info->path[i] = 0;
             ret = TRUE;
         }
         else RtlSetLastWin32Error( ERROR_INSUFFICIENT_BUFFER );

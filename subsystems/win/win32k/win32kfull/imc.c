@@ -23,9 +23,16 @@
 #include "userp.h"
 #include "placement.h"
 
-/* Wine's NtUserInputContextClientPtr and NtUserInputContextThreadId, which imm32 passes */
-#define W32K_INPUT_CONTEXT_CLIENT_PTR 0
+/* What NtUserQueryInputContext tells: InputContextInfoClass, and the data of imm32 for the process it belongs to */
+#define W32K_INPUT_CONTEXT_PROCESS_ID 0
 #define W32K_INPUT_CONTEXT_THREAD_ID 1
+#define W32K_INPUT_CONTEXT_IME_WINDOW 2
+#define W32K_INPUT_CONTEXT_DEFAULT 3
+#define W32K_INPUT_CONTEXT_CLIENT_PTR 0x10000
+
+/* What NtUserUpdateInputContext sets */
+#define W32K_INPUT_CONTEXT_SET_CLIENT_PTR 0
+#define W32K_INPUT_CONTEXT_SET_IME_WINDOW 1
 
 /* IACE_CHILDREN, IACE_DEFAULT and IACE_IGNORENOCONTEXT of imm.h */
 #define W32K_IACE_CHILDREN 0x0001
@@ -217,6 +224,11 @@ NtUserCreateInputContext(
         W32kSetLastError(ERROR_ACCESS_DENIED);
         return NULL;
     }
+    if (ClientPtr == 0)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
     W32kEnterUserExclusive();
     Status = W32kEnsureThreadState(W32Thread);
     if (!NT_SUCCESS(Status))
@@ -272,11 +284,19 @@ NtUserUpdateInputContext(
     }
     switch (Attribute)
     {
-        case W32K_INPUT_CONTEXT_CLIENT_PTR:
+        case W32K_INPUT_CONTEXT_SET_CLIENT_PTR:
+            if (Context->ClientPtr != 0)
+            {
+                W32kSetLastError(ERROR_ALREADY_INITIALIZED);
+                Result = FALSE;
+                break;
+            }
             Context->ClientPtr = Value;
             break;
+        case W32K_INPUT_CONTEXT_SET_IME_WINDOW:
+            /* TODO: the IME window in use, which nothing reads yet */
+            break;
         default:
-            /* TODO: the other input context attributes, such as the IME window in use */
             Result = FALSE;
             break;
     }
@@ -291,6 +311,7 @@ NtUserQueryInputContext(
     _In_ UINT Attribute)
 {
     PW32K_INPUT_CONTEXT Context;
+    PW32K_QUEUE Queue;
     ULONG_PTR Result = 0;
 
     PAGED_CODE();
@@ -307,8 +328,18 @@ NtUserQueryInputContext(
             case W32K_INPUT_CONTEXT_THREAD_ID:
                 Result = HandleToULong(PsGetThreadId(Context->Thread->Thread));
                 break;
+            case W32K_INPUT_CONTEXT_PROCESS_ID:
+                Result = HandleToULong(PsGetThreadProcessId(Context->Thread->Thread));
+                break;
+            case W32K_INPUT_CONTEXT_IME_WINDOW:
+                Result = (ULONG_PTR)W32kDefaultImeWindow(Context->Thread);
+                break;
+            case W32K_INPUT_CONTEXT_DEFAULT:
+                Queue = W32kThreadQueue(Context->Thread);
+                Result = Queue != NULL ? (ULONG_PTR)Queue->DefaultInputContext : 0;
+                break;
             default:
-                /* TODO: the other input context attributes */
+                W32kSetLastError(ERROR_INVALID_PARAMETER);
                 break;
         }
     }

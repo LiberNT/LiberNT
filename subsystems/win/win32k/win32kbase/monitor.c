@@ -10,6 +10,7 @@
 #include <ntddvdeo.h>
 #include <ntstrsafe.h>
 #include <d3dkmthk.h>
+#include <libernt/displayrotate.h>
 #include "dxgk/wddm_bridge.h"
 
 #define W32K_TAG_DISPLAY_MODES 'jK3W'
@@ -800,6 +801,64 @@ W32kGetMonitorRectsLocked(
     *Monitor = W32kMonitorViews[Index].Monitor;
     *Work = W32kMonitorViews[Index].Work;
     return TRUE;
+}
+
+static
+ULONG
+W32kCurrentOrientation(
+    _In_ PW32K_PDEV Pdev)
+{
+    return (Pdev->DevMode.dmFields & DM_DISPLAYORIENTATION) ? Pdev->DevMode.dmDisplayOrientation : DMDO_DEFAULT;
+}
+
+static
+ULONG
+W32kTurnOfMonitor(
+    _In_ ULONG Index)
+{
+    ULONG Turn;
+
+    ASSERT(W32kIsUserLocked());
+    ASSERT(Index < W32kMonitorCount);
+
+    W32kAcquireDynamicModeChangeLockShared();
+    Turn = W32kCurrentOrientation(W32kMonitors[Index]->Pdev);
+    W32kReleaseDynamicModeChangeLockShared();
+    ASSERT(Turn <= DISPLAY_TURN_MASK);
+    return Turn & DISPLAY_TURN_MASK;
+}
+
+/* The number of displays on the desktop, and the DMDO_ value of each, two bits a display */
+ULONG
+NTAPI
+W32kGetDisplayTurnsLocked(
+    _Out_ PULONG Turns)
+{
+    ULONG Index;
+
+    ASSERT(W32kIsUserLocked());
+
+    *Turns = 0;
+    for (Index = 0; Index < min(W32kMonitorCount, sizeof(*Turns) * 4); Index++)
+        *Turns |= W32kTurnOfMonitor(Index) << (2 * Index);
+    return W32kMonitorCount;
+}
+
+ULONG
+NTAPI
+W32kGetDisplayTurnLocked(
+    _In_ PCWSTR Device)
+{
+    ULONG Index;
+
+    ASSERT(W32kIsUserLocked());
+
+    for (Index = 0; Index < W32kMonitorCount; Index++)
+    {
+        if (wcscmp(W32kMonitorViews[Index].Device, Device) == 0)
+            return W32kTurnOfMonitor(Index);
+    }
+    return DMDO_DEFAULT;
 }
 
 /* The rectangle of a display's monitor while the display is on the desktop */
@@ -1764,14 +1823,6 @@ W32kInitDisplayMode(
     Mode->dmDriverExtra = 0;
 }
 
-static
-ULONG
-W32kCurrentOrientation(
-    _In_ PW32K_PDEV Pdev)
-{
-    return (Pdev->DevMode.dmFields & DM_DISPLAYORIENTATION) ? Pdev->DevMode.dmDisplayOrientation : DMDO_DEFAULT;
-}
-
 VOID
 W32kCurrentDisplaySettings(
     _In_ PW32K_DISPLAY_SNAPSHOT Snapshot,
@@ -2112,6 +2163,12 @@ W32kFullDisplayMode(
         W32kCurrentDisplaySettings(Snapshot, Full);
         W32kMergeDisplayMode(Requested, Full);
         ASSERT((Full->dmFields & W32K_DISPLAY_SETTINGS_FIELDS) == W32K_DISPLAY_SETTINGS_FIELDS);
+        if (W32kMatchDisplayMode(Snapshot->Pdev, Full))
+            return TRUE;
+        if ((Requested->dmFields & DM_DISPLAYORIENTATION) || !(Requested->dmFields & (DM_PELSWIDTH | DM_PELSHEIGHT)))
+            return FALSE;
+        /* A size that names no orientation takes any the display has it in when it does not have it in the current one */
+        Full->dmFields &= ~DM_DISPLAYORIENTATION;
         return W32kMatchDisplayMode(Snapshot->Pdev, Full);
     }
     if (!W32kRegistryDisplaySettings(Snapshot->Pdev, Full))
@@ -2209,15 +2266,16 @@ W32kStoredDisplayAttach(
  * of the monitors that every one of them follows: the callbacks they get call
  * out, so the list is not walked across them.
  */
+/* The desktops of one window station, or of every window station of the session */
+static
 ULONG
-NTAPI
-W32kSnapshotDisplayDesktopsLocked(
+W32kSnapshotDesktopsLocked(
+    _In_opt_ PW32K_WINSTA WindowStation,
+    _In_ PW32K_DESKTOP Input,
     _Outptr_result_maybenull_ PW32K_DESKTOP **Desktops,
     _Out_ PW32K_DESKTOP *Fallback)
 {
-    PW32K_WINSTA WindowStation;
     PW32K_DESKTOP Desktop;
-    PW32K_DESKTOP Input;
     PLIST_ENTRY Entry;
     ULONG Count = 0;
 
@@ -2226,11 +2284,7 @@ W32kSnapshotDisplayDesktopsLocked(
 
     *Desktops = NULL;
     *Fallback = NULL;
-    Input = W32kGetInputDesktop();
-    if (Input == NULL)
-        return 0;
-    WindowStation = Input->WindowStation;
-    for (Entry = WindowStation->Desktops.Flink; Entry != &WindowStation->Desktops; Entry = Entry->Flink)
+    for (Entry = W32kSession.Desktops.Flink; Entry != &W32kSession.Desktops; Entry = Entry->Flink)
         Count++;
     ASSERT(Count != 0);
     *Desktops = ExAllocatePoolWithTag(PagedPool, Count * sizeof(PW32K_DESKTOP), W32K_TAG_DISPLAY_CHANGE);
@@ -2243,16 +2297,35 @@ W32kSnapshotDisplayDesktopsLocked(
         return 1;
     }
     Count = 0;
-    for (Entry = WindowStation->Desktops.Flink; Entry != &WindowStation->Desktops; Entry = Entry->Flink)
+    for (Entry = W32kSession.Desktops.Flink; Entry != &W32kSession.Desktops; Entry = Entry->Flink)
     {
-        Desktop = CONTAINING_RECORD(Entry, W32K_DESKTOP, WindowStationLink);
-        ASSERT(Desktop->WindowStation == WindowStation);
-        if (Desktop->FullState == NULL)
+        Desktop = CONTAINING_RECORD(Entry, W32K_DESKTOP, SessionLink);
+        ASSERT(Desktop->WindowStation != NULL);
+        if (Desktop->FullState == NULL || (WindowStation != NULL && Desktop->WindowStation != WindowStation))
             continue;
         ObReferenceObject(Desktop);
         (*Desktops)[Count++] = Desktop;
     }
     return Count;
+}
+
+ULONG
+NTAPI
+W32kSnapshotDisplayDesktopsLocked(
+    _Outptr_result_maybenull_ PW32K_DESKTOP **Desktops,
+    _Out_ PW32K_DESKTOP *Fallback)
+{
+    PW32K_DESKTOP Input = W32kGetInputDesktop();
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    *Desktops = NULL;
+    *Fallback = NULL;
+    if (Input == NULL)
+        return 0;
+    ASSERT(Input->WindowStation != NULL);
+    return W32kSnapshotDesktopsLocked(Input->WindowStation, Input, Desktops, Fallback);
 }
 
 VOID
@@ -2281,6 +2354,7 @@ W32kFinishLayoutChange(
 {
     PW32K_DESKTOP *Desktops = NULL;
     PW32K_DESKTOP Fallback = NULL;
+    PW32K_DESKTOP Input;
     PW32K_PDEV Primary;
     ULONG BitsPerPixel;
     LONG Width;
@@ -2304,9 +2378,10 @@ W32kFinishLayoutChange(
     W32kReleaseDynamicModeChangeLockShared();
     W32kFitCursorToScreen();
     Count = 0;
-    if (W32kFullCallbacks.DisplayModeChanged != NULL)
+    Input = W32kGetInputDesktop();
+    if (W32kFullCallbacks.DisplayModeChanged != NULL && Input != NULL)
     {
-        Count = W32kSnapshotDisplayDesktopsLocked(&Desktops, &Fallback);
+        Count = W32kSnapshotDesktopsLocked(NULL, Input, &Desktops, &Fallback);
         for (Index = 0; Index < Count; Index++)
             W32kFullCallbacks.DisplayModeChanged(Desktops[Index], BitsPerPixel, BitsPerPixel != Change->OldDepth, (ULONG)Width,
                                                 (ULONG)Height, Change->Old);
@@ -2673,6 +2748,7 @@ NtUserChangeDisplaySettings(
     WCHAR NameBuffer[W32K_DISPLAY_NAME_CHARS];
     UNICODE_STRING Name;
     DEVMODEW Requested;
+    BOOLEAN OnInputDesktop;
     NTSTATUS Status = STATUS_SUCCESS;
     WORD Size = 0;
     WORD Extra = 0;
@@ -2710,6 +2786,14 @@ NtUserChangeDisplaySettings(
             return DISP_CHANGE_BADMODE;
         Requested.dmSize = (WORD)min(Size, sizeof(Requested));
         Requested.dmDriverExtra = 0;
+    }
+    if (!(Flags & CDS_NORESET))
+    {
+        W32kEnterUserShared();
+        OnInputDesktop = W32kIsOnInputDesktop();
+        W32kLeaveUser();
+        if (!OnInputDesktop)
+            return DISP_CHANGE_FAILED;
     }
     return W32kChangeDisplayMode(&Name, UserMode != NULL ? &Requested : NULL, Flags);
 }

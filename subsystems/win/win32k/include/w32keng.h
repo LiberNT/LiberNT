@@ -72,6 +72,9 @@ typedef struct _W32K_PALETTE
 } W32K_PALETTE;
 
 #define W32K_PALETTE_LOGICAL 0x00000001UL
+/* The black and white of a monochrome bitmap, which has no color table of its own */
+#define W32K_PALETTE_MONO_DDB 0x00000002UL
+#define W32K_PALETTE_SOLID_COLOR 0x00000004UL
 
 #define W32K_PALETTE_OF(ppalo) CONTAINING_RECORD((ppalo), W32K_PALETTE, PalObj)
 
@@ -183,6 +186,7 @@ typedef struct _W32K_STRING
     STROBJ StrObj;
     GLYPHPOS *Glyphs;
     ULONG Next;
+    PW32K_PALETTE Palette;
 } W32K_STRING, *PW32K_STRING;
 
 #define W32K_STRING_OF(pstro) CONTAINING_RECORD((pstro), W32K_STRING, StrObj)

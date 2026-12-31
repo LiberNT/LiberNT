@@ -378,6 +378,12 @@ static PW32K_WINDOW ChangedWindow;
 VOID W32kCompositionWindowChanged(PW32K_WINDOW Window) { ChangedWindow = Window; }
 BOOLEAN NTAPI W32kDCompositionHasPending(VOID) { return CommitPending; }
 ULONG NTAPI W32kDCompositionQueryWindowTargets(HWND TopLevel) { (VOID)TopLevel; return 0; }
+ULONG NTAPI W32kGetDisplayTurnsLocked(PULONG Turns)
+{
+    *Turns = DMDO_90 << 2;
+    return 2;
+}
+
 VOID NTAPI W32kGetCursorPosition(PPOINT Position)
 {
     Position->x = 5;
@@ -1057,6 +1063,7 @@ static VOID TestFrames(VOID)
     HOST_CHECK(Frame.Header.Magic == DWM_FRAME_MAGIC && Frame.Header.BufBytes == DWM_FRAME_BYTES);
     HOST_CHECK(Frame.Header.WinArrayBase == DWM_WINARRAY_BASE);
     HOST_CHECK(Frame.Header.ScreenW == 640 && Frame.Header.ScreenH == 480);
+    HOST_CHECK_MSG(Frame.Header.Displays == 2 && Frame.Header.Turns == DMDO_90 << 2, "the frame does not say how the displays are turned");
     HOST_CHECK(Frame.Header.PointerX == 5 && Frame.Header.PointerY == 6);
     HOST_CHECK_MSG(Frame.Header.Count == 1, "a backing never drawn is published (%lu windows)", (unsigned long)Frame.Header.Count);
     HOST_CHECK(Frame.Header.FullDamage && Frame.Header.Dirty && DamageIs(0, 0, 640, 480));

@@ -3423,6 +3423,13 @@ static UINT freetype_get_glyph_outline( struct gdi_font *font, UINT glyph, UINT 
         }
         lpgm->gmBlackBoxX = max( (ink.xMax - ink.xMin) >> 6, 1 );
         lpgm->gmBlackBoxY = max( (ink.yMax - ink.yMin) >> 6, 1 );
+        if (!matrices || (!tategaki && matrices[matrix_vert].xx > 0 && !matrices[matrix_vert].xy && !matrices[matrix_vert].yx))
+        {
+            /* The widths of an upright glyph measure the same pixels as its black box */
+            abc->abcC += abc->abcA + (INT)abc->abcB - (ink.xMin >> 6) - (INT)lpgm->gmBlackBoxX;
+            abc->abcA = ink.xMin >> 6;
+            abc->abcB = lpgm->gmBlackBoxX;
+        }
         bbox = ink;
     }
 
@@ -3493,6 +3500,79 @@ static UINT freetype_get_glyph_outline( struct gdi_font *font, UINT glyph, UINT 
         FIXME("Unsupported format %d\n", format);
 	return GDI_ERROR;
     }
+}
+
+static USHORT get_cmap_word( const BYTE *cmap, FT_ULong size, FT_ULong offset )
+{
+    assert( offset + 2 <= size );
+    return (cmap[offset] << 8) | cmap[offset + 1];
+}
+
+/* the range of a Microsoft subtable of format 0 or 4 spans its segments, codes mapped to glyph 0 included */
+static BOOL get_cmap_subtable_range( const BYTE *cmap, FT_ULong size, WCHAR *first, WCHAR *last )
+{
+    FT_ULong count, i, record, sub_offset, format, segments, start, end, offset = 0;
+    BOOL found = FALSE;
+
+    if (size < 4) return FALSE;
+    count = get_cmap_word( cmap, size, 2 );
+    if (4 + count * 8 > size) return FALSE;
+    for (i = 0; i < count; i++)
+    {
+        record = 4 + i * 8;
+        if (get_cmap_word( cmap, size, record ) != 3) continue;
+        sub_offset = ((FT_ULong)get_cmap_word( cmap, size, record + 4 ) << 16) | get_cmap_word( cmap, size, record + 6 );
+        if (get_cmap_word( cmap, size, record + 2 ) == 1)
+        {
+            offset = sub_offset;
+            break;
+        }
+        if (!get_cmap_word( cmap, size, record + 2 ) && !offset) offset = sub_offset;
+    }
+    if (!offset || offset > size - 2) return FALSE;
+
+    format = get_cmap_word( cmap, size, offset );
+    if (!format)
+    {
+        if (size - offset < 6 + 256) return FALSE;
+        for (i = 0; i < 256; i++)
+        {
+            if (!cmap[offset + 6 + i]) continue;
+            if (!found) *first = i;
+            *last = i;
+            found = TRUE;
+        }
+    }
+    else if (format == 4)
+    {
+        if (size - offset < 14) return FALSE;
+        segments = get_cmap_word( cmap, size, offset + 6 ) & ~1u;
+        if (size - offset < 16 + 2 * segments) return FALSE;
+        for (i = 0; i < segments; i += 2)
+        {
+            end = get_cmap_word( cmap, size, offset + 14 + i );
+            start = get_cmap_word( cmap, size, offset + 16 + segments + i );
+            if (start > 0xfffe) break;
+            if (!found) *first = start;
+            *last = min( end, 0xfffe );
+            found = TRUE;
+        }
+    }
+    return found;
+}
+
+static BOOL get_cmap_range( FT_Face face, WCHAR *first, WCHAR *last )
+{
+    FT_ULong size = 0;
+    BYTE *cmap;
+    BOOL ret;
+
+    if (pFT_Load_Sfnt_Table( face, FT_MAKE_TAG('c','m','a','p'), 0, NULL, &size ) || size < 4) return FALSE;
+    if (!(cmap = malloc( size ))) return FALSE;
+    ret = !pFT_Load_Sfnt_Table( face, FT_MAKE_TAG('c','m','a','p'), 0, cmap, &size ) &&
+          get_cmap_subtable_range( cmap, size, first, last );
+    free( cmap );
+    return ret;
 }
 
 /*************************************************************
@@ -3740,8 +3820,11 @@ static BOOL freetype_set_outline_text_metrics( struct gdi_font *font )
     }
     else
     {
-        TM.tmFirstChar = pOS2->usFirstCharIndex; /* Should be the first char in the cmap */
-        TM.tmLastChar = pOS2->usLastCharIndex;   /* Should be min(cmap_last, os2_last) */
+        if (!get_cmap_range( ft_face, &TM.tmFirstChar, &TM.tmLastChar ))
+        {
+            TM.tmFirstChar = pOS2->usFirstCharIndex;
+            TM.tmLastChar = pOS2->usLastCharIndex;
+        }
 
         if(pOS2->usFirstCharIndex <= 1)
             TM.tmBreakChar = pOS2->usFirstCharIndex + 2;
@@ -3894,8 +3977,16 @@ static BOOL freetype_get_char_width_info( struct gdi_font *font, struct char_wid
     if ((pHori = pFT_Get_Sfnt_Table(ft_face, ft_sfnt_hhea)))
     {
         FT_Fixed em_scale = get_em_scale( font );
-        info->lsb = (SHORT)pFT_MulFix(pHori->min_Left_Side_Bearing,  em_scale);
-        info->rsb = (SHORT)pFT_MulFix(pHori->min_Right_Side_Bearing, em_scale);
+        FT_Pos lsb = pHori->min_Left_Side_Bearing, rsb = pHori->min_Right_Side_Bearing;
+
+        if (font->fake_italic)
+        {
+            /* FIXME: the slant is measured between 0.3388 and 0.3411, not known exactly */
+            lsb -= pFT_MulFix( labs( pHori->Descender ), 0x5700 );
+            rsb -= pFT_MulFix( labs( pHori->Ascender ), 0x5700 );
+        }
+        info->lsb = (SHORT)pFT_MulFix( lsb, em_scale );
+        info->rsb = (SHORT)pFT_MulFix( rsb, em_scale );
         return TRUE;
     }
     return FALSE;

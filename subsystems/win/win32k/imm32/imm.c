@@ -1036,7 +1036,7 @@ static struct imc *create_input_context( HIMC default_imc )
 
     if (!default_imc)
         new_context->handle = NtUserCreateInputContext((UINT_PTR)new_context);
-    else if (NtUserUpdateInputContext(default_imc, NtUserInputContextClientPtr, (UINT_PTR)new_context))
+    else if (NtUserUpdateInputContext(default_imc, NtUserUpdateInputContextClientPtr, (UINT_PTR)new_context))
         new_context->handle = default_imc;
     if (!new_context->handle)
     {
@@ -1066,7 +1066,13 @@ static struct imc *get_imc_data( HIMC handle )
 static struct imc *default_input_context(void)
 {
     UINT *himc = &NtUserGetThreadInfo()->default_imc;
-    if (!*himc) *himc = (UINT_PTR)NtUserCreateInputContext( 0 );
+    struct imc *imc;
+
+    if (!*himc)
+    {
+        if ((imc = create_input_context( 0 ))) *himc = HandleToUlong( imc->handle );
+        return imc;
+    }
     return get_imc_data( (HIMC)(UINT_PTR)*himc );
 }
 

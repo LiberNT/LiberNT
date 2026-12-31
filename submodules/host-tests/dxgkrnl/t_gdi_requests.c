@@ -52,7 +52,7 @@ DxgkpDispatchBufferedIoctl(PIRP Irp, PIO_STACK_LOCATION Stack)
 }
 
 BOOLEAN
-DxgkVidPnGetSourcePrimarySize(PDXGKRNL_ADAPTER a, D3DDDI_VIDEO_PRESENT_SOURCE_ID Source, PULONG Width, PULONG Height)
+DxgkVidPnGetSourceDesktopSize(PDXGKRNL_ADAPTER a, D3DDDI_VIDEO_PRESENT_SOURCE_ID Source, PULONG Width, PULONG Height)
 {
     (void)a; (void)Source; (void)Width; (void)Height;
     return FALSE;

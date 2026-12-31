@@ -1398,6 +1398,7 @@ HMETAFILE WINAPI CloseMetaFile( HDC hdc )
 {
     struct metadc *metadc;
     DWORD bytes_written;
+    HANDLE kept = NULL;
     HMETAFILE hmf;
 
     TRACE( "(%p)\n", hdc );
@@ -1417,9 +1418,17 @@ HMETAFILE WINAPI CloseMetaFile( HDC hdc )
         return FALSE;
     }
 
+    if (metadc->hFile)
+    {
+        kept = MF_ReopenForReading( metadc->hFile );
+        metadc->hFile = 0;
+    }
+
     /* Now allocate a global handle for the metafile */
     hmf = MF_Create_HMETAFILE( metadc->mh );
     if (hmf) metadc->mh = NULL;  /* So it won't be deleted */
+    if (kept && hmf) MF_KeepFile( hmf, kept );
+    else if (kept) CloseHandle( kept );
     metadc_free( metadc );
     return hmf;
 }

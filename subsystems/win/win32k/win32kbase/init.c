@@ -164,6 +164,41 @@ W32kIsInputDesktop(
     return Input == NULL || Input == Desktop;
 }
 
+/* Programs know these atoms by number: each takes the next free one of a new table, from 0xC001 on */
+static const PCWSTR W32kFixedGlobalAtoms[] =
+{
+    L"StdExit", L"StdNewDocument", L"StdOpenDocument", L"StdEditDocument", L"StdNewfromTemplate", L"StdCloseDocument",
+    L"StdShowItem", L"StdDoVerbItem", L"System", L"OLEsystem", L"StdDocumentName", L"Protocols", L"Topics", L"Formats",
+    L"Status", L"EditEnvItems", L"True", L"False", L"Change", L"Save", L"Close", L"MSDraw", L"CC32SubclassInfo"
+};
+
+NTSTATUS
+NTAPI
+W32kAddFixedAtoms(
+    _Inout_ PVOID Table,
+    _In_reads_(Count) const PCWSTR *Names,
+    _In_ ULONG Count)
+{
+    ULONG Index;
+    RTL_ATOM Atom;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Table != NULL);
+
+    for (Index = 0; Index < Count; Index++)
+    {
+        Status = RtlAddAtomToAtomTable(Table, (PWSTR)Names[Index], &Atom);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        ASSERT(Atom == 0xC001 + Index);
+        Status = RtlPinAtomInAtomTable(Table, Atom);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 NTAPI
 W32kBaseInitialize(
@@ -195,8 +230,12 @@ W32kBaseInitialize(
         return Status;
     ExInitializeFastMutex(&W32kSession.PowerRequestLock);
     InitializeListHead(&W32kSession.PowerRequests);
+    InitializeListHead(&W32kSession.Desktops);
     W32kSession.DisplayState = PowerMonitorOn;
     Status = RtlCreateAtomTable(0, (PRTL_ATOM_TABLE *)&W32kSession.AtomTable);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = W32kAddFixedAtoms(W32kSession.AtomTable, W32kFixedGlobalAtoms, RTL_NUMBER_OF(W32kFixedGlobalAtoms));
     if (!NT_SUCCESS(Status))
         return Status;
 

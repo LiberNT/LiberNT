@@ -12,6 +12,7 @@ host_c_test(NAME win32k.defer_window_pos SOURCE t_defer_window_pos.c COMPONENT w
 host_c_test(NAME win32k.window_owner_tree SOURCE t_window_owner_tree.c COMPONENT win32kfull
     SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/region.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/threadlock.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kfull/ownertree.c)
 host_c_test(NAME win32k.monitor SOURCE t_monitor.c COMPONENT win32kbase)
+host_c_test(NAME win32k.turned_config SOURCE t_turned_config.c COMPONENT win32kbase)
 host_c_test(NAME win32k.session_start SOURCE t_session_start.c COMPONENT win32kbase)
 host_c_test(NAME win32k.defwnd SOURCE t_defwnd.c COMPONENT win32kfull)
 host_c_test(NAME win32k.dce SOURCE t_dce.c COMPONENT win32kfull SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/region.c)
@@ -20,6 +21,7 @@ host_c_test(NAME win32k.font_dc SOURCE t_font_dc.c COMPONENT win32kfull SOURCES 
 host_c_test(NAME win32k.font_gsub_oom SOURCE t_font_gsub_oom.c COMPONENT win32kfull)
 host_c_test(NAME win32k.glyph_metrics SOURCE t_glyph_metrics.c COMPONENT win32kfull)
 host_c_test(NAME win32k.window_picture SOURCE t_window_picture.c COMPONENT win32kfull)
+host_c_test(NAME win32k.get_pixel SOURCE t_get_pixel.c COMPONENT win32kfull SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/eng/engpal.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/eng/engsurf.c)
 host_c_test(NAME win32k.bezier_points SOURCE t_bezier_points.c COMPONENT win32kfull OPTIONS -fsanitize=shift -fsanitize-trap=shift)
 host_c_test(NAME win32k.palette_format SOURCE t_palette_format.c COMPONENT win32kbase)
 host_c_test(NAME win32k.dib_section SOURCE t_dib_section.c COMPONENT win32kfull SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kfull/gdi/dibinfo.c)

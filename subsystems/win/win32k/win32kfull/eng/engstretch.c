@@ -394,6 +394,7 @@ W32kEngStretch(
     _In_opt_ const POINTL *MaskPoint,
     _In_ ULONG Mode,
     _In_opt_ BRUSHOBJ *Brush,
+    _In_opt_ const POINTL *BrushOrigin,
     _In_ ROP4 Rop4,
     _In_ BOOLEAN Dib)
 {
@@ -495,9 +496,9 @@ W32kEngStretch(
                 }
                 if (Brush != NULL && W32kRopUsesPattern(Rop3))
                 {
-                    if (W32kEngBrushTransparent(Brush, NULL, X, Y))
+                    if (W32kEngBrushTransparent(Brush, BrushOrigin, X, Y))
                         continue;
-                    Pattern = W32kEngBrushColor(Brush, NULL, X, Y);
+                    Pattern = W32kEngBrushColor(Brush, BrushOrigin, X, Y);
                 }
                 if (W32kRopUsesSource(Rop3))
                 {
@@ -535,9 +536,8 @@ EngStretchBltROP(
 {
     /* TODO: the color adjustment of HALFTONE */
     UNREFERENCED_PARAMETER(Adjustment);
-    UNREFERENCED_PARAMETER(HalftoneOrigin);
-    return W32kEngStretch(Target, Source, Mask, Clip, Xlate, TargetRect, SourceRect, MaskPoint, Mode, Brush, Rop4,
-                          FALSE);
+    return W32kEngStretch(Target, Source, Mask, Clip, Xlate, TargetRect, SourceRect, MaskPoint, Mode, Brush,
+                          HalftoneOrigin, Rop4, FALSE);
 }
 
 ENGAPI
@@ -610,15 +610,15 @@ EngTransparentBlt(
 }
 
 static
-UCHAR
-W32kBlendChannel(
+ULONG
+W32kBlendOver(
     _In_ ULONG Source,
     _In_ ULONG Destination,
-    _In_ ULONG InverseAlpha)
+    _In_ ULONG Alpha)
 {
-    ULONG Value = Source + (Destination * InverseAlpha + 127) / 255;
+    ULONG Value = Source + (Destination * (255 - Alpha) + 127) / 255;
 
-    return (UCHAR)min(Value, 255);
+    return min(Value, 255);
 }
 
 static
@@ -628,21 +628,35 @@ W32kBlendPixel(
     _In_ ULONG Destination,
     _In_ const BLENDFUNCTION *Function)
 {
-    ULONG Constant = Function->SourceConstantAlpha;
-    ULONG Channels[4], Alpha, Inverse, Index, Result = 0;
+    ULONG Constant = Function->SourceConstantAlpha, Alpha = 0, Index, Result = 0;
+    BOOLEAN PerPixel = (Function->AlphaFormat & AC_SRC_ALPHA) != 0;
 
-    for (Index = 0; Index < 4; Index++)
-        Channels[Index] = (((Source >> (Index * 8)) & 0xFF) * Constant + 127) / 255;
+    if (PerPixel)
+        Alpha = ((Source >> 24) * Constant + 127) / 255;
+    for (Index = 0; Index < 32; Index += 8)
+    {
+        ULONG From = (Source >> Index) & 0xFF, To = (Destination >> Index) & 0xFF;
 
-    if (Function->AlphaFormat & AC_SRC_ALPHA)
-        Alpha = Channels[3];
-    else
-        Alpha = Constant;
-    Inverse = 255 - Alpha;
-
-    for (Index = 0; Index < 4; Index++)
-        Result |= (ULONG)W32kBlendChannel(Channels[Index], (Destination >> (Index * 8)) & 0xFF, Inverse) << (Index * 8);
+        /* A constant alpha rounds the sum of both parts, not each of them */
+        if (PerPixel)
+            To = W32kBlendOver((From * Constant + 127) / 255, To, Alpha);
+        else
+            To = (From * Constant + To * (255 - Constant) + 127) / 255;
+        ASSERT(To <= 255);
+        Result |= To << Index;
+    }
     return Result;
+}
+
+static
+BOOLEAN
+W32kIsBgrPalette(
+    _In_ const W32K_PALETTE *Palette)
+{
+    if (Palette->Mode == PAL_BGR)
+        return TRUE;
+    return Palette->Mode == PAL_BITFIELDS && Palette->Red == 0x00FF0000 && Palette->Green == 0x0000FF00 &&
+           Palette->Blue == 0x000000FF;
 }
 
 ENGAPI
@@ -661,8 +675,8 @@ EngAlphaBlend(
     PW32K_XLATE Palettes = NULL;
     RECTL Bounds, Rect;
     ULONG State = 0;
-    LONG X, Y;
-    BOOLEAN Direct;
+    LONG X, Y, Shift = 0;
+    BOOLEAN Direct, Coarse;
 
     if (!W32kIsDrawable(Target) || !W32kIsDrawable(Source) || TargetRect == NULL || SourceRect == NULL || Blend == NULL)
         return FALSE;
@@ -670,22 +684,32 @@ EngAlphaBlend(
         return FALSE;
     if ((Blend->BlendFunction.AlphaFormat & AC_SRC_ALPHA) && Source->iBitmapFormat != BMF_32BPP)
         return FALSE;
-    Direct = Target->iBitmapFormat == BMF_32BPP || Target->iBitmapFormat == BMF_24BPP;
-    if (!Direct)
-    {
-        if (Xlate == NULL)
-            return FALSE;
+    if (Xlate != NULL)
         Palettes = CONTAINING_RECORD(Xlate, W32K_XLATE, XlateObj);
-        if (Palettes->SourcePalette == NULL || Palettes->DestinationPalette == NULL)
-            return FALSE;
-    }
+    /* Only the usual byte order blends pixel by pixel and keeps an alpha; other masks go through RGB and leave the rest of a
+     * pixel zero */
+    Direct = Target->iBitmapFormat == BMF_24BPP ||
+             (Target->iBitmapFormat == BMF_32BPP && (Palettes == NULL || Palettes->DestinationPalette == NULL ||
+                                                     W32kIsBgrPalette(Palettes->DestinationPalette)));
+    if (!Direct && (Palettes == NULL || Palettes->SourcePalette == NULL || Palettes->DestinationPalette == NULL))
+        return FALSE;
+    Coarse = Target->iBitmapFormat == BMF_4BPP || Target->iBitmapFormat == BMF_8BPP;
     if (TargetRect->left > TargetRect->right || TargetRect->top > TargetRect->bottom)
         return FALSE;
     if (!W32kPrepareStretch(TargetRect, SourceRect, &Stretch) || !W32kTargetBounds(Target, &Stretch.Target, &Bounds))
         return TRUE;
+    /* An unscaled blend onto a two-color surface starts at the byte its first pixel is in */
+    if (Target->iBitmapFormat == BMF_1BPP && Stretch.Target.right - Stretch.Target.left == Stretch.SourceWidth &&
+        (Source->iBitmapFormat != BMF_1BPP || (Palettes->DestinationPalette->Flags & W32K_PALETTE_MONO_DDB)))
+    {
+        Shift = Stretch.Target.left & 7;
+    }
 
     while (W32kEngClipNext(Clip, &Bounds, CD_RIGHTDOWN, &State, &Rect))
     {
+        LONG Left = min(Shift, Rect.left);
+
+        ASSERT(Left >= 0);
         for (Y = Rect.top; Y < Rect.bottom; Y++)
         {
             for (X = Rect.left; X < Rect.right; X++)
@@ -696,7 +720,7 @@ EngAlphaBlend(
                 if (!W32kBlendSource(&Stretch, Source, X, Y, &SourceX, &SourceY))
                     continue;
                 Color = W32kEngGetPixel(Source, SourceX, SourceY);
-                Alpha = (Blend->BlendFunction.AlphaFormat & AC_SRC_ALPHA) ? (Color & 0xFF000000) : 0xFF000000;
+                Alpha = Source->iBitmapFormat == BMF_32BPP ? (Color & 0xFF000000) : 0xFF000000;
                 if (Direct)
                 {
                     Color = (W32kEngTranslate(Xlate, Color) & 0x00FFFFFF) | Alpha;
@@ -707,9 +731,12 @@ EngAlphaBlend(
                 ASSERT(Palettes != NULL);
                 Color = (W32kEngPaletteToRgb(Palettes->SourcePalette, Color) & 0x00FFFFFF) | Alpha;
                 Color = W32kBlendPixel(Color,
-                                       W32kEngPaletteToRgb(Palettes->DestinationPalette, W32kEngGetPixel(Target, X, Y)),
-                                       &Blend->BlendFunction);
-                W32kEngPutPixel(Target, X, Y, W32kEngPaletteFromRgb(Palettes->DestinationPalette, Color & 0x00FFFFFF));
+                                       W32kEngPaletteToRgb(Palettes->DestinationPalette,
+                                                           W32kEngGetPixel(Target, X - Left, Y)),
+                                       &Blend->BlendFunction) & 0x00FFFFFF;
+                if (Coarse)
+                    Color = (Color & 0x00F8F8F8) | 0x00040404;
+                W32kEngPutPixel(Target, X - Left, Y, W32kEngPaletteFromRgb(Palettes->DestinationPalette, Color));
             }
         }
     }
@@ -717,24 +744,131 @@ EngAlphaBlend(
     return TRUE;
 }
 
+typedef struct _W32K_GRADIENT
+{
+    XLATEOBJ *Xlate;
+    POINTL Origin;
+    BOOLEAN Palette;
+    UCHAR Nearest[3][3][3];
+} W32K_GRADIENT, *PW32K_GRADIENT;
+
+/* The ordered dither of gradients on palette surfaces, by row and column from the dither origin */
+static const UCHAR W32kGradientDither[16][16] =
+{
+    {   8,  72,  24,  88,  12,  76,  28,  92,   9,  73,  25,  89,  13,  77,  29,  93 },
+    { 104,  40, 120,  56, 108,  44, 124,  60, 105,  41, 121,  57, 109,  45, 125,  61 },
+    {  16,  80,   0,  64,  20,  84,   4,  68,  17,  81,   1,  65,  21,  85,   5,  69 },
+    { 112,  48,  96,  32, 116,  52, 100,  36, 113,  49,  97,  33, 117,  53, 101,  37 },
+    {  14,  78,  30,  94,  10,  74,  26,  90,  15,  79,  31,  95,  11,  75,  27,  91 },
+    { 110,  46, 126,  62, 106,  42, 122,  58, 111,  47, 126,  63, 107,  43, 123,  59 },
+    {  22,  86,   6,  70,  18,  82,   2,  66,  23,  87,   7,  71,  19,  83,   3,  67 },
+    { 118,  54, 102,  38, 114,  50,  98,  34, 119,  55, 103,  39, 115,  51,  99,  35 },
+    {   9,  73,  25,  89,  13,  77,  29,  93,   8,  72,  24,  88,  12,  76,  28,  92 },
+    { 105,  41, 121,  57, 109,  45, 125,  61, 104,  40, 120,  56, 108,  44, 124,  60 },
+    {  17,  81,   1,  65,  21,  85,   5,  69,  16,  80,   0,  64,  20,  84,   4,  68 },
+    { 113,  49,  97,  33, 117,  53, 101,  37, 112,  48,  96,  32, 116,  52, 100,  36 },
+    {  15,  79,  31,  95,  11,  75,  27,  91,  14,  78,  30,  94,  10,  74,  26,  90 },
+    { 111,  47, 126,  63, 107,  43, 123,  59, 110,  46, 126,  62, 106,  42, 122,  58 },
+    {  23,  87,   7,  71,  19,  83,   3,  67,  22,  86,   6,  70,  18,  82,   2,  66 },
+    { 119,  55, 103,  39, 115,  51,  99,  35, 118,  54, 102,  38, 114,  50,  98,  34 },
+};
+
+static const UCHAR W32kGradientDither16Bpp[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
+
+/* A dithered channel takes one of three levels, so 27 colors of a palette are looked up at most */
+static
+VOID
+W32kBeginGradient(
+    _Out_ PW32K_GRADIENT Gradient,
+    _In_ SURFOBJ *Target,
+    _In_opt_ XLATEOBJ *Xlate,
+    _In_opt_ const POINTL *Origin)
+{
+    static const UCHAR Level[3] = { 0x04, 0x84, 0xFC };
+    PW32K_XLATE Palettes = Xlate != NULL ? CONTAINING_RECORD(Xlate, W32K_XLATE, XlateObj) : NULL;
+    ULONG Red, Green, Blue;
+
+    RtlZeroMemory(Gradient, sizeof(*Gradient));
+    Gradient->Xlate = Xlate;
+    if (Origin != NULL)
+        Gradient->Origin = *Origin;
+    if (W32kEngBitsPerPixel(Target->iBitmapFormat) > 8 || Palettes == NULL || Palettes->DestinationPalette == NULL ||
+        Palettes->DestinationPalette->Mode != PAL_INDEXED)
+    {
+        return;
+    }
+    ASSERT(Palettes->DestinationPalette->Count <= 256);
+    /* TODO: halftone palettes have six levels a channel and a dither of their own */
+    Gradient->Palette = TRUE;
+    for (Red = 0; Red < 3; Red++)
+    {
+        for (Green = 0; Green < 3; Green++)
+        {
+            for (Blue = 0; Blue < 3; Blue++)
+            {
+                Gradient->Nearest[Red][Green][Blue] =
+                    (UCHAR)W32kEngPaletteFromRgb(Palettes->DestinationPalette, RGB(Level[Red], Level[Green], Level[Blue]));
+            }
+        }
+    }
+}
+
+static
+ULONG
+W32kGradientLevel(
+    _In_ const SURFOBJ *Target,
+    _In_ ULONG Channel,
+    _In_ ULONG Dither)
+{
+    ASSERT(Channel <= 0xFF);
+    ASSERT(Dither < 128);
+    if (Target->iBitmapFormat == BMF_1BPP)
+        return Channel + 2 * Dither >= 255 ? 2 : 0;
+    Channel += Dither;
+    return Channel < 128 ? 0 : (Channel < 255 ? 1 : 2);
+}
+
+static
+UCHAR
+W32kGradientChannel(
+    _In_ const SURFOBJ *Target,
+    _In_ LONG X,
+    _In_ LONG Y,
+    _In_ ULONG Channel)
+{
+    if (Target->iBitmapFormat != BMF_16BPP)
+        return (UCHAR)(Channel >> 8);
+    Channel = min(31, (Channel / 128 + W32kGradientDither16Bpp[Y & 3][X & 3]) / 16);
+    return (UCHAR)((Channel << 3) | (Channel >> 2));
+}
+
 static
 ULONG
 W32kVertexColor(
     _In_ SURFOBJ *Target,
-    _In_ XLATEOBJ *Xlate,
+    _In_ const W32K_GRADIENT *Gradient,
+    _In_ LONG X,
+    _In_ LONG Y,
     _In_ ULONG Red,
     _In_ ULONG Green,
     _In_ ULONG Blue,
     _In_ ULONG Alpha)
 {
+    XLATEOBJ *Xlate = Gradient->Xlate;
     ULONG Color;
 
     ASSERT(Red <= 0xFFFF);
     ASSERT(Green <= 0xFFFF);
     ASSERT(Blue <= 0xFFFF);
     ASSERT(Alpha <= 0xFFFF);
-    /* FIXME: 16 and 8 bpp targets are not dithered */
-    Color = W32kEngTranslate(Xlate, RGB((BYTE)(Red >> 8), (BYTE)(Green >> 8), (BYTE)(Blue >> 8)));
+    if (Gradient->Palette)
+    {
+        Color = W32kGradientDither[(Y + Gradient->Origin.y) & 15][(X + Gradient->Origin.x) & 15];
+        return Gradient->Nearest[W32kGradientLevel(Target, Red >> 8, Color)][W32kGradientLevel(Target, Green >> 8, Color)]
+                                [W32kGradientLevel(Target, Blue >> 8, Color)];
+    }
+    Color = W32kEngTranslate(Xlate, RGB(W32kGradientChannel(Target, X, Y, Red), W32kGradientChannel(Target, X, Y, Green),
+                                        W32kGradientChannel(Target, X, Y, Blue)));
     /* a 32 bpp target with color masks gets no alpha */
     if (Target->iBitmapFormat == BMF_32BPP && Xlate != NULL && !(Xlate->iDstType & (PAL_BITFIELDS | PAL_INDEXED)))
         Color = (Color & 0x00FFFFFF) | ((Alpha >> 8) << 24);
@@ -760,7 +894,7 @@ VOID
 W32kGradientRect(
     _In_ SURFOBJ *Target,
     _In_opt_ CLIPOBJ *Clip,
-    _In_ XLATEOBJ *Xlate,
+    _In_ const W32K_GRADIENT *Gradient,
     _In_ const TRIVERTEX *First,
     _In_ const TRIVERTEX *Second,
     _In_ BOOLEAN Vertical,
@@ -793,7 +927,7 @@ W32kGradientRect(
                 LONGLONG Position = Vertical ? (LONGLONG)Y - Start->y : (LONGLONG)X - Start->x;
 
                 W32kEngPutPixel(Target, X, Y,
-                                W32kVertexColor(Target, Xlate,
+                                W32kVertexColor(Target, Gradient, X, Y,
                                                 W32kRectChannel(Start->Red, End->Red, Position, Length),
                                                 W32kRectChannel(Start->Green, End->Green, Position, Length),
                                                 W32kRectChannel(Start->Blue, End->Blue, Position, Length),
@@ -860,7 +994,7 @@ BOOLEAN
 W32kGradientTriangle(
     _In_ SURFOBJ *Target,
     _In_opt_ CLIPOBJ *Clip,
-    _In_ XLATEOBJ *Xlate,
+    _In_ const W32K_GRADIENT *Gradient,
     _In_ const TRIVERTEX *First,
     _In_ const TRIVERTEX *Second,
     _In_ const TRIVERTEX *Third,
@@ -932,7 +1066,7 @@ W32kGradientTriangle(
                 Wb = (Wb * Sign) >> Shift;
 
                 W32kEngPutPixel(Target, X, Y,
-                                W32kVertexColor(Target, Xlate,
+                                W32kVertexColor(Target, Gradient, X, Y,
                                                 W32kTriangleChannel(A->Red, B->Red, C->Red, Wa, Wb, Scaled),
                                                 W32kTriangleChannel(A->Green, B->Green, C->Green, Wa, Wb, Scaled),
                                                 W32kTriangleChannel(A->Blue, B->Blue, C->Blue, Wa, Wb, Scaled),
@@ -958,13 +1092,13 @@ EngGradientFill(
     _In_ POINTL *DitherOrigin,
     _In_ ULONG Mode)
 {
+    W32K_GRADIENT Gradient;
     ULONG Index;
     BOOL Result = TRUE;
 
-    UNREFERENCED_PARAMETER(DitherOrigin);
-
     if (!W32kIsDrawable(Target) || Vertices == NULL || Mesh == NULL || Extents == NULL)
         return FALSE;
+    W32kBeginGradient(&Gradient, Target, Xlate, DitherOrigin);
 
     for (Index = 0; Index < MeshCount; Index++)
     {
@@ -974,7 +1108,7 @@ EngGradientFill(
 
             if (Rect->UpperLeft >= VertexCount || Rect->LowerRight >= VertexCount)
                 return FALSE;
-            W32kGradientRect(Target, Clip, Xlate, &Vertices[Rect->UpperLeft], &Vertices[Rect->LowerRight],
+            W32kGradientRect(Target, Clip, &Gradient, &Vertices[Rect->UpperLeft], &Vertices[Rect->LowerRight],
                              Mode == GRADIENT_FILL_RECT_V, Extents);
         }
         else if (Mode == GRADIENT_FILL_TRIANGLE)
@@ -984,8 +1118,8 @@ EngGradientFill(
             if (Triangle->Vertex1 >= VertexCount || Triangle->Vertex2 >= VertexCount ||
                 Triangle->Vertex3 >= VertexCount)
                 return FALSE;
-            if (!W32kGradientTriangle(Target, Clip, Xlate, &Vertices[Triangle->Vertex1], &Vertices[Triangle->Vertex2],
-                                      &Vertices[Triangle->Vertex3], Extents))
+            if (!W32kGradientTriangle(Target, Clip, &Gradient, &Vertices[Triangle->Vertex1],
+                                      &Vertices[Triangle->Vertex2], &Vertices[Triangle->Vertex3], Extents))
             {
                 Result = FALSE;
             }

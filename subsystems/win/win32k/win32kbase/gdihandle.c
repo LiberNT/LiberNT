@@ -238,7 +238,8 @@ VOID
 W32kPublishGdiEntry(
     _In_ ULONG Index,
     _In_ HANDLE Handle,
-    _In_opt_ HANDLE OwnerProcessId)
+    _In_opt_ HANDLE OwnerProcessId,
+    _In_ UCHAR Flags)
 {
     PW32K_GDI_HANDLE_ENTRY Shared;
 
@@ -247,11 +248,13 @@ W32kPublishGdiEntry(
     ASSERT(W32kGdiShared != NULL);
 
     Shared = &W32kGdiShared->Handles[Index];
-    ASSERT(Shared->Type == 0);
+    ASSERT(Shared->Type == 0 || (Shared->Flags & W32K_GDI_SHARED_DELETED));
+    WriteUCharRelease(&Shared->Type, 0);
+    KeMemoryBarrier();
     Shared->Object = W32K_GDI_SHARED_OBJECT | ((ULONG)(HIWORD((ULONG_PTR)Handle) >> 8) << 16) | Index;
     Shared->Owner = (ULONG)(ULONG_PTR)OwnerProcessId;
     Shared->Unique = HIWORD((ULONG_PTR)Handle);
-    Shared->Flags = 0;
+    Shared->Flags = Flags;
     Shared->UserPointer = 0;
     WriteUCharRelease(&Shared->Type, (UCHAR)(W32K_GDI_HANDLE_TYPE(Handle) & 0x1F));
 }
@@ -269,6 +272,12 @@ W32kRetractGdiEntry(
 
     Shared = &W32kGdiShared->Handles[Index];
     ASSERT(Shared->Type != 0);
+    ASSERT(!(Shared->Flags & W32K_GDI_SHARED_DELETED));
+    if (Shared->Type == W32kGdiTypeRegion)
+    {
+        WriteUCharRelease(&Shared->Flags, Shared->Flags | W32K_GDI_SHARED_DELETED);
+        return;
+    }
     WriteUCharRelease(&Shared->Type, 0);
     Shared->Object = 0;
     Shared->Owner = 0;
@@ -324,7 +333,9 @@ W32kCreateGdiObject(
     PAGED_CODE();
     ASSERT(W32kIsGdiType(Type));
     ASSERT(Size >= sizeof(W32K_GDI_OBJECT));
-    ASSERT((Flags & ~(W32K_GDI_CREATE_PUBLIC | W32K_GDI_CREATE_SYSTEM | W32K_GDI_CREATE_ENGINE)) == 0);
+    ASSERT((Flags & ~(W32K_GDI_CREATE_PUBLIC | W32K_GDI_CREATE_SYSTEM | W32K_GDI_CREATE_ENGINE |
+                       W32K_GDI_CREATE_MEMORY_DC)) == 0);
+    ASSERT(!(Flags & W32K_GDI_CREATE_MEMORY_DC) || Type == W32kGdiTypeDc);
     ASSERT(!(Flags & (W32K_GDI_CREATE_SYSTEM | W32K_GDI_CREATE_ENGINE)) || (Flags & W32K_GDI_CREATE_PUBLIC));
     ASSERT(!(Flags & W32K_GDI_CREATE_ENGINE) || Type == W32kGdiTypeSurface || Type == W32kGdiTypePalette);
     ASSERT(Handle != NULL);
@@ -355,7 +366,8 @@ W32kCreateGdiObject(
     Object->Flags = 0;
     Object->OwnerProcessId = Entry->OwnerProcessId;
     WritePointerRelease((PVOID volatile *)&Entry->Object, Object);
-    W32kPublishGdiEntry(Index, Object->Handle, Entry->OwnerProcessId);
+    W32kPublishGdiEntry(Index, Object->Handle, Entry->OwnerProcessId,
+                        (Flags & W32K_GDI_CREATE_MEMORY_DC) ? W32K_GDI_SHARED_MEMORY_DC : 0);
     W32kGdiLive++;
     W32kReleaseGdiExclusive();
 
@@ -411,7 +423,7 @@ W32kCreateStockGdiObject(
     Object->Flags = 0;
     Object->OwnerProcessId = NULL;
     WritePointerRelease((PVOID volatile *)&Entry->Object, Object);
-    W32kPublishGdiEntry(Index, (HANDLE)((ULONG_PTR)Object->Handle | W32K_GDI_HANDLE_STOCK), NULL);
+    W32kPublishGdiEntry(Index, (HANDLE)((ULONG_PTR)Object->Handle | W32K_GDI_HANDLE_STOCK), NULL, 0);
     W32kGdiLive++;
     W32kReleaseGdiExclusive();
 

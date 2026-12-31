@@ -87,9 +87,10 @@ W32kDrawLine(
     LONGLONG Dx = (LONGLONG)X2 - X1, Dy = (LONGLONG)Y2 - Y1;
     LONGLONG Ax = Dx < 0 ? -Dx : Dx, Ay = Dy < 0 ? -Dy : Dy;
     LONG Sx = Dx < 0 ? -1 : 1, Sy = Dy < 0 ? -1 : 1;
-    LONGLONG Error, Steps, Step;
+    LONGLONG Error, Steps, Step, Major, Minor;
     LONG X = X1, Y = Y1;
     ULONG Advance = 0;
+    BOOLEAN Steep, Biased;
 
     if (Surface == NULL || Surface->pvScan0 == NULL || W32kEngBitsPerPixel(Surface->iBitmapFormat) == 0)
         return FALSE;
@@ -98,25 +99,26 @@ W32kDrawLine(
     Steps = max(Ax, Ay);
     if (Style != NULL)
         Advance = W32kEngLineStyleAdvance(Style, Ax, Ay);
-    Error = (Ax > Ay ? Ax : -Ay) / 2;
+    Major = max(Ax, Ay);
+    Minor = min(Ax, Ay);
+    Steep = Ax <= Ay;
+    /* A pixel exactly between two rows or columns goes on in half of the directions: up and down to the left, up to
+     * the right when the line is flat */
+    Biased = Dy > 0 ? (Dx <= 0 && Steep) : (Dx < 0 || !Steep);
+    Error = 2 * Minor - Major;
     for (Step = 0; Step < Steps; Step++)
     {
-        LONGLONG Previous = Error;
+        BOOLEAN Aside = Biased ? Error >= 0 : Error > 0;
 
         if ((Style == NULL || W32kLineStyleOn(Style)) && !W32kEngBrushTransparent(Brush, BrushOrigin, X, Y))
             W32kPlotRop2(Surface, Clip, X, Y, W32kEngBrushColor(Brush, BrushOrigin, X, Y), Rop2);
         if (Style != NULL)
             Style->Position += Advance;
-        if (Previous > -Ax)
-        {
-            Error -= Ay;
+        if (!Steep || Aside)
             X += Sx;
-        }
-        if (Previous < Ay)
-        {
-            Error += Ax;
+        if (Steep || Aside)
             Y += Sy;
-        }
+        Error += 2 * Minor - (Aside ? 2 * Major : 0);
     }
     Surface->iUniq++;
     return TRUE;

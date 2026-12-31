@@ -1154,7 +1154,7 @@ W32kBuildFrame(
         W32kFillFrameScreenRead(State, Frame);
         return STATUS_SUCCESS;
     }
-    Frame->Displays = 1;
+    Frame->Displays = W32kGetDisplayTurnsLocked(&Frame->Turns);
     Frame->DCompPending = W32kDCompositionHasPending();
     W32kFillFrameRead(State, Frame);
     W32kGetCursorPosition(&Cursor);

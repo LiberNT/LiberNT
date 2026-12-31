@@ -257,6 +257,94 @@ W32kPathUpdatePosition(
     Path->Position = Path->Points[Path->Count - 1];
 }
 
+BOOLEAN
+W32kPathAddPolygon(
+    _Inout_ PW32K_GDI_PATH Path,
+    _In_reads_(Count) const POINT *Points,
+    _In_ ULONG Count)
+{
+    ULONG Index;
+
+    ASSERT(Count != 0);
+    for (Index = 0; Index < Count; Index++)
+    {
+        if (!W32kPathAddEntry(Path, &Points[Index], Index == 0 ? PT_MOVETO : PT_LINETO))
+            return FALSE;
+    }
+    W32kPathCloseFigure(Path);
+    return TRUE;
+}
+
+static
+POINT
+W32kPathOutlinePoint(
+    _In_ LONG X,
+    _In_ LONG Y,
+    _In_ const POINTFX *Point)
+{
+    POINT Result;
+
+    Result.x = X + Point->x.value + (Point->x.fract >= 0x8000 ? 1 : 0);
+    Result.y = Y - (Point->y.value + (Point->y.fract >= 0x8000 ? 1 : 0));
+    return Result;
+}
+
+BOOLEAN
+W32kPathAddOutline(
+    _Inout_ PW32K_GDI_PATH Path,
+    _In_ LONG X,
+    _In_ LONG Y,
+    _In_reads_bytes_(Size) const VOID *Outline,
+    _In_ ULONG Size)
+{
+    const TTPOLYGONHEADER *Header = Outline;
+    const TTPOLYCURVE *Curve;
+    const UCHAR *End = (const UCHAR *)Outline + Size, *Last;
+    POINT Point, First;
+    BYTE Type;
+    ULONG Index;
+
+    while ((const UCHAR *)Header < End)
+    {
+        if ((SIZE_T)(End - (const UCHAR *)Header) < sizeof(*Header) || Header->dwType != TT_POLYGON_TYPE ||
+            Header->cb < sizeof(*Header) || Header->cb > (SIZE_T)(End - (const UCHAR *)Header))
+        {
+            return FALSE;
+        }
+        Last = (const UCHAR *)Header + Header->cb;
+        First = Point = W32kPathOutlinePoint(X, Y, &Header->pfxStart);
+        if (!W32kPathAddEntry(Path, &Point, PT_MOVETO))
+            return FALSE;
+        for (Curve = (const TTPOLYCURVE *)(Header + 1); (const UCHAR *)Curve < Last;
+             Curve = (const TTPOLYCURVE *)&Curve->apfx[Curve->cpfx])
+        {
+            if ((SIZE_T)(Last - (const UCHAR *)Curve) < FIELD_OFFSET(TTPOLYCURVE, apfx) ||
+                Curve->cpfx > (SIZE_T)(Last - (const UCHAR *)Curve->apfx) / sizeof(POINTFX))
+            {
+                return FALSE;
+            }
+            if (Curve->wType == TT_PRIM_LINE)
+                Type = PT_LINETO;
+            else if (Curve->wType == TT_PRIM_CSPLINE && Curve->cpfx % 3 == 0)
+                Type = PT_BEZIERTO;
+            else
+                return FALSE;
+            for (Index = 0; Index < Curve->cpfx; Index++)
+            {
+                Point = W32kPathOutlinePoint(X, Y, &Curve->apfx[Index]);
+                if (!W32kPathAddEntry(Path, &Point, Type))
+                    return FALSE;
+            }
+        }
+        /* A contour returns to its first point */
+        if ((Point.x != First.x || Point.y != First.y) && !W32kPathAddEntry(Path, &First, PT_LINETO))
+            return FALSE;
+        W32kPathCloseFigure(Path);
+        Header = (const TTPOLYGONHEADER *)Last;
+    }
+    return TRUE;
+}
+
 VOID
 W32kPathCloseFigure(
     _Inout_ PW32K_GDI_PATH Path)
@@ -333,6 +421,11 @@ W32kPathCheckCorners(
     Corners[0].y = Y1;
     Corners[1].x = X2;
     Corners[1].y = Y2;
+    if (Context->MirrorEdges)
+    {
+        Corners[0].x--;
+        Corners[1].x--;
+    }
     W32kPathLogicalToDevice(Context, Corners, 2);
     if (Corners[0].x > Corners[1].x)
     {
@@ -980,6 +1073,16 @@ W32kPathArc(
     return TRUE;
 }
 
+/* A mapping that mirrors one axis turns the other way around in device space */
+BOOLEAN
+W32kPathIsMirrored(
+    _In_ const W32K_PATH_CONTEXT *Context)
+{
+    const XFORM *Xform = &Context->Device;
+
+    return (double)Xform->eM11 * Xform->eM22 - (double)Xform->eM12 * Xform->eM21 < 0;
+}
+
 BOOLEAN
 W32kPathAngleArc(
     _In_ const W32K_PATH_CONTEXT *Context,
@@ -996,7 +1099,7 @@ W32kPathAngleArc(
     INT Y2 = W32kRound(Y - sin((StartAngle + SweepAngle) * M_PI / 180) * Radius);
 
     return W32kPathArc(Context, Path, X - (INT)Radius, Y - (INT)Radius, X + (INT)Radius, Y + (INT)Radius, X1, Y1, X2,
-                       Y2, SweepAngle >= 0 ? AD_COUNTERCLOCKWISE : AD_CLOCKWISE, -1);
+                       Y2, (SweepAngle >= 0) != W32kPathIsMirrored(Context) ? AD_COUNTERCLOCKWISE : AD_CLOCKWISE, -1);
 }
 
 BOOLEAN
@@ -1955,7 +2058,7 @@ NtGdiPathToRegion(
     Dc = W32kLockDcQuiet(Handle);
     if (Dc == NULL)
     {
-        if (W32K_GDI_HANDLE_TYPE(Handle) == W32kGdiTypeDc || W32K_GDI_HANDLE_TYPE(Handle) == W32kGdiTypeMemoryDc)
+        if (W32K_GDI_HANDLE_TYPE(Handle) == W32kGdiTypeDc)
             W32kSetLastError(ERROR_INVALID_PARAMETER);
         else if (W32K_GDI_HANDLE_TYPE(Handle) != W32kGdiTypeMetaDc)
             W32kSetLastError(ERROR_INVALID_HANDLE);
@@ -2076,6 +2179,12 @@ W32kPaintClosedPath(
     Dc = W32kLockPathDc(Handle);
     if (Dc == NULL)
         return FALSE;
+    if (W32kDcRecordsMetafile(Dc))
+    {
+        /* gdi32 has turned the path into a region already, to record its bounds */
+        W32kUnlockDc(Dc);
+        return TRUE;
+    }
     Path = W32kTakeClosedPath(Dc);
     if (Path == NULL)
     {

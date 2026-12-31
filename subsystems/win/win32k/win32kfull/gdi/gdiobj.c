@@ -5,7 +5,7 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "gdip.h"
+#include "draw.h"
 #include "dibinfo.h"
 
 static const LOGBRUSH W32kStockBrushes[] =
@@ -714,8 +714,13 @@ PW32K_BITMAP
 W32kCopyBitmap(
     _In_ PW32K_BITMAP Source)
 {
+    SURFOBJ *From = &Source->Surface.SurfObj, *To;
+    PW32K_PALETTE Palette;
     PW32K_BITMAP Copy;
     HBITMAP Handle;
+    ULONG Length;
+    W32K_DRAW Draw;
+    LONG Row;
 
     PAGED_CODE();
 
@@ -723,9 +728,29 @@ W32kCopyBitmap(
                                   W32K_GDI_CREATE_PUBLIC, &Handle);
     if (Copy == NULL)
         return NULL;
-    ASSERT(Copy->Surface.SurfObj.cjBits == Source->Surface.SurfObj.cjBits);
-    ASSERT(Copy->Surface.SurfObj.lDelta == Source->Surface.SurfObj.lDelta || Source->Dib.Present);
-    RtlCopyMemory(Copy->Surface.SurfObj.pvBits, Source->Surface.SurfObj.pvBits, Copy->Surface.SurfObj.cjBits);
+    To = &Copy->Surface.SurfObj;
+    ASSERT(To->iBitmapFormat == From->iBitmapFormat);
+    ASSERT(To->sizlBitmap.cy == From->sizlBitmap.cy);
+    Length = (ULONG)min(abs(To->lDelta), abs(From->lDelta));
+    for (Row = 0; Row < To->sizlBitmap.cy; Row++)
+    {
+        RtlCopyMemory((PUCHAR)To->pvScan0 + (LONG_PTR)Row * To->lDelta,
+                      (const UCHAR *)From->pvScan0 + (LONG_PTR)Row * From->lDelta, Length);
+    }
+    /* Only a monochrome DDB has no colors of its own */
+    W32kDrawBeginBitmap(Source, &Draw);
+    if (!W32kDrawIsMonoDdb(&Draw))
+    {
+        Palette = Draw.Palette;
+        Copy->Palette = EngCreatePalette(Palette->Mode, Palette->Count, Palette->Entries, Palette->Red, Palette->Green,
+                                         Palette->Blue);
+        if (Copy->Palette == NULL)
+        {
+            W32kDereferenceGdiObject(Copy);
+            Copy = NULL;
+        }
+    }
+    W32kDrawEnd(&Draw);
     if (!W32kDeleteGdiHandle(Handle, W32kGdiTypeBitmap))
         ASSERT(FALSE);
     return Copy;
@@ -1276,7 +1301,6 @@ W32kGetObject(
     switch (W32K_GDI_HANDLE_TYPE(Handle))
     {
         case W32kGdiTypeDc:
-        case W32kGdiTypeMemoryDc:
         case W32kGdiTypeRegion:
         case W32kGdiTypeEnhMetaDc:
         case W32kGdiTypeMetafile:
@@ -1513,7 +1537,6 @@ NtGdiUnrealizeObject(
         case W32kGdiTypeEnhMetaDc:
         case W32kGdiTypeMetafile:
         case W32kGdiTypePen:
-        case W32kGdiTypeMemoryDc:
         case W32kGdiTypeEnhMetafile:
         case W32kGdiTypeExtPen:
         case W32kGdiTypeMetaDc:

@@ -1989,7 +1989,6 @@ W32kSetWindowLongLocked(
                 StyleChange.styleNew |= Window->Style & WS_MINIMIZE;
                 Window->Style = StyleChange.styleNew;
                 Window->ExStyle = W32kFixExStyle(Window->Style, Window->ExStyle);
-                W32kStyleChanged(Window);
             }
             else
             {
@@ -2761,6 +2760,11 @@ W32kBuildHwndListLocked(
 
     ASSERT(W32kIsUserLocked());
 
+    if (Handle != NULL && W32kValidateWindow(Handle) == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return STATUS_INVALID_HANDLE;
+    }
     if (Desktop != NULL)
     {
         Window = W32kGetDesktopWindow(Desktop);
@@ -2779,11 +2783,7 @@ W32kBuildHwndListLocked(
     }
 
     Window = W32kValidateWindow(Handle);
-    if (Window == NULL)
-    {
-        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
-        return STATUS_INVALID_HANDLE;
-    }
+    ASSERT(Window != NULL);
     if (Children)
     {
         W32kListDescendants(List, Window);
@@ -2841,7 +2841,7 @@ NtUserBuildHwndList(
     if (ThreadId != 0 && !NT_SUCCESS(W32kLookupSessionThread(ThreadId, &Thread)))
     {
         W32kSetLastError(ERROR_INVALID_PARAMETER);
-        return STATUS_INVALID_PARAMETER;
+        return STATUS_INVALID_HANDLE;
     }
     if (DesktopHandle != NULL)
     {
@@ -2991,8 +2991,7 @@ NtUserSetProp(
 }
 
 HANDLE
-NTAPI
-NtUserGetProp(
+W32kGetWindowProperty(
     _In_ HWND Handle,
     _In_ PCWSTR UserString)
 {
@@ -3019,6 +3018,18 @@ NtUserGetProp(
     }
     W32kLeaveUser();
     return Data;
+}
+
+/* Takes an atom alone: a name finds no property */
+HANDLE
+NTAPI
+NtUserGetProp(
+    _In_ HWND Handle,
+    _In_ PCWSTR UserString)
+{
+    PAGED_CODE();
+
+    return IS_INTRESOURCE(UserString) ? W32kGetWindowProperty(Handle, UserString) : NULL;
 }
 
 HANDLE

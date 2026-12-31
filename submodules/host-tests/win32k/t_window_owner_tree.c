@@ -36,6 +36,7 @@ VOID W32kCompositionPlacementChanged(PW32K_WINDOW Window, const RECT *OldWindow,
     (VOID)Window; (VOID)OldWindow; (VOID)OldClient; (VOID)WasShown;
 }
 VOID W32kCompositionWindowHiding(PW32K_WINDOW Window) { (VOID)Window; }
+BOOLEAN W32kIsInCompositedWindow(PW32K_WINDOW Window) { (VOID)Window; return FALSE; }
 VOID W32kReleaseBootDisplayToWindow(PW32K_WINDOW Window) { (VOID)Window; }
 VOID W32kShowWindowCaret(PW32K_WINDOW Window) { (VOID)Window; }
 VOID W32kImeFollowsPlacement(PW32K_WINDOW Window) { (VOID)Window; }

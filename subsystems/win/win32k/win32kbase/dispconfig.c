@@ -22,6 +22,7 @@
  */
 
 #include "eng/engp.h"
+#include <libernt/displayrotate.h>
 #include <d3dkmthk.h>
 #include "dxgk/wddm_bridge.h"
 
@@ -224,6 +225,20 @@ W32kModeRotation(
     return DISPLAYCONFIG_ROTATION_IDENTITY;
 }
 
+/* The source surface and the signal of a turned display keep the size it has unturned */
+static
+SIZEL
+W32kUnturnedModeSize(
+    _In_ const DEVMODEW *Mode)
+{
+    const SIZEL Desktop = { (LONG)Mode->dmPelsWidth, (LONG)Mode->dmPelsHeight };
+    SIZEL Size = Desktop;
+
+    if (Mode->dmFields & DM_DISPLAYORIENTATION)
+        DisplayTurnSize(Mode->dmDisplayOrientation & DISPLAY_TURN_MASK, &Desktop, &Size);
+    return Size;
+}
+
 static
 DISPLAYCONFIG_SCANLINE_ORDERING
 W32kModeScanLineOrdering(
@@ -254,20 +269,21 @@ W32kSetSignalInfo(
     _In_ BOOLEAN TotalSize)
 {
     ULONG Frequency = Mode->dmDisplayFrequency;
+    SIZEL Size = W32kUnturnedModeSize(Mode);
 
     RtlZeroMemory(Signal, sizeof(*Signal));
     /* FIXME: the blanking of the timing is not known; the active size stands for the total size */
-    Signal->pixelRate = (UINT64)Frequency * Mode->dmPelsWidth * Mode->dmPelsHeight;
-    Signal->hSyncFreq.Numerator = Frequency * Mode->dmPelsWidth;
+    Signal->pixelRate = (UINT64)Frequency * Size.cx * Size.cy;
+    Signal->hSyncFreq.Numerator = Frequency * Size.cy;
     Signal->hSyncFreq.Denominator = 1;
     Signal->vSyncFreq.Numerator = Frequency;
     Signal->vSyncFreq.Denominator = 1;
-    Signal->activeSize.cx = Mode->dmPelsWidth;
-    Signal->activeSize.cy = Mode->dmPelsHeight;
+    Signal->activeSize.cx = Size.cx;
+    Signal->activeSize.cy = Size.cy;
     if (TotalSize)
     {
-        Signal->totalSize.cx = Mode->dmPelsWidth;
-        Signal->totalSize.cy = Mode->dmPelsHeight;
+        Signal->totalSize.cx = Size.cx;
+        Signal->totalSize.cy = Size.cy;
     }
     Signal->videoStandard = D3DKMDT_VSS_OTHER;
     Signal->scanLineOrdering = W32kModeScanLineOrdering(Mode);
@@ -279,12 +295,15 @@ W32kSetSourceMode(
     _Out_ DISPLAYCONFIG_MODE_INFO *Info,
     _In_ const W32K_DISPLAY_PATH *Path)
 {
+    SIZEL Size;
+
     RtlZeroMemory(Info, sizeof(*Info));
     Info->infoType = DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE;
     Info->adapterId = Path->AdapterLuid;
     Info->id = Path->SourceId;
-    Info->sourceMode.width = Path->Mode.dmPelsWidth;
-    Info->sourceMode.height = Path->Mode.dmPelsHeight;
+    Size = W32kUnturnedModeSize(&Path->Mode);
+    Info->sourceMode.width = Size.cx;
+    Info->sourceMode.height = Size.cy;
     Info->sourceMode.pixelFormat = W32kModePixelFormat(Path->Mode.dmBitsPerPel);
     Info->sourceMode.position = Path->Mode.dmPosition;
 }
@@ -311,15 +330,16 @@ W32kSetDesktopMode(
     _In_ const W32K_DISPLAY_PATH *Path)
 {
     DISPLAYCONFIG_DESKTOP_IMAGE_INFO *Desktop = &Info->desktopImageInfo;
+    SIZEL Size = W32kUnturnedModeSize(&Path->Mode);
 
     RtlZeroMemory(Info, sizeof(*Info));
     Info->infoType = DISPLAYCONFIG_MODE_INFO_TYPE_DESKTOP_IMAGE;
     Info->adapterId = Path->AdapterLuid;
     Info->id = Path->TargetId;
-    Desktop->PathSourceSize.x = (LONG)Path->Mode.dmPelsWidth;
-    Desktop->PathSourceSize.y = (LONG)Path->Mode.dmPelsHeight;
-    Desktop->DesktopImageRegion.right = (LONG)Path->Mode.dmPelsWidth;
-    Desktop->DesktopImageRegion.bottom = (LONG)Path->Mode.dmPelsHeight;
+    Desktop->PathSourceSize.x = Size.cx;
+    Desktop->PathSourceSize.y = Size.cy;
+    Desktop->DesktopImageRegion.right = Size.cx;
+    Desktop->DesktopImageRegion.bottom = Size.cy;
     Desktop->DesktopImageClip = Desktop->DesktopImageRegion;
 }
 
@@ -763,8 +783,8 @@ W32kGetDisplayDeviceInfo(
                 return STATUS_UNSUCCESSFUL;
             if (!W32kPreferredDisplayMode(Path->Pdev, &Mode))
                 return STATUS_UNSUCCESSFUL;
-            Packet->PreferredMode.width = Mode.dmPelsWidth;
-            Packet->PreferredMode.height = Mode.dmPelsHeight;
+            Packet->PreferredMode.width = W32kUnturnedModeSize(&Mode).cx;
+            Packet->PreferredMode.height = W32kUnturnedModeSize(&Mode).cy;
             W32kSetSignalInfo(&Packet->PreferredMode.targetMode.targetVideoSignalInfo, &Mode, TRUE);
             return STATUS_SUCCESS;
 
@@ -1064,6 +1084,11 @@ W32kCaptureSuppliedPath(
     {
         Mode->dmFields |= DM_DISPLAYORIENTATION;
         Mode->dmDisplayOrientation = Info->targetInfo.rotation - DISPLAYCONFIG_ROTATION_IDENTITY;
+        if (DisplayTurnSwapsSize(Mode->dmDisplayOrientation))
+        {
+            Mode->dmPelsWidth = Source.sourceMode.height;
+            Mode->dmPelsHeight = Source.sourceMode.width;
+        }
     }
     if (TargetIndex != DISPLAYCONFIG_PATH_MODE_IDX_INVALID &&
         Target.targetMode.targetVideoSignalInfo.vSyncFreq.Denominator != 0)

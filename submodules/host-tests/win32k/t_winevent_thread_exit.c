@@ -35,6 +35,7 @@ BOOLEAN NTAPI W32kIsUserLockedExclusive(VOID) { return LockDepth > 0; }
 PW32K_THREAD NTAPI W32kGetCurrentThread(VOID) { return &Thread; }
 NTSTATUS W32kEnsureThreadState(PW32K_THREAD Target) { HOST_CHECK(Target == &Thread); return STATUS_SUCCESS; }
 ULONG W32kGetTickCount(VOID) { return 1000; }
+DWORD W32kThreadId(PW32K_THREAD Target) { HOST_CHECK(Target == &Thread); return 0x44; }
 
 VOID NTAPI W32kReferenceUserObject(PVOID Object)
 {
