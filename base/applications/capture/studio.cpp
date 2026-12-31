@@ -10,13 +10,14 @@
 #include <commdlg.h>
 #include <math.h>
 #include <shellapi.h>
+#include <shlwapi.h>
 #include <strsafe.h>
 #include <windowsx.h>
 
 namespace Capture
 {
 
-static const Pixel Purple = 0xFF4C3A6Eu, Brown = 0xFF5C431Eu, Green = 0xFF8AD69Au;
+static const Pixel Blue = 0xFF1F4E7Eu, Purple = 0xFF41366Cu;
 
 Lens::Lens() : m_Notify(NULL), m_Message(0), m_Thread(NULL), m_Wake(CreateEventW(NULL, FALSE, FALSE, NULL)), m_Quit(0),
     m_Chosen(-1), m_Width(0), m_Height(0), m_Generation(0)
@@ -199,7 +200,7 @@ void Lens::Run()
 
 Studio::Studio() : m_Editing(false), m_Chosen(-1), m_TileScroll(0), m_Ticks(0), m_Picked(NULL), m_Document(false),
     m_Sliding(false), m_Zoom(0), m_Scroll(0), m_PerFrame(1), m_DragItem(-1), m_DragPart(0), m_DragFrom(0), m_DragStart(0),
-    m_DragEnd(0), m_DragClip(-1), m_TakeOrigin(0), m_TakeStart(0), m_Taking(false)
+    m_DragEnd(0), m_DragClip(-1), m_DragSkip(0), m_TakeOrigin(0), m_TakeStart(0), m_Taking(false)
 {
     ZeroMemory(&m_Lane, sizeof(m_Lane));
 }
@@ -265,7 +266,8 @@ bool Studio::OpenFile(const wchar_t *path)
     return true;
 }
 
-enum { DoFolder = 1, DoRegion, DoBegin, DoChoose, DoExport, DoSpeed, DoVoice, DoSilence };
+enum { DoFolder = 1, DoRegion, DoBegin, DoChoose, DoExport, DoSpeed, DoVoice, DoSilence, DoSettings, DoPick };
+enum { PickJoin, PickSize, PickRate, PickShape };
 
 void Studio::Act(int action, int index)
 {
@@ -304,6 +306,12 @@ void Studio::Act(int action, int index)
             break;
         case DoSilence:
             RemoveSilence();
+            break;
+        case DoSettings:
+            Program->Menu(m_Window, m_Ui.PickBox, index != 0);
+            break;
+        case DoPick:
+            Pick(index);
             break;
     }
 }
@@ -469,12 +477,11 @@ void Studio::DrawSources(UI &ui, const Box &box)
             m_Chosen = (int)i;
             m_Picked = m_Tiles[i].What.Window;
         }
-        ui.Round(tile, ui.S(5) * 1.0f, chosen ? Colors.Selected : ui.Hot == 100 + (int)i ? Colors.Hover : Colors.Field);
-        ui.Frame(tile, ui.S(5) * 1.0f, ui.S(2) * 1.0f, chosen ? Colors.Accent : Colors.Line);
+        ui.Round(tile, ui.S(3) * 1.0f, chosen ? Colors.Selected : ui.Hot == 100 + (int)i ? Colors.Hover : Colors.Field);
         Box picture = { tile.Left + ui.S(6), tile.Top + ui.S(6), tile.Right - ui.S(6), tile.Bottom - ui.S(32) };
         ui.Fill(picture, Colors.Deep);
         m_Lens.Tile(ui, i, picture);
-        int name = Min(ui.TextWidth(m_Tiles[i].Name, 13 * ui.Scale, false) + ui.S(6), tile.Width() - ui.S(20));
+        int name = Min(ui.Wide(m_Tiles[i].Name) + ui.S(6), tile.Width() - ui.S(20));
         Box text = MakeBox(tile.Left + ui.S(8), tile.Bottom - ui.S(30), tile.Width() - ui.S(16), ui.S(26));
         ui.Label(MakeBox(text.Left, text.Top, name, text.Height()), m_Tiles[i].Name);
         if (text.Width() - name > ui.S(30))
@@ -486,157 +493,55 @@ void Studio::DrawSources(UI &ui, const Box &box)
         ui.Label(box, Str(Options.From == Source::Region ? IDS_NO_REGION : IDS_NO_WINDOWS), Align::Center, true);
 }
 
-void Studio::DrawOptions(UI &ui, const Box &box)
-{
-    static const int names[] = { IDS_POINTER, IDS_CLICKS, IDS_KEYS };
-    DWORD *options[] = { &Options.Pointer, &Options.Clicks, &Options.Keys };
-    int left = box.Left, width = box.Width(), y = box.Top, chosen = m_Chosen;
-    wchar_t text[128];
-    bool value, changed = false;
-    float level;
-
-    ui.Label(MakeBox(left, y, width, ui.S(26)), Str(IDS_SOUND), Align::Left, false, true);
-    y += ui.S(30);
-    for (int i = 0; i < 2; i++)
-    {
-        DWORD &option = i ? Options.Microphone : Options.System;
-        value = option != 0;
-        changed |= ui.Toggle(10 + i, MakeBox(left, y, width, ui.S(28)), Str(i ? IDS_MICROPHONE : IDS_SYSTEM), value);
-        option = value;
-        ui.Meter(MakeBox(left, y + ui.S(32), width, ui.S(8)), m_Meters.Levels[i]);
-        y += ui.S(50);
-    }
-    ui.Rule(MakeBox(left, y, width, 1));
-    y += ui.S(6);
-    ui.Label(MakeBox(left, y, width, ui.S(28)), Str(IDS_PICTURE_OPTIONS), Align::Left, false, true);
-    y += ui.S(30);
-    for (int i = 0; i < 3; i++)
-    {
-        value = *options[i] != 0;
-        changed |= ui.Toggle(12 + i, MakeBox(left, y, width, ui.S(28)), Str(names[i]), value);
-        *options[i] = value;
-        y += ui.S(33);
-    }
-    level = (Options.Rate - 5) / 55.0f;
-    StringCchPrintfW(text, ARRAYSIZE(text), L"%u", Options.Rate);
-    if (ui.Slider(15, MakeBox(left, y, width, ui.S(40)), Str(IDS_RATE), text, level))
-    {
-        Options.Rate = (DWORD)(level * 11 + 0.5f) * 5 + 5;
-        changed = true;
-    }
-    y += ui.S(43);
-    RECT area = ScreenArea();
-    if (chosen >= 0)
-        area = m_Tiles[(size_t)chosen].What.From == Source::Window ? FrameOf(m_Tiles[(size_t)chosen].What.Window) :
-                                                                    m_Tiles[(size_t)chosen].What.Area;
-    level = Options.Quality / 100.0f;
-    StringCchPrintfW(text, ARRAYSIZE(text), Str(IDS_BIT_RATE), Str(IDS_LOW + (int)Min(3u, (UINT)(Options.Quality / 26))),
-                     Options.BitRate(area.right - area.left, area.bottom - area.top) / 1000000.0);
-    if (ui.Slider(16, MakeBox(left, y, width, ui.S(40)), Str(IDS_QUALITY), text, level))
-    {
-        Options.Quality = (DWORD)(level * 100 + 0.5f);
-        changed = true;
-    }
-    y += ui.S(46);
-    ui.Rule(MakeBox(left, y, width, 1));
-    y += ui.S(6);
-    const wchar_t *tail = Options.Folder + wcslen(Options.Folder);
-    for (int parts = 0; tail > Options.Folder && parts < 2; tail--)
-        parts += tail[-1] == L'\\';
-    if (tail > Options.Folder)
-        tail++;
-    while (*tail == L'\\')
-        tail++;
-    if (ui.Value(17, MakeBox(left, y, width, ui.S(28)), Str(IDS_SAVE_TO), tail))
-        Later(DoFolder);
-    y += ui.S(32);
-    StringCchPrintfW(text, ARRAYSIZE(text), Str(IDS_SECONDS), Options.Delay);
-    if (ui.Value(18, MakeBox(left, y, width, ui.S(28)), Str(IDS_START_AFTER), Options.Delay ? text : Str(IDS_AT_ONCE)))
-    {
-        Options.Delay = Options.Delay == 0 ? 3 : Options.Delay == 3 ? 5 : Options.Delay == 5 ? 10 : 0;
-        changed = true;
-    }
-    if (changed)
-        Options.Save();
-
-    bool region = Options.From == Source::Region && chosen < 0;
-    wchar_t name[96];
-    StringCchCopyW(name, ARRAYSIZE(name), Options.From == Source::Window && chosen >= 0 ? m_Tiles[(size_t)chosen].Name :
-                   Str(IDS_THE_REGION + (int)Options.From));
-    StringCchPrintfW(text, ARRAYSIZE(text), Str(Options.Video ? IDS_RECORD_WHAT : IDS_SHOOT_WHAT), name);
-    Box button = MakeBox(left, box.Bottom - ui.S(72), width, ui.S(44));
-    bool go = ui.Button(19, button, Options.Video ? Icon::Record : Icon::Camera, text, Look::Danger, chosen >= 0 || region);
-    ui.Label(MakeBox(left, button.Bottom + ui.S(4), width, ui.S(24)), Str(Options.Video ? IDS_HOTKEY : IDS_HOTKEY_PHOTO),
-             Align::Center, true, false, 12);
-    if (!go)
-        return;
-    if (region)
-        Later(DoRegion);
-    else
-        Later(DoBegin, chosen);
-}
-
 void Studio::DrawCapture(UI &ui)
 {
-    static const Source order[3] = { Source::Screen, Source::Window, Source::Region };
-    static const Icon icons[3] = { Icon::Screen, Icon::Window, Icon::Region };
-    static const int names[3] = { IDS_SCREEN, IDS_WINDOW, IDS_REGION };
-    int side = ui.S(312), pad = ui.S(10), right = m_Back.Width - side, y = pad, x = pad, width, row = ui.S(32);
-    wchar_t text[64];
+    int top = ui.S(34), side = ui.S(224), pad = ui.S(10), right = m_Back.Width - side, size = ui.S(28), y = ui.S(3), x, width;
+    bool region = Options.From == Source::Region && m_Chosen < 0;
 
-    for (int i = 0; i < 2; i++)
+    DrawMode(ui, MakeBox(pad, y, right, size));
+    x = m_Back.Width - ui.S(6) - size;
+    if (ui.Button(4, MakeBox(x, y, size, size), Icon::Settings, NULL, Look::Plain, true, Str(IDS_SETTINGS)))
     {
-        width = ui.ButtonWidth(Icon::Camera, Str(i ? IDS_VIDEO : IDS_PHOTO));
-        if (ui.Button(1 + i, MakeBox(x, y, width, row), i ? Icon::Video : Icon::Camera, Str(i ? IDS_VIDEO : IDS_PHOTO),
-                      Options.Video == (DWORD)i ? Look::Chosen : Look::Plain))
-        {
-            Options.Video = (DWORD)i;
-            Options.Save();
-        }
-        x += width + ui.S(4);
+        ui.PickBox = MakeBox(x, y, size, size);
+        Later(DoSettings);
     }
     width = ui.ButtonWidth(Icon::Open, Str(IDS_OPEN));
-    if (ui.Button(3, MakeBox(right - pad - width, y, width, row), Icon::Open, Str(IDS_OPEN), Look::Plain))
+    x -= width + ui.S(4);
+    if (ui.Button(3, MakeBox(x, y, width, size), Icon::Open, Str(IDS_OPEN), Look::Plain))
         Later(DoChoose);
-    StringCchPrintfW(text, ARRAYSIZE(text), Str(m_Tiles.size() == 1 ? IDS_ONE_SOURCE : IDS_SOURCES), (int)m_Tiles.size());
-    ui.Label(MakeBox(right - pad - width - ui.S(170), y, ui.S(160), row), text, Align::Right, true);
-    y += row + ui.S(6);
-    x = pad;
-    for (int i = 0; i < 3; i++)
+    ui.Rule(MakeBox(0, top - 1, m_Back.Width, 1));
+    ui.Rule(MakeBox(right, top, 1, m_Back.Height - top));
+
+    y = top + ui.S(8);
+    if (DrawSource(ui, 6, MakeBox(pad, y, ui.S(300), size), Options.From))
     {
-        width = ui.ButtonWidth(icons[i], Str(names[i]));
-        if (ui.Button(5 + i, MakeBox(x, y, width, row), icons[i], Str(names[i]),
-                      Options.From == order[i] ? Look::Chosen : Look::Plain))
-        {
-            Options.From = order[i];
-            Options.Save();
-            m_TileScroll = 0;
-            LoadSources();
-        }
-        x += width + ui.S(4);
+        Options.Save();
+        m_TileScroll = 0;
+        LoadSources();
     }
     if (Options.From == Source::Region)
     {
         width = ui.ButtonWidth(Icon::Edit, Str(IDS_CHOOSE_REGION));
-        if (ui.Button(8, MakeBox(right - pad - width, y, width, row), Icon::Edit, Str(IDS_CHOOSE_REGION)))
+        if (ui.Button(9, MakeBox(right - pad - width, y, width, size), Icon::Edit, Str(IDS_CHOOSE_REGION), Look::Plain))
             Later(DoRegion);
     }
-    y += row + ui.S(8);
+    y += size + ui.S(8);
     Box tiles = { pad, y, right - pad, y + Min(ui.S(184), (m_Back.Height - y) * 2 / 5) };
     DrawSources(ui, tiles);
     Box preview = { pad, tiles.Bottom + ui.S(8), right - pad, m_Back.Height - pad };
-    ui.Round(preview, ui.S(5) * 1.0f, Colors.Deep);
-    Box inside = Inset(preview, ui.S(8));
-    m_Lens.Set(m_Tiles, m_Chosen, inside.Width(), inside.Height());
+    ui.Fill(preview, Colors.Deep);
+    m_Lens.Set(m_Tiles, m_Chosen, preview.Width(), preview.Height());
     if (m_Chosen >= 0)
-        m_Lens.Preview(ui, inside);
-    width = ui.TextWidth(Str(IDS_PREVIEW), 13 * ui.Scale, true) + ui.S(16);
-    Box tag = MakeBox(preview.Left + ui.S(8), preview.Top + ui.S(8), width, ui.S(24));
-    ui.Round(tag, ui.S(3) * 1.0f, Colors.Base, 0.85f);
-    ui.Label(tag, Str(IDS_PREVIEW), Align::Center, false, true);
-    ui.Rule(MakeBox(right, 0, 1, m_Back.Height));
-    Box options = { right + pad, pad, m_Back.Width - pad, m_Back.Height - pad / 2 };
-    DrawOptions(ui, options);
+        m_Lens.Preview(ui, preview);
+
+    Box row = { right + pad, top + ui.S(6), m_Back.Width - pad, m_Back.Height };
+    Asked asked = DrawRecorder(ui, &row, m_Meters, m_Chosen >= 0 || region);
+    if (asked == Asked::Quality)
+        Later(DoSettings, 1);
+    else if (asked == Asked::Begin && region)
+        Later(DoRegion);
+    else if (asked == Asked::Begin)
+        Later(DoBegin, m_Chosen);
 }
 
 int Studio::XOf(double frame) const
@@ -672,16 +577,59 @@ void Studio::DeleteSelected()
         edit.Remove(clip);
 }
 
-void Studio::CloseGap()
+void Studio::Duplicate()
 {
     Edit &edit = m_Document.Edit;
+    std::vector<Item> &items = edit.Now.Items;
+    std::vector<Clip> &clips = edit.Now.Clips;
     int clip = m_Document.CurrentClip();
 
-    edit.Mark();
-    if (edit.Now.Clips[(size_t)clip].Gap)
-        edit.DropGap(clip);
+    if (m_Stage.Selected >= 0 && m_Stage.Selected < (int)items.size())
+    {
+        Item item = items[(size_t)m_Stage.Selected];
+        if (item.What != Kind::Voice)
+        {
+            float x = Min(0.03f, 1 - Max(item.X0, item.X1)), y = Min(0.03f, 1 - Max(item.Y0, item.Y1));
+            item.X0 += x;
+            item.X1 += x;
+            item.Y0 += y;
+            item.Y1 += y;
+        }
+        edit.Mark();
+        items.push_back(item);
+        m_Stage.Selected = (int)items.size() - 1;
+    }
+    else if (!m_Document.Film.Picture)
+    {
+        Clip copy = clips[(size_t)clip];
+        edit.Mark();
+        clips[(size_t)clip].Next = Join::Cut;
+        clips.insert(clips.begin() + clip + 1, copy);
+        m_Document.Go(edit.StartOf(clip + 1));
+    }
     else
-        edit.CloseGaps();
+        return;
+    edit.Changed();
+}
+
+void Studio::Freeze()
+{
+    int at;
+
+    m_Document.Edit.Mark();
+    at = m_Document.Edit.Freeze(m_Document.Position, 2);
+    if (at >= 0)
+        m_Document.Go(m_Document.Edit.StartOf(at));
+}
+
+void Studio::Jump(int by)
+{
+    int clip = m_Document.CurrentClip(), start = m_Document.Edit.StartOf(clip);
+
+    if (by > 0)
+        m_Document.Go(m_Document.Edit.StartOf(clip + 1));
+    else
+        m_Document.Go(m_Document.Position > start ? start : m_Document.Edit.StartOf(Max(0, clip - 1)));
 }
 
 void Studio::RemoveSilence()
@@ -708,26 +656,80 @@ void Studio::RemoveSilence()
 
 void Studio::SpeedMenu()
 {
+    static const wchar_t names[][32] = { L"0.25x", L"0.5x", L"1x", L"1.5x", L"2x", L"4x", L"8x" };
     static const float speeds[] = { 0.25f, 0.5f, 1, 1.5f, 2, 4, 8 };
-    HMENU menu = CreatePopupMenu();
     Edit &edit = m_Document.Edit;
-    size_t clip = (size_t)m_Document.CurrentClip();
-    wchar_t text[16];
-    POINT at;
-    int chosen;
+    const Clip &clip = edit.Now.Clips[(size_t)m_Document.CurrentClip()];
+    float speed = clip.Speed;
+    int now = 0;
 
-    for (int i = 0; i < (int)ARRAYSIZE(speeds); i++)
-    {
-        StringCchPrintfW(text, ARRAYSIZE(text), L"%gx", speeds[i]);
-        AppendMenuW(menu, edit.Now.Clips[clip].Speed == speeds[i] ? MF_CHECKED : 0, (UINT_PTR)(i + 1), text);
-    }
-    GetCursorPos(&at);
-    chosen = (int)TrackPopupMenu(menu, TPM_RETURNCMD, at.x, at.y, 0, m_Window, NULL);
-    DestroyMenu(menu);
-    if (!chosen)
+    if (clip.Still())
+        return;
+    while (now < (int)ARRAYSIZE(speeds) && speeds[now] != speed)
+        now++;
+    now = Choose(names, ARRAYSIZE(speeds), now);
+    if (now < 0)
         return;
     edit.Mark();
-    edit.Now.Clips[clip].Speed = speeds[chosen - 1];
+    m_Document.SetSpeed(speeds[now]);
+}
+
+static const int Shapes[] = { IDS_ARROW, IDS_LINE, IDS_BOX, IDS_MARKER };
+static const int Sizes[] = { 100, 75, 50, 25 }, Rates[] = { 0, 30, 15, 10, 5 };
+
+void Studio::Pick(int what)
+{
+    Edit &edit = m_Document.Edit;
+    size_t clip = (size_t)m_Document.CurrentClip();
+    wchar_t names[5][32];
+    int values[5], count = 0, now = -1, width, height, chosen;
+    Cut cut = edit.Now;
+
+    if (what == PickJoin)
+    {
+        for (; count < 3; count++)
+            StringCchCopyW(names[count], ARRAYSIZE(names[count]), Str(IDS_JOIN_CUT + count));
+        now = (int)cut.Clips[clip].Next;
+    }
+    else if (what == PickShape)
+    {
+        if (m_Stage.Selected < 0 || m_Stage.Selected >= (int)cut.Items.size())
+            return;
+        for (; count < 4; count++)
+            StringCchCopyW(names[count], ARRAYSIZE(names[count]), Str(Shapes[count]));
+        now = (int)cut.Items[(size_t)m_Stage.Selected].Form;
+    }
+    else if (what == PickSize)
+    {
+        for (int size : Sizes)
+        {
+            now = size == edit.Now.Saved.Size ? count : now;
+            cut.Saved.Size = values[count] = size;
+            OutputSize(m_Document.Film, cut, &width, &height);
+            StringCchPrintfW(names[count++], ARRAYSIZE(names[0]), L"%d x %d", width, height);
+        }
+    }
+    else
+    {
+        for (int rate : Rates)
+        {
+            if (rate >= m_Document.Film.Rate)
+                continue;
+            now = rate == edit.Now.Saved.Rate ? count : now;
+            cut.Saved.Rate = values[count] = rate;
+            StringCchPrintfW(names[count++], ARRAYSIZE(names[0]), Str(IDS_PER_SECOND), (int)(OutputRate(m_Document.Film, cut) + 0.5f));
+        }
+    }
+    chosen = Choose(names, count, now);
+    if (chosen < 0)
+        return;
+    edit.Mark();
+    if (what == PickJoin)
+        edit.Now.Clips[clip].Next = (Join)chosen;
+    else if (what == PickShape)
+        edit.Now.Items[(size_t)m_Stage.Selected].Form = m_Stage.Form = (Figure)chosen;
+    else
+        (what == PickSize ? edit.Now.Saved.Size : edit.Now.Saved.Rate) = values[chosen];
     edit.Changed();
 }
 
@@ -757,7 +759,9 @@ void Studio::ToggleVoice()
             return;
         }
         m_Take.clear();
-        m_TakeStart = m_Document.Source();
+        if (m_Document.Position >= m_Document.LengthFrames() - 1)
+            m_Document.Go(0);
+        m_TakeStart = m_Document.Position;
         m_TakeOrigin = Clock();
         m_Mic.Restart();
         m_Taking = true;
@@ -773,7 +777,8 @@ void Studio::ToggleVoice()
     frames = (int)((double)m_Take.size() / 2 * edit.Rate() / SoundRate);
     if (frames < 3)
         return;
-    Item item = MakeItem(Kind::Voice, m_TakeStart, Min(m_Document.Film.Frames, m_TakeStart + frames));
+    int source = edit.At(m_TakeStart).Source;
+    Item item = MakeItem(Kind::Voice, source, source + Min(frames, m_Document.LengthFrames() - m_TakeStart));
     edit.Mark();
     item.Sound = (int)m_Document.Voices.size();
     m_Document.Voices.push_back(m_Take);
@@ -799,7 +804,7 @@ void Studio::ExportAs()
     ZeroMemory(&info, sizeof(info));
     info.lStructSize = sizeof(info);
     info.hwndOwner = m_Window;
-    info.lpstrFilter = picture ? L"PNG\0*.png\0" : L"MP4\0*.mp4\0";
+    info.lpstrFilter = picture ? L"PNG\0*.png\0" : L"MP4\0*.mp4\0PNG\0*.png\0";
     info.lpstrDefExt = picture ? L"png" : L"mp4";
     info.lpstrFile = path;
     info.nMaxFile = ARRAYSIZE(path);
@@ -812,7 +817,9 @@ void Studio::ExportAs()
         MessageBoxW(m_Window, Str(IDS_SAME_FILE), Str(IDS_APP), MB_ICONERROR);
         return;
     }
-    m_Document.Export(path);
+    if (info.nFilterIndex == 2 && !PathRenameExtensionW(path, L".png"))
+        return;
+    m_Document.Export(path, info.nFilterIndex == 2);
 }
 
 void Studio::Keys(UI &ui)
@@ -831,6 +838,8 @@ void Studio::Keys(UI &ui)
             edit.Redo();
         else if (key == 'C')
             m_Document.Copy();
+        else if (key == 'D')
+            Duplicate();
         else if (key == 'O')
             Later(DoChoose);
         else if (key == 'S')
@@ -851,80 +860,62 @@ void Studio::Keys(UI &ui)
         m_Document.Go(0);
     else if (key == VK_END)
         m_Document.Go(m_Document.LengthFrames() - 1);
+    else if (m_Document.Film.Picture)
+        return;
+    else if (key == VK_UP || key == VK_DOWN)
+        Jump(key == VK_UP ? -1 : 1);
     else if (key == 'S')
         SplitHere();
+    else if (key == 'F')
+        Freeze();
+    else if (key == 'M' && !edit.Now.Clips[(size_t)m_Document.CurrentClip()].Still())
+    {
+        edit.Mark();
+        edit.Now.Clips[(size_t)m_Document.CurrentClip()].Muted ^= true;
+        edit.Changed();
+    }
 }
 
 void Studio::DrawTop(UI &ui, const Box &box)
 {
+    const struct { Icon Picture; int Name; } more[] =
+    {
+        { Icon::Open, IDS_OPEN }, { Icon::Copy, m_Document.Film.Picture ? IDS_COPY : IDS_COPY_FRAME }, { Icon::Video, IDS_NEW_RECORDING }
+    };
     Edit &edit = m_Document.Edit;
-    int row = ui.S(32), y = box.Top + (box.Height() - row) / 2, x = box.Left + ui.S(8), width, clip = m_Document.CurrentClip();
-    const Clip &now = edit.Now.Clips[(size_t)clip];
-    const wchar_t *title = m_Document.Film.TitleAt((now.Start + now.End) / 2);
-    wchar_t text[160], kept[32], whole[32];
-    int right = box.Right - ui.S(8);
+    int size = ui.S(28), y = box.Top + ui.S(3), width = ui.S(150), right = box.Right - ui.S(6);
 
-    if (ui.Button(1, MakeBox(x, y, row, row), Icon::Undo, NULL, Look::Plain, edit.CanUndo(), Str(IDS_UNDO)))
+    if (ui.Button(1, MakeBox(ui.S(4), y, size, size), Icon::Undo, NULL, Look::Plain, edit.CanUndo(), Str(IDS_UNDO)))
         edit.Undo();
-    if (ui.Button(2, MakeBox(x + row + ui.S(4), y, row, row), Icon::Redo, NULL, Look::Plain, edit.CanRedo(), Str(IDS_REDO)))
+    if (ui.Button(2, MakeBox(ui.S(4) + size, y, size, size), Icon::Redo, NULL, Look::Plain, edit.CanRedo(), Str(IDS_REDO)))
         edit.Redo();
-    x += 2 * row + ui.S(12);
-    ui.Rule(MakeBox(x, y + ui.S(4), 1, row - ui.S(8)));
-    x += ui.S(10);
-    if (!m_Document.Film.Picture)
-    {
-        StringCchPrintfW(text, ARRAYSIZE(text), Str(now.Gap ? IDS_GAP_NUMBER : IDS_CLIP_NUMBER), clip + 1);
-        width = ui.TextWidth(text, 13 * ui.Scale, true) + ui.S(8);
-        ui.Label(MakeBox(x, y, width, row), text, Align::Left, false, true);
-        x += width;
-        StringCchPrintfW(text, ARRAYSIZE(text), title[0] ? L"%.1f s, %s" : L"%.1f s", now.Length() / (double)edit.Rate(), title);
-        ui.Label(MakeBox(x, y, box.Width() / 3, row), text, Align::Left, true);
-    }
     if (m_Document.Exporter.Running())
-    {
-        Box bar = MakeBox(right - ui.S(150), y, ui.S(150), row);
-        ui.Round(bar, ui.S(4) * 1.0f, Colors.Field);
-        ui.Fill(MakeBox(bar.Left, bar.Bottom - ui.S(3), (int)(bar.Width() * m_Document.Exporter.Progress()), ui.S(3)), Colors.Accent);
-        StringCchPrintfW(text, ARRAYSIZE(text), Str(IDS_SAVING), (int)(m_Document.Exporter.Progress() * 100));
-        ui.Label(MakeBox(bar.Left + ui.S(10), y, bar.Width(), row), text);
-        if (ui.Button(3, MakeBox(bar.Right - row, y, row, row), Icon::Dismiss, NULL, Look::Plain, true, Str(IDS_CANCEL)))
-            m_Document.Exporter.Cancel();
-        right = bar.Left;
-    }
+        DrawProgress(ui, m_Document, MakeBox(right - width, y, width, size));
     else
     {
         width = ui.ButtonWidth(Icon::Export, Str(IDS_EXPORT));
-        if (ui.Button(4, MakeBox(right - width, y, width, row), Icon::Export, Str(IDS_EXPORT), Look::Primary))
+        if (ui.Button(4, MakeBox(right - width, y, width, size), Icon::Export, Str(IDS_EXPORT), Look::Primary))
             Later(DoExport);
-        right -= width;
     }
-    static const struct { Icon Picture; int Name; } more[] =
-    {
-        { Icon::Video, IDS_NEW_RECORDING }, { Icon::Open, IDS_OPEN }, { Icon::Copy, IDS_COPY }
-    };
+    right -= width;
     for (int i = 0; i < 3; i++)
     {
-        right -= row + ui.S(4);
-        if (!ui.Button(5 + i, MakeBox(right, y, row, row), more[i].Picture, NULL, Look::Plain, !m_Document.Exporter.Running(),
-                       Str(more[i].Name)))
+        width = ui.ButtonWidth(more[i].Picture, Str(more[i].Name));
+        right -= width + ui.S(4);
+        if (!ui.Button(5 + i, MakeBox(right, y, width, size), more[i].Picture, Str(more[i].Name), Look::Plain,
+                       !m_Document.Exporter.Running()))
             continue;
         if (i == 0)
+            Later(DoChoose);
+        else if (i == 1)
+            m_Document.CopyFrame();
+        else
         {
             m_Document.Close();
             SetEditing(false);
             return;
         }
-        if (i == 1)
-            Later(DoChoose);
-        else
-            m_Document.Copy();
     }
-    if (m_Document.Film.Picture)
-        return;
-    FormatTime(whole, ARRAYSIZE(whole), m_Document.Film.Frames / edit.Rate(), false);
-    FormatTime(kept, ARRAYSIZE(kept), edit.Length(false) / edit.Rate(), false);
-    StringCchPrintfW(text, ARRAYSIZE(text), Str(IDS_KEPT), whole, kept);
-    ui.Label(MakeBox(right - ui.S(220), y, ui.S(212), row), text, Align::Right, true);
 }
 
 void Studio::DrawTools(UI &ui, const Box &box)
@@ -937,19 +928,27 @@ void Studio::DrawTools(UI &ui, const Box &box)
         { Tool::Blur, Icon::Blur, IDS_BLUR, true }, { Tool::Speed, Icon::Speed, IDS_SPEED, false },
         { Tool::Voice, Icon::Mic, IDS_VOICE, false }
     };
-    int size = ui.S(36), y = box.Top + ui.S(6), x = box.Left + (box.Width() - size) / 2;
+    int size = ui.S(28), y = box.Top + ui.S(4), x = box.Left + ui.S(4);
 
     for (size_t i = 0; i < ARRAYSIZE(tools); i++)
     {
         bool chosen = tools[i].What == m_Stage.Tool || (tools[i].What == Tool::Voice && m_Taking);
         if (m_Document.Film.Picture && !tools[i].Photo)
             continue;
+        if (tools[i].What == Tool::Zoom || tools[i].What == Tool::Voice)
+        {
+            ui.Rule(MakeBox(x, y + ui.S(2), size, 1));
+            y += ui.S(7);
+        }
         if (ui.Button(20 + (int)i, MakeBox(x, y, size, size), tools[i].Picture, NULL,
                       m_Taking && tools[i].What == Tool::Voice ? Look::Danger : chosen ? Look::Chosen : Look::Plain, true,
                       Str(m_Taking && tools[i].What == Tool::Voice ? IDS_VOICE_STOP : tools[i].Name)))
         {
             if (tools[i].What == Tool::Speed)
+            {
+                ui.PickBox = MakeBox(x + size, y, 0, 0);
                 Later(DoSpeed);
+            }
             else if (tools[i].What == Tool::Voice)
                 Later(DoVoice);
             else
@@ -959,7 +958,7 @@ void Studio::DrawTools(UI &ui, const Box &box)
                     m_Stage.Selected = -1;
             }
         }
-        y += size + ui.S(3);
+        y += size + ui.S(2);
     }
 }
 
@@ -968,14 +967,14 @@ void Studio::DrawTransport(UI &ui, const Box &box)
     static const Icon icons[5] = { Icon::First, Icon::Back, Icon::Play, Icon::Forward, Icon::Last };
     static const int names[5] = { IDS_FIRST, IDS_FRAME_BACK, IDS_PLAY, IDS_FRAME_ON, IDS_LAST };
     bool playing = m_Document.Player.Playing();
-    int size = ui.S(32), x = (box.Left + box.Right - 5 * size - ui.S(110)) / 2, y = box.Top + (box.Height() - size) / 2;
+    int size = ui.S(28), x = (box.Left + box.Right - 5 * size - ui.S(110)) / 2, y = box.Top + (box.Height() - size) / 2, width;
     wchar_t text[32];
 
     for (int i = 0; i < 5; i++, x += size + ui.S(4))
     {
         bool play = i == 2;
         if (!ui.Button(30 + i, MakeBox(x, y, size, size), play && playing ? Icon::Pause : icons[i], NULL,
-                       play ? Look::Panel : Look::Plain, true, Str(play && playing ? IDS_PAUSE : names[i])))
+                       Look::Plain, true, Str(play && playing ? IDS_PAUSE : names[i])))
             continue;
         if (play)
             m_Document.Play();
@@ -985,28 +984,28 @@ void Studio::DrawTransport(UI &ui, const Box &box)
             m_Document.Step(i == 1 ? -1 : 1);
     }
     FormatTime(text, ARRAYSIZE(text), m_Document.Position / m_Document.Edit.Rate(), true);
-    ui.Label(MakeBox(x + ui.S(6), y, ui.S(70), size), text, Align::Left, false, true);
-    if (ui.Button(36, MakeBox(x + ui.S(76), y, size, size), Icon::Camera, NULL, Look::Plain, true, Str(IDS_SAVE_FRAME)))
-        m_Document.SaveFrame();
+    width = ui.Wide(text, true);
+    ui.Label(MakeBox(x + ui.S(6), y, width, size), text, Align::Left, false, true);
+    StringCchCopyW(text, ARRAYSIZE(text), L" / ");
+    FormatTime(text + 3, ARRAYSIZE(text) - 3, m_Document.LengthFrames() / m_Document.Edit.Rate(), true);
+    ui.Label(MakeBox(x + ui.S(6) + width, y, ui.S(80), size), text, Align::Left, true);
 }
 
 void Studio::DrawActions(UI &ui, const Box &box)
 {
-    static const Icon icons[4] = { Icon::Split, Icon::Delete, Icon::Close, Icon::Mute };
-    static const int names[4] = { IDS_SPLIT, IDS_DELETE, IDS_CLOSE_GAP, IDS_NO_SILENCE_ACTION };
-    int row = ui.S(30), y = box.Top + (box.Height() - row) / 2, x = box.Left + ui.S(8);
-    bool gaps = false;
+    static const Icon icons[5] = { Icon::Split, Icon::Copy, Icon::Pause, Icon::Delete, Icon::Mute };
+    static const int names[5] = { IDS_SPLIT, IDS_DUPLICATE, IDS_FREEZE, IDS_DELETE, IDS_NO_SILENCE_ACTION };
+    int row = ui.S(28), y = box.Top + (box.Height() - row) / 2, x = box.Left + ui.S(4);
+    const Capture::Film &film = m_Document.Film;
 
-    for (const Clip &clip : m_Document.Edit.Now.Clips)
-        gaps = gaps || clip.Gap;
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < 5; i++)
     {
         int width = ui.ButtonWidth(icons[i], Str(names[i]));
-        bool enabled = i == 0 || (i == 1 && (m_Stage.Selected >= 0 || m_Document.Edit.Now.Clips.size() > 1)) ||
-                       (i == 2 && gaps) || (i == 3 && m_Document.Film.SoundDone && (m_Document.Film.Tracks[0].Count() ||
-                                                                                  m_Document.Film.Tracks[1].Count()));
-        if (ui.Button(40 + i, MakeBox(x, y, width, row), icons[i], Str(names[i]), Look::Plain, enabled))
-            i == 0 ? SplitHere() : i == 1 ? DeleteSelected() : i == 2 ? CloseGap() : Later(DoSilence);
+        bool enabled = i < 2 || (i == 2 && !m_Document.Edit.Now.Clips[(size_t)m_Document.CurrentClip()].Gap) ||
+                       (i == 3 && (m_Stage.Selected >= 0 || m_Document.Edit.Now.Clips.size() > 1)) ||
+                       (i == 4 && film.SoundDone && (film.Tracks[0].Count() || film.Tracks[1].Count()));
+        if (ui.Button(100 + i, MakeBox(x, y, width, row), icons[i], Str(names[i]), Look::Plain, enabled))
+            i == 0 ? SplitHere() : i == 1 ? Duplicate() : i == 2 ? Freeze() : i == 3 ? DeleteSelected() : Later(DoSilence);
         x += width + ui.S(4);
     }
     x = box.Right - ui.S(8) - row;
@@ -1014,7 +1013,7 @@ void Studio::DrawActions(UI &ui, const Box &box)
         m_Zoom = Min(1.0f, m_Zoom + 0.1f);
     x -= ui.S(126);
     ui.Track(46, MakeBox(x, y, ui.S(120), row), m_Zoom);
-    x -= row + ui.S(6);
+    x -= row + ui.S(4);
     if (ui.Button(47, MakeBox(x, y, row, row), Icon::ZoomOut, NULL, Look::Plain, true, Str(IDS_FARTHER)))
         m_Zoom = Max(0.0f, m_Zoom - 0.1f);
 }
@@ -1025,8 +1024,9 @@ void Studio::DrawClips(UI &ui, const Box &row, int kind)
     int start = 0, current = m_Document.CurrentClip(), count = (int)edit.Now.Clips.size(), edge = ui.S(6);
     Pixel color = kind == 1 ? Colors.Accent : Green;
     bool quiet = kind && edit.Now.Quiet[kind - 1];
-    wchar_t text[32];
 
+    if (kind && m_Document.Film.SoundDone && !m_Document.Film.Tracks[kind - 1].Count())
+        return;
     for (int i = 0; i < count; i++)
     {
         Clip clip = edit.Now.Clips[(size_t)i];
@@ -1040,26 +1040,19 @@ void Studio::DrawClips(UI &ui, const Box &row, int kind)
         {
             ui.Frame(box, ui.S(3) * 1.0f, 1, i == current && !kind ? Colors.Accent : Colors.Line);
             if (!kind && box.Width() > ui.S(40))
-                ui.Label(box, Str(IDS_GAP), Align::Center, true, false, 12);
+                ui.Label(box, Str(IDS_GAP), Align::Center, true);
             continue;
         }
         if (kind)
         {
             ui.Round(box, ui.S(3) * 1.0f, Mix(Colors.Base, color, quiet || clip.Muted ? 0.06f : 0.18f));
-            DrawWave(ui, Inset(box, 1), m_Document.Film, kind - 1, from, to, quiet || clip.Muted ? Colors.Faint : color);
+            const Sound &track = m_Document.Film.Tracks[kind - 1];
+            DrawWave(ui, Inset(box, 1), track.Peaks, track.PeakCount(), from, to, quiet || clip.Muted ? Colors.Faint : color);
             ui.Frame(box, ui.S(3) * 1.0f, 1, Mix(Colors.Base, color, quiet || clip.Muted ? 0.2f : 0.5f));
             continue;
         }
         DrawStrip(ui, box, m_Document, clip.Start, clip.End, Max(8, row.Height() * m_Document.Film.Width / m_Document.Film.Height));
         ui.Frame(box, ui.S(3) * 1.0f, i == current ? ui.S(2) * 1.0f : 1.0f, i == current ? Colors.Accent : Colors.Line);
-        StringCchPrintfW(text, ARRAYSIZE(text), Str(IDS_CLIP_NUMBER), i + 1);
-        int width = ui.TextWidth(text, 12 * ui.Scale, true) + ui.S(10);
-        if (width + ui.S(8) < box.Width())
-        {
-            Box tag = MakeBox(Max(box.Left, row.Left) + ui.S(4), box.Top + ui.S(4), width, ui.S(18));
-            ui.Round(tag, ui.S(3) * 1.0f, 0xFF000000u, 0.7f);
-            ui.Label(tag, text, Align::Center, false, true, 12);
-        }
         if (clip.Next != Join::Cut && i + 1 < count)
             ui.Glyph(clip.Next == Join::Fade ? Icon::Blur : Icon::Forward, MakeBox(box.Right - ui.S(9), box.Top, ui.S(20), box.Height()),
                      ui.S(16) * 1.0f, Rgb(255, 255, 255));
@@ -1079,7 +1072,7 @@ void Studio::DrawClips(UI &ui, const Box &row, int kind)
             ui.Again = true;
             return;
         }
-        if (box.Width() > 4 * edge && m_DragPart)
+        if (box.Width() > 4 * edge && m_DragPart && !clip.Still())
             edit.Mark();
         else
             m_DragPart = 0;
@@ -1137,9 +1130,14 @@ static int KindRow(Kind what)
 
 int Studio::Lanes(int kind, std::vector<int> *lanes) const
 {
-    const std::vector<Item> &items = m_Document.Edit.Now.Items;
-    int count = 1;
+    std::vector<Item> items = m_Document.Edit.Now.Items;
+    int count = 1, skipped;
 
+    for (Item &item : items)
+    {
+        if (item.What == Kind::Voice && !m_Document.Edit.VoiceAt(item, &item.Start, &item.End, &skipped))
+            item.Start = item.End;
+    }
     lanes->assign(items.size(), 0);
     for (size_t i = 0; i < items.size(); i++)
     {
@@ -1164,7 +1162,7 @@ void Studio::DrawBlocks(UI &ui, const Box &row, int kind)
 {
     static const int names[] = { 0, 0, IDS_ARROW, IDS_BLUR, IDS_VOICE_NAME };
     Edit &edit = m_Document.Edit;
-    Pixel color = kind == 0 ? Purple : kind == 1 ? Brown : Rgb(36, 96, 60);
+    Pixel color = kind == 0 ? Blue : kind == 1 ? Purple : Rgb(36, 96, 60);
     std::vector<int> lanes;
     int edge = ui.S(5), count = Lanes(kind, &lanes);
     wchar_t text[64];
@@ -1172,64 +1170,109 @@ void Studio::DrawBlocks(UI &ui, const Box &row, int kind)
     for (int i = 0; i < (int)edit.Now.Items.size(); i++)
     {
         const Item &item = edit.Now.Items[(size_t)i];
-        int start = 0;
+        int start = 0, first, last, skipped;
         if (KindRow(item.What) != kind)
             continue;
         if (item.What == Kind::Zoom)
             StringCchPrintfW(text, ARRAYSIZE(text), L"%d%%", (int)(item.Amount * 100 + 0.5f));
         else
-            StringCchCopyW(text, ARRAYSIZE(text), item.What == Kind::Text ? item.Text : Str(names[(int)item.What]));
+            StringCchCopyW(text, ARRAYSIZE(text), item.What == Kind::Text ? item.Text :
+                                                        Str(item.What == Kind::Arrow ? Shapes[(int)item.Form] : names[(int)item.What]));
+        auto block = [&](double from, double to)
+        {
+            Box box = { XOf(from), row.Top + row.Height() * lanes[(size_t)i] / count + ui.S(1),
+                        XOf(to), row.Top + row.Height() * (lanes[(size_t)i] + 1) / count - ui.S(1) };
+            box.Right = Max(box.Right, box.Left + ui.S(6));
+            ui.Round(box, ui.S(3) * 1.0f, color, kind == 2 ? 0.85f : 1);
+            if (i == m_Stage.Selected)
+                ui.Frame(box, ui.S(3) * 1.0f, 1, Rgb(255, 255, 255));
+            if (kind == 2)
+            {
+                std::vector<uint8_t> wave = WaveOf(m_Document.Voices[(size_t)item.Sound]);
+                double start = item.X0 + skipped / edit.Rate();
+                DrawWave(ui, Inset(box, 1), wave, (int)wave.size(), start, start + (to - from) / edit.Rate(), Green);
+            }
+            Box label = { Max(box.Left, row.Left) + ui.S(6), box.Top, box.Right - ui.S(2), box.Bottom };
+            if (label.Width() > ui.S(12))
+                ui.Label(label, text);
+            if (!ui.Pressed(box))
+                return;
+            m_Stage.Selected = m_DragItem = i;
+            m_Stage.Tool = Tool::Select;
+            m_DragClip = -1;
+            m_DragFrom = ui.In.X;
+            m_DragStart = kind == 2 ? first : item.Start;
+            m_DragEnd = kind == 2 ? last : item.End;
+            m_DragSkip = kind == 2 ? item.X0 + skipped / edit.Rate() : 0;
+            m_DragPart = ui.In.X < box.Left + edge ? 1 : ui.In.X >= box.Right - edge ? 2 : 0;
+            edit.Mark();
+            if (m_Document.Position < from || m_Document.Position >= to)
+                m_Document.Go((int)ceil(from));
+            ui.Again = true;
+        };
+        if (kind == 2)
+        {
+            if (edit.VoiceAt(item, &first, &last, &skipped))
+                block(first, last);
+            continue;
+        }
         for (const Clip &clip : edit.Now.Clips)
         {
             int from = Max(item.Start, clip.Start), to = Min(item.End, clip.End), begin = start;
             start += clip.Length();
-            if (clip.Gap || from >= to)
-                continue;
-            Box box = { XOf(begin + (from - clip.Start) / clip.Speed), row.Top + row.Height() * lanes[(size_t)i] / count + ui.S(1),
-                        XOf(begin + (to - clip.Start) / clip.Speed), row.Top + row.Height() * (lanes[(size_t)i] + 1) / count - ui.S(1) };
-            box.Right = Max(box.Right, box.Left + ui.S(6));
-            ui.Round(box, ui.S(3) * 1.0f, color, kind == 2 ? 0.85f : 1);
-            ui.Frame(box, ui.S(3) * 1.0f, 1, i == m_Stage.Selected ? Rgb(255, 255, 255) : Mix(color, Rgb(255, 255, 255), 0.25f));
-            Box label = { Max(box.Left, row.Left) + ui.S(6), box.Top, box.Right - ui.S(2), box.Bottom };
-            if (label.Width() > ui.S(12))
-                ui.Label(label, text, Align::Left, false, false, 12);
-            if (ui.Pressed(box))
-            {
-                m_Stage.Selected = m_DragItem = i;
-                m_Stage.Tool = Tool::Select;
-                m_DragClip = -1;
-                m_DragFrom = ui.In.X;
-                m_DragStart = item.Start;
-                m_DragEnd = item.End;
-                m_DragPart = ui.In.X < box.Left + edge ? 1 : ui.In.X >= box.Right - edge ? 2 : 0;
-                edit.Mark();
-                if (m_Document.Source() < item.Start || m_Document.Source() >= item.End)
-                    m_Document.Go(Max(0, edit.FrameOf(from)));
-                ui.Again = true;
-            }
+            if (!clip.Gap && from < to)
+                block(begin + (from - clip.Start) / clip.Speed, begin + (to - clip.Start) / clip.Speed);
         }
     }
+}
+
+void Studio::DragVoice(Item &item, int x)
+{
+    Edit &edit = m_Document.Edit;
+    int moved = (int)((x - m_DragFrom) / m_PerFrame), start = m_DragStart, end = m_DragEnd;
+    int held = (int)((m_Document.Voices[(size_t)item.Sound].size() / 2 / (float)SoundRate - m_DragSkip) * edit.Rate());
+    Item next = item;
+
+    if (m_DragPart == 2)
+        end = Clamp(end + moved, start + 1, Max(end, Min(edit.Length(), start + held)));
+    else
+        start = Clamp(start + moved, m_DragPart ? Max(0, start - (int)(m_DragSkip * edit.Rate())) : 0,
+                      m_DragPart ? end - 1 : edit.Length() - 1);
+    next.Start = edit.At(start).Source;
+    next.End = next.Start + end - (m_DragPart ? start : m_DragStart);
+    next.X0 = m_DragSkip + (m_DragPart == 1 ? (start - m_DragStart) / edit.Rate() : 0);
+    if (next.Start != item.Start || next.End != item.End || next.X0 != item.X0)
+    {
+        item = next;
+        edit.Changed();
+    }
+}
+
+int Studio::Rows(UI &ui, int *heights) const
+{
+    std::vector<int> lanes;
+    int total = ui.S(24 + 4);
+
+    heights[0] = ui.S(44);
+    heights[1] = ui.S(18.0f * Lanes(0, &lanes));
+    heights[2] = ui.S(18.0f * Lanes(1, &lanes));
+    heights[3] = heights[4] = ui.S(26);
+    for (int i = 0; i < 5; i++)
+        total += heights[i] + ui.S(4);
+    return total;
 }
 
 void Studio::DrawTimeline(UI &ui, const Box &box)
 {
     static const Icon icons[5] = { Icon::Screen, Icon::ZoomIn, Icon::Text, Icon::Sound, Icon::Mic };
-    static const int names[5] = { IDS_SCREEN_TRACK, IDS_ZOOM, IDS_TEXT, IDS_SYSTEM, IDS_MICROPHONE };
+    static const int names[5] = { IDS_SCREEN, IDS_ZOOM, IDS_TEXT, IDS_SOUND, IDS_VOICE_NAME };
     Edit &edit = m_Document.Edit;
-    int column = ui.S(132), y = box.Top + ui.S(26), length = m_Document.LengthFrames(), zooms, texts;
-    std::vector<int> lanes;
-    int heights[5], spare;
+    int column = ui.S(96), y = box.Top + ui.S(24), length = m_Document.LengthFrames(), heights[5];
     double fit, step;
     wchar_t text[32];
     Box old = ui.Clip(), rows[5];
 
-    zooms = ui.S(Lanes(0, &lanes) * 20 + 6);
-    texts = ui.S(Lanes(1, &lanes) * 20 + 6);
-    spare = box.Height() - zooms - texts - ui.S(26 + 20);
-    heights[0] = spare * 4 / 10;
-    heights[1] = zooms;
-    heights[2] = texts;
-    heights[3] = heights[4] = spare * 3 / 10;
+    Rows(ui, heights);
     m_Lane.Left = box.Left + column;
     m_Lane.Top = box.Top;
     m_Lane.Right = box.Right - ui.S(8);
@@ -1255,7 +1298,7 @@ void Studio::DrawTimeline(UI &ui, const Box &box)
     for (int i = 0; i < 5; i++)
     {
         bool quiet = i >= 3 && edit.Now.Quiet[i - 3];
-        rows[i] = MakeBox(m_Lane.Left, y, m_Lane.Width(), Max(ui.S(16), heights[i]));
+        rows[i] = MakeBox(m_Lane.Left, y, m_Lane.Width(), heights[i]);
         Box label = MakeBox(box.Left + ui.S(4), y, column - ui.S(8), rows[i].Height());
         if (i >= 3 && ui.Click(50 + i, label))
         {
@@ -1269,11 +1312,11 @@ void Studio::DrawTimeline(UI &ui, const Box &box)
             ui.Tip = Str(quiet ? IDS_TRACK_ON : IDS_TRACK_OFF);
             ui.TipBox = label;
         }
-        ui.Glyph(quiet ? Icon::Mute : icons[i], MakeBox(label.Left + ui.S(4), y, ui.S(20), label.Height()), ui.S(18) * 1.0f,
-                 quiet ? Colors.Faint : Colors.Text);
+        ui.Glyph(quiet ? Icon::Mute : icons[i], MakeBox(label.Left + ui.S(4), y, ui.S(18), label.Height()), ui.S(18) * 1.0f,
+                 Colors.Faint);
         ui.Label(MakeBox(label.Left + ui.S(30), y, label.Width() - ui.S(30), label.Height()), Str(names[i]), Align::Left, quiet);
         ui.Fill(rows[i], Colors.Deep);
-        y += rows[i].Height() + ui.S(5);
+        y += rows[i].Height() + ui.S(4);
     }
     static const double steps[] = { 0.1, 0.2, 0.5, 1, 2, 3, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600 };
     step = steps[ARRAYSIZE(steps) - 1];
@@ -1287,9 +1330,10 @@ void Studio::DrawTimeline(UI &ui, const Box &box)
     {
         int x = XOf(time * edit.Rate());
         FormatTime(text, ARRAYSIZE(text), time, step < 1);
-        ui.Label(MakeBox(x, box.Top, ui.S(70), ui.S(24)), text, Align::Left, true, false, 12);
+        if (x + ui.Wide(text) <= m_Lane.Right)
+            ui.Label(MakeBox(x, box.Top, ui.S(70), ui.S(20)), text, Align::Left, true);
     }
-    Box ruler = MakeBox(m_Lane.Left, box.Top, m_Lane.Width(), ui.S(26));
+    Box ruler = MakeBox(m_Lane.Left, box.Top, m_Lane.Width(), ui.S(24));
     if (ui.Drag(60, ruler) && ui.In.X != XOf(m_Document.Position))
         m_Document.Go((int)FrameAt(ui.In.X));
     if (!ui.In.Down)
@@ -1311,7 +1355,13 @@ void Studio::DrawTimeline(UI &ui, const Box &box)
         }
     }
     ui.Limit(Intersect(m_Lane, old));
-    if (m_DragItem >= 0 && m_DragItem < (int)edit.Now.Items.size() && ui.In.X != m_DragFrom)
+    if (m_DragItem >= 0 && m_DragItem < (int)edit.Now.Items.size() && ui.In.X != m_DragFrom &&
+        edit.Now.Items[(size_t)m_DragItem].What == Kind::Voice)
+    {
+        DragVoice(edit.Now.Items[(size_t)m_DragItem], ui.In.X);
+        ui.Again = true;
+    }
+    else if (m_DragItem >= 0 && m_DragItem < (int)edit.Now.Items.size() && ui.In.X != m_DragFrom)
     {
         Item &item = edit.Now.Items[(size_t)m_DragItem];
         int moved = (int)((ui.In.X - m_DragFrom) / m_PerFrame * edit.Now.Clips[(size_t)m_Document.CurrentClip()].Speed);
@@ -1336,13 +1386,50 @@ void Studio::DrawTimeline(UI &ui, const Box &box)
     ui.Limit(old);
 }
 
+void Studio::Head(UI &ui, Box *row, const wchar_t *title, const wchar_t *shown)
+{
+    Box line = MakeBox(row->Left, row->Top, row->Width(), ui.S(26));
+
+    ui.Label(line, title, Align::Left, false, true);
+    if (shown)
+        ui.Label(line, shown, Align::Right, true);
+    row->Top += line.Height();
+}
+
+void Studio::Part(UI &ui, Box *row)
+{
+    row->Top += ui.S(8);
+    ui.Rule(MakeBox(row->Left - ui.S(10), row->Top, row->Width() + ui.S(20), 1));
+    row->Top += ui.S(6);
+}
+
+bool Studio::Check(UI &ui, int id, Box *row, int name, bool *value)
+{
+    bool on = *value, changed = ui.Toggle(id, MakeBox(row->Left, row->Top, row->Width(), ui.S(24)), Str(name), on);
+
+    row->Top += ui.S(24);
+    if (!changed)
+        return false;
+    m_Document.Edit.Mark();
+    *value = on;
+    m_Document.Edit.Changed();
+    return true;
+}
+
+void Studio::PickRow(UI &ui, Box *row, int name, const wchar_t *shown, int what)
+{
+    if (ui.Pick(64 + what, MakeBox(row->Left, row->Top, row->Width(), ui.S(24)), Str(name), shown))
+        Later(DoPick, what);
+    row->Top += ui.S(24);
+}
+
 bool Studio::Slide(UI &ui, int id, Box *row, int name, const wchar_t *shown, float value, float *changed)
 {
     bool moved;
 
     *changed = value;
-    moved = ui.Slider(id, MakeBox(row->Left, row->Top, row->Width(), ui.S(40)), Str(name), shown, *changed);
-    row->Top += ui.S(43);
+    moved = ui.Slider(id, MakeBox(row->Left, row->Top, row->Width(), ui.S(24)), Str(name), shown, *changed);
+    row->Top += ui.S(24);
     if (moved && !m_Sliding)
     {
         m_Document.Edit.Mark();
@@ -1354,23 +1441,23 @@ bool Studio::Slide(UI &ui, int id, Box *row, int name, const wchar_t *shown, flo
 bool Studio::Swatches(UI &ui, Box *row, uint32_t *color)
 {
     static const Pixel choices[] = { 0xFFFFFFFFu, 0xFFE5342Bu, 0xFFFFC83Du, 0xFF4CC38Au, 0xFF6CB4EEu, 0xFFB48CF2u, 0xFF14171Du };
-    int size = ui.S(26);
+    int size = ui.S(20);
     bool changed = false;
 
-    ui.Label(MakeBox(row->Left, row->Top, row->Width(), ui.S(24)), Str(IDS_COLOR));
+    ui.Label(MakeBox(row->Left, row->Top, row->Width(), ui.S(24)), Str(IDS_COLOR), Align::Left, true);
     for (int i = 0; i < (int)ARRAYSIZE(choices); i++)
     {
-        Box box = MakeBox(row->Left + i * (size + ui.S(6)), row->Top + ui.S(26), size, size);
+        Box box = MakeBox(row->Left + i * (size + ui.S(6)), row->Top + ui.S(24), size, size);
         if (ui.Click(90 + i, box))
         {
             m_Document.Edit.Mark();
             *color = choices[i];
             changed = true;
         }
-        ui.Round(box, ui.S(4) * 1.0f, choices[i]);
-        ui.Frame(box, ui.S(4) * 1.0f, *color == choices[i] ? ui.S(2) * 1.0f : 1.0f, *color == choices[i] ? Colors.Accent : Colors.Line);
+        ui.Round(box, ui.S(3) * 1.0f, choices[i]);
+        ui.Frame(box, ui.S(3) * 1.0f, *color == choices[i] ? ui.S(2) * 1.0f : 1.0f, *color == choices[i] ? Colors.Accent : Colors.Line);
     }
-    row->Top += ui.S(62);
+    row->Top += ui.S(52);
     return changed;
 }
 
@@ -1381,18 +1468,8 @@ void Studio::DrawItemPanel(UI &ui, Box row, Item &item)
     wchar_t text[32];
     float value;
 
-    ui.Label(MakeBox(row.Left, row.Top, row.Width(), ui.S(26)), Str(titles[(int)item.What]), Align::Left, false, true);
-    row.Top += ui.S(26);
-    if (!m_Document.Film.Picture)
-    {
-        FormatTime(text, ARRAYSIZE(text), Max(0, edit.FrameOf(item.Start)) / edit.Rate(), true);
-        ui.Label(MakeBox(row.Left, row.Top, row.Width(), ui.S(24)), Str(IDS_START));
-        ui.Label(MakeBox(row.Left, row.Top, row.Width(), ui.S(24)), text, Align::Right, true);
-        StringCchPrintfW(text, ARRAYSIZE(text), L"%.1f s", (item.End - item.Start) / (double)edit.Rate());
-        ui.Label(MakeBox(row.Left, row.Top + ui.S(24), row.Width(), ui.S(24)), Str(IDS_LENGTH));
-        ui.Label(MakeBox(row.Left, row.Top + ui.S(24), row.Width(), ui.S(24)), text, Align::Right, true);
-        row.Top += ui.S(52);
-    }
+    FormatTime(text, ARRAYSIZE(text), (item.End - item.Start) / (double)edit.Rate(), true);
+    Head(ui, &row, Str(item.What == Kind::Arrow ? Shapes[(int)item.Form] : titles[(int)item.What]), m_Document.Film.Picture ? NULL : text);
     if (item.What == Kind::Zoom)
     {
         StringCchPrintfW(text, ARRAYSIZE(text), L"%d%%", (int)(item.Amount * 100 + 0.5f));
@@ -1412,6 +1489,8 @@ void Studio::DrawItemPanel(UI &ui, Box row, Item &item)
     }
     else if (item.What == Kind::Text || item.What == Kind::Arrow)
     {
+        if (item.What == Kind::Arrow)
+            PickRow(ui, &row, IDS_SHAPE, Str(Shapes[(int)item.Form]), PickShape);
         float most = item.What == Kind::Text ? 0.25f : 0.05f, least = item.What == Kind::Text ? 0.02f : 0.003f;
         StringCchPrintfW(text, ARRAYSIZE(text), L"%d", (int)(item.Amount * m_Document.Film.Height + 0.5f));
         if (Slide(ui, 81, &row, IDS_SIZE, text, (item.Amount - least) / (most - least), &value))
@@ -1423,6 +1502,15 @@ void Studio::DrawItemPanel(UI &ui, Box row, Item &item)
             edit.Changed();
         if (item.What == Kind::Text)
             ui.Label(MakeBox(row.Left, row.Top, row.Width(), ui.S(24)), Str(IDS_TYPE_HINT), Align::Left, true);
+    }
+    else if (item.What == Kind::Voice)
+    {
+        StringCchPrintfW(text, ARRAYSIZE(text), L"%d%%", (int)(item.Amount * 100 + 0.5f));
+        if (Slide(ui, 83, &row, IDS_SOUND, text, item.Amount / 2, &value))
+        {
+            item.Amount = Max(0.01f, value * 2);
+            edit.Changed();
+        }
     }
     else if (item.What == Kind::Blur)
     {
@@ -1446,15 +1534,13 @@ void Studio::DrawCropPanel(UI &ui, Box row)
     wchar_t text[32];
     int width, height;
 
-    ui.Label(MakeBox(row.Left, row.Top, row.Width(), ui.S(26)), Str(IDS_CROP), Align::Left, false, true);
     OutputSize(m_Document.Film, edit.Now, &width, &height);
     StringCchPrintfW(text, ARRAYSIZE(text), L"%d x %d", width, height);
-    ui.Label(MakeBox(row.Left, row.Top, row.Width(), ui.S(26)), text, Align::Right, true);
-    row.Top += ui.S(32);
+    Head(ui, &row, Str(IDS_CROP), text);
     for (int i = 0; i < (int)ARRAYSIZE(shapes); i++)
     {
-        Box box = i ? MakeBox(row.Left + (i - 1) * (row.Width() + ui.S(4)) / 4, row.Top + ui.S(36),
-                              (row.Width() - 3 * ui.S(4)) / 4, ui.S(30)) : MakeBox(row.Left, row.Top, row.Width(), ui.S(30));
+        Box box = i ? MakeBox(row.Left + (i - 1) * (row.Width() + ui.S(4)) / 4, row.Top + ui.S(32),
+                              (row.Width() - 3 * ui.S(4)) / 4, ui.S(28)) : MakeBox(row.Left, row.Top, row.Width(), ui.S(28));
         if (!ui.Button(84 + i, box, Icon::None, i ? shapes[i].Name : Str(IDS_WHOLE_PICTURE)))
             continue;
         float wide = i ? Min(1.0f, shapes[i].Shape / film) : 1, high = i ? Min(1.0f, film / shapes[i].Shape) : 1;
@@ -1469,14 +1555,12 @@ void Studio::DrawCropPanel(UI &ui, Box row)
 
 void Studio::DrawPanel(UI &ui, const Box &box)
 {
-    static const int joins[3] = { IDS_JOIN_CUT, IDS_JOIN_FADE, IDS_JOIN_SLIDE };
     Edit &edit = m_Document.Edit;
-    int index = m_Document.CurrentClip();
+    int index = m_Document.CurrentClip(), width, height;
     Clip &clip = edit.Now.Clips[(size_t)index];
-    Box row = Inset(box, ui.S(10));
-    wchar_t text[32];
+    Box row = { box.Left + ui.S(10), box.Top + ui.S(4), box.Right - ui.S(10), box.Bottom };
+    wchar_t text[32], shown[32];
     float value;
-    bool on;
 
     if (!ui.In.Down)
         m_Sliding = false;
@@ -1490,103 +1574,84 @@ void Studio::DrawPanel(UI &ui, const Box &box)
         DrawItemPanel(ui, row, edit.Now.Items[(size_t)m_Stage.Selected]);
         return;
     }
+    if (!m_Document.Film.Picture)
+    {
+        StringCchPrintfW(text, ARRAYSIZE(text), Str(clip.Gap ? IDS_GAP_NUMBER : IDS_CLIP_NUMBER), index + 1);
+        FormatTime(shown, ARRAYSIZE(shown), clip.Length() / (double)edit.Rate(), true);
+        Head(ui, &row, text, shown);
+        if (clip.Gap)
+        {
+            if (ui.Button(70, MakeBox(row.Left, row.Top, row.Width(), ui.S(28)), Icon::Restore, Str(IDS_RESTORE_PART)))
+            {
+                edit.Mark();
+                edit.Restore(index);
+            }
+            if (ui.Button(71, MakeBox(row.Left, row.Top + ui.S(32), row.Width(), ui.S(28)), Icon::Close, Str(IDS_CLOSE_GAP)))
+                DeleteSelected();
+            return;
+        }
+        if (clip.Still())
+        {
+            float seconds = 1 / (clip.Speed * edit.Rate());
+            StringCchPrintfW(text, ARRAYSIZE(text), L"%.1f s", seconds);
+            if (Slide(ui, 72, &row, IDS_LENGTH, text, (seconds - 0.5f) / 9.5f, &value))
+                m_Document.SetSpeed(1 / (floorf((0.5f + value * 9.5f) * 10 + 0.5f) / 10 * edit.Rate()));
+            if (index + 1 < (int)edit.Now.Clips.size())
+                PickRow(ui, &row, IDS_JOIN, Str(IDS_JOIN_CUT + (int)clip.Next), PickJoin);
+            return;
+        }
+        StringCchPrintfW(text, ARRAYSIZE(text), L"%.3gx", clip.Speed);
+        if (Slide(ui, 72, &row, IDS_SPEED, text, log2f(clip.Speed / 0.25f) / 5, &value))
+        {
+            float speed = 0.25f * powf(2, value * 5);
+            speed = speed > 0.93f && speed < 1.07f ? 1 : floorf(speed * 20 + 0.5f) / 20;
+            m_Document.SetSpeed(Clamp(speed, 0.25f, 8.0f));
+        }
+        StringCchPrintfW(text, ARRAYSIZE(text), L"%d%%", (int)(clip.Volume * 100 + 0.5f));
+        if (Slide(ui, 73, &row, IDS_SOUND, text, clip.Volume, &value))
+        {
+            clip.Volume = value;
+            clip.Muted = false;
+            edit.Changed();
+        }
+        if (index + 1 < (int)edit.Now.Clips.size())
+            PickRow(ui, &row, IDS_JOIN, Str(IDS_JOIN_CUT + (int)clip.Next), PickJoin);
+        Part(ui, &row);
+        if (!m_Document.Film.Pointers.empty())
+        {
+            Head(ui, &row, Str(IDS_POINTER), NULL);
+            Check(ui, 74, &row, IDS_POINTER_SHOWN, &clip.Pointer);
+            StringCchPrintfW(text, ARRAYSIZE(text), L"%d%%", (int)(clip.PointerSize * 100 + 0.5f));
+            if (Slide(ui, 75, &row, IDS_SIZE, text, (clip.PointerSize - 0.5f) / 2.5f, &value))
+            {
+                clip.PointerSize = floorf((0.5f + value * 2.5f) * 10 + 0.5f) / 10;
+                edit.Changed();
+            }
+            Check(ui, 76, &row, IDS_CLICKS, &clip.Marks);
+            if (!m_Document.Film.Keys.empty())
+                Check(ui, 77, &row, IDS_KEYS, &clip.Keys);
+            Part(ui, &row);
+        }
+    }
+    Head(ui, &row, Str(IDS_SAVED_PICTURE), NULL);
+    OutputSize(m_Document.Film, edit.Now, &width, &height);
+    StringCchPrintfW(text, ARRAYSIZE(text), L"%d x %d", width, height);
+    PickRow(ui, &row, IDS_SIZE, text, PickSize);
     if (m_Document.Film.Picture)
         return;
-    StringCchPrintfW(text, ARRAYSIZE(text), Str(clip.Gap ? IDS_GAP_NUMBER : IDS_CLIP_NUMBER), index + 1);
-    ui.Label(MakeBox(row.Left, row.Top, row.Width(), ui.S(24)), text, Align::Left, false, true);
-    row.Top += ui.S(25);
-    FormatTime(text, ARRAYSIZE(text), edit.StartOf(index) / edit.Rate(), true);
-    ui.Label(MakeBox(row.Left, row.Top, row.Width(), ui.S(24)), Str(IDS_START));
-    ui.Label(MakeBox(row.Left, row.Top, row.Width(), ui.S(24)), text, Align::Right, true);
-    StringCchPrintfW(text, ARRAYSIZE(text), L"%.1f s", clip.Length() / (double)edit.Rate());
-    ui.Label(MakeBox(row.Left, row.Top + ui.S(24), row.Width(), ui.S(24)), Str(IDS_LENGTH));
-    ui.Label(MakeBox(row.Left, row.Top + ui.S(24), row.Width(), ui.S(24)), text, Align::Right, true);
-    row.Top += ui.S(50);
-    if (clip.Gap)
-    {
-        if (ui.Button(70, MakeBox(row.Left, row.Top, row.Width(), ui.S(32)), Icon::Restore, Str(IDS_RESTORE_PART)))
-        {
-            edit.Mark();
-            edit.Restore(index);
-        }
-        if (ui.Button(71, MakeBox(row.Left, row.Top + ui.S(38), row.Width(), ui.S(32)), Icon::Close, Str(IDS_CLOSE_GAP)))
-        {
-            edit.Mark();
-            edit.DropGap(index);
-        }
-        return;
-    }
-    StringCchPrintfW(text, ARRAYSIZE(text), L"%.3gx", clip.Speed);
-    if (Slide(ui, 72, &row, IDS_SPEED, text, log2f(clip.Speed / 0.25f) / 5, &value))
-    {
-        float speed = 0.25f * powf(2, value * 5);
-        speed = speed > 0.93f && speed < 1.07f ? 1 : floorf(speed * 20 + 0.5f) / 20;
-        clip.Speed = Clamp(speed, 0.25f, 8.0f);
-        edit.Changed();
-    }
-    StringCchPrintfW(text, ARRAYSIZE(text), L"%d%%", (int)(clip.Volume * 100 + 0.5f));
-    if (Slide(ui, 73, &row, IDS_SOUND, text, clip.Volume, &value))
-    {
-        clip.Volume = value;
-        clip.Muted = false;
-        edit.Changed();
-    }
-    ui.Rule(MakeBox(row.Left, row.Top, row.Width(), 1));
-    row.Top += ui.S(4);
-    if (!m_Document.Film.Pointers.empty())
-    {
-        ui.Label(MakeBox(row.Left, row.Top, row.Width(), ui.S(26)), Str(IDS_PICTURE_OPTIONS), Align::Left, false, true);
-        row.Top += ui.S(27);
-        on = clip.Pointer;
-        if (ui.Toggle(74, MakeBox(row.Left, row.Top, row.Width(), ui.S(26)), Str(IDS_POINTER_SHOWN), on))
-        {
-            edit.Mark();
-            clip.Pointer = on;
-            edit.Changed();
-        }
-        row.Top += ui.S(30);
-        StringCchPrintfW(text, ARRAYSIZE(text), L"%d%%", (int)(clip.PointerSize * 100 + 0.5f));
-        if (Slide(ui, 75, &row, IDS_POINTER_SIZE, text, (clip.PointerSize - 0.5f) / 2.5f, &value))
-        {
-            clip.PointerSize = floorf((0.5f + value * 2.5f) * 10 + 0.5f) / 10;
-            edit.Changed();
-        }
-        on = clip.Marks;
-        if (ui.Toggle(76, MakeBox(row.Left, row.Top, row.Width(), ui.S(26)), Str(IDS_CLICKS), on))
-        {
-            edit.Mark();
-            clip.Marks = on;
-            edit.Changed();
-        }
-        row.Top += ui.S(32);
-        ui.Rule(MakeBox(row.Left, row.Top, row.Width(), 1));
-        row.Top += ui.S(4);
-    }
-    if (index + 1 >= (int)edit.Now.Clips.size())
-        return;
-    ui.Label(MakeBox(row.Left, row.Top, row.Width(), ui.S(26)), Str(IDS_JOIN), Align::Left, false, true);
-    int x = row.Left;
-    for (int i = 0; i < 3; i++)
-    {
-        int width = ui.ButtonWidth(Icon::None, Str(joins[i]));
-        if (ui.Button(77 + i, MakeBox(x, row.Top + ui.S(28), width, ui.S(30)), Icon::None, Str(joins[i]),
-                      clip.Next == (Join)i ? Look::Chosen : Look::Panel))
-        {
-            edit.Mark();
-            clip.Next = (Join)i;
-            edit.Changed();
-        }
-        x += width + ui.S(4);
-    }
+    StringCchPrintfW(text, ARRAYSIZE(text), Str(IDS_PER_SECOND), (int)(OutputRate(m_Document.Film, edit.Now) + 0.5f));
+    PickRow(ui, &row, IDS_FRAMES, text, PickRate);
+    Check(ui, 105, &row, IDS_FADE_IN, &edit.Now.Fade[0]);
+    Check(ui, 106, &row, IDS_FADE_OUT, &edit.Now.Fade[1]);
 }
 
 void Studio::DrawEditor(UI &ui)
 {
     bool picture = m_Document.Film.Picture;
-    int top = ui.S(40), tools = ui.S(48), side = ui.S(260), actions = ui.S(36);
-    int line = picture ? 0 : Clamp(m_Back.Height * 36 / 100, ui.S(210), ui.S(330));
+    int top = ui.S(34), tools = ui.S(36), side = ui.S(224), actions = ui.S(34), heights[5];
+    int line = picture ? 0 : Rows(ui, heights);
     Box head = MakeBox(0, 0, m_Back.Width, top), foot = MakeBox(0, m_Back.Height - line, m_Back.Width, line);
-    int middle = picture ? m_Back.Height : foot.Top - actions, transport = picture ? 0 : ui.S(40);
+    int middle = picture ? m_Back.Height : foot.Top - actions, transport = picture ? 0 : ui.S(36);
     Box stage = { tools, top, m_Back.Width - side, middle - transport };
 
     Keys(ui);
@@ -1602,6 +1667,7 @@ void Studio::DrawEditor(UI &ui)
         return;
     ui.Rule(MakeBox(0, top - 1, m_Back.Width, 1));
     DrawTools(ui, MakeBox(0, top, tools, middle - top));
+    ui.Rule(MakeBox(tools, top, 1, middle - top));
     ui.Rule(MakeBox(stage.Right, top, 1, middle - top));
     DrawPanel(ui, MakeBox(stage.Right, top, side, middle - top));
     if (!picture)
@@ -1609,7 +1675,6 @@ void Studio::DrawEditor(UI &ui)
         DrawTransport(ui, MakeBox(stage.Left, stage.Bottom, stage.Width(), transport));
         ui.Rule(MakeBox(0, middle, m_Back.Width, 1));
         DrawActions(ui, MakeBox(0, middle, m_Back.Width, actions));
-        ui.Rule(MakeBox(0, foot.Top - 1, m_Back.Width, 1));
         m_Document.Position = Clamp(m_Document.Position, 0, Max(0, m_Document.LengthFrames() - 1));
         DrawTimeline(ui, foot);
     }

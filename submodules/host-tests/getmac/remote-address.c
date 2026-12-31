@@ -27,7 +27,12 @@
 #undef timeval
 #undef u_long
 
-unsigned short towupper(unsigned short Character);
+/* The C library of the host may declare it with its own wint_t */
+#define towupper HostToUpper
+static unsigned short HostToUpper(unsigned short Character)
+{
+    return Character >= 'a' && Character <= 'z' ? Character - 'a' + 'A' : Character;
+}
 
 #include "base/applications/cmdutils/getmac/getmac.c"
 

@@ -1644,6 +1644,12 @@ NtDuplicateToken(
 
     if (QosPresent && Qos != NULL) Level = Qos->ImpersonationLevel;
 
+    if (Level < SecurityAnonymous || Level > SecurityDelegation)
+    {
+        SepReleaseSecurityQualityOfService(Qos, PreviousMode, FALSE);
+        return STATUS_BAD_IMPERSONATION_LEVEL;
+    }
+
     Status = ObReferenceObjectByHandle(ExistingTokenHandle,
                                        TOKEN_DUPLICATE,
                                        SeTokenObjectType,

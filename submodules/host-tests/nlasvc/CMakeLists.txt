@@ -5,9 +5,9 @@
 
 add_executable(nlasvc_probe
     test.c
-    ${REACTOS_HOST_SOURCE_ROOT}/base/services/nlasvc/probe.c)
+    ${LIBERNT_HOST_SOURCE_ROOT}/base/services/nlasvc/probe.c)
 target_include_directories(nlasvc_probe PRIVATE
-    ${REACTOS_HOST_SOURCE_ROOT}/base/services/nlasvc
-    ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)
+    ${LIBERNT_HOST_SOURCE_ROOT}/base/services/nlasvc
+    ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include)
 target_compile_options(nlasvc_probe PRIVATE -Wall -Wextra)
 add_test(NAME nlasvc.probe COMMAND nlasvc_probe)

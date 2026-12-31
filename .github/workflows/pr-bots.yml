@@ -5,10 +5,12 @@ on:
     paths:
       - .github/PULL_REQUEST_TEMPLATE.md
       - .github/pr-labels.toml
+      - .github/pr-review.toml
       - .github/pr-rules.toml
       - .github/scripts/**
       - .github/workflows/pr-bots.yml
       - .github/workflows/pr-labels.yml
+      - .github/workflows/pr-review.yml
       - .github/workflows/pr-rules.yml
 
 permissions: {}
@@ -25,4 +27,4 @@ jobs:
           sparse-checkout: .github
       - run: python3 .github/scripts/pr_labels.py --check
       - working-directory: .github/scripts
-        run: python3 -m unittest -v test_pr_rules
+        run: python3 -m unittest -v test_pr_review test_pr_rules

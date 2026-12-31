@@ -606,8 +606,8 @@ PoSetSystemState(
     _In_ EXECUTION_STATE Flags)
 {
     /* An asking that nobody holds on to counts once and is forgotten */
-    if (Flags & ES_DISPLAY_REQUIRED)
-        PopNoteDisplayActivity();
+    if (Flags & (ES_DISPLAY_REQUIRED | ES_USER_PRESENT))
+        PopNoteDisplayActivity(Flags);
 
     /* TODO: no system idle timer exists for ES_SYSTEM_REQUIRED to put back */
 }

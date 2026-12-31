@@ -624,6 +624,7 @@ typedef struct _CCMM_SHARED
     CC_CACHE *Cache;
     CCMM_FILE Files[CCMM_FILES];
     PUCHAR Shadow[CCMM_FILES];
+    volatile LONG Round;
     volatile LONG Stop;
 } CCMM_SHARED;
 
@@ -687,20 +688,44 @@ CcmmReclaimer(void *Argument)
     while (!__atomic_load_n(&Shared->Stop, __ATOMIC_SEQ_CST))
     {
         PMI_SYSTEM System = &Shared->World->System;
-        ULONG Flushed;
 
         if (MiPfnAvailablePages(&System->Pfn) < 256)
             MiTrimAddressSpace(&System->SystemSpace, 128, (BOOLEAN)(Round & 1));
 
         MiWriteModifiedPages(System, 128);
 
-        if ((Round & 15) == 0)
-            CcDirtyFlush(&Shared->Files[(Round >> 4) % CCMM_FILES].Map, 0, CCMM_FILE_SIZE, 64, &Flushed);
+        MI_ATOMIC_WRITE32(&Shared->Round, (LONG)++Round);
+        sched_yield();
+    }
 
-        if ((Round & 31) == 0)
-            CcCacheTrim(Shared->Cache, 4);
+    return NULL;
+}
 
-        Round++;
+/* A flush waits for copies that wait for memory, so the thread that frees memory never flushes the cache. */
+static
+void *
+CcmmLazyWriter(void *Argument)
+{
+    CCMM_SHARED *Shared = Argument;
+    ULONG Pass = 0;
+
+    MiHostCpu = MACHINE_MAX_CPUS - 2;
+    CcHostProcessor = MACHINE_MAX_CPUS - 2;
+
+    while (!__atomic_load_n(&Shared->Stop, __ATOMIC_SEQ_CST))
+    {
+        ULONG Flushed;
+
+        if ((ULONG)MI_ATOMIC_READ32(&Shared->Round) >> 4 != Pass)
+        {
+            CcDirtyFlush(&Shared->Files[Pass % CCMM_FILES].Map, 0, CCMM_FILE_SIZE, 64, &Flushed);
+
+            if ((Pass & 1) == 0)
+                CcCacheTrim(Shared->Cache, 4);
+
+            Pass++;
+        }
+
         sched_yield();
     }
 
@@ -717,8 +742,10 @@ CcmmSmp(void)
     CCMM_THREAD Threads[CCMM_THREADS];
     pthread_t Workers[CCMM_THREADS];
     pthread_t Reclaimer;
+    pthread_t LazyWriter;
     ULONG i;
 
+    C_ASSERT(CCMM_THREADS <= MACHINE_MAX_CPUS - 2);
     memset(&Shared, 0, sizeof(Shared));
     WorldCreate(&World, 1536, MACHINE_MAX_CPUS, 1000000);
     World.Machine.StrictTlb = FALSE;
@@ -734,6 +761,7 @@ CcmmSmp(void)
     }
 
     pthread_create(&Reclaimer, NULL, CcmmReclaimer, &Shared);
+    pthread_create(&LazyWriter, NULL, CcmmLazyWriter, &Shared);
     for (i = 0; i < CCMM_THREADS; i++)
     {
         Threads[i].Shared = &Shared;
@@ -745,6 +773,7 @@ CcmmSmp(void)
         pthread_join(Workers[i], NULL);
 
     __atomic_store_n(&Shared.Stop, 1, __ATOMIC_SEQ_CST);
+    pthread_join(LazyWriter, NULL);
     pthread_join(Reclaimer, NULL);
 
     printf("  ccmm: faults %lld repurposed %lld file reads %lld writes %lld memory waits %lld\n",

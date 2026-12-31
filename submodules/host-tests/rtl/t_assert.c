@@ -5,20 +5,14 @@
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
+#include "sdk/lib/rtl/assert.c"
+#include <hostcheck.h>
 #include <setjmp.h>
-#include <stdarg.h>
-#include <stdio.h>
-#include <string.h>
-#include "assert/rtl.h"
 
 #define PROMPT_LIMIT 8
 
-static unsigned long Checks, Failures;
-
-#define CHECK(c) do { Checks++; if (!(c)) { Failures++; fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #c); } } while (0)
-
 static const char *Script;
-static ULONG GlobalFlags;
+static ULONG PromptFlags;
 static BOOLEAN DebuggerEnabled = TRUE;
 static ULONG Reports, Prompts, Breaks, ContextHints, ProcessEnds, ThreadEnds, NoAnswers;
 static ULONG PromptBufferSize;
@@ -64,8 +58,8 @@ ULONG DbgPrintEx(ULONG ComponentId, ULONG Level, const char *Format, ...)
 {
     va_list Arguments;
 
-    CHECK(ComponentId == DPFLTR_DEFAULT_ID);
-    CHECK(Level == DPFLTR_ERROR_LEVEL);
+    HOST_CHECK(ComponentId == DPFLTR_DEFAULT_ID);
+    HOST_CHECK(Level == DPFLTR_ERROR_LEVEL);
     va_start(Arguments, Format);
     RecordPrint(Format, Arguments);
     va_end(Arguments);
@@ -79,7 +73,7 @@ BOOLEAN RtlpKernelDebuggerEnabled(VOID)
 
 ULONG DbgPrompt(PCCH Prompt, PCH Response, ULONG MaximumResponseLength)
 {
-    CHECK(Prompt != NULL);
+    HOST_CHECK(Prompt != NULL);
     PromptBufferSize = MaximumResponseLength;
 
     Prompts++;
@@ -107,7 +101,7 @@ VOID RtlCaptureContext(PCONTEXT Context)
 
 ULONG RtlGetNtGlobalFlags(VOID)
 {
-    return GlobalFlags;
+    return PromptFlags;
 }
 
 VOID RtlRaiseStatus(NTSTATUS Status)
@@ -118,16 +112,16 @@ VOID RtlRaiseStatus(NTSTATUS Status)
 
 NTSTATUS ZwTerminateProcess(HANDLE Process, NTSTATUS ExitStatus)
 {
-    CHECK(Process == ZwCurrentProcess());
-    CHECK(ExitStatus == STATUS_UNSUCCESSFUL);
+    HOST_CHECK(Process == ZwCurrentProcess());
+    HOST_CHECK(ExitStatus == STATUS_UNSUCCESSFUL);
     ProcessEnds++;
     return STATUS_UNSUCCESSFUL;
 }
 
 NTSTATUS ZwTerminateThread(HANDLE Thread, NTSTATUS ExitStatus)
 {
-    CHECK(Thread == ZwCurrentThread());
-    CHECK(ExitStatus == STATUS_UNSUCCESSFUL);
+    HOST_CHECK(Thread == ZwCurrentThread());
+    HOST_CHECK(ExitStatus == STATUS_UNSUCCESSFUL);
     ThreadEnds++;
     return STATUS_UNSUCCESSFUL;
 }
@@ -137,7 +131,7 @@ static int Fail(const char *Answers, ULONG Flags, char *Message)
     int Escaped;
 
     Script = Answers;
-    GlobalFlags = Flags;
+    PromptFlags = Flags;
     Reports = Prompts = Breaks = ContextHints = ProcessEnds = ThreadEnds = NoAnswers = 0;
     PromptBufferSize = 0;
     Raised = 0;
@@ -153,82 +147,81 @@ static int Fail(const char *Answers, ULONG Flags, char *Message)
 int main(void)
 {
     /* Nobody answers: one report, ignored without breaking, and the caller gets control back */
-    CHECK(Fail("", 0, NULL) == 0);
-    CHECK(Reports == 1);
-    CHECK(Prompts == 1);
-    CHECK(Breaks == 0);
-    CHECK(NoAnswers == 1);
-    CHECK(ContextHints == 0);
-    CHECK(PromptBufferSize == 2);
-    CHECK(strcmp(LastReport, "\n*** Assertion failed: Count == 0\n***   Source File: driver.c, line 42\n\n") == 0);
+    HOST_CHECK(Fail("", 0, NULL) == 0);
+    HOST_CHECK(Reports == 1);
+    HOST_CHECK(Prompts == 1);
+    HOST_CHECK(Breaks == 0);
+    HOST_CHECK(NoAnswers == 1);
+    HOST_CHECK(ContextHints == 0);
+    HOST_CHECK(PromptBufferSize == 2);
+    HOST_CHECK(strcmp(LastReport, "\n*** Assertion failed: Count == 0\n***   Source File: driver.c, line 42\n\n") == 0);
 
-    CHECK(Fail("", 0, "Slot in use: ") == 0);
-    CHECK(strcmp(LastReport, "\n*** Assertion failed: Slot in use: Count == 0\n***   Source File: driver.c, line 42\n\n") == 0);
+    HOST_CHECK(Fail("", 0, "Slot in use: ") == 0);
+    HOST_CHECK(strcmp(LastReport, "\n*** Assertion failed: Slot in use: Count == 0\n***   Source File: driver.c, line 42\n\n") == 0);
 
     /* Ignore */
-    CHECK(Fail("i", 0, NULL) == 0);
-    CHECK(Reports == 1);
-    CHECK(Prompts == 1);
-    CHECK(Breaks == 0);
+    HOST_CHECK(Fail("i", 0, NULL) == 0);
+    HOST_CHECK(Reports == 1);
+    HOST_CHECK(Prompts == 1);
+    HOST_CHECK(Breaks == 0);
 
-    CHECK(Fail("I", 0, NULL) == 0);
-    CHECK(Prompts == 1);
-    CHECK(Breaks == 0);
+    HOST_CHECK(Fail("I", 0, NULL) == 0);
+    HOST_CHECK(Prompts == 1);
+    HOST_CHECK(Breaks == 0);
 
     /* Break once */
-    CHECK(Fail("o", 0, NULL) == 0);
-    CHECK(Reports == 1);
-    CHECK(Prompts == 1);
-    CHECK(Breaks == 1);
-    CHECK(ContextHints == 1);
+    HOST_CHECK(Fail("o", 0, NULL) == 0);
+    HOST_CHECK(Reports == 1);
+    HOST_CHECK(Prompts == 1);
+    HOST_CHECK(Breaks == 1);
+    HOST_CHECK(ContextHints == 1);
 
     /* Break repeatedly asks again after each stop */
-    CHECK(Fail("bBi", 0, NULL) == 0);
-    CHECK(Reports == 3);
-    CHECK(Prompts == 3);
-    CHECK(Breaks == 2);
-    CHECK(ContextHints == 2);
+    HOST_CHECK(Fail("bBi", 0, NULL) == 0);
+    HOST_CHECK(Reports == 3);
+    HOST_CHECK(Prompts == 3);
+    HOST_CHECK(Breaks == 2);
+    HOST_CHECK(ContextHints == 2);
 
     /* An answer that means nothing asks again */
-    CHECK(Fail("x?i", 0, NULL) == 0);
-    CHECK(Reports == 3);
-    CHECK(Prompts == 3);
-    CHECK(Breaks == 0);
+    HOST_CHECK(Fail("x?i", 0, NULL) == 0);
+    HOST_CHECK(Reports == 3);
+    HOST_CHECK(Prompts == 3);
+    HOST_CHECK(Breaks == 0);
 
     /* An answer that means nothing, then nobody: ignored without breaking */
-    CHECK(Fail("x", 0, NULL) == 0);
-    CHECK(Prompts == 2);
-    CHECK(Breaks == 0);
-    CHECK(NoAnswers == 1);
+    HOST_CHECK(Fail("x", 0, NULL) == 0);
+    HOST_CHECK(Prompts == 2);
+    HOST_CHECK(Breaks == 0);
+    HOST_CHECK(NoAnswers == 1);
 
     /* Terminations that come back ask again */
-    CHECK(Fail("pi", 0, NULL) == 0);
-    CHECK(ProcessEnds == 1);
-    CHECK(ThreadEnds == 0);
-    CHECK(Prompts == 2);
-    CHECK(Breaks == 0);
+    HOST_CHECK(Fail("pi", 0, NULL) == 0);
+    HOST_CHECK(ProcessEnds == 1);
+    HOST_CHECK(ThreadEnds == 0);
+    HOST_CHECK(Prompts == 2);
+    HOST_CHECK(Breaks == 0);
 
-    CHECK(Fail("Ti", 0, NULL) == 0);
-    CHECK(ProcessEnds == 0);
-    CHECK(ThreadEnds == 1);
-    CHECK(Prompts == 2);
-    CHECK(Breaks == 0);
+    HOST_CHECK(Fail("Ti", 0, NULL) == 0);
+    HOST_CHECK(ProcessEnds == 0);
+    HOST_CHECK(ThreadEnds == 1);
+    HOST_CHECK(Prompts == 2);
+    HOST_CHECK(Breaks == 0);
 
     /* Prompts disabled: reported, raised, never asked */
-    CHECK(Fail("i", FLG_DISABLE_DEBUG_PROMPTS, NULL) == ESCAPE_RAISED);
-    CHECK(Raised == STATUS_ASSERTION_FAILURE);
-    CHECK(Reports == 1);
-    CHECK(Prompts == 0);
-    CHECK(Breaks == 0);
+    HOST_CHECK(Fail("i", FLG_DISABLE_DEBUG_PROMPTS, NULL) == ESCAPE_RAISED);
+    HOST_CHECK(Raised == STATUS_ASSERTION_FAILURE);
+    HOST_CHECK(Reports == 1);
+    HOST_CHECK(Prompts == 0);
+    HOST_CHECK(Breaks == 0);
 
     /* No kernel debugger attached: reported, never prompted, returns without breaking */
     DebuggerEnabled = FALSE;
-    CHECK(Fail("o", 0, NULL) == 0);
-    CHECK(Reports == 1);
-    CHECK(Prompts == 0);
-    CHECK(Breaks == 0);
+    HOST_CHECK(Fail("o", 0, NULL) == 0);
+    HOST_CHECK(Reports == 1);
+    HOST_CHECK(Prompts == 0);
+    HOST_CHECK(Breaks == 0);
     DebuggerEnabled = TRUE;
 
-    printf("rtl_assert: %lu checks, %lu failures\n", Checks, Failures);
-    return Failures != 0;
+    return HOST_CHECK_DONE();
 }

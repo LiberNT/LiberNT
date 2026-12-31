@@ -3,7 +3,7 @@
 # PURPOSE:     Build the bzip2 library for the RDP server from the bzip2 feed
 # COPYRIGHT:   Copyright 2026 mikuta0407 <mikuta0407@mikuta0407.net>
 
-set(BZIP2_SOURCE_DIR "${REACTOS_SOURCE_DIR}/submodules/bzip2")
+set(BZIP2_SOURCE_DIR "${LIBERNT_SOURCE_DIR}/submodules/bzip2")
 if(NOT EXISTS "${BZIP2_SOURCE_DIR}/bzlib.c")
     message(FATAL_ERROR "bzip2: the bzip2 feed is not checked out. "
         "Run scripts/feeds update bzip2, or use -DRDPSERVER_FROM_SOURCE=OFF.")

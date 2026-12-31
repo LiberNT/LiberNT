@@ -1240,8 +1240,10 @@ TestTopologyIsKept(ARRANGE_SET *Set)
     };
     STORED_SETTINGS MainStored, SideStored;
     PCWSTR First, Second;
+    INT Extended = 0;
     ULONG Index;
     LONG Result;
+    BOOL Wide;
 
     SaveStoredSettings(Set->MainName, &MainStored);
     SaveStoredSettings(Set->SideName, &SideStored);
@@ -1262,7 +1264,10 @@ TestTopologyIsKept(ARRANGE_SET *Set)
            "%s: the stored settings left %ls with the state %#lx\n", Tests[Index].Name, First, DeviceState(First));
         ok(!!(DeviceState(Second) & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) == Tests[Index].Second,
            "%s: the stored settings left %ls with the state %#lx\n", Tests[Index].Name, Second, DeviceState(Second));
-        ok((GetSystemMetrics(SM_CXVIRTUALSCREEN) > GetSystemMetrics(SM_CXSCREEN)) == Tests[Index].Wide,
+        if (Tests[Index].Topology == SDC_TOPOLOGY_EXTEND)
+            Extended = GetSystemMetrics(SM_CMONITORS);
+        Wide = Tests[Index].Topology == SDC_TOPOLOGY_EXTERNAL ? Extended > 2 : Tests[Index].Wide;
+        ok((GetSystemMetrics(SM_CXVIRTUALSCREEN) > GetSystemMetrics(SM_CXSCREEN)) == Wide,
            "%s: the stored settings made a desktop %d wide on a main display %d wide\n", Tests[Index].Name,
            GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CXSCREEN));
     }

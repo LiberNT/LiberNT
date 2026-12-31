@@ -9,6 +9,9 @@
 
 #include <mm/nt/mint.h>
 
+/* A process keeps at least this many pages, measured on Windows 11 */
+#define MI_LOWEST_WORKING_SET_LIMIT 21
+
 SIZE_T MmLargeStackSize = KERNEL_LARGE_STACK_SIZE;
 SIZE_T MmMinimumStackCommitInBytes;
 SIZE_T MmProcessCommit;
@@ -469,10 +472,9 @@ MmInitializeProcessAddressSpace(
             goto CloneDone;
         }
 #endif
-        if (AuditName != NULL && ProcessClone->SectionObject != NULL)
+        if (AuditName != NULL && ProcessClone->ImageFilePointer != NULL)
         {
-            Status = SeInitializeProcessAuditName(MmGetFileObjectForSection(ProcessClone->SectionObject),
-                                                  FALSE, AuditName);
+            Status = SeInitializeProcessAuditName(ProcessClone->ImageFilePointer, FALSE, AuditName);
             if (!NT_SUCCESS(Status))
                 goto CloneDone;
         }
@@ -515,7 +517,7 @@ CloneDone:
     KeAttachProcess(&Process->Pcb);
 
     {
-        PFILE_OBJECT FileObject = MmGetFileObjectForSection(Section);
+        PFILE_OBJECT FileObject = Process->ImageFilePointer;
         UNICODE_STRING FileName = FileObject->FileName;
         PWCHAR Source;
         PCHAR Destination = (PCHAR)Process->ImageFileName;
@@ -1050,14 +1052,18 @@ MmSetProcessCriticalMemory(
 
 NTSTATUS
 NTAPI
-MmAdjustWorkingSetSize(
+MmAdjustWorkingSetSizeEx(
     _In_ SIZE_T WorkingSetMinimumInBytes,
     _In_ SIZE_T WorkingSetMaximumInBytes,
     _In_ ULONG SystemCache,
-    _In_ BOOLEAN IncreaseOkay)
+    _In_ BOOLEAN IncreaseOkay,
+    _In_ ULONG HardLimits)
 {
     PEPROCESS Process = PsGetCurrentProcess();
     PMI_PROCESS Native = MI_PROCESS_OF(Process);
+    MMSUPPORT_FLAGS Set = { 0 }, Clear = { 0 };
+    ULONG64 Minimum, Maximum;
+    BOOLEAN MaximumHard;
     NTSTATUS Status;
 
     UNREFERENCED_PARAMETER(IncreaseOkay);
@@ -1071,22 +1077,37 @@ MmAdjustWorkingSetSize(
         return STATUS_SUCCESS;
     }
 
-    if (WorkingSetMinimumInBytes == 0)
-        WorkingSetMinimumInBytes = (SIZE_T)Native->WorkingSetMinimum << PAGE_SHIFT;
-
-    if (WorkingSetMaximumInBytes == 0)
-        WorkingSetMaximumInBytes = (SIZE_T)Native->WorkingSetMaximum << PAGE_SHIFT;
-
-    if (WorkingSetMinimumInBytes > WorkingSetMaximumInBytes)
+    Minimum = WorkingSetMinimumInBytes ? WorkingSetMinimumInBytes >> PAGE_SHIFT : Native->WorkingSetMinimum;
+    Maximum = WorkingSetMaximumInBytes ? WorkingSetMaximumInBytes >> PAGE_SHIFT : Native->WorkingSetMaximum;
+    if (Minimum > Maximum)
         return STATUS_BAD_WORKING_SET_LIMIT;
+    Minimum = max(Minimum, MI_LOWEST_WORKING_SET_LIMIT);
+    Maximum = max(Maximum, MI_LOWEST_WORKING_SET_LIMIT);
 
-    Status = MiProcessSetWorkingSetLimits(Native, BYTES_TO_PAGES(WorkingSetMinimumInBytes),
-                                          BYTES_TO_PAGES(WorkingSetMaximumInBytes),
-                                          (BOOLEAN)Process->Vm.Instance.Flags.MaximumWorkingSetHard);
+    Set.MinimumWorkingSetHard = !!(HardLimits & QUOTA_LIMITS_HARDWS_MIN_ENABLE);
+    Set.MaximumWorkingSetHard = !!(HardLimits & QUOTA_LIMITS_HARDWS_MAX_ENABLE);
+    Clear.MinimumWorkingSetHard = !!(HardLimits & QUOTA_LIMITS_HARDWS_MIN_DISABLE);
+    Clear.MaximumWorkingSetHard = !!(HardLimits & QUOTA_LIMITS_HARDWS_MAX_DISABLE);
+    ASSERT(!(Set.EntireFlags & Clear.EntireFlags));
+    MaximumHard = Set.MaximumWorkingSetHard || (Process->Vm.Instance.Flags.MaximumWorkingSetHard && !Clear.MaximumWorkingSetHard);
+    Status = MiProcessSetWorkingSetLimits(Native, Minimum, Maximum, MaximumHard);
     if (!NT_SUCCESS(Status))
         return STATUS_BAD_WORKING_SET_LIMIT;
 
+    InterlockedOr((PLONG)&Process->Vm.Instance.Flags.EntireFlags, Set.EntireFlags);
+    InterlockedAnd((PLONG)&Process->Vm.Instance.Flags.EntireFlags, ~Clear.EntireFlags);
     Process->Vm.Instance.MinimumWorkingSetSize = (ULONG)Native->WorkingSetMinimum;
     Process->Vm.Instance.MaximumWorkingSetSize = (ULONG)Native->WorkingSetMaximum;
     return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+MmAdjustWorkingSetSize(
+    _In_ SIZE_T WorkingSetMinimumInBytes,
+    _In_ SIZE_T WorkingSetMaximumInBytes,
+    _In_ ULONG SystemCache,
+    _In_ BOOLEAN IncreaseOkay)
+{
+    return MmAdjustWorkingSetSizeEx(WorkingSetMinimumInBytes, WorkingSetMaximumInBytes, SystemCache, IncreaseOkay, 0);
 }

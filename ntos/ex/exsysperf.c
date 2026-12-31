@@ -11,13 +11,8 @@
 
 /* GLOBALS ********************************************************************/
 
-/*
- * How much paged pool the registry may take and how much it has taken. The
- * configuration manager does not publish these, so the figure a caller sets is
- * the figure it is given back.
- */
-ULONG ExpRegistryQuotaAllowed = 0;
-ULONG ExpRegistryQuotaUsed = 0;
+/* Without a limit until a caller sets one; the registry does not enforce it */
+ULONG ExpRegistryQuotaAllowed = MAXULONG;
 
 /* TODO: the memory manager does not hold the system cache working set to these limits */
 EX_PUSH_LOCK ExpFileCacheLock;
@@ -821,7 +816,7 @@ ExpQueryRegistryQuota(
     }
 
     Info->RegistryQuotaAllowed = ExpRegistryQuotaAllowed;
-    Info->RegistryQuotaUsed = ExpRegistryQuotaUsed;
+    Info->RegistryQuotaUsed = CmpQueryGlobalQuotaUsed();
     Info->PagedPoolSize = (SIZE_T)MmPagedPoolCommit << PAGE_SHIFT;
 
     return STATUS_SUCCESS;

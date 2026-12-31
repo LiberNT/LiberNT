@@ -3,6 +3,7 @@ list(APPEND SOURCE
     activation.c
     block.c
     cmd.c
+    codepage.c
     confirm.c
     ctrlc.c
     date.c

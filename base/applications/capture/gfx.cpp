@@ -352,11 +352,12 @@ void Canvas::Glyph(Icon icon, const Box &box, float size, Pixel color)
         return;
     if (!m_Icons[(int)icon])
         m_Icons[(int)icon] = LoadIconPath(icon);
+    float unit = icon == Icon::Check || icon == Icon::Down ? 12.0f : 20.0f;
     size = (float)(int)(size + 0.5f);
     plutovg_canvas_save(m_Canvas);
     plutovg_canvas_translate(m_Canvas, (float)(box.Left + (box.Width() - (int)size) / 2),
                              (float)(box.Top + (box.Height() - (int)size) / 2));
-    plutovg_canvas_scale(m_Canvas, size / 20, size / 20);
+    plutovg_canvas_scale(m_Canvas, size / unit, size / unit);
     SetColor(color, 1);
     plutovg_canvas_fill_path(m_Canvas, m_Icons[(int)icon]);
     plutovg_canvas_restore(m_Canvas);

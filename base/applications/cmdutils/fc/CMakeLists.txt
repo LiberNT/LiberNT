@@ -6,4 +6,4 @@
 add_executable(fc fc.c fc.rc)
 set_module_type(fc win32cui UNICODE)
 add_importlibs(fc msvcrt kernel32 user32)
-add_cd_file(TARGET fc DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET fc DESTINATION libernt/system32 FOR all)

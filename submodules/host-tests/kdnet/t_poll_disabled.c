@@ -6,7 +6,7 @@
  */
 
 #include "ntos/kd64/kdport.c"
-#include "kd_enable_extracted.h"
+#include "ntos/kd64/kdenable.c"
 #include <hostrt.h>
 
 BOOLEAN KdpDebuggerStructuresInitialized, KdEnteredDebugger, KdpPortLocked, KdpControlCPressed;

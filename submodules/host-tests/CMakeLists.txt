@@ -8,8 +8,11 @@
 cmake_minimum_required(VERSION 3.16)
 project(reactos_host_tests LANGUAGES C)
 include(CTest)
-get_filename_component(REACTOS_HOST_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+get_filename_component(LIBERNT_HOST_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 include(hostwdk/hostwdk.cmake)
+# Older branches still use the previous names
+set(REACTOS_HOST_SOURCE_ROOT ${LIBERNT_HOST_SOURCE_ROOT})
+set(REACTOS_BINARY_DIR ${LIBERNT_BINARY_DIR})
 host_c_test(NAME hostwdk.complete_twice SOURCE hostwdk/t_complete_twice.c)
 
 if(BUILD_TESTING)
@@ -374,6 +377,7 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_SERVICES)
     add_subdirectory(appxsvc)
+    add_subdirectory(csrsrv)
     add_subdirectory(services)
 endif()
 
@@ -510,16 +514,12 @@ if(BUILD_TESTING AND HOST_TEST_BTRFS)
     add_subdirectory(btrfs)
 endif()
 
-if(BUILD_TESTING AND CMAKE_HOST_WIN32)
-    add_subdirectory(oleaut32/icon-rows)
-endif()
-
 if(BUILD_TESTING AND HOST_TEST_RDBSS)
     add_subdirectory(rdbss)
 endif()
 
-if(BUILD_TESTING AND CMAKE_HOST_WIN32)
-    add_subdirectory(oleaut32/icon-cache)
+if(BUILD_TESTING)
+    add_subdirectory(oleaut32)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_MSADO15)
@@ -543,7 +543,6 @@ if(BUILD_TESTING AND HOST_TEST_SYSTEMSETTINGS)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_TASKMGR_USERS)
-    add_subdirectory(taskmgr/session)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_MSGINA)
@@ -644,6 +643,7 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_POWERSHELL)
     add_subdirectory(powershell)
+    add_subdirectory(qmgr)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_WSHTCPIP)

@@ -1222,23 +1222,16 @@ NtfsPurgeStreamCache(_In_ PFileContextBlock FileCB,
                      _In_opt_ PLARGE_INTEGER Offset,
                      _In_ ULONG Length)
 {
-    LARGE_INTEGER PageOffset;
-    ULONG PageLength = 0;
     BOOLEAN Purged;
 
+    ASSERT(FileCB != NULL);
+    ASSERT(FileObject != NULL);
     if (!FileObject->SectionObjectPointer)
         return TRUE;
 
-    if (Offset)
-    {
-        PageOffset.QuadPart = Offset->QuadPart & ~((LONGLONG)PAGE_SIZE - 1);
-        if (Length != 0)
-            PageLength = (ULONG)ROUND_TO_PAGES(Offset->QuadPart - PageOffset.QuadPart + Length);
-    }
-
     KeEnterCriticalRegion();
     ExAcquireResourceExclusiveLite(NtfsGetPagingIoResource(FileCB), TRUE);
-    Purged = CcPurgeCacheSection(FileObject->SectionObjectPointer, Offset ? &PageOffset : NULL, PageLength, FALSE);
+    Purged = CcPurgeCacheSection(FileObject->SectionObjectPointer, Offset, Length, FALSE);
     ExReleaseResourceLite(NtfsGetPagingIoResource(FileCB));
     KeLeaveCriticalRegion();
     return Purged;

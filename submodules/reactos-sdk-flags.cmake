@@ -57,7 +57,7 @@ function(reactos_sdk_flags _prefix)
             "${_sdk_LIBDIR}/ucrtoldnames.a"
             "${_builtins}")
     elseif(NOT _sdk_CRT STREQUAL "none")
-        message(FATAL_ERROR "The ReactOS SDK CRT must be full, ucrtbase or none, not ${_sdk_CRT}")
+        message(FATAL_ERROR "The LiberNT SDK CRT must be full, ucrtbase or none, not ${_sdk_CRT}")
     endif()
     string(JOIN " " _libraries ${_libraries})
 

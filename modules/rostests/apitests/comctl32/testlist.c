@@ -15,6 +15,7 @@ extern void func_EditCreateNotify(void);
 extern void func_ButtonImeContext(void);
 extern void func_EditImeContext(void);
 extern void func_ImageListApi(void);
+extern void func_ImageListOverlay(void);
 extern void func_ImageListResize(void);
 extern void func_ImageListResizeEdges(void);
 extern void func_ImageListStatistics(void);
@@ -89,6 +90,7 @@ const struct test winetest_testlist[] =
     { "ButtonImeContext", func_ButtonImeContext },
     { "EditImeContext", func_EditImeContext },
     { "ImageListApi", func_ImageListApi },
+    { "ImageListOverlay", func_ImageListOverlay },
     { "ImageListResize", func_ImageListResize },
     { "ImageListResizeEdges", func_ImageListResizeEdges },
     { "ImageListStatistics", func_ImageListStatistics },

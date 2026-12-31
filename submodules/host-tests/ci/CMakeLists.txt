@@ -6,13 +6,13 @@
 set(CI_MBEDTLS_SOURCE
     asn1parse.c asn1write.c bignum.c bignum_core.c constant_time.c md.c oid.c pk.c pk_wrap.c pkparse.c
     platform_util.c rsa.c rsa_alt_helpers.c sha1.c sha256.c sha512.c x509.c x509_crt.c)
-list(TRANSFORM CI_MBEDTLS_SOURCE PREPEND "${REACTOS_HOST_SOURCE_ROOT}/dll/3rdparty/mbedtls/")
+list(TRANSFORM CI_MBEDTLS_SOURCE PREPEND "${LIBERNT_HOST_SOURCE_ROOT}/dll/3rdparty/mbedtls/")
 
 add_library(ci_mbedtls OBJECT ${CI_MBEDTLS_SOURCE})
 target_include_directories(ci_mbedtls PUBLIC
-    ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/ci
-    ${REACTOS_HOST_SOURCE_ROOT}/sdk/include
-    ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt/libs)
+    ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/ci
+    ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include
+    ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/libernt/libs)
 target_compile_definitions(ci_mbedtls PUBLIC MBEDTLS_CONFIG_FILE="ci_config.h" PRIVATE MBEDTLS_TEST_SW_INET_PTON)
 
 add_executable(ci_timestamp_chain t_timestamp_chain.c)

@@ -146,13 +146,12 @@ AtaReqLbaFromTaskFile(
     {
         ULONG Cylinder, Head, Sector;
 
-        /* Legacy CHS translation */
-        Cylinder = TaskFile->LowLba;
+        /* Legacy CHS translation: the sector is in the low byte, the cylinder in the middle and high bytes */
+        Cylinder = ((ULONG)TaskFile->HighLba << 8) | TaskFile->MidLba;
         Head = TaskFile->DriveSelect & 0x0F;
-        Sector = ((ULONG64)TaskFile->HighLba << 8) | TaskFile->MidLba;
+        Sector = TaskFile->LowLba;
 
-        // TODO: Use 64bit math?
-        Lba = (((Cylinder * Device->Heads) + Head) * Device->SectorsPerTrack) + (Sector - 1);
+        Lba = ((((ULONG64)Cylinder * Device->Heads) + Head) * Device->SectorsPerTrack) + (Sector - 1);
     }
 
     return Lba;
@@ -1743,7 +1742,7 @@ AtaReqSetAtaStatusSenseData(
         Descriptor->Extend = 1;
         Descriptor->SectorCount15_8 = TaskFile->SectorCountEx;
         Descriptor->LbaLow15_8 = TaskFile->LowLbaEx;
-        Descriptor->LbaMid15_8 = TaskFile->MidLba;
+        Descriptor->LbaMid15_8 = TaskFile->MidLbaEx;
         Descriptor->LbaHigh15_8 = TaskFile->HighLbaEx;
     }
 

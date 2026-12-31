@@ -3,7 +3,7 @@
 # PURPOSE:     Regedit API tests
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-set(REGEDIT_SOURCE_DIR ${REACTOS_SOURCE_DIR}/base/applications/regedit)
+set(REGEDIT_SOURCE_DIR ${LIBERNT_SOURCE_DIR}/base/applications/regedit)
 file(GLOB regedit_rc_deps ${REGEDIT_SOURCE_DIR}/res/*.*)
 add_rc_deps(${REGEDIT_SOURCE_DIR}/regedit.rc ${regedit_rc_deps})
 
