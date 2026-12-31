@@ -205,6 +205,22 @@ Reasons(_In_ PCWSTR Name, _Inout_ USN *Next)
     return Found;
 }
 
+/* The end of the last change can reach the journal a moment after the handle is closed */
+static
+VOID
+WaitForClose(_In_ PCWSTR Name, _Inout_ USN *Next)
+{
+    ULONG Found, Tries;
+
+    Found = Reasons(Name, Next);
+    for (Tries = 0; !(Found & USN_REASON_CLOSE) && Tries < 200; Tries++)
+    {
+        Sleep(10);
+        Found |= Reasons(Name, Next);
+    }
+    ok(Found & USN_REASON_CLOSE, "%S was closed, but the journal only has the reasons %lx\n", Name, Found);
+}
+
 static
 VOID
 TestJournal(VOID)
@@ -226,6 +242,7 @@ TestJournal(VOID)
         { "compression", FSCTL_SET_COMPRESSION, 1, 2, USN_REASON_COMPRESSION_CHANGE },
     };
     CREATE_USN_JOURNAL_DATA Create = { 0x100000, 0x40000 };
+    BOOL IsChanged = FALSE;
     ULONG Index, Found;
     HANDLE File;
     USN Next = 0;
@@ -241,10 +258,14 @@ TestJournal(VOID)
         StringCchPrintfW(Name, ARRAYSIZE(Name), L"journal%lu", Index < ARRAYSIZE(Zeros) ? Index : ARRAYSIZE(Zeros));
         File = Open(Name, FULL_ACCESS);
         if (Index <= ARRAYSIZE(Zeros))
+        {
             Write(File, 0, 8192);
+            IsChanged = TRUE;
+        }
         CloseHandle(File);
+        if (IsChanged)
+            WaitForClose(Name, &Next);
         File = Open(Name, FULL_ACCESS);
-        Reasons(Name, &Next);
         memset(Input, 0, 16);
         if (Index < ARRAYSIZE(Zeros))
         {
@@ -264,6 +285,7 @@ TestJournal(VOID)
         }
         Found = Reasons(Name, &Next);
         ok(Found == Expected, "%s gave the reasons %lx, expected %lx\n", What, Found, Expected);
+        IsChanged = Found != 0;
         CloseHandle(File);
         if (Index < ARRAYSIZE(Zeros) || Index == ARRAYSIZE(Zeros) + ARRAYSIZE(Changes) - 1)
             DeleteFileW(TestName(Name));

@@ -23,6 +23,7 @@
 #include "drivers/filesystems/ntfs_new/openindex.c"
 #include "drivers/filesystems/ntfs_new/pathname.c"
 #include "drivers/filesystems/ntfs_new/fileinfo.c"
+#include "drivers/filesystems/ntfs_new/filesizes.c"
 #include "drivers/filesystems/ntfs_new/ntfsinit.c"
 #include "drivers/filesystems/ntfs_new/vol.c"
 #include <hostrt.h>

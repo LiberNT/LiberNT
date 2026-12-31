@@ -7,10 +7,13 @@ list(APPEND SOURCE
      createlookup.c
      createname.c
      createnew.c
+     directory.c
      dismount.c
+     disposition.c
      ea.c
      fastio.c
      fileinfo.c
+     filesizes.c
      flush.c
      flushvolume.c
      fsctrl.c
@@ -23,10 +26,12 @@ list(APPEND SOURCE
      pagingfile.c
      pathname.c
      pnp.c
+     queryinfo.c
      queryopen.c
      read.c
      reparse.c
      resize.c
+     setinfo.c
      settings.c
      security.c
      streamcontext.c

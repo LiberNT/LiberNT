@@ -78,8 +78,9 @@ target_compile_options(ntfs_ram_volume PRIVATE -fshort-wchar -fno-builtin-wcslen
 target_include_directories(ntfs_ram_volume PRIVATE
     ${ntfslib}/include/public ${ntfslib}/include/internal ${ntfslib}/src/format)
 set(ntfs_volume_sources)
-foreach(source close create createaccess createhandle createlookup createname createnew fileinfo ntfsinit openindex
-               openlink overwrite pathname queryopen read security streamcontext streamopen tunnel vol volumelock volumeopen)
+foreach(source close create createaccess createhandle createlookup createname createnew directory disposition
+               fileinfo filesizes ntfsinit openindex
+               openlink overwrite pathname queryinfo queryopen read security setinfo streamcontext streamopen tunnel vol volumelock volumeopen)
     list(APPEND ntfs_volume_sources ${LIBERNT_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/${source}.c)
 endforeach()
 host_c_test(NAME ntfs.create_volume SOURCE t_create_volume.c COMPONENT ntfs
@@ -88,3 +89,14 @@ set(expand_core ${LIBERNT_HOST_SOURCE_ROOT}/base/applications/cmdutils/lntexpand
 host_c_test(NAME ntfs.file_controls SOURCE t_file_controls.c COMPONENT ntfs INCLUDES ${expand_core} DEFINES EXPAND_VOLUME_ONLY
     SOURCES ${ntfs_volume_sources} ${ntfs_control_sources} ${ntfs_driver}/dismount.c ${ntfs_driver}/flushvolume.c
             ${ntfs_driver}/fsctrl.c ${expand_core}/expandcore.c $<TARGET_OBJECTS:ntfs_ram_volume>)
+string(REPLACE "|" ";" matcher_includes "${HOSTWDK_ntoskrnl_INCLUDES}")
+string(REPLACE "|" ";" matcher_defines "${HOSTWDK_ntoskrnl_DEFINES}")
+list(FILTER matcher_includes EXCLUDE REGEX "${HOSTWDK_SHARED_INCLUDES}")
+list(FILTER matcher_defines EXCLUDE REGEX "${HOSTWDK_UNSUPPORTED_DEFINES}")
+add_library(ntfs_name_matcher OBJECT ${LIBERNT_HOST_SOURCE_ROOT}/ntos/fsrtl/unicodename.c)
+hostwdk_flags(ntfs_name_matcher)
+target_include_directories(ntfs_name_matcher BEFORE PRIVATE ${matcher_includes})
+target_compile_definitions(ntfs_name_matcher PRIVATE ${matcher_defines})
+host_c_test(NAME ntfs.file_information SOURCE t_file_information.c COMPONENT ntfs
+    SOURCES ${ntfs_volume_sources} ${ntfs_control_sources} ${ntfs_driver}/dismount.c ${ntfs_driver}/ea.c ${ntfs_driver}/flushvolume.c
+            ${ntfs_driver}/fsctrl.c $<TARGET_OBJECTS:ntfs_ram_volume> $<TARGET_OBJECTS:ntfs_name_matcher>)

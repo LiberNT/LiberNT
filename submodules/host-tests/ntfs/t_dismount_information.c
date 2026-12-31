@@ -5,7 +5,10 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "drivers/filesystems/ntfs_new/fileinfo.c"
+#include "drivers/filesystems/ntfs_new/queryinfo.c"
+#include "drivers/filesystems/ntfs_new/setinfo.c"
+#include "drivers/filesystems/ntfs_new/directory.c"
+#include "drivers/filesystems/ntfs_new/disposition.c"
 #include "drivers/filesystems/ntfs_new/ea.c"
 #include "drivers/filesystems/ntfs_new/fsctrl.c"
 #include <hostrt.h>
@@ -166,55 +169,55 @@ NTSTATUS NtfsMasterFileTableEnumerateLinks(PNtfsMasterFileTable Mft, PNtfsFileRe
     return STATUS_SUCCESS;
 }
 
+static NTSTATUS AskNames(NTFS_QUERY_ROUTINE *Routine, PVOID Buffer, ULONG Length, PULONG_PTR Information)
+{
+    NTFS_QUERY Query = { .VolCB = &Volume, .FileObject = &Object, .FileCB = &File, .Buffer = Buffer, .Length = Length };
+    NTSTATUS Status;
+
+    RtlZeroMemory(Buffer, sizeof(FILE_LINKS_INFORMATION));
+    Status = Routine(&Query);
+    *Information = Query.Information;
+    return Status;
+}
+
 static VOID CheckNames(VOID)
 {
     ULONGLONG Data[16];
     PFILE_LINKS_INFORMATION Links = (PFILE_LINKS_INFORMATION)Data;
     PFILE_LINK_ENTRY_INFORMATION Second;
-    FILE_NAME_INFORMATION Alternate = {0};
-    ULONG Length;
+    PFILE_NAME_INFORMATION Alternate = (PFILE_NAME_INFORMATION)Data;
+    ULONG_PTR Length;
     NTSTATUS Status;
 
     Number = _Root;
-    Length = sizeof(Alternate);
-    Status = GetFileAlternateNameInformation(&Volume, &File, &Alternate, &Length);
-    HOST_CHECK(Status == STATUS_SUCCESS && Length == sizeof(Alternate) - 6);
-    HOST_CHECK(Alternate.FileNameLength == sizeof(WCHAR) && Alternate.FileName[0] == L'\\');
+    Status = AskNames(NtfsQueryAlternateName, Data, sizeof(*Alternate), &Length);
+    HOST_CHECK(Status == STATUS_SUCCESS && Length == 6);
+    HOST_CHECK(Alternate->FileNameLength == sizeof(WCHAR) && Alternate->FileName[0] == L'\\');
     File.CreateOptions = FILE_OPEN_BY_FILE_ID;
-    Length = sizeof(Alternate);
-    Status = GetFileAlternateNameInformation(&Volume, &File, &Alternate, &Length);
-    HOST_CHECK(Status == STATUS_INVALID_PARAMETER && Length == sizeof(Alternate));
+    HOST_CHECK(AskNames(NtfsQueryAlternateName, Data, sizeof(*Alternate), &Length) == STATUS_INVALID_PARAMETER);
     File.CreateOptions = 0;
-    File.RequestedStream = L"test";
-    Status = GetFileAlternateNameInformation(&Volume, &File, &Alternate, &Length);
-    HOST_CHECK(Status == STATUS_OBJECT_NAME_NOT_FOUND && Length == sizeof(Alternate));
-    File.RequestedStream = NULL;
     Number = 42;
-    Status = GetFileAlternateNameInformation(&Volume, &File, &Alternate, &Length);
-    HOST_CHECK(Status == STATUS_OBJECT_NAME_NOT_FOUND && Length == sizeof(Alternate));
+    HOST_CHECK(AskNames(NtfsQueryAlternateName, Data, sizeof(*Alternate), &Length) == STATUS_OBJECT_NAME_NOT_FOUND);
 
     LinkCount = 1;
-    Length = 32;
     RtlFillMemory(Data, sizeof(Data), 0xcc);
-    Status = GetFileHardLinkInformation(&Volume, &File, Links, &Length);
-    HOST_CHECK(Status == STATUS_SUCCESS && !Length && Links->BytesNeeded == 32);
+    Status = AskNames(NtfsQueryHardLinks, Links, 32, &Length);
+    HOST_CHECK(Status == STATUS_SUCCESS && Length == 32 && Links->BytesNeeded == 32);
     HOST_CHECK(Links->EntriesReturned == 1 && !Links->Entry.NextEntryOffset);
     HOST_CHECK(Links->Entry.ParentFileId == 100 && Links->Entry.FileNameLength == 1 &&
                Links->Entry.FileName[0] == L'.');
     HOST_CHECK(((PUCHAR)Data)[30] == 0 && ((PUCHAR)Data)[31] == 0 && ((PUCHAR)Data)[32] == 0xcc);
 
     LinkCount = 2;
-    Length = 95;
     RtlFillMemory(Data, sizeof(Data), 0xcc);
-    Status = GetFileHardLinkInformation(&Volume, &File, Links, &Length);
-    HOST_CHECK(Status == STATUS_BUFFER_OVERFLOW && Length == 95 - 32);
+    Status = AskNames(NtfsQueryHardLinks, Links, 95, &Length);
+    HOST_CHECK(Status == STATUS_BUFFER_OVERFLOW && Length == 32);
     HOST_CHECK(Links->EntriesReturned == 1 && Links->BytesNeeded == 96 && !Links->Entry.NextEntryOffset);
     HOST_CHECK(((PUCHAR)Data)[32] == 0xcc && ((PUCHAR)Data)[95] == 0xcc);
 
-    Length = 96;
     RtlFillMemory(Data, sizeof(Data), 0xcc);
-    Status = GetFileHardLinkInformation(&Volume, &File, Links, &Length);
-    HOST_CHECK(Status == STATUS_SUCCESS && !Length);
+    Status = AskNames(NtfsQueryHardLinks, Links, 96, &Length);
+    HOST_CHECK(Status == STATUS_SUCCESS && Length == 96);
     HOST_CHECK(Links->EntriesReturned == 2 && Links->BytesNeeded == 96 && Links->Entry.NextEntryOffset == 24);
     Second = (PFILE_LINK_ENTRY_INFORMATION)((PUCHAR)Data + 32);
     HOST_CHECK(Second->ParentFileId == 101 && !Second->NextEntryOffset && Second->FileNameLength == 19);

@@ -63,6 +63,7 @@ extern void func_StreamAfterChange(void);
 extern void func_StreamGrowth(void);
 extern void func_WriteLimit(void);
 extern void func_FileControls(void);
+extern void func_FileInformation(void);
 
 const struct test winetest_testlist[] =
 {
@@ -121,5 +122,6 @@ const struct test winetest_testlist[] =
     { "StreamGrowth", func_StreamGrowth },
     { "WriteLimit", func_WriteLimit },
     { "FileControls", func_FileControls },
+    { "FileInformation", func_FileInformation },
     { 0, 0 }
 };

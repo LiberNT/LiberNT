@@ -1542,11 +1542,12 @@ _Function_class_(IRP_MJ_WRITE)
 _Function_class_(DRIVER_DISPATCH)
 NTSTATUS
 NTAPI
-NtfsFsdWrite(_In_ PDEVICE_OBJECT VolumeDeviceObject,
-             _Inout_ PIRP Irp)
+NtfsFsdWrite(
+    _In_ PDEVICE_OBJECT VolumeDevice,
+    _Inout_ PIRP Irp)
 {
     PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
-    PVolumeContextBlock Volume = VolumeDeviceObject->DeviceExtension;
+    PVolumeContextBlock Volume = VolumeDevice->DeviceExtension;
     NTFS_WRITE_REQUEST Write = {0};
     PEX_RUNDOWN_REF Writes;
     NTSTATUS Status;

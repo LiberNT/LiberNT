@@ -272,7 +272,7 @@ NtfsGetRetrievalPointers(_Inout_ PNTFS_CONTROL Control)
     const ULONG HeaderLength = FIELD_OFFSET(RETRIEVAL_POINTERS_BUFFER, Extents);
     RETRIEVAL_POINTERS_BUFFER Header;
     STARTING_VCN_INPUT_BUFFER Query;
-    PNtfsRetrievalExtent Extents;
+    PNtfsRetrievalExtent Runs;
     AttributeType Type;
     ULONGLONG FirstVcn = 0;
     PWSTR Stream;
@@ -293,16 +293,16 @@ NtfsGetRetrievalPointers(_Inout_ PNTFS_CONTROL Control)
     if (!NtfsControlHasFile(Control))
         return STATUS_END_OF_FILE;
 
-    Count = (Control->OutputLength - HeaderLength) / sizeof(*Extents);
-    Extents = ExAllocatePoolWithTag(PagedPool, Count * sizeof(*Extents), TAG_NTFS);
-    if (!Extents)
+    Count = (Control->OutputLength - HeaderLength) / sizeof(*Runs);
+    Runs = ExAllocatePoolWithTag(PagedPool, Count * sizeof(*Runs), TAG_NTFS);
+    if (!Runs)
         return STATUS_INSUFFICIENT_RESOURCES;
     Status = NtfsBeginControl(Control, NtfsControlQueries);
     if (NT_SUCCESS(Status))
     {
         NtfsGetClusterStream(Control, &Type, &Stream);
         Status = NtfsFileRecordQueryRetrievalPointers(Control->FileCB->FileRec, Type, Stream,
-                                                      Query.StartingVcn.QuadPart, &FirstVcn, Extents, &Count);
+                                                      Query.StartingVcn.QuadPart, &FirstVcn, Runs, &Count);
         if (Status == STATUS_NOT_FOUND && Type == TypeIndexAllocation)
             Status = STATUS_END_OF_FILE;
         NtfsEndControl(Control, NtfsControlQueries);
@@ -313,10 +313,10 @@ NtfsGetRetrievalPointers(_Inout_ PNTFS_CONTROL Control)
         RtlZeroMemory(&Header, sizeof(Header));
         Header.ExtentCount = Count;
         Header.StartingVcn.QuadPart = FirstVcn;
-        Copy = NtfsReturnControlOutput(Control, &Header, HeaderLength, Extents, Count * sizeof(*Extents));
+        Copy = NtfsReturnControlOutput(Control, &Header, HeaderLength, Runs, Count * sizeof(*Runs));
         Status = NT_SUCCESS(Copy) ? Status : Copy;
     }
-    ExFreePoolWithTag(Extents, TAG_NTFS);
+    ExFreePoolWithTag(Runs, TAG_NTFS);
     return Status;
 }
 

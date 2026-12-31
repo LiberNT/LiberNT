@@ -16,7 +16,8 @@ static VOID ReleaseResource(PERESOURCE Resource);
 #include "drivers/filesystems/ntfs_new/createlookup.c"
 #include "drivers/filesystems/ntfs_new/overwrite.c"
 #include "drivers/filesystems/ntfs_new/streamopen.c"
-#include "drivers/filesystems/ntfs_new/fileinfo.c"
+#include "drivers/filesystems/ntfs_new/filesizes.c"
+#include "drivers/filesystems/ntfs_new/setinfo.c"
 #include "drivers/filesystems/ntfs_new/fsctrl.c"
 #undef ExReleaseResourceLite
 #include <hostrt.h>
