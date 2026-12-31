@@ -439,7 +439,9 @@ static struct apartment *apartment_construct(DWORD model)
     apt->owners = 1;
     InitializeConditionVariable(&apt->call_done);
     apt->remunk_exported = FALSE;
+#ifndef __LIBERNT__
     apt->oidc = 1;
+#endif
     InitializeCriticalSectionEx(&apt->cs, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);
     apt->cs.DebugInfo->Spare[0] = (DWORD_PTR)(__FILE__ ": apartment");
 

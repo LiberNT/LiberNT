@@ -206,6 +206,8 @@ struct ifstub * stub_manager_find_ifstub(struct stub_manager *m, REFIID iid, MSH
  * release stub manager when it is no longer required. the apartment and
  * external refs together take one implicit ref */
 #ifdef __LIBERNT__
+static LONG64 last_oid;
+
 static struct stub_manager *find_stub_manager(struct apartment *apt, IUnknown *object);
 static void stub_manager_delete(struct stub_manager *m);
 #endif
@@ -281,7 +283,12 @@ static struct stub_manager *new_stub_manager(struct apartment *apt, IUnknown *ob
         return existing;
     }
 #endif
+#ifdef __LIBERNT__
+    /* a new apartment can get the OXID of an old one, whose objects clients may still know */
+    sm->oid = InterlockedIncrement64(&last_oid);
+#else
     sm->oid = apt->oidc++;
+#endif
     list_add_head(&apt->stubmgrs, &sm->entry);
     LeaveCriticalSection(&apt->cs);
 

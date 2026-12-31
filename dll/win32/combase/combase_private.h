@@ -49,7 +49,9 @@ struct apartment
 #endif
 
     /* FIXME: OIDs should be given out by RPCSS */
+#ifndef __LIBERNT__
     OID oidc;                /* object ID counter, starts at 1, zero is invalid OID (CS cs) */
+#endif
 
     /* STA-only fields */
     HWND win;                /* message window (LOCK) */

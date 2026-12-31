@@ -920,6 +920,38 @@ static void TestProxyWhileLeaving(void)
     AskClient(ReleaseCommand, 0);
 }
 
+/* A client keeps the proxy of an object whose server left COM and entered it again with another object */
+static void TestIdentityAfterRestart(void)
+{
+    REFERENCE First, Second;
+    TEST_OBJECT Old, New;
+    APARTMENT Sta;
+    UINT64 Pointer;
+
+    InitObject(&Old, TRUE, FALSE);
+    InitObject(&New, TRUE, FALSE);
+
+    EnterApartment(&Sta, COINIT_APARTMENTTHREADED);
+    ok_hex(Perform(&Sta, MarshalAction, &Old, &First), S_OK);
+    Pointer = GiveToClient(0, &First);
+    ok_hex(AskClient(CallCommand, 0), S_OK);
+    LeaveApartment(&Sta);
+
+    EnterApartment(&Sta, COINIT_APARTMENTTHREADED);
+    ok_hex(Perform(&Sta, MarshalAction, &New, &Second), S_OK);
+    trace("Old OXID %I64x OID %I64x, new OXID %I64x OID %I64x\n",
+          First.Data.Standard.Oxid, First.Data.Standard.Oid, Second.Data.Standard.Oxid, Second.Data.Standard.Oid);
+    ok(Second.Data.Standard.Oid != First.Data.Standard.Oid, "Two objects with the same OID\n");
+    ok(GiveToClient(1, &Second) != Pointer, "The client got the proxy of the old object\n");
+    ok_hex(AskClient(CallCommand, 1), S_OK);
+    ok(FAILED(AskClient(CallCommand, 0)), "The old object still takes calls\n");
+    AskClient(ReleaseCommand, 0);
+    AskClient(ReleaseCommand, 1);
+    ok_long(Old.Refs, 1);
+    ok_long(New.Refs, 1);
+    LeaveApartment(&Sta);
+}
+
 START_TEST(FreeThreadedIdentity)
 {
     WCHAR Name[64], Path[MAX_PATH], CommandLine[MAX_PATH + 64];
@@ -975,6 +1007,7 @@ START_TEST(FreeThreadedIdentity)
     TestQueryAfterDisconnect();
     TestProxyWhileLeaving();
     TestHostedObject();
+    TestIdentityAfterRestart();
 
     CloseHandle(Process.hThread);
     TerminateProcess(Process.hProcess, 0);
