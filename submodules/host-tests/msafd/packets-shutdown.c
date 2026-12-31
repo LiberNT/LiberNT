@@ -27,6 +27,8 @@ VOID WINAPI EnterCriticalSection(LPCRITICAL_SECTION Lock) { HOST_CHECK(!Held); H
 VOID WINAPI LeaveCriticalSection(LPCRITICAL_SECTION Lock) { HOST_CHECK(Held); Held = FALSE; }
 VOID WINAPI SetLastError(DWORD Error) { LastError = Error; }
 ULONG NTAPI RtlNtStatusToDosError(NTSTATUS Status) { return ERROR_GEN_FAILURE; }
+LPVOID WINAPI HeapAlloc(HANDLE Heap, DWORD Flags, SIZE_T Size) { Memory++; return calloc(1, Size); }
+BOOL WINAPI HeapFree(HANDLE Heap, DWORD Flags, LPVOID Block) { Memory--; free(Block); return TRUE; }
 PVOID NTAPI RtlAllocateHeap(PVOID Heap, ULONG Flags, SIZE_T Size) { Memory++; return malloc(Size); }
 LOGICAL NTAPI RtlFreeHeap(PVOID Heap, ULONG Flags, PVOID Block) { Memory--; free(Block); return TRUE; }
 NTSTATUS NTAPI NtClose(HANDLE Handle) { HOST_CHECK(Handle == EVENT_HANDLE); Events--; return STATUS_SUCCESS; }

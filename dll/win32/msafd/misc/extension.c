@@ -21,21 +21,14 @@ WSPAcceptEx(
     _Inout_ LPOVERLAPPED lpOverlapped)
 {
     AFD_SUPER_ACCEPT_INFO Request = { (HANDLE)sAcceptSocket, dwReceiveDataLength, dwLocalAddressLength, dwRemoteAddressLength };
-    ULONG_PTR Event;
     NTSTATUS Status;
 
     if (!lpOverlapped)
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+        return MsafdRefuse(ERROR_INVALID_PARAMETER);
 
-    /* The lowest bit of the event keeps the end of the request away from a completion port */
-    Event = (ULONG_PTR)lpOverlapped->hEvent;
-    lpOverlapped->Internal = STATUS_PENDING;
-    Status = NtDeviceIoControlFile((HANDLE)sListenSocket, (HANDLE)(Event & ~(ULONG_PTR)1), NULL, Event & 1 ? NULL : lpOverlapped,
-                                   (PIO_STATUS_BLOCK)lpOverlapped, IOCTL_AFD_SUPER_ACCEPT, lpOutputBuffer,
-                                   dwReceiveDataLength + dwLocalAddressLength + dwRemoteAddressLength, &Request, sizeof(Request));
+    /* The driver takes the buffer of the program as the input of this request */
+    Status = MsafdStartOverlapped(sListenSocket, lpOverlapped, IOCTL_AFD_SUPER_ACCEPT, lpOutputBuffer,
+                                  dwReceiveDataLength + dwLocalAddressLength + dwRemoteAddressLength, &Request, sizeof(Request));
     if (Status == STATUS_SUCCESS && lpdwBytesReceived)
         *lpdwBytesReceived = (DWORD)lpOverlapped->InternalHigh;
     SetLastError(MsafdCompletionError(Status));
@@ -77,91 +70,42 @@ WSPGetAcceptExSockaddrs(
     FindAddress(Local + dwLocalAddressLength, dwRemoteAddressLength, RemoteSockaddr, RemoteSockaddrLength);
 }
 
+static INT
+CheckDisconnect(
+    _In_opt_ PSOCKET_INFORMATION Socket,
+    _In_ DWORD Flags,
+    _In_ DWORD Reserved)
+{
+    if (!Socket)
+        return WSAENOTSOCK;
+    if (Reserved || (Flags & ~TF_REUSE_SOCKET))
+        return WSAEINVAL;
+    return Socket->SharedData->State == SocketConnected ? NO_ERROR : WSAENOTCONN;
+}
+
 BOOL
 WSPAPI
 WSPDisconnectEx(
-    IN SOCKET hSocket,
-    IN LPOVERLAPPED lpOverlapped,
-    IN DWORD dwFlags,
-    IN DWORD reserved)
+    _In_ SOCKET hSocket,
+    _Inout_opt_ LPOVERLAPPED lpOverlapped,
+    _In_ DWORD dwFlags,
+    _In_ DWORD dwReserved)
 {
-    IO_STATUS_BLOCK DummyIOSB;
-    PIO_STATUS_BLOCK IOSB = &DummyIOSB;
-    AFD_DISCONNECT_INFO DisconnectInfo;
-    PSOCKET_INFORMATION Socket;
-    HANDLE Event = NULL;
-    PVOID ApcContext = NULL;
+    AFD_DISCONNECT_INFO Request = { AFD_DISCONNECT_SEND, { .QuadPart = -1000000 } };
+    PSOCKET_INFORMATION Socket = MsafdReferenceSocket(hSocket);
+    INT Error = CheckDisconnect(Socket, dwFlags, dwReserved);
     NTSTATUS Status;
 
-    Socket = GetSocketStructure(hSocket);
-    if (!Socket)
-    {
-        SetLastError(WSAENOTSOCK);
-        return FALSE;
-    }
-
-    if (reserved || (dwFlags & ~TF_REUSE_SOCKET))
-    {
-        SetLastError(WSAEINVAL);
-        return FALSE;
-    }
-
-    if (Socket->SharedData->State != SocketConnected)
-    {
-        SetLastError(WSAENOTCONN);
-        return FALSE;
-    }
-
     /* TODO: TF_REUSE_SOCKET does not yet return the socket to a state AcceptEx and ConnectEx accept */
-    DisconnectInfo.DisconnectType = AFD_DISCONNECT_SEND;
-    DisconnectInfo.Timeout.QuadPart = -1000000LL;
-
-    if (lpOverlapped)
+    if (Error == NO_ERROR)
     {
-        IOSB = (PIO_STATUS_BLOCK)lpOverlapped;
-        Event = lpOverlapped->hEvent;
-        if (!((ULONG_PTR)Event & 1))
-            ApcContext = lpOverlapped;
+        Status = MsafdStartOrWait(hSocket, lpOverlapped, IOCTL_AFD_DISCONNECT, &Request, sizeof(Request));
+        if (NT_SUCCESS(Status))
+            Socket->SharedData->SendShutdown = TRUE;
+        Error = lpOverlapped && Status == STATUS_SUCCESS ? WSA_IO_PENDING : TranslateNtStatusError(Status);
     }
-    else
-    {
-        Status = NtCreateEvent(&Event, EVENT_ALL_ACCESS, NULL, SynchronizationEvent, FALSE);
-        if (!NT_SUCCESS(Status))
-        {
-            SetLastError(TranslateNtStatusError(Status));
-            return FALSE;
-        }
-    }
-
-    IOSB->Status = STATUS_PENDING;
-    IOSB->Information = 0;
-    Socket->SharedData->SendShutdown = TRUE;
-
-    Status = NtDeviceIoControlFile((HANDLE)hSocket,
-                                   Event,
-                                   NULL,
-                                   ApcContext,
-                                   IOSB,
-                                   IOCTL_AFD_DISCONNECT,
-                                   &DisconnectInfo,
-                                   sizeof(DisconnectInfo),
-                                   NULL,
-                                   0);
-
-    if (!lpOverlapped)
-    {
-        if (Status == STATUS_PENDING)
-        {
-            MsafdWaitForAlert(Event);
-            Status = IOSB->Status;
-        }
-        NtClose(Event);
-    }
-    else if (Status == STATUS_SUCCESS)
-    {
-        Status = STATUS_PENDING;
-    }
-
-    SetLastError(TranslateNtStatusError(Status));
-    return Status == STATUS_SUCCESS;
+    if (Socket)
+        SockDereferenceSocket(Socket);
+    SetLastError(Error);
+    return Error == NO_ERROR;
 }

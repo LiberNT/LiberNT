@@ -194,6 +194,46 @@ MsafdCallDriver(
     return Status;
 }
 
+/* The program learns of the end through its structure. The lowest bit of the event keeps that away from a completion port */
+NTSTATUS
+MsafdStartOverlapped(
+    _In_ SOCKET Handle,
+    _Inout_ LPOVERLAPPED Overlapped,
+    _In_ ULONG Code,
+    _In_reads_bytes_(InputLength) PVOID Input,
+    _In_ ULONG InputLength,
+    _Out_writes_bytes_opt_(OutputLength) PVOID Output,
+    _In_ ULONG OutputLength)
+{
+    const ULONG_PTR Event = (ULONG_PTR)Overlapped->hEvent;
+
+    Overlapped->Internal = STATUS_PENDING;
+    Overlapped->InternalHigh = 0;
+    return NtDeviceIoControlFile((HANDLE)Handle, (HANDLE)(Event & ~(ULONG_PTR)1), NULL, Event & 1 ? NULL : Overlapped,
+                                 (PIO_STATUS_BLOCK)Overlapped, Code, Input, InputLength, Output, OutputLength);
+}
+
+/* Without an overlapped structure the call waits for the end */
+NTSTATUS
+MsafdStartOrWait(
+    _In_ SOCKET Handle,
+    _Inout_opt_ LPOVERLAPPED Overlapped,
+    _In_ ULONG Code,
+    _In_reads_bytes_(InputLength) PVOID Input,
+    _In_ ULONG InputLength)
+{
+    MSAFD_CALL Call;
+    NTSTATUS Status;
+
+    if (Overlapped)
+        return MsafdStartOverlapped(Handle, Overlapped, Code, Input, InputLength, NULL, 0);
+    if (MsafdBeginCall(&Call) != NO_ERROR)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    Status = MsafdCallDriver(&Call, Handle, Code, Input, InputLength, NULL, 0, NULL);
+    MsafdEndCall(&Call);
+    return Status;
+}
+
 INT
 MsafdGetInformation(
     _Inout_ PMSAFD_CALL Call,

@@ -407,8 +407,8 @@ SetFlag(
         case SO_RANDOMIZE_PORT:
             Socket->RandomizePort = Enable;
             return NO_ERROR;
-        case SO_REUSEADDR:
         case SO_EXCLUSIVEADDRUSE:
+        case SO_REUSEADDR:
             return MsafdSetShareOption(Socket, Name, (const CHAR *)&Enable, sizeof(Enable));
     }
     /* FIXME: an unknown option is refused by the protocol, here it is accepted without effect */

@@ -309,11 +309,10 @@ MsafdCreateSocket(
         return Error;
     }
 
-    EnterCriticalSection(&SocketListLock);
-    Socket->NextSocket = SocketListHead;
-    SocketListHead = Socket;
-    LeaveCriticalSection(&SocketListLock);
     *Created = Socket;
+    EnterCriticalSection(&SocketListLock);
+    Socket->NextSocket = InterlockedExchangePointer((PVOID *)&SocketListHead, Socket);
+    LeaveCriticalSection(&SocketListLock);
     return NO_ERROR;
 }
 
@@ -490,13 +489,13 @@ MsafdReferenceSocket(
 SOCKET
 WSPAPI
 WSPSocket(
-    INT AddressFamily,
-    INT SocketType,
-    INT Protocol,
-    LPWSAPROTOCOL_INFOW lpProtocolInfo,
-    GROUP g,
-    DWORD dwFlags,
-    LPINT lpErrno)
+    _In_ INT AddressFamily,
+    _In_ INT SocketType,
+    _In_ INT Protocol,
+    _In_ LPWSAPROTOCOL_INFOW lpProtocolInfo,
+    _In_ GROUP g,
+    _In_ DWORD dwFlags,
+    _Out_ LPINT lpErrno)
 {
     PSOCKET_INFORMATION Socket = NULL;
     MSAFD_CALL Call;

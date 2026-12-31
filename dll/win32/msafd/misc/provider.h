@@ -73,6 +73,24 @@ MsafdCallDriver(
     _In_ ULONG OutputLength,
     _Out_opt_ PULONG_PTR Information);
 
+NTSTATUS
+MsafdStartOverlapped(
+    _In_ SOCKET Handle,
+    _Inout_ LPOVERLAPPED Overlapped,
+    _In_ ULONG Code,
+    _In_reads_bytes_(InputLength) PVOID Input,
+    _In_ ULONG InputLength,
+    _Out_writes_bytes_opt_(OutputLength) PVOID Output,
+    _In_ ULONG OutputLength);
+
+NTSTATUS
+MsafdStartOrWait(
+    _In_ SOCKET Handle,
+    _Inout_opt_ LPOVERLAPPED Overlapped,
+    _In_ ULONG Code,
+    _In_reads_bytes_(InputLength) PVOID Input,
+    _In_ ULONG InputLength);
+
 INT
 MsafdGetInformation(
     _Inout_ PMSAFD_CALL Call,
@@ -127,6 +145,16 @@ MsafdReturnLastError(
         return NO_ERROR;
     SetLastError(Error);
     return SOCKET_ERROR;
+}
+
+/* The answer of an extension function that failed */
+FORCEINLINE
+BOOL
+MsafdRefuse(
+    _In_ INT Error)
+{
+    SetLastError(Error);
+    return FALSE;
 }
 
 /* overlapped.c */

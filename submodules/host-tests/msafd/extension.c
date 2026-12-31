@@ -137,6 +137,8 @@ static VOID Disconnects(VOID)
     HOST_CHECK(!WSPDisconnectEx(Socket, NULL, 4, 0) && Sim.LastError == WSAEINVAL);
     HOST_CHECK(!WSPDisconnectEx(Other, NULL, 0, 0) && Sim.LastError == WSAENOTCONN);
     HOST_CHECK(!Sim.CallCount && !SharedOf(Socket)->SendShutdown);
+    Refuse(IOCTL_AFD_DISCONNECT, STATUS_INVALID_CONNECTION, 1);
+    HOST_CHECK(!WSPDisconnectEx(Socket, NULL, 0, 0) && Sim.LastError == WSAENOTCONN && !SharedOf(Socket)->SendShutdown);
 
     Sim.Pend = TRUE;
     HOST_CHECK(WSPDisconnectEx(Socket, NULL, TF_REUSE_SOCKET, 0) && Sim.LastError == NO_ERROR && SharedOf(Socket)->SendShutdown);
@@ -176,6 +178,9 @@ static VOID FileTransfers(VOID)
     HOST_CHECK(Request->Tail == (ULONG_PTR)Buffer + 3 && Request->TailLength == 4);
     HOST_CHECK(Request->Offset.QuadPart == 0x123456789LL && !SharedOf(Socket)->SendShutdown);
     Sim.Pend = FALSE;
+    Refuse(IOCTL_AFD_TRANSMIT_FILE, STATUS_INVALID_PARAMETER, 1);
+    HOST_CHECK(!WSPTransmitFile(Socket, File, 0, 0, NULL, NULL, TF_DISCONNECT) && Sim.LastError == ERROR_INVALID_PARAMETER);
+    HOST_CHECK(!SharedOf(Socket)->SendShutdown);
 
     Overlapped.Offset = 5;
     Overlapped.OffsetHigh = 6;
@@ -189,6 +194,77 @@ static VOID FileTransfers(VOID)
     HOST_CHECK(!WSPTransmitFile(Socket, File, 0, 0, NULL, NULL, 0) && Sim.LastError == ERROR_HANDLE_EOF);
     Refuse(IOCTL_AFD_TRANSMIT_FILE, STATUS_CONNECTION_RESET, 1);
     HOST_CHECK(!WSPTransmitFile(Socket, File, 0, 0, NULL, NULL, 0) && Sim.LastError == WSAECONNRESET);
+    NtClose(File);
+    Close(Other);
+    Close(Socket);
+    NothingLeft();
+}
+
+/* The send side of the library is closed only once the driver has sent everything and closed its own */
+static VOID PacketEnds(VOID)
+{
+    static const struct { DWORD Flags; BOOLEAN Overlapped, Pend; NTSTATUS Status; ULONG Error; BOOLEAN Closed; } Ends[] = {
+        { TP_DISCONNECT, FALSE, FALSE, STATUS_INVALID_PARAMETER, ERROR_INVALID_PARAMETER, FALSE },
+        { TP_DISCONNECT, TRUE, FALSE, STATUS_INVALID_PARAMETER, ERROR_INVALID_PARAMETER, FALSE },
+        { TP_DISCONNECT, FALSE, FALSE, STATUS_END_OF_FILE, ERROR_HANDLE_EOF, FALSE },
+        { TP_DISCONNECT, FALSE, TRUE, STATUS_SUCCESS, NO_ERROR, TRUE },
+        { TP_DISCONNECT, FALSE, FALSE, STATUS_SUCCESS, NO_ERROR, TRUE },
+        { TP_DISCONNECT, TRUE, FALSE, STATUS_SUCCESS, WSA_IO_PENDING, TRUE },
+        { TP_DISCONNECT, TRUE, FALSE, STATUS_PENDING, WSA_IO_PENDING, FALSE },
+        { TP_DISCONNECT, FALSE, FALSE, STATUS_ACCESS_DENIED, ERROR_ACCESS_DENIED, FALSE },
+        { 0, FALSE, FALSE, STATUS_SUCCESS, NO_ERROR, FALSE } };
+    TRANSMIT_PACKETS_ELEMENT Element = { 0 };
+    OVERLAPPED Overlapped = { 0 };
+    SOCKET Socket;
+    ULONG i;
+
+    Element.dwElFlags = TP_ELEMENT_MEMORY;
+    Element.cLength = 5;
+    Element.pBuffer = Buffer;
+    Overlapped.hEvent = USER_EVENT;
+    for (i = 0; i < ARRAYSIZE(Ends); i++)
+    {
+        Socket = ConnectedSocket();
+        if (Ends[i].Status != STATUS_SUCCESS)
+            Refuse(IOCTL_AFD_TRANSMIT_PACKETS, Ends[i].Status, 1);
+        Sim.Pend = Ends[i].Pend;
+        HOST_CHECK(WSPTransmitPackets(Socket, &Element, 1, 0, Ends[i].Overlapped ? &Overlapped : NULL, Ends[i].Flags)
+                   == (Ends[i].Error == NO_ERROR));
+        Sim.Pend = FALSE;
+        HOST_CHECK(Sim.LastError == Ends[i].Error);
+        HOST_CHECK(SharedOf(Socket)->SendShutdown == Ends[i].Closed);
+        Close(Socket);
+        NothingLeft();
+    }
+}
+
+static VOID PacketRequests(VOID)
+{
+    static TRANSMIT_PACKETS_ELEMENT Many[257];
+    SOCKET Socket = ConnectedSocket(), Other = NewSocket();
+    HANDLE File = NewHandle(OtherHandle);
+    PAFD_TRANSMIT_PACKETS_INFO Request;
+
+    HOST_CHECK(!WSPTransmitPackets(0x4444, Many, 1, 0, NULL, 0) && Sim.LastError == WSAENOTSOCK);
+    Forget();
+    HOST_CHECK(!WSPTransmitPackets(Other, Many, 1, 0, NULL, 0) && Sim.LastError == WSAENOTCONN);
+    HOST_CHECK(!WSPTransmitPackets(Socket, NULL, 1, 0, NULL, 0) && Sim.LastError == ERROR_INVALID_PARAMETER);
+    HOST_CHECK(!WSPTransmitPackets(Socket, Many, 0, 0, NULL, 0) && Sim.LastError == ERROR_INVALID_PARAMETER);
+    HOST_CHECK(!WSPTransmitPackets(Socket, Many, 257, 0, NULL, 0) && Sim.LastError == ERROR_INVALID_PARAMETER);
+    HOST_CHECK(!Sim.CallCount);
+
+    Many[0].hFile = File;
+    Many[0].nFileOffset.QuadPart = 0x700000009LL;
+    HOST_CHECK(WSPTransmitPackets(Socket, Many, 256, 11, NULL, TP_USE_KERNEL_APC) && Sim.LastError == NO_ERROR);
+    HOST_CHECK(Find(IOCTL_AFD_TRANSMIT_PACKETS) != NULL);
+    if (Find(IOCTL_AFD_TRANSMIT_PACKETS))
+    {
+        Request = (PAFD_TRANSMIT_PACKETS_INFO)Find(IOCTL_AFD_TRANSMIT_PACKETS)->Input;
+        HOST_CHECK(Request->ElementCount == 256 && Request->SendPacketLength == 11 && !Request->Flags);
+    }
+    RunOutOfEvents();
+    HOST_CHECK(!WSPTransmitPackets(Socket, Many, 1, 0, NULL, 0) && Sim.LastError == WSAENOBUFS);
+    Sim.FailEvents = FALSE;
     NtClose(File);
     Close(Other);
     Close(Socket);
@@ -225,6 +301,8 @@ int main(void)
     RUN(AcceptAddresses);
     RUN(Disconnects);
     RUN(FileTransfers);
+    RUN(PacketEnds);
+    RUN(PacketRequests);
     RUN(Optional);
     return HOST_CHECK_DONE();
 }

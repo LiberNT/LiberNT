@@ -309,14 +309,14 @@ ConnectSocket(
 INT
 WSPAPI
 WSPConnect(
-    SOCKET Handle,
-    const SOCKADDR *SocketAddress,
-    INT SocketAddressLength,
-    LPWSABUF lpCallerData,
-    LPWSABUF lpCalleeData,
-    LPQOS lpSQOS,
-    LPQOS lpGQOS,
-    LPINT lpErrno)
+    _In_ SOCKET Handle,
+    _In_reads_bytes_(SocketAddressLength) const SOCKADDR *SocketAddress,
+    _In_ INT SocketAddressLength,
+    _In_opt_ LPWSABUF lpCallerData,
+    _Out_opt_ LPWSABUF lpCalleeData,
+    _In_opt_ LPQOS lpSQOS,
+    _In_opt_ LPQOS lpGQOS,
+    _Out_ LPINT lpErrno)
 {
     PSOCKET_INFORMATION Socket = GetSocketStructure(Handle);
     SOCKADDR_STORAGE Name;
@@ -359,22 +359,15 @@ WSPConnectEx(
     PSOCKET_INFORMATION Socket;
     PSOCK_SHARED_INFO Shared;
     SOCKADDR_STORAGE Name;
-    ULONG_PTR Event;
     NTSTATUS Status;
     ULONG Size;
     INT Error = NO_ERROR;
 
     if (!lpOverlapped || (!lpSendBuffer && dwSendDataLength))
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+        return MsafdRefuse(ERROR_INVALID_PARAMETER);
     Socket = GetSocketStructure(Handle);
     if (!Socket)
-    {
-        SetLastError(WSAENOTSOCK);
-        return FALSE;
-    }
+        return MsafdRefuse(WSAENOTSOCK);
 
     Shared = Socket->SharedData;
     Error = MsafdCopyName(Socket, &Name, SocketAddress, &SocketAddressLength);
@@ -383,10 +376,7 @@ WSPConnectEx(
     else if (Error == NO_ERROR && Shared->State == SocketConnected)
         Error = WSAEISCONN;
     if (Error != NO_ERROR)
-    {
-        SetLastError(Error);
-        return FALSE;
-    }
+        return MsafdRefuse(Error);
 
     RtlZeroMemory(&Request, sizeof(Request));
     Size = FIELD_OFFSET(AFD_SUPER_CONNECT_INFO, RemoteAddress)
@@ -394,18 +384,9 @@ WSPConnectEx(
     HoldConnectEvents(Socket);
     Shared->NonBlockingConnect = FALSE;
 
-    /* The lowest bit of the event keeps the end of the request away from a completion port */
-    Event = (ULONG_PTR)lpOverlapped->hEvent;
-    lpOverlapped->Internal = STATUS_PENDING;
-    Status = NtDeviceIoControlFile((HANDLE)Handle, (HANDLE)(Event & ~(ULONG_PTR)1), NULL, Event & 1 ? NULL : lpOverlapped,
-                                   (PIO_STATUS_BLOCK)lpOverlapped, IOCTL_AFD_SUPER_CONNECT, &Request, Size, lpSendBuffer,
-                                   dwSendDataLength);
+    Status = MsafdStartOverlapped(Handle, lpOverlapped, IOCTL_AFD_SUPER_CONNECT, &Request, Size, lpSendBuffer, dwSendDataLength);
     if (NT_SUCCESS(Status))
-    {
-        SetLastError(WSA_IO_PENDING);
-        return FALSE;
-    }
+        return MsafdRefuse(WSA_IO_PENDING);
     SockReenableAsyncSelectEvent(Socket, FD_CONNECT | FD_WRITE);
-    SetLastError(TranslateNtStatusError(Status));
-    return FALSE;
+    return MsafdRefuse(TranslateNtStatusError(Status));
 }
