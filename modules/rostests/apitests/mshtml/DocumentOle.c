@@ -1509,6 +1509,120 @@ Done:
     OleUninitialize();
 }
 
+/* Rows of 40 pixels; the text fields of a page can be windows of their own, so this reads the painted window */
+static VOID CountPaintedPixels(HWND Window, INT Rows, INT *Painted)
+{
+    BITMAPINFO Info = { { sizeof(Info.bmiHeader), 400, -40 * Rows, 1, 32, BI_RGB } };
+    BYTE *Bits = NULL;
+    HDC Source = GetDC(Window), Dc = CreateCompatibleDC(NULL);
+    HBITMAP Bitmap = CreateDIBSection(Dc, &Info, DIB_RGB_COLORS, (VOID **)&Bits, NULL, 0);
+    HGDIOBJ Old;
+    INT Index;
+
+    ZeroMemory(Painted, Rows * sizeof(*Painted));
+    ok(Bitmap != NULL, "CreateDIBSection failed with %lu\n", GetLastError());
+    if (Bitmap)
+    {
+        Old = SelectObject(Dc, Bitmap);
+        RedrawWindow(Window, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW | RDW_ALLCHILDREN);
+        BitBlt(Dc, 0, 0, 400, 40 * Rows, Source, 0, 0, SRCCOPY);
+        GdiFlush();
+        for (Index = 0; Index < 400 * 40 * 4 * Rows; Index += 4)
+        {
+            if (Bits[Index] != 255 || Bits[Index + 1] != 255 || Bits[Index + 2] != 255)
+                Painted[Index / (400 * 40 * 4)]++;
+        }
+        SelectObject(Dc, Old);
+        DeleteObject(Bitmap);
+    }
+    DeleteDC(Dc);
+    ReleaseDC(Window, Source);
+}
+
+START_TEST(DocumentTextareaScroll)
+{
+    static const struct { PCSTR Markup; BOOL Drawn; PCSTR What; } Rows[] =
+    {
+        { "<textarea style=\"overflow:hidden\"></textarea>", FALSE, "empty, overflow hidden" },
+        { "<textarea style=\"overflow:auto\"></textarea>", FALSE, "empty, overflow auto" },
+        { "<textarea style=\"overflow:auto\"> \n \n \n \n \n </textarea>", TRUE, "six lines, overflow auto" },
+        { "<textarea style=\"overflow:hidden\"> \n \n \n \n \n </textarea>", FALSE, "six lines, overflow hidden" },
+        { "<textarea style=\"overflow:hidden;color:#000\" placeholder=\"The quick brown fox\"></textarea>", TRUE, "placeholder" },
+        { "<textarea style=\"overflow:hidden;color:#000\" placeholder=\"The quick brown fox\"> </textarea>", FALSE, "placeholder and text" },
+        { "<p>The quick brown fox</p>", TRUE, "plain text" },
+    };
+    SIZEL Extent = { 400 * 2540 / 96, 300 * 2540 / 96 };
+    IHTMLDocument2 *Document;
+    IOleObject *Object = NULL;
+    IOleDocument *OleDocument = NULL;
+    IOleDocumentView *View = NULL;
+    RECT Rect = { 0, 0, 400, 300 };
+    INT Index, Painted[ARRAYSIZE(Rows)];
+    CHAR Page[2048] = "<!DOCTYPE html><html><head><meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\"><style>"
+                      "body{margin:0;border:0;overflow:hidden;background:#fff}div{height:40px;overflow:hidden}p{margin:0}"
+                      "textarea{display:block;width:300px;height:36px;margin:0;border:0;padding:0;resize:none;outline:0;"
+                      "font:14px Arial;color:#fff;background:#fff}</style></head><body>";
+    HWND Window;
+    HRESULT hr;
+
+    OleInitialize(NULL);
+    InitHost();
+    ShowWindow(g_Host.Window, SW_SHOWNOACTIVATE);
+    Document = CreateDocument();
+    if (!Document)
+        goto Done;
+    IHTMLDocument2_QueryInterface(Document, &IID_IOleObject, (VOID **)&Object);
+    IHTMLDocument2_QueryInterface(Document, &IID_IOleDocument, (VOID **)&OleDocument);
+    ok(Object && OleDocument, "missing view interfaces\n");
+    if (!Object || !OleDocument)
+        goto Release;
+    IOleObject_SetClientSite(Object, &g_Host.IOleClientSite);
+    hr = IOleObject_SetExtent(Object, DVASPECT_CONTENT, &Extent);
+    ok(hr == S_OK, "SetExtent returned %08lx\n", hr);
+    hr = IOleDocument_CreateView(OleDocument, &g_Host.IOleInPlaceSite, NULL, 0, &View);
+    ok(hr == S_OK && View, "CreateView returned %08lx\n", hr);
+    if (!View)
+        goto Release;
+    IOleDocumentView_SetRect(View, &Rect);
+    hr = IOleDocumentView_Show(View, TRUE);
+    ok(hr == S_OK, "Show returned %08lx\n", hr);
+    Window = GetWindow(g_Host.Window, GW_CHILD);
+    ok(Window != NULL, "the view has no window\n");
+
+    for (Index = 0; Index < ARRAYSIZE(Rows); Index++)
+        sprintf(Page + strlen(Page), "<div>%s</div>", Rows[Index].Markup);
+    strcat(Page, "</body></html>");
+    LoadText(Document, Page);
+    CountPaintedPixels(Window, ARRAYSIZE(Rows), Painted);
+    while (!Painted[ARRAYSIZE(Rows) - 1])
+    {
+        WaitMessage_();
+        Pump();
+        CountPaintedPixels(Window, ARRAYSIZE(Rows), Painted);
+    }
+    for (Index = 0; Index < ARRAYSIZE(Rows); Index++)
+    {
+        ok((Painted[Index] != 0) == Rows[Index].Drawn, "%s: %d pixels are drawn\n", Rows[Index].What, Painted[Index]);
+    }
+    IOleDocumentView_Show(View, FALSE);
+    ShowWindow(g_Host.Window, SW_HIDE);
+
+Release:
+    if (View)
+        IOleDocumentView_Release(View);
+    if (OleDocument)
+        IOleDocument_Release(OleDocument);
+    if (Object)
+    {
+        IOleObject_Close(Object, OLECLOSE_NOSAVE);
+        IOleObject_SetClientSite(Object, NULL);
+        IOleObject_Release(Object);
+    }
+    IHTMLDocument2_Release(Document);
+Done:
+    OleUninitialize();
+}
+
 static LONG BoxScrollTop(IHTMLDocument2 *Document, LPCWSTR Id)
 {
     IHTMLDocument3 *Document3 = NULL;

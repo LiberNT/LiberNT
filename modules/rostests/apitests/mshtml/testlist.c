@@ -39,6 +39,7 @@ extern void func_DocumentNavigateUrl(void);
 extern void func_DocumentOleObject(void);
 extern void func_DocumentRefresh(void);
 extern void func_DocumentSave(void);
+extern void func_DocumentTextareaScroll(void);
 extern void func_DocumentTextSmoothing(void);
 extern void func_DocumentView(void);
 extern void func_DocumentModeLiteral(void);
@@ -139,6 +140,7 @@ const struct test winetest_testlist[] =
     { "DocumentOleObject", func_DocumentOleObject },
     { "DocumentRefresh", func_DocumentRefresh },
     { "DocumentSave", func_DocumentSave },
+    { "DocumentTextareaScroll", func_DocumentTextareaScroll },
     { "DocumentTextSmoothing", func_DocumentTextSmoothing },
     { "DocumentView", func_DocumentView },
     { "DocumentModeLiteral", func_DocumentModeLiteral },
