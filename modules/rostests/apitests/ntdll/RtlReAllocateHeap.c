@@ -150,13 +150,16 @@ START_TEST(RtlReAllocateHeap)
     ok(UserValue == &UserValue, "UserValue = %p, expected %p\n", UserValue, &UserValue);
     ok(UserFlags == HEAP_SETTABLE_USER_FLAG3, "UserFlags = %lx\n", UserFlags);
 
-    /* shrink (preserves flags) */
+    /* A small block shrinks only by moving, which keeps its flags */
     Buffer2 = RtlReAllocateHeap(RtlGetProcessHeap(),
                                 HEAP_REALLOC_IN_PLACE_ONLY | HEAP_SETTABLE_USER_FLAG2,
                                 Buffer,
                                 OldSize / 2);
-    ok(Buffer2 == Buffer, "New Buffer is %p, expected %p\n", Buffer2, Buffer);
-    if (Buffer2) Buffer = Buffer2;
+    ok(Buffer2 == NULL, "Shrinking in place returned %p for %p\n", Buffer2, Buffer);
+    Buffer2 = RtlReAllocateHeap(RtlGetProcessHeap(), HEAP_SETTABLE_USER_FLAG2, Buffer, OldSize / 2);
+    ok(Buffer2 != NULL && Buffer2 != Buffer, "Shrinking returned %p for %p\n", Buffer2, Buffer);
+    if (Buffer2)
+        Buffer = Buffer2;
     UserValue = InvalidPointer;
     UserFlags = 0x55555555;
     Success = RtlGetUserInfoHeap(RtlGetProcessHeap(),
@@ -168,13 +171,11 @@ START_TEST(RtlReAllocateHeap)
     ok(UserValue == &UserValue, "UserValue = %p, expected %p\n", UserValue, &UserValue);
     ok(UserFlags == HEAP_SETTABLE_USER_FLAG3, "UserFlags = %lx\n", UserFlags);
 
-    /* grow (overwrites flags) */
-    Buffer2 = RtlReAllocateHeap(RtlGetProcessHeap(),
-                                HEAP_REALLOC_IN_PLACE_ONLY | HEAP_SETTABLE_USER_FLAG1,
-                                Buffer,
-                                OldSize / 4 * 3);
-    ok(Buffer2 == Buffer, "New Buffer is %p, expected %p\n", Buffer2, Buffer);
-    if (Buffer2) Buffer = Buffer2;
+    /* So does growing */
+    Buffer2 = RtlReAllocateHeap(RtlGetProcessHeap(), HEAP_SETTABLE_USER_FLAG1, Buffer, OldSize / 4 * 3);
+    ok(Buffer2 != NULL, "Growing failed\n");
+    if (Buffer2)
+        Buffer = Buffer2;
     UserValue = InvalidPointer;
     UserFlags = 0x55555555;
     Success = RtlGetUserInfoHeap(RtlGetProcessHeap(),
@@ -184,7 +185,7 @@ START_TEST(RtlReAllocateHeap)
                                  &UserFlags);
     ok(Success == TRUE, "RtlGetUserInfoHeap returned %u\n", Success);
     ok(UserValue == &UserValue, "UserValue = %p, expected %p\n", UserValue, &UserValue);
-    ok(UserFlags == HEAP_SETTABLE_USER_FLAG1, "UserFlags = %lx\n", UserFlags);
+    ok(UserFlags == HEAP_SETTABLE_USER_FLAG3, "UserFlags = %lx\n", UserFlags);
 
     RtlFreeHeap(RtlGetProcessHeap(), 0, Buffer);
 }

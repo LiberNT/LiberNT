@@ -25,13 +25,13 @@ Severity=Success
 Facility=System
 SymbolicName=STATUS_WAIT_0
 Language=English
-STATUS_WAIT_0
+STATUS_SUCCESS
 .
 Language=Chinese
-STATUS_WAIT_0
+STATUS_SUCCESS
 .
 Language=Taiwanese
-STATUS_WAIT_0
+STATUS_SUCCESS
 .
 
 MessageId=0x01

@@ -42,26 +42,6 @@ RtlpQueryIsString(
 }
 
 static
-PCWSTR
-RtlpQueryRoot(
-    _In_ ULONG RelativeTo)
-{
-    switch (RelativeTo)
-    {
-        case RTL_REGISTRY_SERVICES:
-            return L"\\Registry\\Machine\\System\\CurrentControlSet\\Services";
-        case RTL_REGISTRY_CONTROL:
-            return L"\\Registry\\Machine\\System\\CurrentControlSet\\Control";
-        case RTL_REGISTRY_WINDOWS_NT:
-            return L"\\Registry\\Machine\\Software\\Microsoft\\Windows NT\\CurrentVersion";
-        case RTL_REGISTRY_DEVICEMAP:
-            return L"\\Registry\\Machine\\Hardware\\DeviceMap";
-        default:
-            return NULL;
-    }
-}
-
-static
 NTSTATUS
 RtlpQueryOpenRelative(
     _In_opt_ HANDLE Root,
@@ -86,12 +66,8 @@ RtlpQueryOpenBase(
     _In_opt_ PCWSTR Path,
     _Inout_ PRTLP_QUERY_STATE State)
 {
-    UNICODE_STRING Root = { 0 }, Relative, Full;
-    ULONG Base = RelativeTo & ~(RTL_REGISTRY_OPTIONAL | RTL_REGISTRY_HANDLE);
-    BOOLEAN OwnsRoot = FALSE;
-    PCWSTR Prefix;
+    UNICODE_STRING FullPath;
     NTSTATUS Status;
-    SIZE_T Length;
 
     if (RelativeTo & RTL_REGISTRY_HANDLE)
     {
@@ -100,78 +76,16 @@ RtlpQueryOpenBase(
         return STATUS_SUCCESS;
     }
 
-    if (Base >= RTL_REGISTRY_MAXIMUM)
+    if (!Path && !(RelativeTo & ~RTL_REGISTRY_OPTIONAL))
         return STATUS_INVALID_PARAMETER;
 
-    if (Base == RTL_REGISTRY_ABSOLUTE)
-    {
-        if (!Path)
-            return STATUS_INVALID_PARAMETER;
-        Status = RtlInitUnicodeStringEx(&Full, Path);
-        if (!NT_SUCCESS(Status))
-            return Status;
-        State->OwnsBaseKey = TRUE;
-        return RtlpQueryOpenRelative(NULL, &Full, State->Access, &State->BaseKey);
-    }
-
-    if (Base == RTL_REGISTRY_USER)
-    {
-        Status = RtlFormatCurrentUserKeyPath(&Root);
-        if (!NT_SUCCESS(Status))
-            return Status;
-        OwnsRoot = TRUE;
-    }
-    else
-    {
-        Prefix = RtlpQueryRoot(Base);
-        ASSERT(Prefix != NULL);
-        RtlInitUnicodeString(&Root, Prefix);
-    }
-
-    RtlInitEmptyUnicodeString(&Relative, NULL, 0);
-    if (Path && *Path)
-    {
-        Status = RtlInitUnicodeStringEx(&Relative, Path);
-        if (!NT_SUCCESS(Status))
-        {
-            if (OwnsRoot)
-                RtlFreeUnicodeString(&Root);
-            return Status;
-        }
-    }
-
-    Length = (SIZE_T)Root.Length + sizeof(WCHAR) + Relative.Length + sizeof(UNICODE_NULL);
-    if (Length > UNICODE_STRING_MAX_BYTES)
-    {
-        if (OwnsRoot)
-            RtlFreeUnicodeString(&Root);
-        return STATUS_NAME_TOO_LONG;
-    }
-
-    Full.Buffer = RtlpAllocateMemory(Length, TAG_RTL_QUERY);
-    if (!Full.Buffer)
-    {
-        if (OwnsRoot)
-            RtlFreeUnicodeString(&Root);
-        return STATUS_NO_MEMORY;
-    }
-    Full.Length = 0;
-    Full.MaximumLength = (USHORT)Length;
-    RtlAppendUnicodeStringToString(&Full, &Root);
-    if (Relative.Length)
-    {
-        if (Relative.Buffer[0] != OBJ_NAME_PATH_SEPARATOR)
-            RtlAppendUnicodeToString(&Full, L"\\");
-        RtlAppendUnicodeStringToString(&Full, &Relative);
-    }
-    ASSERT(Full.Length <= Full.MaximumLength);
+    Status = RtlpBuildRegistryPath(RelativeTo, Path, &FullPath);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
     State->OwnsBaseKey = TRUE;
-    Status = RtlpQueryOpenRelative(NULL, &Full, State->Access, &State->BaseKey);
-
-    RtlpFreeMemory(Full.Buffer, TAG_RTL_QUERY);
-    if (OwnsRoot)
-        RtlFreeUnicodeString(&Root);
+    Status = RtlpQueryOpenRelative(NULL, &FullPath, State->Access, &State->BaseKey);
+    RtlpFreeRegistryPath(&FullPath);
     return Status;
 }
 

@@ -6851,6 +6851,14 @@ NTSTATUS WINAPI RtlFindActivationContextSectionString( ULONG flags, const GUID *
     return status;
 }
 
+#ifdef __LIBERNT__
+NTSTATUS RtlpFindSystemDllRedirection( const UNICODE_STRING *name, PACTCTX_SECTION_KEYED_DATA data )
+{
+    return find_string( implicit_actctx, ACTIVATION_CONTEXT_SECTION_DLL_REDIRECTION, name,
+                        FIND_ACTCTX_SECTION_KEY_RETURN_ASSEMBLY_METADATA, data );
+}
+#endif
+
 /***********************************************************************
  *		RtlFindActivationContextSectionGuid (NTDLL.@)
  *

@@ -22,6 +22,7 @@ FacilityNames=(System=0x0:FACILITY_SYSTEM
                ITF=0x4:FACILITY_ITF
                WINDOWS=0x8:FACILITY_WINDOWS
                WIN32=0x7:FACILITY_GENERAL
+               SECURITY=0x9:FACILITY_SECURITY
                CERT=0xB:FACILITY_CERT
               )
 
@@ -70789,4 +70790,5620 @@ The background task activation is spurious.
 .
 Language=Taiwanese
 The background task activation is spurious.
+.
+
+MessageId=0x0001
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_BAD_UID
+Language=English
+The user ID is not valid for this key container.
+.
+Language=Russian
+The user ID is not valid for this key container.
+.
+Language=Polish
+The user ID is not valid for this key container.
+.
+Language=Romanian
+The user ID is not valid for this key container.
+.
+Language=Japanese
+The user ID is not valid for this key container.
+.
+Language=Chinese
+The user ID is not valid for this key container.
+.
+Language=Taiwanese
+The user ID is not valid for this key container.
+.
+
+MessageId=0x0002
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_BAD_HASH
+Language=English
+The hash object is not valid.
+.
+Language=Russian
+The hash object is not valid.
+.
+Language=Polish
+The hash object is not valid.
+.
+Language=Romanian
+The hash object is not valid.
+.
+Language=Japanese
+The hash object is not valid.
+.
+Language=Chinese
+The hash object is not valid.
+.
+Language=Taiwanese
+The hash object is not valid.
+.
+
+MessageId=0x0003
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_BAD_KEY
+Language=English
+The key cannot be used because it is not valid.
+.
+Language=Russian
+The key cannot be used because it is not valid.
+.
+Language=Polish
+The key cannot be used because it is not valid.
+.
+Language=Romanian
+The key cannot be used because it is not valid.
+.
+Language=Japanese
+The key cannot be used because it is not valid.
+.
+Language=Chinese
+The key cannot be used because it is not valid.
+.
+Language=Taiwanese
+The key cannot be used because it is not valid.
+.
+
+MessageId=0x0004
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_BAD_LEN
+Language=English
+The data length is not valid for this cryptographic operation.
+.
+Language=Russian
+The data length is not valid for this cryptographic operation.
+.
+Language=Polish
+The data length is not valid for this cryptographic operation.
+.
+Language=Romanian
+The data length is not valid for this cryptographic operation.
+.
+Language=Japanese
+The data length is not valid for this cryptographic operation.
+.
+Language=Chinese
+The data length is not valid for this cryptographic operation.
+.
+Language=Taiwanese
+The data length is not valid for this cryptographic operation.
+.
+
+MessageId=0x0005
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_BAD_DATA
+Language=English
+The cryptographic provider rejected the data as not valid.
+.
+Language=Russian
+The cryptographic provider rejected the data as not valid.
+.
+Language=Polish
+The cryptographic provider rejected the data as not valid.
+.
+Language=Romanian
+The cryptographic provider rejected the data as not valid.
+.
+Language=Japanese
+The cryptographic provider rejected the data as not valid.
+.
+Language=Chinese
+The cryptographic provider rejected the data as not valid.
+.
+Language=Taiwanese
+The cryptographic provider rejected the data as not valid.
+.
+
+MessageId=0x0006
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_BAD_SIGNATURE
+Language=English
+The signature does not match the data.
+.
+Language=Russian
+The signature does not match the data.
+.
+Language=Polish
+The signature does not match the data.
+.
+Language=Romanian
+The signature does not match the data.
+.
+Language=Japanese
+The signature does not match the data.
+.
+Language=Chinese
+The signature does not match the data.
+.
+Language=Taiwanese
+The signature does not match the data.
+.
+
+MessageId=0x0007
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_BAD_VER
+Language=English
+The version of the key or data block is not supported by the provider.
+.
+Language=Russian
+The version of the key or data block is not supported by the provider.
+.
+Language=Polish
+The version of the key or data block is not supported by the provider.
+.
+Language=Romanian
+The version of the key or data block is not supported by the provider.
+.
+Language=Japanese
+The version of the key or data block is not supported by the provider.
+.
+Language=Chinese
+The version of the key or data block is not supported by the provider.
+.
+Language=Taiwanese
+The version of the key or data block is not supported by the provider.
+.
+
+MessageId=0x0008
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_BAD_ALGID
+Language=English
+The algorithm is unknown or is not supported by the provider.
+.
+Language=Russian
+The algorithm is unknown or is not supported by the provider.
+.
+Language=Polish
+The algorithm is unknown or is not supported by the provider.
+.
+Language=Romanian
+The algorithm is unknown or is not supported by the provider.
+.
+Language=Japanese
+The algorithm is unknown or is not supported by the provider.
+.
+Language=Chinese
+The algorithm is unknown or is not supported by the provider.
+.
+Language=Taiwanese
+The algorithm is unknown or is not supported by the provider.
+.
+
+MessageId=0x0009
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_BAD_FLAGS
+Language=English
+One or more flags are not valid for this cryptographic function.
+.
+Language=Russian
+One or more flags are not valid for this cryptographic function.
+.
+Language=Polish
+One or more flags are not valid for this cryptographic function.
+.
+Language=Romanian
+One or more flags are not valid for this cryptographic function.
+.
+Language=Japanese
+One or more flags are not valid for this cryptographic function.
+.
+Language=Chinese
+One or more flags are not valid for this cryptographic function.
+.
+Language=Taiwanese
+One or more flags are not valid for this cryptographic function.
+.
+
+MessageId=0x000A
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_BAD_TYPE
+Language=English
+The type is not valid for this cryptographic function.
+.
+Language=Russian
+The type is not valid for this cryptographic function.
+.
+Language=Polish
+The type is not valid for this cryptographic function.
+.
+Language=Romanian
+The type is not valid for this cryptographic function.
+.
+Language=Japanese
+The type is not valid for this cryptographic function.
+.
+Language=Chinese
+The type is not valid for this cryptographic function.
+.
+Language=Taiwanese
+The type is not valid for this cryptographic function.
+.
+
+MessageId=0x000B
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_BAD_KEY_STATE
+Language=English
+The key cannot be used in its current state.
+.
+Language=Russian
+The key cannot be used in its current state.
+.
+Language=Polish
+The key cannot be used in its current state.
+.
+Language=Romanian
+The key cannot be used in its current state.
+.
+Language=Japanese
+The key cannot be used in its current state.
+.
+Language=Chinese
+The key cannot be used in its current state.
+.
+Language=Taiwanese
+The key cannot be used in its current state.
+.
+
+MessageId=0x000C
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_BAD_HASH_STATE
+Language=English
+The hash cannot be used in its current state.
+.
+Language=Russian
+The hash cannot be used in its current state.
+.
+Language=Polish
+The hash cannot be used in its current state.
+.
+Language=Romanian
+The hash cannot be used in its current state.
+.
+Language=Japanese
+The hash cannot be used in its current state.
+.
+Language=Chinese
+The hash cannot be used in its current state.
+.
+Language=Taiwanese
+The hash cannot be used in its current state.
+.
+
+MessageId=0x000D
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_NO_KEY
+Language=English
+The provider has no key that matches the request.
+.
+Language=Russian
+The provider has no key that matches the request.
+.
+Language=Polish
+The provider has no key that matches the request.
+.
+Language=Romanian
+The provider has no key that matches the request.
+.
+Language=Japanese
+The provider has no key that matches the request.
+.
+Language=Chinese
+The provider has no key that matches the request.
+.
+Language=Taiwanese
+The provider has no key that matches the request.
+.
+
+MessageId=0x000E
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_NO_MEMORY
+Language=English
+The cryptographic provider could not allocate enough memory.
+.
+Language=Russian
+The cryptographic provider could not allocate enough memory.
+.
+Language=Polish
+The cryptographic provider could not allocate enough memory.
+.
+Language=Romanian
+The cryptographic provider could not allocate enough memory.
+.
+Language=Japanese
+The cryptographic provider could not allocate enough memory.
+.
+Language=Chinese
+The cryptographic provider could not allocate enough memory.
+.
+Language=Taiwanese
+The cryptographic provider could not allocate enough memory.
+.
+
+MessageId=0x000F
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_EXISTS
+Language=English
+The object is already present.
+.
+Language=Russian
+The object is already present.
+.
+Language=Polish
+The object is already present.
+.
+Language=Romanian
+The object is already present.
+.
+Language=Japanese
+The object is already present.
+.
+Language=Chinese
+The object is already present.
+.
+Language=Taiwanese
+The object is already present.
+.
+
+MessageId=0x0010
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_PERM
+Language=English
+The cryptographic provider denied access.
+.
+Language=Russian
+The cryptographic provider denied access.
+.
+Language=Polish
+The cryptographic provider denied access.
+.
+Language=Romanian
+The cryptographic provider denied access.
+.
+Language=Japanese
+The cryptographic provider denied access.
+.
+Language=Chinese
+The cryptographic provider denied access.
+.
+Language=Taiwanese
+The cryptographic provider denied access.
+.
+
+MessageId=0x0011
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_NOT_FOUND
+Language=English
+The cryptographic object could not be found.
+.
+Language=Russian
+The cryptographic object could not be found.
+.
+Language=Polish
+The cryptographic object could not be found.
+.
+Language=Romanian
+The cryptographic object could not be found.
+.
+Language=Japanese
+The cryptographic object could not be found.
+.
+Language=Chinese
+The cryptographic object could not be found.
+.
+Language=Taiwanese
+The cryptographic object could not be found.
+.
+
+MessageId=0x0012
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_DOUBLE_ENCRYPT
+Language=English
+The data has already been encrypted.
+.
+Language=Russian
+The data has already been encrypted.
+.
+Language=Polish
+The data has already been encrypted.
+.
+Language=Romanian
+The data has already been encrypted.
+.
+Language=Japanese
+The data has already been encrypted.
+.
+Language=Chinese
+The data has already been encrypted.
+.
+Language=Taiwanese
+The data has already been encrypted.
+.
+
+MessageId=0x0013
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_BAD_PROVIDER
+Language=English
+The cryptographic provider is not valid.
+.
+Language=Russian
+The cryptographic provider is not valid.
+.
+Language=Polish
+The cryptographic provider is not valid.
+.
+Language=Romanian
+The cryptographic provider is not valid.
+.
+Language=Japanese
+The cryptographic provider is not valid.
+.
+Language=Chinese
+The cryptographic provider is not valid.
+.
+Language=Taiwanese
+The cryptographic provider is not valid.
+.
+
+MessageId=0x0014
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_BAD_PROV_TYPE
+Language=English
+The provider type is not valid.
+.
+Language=Russian
+The provider type is not valid.
+.
+Language=Polish
+The provider type is not valid.
+.
+Language=Romanian
+The provider type is not valid.
+.
+Language=Japanese
+The provider type is not valid.
+.
+Language=Chinese
+The provider type is not valid.
+.
+Language=Taiwanese
+The provider type is not valid.
+.
+
+MessageId=0x0015
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_BAD_PUBLIC_KEY
+Language=English
+The public key of the provider is not valid.
+.
+Language=Russian
+The public key of the provider is not valid.
+.
+Language=Polish
+The public key of the provider is not valid.
+.
+Language=Romanian
+The public key of the provider is not valid.
+.
+Language=Japanese
+The public key of the provider is not valid.
+.
+Language=Chinese
+The public key of the provider is not valid.
+.
+Language=Taiwanese
+The public key of the provider is not valid.
+.
+
+MessageId=0x0016
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_BAD_KEYSET
+Language=English
+The key container does not exist or cannot be opened.
+.
+Language=Russian
+The key container does not exist or cannot be opened.
+.
+Language=Polish
+The key container does not exist or cannot be opened.
+.
+Language=Romanian
+The key container does not exist or cannot be opened.
+.
+Language=Japanese
+The key container does not exist or cannot be opened.
+.
+Language=Chinese
+The key container does not exist or cannot be opened.
+.
+Language=Taiwanese
+The key container does not exist or cannot be opened.
+.
+
+MessageId=0x0017
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_PROV_TYPE_NOT_DEF
+Language=English
+No provider is registered for this provider type.
+.
+Language=Russian
+No provider is registered for this provider type.
+.
+Language=Polish
+No provider is registered for this provider type.
+.
+Language=Romanian
+No provider is registered for this provider type.
+.
+Language=Japanese
+No provider is registered for this provider type.
+.
+Language=Chinese
+No provider is registered for this provider type.
+.
+Language=Taiwanese
+No provider is registered for this provider type.
+.
+
+MessageId=0x0018
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_PROV_TYPE_ENTRY_BAD
+Language=English
+The registration of the provider type is damaged.
+.
+Language=Russian
+The registration of the provider type is damaged.
+.
+Language=Polish
+The registration of the provider type is damaged.
+.
+Language=Romanian
+The registration of the provider type is damaged.
+.
+Language=Japanese
+The registration of the provider type is damaged.
+.
+Language=Chinese
+The registration of the provider type is damaged.
+.
+Language=Taiwanese
+The registration of the provider type is damaged.
+.
+
+MessageId=0x0019
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_KEYSET_NOT_DEF
+Language=English
+The key container is not registered.
+.
+Language=Russian
+The key container is not registered.
+.
+Language=Polish
+The key container is not registered.
+.
+Language=Romanian
+The key container is not registered.
+.
+Language=Japanese
+The key container is not registered.
+.
+Language=Chinese
+The key container is not registered.
+.
+Language=Taiwanese
+The key container is not registered.
+.
+
+MessageId=0x001A
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_KEYSET_ENTRY_BAD
+Language=English
+The registration of the key container is damaged.
+.
+Language=Russian
+The registration of the key container is damaged.
+.
+Language=Polish
+The registration of the key container is damaged.
+.
+Language=Romanian
+The registration of the key container is damaged.
+.
+Language=Japanese
+The registration of the key container is damaged.
+.
+Language=Chinese
+The registration of the key container is damaged.
+.
+Language=Taiwanese
+The registration of the key container is damaged.
+.
+
+MessageId=0x001B
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_PROV_TYPE_NO_MATCH
+Language=English
+The provider was registered with a different provider type.
+.
+Language=Russian
+The provider was registered with a different provider type.
+.
+Language=Polish
+The provider was registered with a different provider type.
+.
+Language=Romanian
+The provider was registered with a different provider type.
+.
+Language=Japanese
+The provider was registered with a different provider type.
+.
+Language=Chinese
+The provider was registered with a different provider type.
+.
+Language=Taiwanese
+The provider was registered with a different provider type.
+.
+
+MessageId=0x001C
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_SIGNATURE_FILE_BAD
+Language=English
+The signature file of the provider is damaged.
+.
+Language=Russian
+The signature file of the provider is damaged.
+.
+Language=Polish
+The signature file of the provider is damaged.
+.
+Language=Romanian
+The signature file of the provider is damaged.
+.
+Language=Japanese
+The signature file of the provider is damaged.
+.
+Language=Chinese
+The signature file of the provider is damaged.
+.
+Language=Taiwanese
+The signature file of the provider is damaged.
+.
+
+MessageId=0x001D
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_PROVIDER_DLL_FAIL
+Language=English
+The DLL of the cryptographic provider could not be initialized.
+.
+Language=Russian
+The DLL of the cryptographic provider could not be initialized.
+.
+Language=Polish
+The DLL of the cryptographic provider could not be initialized.
+.
+Language=Romanian
+The DLL of the cryptographic provider could not be initialized.
+.
+Language=Japanese
+The DLL of the cryptographic provider could not be initialized.
+.
+Language=Chinese
+The DLL of the cryptographic provider could not be initialized.
+.
+Language=Taiwanese
+The DLL of the cryptographic provider could not be initialized.
+.
+
+MessageId=0x001E
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_PROV_DLL_NOT_FOUND
+Language=English
+The DLL of the cryptographic provider is missing.
+.
+Language=Russian
+The DLL of the cryptographic provider is missing.
+.
+Language=Polish
+The DLL of the cryptographic provider is missing.
+.
+Language=Romanian
+The DLL of the cryptographic provider is missing.
+.
+Language=Japanese
+The DLL of the cryptographic provider is missing.
+.
+Language=Chinese
+The DLL of the cryptographic provider is missing.
+.
+Language=Taiwanese
+The DLL of the cryptographic provider is missing.
+.
+
+MessageId=0x001F
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_BAD_KEYSET_PARAM
+Language=English
+The parameter of the key container is not valid.
+.
+Language=Russian
+The parameter of the key container is not valid.
+.
+Language=Polish
+The parameter of the key container is not valid.
+.
+Language=Romanian
+The parameter of the key container is not valid.
+.
+Language=Japanese
+The parameter of the key container is not valid.
+.
+Language=Chinese
+The parameter of the key container is not valid.
+.
+Language=Taiwanese
+The parameter of the key container is not valid.
+.
+
+MessageId=0x0020
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_FAIL
+Language=English
+The cryptographic operation did not complete.
+.
+Language=Russian
+The cryptographic operation did not complete.
+.
+Language=Polish
+The cryptographic operation did not complete.
+.
+Language=Romanian
+The cryptographic operation did not complete.
+.
+Language=Japanese
+The cryptographic operation did not complete.
+.
+Language=Chinese
+The cryptographic operation did not complete.
+.
+Language=Taiwanese
+The cryptographic operation did not complete.
+.
+
+MessageId=0x0021
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_SYS_ERR
+Language=English
+A system call made by the cryptographic provider failed.
+.
+Language=Russian
+A system call made by the cryptographic provider failed.
+.
+Language=Polish
+A system call made by the cryptographic provider failed.
+.
+Language=Romanian
+A system call made by the cryptographic provider failed.
+.
+Language=Japanese
+A system call made by the cryptographic provider failed.
+.
+Language=Chinese
+A system call made by the cryptographic provider failed.
+.
+Language=Taiwanese
+A system call made by the cryptographic provider failed.
+.
+
+MessageId=0x0022
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_SILENT_CONTEXT
+Language=English
+The provider needs to show a window, but the caller asked for silent operation.
+.
+Language=Russian
+The provider needs to show a window, but the caller asked for silent operation.
+.
+Language=Polish
+The provider needs to show a window, but the caller asked for silent operation.
+.
+Language=Romanian
+The provider needs to show a window, but the caller asked for silent operation.
+.
+Language=Japanese
+The provider needs to show a window, but the caller asked for silent operation.
+.
+Language=Chinese
+The provider needs to show a window, but the caller asked for silent operation.
+.
+Language=Taiwanese
+The provider needs to show a window, but the caller asked for silent operation.
+.
+
+MessageId=0x0023
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_TOKEN_KEYSET_STORAGE_FULL
+Language=English
+The security token has no room for another key container.
+.
+Language=Russian
+The security token has no room for another key container.
+.
+Language=Polish
+The security token has no room for another key container.
+.
+Language=Romanian
+The security token has no room for another key container.
+.
+Language=Japanese
+The security token has no room for another key container.
+.
+Language=Chinese
+The security token has no room for another key container.
+.
+Language=Taiwanese
+The security token has no room for another key container.
+.
+
+MessageId=0x0024
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_TEMPORARY_PROFILE
+Language=English
+The key cannot be stored because the user profile is temporary.
+.
+Language=Russian
+The key cannot be stored because the user profile is temporary.
+.
+Language=Polish
+The key cannot be stored because the user profile is temporary.
+.
+Language=Romanian
+The key cannot be stored because the user profile is temporary.
+.
+Language=Japanese
+The key cannot be stored because the user profile is temporary.
+.
+Language=Chinese
+The key cannot be stored because the user profile is temporary.
+.
+Language=Taiwanese
+The key cannot be stored because the user profile is temporary.
+.
+
+MessageId=0x0025
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_FIXEDPARAMETER
+Language=English
+The value of this parameter is fixed and cannot be changed.
+.
+Language=Russian
+The value of this parameter is fixed and cannot be changed.
+.
+Language=Polish
+The value of this parameter is fixed and cannot be changed.
+.
+Language=Romanian
+The value of this parameter is fixed and cannot be changed.
+.
+Language=Japanese
+The value of this parameter is fixed and cannot be changed.
+.
+Language=Chinese
+The value of this parameter is fixed and cannot be changed.
+.
+Language=Taiwanese
+The value of this parameter is fixed and cannot be changed.
+.
+
+MessageId=0x0026
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_INVALID_HANDLE
+Language=English
+The handle passed to the cryptographic function is not valid.
+.
+Language=Russian
+The handle passed to the cryptographic function is not valid.
+.
+Language=Polish
+The handle passed to the cryptographic function is not valid.
+.
+Language=Romanian
+The handle passed to the cryptographic function is not valid.
+.
+Language=Japanese
+The handle passed to the cryptographic function is not valid.
+.
+Language=Chinese
+The handle passed to the cryptographic function is not valid.
+.
+Language=Taiwanese
+The handle passed to the cryptographic function is not valid.
+.
+
+MessageId=0x0027
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_INVALID_PARAMETER
+Language=English
+A parameter passed to the cryptographic function is not valid.
+.
+Language=Russian
+A parameter passed to the cryptographic function is not valid.
+.
+Language=Polish
+A parameter passed to the cryptographic function is not valid.
+.
+Language=Romanian
+A parameter passed to the cryptographic function is not valid.
+.
+Language=Japanese
+A parameter passed to the cryptographic function is not valid.
+.
+Language=Chinese
+A parameter passed to the cryptographic function is not valid.
+.
+Language=Taiwanese
+A parameter passed to the cryptographic function is not valid.
+.
+
+MessageId=0x0028
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_BUFFER_TOO_SMALL
+Language=English
+The buffer passed to the cryptographic function is too small.
+.
+Language=Russian
+The buffer passed to the cryptographic function is too small.
+.
+Language=Polish
+The buffer passed to the cryptographic function is too small.
+.
+Language=Romanian
+The buffer passed to the cryptographic function is too small.
+.
+Language=Japanese
+The buffer passed to the cryptographic function is too small.
+.
+Language=Chinese
+The buffer passed to the cryptographic function is too small.
+.
+Language=Taiwanese
+The buffer passed to the cryptographic function is too small.
+.
+
+MessageId=0x0029
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_NOT_SUPPORTED
+Language=English
+The cryptographic provider does not support this operation.
+.
+Language=Russian
+The cryptographic provider does not support this operation.
+.
+Language=Polish
+The cryptographic provider does not support this operation.
+.
+Language=Romanian
+The cryptographic provider does not support this operation.
+.
+Language=Japanese
+The cryptographic provider does not support this operation.
+.
+Language=Chinese
+The cryptographic provider does not support this operation.
+.
+Language=Taiwanese
+The cryptographic provider does not support this operation.
+.
+
+MessageId=0x002A
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_NO_MORE_ITEMS
+Language=English
+The cryptographic provider has no more items to return.
+.
+Language=Russian
+The cryptographic provider has no more items to return.
+.
+Language=Polish
+The cryptographic provider has no more items to return.
+.
+Language=Romanian
+The cryptographic provider has no more items to return.
+.
+Language=Japanese
+The cryptographic provider has no more items to return.
+.
+Language=Chinese
+The cryptographic provider has no more items to return.
+.
+Language=Taiwanese
+The cryptographic provider has no more items to return.
+.
+
+MessageId=0x002B
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_BUFFERS_OVERLAP
+Language=English
+The input buffer and the output buffer overlap.
+.
+Language=Russian
+The input buffer and the output buffer overlap.
+.
+Language=Polish
+The input buffer and the output buffer overlap.
+.
+Language=Romanian
+The input buffer and the output buffer overlap.
+.
+Language=Japanese
+The input buffer and the output buffer overlap.
+.
+Language=Chinese
+The input buffer and the output buffer overlap.
+.
+Language=Taiwanese
+The input buffer and the output buffer overlap.
+.
+
+MessageId=0x002C
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_DECRYPTION_FAILURE
+Language=English
+Decryption failed because the data or the key is wrong.
+.
+Language=Russian
+Decryption failed because the data or the key is wrong.
+.
+Language=Polish
+Decryption failed because the data or the key is wrong.
+.
+Language=Romanian
+Decryption failed because the data or the key is wrong.
+.
+Language=Japanese
+Decryption failed because the data or the key is wrong.
+.
+Language=Chinese
+Decryption failed because the data or the key is wrong.
+.
+Language=Taiwanese
+Decryption failed because the data or the key is wrong.
+.
+
+MessageId=0x002D
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_INTERNAL_ERROR
+Language=English
+The cryptographic provider encountered an internal error.
+.
+Language=Russian
+The cryptographic provider encountered an internal error.
+.
+Language=Polish
+The cryptographic provider encountered an internal error.
+.
+Language=Romanian
+The cryptographic provider encountered an internal error.
+.
+Language=Japanese
+The cryptographic provider encountered an internal error.
+.
+Language=Chinese
+The cryptographic provider encountered an internal error.
+.
+Language=Taiwanese
+The cryptographic provider encountered an internal error.
+.
+
+MessageId=0x002E
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_UI_REQUIRED
+Language=English
+The user has to respond before the key can be used.
+.
+Language=Russian
+The user has to respond before the key can be used.
+.
+Language=Polish
+The user has to respond before the key can be used.
+.
+Language=Romanian
+The user has to respond before the key can be used.
+.
+Language=Japanese
+The user has to respond before the key can be used.
+.
+Language=Chinese
+The user has to respond before the key can be used.
+.
+Language=Taiwanese
+The user has to respond before the key can be used.
+.
+
+MessageId=0x002F
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_HMAC_NOT_SUPPORTED
+Language=English
+HMAC cannot be used with this cryptographic provider.
+.
+Language=Russian
+HMAC cannot be used with this cryptographic provider.
+.
+Language=Polish
+HMAC cannot be used with this cryptographic provider.
+.
+Language=Romanian
+HMAC cannot be used with this cryptographic provider.
+.
+Language=Japanese
+HMAC cannot be used with this cryptographic provider.
+.
+Language=Chinese
+HMAC cannot be used with this cryptographic provider.
+.
+Language=Taiwanese
+HMAC cannot be used with this cryptographic provider.
+.
+
+MessageId=0x0030
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_DEVICE_NOT_READY
+Language=English
+The device used by the cryptographic provider is not ready.
+.
+Language=Russian
+The device used by the cryptographic provider is not ready.
+.
+Language=Polish
+The device used by the cryptographic provider is not ready.
+.
+Language=Romanian
+The device used by the cryptographic provider is not ready.
+.
+Language=Japanese
+The device used by the cryptographic provider is not ready.
+.
+Language=Chinese
+The device used by the cryptographic provider is not ready.
+.
+Language=Taiwanese
+The device used by the cryptographic provider is not ready.
+.
+
+MessageId=0x0031
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_AUTHENTICATION_IGNORED
+Language=English
+The provider ignored the authorization because there were too many failed attempts.
+.
+Language=Russian
+The provider ignored the authorization because there were too many failed attempts.
+.
+Language=Polish
+The provider ignored the authorization because there were too many failed attempts.
+.
+Language=Romanian
+The provider ignored the authorization because there were too many failed attempts.
+.
+Language=Japanese
+The provider ignored the authorization because there were too many failed attempts.
+.
+Language=Chinese
+The provider ignored the authorization because there were too many failed attempts.
+.
+Language=Taiwanese
+The provider ignored the authorization because there were too many failed attempts.
+.
+
+MessageId=0x0032
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_VALIDATION_FAILED
+Language=English
+The data did not pass the validation of the cryptographic provider.
+.
+Language=Russian
+The data did not pass the validation of the cryptographic provider.
+.
+Language=Polish
+The data did not pass the validation of the cryptographic provider.
+.
+Language=Romanian
+The data did not pass the validation of the cryptographic provider.
+.
+Language=Japanese
+The data did not pass the validation of the cryptographic provider.
+.
+Language=Chinese
+The data did not pass the validation of the cryptographic provider.
+.
+Language=Taiwanese
+The data did not pass the validation of the cryptographic provider.
+.
+
+MessageId=0x0033
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_INCORRECT_PASSWORD
+Language=English
+The password for the key is wrong.
+.
+Language=Russian
+The password for the key is wrong.
+.
+Language=Polish
+The password for the key is wrong.
+.
+Language=Romanian
+The password for the key is wrong.
+.
+Language=Japanese
+The password for the key is wrong.
+.
+Language=Chinese
+The password for the key is wrong.
+.
+Language=Taiwanese
+The password for the key is wrong.
+.
+
+MessageId=0x0034
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_ENCRYPTION_FAILURE
+Language=English
+The data could not be encrypted.
+.
+Language=Russian
+The data could not be encrypted.
+.
+Language=Polish
+The data could not be encrypted.
+.
+Language=Romanian
+The data could not be encrypted.
+.
+Language=Japanese
+The data could not be encrypted.
+.
+Language=Chinese
+The data could not be encrypted.
+.
+Language=Taiwanese
+The data could not be encrypted.
+.
+
+MessageId=0x0035
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_DEVICE_NOT_FOUND
+Language=English
+The device used by the cryptographic provider was not found.
+.
+Language=Russian
+The device used by the cryptographic provider was not found.
+.
+Language=Polish
+The device used by the cryptographic provider was not found.
+.
+Language=Romanian
+The device used by the cryptographic provider was not found.
+.
+Language=Japanese
+The device used by the cryptographic provider was not found.
+.
+Language=Chinese
+The device used by the cryptographic provider was not found.
+.
+Language=Taiwanese
+The device used by the cryptographic provider was not found.
+.
+
+MessageId=0x0036
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_USER_CANCELLED
+Language=English
+The user cancelled the cryptographic operation.
+.
+Language=Russian
+The user cancelled the cryptographic operation.
+.
+Language=Polish
+The user cancelled the cryptographic operation.
+.
+Language=Romanian
+The user cancelled the cryptographic operation.
+.
+Language=Japanese
+The user cancelled the cryptographic operation.
+.
+Language=Chinese
+The user cancelled the cryptographic operation.
+.
+Language=Taiwanese
+The user cancelled the cryptographic operation.
+.
+
+MessageId=0x0037
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_PASSWORD_CHANGE_REQUIRED
+Language=English
+A new password must be set before continuing.
+.
+Language=Russian
+A new password must be set before continuing.
+.
+Language=Polish
+A new password must be set before continuing.
+.
+Language=Romanian
+A new password must be set before continuing.
+.
+Language=Japanese
+A new password must be set before continuing.
+.
+Language=Chinese
+A new password must be set before continuing.
+.
+Language=Taiwanese
+A new password must be set before continuing.
+.
+
+MessageId=0x0038
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_NOT_ACTIVE_CONSOLE
+Language=English
+The operation is only allowed from the active console session.
+.
+Language=Russian
+The operation is only allowed from the active console session.
+.
+Language=Polish
+The operation is only allowed from the active console session.
+.
+Language=Romanian
+The operation is only allowed from the active console session.
+.
+Language=Japanese
+The operation is only allowed from the active console session.
+.
+Language=Chinese
+The operation is only allowed from the active console session.
+.
+Language=Taiwanese
+The operation is only allowed from the active console session.
+.
+
+MessageId=0x0039
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_VBS_UNAVAILABLE
+Language=English
+Virtualization-based security is not available to protect the key.
+.
+Language=Russian
+Virtualization-based security is not available to protect the key.
+.
+Language=Polish
+Virtualization-based security is not available to protect the key.
+.
+Language=Romanian
+Virtualization-based security is not available to protect the key.
+.
+Language=Japanese
+Virtualization-based security is not available to protect the key.
+.
+Language=Chinese
+Virtualization-based security is not available to protect the key.
+.
+Language=Taiwanese
+Virtualization-based security is not available to protect the key.
+.
+
+MessageId=0x003A
+Severity=Warning
+Facility=SECURITY
+SymbolicName=NTE_VBS_CANNOT_DECRYPT_KEY
+Language=English
+Virtualization-based security could not decrypt the key.
+.
+Language=Russian
+Virtualization-based security could not decrypt the key.
+.
+Language=Polish
+Virtualization-based security could not decrypt the key.
+.
+Language=Romanian
+Virtualization-based security could not decrypt the key.
+.
+Language=Japanese
+Virtualization-based security could not decrypt the key.
+.
+Language=Chinese
+Virtualization-based security could not decrypt the key.
+.
+Language=Taiwanese
+Virtualization-based security could not decrypt the key.
+.
+
+MessageId=0x0300
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_INSUFFICIENT_MEMORY
+Language=English
+There is too little memory to complete the security request.
+.
+Language=Russian
+There is too little memory to complete the security request.
+.
+Language=Polish
+There is too little memory to complete the security request.
+.
+Language=Romanian
+There is too little memory to complete the security request.
+.
+Language=Japanese
+There is too little memory to complete the security request.
+.
+Language=Chinese
+There is too little memory to complete the security request.
+.
+Language=Taiwanese
+There is too little memory to complete the security request.
+.
+
+MessageId=0x0301
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_INVALID_HANDLE
+Language=English
+The security handle is not valid.
+.
+Language=Russian
+The security handle is not valid.
+.
+Language=Polish
+The security handle is not valid.
+.
+Language=Romanian
+The security handle is not valid.
+.
+Language=Japanese
+The security handle is not valid.
+.
+Language=Chinese
+The security handle is not valid.
+.
+Language=Taiwanese
+The security handle is not valid.
+.
+
+MessageId=0x0302
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_UNSUPPORTED_FUNCTION
+Language=English
+The security package does not support this function.
+.
+Language=Russian
+The security package does not support this function.
+.
+Language=Polish
+The security package does not support this function.
+.
+Language=Romanian
+The security package does not support this function.
+.
+Language=Japanese
+The security package does not support this function.
+.
+Language=Chinese
+The security package does not support this function.
+.
+Language=Taiwanese
+The security package does not support this function.
+.
+
+MessageId=0x0303
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_TARGET_UNKNOWN
+Language=English
+The authentication target is unknown or cannot be contacted.
+.
+Language=Russian
+The authentication target is unknown or cannot be contacted.
+.
+Language=Polish
+The authentication target is unknown or cannot be contacted.
+.
+Language=Romanian
+The authentication target is unknown or cannot be contacted.
+.
+Language=Japanese
+The authentication target is unknown or cannot be contacted.
+.
+Language=Chinese
+The authentication target is unknown or cannot be contacted.
+.
+Language=Taiwanese
+The authentication target is unknown or cannot be contacted.
+.
+
+MessageId=0x0304
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_INTERNAL_ERROR
+Language=English
+The security package encountered an internal error.
+.
+Language=Russian
+The security package encountered an internal error.
+.
+Language=Polish
+The security package encountered an internal error.
+.
+Language=Romanian
+The security package encountered an internal error.
+.
+Language=Japanese
+The security package encountered an internal error.
+.
+Language=Chinese
+The security package encountered an internal error.
+.
+Language=Taiwanese
+The security package encountered an internal error.
+.
+
+MessageId=0x0305
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_SECPKG_NOT_FOUND
+Language=English
+No security package has the requested name.
+.
+Language=Russian
+No security package has the requested name.
+.
+Language=Polish
+No security package has the requested name.
+.
+Language=Romanian
+No security package has the requested name.
+.
+Language=Japanese
+No security package has the requested name.
+.
+Language=Chinese
+No security package has the requested name.
+.
+Language=Taiwanese
+No security package has the requested name.
+.
+
+MessageId=0x0306
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_NOT_OWNER
+Language=English
+The caller does not own these credentials.
+.
+Language=Russian
+The caller does not own these credentials.
+.
+Language=Polish
+The caller does not own these credentials.
+.
+Language=Romanian
+The caller does not own these credentials.
+.
+Language=Japanese
+The caller does not own these credentials.
+.
+Language=Chinese
+The caller does not own these credentials.
+.
+Language=Taiwanese
+The caller does not own these credentials.
+.
+
+MessageId=0x0307
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_CANNOT_INSTALL
+Language=English
+The security package could not be initialized and was not installed.
+.
+Language=Russian
+The security package could not be initialized and was not installed.
+.
+Language=Polish
+The security package could not be initialized and was not installed.
+.
+Language=Romanian
+The security package could not be initialized and was not installed.
+.
+Language=Japanese
+The security package could not be initialized and was not installed.
+.
+Language=Chinese
+The security package could not be initialized and was not installed.
+.
+Language=Taiwanese
+The security package could not be initialized and was not installed.
+.
+
+MessageId=0x0308
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_INVALID_TOKEN
+Language=English
+The security token is not valid.
+.
+Language=Russian
+The security token is not valid.
+.
+Language=Polish
+The security token is not valid.
+.
+Language=Romanian
+The security token is not valid.
+.
+Language=Japanese
+The security token is not valid.
+.
+Language=Chinese
+The security token is not valid.
+.
+Language=Taiwanese
+The security token is not valid.
+.
+
+MessageId=0x0309
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_CANNOT_PACK
+Language=English
+The security package could not build the logon buffer.
+.
+Language=Russian
+The security package could not build the logon buffer.
+.
+Language=Polish
+The security package could not build the logon buffer.
+.
+Language=Romanian
+The security package could not build the logon buffer.
+.
+Language=Japanese
+The security package could not build the logon buffer.
+.
+Language=Chinese
+The security package could not build the logon buffer.
+.
+Language=Taiwanese
+The security package could not build the logon buffer.
+.
+
+MessageId=0x030A
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_QOP_NOT_SUPPORTED
+Language=English
+The security package does not support the requested quality of protection.
+.
+Language=Russian
+The security package does not support the requested quality of protection.
+.
+Language=Polish
+The security package does not support the requested quality of protection.
+.
+Language=Romanian
+The security package does not support the requested quality of protection.
+.
+Language=Japanese
+The security package does not support the requested quality of protection.
+.
+Language=Chinese
+The security package does not support the requested quality of protection.
+.
+Language=Taiwanese
+The security package does not support the requested quality of protection.
+.
+
+MessageId=0x030B
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_NO_IMPERSONATION
+Language=English
+This security context cannot be used to act on behalf of the client.
+.
+Language=Russian
+This security context cannot be used to act on behalf of the client.
+.
+Language=Polish
+This security context cannot be used to act on behalf of the client.
+.
+Language=Romanian
+This security context cannot be used to act on behalf of the client.
+.
+Language=Japanese
+This security context cannot be used to act on behalf of the client.
+.
+Language=Chinese
+This security context cannot be used to act on behalf of the client.
+.
+Language=Taiwanese
+This security context cannot be used to act on behalf of the client.
+.
+
+MessageId=0x030C
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_LOGON_DENIED
+Language=English
+The user name or password was not accepted.
+.
+Language=Russian
+The user name or password was not accepted.
+.
+Language=Polish
+The user name or password was not accepted.
+.
+Language=Romanian
+The user name or password was not accepted.
+.
+Language=Japanese
+The user name or password was not accepted.
+.
+Language=Chinese
+The user name or password was not accepted.
+.
+Language=Taiwanese
+The user name or password was not accepted.
+.
+
+MessageId=0x030D
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_UNKNOWN_CREDENTIALS
+Language=English
+The security package did not recognize the credentials.
+.
+Language=Russian
+The security package did not recognize the credentials.
+.
+Language=Polish
+The security package did not recognize the credentials.
+.
+Language=Romanian
+The security package did not recognize the credentials.
+.
+Language=Japanese
+The security package did not recognize the credentials.
+.
+Language=Chinese
+The security package did not recognize the credentials.
+.
+Language=Taiwanese
+The security package did not recognize the credentials.
+.
+
+MessageId=0x030E
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_NO_CREDENTIALS
+Language=English
+The security package has no usable credentials.
+.
+Language=Russian
+The security package has no usable credentials.
+.
+Language=Polish
+The security package has no usable credentials.
+.
+Language=Romanian
+The security package has no usable credentials.
+.
+Language=Japanese
+The security package has no usable credentials.
+.
+Language=Chinese
+The security package has no usable credentials.
+.
+Language=Taiwanese
+The security package has no usable credentials.
+.
+
+MessageId=0x030F
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_MESSAGE_ALTERED
+Language=English
+The message was changed after it was protected.
+.
+Language=Russian
+The message was changed after it was protected.
+.
+Language=Polish
+The message was changed after it was protected.
+.
+Language=Romanian
+The message was changed after it was protected.
+.
+Language=Japanese
+The message was changed after it was protected.
+.
+Language=Chinese
+The message was changed after it was protected.
+.
+Language=Taiwanese
+The message was changed after it was protected.
+.
+
+MessageId=0x0310
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_OUT_OF_SEQUENCE
+Language=English
+The message did not arrive in the expected order.
+.
+Language=Russian
+The message did not arrive in the expected order.
+.
+Language=Polish
+The message did not arrive in the expected order.
+.
+Language=Romanian
+The message did not arrive in the expected order.
+.
+Language=Japanese
+The message did not arrive in the expected order.
+.
+Language=Chinese
+The message did not arrive in the expected order.
+.
+Language=Taiwanese
+The message did not arrive in the expected order.
+.
+
+MessageId=0x0311
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_NO_AUTHENTICATING_AUTHORITY
+Language=English
+No authority could be reached to authenticate the user.
+.
+Language=Russian
+No authority could be reached to authenticate the user.
+.
+Language=Polish
+No authority could be reached to authenticate the user.
+.
+Language=Romanian
+No authority could be reached to authenticate the user.
+.
+Language=Japanese
+No authority could be reached to authenticate the user.
+.
+Language=Chinese
+No authority could be reached to authenticate the user.
+.
+Language=Taiwanese
+No authority could be reached to authenticate the user.
+.
+
+MessageId=0x0316
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_BAD_PKGID
+Language=English
+No security package has the requested identifier.
+.
+Language=Russian
+No security package has the requested identifier.
+.
+Language=Polish
+No security package has the requested identifier.
+.
+Language=Romanian
+No security package has the requested identifier.
+.
+Language=Japanese
+No security package has the requested identifier.
+.
+Language=Chinese
+No security package has the requested identifier.
+.
+Language=Taiwanese
+No security package has the requested identifier.
+.
+
+MessageId=0x0317
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_CONTEXT_EXPIRED
+Language=English
+The security context is no longer valid because it has expired.
+.
+Language=Russian
+The security context is no longer valid because it has expired.
+.
+Language=Polish
+The security context is no longer valid because it has expired.
+.
+Language=Romanian
+The security context is no longer valid because it has expired.
+.
+Language=Japanese
+The security context is no longer valid because it has expired.
+.
+Language=Chinese
+The security context is no longer valid because it has expired.
+.
+Language=Taiwanese
+The security context is no longer valid because it has expired.
+.
+
+MessageId=0x0318
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_INCOMPLETE_MESSAGE
+Language=English
+More data is needed to read the whole message.
+.
+Language=Russian
+More data is needed to read the whole message.
+.
+Language=Polish
+More data is needed to read the whole message.
+.
+Language=Romanian
+More data is needed to read the whole message.
+.
+Language=Japanese
+More data is needed to read the whole message.
+.
+Language=Chinese
+More data is needed to read the whole message.
+.
+Language=Taiwanese
+More data is needed to read the whole message.
+.
+
+MessageId=0x0320
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_INCOMPLETE_CREDENTIALS
+Language=English
+The credentials do not contain everything needed for authentication.
+.
+Language=Russian
+The credentials do not contain everything needed for authentication.
+.
+Language=Polish
+The credentials do not contain everything needed for authentication.
+.
+Language=Romanian
+The credentials do not contain everything needed for authentication.
+.
+Language=Japanese
+The credentials do not contain everything needed for authentication.
+.
+Language=Chinese
+The credentials do not contain everything needed for authentication.
+.
+Language=Taiwanese
+The credentials do not contain everything needed for authentication.
+.
+
+MessageId=0x0321
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_BUFFER_TOO_SMALL
+Language=English
+The buffer passed to the security package is too small.
+.
+Language=Russian
+The buffer passed to the security package is too small.
+.
+Language=Polish
+The buffer passed to the security package is too small.
+.
+Language=Romanian
+The buffer passed to the security package is too small.
+.
+Language=Japanese
+The buffer passed to the security package is too small.
+.
+Language=Chinese
+The buffer passed to the security package is too small.
+.
+Language=Taiwanese
+The buffer passed to the security package is too small.
+.
+
+MessageId=0x0322
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_WRONG_PRINCIPAL
+Language=English
+The target name does not match the account that answered.
+.
+Language=Russian
+The target name does not match the account that answered.
+.
+Language=Polish
+The target name does not match the account that answered.
+.
+Language=Romanian
+The target name does not match the account that answered.
+.
+Language=Japanese
+The target name does not match the account that answered.
+.
+Language=Chinese
+The target name does not match the account that answered.
+.
+Language=Taiwanese
+The target name does not match the account that answered.
+.
+
+MessageId=0x0324
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_TIME_SKEW
+Language=English
+The clocks of the client and the server are too far apart.
+.
+Language=Russian
+The clocks of the client and the server are too far apart.
+.
+Language=Polish
+The clocks of the client and the server are too far apart.
+.
+Language=Romanian
+The clocks of the client and the server are too far apart.
+.
+Language=Japanese
+The clocks of the client and the server are too far apart.
+.
+Language=Chinese
+The clocks of the client and the server are too far apart.
+.
+Language=Taiwanese
+The clocks of the client and the server are too far apart.
+.
+
+MessageId=0x0325
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_UNTRUSTED_ROOT
+Language=English
+The root of the certificate chain is not trusted.
+.
+Language=Russian
+The root of the certificate chain is not trusted.
+.
+Language=Polish
+The root of the certificate chain is not trusted.
+.
+Language=Romanian
+The root of the certificate chain is not trusted.
+.
+Language=Japanese
+The root of the certificate chain is not trusted.
+.
+Language=Chinese
+The root of the certificate chain is not trusted.
+.
+Language=Taiwanese
+The root of the certificate chain is not trusted.
+.
+
+MessageId=0x0326
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_ILLEGAL_MESSAGE
+Language=English
+The message has an unexpected type or format.
+.
+Language=Russian
+The message has an unexpected type or format.
+.
+Language=Polish
+The message has an unexpected type or format.
+.
+Language=Romanian
+The message has an unexpected type or format.
+.
+Language=Japanese
+The message has an unexpected type or format.
+.
+Language=Chinese
+The message has an unexpected type or format.
+.
+Language=Taiwanese
+The message has an unexpected type or format.
+.
+
+MessageId=0x0327
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_CERT_UNKNOWN
+Language=English
+The certificate could not be processed.
+.
+Language=Russian
+The certificate could not be processed.
+.
+Language=Polish
+The certificate could not be processed.
+.
+Language=Romanian
+The certificate could not be processed.
+.
+Language=Japanese
+The certificate could not be processed.
+.
+Language=Chinese
+The certificate could not be processed.
+.
+Language=Taiwanese
+The certificate could not be processed.
+.
+
+MessageId=0x0328
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_CERT_EXPIRED
+Language=English
+The certificate is past its validity period.
+.
+Language=Russian
+The certificate is past its validity period.
+.
+Language=Polish
+The certificate is past its validity period.
+.
+Language=Romanian
+The certificate is past its validity period.
+.
+Language=Japanese
+The certificate is past its validity period.
+.
+Language=Chinese
+The certificate is past its validity period.
+.
+Language=Taiwanese
+The certificate is past its validity period.
+.
+
+MessageId=0x0329
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_ENCRYPT_FAILURE
+Language=English
+The security package could not encrypt the message.
+.
+Language=Russian
+The security package could not encrypt the message.
+.
+Language=Polish
+The security package could not encrypt the message.
+.
+Language=Romanian
+The security package could not encrypt the message.
+.
+Language=Japanese
+The security package could not encrypt the message.
+.
+Language=Chinese
+The security package could not encrypt the message.
+.
+Language=Taiwanese
+The security package could not encrypt the message.
+.
+
+MessageId=0x0330
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_DECRYPT_FAILURE
+Language=English
+The security package could not decrypt the message.
+.
+Language=Russian
+The security package could not decrypt the message.
+.
+Language=Polish
+The security package could not decrypt the message.
+.
+Language=Romanian
+The security package could not decrypt the message.
+.
+Language=Japanese
+The security package could not decrypt the message.
+.
+Language=Chinese
+The security package could not decrypt the message.
+.
+Language=Taiwanese
+The security package could not decrypt the message.
+.
+
+MessageId=0x0331
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_ALGORITHM_MISMATCH
+Language=English
+The client and the server have no cryptographic algorithm in common.
+.
+Language=Russian
+The client and the server have no cryptographic algorithm in common.
+.
+Language=Polish
+The client and the server have no cryptographic algorithm in common.
+.
+Language=Romanian
+The client and the server have no cryptographic algorithm in common.
+.
+Language=Japanese
+The client and the server have no cryptographic algorithm in common.
+.
+Language=Chinese
+The client and the server have no cryptographic algorithm in common.
+.
+Language=Taiwanese
+The client and the server have no cryptographic algorithm in common.
+.
+
+MessageId=0x0332
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_SECURITY_QOS_FAILED
+Language=English
+The security context does not provide the requested quality of service.
+.
+Language=Russian
+The security context does not provide the requested quality of service.
+.
+Language=Polish
+The security context does not provide the requested quality of service.
+.
+Language=Romanian
+The security context does not provide the requested quality of service.
+.
+Language=Japanese
+The security context does not provide the requested quality of service.
+.
+Language=Chinese
+The security context does not provide the requested quality of service.
+.
+Language=Taiwanese
+The security context does not provide the requested quality of service.
+.
+
+MessageId=0x0333
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_UNFINISHED_CONTEXT_DELETED
+Language=English
+The security context was deleted before authentication was complete.
+.
+Language=Russian
+The security context was deleted before authentication was complete.
+.
+Language=Polish
+The security context was deleted before authentication was complete.
+.
+Language=Romanian
+The security context was deleted before authentication was complete.
+.
+Language=Japanese
+The security context was deleted before authentication was complete.
+.
+Language=Chinese
+The security context was deleted before authentication was complete.
+.
+Language=Taiwanese
+The security context was deleted before authentication was complete.
+.
+
+MessageId=0x0334
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_NO_TGT_REPLY
+Language=English
+The server did not send its Kerberos ticket-granting ticket.
+.
+Language=Russian
+The server did not send its Kerberos ticket-granting ticket.
+.
+Language=Polish
+The server did not send its Kerberos ticket-granting ticket.
+.
+Language=Romanian
+The server did not send its Kerberos ticket-granting ticket.
+.
+Language=Japanese
+The server did not send its Kerberos ticket-granting ticket.
+.
+Language=Chinese
+The server did not send its Kerberos ticket-granting ticket.
+.
+Language=Taiwanese
+The server did not send its Kerberos ticket-granting ticket.
+.
+
+MessageId=0x0335
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_NO_IP_ADDRESSES
+Language=English
+The local computer has no IP address to use for the request.
+.
+Language=Russian
+The local computer has no IP address to use for the request.
+.
+Language=Polish
+The local computer has no IP address to use for the request.
+.
+Language=Romanian
+The local computer has no IP address to use for the request.
+.
+Language=Japanese
+The local computer has no IP address to use for the request.
+.
+Language=Chinese
+The local computer has no IP address to use for the request.
+.
+Language=Taiwanese
+The local computer has no IP address to use for the request.
+.
+
+MessageId=0x0336
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_WRONG_CREDENTIAL_HANDLE
+Language=English
+The credential handle does not belong to this security context.
+.
+Language=Russian
+The credential handle does not belong to this security context.
+.
+Language=Polish
+The credential handle does not belong to this security context.
+.
+Language=Romanian
+The credential handle does not belong to this security context.
+.
+Language=Japanese
+The credential handle does not belong to this security context.
+.
+Language=Chinese
+The credential handle does not belong to this security context.
+.
+Language=Taiwanese
+The credential handle does not belong to this security context.
+.
+
+MessageId=0x0337
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_CRYPTO_SYSTEM_INVALID
+Language=English
+A function required by the cryptographic system or checksum is missing.
+.
+Language=Russian
+A function required by the cryptographic system or checksum is missing.
+.
+Language=Polish
+A function required by the cryptographic system or checksum is missing.
+.
+Language=Romanian
+A function required by the cryptographic system or checksum is missing.
+.
+Language=Japanese
+A function required by the cryptographic system or checksum is missing.
+.
+Language=Chinese
+A function required by the cryptographic system or checksum is missing.
+.
+Language=Taiwanese
+A function required by the cryptographic system or checksum is missing.
+.
+
+MessageId=0x0338
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_MAX_REFERRALS_EXCEEDED
+Language=English
+The Kerberos request was referred too many times.
+.
+Language=Russian
+The Kerberos request was referred too many times.
+.
+Language=Polish
+The Kerberos request was referred too many times.
+.
+Language=Romanian
+The Kerberos request was referred too many times.
+.
+Language=Japanese
+The Kerberos request was referred too many times.
+.
+Language=Chinese
+The Kerberos request was referred too many times.
+.
+Language=Taiwanese
+The Kerberos request was referred too many times.
+.
+
+MessageId=0x0339
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_MUST_BE_KDC
+Language=English
+Only a Kerberos key distribution center can perform this operation.
+.
+Language=Russian
+Only a Kerberos key distribution center can perform this operation.
+.
+Language=Polish
+Only a Kerberos key distribution center can perform this operation.
+.
+Language=Romanian
+Only a Kerberos key distribution center can perform this operation.
+.
+Language=Japanese
+Only a Kerberos key distribution center can perform this operation.
+.
+Language=Chinese
+Only a Kerberos key distribution center can perform this operation.
+.
+Language=Taiwanese
+Only a Kerberos key distribution center can perform this operation.
+.
+
+MessageId=0x033A
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_STRONG_CRYPTO_NOT_SUPPORTED
+Language=English
+The other side requires stronger encryption than this computer supports.
+.
+Language=Russian
+The other side requires stronger encryption than this computer supports.
+.
+Language=Polish
+The other side requires stronger encryption than this computer supports.
+.
+Language=Romanian
+The other side requires stronger encryption than this computer supports.
+.
+Language=Japanese
+The other side requires stronger encryption than this computer supports.
+.
+Language=Chinese
+The other side requires stronger encryption than this computer supports.
+.
+Language=Taiwanese
+The other side requires stronger encryption than this computer supports.
+.
+
+MessageId=0x033B
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_TOO_MANY_PRINCIPALS
+Language=English
+Several principals were named in the Kerberos reply where one was expected.
+.
+Language=Russian
+Several principals were named in the Kerberos reply where one was expected.
+.
+Language=Polish
+Several principals were named in the Kerberos reply where one was expected.
+.
+Language=Romanian
+Several principals were named in the Kerberos reply where one was expected.
+.
+Language=Japanese
+Several principals were named in the Kerberos reply where one was expected.
+.
+Language=Chinese
+Several principals were named in the Kerberos reply where one was expected.
+.
+Language=Taiwanese
+Several principals were named in the Kerberos reply where one was expected.
+.
+
+MessageId=0x033C
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_NO_PA_DATA
+Language=English
+The Kerberos reply does not contain the preauthentication data needed to choose a key.
+.
+Language=Russian
+The Kerberos reply does not contain the preauthentication data needed to choose a key.
+.
+Language=Polish
+The Kerberos reply does not contain the preauthentication data needed to choose a key.
+.
+Language=Romanian
+The Kerberos reply does not contain the preauthentication data needed to choose a key.
+.
+Language=Japanese
+The Kerberos reply does not contain the preauthentication data needed to choose a key.
+.
+Language=Chinese
+The Kerberos reply does not contain the preauthentication data needed to choose a key.
+.
+Language=Taiwanese
+The Kerberos reply does not contain the preauthentication data needed to choose a key.
+.
+
+MessageId=0x033D
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_PKINIT_NAME_MISMATCH
+Language=English
+The name in the client certificate does not match the user name.
+.
+Language=Russian
+The name in the client certificate does not match the user name.
+.
+Language=Polish
+The name in the client certificate does not match the user name.
+.
+Language=Romanian
+The name in the client certificate does not match the user name.
+.
+Language=Japanese
+The name in the client certificate does not match the user name.
+.
+Language=Chinese
+The name in the client certificate does not match the user name.
+.
+Language=Taiwanese
+The name in the client certificate does not match the user name.
+.
+
+MessageId=0x033E
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_SMARTCARD_LOGON_REQUIRED
+Language=English
+This account must log on with a smart card.
+.
+Language=Russian
+This account must log on with a smart card.
+.
+Language=Polish
+This account must log on with a smart card.
+.
+Language=Romanian
+This account must log on with a smart card.
+.
+Language=Japanese
+This account must log on with a smart card.
+.
+Language=Chinese
+This account must log on with a smart card.
+.
+Language=Taiwanese
+This account must log on with a smart card.
+.
+
+MessageId=0x033F
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_SHUTDOWN_IN_PROGRESS
+Language=English
+The request was refused because the system is shutting down.
+.
+Language=Russian
+The request was refused because the system is shutting down.
+.
+Language=Polish
+The request was refused because the system is shutting down.
+.
+Language=Romanian
+The request was refused because the system is shutting down.
+.
+Language=Japanese
+The request was refused because the system is shutting down.
+.
+Language=Chinese
+The request was refused because the system is shutting down.
+.
+Language=Taiwanese
+The request was refused because the system is shutting down.
+.
+
+MessageId=0x0340
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_KDC_INVALID_REQUEST
+Language=English
+The key distribution center received a request that is not valid.
+.
+Language=Russian
+The key distribution center received a request that is not valid.
+.
+Language=Polish
+The key distribution center received a request that is not valid.
+.
+Language=Romanian
+The key distribution center received a request that is not valid.
+.
+Language=Japanese
+The key distribution center received a request that is not valid.
+.
+Language=Chinese
+The key distribution center received a request that is not valid.
+.
+Language=Taiwanese
+The key distribution center received a request that is not valid.
+.
+
+MessageId=0x0341
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_KDC_UNABLE_TO_REFER
+Language=English
+The key distribution center could not refer the client to the requested service.
+.
+Language=Russian
+The key distribution center could not refer the client to the requested service.
+.
+Language=Polish
+The key distribution center could not refer the client to the requested service.
+.
+Language=Romanian
+The key distribution center could not refer the client to the requested service.
+.
+Language=Japanese
+The key distribution center could not refer the client to the requested service.
+.
+Language=Chinese
+The key distribution center could not refer the client to the requested service.
+.
+Language=Taiwanese
+The key distribution center could not refer the client to the requested service.
+.
+
+MessageId=0x0342
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_KDC_UNKNOWN_ETYPE
+Language=English
+The key distribution center does not support the encryption type.
+.
+Language=Russian
+The key distribution center does not support the encryption type.
+.
+Language=Polish
+The key distribution center does not support the encryption type.
+.
+Language=Romanian
+The key distribution center does not support the encryption type.
+.
+Language=Japanese
+The key distribution center does not support the encryption type.
+.
+Language=Chinese
+The key distribution center does not support the encryption type.
+.
+Language=Taiwanese
+The key distribution center does not support the encryption type.
+.
+
+MessageId=0x0343
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_UNSUPPORTED_PREAUTH
+Language=English
+The Kerberos package does not support the preauthentication method it was given.
+.
+Language=Russian
+The Kerberos package does not support the preauthentication method it was given.
+.
+Language=Polish
+The Kerberos package does not support the preauthentication method it was given.
+.
+Language=Romanian
+The Kerberos package does not support the preauthentication method it was given.
+.
+Language=Japanese
+The Kerberos package does not support the preauthentication method it was given.
+.
+Language=Chinese
+The Kerberos package does not support the preauthentication method it was given.
+.
+Language=Taiwanese
+The Kerberos package does not support the preauthentication method it was given.
+.
+
+MessageId=0x0345
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_DELEGATION_REQUIRED
+Language=English
+The operation needs delegation, which is not enabled on this computer.
+.
+Language=Russian
+The operation needs delegation, which is not enabled on this computer.
+.
+Language=Polish
+The operation needs delegation, which is not enabled on this computer.
+.
+Language=Romanian
+The operation needs delegation, which is not enabled on this computer.
+.
+Language=Japanese
+The operation needs delegation, which is not enabled on this computer.
+.
+Language=Chinese
+The operation needs delegation, which is not enabled on this computer.
+.
+Language=Taiwanese
+The operation needs delegation, which is not enabled on this computer.
+.
+
+MessageId=0x0346
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_BAD_BINDINGS
+Language=English
+The channel bindings of the client do not match those of the server.
+.
+Language=Russian
+The channel bindings of the client do not match those of the server.
+.
+Language=Polish
+The channel bindings of the client do not match those of the server.
+.
+Language=Romanian
+The channel bindings of the client do not match those of the server.
+.
+Language=Japanese
+The channel bindings of the client do not match those of the server.
+.
+Language=Chinese
+The channel bindings of the client do not match those of the server.
+.
+Language=Taiwanese
+The channel bindings of the client do not match those of the server.
+.
+
+MessageId=0x0347
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_MULTIPLE_ACCOUNTS
+Language=English
+The certificate matches more than one account.
+.
+Language=Russian
+The certificate matches more than one account.
+.
+Language=Polish
+The certificate matches more than one account.
+.
+Language=Romanian
+The certificate matches more than one account.
+.
+Language=Japanese
+The certificate matches more than one account.
+.
+Language=Chinese
+The certificate matches more than one account.
+.
+Language=Taiwanese
+The certificate matches more than one account.
+.
+
+MessageId=0x0348
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_NO_KERB_KEY
+Language=English
+No Kerberos key is available for the account.
+.
+Language=Russian
+No Kerberos key is available for the account.
+.
+Language=Polish
+No Kerberos key is available for the account.
+.
+Language=Romanian
+No Kerberos key is available for the account.
+.
+Language=Japanese
+No Kerberos key is available for the account.
+.
+Language=Chinese
+No Kerberos key is available for the account.
+.
+Language=Taiwanese
+No Kerberos key is available for the account.
+.
+
+MessageId=0x0349
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_CERT_WRONG_USAGE
+Language=English
+The certificate does not allow this use.
+.
+Language=Russian
+The certificate does not allow this use.
+.
+Language=Polish
+The certificate does not allow this use.
+.
+Language=Romanian
+The certificate does not allow this use.
+.
+Language=Japanese
+The certificate does not allow this use.
+.
+Language=Chinese
+The certificate does not allow this use.
+.
+Language=Taiwanese
+The certificate does not allow this use.
+.
+
+MessageId=0x0350
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_DOWNGRADE_DETECTED
+Language=English
+The authentication may have been downgraded to a weaker method.
+.
+Language=Russian
+The authentication may have been downgraded to a weaker method.
+.
+Language=Polish
+The authentication may have been downgraded to a weaker method.
+.
+Language=Romanian
+The authentication may have been downgraded to a weaker method.
+.
+Language=Japanese
+The authentication may have been downgraded to a weaker method.
+.
+Language=Chinese
+The authentication may have been downgraded to a weaker method.
+.
+Language=Taiwanese
+The authentication may have been downgraded to a weaker method.
+.
+
+MessageId=0x0351
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_SMARTCARD_CERT_REVOKED
+Language=English
+The smart card certificate has been revoked.
+.
+Language=Russian
+The smart card certificate has been revoked.
+.
+Language=Polish
+The smart card certificate has been revoked.
+.
+Language=Romanian
+The smart card certificate has been revoked.
+.
+Language=Japanese
+The smart card certificate has been revoked.
+.
+Language=Chinese
+The smart card certificate has been revoked.
+.
+Language=Taiwanese
+The smart card certificate has been revoked.
+.
+
+MessageId=0x0352
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_ISSUING_CA_UNTRUSTED
+Language=English
+The authority that issued the smart card certificate is not trusted.
+.
+Language=Russian
+The authority that issued the smart card certificate is not trusted.
+.
+Language=Polish
+The authority that issued the smart card certificate is not trusted.
+.
+Language=Romanian
+The authority that issued the smart card certificate is not trusted.
+.
+Language=Japanese
+The authority that issued the smart card certificate is not trusted.
+.
+Language=Chinese
+The authority that issued the smart card certificate is not trusted.
+.
+Language=Taiwanese
+The authority that issued the smart card certificate is not trusted.
+.
+
+MessageId=0x0353
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_REVOCATION_OFFLINE_C
+Language=English
+The revocation server for the smart card certificate could not be reached.
+.
+Language=Russian
+The revocation server for the smart card certificate could not be reached.
+.
+Language=Polish
+The revocation server for the smart card certificate could not be reached.
+.
+Language=Romanian
+The revocation server for the smart card certificate could not be reached.
+.
+Language=Japanese
+The revocation server for the smart card certificate could not be reached.
+.
+Language=Chinese
+The revocation server for the smart card certificate could not be reached.
+.
+Language=Taiwanese
+The revocation server for the smart card certificate could not be reached.
+.
+
+MessageId=0x0354
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_PKINIT_CLIENT_FAILURE
+Language=English
+The smart card certificate was not accepted for authentication.
+.
+Language=Russian
+The smart card certificate was not accepted for authentication.
+.
+Language=Polish
+The smart card certificate was not accepted for authentication.
+.
+Language=Romanian
+The smart card certificate was not accepted for authentication.
+.
+Language=Japanese
+The smart card certificate was not accepted for authentication.
+.
+Language=Chinese
+The smart card certificate was not accepted for authentication.
+.
+Language=Taiwanese
+The smart card certificate was not accepted for authentication.
+.
+
+MessageId=0x0355
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_SMARTCARD_CERT_EXPIRED
+Language=English
+The smart card certificate has expired.
+.
+Language=Russian
+The smart card certificate has expired.
+.
+Language=Polish
+The smart card certificate has expired.
+.
+Language=Romanian
+The smart card certificate has expired.
+.
+Language=Japanese
+The smart card certificate has expired.
+.
+Language=Chinese
+The smart card certificate has expired.
+.
+Language=Taiwanese
+The smart card certificate has expired.
+.
+
+MessageId=0x0356
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_NO_S4U_PROT_SUPPORT
+Language=English
+The domain controller does not support Kerberos S4U (service for user) requests.
+.
+Language=Russian
+The domain controller does not support Kerberos S4U (service for user) requests.
+.
+Language=Polish
+The domain controller does not support Kerberos S4U (service for user) requests.
+.
+Language=Romanian
+The domain controller does not support Kerberos S4U (service for user) requests.
+.
+Language=Japanese
+The domain controller does not support Kerberos S4U (service for user) requests.
+.
+Language=Chinese
+The domain controller does not support Kerberos S4U (service for user) requests.
+.
+Language=Taiwanese
+The domain controller does not support Kerberos S4U (service for user) requests.
+.
+
+MessageId=0x0357
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_CROSSREALM_DELEGATION_FAILURE
+Language=English
+Constrained delegation cannot reach a server in another realm.
+.
+Language=Russian
+Constrained delegation cannot reach a server in another realm.
+.
+Language=Polish
+Constrained delegation cannot reach a server in another realm.
+.
+Language=Romanian
+Constrained delegation cannot reach a server in another realm.
+.
+Language=Japanese
+Constrained delegation cannot reach a server in another realm.
+.
+Language=Chinese
+Constrained delegation cannot reach a server in another realm.
+.
+Language=Taiwanese
+Constrained delegation cannot reach a server in another realm.
+.
+
+MessageId=0x0358
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_REVOCATION_OFFLINE_KDC
+Language=English
+The revocation server for the domain controller certificate could not be reached.
+.
+Language=Russian
+The revocation server for the domain controller certificate could not be reached.
+.
+Language=Polish
+The revocation server for the domain controller certificate could not be reached.
+.
+Language=Romanian
+The revocation server for the domain controller certificate could not be reached.
+.
+Language=Japanese
+The revocation server for the domain controller certificate could not be reached.
+.
+Language=Chinese
+The revocation server for the domain controller certificate could not be reached.
+.
+Language=Taiwanese
+The revocation server for the domain controller certificate could not be reached.
+.
+
+MessageId=0x0359
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_ISSUING_CA_UNTRUSTED_KDC
+Language=English
+The authority that issued the domain controller certificate is not trusted.
+.
+Language=Russian
+The authority that issued the domain controller certificate is not trusted.
+.
+Language=Polish
+The authority that issued the domain controller certificate is not trusted.
+.
+Language=Romanian
+The authority that issued the domain controller certificate is not trusted.
+.
+Language=Japanese
+The authority that issued the domain controller certificate is not trusted.
+.
+Language=Chinese
+The authority that issued the domain controller certificate is not trusted.
+.
+Language=Taiwanese
+The authority that issued the domain controller certificate is not trusted.
+.
+
+MessageId=0x035A
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_KDC_CERT_EXPIRED
+Language=English
+The domain controller certificate has expired.
+.
+Language=Russian
+The domain controller certificate has expired.
+.
+Language=Polish
+The domain controller certificate has expired.
+.
+Language=Romanian
+The domain controller certificate has expired.
+.
+Language=Japanese
+The domain controller certificate has expired.
+.
+Language=Chinese
+The domain controller certificate has expired.
+.
+Language=Taiwanese
+The domain controller certificate has expired.
+.
+
+MessageId=0x035B
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_KDC_CERT_REVOKED
+Language=English
+The domain controller certificate has been revoked.
+.
+Language=Russian
+The domain controller certificate has been revoked.
+.
+Language=Polish
+The domain controller certificate has been revoked.
+.
+Language=Romanian
+The domain controller certificate has been revoked.
+.
+Language=Japanese
+The domain controller certificate has been revoked.
+.
+Language=Chinese
+The domain controller certificate has been revoked.
+.
+Language=Taiwanese
+The domain controller certificate has been revoked.
+.
+
+MessageId=0x035D
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_INVALID_PARAMETER
+Language=English
+A parameter passed to the security package is not valid.
+.
+Language=Russian
+A parameter passed to the security package is not valid.
+.
+Language=Polish
+A parameter passed to the security package is not valid.
+.
+Language=Romanian
+A parameter passed to the security package is not valid.
+.
+Language=Japanese
+A parameter passed to the security package is not valid.
+.
+Language=Chinese
+A parameter passed to the security package is not valid.
+.
+Language=Taiwanese
+A parameter passed to the security package is not valid.
+.
+
+MessageId=0x035E
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_DELEGATION_POLICY
+Language=English
+Policy does not allow credentials to be delegated to this server.
+.
+Language=Russian
+Policy does not allow credentials to be delegated to this server.
+.
+Language=Polish
+Policy does not allow credentials to be delegated to this server.
+.
+Language=Romanian
+Policy does not allow credentials to be delegated to this server.
+.
+Language=Japanese
+Policy does not allow credentials to be delegated to this server.
+.
+Language=Chinese
+Policy does not allow credentials to be delegated to this server.
+.
+Language=Taiwanese
+Policy does not allow credentials to be delegated to this server.
+.
+
+MessageId=0x035F
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_POLICY_NLTM_ONLY
+Language=English
+Policy does not allow credentials to be delegated to a server that only uses NTLM.
+.
+Language=Russian
+Policy does not allow credentials to be delegated to a server that only uses NTLM.
+.
+Language=Polish
+Policy does not allow credentials to be delegated to a server that only uses NTLM.
+.
+Language=Romanian
+Policy does not allow credentials to be delegated to a server that only uses NTLM.
+.
+Language=Japanese
+Policy does not allow credentials to be delegated to a server that only uses NTLM.
+.
+Language=Chinese
+Policy does not allow credentials to be delegated to a server that only uses NTLM.
+.
+Language=Taiwanese
+Policy does not allow credentials to be delegated to a server that only uses NTLM.
+.
+
+MessageId=0x0361
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_NO_CONTEXT
+Language=English
+The Local Security Authority has no matching security context.
+.
+Language=Russian
+The Local Security Authority has no matching security context.
+.
+Language=Polish
+The Local Security Authority has no matching security context.
+.
+Language=Romanian
+The Local Security Authority has no matching security context.
+.
+Language=Japanese
+The Local Security Authority has no matching security context.
+.
+Language=Chinese
+The Local Security Authority has no matching security context.
+.
+Language=Taiwanese
+The Local Security Authority has no matching security context.
+.
+
+MessageId=0x0362
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_PKU2U_CERT_FAILURE
+Language=English
+The PKU2U protocol failed while it was using the certificates.
+.
+Language=Russian
+The PKU2U protocol failed while it was using the certificates.
+.
+Language=Polish
+The PKU2U protocol failed while it was using the certificates.
+.
+Language=Romanian
+The PKU2U protocol failed while it was using the certificates.
+.
+Language=Japanese
+The PKU2U protocol failed while it was using the certificates.
+.
+Language=Chinese
+The PKU2U protocol failed while it was using the certificates.
+.
+Language=Taiwanese
+The PKU2U protocol failed while it was using the certificates.
+.
+
+MessageId=0x0363
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_MUTUAL_AUTH_FAILED
+Language=English
+Mutual authentication failed because the server could not prove its identity.
+.
+Language=Russian
+Mutual authentication failed because the server could not prove its identity.
+.
+Language=Polish
+Mutual authentication failed because the server could not prove its identity.
+.
+Language=Romanian
+Mutual authentication failed because the server could not prove its identity.
+.
+Language=Japanese
+Mutual authentication failed because the server could not prove its identity.
+.
+Language=Chinese
+Mutual authentication failed because the server could not prove its identity.
+.
+Language=Taiwanese
+Mutual authentication failed because the server could not prove its identity.
+.
+
+MessageId=0x0365
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_ONLY_HTTPS_ALLOWED
+Language=English
+Only HTTPS addresses are allowed.
+.
+Language=Russian
+Only HTTPS addresses are allowed.
+.
+Language=Polish
+Only HTTPS addresses are allowed.
+.
+Language=Romanian
+Only HTTPS addresses are allowed.
+.
+Language=Japanese
+Only HTTPS addresses are allowed.
+.
+Language=Chinese
+Only HTTPS addresses are allowed.
+.
+Language=Taiwanese
+Only HTTPS addresses are allowed.
+.
+
+MessageId=0x0367
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_APPLICATION_PROTOCOL_MISMATCH
+Language=English
+The client and the server have no application protocol in common.
+.
+Language=Russian
+The client and the server have no application protocol in common.
+.
+Language=Polish
+The client and the server have no application protocol in common.
+.
+Language=Romanian
+The client and the server have no application protocol in common.
+.
+Language=Japanese
+The client and the server have no application protocol in common.
+.
+Language=Chinese
+The client and the server have no application protocol in common.
+.
+Language=Taiwanese
+The client and the server have no application protocol in common.
+.
+
+MessageId=0x0369
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_INVALID_UPN_NAME
+Language=English
+The user principal name is not valid.
+.
+Language=Russian
+The user principal name is not valid.
+.
+Language=Polish
+The user principal name is not valid.
+.
+Language=Romanian
+The user principal name is not valid.
+.
+Language=Japanese
+The user principal name is not valid.
+.
+Language=Chinese
+The user principal name is not valid.
+.
+Language=Taiwanese
+The user principal name is not valid.
+.
+
+MessageId=0x036A
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_EXT_BUFFER_TOO_SMALL
+Language=English
+The buffer for the TLS extensions is too small.
+.
+Language=Russian
+The buffer for the TLS extensions is too small.
+.
+Language=Polish
+The buffer for the TLS extensions is too small.
+.
+Language=Romanian
+The buffer for the TLS extensions is too small.
+.
+Language=Japanese
+The buffer for the TLS extensions is too small.
+.
+Language=Chinese
+The buffer for the TLS extensions is too small.
+.
+Language=Taiwanese
+The buffer for the TLS extensions is too small.
+.
+
+MessageId=0x036B
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_E_INSUFFICIENT_BUFFERS
+Language=English
+The caller did not supply enough security buffers.
+.
+Language=Russian
+The caller did not supply enough security buffers.
+.
+Language=Polish
+The caller did not supply enough security buffers.
+.
+Language=Romanian
+The caller did not supply enough security buffers.
+.
+Language=Japanese
+The caller did not supply enough security buffers.
+.
+Language=Chinese
+The caller did not supply enough security buffers.
+.
+Language=Taiwanese
+The caller did not supply enough security buffers.
+.
+
+MessageId=0x036C
+Severity=Warning
+Facility=SECURITY
+SymbolicName=SEC_I_INVALID_SESSION_STATE
+Language=English
+The state of the TLS session is not valid.
+.
+Language=Russian
+The state of the TLS session is not valid.
+.
+Language=Polish
+The state of the TLS session is not valid.
+.
+Language=Romanian
+The state of the TLS session is not valid.
+.
+Language=Japanese
+The state of the TLS session is not valid.
+.
+Language=Chinese
+The state of the TLS session is not valid.
+.
+Language=Taiwanese
+The state of the TLS session is not valid.
+.
+
+MessageId=0x1001
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_MSG_ERROR
+Language=English
+The operation on the cryptographic message failed.
+.
+Language=Russian
+The operation on the cryptographic message failed.
+.
+Language=Polish
+The operation on the cryptographic message failed.
+.
+Language=Romanian
+The operation on the cryptographic message failed.
+.
+Language=Japanese
+The operation on the cryptographic message failed.
+.
+Language=Chinese
+The operation on the cryptographic message failed.
+.
+Language=Taiwanese
+The operation on the cryptographic message failed.
+.
+
+MessageId=0x1002
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_UNKNOWN_ALGO
+Language=English
+The cryptographic message uses an unknown algorithm.
+.
+Language=Russian
+The cryptographic message uses an unknown algorithm.
+.
+Language=Polish
+The cryptographic message uses an unknown algorithm.
+.
+Language=Romanian
+The cryptographic message uses an unknown algorithm.
+.
+Language=Japanese
+The cryptographic message uses an unknown algorithm.
+.
+Language=Chinese
+The cryptographic message uses an unknown algorithm.
+.
+Language=Taiwanese
+The cryptographic message uses an unknown algorithm.
+.
+
+MessageId=0x1003
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_OID_FORMAT
+Language=English
+This is not a well-formed object identifier.
+.
+Language=Russian
+This is not a well-formed object identifier.
+.
+Language=Polish
+This is not a well-formed object identifier.
+.
+Language=Romanian
+This is not a well-formed object identifier.
+.
+Language=Japanese
+This is not a well-formed object identifier.
+.
+Language=Chinese
+This is not a well-formed object identifier.
+.
+Language=Taiwanese
+This is not a well-formed object identifier.
+.
+
+MessageId=0x1004
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_INVALID_MSG_TYPE
+Language=English
+The type of the cryptographic message is not valid.
+.
+Language=Russian
+The type of the cryptographic message is not valid.
+.
+Language=Polish
+The type of the cryptographic message is not valid.
+.
+Language=Romanian
+The type of the cryptographic message is not valid.
+.
+Language=Japanese
+The type of the cryptographic message is not valid.
+.
+Language=Chinese
+The type of the cryptographic message is not valid.
+.
+Language=Taiwanese
+The type of the cryptographic message is not valid.
+.
+
+MessageId=0x1005
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_UNEXPECTED_ENCODING
+Language=English
+The cryptographic message is not encoded as expected.
+.
+Language=Russian
+The cryptographic message is not encoded as expected.
+.
+Language=Polish
+The cryptographic message is not encoded as expected.
+.
+Language=Romanian
+The cryptographic message is not encoded as expected.
+.
+Language=Japanese
+The cryptographic message is not encoded as expected.
+.
+Language=Chinese
+The cryptographic message is not encoded as expected.
+.
+Language=Taiwanese
+The cryptographic message is not encoded as expected.
+.
+
+MessageId=0x1006
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_AUTH_ATTR_MISSING
+Language=English
+A required authenticated attribute is missing from the message.
+.
+Language=Russian
+A required authenticated attribute is missing from the message.
+.
+Language=Polish
+A required authenticated attribute is missing from the message.
+.
+Language=Romanian
+A required authenticated attribute is missing from the message.
+.
+Language=Japanese
+A required authenticated attribute is missing from the message.
+.
+Language=Chinese
+A required authenticated attribute is missing from the message.
+.
+Language=Taiwanese
+A required authenticated attribute is missing from the message.
+.
+
+MessageId=0x1007
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_HASH_VALUE
+Language=English
+The hash of the message is wrong.
+.
+Language=Russian
+The hash of the message is wrong.
+.
+Language=Polish
+The hash of the message is wrong.
+.
+Language=Romanian
+The hash of the message is wrong.
+.
+Language=Japanese
+The hash of the message is wrong.
+.
+Language=Chinese
+The hash of the message is wrong.
+.
+Language=Taiwanese
+The hash of the message is wrong.
+.
+
+MessageId=0x1008
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_INVALID_INDEX
+Language=English
+The index is outside the range of the message.
+.
+Language=Russian
+The index is outside the range of the message.
+.
+Language=Polish
+The index is outside the range of the message.
+.
+Language=Romanian
+The index is outside the range of the message.
+.
+Language=Japanese
+The index is outside the range of the message.
+.
+Language=Chinese
+The index is outside the range of the message.
+.
+Language=Taiwanese
+The index is outside the range of the message.
+.
+
+MessageId=0x1009
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_ALREADY_DECRYPTED
+Language=English
+The message content was decrypted earlier.
+.
+Language=Russian
+The message content was decrypted earlier.
+.
+Language=Polish
+The message content was decrypted earlier.
+.
+Language=Romanian
+The message content was decrypted earlier.
+.
+Language=Japanese
+The message content was decrypted earlier.
+.
+Language=Chinese
+The message content was decrypted earlier.
+.
+Language=Taiwanese
+The message content was decrypted earlier.
+.
+
+MessageId=0x100A
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_NOT_DECRYPTED
+Language=English
+The message content is still encrypted.
+.
+Language=Russian
+The message content is still encrypted.
+.
+Language=Polish
+The message content is still encrypted.
+.
+Language=Romanian
+The message content is still encrypted.
+.
+Language=Japanese
+The message content is still encrypted.
+.
+Language=Chinese
+The message content is still encrypted.
+.
+Language=Taiwanese
+The message content is still encrypted.
+.
+
+MessageId=0x100B
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_RECIPIENT_NOT_FOUND
+Language=English
+The message is not addressed to this recipient.
+.
+Language=Russian
+The message is not addressed to this recipient.
+.
+Language=Polish
+The message is not addressed to this recipient.
+.
+Language=Romanian
+The message is not addressed to this recipient.
+.
+Language=Japanese
+The message is not addressed to this recipient.
+.
+Language=Chinese
+The message is not addressed to this recipient.
+.
+Language=Taiwanese
+The message is not addressed to this recipient.
+.
+
+MessageId=0x100C
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_CONTROL_TYPE
+Language=English
+The control type is not valid for this message.
+.
+Language=Russian
+The control type is not valid for this message.
+.
+Language=Polish
+The control type is not valid for this message.
+.
+Language=Romanian
+The control type is not valid for this message.
+.
+Language=Japanese
+The control type is not valid for this message.
+.
+Language=Chinese
+The control type is not valid for this message.
+.
+Language=Taiwanese
+The control type is not valid for this message.
+.
+
+MessageId=0x100D
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_ISSUER_SERIALNUMBER
+Language=English
+The issuer or the serial number is not valid.
+.
+Language=Russian
+The issuer or the serial number is not valid.
+.
+Language=Polish
+The issuer or the serial number is not valid.
+.
+Language=Romanian
+The issuer or the serial number is not valid.
+.
+Language=Japanese
+The issuer or the serial number is not valid.
+.
+Language=Chinese
+The issuer or the serial number is not valid.
+.
+Language=Taiwanese
+The issuer or the serial number is not valid.
+.
+
+MessageId=0x100E
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_SIGNER_NOT_FOUND
+Language=English
+The message does not contain the requested signer.
+.
+Language=Russian
+The message does not contain the requested signer.
+.
+Language=Polish
+The message does not contain the requested signer.
+.
+Language=Romanian
+The message does not contain the requested signer.
+.
+Language=Japanese
+The message does not contain the requested signer.
+.
+Language=Chinese
+The message does not contain the requested signer.
+.
+Language=Taiwanese
+The message does not contain the requested signer.
+.
+
+MessageId=0x100F
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_ATTRIBUTES_MISSING
+Language=English
+Some requested attributes are missing from the message.
+.
+Language=Russian
+Some requested attributes are missing from the message.
+.
+Language=Polish
+Some requested attributes are missing from the message.
+.
+Language=Romanian
+Some requested attributes are missing from the message.
+.
+Language=Japanese
+Some requested attributes are missing from the message.
+.
+Language=Chinese
+Some requested attributes are missing from the message.
+.
+Language=Taiwanese
+Some requested attributes are missing from the message.
+.
+
+MessageId=0x1010
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_STREAM_MSG_NOT_READY
+Language=English
+The streamed message cannot return this information yet.
+.
+Language=Russian
+The streamed message cannot return this information yet.
+.
+Language=Polish
+The streamed message cannot return this information yet.
+.
+Language=Romanian
+The streamed message cannot return this information yet.
+.
+Language=Japanese
+The streamed message cannot return this information yet.
+.
+Language=Chinese
+The streamed message cannot return this information yet.
+.
+Language=Taiwanese
+The streamed message cannot return this information yet.
+.
+
+MessageId=0x1011
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_STREAM_INSUFFICIENT_DATA
+Language=English
+The streamed message needs more data before it can continue.
+.
+Language=Russian
+The streamed message needs more data before it can continue.
+.
+Language=Polish
+The streamed message needs more data before it can continue.
+.
+Language=Romanian
+The streamed message needs more data before it can continue.
+.
+Language=Japanese
+The streamed message needs more data before it can continue.
+.
+Language=Chinese
+The streamed message needs more data before it can continue.
+.
+Language=Taiwanese
+The streamed message needs more data before it can continue.
+.
+
+MessageId=0x2001
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_BAD_LEN
+Language=English
+There is not enough room for the output data.
+.
+Language=Russian
+There is not enough room for the output data.
+.
+Language=Polish
+There is not enough room for the output data.
+.
+Language=Romanian
+There is not enough room for the output data.
+.
+Language=Japanese
+There is not enough room for the output data.
+.
+Language=Chinese
+There is not enough room for the output data.
+.
+Language=Taiwanese
+There is not enough room for the output data.
+.
+
+MessageId=0x2002
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_BAD_ENCODE
+Language=English
+The data could not be encoded or decoded.
+.
+Language=Russian
+The data could not be encoded or decoded.
+.
+Language=Polish
+The data could not be encoded or decoded.
+.
+Language=Romanian
+The data could not be encoded or decoded.
+.
+Language=Japanese
+The data could not be encoded or decoded.
+.
+Language=Chinese
+The data could not be encoded or decoded.
+.
+Language=Taiwanese
+The data could not be encoded or decoded.
+.
+
+MessageId=0x2003
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_FILE_ERROR
+Language=English
+A file could not be read or written.
+.
+Language=Russian
+A file could not be read or written.
+.
+Language=Polish
+A file could not be read or written.
+.
+Language=Romanian
+A file could not be read or written.
+.
+Language=Japanese
+A file could not be read or written.
+.
+Language=Chinese
+A file could not be read or written.
+.
+Language=Taiwanese
+A file could not be read or written.
+.
+
+MessageId=0x2004
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_NOT_FOUND
+Language=English
+The certificate, list, object or property was not found.
+.
+Language=Russian
+The certificate, list, object or property was not found.
+.
+Language=Polish
+The certificate, list, object or property was not found.
+.
+Language=Romanian
+The certificate, list, object or property was not found.
+.
+Language=Japanese
+The certificate, list, object or property was not found.
+.
+Language=Chinese
+The certificate, list, object or property was not found.
+.
+Language=Taiwanese
+The certificate, list, object or property was not found.
+.
+
+MessageId=0x2005
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_EXISTS
+Language=English
+The certificate, list, object or property is already present.
+.
+Language=Russian
+The certificate, list, object or property is already present.
+.
+Language=Polish
+The certificate, list, object or property is already present.
+.
+Language=Romanian
+The certificate, list, object or property is already present.
+.
+Language=Japanese
+The certificate, list, object or property is already present.
+.
+Language=Chinese
+The certificate, list, object or property is already present.
+.
+Language=Taiwanese
+The certificate, list, object or property is already present.
+.
+
+MessageId=0x2006
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_NO_PROVIDER
+Language=English
+The store or object cannot be opened without a provider name.
+.
+Language=Russian
+The store or object cannot be opened without a provider name.
+.
+Language=Polish
+The store or object cannot be opened without a provider name.
+.
+Language=Romanian
+The store or object cannot be opened without a provider name.
+.
+Language=Japanese
+The store or object cannot be opened without a provider name.
+.
+Language=Chinese
+The store or object cannot be opened without a provider name.
+.
+Language=Taiwanese
+The store or object cannot be opened without a provider name.
+.
+
+MessageId=0x2007
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_SELF_SIGNED
+Language=English
+The certificate is signed with its own key.
+.
+Language=Russian
+The certificate is signed with its own key.
+.
+Language=Polish
+The certificate is signed with its own key.
+.
+Language=Romanian
+The certificate is signed with its own key.
+.
+Language=Japanese
+The certificate is signed with its own key.
+.
+Language=Chinese
+The certificate is signed with its own key.
+.
+Language=Taiwanese
+The certificate is signed with its own key.
+.
+
+MessageId=0x2008
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_DELETED_PREV
+Language=English
+The previous certificate or list in the enumeration was deleted.
+.
+Language=Russian
+The previous certificate or list in the enumeration was deleted.
+.
+Language=Polish
+The previous certificate or list in the enumeration was deleted.
+.
+Language=Romanian
+The previous certificate or list in the enumeration was deleted.
+.
+Language=Japanese
+The previous certificate or list in the enumeration was deleted.
+.
+Language=Chinese
+The previous certificate or list in the enumeration was deleted.
+.
+Language=Taiwanese
+The previous certificate or list in the enumeration was deleted.
+.
+
+MessageId=0x2009
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_NO_MATCH
+Language=English
+No object matches the search.
+.
+Language=Russian
+No object matches the search.
+.
+Language=Polish
+No object matches the search.
+.
+Language=Romanian
+No object matches the search.
+.
+Language=Japanese
+No object matches the search.
+.
+Language=Chinese
+No object matches the search.
+.
+Language=Taiwanese
+No object matches the search.
+.
+
+MessageId=0x200A
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_UNEXPECTED_MSG_TYPE
+Language=English
+The message does not have the expected cryptographic type.
+.
+Language=Russian
+The message does not have the expected cryptographic type.
+.
+Language=Polish
+The message does not have the expected cryptographic type.
+.
+Language=Romanian
+The message does not have the expected cryptographic type.
+.
+Language=Japanese
+The message does not have the expected cryptographic type.
+.
+Language=Chinese
+The message does not have the expected cryptographic type.
+.
+Language=Taiwanese
+The message does not have the expected cryptographic type.
+.
+
+MessageId=0x200B
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_NO_KEY_PROPERTY
+Language=English
+The certificate is not linked to a private key.
+.
+Language=Russian
+The certificate is not linked to a private key.
+.
+Language=Polish
+The certificate is not linked to a private key.
+.
+Language=Romanian
+The certificate is not linked to a private key.
+.
+Language=Japanese
+The certificate is not linked to a private key.
+.
+Language=Chinese
+The certificate is not linked to a private key.
+.
+Language=Taiwanese
+The certificate is not linked to a private key.
+.
+
+MessageId=0x200C
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_NO_DECRYPT_CERT
+Language=English
+No certificate with a private key is available to decrypt the message.
+.
+Language=Russian
+No certificate with a private key is available to decrypt the message.
+.
+Language=Polish
+No certificate with a private key is available to decrypt the message.
+.
+Language=Romanian
+No certificate with a private key is available to decrypt the message.
+.
+Language=Japanese
+No certificate with a private key is available to decrypt the message.
+.
+Language=Chinese
+No certificate with a private key is available to decrypt the message.
+.
+Language=Taiwanese
+No certificate with a private key is available to decrypt the message.
+.
+
+MessageId=0x200D
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_BAD_MSG
+Language=English
+The data is not a well-formed cryptographic message.
+.
+Language=Russian
+The data is not a well-formed cryptographic message.
+.
+Language=Polish
+The data is not a well-formed cryptographic message.
+.
+Language=Romanian
+The data is not a well-formed cryptographic message.
+.
+Language=Japanese
+The data is not a well-formed cryptographic message.
+.
+Language=Chinese
+The data is not a well-formed cryptographic message.
+.
+Language=Taiwanese
+The data is not a well-formed cryptographic message.
+.
+
+MessageId=0x200E
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_NO_SIGNER
+Language=English
+The signed message has no signer at the given index.
+.
+Language=Russian
+The signed message has no signer at the given index.
+.
+Language=Polish
+The signed message has no signer at the given index.
+.
+Language=Romanian
+The signed message has no signer at the given index.
+.
+Language=Japanese
+The signed message has no signer at the given index.
+.
+Language=Chinese
+The signed message has no signer at the given index.
+.
+Language=Taiwanese
+The signed message has no signer at the given index.
+.
+
+MessageId=0x200F
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_PENDING_CLOSE
+Language=English
+The store will close when its remaining contexts are freed.
+.
+Language=Russian
+The store will close when its remaining contexts are freed.
+.
+Language=Polish
+The store will close when its remaining contexts are freed.
+.
+Language=Romanian
+The store will close when its remaining contexts are freed.
+.
+Language=Japanese
+The store will close when its remaining contexts are freed.
+.
+Language=Chinese
+The store will close when its remaining contexts are freed.
+.
+Language=Taiwanese
+The store will close when its remaining contexts are freed.
+.
+
+MessageId=0x2010
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_REVOKED
+Language=English
+The certificate was revoked by its issuer.
+.
+Language=Russian
+The certificate was revoked by its issuer.
+.
+Language=Polish
+The certificate was revoked by its issuer.
+.
+Language=Romanian
+The certificate was revoked by its issuer.
+.
+Language=Japanese
+The certificate was revoked by its issuer.
+.
+Language=Chinese
+The certificate was revoked by its issuer.
+.
+Language=Taiwanese
+The certificate was revoked by its issuer.
+.
+
+MessageId=0x2011
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_NO_REVOCATION_DLL
+Language=English
+No DLL is registered to check revocation.
+.
+Language=Russian
+No DLL is registered to check revocation.
+.
+Language=Polish
+No DLL is registered to check revocation.
+.
+Language=Romanian
+No DLL is registered to check revocation.
+.
+Language=Japanese
+No DLL is registered to check revocation.
+.
+Language=Chinese
+No DLL is registered to check revocation.
+.
+Language=Taiwanese
+No DLL is registered to check revocation.
+.
+
+MessageId=0x2012
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_NO_REVOCATION_CHECK
+Language=English
+The revocation status of the certificate could not be checked.
+.
+Language=Russian
+The revocation status of the certificate could not be checked.
+.
+Language=Polish
+The revocation status of the certificate could not be checked.
+.
+Language=Romanian
+The revocation status of the certificate could not be checked.
+.
+Language=Japanese
+The revocation status of the certificate could not be checked.
+.
+Language=Chinese
+The revocation status of the certificate could not be checked.
+.
+Language=Taiwanese
+The revocation status of the certificate could not be checked.
+.
+
+MessageId=0x2013
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_REVOCATION_OFFLINE
+Language=English
+Revocation could not be checked because the revocation server cannot be reached.
+.
+Language=Russian
+Revocation could not be checked because the revocation server cannot be reached.
+.
+Language=Polish
+Revocation could not be checked because the revocation server cannot be reached.
+.
+Language=Romanian
+Revocation could not be checked because the revocation server cannot be reached.
+.
+Language=Japanese
+Revocation could not be checked because the revocation server cannot be reached.
+.
+Language=Chinese
+Revocation could not be checked because the revocation server cannot be reached.
+.
+Language=Taiwanese
+Revocation could not be checked because the revocation server cannot be reached.
+.
+
+MessageId=0x2014
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_NOT_IN_REVOCATION_DATABASE
+Language=English
+The revocation database has no entry for the certificate.
+.
+Language=Russian
+The revocation database has no entry for the certificate.
+.
+Language=Polish
+The revocation database has no entry for the certificate.
+.
+Language=Romanian
+The revocation database has no entry for the certificate.
+.
+Language=Japanese
+The revocation database has no entry for the certificate.
+.
+Language=Chinese
+The revocation database has no entry for the certificate.
+.
+Language=Taiwanese
+The revocation database has no entry for the certificate.
+.
+
+MessageId=0x2020
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_INVALID_NUMERIC_STRING
+Language=English
+The string contains a character that is not numeric.
+.
+Language=Russian
+The string contains a character that is not numeric.
+.
+Language=Polish
+The string contains a character that is not numeric.
+.
+Language=Romanian
+The string contains a character that is not numeric.
+.
+Language=Japanese
+The string contains a character that is not numeric.
+.
+Language=Chinese
+The string contains a character that is not numeric.
+.
+Language=Taiwanese
+The string contains a character that is not numeric.
+.
+
+MessageId=0x2021
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_INVALID_PRINTABLE_STRING
+Language=English
+The string contains a character that is not in the printable set.
+.
+Language=Russian
+The string contains a character that is not in the printable set.
+.
+Language=Polish
+The string contains a character that is not in the printable set.
+.
+Language=Romanian
+The string contains a character that is not in the printable set.
+.
+Language=Japanese
+The string contains a character that is not in the printable set.
+.
+Language=Chinese
+The string contains a character that is not in the printable set.
+.
+Language=Taiwanese
+The string contains a character that is not in the printable set.
+.
+
+MessageId=0x2022
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_INVALID_IA5_STRING
+Language=English
+Only 7-bit ASCII characters are allowed in this string.
+.
+Language=Russian
+Only 7-bit ASCII characters are allowed in this string.
+.
+Language=Polish
+Only 7-bit ASCII characters are allowed in this string.
+.
+Language=Romanian
+Only 7-bit ASCII characters are allowed in this string.
+.
+Language=Japanese
+Only 7-bit ASCII characters are allowed in this string.
+.
+Language=Chinese
+Only 7-bit ASCII characters are allowed in this string.
+.
+Language=Taiwanese
+Only 7-bit ASCII characters are allowed in this string.
+.
+
+MessageId=0x2023
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_INVALID_X500_STRING
+Language=English
+The X.500 name is badly formatted or contains a character that is not valid.
+.
+Language=Russian
+The X.500 name is badly formatted or contains a character that is not valid.
+.
+Language=Polish
+The X.500 name is badly formatted or contains a character that is not valid.
+.
+Language=Romanian
+The X.500 name is badly formatted or contains a character that is not valid.
+.
+Language=Japanese
+The X.500 name is badly formatted or contains a character that is not valid.
+.
+Language=Chinese
+The X.500 name is badly formatted or contains a character that is not valid.
+.
+Language=Taiwanese
+The X.500 name is badly formatted or contains a character that is not valid.
+.
+
+MessageId=0x2024
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_NOT_CHAR_STRING
+Language=English
+The value type of the name is not a character string.
+.
+Language=Russian
+The value type of the name is not a character string.
+.
+Language=Polish
+The value type of the name is not a character string.
+.
+Language=Romanian
+The value type of the name is not a character string.
+.
+Language=Japanese
+The value type of the name is not a character string.
+.
+Language=Chinese
+The value type of the name is not a character string.
+.
+Language=Taiwanese
+The value type of the name is not a character string.
+.
+
+MessageId=0x2025
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_FILERESIZED
+Language=English
+The file is already signed and would have to grow, so it must be signed again from the start.
+.
+Language=Russian
+The file is already signed and would have to grow, so it must be signed again from the start.
+.
+Language=Polish
+The file is already signed and would have to grow, so it must be signed again from the start.
+.
+Language=Romanian
+The file is already signed and would have to grow, so it must be signed again from the start.
+.
+Language=Japanese
+The file is already signed and would have to grow, so it must be signed again from the start.
+.
+Language=Chinese
+The file is already signed and would have to grow, so it must be signed again from the start.
+.
+Language=Taiwanese
+The file is already signed and would have to grow, so it must be signed again from the start.
+.
+
+MessageId=0x2026
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_SECURITY_SETTINGS
+Language=English
+The operation is blocked by the local security settings.
+.
+Language=Russian
+The operation is blocked by the local security settings.
+.
+Language=Polish
+The operation is blocked by the local security settings.
+.
+Language=Romanian
+The operation is blocked by the local security settings.
+.
+Language=Japanese
+The operation is blocked by the local security settings.
+.
+Language=Chinese
+The operation is blocked by the local security settings.
+.
+Language=Taiwanese
+The operation is blocked by the local security settings.
+.
+
+MessageId=0x2027
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_NO_VERIFY_USAGE_DLL
+Language=English
+No DLL is registered to check how the subject may be used.
+.
+Language=Russian
+No DLL is registered to check how the subject may be used.
+.
+Language=Polish
+No DLL is registered to check how the subject may be used.
+.
+Language=Romanian
+No DLL is registered to check how the subject may be used.
+.
+Language=Japanese
+No DLL is registered to check how the subject may be used.
+.
+Language=Chinese
+No DLL is registered to check how the subject may be used.
+.
+Language=Taiwanese
+No DLL is registered to check how the subject may be used.
+.
+
+MessageId=0x2028
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_NO_VERIFY_USAGE_CHECK
+Language=English
+The permitted use of the subject could not be checked.
+.
+Language=Russian
+The permitted use of the subject could not be checked.
+.
+Language=Polish
+The permitted use of the subject could not be checked.
+.
+Language=Romanian
+The permitted use of the subject could not be checked.
+.
+Language=Japanese
+The permitted use of the subject could not be checked.
+.
+Language=Chinese
+The permitted use of the subject could not be checked.
+.
+Language=Taiwanese
+The permitted use of the subject could not be checked.
+.
+
+MessageId=0x2029
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_VERIFY_USAGE_OFFLINE
+Language=English
+The permitted use could not be checked because the server cannot be reached.
+.
+Language=Russian
+The permitted use could not be checked because the server cannot be reached.
+.
+Language=Polish
+The permitted use could not be checked because the server cannot be reached.
+.
+Language=Romanian
+The permitted use could not be checked because the server cannot be reached.
+.
+Language=Japanese
+The permitted use could not be checked because the server cannot be reached.
+.
+Language=Chinese
+The permitted use could not be checked because the server cannot be reached.
+.
+Language=Taiwanese
+The permitted use could not be checked because the server cannot be reached.
+.
+
+MessageId=0x202A
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_NOT_IN_CTL
+Language=English
+The certificate trust list does not contain the subject.
+.
+Language=Russian
+The certificate trust list does not contain the subject.
+.
+Language=Polish
+The certificate trust list does not contain the subject.
+.
+Language=Romanian
+The certificate trust list does not contain the subject.
+.
+Language=Japanese
+The certificate trust list does not contain the subject.
+.
+Language=Chinese
+The certificate trust list does not contain the subject.
+.
+Language=Taiwanese
+The certificate trust list does not contain the subject.
+.
+
+MessageId=0x202B
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_NO_TRUSTED_SIGNER
+Language=English
+No trusted signer was found for the message or trust list.
+.
+Language=Russian
+No trusted signer was found for the message or trust list.
+.
+Language=Polish
+No trusted signer was found for the message or trust list.
+.
+Language=Romanian
+No trusted signer was found for the message or trust list.
+.
+Language=Japanese
+No trusted signer was found for the message or trust list.
+.
+Language=Chinese
+No trusted signer was found for the message or trust list.
+.
+Language=Taiwanese
+No trusted signer was found for the message or trust list.
+.
+
+MessageId=0x202C
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_MISSING_PUBKEY_PARA
+Language=English
+The public key has no algorithm parameters.
+.
+Language=Russian
+The public key has no algorithm parameters.
+.
+Language=Polish
+The public key has no algorithm parameters.
+.
+Language=Romanian
+The public key has no algorithm parameters.
+.
+Language=Japanese
+The public key has no algorithm parameters.
+.
+Language=Chinese
+The public key has no algorithm parameters.
+.
+Language=Taiwanese
+The public key has no algorithm parameters.
+.
+
+MessageId=0x202D
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_OBJECT_LOCATOR_OBJECT_NOT_FOUND
+Language=English
+The object locator could not find the object.
+.
+Language=Russian
+The object locator could not find the object.
+.
+Language=Polish
+The object locator could not find the object.
+.
+Language=Romanian
+The object locator could not find the object.
+.
+Language=Japanese
+The object locator could not find the object.
+.
+Language=Chinese
+The object locator could not find the object.
+.
+Language=Taiwanese
+The object locator could not find the object.
+.
+
+MessageId=0x3100
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_ASN1_ERROR
+Language=English
+The ASN.1 encoder or decoder reported an error.
+.
+Language=Russian
+The ASN.1 encoder or decoder reported an error.
+.
+Language=Polish
+The ASN.1 encoder or decoder reported an error.
+.
+Language=Romanian
+The ASN.1 encoder or decoder reported an error.
+.
+Language=Japanese
+The ASN.1 encoder or decoder reported an error.
+.
+Language=Chinese
+The ASN.1 encoder or decoder reported an error.
+.
+Language=Taiwanese
+The ASN.1 encoder or decoder reported an error.
+.
+
+MessageId=0x3101
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_ASN1_INTERNAL
+Language=English
+The ASN.1 encoder or decoder encountered an internal error.
+.
+Language=Russian
+The ASN.1 encoder or decoder encountered an internal error.
+.
+Language=Polish
+The ASN.1 encoder or decoder encountered an internal error.
+.
+Language=Romanian
+The ASN.1 encoder or decoder encountered an internal error.
+.
+Language=Japanese
+The ASN.1 encoder or decoder encountered an internal error.
+.
+Language=Chinese
+The ASN.1 encoder or decoder encountered an internal error.
+.
+Language=Taiwanese
+The ASN.1 encoder or decoder encountered an internal error.
+.
+
+MessageId=0x3102
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_ASN1_EOD
+Language=English
+The ASN.1 data ends too early.
+.
+Language=Russian
+The ASN.1 data ends too early.
+.
+Language=Polish
+The ASN.1 data ends too early.
+.
+Language=Romanian
+The ASN.1 data ends too early.
+.
+Language=Japanese
+The ASN.1 data ends too early.
+.
+Language=Chinese
+The ASN.1 data ends too early.
+.
+Language=Taiwanese
+The ASN.1 data ends too early.
+.
+
+MessageId=0x3103
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_ASN1_CORRUPT
+Language=English
+The ASN.1 data is damaged.
+.
+Language=Russian
+The ASN.1 data is damaged.
+.
+Language=Polish
+The ASN.1 data is damaged.
+.
+Language=Romanian
+The ASN.1 data is damaged.
+.
+Language=Japanese
+The ASN.1 data is damaged.
+.
+Language=Chinese
+The ASN.1 data is damaged.
+.
+Language=Taiwanese
+The ASN.1 data is damaged.
+.
+
+MessageId=0x3104
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_ASN1_LARGE
+Language=English
+The ASN.1 value is too large.
+.
+Language=Russian
+The ASN.1 value is too large.
+.
+Language=Polish
+The ASN.1 value is too large.
+.
+Language=Romanian
+The ASN.1 value is too large.
+.
+Language=Japanese
+The ASN.1 value is too large.
+.
+Language=Chinese
+The ASN.1 value is too large.
+.
+Language=Taiwanese
+The ASN.1 value is too large.
+.
+
+MessageId=0x3105
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_ASN1_CONSTRAINT
+Language=English
+The ASN.1 value does not meet its constraint.
+.
+Language=Russian
+The ASN.1 value does not meet its constraint.
+.
+Language=Polish
+The ASN.1 value does not meet its constraint.
+.
+Language=Romanian
+The ASN.1 value does not meet its constraint.
+.
+Language=Japanese
+The ASN.1 value does not meet its constraint.
+.
+Language=Chinese
+The ASN.1 value does not meet its constraint.
+.
+Language=Taiwanese
+The ASN.1 value does not meet its constraint.
+.
+
+MessageId=0x3106
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_ASN1_MEMORY
+Language=English
+The ASN.1 encoder or decoder ran out of memory.
+.
+Language=Russian
+The ASN.1 encoder or decoder ran out of memory.
+.
+Language=Polish
+The ASN.1 encoder or decoder ran out of memory.
+.
+Language=Romanian
+The ASN.1 encoder or decoder ran out of memory.
+.
+Language=Japanese
+The ASN.1 encoder or decoder ran out of memory.
+.
+Language=Chinese
+The ASN.1 encoder or decoder ran out of memory.
+.
+Language=Taiwanese
+The ASN.1 encoder or decoder ran out of memory.
+.
+
+MessageId=0x3107
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_ASN1_OVERFLOW
+Language=English
+The ASN.1 data does not fit in the buffer.
+.
+Language=Russian
+The ASN.1 data does not fit in the buffer.
+.
+Language=Polish
+The ASN.1 data does not fit in the buffer.
+.
+Language=Romanian
+The ASN.1 data does not fit in the buffer.
+.
+Language=Japanese
+The ASN.1 data does not fit in the buffer.
+.
+Language=Chinese
+The ASN.1 data does not fit in the buffer.
+.
+Language=Taiwanese
+The ASN.1 data does not fit in the buffer.
+.
+
+MessageId=0x3108
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_ASN1_BADPDU
+Language=English
+The ASN.1 function does not support this data unit.
+.
+Language=Russian
+The ASN.1 function does not support this data unit.
+.
+Language=Polish
+The ASN.1 function does not support this data unit.
+.
+Language=Romanian
+The ASN.1 function does not support this data unit.
+.
+Language=Japanese
+The ASN.1 function does not support this data unit.
+.
+Language=Chinese
+The ASN.1 function does not support this data unit.
+.
+Language=Taiwanese
+The ASN.1 function does not support this data unit.
+.
+
+MessageId=0x3109
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_ASN1_BADARGS
+Language=English
+The arguments of the ASN.1 function are not valid.
+.
+Language=Russian
+The arguments of the ASN.1 function are not valid.
+.
+Language=Polish
+The arguments of the ASN.1 function are not valid.
+.
+Language=Romanian
+The arguments of the ASN.1 function are not valid.
+.
+Language=Japanese
+The arguments of the ASN.1 function are not valid.
+.
+Language=Chinese
+The arguments of the ASN.1 function are not valid.
+.
+Language=Taiwanese
+The arguments of the ASN.1 function are not valid.
+.
+
+MessageId=0x310A
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_ASN1_BADREAL
+Language=English
+The ASN.1 real value is not valid.
+.
+Language=Russian
+The ASN.1 real value is not valid.
+.
+Language=Polish
+The ASN.1 real value is not valid.
+.
+Language=Romanian
+The ASN.1 real value is not valid.
+.
+Language=Japanese
+The ASN.1 real value is not valid.
+.
+Language=Chinese
+The ASN.1 real value is not valid.
+.
+Language=Taiwanese
+The ASN.1 real value is not valid.
+.
+
+MessageId=0x310B
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_ASN1_BADTAG
+Language=English
+The ASN.1 data contains an unexpected tag.
+.
+Language=Russian
+The ASN.1 data contains an unexpected tag.
+.
+Language=Polish
+The ASN.1 data contains an unexpected tag.
+.
+Language=Romanian
+The ASN.1 data contains an unexpected tag.
+.
+Language=Japanese
+The ASN.1 data contains an unexpected tag.
+.
+Language=Chinese
+The ASN.1 data contains an unexpected tag.
+.
+Language=Taiwanese
+The ASN.1 data contains an unexpected tag.
+.
+
+MessageId=0x310C
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_ASN1_CHOICE
+Language=English
+The ASN.1 choice has a value that is not valid.
+.
+Language=Russian
+The ASN.1 choice has a value that is not valid.
+.
+Language=Polish
+The ASN.1 choice has a value that is not valid.
+.
+Language=Romanian
+The ASN.1 choice has a value that is not valid.
+.
+Language=Japanese
+The ASN.1 choice has a value that is not valid.
+.
+Language=Chinese
+The ASN.1 choice has a value that is not valid.
+.
+Language=Taiwanese
+The ASN.1 choice has a value that is not valid.
+.
+
+MessageId=0x310D
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_ASN1_RULE
+Language=English
+The ASN.1 encoding rule is not valid.
+.
+Language=Russian
+The ASN.1 encoding rule is not valid.
+.
+Language=Polish
+The ASN.1 encoding rule is not valid.
+.
+Language=Romanian
+The ASN.1 encoding rule is not valid.
+.
+Language=Japanese
+The ASN.1 encoding rule is not valid.
+.
+Language=Chinese
+The ASN.1 encoding rule is not valid.
+.
+Language=Taiwanese
+The ASN.1 encoding rule is not valid.
+.
+
+MessageId=0x310E
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_ASN1_UTF8
+Language=English
+The ASN.1 data contains a UTF-8 character that is not valid.
+.
+Language=Russian
+The ASN.1 data contains a UTF-8 character that is not valid.
+.
+Language=Polish
+The ASN.1 data contains a UTF-8 character that is not valid.
+.
+Language=Romanian
+The ASN.1 data contains a UTF-8 character that is not valid.
+.
+Language=Japanese
+The ASN.1 data contains a UTF-8 character that is not valid.
+.
+Language=Chinese
+The ASN.1 data contains a UTF-8 character that is not valid.
+.
+Language=Taiwanese
+The ASN.1 data contains a UTF-8 character that is not valid.
+.
+
+MessageId=0x3133
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_ASN1_PDU_TYPE
+Language=English
+The type of the ASN.1 data unit is not valid.
+.
+Language=Russian
+The type of the ASN.1 data unit is not valid.
+.
+Language=Polish
+The type of the ASN.1 data unit is not valid.
+.
+Language=Romanian
+The type of the ASN.1 data unit is not valid.
+.
+Language=Japanese
+The type of the ASN.1 data unit is not valid.
+.
+Language=Chinese
+The type of the ASN.1 data unit is not valid.
+.
+Language=Taiwanese
+The type of the ASN.1 data unit is not valid.
+.
+
+MessageId=0x3134
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_ASN1_NYI
+Language=English
+The ASN.1 function is not available.
+.
+Language=Russian
+The ASN.1 function is not available.
+.
+Language=Polish
+The ASN.1 function is not available.
+.
+Language=Romanian
+The ASN.1 function is not available.
+.
+Language=Japanese
+The ASN.1 function is not available.
+.
+Language=Chinese
+The ASN.1 function is not available.
+.
+Language=Taiwanese
+The ASN.1 function is not available.
+.
+
+MessageId=0x3201
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_ASN1_EXTENDED
+Language=English
+The ASN.1 decoder skipped extensions that it does not know.
+.
+Language=Russian
+The ASN.1 decoder skipped extensions that it does not know.
+.
+Language=Polish
+The ASN.1 decoder skipped extensions that it does not know.
+.
+Language=Romanian
+The ASN.1 decoder skipped extensions that it does not know.
+.
+Language=Japanese
+The ASN.1 decoder skipped extensions that it does not know.
+.
+Language=Chinese
+The ASN.1 decoder skipped extensions that it does not know.
+.
+Language=Taiwanese
+The ASN.1 decoder skipped extensions that it does not know.
+.
+
+MessageId=0x3202
+Severity=Warning
+Facility=SECURITY
+SymbolicName=CRYPT_E_ASN1_NOEOD
+Language=English
+The ASN.1 data continues past its expected end.
+.
+Language=Russian
+The ASN.1 data continues past its expected end.
+.
+Language=Polish
+The ASN.1 data continues past its expected end.
+.
+Language=Romanian
+The ASN.1 data continues past its expected end.
+.
+Language=Japanese
+The ASN.1 data continues past its expected end.
+.
+Language=Chinese
+The ASN.1 data continues past its expected end.
+.
+Language=Taiwanese
+The ASN.1 data continues past its expected end.
+.
+
+MessageId=0x6001
+Severity=Warning
+Facility=SECURITY
+SymbolicName=TRUST_E_SYSTEM_ERROR
+Language=English
+A system error prevented the trust check.
+.
+Language=Russian
+A system error prevented the trust check.
+.
+Language=Polish
+A system error prevented the trust check.
+.
+Language=Romanian
+A system error prevented the trust check.
+.
+Language=Japanese
+A system error prevented the trust check.
+.
+Language=Chinese
+A system error prevented the trust check.
+.
+Language=Taiwanese
+A system error prevented the trust check.
+.
+
+MessageId=0x6002
+Severity=Warning
+Facility=SECURITY
+SymbolicName=TRUST_E_NO_SIGNER_CERT
+Language=English
+The certificate of the signer is missing or not valid.
+.
+Language=Russian
+The certificate of the signer is missing or not valid.
+.
+Language=Polish
+The certificate of the signer is missing or not valid.
+.
+Language=Romanian
+The certificate of the signer is missing or not valid.
+.
+Language=Japanese
+The certificate of the signer is missing or not valid.
+.
+Language=Chinese
+The certificate of the signer is missing or not valid.
+.
+Language=Taiwanese
+The certificate of the signer is missing or not valid.
+.
+
+MessageId=0x6003
+Severity=Warning
+Facility=SECURITY
+SymbolicName=TRUST_E_COUNTER_SIGNER
+Language=English
+One of the countersignatures is not valid.
+.
+Language=Russian
+One of the countersignatures is not valid.
+.
+Language=Polish
+One of the countersignatures is not valid.
+.
+Language=Romanian
+One of the countersignatures is not valid.
+.
+Language=Japanese
+One of the countersignatures is not valid.
+.
+Language=Chinese
+One of the countersignatures is not valid.
+.
+Language=Taiwanese
+One of the countersignatures is not valid.
+.
+
+MessageId=0x6004
+Severity=Warning
+Facility=SECURITY
+SymbolicName=TRUST_E_CERT_SIGNATURE
+Language=English
+The certificate has a signature that could not be verified.
+.
+Language=Russian
+The certificate has a signature that could not be verified.
+.
+Language=Polish
+The certificate has a signature that could not be verified.
+.
+Language=Romanian
+The certificate has a signature that could not be verified.
+.
+Language=Japanese
+The certificate has a signature that could not be verified.
+.
+Language=Chinese
+The certificate has a signature that could not be verified.
+.
+Language=Taiwanese
+The certificate has a signature that could not be verified.
+.
+
+MessageId=0x6005
+Severity=Warning
+Facility=SECURITY
+SymbolicName=TRUST_E_TIME_STAMP
+Language=English
+The time stamp is not valid or its signature could not be verified.
+.
+Language=Russian
+The time stamp is not valid or its signature could not be verified.
+.
+Language=Polish
+The time stamp is not valid or its signature could not be verified.
+.
+Language=Romanian
+The time stamp is not valid or its signature could not be verified.
+.
+Language=Japanese
+The time stamp is not valid or its signature could not be verified.
+.
+Language=Chinese
+The time stamp is not valid or its signature could not be verified.
+.
+Language=Taiwanese
+The time stamp is not valid or its signature could not be verified.
+.
+
+MessageId=0x6010
+Severity=Warning
+Facility=SECURITY
+SymbolicName=TRUST_E_BAD_DIGEST
+Language=English
+The digital signature does not match the contents of the object.
+.
+Language=Russian
+The digital signature does not match the contents of the object.
+.
+Language=Polish
+The digital signature does not match the contents of the object.
+.
+Language=Romanian
+The digital signature does not match the contents of the object.
+.
+Language=Japanese
+The digital signature does not match the contents of the object.
+.
+Language=Chinese
+The digital signature does not match the contents of the object.
+.
+Language=Taiwanese
+The digital signature does not match the contents of the object.
+.
+
+MessageId=0x6011
+Severity=Warning
+Facility=SECURITY
+SymbolicName=TRUST_E_MALFORMED_SIGNATURE
+Language=English
+The digital signature is badly formatted.
+.
+Language=Russian
+The digital signature is badly formatted.
+.
+Language=Polish
+The digital signature is badly formatted.
+.
+Language=Romanian
+The digital signature is badly formatted.
+.
+Language=Japanese
+The digital signature is badly formatted.
+.
+Language=Chinese
+The digital signature is badly formatted.
+.
+Language=Taiwanese
+The digital signature is badly formatted.
+.
+
+MessageId=0x6019
+Severity=Warning
+Facility=SECURITY
+SymbolicName=TRUST_E_BASIC_CONSTRAINTS
+Language=English
+The certificate breaks a basic constraint of its chain.
+.
+Language=Russian
+The certificate breaks a basic constraint of its chain.
+.
+Language=Polish
+The certificate breaks a basic constraint of its chain.
+.
+Language=Romanian
+The certificate breaks a basic constraint of its chain.
+.
+Language=Japanese
+The certificate breaks a basic constraint of its chain.
+.
+Language=Chinese
+The certificate breaks a basic constraint of its chain.
+.
+Language=Taiwanese
+The certificate breaks a basic constraint of its chain.
+.
+
+MessageId=0x601E
+Severity=Warning
+Facility=SECURITY
+SymbolicName=TRUST_E_FINANCIAL_CRITERIA
+Language=English
+The certificate lacks the financial information that Authenticode requires.
+.
+Language=Russian
+The certificate lacks the financial information that Authenticode requires.
+.
+Language=Polish
+The certificate lacks the financial information that Authenticode requires.
+.
+Language=Romanian
+The certificate lacks the financial information that Authenticode requires.
+.
+Language=Japanese
+The certificate lacks the financial information that Authenticode requires.
+.
+Language=Chinese
+The certificate lacks the financial information that Authenticode requires.
+.
+Language=Taiwanese
+The certificate lacks the financial information that Authenticode requires.
 .

@@ -169,8 +169,9 @@ RawCompletionRoutine(
 
     if (NT_SUCCESS(Irp->IoStatus.Status))
     {
-        StackPtr->FileObject->CurrentByteOffset.QuadPart =
-            StackPtr->Parameters.Read.ByteOffset.QuadPart + Irp->IoStatus.Information;
+        ASSERT(StackPtr->FileObject != NULL);
+        ASSERT(StackPtr->FileObject->Flags & FO_SYNCHRONOUS_IO);
+        StackPtr->FileObject->CurrentByteOffset.QuadPart += Irp->IoStatus.Information;
     }
 
     if (Irp->PendingReturned) IoMarkIrpPending(Irp);

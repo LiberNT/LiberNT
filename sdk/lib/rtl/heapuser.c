@@ -1,12 +1,9 @@
 /*
- * COPYRIGHT:       See COPYING in the top level directory
- * PROJECT:         ReactOS system libraries
- * FILE:            lib/rtl/heapuser.c
- * PURPOSE:         RTL Heap backend allocator (user mode only functions)
- * PROGRAMMERS:     Copyright 2010 Aleksey Bragin
+ * PROJECT:     LiberNT Runtime Library
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     List of the heaps of a process
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
-
-/* INCLUDES *****************************************************************/
 
 #include <rtl.h>
 #include <heap.h>
@@ -14,167 +11,126 @@
 #define NDEBUG
 #include <debug.h>
 
-RTL_CRITICAL_SECTION RtlpProcessHeapsListLock;
+#define PEB_HEAP_SLOTS 16
 
+RTLP_PROCESS_HEAP_TABLE RtlpProcessHeapTable;
 
-/* Usermode only! */
-VOID
-NTAPI
-RtlpAddHeapToProcessList(PHEAP Heap)
-{
-    PPEB Peb;
-
-    /* Get PEB */
-    Peb = RtlGetCurrentPeb();
-
-    /* Acquire the lock */
-    RtlEnterCriticalSection(&RtlpProcessHeapsListLock);
-
-    //_SEH2_TRY {
-    /* Check if max number of heaps reached */
-    if (Peb->NumberOfHeaps == Peb->MaximumNumberOfHeaps)
-    {
-        // TODO: Handle this case
-        ASSERT(FALSE);
-    }
-
-    /* Add the heap to the process heaps */
-    Peb->ProcessHeaps[Peb->NumberOfHeaps] = Heap;
-    Peb->NumberOfHeaps++;
-    Heap->ProcessHeapsListIndex = (USHORT)Peb->NumberOfHeaps;
-    // } _SEH2_FINALLY {
-
-    /* Release the lock */
-    RtlLeaveCriticalSection(&RtlpProcessHeapsListLock);
-
-    // } _SEH2_END
-}
-
-/* Usermode only! */
-VOID
-NTAPI
-RtlpRemoveHeapFromProcessList(PHEAP Heap)
-{
-    PPEB Peb;
-    PHEAP *Current, *Next;
-    ULONG Count;
-
-    /* Get PEB */
-    Peb = RtlGetCurrentPeb();
-
-    /* Acquire the lock */
-    RtlEnterCriticalSection(&RtlpProcessHeapsListLock);
-
-    /* Check if we don't need anything to do */
-    if ((Heap->ProcessHeapsListIndex == 0) ||
-        (Heap->ProcessHeapsListIndex > Peb->NumberOfHeaps) ||
-        (Peb->NumberOfHeaps == 0))
-    {
-        /* Release the lock */
-        RtlLeaveCriticalSection(&RtlpProcessHeapsListLock);
-
-        return;
-    }
-
-    /* The process actually has more than one heap.
-       Use classic, lernt from university times algorithm for removing an entry
-       from a static array */
-
-    Current = (PHEAP *)&Peb->ProcessHeaps[Heap->ProcessHeapsListIndex - 1];
-    Next = Current + 1;
-
-    /* How many items we need to shift to the left */
-    Count = Peb->NumberOfHeaps - (Heap->ProcessHeapsListIndex - 1);
-
-    /* Move them all in a loop */
-    while (--Count)
-    {
-        /* Copy it and advance next pointer */
-        *Current = *Next;
-
-        /* Update its index */
-        (*Current)->ProcessHeapsListIndex -= 1;
-
-        /* Advance pointers */
-        Current++;
-        Next++;
-    }
-
-    /* Decrease total number of heaps */
-    Peb->NumberOfHeaps--;
-
-    /* Zero last unused item */
-    Peb->ProcessHeaps[Peb->NumberOfHeaps] = NULL;
-    Heap->ProcessHeapsListIndex = 0;
-
-    /* Release the lock */
-    RtlLeaveCriticalSection(&RtlpProcessHeapsListLock);
-}
+static PVOID RtlpPebHeaps[PEB_HEAP_SLOTS];
+static RTL_CRITICAL_SECTION RtlpProcessHeapsLock;
 
 VOID
 NTAPI
 RtlInitializeHeapManager(VOID)
 {
-    PPEB Peb;
+    PPEB Peb = RtlGetCurrentPeb();
+    NTSTATUS Status;
 
-    /* Get PEB */
-    Peb = RtlGetCurrentPeb();
-
-    /* Initialize heap-related fields of PEB */
     Peb->NumberOfHeaps = 0;
-
-    /* Initialize the process heaps list protecting lock */
-    RtlInitializeCriticalSection(&RtlpProcessHeapsListLock);
+    Peb->MaximumNumberOfHeaps = PEB_HEAP_SLOTS;
+    Peb->ProcessHeaps = RtlpPebHeaps;
+    Status = RtlInitializeCriticalSectionEx(&RtlpProcessHeapsLock, 0, RTL_CRITICAL_SECTION_FLAG_NO_DEBUG_INFO);
+    ASSERT(NT_SUCCESS(Status));
+    UNREFERENCED_PARAMETER(Status);
 }
 
-ULONG NTAPI
-RtlGetProcessHeaps(_In_ ULONG HeapCount, _Out_cap_(HeapCount) HANDLE *HeapArray)
+static
+BOOLEAN
+RtlpGrowProcessHeapTable(VOID)
+{
+    PVOID *Old = RtlpProcessHeapTable.Heaps, New = NULL, Address = Old;
+    SIZE_T Size = max((SIZE_T)RtlpProcessHeapTable.Capacity * 2 * sizeof(PVOID), PAGE_SIZE);
+
+    if (!NT_SUCCESS(ZwAllocateVirtualMemory(NtCurrentProcess(), &New, 0, &Size, MEM_RESERVE | MEM_COMMIT,
+                                            PAGE_READWRITE)))
+        return FALSE;
+    if (Old)
+        RtlCopyMemory(New, Old, RtlpProcessHeapTable.Count * sizeof(PVOID));
+    RtlpProcessHeapTable.Heaps = New;
+    RtlpProcessHeapTable.Capacity = (ULONG)(Size / sizeof(PVOID));
+    if (Address)
+    {
+        Size = 0;
+        ZwFreeVirtualMemory(NtCurrentProcess(), &Address, &Size, MEM_RELEASE);
+    }
+    return TRUE;
+}
+
+VOID
+NTAPI
+RtlpAddHeapToProcessList(
+    _In_ PHEAP Heap)
 {
     PPEB Peb = RtlGetCurrentPeb();
 
-    RtlEnterCriticalSection(&RtlpProcessHeapsListLock);
-    ULONG nHeaps = Peb->NumberOfHeaps;
-
-    _SEH2_TRY
+    RtlEnterCriticalSection(&RtlpProcessHeapsLock);
+    if (RtlpProcessHeapTable.Count < RtlpProcessHeapTable.Capacity || RtlpGrowProcessHeapTable())
     {
-        if (HeapArray)
+        ASSERT(RtlpProcessHeapTable.Count < RtlpProcessHeapTable.Capacity);
+        RtlpProcessHeapTable.Heaps[RtlpProcessHeapTable.Count] = Heap;
+        ++RtlpProcessHeapTable.Count;
+    }
+    if (Peb->NumberOfHeaps == 0)
+    {
+        Peb->ProcessHeaps[0] = Heap;
+        Peb->NumberOfHeaps = 1;
+    }
+    RtlLeaveCriticalSection(&RtlpProcessHeapsLock);
+}
+
+VOID
+NTAPI
+RtlpRemoveHeapFromProcessList(
+    _In_ PHEAP Heap)
+{
+    ULONG Index;
+
+    RtlEnterCriticalSection(&RtlpProcessHeapsLock);
+    for (Index = 0; Index < RtlpProcessHeapTable.Count; ++Index)
+    {
+        if (RtlpProcessHeapTable.Heaps[Index] == Heap)
         {
-            for (ULONG n = 0; n < min(nHeaps, HeapCount); ++n)
-            {
-                HeapArray[n] = Peb->ProcessHeaps[n];
-            }
+            --RtlpProcessHeapTable.Count;
+            RtlMoveMemory(&RtlpProcessHeapTable.Heaps[Index], &RtlpProcessHeapTable.Heaps[Index + 1],
+                          (RtlpProcessHeapTable.Count - Index) * sizeof(PVOID));
+            break;
         }
     }
-    _SEH2_FINALLY
-    {
-        RtlLeaveCriticalSection(&RtlpProcessHeapsListLock);
-    }
-    _SEH2_END;
+    RtlLeaveCriticalSection(&RtlpProcessHeapsLock);
+}
 
-    /* TODO: Add RtlpDphPageHeapList here */
+ULONG
+NTAPI
+RtlGetProcessHeaps(
+    _In_ ULONG HeapCount,
+    _Out_cap_(HeapCount) HANDLE *HeapArray)
+{
+    ULONG Count;
 
-    return nHeaps;
+    RtlEnterCriticalSection(&RtlpProcessHeapsLock);
+    Count = RtlpProcessHeapTable.Count;
+    RtlCopyMemory(HeapArray, RtlpProcessHeapTable.Heaps, min(Count, HeapCount) * sizeof(HANDLE));
+    RtlLeaveCriticalSection(&RtlpProcessHeapsLock);
+    return Count;
 }
 
 NTSTATUS
 NTAPI
 RtlEnumProcessHeaps(
     _In_ PHEAP_ENUMERATION_ROUTINE HeapEnumerationRoutine,
-    _In_ PVOID Parameter)
+    _In_ PVOID lParam)
 {
-    PPEB Peb = RtlGetCurrentPeb();
     NTSTATUS Status = STATUS_SUCCESS;
     ULONG Index;
 
-    RtlEnterCriticalSection(&RtlpProcessHeapsListLock);
-    for (Index = 0; Index < Peb->NumberOfHeaps; Index++)
+    RtlEnterCriticalSection(&RtlpProcessHeapsLock);
+    for (Index = 0; Index < RtlpProcessHeapTable.Count; ++Index)
     {
-        Status = HeapEnumerationRoutine(Peb->ProcessHeaps[Index], Parameter);
+        Status = HeapEnumerationRoutine(RtlpProcessHeapTable.Heaps[Index], lParam);
         if (!NT_SUCCESS(Status))
             break;
+        Status = STATUS_SUCCESS;
     }
-    RtlLeaveCriticalSection(&RtlpProcessHeapsListLock);
-
+    RtlLeaveCriticalSection(&RtlpProcessHeapsLock);
     return Status;
 }
 
@@ -182,17 +138,12 @@ BOOLEAN
 NTAPI
 RtlValidateProcessHeaps(VOID)
 {
-    PPEB Peb = RtlGetCurrentPeb();
     BOOLEAN Valid = TRUE;
     ULONG Index;
 
-    RtlEnterCriticalSection(&RtlpProcessHeapsListLock);
-    for (Index = 0; Index < Peb->NumberOfHeaps; Index++)
-    {
-        if (!RtlValidateHeap(Peb->ProcessHeaps[Index], 0, NULL))
-            Valid = FALSE;
-    }
-    RtlLeaveCriticalSection(&RtlpProcessHeapsListLock);
-
+    RtlEnterCriticalSection(&RtlpProcessHeapsLock);
+    for (Index = 0; Index < RtlpProcessHeapTable.Count; ++Index)
+        Valid &= RtlValidateHeap(RtlpProcessHeapTable.Heaps[Index], 0, NULL);
+    RtlLeaveCriticalSection(&RtlpProcessHeapsLock);
     return Valid;
 }

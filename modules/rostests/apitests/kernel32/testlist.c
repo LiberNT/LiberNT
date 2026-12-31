@@ -28,6 +28,10 @@ extern void func_TermsrvAppInstallMode(void);
 extern void func_ApiSetCoreSynch(void);
 extern void func_ApplicationRecovery(void);
 extern void func_ApplicationRestart(void);
+extern void func_AtomNames(void);
+extern void func_InitOnceFlags(void);
+extern void func_DosPathToSessionPath(void);
+extern void func_MemoryResourceNotification(void);
 extern void func_AuditAlarmApis(void);
 extern void func_BaseSetLastNTError(void);
 extern void func_BaseThreadInitThunk(void);
@@ -44,6 +48,7 @@ extern void func_CreateSymbolicLink(void);
 extern void func_CreateSymbolicLinkDevMode(void);
 extern void func_UnstartedThreadExit(void);
 extern void func_VerifyPackageNames(void);
+extern void func_VerifyVersion(void);
 extern void func_VirtualUnlock(void);
 extern void func_SataDiskAddress(void);
 extern void func_SmartIoctl(void);
@@ -70,6 +75,7 @@ extern void func_ConsoleFontInfo(void);
 extern void func_ConsoleHostStart(void);
 extern void func_ConsoleInputSignal(void);
 extern void func_ConsoleManifestVersion(void);
+extern void func_CompletionResults(void);
 extern void func_ConsoleNotConsoleHandle(void);
 extern void func_ConsoleRepaintRate(void);
 extern void func_ConsoleRequestStress(void);
@@ -119,6 +125,7 @@ extern void func_DeleteFileOpenHandle(void);
 extern void func_DeviceIoControl(void);
 extern void func_DiskAttributes(void);
 extern void func_DiskDumpRequests(void);
+extern void func_RawDiskPosition(void);
 extern void func_DiskSignatureCollision(void);
 extern void func_DispatcherStress(void);
 extern void func_ProcessorAffinity(void);
@@ -130,12 +137,16 @@ extern void func_DateTimeFormatFlags(void);
 extern void func_EnumDateTimeFormats(void);
 extern void func_EnumSystemCodePages(void);
 extern void func_EventLogMessages(void);
+extern void func_EnvironmentBlock(void);
 extern void func_ExpandEnvironmentStrings(void);
 extern void func_FindActCtxSectionStringW(void);
 extern void func_FileStorageInfo(void);
 extern void func_FileIoOverlappedRange(void);
+extern void func_FileNames(void);
+extern void func_FileTransfer(void);
 extern void func_FindFileNames(void);
 extern void func_FileInfoByHandleEx(void);
+extern void func_FileMetadata(void);
 extern void func_FileObjectId(void);
 extern void func_FiberFloatSwitch(void);
 extern void func_FindFiles(void);
@@ -176,6 +187,8 @@ extern void func_HardwareDescription(void);
 extern void func_HeapLowFragmentation(void);
 extern void func_HighResolutionTimerClock(void);
 extern void func_HeapSummary(void);
+extern void func_HardLinks(void);
+extern void func_Hfile(void);
 extern void func_IdleClockAccounting(void);
 extern void func_InitOnce(void);
 extern void func_interlck(void);
@@ -226,6 +239,7 @@ extern void func_PosixRename(void);
 extern void func_LocaleNameToLCID(void);
 extern void func_lstrcpynW(void);
 extern void func_lstrlen(void);
+extern void func_StringApi(void);
 extern void func_MaximumProcessorCount(void);
 extern void func_MulDiv(void);
 extern void func_MuiResources(void);
@@ -314,6 +328,7 @@ extern void func_SleepTickRounding(void);
 extern void func_SleepZeroPriority(void);
 extern void func_SwitchToThreadPriority(void);
 extern void func_QueryInterruptTimePrecise(void);
+extern void func_QueryPerformanceCounter(void);
 extern void func_ProcessAffinityQueued(void);
 extern void func_SwitchToThreadRoundRobin(void);
 extern void func_YieldStealSwitch(void);
@@ -376,6 +391,9 @@ extern void func_ReplacePartitionUnit(void);
 extern void func_LoadStringByReference(void);
 const struct test winetest_testlist[] =
 {
+    { "InitOnceFlags", func_InitOnceFlags },
+    { "DosPathToSessionPath", func_DosPathToSessionPath },
+    { "MemoryResourceNotification", func_MemoryResourceNotification },
     { "CommReadTimeout", func_CommReadTimeout },
     { "HeapGrowInPlace", func_HeapGrowInPlace },
     { "ExportForwarders", func_ExportForwarders },
@@ -403,6 +421,7 @@ const struct test winetest_testlist[] =
     { "ApiSetCoreSynch",             func_ApiSetCoreSynch },
     { "ApplicationRecovery",         func_ApplicationRecovery },
     { "ApplicationRestart",          func_ApplicationRestart },
+    { "AtomNames",                    func_AtomNames },
     { "AuditAlarmApis",              func_AuditAlarmApis },
     { "BaseSetLastNTError",          func_BaseSetLastNTError },
     { "BaseThreadInitThunk",         func_BaseThreadInitThunk },
@@ -419,6 +438,7 @@ const struct test winetest_testlist[] =
     { "CreateSymbolicLinkDevMode", func_CreateSymbolicLinkDevMode },
     { "UnstartedThreadExit",         func_UnstartedThreadExit },
     { "VerifyPackageNames", func_VerifyPackageNames },
+    { "VerifyVersion", func_VerifyVersion },
     { "VirtualUnlock", func_VirtualUnlock },
     { "SataDiskAddress", func_SataDiskAddress },
     { "SmartIoctl", func_SmartIoctl },
@@ -445,6 +465,7 @@ const struct test winetest_testlist[] =
     { "ConsoleHostStart",          func_ConsoleHostStart },
     { "ConsoleInputSignal",          func_ConsoleInputSignal },
     { "ConsoleManifestVersion",      func_ConsoleManifestVersion },
+    { "CompletionResults",           func_CompletionResults },
     { "ConsoleNotConsoleHandle", func_ConsoleNotConsoleHandle },
     { "ConsoleRepaintRate",          func_ConsoleRepaintRate },
     { "ConsoleRequestStress",        func_ConsoleRequestStress },
@@ -494,6 +515,7 @@ const struct test winetest_testlist[] =
     { "DeviceIoControl",             func_DeviceIoControl },
     { "DiskAttributes",              func_DiskAttributes },
     { "DiskDumpRequests",            func_DiskDumpRequests },
+    { "RawDiskPosition",             func_RawDiskPosition },
     { "DiskSignatureCollision",      func_DiskSignatureCollision },
     { "DispatcherStress",            func_DispatcherStress },
     { "ProcessorAffinity",           func_ProcessorAffinity },
@@ -505,12 +527,16 @@ const struct test winetest_testlist[] =
     { "EnumDateTimeFormats",         func_EnumDateTimeFormats },
     { "EnumSystemCodePages",         func_EnumSystemCodePages },
     { "EventLogMessages",            func_EventLogMessages },
+    { "EnvironmentBlock",            func_EnvironmentBlock },
     { "ExpandEnvironmentStrings",    func_ExpandEnvironmentStrings },
     { "FindActCtxSectionStringW",    func_FindActCtxSectionStringW },
     { "FileStorageInfo",             func_FileStorageInfo },
     { "FileIoOverlappedRange",       func_FileIoOverlappedRange },
+    { "FileNames",                   func_FileNames },
+    { "FileTransfer",                func_FileTransfer },
     { "FindFileNames",               func_FindFileNames },
     { "FileInfoByHandleEx",          func_FileInfoByHandleEx },
+    { "FileMetadata",                func_FileMetadata },
     { "FileObjectId",                func_FileObjectId },
     { "FiberFloatSwitch",            func_FiberFloatSwitch },
     { "FindFiles",                   func_FindFiles },
@@ -551,6 +577,8 @@ const struct test winetest_testlist[] =
     { "HeapLowFragmentation",        func_HeapLowFragmentation },
     { "HighResolutionTimerClock",    func_HighResolutionTimerClock },
     { "HeapSummary",                 func_HeapSummary },
+    { "HardLinks",                   func_HardLinks },
+    { "Hfile",                       func_Hfile },
     { "IdleClockAccounting",         func_IdleClockAccounting },
     { "InitOnce",                    func_InitOnce },
     { "interlck",                    func_interlck },
@@ -601,6 +629,7 @@ const struct test winetest_testlist[] =
     { "LocaleNameToLCID",            func_LocaleNameToLCID },
     { "lstrcpynW",                   func_lstrcpynW },
     { "lstrlen",                     func_lstrlen },
+    { "StringApi",                   func_StringApi },
     { "MaximumProcessorCount",       func_MaximumProcessorCount },
     { "MulDiv",                      func_MulDiv },
     { "MuiResources",                func_MuiResources },
@@ -686,6 +715,7 @@ const struct test winetest_testlist[] =
     { "SleepZeroPriority",           func_SleepZeroPriority },
     { "SwitchToThreadPriority",      func_SwitchToThreadPriority },
     { "QueryInterruptTimePrecise",   func_QueryInterruptTimePrecise },
+    { "QueryPerformanceCounter",     func_QueryPerformanceCounter },
     { "ProcessAffinityQueued",       func_ProcessAffinityQueued },
     { "SwitchToThreadRoundRobin",    func_SwitchToThreadRoundRobin },
     { "YieldStealSwitch",            func_YieldStealSwitch },
