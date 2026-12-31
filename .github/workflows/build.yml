@@ -401,15 +401,17 @@ jobs:
 
     - name: Decide whether to save ccache
       id: ccache_changed
-      if: ${{ !cancelled() && steps.ccache_restore.outcome == 'success' && (github.event_name != 'pull_request' || steps.ccache_restore.outputs.cache-matched-key == '') }}
+      if: ${{ !cancelled() && steps.ccache_restore.outcome == 'success' }}
+      env:
+        # A pull request that can restore a cache saves another one only when most of its files were not in it
+        SAVE_AT_MISS_PERCENT: ${{ github.event_name == 'pull_request' && steps.ccache_restore.outputs.cache-matched-key != '' && 50 || 1 }}
       run: |
-        ccache -s
-        ccache --print-stats | awk '
+        ccache -s -v
+        ccache --print-stats | awk -v percent="$SAVE_AT_MISS_PERCENT" '
           $1 == "cache_miss" { misses = $2 }
           $1 == "direct_cache_hit" || $1 == "preprocessed_cache_hit" { hits += $2 }
-          END { print "save=" ((misses > 0 && misses * 100 >= hits + misses) ? "true" : "false") }' >> "$GITHUB_OUTPUT"
+          END { print "save=" ((misses > 0 && misses * 100 >= percent * (hits + misses)) ? "true" : "false") }' >> "$GITHUB_OUTPUT"
 
-    # A pull request saves only while no cache exists that it can restore
     - name: Save ccache
       id: ccache_save
       if: ${{ !cancelled() && steps.ccache_changed.outputs.save == 'true' }}
