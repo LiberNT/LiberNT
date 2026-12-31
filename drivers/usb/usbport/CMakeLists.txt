@@ -13,6 +13,7 @@ list(APPEND SOURCE
     eplife.c
     epstate.c
     epworker.c
+    idle.c
     iface.c
     interrupt.c
     ioctl.c
@@ -26,6 +27,8 @@ list(APPEND SOURCE
     roothub.c
     split.c
     streams.c
+    timer.c
+    ttclear.c
     urb.c
     usb2.c
     usbport.c

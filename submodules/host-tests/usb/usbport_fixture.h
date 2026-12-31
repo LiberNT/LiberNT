@@ -18,6 +18,9 @@
 #include "drivers/usb/usbport/worker.c"
 #include "drivers/usb/usbport/companion.c"
 #include "drivers/usb/usbport/usbport.c"
+#include "drivers/usb/usbport/timer.c"
+#include "drivers/usb/usbport/ttclear.c"
+#include "drivers/usb/usbport/idle.c"
 #include "drivers/usb/usbport/iso.c"
 #include "drivers/usb/usbport/split.c"
 #include <hostrt.h>
@@ -56,6 +59,7 @@ static LONG FailBuffers;
 static VOID (*WaitHook)(VOID);
 static VOID (*EventHook)(PRKEVENT Event);
 static VOID (*SignalHook)(VOID);
+static PIRP (*CsqHook)(PIO_CSQ Csq);
 static VOID (*AcquireHook)(PKSPIN_LOCK Lock);
 static VOID (*ReleaseHook)(PKSPIN_LOCK Lock);
 
@@ -295,10 +299,12 @@ LONG NTAPI KeSetEvent(PRKEVENT Event, KPRIORITY Increment, BOOLEAN Wait)
     return 0;
 }
 
+#ifndef USE_REAL_CSQ
 PIRP NTAPI IoCsqRemoveNextIrp(PIO_CSQ Csq, PVOID PeekContext)
 {
-    return NULL;
+    return CsqHook ? CsqHook(Csq) : NULL;
 }
+#endif
 
 /* The controller counts one frame and its interrupt reports the state changes that are through */
 static VOID NextFrame(VOID)
@@ -526,6 +532,7 @@ static VOID StartController(ULONG MiniportFlags, ULONG BusBandwidth)
     WaitHook = NULL;
     EventHook = NULL;
     SignalHook = NULL;
+    CsqHook = NULL;
     AcquireHook = ReleaseHook = NULL;
     Calls[0] = 0;
 }
