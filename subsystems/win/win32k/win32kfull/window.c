@@ -1711,6 +1711,12 @@ W32kSetWindowLongLocked(
             W32kSetLastError(ERROR_INVALID_INDEX);
             return 0;
         }
+        /* A menu window says no until it is created, and that it has no such bytes from then on */
+        if (W32kIsPopupMenuWindow(Window) && !(Window->Flags & W32K_WINDOW_NCCREATED))
+        {
+            W32kSetLastError(ERROR_ACCESS_DENIED);
+            return 0;
+        }
         if (Offset < W32kControlExtraBytes(Window->Fnid))
         {
             /* The state of a button can be read and set as a word */

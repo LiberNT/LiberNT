@@ -225,6 +225,41 @@ static void TestNegativeOffsets(void)
     DestroyWindow(hWnd);
 }
 
+static LRESULT CALLBACK MenuCreateHook(int Code, WPARAM wParam, LPARAM lParam)
+{
+    HWND hWnd = (HWND)wParam;
+    WCHAR Name[16] = L"";
+    LONG Offset;
+
+    if (Code == HCBT_CREATEWND && GetClassNameW(hWnd, Name, _countof(Name)) && wcscmp(Name, L"#32768") == 0)
+    {
+        for (Offset = 0; Offset <= 20; Offset += 4)
+        {
+            winetest_push_context("menu not created yet, offset %ld", Offset);
+            CheckRefused(hWnd, Offset);
+            CheckGet(SetWindowLongPtrW(hWnd, Offset, 1), 0, Offset == 20 ? ERROR_INVALID_INDEX : ERROR_ACCESS_DENIED);
+            CheckGet(SetWindowLongW(hWnd, Offset, 1), 0, ERROR_ACCESS_DENIED);
+            winetest_pop_context();
+        }
+        CheckSetRefused(hWnd, 24);
+    }
+    return CallNextHookEx(NULL, Code, wParam, lParam);
+}
+
+static void TestMenuBeforeCreation(void)
+{
+    HHOOK Hook = SetWindowsHookExW(WH_CBT, MenuCreateHook, NULL, GetCurrentThreadId());
+    HWND hWnd;
+
+    ok(Hook != NULL, "SetWindowsHookExW failed with %lu\n", GetLastError());
+    hWnd = CreateWindowW(L"#32768", L"", WS_POPUP, 0, 0, 50, 50, NULL, NULL, NULL, NULL);
+    ok(hWnd != NULL, "CreateWindowW failed with %lu\n", GetLastError());
+    UnhookWindowsHookEx(Hook);
+    CheckSetRefused(hWnd, 0);
+    CheckSetRefused(hWnd, 16);
+    DestroyWindow(hWnd);
+}
+
 START_TEST(ControlExtraBytes)
 {
     DWORD Index;
@@ -237,6 +272,7 @@ START_TEST(ControlExtraBytes)
         TestOwnProcedure(Index);
         winetest_pop_context();
     }
+    TestMenuBeforeCreation();
     TestButtonWord();
     TestNegativeOffsets();
 }
