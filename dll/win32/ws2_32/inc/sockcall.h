@@ -15,6 +15,13 @@ WsSockBeginCall(
     _In_ SOCKET Handle,
     _Out_ PINT Error);
 
+/* The same for a call that can complete later: its provider needs the thread to run a completion routine */
+PWSSOCKET
+WsSockBeginOverlappedCall(
+    _In_ SOCKET Handle,
+    _Out_ LPWSATHREADID *ThreadId,
+    _Out_ PINT Error);
+
 /* Lets go of the socket; the reason of a failure becomes the last error, a success clears the last error */
 INT
 WsSockEndCall(

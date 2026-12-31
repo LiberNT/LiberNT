@@ -229,19 +229,56 @@ static VOID BaseHandles(VOID)
     NothingLeft();
 }
 
+/* The code succeeds with the error of the message as its answer */
+static INT MessageAnswer;
+static INT MessageCode(SOCKET Socket, PVOID Request, DWORD Length)
+{
+    MessageAnswer = 0x5A;
+    return Ioctl(Socket, SIO_EXT_SENDMSG, Request, Length, &MessageAnswer, sizeof(MessageAnswer));
+}
+static INT Answered(SOCKET Socket, LPWSASENDMSG Request)
+{
+    INT Error = MessageCode(Socket, Request, sizeof(*Request));
+
+    HOST_CHECK_MSG(!Error && Returned == sizeof(MessageAnswer), "error %d, %u bytes", Error, Returned);
+    return MessageAnswer;
+}
 static VOID SendMessageCode(VOID)
 {
-    SOCKET Socket = NewSocket();
-    WSAMSG Message = { 0 };
+    SOCKET Socket = NewSocketOf(AF_INET, SOCK_DGRAM, IPPROTO_UDP, WSA_FLAG_OVERLAPPED), Stream = ConnectedSocket();
+    SOCKADDR_IN Name = Address4(0x0100007F, PEER_PORT);
+    CHAR Control[32], Data[3];
+    WSABUF Buffer = { sizeof(Data), Data };
+    WSAMSG Message = { (SOCKADDR *)&Name, sizeof(Name), &Buffer, 1, { sizeof(Control), Control } };
     WSASENDMSG Request = { 0 };
+    PAFD_SEND_INFO_UDP Info;
     DWORD Sent = 0;
 
     Sim.Transfers = TRUE;
     Request.lpNumberOfBytesSent = &Sent;
-    HOST_CHECK(Ioctl(Socket, SIO_EXT_SENDMSG, &Request, sizeof(Request) - 1, NULL, 0) == WSAEFAULT);
-    HOST_CHECK(Ioctl(Socket, SIO_EXT_SENDMSG, &Request, sizeof(Request), NULL, 0) == WSAEFAULT && !Count(IOCTL_AFD_SEND));
+    HOST_CHECK(MessageCode(Socket, &Request, sizeof(Request) - 1) == WSAEFAULT && Returned == 0);
+    HOST_CHECK(MessageCode(Socket, (PVOID)(ULONG_PTR)0x10, sizeof(Request)) == WSAEFAULT);
+    HOST_CHECK(Answered(Socket, &Request) == WSAEFAULT);
     Request.lpMsg = &Message;
-    HOST_CHECK(Ioctl(Socket, SIO_EXT_SENDMSG, &Request, sizeof(Request), NULL, 0) == NO_ERROR && Count(IOCTL_AFD_SEND) == 1);
+    HOST_CHECK(Ioctl(Socket, SIO_EXT_SENDMSG, &Request, sizeof(Request), NULL, 0) == WSAEFAULT);
+    HOST_CHECK(Ioctl(Socket, SIO_EXT_SENDMSG, &Request, sizeof(Request), &MessageAnswer, 3) == WSAEFAULT);
+    HOST_CHECK(Ioctl(Socket, SIO_EXT_SENDMSG, &Request, sizeof(Request), (PVOID)(ULONG_PTR)0x10, 4) == WSAEFAULT);
+    Request.dwFlags = MSG_PEEK;
+    HOST_CHECK(Answered(Socket, &Request) == WSAEOPNOTSUPP && !Count(IOCTL_AFD_SEND_DATAGRAM));
+
+    Request.dwFlags = 0;
+    HOST_CHECK(Answered(Socket, &Request) == NO_ERROR && Count(IOCTL_AFD_SEND_DATAGRAM) == 1);
+    Info = Find(IOCTL_AFD_SEND_DATAGRAM) ? (PAFD_SEND_INFO_UDP)Find(IOCTL_AFD_SEND_DATAGRAM)->Input : NULL;
+    HOST_CHECK(Info && Info->TdiConnection.Options == Control && Info->TdiConnection.OptionsLength == sizeof(Control));
+    HOST_CHECK(Queue(Socket, SIO_EXT_SENDMSG, &Request, sizeof(Request), &MessageAnswer, sizeof(MessageAnswer), USER_EVENT, FALSE) ==
+               NO_ERROR);
+    HOST_CHECK(Count(IOCTL_AFD_SEND_DATAGRAM) == 2 && !Sim.EventsSet && !Sim.Packets);
+    HOST_CHECK(Answered(Stream, &Request) == WSAEINVAL);
+    Message.name = NULL;
+    Message.namelen = 0;
+    HOST_CHECK(Answered(Stream, &Request) == WSAEINVAL && !Count(IOCTL_AFD_SEND));
+    HOST_CHECK(Answered(Socket, &Request) == WSAEINVAL && Count(IOCTL_AFD_SEND_DATAGRAM) == 2);
+    Close(Stream);
     Close(Socket);
     NothingLeft();
 }

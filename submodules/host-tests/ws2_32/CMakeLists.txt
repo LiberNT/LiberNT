@@ -6,3 +6,4 @@
 host_c_test(NAME ws2_32.calls SOURCE calls.c COMPONENT ws2_32)
 host_c_test(NAME ws2_32.socket SOURCE socket.c COMPONENT ws2_32)
 host_c_test(NAME ws2_32.select SOURCE select.c COMPONENT ws2_32)
+host_c_test(NAME ws2_32.transfer SOURCE transfer.c COMPONENT ws2_32)

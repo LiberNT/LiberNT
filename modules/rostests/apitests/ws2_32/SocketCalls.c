@@ -86,6 +86,144 @@ LastErrors(VOID)
     WSACloseEvent(Event);
 }
 
+/* The same for the calls with an address, with a buffer array and for the end of one direction */
+static VOID
+TransferLastErrors(VOID)
+{
+    struct sockaddr_in Name, Peer;
+    SOCKET Receiver = socket(AF_INET, SOCK_DGRAM, 0), Sender = socket(AF_INET, SOCK_DGRAM, 0), Listener, Client, Server;
+    CHAR Data[8] = "abc";
+    WSABUF Buffer = { 3, Data };
+    DWORD Bytes = 0, Flags = 0;
+    int Length = sizeof(Peer);
+
+    BindLoopback(Receiver, &Name);
+    LAST_ERROR(0, sendto(Sender, Data, 3, 0, (struct sockaddr *)&Name, sizeof(Name)) != 3);
+    LAST_ERROR(0, recvfrom(Receiver, Data, 8, 0, (struct sockaddr *)&Peer, &Length) != 3);
+    LAST_ERROR(0, WSASendTo(Sender, &Buffer, 1, &Bytes, 0, (struct sockaddr *)&Name, sizeof(Name), NULL, NULL));
+    LAST_ERROR(0, WSARecvFrom(Receiver, &Buffer, 1, &Bytes, &Flags, NULL, NULL, NULL, NULL));
+    ok(Bytes == 3 && Flags == 0, "%lu bytes, flags %#lx\n", Bytes, Flags);
+    LAST_ERROR(0, WSAIoctl(Receiver, FIONREAD, NULL, 0, &Flags, sizeof(Flags), &Bytes, NULL, NULL));
+
+    /* A message that does not fit is an error of the calls that cannot return the flags */
+    sendto(Sender, "abcdef", 6, 0, (struct sockaddr *)&Name, sizeof(Name));
+    CHECK(WSAEMSGSIZE, recv(Receiver, Data, 2, 0) < 0);
+    sendto(Sender, "abcdef", 6, 0, (struct sockaddr *)&Name, sizeof(Name));
+    CHECK(WSAEMSGSIZE, recvfrom(Receiver, Data, 2, 0, NULL, NULL) < 0);
+    closesocket(Receiver);
+    closesocket(Sender);
+
+    Listener = LoopbackListener(&Name);
+    Client = ConnectLoopback(&Name);
+    Server = accept(Listener, NULL, NULL);
+    LAST_ERROR(0, WSASend(Client, &Buffer, 1, &Bytes, 0, NULL, NULL));
+    LAST_ERROR(0, WSASendDisconnect(Client, NULL));
+    LAST_ERROR(0, WSARecvDisconnect(Client, NULL));
+    CHECK(WSAESHUTDOWN, send(Client, Data, 1, 0) < 0);
+    CHECK(WSAESHUTDOWN, recv(Client, Data, 1, 0) < 0);
+    CHECK(WSAENOTCONN, WSASendDisconnect(Listener, NULL));
+    CHECK(WSAENOTCONN, WSARecvDisconnect(Listener, NULL));
+    CHECK(WSAENOTSOCK, WSASendDisconnect(0x4444, NULL));
+    CHECK(WSAENOTSOCK, WSARecvDisconnect(0x4444, NULL));
+    closesocket(Server);
+    closesocket(Client);
+    closesocket(Listener);
+}
+
+static VOID
+ControlCodes(VOID)
+{
+    SOCKET Socket = socket(AF_INET, SOCK_DGRAM, 0);
+    WSAEVENT Event = WSACreateEvent();
+    WSANETWORKEVENTS Events;
+    DWORD Bytes, Value;
+    u_long Off = 0;
+
+    CHECK(WSAEFAULT, ioctlsocket(Socket, FIONBIO, NULL));
+    CHECK(WSAEFAULT, ioctlsocket(Socket, FIONBIO, BAD));
+    CHECK(WSAEFAULT, ioctlsocket(Socket, FIONREAD, NULL));
+    CHECK(WSAEFAULT, ioctlsocket(Socket, FIONREAD, BAD));
+    CHECK(WSAEOPNOTSUPP, ioctlsocket(Socket, 0x1234, &Off));
+    CHECK(WSAENOTSOCK, ioctlsocket(0x4444, FIONBIO, &Off));
+    CHECK(WSAENOTSOCK, ioctlsocket(0, FIONBIO, &Off));
+    CHECK(WSAEFAULT, WSAIoctl(Socket, FIONREAD, NULL, 0, &Value, sizeof(Value), NULL, NULL, NULL));
+    CHECK(WSAEFAULT, WSAIoctl(Socket, FIONREAD, NULL, 0, &Value, sizeof(Value), BAD, NULL, NULL));
+    CHECK(NO_ERROR, WSAIoctl(Socket, FIONREAD, NULL, 0, &Value, sizeof(Value), &Bytes, NULL, NULL));
+
+    CHECK(NO_ERROR, WSAEventSelect(Socket, Event, FD_READ));
+    CHECK(WSAEINVAL, ioctlsocket(Socket, FIONBIO, &Off));
+    LAST_ERROR(0, WSAEnumNetworkEvents(Socket, NULL, &Events));
+    CHECK(WSAEINVAL, WSAEnumNetworkEvents(Socket, NULL, NULL));
+    CHECK(WSAEFAULT, WSAEnumNetworkEvents(Socket, NULL, BAD));
+    CHECK(WSAENOTSOCK, WSAEnumNetworkEvents(0x4444, Event, &Events));
+    CHECK(NO_ERROR, WSAEventSelect(Socket, NULL, 0));
+    CHECK(NO_ERROR, ioctlsocket(Socket, FIONBIO, &Off));
+    closesocket(Socket);
+    WSACloseEvent(Event);
+}
+
+/* These functions are the ones of the system, but for the error of a bad handle */
+static VOID
+EventObjects(VOID)
+{
+    WSAEVENT Event = WSACreateEvent(), Many[WSA_MAXIMUM_WAIT_EVENTS + 1];
+    DWORD Flags = 77, i;
+
+    ok(Event != WSA_INVALID_EVENT, "WSACreateEvent failed: %d\n", WSAGetLastError());
+    ok(GetHandleInformation(Event, &Flags) && Flags == 0, "handle flags %#lx\n", Flags);
+    ok(WSAWaitForMultipleEvents(1, &Event, FALSE, 0, FALSE) == WSA_WAIT_TIMEOUT, "a new event is set\n");
+    ok(WSASetEvent(Event), "WSASetEvent failed\n");
+    ok(WSAWaitForMultipleEvents(1, &Event, FALSE, 0, FALSE) == WSA_WAIT_EVENT_0, "the event is not set\n");
+    ok(WSAWaitForMultipleEvents(1, &Event, FALSE, 0, FALSE) == WSA_WAIT_EVENT_0, "a wait resets the event\n");
+    ok(WSAResetEvent(Event), "WSAResetEvent failed\n");
+    ok(WSAWaitForMultipleEvents(1, &Event, FALSE, 0, FALSE) == WSA_WAIT_TIMEOUT, "the event is still set\n");
+    for (i = 0; i < ARRAYSIZE(Many); i++)
+        Many[i] = Event;
+    CHECK(ERROR_INVALID_PARAMETER, WSAWaitForMultipleEvents(ARRAYSIZE(Many), Many, FALSE, 0, FALSE) == WSA_WAIT_FAILED);
+    CHECK(ERROR_INVALID_PARAMETER, WSAWaitForMultipleEvents(0, Many, FALSE, 0, FALSE) == WSA_WAIT_FAILED);
+    LAST_ERROR(77, !WSACloseEvent(Event));
+    CHECK(WSA_INVALID_HANDLE, !WSACloseEvent(Event));
+    CHECK(WSA_INVALID_HANDLE, !WSACloseEvent(NULL));
+    CHECK(WSA_INVALID_HANDLE, !WSASetEvent(Event));
+    CHECK(WSA_INVALID_HANDLE, !WSAResetEvent(Event));
+    CHECK(WSA_INVALID_HANDLE, WSAWaitForMultipleEvents(1, &Event, FALSE, 0, FALSE) == WSA_WAIT_FAILED);
+}
+
+/* Handles that the library did not make or did not close */
+static VOID
+OutsideHandles(VOID)
+{
+    SOCKET Socket = socket(AF_INET, SOCK_DGRAM, 0), Next, Copy = INVALID_SOCKET;
+    HANDLE Event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    int Type = 0, Length = sizeof(Type);
+    u_long On = 1;
+
+    CloseHandle((HANDLE)Socket);
+    CHECK(WSAENOTSOCK, send(Socket, "x", 1, 0) < 0);
+    CHECK(NO_ERROR, closesocket(Socket));
+    CHECK(WSAENOTSOCK, closesocket(Socket));
+
+    Socket = socket(AF_INET, SOCK_DGRAM, 0);
+    CloseHandle((HANDLE)Socket);
+    Next = socket(AF_INET, SOCK_STREAM, 0);
+    CHECK(NO_ERROR, getsockopt(Next, SOL_SOCKET, SO_TYPE, (char *)&Type, &Length));
+    ok(Type == SOCK_STREAM, "type %d, handles %p and %p\n", Type, (PVOID)Socket, (PVOID)Next);
+    CHECK(NO_ERROR, closesocket(Next));
+    CHECK(WSAENOTSOCK, closesocket(Next));
+
+    CHECK(WSAENOTSOCK, send((SOCKET)Event, "x", 1, 0) < 0);
+    CHECK(WSAENOTSOCK, ioctlsocket((SOCKET)Event, FIONBIO, &On));
+    CHECK(WSAENOTSOCK, closesocket((SOCKET)Event));
+    ok(CloseHandle(Event), "the event was closed\n");
+
+    Socket = socket(AF_INET, SOCK_DGRAM, 0);
+    DuplicateHandle(GetCurrentProcess(), (HANDLE)Socket, GetCurrentProcess(), (HANDLE *)&Copy, 0, FALSE, DUPLICATE_SAME_ACCESS);
+    CHECK(NO_ERROR, ioctlsocket(Copy, FIONBIO, &On));
+    CHECK(NO_ERROR, closesocket(Copy));
+    CHECK(WSAENOTSOCK, closesocket(Copy));
+    CHECK(NO_ERROR, closesocket(Socket));
+}
+
 static VOID
 OpenType(VOID)
 {
@@ -188,6 +326,10 @@ START_TEST(SocketCalls)
 
     ok(WSAStartup(MAKEWORD(2, 2), &Data) == 0, "WSAStartup failed\n");
     LastErrors();
+    TransferLastErrors();
+    ControlCodes();
+    EventObjects();
+    OutsideHandles();
     OpenType();
     ProtocolInfos();
     RaisingBind();

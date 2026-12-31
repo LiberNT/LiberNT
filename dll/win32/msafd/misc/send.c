@@ -192,8 +192,8 @@ WSPSendTo(
     return MsafdReturn(SendDatagram(Socket, &Message, Sent, Overlapped, Routine), lpErrno);
 }
 
-static INT
-SendSocketMessage(
+INT
+MsafdSendMessage(
     _In_ SOCKET Handle,
     _In_ const WSAMSG *Message,
     _In_ DWORD Flags,
@@ -231,5 +231,5 @@ WSPSendMsg(
     LPWSAOVERLAPPED Overlapped,
     LPWSAOVERLAPPED_COMPLETION_ROUTINE Routine)
 {
-    return MsafdReturnLastError(SendSocketMessage(Handle, Message, Flags, Sent, Overlapped, Routine));
+    return MsafdReturnLastError(MsafdSendMessage(Handle, Message, Flags, Sent, Overlapped, Routine));
 }

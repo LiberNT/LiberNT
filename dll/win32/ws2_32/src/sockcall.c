@@ -7,14 +7,13 @@
 
 #include "sockcall.h"
 
-PWSSOCKET
-WsSockBeginCall(
+static PWSSOCKET
+HoldSocket(
     _In_ SOCKET Handle,
-    _Out_ PINT Error)
+    _Inout_ PINT Error)
 {
     PWSSOCKET Socket;
 
-    *Error = WsQuickProlog();
     if (*Error != NO_ERROR)
         return NULL;
 
@@ -22,6 +21,25 @@ WsSockBeginCall(
     if (!Socket)
         *Error = WSAENOTSOCK;
     return Socket;
+}
+
+PWSSOCKET
+WsSockBeginCall(
+    _In_ SOCKET Handle,
+    _Out_ PINT Error)
+{
+    *Error = WsQuickProlog();
+    return HoldSocket(Handle, Error);
+}
+
+PWSSOCKET
+WsSockBeginOverlappedCall(
+    _In_ SOCKET Handle,
+    _Out_ LPWSATHREADID *ThreadId,
+    _Out_ PINT Error)
+{
+    *Error = WsQuickPrologTid(ThreadId);
+    return HoldSocket(Handle, Error);
 }
 
 INT

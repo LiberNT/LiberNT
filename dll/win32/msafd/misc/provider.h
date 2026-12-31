@@ -140,6 +140,16 @@ INT
 MsafdTransfer(
     _Inout_ PMSAFD_TRANSFER Transfer);
 
+/* send.c */
+INT
+MsafdSendMessage(
+    _In_ SOCKET Handle,
+    _In_ const WSAMSG *Message,
+    _In_ DWORD Flags,
+    _Out_opt_ LPDWORD Sent,
+    _Inout_opt_ LPWSAOVERLAPPED Overlapped,
+    _In_opt_ LPWSAOVERLAPPED_COMPLETION_ROUTINE Routine);
+
 /* event.c */
 ULONG
 MsafdPolledEvents(

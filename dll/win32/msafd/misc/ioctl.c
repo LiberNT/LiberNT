@@ -18,7 +18,6 @@ typedef struct _IOCTL_REQUEST
     DWORD Returned;
     LPWSAOVERLAPPED Overlapped;
     LPWSAOVERLAPPED_COMPLETION_ROUTINE Routine;
-    LPWSATHREADID Thread;
     /* The request ended here, so an overlapped one still has to complete */
     BOOL NeedsCompletion;
 } IOCTL_REQUEST, *PIOCTL_REQUEST;
@@ -217,14 +216,14 @@ GetExtensionTable(
     return IsEqualGUID(&Id, &RegisteredIo) ? WSAEOPNOTSUPP : WSAEINVAL;
 }
 
+/* The code succeeds with the error of the message as its answer, so there has to be room for it before anything is sent */
 static INT
 SendMessageRequest(
     _In_ PSOCKET_INFORMATION Socket,
-    _In_ PIOCTL_REQUEST Request)
+    _Inout_ PIOCTL_REQUEST Request)
 {
+    INT Error, Answer = NO_ERROR;
     WSASENDMSG Send;
-    WSAMSG Message;
-    INT Error;
 
     /* The request inside carries its own overlapped structure */
     Request->NeedsCompletion = FALSE;
@@ -232,13 +231,12 @@ SendMessageRequest(
         return WSAEFAULT;
     Error = MsafdCopy(&Send, Request->Input, sizeof(Send));
     if (Error == NO_ERROR)
-        Error = Send.lpMsg ? MsafdCopy(&Message, Send.lpMsg, sizeof(Message)) : WSAEFAULT;
+        Error = ReturnAnswer(Request, &Answer, sizeof(Answer));
     if (Error != NO_ERROR)
         return Error;
-    if (WSPSendTo(Socket->Handle, Message.lpBuffers, Message.dwBufferCount, Send.lpNumberOfBytesSent, Send.dwFlags, Message.name,
-                  Message.namelen, Send.lpOverlapped, Send.lpCompletionRoutine, Request->Thread, &Error) != SOCKET_ERROR)
-        return NO_ERROR;
-    return Error;
+    Answer = MsafdSendMessage(Socket->Handle, Send.lpMsg, Send.dwFlags, Send.lpNumberOfBytesSent, Send.lpOverlapped,
+                              Send.lpCompletionRoutine);
+    return ReturnAnswer(Request, &Answer, sizeof(Answer));
 }
 
 /* There is no other provider below this one */
@@ -395,11 +393,12 @@ WSPIoctl(
     _Out_ LPINT lpErrno)
 {
     IOCTL_REQUEST Request = { dwIoControlCode, lpvInBuffer, cbInBuffer, lpvOutBuffer, cbOutBuffer, 0, lpOverlapped,
-                              lpCompletionRoutine, lpThreadId, TRUE };
+                              lpCompletionRoutine, TRUE };
     PSOCKET_INFORMATION Socket = GetSocketStructure(Handle);
     MSAFD_CALL Call;
     INT Error;
 
+    UNREFERENCED_PARAMETER(lpThreadId);
     if (!Socket)
         return MsafdReturn(WSAENOTSOCK, lpErrno);
     if (!lpcbBytesReturned)
@@ -410,7 +409,8 @@ WSPIoctl(
 
     Error = Control(&Call, Socket, &Request);
     MsafdEndCall(&Call);
-    *lpcbBytesReturned = Request.Returned;
+    if (MsafdCopy(lpcbBytesReturned, &Request.Returned, sizeof(Request.Returned)) != NO_ERROR && Error == NO_ERROR)
+        Error = WSAEFAULT;
     if (Error == NO_ERROR && lpOverlapped && Request.NeedsCompletion && (Socket->SharedData->CreateFlags & WSA_FLAG_OVERLAPPED))
         Error = CompleteRequest(Socket, &Request);
     return MsafdReturn(Error, lpErrno);

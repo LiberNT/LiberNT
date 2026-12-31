@@ -1,131 +1,80 @@
 /*
- * COPYRIGHT:   See COPYING in the top level directory
- * PROJECT:     ReactOS WinSock 2 API
- * FILE:        dll/win32/ws2_32/src/event.c
- * PURPOSE:     Socket Events
- * PROGRAMMER:  Alex Ionescu (alex@relsoft.net)
+ * PROJECT:     LiberNT Windows Sockets 2 API
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Event objects and the network events of a socket
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-/* INCLUDES ******************************************************************/
+#include "sockcall.h"
 
-#include <ws2_32.h>
-
-#define NDEBUG
-#include <debug.h>
-
-/* FUNCTIONS *****************************************************************/
-
-/*
- * @implemented
- */
-BOOL
-WSAAPI
-WSACloseEvent(IN WSAEVENT hEvent)
-{
-    BOOL Success;
-
-    /* Let the OS handle it */
-    Success = CloseHandle(hEvent);
-
-    /* We need a special WSA return error */
-    if (!Success) WSASetLastError(WSA_INVALID_HANDLE);
-
-    /* Return the Win32 Error */
-    return Success;
-}
-
-/*
- * @implemented
- */
 WSAEVENT
 WSAAPI
 WSACreateEvent(VOID)
 {
-    /* CreateEventW can only return the Event or 0 (WSA_INVALID_EVENT) */
     return CreateEventW(NULL, TRUE, FALSE, NULL);
 }
 
-/*
- * @implemented
- */
+/* A handle that is not open raises an exception in a process with a debugger */
 BOOL
 WSAAPI
-WSAResetEvent(IN WSAEVENT hEvent)
+WSACloseEvent(
+    _In_ WSAEVENT hEvent)
 {
-    /* Call Win32 */
-    return ResetEvent(hEvent);
+    BOOL Closed;
+
+    _SEH2_TRY
+    {
+        Closed = CloseHandle(hEvent);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Closed = FALSE;
+    }
+    _SEH2_END;
+    if (!Closed)
+        SetLastError(WSA_INVALID_HANDLE);
+    return Closed;
 }
 
-/*
- * @implemented
- */
 BOOL
 WSAAPI
-WSASetEvent(IN WSAEVENT hEvent)
+WSASetEvent(
+    _In_ WSAEVENT hEvent)
 {
-    /* Call Win32 */
     return SetEvent(hEvent);
 }
 
-/*
- * @implemented
- */
+BOOL
+WSAAPI
+WSAResetEvent(
+    _In_ WSAEVENT hEvent)
+{
+    return ResetEvent(hEvent);
+}
+
 DWORD
 WSAAPI
-WSAWaitForMultipleEvents(IN DWORD cEvents,
-                         IN CONST WSAEVENT FAR* lphEvents,
-                         IN BOOL fWaitAll,
-                         IN DWORD dwTimeout,
-                         IN BOOL fAlertable)
+WSAWaitForMultipleEvents(
+    _In_ DWORD cEvents,
+    _In_reads_(cEvents) const WSAEVENT *lphEvents,
+    _In_ BOOL fWaitAll,
+    _In_ DWORD dwTimeout,
+    _In_ BOOL fAlertable)
 {
-    /* Call Win32 */
-    return WaitForMultipleObjectsEx(cEvents,
-                                    lphEvents,
-                                    fWaitAll,
-                                    dwTimeout,
-                                    fAlertable);
+    return WaitForMultipleObjectsEx(cEvents, lphEvents, fWaitAll, dwTimeout, fAlertable);
 }
 
-/*
- * @implemented
- */
 INT
 WSAAPI
-WSAEnumNetworkEvents(IN SOCKET s,
-                     IN WSAEVENT hEventObject,
-                     OUT LPWSANETWORKEVENTS lpNetworkEvents)
+WSAEnumNetworkEvents(
+    _In_ SOCKET s,
+    _In_opt_ WSAEVENT hEventObject,
+    _Out_ LPWSANETWORKEVENTS lpNetworkEvents)
 {
-    PWSSOCKET Socket;
-    INT Status;
-    INT ErrorCode;
-    DPRINT("WSAEnumNetworkEvents: %lx\n", s);
+    INT Error, Result = SOCKET_ERROR;
+    PWSSOCKET Socket = WsSockBeginCall(s, &Error);
 
-    /* Check for WSAStartup */
-    if ((ErrorCode = WsQuickProlog()) == ERROR_SUCCESS)
-    {
-        /* Get the Socket Context */
-        if ((Socket = WsSockGetSocket(s)))
-        {
-            /* Make the call */
-            Status = Socket->Provider->Service.lpWSPEnumNetworkEvents(s,
-                                                              hEventObject,
-                                                              lpNetworkEvents,
-                                                              &ErrorCode);
-            /* Deference the Socket Context */
-            WsSockDereference(Socket);
-
-            /* Return Provider Value */
-            if (Status == ERROR_SUCCESS) return Status;
-        }
-        else
-        {
-            /* No Socket Context Found */
-            ErrorCode = WSAENOTSOCK;
-        }
-    }
-
-    /* Return with an Error */
-    SetLastError(ErrorCode);
-    return SOCKET_ERROR;
+    if (Socket)
+        Result = Socket->Provider->Service.lpWSPEnumNetworkEvents(s, hEventObject, lpNetworkEvents, &Error);
+    return WsSockEndCall(Socket, Result != NO_ERROR, Error);
 }
-

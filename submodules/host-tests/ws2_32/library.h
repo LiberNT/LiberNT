@@ -38,6 +38,7 @@
 #undef u_long
 
 #include <ws2_32.h>
+#include <mswsock.h>
 #include <tdi.h>
 #include <afd/shared.h>
 #include "submodules/host-tests/ws2_32/units.h"
@@ -52,7 +53,8 @@
 typedef enum
 {
     NoCall, AcceptCall, AsyncSelectCall, BindCall, CloseCall, ConnectCall, EventSelectCall, GetNameCall, GetPeerCall, GetOptionCall,
-    JoinCall, ListenCall, ResultCall, SelectCall, SetOptionCall, ShutdownCall, SocketCall, CALLS
+    JoinCall, ListenCall, ResultCall, SelectCall, SetOptionCall, ShutdownCall, SocketCall, SendCall, SendToCall, ReceiveCall,
+    ReceiveFromCall, EndSendCall, EndReceiveCall, NetworkEventsCall, ControlCall, CALLS
 } CALL_KIND;
 
 static struct
@@ -66,8 +68,16 @@ static struct
     LONG References;
     DWORD OpenType;
     SOCKET Handle;
-    const void *Pointers[4];
+    const void *Pointers[6];
     LONG Numbers[4];
+    WSABUF Buffer;
+    LPWSATHREADID ThreadId;
+    BOOL NewThread;
+    DWORD Moved, Flags;
+    SOCKET Base;
+    INT BaseError, MessageError;
+    WSASENDMSG Message;
+    ULONG Messages;
     WSAPROTOCOL_INFOW *Info;
     INT Result, Error, NextResult, NextError;
     SOCKET NewHandle;
@@ -102,7 +112,18 @@ DWORD GlobalTlsIndex;
 ULONG __cdecl DbgPrint(PCSTR Format, ...) { return 0; }
 VOID WINAPI SetLastError(DWORD Error) { Lib.LastError = Error; }
 DWORD WINAPI GetLastError(VOID) { return Lib.LastError; }
-PVOID WINAPI TlsGetValue(DWORD Index) { return &Thread; }
+VOID WSAAPI WSASetLastError(INT Error) { Lib.LastError = Error; }
+/* A look at the values of the thread clears the last error */
+PVOID WINAPI TlsGetValue(DWORD Index)
+{
+    Lib.LastError = 0;
+    return &Thread;
+}
+LPWSATHREADID WSAAPI WsThreadGetThreadId(PWSPROCESS Owner)
+{
+    Lib.LastError = 0;
+    return Lib.NewThread ? NULL : &Thread.WahThreadId;
+}
 BOOL WINAPI GetHandleInformation(HANDLE Handle, LPDWORD Flags) { return FALSE; }
 PVOID WINAPI HeapAlloc(HANDLE Heap, DWORD Flags, SIZE_T Size)
 {
@@ -141,8 +162,16 @@ PWAH_HANDLE WINAPI WahReferenceContextByHandle(PWAH_HANDLE_TABLE Table, HANDLE H
 }
 PWAH_HANDLE WINAPI WahInsertHandleContext(PWAH_HANDLE_TABLE Table, PWAH_HANDLE Socket)
 {
+    PWAH_HANDLE Old;
+    PWSSOCKET *Slot;
     ULONG i;
 
+    if ((Slot = SlotOf(((PWSSOCKET)Socket)->Handle)))
+    {
+        Old = (PWAH_HANDLE)*Slot;
+        *Slot = (PWSSOCKET)Socket;
+        return Old;
+    }
     for (i = 0; i < MAX_SOCKETS && !Lib.TableFull; i++)
     {
         if (!Lib.Table[i])
@@ -164,8 +193,17 @@ DWORD WINAPI WahRemoveHandleContext(PWAH_HANDLE_TABLE Table, PWAH_HANDLE Socket)
 }
 
 INT WSAAPI WsSlowProlog(VOID) { return WSANOTINITIALISED; }
+INT WSAAPI WsSlowPrologTid(LPWSATHREADID *ThreadId)
+{
+    Lib.NewThread = FALSE;
+    if (!CurrentWsProcess)
+        return WSANOTINITIALISED;
+    *ThreadId = &Thread.WahThreadId;
+    return NO_ERROR;
+}
 INT WSAAPI WsApiProlog(PWSPROCESS *ProcessPointer, PWSTHREAD *ThreadPointer)
 {
+    Lib.LastError = 0;
     *ProcessPointer = CurrentWsProcess;
     *ThreadPointer = &Thread;
     return CurrentWsProcess ? NO_ERROR : WSANOTINITIALISED;
@@ -246,8 +284,7 @@ static INT Answer(LPINT ErrorPointer)
 
     if (Lib.Raise)
         *(volatile char *)BAD = 0;
-    if (Result)
-        *ErrorPointer = Lib.Error;
+    *ErrorPointer = Result ? Lib.Error : 0x5A5A;
     Lib.Result = Lib.NextResult;
     Lib.Error = Lib.NextError;
     return Result;
@@ -373,6 +410,113 @@ static INT WSPAPI FakeSelect(INT Count, fd_set *Read, fd_set *Write, fd_set *Exc
     Note(SelectCall, FIRST, Read, Write, Except, Timeout);
     return Answer(ErrorPointer);
 }
+static INT Transfer(CALL_KIND Kind, SOCKET s, LPWSABUF Buffers, DWORD Count, LPDWORD Moved, const void *Name, const void *Overlapped,
+                    const void *Routine, LPWSATHREADID ThreadId, LPINT ErrorPointer)
+{
+    INT Result;
+
+    Note(Kind, s, Buffers, Moved, Name, Overlapped);
+    Lib.Pointers[4] = Routine;
+    Lib.Numbers[0] = Count;
+    Lib.ThreadId = ThreadId;
+    if (Buffers && Buffers != BAD)
+        Lib.Buffer = *Buffers;
+    Result = Answer(ErrorPointer);
+    if (!Result && Moved && Moved != BAD)
+        *Moved = Lib.Moved;
+    return Result;
+}
+static INT WSPAPI FakeSend(SOCKET s, LPWSABUF Buffers, DWORD Count, LPDWORD Moved, DWORD Flags, LPWSAOVERLAPPED Overlapped,
+                           LPWSAOVERLAPPED_COMPLETION_ROUTINE Routine, LPWSATHREADID ThreadId, LPINT ErrorPointer)
+{
+    Lib.Numbers[1] = Flags;
+    return Transfer(SendCall, s, Buffers, Count, Moved, NULL, Overlapped, (PVOID)Routine, ThreadId, ErrorPointer);
+}
+static INT WSPAPI FakeSendTo(SOCKET s, LPWSABUF Buffers, DWORD Count, LPDWORD Moved, DWORD Flags, const struct sockaddr *Name, INT Length,
+                             LPWSAOVERLAPPED Overlapped, LPWSAOVERLAPPED_COMPLETION_ROUTINE Routine, LPWSATHREADID ThreadId,
+                             LPINT ErrorPointer)
+{
+    Lib.Numbers[1] = Flags;
+    Lib.Numbers[2] = Length;
+    return Transfer(SendToCall, s, Buffers, Count, Moved, Name, Overlapped, (PVOID)Routine, ThreadId, ErrorPointer);
+}
+static VOID ExchangeFlags(LPDWORD Flags)
+{
+    Lib.Pointers[5] = Flags;
+    if (!Flags || Flags == BAD)
+        return;
+    Lib.Numbers[1] = *Flags;
+    *Flags = Lib.Flags;
+}
+static INT WSPAPI FakeReceive(SOCKET s, LPWSABUF Buffers, DWORD Count, LPDWORD Moved, LPDWORD Flags, LPWSAOVERLAPPED Overlapped,
+                              LPWSAOVERLAPPED_COMPLETION_ROUTINE Routine, LPWSATHREADID ThreadId, LPINT ErrorPointer)
+{
+    ExchangeFlags(Flags);
+    return Transfer(ReceiveCall, s, Buffers, Count, Moved, NULL, Overlapped, (PVOID)Routine, ThreadId, ErrorPointer);
+}
+static INT WSPAPI FakeReceiveFrom(SOCKET s, LPWSABUF Buffers, DWORD Count, LPDWORD Moved, LPDWORD Flags, struct sockaddr *Name, LPINT Length,
+                                  LPWSAOVERLAPPED Overlapped, LPWSAOVERLAPPED_COMPLETION_ROUTINE Routine, LPWSATHREADID ThreadId,
+                                  LPINT ErrorPointer)
+{
+    ExchangeFlags(Flags);
+    Lib.Numbers[2] = Length && Length != BAD ? *Length : -1;
+    return Transfer(ReceiveFromCall, s, Buffers, Count, Moved, Name, Overlapped, (PVOID)Routine, ThreadId, ErrorPointer);
+}
+static INT WSPAPI FakeEndSend(SOCKET s, LPWSABUF Data, LPINT ErrorPointer)
+{
+    Note(EndSendCall, s, Data, NULL, NULL, NULL);
+    return Answer(ErrorPointer);
+}
+static INT WSPAPI FakeEndReceive(SOCKET s, LPWSABUF Data, LPINT ErrorPointer)
+{
+    Note(EndReceiveCall, s, Data, NULL, NULL, NULL);
+    return Answer(ErrorPointer);
+}
+static INT WSPAPI FakeNetworkEvents(SOCKET s, WSAEVENT Event, LPWSANETWORKEVENTS Events, LPINT ErrorPointer)
+{
+    Note(NetworkEventsCall, s, Event, Events, NULL, NULL);
+    return Answer(ErrorPointer);
+}
+
+/* A message is sent on the handle of the lowest provider; its error is the output of a code that succeeds */
+static INT WSPAPI FakeControl(SOCKET s, DWORD Code, LPVOID Input, DWORD InputLength, LPVOID Output, DWORD OutputLength, LPDWORD Returned,
+                              LPWSAOVERLAPPED Overlapped, LPWSAOVERLAPPED_COMPLETION_ROUTINE Routine, LPWSATHREADID ThreadId,
+                              LPINT ErrorPointer)
+{
+    INT Error;
+
+    Note(ControlCall, s, Input, Output, Returned, Overlapped);
+    Lib.Pointers[4] = (PVOID)Routine;
+    Lib.Numbers[0] = Code;
+    Lib.Numbers[1] = InputLength;
+    Lib.Numbers[2] = OutputLength;
+    Lib.ThreadId = ThreadId;
+    if (Code == SIO_BSP_HANDLE)
+    {
+        HOST_CHECK(!Input && !InputLength && OutputLength == sizeof(SOCKET) && Returned && !Overlapped && !Routine);
+        *(SOCKET *)Output = Lib.Base;
+        *ErrorPointer = Lib.BaseError;
+        return Lib.BaseError ? SOCKET_ERROR : 0;
+    }
+    if (Code == SIO_EXT_SENDMSG)
+    {
+        HOST_CHECK(InputLength == sizeof(WSASENDMSG) && Output && OutputLength == sizeof(INT) && Returned && !Overlapped && !Routine);
+        Lib.Message = *(LPWSASENDMSG)Input;
+        Lib.Messages++;
+        Error = Lib.MessageError;
+        if (Output)
+        {
+            *(INT *)Output = Error;
+            Error = NO_ERROR;
+        }
+        if (Error)
+        {
+            *ErrorPointer = Error;
+            return SOCKET_ERROR;
+        }
+    }
+    return Answer(ErrorPointer);
+}
 
 /* The driver answers a poll with the events of the test that were asked for */
 NTSTATUS NTAPI NtCreateEvent(PHANDLE Event, ACCESS_MASK Access, POBJECT_ATTRIBUTES Attributes, EVENT_TYPE Type, BOOLEAN State)
@@ -454,7 +598,9 @@ static VOID Prepare(VOID)
         .lpWSPConnect = FakeConnect, .lpWSPEventSelect = FakeEventSelect, .lpWSPGetOverlappedResult = FakeResult,
         .lpWSPGetPeerName = FakeGetPeer, .lpWSPGetSockName = FakeGetName, .lpWSPGetSockOpt = FakeGetOption,
         .lpWSPJoinLeaf = FakeJoin, .lpWSPListen = FakeListen, .lpWSPSelect = FakeSelect, .lpWSPSetSockOpt = FakeSetOption,
-        .lpWSPShutdown = FakeShutdown, .lpWSPSocket = FakeSocket,
+        .lpWSPShutdown = FakeShutdown, .lpWSPSocket = FakeSocket, .lpWSPSend = FakeSend, .lpWSPSendTo = FakeSendTo,
+        .lpWSPRecv = FakeReceive, .lpWSPRecvFrom = FakeReceiveFrom, .lpWSPSendDisconnect = FakeEndSend,
+        .lpWSPRecvDisconnect = FakeEndReceive, .lpWSPEnumNetworkEvents = FakeNetworkEvents, .lpWSPIoctl = FakeControl,
     };
 
     Provider.Service = Table;
@@ -471,6 +617,8 @@ static VOID Prepare(VOID)
     Entries[1].ProtocolInfo.iProtocol = IPPROTO_UDP;
     Entries[1].ProtocolInfo.szProtocol[0] = 'u';
     Lib.NewHandle = NEW_SOCKET;
+    Lib.Base = FIRST;
+    Lib.Moved = 3;
     Add(FIRST, TRUE);
     Add(SECOND, TRUE);
 }

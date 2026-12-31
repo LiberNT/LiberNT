@@ -11,6 +11,7 @@ static SOCKADDR_IN Name = { AF_INET };
 static INT Length = sizeof(Name);
 static DWORD Value;
 static WSAOVERLAPPED Overlapped;
+static WSABUF Buffer = { 3, "abc" };
 
 typedef struct { const char *Name; CALL_KIND Kind; INT (*Call)(SOCKET Handle); } SIMPLE_CALL;
 
@@ -25,6 +26,20 @@ static INT CallGet(SOCKET s) { INT Size = 4; return getsockopt(s, SOL_SOCKET, SO
 static INT CallSet(SOCKET s) { return setsockopt(s, SOL_SOCKET, SO_BROADCAST, (CHAR *)&Value, 4); }
 static INT CallAsync(SOCKET s) { return WSAAsyncSelect(s, (HWND)0x77, 0x400, FD_READ); }
 static INT CallEvent(SOCKET s) { return WSAEventSelect(s, (WSAEVENT)0x88, FD_READ); }
+static INT Moved(INT Count) { return Count == 3 ? 0 : Count; }
+static INT CallSend(SOCKET s) { return Moved(send(s, "abc", 3, 0)); }
+static INT CallSendTo(SOCKET s) { return Moved(sendto(s, "abc", 3, 0, (SOCKADDR *)&Name, sizeof(Name))); }
+static INT CallReceive(SOCKET s) { return Moved(recv(s, (CHAR *)&Value, 4, 0)); }
+static INT CallReceiveFrom(SOCKET s) { return Moved(recvfrom(s, (CHAR *)&Value, 4, 0, NULL, NULL)); }
+static INT CallWsaSend(SOCKET s) { return WSASend(s, &Buffer, 1, &Value, 0, NULL, NULL); }
+static INT CallWsaSendTo(SOCKET s) { return WSASendTo(s, &Buffer, 1, &Value, 0, NULL, 0, NULL, NULL); }
+static INT CallWsaReceive(SOCKET s) { return WSARecv(s, &Buffer, 1, &Value, &Value, NULL, NULL); }
+static INT CallWsaReceiveFrom(SOCKET s) { return WSARecvFrom(s, &Buffer, 1, &Value, &Value, NULL, NULL, NULL, NULL); }
+static INT CallEndSend(SOCKET s) { return WSASendDisconnect(s, NULL); }
+static INT CallEndReceive(SOCKET s) { return WSARecvDisconnect(s, NULL); }
+static INT CallNetworkEvents(SOCKET s) { return WSAEnumNetworkEvents(s, NULL, NULL); }
+static INT CallControl(SOCKET s) { return ioctlsocket(s, FIONREAD, &Value); }
+static INT CallWsaControl(SOCKET s) { return WSAIoctl(s, SIO_FLUSH, NULL, 0, NULL, 0, &Value, NULL, NULL); }
 static INT CallResult(SOCKET s) { return WSAGetOverlappedResult(s, &Overlapped, &Value, FALSE, &Value) ? 0 : SOCKET_ERROR; }
 
 static const SIMPLE_CALL Simple[] =
@@ -35,6 +50,13 @@ static const SIMPLE_CALL Simple[] =
     { "getpeername", GetPeerCall, CallPeer }, { "getsockopt", GetOptionCall, CallGet },
     { "setsockopt", SetOptionCall, CallSet }, { "WSAAsyncSelect", AsyncSelectCall, CallAsync },
     { "WSAEventSelect", EventSelectCall, CallEvent }, { "WSAGetOverlappedResult", ResultCall, CallResult },
+    { "send", SendCall, CallSend }, { "sendto", SendToCall, CallSendTo },
+    { "WSASend", SendCall, CallWsaSend }, { "WSASendTo", SendToCall, CallWsaSendTo },
+    { "recv", ReceiveCall, CallReceive }, { "recvfrom", ReceiveFromCall, CallReceiveFrom },
+    { "WSARecv", ReceiveCall, CallWsaReceive }, { "WSARecvFrom", ReceiveFromCall, CallWsaReceiveFrom },
+    { "WSASendDisconnect", EndSendCall, CallEndSend }, { "WSARecvDisconnect", EndReceiveCall, CallEndReceive },
+    { "WSAEnumNetworkEvents", NetworkEventsCall, CallNetworkEvents },
+    { "ioctlsocket", ControlCall, CallControl }, { "WSAIoctl", ControlCall, CallWsaControl },
 };
 
 /* Every call asks the provider of the socket once, with the socket held */
