@@ -230,7 +230,7 @@ target_link_libraries(rtl PRIVATE pseh)
 add_pch(rtl rtl.h SOURCE)
 add_dependencies(rtl psdk asm)
 
-add_library(rtl_winedebug wine_debug.c)
+add_library(rtl_winedebug winetrace.c winetraceprint.c)
 add_dependencies(rtl_winedebug psdk)
 
 if(ARCH STREQUAL "arm64")
