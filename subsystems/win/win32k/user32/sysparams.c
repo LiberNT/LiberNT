@@ -879,7 +879,26 @@ BOOL WINAPI GetMonitorInfoW( HMONITOR monitor, LPMONITORINFO info )
     return NtUserGetMonitorInfo( monitor, info );
 }
 
-#ifdef __i386__
+#if defined(__i386__) && defined(_MSC_VER) && !defined(__clang__)
+static __declspec(naked) BOOL enum_mon_callback_wrapper( void *proc, HMONITOR monitor, HDC hdc, RECT *rect, LPARAM lparam )
+{
+    __asm
+    {
+        push ebp
+        mov ebp, esp
+        sub esp, 8
+        push [ebp+24]
+        mov ecx, [ebp+20]
+        push ecx
+        push [ebp+16]
+        push [ebp+12]
+        mov eax, [ebp+8]
+        call eax
+        leave
+        ret
+    }
+}
+#elif defined(__i386__)
 /* Some apps pass a non-stdcall callback to EnumDisplayMonitors,
  * so we need a small assembly wrapper to call it.
  */

@@ -43,7 +43,33 @@ static inline void free_buffer( void *static_buffer, void *buffer )
     if (buffer != static_buffer) HeapFree( GetProcessHeap(), 0, buffer );
 }
 
-#ifdef __i386__
+#if defined(__i386__) && defined(_MSC_VER) && !defined(__clang__)
+static __declspec(naked) LRESULT WINPROC_wrapper( WNDPROC proc, HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam )
+{
+    __asm
+    {
+        push ebp
+        mov ebp, esp
+        push edi
+        push esi
+        push ebx
+        xor edi, edi
+        sub esp, 12
+        push [ebp+24]
+        push [ebp+20]
+        push [ebp+16]
+        push [ebp+12]
+        mov eax, [ebp+8]
+        call eax
+        lea esp, [ebp-12]
+        pop ebx
+        pop esi
+        pop edi
+        leave
+        ret
+    }
+}
+#elif defined(__i386__)
 /* Some window procedures modify registers they shouldn't, or are not
  * properly declared stdcall; so we need a small assembly wrapper to
  * call them. */

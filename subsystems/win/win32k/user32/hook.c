@@ -145,7 +145,30 @@ static HHOOK set_windows_hook( INT id, HOOKPROC proc, HINSTANCE inst, DWORD tid,
     return NtUserSetWindowsHookEx( inst, &str, tid, id, proc, ansi );
 }
 
-#ifdef __i386__
+#if defined(__i386__) && defined(_MSC_VER) && !defined(__clang__)
+static __declspec(naked) LRESULT HOOKPROC_wrapper( HOOKPROC proc, INT code, WPARAM wParam, LPARAM lParam )
+{
+    __asm
+    {
+        push ebp
+        mov ebp, esp
+        push edi
+        push esi
+        push ebx
+        push [ebp+20]
+        push [ebp+16]
+        push [ebp+12]
+        mov eax, [ebp+8]
+        call eax
+        lea esp, [ebp-12]
+        pop ebx
+        pop esi
+        pop edi
+        leave
+        ret
+    }
+}
+#elif defined(__i386__)
 /* Some apps pass a non-stdcall proc to SetWindowsHookExA,
  * so we need a small assembly wrapper to call the proc.
  */
