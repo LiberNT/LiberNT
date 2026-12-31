@@ -373,7 +373,7 @@ RtlpNormalizePreferredLanguages(DWORD Flags,
     while (*Current && ValidCount < RTL_MUI_MAX_PROCESS_LANGUAGES)
     {
         ULONG Length;
-        ULONG InputLength = wcslen(Current);
+        SIZE_T InputLength = wcslen(Current);
         NTSTATUS Status;
         BOOLEAN Duplicate = FALSE;
 

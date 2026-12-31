@@ -364,7 +364,7 @@ RtlWow64GetThreadSelectorEntry(HANDLE handle,
         entry.HighWord.Bits.Type = 0x13;
         if (!NtQueryInformationThread(handle, ThreadBasicInformation, &basic, sizeof(basic), NULL))
         {
-            ULONG address = (ULONG_PTR)basic.TebBaseAddress + 0x2000;
+            ULONG address = PtrToUlong(basic.TebBaseAddress) + 0x2000;
             entry.BaseLow = address;
             entry.HighWord.Bytes.BaseMid = address >> 16;
             entry.HighWord.Bytes.BaseHi = address >> 24;

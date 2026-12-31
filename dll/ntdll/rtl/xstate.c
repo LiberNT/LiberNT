@@ -52,7 +52,7 @@ RtlpNextCompactedXStateOffset(ULONG Offset,
         Offset += Configuration->Features[FeatureId].Size;
 
     if (Configuration->AlignedFeatures & (FeatureMask << 1))
-        Offset = ALIGN_UP_BY(Offset, 64);
+        Offset = (ULONG)ALIGN_UP_BY(Offset, 64);
 
     return Offset;
 }

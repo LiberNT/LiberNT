@@ -167,7 +167,7 @@ RtlpNextCompactedOffset(ULONG Offset, ULONG64 CompactionMask, ULONG FeatureIndex
     if (CompactionMask & FeatureMask)
         Offset += SharedUserData->XState.Features[FeatureIndex].Size;
     if (SharedUserData->XState.AlignedFeatures & (FeatureMask << 1))
-        Offset = ALIGN_UP_BY(Offset, 64);
+        Offset = (ULONG)ALIGN_UP_BY(Offset, 64);
     return Offset;
 }
 

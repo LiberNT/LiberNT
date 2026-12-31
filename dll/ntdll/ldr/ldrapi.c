@@ -28,7 +28,7 @@ extern PLDR_MANIFEST_PROBER_ROUTINE LdrpManifestProberRoutine;
 /* FUNCTIONS *****************************************************************/
 
 static PVOID
-LdrpDelayRvaToAddress(PVOID BaseAddress, ULONG Rva)
+LdrpDelayRvaToAddress(PVOID BaseAddress, ULONG_PTR Rva)
 {
     return (PBYTE)BaseAddress + Rva;
 }
