@@ -144,6 +144,11 @@ static int tcpip_tcp_timer_active;
 static void
 tcpip_tcp_timer(void *arg)
 {
+#ifdef __LIBERNT__
+  const u32_t due = current_timeout_due_time;
+  u32_t late;
+#endif
+
   LWIP_UNUSED_ARG(arg);
 
   /* call TCP timer handler */
@@ -151,7 +156,13 @@ tcpip_tcp_timer(void *arg)
   /* timer still needed? */
   if (tcp_active_pcbs || tcp_tw_pcbs) {
     /* restart timer */
+#ifdef __LIBERNT__
+    /* As lwip_cyclic_timer does: a late run does not delay the ones after it */
+    late = sys_now() - due;
+    sys_timeout(late <= TCP_TMR_INTERVAL ? TCP_TMR_INTERVAL - late : TCP_TMR_INTERVAL, tcpip_tcp_timer, NULL);
+#else
     sys_timeout(TCP_TMR_INTERVAL, tcpip_tcp_timer, NULL);
+#endif
   } else {
     /* disable timer */
     tcpip_tcp_timer_active = 0;
