@@ -586,6 +586,8 @@ struct _W32K_QUEUE
     BOOLEAN AltNumpadAnsi;
     MSG LastClick;
     struct _W32K_HOOK *CurrentHook;
+    const VOID *CurrentHookData;
+    ULONG CurrentHookSize;
     PVOID CurrentRawInput;
     W32K_MENU_STATE MenuState;
     TRACKMOUSEEVENT Tracking;
@@ -963,6 +965,7 @@ BOOLEAN W32kSameDpiAwareness(_In_ PW32K_WINDOW Window, _In_ PW32K_WINDOW Other);
 NTSTATUS W32kInitializeWindows(VOID);
 VOID W32kInitializeWindowPositions(VOID);
 BOOLEAN NTAPI W32kGetDcEnumClip(_In_ HDC Handle, _Out_ PPOINT Origin, _Out_ PRECT Clip);
+BOOLEAN W32kIsDc(_In_opt_ HDC Handle);
 NTSTATUS NTAPI W32kDcPdev(_In_ HDC Handle, _Outptr_ PVOID *Pdev);
 PW32K_WINDOW W32kValidateWindow(_In_opt_ HWND Handle);
 NTSTATUS W32kCreateDesktopWindows(_Inout_ PW32K_DESKTOP Desktop);
@@ -1344,7 +1347,7 @@ BOOLEAN W32kProcessHasUIAccess(_In_ PEPROCESS Process);
 VOID W32kTooltipDismissKey(_In_ UCHAR Vk, _In_ BOOLEAN Up, _In_ BOOLEAN Repeat);
 BOOLEAN W32kIsHooked(_In_ INT Id);
 LRESULT W32kCallHooks(_In_ INT Id, _In_ INT Code, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_reads_bytes_opt_(Size) PVOID Data, _In_ ULONG Size, _Out_writes_bytes_opt_(ReplySize) PVOID Reply, _In_ ULONG ReplySize);
-VOID W32kCallWndProcHooks(_In_ INT Id, _In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN KernelLParam, _In_ BOOLEAN OtherThread, _In_ LRESULT Result);
+VOID W32kCallWndProcHooks(_In_ INT Id, _In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ SIZE_T Packed, _In_ BOOLEAN OtherThread, _In_ LRESULT Result);
 LRESULT W32kCallLowLevelHook(_In_ INT Id, _In_ WPARAM WParam, _In_reads_bytes_(Size) PVOID Data, _In_ ULONG Size);
 LRESULT W32kRunHookRequest(_In_ PVOID Object, _In_ INT Code, _In_ WPARAM WParam, _In_reads_bytes_(Size) PVOID Data, _In_ ULONG Size);
 VOID W32kReleaseHookRequest(_In_ PVOID Object);
@@ -1457,7 +1460,7 @@ PW32K_WINDOW W32kRootWindow(_In_ PW32K_WINDOW Window);
 
 /* callback.c */
 LRESULT W32kCallWindowProc(_In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN Ansi, _In_ BOOLEAN KernelLParam, _In_ ULONG Mapping);
-LRESULT W32kCallClientProc(_In_ ULONG_PTR Proc, _In_opt_ HWND Handle, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam);
+LRESULT W32kCallTimerProc(_In_ ULONG_PTR Proc, _In_opt_ HWND Handle, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam);
 VOID W32kInitWinProcParams(_Out_ PW32K_WIN_PROC_PARAMS Params, _In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN Ansi, _In_ ULONG Mapping);
 VOID W32kResolveProc(_In_ ULONG_PTR Func, _Out_ PULONG_PTR ProcA, _Out_ PULONG_PTR ProcW, _Inout_ PBOOLEAN Ansi);
 const W32K_PROC_ENTRY *W32kFindClientProc(_In_ PW32K_FULL_PROCESS FullProcess, _In_ ULONG_PTR Handle);
@@ -1473,6 +1476,9 @@ VOID W32kPack(_Out_writes_bytes_(Size) PUCHAR Buffer, _In_ SIZE_T Size, _In_ UIN
 
 /* marshal.c */
 NTSTATUS W32kCaptureMessage(_In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN Ansi, _Outptr_result_maybenull_ PVOID *Copy, _Out_ PSIZE_T CopySize);
+BOOLEAN W32kIsCopiedForOwnWindow(_In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam);
+BOOLEAN W32kIsDrawItemSendable(_In_ LPARAM LParam);
+LRESULT W32kReturnOwnMessage(_In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN Ansi, _In_reads_bytes_(CopySize) PVOID Copy, _In_ SIZE_T CopySize, _In_ LRESULT Result);
 LRESULT W32kReturnMessage(_In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN Ansi, _In_ BOOLEAN InCharacters, _In_reads_bytes_(CopySize) PVOID Copy, _In_ SIZE_T CopySize, _In_ LRESULT Result);
 VOID W32kFreeCapturedMessage(_In_opt_ PVOID Copy);
 BOOLEAN W32kIsMessageDataReadable(_In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN Ansi);

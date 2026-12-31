@@ -46,6 +46,7 @@ struct wm_char_mapping_data
 
 extern HMODULE user32_module;
 extern LONG timerproc_exceptions;
+LRESULT dispatch_timer_proc_params( struct win_proc_params *params );
 extern HBITMAP load_wallpaper_bitmap( const WCHAR *path, UINT winini );
 
 extern NTSTATUS post_dde_message( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, DWORD dest_tid );

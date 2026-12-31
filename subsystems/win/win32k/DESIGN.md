@@ -591,6 +591,15 @@ share: the USER handle table, object references and the thread lock chain.
 - `NtUserSetWindowState` and `NtUserClearWindowState` change style bits without a
   message. The controls use them for `WS_TABSTOP`, which `NtUserAlterWindowStyle`
   leaves alone.
+- `SendMessage` to a window of the calling thread hands over the pointer as it is
+  while nothing hooks the call. `NtUserMessageCall`, and every send once a window
+  procedure hook is set, give the window procedure and each hook a copy of their
+  own (`W32kIsCopiedForOwnWindow`), and only what the message returns goes back.
+  Plain strings are not copied.
+- The length of the data is taken before the window procedure runs, because it can
+  write over the value that tells it. The client gets no kernel address.
+- An exception in a timer procedure ends that procedure only, unless
+  `UOI_TIMERPROC_EXCEPTION_SUPPRESSION` is off.
 - Update regions are cropped to the parents of a window. A window that is
   moved keeps its unpainted area, and a parent that clips its children gets the
   same area. What still waits to be painted is not copied with the window.

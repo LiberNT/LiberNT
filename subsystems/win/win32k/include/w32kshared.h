@@ -129,6 +129,7 @@ typedef enum _W32K_CLIENT_PROC
 #define W32K_WMCHAR_MAP_CALLWINDOWPROC 5
 #define W32K_WMCHAR_MAP_ISDIALOGMESSAGE 6
 #define W32K_WMCHAR_MAP_NOMAPPING 7
+#define W32K_WMCHAR_MAP_TIMERPROC 8
 
 /* NtUserProcessConnect: what a process gets when it connects */
 typedef struct _W32K_CONNECT_INFO

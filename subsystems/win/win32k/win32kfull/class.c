@@ -1161,7 +1161,13 @@ NtUserRegisterWindowMessage(
     }
 
     Status = W32kCopyUnicodeStringFromUser(&Name, UserName, FALSE);
-    if (NT_SUCCESS(Status) && (Name.Length == 0 || Name.Length / sizeof(WCHAR) > W32K_MAX_ATOM_LENGTH))
+    /* An empty name names no message, and leaves the last error alone */
+    if (NT_SUCCESS(Status) && Name.Length == 0)
+    {
+        W32kFreeCapturedString(&Name);
+        return 0;
+    }
+    if (NT_SUCCESS(Status) && Name.Length / sizeof(WCHAR) > W32K_MAX_ATOM_LENGTH)
         Status = STATUS_INVALID_PARAMETER;
     if (NT_SUCCESS(Status))
         Status = RtlAddAtomToAtomTable(W32kUserAtomTable, Name.Buffer, &Atom);

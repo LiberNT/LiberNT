@@ -890,7 +890,8 @@ NTSTATUS WINAPI User32CallWinProc( void *args, ULONG size )
                         buffer, params->ansi );
     }
 
-    result = deliver_win_proc_params( params );
+    if (params->mapping == WMCHAR_MAP_TIMERPROC) result = dispatch_timer_proc_params( params );
+    else result = deliver_win_proc_params( params );
 
     if (packed_size)
     {

@@ -350,6 +350,7 @@ list(APPEND SOURCE
     SystemParametersInfo.c
     SystemTimerDispatch.c
     SystemTimerExports.c
+    TimerProcException.c
     WindowStateStyle.c
     WorkAreaMaximized.c
     TrackMouseEvent.c

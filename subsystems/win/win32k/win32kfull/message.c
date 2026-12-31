@@ -246,6 +246,8 @@ W32kCallSentWindowProc(
     PW32K_DPI_MESSAGE Convert = NULL;
     W32K_POOL_LOCK ConvertLock;
     LRESULT Result = 0;
+    SIZE_T Packed = 0;
+    SIZE_T ReplySize;
 
     ASSERT(W32kIsUserLockedExclusive());
 
@@ -262,11 +264,14 @@ W32kCallSentWindowProc(
         }
     }
 
-    W32kCallWndProcHooks(WH_CALLWNDPROC, Window, Message, WParam, LParam, KernelLParam, OtherThread, 0);
+    /* What the window procedure writes can no longer tell how long the data is */
+    if (KernelLParam && LParam != 0)
+        Packed = W32kPackedSize(Message, WParam, LParam, &ReplySize);
+    W32kCallWndProcHooks(WH_CALLWNDPROC, Window, Message, WParam, LParam, Packed, OtherThread, 0);
     if (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
     {
         Result = W32kCallWindowProc(Window, Message, WParam, LParam, Ansi, KernelLParam, Mapping);
-        W32kCallWndProcHooks(WH_CALLWNDPROCRET, Window, Message, WParam, LParam, KernelLParam, OtherThread, Result);
+        W32kCallWndProcHooks(WH_CALLWNDPROCRET, Window, Message, WParam, LParam, Packed, OtherThread, Result);
     }
 
     if (Convert != NULL)
@@ -1161,7 +1166,11 @@ W32kSendMessageRequest(
     W32K_SENT_MESSAGE Local;
     INPUT_MESSAGE_SOURCE Unavailable = { IMDT_UNAVAILABLE, IMO_UNAVAILABLE };
     INPUT_MESSAGE_SOURCE PreviousSource;
+    W32K_POOL_LOCK CopyLock;
+    PVOID Copy = NULL;
+    SIZE_T CopySize = 0;
     ULONG VirtualDpi;
+    NTSTATUS Status;
 
     ASSERT(W32kIsUserLockedExclusive());
 
@@ -1169,6 +1178,14 @@ W32kSendMessageRequest(
         !W32kHasCalcSizePosition(LParam))
     {
         Request->Success = FALSE;
+        return 0;
+    }
+
+    if (Message == WM_DRAWITEM && !Request->KernelLParam && Request->Kind == W32kSentSync && LParam != 0 &&
+        (Window->Thread != Current || Request->ClientParams == NULL || W32kIsHooked(WH_CALLWNDPROC) || W32kIsHooked(WH_CALLWNDPROCRET)) &&
+        !W32kIsDrawItemSendable(LParam))
+    {
+        Request->Success = TRUE;
         return 0;
     }
 
@@ -1211,12 +1228,39 @@ W32kSendMessageRequest(
     }
 
     W32kThreadLock(Window, &WindowLock);
+    if (Request->FromCaller && !Request->KernelLParam && Request->Kind == W32kSentSync && Window->ServerProc == NULL &&
+        W32kIsCopiedForOwnWindow(Message, WParam, LParam))
+    {
+        ASSERT(VirtualDpi == 0);
+        Status = W32kCaptureMessage(Window, Message, WParam, LParam, Request->Ansi, &Copy, &CopySize);
+        if (!NT_SUCCESS(Status) || (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
+        {
+            W32kFreeCapturedMessage(Copy);
+            W32kThreadUnlock(&WindowLock);
+            if (!NT_SUCCESS(Status) && Status != STATUS_ACCESS_VIOLATION)
+                W32kSetLastNtError(Status);
+            return 0;
+        }
+        ASSERT(Copy != NULL);
+        ASSERT(CopySize != 0);
+        W32kPushPoolLock(Copy, W32K_TAG_MESSAGE, &CopyLock);
+    }
     PreviousSource = W32kExchangeMessageSource(Unavailable);
-    Result = W32kCallSentWindowProc(Window, Message, WParam, LParam, Request->KernelLParam ? FALSE : Request->Ansi,
-                                    Request->KernelLParam, Request->Mapping, FALSE, VirtualDpi);
+    if (Copy != NULL)
+        Result = W32kCallSentWindowProc(Window, Message, WParam, (LPARAM)Copy, FALSE, TRUE, Request->Mapping, FALSE, 0);
+    else
+        Result = W32kCallSentWindowProc(Window, Message, WParam, LParam, Request->KernelLParam ? FALSE : Request->Ansi,
+                                        Request->KernelLParam, Request->Mapping, FALSE, VirtualDpi);
     W32kExchangeMessageSource(PreviousSource);
-    if (!Request->KernelLParam)
+    if (Copy != NULL)
+    {
+        Result = W32kReturnOwnMessage(Message, WParam, LParam, Request->Ansi, Copy, CopySize, Result);
+        W32kPopAndFreePoolLock(&CopyLock);
+    }
+    else if (!Request->KernelLParam)
+    {
         W32kCheckReturnedNumber(Message, LParam);
+    }
     W32kThreadUnlock(&WindowLock);
 
     if (Request->Kind == W32kSentCallback)
@@ -3916,8 +3960,8 @@ W32kDispatchMessageLocked(
     {
         if (!W32kIsThreadTimerProc(W32kGetCurrentThread(), (ULONG_PTR)Message->lParam))
             return 0;
-        return W32kCallClientProc((ULONG_PTR)Message->lParam, Message->hwnd, WM_TIMER, Message->wParam,
-                                  (LPARAM)W32kGetTickCount());
+        return W32kCallTimerProc((ULONG_PTR)Message->lParam, Message->hwnd, WM_TIMER, Message->wParam,
+                                 (LPARAM)W32kGetTickCount());
     }
     if (Message->hwnd == NULL)
         return 0;

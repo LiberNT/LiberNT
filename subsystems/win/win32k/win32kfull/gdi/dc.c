@@ -3018,6 +3018,20 @@ W32kGetDcEnumClip(
     return TRUE;
 }
 
+BOOLEAN
+W32kIsDc(
+    _In_opt_ HDC Handle)
+{
+    PW32K_DC Dc = W32kReferenceDc(Handle);
+
+    PAGED_CODE();
+
+    if (Dc == NULL)
+        return FALSE;
+    W32kDereferenceGdiObject(Dc);
+    return TRUE;
+}
+
 /* The caller dereferences the PDEV of a success */
 NTSTATUS
 NTAPI

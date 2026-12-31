@@ -230,6 +230,9 @@ W32kRecordMousePointer(
     ASSERT(Entry->Translated);
     ASSERT(Entry->WakeBit == QS_MOUSEMOVE || Entry->WakeBit == QS_MOUSEBUTTON);
 
+    /* A window that appears under the resting pointer hears a move, but the pointer did nothing */
+    if (Entry->Source.originId == IMO_SYSTEM)
+        return;
     if (Window == NULL || Window->Thread != Queue->Thread || !W32kSinkTakesPointer(Window))
         return;
     RtlZeroMemory(&Mouse, sizeof(Mouse));

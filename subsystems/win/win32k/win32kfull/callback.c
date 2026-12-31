@@ -190,8 +190,8 @@ W32kPackedSize(
             break;
         case CB_GETLBTEXT:
         case LB_GETTEXT:
-            Size = ((const W32K_MESSAGE_DATA *)LParam)->Size;
-            break;
+            *ReplySize = ((const W32K_MESSAGE_DATA *)LParam)->Size;
+            return max(*ReplySize, W32K_MIN_STRING_BUFFER);
         case WM_NCCALCSIZE:
             Size = WParam ? sizeof(NCCALCSIZE_PARAMS) + sizeof(WINDOWPOS) : sizeof(RECT);
             break;
@@ -334,7 +334,7 @@ W32kPack(
             return;
         case CB_GETLBTEXT:
         case LB_GETTEXT:
-            RtlCopyMemory(Buffer, ((const W32K_MESSAGE_DATA *)LParam)->Data, Size);
+            RtlCopyMemory(Buffer, ((const W32K_MESSAGE_DATA *)LParam)->Data, min(Size, ((const W32K_MESSAGE_DATA *)LParam)->Size));
             return;
         case WM_NCCREATE:
         case WM_CREATE:
@@ -448,6 +448,8 @@ W32kCopyPackedResult(
         case WM_MOVING:
         case W32K_WM_KLUDGEMINRECT:
         case EM_GETRECT:
+        case EM_SETRECT:
+        case EM_SETRECTNP:
         case LB_GETITEMRECT:
         case CB_GETDROPPEDCONTROLRECT:
             Copy = sizeof(RECT);
@@ -484,6 +486,7 @@ W32kCopyPackedResult(
         case W32K_WM_DRAGMOVE:
             Copy = sizeof(DROPSTRUCT);
             break;
+        case SBM_SETSCROLLINFO:
         case SBM_GETSCROLLINFO:
             Copy = sizeof(SCROLLINFO);
             break;
@@ -505,7 +508,7 @@ W32kCopyPackedResult(
                 if (((const WCHAR *)Buffer)[Index] == UNICODE_NULL)
                     break;
             }
-            if (Result == 0)
+            if (Result == 0 && Message == WM_GETTEXT)
                 Index = 0;
             RtlCopyMemory((PVOID)LParam, Buffer, Index * sizeof(WCHAR));
             ((PWCHAR)LParam)[Index] = UNICODE_NULL;
@@ -575,7 +578,8 @@ W32kCallWindowProc(
     if (Buffer == NULL)
         return 0;
 
-    W32kInitWinProcParams((PW32K_WIN_PROC_PARAMS)Buffer, Window, Message, WParam, LParam, Ansi, Mapping);
+    /* The client finds packed data behind the block, and hears no kernel address */
+    W32kInitWinProcParams((PW32K_WIN_PROC_PARAMS)Buffer, Window, Message, WParam, Packed != 0 ? 0 : LParam, Ansi, Mapping);
     if (Packed != 0)
         W32kPack(Buffer + Offset, Packed, Message, WParam, LParam);
     if (Packed != 0 && Message == WM_COPYDATA)
@@ -620,9 +624,9 @@ W32kCallWindowProc(
     return Result;
 }
 
-/* Calls a procedure of the client that belongs to no window, with no message data to marshal */
+/* Calls a timer procedure of the client, with no message data to marshal; user32 ends one that raises an exception */
 LRESULT
-W32kCallClientProc(
+W32kCallTimerProc(
     _In_ ULONG_PTR Proc,
     _In_opt_ HWND Handle,
     _In_ UINT Message,
@@ -653,7 +657,7 @@ W32kCallClientProc(
     Params.Message = Message;
     Params.WParam = WParam;
     Params.LParam = LParam;
-    Params.Mapping = W32K_WMCHAR_MAP_CALLWINDOWPROC;
+    Params.Mapping = W32K_WMCHAR_MAP_TIMERPROC;
     Params.DpiContext = W32kWindowDpiContext(Handle != NULL ? W32kValidateWindow(Handle) : NULL);
     W32kResolveProc(Params.Func, &Params.ProcA, &Params.ProcW, &Ansi);
     Params.AnsiDst = Ansi;

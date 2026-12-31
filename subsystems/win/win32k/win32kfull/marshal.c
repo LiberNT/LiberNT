@@ -362,6 +362,7 @@ W32kCaptureCopyData(
 {
     COPYDATASTRUCT Data;
     COPYDATASTRUCT *Target;
+    DWORD GivenSize;
     NTSTATUS Status = STATUS_SUCCESS;
 
     *Copy = NULL;
@@ -380,6 +381,8 @@ W32kCaptureCopyData(
     _SEH2_END;
     if (!NT_SUCCESS(Status))
         return Status;
+    /* The receiver hears of the size also when there is no data */
+    GivenSize = Data.cbData;
     if (Data.lpData == NULL)
         Data.cbData = 0;
     if ((SIZE_T)Data.cbData > MAXSIZE_T - sizeof(Data))
@@ -393,6 +396,7 @@ W32kCaptureCopyData(
     }
     Target = *Copy;
     *Target = Data;
+    Target->cbData = GivenSize;
     _SEH2_TRY
     {
         if (Data.cbData != 0)
@@ -837,8 +841,9 @@ W32kCaptureMessage(
         case SBM_GETRANGE:
         case CB_GETEDITSEL:
             return W32kCaptureStruct(LParam, 0, 2 * sizeof(DWORD), Copy, CopySize);
-        case EM_GETRECT:
         case LB_GETITEMRECT:
+            return W32kCaptureStruct(LParam, sizeof(RECT), sizeof(RECT), Copy, CopySize);
+        case EM_GETRECT:
         case CB_GETDROPPEDCONTROLRECT:
             return W32kCaptureStruct(LParam, 0, sizeof(RECT), Copy, CopySize);
         case WM_MDIGETACTIVE:
@@ -1131,6 +1136,177 @@ W32kReturnMessage(
     }
     _SEH2_END;
     if (!NT_SUCCESS(Status) && Message != EM_GETRECT && Message != CB_GETDROPPEDCONTROLRECT)
+        W32kSetLastNtError(Status);
+    return Returned;
+}
+
+/* A window of the calling thread gets a copy of this data, which the hooks do not share; plain strings stay where they are */
+BOOLEAN
+W32kIsCopiedForOwnWindow(
+    _In_ UINT Message,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam)
+{
+    switch (Message)
+    {
+        case EM_GETSEL:
+        case SBM_GETRANGE:
+        case CB_GETEDITSEL:
+            return WParam != 0 || LParam != 0;
+        case EM_SETTABSTOPS:
+        case LB_SETTABSTOPS:
+            return WParam != 0 && LParam != 0;
+        case WM_NCCREATE:
+        case WM_CREATE:
+        case WM_NCCALCSIZE:
+        case WM_GETTEXT:
+        case WM_ASKCBFORMATNAME:
+        case WM_GETMINMAXINFO:
+        case WM_DRAWITEM:
+        case WM_MEASUREITEM:
+        case WM_DELETEITEM:
+        case WM_COMPAREITEM:
+        case WM_WINDOWPOSCHANGING:
+        case WM_WINDOWPOSCHANGED:
+        case WM_COPYDATA:
+        case WM_HELP:
+        case WM_STYLECHANGING:
+        case WM_STYLECHANGED:
+        case WM_GETDLGCODE:
+        case SBM_SETSCROLLINFO:
+        case SBM_GETSCROLLINFO:
+        case SBM_GETSCROLLBARINFO:
+        case WM_SIZING:
+        case WM_MOVING:
+        case EM_GETRECT:
+        case EM_SETRECT:
+        case EM_SETRECTNP:
+        case LB_GETITEMRECT:
+        case CB_GETDROPPEDCONTROLRECT:
+        case EM_GETLINE:
+        case CB_GETLBTEXT:
+        case LB_GETTEXT:
+        case LB_GETSELITEMS:
+        case WM_NEXTMENU:
+        case WM_MDICREATE:
+        case CB_GETCOMBOBOXINFO:
+        case WM_MDIGETACTIVE:
+            return LParam != 0;
+        default:
+            return FALSE;
+    }
+}
+
+/* An item is not drawn on something that is no device context */
+BOOLEAN
+W32kIsDrawItemSendable(
+    _In_ LPARAM LParam)
+{
+    HDC Dc = NULL;
+
+    PAGED_CODE();
+
+    _SEH2_TRY
+    {
+        ProbeForRead((PVOID)LParam, sizeof(DRAWITEMSTRUCT), 1);
+        Dc = ((const DRAWITEMSTRUCT *)LParam)->hDC;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Dc = NULL;
+    }
+    _SEH2_END;
+    return W32kIsDc(Dc);
+}
+
+/* What a window of the calling thread left in its copy: a Unicode text comes back whole, whatever length the window told */
+LRESULT
+W32kReturnOwnMessage(
+    _In_ UINT Message,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam,
+    _In_ BOOLEAN Ansi,
+    _In_reads_bytes_(CopySize) PVOID Copy,
+    _In_ SIZE_T CopySize,
+    _In_ LRESULT Result)
+{
+    const W32K_MESSAGE_DATA *Data = Copy;
+    LRESULT Returned = Result;
+    NTSTATUS Status = STATUS_SUCCESS;
+    SIZE_T Capacity;
+    SIZE_T Count;
+
+    PAGED_CODE();
+    ASSERT(Copy != NULL);
+    ASSERT(CopySize != 0);
+    ASSERT(W32kIsCopiedForOwnWindow(Message, WParam, LParam));
+
+    _SEH2_TRY
+    {
+        switch (Message)
+        {
+            case WM_GETTEXT:
+            case WM_ASKCBFORMATNAME:
+                if (Ansi)
+                {
+                    Returned = W32kReturnMessage(Message, WParam, LParam, TRUE, FALSE, Copy, CopySize, Result);
+                    _SEH2_LEAVE;
+                }
+                if (WParam == 0)
+                    _SEH2_LEAVE;
+                Capacity = min(CopySize / sizeof(WCHAR), (SIZE_T)WParam);
+                Count = W32kTextChars(Copy, Capacity);
+                W32kWriteUser(LParam, Copy, min(Count + 1, Capacity) * sizeof(WCHAR));
+                break;
+            case EM_GETLINE:
+                if (Ansi)
+                {
+                    Returned = W32kReturnMessage(Message, WParam, LParam, TRUE, FALSE, Copy, CopySize, Result);
+                    _SEH2_LEAVE;
+                }
+                Capacity = CopySize / sizeof(WCHAR);
+                Count = W32kTextChars(Copy, Capacity);
+                W32kWriteUser(LParam, Copy, min(Count + 1, Capacity) * sizeof(WCHAR));
+                break;
+            case CB_GETLBTEXT:
+            case LB_GETTEXT:
+                if (Result < 0)
+                    _SEH2_LEAVE;
+                if (!Data->Strings)
+                {
+                    ASSERT(Data->Size >= sizeof(ULONG_PTR));
+                    W32kWriteUser(LParam, Data->Data,
+                                  PsGetCurrentProcessWow64Process() != NULL ? sizeof(ULONG) : sizeof(ULONG_PTR));
+                    _SEH2_LEAVE;
+                }
+                if (Ansi)
+                {
+                    Returned = W32kReturnMessage(Message, WParam, LParam, TRUE, FALSE, Copy, CopySize, Result);
+                    _SEH2_LEAVE;
+                }
+                Capacity = Data->Size / sizeof(WCHAR);
+                Count = min(W32kTextChars((PCWCH)Data->Data, Capacity) + 1, Capacity);
+                W32kWriteUser(LParam, Data->Data, Count * sizeof(WCHAR));
+                Returned = min(Result, (LRESULT)Count);
+                break;
+            case EM_SETRECT:
+            case EM_SETRECTNP:
+                W32kWriteUser(LParam, Copy, sizeof(RECT));
+                break;
+            case SBM_SETSCROLLINFO:
+                W32kWriteUser(LParam, Copy, sizeof(SCROLLINFO));
+                break;
+            default:
+                Returned = W32kReturnMessage(Message, WParam, LParam, Ansi, FALSE, Copy, CopySize, Result);
+                break;
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
         W32kSetLastNtError(Status);
     return Returned;
 }

@@ -840,8 +840,29 @@ static LRESULT dispatch_message( const MSG *msg, BOOL ansi )
 
 LONG timerproc_exceptions;
 
+/* a timer procedure the kernel calls, for NtUserDispatchMessage and its own message loops */
+LRESULT dispatch_timer_proc_params( struct win_proc_params *params )
+{
+    DPI_AWARENESS_CONTEXT context = GetThreadDpiAwarenessContext();
+    LRESULT retval = 0;
+
+    if (InterlockedCompareExchange( &timerproc_exceptions, 0, 0 )) return dispatch_win_proc_params( params );
+    __TRY
+    {
+        retval = dispatch_win_proc_params( params );
+    }
+    __EXCEPT_ALL
+    {
+        SetThreadDpiAwarenessContext( context );
+        retval = 0;
+    }
+    __ENDTRY
+    return retval;
+}
+
 static LRESULT call_timer_proc( const MSG *msg, BOOL ansi )
 {
+    DPI_AWARENESS_CONTEXT context = GetThreadDpiAwarenessContext();
     LRESULT retval = 0;
 
     if (!NtUserValidateTimerCallback( msg->lParam )) return 0;
@@ -860,6 +881,7 @@ static LRESULT call_timer_proc( const MSG *msg, BOOL ansi )
     }
     __EXCEPT_ALL
     {
+        SetThreadDpiAwarenessContext( context );
         retval = 0;
     }
     __ENDTRY
