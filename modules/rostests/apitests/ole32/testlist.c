@@ -24,6 +24,7 @@ extern void func_NdrStubCall3(void);
 extern void func_ProxyExports(void);
 extern void func_ProxyThunks(void);
 extern void func_ServerEndpoint(void);
+extern void func_ServerLaunch(void);
 extern void func_ServerSecurity(void);
 extern void func_ServiceActivation(void);
 extern void func_SuspendedClass(void);
@@ -55,6 +56,7 @@ const struct test winetest_testlist[] =
     { "ProxyExports", func_ProxyExports },
     { "ProxyThunks", func_ProxyThunks },
     { "ServerEndpoint", func_ServerEndpoint },
+    { "ServerLaunch", func_ServerLaunch },
     { "ServerSecurity", func_ServerSecurity },
     { "ServiceActivation", func_ServiceActivation },
     { "SuspendedClass", func_SuspendedClass },
