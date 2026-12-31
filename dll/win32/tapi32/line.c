@@ -35,6 +35,9 @@
 #include "objbase.h"
 #include "tapi.h"
 #include "wine/debug.h"
+#ifdef __LIBERNT__
+#include "wine/list.h"
+#endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(tapi);
 
@@ -47,7 +50,75 @@ static const char szCardsKey[] =
     "Software\\Microsoft\\Windows\\CurrentVersion\\Telephony\\Cards";
 
 #ifdef __LIBERNT__
-static LONG line_app_active;
+struct line_app
+{
+    struct list entry;
+    DWORD handle;
+};
+
+static struct list line_apps = LIST_INIT(line_apps);
+static SRWLOCK line_apps_lock = SRWLOCK_INIT;
+static DWORD last_line_app_handle;
+
+static struct line_app *find_line_app(DWORD handle)
+{
+    struct line_app *app;
+
+    LIST_FOR_EACH_ENTRY(app, &line_apps, struct line_app, entry)
+    {
+        if (app->handle == handle)
+            return app;
+    }
+    return NULL;
+}
+
+static DWORD register_line_app(HLINEAPP *handle)
+{
+    struct line_app *app = malloc(sizeof(*app));
+    DWORD value;
+
+    if (!app)
+        return LINEERR_NOMEM;
+
+    AcquireSRWLockExclusive(&line_apps_lock);
+    do
+    {
+        value = ++last_line_app_handle;
+    } while (!value || find_line_app(value));
+    app->handle = value;
+    list_add_tail(&line_apps, &app->entry);
+    ReleaseSRWLockExclusive(&line_apps_lock);
+
+    *handle = ULongToHandle(value);
+    return 0;
+}
+
+static DWORD unregister_line_app(HLINEAPP handle)
+{
+    struct line_app *app;
+    DWORD ret = 0;
+
+    AcquireSRWLockExclusive(&line_apps_lock);
+    app = find_line_app(HandleToULong(handle));
+    if (app)
+        list_remove(&app->entry);
+    else
+        ret = list_empty(&line_apps) ? LINEERR_UNINITIALIZED : LINEERR_INVALAPPHANDLE;
+    ReleaseSRWLockExclusive(&line_apps_lock);
+
+    free(app);
+    return ret;
+}
+
+static BOOL has_line_app(void)
+{
+    BOOL ret;
+
+    AcquireSRWLockShared(&line_apps_lock);
+    ret = !list_empty(&line_apps);
+    ReleaseSRWLockShared(&line_apps_lock);
+    return ret;
+}
 #endif
 
 /***********************************************************************
@@ -158,7 +229,7 @@ static DWORD line_config_dialog_edit(HWND owner, const void *config_in, DWORD si
         return LINEERR_STRUCTURETOOSMALL;
     if (owner && !IsWindow(owner))
         return LINEERR_INVALPARAM;
-    if (!ReadAcquire(&line_app_active))
+    if (!has_line_app())
         return LINEERR_UNINITIALIZED;
     return LINEERR_BADDEVICEID;
 }
@@ -1219,10 +1290,6 @@ DWORD WINAPI lineHold(HCALL hCall)
 /***********************************************************************
  *		lineInitialize (TAPI32.@)
  */
-#ifdef __LIBERNT__
-static LONG line_app_count;
-#endif
-
 DWORD WINAPI lineInitialize(
   LPHLINEAPP lphLineApp,
   HINSTANCE hInstance,
@@ -1230,14 +1297,19 @@ DWORD WINAPI lineInitialize(
   LPCSTR lpszAppName,
   LPDWORD lpdwNumDevs)
 {
+#ifdef __LIBERNT__
+    DWORD ret;
+
+#endif
     FIXME("(%p, %p, %p, %s, %p): stub.\n", lphLineApp, hInstance,
 	  lpfnCallback, debugstr_a(lpszAppName), lpdwNumDevs);
 #ifdef __LIBERNT__
     if (!lphLineApp || !lpfnCallback || !lpdwNumDevs)
         return LINEERR_INVALPOINTER;
 
-    *lphLineApp = ULongToHandle(InterlockedIncrement(&line_app_count));
-    InterlockedIncrement(&line_app_active);
+    ret = register_line_app(lphLineApp);
+    if (ret)
+        return ret;
     *lpdwNumDevs = 0;
 #endif
     return 0;
@@ -1248,8 +1320,21 @@ DWORD WINAPI lineInitialize(
  */
 LONG WINAPI lineInitializeExA(LPHLINEAPP lphLineApp, HINSTANCE hInstance, LINECALLBACK lpfnCallback, LPCSTR lpszFriendlyAppName, LPDWORD lpdwNumDevs, LPDWORD lpdwAPIVersion, LPLINEINITIALIZEEXPARAMS lpLineInitializeExParams)
 {
+#ifdef __LIBERNT__
+    DWORD ret;
+
+#endif
     FIXME("(%p, %p, %p, %s, %p, %p, %p): stub.\n", lphLineApp, hInstance,
           lpfnCallback, debugstr_a(lpszFriendlyAppName), lpdwNumDevs, lpdwAPIVersion, lpLineInitializeExParams);
+#ifdef __LIBERNT__
+    if (!lphLineApp || !lpdwNumDevs || !lpdwAPIVersion || (!lpfnCallback && !lpLineInitializeExParams))
+        return LINEERR_INVALPOINTER;
+
+    ret = register_line_app(lphLineApp);
+    if (ret)
+        return ret;
+    *lpdwNumDevs = 0;
+#endif
     return 0;
 }
 
@@ -1258,8 +1343,21 @@ LONG WINAPI lineInitializeExA(LPHLINEAPP lphLineApp, HINSTANCE hInstance, LINECA
  */
 LONG WINAPI lineInitializeExW(LPHLINEAPP lphLineApp, HINSTANCE hInstance, LINECALLBACK lpfnCallback, LPCWSTR lpszFriendlyAppName, LPDWORD lpdwNumDevs, LPDWORD lpdwAPIVersion, LPLINEINITIALIZEEXPARAMS lpLineInitializeExParams)
 {
+#ifdef __LIBERNT__
+    DWORD ret;
+
+#endif
     FIXME("(%p, %p, %p, %s, %p, %p, %p): stub.\n", lphLineApp, hInstance,
           lpfnCallback, debugstr_w(lpszFriendlyAppName), lpdwNumDevs, lpdwAPIVersion, lpLineInitializeExParams);
+#ifdef __LIBERNT__
+    if (!lphLineApp || !lpdwNumDevs || !lpdwAPIVersion || (!lpfnCallback && !lpLineInitializeExParams))
+        return LINEERR_INVALPOINTER;
+
+    ret = register_line_app(lphLineApp);
+    if (ret)
+        return ret;
+    *lpdwNumDevs = 0;
+#endif
     return 0;
 }
 
@@ -1605,25 +1703,12 @@ DWORD WINAPI lineSetupTransferA(HCALL hCall, LPHCALL lphConsultCall, LPLINECALLP
  */
 DWORD WINAPI lineShutdown(HLINEAPP hLineApp)
 {
-#ifdef __LIBERNT__
-    LONG active;
-
-#endif
     FIXME("(%p): stub.\n", hLineApp);
 #ifdef __LIBERNT__
-    if (!hLineApp)
-        return LINEERR_INVALAPPHANDLE;
-
-    active = ReadAcquire(&line_app_active);
-    while (active > 0)
-    {
-        LONG previous = InterlockedCompareExchange(&line_app_active, active - 1, active);
-        if (previous == active)
-            break;
-        active = previous;
-    }
-#endif
+    return unregister_line_app(hLineApp);
+#else
     return 0;
+#endif
 }
 
 /***********************************************************************

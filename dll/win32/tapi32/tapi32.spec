@@ -14,7 +14,6 @@
 @ stdcall lineConfigDialogW(long long wstr)
 @ stdcall lineConfigDialogEdit(long long str ptr long ptr) lineConfigDialogEditA
 @ stdcall lineConfigDialogEditA(long long str ptr long ptr)
-@ stdcall lineConfigDialogEditW(long long wstr ptr long ptr)
 @ stdcall lineConfigProvider(long long)
 @ stdcall lineDeallocateCall(long)
 @ stdcall lineDevSpecific(long long long ptr long)
@@ -182,3 +181,4 @@
 @ stdcall tapiRequestMakeCall(str str str str) tapiRequestMakeCallA
 @ stdcall tapiRequestMakeCallA(str str str str)
 @ stub    tapiRequestMediaCall
+@ stdcall lineConfigDialogEditW(long long wstr ptr long ptr)
