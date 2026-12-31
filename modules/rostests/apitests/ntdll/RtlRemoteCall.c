@@ -64,7 +64,6 @@ static void TestCall(ULONG Count, BOOLEAN PassContext)
 #ifdef _M_ARM64
         ULONG First = PassContext ? 20 : 19;
         ULONG Index;
-        CONTEXT Saved;
 
         ok_ptr((PVOID)After.Pc, CallSite);
         ok_ptr((PVOID)After.Lr, (PVOID)Before.Pc);
@@ -77,7 +76,7 @@ static void TestCall(ULONG Count, BOOLEAN PassContext)
         for (Index = First + Count; Index < 29; Index++)
             ok_ptr((PVOID)After.X[Index], (PVOID)Before.X[Index]);
 
-        Saved = *(PCONTEXT)After.Sp;
+        CONTEXT Saved = *(PCONTEXT)After.Sp;
         ok_hex(Saved.ContextFlags, CONTEXT_FULL);
         ok_ptr((PVOID)Saved.Pc, (PVOID)Before.Pc);
         ok_ptr((PVOID)Saved.Sp, (PVOID)Before.Sp);

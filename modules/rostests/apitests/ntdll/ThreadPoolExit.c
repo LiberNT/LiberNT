@@ -6,7 +6,6 @@
  */
 
 #include "precomp.h"
-#include <pseh/pseh2.h>
 
 static HANDLE Reached;
 static HANDLE Continue;
@@ -15,34 +14,30 @@ static NTSTATUS ExitStatus;
 
 static NTSTATUS CheckWorker(HANDLE Thread)
 {
-    NTSTATUS Status = STATUS_SUCCESS;
-
     _SEH2_TRY
     {
         TpCheckTerminateWorker(Thread);
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
-        Status = _SEH2_GetExceptionCode();
+        return _SEH2_GetExceptionCode();
     }
     _SEH2_END;
-    return Status;
+    return STATUS_SUCCESS;
 }
 
 static NTSTATUS CheckExit(void)
 {
-    NTSTATUS Status = STATUS_SUCCESS;
-
     _SEH2_TRY
     {
         RtlExitUserThread(1);
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
-        Status = _SEH2_GetExceptionCode();
+        return _SEH2_GetExceptionCode();
     }
     _SEH2_END;
-    return Status;
+    return STATUS_SUCCESS;
 }
 
 static void RunOnWorker(void)

@@ -6,7 +6,6 @@
  */
 
 #include "precomp.h"
-#include <pseh/pseh2.h>
 
 static DECLSPEC_ALIGN(16) UCHAR Image[0x1000];
 
