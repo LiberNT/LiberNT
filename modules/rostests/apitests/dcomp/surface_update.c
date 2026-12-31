@@ -19,8 +19,7 @@
 
 static const GUID IID_Device = {0xc37ea93a, 0xe7aa, 0x450d, {0xb1, 0x6f, 0x97, 0x46, 0xcb, 0x04, 0x07, 0xf3}};
 
-#define CALL(Object, Slot, ...) \
-    ((HRESULT (STDMETHODCALLTYPE *)(void *, ...))(*(void ***)(Object))[Slot])(Object, ##__VA_ARGS__)
+#include "slotcall.h"
 
 enum { DeviceCommit = 3, DeviceWait = 4, DeviceCreateTarget = 6, DeviceCreateVisual = 7, DeviceCreateSurface = 8 };
 enum { TargetSetRoot = 3, SurfaceBeginDraw = 3, SurfaceEndDraw = 4, VisualSetContent = 15 };
