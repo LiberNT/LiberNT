@@ -180,7 +180,8 @@ START_TEST(ownership)
     ok_eq_long(Result, ERROR_SUCCESS);
     if (Result == ERROR_SUCCESS)
     {
-        RegSetValueExW(SubKey, L"Gamma", 0, REG_SZ, (const BYTE *)AlphaData, sizeof(AlphaData));
+        Result = RegSetValueExW(SubKey, L"Gamma", 0, REG_SZ, (const BYTE *)AlphaData, sizeof(AlphaData));
+        ok_eq_long(Result, ERROR_SUCCESS);
         RegCloseKey(SubKey);
     }
     RegCloseKey(Key);

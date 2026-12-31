@@ -14,6 +14,7 @@ LPVOID WINAPI TreeTrackHeapAlloc(HANDLE hHeap, DWORD dwFlags, SIZE_T dwBytes);
 BOOL WINAPI TreeTrackHeapFree(HANDLE hHeap, DWORD dwFlags, LPVOID lpMem);
 
 void TreeTrackReset(void);
+void TreeTrackFailAllocation(UINT Ordinal);
 UINT TreeTrackCount(void);
 UINT TreeTrackFreeCount(void);
 UINT TreeTrackActiveCount(void);

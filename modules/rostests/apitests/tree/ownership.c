@@ -53,6 +53,67 @@ static void RestoreOutput(void)
     }
 }
 
+static HANDLE CaptureOutput;
+
+/* Case 1 additionally proves the recursive walk ran by capturing the output
+   and checking it for one nested entry; the other cases only need silence. */
+static void CaptureOutputBegin(const WCHAR *CapturePath)
+{
+    RealOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+    CaptureOutput = CreateFileW(CapturePath,
+                                GENERIC_WRITE,
+                                FILE_SHARE_READ,
+                                NULL,
+                                CREATE_ALWAYS,
+                                FILE_ATTRIBUTE_NORMAL,
+                                NULL);
+    if (CaptureOutput != INVALID_HANDLE_VALUE)
+        SetStdHandle(STD_OUTPUT_HANDLE, CaptureOutput);
+}
+
+static void CaptureOutputEnd(void)
+{
+    if (CaptureOutput != INVALID_HANDLE_VALUE)
+    {
+        SetStdHandle(STD_OUTPUT_HANDLE, RealOutput);
+        CloseHandle(CaptureOutput);
+        CaptureOutput = INVALID_HANDLE_VALUE;
+    }
+}
+
+/* Scan the capture for the nested entry name in either character width:
+   the walk can only print it when it really descended into alpha\\beta. */
+static BOOL CaptureContainsNested(const WCHAR *CapturePath)
+{
+    HANDLE File;
+    static BYTE Buffer[256 * 1024];
+    DWORD Bytes = 0;
+    static const char Narrow[] = "two.txt";
+    static const WCHAR Wide[] = L"two.txt";
+    DWORD i;
+    BOOL Found = FALSE;
+
+    File = CreateFileW(CapturePath,
+                       GENERIC_READ,
+                       FILE_SHARE_READ | FILE_SHARE_WRITE,
+                       NULL,
+                       OPEN_EXISTING,
+                       FILE_ATTRIBUTE_NORMAL,
+                       NULL);
+    if (File == INVALID_HANDLE_VALUE)
+        return FALSE;
+    ReadFile(File, Buffer, sizeof(Buffer), &Bytes, NULL);
+    CloseHandle(File);
+
+    for (i = 0; i + sizeof(Narrow) - 1 <= Bytes && !Found; i++)
+        if (memcmp(Buffer + i, Narrow, sizeof(Narrow) - 1) == 0)
+            Found = TRUE;
+    for (i = 0; i + sizeof(Wide) - sizeof(WCHAR) <= Bytes && !Found; i++)
+        if (memcmp(Buffer + i, Wide, sizeof(Wide) - sizeof(WCHAR)) == 0)
+            Found = TRUE;
+    return Found;
+}
+
 static void BuildCommandLine(const WCHAR *Arguments)
 {
     lstrcpynW(CommandLine, L"tree.com ", ARRAYSIZE(CommandLine));
@@ -109,6 +170,7 @@ START_TEST(ownership)
     WCHAR TempRoot[MAX_PATH];
     WCHAR Fixture[MAX_PATH];
     WCHAR Path[2 * MAX_PATH];
+    WCHAR CapturePath[2 * MAX_PATH];
     DWORD Length;
     DWORD Attempt;
     BOOL Created;
@@ -154,13 +216,20 @@ START_TEST(ownership)
        allocated here, so the balance checks pin the ownership fix. */
     StringCchPrintfW(Path, ARRAYSIZE(Path), L"\"%s\" /a /f", Fixture);
     BuildCommandLine(Path);
+    StringCchPrintfW(CapturePath, ARRAYSIZE(CapturePath), L"%s\\capture.out", Fixture);
     TreeTrackReset();
-    SilenceOutput();
+    CaptureOutputBegin(CapturePath);
     Result = tree_wmain(1, NULL);
-    RestoreOutput();
+    CaptureOutputEnd();
     WalkAllocations = TreeTrackCount();
     ok_eq_int(Result, 0);
     ok(WalkAllocations >= 3, "walk exercised only %u allocations\n", WalkAllocations);
+    /* the invalid-path exit satisfies the same exit code and allocation
+       count as the walk; only the output distinguishes them, so require
+       one nested entry only the recursive descent can print */
+    ok(CaptureContainsNested(CapturePath),
+       "walk output does not contain the nested entry two.txt; "
+       "the recursive walk cannot be told from the invalid-path exit\n");
     CheckBalanced("walk");
 
     /* Case 2: path that does not exist takes the invalid-path exit. */
@@ -190,6 +259,33 @@ START_TEST(ownership)
     RestoreOutput();
     ok_eq_int(Result, 0);
     CheckBalanced("too-many-parameters");
+
+    /* Case 5: the Path allocation fails.  The command-line copy and the
+       successful Prefix allocation must both still be released: the partial
+       construction unwinds completely. */
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"\"%s\" /a /f", Fixture);
+    BuildCommandLine(Path);
+    TreeTrackReset();
+    TreeTrackFailAllocation(2);
+    SilenceOutput();
+    Result = tree_wmain(1, NULL);
+    RestoreOutput();
+    ok_eq_int(Result, 1);
+    ok(TreeTrackCount() == 2, "path-failure walk saw %u allocations, want 2\n", TreeTrackCount());
+    CheckBalanced("path-allocation-failure");
+
+    /* Case 6: the Prefix allocation fails.  The successful Path allocation
+       must be released by the same cleanup, not leak through the early
+       exit. */
+    BuildCommandLine(Path);
+    TreeTrackReset();
+    TreeTrackFailAllocation(3);
+    SilenceOutput();
+    Result = tree_wmain(1, NULL);
+    RestoreOutput();
+    ok_eq_int(Result, 1);
+    ok(TreeTrackCount() == 2, "prefix-failure walk saw %u allocations, want 2\n", TreeTrackCount());
+    CheckBalanced("prefix-allocation-failure");
 
     RemoveFixture(Fixture);
 }

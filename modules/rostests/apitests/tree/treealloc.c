@@ -26,6 +26,8 @@ typedef struct _TREETRACK_RECORD
 static TREETRACK_RECORD Records[TREETRACK_RECORDS];
 static UINT RecordCount;
 static UINT AllocationCount;
+static UINT AllocationCalls;
+static UINT FailOrdinal;
 static UINT FreeCount;
 static UINT ActiveCount;
 static UINT InvalidFrees;
@@ -105,6 +107,12 @@ LPVOID WINAPI TreeTrackHeapAlloc(HANDLE hHeap, DWORD dwFlags, SIZE_T dwBytes)
 {
     LPVOID Pointer;
 
+    /* Count every attempt, not only the successful ones, so the failure
+       ordinal aims at the same allocation no matter what ran before it. */
+    AllocationCalls++;
+    if (FailOrdinal != 0 && AllocationCalls == FailOrdinal)
+        return NULL;
+
     Pointer = HeapAlloc(hHeap, dwFlags, dwBytes);
     TrackAllocation(Pointer, dwBytes);
     return Pointer;
@@ -123,11 +131,18 @@ void TreeTrackReset(void)
     memset(Records, 0, sizeof(Records));
     RecordCount = 0;
     AllocationCount = 0;
+    AllocationCalls = 0;
+    FailOrdinal = 0;
     FreeCount = 0;
     ActiveCount = 0;
     InvalidFrees = 0;
     DoubleFrees = 0;
     Overflows = 0;
+}
+
+void TreeTrackFailAllocation(UINT Ordinal)
+{
+    FailOrdinal = Ordinal;
 }
 
 UINT TreeTrackCount(void)
