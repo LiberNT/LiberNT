@@ -26,6 +26,7 @@ list(APPEND SOURCE
     DocumentHandlers.c
     DocumentIndirectEval.c
     DocumentMembers.c
+    DocumentModeRules.c
     DocumentModeLiteral.c
     DocumentOle.c
     DocumentPartialLoad.c

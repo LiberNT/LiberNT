@@ -1178,6 +1178,9 @@
         const dom = __lntParseHTML(html);
         const window = dom.window;
         const document = dom.document;
+        markLateModes(document, html);
+        if (!/^\s*(<\?[^>]*>\s*)*<!DOCTYPE/i.test(html))
+            lateDoctypes.add(document);
         conditionalComments(document);
         rawNoscript(document);
         colorDocument(document);
@@ -1313,8 +1316,8 @@
             const declared = /^\s*(?:<!--[\s\S]*?-->\s*)*<!DOCTYPE\s+([^\s>]+)(?:\s+(PUBLIC|SYSTEM)(?:\s+"([^"]*)"|\s+'([^']*)')?(?:\s+"([^"]*)"|\s+'([^']*)')?)?/i.exec(html);
             if (declared) {
                 const first = declared[3] ?? declared[4] ?? "", second = declared[5] ?? declared[6] ?? "";
-                const members = [["name", declared[1]], ["publicId", declared[2] === "PUBLIC" ? first : ""],
-                                 ["systemId", declared[2] === "PUBLIC" ? second : declared[2] === "SYSTEM" ? first : ""]];
+                const members = [["name", declared[1]], ["publicId", /^public$/i.test(declared[2]) ? first : ""],
+                                 ["systemId", /^public$/i.test(declared[2]) ? second : /^system$/i.test(declared[2]) ? first : ""]];
                 for (const [name, value] of members)
                     if (document.doctype[name] !== value)
                         try { Object.defineProperty(document.doctype, name, { configurable: true, enumerable: true, writable: true, value }); } catch (e) {}
@@ -2418,6 +2421,7 @@
             if (!root)
                 root = document.appendChild(document.createElement("html"));
             root.innerHTML = parsed.documentElement ? parsed.documentElement.innerHTML : "";
+            markLateModes(document, markup);
         };
         const open = function () {
             stream = "";
@@ -2443,6 +2447,8 @@
                     current.lntWriteMarker = marker;
                 }
                 const written = [];
+                for (const meta of box.querySelectorAll("meta"))
+                    lateModes.add(meta);
                 for (const node of [...box.childNodes]) {
                     if (node.nodeType === 1)
                         written.push(...(node.localName === "script" ? [node] : []), ...node.querySelectorAll("script"));
@@ -7251,9 +7257,30 @@
     const standardsDoctype = d => {
         for (const node of d.childNodes || []) {
             if (node.nodeType !== 3)
-                return node.nodeType === 10;
+                return node.nodeType === 10 && !quirksDoctype(node);
         }
         return false;
+    };
+    const quirksDoctype = type => {
+        const name = /\/\/DTD\s+(.*?)\/\//i.exec(String(type.publicId || ""));
+        if (!name)
+            return false;
+        return /^(W3\s+)?HTML(\s+[0-3](\.\d+)?(\s.*)?)?$/i.test(name[1]) || /^HoTMetaL PRO 4\.0/i.test(name[1]) ||
+               (!type.systemId && /^HTML\s+4(\s*|[\d.]*\s(.*\s)?(Transitional|Frameset))$/i.test(name[1]));
+    };
+    const lateDoctypes = new WeakSet();
+    const lateModes = new WeakSet();
+    const markLateModes = (d, markup) => {
+        const body = /<body[\s>]/i.test(markup);
+        let late = false;
+        for (const el of d.querySelectorAll("script,meta")) {
+            const content = el.localName === "meta" && String(el.getAttribute("http-equiv")).toLowerCase() === "x-ua-compatible" ?
+                            el.getAttribute("content") : null;
+            if (el.localName === "script" || (content && !uaCompatible(content)))
+                late = true;
+            if (late || (body && el.closest("body")))
+                lateModes.add(el);
+        }
     };
     let shieldOff = 0;
     const shielded = new WeakSet();
@@ -7328,9 +7355,9 @@
     const documentModeNow = d => {
         if (parentMode >= 9 && d === g.document)
             return parentMode;
-        const standards = !!(hiddenDoctypes.has(d) ? hiddenDoctypes.get(d) : d.doctype) && standardsDoctype(d);
+        const standards = !!(hiddenDoctypes.has(d) ? hiddenDoctypes.get(d) : d.doctype) && !lateDoctypes.has(d) && standardsDoctype(d);
         for (const meta of d.querySelectorAll ? d.querySelectorAll("meta[http-equiv]") : []) {
-            if (String(meta.getAttribute("http-equiv")).toLowerCase() !== "x-ua-compatible")
+            if (lateModes.has(meta) || String(meta.getAttribute("http-equiv")).toLowerCase() !== "x-ua-compatible")
                 continue;
             const parsed = uaCompatible(meta.getAttribute("content"));
             if (parsed)
