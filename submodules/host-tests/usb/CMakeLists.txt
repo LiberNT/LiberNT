@@ -3,6 +3,7 @@
 # PURPOSE:     USB host controller host regression tests
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 
+host_c_test(NAME usb.ehci_eecp SOURCE t_ehci_eecp.c COMPONENT usbehci)
 host_c_test(NAME usb.xhci_dma_mapping SOURCE t_xhci_dma_mapping.c COMPONENT usbxhci)
 host_c_test(NAME usb.usbport_dump_context SOURCE t_usbport_dump_context.c COMPONENT usbport)
 host_c_test(NAME usb.lntuas_dump SOURCE t_lntuas_dump.c COMPONENT lntuas)
