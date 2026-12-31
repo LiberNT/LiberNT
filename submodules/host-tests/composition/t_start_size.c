@@ -10,6 +10,7 @@
 
 #define STOP_EVENT ((HANDLE)0x10)
 #define WAKE_EVENT ((HANDLE)0x20)
+#define CONNECTION ((HANDLE)0x30)
 
 enum { MaxFetches = 32, MaxSide = 256 };
 
@@ -27,7 +28,7 @@ static BYTE FrameBuffer[DWM_FRAME_BYTES];
 static const START_CASE *Case;
 static RECT Desktop;
 static LONG StartWidth, StartHeight;
-static int Fetches, Starts, Attaches, Detaches;
+static int Fetches, Starts, Attaches, Detaches, Connects, Disconnects;
 static BOOL Attached, Active, NoSurfaces, Stopped;
 
 DPT_BANK g_DwmPresentTrace;
@@ -72,6 +73,21 @@ ULONG_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine)
     Header->ScreenW = Desktop.right - Desktop.left;
     Header->ScreenH = Desktop.bottom - Desktop.top;
     Header->Displays = 1;
+    return STATUS_SUCCESS;
+}
+
+LONG NTAPI NtDCompositionCreateConnection(BOOL ConnectionFlag, HANDLE Event, HANDLE *Connection)
+{
+    HOST_CHECK(Attached && Event == WAKE_EVENT);
+    ++Connects;
+    *Connection = CONNECTION;
+    return STATUS_SUCCESS;
+}
+
+LONG NTAPI NtDCompositionDestroyConnection(HANDLE Connection)
+{
+    HOST_CHECK(Connection == CONNECTION);
+    ++Disconnects;
     return STATUS_SUCCESS;
 }
 
@@ -171,8 +187,7 @@ RETURNS_ONE(DwmVisualTreeAcknowledge); RETURNS_ONE(DwmVisualTreePull); RETURNS_O
 RETURNS_ONE(DwmWindowThreadCreate); RETURNS_ONE(DwmWindowThreadDestroy); RETURNS_ONE(ExtEscape);
 RETURNS_ONE(GetCurrentThread); RETURNS_ONE(GetCurrentThreadId); RETURNS_ONE(GetDC); RETURNS_ONE(GetDeviceCaps);
 RETURNS_ONE(GetEnvironmentVariableW); RETURNS_ONE(GetSysColor); RETURNS_ONE(GetTickCount); RETURNS_ONE(LoadLibraryW);
-RETURNS_ONE(MonitorFromPoint); RETURNS_ONE(MulDiv); RETURNS_ONE(NtDCompositionCreateConnection);
-RETURNS_ONE(NtDCompositionDestroyConnection); RETURNS_ONE(PaintDesktop); RETURNS_ONE(ReleaseDC);
+RETURNS_ONE(MonitorFromPoint); RETURNS_ONE(MulDiv); RETURNS_ONE(PaintDesktop); RETURNS_ONE(ReleaseDC);
 RETURNS_ONE(SelectObject); RETURNS_ONE(SetThreadDescription); RETURNS_ONE(SetThreadPriority);
 RETURNS_ONE(SetViewportOrgEx);
 
@@ -180,11 +195,13 @@ static void
 Run(void)
 {
     Desktop = Case->Before;
-    Fetches = Starts = Attaches = Detaches = 0;
+    Fetches = Starts = Attaches = Detaches = Connects = Disconnects = 0;
     StartWidth = StartHeight = 0;
     Attached = Active = Stopped = FALSE;
     DwmComposeLoop(STOP_EVENT);
-    HOST_CHECK(Attaches == Detaches && !Attached && !Active);
+    HOST_CHECK_MSG(Attaches == 1 && Detaches == 1, "%d attaches, %d detaches", Attaches, Detaches);
+    HOST_CHECK_MSG(Connects == 1 && Disconnects == 1, "%d connections created, %d destroyed", Connects, Disconnects);
+    HOST_CHECK(!Attached && !Active);
 }
 
 int main(void)
@@ -210,7 +227,6 @@ int main(void)
         Case = &Cases[i];
         Expected = Case->Time == WhileStarted ? &Case->Before : &Case->After;
         Run();
-        HOST_CHECK(Attaches == 1);
         HOST_CHECK_MSG(!Stopped, "case %u: the loop never went idle", (unsigned)i);
         HOST_CHECK_MSG(StartWidth == Expected->right - Expected->left && StartHeight == Expected->bottom - Expected->top,
                        "case %u: started for %dx%d", (unsigned)i, (int)StartWidth, (int)StartHeight);
