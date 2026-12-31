@@ -29,7 +29,6 @@
 #define LNTWEB_SCRIPT_MEMORY (512 * 1024 * 1024)
 #define LNTWEB_SCRIPT_TIME_LIMIT 10000
 #define LNTWEB_JOB_LIMIT 100000
-#define LNTWEB_AHEAD_LOADS 6
 #define LNTWEB_DEFAULT_USER_AGENT "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
 
 namespace lntweb
@@ -1064,15 +1063,14 @@ NativeFetchAhead(JSContext *Context, JSValueConst, int Count, JSValueConst *Argu
 {
     Script *Self = Owner(Context);
     std::vector<std::string> Urls;
-    size_t Started = 0;
 
     for (int Index = 0; Index < Count; Index++)
         Urls.push_back(ToString(Context, Arguments[Index]));
-    size_t Wanted = std::min<size_t>(Self->Cache->WantAhead(Urls), LNTWEB_AHEAD_LOADS);
-    while (Started < Wanted && StartAhead(Self->Cache))
-        Started++;
-    if (!Started)
-        Self->Cache->DropAhead();
+    for (size_t Loaders = Self->Cache->WantAhead(Urls); Loaders; Loaders--)
+    {
+        if (!StartAhead(Self->Cache))
+            Self->Cache->FailAhead();
+    }
     return JS_UNDEFINED;
 }
 

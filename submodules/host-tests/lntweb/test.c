@@ -319,6 +319,14 @@ NoteLoads(JSContext *Context, char Kind, int Count, JSValueConst *Arguments)
 }
 
 static JSValue
+NativeFetchAhead(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
+{
+    (void)This;
+    NoteLoads(Context, '+', Count, Arguments);
+    return JS_UNDEFINED;
+}
+
+static JSValue
 NativeStylesheet(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
 {
     (void)This;
@@ -865,7 +873,7 @@ Open(JSRuntime **Runtime, const char *Library, size_t LibraryLength, const char 
     JS_SetPropertyStr(Context, Native, "decodeText", JS_NewCFunction(Context, NativeDecodeText, "decodeText", 2));
     JS_SetPropertyStr(Context, Native, "fetch", JS_NewCFunction(Context, NativeFetch, "fetch", 1));
     JS_SetPropertyStr(Context, Native, "stylesheet", JS_NewCFunction(Context, NativeStylesheet, "stylesheet", 2));
-    JS_SetPropertyStr(Context, Native, "fetchAhead", JS_NewCFunction(Context, NativeNothing, "fetchAhead", 0));
+    JS_SetPropertyStr(Context, Native, "fetchAhead", JS_NewCFunction(Context, NativeFetchAhead, "fetchAhead", 0));
     JS_SetPropertyStr(Context, Native, "evalScript", JS_NewCFunction(Context, NativeEvalScript, "evalScript", 2));
     JS_SetPropertyStr(Context, Native, "evalModule", JS_NewCFunction(Context, NativeEvalModule, "evalModule", 2));
     JS_SetPropertyStr(Context, Native, "console", JS_NewCFunction(Context, NativeConsole, "console", 2));
@@ -3428,9 +3436,39 @@ TestSheetLinks(const char *Library, size_t LibraryLength, const char *Bootstrap,
     Value = Query(Context, "getComputedStyle(document.getElementById('text')).display");
     CHECK(strcmp(Value, "block") == 0, "a paragraph is displayed as %s", Value);
     free(Value);
-    CHECK(strcmp(Loads, "~/page.css =https://portal.example/page.css ") == 0, "the page loaded %s", Loads);
+    CHECK(strcmp(Loads, "+https://portal.example/page.css ~/page.css =https://portal.example/page.css ") == 0, "the page loaded %s", Loads);
     Close(Runtime, Context);
 }
+
+static void
+TestLoadsAhead(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char Page[] =
+        "<!DOCTYPE html><html><head><base href='https://portal.example/js/'><link rel='modulepreload' href='base.js'>"
+        "<link rel='modulepreload' href='async.js'><script type='module' async src='async.js'></script>"
+        "<link rel='preload' href='/font.woff2'><link rel='stylesheet' href='/a.css'><link rel='stylesheet' data-href='/theme.css'>"
+        "<link rel='stylesheet' href=''><link rel='stylesheet' href='data:text/css,p{}'><script>window.ran = [];</script>"
+        "<script src='run.js?1'></script><link rel='stylesheet' href='//cdn.example/b.css'><link rel='stylesheet' href='/a.css'>"
+        "<script type='module' src='lib.js'></script><script nomodule src='old.js'></script></head><body><p>Text</p></body></html>";
+    static const char Expected[] =
+        "+https://portal.example/a.css +https://cdn.example/b.css +https://portal.example/js/run.js?1 +https://portal.example/js/lib.js "
+        "+https://portal.example/js/base.js =https://portal.example/js/run.js?1 ";
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+
+    ScriptRequests = true;
+    LoadPage(Runtime, Context, Page, "https://portal.example/start", true);
+    ScriptRequests = false;
+    CHECK(strncmp(Loads, Expected, sizeof(Expected) - 1) == 0, "the page loaded %s", Loads);
+    Close(Runtime, Context);
+
+    Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    LoadPage(Runtime, Context, "<!DOCTYPE html><html><head><style>p{}</style><script>window.ran = [];</script></head><body></body></html>",
+             "https://portal.example/start", true);
+    CHECK(!Loads[0], "a page without files loaded %s", Loads);
+    Close(Runtime, Context);
+}
+
 
 static void
 TestDataScripts(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
@@ -4020,6 +4058,7 @@ main(int argc, char **argv)
     TestInsertedScripts(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestImportMaps(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestSheetLinks(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestLoadsAhead(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestDataScripts(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestScriptEvents(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestObservers(Library, LibraryLength, Bootstrap, BootstrapLength);

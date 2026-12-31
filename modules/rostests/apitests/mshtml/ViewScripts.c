@@ -11,9 +11,8 @@
 #include <string.h>
 #include <libernt/lntweb.h>
 
-static DWORD ScriptThread;
 static HANDLE SecondAsked, Done;
-static volatile LONG OnScript, Asked, Unwanted;
+static volatile LONG Alone, Asked, Unwanted;
 static char Order[64];
 
 static BOOL CALLBACK
@@ -32,10 +31,8 @@ Fetch(PVOID Context, PCSTR Url, PSTR *Data, SIZE_T *Length)
     InterlockedIncrement(&Asked);
     if (strstr(Url, "second.js"))
         SetEvent(SecondAsked);
-    if (GetCurrentThreadId() == ScriptThread)
-        InterlockedIncrement(&OnScript);
-    else if (strstr(Url, "first.js"))
-        WaitForSingleObject(SecondAsked, INFINITE);
+    if (strstr(Url, "first.js") && WaitForSingleObject(SecondAsked, 10000) != WAIT_OBJECT_0)
+        InterlockedIncrement(&Alone);
     *Data = _strdup(Code);
     *Length = strlen(Code);
     return *Data != NULL;
@@ -50,8 +47,6 @@ Free(PVOID Context, PSTR Data)
 static VOID CALLBACK
 Console(PVOID Context, ULONG Level, PCSTR Text)
 {
-    if (!strcmp(Text, "begin"))
-        ScriptThread = GetCurrentThreadId();
     if (strlen(Order) + strlen(Text) + 2 <= sizeof(Order))
     {
         strcat(Order, Text);
@@ -99,7 +94,7 @@ START_TEST(ViewScripts)
         while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
             DispatchMessageW(&Message);
     }
-    ok(OnScript == 0, "the script thread loaded %ld files itself\n", OnScript);
+    ok(Alone == 0, "the second file was not asked for while the first one was loading\n");
     ok(Asked == 2, "%ld files were asked for\n", Asked);
     ok(Unwanted == 0, "%ld files that do not run were asked for\n", Unwanted);
     ok(!strcmp(Order, "begin 1 between 2 1 end "), "the scripts ran as %s\n", Order);

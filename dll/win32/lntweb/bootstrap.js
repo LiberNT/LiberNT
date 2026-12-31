@@ -6176,6 +6176,11 @@
             }
             return address ?? fail();
         };
+        const loadAhead = names => {
+            const urls = [...new Set(names)].filter(name => name && /^https?:/i.test(name));
+            if (browserPage && urls.length)
+                N.fetchAhead(...urls);
+        };
         g.__lntModuleMeta = (meta, name) => {
             meta.url = name;
             meta.resolve = specifier => g.__lntModuleName(name, String(specifier));
@@ -6218,19 +6223,19 @@
         const JS_LANGUAGE = /^(javascript|jscript|ecmascript|livescript)[\d.]*$/i;
         let defaultLanguage = null;
         const SCRIPT_TYPE = /^(text|application)\/(x-)?(javascript|ecmascript)$/;
-        const fetchAhead = scripts => {
+        const linkedFiles = (links, rel) => links
+            .filter(link => link.getAttribute("href") && (link.getAttribute("rel") || "").toLowerCase().split(/\s+/).includes(rel))
+            .map(link => resolve(link.getAttribute("href")));
+        const scriptFiles = scripts => {
             const names = [];
             for (const script of scripts) {
                 const src = script.getAttribute("src"), type = (script.getAttribute("type") || "").trim().toLowerCase();
                 const module = type === "module";
                 if (!src || script.hasAttribute("for") && script.hasAttribute("event") || !module && (type && !SCRIPT_TYPE.test(type) || script.hasAttribute("nomodule")))
                     continue;
-                const name = resolve(src);
-                if (name && /^https?:/i.test(name) && !names.includes(name))
-                    names.push(name);
+                names.push(resolve(src));
             }
-            if (names.length > 1)
-                N.fetchAhead(...names);
+            return names;
         };
         const runsLater = script => isModule(script) || script.hasAttribute("src") &&
                                     (script.hasAttribute("async") ? browserPage : script.hasAttribute("defer"));
@@ -9363,8 +9368,13 @@
             let shown = false;
             for (const script of parserList)
                 parserScripts.add(script);
-            if (browserPage)
-                fetchAhead(parserList.filter(script => !script.hasAttribute("async") || script.hasAttribute("nomodule") || !loadExternal(script)));
+            if (browserPage) {
+                const waiting = parserList.filter(script => !script.hasAttribute("async") || script.hasAttribute("nomodule") || !loadExternal(script));
+                const started = scriptFiles(parserList.filter(script => loadingScripts.has(script)));
+                const links = [...document.querySelectorAll("link")];
+                loadAhead([...linkedFiles(links, "stylesheet"), ...scriptFiles(waiting),
+                           ...linkedFiles(links, "modulepreload").filter(name => !started.includes(name))]);
+            }
             for (const script of parserList) {
                 if (ranScripts.has(script) || loadingScripts.has(script) || !script.isConnected)
                     continue;

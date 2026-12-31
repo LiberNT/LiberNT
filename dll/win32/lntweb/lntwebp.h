@@ -17,6 +17,7 @@
 #include <litehtml/el_button.h>
 #include <plutovg.h>
 #include "effects.h"
+#include "aheadqueue.h"
 #include "picturequeue.h"
 #include "drawlist.h"
 #include "scrollboxes.h"
@@ -61,6 +62,7 @@ public:
     bool Fetch(const std::string &Url, std::string &Data);
     size_t WantAhead(const std::vector<std::string> &Urls);
     bool FetchNextAhead();
+    void FailAhead();
     void DropAhead();
     bool Waiting(const std::string &Url);
     bool FindImage(const std::string &Url, Image &Found);
@@ -87,6 +89,7 @@ public:
 
 private:
     bool FetchNow(const std::string &Url, std::string &Data);
+    bool FetchTaken(const std::string &Url, std::string &Data);
     void StoreFont(const std::string &Url, const std::wstring &Face, HANDLE Font);
     void WantFont(const std::string &Url);
 
@@ -97,8 +100,7 @@ private:
     std::map<std::string, bool> m_Failed;
     std::map<std::string, Image> m_Images;
     std::set<std::string> m_Loading;
-    std::deque<std::string> m_AheadWaiting;
-    std::set<std::string> m_Ahead;
+    AheadQueue m_Ahead;
     CONDITION_VARIABLE m_AheadDone = CONDITION_VARIABLE_INIT;
     CONDITION_VARIABLE m_Loaded = CONDITION_VARIABLE_INIT;
     PictureQueue m_Pictures;

@@ -1888,6 +1888,8 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
                 WatchVisibility(false);
                 StopScript(Self->Engine);
                 Self->Engine.reset();
+                if (Self->Cache)
+                    Self->Cache->DropAhead();
                 Self->Document.reset();
                 Self->Owner.reset();
                 delete Self;
@@ -2535,6 +2537,8 @@ LoadView(HWND Window, const std::string &Html, const std::string &Url, bool Scri
     SIZE Size = PageSize(Self);
     int Width = Size.cx, Height = std::max<LONG>(Size.cy, 1);
     std::string Page = Html;
+    if (Self->Cache)
+        Self->Cache->DropAhead();
     Self->Cache = std::make_shared<Resources>(Self->Host, Url);
     Self->Snapshot = std::make_shared<LayoutSnapshot>();
 
