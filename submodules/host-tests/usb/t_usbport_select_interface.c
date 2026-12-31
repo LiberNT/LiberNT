@@ -6,7 +6,7 @@
  */
 
 #include "drivers/usb/usbport/usbport.h"
-#include "drivers/usb/usbport/device.c"
+#include "drivers/usb/usbport/config.c"
 #include "usbport_endpoint.h"
 #include "drivers/usb/usbport/streams.c"
 #include "drivers/usb/usbport/complete.c"
@@ -106,6 +106,8 @@ int main(void)
     InitializeListHead(&Device.PipeHandleList);
     InitializeListHead(&Configuration.InterfaceHandleList);
     Configuration.ConfigurationDescriptor = &Descriptors.Configuration;
+    Device.ConfigHandle = &Configuration;
+    Device.DeviceSpeed = UsbHighSpeed;
 
     Select("first interface", 0, FALSE, STATUS_SUCCESS, 1);
     Select("second interface", 1, FALSE, STATUS_SUCCESS, 2);

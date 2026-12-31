@@ -68,7 +68,7 @@ struct _USBPORT_PIPE_HANDLE
 typedef struct _USBPORT_INTERFACE_HANDLE
 {
     LIST_ENTRY InterfaceLink;
-    UCHAR AlternateSetting;
+    BOOLEAN HasAlternates;
     UCHAR Pad1[3];
     USB_INTERFACE_DESCRIPTOR InterfaceDescriptor;
     UCHAR Pad2[3];

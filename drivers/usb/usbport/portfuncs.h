@@ -38,7 +38,6 @@ VOID NTAPI USBPORT_BugCheck(_In_ PVOID MiniPortExtension);
 ULONG NTAPI USBPORT_LogEntry(
     _In_ PVOID MiniPortExtension, _In_ ULONG DriverTag, _In_ ULONG EnumTag, _In_ ULONG P1, _In_ ULONG P2, _In_ ULONG P3);
 VOID NTAPI USBPORT_DumpingDeviceDescriptor(_In_ PUSB_DEVICE_DESCRIPTOR DeviceDescriptor);
-VOID NTAPI USBPORT_DumpingConfiguration(_In_ PUSB_CONFIGURATION_DESCRIPTOR ConfigDescriptor);
 VOID NTAPI USBPORT_DumpingCapabilities(_In_ PDEVICE_CAPABILITIES Capabilities);
 VOID NTAPI USBPORT_DumpingSetupPacket(_In_ PUSB_DEFAULT_PIPE_SETUP_PACKET SetupPacket);
 VOID NTAPI USBPORT_DumpingURB(_In_ PURB Urb);
@@ -47,7 +46,6 @@ VOID NTAPI USBPORT_DumpingEndpointProperties(_In_ PUSBPORT_ENDPOINT_PROPERTIES E
 VOID NTAPI USBPORT_DumpingTtEndpoint(_In_ PUSB2_TT_ENDPOINT TtEndpoint);
 
 /* device.c */
-NTSTATUS NTAPI USBPORT_HandleSelectConfiguration(_In_ PDEVICE_OBJECT FdoDevice, _In_ PIRP Irp, _In_ PURB Urb);
 NTSTATUS NTAPI USBPORT_CreateDevice(
     _Out_ PUSB_DEVICE_HANDLE *pUsbdDeviceHandle, _In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_DEVICE_HANDLE HubDeviceHandle,
     _In_ USHORT PortStatus, _In_ USHORT Port);
@@ -55,11 +53,15 @@ NTSTATUS NTAPI USBPORT_InitializeDevice(_In_ PUSBPORT_DEVICE_HANDLE DeviceHandle
 NTSTATUS NTAPI USBPORT_GetUsbDescriptor(
     _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle, _In_ PDEVICE_OBJECT FdoDevice, _In_ UCHAR Type,
     _Out_writes_bytes_(*ConfigDescSize) PUCHAR ConfigDesc, _Inout_ PULONG ConfigDescSize);
-NTSTATUS NTAPI USBPORT_HandleSelectInterface(_In_ PDEVICE_OBJECT FdoDevice, _In_ PIRP Irp, _In_ PURB Urb);
 NTSTATUS NTAPI USBPORT_SendSetupPacket(
     _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle, _In_ PDEVICE_OBJECT FdoDevice, _In_ PUSB_DEFAULT_PIPE_SETUP_PACKET SetupPacket,
     _Inout_opt_ PVOID Buffer, _In_ ULONG Length, _Out_opt_ PULONG TransferedLen, _Out_opt_ PUSBD_STATUS pUSBDStatus);
+
+/* config.c */
+VOID USBPORT_SelectConfigurationAgain(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle);
 VOID NTAPI USBPORT_CloseConfiguration(_In_ PUSBPORT_DEVICE_HANDLE DeviceHandle, _In_ PDEVICE_OBJECT FdoDevice);
+NTSTATUS NTAPI USBPORT_HandleSelectConfiguration(_In_ PDEVICE_OBJECT FdoDevice, _In_ PIRP Irp, _In_ PURB Urb);
+NTSTATUS NTAPI USBPORT_HandleSelectInterface(_In_ PDEVICE_OBJECT FdoDevice, _In_ PIRP Irp, _In_ PURB Urb);
 
 /* devhandle.c */
 VOID NTAPI USBPORT_AddDeviceHandle(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle);

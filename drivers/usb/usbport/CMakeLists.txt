@@ -9,6 +9,7 @@ list(APPEND SOURCE
     buffer.c
     companion.c
     complete.c
+    config.c
     debug.c
     devhandle.c
     device.c
