@@ -1,5 +1,5 @@
 /*
- * PROJECT:     ReactOS ATA Bus Driver
+ * PROJECT:     LiberNT ATA Bus Driver
  * LICENSE:     MIT (https://spdx.org/licenses/MIT)
  * PURPOSE:     AHCI I/O request handling
  * COPYRIGHT:   Copyright 2026 Dmitry Borisov <di.sean@protonmail.com>
@@ -8,29 +8,26 @@
 
 #include "pciidex.h"
 
-#define POLLING_INTERVAL (-10 * 1000LL)
+/* 1 ms, relative to now */
+#define POLLING_INTERVAL    (-10 * 1000LL)
 
 /* SLOTS **********************************************************************/
 
 /* The port driver calls this with its queue lock held, so its slots stay as they are */
 BOOLEAN
 AtaAhciAllocateSlot(
-    _In_ PVOID ChannelContext,
+    _In_ PVOID Context,
     _In_ PATA_DEVICE_REQUEST Request,
-    _In_ BOOLEAN Allocate)
+    _In_ BOOLEAN IsStarting)
 {
-    PCHANNEL_DATA_AHCI ChanData = ChannelContext;
+    PCHANNEL_DATA_AHCI ChanData = Context;
     PATA_DEVICE_REQUEST Other;
     ULONG Slot;
 
-    if (!Allocate ||
-        !(ChanData->ChanInfo & CHANNEL_FLAG_IS_PMP) ||
-        (ChanData->ChanInfo & CHANNEL_FLAG_FBS_ENABLED))
-    {
-        return TRUE;
-    }
-
     /* Without FIS-based switching only one device behind a port multiplier may have commands under way */
+    if (!IsStarting || (ChanData->ChanInfo & (CHANNEL_FLAG_IS_PMP | CHANNEL_FLAG_FBS_ENABLED)) != CHANNEL_FLAG_IS_PMP)
+        return TRUE;
+
     for (Slot = 0; Slot < AHCI_MAX_COMMAND_SLOTS; Slot++)
     {
         Other = ChanData->Slots[Slot];
@@ -43,6 +40,7 @@ AtaAhciAllocateSlot(
 
 /* COMMAND TABLES *************************************************************/
 
+/* A PACKET command has no parameters of its own: the drive takes them from the CDB, which the adapter sends after it */
 static
 VOID
 AtaAhciBuildPacketFis(
@@ -68,47 +66,44 @@ AtaAhciBuildPacketFis(
     Fis->LbaHigh = (UCHAR)(ByteCount >> 8);
 }
 
+/* The FIS has zeroes where a command has no such register. A 28-bit command leaves the high order bytes out */
 static
 VOID
-AtaAhciBuildTaskFileFis(
+AtaAhciBuildCommandFis(
     _In_ PATA_DEVICE_REQUEST Request,
     _Inout_ PAHCI_FIS_HOST_TO_DEVICE Fis)
 {
-    PATA_TASKFILE TaskFile = &Request->TaskFile;
+    const ATA_TASKFILE *Registers = &Request->TaskFile;
+    const ULONG Flags = Request->Flags;
 
-    Fis->Command = TaskFile->Command;
-    Fis->Features = TaskFile->Feature;
-    Fis->SectorCount = TaskFile->SectorCount;
-    Fis->LbaLow = TaskFile->LowLba;
-    Fis->LbaMid = TaskFile->MidLba;
-    Fis->LbaHigh = TaskFile->HighLba;
+    /* The tag of a queued command is its slot, and in the place of the sector count */
+    const UCHAR Tag = (Flags & REQUEST_FLAG_NCQ) ? (UCHAR)(Request->Slot << 3) : 0;
 
-    if (Request->Flags & REQUEST_FLAG_LBA48)
-    {
-        Fis->FeaturesEx = TaskFile->FeatureEx;
-        Fis->SectorCountEx = TaskFile->SectorCountEx;
-        Fis->LbaLowEx = TaskFile->LowLbaEx;
-        Fis->LbaMidEx = TaskFile->MidLbaEx;
-        Fis->LbaHighEx = TaskFile->HighLbaEx;
-    }
+    if (Flags & REQUEST_FLAG_SET_AUXILIARY_FIELD)
+        Fis->Auxiliary = Registers->Auxiliary;
+    if (Flags & REQUEST_FLAG_SET_ICC_FIELD)
+        Fis->Icc = Registers->Icc;
 
-    /* The tag of a queued command is its slot */
-    if (Request->Flags & REQUEST_FLAG_NCQ)
-        Fis->SectorCount |= (UCHAR)(Request->Slot << 3);
-
-    if (Request->Flags & REQUEST_FLAG_SET_ICC_FIELD)
-        Fis->Icc = TaskFile->Icc;
-
-    if (Request->Flags & REQUEST_FLAG_SET_AUXILIARY_FIELD)
-        Fis->Auxiliary = TaskFile->Auxiliary;
+    /* Each register, with the byte that was written to it before */
+    Fis->SectorCount = Registers->SectorCount | Tag;
+    Fis->SectorCountEx = (Flags & REQUEST_FLAG_LBA48) ? Registers->SectorCountEx : 0;
+    Fis->LbaLow = Registers->LowLba;
+    Fis->LbaLowEx = (Flags & REQUEST_FLAG_LBA48) ? Registers->LowLbaEx : 0;
+    Fis->LbaMid = Registers->MidLba;
+    Fis->LbaMidEx = (Flags & REQUEST_FLAG_LBA48) ? Registers->MidLbaEx : 0;
+    Fis->LbaHigh = Registers->HighLba;
+    Fis->LbaHighEx = (Flags & REQUEST_FLAG_LBA48) ? Registers->HighLbaEx : 0;
+    Fis->Features = Registers->Feature;
+    Fis->FeaturesEx = (Flags & REQUEST_FLAG_LBA48) ? Registers->FeatureEx : 0;
+    Fis->Command = Registers->Command;
 }
 
 VOID
 AtaAhciPrepareIo(
-    _In_ PVOID ChannelContext,
+    _In_ PVOID Context,
     _In_ PATA_DEVICE_REQUEST Request)
 {
-    PCHANNEL_DATA_AHCI ChanData = ChannelContext;
+    PCHANNEL_DATA_AHCI ChanData = Context;
     PAHCI_COMMAND_TABLE Table = ChanData->CommandTable[Request->Slot];
     PAHCI_COMMAND_HEADER Header = &ChanData->CommandList->CommandHeader[Request->Slot];
     PAHCI_FIS_HOST_TO_DEVICE Fis = &Table->HostToDeviceFis;
@@ -131,16 +126,13 @@ AtaAhciPrepareIo(
     }
     else
     {
-        AtaAhciBuildTaskFileFis(Request, Fis);
+        AtaAhciBuildCommandFis(Request, Fis);
     }
 
+    /* The descriptor table was made before */
     if (Request->Flags & (REQUEST_FLAG_DATA_IN | REQUEST_FLAG_DATA_OUT))
-    {
-        ASSERT(Request->Flags & REQUEST_FLAG_HAS_SG_LIST);
         Control |= Request->SgList->NumberOfElements << AHCI_COMMAND_HEADER_PRDT_LENGTH_SHIFT;
-    }
-
-    if (Request->Flags & REQUEST_FLAG_DATA_OUT)
+    if ((Request->Flags & REQUEST_FLAG_DATA_OUT) != 0)
         Control |= AHCI_COMMAND_HEADER_WRITE;
 
     Header->Control = Control;
@@ -151,11 +143,11 @@ AtaAhciPrepareIo(
 
 VOID
 AtaAhciPreparePrdTable(
-    _In_ PVOID ChannelContext,
+    _In_ PVOID Context,
     _In_ PATA_DEVICE_REQUEST Request,
-    _In_ SCATTER_GATHER_LIST* __restrict SgList)
+    _In_ SCATTER_GATHER_LIST *__restrict SgList)
 {
-    PCHANNEL_DATA_AHCI ChanData = ChannelContext;
+    PCHANNEL_DATA_AHCI ChanData = Context;
     PAHCI_PRD_TABLE_ENTRY Entry = ChanData->CommandTable[Request->Slot]->PrdTable;
     PSCATTER_GATHER_ELEMENT Element = SgList->Elements;
     ULONG i;
@@ -184,25 +176,22 @@ VOID
 AtaAhciQueuePollingTimer(
     _In_ PCHANNEL_DATA_AHCI ChanData)
 {
-    LARGE_INTEGER DueTime;
+    const LARGE_INTEGER Interval = { .QuadPart = POLLING_INTERVAL };
 
-    if (KeGetCurrentIrql() > DISPATCH_LEVEL)
-    {
+    /* A timer cannot be set with the interrupt lock held. The DPC comes back here if there is still something to do */
+    if (KeGetCurrentIrql() <= DISPATCH_LEVEL)
+        KeSetTimer(&ChanData->PollingTimer, Interval, &ChanData->PollingTimerDpc);
+    else
         KeInsertQueueDpc(&ChanData->PollingTimerDpc, NULL, NULL);
-        return;
-    }
-
-    DueTime.QuadPart = POLLING_INTERVAL;
-    KeSetTimer(&ChanData->PollingTimer, DueTime, &ChanData->PollingTimerDpc);
 }
 
 /* Called with the interrupt lock held */
 BOOLEAN
 AtaAhciStartIo(
-    _In_ PVOID ChannelContext,
+    _In_ PVOID Context,
     _In_ PATA_DEVICE_REQUEST Request)
 {
-    PCHANNEL_DATA_AHCI ChanData = ChannelContext;
+    PCHANNEL_DATA_AHCI ChanData = Context;
     UCHAR DeviceNumber = (UCHAR)DEV_NUMBER(Request->Device);
     ULONG SlotBit = 1UL << Request->Slot;
 
@@ -353,21 +342,19 @@ VOID
 NTAPI
 AtaAhciPollingTimerDpc(
     _In_ PKDPC Dpc,
-    _In_opt_ PVOID DeferredContext,
-    _In_opt_ PVOID SystemArgument1,
-    _In_opt_ PVOID SystemArgument2)
+    _In_opt_ PVOID Context,
+    _In_opt_ PVOID Unused1,
+    _In_opt_ PVOID Unused2)
 {
-    PCHANNEL_DATA_AHCI ChanData = DeferredContext;
+    PCHANNEL_DATA_AHCI ChanData = Context;
     PATA_CONTROLLER Controller = ChanData->Controller;
     ULONG PortBit = 1UL << ChanData->Channel;
     BOOLEAN IsNeeded;
     KIRQL OldIrql;
 
     UNREFERENCED_PARAMETER(Dpc);
-    UNREFERENCED_PARAMETER(SystemArgument1);
-    UNREFERENCED_PARAMETER(SystemArgument2);
-
-    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    UNREFERENCED_PARAMETER(Unused1);
+    UNREFERENCED_PARAMETER(Unused2);
 
     OldIrql = KeAcquireInterruptSpinLock(Controller->InterruptObject);
 
