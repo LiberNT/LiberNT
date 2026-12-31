@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    AsyncLookups.c
     AsyncSelectThreads.c
     BufferedRecv.c
     EventSelectPending.c

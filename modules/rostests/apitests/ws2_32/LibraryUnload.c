@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     What ws2_32 leaves behind when it is unloaded, and that a process with busy threads can end
+ * PURPOSE:     What ws2_32 leaves behind when it is unloaded, and that a process with busy threads or lookups can end
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -13,6 +13,9 @@
 #define CHILDREN    10
 #define SPINNERS    4
 #define CHILD_ENDED 77
+#define LOOKUPS     100
+#define UDP_NUMBER  17
+#define NO_WINDOW   ((HWND)(ULONG_PTR)0x1234)
 
 /* This program must not import ws2_32: the library has to come and go with LoadLibrary and FreeLibrary */
 static HMODULE Library;
@@ -20,9 +23,12 @@ static int (WSAAPI *Startup)(WORD Version, WSADATA *Data);
 static int (WSAAPI *Cleanup)(void);
 static SOCKET (WSAAPI *OpenSocket)(int Family, int Type, int Protocol);
 static int (WSAAPI *ToNetwork)(SOCKET Socket, USHORT Value, USHORT *Result);
+static HANDLE (WSAAPI *AskForProtocol)(HWND Window, unsigned int Message, int Number, char *Buffer, int Length);
+static int (WSAAPI *SetPostRoutine)(PVOID Routine);
 
 static DWORD Slots[MAX_SLOTS];
 static SOCKET Shared;
+static HANDLE Posting, GoOn;
 
 static BOOL
 Load(void)
@@ -35,7 +41,9 @@ Load(void)
     Cleanup = (PVOID)GetProcAddress(Library, "WSACleanup");
     OpenSocket = (PVOID)GetProcAddress(Library, "socket");
     ToNetwork = (PVOID)GetProcAddress(Library, "WSAHtons");
-    return Startup && Cleanup && OpenSocket && ToNetwork;
+    AskForProtocol = (PVOID)GetProcAddress(Library, "WSAAsyncGetProtoByNumber");
+    SetPostRoutine = (PVOID)GetProcAddress(Library, "WSApSetPostRoutine");
+    return Startup && Cleanup && OpenSocket && ToNetwork && AskForProtocol && SetPostRoutine;
 }
 
 static ULONG
@@ -228,8 +236,86 @@ RunChild(void)
     ExitProcess(CHILD_ENDED);
 }
 
+/* The thread that does the lookups may still run in the library when the program lets it go */
 static void
-TestProcessEnd(const char *Program)
+RunLookup(void)
+{
+    static char Buffer[256];
+    WSADATA Data;
+    ULONG Round;
+
+    for (Round = 0; Round < ROUNDS; Round++)
+    {
+        if (!Load() || Startup(MAKEWORD(2, 2), &Data))
+            ExitProcess(1);
+
+        if (!AskForProtocol(NO_WINDOW, 0x400, UDP_NUMBER, Buffer, sizeof(Buffer)))
+            ExitProcess(2);
+
+        Sleep(Round);
+        if (Cleanup() || !FreeLibrary(Library))
+            ExitProcess(3);
+    }
+
+    Sleep(200);
+    ExitProcess(CHILD_ENDED);
+}
+
+static BOOL WINAPI
+HoldThread(HWND Window, UINT Message, WPARAM Task, LPARAM Reply)
+{
+    SetEvent(Posting);
+    WaitForSingleObject(GoOn, INFINITE);
+    return TRUE;
+}
+
+/* The thread certainly runs in the library and has more to do when the program lets it go */
+static void
+RunHeldLookups(void)
+{
+    static char Buffer[256];
+    WSADATA Data;
+    ULONG Round, Index;
+
+    Posting = CreateEventW(NULL, FALSE, FALSE, NULL);
+    GoOn = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!Posting || !GoOn)
+        ExitProcess(1);
+
+    for (Round = 0; Round < ROUNDS; Round++)
+    {
+        if (!Load() || Startup(MAKEWORD(2, 2), &Data))
+            ExitProcess(2);
+
+        SetPostRoutine(HoldThread);
+        for (Index = 0; Index < LOOKUPS; Index++)
+        {
+            if (!AskForProtocol(NO_WINDOW, 0x400, UDP_NUMBER, Buffer, sizeof(Buffer)))
+                ExitProcess(4);
+        }
+
+        if (WaitForSingleObject(Posting, 10000) != WAIT_OBJECT_0)
+            ExitProcess(5);
+
+        if (Cleanup() || !FreeLibrary(Library))
+            ExitProcess(6);
+
+        /* The requests that waited are dropped, and the thread lets the library go */
+        SetEvent(GoOn);
+        for (Index = 0; Index < 500 && GetModuleHandleW(L"ws2_32.dll"); Index++)
+            Sleep(10);
+
+        if (GetModuleHandleW(L"ws2_32.dll"))
+            ExitProcess(7);
+        if (WaitForSingleObject(Posting, 0) == WAIT_OBJECT_0)
+            ExitProcess(8);
+    }
+
+    ExitProcess(CHILD_ENDED);
+}
+
+static void
+TestChildren(const char *Program, const char *Argument, ULONG Rounds)
 {
     char Command[MAX_PATH + 32];
     STARTUPINFOA Info = { sizeof(Info) };
@@ -237,22 +323,22 @@ TestProcessEnd(const char *Program)
     DWORD Wait, Code;
     ULONG Round;
 
-    snprintf(Command, sizeof(Command), "\"%s\" LibraryUnload child", Program);
-    for (Round = 0; Round < CHILDREN; Round++)
+    snprintf(Command, sizeof(Command), "\"%s\" LibraryUnload %s", Program, Argument);
+    for (Round = 0; Round < Rounds; Round++)
     {
         if (!CreateProcessA(NULL, Command, NULL, NULL, FALSE, 0, NULL, NULL, &Info, &Child))
         {
-            ok(FALSE, "No process, error %lu\n", GetLastError());
+            ok(FALSE, "%s: no process, error %lu\n", Argument, GetLastError());
             return;
         }
 
         Code = 0;
         Wait = WaitForSingleObject(Child.hProcess, 15000);
-        ok(Wait == WAIT_OBJECT_0, "Process %lu does not end\n", Round);
+        ok(Wait == WAIT_OBJECT_0, "%s: process %lu does not end\n", Argument, Round);
         if (Wait != WAIT_OBJECT_0)
             TerminateProcess(Child.hProcess, 0);
         else if (GetExitCodeProcess(Child.hProcess, &Code))
-            ok_long(Code, CHILD_ENDED);
+            ok(Code == CHILD_ENDED, "%s: process %lu ends with 0x%lx\n", Argument, Round, Code);
 
         CloseHandle(Child.hThread);
         CloseHandle(Child.hProcess);
@@ -268,6 +354,10 @@ START_TEST(LibraryUnload)
 
     if (Count > 2 && !strcmp(Arguments[2], "child"))
         RunChild();
+    if (Count > 2 && !strcmp(Arguments[2], "lookup"))
+        RunLookup();
+    if (Count > 2 && !strcmp(Arguments[2], "lookups"))
+        RunHeldLookups();
 
     if (GetModuleHandleW(L"ws2_32.dll"))
     {
@@ -280,5 +370,7 @@ START_TEST(LibraryUnload)
     TestRounds("Started", TRUE, FALSE);
     TestFewSlots();
     TestThreads();
-    TestProcessEnd(Arguments[0]);
+    TestChildren(Arguments[0], "child", CHILDREN);
+    TestChildren(Arguments[0], "lookup", 3);
+    TestChildren(Arguments[0], "lookups", 3);
 }

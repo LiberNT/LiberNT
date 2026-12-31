@@ -2,6 +2,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_AsyncLookups(void);
 extern void func_AsyncSelectThreads(void);
 extern void func_BufferedRecv(void);
 extern void func_EventSelectPending(void);
@@ -97,6 +98,7 @@ extern void func_WSAStartup(void);
 
 const struct test winetest_testlist[] =
 {
+    { "AsyncLookups", func_AsyncLookups },
     { "AsyncSelectThreads", func_AsyncSelectThreads },
     { "BufferedRecv", func_BufferedRecv },
     { "EventSelectPending", func_EventSelectPending },
