@@ -643,6 +643,7 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_POWERSHELL)
     add_subdirectory(powershell)
+    add_subdirectory(qmgr)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_WSHTCPIP)
