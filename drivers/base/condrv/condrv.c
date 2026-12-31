@@ -4469,13 +4469,13 @@ CdDispatchCreate(
         BOOLEAN IsInput = (Access & GENERIC_READ) || (Access & FILE_GENERIC_READ) == FILE_GENERIC_READ;
         BOOLEAN IsOutput = (Access & GENERIC_WRITE) || (Access & FILE_GENERIC_WRITE) == FILE_GENERIC_WRITE;
 
-        if (IsInput == IsOutput)
-        {
-            Status = STATUS_INVALID_PARAMETER;
-        }
-        else if (!Attached)
+        if (!Attached)
         {
             Status = STATUS_INVALID_HANDLE;
+        }
+        else if (IsInput == IsOutput)
+        {
+            Status = STATUS_INVALID_PARAMETER;
         }
         else if (IsOutput)
         {

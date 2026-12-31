@@ -100,11 +100,61 @@ TestConsoleSelection(VOID)
     }
 }
 
+static VOID
+TestDetached(VOID)
+{
+    static const PCWSTR Names[] = {L"\\??\\CON", L"\\??\\CONIN$", L"\\??\\CONOUT$"};
+    static const ACCESS_MASK Modes[] =
+    {
+        FILE_READ_ATTRIBUTES, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_GENERIC_READ | FILE_GENERIC_WRITE
+    };
+    HANDLE File;
+    ULONG Name, Mode;
+    NTSTATUS Status;
+
+    FreeConsole();
+    for (Name = 0; Name < ARRAYSIZE(Names); ++Name)
+    {
+        for (Mode = 0; Mode < ARRAYSIZE(Modes); ++Mode)
+        {
+            Status = OpenConDrv(&File, Names[Name], Modes[Mode], NULL, 0);
+            ok(Status == STATUS_INVALID_HANDLE, "Detached %S mode %#lx returned %#lx\n", Names[Name], Modes[Mode], Status);
+            if (NT_SUCCESS(Status))
+                NtClose(File);
+        }
+    }
+}
+
+static VOID
+RunDetached(PCSTR Program)
+{
+    STARTUPINFOA Startup = {sizeof(Startup)};
+    PROCESS_INFORMATION Process;
+    CHAR Command[MAX_PATH + 40];
+    BOOL Result;
+
+    StringCbPrintfA(Command, sizeof(Command), "\"%s\" ConDrvRelativeOpen detached", Program);
+    Result = CreateProcessA(NULL, Command, NULL, NULL, FALSE, DETACHED_PROCESS, NULL, NULL, &Startup, &Process);
+    ok(Result, "Cannot start the detached process, error %lu\n", GetLastError());
+    if (!Result)
+        return;
+    winetest_wait_child_process(Process.hProcess);
+    CloseHandle(Process.hThread);
+    CloseHandle(Process.hProcess);
+}
+
 START_TEST(ConDrvRelativeOpen)
 {
     HANDLE Server, Handle;
     NTSTATUS Status;
+    PSTR *Arguments;
 
+    if (winetest_get_mainargs(&Arguments) >= 3)
+    {
+        TestDetached();
+        return;
+    }
+    RunDetached(Arguments[0]);
     TestConsoleSelection();
     TestReference(L"\\Reference");
 

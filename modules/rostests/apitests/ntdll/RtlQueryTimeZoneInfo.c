@@ -12,7 +12,7 @@ static NTSTATUS (WINAPI *pRtlQueryTimeZoneInformation)( RTL_TIME_ZONE_INFORMATIO
 
 static void test_RtlQueryTimeZoneInformation(void)
 {
-    RTL_TIME_ZONE_INFORMATION tzinfo;
+    RTL_TIME_ZONE_INFORMATION tzinfo, current;
     NTSTATUS status;
     TIME_ZONE_INFORMATION tziOld, tziNew, tziTest;
     DWORD dwRet;
@@ -101,6 +101,14 @@ static void test_RtlQueryTimeZoneInformation(void)
     ok(tzinfo.Bias == 360, "tzinfo.Bias expected '360', got '%ld'.\n", tzinfo.Bias);
     ok(tzinfo.DaylightBias == -60, "tzinfo.DaylightBias expected '-60', got '%ld'.\n", tzinfo.DaylightBias);
     ok(tzinfo.StandardBias == 120, "tzinfo.StandardBias expected '120', got '%ld'.\n", tzinfo.StandardBias);
+
+    /* The kernel keeps the same order, and a program gets its own dates back */
+    status = NtQuerySystemInformation(SystemCurrentTimeZoneInformation, &current, sizeof(current), NULL);
+    ok(status == STATUS_SUCCESS, "NtQuerySystemInformation failed, got %08lx\n", status);
+    ok(!memcmp(&current.DaylightDate, &tzinfo.DaylightDate, sizeof(TIME_FIELDS)), "The kernel has another daylight date.\n");
+    ok(!memcmp(&current.StandardDate, &tzinfo.StandardDate, sizeof(TIME_FIELDS)), "The kernel has another standard date.\n");
+    ok(!memcmp(&tziTest.DaylightDate, &tziNew.DaylightDate, sizeof(SYSTEMTIME)), "Another daylight date came back.\n");
+    ok(!memcmp(&tziTest.StandardDate, &tziNew.StandardDate, sizeof(SYSTEMTIME)), "Another standard date came back.\n");
 
     // Restore the original time zone information and put things back like we found them originally
     ok(SetTimeZoneInformation(&tziOld),

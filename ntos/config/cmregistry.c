@@ -420,3 +420,28 @@ CmpSetGlobalQuotaAllowed(VOID)
 {
     CmpGlobalQuotaAllowed = CmpGlobalQuota;
 }
+
+ULONG
+NTAPI
+CmpQueryGlobalQuotaUsed(VOID)
+{
+    ULONGLONG Used = 0;
+    PLIST_ENTRY Entry;
+    PCMHIVE Hive;
+    ULONG Type;
+
+    PAGED_CODE();
+
+    CmpLockRegistry();
+    ExAcquirePushLockShared(&CmpHiveListHeadLock);
+    for (Entry = CmpHiveListHead.Flink; Entry != &CmpHiveListHead; Entry = Entry->Flink)
+    {
+        Hive = CONTAINING_RECORD(Entry, CMHIVE, HiveList);
+        for (Type = 0; Type < HTYPE_COUNT; Type++)
+            Used += Hive->Hive.Storage[Type].Length;
+    }
+    ExReleasePushLockShared(&CmpHiveListHeadLock);
+    CmpUnlockRegistry();
+
+    return (ULONG)min(Used, MAXULONG);
+}

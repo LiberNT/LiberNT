@@ -146,6 +146,7 @@ list(APPEND SOURCE
     NtCreateKey.c
     NtCreateKeyCached.c
     NtCreateNamedPipeFile.c
+    NtCreateProcessEx.c
     NtCreateProfile.c
     NtCreateSection.c
     NtCreateSection_CachedRead.c

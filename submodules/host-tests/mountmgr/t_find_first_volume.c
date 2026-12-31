@@ -5,106 +5,116 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
-#include "../hostwdk/include/hostcheck.h"
+#undef RtlGetProcessHeap
+#define RtlGetProcessHeap() NULL
+#include "dll/win32/kernel32/client/file/mntpoint.c"
+#include "dll/win32/kernel32/client/file/volume.c"
+#include <hostcheck.h>
 
-unsigned int HostChecks, HostCheckFailures;
+#define VOLUME L"Volume{01234567-89ab-cdef-0123-456789abcdef}"
 
-typedef uint32_t DWORD;
-typedef uint16_t *LPWSTR;
-typedef void *HANDLE;
-#define WINAPI
-#define IN
-#define INVALID_HANDLE_VALUE ((HANDLE)(intptr_t)-1)
-#define ERROR_ACCESS_DENIED 5
-#define ERROR_NOT_ENOUGH_MEMORY 8
-#define ERROR_MORE_DATA 234
-
-/* Only the size field is exchanged with the simulated mount manager. */
-typedef struct { DWORD Size; } MOUNTMGR_MOUNT_POINTS;
-typedef struct { DWORD Unused; } MOUNTMGR_MOUNT_POINT;
-static MOUNTMGR_MOUNT_POINTS Reply;
-static DWORD LastError, Capacity, Queries, Closes;
-static int Manager, InUse, Retry, FailQuery;
-
-static void *Allocate(DWORD Size)
+typedef struct _REPLY
 {
-    HOST_CHECK(!InUse);
-    if (Queries)
-        HOST_CHECK(Size == Reply.Size);
-    Capacity = Size;
-    InUse = 1;
-    return &Reply;
+    MOUNTMGR_MOUNT_POINTS Points;
+    WCHAR Link[RTL_NUMBER_OF(L"\\??\\" VOLUME)];
+} REPLY;
+
+static int Manager;
+static DWORD LastError, Queries, Opens, Closes;
+static LONG Blocks;
+static BOOL FailFirst, FailSecond, NoVolume;
+
+DWORD WINAPI GetLastError(VOID) { return LastError; }
+VOID WINAPI SetLastError(DWORD Error) { LastError = Error; }
+
+PVOID NTAPI RtlAllocateHeap(PVOID Heap, ULONG Flags, SIZE_T Size)
+{
+    Blocks++;
+    return calloc(1, Size);
 }
 
-static void Release(void *Buffer)
+LOGICAL NTAPI RtlFreeHeap(PVOID Heap, ULONG Flags, PVOID Block)
 {
-    HOST_CHECK(InUse && Buffer == &Reply);
-    InUse = 0;
+    if (Block)
+        Blocks--;
+    free(Block);
+    return TRUE;
 }
 
-static int Query(HANDLE Handle, MOUNTMGR_MOUNT_POINTS *Output, DWORD Size)
+HANDLE WINAPI CreateFileW(LPCWSTR Name, DWORD Access, DWORD Share, LPSECURITY_ATTRIBUTES Security, DWORD Disposition,
+                          DWORD Flags, HANDLE Template)
 {
-    HOST_CHECK(Handle == &Manager && !Closes);
-    HOST_CHECK(InUse && Output == &Reply && Size == Capacity);
-    ++Queries;
-    if (Retry && Queries == 1)
-    {
-        Output->Size = Size * 2;
-        LastError = ERROR_MORE_DATA;
-        return 0;
-    }
-    if (FailQuery)
+    Opens++;
+    return &Manager;
+}
+
+BOOL WINAPI CloseHandle(HANDLE Handle)
+{
+    HOST_CHECK(Handle == &Manager);
+    Closes++;
+    return TRUE;
+}
+
+BOOL WINAPI DeviceIoControl(HANDLE Handle, DWORD Code, LPVOID Input, DWORD InputSize, LPVOID Output, DWORD OutputSize,
+                            LPDWORD Returned, LPOVERLAPPED Overlapped)
+{
+    REPLY *Reply = Output;
+
+    HOST_CHECK(Handle == &Manager && Opens == Closes + 1 && Code == IOCTL_MOUNTMGR_QUERY_POINTS);
+    Queries++;
+    if (Queries == 1 ? FailFirst : FailSecond)
     {
         LastError = ERROR_ACCESS_DENIED;
-        return 0;
+        return FALSE;
     }
-    return 1;
+    Reply->Points.Size = sizeof(*Reply);
+    if (OutputSize < sizeof(*Reply))
+    {
+        LastError = ERROR_MORE_DATA;
+        return FALSE;
+    }
+    Reply->Points.NumberOfMountPoints = !NoVolume;
+    Reply->Points.MountPoints[0].SymbolicLinkNameOffset = FIELD_OFFSET(REPLY, Link);
+    Reply->Points.MountPoints[0].SymbolicLinkNameLength = sizeof(Reply->Link) - sizeof(WCHAR);
+    memcpy(Reply->Link, L"\\??\\" VOLUME, sizeof(Reply->Link));
+    return TRUE;
 }
 
-#define CreateFileW(...) (&Manager)
-#define CloseHandle(h) do { HOST_CHECK((h) == &Manager); ++Closes; } while (0)
-#define DeviceIoControl(h, code, in, insize, out, size, bytes, ov) \
-    ((void)(bytes), Query(h, out, size))
-#define RtlAllocateHeap(heap, flags, size) Allocate(size)
-#define RtlFreeHeap(heap, flags, ptr) Release(ptr)
-#define GetLastError() LastError
-#define SetLastError(error) (LastError = (error))
-#define FindNextVolumeW(handle, name, length) ((void)(name), (void)(length), 1)
-#include "find_first_volume.inc"
-
-static void CheckQuery(int Again, int Fail)
+static void Check(PCSTR What, DWORD Size, DWORD Error)
 {
-    HANDLE Result;
-    uint16_t Name[64];
+    WCHAR Name[64] = { 0 };
+    HANDLE Find;
 
-    InUse = 0;
-    Queries = Closes = LastError = 0;
-    Retry = Again;
-    FailQuery = Fail;
-    Result = FindFirstVolumeW(Name, 64);
-    HOST_CHECK(Queries == (Again ? 2u : 1u));
-    HOST_CHECK(Closes == 1);
-    if (Fail)
+    Queries = Opens = Closes = 0;
+    LastError = NO_ERROR;
+    Find = FindFirstVolumeW(Name, Size);
+    HOST_CHECK_MSG(Opens == 1 && Closes == 1, "%s: %u opens, %u closes", What, Opens, Closes);
+    if (Error)
     {
-        HOST_CHECK(Result == INVALID_HANDLE_VALUE);
-        HOST_CHECK(LastError == ERROR_ACCESS_DENIED);
-        HOST_CHECK(!InUse);
+        HOST_CHECK_MSG(Find == INVALID_HANDLE_VALUE && LastError == Error, "%s: error %u", What, LastError);
     }
     else
     {
-        HOST_CHECK(Result == &Reply);
-        HOST_CHECK(InUse && Reply.Size == 0);
-        Release(Result);
+        HOST_CHECK_MSG(Find != INVALID_HANDLE_VALUE, "%s: error %u", What, LastError);
+        HOST_CHECK(memcmp(Name, L"\\\\?\\" VOLUME L"\\", sizeof(L"\\\\?\\" VOLUME L"\\")) == 0);
+        HOST_CHECK(FindVolumeClose(Find));
     }
+    HOST_CHECK_MSG(Blocks == 0, "%s: %d heap blocks left", What, Blocks);
+    Blocks = 0;
 }
 
 int main(void)
 {
-    CheckQuery(0, 1);
-    CheckQuery(1, 1);
-    CheckQuery(0, 0);
-    CheckQuery(1, 0);
+    Check("found", 64, NO_ERROR);
+    FailSecond = TRUE;
+    Check("second query fails", 64, ERROR_ACCESS_DENIED);
+    FailFirst = TRUE;
+    Check("first query fails", 64, ERROR_ACCESS_DENIED);
+    FailFirst = FailSecond = FALSE;
+    Check("short buffer", 10, ERROR_FILENAME_EXCED_RANGE);
+    NoVolume = TRUE;
+    Check("no volume", 64, ERROR_NO_MORE_FILES);
     return HOST_CHECK_DONE();
 }
