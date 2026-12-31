@@ -43,6 +43,7 @@ list(APPEND SOURCE
     HTMLDocument.c
     HTMLStyleSheetImports.c
     StorageEvent.c
+    StylesheetRelation.c
     TextareaInForm.c
     XMLHttpRequestSync.c
     testlist.c)
