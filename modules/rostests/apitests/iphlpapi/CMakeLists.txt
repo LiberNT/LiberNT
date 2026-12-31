@@ -35,6 +35,7 @@ list(APPEND SOURCE
     LoopbackInterface.c
     NotifyIpInterfaceChange.c
     PacketFilter.c
+    RouteMetricCallers.c
     SendARP.c
     StableUnicastTable.c
     TcpTableAccepted.c

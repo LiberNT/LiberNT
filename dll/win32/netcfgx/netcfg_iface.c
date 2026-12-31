@@ -694,7 +694,7 @@ INetCfg_fnInitialize(
     return S_OK;
 }
 
-VOID
+HRESULT
 ApplyOrCancelChanges(
     NetCfgComponentItem *pHead,
     const CLSID * lpClassGUID,
@@ -704,6 +704,7 @@ ApplyOrCancelChanges(
     HKEY hKey;
     WCHAR szName[200];
     LPOLESTR pszGuid;
+    HRESULT hr = S_OK, hrItem;
 
     while (pHead)
     {
@@ -731,7 +732,9 @@ ApplyOrCancelChanges(
                 if (bApply)
                 {
                     INetCfgComponentControl_ApplyRegistryChanges(pHead->pControl);
-                    INetCfgComponentControl_ApplyPnpChanges(pHead->pControl, pCallback);
+                    hrItem = INetCfgComponentControl_ApplyPnpChanges(pHead->pControl, pCallback);
+                    if (FAILED(hrItem) && SUCCEEDED(hr))
+                        hr = hrItem;
                 }
                 else
                 {
@@ -743,6 +746,7 @@ ApplyOrCancelChanges(
         }
         pHead = pHead->pNext;
     }
+    return hr;
 }
 
 VOID
@@ -814,16 +818,22 @@ INetCfg_fnApply(
     INetCfg * iface)
 {
     INetCfgImpl *This = (INetCfgImpl *)iface;
+    INetCfgPnpReconfigCallback *pCallback = (INetCfgPnpReconfigCallback *)&This->lpVtblPnpReconfigCallback;
+    HRESULT hr, hrClass;
 
     if (!This->bInitialized)
         return NETCFG_E_NOT_INITIALIZED;
 
-    ApplyOrCancelChanges(This->pNet, &GUID_DEVCLASS_NET, TRUE, (INetCfgPnpReconfigCallback *)&This->lpVtblPnpReconfigCallback);
-    ApplyOrCancelChanges(This->pClient, &GUID_DEVCLASS_NETCLIENT, TRUE, (INetCfgPnpReconfigCallback *)&This->lpVtblPnpReconfigCallback);
-    ApplyOrCancelChanges(This->pService, &GUID_DEVCLASS_NETSERVICE, TRUE, (INetCfgPnpReconfigCallback *)&This->lpVtblPnpReconfigCallback);
-    ApplyOrCancelChanges(This->pProtocol, &GUID_DEVCLASS_NETTRANS, TRUE, (INetCfgPnpReconfigCallback *)&This->lpVtblPnpReconfigCallback);
+    ApplyOrCancelChanges(This->pNet, &GUID_DEVCLASS_NET, TRUE, pCallback);
+    hr = ApplyOrCancelChanges(This->pClient, &GUID_DEVCLASS_NETCLIENT, TRUE, pCallback);
+    hrClass = ApplyOrCancelChanges(This->pService, &GUID_DEVCLASS_NETSERVICE, TRUE, pCallback);
+    if (SUCCEEDED(hr))
+        hr = hrClass;
+    hrClass = ApplyOrCancelChanges(This->pProtocol, &GUID_DEVCLASS_NETTRANS, TRUE, pCallback);
+    if (SUCCEEDED(hr))
+        hr = hrClass;
 
-    return S_OK;
+    return hr;
 }
 
 HRESULT

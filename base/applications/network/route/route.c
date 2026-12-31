@@ -921,9 +921,23 @@ AddRoute(
         DeleteCustomRoutes();
 
     if (flags & PERSISTENT_FLAG)
+    {
         Error = CreatePersistentIpForwardEntry(&RowToAdd);
+    }
     else
-        Error = CreateIpForwardEntry(&RowToAdd);
+    {
+        MIB_IPINTERFACE_ROW Interface;
+
+        InitializeIpInterfaceEntry(&Interface);
+        Interface.Family = AF_INET;
+        Interface.InterfaceIndex = RowToAdd.dwForwardIfIndex;
+        Error = GetIpInterfaceEntry(&Interface);
+        if (Error == NO_ERROR)
+        {
+            RowToAdd.dwForwardMetric1 += Interface.Metric;
+            Error = CreateIpForwardEntry(&RowToAdd);
+        }
+    }
     if (Error != ERROR_SUCCESS)
     {
         ConResPrintf(StdErr, IDS_ROUTE_ADD_ERROR);

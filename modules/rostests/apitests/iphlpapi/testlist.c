@@ -44,6 +44,7 @@ extern void func_UnicastIpAddressChange(void);
 extern void func_UnicastIpAddressTimeChange(void);
 
 extern void func_PacketFilter(void);
+extern void func_RouteMetricCallers(void);
 const struct test winetest_testlist[] =
 {
     { "AdapterMulticastList",       func_AdapterMulticastList },
@@ -88,5 +89,6 @@ const struct test winetest_testlist[] =
     { "UnicastIpAddressTimeChange", func_UnicastIpAddressTimeChange },
 
     { "PacketFilter", func_PacketFilter },
+    { "RouteMetricCallers",         func_RouteMetricCallers },
     { 0, 0 }
 };
