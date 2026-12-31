@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     An RDBSS read that cannot map its buffer fails, and a read that is posted gives the FCB back
+ * PURPOSE:     An RDBSS read that fails or is posted gives the FCB back
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -64,6 +64,21 @@ NTSTATUS NTAPI RxLowIoSubmit(PRX_CONTEXT RxContext, PIRP Irp, PFCB Fcb, PLOWIO_C
     return STATUS_LINK_FAILED;
 }
 
+VOID RxTrackPagingIoResource(PVOID Instance, ULONG Type, ULONG Line, PCSTR File)
+{
+}
+
+static NTSTATUS FlushStatus;
+static ULONG Flushed;
+
+VOID NTAPI CcFlushCache(PSECTION_OBJECT_POINTERS Pointers, PLARGE_INTEGER FileOffset, ULONG Length, PIO_STATUS_BLOCK IoStatus)
+{
+    Flushed++;
+    IoStatus->Status = FlushStatus;
+}
+
+static SECTION_OBJECT_POINTERS Section;
+static PSECTION_OBJECT_POINTERS SectionPointer;
 static ULONG FcbState;
 static LONGLONG Offset;
 
@@ -74,7 +89,7 @@ static NTSTATUS Read(ULONG ContextFlags)
     static SRV_OPEN SrvOpen;
     static FCB Fcb;
     static FOBX Fobx;
-    static ERESOURCE Resource;
+    static ERESOURCE Resource, PagingResource;
     static RDBSS_DEVICE_OBJECT Device;
     static FILE_OBJECT FileObject;
     static IO_STACK_LOCATION Stack;
@@ -91,11 +106,13 @@ static NTSTATUS Read(ULONG ContextFlags)
     Fcb.Header.ValidDataLength.QuadPart = Offset != 0 ? 4096 : 0;
     Fcb.FcbState = FcbState;
     Fcb.Header.Resource = &Resource;
+    Fcb.Header.PagingIoResource = &PagingResource;
     Fcb.CachedNetRootType = NET_ROOT_DISK;
     Fcb.MRxDispatch = &Dispatch;
     Fcb.NetRoot = &NetRoot;
     Fcb.pNetRoot = (PMRX_NET_ROOT)&NetRoot;
     Fobx.pSrvOpen = (PMRX_SRV_OPEN)&SrvOpen;
+    FileObject.SectionObjectPointer = SectionPointer;
     Stack.FileObject = &FileObject;
     Stack.Parameters.Read.Length = 512;
     Stack.Parameters.Read.ByteOffset.QuadPart = Offset;
@@ -160,5 +177,20 @@ int main(void)
     HOST_CHECK_MSG(Status == STATUS_END_OF_FILE && Submitted == 0, "a read behind the end of a cached file returned 0x%08X",
                    (unsigned)Status);
     HOST_CHECK(!FcbHeld);
+
+    /* What the cache still holds is written before an uncached read, and that can fail */
+    FcbState = 0;
+    SectionPointer = &Section;
+    Submitted = 0;
+    FlushStatus = STATUS_DISK_FULL;
+    Status = Read(RX_CONTEXT_FLAG_WAIT);
+    HOST_CHECK_MSG(Status == STATUS_DISK_FULL && Flushed == 1 && Submitted == 0, "a read whose flush failed returned 0x%08X",
+                   (unsigned)Status);
+    HOST_CHECK_MSG(!FcbHeld, "a read whose flush failed kept the FCB %d times", FcbHeld);
+    FlushStatus = STATUS_SUCCESS;
+    Status = Read(RX_CONTEXT_FLAG_WAIT);
+    HOST_CHECK_MSG(Status == STATUS_LINK_FAILED && Flushed == 2 && Submitted == 1, "a read after a flush returned 0x%08X",
+                   (unsigned)Status);
+    HOST_CHECK_MSG(!FcbHeld, "a read after a flush kept the FCB %d times", FcbHeld);
     return HOST_CHECK_DONE();
 }

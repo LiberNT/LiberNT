@@ -3727,6 +3727,7 @@ RxCommonRead(
              * at the request's completion (RxDereferenceAndDeleteRxContext_Real, RDBSS_TRACKER):
              * the SMB mini-redirector's uncached reads hit it on every request. */
             FlushAcquiredFcb = TRUE;
+            ReadCachingDisabled = TRUE;
             ExAcquireResourceSharedLite(Fcb->Header.PagingIoResource, TRUE);
             CcFlushCache(FileObject->SectionObjectPointer, &ByteOffset, ReadLength, &Irp->IoStatus);
             RxReleasePagingIoResource(RxContext, Fcb);
