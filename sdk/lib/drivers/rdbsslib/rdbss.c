@@ -6797,6 +6797,31 @@ RxFreeCanonicalNameBuffer(
     ASSERT(Context->AlsoCanonicalNameBuffer == NULL);
 }
 
+/* A routine refuses a request by raising a status: its own blocks have given the locks back by then */
+static
+NTSTATUS
+RxCallCommonRoutine(
+    PRX_DISPATCH Routine,
+    PRX_CONTEXT Context,
+    PIRP Irp)
+{
+    NTSTATUS Status;
+
+    _SEH2_TRY
+    {
+        Status = Routine(Context, Irp);
+    }
+    _SEH2_EXCEPT(FsRtlIsNtstatusExpected(_SEH2_GetExceptionCode()) ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+    {
+        Status = _SEH2_GetExceptionCode();
+        ASSERT(!NT_SUCCESS(Status));
+        ASSERT(Status != STATUS_RETRY);
+    }
+    _SEH2_END;
+
+    return Status;
+}
+
 NTSTATUS
 RxFsdCommonDispatch(
     PRX_FSD_DISPATCH_VECTOR DispatchVector,
@@ -7044,13 +7069,18 @@ RxFsdCommonDispatch(
             if (PostRequest)
             {
                 Status = RxFsdPostRequest(Context);
+                if (Status != STATUS_PENDING)
+                {
+                    Context->PendingReturned = FALSE;
+                    Status = RxCompleteAsynchronousRequest(Context, Status);
+                }
             }
             else
             {
                 /* Retry as long as we have */
                 do
                 {
-                    Status = DispatchFunc(Context, Irp);
+                    Status = RxCallCommonRoutine(DispatchFunc, Context, Irp);
                 }
                 while (Status == STATUS_RETRY);
 
@@ -7180,7 +7210,24 @@ RxFsdPostRequest(
     /* Initialize posting if required */
     if (!BooleanFlagOn(RxContext->Flags, RX_CONTEXT_FLAG_NO_PREPOSTING_NEEDED))
     {
-        RxPrePostIrp(RxContext, RxContext->CurrentIrp);
+        NTSTATUS Status = STATUS_SUCCESS;
+
+        _SEH2_TRY
+        {
+            RxPrePostIrp(RxContext, RxContext->CurrentIrp);
+        }
+        _SEH2_EXCEPT(FsRtlIsNtstatusExpected(_SEH2_GetExceptionCode()) ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+        {
+            Status = _SEH2_GetExceptionCode();
+        }
+        _SEH2_END;
+
+        /* The buffer of the caller is no good: the request is not queued, the caller answers it */
+        if (!NT_SUCCESS(Status))
+        {
+            RxContext->PostRequest = FALSE;
+            return Status;
+        }
     }
 
     DPRINT("Posting MN: %d, Ctxt: %p, IRP: %p, Thrd: %lx #%lx\n",
@@ -7274,7 +7321,7 @@ RxFspDispatch(
 
             NoComplete = BooleanFlagOn(RxContext->Flags, RX_CONTEXT_FLAG_NO_COMPLETE_FROM_FSP);
 
-            Status = RxContext->ResumeRoutine(RxContext, Irp);
+            Status = RxCallCommonRoutine(RxContext->ResumeRoutine, RxContext, Irp);
             if (!NoComplete && Status != STATUS_PENDING)
             {
                 if (Status != STATUS_RETRY)

@@ -5309,7 +5309,7 @@ RxLockUserBuffer(
     IN LOCK_OPERATION Operation,
     IN ULONG BufferLength)
 {
-    PMDL Mdl = NULL;
+    PMDL _SEH2_VOLATILE Mdl = NULL;
 
     PAGED_CODE();
 
@@ -5349,7 +5349,10 @@ RxLockUserBuffer(
         Status = _SEH2_GetExceptionCode();
 
         /* Free the possible MDL we have allocated */
-        IoFreeMdl(Mdl);
+        if (Mdl != NULL)
+        {
+            IoFreeMdl(Mdl);
+        }
         Irp->MdlAddress = NULL;
 
         RxContext->Flags |= RX_CONTEXT_FLAG_NO_EXCEPTION_BREAKPOINT;

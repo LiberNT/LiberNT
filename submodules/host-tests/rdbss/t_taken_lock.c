@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A queued request is answered once and holds no lock by then, and a query of a file may wait
+ * PURPOSE:     A queued or refused request is answered once and holds no lock by then, and a query of a file may wait
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -93,8 +93,49 @@ VOID NTAPI IoGetStackLimits(PULONG_PTR LowLimit, PULONG_PTR HighLimit)
     *HighLimit = ~(ULONG_PTR)0;
 }
 
-static PVOID NTAPI Allocate(POOL_TYPE Type, SIZE_T Bytes, ULONG Tag) { return calloc(1, Bytes); }
-static VOID NTAPI Free(PVOID Memory) { free(Memory); }
+static LONG Contexts;
+static PVOID NTAPI Allocate(POOL_TYPE Type, SIZE_T Bytes, ULONG Tag) { Contexts++; return calloc(1, Bytes); }
+static VOID NTAPI Free(PVOID Memory) { Contexts--; free(Memory); }
+
+BOOLEAN NTAPI FsRtlCheckLockForReadAccess(PFILE_LOCK FileLock, PIRP Request) { return TRUE; }
+BOOLEAN NTAPI FsRtlCheckLockForWriteAccess(PFILE_LOCK FileLock, PIRP Request) { return TRUE; }
+
+VOID NTAPI CcFlushCache(PSECTION_OBJECT_POINTERS Pointers, PLARGE_INTEGER Offset, ULONG Length, PIO_STATUS_BLOCK Result)
+{
+    Result->Status = STATUS_SUCCESS;
+}
+
+BOOLEAN NTAPI FsRtlIsNtstatusExpected(NTSTATUS Status)
+{
+    return Status != STATUS_ACCESS_VIOLATION && Status != STATUS_DATATYPE_MISALIGNMENT;
+}
+
+/* What is wrong with the buffer of the caller, and whether a list describes it */
+static NTSTATUS BufferFault;
+static LONG Lists;
+
+PMDL NTAPI IoAllocateMdl(PVOID Address, ULONG Length, BOOLEAN Secondary, BOOLEAN Charge, PIRP Request)
+{
+    static MDL List;
+
+    if (BufferFault == STATUS_INSUFFICIENT_RESOURCES)
+        return NULL;
+    Lists++;
+    RtlZeroMemory(&List, sizeof(List));
+    Request->MdlAddress = &List;
+    return &List;
+}
+
+VOID NTAPI IoFreeMdl(PMDL List)
+{
+    HOST_CHECK_MSG(List != NULL, "a list that was never made is freed");
+    Lists -= List != NULL;
+}
+
+VOID NTAPI MmProbeAndLockPages(PMDL List, KPROCESSOR_MODE Mode, LOCK_OPERATION Operation)
+{
+    ExRaiseStatus(BufferFault);
+}
 
 static NTSTATUS NTAPI Ask(PRX_CONTEXT RxContext)
 {
@@ -207,6 +248,59 @@ static VOID MayWait(UCHAR Major, ULONG IrpFlags, ULONG FileFlags, BOOLEAN Expect
     FileObject.Flags = 0;
 }
 
+/* The dispatcher or a worker answers what a routine refuses by raising it */
+static VOID Refused(PCSTR Name, BOOLEAN Queue, NTSTATUS Expected)
+{
+    NTSTATUS Raised = STATUS_SUCCESS;
+    LONG Before = Contexts;
+
+    Irp.Flags = IRP_NOCACHE | (Queue ? 0 : IRP_SYNCHRONOUS_API);
+    _SEH2_TRY
+    {
+        RxFsdCommonDispatch(&RxFsdDispatchVector[0], Stack.MajorFunction, &Stack, &FileObject, &Irp, &Device);
+        if (Worker != NULL)
+            Worker(WorkerContext);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Raised = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    HOST_CHECK_MSG(Raised == STATUS_SUCCESS, "%s: 0x%08X leaves the driver", Name, (unsigned)Raised);
+    HOST_CHECK_MSG(Completed == 1 && Answer == Expected, "%s was answered %u times, 0x%08X", Name, (unsigned)Completed,
+                   (unsigned)Answer);
+    HOST_CHECK_MSG(Held == 0, "%s kept %d locks", Name, Held);
+    HOST_CHECK_MSG(Contexts == Before, "%s kept %d contexts", Name, (int)(Contexts - Before));
+    HOST_CHECK_MSG(Lists == 0 && Irp.MdlAddress == NULL, "%s kept %d lists", Name, (int)Lists);
+    Contexts = Before;
+    Lists = 0;
+}
+
+static VOID BadBuffer(NTSTATUS Fault, NTSTATUS Expected)
+{
+    static const UCHAR Majors[] = { IRP_MJ_READ, IRP_MJ_WRITE, IRP_MJ_DIRECTORY_CONTROL, IRP_MJ_DIRECTORY_CONTROL };
+    static const PCSTR Names[] = { "a read", "a write", "a listing", "a watch" };
+    ULONG Case, Busy;
+
+    BufferFault = Fault;
+    for (Case = 0; Case < RTL_NUMBER_OF(Majors); Case++)
+    {
+        for (Busy = 0; Busy < 2; Busy++)
+        {
+            Prepare(Majors[Case], Case == 2 ? IRP_MN_QUERY_DIRECTORY : Case == 3 ? IRP_MN_NOTIFY_CHANGE_DIRECTORY : 0,
+                    Busy ? &FcbLock : NULL, FALSE);
+            if (Case < 2)
+                Stack.Parameters.Read.Length = 512;
+            else if (Case == 2)
+                Stack.Parameters.QueryDirectory.Length = 512;
+            else
+                Stack.Parameters.NotifyDirectory.Length = 512;
+            Refused(Names[Case], Busy, Expected);
+        }
+    }
+    BufferFault = STATUS_SUCCESS;
+}
+
 int main(void)
 {
     static WCHAR Name[] = L"\\file.txt";
@@ -277,6 +371,19 @@ int main(void)
     Stack.Parameters.SetFile.FileInformationClass = FileLinkInformation;
     Stack.Parameters.SetFile.Length = sizeof(FILE_LINK_INFORMATION);
     Cancelled("a link", RxCommonSetInformation);
+
+    Fcb.Header.FileSize.QuadPart = Fcb.Header.ValidDataLength.QuadPart = 4096;
+    Fcb.Header.AllocationSize.QuadPart = 4096;
+    Fcb.CachedNetRootType = NET_ROOT_DISK;
+    BadBuffer(STATUS_ACCESS_VIOLATION, STATUS_INVALID_USER_BUFFER);
+    BadBuffer(STATUS_WORKING_SET_QUOTA, STATUS_WORKING_SET_QUOTA);
+    BadBuffer(STATUS_INSUFFICIENT_RESOURCES, STATUS_INSUFFICIENT_RESOURCES);
+    SetFlag(SrvOpen.Flags, SRVOPEN_FLAG_FILE_DELETED);
+    Prepare(IRP_MJ_FLUSH_BUFFERS, 0, NULL, FALSE);
+    Refused("a flush of a deleted file", FALSE, STATUS_FILE_DELETED);
+    Prepare(IRP_MJ_FLUSH_BUFFERS, 0, &FcbLock, FALSE);
+    Refused("a queued flush of a deleted file", TRUE, STATUS_FILE_DELETED);
+    ClearFlag(SrvOpen.Flags, SRVOPEN_FLAG_FILE_DELETED);
 
     MayWait(IRP_MJ_QUERY_INFORMATION, 0, 0, TRUE);
     MayWait(IRP_MJ_QUERY_INFORMATION, IRP_SYNCHRONOUS_API, 0, TRUE);
