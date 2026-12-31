@@ -1650,7 +1650,8 @@ private:
                         _In_ ULONGLONG NewDataSize,
                         _In_ ULONGLONG RequestedAllocationSize,
                         _In_opt_ NTFS_TRANSFER_RESIDENT_WRITE *Transfer = NULL, _In_opt_ void *Context = NULL,
-                        _Out_opt_ PDataRun *IndexRuns = NULL);
+                        _Out_opt_ PDataRun *IndexRuns = NULL,
+                        _In_ ULONGLONG GapClusters = 0);
 
     NTSTATUS
     ExtendNonResidentData(_In_ PAttribute TargetAttribute,
@@ -1658,6 +1659,15 @@ private:
                           _In_ ULONG Length,
                           _In_ ULONGLONG Offset);
 
+    BOOLEAN
+    IsSparseFile();
+
+    BOOLEAN
+    WriteLeavesSparseGap(_In_ PAttribute TargetAttribute, _In_ ULONGLONG Offset);
+
+    NTSTATUS
+    WriteBehindSparseGap(_In_ PAttribute TargetAttribute, _In_ PUCHAR Buffer, _In_ ULONG Length,
+                         _In_ ULONGLONG Offset);
 
     NTSTATUS
     ResizeSparseData(_In_ PAttribute TargetAttribute,

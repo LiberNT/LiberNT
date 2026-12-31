@@ -268,6 +268,14 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_LIST_DIR}/tests/reserved_units.sh" "$<TARGET_FILE:ntfslib_format_image>"
         "$<TARGET_FILE:ntfslib_reserved_units_test>")
 
+    add_executable(ntfslib_sparse_far_write_test tests/sparse_far_write.cpp)
+    target_compile_features(ntfslib_sparse_far_write_test PRIVATE cxx_std_17)
+    target_link_libraries(ntfslib_sparse_far_write_test PRIVATE ntfslib_linux)
+    target_link_options(ntfslib_sparse_far_write_test PRIVATE -Wl,--wrap=NtfsWriteVolumeContext)
+    add_test(NAME ntfslib_linux_sparse_far_write COMMAND /bin/sh
+        "${CMAKE_CURRENT_LIST_DIR}/tests/sparse_far_write.sh" "$<TARGET_FILE:ntfslib_format_image>"
+        "$<TARGET_FILE:ntfslib_sparse_far_write_test>")
+
     add_executable(ntfslib_lznt1_roundtrip_test
         tests/lznt1_roundtrip.cpp
     )
