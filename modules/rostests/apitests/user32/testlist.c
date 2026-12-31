@@ -101,6 +101,7 @@ extern void func_DestroyActiveWindow(void);
 extern void func_DestroyWindow(void);
 extern void func_DialogAccelerator(void);
 extern void func_DialogDpiChangeBehavior(void);
+extern void func_DialogPlacement(void);
 extern void func_DialogShellFont(void);
 extern void func_DialogOwnerDestroyed(void);
 extern void func_DpiHostingBehavior(void);
@@ -196,6 +197,7 @@ extern void func_KeyboardLayout(void);
 extern void func_WindowEnumeration(void);
 extern void func_EnableWindowState(void);
 extern void func_MessageBoxDialog(void);
+extern void func_MessageBoxLayout(void);
 extern void func_MouseInput(void);
 extern void func_MouseLeaveOtherThread(void);
 extern void func_ForegroundSwitch(void);
@@ -480,6 +482,7 @@ const struct test winetest_testlist[] =
     { "DestroyWindow", func_DestroyWindow },
     { "DialogAccelerator", func_DialogAccelerator },
     { "DialogDpiChangeBehavior", func_DialogDpiChangeBehavior },
+    { "DialogPlacement", func_DialogPlacement },
     { "DialogShellFont", func_DialogShellFont },
     { "DialogOwnerDestroyed", func_DialogOwnerDestroyed },
     { "DpiHostingBehavior", func_DpiHostingBehavior },
@@ -575,6 +578,7 @@ const struct test winetest_testlist[] =
     { "WindowEnumeration", func_WindowEnumeration },
     { "EnableWindowState", func_EnableWindowState },
     { "MessageBoxDialog", func_MessageBoxDialog },
+    { "MessageBoxLayout", func_MessageBoxLayout },
     { "MouseInput", func_MouseInput },
     { "MouseLeaveOtherThread", func_MouseLeaveOtherThread },
     { "ForegroundSwitch", func_ForegroundSwitch },

@@ -99,6 +99,7 @@ list(APPEND SOURCE
     DestroyWindow.c
     DialogAccelerator.c
     DialogDpiChangeBehavior.c
+    DialogPlacement.c
     DialogShellFont.c
     DialogOwnerDestroyed.c
     DisplayConfigTarget.c
@@ -194,6 +195,7 @@ list(APPEND SOURCE
     WindowEnumeration.c
     EnableWindowState.c
     MessageBoxDialog.c
+    MessageBoxLayout.c
     MouseInput.c
     MouseLeaveOtherThread.c
     ForegroundSwitch.c

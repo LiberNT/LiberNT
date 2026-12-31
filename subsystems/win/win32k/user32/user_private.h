@@ -199,4 +199,6 @@ BOOL WINAPI NtUserRegisterLogonProcess( DWORD pid, BOOL secure );
 BOOL WINAPI NtUserRegisterServicesProcess( DWORD pid );
 BOOL WINAPI NtUserUpdatePerUserSystemParameters( BOOL enable );
 
+HFONT create_message_font( const LOGFONTW *font );
+
 #endif /* __WINE_USER_PRIVATE_H */

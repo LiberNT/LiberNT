@@ -433,6 +433,15 @@ static LPCSTR DIALOG_ParseTemplate32( LPCSTR template, DLG_TEMPLATE * result )
 }
 
 
+/* Dialogs show the message font one pixel smaller */
+HFONT create_message_font( const LOGFONTW *font )
+{
+    LOGFONTW smaller = *font;
+
+    if (smaller.lfHeight < 0) smaller.lfHeight++;
+    return CreateFontIndirectW( &smaller );
+}
+
 /***********************************************************************
  *           DIALOG_CreateIndirect
  *       Creates a dialog box window
@@ -445,6 +454,7 @@ static HWND DIALOG_CreateIndirect( HINSTANCE hInst, LPCVOID dlgTemplate,
                                    HWND owner, DLGPROC dlgProc, LPARAM param,
                                    BOOL unicode, HWND *modal_owner )
 {
+    static const int bottom_edge = 4;
     HWND hwnd;
     RECT rect;
     POINT pos;
@@ -483,7 +493,7 @@ static HWND DIALOG_CreateIndirect( HINSTANCE hInst, LPCVOID dlgTemplate,
             if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS,
                                       sizeof(NONCLIENTMETRICSW), &ncMetrics, 0))
             {
-                hUserFont = CreateFontIndirectW( &ncMetrics.lfMessageFont );
+                hUserFont = create_message_font( &ncMetrics.lfMessageFont );
             }
         }
         else
@@ -530,8 +540,6 @@ static HWND DIALOG_CreateIndirect( HINSTANCE hInst, LPCVOID dlgTemplate,
     if ((template.style & DS_CONTROL) || !(template.style & WS_CHILD))
         template.exStyle |= WS_EX_CONTROLPARENT;
     AdjustWindowRectEx( &rect, template.style, (hMenu != 0), template.exStyle );
-    pos.x = rect.left;
-    pos.y = rect.top;
     size.cx = rect.right - rect.left;
     size.cy = rect.bottom - rect.top;
 
@@ -560,8 +568,8 @@ static HWND DIALOG_CreateIndirect( HINSTANCE hInst, LPCVOID dlgTemplate,
         }
         else
         {
-            pos.x += MulDiv(template.x, xBaseUnit, 4);
-            pos.y += MulDiv(template.y, yBaseUnit, 8);
+            pos.x = MulDiv(template.x, xBaseUnit, 4);
+            pos.y = MulDiv(template.y, yBaseUnit, 8);
             if (!(template.style & (WS_CHILD|DS_ABSALIGN))) ClientToScreen( owner, &pos );
         }
         if ( !(template.style & WS_CHILD) )
@@ -576,9 +584,9 @@ static HWND DIALOG_CreateIndirect( HINSTANCE hInst, LPCVOID dlgTemplate,
                 monitor = MonitorFromRect( &rect, MONITOR_DEFAULTTOPRIMARY );
                 GetMonitorInfoW( monitor, &mon_info );
             }
-            if ((dX = pos.x + size.cx + GetSystemMetrics(SM_CXDLGFRAME) - mon_info.rcWork.right) > 0)
+            if ((dX = pos.x + size.cx - mon_info.rcWork.right) > 0)
                 pos.x -= dX;
-            if ((dY = pos.y + size.cy + GetSystemMetrics(SM_CYDLGFRAME) - mon_info.rcWork.bottom) > 0)
+            if ((dY = pos.y + size.cy + bottom_edge - mon_info.rcWork.bottom) > 0)
                 pos.y -= dY;
             if( pos.x < mon_info.rcWork.left ) pos.x = mon_info.rcWork.left;
             if( pos.y < mon_info.rcWork.top ) pos.y = mon_info.rcWork.top;
