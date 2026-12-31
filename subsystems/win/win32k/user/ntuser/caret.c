@@ -278,12 +278,14 @@ BOOL FASTCALL co_UserHideCaret(PWND Window OPTIONAL)
    pti = PsGetCurrentThreadWin32Thread();
    ThreadQueue = pti->MessageQueue;
 
-   if(Window && ThreadQueue->CaretInfo.hWnd != UserHMGetHandle(Window))
+   if(!ThreadQueue->CaretInfo.hWnd || (Window && ThreadQueue->CaretInfo.hWnd != UserHMGetHandle(Window)))
    {
       EngSetLastError(ERROR_ACCESS_DENIED);
       return FALSE;
    }
 
+   ASSERT(ThreadQueue->CaretInfo.HideLevel >= 0);
+   ThreadQueue->CaretInfo.HideLevel++;
    if(ThreadQueue->CaretInfo.Visible)
    {
       THRDCARETINFO OldCaret = ThreadQueue->CaretInfo;
@@ -317,13 +319,16 @@ BOOL FASTCALL co_UserShowCaret(PWND Window OPTIONAL)
    pti = PsGetCurrentThreadWin32Thread();
    ThreadQueue = pti->MessageQueue;
 
-   if(Window && ThreadQueue->CaretInfo.hWnd != UserHMGetHandle(Window))
+   if(!ThreadQueue->CaretInfo.hWnd || (Window && ThreadQueue->CaretInfo.hWnd != UserHMGetHandle(Window)))
    {
       EngSetLastError(ERROR_ACCESS_DENIED);
       return FALSE;
    }
 
-   if (!ThreadQueue->CaretInfo.Visible)
+   ASSERT(ThreadQueue->CaretInfo.HideLevel >= 0);
+   if (ThreadQueue->CaretInfo.HideLevel > 0)
+      ThreadQueue->CaretInfo.HideLevel--;
+   if (!ThreadQueue->CaretInfo.Visible && ThreadQueue->CaretInfo.HideLevel == 0)
    {
       ThreadQueue->CaretInfo.Visible = 1;
       pWnd = ValidateHwndNoErr(ThreadQueue->CaretInfo.hWnd);
@@ -427,6 +432,7 @@ NtUserCreateCaret(
    }
    ThreadQueue->CaretInfo.Visible = 0;
    ThreadQueue->CaretInfo.Showing = 0;
+   ThreadQueue->CaretInfo.HideLevel = 1;
 
    UserRefObjectCo(Window, &Ref);
    IntNotifyWinEvent(EVENT_OBJECT_CREATE, Window, OBJID_CARET, CHILDID_SELF, 0);

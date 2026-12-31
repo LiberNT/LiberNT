@@ -132,6 +132,7 @@ typedef struct _THRDCARETINFO
     SIZE Size;
     BYTE Visible;
     BYTE Showing;
+    INT HideLevel;
 } THRDCARETINFO, *PTHRDCARETINFO;
 
 #endif

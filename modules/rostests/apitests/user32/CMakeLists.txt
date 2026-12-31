@@ -26,6 +26,7 @@ list(APPEND SOURCE
     MaximizedFrameChange.c
     MinimizeZOrder.c
     CallWindowProc.c
+    Caret.c
     CallbackCallerRegisters.c
     CallbackNesting.c
     ChangeDisplaySettingsReset.c
