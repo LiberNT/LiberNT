@@ -565,7 +565,7 @@ SepCheckNewSacl(
     _In_ const SEP_SD_PARTS *Settled,
     _In_ ULONG AutoInheritFlags)
 {
-    static const SID_IDENTIFIER_AUTHORITY LabelAuthority = SECURITY_MANDATORY_LABEL_AUTHORITY;
+    static const SID_IDENTIFIER_AUTHORITY LabelAuthority = {SECURITY_MANDATORY_LABEL_AUTHORITY};
     PTOKEN Token = (PTOKEN)SeQuerySubjectContextToken(Subject);
     PACE_HEADER Ace;
     ULONG Index;
