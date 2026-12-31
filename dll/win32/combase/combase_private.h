@@ -113,6 +113,7 @@ struct tlsdata
 #ifdef __LIBERNT__
     BOOL              in_activation_filter;
     BOOL              hosting;       /* runs objects for apartments of another threading model */
+    struct server_launch *launches;  /* server launches that this thread waits for, the innermost first */
 #endif
 };
 

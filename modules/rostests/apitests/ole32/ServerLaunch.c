@@ -32,6 +32,7 @@ static const SERVER_CLASS SingleClass =
     L"Software\\Classes\\CLSID\\{2E6F0B48-5C1D-4A83-B9E2-73D8046CA51F}", "single", REGCLS_SINGLEUSE
 };
 static HANDLE Started, Go, Quit, Blocked, Unblock;
+static HRESULT NestedResult;
 
 static HRESULT WINAPI Factory_QueryInterface(IClassFactory *This, REFIID Iid, void **Out)
 {
@@ -101,27 +102,45 @@ typedef struct _CLIENT
     const SERVER_CLASS *Class;
 } CLIENT;
 
+#define WM_BLOCK WM_USER
+#define WM_ASK_AGAIN (WM_USER + 1)
+
+static HRESULT GetClass(const SERVER_CLASS *Class)
+{
+    IUnknown *Object = NULL;
+    HRESULT hr;
+
+    hr = CoGetClassObject(&Class->Id, CLSCTX_LOCAL_SERVER, NULL, &IID_IUnknown, (void **)&Object);
+    if (Object)
+        IUnknown_Release(Object);
+    return hr;
+}
+
 static LRESULT CALLBACK ClientProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
 {
-    if (Message != WM_USER)
-        return DefWindowProcW(Window, Message, WParam, LParam);
-    SetEvent(Blocked);
-    WaitForSingleObject(Unblock, GUARD_MS);
-    return 0;
+    switch (Message)
+    {
+        case WM_BLOCK:
+            SetEvent(Blocked);
+            WaitForSingleObject(Unblock, 3 * GUARD_MS);
+            return 0;
+        case WM_ASK_AGAIN:
+            SetEvent(Blocked);
+            NestedResult = GetClass((const SERVER_CLASS *)LParam);
+            return 0;
+    }
+    return DefWindowProcW(Window, Message, WParam, LParam);
 }
 
 static DWORD WINAPI ClientThread(void *Parameter)
 {
     CLIENT *Client = Parameter;
-    IUnknown *Object = NULL;
 
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     Client->Window = CreateWindowW(L"Static", NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
     SetWindowLongPtrW(Client->Window, GWLP_WNDPROC, (LONG_PTR)ClientProc);
     SetEvent(Client->Ready);
-    Client->Result = CoGetClassObject(&Client->Class->Id, CLSCTX_LOCAL_SERVER, NULL, &IID_IUnknown, (void **)&Object);
-    if (Object)
-        IUnknown_Release(Object);
+    Client->Result = GetClass(Client->Class);
     DestroyWindow(Client->Window);
     CoUninitialize();
     return 0;
@@ -223,27 +242,55 @@ static void TestSharedServer(const WCHAR *Path)
     }
 }
 
-/* The second client takes the registration of the server that the first one started */
+/* A window procedure asks for the class while its thread already waits for the server */
+static void TestNestedRequest(const WCHAR *Path)
+{
+    CLIENT Client = { 0 };
+    HANDLE Thread;
+    ULONG Before;
+
+    SetServer(Path, &SharedClass);
+    Before = CountServers(Path);
+    NestedResult = E_PENDING;
+    Thread = StartClient(&Client, &SharedClass);
+    ok_long(WaitForSingleObject(Started, GUARD_MS), WAIT_OBJECT_0);
+    SendNotifyMessageW(Client.Window, WM_ASK_AGAIN, 0, (LPARAM)&SharedClass);
+    ok_long(WaitForSingleObject(Blocked, GUARD_MS), WAIT_OBJECT_0);
+    SendMessageW(Client.Window, WM_NULL, 0, 0);
+    ok_long(CountServers(Path) - Before, 1);
+    SetEvent(Go);
+    ok_long(WaitForSingleObject(Thread, GUARD_MS), WAIT_OBJECT_0);
+    ok_hex(NestedResult, S_OK);
+    ok_hex(Client.Result, S_OK);
+    CloseHandle(Thread);
+    CloseHandle(Client.Ready);
+}
+
+/* The second client takes the registration of the server that the first one started, the third one needs
+ * another server while the first one is still blocked */
 static void TestSingleUseServer(const WCHAR *Path)
 {
-    CLIENT Clients[2] = { { 0 } };
-    HANDLE Threads[2];
+    CLIENT Clients[3] = { { 0 } };
+    HANDLE Threads[3];
     ULONG i, Before;
 
     SetServer(Path, &SingleClass);
     Before = CountServers(Path);
     Threads[0] = StartClient(&Clients[0], &SingleClass);
     ok_long(WaitForSingleObject(Started, GUARD_MS), WAIT_OBJECT_0);
-    SendNotifyMessageW(Clients[0].Window, WM_USER, 0, 0);
+    SendNotifyMessageW(Clients[0].Window, WM_BLOCK, 0, 0);
     ok_long(WaitForSingleObject(Blocked, GUARD_MS), WAIT_OBJECT_0);
     Threads[1] = StartClient(&Clients[1], &SingleClass);
     SetEvent(Go);
     ok_long(WaitForSingleObject(Threads[1], GUARD_MS), WAIT_OBJECT_0);
     ok_hex(Clients[1].Result, S_OK);
+    Threads[2] = StartClient(&Clients[2], &SingleClass);
+    ok_long(WaitForSingleObject(Threads[2], 2 * GUARD_MS), WAIT_OBJECT_0);
+    ok_hex(Clients[2].Result, S_OK);
     SetEvent(Unblock);
     ok_long(WaitForSingleObject(Threads[0], GUARD_MS), WAIT_OBJECT_0);
     ok_hex(Clients[0].Result, S_OK);
-    ok_long(CountServers(Path) - Before, 2);
+    ok_long(CountServers(Path) - Before, 3);
     for (i = 0; i < ARRAYSIZE(Clients); i++)
     {
         CloseHandle(Threads[i]);
@@ -274,8 +321,10 @@ START_TEST(ServerLaunch)
     GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
     TestSharedServer(Path);
     StopServers(Path, 1);
+    TestNestedRequest(Path);
+    StopServers(Path, 1);
     TestSingleUseServer(Path);
-    StopServers(Path, 2);
+    StopServers(Path, 3);
     ok_long(RegDeleteTreeW(HKEY_CURRENT_USER, SharedClass.Key), ERROR_SUCCESS);
     ok_long(RegDeleteTreeW(HKEY_CURRENT_USER, SingleClass.Key), ERROR_SUCCESS);
 }

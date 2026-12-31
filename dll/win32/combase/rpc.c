@@ -700,13 +700,21 @@ struct server_launch
     HANDLE mutex;
     HANDLE taken;
     BOOL launcher;
+    CLSID clsid;
+    struct tlsdata *tlsdata;
+    struct server_launch *outer;
 };
 
-static void open_server_launch(REFCLSID rclsid, struct server_launch *launch)
+static HRESULT open_server_launch(REFCLSID rclsid, struct server_launch *launch)
 {
     WCHAR name[ARRAY_SIZE(L"Local\\ComServerLaunch") + CHARS_IN_GUID];
+    HRESULT hr;
 
+    if (FAILED(hr = com_get_tlsdata(&launch->tlsdata)))
+        return hr;
     launch->launcher = FALSE;
+    launch->clsid = *rclsid;
+    launch->outer = NULL;
     /* Another user context may have created them, so ask for no more rights than needed */
     wcscpy(name, L"Local\\ComServerLaunch");
     StringFromGUID2(rclsid, name + wcslen(name), CHARS_IN_GUID);
@@ -716,10 +724,16 @@ static void open_server_launch(REFCLSID rclsid, struct server_launch *launch)
     StringFromGUID2(rclsid, name + wcslen(name), CHARS_IN_GUID);
     if (!(launch->taken = CreateEventExW(NULL, name, 0, SYNCHRONIZE | EVENT_MODIFY_STATE)))
         WARN("No event for %s, error %lu\n", debugstr_guid(rclsid), GetLastError());
+    return S_OK;
 }
 
 static void close_server_launch(struct server_launch *launch)
 {
+    if (launch->launcher)
+    {
+        assert(launch->tlsdata->launches == launch);
+        launch->tlsdata->launches = launch->outer;
+    }
     if (launch->launcher && launch->mutex) ReleaseMutex(launch->mutex);
     if (launch->mutex) CloseHandle(launch->mutex);
     if (launch->taken) CloseHandle(launch->taken);
@@ -731,13 +745,27 @@ static BOOL server_was_taken(const struct server_launch *launch)
     return launch->taken && WaitForSingleObject(launch->taken, 0) == WAIT_OBJECT_0;
 }
 
-static BOOL try_launch_mutex(HANDLE mutex)
+static BOOL become_launcher(struct server_launch *launch)
 {
+    const struct server_launch *cur;
     DWORD ret;
 
-    if (!mutex) return TRUE;
-    ret = WaitForSingleObject(mutex, 0);
-    return ret == WAIT_OBJECT_0 || ret == WAIT_ABANDONED;
+    assert(!launch->launcher);
+    /* The wait of a launch runs window procedures, and the mutex does not stop its own thread */
+    for (cur = launch->tlsdata->launches; cur; cur = cur->outer)
+    {
+        assert(cur->launcher);
+        if (IsEqualCLSID(&cur->clsid, &launch->clsid)) return FALSE;
+    }
+    if (launch->mutex)
+    {
+        ret = WaitForSingleObject(launch->mutex, 0);
+        if (ret != WAIT_OBJECT_0 && ret != WAIT_ABANDONED) return FALSE;
+    }
+    launch->outer = launch->tlsdata->launches;
+    launch->tlsdata->launches = launch;
+    launch->launcher = TRUE;
+    return TRUE;
 }
 
 static HRESULT start_server(REFCLSID rclsid, HANDLE *process)
@@ -754,7 +782,7 @@ static HRESULT get_local_server(REFCLSID rclsid, struct server_launch *launch, P
 {
     DWORD index, start_ticks = GetTickCount();
     HANDLE process = NULL, event;
-    BOOL start = FALSE;
+    BOOL start = FALSE, started = FALSE;
     HRESULT hr;
 
     assert(!launch->launcher);
@@ -764,9 +792,9 @@ static HRESULT get_local_server(REFCLSID rclsid, struct server_launch *launch, P
 
     while (FAILED(hr = rpcss_get_class_object(rclsid, objref)))
     {
-        if (!launch->launcher && try_launch_mutex(launch->mutex))
+        if (!started && !launch->launcher && become_launcher(launch))
         {
-            launch->launcher = start = TRUE;
+            start = TRUE;
             if (launch->taken) ResetEvent(launch->taken);
             /* The previous launcher may have finished since the last look */
             if (SUCCEEDED(hr = rpcss_get_class_object(rclsid, objref)))
@@ -774,10 +802,14 @@ static HRESULT get_local_server(REFCLSID rclsid, struct server_launch *launch, P
         }
         else if (launch->launcher && server_was_taken(launch))
             start = TRUE;
+        /* The launcher may be blocked, or wait below this call on the same thread */
+        else if (!started && GetTickCount() - start_ticks >= 30000)
+            start = TRUE;
 
         if (start)
         {
             start = FALSE;
+            started = TRUE;
             if (process) CloseHandle(process);
             process = NULL;
             if ((hr = start_server(rclsid, &process)))
@@ -802,7 +834,7 @@ static HRESULT get_local_server(REFCLSID rclsid, struct server_launch *launch, P
         {
             if (SUCCEEDED(hr = rpcss_get_class_object(rclsid, objref)))
                 break;
-            if (server_was_taken(launch))
+            if (launch->launcher && server_was_taken(launch))
             {
                 start = TRUE;
                 continue;
@@ -841,7 +873,8 @@ HRESULT rpc_get_local_class_object(REFCLSID rclsid, REFIID riid, void **obj)
     TRACE("clsid %s, riid %s\n", debugstr_guid(rclsid), debugstr_guid(riid));
 
 #ifdef __LIBERNT__
-    open_server_launch(rclsid, &launch);
+    if (FAILED(hr = open_server_launch(rclsid, &launch)))
+        return hr;
     hr = get_local_server(rclsid, &launch, &objref);
     close_server_launch(&launch);
     if (FAILED(hr))
