@@ -808,9 +808,7 @@ ConnectPortDriver(
 	else
 		IoStatus.Status = Status;
 
-	if (NT_SUCCESS(IoStatus.Status))
-		((PPORT_DEVICE_EXTENSION)PortDO->DeviceExtension)->Connected = TRUE;
-	else
+	if (!NT_SUCCESS(IoStatus.Status))
 		WARN_(CLASS_NAME, "The port refused the connection with status 0x%08lx\n", IoStatus.Status);
 	ObReferenceObject(PortDO);
 	ExInterlockedInsertTailList(
@@ -823,7 +821,7 @@ ConnectPortDriver(
 	return STATUS_SUCCESS;
 }
 
-/* Send IOCTL_INTERNAL_*_DISCONNECT to port + destroy the Port DO */
+/* Destroy the Port DO */
 static VOID
 DestroyPortDriver(
 	IN PDEVICE_OBJECT PortDO)
@@ -831,34 +829,12 @@ DestroyPortDriver(
 	PPORT_DEVICE_EXTENSION DeviceExtension;
 	PCLASS_DEVICE_EXTENSION ClassDeviceExtension;
 	PCLASS_DRIVER_EXTENSION DriverExtension;
-	KEVENT Event;
-	PIRP Irp;
-	IO_STATUS_BLOCK IoStatus;
 	KIRQL OldIrql;
-	NTSTATUS Status;
 
 	TRACE_(CLASS_NAME, "Destroying PortDO %p\n", PortDO);
 
 	DeviceExtension = (PPORT_DEVICE_EXTENSION)PortDO->DeviceExtension;
 	DriverExtension = IoGetDriverObjectExtension(PortDO->DriverObject, PortDO->DriverObject);
-
-	if (DeviceExtension->Connected)
-	{
-		/* Send IOCTL_INTERNAL_*_DISCONNECT */
-		KeInitializeEvent(&Event, NotificationEvent, FALSE);
-		Irp = IoBuildDeviceIoControlRequest(
-			IOCTL_INTERNAL_KEYBOARD_DISCONNECT,
-			PortDO,
-			NULL, 0,
-			NULL, 0,
-			TRUE, &Event, &IoStatus);
-		if (Irp)
-		{
-			Status = IoCallDriver(PortDO, Irp);
-			if (Status == STATUS_PENDING)
-				KeWaitForSingleObject(&Event, Suspended, KernelMode, FALSE, NULL);
-		}
-	}
 
 	if (DeviceExtension->ListEntry.Flink)
 	{
