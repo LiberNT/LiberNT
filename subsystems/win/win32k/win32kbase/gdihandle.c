@@ -31,7 +31,7 @@ typedef struct _W32K_GDI_ENTRY
 #define W32K_GDI_ENTRY_UNDELETABLE 0x08
 #define W32K_GDI_ENTRY_ENGINE 0x10
 
-/* The owner of such an object never changes */
+/* A program cannot change the owner of such an object */
 #define W32K_GDI_ENTRY_FIXED (W32K_GDI_ENTRY_STOCK | W32K_GDI_ENTRY_SYSTEM | W32K_GDI_ENTRY_ENGINE)
 
 #define W32K_GDI_TABLE_INITIAL 0x400UL
@@ -456,7 +456,13 @@ W32kSetGdiOwner(
     ASSERT(Index < W32kGdiUsed);
     Entry = &W32kGdiEntries[Index];
     ASSERT(Entry->Object == Header);
-    ASSERT(!(Entry->Flags & W32K_GDI_ENTRY_FIXED));
+    ASSERT(!(Entry->Flags & (W32K_GDI_ENTRY_STOCK | W32K_GDI_ENTRY_SYSTEM)));
+    if (Entry->Flags & W32K_GDI_ENTRY_ENGINE)
+    {
+        ASSERT(Entry->Type == W32kGdiTypePalette);
+        ASSERT(ProcessId != NULL);
+        Entry->Flags &= ~W32K_GDI_ENTRY_ENGINE;
+    }
     Entry->OwnerProcessId = ProcessId;
     Header->OwnerProcessId = ProcessId;
     if (!(Entry->Flags & W32K_GDI_ENTRY_DELETED))

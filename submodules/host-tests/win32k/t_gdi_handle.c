@@ -190,6 +190,18 @@ static VOID TestEngineObject(VOID)
     HOST_CHECK(Cleanups == 1);
     HOST_CHECK(W32kReferenceGdiHandle(Handle, W32kGdiTypeSurface) == NULL);
     HOST_CHECK(!W32kDeleteEngineObject(Handle, W32kGdiTypeSurface));
+
+    /* A palette made for a program is the program's to delete, and goes with it */
+    Object = W32kCreateGdiObject(W32kGdiTypePalette, sizeof(W32K_GDI_OBJECT), W32K_GDI_CREATE_PUBLIC | W32K_GDI_CREATE_ENGINE,
+                                 &Handle);
+    HOST_CHECK(Object != NULL);
+    W32kSetGdiOwner(Object, OWNER_PROCESS);
+    W32kDereferenceGdiObject(Object);
+    HOST_CHECK(SharedEntry(Handle)->Owner == (ULONG)(ULONG_PTR)OWNER_PROCESS);
+    HOST_CHECK(W32kCountGdiObjects(OWNER_PROCESS) == 1);
+    HOST_CHECK(W32kDeleteGdiHandle(Handle, W32kGdiTypePalette));
+    HOST_CHECK_MSG(W32kReferenceGdiHandle(Handle, W32kGdiTypePalette) == NULL, "a program cannot delete its palette");
+    HOST_CHECK(W32kCountGdiObjects(OWNER_PROCESS) == 0);
     HOST_CHECK(W32kGdiLive == 0);
 }
 

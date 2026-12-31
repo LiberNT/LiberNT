@@ -168,7 +168,8 @@ documented calls.
   process asks.
 - Engine objects (`W32K_GDI_CREATE_ENGINE`) are deleted only by the engine
   (`W32kDeleteEngineObject`). `DeleteObject` on one reports success and does
-  nothing.
+  nothing. A palette the engine makes for a program stops being one when it is
+  given to the process.
 
 ### Calls answered in user mode
 
