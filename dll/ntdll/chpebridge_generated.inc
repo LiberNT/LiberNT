@@ -6354,15 +6354,11 @@ NTSTATUS NTAPI ChpeAutoRtlQueueApcWow64Thread(PVOID a0, PVOID a1, PVOID a2, PVOI
     return RtlQueueApcWow64Thread(a0, a1, a2, a3, a4);
 }
 
-/* Native definition: sdk/lib/rtl/random.c */
-#ifdef RtlRandomEx
-#undef RtlRandomEx
-#endif
-ULONG NTAPI RtlRandomEx(PVOID a0);
-ULONG NTAPI ChpeAutoRtlRandomEx(PVOID a0)
+ULONG NTAPI ChpeAutoRtlRandomEx(PULONG a0)
 {
     return RtlRandomEx(a0);
 }
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlRandomEx), __typeof__(&RtlRandomEx)), "RtlRandomEx bridge signature mismatch");
 
 void NTAPI ChpeAutoRtlRbInsertNodeEx(PRTL_RB_TREE a0, PRTL_BALANCED_NODE a1, BOOLEAN a2, PRTL_BALANCED_NODE a3)
 {
