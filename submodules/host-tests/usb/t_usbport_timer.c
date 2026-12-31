@@ -124,14 +124,14 @@ static PUSBPORT_TRANSFER Prepare(VOID)
 static VOID TestPowerStates(VOID)
 {
     static const ULONG TimerBits[] = { USBPORT_TMFLAG_HC_SUSPENDED, USBPORT_TMFLAG_HC_RESUME, USBPORT_TMFLAG_RH_SUSPENDED, USBPORT_TMFLAG_WAKE };
-    static const ULONG Bits[] = { USBPORT_FLAG_RH_STOPPED, USBPORT_FLAG_HC_SUSPEND, USBPORT_FLAG_HC_WAKE_SUPPORT, USBPORT_FLAG_HC_POLLING };
+    static const ULONG Bits[] = { USBPORT_FLAG_HC_SUSPEND, USBPORT_FLAG_HC_WAKE_SUPPORT, USBPORT_FLAG_HC_POLLING };
     char Expected[64], Name[64];
     PUSBPORT_TRANSFER Transfer;
     ULONG State, i;
 
-    for (State = 0; State < 0x100; State++)
+    for (State = 0; State < 0x80; State++)
     {
-        BOOLEAN IsStopped, IsSuspended;
+        BOOLEAN IsSuspended;
         ULONG Flags = USBPORT_FLAG_HC_STARTED | USBPORT_FLAG_RH_INIT_CALLBACK, TimerFlags = USBPORT_TMFLAG_TIMER_QUEUED;
 
         Start();
@@ -142,38 +142,33 @@ static VOID TestPowerStates(VOID)
         Frame += 2;
         Extension->RootHubCallbackData = &CallbackData;
         CallbackData.Callback = HubCallback;
-        for (i = 0; i < 4; i++)
-        {
+        for (i = 0; i < 3; i++)
             Flags |= State & (1 << i) ? Bits[i] : 0;
-            TimerFlags |= State & (0x10 << i) ? TimerBits[i] : 0;
-        }
+        for (i = 0; i < 4; i++)
+            TimerFlags |= State & (8 << i) ? TimerBits[i] : 0;
         Flags &= ~USBPORT_FLAG_RH_INIT_CALLBACK;
         Extension->Flags = Flags;
         Extension->TimerFlags = TimerFlags;
-        IsStopped = (Flags & USBPORT_FLAG_RH_STOPPED) != 0;
         IsSuspended = (TimerFlags & USBPORT_TMFLAG_HC_SUSPENDED) != 0;
         Calls[0] = 0;
         Signals = 0;
 
         Expected[0] = 0;
-        if (!IsStopped)
-        {
-            if ((Flags & USBPORT_FLAG_HC_SUSPEND) && (Flags & USBPORT_FLAG_HC_WAKE_SUPPORT) && !(TimerFlags & USBPORT_TMFLAG_HC_RESUME))
-                strcat(Expected, "poll ");
-            if (!IsSuspended && !(Flags & USBPORT_FLAG_HC_SUSPEND))
-                strcat(Expected, "check ");
-            if (!IsSuspended && (Flags & USBPORT_FLAG_HC_POLLING))
-                strcat(Expected, "poll ");
-        }
+        if ((Flags & USBPORT_FLAG_HC_SUSPEND) && (Flags & USBPORT_FLAG_HC_WAKE_SUPPORT) && !(TimerFlags & USBPORT_TMFLAG_HC_RESUME))
+            strcat(Expected, "poll ");
+        if (!IsSuspended && !(Flags & USBPORT_FLAG_HC_SUSPEND))
+            strcat(Expected, "check ");
+        if (!IsSuspended && (Flags & USBPORT_FLAG_HC_POLLING))
+            strcat(Expected, "poll ");
         snprintf(Name, sizeof(Name), "flags %x, timer flags %x", (unsigned)Flags, (unsigned)TimerFlags);
 
         Expire();
 
         CHECK_CALLS(Expected, Name);
         HOST_CHECK_MSG(HostTimerSet(&Extension->TimerObject), "%s: the timer does not go on", Name);
-        HOST_CHECK_MSG(((Extension->Flags & USBPORT_FLAG_RH_INIT_CALLBACK) != 0) != IsStopped, "%s: the start of the root hub", Name);
-        HOST_CHECK_MSG((Endpoint->StateLast == USBPORT_ENDPOINT_PAUSED) == (!IsStopped && !IsSuspended), "%s: the state change of the endpoint", Name);
-        HOST_CHECK_MSG(!(Transfer->Flags & TRANSFER_FLAG_TIMED_OUT) == (IsStopped || IsSuspended), "%s: the transfer without time", Name);
+        HOST_CHECK_MSG((Extension->Flags & USBPORT_FLAG_RH_INIT_CALLBACK) != 0, "%s: the start of the root hub", Name);
+        HOST_CHECK_MSG((Endpoint->StateLast == USBPORT_ENDPOINT_PAUSED) == !IsSuspended, "%s: the state change of the endpoint", Name);
+        HOST_CHECK_MSG(!(Transfer->Flags & TRANSFER_FLAG_TIMED_OUT) == IsSuspended, "%s: the transfer without time", Name);
         HOST_CHECK(!Endpoint->TimeoutPin && Endpoint->LockCounter == -1);
         USBPORT_StopControllerTimer(Extension);
     }

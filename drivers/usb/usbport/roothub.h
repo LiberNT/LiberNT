@@ -57,4 +57,5 @@ PVOID USBPORT_GetRootHubBuffer(_In_ PUSBPORT_TRANSFER Transfer);
 USBD_STATUS USBPORT_DoRootHubRequest(_Inout_ PUSBPORT_TRANSFER Transfer);
 
 /* roothub.c */
+VOID USBPORT_FreeRootHubDescriptors(_Inout_ PUSBPORT_RHDEVICE_EXTENSION PdoExtension);
 VOID USBPORT_PowerCompanionPorts(_In_ PDEVICE_OBJECT FdoDevice);

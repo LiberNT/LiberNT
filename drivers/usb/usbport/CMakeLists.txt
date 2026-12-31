@@ -11,6 +11,7 @@ list(APPEND SOURCE
     companion.c
     complete.c
     config.c
+    connect.c
     devhandle.c
     dispatch.c
     done.c
@@ -18,6 +19,8 @@ list(APPEND SOURCE
     eplife.c
     epstate.c
     epworker.c
+    hcinfo.c
+    hcstart.c
     idle.c
     iface.c
     interrupt.c
@@ -27,6 +30,7 @@ list(APPEND SOURCE
     fdostart.c
     map.c
     miniport.c
+    names.c
     newdevice.c
     pipe.c
     piperequest.c
@@ -34,7 +38,9 @@ list(APPEND SOURCE
     portattr.c
     power.c
     queue.c
+    resources.c
     restore.c
+    rhpdo.c
     rhrequest.c
     rhstatus.c
     roothub.c

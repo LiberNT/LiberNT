@@ -7,6 +7,7 @@
 
 #include "usbport.h"
 #include "endpoint.h"
+#include "roothub.h"
 
 /* The version of the driver stack, Windows Vista and later have this one */
 #define USBPORT_TRACKING_CODE 3
@@ -52,6 +53,7 @@ USBPORT_DescribeController(
     PUSBPORT_RHDEVICE_EXTENSION PdoExtension = USBPORT_GetRootHubExtension(FdoExtension);
     PUSB_CONTROLLER_INFO_0 Information = &((PUSBUSER_CONTROLLER_INFO_0)Header)->Info0;
     USBPORT_HUB_CHARACTERISTICS Characteristics;
+    KIRQL OldIrql;
 
     RtlZeroMemory(Information, sizeof(*Information));
     Information->PciVendorId = FdoExtension->VendorID;
@@ -65,7 +67,8 @@ USBPORT_DescribeController(
     if (FdoExtension->Flags & USBPORT_FLAG_LEGACY_SUPPORT)
         Information->HcFeatureFlags |= USB_HC_FEATURE_LEGACY_BIOS;
 
-    /* FIXME: nothing keeps the root hub from being stopped here, its descriptors are freed then */
+    /* The root hub can be stopped at any time, its descriptors are freed then */
+    OldIrql = USBPORT_LockRootHub(FdoExtension);
     if (PdoExtension && PdoExtension->RootHubDescriptors)
     {
         Information->NumberOfRootPorts = PdoExtension->RootHubDescriptors->Descriptor.bNumberOfPorts;
@@ -77,6 +80,7 @@ USBPORT_DescribeController(
             Information->HcFeatureFlags |= USB_HC_FEATURE_FLAG_PORT_POWER_SWITCHING;
         }
     }
+    USBPORT_UnlockRootHub(FdoExtension, OldIrql);
 
     return UsbUserSuccess;
 }
