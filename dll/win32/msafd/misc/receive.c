@@ -166,7 +166,7 @@ ReceiveMessage(
     Request.Datagram.AfdFlags = MsafdTransferFlags(Socket, Overlapped, Routine);
     Request.Datagram.TdiFlags = TdiReceiveFlags(Copy.dwFlags);
     Request.Datagram.Address = Copy.name;
-    Request.Datagram.AddressLength = &Message->namelen;
+    Request.Datagram.AddressLength = Copy.name ? &Message->namelen : NULL;
     Request.ControlBuffer = Copy.Control.buf;
     Request.ControlLength = &Message->Control.len;
     Request.MsgFlags = &Message->dwFlags;

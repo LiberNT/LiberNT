@@ -65,7 +65,7 @@ VOID AfdAnswerPolls(PAFD_FCB FCB);
 /* requests.c: requests that wait in the lists of a socket */
 VOID AfdCancelWaiting(PAFD_FCB FCB, UINT Function);
 VOID AfdEndWaiting(PAFD_FCB FCB, UINT Function, NTSTATUS Status);
-VOID AfdEndRequest(PAFD_FCB FCB, PIRP Irp, NTSTATUS Status);
+VOID AfdEndRequest(PIRP Irp, NTSTATUS Status);
 
 /* owedsends.c */
 BOOLEAN AfdKeepWaitingSends(PAFD_FCB FCB);

@@ -146,7 +146,8 @@ InLine(VOID)
     Arrive(Socket, "d", 1);
     HOST_CHECK(Unread(Socket) == 4);
     HOST_CHECK(Get(Socket, Data, 8, TDI_RECEIVE_NORMAL) == 4 && !strcmp(Data, "abXc"));
-    HOST_CHECK(Get(Socket, Data, 8, TDI_RECEIVE_EXPEDITED) == 2 && !memcmp(Data, "Yd", 2));
+    HOST_CHECK(Get(Socket, Data, 8, TDI_RECEIVE_EXPEDITED) == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(Get(Socket, Data, 8, TDI_RECEIVE_NORMAL) == 2 && !memcmp(Data, "Yd", 2));
     CloseSocket(Socket);
 }
 

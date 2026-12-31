@@ -28,3 +28,4 @@ VOID AfdServeWaitingAccepts(PAFD_FCB FCB);
 /* superaccept.c: the request is in no list and has no cancel routine, there is a connection */
 BOOLEAN AfdIsSuperAccept(PIRP Irp);
 VOID AfdServeSuperAccept(PAFD_FCB FCB, PIRP Irp);
+ULONG AfdGiveFirstData(PIRP Irp, const VOID *Data, ULONG Length);

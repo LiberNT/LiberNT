@@ -212,7 +212,7 @@ AfdEndConnect(PAFD_FCB FCB, NTSTATUS Status)
 
     if (FCB->SharedData.State == SOCKET_STATE_CLOSED)
     {
-        AfdEndRequest(FCB, Irp, STATUS_FILE_CLOSED);
+        AfdEndRequest(Irp, STATUS_FILE_CLOSED);
         return;
     }
     AfdTakeBytes(FCB, FALSE);
@@ -223,7 +223,7 @@ AfdEndConnect(PAFD_FCB FCB, NTSTATUS Status)
         if (AfdBringsData(IoGetCurrentIrpStackLocation(Irp)))
             AfdSendWithConnect(FCB, Irp);
         else
-            AfdEndRequest(FCB, Irp, STATUS_SUCCESS);
+            AfdEndRequest(Irp, STATUS_SUCCESS);
         return;
     }
 
@@ -236,7 +236,7 @@ AfdEndConnect(PAFD_FCB FCB, NTSTATUS Status)
     FCB->PollState |= AFD_EVENT_CONNECT_FAIL;
     FCB->PollStatus[FD_CONNECT_BIT] = Status;
     PollReeval(FCB->DeviceExt, FCB->FileObject);
-    AfdEndRequest(FCB, Irp, Status);
+    AfdEndRequest(Irp, Status);
 }
 
 /* The request may have the last reference to the socket */

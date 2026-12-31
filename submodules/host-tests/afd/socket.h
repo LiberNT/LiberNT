@@ -191,7 +191,8 @@ VOID FinishSend(PTEST_SOCKET Socket, NTSTATUS Status);
 VOID FinishDisconnect(PTEST_SOCKET Socket, NTSTATUS Status);
 
 VOID SetAddress(PTA_IP_ADDRESS Address, USHORT Port);
-VOID ArriveDatagram(PTEST_SOCKET Socket, NTSTATUS Status, USHORT Port, const VOID *Data, ULONG Length, const VOID *Control, ULONG ControlLength);
+VOID ArriveDatagram(PTEST_SOCKET Socket, NTSTATUS Status, USHORT Port, const VOID *Data, ULONG Length, const VOID *Control,
+                    ULONG ControlLength);
 
 /* The program. A call that is done must be given back with Done, which tells its status */
 VOID Submit(PCALL Call, PTEST_SOCKET Socket, UCHAR Major, ULONG Code, ULONG Length);
@@ -200,7 +201,11 @@ VOID Receive(PCALL Call, PTEST_SOCKET Socket, PVOID Buffer, ULONG Length, ULONG 
 VOID ReceiveBuffers(PCALL Call, PTEST_SOCKET Socket, ULONG Count, ULONG AfdFlags, ULONG TdiFlags);
 BOOLEAN Fast(ULONG Code, BOOLEAN Wait, PCALL Call, PTEST_SOCKET Socket, ULONG Length);
 BOOLEAN FastReceive(PCALL Call, PTEST_SOCKET Socket, ULONG Count, ULONG AfdFlags, ULONG TdiFlags);
-VOID WaitForAcceptData(PCALL Call, PTEST_SOCKET Socket, PVOID Buffer, ULONG Length);
+
+/* A socket that takes its connection with the first bytes, of which some may have come before. Arrive and End are for the connection.
+   The buffer has room for the address of the peer behind them */
+#define REMOTE_ROOM 0x20
+PTEST_SOCKET AcceptingSocket(PCALL Call, PVOID Buffer, ULONG Length, const CHAR *Early, PTEST_SOCKET *Connection);
 BOOLEAN IsWaiting(PCALL Call);
 NTSTATUS Done(PCALL Call);
 VOID Cancel(PCALL Call);
@@ -229,6 +234,7 @@ VOID TestContext(VOID);
 VOID TestConnecting(VOID);
 VOID TestConnectEx(VOID);
 VOID TestConnectBytes(VOID);
+VOID TestCapture(VOID);
 VOID TestStream(VOID);
 VOID TestPolling(VOID);
 VOID TestEnding(VOID);

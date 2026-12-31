@@ -591,6 +591,15 @@ static VOID Messages(VOID)
     HOST_CHECK(TdiFlags(IOCTL_AFD_RECV_DATAGRAM) & TDI_RECEIVE_PEEK);
     Message.dwFlags = MSG_TRUNC;
     HOST_CHECK(MessageError(WSPRecvMsg(Socket, &Message, &Bytes, NULL, NULL)) == WSAEOPNOTSUPP);
+
+    /* Nobody asks who the sender is: the driver takes both parts of the place for the address, or none */
+    Forget();
+    Message.dwFlags = 0;
+    Message.name = NULL;
+    Message.namelen = 0;
+    HOST_CHECK(MessageError(WSPRecvMsg(Socket, &Message, &Bytes, NULL, NULL)) == NO_ERROR);
+    Received = (PAFD_RECV_MSG_INFO)Find(IOCTL_AFD_RECV_DATAGRAM)->Input;
+    HOST_CHECK(!Received->Datagram.Address && !Received->Datagram.AddressLength);
     Close(Fresh);
     Close(Unbound);
     Close(Stream);

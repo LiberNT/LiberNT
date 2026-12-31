@@ -13,6 +13,8 @@
 #include "drivers/network/afd/afd/disconnect.c"
 #include "drivers/network/afd/afd/lock.c"
 #include "drivers/network/afd/afd/sendwindow.c"
+#include "drivers/network/afd/afd/userbuffers.c"
+#include "drivers/network/afd/afd/usermemory.c"
 #include <hostrt.h>
 
 static DRIVER_OBJECT Transport;
@@ -23,6 +25,7 @@ static ULONG WireBytes, Polls, Sent;
 static BOOLEAN Fail;
 
 KPROCESSOR_MODE NTAPI (ExGetPreviousMode)(VOID) { return UserMode; }
+VOID NTAPI ProbeForRead(const VOID *Address, SIZE_T Length, ULONG Alignment) { }
 BOOLEAN NTAPI IoIs32bitProcess(PIRP Irp) { return FALSE; }
 PDEVICE_OBJECT NTAPI IoGetRelatedDeviceObject(PFILE_OBJECT FileObject) { return &Device; }
 VOID PollReeval(PAFD_DEVICE_EXTENSION DeviceExt, PFILE_OBJECT FileObject) { Polls++; }

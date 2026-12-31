@@ -8,6 +8,7 @@ extern void func_connect(void);
 extern void func_connectdata(void);
 extern void func_context(void);
 extern void func_poll(void);
+extern void func_receive(void);
 extern void func_send(void);
 extern void func_socketevents(void);
 extern void func_gracefulclose(void);
@@ -24,6 +25,7 @@ const struct test winetest_testlist[] =
     { "connectdata", func_connectdata },
     { "context", func_context },
     { "poll", func_poll },
+    { "receive", func_receive },
     { "send", func_send },
     { "socketevents", func_socketevents },
     { "gracefulclose", func_gracefulclose },

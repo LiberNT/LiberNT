@@ -10,6 +10,7 @@ list(APPEND SOURCE
     gracefulclose.c
     udpdelivery.c
     poll.c
+    receive.c
     send.c
     socketevents.c
     windowsize.c)

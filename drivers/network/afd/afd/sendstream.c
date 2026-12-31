@@ -11,6 +11,7 @@
 #include "endpoint.h"
 #include "receive.h"
 #include "send.h"
+#include "usermemory.h"
 
 /* The window holds what the transport has not confirmed yet. It has twice the size that the program may set: a send that finds room for
    its first byte is taken as a whole if it is not larger than that size */
@@ -451,17 +452,18 @@ AfdFastConnectedSocketWriteData(PFILE_OBJECT FileObject, PVOID InputBuffer, ULON
     KPROCESSOR_MODE Mode = ExGetPreviousMode();
     BOOLEAN Is32Bit = AfdIs32bitCaller(Mode), Copied = FALSE;
     AFD_RECV_INFO Request;
-    AFD_WSABUF Buffer = { 0 };
+    AFD_WSABUF Buffer;
     NTSTATUS Status;
 
-    if (!AfdCaptureStreamRequest(InputBuffer, InputBufferLength, Mode, Is32Bit, &Request) ||
+    if (!NT_SUCCESS(AfdReadStreamRequest(InputBuffer, InputBufferLength, Mode, Is32Bit, &Request)) ||
         (Request.AfdFlags & ~AFD_IMMEDIATE) || Request.TdiFlags || !Request.BufferArray || Request.BufferCount != 1 ||
+        !NT_SUCCESS(AfdReadBuffers(Request.BufferArray, 0, 1, Mode, Is32Bit, &Buffer)) || !Buffer.len || !Buffer.buf ||
         !SocketAcquireStateLock(FCB))
     {
         return FALSE;
     }
     if ((FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) || !NT_SUCCESS(AfdCheckBeforeBuffers(FCB)) || AfdStreamBroken(FCB) ||
-        !IsListEmpty(&FCB->PendingIrpList[FUNCTION_SEND]))
+        !IsListEmpty(&FCB->PendingIrpList[FUNCTION_SEND]) || Buffer.len > FCB->Send.Size || !AfdSendRoom(FCB, Buffer.len))
     {
         SocketStateUnlock(FCB);
         return FALSE;
@@ -469,14 +471,10 @@ AfdFastConnectedSocketWriteData(PFILE_OBJECT FileObject, PVOID InputBuffer, ULON
 
     _SEH2_TRY
     {
-        AfdReadUserWsaBuf(Request.BufferArray, 0, Mode, Is32Bit, &Buffer);
-        if (Buffer.len && Buffer.buf && Buffer.len <= FCB->Send.Size && AfdSendRoom(FCB, Buffer.len))
-        {
-            if (Mode != KernelMode)
-                ProbeForRead(Buffer.buf, Buffer.len, sizeof(UCHAR));
-            RtlCopyMemory(FCB->Send.Window + FCB->Send.BytesUsed, Buffer.buf, Buffer.len);
-            Copied = TRUE;
-        }
+        if (Mode != KernelMode)
+            ProbeForRead(Buffer.buf, Buffer.len, sizeof(UCHAR));
+        RtlCopyMemory(FCB->Send.Window + FCB->Send.BytesUsed, Buffer.buf, Buffer.len);
+        Copied = TRUE;
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {

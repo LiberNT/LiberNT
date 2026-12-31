@@ -588,7 +588,7 @@ TransportErrors(NTSTATUS Status, NTSTATUS Told)
         HOST_CHECK(IsWaiting(&First));
         FinishSend(Socket, Kind ? Status : STATUS_SUCCESS);
         HOST_CHECK(!Socket->Send && Done(&First) == (Kind ? Told : STATUS_CONNECTION_RESET) && !First.Io.Information);
-        HOST_CHECK(SendByte(Socket) == STATUS_CONNECTION_RESET && Get(Socket, Memory[1], 8, 0) == STATUS_CONNECTION_RESET);
+        HOST_CHECK(SendByte(Socket) == STATUS_CONNECTION_RESET && Get(Socket, Memory[1], 8, TDI_RECEIVE_NORMAL) == STATUS_CONNECTION_RESET);
         HOST_CHECK(!Socket->Fcb->Send.BytesUsed && Events(Socket) == BROKEN);
         CloseSocket(Socket);
     }

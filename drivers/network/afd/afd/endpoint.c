@@ -317,8 +317,7 @@ AfdGetTdiHandles(PIRP Irp, PIO_STACK_LOCATION IrpSp)
     const ULONG Size = AfdIs32bitIoctl(Irp) ? sizeof(AFD_TDI_HANDLE_DATA32) : sizeof(AFD_TDI_HANDLE_DATA);
     PAFD_FCB FCB = IrpSp->FileObject->FsContext;
     HANDLE Address = NULL, Connection = NULL;
-    NTSTATUS Status = STATUS_SUCCESS;
-    PULONG Request;
+    NTSTATUS Status;
     ULONG Which;
 
     if (!SocketAcquireStateLock(FCB))
@@ -326,10 +325,9 @@ AfdGetTdiHandles(PIRP Irp, PIO_STACK_LOCATION IrpSp)
     if (IrpSp->Parameters.DeviceIoControl.InputBufferLength < sizeof(ULONG) ||
         IrpSp->Parameters.DeviceIoControl.OutputBufferLength < Size)
         return UnlockAndMaybeComplete(FCB, STATUS_BUFFER_TOO_SMALL, Irp, 0);
-    Request = LockRequest(Irp, IrpSp, FALSE, NULL);
-    if (!Request)
-        return UnlockAndMaybeComplete(FCB, STATUS_NO_MEMORY, Irp, 0);
-    Which = *Request;
+    Status = AfdReadRequest(Irp, IrpSp, &Which, sizeof(Which));
+    if (!NT_SUCCESS(Status))
+        return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
     if (!Which || (Which & ~(AFD_ADDRESS_HANDLE | AFD_CONNECTION_HANDLE)))
         return UnlockAndMaybeComplete(FCB, STATUS_INVALID_PARAMETER, Irp, 0);
 

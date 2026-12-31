@@ -297,8 +297,10 @@ MmProbeAndLockPages(PMDL Mdl, KPROCESSOR_MODE Mode, LOCK_OPERATION Operation)
     PVOID Address = MmGetMdlVirtualAddress(Mdl);
     PUCHAR *Place;
 
-    if (BadPage && Address == BadPage)
+    if ((BadPage && Address == BadPage) || (ULONG_PTR)Address < 0x10000)
         ExRaiseStatus(STATUS_ACCESS_VIOLATION);
+    if (OnProbe && Mode == UserMode)
+        OnProbe(Address, MmGetMdlByteCount(Mdl));
     HOST_CHECK(!PlaceOf(Mdl));
     if (MovePages && Mode == UserMode)
     {
@@ -983,35 +985,19 @@ Submit(PCALL Call, PTEST_SOCKET Socket, UCHAR Major, ULONG Code, ULONG Length)
     Issue(Call);
 }
 
-static VOID NTAPI
-CancelAcceptData(PDEVICE_OBJECT Device, PIRP Irp)
+PTEST_SOCKET
+AcceptingSocket(PCALL Call, PVOID Buffer, ULONG Length, const CHAR *Early, PTEST_SOCKET *Connection)
 {
-    IoReleaseCancelSpinLock(Irp->CancelIrql);
-    RemoveEntryList(&Irp->Tail.Overlay.ListEntry);
-    AfdCompleteAcceptData(Irp, STATUS_CANCELLED, 0);
-}
+    PTEST_SOCKET Listener = ListeningSocket(TDI_ADDRESS_TYPE_IP), Socket = NewSocket(0);
+    AFD_SUPER_ACCEPT_INFO Info = { &Socket->File, Length, 0, REMOTE_ROOM };
 
-/* As an accept that wants the first data waits on the new connection */
-VOID
-WaitForAcceptData(PCALL Call, PTEST_SOCKET Socket, PVOID Buffer, ULONG Length)
-{
-    PAFD_SUPER_ACCEPT_INFO Info = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Info), TAG_AFD_ACCEPT_QUEUE);
-
-    RtlZeroMemory(Info, sizeof(*Info));
-    Info->ReceiveDataLength = Length;
-    Call->Socket = Socket;
-    Call->Irp = IoAllocateIrp(1, FALSE);
-    Call->Irp->UserIosb = &Call->Io;
-    Call->Io.Status = STATUS_PENDING;
-    IoSetNextIrpStackLocation(Call->Irp);
-    Call->Irp->Tail.Overlay.DriverContext[0] = Buffer;
-    Call->Irp->Tail.Overlay.DriverContext[3] = Info;
-    HOST_CHECK(SocketAcquireStateLock(Socket->Fcb));
-    InsertTailList(&Socket->Fcb->PendingIrpList[FUNCTION_ACCEPT], &Call->Irp->Tail.Overlay.ListEntry);
-    (void)IoSetCancelRoutine(Call->Irp, CancelAcceptData);
-    IoMarkIrpPending(Call->Irp);
-    AfdSatisfyAcceptData(Socket->Fcb);
-    SocketStateUnlock(Socket->Fcb);
+    *Connection = Connect(Listener, 1);
+    Arrive(*Connection, Early, (ULONG)strlen(Early));
+    SubmitBuffers(Call, Listener, IOCTL_AFD_SUPER_ACCEPT, Buffer, Length + REMOTE_ROOM, &Info, sizeof(Info));
+    HOST_CHECK(IsWaiting(Call) == !*Early);
+    CloseSocket(Listener);
+    HOST_CHECK(IsWaiting(Call) == !*Early);
+    return Socket;
 }
 
 BOOLEAN

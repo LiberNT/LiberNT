@@ -79,7 +79,7 @@ AfdKeepWaitingSends(PAFD_FCB FCB)
         FCB->SendUrgentEnd = UrgentEnd;
     }
     while (!IsListEmpty(&Sends))
-        AfdEndRequest(FCB, CONTAINING_RECORD(RemoveHeadList(&Sends), IRP, Tail.Overlay.ListEntry),
+        AfdEndRequest(CONTAINING_RECORD(RemoveHeadList(&Sends), IRP, Tail.Overlay.ListEntry),
                       Window ? STATUS_CANCELLED : STATUS_LOCAL_DISCONNECT);
     return Window != NULL;
 }

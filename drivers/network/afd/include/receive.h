@@ -9,16 +9,30 @@
 
 #include "window.h"
 
-/* rcvqueue.c: receives that wait, and their buffers */
-BOOLEAN AfdMayWait(PAFD_FCB FCB, PAFD_RECV_INFO Request);
+/* A receive with all places that it fills. They stay locked and mapped until it ends, so it does not matter what the program does to its
+   memory meanwhile. Each place that is not wanted is NULL */
+typedef struct _AFD_INCOMING
+{
+    PMDL Data;     /* The buffers that are not empty */
+    ULONG Room;    /* Of them all */
+    ULONG AfdFlags, TdiFlags;
+    PMDL Address, AddressLength;
+    PMDL Control, ControlLength, MessageFlags;
+} AFD_INCOMING, *PAFD_INCOMING;
+
+/* rcvbuffers.c: from a receive that was captured until it is finished, its packet leads to it */
+NTSTATUS AfdCaptureReceive(PIRP Irp, PIO_STACK_LOCATION IrpSp, PAFD_INCOMING *Receive);
+PAFD_INCOMING AfdReceiveOf(PIRP Irp);
+ULONG AfdFillReceive(const AFD_INCOMING *Receive, ULONG Skip, const VOID *Data, ULONG Length);
+VOID AfdReleaseReceive(PIRP Irp);
+VOID AfdFinishReceive(PIRP Irp, NTSTATUS Status, ULONG_PTR Information);
+
+/* rcvqueue.c: receives that wait */
+BOOLEAN AfdMayWait(PAFD_FCB FCB, const AFD_INCOMING *Receive);
 VOID AfdQueueReceive(PAFD_FCB FCB, PIRP Irp, UINT Function);
 PIRP AfdTakeWaiting(PAFD_FCB FCB, UINT Function);
 VOID AfdReturnWaiting(PAFD_FCB FCB, PIRP Irp, UINT Function);
-VOID AfdFinishReceive(PAFD_FCB FCB, PIRP Irp, NTSTATUS Status, ULONG_PTR Information);
-VOID AfdFailReceive(PAFD_FCB FCB, PIRP Irp, NTSTATUS Status);
 VOID AfdFailWaiting(PAFD_FCB FCB, UINT Function, NTSTATUS Status);
-BOOLEAN AfdMapBuffers(PAFD_MAPBUF Map, UINT Count);
-UINT AfdCopyToBuffers(PAFD_WSABUF Buffers, PAFD_MAPBUF Map, UINT Count, ULONG_PTR Skip, const VOID *Data, UINT Length);
 
 /* rcvstream.c: the stream between the transport and the window */
 BOOLEAN AfdStreamEnded(PAFD_FCB FCB);
@@ -26,8 +40,9 @@ VOID AfdAdvanceStream(PAFD_FCB FCB);
 VOID AfdRetryStream(PAFD_FCB FCB);
 VOID AfdLookForReset(PAFD_FCB FCB);
 
-/* rcvrequest.c: TRUE if the request is to be completed with the status and its count of bytes */
+/* rcvrequest.c: gives TRUE if the request is to be completed with the status and its count of bytes */
 BOOLEAN AfdGiveStreamData(PAFD_FCB FCB, PIRP Irp, PNTSTATUS Status);
+NTSTATUS AfdCheckUrgent(PAFD_FCB FCB, const AFD_INCOMING *Receive);
 
 /* rcvurgent.c */
 VOID AfdAddUrgentData(PAFD_FCB FCB, const VOID *Data, ULONG_PTR Length);

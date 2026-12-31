@@ -116,8 +116,8 @@ UnreadData(VOID)
 static VOID
 WaitingReceives(VOID)
 {
-    PTEST_SOCKET Socket = ConnectedSocket(0);
-    CHAR Data[8];
+    PTEST_SOCKET Socket = ConnectedSocket(0), Connection;
+    CHAR Data[8], Space[2 + REMOTE_ROOM];
     CALL First, Second, Urgent, Accept;
 
     Receive(&First, Socket, Data, 8, AFD_OVERLAPPED, TDI_RECEIVE_NORMAL);
@@ -136,11 +136,10 @@ WaitingReceives(VOID)
     Ended(Socket, 1, TDI_DISCONNECT_ABORT);
     CloseSocket(Socket);
 
-    Socket = ConnectedSocket(0);
-    WaitForAcceptData(&Accept, Socket, Data, 2);
+    Socket = AcceptingSocket(&Accept, Space, 2, "", &Connection);
     CleanUp(Socket);
-    HOST_CHECK(Done(&Accept) == STATUS_CANCELLED);
-    Ended(Socket, 1, TDI_DISCONNECT_ABORT);
+    HOST_CHECK(Done(&Accept) == STATUS_CONNECTION_ABORTED);
+    Ended(Connection, 1, TDI_DISCONNECT_ABORT);
     CloseSocket(Socket);
 
     Socket = ConnectedSocket(0);

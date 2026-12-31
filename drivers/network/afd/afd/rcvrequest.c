@@ -7,42 +7,31 @@
 
 #include "afd.h"
 #include "receive.h"
+#include "usermemory.h"
 
 #define AFD_FAST_BUFFERS 8
 
 BOOLEAN
 AfdGiveStreamData(PAFD_FCB FCB, PIRP Irp, PNTSTATUS Status)
 {
-    PAFD_RECV_INFO Request = GetLockedData(Irp, IoGetCurrentIrpStackLocation(Irp));
-    PAFD_MAPBUF Map = (PAFD_MAPBUF)(Request->BufferArray + Request->BufferCount);
-    const BOOLEAN Peek = (Request->TdiFlags & TDI_RECEIVE_PEEK) != 0;
-    UINT Available = FCB->Recv.Content - FCB->Recv.BytesUsed, Copied, i;
-    ULONG64 Room = 0;
+    const AFD_INCOMING *Receive = AfdReceiveOf(Irp);
+    const BOOLEAN Peek = (Receive->TdiFlags & TDI_RECEIVE_PEEK) != 0;
+    const UINT Available = FCB->Recv.Content - FCB->Recv.BytesUsed;
+    ULONG Copied;
 
     *Status = STATUS_SUCCESS;
     if (Available)
     {
-        if (!AfdMapBuffers(Map, Request->BufferCount))
-        {
-            *Status = Irp->IoStatus.Information ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
-            return TRUE;
-        }
-        Copied = AfdCopyToBuffers(Request->BufferArray, Map, Request->BufferCount, Irp->IoStatus.Information,
-                                  FCB->Recv.Window + FCB->Recv.BytesUsed, Available);
+        Copied = AfdFillReceive(Receive, (ULONG)Irp->IoStatus.Information, FCB->Recv.Window + FCB->Recv.BytesUsed, Available);
         Irp->IoStatus.Information += Copied;
         if (!Peek)
             FCB->Recv.BytesUsed += Copied;
-        if (Peek || !(Request->AfdFlags & AFD_WAITALL))
-            return TRUE;
-
-        for (i = 0; i < Request->BufferCount; i++)
-            Room += Map[i].Mdl ? Request->BufferArray[i].len : 0;
-        if (Irp->IoStatus.Information == Room)
+        if (Peek || !(Receive->AfdFlags & AFD_WAITALL) || Irp->IoStatus.Information == Receive->Room)
             return TRUE;
     }
     if (!AfdStreamEnded(FCB))
         return FALSE;
-    if (!Irp->IoStatus.Information || !(Request->AfdFlags & AFD_OVERLAPPED))
+    if (!Irp->IoStatus.Information || !(Receive->AfdFlags & AFD_OVERLAPPED))
         *Status = FCB->LastReceiveStatus;
     if (!NT_SUCCESS(*Status))
         Irp->IoStatus.Information = 0;
@@ -57,14 +46,24 @@ AfdGive(PAFD_FCB FCB, PIRP Irp, UINT Function, PNTSTATUS Status)
     return Function == FUNCTION_RECV_OOB ? AfdGiveUrgentData(FCB, Irp, Status) : AfdGiveStreamData(FCB, Irp, Status);
 }
 
+/* Urgent bytes come from a place of their own, which only a stream has whose program does not want them between the others */
+NTSTATUS
+AfdCheckUrgent(PAFD_FCB FCB, const AFD_INCOMING *Receive)
+{
+    if (!(Receive->TdiFlags & TDI_RECEIVE_EXPEDITED))
+        return STATUS_SUCCESS;
+    if (FCB->OobInline)
+        return STATUS_INVALID_PARAMETER;
+    return (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) ? STATUS_NOT_SUPPORTED : STATUS_SUCCESS;
+}
+
 NTSTATUS NTAPI
 AfdConnectedSocketReadData(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp, BOOLEAN Short)
 {
     PAFD_FCB FCB = IrpSp->FileObject->FsContext;
-    UINT Function = FUNCTION_RECV;
-    KPROCESSOR_MODE LockMode;
-    PAFD_RECV_INFO Request;
+    PAFD_INCOMING Receive;
     NTSTATUS Status;
+    UINT Function;
 
     UNREFERENCED_PARAMETER(DeviceObject);
     UNREFERENCED_PARAMETER(Short);
@@ -79,17 +78,17 @@ AfdConnectedSocketReadData(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCA
         return UnlockAndMaybeComplete(FCB, STATUS_INVALID_CONNECTION, Irp, 0);
     AfdLookForReset(FCB);
 
-    Request = LockRequest(Irp, IrpSp, FALSE, &LockMode);
-    if (!Request)
-        return UnlockAndMaybeComplete(FCB, STATUS_NO_MEMORY, Irp, 0);
-
-    if ((Request->TdiFlags & TDI_RECEIVE_EXPEDITED) && !FCB->OobInline)
-        Function = FUNCTION_RECV_OOB;
+    Status = AfdCaptureReceive(Irp, IrpSp, &Receive);
+    if (!NT_SUCCESS(Status))
+        return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
+    Status = AfdCheckUrgent(FCB, Receive);
+    if (!NT_SUCCESS(Status))
+    {
+        AfdReleaseReceive(Irp);
+        return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
+    }
+    Function = (Receive->TdiFlags & TDI_RECEIVE_EXPEDITED) ? FUNCTION_RECV_OOB : FUNCTION_RECV;
     FCB->EventSelectDisabled &= ~(Function == FUNCTION_RECV ? AFD_EVENT_RECEIVE : AFD_EVENT_OOB_RECEIVE);
-
-    Request->BufferArray = LockBuffers(Request->BufferArray, Request->BufferCount, NULL, NULL, TRUE, FALSE, LockMode, AfdIs32bitIoctl(Irp));
-    if (!Request->BufferArray)
-        return UnlockAndMaybeComplete(FCB, STATUS_ACCESS_VIOLATION, Irp, 0);
 
     Irp->IoStatus.Information = 0;
     if (FCB->ReceiveShutdown)
@@ -104,7 +103,7 @@ AfdConnectedSocketReadData(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCA
 
         if (!AfdGive(FCB, Irp, Function, &Status))
         {
-            if (AfdMayWait(FCB, Request))
+            if (AfdMayWait(FCB, Receive))
             {
                 AfdQueueReceive(FCB, Irp, Function);
                 AfdRetryStream(FCB);
@@ -118,7 +117,7 @@ AfdConnectedSocketReadData(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCA
         AfdRetryStream(FCB);
     }
 
-    UnlockBuffers(Request->BufferArray, Request->BufferCount, FALSE);
+    AfdReleaseReceive(Irp);
     return UnlockAndMaybeComplete(FCB, Status, Irp, (UINT)Irp->IoStatus.Information);
 }
 
@@ -134,19 +133,16 @@ AfdFastConnectedSocketReadData(PFILE_OBJECT FileObject, PVOID InputBuffer, ULONG
     AFD_RECV_INFO Request;
     UINT Available, Copied = 0, Part, i;
 
-    if (!AfdCaptureStreamRequest(InputBuffer, InputBufferLength, Mode, Is32Bit, &Request) ||
+    if (!NT_SUCCESS(AfdReadStreamRequest(InputBuffer, InputBufferLength, Mode, Is32Bit, &Request)) ||
         (Request.AfdFlags & (AFD_OVERLAPPED | AFD_SKIP_FIO | AFD_WAITALL)) || Request.TdiFlags != TDI_RECEIVE_NORMAL ||
-        !Request.BufferArray || !Request.BufferCount || Request.BufferCount > RTL_NUMBER_OF(Buffers))
+        !Request.BufferArray || !Request.BufferCount || Request.BufferCount > RTL_NUMBER_OF(Buffers) ||
+        !NT_SUCCESS(AfdReadBuffers(Request.BufferArray, 0, Request.BufferCount, Mode, Is32Bit, Buffers)))
         return FALSE;
 
     _SEH2_TRY
     {
-        for (i = 0; i < Request.BufferCount; i++)
-        {
-            AfdReadUserWsaBuf(Request.BufferArray, i, Mode, Is32Bit, &Buffers[i]);
-            if (Mode != KernelMode)
-                ProbeForWrite(Buffers[i].buf, Buffers[i].len, sizeof(UCHAR));
-        }
+        for (i = 0; Mode != KernelMode && i < Request.BufferCount; i++)
+            ProbeForWrite(Buffers[i].buf, Buffers[i].len, sizeof(UCHAR));
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {

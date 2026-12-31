@@ -23,23 +23,17 @@ AfdAddUrgentData(PAFD_FCB FCB, const VOID *Data, ULONG_PTR Length)
 BOOLEAN
 AfdGiveUrgentData(PAFD_FCB FCB, PIRP Irp, PNTSTATUS Status)
 {
-    PAFD_RECV_INFO Request = GetLockedData(Irp, IoGetCurrentIrpStackLocation(Irp));
-    PAFD_MAPBUF Map = (PAFD_MAPBUF)(Request->BufferArray + Request->BufferCount);
-    UINT Copied;
+    const AFD_INCOMING *Receive = AfdReceiveOf(Irp);
+    ULONG Copied;
 
     if (!FCB->OobLength)
     {
         *Status = FCB->LastReceiveStatus;
         return AfdStreamEnded(FCB);
     }
-    if (!AfdMapBuffers(Map, Request->BufferCount))
-    {
-        *Status = STATUS_INSUFFICIENT_RESOURCES;
-        return TRUE;
-    }
 
-    Copied = AfdCopyToBuffers(Request->BufferArray, Map, Request->BufferCount, 0, FCB->OobData, FCB->OobLength);
-    if (!(Request->TdiFlags & TDI_RECEIVE_PEEK) && Copied)
+    Copied = AfdFillReceive(Receive, 0, FCB->OobData, FCB->OobLength);
+    if (!(Receive->TdiFlags & TDI_RECEIVE_PEEK) && Copied)
     {
         FCB->OobLength -= Copied;
         RtlMoveMemory(FCB->OobData, FCB->OobData + Copied, FCB->OobLength);

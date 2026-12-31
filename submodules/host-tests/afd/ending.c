@@ -90,20 +90,20 @@ ResetWithUnreadData(NTSTATUS Reset)
 static VOID
 EndWhileWaiting(NTSTATUS Ending)
 {
-    PTEST_SOCKET Socket = ConnectedSocket(0);
-    CHAR A[16] = "", B[16];
+    CHAR A[16] = "", B[16], C[2 + REMOTE_ROOM];
     CALL Whole, Plain, Peek, Empty, Urgent, Accept;
+    PTEST_SOCKET Socket, Connection;
 
-    WaitForAcceptData(&Accept, Socket, B, 2);
+    Socket = AcceptingSocket(&Accept, C, 2, "", &Connection);
     Receive(&Whole, Socket, A, 10, AFD_OVERLAPPED | AFD_WAITALL, TDI_RECEIVE_NORMAL);
     Receive(&Plain, Socket, B, 10, AFD_OVERLAPPED, TDI_RECEIVE_NORMAL);
     Receive(&Peek, Socket, B, 10, AFD_OVERLAPPED, TDI_RECEIVE_NORMAL | TDI_RECEIVE_PEEK);
     Receive(&Empty, Socket, B, 0, AFD_OVERLAPPED, TDI_RECEIVE_NORMAL);
     Receive(&Urgent, Socket, B, 1, AFD_OVERLAPPED, TDI_RECEIVE_EXPEDITED);
-    Arrive(Socket, "xyhello", 7);
+    Arrive(Connection, "xyhello", 7);
     HOST_CHECK(Done(&Accept) == STATUS_SUCCESS && Accept.Io.Information == 2);
     HOST_CHECK(IsWaiting(&Whole) && IsWaiting(&Plain) && IsWaiting(&Peek) && IsWaiting(&Empty) && IsWaiting(&Urgent));
-    End(Socket, Ending);
+    End(Connection, Ending);
     HOST_CHECK(Done(&Whole) == STATUS_SUCCESS && Whole.Io.Information == 5 && !strcmp(A, "hello"));
     HOST_CHECK(Done(&Plain) == Ending && Plain.Io.Information == 0);
     HOST_CHECK(Done(&Peek) == Ending && Peek.Io.Information == 0);
@@ -120,9 +120,8 @@ EndWhileWaiting(NTSTATUS Ending)
     HOST_CHECK(Done(&Whole) == Ending && Whole.Io.Information == (Ending ? 0 : 5) && !strcmp(A, "HELLO"));
     CloseSocket(Socket);
 
-    Socket = ConnectedSocket(0);
-    WaitForAcceptData(&Accept, Socket, B, 2);
-    End(Socket, Ending);
+    Socket = AcceptingSocket(&Accept, C, 2, "", &Connection);
+    End(Connection, Ending);
     HOST_CHECK(Done(&Accept) == Ending && Accept.Io.Information == 0);
     CloseSocket(Socket);
 }

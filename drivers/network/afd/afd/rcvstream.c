@@ -6,6 +6,7 @@
  */
 
 #include "afd.h"
+#include "accept.h"
 #include "connection.h"
 #include "endpoint.h"
 #include "receive.h"
@@ -172,15 +173,12 @@ AfdTakeArrival(PAFD_FCB FCB, NTSTATUS Status, ULONG_PTR Length)
 static VOID
 AfdServeAccepts(PAFD_FCB FCB)
 {
-    PAFD_SUPER_ACCEPT_INFO Info;
-    UINT Length;
+    ULONG Length;
     PIRP Irp;
 
     while ((FCB->Recv.Content != FCB->Recv.BytesUsed || AfdStreamEnded(FCB)) && (Irp = AfdTakeWaiting(FCB, FUNCTION_ACCEPT)) != NULL)
     {
-        Info = Irp->Tail.Overlay.DriverContext[3];
-        Length = min(FCB->Recv.Content - FCB->Recv.BytesUsed, Info->ReceiveDataLength);
-        RtlCopyMemory(Irp->Tail.Overlay.DriverContext[0], FCB->Recv.Window + FCB->Recv.BytesUsed, Length);
+        Length = AfdGiveFirstData(Irp, FCB->Recv.Window + FCB->Recv.BytesUsed, FCB->Recv.Content - FCB->Recv.BytesUsed);
         FCB->Recv.BytesUsed += Length;
         AfdCompleteAcceptData(Irp, Length ? STATUS_SUCCESS : FCB->LastReceiveStatus, Length);
     }
@@ -199,7 +197,7 @@ AfdServeReceives(PAFD_FCB FCB)
             AfdReturnWaiting(FCB, Irp, FUNCTION_RECV);
             break;
         }
-        AfdFinishReceive(FCB, Irp, Status, Irp->IoStatus.Information);
+        AfdFinishReceive(Irp, Status, Irp->IoStatus.Information);
     }
 
     /* After a shutdown nobody can take what is left now, nor an urgent byte even if a receive waits for one */
@@ -209,7 +207,7 @@ AfdServeReceives(PAFD_FCB FCB)
     while ((FCB->OobLength || AfdStreamEnded(FCB)) && (Irp = AfdTakeWaiting(FCB, FUNCTION_RECV_OOB)) != NULL)
     {
         (void)AfdGiveUrgentData(FCB, Irp, &Status);
-        AfdFinishReceive(FCB, Irp, Status, Irp->IoStatus.Information);
+        AfdFinishReceive(Irp, Status, Irp->IoStatus.Information);
     }
 
     /* Nothing is under way that could complete them */

@@ -123,14 +123,7 @@ typedef struct IPADDR_ENTRY {
 
 #define IN_FLIGHT_REQUESTS              5
 
-#define EXTRA_LOCK_BUFFERS              5 /* Number of extra buffers needed
-					   * for ancillary data on packet
-					   * requests. */
-
 #define AFD_RECV_CONTROL_SIZE           256
-
-#define AFD_HANDLES(Irp) ((PAFD_HANDLE)(Irp)->Tail.Overlay.DriverContext[1])
-#define SET_AFD_HANDLES(Irp,y) ((Irp)->Tail.Overlay.DriverContext[1] = (y))
 
 typedef struct _AFD_HANDLE32 {
     ULONG Handle;
@@ -182,11 +175,6 @@ C_ASSERT(sizeof(AFD_SUPER_ACCEPT_INFO32) == 16);
 C_ASSERT(sizeof(AFD_EVENT_SELECT_INFO32) == 8);
 C_ASSERT(FIELD_OFFSET(AFD_ENUM_NETWORK_EVENTS_INFO32, EventStatus) == 8);
 C_ASSERT(sizeof(AFD_TDI_HANDLE_DATA32) == 8);
-
-typedef struct _AFD_MAPBUF {
-    PVOID BufferAddress;
-    PMDL  Mdl;
-} AFD_MAPBUF, *PAFD_MAPBUF;
 
 typedef struct _AFD_DEVICE_EXTENSION {
     PDEVICE_OBJECT DeviceObject;
@@ -376,13 +364,6 @@ NTSTATUS AfdDeferAccept( PDEVICE_OBJECT DeviceObject, PIRP Irp,
 
 /* lock.c */
 
-PAFD_WSABUF LockBuffers( PAFD_WSABUF Buf, UINT Count,
-                        PVOID AddressBuf, PINT AddressLen,
-                        BOOLEAN Write, BOOLEAN LockAddress,
-                        KPROCESSOR_MODE LockMode, BOOLEAN Is32Bit );
-VOID UnlockBuffers( PAFD_WSABUF Buf, UINT Count, BOOL Address );
-BOOLEAN AfdIsRecvMsgRequest(PIRP Irp, PIO_STACK_LOCATION IrpSp);
-BOOLEAN AfdLockMessageBuffers(PAFD_WSABUF Buf, UINT Count, PAFD_RECV_MSG_INFO Message, KPROCESSOR_MODE LockMode);
 BOOLEAN SocketAcquireStateLock( PAFD_FCB FCB );
 NTSTATUS NTAPI UnlockAndMaybeComplete
 ( PAFD_FCB FCB, NTSTATUS Status, PIRP Irp,
@@ -390,13 +371,6 @@ NTSTATUS NTAPI UnlockAndMaybeComplete
 VOID SocketStateUnlock( PAFD_FCB FCB );
 VOID AfdSignalTdiRundown(PAFD_FCB FCB);
 NTSTATUS LostSocket( PIRP Irp );
-PAFD_HANDLE LockHandles( PAFD_HANDLE HandleArray, UINT HandleCount, PDEVICE_OBJECT DeviceObject );
-VOID UnlockHandles( PAFD_HANDLE HandleArray, UINT HandleCount );
-PVOID LockRequest( PIRP Irp, PIO_STACK_LOCATION IrpSp, BOOLEAN Output, KPROCESSOR_MODE *LockMode );
-VOID UnlockRequest( PIRP Irp, PIO_STACK_LOCATION IrpSp );
-PVOID GetLockedData( PIRP Irp, PIO_STACK_LOCATION IrpSp );
-BOOLEAN AfdCaptureStreamRequest(PVOID InputBuffer, ULONG InputBufferLength, KPROCESSOR_MODE Mode, BOOLEAN Is32Bit, PAFD_RECV_INFO Request);
-VOID AfdReadUserWsaBuf(PAFD_WSABUF Array, UINT Index, KPROCESSOR_MODE Mode, BOOLEAN Is32Bit, PAFD_WSABUF Buffer);
 NTSTATUS LeaveIrpUntilLater( PAFD_FCB FCB, PIRP Irp, UINT Function );
 NTSTATUS QueueUserModeIrp(PAFD_FCB FCB, PIRP Irp, UINT Function);
 
@@ -406,7 +380,6 @@ VOID OskitDumpBuffer( PCHAR Buffer, UINT Len );
 VOID DestroySocket( PAFD_FCB FCB );
 DRIVER_CANCEL AfdCancelHandler;
 VOID RetryDisconnectCompletion(PAFD_FCB FCB);
-BOOLEAN CheckUnlockExtraBuffers(PAFD_FCB FCB, PIO_STACK_LOCATION IrpSp);
 VOID CleanupPendingIrp(PAFD_FCB FCB, PIRP Irp, PIO_STACK_LOCATION IrpSp, PAFD_ACTIVE_POLL Poll);
 
 /* read.c */

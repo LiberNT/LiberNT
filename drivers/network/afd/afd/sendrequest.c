@@ -7,18 +7,9 @@
 
 #include "afd.h"
 #include "send.h"
+#include "usermemory.h"
 
-#define AFD_MAX_SEND_BUFFERS (MAXULONG / sizeof(AFD_WSABUF))
-
-#ifdef _WIN64
-typedef struct _AFD_SEND_REQUEST32
-{
-    ULONG Buffers;
-    ULONG BufferCount;
-    ULONG AfdFlags;
-    ULONG TdiFlags;
-} AFD_SEND_REQUEST32;
-
+/* Only the buffers, the flags, the address and its options matter */
 typedef struct _AFD_SEND_DATAGRAM_REQUEST32
 {
     ULONG Buffers;
@@ -33,190 +24,64 @@ typedef struct _AFD_SEND_DATAGRAM_REQUEST32
     ULONG RemoteAddress;
 } AFD_SEND_DATAGRAM_REQUEST32;
 
-C_ASSERT(sizeof(AFD_SEND_REQUEST32) == 16);
 C_ASSERT(sizeof(AFD_SEND_DATAGRAM_REQUEST32) == 56);
-#endif
-
-typedef union _AFD_ANY_SEND_REQUEST
-{
-    AFD_SEND_INFO Stream;
-    AFD_SEND_INFO_UDP Datagram;
-#ifdef _WIN64
-    AFD_SEND_REQUEST32 Stream32;
-    AFD_SEND_DATAGRAM_REQUEST32 Datagram32;
-#endif
-} AFD_ANY_SEND_REQUEST, *PAFD_ANY_SEND_REQUEST;
-
-/* The error for an exception that the memory of a program has raised */
-static NTSTATUS
-AfdMemoryError(NTSTATUS Status)
-{
-    return NT_ERROR(Status) ? Status : STATUS_ACCESS_VIOLATION;
-}
 
 static NTSTATUS
-AfdReadMemory(PVOID Target, const VOID *Source, ULONG Length, KPROCESSOR_MODE Mode)
+AfdReadDatagramSend(PIRP Irp, PIO_STACK_LOCATION IrpSp, PAFD_SEND_PARAMETERS Parameters)
 {
-    NTSTATUS Status = STATUS_SUCCESS;
+    AFD_SEND_DATAGRAM_REQUEST32 Request32;
+    AFD_SEND_INFO_UDP Request;
+    NTSTATUS Status;
 
-    _SEH2_TRY
+    if (AfdIs32bitIoctl(Irp))
     {
-        if (Mode != KernelMode)
-            ProbeForRead(Source, Length, sizeof(ULONG));
-        RtlCopyMemory(Target, Source, Length);
+        Status = AfdReadRequest(Irp, IrpSp, &Request32, sizeof(Request32));
+        if (NT_SUCCESS(Status))
+        {
+            Parameters->Buffers = ULongToPtr(Request32.Buffers);
+            Parameters->BufferCount = Request32.BufferCount;
+            Parameters->AfdFlags = Request32.AfdFlags;
+            Parameters->Receiver = ULongToPtr(Request32.RemoteAddress);
+            Parameters->Control = ULongToPtr(Request32.Options);
+            Parameters->ControlLength = Request32.OptionsLength;
+        }
+        return Status;
     }
-    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+
+    Status = AfdReadRequest(Irp, IrpSp, &Request, sizeof(Request));
+    if (NT_SUCCESS(Status))
     {
-        Status = AfdMemoryError(_SEH2_GetExceptionCode());
+        Parameters->Buffers = Request.BufferArray;
+        Parameters->BufferCount = Request.BufferCount;
+        Parameters->AfdFlags = Request.AfdFlags;
+        Parameters->Receiver = Request.TdiConnection.RemoteAddress;
+        Parameters->Control = Request.TdiConnection.Options;
+        Parameters->ControlLength = Request.TdiConnection.OptionsLength;
     }
-    _SEH2_END;
     return Status;
 }
-
-static VOID
-AfdTakeParameters(const AFD_ANY_SEND_REQUEST *Request, BOOLEAN Datagram, PAFD_SEND_PARAMETERS Parameters)
-{
-    if (Datagram)
-    {
-        Parameters->Buffers = Request->Datagram.BufferArray;
-        Parameters->BufferCount = Request->Datagram.BufferCount;
-        Parameters->AfdFlags = Request->Datagram.AfdFlags;
-        Parameters->Receiver = Request->Datagram.TdiConnection.RemoteAddress;
-        Parameters->Control = Request->Datagram.TdiConnection.Options;
-        Parameters->ControlLength = Request->Datagram.TdiConnection.OptionsLength;
-        return;
-    }
-    Parameters->Buffers = Request->Stream.BufferArray;
-    Parameters->BufferCount = Request->Stream.BufferCount;
-    Parameters->AfdFlags = Request->Stream.AfdFlags;
-    Parameters->TdiFlags = Request->Stream.TdiFlags;
-}
-
-#ifdef _WIN64
-static VOID
-AfdTakeParameters32(const AFD_ANY_SEND_REQUEST *Request, BOOLEAN Datagram, PAFD_SEND_PARAMETERS Parameters)
-{
-    if (Datagram)
-    {
-        Parameters->Buffers = ULongToPtr(Request->Datagram32.Buffers);
-        Parameters->BufferCount = Request->Datagram32.BufferCount;
-        Parameters->AfdFlags = Request->Datagram32.AfdFlags;
-        Parameters->Receiver = ULongToPtr(Request->Datagram32.RemoteAddress);
-        Parameters->Control = ULongToPtr(Request->Datagram32.Options);
-        Parameters->ControlLength = Request->Datagram32.OptionsLength;
-        return;
-    }
-    Parameters->Buffers = ULongToPtr(Request->Stream32.Buffers);
-    Parameters->BufferCount = Request->Stream32.BufferCount;
-    Parameters->AfdFlags = Request->Stream32.AfdFlags;
-    Parameters->TdiFlags = Request->Stream32.TdiFlags;
-}
-#endif
 
 /* A write to the file of a socket has no request, AfdCaptureSend knows its buffer */
 NTSTATUS
 AfdReadSendParameters(PIRP Irp, PIO_STACK_LOCATION IrpSp, PAFD_SEND_PARAMETERS Parameters)
 {
-    const VOID *Input = IrpSp->Parameters.DeviceIoControl.Type3InputBuffer;
-    AFD_ANY_SEND_REQUEST Request;
-    BOOLEAN Datagram;
+    AFD_RECV_INFO Request;
     NTSTATUS Status;
-    ULONG Size;
 
     RtlZeroMemory(Parameters, sizeof(*Parameters));
     if (IrpSp->MajorFunction == IRP_MJ_WRITE)
         return STATUS_SUCCESS;
+    if (IrpSp->Parameters.DeviceIoControl.IoControlCode == IOCTL_AFD_SEND_DATAGRAM)
+        return AfdReadDatagramSend(Irp, IrpSp, Parameters);
 
-    Datagram = IrpSp->Parameters.DeviceIoControl.IoControlCode == IOCTL_AFD_SEND_DATAGRAM;
-    Size = Datagram ? sizeof(Request.Datagram) : sizeof(Request.Stream);
-#ifdef _WIN64
-    if (AfdIs32bitIoctl(Irp))
-        Size = Datagram ? sizeof(Request.Datagram32) : sizeof(Request.Stream32);
-#endif
-    if (!Input || IrpSp->Parameters.DeviceIoControl.InputBufferLength < Size)
-        return STATUS_INVALID_PARAMETER;
-    Status = AfdReadMemory(&Request, Input, Size, Irp->RequestorMode);
-    if (!NT_SUCCESS(Status))
-        return Status;
-
-#ifdef _WIN64
-    if (AfdIs32bitIoctl(Irp))
+    Status = AfdReadStreamRequest(IrpSp->Parameters.DeviceIoControl.Type3InputBuffer, IrpSp->Parameters.DeviceIoControl.InputBufferLength,
+                                  Irp->RequestorMode, AfdIs32bitIoctl(Irp), &Request);
+    if (NT_SUCCESS(Status))
     {
-        AfdTakeParameters32(&Request, Datagram, Parameters);
-        return STATUS_SUCCESS;
-    }
-#endif
-    AfdTakeParameters(&Request, Datagram, Parameters);
-    return STATUS_SUCCESS;
-}
-
-/* The address of an empty buffer does not matter */
-static NTSTATUS
-AfdLockSendBuffer(PAFD_OUTGOING Send, PMDL *Last, const AFD_WSABUF *Buffer, KPROCESSOR_MODE Mode)
-{
-    NTSTATUS Status = STATUS_SUCCESS;
-    PMDL Mdl;
-
-    if (!Buffer->len)
-        return STATUS_SUCCESS;
-    if (Buffer->len > MAXULONG - Send->Length)
-        return STATUS_INVALID_PARAMETER;
-    if (!Buffer->buf)
-        return STATUS_ACCESS_VIOLATION;
-    Mdl = IoAllocateMdl(Buffer->buf, Buffer->len, FALSE, TRUE, NULL);
-    if (!Mdl)
-        return STATUS_INSUFFICIENT_RESOURCES;
-
-    _SEH2_TRY
-    {
-        MmProbeAndLockPages(Mdl, Mode, IoReadAccess);
-    }
-    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-    {
-        Status = AfdMemoryError(_SEH2_GetExceptionCode());
-    }
-    _SEH2_END;
-    if (!NT_SUCCESS(Status))
-    {
-        IoFreeMdl(Mdl);
-        return Status;
-    }
-
-    if (*Last)
-        (*Last)->Next = Mdl;
-    else
-        Send->Data = Mdl;
-    *Last = Mdl;
-    Send->Length += Buffer->len;
-    if (!MmGetSystemAddressForMdlSafe(Mdl, NormalPagePriority | MdlMappingNoExecute | MdlMappingNoWrite))
-        return STATUS_INSUFFICIENT_RESOURCES;
-    return STATUS_SUCCESS;
-}
-
-static NTSTATUS
-AfdLockSendBuffers(PIRP Irp, const AFD_SEND_PARAMETERS *Parameters, PAFD_OUTGOING Send)
-{
-    const BOOLEAN Is32Bit = AfdIs32bitIoctl(Irp);
-    NTSTATUS Status = STATUS_SUCCESS;
-    AFD_WSABUF Buffer = { 0 };
-    PMDL Last = NULL;
-    ULONG Index;
-
-    if (!Parameters->Buffers || !Parameters->BufferCount || Parameters->BufferCount > AFD_MAX_SEND_BUFFERS)
-        return STATUS_INVALID_PARAMETER;
-    for (Index = 0; NT_SUCCESS(Status) && Index < Parameters->BufferCount; Index++)
-    {
-        _SEH2_TRY
-        {
-            AfdReadUserWsaBuf(Parameters->Buffers, Index, Irp->RequestorMode, Is32Bit, &Buffer);
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            Status = AfdMemoryError(_SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
-        if (NT_SUCCESS(Status))
-            Status = AfdLockSendBuffer(Send, &Last, &Buffer, Irp->RequestorMode);
+        Parameters->Buffers = Request.BufferArray;
+        Parameters->BufferCount = Request.BufferCount;
+        Parameters->AfdFlags = Request.AfdFlags;
+        Parameters->TdiFlags = Request.TdiFlags;
     }
     return Status;
 }
@@ -236,13 +101,12 @@ AfdNewSend(PIRP Irp, PAFD_OUTGOING *Send)
 NTSTATUS
 AfdCaptureBuffer(PIRP Irp, PVOID Data, ULONG Length, PAFD_OUTGOING *Send)
 {
-    const AFD_WSABUF Buffer = { Length, Data };
-    PMDL Last = NULL;
     NTSTATUS Status = AfdNewSend(Irp, Send);
 
-    if (!NT_SUCCESS(Status))
+    if (!NT_SUCCESS(Status) || !Length)
         return Status;
-    Status = AfdLockSendBuffer(*Send, &Last, &Buffer, Irp->RequestorMode);
+    (*Send)->Length = Length;
+    Status = AfdLockMemory(Data, Length, Irp->RequestorMode, IoReadAccess, &(*Send)->Data);
     if (!NT_SUCCESS(Status))
         AfdReleaseSend(Irp);
     return Status;
@@ -262,7 +126,8 @@ AfdCaptureSend(PIRP Irp, const AFD_SEND_PARAMETERS *Parameters, PAFD_OUTGOING *S
         return Status;
     (*Send)->AfdFlags = Parameters->AfdFlags;
     (*Send)->TdiFlags = Parameters->TdiFlags;
-    Status = AfdLockSendBuffers(Irp, Parameters, *Send);
+    Status = AfdLockBuffers(Parameters->Buffers, Parameters->BufferCount, Irp->RequestorMode, AfdIs32bitIoctl(Irp), IoReadAccess,
+                            &(*Send)->Data, &(*Send)->Length);
     if (!NT_SUCCESS(Status))
         AfdReleaseSend(Irp);
     return Status;
@@ -299,20 +164,6 @@ AfdCopySend(const AFD_OUTGOING *Send, ULONG Skip, PVOID Target, ULONG Length)
     }
 }
 
-static VOID
-AfdFreeSendData(PAFD_OUTGOING Send)
-{
-    PMDL Mdl;
-
-    while ((Mdl = Send->Data) != NULL)
-    {
-        Send->Data = Mdl->Next;
-        if (Mdl->MdlFlags & MDL_PAGES_LOCKED)
-            MmUnlockPages(Mdl);
-        IoFreeMdl(Mdl);
-    }
-}
-
 /* A transport takes only one buffer */
 BOOLEAN
 AfdGatherSend(PAFD_OUTGOING Send)
@@ -333,7 +184,7 @@ AfdGatherSend(PAFD_OUTGOING Send)
     }
     MmBuildMdlForNonPagedPool(Mdl);
     AfdCopySend(Send, 0, Data, Send->Length);
-    AfdFreeSendData(Send);
+    AfdUnlockMemory(&Send->Data);
     Send->Data = Mdl;
     Send->Gathered = Data;
     return TRUE;
@@ -344,7 +195,7 @@ AfdReleaseSend(PIRP Irp)
 {
     PAFD_OUTGOING Send = AfdSendOf(Irp);
 
-    AfdFreeSendData(Send);
+    AfdUnlockMemory(&Send->Data);
     if (Send->Gathered)
         ExFreePoolWithTag(Send->Gathered, TAG_AFD_DATA_BUFFER);
     ExFreePoolWithTag(Send, TAG_AFD_WSA_BUFFER);

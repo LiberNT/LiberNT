@@ -505,7 +505,7 @@ Datagrams(ULONG Type)
     HOST_CHECK(Socket->Fcb->RemoteAddress != NULL && !Socket->Disconnects);
     if (!Sends)
         HOST_CHECK(SendByte(Socket) == STATUS_END_OF_FILE);
-    HOST_CHECK(Get(Socket, Data, 8, 0) == (Receives ? 5 : (LONG)STATUS_END_OF_FILE));
+    HOST_CHECK(Get(Socket, Data, 8, TDI_RECEIVE_NORMAL) == (Receives ? 5 : (LONG)STATUS_END_OF_FILE));
     HOST_CHECK(Events(Socket) == (AFD_EVENT_SEND | (Receives ? 0 : AFD_EVENT_RECEIVE)));
 
     /* The socket forgets its peer, once and again */
@@ -521,7 +521,7 @@ Datagrams(ULONG Type)
     Socket->Fcb->RemoteAddress = TaBuildNullTransportAddress(TDI_ADDRESS_TYPE_IP);
     HOST_CHECK(Disconnect(Socket, AFD_DISCONNECT_DATAGRAM) == STATUS_SUCCESS && !Socket->Fcb->RemoteAddress);
     ArriveDatagram(Socket, STATUS_SUCCESS, 1, "hello", 5, NULL, 0);
-    HOST_CHECK(Get(Socket, Data, 8, 0) == 5 && SendByte(Socket) == STATUS_INVALID_CONNECTION);
+    HOST_CHECK(Get(Socket, Data, 8, TDI_RECEIVE_NORMAL) == 5 && SendByte(Socket) == STATUS_INVALID_CONNECTION);
     CloseSocket(Socket);
 }
 

@@ -94,10 +94,10 @@ Refusals(VOID)
     HOST_CHECK(Done(&Call) == STATUS_ACCESS_VIOLATION);
     BadPage = NULL;
     ReceiveBuffers(&Call, Socket, 0, 0, TDI_RECEIVE_NORMAL);
-    HOST_CHECK(Done(&Call) == STATUS_ACCESS_VIOLATION);
+    HOST_CHECK(Done(&Call) == STATUS_INVALID_PARAMETER);
     Call.Request.Stream.BufferCount = 1;
     Submit(&Call, Socket, IRP_MJ_DEVICE_CONTROL, IOCTL_AFD_RECV, sizeof(AFD_RECV_INFO) - 1);
-    HOST_CHECK(Done(&Call) == STATUS_NO_MEMORY);
+    HOST_CHECK(Done(&Call) == STATUS_INVALID_PARAMETER);
     HOST_CHECK(Unread(Socket) == 3);
 
     HOST_CHECK(Get(Socket, Data, 8, TDI_RECEIVE_NORMAL) == 3);
@@ -152,25 +152,29 @@ Order(VOID)
 static VOID
 AcceptData(VOID)
 {
-    PTEST_SOCKET Socket = ConnectedSocket(0);
-    CHAR A[8] = "", B[8] = "";
+    CHAR A[4 + REMOTE_ROOM] = "", B[8] = "";
+    PTEST_SOCKET Socket, Connection;
     CALL First, Second;
 
-    WaitForAcceptData(&First, Socket, A, 4);
+    Socket = AcceptingSocket(&First, A, 4, "", &Connection);
     Receive(&Second, Socket, B, 8, AFD_OVERLAPPED, TDI_RECEIVE_NORMAL);
     HOST_CHECK(IsWaiting(&First) && IsWaiting(&Second));
-    Arrive(Socket, "abcdef", 6);
-    HOST_CHECK(Done(&First) == STATUS_SUCCESS && First.Io.Information == 4 && !strcmp(A, "abcd"));
+    Arrive(Connection, "abcdef", 6);
+    HOST_CHECK(Done(&First) == STATUS_SUCCESS && First.Io.Information == 4 && !memcmp(A, "abcd", 4));
     HOST_CHECK(Done(&Second) == STATUS_SUCCESS && Second.Io.Information == 2 && !strcmp(B, "ef"));
+    CloseSocket(Socket);
 
-    Arrive(Socket, "xy", 2);
-    WaitForAcceptData(&First, Socket, A, 4);
+    Socket = AcceptingSocket(&First, A, 4, "xy", &Connection);
     HOST_CHECK(Done(&First) == STATUS_SUCCESS && First.Io.Information == 2 && !memcmp(A, "xycd", 4));
     HOST_CHECK(!Unread(Socket) && !(Events(Socket) & AFD_EVENT_RECEIVE));
+    CloseSocket(Socket);
 
-    WaitForAcceptData(&First, Socket, A, 4);
+    /* The connection stays */
+    Socket = AcceptingSocket(&First, A, 4, "", &Connection);
     Cancel(&First);
     HOST_CHECK(Done(&First) == STATUS_CANCELLED);
+    Arrive(Connection, "abc", 3);
+    HOST_CHECK(Get(Socket, B, 8, TDI_RECEIVE_NORMAL) == 3);
     CloseSocket(Socket);
 }
 

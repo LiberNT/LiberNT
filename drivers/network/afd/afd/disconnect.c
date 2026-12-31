@@ -9,6 +9,7 @@
 #include "connection.h"
 #include "endpoint.h"
 #include "receive.h"
+#include "usermemory.h"
 
 /* How long a peer may take to accept the data that a closed socket still has for it */
 #define AFD_DRAIN_TIMEOUT (-120LL * 10000000)
@@ -348,41 +349,36 @@ NTSTATUS
 AfdDisconnect(PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
     PAFD_FCB FCB = IrpSp->FileObject->FsContext;
-    NTSTATUS Status = STATUS_SUCCESS;
-    PAFD_DISCONNECT_INFO Request;
-    LARGE_INTEGER Timeout;
-    ULONG Type;
+    AFD_DISCONNECT_INFO Request;
+    NTSTATUS Status;
 
     if (!SocketAcquireStateLock(FCB))
         return LostSocket(Irp);
     if (FCB->CleanedUp)
         return UnlockAndMaybeComplete(FCB, STATUS_FILE_CLOSED, Irp, 0);
-    if (IrpSp->Parameters.DeviceIoControl.InputBufferLength < sizeof(*Request))
-        return UnlockAndMaybeComplete(FCB, STATUS_INVALID_PARAMETER, Irp, 0);
-    Request = LockRequest(Irp, IrpSp, FALSE, NULL);
-    if (!Request)
-        return UnlockAndMaybeComplete(FCB, STATUS_NO_MEMORY, Irp, 0);
-    Type = Request->DisconnectType;
-    Timeout = Request->Timeout;
+    Status = AfdReadRequest(Irp, IrpSp, &Request, sizeof(Request));
+    if (!NT_SUCCESS(Status))
+        return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
 
     if (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS)
     {
-        AfdShutDownDatagrams(FCB, Type);
+        AfdShutDownDatagrams(FCB, Request.DisconnectType);
     }
     else if (!AfdStreamConnected(FCB))
     {
         Status = STATUS_INVALID_CONNECTION;
     }
-    else if (Type & AFD_DISCONNECT_ABORT)
+    else if (Request.DisconnectType & AFD_DISCONNECT_ABORT)
     {
         if (!AfdStreamBroken(FCB))
             AfdAbortConnection(FCB, TRUE);
     }
     else
     {
-        if (Type & AFD_DISCONNECT_RECV)
+        if (Request.DisconnectType & AFD_DISCONNECT_RECV)
             AfdStopReceiving(FCB);
-        if ((Type & AFD_DISCONNECT_SEND) && AfdStopSending(FCB, Timeout.QuadPart ? Irp : NULL, Timeout, &Status))
+        if ((Request.DisconnectType & AFD_DISCONNECT_SEND) &&
+            AfdStopSending(FCB, Request.Timeout.QuadPart ? Irp : NULL, Request.Timeout, &Status))
         {
             SocketStateUnlock(FCB);
             return Status;

@@ -23,16 +23,9 @@ AfdIsSend(PIO_STACK_LOCATION IrpSp)
     return IrpSp->MajorFunction == IRP_MJ_WRITE || AfdIsControl(IrpSp, IOCTL_AFD_SEND) || AfdIsControl(IrpSp, IOCTL_AFD_SUPER_CONNECT);
 }
 
-/* Only a receive with a place for the address has buffers behind those of the data */
-BOOLEAN
-CheckUnlockExtraBuffers(PAFD_FCB FCB, PIO_STACK_LOCATION IrpSp)
-{
-    return (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) && AfdIsControl(IrpSp, IOCTL_AFD_RECV_DATAGRAM);
-}
-
 /* For a request that was taken out of its list. Receives and accepts that wait for data have ends of their own */
 VOID
-AfdEndRequest(PAFD_FCB FCB, PIRP Irp, NTSTATUS Status)
+AfdEndRequest(PIRP Irp, NTSTATUS Status)
 {
     PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
 
@@ -43,8 +36,6 @@ AfdEndRequest(PAFD_FCB FCB, PIRP Irp, NTSTATUS Status)
     }
     if (AfdIsControl(IrpSp, IOCTL_AFD_SUPER_ACCEPT))
         AfdSuperAcceptRelease(Irp);
-    if (Irp->MdlAddress)
-        UnlockRequest(Irp, IrpSp);
     Irp->IoStatus.Status = Status;
     Irp->IoStatus.Information = 0;
     IoCompleteRequest(Irp, IO_NETWORK_INCREMENT);
@@ -56,7 +47,7 @@ AfdEndWaiting(PAFD_FCB FCB, UINT Function, NTSTATUS Status)
     PIRP Irp;
 
     while ((Irp = AfdTakeWaiting(FCB, Function)) != NULL)
-        AfdEndRequest(FCB, Irp, Status);
+        AfdEndRequest(Irp, Status);
 }
 
 /* Each kind of request has its own cancel routine, which takes it out of the list. One that has begun to run elsewhere waits
@@ -110,7 +101,7 @@ AfdCancelRequest(PAFD_FCB FCB, PIRP Irp, UINT Function)
     if (Function == FUNCTION_SEND)
         AfdCancelSend(FCB, Irp);
     else
-        AfdEndRequest(FCB, Irp, STATUS_CANCELLED);
+        AfdEndRequest(Irp, STATUS_CANCELLED);
 }
 
 VOID NTAPI

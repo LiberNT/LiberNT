@@ -20,6 +20,7 @@ list(APPEND SOURCE
     afd/lock.c
     afd/owedsends.c
     afd/poll.c
+    afd/rcvbuffers.c
     afd/rcvdgram.c
     afd/rcvqueue.c
     afd/rcvrequest.c
@@ -33,6 +34,7 @@ list(APPEND SOURCE
     afd/sendwindow.c
     afd/superaccept.c
     afd/transmit.c
+    afd/userbuffers.c
     afd/usermemory.c
     ../tdihelpers/tdi.c
     ../tdihelpers/tdiconn.c

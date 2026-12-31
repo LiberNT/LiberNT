@@ -8,13 +8,6 @@
 #include "afd.h"
 #include "receive.h"
 
-/* The buffers of a request behind those for the data */
-#define BUFFER_ADDRESS        0
-#define BUFFER_ADDRESS_LENGTH 1
-#define BUFFER_CONTROL        2
-#define BUFFER_CONTROL_LENGTH 3
-#define BUFFER_FLAGS          4
-
 #define CMSG32_SPACE(Length) (AFD_CMSG32_HEADER_LENGTH + ALIGN_UP_BY(Length, sizeof(ULONG)))
 
 NTSTATUS
@@ -105,10 +98,26 @@ AfdCopyControlData(PUCHAR Destination, UINT Room, const UCHAR *Source, UINT Leng
 }
 
 static VOID
-AfdPutNumber(PAFD_MAPBUF Map, ULONG Number)
+AfdPutNumber(PMDL Place, ULONG Number)
 {
-    if (Map->Mdl)
-        RtlCopyMemory(Map->BufferAddress, &Number, sizeof(Number));
+    RtlCopyMemory(Place->MappedSystemVa, &Number, sizeof(Number));
+}
+
+/* The control data and the flags, which only a request for the whole message gets */
+static ULONG
+AfdGiveMessage(const AFD_INCOMING *Receive, const AFD_STORED_DATAGRAM *Datagram, ULONG Flags, BOOLEAN Is32Bit)
+{
+    const UINT Room = Receive->Control ? MmGetMdlByteCount(Receive->Control) : 0;
+    UINT Length;
+
+    if (!Receive->MessageFlags)
+        return Flags;
+    Length = AfdCopyControlData(Room ? Receive->Control->MappedSystemVa : NULL, Room, Datagram->Control, Datagram->ControlLen, Is32Bit);
+    if (Length > Room)
+        Flags |= MSG_CTRUNC;
+    AfdPutNumber(Receive->ControlLength, Length);
+    AfdPutNumber(Receive->MessageFlags, Flags);
+    return Flags;
 }
 
 /* Gives the oldest datagram, and removes it unless the request only looks */
@@ -116,47 +125,26 @@ static NTSTATUS
 AfdGiveDatagram(PAFD_FCB FCB, PIRP Irp)
 {
     PAFD_STORED_DATAGRAM Datagram = CONTAINING_RECORD(FCB->DatagramList.Flink, AFD_STORED_DATAGRAM, ListEntry);
-    PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
-    PAFD_RECV_INFO Request = GetLockedData(Irp, IrpSp);
-    const BOOLEAN Extra = CheckUnlockExtraBuffers(FCB, IrpSp);
-    const UINT Total = Request->BufferCount + (Extra ? EXTRA_LOCK_BUFFERS : 0);
-    PAFD_WSABUF ExtraBuffers = Request->BufferArray + Request->BufferCount;
-    PAFD_MAPBUF Map = (PAFD_MAPBUF)(Request->BufferArray + Total), ExtraMap = Map + Request->BufferCount;
-    PTA_ADDRESS From = &Datagram->Address->Address[0];
+    const TA_ADDRESS *From = &Datagram->Address->Address[0];
+    const AFD_INCOMING *Receive = AfdReceiveOf(Irp);
     NTSTATUS Status = Datagram->Status;
-    UINT Copied, Length, Room;
-    ULONG Flags = 0;
+    ULONG Copied, Length, Flags;
 
-    if (!AfdMapBuffers(Map, Total))
-        return STATUS_INSUFFICIENT_RESOURCES;
-
-    Copied = AfdCopyToBuffers(Request->BufferArray, Map, Request->BufferCount, 0, Datagram->Buffer, Datagram->Len);
-    if (Copied != Datagram->Len)
-        Flags |= MSG_TRUNC;
-
-    if (Extra && ExtraMap[BUFFER_ADDRESS].Mdl && ExtraMap[BUFFER_ADDRESS_LENGTH].Mdl)
+    Copied = AfdFillReceive(Receive, 0, Datagram->Buffer, Datagram->Len);
+    if (Receive->Address)
     {
-        Length = min(From->AddressLength + sizeof(From->AddressType), ExtraBuffers[BUFFER_ADDRESS].len);
-        RtlCopyMemory(ExtraMap[BUFFER_ADDRESS].BufferAddress, &From->AddressType, Length);
-        AfdPutNumber(&ExtraMap[BUFFER_ADDRESS_LENGTH], Length);
+        Length = min(From->AddressLength + sizeof(From->AddressType), MmGetMdlByteCount(Receive->Address));
+        RtlCopyMemory(Receive->Address->MappedSystemVa, &From->AddressType, Length);
+        AfdPutNumber(Receive->AddressLength, Length);
     }
-    if (Extra && AfdIsRecvMsgRequest(Irp, IrpSp))
-    {
-        Room = ExtraMap[BUFFER_CONTROL].Mdl ? ExtraBuffers[BUFFER_CONTROL].len : 0;
-        Length = AfdCopyControlData(ExtraMap[BUFFER_CONTROL].BufferAddress, Room, Datagram->Control, Datagram->ControlLen,
-                                    AfdIs32bitIoctl(Irp));
-        if (Length > Room)
-            Flags |= MSG_CTRUNC;
-        AfdPutNumber(&ExtraMap[BUFFER_CONTROL_LENGTH], Length);
-        AfdPutNumber(&ExtraMap[BUFFER_FLAGS], Flags);
-    }
+    Flags = AfdGiveMessage(Receive, Datagram, Copied == Datagram->Len ? 0 : MSG_TRUNC, AfdIs32bitIoctl(Irp));
 
     /* A datagram with a status of its own reports one that the socket sent and nobody took */
     if (NT_SUCCESS(Status) && Flags)
         Status = STATUS_BUFFER_OVERFLOW;
     Irp->IoStatus.Information = Copied;
 
-    if (!(Request->TdiFlags & TDI_RECEIVE_PEEK))
+    if (!(Receive->TdiFlags & TDI_RECEIVE_PEEK))
     {
         RemoveEntryList(&Datagram->ListEntry);
         FCB->Recv.Content -= Datagram->Len;
@@ -257,7 +245,7 @@ AfdDatagramArrived(PAFD_FCB FCB, PIRP TransportIrp)
             while (!IsListEmpty(&FCB->DatagramList) && (Irp = AfdTakeWaiting(FCB, FUNCTION_RECV)) != NULL)
             {
                 Status = AfdGiveDatagram(FCB, Irp);
-                AfdFinishReceive(FCB, Irp, Status, Irp->IoStatus.Information);
+                AfdFinishReceive(Irp, Status, Irp->IoStatus.Information);
             }
             AfdReportDatagrams(FCB);
             AfdTryApplyPendingReceiveWindow(FCB);
@@ -312,16 +300,22 @@ PacketSocketRecvComplete(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
     return STATUS_MORE_PROCESSING_REQUIRED;
 }
 
-/* The buffers of the request are locked, and the socket, which this unlocks */
+/* Called with the socket locked, and unlocks it */
 static NTSTATUS
-AfdReceiveDatagram(PAFD_FCB FCB, PIRP Irp, PAFD_RECV_INFO Request, BOOLEAN Extra)
+AfdReceiveDatagram(PAFD_FCB FCB, PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
-    NTSTATUS Status = STATUS_SUCCESS;
+    PAFD_INCOMING Receive;
+    NTSTATUS Status;
+
+    Status = AfdCaptureReceive(Irp, IrpSp, &Receive);
+    if (!NT_SUCCESS(Status))
+        return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
 
     Irp->IoStatus.Information = 0;
-    if (FCB->ReceiveShutdown)
+    Status = AfdCheckUrgent(FCB, Receive);
+    if (NT_SUCCESS(Status) && FCB->ReceiveShutdown)
         Status = STATUS_END_OF_FILE;
-    else if (IsListEmpty(&FCB->DatagramList))
+    if (NT_SUCCESS(Status) && IsListEmpty(&FCB->DatagramList))
         Status = AfdRearmDatagram(FCB);
 
     if (NT_SUCCESS(Status))
@@ -331,7 +325,7 @@ AfdReceiveDatagram(PAFD_FCB FCB, PIRP Irp, PAFD_RECV_INFO Request, BOOLEAN Extra
             Status = AfdGiveDatagram(FCB, Irp);
             (void)AfdRearmDatagram(FCB);
         }
-        else if (AfdMayWait(FCB, Request))
+        else if (AfdMayWait(FCB, Receive))
         {
             AfdReportDatagrams(FCB);
             AfdQueueReceive(FCB, Irp, FUNCTION_RECV);
@@ -345,7 +339,7 @@ AfdReceiveDatagram(PAFD_FCB FCB, PIRP Irp, PAFD_RECV_INFO Request, BOOLEAN Extra
         AfdReportDatagrams(FCB);
     }
 
-    UnlockBuffers(Request->BufferArray, Request->BufferCount, Extra);
+    AfdReleaseReceive(Irp);
     return UnlockAndMaybeComplete(FCB, Status, Irp, (UINT)Irp->IoStatus.Information);
 }
 
@@ -353,18 +347,8 @@ AfdReceiveDatagram(PAFD_FCB FCB, PIRP Irp, PAFD_RECV_INFO Request, BOOLEAN Extra
 NTSTATUS
 AfdReceiveConnectedDatagram(PAFD_FCB FCB, PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
-    KPROCESSOR_MODE LockMode;
-    PAFD_RECV_INFO Request;
-
     FCB->EventSelectDisabled &= ~AFD_EVENT_RECEIVE;
-    Request = LockRequest(Irp, IrpSp, FALSE, &LockMode);
-    if (!Request)
-        return UnlockAndMaybeComplete(FCB, STATUS_NO_MEMORY, Irp, 0);
-
-    Request->BufferArray = LockBuffers(Request->BufferArray, Request->BufferCount, NULL, NULL, TRUE, FALSE, LockMode, AfdIs32bitIoctl(Irp));
-    if (!Request->BufferArray)
-        return UnlockAndMaybeComplete(FCB, STATUS_ACCESS_VIOLATION, Irp, 0);
-    return AfdReceiveDatagram(FCB, Irp, Request, FALSE);
+    return AfdReceiveDatagram(FCB, Irp, IrpSp);
 }
 
 /* recvfrom and WSARecvMsg */
@@ -372,8 +356,6 @@ NTSTATUS NTAPI
 AfdPacketSocketReadData(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
     PAFD_FCB FCB = IrpSp->FileObject->FsContext;
-    PAFD_RECV_INFO_UDP Request;
-    KPROCESSOR_MODE LockMode;
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
@@ -385,20 +367,5 @@ AfdPacketSocketReadData(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATIO
         return UnlockAndMaybeComplete(FCB, STATUS_INVALID_PARAMETER, Irp, 0);
     if (FCB->ReceiveShutdown)
         return UnlockAndMaybeComplete(FCB, STATUS_END_OF_FILE, Irp, 0);
-
-    Request = LockRequest(Irp, IrpSp, FALSE, &LockMode);
-    if (!Request)
-        return UnlockAndMaybeComplete(FCB, STATUS_NO_MEMORY, Irp, 0);
-
-    Request->BufferArray = LockBuffers(Request->BufferArray, Request->BufferCount, Request->Address, Request->AddressLength, TRUE, TRUE,
-                                       LockMode, AfdIs32bitIoctl(Irp));
-    if (!Request->BufferArray)
-        return UnlockAndMaybeComplete(FCB, STATUS_ACCESS_VIOLATION, Irp, 0);
-    if (AfdIsRecvMsgRequest(Irp, IrpSp) &&
-        !AfdLockMessageBuffers(Request->BufferArray, Request->BufferCount, (PAFD_RECV_MSG_INFO)Request, LockMode))
-    {
-        UnlockBuffers(Request->BufferArray, Request->BufferCount, TRUE);
-        return UnlockAndMaybeComplete(FCB, STATUS_ACCESS_VIOLATION, Irp, 0);
-    }
-    return AfdReceiveDatagram(FCB, Irp, (PAFD_RECV_INFO)Request, TRUE);
+    return AfdReceiveDatagram(FCB, Irp, IrpSp);
 }
