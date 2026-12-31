@@ -148,10 +148,15 @@ IsCurrent(
     return Shared->State != SocketClosed && AsyncData->SequenceNumber == Shared->SequenceNumber;
 }
 
+/* FD_CONNECT is the first message about a connection: until the connect has ended the others wait */
 static LONG
 WantedEvents(
-    _In_ PSOCK_SHARED_INFO Shared)
+    _In_ PSOCKET_INFORMATION Socket)
 {
+    PSOCK_SHARED_INFO Shared = Socket->SharedData;
+
+    if ((Shared->AsyncEvents & FD_CONNECT) && MsafdIsConnecting(Socket))
+        return 0;
     return Shared->AsyncEvents & ~Shared->AsyncDisabledEvents;
 }
 
@@ -177,7 +182,7 @@ PostPolledEvents(
     for (Index = 0; Index < MSAFD_NETWORK_EVENT_COUNT; Index++)
     {
         Polled = Poll->Events & MsafdNetworkEvents[Index].Polled;
-        if (!Polled || !(WantedEvents(Shared) & MsafdNetworkEvents[Index].Event))
+        if (!Polled || !(WantedEvents(Socket) & MsafdNetworkEvents[Index].Event))
             continue;
         Error = NO_ERROR;
         if (Polled & AFD_EVENT_CONNECT_FAIL)
@@ -207,7 +212,7 @@ SockAsyncSelectCompletionRoutine(PVOID Context, PIO_STATUS_BLOCK IoStatusBlock)
         else if (AsyncData->AsyncSelectInfo.HandleCount)
         {
             PostPolledEvents(Socket, AsyncData->AsyncSelectInfo.Handles);
-            Again = WantedEvents(Socket->SharedData) != 0;
+            Again = WantedEvents(Socket) != 0;
         }
     }
     LeaveCriticalSection(&Socket->Lock);
@@ -229,7 +234,7 @@ SockProcessAsyncSelect(PSOCKET_INFORMATION Socket, PASYNC_DATA AsyncData)
     Poll->HandleCount = 1;
     Poll->Exclusive = TRUE;
     Poll->Handles[0].Handle = Socket->Handle;
-    Poll->Handles[0].Events = MsafdPolledEvents(WantedEvents(Socket->SharedData));
+    Poll->Handles[0].Events = MsafdPolledEvents(WantedEvents(Socket));
 
     Status = NtDeviceIoControlFile(SockAsyncHelperAfdHandle, NULL, NULL, AsyncData, &AsyncData->IoStatusBlock, IOCTL_AFD_SELECT, Poll,
                                    sizeof(*Poll), Poll, sizeof(*Poll));
@@ -247,7 +252,7 @@ SockProcessQueuedAsyncSelect(PVOID Context, PIO_STATUS_BLOCK IoStatusBlock)
     PASYNC_DATA AsyncData = Context;
     PSOCKET_INFORMATION Socket = AsyncData->ParentSocket;
 
-    if (IsCurrent(AsyncData) && WantedEvents(Socket->SharedData))
+    if (IsCurrent(AsyncData) && WantedEvents(Socket))
         SockProcessAsyncSelect(Socket, AsyncData);
     else
         SockFreeAsyncData(AsyncData);
@@ -287,12 +292,26 @@ SockReenableAsyncSelectEvent(
     if (!SockAsyncSelectCalled || Shared->State == SocketClosed)
         return;
     Disabled = InterlockedAnd(&Shared->AsyncDisabledEvents, ~Event) & Event;
-    if (!Disabled || !WantedEvents(Shared))
+    if (!Disabled || !WantedEvents(Socket))
         return;
 
     /* Without a poll the event stays off, so that the next call tries again */
     if (!QueuePoll(Socket))
         InterlockedOr(&Shared->AsyncDisabledEvents, Disabled);
+}
+
+/* A connect has ended and the socket is locked. The driver still knows all that has happened meanwhile, so one poll tells it in order */
+VOID
+MsafdResumeWindowEvents(
+    _Inout_ PSOCKET_INFORMATION Socket)
+{
+    PSOCK_SHARED_INFO Shared = Socket->SharedData;
+    LONG Wanted = WantedEvents(Socket);
+
+    if (!SockAsyncSelectCalled || Shared->State == SocketClosed || !(Shared->AsyncEvents & FD_CONNECT) || !Wanted)
+        return;
+    if (!QueuePoll(Socket))
+        InterlockedOr(&Shared->AsyncDisabledEvents, Wanted);
 }
 
 VOID
@@ -335,7 +354,7 @@ MsafdSelectWindowEvents(
         return Error;
 
     MsafdStoreWindowSelection(Socket, Window, Message, NetworkEvents);
-    if (!WantedEvents(Socket->SharedData) || QueuePoll(Socket))
+    if (!WantedEvents(Socket) || QueuePoll(Socket))
         return NO_ERROR;
     MsafdStoreWindowSelection(Socket, NULL, 0, 0);
     return WSAENOBUFS;

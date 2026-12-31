@@ -231,6 +231,15 @@ MsafdIsConnectionless(
     return (Socket->SharedData->ServiceFlags1 & XP1_CONNECTIONLESS) != 0;
 }
 
+/* A nonblocking connect is under way. AsyncData lists those that have not ended */
+FORCEINLINE
+BOOLEAN
+MsafdIsConnecting(
+    _In_ PSOCKET_INFORMATION Socket)
+{
+    return Socket->AsyncData != NULL;
+}
+
 /* bind.c */
 INT
 MsafdBind(
@@ -302,6 +311,10 @@ MsafdStoreWindowSelection(
     _In_opt_ HWND Window,
     _In_ UINT Message,
     _In_ LONG NetworkEvents);
+
+VOID
+MsafdResumeWindowEvents(
+    _Inout_ PSOCKET_INFORMATION Socket);
 
 INT
 MsafdSelectWindowEvents(
