@@ -993,7 +993,21 @@ W32kDefaultHeightMargin(
     return W32kGetSystemMetric(SM_CYSMICON) + 5;
 }
 
-/* TODO: a window of a DPI-unaware thread is placed in the view of its thread */
+/* The button of common controls version 6 has a class of its own under the same name */
+static
+BOOLEAN
+W32kIsButtonClass(
+    _In_ PW32K_CLASS Class)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"Button");
+    RTL_ATOM Atom;
+
+    ASSERT(W32kIsUserLocked());
+    ASSERT(Class->NameAtom != 0);
+    return NT_SUCCESS(W32kLookupClassAtom(&Name, &Atom)) && Class->NameAtom == Atom;
+}
+
+/* The default place and size are chosen in the view of the calling thread */
 static
 VOID
 W32kFixCreateCoordinates(
@@ -1423,7 +1437,7 @@ W32kCreateWindowLocked(
         Window->Id = (ULONG_PTR)Create->hMenu;
     else if (Create->hMenu != NULL)
         W32kAttachCreateMenu(Window, Create->hMenu);
-    Window->InputContext = Class->ProcIndex != W32kProcButton ? W32kDefaultInputContext(W32Thread) : NULL;
+    Window->InputContext = !W32kIsButtonClass(Class) ? W32kDefaultInputContext(W32Thread) : NULL;
 
     if (ClientClass != NULL && IS_INTRESOURCE(ClientClass))
     {
