@@ -3971,6 +3971,30 @@ namespace litehtml
         return parsed;
     }
 
+    bool document::same_sheets(const parsed_stylesheets& old) const
+    {
+        if(old.mode != m_mode || old.default_font_size != m_container->get_default_font_size() ||
+           old.point != m_container->pt_to_px(1))
+        {
+            return false;
+        }
+        const auto skip = find_overridden_duplicates(m_css);
+        std::size_t next = 0;
+        for(std::size_t i = 0; i < m_css.size(); i++)
+        {
+            if(skip[i])
+            {
+                continue;
+            }
+            if(next == old.sheets.size() || !(old.sheets[next] == m_css[i]))
+            {
+                return false;
+            }
+            next++;
+        }
+        return next == old.sheets.size();
+    }
+
     void document::parse_sheet(litehtml::css& rules, const css_text& sheet)
     {
         media_query_list_list::ptr media;
@@ -4127,14 +4151,13 @@ namespace litehtml
     // Takes over the rules of new stylesheets. All others have to be the same as before.
     bool document::add_sheets(litehtml::css& added)
     {
-        auto                          parsed = collect_sheets();
-        const auto                    kept   = m_container->get_parsed_stylesheets();
-        media_query_list_list::vector lists;
-
-        if(parsed->same_input(*m_parsed))
+        if(same_sheets(*m_parsed))
         {
             return true;
         }
+        auto                          parsed = collect_sheets();
+        const auto                    kept   = m_container->get_parsed_stylesheets();
+        media_query_list_list::vector lists;
 
         // Elements that are kept have chosen their fonts already.
         const auto& old = m_parsed->sheets;

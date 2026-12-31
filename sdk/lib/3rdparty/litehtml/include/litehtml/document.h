@@ -406,6 +406,7 @@ namespace litehtml
         static bool  can_replace(const element& el, bool with_sheets);
         static bool  can_drop(const source_node& node, bool with_sheets);
         std::shared_ptr<parsed_stylesheets> collect_sheets() const;
+        bool                                same_sheets(const parsed_stylesheets& old) const;
         void         parse_sheet(litehtml::css& rules, const css_text& sheet);
         void         parse_sheets(parsed_stylesheets& parsed);
         bool         parse_changed_sheets(const parsed_stylesheets& old, parsed_stylesheets& parsed);
