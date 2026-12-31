@@ -112,7 +112,6 @@ W32kOpenDcAdapter(
     _Inout_ D3DKMT_OPENADAPTERFROMHDC *Data)
 {
     D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME Open;
-    WDDM_BRIDGE_TRUSTED_BUFFER Trusted;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -123,9 +122,7 @@ W32kOpenDcAdapter(
     Status = W32kGetDcDisplayName(Data->hDc, Open.DeviceName, RTL_NUMBER_OF(Open.DeviceName));
     if (!NT_SUCCESS(Status))
         return Status;
-    WddmBridgeTrustKernelBuffer(&Trusted, &Open, sizeof(Open));
-    Status = D3DKMTOpenAdapterFromGdiDisplayName(&Open);
-    WddmBridgeDistrustKernelBuffer(&Trusted);
+    Status = WddmBridgeOpenDisplay(&Open);
     if (!NT_SUCCESS(Status))
         return Status;
     ASSERT(Open.hAdapter != 0);
@@ -769,9 +766,7 @@ W32kQueryDisplayExclusiveOwner(
 
     ASSERT(Open->DeviceName[0] != UNICODE_NULL);
 
-    WddmBridgeTrustKernelBuffer(&Trusted, Open, sizeof(*Open));
-    Status = D3DKMTOpenAdapterFromGdiDisplayName(Open);
-    WddmBridgeDistrustKernelBuffer(&Trusted);
+    Status = WddmBridgeOpenDisplay(Open);
     if (!NT_SUCCESS(Status))
         return Status;
     ASSERT(Open->hAdapter != 0);

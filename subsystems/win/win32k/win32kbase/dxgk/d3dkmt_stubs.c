@@ -756,6 +756,82 @@ Cleanup:
 
 /* ---- Adapter management -------------------------------------------------- */
 
+/* The device object that shows the display \\.\DISPLAYn */
+static
+NTSTATUS
+WddmBridgeDisplayDeviceName(
+    _In_ PCWSTR DisplayName,
+    _Out_writes_(Count) PWCHAR DeviceName,
+    _In_ SIZE_T Count)
+{
+    static const WCHAR Prefix[] = L"\\\\.\\DISPLAY";
+    const SIZE_T PrefixLength = RTL_NUMBER_OF(Prefix) - 1;
+    ULONG Number = 0;
+    PCWSTR Digit;
+
+    PAGED_CODE();
+
+    if (_wcsnicmp(DisplayName, Prefix, PrefixLength) != 0)
+        return STATUS_INVALID_PARAMETER;
+    for (Digit = DisplayName + PrefixLength; *Digit >= L'0' && *Digit <= L'9' && Number < MAXUSHORT; Digit++)
+        Number = Number * 10 + (*Digit - L'0');
+    if (*Digit != UNICODE_NULL || Number == 0)
+        return STATUS_INVALID_PARAMETER;
+    return RtlStringCchPrintfW(DeviceName, Count, L"\\Device\\Video%lu", Number - 1);
+}
+
+/* Opens the adapter and source that scan a display out. A display device that is not a source of its adapter scans out the first one. */
+NTSTATUS
+WddmBridgeOpenDisplay(
+    _Inout_ D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME *Open)
+{
+    D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME ByDisplay;
+    D3DKMT_OPENADAPTERFROMDEVICENAME ByDevice;
+    D3DKMT_CLOSEADAPTER CloseAdapter;
+    ULONG_PTR Information = 0;
+    ULONG_PTR Expected;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(wcsnlen(Open->DeviceName, RTL_NUMBER_OF(Open->DeviceName)) < RTL_NUMBER_OF(Open->DeviceName));
+
+    Open->hAdapter = 0;
+    RtlZeroMemory(&ByDisplay, sizeof(ByDisplay));
+    Status = WddmBridgeDisplayDeviceName(Open->DeviceName, ByDisplay.DeviceName, RTL_NUMBER_OF(ByDisplay.DeviceName));
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Expected = sizeof(ByDisplay);
+    Status = WddmBridgeSendIoctlWithInformation(IOCTL_D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME, &ByDisplay, sizeof(ByDisplay),
+                                                &ByDisplay, sizeof(ByDisplay), &Information);
+    if (!NT_SUCCESS(Status))
+    {
+        RtlZeroMemory(&ByDevice, sizeof(ByDevice));
+        ByDevice.pDeviceName = ByDisplay.DeviceName;
+        Expected = sizeof(ByDevice);
+        Status = WddmBridgeSendIoctlWithInformation(IOCTL_D3DKMT_OPENADAPTERFROMDEVICENAME, &ByDevice, sizeof(ByDevice),
+                                                    &ByDevice, sizeof(ByDevice), &Information);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        ByDisplay.hAdapter = ByDevice.hAdapter;
+        ByDisplay.AdapterLuid = ByDevice.AdapterLuid;
+        ByDisplay.VidPnSourceId = 0;
+    }
+    if (ByDisplay.hAdapter == 0)
+        return STATUS_INVALID_HANDLE;
+    if (Information != Expected)
+    {
+        CloseAdapter.hAdapter = ByDisplay.hAdapter;
+        (VOID)WddmBridgeSendIoctl(IOCTL_D3DKMT_CLOSEADAPTER, &CloseAdapter, sizeof(CloseAdapter), NULL, 0);
+        return STATUS_INFO_LENGTH_MISMATCH;
+    }
+
+    Open->hAdapter = ByDisplay.hAdapter;
+    Open->AdapterLuid = ByDisplay.AdapterLuid;
+    Open->VidPnSourceId = ByDisplay.VidPnSourceId;
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 WddmBridgeQueryDisplaySource(
     _In_ PCWSTR DeviceName,
@@ -776,9 +852,7 @@ WddmBridgeQueryDisplayTarget(
     D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME OpenAdapter;
     D3DKMT_CLOSEADAPTER CloseAdapter;
     D3DKMT_ESCAPE Escape;
-    ULONG_PTR Information = 0;
     NTSTATUS Status;
-    NTSTATUS CloseStatus;
     size_t Length;
 
     if (DeviceName == NULL || AdapterLuid == NULL || VidPnSourceId == NULL)
@@ -789,17 +863,12 @@ WddmBridgeQueryDisplayTarget(
 
     RtlZeroMemory(&OpenAdapter, sizeof(OpenAdapter));
     RtlCopyMemory(OpenAdapter.DeviceName, DeviceName, Length * sizeof(WCHAR));
-    Status = WddmBridgeSendIoctlWithInformation(
-                 IOCTL_D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME,
-                 &OpenAdapter, sizeof(OpenAdapter),
-                 &OpenAdapter, sizeof(OpenAdapter), &Information);
+    Status = WddmBridgeOpenDisplay(&OpenAdapter);
     if (!NT_SUCCESS(Status))
         return Status;
-    if (Information != sizeof(OpenAdapter) || OpenAdapter.hAdapter == 0)
-        Status = Information != sizeof(OpenAdapter) ?
-                 STATUS_INFO_LENGTH_MISMATCH : STATUS_INVALID_HANDLE;
+    ASSERT(OpenAdapter.hAdapter != 0);
 
-    if (NT_SUCCESS(Status) && Target != NULL)
+    if (Target != NULL)
     {
         RtlZeroMemory(Target, sizeof(*Target));
         Target->Size = sizeof(*Target);
@@ -814,15 +883,8 @@ WddmBridgeQueryDisplayTarget(
             RtlZeroMemory(Target, sizeof(*Target));
     }
 
-    if (OpenAdapter.hAdapter != 0)
-    {
-        CloseAdapter.hAdapter = OpenAdapter.hAdapter;
-        CloseStatus = WddmBridgeSendIoctl(IOCTL_D3DKMT_CLOSEADAPTER,
-                                         &CloseAdapter, sizeof(CloseAdapter),
-                                         NULL, 0);
-        if (NT_SUCCESS(Status))
-            Status = CloseStatus;
-    }
+    CloseAdapter.hAdapter = OpenAdapter.hAdapter;
+    Status = WddmBridgeSendIoctl(IOCTL_D3DKMT_CLOSEADAPTER, &CloseAdapter, sizeof(CloseAdapter), NULL, 0);
     if (!NT_SUCCESS(Status))
         return Status;
 
@@ -832,29 +894,11 @@ WddmBridgeQueryDisplayTarget(
 }
 
 NTSTATUS
-WddmBridgeQueryPrimarySource(
-    _Out_ LUID *AdapterLuid,
-    _Out_ ULONG *VidPnSourceId)
-{
-    /* Resolve the registered desktop owner, which may differ from the
-     * hardware render adapter selected by the legacy HDC bridge. */
-    return WddmBridgeQueryDisplaySource(L"\\\\.\\DISPLAY1", AdapterLuid, VidPnSourceId);
-}
-
-NTSTATUS
 APIENTRY
 D3DKMTOpenAdapterFromHdc(
     _Inout_ D3DKMT_OPENADAPTERFROMHDC *pData)
 {
     return WddmBridgeOpenAdapterIoctl(IOCTL_D3DKMT_OPENADAPTERFROMHDC, pData, sizeof(*pData), FIELD_OFFSET(D3DKMT_OPENADAPTERFROMHDC, hAdapter));
-}
-
-NTSTATUS
-APIENTRY
-D3DKMTOpenAdapterFromGdiDisplayName(
-    _Inout_ D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME *pData)
-{
-    return WddmBridgeOpenAdapterIoctl(IOCTL_D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME, pData, sizeof(*pData), FIELD_OFFSET(D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME, hAdapter));
 }
 
 NTSTATUS

@@ -32,6 +32,7 @@ NTSTATUS WddmHandOverStartSession(_Inout_ PVOID *CsrDxgProcess);
 ULONG    WddmBridgeGetInterfaceVersion(VOID);
 NTSTATUS WddmBridgeGetInterface(_Out_ PWIN32K_DXGKRNL_INTERFACE Interface);
 
+NTSTATUS WddmBridgeOpenDisplay(_Inout_ D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME *Open);
 NTSTATUS WddmBridgeQueryDisplayTarget(_In_ PCWSTR DeviceName, _Out_ LUID *AdapterLuid, _Out_ ULONG *VidPnSourceId, _Out_opt_ RXGK_TARGET_INFO_PACKET *Target);
 
 typedef struct _WDDM_BRIDGE_TRUSTED_BUFFER
@@ -96,11 +97,6 @@ NTSTATUS
 WddmBridgeResolveSharedResourceNtHandle(
     _In_ HANDLE NtHandle,
     _Out_ PULONG GlobalShare);
-
-NTSTATUS
-WddmBridgeQueryPrimarySource(
-    _Out_ LUID *AdapterLuid,
-    _Out_ ULONG *VidPnSourceId);
 
 NTSTATUS
 WddmBridgeQueryDisplaySource(
