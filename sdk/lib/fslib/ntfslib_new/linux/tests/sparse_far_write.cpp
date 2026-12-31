@@ -186,15 +186,36 @@ static void CheckContents(ULONG OldLength, bool Written, const char *When)
     Check(Holds(Far, New, sizeof(New)), std::string(When) + ": the new bytes are missing");
 }
 
-static void CheckVolume()
+static bool Sparse()
+{
+    NtfsFileBasicInformation Basic = {};
+    Need(NT_SUCCESS(NtfsFileRecordGetBasicInformation(File, &Basic)), "read the file attributes");
+    return (Basic.FileAttributes & FILE_PERM_SPARSE) != 0;
+}
+
+static void CheckVolume(bool MayLose = false)
 {
     NtfsCheckResult Result = {};
-    Check(NT_SUCCESS(NtfsVolumeCheck(Volume, FALSE, nullptr, nullptr, &Result)) && !Result.Errors &&
-          !Result.LostClusters, "the volume has " + std::to_string((unsigned long long)Result.Errors) + " errors and " +
+    bool Clean = NT_SUCCESS(NtfsVolumeCheck(Volume, FALSE, nullptr, nullptr, &Result)) &&
+                 Result.Errors == (Result.LostClusters ? 1 : 0) && (MayLose || !Result.LostClusters);
+    Check(Clean, "the volume has " + std::to_string((unsigned long long)Result.Errors) + " errors and " +
           std::to_string((unsigned long long)Result.LostClusters) + " lost clusters");
 }
 
-static void Prepare(const std::string &Formatted, const std::string &Base, ULONG OldLength, ULONGLONG Left)
+/* so many streams that the file has an attribute list and streams in other file records */
+static void Crowd(PNtfsFileRecord Record)
+{
+    static const UCHAR Bytes[100] = {};
+    for (WCHAR Letter = L'a'; Letter <= L'z'; ++Letter)
+    {
+        WCHAR Name[] = { Letter, 0 };
+        Need(NT_SUCCESS(Put(Record, Name, 0, Bytes, sizeof(Bytes))), "add a stream");
+    }
+    Need(NtfsFileRecordGetAttribute(Record, TypeAttributeList, nullptr) != nullptr, "get an attribute list");
+}
+
+static void Prepare(const std::string &Formatted, const std::string &Base, ULONG OldLength, ULONGLONG Left,
+                    bool Crowded)
 {
     PNtfsFileRecord Record;
 
@@ -207,6 +228,8 @@ static void Prepare(const std::string &Formatted, const std::string &Base, ULONG
     if (Stream)
         Need(NT_SUCCESS(NtfsFileRecordCreateNamedDataStream(Record, Stream)), "create the stream");
     Need(NT_SUCCESS(NtfsFileRecordSetSparse(Record, TypeData, Stream, TRUE)), "make the file sparse");
+    if (Crowded)
+        Crowd(Record);
     if (OldLength)
         Need(NT_SUCCESS(Put(Record, Stream, 0, Old, OldLength)), "write the old bytes");
     NtfsFileRecordDestroy(Record);
@@ -248,8 +271,8 @@ static void TestSpace(const std::string &Base, ULONG OldLength, ULONGLONG Left, 
     Unmount();
 }
 
-/* a write to the disk fails, once or together with all that follow */
-static void TestDiskFaults(const std::string &Base, ULONG OldLength, bool Fits, unsigned &Restored, unsigned &Refused)
+/* a write to the disk fails, once or together with all that follow, which then cannot give the clusters back */
+static void TestDiskFaults(const std::string &Base, ULONG OldLength, ULONGLONG Left, bool Fits, unsigned &Restored)
 {
     std::string Outer = Where;
 
@@ -258,7 +281,7 @@ static void TestDiskFaults(const std::string &Base, ULONG OldLength, bool Fits, 
     {
         for (unsigned Step = 1; ; ++Step)
         {
-            NTSTATUS Status, State;
+            NTSTATUS Status;
             bool Reached;
 
             Where = Outer + (Kind == Fault::Once ? ", disk write " : ", disk writes from ") + std::to_string(Step);
@@ -270,32 +293,37 @@ static void TestDiskFaults(const std::string &Base, ULONG OldLength, bool Fits, 
             Status = WriteFar();
             Mode = Fault::None;
             Reached = Writes >= Step;
-            State = NtfsFileRecordCheckDurableState(File);
+            Check(NT_SUCCESS(NtfsFileRecordCheckDurableState(File)), "the file is refused afterwards");
             if (NT_SUCCESS(Status))
-                Check(Fits && NT_SUCCESS(State), "the write reports success");
-            else if (!NT_SUCCESS(State))
-            {
-                ++Refused;
-                Check(Status == RestoreError,
-                      "the failed restore is not reported: " + Hex((ULONG)Status));
-                Check(Put(File, Stream, 0, New, sizeof(New)) == STATUS_FILE_CORRUPT_ERROR,
-                      "a file in an unknown state takes another write");
-            }
+                Check(Fits && !Reached, "the write reports success");
             else
             {
                 ++Restored;
-                Check(Kind != Fault::Once || Status == (Fits ? WriteError : STATUS_DISK_FULL),
+                Check(Status == (Fits ? WriteError : STATUS_DISK_FULL) ||
+                      (Kind == Fault::FromThere && Status == RestoreError),
                       "the failed write is not reported: " + Hex((ULONG)Status));
-                CheckContents(OldLength, false, "after the failure");
             }
+            CheckContents(OldLength, NT_SUCCESS(Status), "after the write");
             Unmount();
 
             Mount();
             File = Lookup(L"\\file");
-            if (NT_SUCCESS(State))
-                CheckContents(OldLength, NT_SUCCESS(Status), "after a remount");
-            else
-                Check(Holds(0, Old, OldLength), "the old bytes changed after a remount");
+            CheckContents(OldLength, NT_SUCCESS(Status), "after a remount");
+            Check(Sparse(), "the file is not sparse any more");
+            CheckVolume(Kind == Fault::FromThere);
+            if (!NT_SUCCESS(Status))
+            {
+                Check(Resident(), "the data left the file record");
+                if (Kind == Fault::Once)
+                {
+                    Check(FreeClusters() == Left, std::to_string((unsigned long long)FreeClusters()) +
+                          " clusters are free after a remount, not " + std::to_string((unsigned long long)Left));
+                    Status = Put(File, Stream, Far, New, sizeof(New));
+                    Check(Status == (Fits ? STATUS_SUCCESS : STATUS_DISK_FULL),
+                          "the same write returns " + Hex((ULONG)Status) + " when repeated");
+                    CheckContents(OldLength, Fits, "after the repeated write");
+                }
+            }
             Unmount();
             if (!Reached)
                 break;
@@ -322,7 +350,7 @@ int main(int argc, char **argv)
         { 0, 1, STATUS_SUCCESS, 0 },
         { 0, 2, STATUS_SUCCESS, 1 },
     };
-    unsigned Restored = 0, Refused = 0;
+    unsigned Restored = 0;
 
     if (argc != 3)
         return 2;
@@ -334,13 +362,16 @@ int main(int argc, char **argv)
             std::string Base = std::string(argv[2]) + "/base";
             Where = std::string(Stream ? "stream" : "file") + " of " + std::to_string(Case.OldLength) + " bytes, " +
                     std::to_string((unsigned long long)Case.Left) + " clusters free";
-            Prepare(argv[1], Base, Case.OldLength, Case.Left);
+            Prepare(argv[1], Base, Case.OldLength, Case.Left, false);
             TestSpace(Base, Case.OldLength, Case.Left, Case.Status, Case.Kept);
-            TestDiskFaults(Base, Case.OldLength, NT_SUCCESS(Case.Status), Restored, Refused);
+            TestDiskFaults(Base, Case.OldLength, Case.Left, NT_SUCCESS(Case.Status), Restored);
+            Where += ", with an attribute list";
+            Prepare(argv[1], Base, Case.OldLength, Case.Left, true);
+            TestSpace(Base, Case.OldLength, Case.Left, Case.Status, Case.Kept);
         }
     }
     Where = "all";
-    Check(Restored != 0 && Refused != 0, "no fault led to both outcomes");
-    std::printf("%u checks, %u failures (%u restored, %u refused)\n", Checks, Failures, Restored, Refused);
+    Check(Restored != 0, "no write failed");
+    std::printf("%u checks, %u failures (%u failed writes)\n", Checks, Failures, Restored);
     return Failures != 0;
 }

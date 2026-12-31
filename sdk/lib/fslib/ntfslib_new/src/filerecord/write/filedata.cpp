@@ -220,6 +220,42 @@ AppendLogicalRun(_Inout_ PDataRun* Head,
 }
 
 static NTSTATUS
+InsertSparseGap(_In_ PDataRun Runs, _In_ ULONGLONG ClustersBefore, _In_ ULONGLONG GapClusters, _Out_ PDataRun *Result)
+{
+    PDataRun Head = NULL;
+    PDataRun Tail = NULL;
+    ULONGLONG Remaining = ClustersBefore;
+    BOOLEAN Inserted = FALSE;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    *Result = NULL;
+    for (PDataRun Run = Runs; Run; Run = Run->NextRun)
+    {
+        ULONGLONG Before = min(Remaining, Run->Length);
+
+        ASSERT(!Run->IsSparse);
+        if (Before != 0)
+            Status = AppendLogicalRun(&Head, &Tail, FALSE, Run->LCN, Before);
+        Remaining -= Before;
+        if (NT_SUCCESS(Status) && Remaining == 0 && !Inserted)
+        {
+            Status = AppendLogicalRun(&Head, &Tail, TRUE, 0, GapClusters);
+            Inserted = TRUE;
+        }
+        if (NT_SUCCESS(Status) && Before < Run->Length)
+            Status = AppendLogicalRun(&Head, &Tail, FALSE, Run->LCN + Before, Run->Length - Before);
+        if (!NT_SUCCESS(Status))
+        {
+            FreeDataRun(Head);
+            return Status;
+        }
+    }
+    ASSERT(Inserted);
+    *Result = Head;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
 AppendAllocatedClusters(
     _Inout_ PDataRun* AllocatedRun,
     _Inout_ PULONGLONG AllocatedOffset,
@@ -2658,35 +2694,20 @@ FileRecord::WriteLeavesSparseGap(_In_ PAttribute TargetAttribute, _In_ ULONGLONG
 }
 
 NTSTATUS
-FileRecord::WriteBehindSparseGap(_In_ AttributeType AttrType, _In_opt_ PWSTR StreamName, _In_ PUCHAR Buffer,
-                                 _In_ ULONG Length, _In_ PLARGE_INTEGER Offset, _In_ ULONG OldDataLength)
+FileRecord::WriteBehindSparseGap(_In_ PAttribute TargetAttribute, _In_ PUCHAR Buffer, _In_ ULONG Length,
+                                 _In_ ULONGLONG Offset)
 {
     const ULONGLONG ClusterSize = BytesPerCluster(DiskVolume);
-    const ULONGLONG Start = (ULONGLONG)Offset->QuadPart;
-    ULONGLONG Required = (Start + Length - 1) / ClusterSize - Start / ClusterSize + 1;
-    LARGE_INTEGER FreeClusters;
-    NTSTATUS RestoreStatus;
-    NTSTATUS Status;
+    const ULONGLONG OldClusters = (TargetAttribute->Resident.DataLength + ClusterSize - 1) / ClusterSize;
+    ULONGLONG GapClusters;
+    ULONGLONG AllocatedEnd;
 
-    if (OldDataLength != 0)
-        Required++;
-    Status = DiskVolume->GetFreeClusters(&FreeClusters);
-    if (!NT_SUCCESS(Status))
-        return Status;
-    if ((ULONGLONG)FreeClusters.QuadPart < Required)
-        return STATUS_DISK_FULL;
-
-    Status = SetFileDataSize(AttrType, StreamName, Start);
-    if (NT_SUCCESS(Status))
-        Status = WriteFileData(AttrType, StreamName, Buffer, &Length, Offset);
-    if (NT_SUCCESS(Status))
-        return Status;
-
-    RestoreStatus = SetFileDataSize(AttrType, StreamName, OldDataLength);
-    if (NT_SUCCESS(RestoreStatus))
-        return Status;
-    DurableStateUnknown = TRUE;
-    return RestoreStatus;
+    ASSERT(Offset / ClusterSize >= OldClusters);
+    GapClusters = Offset / ClusterSize - OldClusters;
+    Offset -= GapClusters * ClusterSize;
+    AllocatedEnd = Offset + Length;
+    return PromoteResidentData(TargetAttribute, Buffer, Length, Offset, AllocatedEnd, AllocatedEnd, NULL, NULL, NULL,
+                               GapClusters);
 }
 
 NTSTATUS
@@ -2821,13 +2842,8 @@ Retry:
 
             if (WriteLeavesSparseGap(TargetAttribute, (ULONGLONG)Offset->QuadPart))
             {
-                Status = WriteBehindSparseGap(AttrType, StreamName, Buffer, RequestedLength, Offset,
-                                              OldResidentDataLength);
-                if (NT_SUCCESS(Status))
-                {
-                    *Length = RequestedLength;
-                    return Status;
-                }
+                Status = AttributeOwner->WriteBehindSparseGap(TargetAttribute, Buffer, RequestedLength,
+                                                              (ULONGLONG)Offset->QuadPart);
             }
             else
             {
@@ -4882,9 +4898,14 @@ FileRecord::PromoteResidentData(
     _In_ ULONGLONG NewDataSize,
     _In_ ULONGLONG RequestedAllocationSize,
     _In_opt_ NTFS_TRANSFER_RESIDENT_WRITE *Transfer, _In_opt_ void *Context,
-    _Out_opt_ PDataRun *IndexRuns)
+    _Out_opt_ PDataRun *IndexRuns,
+    _In_ ULONGLONG GapClusters)
 {
     PDataRun AllocatedRuns = NULL;
+    PDataRun GapRuns = NULL;
+    PDataRun MappedRuns;
+    PAttribute ResidentAttribute;
+    ULONGLONG GapBytes;
     PUCHAR InitialData = NULL;
     ULONG InitialLength;
     BOOLEAN WholePrefix;
@@ -4985,6 +5006,10 @@ FileRecord::PromoteResidentData(
     AllocatedSize =
         (ULONGLONG)ClusterCount * ClusterSize;
     MaxRuns = ClusterCount;
+    ASSERT(GapClusters == 0 || (!Transfer && !IndexRuns && TargetAttribute->AttributeType == TypeData));
+    if (GapClusters > (~(ULONGLONG)0 - AllocatedSize) / ClusterSize)
+        return STATUS_FILE_TOO_LARGE;
+    GapBytes = GapClusters * ClusterSize;
 
     InitialLength = (ULONG)min(ClusterSize, (ULONGLONG)NTFS_METADATA_BLOCK_SIZE);
     WholePrefix = NewInitializedSize != 0 && NewInitializedSize <= InitialLength;
@@ -5052,13 +5077,29 @@ FileRecord::PromoteResidentData(
     }
 
     RtlCopyMemory(RecordBackup, Data, RecordBufferSize);
-    Status = ConvertResidentToNonResident(
-        TargetAttribute,
-        AllocatedRuns,
-        AllocatedSize,
-        NewDataSize,
-        NewInitializedSize);
+    MappedRuns = AllocatedRuns;
+    ResidentAttribute = TargetAttribute;
+    if (GapClusters != 0)
+    {
+        Status = InsertSparseGap(AllocatedRuns, (OldDataLength + ClusterSize - 1) / ClusterSize, GapClusters, &GapRuns);
+        if (!NT_SUCCESS(Status))
+            goto ReleaseAllocation;
+        MappedRuns = GapRuns;
+        Status = ReplaceNonResidentMappingPairs(&TargetAttribute, MappedRuns, GapBytes + AllocatedSize,
+                                                GapBytes + NewDataSize, GapBytes + NewInitializedSize, &MappingUpdate,
+                                                NULL, NULL, &RecoveryStatus);
+    }
+    else
+    {
+        Status = ConvertResidentToNonResident(
+            TargetAttribute,
+            AllocatedRuns,
+            AllocatedSize,
+            NewDataSize,
+            NewInitializedSize);
+    }
     if (Status == STATUS_BUFFER_TOO_SMALL &&
+        NT_SUCCESS(RecoveryStatus) &&
         TargetAttribute->AttributeType == TypeData)
     {
         AttributeType SpillType;
@@ -5070,6 +5111,7 @@ FileRecord::PromoteResidentData(
         RtlCopyMemory(Data, RecordBackup, RecordBufferSize);
         Header = reinterpret_cast<PFileRecordHeader>(Data);
         ClearDataRunCache();
+        TargetAttribute = ResidentAttribute;
 
         SpillType = (AttributeType)TargetAttribute->AttributeType;
         SpillNameLength = TargetAttribute->NameLength;
@@ -5131,10 +5173,10 @@ FileRecord::PromoteResidentData(
         Status = SpillOwner->
             ReplaceNonResidentMappingPairs(
                 &TargetAttribute,
-                AllocatedRuns,
-                AllocatedSize,
-                NewDataSize,
-                NewInitializedSize,
+                MappedRuns,
+                GapBytes + AllocatedSize,
+                GapBytes + NewDataSize,
+                GapBytes + NewInitializedSize,
                 &MappingUpdate,
                 NULL, NULL, &RecoveryStatus);
         if (!NT_SUCCESS(Status))
@@ -5182,7 +5224,7 @@ FileRecord::PromoteResidentData(
     {
         NameSizesAttempted = TRUE;
         Status = SynchronizeFileNameSizes(AllocatedSize,
-                                          NewDataSize);
+                                          GapBytes + NewDataSize);
         if (!NT_SUCCESS(Status))
             goto Rollback;
     }
@@ -5276,6 +5318,7 @@ Done:
         *IndexRuns = AllocatedRuns;
         AllocatedRuns = NULL;
     }
+    FreeDataRun(GapRuns);
     FreeDataRun(AllocatedRuns);
     NtfsReleaseRecordScratch(DiskVolume, RecordBackup, RecordBufferSize);
     delete[] InitialData;
@@ -5297,7 +5340,8 @@ FileRecord::SynchronizeExtensionDataSizes()
 
     Status = DataAttribute->IsNonResident
         ? SynchronizeFileNameSizes(
-              DataAttribute->NonResident.AllocatedSize,
+              (DataAttribute->Flags & ATTR_SPARSE) ? DataAttribute->NonResident.CompressedDataSize :
+                                                     DataAttribute->NonResident.AllocatedSize,
               DataAttribute->NonResident.DataSize)
         : SynchronizeFileNameSizes(
               NtfsResidentAllocatedSize(DataAttribute->Resident.DataLength),
