@@ -35,6 +35,7 @@ enum
 };
 #define POINTER_COORDINATE_MAX 0xFFFF
 #define POINTER_ORIENTATION_MAX 359
+#define POINTER_FULL_CIRCLE 360
 #define POINTER_PRESSURE_MAX 1024
 #define POINTER_EXTENT_MAX MAXLONG
 #define POINTER_MOUSE_BUTTONS (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON | MK_XBUTTON1 | MK_XBUTTON2)
@@ -1593,6 +1594,14 @@ PointerCenterExtent(
     *High = (Extent == 1) ? 1 : Half;
 }
 
+static
+ULONG
+PointerReportedOrientation(
+    _In_ ULONG Orientation)
+{
+    return (Orientation == POINTER_ORIENTATION_MAX) ? POINTER_FULL_CIRCLE : Orientation;
+}
+
 BOOL
 FASTCALL
 PointerInjectTouchInput(
@@ -1663,7 +1672,7 @@ PointerInjectTouchInput(
             PointerCenterExtent(Area->top, Area->bottom, &Centered->top, &Centered->bottom);
         }
         if (Contacts[Index].touchMask & TOUCH_MASK_ORIENTATION)
-            Frame[Index].Orientation = Contacts[Index].orientation;
+            Frame[Index].Orientation = PointerReportedOrientation(Contacts[Index].orientation);
         if (Contacts[Index].touchMask & TOUCH_MASK_PRESSURE)
             Frame[Index].Pressure = min(Contacts[Index].pressure, POINTER_PRESSURE_MAX);
     }
