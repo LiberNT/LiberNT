@@ -236,7 +236,7 @@ SessionSetKeepsProcess(void)
     CHECK(MmSessionDelete(Id0) == STATUS_SUCCESS);
     CHECK(MmGetNewProcessSessionId() == 0);
     CHECK(MmSessionCreate(&Id1) == STATUS_SUCCESS && Id1 != Id0);
-    CHECK(MmGetSessionId(&Leader) == 0 && MmGetNewProcessSessionId() == Id1);
+    CHECK(MmGetSessionId(&Leader) == Id1 && MmGetNewProcessSessionId() == Id1);
     MiSessionAddProcess(&Keeper1);
     CHECK(MmGetSessionId(&Keeper1) == Id1);
     MiSessionTestCurrent = &Keeper1;

@@ -5,66 +5,39 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdint.h>
-#include <stddef.h>
-#include <lwip/err.h>
-#include "../hostwdk/include/hostcheck.h"
+#include "drivers/network/tcpip/ip/stream/error.c"
+#include <hostrt.h>
 
-#include "stream/test.h"
-typedef int8_t INT8;
-#define STATUS_DEVICE_BUSY ((NTSTATUS)0x80000011L)
-#define STATUS_CONNECTION_INVALID ((NTSTATUS)0xC000023AL)
-#define STATUS_CONNECTION_ACTIVE ((NTSTATUS)0xC000023BL)
-/* Values from the Windows SDK ntstatus.h */
-#define STATUS_TIMEOUT                  ((NTSTATUS)0x00000102L)
-#define STATUS_UNSUCCESSFUL             ((NTSTATUS)0xC0000001L)
-#define STATUS_INVALID_PARAMETER        ((NTSTATUS)0xC000000DL)
-#define STATUS_INSUFFICIENT_RESOURCES   ((NTSTATUS)0xC000009AL)
-#define STATUS_BUFFER_TOO_SMALL         ((NTSTATUS)0xC0000023L)
-#define STATUS_IO_TIMEOUT               ((NTSTATUS)0xC00000B5L)
-#define STATUS_CANT_WAIT                ((NTSTATUS)0xC00000D8L)
-#define STATUS_FILE_CLOSED              ((NTSTATUS)0xC0000128L)
-#define STATUS_LOCAL_DISCONNECT         ((NTSTATUS)0xC000013BL)
-#define STATUS_REMOTE_DISCONNECT        ((NTSTATUS)0xC000013CL)
-#define STATUS_INVALID_CONNECTION       ((NTSTATUS)0xC0000140L)
-#define STATUS_ADDRESS_ALREADY_EXISTS   ((NTSTATUS)0xC000020AL)
-#define STATUS_CONNECTION_REFUSED       ((NTSTATUS)0xC0000236L)
-#define STATUS_NETWORK_UNREACHABLE      ((NTSTATUS)0xC000023CL)
-#define STATUS_CONNECTION_RESET         ((NTSTATUS)0xC000020DL)
-#define STATUS_CONNECTION_ABORTED       ((NTSTATUS)0xC0000241L)
-#define STATUS_UNEXPECTED_NETWORK_ERROR ((NTSTATUS)0xC00000C4L)
-
-
-unsigned int HostChecks, HostCheckFailures;
 static unsigned RecvEvents, Flushes;
 static NTSTATUS Results[3];
 
-static void StreamFlush(PLIST_ENTRY Queue, NTSTATUS Status)
+VOID StreamFlush(PLIST_ENTRY Queue, NTSTATUS Status)
 {
-    ASSERT(Flushes < RTL_NUMBER_OF(Results));
+    HOST_CHECK(Flushes < RTL_NUMBER_OF(Results));
     Results[Flushes++] = Status;
     while (!IsListEmpty(Queue))
         RemoveHeadList(Queue);
 }
 
-static void TCPRecvEventHandler(void *Context)
+VOID TCPRecvEventHandler(PVOID Context)
 {
     PCONNECTION_ENDPOINT Connection = Context;
 
-    HOST_CHECK(Connection->Locked);
+    HOST_CHECK(ExIsResourceAcquiredExclusiveLite(&Connection->Resource));
     HOST_CHECK(!Connection->SocketContext);
     RecvEvents++;
 }
 
-#include "error.c"
+BOOLEAN LibTCPCoreHeld(void) { return TRUE; }
 
 static void Run(int Connecting, err_t Error, NTSTATUS Expected, NTSTATUS ExpectedReceive)
 {
-    CONNECTION_ENDPOINT Connection = {0};
+    CONNECTION_ENDPOINT Connection = {.RefCount = 1};
     struct tcp_pcb Pcb = {0};
     LIST_ENTRY Pending;
 
     Connection.SocketContext = &Pcb;
+    ExInitializeResourceLite(&Connection.Resource);
     InitializeListHead(&Connection.ConnectRequest);
     InitializeListHead(&Connection.SendRequest);
     InitializeListHead(&Connection.ShutdownRequest);
@@ -83,7 +56,7 @@ static void Run(int Connecting, err_t Error, NTSTATUS Expected, NTSTATUS Expecte
         HOST_CHECK(Results[0] == Expected);
     HOST_CHECK(Results[1] == TCPTranslateError(Error));
     HOST_CHECK(Results[2] == TCPTranslateError(Error));
-    HOST_CHECK(Connection.Locked == 0);
+    HOST_CHECK(!Connection.Resource.ActiveCount && Connection.RefCount == 1);
 }
 
 int main(void)

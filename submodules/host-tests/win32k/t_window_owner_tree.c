@@ -75,10 +75,11 @@ BOOLEAN W32kWindowAlive(PW32K_WINDOW Window) { return Window != NULL && !(Window
 HWND W32kDefaultImeWindow(PW32K_THREAD Thread) { return Thread == &W32Thread ? DefaultIme : NULL; }
 BOOLEAN W32kIsShellWindow(PW32K_WINDOW Window) { return Window == &Windows[T_SHELL]; }
 
-PW32K_WINDOW W32kValidateWindow(HWND Handle)
+PVOID NTAPI W32kValidateUserHandle(HANDLE Handle, W32K_USER_TYPE Type)
 {
     ULONG Index;
 
+    HOST_CHECK(Type == W32kUserWindow);
     for (Index = 0; Index < T_COUNT; Index++)
     {
         if (Windows[Index].Parent != NULL && HandleOf(Index) == Handle)
@@ -119,16 +120,7 @@ LRESULT W32kSendMessage(PW32K_WINDOW Window, UINT Message, WPARAM WParam, LPARAM
     return 0;
 }
 
-static VOID W32kUpdateNeighbourViews(PW32K_WINDOW Parent, PLIST_ENTRY Previous, PLIST_ENTRY Next)
-{
-    (VOID)Parent;
-    (VOID)Previous;
-    (VOID)Next;
-}
-
-VOID W32kUpdateWindowView(PW32K_WINDOW Window) { (VOID)Window; }
-
-#include "window_link_code.h"
+#include "subsystems/win/win32k/win32kfull/window.c"
 
 VOID W32kInvalidateDces(VOID) { }
 VOID W32kNotifyStillMouse(PW32K_DESKTOP Desktop) { (VOID)Desktop; }

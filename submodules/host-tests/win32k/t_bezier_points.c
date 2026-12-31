@@ -5,20 +5,8 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <wdm.h>
-#include <hostcheck.h>
+#include "subsystems/win/win32k/win32kfull/gdi/path.c"
 #include <hostrt.h>
-#include <stdint.h>
-#include <stdlib.h>
-#include <string.h>
-
-typedef int32_t INT;
-typedef struct { LONG x, y; } POINT, *PPOINT;
-
-#define W32K_TAG_PATH 'pK3W'
-#define W32K_PATH_MAX_POINTS 0x10000000UL
-
-#include "bezier_code.h"
 
 int main(void)
 {

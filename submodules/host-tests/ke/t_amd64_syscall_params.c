@@ -47,7 +47,7 @@ static VOID Run(ULONG Parameters)
 
     TrapFrame->Rax = 0;
     TrapFrame->Rsp = (ULONG64)(ULONG_PTR)UserStack;
-    Routine = KiSystemCallHandler(TrapFrame);
+    Routine = KiSystemCallHandler(TrapFrame, KeServiceDescriptorTable, KeServiceDescriptorTableShadow);
 
     HOST_CHECK_MSG(Routine == (PVOID)TestService, "%u parameters: the handler returned %p instead of the service",
                    (unsigned)Parameters, Routine);
@@ -85,7 +85,7 @@ static VOID RunCompact(ULONG StackParameters)
 
     TrapFrame->Rax = 1;
     TrapFrame->Rsp = (ULONG64)(ULONG_PTR)UserStack;
-    Routine = KiSystemCallHandler(TrapFrame);
+    Routine = KiSystemCallHandler(TrapFrame, KeServiceDescriptorTable, KeServiceDescriptorTableShadow);
 
     HOST_CHECK_MSG(Routine == (PVOID)CompactService, "%u stack parameters: the handler returned %p instead of %p",
                    (unsigned)StackParameters, Routine, (PVOID)CompactService);

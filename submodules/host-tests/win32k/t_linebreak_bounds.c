@@ -5,56 +5,12 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <windef.h>
-#include <winbase.h>
-#include <hostcheck.h>
 #include <stdlib.h>
-#include <string.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define TRACE(...) do { } while (0)
-typedef struct tag_SCRIPT_STATE {
-  WORD uBidiLevel		:5;
-  WORD fOverrideDirection	:1;
-  WORD fInhibitSymSwap		:1;
-  WORD fCharShape		:1;
-  WORD fDigitSubstitute		:1;
-  WORD fInhibitLigate		:1;
-  WORD fDisplayZWG		:1;
-  WORD fArabicNumContext	:1;
-  WORD fGcpClusters		:1;
-  WORD fReserved		:1;
-  WORD fEngineReserved		:2;
-} SCRIPT_STATE;
-
-typedef struct tag_SCRIPT_ANALYSIS {
-  WORD eScript			:10;
-  WORD fRTL			:1;
-  WORD fLayoutRTL		:1;
-  WORD fLinkBefore		:1;
-  WORD fLinkAfter		:1;
-  WORD fLogicalOrder		:1;
-  WORD fNoGlyphIndex		:1;
-  SCRIPT_STATE 	s;
-} SCRIPT_ANALYSIS;
-
-typedef struct tag_SCRIPT_LOGATTR {
-  BYTE    fSoftBreak      :1;
-  BYTE    fWhiteSpace     :1;
-  BYTE    fCharStop       :1;
-  BYTE    fWordStop       :1;
-  BYTE    fInvalid        :1;
-  BYTE    fReserved       :3;
-} SCRIPT_LOGATTR;
-
-#define TRACE_ON(channel) 0
-#define get_table_entry_32(table, ch) test_linebreak_class(ch)
-
-static short test_linebreak_class(WCHAR Ch);
-static const unsigned short wine_linebreak_table[1] = {0};
-static BOOL FailMalloc;
+static int FailMalloc;
 
 static void *test_malloc(size_t Size)
 {
@@ -64,27 +20,10 @@ static void *test_malloc(size_t Size)
 }
 
 #define malloc test_malloc
-#include "linebreak_code.h"
+#include "subsystems/win/win32k/gdi32full/uniscribe/breaking.c"
 #undef malloc
-
-static short test_linebreak_class(WCHAR Ch)
-{
-    switch (Ch)
-    {
-    case L'(':
-        return b_OP;
-    case L'"':
-        return b_QU;
-    case 0x3005:
-        return b_NS;
-    case 0x2014:
-        return b_B2;
-    case L' ':
-        return b_SP;
-    default:
-        return b_AL;
-    }
-}
+#include "subsystems/win/win32k/gdi32full/uniscribe/linebreak.c"
+#include <hostwine.h>
 
 static int ExerciseOne(WCHAR Ch)
 {

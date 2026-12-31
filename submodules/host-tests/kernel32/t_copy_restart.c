@@ -9,11 +9,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#undef RtlGetProcessHeap
-#define RtlGetProcessHeap() NULL
 #include "dll/win32/kernel32/client/file/copyrestart.c"
 #include "dll/win32/kernel32/client/file/copying.c"
 #include <hostcheck.h>
+
+static PEB Peb;
+static TEB Teb = { .NtTib.Self = &Teb.NtTib, .ProcessEnvironmentBlock = &Peb };
+VOID HostUseProcessorBlock(PVOID Block);
 
 #define BLOCK 0x10000
 #define BLOCKS 0x14001
@@ -745,6 +747,7 @@ static VOID TestEveryStep(VOID)
 
 int main(void)
 {
+    HostUseProcessorBlock(&Teb);
     TestContinues();
     TestOrdinary();
     TestStartsOver();

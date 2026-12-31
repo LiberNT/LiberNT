@@ -5,12 +5,8 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <windef.h>
-#include <winbase.h>
-#include <winuser.h>
-#include <hostcheck.h>
-#include <stdlib.h>
-#include <string.h>
+#include "subsystems/win/win32k/user32/msgbox.c"
+#include <hostwine.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -19,14 +15,17 @@ static BOOL FailHeapAlloc;
 static BOOL FailHeapReAlloc;
 static UINT HeapReAllocCalls;
 static UINT EnumThreadWindowsCalls;
-static UINT EnableWindowCalls;
+static UINT DisabledWindows;
+static UINT EnabledWindows;
+static UINT Boxes;
 static UINT WindowsToEnum;
 
 LPVOID WINAPI HeapAlloc(HANDLE Heap, DWORD Flags, SIZE_T Bytes)
 {
-    if (FailHeapAlloc)
+    /* The list of the windows to disable is the only block that is not cleared */
+    if (FailHeapAlloc && Flags == 0 && Bytes == 10 * sizeof(HWND))
         return NULL;
-    return malloc(Bytes);
+    return calloc(1, Bytes);
 }
 
 LPVOID WINAPI HeapReAlloc(HANDLE Heap, DWORD Flags, LPVOID Memblock, SIZE_T Bytes)
@@ -50,7 +49,10 @@ HANDLE WINAPI GetProcessHeap(VOID)
 
 BOOL WINAPI NtUserEnableWindow(HWND Window, BOOL Enable)
 {
-    EnableWindowCalls++;
+    if (Enable)
+        EnabledWindows++;
+    else
+        DisabledWindows++;
     return FALSE;
 }
 
@@ -72,52 +74,91 @@ BOOL WINAPI EnumThreadWindows(DWORD ThreadId, WNDENUMPROC Func, LPARAM Param)
     return TRUE;
 }
 
-#include "msgbox_types.h"
-#include "msgbox_enumproc.h"
-
-static VOID DisableTaskModalWindows(const MSGBOXPARAMSW *msgbox, struct ThreadWindows *Result)
+/* What the layout of the box asks for */
+HMODULE user32_module = (HMODULE)4;
+HRSRC WINAPI FindResourceExW(HMODULE Module, LPCWSTR Type, LPCWSTR Name, WORD Language) { return NULL; }
+BOOL WINAPI SystemParametersInfoW(UINT Action, UINT Param, PVOID Data, UINT WinIni) { return Action == SPI_GETNONCLIENTMETRICS; }
+HWND WINAPI GetActiveWindow(VOID) { return NULL; }
+HMONITOR WINAPI MonitorFromWindow(HWND Window, DWORD Flags) { return (HMONITOR)1; }
+BOOL WINAPI GetMonitorInfoW(HMONITOR Monitor, LPMONITORINFO Info)
 {
-    struct ThreadWindows threadWindows = {0};
-#include "msgbox_taskmodal_block.h"
-    *Result = threadWindows;
+    SetRect(&Info->rcWork, 0, 0, 1024, 768);
+    return TRUE;
+}
+HFONT create_message_font(const LOGFONTW *Font) { return (HFONT)1; }
+HFONT WINAPI CreateFontIndirectW(const LOGFONTW *Font) { return (HFONT)2; }
+HGDIOBJ WINAPI SelectObject(HDC Dc, HGDIOBJ Object) { return (HGDIOBJ)3; }
+BOOL WINAPI DeleteObject(HGDIOBJ Object) { return TRUE; }
+HDC WINAPI NtUserGetDC(HWND Window) { return (HDC)1; }
+INT WINAPI NtUserReleaseDC(HWND Window, HDC Dc) { return 1; }
+LONG WINAPI GdiGetCharDimensions(HDC Dc, LPTEXTMETRICW Metrics, LONG *Height)
+{
+    *Height = 16;
+    return 8;
+}
+BOOL WINAPI GetTextExtentPoint32W(HDC Dc, LPCWSTR Text, INT Count, LPSIZE Size)
+{
+    Size->cx = 8 * Count;
+    Size->cy = 16;
+    return TRUE;
+}
+INT WINAPI DrawTextW(HDC Dc, LPCWSTR Text, INT Count, LPRECT Rect, UINT Flags)
+{
+    Rect->right = Rect->left + 8;
+    Rect->bottom = Rect->top + 16;
+    return 16;
+}
+INT WINAPI GetSystemMetrics(INT Index) { return 16; }
+INT WINAPI MulDiv(INT Number, INT Numerator, INT Denominator) { return Number * Numerator / Denominator; }
+INT WINAPI lstrlenW(LPCWSTR Text)
+{
+    INT Length = 0;
+
+    while (Text[Length] != 0)
+        Length++;
+    return Length;
+}
+BOOL WINAPI SetRect(LPRECT Rect, INT Left, INT Top, INT Right, INT Bottom)
+{
+    *Rect = (RECT){ Left, Top, Right, Bottom };
+    return TRUE;
+}
+BOOL WINAPI SetRectEmpty(LPRECT Rect) { return SetRect(Rect, 0, 0, 0, 0); }
+BOOL WINAPI NtUserModifyUserStartupInfoFlags(DWORD Mask, DWORD Flags) { return TRUE; }
+
+INT_PTR WINAPI DialogBoxIndirectParamW(HINSTANCE Instance, LPCDLGTEMPLATEW Template, HWND Owner, DLGPROC Procedure, LPARAM Param)
+{
+    HOST_CHECK(EnabledWindows == 0);
+    Boxes++;
+    return IDOK;
+}
+
+static BOOL ShowBox(VOID)
+{
+    MSGBOXPARAMSW Box = { .cbSize = sizeof(Box), .lpszText = L"Text", .lpszCaption = L"Caption", .dwStyle = MB_TASKMODAL };
+
+    return MessageBoxIndirectW(&Box) == IDOK && Boxes == 1;
 }
 
 static int ExerciseInitialAllocFailure(void)
 {
-    MSGBOXPARAMSW Msgbox = {0};
-    struct ThreadWindows Windows;
-
-    Msgbox.dwStyle = MB_TASKMODAL;
-    Msgbox.hwndOwner = NULL;
     FailHeapAlloc = TRUE;
-    FailHeapReAlloc = FALSE;
     WindowsToEnum = 1;
-    memset(&Windows, 0, sizeof(Windows));
-    DisableTaskModalWindows(&Msgbox, &Windows);
-
-    if (EnumThreadWindowsCalls != 0 || EnableWindowCalls != 0 || Windows.numHandles != 0)
-        return 2;
-    return 0;
+    return ShowBox() && EnumThreadWindowsCalls == 0 && DisabledWindows == 0 && EnabledWindows == 0 ? 0 : 2;
 }
 
+/* The windows found so far are disabled while the box is up, and enabled again */
 static int ExerciseReAllocFailure(void)
 {
-    MSGBOXPARAMSW Msgbox = {0};
-    struct ThreadWindows Windows;
-
-    Msgbox.dwStyle = MB_TASKMODAL;
-    Msgbox.hwndOwner = NULL;
-    FailHeapAlloc = FALSE;
     FailHeapReAlloc = TRUE;
     WindowsToEnum = 11;
-    memset(&Windows, 0, sizeof(Windows));
-    DisableTaskModalWindows(&Msgbox, &Windows);
+    return ShowBox() && HeapReAllocCalls == 1 && DisabledWindows == 10 && EnabledWindows == 10 ? 0 : 2;
+}
 
-    if (HeapReAllocCalls != 1 || EnableWindowCalls != 10 || Windows.numHandles != 10 ||
-        Windows.numAllocs != 10 || Windows.handles == NULL)
-        return 2;
-    free(Windows.handles);
-    return 0;
+static int ExerciseManyWindows(void)
+{
+    WindowsToEnum = 25;
+    return ShowBox() && HeapReAllocCalls == 2 && DisabledWindows == 25 && EnabledWindows == 25 ? 0 : 2;
 }
 
 static int RunChild(int (*Func)(void))
@@ -138,6 +179,7 @@ int main(void)
 {
     HOST_CHECK(RunChild(ExerciseInitialAllocFailure) == 0);
     HOST_CHECK(RunChild(ExerciseReAllocFailure) == 0);
+    HOST_CHECK(RunChild(ExerciseManyWindows) == 0);
 
     return HOST_CHECK_DONE();
 }

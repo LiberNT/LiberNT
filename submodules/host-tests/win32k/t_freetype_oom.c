@@ -5,36 +5,13 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <windef.h>
-#include <winbase.h>
-#include <winnls.h>
-#include <hostcheck.h>
 #include <stdlib.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#undef __APPLE__
 
-typedef struct _CPTABLEINFO CPTABLEINFO;
-
-typedef unsigned short FT_UShort;
-typedef unsigned int FT_UInt;
-typedef unsigned char FT_Byte;
-
-typedef struct FT_SfntName
-{
-    FT_UShort platform_id;
-    FT_UShort encoding_id;
-    FT_UShort language_id;
-    FT_UShort name_id;
-    FT_Byte *string;
-    FT_UInt string_len;
-} FT_SfntName;
-
-#define TT_PLATFORM_APPLE_UNICODE 0
-#define TT_PLATFORM_MACINTOSH 1
-#define TT_PLATFORM_MICROSOFT 3
-
-static BOOL FailMalloc;
+static int FailMalloc;
 
 static void *test_malloc(size_t Size)
 {
@@ -43,9 +20,17 @@ static void *test_malloc(size_t Size)
     return malloc(Size);
 }
 
-static CPTABLEINFO *get_mac_code_page(const FT_SfntName *Name)
+#define malloc test_malloc
+#include "subsystems/win/win32k/fontdrvhost/freetype.c"
+#undef malloc
+#include <hostwine.h>
+
+CPTABLEINFO *get_cptable(WORD CodePage)
 {
-    return (CPTABLEINFO *)1;
+    static CPTABLEINFO Table;
+
+    HOST_CHECK(CodePage == 10000);
+    return &Table;
 }
 
 DWORD win32u_mbtowc(CPTABLEINFO *Info, WCHAR *Dst, DWORD DstLen, const char *Src, DWORD SrcLen)
@@ -56,10 +41,6 @@ DWORD win32u_mbtowc(CPTABLEINFO *Info, WCHAR *Dst, DWORD DstLen, const char *Src
         Dst[Index] = (unsigned char)Src[Index];
     return Index;
 }
-
-#define malloc test_malloc
-#include "freetype_copy_name.h"
-#undef malloc
 
 static int ExerciseMicrosoftFailure(void)
 {

@@ -5,12 +5,8 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <windef.h>
-#include <winbase.h>
-#include <wingdi.h>
-#include <hostcheck.h>
-#include <stdlib.h>
-#include <string.h>
+#include "subsystems/win/win32k/gdi32full/metafile.c"
+#include <hostwine.h>
 
 static const RECT *SeenRect;
 static UINT SeenOptions;
@@ -52,10 +48,6 @@ BOOL WINAPI HeapFree(HANDLE heap, DWORD flags, PVOID block)
     return TRUE;
 }
 
-#define TRACE(...) do { } while (0)
-#define WARN(...) do { } while (0)
-#include "metafile_exttextout.h"
-
 static void MakeRecord(METARECORD *record, WORD options, const char *text, WORD length)
 {
     DWORD size = sizeof(METARECORD) + (((length + 1) >> 1) * 2) + 2 * sizeof(short) +
@@ -86,7 +78,7 @@ int main(void)
     union
     {
         METARECORD record;
-        WORD words[32];
+        WORD words[64];
     } storage;
 
     MakeRecord(&storage.record, 0, "A", 1);

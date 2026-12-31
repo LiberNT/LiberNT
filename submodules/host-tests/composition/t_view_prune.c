@@ -162,8 +162,8 @@ DWM_GPU_RESULT DwmGpuComposeEnd(void) { return DWM_GPU_COMPLETE; }
 ULONG_PTR Zero(void) { return 0; }
 ULONG_PTR One(void) { return 1; }
 #pragma GCC diagnostic ignored "-Wattribute-alias"
-#define RETURNS_ZERO(Name) extern __typeof__(Name) Name __attribute__((alias("Zero")))
-#define RETURNS_ONE(Name) extern __typeof__(Name) Name __attribute__((alias("One")))
+#define RETURNS_ZERO(Name) HOST_ALIAS(Name, Zero)
+#define RETURNS_ONE(Name) HOST_ALIAS(Name, One)
 
 RETURNS_ZERO(DwmGpuComposeNeedsSurfacePixels); RETURNS_ZERO(DwmGpuComposeSupportsPointer);
 RETURNS_ZERO(DwmSettingsUpdateRemote); RETURNS_ZERO(GetMonitorInfoW); RETURNS_ZERO(GetPixel);

@@ -5,29 +5,8 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <windef.h>
-#include <winbase.h>
-#include <winuser.h>
-#include <winternl.h>
-#include <hostcheck.h>
-#include <stdlib.h>
-
-struct ntuser_name_list
-{
-    ULONG size;
-    ULONG count;
-    WCHAR strings[1];
-};
-
-#ifndef STATUS_SUCCESS
-#define STATUS_SUCCESS ((NTSTATUS)0x00000000)
-#endif
-#ifndef STATUS_NO_MEMORY
-#define STATUS_NO_MEMORY ((NTSTATUS)0xC0000017)
-#endif
-#ifndef STATUS_BUFFER_TOO_SMALL
-#define STATUS_BUFFER_TOO_SMALL ((NTSTATUS)0xC0000023)
-#endif
+#include "subsystems/win/win32k/user32/winstation.c"
+#include <hostwine.h>
 
 static UINT HeapAllocCalls;
 static UINT FailOnAlloc;
@@ -80,8 +59,6 @@ static BOOL CALLBACK EnumName(PWSTR Name, LPARAM Param)
 {
     return TRUE;
 }
-
-#include "winstation_enum_names.h"
 
 int main(void)
 {

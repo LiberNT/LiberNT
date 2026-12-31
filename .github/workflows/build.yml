@@ -306,6 +306,132 @@ jobs:
     - name: Check build dependencies
       run: python3 sdk/tools/depcheck.py ${{steps.configure.outputs.outdir}} --mode depfiles --nested --fail-on-gaps
 
+  # The tests are Linux programs that compile the amd64 sources, so they need the headers of an amd64 build but no image
+  host-tests:
+    if: ${{ github.event_name != 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CCACHE_KEY: ccache-host-tests-
+    steps:
+    - name: Source checkout
+      uses: actions/checkout@v6
+
+    - name: Install host build tools
+      run: |
+        sudo grep -rlE 'packages\.microsoft\.com' /etc/apt/sources.list /etc/apt/sources.list.d 2>/dev/null | xargs -r sudo rm -f
+        for attempt in 1 2 3 4; do
+          if sudo apt-get update && sudo apt-get install -y cmake ninja-build flex bison ccache wget xz-utils tar python3-mako python3-yaml python3-packaging &&
+             sudo apt-get install -y --no-install-recommends qemu-system-arm; then
+            break
+          fi
+          if [ "$attempt" -eq 4 ]; then
+            exit 1
+          fi
+          sleep $((30 * attempt))
+        done
+
+    - name: Compute RosBE bootstrap SHA
+      id: rosbe_spec
+      run: |
+        curl -fsSL --retry 8 --retry-delay 15 --retry-connrefused https://raw.githubusercontent.com/LiberNT/libernt-build-toolchain/main/rosbe-unix-bootstrap.sh -o /tmp/rosbe-bootstrap.sh
+        echo "sha=$(sha1sum /tmp/rosbe-bootstrap.sh | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+
+    # build-linux saves it
+    - name: Restore RosBE
+      id: cache_rosbe
+      uses: actions/cache/restore@v5
+      with:
+        path: ~/.local/opt/rosbe
+        key: rosbe-${{runner.os}}-${{steps.rosbe_spec.outputs.sha}}
+
+    - name: Install RosBE
+      if: ${{ steps.cache_rosbe.outputs.cache-hit != 'true' }}
+      run: |
+        for attempt in 1 2 3 4; do
+          if sh /tmp/rosbe-bootstrap.sh; then
+            break
+          fi
+          if [ "$attempt" -eq 4 ]; then
+            exit 1
+          fi
+          sleep $((60 * attempt))
+        done
+
+    - name: Restore ccache
+      id: ccache_restore
+      uses: actions/cache/restore@v5
+      with:
+        path: ccache
+        key: ${{env.CCACHE_KEY}}${{github.run_id}}-${{github.run_attempt}}
+        restore-keys: ${{env.CCACHE_KEY}}
+
+    - name: Set ccache settings
+      run: |
+        echo "CCACHE_BASEDIR=${{github.workspace}}" >> $GITHUB_ENV
+        echo "CCACHE_DIR=${{github.workspace}}/ccache" >> $GITHUB_ENV
+        echo "CCACHE_MAXSIZE=300M" >> $GITHUB_ENV
+        echo "CCACHE_COMPRESSLEVEL=10" >> $GITHUB_ENV
+        echo "CCACHE_SLOPPINESS=time_macros" >> $GITHUB_ENV
+        CCACHE_DIR=${{github.workspace}}/ccache ccache -z
+
+    - name: Configure
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        . "$HOME/.local/opt/rosbe/rosbe-env.sh"
+        ./configure.sh --clang -a amd64 -DLIBERNT_TARGET_NT=0xA00 -DENABLE_CCACHE=1 -DENABLE_RDPSERVER=ON -DRDPSERVER_FROM_SOURCE=ON
+
+    # The target stops at the first error; the second pass reports the others
+    - name: Build host tests
+      env:
+        CMAKE_C_COMPILER_LAUNCHER: ccache
+        CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      run: |
+        . "$HOME/.local/opt/rosbe/rosbe-env.sh"
+        ninja -C output-Clang-amd64-debug host_tests_build && exit 0
+        [ ! -f output-Clang-amd64-debug/host-tests/build.ninja ] || ninja -C output-Clang-amd64-debug/host-tests -k 0
+        exit 1
+
+    # ThreadSanitizer cannot map its shadow with more random address bits
+    - name: Run host tests
+      run: |
+        sudo sysctl vm.mmap_rnd_bits=28
+        ctest --test-dir output-Clang-amd64-debug/host-tests --output-on-failure --parallel "$(nproc)"
+
+    - name: Decide whether to save ccache
+      id: ccache_changed
+      if: ${{ !cancelled() && steps.ccache_restore.outcome == 'success' }}
+      env:
+        # A pull request that can restore a cache saves another one only when most of its files were not in it
+        SAVE_AT_MISS_PERCENT: ${{ github.event_name == 'pull_request' && steps.ccache_restore.outputs.cache-matched-key != '' && 50 || 1 }}
+      run: |
+        ccache -s -v
+        ccache --print-stats | awk -v percent="$SAVE_AT_MISS_PERCENT" '
+          $1 == "cache_miss" { misses = $2 }
+          $1 == "direct_cache_hit" || $1 == "preprocessed_cache_hit" { hits += $2 }
+          END { print "save=" ((misses > 0 && misses * 100 >= percent * (hits + misses)) ? "true" : "false") }' >> "$GITHUB_OUTPUT"
+
+    - name: Save ccache
+      id: ccache_save
+      if: ${{ !cancelled() && steps.ccache_changed.outputs.save == 'true' }}
+      uses: actions/cache/save@v5
+      with:
+        path: ccache
+        key: ${{ steps.ccache_restore.outputs.cache-primary-key }}
+
+    - name: Prune older ccache entries
+      if: ${{ !cancelled() && steps.ccache_save.outcome == 'success' }}
+      continue-on-error: true
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        gh cache list --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key "$CCACHE_KEY" --limit 100 --json id,createdAt \
+          --jq 'sort_by(.createdAt, .id) | reverse | .[1:] | .[].id' |
+        while read -r id; do
+          gh cache delete "$id" --repo "$GITHUB_REPOSITORY" || true
+        done
+
   build-msvc:
     if: ${{ github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || inputs.sign) }}
     strategy:

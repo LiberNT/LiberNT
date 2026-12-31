@@ -5,89 +5,48 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <wdm.h>
-#include <hostcheck.h>
+#include "subsystems/win/win32k/win32kfull/font/font.c"
 #include <hostrt.h>
-#include <string.h>
-#include <stdint.h>
 
-typedef uint32_t UINT;
-typedef uint32_t DWORD;
-typedef uint16_t WORD;
-typedef int32_t INT;
-typedef int BOOL;
+static UCHAR Session[0x4000] __attribute__((aligned(16)));
+static W32K_SESSION_STATE State = { .FullState = Session };
+static LONG Held;
+static UINT Failing, Batches, Outlines;
+static BOOLEAN KnownIndex[64];
 
-#define GDI_ERROR ((DWORD)~0u)
-#define GGO_METRICS 0
-#define GGO_GLYPH_INDEX 0x80
-#define TRACE(...) do { } while (0)
-#define GET_NEXT_PHYSDEV(Device, Function) (Device)
-#define W32kFontLock(Lock) ((void)(Lock), Held++)
-#define W32kFontUnlock(Lock) ((void)(Lock), Held--)
+PW32K_SESSION_STATE NTAPI W32GetSessionState(VOID) { return &State; }
 
-typedef struct { INT abcA; UINT abcB; INT abcC; } ABC;
-typedef struct { UINT gmBlackBoxX, gmBlackBoxY; INT x, y; INT16 gmCellIncX, gmCellIncY; } GLYPHMETRICS;
-typedef struct { INT eM11, eM12, eM21, eM22; } MAT2;
-
-struct gdi_font { WCHAR Name[4]; };
-struct font_backend_funcs
+BOOLEAN NTAPI ExAcquireResourceExclusiveLite(PERESOURCE Resource, BOOLEAN Wait)
 {
-    BOOL (*get_glyph_index)(struct gdi_font *, UINT *, BOOL);
-    DWORD (*get_glyph_outline)(struct gdi_font *, UINT, UINT, GLYPHMETRICS *, ABC *, DWORD, void *, const MAT2 *, BOOL);
-};
-struct dev_funcs;
-typedef struct dev { const struct dev_funcs *funcs; } *PHYSDEV;
-struct dev_funcs
-{
-    BOOL (*pGetTextExtentExPoint)(PHYSDEV, const WCHAR *, INT, INT *);
-    BOOL (*pGetTextExtentExPointI)(PHYSDEV, const WORD *, INT, INT *);
-    BOOL (*pGetCharABCWidths)(PHYSDEV, UINT, UINT, WCHAR *, ABC *);
-    BOOL (*pGetCharABCWidthsI)(PHYSDEV, UINT, UINT, WORD *, ABC *);
-};
-struct font_physdev { struct dev dev; struct gdi_font *font; };
-
-#define ARRAY_SIZE(Array) RTL_NUMBER_OF(Array)
-#define W32K_UMFD_MAX_CHARS 16
-typedef struct { ULONG Code, Glyph; BOOLEAN Found, HasMetrics; GLYPHMETRICS Metrics; ABC Abc; } W32K_UMFD_CHAR, *PW32K_UMFD_CHAR;
-
-static const MAT2 identity = { 1, 0, 0, 1 };
-static INT font_lock, Held;
-static UINT Failing, Kept, Batches, Outlines;
-static struct { BOOLEAN Index, Metrics; GLYPHMETRICS Gm; ABC Widths; } Known[64];
-
-static struct font_physdev *get_font_dev(PHYSDEV Device) { return (struct font_physdev *)Device; }
-static const WCHAR *get_gdi_font_name(struct gdi_font *Font) { return Font->Name; }
-static UINT get_glyph_index_linked(struct gdi_font **Font, UINT Glyph) { (void)Font; return Glyph; }
-static UINT get_GSUB_vert_glyph(struct gdi_font *Font, UINT Glyph) { (void)Font; return Glyph; }
-static BOOL check_unicode_tategaki(UINT Glyph) { (void)Glyph; return FALSE; }
-
-static BOOL get_gdi_font_glyph_metrics(struct gdi_font *Font, UINT Index, GLYPHMETRICS *Metrics, ABC *Widths)
-{
-    (void)Font;
-    if (!Known[Index].Metrics)
-        return FALSE;
-    *Metrics = Known[Index].Gm;
-    *Widths = Known[Index].Widths;
+    HOST_CHECK(Resource == &font_lock && Wait);
+    Held++;
     return TRUE;
 }
 
-static void set_gdi_font_glyph_metrics(struct gdi_font *Font, UINT Index, const GLYPHMETRICS *Metrics, const ABC *Widths)
+VOID FASTCALL ExReleaseResourceLite(PERESOURCE Resource)
 {
-    (void)Font;
-    HOST_CHECK(Index != Failing);
-    HOST_CHECK(Index < RTL_NUMBER_OF(Known));
-    Known[Index].Metrics = TRUE;
-    Known[Index].Gm = *Metrics;
-    Known[Index].Widths = *Widths;
-    Kept++;
+    HOST_CHECK(Resource == &font_lock);
+    Held--;
 }
 
-static BOOLEAN W32kGlyphCacheFindIndex(struct gdi_font *Font, UINT *Glyph, BOOL Encoding, BOOL *Result)
+PVOID W32kFontAlloc(SIZE_T Size, BOOLEAN Zero)
+{
+    PVOID Block = malloc(Size);
+
+    if (Block != NULL && Zero)
+        memset(Block, 0, Size);
+    return Block;
+}
+
+PVOID W32kFontRealloc(PVOID Block, SIZE_T Size) { return realloc(Block, Size); }
+VOID W32kFontFree(PVOID Block) { free(Block); }
+
+BOOLEAN W32kGlyphCacheFindIndex(struct gdi_font *Font, UINT *Glyph, BOOL Encoding, BOOL *Result)
 {
     (void)Font;
     HOST_CHECK(Encoding);
-    *Result = Known[*Glyph].Index;
-    return Known[*Glyph].Index;
+    *Result = KnownIndex[*Glyph];
+    return KnownIndex[*Glyph];
 }
 
 static BOOL GetIndex(struct gdi_font *Font, UINT *Glyph, BOOL Symbol)
@@ -96,8 +55,8 @@ static BOOL GetIndex(struct gdi_font *Font, UINT *Glyph, BOOL Symbol)
     return TRUE;
 }
 
-static DWORD GetOutline(struct gdi_font *Font, UINT Glyph, UINT Format, GLYPHMETRICS *Metrics, ABC *Widths, DWORD Size,
-                        void *Buffer, const MAT2 *Matrix, BOOL Vertical)
+static UINT GetOutline(struct gdi_font *Font, UINT Glyph, UINT Format, GLYPHMETRICS *Metrics, ABC *Widths, UINT Size,
+                       void *Buffer, const MAT2 *Matrix, BOOL Vertical)
 {
     (void)Font; (void)Format; (void)Size; (void)Buffer; (void)Matrix; (void)Vertical;
     Outlines++;
@@ -111,17 +70,20 @@ static DWORD GetOutline(struct gdi_font *Font, UINT Glyph, UINT Format, GLYPHMET
     return 1;
 }
 
-static BOOLEAN W32kUmfdGetCharMetricsOf(struct gdi_font *Font, PW32K_UMFD_CHAR Chars, ULONG Count)
+BOOLEAN W32kUmfdGetCharMetricsOf(struct gdi_font *Font, PW32K_UMFD_CHAR Chars, ULONG Count)
 {
+    GLYPHMETRICS Metrics;
+    ABC Widths;
     ULONG Index;
 
+    HOST_CHECK(Held == 1);
     HOST_CHECK(Count != 0 && Count <= W32K_UMFD_MAX_CHARS);
     for (Index = 0; Index < Count; Index++)
     {
-        HOST_CHECK(!Known[Chars[Index].Code].Metrics);
+        HOST_CHECK(!get_gdi_font_glyph_metrics(Font, Chars[Index].Code, &Metrics, &Widths));
         Chars[Index].Found = TRUE;
         Chars[Index].Glyph = Chars[Index].Code;
-        Known[Chars[Index].Code].Index = TRUE;
+        KnownIndex[Chars[Index].Code] = TRUE;
         Chars[Index].HasMetrics = GetOutline(Font, Chars[Index].Glyph, GGO_METRICS, &Chars[Index].Metrics,
                                              &Chars[Index].Abc, 0, NULL, NULL, FALSE) != GDI_ERROR;
         Outlines--;
@@ -130,10 +92,35 @@ static BOOLEAN W32kUmfdGetCharMetricsOf(struct gdi_font *Font, PW32K_UMFD_CHAR C
     return TRUE;
 }
 
-static const struct font_backend_funcs Backend = { GetIndex, GetOutline };
-static const struct font_backend_funcs *font_funcs = &Backend;
+static const struct font_backend_funcs Backend = { .get_glyph_index = GetIndex, .get_glyph_outline = GetOutline };
 
-#include "glyph_metrics.h"
+static VOID Forget(struct gdi_font *Font)
+{
+    UINT Block;
+
+    for (Block = 0; Block < Font->gm_size; Block++)
+        free(Font->gm[Block]);
+    free(Font->gm);
+    Font->gm = NULL;
+    Font->gm_size = 0;
+    memset(KnownIndex, 0, sizeof(KnownIndex));
+}
+
+static UINT CountKept(struct gdi_font *Font)
+{
+    GLYPHMETRICS Metrics;
+    ABC Widths;
+    UINT Index, Kept = 0;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(KnownIndex); Index++)
+    {
+        if (!get_gdi_font_glyph_metrics(Font, Index, &Metrics, &Widths))
+            continue;
+        HOST_CHECK(Index != Failing);
+        Kept++;
+    }
+    return Kept;
+}
 
 static VOID CheckWidths(const ABC *Widths, const WCHAR *Glyphs, ULONG Count, PCSTR What)
 {
@@ -158,7 +145,7 @@ static VOID CheckRequests(struct font_physdev *Device)
     ULONG Index, Round;
 
     Failing = 0;
-    memset(Known, 0, sizeof(Known));
+    Forget(Device->font);
     for (Index = 0; Index < RTL_NUMBER_OF(Text); Index++)
         Text[Index] = (WCHAR)(1 + Index);
     for (Round = 0; Round < 2; Round++)
@@ -168,7 +155,7 @@ static VOID CheckRequests(struct font_physdev *Device)
         HOST_CHECK_MSG(Batches == (Round == 0 ? 3 : 0) && Outlines == 0, "round %u: %u batches, %u glyphs alone", Round,
                        Batches, Outlines);
     }
-    memset(Known, 0, sizeof(Known));
+    Forget(Device->font);
     for (Index = 0; Index < RTL_NUMBER_OF(Text); Index++)
         Text[Index] = (WCHAR)(1 + Index % 3);
     Batches = Outlines = 0;
@@ -179,21 +166,21 @@ static VOID CheckRequests(struct font_physdev *Device)
 int main(void)
 {
     static WCHAR Glyphs[] = { 10, 20, 30, 40 };
-    struct gdi_font Font = { { 'F' } };
-    struct font_physdev Device = { { NULL }, &Font };
+    static struct gdi_font Font = { .use_logfont_name = TRUE, .lf.lfFaceName = L"F" };
+    struct font_physdev Device = { .font = &Font };
     ABC Widths[RTL_NUMBER_OF(Glyphs)];
     INT Ends[RTL_NUMBER_OF(Glyphs)], Position;
     ULONG Case, Index, Form;
 
+    font_funcs = &Backend;
     /* Each glyph fails once, and no glyph in the last round */
     for (Case = 0; Case <= RTL_NUMBER_OF(Glyphs); Case++)
     {
         Failing = Case < RTL_NUMBER_OF(Glyphs) ? Glyphs[Case] : 0;
-        Kept = 0;
         for (Form = 0; Form < 2; Form++)
         {
             memset(Ends, 0xcc, sizeof(Ends));
-            memset(Known, 0, sizeof(Known));
+            Forget(&Font);
             HOST_CHECK(Form == 0 ? font_GetTextExtentExPoint(&Device.dev, Glyphs, RTL_NUMBER_OF(Glyphs), Ends) :
                                    font_GetTextExtentExPointI(&Device.dev, Glyphs, RTL_NUMBER_OF(Glyphs), Ends));
             for (Index = 0, Position = 0; Index < RTL_NUMBER_OF(Glyphs); Index++)
@@ -203,13 +190,14 @@ int main(void)
                 HOST_CHECK_MSG(Ends[Index] == Position, "form %u, glyph %u fails: glyph %u ends at %d, not %d", Form, Case,
                                Index, Ends[Index], Position);
             }
+            HOST_CHECK(CountKept(&Font) == (Failing ? 3 : 4) && Held == 0);
             memset(Widths, 0xcc, sizeof(Widths));
-            memset(Known, 0, sizeof(Known));
+            Forget(&Font);
             HOST_CHECK(Form == 0 ? font_GetCharABCWidths(&Device.dev, 0, RTL_NUMBER_OF(Glyphs), Glyphs, Widths) :
                                    font_GetCharABCWidthsI(&Device.dev, 0, RTL_NUMBER_OF(Glyphs), Glyphs, Widths));
             CheckWidths(Widths, Glyphs, RTL_NUMBER_OF(Glyphs), Form == 0 ? "characters" : "glyph indices");
+            HOST_CHECK(CountKept(&Font) == (Failing ? 3 : 4) && Held == 0);
         }
-        HOST_CHECK(Kept == (Failing ? 3 : 4) * 4 && Held == 0);
     }
     CheckRequests(&Device);
     return HOST_CHECK_DONE();

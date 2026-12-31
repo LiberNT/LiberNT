@@ -675,22 +675,39 @@ static VOID TestRetiredScanout(VOID)
     DWM_WIN Out;
 
     AckSlot = CHILD_SLOT;
-    for (Index = 0; Index < 2; Index++)
+    for (Index = 0; Index < 5; Index++)
     {
-        Request = Gpu(&Child, 400, 200, Index == 0 ? Scanout : DWM_DX_PUBLISH_RETAINED, EVENT_A);
+        BOOLEAN Displayed = Index != 1 && Index != 4;
+
+        Request = Gpu(&Child, 400, 200, Index != 1 ? Scanout : DWM_DX_PUBLISH_RETAINED, EVENT_A);
         HOST_CHECK(AppExchange(&Request) == STATUS_SUCCESS);
         FillChild(&Out);
-        HOST_CHECK(RChild.Dx.Publication != NULL && RChild.Dx.Publication->Scanout == (Index == 0));
+        HOST_CHECK(RChild.Dx.Publication != NULL && RChild.Dx.Publication->Scanout == (Index != 1));
+        if (Index == 4)
+        {
+            HOST_CHECK(DwmExchange(DWM_DX_SURFACE_IDLE, Request.Generation, Request.UpdateId) == STATUS_SUCCESS);
+            HOST_CHECK_MSG(EventA.Header.SignalState == 0, "the newest frame is released while its window shows it");
+        }
         LockDepth = 1;
         W32kFreeDxSurface(&State, &RChild);
         HOST_CHECK(EventA.Header.SignalState == 0 && State.PublicationCount == 1);
         W32kDrainDxPublications(&State, TRUE);
         LockDepth = 0;
-        HOST_CHECK_MSG((EventA.Header.SignalState == 0) == (Index == 0),
-                       Index == 0 ? "a surface on the display is released with its window" :
+        HOST_CHECK_MSG((EventA.Header.SignalState == 0) == Displayed,
+                       Displayed ? "a surface on the display is released with its window" :
                                     "a surface only the compositor read is kept after its window");
         if (Index == 0)
             HOST_CHECK(DwmExchange(DWM_DX_SURFACE_IDLE, Request.Generation, Request.UpdateId) == STATUS_SUCCESS);
+        else if (Index == 2)
+            HOST_CHECK(DwmExchange(DWM_DX_SURFACE_RELEASE, Request.Generation, Request.UpdateId) == STATUS_SUCCESS);
+        else if (Index == 3)
+        {
+            LockDepth = 1;
+            W32kDrainDxPublications(&State, FALSE);
+            LockDepth = 0;
+        }
+        else
+            HOST_CHECK(DwmExchange(DWM_DX_SURFACE_IDLE, Request.Generation, Request.UpdateId) == STATUS_NOT_FOUND);
         HOST_CHECK(EventA.Header.SignalState != 0 && References(&EventA) == 0 && State.PublicationCount == 0);
     }
     HOST_CHECK(HostPoolAllocations - HostPoolFrees == Outstanding);

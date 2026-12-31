@@ -5,26 +5,16 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <windef.h>
-#include <winbase.h>
-#include <winuser.h>
-#include <hostcheck.h>
-
-#define TRACE(...) do { } while (0)
-#define FIXME(...) do { } while (0)
+#include "subsystems/win/win32k/user32/win.c"
+#include <hostwine.h>
 
 static DWORD WindowStyle;
-
-HWND *WIN_ListChildren(HWND Parent)
-{
-    return NULL;
-}
 static UINT SetPosCalls;
 static RECT LastPos;
 
-LONG WINAPI GetWindowLongW(HWND Window, INT Index)
+ULONG_PTR WINAPI NtUserCallHwndParam(HWND Window, DWORD_PTR Param, DWORD Code)
 {
-    HOST_CHECK(Index == GWL_STYLE);
+    HOST_CHECK((INT)Param == GWL_STYLE && (Code == NtUserCallHwndParam_GetWindowLongW || Code == NtUserCallHwndParam_GetWindowLongPtrW));
     return WindowStyle;
 }
 
@@ -54,8 +44,6 @@ BOOL WINAPI HeapFree(HANDLE Heap, DWORD Flags, LPVOID Memblock)
     HOST_CHECK(Memblock == NULL);
     return TRUE;
 }
-
-#include "tile_windows_code.h"
 
 int main(void)
 {
