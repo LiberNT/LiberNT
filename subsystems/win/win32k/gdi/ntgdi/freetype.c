@@ -5568,7 +5568,7 @@ IntRequestFontSize(PFONTGDI FontGDI, LONG lfWidth, LONG lfHeight)
         req.width = 0;
 
     /* HACK: We do not handle small widths well, so just use zero for these. See CORE-19870. */
-    if (lfWidth < 10)
+    if (lfWidth < 10 && !FT_IS_FIXED_WIDTH(face))
         req.width = 0;
 
     req.type           = FT_SIZE_REQUEST_TYPE_NOMINAL;
@@ -5704,7 +5704,7 @@ IntRequestFontSizeEx(FT_Face face, const LOGFONTW *plf)
         req.width = 0;
 
     /* HACK: We do not handle small widths well, so just use zero for these. See CORE-19870. */
-    if (lfWidth < 10)
+    if (lfWidth < 10 && !FT_IS_FIXED_WIDTH(face))
         req.width = 0;
 
     req.type           = FT_SIZE_REQUEST_TYPE_NOMINAL;
