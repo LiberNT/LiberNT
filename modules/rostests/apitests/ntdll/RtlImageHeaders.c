@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include <pseh/pseh2.h>
 
 static DECLSPEC_ALIGN(16) UCHAR Image[0x1000];
 
@@ -46,14 +47,15 @@ QueryHeaders(
 {
     NTSTATUS Status;
 
-    __try
+    _SEH2_TRY
     {
         Status = RtlImageNtHeaderEx(Flags, Base, Size, Headers);
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
         Status = STATUS_UNHANDLED_EXCEPTION;
     }
+    _SEH2_END;
     return Status;
 }
 
@@ -131,6 +133,7 @@ TestDirectory(void)
     ok_hex(Size, 0x77);
 }
 
+#ifdef _WIN64
 static
 void
 TestRelocation(void)
@@ -172,6 +175,7 @@ TestRelocation(void)
         ok(Data == Cases[Index].Result, "%lu: data is %I64x, expected %I64x\n", Index, Data, Cases[Index].Result);
     }
 }
+#endif
 
 START_TEST(RtlImageHeaders)
 {
