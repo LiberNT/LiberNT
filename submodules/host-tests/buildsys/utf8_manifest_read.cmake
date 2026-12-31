@@ -75,10 +75,10 @@ file(WRITE "${FileSub}"  "${_block1m}")
 # Manifest using CRLF, LF, blank lines, UTF-8 path, and semicolon path.
 set(Manifest "${WORK}/preinstall.lst")
 file(WRITE "${Manifest}"
-    "reactos/system32/payload.bin=${FileUtf8}\r\n"
+    "libernt/system32/payload.bin=${FileUtf8}\r\n"
     "\r\n"
-    "reactos/system32/part;one.bin=${FileSemi}\n"
-    "reactos/system32/sub=${Utf8Dir}/sub\r\n"
+    "libernt/system32/part;one.bin=${FileSemi}\n"
+    "libernt/system32/sub=${Utf8Dir}/sub\r\n"
     "\n")
 
 # 1. Test pack_rosprofiler_symbols.cmake with UTF-8 + semicolon + directory entries.
@@ -107,9 +107,9 @@ check_eq("pack_rosprofiler_symbols UTF-8+semicolon payload bytes"
 # 2. Test format_ram_partition.cmake with UTF-8 + semicolon entries (file entries only: 4 MiB + 2 MiB = 6 MiB).
 set(RamManifest "${WORK}/ram.lst")
 file(WRITE "${RamManifest}"
-    "reactos/system32/payload.bin=${FileUtf8}\r\n"
+    "libernt/system32/payload.bin=${FileUtf8}\r\n"
     "\r\n"
-    "reactos/system32/part;one.bin=${FileSemi}\n")
+    "libernt/system32/part;one.bin=${FileSemi}\n")
 set(RamPart "${WORK}/ram.ntfs")
 execute_process(
     COMMAND "${CMAKE_COMMAND}"

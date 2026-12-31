@@ -451,12 +451,13 @@ static HRESULT Stream_LoadString(IStream* stm, BOOL unicode, LPWSTR *pstr)
 {
     TRACE("%p\n", stm);
 
-    USHORT len;
+    USHORT length;
     DWORD count = 0;
-    HRESULT hr = stm->Read(&len, sizeof(len), &count);
-    if (FAILED(hr) || count != sizeof(len))
+    HRESULT hr = stm->Read(&length, sizeof(length), &count);
+    if (FAILED(hr) || count != sizeof(length))
         return E_FAIL;
 
+    DWORD len = length;
     if (unicode)
         len *= sizeof(WCHAR);
 
@@ -563,11 +564,15 @@ static BOOL Stream_LoadVolume(LOCAL_VOLUME_INFO *vol, DWORD avail, CShellLink::v
         return FALSE;
     if (size <= vol->dwVolLabelOfs)
         return FALSE;
-    INT len = size - vol->dwVolLabelOfs;
+    DWORD maxlen = min(size - vol->dwVolLabelOfs, (DWORD)_countof(volume->label) - 1);
+    INT len = 0;
 
     LPSTR label = (LPSTR)vol;
     label += vol->dwVolLabelOfs; // FIXME: 0x14 Unicode
-    MultiByteToWideChar(CP_ACP, 0, label, len, volume->label, _countof(volume->label));
+    while ((DWORD)len < maxlen && label[len])
+        len++;
+    len = MultiByteToWideChar(CP_ACP, 0, label, len, volume->label, _countof(volume->label) - 1);
+    volume->label[len] = UNICODE_NULL;
 
     return TRUE;
 }
@@ -605,8 +610,8 @@ static HRESULT Stream_LoadLocation(IStream *stm,
     }
 
     /* if there's valid local volume information, load it */
-    if (loc->dwVolTableOfs &&
-        ((loc->dwVolTableOfs + sizeof(LOCAL_VOLUME_INFO)) <= loc->dwTotalSize))
+    if (loc->dwVolTableOfs && loc->dwVolTableOfs <= loc->dwTotalSize &&
+        loc->dwTotalSize - loc->dwVolTableOfs >= sizeof(LOCAL_VOLUME_INFO))
     {
         LOCAL_VOLUME_INFO *volume_info;
 
@@ -626,6 +631,23 @@ static HRESULT Stream_LoadLocation(IStream *stm,
     return S_OK;
 }
 
+
+static void ShellLink_TerminateStrings(LPDBLIST pList)
+{
+    static const DWORD Signatures[] = { EXP_SZ_LINK_SIG, EXP_SZ_ICON_SIG, EXP_DARWIN_ID_SIG };
+
+    C_ASSERT(sizeof(EXP_DARWIN_LINK) == sizeof(EXP_SZ_LINK));
+    C_ASSERT(FIELD_OFFSET(EXP_DARWIN_LINK, szwDarwinID) == FIELD_OFFSET(EXP_SZ_LINK, szwTarget));
+    for (UINT i = 0; i < _countof(Signatures); i++)
+    {
+        LPEXP_SZ_LINK pInfo = (LPEXP_SZ_LINK)SHFindDataBlock(pList, Signatures[i]);
+        if (pInfo && pInfo->cbSize == sizeof(*pInfo))
+        {
+            pInfo->szTarget[_countof(pInfo->szTarget) - 1] = ANSI_NULL;
+            pInfo->szwTarget[_countof(pInfo->szwTarget) - 1] = UNICODE_NULL;
+        }
+    }
+}
 
 /*
  * The format of the advertised shortcut info is:
@@ -798,6 +820,7 @@ HRESULT STDMETHODCALLTYPE CShellLink::Load(IStream *stm)
     hr = SHReadDataBlockList(stm, &m_pDBList);
     if (FAILED(hr)) // FIXME: Should we fail?
         return hr;
+    ShellLink_TerminateStrings(m_pDBList);
 
     LPEXP_SPECIAL_FOLDER pSpecial = (LPEXP_SPECIAL_FOLDER)SHFindDataBlock(m_pDBList, EXP_SPECIAL_FOLDER_SIG);
     if (pSpecial && pSpecial->cbSize == sizeof(*pSpecial) && ILGetSize(m_pPidl) > pSpecial->cbOffset &&
@@ -1133,35 +1156,36 @@ static HRESULT ShellLink_UpdatePath(LPCWSTR sPathRel, LPCWSTR path, LPCWSTR sWor
 
         /* first try if [directory of link file] + [relative path] finds an existing file */
 
-        GetFullPathNameW(path, MAX_PATH * 2, buffer, &final);
-        if (!final)
+        DWORD cch = GetFullPathNameW(path, _countof(buffer), buffer, &final);
+        if (!cch || cch >= _countof(buffer))
+            *buffer = UNICODE_NULL;
+        if (!final || !*buffer)
             final = buffer;
-        wcscpy(final, sPathRel);
 
         *abs_path = '\0';
 
-        if (SHELL_ExistsFileW(buffer))
+        if (SUCCEEDED(StringCchCopyW(final, _countof(buffer) - (final - buffer), sPathRel)) && SHELL_ExistsFileW(buffer))
         {
-            if (!GetFullPathNameW(buffer, MAX_PATH, abs_path, &final))
-                wcscpy(abs_path, buffer);
+            cch = GetFullPathNameW(buffer, _countof(abs_path), abs_path, &final);
+            if (!cch || cch >= _countof(abs_path))
+                StringCchCopyW(abs_path, _countof(abs_path), buffer);
         }
         else
         {
             /* try if [working directory] + [relative path] finds an existing file */
-            if (sWorkDir)
+            if (sWorkDir && SUCCEEDED(StringCchCopyW(buffer, _countof(buffer), sWorkDir)) &&
+                PathAddBackslashW(buffer) && SUCCEEDED(StringCchCatW(buffer, _countof(buffer), sPathRel)) &&
+                SHELL_ExistsFileW(buffer))
             {
-                wcscpy(buffer, sWorkDir);
-                wcscpy(PathAddBackslashW(buffer), sPathRel);
-
-                if (SHELL_ExistsFileW(buffer))
-                    if (!GetFullPathNameW(buffer, MAX_PATH, abs_path, &final))
-                        wcscpy(abs_path, buffer);
+                cch = GetFullPathNameW(buffer, _countof(abs_path), abs_path, &final);
+                if (!cch || cch >= _countof(abs_path))
+                    StringCchCopyW(abs_path, _countof(abs_path), buffer);
             }
         }
 
         /* FIXME: This is even not enough - not all shell links can be resolved using this algorithm. */
-        if (!*abs_path)
-            wcscpy(abs_path, sPathRel);
+        if (!*abs_path && FAILED(StringCchCopyW(abs_path, _countof(abs_path), sPathRel)))
+            return S_OK;
 
         *psPath = strdupW(abs_path);
         if (!*psPath)
@@ -2673,6 +2697,7 @@ HRESULT STDMETHODCALLTYPE CShellLink::AddDataBlock(void* pDataBlock)
 {
     if (SHAddDataBlock(&m_pDBList, (DATABLOCK_HEADER*)pDataBlock))
     {
+        ShellLink_TerminateStrings(m_pDBList);
         m_bDirty = TRUE;
         return S_OK;
     }
@@ -2973,7 +2998,10 @@ HRESULT CShellLink::DoOpen(LPCMINVOKECOMMANDINFO lpici, PCWSTR pszVerb)
         sei.fMask |= SEE_MASK_HOTKEY;
     }
     CmicPointToSeeMonitor(lpici, &sei);
-    return (ShellExecuteExW(&sei) ? S_OK : E_FAIL);
+    if (ShellExecuteExW(&sei))
+        return S_OK;
+    DWORD dwError = (lpici->fMask & CMIC_MASK_FLAG_NO_UI) ? GetLastError() : ERROR_CANCELLED;
+    return dwError ? HRESULT_FROM_WIN32(dwError) : E_FAIL;
 }
 
 HRESULT STDMETHODCALLTYPE CShellLink::GetCommandString(UINT_PTR idCmd, UINT uType, UINT* pwReserved, LPSTR pszName, UINT cchMax)

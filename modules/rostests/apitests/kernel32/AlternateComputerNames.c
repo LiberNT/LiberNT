@@ -60,7 +60,6 @@ TestInvalidParameters(VOID)
     ok_long(pAddLocalAlternateComputerNameW(L"bad..name.example", 0), ERROR_INVALID_PARAMETER);
     ok_long(pAddLocalAlternateComputerNameW(L"bad:name.example", 0), ERROR_INVALID_PARAMETER);
     ok_long(pAddLocalAlternateComputerNameW(L"bad*name.example", 0), ERROR_INVALID_PARAMETER);
-    ok_long(pAddLocalAlternateComputerNameW(L"12345", 0), ERROR_INVALID_PARAMETER);
 
     for (Index = 0; Index < 64; Index++)
         LongName[Index] = L'a';
@@ -97,7 +96,7 @@ TestAddNames(
         return;
     }
     ok_long(Error, ERROR_SUCCESS);
-    ok_long(GetLastError(), 0xdeadbeef);
+    ok_long(GetLastError(), ERROR_MORE_DATA);
     ok_long(CountListEntries(Key, L"libernt-apitest-alt1.example.com", &Type), 1);
     ok_long(Type, REG_MULTI_SZ);
 

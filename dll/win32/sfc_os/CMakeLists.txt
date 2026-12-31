@@ -9,4 +9,4 @@ list(APPEND SOURCE
 add_library(sfc_os MODULE ${SOURCE})
 set_module_type(sfc_os win32dll)
 add_importlibs(sfc_os msvcrt kernel32 ntdll)
-add_cd_file(TARGET sfc_os DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET sfc_os DESTINATION libernt/system32 FOR all)

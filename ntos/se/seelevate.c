@@ -10,25 +10,17 @@
 #define NDEBUG
 #include <debug.h>
 
-#define PRIVILEGE_BIT(Privilege) (1ULL << (Privilege))
+static const ULONG64 SepElevatedPrivileges =
+    SEP_PRIVILEGE_BIT(SE_CREATE_TOKEN_PRIVILEGE) | SEP_PRIVILEGE_BIT(SE_TCB_PRIVILEGE) | SEP_PRIVILEGE_BIT(SE_TAKE_OWNERSHIP_PRIVILEGE) |
+    SEP_PRIVILEGE_BIT(SE_LOAD_DRIVER_PRIVILEGE) | SEP_PRIVILEGE_BIT(SE_BACKUP_PRIVILEGE) | SEP_PRIVILEGE_BIT(SE_RESTORE_PRIVILEGE) |
+    SEP_PRIVILEGE_BIT(SE_DEBUG_PRIVILEGE) | SEP_PRIVILEGE_BIT(SE_IMPERSONATE_PRIVILEGE) | SEP_PRIVILEGE_BIT(SE_RELABEL_PRIVILEGE) |
+    SEP_PRIVILEGE_BIT(SE_DELEGATE_SESSION_USER_IMPERSONATE_PRIVILEGE);
 
-static const ULONGLONG SepElevatedPrivileges =
-    PRIVILEGE_BIT(SE_CREATE_TOKEN_PRIVILEGE) | PRIVILEGE_BIT(SE_TCB_PRIVILEGE) | PRIVILEGE_BIT(SE_TAKE_OWNERSHIP_PRIVILEGE) |
-    PRIVILEGE_BIT(SE_LOAD_DRIVER_PRIVILEGE) | PRIVILEGE_BIT(SE_BACKUP_PRIVILEGE) | PRIVILEGE_BIT(SE_RESTORE_PRIVILEGE) |
-    PRIVILEGE_BIT(SE_DEBUG_PRIVILEGE) | PRIVILEGE_BIT(SE_IMPERSONATE_PRIVILEGE) | PRIVILEGE_BIT(SE_RELABEL_PRIVILEGE) |
-    PRIVILEGE_BIT(SE_DELEGATE_SESSION_USER_IMPERSONATE_PRIVILEGE);
-
-static const ULONGLONG SepLimitedUserPrivileges =
-    PRIVILEGE_BIT(SE_SHUTDOWN_PRIVILEGE) | PRIVILEGE_BIT(SE_CHANGE_NOTIFY_PRIVILEGE) | PRIVILEGE_BIT(SE_UNDOCK_PRIVILEGE) |
-    PRIVILEGE_BIT(SE_INC_WORKING_SET_PRIVILEGE) | PRIVILEGE_BIT(SE_TIME_ZONE_PRIVILEGE);
+static const ULONG64 SepLimitedUserPrivileges =
+    SEP_PRIVILEGE_BIT(SE_SHUTDOWN_PRIVILEGE) | SEP_PRIVILEGE_BIT(SE_CHANGE_NOTIFY_PRIVILEGE) | SEP_PRIVILEGE_BIT(SE_UNDOCK_PRIVILEGE) |
+    SEP_PRIVILEGE_BIT(SE_INC_WORKING_SET_PRIVILEGE) | SEP_PRIVILEGE_BIT(SE_TIME_ZONE_PRIVILEGE);
 
 C_ASSERT(SE_MAX_WELL_KNOWN_PRIVILEGE < 64);
-
-static BOOLEAN
-SepPrivilegeIn(const LUID *Privilege, ULONGLONG Set)
-{
-    return Privilege->HighPart == 0 && Privilege->LowPart <= SE_MAX_WELL_KNOWN_PRIVILEGE && (Set >> Privilege->LowPart & 1);
-}
 
 /* Only the last part of a SID counts, whoever issued it; the SIDs of services and their like are hashes and can end in any number */
 static BOOLEAN
@@ -94,11 +86,35 @@ SepLimitGroups(PSID_AND_ATTRIBUTES Groups, ULONG Count)
 }
 
 /* A token that lost a group keeps only what every user may do, any other token loses only what elevates it */
-BOOLEAN
-SepLimitedTokenKeeps(const LUID *Privilege, BOOLEAN LostGroup)
+ULONG64
+SepLimitedTokenPrivileges(BOOLEAN LostGroup)
 {
-    ASSERT(Privilege != NULL);
-    return LostGroup ? SepPrivilegeIn(Privilege, SepLimitedUserPrivileges) : !SepPrivilegeIn(Privilege, SepElevatedPrivileges);
+    return LostGroup ? SepLimitedUserPrivileges : ~SepElevatedPrivileges;
+}
+
+static const ULONG64 SepLowIntegrityPrivileges =
+    SEP_PRIVILEGE_BIT(SE_CHANGE_NOTIFY_PRIVILEGE) | SEP_PRIVILEGE_BIT(SE_UNDOCK_PRIVILEGE) | SEP_PRIVILEGE_BIT(SE_INC_WORKING_SET_PRIVILEGE);
+
+/* What may be on at the token's integrity level; the token still lists the others. The caller holds its lock or owns it */
+ULONG64
+SepPrivilegesAllowedByIntegrity(PTOKEN Token)
+{
+    ULONG Level = SepGetTokenIntegrityRid(Token);
+
+    if (Level < SECURITY_MANDATORY_MEDIUM_RID)
+        return SepLowIntegrityPrivileges;
+    return Level < SECURITY_MANDATORY_HIGH_RID ? ~SepElevatedPrivileges : ~0ULL;
+}
+
+VOID
+SepLimitPrivilegesToIntegrity(PTOKEN Token)
+{
+    ULONG64 Allowed = SepPrivilegesAllowedByIntegrity(Token);
+
+    PAGED_CODE();
+    Token->Privileges.Enabled &= Allowed;
+    Token->Privileges.EnabledByDefault &= Allowed;
+    SepNoteTokenPrivilegeFlags(Token);
 }
 
 BOOLEAN
@@ -112,8 +128,5 @@ SepTokenIsElevated(PTOKEN Token)
     for (Index = 0; Index < Token->UserAndGroupCount; ++Index)
         if (SepIsElevatedGroup(&Token->UserAndGroups[Index]))
             return TRUE;
-    for (Index = 0; Index < Token->PrivilegeCount; ++Index)
-        if (SepPrivilegeIn(&Token->Privileges[Index].Luid, SepElevatedPrivileges))
-            return TRUE;
-    return FALSE;
+    return (Token->Privileges.Present & SepElevatedPrivileges) != 0;
 }

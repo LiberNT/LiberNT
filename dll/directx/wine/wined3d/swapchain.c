@@ -32,7 +32,7 @@
 WINE_DEFAULT_DEBUG_CHANNEL(d3d);
 WINE_DECLARE_DEBUG_CHANNEL(d3d_perf);
 
-#if !defined(__LIBERNT__) || defined(REACTOS_WINE_WDDM)
+#if !defined(__LIBERNT__) || defined(LIBERNT_WINE_WDDM)
 static BOOL set_window_present_rect(HWND hwnd, UINT x, UINT y, UINT width, UINT height)
 {
     RECT rect = {x, y, x + width, y + height};
@@ -280,7 +280,7 @@ void CDECL wined3d_swapchain_set_window(struct wined3d_swapchain *swapchain, HWN
 
     swapchain->win_handle = window;
 
-#if defined(__LIBERNT__) && defined(REACTOS_WINE_WDDM)
+#if defined(__LIBERNT__) && defined(LIBERNT_WINE_WDDM)
     if (swapchain->device->adapter->software_rasterizer && window != GetDesktopWindow())
         wined3d_gl_use_software_icd(window);
 #endif
@@ -2327,7 +2327,7 @@ static HRESULT wined3d_swapchain_init(struct wined3d_swapchain *swapchain, struc
         return HRESULT_FROM_WIN32(GetLastError());
     }
 
-#if defined(__LIBERNT__) && defined(REACTOS_WINE_WDDM)
+#if defined(__LIBERNT__) && defined(LIBERNT_WINE_WDDM)
     if (device->adapter->software_rasterizer && window != GetDesktopWindow())
         wined3d_gl_use_software_icd(window);
 #endif
@@ -3158,7 +3158,7 @@ HRESULT wined3d_swapchain_state_setup_fullscreen(struct wined3d_swapchain_state 
         return WINED3DERR_NOTAVAILABLE;
     }
 
-#if !defined(__LIBERNT__) || defined(REACTOS_WINE_WDDM)
+#if !defined(__LIBERNT__) || defined(LIBERNT_WINE_WDDM)
     set_window_present_rect(window, x, y, width, height);
 #endif
 
@@ -3223,7 +3223,7 @@ void wined3d_swapchain_state_restore_from_fullscreen(struct wined3d_swapchain_st
     struct wined3d_window_state *s;
     LONG style, exstyle;
 
-#if !defined(__LIBERNT__) || defined(REACTOS_WINE_WDDM)
+#if !defined(__LIBERNT__) || defined(LIBERNT_WINE_WDDM)
     set_window_present_rect(window, 0, 0, 0, 0);
 #endif
 
@@ -3375,7 +3375,7 @@ HRESULT CDECL wined3d_swapchain_state_set_fullscreen(struct wined3d_swapchain_st
             HWND window = state->device_window;
             BOOL filter;
 
-#if !defined(__LIBERNT__) || defined(REACTOS_WINE_WDDM)
+#if !defined(__LIBERNT__) || defined(LIBERNT_WINE_WDDM)
             set_window_present_rect(state->device_window, output_desc.desktop_rect.left,
                     output_desc.desktop_rect.top, width, height);
 #endif

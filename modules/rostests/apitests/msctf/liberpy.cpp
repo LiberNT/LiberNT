@@ -59,6 +59,8 @@ public:
     explicit CLiberPyTestStore(LPCWSTR pszText)
         : CTestStore(pszText)
         , m_hrTextExt(S_OK)
+        , m_hrInsertTextAtSelection(S_OK)
+        , m_fEmptySelection(FALSE)
         , m_bUseCustomRect(TRUE)
         , m_cStartComp(0)
         , m_cUpdateComp(0)
@@ -66,6 +68,25 @@ public:
         , m_cSetText(0)
     {
         SetRect(&m_rcTextExt, 120, 200, 180, 220);
+    }
+
+    STDMETHODIMP GetSelection(ULONG ulIndex, ULONG ulCount, TS_SELECTION_ACP *pSelection, ULONG *pcFetched) override
+    {
+        if (m_fEmptySelection)
+        {
+            if (pcFetched)
+                *pcFetched = 0;
+            return S_OK;
+        }
+        return CTestStore::GetSelection(ulIndex, ulCount, pSelection, pcFetched);
+    }
+
+    STDMETHODIMP InsertTextAtSelection(DWORD dwFlags, const WCHAR *pchText, ULONG cch,
+                                       LONG *pacpStart, LONG *pacpEnd, TS_TEXTCHANGE *pChange) override
+    {
+        if (FAILED(m_hrInsertTextAtSelection))
+            return m_hrInsertTextAtSelection;
+        return CTestStore::InsertTextAtSelection(dwFlags, pchText, cch, pacpStart, pacpEnd, pChange);
     }
 
     STDMETHODIMP GetTextExt(TsViewCookie vcView, LONG acpStart, LONG acpEnd, RECT *prc, BOOL *pfClipped) override
@@ -120,6 +141,8 @@ public:
     }
 
     HRESULT m_hrTextExt;
+    HRESULT m_hrInsertTextAtSelection;
+    BOOL m_fEmptySelection;
     BOOL m_bUseCustomRect;
     RECT m_rcTextExt;
     ULONG m_cStartComp;
@@ -1832,12 +1855,32 @@ DeactivateLiberPy(_In_ ITfInputProcessorProfiles *pProfiles)
 static BOOL
 HasFullDictionaryOnDisk(void)
 {
+    static const WCHAR szDictSuffix[] = L"\\liberpy.dat";
+    static const WCHAR szSysnativeDictSuffix[] = L"\\Sysnative\\liberpy.dat";
     WCHAR szPath[MAX_PATH];
     UINT cch = GetSystemDirectoryW(szPath, _countof(szPath));
-    if (!cch || cch + 16 >= _countof(szPath))
-        return FALSE;
-    StringCchCatW(szPath, _countof(szPath), L"\\liberpy.dat");
-    return GetFileAttributesW(szPath) != INVALID_FILE_ATTRIBUTES;
+    if (cch > 0 && cch <= _countof(szPath) - _countof(szDictSuffix) &&
+        SUCCEEDED(StringCchCatW(szPath, _countof(szPath), szDictSuffix)) &&
+        GetFileAttributesW(szPath) != INVALID_FILE_ATTRIBUTES)
+    {
+        return TRUE;
+    }
+
+    {
+        BOOL bWow64 = FALSE;
+        if (IsWow64Process(GetCurrentProcess(), &bWow64) && bWow64)
+        {
+            cch = GetSystemWindowsDirectoryW(szPath, _countof(szPath));
+            if (cch > 0 && cch <= _countof(szPath) - _countof(szSysnativeDictSuffix) &&
+                SUCCEEDED(StringCchCatW(szPath, _countof(szPath), szSysnativeDictSuffix)) &&
+                GetFileAttributesW(szPath) != INVALID_FILE_ATTRIBUTES)
+            {
+                return TRUE;
+            }
+        }
+    }
+
+    return FALSE;
 }
 
 static void
@@ -1954,13 +1997,17 @@ RunTsfIntegration(_In_opt_ FN_DLLCANUNLOADNOW pfnCanUnload)
     ok(SendTsfKey(pKeyMgr, VK_SPACE, 1, FALSE, TRUE), "Space not eaten for zhongwen\n");
     ok_wstr(doc1.pStore->Text(), L"你好你好中文");
 
-    /* 4. Optional full dictionary: caozuoxitong -> "操作系统" */
+    /* 4. Optional full dictionary: caozuoxitong -> "操作系统", zhelishi -> "这里是" */
     bHasFullDict = HasFullDictionaryOnDisk();
     if (bHasFullDict)
     {
         TypeLetters(pKeyMgr, "CAOZUOXITONG");
         ok(SendTsfKey(pKeyMgr, VK_SPACE, 1, FALSE, TRUE), "Space not eaten for caozuoxitong\n");
         ok_wstr(doc1.pStore->Text(), L"你好你好中文操作系统");
+
+        TypeLetters(pKeyMgr, "ZHELISHI");
+        ok(SendTsfKey(pKeyMgr, VK_SPACE, 1, FALSE, TRUE), "Space not eaten for zhelishi\n");
+        ok_wstr(doc1.pStore->Text(), L"你好你好中文操作系统这里是");
     }
 
     /* 5. Segmented selection on xi'an -> '1' commits first syllable, Esc cancels remainder "an" */
@@ -2534,6 +2581,40 @@ RunTsfIntegration(_In_opt_ FN_DLLCANUNLOADNOW pfnCanUnload)
         ok_hr(pThreadMgr->SetFocus(doc2.pDocMgr), S_OK);
         Doc_Done(&b);
         Doc_Done(&a);
+    }
+
+    /* 21. Fallback to GetSelection when InsertTextAtSelection fails, and reject empty selection */
+    {
+        LIBERPY_DOC a;
+
+        if (Doc_Init(pThreadMgr, tid, L"abc", &a))
+        {
+            ok_hr(pThreadMgr->SetFocus(a.pDocMgr), S_OK);
+            a.pStore->m_selection.acpStart = 1;
+            a.pStore->m_selection.acpEnd = 2;
+            a.pStore->m_hrInsertTextAtSelection = E_FAIL;
+
+            TypeLetters(pKeyMgr, "NI");
+            ok_wstr(a.pStore->Text(), L"anic");
+            ok_long(CountCompositions(a.pContext), 1);
+            ok(SendTsfKey(pKeyMgr, VK_SPACE, 1, FALSE, TRUE), "Space failed after GetSelection fallback\n");
+            ok_wstr(a.pStore->Text(), L"a你c");
+            ok_long(CountCompositions(a.pContext), 0);
+
+            a.pStore->m_fEmptySelection = TRUE;
+            {
+                BOOL fEaten = TRUE;
+                ok_hr(pKeyMgr->KeyDown('N', 1, &fEaten), S_OK);
+                ok(!fEaten, "Key reported eaten when both InsertTextAtSelection failed and GetSelection was empty\n");
+            }
+            ok_wstr(a.pStore->Text(), L"a你c");
+            ok_long(CountCompositions(a.pContext), 0);
+            ok(FindThreadCandidateWindow() == NULL || !IsWindowVisible(FindThreadCandidateWindow()),
+               "Candidate window visible after empty selection rejection\n");
+
+            ok_hr(pThreadMgr->SetFocus(doc2.pDocMgr), S_OK);
+            Doc_Done(&a);
+        }
     }
 
     SetKeyboardState(origKeys);

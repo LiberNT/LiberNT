@@ -2,7 +2,7 @@
 spec2def(winsqlite3.dll winsqlite3.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
-    ${REACTOS_SOURCE_DIR}/sdk/lib/3rdparty/sqlite/sqlite3.c
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/3rdparty/sqlite/sqlite3.c
     ${CMAKE_CURRENT_BINARY_DIR}/winsqlite3.def)
 
 add_library(winsqlite3 MODULE ${SOURCE})
@@ -23,4 +23,4 @@ if(ARCH STREQUAL "i386")
     endif()
 endif()
 add_importlibs(winsqlite3 msvcrt kernel32 ntdll)
-add_cd_file(TARGET winsqlite3 DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET winsqlite3 DESTINATION libernt/system32 FOR all)

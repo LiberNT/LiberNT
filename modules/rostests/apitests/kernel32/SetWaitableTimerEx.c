@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include <ndk/pofuncs.h>
 
 typedef BOOL (WINAPI *PSET_WAITABLE_TIMER_EX)(HANDLE, const LARGE_INTEGER *, LONG, PTIMERAPCROUTINE, LPVOID, PREASON_CONTEXT, ULONG);
 
@@ -38,8 +39,12 @@ START_TEST(SetWaitableTimerEx)
     HMODULE Kernel32;
     HMODULE KernelBase;
     HANDLE Timer;
-    DWORD Wait;
+    SYSTEM_POWER_CAPABILITIES Caps = {0};
+    DWORD WakeError, Wait;
     BOOL Result;
+
+    ok_ntstatus(NtPowerInformation(SystemPowerCapabilities, NULL, 0, &Caps, sizeof(Caps)), STATUS_SUCCESS);
+    WakeError = Caps.WakeAlarmPresent || Caps.RtcWake != PowerSystemUnspecified ? ERROR_SUCCESS : ERROR_NOT_SUPPORTED;
 
     Kernel32 = GetModuleHandleW(L"kernel32.dll");
     SetTimerEx = (PSET_WAITABLE_TIMER_EX)(PVOID)GetProcAddress(Kernel32, "SetWaitableTimerEx");
@@ -72,7 +77,7 @@ START_TEST(SetWaitableTimerEx)
     Reason.Flags = POWER_REQUEST_CONTEXT_SIMPLE_STRING;
     Reason.Reason.SimpleReasonString = L"ReactOS timer parity";
     DueTime.QuadPart = -100000;
-    CheckCall(SetTimerEx, "simple wake reason", Timer, &DueTime, 0, &Reason, 0, TRUE, ERROR_NOT_SUPPORTED);
+    CheckCall(SetTimerEx, "simple wake reason", Timer, &DueTime, 0, &Reason, 0, TRUE, WakeError);
     Wait = WaitForSingleObject(Timer, 2000);
     ok_long(Wait, WAIT_OBJECT_0);
 
@@ -118,7 +123,7 @@ START_TEST(SetWaitableTimerEx)
     ZeroMemory(&Reason, sizeof(Reason));
     Reason.Version = POWER_REQUEST_CONTEXT_VERSION;
     Reason.Flags = POWER_REQUEST_CONTEXT_DETAILED_STRING;
-    CheckCall(SetTimerEx, "empty detailed reason", Timer, &DueTime, 0, &Reason, 0, TRUE, ERROR_NOT_SUPPORTED);
+    CheckCall(SetTimerEx, "empty detailed reason", Timer, &DueTime, 0, &Reason, 0, TRUE, WakeError);
     CheckCall(SetTimerEx, "maximum tolerance", Timer, &DueTime, 0, NULL, ~0u, TRUE, ERROR_SUCCESS);
 
     if (KernelBaseSetTimerEx)

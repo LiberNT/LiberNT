@@ -6,7 +6,7 @@
 #
 
 include_directories(
-    ${REACTOS_SOURCE_DIR}/dll/directx/wine/dpwsockx)
+    ${LIBERNT_SOURCE_DIR}/dll/directx/wine/dpwsockx)
 
 add_executable(dpwsockx_apitest OverlappedDrain.c testlist.c)
 target_link_libraries(dpwsockx_apitest dxguid wine)

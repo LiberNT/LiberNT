@@ -16,3 +16,7 @@ if(TARGET disk_mode_page_bounds)
     target_link_options(disk_mode_page_bounds PRIVATE -fsanitize=address,undefined
         -Wl,--wrap=ClassModeSense -Wl,--wrap=ClassSendSrbSynchronous)
 endif()
+
+host_c_test(NAME disk.disk_count SOURCE t_disk_count.c COMPONENT disk)
+host_c_test(NAME disk.error_count SOURCE t_error_count.c COMPONENT disk)
+host_c_test(NAME disk.verify_flag SOURCE t_verify_flag.c COMPONENT disk)

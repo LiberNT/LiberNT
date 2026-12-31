@@ -36,6 +36,7 @@ extern void func_FontFolder(void);
 extern void func_FontLinkBaseline(void);
 extern void func_FontFallback(void);
 extern void func_FontFallbackModes(void);
+extern void func_FontSmoothingType(void);
 extern void func_FontLinkCjk(void);
 extern void func_ExcludeClipRect(void);
 extern void func_ExtCreatePen(void);
@@ -155,6 +156,7 @@ const struct test winetest_testlist[] =
     { "FontLinkBaseline", func_FontLinkBaseline },
     { "FontFallback", func_FontFallback },
     { "FontFallbackModes", func_FontFallbackModes },
+    { "FontSmoothingType", func_FontSmoothingType },
     { "FontLinkCjk", func_FontLinkCjk },
     { "ExcludeClipRect", func_ExcludeClipRect },
     { "ExtCreatePen", func_ExtCreatePen },

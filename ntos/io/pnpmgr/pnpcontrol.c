@@ -454,7 +454,7 @@ PiControlDeregisterDevice(
 
     /* A device its driver still serves keeps running until it is removed; only its registration goes */
     KeAcquireSpinLock(&IopDeviceTreeLock, &OldIrql);
-    DeviceNode->Flags |= DNF_UNINSTALLED;
+    InterlockedOr((PLONG)&DeviceNode->Flags, DNF_UNINSTALLED);
     Forget = (DeviceNode->State == DeviceNodeRemoved) && (DeviceNode->Child == NULL);
     KeReleaseSpinLock(&IopDeviceTreeLock, OldIrql);
 

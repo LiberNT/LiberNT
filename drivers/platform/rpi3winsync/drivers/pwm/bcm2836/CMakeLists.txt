@@ -32,7 +32,7 @@ endif()
 target_link_libraries(bcm2836pwm fdtdrv libcntpr ${PSEH_LIB})
 add_importlibs(bcm2836pwm rpimbox ntoskrnl hal)
 
-add_cd_file(TARGET bcm2836pwm DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET bcm2836pwm DESTINATION libernt/system32/drivers FOR all)
 
 add_driver_inf(bcm2836pwm "${_rpi3winsync_root}/reactos-compat/pwm/bcm2836pwm.inf")
 

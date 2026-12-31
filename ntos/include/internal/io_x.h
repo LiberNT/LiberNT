@@ -60,6 +60,14 @@ IopQueueIrpToThread(
 }
 
 FORCEINLINE
+BOOLEAN
+IopIsOpenIrp(
+    _In_ PIRP Irp)
+{
+    return Irp->UserIosb == &Irp->IoStatus;
+}
+
+FORCEINLINE
 VOID
 IopUnQueueIrpFromThread(
     _In_ PIRP Irp)

@@ -1,6 +1,6 @@
 
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl)
-add_rpc_files(client ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/appxsvc.idl)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl)
+add_rpc_files(client ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/appxsvc.idl)
 spec2def(appxdeploymentclient.dll appxdeploymentclient.spec)
 
 list(APPEND SOURCE
@@ -21,5 +21,5 @@ target_compile_definitions(appxdeploymentclient PRIVATE __WINESRC__)
 target_link_libraries(appxdeploymentclient appxindex ${PSEH_LIB} uuid wine wine_dll_canunload wine_dll_register)
 add_importlibs(appxdeploymentclient combase shlwapi rpcrt4 advapi32 msvcrt kernel32 ntdll)
 add_dependencies(appxdeploymentclient psdk)
-add_cd_file(TARGET appxdeploymentclient DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET appxdeploymentclient DESTINATION libernt/system32 FOR all)
 set_wine_module_FIXME(appxdeploymentclient)

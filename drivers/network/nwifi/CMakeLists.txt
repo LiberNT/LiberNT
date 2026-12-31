@@ -7,7 +7,7 @@ add_definitions(
     -DNDIS620)
 
 # WPA2-PSK (RSNA) supplicant static library (rsna_supplicant.h)
-include_directories(${REACTOS_SOURCE_DIR}/sdk/lib/drivers/rsna_supplicant)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/lib/drivers/rsna_supplicant)
 
 list(APPEND SOURCE
     nwifi.c
@@ -29,5 +29,5 @@ target_link_libraries(nwifi ${PSEH_LIB} rsna_supplicant)
 
 add_importlibs(nwifi ndis ntoskrnl hal cng)
 add_pch(nwifi nwifi.h "")
-add_cd_file(TARGET nwifi DESTINATION reactos/system32/drivers NO_CAB FOR all)
+add_cd_file(TARGET nwifi DESTINATION libernt/system32/drivers NO_CAB FOR all)
 add_driver_inf(nwifi nwifi.inf)

@@ -1,6 +1,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_child_target(void);
 extern void func_composition_minimize(void);
 extern void func_composition_modechange(void);
 extern void func_composition_present(void);
@@ -26,6 +27,7 @@ extern void func_visual3_overloads(void);
 
 const struct test winetest_testlist[] =
 {
+    { "child_target", func_child_target },
     { "composition_minimize", func_composition_minimize },
     { "composition_modechange", func_composition_modechange },
     { "composition_present", func_composition_present },

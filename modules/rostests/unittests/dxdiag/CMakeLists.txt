@@ -1,8 +1,8 @@
 
 include_directories(
-    ${REACTOS_SOURCE_DIR}/modules/rostests/apitests/include
-    ${REACTOS_SOURCE_DIR}/base/applications/dxdiag
-    ${REACTOS_SOURCE_DIR}/sdk/lib/udmihelp)
+    ${LIBERNT_SOURCE_DIR}/modules/rostests/apitests/include
+    ${LIBERNT_SOURCE_DIR}/base/applications/dxdiag
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/udmihelp)
 
 list(APPEND SOURCE
     D3DClick.c
@@ -11,13 +11,13 @@ list(APPEND SOURCE
     D3DStats.c
     DriverFiles.c
     DriverModel.c
-    ${REACTOS_SOURCE_DIR}/base/applications/dxdiag/d3dclick.c
-    ${REACTOS_SOURCE_DIR}/base/applications/dxdiag/ddlost.c
-    ${REACTOS_SOURCE_DIR}/base/applications/dxdiag/d3dhud.c
-    ${REACTOS_SOURCE_DIR}/base/applications/dxdiag/d3dmark.c
-    ${REACTOS_SOURCE_DIR}/base/applications/dxdiag/d3dstats.c
-    ${REACTOS_SOURCE_DIR}/base/applications/dxdiag/drvfiles.c
-    ${REACTOS_SOURCE_DIR}/base/applications/dxdiag/drvmodel.c
+    ${LIBERNT_SOURCE_DIR}/base/applications/dxdiag/d3dclick.c
+    ${LIBERNT_SOURCE_DIR}/base/applications/dxdiag/ddlost.c
+    ${LIBERNT_SOURCE_DIR}/base/applications/dxdiag/d3dhud.c
+    ${LIBERNT_SOURCE_DIR}/base/applications/dxdiag/d3dmark.c
+    ${LIBERNT_SOURCE_DIR}/base/applications/dxdiag/d3dstats.c
+    ${LIBERNT_SOURCE_DIR}/base/applications/dxdiag/drvfiles.c
+    ${LIBERNT_SOURCE_DIR}/base/applications/dxdiag/drvmodel.c
     testlist.c)
 
 add_executable(dxdiag_unittest ${SOURCE})

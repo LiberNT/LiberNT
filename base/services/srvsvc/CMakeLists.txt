@@ -1,6 +1,6 @@
 
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl)
-add_rpc_files(server ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/srvsvc.idl)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl)
+add_rpc_files(server ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/srvsvc.idl)
 spec2def(srvsvc.dll srvsvc.spec ADD_IMPORTLIB)
 
 add_library(srvsvc MODULE
@@ -13,4 +13,4 @@ add_library(srvsvc MODULE
 set_module_type(srvsvc win32dll UNICODE)
 target_link_libraries(srvsvc wine)
 add_importlibs(srvsvc advapi32 rpcrt4 msvcrt kernel32 ntdll)
-add_cd_file(TARGET srvsvc DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET srvsvc DESTINATION libernt/system32 FOR all)

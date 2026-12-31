@@ -268,6 +268,14 @@ DC_UnlockDc(PDC pdc)
     GDIOBJ_vUnlockObject(&pdc->BaseObject);
 }
 
+/* The surface can still be the one from before a display change: DC_vPrepareDCsForBlit replaces it */
+FORCEINLINE
+BOOL
+DC_bIsScreen(PDC pdc)
+{
+    return pdc->dctype == DCTYPE_DIRECT && !(pdc->fs & DC_REDIRECTION) && pdc->ppdev != NULL && pdc->dclevel.pSurface != NULL;
+}
+
 FORCEINLINE
 VOID
 DC_vSelectSurface(PDC pdc, PSURFACE psurfNew)
