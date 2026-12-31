@@ -121,8 +121,18 @@ list(APPEND PCH_SKIP_SOURCE
     regmui.c
     ${CMAKE_CURRENT_BINARY_DIR}/shell32_stubs.c)
 
+set(shortcut_names ${CMAKE_CURRENT_BINARY_DIR}/shortcutnames.rc)
+add_custom_command(
+    OUTPUT ${shortcut_names}
+    COMMAND ${CMAKE_COMMAND} -DINF=${LIBERNT_SOURCE_DIR}/media/inf/shortcuts.inf
+            -DIDS=${CMAKE_CURRENT_SOURCE_DIR}/shortcutnames.txt -DOUTPUT=${shortcut_names}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/shortcutnames.cmake
+    DEPENDS ${LIBERNT_SOURCE_DIR}/media/inf/shortcuts.inf shortcutnames.txt shortcutnames.cmake
+    VERBATIM)
+
 file(GLOB_RECURSE shell32_rc_deps res/*.*)
 list(APPEND shell32_rc_deps
+    ${shortcut_names}
     ${CMAKE_CURRENT_BINARY_DIR}/shell32_shldisp.tlb
     ${CMAKE_CURRENT_SOURCE_DIR}/rgs_res.rc
     ${CMAKE_CURRENT_SOURCE_DIR}/operationsprogress.h

@@ -1,0 +1,50 @@
+# PROJECT:     LiberNT Shell
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+# PURPOSE:     Make a string table with the names of the Start menu items from shortcuts.inf
+# COPYRIGHT:   Copyright 2026 LiberNT
+#
+# cmake -DINF=<shortcuts.inf> -DIDS=<shortcutnames.txt> -DOUTPUT=<rc file> -P shortcutnames.cmake
+
+file(STRINGS "${IDS}" Lines REGEX "^[A-Z]")
+foreach(Line IN LISTS Lines)
+    if(NOT Line MATCHES "^([A-Z_]+) ([0-9]+)$")
+        message(FATAL_ERROR "${IDS}: bad line '${Line}'")
+    endif()
+    set(Id_${CMAKE_MATCH_1} ${CMAKE_MATCH_2})
+endforeach()
+
+set(Result "#pragma code_page(65001)\n")
+set(Table "")
+
+macro(finish_table)
+    if(Table)
+        string(APPEND Result "\nLANGUAGE ${Language}\nSTRINGTABLE\nBEGIN\n${Table}END\n")
+        set(Table "")
+    endif()
+endmacro()
+
+set(Language "")
+file(STRINGS "${INF}" Lines ENCODING UTF-8 REGEX "^(\\[|[A-Z_]+ *=)")
+string(REPLACE "[" "<" Lines "${Lines}")
+string(REPLACE "]" ">" Lines "${Lines}")
+foreach(Line IN LISTS Lines)
+    if(Line MATCHES "^<")
+        finish_table()
+        set(Language "")
+        if(Line STREQUAL "<Strings>")
+            set(Language "0x09, 0x01")
+        elseif(Line MATCHES "^<Strings\\.([0-9A-Fa-f]+)>$")
+            math(EXPR Primary "0x${CMAKE_MATCH_1} & 0x3FF" OUTPUT_FORMAT HEXADECIMAL)
+            math(EXPR Sub "0x${CMAKE_MATCH_1} >> 10" OUTPUT_FORMAT HEXADECIMAL)
+            set(Language "${Primary}, ${Sub}")
+        endif()
+    elseif(Language AND Line MATCHES "^([A-Z_]+) *= *(.*)$")
+        set(Name ${CMAKE_MATCH_1})
+        string(REGEX REPLACE "^\"(.*)\"$" "\\1" Text "${CMAKE_MATCH_2}")
+        if(DEFINED Id_${Name})
+            string(APPEND Table "    ${Id_${Name}} L\"${Text}\"\n")
+        endif()
+    endif()
+endforeach()
+finish_table()
+file(WRITE "${OUTPUT}" "${Result}")
