@@ -473,6 +473,12 @@
     };
     const WINDOW_EVENTS = ["load", "unload", "beforeunload", "focus", "blur", "resize", "scroll", "help", "hashchange",
                            "popstate", "beforeprint", "afterprint", "message"];
+    /* what bubbles up to the window or is sent to it, in pages of the browser */
+    const BROWSER_WINDOW_EVENTS = ["abort", "change", "click", "contextmenu", "dblclick", "drag", "dragend", "dragenter", "dragleave",
+                                   "dragover", "dragstart", "drop", "input", "keydown", "keypress", "keyup", "mousedown", "mouseenter",
+                                   "mouseleave", "mousemove", "mouseout", "mouseover", "mouseup", "mousewheel", "pagehide", "pageshow",
+                                   "rejectionhandled", "reset", "select", "selectionchange", "selectstart", "submit",
+                                   "unhandledrejection"];
     const BODY_TO_WINDOW = new Set(["afterprint", "beforeprint", "beforeunload", "blur", "focus", "load", "resize", "scroll",
                                     "unload", "hashchange", "popstate"]);
     let tellPageError = null, ErrorKind = null;
@@ -2095,7 +2101,7 @@
         for (const type of WINDOW_EVENTS)
             hubFor(g, type, true);
         if (browserPage) {
-            handlerAccessors(g, ["error"], g);
+            handlerAccessors(g, ["error", ...BROWSER_WINDOW_EVENTS], g);
             hubFor(g, "error", true);
         }
         handlerAccessors(document, Object.keys(EVENTS), null);

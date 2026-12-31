@@ -1800,6 +1800,12 @@ TestScrollKeys(const char *Library, size_t LibraryLength, const char *Bootstrap,
     Run(Context, Code);
     free(Id);
     CHECK(ScrollKeys[0] == 0, "a key in a field scrolls the page: %s", ScrollKeys);
+    Run(Context, "var heard = []; onkeydown = e => heard.push('own ' + e.keyCode); window.onclick = () => heard.push('click');"
+                 "addEventListener('keydown', () => heard.push('listener')); press('', 'keydown', 65, 0); document.body.click();"
+                 "onkeydown = null; press('', 'keydown', 66, 0); heard.push('onpageshow' in window, 'onbeforeactivate' in window);");
+    Id = Query(Context, "heard.join()");
+    CHECK(strcmp(Id, "own 65,listener,click,listener,true,false") == 0, "handlers of the window heard %s", Id);
+    free(Id);
     CHECK(Reports == 0, "%d script errors for keys", Reports);
     Close(Runtime, Context);
 }
