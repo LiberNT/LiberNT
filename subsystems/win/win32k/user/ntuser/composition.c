@@ -9228,7 +9228,7 @@ IntCompositionRestoreDC(_Inout_ PDC pdc)
     pdc->flGraphicsCaps2 = pdc->ppdev->devinfo.flGraphicsCaps2;
     pdc->pdcattr->ulDirty_ |= DIRTY_CHARSET | DIRTY_BACKGROUND | DIRTY_TEXT | DIRTY_LINE | DIRTY_FILL;
     pdc->dctype = DCTYPE_DIRECT;
-    pdc->fs &= ~DC_REDIRECTION;
+    pdc->fs = (pdc->fs & ~DC_REDIRECTION) | DC_DIRTY_RAO;
 }
 
 /*
