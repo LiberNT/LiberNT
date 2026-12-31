@@ -1349,7 +1349,7 @@ DnsIntResolve(LPCWSTR Name, WORD Type, DWORD Options, PDNS_RECORDW *Result)
 
     *Result = NULL;
     if (Options & DNS_QUERY_NO_WIRE_QUERY)
-        return DNS_ERROR_RCODE_NAME_ERROR;
+        return DNS_ERROR_RECORD_DOES_NOT_EXIST;
 
     ResolverStartWinsock();
     if (Options & DNS_QUERY_MULTICAST_ONLY)
