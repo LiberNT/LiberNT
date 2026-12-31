@@ -302,6 +302,30 @@ NativeDecodeText(JSContext *Context, JSValueConst This, int Count, JSValueConst 
     return JS_NewStringLen(Context, (const char *)Bytes, Length);
 }
 
+/* What the page loads: "=" at once, "~" a style sheet, "+" ahead */
+static char Loads[4096];
+
+static void
+NoteLoads(JSContext *Context, char Kind, int Count, JSValueConst *Arguments)
+{
+    for (int Index = 0; Index < Count; Index++)
+    {
+        const char *Url = JS_ToCString(Context, Arguments[Index]);
+        size_t Length = strlen(Loads);
+
+        snprintf(Loads + Length, sizeof(Loads) - Length, "%c%s ", Kind, Url ? Url : "?");
+        JS_FreeCString(Context, Url);
+    }
+}
+
+static JSValue
+NativeStylesheet(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
+{
+    (void)This;
+    NoteLoads(Context, '~', Count > 0, Arguments);
+    return JS_FALSE;
+}
+
 static JSValue
 NativeFetch(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
 {
@@ -310,6 +334,7 @@ NativeFetch(JSContext *Context, JSValueConst This, int Count, JSValueConst *Argu
     (void)This;
     if (Count < 1)
         return JS_NULL;
+    NoteLoads(Context, '=', 1, Arguments);
     CopyString(Context, Arguments[0], Url, sizeof(Url));
     if (strcmp(Url, "https://portal.example/js/app.js") == 0)
         return JS_NewString(Context, "window.appLoaded = document.currentScript.getAttribute('data-app');");
@@ -810,7 +835,7 @@ static JSContext *
 Open(JSRuntime **Runtime, const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
     static const char *const Unused[] = { "discarded", "jscriptFunctions", "legacyScript", "limitScripts", "messageHandled",
-                                          "messagePosted", "plainProtoLiterals", "storage", "stylesheet", "syncSend" };
+                                          "messagePosted", "plainProtoLiterals", "storage", "syncSend" };
     JSContext *Context;
     JSValue Global, Native;
 
@@ -819,7 +844,7 @@ Open(JSRuntime **Runtime, const char *Library, size_t LibraryLength, const char 
     FontCount = OwnFonts = 0;
     PageFonts = false;
     Navigations = Requests = Reports = PendingRequest = Saves = Menus = 0;
-    NavigateUrl[0] = NavigateMethod[0] = NavigateBody[0] = NavigateType[0] = RequestLine[0] = 0;
+    NavigateUrl[0] = NavigateMethod[0] = NavigateBody[0] = NavigateType[0] = RequestLine[0] = Loads[0] = 0;
     *Runtime = JS_NewRuntime();
     JS_SetMaxStackSize(*Runtime, 6 * 1024 * 1024);
     JS_SetModuleLoaderFunc(*Runtime, LntWebModuleName, LntWebModuleLoad, NULL);
@@ -839,6 +864,7 @@ Open(JSRuntime **Runtime, const char *Library, size_t LibraryLength, const char 
     JS_SetPropertyStr(Context, Native, "encodeText", JS_NewCFunction(Context, NativeEncodeText, "encodeText", 1));
     JS_SetPropertyStr(Context, Native, "decodeText", JS_NewCFunction(Context, NativeDecodeText, "decodeText", 2));
     JS_SetPropertyStr(Context, Native, "fetch", JS_NewCFunction(Context, NativeFetch, "fetch", 1));
+    JS_SetPropertyStr(Context, Native, "stylesheet", JS_NewCFunction(Context, NativeStylesheet, "stylesheet", 2));
     JS_SetPropertyStr(Context, Native, "fetchAhead", JS_NewCFunction(Context, NativeNothing, "fetchAhead", 0));
     JS_SetPropertyStr(Context, Native, "evalScript", JS_NewCFunction(Context, NativeEvalScript, "evalScript", 2));
     JS_SetPropertyStr(Context, Native, "evalModule", JS_NewCFunction(Context, NativeEvalModule, "evalModule", 2));
@@ -3389,6 +3415,24 @@ TestImportMaps(const char *Library, size_t LibraryLength, const char *Bootstrap,
 }
 
 static void
+TestSheetLinks(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char Page[] =
+        "<!DOCTYPE html><html><head><link rel='stylesheet' data-href='/theme.css'><link rel='stylesheet' href=''>"
+        "<link rel='stylesheet' href='/page.css'></head><body><p id='text'>Text</p></body></html>";
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char *Value;
+
+    LoadPage(Runtime, Context, Page, "https://portal.example/start", true);
+    Value = Query(Context, "getComputedStyle(document.getElementById('text')).display");
+    CHECK(strcmp(Value, "block") == 0, "a paragraph is displayed as %s", Value);
+    free(Value);
+    CHECK(strcmp(Loads, "~/page.css =https://portal.example/page.css ") == 0, "the page loaded %s", Loads);
+    Close(Runtime, Context);
+}
+
+static void
 TestDataScripts(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
     static const char Page[] =
@@ -3975,6 +4019,7 @@ main(int argc, char **argv)
     TestAddedRules(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestInsertedScripts(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestImportMaps(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestSheetLinks(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestDataScripts(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestScriptEvents(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestObservers(Library, LibraryLength, Bootstrap, BootstrapLength);
