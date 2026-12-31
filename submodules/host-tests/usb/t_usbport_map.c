@@ -28,9 +28,9 @@ enum { AtOnce, Later, Never };
 /* What it maps the pages to */
 enum { SamePage, Contiguous, Scattered, Patterns };
 
-static PUSBPORT_DEVICE_EXTENSION Extension = &Controller.Extension;
-static USBPORT_DEVICE_HANDLE Device;
-static USBPORT_PIPE_HANDLE Pipe;
+static PUSBPORT_CONTROLLER Extension = &Controller.Extension;
+static USBPORT_DEVICE Device;
+static USBPORT_PIPE Pipe;
 static PUSBPORT_ENDPOINT Endpoint;
 static USBPORT_IRP_TABLE ActiveTable, PendingTable;
 static REQUEST Requests[8];
@@ -214,7 +214,7 @@ static VOID Stop(VOID)
         return;
     USBPORT_FreeReusableTransfer(Endpoint);
     USBPORT_FreeKeptBuffers(&Fdo, TRUE);
-    USBPORT_FreeCommonBuffer(&Fdo, Endpoint->HeaderBuffer);
+    USBPORT_FreeCommonBuffer(&Fdo, Endpoint->DmaBlock);
     Endpoint = NULL;
     BlockCount = 0;
 }
@@ -278,7 +278,7 @@ static VOID Queue(ULONG Number, ULONG Offset, ULONG Length, BOOLEAN Read, BOOLEA
     if (USBPORT_AllocateTransfer(&Fdo, &Request->Urb, &Device, NULL, &Request->Event) != USBD_STATUS_SUCCESS)
         HostFail("no transfer");
     Request->Transfer = Transfer->hca.Reserved8[0];
-    InterlockedIncrement(&Device.DeviceHandleLock);
+    InterlockedIncrement(&Device.DeviceUsers);
     USBPORT_QueueTransferUrb(&Request->Urb);
 }
 
@@ -294,8 +294,8 @@ static VOID Complete(ULONG Index, USBD_STATUS Status, ULONG Length)
 
 static VOID Flush(VOID)
 {
-    KeRemoveQueueDpc(&Extension->TransferFlushDpc);
-    USBPORT_FlushDoneTransfers(&Fdo);
+    KeRemoveQueueDpc(&Extension->FlushDpc);
+    USBPORT_EndDoneTransfers(&Fdo);
 }
 
 /* The controller gets one transfer after the other */
@@ -313,9 +313,9 @@ static VOID FinishAll(ULONG First, ULONG Length)
 
 static VOID CheckIdle(ULONG Active, const char *Name)
 {
-    HOST_CHECK_MSG(!Device.DeviceHandleLock && !Extension->MapTransferBusy && !Extension->MapTransferCallbackState &&
-                   IsListEmpty(&Extension->MapTransferList) && IsListEmpty(&Endpoint->MappingTransferList) && Taken == Active,
-                   "%s: %d holds of the device, busy %d, state %d, %u map registers", Name, (int)Device.DeviceHandleLock,
+    HOST_CHECK_MSG(!Device.DeviceUsers && !Extension->MapTransferBusy && !Extension->MapTransferCallbackState &&
+                   IsListEmpty(&Extension->MapTransferList) && IsListEmpty(&Endpoint->MappingTransfers) && Taken == Active,
+                   "%s: %d holds of the device, busy %d, state %d, %u map registers", Name, (int)Device.DeviceUsers,
                    (int)Extension->MapTransferBusy, (int)Extension->MapTransferCallbackState, (unsigned)Taken);
 }
 
@@ -353,14 +353,14 @@ static VOID TestElements(VOID)
         HOST_CHECK(!Transfer->BounceBuffer == !High);
         if (Mode == Later)
         {
-            HOST_CHECK_MSG(!Submitted && !(Transfer->Flags & TRANSFER_FLAG_DMA_MAPPED), "%s: sent before it is mapped", Name);
+            HOST_CHECK_MSG(!Submitted && !(Transfer->Flags & USBPORT_TRANSFER_MAPPED), "%s: sent before it is mapped", Name);
             HOST_CHECK(RunChannel());
         }
         sprintf(Expect, "ask0:%u send ", High ? 0 : (unsigned)Pages);
         CHECK_CALLS(Expect, Name);
         HOST_CHECK_MSG(Submitted == 1 && Lists[0] == &Transfer->SgList && Transfer->MapRegisterBase == REGISTERS, "%s: sent %u times", Name,
                        (unsigned)Submitted);
-        HOST_CHECK(Transfer->Flags & TRANSFER_FLAG_DMA_MAPPED && (High || Mapped == Lengths[l]) && (!High || !MapCount));
+        HOST_CHECK(Transfer->Flags & USBPORT_TRANSFER_MAPPED && (High || Mapped == Lengths[l]) && (!High || !MapCount));
         HOST_CHECK(Lists[0]->MappedSystemVa == (High ? (PVOID)Transfer->BounceBuffer->VirtualAddress : Memory + Offsets[o]));
         for (i = 0, Sum = 0; i < Lists[0]->SgElementCount; i++)
         {
@@ -428,7 +428,7 @@ static VOID TestOneAtATime(VOID)
         for (i = 0; i < 5; i++)
             Queue(i, 0, 100, TRUE, FALSE);
         CHECK_CALLS("ask0:1 ", "five requests");
-        HOST_CHECK(Extension->MapTransferBusy && CountList(&Extension->MapTransferList) == 4 && Device.DeviceHandleLock == 5);
+        HOST_CHECK(Extension->MapTransferBusy && CountList(&Extension->MapTransferList) == 4 && Device.DeviceUsers == 5);
 
         /* The answer to the first one brings the next one, that can be answered at once */
         Answer = Round ? AtOnce : Later;
@@ -461,7 +461,7 @@ static VOID TestCancelled(VOID)
     Answer = Later;
     Pattern = Contiguous;
     Queue(0, 0, 1500, TRUE, FALSE);
-    InterlockedOr((PLONG)&Requests[0].Transfer->Flags, TRANSFER_FLAG_CANCELED);
+    InterlockedOr((PLONG)&Requests[0].Transfer->Flags, USBPORT_TRANSFER_CANCELLED);
     HOST_CHECK(RunChannel());
     for (Link = Endpoint->TransferList.Flink; Link != &Endpoint->TransferList; Link = Link->Flink)
         HOST_CHECK_MSG(FALSE, "a part of a cancelled request is queued");
@@ -479,7 +479,7 @@ static VOID TestCancelled(VOID)
     Answer = AtOnce;
     Queue(1, 0, 100, TRUE, FALSE);
     RemoveEntryList(&Requests[1].Transfer->TransferLink);
-    InsertTailList(&Endpoint->CancelList, &Requests[1].Transfer->TransferLink);
+    InsertTailList(&Endpoint->CancelledTransfers, &Requests[1].Transfer->TransferLink);
     HOST_CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL);
     USBPORT_FlushCancelList(Endpoint);
     HOST_CHECK(Requests[1].Ended == 1 && Requests[1].Urb.UrbHeader.Status == USBD_STATUS_CANCELED);
@@ -505,7 +505,7 @@ static VOID CloseOnRelease(PKSPIN_LOCK Lock)
 {
     pthread_t Thread;
 
-    if (Lock != &Endpoint->EndpointSpinLock)
+    if (Lock != &Endpoint->EndpointLock)
         return;
     ReleaseHook = NULL;
     if (pthread_create(&Thread, NULL, CloseThePipe, NULL) || pthread_join(Thread, NULL))
@@ -520,14 +520,14 @@ static VOID TestClosedPipe(VOID)
     Start(USB_MINIPORT_VERSION_EHCI, USB_ENDPOINT_TYPE_BULK, 64, 512);
     Answer = Later;
     Queue(0, 0, 1500, TRUE, FALSE);
-    InterlockedOr((PLONG)&Requests[0].Transfer->Flags, TRANSFER_FLAG_CANCELED);
+    InterlockedOr((PLONG)&Requests[0].Transfer->Flags, USBPORT_TRANSFER_CANCELLED);
     ReleaseHook = CloseOnRelease;
     HOST_CHECK(RunChannel());
     HOST_CHECK(!ReleaseHook);
     for (i = 0; i < 3; i++)
         USBPORT_WorkerThreadHandler(&Fdo);
     USBPORT_FreeKeptBuffers(&Fdo, TRUE);
-    HOST_CHECK_MSG(IsListEmpty(&Extension->EndpointList) && !PoolBlocks && !Device.DeviceHandleLock, "%d blocks are left", (int)PoolBlocks);
+    HOST_CHECK_MSG(IsListEmpty(&Extension->EndpointList) && !PoolBlocks && !Device.DeviceUsers, "%d blocks are left", (int)PoolBlocks);
     Endpoint = NULL;
     BlockCount = 0;
 }

@@ -9,26 +9,30 @@
 
 typedef USBD_STATUS *PUSBD_STATUS;
 
-typedef struct _USBPORT_PIPE_HANDLE USBPORT_PIPE_HANDLE, *PUSBPORT_PIPE_HANDLE;
-typedef struct _USBPORT_DEVICE_HANDLE USBPORT_DEVICE_HANDLE, *PUSBPORT_DEVICE_HANDLE;
+/* The objects that point to each other */
+typedef struct _USBPORT_ROOT_HUB USBPORT_ROOT_HUB, *PUSBPORT_ROOT_HUB;
+typedef struct _USBPORT_DEVICE USBPORT_DEVICE, *PUSBPORT_DEVICE;
+typedef struct _USBPORT_PIPE USBPORT_PIPE, *PUSBPORT_PIPE;
 typedef struct _USBPORT_ENDPOINT USBPORT_ENDPOINT, *PUSBPORT_ENDPOINT;
 typedef struct _USBPORT_TRANSFER USBPORT_TRANSFER, *PUSBPORT_TRANSFER;
-typedef struct _USBPORT_RHDEVICE_EXTENSION USBPORT_RHDEVICE_EXTENSION, *PUSBPORT_RHDEVICE_EXTENSION;
 typedef struct _USBPORT_DUMP_CONTEXT USBPORT_DUMP_CONTEXT, *PUSBPORT_DUMP_CONTEXT;
-typedef struct _USB2_HC_EXTENSION *PUSB2_HC_EXTENSION;
-typedef struct _USB2_TT_EXTENSION *PUSB2_TT_EXTENSION;
+
+/* ttbudget.h: the time on the buses behind a USB 2.0 controller and its translators */
 typedef struct _USB2_TT *PUSB2_TT;
 typedef struct _USB2_TT_ENDPOINT *PUSB2_TT_ENDPOINT;
+typedef struct _USB2_TT_EXTENSION *PUSB2_TT_EXTENSION;
+typedef struct _USB2_HC_EXTENSION *PUSB2_HC_EXTENSION;
 
-typedef struct _USBPORT_COMMON_BUFFER_HEADER
+/* Memory that the controller reads and writes. The structure is at the end of its block */
+typedef struct _USBPORT_DMA_BLOCK
 {
-    ULONG Length; /* of the whole block, the header is at its end */
-    LIST_ENTRY KeptLink;
-    PHYSICAL_ADDRESS LogicalAddress;
+    ULONG Length; /* of the whole block */
     SIZE_T BufferLength;
     ULONG_PTR VirtualAddress;
     ULONGLONG PhysicalAddress;
-} USBPORT_COMMON_BUFFER_HEADER, *PUSBPORT_COMMON_BUFFER_HEADER;
+    PHYSICAL_ADDRESS BusAddress; /* of the whole block, as the adapter wants it back */
+    LIST_ENTRY KeptLink;
+} USBPORT_DMA_BLOCK, *PUSBPORT_DMA_BLOCK;
 
 /* Common buffers without a user, the shortest one first */
 typedef struct _USBPORT_KEPT_BUFFERS
@@ -46,58 +50,61 @@ typedef struct _USBPORT_DOUBLE_BUFFER
     UCHAR Data[ANYSIZE_ARRAY];
 } USBPORT_DOUBLE_BUFFER, *PUSBPORT_DOUBLE_BUFFER;
 
-struct _USBPORT_PIPE_HANDLE
+/* A pipe is what a driver gets for an endpoint of its device. The streams of a bulk endpoint are pipes of their own */
+struct _USBPORT_PIPE
 {
-    ULONG Flags;
-    ULONG PipeFlags;
+    PUSBPORT_ENDPOINT Endpoint;
+    ULONG Flags;     /* USBPORT_PIPE_* */
+    ULONG PipeFlags; /* USBD_PF_*, from the driver */
+    LIST_ENTRY PipeLink;
     USB_ENDPOINT_DESCRIPTOR EndpointDescriptor;
-    UCHAR Padded;
+
     BOOLEAN SsCompanionValid;
     UCHAR SsCompanionMaxBurst;
     UCHAR SsCompanionAttributes;
     USHORT SsCompanionBytesPerInterval;
-    PUSBPORT_ENDPOINT Endpoint;
-    ULONG StreamId;
+
+    PUSBPORT_PIPE BasePipe;
     ULONG StreamCount;
-    PUSBPORT_PIPE_HANDLE BasePipe;
     LIST_ENTRY StreamList;
+    ULONG StreamId;
     LIST_ENTRY StreamLink;
-    LIST_ENTRY PipeLink;
 };
 
-typedef struct _USBPORT_INTERFACE_HANDLE
+typedef struct _USBPORT_INTERFACE
 {
     LIST_ENTRY InterfaceLink;
-    BOOLEAN HasAlternates;
-    UCHAR Pad1[3];
     USB_INTERFACE_DESCRIPTOR InterfaceDescriptor;
-    UCHAR Pad2[3];
-    USBPORT_PIPE_HANDLE PipeHandle[1];
-} USBPORT_INTERFACE_HANDLE, *PUSBPORT_INTERFACE_HANDLE;
+    BOOLEAN HasAlternates;
+    USBPORT_PIPE PipeHandle[ANYSIZE_ARRAY];
+} USBPORT_INTERFACE, *PUSBPORT_INTERFACE;
 
-typedef struct _USBPORT_CONFIGURATION_HANDLE
+typedef struct _USBPORT_CONFIGURATION
 {
-    PUSB_CONFIGURATION_DESCRIPTOR ConfigurationDescriptor;
     LIST_ENTRY InterfaceHandleList;
-} USBPORT_CONFIGURATION_HANDLE, *PUSBPORT_CONFIGURATION_HANDLE;
+    PUSB_CONFIGURATION_DESCRIPTOR ConfigurationDescriptor;
+} USBPORT_CONFIGURATION, *PUSBPORT_CONFIGURATION;
 
-struct _USBPORT_DEVICE_HANDLE
+struct _USBPORT_DEVICE
 {
-    ULONG Flags;
-    USHORT DeviceAddress;
-    USHORT PortNumber;
-    USBPORT_PIPE_HANDLE PipeHandle;
-    ULONG DeviceSpeed;
+    LIST_ENTRY DeviceLink;
+    ULONG Flags;      /* USBPORT_DEVICE_* */
+    LONG DeviceUsers; /* the end of the device waits for them */
     BOOL IsRootHub;
-    LIST_ENTRY PipeHandleList;
-    PUSBPORT_CONFIGURATION_HANDLE ConfigHandle;
-    PUSBPORT_DEVICE_HANDLE HubDeviceHandle;
+    ULONG DeviceSpeed;
     USB_DEVICE_DESCRIPTOR DeviceDescriptor;
-    LIST_ENTRY DeviceHandleLink;
-    LONG DeviceHandleLock;
-    ULONG TtCount;
+
+    /* Where it is. The translators are those of a hub, TtExtension is the one the device is behind */
+    PUSBPORT_DEVICE ParentHub;
+    USHORT PortNumber;
+    USHORT DeviceAddress;
     PUSB2_TT_EXTENSION TtExtension;
+    ULONG TtCount;
     LIST_ENTRY TtList;
+
+    PUSBPORT_CONFIGURATION Configured;
+    LIST_ENTRY OpenPipes;
+    USBPORT_PIPE PipeHandle; /* of endpoint 0 */
 
     UCHAR SsU1ExitLatency;
     USHORT SsU2ExitLatency;
@@ -109,82 +116,93 @@ struct _USBPORT_DEVICE_HANDLE
 /* The miniport's part follows this structure, for a USB 2.0 miniport the USB2_TT_ENDPOINT comes after that */
 struct _USBPORT_ENDPOINT
 {
-    ULONG Flags;
     PDEVICE_OBJECT FdoDevice;
-    PUSBPORT_COMMON_BUFFER_HEADER HeaderBuffer;
-    PUSBPORT_DEVICE_HANDLE DeviceHandle;
-    PUSB2_TT_EXTENSION TtExtension;
-    PUSB2_TT_ENDPOINT TtEndpoint;
+    ULONG Flags;          /* USBPORT_ENDPOINT_* */
+    ULONG EndpointWorker; /* 0 for the endpoints of a root hub */
     USBPORT_ENDPOINT_PROPERTIES EndpointProperties;
-    ULONG EndpointWorker;
-    ULONG FrameNumber;
-    ULONG NextIsoFrame; /* behind the last isochronous transfer, guarded by EndpointSpinLock */
+    PUSB2_TT_ENDPOINT TtEndpoint;
+    PUSB2_TT_EXTENSION TtExtension;
+    PUSBPORT_DEVICE DeviceHandle;
+    PUSBPORT_DMA_BLOCK DmaBlock;
 
-    KSPIN_LOCK EndpointSpinLock;
-    KIRQL EndpointOldIrql;
-    KIRQL EndpointStateOldIrql;
-    UCHAR Padded[2];
+    /* EndpointLock is held with LockIrql. Whoever brings one of the counters up from its lowest value works on the endpoint */
+    KSPIN_LOCK EndpointLock;
+    KIRQL LockIrql;
     LONG LockCounter;
     LONG FlushPendingLock;
     LONG TimeoutPin;
 
-    ULONG StateLast;
+    /* StateNext counts from FrameNumber on */
+    KSPIN_LOCK StateLock;
     ULONG StateNext;
-    LIST_ENTRY StateChangeLink;
-    KSPIN_LOCK StateChangeSpinLock;
+    ULONG StateLast;
+    ULONG FrameNumber;
+    LIST_ENTRY StateLink;
 
-    LIST_ENTRY PendingTransferList;
-    LIST_ENTRY MappingTransferList; /* MappingLink, from PendingTransferList until it is mapped */
+    /* Transfers in the order they go through. All but the first list are guarded by EndpointLock */
+    LIST_ENTRY WaitingTransfers;
+    LIST_ENTRY MappingTransfers; /* MappingLink, from WaitingTransfers until it is mapped */
     LIST_ENTRY TransferList;
-    LIST_ENTRY CancelList;
-    LIST_ENTRY AbortList;
-    PUSBPORT_TRANSFER ReusableTransfer; /* guarded by EndpointSpinLock */
+    LIST_ENTRY CancelledTransfers;
+    LIST_ENTRY AbortIrps;
+    ULONG NextIsoFrame; /* behind the last isochronous transfer */
+    PUSBPORT_TRANSFER ReusableTransfer;
 
+    /* The lists of the controller that the endpoint can be on */
     LIST_ENTRY EndpointLink;
-    LIST_ENTRY WorkerLink;
-    LIST_ENTRY CloseLink;
-    LIST_ENTRY DispatchLink;
+    LIST_ENTRY ClosedLink;
+    LIST_ENTRY VisitLink;
+    LIST_ENTRY ServedLink;
     LIST_ENTRY FlushLink;
-    LIST_ENTRY FlushControllerLink;
-    LIST_ENTRY TtLink;
+    LIST_ENTRY FlushAllLink;
     LIST_ENTRY TimeoutLink;
+    LIST_ENTRY TtLink;
     LIST_ENTRY TtClearLink;
-    PUSBPORT_DEVICE_HANDLE TtClearHub; /* held while TtClearLink is on the list */
+    PUSBPORT_DEVICE TtClearHub; /* held while TtClearLink is on the list */
 };
 
 struct _USBPORT_TRANSFER
 {
-    ULONG Flags;
-    PIRP Irp;
-    PURB Urb;
-    PRKEVENT Event;
-    PVOID MiniportTransfer;
-    SIZE_T PortTransferLength; /* without the miniport's part */
-    SIZE_T FullTransferLength;
+    /* The request */
     PUSBPORT_ENDPOINT Endpoint;
     PDEVICE_OBJECT FdoDevice;
-    USBPORT_TRANSFER_PARAMETERS TransferParameters;
-    PMDL TransferBufferMDL; /* the client's buffer */
-    PUSBPORT_COMMON_BUFFER_HEADER BounceBuffer; /* what the controller gets in place of it, or NULL */
-    PMDL BounceMdl;
-    LIST_ENTRY DoubleBufferList;
+    PURB Urb;
+    PIRP Irp;
+    PRKEVENT Event;
     ULONG Direction;
-    LIST_ENTRY TransferLink;
-    USBD_STATUS USBDStatus;
-    ULONG CompletedTransferLen;
-    ULONG NumberOfMapRegisters;
-    PVOID MapRegisterBase;
     ULONG TimeOut;
-    LARGE_INTEGER Time;
-    PUSBPORT_TRANSFER ParentTransfer;
-    KSPIN_LOCK TransferSpinLock;
-    LIST_ENTRY SplitTransfersList; /* SplitLink of the parts of a parent transfer */
-    LIST_ENTRY SplitLink;
     ULONG Period;
+    LARGE_INTEGER Time;
+
+    /* The block has three parts: this structure, that of the miniport, and the isochronous packets */
+    SIZE_T PortTransferLength; /* without the miniport's part */
+    SIZE_T FullTransferLength;
+    PVOID MiniportTransfer;
+    USBPORT_TRANSFER_PARAMETERS TransferParameters;
     PUSBPORT_ISO_BLOCK IsoBlockPtr;
     ULONG LatePackets; /* those at the start of the request that are not in the block any more */
-    LIST_ENTRY MappingLink; /* MappingTransferList, guarded by EndpointSpinLock */
+
+    /* Its progress */
+    ULONG Flags; /* USBPORT_TRANSFER_* */
+    USBD_STATUS USBDStatus;
+    ULONG MovedLength;
+    LIST_ENTRY MappingLink; /* MappingTransfers */
+    LIST_ENTRY TransferLink;
     LIST_ENTRY DoneLink; /* DoneTransferList, while TransferLink is still on TransferList */
+
+    /* A transfer that is too long for the miniport goes in parts */
+    KSPIN_LOCK TransferSpinLock;
+    PUSBPORT_TRANSFER ParentTransfer;
+    LIST_ENTRY SplitTransfersList;
+    LIST_ENTRY SplitLink;
+
+    /* The data */
+    PMDL TransferBufferMDL; /* the client's buffer */
+    PMDL BounceMdl;
+    PUSBPORT_DMA_BLOCK BounceBuffer; /* what the controller gets in place of it, or NULL */
+    LIST_ENTRY DoubleBufferList;
+    PVOID MapRegisterBase;
+    ULONG NumberOfMapRegisters;
     PVOID DumpContext;
     USBPORT_SCATTER_GATHER_LIST SgList; /* the last member, its length varies */
 };
@@ -233,18 +251,15 @@ typedef struct _USBPORT_ASYNC_CALLBACKS
     KEVENT Ended;
 } USBPORT_ASYNC_CALLBACKS, *PUSBPORT_ASYNC_CALLBACKS;
 
-/* CallbackContext is the start of the miniport's context, the rest follows the structure */
-typedef struct _USBPORT_ASYNC_CALLBACK_DATA
+/* A call of the miniport that a timer makes. Its context begins at CallbackContext and goes on behind the structure */
+typedef struct _USBPORT_DELAYED_CALL
 {
-    ULONG Reserved;
+    KDPC DelayDpc;
+    KTIMER DelayTimer;
     PDEVICE_OBJECT FdoDevice;
-    KTIMER AsyncTimer;
-    KDPC AsyncTimerDpc;
     ASYNC_TIMER_CALLBACK *CallbackFunction;
-    ULONG CallbackContext;
-} USBPORT_ASYNC_CALLBACK_DATA, *PUSBPORT_ASYNC_CALLBACK_DATA;
-
-C_ASSERT(sizeof(USBPORT_ASYNC_CALLBACK_DATA) == 4 * sizeof(PVOID) + sizeof(KTIMER) + sizeof(KDPC));
+    ULONG_PTR CallbackContext;
+} USBPORT_DELAYED_CALL, *PUSBPORT_DELAYED_CALL;
 
 typedef struct _USBPORT_ROOT_HUB_CALLBACK_DATA
 {
@@ -257,18 +272,19 @@ typedef struct _USBPORT_ROOT_HUB_CALLBACK_DATA
     ULONGLONG Timestamp;
 } USBPORT_ROOT_HUB_CALLBACK_DATA, *PUSBPORT_ROOT_HUB_CALLBACK_DATA;
 
-typedef struct _USBPORT_COMMON_DEVICE_EXTENSION
+/* What the extensions of controllers and root hubs begin with */
+typedef struct _USBPORT_PNP_OBJECT
 {
+    ULONG IsPDO; /* a root hub */
+    ULONG PnpStateFlags; /* USBPORT_PNP_* */
     PDEVICE_OBJECT SelfDevice;
-    PDEVICE_OBJECT LowerPdoDevice;
     PDEVICE_OBJECT LowerDevice;
-    ULONG IsPDO;
-    UNICODE_STRING SymbolicLinkName;
-    BOOL IsInterfaceEnabled;
+    PDEVICE_OBJECT LowerPdoDevice;
     DEVICE_POWER_STATE DevicePowerState;
-    ULONG PnpStateFlags;
     LONG PagingPathCount; /* of files that are written while the system goes down */
-} USBPORT_COMMON_DEVICE_EXTENSION, *PUSBPORT_COMMON_DEVICE_EXTENSION;
+    BOOL IsInterfaceEnabled;
+    UNICODE_STRING SymbolicLinkName;
+} USBPORT_PNP_OBJECT, *PUSBPORT_PNP_OBJECT;
 
 typedef struct _USBPORT_AUX_EXTENSION
 {
@@ -282,159 +298,160 @@ typedef struct _USBPORT_AUX_EXTENSION
 } USBPORT_AUX_EXTENSION;
 
 /* The miniport's extension follows this structure and is aligned like a pool block */
-typedef struct DECLSPEC_ALIGN(MEMORY_ALLOCATION_ALIGNMENT) _USBPORT_DEVICE_EXTENSION
+typedef struct DECLSPEC_ALIGN(MEMORY_ALLOCATION_ALIGNMENT) _USBPORT_CONTROLLER
 {
-    USBPORT_COMMON_DEVICE_EXTENSION CommonExtension;
-    ULONG Flags;
-    PDEVICE_OBJECT RootHubPdo;
-    PUSBPORT_RHDEVICE_EXTENSION RootHubPdoExtension;
-    PUSBPORT_ROOT_HUB_CALLBACK_DATA RootHubCallbackData;
-    KSPIN_LOCK RootHubCallbackSpinLock;
-    KSPIN_LOCK RootHubSpinLock; /* held while the miniport works on the ports of the root hub */
+    USBPORT_PNP_OBJECT CommonExtension;
+    ULONG Flags; /* USBPORT_HC_* */
+    LIST_ENTRY ControllerLink;
     ULONG FdoNameNumber;
     UNICODE_STRING DosDeviceSymbolicName;
-    LIST_ENTRY ControllerLink;
-
-    ULONG MiniPortFlags;
-    PVOID MiniPortExt;
-    PUSBPORT_MINIPORT_INTERFACE MiniPortInterface;
-    USBPORT_RESOURCES UsbPortResources;
-    BOOLEAN IsRegisterSpaceMapped;
     BOOLEAN HasFailed; /* it did not start again after a suspend */
-    INTERFACE_TYPE BusInterfaceType;
-    PUSBPORT_COMMON_BUFFER_HEADER MiniPortCommonBuffer;
-    KSPIN_LOCK MiniportSpinLock;
-    USBPORT_ASYNC_CALLBACKS AsyncCallbacks;
 
+    /* The device on the PCI bus */
     BUS_INTERFACE_STANDARD BusInterface;
-    USHORT VendorID;
-    USHORT DeviceID;
-    UCHAR RevisionID;
-    UCHAR ProgIf;
-    UCHAR SubClass;
-    UCHAR BaseClass;
-
-    PDMA_ADAPTER DmaAdapter;
-    ULONG NumberMapRegs;
-    USBPORT_KEPT_BUFFERS KeptBuffers[2];
-    KSPIN_LOCK KeptBufferSpinLock;
-
-    PKINTERRUPT InterruptObject;
-    PIO_INTERRUPT_MESSAGE_INFO InterruptMessageInfo;
-    BOOLEAN MessageInterruptsEnabled;
-    KDPC IsrDpc;
-    LONG IsrDpcCounter;
-    LONG IsrDpcHandlerCounter; /* 0 while somebody handles or excludes state changes */
-    KEVENT IsrDpcRundownEvent;
-    volatile LONG IsrDpcRundownState;
-    KSPIN_LOCK MiniportInterruptsSpinLock;
-    KTIMER TimerSoftInterrupt;
-    KDPC SoftInterruptDpc;
-
-    ULONG PeriodicEndpoints;
-    ULONG PassiveCalls; /* of the miniport without MiniportSpinLock, guarded by EndpointListSpinLock */
-    LIST_ENTRY EndpointList;
-    KSPIN_LOCK EndpointListSpinLock;
-    LIST_ENTRY EpStateChangeList;
-    KSPIN_LOCK EpStateChangeSpinLock;
-    LIST_ENTRY EndpointClosedList;
-    KSPIN_LOCK EndpointClosedSpinLock;
-    LIST_ENTRY WorkerList; /* guarded by EndpointListSpinLock */
-
-    LONG TransferCounter; /* the number of the last transfer */
-    LIST_ENTRY MapTransferList;
-    KSPIN_LOCK MapTransferSpinLock;
-    volatile LONG MapTransferBusy;
-    volatile LONG MapTransferCallbackState;
-    KDPC MapTransferDpc;
-    LIST_ENTRY DoneTransferList;
-    KSPIN_LOCK DoneTransferSpinLock;
-    BOOLEAN DoneTransferFlushActive;
-    KDPC TransferFlushDpc;
-    KSPIN_LOCK FlushTransferSpinLock;
-    KSPIN_LOCK FlushPendingTransferSpinLock;
-    BOOLEAN PendingTransfersStopped; /* guarded by FlushPendingTransferSpinLock */
-
-    ULONG TimerValue; /* in ms */
-    ULONG TimerFlags;
-    KTIMER TimerObject;
-    KDPC TimerDpc;
-    KSPIN_LOCK TimerFlagsSpinLock;
-
-    HANDLE WorkerThreadHandle;
-    KEVENT WorkerThreadEvent;
-
-    ULONG UsbAddressBitMap[4];
-    LIST_ENTRY DeviceHandleList;
-    KSPIN_LOCK DeviceHandleSpinLock;
-    KSEMAPHORE DeviceSemaphore;
-
-    DEVICE_CAPABILITIES Capabilities;
+    INTERFACE_TYPE BusInterfaceType;
     ULONG BusNumber;
     ULONG PciDeviceNumber;
     ULONG PciFunctionNumber;
-    ULONG TotalBusBandwidth;
+    UCHAR BaseClass;
+    UCHAR SubClass;
+    UCHAR ProgIf;
+    UCHAR RevisionID;
+    USHORT DeviceID;
+    USHORT VendorID;
+    DEVICE_CAPABILITIES Capabilities;
+    USBPORT_RESOURCES HcResources;
+    BOOLEAN IsRegisterSpaceMapped;
 
-    ULONGLONG IdleTime; /* the interrupt time of the idle request */
-    IO_CSQ IdleIoCsq;
-    KSPIN_LOCK IdleIoCsqSpinLock;
-    LIST_ENTRY IdleIrpList;
-    LONG IdleLockCounter;
+    /* Its miniport */
+    PUSBPORT_MINIPORT_INTERFACE MiniPortInterface;
+    PVOID MiniPortExt;
+    ULONG MiniPortFlags; /* USBPORT_MPFLAG_* */
+    ULONG PassiveCalls;  /* of the miniport without MiniportSpinLock, guarded by EndpointListLock */
+    KSPIN_LOCK MiniportSpinLock;
+    PUSBPORT_DMA_BLOCK MiniPortCommonBuffer;
+    USBPORT_ASYNC_CALLBACKS AsyncCallbacks;
 
-    PUSBPORT_IRP_TABLE PendingIrpTable;
-    PUSBPORT_IRP_TABLE ActiveIrpTable;
+    PUSBPORT_ROOT_HUB RootHubPdoExtension;
+    PDEVICE_OBJECT RootHubPdo;
+    KSPIN_LOCK RootHubSpinLock; /* held while the miniport works on the ports of the root hub */
+    KSPIN_LOCK RootHubCallbackSpinLock;
+    PUSBPORT_ROOT_HUB_CALLBACK_DATA RootHubCallbackData;
 
-    NTSTATUS PowerUpStatus; /* of the last D0 request that failed, until one succeeds */
-    LONG HibernationPathCount;
-    KSPIN_LOCK PowerWakeSpinLock;
-    volatile LONG HcWakeState;
-    PIRP HcWakeIrp;
-    KEVENT HcWakeDone;
-    BOOLEAN IsSystemWake; /* the request of the controller has ended because it woke up the system */
+    PDMA_ADAPTER DmaAdapter;
+    ULONG NumberMapRegs;
+    KSPIN_LOCK KeptBufferSpinLock;
+    USBPORT_KEPT_BUFFERS KeptBuffers[2];
+
+    /* The interrupt, and the timer that takes its place when the controller is polled */
+    PKINTERRUPT InterruptObject;
+    PIO_INTERRUPT_MESSAGE_INFO InterruptMessageInfo;
+    BOOLEAN MessageInterruptsEnabled;
+    KSPIN_LOCK InterruptSwitchLock;
+    KDPC IsrDpc;
+    LONG IsrDpcCounter;
+    LONG InterruptWorkCount; /* 0 while somebody handles or excludes state changes */
+    volatile LONG IsrDpcRundownState;
+    KEVENT IsrDpcRundownEvent;
+    KDPC SoftInterruptDpc;
+    KTIMER SoftInterruptTimer;
+
+    KDPC PollDpc;
+    KTIMER PollTimer;
+    ULONG TimerValue; /* in ms */
+    ULONG TimerFlags; /* USBPORT_TIMER_* */
+    KSPIN_LOCK TimerFlagsLock;
+
+    HANDLE WorkerThreadHandle;
+    KEVENT WorkerThreadEvent;
     KDPC WorkerRequestDpc;
-    KDPC HcWakeDpc;
 
+    /* The devices, guarded by DeviceListLock. DeviceSemaphore lets one at a time change its configuration */
+    KSPIN_LOCK DeviceListLock;
+    LIST_ENTRY DeviceList;
+    ULONG UsedAddresses[128 / 32];
+    KSEMAPHORE DeviceSemaphore;
+
+    /* The time on the bus: what is free of every frame, guarded by DeviceSemaphore */
+    ULONG TotalBusBandwidth;
+    ULONG Bandwidth[32];
     PUSB2_HC_EXTENSION Usb2Extension;
-    ULONG Bandwidth[32]; /* the free bus time of every frame, guarded by DeviceSemaphore */
     KSPIN_LOCK TtSpinLock;
     USBPORT_TT_CLEAR_QUEUE TtClear;
 
-    union
-    {
-#if !defined(_M_X64)
-        ULONG Padded[58];
-#endif
-        USBPORT_AUX_EXTENSION Aux;
-    };
-} USBPORT_DEVICE_EXTENSION, *PUSBPORT_DEVICE_EXTENSION;
+    KSPIN_LOCK EndpointListLock;
+    LIST_ENTRY EndpointList;
+    LIST_ENTRY VisitList; /* guarded by EndpointListLock */
+    ULONG PeriodicEndpoints;
+    KSPIN_LOCK ChangingEndpointsLock;
+    LIST_ENTRY ChangingEndpoints;
+    KSPIN_LOCK ClosedEndpointsLock;
+    LIST_ENTRY ClosedEndpoints;
 
-typedef struct _USBPORT_RH_DESCRIPTORS
-{
-    USB_DEVICE_DESCRIPTOR DeviceDescriptor;
-    USB_CONFIGURATION_DESCRIPTOR ConfigDescriptor;
-    USB_INTERFACE_DESCRIPTOR InterfaceDescriptor;
-    USB_ENDPOINT_DESCRIPTOR EndPointDescriptor;
-    USB_HUB_DESCRIPTOR Descriptor; /* the last member, its length varies with the ports */
-} USBPORT_RH_DESCRIPTORS, *PUSBPORT_RH_DESCRIPTORS;
+    /* The way of the transfers: started, mapped, done */
+    LONG TransferCounter; /* the number of the last transfer */
+    KSPIN_LOCK StartLock;
+    BOOLEAN PendingTransfersStopped; /* guarded by StartLock */
+    PUSBPORT_IRP_TABLE PendingIrpTable;
+    PUSBPORT_IRP_TABLE ActiveIrpTable;
+    KSPIN_LOCK MapTransferSpinLock;
+    LIST_ENTRY MapTransferList;
+    volatile LONG MapTransferBusy;
+    volatile LONG MapTransferCallbackState;
+    KDPC MapTransferDpc;
+    KSPIN_LOCK DoneTransferSpinLock;
+    LIST_ENTRY DoneTransferList;
+    BOOLEAN DoneTransferFlushActive;
+    KSPIN_LOCK FlushLock;
+    KDPC FlushDpc;
 
-struct _USBPORT_RHDEVICE_EXTENSION
+    /* The requests of a hub that has nothing to do */
+    IO_CSQ IdleQueue;
+    LIST_ENTRY IdleIrps;
+    KSPIN_LOCK IdleQueueLock;
+    LONG IdleLockCounter;
+    ULONGLONG IdleTime; /* the interrupt time of the idle request */
+
+    /* Sleep and wake */
+    NTSTATUS PowerUpStatus; /* of the last D0 request that failed, until one succeeds */
+    LONG HibernationPathCount;
+    KSPIN_LOCK PowerWakeSpinLock;
+    PIRP HcWakeIrp;
+    volatile LONG HcWakeState; /* USBPORT_HC_WAKE_* */
+    KEVENT HcWakeDone;
+    KDPC HcWakeDpc;
+    BOOLEAN IsSystemWake; /* the request of the controller has ended because it woke up the system */
+
+    USBPORT_AUX_EXTENSION Aux;
+} USBPORT_CONTROLLER, *PUSBPORT_CONTROLLER;
+
+/* A hub reads the three in the middle as one configuration, there is nothing between them */
+typedef struct _USBPORT_HUB_DESCRIPTORS
 {
-    USBPORT_COMMON_DEVICE_EXTENSION CommonExtension;
-    ULONG Flags;
+    USB_DEVICE_DESCRIPTOR Device;
+    USB_CONFIGURATION_DESCRIPTOR Configuration;
+    USB_INTERFACE_DESCRIPTOR Interface;
+    USB_ENDPOINT_DESCRIPTOR StatusChange;
+    USB_HUB_DESCRIPTOR Hub; /* the last member, its length varies with the ports */
+} USBPORT_HUB_DESCRIPTORS, *PUSBPORT_HUB_DESCRIPTORS;
+
+struct _USBPORT_ROOT_HUB
+{
+    USBPORT_PNP_OBJECT CommonExtension;
     PDEVICE_OBJECT FdoDevice;
-    USBPORT_DEVICE_HANDLE DeviceHandle;
-    PUSBPORT_RH_DESCRIPTORS RootHubDescriptors;
-    PUSBPORT_ENDPOINT Endpoint;
-    ULONG ConfigurationValue;
-    PUSBPORT_ROOT_HUB_CALLBACK_DATA RootHubCallbackData;
-    DEVICE_CAPABILITIES Capabilities;
     PIRP WakeIrp;
+    DEVICE_CAPABILITIES Capabilities;
+    PUSBPORT_HUB_DESCRIPTORS HubDescriptors;
+    ULONG ConfigurationValue;
+    PUSBPORT_ENDPOINT Endpoint; /* that tells of changes at the ports */
+    PUSBPORT_ROOT_HUB_CALLBACK_DATA RootHubCallbackData;
+    USBPORT_DEVICE DeviceHandle;
 };
 
 struct _USBPORT_DUMP_CONTEXT
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension;
-    PUSBPORT_DEVICE_HANDLE DeviceHandle;
+    PUSBPORT_CONTROLLER FdoExtension;
+    PUSBPORT_DEVICE DeviceHandle;
     PUSBPORT_ENDPOINT ControlEndpoint;
     PUSBPORT_ENDPOINT BulkInEndpoint;
     PUSBPORT_ENDPOINT BulkOutEndpoint;
@@ -471,9 +488,9 @@ USBPORT_IsKernelPointer(
 }
 
 FORCEINLINE
-PUSBPORT_RHDEVICE_EXTENSION
+PUSBPORT_ROOT_HUB
 USBPORT_GetRootHubExtension(
-    _In_opt_ PUSBPORT_DEVICE_EXTENSION FdoExtension)
+    _In_opt_ PUSBPORT_CONTROLLER FdoExtension)
 {
     if (!FdoExtension)
         return NULL;

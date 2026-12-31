@@ -53,7 +53,7 @@ USBPORT_GetBusTime(
 static
 ULONG
 USBPORT_GetLeavesPerBranch(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _In_ PUSBPORT_ENDPOINT_PROPERTIES Properties)
 {
     return RTL_NUMBER_OF(FdoExtension->Bandwidth) / Properties->Period;
@@ -64,7 +64,7 @@ USBPORT_AllocateBandwidth(
     _In_ PDEVICE_OBJECT FdoDevice,
     _In_ PUSBPORT_ENDPOINT Endpoint)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PUSBPORT_ENDPOINT_PROPERTIES Properties = &Endpoint->EndpointProperties;
     ULONG MostFree = 0;
     ULONG Leaves;
@@ -108,7 +108,7 @@ USBPORT_FreeBandwidth(
     _In_ PDEVICE_OBJECT FdoDevice,
     _In_ PUSBPORT_ENDPOINT Endpoint)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PUSBPORT_ENDPOINT_PROPERTIES Properties = &Endpoint->EndpointProperties;
     ULONG Leaves;
     ULONG Leaf;
@@ -124,7 +124,7 @@ USBPORT_FreeBandwidth(
 /* The bus time of the busiest frame. The part of a USB 1.1 frame that periodic pipes cannot get counts as used */
 ULONG
 USBPORT_GetConsumedBandwidth(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension)
+    _In_ PUSBPORT_CONTROLLER FdoExtension)
 {
     ULONG Total = FdoExtension->TotalBusBandwidth;
     ULONG Consumed = 0;

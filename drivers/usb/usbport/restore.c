@@ -18,10 +18,10 @@ NTSTATUS
 NTAPI
 USBPORT_RestoreDevice(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _Inout_ PUSBPORT_DEVICE_HANDLE OldDeviceHandle,
-    _Inout_ PUSBPORT_DEVICE_HANDLE NewDeviceHandle)
+    _Inout_ PUSBPORT_DEVICE OldDeviceHandle,
+    _Inout_ PUSBPORT_DEVICE NewDeviceHandle)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     BOOLEAN IsSameDevice;
 
     if (!USBPORT_HoldDeviceHandle(FdoDevice, NewDeviceHandle))
@@ -29,7 +29,7 @@ USBPORT_RestoreDevice(
 
     if (!USBPORT_RetireDevice(FdoDevice, OldDeviceHandle))
     {
-        InterlockedDecrement(&NewDeviceHandle->DeviceHandleLock);
+        InterlockedDecrement(&NewDeviceHandle->DeviceUsers);
         return STATUS_DEVICE_NOT_CONNECTED;
     }
 
@@ -41,11 +41,11 @@ USBPORT_RestoreDevice(
 
     if (IsSameDevice)
     {
-        NewDeviceHandle->ConfigHandle = OldDeviceHandle->ConfigHandle;
-        OldDeviceHandle->ConfigHandle = NULL;
+        NewDeviceHandle->Configured = OldDeviceHandle->Configured;
+        OldDeviceHandle->Configured = NULL;
         USBPORT_SelectConfigurationAgain(FdoDevice, NewDeviceHandle);
 
-        if (NewDeviceHandle->Flags & DEVICE_HANDLE_FLAG_USB2HUB)
+        if (NewDeviceHandle->Flags & USBPORT_DEVICE_USB2_HUB)
             USBPORT_MoveTts(FdoExtension, OldDeviceHandle, NewDeviceHandle);
 
         USBPORT_MovePipes(FdoDevice, OldDeviceHandle, NewDeviceHandle);
@@ -56,7 +56,7 @@ USBPORT_RestoreDevice(
 
     KeReleaseSemaphore(&FdoExtension->DeviceSemaphore, LOW_REALTIME_PRIORITY, 1, FALSE);
 
-    InterlockedDecrement(&NewDeviceHandle->DeviceHandleLock);
+    InterlockedDecrement(&NewDeviceHandle->DeviceUsers);
 
     return IsSameDevice ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
 }

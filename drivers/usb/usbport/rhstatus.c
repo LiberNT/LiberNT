@@ -17,7 +17,7 @@
 static
 BOOLEAN
 USBPORT_FindChanges(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _In_ ULONG NumberOfPorts,
     _Inout_ PUCHAR Changes,
     _Out_ PBOOLEAN IsChanged)
@@ -61,8 +61,8 @@ USBD_STATUS
 USBPORT_ReportChanges(
     _Inout_ PUSBPORT_TRANSFER Transfer)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = Transfer->FdoDevice->DeviceExtension;
-    ULONG NumberOfPorts = USBPORT_GetRootHubExtension(FdoExtension)->RootHubDescriptors->Descriptor.bNumberOfPorts;
+    PUSBPORT_CONTROLLER FdoExtension = Transfer->FdoDevice->DeviceExtension;
+    ULONG NumberOfPorts = USBPORT_GetRootHubExtension(FdoExtension)->HubDescriptors->Hub.bNumberOfPorts;
     ULONG MapLength = USBPORT_GetPortMapLength(NumberOfPorts);
     ULONG Length = Transfer->TransferParameters.TransferBufferLength;
     PUCHAR Changes = USBPORT_GetRootHubBuffer(Transfer);
@@ -84,14 +84,14 @@ USBPORT_ReportChanges(
 
     if (IsChanged)
     {
-        Transfer->CompletedTransferLen = MapLength;
+        Transfer->MovedLength = MapLength;
         return USBD_STATUS_SUCCESS;
     }
 
     /* The DPC of the miniport changes the same register. The miniport can report a change from in here */
-    KeAcquireSpinLock(&FdoExtension->MiniportInterruptsSpinLock, &OldIrql);
+    KeAcquireSpinLock(&FdoExtension->InterruptSwitchLock, &OldIrql);
     FdoExtension->MiniPortInterface->Packet.RH_EnableIrq(FdoExtension->MiniPortExt);
-    KeReleaseSpinLock(&FdoExtension->MiniportInterruptsSpinLock, OldIrql);
+    KeReleaseSpinLock(&FdoExtension->InterruptSwitchLock, OldIrql);
 
     return USBD_STATUS_PENDING;
 }
@@ -111,13 +111,13 @@ USBPORT_FindRootHubTransfer(
         Transfer = CONTAINING_RECORD(Entry, USBPORT_TRANSFER, TransferLink);
         Entry = Entry->Flink;
 
-        if (Transfer->Flags & TRANSFER_FLAG_COMPLETED)
+        if (Transfer->Flags & USBPORT_TRANSFER_COMPLETED)
             continue;
 
-        if (Transfer->Flags & (TRANSFER_FLAG_ABORTED | TRANSFER_FLAG_CANCELED))
+        if (Transfer->Flags & (USBPORT_TRANSFER_ABORTED | USBPORT_TRANSFER_CANCELLED))
         {
             RemoveEntryList(&Transfer->TransferLink);
-            InsertTailList(&Endpoint->CancelList, &Transfer->TransferLink);
+            InsertTailList(&Endpoint->CancelledTransfers, &Transfer->TransferLink);
         }
         else if (!FoundTransfer)
         {
@@ -128,13 +128,13 @@ USBPORT_FindRootHubTransfer(
     return FoundTransfer;
 }
 
-/* One request at a time, USBPORT_FlushDoneTransfers asks for a visit for the next one */
+/* One request at a time, USBPORT_EndDoneTransfers asks for a visit for the next one */
 VOID
 NTAPI
 USBPORT_RootHubEndpointWorker(
     _In_ PUSBPORT_ENDPOINT Endpoint)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = Endpoint->FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = Endpoint->FdoDevice->DeviceExtension;
     BOOLEAN IsControl = Endpoint->EndpointProperties.TransferType == USBPORT_TRANSFER_TYPE_CONTROL;
     USBD_STATUS Status = USBD_STATUS_PENDING;
     PUSBPORT_TRANSFER Transfer;
@@ -148,14 +148,14 @@ USBPORT_RootHubEndpointWorker(
         FdoExtension->MiniPortInterface->Packet.CheckController(FdoExtension->MiniPortExt);
     KeReleaseSpinLockFromDpcLevel(&FdoExtension->MiniportSpinLock);
 
-    KeAcquireSpinLockAtDpcLevel(&Endpoint->EndpointSpinLock);
+    KeAcquireSpinLockAtDpcLevel(&Endpoint->EndpointLock);
     Transfer = USBPORT_FindRootHubTransfer(Endpoint);
 
     /* Until the ports are read nobody else ends the request, as if the controller had it */
     if (Transfer)
-        InterlockedOr((PLONG)&Transfer->Flags, TRANSFER_FLAG_SUBMITED);
+        InterlockedOr((PLONG)&Transfer->Flags, USBPORT_TRANSFER_SUBMITTED);
 
-    KeReleaseSpinLockFromDpcLevel(&Endpoint->EndpointSpinLock);
+    KeReleaseSpinLockFromDpcLevel(&Endpoint->EndpointLock);
 
     if (Transfer && IsReachable)
         Status = IsControl ? USBPORT_DoRootHubRequest(Transfer) : USBPORT_ReportChanges(Transfer);
@@ -164,9 +164,9 @@ USBPORT_RootHubEndpointWorker(
 
     if (Transfer)
     {
-        KeAcquireSpinLockAtDpcLevel(&Endpoint->EndpointSpinLock);
+        KeAcquireSpinLockAtDpcLevel(&Endpoint->EndpointLock);
 
-        InterlockedAnd((PLONG)&Transfer->Flags, ~TRANSFER_FLAG_SUBMITED);
+        InterlockedAnd((PLONG)&Transfer->Flags, ~USBPORT_TRANSFER_SUBMITTED);
 
         /* A request that was given up meanwhile ends below */
         if (Status != USBD_STATUS_PENDING)
@@ -174,7 +174,7 @@ USBPORT_RootHubEndpointWorker(
         else
             USBPORT_FindRootHubTransfer(Endpoint);
 
-        KeReleaseSpinLockFromDpcLevel(&Endpoint->EndpointSpinLock);
+        KeReleaseSpinLockFromDpcLevel(&Endpoint->EndpointLock);
     }
 
     USBPORT_FlushCancelList(Endpoint);
@@ -189,13 +189,13 @@ NTAPI
 USBPORT_InvalidateRootHub(
     _In_ PVOID MiniPortExtension)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = (PUSBPORT_DEVICE_EXTENSION)MiniPortExtension - 1;
+    PUSBPORT_CONTROLLER FdoExtension = (PUSBPORT_CONTROLLER)MiniPortExtension - 1;
     PDEVICE_OBJECT FdoDevice = FdoExtension->CommonExtension.SelfDevice;
-    PUSBPORT_RHDEVICE_EXTENSION PdoExtension;
+    PUSBPORT_ROOT_HUB PdoExtension;
     KIRQL OldIrql;
 
-    if ((FdoExtension->Flags & USBPORT_FLAG_HC_SUSPEND) && (FdoExtension->Flags & USBPORT_FLAG_HC_WAKE_SUPPORT) &&
-        (FdoExtension->MiniPortFlags & USBPORT_MPFLAG_SUSPENDED) && (FdoExtension->TimerFlags & USBPORT_TMFLAG_WAKE))
+    if ((FdoExtension->Flags & USBPORT_HC_SUSPENDED) && (FdoExtension->Flags & USBPORT_HC_CAN_WAKE) &&
+        (FdoExtension->MiniPortFlags & USBPORT_MPFLAG_SUSPENDED) && (FdoExtension->TimerFlags & USBPORT_TIMER_WAKES))
     {
         USBPORT_HcQueueWakeDpc(FdoDevice);
         return 0;
@@ -204,13 +204,13 @@ USBPORT_InvalidateRootHub(
     FdoExtension->MiniPortInterface->Packet.RH_DisableIrq(FdoExtension->MiniPortExt);
 
     /* USBPORT_ClosePipe takes the endpoint away under this lock */
-    KeAcquireSpinLock(&FdoExtension->EndpointListSpinLock, &OldIrql);
+    KeAcquireSpinLock(&FdoExtension->EndpointListLock, &OldIrql);
 
     PdoExtension = USBPORT_GetRootHubExtension(FdoExtension);
     if (PdoExtension && PdoExtension->Endpoint)
         USBPORT_AddToWorkerList(FdoExtension, PdoExtension->Endpoint);
 
-    KeReleaseSpinLock(&FdoExtension->EndpointListSpinLock, OldIrql);
+    KeReleaseSpinLock(&FdoExtension->EndpointListLock, OldIrql);
 
     USBPORT_SignalWorkerThread(FdoDevice);
 

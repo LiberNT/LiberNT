@@ -25,19 +25,23 @@ host_c_test(NAME usb.hidusb_select_config SOURCE t_hidusb_select_config.c COMPON
 host_c_test(NAME usb.usbohci_split_halt SOURCE t_usbohci_split_halt.c COMPONENT usbohci)
 host_c_test(NAME usb.usbuhci_resume SOURCE t_usbuhci_resume.c COMPONENT usbuhci)
 host_c_test(NAME usb.usbport_layout SOURCE t_usbport_layout.c COMPONENT usbport)
-host_c_test(NAME usb.usbport_bandwidth SOURCE t_usbport_bandwidth.c COMPONENT usbport LIBS pthread)
-host_c_test(NAME usb.usbport_open_pipe SOURCE t_usbport_open_pipe.c COMPONENT usbport LIBS pthread)
+host_c_test(NAME usb.usbport_bandwidth SOURCE t_usbport_bandwidth.c COMPONENT usbport LIBS pthread
+            SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/drivers/usb/usbport/tt.c)
+host_c_test(NAME usb.usbport_open_pipe SOURCE t_usbport_open_pipe.c COMPONENT usbport LIBS pthread
+            SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/drivers/usb/usbport/tt.c)
 host_c_test(NAME usb.usbport_reopen_pipe SOURCE t_usbport_reopen_pipe.c COMPONENT usbport LIBS pthread)
 host_c_test(NAME usb.usbport_topology SOURCE t_usbport_topology.c COMPONENT usbport LIBS pthread)
 host_c_test(NAME usb.usbport_endpoint_state SOURCE t_usbport_endpoint_state.c COMPONENT usbport LIBS pthread)
-host_c_test(NAME usb.usbport_endpoint_race SOURCE t_usbport_endpoint_race.c COMPONENT usbport LIBS pthread TIMEOUT 120)
+host_c_test(NAME usb.usbport_endpoint_race SOURCE t_usbport_endpoint_race.c COMPONENT usbport LIBS pthread TIMEOUT 120
+            SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/drivers/usb/usbport/tt.c)
 host_c_test(NAME usb.usbport_worker_visits SOURCE t_usbport_worker_visits.c COMPONENT usbport LIBS pthread)
 host_c_test(NAME usb.usbport_worker_thread SOURCE t_usbport_worker_thread.c COMPONENT usbport LIBS pthread)
 host_c_test(NAME usb.usbport_interrupts SOURCE t_usbport_interrupts.c COMPONENT usbport LIBS pthread)
 host_c_test(NAME usb.usbport_companion SOURCE t_usbport_companion.c COMPONENT usbport LIBS pthread
             SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/drivers/usb/usbport/guid.c)
 host_c_test(NAME usb.usbport_timer SOURCE t_usbport_timer.c COMPONENT usbport LIBS pthread)
-host_c_test(NAME usb.usbport_tt_clear SOURCE t_usbport_tt_clear.c COMPONENT usbport LIBS pthread)
+host_c_test(NAME usb.usbport_tt_clear SOURCE t_usbport_tt_clear.c COMPONENT usbport LIBS pthread
+            SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/drivers/usb/usbport/tt.c)
 host_c_test(NAME usb.usbport_idle SOURCE t_usbport_idle.c COMPONENT usbport
             SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/drivers/csq/csq.c)
 host_c_test(NAME usb.dwc2_completion SOURCE t_dwc2_completion.c COMPONENT usbohci)

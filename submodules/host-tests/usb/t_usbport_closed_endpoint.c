@@ -27,7 +27,7 @@
 #include <hostrt.h>
 #include <stdlib.h>
 
-static USBPORT_DEVICE_EXTENSION Extension;
+static USBPORT_CONTROLLER Extension;
 static PUSBPORT_ENDPOINT Busy;
 static PUSBPORT_ENDPOINT Held;
 static ULONG HeldRefusals;
@@ -40,7 +40,7 @@ PLIST_ENTRY NTAPI ExInterlockedInsertTailList(PLIST_ENTRY ListHead, PLIST_ENTRY 
 {
     PLIST_ENTRY Last = ListHead->Blink;
 
-    if (Held && ListEntry == &Held->CloseLink)
+    if (Held && ListEntry == &Held->ClosedLink)
     {
         HeldRefusals++;
         if (ReleaseOnRefusal)
@@ -51,7 +51,7 @@ PLIST_ENTRY NTAPI ExInterlockedInsertTailList(PLIST_ENTRY ListHead, PLIST_ENTRY 
             HOST_CHECK_MSG(Signals == 0, "the release saw a closed endpoint before the refusal queued it");
         }
     }
-    if (ListEntry == &Busy->CloseLink && ++Refusals == 2)
+    if (ListEntry == &Busy->ClosedLink && ++Refusals == 2)
     {
         HOST_CHECK_MSG(FALSE, "one pass tried the same busy endpoint again, and only this thread can release it");
         exit(HOST_CHECK_DONE());
@@ -83,13 +83,13 @@ static VOID InitEndpoint(PUSBPORT_ENDPOINT Endpoint, PDEVICE_OBJECT Fdo)
     Endpoint->LockCounter = -1;
     Endpoint->StateLast = USBPORT_ENDPOINT_CLOSED;
     Endpoint->StateNext = USBPORT_ENDPOINT_CLOSED;
-    InitializeListHead(&Endpoint->PendingTransferList);
-    InitializeListHead(&Endpoint->MappingTransferList);
+    InitializeListHead(&Endpoint->WaitingTransfers);
+    InitializeListHead(&Endpoint->MappingTransfers);
     InitializeListHead(&Endpoint->TransferList);
-    InitializeListHead(&Endpoint->CancelList);
-    InitializeListHead(&Endpoint->AbortList);
+    InitializeListHead(&Endpoint->CancelledTransfers);
+    InitializeListHead(&Endpoint->AbortIrps);
     InsertTailList(&Extension.EndpointList, &Endpoint->EndpointLink);
-    InsertTailList(&Extension.EndpointClosedList, &Endpoint->CloseLink);
+    InsertTailList(&Extension.ClosedEndpoints, &Endpoint->ClosedLink);
 }
 
 typedef enum _CONTROLLER_STATE
@@ -102,12 +102,12 @@ static const char *StateNames[] = { "timer stopped", "controller suspended" };
 
 static VOID SetControllerState(CONTROLLER_STATE State)
 {
-    Extension.Flags = USBPORT_FLAG_HC_SUSPEND;
-    Extension.TimerFlags = USBPORT_TMFLAG_TIMER_QUEUED;
+    Extension.Flags = USBPORT_HC_SUSPENDED;
+    Extension.TimerFlags = USBPORT_TIMER_RUNS;
     if (State == TimerStopped)
         Extension.TimerFlags = 0;
     else
-        Extension.TimerFlags |= USBPORT_TMFLAG_HC_SUSPENDED;
+        Extension.TimerFlags |= USBPORT_TIMER_HC_SUSPENDED;
 }
 
 static VOID TimerTick(PDEVICE_OBJECT Fdo)
@@ -115,7 +115,7 @@ static VOID TimerTick(PDEVICE_OBJECT Fdo)
     KIRQL OldIrql;
 
     KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
-    USBPORT_TimerDpc(&Extension.TimerDpc, Fdo, NULL, NULL);
+    USBPORT_TimerDpc(&Extension.PollDpc, Fdo, NULL, NULL);
     KeLowerIrql(OldIrql);
 }
 
@@ -155,7 +155,7 @@ static VOID TestHeldEndpoint(PDEVICE_OBJECT Fdo, PUSBPORT_ENDPOINT Endpoint, BOO
                    StateNames[State]);
 
     USBPORT_WorkerThreadHandler(Fdo);
-    HOST_CHECK_MSG(Deletions == Deleted + 1 && IsListEmpty(&Extension.EndpointClosedList),
+    HOST_CHECK_MSG(Deletions == Deleted + 1 && IsListEmpty(&Extension.ClosedEndpoints),
                    "pinned %d, %s: the released endpoint was not deleted", Pinned, StateNames[State]);
     TimerTick(Fdo);
     HOST_CHECK_MSG(Signals == 1, "pinned %d, %s: the worker thread was signalled with nothing left to delete", Pinned,
@@ -181,7 +181,7 @@ static VOID TestReleaseDuringRefusal(PDEVICE_OBJECT Fdo, PUSBPORT_ENDPOINT Endpo
     HOST_CHECK_MSG(Signals == 1, "an endpoint released while its deletion was refused waits for nothing: %u signals",
                    (unsigned)Signals);
     USBPORT_WorkerThreadHandler(Fdo);
-    HOST_CHECK_MSG(Deletions == Deleted + 1 && IsListEmpty(&Extension.EndpointClosedList),
+    HOST_CHECK_MSG(Deletions == Deleted + 1 && IsListEmpty(&Extension.ClosedEndpoints),
                    "the endpoint released during its refusal was not deleted");
     HOST_CHECK(Signals == 1);
     Held = NULL;
@@ -196,27 +196,27 @@ int main(void)
 
     Fdo.DeviceExtension = &Extension;
     Extension.MiniPortInterface = &Interface;
-    Extension.Flags = USBPORT_FLAG_HC_SUSPEND;
+    Extension.Flags = USBPORT_HC_SUSPENDED;
     InitializeListHead(&Extension.EndpointList);
-    InitializeListHead(&Extension.EndpointClosedList);
-    InitializeListHead(&Extension.WorkerList);
-    InitializeListHead(&Extension.EpStateChangeList);
-    Extension.IsrDpcHandlerCounter = -1;
+    InitializeListHead(&Extension.ClosedEndpoints);
+    InitializeListHead(&Extension.VisitList);
+    InitializeListHead(&Extension.ChangingEndpoints);
+    Extension.InterruptWorkCount = -1;
 
     InitEndpoint(&Waiting, &Fdo);
     InitEndpoint(&Idle, &Fdo);
-    InsertTailList(&Extension.WorkerList, &Waiting.WorkerLink);
+    InsertTailList(&Extension.VisitList, &Waiting.VisitLink);
     Busy = &Waiting;
 
     USBPORT_FlushClosedEndpointList(&Fdo);
     HOST_CHECK_MSG(Refusals == 1 && Deletions == 1 && !Idle.EndpointLink.Flink,
                    "the pass left the idle endpoint behind the busy one: %u refused, %u deleted",
                    (unsigned)Refusals, (unsigned)Deletions);
-    HOST_CHECK_MSG(Extension.EndpointClosedList.Flink == &Waiting.CloseLink, "the busy endpoint is no longer due for deletion");
+    HOST_CHECK_MSG(Extension.ClosedEndpoints.Flink == &Waiting.ClosedLink, "the busy endpoint is no longer due for deletion");
     HOST_CHECK_MSG(Signals == 1, "nothing makes the worker thread come back for the busy endpoint");
 
     USBPORT_WorkerThreadHandler(&Fdo);
-    HOST_CHECK_MSG(Deletions == 2 && IsListEmpty(&Extension.EndpointClosedList) && IsListEmpty(&Extension.EndpointList),
+    HOST_CHECK_MSG(Deletions == 2 && IsListEmpty(&Extension.ClosedEndpoints) && IsListEmpty(&Extension.EndpointList),
                    "the next pass did not delete the endpoint: %u deleted", (unsigned)Deletions);
     HOST_CHECK_MSG(Signals == 2, "the worker thread released the waiting endpoint without one more pass for it: %u signals",
                    (unsigned)Signals);

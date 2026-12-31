@@ -28,7 +28,7 @@ typedef struct _CLIENT
 
 static USBPORT_IRP_TABLE ActiveTable, PendingTable;
 static CLIENT Clients[6];
-static PUSBPORT_DEVICE_HANDLE Device;
+static PUSBPORT_DEVICE Device;
 static UCHAR Memory[16 * PAGE_SIZE] __attribute__((aligned(PAGE_SIZE)));
 static struct
 {
@@ -113,7 +113,7 @@ static MPSTATUS NTAPI SubmitSeen(PVOID MiniPortExtension, PVOID MiniPortEndpoint
     MiniportFlagsSeen = Parameters->TransferFlags;
     MiniportLength = Parameters->TransferBufferLength;
     MiniportTimeout = Transfer->TimeOut;
-    HOST_CHECK_MSG(Transfer->Direction == (Parameters->TransferFlags & 1 ? USBPORT_DMA_DIRECTION_FROM_DEVICE : USBPORT_DMA_DIRECTION_TO_DEVICE),
+    HOST_CHECK_MSG(Transfer->Direction == (Parameters->TransferFlags & 1 ? USBPORT_FROM_DEVICE : USBPORT_TO_DEVICE),
                    "the buffer is mapped for the other direction");
     return SubmitToDevice(MiniPortExtension, MiniPortEndpoint, Parameters, MiniPortTransfer, SgList);
 }
@@ -131,7 +131,7 @@ static USBD_STATUS AnswerRequest(PUSBPORT_ENDPOINT Endpoint, PUSB_DEFAULT_PIPE_S
 /* Everything goes, and nothing may be left of the requests */
 static VOID End(VOID)
 {
-    PUSBPORT_PIPE_HANDLE Pipe;
+    PUSBPORT_PIPE Pipe;
     PLIST_ENTRY Entry;
     ULONG i;
 
@@ -143,15 +143,15 @@ static VOID End(VOID)
             ExFreePoolWithTag(Clients[i].Urb, USB_PORT_TAG);
         Clients[i].Urb = NULL;
     }
-    Extension->TimerFlags &= ~USBPORT_TMFLAG_RH_SUSPENDED;
-    while (!IsListEmpty(&Root->PipeHandleList))
+    Extension->TimerFlags &= ~USBPORT_TIMER_HUB_SUSPENDED;
+    while (!IsListEmpty(&Root->OpenPipes))
     {
-        Pipe = CONTAINING_RECORD(Root->PipeHandleList.Flink, USBPORT_PIPE_HANDLE, PipeLink);
+        Pipe = CONTAINING_RECORD(Root->OpenPipes.Flink, USBPORT_PIPE, PipeLink);
         USBPORT_ClosePipe(Root, &Fdo, Pipe);
     }
-    for (Entry = Extension->DeviceHandleList.Flink; Entry != &Extension->DeviceHandleList; Entry = Extension->DeviceHandleList.Flink)
+    for (Entry = Extension->DeviceList.Flink; Entry != &Extension->DeviceList; Entry = Extension->DeviceList.Flink)
     {
-        Device = CONTAINING_RECORD(Entry, USBPORT_DEVICE_HANDLE, DeviceHandleLink);
+        Device = CONTAINING_RECORD(Entry, USBPORT_DEVICE, DeviceLink);
         if (Device == Root)
             RemoveEntryList(Entry);
         else
@@ -252,7 +252,7 @@ static NTSTATUS NtStatusOf(USBD_STATUS Status)
 static VOID CheckEnds(CLIENT *Client, USBD_STATUS Status, const char *Name)
 {
     ULONG Blocks = PoolBlocks, Count = SubmittedCount, Setups = SetupCount;
-    LONG Holds = Device->DeviceHandleLock, WasLocked = Locked;
+    LONG Holds = Device->DeviceUsers, WasLocked = Locked;
     NTSTATUS NtStatus = Submit(Client);
 
     HOST_CHECK_MSG(Client->Ended == 1, "%s: the request has %s", Name, Client->Ended ? "ended twice" : "not ended");
@@ -263,7 +263,7 @@ static VOID CheckEnds(CLIENT *Client, USBD_STATUS Status, const char *Name)
         WaitFor(Client);
     HOST_CHECK_MSG(SubmittedCount == Count && SetupCount == Setups, "%s: the controller got it", Name);
     HOST_CHECK_MSG(PoolBlocks == Blocks && Locked == WasLocked, "%s: %d blocks and %d locked buffers are left", Name, (int)(PoolBlocks - Blocks), (int)(Locked - WasLocked));
-    HOST_CHECK_MSG(Device->DeviceHandleLock == Holds, "%s: the device is held %d times more", Name, (int)(Device->DeviceHandleLock - Holds));
+    HOST_CHECK_MSG(Device->DeviceUsers == Holds, "%s: the device is held %d times more", Name, (int)(Device->DeviceUsers - Holds));
     HOST_CHECK_MSG(!(Client->Urb->UrbHeader.UsbdFlags & DRIVER_MDL), "%s: flags 0x%x", Name, (unsigned)Client->Urb->UrbHeader.UsbdFlags);
 }
 
@@ -271,7 +271,7 @@ static VOID CheckEnds(CLIENT *Client, USBD_STATUS Status, const char *Name)
 static VOID CheckRuns(CLIENT *Client, USBD_STATUS Status, const char *Name)
 {
     ULONG Blocks = PoolBlocks;
-    LONG Holds = Device->DeviceHandleLock;
+    LONG Holds = Device->DeviceUsers;
     NTSTATUS NtStatus = Submit(Client);
 
     HOST_CHECK_MSG(NtStatus == STATUS_PENDING, "%s: 0x%x", Name, (unsigned)NtStatus);
@@ -279,7 +279,7 @@ static VOID CheckRuns(CLIENT *Client, USBD_STATUS Status, const char *Name)
     HOST_CHECK_MSG(Client->UrbStatus == Status && Client->Irp.IoStatus.Status == NtStatusOf(Status), "%s: USBD status 0x%x, status 0x%x", Name,
                    (unsigned)Client->UrbStatus, (unsigned)Client->Irp.IoStatus.Status);
     HOST_CHECK_MSG(PoolBlocks == Blocks && !Locked, "%s: %d blocks and %d locked buffers are left", Name, (int)(PoolBlocks - Blocks), (int)Locked);
-    HOST_CHECK_MSG(Device->DeviceHandleLock == Holds, "%s: the device is held %d times more", Name, (int)(Device->DeviceHandleLock - Holds));
+    HOST_CHECK_MSG(Device->DeviceUsers == Holds, "%s: the device is held %d times more", Name, (int)(Device->DeviceUsers - Holds));
 }
 
 static PMDL DescribeMemory(ULONG Offset, ULONG Length)

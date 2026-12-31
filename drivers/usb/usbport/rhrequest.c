@@ -40,7 +40,7 @@ USBPORT_CopyReply(
 static
 BOOLEAN
 USBPORT_GetRootHubDescriptor(
-    _In_ PUSBPORT_RH_DESCRIPTORS Descriptors,
+    _In_ PUSBPORT_HUB_DESCRIPTORS Descriptors,
     _In_ PUSB_DEFAULT_PIPE_SETUP_PACKET SetupPacket,
     _Out_writes_bytes_(*Length) PVOID Buffer,
     _Inout_ PULONG Length)
@@ -52,19 +52,39 @@ USBPORT_GetRootHubDescriptor(
         return FALSE;
 
     if (IsClass && (!Type || Type == USB_20_HUB_DESCRIPTOR_TYPE || Type == USB_30_HUB_DESCRIPTOR_TYPE))
-        return USBPORT_CopyReply(Buffer, Length, &Descriptors->Descriptor, Descriptors->Descriptor.bDescriptorLength);
+        return USBPORT_CopyReply(Buffer, Length, &Descriptors->Hub, Descriptors->Hub.bDescriptorLength);
 
     if (!IsClass && Type == USB_DEVICE_DESCRIPTOR_TYPE)
-        return USBPORT_CopyReply(Buffer, Length, &Descriptors->DeviceDescriptor, Descriptors->DeviceDescriptor.bLength);
+        return USBPORT_CopyReply(Buffer, Length, &Descriptors->Device, Descriptors->Device.bLength);
 
     if (!IsClass && Type == USB_CONFIGURATION_DESCRIPTOR_TYPE)
     {
-        return USBPORT_CopyReply(Buffer, Length, &Descriptors->ConfigDescriptor,
-                                 Descriptors->ConfigDescriptor.wTotalLength);
+        return USBPORT_CopyReply(Buffer, Length, &Descriptors->Configuration,
+                                 Descriptors->Configuration.wTotalLength);
     }
 
     return FALSE;
 }
+
+/* USB 2.0, table 11-17 */
+typedef enum _USBPORT_HUB_FEATURE
+{
+    HubLocalPowerChange = 0,
+    HubOverCurrentChange = 1
+} USBPORT_HUB_FEATURE;
+
+typedef enum _USBPORT_PORT_FEATURE
+{
+    PortEnable = 1,
+    PortSuspend = 2,
+    PortReset = 4,
+    PortPower = 8,
+    PortConnectionChange = 16,
+    PortEnableChange = 17,
+    PortSuspendChange = 18,
+    PortOverCurrentChange = 19,
+    PortResetChange = 20
+} USBPORT_PORT_FEATURE;
 
 /* Returns NULL for a feature that cannot be set or cleared */
 /* TODO: the features of USB 3.0 ports (link state, warm reset) */
@@ -77,31 +97,31 @@ USBPORT_FindPortFunction(
 {
     switch (Feature)
     {
-        case FEATURE_PORT_ENABLE:
+        case PortEnable:
             return IsSet ? Packet->RH_SetFeaturePortEnable : Packet->RH_ClearFeaturePortEnable;
 
-        case FEATURE_PORT_SUSPEND:
+        case PortSuspend:
             return IsSet ? Packet->RH_SetFeaturePortSuspend : Packet->RH_ClearFeaturePortSuspend;
 
-        case FEATURE_PORT_RESET:
+        case PortReset:
             return IsSet ? Packet->RH_SetFeaturePortReset : NULL;
 
-        case FEATURE_PORT_POWER:
+        case PortPower:
             return IsSet ? Packet->RH_SetFeaturePortPower : Packet->RH_ClearFeaturePortPower;
 
-        case FEATURE_C_PORT_CONNECTION:
+        case PortConnectionChange:
             return IsSet ? NULL : Packet->RH_ClearFeaturePortConnectChange;
 
-        case FEATURE_C_PORT_ENABLE:
+        case PortEnableChange:
             return IsSet ? NULL : Packet->RH_ClearFeaturePortEnableChange;
 
-        case FEATURE_C_PORT_SUSPEND:
+        case PortSuspendChange:
             return IsSet ? NULL : Packet->RH_ClearFeaturePortSuspendChange;
 
-        case FEATURE_C_PORT_OVER_CURRENT:
+        case PortOverCurrentChange:
             return IsSet ? NULL : Packet->RH_ClearFeaturePortOvercurrentChange;
 
-        case FEATURE_C_PORT_RESET:
+        case PortResetChange:
             return IsSet ? NULL : Packet->RH_ClearFeaturePortResetChange;
 
         default:
@@ -112,20 +132,20 @@ USBPORT_FindPortFunction(
 static
 BOOLEAN
 USBPORT_IsPortNumberValid(
-    _In_ PUSBPORT_RH_DESCRIPTORS Descriptors,
+    _In_ PUSBPORT_HUB_DESCRIPTORS Descriptors,
     _In_ USHORT Port)
 {
-    return Port != 0 && Port <= Descriptors->Descriptor.bNumberOfPorts;
+    return Port != 0 && Port <= Descriptors->Hub.bNumberOfPorts;
 }
 
 static
 BOOLEAN
 USBPORT_ChangePortFeature(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_RH_DESCRIPTORS Descriptors,
+    _In_ PUSBPORT_HUB_DESCRIPTORS Descriptors,
     _In_ PUSB_DEFAULT_PIPE_SETUP_PACKET SetupPacket)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PUSBPORT_REGISTRATION_PACKET Packet = &FdoExtension->MiniPortInterface->Packet;
     BOOLEAN IsSet = SetupPacket->bRequest == USB_REQUEST_SET_FEATURE;
     USHORT Feature = SetupPacket->wValue.W;
@@ -137,7 +157,7 @@ USBPORT_ChangePortFeature(
         return FALSE;
 
     /* A device that is not fast enough for this controller comes up at one of its companions */
-    if (IsSet && Feature == FEATURE_PORT_POWER && (Packet->MiniPortFlags & USB_MINIPORT_FLAGS_USB2))
+    if (IsSet && Feature == PortPower && (Packet->MiniPortFlags & USB_MINIPORT_FLAGS_USB2))
         USBPORT_PowerCompanionPorts(FdoDevice);
 
     OldIrql = USBPORT_LockRootHub(FdoExtension);
@@ -150,16 +170,16 @@ USBPORT_ChangePortFeature(
 static
 BOOLEAN
 USBPORT_ClearHubFeature(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _In_ USHORT Feature)
 {
     MPSTATUS Status;
     KIRQL OldIrql;
 
-    if (Feature == FEATURE_C_HUB_LOCAL_POWER)
+    if (Feature == HubLocalPowerChange)
         return TRUE;
 
-    if (Feature != FEATURE_C_HUB_OVER_CURRENT)
+    if (Feature != HubOverCurrentChange)
         return FALSE;
 
     /* Port 0 is the hub */
@@ -174,14 +194,14 @@ USBPORT_ClearHubFeature(
 static
 BOOLEAN
 USBPORT_GetHubOrPortStatus(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
-    _In_ PUSBPORT_RH_DESCRIPTORS Descriptors,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
+    _In_ PUSBPORT_HUB_DESCRIPTORS Descriptors,
     _In_ PUSB_DEFAULT_PIPE_SETUP_PACKET SetupPacket,
     _Out_writes_bytes_(*Length) PVOID Buffer,
     _Inout_ PULONG Length)
 {
     PUSBPORT_REGISTRATION_PACKET Packet = &FdoExtension->MiniPortInterface->Packet;
-    BOOLEAN IsPort = SetupPacket->bmRequestType.Recipient == USBPORT_RECIPIENT_PORT;
+    BOOLEAN IsPort = SetupPacket->bmRequestType.Recipient == BMREQUEST_TO_OTHER;
     USB_PORT_STATUS_AND_CHANGE PortStatus;
     USB_HUB_STATUS_AND_CHANGE HubStatus;
     MPSTATUS Status;
@@ -213,13 +233,13 @@ static
 BOOLEAN
 USBPORT_DoClassRequest(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_RH_DESCRIPTORS Descriptors,
+    _In_ PUSBPORT_HUB_DESCRIPTORS Descriptors,
     _In_ PUSB_DEFAULT_PIPE_SETUP_PACKET SetupPacket,
     _Inout_updates_bytes_(*Length) PVOID Buffer,
     _Inout_ PULONG Length)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
-    BOOLEAN IsPort = SetupPacket->bmRequestType.Recipient == USBPORT_RECIPIENT_PORT;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
+    BOOLEAN IsPort = SetupPacket->bmRequestType.Recipient == BMREQUEST_TO_OTHER;
 
     switch (SetupPacket->bRequest)
     {
@@ -244,7 +264,7 @@ USBPORT_DoClassRequest(
 static
 BOOLEAN
 USBPORT_GetDeviceStatus(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _Out_writes_bytes_(*Length) PVOID Buffer,
     _Inout_ PULONG Length)
 {
@@ -266,13 +286,13 @@ USBPORT_GetDeviceStatus(
 static
 BOOLEAN
 USBPORT_DoStandardRequest(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
-    _Inout_ PUSBPORT_RHDEVICE_EXTENSION PdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
+    _Inout_ PUSBPORT_ROOT_HUB PdoExtension,
     _In_ PUSB_DEFAULT_PIPE_SETUP_PACKET SetupPacket,
     _Inout_updates_bytes_(*Length) PVOID Buffer,
     _Inout_ PULONG Length)
 {
-    PUSBPORT_RH_DESCRIPTORS Descriptors = PdoExtension->RootHubDescriptors;
+    PUSBPORT_HUB_DESCRIPTORS Descriptors = PdoExtension->HubDescriptors;
     BOOLEAN IsRead = SetupPacket->bmRequestType.Dir == BMREQUEST_DEVICE_TO_HOST;
     USHORT Value = SetupPacket->wValue.W;
 
@@ -293,7 +313,7 @@ USBPORT_DoStandardRequest(
                    USBPORT_CopyReply(Buffer, Length, &PdoExtension->ConfigurationValue, sizeof(UCHAR));
 
         case USB_REQUEST_SET_CONFIGURATION:
-            if (IsRead || SetupPacket->wLength || (Value && Value != Descriptors->ConfigDescriptor.bConfigurationValue))
+            if (IsRead || SetupPacket->wLength || (Value && Value != Descriptors->Configuration.bConfigurationValue))
                 return FALSE;
 
             PdoExtension->ConfigurationValue = Value;
@@ -317,9 +337,9 @@ USBPORT_DoRootHubRequest(
     _Inout_ PUSBPORT_TRANSFER Transfer)
 {
     PUSB_DEFAULT_PIPE_SETUP_PACKET SetupPacket = &Transfer->TransferParameters.SetupPacket;
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = Transfer->FdoDevice->DeviceExtension;
-    PUSBPORT_RHDEVICE_EXTENSION PdoExtension = USBPORT_GetRootHubExtension(FdoExtension);
-    PUSBPORT_RH_DESCRIPTORS Descriptors = PdoExtension->RootHubDescriptors;
+    PUSBPORT_CONTROLLER FdoExtension = Transfer->FdoDevice->DeviceExtension;
+    PUSBPORT_ROOT_HUB PdoExtension = USBPORT_GetRootHubExtension(FdoExtension);
+    PUSBPORT_HUB_DESCRIPTORS Descriptors = PdoExtension->HubDescriptors;
     ULONG Length = Transfer->TransferParameters.TransferBufferLength;
     PVOID Buffer = USBPORT_GetRootHubBuffer(Transfer);
     BOOLEAN IsDone = FALSE;
@@ -332,7 +352,7 @@ USBPORT_DoRootHubRequest(
     if (!IsDone)
         return USBD_STATUS_STALL_PID;
 
-    Transfer->CompletedTransferLen = Length;
+    Transfer->MovedLength = Length;
 
     return USBD_STATUS_SUCCESS;
 }

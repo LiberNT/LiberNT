@@ -9,9 +9,9 @@
 
 #define ENDPOINTS 4
 
-static PUSBPORT_DEVICE_EXTENSION Extension = &Controller.Extension;
-static USBPORT_DEVICE_HANDLE Device;
-static USBPORT_PIPE_HANDLE Pipes[ENDPOINTS];
+static PUSBPORT_CONTROLLER Extension = &Controller.Extension;
+static USBPORT_DEVICE Device;
+static USBPORT_PIPE Pipes[ENDPOINTS];
 static PUSBPORT_ENDPOINT Endpoints[ENDPOINTS];
 static PKINTERRUPT InterruptObject = (PKINTERRUPT)0x1000;
 static BOOLEAN IsMine, LocksInterrupts;
@@ -22,20 +22,20 @@ static VOID (*DpcHook)(VOID);
 static volatile LONG WaitEntered;
 
 /* What the port driver calls outside the files of the fixture */
-VOID NTAPI USBPORT_CompletePdoWaitWake(PDEVICE_OBJECT FdoDevice)
+VOID NTAPI USBPORT_WakeRootHub(PDEVICE_OBJECT FdoDevice)
 {
     HOST_CHECK(FdoDevice == &Fdo);
     Wakes++;
 }
 
-VOID NTAPI USBPORT_SignalTransportChange(PUSBPORT_DEVICE_EXTENSION FdoExtension, ULONG Flags)
+VOID NTAPI USBPORT_SignalTransportChange(PUSBPORT_CONTROLLER FdoExtension, ULONG Flags)
 {
     HOST_CHECK(FdoExtension == Extension);
     HOST_CHECK(Flags == (USB_REGISTER_FOR_TRANSPORT_LATENCY_CHANGE | USB_REGISTER_FOR_TRANSPORT_BANDWIDTH_CHANGE));
     Transports++;
 }
 
-VOID NTAPI USBPORT_InvalidateTimeSyncGeneration(PUSBPORT_DEVICE_EXTENSION FdoExtension)
+VOID NTAPI USBPORT_InvalidateTimeSyncGeneration(PUSBPORT_CONTROLLER FdoExtension)
 {
     HOST_CHECK(FdoExtension == Extension);
     TimeSyncs++;
@@ -84,7 +84,7 @@ static VOID SetEvent(PRKEVENT Event)
 
 static VOID CheckInterruptLocks(const char *Call)
 {
-    HOST_CHECK_MSG(IsHeld(&Extension->MiniportInterruptsSpinLock), "%s without the interrupt lock", Call);
+    HOST_CHECK_MSG(IsHeld(&Extension->InterruptSwitchLock), "%s without the interrupt lock", Call);
     HOST_CHECK_MSG(IsHeld(&Extension->MiniportSpinLock) == LocksInterrupts, "%s with the wrong locks", Call);
 }
 
@@ -92,14 +92,14 @@ static VOID NTAPI EnableInterrupts(PVOID MiniPortExtension)
 {
     CHECK_EXTENSION();
     CheckInterruptLocks("EnableInterrupts");
-    HOST_CHECK_MSG(Extension->Flags & USBPORT_FLAG_INTERRUPT_ENABLED, "the first interrupt can come before the driver takes it");
+    HOST_CHECK_MSG(Extension->Flags & USBPORT_HC_INTERRUPTS_ON, "the first interrupt can come before the driver takes it");
     Enables++;
 }
 
 static VOID NTAPI DisableInterrupts(PVOID MiniPortExtension)
 {
     CHECK_EXTENSION();
-    HOST_CHECK_MSG(Extension->Flags & USBPORT_FLAG_INTERRUPT_ENABLED, "the last interrupt is refused");
+    HOST_CHECK_MSG(Extension->Flags & USBPORT_HC_INTERRUPTS_ON, "the last interrupt is refused");
     if (KeGetCurrentIrql() <= DISPATCH_LEVEL)
         CheckInterruptLocks("DisableInterrupts");
     Disables++;
@@ -115,7 +115,7 @@ static BOOLEAN NTAPI InterruptService(PVOID MiniPortExtension)
 static VOID NTAPI InterruptDpc(PVOID MiniPortExtension, BOOLEAN IsDoEnableInterrupts)
 {
     CHECK_EXTENSION();
-    HOST_CHECK(KeGetCurrentIrql() == DISPATCH_LEVEL && IsHeld(&Extension->MiniportInterruptsSpinLock));
+    HOST_CHECK(KeGetCurrentIrql() == DISPATCH_LEVEL && IsHeld(&Extension->InterruptSwitchLock));
     HOST_CHECK(!IsHeld(&Extension->MiniportSpinLock));
     DpcEnabled = IsDoEnableInterrupts;
     Dpcs++;
@@ -202,7 +202,7 @@ static VOID Invalidate(ULONG Type)
 
 static BOOLEAN IsSoftInterruptSet(VOID)
 {
-    return Extension->TimerSoftInterrupt.Header.Type && HostTimerSet(&Extension->TimerSoftInterrupt);
+    return Extension->SoftInterruptTimer.Header.Type && HostTimerSet(&Extension->SoftInterruptTimer);
 }
 
 static VOID TestSwitch(VOID)
@@ -213,10 +213,10 @@ static VOID TestSwitch(VOID)
     for (i = 0; i < RTL_NUMBER_OF(Flags); i++)
     {
         Start(Flags[i]);
-        USBPORT_MiniportInterrupts(&Fdo, TRUE);
-        HOST_CHECK(Enables == 1 && !Disables && (Extension->Flags & USBPORT_FLAG_INTERRUPT_ENABLED));
-        USBPORT_MiniportInterrupts(&Fdo, FALSE);
-        HOST_CHECK(Enables == 1 && Disables == 1 && !(Extension->Flags & USBPORT_FLAG_INTERRUPT_ENABLED));
+        USBPORT_SwitchInterrupts(&Fdo, TRUE);
+        HOST_CHECK(Enables == 1 && !Disables && (Extension->Flags & USBPORT_HC_INTERRUPTS_ON));
+        USBPORT_SwitchInterrupts(&Fdo, FALSE);
+        HOST_CHECK(Enables == 1 && Disables == 1 && !(Extension->Flags & USBPORT_HC_INTERRUPTS_ON));
         HOST_CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL && !HeldCount);
     }
 }
@@ -245,7 +245,7 @@ static VOID TestService(VOID)
         for (j = 0; j < 2; j++)
         {
             Start(0);
-            Extension->Flags |= Cases[i].IsEnabled ? USBPORT_FLAG_INTERRUPT_ENABLED : 0;
+            Extension->Flags |= Cases[i].IsEnabled ? USBPORT_HC_INTERRUPTS_ON : 0;
             Extension->MiniPortFlags = Cases[i].IsStarted ? USBPORT_MPFLAG_INTERRUPTS_ENABLED : 0;
             Extension->MessageInterruptsEnabled = Cases[i].IsMessage;
             IsMine = Cases[i].IsMine;
@@ -276,9 +276,9 @@ static VOID TestDpc(VOID)
 
     /* The miniport turns the interrupts on again only when the driver wants them */
     Start(0);
-    Extension->Flags |= USBPORT_FLAG_INTERRUPT_ENABLED;
+    Extension->Flags |= USBPORT_HC_INTERRUPTS_ON;
     Interrupt();
-    InterlockedAnd((PLONG)&Extension->Flags, ~USBPORT_FLAG_INTERRUPT_ENABLED);
+    InterlockedAnd((PLONG)&Extension->Flags, ~USBPORT_HC_INTERRUPTS_ON);
     HostRunDpc(&Extension->IsrDpc);
     HOST_CHECK(Dpcs == 1 && !DpcEnabled && !Wakes);
 
@@ -286,12 +286,12 @@ static VOID TestDpc(VOID)
     for (i = 0; i < 4; i++)
     {
         Start(0);
-        Extension->Flags |= USBPORT_FLAG_INTERRUPT_ENABLED | ((i & 1) ? USBPORT_FLAG_HC_SUSPEND : 0);
-        Extension->TimerFlags = (i & 2) ? USBPORT_TMFLAG_WAKE : 0;
+        Extension->Flags |= USBPORT_HC_INTERRUPTS_ON | ((i & 1) ? USBPORT_HC_SUSPENDED : 0);
+        Extension->TimerFlags = (i & 2) ? USBPORT_TIMER_WAKES : 0;
         Interrupt();
         HostRunDpc(&Extension->IsrDpc);
         HOST_CHECK_MSG(Dpcs == 1 && Wakes == (i == 3), "case %u: %u wakes", (unsigned)i, (unsigned)Wakes);
-        HOST_CHECK(!Extension->IsrDpcRundownState && Extension->IsrDpcHandlerCounter == -1);
+        HOST_CHECK(!Extension->IsrDpcRundownState && Extension->InterruptWorkCount == -1);
     }
 }
 
@@ -314,12 +314,12 @@ static VOID TestInvalidate(VOID)
     {
         Invalidate(USBPORT_INVALIDATE_CONTROLLER_SOFT_INTERRUPT);
         HOST_CHECK(IsSoftInterruptSet());
-        HOST_CHECK_MSG(Extension->TimerSoftInterrupt.DueTime.QuadPart == (ULONGLONG)-20000, "a soft interrupt comes after %lld",
-                       (long long)Extension->TimerSoftInterrupt.DueTime.QuadPart);
-        Extension->TimerSoftInterrupt.DueTime.QuadPart = 1;
+        HOST_CHECK_MSG(Extension->SoftInterruptTimer.DueTime.QuadPart == (ULONGLONG)-20000, "a soft interrupt comes after %lld",
+                       (long long)Extension->SoftInterruptTimer.DueTime.QuadPart);
+        Extension->SoftInterruptTimer.DueTime.QuadPart = 1;
         Invalidate(USBPORT_INVALIDATE_CONTROLLER_SOFT_INTERRUPT);
-        HOST_CHECK(Extension->TimerSoftInterrupt.DueTime.QuadPart == 1);
-        HostExpireTimer(&Extension->TimerSoftInterrupt);
+        HOST_CHECK(Extension->SoftInterruptTimer.DueTime.QuadPart == 1);
+        HostExpireTimer(&Extension->SoftInterruptTimer);
         Invalidate(USBPORT_INVALIDATE_CONTROLLER_SOFT_INTERRUPT);
         HOST_CHECK(!IsSoftInterruptSet());
         HostRunDpc(&Extension->SoftInterruptDpc);
@@ -330,9 +330,9 @@ static VOID TestInvalidate(VOID)
     }
 
     /* The interrupt has queued the DPC already */
-    Extension->Flags |= USBPORT_FLAG_INTERRUPT_ENABLED;
+    Extension->Flags |= USBPORT_HC_INTERRUPTS_ON;
     Invalidate(USBPORT_INVALIDATE_CONTROLLER_SOFT_INTERRUPT);
-    HostExpireTimer(&Extension->TimerSoftInterrupt);
+    HostExpireTimer(&Extension->SoftInterruptTimer);
     Interrupt();
     HostRunDpc(&Extension->SoftInterruptDpc);
     Invalidate(USBPORT_INVALIDATE_CONTROLLER_SOFT_INTERRUPT);
@@ -393,7 +393,7 @@ static VOID TestStop(VOID)
         const char *Name = Names[i / 2];
 
         Start(0);
-        Extension->Flags |= USBPORT_FLAG_INTERRUPT_ENABLED;
+        Extension->Flags |= USBPORT_HC_INTERRUPTS_ON;
         Extension->InterruptMessageInfo = (i & 1) ? &Messages.Info : NULL;
         Extension->MessageInterruptsEnabled = i & 1;
         if (i / 2 == 1 || i / 2 == 5)
@@ -401,7 +401,7 @@ static VOID TestStop(VOID)
         if (i / 2 >= 2 && i / 2 != 5)
             Invalidate(USBPORT_INVALIDATE_CONTROLLER_SOFT_INTERRUPT);
         if (i / 2 == 3 || i / 2 == 4)
-            HostExpireTimer(&Extension->TimerSoftInterrupt);
+            HostExpireTimer(&Extension->SoftInterruptTimer);
         if (i / 2 == 4)
             HostRunDpc(&Extension->SoftInterruptDpc);
         if (i / 2 == 5)
@@ -417,7 +417,7 @@ static VOID TestStop(VOID)
         HOST_CHECK_MSG(Synchronized == ((i & 1) ? 2 : 1), "%s: %u interrupts are waited for", Name, (unsigned)Synchronized);
         if (i / 2 == 5)
         {
-            HOST_CHECK_MSG(WaitEntered && Dpcs == 1 && Extension->IsrDpcHandlerCounter == -1, "%s: the stop has not waited for it", Name);
+            HOST_CHECK_MSG(WaitEntered && Dpcs == 1 && Extension->InterruptWorkCount == -1, "%s: the stop has not waited for it", Name);
             pthread_join(DpcThread, NULL);
             DpcHook = NULL;
         }
@@ -433,7 +433,7 @@ static VOID TestStop(VOID)
         HOST_CHECK_MSG(!IsSoftInterruptSet(), "%s: a stopped controller sets a timer", Name);
         if (IsSoftInterruptSet())
         {
-            HostExpireTimer(&Extension->TimerSoftInterrupt);
+            HostExpireTimer(&Extension->SoftInterruptTimer);
             HostRunDpc(&Extension->SoftInterruptDpc);
         }
         HOST_CHECK(Extension->IsrDpcRundownState == USBPORT_ISR_DPC_RUNDOWN_STOPPING);
@@ -449,7 +449,7 @@ static VOID TestStop(VOID)
             HOST_CHECK_MSG(IsSoftInterruptSet(), "%s: no soft interrupt comes after the next start", Name);
             if (!IsSoftInterruptSet())
                 break;
-            HostExpireTimer(&Extension->TimerSoftInterrupt);
+            HostExpireTimer(&Extension->SoftInterruptTimer);
             HostRunDpc(&Extension->SoftInterruptDpc);
             HostRunDpc(&Extension->IsrDpc);
             HOST_CHECK(Dpcs == 2 && !Extension->IsrDpcRundownState);
@@ -487,7 +487,7 @@ BOOLEAN NTAPI KeInsertQueueDpc(PRKDPC Dpc, PVOID SystemArgument1, PVOID SystemAr
 static VOID TestStopInInterrupt(VOID)
 {
     Start(0);
-    Extension->Flags |= USBPORT_FLAG_INTERRUPT_ENABLED;
+    Extension->Flags |= USBPORT_HC_INTERRUPTS_ON;
     HOST_CHECK(Interrupt());
     StopsInInterrupt = TRUE;
     HOST_CHECK(Interrupt());
@@ -523,9 +523,9 @@ static VOID RunStateChanges(BOOLEAN IsInterrupt)
     KIRQL OldIrql;
 
     KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
-    USBPORT_IsrDpcHandler(&Fdo, IsInterrupt);
+    USBPORT_RunInterruptWork(&Fdo, IsInterrupt);
     KeLowerIrql(OldIrql);
-    HOST_CHECK(Extension->IsrDpcHandlerCounter == -1);
+    HOST_CHECK(Extension->InterruptWorkCount == -1);
 }
 
 static VOID CheckStates(const char *Name, ULONG Reached)
@@ -556,7 +556,7 @@ static VOID TestStateChanges(VOID)
         RunStateChanges(FALSE);
         CheckStates(Name, 0);
         CHECK_CALLS("sof ", Name);
-        HOST_CHECK(!Signals && CountList(&Extension->EpStateChangeList) == ENDPOINTS);
+        HOST_CHECK(!Signals && CountList(&Extension->ChangingEndpoints) == ENDPOINTS);
 
         /* An interrupt endpoint waits for a frame, so only a bulk endpoint can be slow */
         Frame++;
@@ -569,14 +569,14 @@ static VOID TestStateChanges(VOID)
         RunStateChanges(FALSE);
         CheckStates(Name, Expected);
         CHECK_CALLS(Expected == 0xF ? "" : "sof ", Name);
-        HOST_CHECK(Signals && CountList(&Extension->WorkerList) == CountList(&Extension->EndpointList) - CountList(&Extension->EpStateChangeList));
+        HOST_CHECK(Signals && CountList(&Extension->VisitList) == CountList(&Extension->EndpointList) - CountList(&Extension->ChangingEndpoints));
 
         for (i = 0; i < ENDPOINTS; i++)
             States[i] = USBPORT_ENDPOINT_PAUSED;
         for (i = 0; i < ENDPOINTS; i++)
             RunStateChanges(FALSE);
         CheckStates(Name, 0xF);
-        HOST_CHECK(IsListEmpty(&Extension->EpStateChangeList));
+        HOST_CHECK(IsListEmpty(&Extension->ChangingEndpoints));
         Calls[0] = 0;
         RunStateChanges(FALSE);
         CHECK_CALLS("", Name);
@@ -618,12 +618,12 @@ static VOID TestFrameNumbers(VOID)
         Frame = Frames[i];
         USBPORT_WorkerThreadHandler(&Fdo);
         Signals = 0;
-        KeAcquireSpinLock(&Endpoints[2]->EndpointSpinLock, &OldIrql);
+        KeAcquireSpinLock(&Endpoints[2]->EndpointLock, &OldIrql);
         USBPORT_VisitAfterFrame(Endpoints[2]);
-        KeReleaseSpinLock(&Endpoints[2]->EndpointSpinLock, OldIrql);
+        KeReleaseSpinLock(&Endpoints[2]->EndpointLock, OldIrql);
         Frame++;
         RunStateChanges(FALSE);
-        HOST_CHECK_MSG(Signals && Endpoints[2]->WorkerLink.Flink && StateOf(Endpoints[2]) == USBPORT_ENDPOINT_ACTIVE,
+        HOST_CHECK_MSG(Signals && Endpoints[2]->VisitLink.Flink && StateOf(Endpoints[2]) == USBPORT_ENDPOINT_ACTIVE,
                        "frame 0x%x: the endpoint is not visited", (unsigned)Frames[i]);
     }
 }
@@ -636,7 +636,7 @@ static VOID TestLostEndpoints(VOID)
     for (i = 0; i < ENDPOINTS; i++)
         SetStateOf(Endpoints[i], USBPORT_ENDPOINT_PAUSED);
     Calls[0] = 0;
-    USBPORT_NukeAllEndpoints(&Fdo);
+    USBPORT_LoseEndpoints(&Fdo);
     RunStateChanges(FALSE);
     CheckStates("the controller was reset", 0xF);
     CHECK_CALLS("", "the controller was reset");
@@ -662,13 +662,13 @@ static VOID TestVisits(VOID)
     CHECK_CALLS("done-before done-after ", "the finished transfers");
     HOST_CHECK(IsVisited(0xF) && !Signals);
     for (i = 0; i < ENDPOINTS; i++)
-        HOST_CHECK(Endpoints[i]->LockCounter == -1 && !Endpoints[i]->TimeoutPin && !Endpoints[i]->DispatchLink.Flink);
+        HOST_CHECK(Endpoints[i]->LockCounter == -1 && !Endpoints[i]->TimeoutPin && !Endpoints[i]->ServedLink.Flink);
 
     /* The visit is the one that others have asked for */
-    USBPORT_InvalidateEndpointHandler(&Fdo, NULL, INVALIDATE_ENDPOINT_ONLY);
-    HOST_CHECK(CountList(&Extension->WorkerList) == ENDPOINTS && !Signals);
+    USBPORT_InvalidateEndpointHandler(&Fdo, NULL, USBPORT_VISIT_BY_NOBODY);
+    HOST_CHECK(CountList(&Extension->VisitList) == ENDPOINTS && !Signals);
     RunStateChanges(TRUE);
-    HOST_CHECK(IsVisited(0xF) && IsListEmpty(&Extension->WorkerList) && !Signals);
+    HOST_CHECK(IsVisited(0xF) && IsListEmpty(&Extension->VisitList) && !Signals);
 
     /* An endpoint that is not active is left to the worker thread, and the root hub is */
     SetStateOf(Endpoints[1], USBPORT_ENDPOINT_PAUSED);
@@ -676,25 +676,25 @@ static VOID TestVisits(VOID)
     RunStateChanges(TRUE);
     CHECK_CALLS("pause sof ", "a paused endpoint");
     HOST_CHECK(IsVisited(0xD));
-    HOST_CHECK(Endpoints[1]->WorkerLink.Flink && CountList(&Extension->WorkerList) == 1);
+    HOST_CHECK(Endpoints[1]->VisitLink.Flink && CountList(&Extension->VisitList) == 1);
     HOST_CHECK_MSG(Signals, "nobody visits the paused endpoint");
     USBPORT_WorkerThreadHandler(&Fdo);
     HOST_CHECK(IsVisited(0x2));
     Signals = 0;
-    InterlockedOr((PLONG)&Endpoints[3]->Flags, ENDPOINT_FLAG_ROOTHUB_EP0);
+    InterlockedOr((PLONG)&Endpoints[3]->Flags, USBPORT_ENDPOINT_HUB_CONTROL);
     RunStateChanges(TRUE);
     HOST_CHECK(IsVisited(0x5) && !Signals);
-    USBPORT_InvalidateEndpointHandler(&Fdo, Endpoints[3], INVALIDATE_ENDPOINT_ONLY);
+    USBPORT_InvalidateEndpointHandler(&Fdo, Endpoints[3], USBPORT_VISIT_BY_NOBODY);
     RunStateChanges(TRUE);
-    HOST_CHECK(IsVisited(0x5) && Endpoints[3]->WorkerLink.Flink && Endpoints[3]->LockCounter == -1 && Signals == 2);
-    InterlockedAnd((PLONG)&Endpoints[3]->Flags, ~ENDPOINT_FLAG_ROOTHUB_EP0);
+    HOST_CHECK(IsVisited(0x5) && Endpoints[3]->VisitLink.Flink && Endpoints[3]->LockCounter == -1 && Signals == 2);
+    InterlockedAnd((PLONG)&Endpoints[3]->Flags, ~USBPORT_ENDPOINT_HUB_CONTROL);
 
     /* The worker thread has looked at the endpoint before the interrupt and still holds it */
     KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
     HOST_CHECK(InterlockedIncrement(&Endpoints[0]->LockCounter) == 0);
-    USBPORT_InvalidateEndpointHandler(&Fdo, NULL, INVALIDATE_ENDPOINT_ONLY);
-    USBPORT_IsrDpcHandler(&Fdo, TRUE);
-    HOST_CHECK(IsVisited(0xC) && Endpoints[0]->LockCounter == 0 && Endpoints[0]->WorkerLink.Flink);
+    USBPORT_InvalidateEndpointHandler(&Fdo, NULL, USBPORT_VISIT_BY_NOBODY);
+    USBPORT_RunInterruptWork(&Fdo, TRUE);
+    HOST_CHECK(IsVisited(0xC) && Endpoints[0]->LockCounter == 0 && Endpoints[0]->VisitLink.Flink);
     USBPORT_ReleaseEndpointLock(Endpoints[0]);
     KeLowerIrql(OldIrql);
     for (i = 0; Signals && i < 5; i++)
@@ -728,12 +728,12 @@ static VOID TestPendingTransfer(VOID)
     Transfer->Urb = &Urb;
     Urb.UrbHeader.UsbdDeviceHandle = &Device;
     Urb.UrbHeader.Function = URB_FUNCTION_BULK_OR_INTERRUPT_TRANSFER;
-    InsertTailList(&Endpoints[0]->PendingTransferList, &Transfer->TransferLink);
+    InsertTailList(&Endpoints[0]->WaitingTransfers, &Transfer->TransferLink);
     RunStateChanges(FALSE);
     CHECK_CALLS("", "the timer");
     RunStateChanges(TRUE);
     CHECK_CALLS("submit0 ", "an interrupt");
-    HOST_CHECK(IsListEmpty(&Endpoints[0]->PendingTransferList) && (Transfer->Flags & TRANSFER_FLAG_SUBMITED));
+    HOST_CHECK(IsListEmpty(&Endpoints[0]->WaitingTransfers) && (Transfer->Flags & USBPORT_TRANSFER_SUBMITTED));
 }
 
 static VOID TestExclusive(VOID)
@@ -745,9 +745,9 @@ static VOID TestExclusive(VOID)
     SetStateOf(Endpoints[0], USBPORT_ENDPOINT_PAUSED);
     Frame++;
     OldIrql = USBPORT_BlockStateChanges(&Fdo);
-    USBPORT_IsrDpcHandler(&Fdo, TRUE);
+    USBPORT_RunInterruptWork(&Fdo, TRUE);
     HOST_CHECK(Extension->IsrDpc.DpcData && !Extension->IsrDpc.SystemArgument2 && Extension->IsrDpcRundownState == 1);
-    USBPORT_IsrDpcHandler(&Fdo, FALSE);
+    USBPORT_RunInterruptWork(&Fdo, FALSE);
     HOST_CHECK(Extension->IsrDpcRundownState == 1);
     HostRunDpc(&Extension->IsrDpc);
     HOST_CHECK(IsVisited(0) && StateOf(Endpoints[0]) == USBPORT_ENDPOINT_UNKNOWN && Extension->IsrDpc.DpcData);
@@ -758,11 +758,11 @@ static VOID TestExclusive(VOID)
     /* The DPC of a request visits endpoints, and nobody while they are blocked */
     KeInsertQueueDpc(&Extension->WorkerRequestDpc, NULL, NULL);
     HostRunDpc(&Extension->WorkerRequestDpc);
-    HOST_CHECK(IsVisited(0xE) && Extension->IsrDpcHandlerCounter == -1);
+    HOST_CHECK(IsVisited(0xE) && Extension->InterruptWorkCount == -1);
     OldIrql = USBPORT_BlockStateChanges(&Fdo);
     KeInsertQueueDpc(&Extension->WorkerRequestDpc, NULL, NULL);
     HostRunDpc(&Extension->WorkerRequestDpc);
-    HOST_CHECK(IsVisited(0) && Extension->IsrDpcHandlerCounter == 0);
+    HOST_CHECK(IsVisited(0) && Extension->InterruptWorkCount == 0);
     USBPORT_UnblockStateChanges(&Fdo, OldIrql);
 }
 

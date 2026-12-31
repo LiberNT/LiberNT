@@ -96,7 +96,7 @@ static USBD_STATUS SendConfiguration(PUSBPORT_ENDPOINT Endpoint, PUSB_DEFAULT_PI
 
 static VOID TestDescriptors(VOID)
 {
-    PUSBPORT_DEVICE_HANDLE Device;
+    PUSBPORT_DEVICE Device;
     UCHAR First[32], Second[32];
     ULONG FirstLength, SecondLength;
 
@@ -119,7 +119,7 @@ static VOID TestDescriptors(VOID)
     CHECK_CALLS("", "a buffer of no length for the configuration");
 }
 
-static NTSTATUS QueryDevice(PUSBPORT_DEVICE_HANDLE Device, PVOID Buffer, ULONG Length, PULONG Copied)
+static NTSTATUS QueryDevice(PUSBPORT_DEVICE Device, PVOID Buffer, ULONG Length, PULONG Copied)
 {
     *Copied = 0x1234;
     return Hub.QueryDeviceInformation(&RootHubPdo, Device, Buffer, Length, Copied);
@@ -130,8 +130,8 @@ static VOID TestDevice(VOID)
     static const PIPE First[] = { { USB_ENDPOINT_TYPE_INTERRUPT, 0x81, 8, 2 }, { USB_ENDPOINT_TYPE_BULK, 0x02, 64 } };
     static const PIPE Second[] = { { USB_ENDPOINT_TYPE_INTERRUPT, 0x83, 16, 32 }, { USB_ENDPOINT_TYPE_BULK, 0x04, 0 } };
     static const UCHAR Addresses[] = { 0x81, 0x02, 0x83, 0x04 };
-    PUSBPORT_INTERFACE_HANDLE Interfaces[2];
-    PUSBPORT_DEVICE_HANDLE Device, Plain;
+    PUSBPORT_INTERFACE Interfaces[2];
+    PUSBPORT_DEVICE Device, Plain;
     union
     {
         USB_DEVICE_INFORMATION_0 Device;
@@ -180,7 +180,7 @@ static VOID TestDevice(VOID)
     HOST_CHECK(!Buffer.Device.NumberOfOpenPipes && !Buffer.Device.CurrentConfigurationValue && Buffer.Device.DeviceSpeed == UsbLowSpeed);
 
     /* The hub driver can ask for a device that is on its way out */
-    Device->Flags |= DEVICE_HANDLE_FLAG_REMOVED;
+    Device->Flags |= USBPORT_DEVICE_REMOVED;
     Status = QueryDevice(Device, &Buffer, sizeof(Buffer), &Copied);
     HOST_CHECK_MSG(Status == STATUS_DEVICE_NOT_CONNECTED && !Copied && IsSemaphoreFree, "a removed device: status %x", (unsigned)Status);
 }
@@ -188,7 +188,7 @@ static VOID TestDevice(VOID)
 static VOID TestDeviceType(VOID)
 {
     USB_DEVICE_INFORMATION_0 Information = { 0 };
-    PUSBPORT_DEVICE_HANDLE Device;
+    PUSBPORT_DEVICE Device;
     ULONG Copied;
 
     Start(USB_MINIPORT_FLAGS_USB2, TOTAL_USB20_BUS_BANDWIDTH);
@@ -208,7 +208,7 @@ static VOID TestController(VOID)
     for (i = 0; i < 2; i++)
     {
         if (i)
-            Extension->Flags |= USBPORT_FLAG_SELECTIVE_SUSPEND;
+            Extension->Flags |= USBPORT_HC_MAY_IDLE;
         memset(&Information, UNTOUCHED, sizeof(Information));
         Information.InformationLevel = 0;
         HOST_CHECK(Hub.GetControllerInformation(&RootHubPdo, &Information, sizeof(Information), &Copied) == STATUS_SUCCESS);
@@ -289,7 +289,7 @@ static VOID CheckBandwidth(PCSTR Name, ULONG Consumed)
 static VOID TestBandwidth(VOID)
 {
     static const PIPE Pipes[] = { { USB_ENDPOINT_TYPE_INTERRUPT, 0x81, 64, 1 } };
-    PUSBPORT_DEVICE_HANDLE Device;
+    PUSBPORT_DEVICE Device;
     ULONG IsUsb2, Reserve, i;
     USHORT Used;
 
@@ -327,7 +327,7 @@ static VOID TestTime(VOID)
     Interface.Packet.Get32BitFrameNumber = CountFrameRead;
     HOST_CHECK(Bus.QueryBusTime(&RootHubPdo, NULL) == STATUS_INVALID_PARAMETER && !FrameReads);
     HOST_CHECK(Bus.QueryBusTime(&RootHubPdo, &Time) == STATUS_SUCCESS && Time == 0x12345 && FrameReads == 1);
-    Extension->Flags |= USBPORT_FLAG_HC_SUSPEND;
+    Extension->Flags |= USBPORT_HC_SUSPENDED;
     HOST_CHECK(Bus.QueryBusTime(&RootHubPdo, &Time) == STATUS_SUCCESS);
     HOST_CHECK_MSG(!Time && FrameReads == 1, "a sleeping controller is asked for its frame number, the time is %x", (unsigned)Time);
 }
@@ -365,9 +365,9 @@ static VOID TestSelectiveSuspend(VOID)
     Start(0, TOTAL_USB11_BUS_BANDWIDTH);
     for (i = 0; i < 2; i++)
     {
-        Extension->Flags = USBPORT_FLAG_HC_STARTED | (i ? 0 : USBPORT_FLAG_SELECTIVE_SUSPEND);
+        Extension->Flags = USBPORT_HC_STARTED | (i ? 0 : USBPORT_HC_MAY_IDLE);
         Status = Hub.ControllerSelectiveSuspend(&RootHubPdo, i != 0);
-        HOST_CHECK_MSG(Status == STATUS_NOT_SUPPORTED && !!(Extension->Flags & USBPORT_FLAG_SELECTIVE_SUSPEND) == !i,
+        HOST_CHECK_MSG(Status == STATUS_NOT_SUPPORTED && !!(Extension->Flags & USBPORT_HC_MAY_IDLE) == !i,
                        "a hub driver switches selective suspend %s: status %x", i ? "on" : "off", (unsigned)Status);
     }
 }
@@ -384,14 +384,14 @@ static VOID TestNotification(VOID)
     HostSetInterruptTime(4711);
     HOST_CHECK(Hub.RootHubInitNotification(&RootHubPdo, &Data, OnRootHubStart) == STATUS_SUCCESS);
     HOST_CHECK(Data.Callback == OnRootHubStart && Data.Context == &Data && Data.Timestamp == 4711);
-    HOST_CHECK(Extension->Flags & USBPORT_FLAG_RH_INIT_CALLBACK);
+    HOST_CHECK(Extension->Flags & USBPORT_HC_HUB_WAITS);
     HOST_CHECK(Hub.RootHubInitNotification(&RootHubPdo, &Data, NULL) == STATUS_SUCCESS);
     HOST_CHECK(!Data.Callback && !Data.Context && !Data.Timestamp);
 }
 
 static VOID TestRemoval(VOID)
 {
-    PUSBPORT_DEVICE_HANDLE Device;
+    PUSBPORT_DEVICE Device;
 
     Start(0, TOTAL_USB11_BUS_BANDWIDTH);
     Device = Attach(Root, 1, UsbFullSpeed);

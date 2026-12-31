@@ -18,9 +18,9 @@ USBPORT_GetEndpointState(
 {
     ULONG State;
 
-    KeAcquireSpinLockAtDpcLevel(&Endpoint->StateChangeSpinLock);
+    KeAcquireSpinLockAtDpcLevel(&Endpoint->StateLock);
     State = Endpoint->StateLast == Endpoint->StateNext ? Endpoint->StateLast : USBPORT_ENDPOINT_UNKNOWN;
-    KeReleaseSpinLockFromDpcLevel(&Endpoint->StateChangeSpinLock);
+    KeReleaseSpinLockFromDpcLevel(&Endpoint->StateLock);
 
     return State;
 }
@@ -29,14 +29,14 @@ USBPORT_GetEndpointState(
 static
 BOOLEAN
 USBPORT_IsStateChangeQueued(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _In_ PUSBPORT_ENDPOINT Endpoint)
 {
     PLIST_ENTRY Entry;
 
-    for (Entry = FdoExtension->EpStateChangeList.Flink; Entry != &FdoExtension->EpStateChangeList; Entry = Entry->Flink)
+    for (Entry = FdoExtension->ChangingEndpoints.Flink; Entry != &FdoExtension->ChangingEndpoints; Entry = Entry->Flink)
     {
-        if (Entry == &Endpoint->StateChangeLink)
+        if (Entry == &Endpoint->StateLink)
             return TRUE;
     }
 
@@ -48,43 +48,43 @@ NTAPI
 USBPORT_QueueEndpointStateChange(
     _In_ PUSBPORT_ENDPOINT Endpoint)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = Endpoint->FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = Endpoint->FdoDevice->DeviceExtension;
     KIRQL OldIrql;
 
-    KeAcquireSpinLock(&FdoExtension->EpStateChangeSpinLock, &OldIrql);
+    KeAcquireSpinLock(&FdoExtension->ChangingEndpointsLock, &OldIrql);
 
     if (!USBPORT_IsStateChangeQueued(FdoExtension, Endpoint))
-        InsertTailList(&FdoExtension->EpStateChangeList, &Endpoint->StateChangeLink);
+        InsertTailList(&FdoExtension->ChangingEndpoints, &Endpoint->StateLink);
 
-    KeReleaseSpinLock(&FdoExtension->EpStateChangeSpinLock, OldIrql);
+    KeReleaseSpinLock(&FdoExtension->ChangingEndpointsLock, OldIrql);
 }
 
 VOID
 USBPORT_PurgeEndpointStateChange(
     _In_ PUSBPORT_ENDPOINT Endpoint)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = Endpoint->FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = Endpoint->FdoDevice->DeviceExtension;
     KIRQL OldIrql;
 
-    KeAcquireSpinLock(&FdoExtension->EpStateChangeSpinLock, &OldIrql);
+    KeAcquireSpinLock(&FdoExtension->ChangingEndpointsLock, &OldIrql);
 
     if (USBPORT_IsStateChangeQueued(FdoExtension, Endpoint))
-        RemoveEntryList(&Endpoint->StateChangeLink);
+        RemoveEntryList(&Endpoint->StateLink);
 
-    KeReleaseSpinLock(&FdoExtension->EpStateChangeSpinLock, OldIrql);
+    KeReleaseSpinLock(&FdoExtension->ChangingEndpointsLock, OldIrql);
 }
 
-/* USBPORT_IsrDpcHandler uses an endpoint after it took the state change off the list; none does while they are blocked */
+/* USBPORT_RunInterruptWork uses an endpoint after it took the state change off the list; none does while they are blocked */
 KIRQL
 USBPORT_BlockStateChanges(
     _In_ PDEVICE_OBJECT FdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     KIRQL OldIrql;
 
     KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
 
-    while (InterlockedCompareExchange(&FdoExtension->IsrDpcHandlerCounter, 0, -1) != -1)
+    while (InterlockedCompareExchange(&FdoExtension->InterruptWorkCount, 0, -1) != -1)
     {
         KeLowerIrql(OldIrql);
         USBPORT_Wait(FdoDevice, 1);
@@ -100,14 +100,14 @@ USBPORT_UnblockStateChanges(
     _In_ PDEVICE_OBJECT FdoDevice,
     _In_ KIRQL OldIrql)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     BOOLEAN HasWork;
 
-    InterlockedDecrement(&FdoExtension->IsrDpcHandlerCounter);
+    InterlockedDecrement(&FdoExtension->InterruptWorkCount);
 
-    KeAcquireSpinLockAtDpcLevel(&FdoExtension->EndpointListSpinLock);
-    HasWork = !IsListEmpty(&FdoExtension->WorkerList);
-    KeReleaseSpinLockFromDpcLevel(&FdoExtension->EndpointListSpinLock);
+    KeAcquireSpinLockAtDpcLevel(&FdoExtension->EndpointListLock);
+    HasWork = !IsListEmpty(&FdoExtension->VisitList);
+    KeReleaseSpinLockFromDpcLevel(&FdoExtension->EndpointListLock);
 
     KeLowerIrql(OldIrql);
 
@@ -119,7 +119,7 @@ VOID
 USBPORT_QueueForNextFrame(
     _In_ PUSBPORT_ENDPOINT Endpoint)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = Endpoint->FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = Endpoint->FdoDevice->DeviceExtension;
 
     USBPORT_QueueEndpointStateChange(Endpoint);
 
@@ -129,7 +129,7 @@ USBPORT_QueueForNextFrame(
     KeReleaseSpinLockFromDpcLevel(&FdoExtension->MiniportSpinLock);
 }
 
-/* The state stays as it is: USBPORT_IsrDpcHandler asks for a visit in the next frame. The caller holds EndpointSpinLock */
+/* The state stays as it is: USBPORT_RunInterruptWork asks for a visit in the next frame. The caller holds EndpointLock */
 VOID
 USBPORT_VisitAfterFrame(
     _In_ PUSBPORT_ENDPOINT Endpoint)
@@ -145,9 +145,9 @@ USBPORT_SetEndpointState(
     _In_ ULONG State)
 {
     PDEVICE_OBJECT FdoDevice = Endpoint->FdoDevice;
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PUSBPORT_REGISTRATION_PACKET Packet = &FdoExtension->MiniPortInterface->Packet;
-    BOOLEAN IsRootHub = (Endpoint->Flags & ENDPOINT_FLAG_ROOTHUB_EP0) != 0;
+    BOOLEAN IsRootHub = (Endpoint->Flags & USBPORT_ENDPOINT_HUB_CONTROL) != 0;
     BOOLEAN IsPending = FALSE;
 
     if (!IsRootHub &&
@@ -169,11 +169,11 @@ USBPORT_SetEndpointState(
         KeReleaseSpinLockFromDpcLevel(&FdoExtension->MiniportSpinLock);
     }
 
-    KeAcquireSpinLockAtDpcLevel(&Endpoint->StateChangeSpinLock);
+    KeAcquireSpinLockAtDpcLevel(&Endpoint->StateLock);
     Endpoint->StateNext = State;
     if (!IsPending)
         Endpoint->StateLast = State;
-    KeReleaseSpinLockFromDpcLevel(&Endpoint->StateChangeSpinLock);
+    KeReleaseSpinLockFromDpcLevel(&Endpoint->StateLock);
 
     if (IsPending)
     {
@@ -184,7 +184,7 @@ USBPORT_SetEndpointState(
     USBPORT_PurgeEndpointStateChange(Endpoint);
 
     if (!IsRootHub || State == USBPORT_ENDPOINT_REMOVE)
-        USBPORT_InvalidateEndpointHandler(FdoDevice, Endpoint, INVALIDATE_ENDPOINT_WORKER_THREAD);
+        USBPORT_InvalidateEndpointHandler(FdoDevice, Endpoint, USBPORT_VISIT_BY_THREAD);
 }
 
 BOOLEAN
@@ -202,25 +202,25 @@ USBPORT_EndpointHasQueuedTransfers(
 
     UNREFERENCED_PARAMETER(FdoDevice);
 
-    KeAcquireSpinLock(&Endpoint->EndpointSpinLock, &OldIrql);
+    KeAcquireSpinLock(&Endpoint->EndpointLock, &OldIrql);
 
     IsQueued = Endpoint->FlushPendingLock > 1 ||
-               !IsListEmpty(&Endpoint->PendingTransferList) ||
-               !IsListEmpty(&Endpoint->MappingTransferList);
+               !IsListEmpty(&Endpoint->WaitingTransfers) ||
+               !IsListEmpty(&Endpoint->MappingTransfers);
 
     for (Entry = Endpoint->TransferList.Flink; Entry != &Endpoint->TransferList; Entry = Entry->Flink)
     {
         Transfer = CONTAINING_RECORD(Entry, USBPORT_TRANSFER, TransferLink);
 
-        if (Transfer->Flags & TRANSFER_FLAG_COMPLETED)
+        if (Transfer->Flags & USBPORT_TRANSFER_COMPLETED)
             continue;
 
         IsQueued = TRUE;
-        if (Transfer->Flags & TRANSFER_FLAG_SUBMITED)
+        if (Transfer->Flags & USBPORT_TRANSFER_SUBMITTED)
             SentCount++;
     }
 
-    KeReleaseSpinLock(&Endpoint->EndpointSpinLock, OldIrql);
+    KeReleaseSpinLock(&Endpoint->EndpointLock, OldIrql);
 
     if (TransferCount)
         *TransferCount = SentCount;
@@ -228,53 +228,65 @@ USBPORT_EndpointHasQueuedTransfers(
     return IsQueued;
 }
 
-/* The caller holds EndpointListSpinLock */
+/* The caller holds EndpointListLock */
 BOOLEAN
 USBPORT_AddToWorkerList(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _In_ PUSBPORT_ENDPOINT Endpoint)
 {
-    if (Endpoint->WorkerLink.Flink ||
+    if (Endpoint->VisitLink.Flink ||
         !Endpoint->EndpointLink.Flink ||
         USBPORT_GetEndpointState(Endpoint) == USBPORT_ENDPOINT_CLOSED)
     {
         return FALSE;
     }
 
-    InsertTailList(&FdoExtension->WorkerList, &Endpoint->WorkerLink);
+    InsertTailList(&FdoExtension->VisitList, &Endpoint->VisitLink);
     return TRUE;
 }
 
 /* Returns TRUE when the worker thread has to run again, for an endpoint that was locked and is free now */
 BOOLEAN
 USBPORT_ListMissedVisits(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension)
+    _In_ PUSBPORT_CONTROLLER FdoExtension)
 {
     PUSBPORT_ENDPOINT Endpoint;
     BOOLEAN IsAdded = FALSE;
     PLIST_ENTRY Entry;
     KIRQL OldIrql;
 
-    KeAcquireSpinLock(&FdoExtension->EndpointListSpinLock, &OldIrql);
+    KeAcquireSpinLock(&FdoExtension->EndpointListLock, &OldIrql);
 
     for (Entry = FdoExtension->EndpointList.Flink; Entry != &FdoExtension->EndpointList; Entry = Entry->Flink)
     {
         Endpoint = CONTAINING_RECORD(Entry, USBPORT_ENDPOINT, EndpointLink);
 
-        if ((Endpoint->Flags & ENDPOINT_FLAG_VISIT) && ReadAcquire(&Endpoint->LockCounter) == -1)
+        if ((Endpoint->Flags & USBPORT_ENDPOINT_REVISIT) && ReadAcquire(&Endpoint->LockCounter) == -1)
         {
-            InterlockedAnd((PLONG)&Endpoint->Flags, ~ENDPOINT_FLAG_VISIT);
+            InterlockedAnd((PLONG)&Endpoint->Flags, ~USBPORT_ENDPOINT_REVISIT);
             if (USBPORT_AddToWorkerList(FdoExtension, Endpoint))
                 IsAdded = TRUE;
         }
     }
 
-    KeReleaseSpinLock(&FdoExtension->EndpointListSpinLock, OldIrql);
+    KeReleaseSpinLock(&FdoExtension->EndpointListLock, OldIrql);
 
     return IsAdded;
 }
 
-/* The worker thread can delete the endpoint as soon as EndpointListSpinLock is free again */
+static
+VOID
+USBPORT_RequestFrameInterrupt(
+    _In_ PUSBPORT_CONTROLLER Controller)
+{
+    KIRQL Irql;
+
+    KeAcquireSpinLock(&Controller->MiniportSpinLock, &Irql);
+    Controller->MiniPortInterface->Packet.InterruptNextSOF(Controller->MiniPortExt);
+    KeReleaseSpinLock(&Controller->MiniportSpinLock, Irql);
+}
+
+/* The worker thread can delete the endpoint as soon as EndpointListLock is free again */
 VOID
 NTAPI
 USBPORT_InvalidateEndpointHandler(
@@ -282,19 +294,18 @@ USBPORT_InvalidateEndpointHandler(
     _In_opt_ PUSBPORT_ENDPOINT Endpoint,
     _In_ ULONG Type)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
-    PUSBPORT_REGISTRATION_PACKET Packet = &FdoExtension->MiniPortInterface->Packet;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PUSBPORT_ENDPOINT ListedEndpoint;
     BOOLEAN IsRootHub = FALSE;
     BOOLEAN IsAdded = FALSE;
     PLIST_ENTRY Entry;
     KIRQL OldIrql;
 
-    KeAcquireSpinLock(&FdoExtension->EndpointListSpinLock, &OldIrql);
+    KeAcquireSpinLock(&FdoExtension->EndpointListLock, &OldIrql);
 
     if (Endpoint)
     {
-        IsRootHub = (Endpoint->Flags & ENDPOINT_FLAG_ROOTHUB_EP0) != 0;
+        IsRootHub = (Endpoint->Flags & USBPORT_ENDPOINT_HUB_CONTROL) != 0;
         IsAdded = USBPORT_AddToWorkerList(FdoExtension, Endpoint);
     }
     else
@@ -303,28 +314,26 @@ USBPORT_InvalidateEndpointHandler(
         {
             ListedEndpoint = CONTAINING_RECORD(Entry, USBPORT_ENDPOINT, EndpointLink);
 
-            if (!(ListedEndpoint->Flags & ENDPOINT_FLAG_ROOTHUB_EP0) && USBPORT_AddToWorkerList(FdoExtension, ListedEndpoint))
+            if (!(ListedEndpoint->Flags & USBPORT_ENDPOINT_HUB_CONTROL) && USBPORT_AddToWorkerList(FdoExtension, ListedEndpoint))
                 IsAdded = TRUE;
         }
     }
 
-    KeReleaseSpinLock(&FdoExtension->EndpointListSpinLock, OldIrql);
+    KeReleaseSpinLock(&FdoExtension->EndpointListLock, OldIrql);
 
-    if (IsRootHub || (FdoExtension->Flags & USBPORT_FLAG_HC_SUSPEND))
-        Type = INVALIDATE_ENDPOINT_WORKER_THREAD;
+    if (IsRootHub || (FdoExtension->Flags & USBPORT_HC_SUSPENDED))
+        Type = USBPORT_VISIT_BY_THREAD;
 
-    if (Type == INVALIDATE_ENDPOINT_WORKER_THREAD)
+    if (Type == USBPORT_VISIT_BY_THREAD)
     {
         USBPORT_SignalWorkerThread(FdoDevice);
     }
-    else if (Type == INVALIDATE_ENDPOINT_WORKER_DPC)
+    else if (Type == USBPORT_VISIT_BY_DPC)
     {
         KeInsertQueueDpc(&FdoExtension->WorkerRequestDpc, NULL, NULL);
     }
-    else if (Type == INVALIDATE_ENDPOINT_INT_NEXT_SOF && IsAdded)
+    else if (Type == USBPORT_VISIT_AT_NEXT_FRAME && IsAdded)
     {
-        KeAcquireSpinLock(&FdoExtension->MiniportSpinLock, &OldIrql);
-        Packet->InterruptNextSOF(FdoExtension->MiniPortExt);
-        KeReleaseSpinLock(&FdoExtension->MiniportSpinLock, OldIrql);
+        USBPORT_RequestFrameInterrupt(FdoExtension);
     }
 }

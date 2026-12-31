@@ -11,7 +11,7 @@
 VOID
 USBPORT_EnableInterface(
     _In_ PDEVICE_OBJECT PdoDevice,
-    _Inout_ PUSBPORT_COMMON_DEVICE_EXTENSION CommonExtension,
+    _Inout_ PUSBPORT_PNP_OBJECT CommonExtension,
     _In_ const GUID *InterfaceClass)
 {
     PUNICODE_STRING Name = &CommonExtension->SymbolicLinkName;
@@ -33,7 +33,7 @@ USBPORT_EnableInterface(
 
 VOID
 USBPORT_DisableInterface(
-    _Inout_ PUSBPORT_COMMON_DEVICE_EXTENSION CommonExtension)
+    _Inout_ PUSBPORT_PNP_OBJECT CommonExtension)
 {
     PAGED_CODE();
 
@@ -50,7 +50,7 @@ VOID
 USBPORT_CreateLegacyLink(
     _In_ PDEVICE_OBJECT FdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PUNICODE_STRING Link = &FdoExtension->DosDeviceSymbolicName;
     ULONG Number = FdoExtension->FdoNameNumber;
     WCHAR LinkBuffer[] = L"\\DosDevices\\HCDn";
@@ -75,7 +75,7 @@ USBPORT_CreateLegacyLink(
 
     if (NT_SUCCESS(IoCreateSymbolicLink(Link, &DeviceName)))
     {
-        InterlockedOr((PLONG)&FdoExtension->Flags, USBPORT_FLAG_DOS_SYMBOLIC_NAME);
+        InterlockedOr((PLONG)&FdoExtension->Flags, USBPORT_HC_HAS_DOS_NAME);
         return;
     }
 
@@ -85,16 +85,16 @@ USBPORT_CreateLegacyLink(
 
 VOID
 USBPORT_DeleteLegacyLink(
-    _Inout_ PUSBPORT_DEVICE_EXTENSION FdoExtension)
+    _Inout_ PUSBPORT_CONTROLLER FdoExtension)
 {
     PUNICODE_STRING Link = &FdoExtension->DosDeviceSymbolicName;
 
     PAGED_CODE();
 
-    if (!(FdoExtension->Flags & USBPORT_FLAG_DOS_SYMBOLIC_NAME))
+    if (!(FdoExtension->Flags & USBPORT_HC_HAS_DOS_NAME))
         return;
 
-    InterlockedAnd((PLONG)&FdoExtension->Flags, ~USBPORT_FLAG_DOS_SYMBOLIC_NAME);
+    InterlockedAnd((PLONG)&FdoExtension->Flags, ~USBPORT_HC_HAS_DOS_NAME);
     IoDeleteSymbolicLink(Link);
     ExFreePoolWithTag(Link->Buffer, USB_PORT_TAG);
     RtlZeroMemory(Link, sizeof(*Link));

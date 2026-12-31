@@ -22,20 +22,20 @@ USBPORT_USER_REQUEST(
 static
 USB_CONTROLLER_FLAVOR
 USBPORT_GetControllerFlavor(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension)
+    _In_ PUSBPORT_CONTROLLER FdoExtension)
 {
     if (FdoExtension->BaseClass != PCI_CLASS_SERIAL_BUS_CTLR || FdoExtension->SubClass != PCI_SUBCLASS_SB_USB)
         return USB_HcGeneric;
 
     switch (FdoExtension->ProgIf)
     {
-        case PCI_INTERFACE_USB_ID_UHCI:
+        case USBPORT_PCI_UHCI:
             return UHCI_Generic;
 
-        case PCI_INTERFACE_USB_ID_OHCI:
+        case USBPORT_PCI_OHCI:
             return OHCI_Generic;
 
-        case PCI_INTERFACE_USB_ID_EHCI:
+        case USBPORT_PCI_EHCI:
             return EHCI_Generic;
 
         default:
@@ -49,8 +49,8 @@ USBPORT_DescribeController(
     _In_ PDEVICE_OBJECT FdoDevice,
     _Inout_ PUSBUSER_REQUEST_HEADER Header)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
-    PUSBPORT_RHDEVICE_EXTENSION PdoExtension = USBPORT_GetRootHubExtension(FdoExtension);
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_ROOT_HUB PdoExtension = USBPORT_GetRootHubExtension(FdoExtension);
     PUSB_CONTROLLER_INFO_0 Information = &((PUSBUSER_CONTROLLER_INFO_0)Header)->Info0;
     USBPORT_HUB_CHARACTERISTICS Characteristics;
     KIRQL OldIrql;
@@ -61,19 +61,19 @@ USBPORT_DescribeController(
     Information->PciRevision = FdoExtension->RevisionID;
     Information->ControllerFlavor = USBPORT_GetControllerFlavor(FdoExtension);
 
-    if (FdoExtension->Flags & USBPORT_FLAG_SELECTIVE_SUSPEND)
+    if (FdoExtension->Flags & USBPORT_HC_MAY_IDLE)
         Information->HcFeatureFlags |= USB_HC_FEATURE_FLAG_SEL_SUSPEND;
 
-    if (FdoExtension->Flags & USBPORT_FLAG_LEGACY_SUPPORT)
+    if (FdoExtension->Flags & USBPORT_HC_USED_BY_FIRMWARE)
         Information->HcFeatureFlags |= USB_HC_FEATURE_LEGACY_BIOS;
 
     /* The root hub can be stopped at any time, its descriptors are freed then */
     OldIrql = USBPORT_LockRootHub(FdoExtension);
-    if (PdoExtension && PdoExtension->RootHubDescriptors)
+    if (PdoExtension && PdoExtension->HubDescriptors)
     {
-        Information->NumberOfRootPorts = PdoExtension->RootHubDescriptors->Descriptor.bNumberOfPorts;
+        Information->NumberOfRootPorts = PdoExtension->HubDescriptors->Hub.bNumberOfPorts;
 
-        Characteristics.AsUSHORT = PdoExtension->RootHubDescriptors->Descriptor.wHubCharacteristics;
+        Characteristics.AsUSHORT = PdoExtension->HubDescriptors->Hub.wHubCharacteristics;
         if (Characteristics.Usb20HubCharacteristics.PowerControlMode &&
             !Characteristics.Usb20HubCharacteristics.NoPowerSwitching)
         {
@@ -95,7 +95,7 @@ USBPORT_GetControllerKey(
     _In_ PDEVICE_OBJECT FdoDevice,
     _Inout_ PUSBUSER_REQUEST_HEADER Header)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PUSB_UNICODE_NAME Name = &((PUSBUSER_CONTROLLER_UNICODE_NAME)Header)->UnicodeName;
     ULONG Length = Header->RequestBufferLength - sizeof(USBUSER_CONTROLLER_UNICODE_NAME);
     ULONG KeyLength = 0;
@@ -124,7 +124,7 @@ USBPORT_GetRootHubName(
     _In_ PDEVICE_OBJECT FdoDevice,
     _Inout_ PUSBUSER_REQUEST_HEADER Header)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PUSB_UNICODE_NAME Name = &((PUSBUSER_CONTROLLER_UNICODE_NAME)Header)->UnicodeName;
     ULONG Length = Header->RequestBufferLength - sizeof(USBUSER_CONTROLLER_UNICODE_NAME);
     USB_USER_ERROR_CODE Code = UsbUserSuccess;
@@ -154,21 +154,21 @@ USBPORT_GetRootHubName(
 static
 ULONG
 USBPORT_CountDevices(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension)
+    _In_ PUSBPORT_CONTROLLER FdoExtension)
 {
     PLIST_ENTRY Entry;
     ULONG Count = 0;
     KIRQL OldIrql;
 
-    KeAcquireSpinLock(&FdoExtension->DeviceHandleSpinLock, &OldIrql);
+    KeAcquireSpinLock(&FdoExtension->DeviceListLock, &OldIrql);
 
-    for (Entry = FdoExtension->DeviceHandleList.Flink; Entry != &FdoExtension->DeviceHandleList; Entry = Entry->Flink)
+    for (Entry = FdoExtension->DeviceList.Flink; Entry != &FdoExtension->DeviceList; Entry = Entry->Flink)
     {
-        if (!(CONTAINING_RECORD(Entry, USBPORT_DEVICE_HANDLE, DeviceHandleLink)->Flags & DEVICE_HANDLE_FLAG_REMOVED))
+        if (!(CONTAINING_RECORD(Entry, USBPORT_DEVICE, DeviceLink)->Flags & USBPORT_DEVICE_REMOVED))
             Count++;
     }
 
-    KeReleaseSpinLock(&FdoExtension->DeviceHandleSpinLock, OldIrql);
+    KeReleaseSpinLock(&FdoExtension->DeviceListLock, OldIrql);
 
     return Count;
 }
@@ -222,7 +222,7 @@ USBPORT_DescribeBandwidth(
     _In_ PDEVICE_OBJECT FdoDevice,
     _Inout_ PUSBUSER_REQUEST_HEADER Header)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     BOOLEAN IsUsb2 = (FdoExtension->MiniPortInterface->Packet.MiniPortFlags & USB_MINIPORT_FLAGS_USB2) != 0;
     PUSB_BANDWIDTH_INFO Information = &((PUSBUSER_BANDWIDTH_INFO_REQUEST)Header)->BandwidthInformation;
     ULONG Frames = RTL_NUMBER_OF(FdoExtension->Bandwidth);
@@ -240,7 +240,7 @@ USBPORT_DescribeBandwidth(
     /* USB 2.0, 5.5.4: what periodic transfers have to leave to the others in a microframe or a frame */
     Information->AllocedBulkAndControl = FdoExtension->TotalBusBandwidth / (IsUsb2 ? 5 : 10) * Frames;
 
-    KeAcquireSpinLock(&FdoExtension->EndpointListSpinLock, &OldIrql);
+    KeAcquireSpinLock(&FdoExtension->EndpointListLock, &OldIrql);
 
     for (Entry = FdoExtension->EndpointList.Flink; Entry != &FdoExtension->EndpointList; Entry = Entry->Flink)
     {
@@ -251,7 +251,7 @@ USBPORT_DescribeBandwidth(
             USBPORT_AddBandwidth(Information, Properties, Properties->UsbBandwidth * (Intervals / Properties->Period));
     }
 
-    KeReleaseSpinLock(&FdoExtension->EndpointListSpinLock, OldIrql);
+    KeReleaseSpinLock(&FdoExtension->EndpointListLock, OldIrql);
 
     return UsbUserSuccess;
 }
@@ -279,15 +279,15 @@ USBPORT_DescribePower(
     _In_ PDEVICE_OBJECT FdoDevice,
     _Inout_ PUSBUSER_REQUEST_HEADER Header)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
-    PUSBPORT_RHDEVICE_EXTENSION PdoExtension = USBPORT_GetRootHubExtension(FdoExtension);
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_ROOT_HUB PdoExtension = USBPORT_GetRootHubExtension(FdoExtension);
     PUSB_POWER_INFO Information = &((PUSBUSER_POWER_INFO_REQUEST)Header)->PowerInformation;
     PDEVICE_CAPABILITIES Controller = &FdoExtension->Capabilities;
     PDEVICE_CAPABILITIES RootHub;
     DEVICE_POWER_STATE DeviceState;
     ULONG SystemState;
 
-    if (!PdoExtension || !(PdoExtension->CommonExtension.PnpStateFlags & USBPORT_PNP_STATE_STARTED))
+    if (!PdoExtension || !(PdoExtension->CommonExtension.PnpStateFlags & USBPORT_PNP_STARTED))
         return UsbUserDeviceNotStarted;
 
     RootHub = &PdoExtension->Capabilities;
@@ -324,7 +324,7 @@ USBPORT_DescribeDriver(
     _In_ PDEVICE_OBJECT FdoDevice,
     _Inout_ PUSBUSER_REQUEST_HEADER Header)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     BOOLEAN IsUsb2 = (FdoExtension->MiniPortInterface->Packet.MiniPortFlags & USB_MINIPORT_FLAGS_USB2) != 0;
     PUSB_DRIVER_VERSION_PARAMETERS Version = &((PUSBUSER_GET_DRIVER_VERSION)Header)->Parameters;
 
@@ -346,8 +346,8 @@ USBPORT_DescribeStatistics(
     _In_ PDEVICE_OBJECT FdoDevice,
     _Inout_ PUSBUSER_REQUEST_HEADER Header)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
-    PUSBPORT_RHDEVICE_EXTENSION PdoExtension = USBPORT_GetRootHubExtension(FdoExtension);
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_ROOT_HUB PdoExtension = USBPORT_GetRootHubExtension(FdoExtension);
     PUSB_BUS_STATISTICS_0 Statistics = &((PUSBUSER_BUS_STATISTICS_0_REQUEST)Header)->BusStatistics0;
     LARGE_INTEGER SystemTime;
     ULONG CurrentFrame;
@@ -363,7 +363,7 @@ USBPORT_DescribeStatistics(
     Statistics->CurrentUsbFrame = CurrentFrame;
     Statistics->RootHubDevicePowerState = PowerDeviceD3;
 
-    if (PdoExtension && (PdoExtension->CommonExtension.PnpStateFlags & USBPORT_PNP_STATE_STARTED))
+    if (PdoExtension && (PdoExtension->CommonExtension.PnpStateFlags & USBPORT_PNP_STARTED))
     {
         Statistics->RootHubEnabled = TRUE;
         Statistics->RootHubDevicePowerState = (UCHAR)PdoExtension->CommonExtension.DevicePowerState;

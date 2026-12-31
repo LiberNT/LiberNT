@@ -28,9 +28,9 @@ typedef struct _REQUEST
 /* One bit, so that a set of them fits a mask */
 enum { Read = 1, HighPages = 2, Unmapped = 4, OwnMdl = 8 };
 
-static PUSBPORT_DEVICE_EXTENSION Extension = &Controller.Extension;
-static USBPORT_DEVICE_HANDLE Device;
-static USBPORT_PIPE_HANDLE Pipe;
+static PUSBPORT_CONTROLLER Extension = &Controller.Extension;
+static USBPORT_DEVICE Device;
+static USBPORT_PIPE Pipe;
 static PUSBPORT_ENDPOINT Endpoint;
 static REQUEST Requests[24];
 static UCHAR Memory[MAX_PAGES * PAGE_SIZE] __attribute__((aligned(PAGE_SIZE)));
@@ -87,9 +87,9 @@ VOID NTAPI IofCompleteRequest(PIRP Irp, CCHAR PriorityBoost)
     Record("end ");
 }
 
-BOOLEAN NTAPI USBPORT_HoldDeviceHandle(PDEVICE_OBJECT FdoDevice, PUSBPORT_DEVICE_HANDLE DeviceHandle)
+BOOLEAN NTAPI USBPORT_HoldDeviceHandle(PDEVICE_OBJECT FdoDevice, PUSBPORT_DEVICE DeviceHandle)
 {
-    InterlockedIncrement(&DeviceHandle->DeviceHandleLock);
+    InterlockedIncrement(&DeviceHandle->DeviceUsers);
     return TRUE;
 }
 
@@ -97,7 +97,7 @@ VOID NTAPI USBPORT_DumpingSetupPacket(PUSB_DEFAULT_PIPE_SETUP_PACKET SetupPacket
 {
 }
 
-static PVOID NTAPI AllocateCommon(PDMA_ADAPTER DmaAdapter, ULONG Length, PPHYSICAL_ADDRESS LogicalAddress, BOOLEAN Cached)
+static PVOID NTAPI AllocateCommon(PDMA_ADAPTER DmaAdapter, ULONG Length, PPHYSICAL_ADDRESS BusAddress, BOOLEAN Cached)
 {
     ULONG i;
 
@@ -112,13 +112,13 @@ static PVOID NTAPI AllocateCommon(PDMA_ADAPTER DmaAdapter, ULONG Length, PPHYSIC
     memset(Common[i].Block, 0xCC, Length);
     Common[i].Length = Length;
     Common[i].Address.QuadPart = 0x10000000 + i * 0x100000;
-    *LogicalAddress = Common[i].Address;
+    *BusAddress = Common[i].Address;
     Allocations++;
     Buffers++;
     return Common[i].Block;
 }
 
-static VOID NTAPI FreeCommon(PDMA_ADAPTER DmaAdapter, ULONG Length, PHYSICAL_ADDRESS LogicalAddress, PVOID VirtualAddress, BOOLEAN Cached)
+static VOID NTAPI FreeCommon(PDMA_ADAPTER DmaAdapter, ULONG Length, PHYSICAL_ADDRESS BusAddress, PVOID VirtualAddress, BOOLEAN Cached)
 {
     ULONG i;
 
@@ -127,7 +127,7 @@ static VOID NTAPI FreeCommon(PDMA_ADAPTER DmaAdapter, ULONG Length, PHYSICAL_ADD
         ;
     if (i == RTL_NUMBER_OF(Common))
         HostFail("%p is no common buffer", VirtualAddress);
-    HOST_CHECK(DmaAdapter == &Adapter && Cached && Length == Common[i].Length && LogicalAddress.QuadPart == Common[i].Address.QuadPart);
+    HOST_CHECK(DmaAdapter == &Adapter && Cached && Length == Common[i].Length && BusAddress.QuadPart == Common[i].Address.QuadPart);
     free(Common[i].Block);
     Common[i].Block = NULL;
     Buffers--;
@@ -161,9 +161,9 @@ static VOID Start(ULONG Version, UCHAR Type, USHORT PacketSize)
     Extension->NumberMapRegs = MAX_PAGES;
     RootHub.CommonExtension.IsPDO = TRUE;
     RootHub.FdoDevice = &Fdo;
-    InitializeListHead(&Extension->DeviceHandleList);
+    InitializeListHead(&Extension->DeviceList);
     InitDevice(&Device, UsbFullSpeed, 1);
-    InsertTailList(&Extension->DeviceHandleList, &Device.DeviceHandleLink);
+    InsertTailList(&Extension->DeviceList, &Device.DeviceLink);
     InitPipe(&Pipe, Type, Type == USB_ENDPOINT_TYPE_CONTROL ? 0 : 0x81, PacketSize, 1);
     Endpoint = OpenEndpointOf(&Device, &Pipe);
     memset(Requests, 0, sizeof(Requests));
@@ -210,7 +210,7 @@ static PURB Prepare(ULONG Number, USHORT Function, ULONG Offset, ULONG Length, U
         MmBuildMdlForNonPagedPool(Transfer->TransferBufferMDL);
         for (i = 0; i < ADDRESS_AND_SIZE_TO_SPAN_PAGES(Memory + Offset, Length); i++)
             MmGetMdlPfnArray(Transfer->TransferBufferMDL)[i] = Request->Pages[i];
-        Request->Urb.UrbHeader.UsbdFlags |= USBD_FLAG_ALLOCATED_MDL;
+        Request->Urb.UrbHeader.UsbdFlags |= USBPORT_URB_OWN_MDL;
     }
     return &Request->Urb;
 }
@@ -227,7 +227,7 @@ static VOID End(PUSBPORT_TRANSFER Transfer, USBD_STATUS Status, ULONG Length)
 {
     KIRQL OldIrql;
 
-    Transfer->CompletedTransferLen = Length;
+    Transfer->MovedLength = Length;
     KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
     USBPORT_CompleteTransfer(Transfer, Status);
     KeLowerIrql(OldIrql);
@@ -273,12 +273,12 @@ static VOID CheckMemory(PUSBPORT_TRANSFER Transfer, PURB Urb, const char *Name)
     HOST_CHECK_MSG(!memcmp((PVOID)MiniportPart, Zero, sizeof(Zero)), "%s: the miniport gets the data of another transfer", Name);
 
     HOST_CHECK(Transfer->Urb == Urb && Transfer->Endpoint == Endpoint && Transfer->FdoDevice == &Fdo && Transfer->ParentTransfer == Transfer);
-    HOST_CHECK(Urb->UrbHeader.UsbdFlags & USBD_FLAG_ALLOCATED_TRANSFER);
-    HOST_CHECK_MSG(!!(Transfer->Flags & TRANSFER_FLAG_ISO) == IsIso, "%s: flags 0x%x", Name, Transfer->Flags);
-    HOST_CHECK(!(Transfer->Flags & (TRANSFER_FLAG_COMPLETED | TRANSFER_FLAG_SUBMITED | TRANSFER_FLAG_DMA_MAPPED | TRANSFER_FLAG_CANCELED)));
-    HOST_CHECK(!Transfer->CompletedTransferLen && !Transfer->USBDStatus && !Transfer->Time.QuadPart && !Transfer->MapRegisterBase);
-    HOST_CHECK(Transfer->Direction == (Request->TransferFlags & USBD_TRANSFER_DIRECTION_IN ? USBPORT_DMA_DIRECTION_FROM_DEVICE
-                                                                                           : USBPORT_DMA_DIRECTION_TO_DEVICE));
+    HOST_CHECK(Urb->UrbHeader.UsbdFlags & USBPORT_URB_HAS_TRANSFER);
+    HOST_CHECK_MSG(!!(Transfer->Flags & USBPORT_TRANSFER_ISO) == IsIso, "%s: flags 0x%x", Name, Transfer->Flags);
+    HOST_CHECK(!(Transfer->Flags & (USBPORT_TRANSFER_COMPLETED | USBPORT_TRANSFER_SUBMITTED | USBPORT_TRANSFER_MAPPED | USBPORT_TRANSFER_CANCELLED)));
+    HOST_CHECK(!Transfer->MovedLength && !Transfer->USBDStatus && !Transfer->Time.QuadPart && !Transfer->MapRegisterBase);
+    HOST_CHECK(Transfer->Direction == (Request->TransferFlags & USBD_TRANSFER_DIRECTION_IN ? USBPORT_FROM_DEVICE
+                                                                                           : USBPORT_TO_DEVICE));
     HOST_CHECK_MSG(Transfer->TimeOut == (Urb->UrbHeader.Function == URB_FUNCTION_CONTROL_TRANSFER ||
                                          Request->TransferFlags & USBD_DEFAULT_PIPE_TRANSFER ? 5000 : 0), "%s: ends after %u ms", Name,
                    (unsigned)Transfer->TimeOut);
@@ -378,7 +378,7 @@ static VOID TestReuse(VOID)
         HOST_CHECK_MSG(PoolBlocks == 2, "%s: %d blocks", Name, (int)PoolBlocks);
         /* What the miniport and the port driver leave in it */
         memset(Transfer->MiniportTransfer, 0x77, MINIPORT_TRANSFER_SIZE);
-        Transfer->Flags |= TRANSFER_FLAG_SUBMITED;
+        Transfer->Flags |= USBPORT_TRANSFER_SUBMITTED;
         Transfer->Time.QuadPart = 5;
         End(Transfer, USBD_STATUS_SUCCESS, Reads[i].Length);
         HOST_CHECK(Endpoint->ReusableTransfer == Transfer);
@@ -545,7 +545,7 @@ static VOID TestBounce(VOID)
 
     /* The root hub is no device on the bus */
     Start(USB_MINIPORT_VERSION_EHCI, USB_ENDPOINT_TYPE_CONTROL, 64);
-    Endpoint->Flags = (Endpoint->Flags & ~ENDPOINT_FLAG_DMA_TYPE) | ENDPOINT_FLAG_ROOTHUB_EP0;
+    Endpoint->Flags = (Endpoint->Flags & ~USBPORT_ENDPOINT_DMA) | USBPORT_ENDPOINT_HUB_CONTROL;
     HOST_CHECK(!Allocate(Prepare(0, URB_FUNCTION_CONTROL_TRANSFER, 0, 8, Read | HighPages))->BounceBuffer);
 }
 
@@ -586,14 +586,14 @@ static VOID TestRefused(VOID)
     Start(USB_MINIPORT_VERSION_EHCI, USB_ENDPOINT_TYPE_CONTROL, 64);
     memset(&Device.PipeHandle, 0, sizeof(Device.PipeHandle));
     Device.PipeHandle.Endpoint = Endpoint;
-    InsertTailList(&Device.PipeHandleList, &Device.PipeHandle.PipeLink);
+    InsertTailList(&Device.OpenPipes, &Device.PipeHandle.PipeLink);
     Urb = Prepare(0, URB_FUNCTION_GET_STATUS_FROM_DEVICE, 0, 4, 0);
     Urb->UrbControlTransfer.TransferBufferMDL = NULL;
     Status = USBPORT_HandleSubmitURB(&RootHubPdo, &Requests[0].Irp, Urb);
     HOST_CHECK_MSG(Status == STATUS_INVALID_PARAMETER, "a status of 4 bytes gives 0x%x", (unsigned)Status);
     CHECK_CALLS("end ", "a refused request");
     HOST_CHECK_MSG(!Mdls && PoolBlocks == 1, "%u MDLs and %d blocks are left", (unsigned)Mdls, (int)PoolBlocks - 1);
-    HOST_CHECK(!Urb->UrbControlTransfer.TransferBufferMDL && !Device.DeviceHandleLock);
+    HOST_CHECK(!Urb->UrbControlTransfer.TransferBufferMDL && !Device.DeviceUsers);
 
     Urb = Prepare(0, URB_FUNCTION_GET_STATUS_FROM_DEVICE, 0, 4, HighPages);
     Urb->UrbControlTransfer.TransferBuffer = NULL;
@@ -614,7 +614,7 @@ static ULONG ListCommon(PULONG Lengths)
 
     for (i = 0; i < RTL_NUMBER_OF(Common); i++)
     {
-        if (!Common[i].Block || Common[i].Block == (PVOID)Endpoint->HeaderBuffer->VirtualAddress)
+        if (!Common[i].Block || Common[i].Block == (PVOID)Endpoint->DmaBlock->VirtualAddress)
             continue;
         Length = Common[i].Length;
         for (j = Count++; j && Lengths[j - 1] > Length; j--)
@@ -703,7 +703,7 @@ static VOID TestCommonBuffers(VOID)
 {
     static const SIZE_T Lengths[] = {1, 100, PAGE_SIZE - 200, PAGE_SIZE, PAGE_SIZE + 1, 0x10000, 0xFFFFF};
     static const SIZE_T Bad[] = {0, MAXULONG, 0xFFFFFFF0, 0xFFFFF000, 0xFFFFEFD0, 0x100000000, 0x100001000, ~(SIZE_T)0};
-    PUSBPORT_COMMON_BUFFER_HEADER Header, Last;
+    PUSBPORT_DMA_BLOCK Header, Last;
     PUCHAR Block;
     ULONG i, j, Address;
 
@@ -719,11 +719,11 @@ static VOID TestCommonBuffers(VOID)
         for (j = 0; j < Header->BufferLength && !Block[j]; j++)
             ;
         HOST_CHECK_MSG(j == Header->BufferLength, "byte %u of a new buffer is 0x%x", (unsigned)j, Block[j]);
-        HOST_CHECK(Header->PhysicalAddress == (ULONGLONG)Header->LogicalAddress.QuadPart);
+        HOST_CHECK(Header->PhysicalAddress == (ULONGLONG)Header->BusAddress.QuadPart);
 
         /* The miniport asks for the address of what the controller has written */
-        Last = Endpoint->HeaderBuffer;
-        Endpoint->HeaderBuffer = Header;
+        Last = Endpoint->DmaBlock;
+        Endpoint->DmaBlock = Header;
         Address = (ULONG)Header->PhysicalAddress;
         HOST_CHECK(USBPORT_GetMappedVirtualAddress(Address, Controller.Miniport, Endpoint + 1) == Block);
         HOST_CHECK(USBPORT_GetMappedVirtualAddress(Address + 77, Controller.Miniport, Endpoint + 1) == Block + 77);
@@ -732,9 +732,9 @@ static VOID TestCommonBuffers(VOID)
         HOST_CHECK(USBPORT_GetMappedVirtualAddress(Address + (ULONG)Header->BufferLength, Controller.Miniport, Endpoint + 1) == Block);
         HOST_CHECK(USBPORT_GetMappedVirtualAddress(Address - 1, Controller.Miniport, Endpoint + 1) == Block);
         HOST_CHECK(USBPORT_GetMappedVirtualAddress(0, Controller.Miniport, Endpoint + 1) == Block);
-        Endpoint->HeaderBuffer = NULL;
+        Endpoint->DmaBlock = NULL;
         HOST_CHECK(!USBPORT_GetMappedVirtualAddress(Address, Controller.Miniport, Endpoint + 1));
-        Endpoint->HeaderBuffer = Last;
+        Endpoint->DmaBlock = Last;
         USBPORT_FreeCommonBuffer(&Fdo, Header);
     }
     HOST_CHECK(Buffers == BaseBuffers);

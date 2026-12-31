@@ -13,7 +13,7 @@ BOOLEAN
 USBPORT_IsEndpointLost(
     _In_ PUSBPORT_ENDPOINT Endpoint)
 {
-    return (Endpoint->Flags & (ENDPOINT_FLAG_NUKE | ENDPOINT_FLAG_CLOSED)) != 0;
+    return (Endpoint->Flags & (USBPORT_ENDPOINT_LOST | USBPORT_ENDPOINT_IS_CLOSED)) != 0;
 }
 
 /* No frame and no answer of the miniport is waited for when the state of such an endpoint changes */
@@ -24,7 +24,7 @@ USBPORT_IsEndpointGivenUp(
     _In_ PUSBPORT_REGISTRATION_PACKET Packet)
 {
     return USBPORT_IsEndpointLost(Endpoint) ||
-           ((Endpoint->Flags & ENDPOINT_FLAG_ABORTING) && !USBPORT_EndpointHasAsyncState(Endpoint, Packet));
+           ((Endpoint->Flags & USBPORT_ENDPOINT_ABORTING) && !USBPORT_EndpointHasAsyncState(Endpoint, Packet));
 }
 
 FORCEINLINE
@@ -43,7 +43,7 @@ USBPORT_ReservesBandwidth(
 {
     return USBPORT_IsPeriodicEndpoint(Endpoint) &&
            Endpoint->EndpointProperties.DeviceSpeed != UsbSuperSpeed &&
-           !(Endpoint->Flags & ENDPOINT_FLAG_ROOTHUB_EP0);
+           !(Endpoint->Flags & USBPORT_ENDPOINT_HUB_CONTROL);
 }
 
 /* FrameNumber of an endpoint that waits for no frame */
@@ -68,5 +68,5 @@ VOID USBPORT_PurgeEndpointStateChange(_In_ PUSBPORT_ENDPOINT Endpoint);
 KIRQL USBPORT_BlockStateChanges(_In_ PDEVICE_OBJECT FdoDevice);
 BOOLEAN USBPORT_UnblockStateChanges(_In_ PDEVICE_OBJECT FdoDevice, _In_ KIRQL OldIrql);
 VOID USBPORT_VisitAfterFrame(_In_ PUSBPORT_ENDPOINT Endpoint);
-BOOLEAN USBPORT_AddToWorkerList(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension, _In_ PUSBPORT_ENDPOINT Endpoint);
-BOOLEAN USBPORT_ListMissedVisits(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
+BOOLEAN USBPORT_AddToWorkerList(_In_ PUSBPORT_CONTROLLER FdoExtension, _In_ PUSBPORT_ENDPOINT Endpoint);
+BOOLEAN USBPORT_ListMissedVisits(_In_ PUSBPORT_CONTROLLER FdoExtension);

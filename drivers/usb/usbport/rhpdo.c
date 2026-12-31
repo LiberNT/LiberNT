@@ -41,7 +41,7 @@ USBPORT_CreateNamedDevice(
         RtlStringCbPrintfW(Buffer, sizeof(Buffer), L"\\Device\\USBPDO-%lu", Number++);
         RtlInitUnicodeString(&Name, Buffer);
         Status = IoCreateDevice(DriverObject,
-                                sizeof(USBPORT_RHDEVICE_EXTENSION),
+                                sizeof(USBPORT_ROOT_HUB),
                                 &Name,
                                 FILE_DEVICE_BUS_EXTENDER,
                                 FILE_DEVICE_SECURE_OPEN,
@@ -56,8 +56,8 @@ NTSTATUS
 USBPORT_CreateRootHubDevice(
     _In_ PDEVICE_OBJECT FdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
-    PUSBPORT_RHDEVICE_EXTENSION PdoExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_ROOT_HUB PdoExtension;
     PDEVICE_OBJECT PdoDevice;
     NTSTATUS Status;
 
@@ -98,15 +98,15 @@ USBPORT_CreateRootHubDevice(
 static
 VOID
 USBPORT_DisableRootHubInterrupt(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension)
+    _In_ PUSBPORT_CONTROLLER FdoExtension)
 {
     KIRQL OldIrql;
 
     /* The DPC of the miniport changes the same register */
-    KeAcquireSpinLock(&FdoExtension->MiniportInterruptsSpinLock, &OldIrql);
+    KeAcquireSpinLock(&FdoExtension->InterruptSwitchLock, &OldIrql);
     if (USBPORT_ArePortsReachable(FdoExtension))
         FdoExtension->MiniPortInterface->Packet.RH_DisableIrq(FdoExtension->MiniPortExt);
-    KeReleaseSpinLock(&FdoExtension->MiniportInterruptsSpinLock, OldIrql);
+    KeReleaseSpinLock(&FdoExtension->InterruptSwitchLock, OldIrql);
 }
 
 /*
@@ -117,10 +117,10 @@ VOID
 USBPORT_StopRootHub(
     _In_ PDEVICE_OBJECT PdoDevice)
 {
-    PUSBPORT_RHDEVICE_EXTENSION PdoExtension = PdoDevice->DeviceExtension;
+    PUSBPORT_ROOT_HUB PdoExtension = PdoDevice->DeviceExtension;
     PDEVICE_OBJECT FdoDevice = PdoExtension->FdoDevice;
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
-    PUSBPORT_DEVICE_HANDLE DeviceHandle = &PdoExtension->DeviceHandle;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_DEVICE DeviceHandle = &PdoExtension->DeviceHandle;
 
     PAGED_CODE();
 
@@ -136,7 +136,7 @@ USBPORT_StopRootHub(
         USBPORT_RemoveDevice(FdoDevice, DeviceHandle, 0);
 
     RtlZeroMemory(DeviceHandle, sizeof(*DeviceHandle));
-    InitializeListHead(&DeviceHandle->PipeHandleList);
+    InitializeListHead(&DeviceHandle->OpenPipes);
     InitializeListHead(&DeviceHandle->TtList);
 
     USBPORT_FreeRootHubDescriptors(PdoExtension);
@@ -149,9 +149,9 @@ VOID
 USBPORT_DeleteRootHubDevice(
     _In_ PDEVICE_OBJECT FdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PDEVICE_OBJECT PdoDevice = FdoExtension->RootHubPdo;
-    PUSBPORT_RHDEVICE_EXTENSION PdoExtension;
+    PUSBPORT_ROOT_HUB PdoExtension;
 
     PAGED_CODE();
 

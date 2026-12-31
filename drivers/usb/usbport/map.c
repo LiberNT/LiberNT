@@ -19,7 +19,7 @@ USBPORT_DescribeBuffer(
     _In_ PDMA_ADAPTER DmaAdapter,
     _Inout_ PUSBPORT_TRANSFER Transfer)
 {
-    BOOLEAN IsWrite = Transfer->Direction == USBPORT_DMA_DIRECTION_TO_DEVICE;
+    BOOLEAN IsWrite = Transfer->Direction == USBPORT_TO_DEVICE;
     ULONG TotalLength = Transfer->TransferParameters.TransferBufferLength;
     PUSBPORT_SCATTER_GATHER_LIST SgList = &Transfer->SgList;
     PUSBPORT_SCATTER_GATHER_ELEMENT Element;
@@ -75,23 +75,23 @@ USBPORT_EndMapping(
     _In_ PUSBPORT_TRANSFER Transfer,
     _In_ USBD_STATUS USBDStatus)
 {
-    PUSBPORT_DEVICE_HANDLE DeviceHandle = Transfer->Urb->UrbHeader.UsbdDeviceHandle;
+    PUSBPORT_DEVICE DeviceHandle = Transfer->Urb->UrbHeader.UsbdDeviceHandle;
     PUSBPORT_ENDPOINT Endpoint = Transfer->Endpoint;
     LIST_ENTRY List;
 
     InitializeListHead(&List);
 
-    KeAcquireSpinLockAtDpcLevel(&Endpoint->EndpointSpinLock);
+    KeAcquireSpinLockAtDpcLevel(&Endpoint->EndpointLock);
 
     RemoveEntryList(&Transfer->MappingLink);
 
     /* While it was mapped it was on no list from which a cancel could take it */
-    if (USBDStatus == USBD_STATUS_SUCCESS && (Transfer->Flags & TRANSFER_FLAG_CANCELED))
+    if (USBDStatus == USBD_STATUS_SUCCESS && (Transfer->Flags & USBPORT_TRANSFER_CANCELLED))
         USBDStatus = USBD_STATUS_CANCELED;
 
     if (USBDStatus != USBD_STATUS_SUCCESS)
         USBPORT_QueueDoneTransfer(Transfer, USBDStatus);
-    else if (Transfer->Flags & TRANSFER_FLAG_ISO)
+    else if (Transfer->Flags & USBPORT_TRANSFER_ISO)
         InsertTailList(&List, &Transfer->TransferLink);
     else
         USBPORT_SplitTransfer(FdoDevice, Endpoint, Transfer, &List);
@@ -102,13 +102,13 @@ USBPORT_EndMapping(
     /* Another processor can end the transfer and close the pipe as soon as the lock is free */
     InterlockedIncrement(&Endpoint->TimeoutPin);
 
-    KeReleaseSpinLockFromDpcLevel(&Endpoint->EndpointSpinLock);
+    KeReleaseSpinLockFromDpcLevel(&Endpoint->EndpointLock);
 
     USBPORT_EndpointWorker(Endpoint, FALSE);
     USBPORT_ReleaseEndpointPin(Endpoint);
 
     /* The removal of the device frees the endpoint once nothing holds the device */
-    InterlockedDecrement(&DeviceHandle->DeviceHandleLock);
+    InterlockedDecrement(&DeviceHandle->DeviceUsers);
 }
 
 static
@@ -120,7 +120,7 @@ USBPORT_MapTransfer(
     _In_ PVOID MapRegisterBase,
     _In_ PVOID Context)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PUSBPORT_TRANSFER Transfer = Context;
     USBD_STATUS USBDStatus;
 
@@ -132,7 +132,7 @@ USBPORT_MapTransfer(
     else
         USBDStatus = USBD_STATUS_INTERNAL_HC_ERROR;
 
-    InterlockedOr((PLONG)&Transfer->Flags, TRANSFER_FLAG_DMA_MAPPED);
+    InterlockedOr((PLONG)&Transfer->Flags, USBPORT_TRANSFER_MAPPED);
 
     USBPORT_EndMapping(FdoDevice, Transfer, USBDStatus);
 
@@ -150,7 +150,7 @@ USBPORT_MapTransfer(
 static
 PUSBPORT_TRANSFER
 USBPORT_TakeMapTransfer(
-    _Inout_ PUSBPORT_DEVICE_EXTENSION FdoExtension)
+    _Inout_ PUSBPORT_CONTROLLER FdoExtension)
 {
     PUSBPORT_TRANSFER Transfer = NULL;
 
@@ -162,10 +162,8 @@ USBPORT_TakeMapTransfer(
     }
     else
     {
-        Transfer = CONTAINING_RECORD(RemoveHeadList(&FdoExtension->MapTransferList), USBPORT_TRANSFER, TransferLink);
-        Transfer->TransferLink.Flink = NULL;
-        Transfer->TransferLink.Blink = NULL;
-        InterlockedAnd((PLONG)&Transfer->Flags, ~TRANSFER_FLAG_MAP_QUEUED);
+        Transfer = CONTAINING_RECORD(USBPORT_TakeFirst(&FdoExtension->MapTransferList), USBPORT_TRANSFER, TransferLink);
+        InterlockedAnd((PLONG)&Transfer->Flags, ~USBPORT_TRANSFER_MAP_QUEUED);
     }
 
     KeReleaseSpinLockFromDpcLevel(&FdoExtension->MapTransferSpinLock);
@@ -179,7 +177,7 @@ VOID
 USBPORT_MapQueuedTransfers(
     _In_ PDEVICE_OBJECT FdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PDMA_ADAPTER DmaAdapter = FdoExtension->DmaAdapter;
     PUSBPORT_TRANSFER Transfer;
     NTSTATUS Status;
@@ -196,11 +194,8 @@ USBPORT_MapQueuedTransfers(
             Transfer->NumberOfMapRegisters = ADDRESS_AND_SIZE_TO_SPAN_PAGES(MmGetMdlVirtualAddress(Mdl), Length);
         }
 
-        Status = DmaAdapter->DmaOperations->AllocateAdapterChannel(DmaAdapter,
-                                                                   FdoDevice,
-                                                                   Transfer->NumberOfMapRegisters,
-                                                                   USBPORT_MapTransfer,
-                                                                   Transfer);
+        Status = DmaAdapter->DmaOperations->AllocateAdapterChannel(DmaAdapter, FdoDevice, Transfer->NumberOfMapRegisters,
+                                                                   USBPORT_MapTransfer, Transfer);
         if (!NT_SUCCESS(Status))
         {
             USBPORT_EndMapping(FdoDevice, Transfer, USBD_STATUS_INSUFFICIENT_RESOURCES);
@@ -223,7 +218,7 @@ NTAPI
 USBPORT_FlushMapTransfers(
     _In_ PDEVICE_OBJECT FdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     KIRQL OldIrql;
 
     KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
@@ -243,7 +238,7 @@ USBPORT_MapTransferDpc(
     _In_opt_ PVOID SystemArgument2)
 {
     PDEVICE_OBJECT FdoDevice = DeferredContext;
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
 
     UNREFERENCED_PARAMETER(Dpc);
     UNREFERENCED_PARAMETER(SystemArgument1);
@@ -271,7 +266,7 @@ USBPORT_NotifyDoubleBuffer(
 
     UNREFERENCED_PARAMETER(MiniPortExtension);
 
-    if (Transfer->Direction == USBPORT_DMA_DIRECTION_TO_DEVICE ||
+    if (Transfer->Direction == USBPORT_TO_DEVICE ||
         !Length || Length > Transfer->TransferParameters.TransferBufferLength)
     {
         return 0;
@@ -294,13 +289,13 @@ USBPORT_UnmapTransfer(
     _Inout_ PUSBPORT_TRANSFER Transfer,
     _In_ ULONG FlushLength)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = Transfer->FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = Transfer->FdoDevice->DeviceExtension;
     PDMA_ADAPTER DmaAdapter = FdoExtension->DmaAdapter;
     PMDL Mdl = USBPORT_GetDmaMdl(Transfer);
     PUSBPORT_DOUBLE_BUFFER DoubleBuffer;
     KIRQL OldIrql;
 
-    if (!(Transfer->Flags & TRANSFER_FLAG_DMA_MAPPED))
+    if (!(Transfer->Flags & USBPORT_TRANSFER_MAPPED))
         return;
 
     DmaAdapter->DmaOperations->FlushAdapterBuffers(DmaAdapter,
@@ -308,7 +303,7 @@ USBPORT_UnmapTransfer(
                                                    Transfer->MapRegisterBase,
                                                    MmGetMdlVirtualAddress(Mdl),
                                                    FlushLength,
-                                                   Transfer->Direction == USBPORT_DMA_DIRECTION_TO_DEVICE);
+                                                   Transfer->Direction == USBPORT_TO_DEVICE);
 
     KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
     DmaAdapter->DmaOperations->FreeMapRegisters(DmaAdapter, Transfer->MapRegisterBase, Transfer->NumberOfMapRegisters);

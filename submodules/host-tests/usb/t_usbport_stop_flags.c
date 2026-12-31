@@ -26,11 +26,11 @@
 #include <sched.h>
 #include <signal.h>
 
-#define STALE (USBPORT_TMFLAG_HC_SUSPENDED | USBPORT_TMFLAG_RH_SUSPENDED | USBPORT_TMFLAG_WAKE | USBPORT_TMFLAG_IDLE_QUEUEITEM_ON)
+#define STALE (USBPORT_TIMER_HC_SUSPENDED | USBPORT_TIMER_HUB_SUSPENDED | USBPORT_TIMER_WAKES | USBPORT_TIMER_IDLE_QUEUED)
 
 static struct
 {
-    USBPORT_DEVICE_EXTENSION Extension;
+    USBPORT_CONTROLLER Extension;
     UCHAR MiniPort[64];
 } Controller;
 static USBPORT_MINIPORT_INTERFACE Interface;
@@ -56,7 +56,7 @@ VOID FASTCALL KefAcquireSpinLockAtDpcLevel(PKSPIN_LOCK Lock)
             __atomic_store_n(&IsWaiting, TRUE, __ATOMIC_SEQ_CST);
         sched_yield();
     }
-    if (!IsStopThread && Lock == &Controller.Extension.TimerFlagsSpinLock)
+    if (!IsStopThread && Lock == &Controller.Extension.TimerFlagsLock)
         SetTrap(TRUE);
 }
 
@@ -73,7 +73,7 @@ VOID FASTCALL KefReleaseSpinLockFromDpcLevel(PKSPIN_LOCK Lock)
     if (!IsStopThread)
         SetTrap(FALSE);
     __atomic_store_n(Lock, 0, __ATOMIC_SEQ_CST);
-    if (IsStopThread && Lock == &Controller.Extension.TimerFlagsSpinLock && !IsTimerStopped)
+    if (IsStopThread && Lock == &Controller.Extension.TimerFlagsLock && !IsTimerStopped)
         AwaitStep();
 }
 
@@ -105,7 +105,7 @@ VOID NTAPI IoFreeWorkItem(PIO_WORKITEM WorkItem) { }
 int main(void)
 {
     struct sigaction Action = { .sa_sigaction = Step, .sa_flags = SA_SIGINFO };
-    PUSBPORT_DEVICE_EXTENSION Extension = &Controller.Extension;
+    PUSBPORT_CONTROLLER Extension = &Controller.Extension;
     pthread_t Thread;
 
     sigaction(SIGTRAP, &Action, NULL);

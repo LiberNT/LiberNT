@@ -11,7 +11,7 @@
 #define NDEBUG
 #include <debug.h>
 
-/* USBPORT_DEVICE_EXTENSION.IsrDpcCounter */
+/* USBPORT_CONTROLLER.IsrDpcCounter */
 #define USBPORT_SOFT_INTERRUPT_NONE    (-1)
 #define USBPORT_SOFT_INTERRUPT_PENDING 0
 
@@ -20,41 +20,42 @@
 
 VOID
 NTAPI
-USBPORT_MiniportInterrupts(
+USBPORT_SwitchInterrupts(
     _In_ PDEVICE_OBJECT FdoDevice,
     _In_ BOOLEAN IsEnable)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PUSBPORT_REGISTRATION_PACKET Packet = &FdoExtension->MiniPortInterface->Packet;
+    PVOID Miniport = FdoExtension->MiniPortExt;
     BOOLEAN IsLocked = !(Packet->MiniPortFlags & USB_MINIPORT_FLAGS_NOT_LOCK_INT);
     KIRQL OldIrql;
 
-    KeAcquireSpinLock(&FdoExtension->MiniportInterruptsSpinLock, &OldIrql);
+    KeAcquireSpinLock(&FdoExtension->InterruptSwitchLock, &OldIrql);
     if (IsLocked)
         KeAcquireSpinLockAtDpcLevel(&FdoExtension->MiniportSpinLock);
 
     /* USBPORT_InterruptService refuses an interrupt that comes while the flag is not set */
     if (IsEnable)
     {
-        InterlockedOr((PLONG)&FdoExtension->Flags, USBPORT_FLAG_INTERRUPT_ENABLED);
-        Packet->EnableInterrupts(FdoExtension->MiniPortExt);
+        InterlockedOr((PLONG)&FdoExtension->Flags, USBPORT_HC_INTERRUPTS_ON);
+        Packet->EnableInterrupts(Miniport);
     }
     else
     {
-        Packet->DisableInterrupts(FdoExtension->MiniPortExt);
-        InterlockedAnd((PLONG)&FdoExtension->Flags, ~USBPORT_FLAG_INTERRUPT_ENABLED);
+        Packet->DisableInterrupts(Miniport);
+        InterlockedAnd((PLONG)&FdoExtension->Flags, ~USBPORT_HC_INTERRUPTS_ON);
     }
 
     if (IsLocked)
         KeReleaseSpinLockFromDpcLevel(&FdoExtension->MiniportSpinLock);
-    KeReleaseSpinLock(&FdoExtension->MiniportInterruptsSpinLock, OldIrql);
+    KeReleaseSpinLock(&FdoExtension->InterruptSwitchLock, OldIrql);
 }
 
 /* USBPORT_StopIsrDpcRundown waits for everybody who got TRUE here */
 static
 BOOLEAN
 USBPORT_AcquireIsrDpcRundown(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension)
+    _In_ PUSBPORT_CONTROLLER FdoExtension)
 {
     LONG State = ReadAcquire(&FdoExtension->IsrDpcRundownState);
     LONG Seen;
@@ -74,7 +75,7 @@ USBPORT_AcquireIsrDpcRundown(
 static
 VOID
 USBPORT_ReleaseIsrDpcRundown(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension)
+    _In_ PUSBPORT_CONTROLLER FdoExtension)
 {
     LONG State = InterlockedDecrement(&FdoExtension->IsrDpcRundownState);
 
@@ -86,7 +87,7 @@ USBPORT_ReleaseIsrDpcRundown(
 static
 BOOLEAN
 USBPORT_QueueIsrDpc(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _In_ BOOLEAN IsSoftInterrupt)
 {
     if (!USBPORT_AcquireIsrDpcRundown(FdoExtension))
@@ -108,7 +109,7 @@ USBPORT_SoftInterruptDpc(
     _In_opt_ PVOID SystemArgument1,
     _In_opt_ PVOID SystemArgument2)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = ((PDEVICE_OBJECT)DeferredContext)->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = ((PDEVICE_OBJECT)DeferredContext)->DeviceExtension;
 
     UNREFERENCED_PARAMETER(Dpc);
     UNREFERENCED_PARAMETER(SystemArgument1);
@@ -120,11 +121,11 @@ USBPORT_SoftInterruptDpc(
 
 VOID
 USBPORT_StartIsrDpcRundown(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension)
+    _In_ PUSBPORT_CONTROLLER FdoExtension)
 {
     ASSERT(FdoExtension->IsrDpcRundownState == USBPORT_ISR_DPC_RUNDOWN_STOPPING);
 
-    KeInitializeTimer(&FdoExtension->TimerSoftInterrupt);
+    KeInitializeTimer(&FdoExtension->SoftInterruptTimer);
     KeInitializeDpc(&FdoExtension->SoftInterruptDpc, USBPORT_SoftInterruptDpc, FdoExtension->CommonExtension.SelfDevice);
     InterlockedExchange(&FdoExtension->IsrDpcCounter, USBPORT_SOFT_INTERRUPT_NONE);
 
@@ -146,7 +147,7 @@ USBPORT_IsrDpcSynchronizeRoutine(
 static
 VOID
 USBPORT_WaitForInterrupts(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension)
+    _In_ PUSBPORT_CONTROLLER FdoExtension)
 {
     PIO_INTERRUPT_MESSAGE_INFO MessageInfo = FdoExtension->InterruptMessageInfo;
     PKINTERRUPT InterruptObject;
@@ -170,7 +171,7 @@ USBPORT_WaitForInterrupts(
 /* No DPC of an interrupt and no soft interrupt comes after it, until USBPORT_StartIsrDpcRundown */
 VOID
 USBPORT_StopIsrDpcRundown(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension)
+    _In_ PUSBPORT_CONTROLLER FdoExtension)
 {
     InterlockedOr(&FdoExtension->IsrDpcRundownState, USBPORT_ISR_DPC_RUNDOWN_STOPPING);
     USBPORT_WaitForInterrupts(FdoExtension);
@@ -187,7 +188,7 @@ USBPORT_StopIsrDpcRundown(
     /* A controller that has never run has no timer yet */
     if (FdoExtension->SoftInterruptDpc.DeferredRoutine)
     {
-        KeCancelTimer(&FdoExtension->TimerSoftInterrupt);
+        KeCancelTimer(&FdoExtension->SoftInterruptTimer);
         KeFlushQueuedDpcs();
     }
 }
@@ -196,7 +197,7 @@ USBPORT_StopIsrDpcRundown(
 static
 BOOLEAN
 USBPORT_IsControllerPolled(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension)
+    _In_ PUSBPORT_CONTROLLER FdoExtension)
 {
     PUSBPORT_DUMP_CONTEXT DumpContext = FdoExtension->Aux.DumpContext;
     PUSBPORT_DUMP_CONTEXT KeyboardContext = FdoExtension->Aux.KeyboardContext;
@@ -207,7 +208,7 @@ USBPORT_IsControllerPolled(
 static
 VOID
 USBPORT_RequestSoftInterrupt(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension)
+    _In_ PUSBPORT_CONTROLLER FdoExtension)
 {
     LARGE_INTEGER DueTime;
 
@@ -218,7 +219,7 @@ USBPORT_RequestSoftInterrupt(
         USBPORT_SOFT_INTERRUPT_NONE)
     {
         DueTime.QuadPart = -USBPORT_SOFT_INTERRUPT_DELAY;
-        KeSetTimer(&FdoExtension->TimerSoftInterrupt, DueTime, &FdoExtension->SoftInterruptDpc);
+        KeSetTimer(&FdoExtension->SoftInterruptTimer, DueTime, &FdoExtension->SoftInterruptDpc);
     }
 
     USBPORT_ReleaseIsrDpcRundown(FdoExtension);
@@ -230,7 +231,7 @@ USBPORT_InvalidateControllerHandler(
     _In_ PDEVICE_OBJECT FdoDevice,
     _In_ ULONG Type)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
 
     switch (Type)
     {
@@ -258,17 +259,17 @@ USBPORT_InvalidateController(
     _In_ PVOID MiniPortExtension,
     _In_ ULONG Type)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = (PUSBPORT_DEVICE_EXTENSION)MiniPortExtension - 1;
+    PUSBPORT_CONTROLLER FdoExtension = (PUSBPORT_CONTROLLER)MiniPortExtension - 1;
 
     USBPORT_InvalidateControllerHandler(FdoExtension->CommonExtension.SelfDevice, Type);
     return 0;
 }
 
-/* The caller holds EndpointSpinLock */
+/* The caller holds EndpointLock */
 static
 BOOLEAN
 USBPORT_IsStateReached(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _In_ PUSBPORT_ENDPOINT Endpoint)
 {
     PUSBPORT_REGISTRATION_PACKET Packet = &FdoExtension->MiniPortInterface->Packet;
@@ -295,33 +296,33 @@ USBPORT_EndStateChanges(
     _In_ PDEVICE_OBJECT FdoDevice,
     _In_ ULONG VisitType)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     BOOLEAN IsReached, IsWaiting = FALSE;
     PUSBPORT_ENDPOINT Endpoint;
     PLIST_ENTRY Entry;
     ULONG Count = 0;
 
-    KeAcquireSpinLockAtDpcLevel(&FdoExtension->EpStateChangeSpinLock);
-    for (Entry = FdoExtension->EpStateChangeList.Flink; Entry != &FdoExtension->EpStateChangeList; Entry = Entry->Flink)
+    KeAcquireSpinLockAtDpcLevel(&FdoExtension->ChangingEndpointsLock);
+    for (Entry = FdoExtension->ChangingEndpoints.Flink; Entry != &FdoExtension->ChangingEndpoints; Entry = Entry->Flink)
         Count++;
-    KeReleaseSpinLockFromDpcLevel(&FdoExtension->EpStateChangeSpinLock);
+    KeReleaseSpinLockFromDpcLevel(&FdoExtension->ChangingEndpointsLock);
 
     for (; Count; Count--)
     {
-        Entry = ExInterlockedRemoveHeadList(&FdoExtension->EpStateChangeList, &FdoExtension->EpStateChangeSpinLock);
+        Entry = ExInterlockedRemoveHeadList(&FdoExtension->ChangingEndpoints, &FdoExtension->ChangingEndpointsLock);
         if (!Entry)
             break;
 
-        Endpoint = CONTAINING_RECORD(Entry, USBPORT_ENDPOINT, StateChangeLink);
+        Endpoint = CONTAINING_RECORD(Entry, USBPORT_ENDPOINT, StateLink);
 
-        KeAcquireSpinLockAtDpcLevel(&Endpoint->EndpointSpinLock);
+        KeAcquireSpinLockAtDpcLevel(&Endpoint->EndpointLock);
 
         IsReached = USBPORT_IsStateReached(FdoExtension, Endpoint);
         if (IsReached)
         {
-            KeAcquireSpinLockAtDpcLevel(&Endpoint->StateChangeSpinLock);
+            KeAcquireSpinLockAtDpcLevel(&Endpoint->StateLock);
             Endpoint->StateLast = Endpoint->StateNext;
-            KeReleaseSpinLockFromDpcLevel(&Endpoint->StateChangeSpinLock);
+            KeReleaseSpinLockFromDpcLevel(&Endpoint->StateLock);
         }
         else
         {
@@ -329,7 +330,7 @@ USBPORT_EndStateChanges(
             IsWaiting = TRUE;
         }
 
-        KeReleaseSpinLockFromDpcLevel(&Endpoint->EndpointSpinLock);
+        KeReleaseSpinLockFromDpcLevel(&Endpoint->EndpointLock);
 
         if (IsReached)
             USBPORT_InvalidateEndpointHandler(FdoDevice, Endpoint, VisitType);
@@ -347,7 +348,7 @@ USBPORT_EndStateChanges(
 static
 VOID
 USBPORT_LockActiveEndpoints(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _Out_ PLIST_ENTRY LockedList)
 {
     PUSBPORT_ENDPOINT Endpoint;
@@ -355,13 +356,13 @@ USBPORT_LockActiveEndpoints(
 
     InitializeListHead(LockedList);
 
-    KeAcquireSpinLockAtDpcLevel(&FdoExtension->EndpointListSpinLock);
+    KeAcquireSpinLockAtDpcLevel(&FdoExtension->EndpointListLock);
 
     for (Entry = FdoExtension->EndpointList.Flink; Entry != &FdoExtension->EndpointList; Entry = Entry->Flink)
     {
         Endpoint = CONTAINING_RECORD(Entry, USBPORT_ENDPOINT, EndpointLink);
 
-        if ((Endpoint->Flags & ENDPOINT_FLAG_ROOTHUB_EP0) || USBPORT_GetEndpointState(Endpoint) != USBPORT_ENDPOINT_ACTIVE)
+        if ((Endpoint->Flags & USBPORT_ENDPOINT_HUB_CONTROL) || USBPORT_GetEndpointState(Endpoint) != USBPORT_ENDPOINT_ACTIVE)
             continue;
 
         if (InterlockedIncrement(&Endpoint->LockCounter) != 0)
@@ -371,17 +372,13 @@ USBPORT_LockActiveEndpoints(
         }
 
         InterlockedIncrement(&Endpoint->TimeoutPin);
-        InsertTailList(LockedList, &Endpoint->DispatchLink);
+        InsertTailList(LockedList, &Endpoint->ServedLink);
 
-        if (Endpoint->WorkerLink.Flink)
-        {
-            RemoveEntryList(&Endpoint->WorkerLink);
-            Endpoint->WorkerLink.Flink = NULL;
-            Endpoint->WorkerLink.Blink = NULL;
-        }
+        if (Endpoint->VisitLink.Flink)
+            USBPORT_Unlink(&Endpoint->VisitLink);
     }
 
-    KeReleaseSpinLockFromDpcLevel(&FdoExtension->EndpointListSpinLock);
+    KeReleaseSpinLockFromDpcLevel(&FdoExtension->EndpointListLock);
 }
 
 VOID
@@ -389,34 +386,32 @@ NTAPI
 USBPORT_DpcHandler(
     _In_ PDEVICE_OBJECT FdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PUSBPORT_ENDPOINT Endpoint;
     LIST_ENTRY LockedList;
     BOOLEAN HasWork;
 
-    USBPORT_FlushDoneTransfers(FdoDevice);
+    USBPORT_EndDoneTransfers(FdoDevice);
 
     USBPORT_LockActiveEndpoints(FdoExtension, &LockedList);
 
     while (!IsListEmpty(&LockedList))
     {
-        Endpoint = CONTAINING_RECORD(RemoveHeadList(&LockedList), USBPORT_ENDPOINT, DispatchLink);
-        Endpoint->DispatchLink.Flink = NULL;
-        Endpoint->DispatchLink.Blink = NULL;
+        Endpoint = CONTAINING_RECORD(USBPORT_TakeFirst(&LockedList), USBPORT_ENDPOINT, ServedLink);
 
         USBPORT_EndpointWorker(Endpoint, TRUE);
-        USBPORT_FlushPendingTransfers(Endpoint);
+        USBPORT_SendPendingTransfers(Endpoint);
         USBPORT_ReleaseEndpointPin(Endpoint);
     }
 
-    KeAcquireSpinLockAtDpcLevel(&FdoExtension->EndpointListSpinLock);
-    HasWork = !IsListEmpty(&FdoExtension->WorkerList);
-    KeReleaseSpinLockFromDpcLevel(&FdoExtension->EndpointListSpinLock);
+    KeAcquireSpinLockAtDpcLevel(&FdoExtension->EndpointListLock);
+    HasWork = !IsListEmpty(&FdoExtension->VisitList);
+    KeReleaseSpinLockFromDpcLevel(&FdoExtension->EndpointListLock);
 
     if (HasWork)
         USBPORT_SignalWorkerThread(FdoDevice);
 
-    USBPORT_FlushDoneTransfers(FdoDevice);
+    USBPORT_EndDoneTransfers(FdoDevice);
 }
 
 VOID
@@ -428,31 +423,31 @@ USBPORT_WorkerRequestDpc(
     _In_opt_ PVOID SystemArgument2)
 {
     PDEVICE_OBJECT FdoDevice = DeferredContext;
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
 
     UNREFERENCED_PARAMETER(Dpc);
     UNREFERENCED_PARAMETER(SystemArgument1);
     UNREFERENCED_PARAMETER(SystemArgument2);
 
-    if (InterlockedIncrement(&FdoExtension->IsrDpcHandlerCounter) == 0)
+    if (InterlockedIncrement(&FdoExtension->InterruptWorkCount) == 0)
         USBPORT_DpcHandler(FdoDevice);
-    InterlockedDecrement(&FdoExtension->IsrDpcHandlerCounter);
+    InterlockedDecrement(&FdoExtension->InterruptWorkCount);
 }
 
 /* The timer of the controller has IsInterrupt FALSE and leaves the visits to the worker thread */
 VOID
 NTAPI
-USBPORT_IsrDpcHandler(
+USBPORT_RunInterruptWork(
     _In_ PDEVICE_OBJECT FdoDevice,
     _In_ BOOLEAN IsInterrupt)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
 
     ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
 
-    if (InterlockedIncrement(&FdoExtension->IsrDpcHandlerCounter) == 0)
+    if (InterlockedIncrement(&FdoExtension->InterruptWorkCount) == 0)
     {
-        USBPORT_EndStateChanges(FdoDevice, IsInterrupt ? INVALIDATE_ENDPOINT_ONLY : INVALIDATE_ENDPOINT_WORKER_THREAD);
+        USBPORT_EndStateChanges(FdoDevice, IsInterrupt ? USBPORT_VISIT_BY_NOBODY : USBPORT_VISIT_BY_THREAD);
         if (IsInterrupt)
             USBPORT_DpcHandler(FdoDevice);
     }
@@ -461,7 +456,7 @@ USBPORT_IsrDpcHandler(
         USBPORT_QueueIsrDpc(FdoExtension, FALSE);
     }
 
-    InterlockedDecrement(&FdoExtension->IsrDpcHandlerCounter);
+    InterlockedDecrement(&FdoExtension->InterruptWorkCount);
 }
 
 VOID
@@ -473,7 +468,7 @@ USBPORT_IsrDpc(
     _In_opt_ PVOID SystemArgument2)
 {
     PDEVICE_OBJECT FdoDevice = DeferredContext;
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     BOOLEAN IsSoftInterrupt = SystemArgument2 != NULL;
 
     UNREFERENCED_PARAMETER(Dpc);
@@ -482,15 +477,15 @@ USBPORT_IsrDpc(
     if (IsSoftInterrupt)
         InterlockedExchange(&FdoExtension->IsrDpcCounter, USBPORT_SOFT_INTERRUPT_NONE);
 
-    KeAcquireSpinLockAtDpcLevel(&FdoExtension->MiniportInterruptsSpinLock);
+    KeAcquireSpinLockAtDpcLevel(&FdoExtension->InterruptSwitchLock);
     FdoExtension->MiniPortInterface->Packet.InterruptDpc(FdoExtension->MiniPortExt,
-                                                         (FdoExtension->Flags & USBPORT_FLAG_INTERRUPT_ENABLED) != 0);
-    KeReleaseSpinLockFromDpcLevel(&FdoExtension->MiniportInterruptsSpinLock);
+                                                         (FdoExtension->Flags & USBPORT_HC_INTERRUPTS_ON) != 0);
+    KeReleaseSpinLockFromDpcLevel(&FdoExtension->InterruptSwitchLock);
 
-    if ((FdoExtension->Flags & USBPORT_FLAG_HC_SUSPEND) && (FdoExtension->TimerFlags & USBPORT_TMFLAG_WAKE))
-        USBPORT_CompletePdoWaitWake(FdoDevice);
+    if ((FdoExtension->Flags & USBPORT_HC_SUSPENDED) && (FdoExtension->TimerFlags & USBPORT_TIMER_WAKES))
+        USBPORT_WakeRootHub(FdoDevice);
     else
-        USBPORT_IsrDpcHandler(FdoDevice, TRUE);
+        USBPORT_RunInterruptWork(FdoDevice, TRUE);
 
     USBPORT_ReleaseIsrDpcRundown(FdoExtension);
 }
@@ -501,12 +496,12 @@ USBPORT_InterruptService(
     _In_ PKINTERRUPT Interrupt,
     _In_ PVOID ServiceContext)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = ((PDEVICE_OBJECT)ServiceContext)->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = ((PDEVICE_OBJECT)ServiceContext)->DeviceExtension;
     PUSBPORT_REGISTRATION_PACKET Packet = &FdoExtension->MiniPortInterface->Packet;
 
     UNREFERENCED_PARAMETER(Interrupt);
 
-    if (!(FdoExtension->Flags & USBPORT_FLAG_INTERRUPT_ENABLED) ||
+    if (!(FdoExtension->Flags & USBPORT_HC_INTERRUPTS_ON) ||
         !(FdoExtension->MiniPortFlags & USBPORT_MPFLAG_INTERRUPTS_ENABLED) ||
         !Packet->InterruptService(FdoExtension->MiniPortExt))
     {

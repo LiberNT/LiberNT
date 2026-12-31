@@ -29,7 +29,7 @@ static VOID CheckTime(const char *Name)
     HOST_CHECK_MSG(i == 32, "%s: frame %u has %u bit times free, not %u", Name, (unsigned)i, (unsigned)Extension->Bandwidth[i % 32], (unsigned)FreeTime);
 }
 
-static PUSB2_TT_EXTENSION TtOf(PUSBPORT_DEVICE_HANDLE Hub, ULONG Number)
+static PUSB2_TT_EXTENSION TtOf(PUSBPORT_DEVICE Hub, ULONG Number)
 {
     PLIST_ENTRY Entry;
 
@@ -41,9 +41,9 @@ static PUSB2_TT_EXTENSION TtOf(PUSBPORT_DEVICE_HANDLE Hub, ULONG Number)
     return NULL;
 }
 
-static VOID CheckTt(PUSBPORT_DEVICE_HANDLE Hub, USHORT Port, PUSBPORT_DEVICE_HANDLE TtHub, ULONG Number, USHORT TtPort, const char *Name)
+static VOID CheckTt(PUSBPORT_DEVICE Hub, USHORT Port, PUSBPORT_DEVICE TtHub, ULONG Number, USHORT TtPort, const char *Name)
 {
-    PUSBPORT_DEVICE_HANDLE FoundHub = (PVOID)1;
+    PUSBPORT_DEVICE FoundHub = (PVOID)1;
     USHORT FoundPort = Port;
     PUSB2_TT_EXTENSION Tt = USBPORT_GetTt(&Fdo, Hub, &FoundPort, &FoundHub);
 
@@ -58,7 +58,7 @@ static VOID CheckTt(PUSBPORT_DEVICE_HANDLE Hub, USHORT Port, PUSBPORT_DEVICE_HAN
 
 static VOID TestChoice(VOID)
 {
-    PUSBPORT_DEVICE_HANDLE Single, Multi, Slow, Slower, None;
+    PUSBPORT_DEVICE Single, Multi, Slow, Slower, None;
 
     Prepare();
     Single = Attach(Root, 1, UsbHighSpeed);
@@ -92,7 +92,7 @@ static VOID TestChoice(VOID)
 
 static VOID TestRootHub(VOID)
 {
-    PUSBPORT_DEVICE_HANDLE Device;
+    PUSBPORT_DEVICE Device;
     ULONG i;
 
     Prepare();
@@ -126,8 +126,8 @@ static VOID TestRootHub(VOID)
 /* The hub driver stops and starts a hub without a reset */
 static VOID TestSecondStart(VOID)
 {
-    PUSBPORT_DEVICE_HANDLE Hub, Device, Later;
-    PUSBPORT_INTERFACE_HANDLE Handle;
+    PUSBPORT_DEVICE Hub, Device, Later;
+    PUSBPORT_INTERFACE Handle;
     PUSB2_TT_EXTENSION Used;
     ULONG i;
 
@@ -170,8 +170,8 @@ static VOID TestSecondStart(VOID)
 
 static VOID TestFailure(VOID)
 {
-    PUSBPORT_DEVICE_HANDLE Hub;
-    USBPORT_DEVICE_HANDLE Unknown;
+    PUSBPORT_DEVICE Hub;
+    USBPORT_DEVICE Unknown;
     NTSTATUS Status;
 
     Prepare();

@@ -11,8 +11,8 @@ static const PIPE Storage[] = { { USB_ENDPOINT_TYPE_BULK, 0x81, 64 }, { USB_ENDP
 static const PIPE Keyboard[] = { { USB_ENDPOINT_TYPE_INTERRUPT, 0x83, 8 } };
 static const PIPE Silent[] = { { USB_ENDPOINT_TYPE_ISOCHRONOUS, 0x84, 0 } };
 
-static PUSBPORT_DEVICE_HANDLE Old, New;
-static PUSBPORT_INTERFACE_HANDLE First, Second;
+static PUSBPORT_DEVICE Old, New;
+static PUSBPORT_INTERFACE First, Second;
 static ULONG FreeTime[32];
 static USHORT OldAddress;
 static BOOLEAN IsHolderWaiting, IsHolderDone;
@@ -40,13 +40,13 @@ static VOID Prepare(ULONG MiniportFlags)
     Calls[0] = 0;
 }
 
-static VOID CheckPipe(PUSBPORT_PIPE_HANDLE Pipe, const char *Name)
+static VOID CheckPipe(PUSBPORT_PIPE Pipe, const char *Name)
 {
     HOST_CHECK_MSG(USBPORT_ValidatePipeHandle(New, Pipe), "%s: pipe %02x does not belong to the new handle", Name, Pipe->EndpointDescriptor.bEndpointAddress);
     HOST_CHECK_MSG(Pipe->Endpoint->DeviceHandle == New && Pipe->Endpoint->EndpointProperties.DeviceAddress == New->DeviceAddress,
                    "%s: pipe %02x goes to address %u", Name, Pipe->EndpointDescriptor.bEndpointAddress,
                    Pipe->Endpoint->EndpointProperties.DeviceAddress);
-    HOST_CHECK_MSG(!(Pipe->Endpoint->Flags & (ENDPOINT_FLAG_NUKE | ENDPOINT_FLAG_ABORTING)), "%s: pipe %02x has the flags 0x%x", Name,
+    HOST_CHECK_MSG(!(Pipe->Endpoint->Flags & (USBPORT_ENDPOINT_LOST | USBPORT_ENDPOINT_ABORTING)), "%s: pipe %02x has the flags 0x%x", Name,
                    Pipe->EndpointDescriptor.bEndpointAddress, (unsigned)Pipe->Endpoint->Flags);
     HOST_CHECK_MSG(Pipe->Endpoint->LockCounter == -1 && !Pipe->Endpoint->TimeoutPin, "%s: pipe %02x stays held", Name, Pipe->EndpointDescriptor.bEndpointAddress);
 }
@@ -56,7 +56,7 @@ static VOID CheckPipes(const char *Name)
     CheckPipe(&First->PipeHandle[0], Name);
     CheckPipe(&First->PipeHandle[1], Name);
     CheckPipe(&Second->PipeHandle[0], Name);
-    HOST_CHECK(New->ConfigHandle && New->ConfigHandle->InterfaceHandleList.Flink == &First->InterfaceLink);
+    HOST_CHECK(New->Configured && New->Configured->InterfaceHandleList.Flink == &First->InterfaceLink);
 }
 
 /* The old handle is gone with everything it had */
@@ -64,9 +64,9 @@ static VOID CheckEnd(const char *Name)
 {
     ULONG i;
 
-    HOST_CHECK_MSG(IsSemaphoreFree && !HeldCount && !New->DeviceHandleLock, "%s: something stays held", Name);
+    HOST_CHECK_MSG(IsSemaphoreFree && !HeldCount && !New->DeviceUsers, "%s: something stays held", Name);
     HOST_CHECK_MSG(!USBPORT_ValidateDeviceHandle(&Fdo, Old) && USBPORT_ValidateDeviceHandle(&Fdo, New), "%s: the list of devices is wrong", Name);
-    HOST_CHECK_MSG(CountAddresses() == 2 && !(Extension->UsbAddressBitMap[0] & 1 << OldAddress), "%s: %u addresses are taken", Name, (unsigned)CountAddresses());
+    HOST_CHECK_MSG(CountAddresses() == 2 && !(Extension->UsedAddresses[0] & 1 << OldAddress), "%s: %u addresses are taken", Name, (unsigned)CountAddresses());
 
     USBPORT_RemoveDevice(&Fdo, New, 0);
     Settle();
@@ -78,7 +78,7 @@ static VOID CheckEnd(const char *Name)
     CheckLockOrder();
 }
 
-static VOID CheckSent(PUSBPORT_PIPE_HANDLE Pipe, USBD_STATUS Expected, const char *Name)
+static VOID CheckSent(PUSBPORT_PIPE Pipe, USBD_STATUS Expected, const char *Name)
 {
     REQUEST Request;
     KIRQL OldIrql;
@@ -109,8 +109,8 @@ static VOID TestSameDevice(ULONG MiniportFlags, BOOLEAN IsControllerReset)
     Prepare(MiniportFlags);
     if (IsControllerReset)
     {
-        USBPORT_NukeAllEndpoints(&Fdo);
-        New->PipeHandle.Endpoint->Flags &= ~ENDPOINT_FLAG_NUKE;
+        USBPORT_LoseEndpoints(&Fdo);
+        New->PipeHandle.Endpoint->Flags &= ~USBPORT_ENDPOINT_LOST;
     }
     Status = USBPORT_RestoreDevice(&Fdo, Old, New);
     HOST_CHECK_MSG(Status == STATUS_SUCCESS, "%s: 0x%x", Name, (unsigned)Status);
@@ -136,8 +136,8 @@ static VOID TestLostPipe(VOID)
     REQUEST Request;
 
     Prepare(0);
-    USBPORT_NukeAllEndpoints(&Fdo);
-    New->PipeHandle.Endpoint->Flags &= ~ENDPOINT_FLAG_NUKE;
+    USBPORT_LoseEndpoints(&Fdo);
+    New->PipeHandle.Endpoint->Flags &= ~USBPORT_ENDPOINT_LOST;
     FailedOpen = 0x02;
     HOST_CHECK(USBPORT_RestoreDevice(&Fdo, Old, New) == STATUS_SUCCESS);
     HOST_CHECK_MSG(!strstr(Calls, "open02@2 activate"), "%s: the miniport gets a state for it: \"%s\"", Name, Calls);
@@ -198,20 +198,20 @@ static VOID TestOtherDevice(VOID)
     New->DeviceDescriptor.idProduct = 7;
     Status = USBPORT_RestoreDevice(&Fdo, Old, New);
     HOST_CHECK_MSG(Status == STATUS_UNSUCCESSFUL, "%s: 0x%x", Name, (unsigned)Status);
-    HOST_CHECK_MSG(!New->ConfigHandle && !strstr(Calls, "config") && !strstr(Calls, "reopen"), "%s: it gets the configuration of the old one: \"%s\"", Name, Calls);
-    HOST_CHECK(CountList(&New->PipeHandleList) == 1 && Retargets == 2 && DumpNew[0] == NULL && DumpNew[1] == NULL);
+    HOST_CHECK_MSG(!New->Configured && !strstr(Calls, "config") && !strstr(Calls, "reopen"), "%s: it gets the configuration of the old one: \"%s\"", Name, Calls);
+    HOST_CHECK(CountList(&New->OpenPipes) == 1 && Retargets == 2 && DumpNew[0] == NULL && DumpNew[1] == NULL);
     CheckEnd(Name);
 }
 
 static VOID TestInvalid(VOID)
 {
-    USBPORT_DEVICE_HANDLE Unknown;
+    USBPORT_DEVICE Unknown;
 
     Prepare(0);
     HOST_CHECK(USBPORT_RestoreDevice(&Fdo, &Unknown, New) == STATUS_DEVICE_NOT_CONNECTED);
     HOST_CHECK(USBPORT_RestoreDevice(&Fdo, Old, &Unknown) == STATUS_DEVICE_NOT_CONNECTED);
-    HOST_CHECK(!Calls[0] && USBPORT_ValidateDeviceHandle(&Fdo, Old) && !Old->DeviceHandleLock && !New->DeviceHandleLock && IsSemaphoreFree);
-    HOST_CHECK(!(Old->Flags & DEVICE_HANDLE_FLAG_REMOVED) && !(First->PipeHandle[0].Endpoint->Flags & ENDPOINT_FLAG_ABORTING));
+    HOST_CHECK(!Calls[0] && USBPORT_ValidateDeviceHandle(&Fdo, Old) && !Old->DeviceUsers && !New->DeviceUsers && IsSemaphoreFree);
+    HOST_CHECK(!(Old->Flags & USBPORT_DEVICE_REMOVED) && !(First->PipeHandle[0].Endpoint->Flags & USBPORT_ENDPOINT_ABORTING));
     USBPORT_RestoreDevice(&Fdo, Old, New);
     CheckEnd("invalid handles");
 }
@@ -228,7 +228,7 @@ static VOID HolderRuns(VOID)
     {
         IsHolderWaiting = FALSE;
         IsHolderDone = TRUE;
-        InterlockedDecrement(&Old->DeviceHandleLock);
+        InterlockedDecrement(&Old->DeviceUsers);
     }
 }
 
@@ -262,8 +262,8 @@ static VOID TestHolder(VOID)
 /* Streams and a pipe without packets have no endpoint of their own */
 static VOID TestSharedEndpoint(VOID)
 {
-    PUSBPORT_PIPE_HANDLE Base, Stream;
-    PUSBPORT_INTERFACE_HANDLE Third;
+    PUSBPORT_PIPE Base, Stream;
+    PUSBPORT_INTERFACE Third;
     char *Place;
     ULONG i;
 
@@ -285,7 +285,7 @@ static VOID TestSharedEndpoint(VOID)
     USBPORT_RestoreDevice(&Fdo, Old, New);
     Place = strstr(Calls, "reopen81@2 ");
     HOST_CHECK_MSG(Place && !strstr(Place + 1, "reopen81@2 "), "the endpoint of a pipe with streams is opened again for every stream: \"%s\"", Calls);
-    HOST_CHECK(CountList(&New->PipeHandleList) == 9 && USBPORT_ValidatePipeHandle(New, &Third->PipeHandle[0]) && USBPORT_ValidatePipeHandle(New, Stream));
+    HOST_CHECK(CountList(&New->OpenPipes) == 9 && USBPORT_ValidatePipeHandle(New, &Third->PipeHandle[0]) && USBPORT_ValidatePipeHandle(New, Stream));
     CheckPipes("streams");
     CheckEnd("streams");
 }
@@ -293,9 +293,9 @@ static VOID TestSharedEndpoint(VOID)
 /* A high speed hub with a keyboard behind it */
 static VOID TestHub(BOOLEAN IsHighSpeed)
 {
-    PUSBPORT_DEVICE_HANDLE Child, NewChild, Later;
+    PUSBPORT_DEVICE Child, NewChild, Later;
     PUSBPORT_ENDPOINT_PROPERTIES Properties;
-    PUSBPORT_INTERFACE_HANDLE Handle;
+    PUSBPORT_INTERFACE Handle;
     PUSB2_TT_EXTENSION Tt;
     ULONG BeforeTime[32];
 
@@ -303,7 +303,7 @@ static VOID TestHub(BOOLEAN IsHighSpeed)
     memcpy(FreeTime, Extension->Bandwidth, sizeof(FreeTime));
     Old = Attach(Root, 2, UsbHighSpeed);
     OldAddress = Old->DeviceAddress;
-    Old->Flags |= DEVICE_HANDLE_FLAG_USB2HUB;
+    Old->Flags |= USBPORT_DEVICE_USB2_HUB;
     HOST_CHECK(USBPORT_Initialize20Hub(&Fdo, Old, 4) == STATUS_SUCCESS && CountList(&Old->TtList) == 4);
     Child = Attach(Old, 3, UsbLowSpeed);
     Tt = Child->TtExtension;
@@ -314,9 +314,9 @@ static VOID TestHub(BOOLEAN IsHighSpeed)
 
     New = Attach(Root, 2, UsbHighSpeed);
     if (IsHighSpeed)
-        New->Flags |= DEVICE_HANDLE_FLAG_USB2HUB;
+        New->Flags |= USBPORT_DEVICE_USB2_HUB;
     HOST_CHECK(USBPORT_RestoreDevice(&Fdo, Old, New) == STATUS_SUCCESS);
-    HOST_CHECK(Child->HubDeviceHandle == New);
+    HOST_CHECK(Child->ParentHub == New);
 
     if (IsHighSpeed)
     {

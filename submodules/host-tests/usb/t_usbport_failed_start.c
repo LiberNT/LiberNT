@@ -25,12 +25,12 @@
 
 static struct
 {
-    USBPORT_DEVICE_EXTENSION Extension;
+    USBPORT_CONTROLLER Extension;
     UCHAR MiniPort[64];
 } Controller;
 static PDMA_ADAPTER Adapter;
 static int Puts, UnsetEvents, Callbacks;
-static PKDPC TimerDpc;
+static PKDPC PollDpc;
 static BOOLEAN HasThread, HasCallbacks;
 
 /* The kernel walks the wait list of an event, which KeInitializeEvent sets up */
@@ -67,7 +67,7 @@ PDMA_ADAPTER NTAPI IoGetDmaAdapter(PDEVICE_OBJECT PhysicalDeviceObject, PDEVICE_
 
 BOOLEAN NTAPI KeSetTimer(PKTIMER Timer, LARGE_INTEGER DueTime, PKDPC Dpc)
 {
-    TimerDpc = Dpc;
+    PollDpc = Dpc;
     return FALSE;
 }
 
@@ -83,12 +83,12 @@ static BOOLEAN RunCallback(VOID)
     int Before = Callbacks;
     KIRQL OldIrql;
 
-    TimerDpc = NULL;
+    PollDpc = NULL;
     USBPORT_RequestAsyncCallback(Controller.MiniPort, 10, &Port, sizeof(Port), CountCallback);
-    if (TimerDpc)
+    if (PollDpc)
     {
         KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
-        TimerDpc->DeferredRoutine(TimerDpc, TimerDpc->DeferredContext, NULL, NULL);
+        PollDpc->DeferredRoutine(PollDpc, PollDpc->DeferredContext, NULL, NULL);
         KeLowerIrql(OldIrql);
     }
     return Callbacks == Before + 1;
@@ -161,7 +161,7 @@ static VOID Start(const char *Failure, PDMA_ADAPTER Dma, NTSTATUS Expected)
     static USBPORT_MINIPORT_INTERFACE Interface;
     static DRIVER_OBJECT Bus;
     static DEVICE_OBJECT Fdo, Pdo;
-    PUSBPORT_DEVICE_EXTENSION Extension = &Controller.Extension;
+    PUSBPORT_CONTROLLER Extension = &Controller.Extension;
     NTSTATUS Status;
 
     RtlZeroMemory(&Controller, sizeof(Controller));
@@ -183,7 +183,7 @@ static VOID Start(const char *Failure, PDMA_ADAPTER Dma, NTSTATUS Expected)
     Puts = UnsetEvents = 0;
     _SEH2_TRY
     {
-        Status = USBPORT_StartDevice(&Fdo, &Extension->UsbPortResources);
+        Status = USBPORT_StartDevice(&Fdo, &Extension->HcResources);
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {

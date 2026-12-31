@@ -27,8 +27,8 @@ static BOOLEAN IsStopping;
 
 BOOLEAN NTAPI KeSetTimer(PKTIMER Timer, LARGE_INTEGER DueTime, PKDPC Dpc)
 {
-    HOST_CHECK(ArmedCount < RTL_NUMBER_OF(Armed) && CONTAINING_RECORD(Dpc, USBPORT_ASYNC_CALLBACK_DATA, AsyncTimerDpc) ==
-               CONTAINING_RECORD(Timer, USBPORT_ASYNC_CALLBACK_DATA, AsyncTimer));
+    HOST_CHECK(ArmedCount < RTL_NUMBER_OF(Armed) && CONTAINING_RECORD(Dpc, USBPORT_DELAYED_CALL, DelayDpc) ==
+               CONTAINING_RECORD(Timer, USBPORT_DELAYED_CALL, DelayTimer));
     DueTimes[ArmedCount] = DueTime.QuadPart;
     Armed[ArmedCount++] = Dpc;
     return FALSE;

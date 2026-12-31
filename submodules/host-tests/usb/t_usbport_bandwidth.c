@@ -9,9 +9,9 @@
 
 #define USB3_FLAGS (USB_MINIPORT_FLAGS_USB3 | USB_MINIPORT_FLAGS_CLOSE_AT_PASSIVE)
 
-static USBPORT_DEVICE_HANDLE Device;
+static USBPORT_DEVICE Device;
 
-static VOID Close(PUSBPORT_PIPE_HANDLE Pipe)
+static VOID Close(PUSBPORT_PIPE Pipe)
 {
     PUSBPORT_ENDPOINT Endpoint = Pipe->Endpoint;
 
@@ -60,7 +60,7 @@ static VOID TestBusTime(VOID)
         { USB3_FLAGS, TOTAL_USB20_BUS_BANDWIDTH, UsbHighSpeed, USB_ENDPOINT_TYPE_INTERRUPT, 0x01, 512, (512 + 45) * 56 / 6 },
         { USB3_FLAGS, TOTAL_USB20_BUS_BANDWIDTH, UsbHighSpeed, USB_ENDPOINT_TYPE_INTERRUPT, 0x81, 16, (16 + 25) * 56 / 6 },
     };
-    USBPORT_PIPE_HANDLE Pipe;
+    USBPORT_PIPE Pipe;
     ULONG i;
 
     for (i = 0; i < RTL_NUMBER_OF(Cases); i++)
@@ -80,7 +80,7 @@ static VOID TestBusTime(VOID)
 /* 2 * 640 bytes take 12114 bits, more than the 12000 of a full speed frame */
 static VOID TestFullFrame(VOID)
 {
-    USBPORT_PIPE_HANDLE First, Second, Third;
+    USBPORT_PIPE First, Second, Third;
     USBD_STATUS UsbdStatus = USBD_STATUS_SUCCESS;
     NTSTATUS Status;
     ULONG Left;
@@ -128,7 +128,7 @@ static VOID TestSchedule(VOID)
         ULONG Period;
         ULONG Offset;
     } Cases[] = { { 2, 2, 0 }, { 2, 2, 1 }, { 4, 4, 0 }, { 4, 4, 1 }, { 4, 4, 2 }, { 8, 8, 6 }, { 8, 8, 7 }, { 32, 32, 0 }, { 32, 32, 1 } };
-    USBPORT_PIPE_HANDLE Pipes[RTL_NUMBER_OF(Cases)];
+    USBPORT_PIPE Pipes[RTL_NUMBER_OF(Cases)];
     PUSBPORT_ENDPOINT_PROPERTIES Properties;
     ULONG Load[32] = { 0 }, i, j;
 
@@ -153,7 +153,7 @@ static VOID TestSchedule(VOID)
 /* The fullest frame of a branch counts, and that need not be its first one */
 static VOID TestFullestLeaf(VOID)
 {
-    USBPORT_PIPE_HANDLE First, Second, Third;
+    USBPORT_PIPE First, Second, Third;
 
     StartController(0, TOTAL_USB11_BUS_BANDWIDTH);
     InitDevice(&Device, UsbFullSpeed, 1);
@@ -176,7 +176,7 @@ static VOID TestFullestLeaf(VOID)
 static VOID TestNoOverload(VOID)
 {
     static const UCHAR Intervals[][4] = { { 32, 32, 32, 32 }, { 16, 32, 16, 32 }, { 1, 2, 4, 8 }, { 32, 16, 8, 4 }, { 2, 32, 32, 32 }, { 8, 16, 2, 1 } };
-    static USBPORT_PIPE_HANDLE Pipes[1024];
+    static USBPORT_PIPE Pipes[1024];
     ULONG Load[32], Count, Refused, i, j, Most;
     USBD_STATUS Status;
 
@@ -211,7 +211,7 @@ static VOID TestNoOverload(VOID)
 /* SuperSpeed has no frames to share out, and a root hub is no device on the bus */
 static VOID TestNothingReserved(VOID)
 {
-    USBPORT_PIPE_HANDLE Pipe;
+    USBPORT_PIPE Pipe;
 
     StartController(USB3_FLAGS, TOTAL_USB20_BUS_BANDWIDTH);
     InitDevice(&Device, UsbSuperSpeed, 1);
@@ -222,7 +222,7 @@ static VOID TestNothingReserved(VOID)
     HOST_CHECK(PoolIsFull());
 
     InitDevice(&Device, UsbHighSpeed, 1);
-    Device.Flags = DEVICE_HANDLE_FLAG_ROOTHUB;
+    Device.Flags = USBPORT_DEVICE_ROOT_HUB;
     Device.IsRootHub = TRUE;
     InitPipe(&Pipe, USB_ENDPOINT_TYPE_INTERRUPT, 0x81, 8, 8);
     OpenEndpointOf(&Device, &Pipe);

@@ -282,7 +282,7 @@ USBPORT_IsAcpiChild(
 static
 VOID
 USBPORT_AddFirmwareAttributes(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _Inout_ PUSB_EXTHUB_INFORMATION_0 Information)
 {
     PDEVICE_OBJECT AcpiDevice = FdoExtension->CommonExtension.LowerDevice;
@@ -335,7 +335,7 @@ USBPORT_GetRegistryAttributes(
     _In_ PDEVICE_OBJECT FdoDevice,
     _In_ USHORT Port)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PDEVICE_OBJECT ControllerPdo = FdoExtension->CommonExtension.LowerPdoDevice;
     WCHAR Name[USBPORT_PORT_VALUE_LENGTH];
     ULONG Attributes = 0;
@@ -359,7 +359,7 @@ USBPORT_StoreCompanionName(
     _In_ USHORT Port,
     _In_ PDEVICE_OBJECT CompanionFdo)
 {
-    PDEVICE_OBJECT CompanionRootHub = ((PUSBPORT_DEVICE_EXTENSION)CompanionFdo->DeviceExtension)->RootHubPdo;
+    PDEVICE_OBJECT CompanionRootHub = ((PUSBPORT_CONTROLLER)CompanionFdo->DeviceExtension)->RootHubPdo;
     WCHAR ValueName[USBPORT_PORT_VALUE_LENGTH];
     UNICODE_STRING HubName;
 
@@ -380,7 +380,7 @@ static
 ULONG
 USBPORT_GetCompanionAttributes(
     _In_ PDEVICE_OBJECT PdoDevice,
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _In_ USHORT Port,
     _In_opt_ PDEVICE_RELATIONS Companions)
 {
@@ -408,7 +408,7 @@ USBPORT_GetCompanionAttributes(
 static
 BOOLEAN
 USBPORT_IsPortOwnedByCompanion(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _In_ USHORT Port)
 {
     USB_PORT_STATUS_AND_CHANGE PortStatus = { 0 };
@@ -430,7 +430,7 @@ USBPORT_GetControllerAttributes(
     _In_ PDEVICE_OBJECT FdoDevice,
     _In_ USHORT Port)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PUSBPORT_REGISTRATION_PACKET Packet = &FdoExtension->MiniPortInterface->Packet;
     ULONG MiniportAttributes = 0;
     ULONG Attributes = 0;
@@ -441,7 +441,7 @@ USBPORT_GetControllerAttributes(
         if (USBPORT_IsPortOwnedByCompanion(FdoExtension, Port))
             Attributes |= USB_PORTATTR_OWNED_BY_CC;
     }
-    else if ((FdoExtension->Flags & USBPORT_FLAG_COMPANION_HC) && USBPORT_FindUSB2Controller(FdoDevice))
+    else if ((FdoExtension->Flags & USBPORT_HC_COMPANION) && USBPORT_FindUSB2Controller(FdoDevice))
     {
         Attributes = USB_PORTATTR_NO_OVERCURRENT_UI;
     }
@@ -460,14 +460,14 @@ USBPORT_DescribeRootHubPorts(
     _In_ PDEVICE_OBJECT PdoDevice,
     _Out_ PUSB_EXTHUB_INFORMATION_0 Information)
 {
-    PUSBPORT_RHDEVICE_EXTENSION PdoExtension = PdoDevice->DeviceExtension;
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = PdoExtension->FdoDevice->DeviceExtension;
+    PUSBPORT_ROOT_HUB PdoExtension = PdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = PdoExtension->FdoDevice->DeviceExtension;
     PDEVICE_RELATIONS Companions = NULL;
     USHORT Port;
     ULONG i;
 
     RtlZeroMemory(Information, sizeof(*Information));
-    Information->NumberOfPorts = PdoExtension->RootHubDescriptors->Descriptor.bNumberOfPorts;
+    Information->NumberOfPorts = PdoExtension->HubDescriptors->Hub.bNumberOfPorts;
 
     USBPORT_AddFirmwareAttributes(FdoExtension, Information);
 

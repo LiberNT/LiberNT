@@ -33,9 +33,9 @@ USBPORT_AddFdo(
     _In_ PDEVICE_OBJECT FdoDevice,
     _Inout_ PLIST_ENTRY List)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
 
-    InterlockedOr((PLONG)&FdoExtension->Flags, USBPORT_FLAG_REGISTERED_FDO);
+    InterlockedOr((PLONG)&FdoExtension->Flags, USBPORT_HC_LISTED);
     ExInterlockedInsertTailList(List, &FdoExtension->ControllerLink, &USBPORT_SpinLock);
 }
 
@@ -60,24 +60,22 @@ NTAPI
 USBPORT_RemoveUSBxFdo(
     _In_ PDEVICE_OBJECT FdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     KIRQL OldIrql;
 
     KeAcquireSpinLock(&USBPORT_SpinLock, &OldIrql);
-    RemoveEntryList(&FdoExtension->ControllerLink);
-    FdoExtension->ControllerLink.Flink = NULL;
-    FdoExtension->ControllerLink.Blink = NULL;
+    USBPORT_Unlink(&FdoExtension->ControllerLink);
     KeReleaseSpinLock(&USBPORT_SpinLock, OldIrql);
 
-    InterlockedAnd((PLONG)&FdoExtension->Flags, ~USBPORT_FLAG_REGISTERED_FDO);
+    InterlockedAnd((PLONG)&FdoExtension->Flags, ~USBPORT_HC_LISTED);
 }
 
 /* A USB 2 controller and its companions are functions of one PCI device */
 static
 BOOLEAN
 USBPORT_IsSamePciDevice(
-    _In_ PUSBPORT_DEVICE_EXTENSION Left,
-    _In_ PUSBPORT_DEVICE_EXTENSION Right)
+    _In_ PUSBPORT_CONTROLLER Left,
+    _In_ PUSBPORT_CONTROLLER Right)
 {
     return Left->BusNumber == Right->BusNumber && Left->PciDeviceNumber == Right->PciDeviceNumber;
 }
@@ -88,8 +86,8 @@ PDEVICE_OBJECT
 USBPORT_ReferenceUSB2Controller(
     _In_ PDEVICE_OBJECT FdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
-    PUSBPORT_DEVICE_EXTENSION Usb2Extension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER Usb2Extension;
     PDEVICE_OBJECT Usb2FdoDevice = NULL;
     PLIST_ENTRY Entry;
     KIRQL OldIrql;
@@ -98,7 +96,7 @@ USBPORT_ReferenceUSB2Controller(
 
     for (Entry = USBPORT_USB2FdoList.Flink; Entry != &USBPORT_USB2FdoList && !Usb2FdoDevice; Entry = Entry->Flink)
     {
-        Usb2Extension = CONTAINING_RECORD(Entry, USBPORT_DEVICE_EXTENSION, ControllerLink);
+        Usb2Extension = CONTAINING_RECORD(Entry, USBPORT_CONTROLLER, ControllerLink);
         if (USBPORT_IsSamePciDevice(Usb2Extension, FdoExtension))
         {
             Usb2FdoDevice = Usb2Extension->CommonExtension.SelfDevice;
@@ -126,18 +124,18 @@ USBPORT_FindUSB2Controller(
 
 /* The companion with the next higher PCI function number: the order does not depend on which one started first */
 static
-PUSBPORT_DEVICE_EXTENSION
+PUSBPORT_CONTROLLER
 USBPORT_NextCompanion(
-    _In_ PUSBPORT_DEVICE_EXTENSION Usb2Extension,
-    _In_opt_ PUSBPORT_DEVICE_EXTENSION Previous)
+    _In_ PUSBPORT_CONTROLLER Usb2Extension,
+    _In_opt_ PUSBPORT_CONTROLLER Previous)
 {
-    PUSBPORT_DEVICE_EXTENSION Extension, Next = NULL;
+    PUSBPORT_CONTROLLER Extension, Next = NULL;
     PLIST_ENTRY Entry;
 
     for (Entry = USBPORT_USB1FdoList.Flink; Entry != &USBPORT_USB1FdoList; Entry = Entry->Flink)
     {
-        Extension = CONTAINING_RECORD(Entry, USBPORT_DEVICE_EXTENSION, ControllerLink);
-        if ((Extension->Flags & USBPORT_FLAG_COMPANION_HC) &&
+        Extension = CONTAINING_RECORD(Entry, USBPORT_CONTROLLER, ControllerLink);
+        if ((Extension->Flags & USBPORT_HC_COMPANION) &&
             USBPORT_IsSamePciDevice(Extension, Usb2Extension) &&
             (!Previous || Extension->PciFunctionNumber > Previous->PciFunctionNumber) &&
             (!Next || Extension->PciFunctionNumber < Next->PciFunctionNumber))
@@ -157,8 +155,8 @@ USBPORT_FindCompanionControllers(
     _In_ BOOLEAN IsObRefer,
     _In_ BOOLEAN IsFDOsReturned)
 {
-    PUSBPORT_DEVICE_EXTENSION Usb2Extension = USB2FdoDevice->DeviceExtension;
-    PUSBPORT_DEVICE_EXTENSION Extension = NULL;
+    PUSBPORT_CONTROLLER Usb2Extension = USB2FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER Extension = NULL;
     PDEVICE_RELATIONS Companions = NULL;
     PDEVICE_OBJECT Device;
     ULONG Count = 0;
@@ -195,16 +193,16 @@ VOID
 USBPORT_RequestRootHubStart(
     _In_ PDEVICE_OBJECT FdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
 
-    InterlockedOr((PLONG)&FdoExtension->Flags, USBPORT_FLAG_RH_INIT_CALLBACK);
+    InterlockedOr((PLONG)&FdoExtension->Flags, USBPORT_HC_HUB_WAITS);
     USBPORT_SignalWorkerThread(FdoDevice);
 }
 
 static
 BOOLEAN
 USBPORT_IsRootHubWaiting(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _Out_ PULONGLONG Since)
 {
     PUSBPORT_ROOT_HUB_CALLBACK_DATA CallbackData = FdoExtension->RootHubCallbackData;
@@ -234,12 +232,12 @@ USBPORT_IsCompanionHeld(
     _In_ PDEVICE_OBJECT FdoDevice,
     _In_ ULONGLONG Since)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
-    PUSBPORT_DEVICE_EXTENSION Usb2Extension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER Usb2Extension;
     PDEVICE_OBJECT Usb2FdoDevice;
     BOOLEAN IsHeld = TRUE;
 
-    if (!(FdoExtension->Flags & USBPORT_FLAG_COMPANION_HC) ||
+    if (!(FdoExtension->Flags & USBPORT_HC_COMPANION) ||
         KeQueryInterruptTime() - Since >= USBPORT_COMPANION_WAIT_TIMEOUT)
     {
         return FALSE;
@@ -249,9 +247,9 @@ USBPORT_IsCompanionHeld(
     if (Usb2FdoDevice)
     {
         Usb2Extension = Usb2FdoDevice->DeviceExtension;
-        if (Usb2Extension->CommonExtension.PnpStateFlags & USBPORT_PNP_STATE_STARTED)
+        if (Usb2Extension->CommonExtension.PnpStateFlags & USBPORT_PNP_STARTED)
         {
-            IsHeld = !(Usb2Extension->Flags & (USBPORT_FLAG_POWER_AND_CHIRP_OK | USBPORT_FLAG_HC_SUSPEND));
+            IsHeld = !(Usb2Extension->Flags & (USBPORT_HC_PORTS_POWERED | USBPORT_HC_SUSPENDED));
             if (IsHeld)
                 USBPORT_RequestRootHubStart(Usb2FdoDevice);
         }
@@ -287,7 +285,7 @@ USBPORT_StartCompanionRootHubs(
 /* Tells the hub driver once that it can look for devices */
 VOID
 USBPORT_DoRootHubCallback(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension)
+    _In_ PUSBPORT_CONTROLLER FdoExtension)
 {
     PUSBPORT_ROOT_HUB_CALLBACK_DATA CallbackData = FdoExtension->RootHubCallbackData;
     PRH_INIT_CALLBACK Callback;
@@ -315,19 +313,19 @@ VOID
 USBPORT_StartRootHub(
     _In_ PDEVICE_OBJECT FdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
 
     PAGED_CODE();
 
     /* A request that comes from here on starts another run */
-    InterlockedAnd((PLONG)&FdoExtension->Flags, ~USBPORT_FLAG_RH_INIT_CALLBACK);
+    InterlockedAnd((PLONG)&FdoExtension->Flags, ~USBPORT_HC_HUB_WAITS);
 
     if (FdoExtension->MiniPortInterface->Packet.MiniPortFlags & USB_MINIPORT_FLAGS_USB2)
     {
-        if (!(FdoExtension->Flags & (USBPORT_FLAG_HC_SUSPEND | USBPORT_FLAG_POWER_AND_CHIRP_OK)))
+        if (!(FdoExtension->Flags & (USBPORT_HC_SUSPENDED | USBPORT_HC_PORTS_POWERED)))
         {
             USBPORT_RootHubPowerAndChirpAllCcPorts(FdoDevice);
-            InterlockedOr((PLONG)&FdoExtension->Flags, USBPORT_FLAG_POWER_AND_CHIRP_OK);
+            InterlockedOr((PLONG)&FdoExtension->Flags, USBPORT_HC_PORTS_POWERED);
         }
         USBPORT_StartCompanionRootHubs(FdoDevice);
     }
@@ -341,7 +339,7 @@ NTAPI
 USBPORT_SynchronizeControllersStart(
     _In_ PDEVICE_OBJECT FdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     ULONGLONG Since;
 
     if (USBPORT_IsRootHubWaiting(FdoExtension, &Since) && !USBPORT_IsCompanionHeld(FdoDevice, Since))

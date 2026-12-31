@@ -15,7 +15,7 @@
 static
 BOOLEAN
 USBPORT_TakeTransferBack(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _In_ PUSBPORT_ENDPOINT Endpoint,
     _In_ PUSBPORT_TRANSFER Transfer)
 {
@@ -25,10 +25,10 @@ USBPORT_TakeTransferBack(
 
     KeAcquireSpinLockAtDpcLevel(&FdoExtension->MiniportSpinLock);
 
-    if ((Transfer->Flags & TRANSFER_FLAG_SUBMITED) && !USBPORT_IsEndpointLost(Endpoint))
+    if ((Transfer->Flags & USBPORT_TRANSFER_SUBMITTED) && !USBPORT_IsEndpointLost(Endpoint))
     {
         /* A pause does not take the packets off the frame list. The miniport for USB 3 stops the endpoint instead */
-        if ((Transfer->Flags & TRANSFER_FLAG_ISO) && !(Packet->MiniPortFlags & USB_MINIPORT_FLAGS_USB3) &&
+        if ((Transfer->Flags & USBPORT_TRANSFER_ISO) && !(Packet->MiniPortFlags & USB_MINIPORT_FLAGS_USB3) &&
             (LONG)(USBPORT_GetIsoEndFrame(Transfer) - Packet->Get32BitFrameNumber(FdoExtension->MiniPortExt)) > 0)
         {
             KeReleaseSpinLockFromDpcLevel(&FdoExtension->MiniportSpinLock);
@@ -44,23 +44,23 @@ USBPORT_TakeTransferBack(
     if (IsAborted)
     {
         /* The miniport can complete a transfer that it is asked to abort */
-        if (ReadAcquire((volatile LONG *)&Transfer->Flags) & TRANSFER_FLAG_COMPLETED)
+        if (ReadAcquire((volatile LONG *)&Transfer->Flags) & USBPORT_TRANSFER_COMPLETED)
             return TRUE;
 
-        Transfer->CompletedTransferLen = CompletedLength;
+        Transfer->MovedLength = CompletedLength;
 
         if (USBPORT_HasTtBuffer(Endpoint))
-            InterlockedOr((PLONG)&Endpoint->Flags, ENDPOINT_FLAG_TT_BUFFER);
+            InterlockedOr((PLONG)&Endpoint->Flags, USBPORT_ENDPOINT_TT_BUFFER);
     }
 
-    if (Transfer->Flags & TRANSFER_FLAG_SPLITED)
+    if (Transfer->Flags & USBPORT_TRANSFER_PART)
     {
         USBPORT_CancelSplitTransfer(Transfer);
         return TRUE;
     }
 
     RemoveEntryList(&Transfer->TransferLink);
-    InsertTailList(&Endpoint->CancelList, &Transfer->TransferLink);
+    InsertTailList(&Endpoint->CancelledTransfers, &Transfer->TransferLink);
 
     return TRUE;
 }
@@ -68,7 +68,7 @@ USBPORT_TakeTransferBack(
 static
 BOOLEAN
 USBPORT_TakeTransfersBack(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _In_ PUSBPORT_ENDPOINT Endpoint)
 {
     PUSBPORT_TRANSFER Transfer;
@@ -79,8 +79,8 @@ USBPORT_TakeTransfersBack(
         Transfer = CONTAINING_RECORD(Entry, USBPORT_TRANSFER, TransferLink);
         Entry = Entry->Flink;
 
-        if (!(Transfer->Flags & TRANSFER_FLAG_COMPLETED) &&
-            (Transfer->Flags & (TRANSFER_FLAG_CANCELED | TRANSFER_FLAG_ABORTED)) &&
+        if (!(Transfer->Flags & USBPORT_TRANSFER_COMPLETED) &&
+            (Transfer->Flags & (USBPORT_TRANSFER_CANCELLED | USBPORT_TRANSFER_ABORTED)) &&
             !USBPORT_TakeTransferBack(FdoExtension, Endpoint, Transfer))
         {
             return FALSE;
@@ -94,7 +94,7 @@ USBPORT_TakeTransfersBack(
 static
 BOOLEAN
 USBPORT_SubmitTransfer(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _In_ PUSBPORT_ENDPOINT Endpoint,
     _In_ PUSBPORT_TRANSFER Transfer,
     _Out_ MPSTATUS *MpStatus)
@@ -111,17 +111,14 @@ USBPORT_SubmitTransfer(
         if (Transfer->TimeOut && !Transfer->Time.QuadPart)
             Transfer->Time.QuadPart = KeQueryInterruptTime() + Transfer->TimeOut * 10000ULL;
 
-        if (Transfer->Flags & TRANSFER_FLAG_ISO)
+        if (Transfer->Flags & USBPORT_TRANSFER_ISO)
         {
             *MpStatus = USBPORT_SubmitIsoTransfer(Transfer);
         }
         else
         {
-            *MpStatus = Packet->SubmitTransfer(FdoExtension->MiniPortExt,
-                                               Endpoint + 1,
-                                               &Transfer->TransferParameters,
-                                               Transfer->MiniportTransfer,
-                                               &Transfer->SgList);
+            *MpStatus = Packet->SubmitTransfer(FdoExtension->MiniPortExt, Endpoint + 1, &Transfer->TransferParameters,
+                                               Transfer->MiniportTransfer, &Transfer->SgList);
         }
     }
 
@@ -158,7 +155,7 @@ USBPORT_IsStreamWaiting(
     while (Waiting != Transfer)
     {
         if (Waiting->TransferParameters.Reserved2 == Transfer->TransferParameters.Reserved2 &&
-            !(Waiting->Flags & (TRANSFER_FLAG_SUBMITED | TRANSFER_FLAG_COMPLETED)))
+            !(Waiting->Flags & (USBPORT_TRANSFER_SUBMITTED | USBPORT_TRANSFER_COMPLETED)))
         {
             return TRUE;
         }
@@ -173,7 +170,7 @@ USBPORT_IsStreamWaiting(
 static
 ULONG
 USBPORT_SendTransfers(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _In_ PUSBPORT_ENDPOINT Endpoint)
 {
     PUSBPORT_REGISTRATION_PACKET Packet = &FdoExtension->MiniPortInterface->Packet;
@@ -192,18 +189,18 @@ USBPORT_SendTransfers(
     {
         Transfer = CONTAINING_RECORD(Entry, USBPORT_TRANSFER, TransferLink);
 
-        if (Transfer->Flags & TRANSFER_FLAG_COMPLETED)
+        if (Transfer->Flags & USBPORT_TRANSFER_COMPLETED)
             continue;
 
-        if (Transfer->Flags & (TRANSFER_FLAG_CANCELED | TRANSFER_FLAG_ABORTED))
+        if (Transfer->Flags & (USBPORT_TRANSFER_CANCELLED | USBPORT_TRANSFER_ABORTED))
             return USBPORT_ENDPOINT_PAUSED;
 
-        if (!(Transfer->Flags & TRANSFER_FLAG_SUBMITED))
+        if (!(Transfer->Flags & USBPORT_TRANSFER_SUBMITTED))
         {
             if (Waiting && USBPORT_IsStreamWaiting(Waiting, Transfer))
                 continue;
 
-            if (Transfer->Flags & TRANSFER_FLAG_SPLITED)
+            if (Transfer->Flags & USBPORT_TRANSFER_PART)
             {
                 /* A part that ends short is the end of its request, so the next one waits until it has ended */
                 if (InFlight && InFlight->ParentTransfer == Transfer->ParentTransfer)
@@ -237,7 +234,7 @@ USBPORT_SendTransfers(
                 break;
             }
 
-            InterlockedOr((PLONG)&Transfer->Flags, TRANSFER_FLAG_SUBMITED);
+            InterlockedOr((PLONG)&Transfer->Flags, USBPORT_TRANSFER_SUBMITTED);
         }
 
         if (!TakesSeveral)
@@ -254,11 +251,11 @@ VOID
 USBPORT_DmaEndpointWorker(
     _In_ PUSBPORT_ENDPOINT Endpoint)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = Endpoint->FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = Endpoint->FdoDevice->DeviceExtension;
     ULONG NextState;
     ULONG State;
 
-    KeAcquireSpinLockAtDpcLevel(&Endpoint->EndpointSpinLock);
+    KeAcquireSpinLockAtDpcLevel(&Endpoint->EndpointLock);
 
     State = USBPORT_GetEndpointState(Endpoint);
     NextState = State;
@@ -276,22 +273,22 @@ USBPORT_DmaEndpointWorker(
             USBPORT_VisitAfterFrame(Endpoint);
     }
 
-    KeReleaseSpinLockFromDpcLevel(&Endpoint->EndpointSpinLock);
+    KeReleaseSpinLockFromDpcLevel(&Endpoint->EndpointLock);
 
     USBPORT_FlushCancelList(Endpoint);
 
     if (NextState != State)
     {
-        KeAcquireSpinLockAtDpcLevel(&Endpoint->EndpointSpinLock);
+        KeAcquireSpinLockAtDpcLevel(&Endpoint->EndpointLock);
 
         /* An endpoint that is given up is not started again, the next abort or USBPORT_ClosePipe asks for a visit */
         if (NextState != USBPORT_ENDPOINT_ACTIVE ||
-            !(USBPORT_IsEndpointLost(Endpoint) || (Endpoint->Flags & ENDPOINT_FLAG_ABORTING)))
+            !(USBPORT_IsEndpointLost(Endpoint) || (Endpoint->Flags & USBPORT_ENDPOINT_ABORTING)))
         {
             USBPORT_SetEndpointState(Endpoint, NextState);
         }
 
-        KeReleaseSpinLockFromDpcLevel(&Endpoint->EndpointSpinLock);
+        KeReleaseSpinLockFromDpcLevel(&Endpoint->EndpointLock);
     }
 }
 
@@ -299,13 +296,13 @@ USBPORT_DmaEndpointWorker(
 static
 BOOLEAN
 USBPORT_PollEndpoint(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _In_ PUSBPORT_ENDPOINT Endpoint)
 {
     PUSBPORT_REGISTRATION_PACKET Packet = &FdoExtension->MiniPortInterface->Packet;
     ULONG Status = USBPORT_ENDPOINT_RUN;
 
-    if (Endpoint->Flags & ENDPOINT_FLAG_ROOTHUB_EP0)
+    if (Endpoint->Flags & USBPORT_ENDPOINT_HUB_CONTROL)
         return TRUE;
 
     KeAcquireSpinLockAtDpcLevel(&FdoExtension->MiniportSpinLock);
@@ -338,25 +335,25 @@ USBPORT_PollEndpoint(
 static
 BOOLEAN
 USBPORT_SettleState(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _In_ PUSBPORT_ENDPOINT Endpoint)
 {
     BOOLEAN IsSettled;
 
-    KeAcquireSpinLockAtDpcLevel(&Endpoint->StateChangeSpinLock);
+    KeAcquireSpinLockAtDpcLevel(&Endpoint->StateLock);
 
     if (USBPORT_IsEndpointGivenUp(Endpoint, &FdoExtension->MiniPortInterface->Packet))
         Endpoint->StateLast = Endpoint->StateNext;
     IsSettled = Endpoint->StateLast == Endpoint->StateNext;
 
-    KeReleaseSpinLockFromDpcLevel(&Endpoint->StateChangeSpinLock);
+    KeReleaseSpinLockFromDpcLevel(&Endpoint->StateLock);
 
     return IsSettled;
 }
 
 /*
  * The caller does not have to come again: whoever holds the endpoint asks for a visit when it is released,
- * and USBPORT_IsrDpcHandler asks for one when a state change is through.
+ * and USBPORT_RunInterruptWork asks for one when a state change is through.
  */
 VOID
 NTAPI
@@ -364,7 +361,7 @@ USBPORT_EndpointWorker(
     _In_ PUSBPORT_ENDPOINT Endpoint,
     _In_ BOOLEAN IsLocked)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = Endpoint->FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = Endpoint->FdoDevice->DeviceExtension;
     BOOLEAN HasTransfers;
     BOOLEAN IsSettled;
     ULONG State;
@@ -373,44 +370,44 @@ USBPORT_EndpointWorker(
 
     if (!IsLocked && InterlockedIncrement(&Endpoint->LockCounter) != 0)
     {
-        InterlockedOr((PLONG)&Endpoint->Flags, ENDPOINT_FLAG_VISIT);
+        InterlockedOr((PLONG)&Endpoint->Flags, USBPORT_ENDPOINT_REVISIT);
         USBPORT_ReleaseEndpointLock(Endpoint);
         return;
     }
 
-    InterlockedAnd((PLONG)&Endpoint->Flags, ~ENDPOINT_FLAG_VISIT);
+    InterlockedAnd((PLONG)&Endpoint->Flags, ~USBPORT_ENDPOINT_REVISIT);
 
-    KeAcquireSpinLockAtDpcLevel(&Endpoint->EndpointSpinLock);
+    KeAcquireSpinLockAtDpcLevel(&Endpoint->EndpointLock);
 
     State = USBPORT_GetEndpointState(Endpoint);
 
     if (State != USBPORT_ENDPOINT_CLOSED && !USBPORT_PollEndpoint(FdoExtension, Endpoint))
     {
-        KeReleaseSpinLockFromDpcLevel(&Endpoint->EndpointSpinLock);
+        KeReleaseSpinLockFromDpcLevel(&Endpoint->EndpointLock);
         return;
     }
 
     if (State == USBPORT_ENDPOINT_REMOVE)
     {
-        KeAcquireSpinLockAtDpcLevel(&Endpoint->StateChangeSpinLock);
+        KeAcquireSpinLockAtDpcLevel(&Endpoint->StateLock);
         Endpoint->StateLast = USBPORT_ENDPOINT_CLOSED;
         Endpoint->StateNext = USBPORT_ENDPOINT_CLOSED;
-        KeReleaseSpinLockFromDpcLevel(&Endpoint->StateChangeSpinLock);
+        KeReleaseSpinLockFromDpcLevel(&Endpoint->StateLock);
     }
 
-    HasTransfers = !IsListEmpty(&Endpoint->PendingTransferList) ||
+    HasTransfers = !IsListEmpty(&Endpoint->WaitingTransfers) ||
                    !IsListEmpty(&Endpoint->TransferList) ||
-                   !IsListEmpty(&Endpoint->CancelList);
+                   !IsListEmpty(&Endpoint->CancelledTransfers);
 
-    KeReleaseSpinLockFromDpcLevel(&Endpoint->EndpointSpinLock);
+    KeReleaseSpinLockFromDpcLevel(&Endpoint->EndpointLock);
 
     if (State == USBPORT_ENDPOINT_REMOVE || State == USBPORT_ENDPOINT_CLOSED)
     {
         if (State == USBPORT_ENDPOINT_REMOVE)
         {
-            ExInterlockedInsertTailList(&FdoExtension->EndpointClosedList,
-                                        &Endpoint->CloseLink,
-                                        &FdoExtension->EndpointClosedSpinLock);
+            ExInterlockedInsertTailList(&FdoExtension->ClosedEndpoints,
+                                        &Endpoint->ClosedLink,
+                                        &FdoExtension->ClosedEndpointsLock);
         }
 
         USBPORT_ReleaseEndpointLock(Endpoint);
@@ -419,19 +416,18 @@ USBPORT_EndpointWorker(
 
     IsSettled = !HasTransfers || USBPORT_SettleState(FdoExtension, Endpoint);
 
-    if (HasTransfers && IsSettled)
+    if (IsSettled)
     {
-        if (Endpoint->EndpointWorker)
-            USBPORT_DmaEndpointWorker(Endpoint);
-        else
+        if (HasTransfers && !Endpoint->EndpointWorker)
             USBPORT_RootHubEndpointWorker(Endpoint);
+        else if (HasTransfers)
+            USBPORT_DmaEndpointWorker(Endpoint);
+
+        USBPORT_FlushAbortList(Endpoint);
     }
 
-    if (IsSettled)
-        USBPORT_FlushAbortList(Endpoint);
-
     /* The next transfer waits until the translator is ready for it */
-    if ((InterlockedAnd((PLONG)&Endpoint->Flags, ~ENDPOINT_FLAG_TT_BUFFER) & ENDPOINT_FLAG_TT_BUFFER) &&
+    if ((InterlockedAnd((PLONG)&Endpoint->Flags, ~USBPORT_ENDPOINT_TT_BUFFER) & USBPORT_ENDPOINT_TT_BUFFER) &&
         USBPORT_QueueTtClear(Endpoint))
     {
         return;

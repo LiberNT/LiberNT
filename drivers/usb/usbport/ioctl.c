@@ -29,7 +29,7 @@ USBPORT_GetSymbolicName(
     _In_ PDEVICE_OBJECT PdoDevice,
     _Out_ PUNICODE_STRING SymbolicName)
 {
-    PUSBPORT_RHDEVICE_EXTENSION PdoExtension = PdoDevice->DeviceExtension;
+    PUSBPORT_ROOT_HUB PdoExtension = PdoDevice->DeviceExtension;
     UNICODE_STRING Name = PdoExtension->CommonExtension.SymbolicLinkName;
     USHORT Length = Name.Length / sizeof(WCHAR);
     USHORT Prefix = 0;
@@ -65,22 +65,22 @@ USBPORT_FdoDeviceControl(
     _In_ PDEVICE_OBJECT FdoDevice,
     _In_ PIRP Irp)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     ULONG_PTR Information = 0;
     NTSTATUS Status;
 
     switch (IoGetCurrentIrpStackLocation(Irp)->Parameters.DeviceIoControl.IoControlCode)
     {
         case IOCTL_USB_DIAGNOSTIC_MODE_ON:
-            InterlockedOr((PLONG)&FdoExtension->Flags, USBPORT_FLAG_DIAGNOSTIC_MODE);
+            InterlockedOr((PLONG)&FdoExtension->Flags, USBPORT_HC_DIAGNOSTICS);
             /* The root hub does not sleep while the bus is watched */
             if (FdoExtension->RootHubPdo)
-                USBPORT_CompletePdoWaitWake(FdoDevice);
+                USBPORT_WakeRootHub(FdoDevice);
             Status = STATUS_SUCCESS;
             break;
 
         case IOCTL_USB_DIAGNOSTIC_MODE_OFF:
-            InterlockedAnd((PLONG)&FdoExtension->Flags, ~USBPORT_FLAG_DIAGNOSTIC_MODE);
+            InterlockedAnd((PLONG)&FdoExtension->Flags, ~USBPORT_HC_DIAGNOSTICS);
             Status = STATUS_SUCCESS;
             break;
 
@@ -154,8 +154,8 @@ USBPORT_QueryUsbCapability(
     _In_ PDEVICE_OBJECT PdoDevice,
     _Inout_ PROS_USB_CAPABILITY_QUERY Query)
 {
-    PUSBPORT_RHDEVICE_EXTENSION PdoExtension = PdoDevice->DeviceExtension;
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = PdoExtension->FdoDevice->DeviceExtension;
+    PUSBPORT_ROOT_HUB PdoExtension = PdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = PdoExtension->FdoDevice->DeviceExtension;
     PUSBPORT_REGISTRATION_PACKET Packet = &FdoExtension->MiniPortInterface->Packet;
     MPSTATUS MpStatus = MP_STATUS_NOT_SUPPORTED;
     ULONG MaxStreams = 0;
@@ -235,7 +235,7 @@ USBPORT_GetHubName(
 static
 VOID
 USBPORT_GetTopologyAddress(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _Out_ PUSB_TOPOLOGY_ADDRESS Address)
 {
     RtlZeroMemory(Address, sizeof(*Address));
@@ -250,7 +250,7 @@ USBPORT_PdoInternalDeviceControl(
     _In_ PDEVICE_OBJECT PdoDevice,
     _In_ PIRP Irp)
 {
-    PUSBPORT_RHDEVICE_EXTENSION PdoExtension = PdoDevice->DeviceExtension;
+    PUSBPORT_ROOT_HUB PdoExtension = PdoDevice->DeviceExtension;
     PIO_STACK_LOCATION IoStack = IoGetCurrentIrpStackLocation(Irp);
     PVOID Argument = IoStack->Parameters.Others.Argument1;
     NTSTATUS Status = STATUS_SUCCESS;

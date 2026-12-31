@@ -20,7 +20,7 @@ USBPORT_GetPortMapLength(
 FORCEINLINE
 KIRQL
 USBPORT_LockRootHub(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension)
+    _In_ PUSBPORT_CONTROLLER FdoExtension)
 {
     KIRQL OldIrql;
 
@@ -33,7 +33,7 @@ USBPORT_LockRootHub(
 FORCEINLINE
 VOID
 USBPORT_UnlockRootHub(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _In_ KIRQL OldIrql)
 {
     KeReleaseSpinLockFromDpcLevel(&FdoExtension->MiniportSpinLock);
@@ -44,12 +44,12 @@ USBPORT_UnlockRootHub(
 FORCEINLINE
 BOOLEAN
 USBPORT_ArePortsReachable(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension)
+    _In_ PUSBPORT_CONTROLLER FdoExtension)
 {
-    if ((FdoExtension->Flags & USBPORT_FLAG_HC_SUSPEND) && (FdoExtension->MiniPortFlags & USBPORT_MPFLAG_SUSPENDED))
+    if ((FdoExtension->Flags & USBPORT_HC_SUSPENDED) && (FdoExtension->MiniPortFlags & USBPORT_MPFLAG_SUSPENDED))
         return FALSE;
 
-    return (FdoExtension->Flags & USBPORT_FLAG_HC_STARTED) != 0;
+    return (FdoExtension->Flags & USBPORT_HC_STARTED) != 0;
 }
 
 /* rhrequest.c */
@@ -57,5 +57,5 @@ PVOID USBPORT_GetRootHubBuffer(_In_ PUSBPORT_TRANSFER Transfer);
 USBD_STATUS USBPORT_DoRootHubRequest(_Inout_ PUSBPORT_TRANSFER Transfer);
 
 /* roothub.c */
-VOID USBPORT_FreeRootHubDescriptors(_Inout_ PUSBPORT_RHDEVICE_EXTENSION PdoExtension);
+VOID USBPORT_FreeRootHubDescriptors(_Inout_ PUSBPORT_ROOT_HUB PdoExtension);
 VOID USBPORT_PowerCompanionPorts(_In_ PDEVICE_OBJECT FdoDevice);

@@ -19,13 +19,13 @@
 
 static struct
 {
-    USBPORT_DEVICE_EXTENSION Extension;
+    USBPORT_CONTROLLER Extension;
     UCHAR Miniport[256];
 } Companions[COMPANIONS];
 static USBPORT_MINIPORT_INTERFACE CompanionInterfaces[COMPANIONS];
 static DEVICE_OBJECT CompanionFdos[COMPANIONS];
-static USBPORT_RHDEVICE_EXTENSION CompanionRootHubs[COMPANIONS];
-static USBPORT_RH_DESCRIPTORS CompanionDescriptors[COMPANIONS];
+static USBPORT_ROOT_HUB CompanionRootHubs[COMPANIONS];
+static USBPORT_HUB_DESCRIPTORS CompanionDescriptors[COMPANIONS];
 
 /* What the miniport answers. Port 0 is the hub */
 static ULONG Ports, PortStatus[MAX_PORTS + 1], CompanionPorts;
@@ -37,7 +37,7 @@ static BOOLEAN ReportsFromInside;
 static ULONG Unlocked, IrqUnlocked, StatusCalls, Checks, Disables, Enables, WakeDpcs, Mappings;
 static LONG References;
 static BOOLEAN IsIrqEnabled, IsMappingFailing;
-static USBPORT_PIPE_HANDLE StatusPipe;
+static USBPORT_PIPE StatusPipe;
 
 typedef struct _HUB_REQUEST
 {
@@ -84,13 +84,13 @@ LONG_PTR FASTCALL ObfDereferenceObject(PVOID Object)
 /* Every function for a port runs with the lock that the callbacks of the miniport have, and with the one of CheckController */
 static ULONG EnterMiniport(PVOID MiniPortExtension)
 {
-    PUSBPORT_DEVICE_EXTENSION Owner = (PUSBPORT_DEVICE_EXTENSION)MiniPortExtension - 1;
+    PUSBPORT_CONTROLLER Owner = (PUSBPORT_CONTROLLER)MiniPortExtension - 1;
     ULONG i;
 
     if (!IsHeld(&Owner->RootHubSpinLock) || !IsHeld(&Owner->MiniportSpinLock))
         Unlocked++;
-    if (!(Owner->Flags & USBPORT_FLAG_HC_STARTED) ||
-        ((Owner->Flags & USBPORT_FLAG_HC_SUSPEND) && (Owner->MiniPortFlags & USBPORT_MPFLAG_SUSPENDED)))
+    if (!(Owner->Flags & USBPORT_HC_STARTED) ||
+        ((Owner->Flags & USBPORT_HC_SUSPENDED) && (Owner->MiniPortFlags & USBPORT_MPFLAG_SUSPENDED)))
         HOST_CHECK_MSG(FALSE, "the miniport is asked for a port of a controller that does not run");
     if (Owner == Extension)
         return 0;
@@ -143,7 +143,7 @@ static VOID NTAPI GetHubData(PVOID MiniPortExtension, PVOID RootHubData)
 {
     PUSBPORT_ROOT_HUB_DATA Data = RootHubData;
 
-    if (!(((PUSBPORT_DEVICE_EXTENSION)MiniPortExtension - 1)->Flags & USBPORT_FLAG_HC_STARTED))
+    if (!(((PUSBPORT_CONTROLLER)MiniPortExtension - 1)->Flags & USBPORT_HC_STARTED))
         HOST_CHECK_MSG(FALSE, "a miniport that does not run is asked for its root hub");
     Data->NumberOfPorts = MiniPortExtension == Controller.Miniport ? Ports : CompanionPorts;
     Data->HubCharacteristics.AsUSHORT = 0x1234;
@@ -193,7 +193,7 @@ static VOID NTAPI DisableIrq(PVOID MiniPortExtension)
 static VOID NTAPI EnableIrq(PVOID MiniPortExtension)
 {
     HOST_CHECK(MiniPortExtension == Controller.Miniport);
-    if (!IsHeld(&Extension->MiniportInterruptsSpinLock))
+    if (!IsHeld(&Extension->InterruptSwitchLock))
         IrqUnlocked++;
     CallHook();
     IsIrqEnabled = TRUE;
@@ -210,7 +210,7 @@ static VOID NTAPI CheckQuietly(PVOID MiniPortExtension)
 {
     CHECK_LOCKED("CheckController");
     Checks++;
-    HOST_CHECK_MSG(!(Extension->Flags & USBPORT_FLAG_HC_SUSPEND), "a suspended controller is checked");
+    HOST_CHECK_MSG(!(Extension->Flags & USBPORT_HC_SUSPENDED), "a suspended controller is checked");
 }
 
 static VOID SetPacket(PUSBPORT_REGISTRATION_PACKET Packet)
@@ -249,7 +249,7 @@ static VOID StartHost(ULONG MiniportFlags, ULONG Version, ULONG NumberOfPorts)
         munmap(Blocks[BlockCount].Pages, Blocks[BlockCount].Length + PAGE_SIZE);
     }
     StartBus(MiniportFlags, MiniportFlags & USB_MINIPORT_FLAGS_USB2 ? TOTAL_USB20_BUS_BANDWIDTH : TOTAL_USB11_BUS_BANDWIDTH);
-    RemoveEntryList(&Root->DeviceHandleLink);
+    RemoveEntryList(&Root->DeviceLink);
     memset(Root, 0xCC, sizeof(*Root));
     SetPacket(&Interface.Packet);
     Interface.Packet.MiniPortVersion = Version;
@@ -266,15 +266,15 @@ static VOID StartHost(ULONG MiniportFlags, ULONG Version, ULONG NumberOfPorts)
         CompanionInterfaces[i] = Interface;
         CompanionInterfaces[i].Packet.MiniPortFlags = 0;
         CompanionFdos[i].DeviceExtension = &Companions[i].Extension;
-        CompanionRootHubs[i].RootHubDescriptors = &CompanionDescriptors[i];
-        CompanionRootHubs[i].CommonExtension.PnpStateFlags = USBPORT_PNP_STATE_STARTED;
-        CompanionDescriptors[i].Descriptor.bNumberOfPorts = 2;
+        CompanionRootHubs[i].HubDescriptors = &CompanionDescriptors[i];
+        CompanionRootHubs[i].CommonExtension.PnpStateFlags = USBPORT_PNP_STARTED;
+        CompanionDescriptors[i].Hub.bNumberOfPorts = 2;
         Companions[i].Extension.CommonExtension.SelfDevice = &CompanionFdos[i];
         Companions[i].Extension.MiniPortExt = Companions[i].Miniport;
         Companions[i].Extension.MiniPortInterface = &CompanionInterfaces[i];
         Companions[i].Extension.RootHubPdo = &RootHubPdo;
         Companions[i].Extension.RootHubPdoExtension = &CompanionRootHubs[i];
-        Companions[i].Extension.Flags = USBPORT_FLAG_HC_STARTED | USBPORT_FLAG_COMPANION_HC;
+        Companions[i].Extension.Flags = USBPORT_HC_STARTED | USBPORT_HC_COMPANION;
         Companions[i].Extension.PciFunctionNumber = i;
         Companions[i].Extension.PciDeviceNumber = i == 2;
         if (MiniportFlags & USB_MINIPORT_FLAGS_USB2)
@@ -303,7 +303,7 @@ static VOID OpenHub(VOID)
     Status = USBPORT_RootHubCreateDevice(&Fdo, &RootHubPdo);
     if (Status != STATUS_SUCCESS)
         HostFail("the root hub does not start: 0x%x", (unsigned)Status);
-    Descriptor = &RootHub.RootHubDescriptors->EndPointDescriptor;
+    Descriptor = &RootHub.HubDescriptors->StatusChange;
     InitPipe(&StatusPipe, Descriptor->bmAttributes, Descriptor->bEndpointAddress, Descriptor->wMaxPacketSize, Descriptor->bInterval);
     OpenEndpointOf(Root, &StatusPipe);
     HOST_CHECK(RootHub.Endpoint == StatusPipe.Endpoint && !RootHub.ConfigurationValue);
@@ -320,18 +320,18 @@ static VOID CloseHub(const char *Name)
     if (StatusPipe.Endpoint)
         USBPORT_ClosePipe(Root, &Fdo, &StatusPipe);
     HOST_CHECK(USBPORT_RemoveDevice(&Fdo, Root, 0) == STATUS_SUCCESS);
-    ExFreePoolWithTag(RootHub.RootHubDescriptors, USB_PORT_TAG);
-    RootHub.RootHubDescriptors = NULL;
+    ExFreePoolWithTag(RootHub.HubDescriptors, USB_PORT_TAG);
+    RootHub.HubDescriptors = NULL;
     for (i = 0; i < 5; i++)
         USBPORT_WorkerThreadHandler(&Fdo);
-    HOST_CHECK_MSG(!PoolBlocks && IsListEmpty(&Extension->EndpointList) && IsListEmpty(&Extension->DeviceHandleList) && !References,
+    HOST_CHECK_MSG(!PoolBlocks && IsListEmpty(&Extension->EndpointList) && IsListEmpty(&Extension->DeviceList) && !References,
                    "%s: %d blocks, %u endpoints and %d references are left", Name, (int)PoolBlocks, (unsigned)CountList(&Extension->EndpointList),
                    (int)References);
     HOST_CHECK_MSG(!Unlocked, "%s: %u calls for a port without the locks of the root hub", Name, (unsigned)Unlocked);
     HOST_CHECK_MSG(!IrqUnlocked, "%s: %u times the interrupt is switched beside the DPC of the miniport", Name, (unsigned)IrqUnlocked);
 }
 
-static VOID InitRequest(HUB_REQUEST *Request, PUSBPORT_PIPE_HANDLE Pipe, ULONG Length, BOOLEAN IsRead)
+static VOID InitRequest(HUB_REQUEST *Request, PUSBPORT_PIPE Pipe, ULONG Length, BOOLEAN IsRead)
 {
     memset(Request, 0, sizeof(*Request));
     memset(Request->Buffer, GUARD, sizeof(Request->Buffer));
@@ -355,7 +355,7 @@ static VOID SendRequest(HUB_REQUEST *Request)
 {
     if (USBPORT_AllocateTransfer(&Fdo, &Request->Urb, Root, NULL, &Request->Event) != USBD_STATUS_SUCCESS)
         HostFail("no transfer");
-    InterlockedIncrement(&Root->DeviceHandleLock);
+    InterlockedIncrement(&Root->DeviceUsers);
     USBPORT_QueueTransferUrb(&Request->Urb);
 }
 
@@ -366,7 +366,7 @@ static VOID Visit(VOID)
     for (i = 0; i < 3; i++)
     {
         USBPORT_WorkerThreadHandler(&Fdo);
-        USBPORT_FlushDoneTransfers(&Fdo);
+        USBPORT_EndDoneTransfers(&Fdo);
     }
 }
 
@@ -392,7 +392,7 @@ static USBD_STATUS Control(UCHAR Type, UCHAR Code, USHORT Value, USHORT Index, U
     /* It ends when the miniport says something else */
     Hangs++;
     Answer = MP_STATUS_SUCCESS;
-    USBPORT_InvalidateEndpointHandler(&Fdo, Root->PipeHandle.Endpoint, INVALIDATE_ENDPOINT_WORKER_THREAD);
+    USBPORT_InvalidateEndpointHandler(&Fdo, Root->PipeHandle.Endpoint, USBPORT_VISIT_BY_THREAD);
     Visit();
     if (!Last.Event.Header.SignalState)
         HostFail("a request to the root hub never ends");
@@ -439,10 +439,10 @@ static VOID TestDescriptors(VOID)
             IsUsb2 = (Kinds[Kind].Flags & USB_MINIPORT_FLAGS_USB2) != 0;
             StartHost(Kinds[Kind].Flags, Kinds[Kind].Version, Counts[i]);
             if (Kinds[Kind].HasTt)
-                Extension->UsbPortResources.Reserved |= USBPORT_RES_INTEGRATED_TT;
+                Extension->HcResources.Reserved |= USBPORT_RES_INTEGRATED_TT;
             OpenHub();
-            HOST_CHECK(USBPORT_ValidateDeviceHandle(&Fdo, Root) && Root->IsRootHub && Root->Flags == DEVICE_HANDLE_FLAG_ROOTHUB);
-            HOST_CHECK(Root->TtCount == (Kinds[Kind].HasTt ? Counts[i] : 0u) && !Root->DeviceAddress && !Root->DeviceHandleLock);
+            HOST_CHECK(USBPORT_ValidateDeviceHandle(&Fdo, Root) && Root->IsRootHub && Root->Flags == USBPORT_DEVICE_ROOT_HUB);
+            HOST_CHECK(Root->TtCount == (Kinds[Kind].HasTt ? Counts[i] : 0u) && !Root->DeviceAddress && !Root->DeviceUsers);
             HOST_CHECK_MSG(Root->DeviceSpeed == (IsUsb2 ? UsbHighSpeed : UsbFullSpeed), "%s: the speed is %u", Kinds[Kind].Name, Root->DeviceSpeed);
             HOST_CHECK(Root->PipeHandle.Endpoint->EndpointProperties.TransferType == USBPORT_TRANSFER_TYPE_CONTROL &&
                        Root->PipeHandle.Endpoint->EndpointProperties.TotalMaxPacketSize == 64);
@@ -501,7 +501,7 @@ static VOID TestFailedStart(VOID)
         {
             StartHost(Kinds[Kind].Flags, Kinds[Kind].Version, Fail < 0 ? 0 : 4);
             if (Kinds[Kind].HasTt)
-                Extension->UsbPortResources.Reserved |= USBPORT_RES_INTEGRATED_TT;
+                Extension->HcResources.Reserved |= USBPORT_RES_INTEGRATED_TT;
             HostPoolFailAfter = Fail;
             Status = USBPORT_RootHubCreateDevice(&Fdo, &RootHubPdo);
             HostPoolFailAfter = -1;
@@ -509,9 +509,9 @@ static VOID TestFailedStart(VOID)
                 break;
             HOST_CHECK(Status == (Fail < 0 ? STATUS_UNSUCCESSFUL : STATUS_INSUFFICIENT_RESOURCES));
             Visit();
-            HOST_CHECK_MSG(!PoolBlocks && !RootHub.RootHubDescriptors && IsListEmpty(&Extension->DeviceHandleList) &&
+            HOST_CHECK_MSG(!PoolBlocks && !RootHub.HubDescriptors && IsListEmpty(&Extension->DeviceList) &&
                            IsListEmpty(&Extension->EndpointList), "%s, allocation %d: %d blocks, %u devices and %u endpoints are left",
-                           Kinds[Kind].Name, (int)Fail, (int)PoolBlocks, (unsigned)CountList(&Extension->DeviceHandleList),
+                           Kinds[Kind].Name, (int)Fail, (int)PoolBlocks, (unsigned)CountList(&Extension->DeviceList),
                            (unsigned)CountList(&Extension->EndpointList));
         }
         HOST_CHECK_MSG(Fail >= (Kinds[Kind].HasTt ? 6 : 2), "%s: only %d allocations", Kinds[Kind].Name, (int)Fail);
@@ -744,27 +744,27 @@ static VOID TestCompanionPower(VOID)
     {
         StartHost(USB_MINIPORT_FLAGS_USB2, USB_MINIPORT_VERSION_EHCI, 4);
         OpenHub();
-        HOST_CHECK(Control(OUT_CLASS_PORT, USB_REQUEST_SET_FEATURE, FEATURE_PORT_RESET, 3, 0, 0) == USBD_STATUS_SUCCESS);
+        HOST_CHECK(Control(OUT_CLASS_PORT, USB_REQUEST_SET_FEATURE, PortReset, 3, 0, 0) == USBD_STATUS_SUCCESS);
         CHECK_CALLS("SetReset3 ", "reset");
         switch (Mode)
         {
-            case 1: Companions[0].Extension.Flags &= ~USBPORT_FLAG_HC_STARTED; break;
+            case 1: Companions[0].Extension.Flags &= ~USBPORT_HC_STARTED; break;
             case 2:
-                Companions[1].Extension.Flags |= USBPORT_FLAG_HC_SUSPEND;
+                Companions[1].Extension.Flags |= USBPORT_HC_SUSPENDED;
                 Companions[1].Extension.MiniPortFlags |= USBPORT_MPFLAG_SUSPENDED;
                 break;
             case 3: InitializeListHead(&USBPORT_USB1FdoList); break;
             case 4: HostPoolFailAfter = 1; break; /* the transfer comes first, then the list of the companions */
             case 5: Interface.Packet.MiniPortFlags = 0; break; /* a companion has none itself */
         }
-        HOST_CHECK(Control(OUT_CLASS_PORT, USB_REQUEST_SET_FEATURE, FEATURE_PORT_POWER, 3, 0, 0) == USBD_STATUS_SUCCESS);
+        HOST_CHECK(Control(OUT_CLASS_PORT, USB_REQUEST_SET_FEATURE, PortPower, 3, 0, 0) == USBD_STATUS_SUCCESS);
         HostPoolFailAfter = -1;
         CHECK_CALLS(Mode == 0 ? "c1:SetPower1 c1:SetPower2 c2:SetPower1 c2:SetPower2 SetPower3 " :
                     Mode == 1 ? "c2:SetPower1 c2:SetPower2 SetPower3 " : Mode == 2 ? "c1:SetPower1 c1:SetPower2 SetPower3 " : "SetPower3 ",
                     "power");
-        HOST_CHECK(Control(OUT_CLASS_PORT, USB_REQUEST_SET_FEATURE, FEATURE_PORT_POWER, 5, 0, 0) == USBD_STATUS_STALL_PID);
+        HOST_CHECK(Control(OUT_CLASS_PORT, USB_REQUEST_SET_FEATURE, PortPower, 5, 0, 0) == USBD_STATUS_STALL_PID);
         CHECK_CALLS("", "power for a port that is not there");
-        HOST_CHECK(Control(OUT_CLASS_PORT, USB_REQUEST_CLEAR_FEATURE, FEATURE_PORT_POWER, 3, 0, 0) == USBD_STATUS_SUCCESS);
+        HOST_CHECK(Control(OUT_CLASS_PORT, USB_REQUEST_CLEAR_FEATURE, PortPower, 3, 0, 0) == USBD_STATUS_SUCCESS);
         CHECK_CALLS("ClearPower3 ", "power off");
         CloseHub("power");
     }
@@ -785,7 +785,7 @@ static VOID TestChirp(VOID)
         StartHost(USB_MINIPORT_FLAGS_USB2, USB_MINIPORT_VERSION_EHCI, 3);
         WaitHook = RecordWait;
         if (Mode == 1)
-            Companions[1].Extension.Flags &= ~USBPORT_FLAG_HC_STARTED;
+            Companions[1].Extension.Flags &= ~USBPORT_HC_STARTED;
         if (Mode == 2)
             InitializeListHead(&USBPORT_USB1FdoList);
         if (Mode == 3)
@@ -888,8 +888,8 @@ static VOID CancelRequest(HUB_REQUEST *Request)
 {
     PUSBPORT_TRANSFER Transfer = Request->Urb.UrbControlTransfer.hca.Reserved8[0];
 
-    InterlockedOr((PLONG)&Transfer->Flags, TRANSFER_FLAG_CANCELED);
-    USBPORT_InvalidateEndpointHandler(&Fdo, StatusPipe.Endpoint, INVALIDATE_ENDPOINT_WORKER_THREAD);
+    InterlockedOr((PLONG)&Transfer->Flags, USBPORT_TRANSFER_CANCELLED);
+    USBPORT_InvalidateEndpointHandler(&Fdo, StatusPipe.Endpoint, USBPORT_VISIT_BY_THREAD);
     Visit();
 }
 
@@ -1015,24 +1015,24 @@ static VOID TestUnreachable(VOID)
         StatusCalls = 0;
         if (IsGone)
         {
-            Extension->Flags &= ~USBPORT_FLAG_HC_STARTED;
+            Extension->Flags &= ~USBPORT_HC_STARTED;
         }
         else
         {
-            Extension->Flags |= USBPORT_FLAG_HC_SUSPEND;
+            Extension->Flags |= USBPORT_HC_SUSPENDED;
             Extension->MiniPortFlags |= USBPORT_MPFLAG_SUSPENDED;
         }
         Checks = 0;
-        USBPORT_InvalidateEndpointHandler(&Fdo, Root->PipeHandle.Endpoint, INVALIDATE_ENDPOINT_WORKER_THREAD);
+        USBPORT_InvalidateEndpointHandler(&Fdo, Root->PipeHandle.Endpoint, USBPORT_VISIT_BY_THREAD);
         USBPORT_InvalidateRootHub(Controller.Miniport);
         Visit();
         HOST_CHECK(!Request.Event.Header.SignalState && !StatusCalls && (IsGone || !Checks));
         if (IsGone)
         {
             HOST_CHECK(Control(TO_HOST | OUT_CLASS_PORT, USB_REQUEST_GET_STATUS, 0, 1, 4, 4) == USBD_STATUS_DEVICE_GONE && Got("", 0));
-            HOST_CHECK(Control(OUT_CLASS_PORT, USB_REQUEST_SET_FEATURE, FEATURE_PORT_RESET, 1, 0, 0) == USBD_STATUS_DEVICE_GONE);
+            HOST_CHECK(Control(OUT_CLASS_PORT, USB_REQUEST_SET_FEATURE, PortReset, 1, 0, 0) == USBD_STATUS_DEVICE_GONE);
         }
-        Extension->Flags = (Extension->Flags & ~USBPORT_FLAG_HC_SUSPEND) | USBPORT_FLAG_HC_STARTED;
+        Extension->Flags = (Extension->Flags & ~USBPORT_HC_SUSPENDED) | USBPORT_HC_STARTED;
         Extension->MiniPortFlags = 0;
         PortStatus[4] = 0x10000;
         USBPORT_InvalidateRootHub(Controller.Miniport);
@@ -1057,13 +1057,13 @@ static VOID TestVisitBeforeEnd(VOID)
         Setup = (PUSB_DEFAULT_PIPE_SETUP_PACKET)Requests[i].Urb.UrbControlTransfer.SetupPacket;
         Setup->bmRequestType.B = OUT_CLASS_PORT;
         Setup->bRequest = USB_REQUEST_SET_FEATURE;
-        Setup->wValue.W = FEATURE_PORT_RESET;
+        Setup->wValue.W = PortReset;
         Setup->wIndex.W = (USHORT)(i + 1);
         SendRequest(&Requests[i]);
     }
     for (i = 0; i < 4; i++)
     {
-        USBPORT_InvalidateEndpointHandler(&Fdo, Root->PipeHandle.Endpoint, INVALIDATE_ENDPOINT_WORKER_THREAD);
+        USBPORT_InvalidateEndpointHandler(&Fdo, Root->PipeHandle.Endpoint, USBPORT_VISIT_BY_THREAD);
         USBPORT_WorkerThreadHandler(&Fdo);
     }
     CHECK_CALLS("SetReset1 SetReset2 ", "visits before the end");
@@ -1077,7 +1077,7 @@ static VOID TestVisitBeforeEnd(VOID)
 /* The endpoint goes away on another processor just before its lock is taken */
 static VOID TakeEndpointAway(PKSPIN_LOCK Lock)
 {
-    if (Lock != &Extension->EndpointListSpinLock)
+    if (Lock != &Extension->EndpointListLock)
         return;
     AcquireHook = NULL;
     RootHub.Endpoint = NULL;
@@ -1092,13 +1092,13 @@ static VOID TestInvalidate(VOID)
     {
         StartHost(0, USB_MINIPORT_VERSION_OHCI, 4);
         OpenHub();
-        Extension->Flags |= (Flags & 1 ? USBPORT_FLAG_HC_SUSPEND : 0) | (Flags & 2 ? USBPORT_FLAG_HC_WAKE_SUPPORT : 0);
+        Extension->Flags |= (Flags & 1 ? USBPORT_HC_SUSPENDED : 0) | (Flags & 2 ? USBPORT_HC_CAN_WAKE : 0);
         Extension->MiniPortFlags = Flags & 4 ? USBPORT_MPFLAG_SUSPENDED : 0;
-        Extension->TimerFlags = Flags & 8 ? USBPORT_TMFLAG_WAKE : 0;
+        Extension->TimerFlags = Flags & 8 ? USBPORT_TIMER_WAKES : 0;
         HOST_CHECK(USBPORT_InvalidateRootHub(Controller.Miniport) == 0);
         HOST_CHECK(WakeDpcs == (Flags == 15) && Disables == (Flags != 15));
-        HOST_CHECK(Signals == (Flags != 15) && CountList(&Extension->WorkerList) == (Flags != 15));
-        Extension->Flags &= ~(USBPORT_FLAG_HC_SUSPEND | USBPORT_FLAG_HC_WAKE_SUPPORT);
+        HOST_CHECK(Signals == (Flags != 15) && CountList(&Extension->VisitList) == (Flags != 15));
+        Extension->Flags &= ~(USBPORT_HC_SUSPENDED | USBPORT_HC_CAN_WAKE);
         Extension->MiniPortFlags = 0;
         Extension->TimerFlags = 0;
         CloseHub("wake-up");
@@ -1119,8 +1119,8 @@ static VOID TestInvalidate(VOID)
         if (Mode == 2)
             AcquireHook = TakeEndpointAway;
         USBPORT_InvalidateRootHub(Controller.Miniport);
-        HOST_CHECK_MSG(Disables == 1 && IsListEmpty(&Extension->WorkerList), "mode %u: %u endpoints are listed", (unsigned)Mode,
-                       (unsigned)CountList(&Extension->WorkerList));
+        HOST_CHECK_MSG(Disables == 1 && IsListEmpty(&Extension->VisitList), "mode %u: %u endpoints are listed", (unsigned)Mode,
+                       (unsigned)CountList(&Extension->VisitList));
         AcquireHook = NULL;
         Extension->RootHubPdo = &RootHubPdo;
         Extension->RootHubPdoExtension = &RootHub;
@@ -1197,7 +1197,7 @@ static VOID SendClient(BOOLEAN HasIrp)
         HostFail("no transfer");
     Transfer = Client.Request.Urb.UrbControlTransfer.hca.Reserved8[0];
     Transfer->TimeOut = 5000;
-    InterlockedIncrement(&Root->DeviceHandleLock);
+    InterlockedIncrement(&Root->DeviceUsers);
     USBPORT_QueueTransferUrb(&Client.Request.Urb);
 }
 
@@ -1249,7 +1249,7 @@ static VOID TestEndWhileRead(VOID)
     InitRequest(&Client.Request, &Root->PipeHandle, 0, FALSE);
     Client.Request.Urb.UrbControlTransfer.SetupPacket[0] = OUT_CLASS_PORT;
     Client.Request.Urb.UrbControlTransfer.SetupPacket[1] = USB_REQUEST_SET_FEATURE;
-    Client.Request.Urb.UrbControlTransfer.SetupPacket[2] = FEATURE_PORT_RESET;
+    Client.Request.Urb.UrbControlTransfer.SetupPacket[2] = PortReset;
     Client.Request.Urb.UrbControlTransfer.SetupPacket[4] = 1;
     Place = 0;
     MiniportHook = EndAtPlace;

@@ -6,8 +6,7 @@
  */
 
 #define USE_REAL_CSQ
-#include "usbport_fixture.h"
-#include <stdlib.h>
+#include <ntifs.h>
 
 /* The other processor cancels a request at the worst moment: its cancel routine waits for the lock that the driver holds */
 static PIRP CancelledBetween;
@@ -26,6 +25,8 @@ static PDRIVER_CANCEL SetCancelRoutine(PIRP Irp, PDRIVER_CANCEL Routine)
 }
 
 #define IoSetCancelRoutine SetCancelRoutine
+#include "usbport_fixture.h"
+#include <stdlib.h>
 #include "drivers/usb/usbport/waitwake.c"
 #include "drivers/usb/usbport/power.c"
 #undef IoSetCancelRoutine
@@ -39,7 +40,7 @@ typedef struct
     IO_STACK_LOCATION Stack[3];
 } POWER_IRP;
 
-static PUSBPORT_DEVICE_EXTENSION Extension = &Controller.Extension;
+static PUSBPORT_CONTROLLER Extension = &Controller.Extension;
 static DEVICE_OBJECT Lower, LowerPdo;
 static DRIVER_OBJECT LowerDriver;
 static UCHAR CommonBuffer[128];
@@ -69,7 +70,7 @@ static BOOLEAN IsDone(POWER_IRP *Power)
 
 PIRP NTAPI IoCsqRemoveNextIrp(PIO_CSQ Csq, PVOID PeekContext)
 {
-    HOST_CHECK(Csq == &Extension->IdleIoCsq);
+    HOST_CHECK(Csq == &Extension->IdleQueue);
     return Extension->IdleLockCounter == 0 && !IsDone(&Idle) ? &Idle.Irp : NULL;
 }
 
@@ -191,14 +192,14 @@ static NTSTATUS NTAPI LowerPower(PDEVICE_OBJECT Device, PIRP Irp)
 
 static VOID NTAPI McSuspend(PVOID MiniPortExtension)
 {
-    ULONG Flags = USBPORT_TMFLAG_HC_SUSPENDED | USBPORT_TMFLAG_RH_SUSPENDED;
+    ULONG Flags = USBPORT_TIMER_HC_SUSPENDED | USBPORT_TIMER_HUB_SUSPENDED;
 
     CHECK_EXTENSION();
     CHECK_PASSIVE("SuspendController");
     HOST_CHECK_MSG(WaitedTime >= 10 * MS, "the bus is suspended after %u ms", (unsigned)(WaitedTime / MS));
     HOST_CHECK_MSG((Extension->TimerFlags & Flags) == Flags, "the timer looks at a controller that is being suspended");
     HOST_CHECK_MSG(Extension->PendingTransfersStopped, "a transfer can start while the controller is being suspended");
-    HOST_CHECK(!(Extension->Flags & USBPORT_FLAG_HC_SUSPEND) && (Extension->MiniPortFlags & USBPORT_MPFLAG_SUSPENDED));
+    HOST_CHECK(!(Extension->Flags & USBPORT_HC_SUSPENDED) && (Extension->MiniPortFlags & USBPORT_MPFLAG_SUSPENDED));
     WaitedTime = 0;
     Record("suspend ");
 }
@@ -207,8 +208,8 @@ static MPSTATUS NTAPI McResume(PVOID MiniPortExtension)
 {
     CHECK_EXTENSION();
     CHECK_PASSIVE("ResumeController");
-    HOST_CHECK(Extension->Flags & USBPORT_FLAG_HC_SUSPEND);
-    HOST_CHECK(!(Extension->TimerFlags & (USBPORT_TMFLAG_HC_SUSPENDED | USBPORT_TMFLAG_RH_SUSPENDED)));
+    HOST_CHECK(Extension->Flags & USBPORT_HC_SUSPENDED);
+    HOST_CHECK(!(Extension->TimerFlags & (USBPORT_TIMER_HC_SUSPENDED | USBPORT_TIMER_HUB_SUSPENDED)));
     WaitedTime = 0;
     Record("resume ");
     return ResumeStatus;
@@ -219,7 +220,7 @@ static VOID NTAPI McStop(PVOID MiniPortExtension, BOOLEAN DisableInterrupts)
     CHECK_EXTENSION();
     CHECK_PASSIVE("StopController");
     HOST_CHECK(Extension->IsrDpcRundownState == USBPORT_ISR_DPC_RUNDOWN_STOPPING && Extension->AsyncCallbacks.IsStopped);
-    HOST_CHECK(Extension->TimerFlags & USBPORT_TMFLAG_HC_RESUME);
+    HOST_CHECK(Extension->TimerFlags & USBPORT_TIMER_HC_RESUMES);
     memset(Controller.Miniport, 0xCC, sizeof(Controller.Miniport));
     Record("stop%u ", DisableInterrupts);
 }
@@ -236,7 +237,7 @@ static MPSTATUS NTAPI McStart(PVOID MiniPortExtension, PUSBPORT_RESOURCES Resour
     for (i = 0; i < 100; i++)
         Used += CommonBuffer[i] != 0;
     HOST_CHECK_MSG(!Used && CommonBuffer[100] == 0xCC, "the common buffer was not cleared, or too much of it");
-    HOST_CHECK(Resources == &Extension->UsbPortResources && Resources->IsChirpHandled);
+    HOST_CHECK(Resources == &Extension->HcResources && Resources->IsChirpHandled);
     Record("start ");
     return StartStatus;
 }
@@ -271,7 +272,7 @@ static VOID Start(VOID)
     Packet->MiniPortExtensionSize = 64;
     Packet->MiniPortResourcesSize = 100;
     memset(CommonBuffer, 0xCC, sizeof(CommonBuffer));
-    Extension->UsbPortResources.StartVA = (ULONG_PTR)CommonBuffer;
+    Extension->HcResources.StartVA = (ULONG_PTR)CommonBuffer;
     Extension->CommonExtension.SelfDevice = &Fdo;
     Extension->CommonExtension.LowerDevice = &Lower;
     Extension->CommonExtension.LowerPdoDevice = &LowerPdo;
@@ -279,7 +280,7 @@ static VOID Start(VOID)
     Extension->Capabilities.SystemWake = PowerSystemSleeping3;
     Extension->Capabilities.DeviceWake = PowerDeviceD3;
     Extension->MiniPortFlags = USBPORT_MPFLAG_INTERRUPTS_ENABLED;
-    Extension->Flags |= USBPORT_FLAG_INTERRUPT_ENABLED;
+    Extension->Flags |= USBPORT_HC_INTERRUPTS_ON;
     Extension->IdleLockCounter = -1;
     RootHub.CommonExtension.SelfDevice = &RootHubPdo;
     RootHub.CommonExtension.DevicePowerState = PowerDeviceD0;
@@ -361,17 +362,17 @@ static VOID WaitForIdle(VOID)
 
 static VOID CheckResumed(PCSTR Name)
 {
-    HOST_CHECK_MSG(!(Extension->Flags & USBPORT_FLAG_HC_SUSPEND) && !(Extension->MiniPortFlags & USBPORT_MPFLAG_SUSPENDED) &&
-                   !(Extension->TimerFlags & (USBPORT_TMFLAG_HC_SUSPENDED | USBPORT_TMFLAG_HC_RESUME | USBPORT_TMFLAG_RH_SUSPENDED)) &&
-                   !Extension->PendingTransfersStopped && !Extension->UsbPortResources.IsChirpHandled,
+    HOST_CHECK_MSG(!(Extension->Flags & USBPORT_HC_SUSPENDED) && !(Extension->MiniPortFlags & USBPORT_MPFLAG_SUSPENDED) &&
+                   !(Extension->TimerFlags & (USBPORT_TIMER_HC_SUSPENDED | USBPORT_TIMER_HC_RESUMES | USBPORT_TIMER_HUB_SUSPENDED)) &&
+                   !Extension->PendingTransfersStopped && !Extension->HcResources.IsChirpHandled,
                    "%s: flags %x, miniport %x, timer %x after the resume", Name, (unsigned)Extension->Flags,
                    (unsigned)Extension->MiniPortFlags, (unsigned)Extension->TimerFlags);
 }
 
 static VOID CheckSuspended(PCSTR Name)
 {
-    HOST_CHECK_MSG((Extension->Flags & USBPORT_FLAG_HC_SUSPEND) && (Extension->TimerFlags & USBPORT_TMFLAG_HC_SUSPENDED) &&
-                   (Extension->TimerFlags & USBPORT_TMFLAG_RH_SUSPENDED) && !Extension->PendingTransfersStopped,
+    HOST_CHECK_MSG((Extension->Flags & USBPORT_HC_SUSPENDED) && (Extension->TimerFlags & USBPORT_TIMER_HC_SUSPENDED) &&
+                   (Extension->TimerFlags & USBPORT_TIMER_HUB_SUSPENDED) && !Extension->PendingTransfersStopped,
                    "%s: flags %x, timer %x after the suspend", Name, (unsigned)Extension->Flags, (unsigned)Extension->TimerFlags);
 }
 
@@ -415,7 +416,7 @@ static VOID TestRootHubStates(VOID)
                     else if (IsSuspended || (IsLow && !IsKept))
                         CheckSuspended(Name);
                     if (IsLow && !IsKept)
-                        HOST_CHECK(Extension->TimerFlags & USBPORT_TMFLAG_WAKE);
+                        HOST_CHECK(Extension->TimerFlags & USBPORT_TIMER_WAKES);
                 }
             }
         }
@@ -432,9 +433,9 @@ static VOID TestRootHubOthers(VOID)
         for (Before = 0; Before < 2; Before++)
         {
             Start();
-            Extension->TimerFlags = Before ? USBPORT_TMFLAG_WAKE | USBPORT_TMFLAG_TIMER_QUEUED : USBPORT_TMFLAG_TIMER_QUEUED;
+            Extension->TimerFlags = Before ? USBPORT_TIMER_WAKES | USBPORT_TIMER_RUNS : USBPORT_TIMER_RUNS;
             HOST_CHECK(SendAs(&RootHubPdo, &Request, IRP_MN_SET_POWER, SystemPowerState, State, PowerActionSleep, FALSE) == STATUS_SUCCESS);
-            HOST_CHECK_MSG(Extension->TimerFlags == ((State == PowerSystemWorking ? USBPORT_TMFLAG_WAKE : 0) | USBPORT_TMFLAG_TIMER_QUEUED),
+            HOST_CHECK_MSG(Extension->TimerFlags == ((State == PowerSystemWorking ? USBPORT_TIMER_WAKES : 0) | USBPORT_TIMER_RUNS),
                            "timer flags %x in the system state %u", (unsigned)Extension->TimerFlags, (unsigned)State);
             CHECK_CALLS("", "a system state");
         }
@@ -466,14 +467,14 @@ static VOID TestRootHubWakes(VOID)
 
 static VOID CheckFlagStays(VOID)
 {
-    HOST_CHECK_MSG(Extension->Flags & USBPORT_FLAG_HC_SUSPEND, "transfers can start before the devices have recovered");
+    HOST_CHECK_MSG(Extension->Flags & USBPORT_HC_SUSPENDED, "transfers can start before the devices have recovered");
 }
 
 /* A controller that has lost its power is started anew, and its endpoints are gone */
 static VOID TestRestart(VOID)
 {
-    static USBPORT_DEVICE_HANDLE Device;
-    static USBPORT_PIPE_HANDLE Pipe;
+    static USBPORT_DEVICE Device;
+    static USBPORT_PIPE Pipe;
     PUSBPORT_ENDPOINT Endpoint;
     ULONG IsStarted;
 
@@ -484,7 +485,7 @@ static VOID TestRestart(VOID)
         InitPipe(&Pipe, USB_ENDPOINT_TYPE_BULK, 0x81, 64, 0);
         Endpoint = OpenEndpointOf(&Device, &Pipe);
         SetDevice(&RootHubPdo, PowerDeviceD3);
-        HOST_CHECK(!(Endpoint->Flags & ENDPOINT_FLAG_NUKE));
+        HOST_CHECK(!(Endpoint->Flags & USBPORT_ENDPOINT_LOST));
         Calls[0] = 0;
         ResumeStatus = MP_STATUS_HW_ERROR;
         StartStatus = IsStarted ? MP_STATUS_SUCCESS : MP_STATUS_HW_ERROR;
@@ -494,10 +495,10 @@ static VOID TestRestart(VOID)
         CHECK_CALLS(IsStarted ? "resume off stop1 start on " : "resume off stop1 start ", "a restart");
         HOST_CHECK_MSG(StateChanges == !IsStarted, "the PnP manager hears %u times of a controller that %s", (unsigned)StateChanges,
                        IsStarted ? "runs" : "does not run");
-        HOST_CHECK_MSG(!!(Extension->Flags & USBPORT_FLAG_INTERRUPT_ENABLED) == IsStarted, "interrupts of a controller that %s",
+        HOST_CHECK_MSG(!!(Extension->Flags & USBPORT_HC_INTERRUPTS_ON) == IsStarted, "interrupts of a controller that %s",
                        IsStarted ? "runs are off" : "does not run are on");
         HOST_CHECK(Extension->IsrDpcRundownState == (IsStarted ? 0 : USBPORT_ISR_DPC_RUNDOWN_STOPPING) && !Extension->AsyncCallbacks.IsStopped);
-        HOST_CHECK((Endpoint->Flags & ENDPOINT_FLAG_NUKE) && WaitedTime >= 100 * MS);
+        HOST_CHECK((Endpoint->Flags & USBPORT_ENDPOINT_LOST) && WaitedTime >= 100 * MS);
         CheckResumed("a restart");
     }
 }
@@ -649,9 +650,9 @@ static VOID TestWaitWake(VOID)
     Extension->Capabilities.SystemWake = PowerSystemUnspecified;
     HOST_CHECK(WaitWake(&Request) == STATUS_PENDING && !IsDone(&Request) && !Asked);
     HOST_CHECK_MSG(WaitWake(&Second) == STATUS_DEVICE_BUSY, "a second request gave 0x%x", (unsigned)Second.Irp.IoStatus.Status);
-    USBPORT_CompletePdoWaitWake(&Fdo);
+    USBPORT_WakeRootHub(&Fdo);
     HOST_CHECK(IsDone(&Request) && Request.Irp.IoStatus.Status == STATUS_SUCCESS && !Request.Irp.IoStatus.Information && !ToldIrp);
-    USBPORT_CompletePdoWaitWake(&Fdo);
+    USBPORT_WakeRootHub(&Fdo);
 
     HOST_CHECK(WaitWake(&Request) == STATUS_PENDING);
     HOST_CHECK(IoCancelIrp(&Request.Irp) && IsDone(&Request) && Request.Irp.IoStatus.Status == STATUS_CANCELLED);
@@ -665,7 +666,7 @@ static VOID TestWaitWake(VOID)
     HostRunDpc(&Extension->HcWakeDpc);
     HOST_CHECK(IsDone(&Request) && Request.Irp.IoStatus.Status == STATUS_SUCCESS);
 
-    Extension->Flags &= ~USBPORT_FLAG_HC_STARTED;
+    Extension->Flags &= ~USBPORT_HC_STARTED;
     HOST_CHECK(WaitWake(&Request) == STATUS_NOT_SUPPORTED && !RootHub.WakeIrp);
 }
 
@@ -709,7 +710,7 @@ static VOID TestNoRootHub(VOID)
     Start();
     Extension->RootHubPdo = NULL;
     Extension->RootHubPdoExtension = NULL;
-    USBPORT_CompletePdoWaitWake(&Fdo);
+    USBPORT_WakeRootHub(&Fdo);
     USBPORT_HcQueueWakeDpc(&Fdo);
     HostRunDpc(&Extension->HcWakeDpc);
 }
@@ -752,7 +753,7 @@ static VOID TestControllerWakes(VOID)
     EndLower(STATUS_SUCCESS);
     SystemWakeIrp = NULL;
     HOST_CHECK(WaitWake(&Request) == STATUS_PENDING && Asked == i + 2);
-    USBPORT_CompletePdoWaitWake(&Fdo);
+    USBPORT_WakeRootHub(&Fdo);
     HOST_CHECK(IsDone(&Request) && !ToldIrp);
 
     /* It is asked only once, and not when it cannot wake up the system */
@@ -787,14 +788,14 @@ static VOID TestDisarm(VOID)
     HOST_CHECK(WaitWake(&Request) == STATUS_PENDING && Asked == 1);
     USBPORT_DisarmHcWake(&Fdo);
     HOST_CHECK(IsDone(&HcRequest) && !IsDone(&Request) && !LowerIrp);
-    USBPORT_CompletePdoWaitWake(&Fdo);
+    USBPORT_WakeRootHub(&Fdo);
 
     WakeWait = NULL;
     HOST_CHECK(WaitWake(&Request) == STATUS_PENDING && Asked == 2 && Deliver() == STATUS_PENDING);
     IoSetCancelRoutine(LowerIrp, CancelLower);
     USBPORT_DisarmHcWake(&Fdo);
     HOST_CHECK(IsDone(&HcRequest) && !IsDone(&Request));
-    USBPORT_CompletePdoWaitWake(&Fdo);
+    USBPORT_WakeRootHub(&Fdo);
 
     WakeWait = EndLate;
     HOST_CHECK(WaitWake(&Request) == STATUS_PENDING && Asked == 3 && Deliver() == STATUS_PENDING);

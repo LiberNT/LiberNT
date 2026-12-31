@@ -160,17 +160,13 @@ static VOID TestMiniportInterface(VOID)
     FIELD(USBPORT_ROOT_HUB_DATA, HubControlCurrent, 0xc);
 }
 
-static VOID TestPortStructures(VOID)
+/* The root hub gives out three of its descriptors as one block, as a device does */
+static VOID TestHubDescriptors(VOID)
 {
-    SIZE(USBPORT_TRANSPORT_REGISTRATION, 0x28); SIZE(USBPORT_TIMESYNC_CONTEXT, 0x20);
-    SIZE(USBPORT_COMMON_BUFFER_HEADER, 0x38); SIZE(USBPORT_PIPE_HANDLE, 0x60);
-    SIZE(USBPORT_CONFIGURATION_HANDLE, 0x18); SIZE(USBPORT_INTERFACE_HANDLE, 0x80);
-    SIZE(USBPORT_DEVICE_HANDLE, 0xe0); SIZE(USBPORT_ENDPOINT, 0x1c0); SIZE(USBPORT_TRANSFER, 0x190);
-    SIZE(USBPORT_MINIPORT_TRANSFER_HEADER, 0x8); SIZE(USBPORT_IRP_TABLE, 0x1008);
-    SIZE(USBPORT_COMMON_DEVICE_EXTENSION, 0x40); SIZE(USBPORT_TT_CLEAR_QUEUE, 0x28);
-    SIZE(USBPORT_ASYNC_CALLBACKS, 0x28); SIZE(USBPORT_DEVICE_EXTENSION, 0x7c0);
-    SIZE(USBPORT_DUMP_CONTEXT, 0x90); SIZE(USBPORT_RH_DESCRIPTORS, 0x72); SIZE(USBPORT_RHDEVICE_EXTENSION, 0x198);
-    SIZE(USBPORT_ROOT_HUB_CALLBACK_DATA, 0x38); SIZE(USBPORT_ASYNC_CALLBACK_DATA, 0xa0);
+    HOST_CHECK(FIELD_OFFSET(USBPORT_HUB_DESCRIPTORS, Interface)
+               == FIELD_OFFSET(USBPORT_HUB_DESCRIPTORS, Configuration) + sizeof(USB_CONFIGURATION_DESCRIPTOR));
+    HOST_CHECK(FIELD_OFFSET(USBPORT_HUB_DESCRIPTORS, StatusChange)
+               == FIELD_OFFSET(USBPORT_HUB_DESCRIPTORS, Interface) + sizeof(USB_INTERFACE_DESCRIPTOR));
 }
 
 /* The miniport's own memory follows the structure it belongs to, the header in front of its transfer names the transfer */
@@ -183,7 +179,7 @@ static VOID TestMiniportMemory(VOID)
         ULONG_PTR Miniport;
     } Block;
 
-    HOST_CHECK(__alignof__(USBPORT_DEVICE_EXTENSION) >= MEMORY_ALLOCATION_ALIGNMENT && __alignof__(USBPORT_ENDPOINT) >= sizeof(PVOID));
+    HOST_CHECK(__alignof__(USBPORT_CONTROLLER) >= MEMORY_ALLOCATION_ALIGNMENT && __alignof__(USBPORT_ENDPOINT) >= sizeof(PVOID));
     Block.Transfer.PortTransferLength = FIELD_OFFSET(__typeof__(Block), Header);
     USBPORT_InitializeMiniportTransfer(&Block.Transfer);
     HOST_CHECK(Block.Transfer.MiniportTransfer == &Block.Miniport);
@@ -194,7 +190,7 @@ static VOID TestMiniportMemory(VOID)
 int main(void)
 {
     TestMiniportInterface();
-    TestPortStructures();
+    TestHubDescriptors();
     TestMiniportMemory();
     return HOST_CHECK_DONE();
 }

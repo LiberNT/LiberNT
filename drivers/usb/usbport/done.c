@@ -13,31 +13,31 @@
 /* The requests that end send new ones, and one DPC must not run for too long */
 #define USBPORT_MAX_DONE_TRANSFERS_PER_DPC 16
 
-/* The transfer stays on the lists of its endpoint until USBPORT_FlushDoneTransfers comes to it */
+/* The transfer stays on the lists of its endpoint until USBPORT_EndDoneTransfers comes to it */
 VOID
 USBPORT_InsertDoneTransfer(
     _In_ PUSBPORT_TRANSFER Transfer,
     _In_ USBD_STATUS USBDStatus)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = Transfer->FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = Transfer->FdoDevice->DeviceExtension;
 
     Transfer->USBDStatus = USBDStatus;
     ExInterlockedInsertTailList(&FdoExtension->DoneTransferList, &Transfer->DoneLink, &FdoExtension->DoneTransferSpinLock);
 }
 
-/* CompletedTransferLen of a part is set before. The caller can hold EndpointSpinLock or MiniportSpinLock */
+/* MovedLength of a part is set before. The caller can hold EndpointLock or MiniportSpinLock */
 VOID
 USBPORT_QueueDoneTransfer(
     _In_ PUSBPORT_TRANSFER Transfer,
     _In_ USBD_STATUS USBDStatus)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = Transfer->FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = Transfer->FdoDevice->DeviceExtension;
     BOOLEAN IsFirst;
 
-    if (Transfer->Flags & TRANSFER_FLAG_SPLITED)
+    if (Transfer->Flags & USBPORT_TRANSFER_PART)
         IsFirst = USBPORT_CompletePart(Transfer);
     else
-        IsFirst = !InterlockedBitTestAndSet((PLONG)&Transfer->Flags, TRANSFER_FLAG_COMPLETED_BIT);
+        IsFirst = !InterlockedBitTestAndSet((PLONG)&Transfer->Flags, USBPORT_TRANSFER_COMPLETED_BIT);
 
     if (!IsFirst)
     {
@@ -48,7 +48,7 @@ USBPORT_QueueDoneTransfer(
 
     USBPORT_InsertDoneTransfer(Transfer, USBDStatus);
 
-    KeInsertQueueDpc(&FdoExtension->TransferFlushDpc, NULL, NULL);
+    KeInsertQueueDpc(&FdoExtension->FlushDpc, NULL, NULL);
 }
 
 /* While the system writes a crash dump no DPC and no thread runs any more. Returns TRUE when nothing else is to be done */
@@ -59,10 +59,10 @@ USBPORT_CompleteDumpTransfer(
     _In_ USBD_STATUS USBDStatus,
     _In_ ULONG TransferLength)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension;
+    PUSBPORT_CONTROLLER FdoExtension;
     PUSBPORT_DUMP_CONTEXT Context;
 
-    if (Transfer->Flags & TRANSFER_FLAG_DUMP)
+    if (Transfer->Flags & USBPORT_TRANSFER_DUMP)
     {
         Context = Transfer->DumpContext;
         if (Context)
@@ -118,22 +118,22 @@ USBPORT_MiniportCompleteTransfer(
     if (USBPORT_CompleteDumpTransfer(Transfer, USBDStatus, TransferLength))
         return;
 
-    Transfer->CompletedTransferLen = TransferLength;
+    Transfer->MovedLength = TransferLength;
     USBPORT_QueueDoneTransfer(Transfer, USBDStatus);
 }
 
 VOID
 NTAPI
-USBPORT_DoneTransfer(
+USBPORT_EndTransfer(
     _In_ PUSBPORT_TRANSFER Transfer)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = Transfer->FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = Transfer->FdoDevice->DeviceExtension;
     KIRQL CancelIrql;
     KIRQL OldIrql;
 
     if (Transfer->Irp)
     {
-        KeAcquireSpinLock(&FdoExtension->FlushTransferSpinLock, &OldIrql);
+        KeAcquireSpinLock(&FdoExtension->FlushLock, &OldIrql);
 
         /* A cancel routine that has begun reads the request until it releases this lock */
         IoAcquireCancelSpinLock(&CancelIrql);
@@ -142,7 +142,7 @@ USBPORT_DoneTransfer(
 
         USBPORT_RemoveActiveTransferIrp(Transfer->FdoDevice, Transfer->Irp);
 
-        KeReleaseSpinLock(&FdoExtension->FlushTransferSpinLock, OldIrql);
+        KeReleaseSpinLock(&FdoExtension->FlushLock, OldIrql);
     }
 
     USBPORT_CompleteTransfer(Transfer, Transfer->USBDStatus);
@@ -155,33 +155,29 @@ USBPORT_FlushDoneTransfer(
     _In_ PUSBPORT_TRANSFER Transfer)
 {
     PUSBPORT_ENDPOINT Endpoint = Transfer->Endpoint;
-    BOOLEAN IsPart = (Transfer->Flags & TRANSFER_FLAG_SPLITED) != 0;
+    BOOLEAN IsPart = (Transfer->Flags & USBPORT_TRANSFER_PART) != 0;
     ULONG SentCount;
 
-    KeAcquireSpinLockAtDpcLevel(&Endpoint->EndpointSpinLock);
+    KeAcquireSpinLockAtDpcLevel(&Endpoint->EndpointLock);
 
     /* The endpoint can be closed and deleted once its last transfer is off the list */
     InterlockedIncrement(&Endpoint->TimeoutPin);
 
     if (Transfer->TransferLink.Flink)
-    {
-        RemoveEntryList(&Transfer->TransferLink);
-        Transfer->TransferLink.Flink = NULL;
-        Transfer->TransferLink.Blink = NULL;
-    }
+        USBPORT_Unlink(&Transfer->TransferLink);
 
-    KeReleaseSpinLockFromDpcLevel(&Endpoint->EndpointSpinLock);
+    KeReleaseSpinLockFromDpcLevel(&Endpoint->EndpointLock);
 
     if (IsPart)
-        USBPORT_DoneSplitTransfer(Transfer);
+        USBPORT_EndTransferPart(Transfer);
     else
-        USBPORT_DoneTransfer(Transfer);
+        USBPORT_EndTransfer(Transfer);
 
     /* The next part waits for this one. Without a transfer at the controller the next one does not wait for the worker either */
     if (USBPORT_EndpointHasQueuedTransfers(FdoDevice, Endpoint, &SentCount) && (IsPart || !SentCount))
     {
-        USBPORT_FlushPendingTransfers(Endpoint);
-        USBPORT_InvalidateEndpointHandler(FdoDevice, Endpoint, INVALIDATE_ENDPOINT_WORKER_DPC);
+        USBPORT_SendPendingTransfers(Endpoint);
+        USBPORT_InvalidateEndpointHandler(FdoDevice, Endpoint, USBPORT_VISIT_BY_DPC);
     }
 
     USBPORT_ReleaseEndpointPin(Endpoint);
@@ -190,10 +186,10 @@ USBPORT_FlushDoneTransfer(
 /* One processor does this at a time, so the transfers of a pipe end in the order in which they were completed */
 VOID
 NTAPI
-USBPORT_FlushDoneTransfers(
+USBPORT_EndDoneTransfers(
     _In_ PDEVICE_OBJECT FdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PUSBPORT_TRANSFER Transfer;
     BOOLEAN IsUnfinished;
     ULONG Count = 0;
@@ -211,9 +207,7 @@ USBPORT_FlushDoneTransfers(
 
     while (!IsListEmpty(&FdoExtension->DoneTransferList) && Count < USBPORT_MAX_DONE_TRANSFERS_PER_DPC)
     {
-        Transfer = CONTAINING_RECORD(RemoveHeadList(&FdoExtension->DoneTransferList), USBPORT_TRANSFER, DoneLink);
-        Transfer->DoneLink.Flink = NULL;
-        Transfer->DoneLink.Blink = NULL;
+        Transfer = CONTAINING_RECORD(USBPORT_TakeFirst(&FdoExtension->DoneTransferList), USBPORT_TRANSFER, DoneLink);
         KeReleaseSpinLockFromDpcLevel(&FdoExtension->DoneTransferSpinLock);
 
         USBPORT_FlushDoneTransfer(FdoDevice, Transfer);
@@ -228,7 +222,7 @@ USBPORT_FlushDoneTransfers(
     KeReleaseSpinLock(&FdoExtension->DoneTransferSpinLock, OldIrql);
 
     if (IsUnfinished)
-        KeInsertQueueDpc(&FdoExtension->TransferFlushDpc, NULL, NULL);
+        KeInsertQueueDpc(&FdoExtension->FlushDpc, NULL, NULL);
 }
 
 VOID
@@ -243,5 +237,5 @@ USBPORT_TransferFlushDpc(
     UNREFERENCED_PARAMETER(SystemArgument1);
     UNREFERENCED_PARAMETER(SystemArgument2);
 
-    USBPORT_FlushDoneTransfers(DeferredContext);
+    USBPORT_EndDoneTransfers(DeferredContext);
 }

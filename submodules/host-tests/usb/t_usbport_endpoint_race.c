@@ -8,9 +8,9 @@
 #include "usbport_fixture.h"
 #include <pseh/pseh2.h>
 
-static USBPORT_DEVICE_HANDLE Device;
-static USBPORT_PIPE_HANDLE Pipes[2];
-static PUSBPORT_DEVICE_EXTENSION Extension = &Controller.Extension;
+static USBPORT_DEVICE Device;
+static USBPORT_PIPE Pipes[2];
+static PUSBPORT_CONTROLLER Extension = &Controller.Extension;
 static PUSBPORT_ENDPOINT Endpoint, Other;
 
 /* Which of the two processors this thread is, and how far each of them is */
@@ -58,7 +58,7 @@ static pthread_t RunSecond(void *(*Routine)(void *))
 /* The interrupt's call has taken a state change off the list when the worker thread closes and deletes that endpoint */
 static VOID StopAtEndpointLock(PKSPIN_LOCK Lock)
 {
-    if (IsSecond && Lock == &Endpoint->EndpointSpinLock && !IsSet(&SecondReady))
+    if (IsSecond && Lock == &Endpoint->EndpointLock && !IsSet(&SecondReady))
     {
         Set(&SecondReady);
         WaitForEither(&FirstReady, &FirstDone);
@@ -98,7 +98,7 @@ static VOID TestDeletedWhileChanging(VOID)
     Second = RunSecond(StateChangeCall);
     WaitForEither(&SecondReady, &SecondDone);
 
-    InterlockedOr((PLONG)&Endpoint->Flags, ENDPOINT_FLAG_NUKE);
+    InterlockedOr((PLONG)&Endpoint->Flags, USBPORT_ENDPOINT_LOST);
     SetStateOf(Endpoint, USBPORT_ENDPOINT_REMOVE);
     USBPORT_WorkerThreadHandler(&Fdo);
     Set(&FirstDone);
@@ -110,7 +110,7 @@ static VOID TestDeletedWhileChanging(VOID)
         return;
     USBPORT_WorkerThreadHandler(&Fdo);
     HOST_CHECK_MSG(CountList(&Extension->EndpointList) == 1 && PoolBlocks == 1 && Buffers == 1, "the endpoint was never deleted");
-    HOST_CHECK(Extension->IsrDpcHandlerCounter == -1 && IsListEmpty(&Extension->EndpointClosedList));
+    HOST_CHECK(Extension->InterruptWorkCount == -1 && IsListEmpty(&Extension->ClosedEndpoints));
 }
 
 /* The controller's memory is cleared once all endpoints are given up; a miniport call under way has to end before */
@@ -123,7 +123,7 @@ static VOID SecondBlocks(PKSPIN_LOCK Lock)
 static void *NukeAll(void *Argument)
 {
     IsSecond = TRUE;
-    USBPORT_NukeAllEndpoints(&Fdo);
+    USBPORT_LoseEndpoints(&Fdo);
     Set(&SecondDone);
     return NULL;
 }
@@ -142,7 +142,7 @@ static VOID TestNukedDuringCall(VOID)
     KeReleaseSpinLock(&Extension->MiniportSpinLock, OldIrql);
     pthread_join(Second, NULL);
     AcquireHook = NULL;
-    HOST_CHECK((Endpoint->Flags & ENDPOINT_FLAG_NUKE) && (Other->Flags & ENDPOINT_FLAG_NUKE));
+    HOST_CHECK((Endpoint->Flags & USBPORT_ENDPOINT_LOST) && (Other->Flags & USBPORT_ENDPOINT_LOST));
 }
 
 /* A call that finds the state changes locked goes away; the endpoint it came for still has to be visited */
@@ -150,11 +150,11 @@ static BOOLEAN TurnedAway;
 
 static VOID RunCallWhileLocked(PKSPIN_LOCK Lock)
 {
-    if (Lock != &Extension->EpStateChangeSpinLock || Extension->IsrDpcHandlerCounter != 0)
+    if (Lock != &Extension->ChangingEndpointsLock || Extension->InterruptWorkCount != 0)
         return;
     AcquireHook = NULL;
     TurnedAway = TRUE;
-    USBPORT_InvalidateEndpointHandler(&Fdo, Other, INVALIDATE_ENDPOINT_WORKER_DPC);
+    USBPORT_InvalidateEndpointHandler(&Fdo, Other, USBPORT_VISIT_BY_DPC);
     HostRunDpc(&Extension->WorkerRequestDpc);
     Signals = 0;
     AcquireHook = NULL;
@@ -163,7 +163,7 @@ static VOID RunCallWhileLocked(PKSPIN_LOCK Lock)
 static VOID CheckVisited(const char *Name)
 {
     AcquireHook = NULL;
-    HOST_CHECK_MSG(!Other->WorkerLink.Flink || Signals, "%s: an endpoint waits on the worker's list and nobody was woken", Name);
+    HOST_CHECK_MSG(!Other->VisitLink.Flink || Signals, "%s: an endpoint waits on the worker's list and nobody was woken", Name);
 }
 
 static VOID NoFrame(VOID)
@@ -172,16 +172,16 @@ static VOID NoFrame(VOID)
 
 static VOID TestTurnedAway(VOID)
 {
-    USBPORT_PIPE_HANDLE Pipe;
+    USBPORT_PIPE Pipe;
     USBD_STATUS UsbdStatus;
 
     Start();
-    InterlockedOr((PLONG)&Endpoint->Flags, ENDPOINT_FLAG_NUKE);
+    InterlockedOr((PLONG)&Endpoint->Flags, USBPORT_ENDPOINT_LOST);
     SetStateOf(Endpoint, USBPORT_ENDPOINT_REMOVE);
     Work(Endpoint);
-    HOST_CHECK(Extension->EndpointClosedList.Flink == &Endpoint->CloseLink);
-    RemoveEntryList(&Endpoint->WorkerLink);
-    Endpoint->WorkerLink.Flink = Endpoint->WorkerLink.Blink = NULL;
+    HOST_CHECK(Extension->ClosedEndpoints.Flink == &Endpoint->ClosedLink);
+    RemoveEntryList(&Endpoint->VisitLink);
+    Endpoint->VisitLink.Flink = Endpoint->VisitLink.Blink = NULL;
     AcquireHook = RunCallWhileLocked;
     USBPORT_FlushClosedEndpointList(&Fdo);
     HOST_CHECK(CountList(&Extension->EndpointList) == 1);
@@ -232,14 +232,14 @@ static VOID TestVisitedTogether(VOID)
         Work(Endpoint);
         while (__atomic_load_n(&SecondRound, __ATOMIC_SEQ_CST) < i)
             sched_yield();
-        if (!(Endpoint->Flags & ENDPOINT_FLAG_VISIT))
+        if (!(Endpoint->Flags & USBPORT_ENDPOINT_REVISIT))
             continue;
         Turned++;
         Lost += !Signals;
         USBPORT_WorkerThreadHandler(&Fdo);
-        Lost += (Endpoint->Flags & ENDPOINT_FLAG_VISIT) || !Endpoint->WorkerLink.Flink;
+        Lost += (Endpoint->Flags & USBPORT_ENDPOINT_REVISIT) || !Endpoint->VisitLink.Flink;
         USBPORT_WorkerThreadHandler(&Fdo);
-        Lost += Endpoint->WorkerLink.Flink != NULL;
+        Lost += Endpoint->VisitLink.Flink != NULL;
     }
     pthread_join(Second, NULL);
     HOST_CHECK_MSG(!Lost, "%u of %u visits were forgotten", (unsigned)Lost, (unsigned)Turned);
@@ -247,7 +247,7 @@ static VOID TestVisitedTogether(VOID)
 }
 
 /* One function of a device selects an interface while another one sends a transfer: the pipe under the reader goes away */
-static PUSBPORT_PIPE_HANDLE Removed;
+static PUSBPORT_PIPE Removed;
 
 static BOOLEAN RemoveUnderReader(PVOID Address)
 {
@@ -276,7 +276,7 @@ static void *RemovePipe(void *Argument)
 
 static VOID TestPipeRemovedUnderReader(VOID)
 {
-    USBPORT_PIPE_HANDLE First, Last;
+    USBPORT_PIPE First, Last;
     BOOLEAN Found = FALSE;
     pthread_t Second;
 
@@ -306,7 +306,7 @@ static VOID TestPipeRemovedUnderReader(VOID)
     AcquireHook = NULL;
     HOST_CHECK(IsSet(&FirstReady));
     HOST_CHECK_MSG(Found && !IsSet(&Faulted), "an open pipe was not found because another one was closed meanwhile");
-    HOST_CHECK(CountList(&Device.PipeHandleList) == 2 && !USBPORT_ValidatePipeHandle(&Device, Removed));
+    HOST_CHECK(CountList(&Device.OpenPipes) == 2 && !USBPORT_ValidatePipeHandle(&Device, Removed));
 }
 
 int main(void)

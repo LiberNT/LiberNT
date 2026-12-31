@@ -185,7 +185,7 @@ USBPORT_MakeControlTransfer(
 static
 USBD_STATUS
 USBPORT_CheckLength(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _In_ PUSBPORT_ENDPOINT_PROPERTIES Properties,
     _In_ const struct _URB_CONTROL_TRANSFER *Request)
 {
@@ -242,12 +242,12 @@ USBPORT_FitsEndpoint(
 static
 USBD_STATUS
 USBPORT_CheckTransfer(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _Inout_ struct _URB_CONTROL_TRANSFER *Request)
 {
-    PUSBPORT_DEVICE_HANDLE DeviceHandle = Request->Hdr.UsbdDeviceHandle;
+    PUSBPORT_DEVICE DeviceHandle = Request->Hdr.UsbdDeviceHandle;
     PUSBPORT_ENDPOINT_PROPERTIES Properties;
-    PUSBPORT_PIPE_HANDLE PipeHandle;
+    PUSBPORT_PIPE PipeHandle;
 
     /* The other structure has its time limit at this place */
     if (Request->Hdr.Function != URB_FUNCTION_CONTROL_TRANSFER_EX && Request->UrbLink)
@@ -268,7 +268,7 @@ USBPORT_CheckTransfer(
         return USBD_STATUS_INVALID_PIPE_HANDLE;
 
     /* A pipe without bandwidth has no endpoint */
-    if (PipeHandle->Flags & PIPE_HANDLE_FLAG_NULL_PACKET_SIZE)
+    if (PipeHandle->Flags & USBPORT_PIPE_NO_BANDWIDTH)
         return USBD_STATUS_INVALID_PARAMETER;
 
     Properties = &PipeHandle->Endpoint->EndpointProperties;
@@ -318,7 +318,7 @@ USBPORT_DescribeClientBuffer(
         }
         _SEH2_END;
 
-        Request->Hdr.UsbdFlags |= USBD_FLAG_LOCKED_MDL;
+        Request->Hdr.UsbdFlags |= USBPORT_URB_LOCKED_MDL;
     }
     else
     {
@@ -326,7 +326,7 @@ USBPORT_DescribeClientBuffer(
     }
 
     Request->TransferBufferMDL = Mdl;
-    Request->Hdr.UsbdFlags |= USBD_FLAG_ALLOCATED_MDL;
+    Request->Hdr.UsbdFlags |= USBPORT_URB_OWN_MDL;
 
     return USBD_STATUS_SUCCESS;
 }
@@ -382,13 +382,13 @@ USBPORT_SendControlRequest(
 static
 NTSTATUS
 USBPORT_RunUrb(
-    _In_ PUSBPORT_RHDEVICE_EXTENSION PdoExtension,
+    _In_ PUSBPORT_ROOT_HUB PdoExtension,
     _In_ PIRP Irp,
     _Inout_ PURB Urb)
 {
     PDEVICE_OBJECT FdoDevice = PdoExtension->FdoDevice;
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
-    PUSBPORT_DEVICE_HANDLE DeviceHandle;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_DEVICE DeviceHandle;
     const USBPORT_URB_FUNCTION *Function;
     NTSTATUS Status;
 
@@ -407,7 +407,7 @@ USBPORT_RunUrb(
         Urb->UrbHeader.UsbdDeviceHandle = &PdoExtension->DeviceHandle;
 
     DeviceHandle = Urb->UrbHeader.UsbdDeviceHandle;
-    if ((FdoExtension->TimerFlags & USBPORT_TMFLAG_RH_SUSPENDED) || !USBPORT_HoldDeviceHandle(FdoDevice, DeviceHandle))
+    if ((FdoExtension->TimerFlags & USBPORT_TIMER_HUB_SUSPENDED) || !USBPORT_HoldDeviceHandle(FdoDevice, DeviceHandle))
     {
         Urb->UrbHeader.Status = USBD_STATUS_DEVICE_GONE;
         return STATUS_NO_SUCH_DEVICE;
@@ -419,7 +419,7 @@ USBPORT_RunUrb(
         Status = USBPORT_SendControlRequest(Function, FdoDevice, Irp, Urb);
 
     if (Status != STATUS_PENDING)
-        InterlockedDecrement(&DeviceHandle->DeviceHandleLock);
+        InterlockedDecrement(&DeviceHandle->DeviceUsers);
 
     return Status;
 }

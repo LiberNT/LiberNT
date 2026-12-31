@@ -28,7 +28,7 @@ typedef struct
     CM_PARTIAL_RESOURCE_DESCRIPTOR More[7];
 } RESOURCES;
 
-static PUSBPORT_DEVICE_EXTENSION Extension = &Controller.Extension;
+static PUSBPORT_CONTROLLER Extension = &Controller.Extension;
 static DEVICE_OBJECT Lower;
 static DRIVER_OBJECT Driver, Bus;
 static PACKET Request, Built, Allocated;
@@ -198,7 +198,7 @@ NTSTATUS NTAPI PsCreateSystemThread(PHANDLE ThreadHandle, ULONG Access, POBJECT_
 
 NTSTATUS NTAPI ZwWaitForSingleObject(HANDLE Handle, BOOLEAN Alertable, PLARGE_INTEGER TimeOut)
 {
-    HOST_CHECK(Extension->Flags & USBPORT_FLAG_WORKER_THREAD_EXIT);
+    HOST_CHECK(Extension->Flags & USBPORT_HC_THREAD_ENDS);
     return STATUS_SUCCESS;
 }
 
@@ -222,7 +222,7 @@ VOID NTAPI KeFlushQueuedDpcs(VOID)
 NTSTATUS NTAPI IoCsqInitialize(PIO_CSQ Csq, PIO_CSQ_INSERT_IRP Insert, PIO_CSQ_REMOVE_IRP Remove, PIO_CSQ_PEEK_NEXT_IRP Peek,
                                PIO_CSQ_ACQUIRE_LOCK Acquire, PIO_CSQ_RELEASE_LOCK Release, PIO_CSQ_COMPLETE_CANCELED_IRP Cancel)
 {
-    HOST_CHECK(Csq == &Extension->IdleIoCsq);
+    HOST_CHECK(Csq == &Extension->IdleQueue);
     return STATUS_SUCCESS;
 }
 
@@ -290,7 +290,7 @@ static VOID NTAPI DereferenceBus(PVOID Context)
 
 static BOOLEAN NTAPI IsPresent(PVOID Context, PPCI_DEVICE_PRESENCE_PARAMETERS Parameters)
 {
-    HOST_CHECK(Context == &Bus && Parameters->Size == sizeof(*Parameters) && Parameters->ProgIf == PCI_INTERFACE_USB_ID_EHCI);
+    HOST_CHECK(Context == &Bus && Parameters->Size == sizeof(*Parameters) && Parameters->ProgIf == USBPORT_PCI_EHCI);
     HOST_CHECK(Parameters->BaseClass == PCI_CLASS_SERIAL_BUS_CTLR && Parameters->SubClass == PCI_SUBCLASS_SB_USB);
     HOST_CHECK(Parameters->Flags == (PCI_USE_LOCAL_BUS | PCI_USE_LOCAL_DEVICE | PCI_USE_CLASS_SUBCLASS | PCI_USE_PROGIF));
     return HasUsb2;
@@ -362,7 +362,7 @@ PVOID NTAPI MmMapIoSpace(PHYSICAL_ADDRESS Address, SIZE_T Length, MEMORY_CACHING
 
 VOID NTAPI MmUnmapIoSpace(PVOID Address, SIZE_T Length)
 {
-    HOST_CHECK(Address == Registers && Length == Extension->UsbPortResources.IoSpaceLength);
+    HOST_CHECK(Address == Registers && Length == Extension->HcResources.IoSpaceLength);
     Mappings--;
 }
 
@@ -517,7 +517,7 @@ static MPSTATUS NTAPI McStart(PVOID MiniPortExtension, PUSBPORT_RESOURCES Resour
     for (i = 0; i < 64; i++)
         Used += Controller.Miniport[i] != 0;
     HOST_CHECK_MSG(!Used, "the miniport is started with memory that is not cleared");
-    HOST_CHECK(Extension->IsrDpcRundownState == USBPORT_ISR_DPC_RUNDOWN_STOPPING && !(Extension->Flags & USBPORT_FLAG_INTERRUPT_ENABLED));
+    HOST_CHECK(Extension->IsrDpcRundownState == USBPORT_ISR_DPC_RUNDOWN_STOPPING && !(Extension->Flags & USBPORT_HC_INTERRUPTS_ON));
     HOST_CHECK(!Extension->BusInterface.GetBusData || (Config.Command & PCI_DISABLE_LEVEL_INTERRUPT));
     HOST_CHECK(!Extension->AsyncCallbacks.IsStopped && Interrupts == 1);
     Seen = *Resources;
@@ -531,7 +531,7 @@ static VOID NTAPI McStop(PVOID MiniPortExtension, BOOLEAN DisableInterrupts)
     CHECK_EXTENSION();
     CHECK_PASSIVE("StopController");
     HOST_CHECK(!DisableInterrupts && Extension->IsrDpcRundownState == USBPORT_ISR_DPC_RUNDOWN_STOPPING && Extension->AsyncCallbacks.IsStopped);
-    HOST_CHECK(Interrupts == 1 && !HostTimerSet(&Extension->TimerObject));
+    HOST_CHECK(Interrupts == 1 && !HostTimerSet(&Extension->PollTimer));
     Record("stop ");
 }
 
@@ -611,12 +611,12 @@ static VOID Reset(ULONG Flags, ULONG Version)
     USBPORT_InitializeAsyncCallbacks(Extension);
     InitializeListHead(&Extension->EndpointList);
     InitializeListHead(&Extension->DoneTransferList);
-    InitializeListHead(&Extension->WorkerList);
-    InitializeListHead(&Extension->EpStateChangeList);
+    InitializeListHead(&Extension->VisitList);
+    InitializeListHead(&Extension->ChangingEndpoints);
     InitializeListHead(&Extension->MapTransferList);
-    InitializeListHead(&Extension->DeviceHandleList);
-    InitializeListHead(&Extension->IdleIrpList);
-    InitializeListHead(&Extension->EndpointClosedList);
+    InitializeListHead(&Extension->DeviceList);
+    InitializeListHead(&Extension->IdleIrps);
+    InitializeListHead(&Extension->ClosedEndpoints);
     InitializeListHead(&Extension->Aux.TransportRegistrationList);
     InitializeListHead(&Extension->Aux.TimeSyncTrackingList);
 
@@ -703,11 +703,11 @@ static VOID CheckReleased(const char *Name)
     HOST_CHECK_MSG(!AllocatedIrps, "%s: a request is left", Name);
     HOST_CHECK_MSG(!PoolBlocks, "%s: %u blocks of memory are left", Name, (unsigned)PoolBlocks);
     HOST_CHECK_MSG(!HostObjectReferences, "%s: %d references of devices are left", Name, (int)HostObjectReferences);
-    HOST_CHECK_MSG(!HostTimerSet(&Extension->TimerObject), "%s: the timer goes on", Name);
-    HOST_CHECK_MSG(!(Extension->Flags & (USBPORT_FLAG_HC_STARTED | USBPORT_FLAG_INT_CONNECTED | USBPORT_FLAG_REGISTERED_FDO)), "%s: flags %x are left",
+    HOST_CHECK_MSG(!HostTimerSet(&Extension->PollTimer), "%s: the timer goes on", Name);
+    HOST_CHECK_MSG(!(Extension->Flags & (USBPORT_HC_STARTED | USBPORT_HC_INTERRUPT_CONNECTED | USBPORT_HC_LISTED)), "%s: flags %x are left",
                    Name, (unsigned)Extension->Flags);
     HOST_CHECK(!Extension->DmaAdapter && !Extension->InterruptObject && !Extension->InterruptMessageInfo && !Extension->MessageInterruptsEnabled);
-    HOST_CHECK(!Extension->UsbPortResources.ResourceBase && !Extension->BusInterface.GetBusData && !Extension->MiniPortCommonBuffer);
+    HOST_CHECK(!Extension->HcResources.ResourceBase && !Extension->BusInterface.GetBusData && !Extension->MiniPortCommonBuffer);
     HOST_CHECK(Extension->CommonExtension.DevicePowerState == PowerDeviceD3);
 }
 
@@ -731,19 +731,19 @@ static VOID TestStart(VOID)
     {
         HOST_CHECK(Begin() == STATUS_SUCCESS);
         CHECK_CALLS("line-off line start on line-on ", "a start");
-        HOST_CHECK(Extension->CommonExtension.PnpStateFlags & USBPORT_PNP_STATE_STARTED);
+        HOST_CHECK(Extension->CommonExtension.PnpStateFlags & USBPORT_PNP_STARTED);
         HOST_CHECK(Extension->CommonExtension.DevicePowerState == PowerDeviceD0);
-        HOST_CHECK(Extension->Flags == (USBPORT_FLAG_HC_STARTED | USBPORT_FLAG_INT_CONNECTED | USBPORT_FLAG_INTERRUPT_ENABLED | USBPORT_FLAG_HC_POLLING |
-                                        USBPORT_FLAG_HC_WAKE_SUPPORT | USBPORT_FLAG_SELECTIVE_SUSPEND | USBPORT_FLAG_DOS_SYMBOLIC_NAME |
-                                        USBPORT_FLAG_REGISTERED_FDO));
-        HOST_CHECK(Extension->MiniPortFlags == USBPORT_MPFLAG_INTERRUPTS_ENABLED && HostTimerSet(&Extension->TimerObject) && Extension->TimerValue == 500);
+        HOST_CHECK(Extension->Flags == (USBPORT_HC_STARTED | USBPORT_HC_INTERRUPT_CONNECTED | USBPORT_HC_INTERRUPTS_ON | USBPORT_HC_POLLED |
+                                        USBPORT_HC_CAN_WAKE | USBPORT_HC_MAY_IDLE | USBPORT_HC_HAS_DOS_NAME |
+                                        USBPORT_HC_LISTED));
+        HOST_CHECK(Extension->MiniPortFlags == USBPORT_MPFLAG_INTERRUPTS_ENABLED && HostTimerSet(&Extension->PollTimer) && Extension->TimerValue == 500);
         HOST_CHECK(Extension->VendorID == 0x8086 && Extension->DeviceID == 0x1234 && Extension->RevisionID == 0x56);
         HOST_CHECK(Extension->BaseClass == PCI_CLASS_SERIAL_BUS_CTLR && Extension->SubClass == PCI_SUBCLASS_SB_USB && Extension->ProgIf == 0x20);
         HOST_CHECK(Extension->BusNumber == 3 && Extension->PciDeviceNumber == 0x1D && Extension->PciFunctionNumber == 7);
         HOST_CHECK(Seen.PciBusNumber == 3 && Seen.PciDeviceNumber == 0x1D && Seen.PciFunctionNumber == 7 && !Seen.PciSegment);
         HOST_CHECK(Seen.LowerDeviceObject == &Lower && Seen.StartVA && Seen.StartPA && Seen.ResourceBase == Registers);
         HOST_CHECK(Seen.ResourcesTypes == (USBPORT_RESOURCES_MEMORY | USBPORT_RESOURCES_INTERRUPT) && Seen.IoSpaceLength == sizeof(Registers));
-        HOST_CHECK(Extension->UsbAddressBitMap[0] == 1 && Extension->ActiveIrpTable && Extension->PendingIrpTable && !Extension->ActiveIrpTable->irp[0]);
+        HOST_CHECK(Extension->UsedAddresses[0] == 1 && Extension->ActiveIrpTable && Extension->PendingIrpTable && !Extension->ActiveIrpTable->irp[0]);
         HOST_CHECK(Mappings == 1 && Interrupts == 1 && !Keys && Threads == 1 && Links == 1 && EnabledNames == 1 && Names == 1 && Adapters == 1);
         HOST_CHECK(IsSame(SymbolicName, Name) && Extension->CommonExtension.IsInterfaceEnabled);
         HOST_CHECK(IsSame(LinkName, L"\\DosDevices\\HCD4") && IsSame(LinkTarget, L"\\Device\\USBFDO-4"));
@@ -752,16 +752,16 @@ static VOID TestStart(VOID)
         HOST_CHECK(SendPnp(IRP_MN_STOP_DEVICE, NULL) == STATUS_SUCCESS);
         CHECK_CALLS("off stop ", "a stop");
         CheckReleased("a stop");
-        HOST_CHECK(!(Extension->CommonExtension.PnpStateFlags & USBPORT_PNP_STATE_STARTED) && !Extension->MiniPortFlags && !Extension->TimerFlags);
+        HOST_CHECK(!(Extension->CommonExtension.PnpStateFlags & USBPORT_PNP_STARTED) && !Extension->MiniPortFlags && !Extension->TimerFlags);
         memset(Controller.Miniport, 0xCC, 64);
     }
 
     /* The firmware has worked with the controller */
     LegacySupport = 1;
     HOST_CHECK(Begin() == STATUS_SUCCESS);
-    HOST_CHECK((Extension->Flags & USBPORT_FLAG_LEGACY_SUPPORT) && FindValue(HardwareKey, L"DetectedLegacyBIOS")->Value == 1);
+    HOST_CHECK((Extension->Flags & USBPORT_HC_USED_BY_FIRMWARE) && FindValue(HardwareKey, L"DetectedLegacyBIOS")->Value == 1);
     End("legacy support");
-    HOST_CHECK(!(Extension->Flags & USBPORT_FLAG_LEGACY_SUPPORT));
+    HOST_CHECK(!(Extension->Flags & USBPORT_HC_USED_BY_FIRMWARE));
 }
 
 /* A controller that the firmware describes has no PCI bus above it */
@@ -807,7 +807,7 @@ static VOID TestFailures(VOID)
                 if (NT_SUCCESS(Status))
                 {
                     /* The controller works without this */
-                    HOST_CHECK(Extension->Flags & USBPORT_FLAG_HC_STARTED);
+                    HOST_CHECK(Extension->Flags & USBPORT_HC_STARTED);
                     HOST_CHECK(Kind == 1 || !strcmp(Failed, "a request to the bus") || !strcmp(Failed, "the old name"));
                     End(Name);
                 }
@@ -860,7 +860,7 @@ static VOID TestNames(VOID)
     RegisterStatus = STATUS_OBJECT_NAME_NOT_FOUND;
     HOST_CHECK_MSG(Begin() == STATUS_SUCCESS, "a controller without an interface does not start");
     HOST_CHECK(!Extension->CommonExtension.IsInterfaceEnabled && !SymbolicName[0]);
-    if (Extension->Flags & USBPORT_FLAG_HC_STARTED)
+    if (Extension->Flags & USBPORT_HC_STARTED)
         End("no interface");
     else
         CheckReleased("no interface");
@@ -869,7 +869,7 @@ static VOID TestNames(VOID)
     EnableStatus = STATUS_OBJECT_NAME_EXISTS + 0x80000000;
     HOST_CHECK_MSG(Begin() == STATUS_SUCCESS, "a controller whose interface cannot be enabled does not start");
     HOST_CHECK_MSG(!Names, "the name of an interface that is not enabled is kept");
-    if (Extension->Flags & USBPORT_FLAG_HC_STARTED)
+    if (Extension->Flags & USBPORT_HC_STARTED)
         End("interface not enabled");
     else
         CheckReleased("interface not enabled");
@@ -952,7 +952,7 @@ static VOID TestResources(VOID)
         if (!NT_SUCCESS(Cases[i].Status))
         {
             HOST_CHECK_MSG(!strstr(Calls, "start"), "resources %u: the miniport is started without what it needs", (unsigned)i);
-            if (Extension->Flags & USBPORT_FLAG_HC_STARTED)
+            if (Extension->Flags & USBPORT_HC_STARTED)
                 SendPnp(IRP_MN_STOP_DEVICE, NULL);
             HOST_CHECK_MSG(!Mappings, "resources %u: a mapping is left", (unsigned)i);
             continue;
@@ -990,7 +990,7 @@ static VOID TestInterrupts(VOID)
     HOST_CHECK(Begin() == STATUS_SUCCESS);
     CHECK_CALLS("line-off messages start on ", "messages");
     HOST_CHECK(Extension->MessageInterruptsEnabled && Extension->InterruptMessageInfo == &Messages.Info && Extension->InterruptObject == Line);
-    HOST_CHECK((Config.Command & PCI_DISABLE_LEVEL_INTERRUPT) && (Extension->Flags & USBPORT_FLAG_INT_CONNECTED));
+    HOST_CHECK((Config.Command & PCI_DISABLE_LEVEL_INTERRUPT) && (Extension->Flags & USBPORT_HC_INTERRUPT_CONNECTED));
     End("messages");
 
     /* The kernel connects the line in place of the messages */
@@ -1089,20 +1089,20 @@ static VOID TestOptions(VOID)
         Reset(PORT_FLAGS, USB_MINIPORT_VERSION_UHCI);
         SetValue(Suspends[i].Key, Suspends[i].Name, Suspends[i].Type, Suspends[i].Value);
         HOST_CHECK(Begin() == STATUS_SUCCESS);
-        HOST_CHECK_MSG(((Extension->Flags & USBPORT_FLAG_SELECTIVE_SUSPEND) != 0) == Suspends[i].IsSuspended, "option %u of selective suspend", (unsigned)i);
+        HOST_CHECK_MSG(((Extension->Flags & USBPORT_HC_MAY_IDLE) != 0) == Suspends[i].IsSuspended, "option %u of selective suspend", (unsigned)i);
         End("an option");
     }
     Reset(PORT_FLAGS | USB_MINIPORT_FLAGS_DISABLE_SS, USB_MINIPORT_VERSION_UHCI);
-    HOST_CHECK(Begin() == STATUS_SUCCESS && !(Extension->Flags & USBPORT_FLAG_SELECTIVE_SUSPEND));
+    HOST_CHECK(Begin() == STATUS_SUCCESS && !(Extension->Flags & USBPORT_HC_MAY_IDLE));
     End("a miniport without selective suspend");
 
     /* The option can change until the next start */
     Reset(PORT_FLAGS, USB_MINIPORT_VERSION_UHCI);
-    HOST_CHECK(Begin() == STATUS_SUCCESS && (Extension->Flags & USBPORT_FLAG_SELECTIVE_SUSPEND));
+    HOST_CHECK(Begin() == STATUS_SUCCESS && (Extension->Flags & USBPORT_HC_MAY_IDLE));
     End("a first start");
     SetValue(ServicesKey, L"DisableSelectiveSuspend", REG_DWORD, 1);
     HOST_CHECK(Begin() == STATUS_SUCCESS);
-    HOST_CHECK_MSG(!(Extension->Flags & USBPORT_FLAG_SELECTIVE_SUSPEND), "selective suspend stays on when it has been switched off");
+    HOST_CHECK_MSG(!(Extension->Flags & USBPORT_HC_MAY_IDLE), "selective suspend stays on when it has been switched off");
     End("a second start");
 
     for (i = 0; i < 3; i++)
@@ -1159,7 +1159,7 @@ static VOID TestCompanion(VOID)
         if (Cases[i].IsDisabled)
             SetValue(ServicesKey, L"DisableCcDetect", REG_DWORD, 1);
         HOST_CHECK(Begin() == STATUS_SUCCESS);
-        HOST_CHECK_MSG(((Extension->Flags & USBPORT_FLAG_COMPANION_HC) != 0) == Cases[i].IsCompanion, "case %u: companion", (unsigned)i);
+        HOST_CHECK_MSG(((Extension->Flags & USBPORT_HC_COMPANION) != 0) == Cases[i].IsCompanion, "case %u: companion", (unsigned)i);
         HOST_CHECK(PresentQueries <= Cases[i].Queries);
         HOST_CHECK_MSG(BusReferences == 1, "case %u: %d references of the bus instead of the one for its configuration space", (unsigned)i,
                        (int)BusReferences);

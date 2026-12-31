@@ -12,7 +12,7 @@
 
 static
 ULONGLONG
-USBPORT_QueryMaxBandwidth(IN PUSBPORT_DEVICE_EXTENSION FdoExtension)
+USBPORT_QueryMaxBandwidth(IN PUSBPORT_CONTROLLER FdoExtension)
 {
     ULONG MiniportFlags = 0;
 
@@ -30,7 +30,7 @@ USBPORT_QueryMaxBandwidth(IN PUSBPORT_DEVICE_EXTENSION FdoExtension)
 
 static
 ULONG
-USBPORT_QueryDefaultLatency(IN PUSBPORT_DEVICE_EXTENSION FdoExtension)
+USBPORT_QueryDefaultLatency(IN PUSBPORT_CONTROLLER FdoExtension)
 {
     ULONG MiniportFlags = 0;
 
@@ -48,7 +48,7 @@ USBPORT_QueryDefaultLatency(IN PUSBPORT_DEVICE_EXTENSION FdoExtension)
 
 static
 VOID
-USBPORT_FillTransportCharacteristics(IN PUSBPORT_DEVICE_EXTENSION FdoExtension,
+USBPORT_FillTransportCharacteristics(IN PUSBPORT_CONTROLLER FdoExtension,
                                      OUT PUSB_TRANSPORT_CHARACTERISTICS Characteristics)
 {
     RtlZeroMemory(Characteristics, sizeof(*Characteristics));
@@ -65,7 +65,7 @@ USBPORT_FillTransportCharacteristics(IN PUSBPORT_DEVICE_EXTENSION FdoExtension,
 
 static
 VOID
-USBPORT_FillDeviceCharacteristics(IN PUSBPORT_DEVICE_EXTENSION FdoExtension,
+USBPORT_FillDeviceCharacteristics(IN PUSBPORT_CONTROLLER FdoExtension,
                                   OUT PUSB_DEVICE_CHARACTERISTICS Characteristics)
 {
     ULONG Latency = USBPORT_QueryDefaultLatency(FdoExtension);
@@ -85,7 +85,7 @@ USBPORT_CancelTransportNotificationIrp(
     IN PDEVICE_OBJECT DeviceObject,
     IN PIRP Irp)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension;
+    PUSBPORT_CONTROLLER FdoExtension;
     PUSBPORT_TRANSPORT_REGISTRATION Registration;
     PLIST_ENTRY ListEntry;
     KIRQL OldIrql;
@@ -111,15 +111,13 @@ USBPORT_CancelTransportNotificationIrp(
     }
     KeReleaseSpinLock(&FdoExtension->Aux.TransportListSpinLock, OldIrql);
 
-    Irp->IoStatus.Status = STATUS_CANCELLED;
-    Irp->IoStatus.Information = 0;
-    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    USBPORT_CompleteIrp(Irp, STATUS_CANCELLED);
 }
 
 VOID
 NTAPI
 USBPORT_CompleteTransportNotificationIrp(
-    IN PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    IN PUSBPORT_CONTROLLER FdoExtension,
     IN PIRP Irp,
     IN NTSTATUS Status,
     IN BOOLEAN UpdateData)
@@ -174,7 +172,7 @@ USBPORT_CompleteTransportNotificationIrp(
 VOID
 NTAPI
 USBPORT_SignalTransportChange(
-    IN PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    IN PUSBPORT_CONTROLLER FdoExtension,
     IN ULONG ChangeFlags)
 {
     PLIST_ENTRY ListEntry;
@@ -233,7 +231,7 @@ RestartScan:
 VOID
 NTAPI
 USBPORT_InvalidateTimeSyncGeneration(
-    IN PUSBPORT_DEVICE_EXTENSION FdoExtension)
+    IN PUSBPORT_CONTROLLER FdoExtension)
 {
     PLIST_ENTRY ListEntry;
     KIRQL OldIrql;
@@ -279,7 +277,7 @@ USBPORT_TransportDeviceControl(
     _In_ PIRP Irp,
     _Inout_ PULONG_PTR Information)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PIO_STACK_LOCATION IoStack = IoGetCurrentIrpStackLocation(Irp);
     ULONG ControlCode = IoStack->Parameters.DeviceIoControl.IoControlCode;
     NTSTATUS Status = STATUS_INVALID_DEVICE_REQUEST;
@@ -623,13 +621,9 @@ USBPORT_TransportDeviceControl(
                      &FdoExtension->MiniPortInterface->Packet :
                      NULL;
 
-            /* FIXME: the miniport is asked while the controller sleeps too */
-            if (Packet && Packet->Get32BitFrameNumber)
-            {
-                KeAcquireSpinLock(&FdoExtension->MiniportSpinLock, &OldIrql);
-                FrameNumber = Packet->Get32BitFrameNumber(FdoExtension->MiniPortExt);
-                KeReleaseSpinLock(&FdoExtension->MiniportSpinLock, OldIrql);
-            }
+            /* A controller that sleeps counts no frames */
+            if (!Packet || !USBPORT_GetCurrentFrame(FdoExtension, &FrameNumber))
+                FrameNumber = 0;
 
             if (Packet &&
                 (Packet->MiniPortFlags & USB_MINIPORT_FLAGS_USB2))

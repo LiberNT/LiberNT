@@ -11,7 +11,7 @@
 #define MILLISECOND 10000ULL
 #define NOW 0x100000000ULL
 
-static PUSBPORT_DEVICE_EXTENSION Extension = &Controller.Extension;
+static PUSBPORT_CONTROLLER Extension = &Controller.Extension;
 static ULONGLONG SystemTime;
 
 typedef struct _REQUEST
@@ -87,8 +87,8 @@ static VOID Start(VOID)
     RootHub.CommonExtension.DevicePowerState = PowerDeviceD0;
     Extension->CommonExtension.DevicePowerState = PowerDeviceD0;
     Extension->IdleLockCounter = -1;
-    InitializeListHead(&Extension->IdleIrpList);
-    IoCsqInitialize(&Extension->IdleIoCsq, USBPORT_InsertIdleIrp, USBPORT_RemoveIdleIrp, USBPORT_PeekNextIdleIrp,
+    InitializeListHead(&Extension->IdleIrps);
+    IoCsqInitialize(&Extension->IdleQueue, USBPORT_InsertIdleIrp, USBPORT_RemoveIdleIrp, USBPORT_PeekNextIdleIrp,
                     USBPORT_AcquireIdleLock, USBPORT_ReleaseIdleLock, USBPORT_CompleteCanceledIdleIrp);
     EventHook = SignalEvent;
     CallbackHook = NULL;
@@ -126,14 +126,14 @@ static ULONG RunWork(VOID)
 
 static ULONG RunTimer(VOID)
 {
-    HostExpireTimer(&Extension->TimerObject);
-    HostRunDpc(&Extension->TimerDpc);
+    HostExpireTimer(&Extension->PollTimer);
+    HostRunDpc(&Extension->PollDpc);
     return RunWork();
 }
 
 static VOID CheckPending(const char *Name)
 {
-    HOST_CHECK_MSG(!First.Completions && Extension->IdleLockCounter == 0 && Extension->IdleIrpList.Flink == &First.Irp.Tail.Overlay.ListEntry &&
+    HOST_CHECK_MSG(!First.Completions && Extension->IdleLockCounter == 0 && Extension->IdleIrps.Flink == &First.Irp.Tail.Overlay.ListEntry &&
                    (First.Stack[0].Control & SL_PENDING_RETURNED), "%s: the request does not wait", Name);
 }
 
@@ -141,7 +141,7 @@ static VOID CheckEnded(const char *Name)
 {
     HOST_CHECK_MSG(First.Completions == 1 && First.Status == STATUS_CANCELLED, "%s: completed %u times with %08x", Name, (unsigned)First.Completions,
                    (unsigned)First.Status);
-    HOST_CHECK_MSG(Extension->IdleLockCounter == -1 && IsListEmpty(&Extension->IdleIrpList), "%s: the request is still known", Name);
+    HOST_CHECK_MSG(Extension->IdleLockCounter == -1 && IsListEmpty(&Extension->IdleIrps), "%s: the request is still known", Name);
     First.Callbacks = 0;
     Wait(1000);
     RunTimer();
@@ -220,9 +220,9 @@ static VOID TestPower(VOID)
     Start();
     HOST_CHECK(Ask(&First) == STATUS_PENDING);
     Wait(1000);
-    Extension->TimerFlags |= USBPORT_TMFLAG_HC_SUSPENDED;
+    Extension->TimerFlags |= USBPORT_TIMER_HC_SUSPENDED;
     HOST_CHECK(RunTimer() == 0 && !First.Callbacks);
-    Extension->TimerFlags &= ~USBPORT_TMFLAG_HC_SUSPENDED;
+    Extension->TimerFlags &= ~USBPORT_TIMER_HC_SUSPENDED;
     USBPORT_StopControllerTimer(Extension);
 }
 
@@ -287,17 +287,17 @@ static VOID TestWork(VOID)
     Wait(1000);
     for (i = 0; i < 3; i++)
     {
-        HostExpireTimer(&Extension->TimerObject);
-        HostRunDpc(&Extension->TimerDpc);
+        HostExpireTimer(&Extension->PollTimer);
+        HostRunDpc(&Extension->PollDpc);
         HOST_CHECK(HostQueuedWorkItems() <= 1);
     }
     RunWork();
-    HOST_CHECK(First.Callbacks >= 1 && !(Extension->TimerFlags & USBPORT_TMFLAG_IDLE_QUEUEITEM_ON));
+    HOST_CHECK(First.Callbacks >= 1 && !(Extension->TimerFlags & USBPORT_TIMER_IDLE_QUEUED));
 
     /* The request ends between the timer and the work */
     First.Callbacks = 0;
-    HostExpireTimer(&Extension->TimerObject);
-    HostRunDpc(&Extension->TimerDpc);
+    HostExpireTimer(&Extension->PollTimer);
+    HostRunDpc(&Extension->PollDpc);
     USBPORT_EndIdleNotification(&Fdo);
     RunWork();
     CheckEnded("ended before the work");
@@ -306,7 +306,7 @@ static VOID TestWork(VOID)
     HOST_CHECK(Ask(&First) == STATUS_PENDING);
     Wait(1000);
     HostPoolFailAfter = 0;
-    HOST_CHECK(RunTimer() == 0 && !First.Callbacks && !(Extension->TimerFlags & USBPORT_TMFLAG_IDLE_QUEUEITEM_ON));
+    HOST_CHECK(RunTimer() == 0 && !First.Callbacks && !(Extension->TimerFlags & USBPORT_TIMER_IDLE_QUEUED));
     HostPoolFailAfter = -1;
     RunTimer();
     HOST_CHECK(First.Callbacks == 1);

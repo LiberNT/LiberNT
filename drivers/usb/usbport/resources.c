@@ -70,7 +70,7 @@ USBPORT_ParseResources(
     _In_ PIRP Irp,
     _Out_ PUSBPORT_RESOURCES Resources)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     ULONG Needed = FdoExtension->MiniPortInterface->Packet.MiniPortFlags;
     PCM_PARTIAL_RESOURCE_DESCRIPTOR Registers = NULL, Interrupt = NULL;
     PCM_PARTIAL_RESOURCE_LIST List;
@@ -133,9 +133,9 @@ USBPORT_ParseResources(
 
 VOID
 USBPORT_ReleaseResources(
-    _Inout_ PUSBPORT_DEVICE_EXTENSION FdoExtension)
+    _Inout_ PUSBPORT_CONTROLLER FdoExtension)
 {
-    PUSBPORT_RESOURCES Resources = &FdoExtension->UsbPortResources;
+    PUSBPORT_RESOURCES Resources = &FdoExtension->HcResources;
 
     if (FdoExtension->IsRegisterSpaceMapped)
         MmUnmapIoSpace(Resources->ResourceBase, Resources->IoSpaceLength);

@@ -12,23 +12,20 @@
 static
 VOID
 USBPORT_CompleteIdleIrp(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _In_ PIRP Irp,
     _In_ NTSTATUS Status)
 {
     InterlockedDecrement(&FdoExtension->IdleLockCounter);
-
-    Irp->IoStatus.Status = Status;
-    Irp->IoStatus.Information = 0;
-    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    USBPORT_CompleteIrp(Irp, Status);
 }
 
 static
 BOOLEAN
 USBPORT_IsRootHubIdle(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension)
+    _In_ PUSBPORT_CONTROLLER FdoExtension)
 {
-    PUSBPORT_RHDEVICE_EXTENSION PdoExtension = USBPORT_GetRootHubExtension(FdoExtension);
+    PUSBPORT_ROOT_HUB PdoExtension = USBPORT_GetRootHubExtension(FdoExtension);
 
     return PdoExtension &&
            KeQueryInterruptTime() - FdoExtension->IdleTime >= USBPORT_IDLE_TIME &&
@@ -44,7 +41,7 @@ USBPORT_IdleWorker(
     _In_opt_ PVOID Context,
     _In_ PIO_WORKITEM IoWorkItem)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = ((PDEVICE_OBJECT)IoObject)->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = ((PDEVICE_OBJECT)IoObject)->DeviceExtension;
     PUSB_IDLE_CALLBACK_INFO CallbackInfo;
     PIRP Irp = NULL;
     KIRQL OldIrql;
@@ -52,7 +49,7 @@ USBPORT_IdleWorker(
     UNREFERENCED_PARAMETER(Context);
 
     if (USBPORT_IsRootHubIdle(FdoExtension))
-        Irp = IoCsqRemoveNextIrp(&FdoExtension->IdleIoCsq, NULL);
+        Irp = IoCsqRemoveNextIrp(&FdoExtension->IdleQueue, NULL);
 
     if (Irp)
     {
@@ -65,12 +62,12 @@ USBPORT_IdleWorker(
          * This ends a request that was cancelled meanwhile.
          * FIXME: a root hub that is switched on again during the callback does not end the request
          */
-        IoCsqInsertIrp(&FdoExtension->IdleIoCsq, Irp, NULL);
+        IoCsqInsertIrp(&FdoExtension->IdleQueue, Irp, NULL);
     }
 
-    KeAcquireSpinLock(&FdoExtension->TimerFlagsSpinLock, &OldIrql);
-    FdoExtension->TimerFlags &= ~USBPORT_TMFLAG_IDLE_QUEUEITEM_ON;
-    KeReleaseSpinLock(&FdoExtension->TimerFlagsSpinLock, OldIrql);
+    KeAcquireSpinLock(&FdoExtension->TimerFlagsLock, &OldIrql);
+    FdoExtension->TimerFlags &= ~USBPORT_TIMER_IDLE_QUEUED;
+    KeReleaseSpinLock(&FdoExtension->TimerFlagsLock, OldIrql);
 
     IoFreeWorkItem(IoWorkItem);
 }
@@ -80,19 +77,19 @@ VOID
 USBPORT_QueueIdleNotification(
     _In_ PDEVICE_OBJECT FdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PIO_WORKITEM WorkItem;
 
-    if (FdoExtension->IdleLockCounter < 0 || (FdoExtension->TimerFlags & USBPORT_TMFLAG_IDLE_QUEUEITEM_ON))
+    if (FdoExtension->IdleLockCounter < 0 || (FdoExtension->TimerFlags & USBPORT_TIMER_IDLE_QUEUED))
         return;
 
     WorkItem = IoAllocateWorkItem(FdoDevice);
     if (!WorkItem)
         return;
 
-    KeAcquireSpinLockAtDpcLevel(&FdoExtension->TimerFlagsSpinLock);
-    FdoExtension->TimerFlags |= USBPORT_TMFLAG_IDLE_QUEUEITEM_ON;
-    KeReleaseSpinLockFromDpcLevel(&FdoExtension->TimerFlagsSpinLock);
+    KeAcquireSpinLockAtDpcLevel(&FdoExtension->TimerFlagsLock);
+    FdoExtension->TimerFlags |= USBPORT_TIMER_IDLE_QUEUED;
+    KeReleaseSpinLockFromDpcLevel(&FdoExtension->TimerFlagsLock);
 
     IoQueueWorkItemEx(WorkItem, USBPORT_IdleWorker, CriticalWorkQueue, NULL);
 }
@@ -103,8 +100,8 @@ USBPORT_IdleNotification(
     _In_ PDEVICE_OBJECT PdoDevice,
     _In_ PIRP Irp)
 {
-    PUSBPORT_RHDEVICE_EXTENSION PdoExtension = PdoDevice->DeviceExtension;
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = PdoExtension->FdoDevice->DeviceExtension;
+    PUSBPORT_ROOT_HUB PdoExtension = PdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = PdoExtension->FdoDevice->DeviceExtension;
 
     if (InterlockedIncrement(&FdoExtension->IdleLockCounter) != 0)
     {
@@ -113,7 +110,7 @@ USBPORT_IdleNotification(
     }
 
     FdoExtension->IdleTime = KeQueryInterruptTime();
-    IoCsqInsertIrp(&FdoExtension->IdleIoCsq, Irp, NULL);
+    IoCsqInsertIrp(&FdoExtension->IdleQueue, Irp, NULL);
 
     return STATUS_PENDING;
 }
@@ -123,8 +120,8 @@ VOID
 USBPORT_EndIdleNotification(
     _In_ PDEVICE_OBJECT FdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
-    PIRP Irp = IoCsqRemoveNextIrp(&FdoExtension->IdleIoCsq, NULL);
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
+    PIRP Irp = IoCsqRemoveNextIrp(&FdoExtension->IdleQueue, NULL);
 
     if (Irp)
         USBPORT_CompleteIdleIrp(FdoExtension, Irp, STATUS_CANCELLED);

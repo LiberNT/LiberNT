@@ -10,7 +10,7 @@
 #define THREAD_HANDLE ((HANDLE)(ULONG_PTR)0x80000124)
 #define SPINS 3000000
 
-static PUSBPORT_DEVICE_EXTENSION Extension = &Controller.Extension;
+static PUSBPORT_CONTROLLER Extension = &Controller.Extension;
 static NTSTATUS CreateStatus;
 static ULONG Creates, Closes, Joins, Checks;
 static volatile ULONG SeenSignals;
@@ -112,7 +112,7 @@ NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPRO
     {
         IsIdle = TRUE;
         sched_yield();
-        if (Extension->Flags & USBPORT_FLAG_WORKER_THREAD_EXIT && ++Spins == SPINS)
+        if (Extension->Flags & USBPORT_HC_THREAD_ENDS && ++Spins == SPINS)
         {
             IsLost = TRUE;
             pthread_exit(NULL);
@@ -179,7 +179,7 @@ static VOID CheckEnd(const char *Name, ULONG Number)
 {
     HOST_CHECK_MSG(!IsLost, "%s at place %u: the thread sleeps for good, it was asked to end", Name, (unsigned)Number);
     HOST_CHECK(Joins == 1 && Closes == 1 && !Extension->WorkerThreadHandle);
-    HOST_CHECK(!(Extension->Flags & USBPORT_FLAG_WORKER_THREAD_EXIT));
+    HOST_CHECK(!(Extension->Flags & USBPORT_HC_THREAD_ENDS));
 }
 
 static VOID TestLife(VOID)
@@ -189,7 +189,7 @@ static VOID TestLife(VOID)
     /* No thread */
     Start();
     USBPORT_StopWorkerThread(&Fdo);
-    HOST_CHECK(!Signals && !Joins && !Closes && !(Extension->Flags & USBPORT_FLAG_WORKER_THREAD_EXIT));
+    HOST_CHECK(!Signals && !Joins && !Closes && !(Extension->Flags & USBPORT_HC_THREAD_ENDS));
     CreateStatus = STATUS_INSUFFICIENT_RESOURCES;
     HOST_CHECK(USBPORT_CreateWorkerThread(&Fdo) == STATUS_INSUFFICIENT_RESOURCES && Creates == 1);
     USBPORT_StopWorkerThread(&Fdo);
@@ -267,8 +267,8 @@ static VOID TestStop(VOID)
 /* Another processor lists the endpoint and asks for a run at every place of a run */
 static VOID TestSignal(VOID)
 {
-    USBPORT_DEVICE_HANDLE Device;
-    USBPORT_PIPE_HANDLE Pipe;
+    USBPORT_DEVICE Device;
+    USBPORT_PIPE Pipe;
     PUSBPORT_ENDPOINT Endpoint;
     ULONG Number;
 
@@ -285,16 +285,16 @@ static VOID TestSignal(VOID)
         WaitForPlace();
         AcquireHook = NULL;
         /* The place can be inside of the lock that the list needs */
-        if (!Extension->EndpointListSpinLock)
-            InsertTailList(&Extension->WorkerList, &Endpoint->WorkerLink);
+        if (!Extension->EndpointListLock)
+            InsertTailList(&Extension->VisitList, &Endpoint->VisitLink);
         else
             Endpoint = NULL;
         USBPORT_SignalWorkerThread(&Fdo);
         IsRequested = TRUE;
         WaitUntilIdle();
-        HOST_CHECK_MSG(!Endpoint || (!Endpoint->WorkerLink.Flink && !strcmp(Calls, "poll ")), "place %u: the endpoint is not visited, \"%s\"",
+        HOST_CHECK_MSG(!Endpoint || (!Endpoint->VisitLink.Flink && !strcmp(Calls, "poll ")), "place %u: the endpoint is not visited, \"%s\"",
                        (unsigned)Number, Calls);
-        HOST_CHECK_MSG(IsListEmpty(&Extension->WorkerList) && Checks, "place %u: the request is lost", (unsigned)Number);
+        HOST_CHECK_MSG(IsListEmpty(&Extension->VisitList) && Checks, "place %u: the request is lost", (unsigned)Number);
         USBPORT_StopWorkerThread(&Fdo);
         CheckEnd("a request", Number);
         if (!IsStopped)
@@ -305,8 +305,8 @@ static VOID TestSignal(VOID)
 
 static VOID TestRun(VOID)
 {
-    USBPORT_DEVICE_HANDLE Device;
-    USBPORT_PIPE_HANDLE Pipes[3];
+    USBPORT_DEVICE Device;
+    USBPORT_PIPE Pipes[3];
     PUSBPORT_ENDPOINT Endpoints[3];
     ULONG i;
 
@@ -322,22 +322,22 @@ static VOID TestRun(VOID)
     USBPORT_WorkerThreadHandler(&Fdo);
     HOST_CHECK(Checks == 1 && !Signals);
     CHECK_CALLS("", "a run with nothing to do");
-    InterlockedOr((PLONG)&Extension->Flags, USBPORT_FLAG_HC_SUSPEND);
+    InterlockedOr((PLONG)&Extension->Flags, USBPORT_HC_SUSPENDED);
     USBPORT_WorkerThreadHandler(&Fdo);
     HOST_CHECK(Checks == 1);
-    InterlockedAnd((PLONG)&Extension->Flags, ~USBPORT_FLAG_HC_SUSPEND);
+    InterlockedAnd((PLONG)&Extension->Flags, ~USBPORT_HC_SUSPENDED);
 
     /* Every endpoint on the list is visited once, a removed one is closed and deleted in the same run */
-    USBPORT_InvalidateEndpointHandler(&Fdo, NULL, INVALIDATE_ENDPOINT_WORKER_THREAD);
+    USBPORT_InvalidateEndpointHandler(&Fdo, NULL, USBPORT_VISIT_BY_THREAD);
     USBPORT_WorkerThreadHandler(&Fdo);
     CHECK_CALLS("poll poll poll ", "three endpoints");
-    HOST_CHECK(IsListEmpty(&Extension->WorkerList) && KeGetCurrentIrql() == PASSIVE_LEVEL && !HeldCount);
+    HOST_CHECK(IsListEmpty(&Extension->VisitList) && KeGetCurrentIrql() == PASSIVE_LEVEL && !HeldCount);
     SetStateOf(Endpoints[1], USBPORT_ENDPOINT_REMOVE);
     NextFrame();
     Calls[0] = 0;
     USBPORT_WorkerThreadHandler(&Fdo);
     CHECK_CALLS("poll close-last ", "a removed endpoint");
-    HOST_CHECK(CountList(&Extension->EndpointList) == 2 && IsListEmpty(&Extension->EndpointClosedList));
+    HOST_CHECK(CountList(&Extension->EndpointList) == 2 && IsListEmpty(&Extension->ClosedEndpoints));
 }
 
 /* The root hub is started by the thread, and not before the controller runs */
@@ -349,11 +349,11 @@ static VOID TestRootHub(VOID)
     {
         Start();
         Extension->MiniPortFlags = (i & 1) ? USBPORT_MPFLAG_INTERRUPTS_ENABLED : 0;
-        Extension->Flags |= (i & 2) ? USBPORT_FLAG_RH_INIT_CALLBACK : 0;
+        Extension->Flags |= (i & 2) ? USBPORT_HC_HUB_WAITS : 0;
         HOST_CHECK(USBPORT_CreateWorkerThread(&Fdo) == STATUS_SUCCESS);
         USBPORT_SignalWorkerThread(&Fdo);
         WaitUntilIdle();
-        HOST_CHECK_MSG(!!(Extension->Flags & USBPORT_FLAG_RH_INIT_CALLBACK) == (i == 2), "case %u: flags %#x", (unsigned)i,
+        HOST_CHECK_MSG(!!(Extension->Flags & USBPORT_HC_HUB_WAITS) == (i == 2), "case %u: flags %#x", (unsigned)i,
                        (unsigned)Extension->Flags);
         HOST_CHECK(Checks == 1);
         USBPORT_StopWorkerThread(&Fdo);

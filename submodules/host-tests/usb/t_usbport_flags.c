@@ -22,7 +22,7 @@
 #include "drivers/usb/usbport/worker.c"
 #include <hostrt.h>
 
-static USBPORT_DEVICE_EXTENSION Extension;
+static USBPORT_CONTROLLER Extension;
 
 static VOID NTAPI MiniportInterrupts(PVOID MiniPortExtension)
 {
@@ -45,12 +45,12 @@ int main(void)
     Interface.Packet.EnableInterrupts = MiniportInterrupts;
     Interface.Packet.DisableInterrupts = MiniportInterrupts;
     KeInitializeSpinLock(&Extension.MiniportSpinLock);
-    KeInitializeSpinLock(&Extension.MiniportInterruptsSpinLock);
+    KeInitializeSpinLock(&Extension.InterruptSwitchLock);
     HostAtomicWatch(&Extension.Flags);
 
-    USBPORT_MiniportInterrupts(&Fdo, TRUE);
-    Check("turning the interrupts on", USBPORT_FLAG_INTERRUPT_ENABLED, TRUE);
-    USBPORT_MiniportInterrupts(&Fdo, FALSE);
-    Check("turning the interrupts off", USBPORT_FLAG_INTERRUPT_ENABLED, FALSE);
+    USBPORT_SwitchInterrupts(&Fdo, TRUE);
+    Check("turning the interrupts on", USBPORT_HC_INTERRUPTS_ON, TRUE);
+    USBPORT_SwitchInterrupts(&Fdo, FALSE);
+    Check("turning the interrupts off", USBPORT_HC_INTERRUPTS_ON, FALSE);
     return HOST_CHECK_DONE();
 }

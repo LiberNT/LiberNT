@@ -26,7 +26,7 @@
 
 static struct
 {
-    USBPORT_DEVICE_EXTENSION Extension;
+    USBPORT_CONTROLLER Extension;
     UCHAR MiniPort[64];
 } Controller;
 static DEVICE_OBJECT Fdo, Pdo, Lower;
@@ -38,7 +38,7 @@ BOOLEAN NTAPI KeCancelTimer(PKTIMER Timer)
 {
     BOOLEAN Was = FALSE;
 
-    if (Timer == &Controller.Extension.TimerObject)
+    if (Timer == &Controller.Extension.PollTimer)
     {
         Was = TimerQueued;
         TimerQueued = FALSE;
@@ -50,7 +50,7 @@ BOOLEAN NTAPI KeSetTimer(PKTIMER Timer, LARGE_INTEGER DueTime, PKDPC Dpc)
 {
     BOOLEAN Was = FALSE;
 
-    if (Timer == &Controller.Extension.TimerObject)
+    if (Timer == &Controller.Extension.PollTimer)
     {
         Was = TimerQueued;
         TimerQueued = TRUE;
@@ -86,7 +86,7 @@ int main(void)
 {
     static USBPORT_MINIPORT_INTERFACE Interface;
     static LIST_ENTRY Controllers;
-    PUSBPORT_DEVICE_EXTENSION Extension = &Controller.Extension;
+    PUSBPORT_CONTROLLER Extension = &Controller.Extension;
     PIO_STACK_LOCATION Stack;
     NTSTATUS Status;
     PIRP Irp;
@@ -106,10 +106,10 @@ int main(void)
     InsertTailList(&Controllers, &Extension->ControllerLink);
 
     /* The controller runs: started, interrupts on, its timer queued */
-    Extension->CommonExtension.PnpStateFlags = USBPORT_PNP_STATE_STARTED;
-    Extension->Flags = USBPORT_FLAG_REGISTERED_FDO;
+    Extension->CommonExtension.PnpStateFlags = USBPORT_PNP_STARTED;
+    Extension->Flags = USBPORT_HC_LISTED;
     Extension->MiniPortFlags = USBPORT_MPFLAG_INTERRUPTS_ENABLED;
-    Extension->TimerFlags = USBPORT_TMFLAG_TIMER_QUEUED;
+    Extension->TimerFlags = USBPORT_TIMER_RUNS;
     TimerQueued = TRUE;
     InterruptsOn = TRUE;
 
@@ -126,7 +126,7 @@ int main(void)
     HOST_CHECK_MSG(!TimerQueuedAtLower, "the controller timer is still queued when the bus driver takes the new resources");
     HOST_CHECK_MSG(!InterruptsOnAtLower, "the controller interrupts are still on when the bus driver takes the new resources");
     HOST_CHECK(Status == STATUS_UNSUCCESSFUL);
-    HOST_CHECK_MSG(!(Extension->CommonExtension.PnpStateFlags & USBPORT_PNP_STATE_STARTED),
+    HOST_CHECK_MSG(!(Extension->CommonExtension.PnpStateFlags & USBPORT_PNP_STARTED),
                    "a controller whose restart failed still counts as started");
     HOST_CHECK(Extension->TimerFlags == 0);
     HOST_CHECK(IsListEmpty(&Controllers));

@@ -21,9 +21,9 @@ typedef struct _REQUEST
     MDL Mdl;
 } REQUEST;
 
-static USBPORT_DEVICE_HANDLE Device;
-static USBPORT_PIPE_HANDLE Pipe;
-static PUSBPORT_DEVICE_EXTENSION Extension = &Controller.Extension;
+static USBPORT_DEVICE Device;
+static USBPORT_PIPE Pipe;
+static PUSBPORT_CONTROLLER Extension = &Controller.Extension;
 static PUSBPORT_ENDPOINT Endpoint;
 static USBPORT_IRP_TABLE ActiveTable, PendingTable;
 static REQUEST Requests[8];
@@ -130,13 +130,13 @@ static ULONG SubmitDepth;
 
 static VOID Submit(ULONG Number)
 {
-    LONG Before = InterlockedIncrement(&Device.DeviceHandleLock);
+    LONG Before = InterlockedIncrement(&Device.DeviceUsers);
 
     SubmitDepth++;
     USBPORT_QueueTransferUrb(&Requests[Number].Urb);
     if (!--SubmitDepth && !ReleaseHook)
-        HOST_CHECK_MSG(Device.DeviceHandleLock >= Before - 1 && !Endpoint->FlushPendingLock && !Endpoint->TimeoutPin,
-                       "queueing request %u left the holds at %d, %d and %d", (unsigned)Number, (int)Device.DeviceHandleLock,
+        HOST_CHECK_MSG(Device.DeviceUsers >= Before - 1 && !Endpoint->FlushPendingLock && !Endpoint->TimeoutPin,
+                       "queueing request %u left the holds at %d, %d and %d", (unsigned)Number, (int)Device.DeviceUsers,
                        (int)Endpoint->FlushPendingLock, (int)Endpoint->TimeoutPin);
 }
 
@@ -152,11 +152,11 @@ static VOID Finish(ULONG Number, USBD_STATUS Status)
     PUSBPORT_ENDPOINT Owner = Requests[Number].Transfer->Endpoint;
     KIRQL OldIrql;
 
-    KeAcquireSpinLock(&Owner->EndpointSpinLock, &OldIrql);
+    KeAcquireSpinLock(&Owner->EndpointLock, &OldIrql);
     USBPORT_QueueDoneTransfer(Requests[Number].Transfer, Status);
-    KeReleaseSpinLock(&Owner->EndpointSpinLock, OldIrql);
-    KeRemoveQueueDpc(&Extension->TransferFlushDpc);
-    USBPORT_FlushDoneTransfers(&Fdo);
+    KeReleaseSpinLock(&Owner->EndpointLock, OldIrql);
+    KeRemoveQueueDpc(&Extension->FlushDpc);
+    USBPORT_EndDoneTransfers(&Fdo);
 }
 
 static VOID CheckEnded(ULONG Number, USBD_STATUS UrbStatus, NTSTATUS IrpStatus, const char *Name)
@@ -171,16 +171,16 @@ static VOID CheckLists(ULONG Pending, ULONG Mapping, ULONG Active, const char *N
     ULONG i, PendingIrps = 0, ActiveIrps = 0;
     PLIST_ENTRY Entry;
 
-    HOST_CHECK_MSG(CountList(&Endpoint->PendingTransferList) == Pending && CountList(&Endpoint->MappingTransferList) == Mapping &&
-                   CountList(&Endpoint->TransferList) == Active && IsListEmpty(&Endpoint->CancelList),
-                   "%s: %u pending, %u mapping, %u active", Name, (unsigned)CountList(&Endpoint->PendingTransferList),
-                   (unsigned)CountList(&Endpoint->MappingTransferList), (unsigned)CountList(&Endpoint->TransferList));
+    HOST_CHECK_MSG(CountList(&Endpoint->WaitingTransfers) == Pending && CountList(&Endpoint->MappingTransfers) == Mapping &&
+                   CountList(&Endpoint->TransferList) == Active && IsListEmpty(&Endpoint->CancelledTransfers),
+                   "%s: %u pending, %u mapping, %u active", Name, (unsigned)CountList(&Endpoint->WaitingTransfers),
+                   (unsigned)CountList(&Endpoint->MappingTransfers), (unsigned)CountList(&Endpoint->TransferList));
     for (i = 0; i < RTL_NUMBER_OF(ActiveTable.irp); i++)
     {
         PendingIrps += PendingTable.irp[i] != NULL;
         ActiveIrps += ActiveTable.irp[i] != NULL;
     }
-    for (Entry = Endpoint->PendingTransferList.Flink; Entry != &Endpoint->PendingTransferList; Entry = Entry->Flink)
+    for (Entry = Endpoint->WaitingTransfers.Flink; Entry != &Endpoint->WaitingTransfers; Entry = Entry->Flink)
         PendingIrps += !CONTAINING_RECORD(Entry, USBPORT_TRANSFER, TransferLink)->Irp;
     HOST_CHECK_MSG(PendingIrps == Pending && ActiveIrps == Mapping + Active, "%s: %u pending and %u active requests in the tables", Name,
                    (unsigned)PendingIrps, (unsigned)ActiveIrps);
@@ -211,7 +211,7 @@ static VOID TestParameters(VOID)
 
     Start(USB_ENDPOINT_TYPE_CONTROL, 0);
     Extension->PendingTransfersStopped = TRUE;
-    Endpoint->Flags |= ENDPOINT_FLAG_QUEUENE_EMPTY;
+    Endpoint->Flags |= USBPORT_ENDPOINT_DRAINED;
     Prepare(0, 18, 0);
     Transfer = Requests[0].Transfer;
     memcpy(Requests[0].Urb.UrbControlTransfer.SetupPacket, Setup, sizeof(Setup));
@@ -221,12 +221,12 @@ static VOID TestParameters(VOID)
     Submit(0);
     CheckLists(1, 0, 0, "a control request");
     HOST_CHECK(Requests[0].Urb.UrbHeader.Function == URB_FUNCTION_CONTROL_TRANSFER && Requests[0].Urb.UrbHeader.Status == USBD_STATUS_PENDING);
-    HOST_CHECK(Transfer->Direction == USBPORT_DMA_DIRECTION_FROM_DEVICE && Transfer->TransferBufferMDL == &Requests[0].Mdl);
+    HOST_CHECK(Transfer->Direction == USBPORT_FROM_DEVICE && Transfer->TransferBufferMDL == &Requests[0].Mdl);
     HOST_CHECK(Transfer->TransferParameters.TransferBufferLength == 18 && !Requests[0].Urb.UrbControlTransfer.TransferBufferLength);
     HOST_CHECK(Transfer->TransferParameters.TransferFlags == (USBD_DEFAULT_PIPE_TRANSFER | USBD_TRANSFER_DIRECTION_IN));
     HOST_CHECK(!memcmp(&Transfer->TransferParameters.SetupPacket, Setup, sizeof(Setup)));
     HOST_CHECK_MSG(Transfer->Time.QuadPart == 1000 + 50 * 10000, "the deadline is %lld", (long long)Transfer->Time.QuadPart);
-    HOST_CHECK(!(Endpoint->Flags & ENDPOINT_FLAG_QUEUENE_EMPTY) && !Device.DeviceHandleLock);
+    HOST_CHECK(!(Endpoint->Flags & USBPORT_ENDPOINT_DRAINED) && !Device.DeviceUsers);
     HOST_CHECK(Requests[0].Irp.IoStatus.Status == STATUS_PENDING && (Requests[0].Stack[0].Control & SL_PENDING_RETURNED));
 
     StartBulk();
@@ -238,7 +238,7 @@ static VOID TestParameters(VOID)
     Submit(0);
     Transfer = Requests[0].Transfer;
     HOST_CHECK(Requests[0].Urb.UrbHeader.Function == URB_FUNCTION_BULK_OR_INTERRUPT_TRANSFER);
-    HOST_CHECK(Transfer->Direction == USBPORT_DMA_DIRECTION_TO_DEVICE && Transfer->Time.QuadPart == 77);
+    HOST_CHECK(Transfer->Direction == USBPORT_TO_DEVICE && Transfer->Time.QuadPart == 77);
     HOST_CHECK(!Transfer->TransferParameters.SetupPacket.bRequest);
 }
 
@@ -273,17 +273,17 @@ static VOID TestStart(VOID)
                    "after the third one: \"%s\"", Calls);
     Finish(3, USBD_STATUS_SUCCESS);
     CheckLists(0, 0, 0, "all requests ended");
-    HOST_CHECK(!Device.DeviceHandleLock);
+    HOST_CHECK(!Device.DeviceUsers);
 }
 
 static VOID TestHeld(VOID)
 {
     StartBulk();
-    Extension->Flags |= USBPORT_FLAG_HC_SUSPEND;
+    Extension->Flags |= USBPORT_HC_SUSPENDED;
     Queue(0, 0, 0);
     CHECK_CALLS("", "a suspended controller");
     CheckLists(1, 0, 0, "a suspended controller");
-    Extension->Flags &= ~USBPORT_FLAG_HC_SUSPEND;
+    Extension->Flags &= ~USBPORT_HC_SUSPENDED;
     Extension->PendingTransfersStopped = TRUE;
     USBPORT_FlushAllEndpoints(&Fdo);
     CHECK_CALLS("poll ", "a controller that is being stopped");
@@ -296,7 +296,7 @@ static VOID TestHeld(VOID)
     CHECK_CALLS("", "endpoints without a pending request");
 
     StartBulk();
-    Endpoint->Flags |= ENDPOINT_FLAG_NUKE;
+    Endpoint->Flags |= USBPORT_ENDPOINT_LOST;
     Queue(0, 0, 0);
     CheckEnded(0, USBD_STATUS_DEVICE_GONE, USBPORT_USBDStatusToNtStatus(NULL, USBD_STATUS_DEVICE_GONE), "an endpoint of a lost controller");
     CheckLists(0, 0, 0, "an endpoint of a lost controller");
@@ -305,32 +305,32 @@ static VOID TestHeld(VOID)
 static VOID TestMapping(VOID)
 {
     StartBulk();
-    HOST_CHECK(Endpoint->Flags & ENDPOINT_FLAG_DMA_TYPE);
+    HOST_CHECK(Endpoint->Flags & USBPORT_ENDPOINT_DMA);
     Queue(0, MAPPED_LENGTH, 0);
     Queue(1, MAPPED_LENGTH, 0);
     HOST_CHECK_MSG(Contains("map0") && !Contains("map1") && !Contains("submit"), "mapping two requests: \"%s\"", Calls);
     CheckLists(0, 2, 0, "requests that are mapped");
-    HOST_CHECK_MSG(Device.DeviceHandleLock == 2, "two requests that are mapped hold the device %d times", (int)Device.DeviceHandleLock);
-    HOST_CHECK(!(Requests[0].Transfer->Flags & TRANSFER_FLAG_MAP_QUEUED) && (Requests[1].Transfer->Flags & TRANSFER_FLAG_MAP_QUEUED));
+    HOST_CHECK_MSG(Device.DeviceUsers == 2, "two requests that are mapped hold the device %d times", (int)Device.DeviceUsers);
+    HOST_CHECK(!(Requests[0].Transfer->Flags & USBPORT_TRANSFER_MAP_QUEUED) && (Requests[1].Transfer->Flags & USBPORT_TRANSFER_MAP_QUEUED));
     Calls[0] = 0;
 
     /* The second one waits for its turn, the first one ends when it is mapped */
     HOST_CHECK(IoCancelIrp(&Requests[1].Irp));
-    HOST_CHECK(Contains("done1") && Device.DeviceHandleLock == 1 && IsListEmpty(&Extension->MapTransferList));
+    HOST_CHECK(Contains("done1") && Device.DeviceUsers == 1 && IsListEmpty(&Extension->MapTransferList));
     CheckEnded(1, USBD_STATUS_CANCELED, STATUS_CANCELLED, "a request that waits for its mapping");
     CheckLists(0, 1, 0, "a request that waits for its mapping");
     Calls[0] = 0;
     HOST_CHECK(IoCancelIrp(&Requests[0].Irp));
-    HOST_CHECK(!Contains("done") && (Requests[0].Transfer->Flags & TRANSFER_FLAG_CANCELED));
+    HOST_CHECK(!Contains("done") && (Requests[0].Transfer->Flags & USBPORT_TRANSFER_CANCELLED));
     CheckLists(0, 1, 0, "a request that is mapped right now");
 
     StartBulk();
     MapStatus = STATUS_INSUFFICIENT_RESOURCES;
     Queue(0, MAPPED_LENGTH, 0);
-    USBPORT_FlushDoneTransfers(&Fdo);
+    USBPORT_EndDoneTransfers(&Fdo);
     CheckEnded(0, USBD_STATUS_INSUFFICIENT_RESOURCES, STATUS_INSUFFICIENT_RESOURCES, "a request that cannot be mapped");
     CheckLists(0, 0, 0, "a request that cannot be mapped");
-    HOST_CHECK(!Device.DeviceHandleLock);
+    HOST_CHECK(!Device.DeviceUsers);
 }
 
 static VOID TestCancel(VOID)
@@ -375,7 +375,7 @@ static VOID TestCancel(VOID)
     /* The controller was faster */
     StartBulk();
     Queue(0, 0, 0);
-    Requests[0].Transfer->Flags |= TRANSFER_FLAG_COMPLETED;
+    Requests[0].Transfer->Flags |= USBPORT_TRANSFER_COMPLETED;
     Calls[0] = 0;
     HOST_CHECK(IoCancelIrp(&Requests[0].Irp));
     CHECK_CALLS("", "a completed request");
@@ -387,10 +387,10 @@ static VOID TestCancel(VOID)
     memset(Parts, 0, sizeof(Parts));
     for (i = 0; i < RTL_NUMBER_OF(Parts); i++)
         InsertTailList(&Requests[0].Transfer->SplitTransfersList, &Parts[i].SplitLink);
-    Requests[0].Transfer->Flags = TRANSFER_FLAG_PARENT;
+    Requests[0].Transfer->Flags = USBPORT_TRANSFER_PARENT;
     Calls[0] = 0;
     HOST_CHECK(IoCancelIrp(&Requests[0].Irp));
-    HOST_CHECK(Parts[0].Flags == TRANSFER_FLAG_CANCELED && Parts[1].Flags == TRANSFER_FLAG_CANCELED && !Contains("done"));
+    HOST_CHECK(Parts[0].Flags == USBPORT_TRANSFER_CANCELLED && Parts[1].Flags == USBPORT_TRANSFER_CANCELLED && !Contains("done"));
     CheckLists(0, 0, 1, "a request in parts");
 }
 
@@ -409,19 +409,19 @@ static VOID TestCancelBegun(ULONG Flags, const char *Name)
 
     Routine = IoSetCancelRoutine(&Requests[0].Irp, NULL);
     Requests[0].Irp.Cancel = TRUE;
-    USBPORT_FlushPendingTransfers(Endpoint);
+    USBPORT_SendPendingTransfers(Endpoint);
     IoAcquireCancelSpinLock(&OldIrql);
     Requests[0].Irp.CancelIrql = OldIrql;
     Routine(&RootHubPdo, &Requests[0].Irp);
     CheckEnded(0, USBD_STATUS_CANCELED, STATUS_CANCELLED, Name);
     HOST_CHECK_MSG(Contains("done0") && Contains("submit1"), "%s: the next request is not started, \"%s\"", Name, Calls);
-    HOST_CHECK(IsListEmpty(&Endpoint->PendingTransferList) && !Endpoint->FlushPendingLock);
+    HOST_CHECK(IsListEmpty(&Endpoint->WaitingTransfers) && !Endpoint->FlushPendingLock);
 }
 
 /* The controller ends the request between the two locks of the cancel routine, and its memory goes back to the client */
 static VOID EndBeforeCancel(PKSPIN_LOCK Lock)
 {
-    if (Lock != &Extension->FlushTransferSpinLock)
+    if (Lock != &Extension->FlushLock)
         return;
     AcquireHook = NULL;
     Finish(0, USBD_STATUS_SUCCESS);
@@ -431,7 +431,7 @@ static VOID EndBeforeCancel(PKSPIN_LOCK Lock)
 
 static VOID CancelTaken(PKSPIN_LOCK Lock)
 {
-    if (Lock != &Extension->FlushPendingTransferSpinLock || Endpoint->FlushPendingLock != 2)
+    if (Lock != &Extension->StartLock || Endpoint->FlushPendingLock != 2)
         return;
     ReleaseHook = NULL;
     HOST_CHECK(!IoCancelIrp(&Requests[0].Irp));
@@ -467,7 +467,7 @@ static VOID TestQueueWhileFlushing(VOID)
 {
     StartBulk();
     Prepare(0, 0, 0);
-    Endpoint->Flags |= ENDPOINT_FLAG_NUKE;
+    Endpoint->Flags |= USBPORT_ENDPOINT_LOST;
     CompletionHook = SendNext;
     Submit(0);
     HOST_CHECK_MSG(Contains("done0") && Contains("done1"), "a request that was sent from a completion: \"%s\"", Calls);
@@ -485,11 +485,11 @@ static VOID TestCancelList(VOID)
         USBD_STATUS Status;
     } Cases[] =
     {
-        { "cancelled", 0, TRANSFER_FLAG_CANCELED, USBD_STATUS_CANCELED },
-        { "aborted", 0, TRANSFER_FLAG_ABORTED, USBD_STATUS_CANCELED },
-        { "late", 0, TRANSFER_FLAG_ABORTED | TRANSFER_FLAG_TIMED_OUT, USBD_STATUS_TIMEOUT },
-        { "device gone", 0, TRANSFER_FLAG_ABORTED | TRANSFER_FLAG_DEVICE_GONE | TRANSFER_FLAG_TIMED_OUT, USBD_STATUS_DEVICE_GONE },
-        { "controller lost", ENDPOINT_FLAG_NUKE, TRANSFER_FLAG_TIMED_OUT, USBD_STATUS_DEVICE_GONE },
+        { "cancelled", 0, USBPORT_TRANSFER_CANCELLED, USBD_STATUS_CANCELED },
+        { "aborted", 0, USBPORT_TRANSFER_ABORTED, USBD_STATUS_CANCELED },
+        { "late", 0, USBPORT_TRANSFER_ABORTED | USBPORT_TRANSFER_TIMED_OUT, USBD_STATUS_TIMEOUT },
+        { "device gone", 0, USBPORT_TRANSFER_ABORTED | USBPORT_TRANSFER_DEVICE_GONE | USBPORT_TRANSFER_TIMED_OUT, USBD_STATUS_DEVICE_GONE },
+        { "controller lost", USBPORT_ENDPOINT_LOST, USBPORT_TRANSFER_TIMED_OUT, USBD_STATUS_DEVICE_GONE },
     };
     ULONG i, j;
 
@@ -502,7 +502,7 @@ static VOID TestCancelList(VOID)
         for (j = 0; j < 2; j++)
         {
             RemoveEntryList(&Requests[j].Transfer->TransferLink);
-            InsertTailList(&Endpoint->CancelList, &Requests[j].Transfer->TransferLink);
+            InsertTailList(&Endpoint->CancelledTransfers, &Requests[j].Transfer->TransferLink);
             Requests[j].Transfer->Flags |= Cases[i].Flags;
         }
         Endpoint->Flags |= Cases[i].EndpointFlags;
@@ -525,7 +525,7 @@ static VOID Abort(ULONG Number)
     Request->Irp.IoStatus.Information = 7;
     Request->Stack[0].Parameters.Others.Argument1 = &Request->Urb;
     Request->Urb.UrbHeader.UsbdDeviceHandle = &Device;
-    InterlockedIncrement(&Device.DeviceHandleLock);
+    InterlockedIncrement(&Device.DeviceUsers);
     USBPORT_AbortEndpoint(&Fdo, Endpoint, &Request->Irp);
     HOST_CHECK(!Endpoint->TimeoutPin && KeGetCurrentIrql() == PASSIVE_LEVEL);
 }
@@ -536,7 +536,7 @@ static VOID TestAbort(VOID)
     Abort(5);
     CHECK_CALLS("sof poll done5 ", "abort without a request");
     CheckEnded(5, USBD_STATUS_SUCCESS, STATUS_SUCCESS, "abort without a request");
-    HOST_CHECK(!Device.DeviceHandleLock && IsListEmpty(&Endpoint->AbortList));
+    HOST_CHECK(!Device.DeviceUsers && IsListEmpty(&Endpoint->AbortIrps));
 
     /* Sent, started and pending */
     StartBulk();
@@ -545,7 +545,7 @@ static VOID TestAbort(VOID)
     Queue(2, 0, 0);
     Calls[0] = 0;
     Abort(5);
-    HOST_CHECK_MSG(!Contains("done5") && !Contains("done0") && Device.DeviceHandleLock == 1, "abort of a sent request: \"%s\"", Calls);
+    HOST_CHECK_MSG(!Contains("done5") && !Contains("done0") && Device.DeviceUsers == 1, "abort of a sent request: \"%s\"", Calls);
     Settle();
     HOST_CHECK_MSG(Contains("abort0 ") && Contains("done0 ") && Contains("done1 ") && Contains("done2 ") && Contains("done5 ") &&
                    !Contains("submit") && strstr(Calls, "done5 ") > strstr(Calls, "done0 ") && strstr(Calls, "done5 ") > strstr(Calls, "done1 "),
@@ -554,43 +554,43 @@ static VOID TestAbort(VOID)
     CheckEnded(1, USBD_STATUS_CANCELED, STATUS_CANCELLED, "abort of a started request");
     CheckEnded(2, USBD_STATUS_CANCELED, STATUS_CANCELLED, "abort of a pending request");
     CheckLists(0, 0, 0, "abort");
-    HOST_CHECK(!Device.DeviceHandleLock);
+    HOST_CHECK(!Device.DeviceUsers);
 
     /* A pending one that cannot be started holds the abort up */
     StartBulk();
-    Extension->Flags |= USBPORT_FLAG_HC_SUSPEND;
+    Extension->Flags |= USBPORT_HC_SUSPENDED;
     Queue(0, 0, 0);
     Abort(5);
     Settle();
     HOST_CHECK_MSG(!Contains("done"), "abort of a pending request while the controller is suspended: \"%s\"", Calls);
     Calls[0] = 0;
-    Extension->Flags &= ~USBPORT_FLAG_HC_SUSPEND;
+    Extension->Flags &= ~USBPORT_HC_SUSPENDED;
     USBPORT_FlushAllEndpoints(&Fdo);
     HOST_CHECK_MSG(Contains("done0 done5 ") && !Contains("submit"), "abort after the controller was resumed: \"%s\"", Calls);
 
     /* A finished one does not hold the abort up */
     StartBulk();
     Queue(0, 0, 0);
-    Requests[0].Transfer->Flags |= TRANSFER_FLAG_COMPLETED;
+    Requests[0].Transfer->Flags |= USBPORT_TRANSFER_COMPLETED;
     Calls[0] = 0;
     Abort(5);
     Abort(6);
-    HOST_CHECK_MSG(Contains("done5 ") && Contains("done6 ") && !(Requests[0].Transfer->Flags & TRANSFER_FLAG_ABORTED),
+    HOST_CHECK_MSG(Contains("done5 ") && Contains("done6 ") && !(Requests[0].Transfer->Flags & USBPORT_TRANSFER_ABORTED),
                    "abort behind a finished request: \"%s\"", Calls);
 
     /* One that is being mapped does */
     StartBulk();
     Queue(0, MAPPED_LENGTH, 0);
     Calls[0] = 0;
-    Endpoint->Flags |= ENDPOINT_FLAG_ABORTING;
+    Endpoint->Flags |= USBPORT_ENDPOINT_ABORTING;
     Abort(5);
     Settle();
     HOST_CHECK_MSG(!Contains("done"), "abort of a request that is being mapped: \"%s\"", Calls);
-    HOST_CHECK((Requests[0].Transfer->Flags & (TRANSFER_FLAG_ABORTED | TRANSFER_FLAG_DEVICE_GONE)) ==
-               (TRANSFER_FLAG_ABORTED | TRANSFER_FLAG_DEVICE_GONE));
+    HOST_CHECK((Requests[0].Transfer->Flags & (USBPORT_TRANSFER_ABORTED | USBPORT_TRANSFER_DEVICE_GONE)) ==
+               (USBPORT_TRANSFER_ABORTED | USBPORT_TRANSFER_DEVICE_GONE));
     Calls[0] = 0;
     RemoveEntryList(&Requests[0].Transfer->MappingLink);
-    InsertTailList(&Endpoint->CancelList, &Requests[0].Transfer->TransferLink);
+    InsertTailList(&Endpoint->CancelledTransfers, &Requests[0].Transfer->TransferLink);
     USBPORT_FlushCancelList(Endpoint);
     CHECK_CALLS("done0 done5 ", "abort of a request that was mapped");
     CheckEnded(0, USBD_STATUS_DEVICE_GONE, USBPORT_USBDStatusToNtStatus(NULL, USBD_STATUS_DEVICE_GONE), "abort of a request that was mapped");
@@ -608,7 +608,7 @@ static VOID FinishMappingInWait(VOID)
     if (Waits != 3)
         return;
     RemoveEntryList(&Requests[0].Transfer->MappingLink);
-    InsertTailList(&Endpoint->CancelList, &Requests[0].Transfer->TransferLink);
+    InsertTailList(&Endpoint->CancelledTransfers, &Requests[0].Transfer->TransferLink);
     USBPORT_FlushCancelList(Endpoint);
 }
 
@@ -675,7 +675,7 @@ static void *CloseAndDelete(void *IsFinished)
         sched_yield();
     if (IsFinished)
         Finish(0, USBD_STATUS_SUCCESS);
-    USBPORT_InvalidateEndpointHandler(&Fdo, Endpoint, INVALIDATE_ENDPOINT_ONLY);
+    USBPORT_InvalidateEndpointHandler(&Fdo, Endpoint, USBPORT_VISIT_BY_NOBODY);
     USBPORT_WorkerThreadHandler(&Fdo);
     NextFrame();
     USBPORT_WorkerThreadHandler(&Fdo);
@@ -743,7 +743,7 @@ static VOID RunAgainstClose(VOID (*Action)(VOID), BOOLEAN IsFinished, PKSPIN_LOC
     }
     USBPORT_WorkerThreadHandler(&Fdo);
     USBPORT_WorkerThreadHandler(&Fdo);
-    HOST_CHECK_MSG(IsListEmpty(&Extension->EndpointList) && !PoolBlocks && !Device.DeviceHandleLock,
+    HOST_CHECK_MSG(IsListEmpty(&Extension->EndpointList) && !PoolBlocks && !Device.DeviceUsers,
                    "%s: the endpoint was never deleted, %u blocks", Name, (unsigned)PoolBlocks);
 }
 
@@ -751,18 +751,18 @@ static VOID TestClose(VOID)
 {
     StartBulk();
     Queue(0, 0, 0);
-    RunAgainstClose(CancelFirst, FALSE, &Extension->FlushTransferSpinLock, NULL, 0, "cancel of a request that was sent");
+    RunAgainstClose(CancelFirst, FALSE, &Extension->FlushLock, NULL, 0, "cancel of a request that was sent");
 
     StartBulk();
     Prepare(0, 0, 0);
     SubmitStatus = MP_STATUS_BUSY;
     Submit(0);
     Calls[0] = 0;
-    RunAgainstClose(CancelFirst, FALSE, &Extension->FlushTransferSpinLock, "done0 ", 0, "cancel of a request that was not sent");
+    RunAgainstClose(CancelFirst, FALSE, &Extension->FlushLock, "done0 ", 0, "cancel of a request that was not sent");
 
     StartBulk();
     Prepare(0, 0, 0);
-    RunAgainstClose(SubmitFirst, TRUE, &Extension->FlushPendingTransferSpinLock, "submit0 ", 0, "a request that ends while it is queued");
+    RunAgainstClose(SubmitFirst, TRUE, &Extension->StartLock, "submit0 ", 0, "a request that ends while it is queued");
 }
 
 int main(void)

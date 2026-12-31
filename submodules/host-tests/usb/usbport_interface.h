@@ -26,7 +26,7 @@ static NTSTATUS QueryInterface(PDEVICE_OBJECT Pdo, const GUID *Type, USHORT Vers
     Request.Stack.Parameters.QueryInterface.Version = Version;
     Request.Stack.Parameters.QueryInterface.Size = Size;
     Request.Stack.Parameters.QueryInterface.Interface = Interface;
-    return USBPORT_PdoQueryInterface(((PUSBPORT_RHDEVICE_EXTENSION)Pdo->DeviceExtension)->FdoDevice, Pdo, &Request.Irp);
+    return USBPORT_QueryRootHubInterface(((PUSBPORT_ROOT_HUB)Pdo->DeviceExtension)->FdoDevice, Pdo, &Request.Irp);
 }
 
 static USB_BUS_INTERFACE_HUB_V5 QueryHubInterface(PDEVICE_OBJECT Pdo)

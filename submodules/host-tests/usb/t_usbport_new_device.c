@@ -26,7 +26,7 @@ static UCHAR Bos[600];
 static ULONG BosReads, BadBosRead, Reads, BadReads, BadLength;
 static USBD_STATUS BadStatus, AddressStatus;
 
-static PUSBPORT_DEVICE_HANDLE New, Hub, InnerHub;
+static PUSBPORT_DEVICE New, Hub, InnerHub;
 static ULONG FreeTime[32], PacketSize, FirstPacketSize;
 static LONG BlocksBefore;
 static ULONG EndpointsBefore, AddressesBefore, Resets, BadReset;
@@ -135,13 +135,13 @@ static VOID AddHub(VOID)
     AddressesBefore = CountAddresses();
 }
 
-static NTSTATUS CreateAt(PUSBPORT_DEVICE_HANDLE Parent, USHORT Port, USHORT PortStatus)
+static NTSTATUS CreateAt(PUSBPORT_DEVICE Parent, USHORT Port, USHORT PortStatus)
 {
     PUSB_DEVICE_HANDLE Handle = NULL;
     NTSTATUS Status;
 
     Status = USBPORT_CreateDevice(&Handle, &Fdo, Parent, PortStatus, Port);
-    New = NT_SUCCESS(Status) ? (PUSBPORT_DEVICE_HANDLE)Handle : NULL;
+    New = NT_SUCCESS(Status) ? (PUSBPORT_DEVICE)Handle : NULL;
     HOST_CHECK(New || !NT_SUCCESS(Status));
     HOST_CHECK(IsSemaphoreFree && !HeldCount);
     return Status;
@@ -157,12 +157,12 @@ static VOID CheckNothing(const char *Name)
     ULONG i;
 
     Settle();
-    HOST_CHECK_MSG(IsSemaphoreFree && !HeldCount && Root->DeviceHandleLock == 0 && (!Hub || Hub->DeviceHandleLock == 0), "%s: something stays held", Name);
+    HOST_CHECK_MSG(IsSemaphoreFree && !HeldCount && Root->DeviceUsers == 0 && (!Hub || Hub->DeviceUsers == 0), "%s: something stays held", Name);
     HOST_CHECK_MSG(PoolBlocks == BlocksBefore && CountList(&Extension->EndpointList) == EndpointsBefore, "%s: %d blocks of memory and %d endpoints are left", Name,
                    (int)(PoolBlocks - BlocksBefore), (int)(CountList(&Extension->EndpointList) - EndpointsBefore));
     HOST_CHECK_MSG(CountAddresses() == AddressesBefore, "%s: %u addresses are taken, not %u", Name, (unsigned)CountAddresses(), (unsigned)AddressesBefore);
-    HOST_CHECK_MSG(CountList(&Extension->DeviceHandleList) == 1 + (Hub != NULL) + (InnerHub != NULL), "%s: %u devices are known", Name,
-                   (unsigned)CountList(&Extension->DeviceHandleList));
+    HOST_CHECK_MSG(CountList(&Extension->DeviceList) == 1 + (Hub != NULL) + (InnerHub != NULL), "%s: %u devices are known", Name,
+                   (unsigned)CountList(&Extension->DeviceList));
     if (!Hub)
     {
         for (i = 0; i < 32 && Extension->Bandwidth[i] == FreeTime[i]; i++)
@@ -224,9 +224,9 @@ static VOID TestDevice(ULONG MiniportFlags, USHORT PortStatus, ULONG Speed, UCHA
     if (!New)
         return CheckNothing("a new device");
     Properties = &New->PipeHandle.Endpoint->EndpointProperties;
-    HOST_CHECK(USBPORT_ValidateDeviceHandle(&Fdo, New) && New->HubDeviceHandle == Root && New->PortNumber == PORT && !New->DeviceAddress);
+    HOST_CHECK(USBPORT_ValidateDeviceHandle(&Fdo, New) && New->ParentHub == Root && New->PortNumber == PORT && !New->DeviceAddress);
     HOST_CHECK_MSG(New->DeviceSpeed == Speed && Properties->DeviceSpeed == Speed, "speed %u, not %u", (unsigned)New->DeviceSpeed, (unsigned)Speed);
-    HOST_CHECK(CountList(&New->PipeHandleList) == 1 && IsListEmpty(&New->TtList) && !New->ConfigHandle && !New->Flags && !New->DeviceHandleLock);
+    HOST_CHECK(CountList(&New->OpenPipes) == 1 && IsListEmpty(&New->TtList) && !New->Configured && !New->Flags && !New->DeviceUsers);
     HOST_CHECK(New->PipeHandle.EndpointDescriptor.bLength == 7 && New->PipeHandle.EndpointDescriptor.bDescriptorType == USB_ENDPOINT_DESCRIPTOR_TYPE &&
                !New->PipeHandle.EndpointDescriptor.bmAttributes && !New->PipeHandle.EndpointDescriptor.bEndpointAddress);
     HOST_CHECK(New->DeviceDescriptor.bLength == sizeof(Descriptor) && New->DeviceDescriptor.bMaxPacketSize0 == RawSize);
@@ -240,7 +240,7 @@ static VOID TestDevice(ULONG MiniportFlags, USHORT PortStatus, ULONG Speed, UCHA
     HOST_CHECK(New->DeviceAddress == 1 && Properties->DeviceAddress == 1 && CountAddresses() == AddressesBefore + 1);
     HOST_CHECK_MSG(Properties->MaxPacketSize == Size && Properties->TotalMaxPacketSize == Size && New->PipeHandle.EndpointDescriptor.wMaxPacketSize == Size,
                    "speed %u: packets of %u, %u, not %u", (unsigned)Speed, (unsigned)Properties->MaxPacketSize, (unsigned)Properties->TotalMaxPacketSize, (unsigned)Size);
-    HOST_CHECK(!memcmp(&New->DeviceDescriptor, &Descriptor, sizeof(Descriptor)) && !New->DeviceHandleLock && !New->Flags);
+    HOST_CHECK(!memcmp(&New->DeviceDescriptor, &Descriptor, sizeof(Descriptor)) && !New->DeviceUsers && !New->Flags);
     HOST_CHECK_MSG(BosReads == (Speed == UsbSuperSpeed) && (New->LpmPolicyComputed || Speed != UsbSuperSpeed), "speed %u: %u requests for the BOS", (unsigned)Speed, (unsigned)BosReads);
     Calls[0] = 0;
     End("a new device");
@@ -406,7 +406,7 @@ static VOID TestSuperSpeedAttempts(VOID)
 
 static VOID TestAddress(VOID)
 {
-    PUSBPORT_DEVICE_HANDLE Last;
+    PUSBPORT_DEVICE Last;
     ULONG i;
 
     Start(0);
@@ -425,8 +425,8 @@ static VOID TestAddress(VOID)
     /* All but one address are taken */
     Start(0);
     for (i = 0; i < 4; i++)
-        Extension->UsbAddressBitMap[i] = MAXULONG;
-    Extension->UsbAddressBitMap[3] &= ~(1UL << 31);
+        Extension->UsedAddresses[i] = MAXULONG;
+    Extension->UsedAddresses[3] &= ~(1UL << 31);
     AddressesBefore = CountAddresses();
     HOST_CHECK(Create(FULL_SPEED) == STATUS_SUCCESS && Initialize() == STATUS_SUCCESS && New->DeviceAddress == 127);
     Last = New;
@@ -434,7 +434,7 @@ static VOID TestAddress(VOID)
     Calls[0] = 0;
     HOST_CHECK_MSG(Initialize() == STATUS_INSUFFICIENT_RESOURCES && !strstr(Calls, "request00.5"), "no address is left: \"%s\"", Calls);
     HOST_CHECK_MSG(CountAddresses() == 128, "no address is left: %u are taken", (unsigned)CountAddresses());
-    if (CountList(&Extension->DeviceHandleList) == 3)
+    if (CountList(&Extension->DeviceList) == 3)
         USBPORT_RemoveDevice(&Fdo, New, 0);
     New = Last;
     End("no address is left");
@@ -511,7 +511,7 @@ static VOID TestLostHub(VOID)
     NTSTATUS Status;
 
     Start(USB2);
-    HOST_CHECK(CreateAt((PUSBPORT_DEVICE_HANDLE)&Descriptor, 1, HIGH_SPEED) == STATUS_DEVICE_NOT_CONNECTED && !Calls[0]);
+    HOST_CHECK(CreateAt((PUSBPORT_DEVICE)&Descriptor, 1, HIGH_SPEED) == STATUS_DEVICE_NOT_CONNECTED && !Calls[0]);
     CheckNothing("an unknown hub");
 
     /* The hub is unplugged when the device behind it is half created, or else directly afterwards */
@@ -524,7 +524,7 @@ static VOID TestLostHub(VOID)
     if (Hub)
         USBPORT_RemoveDevice(&Fdo, Hub, 0);
     Hub = NULL;
-    HOST_CHECK_MSG(!New || !New->HubDeviceHandle, "the device keeps the way to a hub that is gone");
+    HOST_CHECK_MSG(!New || !New->ParentHub, "the device keeps the way to a hub that is gone");
     if (New)
         HOST_CHECK(USBPORT_RemoveDevice(&Fdo, New, 0) == STATUS_SUCCESS);
     New = NULL;
@@ -647,7 +647,7 @@ static VOID TestTranslators(VOID)
 }
 
 /* Another processor has handed the last transfer to the miniport and gives back its hold on the device only now */
-static PUSBPORT_DEVICE_HANDLE Mapped;
+static PUSBPORT_DEVICE Mapped;
 static ULONG MappedFrames;
 
 static USBD_STATUS AnswerEarly(PUSBPORT_ENDPOINT Endpoint, PUSB_DEFAULT_PIPE_SETUP_PACKET Setup, PULONG Length)
@@ -656,7 +656,7 @@ static USBD_STATUS AnswerEarly(PUSBPORT_ENDPOINT Endpoint, PUSB_DEFAULT_PIPE_SET
     {
         Mapped = Endpoint->DeviceHandle;
         MappedFrames = 0;
-        InterlockedIncrement(&Mapped->DeviceHandleLock);
+        InterlockedIncrement(&Mapped->DeviceUsers);
     }
     return AnswerNew(Endpoint, Setup, Length);
 }
@@ -666,7 +666,7 @@ static VOID GiveBack(VOID)
     Serve();
     if (Mapped && ++MappedFrames == 3)
     {
-        HOST_CHECK(InterlockedDecrement(&Mapped->DeviceHandleLock) >= 0);
+        HOST_CHECK(InterlockedDecrement(&Mapped->DeviceUsers) >= 0);
         Mapped = NULL;
     }
 }
@@ -697,7 +697,7 @@ static VOID TestHubFlag(VOID)
 {
     Start(USB2);
     Descriptor.bDeviceClass = USB_DEVICE_CLASS_HUB;
-    HOST_CHECK(Create(HIGH_SPEED) == STATUS_SUCCESS && Initialize() == STATUS_SUCCESS && New->Flags == DEVICE_HANDLE_FLAG_USB2HUB);
+    HOST_CHECK(Create(HIGH_SPEED) == STATUS_SUCCESS && Initialize() == STATUS_SUCCESS && New->Flags == USBPORT_DEVICE_USB2_HUB);
     End("a high speed hub");
     Start(0);
     Descriptor.bDeviceClass = USB_DEVICE_CLASS_HUB;
@@ -872,7 +872,7 @@ static VOID TestSetupPacket(VOID)
             break;
         HOST_CHECK_MSG(Status == STATUS_INSUFFICIENT_RESOURCES && UsbdStatus == USBD_STATUS_INSUFFICIENT_RESOURCES && !Length,
                        "allocation %u fails: 0x%x, 0x%x, %u bytes", (unsigned)i, (unsigned)Status, (unsigned)UsbdStatus, (unsigned)Length);
-        HOST_CHECK(!New->DeviceHandleLock);
+        HOST_CHECK(!New->DeviceUsers);
     }
     HostPoolFailAfter = -1;
     HOST_CHECK(i >= 2 && Status == STATUS_SUCCESS && Length == 100);

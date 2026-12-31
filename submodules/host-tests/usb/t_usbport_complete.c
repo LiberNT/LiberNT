@@ -24,9 +24,9 @@ typedef struct _REQUEST
 
 enum { WithIrp = 1, WithEvent = 2, OwnMdl = 4, HighMemory = 8, IsRead = 16 };
 
-static PUSBPORT_DEVICE_EXTENSION Extension = &Controller.Extension;
-static USBPORT_DEVICE_HANDLE Device;
-static USBPORT_PIPE_HANDLE Pipe;
+static PUSBPORT_CONTROLLER Extension = &Controller.Extension;
+static USBPORT_DEVICE Device;
+static USBPORT_PIPE Pipe;
 static PUSBPORT_ENDPOINT Endpoint;
 static USBPORT_IRP_TABLE ActiveTable, PendingTable;
 static REQUEST *Requests[48];
@@ -152,7 +152,7 @@ static VOID NTAPI FreeRegisters(PDMA_ADAPTER DmaAdapter, PVOID MapRegisterBase, 
     Record("free%u ", Count);
 }
 
-static VOID NTAPI FreeBounce(PDMA_ADAPTER DmaAdapter, ULONG Length, PHYSICAL_ADDRESS LogicalAddress, PVOID VirtualAddress, BOOLEAN Cached)
+static VOID NTAPI FreeBounce(PDMA_ADAPTER DmaAdapter, ULONG Length, PHYSICAL_ADDRESS BusAddress, PVOID VirtualAddress, BOOLEAN Cached)
 {
     HOST_CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL);
     Buffers--;
@@ -222,7 +222,7 @@ static PUSBPORT_TRANSFER Send(ULONG Number, ULONG Function, ULONG Length, ULONG 
     Request->Urb.UrbHeader.Function = Function;
     Request->Urb.UrbHeader.Status = USBD_STATUS_PENDING;
     Request->Urb.UrbHeader.UsbdDeviceHandle = &Device;
-    Request->Urb.UrbHeader.UsbdFlags = 0x100 | (Flags & OwnMdl ? USBD_FLAG_ALLOCATED_MDL : 0);
+    Request->Urb.UrbHeader.UsbdFlags = 0x100 | (Flags & OwnMdl ? USBPORT_URB_OWN_MDL : 0);
     Request->Urb.UrbControlTransfer.PipeHandle = &Pipe;
     Request->Urb.UrbControlTransfer.TransferFlags = Flags & IsRead ? USBD_TRANSFER_DIRECTION_IN | USBD_SHORT_TRANSFER_OK : 0;
     Request->Urb.UrbControlTransfer.TransferBufferLength = Length;
@@ -239,7 +239,7 @@ static PUSBPORT_TRANSFER Send(ULONG Number, ULONG Function, ULONG Length, ULONG 
         HostFail("no transfer");
     Transfer = Request->Urb.UrbControlTransfer.hca.Reserved8[0];
     HOST_CHECK(!Transfer->BounceBuffer == !(Flags & HighMemory && Length));
-    InterlockedIncrement(&Device.DeviceHandleLock);
+    InterlockedIncrement(&Device.DeviceUsers);
     USBPORT_QueueTransferUrb(&Request->Urb);
     return Transfer;
 }
@@ -320,7 +320,7 @@ static VOID TestEnds(VOID)
         Complete(0, Codes[k].Usbd, Moved[j]);
         HOST_CHECK_MSG(!End.Count, "%s: ended before it was flushed", Name);
         Calls[0] = 0;
-        USBPORT_FlushDoneTransfers(&Fdo);
+        USBPORT_EndDoneTransfers(&Fdo);
 
         Length = Moved[j];
         /* What the client may see of a read that reports nothing */
@@ -358,7 +358,7 @@ static VOID TestEnds(VOID)
             USBPORT_AbortEndpoint(&Fdo, Endpoint, NULL);
             HOST_CHECK(!Endpoint->ReusableTransfer && PoolBlocks == BaseBlocks);
         }
-        HOST_CHECK(!Endpoint->TimeoutPin && !Device.DeviceHandleLock);
+        HOST_CHECK(!Endpoint->TimeoutPin && !Device.DeviceUsers);
         Calls[0] = 0;
         USBPORT_FreeKeptBuffers(&Fdo, TRUE);
         CHECK_CALLS(Bounced ? "unbounce " : "", Name);
@@ -385,7 +385,7 @@ static VOID TestPolling(VOID)
     {
         HOST_CHECK_MSG(SentCount == i + 1 && End.Count == i, "poll %u: %u sent, %u ended", i, SentCount, End.Count);
         Complete(i, USBD_STATUS_SUCCESS, 4);
-        USBPORT_FlushDoneTransfers(&Fdo);
+        USBPORT_EndDoneTransfers(&Fdo);
         HOST_CHECK(End.Length == 4 && End.Status == USBD_STATUS_SUCCESS);
         HOST_CHECK_MSG(PoolBlocks <= BaseBlocks + 2, "poll %u: %u transfers", i, PoolBlocks - BaseBlocks);
     }
@@ -393,17 +393,17 @@ static VOID TestPolling(VOID)
     /* An endpoint that is being stopped does not keep it */
     for (i = 0; i < 3; i++)
     {
-        static const ULONG Flags[] = {ENDPOINT_FLAG_NUKE, ENDPOINT_FLAG_ABORTING, ENDPOINT_FLAG_CLOSED};
+        static const ULONG Flags[] = {USBPORT_ENDPOINT_LOST, USBPORT_ENDPOINT_ABORTING, USBPORT_ENDPOINT_IS_CLOSED};
 
         USBPORT_FreeReusableTransfer(Endpoint);
         EndHook = NULL;
         SentCount = 0;
-        Endpoint->Flags &= ~(ENDPOINT_FLAG_NUKE | ENDPOINT_FLAG_ABORTING | ENDPOINT_FLAG_CLOSED);
+        Endpoint->Flags &= ~(USBPORT_ENDPOINT_LOST | USBPORT_ENDPOINT_ABORTING | USBPORT_ENDPOINT_IS_CLOSED);
         Send(22, URB_FUNCTION_BULK_OR_INTERRUPT_TRANSFER, 8, WithIrp | IsRead);
         HOST_CHECK(SentCount == 1);
         Endpoint->Flags |= Flags[i];
         Complete(0, USBD_STATUS_SUCCESS, 4);
-        USBPORT_FlushDoneTransfers(&Fdo);
+        USBPORT_EndDoneTransfers(&Fdo);
         HOST_CHECK_MSG(!Endpoint->ReusableTransfer && PoolBlocks == BaseBlocks, "an endpoint with flag 0x%x keeps a transfer", Flags[i]);
     }
 }
@@ -415,7 +415,7 @@ static VOID FlushAgain(ULONG Number)
 {
     if (++Depth > MaxDepth)
         MaxDepth = Depth;
-    USBPORT_FlushDoneTransfers(&Fdo);
+    USBPORT_EndDoneTransfers(&Fdo);
     Depth--;
 }
 
@@ -437,9 +437,9 @@ static VOID TestOrder(VOID)
     EndHook = FlushAgain;
     for (Round = 0; Round < 3; Round++)
     {
-        KeRemoveQueueDpc(&Extension->TransferFlushDpc);
+        KeRemoveQueueDpc(&Extension->FlushDpc);
         Calls[0] = Expected[0] = 0;
-        USBPORT_FlushDoneTransfers(&Fdo);
+        USBPORT_EndDoneTransfers(&Fdo);
         for (i = Round * 16, Length = 0; i < min(40, Round * 16 + 16); i++)
             Length += sprintf(Expected + Length, "end%u ", i ^ 1);
         sprintf(Name, "round %u", Round);
@@ -453,7 +453,7 @@ static VOID TestOrder(VOID)
             memmove(Poll, Poll + 5, strlen(Poll + 5) + 1);
         }
         CHECK_CALLS(Expected, Name);
-        HOST_CHECK_MSG(KeRemoveQueueDpc(&Extension->TransferFlushDpc) == (Round < 2), "%s: the rest is not asked for, or asked for in vain", Name);
+        HOST_CHECK_MSG(KeRemoveQueueDpc(&Extension->FlushDpc) == (Round < 2), "%s: the rest is not asked for, or asked for in vain", Name);
     }
     HOST_CHECK(End.Count == 40 && MaxDepth == 1 && PoolBlocks == BaseBlocks && !Extension->DoneTransferFlushActive);
     HOST_CHECK(End.Status == USBD_STATUS_SUCCESS);
@@ -468,12 +468,12 @@ static VOID TestNext(VOID)
     HOST_CHECK(SentCount == 1);
     Complete(0, USBD_STATUS_SUCCESS, 100);
     KeRemoveQueueDpc(&Extension->WorkerRequestDpc);
-    USBPORT_FlushDoneTransfers(&Fdo);
-    HOST_CHECK(IsListEmpty(&Endpoint->PendingTransferList) && KeRemoveQueueDpc(&Extension->WorkerRequestDpc));
+    USBPORT_EndDoneTransfers(&Fdo);
+    HOST_CHECK(IsListEmpty(&Endpoint->WaitingTransfers) && KeRemoveQueueDpc(&Extension->WorkerRequestDpc));
     /* Nobody has visited the endpoint yet */
     HOST_CHECK_MSG(SentCount == 2 && End.Count == 1, "%u sent, %u ended", SentCount, End.Count);
     Complete(1, USBD_STATUS_SUCCESS, 100);
-    USBPORT_FlushDoneTransfers(&Fdo);
+    USBPORT_EndDoneTransfers(&Fdo);
     HOST_CHECK(End.Count == 2 && PoolBlocks == BaseBlocks);
 }
 
@@ -490,14 +490,14 @@ static VOID TestDump(VOID)
     USBPORT_MiniportCompleteTransfer(Controller.Miniport, Endpoint + 1, NULL, USBD_STATUS_SUCCESS, 1);
 
     /* The transfer of the dump itself, with and without a context */
-    Transfer->Flags |= TRANSFER_FLAG_DUMP;
+    Transfer->Flags |= USBPORT_TRANSFER_DUMP;
     Complete(0, USBD_STATUS_STALL_PID, 12);
-    HOST_CHECK(IsListEmpty(&Extension->DoneTransferList) && !(Transfer->Flags & TRANSFER_FLAG_COMPLETED));
+    HOST_CHECK(IsListEmpty(&Extension->DoneTransferList) && !(Transfer->Flags & USBPORT_TRANSFER_COMPLETED));
     Transfer->DumpContext = &Context;
     Complete(0, USBD_STATUS_STALL_PID, 12);
     HOST_CHECK(Context.Completed == 1 && Context.TransferStatus == USBD_STATUS_STALL_PID && Context.CompletedLength == 12);
     HOST_CHECK(IsListEmpty(&Extension->DoneTransferList));
-    Transfer->Flags &= ~TRANSFER_FLAG_DUMP;
+    Transfer->Flags &= ~USBPORT_TRANSFER_DUMP;
 
     /* The report of a keyboard that was asked for before */
     for (i = 0; i < 5; i++)
@@ -518,18 +518,18 @@ static VOID TestDump(VOID)
         if (Reports[i].Stashed != 77)
             HOST_CHECK(!memcmp(Context.Stash, Buffer, Reports[i].Stashed) &&
                        (Reports[i].Stashed == 8 || !Context.Stash[Reports[i].Stashed]));
-        HOST_CHECK(IsListEmpty(&Extension->DoneTransferList) && !Transfer->CompletedTransferLen);
+        HOST_CHECK(IsListEmpty(&Extension->DoneTransferList) && !Transfer->MovedLength);
     }
     Extension->Aux.KeyboardContext = NULL;
     Extension->Aux.DumpContext = &Context;
     Complete(0, USBD_STATUS_SUCCESS, 3);
-    HOST_CHECK(IsListEmpty(&Extension->DoneTransferList) && !Transfer->CompletedTransferLen);
+    HOST_CHECK(IsListEmpty(&Extension->DoneTransferList) && !Transfer->MovedLength);
 
     /* Outside of a dump the contexts change nothing */
     Context.DumpMode = FALSE;
     Extension->Aux.KeyboardContext = &Context;
     Complete(0, USBD_STATUS_SUCCESS, 3);
-    USBPORT_FlushDoneTransfers(&Fdo);
+    USBPORT_EndDoneTransfers(&Fdo);
     HOST_CHECK(End.Count == 1 && End.Length == 3 && End.Status == USBD_STATUS_SUCCESS);
 }
 
@@ -544,9 +544,9 @@ static VOID TestTimedOut(VOID)
         Start(USB_ENDPOINT_TYPE_BULK, 1, 0);
         Transfer = Send(0, URB_FUNCTION_BULK_OR_INTERRUPT_TRANSFER, 0, WithIrp);
         if (i)
-            Transfer->Flags |= TRANSFER_FLAG_TIMED_OUT;
+            Transfer->Flags |= USBPORT_TRANSFER_TIMED_OUT;
         Complete(0, USBD_STATUS_CANCELED, 0);
-        USBPORT_FlushDoneTransfers(&Fdo);
+        USBPORT_EndDoneTransfers(&Fdo);
         HOST_CHECK_MSG(End.Count == 1 && End.Status == (i ? USBD_STATUS_TIMEOUT : USBD_STATUS_CANCELED), "case %u: status 0x%x", i,
                        (unsigned)End.Status);
         HOST_CHECK(End.IrpStatus == (i ? STATUS_UNSUCCESSFUL : STATUS_CANCELLED));

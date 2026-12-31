@@ -10,7 +10,7 @@
 
 #define USB3_FLAGS (USB_MINIPORT_FLAGS_USB3 | USB_MINIPORT_FLAGS_CLOSE_AT_PASSIVE)
 
-static USBPORT_DEVICE_HANDLE Device;
+static USBPORT_DEVICE Device;
 static USB2_TT_EXTENSION Tt;
 static BOOLEAN GrantUsb2;
 static ULONG Usb2Reserved;
@@ -37,27 +37,27 @@ static VOID Start(ULONG MiniportFlags, ULONG BusBandwidth, ULONG Speed)
 }
 
 /* The endpoint is opened for good: nothing may still wait for the miniport, and the device knows its pipe */
-static VOID CheckOpened(PUSBPORT_PIPE_HANDLE Pipe, const char *Name)
+static VOID CheckOpened(PUSBPORT_PIPE Pipe, const char *Name)
 {
     PUSBPORT_ENDPOINT Endpoint = Pipe->Endpoint;
 
-    HOST_CHECK_MSG(Endpoint->Flags == (ENDPOINT_FLAG_OPENED | ENDPOINT_FLAG_DMA_TYPE | ENDPOINT_FLAG_QUEUENE_EMPTY),
+    HOST_CHECK_MSG(Endpoint->Flags == (USBPORT_ENDPOINT_OPENED | USBPORT_ENDPOINT_DMA | USBPORT_ENDPOINT_DRAINED),
                    "%s: flags 0x%x", Name, (unsigned)Endpoint->Flags);
     HOST_CHECK(Endpoint->StateLast == USBPORT_ENDPOINT_ACTIVE && Endpoint->StateNext == USBPORT_ENDPOINT_ACTIVE);
     HOST_CHECK(Endpoint->EndpointWorker && Endpoint->FdoDevice == &Fdo && Endpoint->DeviceHandle == &Device);
     HOST_CHECK(Endpoint->LockCounter == -1 && !Endpoint->TimeoutPin && !Endpoint->FlushPendingLock);
-    HOST_CHECK(!(Pipe->Flags & (PIPE_HANDLE_FLAG_CLOSED | PIPE_HANDLE_FLAG_NULL_PACKET_SIZE)));
-    HOST_CHECK(Device.PipeHandleList.Blink == &Pipe->PipeLink && Controller.Extension.EndpointList.Blink == &Endpoint->EndpointLink);
-    HOST_CHECK(IsListEmpty(&Controller.Extension.EpStateChangeList) && Controller.Extension.IsrDpcHandlerCounter == -1);
+    HOST_CHECK(!(Pipe->Flags & (USBPORT_PIPE_CLOSED | USBPORT_PIPE_NO_BANDWIDTH)));
+    HOST_CHECK(Device.OpenPipes.Blink == &Pipe->PipeLink && Controller.Extension.EndpointList.Blink == &Endpoint->EndpointLink);
+    HOST_CHECK(IsListEmpty(&Controller.Extension.ChangingEndpoints) && Controller.Extension.InterruptWorkCount == -1);
 }
 
 static VOID CloseAll(VOID)
 {
-    PUSBPORT_PIPE_HANDLE Pipe;
+    PUSBPORT_PIPE Pipe;
 
-    while (!IsListEmpty(&Device.PipeHandleList))
+    while (!IsListEmpty(&Device.OpenPipes))
     {
-        Pipe = CONTAINING_RECORD(Device.PipeHandleList.Flink, USBPORT_PIPE_HANDLE, PipeLink);
+        Pipe = CONTAINING_RECORD(Device.OpenPipes.Flink, USBPORT_PIPE, PipeLink);
         USBPORT_RemovePipeHandle(&Device, Pipe);
         if (Pipe->Endpoint != (PUSBPORT_ENDPOINT)-1)
             SetStateOf(Pipe->Endpoint, USBPORT_ENDPOINT_REMOVE);
@@ -109,8 +109,8 @@ static VOID TestProperties(VOID)
         { UsbSuperSpeed, USB_ENDPOINT_TYPE_INTERRUPT, 0x81, 1024, 4, USBPORT_TRANSFER_TYPE_INTERRUPT, 0x2345, 1024, 1, 4 },
     };
     PUSBPORT_ENDPOINT_PROPERTIES Properties;
-    PUSBPORT_COMMON_BUFFER_HEADER Buffer;
-    USBPORT_PIPE_HANDLE Pipe;
+    PUSBPORT_DMA_BLOCK Buffer;
+    USBPORT_PIPE Pipe;
     USBD_STATUS UsbdStatus;
     NTSTATUS Status;
     char Name[32];
@@ -146,7 +146,7 @@ static VOID TestProperties(VOID)
         HOST_CHECK(Properties->Reserved4 == Cases[i].Interval && Properties->PortNumber == 3 && Properties->HubAddr == 0xFFFF);
         HOST_CHECK(!Properties->Reserved3 && !Properties->Reserved6);
 
-        Buffer = Pipe.Endpoint->HeaderBuffer;
+        Buffer = Pipe.Endpoint->DmaBlock;
         HOST_CHECK(Buffer && Properties->BufferVA == Buffer->VirtualAddress && Properties->BufferPA == Buffer->PhysicalAddress &&
                    Properties->BufferLength == Buffer->BufferLength && Properties->BufferLength >= 0x100);
         HOST_CHECK(!Pipe.StreamId && !Pipe.StreamCount && !Pipe.BasePipe && IsListEmpty(&Pipe.StreamList) && !Pipe.StreamLink.Flink);
@@ -161,7 +161,7 @@ static VOID TestProperties(VOID)
     InitPipe(&Pipe, USB_ENDPOINT_TYPE_BULK, 0x81, 64, 0);
     HOST_CHECK(USBPORT_OpenPipe(&Fdo, &Device, &Pipe, &UsbdStatus) == STATUS_SUCCESS);
     CheckOpened(&Pipe, "a pipe without a buffer");
-    HOST_CHECK(!Pipe.Endpoint->HeaderBuffer && !Pipe.Endpoint->EndpointProperties.BufferVA && !Buffers);
+    HOST_CHECK(!Pipe.Endpoint->DmaBlock && !Pipe.Endpoint->EndpointProperties.BufferVA && !Buffers);
     CloseAll();
 }
 
@@ -182,7 +182,7 @@ static VOID TestSuperSpeed(VOID)
         { TRUE, FALSE, TRUE, 0xA0000000 | (0x1234 << 8) | 0x0A },
     };
     PUSBPORT_ENDPOINT_PROPERTIES Properties;
-    USBPORT_PIPE_HANDLE Pipe;
+    USBPORT_PIPE Pipe;
     ULONG i;
 
     for (i = 0; i < RTL_NUMBER_OF(Lpm); i++)
@@ -215,39 +215,39 @@ static VOID TestSuperSpeed(VOID)
 
 static VOID TestNoEndpoint(VOID)
 {
-    USBPORT_PIPE_HANDLE Pipe;
+    USBPORT_PIPE Pipe;
     USBD_STATUS UsbdStatus = USBD_STATUS_SUCCESS;
 
     Start(0, TOTAL_USB11_BUS_BANDWIDTH, UsbFullSpeed);
     InitPipe(&Pipe, USB_ENDPOINT_TYPE_ISOCHRONOUS, 0x81, 0, 1);
     HOST_CHECK(USBPORT_OpenPipe(&Fdo, &Device, &Pipe, &UsbdStatus) == STATUS_SUCCESS && UsbdStatus == USBD_STATUS_SUCCESS);
-    HOST_CHECK(Pipe.Flags == PIPE_HANDLE_FLAG_NULL_PACKET_SIZE && Pipe.Endpoint == (PUSBPORT_ENDPOINT)-1);
-    HOST_CHECK(Device.PipeHandleList.Flink == &Pipe.PipeLink && IsListEmpty(&Controller.Extension.EndpointList) && !PoolBlocks);
+    HOST_CHECK(Pipe.Flags == USBPORT_PIPE_NO_BANDWIDTH && Pipe.Endpoint == (PUSBPORT_ENDPOINT)-1);
+    HOST_CHECK(Device.OpenPipes.Flink == &Pipe.PipeLink && IsListEmpty(&Controller.Extension.EndpointList) && !PoolBlocks);
     CHECK_CALLS("", "a pipe without bus time");
     CloseAll();
 
-    Controller.Extension.Flags &= ~USBPORT_FLAG_HC_STARTED;
+    Controller.Extension.Flags &= ~USBPORT_HC_STARTED;
     InitPipe(&Pipe, USB_ENDPOINT_TYPE_BULK, 0x81, 64, 0);
     HOST_CHECK(USBPORT_OpenPipe(&Fdo, &Device, &Pipe, &UsbdStatus) == STATUS_DEVICE_NOT_CONNECTED);
-    HOST_CHECK(UsbdStatus == USBD_STATUS_DEVICE_GONE && (Pipe.Flags & PIPE_HANDLE_FLAG_CLOSED));
-    HOST_CHECK(IsListEmpty(&Device.PipeHandleList) && !PoolBlocks);
+    HOST_CHECK(UsbdStatus == USBD_STATUS_DEVICE_GONE && (Pipe.Flags & USBPORT_PIPE_CLOSED));
+    HOST_CHECK(IsListEmpty(&Device.OpenPipes) && !PoolBlocks);
     HOST_CHECK(USBPORT_OpenPipe(&Fdo, &Device, &Pipe, NULL) == STATUS_DEVICE_NOT_CONNECTED);
     CHECK_CALLS("", "a controller that never started");
 }
 
 static VOID TestRootHub(VOID)
 {
-    USBPORT_PIPE_HANDLE Control, Interrupt;
+    USBPORT_PIPE Control, Interrupt;
 
     Start(0, TOTAL_USB11_BUS_BANDWIDTH, UsbFullSpeed);
-    Device.Flags = DEVICE_HANDLE_FLAG_ROOTHUB;
+    Device.Flags = USBPORT_DEVICE_ROOT_HUB;
     Device.IsRootHub = TRUE;
     InitPipe(&Control, USB_ENDPOINT_TYPE_CONTROL, 0, 64, 0);
     InitPipe(&Interrupt, USB_ENDPOINT_TYPE_INTERRUPT, 0x81, 1, 255);
     HOST_CHECK(USBPORT_OpenPipe(&Fdo, &Device, &Control, NULL) == STATUS_SUCCESS && !RootHub.Endpoint);
     HOST_CHECK(USBPORT_OpenPipe(&Fdo, &Device, &Interrupt, NULL) == STATUS_SUCCESS && RootHub.Endpoint == Interrupt.Endpoint);
-    HOST_CHECK(Interrupt.Endpoint->Flags == ENDPOINT_FLAG_ROOTHUB_EP0 && !Interrupt.Endpoint->EndpointWorker);
-    HOST_CHECK(Control.Endpoint->Flags == ENDPOINT_FLAG_ROOTHUB_EP0 && !Control.Endpoint->EndpointWorker);
+    HOST_CHECK(Interrupt.Endpoint->Flags == USBPORT_ENDPOINT_HUB_CONTROL && !Interrupt.Endpoint->EndpointWorker);
+    HOST_CHECK(Control.Endpoint->Flags == USBPORT_ENDPOINT_HUB_CONTROL && !Control.Endpoint->EndpointWorker);
     HOST_CHECK(StateOf(Interrupt.Endpoint) == USBPORT_ENDPOINT_ACTIVE && StateOf(Control.Endpoint) == USBPORT_ENDPOINT_ACTIVE);
     HOST_CHECK(!Waits && !Controller.Extension.PeriodicEndpoints);
     CHECK_CALLS("", "a root hub");
@@ -256,7 +256,7 @@ static VOID TestRootHub(VOID)
 
 static VOID TestUsb2(VOID)
 {
-    USBPORT_PIPE_HANDLE Pipe;
+    USBPORT_PIPE Pipe;
     USBD_STATUS UsbdStatus;
 
     Start(USB_MINIPORT_FLAGS_USB2, TOTAL_USB20_BUS_BANDWIDTH, UsbFullSpeed);
@@ -281,14 +281,14 @@ static VOID TestUsb2(VOID)
     HOST_CHECK(IsListEmpty(&Tt.EndpointList) && !Usb2Reserved && !PoolBlocks && !Buffers);
 }
 
-static VOID CheckNothingLeft(PUSBPORT_PIPE_HANDLE Pipe, const char *Name)
+static VOID CheckNothingLeft(PUSBPORT_PIPE Pipe, const char *Name)
 {
     ULONG i;
 
     HOST_CHECK_MSG(!PoolBlocks && !Buffers, "%s: %u blocks and %u buffers are left", Name, (unsigned)PoolBlocks, (unsigned)Buffers);
-    HOST_CHECK(IsListEmpty(&Device.PipeHandleList) && IsListEmpty(&Controller.Extension.EndpointList));
-    HOST_CHECK(IsListEmpty(&Controller.Extension.EpStateChangeList) && !Controller.Extension.PeriodicEndpoints);
-    HOST_CHECK((Pipe->Flags & PIPE_HANDLE_FLAG_CLOSED) && !Pipe->Endpoint);
+    HOST_CHECK(IsListEmpty(&Device.OpenPipes) && IsListEmpty(&Controller.Extension.EndpointList));
+    HOST_CHECK(IsListEmpty(&Controller.Extension.ChangingEndpoints) && !Controller.Extension.PeriodicEndpoints);
+    HOST_CHECK((Pipe->Flags & USBPORT_PIPE_CLOSED) && !Pipe->Endpoint);
     for (i = 0; i < 32; i++)
         HOST_CHECK_MSG(Controller.Extension.Bandwidth[i] == Controller.Extension.TotalBusBandwidth, "%s: bus time is lost", Name);
 }
@@ -310,7 +310,7 @@ static VOID TestRefused(VOID)
         { MP_STATUS_HW_ERROR, USBD_STATUS_INSUFFICIENT_RESOURCES, STATUS_INSUFFICIENT_RESOURCES },
         { MP_STATUS_UNSUCCESSFUL, USBD_STATUS_INSUFFICIENT_RESOURCES, STATUS_INSUFFICIENT_RESOURCES },
     };
-    USBPORT_PIPE_HANDLE Pipe;
+    USBPORT_PIPE Pipe;
     USBD_STATUS UsbdStatus;
     NTSTATUS Status;
     ULONG i;
@@ -356,7 +356,7 @@ static VOID NoFrame(VOID)
 static VOID TestTimeout(VOID)
 {
     PUSBPORT_ENDPOINT Endpoint;
-    USBPORT_PIPE_HANDLE Pipe;
+    USBPORT_PIPE Pipe;
     USBD_STATUS UsbdStatus;
 
     Start(0, TOTAL_USB11_BUS_BANDWIDTH, UsbFullSpeed);
@@ -365,14 +365,14 @@ static VOID TestTimeout(VOID)
     HOST_CHECK(USBPORT_OpenPipe(&Fdo, &Device, &Pipe, &UsbdStatus) == STATUS_UNSUCCESSFUL && UsbdStatus == USBD_STATUS_TIMEOUT);
     HOST_CHECK_MSG(Waits == 1000, "the endpoint was given up after %u ms", (unsigned)Waits);
     CHECK_CALLS("query open activate sof remove sof ", "an endpoint that stays paused");
-    HOST_CHECK(IsListEmpty(&Device.PipeHandleList) && !Pipe.Endpoint && (Pipe.Flags & PIPE_HANDLE_FLAG_CLOSED));
+    HOST_CHECK(IsListEmpty(&Device.OpenPipes) && !Pipe.Endpoint && (Pipe.Flags & USBPORT_PIPE_CLOSED));
     HOST_CHECK(Controller.Extension.Bandwidth[0] == Controller.Extension.TotalBusBandwidth);
-    HOST_CHECK(Controller.Extension.IsrDpcHandlerCounter == -1 && KeGetCurrentIrql() == PASSIVE_LEVEL);
+    HOST_CHECK(Controller.Extension.InterruptWorkCount == -1 && KeGetCurrentIrql() == PASSIVE_LEVEL);
 
     HOST_CHECK(CountList(&Controller.Extension.EndpointList) == 1 && PoolBlocks == 1 && Buffers == 1);
     Endpoint = CONTAINING_RECORD(Controller.Extension.EndpointList.Flink, USBPORT_ENDPOINT, EndpointLink);
     HOST_CHECK(Endpoint->StateNext == USBPORT_ENDPOINT_REMOVE && !Endpoint->DeviceHandle);
-    HOST_CHECK(Controller.Extension.EpStateChangeList.Flink == &Endpoint->StateChangeLink && CountList(&Controller.Extension.EpStateChangeList) == 1);
+    HOST_CHECK(Controller.Extension.ChangingEndpoints.Flink == &Endpoint->StateLink && CountList(&Controller.Extension.ChangingEndpoints) == 1);
     USBPORT_WorkerThreadHandler(&Fdo);
     HOST_CHECK_MSG(PoolBlocks == 1 && Buffers == 1, "the endpoint was freed while the controller could still use it");
     NextFrame();
@@ -387,7 +387,7 @@ static VOID TestTimeout(VOID)
 static VOID ResetController(VOID)
 {
     WaitHook = NULL;
-    USBPORT_NukeAllEndpoints(&Fdo);
+    USBPORT_LoseEndpoints(&Fdo);
     memset(Controller.Miniport, 0, sizeof(Controller.Miniport));
     Calls[0] = 0;
     NextFrame();
@@ -395,16 +395,16 @@ static VOID ResetController(VOID)
 
 static VOID TestReset(VOID)
 {
-    USBPORT_PIPE_HANDLE Pipe;
+    USBPORT_PIPE Pipe;
     USBD_STATUS UsbdStatus;
 
     Start(0, TOTAL_USB11_BUS_BANDWIDTH, UsbFullSpeed);
     InitPipe(&Pipe, USB_ENDPOINT_TYPE_INTERRUPT, 0x81, 8, 8);
     WaitHook = ResetController;
     HOST_CHECK(USBPORT_OpenPipe(&Fdo, &Device, &Pipe, &UsbdStatus) == STATUS_SUCCESS);
-    HOST_CHECK_MSG(Pipe.Endpoint->Flags & ENDPOINT_FLAG_NUKE, "the opened endpoint does not know that the controller was reset");
+    HOST_CHECK_MSG(Pipe.Endpoint->Flags & USBPORT_ENDPOINT_LOST, "the opened endpoint does not know that the controller was reset");
     CHECK_CALLS("", "a reset while the endpoint becomes active");
-    InterlockedOr((PLONG)&Pipe.Endpoint->Flags, ENDPOINT_FLAG_NUKE);
+    InterlockedOr((PLONG)&Pipe.Endpoint->Flags, USBPORT_ENDPOINT_LOST);
     CloseAll();
 }
 
@@ -416,7 +416,7 @@ static void *ResetFromSecond(void *Argument)
 {
     while (!__atomic_load_n(&IsCalled, __ATOMIC_SEQ_CST))
         sched_yield();
-    USBPORT_NukeAllEndpoints(&Fdo);
+    USBPORT_LoseEndpoints(&Fdo);
     __atomic_store_n(&IsReset, 1, __ATOMIC_SEQ_CST);
     return NULL;
 }
@@ -456,7 +456,7 @@ static VOID NextFrameOfOpener(VOID)
 
 static VOID TestResetDuringCall(BOOLEAN IsClose, const char *Name)
 {
-    USBPORT_PIPE_HANDLE Pipe;
+    USBPORT_PIPE Pipe;
     pthread_t Second;
 
     Start(USB3_FLAGS, TOTAL_USB20_BUS_BANDWIDTH, UsbHighSpeed);
@@ -483,7 +483,7 @@ static VOID TestResetDuringCall(BOOLEAN IsClose, const char *Name)
     HOST_CHECK_MSG(!IsResetDuringCall, "%s: the controller was reset under the miniport", Name);
     if (!IsClose)
     {
-        HOST_CHECK_MSG(Pipe.Endpoint->Flags & ENDPOINT_FLAG_NUKE, "%s: the endpoint does not know of the reset", Name);
+        HOST_CHECK_MSG(Pipe.Endpoint->Flags & USBPORT_ENDPOINT_LOST, "%s: the endpoint does not know of the reset", Name);
         CloseAll();
     }
 }
@@ -493,26 +493,26 @@ static ULONG ResumeWaits;
 
 static VOID FinishResume(VOID)
 {
-    if (Controller.Extension.TimerFlags & USBPORT_TMFLAG_HC_RESUME)
+    if (Controller.Extension.TimerFlags & USBPORT_TIMER_HC_RESUMES)
         HOST_CHECK(!strstr(Calls, "open") && !strstr(Calls, "close"));
     if (++ResumeWaits == 3)
-        Controller.Extension.TimerFlags &= ~USBPORT_TMFLAG_HC_RESUME;
+        Controller.Extension.TimerFlags &= ~USBPORT_TIMER_HC_RESUMES;
     NextFrame();
 }
 
 static VOID TestOpenDuringResume(VOID)
 {
-    USBPORT_PIPE_HANDLE Pipe;
+    USBPORT_PIPE Pipe;
 
     Start(USB3_FLAGS, TOTAL_USB20_BUS_BANDWIDTH, UsbHighSpeed);
     InitPipe(&Pipe, USB_ENDPOINT_TYPE_BULK, 0x81, 512, 0);
     WaitHook = FinishResume;
     ResumeWaits = 0;
-    Controller.Extension.TimerFlags = USBPORT_TMFLAG_HC_RESUME;
-    USBPORT_NukeAllEndpoints(&Fdo);
+    Controller.Extension.TimerFlags = USBPORT_TIMER_HC_RESUMES;
+    USBPORT_LoseEndpoints(&Fdo);
     HOST_CHECK(USBPORT_OpenPipe(&Fdo, &Device, &Pipe, NULL) == STATUS_SUCCESS);
     HOST_CHECK_MSG(ResumeWaits >= 3, "a pipe is opened before the controller runs again");
-    HOST_CHECK(!(Pipe.Endpoint->Flags & ENDPOINT_FLAG_NUKE));
+    HOST_CHECK(!(Pipe.Endpoint->Flags & USBPORT_ENDPOINT_LOST));
     Calls[0] = 0;
 
     ResumeWaits = 0;
@@ -521,7 +521,7 @@ static VOID TestOpenDuringResume(VOID)
     SetStateOf(Pipe.Endpoint, USBPORT_ENDPOINT_REMOVE);
     NextFrame();
     WaitHook = FinishResume;
-    Controller.Extension.TimerFlags = USBPORT_TMFLAG_HC_RESUME;
+    Controller.Extension.TimerFlags = USBPORT_TIMER_HC_RESUMES;
     USBPORT_WorkerThreadHandler(&Fdo);
     HOST_CHECK_MSG(ResumeWaits == 3 && strstr(Calls, "close"), "an endpoint is closed before the controller runs again");
     HOST_CHECK(!PoolBlocks && !Buffers);

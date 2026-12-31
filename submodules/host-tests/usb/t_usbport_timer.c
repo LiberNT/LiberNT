@@ -11,9 +11,9 @@
 #define TIME_LIMIT 5000
 #define NOW 0x100000000ULL
 
-static PUSBPORT_DEVICE_EXTENSION Extension = &Controller.Extension;
-static USBPORT_DEVICE_HANDLE Device;
-static USBPORT_PIPE_HANDLE Pipe;
+static PUSBPORT_CONTROLLER Extension = &Controller.Extension;
+static USBPORT_DEVICE Device;
+static USBPORT_PIPE Pipe;
 static PUSBPORT_ENDPOINT Endpoint;
 static USBPORT_ROOT_HUB_CALLBACK_DATA CallbackData;
 
@@ -54,8 +54,8 @@ static VOID Start(VOID)
 
 static VOID Expire(VOID)
 {
-    HostExpireTimer(&Extension->TimerObject);
-    HostRunDpc(&Extension->TimerDpc);
+    HostExpireTimer(&Extension->PollTimer);
+    HostRunDpc(&Extension->PollDpc);
 }
 
 static VOID TestStart(VOID)
@@ -63,27 +63,27 @@ static VOID TestStart(VOID)
     LONGLONG DueTime;
 
     Start();
-    DueTime = -(LONGLONG)Extension->TimerObject.DueTime.QuadPart;
-    HOST_CHECK(HostTimerSet(&Extension->TimerObject) && Extension->TimerObject.Dpc == &Extension->TimerDpc);
+    DueTime = -(LONGLONG)Extension->PollTimer.DueTime.QuadPart;
+    HOST_CHECK(HostTimerSet(&Extension->PollTimer) && Extension->PollTimer.Dpc == &Extension->PollDpc);
     HOST_CHECK_MSG(DueTime >= PERIOD * 10000 && DueTime <= (PERIOD + 20) * 10000, "the timer is set to %lld ms", (long long)DueTime / 10000);
-    HOST_CHECK(!Extension->TimerObject.Period);
+    HOST_CHECK(!Extension->PollTimer.Period);
     Expire();
     CHECK_CALLS("check ", "a running controller");
-    HOST_CHECK_MSG(HostTimerSet(&Extension->TimerObject), "the timer runs once only");
-    HOST_CHECK(DueTime == -(LONGLONG)Extension->TimerObject.DueTime.QuadPart);
+    HOST_CHECK_MSG(HostTimerSet(&Extension->PollTimer), "the timer runs once only");
+    HOST_CHECK(DueTime == -(LONGLONG)Extension->PollTimer.DueTime.QuadPart);
 
     USBPORT_StopControllerTimer(Extension);
-    HOST_CHECK(!HostTimerSet(&Extension->TimerObject) && !(Extension->TimerFlags & USBPORT_TMFLAG_TIMER_QUEUED));
+    HOST_CHECK(!HostTimerSet(&Extension->PollTimer) && !(Extension->TimerFlags & USBPORT_TIMER_RUNS));
     USBPORT_StopControllerTimer(Extension);
 
     /* The timer expired, but the DPC did not get to run */
     USBPORT_StartTimer(&Fdo, PERIOD);
-    HostExpireTimer(&Extension->TimerObject);
+    HostExpireTimer(&Extension->PollTimer);
     USBPORT_StopControllerTimer(Extension);
-    if (Extension->TimerDpc.DpcData)
-        HostRunDpc(&Extension->TimerDpc);
+    if (Extension->PollDpc.DpcData)
+        HostRunDpc(&Extension->PollDpc);
     CHECK_CALLS("", "a stopped timer");
-    HOST_CHECK(!HostTimerSet(&Extension->TimerObject));
+    HOST_CHECK(!HostTimerSet(&Extension->PollTimer));
 
     /* A start that failed early never set it */
     StartController(0, TOTAL_USB11_BUS_BANDWIDTH);
@@ -93,7 +93,7 @@ static VOID TestStart(VOID)
 static VOID Discard(VOID)
 {
     if (Endpoint)
-        USBPORT_FreeCommonBuffer(&Fdo, Endpoint->HeaderBuffer);
+        USBPORT_FreeCommonBuffer(&Fdo, Endpoint->DmaBlock);
     Endpoint = NULL;
 }
 
@@ -123,8 +123,8 @@ static PUSBPORT_TRANSFER Prepare(VOID)
 /* Every power state: what is asked of the miniport and what else is done */
 static VOID TestPowerStates(VOID)
 {
-    static const ULONG TimerBits[] = { USBPORT_TMFLAG_HC_SUSPENDED, USBPORT_TMFLAG_HC_RESUME, USBPORT_TMFLAG_RH_SUSPENDED, USBPORT_TMFLAG_WAKE };
-    static const ULONG Bits[] = { USBPORT_FLAG_HC_SUSPEND, USBPORT_FLAG_HC_WAKE_SUPPORT, USBPORT_FLAG_HC_POLLING };
+    static const ULONG TimerBits[] = { USBPORT_TIMER_HC_SUSPENDED, USBPORT_TIMER_HC_RESUMES, USBPORT_TIMER_HUB_SUSPENDED, USBPORT_TIMER_WAKES };
+    static const ULONG Bits[] = { USBPORT_HC_SUSPENDED, USBPORT_HC_CAN_WAKE, USBPORT_HC_POLLED };
     char Expected[64], Name[64];
     PUSBPORT_TRANSFER Transfer;
     ULONG State, i;
@@ -132,12 +132,12 @@ static VOID TestPowerStates(VOID)
     for (State = 0; State < 0x80; State++)
     {
         BOOLEAN IsSuspended;
-        ULONG Flags = USBPORT_FLAG_HC_STARTED | USBPORT_FLAG_RH_INIT_CALLBACK, TimerFlags = USBPORT_TMFLAG_TIMER_QUEUED;
+        ULONG Flags = USBPORT_HC_STARTED | USBPORT_HC_HUB_WAITS, TimerFlags = USBPORT_TIMER_RUNS;
 
         Start();
         Transfer = Prepare();
         InsertTailList(&Endpoint->TransferList, &Transfer->TransferLink);
-        InterlockedOr((PLONG)&Transfer->Flags, TRANSFER_FLAG_SUBMITED);
+        InterlockedOr((PLONG)&Transfer->Flags, USBPORT_TRANSFER_SUBMITTED);
         SetStateOf(Endpoint, USBPORT_ENDPOINT_PAUSED);
         Frame += 2;
         Extension->RootHubCallbackData = &CallbackData;
@@ -146,29 +146,29 @@ static VOID TestPowerStates(VOID)
             Flags |= State & (1 << i) ? Bits[i] : 0;
         for (i = 0; i < 4; i++)
             TimerFlags |= State & (8 << i) ? TimerBits[i] : 0;
-        Flags &= ~USBPORT_FLAG_RH_INIT_CALLBACK;
+        Flags &= ~USBPORT_HC_HUB_WAITS;
         Extension->Flags = Flags;
         Extension->TimerFlags = TimerFlags;
-        IsSuspended = (TimerFlags & USBPORT_TMFLAG_HC_SUSPENDED) != 0;
+        IsSuspended = (TimerFlags & USBPORT_TIMER_HC_SUSPENDED) != 0;
         Calls[0] = 0;
         Signals = 0;
 
         Expected[0] = 0;
-        if ((Flags & USBPORT_FLAG_HC_SUSPEND) && (Flags & USBPORT_FLAG_HC_WAKE_SUPPORT) && !(TimerFlags & USBPORT_TMFLAG_HC_RESUME))
+        if ((Flags & USBPORT_HC_SUSPENDED) && (Flags & USBPORT_HC_CAN_WAKE) && !(TimerFlags & USBPORT_TIMER_HC_RESUMES))
             strcat(Expected, "poll ");
-        if (!IsSuspended && !(Flags & USBPORT_FLAG_HC_SUSPEND))
+        if (!IsSuspended && !(Flags & USBPORT_HC_SUSPENDED))
             strcat(Expected, "check ");
-        if (!IsSuspended && (Flags & USBPORT_FLAG_HC_POLLING))
+        if (!IsSuspended && (Flags & USBPORT_HC_POLLED))
             strcat(Expected, "poll ");
         snprintf(Name, sizeof(Name), "flags %x, timer flags %x", (unsigned)Flags, (unsigned)TimerFlags);
 
         Expire();
 
         CHECK_CALLS(Expected, Name);
-        HOST_CHECK_MSG(HostTimerSet(&Extension->TimerObject), "%s: the timer does not go on", Name);
-        HOST_CHECK_MSG((Extension->Flags & USBPORT_FLAG_RH_INIT_CALLBACK) != 0, "%s: the start of the root hub", Name);
+        HOST_CHECK_MSG(HostTimerSet(&Extension->PollTimer), "%s: the timer does not go on", Name);
+        HOST_CHECK_MSG((Extension->Flags & USBPORT_HC_HUB_WAITS) != 0, "%s: the start of the root hub", Name);
         HOST_CHECK_MSG((Endpoint->StateLast == USBPORT_ENDPOINT_PAUSED) == !IsSuspended, "%s: the state change of the endpoint", Name);
-        HOST_CHECK_MSG(!(Transfer->Flags & TRANSFER_FLAG_TIMED_OUT) == IsSuspended, "%s: the transfer without time", Name);
+        HOST_CHECK_MSG(!(Transfer->Flags & USBPORT_TRANSFER_TIMED_OUT) == IsSuspended, "%s: the transfer without time", Name);
         HOST_CHECK(!Endpoint->TimeoutPin && Endpoint->LockCounter == -1);
         USBPORT_StopControllerTimer(Extension);
     }
@@ -194,7 +194,7 @@ static VOID TestTransfer(ULONG Flags, BOOLEAN HasIrp, BOOLEAN IsPending, ULONG T
     static IRP Irp;
     static URB Urb;
     PUSBPORT_TRANSFER Transfer = Prepare();
-    PLIST_ENTRY List = IsPending ? &Endpoint->PendingTransferList : &Endpoint->TransferList;
+    PLIST_ENTRY List = IsPending ? &Endpoint->WaitingTransfers : &Endpoint->TransferList;
     OUTCOME Expected = LeftAlone;
     char Name[100];
 
@@ -213,8 +213,8 @@ static VOID TestTransfer(ULONG Flags, BOOLEAN HasIrp, BOOLEAN IsPending, ULONG T
     snprintf(Name, sizeof(Name), "a transfer with the flags %x, %s IRP, on the %s list, limit %u ms, %lld from now", (unsigned)Flags,
              HasIrp ? "an" : "no", IsPending ? "pending" : "active", (unsigned)TimeOut, (long long)(Deadline - (LONGLONG)NOW));
 
-    if (TimeOut && Deadline && Deadline <= (LONGLONG)NOW && !(Flags & (TRANSFER_FLAG_COMPLETED | TRANSFER_FLAG_ABORTED | TRANSFER_FLAG_CANCELED)))
-        Expected = HasIrp || (Flags & (TRANSFER_FLAG_SUBMITED | TRANSFER_FLAG_PARENT)) ? MarkedForVisit : Ended;
+    if (TimeOut && Deadline && Deadline <= (LONGLONG)NOW && !(Flags & (USBPORT_TRANSFER_COMPLETED | USBPORT_TRANSFER_ABORTED | USBPORT_TRANSFER_CANCELLED)))
+        Expected = HasIrp || (Flags & (USBPORT_TRANSFER_SUBMITTED | USBPORT_TRANSFER_PARENT)) ? MarkedForVisit : Ended;
 
     Expire();
 
@@ -223,15 +223,15 @@ static VOID TestTransfer(ULONG Flags, BOOLEAN HasIrp, BOOLEAN IsPending, ULONG T
     {
         HOST_CHECK_MSG(DoneEvents == 1 && Urb.UrbHeader.Status == USBD_STATUS_TIMEOUT, "%s: ended %u times, status %x", Name,
                        (unsigned)DoneEvents, (unsigned)Urb.UrbHeader.Status);
-        HOST_CHECK_MSG(IsListEmpty(List) && IsListEmpty(&Endpoint->CancelList), "%s: is still listed", Name);
+        HOST_CHECK_MSG(IsListEmpty(List) && IsListEmpty(&Endpoint->CancelledTransfers), "%s: is still listed", Name);
     }
     else
     {
-        ULONG Added = Expected == MarkedForVisit ? TRANSFER_FLAG_TIMED_OUT | TRANSFER_FLAG_ABORTED : 0;
+        ULONG Added = Expected == MarkedForVisit ? USBPORT_TRANSFER_TIMED_OUT | USBPORT_TRANSFER_ABORTED : 0;
 
         HOST_CHECK_MSG(!DoneEvents && List->Flink == &Transfer->TransferLink && List->Blink == &Transfer->TransferLink, "%s: is gone", Name);
         HOST_CHECK_MSG(Transfer->Flags == (Flags | Added), "%s: has the flags %x", Name, (unsigned)Transfer->Flags);
-        HOST_CHECK_MSG(!Endpoint->WorkerLink.Flink == !Added && Signals == !!Added, "%s: is visited", Name);
+        HOST_CHECK_MSG(!Endpoint->VisitLink.Flink == !Added && Signals == !!Added, "%s: is visited", Name);
         RemoveEntryList(&Transfer->TransferLink);
         ExFreePoolWithTag(Transfer, USB_PORT_TAG);
     }
@@ -239,7 +239,7 @@ static VOID TestTransfer(ULONG Flags, BOOLEAN HasIrp, BOOLEAN IsPending, ULONG T
 
 static VOID TestTimeouts(VOID)
 {
-    static const ULONG Bits[] = { TRANSFER_FLAG_SUBMITED, TRANSFER_FLAG_PARENT, TRANSFER_FLAG_COMPLETED, TRANSFER_FLAG_ABORTED, TRANSFER_FLAG_CANCELED };
+    static const ULONG Bits[] = { USBPORT_TRANSFER_SUBMITTED, USBPORT_TRANSFER_PARENT, USBPORT_TRANSFER_COMPLETED, USBPORT_TRANSFER_ABORTED, USBPORT_TRANSFER_CANCELLED };
     static const LONGLONG Deadlines[] = { 0, NOW - 1, NOW, NOW + 1 };
     ULONG Set, Flags, i, j;
 
@@ -282,7 +282,7 @@ static VOID Step(PKSPIN_LOCK Lock)
 static void *RunDpc(void *Unused)
 {
     IsDpc = TRUE;
-    HostRunDpc(&Extension->TimerDpc);
+    HostRunDpc(&Extension->PollDpc);
     __atomic_store_n(&IsDpcRunning, FALSE, __ATOMIC_SEQ_CST);
     __atomic_store_n(&IsStopCalled, TRUE, __ATOMIC_SEQ_CST);
     return NULL;
@@ -294,7 +294,7 @@ VOID NTAPI KeFlushQueuedDpcs(VOID)
     Step(NULL);
     while (__atomic_load_n(&IsDpcRunning, __ATOMIC_SEQ_CST))
         sched_yield();
-    HOST_CHECK_MSG((Extension->TimerFlags & USBPORT_TMFLAG_TIMER_QUEUED) || !HostTimerSet(&Extension->TimerObject),
+    HOST_CHECK_MSG((Extension->TimerFlags & USBPORT_TIMER_RUNS) || !HostTimerSet(&Extension->PollTimer),
                    "the timer can expire once more after the last DPC was waited for");
 }
 
@@ -322,15 +322,15 @@ static PUSBPORT_TRANSFER StartDpc(pthread_t *Thread)
 
     Start();
     Transfer = Prepare();
-    Transfer->Flags = TRANSFER_FLAG_SUBMITED;
+    Transfer->Flags = USBPORT_TRANSFER_SUBMITTED;
     InsertTailList(&Endpoint->TransferList, &Transfer->TransferLink);
-    Extension->Flags |= USBPORT_FLAG_HC_POLLING;
+    Extension->Flags |= USBPORT_HC_POLLED;
     Calls[0] = 0;
     AcquireHook = ReleaseHook = Step;
     DpcSteps = StopSteps = 0;
     IsStopCalled = FALSE;
     IsDpcRunning = TRUE;
-    HostExpireTimer(&Extension->TimerObject);
+    HostExpireTimer(&Extension->PollTimer);
     if (pthread_create(Thread, NULL, RunDpc, NULL))
         HostFail("no thread");
     while (!__atomic_load_n(&IsStopCalled, __ATOMIC_SEQ_CST))
@@ -353,10 +353,10 @@ static VOID TestStopRace(VOID)
             USBPORT_StopControllerTimer(Extension);
 
             HOST_CHECK_MSG(!IsDpcRunning, "stop at step %u: the DPC is not through", (unsigned)StopPlace);
-            HOST_CHECK_MSG(!HostTimerSet(&Extension->TimerObject), "stop at step %u.%u: the timer is set again", (unsigned)StopPlace, (unsigned)StepsToWait);
+            HOST_CHECK_MSG(!HostTimerSet(&Extension->PollTimer), "stop at step %u.%u: the timer is set again", (unsigned)StopPlace, (unsigned)StepsToWait);
             pthread_join(Thread, NULL);
-            HOST_CHECK(!HostTimerSet(&Extension->TimerObject) && !Extension->TimerDpc.DpcData && !Endpoint->TimeoutPin);
-            HOST_CHECK(Transfer->Flags & TRANSFER_FLAG_TIMED_OUT || StopPlace == 0);
+            HOST_CHECK(!HostTimerSet(&Extension->PollTimer) && !Extension->PollDpc.DpcData && !Endpoint->TimeoutPin);
+            HOST_CHECK(Transfer->Flags & USBPORT_TRANSFER_TIMED_OUT || StopPlace == 0);
             AcquireHook = ReleaseHook = NULL;
         }
     }
@@ -375,12 +375,12 @@ static VOID TestSuspendRace(VOID)
         {
             StartDpc(&Thread);
 
-            USBPORT_SuspendTimer(Extension, USBPORT_TMFLAG_HC_SUSPENDED | USBPORT_TMFLAG_HC_RESUME);
+            USBPORT_SuspendTimer(Extension, USBPORT_TIMER_HC_SUSPENDED | USBPORT_TIMER_HC_RESUMES);
 
             strcpy(Before, Calls);
             pthread_join(Thread, NULL);
             CHECK_CALLS(Before, "a controller that is being switched off");
-            HOST_CHECK(HostTimerSet(&Extension->TimerObject));
+            HOST_CHECK(HostTimerSet(&Extension->PollTimer));
             Expire();
             CHECK_CALLS("", "a controller that is switched off");
             AcquireHook = ReleaseHook = NULL;

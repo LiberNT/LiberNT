@@ -104,7 +104,7 @@ static VOID FillAll(PUSBPORT_TRANSFER Transfer)
     }
 }
 
-static PUSBPORT_PIPE_HANDLE IsoPipe;
+static PUSBPORT_PIPE IsoPipe;
 
 /* No request may be under way when its memory goes */
 static VOID EndAll(VOID)
@@ -124,7 +124,7 @@ static VOID EndAll(VOID)
     End();
 }
 
-static PUSBPORT_PIPE_HANDLE OpenIso(ULONG MiniportFlags, ULONG Speed, UCHAR Address, USHORT MaxPacketSize, UCHAR Interval)
+static PUSBPORT_PIPE OpenIso(ULONG MiniportFlags, ULONG Speed, UCHAR Address, USHORT MaxPacketSize, UCHAR Interval)
 {
     PIPE Pipe = {USB_ENDPOINT_TYPE_ISOCHRONOUS, Address, MaxPacketSize, Interval};
 
@@ -142,7 +142,7 @@ static PUSBPORT_PIPE_HANDLE OpenIso(ULONG MiniportFlags, ULONG Speed, UCHAR Addr
 }
 
 /* Nothing that the client leaves in the results matters */
-static struct _URB_ISOCH_TRANSFER *MakeIso(CLIENT *Client, PUSBPORT_PIPE_HANDLE Pipe, ULONG Packets, ULONG PacketBytes, ULONG Flags, ULONG StartFrame)
+static struct _URB_ISOCH_TRANSFER *MakeIso(CLIENT *Client, PUSBPORT_PIPE Pipe, ULONG Packets, ULONG PacketBytes, ULONG Flags, ULONG StartFrame)
 {
     struct _URB_ISOCH_TRANSFER *Urb = &Make(Client, URB_FUNCTION_ISOCH_TRANSFER, (USHORT)GET_ISO_URB_SIZE(Packets), 0)->UrbIsochronousTransfer;
     ULONG i;
@@ -246,7 +246,7 @@ static VOID TestPackets(VOID)
 {
     struct _URB_ISOCH_TRANSFER *Urb;
     PUSBPORT_ISO_BLOCK_PACKET Packet;
-    PUSBPORT_PIPE_HANDLE Pipe;
+    PUSBPORT_PIPE Pipe;
     PUSBPORT_ISO_BLOCK Block;
     ULONG s, In, i, Packets, Bytes, Now, Length;
     char Name[80];
@@ -318,7 +318,7 @@ static VOID TestPackets(VOID)
 static VOID TestAsap(VOID)
 {
     static const ULONG FirstFrames[] = {100, 0xFFFFFFF0, 0x7FFFFFF0, 0xFFFFFFFB};
-    PUSBPORT_PIPE_HANDLE Pipe;
+    PUSBPORT_PIPE Pipe;
     ULONG s, f, i, Next, Packets;
 
     for (s = 0; s < RTL_NUMBER_OF(Speeds); s++)
@@ -378,10 +378,10 @@ static VOID TestAsap(VOID)
         Go(&Clients[i], "a device that goes");
     }
     HOST_CHECK(TakenCount == 3);
-    Pipe->Endpoint->Flags |= ENDPOINT_FLAG_NUKE;
+    Pipe->Endpoint->Flags |= USBPORT_ENDPOINT_LOST;
     Serve();
-    HOST_CHECK(TakenCount == 3 && !Clients[3].Ended && IsListEmpty(&Extension->EpStateChangeList));
-    Pipe->Endpoint->Flags &= ~ENDPOINT_FLAG_NUKE;
+    HOST_CHECK(TakenCount == 3 && !Clients[3].Ended && IsListEmpty(&Extension->ChangingEndpoints));
+    Pipe->Endpoint->Flags &= ~USBPORT_ENDPOINT_LOST;
 
     /* USB 3 has no frame list */
     Pipe = OpenIso(USB3, UsbHighSpeed, 0x81, 64, 4);
@@ -399,7 +399,7 @@ static VOID TestPause(VOID)
 {
     static const ULONG Delays[] = {0, 1, 4, 7, 8, 100, 254, 255, 256, 257, 1000, 1023, 1024, 1025, 5000, 0x7FFFFF00};
     ULONG d, h, Next, Missed, Limit;
-    PUSBPORT_PIPE_HANDLE Pipe;
+    PUSBPORT_PIPE Pipe;
     char Name[80];
 
     for (h = 0; h < 3; h++)
@@ -460,7 +460,7 @@ static VOID TestPause(VOID)
 /* A pipe that is reset begins anew */
 static VOID TestReset(VOID)
 {
-    PUSBPORT_PIPE_HANDLE Pipe;
+    PUSBPORT_PIPE Pipe;
     PURB Urb;
 
     Pipe = OpenIso(0, UsbFullSpeed, 0x81, 64, 1);
@@ -483,7 +483,7 @@ static VOID TestStartFrame(VOID)
 {
     static const LONG Distances[] = {-0x40000000, -1025, -1024, -100, -10, -9, -3, -1, 0, 1, 2, 5, 500, 1024, 1025, 0x40000000};
     ULONG d, s, Missed, Now;
-    PUSBPORT_PIPE_HANDLE Pipe;
+    PUSBPORT_PIPE Pipe;
     char Name[80];
 
     for (s = 0; s < 2; s++)
@@ -539,7 +539,7 @@ static VOID TestLateHandOver(VOID)
     static const ULONG Steps[][3] = {{1, 1, 1}, {3, 0, 0}, {5, 0, 0}, {5, 1, 0}, {5, 2, 3}, {8, 0, 9}, {13, 0, 0}, {14, 0, 0}, {15, 0, 0}, {30, 0, 0},
                                      {2, 1, 40}};
     ULONG s, k, m, Now, Passed, Missed;
-    PUSBPORT_PIPE_HANDLE Pipe;
+    PUSBPORT_PIPE Pipe;
     PUSBPORT_TRANSFER Transfer;
     char Name[80];
 
@@ -629,7 +629,7 @@ static VOID TestResults(VOID)
          {USBD_STATUS_CRC, SKIPPED, USBD_STATUS_CRC, USBD_STATUS_BTSTUFF}, USBD_STATUS_ISOCH_REQUEST_FAILED, {0}, 4},
     };
     struct _URB_ISOCH_TRANSFER *Urb;
-    PUSBPORT_PIPE_HANDLE Pipe;
+    PUSBPORT_PIPE Pipe;
     ULONG c, i, In, Sum;
     char Name[80];
 
@@ -678,7 +678,7 @@ static VOID TestFailedTransfer(VOID)
         {"not supported", MP_STATUS_NOT_SUPPORTED, USBD_STATUS_NOT_SUPPORTED},
     };
     PUSBPORT_TRANSFER Transfer;
-    PUSBPORT_PIPE_HANDLE Pipe;
+    PUSBPORT_PIPE Pipe;
     KIRQL OldIrql;
     ULONG i;
 
@@ -731,7 +731,7 @@ static VOID TestFailedTransfer(VOID)
 static VOID TestCancel(VOID)
 {
     ULONG m, i, Now, Waited;
-    PUSBPORT_PIPE_HANDLE Pipe;
+    PUSBPORT_PIPE Pipe;
     const char *Name;
 
     for (m = 0; m < 3; m++)
@@ -808,7 +808,7 @@ static VOID TestChecks(VOID)
         {"the first packet behind the others", UsbFullSpeed, 3, 300, 1, {101, 100, 200}, USBD_STATUS_INVALID_PARAMETER},
     };
     struct _URB_ISOCH_TRANSFER *Urb;
-    PUSBPORT_PIPE_HANDLE Pipe;
+    PUSBPORT_PIPE Pipe;
     ULONG c, i;
 
     for (c = 0; c < RTL_NUMBER_OF(Cases); c++)
@@ -854,7 +854,7 @@ static VOID TestChecks(VOID)
 /* Packets without data take their frames like all others */
 static VOID TestEmptyPackets(VOID)
 {
-    PUSBPORT_PIPE_HANDLE Pipe;
+    PUSBPORT_PIPE Pipe;
     ULONG k;
 
     for (k = 0; k < 2; k++)
@@ -883,7 +883,7 @@ static VOID TestStream(VOID)
     static UCHAR Used[20000];
     struct _URB_ISOCH_TRANSFER *Urb;
     ULONG Seed = 1, Round, i, k, Sent, Lost, Slot, Total = 0, Errors;
-    PUSBPORT_PIPE_HANDLE Pipe;
+    PUSBPORT_PIPE Pipe;
     PUSBPORT_ISO_BLOCK Block;
 
     Pipe = OpenIso(0, UsbFullSpeed, 0x01, 64, 1);
@@ -929,7 +929,7 @@ static VOID TestStream(VOID)
         for (k = 0; k < TakenCount;)
         {
             Block = Taken[k]->IsoBlockPtr;
-            if ((LONG)(Frame - (Block->StartFrame + Block->NumberOfPackets)) < 0 || (Taken[k]->Flags & (TRANSFER_FLAG_CANCELED | TRANSFER_FLAG_ABORTED)))
+            if ((LONG)(Frame - (Block->StartFrame + Block->NumberOfPackets)) < 0 || (Taken[k]->Flags & (USBPORT_TRANSFER_CANCELLED | USBPORT_TRANSFER_ABORTED)))
             {
                 k++;
                 continue;
@@ -951,7 +951,7 @@ static VOID TestStream(VOID)
 static VOID TestRefused(VOID)
 {
     static const LONG Distances[] = {1025, 2000, 100000, 0x7FFFFFFF, -1025, -2000, -100000};
-    PUSBPORT_PIPE_HANDLE Pipe;
+    PUSBPORT_PIPE Pipe;
     ULONG s, d, i, Next, Packets;
     char Name[80];
 
@@ -999,11 +999,11 @@ static VOID TestRefused(VOID)
 }
 
 /* The request ends whatever has become of it */
-static VOID EndRequest(CLIENT *Client, PUSBPORT_PIPE_HANDLE Pipe)
+static VOID EndRequest(CLIENT *Client, PUSBPORT_PIPE Pipe)
 {
     if (Client->Ended)
         return;
-    USBPORT_FlushPendingTransfers(Pipe->Endpoint);
+    USBPORT_SendPendingTransfers(Pipe->Endpoint);
     if (!TakenCount)
         Frame = Client->Urb->UrbIsochronousTransfer.StartFrame;
     Wait(1);
@@ -1021,8 +1021,8 @@ static VOID EndRequest(CLIENT *Client, PUSBPORT_PIPE_HANDLE Pipe)
 static VOID TestRestart(VOID)
 {
     static const ULONG Frames[][2] = {{100000, 0}, {100000, 200}, {3, 0}, {0x7FFFFFF0, 7}, {0xFFFFFFF0, 0}, {5000, 5008}};
-    PUSBPORT_DEVICE_HANDLE NewDevice;
-    PUSBPORT_PIPE_HANDLE Pipe;
+    PUSBPORT_DEVICE NewDevice;
+    PUSBPORT_PIPE Pipe;
     ULONG s, f, IsRestarted, Next;
     char Name[80];
 
@@ -1043,7 +1043,7 @@ static VOID TestRestart(VOID)
 
         if (IsRestarted)
         {
-            USBPORT_NukeAllEndpoints(&Fdo);
+            USBPORT_LoseEndpoints(&Fdo);
             Frame = Frames[f][1];
         }
         NewDevice = Attach(Root, 1, Speeds[s].Speed);
@@ -1073,8 +1073,8 @@ static ULONG NTAPI GetFrameAsleep(PVOID MiniPortExtension)
 /* The controller sleeps, or its driver starts it anew: there is no frame to begin with */
 static VOID TestAsleep(VOID)
 {
-    static const ULONG Flags[] = {USBPORT_FLAG_HC_STARTED | USBPORT_FLAG_HC_SUSPEND, USBPORT_FLAG_HC_SUSPEND, 0};
-    PUSBPORT_PIPE_HANDLE Pipe;
+    static const ULONG Flags[] = {USBPORT_HC_STARTED | USBPORT_HC_SUSPENDED, USBPORT_HC_SUSPENDED, 0};
+    PUSBPORT_PIPE Pipe;
     ULONG f, IsAsap, Next;
     NTSTATUS Status;
 
@@ -1099,14 +1099,14 @@ static VOID TestAsleep(VOID)
         HOST_CHECK_MSG(Status == STATUS_DEVICE_NOT_CONNECTED && Clients[1].Ended == 1 && Clients[1].Irp.IoStatus.Status == Status &&
                        Clients[1].UrbStatus == USBD_STATUS_DEVICE_GONE, "a sleeping controller: 0x%x, ended %u times, USBD status 0x%x",
                        (unsigned)Status, (unsigned)Clients[1].Ended, (unsigned)Clients[1].UrbStatus);
-        HOST_CHECK(!TakenCount && !Device->DeviceHandleLock && !(Clients[1].Urb->UrbHeader.UsbdFlags & DRIVER_MDL));
+        HOST_CHECK(!TakenCount && !Device->DeviceUsers && !(Clients[1].Urb->UrbHeader.UsbdFlags & DRIVER_MDL));
         HOST_CHECK_MSG(!AsleepCalls, "a sleeping controller is asked for its frame");
         HOST_CHECK(Clients[1].Urb->UrbIsochronousTransfer.StartFrame == 7);
         CheckStatuses(&Clients[1], 0, 8, 0x55555555, "a sleeping controller");
 
         /* It has kept its state */
         Interface.Packet.Get32BitFrameNumber = GetFrame;
-        Extension->Flags = USBPORT_FLAG_HC_STARTED;
+        Extension->Flags = USBPORT_HC_STARTED;
         EndRequest(&Clients[1], Pipe);
         MakeIso(&Clients[1], Pipe, 8, 64, ASAP, 0);
         Go(&Clients[1], "after the sleep");

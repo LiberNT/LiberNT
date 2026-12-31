@@ -18,9 +18,9 @@ PUSB2_TT_EXTENSION
 NTAPI
 USBPORT_GetTt(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_DEVICE_HANDLE HubDeviceHandle,
+    _In_ PUSBPORT_DEVICE ParentHub,
     _Inout_ PUSHORT Port,
-    _Out_ PUSBPORT_DEVICE_HANDLE *TtHubDeviceHandle)
+    _Out_ PUSBPORT_DEVICE *TtHubDeviceHandle)
 {
     PUSB2_TT_EXTENSION TtExtension;
     PLIST_ENTRY Entry;
@@ -29,24 +29,24 @@ USBPORT_GetTt(
 
     *TtHubDeviceHandle = NULL;
 
-    while (HubDeviceHandle->DeviceSpeed != UsbHighSpeed && !(HubDeviceHandle->Flags & DEVICE_HANDLE_FLAG_ROOTHUB))
+    while (ParentHub->DeviceSpeed != UsbHighSpeed && !(ParentHub->Flags & USBPORT_DEVICE_ROOT_HUB))
     {
-        *Port = HubDeviceHandle->PortNumber;
+        *Port = ParentHub->PortNumber;
 
         /* The hub in between can be gone before the devices behind it */
-        HubDeviceHandle = HubDeviceHandle->HubDeviceHandle;
-        if (!HubDeviceHandle)
+        ParentHub = ParentHub->ParentHub;
+        if (!ParentHub)
             return NULL;
     }
 
-    for (Entry = HubDeviceHandle->TtList.Flink; Entry != &HubDeviceHandle->TtList; Entry = Entry->Flink)
+    for (Entry = ParentHub->TtList.Flink; Entry != &ParentHub->TtList; Entry = Entry->Flink)
     {
         TtExtension = CONTAINING_RECORD(Entry, USB2_TT_EXTENSION, Link);
 
         /* The only translator of a hub serves all of its ports */
-        if (HubDeviceHandle->TtCount == 1 || TtExtension->TtNumber == *Port)
+        if (ParentHub->TtCount == 1 || TtExtension->TtNumber == *Port)
         {
-            *TtHubDeviceHandle = HubDeviceHandle;
+            *TtHubDeviceHandle = ParentHub;
             return TtExtension;
         }
     }
@@ -58,8 +58,8 @@ USBPORT_GetTt(
 static
 NTSTATUS
 USBPORT_AddTt(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
-    _In_ PUSBPORT_DEVICE_HANDLE HubDeviceHandle,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
+    _In_ PUSBPORT_DEVICE ParentHub,
     _In_ USHORT TtNumber,
     _In_ USHORT DeviceAddress)
 {
@@ -74,9 +74,9 @@ USBPORT_AddTt(
     TtExtension->DeviceAddress = DeviceAddress;
     TtExtension->TtNumber = TtNumber;
     InitializeListHead(&TtExtension->EndpointList);
-    USB2_InitTT(FdoExtension->Usb2Extension, &TtExtension->Tt);
+    USB2_PrepareTranslator(FdoExtension->Usb2Extension, &TtExtension->Tt);
 
-    InsertTailList(&HubDeviceHandle->TtList, &TtExtension->Link);
+    InsertTailList(&ParentHub->TtList, &TtExtension->Link);
 
     return STATUS_SUCCESS;
 }
@@ -84,17 +84,17 @@ USBPORT_AddTt(
 /* A translator with endpoints of other devices is freed with the last one of them. The caller holds DeviceSemaphore. */
 VOID
 USBPORT_RemoveTts(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
-    _Inout_ PUSBPORT_DEVICE_HANDLE HubDeviceHandle)
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
+    _Inout_ PUSBPORT_DEVICE ParentHub)
 {
     PUSB2_TT_EXTENSION TtExtension;
     KIRQL OldIrql;
 
     KeAcquireSpinLock(&FdoExtension->TtSpinLock, &OldIrql);
 
-    while (!IsListEmpty(&HubDeviceHandle->TtList))
+    while (!IsListEmpty(&ParentHub->TtList))
     {
-        TtExtension = CONTAINING_RECORD(RemoveHeadList(&HubDeviceHandle->TtList), USB2_TT_EXTENSION, Link);
+        TtExtension = CONTAINING_RECORD(RemoveHeadList(&ParentHub->TtList), USB2_TT_EXTENSION, Link);
         TtExtension->Flags |= USB2_TT_EXTENSION_FLAG_DELETED;
 
         if (IsListEmpty(&TtExtension->EndpointList))
@@ -107,9 +107,9 @@ USBPORT_RemoveTts(
 /* The hub is the same one, only its address has changed */
 VOID
 USBPORT_MoveTts(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
-    _Inout_ PUSBPORT_DEVICE_HANDLE OldDeviceHandle,
-    _Inout_ PUSBPORT_DEVICE_HANDLE NewDeviceHandle)
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
+    _Inout_ PUSBPORT_DEVICE OldDeviceHandle,
+    _Inout_ PUSBPORT_DEVICE NewDeviceHandle)
 {
     PUSB2_TT_EXTENSION TtExtension;
     KIRQL OldIrql;
@@ -130,7 +130,7 @@ USBPORT_MoveTts(
 
 VOID
 USBPORT_ReleaseTt(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _In_ PUSBPORT_ENDPOINT Endpoint)
 {
     PUSB2_TT_EXTENSION TtExtension;
@@ -141,9 +141,7 @@ USBPORT_ReleaseTt(
     TtExtension = Endpoint->TtExtension;
     if (TtExtension)
     {
-        RemoveEntryList(&Endpoint->TtLink);
-        Endpoint->TtLink.Flink = NULL;
-        Endpoint->TtLink.Blink = NULL;
+        USBPORT_Unlink(&Endpoint->TtLink);
 
         if ((TtExtension->Flags & USB2_TT_EXTENSION_FLAG_DELETED) && IsListEmpty(&TtExtension->EndpointList))
             ExFreePoolWithTag(TtExtension, USB_PORT_TAG);
@@ -156,15 +154,15 @@ NTSTATUS
 NTAPI
 USBPORT_InitializeRootHubTts(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_DEVICE_HANDLE RootHubDeviceHandle,
+    _In_ PUSBPORT_DEVICE RootHubDeviceHandle,
     _In_ ULONG NumberOfPorts)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     NTSTATUS Status = STATUS_SUCCESS;
     USHORT Port;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
-    ASSERT(RootHubDeviceHandle->Flags & DEVICE_HANDLE_FLAG_ROOTHUB);
+    ASSERT(RootHubDeviceHandle->Flags & USBPORT_DEVICE_ROOT_HUB);
     ASSERT(RootHubDeviceHandle->TtCount == 0 && IsListEmpty(&RootHubDeviceHandle->TtList));
 
     for (Port = 1; Port <= NumberOfPorts; Port++)
@@ -184,31 +182,31 @@ NTSTATUS
 NTAPI
 USBPORT_Initialize20Hub(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_DEVICE_HANDLE HubDeviceHandle,
+    _In_ PUSBPORT_DEVICE ParentHub,
     _In_ ULONG TtCount)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     NTSTATUS Status = STATUS_SUCCESS;
     ULONG Number;
 
-    if (!HubDeviceHandle)
+    if (!ParentHub)
         return STATUS_INVALID_PARAMETER;
 
     KeWaitForSingleObject(&FdoExtension->DeviceSemaphore, Executive, KernelMode, FALSE, NULL);
 
-    if (!USBPORT_ValidateDeviceHandle(FdoDevice, HubDeviceHandle))
+    if (!USBPORT_ValidateDeviceHandle(FdoDevice, ParentHub))
     {
         Status = STATUS_DEVICE_NOT_CONNECTED;
     }
-    else if (!(HubDeviceHandle->Flags & DEVICE_HANDLE_FLAG_ROOTHUB))
+    else if (!(ParentHub->Flags & USBPORT_DEVICE_ROOT_HUB))
     {
-        USBPORT_RemoveTts(FdoExtension, HubDeviceHandle);
+        USBPORT_RemoveTts(FdoExtension, ParentHub);
 
         for (Number = 1; Number <= TtCount && NT_SUCCESS(Status); Number++)
-            Status = USBPORT_AddTt(FdoExtension, HubDeviceHandle, (USHORT)Number, HubDeviceHandle->DeviceAddress);
+            Status = USBPORT_AddTt(FdoExtension, ParentHub, (USHORT)Number, ParentHub->DeviceAddress);
 
         /* With fewer translators than this the ports of the missing ones have none */
-        HubDeviceHandle->TtCount = TtCount;
+        ParentHub->TtCount = TtCount;
     }
 
     KeReleaseSemaphore(&FdoExtension->DeviceSemaphore, LOW_REALTIME_PRIORITY, 1, FALSE);

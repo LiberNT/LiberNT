@@ -58,9 +58,9 @@ static VOID Check(PCSTR Change, ULONG Expected)
 
 int main(void)
 {
-    static USBPORT_DEVICE_EXTENSION Extension;
+    static USBPORT_CONTROLLER Extension;
     static USBPORT_MINIPORT_INTERFACE Interface;
-    static USBPORT_PIPE_HANDLE Pipe;
+    static USBPORT_PIPE Pipe;
     static URB Urb;
     LIST_ENTRY Parts;
 
@@ -71,34 +71,34 @@ int main(void)
     Endpoint.EndpointProperties.TransferType = USBPORT_TRANSFER_TYPE_INTERRUPT;
     Endpoint.EndpointProperties.TotalMaxPacketSize = 64;
     Endpoint.EndpointProperties.MaxTransferSize = 64;
-    KeInitializeSpinLock(&Endpoint.EndpointSpinLock);
+    KeInitializeSpinLock(&Endpoint.EndpointLock);
     Pipe.Endpoint = &Endpoint;
     Transfer->Endpoint = &Endpoint;
     Transfer->FdoDevice = &Fdo;
     Transfer->FullTransferLength = sizeof(Buffer);
-    Transfer->Direction = USBPORT_DMA_DIRECTION_FROM_DEVICE;
+    Transfer->Direction = USBPORT_FROM_DEVICE;
     Transfer->TransferParameters.TransferBufferLength = 128;
     Transfer->SgList.SgElementCount = 1;
     Transfer->SgList.SgElement[0].SgTransferLength = 128;
 
-    Start(TRANSFER_FLAG_DMA_MAPPED);
+    Start(USBPORT_TRANSFER_MAPPED);
     USBPORT_SplitTransfer(&Fdo, &Endpoint, Transfer, &Parts);
     HOST_CHECK(!IsListEmpty(&Parts));
-    Check("splitting a transfer", TRANSFER_FLAG_DMA_MAPPED | TRANSFER_FLAG_PARENT);
-    HOST_CHECK(CONTAINING_RECORD(Parts.Flink, USBPORT_TRANSFER, TransferLink)->Flags & TRANSFER_FLAG_SPLITED);
+    Check("splitting a transfer", USBPORT_TRANSFER_MAPPED | USBPORT_TRANSFER_PARENT);
+    HOST_CHECK(CONTAINING_RECORD(Parts.Flink, USBPORT_TRANSFER, TransferLink)->Flags & USBPORT_TRANSFER_PART);
 
     Transfer->TransferParameters.TransferBufferLength = 8;
-    Transfer->CompletedTransferLen = 8;
+    Transfer->MovedLength = 8;
     Transfer->Urb = &Urb;
     Urb.UrbHeader.Function = URB_FUNCTION_BULK_OR_INTERRUPT_TRANSFER;
     Urb.UrbControlTransfer.PipeHandle = &Pipe;
     Urb.UrbControlTransfer.TransferFlags = USBD_TRANSFER_DIRECTION_IN;
     Urb.UrbControlTransfer.TransferBufferLength = 8;
     Urb.UrbControlTransfer.hca.Reserved8[0] = Transfer;
-    Start(TRANSFER_FLAG_COMPLETED | TRANSFER_FLAG_SUBMITED);
+    Start(USBPORT_TRANSFER_COMPLETED | USBPORT_TRANSFER_SUBMITTED);
     USBPORT_CompleteTransfer(Transfer, USBD_STATUS_SUCCESS);
     HOST_CHECK(Endpoint.ReusableTransfer == Transfer);
-    Check("keeping a completed transfer for reuse", TRANSFER_FLAG_COMPLETED | TRANSFER_FLAG_SUBMITED);
+    Check("keeping a completed transfer for reuse", USBPORT_TRANSFER_COMPLETED | USBPORT_TRANSFER_SUBMITTED);
 
     /* Nobody else has it, so its memory is written as a whole */
     USBPORT_AllocateTransfer(&Fdo, &Urb, NULL, NULL, NULL);
