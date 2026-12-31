@@ -7,20 +7,6 @@
 
 #include "channels.h"
 
-CODE_SEG("PAGE")
-IDE_CHANNEL_STATE
-PciIdeXGetChannelState(
-    _In_ PATA_CONTROLLER Controller,
-    _In_ ULONG Channel)
-{
-    PAGED_CODE();
-
-    if (Controller->Flags & CTRL_FLAG_IS_AHCI)
-        return ChannelStateUnknown;
-
-    return PciIdeGetChannelState(Controller, Channel);
-}
-
 static
 CODE_SEG("PAGE")
 VOID
@@ -28,11 +14,13 @@ PciIdeXBindChannel(
     _Inout_ PPDO_DEVICE_EXTENSION PdoExt,
     _In_ PATA_CONTROLLER Controller)
 {
+    PCHANNEL_DATA_COMMON ChanData = Controller->Channels[PdoExt->Channel];
+
     PAGED_CODE();
 
-    PdoExt->ChanData = Controller->Channels[PdoExt->Channel];
-    if (PdoExt->ChanData)
-        PdoExt->ChanData->PdoExt = PdoExt;
+    PdoExt->ChanData = ChanData;
+    if (ChanData)
+        ChanData->DeviceObject = PdoExt->Common.Self;
 }
 
 static
@@ -60,13 +48,8 @@ PciIdeXCreateChannel(
     ASSERT(NT_SUCCESS(Status));
     RtlInitUnicodeString(&DeviceName, Buffer);
 
-    Status = IoCreateDevice(FdoExt->Common.Self->DriverObject,
-                            sizeof(*PdoExt),
-                            &DeviceName,
-                            FILE_DEVICE_CONTROLLER,
-                            FILE_DEVICE_SECURE_OPEN,
-                            FALSE,
-                            &DeviceObject);
+    Status = IoCreateDevice(FdoExt->Common.Self->DriverObject, sizeof(*PdoExt), &DeviceName, FILE_DEVICE_CONTROLLER,
+                            FILE_DEVICE_SECURE_OPEN, FALSE, &DeviceObject);
     if (!NT_SUCCESS(Status))
         return NULL;
 
@@ -82,7 +65,7 @@ PciIdeXCreateChannel(
     IoInitializeRemoveLock(&PdoExt->Common.RemoveLock, TAG_PCIIDEX, 0, 0);
     PciIdeXBindChannel(PdoExt, &FdoExt->Controller);
 
-    InsertTailList(&FdoExt->PdoListHead, &PdoExt->ListEntry);
+    InsertTailList(&FdoExt->PdoListHead, &PdoExt->Link);
     DeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
 
     return PdoExt;
@@ -99,6 +82,7 @@ PciIdeXReportChannels(
     PDEVICE_RELATIONS Relations;
     PPDO_DEVICE_EXTENSION PdoExt;
     PLIST_ENTRY Entry;
+    BOOLEAN IsStarted;
     ULONG i, Missing;
 
     PAGED_CODE();
@@ -110,34 +94,34 @@ PciIdeXReportChannels(
     ExAcquireFastMutex(&FdoExt->PdoListSyncMutex);
 
     /* A controller that is stopped says nothing about its channels */
-    Missing = Controller->ChanDataBlock ? Controller->ChannelBitmap : 0;
+    IsStarted = Controller->ChanDataBlock != NULL;
+    Missing = IsStarted ? Controller->ChannelBitmap : 0;
 
     for (Entry = FdoExt->PdoListHead.Flink; Entry != &FdoExt->PdoListHead; Entry = Entry->Flink)
     {
-        PdoExt = CONTAINING_RECORD(Entry, PDO_DEVICE_EXTENSION, ListEntry);
+        PdoExt = CONTAINING_RECORD(Entry, PDO_DEVICE_EXTENSION, Link);
         Missing &= ~(1UL << PdoExt->Channel);
 
-        if (Controller->ChanDataBlock && PciIdeXGetChannelState(Controller, PdoExt->Channel) == ChannelDisabled)
-            PdoExt->Flags |= PDO_FLAG_NOT_PRESENT;
+        if (IsStarted && PciIdeIsChannelOff(Controller, PdoExt->Channel))
+            PdoExt->IsGone = TRUE;
     }
 
     for (i = 0; i < MAX_CHANNELS; ++i)
     {
-        if ((Missing & (1UL << i)) && PciIdeXGetChannelState(Controller, i) != ChannelDisabled)
+        if ((Missing & (1UL << i)) && !PciIdeIsChannelOff(Controller, i))
             PciIdeXCreateChannel(FdoExt, i);
     }
 
     for (Entry = FdoExt->PdoListHead.Flink; Entry != &FdoExt->PdoListHead; Entry = Entry->Flink)
     {
-        PdoExt = CONTAINING_RECORD(Entry, PDO_DEVICE_EXTENSION, ListEntry);
-        if (PdoExt->Flags & PDO_FLAG_NOT_PRESENT)
-        {
-            PdoExt->Flags |= PDO_FLAG_REPORTED_MISSING;
-            continue;
-        }
+        PdoExt = CONTAINING_RECORD(Entry, PDO_DEVICE_EXTENSION, Link);
+        PdoExt->IsReportedGone |= PdoExt->IsGone;
 
-        ObReferenceObject(PdoExt->Common.Self);
-        Relations->Objects[Relations->Count++] = PdoExt->Common.Self;
+        if (!PdoExt->IsGone)
+        {
+            ObReferenceObject(PdoExt->Common.Self);
+            Relations->Objects[Relations->Count++] = PdoExt->Common.Self;
+        }
     }
 
     ExReleaseFastMutex(&FdoExt->PdoListSyncMutex);
@@ -159,7 +143,7 @@ PciIdeXBindChannels(
     ExAcquireFastMutex(&FdoExt->PdoListSyncMutex);
 
     for (Entry = FdoExt->PdoListHead.Flink; Entry != &FdoExt->PdoListHead; Entry = Entry->Flink)
-        PciIdeXBindChannel(CONTAINING_RECORD(Entry, PDO_DEVICE_EXTENSION, ListEntry), &FdoExt->Controller);
+        PciIdeXBindChannel(CONTAINING_RECORD(Entry, PDO_DEVICE_EXTENSION, Link), &FdoExt->Controller);
 
     ExReleaseFastMutex(&FdoExt->PdoListSyncMutex);
 }
@@ -191,10 +175,10 @@ PciIdeXReferenceChannel(
 
     for (Entry = FdoExt->PdoListHead.Flink; Entry != &FdoExt->PdoListHead && !Found; Entry = Entry->Flink)
     {
-        PdoExt = CONTAINING_RECORD(Entry, PDO_DEVICE_EXTENSION, ListEntry);
+        PdoExt = CONTAINING_RECORD(Entry, PDO_DEVICE_EXTENSION, Link);
         if (NT_SUCCESS(IoAcquireRemoveLock(&PdoExt->Common.RemoveLock, NULL)))
         {
-            PdoExt->Flags |= PDO_FLAG_REPORTED_MISSING;
+            PdoExt->IsReportedGone = TRUE;
             Found = PdoExt;
         }
     }
@@ -215,5 +199,5 @@ PciIdeXRemoveChannels(
     PAGED_CODE();
 
     while ((PdoExt = PciIdeXReferenceChannel(FdoExt)) != NULL)
-        PciIdeXPdoRemoveDevice(PdoExt, NULL, TRUE);
+        PciIdeXDeleteChannel(PdoExt, NULL);
 }

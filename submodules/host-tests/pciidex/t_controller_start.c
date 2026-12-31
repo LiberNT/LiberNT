@@ -6,6 +6,7 @@
  */
 
 #include "idestack.h"
+#include "channels.h"
 
 static PFDO_DEVICE_EXTENSION StartedController(PCM_RESOURCE_LIST Resources, NTSTATUS Expected)
 {
@@ -204,6 +205,61 @@ static VOID BusRefuses(VOID)
     RemoveController(Fdo);
 }
 
+/* The vendor and the device lead to the file that knows the chip, and an unknown chip to the common registers */
+static VOID ChipFiles(VOID)
+{
+    static const struct
+    {
+        USHORT VendorID, DeviceID;
+        BOOLEAN HasTimings;
+        ULONG Modes;
+        NTSTATUS Status;
+    } Chips[] =
+    {
+        { PCI_VEN_INTEL, 0x7111, TRUE, 0x3E9F },
+        { PCI_VEN_AMD, 0x7441, TRUE, 0x3F1F },
+        { PCI_VEN_NVIDIA, 0x01BC, TRUE, 0x3F1F },
+        { PCI_VEN_ATI, 0x4376, TRUE, 0x3F1F },
+        { PCI_VEN_VIA, 0x3164, TRUE, 0x3F1F },
+        { PCI_VEN_CMD, 0x0649, TRUE, 0x3F1F },
+        { PCI_VEN_CMD, 0xFFFF, FALSE, 0x3FFFF },
+        { PCI_VEN_SERVERWORKS, 0x0212, TRUE, 0x3F1F },
+        { PCI_VEN_SERVERWORKS, 0xFFFF, FALSE, 0x3FFFF },
+        { PCI_VEN_PC_TECH, 0x1000, FALSE, 0x3FFFF },
+        { PCI_VEN_TOSHIBA, 0x0105, TRUE, 0x3F1F },
+        { 0x1234, 0x1111, FALSE, 0x3FFFF },
+
+        /* The second file of the vendor: it does not find its registers, which this chip has in memory */
+        { PCI_VEN_SERVERWORKS, 0x0240, FALSE, 0, STATUS_DEVICE_CONFIGURATION_ERROR },
+    };
+    PCM_RESOURCE_LIST Resources;
+    PFDO_DEVICE_EXTENSION Fdo;
+    PCHANNEL_DATA_COMMON Channel;
+    NTSTATUS Status;
+    ULONG i;
+
+    for (i = 0; i < RTL_NUMBER_OF(Chips); i++)
+    {
+        Resources = NativeController(FALSE);
+        Config.Header.VendorID = Chips[i].VendorID;
+        Config.Header.DeviceID = Chips[i].DeviceID;
+        Fdo = AddController()->DeviceExtension;
+        Status = Start(Fdo->Common.Self, Resources);
+        HOST_CHECK_MSG(Status == Chips[i].Status, "chip %04x:%04x starts with 0x%x", Chips[i].VendorID,
+                       Chips[i].DeviceID, (unsigned)Status);
+        Channel = Fdo->Controller.Channels[0];
+        if (NT_SUCCESS(Status))
+        {
+            HOST_CHECK_MSG(Channel->TransferModeSupported == Chips[i].Modes, "chip %04x:%04x has the modes 0x%x",
+                           Chips[i].VendorID, Chips[i].DeviceID, (unsigned)Channel->TransferModeSupported);
+            HOST_CHECK_MSG((Channel->SetTransferMode != PciIdeSetFirmwareMode) == Chips[i].HasTimings,
+                           "chip %04x:%04x: %s", Chips[i].VendorID, Chips[i].DeviceID,
+                           Chips[i].HasTimings ? "the timings are left to the firmware" : "the driver sets the timings");
+        }
+        RemoveController(Fdo);
+    }
+}
+
 int main(void)
 {
     RUN_CASE(AddressRanges);
@@ -211,5 +267,6 @@ int main(void)
     RUN_CASE(OwnRegisters);
     RUN_CASE(FailedStarts);
     RUN_CASE(BusRefuses);
+    RUN_CASE(ChipFiles);
     return HOST_CHECK_DONE();
 }

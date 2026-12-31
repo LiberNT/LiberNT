@@ -37,7 +37,6 @@ PCIIDEX_PAGED_DATA static const struct
     { 0x7111, L"PIIX4" },
 };
 
-static
 CODE_SEG("PAGE")
 NTSTATUS
 PciIdeXReturnText(
@@ -50,13 +49,11 @@ PciIdeXReturnText(
     PAGED_CODE();
 
     Buffer = ExAllocatePoolUninitialized(PagedPool, Length, TAG_PCIIDEX);
-    if (!Buffer)
-        return STATUS_INSUFFICIENT_RESOURCES;
+    if (Buffer)
+        RtlCopyMemory(Buffer, Text, Length);
 
-    RtlCopyMemory(Buffer, Text, Length);
     Irp->IoStatus.Information = (ULONG_PTR)Buffer;
-
-    return STATUS_SUCCESS;
+    return Buffer ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
 }
 
 static

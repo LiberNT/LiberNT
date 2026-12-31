@@ -9,38 +9,45 @@
 
 #define SAFE_BOOT_MINIMAL   1
 
-CODE_SEG("PAGE")
-NTSTATUS
-AtaCtrlAttachChannel(
-    _In_ PVOID ChannelContext,
-    _In_ BOOLEAN Attach)
-{
-    PCHANNEL_DATA_COMMON ChanData = ChannelContext;
-
-    PAGED_CODE();
-
-    return ChanData->Controller->AttachChannel(ChanData, Attach);
-}
+/* INTERRUPTS *****************************************************************/
 
 /* An AHCI controller has one interrupt for all its ports, an IDE channel one of its own */
 DECLSPEC_NOINLINE_FROM_PAGED
 VOID
 AtaChanEnableInterruptsSync(
-    _In_ PVOID ChannelContext,
-    _In_ BOOLEAN Enable)
+    _In_ PVOID Context,
+    _In_ BOOLEAN On)
 {
-    PCHANNEL_DATA_COMMON ChanData = ChannelContext;
-    PATA_CONTROLLER Controller = ChanData->Controller;
-    PKINTERRUPT Interrupt;
+    PCHANNEL_DATA_COMMON ChanData = Context;
+    PKINTERRUPT Interrupt = ChanData->InterruptObject;
     KIRQL OldIrql;
 
-    Interrupt = (Controller->Flags & CTRL_FLAG_IS_AHCI) ? Controller->InterruptObject : ChanData->InterruptObject;
+    if (ChanData->Controller->Flags & CTRL_FLAG_IS_AHCI)
+        Interrupt = ChanData->Controller->InterruptObject;
     ASSERT(Interrupt != NULL);
 
     OldIrql = KeAcquireInterruptSpinLock(Interrupt);
-    ChanData->EnableInterrupts(ChanData, Enable);
+    ChanData->EnableInterrupts(ChanData, On);
     KeReleaseInterruptSpinLock(Interrupt, OldIrql);
 }
+
+/* The port driver gives up all commands of the channel. It holds the interrupt lock, so none of them completes now */
+VOID
+AtaChannelAbort(
+    _In_ PVOID Context,
+    _In_ BOOLEAN TurnInterruptsOff)
+{
+    PCHANNEL_DATA_COMMON ChanData = Context;
+
+    ASSERT(KeGetCurrentIrql() > DISPATCH_LEVEL);
+
+    if (TurnInterruptsOff)
+        ChanData->EnableInterrupts(ChanData, FALSE);
+
+    ChanData->ActiveSlotsBitmap = ChanData->ActiveQueuedSlotsBitmap = 0;
+}
+
+/* MODES **********************************************************************/
 
 /* Narrows the modes of a drive to the ones of its channel, and starts with the fastest of them */
 static
@@ -61,7 +68,7 @@ AtaLimitModes(
             IsDmaAllowed = FALSE;
     }
 
-    Device->SupportedModes &= ChanData->Current.TransferModeSupported;
+    Device->SupportedModes &= ChanData->StartedModes;
     if (!IsDmaAllowed)
         Device->SupportedModes &= PIO_ALL;
 
@@ -71,110 +78,102 @@ AtaLimitModes(
         Device->DmaMode = PIO_MODE(0);
 }
 
+/*
+ * The firmware needs the identify data of a new drive for the commands that _GTF returns, and gets them with _STM.
+ * So _STM is evaluated for a new drive even where the driver sets the timings itself.
+ */
+static
 VOID
-AtaCtrlSetTransferMode(
-    _In_ PVOID ChannelContext,
-    _In_reads_(ATA_MAX_DEVICE) PCHANNEL_DEVICE_CONFIG* DeviceList)
+AtaIntroduceDrives(
+    _In_ PCHANNEL_DATA_PATA ChanData,
+    _In_reads_(MAX_IDE_DEVICE) PCHANNEL_DEVICE_CONFIG *Drives)
 {
-    PCHANNEL_DATA_COMMON ChanData = ChannelContext;
-    PCHANNEL_DATA_PATA PataData = ChannelContext;
-    PATA_CONTROLLER Controller = ChanData->Controller;
-    BOOLEAN HasNewDevice = FALSE;
-    KIRQL OldIrql;
+    PIDENTIFY_DEVICE_DATA IdentifyData[MAX_IDE_DEVICE] = { NULL };
+    ULONG i;
+
+    for (i = 0; i < MAX_IDE_DEVICE; ++i)
+    {
+        if (Drives[i])
+            IdentifyData[i] = Drives[i]->IdentifyDeviceData;
+    }
+
+    AtaAcpiSetTimingMode(ChanData->DeviceObject, &ChanData->FirmwareTimings, IdentifyData[0], IdentifyData[1]);
+}
+
+VOID
+AtaChannelSetModes(
+    _In_ PVOID Context,
+    _In_reads_(ATA_MAX_DEVICE) PCHANNEL_DEVICE_CONFIG *Drives)
+{
+    PCHANNEL_DATA_COMMON ChanData = Context;
+    const BOOLEAN NeedsLock = ChanData->SetTransferMode != PciIdeSetFirmwareMode;
+    BOOLEAN HasNewDrive = FALSE;
+    KIRQL OldIrql = PASSIVE_LEVEL;
     ULONG i;
 
     for (i = 0; i < ATA_MAX_DEVICE; ++i)
     {
-        if (!DeviceList[i])
+        if (!Drives[i])
             continue;
 
-        AtaLimitModes(ChanData, DeviceList[i]);
-        if (DeviceList[i]->IsNewDevice)
-            HasNewDevice = TRUE;
+        AtaLimitModes(ChanData, Drives[i]);
+        if (Drives[i]->IsNewDevice)
+            HasNewDrive = TRUE;
     }
 
-    /*
-     * The firmware needs the identify data of a new drive for the commands that _GTF returns, and gets them with _STM.
-     * So _STM is evaluated for a new drive even where the driver sets the timings itself.
-     */
-    if (HasNewDevice && (ChanData->ChanInfo & CHANNEL_FLAG_HAS_ACPI_GTM))
-    {
-        AtaAcpiSetTimingMode(ChanData->PdoExt->Common.Self,
-                             &PataData->CurrentTimingMode,
-                             DeviceList[0] ? DeviceList[0]->IdentifyDeviceData : NULL,
-                             DeviceList[1] ? DeviceList[1]->IdentifyDeviceData : NULL);
-    }
+    if (HasNewDrive && (ChanData->ChanInfo & CHANNEL_FLAG_HAS_ACPI_GTM))
+        AtaIntroduceDrives(Context, Drives);
 
     /* ACPI methods need PASSIVE_LEVEL. The lock is for the timing registers, which both channels share */
-    if (ChanData->SetTransferMode == PciIdeSetFirmwareMode)
-    {
-        ChanData->SetTransferMode(Controller, ChanData->Channel, DeviceList);
-        return;
-    }
+    if (NeedsLock)
+        KeAcquireSpinLock(&ChanData->Controller->Lock, &OldIrql);
 
-    KeAcquireSpinLock(&Controller->Lock, &OldIrql);
-    ChanData->SetTransferMode(Controller, ChanData->Channel, DeviceList);
-    KeReleaseSpinLock(&Controller->Lock, OldIrql);
+    ChanData->SetTransferMode(ChanData->Controller, ChanData->Channel, Drives);
+
+    if (NeedsLock)
+        KeReleaseSpinLock(&ChanData->Controller->Lock, OldIrql);
 }
 
-/* The ACPI methods of a SATA drive are below the controller, the ones of an IDE drive below its channel */
+BOOLEAN
+AtaChannelReduceSpeed(
+    _In_ PVOID Context)
+{
+    const CHANNEL_DATA_COMMON *ChanData = Context;
+
+    /* TODO: SATA ports behind an IDE interface keep their speed */
+    return (ChanData->Controller->Flags & CTRL_FLAG_IS_AHCI) && AtaAhciDowngradeInterfaceSpeed(Context);
+}
+
+/* FIRMWARE *******************************************************************/
+
+/* An IDE drive is known to the firmware since _STM, a SATA drive has a method of its own */
 CODE_SEG("PAGE")
 VOID
-AtaCtrlSetDeviceData(
-    _In_ PVOID ChannelContext,
-    _In_ PDEVICE_OBJECT DeviceObject,
-    _In_ PIDENTIFY_DEVICE_DATA IdentifyDeviceData)
+AtaChannelSetDriveData(
+    _In_ PVOID Context,
+    _In_ PDEVICE_OBJECT Drive,
+    _In_ PIDENTIFY_DEVICE_DATA IdentifyData)
 {
-    PCHANNEL_DATA_COMMON ChanData = ChannelContext;
+    const CHANNEL_DATA_COMMON *ChanData = Context;
 
     PAGED_CODE();
 
     if (ChanData->Controller->Flags & CTRL_FLAG_IS_AHCI)
-        AtaAcpiSetDeviceData(DeviceObject, IdentifyDeviceData);
+        AtaAcpiSetDeviceData(Drive, IdentifyData);
 }
 
+/* The commands of _GTF. For an IDE drive they depend on the timings, so there are none without _GTM */
 CODE_SEG("PAGE")
 PVOID
-AtaCtrlGetInitTaskFile(
-    _In_ PVOID ChannelContext,
-    _In_ PDEVICE_OBJECT DeviceObject)
+AtaChannelGetDriveCommands(
+    _In_ PVOID Context,
+    _In_ PDEVICE_OBJECT Drive)
 {
-    PCHANNEL_DATA_COMMON ChanData = ChannelContext;
+    const CHANNEL_DATA_COMMON *ChanData = Context;
+    BOOLEAN HasMethod;
 
     PAGED_CODE();
 
-    if ((ChanData->Controller->Flags & CTRL_FLAG_IS_AHCI) || (ChanData->ChanInfo & CHANNEL_FLAG_HAS_ACPI_GTM))
-        return AtaAcpiGetTaskFile(DeviceObject);
-
-    return NULL;
-}
-
-BOOLEAN
-AtaCtrlDowngradeInterfaceSpeed(
-    _In_ PVOID ChannelContext)
-{
-    PCHANNEL_DATA_COMMON ChanData = ChannelContext;
-
-    /* TODO: SATA ports behind an IDE interface keep their speed */
-    if (!(ChanData->Controller->Flags & CTRL_FLAG_IS_AHCI))
-        return FALSE;
-
-    return AtaAhciDowngradeInterfaceSpeed(ChannelContext);
-}
-
-/* Called with the interrupt lock held */
-VOID
-AtaCtrlAbortChannel(
-    _In_ PVOID ChannelContext,
-    _In_ BOOLEAN DisableInterrupts)
-{
-    PCHANNEL_DATA_COMMON ChanData = ChannelContext;
-
-    ASSERT(KeGetCurrentIrql() > DISPATCH_LEVEL);
-
-    ChanData->ActiveSlotsBitmap = 0;
-    ChanData->ActiveQueuedSlotsBitmap = 0;
-
-    if (DisableInterrupts)
-        ChanData->EnableInterrupts(ChanData, FALSE);
+    HasMethod = (ChanData->Controller->Flags & CTRL_FLAG_IS_AHCI) || (ChanData->ChanInfo & CHANNEL_FLAG_HAS_ACPI_GTM);
+    return HasMethod ? AtaAcpiGetTaskFile(Drive) : NULL;
 }

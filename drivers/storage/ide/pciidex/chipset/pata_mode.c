@@ -78,10 +78,10 @@ static
 VOID
 PciIdeSetAcpiMode(
     _In_ PCHANNEL_DATA_PATA ChanData,
-    _In_reads_(MAX_IDE_DEVICE) PCHANNEL_DEVICE_CONFIG* DeviceList)
+    _In_reads_(MAX_IDE_DEVICE) PCHANNEL_DEVICE_CONFIG *DeviceList)
 {
-    PDEVICE_OBJECT DeviceObject = ChanData->PdoExt->Common.Self;
-    const IDE_ACPI_TIMING_MODE_BLOCK *Current = &ChanData->CurrentTimingMode;
+    PDEVICE_OBJECT DeviceObject = ChanData->DeviceObject;
+    const IDE_ACPI_TIMING_MODE_BLOCK *Current = &ChanData->FirmwareTimings;
     IDE_ACPI_TIMING_MODE_BLOCK New;
     PCHANNEL_DEVICE_CONFIG Device;
     ULONG i, DmaModes;
@@ -136,7 +136,7 @@ PciIdeSetAcpiMode(
                                   DeviceList[1] ? DeviceList[1]->IdentifyDeviceData : NULL);
     if (NT_SUCCESS(Status))
     {
-        AtaAcpiGetTimingMode(DeviceObject, &ChanData->CurrentTimingMode);
+        AtaAcpiGetTimingMode(DeviceObject, &ChanData->FirmwareTimings);
         return;
     }
 
@@ -156,7 +156,7 @@ static
 VOID
 PciIdeKeepDriveMode(
     _In_ PCHANNEL_DATA_PATA ChanData,
-    _In_reads_(MAX_IDE_DEVICE) PCHANNEL_DEVICE_CONFIG* DeviceList)
+    _In_reads_(MAX_IDE_DEVICE) PCHANNEL_DEVICE_CONFIG *DeviceList)
 {
     static const ULONG DmaCapable[MAX_IDE_DEVICE] =
     {
@@ -183,14 +183,14 @@ VOID
 PciIdeSetFirmwareMode(
     _In_ PATA_CONTROLLER Controller,
     _In_ ULONG Channel,
-    _In_reads_(MAX_IDE_DEVICE) PCHANNEL_DEVICE_CONFIG* DeviceList)
+    _In_reads_(MAX_IDE_DEVICE) PCHANNEL_DEVICE_CONFIG *Drives)
 {
     PCHANNEL_DATA_PATA ChanData = Controller->Channels[Channel];
 
     if (ChanData->ChanInfo & CHANNEL_FLAG_HAS_ACPI_GTM)
-        PciIdeSetAcpiMode(ChanData, DeviceList);
+        PciIdeSetAcpiMode(ChanData, Drives);
     else
-        PciIdeKeepDriveMode(ChanData, DeviceList);
+        PciIdeKeepDriveMode(ChanData, Drives);
 }
 
 /* A SATA drive and its port agree on the mode through the SET FEATURES command, there is no timing to set */
@@ -198,9 +198,9 @@ VOID
 SataSetTransferMode(
     _In_ PATA_CONTROLLER Controller,
     _In_ ULONG Channel,
-    _In_reads_(MAX_IDE_DEVICE) PCHANNEL_DEVICE_CONFIG* DeviceList)
+    _In_reads_(MAX_IDE_DEVICE) PCHANNEL_DEVICE_CONFIG *Drives)
 {
     UNREFERENCED_PARAMETER(Controller);
     UNREFERENCED_PARAMETER(Channel);
-    UNREFERENCED_PARAMETER(DeviceList);
+    UNREFERENCED_PARAMETER(Drives);
 }

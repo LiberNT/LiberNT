@@ -135,33 +135,33 @@ AtaMergeTimings(
 /* The controller is set up once for a drive, so its timings fit both the PIO mode and the DMA mode of the drive */
 VOID
 AtaSelectTimings(
-    _In_reads_(MAX_IDE_DEVICE) PCHANNEL_DEVICE_CONFIG* DeviceList,
-    _Out_writes_all_(MAX_IDE_DEVICE) PATA_TIMING Timings,
+    _In_reads_(MAX_IDE_DEVICE) PCHANNEL_DEVICE_CONFIG *Drives,
+    _Out_writes_all_(MAX_IDE_DEVICE) PATA_TIMING Clocks,
     _In_range_(>, 0) ULONG ClockPeriodPs,
-    _In_ ULONG Flags)
+    _In_ ULONG SharedTimings)
 {
-    PCHANNEL_DEVICE_CONFIG Device;
-    ATA_TIMING DmaTiming;
+    PCHANNEL_DEVICE_CONFIG Drive;
+    ATA_TIMING DmaClocks;
     ULONG i;
 
-    RtlZeroMemory(Timings, MAX_IDE_DEVICE * sizeof(*Timings));
+    RtlZeroMemory(Clocks, MAX_IDE_DEVICE * sizeof(*Clocks));
 
     for (i = 0; i < MAX_IDE_DEVICE; ++i)
     {
-        Device = DeviceList[i];
-        if (!Device)
+        Drive = Drives[i];
+        if (!Drive)
             continue;
 
-        AtaGetModeTiming(Device, Device->PioMode, ClockPeriodPs, &Timings[i]);
+        AtaGetModeTiming(Drive, Drive->PioMode, ClockPeriodPs, &Clocks[i]);
 
         /* Ultra DMA has a clock of its own */
-        if (Device->DmaMode >= SWDMA_MODE(0) && Device->DmaMode < UDMA_MODE(0))
+        if (Drive->DmaMode >= SWDMA_MODE(0) && Drive->DmaMode < UDMA_MODE(0))
         {
-            AtaGetModeTiming(Device, Device->DmaMode, ClockPeriodPs, &DmaTiming);
-            AtaMergeTimings(&Timings[i], &DmaTiming, SHARED_ADDR_TIMINGS | SHARED_CMD_TIMINGS | SHARED_DATA_TIMINGS);
+            AtaGetModeTiming(Drive, Drive->DmaMode, ClockPeriodPs, &DmaClocks);
+            AtaMergeTimings(&Clocks[i], &DmaClocks, SHARED_ADDR_TIMINGS | SHARED_CMD_TIMINGS | SHARED_DATA_TIMINGS);
         }
     }
 
-    AtaMergeTimings(&Timings[0], &Timings[1], Flags);
-    AtaMergeTimings(&Timings[1], &Timings[0], Flags);
+    AtaMergeTimings(&Clocks[0], &Clocks[1], SharedTimings);
+    AtaMergeTimings(&Clocks[1], &Clocks[0], SharedTimings);
 }

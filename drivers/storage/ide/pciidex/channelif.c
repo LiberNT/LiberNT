@@ -46,8 +46,8 @@ PciIdeXSetIdeRoutines(
     Interface->DumpFlush = PataDumpFlush;
 
     /* Only a simplex controller has one */
-    if (ChanData->Controller->HwSyncObject)
-        Interface->HwSyncObject = ChanData->Controller->HwSyncObject;
+    if (ChanData->Controller->SimplexObject)
+        Interface->HwSyncObject = ChanData->Controller->SimplexObject;
 }
 
 CODE_SEG("PAGE")
@@ -77,16 +77,16 @@ PciIdeXQueryChannelInterface(
     Interface->Channel = ChanData->Channel;
     Interface->DmaAdapter = ChanData->DmaAdapter;
     Interface->QueueDepth = ChanData->Controller->QueueDepth;
-    Interface->MaximumTransferLength = ChanData->Current.MaximumTransferLength;
+    Interface->MaximumTransferLength = ChanData->StartedLength;
     Interface->MaximumPhysicalPages = ChanData->MaximumPhysicalPages;
-    Interface->TransferModeSupported = ChanData->Current.TransferModeSupported;
+    Interface->TransferModeSupported = ChanData->StartedModes;
 
-    Interface->AttachChannel = AtaCtrlAttachChannel;
-    Interface->AbortChannel = AtaCtrlAbortChannel;
-    Interface->SetTransferMode = AtaCtrlSetTransferMode;
-    Interface->SetDeviceData = AtaCtrlSetDeviceData;
-    Interface->GetInitTaskFile = AtaCtrlGetInitTaskFile;
-    Interface->DowngradeInterfaceSpeed = AtaCtrlDowngradeInterfaceSpeed;
+    Interface->AttachChannel = ChanData->Controller->AttachChannel;
+    Interface->AbortChannel = AtaChannelAbort;
+    Interface->SetTransferMode = AtaChannelSetModes;
+    Interface->SetDeviceData = AtaChannelSetDriveData;
+    Interface->GetInitTaskFile = AtaChannelGetDriveCommands;
+    Interface->DowngradeInterfaceSpeed = AtaChannelReduceSpeed;
     Interface->PreparePrdTable = ChanData->PreparePrdTable;
     Interface->PrepareIo = ChanData->PrepareIo;
     Interface->StartIo = ChanData->StartIo;

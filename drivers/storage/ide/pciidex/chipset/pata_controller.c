@@ -7,13 +7,48 @@
 
 #include "channels.h"
 
+/* CHANNEL DATA ***************************************************************/
+
+/* The registers of any IDE controller. The chip file changes what its chip does in another way */
+static
+CODE_SEG("PAGE")
+VOID
+PciIdeInitializeChannel(
+    _Out_ PCHANNEL_DATA_PATA ChanData,
+    _In_ PATA_CONTROLLER Controller,
+    _In_ ULONG Channel)
+{
+    PAGED_CODE();
+
+    Controller->Channels[Channel] = ChanData;
+    ChanData->Controller = Controller;
+    ChanData->Channel = Channel;
+
+    ChanData->TransferModeSupported = PIO_ALL | SWDMA_ALL | MWDMA_ALL | UDMA_ALL;
+    ChanData->SetTransferMode = PciIdeSetFirmwareMode;
+    ChanData->ChanInfo = CHANNEL_FLAG_IO32;
+
+    /* Start and stop */
+    ChanData->AllocateMemory = PataAllocateTable;
+    ChanData->FreeMemory = PataFreeTable;
+    ChanData->EnableInterrupts = PataSwitchInterrupts;
+
+    /* Requests */
+    ChanData->PreparePrdTable = PciIdePreparePrdTable;
+    ChanData->PrepareIo = PataPrepareIo;
+    ChanData->LoadTaskFile = PataLoadTaskFile;
+    ChanData->StartIo = PataStartIo;
+    KeInitializeDpc(&ChanData->PollingTimerDpc, PataPollingTimerDpc, ChanData);
+    ChanData->ReadStatus = PataReadStatus;
+    ChanData->SaveTaskFile = PataSaveTaskFile;
+}
+
 CODE_SEG("PAGE")
 NTSTATUS
 PciIdeCreateChannelData(
     _In_ PATA_CONTROLLER Controller,
-    _In_ ULONG HwExtensionSize)
+    _In_ ULONG ChipDataSize)
 {
-    PCHANNEL_DATA_PATA ChanData;
     PUCHAR Block;
     SIZE_T Size;
     ULONG i;
@@ -21,7 +56,7 @@ PciIdeCreateChannelData(
     PAGED_CODE();
     ASSERT(Controller->MaxChannels != 0);
 
-    Size = ALIGN_UP_BY(FIELD_OFFSET(CHANNEL_DATA_PATA, HwExt) + HwExtensionSize, MEMORY_ALLOCATION_ALIGNMENT);
+    Size = ALIGN_UP_BY(FIELD_OFFSET(CHANNEL_DATA_PATA, HwExt) + ChipDataSize, MEMORY_ALLOCATION_ALIGNMENT);
     Block = ExAllocatePoolZero(NonPagedPool, Size * Controller->MaxChannels, TAG_PCIIDEX);
     if (!Block)
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -30,63 +65,43 @@ PciIdeCreateChannelData(
     Controller->ChannelBitmap = NUM_TO_BITMAP(Controller->MaxChannels);
 
     for (i = 0; i < Controller->MaxChannels; ++i)
-    {
-        ChanData = (PCHANNEL_DATA_PATA)(Block + i * Size);
-        Controller->Channels[i] = ChanData;
-
-        ChanData->Channel = i;
-        ChanData->Controller = Controller;
-        ChanData->ChanInfo = CHANNEL_FLAG_IO32;
-        ChanData->TransferModeSupported = PIO_ALL | SWDMA_ALL | MWDMA_ALL | UDMA_ALL;
-        ChanData->AllocateMemory = PciIdeAllocateMemory;
-        ChanData->FreeMemory = PciIdeFreeMemory;
-        ChanData->EnableInterrupts = PataEnableInterrupts;
-        ChanData->SetTransferMode = PciIdeSetFirmwareMode;
-        ChanData->PreparePrdTable = PciIdePreparePrdTable;
-        ChanData->PrepareIo = PataPrepareIo;
-        ChanData->StartIo = PataStartIo;
-        ChanData->LoadTaskFile = PataLoadTaskFile;
-        ChanData->SaveTaskFile = PataSaveTaskFile;
-        ChanData->ReadStatus = PataReadStatus;
-        KeInitializeDpc(&ChanData->PollingTimerDpc, PataPollingTimerDpc, ChanData);
-    }
+        PciIdeInitializeChannel((PCHANNEL_DATA_PATA)(Block + i * Size), Controller, i);
 
     return STATUS_SUCCESS;
 }
 
 CODE_SEG("PAGE")
-IDE_CHANNEL_STATE
-PciIdeGetChannelState(
+BOOLEAN
+PciIdeIsChannelOff(
     _In_ PATA_CONTROLLER Controller,
     _In_ ULONG Channel)
 {
-    const ATA_PCI_ENABLE_BITS* EnableBits;
-    const ULONG Range = Channel * 2;
+    const ATA_PCI_ENABLE_BITS *EnableBits;
+    const ULONG Bar = Channel * 2;
 
     PAGED_CODE();
 
+    if (Controller->Flags & CTRL_FLAG_IS_AHCI)
+        return FALSE;
+
     /* The bus gives no address ranges to a native channel that is turned off */
-    if ((Controller->Flags & CTRL_FLAG_NATIVE_PCI) && !(Controller->Flags & CTRL_FLAG_MANUAL_RES))
+    if ((Controller->Flags & (CTRL_FLAG_NATIVE_PCI | CTRL_FLAG_MANUAL_RES)) == CTRL_FLAG_NATIVE_PCI &&
+        !(Controller->AccessRange[Bar].Flags & Controller->AccessRange[Bar + 1].Flags & RANGE_IS_VALID))
     {
-        if (!(Controller->AccessRange[Range].Flags & RANGE_IS_VALID) ||
-            !(Controller->AccessRange[Range + 1].Flags & RANGE_IS_VALID))
-        {
-            return ChannelDisabled;
-        }
+        return TRUE;
     }
 
     if (!Controller->ChannelEnableBits)
-        return ChannelStateUnknown;
+        return FALSE;
 
     if (Controller->Flags & CTRL_FLAG_USE_TEST_FUNCTION)
-        return Controller->ChannelEnabledTest(Controller, Channel);
+        return Controller->ChannelEnabledTest(Controller, Channel) == ChannelDisabled;
 
     EnableBits = &Controller->ChannelEnableBits[Channel];
-    if ((PciRead8(Controller, EnableBits->Register) & EnableBits->Mask) == EnableBits->ValueEnabled)
-        return ChannelEnabled;
-
-    return ChannelDisabled;
+    return (PciRead8(Controller, EnableBits->Offset) & EnableBits->Mask) != EnableBits->OnValue;
 }
+
+/* BUS MASTER *****************************************************************/
 
 /*
  * The registers of the bus master belong to the controller, so the channels keep them until it stops. A channel without
@@ -185,62 +200,55 @@ PciIdeStartBusMaster(
     }
 }
 
+/* START **********************************************************************/
+
+/* A vendor with two kinds of chips has two entries, and the first file that knows the chip takes it */
+static const struct
+{
+    USHORT VendorID;
+    ATA_CONTROLLER_PROBE *Probe;
+} PciIdeChipFiles[] =
+{
+    { PCI_VEN_INTEL, IntelGetControllerProperties },
+    { PCI_VEN_AMD, AmdGetControllerProperties },
+    { PCI_VEN_NVIDIA, AmdGetControllerProperties },
+    { PCI_VEN_ATI, AtiGetControllerProperties },
+    { PCI_VEN_VIA, ViaGetControllerProperties },
+    { PCI_VEN_CMD, CmdGetControllerProperties },
+    { PCI_VEN_CMD, Sil680GetControllerProperties },
+    { PCI_VEN_SERVERWORKS, SvwPataGetControllerProperties },
+    { PCI_VEN_SERVERWORKS, SvwSataGetControllerProperties },
+    { PCI_VEN_PC_TECH, PcTechGetControllerProperties },
+    { PCI_VEN_TOSHIBA, ToshibaGetControllerProperties },
+};
+
 static
 CODE_SEG("PAGE")
 NTSTATUS
-PciIdeMatchChip(
+PciIdeProbeChip(
     _Inout_ PATA_CONTROLLER Controller)
 {
-    NTSTATUS Status;
+    NTSTATUS Status = STATUS_NO_MATCH;
+    ULONG i;
 
     PAGED_CODE();
 
-    switch (Controller->Pci.VendorID)
+    for (i = 0; i < RTL_NUMBER_OF(PciIdeChipFiles) && Status == STATUS_NO_MATCH; ++i)
     {
-        case PCI_VEN_ATI:
-            return AtiGetControllerProperties(Controller);
-
-        case PCI_VEN_AMD:
-        case PCI_VEN_NVIDIA:
-            return AmdGetControllerProperties(Controller);
-
-        case PCI_VEN_CMD:
-            Status = CmdGetControllerProperties(Controller);
-            if (Status == STATUS_NO_MATCH)
-                Status = Sil680GetControllerProperties(Controller);
-            return Status;
-
-        case PCI_VEN_INTEL:
-            return IntelGetControllerProperties(Controller);
-
-        case PCI_VEN_PC_TECH:
-            return PcTechGetControllerProperties(Controller);
-
-        case PCI_VEN_SERVERWORKS:
-            Status = SvwPataGetControllerProperties(Controller);
-            if (Status == STATUS_NO_MATCH)
-                Status = SvwSataGetControllerProperties(Controller);
-            return Status;
-
-        case PCI_VEN_TOSHIBA:
-            return ToshibaGetControllerProperties(Controller);
-
-        case PCI_VEN_VIA:
-            return ViaGetControllerProperties(Controller);
-
-        default:
-            return STATUS_NO_MATCH;
+        if (PciIdeChipFiles[i].VendorID == Controller->Pci.VendorID)
+            Status = PciIdeChipFiles[i].Probe(Controller);
     }
+
+    return Status;
 }
 
 /* Any other IDE controller works with the registers all of them have, and with 16-bit data transfers */
 static
 CODE_SEG("PAGE")
 NTSTATUS
-PciIdeMatchClass(
+PciIdeProbeClass(
     _Inout_ PATA_CONTROLLER Controller)
 {
-    PCHANNEL_DATA_PATA ChanData;
     NTSTATUS Status;
     ULONG i;
 
@@ -254,21 +262,15 @@ PciIdeMatchClass(
     }
 
     Status = PciIdeCreateChannelData(Controller, 0);
-    if (!NT_SUCCESS(Status))
-        return Status;
+    for (i = 0; NT_SUCCESS(Status) && i < Controller->MaxChannels; ++i)
+        ((PCHANNEL_DATA_PATA)Controller->Channels[i])->ChanInfo &= ~CHANNEL_FLAG_IO32;
 
-    for (i = 0; i < Controller->MaxChannels; ++i)
-    {
-        ChanData = Controller->Channels[i];
-        ChanData->ChanInfo &= ~CHANNEL_FLAG_IO32;
-    }
-
-    return STATUS_SUCCESS;
+    return Status;
 }
 
 CODE_SEG("PAGE")
 NTSTATUS
-PciIdeGetControllerProperties(
+PciIdeProbeController(
     _Inout_ PATA_CONTROLLER Controller)
 {
     const UCHAR NativeMode = PCIIDE_PROGIF_PRIMARY_CHANNEL_NATIVE_MODE | PCIIDE_PROGIF_SECONDARY_CHANNEL_NATIVE_MODE;
@@ -278,9 +280,9 @@ PciIdeGetControllerProperties(
 
     Controller->MaxChannels = MAX_IDE_CHANNEL;
 
-    Status = PciIdeMatchChip(Controller);
+    Status = PciIdeProbeChip(Controller);
     if (Status == STATUS_NO_MATCH)
-        Status = PciIdeMatchClass(Controller);
+        Status = PciIdeProbeClass(Controller);
     if (!NT_SUCCESS(Status))
         return Status;
 
@@ -297,13 +299,12 @@ PciIdeGetControllerProperties(
 
     PciIdeStartBusMaster(Controller);
 
-    /* The bus master of a simplex controller works for one channel at a time */
     if (Controller->Flags & CTRL_FLAG_IS_SIMPLEX)
     {
-        Controller->HwSyncObject = IoCreateController(0);
-        if (!Controller->HwSyncObject)
-            return STATUS_INSUFFICIENT_RESOURCES;
+        Controller->SimplexObject = IoCreateController(0);
+        if (!Controller->SimplexObject)
+            Status = STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    return STATUS_SUCCESS;
+    return Status;
 }

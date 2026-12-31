@@ -15,14 +15,16 @@ VOID
 PciIdeXFreeDma(
     _In_ PCHANNEL_DATA_COMMON ChanData)
 {
+    PDMA_ADAPTER DmaAdapter = ChanData->DmaAdapter;
+
     PAGED_CODE();
 
-    if (!ChanData->DmaAdapter)
-        return;
-
-    ChanData->FreeMemory(ChanData);
-    ChanData->DmaAdapter->DmaOperations->PutDmaAdapter(ChanData->DmaAdapter);
-    ChanData->DmaAdapter = NULL;
+    if (DmaAdapter)
+    {
+        ChanData->FreeMemory(ChanData);
+        ChanData->DmaAdapter = NULL;
+        DmaAdapter->DmaOperations->PutDmaAdapter(DmaAdapter);
+    }
 }
 
 static
@@ -42,7 +44,7 @@ PciIdeXAllocateDma(
     Description.Master = TRUE;
     Description.ScatterGather = TRUE;
     Description.InterfaceType = PCIBus;
-    Description.MaximumLength = ChanData->MaximumTransferLength;
+    Description.MaximumLength = ChanData->StartedLength;
     if (ChanData->ChanInfo & CHANNEL_FLAG_64_BIT_DMA)
         Description.Dma64BitAddresses = TRUE;
     else
@@ -62,8 +64,7 @@ PciIdeXAllocateDma(
     }
 
     /* The adapter can have fewer map registers than the longest transfer has pages */
-    ChanData->Current.MaximumTransferLength = min(ChanData->Current.MaximumTransferLength,
-                                                  ChanData->MaximumPhysicalPages << PAGE_SHIFT);
+    ChanData->StartedLength = min(ChanData->StartedLength, ChanData->MaximumPhysicalPages << PAGE_SHIFT);
     return STATUS_SUCCESS;
 }
 
@@ -83,7 +84,7 @@ PciIdeXStopChannel(
         return;
 
     if (!(ChanData->Controller->Flags & CTRL_FLAG_IS_AHCI))
-        PciIdeFreeResources(ChanData);
+        PataReleaseChannel((PCHANNEL_DATA_PATA)ChanData);
 
     PciIdeXFreeDma(ChanData);
 }
@@ -109,7 +110,7 @@ PciIdeXAssignIdeRegisters(
 
     /* Only the first answer has the timings of the firmware, a later one those the driver has set */
     if (!(ChanData->ChanInfo & CHANNEL_FLAG_HAS_ACPI_GTM) &&
-        AtaAcpiGetTimingMode(PdoExt->Common.Self, &ChanData->CurrentTimingMode))
+        AtaAcpiGetTimingMode(PdoExt->Common.Self, &ChanData->FirmwareTimings))
     {
         ChanData->ChanInfo |= CHANNEL_FLAG_HAS_ACPI_GTM;
     }
@@ -137,11 +138,8 @@ PciIdeXTakeResources(
             return Status;
     }
 
-    if ((ChanData->Current.TransferModeSupported & ~PIO_ALL) &&
-        !NT_SUCCESS(PciIdeXAllocateDma(PdoExt->Common.FdoExt, ChanData)))
-    {
-        ChanData->Current.TransferModeSupported &= PIO_ALL;
-    }
+    if ((ChanData->StartedModes & ~PIO_ALL) && !NT_SUCCESS(PciIdeXAllocateDma(PdoExt->Common.FdoExt, ChanData)))
+        ChanData->StartedModes &= PIO_ALL;
 
     if (!ChanData->DmaAdapter)
     {
@@ -149,10 +147,10 @@ PciIdeXTakeResources(
         if (ChanData->ChanInfo & CHANNEL_FLAG_PIO_VIA_DMA)
             return STATUS_INSUFFICIENT_RESOURCES;
 
-        ChanData->MaximumPhysicalPages = BYTES_TO_PAGES(ChanData->Current.MaximumTransferLength);
+        ChanData->MaximumPhysicalPages = BYTES_TO_PAGES(ChanData->StartedLength);
     }
 
-    return IsIde ? PciIdeConnectInterrupt(ChanData) : STATUS_SUCCESS;
+    return IsIde ? PataConnectInterrupt((PCHANNEL_DATA_PATA)ChanData) : STATUS_SUCCESS;
 }
 
 static
@@ -174,10 +172,10 @@ PciIdeXStartChannel(
     if (ChanData->InterruptObject || ChanData->DmaAdapter)
         return STATUS_SUCCESS;
 
-    if (ChanData->MaximumTransferLength == 0)
-        ChanData->MaximumTransferLength = ATA_MAX_TRANSFER_LENGTH;
-    ChanData->Current.MaximumTransferLength = ChanData->MaximumTransferLength;
-    ChanData->Current.TransferModeSupported = ChanData->TransferModeSupported;
+    ChanData->StartedModes = ChanData->TransferModeSupported;
+    ChanData->StartedLength = ChanData->MaximumTransferLength;
+    if (!ChanData->StartedLength)
+        ChanData->StartedLength = ATA_MAX_TRANSFER_LENGTH;
 
     Status = PciIdeXTakeResources(PdoExt, ResourcesTranslated);
     if (!NT_SUCCESS(Status))
@@ -186,45 +184,24 @@ PciIdeXStartChannel(
     return Status;
 }
 
-/*
- * The caller holds the remove lock with the IRP as its tag, or with NULL if the controller takes its channels along.
- * A device that its controller still reports stays, and can be started again.
- */
 CODE_SEG("PAGE")
-NTSTATUS
-PciIdeXPdoRemoveDevice(
-    _In_ PPDO_DEVICE_EXTENSION PdoExtension,
-    _In_ PIRP Irp,
-    _In_ BOOLEAN FinalRemove)
+VOID
+PciIdeXDeleteChannel(
+    _In_ PPDO_DEVICE_EXTENSION PdoExt,
+    _In_opt_ PVOID LockTag)
 {
-    PFDO_DEVICE_EXTENSION FdoExt = PdoExtension->Common.FdoExt;
-    const BOOLEAN IsMissing = FinalRemove && (PdoExtension->Flags & PDO_FLAG_REPORTED_MISSING);
+    PFDO_DEVICE_EXTENSION FdoExt = PdoExt->Common.FdoExt;
 
     PAGED_CODE();
 
-    PciIdeXStopChannel(PdoExtension);
+    PciIdeXStopChannel(PdoExt);
+    IoReleaseRemoveLockAndWait(&PdoExt->Common.RemoveLock, LockTag);
 
-    if (IsMissing)
-    {
-        IoReleaseRemoveLockAndWait(&PdoExtension->Common.RemoveLock, Irp);
+    ExAcquireFastMutex(&FdoExt->PdoListSyncMutex);
+    RemoveEntryList(&PdoExt->Link);
+    ExReleaseFastMutex(&FdoExt->PdoListSyncMutex);
 
-        ExAcquireFastMutex(&FdoExt->PdoListSyncMutex);
-        RemoveEntryList(&PdoExtension->ListEntry);
-        ExReleaseFastMutex(&FdoExt->PdoListSyncMutex);
-
-        IoDeleteDevice(PdoExtension->Common.Self);
-    }
-
-    if (Irp)
-    {
-        Irp->IoStatus.Status = STATUS_SUCCESS;
-        IoCompleteRequest(Irp, IO_NO_INCREMENT);
-    }
-
-    if (!IsMissing)
-        IoReleaseRemoveLock(&PdoExtension->Common.RemoveLock, Irp);
-
-    return STATUS_SUCCESS;
+    IoDeleteDevice(PdoExt->Common.Self);
 }
 
 /* PNP REQUESTS ***************************************************************/
@@ -286,10 +263,11 @@ PciIdeXQueryCapabilities(
     return STATUS_SUCCESS;
 }
 
+/* Called with the remove lock held */
 static
 CODE_SEG("PAGE")
 NTSTATUS
-PciIdeXDispatchChannelPnp(
+PciIdeXChannelPnp(
     _In_ PPDO_DEVICE_EXTENSION PdoExt,
     _Inout_ PIRP Irp)
 {
@@ -298,28 +276,29 @@ PciIdeXDispatchChannelPnp(
 
     PAGED_CODE();
 
-    Status = IoAcquireRemoveLock(&PdoExt->Common.RemoveLock, Irp);
-    if (!NT_SUCCESS(Status))
-    {
-        Irp->IoStatus.Status = Status;
-        IoCompleteRequest(Irp, IO_NO_INCREMENT);
-        return Status;
-    }
-
     switch (IoStack->MinorFunction)
     {
         case IRP_MN_START_DEVICE:
             Status = PciIdeXStartChannel(PdoExt, IoStack->Parameters.StartDevice.AllocatedResourcesTranslated);
             break;
 
-        case IRP_MN_STOP_DEVICE:
+        /* A device that its controller still reports outlives its remove, and can be started again */
+        case IRP_MN_REMOVE_DEVICE:
+            if (PdoExt->IsReportedGone)
+            {
+                PciIdeXDeleteChannel(PdoExt, Irp);
+                return PciIdeXCompleteIrp(Irp, STATUS_SUCCESS);
+            }
+
             PciIdeXStopChannel(PdoExt);
             Status = STATUS_SUCCESS;
             break;
 
-        case IRP_MN_REMOVE_DEVICE:
+        case IRP_MN_STOP_DEVICE:
         case IRP_MN_SURPRISE_REMOVAL:
-            return PciIdeXPdoRemoveDevice(PdoExt, Irp, IoStack->MinorFunction == IRP_MN_REMOVE_DEVICE);
+            PciIdeXStopChannel(PdoExt);
+            Status = STATUS_SUCCESS;
+            break;
 
         case IRP_MN_QUERY_STOP_DEVICE:
         case IRP_MN_QUERY_REMOVE_DEVICE:
@@ -376,8 +355,7 @@ PciIdeXDispatchChannelPnp(
             break;
     }
 
-    Irp->IoStatus.Status = Status;
-    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    PciIdeXCompleteIrp(Irp, Status);
 
     IoReleaseRemoveLock(&PdoExt->Common.RemoveLock, Irp);
     return Status;
@@ -387,13 +365,20 @@ CODE_SEG("PAGE")
 NTSTATUS
 NTAPI
 PciIdeXDispatchPnp(
-    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PDEVICE_OBJECT Device,
     _Inout_ PIRP Irp)
 {
+    PCOMMON_DEVICE_EXTENSION DeviceExtension = Device->DeviceExtension;
+    NTSTATUS Status;
+
     PAGED_CODE();
 
-    if (IS_FDO(DeviceObject->DeviceExtension))
-        return PciIdeXFdoDispatchPnp(DeviceObject->DeviceExtension, Irp);
+    Status = IoAcquireRemoveLock(&DeviceExtension->RemoveLock, Irp);
+    if (!NT_SUCCESS(Status))
+        return PciIdeXCompleteIrp(Irp, Status);
 
-    return PciIdeXDispatchChannelPnp(DeviceObject->DeviceExtension, Irp);
+    if (IS_FDO(DeviceExtension))
+        return PciIdeXControllerPnp((PFDO_DEVICE_EXTENSION)DeviceExtension, Irp);
+
+    return PciIdeXChannelPnp((PPDO_DEVICE_EXTENSION)DeviceExtension, Irp);
 }

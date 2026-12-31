@@ -13,24 +13,25 @@ CODE_SEG("PAGE")
 VOID
 PciIdeInitTaskFileIoResources(
     _In_ PCHANNEL_DATA_PATA ChanData,
-    _In_ ULONG_PTR CommandPortBase,
-    _In_ ULONG_PTR ControlPortBase,
-    _In_ ULONG CommandBlockSpare)
+    _In_ ULONG_PTR TaskFile,
+    _In_ ULONG_PTR Control,
+    _In_ ULONG Stride)
 {
-    const ULONG_PTR Spare = CommandBlockSpare;
-    PIDE_REGISTERS Registers = &ChanData->Regs;
+    PUCHAR Register = (PUCHAR)TaskFile;
 
     PAGED_CODE();
 
-    Registers->Data = (PVOID)CommandPortBase;
-    Registers->Error = (PVOID)(CommandPortBase + Spare);
-    Registers->SectorCount = (PVOID)(CommandPortBase + 2 * Spare);
-    Registers->LbaLow = (PVOID)(CommandPortBase + 3 * Spare);
-    Registers->LbaMid = (PVOID)(CommandPortBase + 4 * Spare);
-    Registers->LbaHigh = (PVOID)(CommandPortBase + 5 * Spare);
-    Registers->Device = (PVOID)(CommandPortBase + 6 * Spare);
-    Registers->Status = (PVOID)(CommandPortBase + 7 * Spare);
-    Registers->Control = (PVOID)ControlPortBase;
+    /* The order of the ATA task file */
+    ChanData->Regs.Data = Register;
+    ChanData->Regs.Error = Register += Stride;
+    ChanData->Regs.SectorCount = Register += Stride;
+    ChanData->Regs.LbaLow = Register += Stride;
+    ChanData->Regs.LbaMid = Register += Stride;
+    ChanData->Regs.LbaHigh = Register += Stride;
+    ChanData->Regs.Device = Register += Stride;
+    ChanData->Regs.Status = Register + Stride;
+
+    ChanData->Regs.Control = (PUCHAR)Control;
 }
 
 static
@@ -90,19 +91,19 @@ CODE_SEG("PAGE")
 NTSTATUS
 PataAssignLegacyRegisters(
     _In_ PCHANNEL_DATA_PATA ChanData,
-    _In_opt_ PCM_RESOURCE_LIST ResourcesTranslated)
+    _In_opt_ PCM_RESOURCE_LIST Resources)
 {
     PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor, Command = NULL, Control = NULL, Interrupt = NULL;
-    ULONG i;
+    PCM_PARTIAL_RESOURCE_LIST List;
 
     PAGED_CODE();
 
-    if (!ResourcesTranslated)
+    if (!Resources)
         return STATUS_INSUFFICIENT_RESOURCES;
 
-    for (i = 0; i < ResourcesTranslated->List[0].PartialResourceList.Count; ++i)
+    List = &Resources->List[0].PartialResourceList;
+    for (Descriptor = List->PartialDescriptors; Descriptor < &List->PartialDescriptors[List->Count]; ++Descriptor)
     {
-        Descriptor = &ResourcesTranslated->List[0].PartialResourceList.PartialDescriptors[i];
 
         if (Descriptor->Type == CmResourceTypeInterrupt)
         {
@@ -121,7 +122,7 @@ PataAssignLegacyRegisters(
     if (!Command || !Control || !Interrupt)
         return STATUS_DEVICE_CONFIGURATION_ERROR;
 
-    ChanData->InterruptDesc = *Interrupt;
+    ChanData->Interrupt = *Interrupt;
     PataSetRegisters(ChanData,
                      (PVOID)(ULONG_PTR)Command->u.Port.Start.QuadPart,
                      Command->Type == CmResourceTypeMemory,
@@ -176,7 +177,7 @@ CODE_SEG("PAGE")
 NTSTATUS
 PciIdeParseResources(
     _In_ PCHANNEL_DATA_PATA ChanData,
-    _In_ PCM_RESOURCE_LIST ResourcesTranslated)
+    _In_opt_ PCM_RESOURCE_LIST Resources)
 {
     NTSTATUS Status;
 
@@ -185,7 +186,7 @@ PciIdeParseResources(
     if (ChanData->Controller->Flags & CTRL_FLAG_NATIVE_PCI)
         Status = PataAssignNativeRegisters(ChanData);
     else
-        Status = PataAssignLegacyRegisters(ChanData, ResourcesTranslated);
+        Status = PataAssignLegacyRegisters(ChanData, Resources);
 
     if (NT_SUCCESS(Status))
         PataClaimAddresses(ChanData);
@@ -195,16 +196,34 @@ PciIdeParseResources(
 
 /* INTERRUPT ******************************************************************/
 
-/* Called with the interrupt lock held */
+/* An interrupt from before does not count: the chip, the drive and the bus master forget it */
+static
 VOID
-PataEnableInterrupts(
-    _In_ PVOID ChannelContext,
-    _In_ BOOLEAN Enable)
+PataDropInterrupt(
+    _In_ PCHANNEL_DATA_PATA ChanData)
 {
-    PCHANNEL_DATA_PATA ChanData = ChannelContext;
-    UCHAR Status;
+    PUCHAR BusMasterStatus;
 
-    if (Enable)
+    if (ChanData->CheckInterrupt != NULL)
+        (VOID)ChanData->CheckInterrupt(ChanData);
+    (VOID)ChanData->ReadStatus(ChanData);
+
+    /* A bit that is set is cleared by writing it back */
+    if (ChanData->Regs.Dma != NULL)
+    {
+        BusMasterStatus = ChanData->Regs.Dma + PCIIDE_DMA_STATUS;
+        ATA_WRITE(BusMasterStatus, ATA_READ(BusMasterStatus, ChanData, MRES_DMA), ChanData, MRES_DMA);
+    }
+}
+
+VOID
+PataSwitchInterrupts(
+    _In_ PVOID Context,
+    _In_ BOOLEAN On)
+{
+    PCHANNEL_DATA_PATA ChanData = Context;
+
+    if (On)
     {
         /* Interrupts are on again, so the next polled command has to turn them off */
         ChanData->IsPollingActive = FALSE;
@@ -215,32 +234,22 @@ PataEnableInterrupts(
         ATA_WRITE(ChanData->Regs.Control, IDE_DC_ALWAYS | IDE_DC_DISABLE_INTERRUPTS, ChanData, MRES_CTRL);
     }
 
-    /* An interrupt from before does not count: the chip, the drive and the bus master forget it */
-    if (ChanData->CheckInterrupt)
-        ChanData->CheckInterrupt(ChanData);
-    ChanData->ReadStatus(ChanData);
-
-    if (ChanData->Regs.Dma)
-    {
-        Status = ATA_READ(ChanData->Regs.Dma + PCIIDE_DMA_STATUS, ChanData, MRES_DMA);
-        ATA_WRITE(ChanData->Regs.Dma + PCIIDE_DMA_STATUS, Status, ChanData, MRES_DMA);
-    }
+    PataDropInterrupt(ChanData);
 }
 
 CODE_SEG("PAGE")
 NTSTATUS
-PciIdeConnectInterrupt(
-    _In_ PVOID ChannelContext)
+PataConnectInterrupt(
+    _In_ PCHANNEL_DATA_PATA ChanData)
 {
-    PCHANNEL_DATA_PATA ChanData = ChannelContext;
-    PATA_CONTROLLER Controller = ChanData->Controller;
-    PCM_PARTIAL_RESOURCE_DESCRIPTOR Interrupt;
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR Interrupt = &ChanData->Interrupt;
     PKINTERRUPT InterruptObject;
     NTSTATUS Status;
 
     PAGED_CODE();
 
-    Interrupt = (Controller->Flags & CTRL_FLAG_NATIVE_PCI) ? &Controller->InterruptDesc : &ChanData->InterruptDesc;
+    if (ChanData->Controller->Flags & CTRL_FLAG_NATIVE_PCI)
+        Interrupt = &ChanData->Controller->InterruptDesc;
 
     Status = IoConnectInterrupt(&InterruptObject,
                                 ChanData->Regs.Dma ? PciIdeChannelIsr : PataChannelIsr,
@@ -267,19 +276,18 @@ PciIdeConnectInterrupt(
 /* The next start needs what only the start of the controller sets: the bus master and the DMA capable drives */
 CODE_SEG("PAGE")
 VOID
-PciIdeFreeResources(
-    _In_ PVOID ChannelContext)
+PataReleaseChannel(
+    _In_ PCHANNEL_DATA_PATA ChanData)
 {
-    PCHANNEL_DATA_PATA ChanData = ChannelContext;
+    PKINTERRUPT Interrupt = ChanData->InterruptObject;
 
     PAGED_CODE();
 
-    if (ChanData->InterruptObject)
+    if (Interrupt)
     {
         AtaChanEnableInterruptsSync(ChanData, FALSE);
-
-        IoDisconnectInterrupt(ChanData->InterruptObject);
         ChanData->InterruptObject = NULL;
+        IoDisconnectInterrupt(Interrupt);
     }
 
     PataReleaseAddresses(ChanData);
@@ -287,13 +295,14 @@ PciIdeFreeResources(
 
 CODE_SEG("PAGE")
 NTSTATUS
-PciIdeAttachChannel(
-    _In_ PVOID ChannelContext,
-    _In_ BOOLEAN Attach)
+PataAttachChannel(
+    _In_ PVOID Context,
+    _In_ BOOLEAN IsAttached)
 {
     PAGED_CODE();
 
-    AtaChanEnableInterruptsSync(ChannelContext, Attach);
+    /* Without a port driver nobody handles an interrupt */
+    AtaChanEnableInterruptsSync(Context, IsAttached);
 
     return STATUS_SUCCESS;
 }
@@ -302,17 +311,19 @@ PciIdeAttachChannel(
 
 CODE_SEG("PAGE")
 NTSTATUS
-PciIdeAllocateMemory(
-    _In_ PVOID ChannelContext)
+PataAllocateTable(
+    _In_ PVOID Context)
 {
-    PCHANNEL_DATA_PATA ChanData = ChannelContext;
-    PDMA_ADAPTER DmaAdapter = ChanData->DmaAdapter;
+    PCHANNEL_DATA_PATA ChanData = Context;
     ULONG Length = ChanData->MaximumPhysicalPages * sizeof(*ChanData->PrdTable);
     PHYSICAL_ADDRESS LogicalAddress;
 
     PAGED_CODE();
 
-    ChanData->PrdTable = DmaAdapter->DmaOperations->AllocateCommonBuffer(DmaAdapter, Length, &LogicalAddress, TRUE);
+    ChanData->PrdTable = ChanData->DmaAdapter->DmaOperations->AllocateCommonBuffer(ChanData->DmaAdapter,
+                                                                                   Length,
+                                                                                   &LogicalAddress,
+                                                                                   TRUE);
     if (!ChanData->PrdTable)
         return STATUS_INSUFFICIENT_RESOURCES;
 
@@ -327,11 +338,10 @@ PciIdeAllocateMemory(
 
 CODE_SEG("PAGE")
 VOID
-PciIdeFreeMemory(
-    _In_ PVOID ChannelContext)
+PataFreeTable(
+    _In_ PVOID Context)
 {
-    PCHANNEL_DATA_PATA ChanData = ChannelContext;
-    PDMA_ADAPTER DmaAdapter = ChanData->DmaAdapter;
+    PCHANNEL_DATA_PATA ChanData = Context;
     PHYSICAL_ADDRESS LogicalAddress;
 
     PAGED_CODE();
@@ -340,10 +350,10 @@ PciIdeFreeMemory(
         return;
 
     LogicalAddress.QuadPart = ChanData->PrdTablePhysicalAddress;
-    DmaAdapter->DmaOperations->FreeCommonBuffer(DmaAdapter,
-                                                ChanData->MaximumPhysicalPages * sizeof(*ChanData->PrdTable),
-                                                LogicalAddress,
-                                                ChanData->PrdTable,
-                                                TRUE);
+    ChanData->DmaAdapter->DmaOperations->FreeCommonBuffer(ChanData->DmaAdapter,
+                                                          ChanData->MaximumPhysicalPages * sizeof(*ChanData->PrdTable),
+                                                          LogicalAddress,
+                                                          ChanData->PrdTable,
+                                                          TRUE);
     ChanData->PrdTable = NULL;
 }

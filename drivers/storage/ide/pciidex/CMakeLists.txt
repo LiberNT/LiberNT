@@ -23,6 +23,8 @@ list(APPEND SOURCE
     chipset/via.c
     acpi.c
     ahci.h
+    atachan.h
+    atactrl.h
     chanops.c
     channel.c
     channelid.c

@@ -106,8 +106,6 @@ PciIdeXReadConfiguration(
     Controller->Pci.ProgIf = Header.ProgIf;
     Controller->Pci.SubClass = Header.SubClass;
     Controller->Pci.BaseClass = Header.BaseClass;
-    Controller->Pci.CacheLineSize = Header.CacheLineSize;
-    Controller->Pci.SubVendorID = Header.u.type0.SubVendorID;
     Controller->Pci.SubSystemID = Header.u.type0.SubSystemID;
 
     if (!ResourcesTranslated)
@@ -127,32 +125,29 @@ CODE_SEG("PAGE")
 PVOID
 AtaCtrlPciMapBar(
     _In_ PATA_CONTROLLER Controller,
-    _In_range_(0, PCI_TYPE0_ADDRESSES) ULONG Index,
-    _In_ ULONG MinimumIoLength)
+    _In_range_(<, PCI_TYPE0_ADDRESSES) ULONG Bar,
+    _In_ ULONG MinimumLength)
 {
     PHYSICAL_ADDRESS Address;
     PVOID Mapping;
 
     PAGED_CODE();
 
-    if (!(Controller->AccessRange[Index].Flags & RANGE_IS_VALID) ||
-        Controller->AccessRange[Index].Length < MinimumIoLength)
-    {
+    if (!(Controller->AccessRange[Bar].Flags & RANGE_IS_VALID) || Controller->AccessRange[Bar].Length < MinimumLength)
         return NULL;
-    }
 
-    if ((Controller->AccessRange[Index].Flags & (RANGE_IS_MEMORY | RANGE_IS_MAPPED)) == RANGE_IS_MEMORY)
+    if ((Controller->AccessRange[Bar].Flags & (RANGE_IS_MEMORY | RANGE_IS_MAPPED)) == RANGE_IS_MEMORY)
     {
-        Address.QuadPart = (ULONG_PTR)Controller->AccessRange[Index].IoBase;
-        Mapping = MmMapIoSpace(Address, Controller->AccessRange[Index].Length, MmNonCached);
+        Address.QuadPart = (ULONG_PTR)Controller->AccessRange[Bar].IoBase;
+        Mapping = MmMapIoSpace(Address, Controller->AccessRange[Bar].Length, MmNonCached);
         if (!Mapping)
             return NULL;
 
-        Controller->AccessRange[Index].IoBase = Mapping;
-        Controller->AccessRange[Index].Flags |= RANGE_IS_MAPPED;
+        Controller->AccessRange[Bar].IoBase = Mapping;
+        Controller->AccessRange[Bar].Flags |= RANGE_IS_MAPPED;
     }
 
-    return Controller->AccessRange[Index].IoBase;
+    return Controller->AccessRange[Bar].IoBase;
 }
 
 CODE_SEG("PAGE")
