@@ -5,9 +5,6 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <ntdef.h>
-#undef DECLSPEC_IMPORT
-#define DECLSPEC_IMPORT
 #include <ntifs.h>
 
 #define CsqOwner(Irp) ((Irp)->Tail.Overlay.DriverContext[3])
@@ -39,16 +36,15 @@ static
 VOID
 NTAPI
 CsqCancelRoutine(
-    _Inout_ PDEVICE_OBJECT DeviceObject,
-    _Inout_ _IRQL_uses_cancel_ PIRP Irp)
+    _In_ PDEVICE_OBJECT Device,
+    _Inout_ PIRP Irp)
 {
-    PIO_CSQ Csq;
+    PIO_CSQ Csq = CsqOwner(Irp);
     KIRQL Irql;
 
-    UNREFERENCED_PARAMETER(DeviceObject);
+    UNREFERENCED_PARAMETER(Device);
     IoReleaseCancelSpinLock(Irp->CancelIrql);
 
-    Csq = CsqOwner(Irp);
     if (Csq->Type == IO_TYPE_CSQ_IRP_CONTEXT)
         Csq = ((PIO_CSQ_IRP_CONTEXT)Csq)->Csq;
     ASSERT(Csq->Type == IO_TYPE_CSQ || Csq->Type == IO_TYPE_CSQ_EX);
@@ -126,9 +122,7 @@ IoCsqInsertIrpEx(
     CsqOwner(Irp) = Csq;
     if (Context != NULL)
     {
-        Context->Type = IO_TYPE_CSQ_IRP_CONTEXT;
-        Context->Irp = Irp;
-        Context->Csq = Csq;
+        *Context = (IO_CSQ_IRP_CONTEXT){ IO_TYPE_CSQ_IRP_CONTEXT, Irp, Csq };
         CsqOwner(Irp) = Context;
     }
 
