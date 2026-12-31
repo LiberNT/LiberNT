@@ -26,6 +26,7 @@ list(APPEND SOURCE
     ControlPanelItem.cpp
     CShellDesktop.cpp
     DesktopWallpaper.cpp
+    DefaultContextMenu.cpp
     DesktopBackgroundMenu.cpp
     CShellDispatch.cpp
     CShellLink.cpp

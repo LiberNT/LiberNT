@@ -16,6 +16,13 @@ host_c_test(NAME shell32.background_icons SOURCE t_background_icons.cpp
     INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/submodules/host-tests/explorer/include ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/atl ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/shell32
     DEFINES _ATL_NO_EXCEPTIONS UNICODE _UNICODE)
 
+host_c_test(NAME shell32.default_context_menu SOURCE t_default_context_menu.cpp
+    SOURCES ../shelllink/guids.c ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/uuid/undoc.c
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/submodules/host-tests/explorer/include ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/atl
+             ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/shell32 ${LIBERNT_HOST_SOURCE_ROOT}/base/shell/shellframe
+    DEFINES _ATL_NO_EXCEPTIONS UNICODE _UNICODE _WINSOCKAPI_ _WINSOCK2API_
+    OPTIONS -fsanitize=address -fno-omit-frame-pointer LIBS -fsanitize=address)
+
 host_c_test(NAME shell32.change_ticket SOURCE t_change_ticket.cpp COMPONENT shell32
     INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/submodules/host-tests/explorer/include ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/atl
     DEFINES _ATL_NO_EXCEPTIONS UNICODE _UNICODE OPTIONS -fno-access-control)
