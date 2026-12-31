@@ -796,9 +796,6 @@ static HRESULT get_local_server(REFCLSID rclsid, struct server_launch *launch, P
         {
             start = TRUE;
             if (launch->taken) ResetEvent(launch->taken);
-            /* The previous launcher may have finished since the last look */
-            if (SUCCEEDED(hr = rpcss_get_class_object(rclsid, objref)))
-                break;
         }
         else if (launch->launcher && server_was_taken(launch))
             start = TRUE;
@@ -809,6 +806,9 @@ static HRESULT get_local_server(REFCLSID rclsid, struct server_launch *launch, P
         if (start)
         {
             start = FALSE;
+            /* The class may have come since the last look, from the previous launcher too */
+            if (SUCCEEDED(hr = rpcss_get_class_object(rclsid, objref)))
+                break;
             started = TRUE;
             if (process) CloseHandle(process);
             process = NULL;

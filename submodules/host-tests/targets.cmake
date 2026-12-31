@@ -83,6 +83,10 @@ if(TARGET dnsapi_dnsrslvr_c_header)
     add_dependencies(host_tests_build dnsapi_dnsrslvr_c_header)
 endif()
 
+if(TARGET combase_comlaunch_c_header)
+    add_dependencies(host_tests_build combase_idlheader combase_comlaunch_c_header)
+endif()
+
 if(TARGET lsasrv_lsa_s_header)
     add_dependencies(host_tests_build lsasrv_lsa_s_header)
 endif()
