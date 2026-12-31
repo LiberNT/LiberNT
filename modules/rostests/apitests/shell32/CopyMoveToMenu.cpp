@@ -206,7 +206,7 @@ static void TestInitialize(UINT Command)
     static const PCWSTR Names[] = { L"a.txt", L"b.txt" };
     static const ITEMIDLIST Desktop = {};
     CComHeapPtr<ITEMIDLIST> Folder;
-    CComPtr<IDataObject> Files, Top;
+    CComPtr<IDataObject> Files, Nothing, Top;
     CComPtr<IObjectWithSite> Site;
     CComPtr<IShellExtInit> Init;
     CComPtr<IContextMenu> Menu;
@@ -224,7 +224,13 @@ static void TestInitialize(UINT Command)
     ok_hr(Init->Initialize(NULL, Files, NULL), S_OK);
     ok_hr(Init->Initialize(Folder, Files, NULL), S_OK);
     ok_hr(Init->Initialize(NULL, Files, HKEY_CLASSES_ROOT), S_OK);
-    /* TODO: an object without any item, for which SHCreateDataObject crashes */
+    if (SUCCEEDED(SHCreateDataObject(Folder, 0, NULL, NULL, IID_IDataObject, (void **)&Nothing)))
+    {
+        HRESULT hr = Init->Initialize(NULL, Nothing, NULL);
+
+        ok(FAILED(hr), "result %lx\n", hr);
+        ok_hr(Init->Initialize(Folder, Nothing, NULL), S_OK);
+    }
     /* The desktop is in no folder */
     if (SUCCEEDED(SHCreateDataObject(NULL, 1, &Child, NULL, IID_IDataObject, (void **)&Top)))
     {
