@@ -3,18 +3,7 @@
 # PURPOSE:     Exercise Windows ARM AES dispatch with production AES code
 # COPYRIGHT:   Copyright 2026 LiberNT contributors
 
-add_executable(mbedtls_aes_dispatch
-    aes-dispatch.c
-    ${LIBERNT_HOST_SOURCE_ROOT}/dll/3rdparty/mbedtls/aes.c
-    ${LIBERNT_HOST_SOURCE_ROOT}/dll/3rdparty/mbedtls/platform_util.c)
-target_include_directories(mbedtls_aes_dispatch PRIVATE
-    include
-    ${LIBERNT_HOST_SOURCE_ROOT}/dll/3rdparty/mbedtls
-    ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/libernt/libs)
-target_compile_definitions(mbedtls_aes_dispatch PRIVATE
-    _WIN32 MBEDTLS_CONFIG_FILE="aes-test-config.h")
-target_compile_options(mbedtls_aes_dispatch PRIVATE
-    -U__linux__ -Wall -Wextra -Werror)
-target_compile_features(mbedtls_aes_dispatch PRIVATE c_std_11)
-add_test(NAME mbedtls.aes_dispatch COMMAND mbedtls_aes_dispatch)
-set_tests_properties(mbedtls.aes_dispatch PROPERTIES TIMEOUT 10)
+set(MBEDTLS ${LIBERNT_HOST_SOURCE_ROOT}/dll/3rdparty/mbedtls)
+host_c_test(NAME mbedtls.aes_dispatch SOURCE aes-dispatch.c SOURCES ${MBEDTLS}/aes.c ${MBEDTLS}/platform_util.c
+    INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${MBEDTLS} ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/libernt/libs
+    DEFINES MBEDTLS_CONFIG_FILE="aes-test-config.h" OPTIONS -U__linux__ TIMEOUT 10)

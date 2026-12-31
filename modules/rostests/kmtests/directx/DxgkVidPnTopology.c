@@ -111,6 +111,24 @@ static VOID TestCapacity(VOID)
     { NTSTATUS Observed = DxgkVidPnCoreAddPath(&Topology, 0, 999); ok_eq_hex(Observed, STATUS_INSUFFICIENT_RESOURCES); }
 }
 
+static VOID TestOrientation(VOID)
+{
+    D3DKMDT_VIDPN_PRESENT_PATH_ROTATION_SUPPORT Support;
+
+    ok_eq_ulong(DxgkVidPnCoreOrientation(D3DKMDT_VPPR_IDENTITY), 0UL);
+    ok_eq_ulong(DxgkVidPnCoreOrientation(D3DKMDT_VPPR_ROTATE90), 1UL);
+    ok_eq_ulong(DxgkVidPnCoreOrientation(D3DKMDT_VPPR_ROTATE180), 2UL);
+    ok_eq_ulong(DxgkVidPnCoreOrientation(D3DKMDT_VPPR_ROTATE270), 3UL);
+    ok_eq_ulong(DxgkVidPnCoreOrientation(D3DKMDT_VPPR_UNPINNED), 0UL);
+    ok_eq_ulong(DxgkVidPnCoreOrientation(D3DKMDT_VPPR_NOTSPECIFIED), 0UL);
+    RtlZeroMemory(&Support, sizeof(Support));
+    Support.Rotate270 = 1;
+    ok_bool_false(DxgkVidPnCoreRotationSupported(Support, D3DKMDT_VPPR_ROTATE90), "only 270 degrees are supported");
+    ok_bool_false(DxgkVidPnCoreRotationSupported(Support, D3DKMDT_VPPR_ROTATE180), "only 270 degrees are supported");
+    ok_bool_true(DxgkVidPnCoreRotationSupported(Support, D3DKMDT_VPPR_ROTATE270), "270 degrees are supported");
+    ok_bool_true(DxgkVidPnCoreRotationSupported(Support, D3DKMDT_VPPR_IDENTITY), "a path that rotates also goes back");
+}
+
 static VOID TestSelectRotation(VOID)
 {
     D3DKMDT_VIDPN_PRESENT_PATH_ROTATION_SUPPORT Support;
@@ -140,6 +158,7 @@ START_TEST(DxgkVidPnTopology)
     TestValidation();
     TestCapacity();
     TestSelectRotation();
+    TestOrientation();
 }
 
 /* EOF */

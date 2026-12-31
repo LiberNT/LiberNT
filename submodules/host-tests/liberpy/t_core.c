@@ -27,11 +27,27 @@ VOID WINAPI DeleteCriticalSection(LPCRITICAL_SECTION Lock) { (void)Lock; }
 VOID WINAPI EnterCriticalSection(LPCRITICAL_SECTION Lock) { (void)Lock; }
 VOID WINAPI LeaveCriticalSection(LPCRITICAL_SECTION Lock) { (void)Lock; }
 DWORD WINAPI GetLastError(VOID) { return ERROR_FILE_NOT_FOUND; }
+HANDLE WINAPI GetCurrentProcess(VOID) { return (HANDLE)(ULONG_PTR)-1; }
+BOOL WINAPI IsWow64Process(HANDLE Process, PBOOL Wow64)
+{
+    (void)Process;
+    if (!Wow64)
+        return FALSE;
+    *Wow64 = FALSE;
+    return TRUE;
+}
 UINT WINAPI GetSystemDirectoryW(LPWSTR Path, UINT Size)
 {
     if (Size < 4)
         return 0;
     wcscpy(Path, L"sys");
+    return 3;
+}
+UINT WINAPI GetSystemWindowsDirectoryW(LPWSTR Path, UINT Size)
+{
+    if (Size < 4)
+        return 0;
+    wcscpy(Path, L"win");
     return 3;
 }
 HANDLE WINAPI CreateFileW(LPCWSTR Name, DWORD Access, DWORD Share, LPSECURITY_ATTRIBUTES Attr,
@@ -296,11 +312,32 @@ static VOID TestMockCore(VOID)
     CHECK(!LiberPyCoreTestKey(&Core, &ev));
     CHECK(Core.bChineseMode);
 
-    /* Close cancels active composition */
+    /* Close cancels active composition while preserving bChineseMode */
     TypeWord(&Core, "NI");
     LiberPyCoreSetOpen(&Core, FALSE, &res);
-    CHECK(!Core.bOpen && !Core.bComposing && (res.uActions & LIBERPY_ACTION_CANCEL_COMP));
+    CHECK(!Core.bOpen && Core.bChineseMode && !Core.bComposing && (res.uActions & LIBERPY_ACTION_CANCEL_COMP));
     CHECK(!LiberPyCoreTestKey(&Core, &ev));
+
+    /* SetChineseMode while closed keeps bOpen == FALSE */
+    LiberPyCoreSetChineseMode(&Core, FALSE, TRUE, &res);
+    CHECK(!Core.bOpen && !Core.bChineseMode && (res.uActions & LIBERPY_ACTION_MODE_CHANGED));
+    /* Idempotent SetChineseMode is a no-op */
+    LiberPyCoreSetChineseMode(&Core, FALSE, TRUE, &res);
+    CHECK(!Core.bOpen && !Core.bChineseMode && res.uActions == LIBERPY_ACTION_NONE);
+
+    /* Reopen preserves bChineseMode == FALSE */
+    LiberPyCoreSetOpen(&Core, TRUE, &res);
+    CHECK(Core.bOpen && !Core.bChineseMode && (res.uActions & LIBERPY_ACTION_MODE_CHANGED));
+    ev = MakeKey('N', FALSE, FALSE, FALSE, FALSE, FALSE);
+    CHECK(!LiberPyCoreTestKey(&Core, &ev));
+
+    /* SetChineseMode(TRUE) while open re-enables Chinese input; switching to FALSE mid-composition commits raw */
+    LiberPyCoreSetChineseMode(&Core, TRUE, TRUE, &res);
+    CHECK(Core.bOpen && Core.bChineseMode && (res.uActions & LIBERPY_ACTION_MODE_CHANGED));
+    TypeWord(&Core, "NI");
+    LiberPyCoreSetChineseMode(&Core, FALSE, TRUE, &res);
+    CHECK(Core.bOpen && !Core.bChineseMode && !Core.bComposing);
+    CHECK(!wcscmp(res.szCommit, L"ni") && (res.uActions & LIBERPY_ACTION_COMMIT_TEXT) && (res.uActions & LIBERPY_ACTION_MODE_CHANGED));
 }
 
 static VOID TestBuiltinRealDict(VOID)

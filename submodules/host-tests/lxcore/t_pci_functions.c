@@ -5,38 +5,15 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <ntifs.h>
+#include "subsystems/linux/lxcore/sysdev.c"
 #include <hostrt.h>
 
-#define LX_TAG 'xcxL'
-#define LX_SYSDEV_MAX_PCI_FUNCTIONS 256
-#define LX_SYSDEV_PCI_LOCATION(Bus, Device, Function) (((Bus) << 8) | ((Device) << 3) | (Function))
-
-typedef struct _LX_SYSDEV_PCI_FUNCTIONS
-{
-    ULONG Count;
-    ULONG Location[LX_SYSDEV_MAX_PCI_FUNCTIONS];
-} LX_SYSDEV_PCI_FUNCTIONS, *PLX_SYSDEV_PCI_FUNCTIONS;
+POBJECT_TYPE IoDriverObjectType;
 
 static DRIVER_OBJECT Driver;
 static DEVICE_OBJECT Functions[400];
 static const ULONG *Totals;
 static ULONG Calls;
-static PVOID Paged;
-
-PVOID
-LxAllocPaged(SIZE_T Size)
-{
-    Paged = ExAllocatePoolZero(PagedPool, Size, LX_TAG);
-    return Paged;
-}
-
-VOID
-LxFreePaged(PVOID Buffer)
-{
-    ExFreePoolWithTag(Buffer, LX_TAG);
-    Paged = NULL;
-}
 
 /* The devices are listed under a spin lock */
 NTSTATUS NTAPI
@@ -44,8 +21,7 @@ IoEnumerateDeviceObjectList(PDRIVER_OBJECT Owner, PDEVICE_OBJECT *List, ULONG By
 {
     ULONG Index;
 
-    HOST_CHECK(Owner == &Driver);
-    HOST_CHECK(List != Paged);
+    HOST_CHECK(Owner == &Driver && !(HostPoolLastType & PagedPool));
     *Count = Totals[Calls++];
     for (Index = 0; Index < *Count && Index < Bytes / sizeof(*List); Index++)
     {
@@ -55,28 +31,25 @@ IoEnumerateDeviceObjectList(PDRIVER_OBJECT Owner, PDEVICE_OBJECT *List, ULONG By
     return Index == *Count ? STATUS_SUCCESS : STATUS_BUFFER_TOO_SMALL;
 }
 
-static NTSTATUS
-FindDriver(PVOID *Object)
+NTSTATUS NTAPI
+ObReferenceObjectByName(PUNICODE_STRING Name, ULONG Attributes, PACCESS_STATE State, ACCESS_MASK Access, POBJECT_TYPE Type,
+                        KPROCESSOR_MODE Mode, PVOID Context, PVOID *Object)
 {
     *Object = &Driver;
     ObReferenceObject(&Driver);
     return STATUS_SUCCESS;
 }
 
-static NTSTATUS
-ReadProperty(PDEVICE_OBJECT Device, DEVICE_REGISTRY_PROPERTY Property, PULONG Value, PULONG Length)
+NTSTATUS NTAPI
+IoGetDeviceProperty(PDEVICE_OBJECT Device, DEVICE_REGISTRY_PROPERTY Property, ULONG Size, PVOID Value, PULONG Length)
 {
     ULONG Index = (ULONG)(Device - Functions);
 
-    *Value = Property == DevicePropertyBusNumber ? Index >> 5 : (Index & 31) << 16;
-    *Length = sizeof(*Value);
+    HOST_CHECK(Size == sizeof(ULONG));
+    *(PULONG)Value = Property == DevicePropertyBusNumber ? Index >> 5 : (Index & 31) << 16;
+    *Length = sizeof(ULONG);
     return STATUS_SUCCESS;
 }
-
-#define IoDriverObjectType NULL
-#define ObReferenceObjectByName(Name, Attributes, State, Access, Type, Mode, Context, Object) FindDriver(Object)
-#define IoGetDeviceProperty(Device, Property, Size, Value, Length) ReadProperty(Device, Property, Value, Length)
-#include "pci_functions.inc"
 
 static VOID
 Collect(const ULONG *Sizes, ULONG Expected, ULONG Found)

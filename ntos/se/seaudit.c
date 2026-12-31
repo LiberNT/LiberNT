@@ -435,9 +435,7 @@ SeLocateProcessImageName(
 
     if (Settled == NULL)
     {
-        if (Process->SectionObject == NULL) return STATUS_UNSUCCESSFUL;
-
-        FileObject = MmGetFileObjectForSection(Process->SectionObject);
+        FileObject = Process->ImageFilePointer;
         if (FileObject == NULL) return STATUS_UNSUCCESSFUL;
 
         return SeInitializeProcessAuditName(FileObject,

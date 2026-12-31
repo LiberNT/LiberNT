@@ -81,33 +81,6 @@ ProcessCreate(TEST_WORLD *World, PMI_ADDRESS_SPACE Space)
     WorldAttach(World, 0, Space);
 }
 
-void
-ProcessDestroy(TEST_WORLD *World, PMI_ADDRESS_SPACE Space)
-{
-    MiCleanAddressSpace(Space);
-    CHECK(Space->VadRoot.NodeCount == 0);
-    CHECK(MI_ATOMIC_READ64(&Space->CommittedPages) == 0);
-    CHECK(MI_ATOMIC_READ64(&Space->ResidentPages) == 0);
-    CHECK(MI_ATOMIC_READ64(&Space->PrivatePages) == 0);
-    CHECK(MI_ATOMIC_READ64(&Space->PageTablePages) == 0);
-    CHECK(MiPtCheck(Space) == 0);
-    WorldAttach(World, 0, NULL);
-    MiAddressSpaceDestroy(Space);
-}
-
-void
-WorldExpectClean(TEST_WORLD *World, ULONG Frames)
-{
-    MiFlushStaleViews(&World->System.SystemSpace);
-    MiPfnDrainCaches(&World->System.Pfn);
-    CHECK(WorldCheck(World) == 0);
-    CHECK(MI_ATOMIC_READ64(&World->System.CommittedPages) == 0);
-    CHECK(MiPfnListCount(&World->System.Pfn, MiPageModified) == 0);
-    CHECK(MiPfnAvailablePages(&World->System.Pfn) == Frames - WORLD_RESERVED_FRAMES - World->WindowPages);
-    if (World->System.PageFile != NULL)
-        CHECK(World->System.PageFile->SlotsInUse == 0);
-}
-
 static
 NTSTATUS
 Alloc(PMI_ADDRESS_SPACE Space, ULONG64 *Base, ULONG64 Size, ULONG Type, ULONG Protection)

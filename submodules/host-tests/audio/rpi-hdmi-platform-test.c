@@ -5,187 +5,157 @@
  * COPYRIGHT:   Copyright 2026 LiberNT contributors
  */
 
-#undef NDEBUG
-#include <assert.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <string.h>
-#include <wchar.h>
-#include "../../../drivers/wdm/audio/drivers/rpi5hdmi/platform.h"
+#include "drivers/platform/rpi3winsync/reactos-compat/mailbox/transport.c"
+#include "sdk/lib/drivers/fdtdrv/fdtdrv.c"
+#include "sdk/lib/drivers/fdtdrv/fdtnode.c"
+#include "drivers/wdm/audio/drivers/rpi5hdmi/platform.h"
+#include <hostrt.h>
+#include <hostwdf.h>
+#include <hostfdt.h>
 
-typedef int32_t NTSTATUS;
-typedef unsigned ULONG;
-typedef unsigned char BOOLEAN;
-typedef wchar_t WCHAR;
-typedef const char *PCSTR;
-typedef void *WDFDEVICE;
-typedef void *PWDFDEVICE_INIT;
-typedef struct { const WCHAR *Buffer; } UNICODE_STRING;
-typedef struct { unsigned Fdt, Node; void *Blob; } FDT_DRIVER_TREE;
-
-#define UNIT_TEST
-#define STATUS_SUCCESS 0
-#define STATUS_UNSUCCESSFUL (-1)
-#define STATUS_DEVICE_CONFIGURATION_ERROR (-2)
-#define STATUS_INSUFFICIENT_RESOURCES (-3)
-#define STATUS_NOT_FOUND (-4)
-#define STATUS_OBJECT_NAME_NOT_FOUND (-5)
-#define STATUS_OBJECT_PATH_NOT_FOUND (-6)
-#define NT_SUCCESS(Status) ((Status) >= 0)
-#define NT_ASSERT assert
-#define PAGED_CODE() ((void)0)
-#define TRUE 1
-#define FALSE 0
-#define FDT_NO_NODE UINT32_MAX
-#define DevicePropertyEnumeratorName 1
-#define FILE_DEVICE_SOUND 0x1d
-#define WDF_NO_OBJECT_ATTRIBUTES NULL
-#define RTL_CONSTANT_STRING(Text) {Text}
-#define DECLARE_CONST_UNICODE_STRING(Name, Text) const UNICODE_STRING Name = {Text}
-
-static unsigned Step, FailureStep, Initializers, Objects, Children, OpenTrees;
+static unsigned Step, FailureStep, Initializers, Objects, Children;
 static NTSTATUS OpenStatus;
 static NTSTATUS FirmwareOpenStatus = STATUS_NOT_FOUND;
 static const WCHAR *Enumerator = L"ACPI";
 static const char *NodeState[3];
 static int ParentToken, ChildToken, InitToken;
 
+#define PARENT ((WDFDEVICE)&ParentToken)
+#define CHILD ((WDFDEVICE)&ChildToken)
+#define INIT ((PWDFDEVICE_INIT)&InitToken)
+
 static NTSTATUS NextStep(void)
 {
     return ++Step == FailureStep ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS;
 }
 
-static void RtlInitUnicodeString(UNICODE_STRING *Name, const WCHAR *Text)
-{
-    Name->Buffer = Text;
-}
-
-static int RtlEqualUnicodeString(const UNICODE_STRING *Left, const UNICODE_STRING *Right, int IgnoreCase)
-{
-    assert(IgnoreCase);
-    return !wcscmp(Left->Buffer, Right->Buffer);
-}
-
-static size_t RtlCompareMemory(const void *Left, const void *Right, size_t Length)
-{
-    size_t Index;
-    for (Index = 0; Index < Length; ++Index)
-        if (((const char *)Left)[Index] != ((const char *)Right)[Index])
-            break;
-    return Index;
-}
-
-static NTSTATUS WdfDeviceQueryProperty(WDFDEVICE Device, int Property, size_t Size, WCHAR *Buffer, ULONG *Required)
+static NTSTATUS NTAPI
+HostDeviceQueryProperty(PWDF_DRIVER_GLOBALS Globals, WDFDEVICE Device, DEVICE_REGISTRY_PROPERTY Property, ULONG Size, PVOID Buffer, PULONG Required)
 {
     NTSTATUS Status = NextStep();
-    assert(Device == &ParentToken && Property == DevicePropertyEnumeratorName);
+    HOST_CHECK(Device == PARENT && Property == DevicePropertyEnumeratorName);
     *Required = (ULONG)((wcslen(Enumerator) + 1) * sizeof(WCHAR));
-    assert(Size >= *Required);
+    HOST_CHECK(Size >= *Required);
     if (NT_SUCCESS(Status))
         memcpy(Buffer, Enumerator, *Required);
     return Status;
 }
 
-static NTSTATUS FdtDriverOpenByCompatible(PCSTR Name, FDT_DRIVER_TREE *Tree)
+static VOID Status(PCSTR Text)
 {
-    NTSTATUS Status = NextStep();
-    int Firmware = !strcmp(Name, "raspberrypi,rpi-firmware-kms-2711");
-    assert(Firmware || !strcmp(Name, "brcm,bcm2711-hdmi0"));
-    memset(Tree, 0, sizeof(*Tree));
-    Tree->Node = Firmware ? 2 : 1;
-    Tree->Blob = &InitToken;
-    ++OpenTrees;
-    return NT_SUCCESS(Status) ? (Firmware ? FirmwareOpenStatus : OpenStatus) : Status;
+    if (Text != NULL)
+        HostFdtString("status", Text);
 }
 
-static PCSTR FdtGetProperty(unsigned *Fdt, ULONG Node, PCSTR Name, ULONG *Length)
+/* Node 0 is the bus of the HDMI block, node 1 the block and node 2 the firmware display */
+static VOID BuildTree(VOID)
 {
-    (void)Fdt;
-    assert(Node < 3 && !strcmp(Name, "status"));
-    *Length = NodeState[Node] ? (ULONG)strlen(NodeState[Node]) + 1 : 0;
-    return NodeState[Node];
+    HostFdtStart();
+    HostFdtBegin("");
+    HostFdtBegin("soc");
+    Status(NodeState[0]);
+    if (NT_SUCCESS(OpenStatus))
+    {
+        HostFdtBegin("hdmi@7ef00700");
+        HostFdtString("compatible", "brcm,bcm2711-hdmi0");
+        Status(NodeState[1]);
+        HostFdtEnd();
+    }
+    HostFdtEnd();
+    if (NT_SUCCESS(FirmwareOpenStatus))
+    {
+        HostFdtBegin("firmwarekms");
+        HostFdtString("compatible", "raspberrypi,rpi-firmware-kms-2711");
+        Status(NodeState[2]);
+        HostFdtEnd();
+    }
+    HostFdtEnd();
+    HostFdtFinish();
 }
 
-static ULONG FdtDriverFindParentNode(FDT_DRIVER_TREE *Tree, ULONG Node)
+static NTSTATUS CreateChild(VOID)
 {
-    (void)Tree;
-    return Node ? 0 : FDT_NO_NODE;
+    BuildTree();
+    return RpiqCreateHdmiChild(PARENT);
 }
 
-static void FdtDriverClose(FDT_DRIVER_TREE *Tree)
+static PWDFDEVICE_INIT NTAPI
+HostPdoInitAllocate(PWDF_DRIVER_GLOBALS Globals, WDFDEVICE Device)
 {
-    assert(OpenTrees == 1 && Tree->Blob == &InitToken);
-    --OpenTrees;
-    Tree->Blob = NULL;
-}
-
-static PWDFDEVICE_INIT WdfPdoInitAllocate(WDFDEVICE Device)
-{
-    assert(Device == &ParentToken && !Initializers);
+    HOST_CHECK(Device == PARENT && !Initializers);
     if (!NT_SUCCESS(NextStep()))
         return NULL;
     ++Initializers;
-    return &InitToken;
+    return INIT;
 }
 
-static void WdfDeviceInitSetDeviceType(PWDFDEVICE_INIT Init, int Type)
+static void NTAPI
+HostDeviceInitSetDeviceType(PWDF_DRIVER_GLOBALS Globals, PWDFDEVICE_INIT Init, DEVICE_TYPE Type)
 {
-    assert(Init == &InitToken && Type == FILE_DEVICE_SOUND);
+    HOST_CHECK(Init == INIT && Type == FILE_DEVICE_SOUND);
 }
 
-static NTSTATUS WdfPdoInitAssignDeviceID(PWDFDEVICE_INIT Init, const UNICODE_STRING *Name)
+static NTSTATUS NTAPI
+HostPdoInitAssignDeviceID(PWDF_DRIVER_GLOBALS Globals, PWDFDEVICE_INIT Init, PCUNICODE_STRING Name)
 {
-    assert(Init == &InitToken && !wcscmp(Name->Buffer, L"RPIQ\\RPI4HDMI"));
+    HOST_CHECK(Init == INIT && !wcscmp(Name->Buffer, L"RPIQ\\RPI4HDMI"));
     return NextStep();
 }
 
-static NTSTATUS WdfPdoInitAddHardwareID(PWDFDEVICE_INIT Init, const UNICODE_STRING *Name)
+static NTSTATUS NTAPI
+HostPdoInitAddHardwareID(PWDF_DRIVER_GLOBALS Globals, PWDFDEVICE_INIT Init, PCUNICODE_STRING Name)
 {
-    return WdfPdoInitAssignDeviceID(Init, Name);
+    return HostPdoInitAssignDeviceID(Globals, Init, Name);
 }
 
-static NTSTATUS WdfPdoInitAssignInstanceID(PWDFDEVICE_INIT Init, const UNICODE_STRING *Name)
+static NTSTATUS NTAPI
+HostPdoInitAssignInstanceID(PWDF_DRIVER_GLOBALS Globals, PWDFDEVICE_INIT Init, PCUNICODE_STRING Name)
 {
-    assert(Init == &InitToken && !wcscmp(Name->Buffer, L"0"));
+    HOST_CHECK(Init == INIT && !wcscmp(Name->Buffer, L"0"));
     return NextStep();
 }
 
-static NTSTATUS WdfPdoInitAddDeviceText(PWDFDEVICE_INIT Init, const UNICODE_STRING *Text,
-                                      const UNICODE_STRING *Location, unsigned Locale)
+static NTSTATUS NTAPI
+HostPdoInitAddDeviceText(PWDF_DRIVER_GLOBALS Globals, PWDFDEVICE_INIT Init, PCUNICODE_STRING Text,
+                                      PCUNICODE_STRING Location, LCID Locale)
 {
-    assert(Init == &InitToken && Text == Location && Locale == 0x409);
+    HOST_CHECK(Init == INIT && Text == Location && Locale == 0x409);
     return NextStep();
 }
 
-static void WdfPdoInitSetDefaultLocale(PWDFDEVICE_INIT Init, unsigned Locale)
+static void NTAPI
+HostPdoInitSetDefaultLocale(PWDF_DRIVER_GLOBALS Globals, PWDFDEVICE_INIT Init, LCID Locale)
 {
-    assert(Init == &InitToken && Locale == 0x409);
+    HOST_CHECK(Init == INIT && Locale == 0x409);
 }
 
-static void WdfDeviceInitFree(PWDFDEVICE_INIT Init)
+static void NTAPI
+HostDeviceInitFree(PWDF_DRIVER_GLOBALS Globals, PWDFDEVICE_INIT Init)
 {
-    assert(Init == &InitToken && Initializers == 1);
+    HOST_CHECK(Init == INIT && Initializers == 1);
     --Initializers;
 }
 
-static NTSTATUS WdfDeviceCreate(PWDFDEVICE_INIT *Init, void *Attributes, WDFDEVICE *Child)
+static NTSTATUS NTAPI
+HostDeviceCreate(PWDF_DRIVER_GLOBALS Globals, PWDFDEVICE_INIT *Init, PWDF_OBJECT_ATTRIBUTES Attributes, WDFDEVICE *Child)
 {
     NTSTATUS Status = NextStep();
-    assert(*Init == &InitToken && !Attributes && Initializers == 1);
+    HOST_CHECK(*Init == INIT && !Attributes && Initializers == 1);
     if (NT_SUCCESS(Status))
     {
         --Initializers;
         ++Objects;
         *Init = NULL;
-        *Child = &ChildToken;
+        *Child = CHILD;
     }
     return Status;
 }
 
-static NTSTATUS WdfFdoAddStaticChild(WDFDEVICE Device, WDFDEVICE Child)
+static NTSTATUS NTAPI
+HostFdoAddStaticChild(PWDF_DRIVER_GLOBALS Globals, WDFDEVICE Device, WDFDEVICE Child)
 {
     NTSTATUS Status = NextStep();
-    assert(Device == &ParentToken && Child == &ChildToken && Objects == 1);
+    HOST_CHECK(Device == PARENT && Child == CHILD && Objects == 1);
     if (NT_SUCCESS(Status))
     {
         --Objects;
@@ -194,13 +164,12 @@ static NTSTATUS WdfFdoAddStaticChild(WDFDEVICE Device, WDFDEVICE Child)
     return Status;
 }
 
-static void WdfObjectDelete(WDFDEVICE Child)
+static void NTAPI
+HostObjectDelete(PWDF_DRIVER_GLOBALS Globals, WDFOBJECT Child)
 {
-    assert(Child == &ChildToken && Objects == 1);
+    HOST_CHECK(Child == CHILD && Objects == 1);
     --Objects;
 }
-
-#include "../../../drivers/platform/rpi3winsync/reactos-compat/mailbox/transport.c"
 
 static void CheckChildEnumeration(void)
 {
@@ -209,9 +178,9 @@ static void CheckChildEnumeration(void)
     {
         Step = Children = 0;
         FailureStep = Failure;
-        assert(NT_SUCCESS(RpiqCreateHdmiChild(&ParentToken)) == !Failure);
-        assert(Children == !Failure);
-        assert(!Initializers && !Objects && !OpenTrees);
+        HOST_CHECK(NT_SUCCESS(CreateChild()) == !Failure);
+        HOST_CHECK(Children == !Failure);
+        HOST_CHECK(!Initializers && !Objects && HostPoolAllocations == HostPoolFrees);
     }
     FailureStep = 0;
     for (Failure = 0; Failure < 6; ++Failure)
@@ -221,11 +190,11 @@ static void CheckChildEnumeration(void)
         OpenStatus = Failure == 1 ? STATUS_NOT_FOUND : STATUS_SUCCESS;
         NodeState[0] = Failure == 2 ? "disabled" : NULL;
         NodeState[1] = Failure == 3 ? "disabled" : Failure == 4 ? "okay" : "ok";
-        assert(RpiqCreateHdmiChild(&ParentToken) == STATUS_SUCCESS);
-        assert(Children == (Failure >= 4));
-        assert(!Initializers && !Objects && !OpenTrees);
+        HOST_CHECK(CreateChild() == STATUS_SUCCESS);
+        HOST_CHECK(Children == (Failure >= 4));
+        HOST_CHECK(!Initializers && !Objects && HostPoolAllocations == HostPoolFrees);
         if (Failure == 0)
-            assert(Step == 1);
+            HOST_CHECK(Step == 1);
     }
     NodeState[1] = "disabled";
     NodeState[2] = "okay";
@@ -234,9 +203,9 @@ static void CheckChildEnumeration(void)
     {
         Step = Children = 0;
         FailureStep = Failure;
-        assert(NT_SUCCESS(RpiqCreateHdmiChild(&ParentToken)) == !Failure);
-        assert(Children == !Failure);
-        assert(!Initializers && !Objects && !OpenTrees);
+        HOST_CHECK(NT_SUCCESS(CreateChild()) == !Failure);
+        HOST_CHECK(Children == !Failure);
+        HOST_CHECK(!Initializers && !Objects && HostPoolAllocations == HostPoolFrees);
     }
     FailureStep = 0;
     for (Failure = 0; Failure < 6; ++Failure)
@@ -247,10 +216,9 @@ static void CheckChildEnumeration(void)
         NodeState[0] = Failure == 2 ? "disabled" : NULL;
         NodeState[1] = Failure == 3 ? "fail" : "disabled";
         NodeState[2] = Failure == 4 ? "disabled" : Failure == 5 ? "fail" : "okay";
-        assert(RpiqCreateHdmiChild(&ParentToken) == STATUS_SUCCESS);
-        assert(!Children && !Initializers && !Objects && !OpenTrees);
+        HOST_CHECK(CreateChild() == STATUS_SUCCESS);
+        HOST_CHECK(!Children && !Initializers && !Objects && HostPoolAllocations == HostPoolFrees);
     }
-    puts("Pi HDMI child enumeration and failure cleanup passed");
 }
 
 static void
@@ -260,12 +228,26 @@ CheckClock(unsigned PixelClock, unsigned Divider)
     unsigned Rm = (unsigned)((Vco << 21) / 54000000) | 0x80000000u;
     unsigned long long Pi4 = RpiHdmiPixelClock(1, 0, 0, Divider << 8, Rm);
     unsigned long long Pi5 = RpiHdmiPixelClock(0, 4, 0, Divider | (1u << 10), Rm);
-    assert(Pi4 + 1 >= PixelClock && Pi4 <= PixelClock + 1);
-    assert(Pi5 + 1 >= PixelClock && Pi5 <= PixelClock + 1);
+    HOST_CHECK(Pi4 + 1 >= PixelClock && Pi4 <= PixelClock + 1);
+    HOST_CHECK(Pi5 + 1 >= PixelClock && Pi5 <= PixelClock + 1);
 }
 
 int main(void)
 {
+    HostFdtOpenStatus = NextStep;
+    HostWdfSet(WdfDeviceQueryProperty, HostDeviceQueryProperty);
+    HostWdfSet(WdfPdoInitAllocate, HostPdoInitAllocate);
+    HostWdfSet(WdfDeviceInitSetDeviceType, HostDeviceInitSetDeviceType);
+    HostWdfSet(WdfPdoInitAssignDeviceID, HostPdoInitAssignDeviceID);
+    HostWdfSet(WdfPdoInitAddHardwareID, HostPdoInitAddHardwareID);
+    HostWdfSet(WdfPdoInitAssignInstanceID, HostPdoInitAssignInstanceID);
+    HostWdfSet(WdfPdoInitAddDeviceText, HostPdoInitAddDeviceText);
+    HostWdfSet(WdfPdoInitSetDefaultLocale, HostPdoInitSetDefaultLocale);
+    HostWdfSet(WdfDeviceInitFree, HostDeviceInitFree);
+    HostWdfSet(WdfDeviceCreate, HostDeviceCreate);
+    HostWdfSet(WdfFdoAddStaticChild, HostFdoAddStaticChild);
+    HostWdfSet(WdfObjectDelete, HostObjectDelete);
+
     CheckChildEnumeration();
     CheckClock(25175000, 12);
     CheckClock(65000000, 5);
@@ -273,15 +255,14 @@ int main(void)
     CheckClock(148500000, 3);
     CheckClock(297000000, 2);
     CheckClock(594000000, 1);
-    assert(!RpiHdmiPixelClock(1, 0, 0, 0, 0x90000000));
-    assert(!RpiHdmiPixelClock(0, 0, 0, 5, 0x90000000));
-    assert(!RpiHdmiPixelClock(1, 5, 0, 5 << 8, 0x90000000));
-    assert(!RpiHdmiPixelClock(1, 0, 1, 5 << 8, 0x90000000));
-    assert(!RpiHdmiPixelClock(1, 0, 0, 5 << 8, 0x10000000));
-    assert(!RpiHdmiPixelClock(1, 0, 0, 5 << 8, 0x80000000));
-    assert(!RpiHdmiPixelClock(1, 0, 0, 1 << 8, 0xffffffff));
-    assert(RpiHdmiPeripheralAddress(1, 0xfef2001cull) == 0x47ef2001cull);
-    assert(RpiHdmiPeripheralAddress(0, 0x107c72001cull) == 0x107c72001cull);
-    puts("Pi 4/Pi 5 HDMI clock and DMA translation passed");
-    return 0;
+    HOST_CHECK(!RpiHdmiPixelClock(1, 0, 0, 0, 0x90000000));
+    HOST_CHECK(!RpiHdmiPixelClock(0, 0, 0, 5, 0x90000000));
+    HOST_CHECK(!RpiHdmiPixelClock(1, 5, 0, 5 << 8, 0x90000000));
+    HOST_CHECK(!RpiHdmiPixelClock(1, 0, 1, 5 << 8, 0x90000000));
+    HOST_CHECK(!RpiHdmiPixelClock(1, 0, 0, 5 << 8, 0x10000000));
+    HOST_CHECK(!RpiHdmiPixelClock(1, 0, 0, 5 << 8, 0x80000000));
+    HOST_CHECK(!RpiHdmiPixelClock(1, 0, 0, 1 << 8, 0xffffffff));
+    HOST_CHECK(RpiHdmiPeripheralAddress(1, 0xfef2001cull) == 0x47ef2001cull);
+    HOST_CHECK(RpiHdmiPeripheralAddress(0, 0x107c72001cull) == 0x107c72001cull);
+    return HOST_CHECK_DONE();
 }

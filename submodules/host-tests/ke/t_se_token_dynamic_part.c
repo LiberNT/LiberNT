@@ -28,7 +28,6 @@ PSID_IDENTIFIER_AUTHORITY NTAPI RtlIdentifierAuthoritySid(PSID Sid) { return &((
 ULONG NTAPI RtlLengthSid(PSID Sid) { return (ULONG)FIELD_OFFSET(SID, SubAuthority[((PISID)Sid)->SubAuthorityCount]); }
 BOOLEAN NTAPI RtlValidSid(PSID Sid) { return ((PISID)Sid)->Revision == SID_REVISION; }
 BOOLEAN NTAPI RtlEqualSid(PSID First, PSID Second) { return RtlLengthSid(First) == RtlLengthSid(Second) && RtlEqualMemory(First, Second, RtlLengthSid(First)); }
-KPROCESSOR_MODE NTAPI ExGetPreviousMode(VOID) { return UserMode; }
 VOID NTAPI ExAllocateLocallyUniqueId(PLUID Luid) { Luid->LowPart = ++Identities; }
 VOID SepAcquireTokenLockShared(PTOKEN Subject) { HOST_CHECK(Locked++ == 0); }
 VOID SepAcquireTokenLockExclusive(PTOKEN Subject) { HOST_CHECK(Locked++ == 0); }
@@ -101,6 +100,7 @@ int main(void)
 {
     LONG Fail;
 
+    KeGetCurrentThread()->PreviousMode = UserMode;
     Token.UserAndGroups = Groups;
     Token.UserAndGroupCount = RTL_NUMBER_OF(Groups);
     Token.IntegrityLevelIndex = MAXULONG;

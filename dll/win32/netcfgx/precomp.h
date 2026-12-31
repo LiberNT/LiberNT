@@ -28,6 +28,7 @@
 #include <netcfgn_undoc.h>
 
 #include <wine/debug.h>
+#include <assert.h>
 
 #include "resource.h"
 
@@ -53,6 +54,7 @@ typedef struct tagNetCfgComponentItem
     BOOL bChanged;              //Y
     LPWSTR pszUpperRange;
     LPWSTR pszLowerRange;
+    LPWSTR pszFilterMediaTypes;
     LPWSTR pszBinding;
     DWORD dwSupportedNotifications;
     INetCfgComponentControl *pControl;
@@ -76,6 +78,7 @@ typedef struct
     NetCfgComponentItem * pService;
     NetCfgComponentItem * pClient;
     NetCfgComponentItem * pProtocol;
+    NetCfgComponentItem *pRemoved;
 } INetCfgImpl;
 
 typedef struct
@@ -88,8 +91,22 @@ typedef struct
     INetCfg * pNCfg;
 } INetCfgComponentImpl;
 
+/* Bounds the recursion over the components, Windows 11 uses at most 4 for its own ones */
+#define MAX_BINDING_DEPTH 16
+
+/* From the owner down to the adapter */
+typedef struct _BINDING_PATH
+{
+    struct _BINDING_PATH *pNext;
+    ULONG ulDepth;
+    NetCfgComponentItem *pItems[MAX_BINDING_DEPTH];
+} BINDING_PATH;
+
 /* netcfg_iface.c */
 HRESULT WINAPI INetCfg_Constructor (IUnknown * pUnkOuter, REFIID riid, LPVOID * ppv);
+
+HRESULT AddInstalledComponent(INetCfg *iface, REFGUID ClassGuid, REFGUID InstanceId, INetCfgComponent **ppComponent);
+BOOL UnlinkComponentItem(INetCfg *iface, NetCfgComponentItem *pItem);
 
 /* classfactory.c */
 IClassFactory * IClassFactory_fnConstructor(LPFNCREATEINSTANCE lpfnCI, PLONG pcRefDll, REFIID riidInst);
@@ -102,18 +119,22 @@ HRESULT WINAPI INetCfgComponent_Constructor (IUnknown * pUnkOuter, REFIID riid, 
 HRESULT WINAPI IEnumNetCfgComponent_Constructor (IUnknown * pUnkOuter, REFIID riid, LPVOID * ppv, NetCfgComponentItem * pItem, INetCfg * iface);
 
 /* netcfgbindinginterface_iface.c */
-HRESULT WINAPI INetCfgBindingInterface_Constructor(IUnknown *pUnkOuter, REFIID riid, LPVOID *ppv);
-HRESULT WINAPI IEnumNetCfgBindingInterface_Constructor(IUnknown *pUnkOuter, REFIID riid, LPVOID *ppv);
+HRESULT WINAPI INetCfgBindingInterface_Constructor(IUnknown *pUnkOuter, REFIID riid, LPVOID *ppv, NetCfgComponentItem *pUpper, NetCfgComponentItem *pLower, INetCfg *pNCfg);
+HRESULT WINAPI IEnumNetCfgBindingInterface_Constructor(IUnknown *pUnkOuter, REFIID riid, LPVOID *ppv, INetCfgBindingPath *pPath);
 
 /* netcfgbindingpath_iface.c */
-HRESULT WINAPI INetCfgBindingPath_Constructor(IUnknown *pUnkOuter, REFIID riid, LPVOID *ppv);
-HRESULT WINAPI IEnumNetCfgBindingPath_Constructor(IUnknown *pUnkOuter, REFIID riid, LPVOID *ppv, DWORD dwFlags);
+HRESULT WINAPI INetCfgBindingPath_Constructor(IUnknown *pUnkOuter, REFIID riid, LPVOID *ppv, const BINDING_PATH *pPath, INetCfg *pNCfg);
+HRESULT WINAPI IEnumNetCfgBindingPath_Constructor(IUnknown *pUnkOuter, REFIID riid, LPVOID *ppv, DWORD dwFlags, NetCfgComponentItem *pItem, INetCfg *pNCfg);
+BOOL IsInterfaceInRange(PCWSTR pszRange, PCWSTR pszName);
+HRESULT GetBindingInterfaceName(const NetCfgComponentItem *pUpper, const NetCfgComponentItem *pLower, LPWSTR *ppszName);
+HRESULT GetBindingPathInterface(INetCfgBindingPath *iface, ULONG ulIndex, INetCfgBindingInterface **ppInterface);
 
 /* netcfgclass_iface.c */
 HRESULT WINAPI INetCfgClass_Constructor(IUnknown *pUnkOuter, REFIID riid, LPVOID *ppv, const GUID *pguidClass, INetCfg *pNetCfg);
 
 /* netinstall.c */
-BOOL InstallNetworkComponent(_In_ PCWSTR pszComponentId);
+HRESULT InstallNetworkComponent(_In_ PCWSTR pszComponentId, _Out_ GUID *pClassGuid, _Out_ GUID *pInstanceId);
+HRESULT RemoveNetworkComponent(_In_ REFGUID ClassGuid, _In_ REFGUID InstanceId);
 
 /* tcpipconf_notify.c */
 HRESULT WINAPI TcpipConfigNotify_Constructor (IUnknown * pUnkOuter, REFIID riid, LPVOID * ppv);

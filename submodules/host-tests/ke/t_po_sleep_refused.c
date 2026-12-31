@@ -656,6 +656,8 @@ NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESS
     }
     HOST_CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL && !Timeout && !Alertable);
     HOST_CHECK(KeReadStateEvent(Object));
+    if (((PDISPATCHER_HEADER)Object)->Type == MutantObject)
+        ((PKMUTEX)Object)->Header.SignalState--;
     return STATUS_SUCCESS;
 }
 
@@ -817,7 +819,7 @@ ULONG_PTR NTAPI KeIpiGenericCall(PKIPI_BROADCAST_WORKER Worker, ULONG_PTR Contex
     ULONG_PTR Result;
     KIRQL Irql;
 
-    Pcr.Self = (PKPCR)&Pcr;
+    Pcr.Self = (PVOID)&Pcr;
     Pcr.CurrentPrcb = &Pcr.Prcb;
     HostUseProcessorBlock(&Pcr);
     if (Late)

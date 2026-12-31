@@ -15,10 +15,7 @@ extern "C" {
 #include "base/system/dwm/gpucomp.h"
 }
 #include "base/system/dwm/gpud3d.cpp"
-typedef struct _IRP *PIRP;
-typedef struct _KDPC *PRKDPC;
-typedef struct _KTIMER *PKTIMER;
-#include <hostrt.h>
+#include <hostcheck.h>
 
 extern "C" BOOL WINAPI SetRect(LPRECT Rect, int Left, int Top, int Right, int Bottom)
 {
@@ -66,7 +63,12 @@ template<class Method> static void SetMethod(void **Methods, Method Slot, void *
     size_t Offset;
 
     memcpy(&Offset, &Slot, sizeof(Offset));
+    /* The C++ ABI marks a virtual method in this word, except on ARM, which marks it in the next one */
+#if defined(__aarch64__)
+    Offset /= sizeof(void *);
+#else
     Offset = (Offset - 1) / sizeof(void *);
+#endif
     HOST_CHECK(Offset < MethodCount);
     Methods[Offset] = Function;
 }

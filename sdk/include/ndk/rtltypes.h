@@ -54,7 +54,9 @@ extern "C" {
 #define RTL_USER_PROCESS_PARAMETERS_LOCAL_DLL_PATH          0x2000
 #define RTL_USER_PROCESS_PARAMETERS_IMAGE_KEY_MISSING       0x4000
 #define RTL_USER_PROCESS_PARAMETERS_NX                      0x20000
+#define RTL_USER_PROCESS_PARAMETERS_SESSION_OWNER           0x40000
 #define RTL_USER_PROCESS_PARAMETERS_PROTECTED_PROCESS       0x400000
+#define RTL_USER_PROCESS_PARAMETERS_SECURE_PROCESS          0x80000000
 
 #define RTL_MAX_DRIVE_LETTERS 32
 #define RTL_DRIVE_LETTER_VALID (USHORT)0x0001
@@ -371,6 +373,7 @@ C_ASSERT(HEAP_CREATE_VALID_MASK == 0x0007F3FF);
 // RtlImageNtHeaderEx Flags
 //
 #define RTL_IMAGE_NT_HEADER_EX_FLAG_NO_RANGE_CHECK          0x00000001
+#define RTLP_IMAGE_HEADER_NO_GUARD                          0x00000002
 
 
 #define MAXIMUM_LEADBYTES                                   12
@@ -454,6 +457,9 @@ typedef enum _RTL_BSD_ITEM_TYPE
     RtlBsdItemErrorInfo,
     RtlBsdItemPowerButtonPressInfo,
     RtlBsdItemChecksum,
+    RtlBsdPowerTransitionExtension,
+    RtlBsdItemFeatureConfigurationState,
+    RtlBsdItemRevocationListInfo,
     RtlBsdItemMax
 } RTL_BSD_ITEM_TYPE, *PRTL_BSD_ITEM_TYPE;
 
@@ -782,7 +788,7 @@ typedef struct _RTL_BITMAP_RUN
 typedef struct _GENERATE_NAME_CONTEXT
 {
     USHORT Checksum;
-    BOOLEAN CheckSumInserted;
+    BOOLEAN ChecksumInserted;
     UCHAR NameLength;
     WCHAR NameBuffer[8];
     ULONG ExtensionLength;
@@ -1032,12 +1038,10 @@ typedef struct _ACTIVATION_CONTEXT_STACK_FRAMELIST
 
 #endif /* NTOS_MODE_USER */
 
-#ifndef NTOS_MODE_USER
 typedef struct _RTL_AVL_TREE
 {
     PRTL_BALANCED_NODE Root;
 } RTL_AVL_TREE, *PRTL_AVL_TREE;
-#endif
 
 typedef struct _ACTIVATION_CONTEXT_STACK
 {
@@ -1345,6 +1349,7 @@ typedef struct _RTL_UNLOAD_EVENT_TRACE
     ULONG TimeDateStamp;
     ULONG CheckSum;
     WCHAR ImageName[32];
+    ULONG Version[2];
 } RTL_UNLOAD_EVENT_TRACE, *PRTL_UNLOAD_EVENT_TRACE;
 
 //
@@ -1431,6 +1436,7 @@ typedef struct _RTL_BSD_POWER_BUTTON_PRESS_INFO
     ULONG TransitionLatestCheckpointId;
     ULONG TransitionLatestCheckpointType;
     ULONG TransitionLatestCheckpointSequenceNumber;
+    ULONG Unknown[4];
 } RTL_BSD_POWER_BUTTON_PRESS_INFO, *PRTL_BSD_POWER_BUTTON_PRESS_INFO;
 
 //
@@ -1454,6 +1460,9 @@ typedef struct _RTL_BSD_DATA
     ULONG LastReportedAbnormalShutdownBootId;               // RtlBsdItemReportedAbnormalShutdownBootId
     RTL_BSD_DATA_ERROR_INFO ErrorInfo;                      // RtlBsdItemErrorInfo
     RTL_BSD_POWER_BUTTON_PRESS_INFO PowerButtonPressInfo;   // RtlBsdItemPowerButtonPressInfo
+    ULONG PowerTransitionExtension[8];                      // RtlBsdPowerTransitionExtension
+    ULONG FeatureConfigurationState;                        // RtlBsdItemFeatureConfigurationState
+    ULONG RevocationListInfo[3];                            // RtlBsdItemRevocationListInfo
 } RTL_BSD_DATA, *PRTL_BSD_DATA;
 
 #ifdef NTOS_MODE_USER
@@ -1958,8 +1967,8 @@ typedef struct _RTL_TRACE_BLOCK
     ULONG Magic;
     ULONG Count;
     ULONG Size;
-    ULONG UserCount;
-    ULONG UserSize;
+    SIZE_T UserCount;
+    SIZE_T UserSize;
     PVOID UserContext;
     struct _RTL_TRACE_BLOCK *Next;
     PVOID *Trace;
@@ -1973,10 +1982,12 @@ typedef struct _RTL_TRACE_DATABASE
     struct _RTL_TRACE_SEGMENT *SegmentList;
     SIZE_T MaximumSize;
     SIZE_T CurrentSize;
-    PVOID Owner;
 #ifdef NTOS_MODE_USER
+    PVOID Owner;
     RTL_CRITICAL_SECTION Lock;
 #else
+    KIRQL SavedIrql;
+    PVOID Owner;
     union
     {
         KSPIN_LOCK SpinLock;
@@ -2018,8 +2029,6 @@ typedef struct _RTL_BUFFER
     PUCHAR StaticBuffer;
     SIZE_T Size;
     SIZE_T StaticSize;
-    SIZE_T ReservedForAllocatedSize;
-    PVOID ReservedForIMalloc;
 } RTL_BUFFER, *PRTL_BUFFER;
 
 typedef struct _RTL_UNICODE_STRING_BUFFER
@@ -2028,6 +2037,7 @@ typedef struct _RTL_UNICODE_STRING_BUFFER
     RTL_BUFFER ByteBuffer;
     WCHAR MinimumStaticBufferForTerminalNul;
 } RTL_UNICODE_STRING_BUFFER, *PRTL_UNICODE_STRING_BUFFER;
+C_ASSERT(sizeof(RTL_UNICODE_STRING_BUFFER) == 7 * sizeof(PVOID));
 
 #ifndef NTOS_MODE_USER
 

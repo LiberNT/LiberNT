@@ -5,15 +5,15 @@
  * COPYRIGHT:   Copyright 2026 Emrul Islam <emrul@emrul.com>
  */
 
+#include <assert.h>
 #include <setjmp.h>
-#include "storeenv/bl.h"
 
-#include "../../../bootloader/lib/disk.c"
-#include "../../../bootloader/lib/fs.c"
-#include "../../../bootloader/lib/bcd.c"
-#include "../../../bootloader/lib/exfat.c"
-#include "../../../bootloader/lib/sha256.c"
-#include "../../../bootloader/bootmgr/signature.c"
+#include "bootloader/lib/disk.c"
+#include "bootloader/lib/fs.c"
+#include "bootloader/lib/bcd.c"
+#include "bootloader/lib/exfat.c"
+#include "bootloader/lib/sha256.c"
+#include "bootloader/bootmgr/signature.c"
 
 #define STANDARD    LIBERNT_STANDARD_SIGNATURE
 #define OTHER       0x5A17C3E9
@@ -33,6 +33,7 @@ static UCHAR StoreData[STORE_SIZE] __attribute__((aligned(4096)));
 static ULONG BlockSize, DiskCount, BootDisk, NextCell, FirmwareSignature;
 static ULONG Writes, StopAt, FailAt;
 static jmp_buf PowerLost;
+static PVOID Pages[16];
 static UCHAR Seed;
 static int Checks, Failures;
 BOOLEAN FwDebugEnabled;
@@ -45,13 +46,30 @@ VOID NTAPI CmpFree(PVOID Memory, ULONG Quota) { free(Memory); }
 BOOLEAN CMAPI CmpFileFlush(PHHIVE Hive, ULONG Type, PLARGE_INTEGER Offset, ULONG Length) { return TRUE; }
 PVOID FwAllocate(SIZE_T Size) { return malloc(Size); }
 VOID FwFree(PVOID Memory) { free(Memory); }
-PVOID FwAllocatePages(SIZE_T Size) { PVOID Memory; return posix_memalign(&Memory, 4096, Size) ? NULL : Memory; }
-VOID FwFreePages(PVOID Memory, SIZE_T Size) { free(Memory); }
 BOOLEAN FwFlushBlocks(PVOID Firmware) { return TRUE; }
 BOOLEAN FwBufferAligned(PVOID Firmware, PVOID Buffer) { return TRUE; }
 BOOLEAN FwRescanDisks(void) { return FALSE; }
 VOID FwGetEntropy(PUCHAR Entropy) { memset(Entropy, Seed, FW_ENTROPY_SIZE); }
 PVOID FwReadDeviceFile(PVOID Device, PCWSTR Path, PULONG Size) { return NULL; }
+
+PVOID FwAllocatePages(SIZE_T Size)
+{
+    ULONG i = 0;
+
+    while (Pages[i])
+        assert(++i < RTL_NUMBER_OF(Pages));
+    return posix_memalign(&Pages[i], 4096, Size) ? Pages[i] = NULL : Pages[i];
+}
+
+VOID FwFreePages(PVOID Memory, SIZE_T Size)
+{
+    ULONG i = 0;
+
+    while (Pages[i] != Memory)
+        assert(++i < RTL_NUMBER_OF(Pages));
+    free(Memory);
+    Pages[i] = NULL;
+}
 
 /* Only the FAT volume and MBR disks exist here */
 PNR_VOLUME NrMountVolume(PDK_DEVICE Device) { return NULL; }
@@ -414,12 +432,25 @@ static void Expect(PCSTR Name, ULONG Signature, PCSTR State)
 
 static ULONG Run(ULONG Stop, ULONG Fail)
 {
+    ULONG i;
+
     Restart();
     StopAt = Stop;
     FailAt = Fail;
     if (!setjmp(PowerLost))
+    {
         BmMakeBootDiskUnique();
-    return Writes;
+        return Writes;
+    }
+
+    Restart();
+    DkCache = DkBounce = NULL;
+    for (i = 0; i < RTL_NUMBER_OF(Pages); i++)
+    {
+        if (Pages[i])
+            FwFreePages(Pages[i], 0);
+    }
+    return Stop;
 }
 
 static BOOLEAN Open(ULONG Signature, PDK_DEVICE Device)
