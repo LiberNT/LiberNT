@@ -245,6 +245,7 @@ PspAllocateProcess(
         ObDereferenceObject(Process);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
+    PspSetProcessFlag(Process, PSF_HAS_ADDRESS_SPACE_BIT);
 
     if (Parent != NULL)
         KiAndProcessorSets(Affinity, KiProcessAffinity(&Parent->Pcb), KeActiveProcessors.Bitmap);
@@ -301,7 +302,6 @@ PspAllocateProcess(
     }
 
     Process->SeAuditProcessCreationInfo.ImageFileName = AuditName;
-    PspSetProcessFlag(Process, PSF_HAS_ADDRESS_SPACE_BIT);
 #ifdef _M_AMD64
     if (Clone != NULL)
         PspStoreMitigationPolicy(Process, PSP_CONTROL_FLOW_GUARD_POLICY,

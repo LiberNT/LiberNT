@@ -610,6 +610,10 @@ if(BUILD_TESTING AND HOST_TEST_CMFLUSHER)
     add_subdirectory(cmflusher)
 endif()
 
+if(BUILD_TESTING)
+    add_subdirectory(ps/procfail)
+endif()
+
 if(BUILD_TESTING AND HOST_TEST_MMCC)
     add_subdirectory(mmcc)
 endif()
