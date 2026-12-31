@@ -309,12 +309,17 @@ TestSvg()
     CHECK(Page.At(25, 10) == 0xFFFF0000);
     CHECK(Page.At(30, 10) == 0xFFFFFFFF);
 
-    const uint32_t Coverage[3] = { 0, 0xFFFFFF, 0x808080 };
-    uint32_t Pixels[3];
-    CoverageToColor(Pixels, Coverage, 3, litehtml::web_color(255, 0, 0, 128));
+    const uint32_t Coverage[6] = { 0, 0xFFFFFF, 0x808080, 0xFF0000, 0x00FFFF, 0x204060 };
+    uint32_t Pixels[6];
+    CoverageToColor(Pixels, Coverage, 6, litehtml::web_color(255, 0, 0, 128));
     CHECK(Pixels[0] == 0);
     CHECK(Pixels[1] == 0x80800000);
     CHECK(Pixels[2] == 0x40400000);
+    CoverageToColor(Pixels, Coverage, 6, litehtml::web_color(0, 0, 0, 255));
+    CHECK(Pixels[1] == 0xFF000000);
+    CHECK(Pixels[3] == 0x55000000);
+    CHECK(Pixels[4] == 0xAA000000);
+    CHECK(Pixels[5] == 0x40000000);
 }
 
 static void

@@ -692,7 +692,8 @@ Container::create_font(const litehtml::font_description &Description, const lite
     Font.lfUnderline = (Description.decoration_line & litehtml::text_decoration_line_underline) != 0;
     Font.lfStrikeOut = (Description.decoration_line & litehtml::text_decoration_line_line_through) != 0;
     Font.lfCharSet = DEFAULT_CHARSET;
-    Font.lfQuality = ANTIALIASED_QUALITY;
+    /* ANTIALIASED_QUALITY leaves small text jagged when the font asks for it, as Arial does below 18 pixels */
+    Font.lfQuality = CLEARTYPE_QUALITY;
     wcsncpy(Font.lfFaceName, Face.c_str(), LF_FACESIZE - 1);
 
     HFONT Handle = CreateFontIndirectW(&Font);

@@ -585,7 +585,7 @@ CoverageToColor(uint32_t *Pixels, const uint32_t *Coverage, int Count, const lit
 {
     for (int Index = 0; Index < Count; Index++)
     {
-        uint32_t Covered = std::max({ Coverage[Index] & 255, Coverage[Index] >> 8 & 255, Coverage[Index] >> 16 & 255 });
+        uint32_t Covered = ((Coverage[Index] & 255) + (Coverage[Index] >> 8 & 255) + (Coverage[Index] >> 16 & 255) + 1) / 3;
         uint32_t Alpha = (Covered * Color.alpha + 127) / 255;
 
         Pixels[Index] = Alpha << 24 | (Color.red * Alpha + 127) / 255 << 16 | (Color.green * Alpha + 127) / 255 << 8 |

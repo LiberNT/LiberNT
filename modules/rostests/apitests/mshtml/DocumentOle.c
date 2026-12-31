@@ -1385,6 +1385,130 @@ static VOID CheckDispatchEx(IDispatchEx *Dispatch, LPCWSTR Builtin, LPCWSTR Expa
     ok(hr == DISP_E_UNKNOWNNAME, "%s: GetDispID after deleting the expando returned %08lx\n", What, hr);
 }
 
+/* Rows of 40 pixels, each with a line of text of its own size */
+static VOID CountTextPixels(IHTMLDocument2 *Document, HWND Window, INT Rows, INT *Text, INT *Between)
+{
+    const RECTL Bounds = { 0, 0, 400, 300 };
+    IViewObjectEx *ViewObject = NULL;
+    HRESULT hr = E_NOTIMPL;
+    BITMAPINFO Info = { { sizeof(Info.bmiHeader), 400, -40 * Rows, 1, 32, BI_RGB } };
+    BYTE *Bits = NULL;
+    HDC Dc = CreateCompatibleDC(NULL);
+    HBITMAP Bitmap = CreateDIBSection(Dc, &Info, DIB_RGB_COLORS, (VOID **)&Bits, NULL, 0);
+    HGDIOBJ Old;
+    INT Index;
+
+    ZeroMemory(Text, Rows * sizeof(*Text));
+    ZeroMemory(Between, Rows * sizeof(*Between));
+    ok(Bitmap != NULL, "CreateDIBSection failed with %lu\n", GetLastError());
+    if (Bitmap)
+    {
+        Old = SelectObject(Dc, Bitmap);
+        memset(Bits, 0xFF, 400 * 40 * 4 * Rows);
+        IHTMLDocument2_QueryInterface(Document, &IID_IViewObjectEx, (VOID **)&ViewObject);
+        if (ViewObject)
+        {
+            hr = IViewObjectEx_Draw(ViewObject, DVASPECT_CONTENT, -1, NULL, NULL, NULL, Dc, &Bounds, NULL, NULL, 0);
+            IViewObjectEx_Release(ViewObject);
+        }
+        if (hr == E_NOTIMPL)
+            SendMessageW(Window, WM_PRINT, (WPARAM)Dc, PRF_CLIENT | PRF_CHILDREN | PRF_ERASEBKGND);
+        GdiFlush();
+        for (Index = 0; Index < 400 * 40 * 4 * Rows; Index += 4)
+        {
+            INT Sum = Bits[Index] + Bits[Index + 1] + Bits[Index + 2];
+
+            if (Sum < 3 * 255)
+                Text[Index / (400 * 40 * 4)]++;
+            if (Sum > 0 && Sum < 3 * 255)
+                Between[Index / (400 * 40 * 4)]++;
+        }
+        SelectObject(Dc, Old);
+        DeleteObject(Bitmap);
+    }
+    DeleteDC(Dc);
+}
+
+START_TEST(DocumentTextSmoothing)
+{
+    static const INT Sizes[] = { 12, 16, 24 };
+    SIZEL Extent = { 400 * 2540 / 96, 300 * 2540 / 96 };
+    IHTMLDocument2 *Document;
+    IOleObject *Object = NULL;
+    IOleDocument *OleDocument = NULL;
+    IOleDocumentView *View = NULL;
+    RECT Rect = { 0, 0, 400, 300 };
+    BOOL Smoothing = FALSE;
+    INT Index, Text[ARRAYSIZE(Sizes)], Between[ARRAYSIZE(Sizes)];
+    CHAR Page[1024] = "<html><body style=\"margin:0;border:0;overflow:hidden;background:#fff;color:#000\">";
+    HWND Window;
+    HRESULT hr;
+
+    SystemParametersInfoW(SPI_GETFONTSMOOTHING, 0, &Smoothing, 0);
+    if (!Smoothing)
+    {
+        skip("Font smoothing is off\n");
+        return;
+    }
+    OleInitialize(NULL);
+    InitHost();
+    Document = CreateDocument();
+    if (!Document)
+        goto Done;
+    IHTMLDocument2_QueryInterface(Document, &IID_IOleObject, (VOID **)&Object);
+    IHTMLDocument2_QueryInterface(Document, &IID_IOleDocument, (VOID **)&OleDocument);
+    ok(Object && OleDocument, "missing view interfaces\n");
+    if (!Object || !OleDocument)
+        goto Release;
+    IOleObject_SetClientSite(Object, &g_Host.IOleClientSite);
+    hr = IOleObject_SetExtent(Object, DVASPECT_CONTENT, &Extent);
+    ok(hr == S_OK, "SetExtent returned %08lx\n", hr);
+    hr = IOleDocument_CreateView(OleDocument, &g_Host.IOleInPlaceSite, NULL, 0, &View);
+    ok(hr == S_OK && View, "CreateView returned %08lx\n", hr);
+    if (!View)
+        goto Release;
+    IOleDocumentView_SetRect(View, &Rect);
+    hr = IOleDocumentView_Show(View, TRUE);
+    ok(hr == S_OK, "Show returned %08lx\n", hr);
+    Window = GetWindow(g_Host.Window, GW_CHILD);
+    ok(Window != NULL, "the view has no window\n");
+
+    for (Index = 0; Index < ARRAYSIZE(Sizes); Index++)
+        sprintf(Page + strlen(Page), "<div style=\"height:40px;overflow:hidden;font:%dpx Arial\">The quick brown fox jumps over</div>",
+                Sizes[Index]);
+    strcat(Page, "</body></html>");
+    LoadText(Document, Page);
+    CountTextPixels(Document, Window, ARRAYSIZE(Sizes), Text, Between);
+    while (!Text[0])
+    {
+        WaitMessage_();
+        Pump();
+        CountTextPixels(Document, Window, ARRAYSIZE(Sizes), Text, Between);
+    }
+    for (Index = 0; Index < ARRAYSIZE(Sizes); Index++)
+    {
+        trace("%d px: %d pixels of text, %d of them smoothed\n", Sizes[Index], Text[Index], Between[Index]);
+        ok(Text[Index] > 300, "%d px: only %d pixels of text\n", Sizes[Index], Text[Index]);
+        ok(Between[Index] > Text[Index] / 4, "%d px: %d of %d pixels are smoothed\n", Sizes[Index], Between[Index], Text[Index]);
+    }
+    IOleDocumentView_Show(View, FALSE);
+
+Release:
+    if (View)
+        IOleDocumentView_Release(View);
+    if (OleDocument)
+        IOleDocument_Release(OleDocument);
+    if (Object)
+    {
+        IOleObject_Close(Object, OLECLOSE_NOSAVE);
+        IOleObject_SetClientSite(Object, NULL);
+        IOleObject_Release(Object);
+    }
+    IHTMLDocument2_Release(Document);
+Done:
+    OleUninitialize();
+}
+
 START_TEST(DocumentDispatchEx)
 {
     IHTMLDocument2 *Document;
