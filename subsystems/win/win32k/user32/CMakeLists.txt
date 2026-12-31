@@ -33,6 +33,7 @@ list(APPEND SOURCE
     misc.c
     msgbox.c
     nonclient.c
+    ownwindow.c
     property.c
     resource.c
     scroll.c

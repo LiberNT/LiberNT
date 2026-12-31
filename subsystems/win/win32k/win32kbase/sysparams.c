@@ -3334,6 +3334,23 @@ W32kSetDialogBaseUnits(
 
 VOID
 NTAPI
+W32kPublishWindowProcHook(
+    _In_ BOOLEAN Added)
+{
+    PW32K_USER_SYSTEM_INFO System = W32kGetSharedSystemInfo();
+    LONG Count;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(System != NULL);
+
+    Count = Added ? InterlockedIncrement(&System->WindowProcHooks) : InterlockedDecrement(&System->WindowProcHooks);
+    ASSERT(Count >= (Added ? 1 : 0));
+    DBG_UNREFERENCED_LOCAL_VARIABLE(Count);
+}
+
+VOID
+NTAPI
 W32kGetNonClientMetricsLocked(
     _Out_ PNONCLIENTMETRICSW Metrics,
     _In_ ULONG Dpi)

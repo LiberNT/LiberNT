@@ -23,6 +23,8 @@
 #include "controls.h"
 #include "wine/debug.h"
 #include "wine/exception.h"
+#include <w32kshared.h>
+#include <w32kdefproc.h>
 
 /* Not in the SDK: the client area stayed in place, kept its size, and the window changed its state */
 #define SWP_NOCLIENTSIZE  0x0800
@@ -192,6 +194,7 @@ LRESULT WINAPI RealDefWindowProcA( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
     }
 
     default:
+        if (!W32kDefWindowProcActs( msg )) break;
         result = NtUserMessageCall( hwnd, msg, wParam, lParam, 0, NtUserDefWindowProc, TRUE );
         break;
     }
@@ -269,6 +272,7 @@ LRESULT WINAPI RealDefWindowProcW(
     }
 
     default:
+        if (!W32kDefWindowProcActs( msg )) break;
         result = NtUserMessageCall( hwnd, msg, wParam, lParam, 0, NtUserDefWindowProc, FALSE );
         break;
     }

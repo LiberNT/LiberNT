@@ -263,6 +263,7 @@ extern void func_OccludedPageSwitch(void);
 extern void func_OwnedWindowAttach(void);
 extern void func_OwnedZOrder(void);
 extern void func_PeekWakeBits(void);
+extern void func_OwnWindowCalls(void);
 extern void func_OwnerDestroy(void);
 extern void func_OwnerDrawButtonCues(void);
 extern void func_PersianLayout(void);
@@ -637,6 +638,7 @@ const struct test winetest_testlist[] =
     { "OwnedWindowAttach", func_OwnedWindowAttach },
     { "OwnedZOrder", func_OwnedZOrder },
     { "PeekWakeBits", func_PeekWakeBits },
+    { "OwnWindowCalls", func_OwnWindowCalls },
     { "OwnerDestroy", func_OwnerDestroy },
     { "OwnerDrawButtonCues", func_OwnerDrawButtonCues },
     { "PersianLayout", func_PersianLayout },

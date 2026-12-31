@@ -158,6 +158,22 @@ documented calls.
   type, bit 23 marks a stock object, the high byte the reuse count. The type
   bits are what `GetObjectType` reads.
 
+### Calls answered in user mode
+
+- `user32` runs the window procedure itself (`user32/ownwindow.c`) when a
+  thread sends to, or dispatches a message of, a window of its own. It reads
+  the procedure from the window's shared view. The kernel is asked for the
+  windows of other threads, for the menu, desktop, icon title and message
+  classes, for console owners, and for a sent message while the session has a
+  `WH_CALLWNDPROC` or `WH_CALLWNDPROCRET` hook.
+- `W32K_USER_SYSTEM_INFO.WindowProcHooks` counts those hooks.
+  `win32kfull/hook.c` changes it, through `W32kPublishWindowProcHook`, where a
+  hook joins or leaves its chain.
+- `include/w32kdefproc.h` lists the messages the kernel's default window
+  procedure acts on. `DefWindowProc` answers every other message with 0
+  without a system call, so a case added to `W32kDefWindowProc` needs its
+  message in that list; the procedure asserts when the two disagree.
+
 ### Display
 
 Display devices come from `HKLM\HARDWARE\DEVICEMAP\VIDEO`, which `dxgkrnl.sys`

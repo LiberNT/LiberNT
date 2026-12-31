@@ -312,13 +312,11 @@ struct _W32K_WINDOW
 #define W32K_WINDOW_LAYERED_DRAWN 0x40000000UL
 #define W32K_WINDOW_CLOAKED 0x80000000UL
 
-#define W32K_WM_MAXIMUM 0x0001FFFF
 
 /* Not in the SDK: sent at the end of a move or size loop, wParam TRUE unless the window is minimized */
 #define W32K_WM_SETVISIBLE 0x0009
 
 /* Not in the SDK: the taskbar sends it to show the system menu of a window of another process */
-#define W32K_WM_POPUPSYSTEMMENU 0x0313
 #define TPM_SYSTEM_MENU 0x00000200
 
 /* Not in the SDK: the object drag messages of DragObject, values from Wine's winuser.rh */

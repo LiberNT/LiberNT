@@ -50,6 +50,14 @@ W32kIsLowLevelHook(
 
 static
 BOOLEAN
+W32kIsWindowProcHook(
+    _In_ INT Id)
+{
+    return Id == WH_CALLWNDPROC || Id == WH_CALLWNDPROCRET;
+}
+
+static
+BOOLEAN
 W32kIsGlobalOnlyHook(
     _In_ INT Id)
 {
@@ -174,6 +182,8 @@ W32kRemoveHookFromChain(
     ASSERT(Hook->Calls == 0);
 
     RemoveEntryList(&Hook->Link);
+    if (W32kIsWindowProcHook(Hook->Id))
+        W32kPublishWindowProcHook(FALSE);
     if (Hook->Destroyed)
         InitializeListHead(&Hook->Link);
     else
@@ -803,6 +813,8 @@ NtUserSetWindowsHookEx(
     Hook->Target = Target;
     Hook->Desktop = (Target == NULL) ? W32Thread->Desktop : NULL;
     InsertHeadList(W32K_HOOK_LIST(Id), &Hook->Link);
+    if (W32kIsWindowProcHook(Id))
+        W32kPublishWindowProcHook(TRUE);
     W32kLeaveUser();
     return (HHOOK)Handle;
 }

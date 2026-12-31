@@ -26,6 +26,8 @@
 #include "dde.h"
 #include "wine/debug.h"
 #include "wine/exception.h"
+#include <w32kshared.h>
+#include "ownwindow.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(msg);
 
@@ -582,6 +584,9 @@ LRESULT WINAPI SendMessageW( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam )
     struct win_proc_params params;
     LRESULT retval;
 
+    if (W32kClientOwnWindowParams( hwnd, msg, wparam, lparam, FALSE, WMCHAR_MAP_SENDMESSAGE, &params ))
+        return dispatch_send_message( &params, wparam, lparam );
+
     params.hwnd = 0;
     retval = NtUserMessageCall( hwnd, msg, wparam, lparam, &params, NtUserSendMessage, FALSE );
     if (params.hwnd) retval = dispatch_send_message( &params, wparam, lparam );
@@ -596,6 +601,9 @@ LRESULT WINAPI SendMessageA( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam )
 {
     struct win_proc_params params;
     LRESULT retval;
+
+    if (W32kClientOwnWindowParams( hwnd, msg, wparam, lparam, TRUE, WMCHAR_MAP_SENDMESSAGE, &params ))
+        return dispatch_send_message( &params, wparam, lparam );
 
     if (msg == WM_CHAR && !WIN_IsCurrentThread( hwnd ))
     {
@@ -817,7 +825,9 @@ static LRESULT dispatch_message( const MSG *msg, BOOL ansi )
     struct win_proc_params params;
     LRESULT retval = 0;
 
-    if (!NtUserMessageCall( msg->hwnd, msg->message, msg->wParam, msg->lParam,
+    if (!W32kClientOwnWindowParams( msg->hwnd, msg->message, msg->wParam, msg->lParam, ansi,
+                                    WMCHAR_MAP_DISPATCHMESSAGE, &params ) &&
+        !NtUserMessageCall( msg->hwnd, msg->message, msg->wParam, msg->lParam,
                             &params, NtUserGetDispatchParams, ansi )) return 0;
 
     SPY_EnterMessage( SPY_DISPATCHMESSAGE, msg->hwnd, msg->message, msg->wParam, msg->lParam );

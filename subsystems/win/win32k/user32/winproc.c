@@ -26,6 +26,8 @@
 #include "dbt.h"
 #include "wine/asm.h"
 #include "wine/debug.h"
+#include <w32kshared.h>
+#include "ownwindow.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(msg);
 WINE_DECLARE_DEBUG_CHANNEL(relay);
@@ -909,7 +911,8 @@ LRESULT WINAPI DECLSPEC_HOTPATCH CallWindowProcA( WNDPROC func, HWND hwnd, UINT 
     struct win_proc_params params;
 
     params.func = func;
-    if (!NtUserMessageCall( hwnd, msg, wParam, lParam, &params, NtUserCallWindowProc, TRUE ))
+    if (!W32kClientCallProcParams( hwnd, msg, wParam, lParam, TRUE, &params ) &&
+        !NtUserMessageCall( hwnd, msg, wParam, lParam, &params, NtUserCallWindowProc, TRUE ))
         return 0;
     return dispatch_win_proc_params( &params );
 }
@@ -925,7 +928,8 @@ LRESULT WINAPI CallWindowProcW( WNDPROC func, HWND hwnd, UINT msg, WPARAM wParam
     struct win_proc_params params;
 
     params.func = func;
-    if (!NtUserMessageCall( hwnd, msg, wParam, lParam, &params, NtUserCallWindowProc, FALSE ))
+    if (!W32kClientCallProcParams( hwnd, msg, wParam, lParam, FALSE, &params ) &&
+        !NtUserMessageCall( hwnd, msg, wParam, lParam, &params, NtUserCallWindowProc, FALSE ))
         return 0;
     return dispatch_win_proc_params( &params );
 }
@@ -1167,6 +1171,38 @@ static const struct ntuser_client_procs_table client_procs =
 #undef USER_FUNC
 };
 
+static const ntuser_client_func_ptr *client_procs_A, *client_procs_W;
+
+/* the procedures behind params->func, as the kernel resolves them; it alone knows the handles of converted procedures */
+BOOL resolve_window_proc( struct win_proc_params *params, BOOL ansi )
+{
+    ULONG_PTR func = (ULONG_PTR)params->func;
+    unsigned int i = NTUSER_NB_PROCS;
+
+    if (!client_procs_A || !client_procs_W) return FALSE;
+    if (func >> 16 == W32K_WINPROC_HANDLE)
+    {
+        if ((i = func & 0xffff) >= NTUSER_NB_PROCS) return FALSE;
+    }
+    else
+    {
+        for (i = 0; i < NTUSER_NB_PROCS; i++)
+            if (params->func == client_procs_A[i][0] || params->func == client_procs_W[i][0]) break;
+    }
+    if (i < NTUSER_NB_PROCS)
+    {
+        params->procA = client_procs_A[i][0];
+        params->procW = client_procs_W[i][0];
+        params->ansi_dst = ansi;
+    }
+    else
+    {
+        params->procA = params->func;
+        params->procW = params->func;
+    }
+    return TRUE;
+}
+
 void winproc_init(void)
 {
     const ntuser_client_func_ptr *ptr_A, *ptr_W, *ptr_workers;
@@ -1175,7 +1211,11 @@ void winproc_init(void)
                             client_procs.W, sizeof(client_procs.W),
                             client_procs.workers, sizeof(client_procs.workers) );
     RtlRetrieveNtUserPfn( (const void **)&ptr_A, (const void **)&ptr_W, (const void **)&ptr_workers );
-    NtUserInitializeClientPfnArrays( ptr_A, ptr_W, ptr_workers, user32_module );
+    if (!NtUserInitializeClientPfnArrays( ptr_A, ptr_W, ptr_workers, user32_module ))
+    {
+        client_procs_W = ptr_W;
+        client_procs_A = ptr_A;
+    }
 #ifndef _WIN64
     fixup_forwards();
 #endif

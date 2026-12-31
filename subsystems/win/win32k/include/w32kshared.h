@@ -89,6 +89,12 @@ typedef enum _W32K_CLIENT_PROC
 #define W32K_CPD_ALLOCATE 0x0008
 #define W32K_CPD_RESOLVE 0x0010
 
+/* Opens the system menu of the window at a point */
+#define W32K_WM_POPUPSYSTEMMENU 0x0313
+
+/* The highest message number that can be sent */
+#define W32K_WM_MAXIMUM 0x0001FFFF
+
 /* NtUserMessageCall types */
 #define W32K_MESSAGE_CALL_SCROLL_BAR_PROC 0x029a
 #define W32K_MESSAGE_CALL_POPUP_MENU_PROC 0x029c
@@ -784,6 +790,8 @@ typedef struct _W32K_USER_SYSTEM_INFO
     LONG ConvertibleSlateMode;
     LONG SystemDocked;
     LONG ThemeActive;
+    /* The WH_CALLWNDPROC and WH_CALLWNDPROCRET hooks of the session: user32 calls its own windows itself while there are none */
+    LONG WindowProcHooks;
     ULONG LightColors[W32K_SYSTEM_COLOR_COUNT];
     ULONG64 LightColorBrushes[W32K_SYSTEM_COLOR_COUNT];
     W32K_MONITOR_VIEW Monitors[W32K_MAX_MONITORS];

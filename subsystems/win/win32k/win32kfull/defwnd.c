@@ -8,6 +8,7 @@
 #include "userp.h"
 #include "gdi/gdip.h"
 #include "arrange.h"
+#include <w32kdefproc.h>
 
 #define W32K_MAX_TEXT_CHARS 0x7FFF
 
@@ -1973,7 +1974,7 @@ W32kDefWindowProc(
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
 
-    if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
+    if ((Window->Flags & W32K_WINDOW_KERNEL_DESTROYED) || !W32kDefWindowProcActs(Message))
         return 0;
 
     switch (Message)
@@ -2348,17 +2349,11 @@ W32kDefWindowProc(
         case WM_CTLCOLORSTATIC:
             return (LRESULT)W32kDefControlColor((HDC)WParam, Message - WM_CTLCOLORMSGBOX);
 
-        case WM_NCDESTROY:
-        case WM_DESTROY:
-        case WM_CREATE:
         case WM_GETTITLEBARINFOEX:
             return W32kDefGetTitleBarInfo(Window, (PTITLEBARINFOEX)LParam, KernelLParam);
 
-        case WM_GETMINMAXINFO:
-        case WM_STYLECHANGING:
-        case WM_STYLECHANGED:
         default:
-            /* TODO: keyboard and mouse defaults, the system menu, icons and IME messages */
+            ASSERT(FALSE);
             return 0;
     }
 }

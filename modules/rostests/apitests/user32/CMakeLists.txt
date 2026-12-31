@@ -252,6 +252,7 @@ list(APPEND SOURCE
     OwnedWindowAttach.c
     OwnedZOrder.c
     PeekWakeBits.c
+    OwnWindowCalls.c
     OwnerDestroy.c
     OwnerDrawButtonCues.c
     PersianLayout.c
