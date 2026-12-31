@@ -1086,6 +1086,87 @@ TestSameStyles(void)
     }
 }
 
+/* A style sheet of a few rules, some of them in cascade layers */
+static std::string
+RandomSheet(unsigned &Seed)
+{
+    static const char *const Frames[] = { "@layer x{", "@layer y{", "@layer x.y{", "@layer x{@layer{", "@layer{", "@media (max-width:1500px){", "@media (max-width:500px){", "", "", "" };
+    static const char *const Selectors[] = { "#a", ".k", "div", "#a.k", "body>div", "#b+div", ":not(.k)", ".k::before" };
+    static const char *const Names[] = { "height", "width", "margin-left", "padding-top" };
+    std::string Sheet;
+    auto Random = [&Seed](size_t Limit) { return (Seed = Seed * 1103515245 + 12345) / 65536 % Limit; };
+
+    if (Random(4) == 0)
+        Sheet = Random(2) ? "@layer y,x;" : "@layer z;";
+    for (size_t Rules = 1 + Random(4); Rules > 0; Rules--)
+    {
+        const std::string Frame = Frames[Random(std::size(Frames))];
+
+        Sheet += Frame + Selectors[Random(std::size(Selectors))] + "{content:'x';" + Names[Random(std::size(Names))] + ":" +
+                 std::to_string(Random(90)) + "px" + (Random(3) ? "}" : "!important}") + std::string(std::count(Frame.begin(), Frame.end(), '{'), '}');
+    }
+    return Sheet;
+}
+
+/* A style sheet that a page has several times is read once: its layers start with the first copy, its rules with the last */
+static void
+TestRepeatedSheets(void)
+{
+#define SHEET(Text) "<style>" Text "</style>"
+#define ONE SHEET("@layer x{#a{height:30px;color:testcolor}#b{height:10px!important}}#c{height:40px}")
+    static const char Start[] = "<!DOCTYPE html><style>body{margin:0}</style>", Body[] = "<div id=a></div><div id=b></div><div id=c></div>";
+    static const struct { const char *Sheet, *Other; int Height; } Unnamed[] =
+    {
+        { SHEET("@layer{#a{height:30px}}"), SHEET("@layer{#a{height:50px}}"), 30 },
+        { SHEET("@layer{#a{height:30px!important}}"), SHEET("@layer{#a{height:50px!important}}"), 30 },
+        { SHEET("@layer x{@layer{#a{height:30px}}}"), SHEET("@layer x{@layer{#a{height:50px}}}"), 30 },
+        { SHEET("@layer x{@layer y{#a{height:30px}}}"), SHEET("@layer x{@layer z{#a{height:50px}}}"), 50 },
+    };
+    SheetStore Single, Store;
+    StoreContainer First(Single, 1000), Container(Store, 1000);
+    litehtml::document::ptr Document = Load(First, std::string(Start) + ONE + Body);
+    unsigned Seed = 3;
+
+    Document = Load(Container, std::string(Start) + ONE SHEET("@layer y{#a{height:50px}#b{height:60px!important}}#c{height:70px}") ONE ONE + Body);
+    EXPECT("#a", 0, 0, 1000, 50);
+    EXPECT("#b", 0, 50, 1000, 10);
+    EXPECT("#c", 0, 60, 1000, 40);
+    CHECK(Single.Colors > 0);
+    CHECK(Store.Colors == Single.Colors);
+    for (const auto &Case : Unnamed)
+    {
+        TestContainer Other;
+        Document = Load(Other, std::string(Start) + Case.Sheet + Case.Other + Case.Sheet + Body);
+        EXPECT("#a", 0, 0, 1000, Case.Height);
+        Document.reset();
+    }
+#undef ONE
+#undef SHEET
+    for (int Round = 0; Round < 50; Round++)
+    {
+        const std::string Sheets[] = { RandomSheet(Seed), RandomSheet(Seed), RandomSheet(Seed) };
+        std::string Same = "<!DOCTYPE html>", Apart = Same, Found, Expected;
+        TestContainer One, Two;
+
+        for (int Copy = 0; Copy < 7; Copy++)
+        {
+            const std::string &Sheet = Sheets[(Seed = Seed * 1103515245 + 12345) / 65536 % 3];
+            Same += "<style>" + Sheet + "</style>";
+            Apart += "<style>" + Sheet + "/*" + std::to_string(Copy) + "*/</style>";
+        }
+        for (std::string *Page : { &Same, &Apart })
+            *Page += "<div id=a class=k>a</div><div id=b>b<div class=k>c</div></div><div>d</div>";
+        Styles(Load(One, Same)->root(), Found);
+        Styles(Load(Two, Apart)->root(), Expected);
+        if (Found != Expected)
+        {
+            printf("%s\n", Same.c_str());
+            Fail(__LINE__, "a repeated style sheet has other styles than its copies");
+            break;
+        }
+    }
+}
+
 /* Lists the drawing calls and draws them into a picture in which every call leaves a trace */
 class PictureContainer : public TestContainer
 {
@@ -1775,6 +1856,7 @@ main(int argc, char **argv)
     TestLiveRoot();
     TestMatchesOnce();
     TestSameStyles();
+    TestRepeatedSheets();
     printf("lntweb.layout: %d failures\n", Failures);
     return Failures ? 1 : 0;
 }

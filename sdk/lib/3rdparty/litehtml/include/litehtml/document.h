@@ -403,6 +403,7 @@ namespace litehtml
         static bool  can_drop(const source_node& node, bool with_sheets);
         std::shared_ptr<parsed_stylesheets> collect_sheets() const;
         void         parse_sheet(litehtml::css& rules, const css_text& sheet);
+        void         parse_sheets(parsed_stylesheets& parsed);
         bool         order_sheets(const elements_list& fresh);
         bool         add_sheets(litehtml::css& added);
         bool         find_restyled(source_node& parent, const litehtml::css& added);

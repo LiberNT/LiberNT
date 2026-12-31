@@ -609,6 +609,27 @@ namespace litehtml
         return joined;
     }
 
+    bool css::move_rules(std::size_t first, std::size_t last)
+    {
+        assert(!m_origin && !m_lookup.built() && first <= last && last <= m_selectors.size());
+        const auto begin = m_selectors.begin() + static_cast<std::ptrdiff_t>(first);
+        const auto end   = m_selectors.begin() + static_cast<std::ptrdiff_t>(last);
+
+        if(std::any_of(begin, end, [](const css_selector::ptr& selector) {
+               const css_layer* layer = selector->m_layer;
+               while(layer && !layer->anonymous)
+               {
+                   layer = layer->parent;
+               }
+               return layer != nullptr;
+           }))
+        {
+            return false;
+        }
+        std::for_each(begin, end, [this](const css_selector::ptr& selector) { selector->m_order = m_next_order++; });
+        return true;
+    }
+
     // Cascade layers take precedence over specificity, so the layer order is compared first.
     bool css::is_before(const css_selector& v1, const css_selector& v2) const
     {

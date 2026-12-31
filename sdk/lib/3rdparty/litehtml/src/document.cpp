@@ -519,12 +519,10 @@ namespace litehtml
             m_parsed = reuse ? kept : std::shared_ptr<const parsed_stylesheets>(parsed);
             // The media lists of the shared rules are templates; share() returns those of this document.
             const size_t own_media_lists = m_media_lists.size();
-            for(size_t i = 0; !reuse && i < parsed->sheets.size(); i++)
+            if(!reuse)
             {
                 LITEHTML_PERF_SCOPE("parse: parse_linked_styles");
-                parsed->orders.push_back(static_cast<std::int64_t>(i + 1) * sheet_distance);
-                parsed->rules->set_next_order(parsed->orders.back());
-                parse_sheet(*parsed->rules, parsed->sheets[i]);
+                parse_sheets(*parsed);
             }
             // Sort css selectors using CSS rules.
             {
@@ -3995,6 +3993,33 @@ namespace litehtml
             media->add(parse_media_query_list(sheet.media, shared_from_this()));
         }
         rules.parse_css_stylesheet(sheet.text, sheet.baseurl, shared_from_this(), media);
+    }
+
+    // The rules of a repeated sheet are moved to its last copy. The first one has set the order of the cascade layers.
+    void document::parse_sheets(parsed_stylesheets& parsed)
+    {
+        std::vector<std::pair<std::size_t, std::size_t>> places;
+        const auto                                       begin = parsed.sheets.begin();
+
+        for(auto sheet = begin; sheet != parsed.sheets.end(); ++sheet)
+        {
+            const auto        same  = std::find(begin, sheet, *sheet);
+            const std::size_t first = parsed.rules->selectors().size();
+
+            parsed.orders.push_back(static_cast<std::int64_t>(places.size() + 1) * sheet_distance);
+            parsed.rules->set_next_order(parsed.orders.back());
+            if(same != sheet && may_declare_layers(sheet->text))
+            {
+                const auto place = places[static_cast<std::size_t>(same - begin)];
+                if(parsed.rules->move_rules(place.first, place.second))
+                {
+                    places.push_back(place);
+                    continue;
+                }
+            }
+            parse_sheet(*parsed.rules, *sheet);
+            places.emplace_back(first, parsed.rules->selectors().size());
+        }
     }
 
     // Puts the stylesheets in the order of their elements and forgets those without one. Fails when a new sheet could

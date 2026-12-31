@@ -270,6 +270,9 @@ namespace litehtml
             m_next_order = order;
         }
 
+        // Gives unsorted selectors the next orders. Fails for layers without a name, which are not shared by copies.
+        bool move_rules(std::size_t first, std::size_t last);
+
         bool has_layers() const
         {
             return !m_outer_layer.children.empty();
