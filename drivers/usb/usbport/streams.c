@@ -132,6 +132,8 @@ USBPORT_ClosePipe(
     while (!USBPORT_IsEndpointIdle(Endpoint))
         USBPORT_Wait(FdoDevice, 1);
 
+    USBPORT_ClearTtOfEndpoint(FdoDevice, Endpoint);
+
     Endpoint->DeviceHandle = NULL;
 
     if (FdoExtension->MiniPortInterface->Packet.MiniPortFlags & USB_MINIPORT_FLAGS_USB2)

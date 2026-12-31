@@ -13,6 +13,10 @@
 #define TT_BUFFER_TYPE_SHIFT    11
 #define TT_BUFFER_DIRECTION_IN  0x8000
 
+/* A Bluetooth adapter whose translator is left alone */
+#define ALPS_VENDOR             0x044E
+#define ALPS_BLUETOOTH          0x3010
+
 NTSTATUS
 USBPORT_StartTtClear(
     _In_ PDEVICE_OBJECT FdoDevice)
@@ -120,7 +124,7 @@ USBPORT_ResumeEndpoint(
 
     KeAcquireSpinLock(&FdoExtension->MiniportSpinLock, &OldIrql);
 
-    if (!USBPORT_IsEndpointLost(Endpoint) &&
+    if (!USBPORT_IsEndpointLost(Endpoint) && Packet->GetEndpointStatus && Packet->SetEndpointStatus &&
         (Packet->GetEndpointStatus(FdoExtension->MiniPortExt, Endpoint + 1) & USBPORT_ENDPOINT_TT_BUFFER_DIRTY))
     {
         Packet->SetEndpointStatus(FdoExtension->MiniPortExt, Endpoint + 1, USBPORT_ENDPOINT_RUN);
@@ -235,6 +239,24 @@ USBPORT_QueueTtClear(
     return TRUE;
 }
 
+/* USB 2.0, 11.17: a bulk or control transaction stays in the translator until the host fetches its result */
+BOOLEAN
+USBPORT_HasTtBuffer(
+    _In_ PUSBPORT_ENDPOINT Endpoint)
+{
+    ULONG TransferType = Endpoint->EndpointProperties.TransferType;
+    PUSB_DEVICE_DESCRIPTOR Descriptor;
+
+    if (!Endpoint->DeviceHandle || !Endpoint->TtExtension)
+        return FALSE;
+
+    Descriptor = &Endpoint->DeviceHandle->DeviceDescriptor;
+    if (Descriptor->idVendor == ALPS_VENDOR && Descriptor->idProduct == ALPS_BLUETOOTH)
+        return FALSE;
+
+    return TransferType == USBPORT_TRANSFER_TYPE_BULK || TransferType == USBPORT_TRANSFER_TYPE_CONTROL;
+}
+
 /* For an endpoint that is about to be closed and has no transfer any more */
 VOID
 USBPORT_ClearTtOfEndpoint(
@@ -243,6 +265,9 @@ USBPORT_ClearTtOfEndpoint(
 {
     PUSBPORT_DEVICE_HANDLE HubDeviceHandle;
     KIRQL OldIrql;
+
+    if (!USBPORT_HasTtBuffer(Endpoint))
+        return;
 
     KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
     HubDeviceHandle = USBPORT_HoldTtHub(FdoDevice->DeviceExtension, Endpoint);
