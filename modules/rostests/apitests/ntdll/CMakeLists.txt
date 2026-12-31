@@ -84,6 +84,7 @@ list(APPEND SOURCE
     DebugRegisters.c
     KernelDebuggerSwitch.c
     ExFatRename.c
+    CutCachedFile.c
     ExFatOverwrite.c
     FileStatInformation.c
     arm64_chpe.c
