@@ -27,6 +27,14 @@ static BOOLEAN StartsWithDump(VOID)
     return Header->Signature == DUMP_SIGNATURE64 && Header->ValidDump == DUMP_VALID_DUMP64;
 }
 
+static BOOLEAN IsFilledWith(PUCHAR Bytes, SIZE_T Length, UCHAR Value)
+{
+    SIZE_T Index;
+
+    for (Index = 0; Index < Length && Bytes[Index] == Value; Index++);
+    return Index == Length;
+}
+
 static VOID LeaveOldDump(VOID)
 {
     PDUMP_HEADER64 Header = (PDUMP_HEADER64)Disk;
@@ -154,6 +162,8 @@ int main(void)
     }
     HOST_CHECK_MSG(Armed == 1 && !ArmedWithOldDump, "the dump target is armed while the file still starts with an old dump");
     HOST_CHECK_MSG(!StartsWithDump(), "the next start would save the old dump again");
-    HOST_CHECK_MSG(Disk[PAGE_SIZE] == 0x5A, "more than the first page was cleared");
+    HOST_CHECK_MSG(Writes == 1, "the new paging file was written %u times", Writes);
+    HOST_CHECK_MSG(IsFilledWith(Disk, PAGE_SIZE, 0), "the first page is not all zeros");
+    HOST_CHECK_MSG(IsFilledWith(Disk + PAGE_SIZE, sizeof(Disk) - PAGE_SIZE, 0x5A), "more than the first page was cleared");
     return HOST_CHECK_DONE();
 }
