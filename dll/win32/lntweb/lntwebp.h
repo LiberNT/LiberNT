@@ -52,9 +52,10 @@ public:
     Image LoadImageData(const std::string &Url);
     bool LoadInBackground(HANDLE Wake);
     bool FindOrWant(const std::string &Url, Image &Found);
-    bool NextPicture(std::string &Url);
+    bool NextPicture(std::string &Url, bool &Font);
     bool FinishPicture();
     bool LoadFont(const std::string &Url, std::wstring &Face);
+    bool FindOrWantFont(const std::string &Url, std::wstring &Face);
     size_t WidthFont(const LOGFONTW &Font);
     bool FindWidth(size_t Font, const std::string &Text, int &Width, unsigned &Generation);
     void AddWidth(size_t Font, const std::string &Text, int Width, unsigned Generation);

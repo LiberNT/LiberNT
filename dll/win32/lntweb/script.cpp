@@ -47,6 +47,7 @@ struct RequestJob
     SIZE_T Length = 0;
     std::shared_ptr<RequestQueue> Queue;
     bool ScriptText = false;
+    bool Font = false;
     std::shared_ptr<Resources> Cache;
     int Width = 0, Height = 0;
     HANDLE Started = nullptr;
@@ -650,8 +651,19 @@ LoadPicture(LPVOID Parameter)
     RequestJob *Job = (RequestJob *)Parameter;
     std::shared_ptr<RequestQueue> Queue = std::move(Job->Queue);
     HRESULT Com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    Image Found = Job->Cache->LoadImageData(Job->Url);
+    std::wstring Face;
+    Image Found;
 
+    try
+    {
+        if (Job->Font)
+            Job->Cache->LoadFont(Job->Url, Face);
+        else
+            Found = Job->Cache->LoadImageData(Job->Url);
+    }
+    catch (const std::bad_alloc &)
+    {
+    }
     Job->Width = Found.Width;
     Job->Height = Found.Height;
     Job->Done = Found.Width > 0 && Found.Height > 0;
@@ -681,7 +693,7 @@ OpenRequestQueue(Script *Self)
 }
 
 static bool
-StartImage(Script *Self, const std::string &Url, int32_t Id)
+StartImage(Script *Self, const std::string &Url, int32_t Id, bool Font = false)
 {
     std::unique_ptr<RequestJob> Job(new RequestJob);
     HMODULE Pinned;
@@ -692,6 +704,7 @@ StartImage(Script *Self, const std::string &Url, int32_t Id)
         return false;
     Job->Url = Url;
     Job->Id = Id;
+    Job->Font = Font;
     Job->Cache = Self->Cache;
     Job->Queue = Self->Requests;
     Thread = CreateThread(nullptr, 0, ImageThread, Job.get(), 0, nullptr);
@@ -709,10 +722,11 @@ void
 Script::StartPictures()
 {
     std::string Next;
+    bool Font;
 
-    while (Cache->NextPicture(Next))
+    while (Cache->NextPicture(Next, Font))
     {
-        if (!StartImage(this, Next, 0) && Cache->FinishPicture())
+        if (!StartImage(this, Next, 0, Font) && Cache->FinishPicture())
             Dirty = NewPictures = true;
     }
 }

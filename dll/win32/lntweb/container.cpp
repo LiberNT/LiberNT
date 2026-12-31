@@ -336,6 +336,21 @@ Resources::LoadFont(const std::string &Url, std::wstring &Face)
     return !Face.empty();
 }
 
+/* False while the font still loads */
+bool
+Resources::FindOrWantFont(const std::string &Url, std::wstring &Face)
+{
+    AcquireSRWLockExclusive(&m_Lock);
+    bool Background = m_Wake && !m_Fonts.count(Url);
+    if (Background && m_Pictures.Want(Url, true))
+        SetEvent(m_Wake);
+    ReleaseSRWLockExclusive(&m_Lock);
+    if (Background)
+        return false;
+    LoadFont(Url, Face);
+    return true;
+}
+
 size_t
 Resources::WidthFont(const LOGFONTW &Font)
 {
@@ -573,7 +588,9 @@ Container::LoadFontFaces(const std::string &Css, const std::string &BaseUrl)
 
             if (Url.empty() || !Sfnt || Url.compare(0, 5, "data:") == 0)
                 continue;
-            if (m_Cache->LoadFont(Resolve(Url, BaseUrl), Face))
+            if (!m_Cache->FindOrWantFont(Resolve(Url, BaseUrl), Face))
+                break;
+            if (!Face.empty())
             {
                 m_FontFaces[Family].push_back({ CssWeight(Weight), Style == "italic" || Style == "oblique", Face });
                 break;
@@ -1234,10 +1251,10 @@ Resources::FindOrWant(const std::string &Url, Image &Found)
 }
 
 bool
-Resources::NextPicture(std::string &Url)
+Resources::NextPicture(std::string &Url, bool &Font)
 {
     AcquireSRWLockExclusive(&m_Lock);
-    bool Found = m_Pictures.Next(GetTickCount64(), Url);
+    bool Found = m_Pictures.Next(GetTickCount64(), Url, Font);
     ReleaseSRWLockExclusive(&m_Lock);
     return Found;
 }
