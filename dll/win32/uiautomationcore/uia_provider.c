@@ -18,6 +18,7 @@
 
 #include <assert.h>
 #include <math.h>
+#include <limits.h>
 
 #include "uia_private.h"
 #include "ocidl.h"
@@ -324,6 +325,22 @@ static HRESULT msaa_acc_get_parent(IAccessible *acc, IAccessible **parent)
 
 #define DIR_FORWARD 0
 #define DIR_REVERSE 1
+static BOOL msaa_acc_is_exposed_to_uia(IAccessible *acc, VARIANT cid)
+{
+    VARIANT state, role;
+
+    VariantInit(&state);
+    if (SUCCEEDED(IAccessible_get_accState(acc, cid, &state)) && V_VT(&state) == VT_I4 &&
+            (V_I4(&state) & STATE_SYSTEM_INVISIBLE) && !(V_I4(&state) & STATE_SYSTEM_OFFSCREEN))
+        return FALSE;
+
+    VariantInit(&role);
+    if (SUCCEEDED(IAccessible_get_accRole(acc, cid, &role)) && V_VT(&role) == VT_I4 &&
+            V_I4(&role) == ROLE_SYSTEM_WINDOW)
+        return FALSE;
+    return TRUE;
+}
+
 static HRESULT msaa_acc_get_next_child(IAccessible *acc, LONG start_pos, LONG direction,
         IAccessible **child, LONG *child_id, LONG *child_pos, BOOL check_visible)
 {
@@ -348,7 +365,7 @@ static HRESULT msaa_acc_get_next_child(IAccessible *acc, LONG start_pos, LONG di
 
         if (hr == S_FALSE)
         {
-            if (!check_visible || !msaa_check_acc_state(acc, cid, STATE_SYSTEM_INVISIBLE))
+            if (!check_visible || msaa_acc_is_exposed_to_uia(acc, cid))
             {
                 *child = acc;
                 *child_id = *child_pos = cur_pos;
@@ -366,7 +383,7 @@ static HRESULT msaa_acc_get_next_child(IAccessible *acc, LONG start_pos, LONG di
                 break;
 
             variant_init_i4(&cid, CHILDID_SELF);
-            if (!check_visible || !msaa_check_acc_state(acc_child, cid, STATE_SYSTEM_INVISIBLE))
+            if (!check_visible || msaa_acc_is_exposed_to_uia(acc_child, cid))
             {
                 *child = acc_child;
                 *child_id = CHILDID_SELF;
@@ -490,7 +507,7 @@ static LONG msaa_role_to_uia_control_type(LONG role)
     case ROLE_SYSTEM_STATUSBAR:          return UIA_StatusBarControlTypeId;
     case ROLE_SYSTEM_TABLE:              return UIA_TableControlTypeId;
     case ROLE_SYSTEM_COLUMNHEADER:
-    case ROLE_SYSTEM_ROWHEADER:          return UIA_HeaderControlTypeId;
+    case ROLE_SYSTEM_ROWHEADER:          return UIA_HeaderItemControlTypeId;
     case ROLE_SYSTEM_CELL:               return UIA_DataItemControlTypeId;
     case ROLE_SYSTEM_LINK:               return UIA_HyperlinkControlTypeId;
     case ROLE_SYSTEM_LIST:               return UIA_ListControlTypeId;
@@ -559,6 +576,32 @@ enum msaa_default_control
     MSAA_CONTROL_EDIT,
 };
 
+enum msaa_range_value_kind
+{
+    MSAA_RANGE_VALUE_TRACKBAR,
+    MSAA_RANGE_VALUE_PROGRESS,
+    MSAA_RANGE_VALUE_SCROLLBAR,
+    MSAA_RANGE_VALUE_NONCLIENT_SCROLLBAR,
+};
+
+enum msaa_selection_container_kind
+{
+    MSAA_SELECTION_CONTAINER_NONE,
+    MSAA_SELECTION_CONTAINER_LISTBOX,
+    MSAA_SELECTION_CONTAINER_TAB,
+    MSAA_SELECTION_CONTAINER_LISTVIEW,
+    MSAA_SELECTION_CONTAINER_COMBOBOX,
+};
+
+enum msaa_synthetic_element_kind
+{
+    MSAA_SYNTHETIC_NONE,
+    MSAA_SYNTHETIC_LISTVIEW_SUBITEM,
+    MSAA_SYNTHETIC_TREEVIEW_ITEM,
+};
+
+static BOOL msaa_hwnd_is_class(HWND hwnd, const WCHAR *class_name);
+
 struct msaa_provider {
     IRawElementProviderSimple IRawElementProviderSimple_iface;
     IRawElementProviderFragment IRawElementProviderFragment_iface;
@@ -569,6 +612,9 @@ struct msaa_provider {
     IExpandCollapseProvider IExpandCollapseProvider_iface;
     IRangeValueProvider IRangeValueProvider_iface;
     IValueProvider IValueProvider_iface;
+    ISelectionProvider ISelectionProvider_iface;
+    ISelectionItemProvider ISelectionItemProvider_iface;
+    IScrollItemProvider IScrollItemProvider_iface;
     IProxyProviderWinEventHandler IProxyProviderWinEventHandler_iface;
 #ifdef __LIBERNT__
     IAccIdentity IAccIdentity_iface;
@@ -582,13 +628,474 @@ struct msaa_provider {
     LONG control_type;
     enum msaa_default_control default_control;
     BOOL range_value_read_only;
+    enum msaa_range_value_kind range_value_kind;
+    BOOL value_combobox;
+    BOOL selection_multiple;
+    BOOL selection_required;
+    enum msaa_selection_container_kind selection_container_kind;
 
     BOOL root_acc_check_ran;
     BOOL is_root_acc;
 
     IAccessible *parent;
     INT child_pos;
+    enum msaa_synthetic_element_kind synthetic_kind;
+    LONG synthetic_item;
+    LONG synthetic_subitem;
+    HTREEITEM synthetic_tree_item;
+#ifdef __LIBERNT__
+    LONG object_id;
+#endif
 };
+
+static inline struct msaa_provider *impl_from_msaa_provider(IRawElementProviderSimple *iface)
+{
+    return CONTAINING_RECORD(iface, struct msaa_provider, IRawElementProviderSimple_iface);
+}
+
+#define UIA_LISTVIEW_TEXT_CHARS 2000
+
+struct uia_remote_memory
+{
+    HANDLE process;
+    void *address;
+    SIZE_T size;
+};
+
+static HRESULT uia_win32_error_hresult(void)
+{
+    DWORD error = GetLastError();
+
+    return error ? HRESULT_FROM_WIN32(error) : E_FAIL;
+}
+
+static void uia_remote_memory_close(struct uia_remote_memory *memory)
+{
+    if (memory->address)
+        VirtualFreeEx(memory->process, memory->address, 0, MEM_RELEASE);
+    if (memory->process)
+        CloseHandle(memory->process);
+    memset(memory, 0, sizeof(*memory));
+}
+
+static HRESULT uia_remote_memory_open(HWND hwnd, SIZE_T size, struct uia_remote_memory *memory)
+{
+    DWORD process_id;
+
+    memset(memory, 0, sizeof(*memory));
+    if (!size || !GetWindowThreadProcessId(hwnd, &process_id))
+        return E_INVALIDARG;
+    memory->process = OpenProcess(PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE,
+            FALSE, process_id);
+    if (!memory->process)
+        return uia_win32_error_hresult();
+    memory->address = VirtualAllocEx(memory->process, NULL, size, MEM_COMMIT | MEM_RESERVE,
+            PAGE_READWRITE);
+    if (!memory->address)
+    {
+        HRESULT hr = uia_win32_error_hresult();
+
+        uia_remote_memory_close(memory);
+        return hr;
+    }
+    memory->size = size;
+    return S_OK;
+}
+
+static HRESULT uia_remote_memory_write(struct uia_remote_memory *memory, const void *data, SIZE_T size)
+{
+    SIZE_T written;
+
+    if (size > memory->size)
+        return E_INVALIDARG;
+    if (!WriteProcessMemory(memory->process, memory->address, data, size, &written) || written != size)
+        return uia_win32_error_hresult();
+    return S_OK;
+}
+
+static HRESULT uia_remote_memory_read_at(struct uia_remote_memory *memory, SIZE_T offset,
+        void *data, SIZE_T size)
+{
+    SIZE_T bytes_read;
+
+    if (offset > memory->size || size > memory->size - offset)
+        return E_INVALIDARG;
+    if (!ReadProcessMemory(memory->process, (BYTE *)memory->address + offset, data, size, &bytes_read) ||
+            bytes_read != size)
+        return uia_win32_error_hresult();
+    return S_OK;
+}
+
+static HRESULT uia_send_struct_message(HWND hwnd, UINT message, WPARAM wparam, void *data,
+        SIZE_T size, BOOL read_back, LRESULT *result)
+{
+    struct uia_remote_memory memory;
+    DWORD process_id;
+    HRESULT hr;
+
+    if (!GetWindowThreadProcessId(hwnd, &process_id))
+        return uia_win32_error_hresult();
+    if (process_id == GetCurrentProcessId())
+        return uia_send_message_timeout(hwnd, message, wparam, (LPARAM)data,
+                UIA_DEFAULT_MSG_TIMEOUT, result);
+
+    hr = uia_remote_memory_open(hwnd, size, &memory);
+    if (FAILED(hr))
+        return hr;
+    hr = uia_remote_memory_write(&memory, data, size);
+    if (SUCCEEDED(hr))
+        hr = uia_send_message_timeout(hwnd, message, wparam, (LPARAM)memory.address,
+                UIA_DEFAULT_MSG_TIMEOUT, result);
+    if (SUCCEEDED(hr) && read_back)
+        hr = uia_remote_memory_read_at(&memory, 0, data, size);
+    uia_remote_memory_close(&memory);
+    return hr;
+}
+
+static HRESULT uia_send_text_in_struct_message(HWND hwnd, UINT message, WPARAM wparam, void *data,
+        SIZE_T struct_size, SIZE_T text_pointer_offset, WCHAR *text, SIZE_T chars, LRESULT *result)
+{
+    struct uia_remote_memory memory;
+    DWORD process_id;
+    SIZE_T total = struct_size + chars * sizeof(*text);
+    BYTE *local;
+    void *text_pointer;
+    HRESULT hr;
+
+    if (text_pointer_offset + sizeof(void *) > struct_size)
+        return E_INVALIDARG;
+    if (!GetWindowThreadProcessId(hwnd, &process_id))
+        return uia_win32_error_hresult();
+    if (!(local = calloc(1, total)))
+        return E_OUTOFMEMORY;
+    memcpy(local, data, struct_size);
+
+    if (process_id == GetCurrentProcessId())
+    {
+        text_pointer = local + struct_size;
+        memcpy(local + text_pointer_offset, &text_pointer, sizeof(text_pointer));
+        hr = uia_send_message_timeout(hwnd, message, wparam, (LPARAM)local,
+                UIA_DEFAULT_MSG_TIMEOUT, result);
+        if (SUCCEEDED(hr))
+        {
+            memcpy(text, local + struct_size, chars * sizeof(*text));
+            memcpy(data, local, struct_size);
+        }
+        free(local);
+        return hr;
+    }
+
+    hr = uia_remote_memory_open(hwnd, total, &memory);
+    if (SUCCEEDED(hr))
+    {
+        text_pointer = (BYTE *)memory.address + struct_size;
+        memcpy(local + text_pointer_offset, &text_pointer, sizeof(text_pointer));
+        hr = uia_remote_memory_write(&memory, local, total);
+    }
+    if (SUCCEEDED(hr))
+        hr = uia_send_message_timeout(hwnd, message, wparam, (LPARAM)memory.address,
+                UIA_DEFAULT_MSG_TIMEOUT, result);
+    if (SUCCEEDED(hr))
+        hr = uia_remote_memory_read_at(&memory, struct_size, text, chars * sizeof(*text));
+    if (SUCCEEDED(hr))
+        hr = uia_remote_memory_read_at(&memory, 0, data, struct_size);
+    uia_remote_memory_close(&memory);
+    free(local);
+    return hr;
+}
+
+static BOOL msaa_listview_is_detail_mode(HWND hwnd)
+{
+    LRESULT view = 0;
+    DWORD style;
+
+    if (FAILED(uia_send_message_timeout(hwnd, LVM_GETVIEW, 0, 0, UIA_DEFAULT_MSG_TIMEOUT, &view)))
+        view = 0;
+    if (view == LV_VIEW_TILE)
+        return FALSE;
+    style = GetWindowLongW(hwnd, GWL_STYLE);
+    return (style & LVS_TYPEMASK) == LVS_REPORT || view == LV_VIEW_DETAILS;
+}
+
+static HRESULT msaa_listview_get_header(HWND hwnd, HWND *header)
+{
+    LRESULT result;
+
+    HRESULT hr = uia_send_message_timeout(hwnd, LVM_GETHEADER, 0, 0, UIA_DEFAULT_MSG_TIMEOUT, &result);
+
+    if (FAILED(hr))
+        return hr;
+    *header = (HWND)result;
+    return S_OK;
+}
+
+static LONG msaa_listview_subitem_count(HWND hwnd)
+{
+    LRESULT count = 0;
+    HWND header = NULL;
+
+    if (!msaa_listview_is_detail_mode(hwnd) || FAILED(msaa_listview_get_header(hwnd, &header)) || !header)
+        return 0;
+    if (FAILED(uia_send_message_timeout(header, HDM_GETITEMCOUNT, 0, 0, UIA_DEFAULT_MSG_TIMEOUT, &count)) || count < 0)
+        return 0;
+    return (LONG)count;
+}
+
+static BOOL msaa_is_listview_item(struct msaa_provider *provider)
+{
+    return provider->synthetic_kind == MSAA_SYNTHETIC_NONE && provider->hwnd &&
+            msaa_hwnd_is_class(provider->hwnd, WC_LISTVIEWW) &&
+            V_VT(&provider->cid) == VT_I4 && V_I4(&provider->cid) > 0;
+}
+
+static HRESULT msaa_listview_get_item_text(HWND hwnd, LONG item, LONG subitem, BSTR *out)
+{
+    WCHAR text[UIA_LISTVIEW_TEXT_CHARS];
+    LRESULT result = 0;
+    LVITEMW lvitem;
+    HRESULT hr;
+
+    *out = NULL;
+    memset(&lvitem, 0, sizeof(lvitem));
+    memset(text, 0, sizeof(text));
+    lvitem.mask = LVIF_TEXT;
+    lvitem.iSubItem = subitem;
+    lvitem.pszText = text;
+    lvitem.cchTextMax = ARRAY_SIZE(text);
+    hr = uia_send_text_in_struct_message(hwnd, LVM_GETITEMTEXTW, item, &lvitem, sizeof(lvitem),
+            offsetof(LVITEMW, pszText), text, ARRAY_SIZE(text), &result);
+    if (FAILED(hr))
+        return hr;
+
+    *out = SysAllocString(text);
+    return *out ? S_OK : E_OUTOFMEMORY;
+}
+
+static HRESULT msaa_listview_get_subitem_rect_raw(HWND hwnd, LONG item, LONG subitem, int lvir, RECT *rect)
+{
+    LRESULT result = 0;
+    HRESULT hr;
+
+    memset(rect, 0, sizeof(*rect));
+    rect->left = lvir;
+    rect->top = subitem;
+    hr = uia_send_struct_message(hwnd, LVM_GETSUBITEMRECT, item, rect, sizeof(*rect), TRUE, &result);
+    if (FAILED(hr))
+        return hr;
+    if (!result)
+        return E_FAIL;
+    MapWindowPoints(hwnd, NULL, (POINT *)rect, 2);
+    return S_OK;
+}
+
+static HRESULT msaa_listview_get_subitem_rect(struct msaa_provider *provider, RECT *rect)
+{
+    HWND hwnd = provider->hwnd;
+    LONG item = provider->synthetic_item;
+    LONG subitem = provider->synthetic_subitem;
+    LRESULT ex_style = 0, view = 0;
+    HRESULT hr;
+
+    hr = msaa_listview_get_subitem_rect_raw(hwnd, item, subitem,
+            subitem == 0 ? LVIR_SELECTBOUNDS : LVIR_BOUNDS, rect);
+    if (FAILED(hr))
+        return hr;
+
+    if (subitem != 0 || msaa_listview_subitem_count(hwnd) <= 1)
+        return S_OK;
+    if (FAILED(uia_send_message_timeout(hwnd, LVM_GETEXTENDEDLISTVIEWSTYLE, 0, 0,
+            UIA_DEFAULT_MSG_TIMEOUT, &ex_style)))
+        return S_OK;
+    if (!(ex_style & LVS_EX_FULLROWSELECT) || (ex_style & LVS_EX_JUSTIFYCOLUMNS))
+        return S_OK;
+    if (SUCCEEDED(uia_send_message_timeout(hwnd, LVM_GETVIEW, 0, 0, UIA_DEFAULT_MSG_TIMEOUT, &view)) &&
+            view == LV_VIEW_ICON)
+        return S_OK;
+
+    {
+        RECT next_rect;
+
+        if (FAILED(msaa_listview_get_subitem_rect_raw(hwnd, item, 1, LVIR_BOUNDS, &next_rect)))
+            return S_OK;
+        if (GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_LAYOUTRTL)
+            rect->left = next_rect.right;
+        else
+            rect->right = next_rect.left;
+    }
+    return S_OK;
+}
+
+static void msaa_clear_pattern_interfaces(struct msaa_provider *provider)
+{
+    provider->IInvokeProvider_iface.lpVtbl = NULL;
+    provider->IToggleProvider_iface.lpVtbl = NULL;
+    provider->IExpandCollapseProvider_iface.lpVtbl = NULL;
+    provider->IRangeValueProvider_iface.lpVtbl = NULL;
+    provider->IValueProvider_iface.lpVtbl = NULL;
+    provider->ISelectionProvider_iface.lpVtbl = NULL;
+    provider->ISelectionItemProvider_iface.lpVtbl = NULL;
+    provider->IScrollItemProvider_iface.lpVtbl = NULL;
+}
+
+static HRESULT msaa_create_listview_item_provider(struct msaa_provider *provider, LONG child_id,
+        IRawElementProviderFragment **out)
+{
+    IRawElementProviderSimple *elprov = NULL;
+    HRESULT hr;
+
+    *out = NULL;
+    hr = create_msaa_provider(provider->acc, child_id, provider->hwnd, FALSE, FALSE, &elprov);
+    if (FAILED(hr))
+        return hr;
+    {
+        struct msaa_provider *item_provider = impl_from_msaa_provider(elprov);
+
+        item_provider->parent = provider->acc;
+        IAccessible_AddRef(provider->acc);
+        item_provider->child_pos = child_id;
+        *out = &item_provider->IRawElementProviderFragment_iface;
+    }
+    return S_OK;
+}
+
+static HRESULT msaa_create_listview_subitem_provider(struct msaa_provider *provider, LONG subitem,
+        IRawElementProviderFragment **out)
+{
+    IRawElementProviderSimple *elprov = NULL;
+    HRESULT hr;
+
+    *out = NULL;
+    if (V_VT(&provider->cid) != VT_I4 || V_I4(&provider->cid) <= 0)
+        return E_INVALIDARG;
+    hr = create_msaa_provider(provider->acc, V_I4(&provider->cid), provider->hwnd, FALSE, FALSE, &elprov);
+    if (FAILED(hr))
+        return hr;
+    {
+        struct msaa_provider *subitem_provider = impl_from_msaa_provider(elprov);
+
+        msaa_clear_pattern_interfaces(subitem_provider);
+        subitem_provider->synthetic_kind = MSAA_SYNTHETIC_LISTVIEW_SUBITEM;
+        subitem_provider->synthetic_item = V_I4(&provider->cid) - 1;
+        subitem_provider->synthetic_subitem = subitem;
+        subitem_provider->control_type = UIA_TextControlTypeId;
+        subitem_provider->child_pos = subitem + 1;
+        *out = &subitem_provider->IRawElementProviderFragment_iface;
+    }
+    return S_OK;
+}
+
+static BOOL msaa_is_treeview_root(struct msaa_provider *provider)
+{
+    return provider->synthetic_kind == MSAA_SYNTHETIC_NONE && provider->hwnd &&
+            msaa_hwnd_is_class(provider->hwnd, WC_TREEVIEWW) &&
+            V_VT(&provider->cid) == VT_I4 && V_I4(&provider->cid) == CHILDID_SELF;
+}
+
+static HRESULT msaa_treeview_get_next_item(HWND hwnd, UINT which, HTREEITEM item, HTREEITEM *out)
+{
+    LRESULT result = 0;
+    HRESULT hr;
+
+    hr = uia_send_message_timeout(hwnd, TVM_GETNEXTITEM, which, (LPARAM)item,
+            UIA_DEFAULT_MSG_TIMEOUT, &result);
+    if (FAILED(hr))
+        return hr;
+    *out = (HTREEITEM)result;
+    return S_OK;
+}
+
+static HRESULT msaa_treeview_get_item(HWND hwnd, HTREEITEM item_handle, UINT mask, TVITEMW *item)
+{
+    LRESULT result = 0;
+    HRESULT hr;
+
+    memset(item, 0, sizeof(*item));
+    item->mask = mask;
+    item->hItem = item_handle;
+    hr = uia_send_struct_message(hwnd, TVM_GETITEMW, 0, item, sizeof(*item), TRUE, &result);
+    if (FAILED(hr))
+        return hr;
+    return result ? S_OK : E_FAIL;
+}
+
+static HRESULT msaa_treeview_get_item_rect(HWND hwnd, HTREEITEM item_handle, RECT *rect)
+{
+    LRESULT result = 0;
+    HRESULT hr;
+
+    memset(rect, 0, sizeof(*rect));
+    memcpy(rect, &item_handle, sizeof(item_handle));
+    hr = uia_send_struct_message(hwnd, TVM_GETITEMRECT, TRUE, rect, sizeof(*rect), TRUE, &result);
+    if (FAILED(hr))
+        return hr;
+    if (!result)
+    {
+        memset(rect, 0, sizeof(*rect));
+        return S_OK;
+    }
+    MapWindowPoints(hwnd, NULL, (POINT *)rect, 2);
+    return S_OK;
+}
+
+static HRESULT msaa_treeview_get_item_state(HWND hwnd, HTREEITEM item_handle, UINT mask, LONG *state)
+{
+    LRESULT result = 0;
+    HRESULT hr;
+
+    hr = uia_send_message_timeout(hwnd, TVM_GETITEMSTATE, (WPARAM)item_handle, mask,
+            UIA_DEFAULT_MSG_TIMEOUT, &result);
+    if (FAILED(hr))
+        return hr;
+    *state = (LONG)result;
+    return S_OK;
+}
+
+static HRESULT msaa_treeview_get_expand_state(HWND hwnd, HTREEITEM item_handle,
+        enum ExpandCollapseState *state)
+{
+    LONG item_state = 0;
+    TVITEMW item;
+    HRESULT hr;
+
+    hr = msaa_treeview_get_item(hwnd, item_handle, TVIF_CHILDREN, &item);
+    if (FAILED(hr))
+        return hr;
+    hr = msaa_treeview_get_item_state(hwnd, item_handle, TVIS_EXPANDED, &item_state);
+    if (FAILED(hr))
+        return hr;
+    if (item_state & TVIS_EXPANDED)
+        *state = ExpandCollapseState_Expanded;
+    else if (item.cChildren > 0)
+        *state = ExpandCollapseState_Collapsed;
+    else
+        *state = ExpandCollapseState_LeafNode;
+    return S_OK;
+}
+
+static HRESULT msaa_treeview_expand_item(HWND hwnd, HTREEITEM item_handle, BOOL expand)
+{
+    enum ExpandCollapseState state;
+    LRESULT result = 0;
+    HRESULT hr;
+
+    if (!IsWindow(hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    if (!IsWindowEnabled(hwnd))
+        return UIA_E_ELEMENTNOTENABLED;
+    hr = msaa_treeview_get_expand_state(hwnd, item_handle, &state);
+    if (FAILED(hr))
+        return hr;
+    if (state == ExpandCollapseState_LeafNode)
+        return UIA_E_INVALIDOPERATION;
+    if ((expand && state == ExpandCollapseState_Expanded) ||
+            (!expand && state == ExpandCollapseState_Collapsed))
+        return S_OK;
+    hr = uia_send_message_timeout(hwnd, TVM_EXPAND, expand ? TVE_EXPAND : TVE_COLLAPSE,
+            (LPARAM)item_handle, UIA_DEFAULT_MSG_TIMEOUT, &result);
+    if (FAILED(hr))
+        return hr;
+    return result ? S_OK : UIA_E_INVALIDOPERATION;
+}
 
 static BOOL msaa_check_root_acc(struct msaa_provider *msaa_prov)
 {
@@ -613,11 +1120,6 @@ static BOOL msaa_check_root_acc(struct msaa_provider *msaa_prov)
     return msaa_prov->is_root_acc;
 }
 
-static inline struct msaa_provider *impl_from_msaa_provider(IRawElementProviderSimple *iface)
-{
-    return CONTAINING_RECORD(iface, struct msaa_provider, IRawElementProviderSimple_iface);
-}
-
 HRESULT WINAPI msaa_provider_QueryInterface(IRawElementProviderSimple *iface, REFIID riid, void **ppv)
 {
     struct msaa_provider *msaa_prov = impl_from_msaa_provider(iface);
@@ -639,6 +1141,12 @@ HRESULT WINAPI msaa_provider_QueryInterface(IRawElementProviderSimple *iface, RE
         *ppv = &msaa_prov->IRangeValueProvider_iface;
     else if (IsEqualIID(riid, &IID_IValueProvider) && msaa_prov->IValueProvider_iface.lpVtbl)
         *ppv = &msaa_prov->IValueProvider_iface;
+    else if (IsEqualIID(riid, &IID_ISelectionProvider) && msaa_prov->ISelectionProvider_iface.lpVtbl)
+        *ppv = &msaa_prov->ISelectionProvider_iface;
+    else if (IsEqualIID(riid, &IID_ISelectionItemProvider) && msaa_prov->ISelectionItemProvider_iface.lpVtbl)
+        *ppv = &msaa_prov->ISelectionItemProvider_iface;
+    else if (IsEqualIID(riid, &IID_IScrollItemProvider) && msaa_prov->IScrollItemProvider_iface.lpVtbl)
+        *ppv = &msaa_prov->IScrollItemProvider_iface;
     else if (IsEqualIID(riid, &IID_ILegacyIAccessibleProvider))
         *ppv = &msaa_prov->ILegacyIAccessibleProvider_iface;
     else if (IsEqualIID(riid, &IID_IProxyProviderWinEventHandler))
@@ -808,6 +1316,226 @@ static const IInvokeProviderVtbl hwnd_invoke_provider_vtbl =
     hwnd_invoke_provider_Invoke,
 };
 
+
+#ifdef __LIBERNT__
+static struct msaa_provider *impl_from_msaa_invoke_provider(IInvokeProvider *iface)
+{
+    return CONTAINING_RECORD(iface, struct msaa_provider, IInvokeProvider_iface);
+}
+
+static HRESULT WINAPI msaa_invoke_provider_QueryInterface(IInvokeProvider *iface, REFIID riid, void **out)
+{
+    struct msaa_provider *provider = impl_from_msaa_invoke_provider(iface);
+
+    return msaa_provider_QueryInterface(&provider->IRawElementProviderSimple_iface, riid, out);
+}
+
+static ULONG WINAPI msaa_invoke_provider_AddRef(IInvokeProvider *iface)
+{
+    struct msaa_provider *provider = impl_from_msaa_invoke_provider(iface);
+
+    return msaa_provider_AddRef(&provider->IRawElementProviderSimple_iface);
+}
+
+static ULONG WINAPI msaa_invoke_provider_Release(IInvokeProvider *iface)
+{
+    struct msaa_provider *provider = impl_from_msaa_invoke_provider(iface);
+
+    return msaa_provider_Release(&provider->IRawElementProviderSimple_iface);
+}
+
+static HRESULT WINAPI msaa_invoke_provider_Invoke(IInvokeProvider *iface)
+{
+    struct msaa_provider *provider = impl_from_msaa_invoke_provider(iface);
+
+    if (provider->hwnd && IsWindow(provider->hwnd))
+    {
+        if (!IsWindowEnabled(provider->hwnd))
+            return UIA_E_ELEMENTNOTENABLED;
+        SetFocus(provider->hwnd);
+    }
+    return IAccessible_accDoDefaultAction(provider->acc, provider->cid);
+}
+
+static const IInvokeProviderVtbl msaa_invoke_provider_vtbl =
+{
+    msaa_invoke_provider_QueryInterface,
+    msaa_invoke_provider_AddRef,
+    msaa_invoke_provider_Release,
+    msaa_invoke_provider_Invoke,
+};
+#endif
+
+#ifdef __LIBERNT__
+static struct msaa_provider *impl_from_msaa_scroll_item_provider(IScrollItemProvider *iface)
+{
+    return CONTAINING_RECORD(iface, struct msaa_provider, IScrollItemProvider_iface);
+}
+
+static HRESULT WINAPI msaa_scroll_item_provider_QueryInterface(IScrollItemProvider *iface, REFIID riid, void **out)
+{
+    struct msaa_provider *provider = impl_from_msaa_scroll_item_provider(iface);
+
+    return msaa_provider_QueryInterface(&provider->IRawElementProviderSimple_iface, riid, out);
+}
+
+static ULONG WINAPI msaa_scroll_item_provider_AddRef(IScrollItemProvider *iface)
+{
+    struct msaa_provider *provider = impl_from_msaa_scroll_item_provider(iface);
+
+    return msaa_provider_AddRef(&provider->IRawElementProviderSimple_iface);
+}
+
+static ULONG WINAPI msaa_scroll_item_provider_Release(IScrollItemProvider *iface)
+{
+    struct msaa_provider *provider = impl_from_msaa_scroll_item_provider(iface);
+
+    return msaa_provider_Release(&provider->IRawElementProviderSimple_iface);
+}
+
+static HRESULT WINAPI msaa_scroll_item_provider_ScrollIntoView(IScrollItemProvider *iface)
+{
+    struct msaa_provider *provider = impl_from_msaa_scroll_item_provider(iface);
+    LONG index;
+
+    if (!provider->hwnd || !IsWindow(provider->hwnd) || V_VT(&provider->cid) != VT_I4 || V_I4(&provider->cid) <= 0)
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    if (provider->synthetic_kind == MSAA_SYNTHETIC_TREEVIEW_ITEM)
+    {
+        LRESULT result;
+
+        HRESULT hr = uia_send_message_timeout(provider->hwnd, TVM_ENSUREVISIBLE, 0,
+                (LPARAM)provider->synthetic_tree_item, UIA_DEFAULT_MSG_TIMEOUT, &result);
+
+        return FAILED(hr) ? hr : S_OK;
+    }
+    index = V_I4(&provider->cid) - 1;
+    if (msaa_hwnd_is_class(provider->hwnd, WC_LISTBOXW))
+    {
+        RECT item, client;
+        LONG top_index = -1;
+
+        if (SendMessageW(provider->hwnd, LB_GETITEMRECT, index, (LPARAM)&item) == LB_ERR ||
+                !GetClientRect(provider->hwnd, &client))
+            return UIA_E_ELEMENTNOTAVAILABLE;
+        if (item.top < client.top)
+            top_index = index;
+        else if (item.bottom > client.bottom)
+        {
+            LONG item_height = max(item.bottom - item.top, 1);
+            LONG visible = max((client.bottom - client.top) / item_height, 1);
+
+            top_index = max(index - visible + 1, 0);
+        }
+        if (top_index >= 0)
+            SendMessageW(provider->hwnd, LB_SETTOPINDEX, top_index, 0);
+        return S_OK;
+    }
+    if (msaa_hwnd_is_class(provider->hwnd, WC_LISTVIEWW))
+    {
+        SendMessageW(provider->hwnd, LVM_ENSUREVISIBLE, index, FALSE);
+        return S_OK;
+    }
+    return S_OK;
+}
+
+static const IScrollItemProviderVtbl msaa_scroll_item_provider_vtbl =
+{
+    msaa_scroll_item_provider_QueryInterface,
+    msaa_scroll_item_provider_AddRef,
+    msaa_scroll_item_provider_Release,
+    msaa_scroll_item_provider_ScrollIntoView,
+};
+#endif
+
+#ifdef __LIBERNT__
+static struct msaa_provider *impl_from_msaa_value_provider(IValueProvider *iface)
+{
+    return CONTAINING_RECORD(iface, struct msaa_provider, IValueProvider_iface);
+}
+
+static HRESULT WINAPI msaa_value_provider_QueryInterface(IValueProvider *iface, REFIID riid, void **out)
+{
+    struct msaa_provider *provider = impl_from_msaa_value_provider(iface);
+
+    return msaa_provider_QueryInterface(&provider->IRawElementProviderSimple_iface, riid, out);
+}
+
+static ULONG WINAPI msaa_value_provider_AddRef(IValueProvider *iface)
+{
+    struct msaa_provider *provider = impl_from_msaa_value_provider(iface);
+
+    return msaa_provider_AddRef(&provider->IRawElementProviderSimple_iface);
+}
+
+static ULONG WINAPI msaa_value_provider_Release(IValueProvider *iface)
+{
+    struct msaa_provider *provider = impl_from_msaa_value_provider(iface);
+
+    return msaa_provider_Release(&provider->IRawElementProviderSimple_iface);
+}
+
+static HRESULT WINAPI msaa_value_provider_SetValue(IValueProvider *iface, LPCWSTR value)
+{
+    struct msaa_provider *provider = impl_from_msaa_value_provider(iface);
+    BSTR msaa_value;
+    HRESULT hr;
+
+    if (provider->hwnd && !IsWindowEnabled(provider->hwnd))
+        return UIA_E_ELEMENTNOTENABLED;
+    msaa_value = SysAllocString(value);
+    if (value && !msaa_value)
+        return E_OUTOFMEMORY;
+    hr = IAccessible_put_accValue(provider->acc, provider->cid, msaa_value);
+    SysFreeString(msaa_value);
+    return hr;
+}
+
+static HRESULT WINAPI msaa_value_provider_get_Value(IValueProvider *iface, BSTR *out)
+{
+    struct msaa_provider *provider = impl_from_msaa_value_provider(iface);
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+    *out = NULL;
+    hr = IAccessible_get_accValue(provider->acc, provider->cid, out);
+    if (hr == S_FALSE && !*out)
+    {
+        *out = SysAllocString(L"");
+        return *out ? S_OK : E_OUTOFMEMORY;
+    }
+    return hr;
+}
+
+static HRESULT WINAPI msaa_value_provider_get_IsReadOnly(IValueProvider *iface, BOOL *out)
+{
+    struct msaa_provider *provider = impl_from_msaa_value_provider(iface);
+    VARIANT state;
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+    *out = FALSE;
+    VariantInit(&state);
+    hr = IAccessible_get_accState(provider->acc, provider->cid, &state);
+    if (SUCCEEDED(hr) && V_VT(&state) == VT_I4)
+        *out = !!(V_I4(&state) & STATE_SYSTEM_READONLY);
+    VariantClear(&state);
+    return hr;
+}
+
+static const IValueProviderVtbl msaa_value_provider_vtbl =
+{
+    msaa_value_provider_QueryInterface,
+    msaa_value_provider_AddRef,
+    msaa_value_provider_Release,
+    msaa_value_provider_SetValue,
+    msaa_value_provider_get_Value,
+    msaa_value_provider_get_IsReadOnly,
+};
+#endif
+
 static DWORD msaa_button_check_state(HWND hwnd);
 
 static struct msaa_provider *impl_from_hwnd_toggle_provider(IToggleProvider *iface)
@@ -901,6 +1629,23 @@ static ULONG WINAPI hwnd_expand_collapse_provider_Release(IExpandCollapseProvide
     return msaa_provider_Release(&provider->IRawElementProviderSimple_iface);
 }
 
+static BOOL msaa_nonclient_system_menu_expanded(void)
+{
+    GUITHREADINFO info = { sizeof(info) };
+    HWND menu;
+
+    if (!GetGUIThreadInfo(0, &info) || !(info.flags & GUI_SYSTEMMENUMODE))
+        return FALSE;
+    menu = FindWindowExW(NULL, NULL, L"#32768", NULL);
+    return menu && IsWindowVisible(menu);
+}
+
+static BOOL msaa_provider_is_system_menu_item(struct msaa_provider *provider)
+{
+    return provider->object_id == OBJID_SYSMENU && V_VT(&provider->cid) == VT_I4 &&
+            V_I4(&provider->cid) == 1;
+}
+
 static HRESULT hwnd_combo_show_dropdown(HWND hwnd, BOOL expand)
 {
     LRESULT result;
@@ -915,18 +1660,35 @@ static HRESULT hwnd_combo_show_dropdown(HWND hwnd, BOOL expand)
 
 static HRESULT WINAPI hwnd_expand_collapse_provider_Expand(IExpandCollapseProvider *iface)
 {
-    return hwnd_combo_show_dropdown(impl_from_hwnd_expand_collapse_provider(iface)->hwnd, TRUE);
+    struct msaa_provider *provider = impl_from_hwnd_expand_collapse_provider(iface);
+
+    if (provider->synthetic_kind == MSAA_SYNTHETIC_TREEVIEW_ITEM)
+        return msaa_treeview_expand_item(provider->hwnd, provider->synthetic_tree_item, TRUE);
+    if (msaa_provider_is_system_menu_item(provider))
+        return PostMessageW(provider->hwnd, WM_SYSCOMMAND, SC_KEYMENU, ' ') ? S_OK : E_FAIL;
+    return hwnd_combo_show_dropdown(provider->hwnd, TRUE);
 }
 
 static HRESULT WINAPI hwnd_expand_collapse_provider_Collapse(IExpandCollapseProvider *iface)
 {
-    return hwnd_combo_show_dropdown(impl_from_hwnd_expand_collapse_provider(iface)->hwnd, FALSE);
+    struct msaa_provider *provider = impl_from_hwnd_expand_collapse_provider(iface);
+
+    if (provider->synthetic_kind == MSAA_SYNTHETIC_TREEVIEW_ITEM)
+        return msaa_treeview_expand_item(provider->hwnd, provider->synthetic_tree_item, FALSE);
+    if (msaa_provider_is_system_menu_item(provider))
+    {
+        keybd_event(VK_MENU, 0, 0, 0);
+        keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0);
+        return S_OK;
+    }
+    return hwnd_combo_show_dropdown(provider->hwnd, FALSE);
 }
 
 static HRESULT WINAPI hwnd_expand_collapse_provider_get_ExpandCollapseState(IExpandCollapseProvider *iface,
         enum ExpandCollapseState *out)
 {
-    HWND hwnd = impl_from_hwnd_expand_collapse_provider(iface)->hwnd;
+    struct msaa_provider *provider = impl_from_hwnd_expand_collapse_provider(iface);
+    HWND hwnd = provider->hwnd;
     LRESULT expanded;
     HRESULT hr;
 
@@ -934,6 +1696,14 @@ static HRESULT WINAPI hwnd_expand_collapse_provider_get_ExpandCollapseState(IExp
         return E_POINTER;
     if (!IsWindow(hwnd))
         return UIA_E_ELEMENTNOTAVAILABLE;
+    if (provider->synthetic_kind == MSAA_SYNTHETIC_TREEVIEW_ITEM)
+        return msaa_treeview_get_expand_state(hwnd, provider->synthetic_tree_item, out);
+    if (msaa_provider_is_system_menu_item(provider))
+    {
+        *out = msaa_nonclient_system_menu_expanded() ? ExpandCollapseState_Expanded :
+                ExpandCollapseState_Collapsed;
+        return S_OK;
+    }
 
     hr = uia_send_message_timeout(hwnd, CB_GETDROPPEDSTATE, 0, 0, UIA_DEFAULT_MSG_TIMEOUT, &expanded);
     if (SUCCEEDED(hr))
@@ -950,6 +1720,61 @@ static const IExpandCollapseProviderVtbl hwnd_expand_collapse_provider_vtbl =
     hwnd_expand_collapse_provider_Collapse,
     hwnd_expand_collapse_provider_get_ExpandCollapseState,
 };
+
+static HRESULT msaa_treeview_get_acc_id(HWND hwnd, HTREEITEM item_handle, LONG *acc_id)
+{
+    LRESULT result = 0;
+    HRESULT hr;
+
+    hr = uia_send_message_timeout(hwnd, TVM_MAPHTREEITEMTOACCID, (WPARAM)item_handle, 0,
+            UIA_DEFAULT_MSG_TIMEOUT, &result);
+    if (FAILED(hr))
+        return hr;
+    if (!result)
+        return E_FAIL;
+    *acc_id = (LONG)result;
+    return S_OK;
+}
+
+static HRESULT msaa_create_treeview_item_provider(struct msaa_provider *provider, HTREEITEM item_handle,
+        IRawElementProviderFragment **out)
+{
+    IRawElementProviderSimple *elprov = NULL;
+    LONG acc_id;
+    HRESULT hr;
+
+    *out = NULL;
+    hr = msaa_treeview_get_acc_id(provider->hwnd, item_handle, &acc_id);
+    if (FAILED(hr))
+        return hr;
+    hr = create_msaa_provider(provider->acc, acc_id, provider->hwnd, FALSE, FALSE, &elprov);
+    if (FAILED(hr))
+        return hr;
+    {
+        struct msaa_provider *item_provider = impl_from_msaa_provider(elprov);
+
+        item_provider->synthetic_kind = MSAA_SYNTHETIC_TREEVIEW_ITEM;
+        item_provider->synthetic_tree_item = item_handle;
+        item_provider->control_type = UIA_TreeItemControlTypeId;
+        item_provider->IExpandCollapseProvider_iface.lpVtbl = &hwnd_expand_collapse_provider_vtbl;
+        *out = &item_provider->IRawElementProviderFragment_iface;
+    }
+    return S_OK;
+}
+
+static HRESULT msaa_create_treeview_root_provider(struct msaa_provider *provider,
+        IRawElementProviderFragment **out)
+{
+    IRawElementProviderSimple *elprov = NULL;
+    HRESULT hr;
+
+    *out = NULL;
+    hr = create_default_msaa_provider(provider->hwnd, &elprov);
+    if (FAILED(hr))
+        return hr;
+    *out = &impl_from_msaa_provider(elprov)->IRawElementProviderFragment_iface;
+    return S_OK;
+}
 
 static struct msaa_provider *impl_from_hwnd_range_value_provider(IRangeValueProvider *iface)
 {
@@ -996,6 +1821,107 @@ static HRESULT hwnd_trackbar_get_bounds(HWND hwnd, LONG *minimum, LONGLONG *span
     return hr;
 }
 
+static BOOL hwnd_scrollbar_get_info_bar(HWND hwnd, int bar, SCROLLINFO *info)
+{
+    memset(info, 0, sizeof(*info));
+    info->cbSize = sizeof(*info);
+    info->fMask = SIF_ALL;
+    return GetScrollInfo(hwnd, bar, info);
+}
+
+static BOOL hwnd_scrollbar_get_info(HWND hwnd, SCROLLINFO *info)
+{
+    return hwnd_scrollbar_get_info_bar(hwnd, SB_CTL, info);
+}
+
+static int msaa_range_scrollbar_bar(const struct msaa_provider *provider)
+{
+    if (provider->range_value_kind != MSAA_RANGE_VALUE_NONCLIENT_SCROLLBAR)
+        return SB_CTL;
+    return provider->object_id == OBJID_HSCROLL ? SB_HORZ : SB_VERT;
+}
+
+static BOOL msaa_range_scrollbar_get_info(struct msaa_provider *provider, SCROLLINFO *info)
+{
+    return hwnd_scrollbar_get_info_bar(provider->hwnd, msaa_range_scrollbar_bar(provider), info);
+}
+
+static LONG hwnd_scrollbar_maximum(const SCROLLINFO *info)
+{
+    return info->nMax - info->nPage + (info->nPage > 0 ? 1 : 0);
+}
+
+static BOOL hwnd_scrollbar_has_thumb(HWND hwnd)
+{
+    SCROLLBARINFO bar_info;
+    DWORD style;
+    LONG length, arrow;
+
+    memset(&bar_info, 0, sizeof(bar_info));
+    bar_info.cbSize = sizeof(bar_info);
+    if (!GetScrollBarInfo(hwnd, OBJID_CLIENT, &bar_info))
+        return TRUE;
+
+    style = GetWindowLongW(hwnd, GWL_STYLE);
+    if (style & SBS_VERT)
+    {
+        length = bar_info.rcScrollBar.bottom - bar_info.rcScrollBar.top;
+        arrow = GetSystemMetrics(SM_CYVSCROLL);
+    }
+    else
+    {
+        length = bar_info.rcScrollBar.right - bar_info.rcScrollBar.left;
+        arrow = GetSystemMetrics(SM_CXHSCROLL);
+    }
+    return length >= 5 * arrow / 2;
+}
+
+static BOOL hwnd_scrollbar_scrollable(HWND hwnd)
+{
+    SCROLLINFO info;
+
+    if (!IsWindowEnabled(hwnd) || !hwnd_scrollbar_get_info(hwnd, &info))
+        return FALSE;
+    return info.nMax != info.nMin && info.nPage != info.nMax - info.nMin + 1;
+}
+
+static HRESULT hwnd_range_value_get_bounds(struct msaa_provider *provider, LONG *minimum, LONGLONG *span)
+{
+    if (provider->range_value_kind == MSAA_RANGE_VALUE_SCROLLBAR ||
+            provider->range_value_kind == MSAA_RANGE_VALUE_NONCLIENT_SCROLLBAR)
+    {
+        SCROLLINFO info;
+        LONG maximum;
+
+        if (!msaa_range_scrollbar_get_info(provider, &info))
+            return E_FAIL;
+        maximum = hwnd_scrollbar_maximum(&info);
+        *minimum = info.nMin;
+        *span = (LONGLONG)maximum - info.nMin;
+        return S_OK;
+    }
+
+    return hwnd_trackbar_get_bounds(provider->hwnd, minimum, span);
+}
+
+static HRESULT hwnd_range_value_get_position(struct msaa_provider *provider, LRESULT *position)
+{
+    if (provider->range_value_kind == MSAA_RANGE_VALUE_SCROLLBAR ||
+            provider->range_value_kind == MSAA_RANGE_VALUE_NONCLIENT_SCROLLBAR)
+    {
+        SCROLLINFO info;
+
+        if (!msaa_range_scrollbar_get_info(provider, &info))
+            return E_FAIL;
+        *position = info.nPos;
+        return S_OK;
+    }
+
+    return uia_send_message_timeout(provider->hwnd,
+            provider->range_value_kind == MSAA_RANGE_VALUE_PROGRESS ? PBM_GETPOS : TBM_GETPOS,
+            0, 0, UIA_DEFAULT_MSG_TIMEOUT, position);
+}
+
 static HRESULT WINAPI hwnd_range_value_provider_SetValue(IRangeValueProvider *iface, double value)
 {
     struct msaa_provider *provider = impl_from_hwnd_range_value_provider(iface);
@@ -1011,13 +1937,30 @@ static HRESULT WINAPI hwnd_range_value_provider_SetValue(IRangeValueProvider *if
     if (!(value > -1.0 && value < 101.0))
         return E_INVALIDARG;
 
-    hr = hwnd_trackbar_get_bounds(hwnd, &minimum, &span);
+    hr = hwnd_range_value_get_bounds(provider, &minimum, &span);
     if (FAILED(hr))
         return hr;
     position = minimum + span * (LONG)value / 100;
-    hr = uia_send_message_timeout(hwnd, TBM_GETPOS, 0, 0, UIA_DEFAULT_MSG_TIMEOUT, &current);
+    hr = hwnd_range_value_get_position(provider, &current);
     if (FAILED(hr) || (LONG)current == position)
         return hr;
+
+    if (provider->range_value_kind == MSAA_RANGE_VALUE_SCROLLBAR)
+    {
+        SetScrollPos(hwnd, SB_CTL, position, TRUE);
+        return S_OK;
+    }
+    if (provider->range_value_kind == MSAA_RANGE_VALUE_NONCLIENT_SCROLLBAR)
+    {
+        UINT message = msaa_range_scrollbar_bar(provider) == SB_VERT ? WM_VSCROLL : WM_HSCROLL;
+
+        hr = uia_send_message_timeout(hwnd, message, MAKELONG(SB_THUMBPOSITION, position),
+                0, UIA_DEFAULT_MSG_TIMEOUT, &ignored);
+        if (FAILED(hr))
+            return hr;
+        return uia_send_message_timeout(hwnd, message, MAKELONG(SB_THUMBTRACK, position),
+                0, UIA_DEFAULT_MSG_TIMEOUT, &ignored);
+    }
 
     hr = uia_send_message_timeout(hwnd, TBM_SETPOS, TRUE, position, UIA_DEFAULT_MSG_TIMEOUT, &ignored);
     if (FAILED(hr) || !(parent = GetParent(hwnd)))
@@ -1030,7 +1973,6 @@ static HRESULT WINAPI hwnd_range_value_provider_SetValue(IRangeValueProvider *if
 static HRESULT WINAPI hwnd_range_value_provider_get_Value(IRangeValueProvider *iface, double *out)
 {
     struct msaa_provider *provider = impl_from_hwnd_range_value_provider(iface);
-    HWND hwnd = provider->hwnd;
     LONG minimum;
     LONGLONG span;
     HRESULT hr;
@@ -1038,24 +1980,23 @@ static HRESULT WINAPI hwnd_range_value_provider_get_Value(IRangeValueProvider *i
 
     if (!out)
         return E_POINTER;
-    if (!IsWindow(hwnd))
+    if (!IsWindow(provider->hwnd))
         return UIA_E_ELEMENTNOTAVAILABLE;
 
-    if (provider->range_value_read_only)
-    {
-        hr = uia_send_message_timeout(hwnd, PBM_GETPOS, 0, 0, UIA_DEFAULT_MSG_TIMEOUT, &pos);
-        if (SUCCEEDED(hr))
-            *out = (LONG)pos;
-        return hr;
-    }
-
-    hr = hwnd_trackbar_get_bounds(hwnd, &minimum, &span);
+    hr = hwnd_range_value_get_position(provider, &pos);
     if (FAILED(hr))
         return hr;
-    hr = uia_send_message_timeout(hwnd, TBM_GETPOS, 0, 0, UIA_DEFAULT_MSG_TIMEOUT, &pos);
-    if (SUCCEEDED(hr))
-        *out = span > 0 ? ((LONGLONG)(LONG)pos - minimum) * 100 / span : 0;
-    return hr;
+    if (provider->range_value_kind == MSAA_RANGE_VALUE_PROGRESS)
+    {
+        *out = (LONG)pos;
+        return S_OK;
+    }
+
+    hr = hwnd_range_value_get_bounds(provider, &minimum, &span);
+    if (FAILED(hr))
+        return hr;
+    *out = span > 0 ? ((LONGLONG)(LONG)pos - minimum) * 100 / span : 0;
+    return S_OK;
 }
 
 static HRESULT WINAPI hwnd_range_value_provider_get_IsReadOnly(IRangeValueProvider *iface, BOOL *out)
@@ -1066,7 +2007,12 @@ static HRESULT WINAPI hwnd_range_value_provider_get_IsReadOnly(IRangeValueProvid
         return E_POINTER;
     if (!IsWindow(provider->hwnd))
         return UIA_E_ELEMENTNOTAVAILABLE;
-    *out = provider->range_value_read_only;
+    if (provider->range_value_kind == MSAA_RANGE_VALUE_SCROLLBAR)
+        *out = !IsWindowEnabled(provider->hwnd) || !hwnd_scrollbar_has_thumb(provider->hwnd);
+    else if (provider->range_value_kind == MSAA_RANGE_VALUE_NONCLIENT_SCROLLBAR)
+        *out = !IsWindowEnabled(provider->hwnd);
+    else
+        *out = provider->range_value_read_only;
     return S_OK;
 }
 
@@ -1080,7 +2026,7 @@ static HRESULT hwnd_range_value_get_limit(IRangeValueProvider *iface, BOOL minim
         return E_POINTER;
     if (!IsWindow(provider->hwnd))
         return UIA_E_ELEMENTNOTAVAILABLE;
-    if (!provider->range_value_read_only)
+    if (provider->range_value_kind != MSAA_RANGE_VALUE_PROGRESS)
     {
         *out = minimum ? 0.0 : 100.0;
         return S_OK;
@@ -1110,7 +2056,7 @@ static HRESULT WINAPI hwnd_range_value_provider_get_LargeChange(IRangeValueProvi
         return E_POINTER;
     if (!IsWindow(provider->hwnd))
         return UIA_E_ELEMENTNOTAVAILABLE;
-    *out = provider->range_value_read_only ? NAN : 0.0;
+    *out = provider->range_value_kind == MSAA_RANGE_VALUE_PROGRESS ? NAN : 0.0;
     return S_OK;
 }
 
@@ -1127,13 +2073,19 @@ static HRESULT WINAPI hwnd_range_value_provider_get_SmallChange(IRangeValueProvi
         return E_POINTER;
     if (!IsWindow(hwnd))
         return UIA_E_ELEMENTNOTAVAILABLE;
-    if (provider->range_value_read_only)
+    if (provider->range_value_kind == MSAA_RANGE_VALUE_PROGRESS)
     {
         *out = NAN;
         return S_OK;
     }
+    if (provider->range_value_kind == MSAA_RANGE_VALUE_SCROLLBAR ||
+            provider->range_value_kind == MSAA_RANGE_VALUE_NONCLIENT_SCROLLBAR)
+    {
+        *out = 1.0;
+        return S_OK;
+    }
 
-    hr = hwnd_trackbar_get_bounds(hwnd, &minimum, &span);
+    hr = hwnd_range_value_get_bounds(provider, &minimum, &span);
     if (FAILED(hr))
         return hr;
     hr = uia_send_message_timeout(hwnd, TBM_GETLINESIZE, 0, 0, UIA_DEFAULT_MSG_TIMEOUT, &line);
@@ -1185,7 +2137,7 @@ static ULONG WINAPI hwnd_value_provider_Release(IValueProvider *iface)
     return msaa_provider_Release(&provider->IRawElementProviderSimple_iface);
 }
 
-static HRESULT hwnd_edit_get_text(HWND hwnd, BSTR *out)
+static HRESULT hwnd_edit_get_text(struct msaa_provider *provider, HWND hwnd, BSTR *out)
 {
     WCHAR *buf;
     LRESULT len;
@@ -1194,7 +2146,7 @@ static HRESULT hwnd_edit_get_text(HWND hwnd, BSTR *out)
     *out = NULL;
     if (!IsWindow(hwnd))
         return S_OK;
-    if (GetWindowLongW(hwnd, GWL_STYLE) & ES_PASSWORD)
+    if (!provider->value_combobox && (GetWindowLongW(hwnd, GWL_STYLE) & ES_PASSWORD))
     {
         *out = SysAllocString(L"");
         return *out ? S_OK : E_OUTOFMEMORY;
@@ -1228,10 +2180,37 @@ static HRESULT WINAPI hwnd_value_provider_SetValue(IValueProvider *iface, LPCWST
 
     if (!IsWindow(hwnd))
         return UIA_E_ELEMENTNOTENABLED;
-    if (GetWindowLongW(hwnd, GWL_STYLE) & ES_READONLY)
-        return UIA_E_INVALIDOPERATION;
     if (!IsWindowEnabled(hwnd))
         return UIA_E_ELEMENTNOTENABLED;
+    if (provider->value_combobox)
+    {
+        DWORD style = GetWindowLongW(hwnd, GWL_STYLE);
+        HWND parent;
+
+        if ((style & CBS_DROPDOWNLIST) == CBS_DROPDOWNLIST)
+        {
+            LRESULT index;
+
+            hr = uia_send_message_timeout(hwnd, CB_SELECTSTRING, (WPARAM)-1, (LPARAM)(value ? value : L""),
+                    UIA_DEFAULT_MSG_TIMEOUT, &index);
+            if (FAILED(hr))
+                return hr;
+            return index == CB_ERR ? UIA_E_INVALIDOPERATION : S_OK;
+        }
+        hr = uia_send_message_timeout(hwnd, WM_SETTEXT, 0, (LPARAM)(value ? value : L""),
+                UIA_DEFAULT_MSG_TIMEOUT, &result);
+        if (FAILED(hr) || !result)
+            return FAILED(hr) ? hr : E_FAIL;
+        if ((parent = GetParent(hwnd)))
+        {
+            UINT id = GetWindowLongW(hwnd, GWLP_ID);
+            return uia_send_message_timeout(parent, WM_COMMAND, MAKELONG(id, CBN_EDITUPDATE),
+                    (LPARAM)hwnd, UIA_DEFAULT_MSG_TIMEOUT, &result);
+        }
+        return S_OK;
+    }
+    if (GetWindowLongW(hwnd, GWL_STYLE) & ES_READONLY)
+        return UIA_E_INVALIDOPERATION;
 
     hr = uia_send_message_timeout(hwnd, WM_SETTEXT, 0, (LPARAM)(value ? value : L""),
             UIA_DEFAULT_MSG_TIMEOUT, &result);
@@ -1246,7 +2225,7 @@ static HRESULT WINAPI hwnd_value_provider_get_Value(IValueProvider *iface, BSTR 
 
     if (!out)
         return E_POINTER;
-    return hwnd_edit_get_text(provider->hwnd, out);
+    return hwnd_edit_get_text(provider, provider->hwnd, out);
 }
 
 static HRESULT WINAPI hwnd_value_provider_get_IsReadOnly(IValueProvider *iface, BOOL *out)
@@ -1260,7 +2239,10 @@ static HRESULT WINAPI hwnd_value_provider_get_IsReadOnly(IValueProvider *iface, 
         *out = FALSE;
         return S_OK;
     }
-    *out = !!(GetWindowLongW(provider->hwnd, GWL_STYLE) & ES_READONLY);
+    if (provider->value_combobox)
+        *out = FALSE;
+    else
+        *out = !!(GetWindowLongW(provider->hwnd, GWL_STYLE) & ES_READONLY);
     return S_OK;
 }
 
@@ -1309,6 +2291,21 @@ HRESULT WINAPI msaa_provider_GetPatternProvider(IRawElementProviderSimple *iface
             return IRawElementProviderSimple_QueryInterface(iface, &IID_IUnknown, (void **)ret_val);
         break;
 
+    case UIA_SelectionPatternId:
+        if (provider->ISelectionProvider_iface.lpVtbl)
+            return IRawElementProviderSimple_QueryInterface(iface, &IID_IUnknown, (void **)ret_val);
+        break;
+
+    case UIA_SelectionItemPatternId:
+        if (provider->ISelectionItemProvider_iface.lpVtbl)
+            return IRawElementProviderSimple_QueryInterface(iface, &IID_IUnknown, (void **)ret_val);
+        break;
+
+    case UIA_ScrollItemPatternId:
+        if (provider->IScrollItemProvider_iface.lpVtbl)
+            return IRawElementProviderSimple_QueryInterface(iface, &IID_IUnknown, (void **)ret_val);
+        break;
+
     case UIA_LegacyIAccessiblePatternId:
         return IRawElementProviderSimple_QueryInterface(iface, &IID_IUnknown, (void **)ret_val);
 
@@ -1343,7 +2340,23 @@ HRESULT WINAPI msaa_provider_GetPropertyValue(IRawElementProviderSimple *iface,
         {
             hr = IAccessible_get_accRole(msaa_prov->acc, msaa_prov->cid, &v);
             if (SUCCEEDED(hr) && (V_VT(&v) == VT_I4))
+            {
                 msaa_prov->control_type = msaa_role_to_uia_control_type(V_I4(&v));
+#ifdef __LIBERNT__
+                if (V_I4(&v) == ROLE_SYSTEM_COLUMNHEADER)
+                {
+                    VARIANT self_id, self_role;
+
+                    VariantInit(&self_role);
+                    variant_init_i4(&self_id, CHILDID_SELF);
+                    hr = IAccessible_get_accRole(msaa_prov->acc, self_id, &self_role);
+                    if (SUCCEEDED(hr) && V_VT(&self_role) == VT_I4 &&
+                            V_I4(&self_role) == ROLE_SYSTEM_ROW)
+                        msaa_prov->control_type = UIA_HeaderControlTypeId;
+                    VariantClear(&self_role);
+                }
+#endif
+            }
         }
 
         if (msaa_prov->control_type)
@@ -1383,11 +2396,99 @@ HRESULT WINAPI msaa_provider_GetPropertyValue(IRawElementProviderSimple *iface,
         variant_init_bool(ret_val, hr == S_OK);
         break;
 
+#ifdef __LIBERNT__
+    case UIA_AutomationIdPropertyId:
+        if ((msaa_prov->object_id == OBJID_VSCROLL || msaa_prov->object_id == OBJID_HSCROLL) &&
+                msaa_prov->hwnd)
+        {
+            static const WCHAR *scrollbar_ids[] = {
+                NULL, L"UpButton", L"UpPageButton", L"ScrollbarThumb", L"DownPageButton", L"DownButton"
+            };
+            const WCHAR *automation_id = NULL;
+
+            if (V_I4(&msaa_prov->cid) == CHILDID_SELF)
+                automation_id = msaa_prov->object_id == OBJID_VSCROLL ?
+                        L"NonClientVerticalScrollBar" : L"NonClientHorizontalScrollBar";
+            else if (V_I4(&msaa_prov->cid) >= 1 && V_I4(&msaa_prov->cid) <= 5)
+                automation_id = scrollbar_ids[V_I4(&msaa_prov->cid)];
+            if (automation_id)
+            {
+                V_VT(ret_val) = VT_BSTR;
+                V_BSTR(ret_val) = SysAllocString(automation_id);
+                if (!V_BSTR(ret_val))
+                    return E_OUTOFMEMORY;
+            }
+        }
+        else if (msaa_prov->object_id == OBJID_SYSMENU && V_I4(&msaa_prov->cid) == CHILDID_SELF)
+        {
+            V_VT(ret_val) = VT_BSTR;
+            V_BSTR(ret_val) = SysAllocString(L"MenuBar");
+            if (!V_BSTR(ret_val))
+                return E_OUTOFMEMORY;
+        }
+        else if (V_I4(&msaa_prov->cid) == 2 && msaa_prov->hwnd &&
+                msaa_hwnd_is_class(msaa_prov->hwnd, L"ComboBox"))
+        {
+            V_VT(ret_val) = VT_BSTR;
+            V_BSTR(ret_val) = SysAllocString(L"DropDown");
+            if (!V_BSTR(ret_val))
+                return E_OUTOFMEMORY;
+        }
+        else if ((V_I4(&msaa_prov->cid) == 1 || V_I4(&msaa_prov->cid) == 2) && msaa_prov->hwnd &&
+                msaa_hwnd_is_class(msaa_prov->hwnd, UPDOWN_CLASSW))
+        {
+            V_VT(ret_val) = VT_BSTR;
+            V_BSTR(ret_val) = SysAllocString(V_I4(&msaa_prov->cid) == 1 ? L"MoreButton" : L"LessButton");
+            if (!V_BSTR(ret_val))
+                return E_OUTOFMEMORY;
+        }
+        else if (msaa_prov->hwnd && msaa_hwnd_is_class(msaa_prov->hwnd, WC_SCROLLBARW) &&
+                V_I4(&msaa_prov->cid) >= 1 && V_I4(&msaa_prov->cid) <= 5)
+        {
+            static const WCHAR *scrollbar_ids[] = {
+                NULL, L"UpButton", L"UpPageButton", L"ScrollbarThumb", L"DownPageButton", L"DownButton"
+            };
+
+            V_VT(ret_val) = VT_BSTR;
+            V_BSTR(ret_val) = SysAllocString(scrollbar_ids[V_I4(&msaa_prov->cid)]);
+            if (!V_BSTR(ret_val))
+                return E_OUTOFMEMORY;
+        }
+        else if (msaa_prov->hwnd && msaa_hwnd_is_class(msaa_prov->hwnd, WC_HEADERW))
+        {
+            WCHAR automation_id[32];
+
+            if (V_I4(&msaa_prov->cid) == CHILDID_SELF)
+                lstrcpyW(automation_id, L"Header");
+            else if (V_I4(&msaa_prov->cid) > 0)
+                swprintf(automation_id, ARRAY_SIZE(automation_id), L"HeaderItem %ld", V_I4(&msaa_prov->cid) - 1);
+            else
+                break;
+            V_VT(ret_val) = VT_BSTR;
+            V_BSTR(ret_val) = SysAllocString(automation_id);
+            if (!V_BSTR(ret_val))
+                return E_OUTOFMEMORY;
+        }
+        break;
+#endif
+
     case UIA_NamePropertyId:
     {
-        BSTR name;
+        BSTR name = NULL;
 
-        hr = IAccessible_get_accName(msaa_prov->acc, msaa_prov->cid, &name);
+        if (msaa_prov->synthetic_kind == MSAA_SYNTHETIC_LISTVIEW_SUBITEM)
+            hr = msaa_listview_get_item_text(msaa_prov->hwnd, msaa_prov->synthetic_item,
+                    msaa_prov->synthetic_subitem, &name);
+        else
+            hr = IAccessible_get_accName(msaa_prov->acc, msaa_prov->cid, &name);
+#ifdef __LIBERNT__
+        if (SUCCEEDED(hr) && !name)
+        {
+            name = SysAllocString(L"");
+            if (!name)
+                return E_OUTOFMEMORY;
+        }
+#endif
         if (SUCCEEDED(hr) && name)
         {
             V_VT(ret_val) = VT_BSTR;
@@ -1420,18 +2521,28 @@ HRESULT WINAPI msaa_provider_GetPropertyValue(IRawElementProviderSimple *iface,
         LONG width, height;
 
         variant_init_bool(ret_val, FALSE);
-        if (msaa_check_acc_state(msaa_prov->acc, msaa_prov->cid, STATE_SYSTEM_OFFSCREEN))
+        if (msaa_prov->synthetic_kind == MSAA_SYNTHETIC_LISTVIEW_SUBITEM)
         {
-            variant_init_bool(ret_val, TRUE);
-            break;
+            hr = msaa_listview_get_subitem_rect(msaa_prov, &rect[0]);
+            if (FAILED(hr))
+                break;
         }
+        else
+        {
+            if (msaa_check_acc_state(msaa_prov->acc, msaa_prov->cid, STATE_SYSTEM_OFFSCREEN))
+            {
+                variant_init_bool(ret_val, TRUE);
+                break;
+            }
 
-        hr = IAccessible_accLocation(msaa_prov->acc, &rect[0].left, &rect[0].top, &width, &height, msaa_prov->cid);
-        if (FAILED(hr))
-            break;
+            hr = IAccessible_accLocation(msaa_prov->acc, &rect[0].left, &rect[0].top, &width, &height,
+                    msaa_prov->cid);
+            if (FAILED(hr))
+                break;
 
-        rect[0].right = rect[0].left + width;
-        rect[0].bottom = rect[0].top + height;
+            rect[0].right = rect[0].left + width;
+            rect[0].bottom = rect[0].top + height;
+        }
         SetLastError(NOERROR);
         if (!GetClientRect(msaa_prov->hwnd, &rect[1]))
         {
@@ -1484,6 +2595,421 @@ static const IRawElementProviderSimpleVtbl msaa_provider_vtbl = {
     msaa_provider_get_HostRawElementProvider,
 };
 
+#ifdef __LIBERNT__
+struct nonclient_element_ref
+{
+    LONG object_id;
+    LONG child_id;
+};
+
+static BOOL nonclient_object_supported(LONG object_id)
+{
+    switch (object_id)
+    {
+    case OBJID_SYSMENU:
+    case OBJID_TITLEBAR:
+    case OBJID_MENU:
+    case OBJID_VSCROLL:
+    case OBJID_HSCROLL:
+    case OBJID_SIZEGRIP:
+        return TRUE;
+    default:
+        return FALSE;
+    }
+}
+
+static BOOL nonclient_titlebar_visible(HWND hwnd)
+{
+    TITLEBARINFO info = { sizeof(info) };
+    DWORD style = GetWindowLongW(hwnd, GWL_STYLE);
+
+    return !(style & WS_CHILD) && (style & WS_CAPTION) == WS_CAPTION &&
+            GetTitleBarInfo(hwnd, &info) && !(info.rgstate[0] & STATE_SYSTEM_INVISIBLE);
+}
+
+static BOOL nonclient_menu_visible(HWND hwnd)
+{
+    MENUBARINFO info = { sizeof(info) };
+
+    if (GetWindowLongW(hwnd, GWL_STYLE) & WS_CHILD)
+        return FALSE;
+    if (!GetMenu(hwnd))
+        return FALSE;
+    if (GetMenuBarInfo(hwnd, OBJID_MENU, 0, &info) &&
+            (info.rcBar.left == info.rcBar.right || info.rcBar.top == info.rcBar.bottom))
+        return FALSE;
+    return TRUE;
+}
+
+static BOOL nonclient_part_visible(HWND hwnd, LONG object_id)
+{
+    DWORD style = GetWindowLongW(hwnd, GWL_STYLE);
+
+    switch (object_id)
+    {
+    case OBJID_HSCROLL:
+        return !!(style & WS_HSCROLL);
+    case OBJID_VSCROLL:
+        return !!(style & WS_VSCROLL);
+    case OBJID_TITLEBAR:
+        return nonclient_titlebar_visible(hwnd);
+    case OBJID_MENU:
+        return nonclient_menu_visible(hwnd);
+    case OBJID_SIZEGRIP:
+        return FALSE;
+    default:
+        return FALSE;
+    }
+}
+
+static HRESULT create_nonclient_msaa_provider(HWND hwnd, LONG object_id, LONG child_id,
+        IRawElementProviderSimple **out)
+{
+    IAccessible *acc = NULL;
+    HRESULT hr;
+
+    *out = NULL;
+    hr = AccessibleObjectFromWindow(hwnd, object_id, &IID_IAccessible, (void **)&acc);
+    if (FAILED(hr) || !acc)
+        return FAILED(hr) ? hr : E_FAIL;
+
+    hr = create_msaa_provider(acc, child_id, hwnd, FALSE, FALSE, out);
+    if (SUCCEEDED(hr))
+    {
+        struct msaa_provider *provider = impl_from_msaa_provider(*out);
+
+        provider->object_id = object_id;
+        if (object_id == OBJID_TITLEBAR && child_id == CHILDID_SELF)
+            provider->IValueProvider_iface.lpVtbl = &msaa_value_provider_vtbl;
+        if (object_id == OBJID_SYSMENU && child_id == 1)
+            provider->IExpandCollapseProvider_iface.lpVtbl = &hwnd_expand_collapse_provider_vtbl;
+        if ((object_id == OBJID_VSCROLL || object_id == OBJID_HSCROLL) && child_id == CHILDID_SELF)
+        {
+            provider->IRangeValueProvider_iface.lpVtbl = &hwnd_range_value_provider_vtbl;
+            provider->range_value_kind = MSAA_RANGE_VALUE_NONCLIENT_SCROLLBAR;
+        }
+    }
+    IAccessible_Release(acc);
+    return hr;
+}
+
+static HRESULT nonclient_provider_from_ref(HWND hwnd, const struct nonclient_element_ref *ref,
+        IRawElementProviderFragment **out)
+{
+    IRawElementProviderSimple *elprov = NULL;
+    HRESULT hr;
+
+    *out = NULL;
+    hr = create_nonclient_msaa_provider(hwnd, ref->object_id, ref->child_id, &elprov);
+    if (FAILED(hr) || !elprov)
+        return FAILED(hr) ? hr : E_FAIL;
+    hr = IRawElementProviderSimple_QueryInterface(elprov, &IID_IRawElementProviderFragment, (void **)out);
+    IRawElementProviderSimple_Release(elprov);
+    return hr;
+}
+
+static const LONG nonclient_root_order[] = {
+    OBJID_SIZEGRIP,
+    OBJID_HSCROLL,
+    OBJID_VSCROLL,
+    OBJID_TITLEBAR,
+    OBJID_MENU,
+};
+
+static BOOL nonclient_root_order_index(LONG object_id, int *index)
+{
+    int i;
+
+    for (i = 0; i < ARRAY_SIZE(nonclient_root_order); i++)
+    {
+        if (nonclient_root_order[i] == object_id)
+        {
+            *index = i;
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static BOOL nonclient_root_child(HWND hwnd, int start, int direction, LONG *object_id)
+{
+    int i;
+
+    for (i = start; i >= 0 && i < ARRAY_SIZE(nonclient_root_order); i += direction)
+    {
+        if (nonclient_part_visible(hwnd, nonclient_root_order[i]))
+        {
+            *object_id = nonclient_root_order[i];
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static BOOL nonclient_scrollbar_has_thumb(HWND hwnd, LONG object_id)
+{
+    int bar = object_id == OBJID_VSCROLL ? SB_VERT : SB_HORZ;
+    SCROLLINFO info = { sizeof(info) };
+
+    info.fMask = SIF_RANGE | SIF_PAGE;
+    if (!GetScrollInfo(hwnd, bar, &info))
+        return FALSE;
+    return info.nMax != info.nMin && info.nPage != (UINT)(info.nMax - info.nMin + 1);
+}
+
+static BOOL nonclient_scroll_child_exposed(HWND hwnd, LONG object_id, LONG child_id)
+{
+    if (child_id == 1 || child_id == 5)
+        return TRUE;
+    if (child_id >= 2 && child_id <= 4)
+        return nonclient_scrollbar_has_thumb(hwnd, object_id);
+    return FALSE;
+}
+
+static BOOL nonclient_scroll_child_next(HWND hwnd, LONG object_id, LONG start, int direction,
+        LONG *child_id)
+{
+    LONG child;
+
+    for (child = start; child >= 1 && child <= CCHILDREN_SCROLLBAR; child += direction)
+    {
+        if (nonclient_scroll_child_exposed(hwnd, object_id, child))
+        {
+            *child_id = child;
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static BOOL nonclient_sysmenu_visible(HWND hwnd)
+{
+    return nonclient_titlebar_visible(hwnd) && (GetWindowLongW(hwnd, GWL_STYLE) & WS_SYSMENU);
+}
+
+static BOOL nonclient_titlebar_button_visible(HWND hwnd, LONG child_id)
+{
+    TITLEBARINFO info = { sizeof(info) };
+
+    if (child_id < 2 || child_id > CCHILDREN_TITLEBAR)
+        return FALSE;
+    return GetTitleBarInfo(hwnd, &info) && !(info.rgstate[child_id] & STATE_SYSTEM_INVISIBLE);
+}
+
+static LONG nonclient_titlebar_child_index(const struct nonclient_element_ref *ref)
+{
+    if (ref->object_id == OBJID_SYSMENU && ref->child_id == CHILDID_SELF)
+        return 0;
+    if (ref->object_id == OBJID_TITLEBAR && ref->child_id >= 2)
+        return ref->child_id;
+    return -1;
+}
+
+static BOOL nonclient_titlebar_child_at(HWND hwnd, LONG index, struct nonclient_element_ref *ref)
+{
+    if (index == 0)
+    {
+        if (!nonclient_sysmenu_visible(hwnd))
+            return FALSE;
+        ref->object_id = OBJID_SYSMENU;
+        ref->child_id = CHILDID_SELF;
+        return TRUE;
+    }
+    if (!nonclient_titlebar_button_visible(hwnd, index))
+        return FALSE;
+    ref->object_id = OBJID_TITLEBAR;
+    ref->child_id = index;
+    return TRUE;
+}
+
+static BOOL nonclient_titlebar_child_next(HWND hwnd, LONG start, int direction,
+        struct nonclient_element_ref *ref)
+{
+    LONG index;
+
+    for (index = start; index >= 0 && index <= CCHILDREN_TITLEBAR; index += direction)
+    {
+        if (index != 1 && nonclient_titlebar_child_at(hwnd, index, ref))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static BOOL nonclient_simple_child_next(IAccessible *acc, LONG start, int direction, LONG *child_id)
+{
+    LONG count, child;
+    VARIANT cid;
+
+    if (FAILED(IAccessible_get_accChildCount(acc, &count)))
+        return FALSE;
+    for (child = start; child >= 1 && child <= count; child += direction)
+    {
+        variant_init_i4(&cid, child);
+        if (msaa_acc_is_exposed_to_uia(acc, cid))
+        {
+            *child_id = child;
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static BOOL nonclient_root_sibling_ref(HWND hwnd, const struct nonclient_element_ref *self,
+        int direction, struct nonclient_element_ref *out)
+{
+    int index, start;
+    LONG object_id;
+
+    if (!nonclient_root_order_index(self->object_id, &index))
+        return FALSE;
+    start = index + direction;
+    if (!nonclient_root_child(hwnd, start, direction, &object_id))
+        return FALSE;
+    out->object_id = object_id;
+    out->child_id = CHILDID_SELF;
+    return TRUE;
+}
+
+static BOOL msaa_nonclient_navigate(struct msaa_provider *provider, enum NavigateDirection direction,
+        IRawElementProviderFragment **ret_val, HRESULT *hres)
+{
+    struct nonclient_element_ref self, target;
+    LONG child_id;
+    int direction_step;
+
+    *hres = S_OK;
+    if (!provider->hwnd || !nonclient_object_supported(provider->object_id) ||
+            V_I4(&provider->cid) < CHILDID_SELF)
+        return FALSE;
+
+    self.object_id = provider->object_id;
+    self.child_id = V_I4(&provider->cid);
+    target.object_id = 0;
+    target.child_id = 0;
+
+    switch (direction)
+    {
+    case NavigateDirection_Parent:
+        if (self.child_id != CHILDID_SELF)
+        {
+            target.object_id = self.object_id;
+            target.child_id = CHILDID_SELF;
+        }
+        else if (self.object_id == OBJID_SYSMENU)
+        {
+            target.object_id = OBJID_TITLEBAR;
+            target.child_id = CHILDID_SELF;
+        }
+        else
+        {
+            IRawElementProviderSimple *elprov = NULL;
+            HRESULT hr = create_default_msaa_provider(provider->hwnd, &elprov);
+
+            if (FAILED(hr) || !elprov)
+            {
+                *hres = FAILED(hr) ? hr : E_FAIL;
+                return TRUE;
+            }
+            *hres = IRawElementProviderSimple_QueryInterface(elprov, &IID_IRawElementProviderFragment,
+                    (void **)ret_val);
+            IRawElementProviderSimple_Release(elprov);
+            return TRUE;
+        }
+        break;
+
+    case NavigateDirection_FirstChild:
+    case NavigateDirection_LastChild:
+        if (self.child_id != CHILDID_SELF)
+            return TRUE;
+        direction_step = direction == NavigateDirection_FirstChild ? 1 : -1;
+        if (self.object_id == OBJID_VSCROLL || self.object_id == OBJID_HSCROLL)
+        {
+            LONG start = direction == NavigateDirection_FirstChild ? 1 : CCHILDREN_SCROLLBAR;
+
+            if (!nonclient_scroll_child_next(provider->hwnd, self.object_id, start, direction_step, &child_id))
+                return TRUE;
+            target.object_id = self.object_id;
+            target.child_id = child_id;
+        }
+        else if (self.object_id == OBJID_TITLEBAR)
+        {
+            LONG start = direction == NavigateDirection_FirstChild ? 0 : CCHILDREN_TITLEBAR;
+
+            if (!nonclient_titlebar_child_next(provider->hwnd, start, direction_step, &target))
+                return TRUE;
+        }
+        else if (self.object_id == OBJID_MENU || self.object_id == OBJID_SYSMENU)
+        {
+            LONG count = 0;
+            LONG start;
+
+            if (FAILED(IAccessible_get_accChildCount(provider->acc, &count)) || !count)
+                return TRUE;
+            start = direction == NavigateDirection_FirstChild ? 1 : count;
+            if (!nonclient_simple_child_next(provider->acc, start, direction_step, &child_id))
+                return TRUE;
+            target.object_id = self.object_id;
+            target.child_id = child_id;
+        }
+        else
+            return TRUE;
+        break;
+
+    case NavigateDirection_NextSibling:
+    case NavigateDirection_PreviousSibling:
+        direction_step = direction == NavigateDirection_NextSibling ? 1 : -1;
+        if (self.object_id == OBJID_SYSMENU && self.child_id == CHILDID_SELF)
+        {
+            LONG index = nonclient_titlebar_child_index(&self);
+
+            if (!nonclient_titlebar_child_next(provider->hwnd, index + direction_step, direction_step, &target))
+                return TRUE;
+        }
+        else if (self.object_id == OBJID_TITLEBAR && self.child_id != CHILDID_SELF)
+        {
+            LONG index = nonclient_titlebar_child_index(&self);
+
+            if (!nonclient_titlebar_child_next(provider->hwnd, index + direction_step, direction_step, &target))
+                return TRUE;
+        }
+        else if ((self.object_id == OBJID_VSCROLL || self.object_id == OBJID_HSCROLL) &&
+                self.child_id != CHILDID_SELF)
+        {
+            if (!nonclient_scroll_child_next(provider->hwnd, self.object_id,
+                    self.child_id + direction_step, direction_step, &child_id))
+                return TRUE;
+            target.object_id = self.object_id;
+            target.child_id = child_id;
+        }
+        else if ((self.object_id == OBJID_MENU || self.object_id == OBJID_SYSMENU) &&
+                self.child_id != CHILDID_SELF)
+        {
+            if (!nonclient_simple_child_next(provider->acc, self.child_id + direction_step,
+                    direction_step, &child_id))
+                return TRUE;
+            target.object_id = self.object_id;
+            target.child_id = child_id;
+        }
+        else if (self.child_id == CHILDID_SELF && self.object_id != OBJID_SYSMENU)
+        {
+            if (!nonclient_root_sibling_ref(provider->hwnd, &self, direction_step, &target))
+                return TRUE;
+        }
+        else
+            return TRUE;
+        break;
+
+    default:
+        return FALSE;
+    }
+
+    if (!target.object_id)
+        return TRUE;
+    *hres = nonclient_provider_from_ref(provider->hwnd, &target, ret_val);
+    return TRUE;
+}
+#endif
+
 /*
  * IRawElementProviderFragment interface for UiaProviderFromIAccessible
  * providers.
@@ -1524,6 +3050,127 @@ static HRESULT WINAPI msaa_fragment_Navigate(IRawElementProviderFragment *iface,
     TRACE("%p, %d, %p\n", iface, direction, ret_val);
 
     *ret_val = NULL;
+    if (msaa_prov->synthetic_kind == MSAA_SYNTHETIC_LISTVIEW_SUBITEM)
+    {
+        LONG subitem_count, subitem;
+
+        switch (direction)
+        {
+        case NavigateDirection_Parent:
+            return msaa_create_listview_item_provider(msaa_prov, V_I4(&msaa_prov->cid), ret_val);
+
+        case NavigateDirection_NextSibling:
+        case NavigateDirection_PreviousSibling:
+            subitem_count = msaa_listview_subitem_count(msaa_prov->hwnd);
+            subitem = msaa_prov->synthetic_subitem +
+                    (direction == NavigateDirection_NextSibling ? 1 : -1);
+            if (subitem < 0 || subitem >= subitem_count)
+                return S_OK;
+            return msaa_create_listview_subitem_provider(msaa_prov, subitem, ret_val);
+
+        case NavigateDirection_FirstChild:
+        case NavigateDirection_LastChild:
+            return S_OK;
+
+        default:
+            FIXME("Invalid NavigateDirection %d\n", direction);
+            return E_INVALIDARG;
+        }
+    }
+
+    if (msaa_prov->synthetic_kind == MSAA_SYNTHETIC_TREEVIEW_ITEM)
+    {
+        HTREEITEM item = NULL;
+
+        switch (direction)
+        {
+        case NavigateDirection_Parent:
+            hr = msaa_treeview_get_next_item(msaa_prov->hwnd, TVGN_PARENT,
+                    msaa_prov->synthetic_tree_item, &item);
+            if (FAILED(hr))
+                return hr;
+            if (item)
+                return msaa_create_treeview_item_provider(msaa_prov, item, ret_val);
+            return msaa_create_treeview_root_provider(msaa_prov, ret_val);
+
+        case NavigateDirection_FirstChild:
+        case NavigateDirection_LastChild:
+        {
+            enum ExpandCollapseState state;
+
+            hr = msaa_treeview_get_expand_state(msaa_prov->hwnd, msaa_prov->synthetic_tree_item, &state);
+            if (FAILED(hr))
+                return hr;
+            if (state != ExpandCollapseState_Expanded)
+                return S_OK;
+            hr = msaa_treeview_get_next_item(msaa_prov->hwnd, TVGN_CHILD,
+                    msaa_prov->synthetic_tree_item, &item);
+            if (FAILED(hr))
+                return hr;
+            if (!item)
+                return S_OK;
+            if (direction == NavigateDirection_LastChild)
+            {
+                HTREEITEM next = NULL;
+
+                while (SUCCEEDED(msaa_treeview_get_next_item(msaa_prov->hwnd, TVGN_NEXT, item, &next)) && next)
+                    item = next;
+            }
+            return msaa_create_treeview_item_provider(msaa_prov, item, ret_val);
+        }
+
+        case NavigateDirection_NextSibling:
+        case NavigateDirection_PreviousSibling:
+            hr = msaa_treeview_get_next_item(msaa_prov->hwnd,
+                    direction == NavigateDirection_NextSibling ? TVGN_NEXT : TVGN_PREVIOUS,
+                    msaa_prov->synthetic_tree_item, &item);
+            if (FAILED(hr))
+                return hr;
+            if (!item)
+                return S_OK;
+            return msaa_create_treeview_item_provider(msaa_prov, item, ret_val);
+
+        default:
+            FIXME("Invalid NavigateDirection %d\n", direction);
+            return E_INVALIDARG;
+        }
+    }
+
+    if ((direction == NavigateDirection_FirstChild || direction == NavigateDirection_LastChild) &&
+            msaa_is_treeview_root(msaa_prov))
+    {
+        HTREEITEM item = NULL;
+
+        hr = msaa_treeview_get_next_item(msaa_prov->hwnd, TVGN_ROOT, NULL, &item);
+        if (FAILED(hr))
+            return hr;
+        if (!item)
+            return S_OK;
+        if (direction == NavigateDirection_LastChild)
+        {
+            HTREEITEM next = NULL;
+
+            while (SUCCEEDED(msaa_treeview_get_next_item(msaa_prov->hwnd, TVGN_NEXT, item, &next)) && next)
+                item = next;
+        }
+        return msaa_create_treeview_item_provider(msaa_prov, item, ret_val);
+    }
+
+    if ((direction == NavigateDirection_FirstChild || direction == NavigateDirection_LastChild) &&
+            msaa_is_listview_item(msaa_prov))
+    {
+        LONG subitem_count = msaa_listview_subitem_count(msaa_prov->hwnd);
+
+        if (subitem_count <= 0)
+            return S_OK;
+        return msaa_create_listview_subitem_provider(msaa_prov,
+                direction == NavigateDirection_FirstChild ? 0 : subitem_count - 1, ret_val);
+    }
+
+#ifdef __LIBERNT__
+    if (msaa_nonclient_navigate(msaa_prov, direction, ret_val, &hr))
+        return hr;
+#endif
     switch (direction)
     {
     case NavigateDirection_Parent:
@@ -1670,6 +3317,34 @@ static HRESULT WINAPI msaa_fragment_get_BoundingRectangle(IRawElementProviderFra
      */
     if (msaa_check_root_acc(msaa_prov))
         return S_OK;
+
+    if (msaa_prov->synthetic_kind == MSAA_SYNTHETIC_TREEVIEW_ITEM)
+    {
+        RECT rect;
+
+        hr = msaa_treeview_get_item_rect(msaa_prov->hwnd, msaa_prov->synthetic_tree_item, &rect);
+        if (FAILED(hr))
+            return hr;
+        ret_val->left = rect.left;
+        ret_val->top = rect.top;
+        ret_val->width = rect.right - rect.left;
+        ret_val->height = rect.bottom - rect.top;
+        return S_OK;
+    }
+
+    if (msaa_prov->synthetic_kind == MSAA_SYNTHETIC_LISTVIEW_SUBITEM)
+    {
+        RECT rect;
+
+        hr = msaa_listview_get_subitem_rect(msaa_prov, &rect);
+        if (FAILED(hr))
+            return hr;
+        ret_val->left = rect.left;
+        ret_val->top = rect.top;
+        ret_val->width = rect.right - rect.left;
+        ret_val->height = rect.bottom - rect.top;
+        return S_OK;
+    }
 
     if (msaa_check_acc_state(msaa_prov->acc, msaa_prov->cid, STATE_SYSTEM_OFFSCREEN))
         return S_OK;
@@ -2056,20 +3731,81 @@ static HRESULT WINAPI msaa_acc_provider_get_ChildId(ILegacyIAccessibleProvider *
 
     TRACE("%p, %p\n", iface, out_cid);
     *out_cid = V_I4(&msaa_prov->cid);
+    if ((msaa_prov->object_id == OBJID_SYSMENU || msaa_prov->object_id == OBJID_MENU) && *out_cid > 0)
+        *out_cid = 0;
+    if (msaa_prov->synthetic_kind == MSAA_SYNTHETIC_LISTVIEW_SUBITEM ||
+            msaa_prov->synthetic_kind == MSAA_SYNTHETIC_TREEVIEW_ITEM || msaa_is_listview_item(msaa_prov))
+        *out_cid = 0;
 
     return S_OK;
 }
+
+#ifdef __LIBERNT__
+static HRESULT msaa_legacy_string_result(HRESULT hr, BSTR *out)
+{
+    if (hr == S_OK)
+        return hr;
+    if (hr != S_FALSE && hr != E_NOTIMPL && hr != DISP_E_MEMBERNOTFOUND && hr != E_FAIL && hr != E_INVALIDARG)
+        return hr;
+
+    SysFreeString(*out);
+    *out = SysAllocString(L"");
+    return *out ? S_OK : E_OUTOFMEMORY;
+}
+#endif
 
 #define LEGACY_MSAA_STRING(name) \
     static HRESULT WINAPI msaa_acc_provider_get_##name(ILegacyIAccessibleProvider *iface, BSTR *out) \
     { \
         struct msaa_provider *provider = impl_from_msaa_acc_provider(iface); \
+        HRESULT hr; \
         *out = NULL; \
-        return IAccessible_get_acc##name(provider->acc, provider->cid, out); \
+        if (provider->synthetic_kind == MSAA_SYNTHETIC_LISTVIEW_SUBITEM) \
+        { \
+            *out = SysAllocString(L""); \
+            return *out ? S_OK : E_OUTOFMEMORY; \
+        } \
+        hr = IAccessible_get_acc##name(provider->acc, provider->cid, out); \
+        return msaa_legacy_string_result(hr, out); \
     }
 
-LEGACY_MSAA_STRING(Name)
-LEGACY_MSAA_STRING(Value)
+static HRESULT WINAPI msaa_acc_provider_get_Name(ILegacyIAccessibleProvider *iface, BSTR *out)
+{
+    struct msaa_provider *provider = impl_from_msaa_acc_provider(iface);
+    HRESULT hr;
+
+    *out = NULL;
+    if (provider->synthetic_kind == MSAA_SYNTHETIC_LISTVIEW_SUBITEM)
+        return msaa_listview_get_item_text(provider->hwnd, provider->synthetic_item,
+                provider->synthetic_subitem, out);
+    hr = IAccessible_get_accName(provider->acc, provider->cid, out);
+    return msaa_legacy_string_result(hr, out);
+}
+
+static HRESULT WINAPI msaa_acc_provider_get_Value(ILegacyIAccessibleProvider *iface, BSTR *out)
+{
+    struct msaa_provider *provider = impl_from_msaa_acc_provider(iface);
+    HRESULT hr;
+
+    *out = NULL;
+    if (provider->synthetic_kind == MSAA_SYNTHETIC_LISTVIEW_SUBITEM ||
+            provider->synthetic_kind == MSAA_SYNTHETIC_TREEVIEW_ITEM)
+    {
+        *out = SysAllocString(L"");
+        return *out ? S_OK : E_OUTOFMEMORY;
+    }
+    hr = IAccessible_get_accValue(provider->acc, provider->cid, out);
+    if (hr == S_FALSE && !*out && provider->default_control == MSAA_CONTROL_BUTTON)
+        return S_OK;
+    if (hr == E_ACCESSDENIED)
+    {
+        SysFreeString(*out);
+        *out = SysAllocString(L"");
+        return *out ? S_OK : E_OUTOFMEMORY;
+    }
+    return msaa_legacy_string_result(hr, out);
+}
+
 LEGACY_MSAA_STRING(Description)
 LEGACY_MSAA_STRING(Help)
 LEGACY_MSAA_STRING(KeyboardShortcut)
@@ -2101,13 +3837,18 @@ static HRESULT WINAPI msaa_acc_provider_get_DefaultAction(ILegacyIAccessibleProv
     HRESULT hr;
 
     *out = NULL;
+    if (provider->synthetic_kind == MSAA_SYNTHETIC_LISTVIEW_SUBITEM)
+    {
+        *out = SysAllocString(L"");
+        return *out ? S_OK : E_OUTOFMEMORY;
+    }
     hr = IAccessible_get_accDefaultAction(provider->acc, provider->cid, out);
     if (provider->default_control == MSAA_CONTROL_BUTTON && !*out &&
             (hr == DISP_E_MEMBERNOTFOUND || (hr == S_FALSE && !IsWindowEnabled(provider->hwnd))))
         return S_OK;
     if (hr != S_FALSE || *out || provider->default_control != MSAA_CONTROL_BUTTON ||
             !IsWindowEnabled(provider->hwnd))
-        return hr;
+        return msaa_legacy_string_result(hr, out);
 
     style = GetWindowLongW(provider->hwnd, GWL_STYLE) & BS_TYPEMASK;
     switch (style)
@@ -2141,6 +3882,11 @@ static HRESULT WINAPI msaa_acc_provider_get_Role(ILegacyIAccessibleProvider *ifa
 
     TRACE("%p, %p\n", iface, out_role);
 
+    if (msaa_prov->synthetic_kind == MSAA_SYNTHETIC_LISTVIEW_SUBITEM)
+    {
+        *out_role = ROLE_SYSTEM_STATICTEXT;
+        return S_OK;
+    }
     if (msaa_prov->default_control == MSAA_CONTROL_BUTTON)
     {
         *out_role = msaa_button_role(GetWindowLongW(msaa_prov->hwnd, GWL_STYLE) & BS_TYPEMASK);
@@ -2168,6 +3914,17 @@ static HRESULT WINAPI msaa_acc_provider_get_State(ILegacyIAccessibleProvider *if
     HRESULT hr;
 
     *out_state = 0;
+    if (provider->synthetic_kind == MSAA_SYNTHETIC_LISTVIEW_SUBITEM)
+    {
+        DWORD style = GetWindowLongW(provider->hwnd, GWL_STYLE);
+
+        *out_state = STATE_SYSTEM_FOCUSABLE;
+        if (style & WS_DISABLED)
+            *out_state |= STATE_SYSTEM_UNAVAILABLE;
+        if (!(style & WS_VISIBLE))
+            *out_state |= STATE_SYSTEM_INVISIBLE;
+        return S_OK;
+    }
     VariantInit(&state);
     hr = IAccessible_get_accState(provider->acc, provider->cid, &state);
     if (SUCCEEDED(hr) && V_VT(&state) == VT_I4)
@@ -2240,7 +3997,7 @@ static HRESULT WINAPI msaa_acc_provider_GetSelection(ILegacyIAccessibleProvider 
     IRawElementProviderSimple **selected = NULL;
     SIZE_T count = 0, capacity = 0, i;
     IEnumVARIANT *enumerator = NULL;
-    VARIANT selection, value, item;
+    VARIANT selection, value;
     SAFEARRAY *array = NULL;
     HRESULT hr;
     LONG index;
@@ -2281,17 +4038,16 @@ static HRESULT WINAPI msaa_acc_provider_GetSelection(ILegacyIAccessibleProvider 
     if (FAILED(hr))
         goto done;
 
-    if (count > LONG_MAX || !(array = SafeArrayCreateVector(VT_VARIANT, 0, count)))
+    if (count > LONG_MAX || !(array = SafeArrayCreateVectorEx(VT_UNKNOWN, 0, count,
+            (void *)&IID_IRawElementProviderSimple)))
     {
         hr = E_OUTOFMEMORY;
         goto done;
     }
-    V_VT(&item) = VT_UNKNOWN;
     for (i = 0; i < count; i++)
     {
         index = i;
-        V_UNKNOWN(&item) = (IUnknown *)selected[i];
-        hr = SafeArrayPutElement(array, &index, &item);
+        hr = SafeArrayPutElement(array, &index, selected[i]);
         if (FAILED(hr))
             goto done;
     }
@@ -2329,6 +4085,510 @@ static const ILegacyIAccessibleProviderVtbl msaa_acc_provider_vtbl = {
     msaa_acc_provider_GetSelection,
     msaa_acc_provider_get_DefaultAction,
 };
+
+static BOOL msaa_hwnd_is_class(HWND hwnd, const WCHAR *class_name)
+{
+    WCHAR name[64];
+
+    return hwnd && RealGetWindowClassW(hwnd, name, ARRAY_SIZE(name)) && !lstrcmpiW(name, class_name);
+}
+
+static BOOL msaa_selection_item_index(struct msaa_provider *provider, LONG *index)
+{
+    if (V_VT(&provider->cid) != VT_I4 || V_I4(&provider->cid) <= 0)
+        return FALSE;
+    *index = V_I4(&provider->cid) - 1;
+    return TRUE;
+}
+
+static HRESULT msaa_send_message_long(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam, LONG *result)
+{
+    LRESULT value;
+    HRESULT hr = uia_send_message_timeout(hwnd, message, wparam, lparam, UIA_DEFAULT_MSG_TIMEOUT, &value);
+
+    if (SUCCEEDED(hr))
+        *result = (LONG)value;
+    return hr;
+}
+
+static HRESULT listbox_selection_item_select(struct msaa_provider *provider, BOOL add, BOOL remove)
+{
+    HWND hwnd = provider->hwnd;
+    BOOL multiple, selected = FALSE;
+    DWORD style;
+    LONG index, result;
+    HRESULT hr;
+
+    if (!hwnd || !IsWindow(hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    if (!IsWindowEnabled(hwnd))
+        return UIA_E_ELEMENTNOTENABLED;
+    if (!msaa_selection_item_index(provider, &index))
+        return E_INVALIDARG;
+
+    style = GetWindowLongW(hwnd, GWL_STYLE);
+    multiple = !!(style & (LBS_MULTIPLESEL | LBS_EXTENDEDSEL));
+    hr = msaa_send_message_long(hwnd, LB_GETSEL, index, 0, &result);
+    if (FAILED(hr))
+        return hr;
+    selected = result > 0;
+
+    if (remove)
+    {
+        if (!selected)
+            return S_OK;
+        if (!multiple)
+            return UIA_E_INVALIDOPERATION;
+        hr = msaa_send_message_long(hwnd, LB_SETSEL, FALSE, index, &result);
+        if (FAILED(hr))
+            return hr;
+        return result == LB_ERR ? UIA_E_INVALIDOPERATION : S_OK;
+    }
+
+    if (add)
+    {
+        LONG current;
+
+        if (selected)
+            return S_OK;
+        if (!multiple)
+        {
+            hr = msaa_send_message_long(hwnd, LB_GETCURSEL, 0, 0, &current);
+            if (FAILED(hr))
+                return hr;
+            if (current >= 0)
+                return UIA_E_INVALIDOPERATION;
+        }
+    }
+    else
+    {
+        if (multiple)
+        {
+            LONG count;
+
+            hr = msaa_send_message_long(hwnd, LB_GETSELCOUNT, 0, 0, &count);
+            if (FAILED(hr))
+                return hr;
+            if (count > (selected ? 1 : 0))
+            {
+                hr = msaa_send_message_long(hwnd, LB_SETSEL, FALSE, -1, &result);
+                if (FAILED(hr) || result == LB_ERR)
+                    return FAILED(hr) ? hr : UIA_E_INVALIDOPERATION;
+            }
+            else if (selected)
+                return S_OK;
+        }
+        else if (selected)
+            return S_OK;
+    }
+
+    if (multiple)
+        hr = msaa_send_message_long(hwnd, LB_SETSEL, TRUE, index, &result);
+    else
+        hr = msaa_send_message_long(hwnd, LB_SETCURSEL, index, 0, &result);
+    if (FAILED(hr) || result == LB_ERR)
+        return FAILED(hr) ? hr : UIA_E_INVALIDOPERATION;
+    return S_OK;
+}
+
+static HRESULT combobox_selection_item_select(struct msaa_provider *provider, BOOL add, BOOL remove)
+{
+    HWND hwnd = provider->hwnd;
+    LONG index, current, result;
+    HRESULT hr;
+
+    if (!hwnd || !IsWindow(hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    if (!IsWindowEnabled(hwnd))
+        return UIA_E_ELEMENTNOTENABLED;
+    if (!msaa_selection_item_index(provider, &index))
+        return E_INVALIDARG;
+    hr = msaa_send_message_long(hwnd, CB_GETCURSEL, 0, 0, &current);
+    if (FAILED(hr))
+        return hr;
+
+    if (remove)
+    {
+        if (current != index)
+            return S_OK;
+        return UIA_E_INVALIDOPERATION;
+    }
+    if (current == index)
+        return S_OK;
+    if (add && current >= 0)
+        return UIA_E_INVALIDOPERATION;
+
+    hr = msaa_send_message_long(hwnd, CB_SETCURSEL, index, 0, &result);
+    if (FAILED(hr) || result == CB_ERR)
+        return FAILED(hr) ? hr : UIA_E_INVALIDOPERATION;
+    return S_OK;
+}
+
+static HRESULT tab_selection_item_select(struct msaa_provider *provider, BOOL add, BOOL remove)
+{
+    HWND hwnd = provider->hwnd;
+    LONG index, current, result;
+    DWORD style;
+    HRESULT hr;
+
+    if (!hwnd || !IsWindow(hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    if (!IsWindowEnabled(hwnd))
+        return UIA_E_ELEMENTNOTENABLED;
+    if (!msaa_selection_item_index(provider, &index))
+        return E_INVALIDARG;
+    style = GetWindowLongW(hwnd, GWL_STYLE);
+    hr = msaa_send_message_long(hwnd, TCM_GETCURSEL, 0, 0, &current);
+    if (FAILED(hr))
+        return hr;
+
+    if (remove)
+    {
+        if (current != index)
+            return S_OK;
+        if (!(style & TCS_BUTTONS))
+            return UIA_E_INVALIDOPERATION;
+        hr = msaa_send_message_long(hwnd, TCM_DESELECTALL, 0, 0, &result);
+        return hr;
+    }
+    if (add)
+        return UIA_E_INVALIDOPERATION;
+    if (current == index)
+        return S_OK;
+
+    hr = msaa_send_message_long(hwnd, TCM_SETCURSEL, index, 0, &result);
+    return hr;
+}
+
+/*
+ * ISelectionItemProvider interface for MSAA-backed selectable elements.
+ */
+static inline struct msaa_provider *impl_from_msaa_selection_item_provider(ISelectionItemProvider *iface)
+{
+    return CONTAINING_RECORD(iface, struct msaa_provider, ISelectionItemProvider_iface);
+}
+
+static HRESULT WINAPI msaa_selection_item_provider_QueryInterface(ISelectionItemProvider *iface, REFIID riid, void **out)
+{
+    struct msaa_provider *provider = impl_from_msaa_selection_item_provider(iface);
+    return msaa_provider_QueryInterface(&provider->IRawElementProviderSimple_iface, riid, out);
+}
+
+static ULONG WINAPI msaa_selection_item_provider_AddRef(ISelectionItemProvider *iface)
+{
+    struct msaa_provider *provider = impl_from_msaa_selection_item_provider(iface);
+    return msaa_provider_AddRef(&provider->IRawElementProviderSimple_iface);
+}
+
+static ULONG WINAPI msaa_selection_item_provider_Release(ISelectionItemProvider *iface)
+{
+    struct msaa_provider *provider = impl_from_msaa_selection_item_provider(iface);
+    return msaa_provider_Release(&provider->IRawElementProviderSimple_iface);
+}
+
+static HRESULT WINAPI msaa_selection_item_provider_Select(ISelectionItemProvider *iface)
+{
+    struct msaa_provider *provider = impl_from_msaa_selection_item_provider(iface);
+
+    if (msaa_hwnd_is_class(provider->hwnd, L"ListBox"))
+        return listbox_selection_item_select(provider, FALSE, FALSE);
+    if (msaa_hwnd_is_class(provider->hwnd, L"ComboBox"))
+        return combobox_selection_item_select(provider, FALSE, FALSE);
+    if (msaa_hwnd_is_class(provider->hwnd, L"SysTabControl32"))
+        return tab_selection_item_select(provider, FALSE, FALSE);
+    return msaa_acc_provider_Select(&provider->ILegacyIAccessibleProvider_iface,
+            SELFLAG_TAKESELECTION | SELFLAG_TAKEFOCUS);
+}
+
+static HRESULT WINAPI msaa_selection_item_provider_AddToSelection(ISelectionItemProvider *iface)
+{
+    struct msaa_provider *provider = impl_from_msaa_selection_item_provider(iface);
+
+    if (msaa_hwnd_is_class(provider->hwnd, L"ListBox"))
+        return listbox_selection_item_select(provider, TRUE, FALSE);
+    if (msaa_hwnd_is_class(provider->hwnd, L"ComboBox"))
+        return combobox_selection_item_select(provider, TRUE, FALSE);
+    if (msaa_hwnd_is_class(provider->hwnd, L"SysTabControl32"))
+        return tab_selection_item_select(provider, TRUE, FALSE);
+    return msaa_acc_provider_Select(&provider->ILegacyIAccessibleProvider_iface,
+            SELFLAG_ADDSELECTION | SELFLAG_TAKEFOCUS);
+}
+
+static HRESULT WINAPI msaa_selection_item_provider_RemoveFromSelection(ISelectionItemProvider *iface)
+{
+    struct msaa_provider *provider = impl_from_msaa_selection_item_provider(iface);
+
+    if (msaa_hwnd_is_class(provider->hwnd, L"ListBox"))
+        return listbox_selection_item_select(provider, FALSE, TRUE);
+    if (msaa_hwnd_is_class(provider->hwnd, L"ComboBox"))
+        return combobox_selection_item_select(provider, FALSE, TRUE);
+    if (msaa_hwnd_is_class(provider->hwnd, L"SysTabControl32"))
+        return tab_selection_item_select(provider, FALSE, TRUE);
+    return msaa_acc_provider_Select(&provider->ILegacyIAccessibleProvider_iface, SELFLAG_REMOVESELECTION);
+}
+
+static HRESULT WINAPI msaa_selection_item_provider_get_IsSelected(ISelectionItemProvider *iface, BOOL *out)
+{
+    struct msaa_provider *provider = impl_from_msaa_selection_item_provider(iface);
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+#ifdef __LIBERNT__
+    if (provider->default_control == MSAA_CONTROL_BUTTON && provider->hwnd &&
+            msaa_button_role(GetWindowLongW(provider->hwnd, GWL_STYLE) & BS_TYPEMASK) == ROLE_SYSTEM_RADIOBUTTON)
+    {
+        hr = msaa_check_acc_state_hres(provider->acc, provider->cid, STATE_SYSTEM_CHECKED);
+        if (FAILED(hr))
+            return hr;
+        *out = hr == S_OK;
+        return S_OK;
+    }
+#endif
+    hr = msaa_check_acc_state_hres(provider->acc, provider->cid, STATE_SYSTEM_SELECTED);
+    if (FAILED(hr))
+        return hr;
+    *out = hr == S_OK;
+    return S_OK;
+}
+
+HRESULT create_default_msaa_provider(HWND hwnd, IRawElementProviderSimple **provider);
+
+static HRESULT WINAPI msaa_selection_item_provider_get_SelectionContainer(ISelectionItemProvider *iface,
+        IRawElementProviderSimple **out)
+{
+    struct msaa_provider *provider = impl_from_msaa_selection_item_provider(iface);
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+    *out = NULL;
+#ifdef __LIBERNT__
+    if (provider->default_control == MSAA_CONTROL_BUTTON && provider->hwnd &&
+            msaa_button_role(GetWindowLongW(provider->hwnd, GWL_STYLE) & BS_TYPEMASK) == ROLE_SYSTEM_RADIOBUTTON)
+        return S_OK;
+#endif
+    if (provider->hwnd)
+    {
+        hr = create_default_msaa_provider(provider->hwnd, out);
+        if (SUCCEEDED(hr) && *out)
+            return hr;
+    }
+    return create_msaa_provider(provider->parent ? provider->parent : provider->acc,
+            CHILDID_SELF, provider->hwnd, FALSE, FALSE, out);
+}
+
+static const ISelectionItemProviderVtbl msaa_selection_item_provider_vtbl =
+{
+    msaa_selection_item_provider_QueryInterface,
+    msaa_selection_item_provider_AddRef,
+    msaa_selection_item_provider_Release,
+    msaa_selection_item_provider_Select,
+    msaa_selection_item_provider_AddToSelection,
+    msaa_selection_item_provider_RemoveFromSelection,
+    msaa_selection_item_provider_get_IsSelected,
+    msaa_selection_item_provider_get_SelectionContainer,
+};
+
+/*
+ * ISelectionProvider interface for MSAA-backed selection containers.
+ */
+static inline struct msaa_provider *impl_from_msaa_selection_provider(ISelectionProvider *iface)
+{
+    return CONTAINING_RECORD(iface, struct msaa_provider, ISelectionProvider_iface);
+}
+
+static HRESULT WINAPI msaa_selection_provider_QueryInterface(ISelectionProvider *iface, REFIID riid, void **out)
+{
+    struct msaa_provider *provider = impl_from_msaa_selection_provider(iface);
+    return msaa_provider_QueryInterface(&provider->IRawElementProviderSimple_iface, riid, out);
+}
+
+static ULONG WINAPI msaa_selection_provider_AddRef(ISelectionProvider *iface)
+{
+    struct msaa_provider *provider = impl_from_msaa_selection_provider(iface);
+    return msaa_provider_AddRef(&provider->IRawElementProviderSimple_iface);
+}
+
+static ULONG WINAPI msaa_selection_provider_Release(ISelectionProvider *iface)
+{
+    struct msaa_provider *provider = impl_from_msaa_selection_provider(iface);
+    return msaa_provider_Release(&provider->IRawElementProviderSimple_iface);
+}
+
+static HRESULT WINAPI msaa_selection_provider_GetSelection(ISelectionProvider *iface, SAFEARRAY **out)
+{
+    struct msaa_provider *provider = impl_from_msaa_selection_provider(iface);
+    return msaa_acc_provider_GetSelection(&provider->ILegacyIAccessibleProvider_iface, out);
+}
+
+static HRESULT WINAPI msaa_selection_provider_get_CanSelectMultiple(ISelectionProvider *iface, BOOL *out)
+{
+    struct msaa_provider *provider = impl_from_msaa_selection_provider(iface);
+
+    if (!out)
+        return E_POINTER;
+    *out = provider->selection_multiple;
+    return S_OK;
+}
+
+static HRESULT WINAPI msaa_selection_provider_get_IsSelectionRequired(ISelectionProvider *iface, BOOL *out)
+{
+    struct msaa_provider *provider = impl_from_msaa_selection_provider(iface);
+    DWORD style;
+
+    if (!out)
+        return E_POINTER;
+    switch (provider->selection_container_kind)
+    {
+    case MSAA_SELECTION_CONTAINER_LISTBOX:
+        if (provider->selection_multiple)
+        {
+            *out = FALSE;
+            return S_OK;
+        }
+        if (!IsWindow(provider->hwnd))
+            return UIA_E_ELEMENTNOTAVAILABLE;
+        {
+            LRESULT selected;
+            HRESULT hr = uia_send_message_timeout(provider->hwnd, LB_GETCURSEL, 0, 0,
+                    UIA_DEFAULT_MSG_TIMEOUT, &selected);
+            if (FAILED(hr))
+                return hr;
+            *out = selected >= 0;
+        }
+        return S_OK;
+    case MSAA_SELECTION_CONTAINER_TAB:
+        if (!IsWindow(provider->hwnd))
+            return UIA_E_ELEMENTNOTAVAILABLE;
+        style = GetWindowLongW(provider->hwnd, GWL_STYLE);
+        *out = !(style & TCS_BUTTONS);
+        return S_OK;
+    case MSAA_SELECTION_CONTAINER_LISTVIEW:
+        *out = FALSE;
+        return S_OK;
+    case MSAA_SELECTION_CONTAINER_COMBOBOX:
+        if (!IsWindow(provider->hwnd))
+            return UIA_E_ELEMENTNOTAVAILABLE;
+        {
+            LRESULT selected;
+            HRESULT hr = uia_send_message_timeout(provider->hwnd, CB_GETCURSEL, 0, 0,
+                    UIA_DEFAULT_MSG_TIMEOUT, &selected);
+            if (FAILED(hr))
+                return hr;
+            *out = selected >= 0;
+        }
+        return S_OK;
+    default:
+        *out = provider->selection_required;
+        return S_OK;
+    }
+}
+
+static const ISelectionProviderVtbl msaa_selection_provider_vtbl =
+{
+    msaa_selection_provider_QueryInterface,
+    msaa_selection_provider_AddRef,
+    msaa_selection_provider_Release,
+    msaa_selection_provider_GetSelection,
+    msaa_selection_provider_get_CanSelectMultiple,
+    msaa_selection_provider_get_IsSelectionRequired,
+};
+
+static void msaa_init_selection_item_pattern(struct msaa_provider *provider)
+{
+    VARIANT role;
+    HRESULT hr;
+
+    if (provider->ISelectionItemProvider_iface.lpVtbl)
+        return;
+    VariantInit(&role);
+    hr = IAccessible_get_accRole(provider->acc, provider->cid, &role);
+    if (FAILED(hr) || V_VT(&role) != VT_I4)
+        return;
+
+    switch (V_I4(&role))
+    {
+    case ROLE_SYSTEM_LISTITEM:
+    case ROLE_SYSTEM_OUTLINEITEM:
+    case ROLE_SYSTEM_PAGETAB:
+    case ROLE_SYSTEM_RADIOBUTTON:
+        provider->ISelectionItemProvider_iface.lpVtbl = &msaa_selection_item_provider_vtbl;
+        break;
+    }
+    VariantClear(&role);
+}
+
+
+#ifdef __LIBERNT__
+static void msaa_init_scroll_item_pattern(struct msaa_provider *provider)
+{
+    VARIANT role;
+    HRESULT hr;
+
+    if (provider->IScrollItemProvider_iface.lpVtbl)
+        return;
+    VariantInit(&role);
+    hr = IAccessible_get_accRole(provider->acc, provider->cid, &role);
+    if (SUCCEEDED(hr) && V_VT(&role) == VT_I4 &&
+            (V_I4(&role) == ROLE_SYSTEM_LISTITEM || V_I4(&role) == ROLE_SYSTEM_OUTLINEITEM))
+        provider->IScrollItemProvider_iface.lpVtbl = &msaa_scroll_item_provider_vtbl;
+    VariantClear(&role);
+}
+
+static void msaa_init_msaa_value_pattern(struct msaa_provider *provider)
+{
+    VARIANT role;
+    HRESULT hr;
+
+    if (provider->IValueProvider_iface.lpVtbl)
+        return;
+    VariantInit(&role);
+    hr = IAccessible_get_accRole(provider->acc, provider->cid, &role);
+    if (SUCCEEDED(hr) && V_VT(&role) == VT_I4 && V_I4(&role) == ROLE_SYSTEM_LINK)
+        provider->IValueProvider_iface.lpVtbl = &msaa_value_provider_vtbl;
+    VariantClear(&role);
+}
+
+static void msaa_init_invoke_pattern(struct msaa_provider *provider)
+{
+    LONG control_type = 0;
+    VARIANT role;
+    BOOL supported = FALSE;
+    HRESULT hr;
+
+    if (provider->IInvokeProvider_iface.lpVtbl)
+        return;
+    VariantInit(&role);
+    hr = IAccessible_get_accRole(provider->acc, provider->cid, &role);
+    if (SUCCEEDED(hr) && V_VT(&role) == VT_I4)
+        control_type = msaa_role_to_uia_control_type(V_I4(&role));
+    VariantClear(&role);
+
+    switch (control_type)
+    {
+    case UIA_ButtonControlTypeId:
+    case UIA_HyperlinkControlTypeId:
+    case UIA_MenuItemControlTypeId:
+    case UIA_SplitButtonControlTypeId:
+        supported = TRUE;
+        break;
+    }
+
+    if (!supported && control_type != UIA_TreeItemControlTypeId && control_type != UIA_TabItemControlTypeId)
+    {
+        BSTR default_action = NULL;
+
+        hr = IAccessible_get_accDefaultAction(provider->acc, provider->cid, &default_action);
+        if (SUCCEEDED(hr) && default_action && default_action[0])
+            supported = TRUE;
+        SysFreeString(default_action);
+    }
+
+    if (supported)
+        provider->IInvokeProvider_iface.lpVtbl = &msaa_invoke_provider_vtbl;
+}
+#endif
 
 IUnknown *uia_query_provider_pattern(IRawElementProviderSimple *provider, PATTERNID id)
 {
@@ -3051,6 +5311,9 @@ HRESULT create_msaa_provider(IAccessible *acc, LONG child_id, HWND hwnd, BOOL ro
     msaa_prov->IAccIdentity_iface.lpVtbl = &msaa_identity_vtbl;
 #endif
     msaa_prov->refcount = 1;
+#ifdef __LIBERNT__
+    msaa_prov->object_id = OBJID_CLIENT;
+#endif
     variant_init_i4(&msaa_prov->cid, child_id);
     msaa_prov->acc = acc;
     IAccessible_AddRef(acc);
@@ -3073,6 +5336,18 @@ HRESULT create_msaa_provider(IAccessible *acc, LONG child_id, HWND hwnd, BOOL ro
         msaa_prov->is_root_acc = is_root_acc;
     }
 
+    msaa_init_selection_item_pattern(msaa_prov);
+#ifdef __LIBERNT__
+    msaa_init_invoke_pattern(msaa_prov);
+    msaa_init_scroll_item_pattern(msaa_prov);
+    msaa_init_msaa_value_pattern(msaa_prov);
+    if (child_id == 1 && msaa_prov->hwnd && msaa_hwnd_is_class(msaa_prov->hwnd, L"ComboBox") &&
+            (GetWindowLongW(msaa_prov->hwnd, GWL_STYLE) & CBS_DROPDOWNLIST) == CBS_DROPDOWNLIST)
+    {
+        msaa_prov->IValueProvider_iface.lpVtbl = &hwnd_value_provider_vtbl;
+        msaa_prov->value_combobox = TRUE;
+    }
+#endif
     *elprov = &msaa_prov->IRawElementProviderSimple_iface;
 
     return S_OK;
@@ -3111,19 +5386,59 @@ HRESULT create_default_msaa_provider(HWND hwnd, IRawElementProviderSimple **prov
             msaa->default_control = MSAA_CONTROL_EDIT;
             msaa->IValueProvider_iface.lpVtbl = &hwnd_value_provider_vtbl;
         }
+        else if (!lstrcmpiW(name, L"RICHEDIT") || !lstrcmpiW(name, L"RichEdit20A") ||
+                !lstrcmpiW(name, L"RichEdit20W"))
+        {
+            msaa->default_control = MSAA_CONTROL_EDIT;
+            msaa->IValueProvider_iface.lpVtbl = &msaa_value_provider_vtbl;
+        }
+        else if (!lstrcmpiW(name, L"ListBox"))
+        {
+            msaa->ISelectionProvider_iface.lpVtbl = &msaa_selection_provider_vtbl;
+            msaa->selection_container_kind = MSAA_SELECTION_CONTAINER_LISTBOX;
+        }
+        else if (!lstrcmpiW(name, L"SysTabControl32"))
+        {
+            msaa->ISelectionProvider_iface.lpVtbl = &msaa_selection_provider_vtbl;
+            msaa->selection_required = TRUE;
+            msaa->selection_container_kind = MSAA_SELECTION_CONTAINER_TAB;
+        }
+        else if (!lstrcmpiW(name, L"SysListView32"))
+        {
+            DWORD style = GetWindowLongW(hwnd, GWL_STYLE);
+
+            msaa->ISelectionProvider_iface.lpVtbl = &msaa_selection_provider_vtbl;
+            msaa->selection_multiple = !(style & LVS_SINGLESEL);
+            msaa->selection_container_kind = MSAA_SELECTION_CONTAINER_LISTVIEW;
+        }
+        else if (!lstrcmpiW(name, WC_TREEVIEWW))
+            msaa->ISelectionProvider_iface.lpVtbl = &msaa_selection_provider_vtbl;
+        else if (!lstrcmpiW(name, WC_HEADERW))
+            msaa->control_type = UIA_HeaderControlTypeId;
         else if (!lstrcmpiW(name, L"ComboBox"))
         {
             DWORD style = GetWindowLongW(hwnd, GWL_STYLE) & CBS_DROPDOWNLIST;
 
             if (style == CBS_DROPDOWN || style == CBS_DROPDOWNLIST)
                 msaa->IExpandCollapseProvider_iface.lpVtbl = &hwnd_expand_collapse_provider_vtbl;
+            msaa->IValueProvider_iface.lpVtbl = &hwnd_value_provider_vtbl;
+            msaa->value_combobox = TRUE;
+        }
+        else if (!lstrcmpiW(name, WC_SCROLLBARW) && hwnd_scrollbar_scrollable(hwnd) && hwnd_scrollbar_has_thumb(hwnd))
+        {
+            msaa->IRangeValueProvider_iface.lpVtbl = &hwnd_range_value_provider_vtbl;
+            msaa->range_value_kind = MSAA_RANGE_VALUE_SCROLLBAR;
         }
         else if (!lstrcmpiW(name, TRACKBAR_CLASSW))
+        {
             msaa->IRangeValueProvider_iface.lpVtbl = &hwnd_range_value_provider_vtbl;
+            msaa->range_value_kind = MSAA_RANGE_VALUE_TRACKBAR;
+        }
         else if (!lstrcmpiW(name, PROGRESS_CLASSW))
         {
             msaa->IRangeValueProvider_iface.lpVtbl = &hwnd_range_value_provider_vtbl;
             msaa->range_value_read_only = TRUE;
+            msaa->range_value_kind = MSAA_RANGE_VALUE_PROGRESS;
         }
     }
     IAccessible_Release(acc);
@@ -3301,6 +5616,58 @@ static HRESULT WINAPI base_hwnd_provider_GetPatternProvider(IRawElementProviderS
     return E_NOTIMPL;
 }
 
+#ifdef __LIBERNT__
+struct ipaddress_field_enum
+{
+    HWND parent;
+    HWND target;
+    ULONG index;
+    LONG field;
+};
+
+static BOOL CALLBACK ipaddress_field_enum_proc(HWND hwnd, LPARAM lparam)
+{
+    struct ipaddress_field_enum *data = (struct ipaddress_field_enum *)lparam;
+
+    if (GetAncestor(hwnd, GA_PARENT) != data->parent || !msaa_hwnd_is_class(hwnd, WC_EDITW))
+        return TRUE;
+
+    if (hwnd == data->target)
+    {
+        if (data->index < 4)
+            data->field = 3 - (LONG)data->index;
+        return FALSE;
+    }
+
+    data->index++;
+    return TRUE;
+}
+
+static BOOL uia_ipaddress_field_index(HWND hwnd, ULONG *field)
+{
+    struct ipaddress_field_enum data;
+    HWND parent;
+
+    if (!msaa_hwnd_is_class(hwnd, WC_EDITW))
+        return FALSE;
+
+    parent = GetAncestor(hwnd, GA_PARENT);
+    if (!msaa_hwnd_is_class(parent, WC_IPADDRESSW))
+        return FALSE;
+
+    data.parent = parent;
+    data.target = hwnd;
+    data.index = 0;
+    data.field = -1;
+    EnumChildWindows(parent, ipaddress_field_enum_proc, (LPARAM)&data);
+    if (data.field < 0)
+        return FALSE;
+
+    *field = data.field;
+    return TRUE;
+}
+#endif
+
 static HRESULT WINAPI base_hwnd_provider_GetPropertyValue(IRawElementProviderSimple *iface,
         PROPERTYID prop_id, VARIANT *ret_val)
 {
@@ -3340,6 +5707,38 @@ static HRESULT WINAPI base_hwnd_provider_GetPropertyValue(IRawElementProviderSim
         V_VT(ret_val) = VT_I4;
         V_I4(ret_val) = HandleToUlong(base_hwnd_prov->hwnd);
         break;
+
+    case UIA_AutomationIdPropertyId:
+    {
+        WCHAR automation_id[32];
+        LONG id;
+#ifdef __LIBERNT__
+        ULONG field;
+#endif
+
+#ifdef __LIBERNT__
+        if (uia_ipaddress_field_index(base_hwnd_prov->hwnd, &field))
+        {
+            swprintf(automation_id, ARRAY_SIZE(automation_id), L"Field%lu", field);
+            V_BSTR(ret_val) = SysAllocString(automation_id);
+        }
+        else
+#endif
+        {
+            id = (LONG)GetWindowLongPtrW(base_hwnd_prov->hwnd, GWLP_ID);
+            if (id)
+            {
+                wsprintfW(automation_id, L"%ld", id);
+                V_BSTR(ret_val) = SysAllocString(automation_id);
+            }
+            else
+                V_BSTR(ret_val) = SysAllocString(L"");
+        }
+        if (!V_BSTR(ret_val))
+            return E_OUTOFMEMORY;
+        V_VT(ret_val) = VT_BSTR;
+        break;
+    }
 
     case UIA_ProcessIdPropertyId:
     {
@@ -3751,8 +6150,10 @@ HRESULT create_base_hwnd_provider(HWND hwnd, IRawElementProviderSimple **elprov)
  */
 struct nonclient_provider {
     IRawElementProviderSimple IRawElementProviderSimple_iface;
+    IRawElementProviderFragment IRawElementProviderFragment_iface;
     IWindowProvider IWindowProvider_iface;
     ITransformProvider ITransformProvider_iface;
+    IScrollProvider IScrollProvider_iface;
     LONG refcount;
 
     HWND hwnd;
@@ -3770,10 +6171,14 @@ static HRESULT WINAPI nonclient_provider_QueryInterface(IRawElementProviderSimpl
     *ppv = NULL;
     if (IsEqualIID(riid, &IID_IRawElementProviderSimple) || IsEqualIID(riid, &IID_IUnknown))
         *ppv = iface;
+    else if (IsEqualIID(riid, &IID_IRawElementProviderFragment))
+        *ppv = &provider->IRawElementProviderFragment_iface;
     else if (IsEqualIID(riid, &IID_IWindowProvider))
         *ppv = &provider->IWindowProvider_iface;
     else if (IsEqualIID(riid, &IID_ITransformProvider))
         *ppv = &provider->ITransformProvider_iface;
+    else if (IsEqualIID(riid, &IID_IScrollProvider))
+        *ppv = &provider->IScrollProvider_iface;
     else
         return E_NOINTERFACE;
 
@@ -4121,6 +6526,436 @@ static ITransformProviderVtbl nonclient_transform_vtbl =
     nonclient_transform_get_CanRotate,
 };
 
+#ifdef __LIBERNT__
+static BOOL nonclient_class_is_scrollable_text_control(HWND hwnd)
+{
+    WCHAR class_name[64];
+
+    if (!RealGetWindowClassW(hwnd, class_name, ARRAY_SIZE(class_name)))
+        return FALSE;
+    if (!lstrcmpiW(class_name, L"Edit"))
+        return TRUE;
+    if (!lstrcmpiW(class_name, L"RICHEDIT") || !lstrcmpiW(class_name, L"RichEdit20A") ||
+            !lstrcmpiW(class_name, L"RichEdit20W"))
+        return TRUE;
+    return FALSE;
+}
+
+static BOOL nonclient_has_scrollable_style(HWND hwnd)
+{
+    DWORD style = GetWindowLongW(hwnd, GWL_STYLE);
+
+    if (nonclient_class_is_scrollable_text_control(hwnd))
+        return !!(style & ES_MULTILINE);
+    return !!(style & (WS_HSCROLL | WS_VSCROLL));
+}
+
+static BOOL nonclient_scroll_scrollable(HWND hwnd, int bar)
+{
+    LONG object_id = bar == SB_VERT ? OBJID_VSCROLL : OBJID_HSCROLL;
+    SCROLLBARINFO bar_info = { sizeof(bar_info) };
+    SCROLLINFO info = { sizeof(info) };
+    DWORD style;
+
+    if (!IsWindow(hwnd))
+        return FALSE;
+    style = GetWindowLongW(hwnd, GWL_STYLE);
+    if ((bar == SB_VERT && !(style & WS_VSCROLL)) || (bar == SB_HORZ && !(style & WS_HSCROLL)))
+        return FALSE;
+    if (!IsWindowEnabled(hwnd))
+        return FALSE;
+    if (!GetScrollBarInfo(hwnd, object_id, &bar_info) ||
+            (bar_info.rgstate[0] & STATE_SYSTEM_UNAVAILABLE))
+        return FALSE;
+
+    info.fMask = SIF_ALL;
+    if (!GetScrollInfo(hwnd, bar, &info))
+        return FALSE;
+    return info.nMax != info.nMin && info.nPage != (UINT)(info.nMax - info.nMin + 1);
+}
+
+static HRESULT nonclient_scroll_get_percent(HWND hwnd, int bar, double *out)
+{
+    SCROLLINFO info = { sizeof(info) };
+    int delta;
+
+    *out = 0.0;
+    if (!nonclient_scroll_scrollable(hwnd, bar))
+        return S_OK;
+
+    info.fMask = SIF_ALL;
+    if (!GetScrollInfo(hwnd, bar, &info) || info.nMax == info.nMin ||
+            info.nPage == (UINT)(info.nMax - info.nMin + 1))
+        return S_OK;
+
+    delta = info.nPage > 0 ? (int)info.nPage - 1 : 0;
+    if (nonclient_class_is_scrollable_text_control(hwnd))
+    {
+        WCHAR class_name[64];
+
+        if (RealGetWindowClassW(hwnd, class_name, ARRAY_SIZE(class_name)) &&
+                (!lstrcmpiW(class_name, L"RICHEDIT") || !lstrcmpiW(class_name, L"RichEdit20A") ||
+                !lstrcmpiW(class_name, L"RichEdit20W")))
+            delta = info.nPage > 0 ? (int)info.nPage : 0;
+    }
+
+    if ((info.nMax - delta) == info.nMin)
+        return S_OK;
+    *out = 100.0 * (info.nPos - info.nMin) / ((info.nMax - delta) - info.nMin);
+    return S_OK;
+}
+
+static HRESULT nonclient_scroll_get_view_size(HWND hwnd, int bar, double *out)
+{
+    SCROLLINFO info = { sizeof(info) };
+    UINT page;
+
+    *out = 100.0;
+    if (!nonclient_scroll_scrollable(hwnd, bar))
+        return S_OK;
+
+    info.fMask = SIF_RANGE | SIF_PAGE;
+    if (!GetScrollInfo(hwnd, bar, &info) || info.nMax == info.nMin)
+        return S_OK;
+    page = info.nPage ? info.nPage : 1;
+    *out = 100.0 * page / (info.nMax + 1 - info.nMin);
+    return S_OK;
+}
+
+static struct nonclient_provider *impl_from_IScrollProvider(IScrollProvider *iface)
+{
+    return CONTAINING_RECORD(iface, struct nonclient_provider, IScrollProvider_iface);
+}
+
+static HRESULT WINAPI nonclient_scroll_QueryInterface(IScrollProvider *iface, REFIID iid, void **out)
+{
+    struct nonclient_provider *provider = impl_from_IScrollProvider(iface);
+
+    return nonclient_provider_QueryInterface(&provider->IRawElementProviderSimple_iface, iid, out);
+}
+
+static ULONG WINAPI nonclient_scroll_AddRef(IScrollProvider *iface)
+{
+    struct nonclient_provider *provider = impl_from_IScrollProvider(iface);
+
+    return nonclient_provider_AddRef(&provider->IRawElementProviderSimple_iface);
+}
+
+static ULONG WINAPI nonclient_scroll_Release(IScrollProvider *iface)
+{
+    struct nonclient_provider *provider = impl_from_IScrollProvider(iface);
+
+    return nonclient_provider_Release(&provider->IRawElementProviderSimple_iface);
+}
+
+static HRESULT nonclient_scroll_message(HWND hwnd, int bar, int action, int pos, BOOL *changed)
+{
+    LRESULT result;
+    HRESULT hr;
+
+    *changed = FALSE;
+    hr = uia_send_message_timeout(hwnd, bar == SB_VERT ? WM_VSCROLL : WM_HSCROLL,
+            MAKELONG(action, pos), 0, UIA_DEFAULT_MSG_TIMEOUT, &result);
+    if (FAILED(hr))
+        return hr;
+    *changed = result == 0;
+    return S_OK;
+}
+
+static BOOL nonclient_scroll_amount(HWND hwnd, enum ScrollAmount amount, int bar, BOOL *changed)
+{
+    int action;
+
+    if (amount == ScrollAmount_NoAmount)
+    {
+        *changed = TRUE;
+        return TRUE;
+    }
+    if (!nonclient_scroll_scrollable(hwnd, bar))
+        return FALSE;
+
+    if (bar == SB_HORZ)
+    {
+        switch (amount)
+        {
+        case ScrollAmount_SmallDecrement: action = SB_LINELEFT; break;
+        case ScrollAmount_LargeDecrement: action = SB_PAGELEFT; break;
+        case ScrollAmount_SmallIncrement: action = SB_LINERIGHT; break;
+        case ScrollAmount_LargeIncrement: action = SB_PAGERIGHT; break;
+        default: return FALSE;
+        }
+    }
+    else
+    {
+        switch (amount)
+        {
+        case ScrollAmount_SmallDecrement: action = SB_LINEUP; break;
+        case ScrollAmount_LargeDecrement: action = SB_PAGEUP; break;
+        case ScrollAmount_SmallIncrement: action = SB_LINEDOWN; break;
+        case ScrollAmount_LargeIncrement: action = SB_PAGEDOWN; break;
+        default: return FALSE;
+        }
+    }
+
+    if (FAILED(nonclient_scroll_message(hwnd, bar, action, 0, changed)))
+        return FALSE;
+    return TRUE;
+}
+
+static HRESULT WINAPI nonclient_scroll_Scroll(IScrollProvider *iface,
+        enum ScrollAmount horizontal_amount, enum ScrollAmount vertical_amount)
+{
+    struct nonclient_provider *provider = impl_from_IScrollProvider(iface);
+    BOOL horizontal_changed = FALSE, vertical_changed = FALSE;
+    BOOL horizontal_ok, vertical_ok;
+
+    if (!IsWindow(provider->hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    horizontal_ok = nonclient_scroll_amount(provider->hwnd, horizontal_amount, SB_HORZ, &horizontal_changed);
+    vertical_ok = nonclient_scroll_amount(provider->hwnd, vertical_amount, SB_VERT, &vertical_changed);
+    return horizontal_ok && vertical_ok ? S_OK : UIA_E_INVALIDOPERATION;
+}
+
+static BOOL nonclient_scroll_set_percent_one(HWND hwnd, double percent, int bar)
+{
+    SCROLLINFO info = { sizeof(info) };
+    int delta, position;
+
+    if (percent == -1.0)
+        return TRUE;
+    if (!nonclient_scroll_scrollable(hwnd, bar))
+        return FALSE;
+    if (percent < 0.0 || percent > 100.0)
+        return FALSE;
+
+    info.fMask = SIF_ALL;
+    if (!GetScrollInfo(hwnd, bar, &info) || info.nMax == info.nMin ||
+            info.nPage == (UINT)(info.nMax - info.nMin + 1))
+        return FALSE;
+
+    delta = info.nPage > 0 ? (int)info.nPage - 1 : 0;
+    position = (int)((((info.nMax - delta) - info.nMin) * percent) / 100.0 + info.nMin + 0.5);
+    if (position == info.nPos)
+        return TRUE;
+
+    {
+        BOOL changed;
+        if (FAILED(nonclient_scroll_message(hwnd, bar, SB_THUMBPOSITION, position, &changed)))
+            return FALSE;
+        return changed;
+    }
+}
+
+static HRESULT WINAPI nonclient_scroll_SetScrollPercent(IScrollProvider *iface,
+        double horizontal_percent, double vertical_percent)
+{
+    struct nonclient_provider *provider = impl_from_IScrollProvider(iface);
+    BOOL horizontal_ok, vertical_ok;
+
+    if (!IsWindow(provider->hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    if ((horizontal_percent != -1.0 && (horizontal_percent < 0.0 || horizontal_percent > 100.0)) ||
+            (vertical_percent != -1.0 && (vertical_percent < 0.0 || vertical_percent > 100.0)))
+        return E_INVALIDARG;
+
+    horizontal_ok = nonclient_scroll_set_percent_one(provider->hwnd, horizontal_percent, SB_HORZ);
+    vertical_ok = nonclient_scroll_set_percent_one(provider->hwnd, vertical_percent, SB_VERT);
+    return horizontal_ok && vertical_ok ? S_OK : UIA_E_INVALIDOPERATION;
+}
+
+static HRESULT WINAPI nonclient_scroll_get_HorizontalScrollPercent(IScrollProvider *iface, double *out)
+{
+    struct nonclient_provider *provider = impl_from_IScrollProvider(iface);
+
+    if (!out)
+        return E_POINTER;
+    if (!IsWindow(provider->hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    return nonclient_scroll_get_percent(provider->hwnd, SB_HORZ, out);
+}
+
+static HRESULT WINAPI nonclient_scroll_get_VerticalScrollPercent(IScrollProvider *iface, double *out)
+{
+    struct nonclient_provider *provider = impl_from_IScrollProvider(iface);
+
+    if (!out)
+        return E_POINTER;
+    if (!IsWindow(provider->hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    return nonclient_scroll_get_percent(provider->hwnd, SB_VERT, out);
+}
+
+static HRESULT WINAPI nonclient_scroll_get_HorizontalViewSize(IScrollProvider *iface, double *out)
+{
+    struct nonclient_provider *provider = impl_from_IScrollProvider(iface);
+
+    if (!out)
+        return E_POINTER;
+    if (!IsWindow(provider->hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    return nonclient_scroll_get_view_size(provider->hwnd, SB_HORZ, out);
+}
+
+static HRESULT WINAPI nonclient_scroll_get_VerticalViewSize(IScrollProvider *iface, double *out)
+{
+    struct nonclient_provider *provider = impl_from_IScrollProvider(iface);
+
+    if (!out)
+        return E_POINTER;
+    if (!IsWindow(provider->hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    return nonclient_scroll_get_view_size(provider->hwnd, SB_VERT, out);
+}
+
+static HRESULT WINAPI nonclient_scroll_get_HorizontallyScrollable(IScrollProvider *iface, BOOL *out)
+{
+    struct nonclient_provider *provider = impl_from_IScrollProvider(iface);
+
+    if (!out)
+        return E_POINTER;
+    if (!IsWindow(provider->hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    *out = nonclient_scroll_scrollable(provider->hwnd, SB_HORZ);
+    return S_OK;
+}
+
+static HRESULT WINAPI nonclient_scroll_get_VerticallyScrollable(IScrollProvider *iface, BOOL *out)
+{
+    struct nonclient_provider *provider = impl_from_IScrollProvider(iface);
+
+    if (!out)
+        return E_POINTER;
+    if (!IsWindow(provider->hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    *out = nonclient_scroll_scrollable(provider->hwnd, SB_VERT);
+    return S_OK;
+}
+
+static const IScrollProviderVtbl nonclient_scroll_vtbl =
+{
+    nonclient_scroll_QueryInterface,
+    nonclient_scroll_AddRef,
+    nonclient_scroll_Release,
+    nonclient_scroll_Scroll,
+    nonclient_scroll_SetScrollPercent,
+    nonclient_scroll_get_HorizontalScrollPercent,
+    nonclient_scroll_get_VerticalScrollPercent,
+    nonclient_scroll_get_HorizontalViewSize,
+    nonclient_scroll_get_VerticalViewSize,
+    nonclient_scroll_get_HorizontallyScrollable,
+    nonclient_scroll_get_VerticallyScrollable,
+};
+#endif
+
+static inline struct nonclient_provider *impl_from_nonclient_fragment(IRawElementProviderFragment *iface)
+{
+    return CONTAINING_RECORD(iface, struct nonclient_provider, IRawElementProviderFragment_iface);
+}
+
+static HRESULT WINAPI nonclient_fragment_QueryInterface(IRawElementProviderFragment *iface,
+        REFIID riid, void **ppv)
+{
+    struct nonclient_provider *provider = impl_from_nonclient_fragment(iface);
+
+    return nonclient_provider_QueryInterface(&provider->IRawElementProviderSimple_iface, riid, ppv);
+}
+
+static ULONG WINAPI nonclient_fragment_AddRef(IRawElementProviderFragment *iface)
+{
+    struct nonclient_provider *provider = impl_from_nonclient_fragment(iface);
+
+    return nonclient_provider_AddRef(&provider->IRawElementProviderSimple_iface);
+}
+
+static ULONG WINAPI nonclient_fragment_Release(IRawElementProviderFragment *iface)
+{
+    struct nonclient_provider *provider = impl_from_nonclient_fragment(iface);
+
+    return nonclient_provider_Release(&provider->IRawElementProviderSimple_iface);
+}
+
+static HRESULT WINAPI nonclient_fragment_Navigate(IRawElementProviderFragment *iface,
+        enum NavigateDirection direction, IRawElementProviderFragment **ret_val)
+{
+    struct nonclient_provider *provider = impl_from_nonclient_fragment(iface);
+    struct nonclient_element_ref ref;
+    LONG object_id;
+    int start, step;
+
+    TRACE("%p, %d, %p\n", iface, direction, ret_val);
+
+    *ret_val = NULL;
+    if (!IsWindow(provider->hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+
+    switch (direction)
+    {
+    case NavigateDirection_FirstChild:
+    case NavigateDirection_LastChild:
+        step = direction == NavigateDirection_FirstChild ? 1 : -1;
+        start = direction == NavigateDirection_FirstChild ? 0 : ARRAY_SIZE(nonclient_root_order) - 1;
+        if (!nonclient_root_child(provider->hwnd, start, step, &object_id))
+            return S_OK;
+        ref.object_id = object_id;
+        ref.child_id = CHILDID_SELF;
+        return nonclient_provider_from_ref(provider->hwnd, &ref, ret_val);
+
+    case NavigateDirection_Parent:
+    case NavigateDirection_NextSibling:
+    case NavigateDirection_PreviousSibling:
+        return S_OK;
+
+    default:
+        return E_INVALIDARG;
+    }
+}
+
+static HRESULT WINAPI nonclient_fragment_GetRuntimeId(IRawElementProviderFragment *iface,
+        SAFEARRAY **ret_val)
+{
+    *ret_val = NULL;
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI nonclient_fragment_get_BoundingRectangle(IRawElementProviderFragment *iface,
+        struct UiaRect *ret_val)
+{
+    memset(ret_val, 0, sizeof(*ret_val));
+    return S_OK;
+}
+
+static HRESULT WINAPI nonclient_fragment_GetEmbeddedFragmentRoots(IRawElementProviderFragment *iface,
+        SAFEARRAY **ret_val)
+{
+    *ret_val = NULL;
+    return S_OK;
+}
+
+static HRESULT WINAPI nonclient_fragment_SetFocus(IRawElementProviderFragment *iface)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI nonclient_fragment_get_FragmentRoot(IRawElementProviderFragment *iface,
+        IRawElementProviderFragmentRoot **ret_val)
+{
+    *ret_val = NULL;
+    return S_OK;
+}
+
+static const IRawElementProviderFragmentVtbl nonclient_fragment_vtbl =
+{
+    nonclient_fragment_QueryInterface,
+    nonclient_fragment_AddRef,
+    nonclient_fragment_Release,
+    nonclient_fragment_Navigate,
+    nonclient_fragment_GetRuntimeId,
+    nonclient_fragment_get_BoundingRectangle,
+    nonclient_fragment_GetEmbeddedFragmentRoots,
+    nonclient_fragment_SetFocus,
+    nonclient_fragment_get_FragmentRoot,
+};
+
 static HRESULT WINAPI nonclient_provider_GetPatternProvider(IRawElementProviderSimple *iface,
         PATTERNID pattern_id, IUnknown **ret_val)
 {
@@ -4130,7 +6965,8 @@ static HRESULT WINAPI nonclient_provider_GetPatternProvider(IRawElementProviderS
     TRACE("%p, %d, %p\n", iface, pattern_id, ret_val);
 
     *ret_val = NULL;
-    if (pattern_id != UIA_WindowPatternId && pattern_id != UIA_TransformPatternId)
+    if (pattern_id != UIA_WindowPatternId && pattern_id != UIA_TransformPatternId &&
+            pattern_id != UIA_ScrollPatternId)
         return S_OK;
     if (!IsWindow(provider->hwnd))
         return UIA_E_ELEMENTNOTAVAILABLE;
@@ -4140,6 +6976,8 @@ static HRESULT WINAPI nonclient_provider_GetPatternProvider(IRawElementProviderS
         *ret_val = (IUnknown *)&provider->IWindowProvider_iface;
     else if (pattern_id == UIA_TransformPatternId && ((style & WS_CAPTION) == WS_CAPTION || (style & WS_THICKFRAME)))
         *ret_val = (IUnknown *)&provider->ITransformProvider_iface;
+    else if (pattern_id == UIA_ScrollPatternId && nonclient_has_scrollable_style(provider->hwnd))
+        *ret_val = (IUnknown *)&provider->IScrollProvider_iface;
     if (*ret_val)
         IUnknown_AddRef(*ret_val);
     return S_OK;
@@ -4205,8 +7043,10 @@ HRESULT create_nonclient_provider(HWND hwnd, IRawElementProviderSimple **elprov)
         return E_OUTOFMEMORY;
 
     nc_prov->IRawElementProviderSimple_iface.lpVtbl = &nonclient_provider_vtbl;
+    nc_prov->IRawElementProviderFragment_iface.lpVtbl = &nonclient_fragment_vtbl;
     nc_prov->IWindowProvider_iface.lpVtbl = &nonclient_window_vtbl;
     nc_prov->ITransformProvider_iface.lpVtbl = &nonclient_transform_vtbl;
+    nc_prov->IScrollProvider_iface.lpVtbl = &nonclient_scroll_vtbl;
     nc_prov->refcount = 1;
     nc_prov->hwnd = hwnd;
     *elprov = &nc_prov->IRawElementProviderSimple_iface;

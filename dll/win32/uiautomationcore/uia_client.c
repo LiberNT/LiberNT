@@ -2303,6 +2303,53 @@ HRESULT uia_get_range_value_property(IRangeValueProvider *provider, PROPERTYID i
     return hr;
 }
 
+HRESULT uia_get_scroll_property(IScrollProvider *provider, PROPERTYID id, VARIANT *out)
+{
+    HRESULT (WINAPI *get_double)(IScrollProvider *, double *);
+    HRESULT (WINAPI *get_bool)(IScrollProvider *, BOOL *);
+    double double_value = 0.0;
+    BOOL bool_value = FALSE;
+    HRESULT hr;
+
+    switch (id)
+    {
+    case UIA_ScrollHorizontalScrollPercentPropertyId:
+        get_double = provider->lpVtbl->get_HorizontalScrollPercent;
+        break;
+    case UIA_ScrollVerticalScrollPercentPropertyId:
+        get_double = provider->lpVtbl->get_VerticalScrollPercent;
+        break;
+    case UIA_ScrollHorizontalViewSizePropertyId:
+        get_double = provider->lpVtbl->get_HorizontalViewSize;
+        break;
+    case UIA_ScrollVerticalViewSizePropertyId:
+        get_double = provider->lpVtbl->get_VerticalViewSize;
+        break;
+    case UIA_ScrollHorizontallyScrollablePropertyId:
+        get_bool = provider->lpVtbl->get_HorizontallyScrollable;
+        hr = get_bool(provider, &bool_value);
+        if (SUCCEEDED(hr))
+            variant_init_bool(out, bool_value);
+        return hr;
+    case UIA_ScrollVerticallyScrollablePropertyId:
+        get_bool = provider->lpVtbl->get_VerticallyScrollable;
+        hr = get_bool(provider, &bool_value);
+        if (SUCCEEDED(hr))
+            variant_init_bool(out, bool_value);
+        return hr;
+    default:
+        return E_INVALIDARG;
+    }
+
+    hr = get_double(provider, &double_value);
+    if (SUCCEEDED(hr))
+    {
+        V_VT(out) = VT_R8;
+        V_R8(out) = double_value;
+    }
+    return hr;
+}
+
 HRESULT uia_get_grid_item_property(IGridItemProvider *provider, PROPERTYID id, BOOL nested,
         BOOL refuse_hwnd_providers, VARIANT *out)
 {
@@ -2876,6 +2923,8 @@ static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
         hr = uia_get_transform_property((ITransformProvider *)pattern_prov, prop_info->prop_id, ret_val);
     else if (prop_info->pattern_id == UIA_RangeValuePatternId)
         hr = uia_get_range_value_property((IRangeValueProvider *)pattern_prov, prop_info->prop_id, ret_val);
+    else if (prop_info->pattern_id == UIA_ScrollPatternId)
+        hr = uia_get_scroll_property((IScrollProvider *)pattern_prov, prop_info->prop_id, ret_val);
     else if (prop_info->pattern_id == UIA_GridPatternId)
     {
         int count = 0;
