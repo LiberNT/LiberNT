@@ -279,10 +279,11 @@ static VOID Optional(VOID)
     INT Error = NO_ERROR;
     QOS Quality;
 
-    HOST_CHECK(WSPGetQOSByName(Socket, &Template, &Quality, &Error) && Sim.HelperIoctls == 1);
     Sim.HelperResult = WSAEOPNOTSUPP;
-    HOST_CHECK(!WSPGetQOSByName(Socket, &Template, &Quality, &Error) && Error == WSAEOPNOTSUPP);
+    HOST_CHECK(WSPGetQOSByName(Socket, &Template, &Quality, &Error) && !Sim.HelperIoctls);
+    HOST_CHECK(Quality.SendingFlowspec.ServiceType == SERVICETYPE_BESTEFFORT);
     Sim.HelperResult = NO_ERROR;
+    HOST_CHECK(!WSPGetQOSByName(Socket, &Template, NULL, &Error) && Error == WSAEFAULT);
     HOST_CHECK(!WSPGetQOSByName(0x4444, &Template, &Quality, &Error) && Error == WSAENOTSOCK);
 
     HOST_CHECK(WSPJoinLeaf(Socket, (SOCKADDR *)&Name, sizeof(Name), NULL, NULL, NULL, NULL, JL_BOTH, &Error) == INVALID_SOCKET);

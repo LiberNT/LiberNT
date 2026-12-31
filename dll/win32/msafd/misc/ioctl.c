@@ -327,6 +327,20 @@ GetAddressList(
     return Error;
 }
 
+/* No traffic control stands behind a socket, so its flows are not specified */
+static INT
+GetQuality(
+    _Inout_ PIOCTL_REQUEST Request)
+{
+    static const FLOWSPEC Flow = { QOS_NOT_SPECIFIED, QOS_NOT_SPECIFIED, QOS_NOT_SPECIFIED, QOS_NOT_SPECIFIED, QOS_NOT_SPECIFIED,
+                                   SERVICETYPE_BESTEFFORT, QOS_NOT_SPECIFIED, QOS_NOT_SPECIFIED };
+    QOS Quality = { Flow, Flow };
+    INT Error = ReturnAnswer(Request, &Quality, sizeof(Quality));
+
+    Request->Returned = sizeof(Quality);
+    return Error;
+}
+
 static INT
 PassToHelper(
     _In_ PSOCKET_INFORMATION Socket,
@@ -368,6 +382,8 @@ Control(
             return WaitForAddressChange(Call, Socket, Request);
         case SIO_ADDRESS_LIST_QUERY:
             return GetAddressList(Call, Socket, Request);
+        case SIO_GET_QOS:
+            return GetQuality(Request);
         case SIO_TCP_INITIAL_RTO:
             if (Socket->SharedData->SocketType == SOCK_STREAM && Socket->SharedData->State != SocketOpen &&
                 MsafdDriverConnected(Call, Socket))
