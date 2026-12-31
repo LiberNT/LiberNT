@@ -327,6 +327,10 @@ NativeFetch(JSContext *Context, JSValueConst This, int Count, JSValueConst *Argu
         return JS_NewString(Context, strcmp(Url + 33, "throw") == 0 ? "missing_name();" : "ran.push(ran.length + 1);");
     if (strcmp(Url, "https://portal.example/js/broken.js") == 0)
         return JS_NewString(Context, "import 'nowhere';");
+    if (strncmp(Url, "https://cdn.example/scoped/", 27) == 0)
+        return JS_NewString(Context, "import a from 'a'; import b from 'b/two.js'; export default a + ' ' + b;");
+    if (strncmp(Url, "https://cdn.example/", 20) == 0)
+        return JS_NewString(Context, "export default import.meta.url.slice(19); export const find = name => import.meta.resolve(name);");
     return JS_NULL;
 }
 
@@ -1984,6 +1988,120 @@ TestTagProperties(const char *Library, size_t LibraryLength, const char *Bootstr
 }
 
 static void
+TestImportMaps(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char Page[] =
+        "<!DOCTYPE html><html><head><base href='https://portal.example/dir/'><script type='importmap'>{ \"imports\": {"
+        "\"a\": \"https://cdn.example/a.js\", \"b/\": \"https://cdn.example/b/\", \"b/special\": \"https://cdn.example/s.js\","
+        "\"./local.js\": \"//cdn.example/local.js\", \"https://old.example/x.js\": \"https://cdn.example/new.js\","
+        "\"none\": null, \"wrong/\": \"https://cdn.example/wrong\", \"plain\": \"plain.js\", \"\": \"/empty.js\" },"
+        "\"scopes\": { \"https://cdn.example/scoped/\": { \"a\": \"https://cdn.example/a2.js\" },"
+        "\"https://cdn.example/scoped/deep/\": { \"a\": \"https://cdn.example/a3.js\" }, \"https://cdn.example/scoped/one.js\": { \"b/\": \"https://cdn.example/b1/\" } } }"
+        "</script><script type='module'>import a from 'a'; window.first = a;</script></head>"
+        "<body><script type='importmap'>{ \"imports\": { \"a\": \"https://cdn.example/late.js\", \"c\": \"https://cdn.example/c.js\" } }</script></body></html>";
+    static const struct { const char *Name, *Expected; } Cases[] = {
+        { "a", "/a.js" },
+        { "c", "/c.js" },
+        { "b/one.js", "/b/one.js" },
+        { "b/special", "/s.js" },
+        { "/dir/local.js", "/local.js" },
+        { "https://portal.example/dir/x/../local.js", "/local.js" },
+        { "https://old.example/x.js", "/new.js" },
+        { "https://cdn.example/direct.js", "/direct.js" },
+        { "https://cdn.example/scoped/one.js", "/a2.js /b1/two.js" },
+        { "https://cdn.example/scoped/two.js", "/a2.js /b/two.js" },
+        { "https://cdn.example/scoped/deep/one.js", "/a3.js /b/two.js" },
+        { "b/../../up.js", "TypeError" },
+        { "none", "TypeError" },
+        { "wrong/a", "TypeError" },
+        { "plain", "TypeError" },
+        { "b", "TypeError" },
+        { "", "TypeError" },
+    };
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char Code[512], *Value;
+    size_t Index;
+
+    LoadPage(Runtime, Context, Page, "https://portal.example/start", true);
+    CHECK(Reports == 0, "%d script errors on the import map page", Reports);
+    Value = Query(Context, "String(window.first)");
+    CHECK(strcmp(Value, "/a.js") == 0, "a module of the page imported %s", Value);
+    free(Value);
+    for (Index = 0; Index < sizeof(Cases) / sizeof(Cases[0]); Index++)
+    {
+        snprintf(Code, sizeof(Code), "var out = ''; import('%s').then(m => out = m.default, e => out = e.name);", Cases[Index].Name);
+        Run(Context, Code);
+        Drain(Runtime);
+        Value = Query(Context, "out");
+        CHECK(strcmp(Value, Cases[Index].Expected) == 0, "'%s' was imported as %s", Cases[Index].Name, Value);
+        free(Value);
+    }
+    Run(Context, "var out = ''; import('a').then(m => { out = m.find('c') + ' ' + m.find('./n.js'); try { m.find('bare'); } catch (e) { out += ' ' + e.name; } });");
+    Drain(Runtime);
+    Value = Query(Context, "out");
+    CHECK(strcmp(Value, "https://cdn.example/c.js https://cdn.example/n.js TypeError") == 0, "import.meta.resolve gave %s", Value);
+    free(Value);
+    Value = Query(Context, "['classic', 'module', 'importmap', 'other'].map(t => HTMLScriptElement.supports(t)).join()");
+    CHECK(strcmp(Value, "true,true,true,false") == 0, "supported script types: %s", Value);
+    free(Value);
+    Run(Context, "var add = text => { const s = document.createElement('script'); s.type = 'importmap'; s.textContent = text; document.head.appendChild(s); };"
+                 "add('{\"imports\":{\"d\":\"https://cdn.example/d.js\"}}'); import('d').then(m => out = m.default, e => out = e.name);");
+    Drain(Runtime);
+    Value = Query(Context, "out");
+    CHECK(strcmp(Value, "/d.js") == 0, "an inserted import map gave %s", Value);
+    free(Value);
+    CHECK(Reports == 0, "%d errors before the broken import map", Reports);
+    Run(Context, "add('{ broken');");
+    CHECK(Reports == 1, "%d errors were reported for a broken import map", Reports);
+    Close(Runtime, Context);
+}
+
+static void
+TestDataScripts(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char Page[] =
+        "<html><head><script>var seen = [], add = src => { const s = document.createElement('script'); s.onload = () => seen.push('load');"
+        "s.onerror = () => seen.push('error'); s.src = src; document.head.appendChild(s); };</script>"
+        "<script src=\"data:text/javascript,seen.push('plain%20%C3%A9')\"></script>"
+        "<script src='data:application/x-javascript; charset=utf-8;base64,c2Vlbi5wdXNoKCJiNjQgw6kiKQ=='></script>"
+        "<script src='data:text/javascript;base64,c2Vlbi5wdXNoKCJjdXQiKQ'></script>"
+        "<script src='data:text/javascript;charset=iso-8859-1,seen.push(\"%E9\")'></script>"
+        "<script src='data:,seen.push(\"bare%23\")%3B#seen.push(1)'></script>"
+        "<script src='data:text/javascript;base64,!'></script>"
+        "<script type=module>import v from \"data:text/javascript,export default 'module'\"; seen.push(v);</script>"
+        "<script defer src='data:text/javascript,seen.push(\"defer\")'></script></head><body><script>seen.push('body')</script></body></html>";
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char *Value;
+
+    LoadPage(Runtime, Context, Page, "http://test/", true);
+    Value = Query(Context, "seen.join('|')");
+    CHECK(strcmp(Value, "plain \xc3\xa9|b64 \xc3\xa9|cut|\xc3\xa9|bare#|body|module|defer") == 0, "scripts with data addresses ran as: %s", Value);
+    free(Value);
+    CHECK(Reports == 1, "%d errors were reported for one broken address", Reports);
+    Run(Context, "seen = []; add(\"data:text/javascript,seen.push('late')\"); seen.push('after');");
+    FireTimers(Runtime, Context);
+    FireTimers(Runtime, Context);
+    Value = Query(Context, "seen.join('|')");
+    CHECK(strcmp(Value, "after|late|load") == 0, "an inserted script with a data address ran as: %s", Value);
+    free(Value);
+    Run(Context, "seen = []; add('data:text/javascript;base64,!');");
+    FireTimers(Runtime, Context);
+    FireTimers(Runtime, Context);
+    Value = Query(Context, "seen.join('|')");
+    CHECK(strcmp(Value, "error") == 0, "a broken data address gave: %s", Value);
+    free(Value);
+    Run(Context, "seen = []; (async () => { const r = await fetch('data:image/x;base64,AP8='); seen.push(r.status, r.headers.get('content-type'), new Uint8Array(await r.arrayBuffer()));"
+                 "seen.push(await (await fetch('data:,a%20%C3%A9')).text()); seen.push((await fetch('data:x').catch(e => e)).name); })();");
+    Drain(Runtime);
+    Value = Query(Context, "seen.join('|')");
+    CHECK(strcmp(Value, "200|image/x|0,255|a \xc3\xa9|TypeError") == 0, "fetch of data addresses gave: %s", Value);
+    free(Value);
+    Close(Runtime, Context);
+}
+
+static void
 TestScriptEvents(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
     static const char Page[] =
@@ -2043,6 +2161,11 @@ TestInterfaceNames(const char *Library, size_t LibraryLength, const char *Bootst
         { "CDATASection.prototype instanceof Text && ProcessingInstruction.prototype instanceof CharacterData", "true" },
         { "p.getAttributeNode('class') instanceof Attr && p.attributes instanceof NamedNodeMap", "true" },
         { "p.classList instanceof DOMTokenList && document.doctype instanceof DocumentType", "true" },
+        { "(() => { const seen = [], see = e => { seen.push(e.type, e.message, e.error.name); e.preventDefault(); }; addEventListener('error', see);"
+          " reportError(new RangeError('far')); removeEventListener('error', see); return seen.join(); })()", "error,far,RangeError" },
+        { "p.dataset instanceof DOMStringMap && (p.dataset.oneTwo = 3, p.getAttribute('data-one-two'))", "3" },
+        { "(() => { 'use strict'; const seen = [], A = class extends HTMLElement { attributeChangedCallback(n) { seen.push(n); } }; A.observedAttributes = ['a'];"
+          " customElements.define('own-a', A); const e = document.createElement('own-a'); e.setAttribute('a', 1); e.setAttribute('b', 1); return seen.join(); })()", "a" },
         { "p.style instanceof CSSStyleDeclaration && document.createRange() instanceof Range", "true" },
         { "sheet instanceof CSSStyleSheet && sheet instanceof StyleSheet && sheet.cssRules[0] instanceof CSSRule", "true" },
         { "document.body.children instanceof HTMLCollection && document.body instanceof HTMLCollection === false", "true" },
@@ -2518,6 +2641,8 @@ main(int argc, char **argv)
     TestStyleRules(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestComputedRules(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestInsertedScripts(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestImportMaps(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestDataScripts(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestScriptEvents(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestTagProperties(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestInterfaceNames(Library, LibraryLength, Bootstrap, BootstrapLength);

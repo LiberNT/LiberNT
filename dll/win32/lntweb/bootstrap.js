@@ -3458,6 +3458,7 @@
             expose("Attr", classOf(body.getAttributeNode("class")));
             expose("NamedNodeMap", classOf(body.attributes));
             expose("DOMTokenList", classOf(body.classList));
+            expose("DOMStringMap", classOf(body.dataset));
             expose("DocumentType", classOf(box.doctype));
             expose("Range", classOf(box.createRange()));
             expose("CSSStyleDeclaration", classOf(body.style));
@@ -3470,10 +3471,20 @@
             while (parentClass(Rule) !== Object)
                 Rule = parentClass(Rule);
             expose("CSSRule", Rule);
+            let Observed = g.HTMLElement;
+            while (Observed && !Object.hasOwn(Observed, "observedAttributes"))
+                Observed = Object.getPrototypeOf(Observed);
+            if (Observed)
+                Object.defineProperty(Observed, "observedAttributes", { configurable: true, writable: true, value: [] });
             const styleProto = Object.getPrototypeOf(box.querySelector("style"));
             for (const name of ["type", "media"])
                 Object.defineProperty(styleProto, name, { configurable: true, enumerable: true,
                     get() { return this.getAttribute(name) ?? ""; }, set(value) { this.setAttribute(name, String(value)); } });
+            define("reportError", error => {
+                const message = String(error?.message ?? error);
+                if (g.dispatchEvent(new g.ErrorEvent("error", { cancelable: true, message, error })))
+                    N.report("Uncaught " + error, error);
+            });
             define("CDATASection", unmakeable("CDATASection", g.Text));
             define("ProcessingInstruction", unmakeable("ProcessingInstruction", g.CharacterData));
             /* FIXME: the DOM library has one class for both kinds of list */
@@ -3590,6 +3601,8 @@
             installAnimations(define, PageException);
             installWalkers(define);
             installInterfaces(define);
+            Object.defineProperty(g.HTMLScriptElement, "supports", { configurable: true, writable: true, enumerable: true,
+                value: type => ["classic", "module", "importmap"].includes(String(type)) });
             installDocumentMembers(define);
             const parser = g.DOMParser.prototype, parseText = parser.parseFromString;
             Object.defineProperty(parser, "parseFromString", { configurable: true, writable: true, enumerable: true, value: ({ parseFromString(text, type) {
@@ -3836,6 +3849,30 @@
                 }
             };
             define("TextDecoder", PageDecoder);
+            dataAddress = address => {
+                const [, type, body] = /^data:([^,]*),([^#]*)/i.exec(address) || [];
+                if (body === undefined)
+                    return null;
+                const base64 = /;\s*base64\s*$/i.test(type), mime = type.replace(/;\s*base64\s*$/i, "").trim();
+                let bytes = encode(body);
+                if (body.includes("%")) {
+                    let length = 0;
+                    for (let i = 0; i < bytes.length; i++) {
+                        const code = bytes[i] === 37 ? /^[0-9a-f]{2}$/i.exec(String.fromCharCode(bytes[i + 1], bytes[i + 2])) : null;
+                        bytes[length++] = code ? parseInt(code[0], 16) : bytes[i];
+                        if (code)
+                            i += 2;
+                    }
+                    bytes = bytes.slice(0, length);
+                }
+                if (base64) {
+                    try { bytes = Uint8Array.from(g.atob(decodeBytes(bytes, "windows-1252")), c => c.charCodeAt(0)); }
+                    catch (e) { return null; }
+                }
+                const charset = /;\s*charset\s*=\s*"?([^\s;"]+)/i.exec(mime), label = charset ? charset[1].toLowerCase() : "";
+                return { bytes, type: !mime || mime[0] === ";" ? "text/plain" + (mime || ";charset=US-ASCII") : mime,
+                         text: () => new PageDecoder(Object.hasOwn(ENCODINGS, label) ? label : "utf-8").decode(bytes) };
+            };
             define("TextEncoder", class TextEncoder {
                 get encoding() { return "utf-8"; }
                 encode(text = "") { return encode(text); }
@@ -4196,6 +4233,12 @@
                 signal.throwIfAborted();
                 const data = body === null || typeof body === "string" ? body : bytesOf(body);
                 state.used = body !== null;
+                if (/^data:/i.test(request.url)) {
+                    const local = dataAddress(request.url);
+                    if (!local)
+                        throw new TypeError("Failed to fetch");
+                    return answerFor(request, { status: 200, headers: "HTTP/1.1 200 OK\r\nContent-Type: " + local.type }, local.bytes);
+                }
                 return new Promise((ok, fail) => {
                     const id = ++xhrSends;
                     let controller = null;
@@ -4307,15 +4350,60 @@
             };
             try { Object.defineProperty(document, "compatMode", { configurable: true, get: () => document.doctype ? "CSS1Compat" : "BackCompat" }); } catch (e) {}
         };
+        let dataAddress = null;
+        const scriptText = name => browserPage && /^data:/i.test(name) ? dataAddress(name)?.text() ?? null : N.fetch(name);
+        const moduleImports = new Map(), moduleScopes = new Map();
+        const moduleAddress = (name, base) => {
+            try { return /^\.{0,2}\//.test(name) ? new URL(name, base).href : new URL(name).href; } catch (e) { return null; }
+        };
+        const addImportMap = text => {
+            const isObject = value => typeof value === "object" && value !== null && !Array.isArray(value);
+            const map = JSON.parse(text), base = document.baseURI || pageUrl.href;
+            if (!isObject(map) || ![map.imports, map.scopes, ...Object.values(map.scopes ?? {})].every(value => value === undefined || isObject(value)))
+                throw new TypeError("an import map and its parts must be objects");
+            const add = (rules, entries) => {
+                for (const [key, value] of Object.entries(entries)) {
+                    const name = moduleAddress(key, base) ?? key, address = typeof value === "string" ? moduleAddress(value, base) : null;
+                    if (name && !rules.has(name))
+                        rules.set(name, address && (!key.endsWith("/") || address.endsWith("/")) ? address : null);
+                }
+            };
+            add(moduleImports, map.imports ?? {});
+            for (const [key, entries] of Object.entries(map.scopes ?? {})) {
+                let scope;
+                try { scope = new URL(key, base).href; } catch (e) { continue; }
+                if (!moduleScopes.has(scope))
+                    moduleScopes.set(scope, new Map());
+                add(moduleScopes.get(scope), entries);
+            }
+        };
+        const mappedModule = (rules, name, fail) => {
+            if (rules.has(name))
+                return rules.get(name) ?? fail();
+            const key = [...rules.keys()].filter(k => k.endsWith("/") && name.startsWith(k)).sort((a, b) => b.length - a.length)[0];
+            if (key === undefined)
+                return null;
+            const start = rules.get(key) ?? fail(), address = new URL(name.slice(key.length), start).href;
+            return address.startsWith(start) ? address : fail();
+        };
         g.__lntModuleName = (base, name) => {
             const from = /^[a-z][a-z0-9+.-]*:/i.test(base) && base !== pageUrl.href ? base : document.baseURI || pageUrl.href;
-            /* TODO: import maps, which give bare names an address */
-            if (!/^(\.{0,2}\/|[a-z][a-z0-9+.-]*:)/i.test(name))
-                throw new TypeError("Failed to resolve module specifier \"" + name + "\"");
-            return new URL(name, from).href;
+            const fail = () => { throw new TypeError("Failed to resolve module specifier \"" + name + "\""); };
+            const address = moduleAddress(name, from), wanted = address ?? name;
+            const scopes = [...moduleScopes.keys()].filter(k => k === from || k.endsWith("/") && from.startsWith(k)).sort((a, b) => b.length - a.length);
+            for (const rules of [...scopes.map(k => moduleScopes.get(k)), moduleImports]) {
+                const mapped = mappedModule(rules, wanted, fail);
+                if (mapped !== null)
+                    return mapped;
+            }
+            return address ?? fail();
+        };
+        g.__lntModuleMeta = (meta, name) => {
+            meta.url = name;
+            meta.resolve = specifier => g.__lntModuleName(name, String(specifier));
         };
         g.__lntModuleSource = name => {
-            const code = N.fetch(name);
+            const code = scriptText(name);
             if (code === null || code === undefined)
                 throw new TypeError("Failed to fetch module " + name);
             return code;
@@ -4375,6 +4463,11 @@
             scriptStates.set(script, "interactive");
             g.__lntNameElements(document);
             const type = (script.getAttribute("type") || "").trim().toLowerCase();
+            if (browserPage && type === "importmap") {
+                try { addImportMap(script.textContent); }
+                catch (e) { N.report("import map: " + e, e); }
+                return;
+            }
             let language = (script.getAttribute("language") || "").trim();
             if (defaultLanguage === null)
                 defaultLanguage = type === "text/vbscript" ? "VBScript" : !type && language ? language : "JavaScript";
@@ -4397,7 +4490,7 @@
                 return;
             const src = script.getAttribute("src");
             const name = src ? resolve(src) : pageUrl.href;
-            const code = src ? (name ? N.fetch(name) : null) : script.textContent;
+            const code = src ? (name ? scriptText(name) : null) : script.textContent;
             if (code == null) {
                 N.report("script not loaded: " + src);
                 scriptEvent(script, "error");
@@ -4503,7 +4596,8 @@
                 script.ownerDocument !== document || !script.hasAttribute("src") || !asyncScript(script))
                 return false;
             const name = resolve(script.getAttribute("src"));
-            if (!name || !/^https?:/i.test(name))
+            const local = browserPage && /^data:/i.test(name);
+            if (!name || !local && !/^https?:/i.test(name))
                 return false;
             const id = ++xhrSends, blocking = script.isConnected;
             const finish = result => {
@@ -4529,10 +4623,15 @@
                     fn();
                 }
             };
-            xhrPending.set(id, finish);
             loadingScripts.add(script);
             if (blocking)
                 scriptLoadsPending++;
+            if (local) {
+                scriptState(script, "loading");
+                addTimer(() => finish({ body: scriptText(name) }), 0, [], false);
+                return true;
+            }
+            xhrPending.set(id, finish);
             if (N.request("GET", name, "", null, id, true) !== true) {
                 xhrPending.delete(id);
                 loadingScripts.delete(script);

@@ -42,18 +42,26 @@ static inline JSValue
 LntWebCompileModule(JSContext *Context, const char *Code, size_t Length, const char *Name)
 {
     JSValue Module = JS_Eval(Context, Code, Length, Name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
-    JSValue Meta;
+    JSValue Arguments[2], Result;
 
     if (JS_IsException(Module))
         return Module;
-    Meta = JS_GetImportMeta(Context, (JSModuleDef *)JS_VALUE_GET_PTR(Module));
-    if (JS_IsException(Meta) || JS_SetPropertyStr(Context, Meta, "url", JS_NewString(Context, Name)) < 0)
+    Arguments[0] = JS_GetImportMeta(Context, (JSModuleDef *)JS_VALUE_GET_PTR(Module));
+    if (JS_IsException(Arguments[0]))
     {
-        JS_FreeValue(Context, Meta);
         JS_FreeValue(Context, Module);
         return JS_EXCEPTION;
     }
-    JS_FreeValue(Context, Meta);
+    Arguments[1] = JS_NewString(Context, Name);
+    Result = LntWebCallPage(Context, "__lntModuleMeta", 2, Arguments);
+    JS_FreeValue(Context, Arguments[0]);
+    JS_FreeValue(Context, Arguments[1]);
+    if (JS_IsException(Result))
+    {
+        JS_FreeValue(Context, Module);
+        return JS_EXCEPTION;
+    }
+    JS_FreeValue(Context, Result);
     return Module;
 }
 
