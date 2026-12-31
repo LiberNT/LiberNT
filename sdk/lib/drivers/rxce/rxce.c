@@ -2969,6 +2969,7 @@ RxFinalizeNetFobx(
     _In_ BOOLEAN ForceFinalize)
 {
     PFCB Fcb;
+    BOOLEAN Enclosed;
     PSRV_OPEN SrvOpen;
 
     PAGED_CODE();
@@ -3042,6 +3043,7 @@ RxFinalizeNetFobx(
     }
 
     ThisFobx->pSrvOpen = NULL;
+    Enclosed = BooleanFlagOn(ThisFobx->Flags, FOBX_FLAG_ENCLOSED_ALLOCATED);
 
     /* A FOBX less */
     InterlockedDecrement((volatile long *)&SrvOpen->pVNetRoot->NumberOfFobxs);
@@ -3049,7 +3051,7 @@ RxFinalizeNetFobx(
     RxDereferenceSrvOpen(SrvOpen, LHS_ExclusiveLockHeld);
 
     /* If it wasn't allocated with another object, free the FOBX */
-    if (!BooleanFlagOn(ThisFobx->Flags, FOBX_FLAG_ENCLOSED_ALLOCATED))
+    if (!Enclosed)
     {
         RxFreeFcbObject(ThisFobx);
     }
