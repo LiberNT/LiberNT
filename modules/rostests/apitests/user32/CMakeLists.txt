@@ -55,6 +55,7 @@ list(APPEND SOURCE
     CopyImage_Icon.c
     CopyImage_DataFile.c
     CursorDisplayChange.c
+    CursorFileFrames.c
     CursorPresentation.c
     CursorState.c
     CreateDialog.c

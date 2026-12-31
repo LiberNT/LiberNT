@@ -281,7 +281,7 @@ static BOOL ICO_IsImageFile(const BYTE *data, DWORD size, UINT *type)
         if (size >= 12 && !memcmp(data, "RIFF", 4) && !memcmp(data + 8, "ACON", 4)) ret = TRUE;
         else if (size >= sizeof(*dir) && !dir->idReserved && dir->idCount && (dir->idType == 1 || dir->idType == 2))
         {
-            *type = dir->idType == 1 ? IMAGE_ICON : IMAGE_CURSOR;
+            *type = IMAGE_ICON;
             ret = TRUE;
         }
     }

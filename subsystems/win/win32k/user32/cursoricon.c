@@ -709,6 +709,11 @@ done:
     return alpha;
 }
 
+static LONG scale_hotspot( LONG value, LONG size, LONG original )
+{
+    return (value * size + original / 2) / original;
+}
+
 static BOOL create_icon_frame( const BITMAPINFO *bmi, DWORD maxsize, POINT hotspot, BOOL is_icon,
                                INT width, INT height, UINT flags, struct cursoricon_frame *frame )
 {
@@ -789,8 +794,8 @@ static BOOL create_icon_frame( const BITMAPINFO *bmi, DWORD maxsize, POINT hotsp
     }
     else if (do_stretch)
     {
-        hotspot.x = (hotspot.x * width) / bmi_width;
-        hotspot.y = (hotspot.y * height) / (bmi_height / 2);
+        hotspot.x = scale_hotspot( hotspot.x, width, bmi_width );
+        hotspot.y = scale_hotspot( hotspot.y, height, abs( bmi_height / 2 ));
     }
 
     if (!(bmi_copy = malloc( max( size, FIELD_OFFSET( BITMAPINFO, bmiColors[2] )))))
@@ -1209,8 +1214,8 @@ static HCURSOR CURSORICON_CreateIconFromANI( const BYTE *bits, DWORD bits_size, 
                                             width, height, depth, loadflags, TRUE );
         if ((error = !entry)) goto done;
 
-        hotspot.x = entry->xHotspot;
-        hotspot.y = entry->yHotspot;
+        hotspot.x = (SHORT)entry->xHotspot;
+        hotspot.y = (SHORT)entry->yHotspot;
         if (!header.width || !header.height)
         {
             frameWidth = entry->bWidth;
@@ -1361,8 +1366,8 @@ static HICON CURSORICON_LoadFromFile( LPCWSTR filename,
     if ( entry->dwDIBOffset + entry->dwDIBSize > filesize )
         goto end;
 
-    hotspot.x = entry->xHotspot;
-    hotspot.y = entry->yHotspot;
+    hotspot.x = (SHORT)entry->xHotspot;
+    hotspot.y = (SHORT)entry->yHotspot;
     hIcon = create_icon_from_bmi( (const BITMAPINFO *)&bits[entry->dwDIBOffset], filesize - entry->dwDIBOffset,
                                   NULL, NULL, NULL, hotspot, !fCursor, width, height, loadflags );
 end:
@@ -2529,8 +2534,8 @@ HANDLE WINAPI CopyImage( HANDLE hnd, UINT type, INT desiredx,
             }
 
             info.fIcon    = icon_info.fIcon;
-            info.xHotspot = MulDiv( icon_info.xHotspot, desiredx, width );
-            info.yHotspot = MulDiv( icon_info.yHotspot, desiredy, height );
+            info.xHotspot = scale_hotspot( icon_info.xHotspot, desiredx, width );
+            info.yHotspot = scale_hotspot( icon_info.yHotspot, desiredy, height );
 
             if (desiredx == width && desiredy == height)
             {
