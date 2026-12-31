@@ -18,6 +18,7 @@
 @ stdcall W32kDequeuePowerRequest()
 @ stdcall W32kGetConsoleDisplayState()
 @ stdcall W32kQueuePowerSetting(ptr long ptr long)
+@ stdcall W32kWatchPowerSetting(ptr ptr)
 @ stdcall W32kReleaseDisplayDesktops(ptr long ptr)
 @ stdcall W32kRequestConsoleDisplayState(long)
 @ stdcall W32kSetConsoleDisplayState(long)

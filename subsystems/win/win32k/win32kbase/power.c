@@ -30,20 +30,22 @@ W32kSetPowerRequestEvent(
 static
 BOOLEAN
 W32kQueuePowerRequest(
+    _Inout_ PW32K_SESSION Session,
     _Inout_ PW32K_POWER_REQUEST Request,
     _In_ BOOLEAN Connected)
 {
     BOOLEAN Queued;
 
     PAGED_CODE();
+    ASSERT(Session != NULL);
 
-    ExAcquireFastMutex(&W32kSession.PowerRequestLock);
-    Queued = !Connected || W32kSession.PowerRequestEvent != NULL;
+    ExAcquireFastMutex(&Session->PowerRequestLock);
+    Queued = !Connected || Session->PowerRequestEvent != NULL;
     if (Queued)
-        InsertTailList(&W32kSession.PowerRequests, &Request->Link);
-    if (Queued && W32kSession.PowerRequestEvent != NULL)
-        KeSetEvent(W32kSession.PowerRequestEvent, IO_NO_INCREMENT, FALSE);
-    ExReleaseFastMutex(&W32kSession.PowerRequestLock);
+        InsertTailList(&Session->PowerRequests, &Request->Link);
+    if (Queued && Session->PowerRequestEvent != NULL)
+        KeSetEvent(Session->PowerRequestEvent, IO_NO_INCREMENT, FALSE);
+    ExReleaseFastMutex(&Session->PowerRequestLock);
     return Queued;
 }
 
@@ -76,7 +78,7 @@ W32kPowerEventCallout(
         KeInitializeEvent(&Done, NotificationEvent, FALSE);
         Request->Done = &Done;
     }
-    if (!W32kQueuePowerRequest(Request, Task || Parameters->Argument == W32_POWER_EVENT_SHUTDOWN))
+    if (!W32kQueuePowerRequest(&W32kSession, Request, Task || Parameters->Argument == W32_POWER_EVENT_SHUTDOWN))
     {
         ExFreePoolWithTag(Request, W32K_TAG_POWER);
         return STATUS_SUCCESS;
@@ -90,9 +92,10 @@ W32kPowerEventCallout(
     return STATUS_SUCCESS;
 }
 
+static
 VOID
-NTAPI
-W32kQueuePowerSetting(
+W32kQueuePowerSettingOf(
+    _Inout_ PW32K_SESSION Session,
     _In_ const GUID *Setting,
     _In_ ULONG Cookie,
     _In_reads_bytes_opt_(Length) const VOID *Value,
@@ -114,7 +117,47 @@ W32kQueuePowerSetting(
     Request->Length = Length;
     if (Value != NULL)
         RtlCopyMemory(Request->Value, Value, Length);
-    (VOID)W32kQueuePowerRequest(Request, FALSE);
+    (VOID)W32kQueuePowerRequest(Session, Request, FALSE);
+}
+
+VOID
+NTAPI
+W32kQueuePowerSetting(
+    _In_ const GUID *Setting,
+    _In_ ULONG Cookie,
+    _In_reads_bytes_opt_(Length) const VOID *Value,
+    _In_ ULONG Length)
+{
+    PAGED_CODE();
+    W32kQueuePowerSettingOf(&W32kSession, Setting, Cookie, Value, Length);
+}
+
+/* The power manager calls this on a system thread that is in no session: the context is the session that watches */
+static
+NTSTATUS
+NTAPI
+W32kPowerSettingChanged(
+    _In_ LPCGUID Setting,
+    _In_reads_bytes_(Length) PVOID Value,
+    _In_ ULONG Length,
+    _Inout_opt_ PVOID Context)
+{
+    PAGED_CODE();
+    ASSERT(Context != NULL);
+
+    W32kQueuePowerSettingOf(Context, Setting, 0, Value, Length);
+    return STATUS_SUCCESS;
+}
+
+/* The state of a session is never freed, so a callback can still hold it after the end of the session */
+NTSTATUS
+NTAPI
+W32kWatchPowerSetting(
+    _In_ const GUID *Setting,
+    _Outptr_ PVOID *Registration)
+{
+    PAGED_CODE();
+    return PoRegisterPowerSettingCallback(NULL, Setting, W32kPowerSettingChanged, &W32kSession, Registration);
 }
 
 /* The oldest queued request of the session, for the power thread of csrss, which gives it back when it is done */

@@ -281,6 +281,7 @@ W32KBASEAPI VOID NTAPI W32kReleaseDisplayDesktops(_In_opt_ PW32K_DESKTOP *Deskto
 W32KBASEAPI PW32K_POWER_REQUEST NTAPI W32kDequeuePowerRequest(VOID);
 W32KBASEAPI VOID NTAPI W32kCompletePowerRequest(_In_ PW32K_POWER_REQUEST Request);
 W32KBASEAPI VOID NTAPI W32kQueuePowerSetting(_In_ const GUID *Setting, _In_ ULONG Cookie, _In_reads_bytes_opt_(Length) const VOID *Value, _In_ ULONG Length);
+W32KBASEAPI NTSTATUS NTAPI W32kWatchPowerSetting(_In_ const GUID *Setting, _Outptr_ PVOID *Registration);
 W32KBASEAPI ULONG NTAPI W32kGetConsoleDisplayState(VOID);
 W32KBASEAPI VOID NTAPI W32kSetConsoleDisplayState(_In_ ULONG State);
 W32KBASEAPI VOID NTAPI W32kRequestConsoleDisplayState(_In_ ULONG State);

@@ -1,5 +1,6 @@
 add_compile_definitions(EXTRA_KERNEL_LIST_ENTRY_CHECKS)
 host_c_test(NAME win32k.input_wakes_display SOURCE t_input_wakes_display.c COMPONENT win32kbase)
+host_c_test(NAME win32k.power_setting_session SOURCE t_power_setting_session.c COMPONENT win32kfull SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kfull/power.c)
 
 host_c_test(NAME win32k.builtin_class_callback SOURCE t_builtin_class_callback.c COMPONENT win32kfull)
 host_c_test(NAME win32k.region_ops SOURCE t_region_ops.c COMPONENT win32kbase)

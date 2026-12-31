@@ -217,22 +217,6 @@ W32kFindPowerSetting(
     return NULL;
 }
 
-/* The power manager calls this in the session that registered */
-static
-NTSTATUS
-NTAPI
-W32kPowerSettingChanged(
-    _In_ LPCGUID Setting,
-    _In_reads_bytes_(Length) PVOID Value,
-    _In_ ULONG Length,
-    _Inout_opt_ PVOID Context)
-{
-    UNREFERENCED_PARAMETER(Context);
-
-    W32kQueuePowerSetting(Setting, 0, Value, Length);
-    return STATUS_SUCCESS;
-}
-
 static
 VOID
 W32kReleasePowerSetting(
@@ -280,7 +264,7 @@ W32kReferencePowerSetting(
     Source->Setting = *Setting;
     Source->References = 1;
     InsertTailList(&W32kPowerSessionOf()->Settings, &Source->Link);
-    if (!NT_SUCCESS(PoRegisterPowerSettingCallback(NULL, &Source->Setting, W32kPowerSettingChanged, NULL, &Source->Registration)))
+    if (!NT_SUCCESS(W32kWatchPowerSetting(&Source->Setting, &Source->Registration)))
         Source->Registration = NULL;
     return Source;
 }
