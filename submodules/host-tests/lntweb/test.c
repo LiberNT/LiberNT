@@ -1212,6 +1212,45 @@ TestRects(const char *Library, size_t LibraryLength, const char *Bootstrap, size
 }
 
 static void
+TestInlineHandlers(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char Page[] =
+        "<html><body><p id=p></p><div id=d>d</div><script>window.first = 0; document.write(\"<u id"
+        "=w onclick='first++'>w</u>\");</script></body></html>";
+    static const char Steps[] =
+        "var p = document.getElementById(\"p\"), d = document.getElementById(\"d\"), log = []; "
+        "function hit(n) { log.push(n); } "
+        "function press(n) { var k = document.getElementById(\"k\"); k.click(); log.push(n + typeof k.onclick); return k; } "
+        "var B = function (n) { return \"<b id=k onclick='hit(\" + n + \")'>x</b>\"; }; "
+        "document.getElementById(\"w\").click(); "
+        "p.innerHTML = B(2); press(\"a\"); "
+        "p.innerHTML = \"\"; p.insertAdjacentHTML(\"beforeend\", B(3)); press(\"b\"); "
+        "p.innerHTML = \"<i></i>\"; p.firstChild.outerHTML = B(4); press(\"c\"); "
+        "var copy = document.getElementById(\"k\").cloneNode(true); p.innerHTML = \"\"; p.appendChild(copy); press(\"d\"); "
+        "d.setAttribute(\"onclick\", \"hit(5)\"); d.click(); d.setAttribute(\"onclick\", \"hit(6)\"); d.click(); "
+        "d.removeAttribute(\"onclick\"); d.click(); log.push(String(d.onclick)); "
+        "p.innerHTML = B(7); document.getElementById(\"k\").onclick = function () { hit(8); }; press(\"e\"); "
+        "document.getElementById(\"k\").onclick = null; press(\"f\"); "
+        "p.innerHTML = B(9); document.getElementById(\"k\").addEventListener(\"click\", function () { hit(10); }); press(\"g\"); "
+        "p.setAttribute(\"onclick\", \"hit(this.id + event.type); return false\"); p.innerHTML = B(11); "
+        "document.getElementById(\"k\").addEventListener(\"click\", function (e) { setTimeout(function () {}, 0); window.last = e; }); press(\"h\"); log.push(last.defaultPrevented); "
+        "window.result = log.join(\" \"); ";
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char *Value;
+
+    LoadPage(Runtime, Context, Page, "https://portal.example/", true);
+    Run(Context, Steps);
+    Value = Query(Context, "first + '|' + result");
+    /* What Edge 159 on Windows 11 answers */
+    CHECK(strcmp(Value, "1|2 afunction 3 bfunction 4 cfunction 4 dfunction 5 6 null 8 efunction fobject 9 10 gfunction 11 pclick hfunction true") == 0,
+          "the handlers of added elements: %s", Value);
+    free(Value);
+    CHECK(Reports == 0, "%d script errors with handlers of added elements", Reports);
+    Close(Runtime, Context);
+}
+
+static void
 TestScriptError(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
     static const char LongPage[] =
@@ -1407,6 +1446,7 @@ main(int argc, char **argv)
     TestImpliedTags(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestEmptyPage(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestRects(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestInlineHandlers(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestScriptError(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestStyleChange(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestReplacedFunctions(Library, LibraryLength, Bootstrap, BootstrapLength);

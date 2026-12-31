@@ -610,6 +610,7 @@
     };
     const runListeners = (current, event, state) => {
         const self = current === windowTarget ? g : current, type = event.type;
+        readHandlerAttribute(current, type);
         const calls = [];
         for (const entry of listenersOf(current, type, false)) {
             const hub = entry.hub;
@@ -712,6 +713,25 @@
         listenersOf(target, type, true).push({ hub, fn: null });
         return hub;
     };
+    const handlerTexts = new WeakMap();
+    /* pages of the browser: an attribute that came with markup, a copy or setAttribute becomes the handler when it is first needed */
+    const readHandlerAttribute = (target, type) => {
+        if (!browserPage || target.nodeType !== 1 || !(type in EVENTS) || eventOwner(target, type) !== target)
+            return;
+        const text = rawAttribute(target, "on" + type), known = handlerTexts.get(target), seen = known && known.has(type) ? known.get(type) : null;
+        if (text === seen)
+            return;
+        if (known)
+            known.set(type, text);
+        else
+            handlerTexts.set(target, new Map([[type, text]]));
+        const first = !hubFor(target, type, false);
+        setHandler(target, type, text === null ? null : g.__lntInlineHandler(text), true);
+        if (first && seen === null) {
+            const list = listenersOf(target, type, false);
+            list.unshift(...list.splice(list.findIndex(entry => entry.hub && !entry.fn), 1));
+        }
+    };
     const getHandler = (target, type) => {
         const self = eventOwner(target, type);
         const handler = handlerOf(self, hubFor(self, type, false), type);
@@ -776,8 +796,14 @@
         for (const type of names) {
             try {
                 Object.defineProperty(object, "on" + type, { configurable: true, enumerable: true,
-                    get() { return detachedBody(self || this, type) ? undefined : getHandler(self || this, type); },
-                    set(v) { if (!detachedBody(self || this, type)) setHandler(self || this, type, v); } });
+                    get() {
+                        readHandlerAttribute(self || this, type);
+                        return detachedBody(self || this, type) ? undefined : getHandler(self || this, type);
+                    },
+                    set(v) {
+                        readHandlerAttribute(self || this, type);
+                        if (!detachedBody(self || this, type)) setHandler(self || this, type, v);
+                    } });
             } catch (e) {}
         }
     };
@@ -2457,7 +2483,7 @@
         }
         for (const el of document.querySelectorAll("*")) {
             for (const attr of [...(realAttributes(el) || [])]) {
-                if (!/^on[a-z]+$/.test(attr.name))
+                if (!/^on[a-z]+$/.test(attr.name) || (browserPage && attr.name.slice(2) in EVENTS && eventOwner(el, attr.name.slice(2)) === el))
                     continue;
                 const code = attr.value;
                 let compiled = null;
