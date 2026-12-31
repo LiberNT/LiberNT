@@ -427,6 +427,98 @@ W32kGetWindowDisplayName(
     return Found;
 }
 
+/* The GDI display name of the display a device context draws on */
+NTSTATUS
+NTAPI
+W32kGetDcDisplayName(
+    _In_ HDC Dc,
+    _Out_writes_(Count) PWCHAR Device,
+    _In_ ULONG Count)
+{
+    NTSTATUS Status;
+    PVOID Pdev;
+    ULONG Index;
+
+    PAGED_CODE();
+    ASSERT(Device != NULL);
+    ASSERT(Count != 0);
+
+    Device[0] = UNICODE_NULL;
+    if (W32kFullCallbacks.DcPdev == NULL)
+        return STATUS_INVALID_PARAMETER;
+    Status = W32kFullCallbacks.DcPdev(Dc, &Pdev);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    ASSERT(Pdev != NULL);
+    Status = STATUS_INVALID_HANDLE;
+    W32kEnterUserShared();
+    for (Index = 0; Index < W32kMonitorCount; Index++)
+    {
+        ASSERT(W32kMonitors[Index] != NULL);
+        if (W32kMonitors[Index]->Pdev == Pdev)
+        {
+            Status = RtlStringCchCopyW(Device, Count, W32kMonitorViews[Index].Device);
+            break;
+        }
+    }
+    W32kLeaveUser();
+    return Status;
+}
+
+/* Whether a present into a window reaches the screen: occluded for a hidden, minimized or empty one */
+NTSTATUS
+NTAPI
+W32kGetWindowPresentState(
+    _In_ HWND Window)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (W32kFullCallbacks.WindowPresentState == NULL)
+        return STATUS_INVALID_HANDLE;
+    W32kEnterUserShared();
+    Status = W32kFullCallbacks.WindowPresentState(Window);
+    W32kLeaveUser();
+    return Status;
+}
+
+/* The display lost what the compositor presented last, so all of it is composed again */
+VOID
+NTAPI
+W32kRefreshComposition(VOID)
+{
+    PAGED_CODE();
+
+    if (W32kFullCallbacks.CompositionRefresh == NULL)
+        return;
+    W32kEnterUserExclusive();
+    W32kFullCallbacks.CompositionRefresh();
+    W32kLeaveUser();
+}
+
+/* Whether the caller is the compositor and presents all of an output it registered, at the place of that output; no window stands for the first output */
+BOOLEAN
+NTAPI
+W32kIsCompositorOutputPresent(
+    _Inout_ HWND *Window,
+    _In_ const RECT *Source,
+    _In_ const RECT *Destination,
+    _Out_ PULONG VidPnSourceId)
+{
+    BOOLEAN Whole;
+
+    PAGED_CODE();
+
+    *VidPnSourceId = 0;
+    if (W32kFullCallbacks.GpuOutputPresent == NULL)
+        return FALSE;
+    W32kEnterUserShared();
+    Whole = W32kFullCallbacks.GpuOutputPresent(Window, Source, Destination, VidPnSourceId);
+    W32kLeaveUser();
+    return Whole;
+}
+
 ULONG
 W32kGetMonitorCountLocked(VOID)
 {
@@ -476,6 +568,26 @@ W32kGetMonitorRectsLocked(
     *Monitor = W32kMonitorViews[Index].Monitor;
     *Work = W32kMonitorViews[Index].Work;
     return TRUE;
+}
+
+ULONG
+NTAPI
+W32kQueryMonitorAreas(
+    _Out_writes_(Max) PRECT Monitors,
+    _Out_writes_(Max) PRECT Work,
+    _In_ ULONG Max)
+{
+    ULONG Count = min(W32kMonitorCount, Max);
+    ULONG Index;
+
+    ASSERT(W32kIsUserLocked());
+
+    for (Index = 0; Index < Count; Index++)
+    {
+        Monitors[Index] = W32kMonitorViews[Index].Monitor;
+        Work[Index] = W32kMonitorViews[Index].Work;
+    }
+    return Count;
 }
 
 /* Each window at the default place stands one step further down and right, within a quarter of the work area */
@@ -811,6 +923,7 @@ typedef struct _W32K_DISPLAY_SNAPSHOT
     PW32K_PDEV Pdev;
     RECT Monitor;
     ULONG Flags;
+    BOOLEAN Detached;
     WCHAR Device[32];
 } W32K_DISPLAY_SNAPSHOT, *PW32K_DISPLAY_SNAPSHOT;
 
@@ -901,6 +1014,85 @@ W32kSnapshotDisplay(
     return Snapshot->Pdev != NULL;
 }
 
+/* A display that is not on the desktop, by name, or by index after those that are when the name is empty */
+static
+BOOLEAN
+W32kFindDetachedDisplay(
+    _In_ PCUNICODE_STRING Name,
+    _In_ ULONG Index,
+    _Out_ PULONG Number,
+    _Out_writes_(Count) PWCHAR Device,
+    _In_ ULONG Count)
+{
+    ULONG Desktop[W32K_MAX_MONITORS];
+    UNICODE_STRING DeviceName;
+    ULONG DesktopCount;
+    ULONG Slot;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    *Number = 0;
+    if (!W32kSessionOwnsConsole())
+        return FALSE;
+    W32kEnterUserShared();
+    DesktopCount = W32kMonitorCount;
+    ASSERT(DesktopCount <= RTL_NUMBER_OF(Desktop));
+    for (Slot = 0; Slot < DesktopCount; Slot++)
+        Desktop[Slot] = W32kMonitors[Slot]->Pdev->DeviceNumber;
+    W32kLeaveUser();
+
+    if (Name->Length == 0 && Index < DesktopCount)
+        return FALSE;
+    Slot = Name->Length == 0 ? Index - DesktopCount : 0;
+    while (W32kQueryOtherDisplayDevice(Desktop, DesktopCount, Slot++, Number))
+    {
+        Status = RtlStringCchPrintfW(Device, Count, L"\\\\.\\DISPLAY%lu", *Number + 1);
+        ASSERT(NT_SUCCESS(Status));
+        if (Name->Length == 0)
+            return TRUE;
+        RtlInitUnicodeString(&DeviceName, Device);
+        if (RtlEqualUnicodeString(&DeviceName, Name, TRUE))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+/* Closed with W32kCloseDisplaySnapshot */
+static
+BOOLEAN
+W32kOpenDisplaySnapshot(
+    _In_ PCUNICODE_STRING Name,
+    _Out_ PW32K_DISPLAY_SNAPSHOT Snapshot)
+{
+    ULONG Number;
+
+    PAGED_CODE();
+
+    if (W32kSnapshotDisplay(Name, 0, Snapshot))
+        return TRUE;
+    if (Name->Length == 0 ||
+        !W32kFindDetachedDisplay(Name, 0, &Number, Snapshot->Device, RTL_NUMBER_OF(Snapshot->Device)))
+    {
+        return FALSE;
+    }
+    Snapshot->Pdev = W32kOpenDetachedPdev(Number);
+    Snapshot->Detached = Snapshot->Pdev != NULL;
+    return Snapshot->Detached;
+}
+
+static
+VOID
+W32kCloseDisplaySnapshot(
+    _Inout_ PW32K_DISPLAY_SNAPSHOT Snapshot)
+{
+    PAGED_CODE();
+    ASSERT(Snapshot->Pdev != NULL);
+    if (Snapshot->Detached)
+        W32kCloseDetachedPdev(Snapshot->Pdev);
+    Snapshot->Pdev = NULL;
+}
+
 static
 NTSTATUS
 W32kQueryKeyValue(
@@ -938,14 +1130,14 @@ W32kQueryKeyValue(
 static
 NTSTATUS
 W32kOpenDisplayKey(
-    _In_ PW32K_PDEV Pdev,
+    _In_ ULONG DeviceNumber,
     _Out_writes_(PathCount) PWCHAR Path,
     _In_ ULONG PathCount,
     _In_ ACCESS_MASK Access,
     _Out_opt_ PHANDLE Key)
 {
     UNICODE_STRING MapName = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\HARDWARE\\DEVICEMAP\\VIDEO");
-    WCHAR ValueName[RTL_NUMBER_OF(Pdev->DeviceNameBuffer) + 1];
+    WCHAR ValueName[24];
     OBJECT_ATTRIBUTES Attributes;
     UNICODE_STRING KeyName;
     HANDLE MapKey;
@@ -958,10 +1150,8 @@ W32kOpenDisplayKey(
     Path[0] = UNICODE_NULL;
     if (Key != NULL)
         *Key = NULL;
-    if (Pdev->DeviceName.Length >= sizeof(ValueName))
-        return STATUS_NAME_TOO_LONG;
-    RtlCopyMemory(ValueName, Pdev->DeviceName.Buffer, Pdev->DeviceName.Length);
-    ValueName[Pdev->DeviceName.Length / sizeof(WCHAR)] = UNICODE_NULL;
+    Status = RtlStringCbPrintfW(ValueName, sizeof(ValueName), L"\\Device\\Video%lu", DeviceNumber);
+    ASSERT(NT_SUCCESS(Status));
 
     InitializeObjectAttributes(&Attributes, &MapName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
     Status = ZwOpenKey(&MapKey, KEY_READ, &Attributes);
@@ -1188,6 +1378,7 @@ NtUserEnumDisplayDevices(
     DISPLAY_DEVICEW Info;
     PDEVICE_OBJECT Monitor = NULL;
     ULONG MonitorFlags = 0;
+    ULONG Number;
     HANDLE Key;
     ULONG Size = 0;
     ULONG Fit;
@@ -1215,14 +1406,24 @@ NtUserEnumDisplayDevices(
         return (Status == STATUS_OBJECT_NAME_NOT_FOUND) ? STATUS_UNSUCCESSFUL : Status;
     if (Name.Length == 0)
     {
-        if (!W32kSnapshotDisplay(&Name, Index, &Snapshot))
-            return STATUS_UNSUCCESSFUL;
+        if (W32kSnapshotDisplay(&Name, Index, &Snapshot))
+        {
+            Number = Snapshot.Pdev->DeviceNumber;
+        }
+        else
+        {
+            if (!W32kFindDetachedDisplay(&Name, Index, &Number, Snapshot.Device, RTL_NUMBER_OF(Snapshot.Device)))
+                return STATUS_UNSUCCESSFUL;
+            Snapshot.Detached = TRUE;
+        }
     }
     else
     {
-        if (!W32kSnapshotDisplay(&Name, 0, &Snapshot))
+        if (!W32kOpenDisplaySnapshot(&Name, &Snapshot))
             return STATUS_UNSUCCESSFUL;
+        Number = Snapshot.Pdev->DeviceNumber;
         Monitor = W32kReferenceMonitorDevice(Snapshot.Pdev, Index, &MonitorFlags);
+        W32kCloseDisplaySnapshot(&Snapshot);
         if (Monitor == NULL)
             return STATUS_UNSUCCESSFUL;
     }
@@ -1240,15 +1441,17 @@ NtUserEnumDisplayDevices(
     else
     {
         W32kCopyDisplayString(Info.DeviceName, RTL_NUMBER_OF(Info.DeviceName), Snapshot.Device);
-        Info.StateFlags = DISPLAY_DEVICE_ATTACHED_TO_DESKTOP;
+        if (!Snapshot.Detached)
+            Info.StateFlags = DISPLAY_DEVICE_ATTACHED_TO_DESKTOP;
         if (Snapshot.Flags & W32K_MONITOR_PRIMARY)
             Info.StateFlags |= DISPLAY_DEVICE_PRIMARY_DEVICE;
-        if (NT_SUCCESS(W32kOpenDisplayKey(Snapshot.Pdev, Info.DeviceKey, RTL_NUMBER_OF(Info.DeviceKey), KEY_READ, &Key)))
+        if (NT_SUCCESS(W32kOpenDisplayKey(Number, Info.DeviceKey, RTL_NUMBER_OF(Info.DeviceKey), KEY_READ, &Key)))
         {
             W32kReadKeyString(Key, L"Device Description", Info.DeviceString, RTL_NUMBER_OF(Info.DeviceString));
             ZwClose(Key);
         }
-        /* TODO: the adapter's device ID, the hardware ID of its PCI device */
+        if (!(Flags & EDD_GET_DEVICE_INTERFACE_NAME))
+            W32kQueryDisplayHardwareId(Number, Info.DeviceID, RTL_NUMBER_OF(Info.DeviceID));
     }
 
     Fit = 0;
@@ -1337,7 +1540,7 @@ W32kRegistryDisplaySettings(
 
     PAGED_CODE();
 
-    if (!NT_SUCCESS(W32kOpenDisplayKey(Snapshot->Pdev, Path, RTL_NUMBER_OF(Path), KEY_READ, &Key)))
+    if (!NT_SUCCESS(W32kOpenDisplayKey(Snapshot->Pdev->DeviceNumber, Path, RTL_NUMBER_OF(Path), KEY_READ, &Key)))
         return FALSE;
     Mode->dmFields = W32K_DISPLAY_SETTINGS_FIELDS;
     Mode->dmPelsWidth = W32kReadKeyDword(Key, L"DefaultSettings.XResolution");
@@ -1419,8 +1622,6 @@ W32kEnumDisplayMode(
     }
     if (Modes != NULL)
         ExFreePoolWithTag(Modes, W32K_TAG_DISPLAY_MODES);
-    if (!Found)
-        W32kSetLastError(ERROR_NO_MORE_FILES);
     return Found;
 }
 
@@ -1461,15 +1662,17 @@ NtUserEnumDisplaySettings(
         return STATUS_INVALID_PARAMETER_1;
     if (!NT_SUCCESS(Status))
         return Status;
-    if ((UserDevice != NULL && Name.Length == 0) || !W32kSnapshotDisplay(&Name, 0, &Snapshot))
+    if ((UserDevice != NULL && Name.Length == 0) || !W32kOpenDisplaySnapshot(&Name, &Snapshot))
         return STATUS_INVALID_PARAMETER_1;
 
     W32kInitDisplayMode(Snapshot.Pdev, &Mode);
     /* FIXME: what -3 names is not known; it gives the current settings */
     if (Index == ENUM_CURRENT_SETTINGS || Index == (DWORD)-3)
     {
-        W32kCurrentDisplaySettings(&Snapshot, &Mode);
-        Result = TRUE;
+        /* A display that is not on the desktop has no current mode */
+        Result = !Snapshot.Detached;
+        if (Result)
+            W32kCurrentDisplaySettings(&Snapshot, &Mode);
     }
     else if (Index == ENUM_REGISTRY_SETTINGS)
     {
@@ -1479,6 +1682,7 @@ NtUserEnumDisplaySettings(
     {
         Result = W32kEnumDisplayMode(&Snapshot, Index, Flags, &Mode);
     }
+    W32kCloseDisplaySnapshot(&Snapshot);
     if (!Result)
         return STATUS_INVALID_PARAMETER_2;
     Mode.dmSize = sizeof(DEVMODEW);
@@ -1674,7 +1878,7 @@ W32kWriteRegistryDisplaySettings(
 
     PAGED_CODE();
 
-    if (!NT_SUCCESS(W32kOpenDisplayKey(Snapshot->Pdev, Path, RTL_NUMBER_OF(Path), KEY_SET_VALUE, &Key)))
+    if (!NT_SUCCESS(W32kOpenDisplayKey(Snapshot->Pdev->DeviceNumber, Path, RTL_NUMBER_OF(Path), KEY_SET_VALUE, &Key)))
         return FALSE;
     Written = W32kWriteKeyDword(Key, L"DefaultSettings.XResolution", Mode->dmPelsWidth) &&
               W32kWriteKeyDword(Key, L"DefaultSettings.YResolution", Mode->dmPelsHeight) &&
@@ -1893,6 +2097,33 @@ W32kApplyDisplayMode(
     return Result;
 }
 
+static
+LONG
+W32kChangeDetachedDisplay(
+    _In_ ULONG DeviceNumber,
+    _In_opt_ const DEVMODEW *Requested,
+    _In_ DWORD Flags)
+{
+    WCHAR Path[160];
+    BOOLEAN Written;
+    HANDLE Key;
+
+    PAGED_CODE();
+
+    if (Requested == NULL || !W32kIsDetachedMode(Requested))
+    {
+        /* TODO: attaching a display to the desktop */
+        return DISP_CHANGE_FAILED;
+    }
+    if (!(Flags & CDS_UPDATEREGISTRY))
+        return DISP_CHANGE_SUCCESSFUL;
+    if (!NT_SUCCESS(W32kOpenDisplayKey(DeviceNumber, Path, RTL_NUMBER_OF(Path), KEY_SET_VALUE, &Key)))
+        return DISP_CHANGE_NOTUPDATED;
+    Written = W32kWriteKeyDword(Key, L"Attach.ToDesktop", FALSE);
+    ZwClose(Key);
+    return Written ? DISP_CHANGE_SUCCESSFUL : DISP_CHANGE_NOTUPDATED;
+}
+
 /* A display named by its GDI name, or every display back to its registry mode when the name is empty and no mode is given */
 LONG
 W32kChangeDisplayMode(
@@ -1922,7 +2153,14 @@ W32kChangeDisplayMode(
     }
 
     if (!W32kSnapshotDisplay(Name, 0, &Snapshot))
-        return DISP_CHANGE_BADPARAM;
+    {
+        if (Name->Length == 0 ||
+            !W32kFindDetachedDisplay(Name, 0, &Index, Snapshot.Device, RTL_NUMBER_OF(Snapshot.Device)))
+        {
+            return DISP_CHANGE_BADPARAM;
+        }
+        return W32kChangeDetachedDisplay(Index, Requested, Flags);
+    }
     if (!W32kFullDisplayMode(&Snapshot, Requested, &Full))
         return DISP_CHANGE_BADMODE;
     if ((Flags & CDS_UPDATEREGISTRY) && !W32kWriteRegistryDisplaySettings(&Snapshot, &Full))

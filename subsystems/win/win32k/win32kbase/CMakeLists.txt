@@ -13,6 +13,7 @@ list(APPEND SOURCE
     region.c
     sysparams.c
     monitor.c
+    dispdev.c
     power.c
     dispconfig.c
     usrhandle.c

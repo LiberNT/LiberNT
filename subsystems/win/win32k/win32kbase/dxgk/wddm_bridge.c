@@ -730,44 +730,6 @@ WddmBridgeInit(VOID)
         return Status;
     }
 
-    {
-        DXGKRNL_WIN32K_CDD_INTERFACE CddInterface;
-
-        RtlZeroMemory(&CddInterface, sizeof(CddInterface));
-        CddInterface.Size = sizeof(CddInterface);
-        CddInterface.Version =
-            DXGKRNL_WIN32K_CDD_INTERFACE_VERSION_CURRENT;
-        CddInterface.AddRedirectionDirtyRegion =
-            DxgkEngAddRedirBitmapD3DDirtyRgn;
-        CddInterface.AdmitRedirectedBltPresent =
-            DxgkEngAdmitRedirectedBltPresent;
-        CddInterface.CompleteRedirectedBltPresent =
-            DxgkEngCompleteRedirectedBltPresent;
-        CddInterface.CancelRedirectedBltPresent =
-            DxgkEngCancelRedirectedBltPresent;
-        CddInterface.DispatchNtGdi = DxgkEngDispatchNtGdiDdDDI;
-        CddInterface.QueryWindowPresentState = DxgkEngQueryWindowPresentState;
-        CddInterface.RefreshComposition = DxgkEngRefreshComposition;
-        CddInterface.IssueWindowBltTarget = DxgkEngIssueWindowBltTarget;
-        CddInterface.CancelWindowBltTarget = DxgkEngCancelWindowBltTarget;
-        CddInterface.QueryRedirectedBltClient = DxgkEngQueryRedirectedBltClient;
-        Status = WddmBridgeSendIoctlToDevice(
-                     DeviceObject,
-                     IOCTL_DXGKRNL_REGISTER_WIN32K_CDD_INTERFACE,
-                     &CddInterface,
-                     sizeof(CddInterface),
-                     NULL,
-                     0,
-                     NULL);
-        if (!NT_SUCCESS(Status))
-        {
-            ObDereferenceObject(FileObject);
-            g_WddmBridgeStatus = Status;
-            WddmBridgeReleaseLock();
-            return Status;
-        }
-    }
-
     if (g_WddmBridgeRundownInitialized)
         ExReInitializeRundownProtection(&g_WddmBridgeRundown);
     else
@@ -785,6 +747,30 @@ WddmBridgeInit(VOID)
     DPRINT("WddmBridgeInit: interface exchange v%lu succeeded, direct dxgkrnl callbacks cached\n", g_DxgkrnlInterfaceVersion);
     WddmBridgeReleaseLock();
     return STATUS_SUCCESS;
+}
+
+/* The graphics kernel finds the window manager of a caller by its session, so every session registers once */
+NTSTATUS
+WddmBridgeRegisterSession(VOID)
+{
+    DXGKRNL_WIN32K_CDD_INTERFACE CddInterface;
+
+    PAGED_CODE();
+
+    RtlZeroMemory(&CddInterface, sizeof(CddInterface));
+    CddInterface.Size = sizeof(CddInterface);
+    CddInterface.Version = DXGKRNL_WIN32K_CDD_INTERFACE_VERSION_CURRENT;
+    CddInterface.AddRedirectionDirtyRegion = DxgkEngAddRedirBitmapD3DDirtyRgn;
+    CddInterface.AdmitRedirectedBltPresent = DxgkEngAdmitRedirectedBltPresent;
+    CddInterface.CompleteRedirectedBltPresent = DxgkEngCompleteRedirectedBltPresent;
+    CddInterface.CancelRedirectedBltPresent = DxgkEngCancelRedirectedBltPresent;
+    CddInterface.DispatchNtGdi = DxgkEngDispatchNtGdiDdDDI;
+    CddInterface.QueryWindowPresentState = DxgkEngQueryWindowPresentState;
+    CddInterface.RefreshComposition = DxgkEngRefreshComposition;
+    CddInterface.IssueWindowBltTarget = DxgkEngIssueWindowBltTarget;
+    CddInterface.CancelWindowBltTarget = DxgkEngCancelWindowBltTarget;
+    CddInterface.QueryRedirectedBltClient = DxgkEngQueryRedirectedBltClient;
+    return WddmBridgeSendIoctl(IOCTL_DXGKRNL_REGISTER_WIN32K_CDD_INTERFACE, &CddInterface, sizeof(CddInterface), NULL, 0);
 }
 
 /*

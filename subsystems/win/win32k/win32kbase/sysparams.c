@@ -2735,10 +2735,6 @@ W32kSpiSetsFromPointer(
     switch (Entry->Set)
     {
         case SPI_SETMOUSESPEED:
-        case SPI_SETWINARRANGING:
-        case SPI_SETSNAPSIZING:
-        case SPI_SETDOCKMOVING:
-        case SPI_SETDRAGFROMMAXIMIZE:
             return TRUE;
         default:
             return FALSE;
@@ -3361,6 +3357,8 @@ W32kGetSystemParameterLocked(
     ASSERT(W32kIsUserLockedExclusive());
 
     W32kEnsureSystemParametersLocked();
+    if (Action == SPI_GETANIMATION)
+        return W32kSysParams.MinAnimate != 0;
     Index = W32kFindValue(Action, FALSE);
     if (Index == MAXULONG)
         return 0;

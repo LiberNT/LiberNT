@@ -23,6 +23,12 @@
 #define W32K_TAG_ENGINE 'eK3W'
 
 ULONG W32kQueryDisplayPdevs(_Out_writes_to_(Count, return) PW32K_PDEV *Pdevs, _In_ ULONG Count);
+PW32K_PDEV W32kOpenDetachedPdev(_In_ ULONG DeviceNumber);
+VOID W32kCloseDetachedPdev(_In_ PW32K_PDEV Pdev);
+ULONG W32kLastDisplayNumber(VOID);
+VOID W32kWatchDisplayDevices(VOID);
+BOOLEAN W32kQueryOtherDisplayDevice(_In_reads_(Count) const ULONG *Known, _In_ ULONG Count, _In_ ULONG Index, _Out_ PULONG Number);
+VOID W32kQueryDisplayHardwareId(_In_ ULONG Number, _Out_writes_(Count) PWCHAR HardwareId, _In_ ULONG Count);
 LONG W32kEngChangePdevMode(_Inout_ PW32K_PDEV Pdev, _In_ const DEVMODEW *Mode);
 
 typedef struct _W32K_DISPLAY_PATH

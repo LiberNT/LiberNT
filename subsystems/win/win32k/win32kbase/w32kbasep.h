@@ -126,6 +126,7 @@ VOID W32kReportConsoleInput(VOID);
 NTSTATUS W32kInitializeGdiHandles(VOID);
 NTSTATUS W32kEngInitialize(VOID);
 NTSTATUS W32kStartDisplayDevices(VOID);
+NTSTATUS W32kInitializeDisplayDevices(_In_ PDRIVER_OBJECT DriverObject);
 VOID W32kDestroyProcessUserObjects(_In_ PVOID Owner);
 VOID W32kReleaseProcessPhysicalMonitors(_In_ HANDLE ProcessId);
 NTSTATUS NTAPI W32kJobCallout(_In_ PW32_JOB_CALLOUT Parameters);

@@ -111,15 +111,14 @@ W32kDestroyPdev(
     ExFreePoolWithTag(Pdev, W32K_TAG_PDEV);
 }
 
+/* A display device with its driver, before it has a mode and a surface */
 static
 NTSTATUS
-W32kCreatePdev(
+W32kOpenPdev(
     _In_ ULONG DeviceNumber,
     _Out_ PW32K_PDEV *Result)
 {
     UNICODE_STRING DriverName = RTL_CONSTANT_STRING(W32K_DISPLAY_DRIVER);
-    HSURF Patterns[HS_DDI_MAX];
-    WCHAR DisplayName[32];
     PW32K_PDEV Pdev;
     NTSTATUS Status;
 
@@ -156,6 +155,49 @@ W32kCreatePdev(
         W32kDestroyPdev(Pdev);
         return STATUS_DRIVER_UNABLE_TO_LOAD;
     }
+    *Result = Pdev;
+    return STATUS_SUCCESS;
+}
+
+/* A display that is not on the desktop, for the time its modes or monitors are read */
+PW32K_PDEV
+W32kOpenDetachedPdev(
+    _In_ ULONG DeviceNumber)
+{
+    PW32K_PDEV Pdev;
+
+    PAGED_CODE();
+    return NT_SUCCESS(W32kOpenPdev(DeviceNumber, &Pdev)) ? Pdev : NULL;
+}
+
+VOID
+W32kCloseDetachedPdev(
+    _In_ PW32K_PDEV Pdev)
+{
+    PAGED_CODE();
+    ASSERT(!Pdev->Enabled);
+    ASSERT(Pdev->DriverPdev == NULL);
+    ASSERT(Pdev->Link.Flink == NULL);
+    W32kDestroyPdev(Pdev);
+}
+
+static
+NTSTATUS
+W32kCreatePdev(
+    _In_ ULONG DeviceNumber,
+    _Out_ PW32K_PDEV *Result)
+{
+    HSURF Patterns[HS_DDI_MAX];
+    WCHAR DisplayName[32];
+    PW32K_PDEV Pdev;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    *Result = NULL;
+
+    Status = W32kOpenPdev(DeviceNumber, &Pdev);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
     Status = RtlStringCbPrintfW(DisplayName, sizeof(DisplayName), L"\\\\.\\DISPLAY%lu", DeviceNumber + 1);
     ASSERT(NT_SUCCESS(Status));
@@ -441,18 +483,63 @@ W32kSessionOwnsConsole(VOID)
     return W32kSession.SessionId != 0;
 }
 
+static
 NTSTATUS
-W32kStartDisplayDevices(VOID)
+W32kOpenDeviceMap(
+    _Out_ PHANDLE Key)
 {
     UNICODE_STRING KeyName = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\HARDWARE\\DEVICEMAP\\VIDEO");
     OBJECT_ATTRIBUTES Attributes;
+
+    PAGED_CODE();
+    InitializeObjectAttributes(&Attributes, &KeyName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    return ZwOpenKey(Key, KEY_READ, &Attributes);
+}
+
+static
+ULONG
+W32kReadLastDisplayNumber(
+    _In_ HANDLE Key)
+{
+    union
+    {
+        KEY_VALUE_PARTIAL_INFORMATION Value;
+        UCHAR Buffer[sizeof(KEY_VALUE_PARTIAL_INFORMATION) + sizeof(ULONG)];
+    } Data;
+
+    PAGED_CODE();
+    if (!NT_SUCCESS(W32kReadDeviceMapValue(Key, L"MaxObjectNumber", &Data.Value, sizeof(Data))) ||
+        Data.Value.Type != REG_DWORD || Data.Value.DataLength != sizeof(ULONG))
+    {
+        return 0;
+    }
+    return *(PULONG)Data.Value.Data;
+}
+
+ULONG
+W32kLastDisplayNumber(VOID)
+{
+    ULONG Number;
+    HANDLE Key;
+
+    PAGED_CODE();
+    if (!NT_SUCCESS(W32kOpenDeviceMap(&Key)))
+        return 0;
+    Number = W32kReadLastDisplayNumber(Key);
+    ZwClose(Key);
+    return Number;
+}
+
+NTSTATUS
+W32kStartDisplayDevices(VOID)
+{
     union
     {
         KEY_VALUE_PARTIAL_INFORMATION Value;
         UCHAR Buffer[sizeof(KEY_VALUE_PARTIAL_INFORMATION) + 512];
     } Data;
     WCHAR ValueName[32];
-    ULONG MaxObject = 0, Number;
+    ULONG MaxObject, Number;
     PW32K_PDEV Pdev;
     HANDLE Key;
     NTSTATUS Status;
@@ -465,18 +552,15 @@ W32kStartDisplayDevices(VOID)
         return STATUS_SUCCESS;
     }
 
-    InitializeObjectAttributes(&Attributes, &KeyName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
-    Status = ZwOpenKey(&Key, KEY_READ, &Attributes);
+    W32kWatchDisplayDevices();
+    Status = W32kOpenDeviceMap(&Key);
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("win32kbase: no display devices: 0x%08lx\n", Status);
         return Status;
     }
 
-    Status = W32kReadDeviceMapValue(Key, L"MaxObjectNumber", &Data.Value, sizeof(Data));
-    if (NT_SUCCESS(Status) && Data.Value.Type == REG_DWORD && Data.Value.DataLength == sizeof(ULONG))
-        MaxObject = *(PULONG)Data.Value.Data;
-    MaxObject = min(MaxObject, W32K_MAX_DISPLAY_DEVICES - 1);
+    MaxObject = min(W32kReadLastDisplayNumber(Key), W32K_MAX_DISPLAY_DEVICES - 1);
 
     for (Number = 0; Number <= MaxObject; Number++)
     {

@@ -164,7 +164,8 @@ W32kIsInputDesktop(
 
 NTSTATUS
 NTAPI
-W32kBaseInitialize(VOID)
+W32kBaseInitialize(
+    _In_ PDRIVER_OBJECT DriverObject)
 {
     PW32K_SESSION_STATE State;
     PVOID Area;
@@ -193,6 +194,10 @@ W32kBaseInitialize(VOID)
     ExInitializeFastMutex(&W32kSession.PowerRequestLock);
     InitializeListHead(&W32kSession.PowerRequests);
     W32kSession.DisplayState = PowerMonitorOn;
+
+    Status = W32kInitializeDisplayDevices(DriverObject);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
     Status = W32kInitializeUserHandles();
     if (!NT_SUCCESS(Status))

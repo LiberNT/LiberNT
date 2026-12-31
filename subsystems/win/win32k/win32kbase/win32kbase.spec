@@ -1,4 +1,4 @@
-@ stdcall W32kBaseInitialize()
+@ stdcall W32kBaseInitialize(ptr)
 @ stdcall W32kCreateSessionArea(ptr long ptr long ptr)
 @ stdcall W32kBaseCalloutDispatch(ptr ptr ptr)
 @ stdcall W32kBaseSetServiceTable(ptr ptr ptr long)
@@ -542,6 +542,7 @@
 @ stdcall W32kGetKeyboardIndicators()
 @ stdcall W32kSetKeyboardIndicators(long)
 @ stdcall W32kGetMonitorRectsLocked(ptr long ptr ptr)
+@ stdcall W32kQueryMonitorAreas(ptr ptr long)
 @ stdcall W32kGetMonitorHandleRectsLocked(ptr ptr ptr)
 @ stdcall W32kGetMonitorDpiLocked(ptr)
 @ stdcall W32kGetRectDpiLocked(ptr)

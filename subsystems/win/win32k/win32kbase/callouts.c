@@ -276,6 +276,41 @@ W32kGetCurrentProcess(VOID)
     return PsGetCurrentProcessWin32Process();
 }
 
+/* Whether the process has notified a lock of the shared primary of a source; with Record it has from now on */
+BOOLEAN
+NTAPI
+W32kNoteSharedPrimaryLock(
+    _In_ LUID AdapterLuid,
+    _In_ UINT VidPnSourceId,
+    _In_ BOOLEAN Record)
+{
+    PW32K_PROCESS Process = W32kGetCurrentProcess();
+    BOOLEAN Found = FALSE;
+    ULONG Index;
+
+    PAGED_CODE();
+
+    if (Process == NULL)
+        return FALSE;
+    W32kEnterUserExclusive();
+    ASSERT(Process->SharedPrimaryLockCount <= RTL_NUMBER_OF(Process->SharedPrimaryLocks));
+    for (Index = 0; Index < Process->SharedPrimaryLockCount && !Found; Index++)
+    {
+        Found = RtlEqualLuid(&Process->SharedPrimaryLocks[Index].AdapterLuid, &AdapterLuid) &&
+                Process->SharedPrimaryLocks[Index].VidPnSourceId == VidPnSourceId;
+    }
+    /* FIXME: past 8 sources no lock is noted, so the unlocks of those sources are refused */
+    if (!Found && Record && Index < RTL_NUMBER_OF(Process->SharedPrimaryLocks))
+    {
+        Process->SharedPrimaryLocks[Index].AdapterLuid = AdapterLuid;
+        Process->SharedPrimaryLocks[Index].VidPnSourceId = VidPnSourceId;
+        Process->SharedPrimaryLockCount++;
+        Found = TRUE;
+    }
+    W32kLeaveUser();
+    return Found;
+}
+
 PW32K_THREAD
 NTAPI
 W32kGetCurrentThread(VOID)

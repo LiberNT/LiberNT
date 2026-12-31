@@ -104,6 +104,12 @@ typedef struct _W32K_PROCESS
     LIST_ENTRY DesktopHandles;
     PVOID CompositionState;
     ULONG UserObjects;
+    ULONG SharedPrimaryLockCount;
+    struct
+    {
+        LUID AdapterLuid;
+        UINT VidPnSourceId;
+    } SharedPrimaryLocks[8];
 } W32K_PROCESS, *PW32K_PROCESS;
 
 #define W32K_PROCESS_CONNECTED 0x00000001UL
@@ -207,9 +213,13 @@ typedef struct _W32K_FULL_CALLBACKS
     VOID (NTAPI *DisplayScaleChanged)(_In_ PW32K_DESKTOP Desktop, _In_ ULONG BitsPerPixel);
     VOID (NTAPI *CompositionTargetChanged)(_In_opt_ HWND TopLevel);
     VOID (NTAPI *CompositionContentTaken)(VOID);
+    NTSTATUS (NTAPI *DcPdev)(_In_ HDC Dc, _Outptr_ PVOID *Pdev);
+    NTSTATUS (NTAPI *WindowPresentState)(_In_ HWND Window);
+    VOID (NTAPI *CompositionRefresh)(VOID);
+    BOOLEAN (NTAPI *GpuOutputPresent)(_Inout_ HWND *Window, _In_ const RECT *Source, _In_ const RECT *Destination, _Out_ PULONG VidPnSourceId);
 } W32K_FULL_CALLBACKS, *PW32K_FULL_CALLBACKS;
 
-W32KBASEAPI NTSTATUS NTAPI W32kBaseInitialize(VOID);
+W32KBASEAPI NTSTATUS NTAPI W32kBaseInitialize(_In_ PDRIVER_OBJECT DriverObject);
 W32KBASEAPI NTSTATUS NTAPI W32kCreateSessionArea(_In_reads_(Count) const PCW32K_SESSION_PART *Parts, _In_ ULONG Count, _Inout_ PULONG Size, _In_ ULONG Tag, _Outptr_ PVOID *Created);
 W32KBASEAPI VOID NTAPI W32kRegisterFullCallbacks(_In_ const W32K_FULL_CALLBACKS *Callbacks);
 W32KBASEAPI VOID NTAPI W32kRegisterUserCleanup(_In_ W32K_USER_TYPE Type, _In_ PW32K_USER_CLEANUP Cleanup);
@@ -426,6 +436,7 @@ typedef struct _W32K_IME_HOTKEY_SETTING
 W32KBASEAPI ULONG NTAPI W32kQueryImeHotKeys(_In_ BOOLEAN DefaultUser, _In_ ULONG Count, _Out_writes_to_(Count, return) PW32K_IME_HOTKEY_SETTING Settings);
 W32KBASEAPI VOID NTAPI W32kQueryCursorScheme(_In_ BOOLEAN DefaultUser, _In_ ULONG Count, _In_reads_(Count) const PCWSTR *Names, _Out_writes_(Count * MAX_PATH) PWCHAR Paths);
 W32KBASEAPI BOOLEAN NTAPI W32kGetMonitorRectsLocked(_In_ const RECT *Rect, _In_ ULONG Flags, _Out_ PRECT Monitor, _Out_ PRECT Work);
+W32KBASEAPI ULONG NTAPI W32kQueryMonitorAreas(_Out_writes_(Max) PRECT Monitors, _Out_writes_(Max) PRECT Work, _In_ ULONG Max);
 W32KBASEAPI LONG NTAPI W32kNextCascadeOffset(_In_ const RECT *Rect, _In_ ULONG Flags, _In_ LONG Step);
 W32KBASEAPI ULONG NTAPI W32kGetMonitorDpiLocked(_In_opt_ HMONITOR Monitor);
 W32KBASEAPI ULONG NTAPI W32kGetRectDpiLocked(_In_ const RECT *Rect);

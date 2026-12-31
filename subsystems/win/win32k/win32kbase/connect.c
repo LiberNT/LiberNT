@@ -164,6 +164,12 @@ W32kStartDisplay(
         DPRINT1("win32kbase: no graphics kernel: 0x%08lx\n", Status);
         return Status;
     }
+    Status = WddmBridgeRegisterSession();
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("win32kbase: the graphics kernel refused the window manager of the session: 0x%08lx\n", Status);
+        return Status;
+    }
 
     Status = WddmHandOverStartSession(&CsrProcess->DxgProcess);
     if (!NT_SUCCESS(Status))

@@ -867,6 +867,7 @@ typedef struct _W32K_WINDOW_VIEW
 #define W32K_WINDOW_DESKTOP 0x00000008UL
 #define W32K_WINDOW_MESSAGE 0x00000010UL
 #define W32K_WINDOW_VIEW_NCACTIVE 0x00000020UL
+#define W32K_WINDOW_VIEW_ARRANGED 0x00000040UL
 
 /* USER handles: index in the low word, reuse count in the high word */
 #define W32K_USER_HANDLE_INDEX(Handle) ((ULONG)((ULONG_PTR)(Handle) & 0xFFFF))
