@@ -3470,6 +3470,10 @@
             while (parentClass(Rule) !== Object)
                 Rule = parentClass(Rule);
             expose("CSSRule", Rule);
+            const styleProto = Object.getPrototypeOf(box.querySelector("style"));
+            for (const name of ["type", "media"])
+                Object.defineProperty(styleProto, name, { configurable: true, enumerable: true,
+                    get() { return this.getAttribute(name) ?? ""; }, set(value) { this.setAttribute(name, String(value)); } });
             define("CDATASection", unmakeable("CDATASection", g.Text));
             define("ProcessingInstruction", unmakeable("ProcessingInstruction", g.CharacterData));
             /* FIXME: the DOM library has one class for both kinds of list */
@@ -12260,10 +12264,25 @@
             const attr = spec.attrName || name.toLowerCase();
             Object.defineProperty(target, name, { configurable: true, enumerable: true,
                 get() { return spec.get(this, reflectRaw(this, attr), reflectMode(this)); },
-                set(v) { spec.put(this, v, reflectMode(this), spec, attr); } });
+                set(v) {
+                    try {
+                        spec.put(this, v, reflectMode(this), spec, attr);
+                    } catch (e) {
+                        if (!browserPage)
+                            throw e;
+                        this.setAttribute(attr, String(v));
+                    }
+                } });
         }
     };
-    const reflectShared = proto => proto !== (g.HTMLElement && g.HTMLElement.prototype) && Object.prototype.hasOwnProperty.call(proto, "constructor")
+    let plainElement = null;
+    /* the elements of a page are made before the window has its HTMLElement */
+    const isPlainElement = proto => {
+        if (!plainElement)
+            plainElement = Object.getPrototypeOf(__lntParseHTML("<!DOCTYPE html><html><body><section></section></body></html>").document.querySelector("section"));
+        return proto === plainElement;
+    };
+    const reflectShared = proto => proto !== (g.HTMLElement && g.HTMLElement.prototype) && !(browserPage && isPlainElement(proto)) && Object.prototype.hasOwnProperty.call(proto, "constructor")
         && !!proto.constructor && proto.constructor.prototype === proto;
     const reflectElement = el => {
         const specs = reflectSpecs(el);

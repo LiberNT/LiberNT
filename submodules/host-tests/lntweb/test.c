@@ -1944,6 +1944,36 @@ TestInsertedScripts(const char *Library, size_t LibraryLength, const char *Boots
 }
 
 static void
+TestTagProperties(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char Page[] = "<!DOCTYPE html><html><head></head><body><ul type=disc><li value=4>a</ul><ol start=3 compact></ol><div align=center>x</div><hr>"
+                               "<p align=right></p><br><center></center><pre></pre><b>b</b><label for=x></label><section></section></body></html>";
+    static const struct { const char *Code, *Expected; } Cases[] = {
+        { "(() => { const s = document.createElement('style'); s.type = 'text/css'; return s.getAttribute('type'); })()", "text/css" },
+        { "['type', 'value', 'start', 'compact', 'align', 'noWrap', 'clear', 'cite', 'dateTime', 'size', 'htmlFor'].filter(n => n in document.querySelector('section')).join()", "" },
+        { "[document.querySelector('ul').type, document.querySelector('li').value, document.querySelector('ol').start, document.querySelector('ol').compact].join()", "disc,4,3,true" },
+        { "[document.querySelector('div').align, document.querySelector('p').align, document.querySelector('label').htmlFor].join()", "center,right,x" },
+        { "(() => { const u = document.createElement('ul'); u.type = 'none'; return u.getAttribute('type'); })()", "none" },
+        { "(() => { const l = document.createElement('li'); l.value = 7; document.querySelector('ul').appendChild(l); return l.getAttribute('value') + l.cloneNode().value; })()", "77" },
+        { "(() => { const s = document.createElement('style'), was = s.type + s.media; s.media = 'print'; return was + s.getAttribute('media'); })()", "print" },
+        { "['ul', 'li', 'div', 'hr', 'b'].every(n => document.querySelector(n) instanceof HTMLElement && document.createElement(n) instanceof HTMLElement)", "true" },
+    };
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char *Value;
+    size_t Index;
+
+    LoadPage(Runtime, Context, Page, "http://test/", true);
+    for (Index = 0; Index < sizeof(Cases) / sizeof(Cases[0]); Index++)
+    {
+        Value = Query(Context, Cases[Index].Code);
+        CHECK(strcmp(Value, Cases[Index].Expected) == 0, "%s gave %s", Cases[Index].Code, Value);
+        free(Value);
+    }
+    Close(Runtime, Context);
+}
+
+static void
 TestInterfaceNames(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
     static const char Page[] = "<!DOCTYPE html><html><head><style>p { color: red }</style></head><body><p class=a style='top:0'>x<!--c--><b>y</b></p>"
@@ -2429,6 +2459,7 @@ main(int argc, char **argv)
     TestStyleRules(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestComputedRules(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestInsertedScripts(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestTagProperties(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestInterfaceNames(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestDocumentMembers(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestBinaryBodies(Library, LibraryLength, Bootstrap, BootstrapLength);
