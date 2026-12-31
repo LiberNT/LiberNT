@@ -825,7 +825,7 @@ SmbcWsdNetwork(PSMBC_WSD_NETWORK Network)
                 In6->sin6_port = htons(SMBC_WSD_PORT_WIRE);
                 In6->sin6_addr.s6_addr[0] = 0xFF;
                 In6->sin6_addr.s6_addr[1] = 0x02;
-                In6->sin6_addr.s6_addr[13] = 0x0C;   /* ff02::c */
+                In6->sin6_addr.s6_addr[15] = 0x0C;   /* ff02::c */
                 In6->sin6_scope_id = Adapter->Ipv6IfIndex;
                 Targets[Count].IfIndex6 = Adapter->Ipv6IfIndex;
                 Targets[Count].Length = sizeof(struct sockaddr_in6);

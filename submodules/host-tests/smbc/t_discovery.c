@@ -1043,6 +1043,7 @@ static void TestCrowd(void)
     HOST_CHECK_MSG(strstr(Found, "WSDD-30=192.0.2.30:5357;") != NULL, "the other one is not among %s", Found);
 }
 
+static ULONG SixIndex;
 static BOOL OneAddress = TRUE, NoNetwork, Disabled, Locked, OtherAsks;
 
 LSTATUS WINAPI RegOpenKeyExW(HKEY Key, LPCWSTR SubKey, DWORD Options, REGSAM Access, PHKEY Result)
@@ -1103,6 +1104,7 @@ ULONG WINAPI GetAdaptersAddresses(ULONG Family, ULONG Flags, PVOID Reserved, PIP
     memset(List, 0, sizeof(*List));
     List->OperStatus = NoNetwork ? IfOperStatusDown : IfOperStatusUp;
     List->IfType = IF_TYPE_ETHERNET_CSMACD;
+    List->Ipv6IfIndex = SixIndex;
     List->FirstUnicastAddress = &Unicast;
     return ERROR_SUCCESS;
 }
@@ -1127,6 +1129,14 @@ static void TestNetwork(void)
     HOST_CHECK(!SmbcWsdNeighbour(&From, &Network));
     AddressOf("203.0.113.9", &From);
     HOST_CHECK(!SmbcWsdNeighbour(&From, &Network));
+    /* the protocol's group on the link of the card, FF02::C (WS-Discovery, 2.4) */
+    SixIndex = 4;
+    SmbcWsdNetwork(&Network);
+    AddressOf("ff02::c%4", &From);
+    HOST_CHECK(Network.Count == 3 && Network.Targets[2].IfIndex6 == 4 && Network.Targets[2].Length == sizeof(struct sockaddr_in6));
+    HOST_CHECK_MSG(memcmp(&((struct sockaddr_in6 *)&Network.Targets[2].Address)->sin6_addr, &((struct sockaddr_in6 *)&From)->sin6_addr, 16) == 0 &&
+                   ((struct sockaddr_in6 *)&Network.Targets[2].Address)->sin6_scope_id == 4, "another group is asked over IPv6");
+    SixIndex = 0;
     NoNetwork = TRUE;
     SmbcWsdNetwork(&Network);
     HOST_CHECK(Network.Count == 0 && Network.LinkCount == 0);
