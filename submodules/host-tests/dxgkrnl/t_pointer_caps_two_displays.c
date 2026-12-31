@@ -6,12 +6,17 @@
  */
 
 #include "drivers/directx/dxgkrnl/display.c"
+#define DxgkpGetDriverCaps DriverCapsOfAdapter
+#include "drivers/directx/dxgkrnl/adapter.c"
+#undef DxgkpGetDriverCaps
 #include <hostrt.h>
 
+LIST_ENTRY DxgkAdapterGlobalListHead;
+KSPIN_LOCK DxgkAdapterGlobalListLock;
 static DXGKRNL_ADAPTER Adapter;
 static DXGKRNL_MINIPORT_CONTEXT Miniport;
 static NTSTATUS CapsStatus;
-static ULONG Color, Queries;
+static ULONG Color, Queries, Width, Height;
 static BOOLEAN OtherAsks;
 
 static NTSTATUS Ask(ULONG Source, PVIDEO_POINTER_CAPABILITIES Caps)
@@ -37,8 +42,8 @@ NTSTATUS DxgkpGetDriverCaps(PDXGKRNL_ADAPTER Queried, PDXGK_DRIVERCAPS Caps)
     }
     RtlZeroMemory(Caps, DXGKP_DRIVERCAPS_QUERY_SIZE);
     Caps->PointerCaps.Color = Color;
-    Caps->MaxPointerWidth = 64;
-    Caps->MaxPointerHeight = 48;
+    Caps->MaxPointerWidth = Width;
+    Caps->MaxPointerHeight = Height;
     return CapsStatus;
 }
 
@@ -54,7 +59,39 @@ static VOID Start(NTSTATUS Status, ULONG HasColor)
     CapsStatus = Status;
     Color = HasColor;
     Queries = 0;
+    Width = 64;
+    Height = 48;
     OtherAsks = FALSE;
+}
+
+/* The driver says that its pointer has changed: the next question asks it again, the one after that does not */
+static VOID TestSupportChange(VOID)
+{
+    DXGKARGCB_NOTIFYCURSORSUPPORTCHANGE Change = { &Adapter, 0 };
+    VIDEO_POINTER_CAPABILITIES Caps;
+
+    Start(STATUS_SUCCESS, 1);
+    ExInitializeRundownProtection(&Adapter.ReverseCallbackRundownRef);
+    InitializeListHead(&DxgkAdapterGlobalListHead);
+    InsertTailList(&DxgkAdapterGlobalListHead, &Adapter.GlobalAdapterListEntry);
+    HOST_CHECK(Ask(0, &Caps) == STATUS_SUCCESS && Caps.MaxWidth == 64 && Caps.MaxHeight == 48 && Queries == 1);
+
+    Width = 128;
+    Height = 96;
+    HOST_CHECK(Ask(1, &Caps) == STATUS_SUCCESS && Caps.MaxWidth == 64 && Caps.MaxHeight == 48 && Queries == 1);
+    Change.VidPnSourceId = 2;
+    HOST_CHECK(DxgkCbNotifyCursorSupportChange(&Change) == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(Ask(1, &Caps) == STATUS_SUCCESS && Queries == 1);
+
+    Change.VidPnSourceId = 0;
+    HOST_CHECK(DxgkCbNotifyCursorSupportChange(&Change) == STATUS_SUCCESS);
+    HOST_CHECK(Ask(1, &Caps) == STATUS_SUCCESS && Queries == 2);
+    HOST_CHECK_MSG(Caps.MaxWidth == 128 && Caps.MaxHeight == 96, "the pointer is still %ux%u", (unsigned)Caps.MaxWidth, (unsigned)Caps.MaxHeight);
+    HOST_CHECK(Ask(0, &Caps) == STATUS_SUCCESS && Caps.MaxWidth == 128 && Caps.MaxHeight == 96 && Queries == 2);
+
+    Color = 0;
+    HOST_CHECK(DxgkCbNotifyCursorSupportChange(&Change) == STATUS_SUCCESS);
+    HOST_CHECK(Ask(0, &Caps) == STATUS_NOT_SUPPORTED && Ask(1, &Caps) == STATUS_NOT_SUPPORTED && Queries == 3);
 }
 
 int main(void)
@@ -79,5 +116,6 @@ int main(void)
     OtherAsks = TRUE;
     HOST_CHECK(Ask(0, &Caps) == STATUS_SUCCESS && Caps.MaxWidth == 64);
     HOST_CHECK(!OtherAsks && Ask(1, &Caps) == STATUS_SUCCESS);
+    TestSupportChange();
     return HOST_CHECK_DONE();
 }
