@@ -22,6 +22,7 @@ extern void func_RenderingModeTransform(void);
 extern void func_SystemFontFallback(void);
 extern void func_SystemFontList(void);
 extern void func_TrailingWhitespace(void);
+extern void func_TypographyRanges(void);
 
 const struct test winetest_testlist[] =
 {
@@ -46,6 +47,7 @@ const struct test winetest_testlist[] =
     { "SystemFontFallback", func_SystemFontFallback },
     { "SystemFontList", func_SystemFontList },
     { "TrailingWhitespace", func_TrailingWhitespace },
+    { "TypographyRanges", func_TypographyRanges },
 
     { 0, 0 }
 };

@@ -1113,15 +1113,19 @@ static HRESULT layout_shape_add_empty_user_features_range(struct shaping_context
 
 static HRESULT layout_shape_get_user_features(const struct dwrite_textlayout *layout, struct shaping_context *context)
 {
-    unsigned int i, f, start = 0, r, covered_length = 0, length, feature_count;
     struct regular_layout_run *run = context->run;
-    DWRITE_TYPOGRAPHIC_FEATURES *features;
     struct layout_range_iface *range;
     IDWriteTypography *typography;
+    DWRITE_TYPOGRAPHIC_FEATURES *features;
+    unsigned int i, end, f, r, length, feature_count;
+    BOOL last_empty = FALSE;
     HRESULT hr = E_OUTOFMEMORY;
 
-    range = (struct layout_range_iface *)get_layout_range_header_by_pos(&layout->typographies, 0);
-    if (range->h.range.length >= run->descr.stringLength && !range->iface)
+    i = run->descr.textPosition;
+    end = i + run->descr.stringLength;
+
+    range = (struct layout_range_iface *)get_layout_range_header_by_pos(&layout->typographies, i);
+    if (range && range->h.range.startPosition + range->h.range.length >= end && !range->iface)
         return S_OK;
 
     if (!(context->user_features.features = calloc(run->descr.stringLength, sizeof(*context->user_features.features))))
@@ -1129,56 +1133,58 @@ static HRESULT layout_shape_get_user_features(const struct dwrite_textlayout *la
     if (!(context->user_features.range_lengths = calloc(run->descr.stringLength, sizeof(*context->user_features.range_lengths))))
         goto failed;
 
-    for (i = run->descr.textPosition; i < run->descr.textPosition + run->descr.stringLength; ++i)
+    while (i < end)
     {
         range = (struct layout_range_iface *)get_layout_range_header_by_pos(&layout->typographies, i);
-        if (!range || !range->iface) continue;
+        if (range)
+            length = min(end, range->h.range.startPosition + range->h.range.length) - i;
+        else
+            length = end - i;
 
-        typography = (IDWriteTypography *)range->iface;
-        feature_count = IDWriteTypography_GetFontFeatureCount(typography);
+        typography = NULL;
+        feature_count = 0;
+        if (range && range->iface)
+        {
+            typography = (IDWriteTypography *)range->iface;
+            feature_count = IDWriteTypography_GetFontFeatureCount(typography);
+        }
+
         if (!feature_count)
         {
-            i = range->h.range.startPosition + range->h.range.length;
-            continue;
+            if (context->user_features.range_count && last_empty)
+                context->user_features.range_lengths[context->user_features.range_count - 1] += length;
+            else if (FAILED(hr = layout_shape_add_empty_user_features_range(context, length)))
+                goto failed;
+
+            last_empty = TRUE;
         }
-
-        if (start != i)
+        else
         {
-            if (FAILED(hr = layout_shape_add_empty_user_features_range(context, i - start))) goto failed;
-            covered_length += i - start;
-            start += range->h.range.length;
-        }
+            r = context->user_features.range_count;
+            if (!(features = malloc(sizeof(*features))))
+                goto failed;
 
-        r = context->user_features.range_count;
-        if (!(features = context->user_features.features[r] = malloc(sizeof(*features))))
-            goto failed;
+            context->user_features.features[r] = features;
+            context->user_features.range_lengths[r] = length;
+            features->featureCount = feature_count;
+            features->features = NULL;
+            context->user_features.range_count++;
 
-        context->user_features.range_lengths[r] = length = min(run->descr.textPosition + run->descr.stringLength,
-                range->h.range.startPosition + range->h.range.length) - i;
-        features->featureCount = feature_count;
-        if (!(features->features = calloc(feature_count, sizeof(*features->features))))
-            goto failed;
+            if (!(features->features = calloc(feature_count, sizeof(*features->features))))
+                goto failed;
 
-        for (f = 0; f < feature_count; ++f)
-        {
-            IDWriteTypography_GetFontFeature(typography, f, &features->features[f]);
+            for (f = 0; f < feature_count; ++f)
+                IDWriteTypography_GetFontFeature(typography, f, &features->features[f]);
+
+            last_empty = FALSE;
         }
 
         i += length;
-        covered_length += length;
-        context->user_features.range_count++;
-    }
-
-    if (context->user_features.range_count && covered_length < run->descr.stringLength)
-    {
-        if (FAILED(hr = layout_shape_add_empty_user_features_range(context, run->descr.stringLength - covered_length)))
-            goto failed;
     }
 
     hr = S_OK;
 
 failed:
-
     if (!context->user_features.range_count || FAILED(hr))
         layout_shape_clear_user_features_context(context);
 
