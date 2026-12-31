@@ -1,7 +1,8 @@
 /*
- * PROJECT:     LiberNT Win32 Base API
+ * PROJECT:     ReactOS system libraries
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Eras of the Japanese calendar
+ * PURPOSE:     Japanese era support
+ * COPYRIGHT:   Copyright 2019 Katayama Hirofumi MZ (katayama.hirofumi.mz@gmail.com)
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 

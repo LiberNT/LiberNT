@@ -1,8 +1,19 @@
 /*
- * PROJECT:     LiberNT Win32 Base API
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Snapshots of processes, threads, modules and heaps
- * COPYRIGHT:   Copyright 2026 LiberNT
+ * COPYRIGHT:       See COPYING in the top level directory
+ * PROJECT:         ReactOS system libraries
+ * FILE:            dll/win32/kernel32/client/toolhelp.c
+ * PURPOSE:         Toolhelp functions
+ * PROGRAMMER:      Thomas Weidenmueller <w3seek@reactos.com>
+ *                  Robert Dickenson (robd@mok.lvcm.com)
+ *
+ * NOTES:           Do NOT use the heap functions in here because they
+ *                  adulterate the heap statistics!
+ *
+ * UPDATE HISTORY:
+ *                  10/30/2004 Implemented some parts (w3)
+ *                             Inspired by the book "Windows NT Native API"
+ *                  Created 05 January 2003 (robd)
+ * COPYRIGHT:       Copyright 2026 LiberNT
  */
 
 #include <k32.h>

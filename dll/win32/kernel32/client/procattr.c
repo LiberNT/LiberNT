@@ -1,8 +1,9 @@
 /*
  * PROJECT:     LiberNT Win32 Base API
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
  * PURPOSE:     Attribute lists of new processes and threads
- * COPYRIGHT:   Copyright 2026 LiberNT
+ * COPYRIGHT:   Adapted from Wine dlls/kernelbase/process.c
+ *              Copyright 2026 LiberNT
  */
 
 #include <k32.h>
