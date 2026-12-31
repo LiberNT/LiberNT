@@ -45,11 +45,12 @@ static VOID Prepare(PRX_CONTEXT Context, PIRP Irp, PIO_STACK_LOCATION Stack, PFI
     Stack->FileObject = FileObject;
 }
 
-static VOID OpenAndClose(PCWSTR Name, ACCESS_MASK Access)
+static VOID OpenAndClose(PCWSTR Name, ACCESS_MASK Access, BOOLEAN Cancelled)
 {
     IO_SECURITY_CONTEXT Security = { 0 };
     FILE_OBJECT FileObject = { 0 };
     UNICODE_STRING Path;
+    BOOLEAN Opened;
     PFCB Fcb;
 
     RtlInitUnicodeString(&Path, Name);
@@ -63,9 +64,18 @@ static VOID OpenAndClose(PCWSTR Name, ACCESS_MASK Access)
         Stack.Flags = SL_OPEN_TARGET_DIRECTORY;
         Stack.Parameters.Create.SecurityContext = &Security;
         Context.MajorFunction = IRP_MJ_CREATE;
+        if (Cancelled)
+            SetFlag(Context.Flags, RX_CONTEXT_FLAG_CANCELLED);
         Context.Create.pNetRoot = (PMRX_NET_ROOT)&NetRoot;
         Context.Create.pVNetRoot = (PMRX_V_NET_ROOT)&Share;
-        HOST_CHECK(RxCreateFromNetRoot(&Context, &Path) == STATUS_SUCCESS);
+        Opened = RxCreateFromNetRoot(&Context, &Path) == STATUS_SUCCESS;
+        HOST_CHECK(Opened);
+    }
+    if (!Opened)
+    {
+        HOST_CHECK_MSG(Allocations == 0, "%ld blocks of a refused open stay allocated", (long)Allocations);
+        HOST_CHECK(NetRoot.NumberOfFcbs == 0 && Share.NodeReferenceCount == 2);
+        return;
     }
     Fcb = FileObject.FsContext;
     HOST_CHECK(Fcb != NULL && NodeType(Fcb) == RDBSS_NTC_OPENTARGETDIR_FCB);
@@ -116,8 +126,10 @@ int main(void)
     Share.NetRoot = &NetRoot;
     Share.NodeReferenceCount = 2;
 
-    OpenAndClose(L"\\dir\\new", FILE_WRITE_DATA);
-    OpenAndClose(L"\\dir\\new", FILE_WRITE_DATA);
-    OpenAndClose(L"\\", FILE_ADD_SUBDIRECTORY);
+    OpenAndClose(L"\\dir\\new", FILE_WRITE_DATA, FALSE);
+    OpenAndClose(L"\\dir\\new", FILE_WRITE_DATA, FALSE);
+    OpenAndClose(L"\\", FILE_ADD_SUBDIRECTORY, FALSE);
+    OpenAndClose(L"\\dir\\new", FILE_WRITE_DATA, TRUE);
+    OpenAndClose(L"\\dir\\new", FILE_WRITE_DATA, FALSE);
     return HOST_CHECK_DONE();
 }

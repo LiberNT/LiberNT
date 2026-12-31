@@ -5814,17 +5814,14 @@ RxCreateFromNetRoot(
             }
         }
 
-        /* Acquire the FCB */
-        Status = RxAcquireExclusiveFcb(Context, Fcb);
-        if (Status != STATUS_SUCCESS)
-        {
-            return Status;
-        }
+        /* Nobody else knows the FCB yet, so there is nothing to wait for or to cancel */
+        Status = RxAcquireExclusiveFcb(NULL, Fcb);
+        ASSERT(Status == STATUS_SUCCESS);
 
         /* Reference the FCB and release */
         RxReferenceNetFcb(Fcb);
         ++Fcb->OpenCount;
-        RxReleaseFcb(Context, Fcb);
+        RxReleaseFcb(NULL, Fcb);
 
         /* We're done! */
         return STATUS_SUCCESS;
