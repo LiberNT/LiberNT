@@ -370,6 +370,7 @@ list(APPEND SOURCE
     RtlProcessParameters.c
     RtlRemoteCall.c
     ThreadPoolExit.c
+    TpActivationContext.c
     UserStackLayout.c
     RtlImageHeaders.c
     LdrVerifyImageMatchesChecksum.c
