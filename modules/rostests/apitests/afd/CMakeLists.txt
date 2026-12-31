@@ -9,6 +9,7 @@ list(APPEND SOURCE
     udpdelivery.c
     poll.c
     send.c
+    socketevents.c
     windowsize.c)
 
 list(APPEND PCH_SKIP_SOURCE

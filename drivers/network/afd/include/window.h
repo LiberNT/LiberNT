@@ -24,3 +24,6 @@ typedef struct _AFD_RECEIVE_STATE
 
 /* All zero in a new window */
 PAFD_RECEIVE_STATE AfdWindowReceiveState(PCHAR Window);
+
+/* Not limited to the size that a program may set */
+PCHAR AfdNewWindow(ULONG Size);

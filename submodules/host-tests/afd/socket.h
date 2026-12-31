@@ -32,7 +32,19 @@ typedef struct _TEST_SOCKET
     ULONG Receives, Peeks, LongestReceive;
     NTSTATUS Refuse, SendStatus;
 
+    /* Everything the transport was given to send. While the test holds them, a send and a disconnect wait */
+    PUCHAR Sent;
+    ULONG SentLength, UrgentSends;
+    BOOLEAN HoldSends, HoldDisconnects, KeepWhenCancelled, Aborted;
+    PIRP Send, Disconnecting;
+
     USHORT Disconnects, DisconnectFlags;
+    LARGE_INTEGER DisconnectTimeout;
+    BOOLEAN CleanedUp;
+    LONG References;
+
+    /* Bytes that come back with a disconnect */
+    const CHAR *PeerBytes;
 } TEST_SOCKET, *PTEST_SOCKET;
 
 /* One request of a program; Io.Status is STATUS_PENDING until it is completed */
@@ -53,6 +65,7 @@ typedef struct _CALL
         AFD_ENUM_NETWORK_EVENTS_INFO Enumerate;
         AFD_INFO Info;
         AFD_POLL_INFO Poll;
+        AFD_SEND_INFO Send;
         UCHAR Raw[64];
     } Request;
 } CALL, *PCALL;
@@ -64,18 +77,48 @@ extern PIO_COMPLETION_ROUTINE OnCompletion;
 extern LONG MapFailAfter;
 extern PVOID BadPage;
 
+/* Runs when the driver waits for an event that is not set yet */
+extern VOID (*OnWait)(VOID);
+
+/* Runs once, before the driver gets the lock of a socket */
+extern VOID (*OnLock)(VOID);
+
+/* The attributes of the last handle that was opened for a caller, and how many handles were closed */
+extern ULONG HandleAttributes, HandlesClosed;
+
+/* How the last handle was referenced, the one that is not valid, and what a 32-bit program leaves out of an address */
+extern ACCESS_MASK HandleAccess;
+extern KPROCESSOR_MODE HandleMode;
+extern PVOID BadHandle;
+extern ULONG_PTR HandleBase;
+
+/* The caller of the next requests, and by how much their output is too short */
+extern KPROCESSOR_MODE CallerMode;
+extern ULONG MissingOutput;
+
+/* The timer that was set last */
+extern PKTIMER LastTimer;
+extern TDI_ADD_ADDRESS_HANDLER_V2 OnNewAddress;
+extern TDI_DEL_ADDRESS_HANDLER_V2 OnLostAddress;
+
 int StartDriver(VOID);
 
 PTEST_SOCKET NewSocket(ULONG Flags);
 PTEST_SOCKET ConnectedSocket(ULONG Window);
 PTEST_SOCKET DatagramSocket(VOID);
+VOID CleanUp(PTEST_SOCKET Socket);
 VOID CloseSocket(PTEST_SOCKET Socket);
+
+/* References that the driver has taken since the socket was connected */
+LONG Held(PTEST_SOCKET Socket);
 
 /* The peer */
 VOID Arrive(PTEST_SOCKET Socket, const VOID *Data, ULONG Length);
 VOID ArriveUrgent(PTEST_SOCKET Socket, CHAR Byte);
 VOID End(PTEST_SOCKET Socket, NTSTATUS Status);
 VOID CompleteWaiting(PTEST_SOCKET Socket, NTSTATUS Status, ULONG_PTR Information);
+VOID FinishSend(PTEST_SOCKET Socket, NTSTATUS Status);
+VOID FinishDisconnect(PTEST_SOCKET Socket, NTSTATUS Status);
 
 VOID ArriveDatagram(PTEST_SOCKET Socket, NTSTATUS Status, USHORT Port, const VOID *Data, ULONG Length, const VOID *Control, ULONG ControlLength);
 
@@ -83,6 +126,7 @@ VOID ArriveDatagram(PTEST_SOCKET Socket, NTSTATUS Status, USHORT Port, const VOI
 VOID Submit(PCALL Call, PTEST_SOCKET Socket, UCHAR Major, ULONG Code, ULONG Length);
 VOID Receive(PCALL Call, PTEST_SOCKET Socket, PVOID Buffer, ULONG Length, ULONG AfdFlags, ULONG TdiFlags);
 VOID ReceiveBuffers(PCALL Call, PTEST_SOCKET Socket, ULONG Count, ULONG AfdFlags, ULONG TdiFlags);
+BOOLEAN Fast(ULONG Code, BOOLEAN Wait, PCALL Call, PTEST_SOCKET Socket, ULONG Length);
 BOOLEAN FastReceive(PCALL Call, PTEST_SOCKET Socket, ULONG Count, ULONG AfdFlags, ULONG TdiFlags);
 VOID WaitForAcceptData(PCALL Call, PTEST_SOCKET Socket, PVOID Buffer, ULONG Length);
 BOOLEAN IsWaiting(PCALL Call);
@@ -91,16 +135,23 @@ VOID Cancel(PCALL Call);
 
 /* The bytes a receive that does not wait gets, or minus its status */
 LONG Get(PTEST_SOCKET Socket, PVOID Buffer, ULONG Length, ULONG TdiFlags);
+VOID Send(PCALL Call, PTEST_SOCKET Socket, const VOID *Data, ULONG Length, ULONG AfdFlags, ULONG TdiFlags);
 NTSTATUS SendByte(PTEST_SOCKET Socket);
+BOOLEAN SentIs(PTEST_SOCKET Socket, const CHAR *Expected);
 ULONG Unread(PTEST_SOCKET Socket);
 VOID SetSocket(PTEST_SOCKET Socket, ULONG Class, ULONG Value);
+VOID StartDisconnect(PCALL Call, PTEST_SOCKET Socket, ULONG Type, LONGLONG Timeout);
 NTSTATUS Disconnect(PTEST_SOCKET Socket, ULONG Type);
 ULONG Events(PTEST_SOCKET Socket);
 VOID SelectEvents(PTEST_SOCKET Socket, PKEVENT Event, ULONG Events);
 ULONG Enumerate(PTEST_SOCKET Socket, PKEVENT Event, PNTSTATUS CloseStatus);
 
-/* The four parts of the test */
+/* The parts of the test */
 VOID TestStream(VOID);
+VOID TestPolling(VOID);
 VOID TestEnding(VOID);
 VOID TestUrgent(VOID);
 VOID TestDatagram(VOID);
+VOID TestShutdown(VOID);
+VOID TestClosing(VOID);
+VOID TestDriver(VOID);

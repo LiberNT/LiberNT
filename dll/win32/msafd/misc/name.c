@@ -7,8 +7,6 @@
 
 #include "provider.h"
 
-#define SHUTDOWN_TIMEOUT (-1000000LL)
-
 /* The path of a named socket ends with its terminator, an unnamed one has the full length */
 static INT
 UnixNameLength(
@@ -127,7 +125,7 @@ ShutdownSocket(
     _In_ INT How)
 {
     static const DWORD Events[] = { WSH_NOTIFY_SHUTDOWN_RECEIVE, WSH_NOTIFY_SHUTDOWN_SEND, WSH_NOTIFY_SHUTDOWN_ALL };
-    AFD_DISCONNECT_INFO Info;
+    AFD_DISCONNECT_INFO Info = { 0 };
     NTSTATUS Status;
     INT Error;
 
@@ -137,8 +135,7 @@ ShutdownSocket(
     if (!Info.DisconnectType)
         return WSAEINVAL;
 
-    /* A stream sends what it has accepted before it ends */
-    Info.Timeout.QuadPart = How == SD_SEND && Socket->SharedData->SocketType == SOCK_STREAM ? 0 : SHUTDOWN_TIMEOUT;
+    /* Without a time to wait: the end follows the data that was accepted, and the program goes on */
     Status = MsafdCallDriver(Call, Socket->Handle, IOCTL_AFD_DISCONNECT, &Info, sizeof(Info), NULL, 0, NULL);
     MsafdRecordShutdown(Socket, Info.DisconnectType, Status);
     Error = TranslateNtStatusError(Status);

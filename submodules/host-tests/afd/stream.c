@@ -574,15 +574,17 @@ Closing(VOID)
     PTEST_SOCKET Socket = ConnectedSocket(4);
     CHAR Data[8];
     CALL Calls[3];
-    ULONG Index;
 
     Receive(&Calls[0], Socket, Data, 8, AFD_OVERLAPPED | AFD_WAITALL, TDI_RECEIVE_NORMAL);
     Receive(&Calls[1], Socket, Data, 4, AFD_OVERLAPPED, TDI_RECEIVE_NORMAL);
     Receive(&Calls[2], Socket, Data, 1, AFD_OVERLAPPED, TDI_RECEIVE_EXPEDITED);
     Arrive(Socket, "ab", 2);
     CloseSocket(Socket);
-    for (Index = 0; Index < 3; Index++)
-        HOST_CHECK(!NT_SUCCESS(Done(&Calls[Index])));
+
+    /* What a receive has got already is its own */
+    HOST_CHECK(Done(&Calls[0]) == STATUS_SUCCESS && Calls[0].Io.Information == 2 && !memcmp(Data, "ab", 2));
+    HOST_CHECK(Done(&Calls[1]) == STATUS_CONNECTION_ABORTED && Calls[1].Io.Information == 0);
+    HOST_CHECK(Done(&Calls[2]) == STATUS_LOCAL_DISCONNECT && Calls[2].Io.Information == 0);
 }
 
 VOID

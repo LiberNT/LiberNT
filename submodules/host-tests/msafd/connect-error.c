@@ -100,9 +100,7 @@ NTSTATUS NTAPI NtDeviceIoControlFile(HANDLE File, HANDLE Event, PIO_APC_ROUTINE 
     }
     else
     {
-        Poll->Handles[0].Events = 0;
         Poll->HandleCount = 0;
-        Iosb->Status = STATUS_TIMEOUT;
     }
     DuringQuery = NULL;
     if (During)

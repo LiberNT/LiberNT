@@ -46,7 +46,8 @@ MsafdGetConnectResult(
     Poll.HandleCount = 1;
     Poll.Handles[0].Handle = Socket->Handle;
     Poll.Handles[0].Events = AFD_EVENT_CONNECT | AFD_EVENT_CONNECT_FAIL;
-    if (MsafdCallDriver(Call, Socket->Handle, IOCTL_AFD_SELECT, &Poll, sizeof(Poll), &Poll, sizeof(Poll), NULL) != STATUS_SUCCESS)
+    if (MsafdCallDriver(Call, Socket->Handle, IOCTL_AFD_SELECT, &Poll, sizeof(Poll), &Poll, sizeof(Poll), NULL) != STATUS_SUCCESS
+        || !Poll.HandleCount)
         return FALSE;
     if (Poll.Handles[0].Events & AFD_EVENT_CONNECT_FAIL)
         *Error = TranslateNtStatusError(Poll.Handles[0].Status);

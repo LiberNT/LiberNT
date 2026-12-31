@@ -18,6 +18,16 @@ BOOLEAN MutexTaken, Caller32, CancelledBefore;
 PIO_COMPLETION_ROUTINE OnCompletion;
 LONG MapFailAfter = -1;
 PVOID BadPage;
+VOID (*OnWait)(VOID);
+VOID (*OnLock)(VOID);
+ULONG HandleAttributes, HandlesClosed, MissingOutput;
+PVOID BadHandle;
+ULONG_PTR HandleBase;
+ACCESS_MASK HandleAccess;
+KPROCESSOR_MODE HandleMode, CallerMode = UserMode;
+PKTIMER LastTimer;
+TDI_ADD_ADDRESS_HANDLER_V2 OnNewAddress;
+TDI_DEL_ADDRESS_HANDLER_V2 OnLostAddress;
 static DRIVER_OBJECT AfdDriver, TransportDriver;
 
 /* The lock of a socket is a mutex that its owner can take again */
@@ -43,13 +53,19 @@ NTSTATUS NTAPI
 KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESSOR_MODE Mode, BOOLEAN Alertable, PLARGE_INTEGER Timeout)
 {
     PRKMUTEX Mutex = Object;
+    VOID (*Meanwhile)(VOID) = OnLock;
 
     if (Mutex->Header.Type != MutantObject)
     {
+        if (Mutex->Header.SignalState <= 0 && OnWait)
+            OnWait();
         if (Mutex->Header.SignalState <= 0)
             HostFail("wait for %p would never end", Object);
         return STATUS_SUCCESS;
     }
+    OnLock = NULL;
+    if (Meanwhile)
+        Meanwhile();
     if (MutexTaken)
     {
         if (Timeout && !Timeout->QuadPart)
@@ -84,9 +100,20 @@ NTSTATUS NTAPI
 ObReferenceObjectByHandle(HANDLE Handle, ACCESS_MASK Access, POBJECT_TYPE Type, KPROCESSOR_MODE Mode, PVOID *Object,
                           POBJECT_HANDLE_INFORMATION Information)
 {
-    *Object = Handle;
-    ObReferenceObject(Handle);
+    HandleAccess = Access;
+    HandleMode = Mode;
+    if (Handle == BadHandle)
+        return STATUS_INVALID_HANDLE;
+    *Object = (PVOID)((ULONG_PTR)Handle | HandleBase);
+    ObReferenceObject(*Object);
     return STATUS_SUCCESS;
+}
+
+BOOLEAN NTAPI
+KeSetTimer(PKTIMER Timer, LARGE_INTEGER DueTime, PKDPC Dpc)
+{
+    LastTimer = Timer;
+    return KeSetTimerEx(Timer, DueTime, 0, Dpc);
 }
 
 /* The only file that the driver opens is the address of a socket that is being bound */
@@ -106,7 +133,24 @@ ZwCreateFile(PHANDLE Handle, ACCESS_MASK Access, POBJECT_ATTRIBUTES Attributes, 
 NTSTATUS NTAPI
 ZwClose(HANDLE Handle)
 {
+    HandlesClosed++;
     return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI
+ObOpenObjectByPointer(PVOID Object, ULONG Attributes, PACCESS_STATE State, ACCESS_MASK Access, POBJECT_TYPE Type, KPROCESSOR_MODE Mode,
+                      PHANDLE Handle)
+{
+    HOST_CHECK(Access == (GENERIC_READ | GENERIC_WRITE));
+    HandleAttributes = Attributes;
+    *Handle = Object;
+    return STATUS_SUCCESS;
+}
+
+PEPROCESS NTAPI
+IoGetRequestorProcess(PIRP Irp)
+{
+    return IoGetCurrentProcess();
 }
 
 /* Requests that the driver sends to its transport and waits for; no test needs their answer */
@@ -126,7 +170,10 @@ DbgBreakPoint(VOID)
 NTSTATUS NTAPI
 TdiRegisterPnPHandlers(PTDI_CLIENT_INTERFACE_INFO Info, ULONG Size, HANDLE *Handle)
 {
-    return STATUS_NOT_SUPPORTED;
+    OnNewAddress = Info->AddAddressHandlerV2;
+    OnLostAddress = Info->DelAddressHandlerV2;
+    *Handle = Info;
+    return STATUS_SUCCESS;
 }
 
 VOID NTAPI
@@ -238,14 +285,108 @@ CompleteWaiting(PTEST_SOCKET Socket, NTSTATUS Status, ULONG_PTR Information)
     CompleteTransport(Irp, Status, Information);
 }
 
+VOID
+FinishSend(PTEST_SOCKET Socket, NTSTATUS Status)
+{
+    PIRP Irp = Socket->Send;
+
+    HOST_CHECK(Irp != NULL);
+    if (!Irp)
+        return;
+    Socket->Send = NULL;
+    CompleteTransport(Irp, Status, Status ? 0 : MmGetMdlByteCount(Irp->MdlAddress));
+}
+
+VOID
+FinishDisconnect(PTEST_SOCKET Socket, NTSTATUS Status)
+{
+    PIRP Irp = Socket->Disconnecting;
+
+    HOST_CHECK(Irp != NULL);
+    if (!Irp)
+        return;
+    Socket->Disconnecting = NULL;
+    CompleteTransport(Irp, Status, 0);
+}
+
 static VOID NTAPI
 CancelTransport(PDEVICE_OBJECT Device, PIRP Irp)
 {
     PTEST_SOCKET Socket = SocketOfTransport(IoGetCurrentIrpStackLocation(Irp)->FileObject);
 
     IoReleaseCancelSpinLock(Irp->CancelIrql);
-    HOST_CHECK(Socket->Waiting == Irp);
-    CompleteWaiting(Socket, STATUS_CANCELLED, 0);
+    if (Socket->KeepWhenCancelled)
+        return;
+    if (Socket->Send == Irp)
+        FinishSend(Socket, STATUS_CANCELLED);
+    else if (Socket->Disconnecting == Irp)
+        FinishDisconnect(Socket, STATUS_CANCELLED);
+    else
+    {
+        HOST_CHECK(Socket->Waiting == Irp);
+        CompleteWaiting(Socket, STATUS_CANCELLED, 0);
+    }
+}
+
+static NTSTATUS
+Hold(PIRP *Place, PIRP Irp)
+{
+    HOST_CHECK(!*Place);
+    IoMarkIrpPending(Irp);
+    *Place = Irp;
+    IoSetCancelRoutine(Irp, CancelTransport);
+    return STATUS_PENDING;
+}
+
+/* An abort takes back everything that waits, a graceful end comes behind the last send */
+static NTSTATUS
+DisconnectTransport(PTEST_SOCKET Socket, PIRP Irp)
+{
+    PTDI_REQUEST_KERNEL_DISCONNECT Request = (PTDI_REQUEST_KERNEL_DISCONNECT)&IoGetCurrentIrpStackLocation(Irp)->Parameters;
+
+    Socket->Disconnects++;
+    Socket->DisconnectFlags = (USHORT)Request->RequestFlags;
+    Socket->DisconnectTimeout = *(PLARGE_INTEGER)Request->RequestSpecific;
+    HOST_CHECK(Socket->DisconnectFlags == TDI_DISCONNECT_ABORT || Socket->DisconnectFlags == TDI_DISCONNECT_RELEASE);
+    HOST_CHECK(!Socket->Disconnecting);
+    if (Socket->PeerBytes)
+    {
+        Request->ReturnConnectionInformation->UserData = Request->ReturnConnectionInformation->Options = (PVOID)Socket->PeerBytes;
+        Request->ReturnConnectionInformation->UserDataLength = (LONG)strlen(Socket->PeerBytes);
+        Request->ReturnConnectionInformation->OptionsLength = (LONG)strlen(Socket->PeerBytes);
+    }
+    if (Socket->DisconnectFlags == TDI_DISCONNECT_ABORT)
+    {
+        Socket->Aborted = TRUE;
+        if (Socket->Send)
+            FinishSend(Socket, STATUS_CONNECTION_RESET);
+        if (Socket->Waiting)
+            CompleteWaiting(Socket, STATUS_CONNECTION_RESET, 0);
+    }
+    else
+    {
+        HOST_CHECK(!Socket->Send && !Socket->Aborted);
+    }
+    if (Socket->HoldDisconnects)
+        return Hold(&Socket->Disconnecting, Irp);
+    return CompleteTransport(Irp, STATUS_SUCCESS, 0);
+}
+
+static NTSTATUS
+SendTransport(PTEST_SOCKET Socket, PIRP Irp)
+{
+    ULONG Length = MmGetMdlByteCount(Irp->MdlAddress);
+
+    if (Socket->Aborted)
+        return CompleteTransport(Irp, STATUS_INVALID_CONNECTION, 0);
+    if (Socket->SendStatus)
+        return CompleteTransport(Irp, Socket->SendStatus, 0);
+    Socket->Sent = realloc(Socket->Sent, Socket->SentLength + Length);
+    RtlCopyMemory(Socket->Sent + Socket->SentLength, MmGetMdlVirtualAddress(Irp->MdlAddress), Length);
+    Socket->SentLength += Length;
+    if (((PTDI_REQUEST_KERNEL_SEND)&IoGetCurrentIrpStackLocation(Irp)->Parameters)->SendFlags & TDI_SEND_EXPEDITED)
+        Socket->UrgentSends++;
+    return Socket->HoldSends ? Hold(&Socket->Send, Irp) : CompleteTransport(Irp, STATUS_SUCCESS, Length);
 }
 
 static NTSTATUS NTAPI
@@ -258,18 +399,14 @@ DispatchTransport(PDEVICE_OBJECT Device, PIRP Irp)
     ULONG Count = 0;
 
     if (Stack->MinorFunction == TDI_DISCONNECT)
-    {
-        Socket->Disconnects++;
-        Socket->DisconnectFlags = (USHORT)((PTDI_REQUEST_KERNEL_DISCONNECT)&Stack->Parameters)->RequestFlags;
-        return CompleteTransport(Irp, STATUS_SUCCESS, 0);
-    }
+        return DisconnectTransport(Socket, Irp);
     if (Stack->MinorFunction == TDI_SEND)
-        return CompleteTransport(Irp, Socket->SendStatus, Socket->SendStatus ? 0 : MmGetMdlByteCount(Irp->MdlAddress));
+        return SendTransport(Socket, Irp);
     if (Stack->MinorFunction != TDI_RECEIVE && Stack->MinorFunction != TDI_RECEIVE_DATAGRAM)
         return CompleteTransport(Irp, STATUS_NOT_SUPPORTED, 0);
 
     /* The driver has one receive at a time, and none that writes nothing */
-    HOST_CHECK(!Socket->Waiting);
+    HOST_CHECK(!Socket->Waiting && !Socket->Aborted);
     if (Stack->MinorFunction == TDI_RECEIVE)
     {
         HOST_CHECK(Request->ReceiveLength != 0);
@@ -371,7 +508,7 @@ Submit(PCALL Call, PTEST_SOCKET Socket, UCHAR Major, ULONG Code, ULONG Length)
     Call->Socket = Socket;
     Call->Irp = IoAllocateIrp(1, FALSE);
     Call->Irp->Cancel = CancelledBefore;
-    Call->Irp->RequestorMode = UserMode;
+    Call->Irp->RequestorMode = CallerMode;
     Call->Irp->UserIosb = &Call->Io;
     Call->Io.Status = STATUS_PENDING;
     Call->Io.Information = 0;
@@ -382,9 +519,9 @@ Submit(PCALL Call, PTEST_SOCKET Socket, UCHAR Major, ULONG Code, ULONG Length)
     {
         Stack->Parameters.DeviceIoControl.IoControlCode = Code;
         Stack->Parameters.DeviceIoControl.InputBufferLength = Length;
-        Stack->Parameters.DeviceIoControl.OutputBufferLength = Length;
+        Stack->Parameters.DeviceIoControl.OutputBufferLength = Length - MissingOutput;
         Stack->Parameters.DeviceIoControl.Type3InputBuffer = &Call->Request;
-        Call->Irp->AssociatedIrp.SystemBuffer = &Call->Request;
+        Call->Irp->AssociatedIrp.SystemBuffer = Call->Irp->UserBuffer = &Call->Request;
     }
     else if (Major == IRP_MJ_READ)
     {
@@ -497,15 +634,19 @@ Receive(PCALL Call, PTEST_SOCKET Socket, PVOID Buffer, ULONG Length, ULONG AfdFl
 }
 
 BOOLEAN
-FastReceive(PCALL Call, PTEST_SOCKET Socket, ULONG Count, ULONG AfdFlags, ULONG TdiFlags)
+Fast(ULONG Code, BOOLEAN Wait, PCALL Call, PTEST_SOCKET Socket, ULONG Length)
 {
-    ULONG Length = PrepareReceive(Call, Count, AfdFlags, TdiFlags);
     BOOLEAN Taken;
 
-    Taken = AfdDriver.FastIoDispatch->FastIoDeviceControl(&Socket->File, TRUE, &Call->Request, Length, NULL, 0, IOCTL_AFD_RECV, &Call->Io,
-                                                          Afd);
+    Taken = AfdDriver.FastIoDispatch->FastIoDeviceControl(&Socket->File, Wait, &Call->Request, Length, NULL, 0, Code, &Call->Io, Afd);
     HOST_CHECK(Socket->Fcb->Mutex.Header.SignalState == 1);
     return Taken;
+}
+
+BOOLEAN
+FastReceive(PCALL Call, PTEST_SOCKET Socket, ULONG Count, ULONG AfdFlags, ULONG TdiFlags)
+{
+    return Fast(IOCTL_AFD_RECV, TRUE, Call, Socket, PrepareReceive(Call, Count, AfdFlags, TdiFlags));
 }
 
 LONG
@@ -519,19 +660,27 @@ Get(PTEST_SOCKET Socket, PVOID Buffer, ULONG Length, ULONG TdiFlags)
     return NT_SUCCESS(Status) ? (LONG)Call.Io.Information : (LONG)Status;
 }
 
+VOID
+Send(PCALL Call, PTEST_SOCKET Socket, const VOID *Data, ULONG Length, ULONG AfdFlags, ULONG TdiFlags)
+{
+    Call->Buffers[0] = (AFD_WSABUF){ Length, (PCHAR)Data };
+    Call->Request.Send = (AFD_SEND_INFO){ Call->Buffers, 1, AfdFlags, TdiFlags };
+    Submit(Call, Socket, IRP_MJ_DEVICE_CONTROL, IOCTL_AFD_SEND, sizeof(Call->Request.Send));
+}
+
 NTSTATUS
 SendByte(PTEST_SOCKET Socket)
 {
-    AFD_SEND_INFO *Request;
     CALL Call;
 
-    Request = (AFD_SEND_INFO *)&Call.Request;
-    RtlZeroMemory(Request, sizeof(*Request));
-    Call.Buffers[0] = (AFD_WSABUF){ 1, "x" };
-    Request->BufferArray = Call.Buffers;
-    Request->BufferCount = 1;
-    Submit(&Call, Socket, IRP_MJ_DEVICE_CONTROL, IOCTL_AFD_SEND, sizeof(*Request));
+    Send(&Call, Socket, "x", 1, 0, 0);
     return Done(&Call);
+}
+
+BOOLEAN
+SentIs(PTEST_SOCKET Socket, const CHAR *Expected)
+{
+    return Socket->SentLength == strlen(Expected) && !memcmp(Socket->Sent, Expected, Socket->SentLength);
 }
 
 ULONG
@@ -557,14 +706,20 @@ SetSocket(PTEST_SOCKET Socket, ULONG Class, ULONG Value)
     HOST_CHECK(Done(&Call) == STATUS_SUCCESS);
 }
 
+VOID
+StartDisconnect(PCALL Call, PTEST_SOCKET Socket, ULONG Type, LONGLONG Timeout)
+{
+    Call->Request.Disconnect.DisconnectType = Type;
+    Call->Request.Disconnect.Timeout.QuadPart = Timeout;
+    Submit(Call, Socket, IRP_MJ_DEVICE_CONTROL, IOCTL_AFD_DISCONNECT, sizeof(Call->Request.Disconnect));
+}
+
 NTSTATUS
 Disconnect(PTEST_SOCKET Socket, ULONG Type)
 {
     CALL Call;
 
-    Call.Request.Disconnect.DisconnectType = Type;
-    Call.Request.Disconnect.Timeout.QuadPart = -10000000;
-    Submit(&Call, Socket, IRP_MJ_DEVICE_CONTROL, IOCTL_AFD_DISCONNECT, sizeof(Call.Request.Disconnect));
+    StartDisconnect(&Call, Socket, Type, 0);
     return Done(&Call);
 }
 
@@ -662,6 +817,7 @@ ConnectedSocket(ULONG Window)
     if (Window)
         Fcb->Recv.Size = Window;
     Fcb->Connection.Object = &Socket->Transport;
+    ObReferenceObject(&Socket->Transport);
     Fcb->RemoteAddress = TaBuildNullTransportAddress(TDI_ADDRESS_TYPE_IP);
     HOST_CHECK(TdiBuildConnectionInfo(&Fcb->ConnectCallInfo, Fcb->RemoteAddress) == STATUS_SUCCESS);
     HOST_CHECK(TdiBuildConnectionInfo(&Fcb->ConnectReturnInfo, Fcb->RemoteAddress) == STATUS_SUCCESS);
@@ -669,7 +825,14 @@ ConnectedSocket(ULONG Window)
     HOST_CHECK(MakeSocketIntoConnection(Fcb) == STATUS_SUCCESS);
     Fcb->PollState &= ~AFD_EVENT_CONNECT;
     SocketStateUnlock(Fcb);
+    Socket->References = HostObjectReferences;
     return Socket;
+}
+
+LONG
+Held(PTEST_SOCKET Socket)
+{
+    return HostObjectReferences - Socket->References;
 }
 
 PTEST_SOCKET
@@ -703,17 +866,30 @@ DatagramSocket(VOID)
 }
 
 VOID
-CloseSocket(PTEST_SOCKET Socket)
+CleanUp(PTEST_SOCKET Socket)
 {
     CALL Call;
 
     Submit(&Call, Socket, IRP_MJ_CLEANUP, 0, 0);
     HOST_CHECK(Done(&Call) == STATUS_SUCCESS);
+    Socket->CleanedUp = TRUE;
+}
+
+/* The last reference to the file is gone, so nothing may still work for the socket in the background */
+VOID
+CloseSocket(PTEST_SOCKET Socket)
+{
+    CALL Call;
+
+    if (!Socket->CleanedUp)
+        CleanUp(Socket);
+    HOST_CHECK(!Socket->Fcb->BackgroundDisconnect);
     Socket->Fcb = NULL;
     Submit(&Call, Socket, IRP_MJ_CLOSE, 0, 0);
     HOST_CHECK(Done(&Call) == STATUS_SUCCESS);
-    HOST_CHECK(!Socket->Waiting);
+    HOST_CHECK(!Socket->Waiting && !Socket->Send && !Socket->Disconnecting);
     HOST_CHECK(!HostQueuedWorkItems());
+    free(Socket->Sent);
     free(Socket->Queue);
     free(Socket);
 }

@@ -6,6 +6,8 @@
  */
 
 #include "afd.h"
+#include "connection.h"
+#include "endpoint.h"
 #include "receive.h"
 
 BOOLEAN
@@ -18,8 +20,6 @@ AfdStreamEnded(PAFD_FCB FCB)
 static VOID
 AfdEndStream(PAFD_FCB FCB, NTSTATUS Status)
 {
-    FCB->TdiReceiveClosed = TRUE;
-
     /* A send has found the connection broken before */
     if (FCB->PollState & AFD_EVENT_ABORT)
         return;
@@ -36,13 +36,6 @@ AfdEndStream(PAFD_FCB FCB, NTSTATUS Status)
     FCB->PollState |= AFD_EVENT_ABORT;
     FCB->Recv.Content = FCB->Recv.BytesUsed = 0;
     FCB->OobLength = 0;
-}
-
-static BOOLEAN
-AfdNobodyReceives(PAFD_FCB FCB)
-{
-    return FCB->ReceiveShutdown && IsListEmpty(&FCB->PendingIrpList[FUNCTION_RECV]) &&
-           IsListEmpty(&FCB->PendingIrpList[FUNCTION_RECV_OOB]) && IsListEmpty(&FCB->PendingIrpList[FUNCTION_ACCEPT]);
 }
 
 /* A full window is filled again when half of it was received, so that small receives do not move it each time */
@@ -79,7 +72,7 @@ AfdAskTransport(PAFD_FCB FCB)
     if (State->Starved)
         return;
 
-    if (AfdMakeRoom(FCB) && !AfdNobodyReceives(FCB))
+    if (AfdMakeRoom(FCB))
     {
         State->Asked = AFD_ASKED_DATA;
         State->Offset = FCB->Recv.Content;
@@ -89,7 +82,6 @@ AfdAskTransport(PAFD_FCB FCB)
     else
     {
         /* Without room for data the end and urgent bytes are still of interest */
-        /* TODO: reset the connection when data comes that nobody can receive any more */
         /* FIXME: an end behind data that has no room yet is reported only when that data has moved into the window */
         if (State->MoreBehind || FCB->CleanedUp)
             return;
@@ -107,11 +99,37 @@ AfdAskTransport(PAFD_FCB FCB)
     }
 }
 
+/* The transport tells of a reset only in answer to a request, and has none of this driver behind a graceful end or a full window. A
+   receive that begins with either asks first, because a reset takes away what was not received before */
+/* FIXME: a program that waits for events or asks for the state of the socket does not learn of such a reset */
+VOID
+AfdLookForReset(PAFD_FCB FCB)
+{
+    PAFD_RECEIVE_STATE State;
+
+    if (!AfdStreamConnected(FCB) || AfdStreamBroken(FCB) || FCB->ReceiveIrp.InFlightRequest || !FCB->Recv.Window)
+        return;
+    State = AfdWindowReceiveState(FCB->Recv.Window);
+    if (AfdStreamEnded(FCB) ? FCB->SendClosed : !State->MoreBehind || FCB->Recv.BytesUsed)
+        return;
+
+    State->Asked = AFD_ASKED_LOOK;
+    (void)TdiReceiveEx(&FCB->ReceiveIrp.InFlightRequest, FCB->Connection.Object, TDI_RECEIVE_NORMAL | TDI_RECEIVE_PEEK, &State->Byte, 1,
+                       ReceiveComplete, FCB, AfdWindowResident(FCB->Recv.Window));
+}
+
 static VOID
 AfdTakeArrival(PAFD_FCB FCB, NTSTATUS Status, ULONG_PTR Length)
 {
     PAFD_RECEIVE_STATE State = AfdWindowReceiveState(FCB->Recv.Window);
     BOOLEAN Urgent = Status == STATUS_RECEIVE_EXPEDITED && !FCB->OobInline;
+
+    if (AfdHasAborted(FCB))
+    {
+        if (NT_SUCCESS(Status) && Length)
+            AfdRefuseData(FCB);
+        return;
+    }
 
     /* TODO: ask again after a while, until then nothing is reported without a new receive */
     if (Status == STATUS_INSUFFICIENT_RESOURCES || (Status == STATUS_RECEIVE_EXPEDITED && !Length))
@@ -127,7 +145,7 @@ AfdTakeArrival(PAFD_FCB FCB, NTSTATUS Status, ULONG_PTR Length)
 
     if (State->Asked == AFD_ASKED_LOOK)
     {
-        State->UrgentNext = Urgent && FCB->OobLength < sizeof(FCB->OobData) && !AfdNobodyReceives(FCB);
+        State->UrgentNext = Urgent && FCB->OobLength < sizeof(FCB->OobData);
         State->MoreBehind = !State->UrgentNext;
         return;
     }
@@ -184,6 +202,10 @@ AfdServeReceives(PAFD_FCB FCB)
         AfdFinishReceive(FCB, Irp, Status, Irp->IoStatus.Information);
     }
 
+    /* After a shutdown nobody can take what is left now, nor an urgent byte even if a receive waits for one */
+    if (FCB->ReceiveShutdown && (FCB->Recv.Content != FCB->Recv.BytesUsed || FCB->OobLength))
+        AfdAbortConnection(FCB, TRUE);
+
     while ((FCB->OobLength || AfdStreamEnded(FCB)) && (Irp = AfdTakeWaiting(FCB, FUNCTION_RECV_OOB)) != NULL)
     {
         (void)AfdGiveUrgentData(FCB, Irp, &Status);
@@ -198,11 +220,6 @@ AfdServeReceives(PAFD_FCB FCB)
         AfdFailWaiting(FCB, FUNCTION_RECV, STATUS_INSUFFICIENT_RESOURCES);
         AfdFailWaiting(FCB, FUNCTION_RECV_OOB, STATUS_INSUFFICIENT_RESOURCES);
     }
-
-    if (FCB->ReceiveShutdown && IsListEmpty(&FCB->PendingIrpList[FUNCTION_RECV]))
-        FCB->Recv.Content = FCB->Recv.BytesUsed = 0;
-    if (FCB->ReceiveShutdown && IsListEmpty(&FCB->PendingIrpList[FUNCTION_RECV_OOB]))
-        FCB->OobLength = 0;
 }
 
 static VOID
@@ -278,9 +295,7 @@ ReceiveComplete(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
     }
     else
     {
-        /* The receive that a shutdown of the socket's own cancels says nothing about the peer */
-        if (Irp->IoStatus.Status != STATUS_CANCELLED || !Irp->Cancel || !FCB->ReceiveShutdown)
-            AfdTakeArrival(FCB, Irp->IoStatus.Status, Irp->IoStatus.Information);
+        AfdTakeArrival(FCB, Irp->IoStatus.Status, Irp->IoStatus.Information);
         AfdAdvanceStream(FCB);
     }
 

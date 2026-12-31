@@ -102,11 +102,14 @@ static VOID CloseWithoutEvent(VOID)
     HOST_CHECK(Result == 0 || GetSocketStructure(Socket));
 }
 
+/* How the connection ends is the driver's decision, which knows whether data is left behind */
 static VOID CloseConnected(VOID)
 {
     SOCKET Socket = ConnectedSocket();
 
+    Forget();
     Close(Socket);
+    HOST_CHECK(!Find(IOCTL_AFD_DISCONNECT));
     HOST_CHECK(Sim.BadCloses == 0);
     NothingLeft();
 }
@@ -127,7 +130,9 @@ static VOID Linger(VOID)
     HOST_CHECK(WSPSetSockOpt(Socket, SOL_SOCKET, SO_LINGER, (const char *)&Two, sizeof(Two), &Error) == 0);
     Sim.SendsInProgress = 1;
     Sim.SendsLeaveAfter = 600;
+    Forget();
     Close(Socket);
+    HOST_CHECK(!Find(IOCTL_AFD_DISCONNECT));
     HOST_CHECK_MSG(Sim.Slept >= 600 && Sim.Slept < 2000, "slept %u", Sim.Slept);
 
     Socket = ConnectedSocket();
@@ -210,7 +215,7 @@ static VOID Duplicate(VOID)
     HOST_CHECK(SharedOf(Copy)->State == SocketConnected);
     Sim.Holders[IndexOf((HANDLE)Copy)] = 1;
     Close(Copy);
-    HOST_CHECK(Find(IOCTL_AFD_DISCONNECT) != NULL);
+    HOST_CHECK(!Find(IOCTL_AFD_DISCONNECT));
     HOST_CHECK(Sim.BadCloses == 0);
     NothingLeft();
 }

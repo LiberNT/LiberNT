@@ -5,19 +5,26 @@ include_directories(
     ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/drivers)
 
 list(APPEND SOURCE
+    afd/addresslist.c
     afd/bind.c
     afd/connect.c
     afd/context.c
+    afd/disconnect.c
+    afd/disconnectdata.c
+    afd/dispatch.c
+    afd/endpoint.c
+    afd/events.c
     afd/info.c
     afd/listen.c
     afd/lock.c
-    afd/main.c
+    afd/owedsends.c
+    afd/poll.c
     afd/rcvdgram.c
     afd/rcvqueue.c
     afd/rcvrequest.c
     afd/rcvstream.c
     afd/rcvurgent.c
-    afd/select.c
+    afd/requests.c
     afd/sendwindow.c
     afd/transmit.c
     ../tdihelpers/tdi.c

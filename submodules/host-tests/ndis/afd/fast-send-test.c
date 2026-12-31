@@ -5,8 +5,11 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "drivers/network/afd/afd/main.c"
+#include "drivers/network/afd/afd/dispatch.c"
 #include "drivers/network/afd/afd/write.c"
+#include "drivers/network/afd/afd/requests.c"
+#include "drivers/network/afd/afd/rcvqueue.c"
+#include "drivers/network/afd/afd/disconnect.c"
 #include "drivers/network/afd/afd/lock.c"
 #include "drivers/network/afd/afd/sendwindow.c"
 #include <hostrt.h>

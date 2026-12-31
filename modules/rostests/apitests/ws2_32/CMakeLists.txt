@@ -30,6 +30,7 @@ list(APPEND SOURCE
     SocketCalls.c
     SocketMessages.c
     SocketSelections.c
+    SocketShutdown.c
     SocketStateErrors.c
     SocketTransfers.c
     BindSharing.c

@@ -125,6 +125,18 @@ static VOID CloseReasons(VOID)
     Finish(Socket);
 }
 
+/* A newer poll of the same socket, of another process perhaps, ends this one with success but without a socket */
+static VOID PollGivesWay(VOID)
+{
+    SOCKET Socket = Watched(FD_READ);
+
+    Sim.Poll->HandleCount = 0;
+    EndPoll(STATUS_SUCCESS, AFD_EVENT_RECEIVE, 0);
+    HOST_CHECK_MSG(!Sim.MessageCount, "%u messages", Sim.MessageCount);
+    HOST_CHECK(!Sim.Poll && Sim.Polls == 1 && GetSocketStructure(Socket)->RefCount == 1);
+    Finish(Socket);
+}
+
 static VOID PollFails(VOID)
 {
     SOCKET Socket = Watched(FD_READ);
@@ -198,6 +210,7 @@ int main(void)
     RUN(ConnectFirst);
     RUN(ConnectError);
     RUN(CloseReasons);
+    RUN(PollGivesWay);
     RUN(PollFails);
     RUN(Superseded);
     RUN(ClosedMeanwhile);

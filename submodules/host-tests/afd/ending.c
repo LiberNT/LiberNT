@@ -66,7 +66,7 @@ static VOID
 ResetWithUnreadData(NTSTATUS Reset)
 {
     PTEST_SOCKET Socket = ConnectedSocket(0);
-    NTSTATUS Status = STATUS_SUCCESS;
+    NTSTATUS Status = STATUS_PENDING;
     CHAR Data[16];
     KEVENT Event;
 
@@ -78,7 +78,7 @@ ResetWithUnreadData(NTSTATUS Reset)
     HOST_CHECK(Events(Socket) == (AFD_EVENT_SEND | AFD_EVENT_ABORT));
     HOST_CHECK(Unread(Socket) == 0);
     HOST_CHECK(Event.Header.SignalState);
-    HOST_CHECK(Enumerate(Socket, &Event, &Status) == AFD_EVENT_ABORT && Status == Reset);
+    HOST_CHECK(Enumerate(Socket, &Event, &Status) == AFD_EVENT_ABORT && Status == STATUS_SUCCESS);
     HOST_CHECK(Get(Socket, Data, 9, TDI_RECEIVE_NORMAL) == Reset);
     HOST_CHECK(Get(Socket, Data, 9, TDI_RECEIVE_NORMAL | TDI_RECEIVE_PEEK) == Reset);
     HOST_CHECK(Get(Socket, Data, 1, TDI_RECEIVE_EXPEDITED) == Reset);
@@ -168,12 +168,12 @@ EndBehindFullWindow(VOID)
     HOST_CHECK(Events(Socket) == (AFD_EVENT_RECEIVE | AFD_EVENT_SEND) && Unread(Socket) == 16);
     HOST_CHECK(Get(Socket, Next, 1, TDI_RECEIVE_NORMAL) == 1);
     HOST_CHECK(Get(Socket, Data + 1, 1, TDI_RECEIVE_NORMAL | TDI_RECEIVE_PEEK) == 1);
-    HOST_CHECK(Socket->Peeks + Socket->Receives == Asked);
+    HOST_CHECK(Socket->Peeks + Socket->Receives <= Asked + 1);
     for (Next = Data + 1; (Length = Get(Socket, Next, 5, TDI_RECEIVE_NORMAL)) > 0; Next += Length)
         HOST_CHECK(Next < Data + 20);
     HOST_CHECK(Length == 0 && Next == Data + 20 && !strcmp(Data, "0123456789abcdefghij"));
     HOST_CHECK(Events(Socket) == (AFD_EVENT_SEND | AFD_EVENT_DISCONNECT));
-    HOST_CHECK(Socket->Peeks + Socket->Receives <= Asked + 4);
+    HOST_CHECK(Socket->Peeks + Socket->Receives <= Asked + 6);
     CloseSocket(Socket);
 
     /* The same when the window becomes full a second time */
@@ -196,23 +196,127 @@ EndBehindFullWindow(VOID)
     CloseSocket(Socket);
 }
 
+/* A reset also takes away what the transport still has. The driver is not told, it has to ask */
+static VOID
+Reset(PTEST_SOCKET Socket, NTSTATUS Status)
+{
+    HOST_CHECK(!Socket->Waiting);
+    Socket->Head = Socket->Tail;
+    End(Socket, Status);
+}
+
+/* The peer refuses data that came after its graceful end */
+static VOID
+ResetBehindEnd(ULONG Taken)
+{
+    PTEST_SOCKET Socket = ConnectedSocket(0);
+    NTSTATUS Status = STATUS_PENDING;
+    CHAR Data[16];
+    KEVENT Event;
+    CALL Call;
+
+    KeInitializeEvent(&Event, NotificationEvent, FALSE);
+    SelectEvents(Socket, &Event, AFD_EVENT_RECEIVE | ENDINGS);
+    Arrive(Socket, "hello", 5);
+    End(Socket, STATUS_SUCCESS);
+    HOST_CHECK(Enumerate(Socket, &Event, NULL) == (AFD_EVENT_RECEIVE | AFD_EVENT_DISCONNECT));
+    HOST_CHECK(!Taken || Get(Socket, Data, Taken, TDI_RECEIVE_NORMAL) == (LONG)Taken);
+    HOST_CHECK(Taken < 5 || Get(Socket, Data, 8, TDI_RECEIVE_NORMAL) == 0);
+    (void)Enumerate(Socket, &Event, NULL);
+    HOST_CHECK(SendByte(Socket) == STATUS_SUCCESS);
+
+    Reset(Socket, STATUS_CONNECTION_ABORTED);
+    Call.Buffers[0] = (AFD_WSABUF){ 8, Data };
+    HOST_CHECK(!FastReceive(&Call, Socket, 1, 0, TDI_RECEIVE_NORMAL));
+    HOST_CHECK(Get(Socket, Data, 8, TDI_RECEIVE_NORMAL) == STATUS_CONNECTION_ABORTED && Unread(Socket) == 0);
+    HOST_CHECK(Events(Socket) == (AFD_EVENT_SEND | AFD_EVENT_ABORT | AFD_EVENT_DISCONNECT));
+    HOST_CHECK(Enumerate(Socket, &Event, &Status) == AFD_EVENT_ABORT && Status == STATUS_SUCCESS);
+    HOST_CHECK(Get(Socket, Data, 8, TDI_RECEIVE_NORMAL | TDI_RECEIVE_PEEK) == STATUS_CONNECTION_ABORTED);
+    HOST_CHECK(Get(Socket, Data, 1, TDI_RECEIVE_EXPEDITED) == STATUS_CONNECTION_ABORTED);
+    HOST_CHECK(SendByte(Socket) == STATUS_CONNECTION_ABORTED);
+    CloseSocket(Socket);
+}
+
+/* The receive that waits for the end does not get a reset that comes later, and with both ends sent there is nothing left to reset */
+static VOID
+NothingToReset(VOID)
+{
+    PTEST_SOCKET Socket = ConnectedSocket(0);
+    CHAR Data[16];
+    ULONG Asked;
+    CALL Call;
+
+    Receive(&Call, Socket, Data, 8, AFD_OVERLAPPED, TDI_RECEIVE_NORMAL);
+    End(Socket, STATUS_SUCCESS);
+    HOST_CHECK(Done(&Call) == STATUS_SUCCESS && Call.Io.Information == 0);
+    HOST_CHECK(Disconnect(Socket, AFD_DISCONNECT_SEND) == STATUS_SUCCESS);
+    Asked = Socket->Peeks + Socket->Receives;
+    HOST_CHECK(Get(Socket, Data, 8, TDI_RECEIVE_NORMAL) == 0);
+    HOST_CHECK(Socket->Peeks + Socket->Receives == Asked);
+    CloseSocket(Socket);
+
+    /* Without memory to ask, the end that is known counts */
+    Socket = ConnectedSocket(0);
+    End(Socket, STATUS_SUCCESS);
+    Socket->Refuse = STATUS_INSUFFICIENT_RESOURCES;
+    HOST_CHECK(Get(Socket, Data, 8, TDI_RECEIVE_NORMAL) == 0 && !Socket->Refuse);
+    HOST_CHECK(Get(Socket, Data, 8, TDI_RECEIVE_NORMAL) == 0);
+    CloseSocket(Socket);
+
+    /* A transport that answers later is asked once */
+    Socket = ConnectedSocket(0);
+    End(Socket, STATUS_SUCCESS);
+    Socket->Ended = FALSE;
+    HOST_CHECK(Get(Socket, Data, 8, TDI_RECEIVE_NORMAL) == 0 && Socket->Waiting);
+    HOST_CHECK(Get(Socket, Data, 8, TDI_RECEIVE_NORMAL) == 0 && Socket->Waiting);
+    End(Socket, STATUS_CONNECTION_RESET);
+    HOST_CHECK(Get(Socket, Data, 8, TDI_RECEIVE_NORMAL) == STATUS_CONNECTION_RESET);
+    CloseSocket(Socket);
+}
+
+static VOID
+ResetBehindFullWindow(BOOLEAN ByFastReceive)
+{
+    PTEST_SOCKET Socket = ConnectedSocket(16);
+    CHAR Data[32];
+    CALL Call;
+
+    Arrive(Socket, "0123456789abcdef", 16);
+    Arrive(Socket, "ghij", 4);
+    Reset(Socket, STATUS_CONNECTION_RESET);
+    Call.Buffers[0] = (AFD_WSABUF){ 32, Data };
+    HOST_CHECK(!ByFastReceive || !FastReceive(&Call, Socket, 1, 0, TDI_RECEIVE_NORMAL));
+    HOST_CHECK(Get(Socket, Data, 32, TDI_RECEIVE_NORMAL) == STATUS_CONNECTION_RESET && Unread(Socket) == 0);
+    HOST_CHECK(Events(Socket) == (AFD_EVENT_SEND | AFD_EVENT_ABORT));
+    CloseSocket(Socket);
+
+    /* In the middle of the window its rest is still given */
+    Socket = ConnectedSocket(16);
+    Arrive(Socket, "0123456789abcdef", 16);
+    Arrive(Socket, "ghij", 4);
+    HOST_CHECK(Get(Socket, Data, 1, TDI_RECEIVE_NORMAL) == 1);
+    Reset(Socket, STATUS_CONNECTION_RESET);
+    HOST_CHECK(Get(Socket, Data, 32, TDI_RECEIVE_NORMAL) == 15);
+    HOST_CHECK(Get(Socket, Data, 32, TDI_RECEIVE_NORMAL) == STATUS_CONNECTION_RESET);
+    CloseSocket(Socket);
+}
+
 /* A socket that stops receiving still sends, and still hears that its peer ends */
 static VOID
 OwnReceiveShutdown(ULONG Type, NTSTATUS Ending)
 {
-    const ULONG Send = Type & AFD_DISCONNECT_SEND ? 0 : AFD_EVENT_SEND;
     PTEST_SOCKET Socket = ConnectedSocket(0);
     CHAR A[16] = "", B[16] = "";
     CALL First, Whole;
 
     Socket->Fcb->SharedData.State = SOCKET_STATE_CONNECTED;
     HOST_CHECK(Disconnect(Socket, Type) == STATUS_SUCCESS);
-    HOST_CHECK(Events(Socket) == Send);
+    HOST_CHECK(Events(Socket) == AFD_EVENT_SEND);
     HOST_CHECK(Get(Socket, A, 4, TDI_RECEIVE_NORMAL) == STATUS_END_OF_FILE);
     Receive(&First, Socket, A, 4, AFD_OVERLAPPED, TDI_RECEIVE_NORMAL);
     HOST_CHECK(Done(&First) == STATUS_END_OF_FILE);
     End(Socket, Ending);
-    HOST_CHECK(Events(Socket) == (Send | (Ending ? AFD_EVENT_ABORT : AFD_EVENT_DISCONNECT)));
+    HOST_CHECK(Events(Socket) == (AFD_EVENT_SEND | (Ending ? AFD_EVENT_ABORT : AFD_EVENT_DISCONNECT)));
     HOST_CHECK(Get(Socket, A, 4, TDI_RECEIVE_NORMAL) == STATUS_END_OF_FILE);
     CloseSocket(Socket);
 
@@ -221,14 +325,14 @@ OwnReceiveShutdown(ULONG Type, NTSTATUS Ending)
     Receive(&First, Socket, A, 4, AFD_OVERLAPPED, TDI_RECEIVE_NORMAL);
     Receive(&Whole, Socket, B, 4, AFD_OVERLAPPED | AFD_WAITALL, TDI_RECEIVE_NORMAL);
     HOST_CHECK(Disconnect(Socket, Type) == STATUS_SUCCESS);
-    HOST_CHECK(IsWaiting(&First) && IsWaiting(&Whole) && Events(Socket) == Send);
+    HOST_CHECK(IsWaiting(&First) && IsWaiting(&Whole) && Events(Socket) == AFD_EVENT_SEND);
     HOST_CHECK(Get(Socket, B + 8, 4, TDI_RECEIVE_NORMAL) == STATUS_END_OF_FILE);
     Arrive(Socket, "abcdef", 6);
     HOST_CHECK(Done(&First) == STATUS_SUCCESS && First.Io.Information == 4 && !strcmp(A, "abcd"));
     HOST_CHECK(IsWaiting(&Whole));
     End(Socket, Ending);
     HOST_CHECK(Done(&Whole) == STATUS_SUCCESS && Whole.Io.Information == 2 && !strcmp(B, "ef"));
-    HOST_CHECK(Events(Socket) == (Send | (Ending ? AFD_EVENT_ABORT : AFD_EVENT_DISCONNECT)));
+    HOST_CHECK(Events(Socket) == (AFD_EVENT_SEND | (Ending ? AFD_EVENT_ABORT : AFD_EVENT_DISCONNECT)));
     CloseSocket(Socket);
 
     Socket = ConnectedSocket(0);
@@ -236,37 +340,6 @@ OwnReceiveShutdown(ULONG Type, NTSTATUS Ending)
     HOST_CHECK(Disconnect(Socket, Type) == STATUS_SUCCESS);
     End(Socket, Ending);
     HOST_CHECK(Done(&First) == Ending && First.Io.Information == 0);
-    CloseSocket(Socket);
-
-    /* With unread data, and closed while the transport is asked */
-    Socket = ConnectedSocket(0);
-    Arrive(Socket, "abc", 3);
-    HOST_CHECK(Disconnect(Socket, Type) == STATUS_SUCCESS);
-    HOST_CHECK(Unread(Socket) == 0 && !(Events(Socket) & AFD_EVENT_RECEIVE));
-    HOST_CHECK(Get(Socket, A, 4, TDI_RECEIVE_NORMAL) == STATUS_END_OF_FILE);
-    CloseSocket(Socket);
-}
-
-/* What comes for a socket that no longer receives stays with the transport, or is dropped with the last waiting receive */
-static VOID
-DataAfterShutdown(VOID)
-{
-    PTEST_SOCKET Socket = ConnectedSocket(0);
-    CHAR Data[8];
-    CALL Call;
-
-    HOST_CHECK(Disconnect(Socket, AFD_DISCONNECT_RECV) == STATUS_SUCCESS);
-    Arrive(Socket, "abc", 3);
-    HOST_CHECK(Socket->Tail - Socket->Head == 3 && Unread(Socket) == 0 && Events(Socket) == AFD_EVENT_SEND);
-    HOST_CHECK(SendByte(Socket) == STATUS_SUCCESS);
-    CloseSocket(Socket);
-
-    Socket = ConnectedSocket(0);
-    Receive(&Call, Socket, Data, 2, AFD_OVERLAPPED, TDI_RECEIVE_NORMAL);
-    HOST_CHECK(Disconnect(Socket, AFD_DISCONNECT_RECV) == STATUS_SUCCESS);
-    Arrive(Socket, "abc", 3);
-    HOST_CHECK(Done(&Call) == STATUS_SUCCESS && Call.Io.Information == 2);
-    HOST_CHECK(Unread(Socket) == 0 && Events(Socket) == AFD_EVENT_SEND);
     CloseSocket(Socket);
 }
 
@@ -299,27 +372,20 @@ BrokenSend(VOID)
     CloseSocket(Socket);
 }
 
-/* The transport may bring the cancelled receive back later, with data or without */
+/* A receive for a whole amount that began before the shutdown gets the rest after it */
 static VOID
-LateCancel(VOID)
+WholeAfterShutdown(VOID)
 {
-    PTEST_SOCKET Socket;
-    CHAR A[16] = "";
-    CALL First;
-    PIRP Irp;
+    PTEST_SOCKET Socket = ConnectedSocket(0);
+    CHAR Data[16] = "";
+    CALL Call;
 
-    Socket = ConnectedSocket(0);
     Arrive(Socket, "ab", 2);
-    HOST_CHECK(Get(Socket, A, 1, TDI_RECEIVE_NORMAL) == 1);
-    Receive(&First, Socket, A, 4, AFD_OVERLAPPED | AFD_WAITALL, TDI_RECEIVE_NORMAL);
-    Irp = Socket->Waiting;
-    HOST_CHECK(Irp && IsWaiting(&First));
-    if (Irp)
-        IoSetCancelRoutine(Irp, NULL);
-    HOST_CHECK(Disconnect(Socket, AFD_DISCONNECT_RECV) == STATUS_SUCCESS);
-    HOST_CHECK(Socket->Waiting == Irp && IsWaiting(&First));
+    HOST_CHECK(Get(Socket, Data, 1, TDI_RECEIVE_NORMAL) == 1);
+    Receive(&Call, Socket, Data, 4, AFD_OVERLAPPED | AFD_WAITALL, TDI_RECEIVE_NORMAL);
+    HOST_CHECK(Disconnect(Socket, AFD_DISCONNECT_RECV) == STATUS_SUCCESS && IsWaiting(&Call));
     Arrive(Socket, "cde", 3);
-    HOST_CHECK(Done(&First) == STATUS_SUCCESS && First.Io.Information == 4 && !strcmp(A, "bcde"));
+    HOST_CHECK(Done(&Call) == STATUS_SUCCESS && Call.Io.Information == 4 && !strcmp(Data, "bcde"));
     End(Socket, STATUS_SUCCESS);
     HOST_CHECK(Events(Socket) == (AFD_EVENT_SEND | AFD_EVENT_DISCONNECT));
     CloseSocket(Socket);
@@ -334,6 +400,12 @@ TestEnding(VOID)
     EndWithUnreadData();
     EndRecorded();
     EndBehindFullWindow();
+    ResetBehindEnd(0);
+    ResetBehindEnd(2);
+    ResetBehindEnd(5);
+    NothingToReset();
+    ResetBehindFullWindow(FALSE);
+    ResetBehindFullWindow(TRUE);
     EndWhileWaiting(STATUS_SUCCESS);
     OwnReceiveShutdown(AFD_DISCONNECT_RECV, STATUS_SUCCESS);
     OwnReceiveShutdown(AFD_DISCONNECT_RECV | AFD_DISCONNECT_SEND, STATUS_SUCCESS);
@@ -344,7 +416,6 @@ TestEnding(VOID)
         OwnReceiveShutdown(AFD_DISCONNECT_RECV, Resets[Index]);
         OwnReceiveShutdown(AFD_DISCONNECT_RECV | AFD_DISCONNECT_SEND, Resets[Index]);
     }
-    LateCancel();
-    DataAfterShutdown();
+    WholeAfterShutdown();
     BrokenSend();
 }

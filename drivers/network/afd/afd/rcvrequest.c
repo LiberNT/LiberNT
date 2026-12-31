@@ -77,6 +77,7 @@ AfdConnectedSocketReadData(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCA
 
     if (FCB->SharedData.State != SOCKET_STATE_CONNECTED && FCB->SharedData.State != SOCKET_STATE_CONNECTING)
         return UnlockAndMaybeComplete(FCB, STATUS_INVALID_CONNECTION, Irp, 0);
+    AfdLookForReset(FCB);
 
     Request = LockRequest(Irp, IrpSp, FALSE, &LockMode);
     if (!Request)
@@ -156,6 +157,7 @@ AfdFastConnectedSocketReadData(PFILE_OBJECT FileObject, PVOID InputBuffer, ULONG
     if (Failed || !SocketAcquireStateLock(FCB))
         return FALSE;
 
+    AfdLookForReset(FCB);
     Available = FCB->Recv.Content - FCB->Recv.BytesUsed;
     if ((FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) || FCB->SharedData.State != SOCKET_STATE_CONNECTED || !Available ||
         (FCB->PollState & AFD_EVENT_ABORT) || !IsListEmpty(&FCB->PendingIrpList[FUNCTION_RECV]) ||

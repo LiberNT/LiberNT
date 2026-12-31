@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     The receive path of the socket driver: streams, their end, urgent bytes and datagrams
+ * PURPOSE:     The socket driver: streams, their end, urgent bytes, datagrams, shutdown, closing, polls and its other requests
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -17,6 +17,10 @@ main(void)
     TestEnding();
     TestUrgent();
     TestDatagram();
+    TestShutdown();
+    TestClosing();
+    TestDriver();
+    TestPolling();
     TestStream();
     HOST_CHECK_MSG(HostPoolAllocations - HostPoolFrees == Before, "%d blocks are left", (int)(HostPoolAllocations - HostPoolFrees - Before));
     return HOST_CHECK_DONE();

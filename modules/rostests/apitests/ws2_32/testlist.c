@@ -32,6 +32,7 @@ extern void func_SocketOptionValues(void);
 extern void func_SocketCalls(void);
 extern void func_SocketMessages(void);
 extern void func_SocketSelections(void);
+extern void func_SocketShutdown(void);
 extern void func_SocketStateErrors(void);
 extern void func_SocketTransfers(void);
 extern void func_BindSharing(void);
@@ -121,6 +122,7 @@ const struct test winetest_testlist[] =
     { "SocketCalls", func_SocketCalls },
     { "SocketMessages", func_SocketMessages },
     { "SocketSelections", func_SocketSelections },
+    { "SocketShutdown", func_SocketShutdown },
     { "SocketStateErrors", func_SocketStateErrors },
     { "SocketTransfers", func_SocketTransfers },
     { "BindSharing", func_BindSharing },

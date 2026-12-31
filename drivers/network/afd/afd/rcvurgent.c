@@ -13,9 +13,6 @@ AfdAddUrgentData(PAFD_FCB FCB, const VOID *Data, ULONG_PTR Length)
 {
     ULONG_PTR Room = sizeof(FCB->OobData) - FCB->OobLength;
 
-    if (FCB->ReceiveShutdown && IsListEmpty(&FCB->PendingIrpList[FUNCTION_RECV_OOB]))
-        return;
-
     /* FIXME: urgent bytes beyond the room for them are lost, the connection should be aborted */
     Length = min(Length, Room);
     RtlCopyMemory(FCB->OobData + FCB->OobLength, Data, Length);

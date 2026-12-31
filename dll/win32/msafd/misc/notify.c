@@ -199,14 +199,15 @@ SockAsyncSelectCompletionRoutine(PVOID Context, PIO_STATUS_BLOCK IoStatusBlock)
     EnterCriticalSection(&Socket->Lock);
     if (IoStatusBlock->Status != STATUS_CANCELLED && IsCurrent(AsyncData))
     {
-        if (NT_SUCCESS(IoStatusBlock->Status))
+        /* A poll that ends without a socket has given way to a newer one */
+        if (!NT_SUCCESS(IoStatusBlock->Status))
+        {
+            PostEvent(Socket, 0, TranslateNtStatusError(IoStatusBlock->Status));
+        }
+        else if (AsyncData->AsyncSelectInfo.HandleCount)
         {
             PostPolledEvents(Socket, AsyncData->AsyncSelectInfo.Handles);
             Again = WantedEvents(Socket->SharedData) != 0;
-        }
-        else
-        {
-            PostEvent(Socket, 0, TranslateNtStatusError(IoStatusBlock->Status));
         }
     }
     LeaveCriticalSection(&Socket->Lock);

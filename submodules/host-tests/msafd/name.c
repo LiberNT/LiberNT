@@ -309,13 +309,13 @@ static VOID Shutdown(VOID)
         HOST_CHECK(WSPShutdown(Socket, How[i], &Error) == 0 && Error == NO_ERROR);
         Info = (PAFD_DISCONNECT_INFO)Find(IOCTL_AFD_DISCONNECT)->Input;
         HOST_CHECK(Info->DisconnectType == Types[i]);
-        HOST_CHECK(Info->Timeout.QuadPart == (How[i] == SD_SEND ? 0 : -1000000LL));
+        HOST_CHECK(Info->Timeout.QuadPart == 0);
         HOST_CHECK(SharedOf(Socket)->SendShutdown == (How[i] != SD_RECEIVE));
         HOST_CHECK(SharedOf(Socket)->ReceiveShutdown == (How[i] != SD_SEND));
         Sim.Pend = FALSE;
         Forget();
         Close(Socket);
-        HOST_CHECK(Count(IOCTL_AFD_DISCONNECT) == (How[i] == SD_RECEIVE ? 1u : 0u));
+        HOST_CHECK(Count(IOCTL_AFD_DISCONNECT) == 0);
     }
     NothingLeft();
 }

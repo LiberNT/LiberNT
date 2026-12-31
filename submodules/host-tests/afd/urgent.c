@@ -187,30 +187,6 @@ ManyBehindFullWindow(VOID)
     CloseSocket(Socket);
 }
 
-static VOID
-OwnReceiveShutdown(VOID)
-{
-    PTEST_SOCKET Socket = ConnectedSocket(0);
-    CHAR Data[8] = "";
-    CALL Call;
-
-    ArriveUrgent(Socket, 'X');
-    HOST_CHECK(Disconnect(Socket, AFD_DISCONNECT_RECV) == STATUS_SUCCESS);
-    HOST_CHECK(Events(Socket) == AFD_EVENT_SEND);
-    HOST_CHECK(Get(Socket, Data, 1, TDI_RECEIVE_EXPEDITED) == STATUS_END_OF_FILE);
-    CloseSocket(Socket);
-
-    Socket = ConnectedSocket(0);
-    Receive(&Call, Socket, Data, 1, AFD_OVERLAPPED, TDI_RECEIVE_EXPEDITED);
-    HOST_CHECK(Disconnect(Socket, AFD_DISCONNECT_RECV) == STATUS_SUCCESS);
-    HOST_CHECK(IsWaiting(&Call));
-    ArriveUrgent(Socket, 'X');
-    HOST_CHECK(Done(&Call) == STATUS_RECEIVE_EXPEDITED && Call.Io.Information == 1 && Data[0] == 'X');
-    ArriveUrgent(Socket, 'Y');
-    HOST_CHECK(Events(Socket) == AFD_EVENT_SEND);
-    CloseSocket(Socket);
-}
-
 VOID
 TestUrgent(VOID)
 {
@@ -221,5 +197,4 @@ TestUrgent(VOID)
     InLine();
     Many();
     ManyBehindFullWindow();
-    OwnReceiveShutdown();
 }

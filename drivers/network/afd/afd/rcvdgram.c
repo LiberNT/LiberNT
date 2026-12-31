@@ -263,11 +263,6 @@ AfdDatagramArrived(PAFD_FCB FCB, PIRP TransportIrp)
             AfdTryApplyPendingReceiveWindow(FCB);
             Status = AfdRearmDatagram(FCB);
         }
-        else if (Status == STATUS_CANCELLED && TransportIrp->Cancel && FCB->ReceiveShutdown)
-        {
-            /* The shutdown refuses new receives only: those that wait go on, and datagrams are still stored */
-            Status = AfdRearmDatagram(FCB);
-        }
 
         /* Nothing is under way that could complete them, the next receive asks again */
         if (!NT_SUCCESS(Status))

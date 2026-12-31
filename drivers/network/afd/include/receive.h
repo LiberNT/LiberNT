@@ -24,6 +24,7 @@ UINT AfdCopyToBuffers(PAFD_WSABUF Buffers, PAFD_MAPBUF Map, UINT Count, ULONG_PT
 BOOLEAN AfdStreamEnded(PAFD_FCB FCB);
 VOID AfdAdvanceStream(PAFD_FCB FCB);
 VOID AfdRetryStream(PAFD_FCB FCB);
+VOID AfdLookForReset(PAFD_FCB FCB);
 
 /* rcvrequest.c: TRUE if the request is to be completed with the status and its count of bytes */
 BOOLEAN AfdGiveStreamData(PAFD_FCB FCB, PIRP Irp, PNTSTATUS Status);

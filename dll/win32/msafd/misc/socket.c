@@ -592,25 +592,25 @@ HasOtherHolders(
            && Information.HandleCount > 1;
 }
 
-/* Returns the kind of disconnect that is left to do, or an error when the caller would have to wait */
+/* Says whether the data did not get out in time, or returns an error when the caller would have to wait */
 static INT
 WaitForSends(
     _Inout_ PMSAFD_CALL Call,
     _In_ PSOCKET_INFORMATION Socket,
-    _Out_ PULONG Disconnect)
+    _Out_ PBOOLEAN Late)
 {
     LONG Left = Socket->SharedData->LingerData.l_linger * 1000;
     LONG Next = FIRST_LINGER_SLEEP;
     LARGE_INTEGER Sends;
 
-    *Disconnect = AFD_DISCONNECT_ABORT;
+    *Late = TRUE;
     while (Left > 0)
     {
         if (MsafdGetInformation(Call, Socket, AFD_INFO_SENDS_IN_PROGRESS, &Sends) != NO_ERROR)
             return NO_ERROR;
         if (!Sends.u.LowPart)
         {
-            *Disconnect = AFD_DISCONNECT_SEND;
+            *Late = FALSE;
             return NO_ERROR;
         }
         if (Socket->SharedData->NonBlocking)
@@ -622,23 +622,24 @@ WaitForSends(
     return NO_ERROR;
 }
 
+/* The driver ends the connection when the last handle goes: gracefully, or with a reset if the program leaves data behind. Only a
+   program that wants to linger may decide for the reset itself */
 static INT
 DisconnectForClose(
     _Inout_ PMSAFD_CALL Call,
     _In_ PSOCKET_INFORMATION Socket)
 {
-    AFD_DISCONNECT_INFO Info = { AFD_DISCONNECT_SEND };
+    AFD_DISCONNECT_INFO Info = { AFD_DISCONNECT_ABORT };
     NTSTATUS Status;
+    BOOLEAN Late;
     INT Error;
 
-    if (Socket->SharedData->SendShutdown || MsafdIsConnectionless(Socket) || HasOtherHolders(Socket))
+    if (!Socket->SharedData->LingerData.l_onoff || Socket->SharedData->SendShutdown || MsafdIsConnectionless(Socket) ||
+        HasOtherHolders(Socket))
         return NO_ERROR;
-    if (Socket->SharedData->LingerData.l_onoff)
-    {
-        Error = WaitForSends(Call, Socket, &Info.DisconnectType);
-        if (Error != NO_ERROR)
-            return Error;
-    }
+    Error = WaitForSends(Call, Socket, &Late);
+    if (Error != NO_ERROR || !Late)
+        return Error;
     Status = MsafdCallDriver(Call, Socket->Handle, IOCTL_AFD_DISCONNECT, &Info, sizeof(Info), NULL, 0, NULL);
     return Status == STATUS_DEVICE_NOT_READY ? WSAEWOULDBLOCK : NO_ERROR;
 }
