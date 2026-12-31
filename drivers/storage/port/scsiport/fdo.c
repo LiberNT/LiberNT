@@ -226,9 +226,9 @@ FreeAdapterMemory(
 
 NTSTATUS
 FdoRemoveAdapter(
-    _In_ PSCSI_PORT_DEVICE_EXTENSION DeviceExtension)
+    _In_ PSCSI_PORT_DEVICE_EXTENSION Adapter)
 {
-    PDEVICE_OBJECT DeviceObject = DeviceExtension->Common.DeviceObject;
+    PDEVICE_OBJECT DeviceObject = Adapter->Common.DeviceObject;
     UNICODE_STRING DosName;
     DOS_PORT_NAME Buffer;
     KIRQL OldIrql;
@@ -237,40 +237,40 @@ FdoRemoveAdapter(
     IoStopTimer(DeviceObject);
 
     /* From here on no DPC uses the interrupt or sets the timer of the miniport */
-    KeAcquireSpinLock(&DeviceExtension->SpinLock, &OldIrql);
-    DeviceExtension->Removing = TRUE;
-    KeReleaseSpinLock(&DeviceExtension->SpinLock, OldIrql);
-    KeCancelTimer(&DeviceExtension->MiniportTimer);
+    KeAcquireSpinLock(&Adapter->SpinLock, &OldIrql);
+    Adapter->Removing = TRUE;
+    KeReleaseSpinLock(&Adapter->SpinLock, OldIrql);
+    KeCancelTimer(&Adapter->MiniportTimer);
 
-    if (DeviceExtension->InterfaceName.Buffer)
+    if (Adapter->InterfaceName.Buffer)
     {
-        if (!NT_SUCCESS(IoSetDeviceInterfaceState(&DeviceExtension->InterfaceName, FALSE)))
+        if (!NT_SUCCESS(IoSetDeviceInterfaceState(&Adapter->InterfaceName, FALSE)))
         {
-            DPRINT1("Could not disable %wZ\n", &DeviceExtension->InterfaceName);
+            DPRINT1("Could not disable %wZ\n", &Adapter->InterfaceName);
         }
 
-        RtlFreeUnicodeString(&DeviceExtension->InterfaceName);
+        RtlFreeUnicodeString(&Adapter->InterfaceName);
     }
 
-    GetDosPortName(DeviceExtension, &Buffer, &DosName);
+    GetDosPortName(Adapter, &Buffer, &DosName);
     IoDeleteSymbolicLink(&DosName);
 
-    if (DeviceExtension->DeviceStarted)
+    if (Adapter->DeviceStarted)
         InterlockedDecrement((PLONG)&IoGetConfigurationInformation()->ScsiPortCount);
 
-    for (i = 0; i < DeviceExtension->InterruptCount; i++)
+    for (i = 0; i < Adapter->InterruptCount; i++)
     {
-        if (DeviceExtension->Interrupt[i])
-            IoDisconnectInterrupt(DeviceExtension->Interrupt[i]);
+        if (Adapter->Interrupt[i])
+            IoDisconnectInterrupt(Adapter->Interrupt[i]);
     }
 
     /* Nothing queues a DPC any more, wait for those that are left */
     KeFlushQueuedDpcs();
 
-    FreeAdapterMemory(DeviceExtension);
+    FreeAdapterMemory(Adapter);
 
-    if (DeviceExtension->Common.LowerDevice)
-        IoDetachDevice(DeviceExtension->Common.LowerDevice);
+    if (Adapter->Common.LowerDevice)
+        IoDetachDevice(Adapter->Common.LowerDevice);
 
     IoDeleteDevice(DeviceObject);
     return STATUS_SUCCESS;
@@ -318,11 +318,9 @@ QueryBusRelations(
     Count = ListUnits(Adapter, NULL);
 
     /* No filter driver above has given relations of its own */
-    ASSERT(Irp->IoStatus.Information == 0);
+    ASSERT(!Irp->IoStatus.Information);
 
-    Relations = ExAllocatePoolWithTag(PagedPool,
-                                      FIELD_OFFSET(DEVICE_RELATIONS, Objects[max(Count, 1)]),
-                                      TAG_SCSIPORT);
+    Relations = ExAllocatePoolWithTag(PagedPool, FIELD_OFFSET(DEVICE_RELATIONS, Objects[max(Count, 1)]), TAG_SCSIPORT);
     if (!Relations)
         return STATUS_INSUFFICIENT_RESOURCES;
 
@@ -336,25 +334,25 @@ NTSTATUS
 AddCompatibleId(
     _Inout_ PIRP Irp)
 {
-    PWCHAR Ids = (PWCHAR)Irp->IoStatus.Information;
-    PWCHAR End = Ids;
+    PWCHAR Known = (PWCHAR)Irp->IoStatus.Information;
+    PWCHAR End = Known;
     PWCHAR NewIds;
     SIZE_T Length;
 
     while (End && *End)
         End += wcslen(End) + 1;
 
-    Length = (End - Ids) * sizeof(WCHAR);
+    Length = (End - Known) * sizeof(WCHAR);
 
     /* The last string is followed by the terminator of the list */
     NewIds = ExAllocatePoolZero(PagedPool, Length + sizeof(ADAPTER_COMPATIBLE_ID) + sizeof(UNICODE_NULL), TAG_SCSIPORT);
     if (!NewIds)
         return STATUS_INSUFFICIENT_RESOURCES;
 
-    if (Ids)
+    if (Known)
     {
-        RtlCopyMemory(NewIds, Ids, Length);
-        ExFreePool(Ids);
+        RtlCopyMemory(NewIds, Known, Length);
+        ExFreePool(Known);
     }
 
     RtlCopyMemory((PUCHAR)NewIds + Length, ADAPTER_COMPATIBLE_ID, sizeof(ADAPTER_COMPATIBLE_ID));

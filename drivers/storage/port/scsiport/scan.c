@@ -36,15 +36,8 @@ SendInquiry(
     RtlZeroMemory(Request, sizeof(*Request));
     KeInitializeEvent(&Request->Event, NotificationEvent, FALSE);
 
-    Irp = IoBuildDeviceIoControlRequest(IOCTL_SCSI_EXECUTE_IN,
-                                        DeviceObject,
-                                        NULL,
-                                        0,
-                                        Request->Data,
-                                        sizeof(Request->Data),
-                                        TRUE,
-                                        &Request->Event,
-                                        &Request->IoStatus);
+    Irp = IoBuildDeviceIoControlRequest(IOCTL_SCSI_EXECUTE_IN, DeviceObject, NULL, 0, Request->Data,
+                                        sizeof(Request->Data), TRUE, &Request->Event, &Request->IoStatus);
     if (!Irp)
         return STATUS_INSUFFICIENT_RESOURCES;
 
