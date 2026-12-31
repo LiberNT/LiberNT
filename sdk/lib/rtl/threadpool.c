@@ -304,7 +304,9 @@ struct threadpool_object
     PTP_SIMPLE_CALLBACK     finalization_callback;
     BOOL                    may_run_long;
     HMODULE                 race_dll;
+#ifdef __LIBERNT__
     HANDLE                  actctx;
+#endif
     TP_CALLBACK_PRIORITY    priority;
     /* information about the group, locked via .group->cs */
     struct list             group_entry;
@@ -2835,16 +2837,23 @@ static void tp_object_initialize( struct threadpool_object *object, struct threa
             object->priority = environment_v3->CallbackPriority;
             assert( object->priority < ARRAY_SIZE(pool->pools) );
         }
+#ifndef __LIBERNT__
+        if (environment->ActivationContext)
+            FIXME( "activation context not supported yet\n" );
+
+#endif
         if (environment->u.s.Persistent)
             FIXME( "persistent threads not supported yet\n" );
     }
 
+#ifdef __LIBERNT__
     if (!environment || !environment->ActivationContext)
         RtlGetActiveActivationContext( &object->actctx );
     else if ((HANDLE)environment->ActivationContext != INVALID_HANDLE_VALUE)
         RtlAddRefActivationContext( object->actctx = (HANDLE)environment->ActivationContext );
     else
         object->actctx = NULL;
+#endif
 
     if (object->race_dll)
         LdrAddRefDll( 0, object->race_dll );
@@ -3095,8 +3104,10 @@ static BOOL tp_object_release( struct threadpool_object *object )
 
     tp_threadpool_unlock( object->pool );
 
+#ifdef __LIBERNT__
     if (object->actctx)
         RtlReleaseActivationContext( object->actctx );
+#endif
 
     if (object->race_dll)
         LdrUnloadDll( object->race_dll );
@@ -3135,7 +3146,9 @@ static void tp_object_execute( struct threadpool_object *object, BOOL wait_threa
     struct io_completion completion;
     struct threadpool *pool = object->pool;
     TP_WAIT_RESULT wait_result = 0;
+#ifdef __LIBERNT__
     ULONG_PTR actctx_cookie = 0;
+#endif
     NTSTATUS status;
 
     object->num_pending_callbacks--;
@@ -3174,8 +3187,10 @@ static void tp_object_execute( struct threadpool_object *object, BOOL wait_threa
     instance.cleanup.alpc_message       = NULL;
     instance.cleanup.alpc_flags         = 0;
 
+#ifdef __LIBERNT__
     if (object->actctx && RtlActivateActivationContext( 0, object->actctx, &actctx_cookie ))
         actctx_cookie = 0;
+#endif
 
     switch (object->type)
     {
@@ -3237,8 +3252,10 @@ static void tp_object_execute( struct threadpool_object *object, BOOL wait_threa
             break;
     }
 
+#ifdef __LIBERNT__
     if (actctx_cookie)
         RtlDeactivateActivationContext( RTL_DEACTIVATE_ACTIVATION_CONTEXT_FLAG_FORCE_EARLY_DEACTIVATION, actctx_cookie );
+#endif
 
     /* Execute finalization callback. */
     if (object->finalization_callback)

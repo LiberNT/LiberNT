@@ -48,9 +48,12 @@ Note(VOID)
 }
 
 static VOID
-Expect(HANDLE Context)
+Expect(BOOL Started, HANDLE Context)
 {
-    WaitForSingleObject(Done, INFINITE);
+    ok(Started, "error %lu\n", GetLastError());
+    if (!Started)
+        return;
+    ok_long(WaitForSingleObject(Done, INFINITE), WAIT_OBJECT_0);
     ok(Seen == Context, "context %p instead of %p (first %p, second %p)\n", Seen, Context, First, Second);
 }
 
@@ -98,6 +101,14 @@ WaitOrTimer(PVOID Context, BOOLEAN Fired)
 }
 
 static VOID CALLBACK
+FileDone(DWORD Error, DWORD Transferred, LPOVERLAPPED Overlapped)
+{
+    ok_long(Error, ERROR_SUCCESS);
+    ok_long(Transferred, 4);
+    Note();
+}
+
+static VOID CALLBACK
 FirstPart(PTP_CALLBACK_INSTANCE Instance, PVOID Context)
 {
     HANDLE Current = INVALID_HANDLE_VALUE;
@@ -122,19 +133,18 @@ Test_WorkItems(VOID)
 {
     static const ULONG Flags[] = { 0, WT_EXECUTEINIOTHREAD, WT_EXECUTELONGFUNCTION, WT_EXECUTEINPERSISTENTTHREAD };
     ULONG_PTR Cookie;
+    BOOL Started;
     ULONG Index;
 
     for (Index = 0; Index < RTL_NUMBER_OF(Flags); Index++)
     {
         winetest_push_context("flags %lx", Flags[Index]);
-        ok_ntstatus(RtlQueueWorkItem(WorkItem, NULL, Flags[Index]), STATUS_SUCCESS);
-        Expect(NULL);
+        Expect(NT_SUCCESS(RtlQueueWorkItem(WorkItem, NULL, Flags[Index])), NULL);
         Cookie = Activate(First);
-        ok_ntstatus(RtlQueueWorkItem(WorkItem, NULL, Flags[Index]), STATUS_SUCCESS);
-        Expect(First);
-        ok(QueueUserWorkItem(UserWorkItem, NULL, Flags[Index]), "error %lu\n", GetLastError());
+        Expect(NT_SUCCESS(RtlQueueWorkItem(WorkItem, NULL, Flags[Index])), First);
+        Started = QueueUserWorkItem(UserWorkItem, NULL, Flags[Index]);
         DeactivateActCtx(0, Cookie);
-        Expect(First);
+        Expect(Started, First);
         winetest_pop_context();
     }
 }
@@ -150,23 +160,25 @@ Test_Objects(VOID)
     ULONG_PTR Cookie;
 
     Cookie = Activate(First);
-    ok(TrySubmitThreadpoolCallback(Simple, NULL, NULL), "error %lu\n", GetLastError());
-    Expect(First);
+    Expect(TrySubmitThreadpoolCallback(Simple, NULL, NULL), First);
     WorkObject = CreateThreadpoolWork(Work, NULL, NULL);
     TimerObject = CreateThreadpoolTimer(Timer, NULL, NULL);
     WaitObject = CreateThreadpoolWait(Wait, NULL, NULL);
     DeactivateActCtx(0, Cookie);
+    ok(WorkObject && TimerObject && WaitObject, "error %lu\n", GetLastError());
+    if (!WorkObject || !TimerObject || !WaitObject)
+        return;
 
     /* The context of the creator counts, not the one of the thread that starts the object */
     SubmitThreadpoolWork(WorkObject);
-    Expect(First);
+    Expect(TRUE, First);
     Cookie = Activate(Second);
     SubmitThreadpoolWork(WorkObject);
-    Expect(First);
+    Expect(TRUE, First);
     SetThreadpoolTimer(TimerObject, &Now, 0, 0);
-    Expect(First);
+    Expect(TRUE, First);
     SetThreadpoolWait(WaitObject, Signaled, NULL);
-    Expect(First);
+    Expect(TRUE, First);
     DeactivateActCtx(0, Cookie);
     WaitForThreadpoolWorkCallbacks(WorkObject, FALSE);
     CloseThreadpoolWork(WorkObject);
@@ -176,9 +188,12 @@ Test_Objects(VOID)
     CloseThreadpoolWait(WaitObject);
 
     WorkObject = CreateThreadpoolWork(Work, NULL, NULL);
+    ok(WorkObject != NULL, "error %lu\n", GetLastError());
+    if (!WorkObject)
+        return;
     Cookie = Activate(First);
     SubmitThreadpoolWork(WorkObject);
-    Expect(NULL);
+    Expect(TRUE, NULL);
     WaitForThreadpoolWorkCallbacks(WorkObject, FALSE);
     CloseThreadpoolWork(WorkObject);
 
@@ -186,19 +201,15 @@ Test_Objects(VOID)
     Environment.Version = 3;
     Environment.CallbackPriority = TP_CALLBACK_PRIORITY_NORMAL;
     Environment.Size = sizeof(Environment);
-    ok(TrySubmitThreadpoolCallback(Simple, NULL, &Environment), "error %lu\n", GetLastError());
-    Expect(First);
+    Expect(TrySubmitThreadpoolCallback(Simple, NULL, &Environment), First);
     Environment.ActivationContext = (struct _ACTIVATION_CONTEXT *)Second;
-    ok(TrySubmitThreadpoolCallback(Simple, NULL, &Environment), "error %lu\n", GetLastError());
-    Expect(Second);
+    Expect(TrySubmitThreadpoolCallback(Simple, NULL, &Environment), Second);
     Environment.ActivationContext = (struct _ACTIVATION_CONTEXT *)INVALID_HANDLE_VALUE;
-    ok(TrySubmitThreadpoolCallback(Simple, NULL, &Environment), "error %lu\n", GetLastError());
-    Expect(NULL);
+    Expect(TrySubmitThreadpoolCallback(Simple, NULL, &Environment), NULL);
 
     Environment.ActivationContext = NULL;
     Environment.FinalizationCallback = Simple;
-    ok(TrySubmitThreadpoolCallback(FirstPart, First, &Environment), "error %lu\n", GetLastError());
-    Expect(NULL);
+    Expect(TrySubmitThreadpoolCallback(FirstPart, First, &Environment), NULL);
     DeactivateActCtx(0, Cookie);
 }
 
@@ -216,18 +227,14 @@ Test_WaitsAndTimers(VOID)
     {
         winetest_push_context("%lu", Index);
         Cookie = Activate(First);
-        ok(RegisterWaitForSingleObject(&Object, Signaled, WaitOrTimer, NULL, INFINITE, WaitFlags[Index]), "error %lu\n", GetLastError());
-        Expect(First);
+        Expect(RegisterWaitForSingleObject(&Object, Signaled, WaitOrTimer, NULL, INFINITE, WaitFlags[Index]), First);
         UnregisterWaitEx(Object, INVALID_HANDLE_VALUE);
-        ok(CreateTimerQueueTimer(&Object, Queue, WaitOrTimer, NULL, 0, 0, TimerFlags[Index]), "error %lu\n", GetLastError());
-        Expect(First);
+        Expect(CreateTimerQueueTimer(&Object, Queue, WaitOrTimer, NULL, 0, 0, TimerFlags[Index]), First);
         DeleteTimerQueueTimer(Queue, Object, INVALID_HANDLE_VALUE);
-        ok(CreateTimerQueueTimer(&Object, Queue, WaitOrTimer, NULL, 1, 0, TimerFlags[Index]), "error %lu\n", GetLastError());
-        Expect(First);
+        Expect(CreateTimerQueueTimer(&Object, Queue, WaitOrTimer, NULL, 1, 0, TimerFlags[Index]), First);
         DeleteTimerQueueTimer(Queue, Object, INVALID_HANDLE_VALUE);
         DeactivateActCtx(0, Cookie);
-        ok(CreateTimerQueueTimer(&Object, Queue, WaitOrTimer, NULL, 0, 0, TimerFlags[Index]), "error %lu\n", GetLastError());
-        Expect(NULL);
+        Expect(CreateTimerQueueTimer(&Object, Queue, WaitOrTimer, NULL, 0, 0, TimerFlags[Index]), NULL);
         DeleteTimerQueueTimer(Queue, Object, INVALID_HANDLE_VALUE);
         winetest_pop_context();
     }
@@ -244,10 +251,38 @@ Test_Reference(VOID)
     WorkObject = CreateThreadpoolWork(Work, NULL, NULL);
     DeactivateActCtx(0, Cookie);
     ReleaseActCtx(Second);
+    ok(WorkObject != NULL, "error %lu\n", GetLastError());
+    if (!WorkObject)
+        return;
     SubmitThreadpoolWork(WorkObject);
-    Expect(Second);
+    Expect(TRUE, Second);
     WaitForThreadpoolWorkCallbacks(WorkObject, FALSE);
     CloseThreadpoolWork(WorkObject);
+}
+
+static VOID
+Test_FileCompletion(VOID)
+{
+    WCHAR Directory[MAX_PATH], Path[MAX_PATH];
+    OVERLAPPED Overlapped = { 0 };
+    ULONG_PTR Cookie;
+    HANDLE File;
+    BOOL Started;
+
+    GetTempPathW(RTL_NUMBER_OF(Directory), Directory);
+    GetTempFileNameW(Directory, L"act", 0, Path);
+    File = CreateFileW(Path, GENERIC_WRITE | DELETE, 0, NULL, CREATE_ALWAYS, FILE_FLAG_OVERLAPPED | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "error %lu\n", GetLastError());
+    if (File == INVALID_HANDLE_VALUE)
+        return;
+
+    Cookie = Activate(First);
+    Started = BindIoCompletionCallback(File, FileDone, 0);
+    ok(Started, "error %lu\n", GetLastError());
+    if (Started)
+        Expect(WriteFile(File, "test", 4, NULL, &Overlapped) || GetLastError() == ERROR_IO_PENDING, NULL);
+    DeactivateActCtx(0, Cookie);
+    CloseHandle(File);
 }
 
 START_TEST(TpActivationContext)
@@ -260,6 +295,7 @@ START_TEST(TpActivationContext)
     Test_WorkItems();
     Test_Objects();
     Test_WaitsAndTimers();
+    Test_FileCompletion();
     Test_Reference();
 
     ReleaseActCtx(First);
