@@ -33,6 +33,8 @@ WINE_DEFAULT_DEBUG_CHANNEL(oledb);
 #define DEFAULT_TEXT_SIZE   110
 #define MAX_DIGITS          255
 #define MAX_MANTISSA        107
+#define MAX_PARSED_DIGITS   64
+#define LAST_AUTOMATION_DAY 2958465.0
 #define NUMERIC_HEADER      FIELD_OFFSET(DB_NUMERIC, val)
 
 enum type_index
@@ -1225,9 +1227,56 @@ static HRESULT number_to_any(struct request *req, const struct number *num, BOOL
     return zero_length(req, write_automation(req, &var));
 }
 
+static BOOL text_to_currency(BSTR str, const NUMPARSE *parsed, const BYTE *digits, CY *cy)
+{
+    INT i, kept = parsed->cDig + parsed->nPwr10 + 4, end = min(kept, parsed->cDig);
+    BOOL negative = (parsed->dwOutFlags & NUMPRS_NEG) != 0;
+    UINT32 value[3] = { 0 };
+    ULONGLONG total;
+    LONGLONG wide;
+    LONG integer;
+
+    if (parsed->nBaseShift)
+    {
+        if (SUCCEEDED(VarI4FromStr(str, LOCALE_USER_DEFAULT, 0, &integer))) wide = integer;
+        else if (FAILED(VarI8FromStr(str, LOCALE_USER_DEFAULT, 0, &wide))) return FALSE;
+        if (wide > MAXLONGLONG / 10000 || wide < -(MAXLONGLONG / 10000)) return FALSE;
+        cy->int64 = wide * 10000;
+        return TRUE;
+    }
+
+    if (kept > 19) return FALSE;
+    for (i = 0; i < kept; i++) multiply_add(value, ARRAY_SIZE(value), 10, i < end ? digits[i] : 0);
+    if (kept >= 0 && kept < parsed->cDig && digits[kept] >= 5)
+    {
+        for (i = kept + 1; i < parsed->cDig && !digits[i]; i++);
+        if (digits[kept] > 5 || i < parsed->cDig || (value[0] & 1)) multiply_add(value, ARRAY_SIZE(value), 1, 1);
+    }
+    total = value[0] | (ULONGLONG)value[1] << 32;
+    if (value[2] || total > (ULONGLONG)MAXLONGLONG + negative) return FALSE;
+    cy->int64 = negative ? 0 - total : total;
+    return TRUE;
+}
+
+static BOOL text_to_real(const NUMPARSE *parsed, const BYTE *digits, double *value)
+{
+    WCHAR buffer[MAX_PARSED_DIGITS + 16], *pos = buffer;
+    INT i;
+
+    if (parsed->nBaseShift) return FALSE;
+    if (parsed->dwOutFlags & NUMPRS_NEG) *pos++ = '-';
+    for (i = 0; i < parsed->cDig; i++) *pos++ = '0' + digits[i];
+    swprintf(pos, buffer + ARRAY_SIZE(buffer) - pos, L"e%d", parsed->nPwr10);
+    *value = wcstod(buffer, NULL);
+    return *value != 0.0 && !isinf(*value);
+}
+
 static HRESULT text_to_any(struct request *req, BSTR str)
 {
+    NUMPARSE parsed = { MAX_PARSED_DIGITS, NUMPRS_STD };
+    BYTE digits[MAX_PARSED_DIGITS];
     UINT count = SysStringLen(str);
+    double value;
     VARIANT var;
     HRESULT hr;
 
@@ -1260,9 +1309,16 @@ static HRESULT text_to_any(struct request *req, BSTR str)
         break;
     }
 
+    if (SUCCEEDED(VarParseNumFromStr(str, LOCALE_USER_DEFAULT, 0, &parsed, digits)))
+    {
+        if (req->type == T_CY && text_to_currency(str, &parsed, digits, &V_CY(&var))) return write_fixed(req, &V_CY(&var));
+        if (req->type == T_R8 && text_to_real(&parsed, digits, &value)) return write_fixed(req, &value);
+    }
+
     V_VT(&var) = VT_BSTR;
     V_BSTR(&var) = str;
     hr = write_automation(req, &var);
+    if (hr == S_OK && req->type == T_DECIMAL && (parsed.dwOutFlags & NUMPRS_NEG)) ((DECIMAL *)req->dst)->sign = DECIMAL_NEG;
     if (hr == DB_E_DATAOVERFLOW && is_unsigned(req->type))
     {
         while (iswspace(*str)) str++;
@@ -1393,6 +1449,18 @@ static BOOL number_from_real(double value, INT precision, struct number *num)
     return num->scale >= 0 || (exponent < 29 && set_scale(num, 0) && !num->val[3]);
 }
 
+static double round_date(double date)
+{
+    double day = trunc(date), seconds = floor(fabs(date - day) * 86400.0 + 0.5);
+
+    if (seconds >= 86400.0)
+    {
+        if (day < LAST_AUTOMATION_DAY) return day + 1.0;
+        seconds = 86399.0;
+    }
+    return date < 0.0 ? day - seconds / 86400.0 : day + seconds / 86400.0;
+}
+
 static HRESULT real_to_any(struct request *req, enum type_index src_type, VARIANT *var)
 {
     struct number num;
@@ -1422,7 +1490,7 @@ static HRESULT real_to_any(struct request *req, enum type_index src_type, VARIAN
 
         if (src_type == T_R4 || src_type == T_R8) return real_to_text(req, value, src_type == T_R4 ? 8 : 17);
         if (src_type == T_CY) hr = VarBstrFromCy(V_CY(var), LOCALE_USER_DEFAULT, 0, &str);
-        else if (src_type == T_DATE) hr = VarBstrFromDate(V_DATE(var), LOCALE_USER_DEFAULT, 0, &str);
+        else if (src_type == T_DATE) hr = VarBstrFromDate(round_date(V_DATE(var)), LOCALE_USER_DEFAULT, 0, &str);
         else hr = VarBstrFromDec(&V_DECIMAL(var), LOCALE_USER_DEFAULT, 0, &str);
         if (FAILED(hr))
         {
