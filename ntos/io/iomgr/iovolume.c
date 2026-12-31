@@ -117,7 +117,7 @@ IopDereferenceVpbAndFree(
 
     if (Vpb->ReferenceCount == 0 &&
         Vpb->RealDevice->Vpb != Vpb &&
-        !(Vpb->Flags & VPB_PERSISTENT))
+        !(Vpb->Flags & (VPB_PERSISTENT | VPB_MOUNTED)))
     {
         Free = TRUE;
     }
@@ -196,6 +196,37 @@ IopReferenceVerifyVpb(
     KeReleaseSpinLock(&IopVpbSpinLock, OldIrql);
 
     return TRUE;
+}
+
+static
+PVPB
+IopReplaceVpb(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PVPB NewVpb)
+{
+    PVPB OldVpb;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&IopVpbSpinLock, &OldIrql);
+
+    OldVpb = DeviceObject->Vpb;
+    if (OldVpb == NULL || (!(OldVpb->Flags & VPB_MOUNTED) && OldVpb->ReferenceCount == 0))
+    {
+        KeReleaseSpinLock(&IopVpbSpinLock, OldIrql);
+        return NewVpb;
+    }
+
+    NewVpb->Type = IO_TYPE_VPB;
+    NewVpb->Size = sizeof(VPB);
+    NewVpb->RealDevice = DeviceObject;
+    NewVpb->Flags = OldVpb->Flags & VPB_REMOVE_PENDING;
+
+    DeviceObject->Vpb = NewVpb;
+    IoGetDevObjExtension(DeviceObject)->Vpb = NewVpb;
+
+    KeReleaseSpinLock(&IopVpbSpinLock, OldIrql);
+
+    return NULL;
 }
 
 PVPB
@@ -788,47 +819,25 @@ IoEnumerateRegisteredFiltersList(
     return STATUS_SUCCESS;
 }
 
+static
 NTSTATUS
-NTAPI
-IoVerifyVolume(
-    _In_ PDEVICE_OBJECT DeviceObject,
+IopSendVerifyVolume(
+    _In_ PDEVICE_OBJECT FileSystemDeviceObject,
+    _In_ PVPB Vpb,
     _In_ BOOLEAN AllowRawMount)
 {
     PIO_STACK_LOCATION StackPtr;
     IO_STATUS_BLOCK IoStatusBlock;
-    PDEVICE_OBJECT FileSystem;
     NTSTATUS Status;
     KEVENT Event;
-    PVPB Vpb;
     PIRP Irp;
 
     PAGED_CODE();
 
-    Status = KeWaitForSingleObject(&DeviceObject->DeviceLock,
-                                   Executive,
-                                   KernelMode,
-                                   FALSE,
-                                   NULL);
-    if (!NT_SUCCESS(Status)) return Status;
-
-    if (!IopReferenceVerifyVpb(DeviceObject, &FileSystem, &Vpb))
-    {
-        Status = IopMountVolume(DeviceObject, AllowRawMount, TRUE, FALSE, &Vpb);
-
-        KeSetEvent(&DeviceObject->DeviceLock, IO_NO_INCREMENT, FALSE);
-
-        return Status;
-    }
-
     KeInitializeEvent(&Event, SynchronizationEvent, FALSE);
 
-    Irp = IoAllocateIrp(FileSystem->StackSize, FALSE);
-    if (Irp == NULL)
-    {
-        IopDereferenceVpbAndFree(Vpb);
-        KeSetEvent(&DeviceObject->DeviceLock, IO_NO_INCREMENT, FALSE);
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
+    Irp = IoAllocateIrp(FileSystemDeviceObject->StackSize, FALSE);
+    if (Irp == NULL) return STATUS_INSUFFICIENT_RESOURCES;
 
     Irp->UserIosb = &IoStatusBlock;
     Irp->UserEvent = &Event;
@@ -841,18 +850,64 @@ IoVerifyVolume(
     StackPtr->MinorFunction = IRP_MN_VERIFY_VOLUME;
     StackPtr->Flags = AllowRawMount ? SL_ALLOW_RAW_MOUNT : 0;
     StackPtr->Parameters.VerifyVolume.Vpb = Vpb;
-    StackPtr->Parameters.VerifyVolume.DeviceObject = FileSystem;
+    StackPtr->Parameters.VerifyVolume.DeviceObject = FileSystemDeviceObject;
 
-    Status = IoCallDriver(FileSystem, Irp);
+    Status = IoCallDriver(FileSystemDeviceObject, Irp);
     if (Status == STATUS_PENDING)
     {
         KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
         Status = IoStatusBlock.Status;
     }
 
-    IopDereferenceVpbAndFree(Vpb);
+    return Status;
+}
+
+NTSTATUS
+NTAPI
+IoVerifyVolume(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ BOOLEAN AllowRawMount)
+{
+    PDEVICE_OBJECT FileSystem;
+    PVPB Vpb, NewVpb, MountedVpb;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    NewVpb = ExAllocatePoolZero(NonPagedPool, sizeof(VPB), TAG_VPB);
+    if (NewVpb == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+
+    Status = KeWaitForSingleObject(&DeviceObject->DeviceLock,
+                                   Executive,
+                                   KernelMode,
+                                   FALSE,
+                                   NULL);
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(NewVpb, TAG_VPB);
+        return Status;
+    }
+
+    if (IopReferenceVerifyVpb(DeviceObject, &FileSystem, &Vpb))
+    {
+        Status = IopSendVerifyVolume(FileSystem, Vpb, AllowRawMount);
+    }
+
+    if (Vpb == NULL || Status == STATUS_WRONG_VOLUME)
+    {
+        NewVpb = IopReplaceVpb(DeviceObject, NewVpb);
+
+        if (NT_SUCCESS(IopMountVolume(DeviceObject, AllowRawMount, TRUE, FALSE, &MountedVpb)))
+        {
+            IopDereferenceVpbAndFree(MountedVpb);
+        }
+    }
+
+    if (Vpb != NULL) IopDereferenceVpbAndFree(Vpb);
 
     KeSetEvent(&DeviceObject->DeviceLock, IO_NO_INCREMENT, FALSE);
+
+    if (NewVpb != NULL) ExFreePoolWithTag(NewVpb, TAG_VPB);
 
     return Status;
 }

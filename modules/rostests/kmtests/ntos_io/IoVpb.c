@@ -15,6 +15,8 @@
 #define TEST_SECTOR_BYTES 512
 #define TEST_VPB_TAG ' BPV'
 
+static PDEVICE_OBJECT TestDisk;
+static PDEVICE_OBJECT TestVolume;
 static LONG TestCloseVpbReferences;
 static PVPB TestWatchedVpb;
 static PDEVICE_OBJECT TestCloseDevice;
@@ -22,6 +24,14 @@ static PDEVICE_OBJECT TestVerifyTarget;
 static PDEVICE_OBJECT TestVerifyParameter;
 static PVPB TestVerifyVpb;
 static ULONG TestVerifyMinor;
+static NTSTATUS TestVerifyResult;
+static PVPB TestVerifyNextVpb;
+static PDEVICE_OBJECT TestChangedFileSystem;
+static PDEVICE_OBJECT TestChangedVolume;
+static NTSTATUS TestChangedStatus;
+static PVPB TestChangedVpb;
+static VPB TestChangedVpbCopy;
+static LONG TestChangedMounts;
 static const UCHAR *TestSector0;
 
 static
@@ -59,7 +69,15 @@ TestDiskIrp(
         TestVerifyMinor = IoStackLocation->MinorFunction;
         TestVerifyParameter = IoStackLocation->Parameters.VerifyVolume.DeviceObject;
         TestVerifyVpb = IoStackLocation->Parameters.VerifyVolume.Vpb;
-        return TestDiskComplete(Irp, STATUS_SUCCESS, 0);
+        if (TestVerifyNextVpb != NULL)
+        {
+            KIRQL OldIrql;
+
+            IoAcquireVpbSpinLock(&OldIrql);
+            TestDisk->Vpb = TestVerifyNextVpb;
+            IoReleaseVpbSpinLock(OldIrql);
+        }
+        return TestDiskComplete(Irp, TestVerifyResult, 0);
     }
     if (IoStackLocation->MajorFunction == IRP_MJ_READ)
     {
@@ -131,8 +149,6 @@ TestDiskIrp(
     }
 }
 
-static PDEVICE_OBJECT TestDisk;
-static PDEVICE_OBJECT TestVolume;
 static PDRIVER_DISPATCH TestSavedDispatch[IRP_MJ_MAXIMUM_FUNCTION + 1];
 static PDEVICE_OBJECT TestRaceFileSystem;
 static PDEVICE_OBJECT TestRaceDisk;
@@ -202,6 +218,30 @@ TestFileSystemIrp(
 
 static
 NTSTATUS
+TestChangedFileSystemIrp(
+    _In_ PIRP Irp,
+    _In_ PIO_STACK_LOCATION IoStackLocation)
+{
+    PVPB Vpb = IoStackLocation->Parameters.MountVolume.Vpb;
+
+    if (IoStackLocation->MajorFunction != IRP_MJ_FILE_SYSTEM_CONTROL ||
+        IoStackLocation->MinorFunction != IRP_MN_MOUNT_VOLUME)
+    {
+        return TestDiskComplete(Irp, STATUS_INVALID_DEVICE_REQUEST, 0);
+    }
+    if (IoStackLocation->Parameters.MountVolume.DeviceObject != TestDisk)
+        return TestDiskComplete(Irp, STATUS_UNRECOGNIZED_VOLUME, 0);
+
+    InterlockedIncrement(&TestChangedMounts);
+    TestChangedVpb = Vpb;
+    TestChangedVpbCopy = *Vpb;
+    if (NT_SUCCESS(TestChangedStatus))
+        Vpb->DeviceObject = TestChangedVolume;
+    return TestDiskComplete(Irp, TestChangedStatus, 0);
+}
+
+static
+NTSTATUS
 NTAPI
 TestDiskDispatch(
     _In_ PDEVICE_OBJECT DeviceObject,
@@ -211,6 +251,8 @@ TestDiskDispatch(
 
     if (DeviceObject == TestDisk || (TestVolume != NULL && DeviceObject == TestVolume))
         return TestDiskIrp(DeviceObject, Irp, Stack);
+    if (TestChangedFileSystem != NULL && DeviceObject == TestChangedFileSystem)
+        return TestChangedFileSystemIrp(Irp, Stack);
     if (TestRaceFileSystem != NULL && DeviceObject == TestRaceFileSystem)
         return TestRaceFileSystemIrp(Irp, Stack);
     if (TestFailingFileSystem != NULL && (DeviceObject == TestFailingFileSystem || DeviceObject == TestNextFileSystem))
@@ -658,6 +700,120 @@ TestVerifyVolume(VOID)
 
 static
 VOID
+TestVerifyChangedVolume(
+    _In_ USHORT Flags,
+    _In_ NTSTATUS VerifyResult,
+    _In_ NTSTATUS MountStatus,
+    _In_ BOOLEAN Swapped)
+{
+    PDEVICE_OBJECT Devices[4];
+    PDEVICE_OBJECT Disk, Volume;
+    BOOLEAN Mounted = (Flags & VPB_MOUNTED) != 0;
+    BOOLEAN Mounts = !Mounted || VerifyResult == STATUS_WRONG_VOLUME;
+    BOOLEAN NewMounted = Mounts && NT_SUCCESS(MountStatus);
+    PVPB OldVpb, Spare;
+    KIRQL OldIrql;
+    NTSTATUS Status;
+    ULONG Index;
+
+    Spare = ExAllocatePoolWithTag(NonPagedPool, sizeof(VPB), TEST_VPB_TAG);
+    ok(Spare != NULL, "No spare VPB\n");
+    if (Spare == NULL)
+        return;
+    for (Index = 0; Index < RTL_NUMBER_OF(Devices); Index++)
+    {
+        Status = IoCreateDevice(KmtDriverObject, 0, NULL, Index == 0 ? FILE_DEVICE_DISK : FILE_DEVICE_DISK_FILE_SYSTEM,
+                                0, FALSE, &Devices[Index]);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        if (!NT_SUCCESS(Status))
+        {
+            while (Index-- != 0)
+                IoDeleteDevice(Devices[Index]);
+            ExFreePoolWithTag(Spare, TEST_VPB_TAG);
+            return;
+        }
+        if (Index != 0)
+            Devices[Index]->StackSize = Devices[0]->StackSize + 1;
+        Devices[Index]->Flags &= ~DO_DEVICE_INITIALIZING;
+    }
+    Disk = Devices[0];
+    Volume = Devices[1];
+    RtlZeroMemory(Spare, sizeof(VPB));
+    Spare->Type = IO_TYPE_VPB;
+    Spare->Size = sizeof(VPB);
+    Spare->RealDevice = Disk;
+
+    TestDisk = Disk;
+    TestVolume = Volume;
+    TestChangedVolume = Devices[2];
+    TestChangedFileSystem = Devices[3];
+    TestSavedDispatch[IRP_MJ_FILE_SYSTEM_CONTROL] = KmtDriverObject->MajorFunction[IRP_MJ_FILE_SYSTEM_CONTROL];
+    InterlockedExchangePointer((PVOID *)&KmtDriverObject->MajorFunction[IRP_MJ_FILE_SYSTEM_CONTROL],
+                               (PVOID)TestDiskDispatch);
+    IoRegisterFileSystem(TestChangedFileSystem);
+
+    OldVpb = Disk->Vpb;
+    IoAcquireVpbSpinLock(&OldIrql);
+    OldVpb->ReferenceCount = 2;
+    OldVpb->Flags |= Flags;
+    OldVpb->DeviceObject = Mounted ? Volume : NULL;
+    IoReleaseVpbSpinLock(OldIrql);
+
+    TestVerifyResult = VerifyResult;
+    TestVerifyNextVpb = Swapped ? Spare : NULL;
+    TestVerifyVpb = NULL;
+    TestChangedStatus = MountStatus;
+    TestChangedMounts = 0;
+    TestChangedVpb = NULL;
+    RtlZeroMemory(&TestChangedVpbCopy, sizeof(TestChangedVpbCopy));
+    Status = IoVerifyVolume(Disk, FALSE);
+    ok_eq_hex(Status, Mounted ? VerifyResult : STATUS_SUCCESS);
+    ok_eq_pointer(TestVerifyVpb, Mounted ? OldVpb : NULL);
+    ok_eq_long(TestChangedMounts, Mounts ? 1L : 0L);
+    ok_eq_ulong(OldVpb->ReferenceCount, 2UL);
+    ok_eq_hex(OldVpb->Flags, Flags);
+    ok_eq_pointer(OldVpb->DeviceObject, Mounted ? Volume : NULL);
+    ok_eq_bool(Disk->Vpb == OldVpb, !Mounts);
+    if (TestChangedMounts != 0)
+    {
+        ok_eq_pointer(TestChangedVpb, Disk->Vpb);
+        ok_eq_hex(TestChangedVpbCopy.Type, IO_TYPE_VPB);
+        ok_eq_hex(TestChangedVpbCopy.Size, sizeof(VPB));
+        ok_eq_hex(TestChangedVpbCopy.Flags, 0);
+        ok_eq_ulong(TestChangedVpbCopy.ReferenceCount, 0UL);
+        ok_eq_pointer(TestChangedVpbCopy.RealDevice, Disk);
+        ok_eq_pointer(TestChangedVpbCopy.DeviceObject, NULL);
+        ok_eq_hex(Disk->Vpb->Flags & VPB_MOUNTED, NewMounted ? VPB_MOUNTED : 0);
+        ok_eq_pointer(Disk->Vpb->DeviceObject, NewMounted ? TestChangedVolume : NULL);
+        ok_eq_ulong(Disk->Vpb->ReferenceCount, 0UL);
+    }
+
+    IoUnregisterFileSystem(TestChangedFileSystem);
+    if (TestChangedMounts != 0 && NT_SUCCESS(MountStatus))
+        ObDereferenceObject(Disk);
+    IoAcquireVpbSpinLock(&OldIrql);
+    Disk->Vpb->Flags &= ~VPB_MOUNTED;
+    Disk->Vpb->DeviceObject = NULL;
+    Disk->Vpb->ReferenceCount = 0;
+    IoReleaseVpbSpinLock(OldIrql);
+    if (Disk->Vpb != OldVpb)
+        ExFreePool(OldVpb);
+    if (Disk->Vpb != Spare)
+        ExFreePoolWithTag(Spare, TEST_VPB_TAG);
+    InterlockedExchangePointer((PVOID *)&KmtDriverObject->MajorFunction[IRP_MJ_FILE_SYSTEM_CONTROL],
+                               (PVOID)TestSavedDispatch[IRP_MJ_FILE_SYSTEM_CONTROL]);
+    TestVerifyResult = STATUS_SUCCESS;
+    TestVerifyNextVpb = NULL;
+    TestChangedFileSystem = NULL;
+    TestChangedVolume = NULL;
+    TestVolume = NULL;
+    for (Index = RTL_NUMBER_OF(Devices); Index-- != 0;)
+        IoDeleteDevice(Devices[Index]);
+    TestDisk = NULL;
+}
+
+static
+VOID
 NTAPI
 TestRaceOpenThread(
     _In_ PVOID Context)
@@ -854,6 +1010,15 @@ START_TEST(IoVpb)
     TestFileSystemRegistration();
     TestStreamFileClose();
     TestVerifyVolume();
+    TestVerifyChangedVolume(VPB_MOUNTED, STATUS_WRONG_VOLUME, STATUS_DISK_CORRUPT_ERROR, FALSE);
+    TestVerifyChangedVolume(VPB_MOUNTED, STATUS_NO_MEDIA_IN_DEVICE, STATUS_DISK_CORRUPT_ERROR, FALSE);
+    TestVerifyChangedVolume(VPB_MOUNTED, STATUS_IO_DEVICE_ERROR, STATUS_DISK_CORRUPT_ERROR, FALSE);
+    TestVerifyChangedVolume(VPB_MOUNTED, STATUS_SUCCESS, STATUS_DISK_CORRUPT_ERROR, FALSE);
+    TestVerifyChangedVolume(VPB_MOUNTED, STATUS_WRONG_VOLUME, STATUS_DISK_CORRUPT_ERROR, TRUE);
+    TestVerifyChangedVolume(VPB_MOUNTED, STATUS_WRONG_VOLUME, STATUS_SUCCESS, FALSE);
+    TestVerifyChangedVolume(VPB_MOUNTED, STATUS_WRONG_VOLUME, STATUS_SUCCESS, TRUE);
+    TestVerifyChangedVolume(0, STATUS_SUCCESS, STATUS_SUCCESS, FALSE);
+    TestVerifyChangedVolume(0, STATUS_SUCCESS, STATUS_DISK_CORRUPT_ERROR, FALSE);
     TestMountDeleteRace();
     TestSwappedVpb();
 }
