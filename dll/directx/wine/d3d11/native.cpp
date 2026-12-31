@@ -9896,6 +9896,18 @@ static bool NativeSubtractRect(RECT *pieces, UINT &count, const RECT &cut)
     return true;
 }
 
+/* Whether the application drew all of the scrolled area itself, so that the scroll only tells where it came from */
+static bool NativeScrollDrawn(const DXGI_PRESENT_PARAMETERS *parameters)
+{
+    RECT pieces[64] = {*parameters->pScrollRect};
+    UINT count = 1;
+
+    assert(parameters->pScrollRect);
+    for (UINT i = 0; i < parameters->DirtyRectsCount; ++i)
+        if (!NativeSubtractRect(pieces, count, parameters->pDirtyRects[i])) return false;
+    return !count;
+}
+
 /* What the application drew, kept while the previous frame is copied over all of it. */
 HRESULT NativeSwapChain::SaveBackBuffer(NativeTexture2D **saved)
 {
@@ -10600,6 +10612,19 @@ static HRESULT NativeCompletePresent(NativePresentContext *context, const DXGIDD
     {
         present.SubRectCnt = context->parameters->DirtyRectsCount;
         present.pSrcSubRects = context->parameters->pDirtyRects;
+    }
+    D3DKMT_MOVE_RECT move = {};
+    D3DKMT_PRESENT_RGNS regions = {};
+    if (swapchain->cross_adapter_primary && present.SubRectCnt && context->parameters->pScrollRect && context->parameters->pScrollOffset)
+    {
+        move.DestRect = *context->parameters->pScrollRect;
+        move.SourcePoint.x = move.DestRect.left - context->parameters->pScrollOffset->x;
+        move.SourcePoint.y = move.DestRect.top - context->parameters->pScrollOffset->y;
+        regions.DirtyRectCount = present.SubRectCnt;
+        regions.pDirtyRects = present.pSrcSubRects;
+        regions.MoveRectCount = 1;
+        regions.pMoveRects = &move;
+        present.pPresentRegions = &regions;
     }
     /* Retire this frame's rendering work with a per-frame EVENT query rather
      * than a device-wide D3DKMTWaitForIdle, so unrelated client contexts on
@@ -11596,8 +11621,8 @@ HRESULT NativeSwapChain::CheckRequest(UINT interval, UINT flags, const DXGI_PRES
     if (primary) checked.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
     HRESULT valid = DxgiCheckPresent(checked, !primary && first_frame, interval, flags, parameters);
     if (FAILED(valid)) return valid;
-    /* TODO: scroll a primary or exclusive fullscreen swap chain; refused with E_NOTIMPL */
-    if (parameters && parameters->pScrollRect && (primary || exclusive)) return E_NOTIMPL;
+    /* TODO: scroll a primary or exclusive fullscreen swap chain; refused with E_NOTIMPL unless the application drew that area */
+    if (parameters && parameters->pScrollRect && (exclusive || (primary && !NativeScrollDrawn(parameters)))) return E_NOTIMPL;
     NativeLock guard(device);
     if ((flags & DXGI_PRESENT_ALLOW_TEARING) && (interval || !(desc.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING)
             || !fullscreen_desc.Windowed)) return DXGI_ERROR_INVALID_CALL;

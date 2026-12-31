@@ -103,6 +103,7 @@ BOOL DwmGpuComposeMirror(HDC Screen, ULONG ReadRequest, ULONG CaptureStamp);
  * temporarily unavailable and GPU reads have completed, so client copies
  * may be acknowledged without counting the frame as presented. */
 void DwmGpuComposeDirectOutput(const RECT *Output);
+void DwmGpuComposeMoved(const RECT *Moved, POINT Offset);
 DWM_GPU_RESULT DwmGpuComposeEnd(void);
 
 /* Discards an unpresented frame. A stale GDI FRONT import may be retried

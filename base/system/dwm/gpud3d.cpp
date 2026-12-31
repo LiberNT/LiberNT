@@ -5964,10 +5964,53 @@ static BOOL PresentExtraOutputs()
         DXGI_PRESENT_PARAMETERS Present = {};
         Present.DirtyRectsCount = Damage.Count;
         Present.pDirtyRects = Damage.Parts;
-        HRESULT Status = Output.SwapChain->Present1(1, 0, &Present);
+        RECT Scroll;
+        if (!IsScaled(Output))
+            OutputMove(Output.Rect, Output.PresentedBuffers, Present, Scroll);
+        HRESULT Status = PresentMoved(Output.SwapChain, Present);
         if (Status == DXGI_ERROR_DEVICE_REMOVED || Status == DXGI_ERROR_DEVICE_RESET)
             return Result(Status, "Present1(output)");
         Output.PresentedBuffers = Status == S_OK ? DwmOutputCount(Output.PresentedBuffers) : 0;
+/* What the next frame shows at another place than the frame before, in canvas coordinates */
+static RECT MovedRect;
+static POINT MovedOffset;
+
+void
+DwmD3dMoved(const RECT *Moved, POINT Offset)
+{
+    if (Moved)
+        MovedRect = *Moved;
+    else
+        SetRectEmpty(&MovedRect);
+    MovedOffset = Offset;
+}
+
+/* The part of the move inside one output, for a monitor that is not next to its picture memory, as a remote one */
+static void OutputMove(const RECT &Output, ULONG PresentedBuffers, DXGI_PRESENT_PARAMETERS &Present, RECT &Scroll)
+{
+    RECT Source = Output;
+
+    OffsetRect(&Source, MovedOffset.x, MovedOffset.y);
+    if (PresentedBuffers == 0 || Present.DirtyRectsCount == 0 || !IntersectRect(&Scroll, &MovedRect, &Output) ||
+        !IntersectRect(&Scroll, &Scroll, &Source))
+        return;
+    OffsetRect(&Scroll, -Output.left, -Output.top);
+    Present.pScrollRect = &Scroll;
+    Present.pScrollOffset = &MovedOffset;
+}
+
+/* An output that does not take the hint shows the frame without it */
+static HRESULT PresentMoved(IDXGISwapChain1 *SwapChain, DXGI_PRESENT_PARAMETERS &Present)
+{
+    HRESULT Status = SwapChain->Present1(1, 0, &Present);
+
+    if (Status != E_NOTIMPL || !Present.pScrollRect)
+        return Status;
+    Present.pScrollRect = NULL;
+    Present.pScrollOffset = NULL;
+    return SwapChain->Present1(1, 0, &Present);
+}
+
         DwmOutputPresented(&Output.History, &State.Repair);
     }
     return TRUE;
@@ -6060,7 +6103,11 @@ DwmD3dEnd(void)
         }
     }
     else
-        Status = State.SwapChain->Present1(1, 0, &Present);
+    {
+        RECT Scroll;
+        OutputMove(State.OutputRect, State.PresentedBuffers, Present, Scroll);
+        Status = PresentMoved(State.SwapChain, Present);
+    }
     DptEnd(&g_DwmPresentTrace, PresentTrace, SUCCEEDED(Status), 0);
     if (!PresentExtraOutputs())
         return DWM_GPU_FAILED;

@@ -7853,6 +7853,8 @@ DxgkpCopyCrossAdapterPresent(
                                           Entry->SourceAllocation->Size,
                                           Entry->DstSubRects,
                                           Entry->DstSubRectCount,
+                                          Entry->Moves,
+                                          Entry->MoveCount,
                                           Entry->CompositorGeneration);
 }
 

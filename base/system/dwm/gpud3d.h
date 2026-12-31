@@ -56,6 +56,7 @@ BOOL DwmD3dSetPointerImage(LONG Width, LONG Height, const ULONG *Image, const UL
 BOOL DwmD3dDrawPointer(const RECT *Rect);
 BOOL DwmD3dMirrorCanvas(HDC Screen, ULONG ReadRequest, ULONG CaptureStamp);
 void DwmD3dDirectOutput(const RECT *Output);
+void DwmD3dMoved(const RECT *Moved, POINT Offset);
 DWM_GPU_RESULT DwmD3dEnd(void);
 BOOL DwmD3dPixelsPending(void);
 BOOL DwmD3dDeviceLost(void);

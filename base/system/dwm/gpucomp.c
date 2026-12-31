@@ -305,6 +305,12 @@ DwmGpuComposeDirectOutput(const RECT *Output)
     DwmD3dDirectOutput(Output);
 }
 
+void
+DwmGpuComposeMoved(const RECT *Moved, POINT Offset)
+{
+    DwmD3dMoved(Moved, Offset);
+}
+
 DWM_GPU_RESULT
 DwmGpuComposeEnd(void)
 {

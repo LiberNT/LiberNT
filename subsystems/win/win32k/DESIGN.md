@@ -380,6 +380,10 @@ share: the USER handle table, object references and the thread lock chain.
   that remains, by its own thread, and returns with the monitor.
   Gap: a new display does not extend the desktop by itself, and displays that
   show the same picture are not supported.
+- The compositor tells a display of another adapter which area of a frame only
+  moved (`base/system/dwm/gpumoves.h`). It is a hint: the frame's dirty
+  rectangles cover that area as well, and no area is told unless the frame
+  before was recorded, the canvas is the same and nothing covered either place.
 - Animations (`win32kfull/motion.c`): opening, minimizing, restoring and
   maximizing run in the kernel. The window has its new state at once and only
   the place and alpha in the frames move. The minimize target comes from the

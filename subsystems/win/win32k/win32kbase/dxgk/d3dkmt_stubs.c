@@ -2241,7 +2241,11 @@ D3DKMTPresent(
     const ULONG PresentSize = RXGK_D3DKMT_PRESENT_WIRE_SIZE;
     CONST RECT *UserSubRects;
     RECT *CapturedSubRects = NULL;
+    D3DKMT_PRESENT_RGNS *UserRegions;
+    D3DKMT_PRESENT_RGNS Regions = { 0 };
+    D3DKMT_MOVE_RECT *Moves = NULL;
     SIZE_T SubRectBytes = 0;
+    SIZE_T MoveBytes = 0;
     ULONG_PTR Information = 0;
     NTSTATUS Status;
 
@@ -2252,6 +2256,23 @@ D3DKMTPresent(
     Status = WddmBridgeSafeCopyFrom(&Captured, pData, PresentSize);
     if (!NT_SUCCESS(Status))
         return WddmBridgeRejectBadBuffer(Status);
+    UserRegions = Captured.pPresentRegions;
+    if (UserRegions != NULL)
+    {
+        Status = WddmBridgeSafeCopyFrom(&Regions, UserRegions, sizeof(Regions));
+        if (NT_SUCCESS(Status))
+        {
+            Status = WddmBridgeCaptureArray(Regions.pMoveRects, Regions.MoveRectCount, sizeof(Moves[0]),
+                                            D3DKMT_BRIDGE_MAX_PRESENT_SUBRECTS, TRUE, FALSE, (PVOID *)&Moves, &MoveBytes);
+        }
+        if (!NT_SUCCESS(Status))
+            return WddmBridgeRejectBadBuffer(Status);
+    }
+    /* TODO: the dirty rectangles of the present regions; the sub rectangles are used alone */
+    Regions.DirtyRectCount = 0;
+    Regions.pDirtyRects = NULL;
+    Regions.pMoveRects = Moves;
+    Captured.pPresentRegions = Moves != NULL ? &Regions : NULL;
 
     UserSubRects = Captured.pSrcSubRects;
     Status = WddmBridgeCaptureArray(
@@ -2264,7 +2285,7 @@ D3DKMTPresent(
                  (PVOID *)&CapturedSubRects,
                  &SubRectBytes);
     if (!NT_SUCCESS(Status))
-        return WddmBridgeRejectBadBuffer(Status);
+        goto Cleanup;
     if (Captured.SubRectCnt == 0 && UserSubRects != NULL)
     {
         Status = STATUS_INVALID_PARAMETER;
@@ -2287,10 +2308,13 @@ D3DKMTPresent(
     if (NT_SUCCESS(Status))
     {
         Captured.pSrcSubRects = UserSubRects;
+        Captured.pPresentRegions = UserRegions;
         Status = WddmBridgeSafeCopyTo(pData, &Captured, PresentSize);
     }
 
 Cleanup:
+    if (Moves != NULL)
+        ExFreePoolWithTag(Moves, TAG_WDDM_BRIDGE);
     if (CapturedSubRects != NULL)
         ExFreePoolWithTag(CapturedSubRects, TAG_WDDM_BRIDGE);
     return WddmBridgeRejectBadBuffer(Status);

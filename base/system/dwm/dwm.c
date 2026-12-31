@@ -23,6 +23,7 @@
 #include "gpucomp.h"
 #include "windowshape.h"
 #include "gpupointer.h"
+#include "gpumoves.h"
 #include "gpuretry.h"
 #include "presenttrace.h"
 #include "settings.h"
@@ -603,6 +604,7 @@ DwmUnionDamage(LONG *Left, LONG *Top, LONG *Right, LONG *Bottom,
 }
 
 static DWM_POINTER g_pointer;
+static DWM_PLACES g_places;
 
 static VOID
 DwmCreateSessionShutdownEvent(VOID)
@@ -1931,6 +1933,8 @@ DwmComposeLoop(HANDLE hStopEvent)
                 ULONG gpuDamageCount = 1;
                 RECT gpuShadowMargins = {g_shadowMarginLeft, g_shadowMarginTop,
                                          g_shadowMarginRight, g_shadowMarginBottom};
+                RECT canvas = {g_originX, g_originY, g_originX + g_W, g_originY + g_H};
+                DWM_MOVE move = {0};
 
                 if (backdropStale)
                 {
@@ -2025,6 +2029,17 @@ DwmComposeLoop(HANDLE hStopEvent)
                     OffsetRect(&PointerRect, -g_originX, -g_originY);
                     gpuFrame = DwmGpuComposePointer(&PointerRect);
                 }
+                if (gpuFrame && !leftOut && !dcompAnimating && !dcompChanged && !fading &&
+                    DwmFindMove(&g_places, wins, hdr->Count, &gpuShadowMargins, &canvas, &g_pointer, &move))
+                {
+                    OffsetRect(&move.Rect, -g_originX, -g_originY);
+                    DwmGpuComposeMoved(&move.Rect, move.Offset);
+                }
+                else
+                {
+                    DwmGpuComposeMoved(NULL, move.Offset);
+                }
+                g_places.Valid = FALSE;
                 g_pointer.Drawn = g_pointer.Rect;
 
                 DwmStatThreadTime(&statDrawCpuEnd);
@@ -2071,6 +2086,8 @@ DwmComposeLoop(HANDLE hStopEvent)
                 }
                 if (gpuResult == DWM_GPU_COMPLETE)
                 {
+                    if (!leftOut)
+                        DwmRecordPlaces(&g_places, wins, hdr->Count, &gpuShadowMargins, &canvas);
                     DwmObserveFlip(hdr, wins, g_pointer.Composed && hdr->PointerHandle ? &g_pointer.Rect : NULL, dcompAnimating || dcompChanged || fading);
                     DwmKmPresented(DWM_PRESENTED_FRAME);
                     if (screenMirrorNeeded == 0 && screenCaptureProbes < 16)
