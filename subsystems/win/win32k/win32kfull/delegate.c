@@ -835,13 +835,10 @@ NtUserShellHandwritingHandleDelegatedInput(
 BOOL
 APIENTRY
 NtUserRegisterDManipHook(
-    _In_opt_ PVOID Module,
-    _In_opt_ PVOID InitFunction)
+    VOID)
 {
     PAGED_CODE();
 
-    UNREFERENCED_PARAMETER(Module);
-    UNREFERENCED_PARAMETER(InitFunction);
     if (!SeSinglePrivilegeCheck(SeExports->SeTcbPrivilege, UserMode))
     {
         W32kSetLastError(ERROR_ACCESS_DENIED);
