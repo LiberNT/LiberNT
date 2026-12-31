@@ -2270,7 +2270,7 @@ Script::WaitHost(volatile LONG &Finished)
 
     if (Waited > Scripts)
         Task.Exclude(Waited - Scripts);
-    /* The signal taken here may stand for a task or for a finished request, which only Run handles */
+    /* The event may stand for a finished request, a picture or an event of the page, which the loop of the thread takes */
     if (Woken)
         SetEvent(Wake);
 }

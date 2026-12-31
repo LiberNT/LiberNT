@@ -45,6 +45,7 @@ list(APPEND SOURCE
     StorageEvent.c
     TextareaInForm.c
     ViewFonts.c
+    ViewReply.c
     ViewScripts.c
     XMLHttpRequestSync.c
     testlist.c)
