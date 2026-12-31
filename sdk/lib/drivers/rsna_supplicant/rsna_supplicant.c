@@ -460,7 +460,8 @@ static void RsnaComputeMic(int keyDescVer, int akm, const rsna_u8 *kck,
  *   0xDD len 00-0F-AC 01 <keyid+tx byte> <reserved> <GTK...>
  */
 static RSNA_STATUS RsnaExtractGtk(RSNA_CTX *ctx,
-                                  const rsna_u8 *kd, rsna_size kdLen)
+                                  const rsna_u8 *kd, rsna_size kdLen,
+                                  const rsna_u8 rsc[RSNA_RSC_LEN])
 {
     rsna_size pos = 0;
     int haveGtk = 0;
@@ -497,6 +498,7 @@ static RSNA_STATUS RsnaExtractGtk(RSNA_CTX *ctx,
                 ctx->keys.gtkKeyId = (rsna_u8)(kdeData[GTK_KDE_OFF_KEYID] & 0x03);
                 RsnaMemcpy(ctx->keys.gtk, kdeData + GTK_KDE_OFF_GTK, gtkLen);
                 ctx->keys.gtkLen = gtkLen;
+                RsnaMemcpy(ctx->keys.gtkRsc, rsc, RSNA_RSC_LEN);
                 haveGtk = 1;
             }
             else if (kdeType == KDE_TYPE_IGTK && kdeDataLen > 2 + RSNA_IPN_LEN)
@@ -829,7 +831,7 @@ static RSNA_STATE RsnaHandleMsg3(RSNA_CTX *ctx,
         plainLen = kdLen;
     }
 
-    st = RsnaExtractGtk(ctx, plainKd, plainLen);
+    st = RsnaExtractGtk(ctx, plainKd, plainLen, &body[KEYDESC_OFF_RSC]);
     if (st != RSNA_OK)
     {
         ctx->lastError = st;
@@ -930,7 +932,7 @@ static RSNA_STATE RsnaHandleGroupMsg1(RSNA_CTX *ctx,
 
     RsnaMemcpy(&saved, &ctx->keys, sizeof(saved));
     if (st == RSNA_OK)
-        st = RsnaExtractGtk(ctx, plainKd, plainLen);
+        st = RsnaExtractGtk(ctx, plainKd, plainLen, &body[KEYDESC_OFF_RSC]);
     RsnaMemset(plainKd, 0, sizeof(plainKd));
     if (st != RSNA_OK)
     {

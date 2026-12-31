@@ -366,6 +366,101 @@ RtFrameHeaderLength(
 }
 
 static
+const UCHAR*
+RtQosControl(
+    _In_reads_bytes_(Length) const UCHAR* Frame,
+    _In_ ULONG Length)
+{
+    ULONG Offset = DOT11_HEADER_LENGTH;
+
+    if ((Frame[0] & DOT11_FC0_TYPE_MASK) != DOT11_FC0_TYPE_DATA || !(Frame[0] & DOT11_QOS_SUBTYPE))
+        return NULL;
+    if ((Frame[1] & (DOT11_FC1_TODS | DOT11_FC1_FROMDS)) == (DOT11_FC1_TODS | DOT11_FC1_FROMDS))
+        Offset += RT_ADDRESS_LENGTH;
+    return Offset + 2 <= Length ? Frame + Offset : NULL;
+}
+
+static
+ULONG
+RtReplayCounterIndex(
+    _In_reads_bytes_(Length) const UCHAR* Frame,
+    _In_ ULONG Length)
+{
+    const UCHAR* Qos = RtQosControl(Frame, Length);
+
+    C_ASSERT(DOT11_QOS_TID_MASK < RT_REPLAY_COUNTERS - 1);
+    return Qos ? (Qos[0] & DOT11_QOS_TID_MASK) : RT_REPLAY_COUNTERS - 1;
+}
+
+static
+BOOLEAN
+RtUnsupportedDataFrame(
+    _In_reads_bytes_(Length) const UCHAR* Frame,
+    _In_ ULONG Length)
+{
+    const UCHAR* Qos;
+
+    if (Length <= RtFrameHeaderLength(Frame, Length))
+        return TRUE;
+    if ((Frame[1] & DOT11_FC1_MORE_FRAG) || (Frame[22] & DOT11_FRAGMENT_NUMBER_MASK))
+        return TRUE;
+    Qos = RtQosControl(Frame, Length);
+    return Qos && (Qos[0] & DOT11_QOS_AMSDU_PRESENT);
+}
+
+static
+BOOLEAN
+RtAcceptDataFrame(
+    _In_ PRT_ADAPTER Adapter,
+    _In_reads_bytes_(Length) const UCHAR* Frame,
+    _In_ ULONG Length,
+    _In_ BOOLEAN Protected)
+{
+    static const UCHAR Rfc1042[6] = { 0xaa, 0xaa, 0x03, 0x00, 0x00, 0x00 };
+    static const UCHAR Bridge[6] = { 0xaa, 0xaa, 0x03, 0x00, 0x00, 0xf8 };
+    ULONG HeaderLength = RtFrameHeaderLength(Frame, Length);
+    const UCHAR* Snap = Frame + HeaderLength;
+    USHORT PacketType = (Frame[4] & 0x01) ? DOT11_EXEMPT_MULTICAST : DOT11_EXEMPT_UNICAST;
+    PDOT11_PRIVACY_EXEMPTION Entry;
+    BOOLEAN HasEtherType, Matched = FALSE, Accept = FALSE;
+    ULONG i;
+
+    HasEtherType = Length >= HeaderLength + 8 &&
+                   (RtlEqualMemory(Snap, Rfc1042, sizeof(Rfc1042)) || RtlEqualMemory(Snap, Bridge, sizeof(Bridge)));
+
+    NdisAcquireSpinLock(&Adapter->Lock);
+    ASSERT(Adapter->PrivacyExemptionCount <= RT_MAX_PRIVACY_EXEMPTIONS);
+    for (i = 0; HasEtherType && i < Adapter->PrivacyExemptionCount; i++)
+    {
+        Entry = &Adapter->PrivacyExemptions[i];
+        if (!RtlEqualMemory(&Entry->usEtherType, Snap + 6, sizeof(Entry->usEtherType)) ||
+            !(Entry->usExemptionPacketType & PacketType))
+        {
+            continue;
+        }
+
+        if (Entry->usExemptionActionType == DOT11_EXEMPT_ALWAYS)
+        {
+            Accept = !Protected;
+            Matched = TRUE;
+            break;
+        }
+        if (Entry->usExemptionActionType == DOT11_EXEMPT_ON_KEY_MAPPING_KEY_UNAVAILABLE)
+        {
+            Accept = Protected || !Adapter->MgmtKeyValid;
+            Matched = TRUE;
+            break;
+        }
+    }
+    /* IEEE 802.11 dot11ExcludeUnencrypted also covers group-addressed frames. */
+    if (!Matched)
+        Accept = Protected || !Adapter->ExcludeUnencrypted;
+    NdisReleaseSpinLock(&Adapter->Lock);
+
+    return Accept;
+}
+
+static
 BOOLEAN
 RtSoftwareDecrypt(
     _In_ PRT_ADAPTER Adapter,
@@ -375,10 +470,12 @@ RtSoftwareDecrypt(
     ULONG HeaderLength = RtFrameHeaderLength(Frame, *Length);
     PUCHAR Body = Frame + HeaderLength;
     BOOLEAN Group = (Frame[4] & 0x01) != 0;
+    ULONG Counter = RtReplayCounterIndex(Frame, *Length);
     ULONGLONG Pn = 0;
     UCHAR KeyId, Tk[16];
     BOOLEAN Valid;
 
+    ASSERT(Counter < RT_REPLAY_COUNTERS);
     if (*Length < HeaderLength + RSNA_CCMP_HDR_LEN + RSNA_CCMP_MIC_LEN)
         return FALSE;
     KeyId = Body[3] >> 6;
@@ -399,15 +496,15 @@ RtSoftwareDecrypt(
     NdisAcquireSpinLock(&Adapter->Lock);
     if (Group)
     {
-        Valid = Pn > Adapter->GroupRxPn[KeyId];
+        Valid = Pn > Adapter->GroupRxPn[KeyId][Counter];
         if (Valid)
-            Adapter->GroupRxPn[KeyId] = Pn;
+            Adapter->GroupRxPn[KeyId][Counter] = Pn;
     }
     else
     {
-        Valid = Pn > Adapter->DataRxPn;
+        Valid = Pn > Adapter->DataRxPn[Counter];
         if (Valid)
-            Adapter->DataRxPn = Pn;
+            Adapter->DataRxPn[Counter] = Pn;
     }
     NdisReleaseSpinLock(&Adapter->Lock);
     if (!Valid)
@@ -457,6 +554,39 @@ RtSoftwareEncrypt(
 }
 
 static
+BOOLEAN
+RtProtectFrame(
+    _In_ PRT_ADAPTER Adapter,
+    _Inout_updates_bytes_(*Length + RSNA_CCMP_HDR_LEN + RSNA_CCMP_MIC_LEN) PUCHAR Frame,
+    _Inout_ PULONG Length,
+    _In_ USHORT ExemptionAction,
+    _Out_ PBOOLEAN HardwareProtect)
+{
+    BOOLEAN SoftwareKey, HardwareKey, Required;
+
+    *HardwareProtect = FALSE;
+    if (ExemptionAction == DOT11_EXEMPT_ALWAYS)
+        return TRUE;
+
+    NdisAcquireSpinLock(&Adapter->Lock);
+    SoftwareKey = Adapter->SoftwareCrypto && Adapter->MgmtKeyValid;
+    HardwareKey = !Adapter->SoftwareCrypto && Adapter->PairwiseKeyInstalled;
+    Required = Adapter->UnicastCipher != DOT11_CIPHER_ALGO_NONE;
+    NdisReleaseSpinLock(&Adapter->Lock);
+
+    if (SoftwareKey)
+        return RtSoftwareEncrypt(Adapter, Frame, Length);
+    if (HardwareKey)
+    {
+        if ((Frame[0] & DOT11_FC0_TYPE_MASK) != DOT11_FC0_TYPE_DATA || (Frame[4] & 0x01))
+            return FALSE;
+        *HardwareProtect = TRUE;
+        return TRUE;
+    }
+    return !Required || ExemptionAction == DOT11_EXEMPT_ON_KEY_MAPPING_KEY_UNAVAILABLE;
+}
+
+static
 VOID
 RtProcessReceiveBuffer(
     _In_ PRT_ADAPTER Adapter,
@@ -465,6 +595,7 @@ RtProcessReceiveBuffer(
 {
     ULONG RxInfo, PacketLength, Rxwi0, Rxwi1, Rxwi2, Rxd, MpduLength, HeaderLength, Pad;
     PUCHAR Mpdu, Frame;
+    BOOLEAN HardwareDecrypted, Protected;
     LONG Rssi;
 
     while (Length >= RT_RXINFO_SIZE + RT_RXWI_SIZE + RT_RXD_SIZE)
@@ -496,7 +627,8 @@ RtProcessReceiveBuffer(
                 if (Pad)
                     RtlMoveMemory(Frame, Mpdu, HeaderLength);
 
-                if ((Rxd & RT_RXD_DECRYPTED) && !(Rxd & RT_RXD_CIPHER_ERROR_MASK))
+                HardwareDecrypted = (Rxd & RT_RXD_DECRYPTED) && !(Rxd & RT_RXD_CIPHER_ERROR_MASK);
+                if (HardwareDecrypted)
                     Frame[1] &= ~DOT11_FC1_PROTECTED;
 
                 Rssi = RtRssiFromRxwi(Adapter, Rxwi2, Adapter->CurrentChannel);
@@ -506,11 +638,18 @@ RtProcessReceiveBuffer(
                     RtMlmeReceive(Adapter, Frame, MpduLength, Rssi,
                                   (Rxd & RT_RXD_DECRYPTED) && !(Rxd & RT_RXD_CIPHER_ERROR_MASK));
                 }
-                else if ((Frame[0] & DOT11_FC0_TYPE_MASK) == DOT11_FC0_TYPE_DATA &&
-                         (Frame[1] & DOT11_FC1_PROTECTED) &&
-                         Adapter->SoftwareCrypto)
+                else if ((Frame[0] & DOT11_FC0_TYPE_MASK) == DOT11_FC0_TYPE_DATA)
                 {
-                    if (RtSoftwareDecrypt(Adapter, Frame, &MpduLength))
+                    Protected = HardwareDecrypted || (Frame[1] & DOT11_FC1_PROTECTED);
+                    if (RtUnsupportedDataFrame(Frame, MpduLength) ||
+                        ((Frame[1] & DOT11_FC1_PROTECTED) &&
+                         (!Adapter->SoftwareCrypto || !RtSoftwareDecrypt(Adapter, Frame, &MpduLength))) ||
+                        (!(Frame[1] & DOT11_FC1_PROTECTED) && !HardwareDecrypted && (Rxd & RT_RXD_CIPHER_ERROR_MASK)) ||
+                        !RtAcceptDataFrame(Adapter, Frame, MpduLength, Protected))
+                    {
+                        Adapter->RxError++;
+                    }
+                    else
                     {
                         RtReceiveData(Adapter,
                                       Frame,
@@ -518,16 +657,6 @@ RtProcessReceiveBuffer(
                                       Rssi,
                                       ((Rxwi1 >> RT_RXWI_W1_PHYMODE_SHIFT) << 8) | ((Rxwi1 >> RT_RXWI_W1_MCS_SHIFT) & 0x7f));
                     }
-                }
-                else if ((Frame[0] & DOT11_FC0_TYPE_MASK) == DOT11_FC0_TYPE_DATA &&
-                         !(Rxd & RT_RXD_CIPHER_ERROR_MASK) &&
-                         (!(Frame[1] & DOT11_FC1_PROTECTED)))
-                {
-                    RtReceiveData(Adapter,
-                                  Frame,
-                                  MpduLength,
-                                  Rssi,
-                                  ((Rxwi1 >> RT_RXWI_W1_PHYMODE_SHIFT) << 8) | ((Rxwi1 >> RT_RXWI_W1_MCS_SHIFT) & 0x7f));
                 }
             }
         }
@@ -727,7 +856,7 @@ RtSubmitTx(
     _In_ PRT_URB_CONTEXT Tx,
     _In_ ULONG Length,
     _In_ BOOLEAN Management,
-    _In_ BOOLEAN Exempt,
+    _In_ BOOLEAN HardwareProtect,
     _In_opt_ PNET_BUFFER_LIST Nbl)
 {
     ULONG TxInfo, Txwi[4], PhyMode, Mcs, Total, Wcid;
@@ -737,8 +866,7 @@ RtSubmitTx(
 
     Unicast = !(Frame[4] & 0x01);
     Protect = !Management &&
-              !Exempt &&
-              Adapter->PairwiseKeyInstalled &&
+              HardwareProtect &&
               (Frame[0] & DOT11_FC0_TYPE_MASK) == DOT11_FC0_TYPE_DATA &&
               Unicast;
     Wcid = Unicast && Adapter->LinkState == RtLinkAssociated ? RT_AP_WCID : 0xff;
@@ -797,12 +925,13 @@ NTSTATUS
 RtSendNetBuffer(
     _In_ PRT_ADAPTER Adapter,
     _In_ PNET_BUFFER NetBuffer,
-    _In_ BOOLEAN Exempt,
+    _In_ USHORT ExemptionAction,
     _In_opt_ PNET_BUFFER_LIST Nbl)
 {
     ULONG Length = NET_BUFFER_DATA_LENGTH(NetBuffer);
     PRT_URB_CONTEXT Tx;
     PUCHAR Storage, Data;
+    BOOLEAN HardwareProtect;
 
     if (Length < DOT11_HEADER_LENGTH || Length > RT_MAX_80211_FRAME)
         return STATUS_INVALID_PARAMETER;
@@ -822,10 +951,13 @@ RtSendNetBuffer(
     if (Data != Storage)
         RtlCopyMemory(Storage, Data, Length);
 
-    if (!Exempt)
-        RtSoftwareEncrypt(Adapter, Storage, &Length);
+    if (!RtProtectFrame(Adapter, Storage, &Length, ExemptionAction, &HardwareProtect))
+    {
+        RtReleaseTx(Adapter, Tx);
+        return STATUS_INVALID_DEVICE_STATE;
+    }
 
-    RtSubmitTx(Adapter, Tx, Length, FALSE, Exempt, Nbl);
+    RtSubmitTx(Adapter, Tx, Length, FALSE, HardwareProtect, Nbl);
     return STATUS_PENDING;
 }
 

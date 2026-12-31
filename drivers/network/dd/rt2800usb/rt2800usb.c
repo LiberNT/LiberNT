@@ -91,7 +91,7 @@ RtTxPump(
     PNET_BUFFER_LIST Nbl, Failed = NULL;
     PDOT11_EXTSTA_SEND_CONTEXT SendContext;
     PNET_BUFFER NetBuffer, Next;
-    BOOLEAN Exempt;
+    USHORT ExemptionAction;
     ULONG Count;
 
     for (;;)
@@ -134,12 +134,12 @@ RtTxPump(
         NET_BUFFER_LIST_NEXT_NBL(Nbl) = NULL;
 
         SendContext = NET_BUFFER_LIST_INFO(Nbl, MediaSpecificInformation);
-        Exempt = SendContext && SendContext->usExemptionActionType == DOT11_EXEMPT_ALWAYS;
+        ExemptionAction = SendContext ? SendContext->usExemptionActionType : DOT11_EXEMPT_NO_EXEMPTION;
 
         for (NetBuffer = NET_BUFFER_LIST_FIRST_NB(Nbl); NetBuffer; NetBuffer = Next)
         {
             Next = NET_BUFFER_NEXT_NB(NetBuffer);
-            if (!NT_SUCCESS(RtSendNetBuffer(Adapter, NetBuffer, Exempt, Next ? NULL : Nbl)) && !Next)
+            if (!NT_SUCCESS(RtSendNetBuffer(Adapter, NetBuffer, ExemptionAction, Next ? NULL : Nbl)) && !Next)
             {
                 NET_BUFFER_LIST_NEXT_NBL(Nbl) = Failed;
                 Failed = Nbl;

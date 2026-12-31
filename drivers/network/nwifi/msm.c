@@ -793,6 +793,7 @@ NwifiMsmConnect(
     PNWIFI_ADAPTER Adapter = Msm->Adapter;
     NDIS_STATUS Status;
     BOOLEAN Connected;
+    BOOLEAN ExcludeUnencrypted;
 
     NdisAcquireSpinLock(&Msm->Lock);
     Connected = (Msm->State != NwifiMsmIdle && Msm->State != NwifiMsmScanning);
@@ -871,6 +872,13 @@ NwifiMsmConnect(
     {
         DPRINT1("NWIFI: multicast cipher failed 0x%08X\n", Status);
         goto ConnectFailed;
+    }
+
+    ExcludeUnencrypted = Params->Secure;
+    if (NwifiDoRequest(Adapter, NdisRequestSetInformation, OID_DOT11_EXCLUDE_UNENCRYPTED,
+                       &ExcludeUnencrypted, sizeof(ExcludeUnencrypted), NULL) != NDIS_STATUS_SUCCESS)
+    {
+        DPRINT1("NWIFI: EXCLUDE_UNENCRYPTED %u not accepted by the adapter\n", ExcludeUnencrypted);
     }
 
     if (Params->Secure)
@@ -1690,7 +1698,7 @@ NwifiMsmSetKey(
                                        Key->KeyData, Key->KeyLength);
     }
     return NwifiInstallGroupKey(Msm->Adapter, Key->Algorithm, Key->KeyId,
-                                Key->KeyData, Key->KeyLength);
+                                Key->KeyData, Key->KeyLength, NULL);
 }
 
 /* ===========================================================================
