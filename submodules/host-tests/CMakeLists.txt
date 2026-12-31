@@ -999,6 +999,8 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_PS)
     add_subdirectory(ps)
+endif()
+
 if(BUILD_TESTING AND HOST_TEST_FAST486)
     add_subdirectory(fast486)
 endif()

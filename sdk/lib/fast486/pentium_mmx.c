@@ -269,6 +269,8 @@ FAST486_OPCODE_HANDLER(Fast486ExtOpcodeGroup0FC7)
     }
     else
     {
+        /* CMPXCHG8B writes the original value even on mismatch (Intel SDM Vol. 2A). */
+        if (!MmxWriteRm64(State, &ModRegRm, MemVal)) return;
         State->GeneralRegs[FAST486_REG_EAX].Long = (ULONG)(MemVal & 0xFFFFFFFFULL);
         State->GeneralRegs[FAST486_REG_EDX].Long = (ULONG)(MemVal >> 32);
         State->Flags.Zf = FALSE;
@@ -295,7 +297,6 @@ FAST486_OPCODE_HANDLER(Fast486ExtOpcodeMmx)
     UCHAR dstReg;
 
     NO_LOCK_PREFIX();
-    MmxEnter(State);
 
     if (!Fast486ParseModRegRm(State, AddrSize, &ModRegRm)) return;
     dstReg = (UCHAR)ModRegRm.Register;
@@ -306,18 +307,20 @@ FAST486_OPCODE_HANDLER(Fast486ExtOpcodeMmx)
         ULONG v32 = 0;
         if (!Fast486ReadModrmDwordOperands(State, &ModRegRm, NULL, &v32)) return;
         MmxWriteReg(State, dstReg, (ULONGLONG)v32);
-        return;
+        goto Complete;
     }
     if (Opcode == 0x7E) /* MOVD r/m32, mm */
     {
         ULONG v32 = (ULONG)(MmxReadReg(State, dstReg) & 0xFFFFFFFFULL);
-        Fast486WriteModrmDwordOperands(State, &ModRegRm, FALSE, v32);
-        return;
+        if (!Fast486WriteModrmDwordOperands(State, &ModRegRm, FALSE, v32))
+            return;
+        goto Complete;
     }
     if (Opcode == 0x7F) /* MOVQ mm/m64, mm */
     {
-        MmxWriteRm64(State, &ModRegRm, MmxReadReg(State, dstReg));
-        return;
+        if (!MmxWriteRm64(State, &ModRegRm, MmxReadReg(State, dstReg)))
+            return;
+        goto Complete;
     }
     if (Opcode == 0x71 || Opcode == 0x72 || Opcode == 0x73) /* PSRL/PSRA/PSLL mm, imm8 */
     {
@@ -361,12 +364,21 @@ FAST486_OPCODE_HANDLER(Fast486ExtOpcodeMmx)
             else { Fast486Exception(State, FAST486_EXCEPTION_UD); return; }
         }
         MmxWriteReg(State, mmReg, res);
-        return;
+        goto Complete;
     }
 
-    /* All remaining MMX ops: dst = mm[reg], src = mm/m64 */
     dst = MmxReadReg(State, dstReg);
-    if (!MmxReadRm64(State, &ModRegRm, &src)) return;
+    if (ModRegRm.Memory && Opcode >= 0x60 && Opcode <= 0x62)
+    {
+        ULONG Low;
+        if (!Fast486ReadModrmDwordOperands(State, &ModRegRm, NULL, &Low))
+            return;
+        src = Low;
+    }
+    else if (!MmxReadRm64(State, &ModRegRm, &src))
+    {
+        return;
+    }
 
     switch (Opcode)
     {
@@ -621,4 +633,7 @@ FAST486_OPCODE_HANDLER(Fast486ExtOpcodeMmx)
     }
 
     MmxWriteReg(State, dstReg, res);
+
+Complete:
+    MmxEnter(State);
 }
