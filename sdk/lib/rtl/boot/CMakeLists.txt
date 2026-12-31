@@ -24,7 +24,7 @@ list(APPEND SOURCE
     ${NTOS_RTL_SOURCE_DIR}/integer.c
     ## message.c
     # ${NTOS_RTL_SOURCE_DIR}/codepagetable.c ## Requires a local implementation.
-    nlsboot.c
+    loadertext.c
     ## res.c    ## Optional? Needs SEH
     ${NTOS_RTL_SOURCE_DIR}/codepages.c
     ${NTOS_RTL_SOURCE_DIR}/computername.c

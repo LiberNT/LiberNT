@@ -132,6 +132,14 @@ target_link_options(rtl_sidhash PRIVATE -fsanitize=address)
 add_test(NAME rtl_sidhash COMMAND rtl_sidhash)
 set_tests_properties(rtl_sidhash PROPERTIES TIMEOUT 20)
 
+add_executable(rtl_loadertext t_loadertext.c)
+target_include_directories(rtl_loadertext PRIVATE loadertext ${LIBERNT_HOST_SOURCE_ROOT})
+target_compile_features(rtl_loadertext PRIVATE c_std_11)
+target_compile_options(rtl_loadertext PRIVATE -Wall -Wextra -Werror -g -O1 -fno-builtin -fsanitize=address,undefined -fno-omit-frame-pointer)
+target_link_options(rtl_loadertext PRIVATE -fsanitize=address,undefined)
+add_test(NAME rtl_loadertext COMMAND rtl_loadertext)
+set_tests_properties(rtl_loadertext PROPERTIES TIMEOUT 20)
+
 host_c_test(NAME rtl.unicode_string_printfex SOURCE t_unicode_string_printfex.c TIMEOUT 20)
 
 add_executable(rtl_integer t_integer.c)
