@@ -294,7 +294,7 @@ WfpQueryProviderObject(
         return STATUS_BUFFER_TOO_SMALL;
 
     Key = *(GUID *)Buffer;
-    Status = WfpGetProviderObject(Session, IsContext, &Key, Block->Data, OutputLength - Header, &Length);
+    Status = WfpGetProviderObject(Session, IsContext, &Key, 0, Block->Data, OutputLength - Header, &Length);
     if (!NT_SUCCESS(Status) && Status != STATUS_BUFFER_TOO_SMALL)
         return Status;
     ASSERT(Length >= (IsContext ? sizeof(WFP_IOCTL_GENERAL_CONTEXT) : sizeof(WFP_IOCTL_PROVIDER)));
@@ -367,6 +367,9 @@ WfpDeviceControl(
 
             if (OutputLength < sizeof(Id))
                 return STATUS_BUFFER_TOO_SMALL;
+            if (InputLength >= sizeof(WFP_IOCTL_GENERAL_CONTEXT) &&
+                ((PWFP_IOCTL_GENERAL_CONTEXT)Buffer)->Type != FWPM_GENERAL_CONTEXT)
+                return STATUS_NOT_SUPPORTED;
             Status = WfpAddGeneralContext(File->Session, Buffer, InputLength, &Id);
             if (NT_SUCCESS(Status))
             {
@@ -388,7 +391,7 @@ WfpDeviceControl(
         case IOCTL_WFP_CONTEXT_DELETE:
             if (InputLength < sizeof(GUID))
                 return STATUS_INVALID_PARAMETER;
-            return WfpDeleteGeneralContext(File->Session, Buffer);
+            return WfpDeleteGeneralContext(File->Session, Buffer, 0);
 
         case IOCTL_WFP_FILTER_ENUM_CREATE:
             if (OutputLength < sizeof(ULONG))

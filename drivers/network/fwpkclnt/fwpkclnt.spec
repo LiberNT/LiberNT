@@ -13,8 +13,20 @@
 @ stdcall -thunk FwpmFilterGetByKey0(ptr ptr ptr) netio.FwpmFilterGetByKey0
 @ stdcall -thunk FwpmFreeMemory0(ptr) netio.FwpmFreeMemory0
 @ stdcall -thunk FwpmProviderAdd0(ptr ptr ptr) netio.FwpmProviderAdd0
+@ stdcall -thunk FwpmProviderContextAdd0(ptr ptr ptr ptr) netio.FwpmProviderContextAdd0
+@ stdcall -thunk FwpmProviderContextAdd1(ptr ptr ptr ptr) netio.FwpmProviderContextAdd1
+@ stdcall -thunk FwpmProviderContextAdd2(ptr ptr ptr ptr) netio.FwpmProviderContextAdd2
 @ stdcall -thunk FwpmProviderContextAdd3(ptr ptr ptr ptr) netio.FwpmProviderContextAdd3
 @ stdcall -thunk FwpmProviderContextDeleteById0(ptr int64) netio.FwpmProviderContextDeleteById0
+@ stdcall -thunk FwpmProviderContextDeleteByKey0(ptr ptr) netio.FwpmProviderContextDeleteByKey0
+@ stdcall -thunk FwpmProviderContextGetById0(ptr int64 ptr) netio.FwpmProviderContextGetById0
+@ stdcall -thunk FwpmProviderContextGetById1(ptr int64 ptr) netio.FwpmProviderContextGetById1
+@ stdcall -thunk FwpmProviderContextGetById2(ptr int64 ptr) netio.FwpmProviderContextGetById2
+@ stdcall -thunk FwpmProviderContextGetById3(ptr int64 ptr) netio.FwpmProviderContextGetById3
+@ stdcall -thunk FwpmProviderContextGetByKey0(ptr ptr ptr) netio.FwpmProviderContextGetByKey0
+@ stdcall -thunk FwpmProviderContextGetByKey1(ptr ptr ptr) netio.FwpmProviderContextGetByKey1
+@ stdcall -thunk FwpmProviderContextGetByKey2(ptr ptr ptr) netio.FwpmProviderContextGetByKey2
+@ stdcall -thunk FwpmProviderContextGetByKey3(ptr ptr ptr) netio.FwpmProviderContextGetByKey3
 @ stdcall -thunk FwpmProviderDeleteByKey0(ptr ptr) netio.FwpmProviderDeleteByKey0
 @ stdcall -thunk FwpmSubLayerAdd0(ptr ptr ptr) netio.FwpmSubLayerAdd0
 @ stdcall -thunk FwpmTransactionAbort0(ptr) netio.FwpmTransactionAbort0
@@ -108,24 +120,12 @@
 @ stub FwpmLayerGetByKey0
 @ stub FwpmLayerGetSecurityInfoByKey0
 @ stub FwpmLayerSetSecurityInfoByKey0
-@ stub FwpmProviderContextAdd0
-@ stub FwpmProviderContextAdd1
-@ stub FwpmProviderContextAdd2
 @ stub FwpmProviderContextCreateEnumHandle0
-@ stub FwpmProviderContextDeleteByKey0
 @ stub FwpmProviderContextDestroyEnumHandle0
 @ stub FwpmProviderContextEnum0
 @ stub FwpmProviderContextEnum1
 @ stub FwpmProviderContextEnum2
 @ stub FwpmProviderContextEnum3
-@ stub FwpmProviderContextGetById0
-@ stub FwpmProviderContextGetById1
-@ stub FwpmProviderContextGetById2
-@ stub FwpmProviderContextGetById3
-@ stub FwpmProviderContextGetByKey0
-@ stub FwpmProviderContextGetByKey1
-@ stub FwpmProviderContextGetByKey2
-@ stub FwpmProviderContextGetByKey3
 @ stub FwpmProviderContextGetSecurityInfoByKey0
 @ stub FwpmProviderContextSetSecurityInfoByKey0
 @ stub FwpmProviderCreateEnumHandle0

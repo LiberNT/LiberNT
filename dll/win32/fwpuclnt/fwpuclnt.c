@@ -522,6 +522,7 @@ WfpEncodeGeneralContext(
     if (!Encoded)
         return ERROR_NOT_ENOUGH_MEMORY;
     Encoded->Key = Context->providerContextKey;
+    Encoded->Type = FWPM_GENERAL_CONTEXT;
     Encoded->Flags = Context->flags;
     if (Context->providerKey)
     {
@@ -618,6 +619,11 @@ FwpmProviderContextGetByKey2(
     {
         HeapFree(GetProcessHeap(), 0, Block);
         return ERROR_INVALID_DATA;
+    }
+    if (Encoded->Type != FWPM_GENERAL_CONTEXT)
+    {
+        HeapFree(GetProcessHeap(), 0, Block);
+        return ERROR_NOT_SUPPORTED;
     }
     Size = Block->Size - FIELD_OFFSET(WFP_IOCTL_BLOCK, Data);
     if (Size > MAXULONG - sizeof(*Copy) - sizeof(*Blob))

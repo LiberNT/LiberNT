@@ -48,7 +48,7 @@ C_ASSERT(FIELD_OFFSET(WFP_GENERAL_CONTEXT, Data) >= FIELD_OFFSET(WFP_IOCTL_BLOCK
 C_ASSERT(FIELD_OFFSET(WFP_PROVIDER, Link) == 0);
 C_ASSERT(FIELD_OFFSET(WFP_PROVIDER, Data) >= FIELD_OFFSET(WFP_IOCTL_BLOCK, Data));
 C_ASSERT(sizeof(WFP_IOCTL_PROVIDER) == sizeof(GUID) + 5 * sizeof(ULONG));
-C_ASSERT(sizeof(WFP_IOCTL_GENERAL_CONTEXT) == 64);
+C_ASSERT(sizeof(WFP_IOCTL_GENERAL_CONTEXT) == 72);
 
 static const GUID WfpUniversalSubLayerKey =
     { 0xeebecc03, 0xced4, 0x4380, { 0x81, 0x9a, 0x27, 0x34, 0x39, 0x7b, 0x2b, 0x74 } };
@@ -228,7 +228,8 @@ WfpFindProviderLocked(
 static
 PWFP_GENERAL_CONTEXT
 WfpFindGeneralContextLocked(
-    _In_ const GUID *Key)
+    _In_opt_ const GUID *Key,
+    _In_ UINT64 Id)
 {
     PLIST_ENTRY Entry;
 
@@ -237,10 +238,30 @@ WfpFindGeneralContextLocked(
     {
         PWFP_GENERAL_CONTEXT Context = CONTAINING_RECORD(Entry, WFP_GENERAL_CONTEXT, Link);
 
-        if (!(Context->State & WFP_STATE_DELETE_PENDING) && IsEqualGUID(&Context->Data.Key, Key))
+        if (!(Context->State & WFP_STATE_DELETE_PENDING) &&
+            (Key ? IsEqualGUID(&Context->Data.Key, Key) : Context->Data.Id == Id))
             return Context;
     }
     return NULL;
+}
+
+static
+BOOLEAN
+WfpGeneralContextInUseLocked(
+    _In_ const WFP_GENERAL_CONTEXT *Context)
+{
+    PLIST_ENTRY Entry;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    for (Entry = WfpFilters.Flink; Entry != &WfpFilters; Entry = Entry->Flink)
+    {
+        PWFP_FILTER Filter = CONTAINING_RECORD(Entry, WFP_FILTER, Link);
+
+        if (!(Filter->State & WFP_STATE_DELETE_PENDING) && Filter->ProviderContext != NULL &&
+            IsEqualGUID(&Filter->ProviderContext->Data.Key, &Context->Data.Key))
+            return TRUE;
+    }
+    return FALSE;
 }
 
 static
@@ -1190,7 +1211,7 @@ WfpAddGeneralContext(
         Status = STATUS_FWP_PROVIDER_NOT_FOUND;
     else if (Provider && Provider->Owner && Provider->Owner != Context->Owner)
         Status = STATUS_FWP_LIFETIME_MISMATCH;
-    else if (WfpFindGeneralContextLocked(&Context->Data.Key))
+    else if (WfpFindGeneralContextLocked(&Context->Data.Key, 0))
         Status = STATUS_FWP_ALREADY_EXISTS;
     else
     {
@@ -1209,7 +1230,8 @@ NTSTATUS
 WfpGetProviderObject(
     _In_ HANDLE EngineHandle,
     _In_ BOOLEAN IsContext,
-    _In_ const GUID *Key,
+    _In_opt_ const GUID *Key,
+    _In_ UINT64 Id,
     _Out_writes_bytes_(Capacity) PVOID Buffer,
     _In_ ULONG Capacity,
     _Out_ PULONG Length)
@@ -1227,7 +1249,7 @@ WfpGetProviderObject(
     KeAcquireSpinLock(&WfpLock, &OldIrql);
     if (IsContext)
     {
-        PWFP_GENERAL_CONTEXT Context = WfpFindGeneralContextLocked(Key);
+        PWFP_GENERAL_CONTEXT Context = WfpFindGeneralContextLocked(Key, Id);
 
         if (Context)
         {
@@ -1269,7 +1291,8 @@ WfpGetProviderObject(
 NTSTATUS
 WfpDeleteGeneralContext(
     _In_ HANDLE EngineHandle,
-    _In_ const GUID *Key)
+    _In_opt_ const GUID *Key,
+    _In_ UINT64 Id)
 {
     PWFP_GENERAL_CONTEXT Context;
     PWFP_SESSION Session;
@@ -1284,13 +1307,15 @@ WfpDeleteGeneralContext(
     if (!Implicit && Session->ReadOnly)
         return STATUS_FWP_INCOMPATIBLE_TXN;
     KeAcquireSpinLock(&WfpLock, &OldIrql);
-    Context = WfpFindGeneralContextLocked(Key);
+    Context = WfpFindGeneralContextLocked(Key, Id);
     if (!Context)
         Status = STATUS_FWP_PROVIDER_CONTEXT_NOT_FOUND;
     else if (Context->Owner && Context->Owner != Session)
         Status = STATUS_FWP_WRONG_SESSION;
     else if (!Context->Owner && (Session->Flags & FWPM_SESSION_FLAG_DYNAMIC))
         Status = STATUS_FWP_DYNAMIC_SESSION_IN_PROGRESS;
+    else if (WfpGeneralContextInUseLocked(Context))
+        Status = STATUS_FWP_IN_USE;
     else
         Context->State |= WFP_STATE_DELETE_PENDING;
     KeReleaseSpinLock(&WfpLock, OldIrql);
@@ -1952,6 +1977,7 @@ FwpmFilterAdd0(
     PWFP_SESSION Session;
     PWFP_SUBLAYER SubLayer;
     PWFP_CALLOUT Callout = NULL;
+    PWFP_GENERAL_CONTEXT Context = NULL;
     PWFP_FILTER Filter, Other;
     PLIST_ENTRY Entry;
     BOOLEAN Implicit, IsCallout;
@@ -2057,16 +2083,27 @@ FwpmFilterAdd0(
     {
         Status = STATUS_FWP_PROVIDER_NOT_FOUND;
     }
-    KeReleaseSpinLock(&WfpLock, OldIrql);
-
     if (NT_SUCCESS(Status) && (filter->flags & FWPM_FILTER_FLAG_HAS_PROVIDER_CONTEXT))
     {
-        Status = STATUS_FWP_PROVIDER_CONTEXT_NOT_FOUND;
+        Context = WfpFindGeneralContextLocked(&filter->providerContextKey, 0);
+        if (Context == NULL)
+        {
+            Status = STATUS_FWP_PROVIDER_CONTEXT_NOT_FOUND;
+        }
+        else if (Context->Owner != NULL && Context->Owner != Session)
+        {
+            Status = STATUS_FWP_LIFETIME_MISMATCH;
+        }
     }
+    KeReleaseSpinLock(&WfpLock, OldIrql);
 
     Size = sizeof(*Filter) + filter->numFilterConditions * sizeof(FWPS_FILTER_CONDITION0) +
            ALIGN_UP_BY(NameSize, sizeof(UINT64)) + ALIGN_UP_BY(DescriptionSize, sizeof(UINT64)) +
            ALIGN_UP_BY(DataSize, sizeof(UINT64));
+    if (Context != NULL)
+    {
+        Size += WFP_CONTEXT_COPY_SIZE(Context->Length);
+    }
     for (Index = 0; NT_SUCCESS(Status) && Index < filter->numFilterConditions; Index++)
     {
         if (!WfpFindField(LayerId, &filter->filterCondition[Index].fieldKey, &FieldId))
@@ -2173,6 +2210,20 @@ FwpmFilterAdd0(
         Filter->ProviderData.data = Cursor;
         RtlCopyMemory(Cursor, filter->providerData.data, DataSize);
         Cursor += ALIGN_UP_BY(DataSize, sizeof(UINT64));
+    }
+    if (Context != NULL)
+    {
+        PWFP_CONTEXT_COPY ContextCopy = (PWFP_CONTEXT_COPY)Cursor;
+
+        RtlCopyMemory(&ContextCopy->Data, &Context->Data, Context->Length);
+        WfpUnpackContext(ContextCopy, Context->Length);
+        Filter->ProviderContext = ContextCopy;
+        Filter->Runtime.context = Context->Data.Id;
+        if (Callout != NULL && (Callout->Management->Flags & FWPM_CALLOUT_FLAG_USES_PROVIDER_CONTEXT))
+        {
+            Filter->Runtime.providerContext = (FWPM_PROVIDER_CONTEXT0 *)&ContextCopy->Context;
+        }
+        Cursor += WFP_CONTEXT_COPY_SIZE(Context->Length);
     }
     ASSERT(Cursor <= (PUCHAR)Filter + Size);
 
@@ -2364,7 +2415,14 @@ WfpBuildFilterCopy(
     {
         Copy->action.calloutKey = Filter->Callout->Key;
     }
-    Copy->rawContext = Filter->Runtime.context;
+    if (Filter->ProviderContext != NULL)
+    {
+        Copy->providerContextKey = Filter->ProviderContext->Data.Key;
+    }
+    else
+    {
+        Copy->rawContext = Filter->Runtime.context;
+    }
     Copy->filterId = Filter->Runtime.filterId;
 
     Copy->numFilterConditions = Filter->Runtime.numFilterConditions;
