@@ -3992,6 +3992,7 @@ RetryLookup:
         NetRoot = RxCreateNetRoot(SrvCall, &NetRootName, 0, RxConnectionId);
         if (NetRoot == NULL)
         {
+            RxDereferenceSrvCall(SrvCall, *LockState);
             Status = STATUS_INSUFFICIENT_RESOURCES;
             _SEH2_LEAVE;
         }

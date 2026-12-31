@@ -195,6 +195,24 @@ static VOID CheckAsync(VOID)
     HOST_CHECK(Open(L"\\async\\share\\file", 0) == STATUS_SUCCESS);
 }
 
+/* no memory for the share: the server keeps no reference of the open */
+static VOID CheckNoShare(ULONG Tag)
+{
+    PSRV_CALL SrvCall;
+    ULONG i;
+
+    Answer = STATUS_SUCCESS;
+    for (i = 0; i < 3; i++)
+    {
+        MissingTag = Tag;
+        HOST_CHECK(Open(L"\\noshare\\share\\file", 0) == STATUS_INSUFFICIENT_RESOURCES);
+        MissingTag = 0;
+        SrvCall = Find(L"\\noshare");
+        HOST_CHECK_MSG(SrvCall == NULL || SrvCall->NodeReferenceCount == 1, "%d references", SrvCall != NULL ? (int)SrvCall->NodeReferenceCount : 0);
+    }
+}
+
+
 int main(void)
 {
     ULONG i;
@@ -224,5 +242,7 @@ int main(void)
         InitializeListHead(&Table.HashBuckets[i]);
 
     CheckAsync();
+    CheckNoShare(RX_NETROOT_POOLTAG);
+    CheckNoShare(RX_V_NETROOT_POOLTAG);
     return HOST_CHECK_DONE();
 }
