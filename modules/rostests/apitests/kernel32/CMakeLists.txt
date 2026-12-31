@@ -52,6 +52,8 @@ list(APPEND SOURCE
     ApiSetCoreSynch.c
     ApplicationRecovery.c
     ApplicationRestart.c
+    AtomNames.c
+    SmallObjects.c
     AuditAlarmApis.c
     BaseSetLastNTError.c
     BaseThreadInitThunk.c
@@ -77,6 +79,7 @@ list(APPEND SOURCE
     ConsoleHostStart.c
     ConsoleInputSignal.c
     ConsoleManifestVersion.c
+    CompletionResults.c
     ConsoleNotConsoleHandle.c
     ConsoleRepaintRate.c
     ConsoleRequestStress.c
@@ -94,6 +97,7 @@ list(APPEND SOURCE
     CopyFile.c
     UnstartedThreadExit.c
     VerifyPackageNames.c
+    VerifyVersion.c
     ZeroFillExtend.c
     OplockCreate.c
     OplockFilter.c
@@ -142,12 +146,16 @@ list(APPEND SOURCE
     EnumDateTimeFormats.c
     EnumSystemCodePages.c
     EventLogMessages.c
+    EnvironmentBlock.c
     ExpandEnvironmentStrings.c
     FindActCtxSectionStringW.c
     FileStorageInfo.c
     FileIoOverlappedRange.c
+    FileNames.c
+    FileTransfer.c
     FindFileNames.c
     FileInfoByHandleEx.c
+    FileMetadata.c
     FileObjectId.c
     FiberFloatSwitch.c
     FindFiles.c
@@ -187,6 +195,8 @@ list(APPEND SOURCE
     HeapLowFragmentation.c
     HighResolutionTimerClock.c
     HeapSummary.c
+    HardLinks.c
+    Hfile.c
     IdleClockAccounting.c
     InitOnce.c
     interlck.c
@@ -246,6 +256,7 @@ list(APPEND SOURCE
     LocaleNameToLCID.c
     lstrcpynW.c
     lstrlen.c
+    StringApi.c
     MaximumProcessorCount.c
     MulDiv.c
     MuiResources.c
@@ -330,6 +341,7 @@ list(APPEND SOURCE
     SleepZeroPriority.c
     SwitchToThreadPriority.c
     QueryInterruptTimePrecise.c
+    QueryPerformanceCounter.c
     ProcessAffinityQueued.c
     SwitchToThreadRoundRobin.c
     YieldStealSwitch.c

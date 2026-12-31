@@ -677,10 +677,40 @@ PspReserveUserStack(
     return ZwAllocateVirtualMemory(ProcessHandle, Base, ZeroBits, Size, MEM_RESERVE, PAGE_READWRITE);
 }
 
+/* A size left at zero is the one the image of the process asks for */
+static
+VOID
+PspQueryDefaultStackSizes(
+    _In_ PEPROCESS Process,
+    _Inout_ PSIZE_T Reserve,
+    _Inout_ PSIZE_T Commit)
+{
+    SECTION_IMAGE_INFORMATION ImageInformation = { 0 };
+
+    PAGED_CODE();
+
+    if (*Reserve != 0 && *Commit != 0) return;
+
+    if (ExAcquireRundownProtection(&Process->RundownProtect))
+    {
+        if (Process->SectionObject != NULL &&
+            !NT_SUCCESS(MmGetSectionImageInformation(Process->SectionObject, &ImageInformation)))
+        {
+            RtlZeroMemory(&ImageInformation, sizeof(ImageInformation));
+        }
+        ExReleaseRundownProtection(&Process->RundownProtect);
+    }
+
+    if (*Reserve == 0) *Reserve = ImageInformation.MaximumStackSize;
+    if (*Reserve == 0) *Reserve = PSP_DEFAULT_STACK_RESERVE;
+    if (*Commit == 0) *Commit = ImageInformation.CommittedStackSize;
+    if (*Commit == 0) *Commit = PSP_DEFAULT_STACK_COMMIT;
+}
+
 /*
  * Reserves a user stack in another process. The guard region sits inside the
  * reservation, below what is committed, so a stack that still has room grows
- * instead of overflowing.
+ * instead of overflowing. A stack without that room gets no guard.
  */
 NTSTATUS
 PspAllocateUserStack(
@@ -704,17 +734,27 @@ PspAllocateUserStack(
 
     RtlZeroMemory(InitialTeb, sizeof(*InitialTeb));
 
-    Guard = (GuardSize != 0) ? ROUND_TO_PAGES(GuardSize) : MM_USER_STACK_GUARD_PAGES * PAGE_SIZE;
-    Reserve = ROUND_TO_PAGES(StackReserve);
-    Commit = ROUND_TO_PAGES(StackCommit);
-
-    if (Reserve == 0) return STATUS_INVALID_PARAMETER;
-    if (Commit == 0) Commit = PAGE_SIZE;
-    if (Commit + Guard > Reserve) Reserve = ROUND_TO_PAGES(Commit + Guard);
-
     Status = ObReferenceObjectByHandle(ProcessHandle, PROCESS_VM_OPERATION, PsProcessType, KernelMode,
                                        (PVOID *)&Process, NULL);
     if (!NT_SUCCESS(Status)) return Status;
+
+    Reserve = StackReserve;
+    Commit = StackCommit;
+    PspQueryDefaultStackSizes(Process, &Reserve, &Commit);
+
+    if (Commit >= Reserve) Reserve = ROUND_UP(Commit, PSP_DEFAULT_STACK_RESERVE);
+    Reserve = ROUND_UP(Reserve, MM_ALLOCATION_GRANULARITY);
+    Commit = ROUND_TO_PAGES(Commit);
+    if (Reserve == 0 || Commit == 0)
+    {
+        ObDereferenceObject(Process);
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    ASSERT(Commit <= Reserve);
+    Guard = (GuardSize != 0) ? ROUND_TO_PAGES(GuardSize) : MM_USER_STACK_GUARD_PAGES * PAGE_SIZE;
+    if (Reserve - Commit < Guard) Guard = 0;
+
     Status = PspReserveUserStack(Process, ProcessHandle, ZeroBits, &Base, &Reserve);
     ObDereferenceObject(Process);
     if (!NT_SUCCESS(Status)) return Status;
@@ -736,6 +776,8 @@ PspAllocateUserStack(
         RtlZeroMemory(InitialTeb, sizeof(*InitialTeb));
         return Status;
     }
+
+    if (Guard == 0) return STATUS_SUCCESS;
 
     GuardBase = (PVOID)((ULONG_PTR)InitialTeb->StackLimit - Guard);
     GuardLength = Guard;

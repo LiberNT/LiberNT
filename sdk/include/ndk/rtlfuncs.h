@@ -1749,6 +1749,15 @@ RtlImpersonateSelf(IN SECURITY_IMPERSONATION_LEVEL ImpersonationLevel);
 NTSYSAPI
 NTSTATUS
 NTAPI
+RtlImpersonateSelfEx(
+    _In_ SECURITY_IMPERSONATION_LEVEL ImpersonationLevel,
+    _In_ ACCESS_MASK AdditionalAccess,
+    _Out_opt_ PHANDLE ThreadToken
+);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
 RtlDeriveCapabilitySidsFromName(
     _In_ PUNICODE_STRING CapabilityName,
     _Out_ PSID CapabilityGroupSid,
@@ -1781,6 +1790,41 @@ NTSYSAPI
 ULONG
 NTAPI
 RtlLengthSid(IN PSID Sid);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlLengthSidAsUnicodeString(
+    _In_ PSID Sid,
+    _Out_ PULONG StringLength
+);
+
+NTSYSAPI
+BOOLEAN
+NTAPI
+RtlIsPackageSid(
+    _In_ PSID Sid
+);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlAllocateAndInitializeSidEx(
+    _In_ PSID_IDENTIFIER_AUTHORITY IdentifierAuthority,
+    _In_ UCHAR SubAuthorityCount,
+    _In_reads_(SubAuthorityCount) PULONG SubAuthorities,
+    _Outptr_ PSID *Sid
+);
+
+NTSYSAPI
+NTSTATUS
+__cdecl
+RtlInitializeSidEx(
+    _Out_ PSID Sid,
+    _In_ PSID_IDENTIFIER_AUTHORITY IdentifierAuthority,
+    _In_ UCHAR SubAuthorityCount,
+    ...
+);
 
 NTSYSAPI
 NTSTATUS
@@ -3088,15 +3132,15 @@ NTSTATUS
 NTAPI
 RtlCreateUserProcess(
     _In_ PUNICODE_STRING ImageFileName,
-    _In_ ULONG Attributes,
+    _In_ ULONG ExtendedParameters,
     _In_ PRTL_USER_PROCESS_PARAMETERS ProcessParameters,
-    _In_opt_ PSECURITY_DESCRIPTOR ProcessSecutityDescriptor,
+    _In_opt_ PSECURITY_DESCRIPTOR ProcessSecurityDescriptor,
     _In_opt_ PSECURITY_DESCRIPTOR ThreadSecurityDescriptor,
     _In_opt_ HANDLE ParentProcess,
-    _In_ BOOLEAN CurrentDirectory,
+    _In_ BOOLEAN InheritHandles,
     _In_opt_ HANDLE DebugPort,
-    _In_opt_ HANDLE ExceptionPort,
-    _Out_ PRTL_USER_PROCESS_INFORMATION ProcessInfo
+    _In_opt_ HANDLE TokenHandle,
+    _Out_ PRTL_USER_PROCESS_INFORMATION ProcessInformation
 );
 
 /*
@@ -3154,6 +3198,18 @@ NTSYSAPI
 VOID
 NTAPI
 RtlExitUserThread(
+    _In_ NTSTATUS Status);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+TpCheckTerminateWorker(
+    _In_opt_ HANDLE Thread);
+
+NTSYSAPI
+VOID
+NTAPI
+RtlExitUserProcess(
     _In_ NTSTATUS Status);
 
 NTSYSAPI
@@ -3243,7 +3299,7 @@ RtlRemoteCall(
     _In_ HANDLE Thread,
     _In_ PVOID CallSite,
     _In_ ULONG ArgumentCount,
-    _In_ PULONG Arguments,
+    _In_reads_(ArgumentCount) PULONG_PTR Arguments,
     _In_ BOOLEAN PassContext,
     _In_ BOOLEAN AlreadySuspended
 );
@@ -3624,6 +3680,18 @@ RtlIsNameLegalDOS8Dot3(
 NTSYSAPI
 NTSTATUS
 NTAPI
+RtlQueryEnvironmentVariable(
+    _In_opt_ PWSTR Environment,
+    _In_reads_(NameLength) PCWSTR Name,
+    _In_ SIZE_T NameLength,
+    _Out_writes_opt_(Capacity) PWSTR Value,
+    _In_ SIZE_T Capacity,
+    _Out_opt_ PSIZE_T ReturnLength
+);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
 RtlQueryEnvironmentVariable_U(
     _In_opt_ PWSTR Environment,
     _In_ PCUNICODE_STRING Name,
@@ -3641,6 +3709,14 @@ NTSTATUS
 NTAPI
 RtlSetCurrentDirectory_U(
     _In_ PUNICODE_STRING name
+);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlSetEnvironmentStrings(
+    _In_reads_bytes_(Bytes) PCWSTR Block,
+    _In_ ULONG Bytes
 );
 
 NTSYSAPI
@@ -4229,6 +4305,17 @@ NTAPI
 RtlInvertRangeList(
     _Out_ PRTL_RANGE_LIST InvertedRangeList,
     _In_ PRTL_RANGE_LIST RangeList
+);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlInvertRangeListEx(
+    _Out_ PRTL_RANGE_LIST InvertedRangeList,
+    _In_ PRTL_RANGE_LIST RangeList,
+    _In_ UCHAR Attributes,
+    _In_opt_ PVOID UserData,
+    _In_opt_ PVOID Owner
 );
 
 NTSYSAPI
@@ -4843,6 +4930,16 @@ RtlWriteRegistryValue(
     _In_ ULONG ValueLength
 );
 
+_IRQL_requires_max_(PASSIVE_LEVEL)
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlDeleteRegistryValue(
+    _In_ ULONG RelativeTo,
+    _In_ PCWSTR Path,
+    _In_z_ PCWSTR ValueName
+);
+
 #ifdef NTOS_MODE_USER
 NTSYSAPI
 NTSTATUS
@@ -5015,11 +5112,13 @@ RtlExtendedLargeIntegerDivide(
     _In_ ULONG Divisor,
     _Out_opt_ PULONG Remainder)
 {
-  LARGE_INTEGER ret;
-  ret.QuadPart = (ULONG64)Dividend.QuadPart / Divisor;
+  ULONGLONG Value = (ULONGLONG)Dividend.QuadPart;
+  LARGE_INTEGER Quotient;
+
+  Quotient.QuadPart = (LONGLONG)(Value / Divisor);
   if (Remainder)
-    *Remainder = (ULONG)(Dividend.QuadPart % Divisor);
-  return ret;
+    *Remainder = (ULONG)(Value % Divisor);
+  return Quotient;
 }
 
 #else
@@ -5215,6 +5314,41 @@ RtlIpv6StringToAddressExW(
     _Out_ PUSHORT Port
 );
 
+union _DL_EUI48;
+
+NTSYSAPI
+PSTR
+NTAPI
+RtlEthernetAddressToStringA(
+    _In_ const union _DL_EUI48 *Address,
+    _Out_writes_(18) PSTR String
+);
+
+NTSYSAPI
+PWSTR
+NTAPI
+RtlEthernetAddressToStringW(
+    _In_ const union _DL_EUI48 *Address,
+    _Out_writes_(18) PWSTR String
+);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlEthernetStringToAddressA(
+    _In_ PCSTR String,
+    _Out_ PCSTR *Terminator,
+    _Out_ union _DL_EUI48 *Address
+);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlEthernetStringToAddressW(
+    _In_ PCWSTR String,
+    _Out_ PCWSTR *Terminator,
+    _Out_ union _DL_EUI48 *Address
+);
 
 //
 // Time Functions
@@ -5267,6 +5401,12 @@ NTSTATUS
 NTAPI
 RtlQueryDynamicTimeZoneInformation(
     _Out_ PRTL_DYNAMIC_TIME_ZONE_INFORMATION TimeZoneInformation);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlSetDynamicTimeZoneInformation(
+    _In_ PRTL_DYNAMIC_TIME_ZONE_INFORMATION TimeZoneInformation);
 
 NTSYSAPI
 VOID
@@ -5536,17 +5676,33 @@ NTSYSAPI
 NTSTATUS
 NTAPI
 RtlCreateBootStatusDataFile(
-    VOID
+    _In_opt_ PCWSTR Path
 );
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlCheckBootStatusIntegrity(
+    _In_ HANDLE FileHandle,
+    _Out_ PBOOLEAN Verified
+);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlRestoreBootStatusDefaults(
+    _In_ HANDLE FileHandle
+);
+#endif
 
 NTSYSAPI
 NTSTATUS
 NTAPI
 RtlGetSetBootStatusData(
     _In_ HANDLE FileHandle,
-    _In_ BOOLEAN WriteMode,
+    _In_ BOOLEAN Read,
     _In_ RTL_BSD_ITEM_TYPE DataClass,
-    _In_ PVOID Buffer,
+    _Inout_updates_bytes_(BufferSize) PVOID Buffer,
     _In_ ULONG BufferSize,
     _Out_opt_ PULONG ReturnLength
 );
@@ -5564,7 +5720,40 @@ NTAPI
 RtlUnlockBootStatusData(
     _In_ HANDLE FileHandle
 );
-#endif
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlGetSystemBootStatus(
+    _In_ RTL_BSD_ITEM_TYPE DataClass,
+    _Out_writes_bytes_(BufferSize) PVOID Buffer,
+    _In_ ULONG BufferSize,
+    _Out_opt_ PULONG ReturnLength
+);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlSetSystemBootStatus(
+    _In_ RTL_BSD_ITEM_TYPE DataClass,
+    _In_reads_bytes_(BufferSize) PVOID Buffer,
+    _In_ ULONG BufferSize,
+    _Out_opt_ PULONG ReturnLength
+);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlCheckSystemBootStatusIntegrity(
+    _Out_ PBOOLEAN Verified
+);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlRestoreSystemBootStatusDefaults(
+    VOID
+);
 
 #ifdef NTOS_MODE_USER
 _Must_inspect_result_
@@ -5977,6 +6166,93 @@ RtlFindActivationContextSectionGuid(
     const GUID *guid,
     void *ptr
 );
+
+//
+// Trace Databases
+//
+NTSYSAPI
+PRTL_TRACE_DATABASE
+NTAPI
+RtlTraceDatabaseCreate(
+    _In_ ULONG Buckets,
+    _In_opt_ SIZE_T MaximumSize,
+    _In_ ULONG Flags,
+    _In_ ULONG Tag,
+    _In_opt_ RTL_TRACE_HASH_FUNCTION HashFunction
+);
+
+NTSYSAPI
+BOOLEAN
+NTAPI
+RtlTraceDatabaseDestroy(
+    _In_ PRTL_TRACE_DATABASE Database
+);
+
+NTSYSAPI
+VOID
+NTAPI
+RtlTraceDatabaseLock(
+    _In_ PRTL_TRACE_DATABASE Database
+);
+
+NTSYSAPI
+VOID
+NTAPI
+RtlTraceDatabaseUnlock(
+    _In_ PRTL_TRACE_DATABASE Database
+);
+
+NTSYSAPI
+BOOLEAN
+NTAPI
+RtlTraceDatabaseValidate(
+    _In_ PRTL_TRACE_DATABASE Database
+);
+
+NTSYSAPI
+BOOLEAN
+NTAPI
+RtlTraceDatabaseAdd(
+    _In_ PRTL_TRACE_DATABASE Database,
+    _In_ ULONG Count,
+    _In_reads_(Count) PVOID *Trace,
+    _Out_opt_ PRTL_TRACE_BLOCK *TraceBlock
+);
+
+NTSYSAPI
+BOOLEAN
+NTAPI
+RtlTraceDatabaseFind(
+    _In_ PRTL_TRACE_DATABASE Database,
+    _In_ ULONG Count,
+    _In_reads_(Count) PVOID *Trace,
+    _Out_ PRTL_TRACE_BLOCK *TraceBlock
+);
+
+NTSYSAPI
+BOOLEAN
+NTAPI
+RtlTraceDatabaseEnumerate(
+    _In_ PRTL_TRACE_DATABASE Database,
+    _Inout_ PRTL_TRACE_ENUMERATE Enumerate,
+    _Out_ PRTL_TRACE_BLOCK *TraceBlock
+);
+
+#ifdef NTOS_MODE_USER
+NTSYSAPI
+PRTL_UNLOAD_EVENT_TRACE
+NTAPI
+RtlGetUnloadEventTrace(VOID);
+
+NTSYSAPI
+VOID
+NTAPI
+RtlGetUnloadEventTraceEx(
+    _Out_ PULONG *ElementSize,
+    _Out_ PULONG *ElementCount,
+    _Out_ PVOID *EventTrace
+);
+#endif
 
 #ifdef __cplusplus
 }
