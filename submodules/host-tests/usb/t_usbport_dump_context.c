@@ -5,7 +5,7 @@
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
-#include "drivers/usb/usbport/ioctl.c"
+#include "drivers/usb/usbport/dump.c"
 #include <hostrt.h>
 
 static USBPORT_ENDPOINT OldControl, NewControl, BulkIn, BulkOut, DataOut;

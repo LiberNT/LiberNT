@@ -46,16 +46,6 @@ USBPORT_GetBusTime(
     return Properties->DeviceSpeed == UsbLowSpeed ? BusTime * 8 : BusTime;
 }
 
-static
-BOOLEAN
-USBPORT_ReservesBandwidth(
-    _In_ PUSBPORT_ENDPOINT Endpoint)
-{
-    return USBPORT_IsPeriodicEndpoint(Endpoint) &&
-           Endpoint->EndpointProperties.DeviceSpeed != UsbSuperSpeed &&
-           !(Endpoint->Flags & ENDPOINT_FLAG_ROOTHUB_EP0);
-}
-
 /*
  * The schedule of a USB 1.1 controller is a tree with a leaf for each of the 32 frame list heads. An endpoint with a
  * period of P hangs on one of P branches, and the leaves of a branch are neighbours.

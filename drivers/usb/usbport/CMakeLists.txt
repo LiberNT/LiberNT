@@ -14,6 +14,7 @@ list(APPEND SOURCE
     devhandle.c
     dispatch.c
     done.c
+    dump.c
     eplife.c
     epstate.c
     epworker.c
@@ -43,10 +44,12 @@ list(APPEND SOURCE
     streams.c
     timer.c
     transfer.c
+    transport.c
     tt.c
     ttclear.c
     urb.c
     usb2.c
+    userreq.c
     worker.c)
 
 list(APPEND PCH_SKIP_SOURCE

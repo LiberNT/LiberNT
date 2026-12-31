@@ -36,6 +36,16 @@ USBPORT_IsPeriodicEndpoint(
            Endpoint->EndpointProperties.TransferType == USBPORT_TRANSFER_TYPE_INTERRUPT;
 }
 
+FORCEINLINE
+BOOLEAN
+USBPORT_ReservesBandwidth(
+    _In_ PUSBPORT_ENDPOINT Endpoint)
+{
+    return USBPORT_IsPeriodicEndpoint(Endpoint) &&
+           Endpoint->EndpointProperties.DeviceSpeed != UsbSuperSpeed &&
+           !(Endpoint->Flags & ENDPOINT_FLAG_ROOTHUB_EP0);
+}
+
 /* FrameNumber of an endpoint that waits for no frame */
 #define USBPORT_FRAME_NONE MAXULONG
 
