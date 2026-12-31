@@ -1,7 +1,8 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A job takes no limit that makes no sense or that its caller may not set, and keeps nothing it was not asked for
+ * PURPOSE:     A job takes no limit that makes no sense or that its caller may not set, keeps nothing it was not asked for,
+ *              and counts a new job time from the moment it is set
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -19,7 +20,7 @@
 static OBJECT_TYPE ProcessType;
 POBJECT_TYPE PsProcessType = &ProcessType;
 const LUID SeIncreaseBasePriorityPrivilege = { SE_INC_BASE_PRIORITY_PRIVILEGE, 0 };
-ULONG KiProcessorSetWords = 1;
+ULONG KiProcessorSetWords = 1, KeMaximumIncrement = 1000;
 extern KPROCESSOR_MODE HostPreviousMode;
 static EJOB Job;
 static BOOLEAN Privileged;
@@ -279,6 +280,81 @@ TestPreservedTime(void)
     }
 }
 
+/* A job with a process that runs, one that has left with its account, and one that runs in a job nested in it */
+static void
+TestNewJobTime(void)
+{
+    static const struct { ULONG Flags; NTSTATUS Status; BOOLEAN IsNew; } Cases[] =
+    {
+        { JOB_OBJECT_LIMIT_JOB_TIME, STATUS_SUCCESS, TRUE },
+        { JOB_OBJECT_LIMIT_JOB_TIME | JOB_OBJECT_LIMIT_PRESERVE_JOB_TIME, STATUS_SUCCESS, TRUE },
+        { JOB_OBJECT_LIMIT_JOB_TIME | JOB_OBJECT_LIMIT_ACTIVE_PROCESS, STATUS_SUCCESS, TRUE },
+        { JOB_OBJECT_LIMIT_PRESERVE_JOB_TIME, STATUS_SUCCESS, FALSE },
+        { JOB_OBJECT_LIMIT_ACTIVE_PROCESS, STATUS_SUCCESS, FALSE },
+        { 0, STATUS_SUCCESS, FALSE },
+        { JOB_OBJECT_LIMIT_JOB_TIME | JOB_OBJECT_LIMIT_WORKINGSET, STATUS_INVALID_PARAMETER, FALSE },
+    };
+    static EPROCESS Processes[3];
+    static EJOB Nested;
+    ULONG Case, Basic, Had, i;
+
+    for (i = 0; i < RTL_NUMBER_OF(Cases) * 4; i++)
+    {
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION Limits;
+        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION Account;
+        LONGLONG Limit;
+        BOOLEAN IsNew;
+
+        Case = i >> 2;
+        Basic = i & 1;
+        Had = (i >> 1) & 1;
+        IsNew = Cases[Case].IsNew;
+        Reset();
+        memset(&Nested, 0, sizeof(Nested));
+        InitializeListHead(&Nested.ProcessListHead);
+        InitializeListHead(&Nested.ChildJobListHead);
+        Nested.ParentJob = &Job;
+        Nested.ThisPeriodTotalUserTime.QuadPart = 77;
+        InsertTailList(&Job.ChildJobListHead, &Nested.SiblingJobLinks);
+        InsertTailList(&Job.ProcessListHead, &Processes[0].JobLinks);
+        InsertTailList(&Job.ProcessListHead, &Processes[1].JobLinks);
+        InsertTailList(&Nested.ProcessListHead, &Processes[2].JobLinks);
+        Processes[0].Pcb.UserTime = 3;
+        Processes[0].Pcb.KernelTime = 40;
+        Processes[1].Pcb.UserTime = 500;
+        Processes[1].Pcb.KernelTime = 600;
+        Processes[1].Flags2 = PSP_JOB_ACCOUNTING_FOLDED;
+        Processes[2].Pcb.UserTime = 7;
+        Processes[2].Pcb.KernelTime = 80;
+        Job.TotalUserTime.QuadPart = Job.ThisPeriodTotalUserTime.QuadPart = 500000;
+        Job.TotalKernelTime.QuadPart = Job.ThisPeriodTotalKernelTime.QuadPart = 600000;
+        KeInitializeEvent(&Job.Event, NotificationEvent, TRUE);
+        if (Had)
+        {
+            Job.LimitFlags = JOB_OBJECT_LIMIT_JOB_TIME;
+            Job.PerJobUserTimeLimit.QuadPart = 123;
+        }
+
+        Limits = Good(Cases[Case].Flags);
+        if (Cases[Case].Status != STATUS_SUCCESS) Limits.BasicLimitInformation.MinimumWorkingSetSize = 0;
+        HOST_CHECK(Set(&Limits, Basic) == Cases[Case].Status);
+
+        /* Good asks for 12, and 3 and 7 ticks have been used by those who still run */
+        Limit = Get().BasicLimitInformation.PerJobUserTimeLimit.QuadPart;
+        HOST_CHECK_MSG(Limit == (IsNew ? 10012 : (Had && (Cases[Case].Status || Cases[Case].Flags == JOB_OBJECT_LIMIT_PRESERVE_JOB_TIME)) ? 123 : 0),
+                       "case %u, had %u: job time %lld", (unsigned)Case, (unsigned)Had, (long long)Limit);
+        HOST_CHECK_MSG(Job.Event.Header.SignalState == !IsNew, "case %u: event %d", (unsigned)Case, (int)Job.Event.Header.SignalState);
+        HOST_CHECK(NtQueryInformationJobObject(JOB_HANDLE, JobObjectBasicAccountingInformation, &Account, sizeof(Account), NULL) ==
+                   STATUS_SUCCESS);
+        HOST_CHECK_MSG(Account.ThisPeriodTotalUserTime.QuadPart == (IsNew ? 10000 : 510000) &&
+                           Account.ThisPeriodTotalKernelTime.QuadPart == (IsNew ? 120000 : 720000),
+                       "case %u: period of %lld and %lld", (unsigned)Case, (long long)Account.ThisPeriodTotalUserTime.QuadPart,
+                       (long long)Account.ThisPeriodTotalKernelTime.QuadPart);
+        HOST_CHECK(Account.TotalUserTime.QuadPart == 510000 && Account.TotalKernelTime.QuadPart == 720000);
+        HOST_CHECK(Nested.ThisPeriodTotalUserTime.QuadPart == 77 && Nested.PerJobUserTimeLimit.QuadPart == 0);
+    }
+}
+
 int main(void)
 {
     HostPreviousMode = UserMode;
@@ -286,5 +362,6 @@ int main(void)
     TestEverySet();
     TestRefusals();
     TestPreservedTime();
+    TestNewJobTime();
     return HOST_CHECK_DONE();
 }

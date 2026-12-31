@@ -2151,6 +2151,8 @@ NtSetInformationJobObject(
     JOBOBJECT_ASSOCIATE_COMPLETION_PORT Port;
     JOBOBJECT_BASIC_UI_RESTRICTIONS Restrictions;
     JOBOBJECT_END_OF_JOB_TIME_INFORMATION EndOfJob;
+    LARGE_INTEGER RunningKernelTime;
+    BOOLEAN IsNewJobTime;
     ULONG Valid;
     ULONG Changed;
     ULONG Length;
@@ -2226,6 +2228,7 @@ NtSetInformationJobObject(
 
             /* What the class cannot name stays as it is. A limit that goes is applied once more, as the job above has it. */
             Changed = Job->LimitFlags | Extended.BasicLimitInformation.LimitFlags;
+            IsNewJobTime = (Extended.BasicLimitInformation.LimitFlags & JOB_OBJECT_LIMIT_JOB_TIME) != 0;
 
             /* To preserve the job time is a wish for this call: a job time that is set stays, and nothing else is kept of it */
             if ((Extended.BasicLimitInformation.LimitFlags &
@@ -2239,7 +2242,6 @@ NtSetInformationJobObject(
 
             Job->LimitFlags = (Job->LimitFlags & ~Valid) | Extended.BasicLimitInformation.LimitFlags;
             /* TODO: the user time limits are recorded but not enforced, so no process is terminated for one and TotalTerminatedProcesses stays 0 */
-            /* TODO: a per-job user time limit set without JOB_OBJECT_LIMIT_PRESERVE_JOB_TIME does not restart ThisPeriodTotal* */
             Job->PerProcessUserTimeLimit =
                 Extended.BasicLimitInformation.PerProcessUserTimeLimit;
             Job->PerJobUserTimeLimit =
@@ -2264,6 +2266,16 @@ NtSetInformationJobObject(
             }
 
             ExReleasePushLockExclusive(&Job->MemoryLimitsLock);
+
+            /* A new job time starts a new period: it is granted on top of what the running processes have used */
+            if (IsNewJobTime)
+            {
+                RunningKernelTime.QuadPart = 0;
+                PspAddRunningJobTimes(Job, &RunningKernelTime, &Job->PerJobUserTimeLimit);
+                Job->ThisPeriodTotalUserTime.QuadPart = 0;
+                Job->ThisPeriodTotalKernelTime.QuadPart = 0;
+                KeResetEvent(&Job->Event);
+            }
 
             ExReleaseResourceLite(&Job->JobLock);
 

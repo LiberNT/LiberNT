@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Test which limits a job takes, in which order they are looked at and what is read back
+ * PURPOSE:     Test which limits a job takes, in which order they are looked at, what is read back and when a job time starts
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -221,8 +221,125 @@ static void TestReplacing(void)
     NtClose(Job);
 }
 
+#define HOUR (3600LL * 10000000)
+
+static LONGLONG QueryTimes(HANDLE Job, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION *Times)
+{
+    NTSTATUS Status;
+
+    RtlZeroMemory(Times, sizeof(*Times));
+    Status = NtQueryInformationJobObject(Job, JobObjectBasicAccountingInformation, Times, sizeof(*Times), NULL);
+    ok_hex(Status, STATUS_SUCCESS);
+    return Times->TotalUserTime.QuadPart;
+}
+
+static void SetTime(HANDLE Job, ULONG Flags, LONGLONG Time)
+{
+    JOBOBJECT_BASIC_LIMIT_INFORMATION Asked;
+    NTSTATUS Status;
+
+    RtlZeroMemory(&Asked, sizeof(Asked));
+    Asked.LimitFlags = Flags;
+    Asked.PerJobUserTimeLimit.QuadPart = Time;
+    Status = NtSetInformationJobObject(Job, JobObjectBasicLimitInformation, &Asked, sizeof(Asked));
+    ok_hex(Status, Flags == JOB_TIME && !Time ? BAD : STATUS_SUCCESS);
+}
+
+/* A job time counts from when it is set, on top of what the running processes of the job and of the jobs in it have used */
+static void TestNewTime(void)
+{
+    static const struct { ULONG Flags; LONGLONG Time; } Others[] = { { PRESERVE, 5 }, { JOB_TIME, 0 }, { ACTIVE, 0 }, { 0, HOUR }, { PRESERVE, HOUR } };
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION Before, After;
+    STARTUPINFOW Startup = { sizeof(Startup) };
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION Kept;
+    WCHAR Self[MAX_PATH], Command[MAX_PATH + 40];
+    PROCESS_INFORMATION Child;
+    HANDLE Outer, Inner;
+    LONGLONG Left;
+    NTSTATUS Status;
+    ULONG i;
+
+    Status = NtCreateJobObject(&Outer, JOB_OBJECT_ALL_ACCESS, NULL);
+    ok_hex(Status, STATUS_SUCCESS);
+    Status = NtCreateJobObject(&Inner, JOB_OBJECT_ALL_ACCESS, NULL);
+    ok_hex(Status, STATUS_SUCCESS);
+    GetModuleFileNameW(NULL, Self, RTL_NUMBER_OF(Self));
+    _snwprintf(Command, RTL_NUMBER_OF(Command), L"\"%ls\" JobLimits spin", Self);
+    if (!CreateProcessW(NULL, Command, NULL, NULL, FALSE, CREATE_SUSPENDED, NULL, NULL, &Startup, &Child))
+    {
+        skip("no process: %lu\n", GetLastError());
+        return;
+    }
+    Status = NtAssignProcessToJobObject(Outer, Child.hProcess);
+    ok_hex(Status, STATUS_SUCCESS);
+    Status = NtAssignProcessToJobObject(Inner, Child.hProcess);
+    ok_hex(Status, STATUS_SUCCESS);
+    ResumeThread(Child.hThread);
+    for (i = 0; i < 200 && QueryTimes(Outer, &Before) < 2000000; i++) Sleep(50);
+    ok(Before.TotalUserTime.QuadPart > 0, "the process uses no time\n");
+
+    QueryTimes(Outer, &Before);
+    SetTime(Outer, JOB_TIME, HOUR);
+    QueryLimits(Outer, &Kept);
+    QueryTimes(Outer, &After);
+    Left = Kept.BasicLimitInformation.PerJobUserTimeLimit.QuadPart - HOUR;
+    ok(Left >= Before.TotalUserTime.QuadPart && Left <= After.TotalUserTime.QuadPart, "%I64d on top, used %I64d to %I64d\n", Left,
+       Before.TotalUserTime.QuadPart, After.TotalUserTime.QuadPart);
+    QueryLimits(Inner, &Kept);
+    ok(Kept.BasicLimitInformation.LimitFlags == 0 && Kept.BasicLimitInformation.PerJobUserTimeLimit.QuadPart == 0, "nested job: %I64d\n",
+       Kept.BasicLimitInformation.PerJobUserTimeLimit.QuadPart);
+
+    Status = NtTerminateJobObject(Outer, STATUS_SUCCESS);
+    ok_hex(Status, STATUS_SUCCESS);
+    WaitForSingleObject(Child.hProcess, 10000);
+    for (i = 0; i < 100; i++)
+    {
+        QueryTimes(Outer, &Before);
+        if (!Before.ActiveProcesses) break;
+        Sleep(50);
+    }
+    ok(Before.ThisPeriodTotalUserTime.QuadPart > 0 && Before.ThisPeriodTotalUserTime.QuadPart == Before.TotalUserTime.QuadPart &&
+       Before.ThisPeriodTotalKernelTime.QuadPart == Before.TotalKernelTime.QuadPart, "period of %I64d, used %I64d\n",
+       Before.ThisPeriodTotalUserTime.QuadPart, Before.TotalUserTime.QuadPart);
+    ok_int(WaitForSingleObject(Outer, 0), WAIT_OBJECT_0);
+
+    /* Nothing but a new job time ends the period */
+    for (i = 0; i < RTL_NUMBER_OF(Others); i++)
+    {
+        SetTime(Outer, Others[i].Flags, Others[i].Time);
+        QueryTimes(Outer, &After);
+        ok(RtlEqualMemory(&Before, &After, sizeof(After)), "step %lu: period of %I64d, not %I64d\n", i,
+           After.ThisPeriodTotalUserTime.QuadPart, Before.ThisPeriodTotalUserTime.QuadPart);
+        ok_int(WaitForSingleObject(Outer, 0), WAIT_OBJECT_0);
+    }
+    SetTime(Outer, JOB_TIME | PRESERVE, HOUR);
+    QueryTimes(Outer, &After);
+    ok(After.ThisPeriodTotalUserTime.QuadPart == 0 && After.ThisPeriodTotalKernelTime.QuadPart == 0, "new period of %I64d and %I64d\n",
+       After.ThisPeriodTotalUserTime.QuadPart, After.ThisPeriodTotalKernelTime.QuadPart);
+    ok(After.TotalUserTime.QuadPart == Before.TotalUserTime.QuadPart && After.TotalKernelTime.QuadPart == Before.TotalKernelTime.QuadPart,
+       "used %I64d, not %I64d\n", After.TotalUserTime.QuadPart, Before.TotalUserTime.QuadPart);
+    ok_int(WaitForSingleObject(Outer, 0), WAIT_TIMEOUT);
+    QueryLimits(Outer, &Kept);
+    ok(Kept.BasicLimitInformation.PerJobUserTimeLimit.QuadPart == HOUR, "job time %I64d\n",
+       Kept.BasicLimitInformation.PerJobUserTimeLimit.QuadPart);
+
+    CloseHandle(Child.hThread);
+    CloseHandle(Child.hProcess);
+    NtClose(Inner);
+    NtClose(Outer);
+}
+
 START_TEST(JobLimits)
 {
+    ULONG Start = GetTickCount();
+    char **Arguments;
+
+    if (winetest_get_mainargs(&Arguments) > 2)
+    {
+        while (GetTickCount() - Start < 30000) YieldProcessor();
+        return;
+    }
     TestLimits();
     TestReplacing();
+    TestNewTime();
 }
