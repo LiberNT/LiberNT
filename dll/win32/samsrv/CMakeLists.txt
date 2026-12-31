@@ -4,6 +4,7 @@ include_directories(
     ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl)
 
 add_rpc_files(server ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/sam.idl)
+add_custom_target(samsrv_sam_s_header DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/sam_s.h)
 spec2def(samsrv.dll samsrv.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE

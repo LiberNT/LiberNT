@@ -8,6 +8,7 @@
 #include <ntddk.h>
 #include <hostrt.h>
 #include <sys/mman.h>
+#include <unistd.h>
 
 /* What kmt_test.h gives to a test */
 #define _KMTEST_TEST_H_
@@ -36,7 +37,7 @@ static BOOLEAN Skip(BOOLEAN Passed)
 #include "sdk/lib/drivers/usbaudio/pace.c"
 #include "modules/rostests/kmtests/usbaudio/UsbAudio.c"
 
-#define HOST_PAGE 4096
+#define HOST_PAGE ((SIZE_T)sysconf(_SC_PAGESIZE))
 
 /* The blocks in use, to find the mapping that belongs to a pointer */
 static struct { PVOID Pointer; PVOID Mapping; SIZE_T Size; } Blocks[256];

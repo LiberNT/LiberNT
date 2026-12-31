@@ -69,7 +69,7 @@ static VOID Reset(VOID)
     {
         PKPRCB Prcb = &Pcr[Cpu].Prcb;
 
-        Pcr[Cpu].Self = (PKPCR)&Pcr[Cpu];
+        Pcr[Cpu].Self = (PVOID)&Pcr[Cpu];
         Pcr[Cpu].CurrentPrcb = Prcb;
         Prcb->Number = Cpu;
         for (Level = 0; Level < MAXIMUM_PRIORITY; Level++)
@@ -325,7 +325,7 @@ static BOOLEAN QueuedOn(PKTHREAD Thread, ULONG Cpu)
 
 static ULONG DispatchMask;
 
-VOID FASTCALL KiIpiSendProcessor(ULONG Number, ULONG Request)
+VOID FASTCALL (KiIpiSendProcessor)(ULONG Number, ULONG Request)
 {
     HOST_CHECK(Number < CPUS);
     HOST_CHECK(Number != KeGetCurrentPrcb()->Number);

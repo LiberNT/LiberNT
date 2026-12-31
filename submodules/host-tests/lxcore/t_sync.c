@@ -5,56 +5,49 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "subsystems/linux/lxcore/lxcore.h"
+#include "subsystems/linux/lxcore/vfs.c"
+#include "subsystems/linux/lxcore/drvfs.c"
+#include "subsystems/linux/lxcore/fs.c"
+#include "subsystems/linux/lxcore/process.c"
 #include <hostrt.h>
-#ifndef MAXULONG64
-#define MAXULONG64 UINT64_MAX
-#endif
+
+#define TOKEN ((PACCESS_TOKEN)&Process)
 
 static LX_FILE File;
 static LX_PROCESS Process;
 static LX_MOUNT Mount;
-static LONG LxVfsDirRenameGeneration;
-static LONG64 LxVcacheGeneration;
-static ULONG64 Cached;
+static LX_INSTANCE Instance;
+static LX_NS Space, Users;
+static LX_CRED Cred;
 static ULONG Names, Ids, Queries, Closes, Drops, Flushes, Options;
 static NTSTATUS FlushStatus, IdStatus, NameStatus, ImpersonationStatus;
 static LX_THREAD CurrentThread;
-static LX_CLIENT Client;
 static PACCESS_TOKEN Active;
-static ULONG Restores, Attempts;
-static BOOLEAN Missing, FailAllocation;
-static NTSTATUS CaptureStatus;
-static ULONG Frees, Deletes, Unlinks, Sets, FailAttempt;
-static LONG UnlinkError;
-static NTSTATUS SetStatus, QueryStatus;
+static ULONG Restores, Attempts, FailAttempt;
+static BOOLEAN Missing;
+static NTSTATUS CaptureStatus, SetStatus, QueryStatus, UnlinkStatus;
+static ULONG Unlinks, Sets, Attributes;
 static ACCESS_MASK LastAccess;
-static ULONG64 NameBuffer[16];
 
-PVOID LxAlloc(SIZE_T Size)
+PLX_CRED LxProcessCred(PLX_PROCESS P) { return &Cred; }
+PLX_NS LxCredUserNs(PLX_PROCESS P) { return &Users; }
+BOOLEAN LxCapable(PLX_PROCESS P, ULONG Capability) { return TRUE; }
+PLX_FILE LxFdGet(PLX_PROCESS P, LONG Descriptor) { return Descriptor ? &File : NULL; }
+VOID LxFileDereference(PLX_FILE Item) { HOST_CHECK(Item == &File); Drops++; }
+VOID LxInotifyEvent(PLX_PROCESS P, PCSTR Path, ULONG Mask, BOOLEAN Removed) { }
+
+TOKEN_TYPE NTAPI SeTokenType(PACCESS_TOKEN Token) { return TokenImpersonation; }
+
+NTSTATUS NTAPI ZwSetEaFile(HANDLE Handle, PIO_STATUS_BLOCK Iosb, PVOID Buffer, ULONG Length)
 {
-    HOST_CHECK(Size == sizeof(Client));
-    return FailAllocation ? NULL : &Client;
-}
-
-VOID LxFree(PVOID Buffer)
-{
-    HOST_CHECK(Buffer == &Client);
-    Frees++;
-}
-
-#undef SeDeleteClientSecurity
-#define SeDeleteClientSecurity(Context) DeleteSecurity(Context)
-
-static VOID DeleteSecurity(PSECURITY_CLIENT_CONTEXT Context)
-{
-    HOST_CHECK(Context->ClientToken == (PACCESS_TOKEN)&Process);
-    Deletes++;
+    HOST_CHECK(Handle == &Names);
+    Attributes++;
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS NTAPI ZwQueryFullAttributesFile(POBJECT_ATTRIBUTES Attr, PFILE_NETWORK_OPEN_INFORMATION Info)
 {
-    HOST_CHECK(Active == Client.Security.ClientToken);
+    HOST_CHECK(Active == TOKEN);
     HOST_CHECK(Attr->Attributes == (OBJ_KERNEL_HANDLE | OBJ_FORCE_ACCESS_CHECK | OBJ_CASE_INSENSITIVE));
     return NameStatus;
 }
@@ -64,9 +57,6 @@ PLX_THREAD LxCurrentThread(VOID)
     return Missing ? NULL : &CurrentThread;
 }
 
-#undef PsGetCurrentThread
-#define PsGetCurrentThread() ((PETHREAD)&CurrentThread)
-
 NTSTATUS NTAPI SeCreateClientSecurity(PETHREAD Current, PSECURITY_QUALITY_OF_SERVICE Qos, BOOLEAN Remote,
                                       PSECURITY_CLIENT_CONTEXT Context)
 {
@@ -74,7 +64,7 @@ NTSTATUS NTAPI SeCreateClientSecurity(PETHREAD Current, PSECURITY_QUALITY_OF_SER
     HOST_CHECK(Qos->ContextTrackingMode == SECURITY_STATIC_TRACKING);
     HOST_CHECK(Qos->ImpersonationLevel == SecurityImpersonation && Qos->EffectiveOnly);
     if (NT_SUCCESS(CaptureStatus))
-        Context->ClientToken = (PACCESS_TOKEN)&Process;
+        Context->ClientToken = TOKEN;
     return CaptureStatus;
 }
 
@@ -96,7 +86,7 @@ VOID NTAPI PsRestoreImpersonation(PETHREAD Current, PSE_IMPERSONATION_STATE Stat
 NTSTATUS NTAPI SeImpersonateClientEx(PSECURITY_CLIENT_CONTEXT Context, PETHREAD Current)
 {
     HOST_CHECK(Current == PsGetCurrentThread());
-    HOST_CHECK(!Active && Context->ClientToken == Client.Security.ClientToken);
+    HOST_CHECK(!Active && Context->ClientToken == TOKEN);
     Attempts++;
     if (Attempts == FailAttempt)
         return STATUS_ACCESS_DENIED;
@@ -110,18 +100,6 @@ VOID NTAPI PsRevertToSelf(VOID)
     Active = NULL;
     Restores++;
 }
-
-static PLX_FILE LxCallFile(PLX_CALL Call, ULONG Index) { return Call->Args[0] ? &File : NULL; }
-VOID LxFileDereference(PLX_FILE Item) { HOST_CHECK(Item == &File); Drops++; }
-static HANDLE LxMountNtRootHandle(PLX_MOUNT M) { return M; }
-static ULONG64 LxVcacheGetFileId(PLX_PROCESS P, PCSTR Path) { return Cached; }
-static VOID LxVcachePutFileId(PLX_PROCESS P, PCSTR Path, LONG64 Generation, ULONG64 Id) { Cached = Id; }
-static LONG LxVfsOpenTmpfs(PLX_PROCESS P, PLX_NODE Node, ULONG Flags, ULONG Mode, PLX_FILE *Result) { return -LX_EIO; }
-static VOID LxVfsNewOwner(PLX_PROCESS P, PCSTR Path, PULONG Mode, PULONG Uid, PULONG Gid) { *Uid = *Gid = 0; }
-VOID LxVcacheInvalidate(VOID) { Cached = 0; }
-VOID LxInotifyEvent(PLX_PROCESS P, PCSTR Path, ULONG Mask, BOOLEAN Removed) { }
-LONG LxNtWriteLxAttributes(HANDLE H, ULONG Mode, ULONG Uid, ULONG Gid, ULONG64 Device, BOOLEAN WriteDevice) { return 0; }
-PSTR LxStrDup(PCSTR Path) { return (PSTR)Path; }
 
 PLX_FILE LxFileFromNtHandleOfType(HANDLE Handle, ULONG Flags, BOOLEAN Directory)
 {
@@ -140,7 +118,7 @@ NTSTATUS NTAPI ZwCreateFile(PHANDLE Handle, ACCESS_MASK Access, POBJECT_ATTRIBUT
                             PLARGE_INTEGER Size, ULONG Attributes, ULONG Share, ULONG Disposition, ULONG Opt,
                             PVOID Ea, ULONG Length)
 {
-    HOST_CHECK(Active == Client.Security.ClientToken);
+    HOST_CHECK(Active == TOKEN);
     LastAccess = Access;
     HOST_CHECK(Attr->Attributes & OBJ_KERNEL_HANDLE);
     HOST_CHECK(Attr->Attributes & OBJ_FORCE_ACCESS_CHECK);
@@ -191,30 +169,18 @@ NTSTATUS NTAPI ZwFlushBuffersFile(HANDLE Handle, PIO_STATUS_BLOCK Iosb)
     return Iosb->Status = FlushStatus;
 }
 
-PVOID LxAllocPaged(SIZE_T Size)
-{
-    HOST_CHECK(Size <= sizeof(NameBuffer));
-    return FailAllocation ? NULL : NameBuffer;
-}
-
-VOID LxFreePaged(PVOID Address)
-{
-    HOST_CHECK(Address == NameBuffer);
-}
-
-LONG LxVfsUnlink(PLX_PROCESS P, PLX_NODE Node, BOOLEAN Directory)
-{
-    HOST_CHECK(Active == Client.Security.ClientToken);
-    Unlinks++;
-    return UnlinkError;
-}
-
 NTSTATUS NTAPI ZwSetInformationFile(HANDLE Source, PIO_STATUS_BLOCK Iosb, PVOID Info, ULONG Size,
                                     FILE_INFORMATION_CLASS Class)
 {
     PFILE_RENAME_INFORMATION Rename = Info;
 
-    HOST_CHECK(Active == Client.Security.ClientToken);
+    if (Class == FileDispositionInformationEx)
+    {
+        HOST_CHECK(Source == &Names && LastAccess == (DELETE | SYNCHRONIZE));
+        Unlinks++;
+        return UnlinkStatus;
+    }
+    HOST_CHECK(Active == TOKEN);
     HOST_CHECK(Source == &File && Rename->RootDirectory == &Names);
     HOST_CHECK(!Rename->ReplaceIfExists && Rename->FileNameLength == sizeof(WCHAR));
     HOST_CHECK(Rename->FileName[0] == L'x');
@@ -222,10 +188,15 @@ NTSTATUS NTAPI ZwSetInformationFile(HANDLE Source, PIO_STATUS_BLOCK Iosb, PVOID 
     return SetStatus;
 }
 
-#include "sync_error.h"
-#include "sync_client.h"
-#include "sync_open.h"
-#include "sync_flush.h"
+static ULONG64 Cached(PCSTR Path) { return LxVcacheGetFileId(&Process, Path); }
+
+static VOID Remember(PCSTR Path, ULONG64 Id)
+{
+    LxVcacheInvalidate();
+    if (Id)
+        LxVcachePutFileId(&Process, Path, LxVcacheGeneration, Id);
+    HOST_CHECK(Cached(Path) == Id);
+}
 
 static VOID Open(BOOLEAN Exists, BOOLEAN Warm, ULONG Flags, NTSTATUS Reopen)
 {
@@ -239,7 +210,8 @@ static VOID Open(BOOLEAN Exists, BOOLEAN Warm, ULONG Flags, NTSTATUS Reopen)
     Node.Type = LX_S_IFREG;
     Node.Exists = Exists;
     Mount.Kind = LxFsNt;
-    Cached = Warm ? 42 : 0;
+    Remember(Node.Path, Warm ? 42 : 0);
+    Attributes = 0;
     IdStatus = Reopen;
     Names = Ids = Queries = Closes = 0;
     Options = Flags;
@@ -248,24 +220,27 @@ static VOID Open(BOOLEAN Exists, BOOLEAN Warm, ULONG Flags, NTSTATUS Reopen)
     HOST_CHECK(Names == !Hit && Ids == Warm + !Hit && Queries == !Hit);
     HOST_CHECK(Closes == (!Hit && NT_SUCCESS(Reopen)));
     HOST_CHECK((File.Flags & LX_O_SYNC) == Flags);
+    HOST_CHECK(Attributes == !Exists && Cached(Node.Path) == (Exists ? 42 : 0));
     HOST_CHECK(!Active && Restores == Attempts);
+    LxFree(File.Path);
 }
 
 static VOID Capture(VOID)
 {
-    PLX_CLIENT Result = &Client;
+    PLX_CLIENT Result = (PLX_CLIENT)&File;
+    ULONG Frees = HostPoolFrees;
+    LONG References = HostObjectReferences;
 
-    FailAllocation = TRUE;
+    HostPoolFailAfter = 0;
     HOST_CHECK(LxClientCapture(&Result) == STATUS_INSUFFICIENT_RESOURCES && !Result);
-    FailAllocation = FALSE;
     CaptureStatus = STATUS_BAD_IMPERSONATION_LEVEL;
     HOST_CHECK(LxClientCapture(&Result) == STATUS_BAD_IMPERSONATION_LEVEL && !Result);
-    HOST_CHECK(Frees == 1 && Deletes == 0);
+    HOST_CHECK(HostPoolFrees == Frees + 1 && HostObjectReferences == References);
     CaptureStatus = STATUS_SUCCESS;
-    HOST_CHECK(LxClientCapture(&Result) == STATUS_SUCCESS && Result == &Client);
+    HOST_CHECK(LxClientCapture(&Result) == STATUS_SUCCESS && Result);
     LxClientReference(Result);
     LxClientRelease(Result);
-    HOST_CHECK(Frees == 1 && Deletes == 0);
+    HOST_CHECK(HostPoolFrees == Frees + 1 && HostObjectReferences == References);
     Process.Client = Result;
 }
 
@@ -320,7 +295,7 @@ static VOID DriveOpen(VOID)
     Node.Exists = TRUE;
     Mount.Kind = LxFsNt;
     Mount.Drive = TRUE;
-    Cached = 43;
+    Remember(Node.Path, 43);
     Options = Names = Ids = Queries = Closes = 0;
     NameStatus = STATUS_ACCESS_DENIED;
     HOST_CHECK(LxVfsOpenNode(&Process, &Node, LX_O_WRONLY, 0, &Result) == -LX_EACCES);
@@ -330,7 +305,7 @@ static VOID DriveOpen(VOID)
     IdStatus = STATUS_ACCESS_DENIED;
     HOST_CHECK(!LxVfsOpenNode(&Process, &Node, LX_O_RDONLY, 0, &Result));
     HOST_CHECK(Result == &File && File.Handle == &Names && Names == 2 && Ids == 1 && !Closes);
-    HOST_CHECK(LastAccess == (FILE_GENERIC_READ | SYNCHRONIZE) && Cached == 43 && !Active);
+    HOST_CHECK(LastAccess == (FILE_GENERIC_READ | SYNCHRONIZE) && Cached(Node.Path) == 43 && !Active);
     HOST_CHECK(LxNtCheckExecute(&File) == -LX_EACCES && LastAccess == (FILE_EXECUTE | SYNCHRONIZE));
     HOST_CHECK(!Active && Ids == 2 && !Closes);
     IdStatus = STATUS_SUCCESS;
@@ -338,6 +313,7 @@ static VOID DriveOpen(VOID)
     HOST_CHECK(LxNtCheckExecute(&File) == -LX_EACCES && !Active && Ids == 2);
     QueryStatus = STATUS_SUCCESS;
     Mount.Drive = FALSE;
+    LxFree(File.Path);
 }
 
 static VOID NamesAndLinks(BOOLEAN Nested)
@@ -346,6 +322,12 @@ static VOID NamesAndLinks(BOOLEAN Nested)
     LX_NODE Node = {0};
 
     Active = Previous;
+    Mount.Kind = LxFsNt;
+    Mount.Drive = TRUE;
+    Node.Mount = &Mount;
+    Node.Path = "/dir/x";
+    Node.Relative = "dir/x";
+    Node.Type = LX_S_IFDIR;
     RtlInitUnicodeString(&Node.NtPath, L"\\dir\\x");
     Node.Exists = TRUE;
     Unlinks = Sets = Closes = Options = 0;
@@ -353,34 +335,41 @@ static VOID NamesAndLinks(BOOLEAN Nested)
     HOST_CHECK(LxNtSetName(&Process, &File, &Node, FALSE, FileRenameInformation) == -LX_EACCES);
     HOST_CHECK(Active == Previous && !Unlinks && !Sets && !Closes);
     NameStatus = STATUS_SUCCESS;
-    FailAllocation = TRUE;
+    HostPoolFailAfter = 0;
     HOST_CHECK(LxNtSetName(&Process, &File, &Node, FALSE, FileRenameInformation) == -LX_ENOMEM);
     HOST_CHECK(Active == Previous && !Unlinks && !Sets && Closes == 1);
-    FailAllocation = FALSE;
     FailAttempt = Attempts + 2;
     HOST_CHECK(LxNtSetName(&Process, &File, &Node, FALSE, FileRenameInformation) == -LX_EACCES);
     HOST_CHECK(Active == Previous && !Unlinks && !Sets && Closes == 2);
     FailAttempt = 0;
-    UnlinkError = -LX_EACCES;
+    UnlinkStatus = STATUS_ACCESS_DENIED;
     HOST_CHECK(LxNtSetName(&Process, &File, &Node, TRUE, FileRenameInformation) == -LX_EACCES);
-    HOST_CHECK(Active == Previous && Unlinks == 1 && !Sets && Closes == 3);
-    UnlinkError = 0;
+    HOST_CHECK(Active == Previous && Unlinks == 1 && !Sets && Closes == 4);
+    UnlinkStatus = STATUS_SUCCESS;
     Node.Exists = FALSE;
     SetStatus = STATUS_ACCESS_DENIED;
     HOST_CHECK(LxNtSetName(&Process, &File, &Node, FALSE, FileLinkInformation) == -LX_EACCES);
-    HOST_CHECK(Active == Previous && Unlinks == 1 && Sets == 1 && Closes == 4);
+    HOST_CHECK(Active == Previous && Unlinks == 1 && Sets == 1 && Closes == 5);
     SetStatus = STATUS_SUCCESS;
     HOST_CHECK(LxNtSetName(&Process, &File, &Node, FALSE, FileRenameInformation) == 0);
-    HOST_CHECK(Active == Previous && Unlinks == 1 && Sets == 2 && Closes == 5);
+    HOST_CHECK(Active == Previous && Unlinks == 1 && Sets == 2 && Closes == 6);
+    Mount.Drive = FALSE;
     Active = NULL;
 }
 
 int main(void)
 {
     LX_CALL Call = {0};
-    ULONG Index;
+    ULONG Index, Frees;
+    LONG References;
     ULONG Flags[] = {0, LX_O_DSYNC, LX_O_SYNC};
 
+    ExInitializeFastMutex(&Instance.Lock);
+    InitializeListHead(&Space.Mnt.Mounts);
+    Space.Instance = Process.Instance = &Instance;
+    Process.Ns[LxNsMnt] = &Space;
+    Mount.NtRootHandle = &Mount;
+    LxVcacheInitialize();
     CurrentThread.Process = &Process;
     Capture();
     Denials(FALSE);
@@ -405,7 +394,9 @@ int main(void)
     HOST_CHECK(LxSysFsync(&Call) == -LX_ENOSPC && Flushes == 3 && Drops == 3);
     File.Type = LX_S_IFIFO;
     HOST_CHECK(LxSysFsync(&Call) == -LX_EINVAL && Flushes == 3 && Drops == 4);
+    Frees = HostPoolFrees;
+    References = HostObjectReferences;
     LxClientRelease(Process.Client);
-    HOST_CHECK(Deletes == 1 && Frees == 2);
+    HOST_CHECK(HostObjectReferences == References - 1 && HostPoolFrees == Frees + 1);
     return HOST_CHECK_DONE();
 }

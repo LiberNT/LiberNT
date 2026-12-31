@@ -5,43 +5,21 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdint.h>
-#include <string.h>
-#include <wchar.h>
-#include "../hostwdk/include/hostcheck.h"
+#include <hostcrt.h>
+#include "base/applications/network/netsh/netsh.c"
+#include "sdk/lib/conutils/stream_private.h"
+#include <hostkernel32.h>
 
-typedef int BOOL;
-typedef uint32_t DWORD;
-typedef void *HANDLE;
-typedef wchar_t WCHAR, *LPWSTR, *PWSTR;
-typedef const wchar_t *LPCWSTR, *PCWSTR;
-#define WINAPI
-#define _In_
-#define _Inout_
-#define _Out_
-#define FALSE 0
-#define TRUE 1
-#define UNICODE_NULL L'\0'
-#define ERROR_SUCCESS 0
-#define ERROR_INVALID_PARAMETER 87
-#define ASSERT HOST_CHECK
-#define MoveMemory memmove
-#ifndef _WIN32
-#define _wcsnicmp wcsncasecmp
-#endif
-#include "tag-types.h"
-
-unsigned int HostChecks, HostCheckFailures;
 static DWORD Diagnostic;
+CON_STREAM StdStreams[3];
 
-static void
-PrintError(HANDLE Module, DWORD Error, ...)
+INT
+ConResMsgPrintfExV(PCON_STREAM Stream, HINSTANCE Module, DWORD Flags, UINT Id, LANGID Language, va_list *Arguments)
 {
-    (void)Module;
-    Diagnostic = Error;
+    HOST_CHECK(Stream == StdErr && Module == g_hModule);
+    Diagnostic = Id;
+    return 1;
 }
-
-#include "tag-parser.h"
 
 static void
 TestTags(DWORD Flags, DWORD Duplicate, DWORD Missing)
@@ -70,7 +48,8 @@ TestTags(DWORD Flags, DWORD Duplicate, DWORD Missing)
     HOST_CHECK(!Tags[0].bPresent && !Tags[1].bPresent);
 }
 
-int main(void)
+int
+main(void)
 {
     TestTags(NS_REQ_ZERO, ERROR_TAG_ALREADY_PRESENT, ERROR_SUCCESS);
     TestTags(NS_REQ_PRESENT, ERROR_TAG_ALREADY_PRESENT, ERROR_INVALID_SYNTAX);

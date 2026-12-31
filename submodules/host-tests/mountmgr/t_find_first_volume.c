@@ -7,11 +7,13 @@
 
 #include <stdlib.h>
 #include <string.h>
-#undef RtlGetProcessHeap
-#define RtlGetProcessHeap() NULL
 #include "dll/win32/kernel32/client/file/mntpoint.c"
 #include "dll/win32/kernel32/client/file/volume.c"
 #include <hostcheck.h>
+
+static PEB Peb;
+static TEB Teb = { .NtTib.Self = &Teb.NtTib, .ProcessEnvironmentBlock = &Peb };
+VOID HostUseProcessorBlock(PVOID Block);
 
 #define VOLUME L"Volume{01234567-89ab-cdef-0123-456789abcdef}"
 
@@ -107,6 +109,7 @@ static void Check(PCSTR What, DWORD Size, DWORD Error)
 
 int main(void)
 {
+    HostUseProcessorBlock(&Teb);
     Check("found", 64, NO_ERROR);
     FailSecond = TRUE;
     Check("second query fails", 64, ERROR_ACCESS_DENIED);

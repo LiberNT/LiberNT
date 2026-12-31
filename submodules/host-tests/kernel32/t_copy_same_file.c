@@ -8,11 +8,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#undef RtlGetProcessHeap
-#define RtlGetProcessHeap() NULL
 #include "dll/win32/kernel32/client/file/copyrestart.c"
 #include "dll/win32/kernel32/client/file/copying.c"
 #include <hostcheck.h>
+
+static PEB Peb;
+static TEB Teb = { .NtTib.Self = &Teb.NtTib, .ProcessEnvironmentBlock = &Peb };
+VOID HostUseProcessorBlock(PVOID Block);
 
 #define ALL (FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
 
@@ -224,6 +226,7 @@ int main(void)
     };
     ULONG i, j;
 
+    HostUseProcessorBlock(&Teb);
     /* the sector size is what the disk or the server says */
     CopyUnbuffered(512, 0, TRUE);
     CopyUnbuffered(4096, 0, TRUE);

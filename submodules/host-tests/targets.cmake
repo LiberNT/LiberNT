@@ -26,7 +26,9 @@ if(NOT HOST_TEST_CXX_COMPILER)
     else()
         set(HOST_TEST_CXX_NAMES g++ clang++)
     endif()
-    find_program(HOST_TEST_CXX_COMPILER NAMES ${HOST_TEST_CXX_NAMES} NO_CMAKE_FIND_ROOT_PATH)
+    # Objects of two Clang builds do not link together with the sanitizers: prefer the directory of the C compiler
+    get_filename_component(HOST_TEST_C_DIR "${HOST_TEST_C_COMPILER}" DIRECTORY)
+    find_program(HOST_TEST_CXX_COMPILER NAMES ${HOST_TEST_CXX_NAMES} HINTS "${HOST_TEST_C_DIR}" NO_CMAKE_FIND_ROOT_PATH)
 endif()
 
 include(${HOST_TEST_SOURCE_DIR}/hostwdk/components.cmake)
@@ -72,8 +74,33 @@ if(TARGET services_svcctl_s_header)
     add_dependencies(host_tests_build services_svcctl_s_header)
 endif()
 
+# ntos/hal/armcommon/acpi/halacpi.c includes the generated names of PCI devices
+add_custom_target(host_tests_pci_tables DEPENDS ${LIBERNT_BINARY_DIR}/hal/arch/common/pci_classes.h
+    ${LIBERNT_BINARY_DIR}/hal/arch/common/pci_vendors.h)
+add_dependencies(host_tests_build host_tests_pci_tables)
+
+if(TARGET dnsapi_dnsrslvr_c_header)
+    add_dependencies(host_tests_build dnsapi_dnsrslvr_c_header)
+endif()
+
+if(TARGET lsasrv_lsa_s_header)
+    add_dependencies(host_tests_build lsasrv_lsa_s_header)
+endif()
+
+if(TARGET samsrv_sam_s_header)
+    add_dependencies(host_tests_build samsrv_sam_s_header)
+endif()
+
+if(TARGET jscript_jsdisp_header)
+    add_dependencies(host_tests_build jscript_idlheader jscript_jsdisp_header)
+endif()
+
 if(TARGET umpnpmgr_rpc_headers)
     add_dependencies(host_tests_build umpnpmgr_rpc_headers)
+endif()
+
+if(TARGET dhcpcsvc_rpc_headers)
+    add_dependencies(host_tests_build dhcpcsvc_rpc_headers)
 endif()
 
 if(TARGET eventlog_eventlogrpc_s_header)
@@ -86,6 +113,18 @@ endif()
 
 if(TARGET wineheaders)
     add_dependencies(host_tests_build wineheaders)
+endif()
+
+if(TARGET advapi32_rpc_headers)
+    add_dependencies(host_tests_build advapi32_rpc_headers)
+endif()
+
+if(TARGET reactos_idls)
+    add_dependencies(host_tests_build reactos_idls)
+endif()
+
+if(TARGET msi_idlheader)
+    add_dependencies(host_tests_build msi_idlheader msi_winemsi_s_header)
 endif()
 
 add_custom_target(host_tests

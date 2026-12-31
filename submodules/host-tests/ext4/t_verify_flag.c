@@ -7,6 +7,7 @@
 
 #include "drivers/filesystems/ext4/ext4p.h"
 #include <hostatomic.h>
+#include "drivers/filesystems/ext4/volume.c"
 #include <hostrt.h>
 
 static DEVICE_OBJECT Device;
@@ -18,12 +19,13 @@ PEXT4_VCB Ext4DeviceVcb(PDEVICE_OBJECT DeviceObject)
     return &Vcb;
 }
 
-static NTSTATUS Ext4ProbeSuperblock(PDEVICE_OBJECT DeviceObject, ULONG SectorSize)
+NTSTATUS Ext4ReadDevice(PDEVICE_OBJECT DeviceObject, ULONGLONG Offset, PVOID Buffer, ULONG Length, BOOLEAN OverrideVerify)
 {
+    HOST_CHECK(DeviceObject == &Device && Offset == 0 && Length >= 2048 && OverrideVerify);
+    RtlZeroMemory(Buffer, Length);
+    *(PUSHORT)((PUCHAR)Buffer + 1024 + 0x38) = EXT4_SUPERBLOCK_MAGIC_VALUE;
     return STATUS_SUCCESS;
 }
-
-#include "ext4_verify_code.h"
 
 static VOID Check(PCSTR Change, ULONG Expected)
 {
@@ -41,6 +43,7 @@ int main(void)
     IoSetNextIrpStackLocation(Irp);
     IoGetCurrentIrpStackLocation(Irp)->Parameters.VerifyVolume.Vpb = &Vpb;
     Vpb.RealDevice = &Device;
+    Vcb.DeviceSectorSize = 512;
     Device.Flags = DO_DIRECT_IO | DO_VERIFY_VOLUME;
     HostAtomicWatch(&Device.Flags);
     HOST_CHECK(Ext4VerifyVolume(Irp) == STATUS_SUCCESS);

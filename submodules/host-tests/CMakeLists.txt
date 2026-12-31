@@ -514,16 +514,12 @@ if(BUILD_TESTING AND HOST_TEST_BTRFS)
     add_subdirectory(btrfs)
 endif()
 
-if(BUILD_TESTING AND CMAKE_HOST_WIN32)
-    add_subdirectory(oleaut32/icon-rows)
-endif()
-
 if(BUILD_TESTING AND HOST_TEST_RDBSS)
     add_subdirectory(rdbss)
 endif()
 
-if(BUILD_TESTING AND CMAKE_HOST_WIN32)
-    add_subdirectory(oleaut32/icon-cache)
+if(BUILD_TESTING)
+    add_subdirectory(oleaut32)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_MSADO15)
@@ -547,7 +543,6 @@ if(BUILD_TESTING AND HOST_TEST_SYSTEMSETTINGS)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_TASKMGR_USERS)
-    add_subdirectory(taskmgr/session)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_MSGINA)

@@ -7,11 +7,13 @@
 
 #include <stdlib.h>
 #include <string.h>
-#undef RtlGetProcessHeap
-#define RtlGetProcessHeap() NULL
 #include "dll/win32/kernel32/client/file/copyrestart.c"
 #include "dll/win32/kernel32/client/file/copying.c"
 #include <hostcheck.h>
+
+static PEB Peb;
+static TEB Teb = { .NtTib.Self = &Teb.NtTib, .ProcessEnvironmentBlock = &Peb };
+VOID HostUseProcessorBlock(PVOID Block);
 
 #define STREAMS 6
 #define ROOM 0x100000
@@ -440,6 +442,7 @@ int main(void)
     ULONG i;
     LONGLONG j;
 
+    HostUseProcessorBlock(&Teb);
     for (i = 0; i < STREAMS; i++)
     {
         Source[i].Data = malloc(ROOM);
