@@ -14,6 +14,7 @@ extern void func_devclass(void);
 extern void func_DevicePropertySurvey(void);
 extern void func_AbsentDeviceProperty(void);
 extern void func_DeviceNumaProperty(void);
+extern void func_DelService(void);
 extern void func_DeviceClassName(void);
 extern void func_DeviceDescription(void);
 extern void func_DeviceDisableScope(void);
@@ -111,6 +112,7 @@ const struct test winetest_testlist[] =
     { "DevicePropertySurvey", func_DevicePropertySurvey },
     { "AbsentDeviceProperty", func_AbsentDeviceProperty },
     { "DeviceNumaProperty", func_DeviceNumaProperty },
+    { "DelService", func_DelService },
     { "DeviceClassName", func_DeviceClassName },
     { "DeviceDescription", func_DeviceDescription },
     { "DeviceDisableScope", func_DeviceDisableScope },
