@@ -894,7 +894,7 @@ USBPORT_StopDevice(IN PDEVICE_OBJECT FdoDevice)
     {
         KeCancelTimer(&FdoExtension->TimerSoftInterrupt);
     }
-    FdoExtension->TimerFlags = 0;
+    USBPORT_ClearTimerFlags(FdoExtension);
     USBPORT_StopIsrDpcRundown(FdoExtension);
     USBPORT_StopAsyncCallbacks(FdoExtension);
 
