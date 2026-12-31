@@ -129,16 +129,17 @@ C_ASSERT(sizeof(EHCI_OPERATIONAL_REGISTERS) == 0x80);
 /* 3.5, a queue element transfer descriptor. The upper halves of the addresses are read only by 64-bit controllers */
 #define EHCI_TD_PAGES 5
 
-typedef struct _EHCI_QUEUE_TD
+typedef struct _EHCI_QUEUE_TD EHCI_QUEUE_TD, *PEHCI_QUEUE_TD;
+struct _EHCI_QUEUE_TD
 {
     ULONG NextTD;
     ULONG AlternateNextTD;
     ULONG Token;
     ULONG Buffer[EHCI_TD_PAGES];
     ULONG BufferHigh[EHCI_TD_PAGES];
-} EHCI_QUEUE_TD, *PEHCI_QUEUE_TD;
+};
 
-C_ASSERT(sizeof(EHCI_QUEUE_TD) == 52);
+C_ASSERT(sizeof(EHCI_QUEUE_TD) == 13 * sizeof(ULONG));
 
 /* 3.5.3, the token */
 #define EHCI_TOKEN_PING              0x00000001
@@ -158,16 +159,17 @@ C_ASSERT(sizeof(EHCI_QUEUE_TD) == 52);
 #define EHCI_TOKEN_DATA1             0x80000000
 
 /* 3.6, a queue head: the endpoint, and a copy of the descriptor that the controller works on */
-typedef struct _EHCI_QUEUE_HEAD
+typedef struct _EHCI_QUEUE_HEAD EHCI_QUEUE_HEAD, *PEHCI_QUEUE_HEAD;
+struct _EHCI_QUEUE_HEAD
 {
     ULONG HorizontalLink;
     ULONG Endpoint;
     ULONG Capabilities;
     ULONG CurrentTD;
     EHCI_QUEUE_TD Overlay;
-} EHCI_QUEUE_HEAD, *PEHCI_QUEUE_HEAD;
+};
 
-C_ASSERT(sizeof(EHCI_QUEUE_HEAD) == 68);
+C_ASSERT(sizeof(EHCI_QUEUE_HEAD) == 17 * sizeof(ULONG));
 
 /* 3.6.1, the endpoint */
 #define EHCI_QH_DEVICE_ADDRESS(Address) ((ULONG)(Address) & 0x7F)
