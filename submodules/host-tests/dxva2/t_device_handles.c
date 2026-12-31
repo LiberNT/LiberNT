@@ -182,6 +182,8 @@ int main(void)
     HOST_CHECK(IDirect3DDeviceManager9_LockDevice(Manager, ULongToHandle(Handle), &Locked, FALSE) == S_OK);
     HOST_CHECK(Locked == &Device);
     HOST_CHECK(IDirect3DDeviceManager9_UnlockDevice(Manager, ULongToHandle(Handle), FALSE) == S_OK);
+    if (Locked)
+        IDirect3DDevice9_Release(Locked);
 
     for (Index = 0; Index < 100; Index++)
     {
@@ -191,7 +193,7 @@ int main(void)
     }
     HOST_CHECK(impl_from_IDirect3DDeviceManager9(Manager)->count == 4);
     IDirect3DDeviceManager9_Release(Manager);
-    HOST_CHECK(DeviceReferences == 1);
+    HOST_CHECK(!DeviceReferences);
     TestClosedHandles();
     return HOST_CHECK_DONE();
 }
