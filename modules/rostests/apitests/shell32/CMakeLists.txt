@@ -12,6 +12,7 @@ list(APPEND SOURCE
     KnownFolderThreading.cpp
     KnownFolderName.cpp
     KnownFolderX64.cpp
+    LocalizedFileNames.cpp
     LocalizedName.cpp
     AssocUserChoice.cpp
     SHAssocEnumHandlers.cpp

@@ -1733,7 +1733,7 @@ void SHELL_FS_ProcessDisplayFilename(LPWSTR szPath, DWORD dwFlags)
 {
     /*FIXME: MSDN also mentions SHGDN_FOREDITING which is not yet handled. */
     if (!(dwFlags & SHGDN_FORPARSING) &&
-        ((dwFlags & SHGDN_INFOLDER) || (dwFlags == SHGDN_NORMAL))) {
+        ((dwFlags & (SHGDN_INFOLDER | SHGDN_FORADDRESSBAR)) || (dwFlags == SHGDN_NORMAL))) {
             if (SHELL_FS_HideExtension(szPath) && szPath[0] != '.')
                 PathRemoveExtensionW(szPath);
     }
@@ -1805,6 +1805,19 @@ HRESULT WINAPI CFSFolder::GetDisplayNameOf(PCUITEMID_CHILD pidl,
                                      szValue, _countof(szValue), szIniFile) &&
             szValue[0] == L'@' &&
             SUCCEEDED(SHLoadIndirectString(szValue, szName, _countof(szName), NULL)))
+        {
+            return SHSetStrRet(strRet, szName);
+        }
+    }
+
+    if (!(GET_SHGDN_FOR(dwFlags) & SHGDN_FORPARSING) && m_sPathTarget && PathIsSystemFolderW(m_sPathTarget, 0))
+    {
+        WCHAR szIniFile[MAX_PATH], szValue[MAX_PATH + 32], szName[MAX_PATH];
+
+        if (_ILSimpleGetTextW(pidl, szName, _countof(szName)) &&
+            PathCombineW(szIniFile, m_sPathTarget, L"desktop.ini") &&
+            GetPrivateProfileStringW(L"LocalizedFileNames", szName, L"", szValue, _countof(szValue), szIniFile) &&
+            SUCCEEDED(SHLoadIndirectString(szValue, szName, _countof(szName), NULL)) && szName[0])
         {
             return SHSetStrRet(strRet, szName);
         }
