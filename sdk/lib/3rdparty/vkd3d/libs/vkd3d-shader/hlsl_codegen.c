@@ -15977,7 +15977,6 @@ static bool instr_requires_unrolling(struct hlsl_ctx *ctx, struct hlsl_ir_node *
     return false;
 }
 
-/* Unrolling a loop does not help an index in a loop inside it that is kept. */
 static bool block_requires_unrolling_for_variables(const struct hlsl_block *block)
 {
     const struct hlsl_ir_switch_case *c;
@@ -16272,7 +16271,6 @@ static bool loop_unrolling_unroll_loop(struct hlsl_ctx *ctx, struct hlsl_block *
             loop_unrolling_simplify(ctx, &target_if->then_block, &state, &index);
         }
 
-        /* An index that is still not constant gains nothing from unrolling. */
         if (may_keep && variables && block_requires_unrolling_for_variables(&target_if->then_block))
         {
             if (i)
@@ -16362,11 +16360,16 @@ static bool unroll_loops(struct hlsl_ctx *ctx, struct hlsl_ir_node *node, void *
         unroll_limit = c->value.u[0].u;
     }
 
+#ifdef __LIBERNT__
     if (!loop_unrolling_unroll_loop(ctx, program, loop, unroll_limit, false))
     {
         loop->unroll_type = HLSL_LOOP_FORCE_LOOP;
         return false;
     }
+#else
+    if (!loop_unrolling_unroll_loop(ctx, program, loop, unroll_limit, false))
+        loop->unroll_type = HLSL_LOOP_FORCE_LOOP;
+#endif
 
     return true;
 }

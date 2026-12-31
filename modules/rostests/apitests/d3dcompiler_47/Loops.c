@@ -106,7 +106,6 @@ static const LOOP_TEST LoopTests[] =
     { "for (uint j = 0; j < 3; ++j) a += s.Load(j * 4 + i * 4);", 2 },
 };
 
-/* An array in a variable is a reason to unroll only when that makes every index constant */
 static const LOOP_TEST ArrayTests[] =
 {
     { "r[i] += s.Load(i * 4);", 0 },
