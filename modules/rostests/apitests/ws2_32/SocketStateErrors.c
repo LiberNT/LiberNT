@@ -113,7 +113,7 @@ ExtendedConnect(VOID)
     Error = ConnectExFunction(Socket, (struct sockaddr *)&Name, sizeof(Name), NULL, 0, NULL, &Overlapped) ? 0 : WSAGetLastError();
     ok(!Error || Error == WSA_IO_PENDING, "Bound socket: error %d\n", Error);
     ok(GetQueuedCompletionStatus(Port, &Bytes, &Key, &Packet, 5000), "no packet: %lu\n", GetLastError());
-    ok(Packet == &Overlapped && Key == 5, "packet %p, key %Iu\n", Packet, Key);
+    ok(Packet == &Overlapped && Key == 5, "packet %p, key %Iu\n", Packet, (size_t)Key);
     ok(WaitForSingleObject(Overlapped.hEvent, 0) == WAIT_OBJECT_0, "the event is not set\n");
     CloseHandle(Overlapped.hEvent);
     CloseHandle(Port);
