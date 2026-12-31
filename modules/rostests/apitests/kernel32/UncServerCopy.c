@@ -194,6 +194,31 @@ Test_Progress(void)
     ok(GetFileAttributesW(Target) == INVALID_FILE_ATTRIBUTES, "the cancelled copy is still there\n");
 }
 
+/* the data comes here, so that the locks of the source count */
+static void
+Test_Unbuffered(void)
+{
+    static const ULONG Size = 1048577;
+    HANDLE File;
+    ULONG Same;
+    BOOL Ret;
+
+    ok(Make(Size), "error %lu\n", GetLastError());
+    File = CreateFileW(Source, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "error %lu\n", GetLastError());
+    ok(LockFile(File, Size - 1, 0, 1, 0), "error %lu\n", GetLastError());
+    SetLastError(0xdeadbeef);
+    Ret = CopyFileExW(Source, Target, NULL, NULL, NULL, COPY_FILE_NO_BUFFERING);
+    ok(!Ret && GetLastError() == ERROR_LOCK_VIOLATION, "ret %d, error %lu\n", Ret, GetLastError());
+    ok(GetFileAttributesW(Target) == INVALID_FILE_ATTRIBUTES, "the copy that failed is still there\n");
+    ok(UnlockFile(File, Size - 1, 0, 1, 0), "error %lu\n", GetLastError());
+    CloseHandle(File);
+    Ret = CopyFileExW(Source, Target, NULL, NULL, NULL, COPY_FILE_NO_BUFFERING);
+    ok(Ret, "error %lu\n", GetLastError());
+    Same = Check(Size);
+    ok(Same == Size, "only %lu bytes are right\n", Same);
+}
+
 static void
 Test_Chunks(void)
 {
@@ -273,6 +298,7 @@ START_TEST(UncServerCopy)
     Test_CopyFile();
     Test_View();
     Test_Progress();
+    Test_Unbuffered();
     Test_Chunks();
     DeleteFileW(Source);
     DeleteFileW(Target);

@@ -31,6 +31,7 @@ typedef struct _COPY_CONTEXT
     LARGE_INTEGER TotalCopied;
     ULONG StreamNumber;
     BOOLEAN KeepDestination;
+    BOOLEAN Unbuffered;
     PVOID Buffer;
     /* The saved position and the file that holds it, for a restartable copy only */
     PCOPY_RESTART_STATE Restart;
@@ -151,7 +152,8 @@ CopyData(
     }
 
     StreamSize.QuadPart = Size;
-    OnServer = !Restart && Copied < Size && CopyGetServerKey(Source, Destination, &ServerCopy);
+    /* Windows 11 copies the data itself when it is not to be buffered: the locks of the files count then */
+    OnServer = !Restart && !Context->Unbuffered && Copied < Size && CopyGetServerKey(Source, Destination, &ServerCopy);
 
     while (Copied < Size && !AtEnd)
     {
@@ -674,6 +676,7 @@ BasepCopyFile(
         return FALSE;
     }
 
+    Context.Unbuffered = Unbuffered != FALSE;
     IsStream = IsStreamHandle(Source) || (lpNewFileName && IsStreamName(lpNewFileName, wcslen(lpNewFileName)));
     Alignment = Unbuffered ? GetReadAlignment(Source) : 1;
     if (!FailIfExists && (Written || IsStream) && lpNewFileName && IsSameFile(Source, lpNewFileName, IsStream))
