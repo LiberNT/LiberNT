@@ -230,6 +230,18 @@ USBPORT_StopControllerTimer(
     KeFlushQueuedDpcs();
 }
 
+/* The next start begins without a flag. The work item of the idle request can still be under way */
+VOID
+USBPORT_ClearTimerFlags(
+    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension)
+{
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&FdoExtension->TimerFlagsSpinLock, &OldIrql);
+    FdoExtension->TimerFlags = 0;
+    KeReleaseSpinLock(&FdoExtension->TimerFlagsSpinLock, OldIrql);
+}
+
 /* When this returns, no look at the controller is under way that has not seen the flags */
 VOID
 USBPORT_SuspendTimer(

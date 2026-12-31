@@ -274,6 +274,7 @@ VOID NTAPI USBPORT_CancelSplitTransfer(_In_ PUSBPORT_TRANSFER SplitTransfer);
 /* timer.c */
 VOID USBPORT_StartTimer(_In_ PDEVICE_OBJECT FdoDevice, _In_ ULONG Period);
 VOID USBPORT_StopControllerTimer(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
+VOID USBPORT_ClearTimerFlags(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
 VOID USBPORT_SuspendTimer(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension, _In_ ULONG TimerFlags);
 
 /* tt.c */
