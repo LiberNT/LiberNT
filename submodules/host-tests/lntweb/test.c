@@ -2132,6 +2132,28 @@ TestRuleLookup(const char *Library, size_t LibraryLength, const char *Bootstrap,
 }
 
 static void
+TestAddedRules(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char Page[] = "<!DOCTYPE html><html><head><style id=s>p { top: 1px } p { left: 1px }</style></head><body><p id=p></p></body></html>";
+    static const char Steps[] =
+        "var log = [], p = document.getElementById('p'), s = document.getElementById('s'), read = () => { var c = getComputedStyle(p); log.push(parseInt(c.top) + '-' + parseInt(c.left)); };"
+        "read(); s.sheet.insertRule('p { top: 2px }', s.sheet.cssRules.length); read(); s.sheet.insertRule('p { left: 2px }', 0); read();"
+        "s.sheet.deleteRule(s.sheet.cssRules.length - 1); read();"
+        "s.textContent = 'p { top: 3px; left: 3px }'; read(); s.sheet.insertRule('#p { left: 4px }', 0); read();";
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char *Value;
+
+    LoadPage(Runtime, Context, Page, "http://test/", true);
+    Run(Context, Steps);
+    Value = Query(Context, "log.join(' ')");
+    CHECK(strcmp(Value, "1-1 2-1 2-1 1-1 3-3 3-4") == 0, "the values after each added or removed rule: %s", Value);
+    free(Value);
+    CHECK(Reports == 0, "%d script errors with added rules", Reports);
+    Close(Runtime, Context);
+}
+
+static void
 TestInsertedScripts(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
     static const char Page[] =
@@ -3948,6 +3970,7 @@ main(int argc, char **argv)
     TestStyleRules(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestComputedRules(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestRuleLookup(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestAddedRules(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestInsertedScripts(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestImportMaps(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestDataScripts(Library, LibraryLength, Bootstrap, BootstrapLength);
