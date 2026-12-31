@@ -17308,7 +17308,10 @@
         watch.version += records.length;
         const styles = /^(base|link|style)$/, holdsStyle = node => styles.test(node.localName) || !!node.firstElementChild && !!node.querySelector("base,link,style");
         const holdsBase = node => node.localName === "base" || !!node.firstElementChild && !!node.querySelector("base");
+        const holdsFrame = node => /^i?frame$/.test(node.localName) || !!node.firstElementChild && !!node.querySelector("iframe,frame");
         for (const record of records) {
+            if (!watch.newFrames && record.type === "childList" && [...record.addedNodes].some(holdsFrame))
+                watch.newFrames = true;
             if (watch.base !== undefined && (record.target.localName === "base" || [...record.addedNodes, ...record.removedNodes].some(holdsBase)))
                 watch.base = undefined;
             if (watch.styles && (styles.test((record.target.nodeType === 3 ? record.target.parentNode || {} : record.target).localName) ||
@@ -17323,7 +17326,7 @@
     const renderWatch = doc => {
         let watch = renderWatches.get(doc);
         if (!watch) {
-            watch = { observer: null, version: 0, seen: {}, fields: null, sheets: null, styles: null, base: undefined, names: null, parts: null, gone: [], states: new WeakMap(), target: null, images: false };
+            watch = { observer: null, version: 0, seen: {}, fields: null, sheets: null, styles: null, base: undefined, names: null, parts: null, gone: [], states: new WeakMap(), target: null, images: false, newFrames: true };
             try {
                 watch.observer = new renderObserverClass(records => noteRecords(watch, records));
                 watch.observer.observe(doc, { attributes: true, childList: true, subtree: true, characterData: true });
@@ -17538,9 +17541,13 @@
     g.__lntSerialize = () => {
         const watch = browserPage && document.documentElement ? renderWatch(document) : null;
         if (watch && watch.observer && !document.documentElement.namespaceURI?.endsWith("svg")) {
-            for (const el of frameList())
-                frameWindow(el);
             noteRecords(watch, watch.observer.takeRecords());
+            if (watch.newFrames) {
+                for (const el of frameList())
+                    frameWindow(el);
+                watch.newFrames = false;
+                noteRecords(watch, watch.observer.takeRecords());
+            }
             try {
                 return withFonts(writeParts(watch));
             } catch (e) {

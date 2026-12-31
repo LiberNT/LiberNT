@@ -789,6 +789,19 @@ ViewId(JSContext *Context, const char *Id)
     return Query(Context, Expression);
 }
 
+static int FrameRequests;
+
+static JSValue
+NativeFrame(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
+{
+    (void)Context;
+    (void)This;
+    (void)Count;
+    (void)Arguments;
+    FrameRequests++;
+    return JS_NULL;
+}
+
 static JSValue
 NativeScroll(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
 {
@@ -883,6 +896,7 @@ Open(JSRuntime **Runtime, const char *Library, size_t LibraryLength, const char 
     JS_SetPropertyStr(Context, Native, "evalModule", JS_NewCFunction(Context, NativeEvalModule, "evalModule", 2));
     JS_SetPropertyStr(Context, Native, "console", JS_NewCFunction(Context, NativeConsole, "console", 2));
     JS_SetPropertyStr(Context, Native, "external", JS_NewCFunction(Context, NativeExternal, "external", 1));
+    JS_SetPropertyStr(Context, Native, "frame", JS_NewCFunction(Context, NativeFrame, "frame", 4));
     for (size_t i = 0; i < sizeof(Unused) / sizeof(Unused[0]); i++)
         JS_SetPropertyStr(Context, Native, Unused[i], JS_NewCFunction(Context, NativeNothing, Unused[i], 0));
     JS_SetPropertyStr(Context, Native, "scroll", JS_NewCFunction(Context, NativeScroll, "scroll", 2));
@@ -2828,6 +2842,50 @@ TestFrames(const char *Library, size_t LibraryLength, const char *Bootstrap, siz
 }
 
 static void
+TestFramesOfPage(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char Page[] = "<!DOCTYPE html><html><body><div id=a></div></body></html>";
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+
+    LoadPage(Runtime, Context, Page, "http://test/", true);
+    FrameRequests = 0;
+    Run(Context, "document.getElementById('a').append(document.createElement('iframe'))");
+    Run(Context, "__lntSerialize()");
+    CHECK(FrameRequests == 1, "a frame added before the first serialize got %d frame windows", FrameRequests);
+    Close(Runtime, Context);
+}
+
+static void
+TestNewFrames(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char Page[] = "<!DOCTYPE html><html><body><div id=a></div></body></html>";
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+
+    LoadPage(Runtime, Context, Page, "http://test/", true);
+    FrameRequests = 0;
+    Run(Context, "__lntSerialize()");
+    CHECK(FrameRequests == 0, "a page without frames asked for %d frame windows", FrameRequests);
+    Run(Context, "document.getElementById('a').append(document.createElement('iframe'))");
+    Drain(Runtime);
+    FireTimers(Runtime, Context);
+    Run(Context, "__lntSerialize()");
+    CHECK(FrameRequests == 1, "a frame added before a serialize got %d frame windows", FrameRequests);
+    Run(Context, "__lntSerialize()");
+    CHECK(FrameRequests == 1, "a frame that has a window was asked for another one: %d", FrameRequests);
+    Run(Context, "document.getElementById('a').innerHTML = '<p><iframe></iframe></p>'");
+    Run(Context, "__lntSerialize()");
+    CHECK(FrameRequests == 2, "a frame in an added element, not yet delivered, got %d frame windows", FrameRequests);
+    Run(Context, "document.getElementById('a').innerHTML = '<p><iframe></iframe></p>'");
+    Drain(Runtime);
+    FireTimers(Runtime, Context);
+    Run(Context, "__lntSerialize()");
+    CHECK(FrameRequests == 3, "a frame in an added element, delivered, got %d frame windows", FrameRequests);
+    Close(Runtime, Context);
+}
+
+static void
 TestTagProperties(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
     static const char Page[] = "<!DOCTYPE html><html><head></head><body><ul type=disc><li value=4>a</ul><ol start=3 compact></ol><div align=center>x</div><hr>"
@@ -4116,6 +4174,8 @@ main(int argc, char **argv)
     TestNumberFormat(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestMediaQueries(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestFrames(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestFramesOfPage(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestNewFrames(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestTagProperties(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestShownEarly(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestAsyncScripts(Library, LibraryLength, Bootstrap, BootstrapLength);
