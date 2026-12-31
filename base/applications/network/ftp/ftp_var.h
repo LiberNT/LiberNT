@@ -33,6 +33,7 @@
 
 
 #define MAXPATHLEN 255
+#define LINELENGTH 2000
 #define TYPE_A 'A'
 #define TYPE_I 'I'
 #define TYPE_E 'E'
@@ -122,12 +123,12 @@ extern int	bytesize;		/* local byte size in binary */
 
 extern jmp_buf	toplevel;		/* non-local goto stuff for cmd scanner */
 
-extern char	line[200];		/* input line buffer */
+extern char	line[LINELENGTH + 2];		/* input line buffer */
 extern char	*stringbase;		/* current scan point in line buffer */
-extern char	argbuf[200];		/* argument storage buffer */
+extern char	argbuf[LINELENGTH + 2];		/* argument storage buffer */
 extern char	*argbase;		/* current storage point in arg buffer */
 extern int	margc;			/* count of arguments on input line */
-extern const char	*margv[20];	/* args parsed from input line */
+extern const char	*margv[LINELENGTH / 2 + 3];	/* args parsed from input line */
 extern int	cpend;			/* flag: if != 0, then pending server reply */
 extern int	mflag;			/* flag: if != 0, then active multi command */
 

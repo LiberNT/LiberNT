@@ -94,12 +94,12 @@ int	bytesize;		/* local byte size in binary */
 
 jmp_buf	toplevel;		/* non-local goto stuff for cmd scanner */
 
-char	line[200];		/* input line buffer */
+char	line[LINELENGTH + 2];		/* input line buffer */
 char	*stringbase;		/* current scan point in line buffer */
-char	argbuf[200];		/* argument storage buffer */
+char	argbuf[LINELENGTH + 2];		/* argument storage buffer */
 char	*argbase;		/* current storage point in arg buffer */
 int	margc;			/* count of arguments on input line */
-const char	*margv[20];	/* args parsed from input line */
+const char	*margv[LINELENGTH / 2 + 3];	/* args parsed from input line */
 int	cpend;			/* flag: if != 0, then pending server reply */
 int	mflag;			/* flag: if != 0, then active multi command */
 
@@ -305,7 +305,8 @@ tail(char *filename)
 	return (filename);
 }
 */
-FTP_INPUT_STATUS ftp_gets(char *buffer, int size)
+
+static FTP_INPUT_STATUS readline(char *buffer, int size)
 {
 	size_t len;
 	int ch;
@@ -332,10 +333,22 @@ FTP_INPUT_STATUS ftp_gets(char *buffer, int size)
 	if (ch == EOF)
 		return feof(stdin) ? FTP_INPUT_LINE : FTP_INPUT_ERROR;
 
-	while ((ch = getchar()) != EOF && ch != '\n')
-		;
-	buffer[0] = '\0';
+	ungetc(ch, stdin);
 	return FTP_INPUT_TRUNCATED;
+}
+
+FTP_INPUT_STATUS ftp_gets(char *buffer, int size)
+{
+	FTP_INPUT_STATUS status;
+	int ch;
+
+	status = readline(buffer, size);
+	if (status == FTP_INPUT_TRUNCATED) {
+		while ((ch = getchar()) != EOF && ch != '\n')
+			;
+		buffer[0] = '\0';
+	}
+	return status;
 }
 
 /*
@@ -354,7 +367,7 @@ void cmdscanner(int top)
 			printf("ftp> ");
 			(void) fflush(stdout);
 		}
-		status = ftp_gets(line, sizeof(line));
+		status = readline(line, LINELENGTH);
 		if (status == FTP_INPUT_EOF || status == FTP_INPUT_ERROR) {
 			if (feof(stdin) || ferror(stdin))
 				quit(0, NULL);

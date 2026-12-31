@@ -29,14 +29,14 @@ void domacro(int argc, const char *argv[])
 	const char *cp1;
     char *cp2;
 	int count = 2, loopflg = 0;
-	char line2[200];
+	char line2[sizeof(line)];
 	struct cmd *c;
 
 	if (argc < 2) {
 		(void) strcat(line, " ");
 		printf("(macro name) ");
 		(void) fflush(stdout);
-		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
+		(void) ftp_gets(&line[strlen(line)], LINELENGTH - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -67,7 +67,7 @@ TOP:
 		}
 		cp2 = line;
 		while (*cp1 != '\0') {
-		      if (cp2 >= line + sizeof(line) - 2) {
+		      if (cp2 >= line + LINELENGTH - 2) {
 			 printf("'%s' macro has a line that is too long.\n", macros[i].mac_name);
 			 (void) fflush(stdout);
 			 (void) strcpy(line, line2);
@@ -86,7 +86,7 @@ TOP:
 					  j = 10*j +  *cp1 - '0';
 				    }
 				    cp1--;
-				    if (argc - 2 >= j && strlen(argv[j+1]) < line + sizeof(line) - 1 - cp2) {
+				    if (argc - 2 >= j && strlen(argv[j+1]) < line + LINELENGTH - 1 - cp2) {
 					(void) strcpy(cp2, argv[j+1]);
 					cp2 += strlen(argv[j+1]);
 				    }
@@ -95,7 +95,7 @@ TOP:
 				 if (*(cp1+1) == 'i') {
 					loopflg = 1;
 					cp1++;
-					if (count < argc && strlen(argv[count]) < line + sizeof(line) - 1 - cp2) {
+					if (count < argc && strlen(argv[count]) < line + LINELENGTH - 1 - cp2) {
 					   (void) strcpy(cp2, argv[count]);
 					   cp2 += strlen(argv[count]);
 					}

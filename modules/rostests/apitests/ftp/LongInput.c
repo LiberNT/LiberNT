@@ -15,7 +15,7 @@
 
 #define LONG_INPUT_CHARS (256 * 1024)
 #define FTP_TIMEOUT_MS 10000
-#define FTP_COMMAND_CONTENT_CHARS 199
+#define FTP_COMMAND_CONTENT_CHARS 1999
 #define HELP_BANNER_MIN_OUTPUT 100
 #define EXACTFIT_COMMAND "quote exactfit"
 #define FINAL_COMMAND "quote finalshort"
@@ -61,51 +61,31 @@ static PSTR BuildLongInput(BOOL PromptPath, PSIZE_T InputLength)
     return Input;
 }
 
-/*
- * A line whose truncated prefix is still a complete command must not run at
- * all: "help" followed by enough spaces to overflow the 200-byte line buffer
- * would otherwise execute as the bare help command. The fixed client drains
- * and discards the whole overlong line, so the help banner must be absent.
- */
-static void CheckTruncatedCommandNotExecuted(void)
+/* A line holds 1999 characters. The rest is the next command. */
+static void CheckLineLimit(CHAR Fill, UINT Count, PCSTR Tail, BOOL PrintsHelp)
 {
     FTP_CHILD_RESULT Result;
-    SIZE_T InputLength = 0;
-    PSTR Input;
-    SIZE_T Pos = 0;
-    SIZE_T Fill;
+    SIZE_T TailLength = strlen(Tail);
+    PSTR Input = malloc(Count + TailLength);
     BOOL Started;
 
-    Input = malloc(512);
-    ok(Input != NULL, "failed to allocate truncation test input\n");
+    ok(Input != NULL, "failed to allocate line limit test input\n");
     if (!Input)
         return;
 
-    memcpy(Input, "help ", 5);
-    Pos = 5;
-    for (Fill = 0; Fill < 300; Fill++)
-        Input[Pos++] = ' ';
-    memcpy(Input + Pos, "\nquit\n", 6);
-    Pos += 6;
-    InputLength = Pos;
-
-    Started = RunFtpChild(Input, InputLength, NULL, FTP_TIMEOUT_MS, &Result);
+    memset(Input, Fill, Count);
+    memcpy(Input + Count, Tail, TailLength);
+    Started = RunFtpChild(Input, Count + TailLength, NULL, FTP_TIMEOUT_MS, &Result);
     free(Input);
-    ok(Started, "truncation: failed to start ftp.exe\n");
+    ok(Started, "%u of '%c': failed to start ftp.exe\n", Count, Fill);
     if (!Started)
         return;
 
-    ok(!Result.TimedOut, "truncation: ftp.exe timed out\n");
-    ok(Result.ExitCode == 0,
-       "truncation: exit code 0x%lx, output length %lu\n",
-       Result.ExitCode, Result.OutputLength);
-    ok(Result.OutputLength > 0, "truncation: no output captured\n");
-    if (Result.OutputLength > 0)
-    {
-        ok(Result.OutputLength < HELP_BANNER_MIN_OUTPUT,
-           "truncation: the truncated help command produced output length %lu, starts %.60s\n",
-           Result.OutputLength, Result.Output);
-    }
+    ok(!Result.TimedOut, "%u of '%c': ftp.exe timed out\n", Count, Fill);
+    ok(Result.ExitCode == 0, "%u of '%c': exit code 0x%lx\n", Count, Fill, Result.ExitCode);
+    ok((Result.OutputLength >= HELP_BANNER_MIN_OUTPUT) == PrintsHelp,
+       "%u of '%c': output length %lu, expected %s help\n", Count, Fill, Result.OutputLength,
+       PrintsHelp ? "the" : "no");
 }
 
 /* Positive control: a short help line must print the same banner. */
@@ -170,7 +150,7 @@ static BOOL RunRecordedScenario(SOCKET Listen, PCSTR Input, SIZE_T InputLength,
 
 static PSTR BuildExactFitQuoteInput(USHORT Port, PSIZE_T InputLength)
 {
-    PSTR Input = malloc(512);
+    PSTR Input = malloc(FTP_COMMAND_CONTENT_CHARS + 64);
     SIZE_T Pos;
     SIZE_T CommandLength = sizeof(EXACTFIT_COMMAND) - 1;
 
@@ -287,7 +267,13 @@ static void CheckInputBoundaryLines(void)
 
 START_TEST(LongInput)
 {
-    CheckTruncatedCommandNotExecuted();
+    CheckLineLimit(' ', 300, "help\nquit\n", TRUE);
+    CheckLineLimit(' ', 1995, "help\nquit\n", TRUE);
+    CheckLineLimit(' ', 1998, "help\nquit\n", FALSE);
+    CheckLineLimit('x', 1995, "help\nquit\n", FALSE);
+    CheckLineLimit('x', 1998, "help\nquit\n", FALSE);
+    CheckLineLimit('x', 1999, "help\nquit\n", TRUE);
+    CheckLineLimit('x', 1999, "\nhelp\nquit\n", TRUE);
     CheckShortHelpStillExecutes();
     CheckInputBoundaryLines();
 
