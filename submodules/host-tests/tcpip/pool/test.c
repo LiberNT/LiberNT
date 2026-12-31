@@ -5,6 +5,9 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+/* On x86 this includes the mm_malloc.h of the compiler, which calls malloc and free */
+#include <intrin.h>
+
 #define malloc NetAllocate
 #define free NetFree
 #define realloc NetResize

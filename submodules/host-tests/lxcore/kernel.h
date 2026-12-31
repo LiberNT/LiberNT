@@ -172,7 +172,7 @@ PHYSICAL_ADDRESS NTAPI MmGetPhysicalAddress(PVOID Address) { return (PHYSICAL_AD
 
 static NTSTATUS Allocate(PVOID *Base, PSIZE_T Size, ULONG Type, ULONG Protect, PVOID Lowest, PVOID Highest)
 {
-    ULONG64 Start = (ULONG_PTR)*Base, Length = *Size;
+    uint64_t Start = (ULONG_PTR)*Base, Length = *Size;
     NTSTATUS Status = LxWorldAllocate(CurrentSpace, &Start, &Length, Type, Protect, (ULONG_PTR)Lowest, (ULONG_PTR)Highest);
 
     *Base = (PVOID)(ULONG_PTR)Start;
@@ -200,7 +200,7 @@ NTSTATUS NTAPI ZwAllocateVirtualMemoryEx(HANDLE Process, PVOID *Base, PSIZE_T Si
 
 NTSTATUS NTAPI ZwFreeVirtualMemory(HANDLE Process, PVOID *Base, PSIZE_T Size, ULONG Type)
 {
-    ULONG64 Start = (ULONG_PTR)*Base, Length = *Size;
+    uint64_t Start = (ULONG_PTR)*Base, Length = *Size;
     NTSTATUS Status = LxWorldFree(CurrentSpace, &Start, &Length, Type);
 
     *Base = (PVOID)(ULONG_PTR)Start;
@@ -210,7 +210,7 @@ NTSTATUS NTAPI ZwFreeVirtualMemory(HANDLE Process, PVOID *Base, PSIZE_T Size, UL
 
 NTSTATUS NTAPI ZwProtectVirtualMemory(HANDLE Process, PVOID *Base, PSIZE_T Size, ULONG Protect, PULONG OldProtect)
 {
-    ULONG64 Start = (ULONG_PTR)*Base, Length = *Size;
+    uint64_t Start = (ULONG_PTR)*Base, Length = *Size;
     uint32_t Old = 0;
     NTSTATUS Status = LxWorldProtect(CurrentSpace, &Start, &Length, Protect, &Old);
 
@@ -350,8 +350,8 @@ NTSTATUS NTAPI ZwMapViewOfSection(HANDLE Handle, HANDLE Process, PVOID *Base, UL
                                   ULONG Protect)
 {
     PHOST_OBJECT Object = HandleObject(Handle, HostSectionObject);
-    ULONG64 First = Offset ? (ULONG64)Offset->QuadPart : 0, Size = *ViewSize, Limit, Delta = First & (PAGE_SIZE - 1);
-    ULONG64 Start = (ULONG_PTR)PAGE_ALIGN(*Base);
+    uint64_t First = Offset ? (ULONG64)Offset->QuadPart : 0, Size = *ViewSize, Limit, Delta = First & (PAGE_SIZE - 1);
+    uint64_t Start = (ULONG_PTR)PAGE_ALIGN(*Base);
     NTSTATUS Status;
 
     if (!Object)
