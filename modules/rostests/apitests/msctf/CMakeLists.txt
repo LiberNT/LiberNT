@@ -14,6 +14,7 @@ list(APPEND SOURCE
     layouttip.cpp
     liberpy.cpp
     liberpy_mode.cpp
+    liberpy_reg.cpp
     mtaproxy.cpp
     notify.cpp
     owner.cpp
