@@ -10,6 +10,7 @@
 #include <diskio.h>
 
 #define EXFAT_CACHE_BLOCK_SIZE 4096
+#define EXFAT_USB_BLOCK_SIZE   65536
 #define EXFAT_CACHE_WAYS       4
 #define EXFAT_CACHE_SETS       31
 #define EXFAT_CACHE_BLOCKS     (EXFAT_CACHE_WAYS * EXFAT_CACHE_SETS)
@@ -34,6 +35,8 @@ typedef struct _EXFAT_VOLUME
     LBA_t CacheTags[EXFAT_CACHE_BLOCKS];
     BYTE CacheNextWay[EXFAT_CACHE_SETS];
     ULONG CacheBlockSectors;
+    ULONG CacheBlockSize;
+    ULONG CacheSets;
     FATFS FileSystem;
 } EXFAT_VOLUME, *PEXFAT_VOLUME;
 
@@ -48,7 +51,8 @@ ExFatUnmount(VOID)
         return;
 
     f_mount(NULL, "0:", 0);
-    FwFree(ExFatVolume->CacheBuffer);
+    if (ExFatVolume->CacheBuffer)
+        FwFree(ExFatVolume->CacheBuffer);
     FwFree(ExFatVolume);
     ExFatVolume = NULL;
 }
@@ -61,6 +65,7 @@ ExFatMount(
     PEXFAT_VOLUME Volume;
     BYTE SectorShift;
     ULONG BytesPerSector;
+    BOOLEAN Xhci;
     ULONG i;
 
     ExFatUnmount();
@@ -96,10 +101,12 @@ ExFatMount(
 
     RtlZeroMemory(Volume, sizeof(*Volume));
     Volume->Device = *Device;
-    Volume->BytesPerSector = 1UL << SectorShift;
+    Volume->BytesPerSector = (ULONG)(1UL << SectorShift);
     Volume->SectorCount = Device->Length / Volume->BytesPerSector;
-    Volume->CacheBlockSectors = EXFAT_CACHE_BLOCK_SIZE / Volume->BytesPerSector;
-    Volume->CacheBuffer = FwAllocate(EXFAT_CACHE_BLOCKS * EXFAT_CACHE_BLOCK_SIZE);
+    Volume->CacheBlockSize = FwIsUsbDisk(Device, &Xhci) ? EXFAT_USB_BLOCK_SIZE : EXFAT_CACHE_BLOCK_SIZE;
+    Volume->CacheBlockSectors = Volume->CacheBlockSize / Volume->BytesPerSector;
+    Volume->CacheSets = EXFAT_CACHE_SETS * EXFAT_CACHE_BLOCK_SIZE / Volume->CacheBlockSize;
+    Volume->CacheBuffer = FwAllocate(Volume->CacheSets * EXFAT_CACHE_WAYS * Volume->CacheBlockSize);
 
     for (i = 0; i < EXFAT_CACHE_BLOCKS; i++)
         Volume->CacheTags[i] = EXFAT_CACHE_EMPTY;
@@ -198,14 +205,16 @@ disk_read(
         return RES_PARERR;
     }
 
-    if (Count == 1 && Volume->CacheBuffer && Volume->CacheBlockSectors)
+    if (Volume->CacheBuffer && Volume->CacheBlockSectors &&
+        (Count == 1 || (Volume->CacheBlockSize == EXFAT_USB_BLOCK_SIZE && Count < Volume->CacheBlockSectors)))
     {
         Block = Sector / Volume->CacheBlockSectors;
         Base = Block * Volume->CacheBlockSectors;
 
-        if (Volume->SectorCount - Base >= Volume->CacheBlockSectors)
+        if (Volume->SectorCount - Base >= Volume->CacheBlockSectors &&
+            Count <= Volume->CacheBlockSectors - (Sector - Base))
         {
-            Set = (ULONG)(Block % EXFAT_CACHE_SETS);
+            Set = (ULONG)(Block % Volume->CacheSets);
             Slot = Set * EXFAT_CACHE_WAYS;
             for (Way = 0; Way < EXFAT_CACHE_WAYS; Way++)
             {
@@ -220,28 +229,29 @@ disk_read(
             }
 
             Slot += Way;
-            CacheBlock = Volume->CacheBuffer + (SIZE_T)Slot * EXFAT_CACHE_BLOCK_SIZE;
+            CacheBlock = Volume->CacheBuffer + (SIZE_T)Slot * Volume->CacheBlockSize;
 
             if (Volume->CacheTags[Slot] != Block)
             {
                 Volume->CacheTags[Slot] = EXFAT_CACHE_EMPTY;
                 if (!DkRead(&Volume->Device,
                             (ULONGLONG)Base * Volume->BytesPerSector,
-                            EXFAT_CACHE_BLOCK_SIZE,
+                            Volume->CacheBlockSize,
                             CacheBlock))
                 {
-                    return RES_ERROR;
+                    goto DirectRead;
                 }
                 Volume->CacheTags[Slot] = Block;
             }
 
             RtlCopyMemory(Buffer,
                           CacheBlock + (ULONG)(Sector - Base) * Volume->BytesPerSector,
-                          Volume->BytesPerSector);
+                          Count * Volume->BytesPerSector);
             return RES_OK;
         }
     }
 
+DirectRead:
     return DkRead(&Volume->Device,
                   (ULONGLONG)Sector * Volume->BytesPerSector,
                   Count * Volume->BytesPerSector,
