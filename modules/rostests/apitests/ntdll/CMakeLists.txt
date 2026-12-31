@@ -95,6 +95,7 @@ list(APPEND SOURCE
     LdrBoundImports.c
     LdrEnumResources.c
     LdrFindResource_U.c
+    LdrResources.c
     LdrForwarderPath.c
     LdrInitOrder.c
     LdrGetProcedureAddress.c
@@ -352,6 +353,11 @@ list(APPEND SOURCE
     RtlIpv6StringToAddressEx.c
     RtlNetworkAddress.c
     RtlRunOnce.c
+    RtlRandom.c
+    RtlResource.c
+    RtlStatusErrors.c
+    RtlChecksum.c
+    RtlCompression.c
     RtlSecurityObjects.c
     RtlSystemVolumeFolder.c
     RtlRXact.c

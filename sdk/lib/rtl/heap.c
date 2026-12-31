@@ -79,7 +79,7 @@ ULONG
 RtlpHeapRandom(VOID)
 {
     if (RtlpHeapSeed == 0)
-        RtlpHeapSeed = (SharedUserData->Cookie ^ SharedUserData->SystemTime.LowPart) & MAXLONG;
+        RtlpHeapSeed = RtlpGetRandomSeed();
     return RtlUniform(&RtlpHeapSeed);
 }
 

@@ -182,6 +182,10 @@ RtlpGetMode(VOID);
 
 ULONG
 NTAPI
+RtlpGetRandomSeed(VOID);
+
+ULONG
+NTAPI
 RtlpTraceTableOffset(VOID);
 
 ULONG
@@ -509,6 +513,46 @@ NTAPI
 RtlpSecurityValidateOwner(
     _In_opt_ HANDLE Token,
     _In_ PSID Owner);
+
+/* imageresource.c */
+#define RTLP_MAX_RESOURCE_LANGUAGES 20
+
+ULONG
+RtlpAddResourceLanguage(
+    _Inout_updates_(RTLP_MAX_RESOURCE_LANGUAGES) PUSHORT Languages,
+    _In_ ULONG Count,
+    _In_ USHORT Language);
+
+NTSTATUS
+LdrpFindModuleResourceEntry(
+    _In_ PVOID BaseAddress,
+    _In_ PLDR_RESOURCE_INFO Info,
+    _In_ ULONG Level,
+    _Out_ PVOID *Resource,
+    _In_ BOOLEAN WantDirectory,
+    _Out_opt_ PULONG Language);
+
+/* Provided by the environment */
+ULONG
+RtlpAddDefaultResourceLanguages(
+    _Inout_updates_(RTLP_MAX_RESOURCE_LANGUAGES) PUSHORT Languages,
+    _In_ ULONG Count,
+    _In_ USHORT Language);
+
+NTSTATUS
+RtlpFindResourceEntry(
+    _In_ PVOID BaseAddress,
+    _In_ PLDR_RESOURCE_INFO Info,
+    _In_ ULONG Level,
+    _Out_ PVOID *Resource,
+    _In_ BOOLEAN WantDirectory,
+    _Out_opt_ PULONG Language);
+
+PVOID
+NTAPI
+RtlpGetResourceModuleForEntry(
+    _In_ PVOID BaseAddress,
+    _In_ PVOID Entry);
 
 /* ReactOS only */
 VOID

@@ -5156,6 +5156,13 @@ RtlRandom(
 NTSYSAPI
 ULONG
 NTAPI
+RtlRandomEx(
+    _Inout_ PULONG Seed
+);
+
+NTSYSAPI
+ULONG
+NTAPI
 RtlComputeCrc32(
     _In_ ULONG InitialCrc,
     _In_ const UCHAR *Buffer,
