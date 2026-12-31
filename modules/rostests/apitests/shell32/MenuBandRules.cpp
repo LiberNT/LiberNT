@@ -308,6 +308,7 @@ static void TestTellOwner()
         CComPtr<IDockingWindow> Docking;
         CComPtr<IShellMenu> Menu;
         HWND Bar;
+        LONG Count;
         HRESULT hr;
 
         Owner.Data = &Site;
@@ -326,14 +327,16 @@ static void TestTellOwner()
         ok(Owner.Calls[SMC_INITMENU] == 1, "%lx: %u calls when the menu opens\n", Answers[i], Owner.Calls[SMC_INITMENU]);
         ok(!Owner.Calls[SMC_EXITMENU], "%lx: %u calls for the end when the menu opens\n", Answers[i], Owner.Calls[SMC_EXITMENU]);
         Bar = FindBar(Site.Window, FALSE);
-        ok(SendMessageW(Bar, TB_BUTTONCOUNT, 0, 0) == 3, "%lx: %Id entries\n", Answers[i], SendMessageW(Bar, TB_BUTTONCOUNT, 0, 0));
+        Count = (LONG)SendMessageW(Bar, TB_BUTTONCOUNT, 0, 0);
+        ok(Count == 3, "%lx: %ld entries\n", Answers[i], Count);
         ok((GetWindowLongW(Bar, GWL_STYLE) & WS_VISIBLE) != 0, "%lx: the entries are hidden\n", Answers[i]);
         ok(Owner.Calls[SMC_GETINFO] == 3, "%lx: %u questions about entries\n", Answers[i], Owner.Calls[SMC_GETINFO]);
 
         hr = Menu->InvalidateItem(NULL, SMINV_REFRESH);
         ok(hr == S_FALSE && Owner.Calls[SMC_REFRESH] == 1, "%lx: InvalidateItem gave %#lx, %u calls\n", Answers[i], hr, Owner.Calls[SMC_REFRESH]);
         ok(Owner.Calls[SMC_GETINFO] == 6, "%lx: %u questions about entries\n", Answers[i], Owner.Calls[SMC_GETINFO]);
-        ok(SendMessageW(Bar, TB_BUTTONCOUNT, 0, 0) == 3, "%lx: %Id entries\n", Answers[i], SendMessageW(Bar, TB_BUTTONCOUNT, 0, 0));
+        Count = (LONG)SendMessageW(Bar, TB_BUTTONCOUNT, 0, 0);
+        ok(Count == 3, "%lx: %ld entries\n", Answers[i], Count);
 
         Docking->ShowDW(TRUE);
         ok(Owner.Calls[SMC_INITMENU] == 1, "%lx: %u calls when the menu is open\n", Answers[i], Owner.Calls[SMC_INITMENU]);
