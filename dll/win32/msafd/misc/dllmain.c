@@ -1354,6 +1354,41 @@ WSPListen(SOCKET Handle,
 }
 
 
+static
+VOID
+MsafdFdSet(
+    _Inout_ fd_set *Set,
+    _In_ SOCKET Handle,
+    _In_ ULONG Capacity)
+{
+    ULONG i;
+
+    for (i = 0; i < Set->fd_count; i++)
+    {
+        if (Set->fd_array[i] == Handle)
+            return;
+    }
+    if (Set->fd_count < Capacity)
+        Set->fd_array[Set->fd_count++] = Handle;
+}
+
+static
+VOID
+MsafdAddPollHandle(
+    _Inout_ PAFD_POLL_INFO PollInfo,
+    _Inout_ PULONG Count,
+    _In_ SOCKET Handle)
+{
+    ULONG i;
+
+    for (i = 0; i < *Count; i++)
+    {
+        if (PollInfo->Handles[i].Handle == Handle)
+            return;
+    }
+    PollInfo->Handles[(*Count)++].Handle = Handle;
+}
+
 int
 WSPAPI
 WSPSelect(IN int nfds,
@@ -1375,42 +1410,44 @@ WSPSelect(IN int nfds,
     PSOCKET_INFORMATION Socket;
     SOCKET              Handle;
     ULONG               Events;
-    fd_set              selectfds;
+    ULONG               MaxCount;
+    ULONG               ReadCap, WriteCap, ExceptCap;
 
-    /* Find out how many sockets we have, and how large the buffer needs
-     * to be */
-    FD_ZERO(&selectfds);
-    if (readfds != NULL)
+    MaxCount = (readfds ? readfds->fd_count : 0) +
+               (writefds ? writefds->fd_count : 0) +
+               (exceptfds ? exceptfds->fd_count : 0);
+    if (MaxCount == 0)
     {
-        for (i = 0; i < readfds->fd_count; i++)
-        {
-            FD_SET(readfds->fd_array[i], &selectfds);
-        }
-    }
-    if (writefds != NULL)
-    {
-        for (i = 0; i < writefds->fd_count; i++)
-        {
-            FD_SET(writefds->fd_array[i], &selectfds);
-        }
-    }
-    if (exceptfds != NULL)
-    {
-        for (i = 0; i < exceptfds->fd_count; i++)
-        {
-            FD_SET(exceptfds->fd_array[i], &selectfds);
-        }
-    }
-
-    HandleCount = selectfds.fd_count;
-
-    if ( HandleCount == 0 )
-    {
-        WARN("No handles! Returning SOCKET_ERROR\n", HandleCount);
+        WARN("No handles! Returning SOCKET_ERROR\n");
         if (lpErrno) *lpErrno = WSAEINVAL;
         return SOCKET_ERROR;
     }
 
+    PollBufferSize = sizeof(*PollInfo) + ((MaxCount - 1) * sizeof(AFD_HANDLE));
+    PollBuffer = HeapAlloc(GlobalHeap, HEAP_ZERO_MEMORY, PollBufferSize);
+    if (!PollBuffer)
+    {
+        if (lpErrno) *lpErrno = WSAENOBUFS;
+        return SOCKET_ERROR;
+    }
+    PollInfo = (PAFD_POLL_INFO)PollBuffer;
+
+    HandleCount = 0;
+    if (readfds != NULL)
+    {
+        for (i = 0; i < readfds->fd_count; i++)
+            MsafdAddPollHandle(PollInfo, &HandleCount, readfds->fd_array[i]);
+    }
+    if (writefds != NULL)
+    {
+        for (i = 0; i < writefds->fd_count; i++)
+            MsafdAddPollHandle(PollInfo, &HandleCount, writefds->fd_array[i]);
+    }
+    if (exceptfds != NULL)
+    {
+        for (i = 0; i < exceptfds->fd_count; i++)
+            MsafdAddPollHandle(PollInfo, &HandleCount, exceptfds->fd_array[i]);
+    }
     PollBufferSize = sizeof(*PollInfo) + ((HandleCount - 1) * sizeof(AFD_HANDLE));
 
     TRACE("HandleCount: %u BufferSize: %u\n", HandleCount, PollBufferSize);
@@ -1432,6 +1469,7 @@ WSPSelect(IN int nfds,
         if (Timeout.QuadPart > 0)
         {
             if (lpErrno) *lpErrno = WSAEINVAL;
+            HeapFree(GlobalHeap, 0, PollBuffer);
             return SOCKET_ERROR;
         }
         TRACE("Timeout: Orig %d.%06d kernel %d\n",
@@ -1451,32 +1489,13 @@ WSPSelect(IN int nfds,
             *lpErrno = WSAEFAULT;
 
         ERR("NtCreateEvent failed, 0x%08x\n", Status);
+        HeapFree(GlobalHeap, 0, PollBuffer);
         return SOCKET_ERROR;
     }
-
-    /* Allocate */
-    PollBuffer = HeapAlloc(GlobalHeap, 0, PollBufferSize);
-
-    if (!PollBuffer)
-    {
-        if (lpErrno)
-            *lpErrno = WSAEFAULT;
-        NtClose(SockEvent);
-        return SOCKET_ERROR;
-    }
-
-    PollInfo = (PAFD_POLL_INFO)PollBuffer;
-
-    RtlZeroMemory( PollInfo, PollBufferSize );
 
     /* Number of handles for AFD to Check */
     PollInfo->Exclusive = FALSE;
     PollInfo->Timeout = Timeout;
-
-    for (i = 0; i < selectfds.fd_count; i++)
-    {
-        PollInfo->Handles[i].Handle = selectfds.fd_array[i];
-    }
     if (readfds != NULL) {
         for (i = 0; i < readfds->fd_count; i++)
         {
@@ -1600,6 +1619,10 @@ WSPSelect(IN int nfds,
         Status = IOSB.Status;
     }
 
+    ReadCap = readfds ? readfds->fd_count : 0;
+    WriteCap = writefds ? writefds->fd_count : 0;
+    ExceptCap = exceptfds ? exceptfds->fd_count : 0;
+
     /* Clear the Structures */
     if( readfds )
         FD_ZERO(readfds);
@@ -1624,7 +1647,7 @@ WSPSelect(IN int nfds,
             if (Events & AFD_EVENT_CLOSE)
             {
                 if (readfds)
-                    FD_SET(Handle, readfds);
+                    MsafdFdSet(readfds, Handle, ReadCap);
                 continue;
             }
             TRACE("Invalid socket handle found %d\n", Handle);
@@ -1650,30 +1673,30 @@ WSPSelect(IN int nfds,
                     if ((Events & x) == AFD_EVENT_ABORT)
                         Socket->SharedData->SocketLastError = WSAECONNABORTED;
                     if( readfds )
-                        FD_SET(Handle, readfds);
+                        MsafdFdSet(readfds, Handle, ReadCap);
                     break;
                 case AFD_EVENT_SEND:
                     TRACE("Event %x on handle %x\n",
                         Events,
                         Handle);
                     if (writefds)
-                        FD_SET(Handle, writefds);
+                        MsafdFdSet(writefds, Handle, WriteCap);
                     break;
                 case AFD_EVENT_CONNECT:
                     TRACE("Event %x on handle %x\n",
                         Events,
                         Handle);
                     if( writefds && Socket->SharedData->NonBlocking != 0 )
-                        FD_SET(Handle, writefds);
+                        MsafdFdSet(writefds, Handle, WriteCap);
                     break;
                 case AFD_EVENT_OOB_RECEIVE:
                     TRACE("Event %x on handle %x\n",
                         Events,
                         Handle);
                     if( readfds && Socket->SharedData->OobInline != 0 )
-                        FD_SET(Handle, readfds);
+                        MsafdFdSet(readfds, Handle, ReadCap);
                     if( exceptfds && Socket->SharedData->OobInline == 0 )
-                        FD_SET(Handle, exceptfds);
+                        MsafdFdSet(exceptfds, Handle, ExceptCap);
                     break;
                 case AFD_EVENT_CONNECT_FAIL:
                     TRACE("Event %x on handle %x\n",
@@ -1685,7 +1708,7 @@ WSPSelect(IN int nfds,
                             TranslateNtStatusError(PollInfo->Handles[i].Status);
                     }
                     if( exceptfds )
-                        FD_SET(Handle, exceptfds);
+                        MsafdFdSet(exceptfds, Handle, ExceptCap);
                     break;
             }
         }
