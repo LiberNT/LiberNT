@@ -6,6 +6,7 @@
  */
 
 #include "lntwebp.h"
+#include "pagelayout.h"
 #include "pagescripts.h"
 #include "pagestyle.h"
 #include "fieldbox.h"
@@ -112,6 +113,8 @@ BuildDocument(const std::shared_ptr<Resources> &Cache, const std::string &Html, 
         Result->Document = litehtml::document::createFromString(litehtml::estring(Html, litehtml::encoding::utf_8),
                                                                  Result->Owner.get(),
                                                                  std::string(litehtml::master_css) + LNTWEB_PAGE_CSS);
+        if (Result->Document)
+            LayOut(*Result->Document, Width);
     }
     catch (...)
     {
@@ -282,8 +285,7 @@ MeasureDocument(LoadResult &Result, int Width, int Height, LayoutSnapshot &Snaps
         }
         ReleaseSRWLockShared(&Snapshot.Lock);
         Result.Owner->SetViewport(std::max(Width, 1), std::max(Height, 1));
-        Result.Document->media_changed();
-        Result.Document->render((litehtml::pixel_t)std::max(Width, 1));
+        LayOut(*Result.Document, std::max(Width, 1));
         Places.Restore(Result.Document);
         RecordLayout(Snapshot, Result.Document, Result.Html, Places);
     }
@@ -860,8 +862,7 @@ Layout(View *Self)
         return;
     SIZE Size = PageSize(Self);
     Self->Owner->SetViewport(Size.cx, Size.cy);
-    Self->Document->media_changed();
-    Self->Document->render((litehtml::pixel_t)(int)Size.cx);
+    LayOut(*Self->Document, Size.cx);
     Self->Document->allow_selection(false);
     Self->Places.Restore(Self->Document);
     PlaceLayout(Self);

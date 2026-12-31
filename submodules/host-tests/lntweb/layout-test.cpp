@@ -6,6 +6,7 @@
  */
 
 #include <litehtml.h>
+#include "pagelayout.h"
 #include "pagestyle.h"
 #include "scrollboxes.h"
 
@@ -889,6 +890,32 @@ TestSharedSheets(void)
 #undef SHEET
 }
 
+/* A page that is laid out keeps its layout until its size, a media query or a style changes */
+static void
+TestLaidOutOnce(void)
+{
+    SheetStore Store;
+    StoreContainer Container(Store, 1000);
+    litehtml::document::ptr Document = Load(Container,
+        "<!DOCTYPE html><style>body{margin:0}#a{height:10px}#a:hover{height:30px}#b{height:20px}"
+        "@media (max-width:500px){#b{height:40px}}</style><div id=a></div><div id=b></div>");
+
+    lntweb::LayOut(*Document, 800);
+    uint64_t Generation = Document->layout_generation();
+    lntweb::LayOut(*Document, 800);
+    CHECK(Document->layout_generation() == Generation);
+    EXPECT("#b", 0, 10, 800, 20);
+    lntweb::LayOut(*Document, 600);
+    CHECK(Document->layout_generation() != Generation);
+    EXPECT("#b", 0, 10, 600, 20);
+    Document->on_mouse_over(5, 5, 5, 5, [](const litehtml::position &) {});
+    lntweb::LayOut(*Document, 600);
+    EXPECT("#b", 0, 30, 600, 20);
+    Container.Width = 400;
+    lntweb::LayOut(*Document, 600);
+    EXPECT("#b", 0, 30, 600, 40);
+}
+
 /* Edge 159 on Windows 11 is as wide for both */
 static void
 TestGeneratedOnce(void)
@@ -1100,6 +1127,7 @@ main(int argc, char **argv)
     TestStyleMedia();
     TestSharedSheets();
     TestGeneratedOnce();
+    TestLaidOutOnce();
     TestMatchesOnce();
     TestSameStyles();
     printf("lntweb.layout: %d failures\n", Failures);
