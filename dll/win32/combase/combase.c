@@ -33,6 +33,9 @@
 #include "dcom.h"
 #include "combase_private.h"
 
+#ifdef __LIBERNT__
+#include <assert.h>
+#endif
 #include "wine/debug.h"
 #include "wine/exception.h"
 
@@ -132,10 +135,17 @@ struct registered_class
 #ifdef __LIBERNT__
     BOOL suspended;
     BOOL used;
+    BOOL pending;
+    BOOL published;
+    IStream *local_server_stream;
 #endif
 };
 
 static struct list registered_classes = LIST_INIT(registered_classes);
+#ifdef __LIBERNT__
+static BOOL any_class_registered;
+static BOOL server_process_stopped;
+#endif
 
 static CRITICAL_SECTION registered_classes_cs;
 static CRITICAL_SECTION_DEBUG registered_classes_cs_debug =
@@ -183,8 +193,9 @@ IUnknown * com_get_registered_class_object(const struct apartment *apt, REFCLSID
                 !(cur->flags & (REGCLS_MULTIPLEUSE | REGCLS_MULTI_SEPARATE)))
             {
                 cur->used = TRUE;
-                revoke = TRUE;
+                revoke = cur->published;
                 revoke_cookie = cur->rpcss_cookie;
+                cur->published = FALSE;
             }
 #endif
             object = cur->object;
@@ -3585,6 +3596,54 @@ HRESULT WINAPI CoGetApartmentType(APTTYPE *type, APTTYPEQUALIFIER *qualifier)
     return tlsdata->apt ? S_OK : CO_E_NOTINITIALIZED;
 }
 
+#ifdef __LIBERNT__
+static void publish_local_server(struct registered_class *entry)
+{
+    HRESULT hr;
+
+    assert(registered_classes_cs.OwningThread == ULongToHandle(GetCurrentThreadId()));
+
+    if (!entry->local_server_stream || entry->published || entry->suspended || entry->used || server_process_stopped)
+        return;
+
+    assert(!entry->pending);
+
+    hr = rpc_register_local_server(&entry->clsid, entry->local_server_stream, entry->flags, &entry->rpcss_cookie);
+    if (FAILED(hr))
+        WARN("Failed to register class %s, hr %#lx.\n", debugstr_guid(&entry->clsid), hr);
+    entry->published = SUCCEEDED(hr);
+}
+
+static void unpublish_local_server(struct registered_class *entry)
+{
+    assert(registered_classes_cs.OwningThread == ULongToHandle(GetCurrentThreadId()));
+
+    if (!entry->published)
+        return;
+
+    assert(entry->local_server_stream);
+    assert(!entry->used);
+    assert(!entry->pending);
+    rpc_revoke_local_server(entry->rpcss_cookie);
+    entry->published = FALSE;
+}
+
+static void suspend_local_servers(void)
+{
+    struct registered_class *cur;
+
+    assert(registered_classes_cs.OwningThread == ULongToHandle(GetCurrentThreadId()));
+
+    LIST_FOR_EACH_ENTRY(cur, &registered_classes, struct registered_class, entry)
+    {
+        if (!(cur->clscontext & CLSCTX_LOCAL_SERVER))
+            continue;
+        cur->suspended = TRUE;
+        unpublish_local_server(cur);
+    }
+}
+
+#endif
 /******************************************************************************
  *        CoRegisterClassObject    (combase.@)
  * BUGS
@@ -3657,6 +3716,7 @@ HRESULT WINAPI CoRegisterClassObject(REFCLSID rclsid, IUnknown *object, DWORD cl
     newclass->flags = flags;
 #ifdef __LIBERNT__
     newclass->suspended = !!(flags & REGCLS_SUSPENDED);
+    newclass->pending = newclass->suspended && (clscontext & CLSCTX_LOCAL_SERVER);
 #endif
 
     if (!(newclass->cookie = InterlockedIncrement(&next_cookie)))
@@ -3667,6 +3727,9 @@ HRESULT WINAPI CoRegisterClassObject(REFCLSID rclsid, IUnknown *object, DWORD cl
 
     EnterCriticalSection(&registered_classes_cs);
     list_add_tail(&registered_classes, &newclass->entry);
+#ifdef __LIBERNT__
+    any_class_registered = TRUE;
+#endif
     LeaveCriticalSection(&registered_classes_cs);
 
     *cookie = newclass->cookie;
@@ -3687,8 +3750,15 @@ HRESULT WINAPI CoRegisterClassObject(REFCLSID rclsid, IUnknown *object, DWORD cl
             surrogate_class_ready();
 
 #endif
+#ifdef __LIBERNT__
+        EnterCriticalSection(&registered_classes_cs);
+        newclass->local_server_stream = marshal_stream;
+        publish_local_server(newclass);
+        LeaveCriticalSection(&registered_classes_cs);
+#else
         hr = rpc_register_local_server(&newclass->clsid, marshal_stream, flags, &newclass->rpcss_cookie);
         IStream_Release(marshal_stream);
+#endif
     }
 
     apartment_release(apt);
@@ -3700,11 +3770,13 @@ static void com_revoke_class_object(struct registered_class *entry)
     list_remove(&entry->entry);
 
 #ifdef __LIBERNT__
-    if ((entry->clscontext & CLSCTX_LOCAL_SERVER) && !entry->used)
+    unpublish_local_server(entry);
+    if (entry->local_server_stream)
+        IStream_Release(entry->local_server_stream);
 #else
     if (entry->clscontext & CLSCTX_LOCAL_SERVER)
-#endif
         rpc_revoke_local_server(entry->rpcss_cookie);
+#endif
 
     IUnknown_Release(entry->object);
     free(entry);
@@ -3832,10 +3904,8 @@ ULONG WINAPI CoReleaseServerProcess(void)
 #ifdef __LIBERNT__
     if (!refs)
     {
-        struct registered_class *cur;
-
-        LIST_FOR_EACH_ENTRY(cur, &registered_classes, struct registered_class, entry)
-            cur->suspended = TRUE;
+        server_process_stopped = TRUE;
+        suspend_local_servers();
     }
 #else
     /* FIXME: suspend objects */
@@ -4006,13 +4076,10 @@ BOOL WINAPI CoIsHandlerConnected(IUnknown *object)
 HRESULT WINAPI CoSuspendClassObjects(void)
 {
 #ifdef __LIBERNT__
-    struct registered_class *cur;
-
     TRACE("\n");
 
     EnterCriticalSection(&registered_classes_cs);
-    LIST_FOR_EACH_ENTRY(cur, &registered_classes, struct registered_class, entry)
-        cur->suspended = TRUE;
+    suspend_local_servers();
     LeaveCriticalSection(&registered_classes_cs);
 #else
     FIXME("\n");
@@ -4028,18 +4095,33 @@ HRESULT WINAPI CoResumeClassObjects(void)
 {
 #ifdef __LIBERNT__
     struct registered_class *cur;
+    BOOL resumed;
 
     TRACE("\n");
 
     EnterCriticalSection(&registered_classes_cs);
+    resumed = !any_class_registered;
     LIST_FOR_EACH_ENTRY(cur, &registered_classes, struct registered_class, entry)
+    {
+        if (!(cur->clscontext & CLSCTX_LOCAL_SERVER))
+            continue;
         cur->suspended = FALSE;
+        /* Windows 11 offers a class to other processes only on the first resume after a suspended registration */
+        if (cur->pending)
+        {
+            cur->pending = FALSE;
+            publish_local_server(cur);
+            resumed = TRUE;
+        }
+    }
     LeaveCriticalSection(&registered_classes_cs);
+
+    return resumed ? S_OK : HRESULT_FROM_WIN32(RPC_X_INVALID_BOUND);
 #else
     FIXME("stub\n");
-#endif
 
     return S_OK;
+#endif
 }
 
 #ifndef __LIBERNT__
