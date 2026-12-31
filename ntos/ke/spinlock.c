@@ -25,6 +25,29 @@ KiNumberedLockQueue(
 }
 
 FORCEINLINE
+VOID
+KiRaiseSpinLockIrql(
+    _In_ KIRQL NewIrql,
+    _Out_ PKIRQL OldIrql)
+{
+    KIRQL CurrentIrql = KeGetCurrentIrql();
+
+    if (CurrentIrql != NewIrql)
+        KeRaiseIrql(NewIrql, OldIrql);
+    else
+        *OldIrql = CurrentIrql;
+}
+
+FORCEINLINE
+VOID
+KiLowerSpinLockIrql(
+    _In_ KIRQL NewIrql)
+{
+    if (NewIrql < DISPATCH_LEVEL || KeGetCurrentIrql() != NewIrql)
+        KeLowerIrql(NewIrql);
+}
+
+FORCEINLINE
 KIRQL
 KiRaiseAndAcquireSpinLock(
     _Inout_ PKSPIN_LOCK SpinLock,
@@ -32,7 +55,7 @@ KiRaiseAndAcquireSpinLock(
 {
     KIRQL OldIrql;
 
-    KeRaiseIrql(NewIrql, &OldIrql);
+    KiRaiseSpinLockIrql(NewIrql, &OldIrql);
     KxAcquireSpinLock(SpinLock);
     return OldIrql;
 }
@@ -45,7 +68,7 @@ KiRaiseAndAcquireNumberedLock(
 {
     KIRQL OldIrql;
 
-    KeRaiseIrql(NewIrql, &OldIrql);
+    KiRaiseSpinLockIrql(NewIrql, &OldIrql);
     KxAcquireQueuedSpinLock(KiNumberedLockQueue(LockNumber));
     return OldIrql;
 }
@@ -60,7 +83,7 @@ KiRaiseAndAcquireInStackLock(
     LockHandle->LockQueue.Next = NULL;
     LockHandle->LockQueue.Lock = SpinLock;
 
-    KeRaiseIrql(NewIrql, &LockHandle->OldIrql);
+    KiRaiseSpinLockIrql(NewIrql, &LockHandle->OldIrql);
     KxAcquireQueuedSpinLock(&LockHandle->LockQueue);
 }
 
@@ -87,7 +110,7 @@ KeReleaseSpinLock(
     _In_ KIRQL OldIrql)
 {
     KxReleaseSpinLock(SpinLock);
-    KeLowerIrql(OldIrql);
+    KiLowerSpinLockIrql(OldIrql);
 }
 
 KIRQL
@@ -113,7 +136,7 @@ KeReleaseQueuedSpinLock(
     _In_ KIRQL OldIrql)
 {
     KxReleaseQueuedSpinLock(KiNumberedLockQueue(LockNumber));
-    KeLowerIrql(OldIrql);
+    KiLowerSpinLockIrql(OldIrql);
 }
 
 VOID
@@ -140,7 +163,7 @@ KeReleaseInStackQueuedSpinLock(
     _In_ PKLOCK_QUEUE_HANDLE LockHandle)
 {
     KxReleaseQueuedSpinLock(&LockHandle->LockQueue);
-    KeLowerIrql(LockHandle->OldIrql);
+    KiLowerSpinLockIrql(LockHandle->OldIrql);
 }
 
 LOGICAL
@@ -151,10 +174,10 @@ KeTryToAcquireQueuedSpinLock(
 {
     KIRQL PreviousIrql;
 
-    KeRaiseIrql(DISPATCH_LEVEL, &PreviousIrql);
+    KiRaiseSpinLockIrql(DISPATCH_LEVEL, &PreviousIrql);
     if (!KxTryToAcquireQueuedSpinLock(KiNumberedLockQueue(LockNumber)))
     {
-        KeLowerIrql(PreviousIrql);
+        KiLowerSpinLockIrql(PreviousIrql);
         return FALSE;
     }
 
@@ -168,6 +191,6 @@ KeTryToAcquireQueuedSpinLockRaiseToSynch(
     _In_ KSPIN_LOCK_QUEUE_NUMBER LockNumber,
     _Out_ PKIRQL OldIrql)
 {
-    KeRaiseIrql(SYNCH_LEVEL, OldIrql);
+    KiRaiseSpinLockIrql(SYNCH_LEVEL, OldIrql);
     return KxTryToAcquireQueuedSpinLock(KiNumberedLockQueue(LockNumber));
 }
