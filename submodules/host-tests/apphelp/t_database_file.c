@@ -9,8 +9,12 @@
 #include <pseh/pseh2.h>
 #include "hostcheck.h"
 
+#ifndef REG_MULTI_SZ
 #define REG_EXPAND_SZ 2
 #define REG_MULTI_SZ 7
+#endif
+#define INFORMATION_ALLOCATED 0x10000000
+#define NO_INFORMATION ((PDB_INFORMATION)(ULONG_PTR)0x5555)
 #define FILE_HANDLE ((HANDLE)0x100)
 #define SECTION_HANDLE ((HANDLE)0x200)
 
@@ -22,6 +26,7 @@ static BYTE HeapMark;
 static LONG Allocations;
 static LONG AllocationsUntilFailure;
 static LONG NameStrings;
+static LONG Tables;
 static LONG OpenFiles;
 static LONG OpenSections;
 static LONG Views;
@@ -171,6 +176,14 @@ NTSTATUS NTAPI NtUnmapViewOfSection(HANDLE Process, PVOID Base)
 {
     --Views;
     return STATUS_SUCCESS;
+}
+
+void SdbpTableDestroy(struct SdbStringHashTable **pTable)
+{
+    HOST_CHECK(*pTable != NULL);
+    SdbFree(*pTable);
+    *pTable = NULL;
+    --Tables;
 }
 
 BOOL WINAPI SdbTagIDToTagRef(HSDB hsdb, PDB pdb, TAGID tiWhich, TAGREF *ptrWhich)
@@ -455,6 +468,57 @@ static void TestData(void)
     CheckBalance("data");
 }
 
+static void TestInformation(void)
+{
+    PDB_INFORMATION Information = NO_INFORMATION;
+
+    BuildImage(3);
+    HOST_CHECK_MSG(SdbGetDatabaseInformationByName(L"C:\\a.sdb", &Information), "no information about a file");
+    HOST_CHECK(OpenFiles == 0);
+    if (Information && Information != NO_INFORMATION)
+    {
+        HOST_CHECK(Information->dwFlags == (DB_INFO_FLAGS_VALID_GUID | INFORMATION_ALLOCATED));
+        HOST_CHECK(Information->dwMajor == 3 && Information->dwMinor == 1 && IsEqualGUID(&Information->Id, &TestGuid));
+        HOST_CHECK(Information->Description && !wcscmp(Information->Description, L"Database"));
+        SdbFreeDatabaseInformation(Information);
+    }
+    CheckBalance("information about a file");
+
+    ImageSize = 12;
+    HOST_CHECK(SdbGetDatabaseInformationByName(L"C:\\a.sdb", &Information));
+    if (Information && Information != NO_INFORMATION)
+    {
+        HOST_CHECK(Information->dwFlags == INFORMATION_ALLOCATED && !Information->Description);
+        SdbFreeDatabaseInformation(Information);
+    }
+    CheckBalance("information about an empty database");
+
+    Information = NO_INFORMATION;
+    BuildImage(3);
+    for (LONG i = 1; i <= 3; ++i)
+    {
+        AllocationsUntilFailure = i;
+        HOST_CHECK(!SdbGetDatabaseInformationByName(L"C:\\a.sdb", &Information));
+        CheckBalance("information without memory");
+    }
+    Image[8] = 'x';
+    HOST_CHECK(!SdbGetDatabaseInformationByName(L"C:\\a.sdb", &Information));
+    OpenStatus = STATUS_OBJECT_NAME_NOT_FOUND;
+    HOST_CHECK(!SdbGetDatabaseInformationByName(L"C:\\a.sdb", &Information));
+    OpenStatus = STATUS_SUCCESS;
+    HOST_CHECK_MSG(Information == NO_INFORMATION, "a failed query changed the pointer to %p", Information);
+    CheckBalance("no information");
+}
+
+static void TestForeignInformation(void)
+{
+    DB_INFORMATION Information = { 0 };
+
+    SdbFreeDatabaseInformation(NULL);
+    SdbFreeDatabaseInformation(&Information);
+    HOST_CHECK(!Information.dwFlags && !Allocations);
+}
+
 #define NO_TYPE ~0u
 
 static void TestOddValues(void)
@@ -615,6 +679,9 @@ static void TestNames(void)
     HOST_CHECK(SdbGetStandardDatabaseGUID(SDB_DATABASE_MAIN_MSI, &Guid) && Guid.Data1 == 0xd8ff6d16);
     HOST_CHECK(SdbGetStandardDatabaseGUID(SDB_DATABASE_MAIN_DRIVERS, &Guid) && Guid.Data1 == 0xf9ab2228);
     HOST_CHECK(SdbGetStandardDatabaseGUID(SDB_DATABASE_MAIN_SHIM, NULL) && !SdbGetStandardDatabaseGUID(0, &Guid));
+    HOST_CHECK(SdbGetStandardDatabaseGUID(SDB_DATABASE_MAIN_SHIM | HID_DOS_PATHS, &Guid) && Guid.Data1 == 0x11111111);
+    HOST_CHECK(!SdbGetStandardDatabaseGUID(SDB_DATABASE_SHIM, &Guid) && !SdbGetStandardDatabaseGUID(0x80010000, &Guid));
+    HOST_CHECK_MSG(!SdbGetStandardDatabaseGUID(SDB_DATABASE_MAIN_MSI | 0x200000, &Guid), "a type with another bit is taken for a main database");
     memset(&Guid, 0, sizeof(Guid));
     HOST_CHECK(SdbIsNullGUID(NULL) && SdbIsNullGUID(&Guid) && !SdbIsNullGUID(&TestGuid));
     HOST_CHECK(SdbpCheckTagType(TAG_NAME, TAG_TYPE_STRINGREF) && !SdbpCheckTagType(TAG_NAME, TAG_TYPE_STRING));
@@ -633,7 +700,12 @@ static void TestWrite(void)
     Database->write_iter = sizeof(Data);
     SdbpFlush(Database);
     HOST_CHECK(ImageSize == sizeof(Data) && !memcmp(Image, Data, sizeof(Data)));
+    Database->string_buffer = SdbAlloc(sizeof(*Database));
+    Database->string_buffer->data = SdbAlloc(16);
+    Database->string_lookup = SdbAlloc(16);
+    Tables = 1;
     SdbCloseDatabase(Database);
+    HOST_CHECK(Tables == 0);
     SdbCloseDatabase(NULL);
     CheckBalance("write");
 }
@@ -645,6 +717,8 @@ int main(void)
     TestOpen();
     TestMap();
     TestData();
+    TestInformation();
+    TestForeignInformation();
     TestOddValues();
     TestCutValues();
     TestNames();

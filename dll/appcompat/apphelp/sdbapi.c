@@ -8,23 +8,20 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#define WIN32_NO_STATUS
+#include <windows.h>
 #include <ntndk.h>
 #include <stdlib.h>
 #include <strsafe.h>
 #include "apphelp.h"
 #include "sdbstringtable.h"
 
-#ifndef REG_SZ
-#define REG_NONE 0
-#define REG_SZ 1
-#define REG_BINARY 3
-#define REG_DWORD 4
-#define REG_QWORD 11
-#endif
-
-#define DATABASE_MAGIC      "sdbf"
-#define TAG_INDEX_MASK      0x7FF
-#define TAG_GROUP_MASK      (TAG_TYPE_MASK | 0x800)
+#define STANDARD_DATABASE_MASK      0xF02F0000
+#define DB_INFO_FLAGS_ALLOCATED     0x10000000
+#define DATABASE_MAGIC              "sdbf"
+#define HEAP_RESERVE                0x10000
+#define TAG_INDEX_MASK              0x7FF
+#define TAG_GROUP_MASK              (TAG_TYPE_MASK | 0x800)
 
 typedef struct _DATABASE_HEADER
 {
@@ -33,9 +30,25 @@ typedef struct _DATABASE_HEADER
     CHAR Magic[4];
 } DATABASE_HEADER;
 
-static const GUID GUID_DATABASE_MSI = {0xd8ff6d16,0x6a3a,0x468a, {0x8b,0x44,0x01,0x71,0x4d,0xdc,0x49,0xea}};
-static const GUID GUID_DATABASE_SHIM = {0x11111111,0x1111,0x1111, {0x11,0x11,0x11,0x11,0x11,0x11,0x11,0x11}};
-static const GUID GUID_DATABASE_DRIVERS = {0xf9ab2228,0x3312,0x4a73, {0xb6,0xf9,0x93,0x6d,0x70,0xe1,0x12,0xef}};
+/* What SdbGetDatabaseInformationByName returns, in one block with the text */
+typedef struct _FILE_DB_INFORMATION
+{
+    DB_INFORMATION Public;
+    DWORD RuntimePlatform;
+    WCHAR Description[ANYSIZE_ARRAY];
+} FILE_DB_INFORMATION, *PFILE_DB_INFORMATION;
+
+/* The databases that come with the system have fixed identifiers */
+static const struct
+{
+    DWORD Type;
+    GUID Id;
+} StandardDatabases[] =
+{
+    { SDB_DATABASE_MAIN_SHIM, { 0x11111111, 0x1111, 0x1111, { 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11 } } },
+    { SDB_DATABASE_MAIN_MSI, { 0xD8FF6D16, 0x6A3A, 0x468A, { 0x8B, 0x44, 0x01, 0x71, 0x4D, 0xDC, 0x49, 0xEA } } },
+    { SDB_DATABASE_MAIN_DRIVERS, { 0xF9AB2228, 0x3312, 0x4A73, { 0xB6, 0xF9, 0x93, 0x6D, 0x70, 0xE1, 0x12, 0xEF } } },
+};
 
 static HANDLE g_Heap;
 
@@ -46,18 +59,6 @@ void SdbpUpdateAllocation(PVOID address, PVOID newaddress, SIZE_T size, int line
 void SdbpRemoveAllocation(PVOID address, int line, const char* file);
 void SdbpDebugHeapInit(HANDLE privateHeapPtr);
 void SdbpDebugHeapDeinit(void);
-
-void SdbpHeapInit(void)
-{
-    g_Heap = RtlCreateHeap(HEAP_GROWABLE, NULL, 0, 0x10000, NULL, NULL);
-    SdbpDebugHeapInit(g_Heap);
-}
-
-void SdbpHeapDeinit(void)
-{
-    SdbpDebugHeapDeinit();
-    RtlDestroyHeap(g_Heap);
-}
 
 LPVOID SdbpAlloc(SIZE_T size, int line, const char* file)
 {
@@ -83,15 +84,8 @@ void SdbpFree(LPVOID mem, int line, const char* file)
 
 #else
 
-void SdbpHeapInit(void)
-{
-    g_Heap = RtlCreateHeap(HEAP_GROWABLE, NULL, 0, 0x10000, NULL, NULL);
-}
-
-void SdbpHeapDeinit(void)
-{
-    RtlDestroyHeap(g_Heap);
-}
+#define SdbpDebugHeapInit(Heap)
+#define SdbpDebugHeapDeinit()
 
 LPVOID SdbpAlloc(SIZE_T size)
 {
@@ -109,6 +103,27 @@ void SdbpFree(LPVOID mem)
 }
 
 #endif
+
+void SdbpHeapInit(void)
+{
+    g_Heap = RtlCreateHeap(HEAP_GROWABLE, NULL, 0, HEAP_RESERVE, NULL, NULL);
+    SdbpDebugHeapInit(g_Heap);
+}
+
+void SdbpHeapDeinit(void)
+{
+    SdbpDebugHeapDeinit();
+    g_Heap = RtlDestroyHeap(g_Heap);
+}
+
+static VOID SdbpCloseHandle(_Inout_ PHANDLE Handle)
+{
+    HANDLE Open = *Handle;
+
+    *Handle = NULL;
+    if (Open)
+        NtClose(Open);
+}
 
 DWORD SdbpStrlen(PCWSTR string)
 {
@@ -286,13 +301,14 @@ BOOL WINAPI SdbpOpenMemMappedFile(LPCWSTR path, PMEMMAPPED mapping)
 
 void WINAPI SdbpCloseMemMappedFile(PMEMMAPPED mapping)
 {
-    if (mapping->view)
-        NtUnmapViewOfSection(NtCurrentProcess(), mapping->view);
-    if (mapping->section)
-        NtClose(mapping->section);
-    if (mapping->file)
-        NtClose(mapping->file);
-    RtlZeroMemory(mapping, sizeof(*mapping));
+    PVOID View = mapping->view;
+
+    mapping->view = NULL;
+    mapping->size = mapping->mapped_size = 0;
+    if (View)
+        NtUnmapViewOfSection(NtCurrentProcess(), View);
+    SdbpCloseHandle(&mapping->section);
+    SdbpCloseHandle(&mapping->file);
 }
 
 BOOL WINAPI SdbpCheckTagType(TAG tag, WORD type)
@@ -405,18 +421,19 @@ PDB WINAPI SdbOpenDatabase(LPCWSTR path, PATH_TYPE type)
 
 void WINAPI SdbCloseDatabase(PDB pdb)
 {
-    if (!pdb)
-        return;
+    PDB Strings;
 
-    if (pdb->file)
-        NtClose(pdb->file);
-    if (pdb->string_buffer)
-        SdbCloseDatabase(pdb->string_buffer);
-    if (pdb->string_lookup)
-        SdbpTableDestroy(&pdb->string_lookup);
-    if (pdb->data)
-        SdbFree(pdb->data);
-    SdbFree(pdb);
+    /* A database that is written keeps its text in a second one */
+    for (; pdb; pdb = Strings)
+    {
+        Strings = pdb->string_buffer;
+        SdbpCloseHandle(&pdb->file);
+        if (pdb->string_lookup)
+            SdbpTableDestroy(&pdb->string_lookup);
+        if (pdb->data)
+            SdbFree(pdb->data);
+        SdbFree(pdb);
+    }
 }
 
 BOOL WINAPI SdbGUIDFromString(PCWSTR GuidString, GUID *Guid)
@@ -449,27 +466,18 @@ BOOL WINAPI SdbIsNullGUID(CONST GUID *Guid)
 
 BOOL WINAPI SdbGetStandardDatabaseGUID(DWORD Flags, GUID* Guid)
 {
-    const GUID *Known;
+    DWORD Index;
 
-    switch (Flags & HID_DATABASE_TYPE_MASK)
+    for (Index = 0; Index < _countof(StandardDatabases); ++Index)
     {
-        case SDB_DATABASE_MAIN_MSI:
-            Known = &GUID_DATABASE_MSI;
-            break;
-        case SDB_DATABASE_MAIN_SHIM:
-            Known = &GUID_DATABASE_SHIM;
-            break;
-        case SDB_DATABASE_MAIN_DRIVERS:
-            Known = &GUID_DATABASE_DRIVERS;
-            break;
-        default:
-            SHIM_ERR("Cannot obtain database guid for databases other than main\n");
-            return FALSE;
+        if (StandardDatabases[Index].Type != (Flags & STANDARD_DATABASE_MASK))
+            continue;
+        if (Guid)
+            *Guid = StandardDatabases[Index].Id;
+        return TRUE;
     }
-
-    if (Guid)
-        *Guid = *Known;
-    return TRUE;
+    SHIM_ERR("Type 0x%x has no fixed identifier\n", Flags);
+    return FALSE;
 }
 
 BOOL WINAPI SdbGetDatabaseVersion(LPCWSTR database, PDWORD VersionHi, PDWORD VersionLo)
@@ -491,33 +499,56 @@ BOOL WINAPI SdbGetDatabaseVersion(LPCWSTR database, PDWORD VersionHi, PDWORD Ver
 
 BOOL WINAPI SdbGetDatabaseInformation(PDB pdb, PDB_INFORMATION information)
 {
-    RtlZeroMemory(information, sizeof(*information));
-    if (!pdb)
-        return FALSE;
+    DB_INFORMATION Known = { 0 };
 
-    information->dwMajor = pdb->major;
-    information->dwMinor = pdb->minor;
-    information->Description = pdb->database_name;
-    if (!SdbIsNullGUID(&pdb->database_id))
+    if (pdb)
     {
-        information->dwFlags |= DB_INFO_FLAGS_VALID_GUID;
-        information->Id = pdb->database_id;
+        Known.dwMajor = pdb->major;
+        Known.dwMinor = pdb->minor;
+        Known.Description = pdb->database_name;
+        Known.Id = pdb->database_id;
+        Known.dwFlags = SdbIsNullGUID(&Known.Id) ? 0 : DB_INFO_FLAGS_VALID_GUID;
     }
-    return TRUE;
+    *information = Known;
+    return pdb != NULL;
 }
 
 BOOL WINAPI SdbGetDatabaseInformationByName(_In_ LPCWSTR lpwszFileName, _Outptr_ PDB_INFORMATION *ppAttrInfo)
 {
-    /* TODO: open the file and return its information */
-    SHIM_ERR("Unimplemented\n");
-    *ppAttrInfo = NULL;
-    return FALSE;
+    PDB Database = SdbOpenDatabase(lpwszFileName, DOS_PATH);
+    PFILE_DB_INFORMATION Information;
+    DWORD TextSize;
+
+    if (!Database)
+        return FALSE;
+
+    /* TODO: read the runtime platform */
+    TextSize = Database->database_name ? SdbpStrsize(Database->database_name) : 0;
+    Information = SdbAlloc(sizeof(*Information) + TextSize);
+    if (Information)
+    {
+        SdbGetDatabaseInformation(Database, &Information->Public);
+        Information->Public.dwFlags |= DB_INFO_FLAGS_ALLOCATED;
+        if (TextSize)
+        {
+            RtlCopyMemory(Information->Description, Database->database_name, TextSize);
+            Information->Public.Description = Information->Description;
+        }
+        *ppAttrInfo = &Information->Public;
+    }
+    else
+    {
+        SHIM_ERR("No memory for the information about %S\n", lpwszFileName);
+    }
+
+    SdbCloseDatabase(Database);
+    return Information != NULL;
 }
 
 VOID WINAPI SdbFreeDatabaseInformation(_In_opt_ PDB_INFORMATION information)
 {
-    /* TODO: free what SdbGetDatabaseInformationByName returned */
-    SHIM_ERR("Unimplemented\n");
+    if (information && (information->dwFlags & DB_INFO_FLAGS_ALLOCATED))
+        SdbFree(information);
 }
 
 TAGID WINAPI SdbFindFirstNamedTag(PDB pdb, TAGID root, TAGID find, TAGID nametag, LPCWSTR find_name)

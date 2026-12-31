@@ -13,12 +13,12 @@
 #include <ntndk.h>
 #include <strsafe.h>
 #include "apphelp.h"
+#include "layer.h"
 
 #define GUID_STRING_LENGTH      39
 #define DEBUG_LEVEL_UNKNOWN     0xffffffff
 #define INSTALLED_DATABASES     L"\\Registry\\Machine\\Software\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\InstalledSDB"
 
-ACCESS_MASK Wow64QueryFlag(void);
 BOOL WINAPI BaseDumpAppcompatCache(VOID);
 BOOL WINAPI BaseFlushAppcompatCache(VOID);
 
@@ -41,9 +41,15 @@ static VOID SdbpInitDebugLevel(VOID)
     g_ShimDebugLevel = Level;
 }
 
+static PCSTR SdbpGetLevelName(_In_ ULONG Level)
+{
+    static const PCSTR Names[] = { "User", [SHIM_ERR] = "Err ", [SHIM_WARN] = "Warn", [SHIM_INFO] = "Info" };
+
+    return Names[Level < _countof(Names) ? Level : 0];
+}
+
 BOOL WINAPIV ShimDbgPrint(SHIM_LOG_LEVEL Level, PCSTR FunctionName, PCSTR Format, ...)
 {
-    PCSTR LevelName;
     CHAR Buffer[512];
     PSTR End = Buffer;
     size_t Left = sizeof(Buffer);
@@ -54,23 +60,7 @@ BOOL WINAPIV ShimDbgPrint(SHIM_LOG_LEVEL Level, PCSTR FunctionName, PCSTR Format
     if ((ULONG)Level > g_ShimDebugLevel)
         return FALSE;
 
-    switch (Level)
-    {
-        case SHIM_ERR:
-            LevelName = "Err ";
-            break;
-        case SHIM_WARN:
-            LevelName = "Warn";
-            break;
-        case SHIM_INFO:
-            LevelName = "Info";
-            break;
-        default:
-            LevelName = "User";
-            break;
-    }
-
-    StringCchPrintfExA(End, Left, &End, &Left, STRSAFE_NULL_ON_FAILURE, "[%s][%-20s] ", LevelName, FunctionName);
+    StringCchPrintfExA(End, Left, &End, &Left, STRSAFE_NULL_ON_FAILURE, "[%s][%-20s] ", SdbpGetLevelName(Level), FunctionName);
     va_start(Arguments, Format);
     StringCchVPrintfExA(End, Left, NULL, NULL, STRSAFE_NULL_ON_FAILURE, Format, Arguments);
     va_end(Arguments);
@@ -96,7 +86,7 @@ BOOL WINAPI DllMain(HINSTANCE Instance, DWORD Reason, LPVOID Reserved)
 BOOL WINAPI ApphelpCheckInstallShieldPackage(void *ptr, LPCWSTR path)
 {
     /* TODO: look the package up in the database */
-    SHIM_WARN("stub: ptr=%p, path='%S'\n", ptr, path);
+    SHIM_WARN("The package of %S is not looked up\n", path);
     return TRUE;
 }
 
@@ -108,7 +98,7 @@ BOOL WINAPI ApphelpCheckShellObject(REFCLSID ObjectCLSID, BOOL bShimIfNecessary,
         Guid[0] = UNICODE_NULL;
 
     /* TODO: look the object up in the database */
-    SHIM_WARN("stub: ObjectCLSID='%S', bShimIfNecessary=%d, pullFlags=%p)\n", Guid, bShimIfNecessary, pullFlags);
+    SHIM_WARN("The shell object %S is not looked up\n", Guid);
     if (pullFlags)
         *pullFlags = 0;
     return TRUE;
@@ -181,7 +171,7 @@ static BOOL SdbpGetDatabaseKeyName(_In_ const GUID *Guid, _Out_ PUNICODE_STRING 
 
     if (!SdbGUIDToString(Guid, GuidString, _countof(GuidString)))
     {
-        SHIM_ERR("Unable to Convert GUID to string\n");
+        SHIM_ERR("The database identifier has no text form\n");
         return FALSE;
     }
     return NT_SUCCESS(RtlAppendUnicodeToString(Name, INSTALLED_DATABASES L"\\")) &&
@@ -256,7 +246,7 @@ static BOOL SdbpRegisterDatabase(_In_ PDB Database, _In_ PCWSTR Path, _In_ DWORD
 
     if (!SdbGetDatabaseInformation(Database, &Information) || !(Information.dwFlags & DB_INFO_FLAGS_VALID_GUID))
     {
-        SHIM_ERR("Unable to retrieve DB info\n");
+        SHIM_ERR("%S has no identifier\n", Path);
         return FALSE;
     }
 
@@ -284,7 +274,7 @@ BOOL WINAPI SdbRegisterDatabaseEx(
     Database = SdbOpenDatabase(pszDatabasePath, DOS_PATH);
     if (!Database)
     {
-        SHIM_ERR("Unable to open DB %S\n", pszDatabasePath);
+        SHIM_ERR("%S is not registered, it cannot be opened\n", pszDatabasePath);
         return FALSE;
     }
     Registered = SdbpRegisterDatabase(Database, pszDatabasePath, dwDatabaseType, pTimeStamp);

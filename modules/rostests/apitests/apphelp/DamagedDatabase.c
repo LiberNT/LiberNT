@@ -13,6 +13,8 @@
 
 #define TAG_SIZE                0x4001
 #define TAG_NAME                0x6001
+#define TAG_DATABASE            0x7001
+#define TAG_DATABASE_ID         0x9007
 #define TAG_LIST                0x7001
 #define TAG_LIST_ITEM           0x700b
 #define TAG_DATA                0x700f
@@ -29,6 +31,17 @@
 #define NO_TYPE                 ~0ul
 #define HID_DOS_PATHS           0x1
 #define HID_DATABASE_FULLPATH   0x2
+#define INFORMATION_GUID        0x1
+#define INFORMATION_ALLOCATED   0x10000000
+
+typedef struct _INFORMATION
+{
+    DWORD Flags;
+    DWORD Major;
+    DWORD Minor;
+    PCWSTR Description;
+    GUID Id;
+} INFORMATION, *PINFORMATION;
 
 typedef DWORD TAGID;
 typedef PVOID (WINAPI *OPEN_DATABASE)(LPCWSTR, DWORD);
@@ -41,6 +54,8 @@ typedef BOOL (WINAPI *READ_BINARY_TAG)(PVOID, TAGID, PBYTE, DWORD);
 typedef DWORD (WINAPI *QUERY_DATA)(PVOID, TAGID, LPCWSTR, LPDWORD, LPVOID, LPDWORD, TAGID *);
 typedef PVOID (WINAPI *INIT_DATABASE)(DWORD, LPCWSTR);
 typedef VOID (WINAPI *RELEASE_DATABASE)(PVOID);
+typedef BOOL (WINAPI *GET_INFORMATION)(PCWSTR, PINFORMATION *);
+typedef VOID (WINAPI *FREE_INFORMATION)(PINFORMATION);
 
 static OPEN_DATABASE OpenDatabase;
 static CLOSE_DATABASE CloseDatabase;
@@ -53,6 +68,8 @@ static QUERY_DATA QueryData;
 static QUERY_DATA QueryDataByReference;
 static INIT_DATABASE InitDatabase;
 static RELEASE_DATABASE ReleaseDatabase;
+static GET_INFORMATION GetInformation;
+static FREE_INFORMATION FreeInformation;
 
 static BYTE Image[512];
 static ULONG ImageSize;
@@ -388,6 +405,43 @@ static VOID TestCutValues(VOID)
     }
 }
 
+static VOID TestInformation(VOID)
+{
+    static const GUID Id = { 0x12345678, 0x9abc, 0xdef0, { 1, 2, 3, 4, 5, 6, 7, 8 } };
+    PINFORMATION Untouched = (PINFORMATION)(ULONG_PTR)0x5555, Information = Untouched;
+    INFORMATION Foreign = { 0 };
+    PVOID Database;
+    TAGID Root;
+
+    Begin();
+    Root = PutDword(TAG_DATABASE, 0);
+    PutDword(TAG_NAME, HEAD_SIZE);
+    PutDword(TAG_DATABASE_ID, sizeof(Id));
+    Put(&Id, sizeof(Id));
+    End(Root);
+    PutStringTable();
+    Database = Load();
+    if (!Database)
+        return;
+    CloseDatabase(Database);
+
+    ok_int(GetInformation(FileName, &Information), TRUE);
+    if (Information && Information != Untouched)
+    {
+        ok(Information->Flags == (INFORMATION_GUID | INFORMATION_ALLOCATED), "Flags %#lx\n", Information->Flags);
+        ok(Information->Major == 2 && Information->Minor == 1, "Version %lu.%lu\n", Information->Major, Information->Minor);
+        ok(Information->Description && !wcscmp(Information->Description, L"text"), "Description %ls\n", Information->Description);
+        ok(IsEqualGUID(&Information->Id, &Id), "Another identifier\n");
+        FreeInformation(Information);
+    }
+
+    Information = Untouched;
+    ok_int(GetInformation(L"C:\\missing directory\\missing.sdb", &Information), FALSE);
+    ok_ptr(Information, Untouched);
+    FreeInformation(NULL);
+    FreeInformation(&Foreign);
+}
+
 static VOID RunGuarded(VOID (*Test)(VOID), PCSTR Name)
 {
     NTSTATUS Status = STATUS_SUCCESS;
@@ -420,8 +474,10 @@ START_TEST(DamagedDatabase)
     QueryDataByReference = (QUERY_DATA)GetProcAddress(Library, "SdbQueryDataEx");
     InitDatabase = (INIT_DATABASE)GetProcAddress(Library, "SdbInitDatabase");
     ReleaseDatabase = (RELEASE_DATABASE)GetProcAddress(Library, "SdbReleaseDatabase");
+    GetInformation = (GET_INFORMATION)GetProcAddress(Library, "SdbGetDatabaseInformationByName");
+    FreeInformation = (FREE_INFORMATION)GetProcAddress(Library, "SdbFreeDatabaseInformation");
     if (!OpenDatabase || !CloseDatabase || !GetFirstChild || !GetNextChild || !ReadStringTag || !GetStringTagPtr || !ReadBinaryTag ||
-        !QueryData || !QueryDataByReference || !InitDatabase || !ReleaseDatabase)
+        !QueryData || !QueryDataByReference || !InitDatabase || !ReleaseDatabase || !GetInformation || !FreeInformation)
     {
         skip("The functions are missing\n");
         return;
@@ -435,5 +491,6 @@ START_TEST(DamagedDatabase)
     RunGuarded(TestCutValues, "cut values");
     RunGuarded(TestOddValues, "odd values");
     RunGuarded(TestReference, "references");
+    RunGuarded(TestInformation, "information");
     DeleteFileW(FileName);
 }

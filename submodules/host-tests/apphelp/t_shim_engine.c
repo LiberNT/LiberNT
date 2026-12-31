@@ -72,6 +72,8 @@ static BOOL ShimDllMissing;
 static CHAR CommandLines[2][16];
 static ULONG Setups[2];
 static PVOID CallerModule;
+static PCWSTR DebugLevel;
+static CHAR Printed[600];
 
 static VOID Original(VOID) { }
 static VOID First(VOID) { }
@@ -158,19 +160,25 @@ VOID NTAPI RtlFreeAnsiString(PANSI_STRING String)
     RtlZeroMemory(String, sizeof(*String));
 }
 
-NTSTATUS NTAPI RtlFindCharInUnicodeString(ULONG Flags, PCUNICODE_STRING Text, PCUNICODE_STRING Set, PUSHORT Position)
+ULONG __cdecl DbgPrint(PCSTR Format, ...)
 {
-    for (USHORT i = Text->Length / sizeof(WCHAR); i--;)
-        for (USHORT j = 0; j < Set->Length / sizeof(WCHAR); ++j)
-            if (Text->Buffer[i] == Set->Buffer[j])
-            {
-                *Position = i * sizeof(WCHAR);
-                return STATUS_SUCCESS;
-            }
-    return STATUS_NOT_FOUND;
+    va_list Arguments;
+
+    va_start(Arguments, Format);
+    vsnprintf(Printed, sizeof(Printed), Format, Arguments);
+    va_end(Arguments);
+    return 0;
 }
 
-NTSTATUS NTAPI RtlQueryEnvironmentVariable_U(PWSTR Environment, PCUNICODE_STRING Name, PUNICODE_STRING Value) { return STATUS_VARIABLE_NOT_FOUND; }
+NTSTATUS NTAPI RtlQueryEnvironmentVariable_U(PWSTR Environment, PCUNICODE_STRING Name, PUNICODE_STRING Value)
+{
+    if (!DebugLevel || wcscmp(Name->Buffer, L"SHIMENG_DEBUG_LEVEL"))
+        return STATUS_VARIABLE_NOT_FOUND;
+    wcscpy(Value->Buffer, DebugLevel);
+    Value->Length = (USHORT)(wcslen(DebugLevel) * sizeof(WCHAR));
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS NTAPI RtlSetEnvironmentVariable(PWSTR *Environment, PUNICODE_STRING Name, PUNICODE_STRING Value) { return STATUS_SUCCESS; }
 
 PVOID NTAPI RtlPcToFileHeader(PVOID Address, PVOID *Base) { return *Base = CallerModule; }
@@ -412,12 +420,7 @@ static VOID Start(VOID)
     Peb.ImageBaseAddress = &Images[APP];
     Peb.ProcessParameters = &Parameters;
 
-    RtlZeroMemory(&g_pShimInfo, sizeof(g_pShimInfo));
-    RtlZeroMemory(&g_pHookArray, sizeof(g_pHookArray));
-    RtlZeroMemory(&g_InExclude, sizeof(g_InExclude));
-    RtlZeroMemory(&g_SuppressedEntries, sizeof(g_SuppressedEntries));
-    RtlZeroMemory(&g_LoadingShimDll, sizeof(g_LoadingShimDll));
-    g_bShimEngInitialized = FALSE;
+    RtlZeroMemory(&Engine, sizeof(Engine));
     g_IntHookEx[0].OriginalFunction = NULL;
     g_IntHookEx[0].ApiLink = NULL;
 
@@ -439,12 +442,12 @@ static VOID Start(VOID)
 
 static VOID OnAlarm(int Signal) { HostSehRaise(STATUS_TIMEOUT, NULL); }
 
-static BOOL Install(LONG Failure)
+static BOOL InstallFor(PCWSTR Program, LONG Failure)
 {
     UNICODE_STRING Path;
     volatile BOOL Fault = FALSE;
 
-    RtlInitUnicodeString(&Path, ModulePaths[APP]);
+    RtlInitUnicodeString(&Path, Program);
     AllocationFailed = FALSE;
     AllocationsUntilFailure = Failure;
     _SEH2_TRY
@@ -462,6 +465,8 @@ static BOOL Install(LONG Failure)
     AllocationsUntilFailure = 0;
     return !Fault;
 }
+
+static BOOL Install(LONG Failure) { return InstallFor(ModulePaths[APP], Failure); }
 
 static BOOL LoadLate(VOID)
 {
@@ -540,7 +545,7 @@ static VOID TestInstall(VOID)
     HOST_CHECK(Import(SHIM_DLL) == (PVOID)Original);
     HOST_CHECK(EntriesRestored());
     HOST_CHECK(DatabasesOpen == 0);
-    HOST_CHECK(g_bShimEngInitialized);
+    HOST_CHECK(Engine.Ready);
     HOST_CHECK(Peb.AppCompatFlags.QuadPart == 0x40);
     HOST_CHECK_MSG(!strcmp(CommandLines[0], "argument") && !CommandLines[1][0], "'%s' '%s'", CommandLines[0], CommandLines[1]);
     HOST_CHECK(SE_IsShimDll(&Images[SHIM_DLL]) && !SE_IsShimDll(&Images[APP]));
@@ -553,6 +558,51 @@ static VOID TestInstall(VOID)
     HOST_CHECK(LoadLate());
     HOST_CHECK(Import(LATE) == (PVOID)First);
     HOST_CHECK_MSG(Notifications == 4, "%d notifications", Notifications);
+}
+
+static VOID TestDebuggers(VOID)
+{
+    static const PCWSTR Programs[] = { L"C:\\app\\windbg.exe", L"C:\\app\\ntsd.exe", L"slsvc.exe", L"C:\\app\\app.exe" };
+
+    for (ULONG n = 0; n < _countof(Programs); ++n)
+    {
+        Start();
+        HOST_CHECK(InstallFor(Programs[n], 0));
+        HOST_CHECK_MSG(IsHooked(), "%S has no shims", Programs[n]);
+        HOST_CHECK(DatabasesOpen == 0 && EntriesRestored());
+    }
+}
+
+static VOID TestMessages(VOID)
+{
+    static const struct { PCWSTR Text; ULONG Level; } Levels[] =
+    {
+        { NULL, 1 }, { L"0", 0 }, { L"2", 2 }, { L"4", 4 }, { L"127", 127 }
+    };
+    static const PCSTR Names[] = { "USER", "MSG ", "FAIL", "WARN", "INFO", "USER" };
+    CHAR Expected[64];
+
+    for (ULONG n = 0; n < _countof(Levels); ++n)
+    {
+        for (ULONG Level = 1; Level < _countof(Names); ++Level)
+        {
+            for (ULONG HasFunction = 0; HasFunction < 2; ++HasFunction)
+            {
+                BOOL Wanted = Level <= Levels[n].Level;
+
+                DebugLevel = Levels[n].Text;
+                g_ShimEngDebugLevel = ~0u;
+                Printed[0] = 0;
+                snprintf(Expected, sizeof(Expected), "[%s] %snumber 5\n", Names[Level], HasFunction ? "[Function] " : "");
+                HOST_CHECK_MSG(SeiDbgPrint((SEI_LOG_LEVEL)Level, HasFunction ? "Function" : NULL, "number %d\n", 5) == Wanted,
+                               "level %u of %u", Level, Levels[n].Level);
+                HOST_CHECK_MSG(!strcmp(Printed, Wanted ? Expected : ""), "level %u of %u: '%s'", Level, Levels[n].Level, Printed);
+                HOST_CHECK(g_ShimEngDebugLevel == Levels[n].Level);
+            }
+        }
+    }
+    DebugLevel = NULL;
+    g_ShimEngDebugLevel = 0;
 }
 
 static VOID TestMissingShimDll(VOID)
@@ -807,6 +857,8 @@ int main(void)
     sigaction(SIGALRM, &Alarm, NULL);
 
     TestInstall();
+    TestDebuggers();
+    TestMessages();
     TestMissingShimDll();
     TestImportTables();
     TestInstallWithoutMemory();

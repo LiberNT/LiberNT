@@ -14,48 +14,24 @@
 #include <strsafe.h>
 #include "apphelp.h"
 #include "compat_undoc.h"
+#include "layer.h"
 
-#define MAX_LAYER_LENGTH            256
 #define SDBQUERY_EXE_MATCHED        0x100
-#define GPLK_USER                   1
-#define GPLK_MACHINE                2
 #define TAGREF_DATABASE_MASK        0xf0000000
 #define ANY_VERSION                 0xffff
-#define SHIMDATA_MAGIC              0xAC0DEDAB
-#define REACTOS_COMPATVERSION_IGNOREMANIFEST 0xffffffff
+#define SHIM_DATA_QUERY             16
+#define SHIM_DATA_LAYER_VARIABLE    2876
 
-typedef struct _ShimData
-{
-    DWORD dwSize;
-    DWORD dwMagic;
-    DWORD dwReserved1[2];
-    SDBQUERYRESULT Query;
-    WCHAR szLayer[MAX_LAYER_LENGTH];
-    BYTE Reserved2[1892];
-    WCHAR szLayerEnv[MAX_LAYER_LENGTH];
-    WCHAR Reserved3[MAX_LAYER_LENGTH];
-    DWORD dwRosProcessCompatVersion;
-    union
-    {
-        PVOID RtlGetCurrentDirectory_U_RtlpMsysDecoy;
-        ULONGLONG ullReserved;
-    };
-    DWORD dwReserved4[16];
-} ShimData;
-
-C_ASSERT(SHIMDATA_MAGIC == REACTOS_SHIMDATA_MAGIC);
-C_ASSERT(sizeof(ShimData) == 3976);
-C_ASSERT(offsetof(ShimData, Query) == 16);
-C_ASSERT(offsetof(ShimData, szLayer) == 472);
-C_ASSERT(offsetof(ShimData, szLayerEnv) == 2876);
-C_ASSERT(offsetof(ShimData, dwRosProcessCompatVersion) == 3900);
-C_ASSERT(sizeof(ShimData) == sizeof(ReactOS_ShimData));
-C_ASSERT(offsetof(ShimData, dwSize) == offsetof(ReactOS_ShimData, dwSize));
-C_ASSERT(offsetof(ShimData, dwMagic) == offsetof(ReactOS_ShimData, dwMagic));
-C_ASSERT(offsetof(ShimData, dwRosProcessCompatVersion) == offsetof(ReactOS_ShimData, dwRosProcessCompatVersion));
-C_ASSERT(offsetof(ShimData, Query.dwExeCount) == offsetof(ReactOS_ShimData, dwExeCount));
-C_ASSERT(offsetof(ShimData, Query.dwLayerCount) == offsetof(ReactOS_ShimData, dwLayerCount));
-C_ASSERT(offsetof(ShimData, RtlGetCurrentDirectory_U_RtlpMsysDecoy) == offsetof(ReactOS_ShimData, RtlGetCurrentDirectory_U_RtlpMsysDecoy));
+/*
+ * The new process gets its shim data as one block. Its loader and its kernel32 know the fields of ReactOS_ShimData;
+ * the query result and the value of __COMPAT_LAYER lie in parts that are reserved there.
+ */
+C_ASSERT(sizeof(ReactOS_ShimData) == 3976);
+C_ASSERT(SHIM_DATA_QUERY + FIELD_OFFSET(SDBQUERYRESULT, dwExeCount) == FIELD_OFFSET(ReactOS_ShimData, dwExeCount));
+C_ASSERT(SHIM_DATA_QUERY + FIELD_OFFSET(SDBQUERYRESULT, dwLayerCount) == FIELD_OFFSET(ReactOS_ShimData, dwLayerCount));
+C_ASSERT(SHIM_DATA_QUERY + sizeof(SDBQUERYRESULT) <= SHIM_DATA_LAYER_VARIABLE);
+C_ASSERT(SHIM_DATA_LAYER_VARIABLE + MAX_LAYER_LENGTH * sizeof(WCHAR) <=
+         FIELD_OFFSET(ReactOS_ShimData, dwRosProcessCompatVersion));
 
 static const UNICODE_STRING CompatLayerVariable = RTL_CONSTANT_STRING(L"__COMPAT_LAYER");
 
@@ -669,7 +645,7 @@ BOOL WINAPI SdbTagRefToTagID(HSDB hsdb, TAGREF trWhich, PDB* ppdb, TAGID* ptiWhi
     BOOL Known = !(trWhich & TAGREF_DATABASE_MASK);
 
     if (!Known)
-        SHIM_ERR("Multiple shim databases not yet implemented!\n");
+        SHIM_ERR("Reference 0x%x leads into a further database\n", trWhich);
 
     if (ppdb)
         *ppdb = Known ? hsdb->pdb : NULL;
@@ -684,7 +660,7 @@ BOOL WINAPI SdbTagIDToTagRef(HSDB hsdb, PDB pdb, TAGID tiWhich, TAGREF* ptrWhich
     BOOL Known = pdb == hsdb->pdb;
 
     if (!Known)
-        SHIM_ERR("Multiple shim databases not yet implemented!\n");
+        SHIM_ERR("Entry 0x%x lies in a further database\n", tiWhich);
 
     if (ptrWhich)
         *ptrWhich = Known ? tiWhich & ~TAGREF_DATABASE_MASK : TAGREF_NULL;
@@ -714,66 +690,66 @@ static DWORD SdbpGetCompatVersion(_In_ HSDB Handle, _In_ const SDBQUERYRESULT *Q
     return Version;
 }
 
+static VOID SdbpReadLayerVariable(_Out_writes_(MAX_LAYER_LENGTH) PWSTR Layers)
+{
+    UNICODE_STRING Value;
+
+    RtlInitEmptyUnicodeString(&Value, Layers, (MAX_LAYER_LENGTH - 1) * sizeof(WCHAR));
+    if (!NT_SUCCESS(RtlQueryEnvironmentVariable_U(NULL, &CompatLayerVariable, &Value)))
+        *Layers = UNICODE_NULL;
+}
+
 BOOL WINAPI SdbPackAppCompatData(HSDB hsdb, PSDBQUERYRESULT pQueryResult, PVOID* ppData, DWORD *pdwSize)
 {
-    HSDB OwnDatabase = NULL;
-    UNICODE_STRING Layers;
-    ShimData* Data;
+    HSDB Databases = hsdb;
+    ReactOS_ShimData *Data;
 
     if (!pQueryResult || !ppData || !pdwSize)
     {
-        SHIM_WARN("Invalid params: %p, %p, %p\n", pQueryResult, ppData, pdwSize);
+        SHIM_WARN("The query result %p has no place to go\n", pQueryResult);
         return FALSE;
     }
 
+    /* TODO: the layer that the user chose for the program */
     Data = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Data));
     if (!Data)
     {
-        SHIM_WARN("Unable to allocate %d bytes\n", sizeof(*Data));
+        SHIM_WARN("No memory for the shim data\n");
         return FALSE;
     }
-
-    /* TODO: fill in szLayer */
+    Data->dwMagic = REACTOS_SHIMDATA_MAGIC;
     Data->dwSize = sizeof(*Data);
-    Data->dwMagic = SHIMDATA_MAGIC;
-    Data->Query = *pQueryResult;
+    RtlCopyMemory((PBYTE)Data + SHIM_DATA_QUERY, pQueryResult, sizeof(*pQueryResult));
+    SdbpReadLayerVariable((PWSTR)((PBYTE)Data + SHIM_DATA_LAYER_VARIABLE));
 
-    RtlInitEmptyUnicodeString(&Layers, Data->szLayerEnv, sizeof(Data->szLayerEnv) - sizeof(WCHAR));
-    if (!NT_SUCCESS(RtlQueryEnvironmentVariable_U(NULL, &CompatLayerVariable, &Layers)))
-        Data->szLayerEnv[0] = UNICODE_NULL;
+    if (!Databases)
+        Databases = SdbInitDatabase(HID_DOS_PATHS | SDB_DATABASE_MAIN_SHIM, NULL);
+    if (Databases)
+        Data->dwRosProcessCompatVersion = SdbpGetCompatVersion(Databases, pQueryResult);
+    if (Databases != hsdb)
+        SdbReleaseDatabase(Databases);
 
-    SHIM_INFO("\ndwFlags    0x%x\ndwMagic    0x%x\ntrExe      0x%x\ntrLayer    0x%x\n",
-              Data->Query.dwFlags, Data->dwMagic, Data->Query.atrExes[0], Data->Query.atrLayers[0]);
-
-    if (!hsdb)
-        hsdb = OwnDatabase = SdbInitDatabase(HID_DOS_PATHS | SDB_DATABASE_MAIN_SHIM, NULL);
-
-    if (hsdb)
-        Data->dwRosProcessCompatVersion = SdbpGetCompatVersion(hsdb, pQueryResult);
-    if (Data->dwRosProcessCompatVersion)
-        SHIM_INFO("Setting ProcessCompatVersion 0x%x\n", Data->dwRosProcessCompatVersion);
-
-    SdbReleaseDatabase(OwnDatabase);
-
+    SHIM_INFO("%u programs and %u layers, flags 0x%x, version 0x%x\n",
+              Data->dwExeCount, Data->dwLayerCount, pQueryResult->dwFlags, Data->dwRosProcessCompatVersion);
+    *pdwSize = sizeof(*Data);
     *ppData = Data;
-    *pdwSize = Data->dwSize;
     return TRUE;
+}
+
+DWORD WINAPI SdbGetAppCompatDataSize(PVOID pData)
+{
+    const ReactOS_ShimData *Data = pData;
+
+    return Data && Data->dwMagic == REACTOS_SHIMDATA_MAGIC ? Data->dwSize : 0;
 }
 
 BOOL WINAPI SdbUnpackAppCompatData(HSDB hsdb, LPCWSTR pszImageName, PVOID pData, PSDBQUERYRESULT pQueryResult)
 {
-    const ShimData *Data = pData;
-
-    if (!Data || Data->dwMagic != SHIMDATA_MAGIC || Data->dwSize < sizeof(*Data) || !pQueryResult)
+    if (!pQueryResult || SdbGetAppCompatDataSize(pData) < sizeof(ReactOS_ShimData))
         return FALSE;
 
-    *pQueryResult = Data->Query;
+    RtlCopyMemory(pQueryResult, (PBYTE)pData + SHIM_DATA_QUERY, sizeof(*pQueryResult));
     return TRUE;
-}
-
-DWORD WINAPI SdbGetAppCompatDataSize(ShimData* pData)
-{
-    return pData && pData->dwMagic == SHIMDATA_MAGIC ? pData->dwSize : 0;
 }
 
 DWORD WINAPI SdbQueryDataEx(

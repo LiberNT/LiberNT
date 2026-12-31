@@ -43,6 +43,9 @@ static LONG Heaps;
 static ULONG ThreadCallsOff;
 static BOOL NoMemory;
 static BOOL NoDatabase;
+static PCWSTR DebugLevel;
+static CHAR Printed[600];
+static BOOL CacheResult;
 static BOOL Matching;
 static ULONG Matches;
 static DB Database;
@@ -68,12 +71,30 @@ DWORD SdbpStrsize(PCWSTR string) { return (DWORD)(wcslen(string) + 1) * sizeof(W
 void SdbpHeapInit(void) { ++Heaps; }
 void SdbpHeapDeinit(void) { --Heaps; }
 BOOL WINAPI DisableThreadLibraryCalls(HMODULE Module) { ThreadCallsOff += Module == (HMODULE)&Heaps; return TRUE; }
-ULONG __cdecl DbgPrint(PCSTR Format, ...) { return 0; }
-NTSTATUS NTAPI RtlQueryEnvironmentVariable_U(PWSTR Environment, PCUNICODE_STRING Name, PUNICODE_STRING Value) { return STATUS_VARIABLE_NOT_FOUND; }
+
+ULONG __cdecl DbgPrint(PCSTR Format, ...)
+{
+    va_list Arguments;
+
+    va_start(Arguments, Format);
+    vsnprintf(Printed, sizeof(Printed), Format, Arguments);
+    va_end(Arguments);
+    return 0;
+}
+
+NTSTATUS NTAPI RtlQueryEnvironmentVariable_U(PWSTR Environment, PCUNICODE_STRING Name, PUNICODE_STRING Value)
+{
+    if (!DebugLevel || wcscmp(Name->Buffer, L"SHIM_DEBUG_LEVEL"))
+        return STATUS_VARIABLE_NOT_FOUND;
+    wcscpy(Value->Buffer, DebugLevel);
+    Value->Length = (USHORT)(wcslen(DebugLevel) * sizeof(WCHAR));
+    return STATUS_SUCCESS;
+}
+
 ACCESS_MASK Wow64QueryFlag(void) { return 0; }
 VOID WINAPI GetSystemTimeAsFileTime(LPFILETIME Time) { Time->dwLowDateTime = 1; Time->dwHighDateTime = 2; }
-BOOL WINAPI BaseDumpAppcompatCache(VOID) { return TRUE; }
-BOOL WINAPI BaseFlushAppcompatCache(VOID) { return TRUE; }
+BOOL WINAPI BaseDumpAppcompatCache(VOID) { return CacheResult; }
+BOOL WINAPI BaseFlushAppcompatCache(VOID) { return !CacheResult; }
 
 BOOL WINAPI SdbGUIDToString(CONST GUID *Guid, PWSTR GuidString, SIZE_T Length)
 {
@@ -311,6 +332,51 @@ static void TestRegister(void)
     HOST_CHECK(ValueCount == 0 && !Keys[1].Exists && OpenKeys == 0 && OpenDatabases == 0);
 }
 
+static void TestMessages(void)
+{
+    static const struct { PCWSTR Text; ULONG Level; } Levels[] =
+    {
+        { NULL, 1 }, { L"0", 0 }, { L"2", 2 }, { L"3", 3 }, { L"127", 127 }
+    };
+    static const PCSTR Names[] = { "User", "Err ", "Warn", "Info", "User" };
+    CHAR Expected[64];
+
+    for (ULONG n = 0; n < _countof(Levels); ++n)
+    {
+        for (ULONG Level = 1; Level < _countof(Names); ++Level)
+        {
+            BOOL Wanted = Level <= Levels[n].Level;
+
+            DebugLevel = Levels[n].Text;
+            g_ShimDebugLevel = ~0u;
+            Printed[0] = 0;
+            snprintf(Expected, sizeof(Expected), "[%s][%-20s] %s", Names[Level], "Function", "number 5\n");
+            HOST_CHECK_MSG(ShimDbgPrint((SHIM_LOG_LEVEL)Level, "Function", "number %d\n", 5) == Wanted, "level %u of %u", Level, Levels[n].Level);
+            HOST_CHECK_MSG(!strcmp(Printed, Wanted ? Expected : ""), "level %u of %u: '%s'", Level, Levels[n].Level, Printed);
+            HOST_CHECK(g_ShimDebugLevel == Levels[n].Level);
+        }
+    }
+    DebugLevel = NULL;
+    g_ShimDebugLevel = 0;
+}
+
+static void TestSmallExports(void)
+{
+    ULONGLONG Flags = UNTOUCHED;
+
+    for (g_ShimDebugLevel = 0; g_ShimDebugLevel < 4; g_ShimDebugLevel += 3)
+    {
+        Flags = UNTOUCHED;
+        HOST_CHECK(ApphelpCheckShellObject(&TestGuid, TRUE, &Flags) && Flags == 0);
+        HOST_CHECK(ApphelpCheckShellObject(NULL, FALSE, NULL));
+        HOST_CHECK(ApphelpCheckInstallShieldPackage((PVOID)&TestGuid, PATH) && ApphelpCheckInstallShieldPackage((PVOID)&TestGuid, NULL));
+    }
+    g_ShimDebugLevel = 0;
+
+    for (CacheResult = FALSE; CacheResult <= TRUE; ++CacheResult)
+        HOST_CHECK(ShimDumpCache(NULL, NULL, NULL, 0) == CacheResult && ShimFlushCache(NULL, NULL, NULL, 0) == !CacheResult);
+}
+
 static void TestEntryPoint(void)
 {
     HINSTANCE Instance = (HINSTANCE)&Heaps;
@@ -330,6 +396,8 @@ int main(void)
     HostUseProcessorBlock(&Teb);
     TestRunCheck();
     TestRegister();
+    TestMessages();
+    TestSmallExports();
     TestEntryPoint();
     return HOST_CHECK_DONE();
 }

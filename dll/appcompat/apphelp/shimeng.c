@@ -14,10 +14,10 @@
 #include <strsafe.h>
 #define APPHELP_NOSDBPAPI
 #include "apphelp.h"
+#include "layer.h"
 #include "shimeng.h"
 
 #define ARRAY_GROWTH            5
-#define MAX_LAYER_LENGTH        256
 #define MAX_LIBRARY_NAME        512
 #define MAX_ORDINAL_NAME        10
 #define DEBUG_LEVEL_UNKNOWN     0xffffffff
@@ -39,26 +39,34 @@ static const UNICODE_STRING UnshimmedLibraries[] =
     RTL_CONSTANT_STRING(L"verifier.dll"),
 };
 
-static const UNICODE_STRING UnshimmedPrograms[] =
-{
-    RTL_CONSTANT_STRING(L"ntsd.exe"),
-    RTL_CONSTANT_STRING(L"windbg.exe"),
-    RTL_CONSTANT_STRING(L"slsvc.exe"),
-};
-
 static HOOKAPIEX g_IntHookEx[] =
 {
     { "kernel32.dll", "GetProcAddress", StubGetProcAddress },
 };
 
-static UNICODE_STRING g_System32Directory;
-static UNICODE_STRING g_SxsDirectory;
-static UNICODE_STRING g_LoadingShimDll;
-static ARRAY g_SuppressedEntries;   /* PLDR_DATA_TABLE_ENTRY */
-static ARRAY g_pShimInfo;           /* PSHIMMODULE */
-static ARRAY g_pHookArray;          /* HOOKMODULEINFO */
-static ARRAY g_InExclude;           /* INEXCLUDE */
-static BOOL g_bShimEngInitialized;
+static struct
+{
+    BOOL Ready;
+
+    /* Libraries below these two directories are hooked only when a shim names them */
+    UNICODE_STRING System32;
+    UNICODE_STRING SideBySide;
+
+    /* Set while the loader runs for a shim library, which must not get hooks itself */
+    UNICODE_STRING LoadingName;
+
+    /* Pointers to SHIMMODULE: the shim libraries with their shims in use */
+    ARRAY ShimModules;
+
+    /* HOOKMODULEINFO: the libraries whose functions are replaced */
+    ARRAY HookedModules;
+
+    /* INEXCLUDE: what the database says for all shims */
+    ARRAY CommonInExclude;
+
+    /* Loader entries whose initialization waits until the engine is ready */
+    ARRAY WaitingEntries;
+} Engine;
 
 static VOID SeiArrayInit(_Out_ PARRAY Array, _In_ DWORD ItemSize)
 {
@@ -127,9 +135,19 @@ static VOID SeiInitDebugSupport(VOID)
     g_ShimEngDebugLevel = Level;
 }
 
+static PCSTR SeiGetLevelName(_In_ ULONG Level)
+{
+    static const PCSTR Names[] =
+    {
+        "USER", [SEI_MSG] = "MSG ", [SEI_FAIL] = "FAIL", [SEI_WARN] = "WARN", [SEI_INFO] = "INFO"
+    };
+
+    return Names[Level < _countof(Names) ? Level : 0];
+}
+
 BOOL WINAPIV SeiDbgPrint(SEI_LOG_LEVEL Level, PCSTR Function, PCSTR Format, ...)
 {
-    PCSTR LevelName;
+    PCSTR LevelName = SeiGetLevelName(Level);
     CHAR Buffer[512];
     PSTR End = Buffer;
     size_t Left = sizeof(Buffer);
@@ -140,25 +158,6 @@ BOOL WINAPIV SeiDbgPrint(SEI_LOG_LEVEL Level, PCSTR Function, PCSTR Format, ...)
         SeiInitDebugSupport();
     if (Level > g_ShimEngDebugLevel)
         return FALSE;
-
-    switch (Level)
-    {
-        case SEI_MSG:
-            LevelName = "MSG ";
-            break;
-        case SEI_FAIL:
-            LevelName = "FAIL";
-            break;
-        case SEI_WARN:
-            LevelName = "WARN";
-            break;
-        case SEI_INFO:
-            LevelName = "INFO";
-            break;
-        default:
-            LevelName = "USER";
-            break;
-    }
 
     if (Function)
         Result = StringCchPrintfExA(End, Left, &End, &Left, STRSAFE_NULL_ON_FAILURE, "[%s] [%s] ", LevelName, Function);
@@ -232,14 +231,14 @@ static QWORD SeiGetQword(_In_ PDB Database, _In_ TAGID Parent, _In_ TAG Tag)
 
 static PSHIMMODULE SeiGetShimModule(_In_ DWORD Index)
 {
-    return *(PSHIMMODULE *)SeiArrayAt(&g_pShimInfo, Index);
+    return *(PSHIMMODULE *)SeiArrayAt(&Engine.ShimModules, Index);
 }
 
 static PSHIMMODULE SeiFindShimModule(_In_ PVOID BaseAddress)
 {
     DWORD Index;
 
-    for (Index = 0; Index < g_pShimInfo.Size__; ++Index)
+    for (Index = 0; Index < Engine.ShimModules.Size__; ++Index)
     {
         PSHIMMODULE Module = SeiGetShimModule(Index);
 
@@ -254,7 +253,7 @@ static VOID SeiNotifyShims(_In_ DWORD Reason, _In_opt_ PVOID Argument)
 {
     DWORD Index;
 
-    for (Index = 0; Index < g_pShimInfo.Size__; ++Index)
+    for (Index = 0; Index < Engine.ShimModules.Size__; ++Index)
     {
         PSHIMMODULE Module = SeiGetShimModule(Index);
 
@@ -287,7 +286,7 @@ static PSHIMMODULE SeiCreateShimModule(_In_ PCWSTR DllName, _In_ PVOID BaseAddre
         return NULL;
     }
 
-    Entry = (PSHIMMODULE *)SeiArrayAppend(&g_pShimInfo);
+    Entry = (PSHIMMODULE *)SeiArrayAppend(&Engine.ShimModules);
     if (!Entry)
     {
         RtlFreeUnicodeString(&Module->Name);
@@ -326,9 +325,9 @@ static PSHIMMODULE SeiLoadShimModule(_In_ PCWSTR DllName)
     }
     else
     {
-        RtlInitUnicodeString(&g_LoadingShimDll, DllName);
+        RtlInitUnicodeString(&Engine.LoadingName, DllName);
         Status = LdrLoadDll(NULL, NULL, &Path, &BaseAddress);
-        RtlInitUnicodeString(&g_LoadingShimDll, NULL);
+        RtlInitUnicodeString(&Engine.LoadingName, NULL);
         if (!NT_SUCCESS(Status))
         {
             SHIMENG_WARN("Failed to load %wZ: 0x%lx\n", &Path, Status);
@@ -342,9 +341,9 @@ static PHOOKMODULEINFO SeiFindHookedByAddress(_In_ PVOID BaseAddress)
 {
     DWORD Index;
 
-    for (Index = 0; Index < g_pHookArray.Size__; ++Index)
+    for (Index = 0; Index < Engine.HookedModules.Size__; ++Index)
     {
-        PHOOKMODULEINFO Hooked = SeiArrayAt(&g_pHookArray, Index);
+        PHOOKMODULEINFO Hooked = SeiArrayAt(&Engine.HookedModules, Index);
 
         if (Hooked->BaseAddress == BaseAddress)
             return Hooked;
@@ -356,9 +355,9 @@ static PHOOKMODULEINFO SeiFindHookedByName(_In_ PCUNICODE_STRING Name)
 {
     DWORD Index;
 
-    for (Index = 0; Index < g_pHookArray.Size__; ++Index)
+    for (Index = 0; Index < Engine.HookedModules.Size__; ++Index)
     {
-        PHOOKMODULEINFO Hooked = SeiArrayAt(&g_pHookArray, Index);
+        PHOOKMODULEINFO Hooked = SeiArrayAt(&Engine.HookedModules, Index);
 
         if (RtlEqualUnicodeString(&Hooked->Name, Name, TRUE))
             return Hooked;
@@ -404,7 +403,7 @@ static PHOOKMODULEINFO SeiCreateHooked(_In_ PCUNICODE_STRING Name, _In_opt_ PVOI
     if (!RtlCreateUnicodeString(&Copy, Name->Buffer))
         return NULL;
 
-    Hooked = SeiArrayAppend(&g_pHookArray);
+    Hooked = SeiArrayAppend(&Engine.HookedModules);
     if (!Hooked)
     {
         RtlFreeUnicodeString(&Copy);
@@ -475,7 +474,7 @@ static BOOL SeiAddAllHooks(VOID)
     if (!SeiAddHooks(g_IntHookEx, _countof(g_IntHookEx), NULL))
         return FALSE;
 
-    for (ModuleIndex = 0; ModuleIndex < g_pShimInfo.Size__; ++ModuleIndex)
+    for (ModuleIndex = 0; ModuleIndex < Engine.ShimModules.Size__; ++ModuleIndex)
     {
         PSHIMMODULE Module = SeiGetShimModule(ModuleIndex);
 
@@ -560,9 +559,9 @@ static VOID SeiResolveAllHooks(VOID)
 {
     DWORD Index;
 
-    for (Index = 0; Index < g_pHookArray.Size__; ++Index)
+    for (Index = 0; Index < Engine.HookedModules.Size__; ++Index)
     {
-        PHOOKMODULEINFO Hooked = SeiArrayAt(&g_pHookArray, Index);
+        PHOOKMODULEINFO Hooked = SeiArrayAt(&Engine.HookedModules, Index);
 
         if (Hooked->BaseAddress)
             SeiResolveHooks(Hooked);
@@ -654,10 +653,10 @@ static VOID SeiReadGlobalInExclude(_In_ HSDB Databases)
         return;
     }
 
-    if (!SeiReadInExclude(Database, Library, &g_InExclude))
+    if (!SeiReadInExclude(Database, Library, &Engine.CommonInExclude))
     {
         SHIMENG_FAIL("Failed to read the global include and exclude list\n");
-        SeiFreeInExclude(&g_InExclude);
+        SeiFreeInExclude(&Engine.CommonInExclude);
     }
 }
 
@@ -673,8 +672,8 @@ static BOOL SeiIsExcluded(_In_ PLDR_DATA_TABLE_ENTRY LdrEntry, _In_ PHOOKAPIEX H
     if (Entry)
         return !Entry->Include;
 
-    return RtlPrefixUnicodeString(&g_System32Directory, &LdrEntry->FullDllName, TRUE) ||
-           RtlPrefixUnicodeString(&g_SxsDirectory, &LdrEntry->FullDllName, TRUE);
+    return RtlPrefixUnicodeString(&Engine.System32, &LdrEntry->FullDllName, TRUE) ||
+           RtlPrefixUnicodeString(&Engine.SideBySide, &LdrEntry->FullDllName, TRUE);
 }
 
 static VOID SeiPatchImport(_Inout_ PIMAGE_THUNK_DATA Thunk, _In_ PHOOKAPIEX Hook)
@@ -739,7 +738,7 @@ static VOID SeiHookImports(_Inout_ PLDR_DATA_TABLE_ENTRY LdrEntry)
 
     if (SE_IsShimDll(DllBase) ||
         (PVOID)g_hInstance == LdrEntry->DllBase ||
-        RtlEqualUnicodeString(&g_LoadingShimDll, &LdrEntry->BaseDllName, TRUE) ||
+        RtlEqualUnicodeString(&Engine.LoadingName, &LdrEntry->BaseDllName, TRUE) ||
         (LdrEntry->Flags & LDRP_COMPAT_DATABASE_PROCESSED))
     {
         SHIMENG_INFO("Skipping module 0x%p \"%wZ\"\n", LdrEntry->DllBase, &LdrEntry->BaseDllName);
@@ -816,12 +815,12 @@ static BOOL SeiCreateSystemPath(_Out_ PUNICODE_STRING Path, _In_ PCWSTR Name)
 
 static BOOL SeiInitPaths(VOID)
 {
-    if (!SeiCreateSystemPath(&g_System32Directory, L"\\system32"))
+    if (!SeiCreateSystemPath(&Engine.System32, L"\\system32"))
         return FALSE;
-    if (!SeiCreateSystemPath(&g_SxsDirectory, L"\\winsxs"))
+    if (!SeiCreateSystemPath(&Engine.SideBySide, L"\\winsxs"))
     {
-        SeiFree(g_System32Directory.Buffer);
-        RtlInitUnicodeString(&g_System32Directory, NULL);
+        SeiFree(Engine.System32.Buffer);
+        RtlInitUnicodeString(&Engine.System32, NULL);
         return FALSE;
     }
     return TRUE;
@@ -843,7 +842,7 @@ static VOID SeiSuppressLoadedModules(VOID)
             continue;
         }
 
-        Suppressed = (PLDR_DATA_TABLE_ENTRY *)SeiArrayAppend(&g_SuppressedEntries);
+        Suppressed = (PLDR_DATA_TABLE_ENTRY *)SeiArrayAppend(&Engine.WaitingEntries);
         if (Suppressed)
         {
             *Suppressed = LdrEntry;
@@ -856,14 +855,14 @@ static VOID SeiRestoreSuppressedModules(VOID)
 {
     DWORD Index;
 
-    for (Index = 0; Index < g_SuppressedEntries.Size__; ++Index)
+    for (Index = 0; Index < Engine.WaitingEntries.Size__; ++Index)
     {
-        PLDR_DATA_TABLE_ENTRY LdrEntry = *(PLDR_DATA_TABLE_ENTRY *)SeiArrayAt(&g_SuppressedEntries, Index);
+        PLDR_DATA_TABLE_ENTRY LdrEntry = *(PLDR_DATA_TABLE_ENTRY *)SeiArrayAt(&Engine.WaitingEntries, Index);
 
         if (!SE_IsShimDll(LdrEntry->DllBase) && (PVOID)g_hInstance != LdrEntry->DllBase)
             LdrEntry->Flags &= ~LDRP_ENTRY_PROCESSED;
     }
-    SeiArrayFree(&g_SuppressedEntries);
+    SeiArrayFree(&Engine.WaitingEntries);
 }
 
 static VOID SeiCollectFlags(_In_ PDB Database, _In_ TAGID Parent, _Inout_ PFLAGINFO Flags)
@@ -970,9 +969,9 @@ static BOOL SeiFillInExclude(_Inout_ PSHIMINFO Shim, _In_ PDB Database, _In_ TAG
 {
     DWORD Index;
 
-    for (Index = 0; Index < g_InExclude.Size__; ++Index)
+    for (Index = 0; Index < Engine.CommonInExclude.Size__; ++Index)
     {
-        PINEXCLUDE Entry = SeiArrayAt(&g_InExclude, Index);
+        PINEXCLUDE Entry = SeiArrayAt(&Engine.CommonInExclude, Index);
 
         if (!SeiAppendInExclude(&Shim->InExclude, Entry->Module.Buffer, Entry->Include))
             return FALSE;
@@ -1097,7 +1096,7 @@ static BOOL SeiHasHooks(VOID)
 {
     DWORD ModuleIndex, ShimIndex;
 
-    for (ModuleIndex = 0; ModuleIndex < g_pShimInfo.Size__; ++ModuleIndex)
+    for (ModuleIndex = 0; ModuleIndex < Engine.ShimModules.Size__; ++ModuleIndex)
     {
         PSHIMMODULE Module = SeiGetShimModule(ModuleIndex);
 
@@ -1118,10 +1117,10 @@ static BOOL SeiCreateEngine(VOID)
         return FALSE;
     }
 
-    SeiArrayInit(&g_pShimInfo, sizeof(PSHIMMODULE));
-    SeiArrayInit(&g_pHookArray, sizeof(HOOKMODULEINFO));
-    SeiArrayInit(&g_InExclude, sizeof(INEXCLUDE));
-    SeiArrayInit(&g_SuppressedEntries, sizeof(PLDR_DATA_TABLE_ENTRY));
+    SeiArrayInit(&Engine.ShimModules, sizeof(PSHIMMODULE));
+    SeiArrayInit(&Engine.HookedModules, sizeof(HOOKMODULEINFO));
+    SeiArrayInit(&Engine.CommonInExclude, sizeof(INEXCLUDE));
+    SeiArrayInit(&Engine.WaitingEntries, sizeof(PLDR_DATA_TABLE_ENTRY));
     return TRUE;
 }
 
@@ -1130,7 +1129,7 @@ static BOOL SeiInit(_In_ LPCWSTR ProcessImage,
                     _In_ const SDBQUERYRESULT *Query,
                     _In_ BOOLEAN ProcessInit)
 {
-    BOOL Create = !g_bShimEngInitialized;
+    BOOL Create = !Engine.Ready;
 
     if (Create && !SeiCreateEngine())
         return FALSE;
@@ -1155,39 +1154,14 @@ static BOOL SeiInit(_In_ LPCWSTR ProcessImage,
 
     if (ProcessInit)
         SeiRestoreSuppressedModules();
-    g_bShimEngInitialized = TRUE;
+    Engine.Ready = TRUE;
     return TRUE;
-}
-
-static BOOL SeiIsUnshimmedProgram(_In_ PCUNICODE_STRING ProcessImage)
-{
-    static const UNICODE_STRING Separators = RTL_CONSTANT_STRING(L"\\/");
-    UNICODE_STRING Name = *ProcessImage;
-    USHORT Position;
-
-    if (NT_SUCCESS(RtlFindCharInUnicodeString(RTL_FIND_CHAR_IN_UNICODE_STRING_START_AT_END,
-                                              ProcessImage,
-                                              &Separators,
-                                              &Position)))
-    {
-        Position += sizeof(WCHAR);
-        Name.Buffer += Position / sizeof(WCHAR);
-        Name.Length -= Position;
-        Name.MaximumLength -= Position;
-    }
-    return SeiIsListed(&Name, UnshimmedPrograms, _countof(UnshimmedPrograms));
 }
 
 VOID NTAPI SE_InstallBeforeInit(PUNICODE_STRING ProcessImage, PVOID pShimData)
 {
     SDBQUERYRESULT Query = { { 0 } };
     HSDB Databases;
-
-    if (SeiIsUnshimmedProgram(ProcessImage))
-    {
-        SHIMENG_MSG("Not shimming %wZ\n", ProcessImage);
-        return;
-    }
 
     /* TODO: open the other databases named in the shim data */
     Databases = SdbInitDatabase(HID_DOS_PATHS | SDB_DATABASE_MAIN_SHIM, NULL);

@@ -7,21 +7,13 @@
  */
 
 #define WIN32_NO_STATUS
-#include "windef.h"
-#include "winbase.h"
+#include <windows.h>
 #include <stdlib.h>
 #include "strsafe.h"
 #include <ntndk.h>
 #include "apphelp.h"
+#include "layer.h"
 
-#ifndef REG_SZ
-#define REG_SZ                  1
-#endif
-
-#define GPLK_USER               1
-#define GPLK_MACHINE            2
-
-#define MAX_LAYER_LENGTH        256
 #define MAX_LAYER_VALUE         0x400
 #define MAX_LAYER_KEY           384
 #define MIN_MEDIA_PATH          8
@@ -55,18 +47,16 @@ static const LAYER_FLAG LayerFlags[] =
 
 #define VALID_LAYER_FLAGS       0x3f
 
-static ACCESS_MASK g_QueryFlag = 0xffffffff;
-
-ACCESS_MASK Wow64QueryFlag(void)
+ACCESS_MASK Wow64QueryFlag(VOID)
 {
-    if (g_QueryFlag == 0xffffffff)
-    {
-        ULONG_PTR Wow64Peb = 0;
-        NTSTATUS Status = NtQueryInformationProcess(NtCurrentProcess(), ProcessWow64Information, &Wow64Peb, sizeof(Wow64Peb), NULL);
+    ULONG_PTR EmulatedPeb;
+    NTSTATUS Status = NtQueryInformationProcess(NtCurrentProcess(),
+                                                ProcessWow64Information,
+                                                &EmulatedPeb,
+                                                sizeof(EmulatedPeb),
+                                                NULL);
 
-        g_QueryFlag = (NT_SUCCESS(Status) && Wow64Peb != 0) ? KEY_WOW64_64KEY : 0;
-    }
-    return g_QueryFlag;
+    return NT_SUCCESS(Status) && EmulatedPeb ? KEY_WOW64_64KEY : 0;
 }
 
 static UINT SdbpGetDriveType(_In_ PCWSTR Path)
@@ -288,12 +278,12 @@ BOOL WINAPI AllowPermLayer(PCWSTR Path)
 {
     if (!Path || wcslen(Path) <= 2 || Path[1] != L':')
     {
-        SHIM_INFO("Not a full path we can operate on.\n");
+        SHIM_INFO("A path with a drive letter is needed\n");
         return FALSE;
     }
     if (SdbpGetDriveType(Path) == DRIVE_REMOTE)
     {
-        SHIM_INFO("\"%S\" is on a remote drive.\n", Path);
+        SHIM_INFO("Programs on the network drive of %S keep no layers\n", Path);
         return FALSE;
     }
     return TRUE;
@@ -307,7 +297,7 @@ BOOL WINAPI SdbGetPermLayerKeys(PCWSTR wszPath, PWSTR pwszLayers, PDWORD pdwByte
 
     if (!wszPath || !pdwBytes)
     {
-        SHIM_ERR("NULL parameter passed for wszPath or pdwBytes.\n");
+        SHIM_ERR("The path or the size is missing\n");
         return FALSE;
     }
     if (!SdbpGetProgramName(wszPath, &Program))
@@ -416,7 +406,7 @@ BOOL WINAPI SetPermLayerState(PCWSTR wszPath, PCWSTR wszLayer, DWORD dwFlags, BO
     }
     if (wcspbrk(wszLayer, LAYER_NAME_REFUSED) || (*wszLayer && wcschr(LAYER_FLAGS, *wszLayer)))
     {
-        SHIM_ERR("Only one layer without flags can be passed in at a time.\n");
+        SHIM_ERR("\"%S\" is not the name of a single layer\n", wszLayer);
         return FALSE;
     }
 

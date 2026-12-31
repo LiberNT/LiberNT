@@ -7,6 +7,8 @@
 
 #include "dll/appcompat/apphelp/layer.c"
 #include <pseh/pseh2.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #include "hostcheck.h"
 
 #define USER_KEY L"\\Registry\\User\\S-1-5-21"
@@ -114,10 +116,15 @@ VOID NTAPI RtlFreeUnicodeString(PUNICODE_STRING String)
     RtlZeroMemory(String, sizeof(*String));
 }
 
+static NTSTATUS ProcessStatus;
+static ULONG_PTR Wow64Process;
+
 NTSTATUS NTAPI NtQueryInformationProcess(HANDLE Process, PROCESSINFOCLASS Class, PVOID Information, ULONG Length, PULONG Returned)
 {
-    *(PULONG_PTR)Information = 0;
-    return STATUS_SUCCESS;
+    HOST_CHECK(Class == ProcessWow64Information && Length == sizeof(ULONG_PTR));
+    if (NT_SUCCESS(ProcessStatus))
+        *(PULONG_PTR)Information = Wow64Process;
+    return ProcessStatus;
 }
 
 static KEY *FindKey(POBJECT_ATTRIBUTES Attributes, BOOL *Layers)
@@ -589,6 +596,27 @@ static VOID TestWithoutMemory(VOID)
     }
 }
 
+static BOOL HasFlag(NTSTATUS Status, ULONG_PTR Process, ACCESS_MASK Expected)
+{
+    pid_t Child = fork();
+    int Result = 1;
+
+    if (!Child)
+    {
+        ProcessStatus = Status;
+        Wow64Process = Process;
+        _exit(Wow64QueryFlag() != Expected);
+    }
+    return waitpid(Child, &Result, 0) == Child && !Result;
+}
+
+static void TestRegistryView(void)
+{
+    HOST_CHECK(HasFlag(STATUS_SUCCESS, 0, 0));
+    HOST_CHECK(HasFlag(STATUS_SUCCESS, 0x7ffd0000, KEY_WOW64_64KEY));
+    HOST_CHECK(HasFlag(STATUS_INVALID_INFO_CLASS, 0x7ffd0000, 0));
+}
+
 int main(void)
 {
     static TEB Teb;
@@ -596,6 +624,7 @@ int main(void)
     Teb.NtTib.Self = &Teb.NtTib;
     HostUseProcessorBlock(&Teb);
     wcscpy((PWSTR)SharedUserData->NtSystemRoot, L"C:\\Windows");
+    TestRegistryView();
     TestDrive();
     TestGet();
     TestSet();

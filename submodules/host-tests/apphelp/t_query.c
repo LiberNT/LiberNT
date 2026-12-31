@@ -8,6 +8,7 @@
 #include "dll/appcompat/apphelp/hsdb.c"
 #include "hostcheck.h"
 
+#define LAYER_VARIABLE_OFFSET 2876
 #define VERSION(a, b, c, d) (((QWORD)(a) << 48) | ((QWORD)(b) << 32) | ((QWORD)(c) << 16) | (d))
 
 typedef struct _NODE
@@ -502,7 +503,7 @@ static void TestBadReference(void)
 static void TestPack(void)
 {
     SDBQUERYRESULT Query = { 0 }, Back;
-    ShimData *Data = NULL;
+    ReactOS_ShimData *Data = NULL;
     DWORD Size = 0;
     TAGID Layer;
 
@@ -512,16 +513,27 @@ static void TestPack(void)
     Query.atrLayers[0] = Layer;
     Query.dwLayerCount = 1;
     HOST_CHECK(SdbPackAppCompatData(NULL, &Query, (PVOID *)&Data, &Size));
-    HOST_CHECK(Data != NULL && Size == sizeof(ShimData) && SdbGetAppCompatDataSize(Data) == Size);
-    HOST_CHECK(Data->dwRosProcessCompatVersion == 0x501 && !wcscmp(Data->szLayerEnv, L"256Color"));
+    HOST_CHECK(Data != NULL && Size == sizeof(*Data) && SdbGetAppCompatDataSize((PVOID)Data) == Size);
+    HOST_CHECK(Data->dwRosProcessCompatVersion == 0x501 && !wcscmp((PCWSTR)((PBYTE)Data + LAYER_VARIABLE_OFFSET), L"256Color"));
+    HOST_CHECK(Data->dwMagic == REACTOS_SHIMDATA_MAGIC && Data->dwSize == Size && !Data->dwExeCount && Data->dwLayerCount == 1);
+    HOST_CHECK(!Data->ullReserved);
     HOST_CHECK(SdbUnpackAppCompatData(NULL, NULL, Data, &Back) && !memcmp(&Back, &Query, sizeof(Query)));
+    HOST_CHECK(!SdbUnpackAppCompatData(NULL, NULL, NULL, &Back) && !SdbUnpackAppCompatData(NULL, NULL, Data, NULL));
+    HOST_CHECK(!SdbGetAppCompatDataSize(NULL));
+    --Data->dwSize;
+    HOST_CHECK(!SdbUnpackAppCompatData(NULL, NULL, Data, &Back));
+    ++Data->dwSize;
+    ++Data->dwMagic;
+    HOST_CHECK(!SdbUnpackAppCompatData(NULL, NULL, Data, &Back) && !SdbGetAppCompatDataSize((PVOID)Data));
+    HOST_CHECK(!SdbPackAppCompatData(NULL, NULL, (PVOID *)&Data, &Size) && !SdbPackAppCompatData(NULL, &Query, NULL, &Size) &&
+               !SdbPackAppCompatData(NULL, &Query, (PVOID *)&Data, NULL));
     RtlFreeHeap(NULL, 0, Data);
     CheckBalance("pack");
 
     DatabaseMissing = TRUE;
     Data = NULL;
     HOST_CHECK(SdbPackAppCompatData(NULL, &Query, (PVOID *)&Data, &Size));
-    HOST_CHECK(Data != NULL && Data->dwRosProcessCompatVersion == 0 && Data->Query.dwLayerCount == 1);
+    HOST_CHECK(Data != NULL && Data->dwRosProcessCompatVersion == 0 && Data->dwLayerCount == 1);
     if (Data)
         RtlFreeHeap(NULL, 0, Data);
     HOST_CHECK(Allocations == 0);
