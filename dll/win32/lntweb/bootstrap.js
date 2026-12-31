@@ -3487,6 +3487,29 @@
             expose("CSSStyleDeclaration", classOf(body.style));
             expose("HTMLSlotElement", classOf(box.querySelector("slot")));
             expose("CustomElementRegistry", classOf(g.customElements));
+            const registry = g.CustomElementRegistry.prototype, plainDefine = registry.define, definedClasses = new WeakSet();
+            const RESERVED_NAME = /^(?:annotation-xml|color-profile|font-face(?:-src|-uri|-format|-name)?|missing-glyph)$/;
+            const customName = name => /^[a-z][^A-Z\0\t\n\f\r \/>]*-[^A-Z\0\t\n\f\r \/>]*$/.test(name) && !RESERVED_NAME.test(name);
+            Object.defineProperty(registry, "define", { configurable: true, enumerable: true, writable: true, value: { define(name, constructor, options) {
+                const text = message => "Failed to execute 'define' on 'CustomElementRegistry': " + message;
+                const refuse = (message, kind) => { throw new g.DOMException(text(message), kind); };
+                name = String(name);
+                if (typeof constructor !== "function")
+                    throw new TypeError(text("parameter 2 is not of type 'Function'."));
+                try { Reflect.construct(Object, [], constructor); }
+                catch (e) { throw new TypeError(text("constructor argument is not a constructor")); }
+                if (!customName(name))
+                    refuse("\"" + name + "\" is not a valid custom element name", "SyntaxError");
+                if (this.get(name))
+                    refuse("the name \"" + name + "\" has already been used with this registry", "NotSupportedError");
+                if (definedClasses.has(constructor))
+                    refuse("this constructor has already been used with this registry", "NotSupportedError");
+                const base = options && options.extends;
+                if (base !== undefined && base !== null && customName(String(base)))
+                    refuse("\"" + base + "\" is a valid custom element name", "NotSupportedError");
+                definedClasses.add(constructor);
+                plainDefine.call(this, name, constructor, options);
+            } }.define });
             expose("CSSStyleSheet", classOf(sheet));
             expose("StyleSheet", parentClass(g.CSSStyleSheet));
             let Rule = classOf(sheet.cssRules[0]);

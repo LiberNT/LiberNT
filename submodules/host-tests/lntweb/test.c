@@ -2791,6 +2791,49 @@ TestShownEarly(const char *Library, size_t LibraryLength, const char *Bootstrap,
 #undef FILE_SCRIPT
 }
 
+static void
+TestDefineErrors(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+#define DEFINE_ERROR(Name, Isdom, Text) Name " " Isdom " Failed to execute 'define' on 'CustomElementRegistry': " Text
+#define NOT_VALID(Name) DEFINE_ERROR("SyntaxError", "true", "\"" Name "\" is not a valid custom element name")
+    static const struct { const char *Arguments, *Expected; } Cases[] =
+    {
+        { "'x-a', A", "undefined" },
+        { "'x-a', B", DEFINE_ERROR("NotSupportedError", "true", "the name \"x-a\" has already been used with this registry") },
+        { "'x-b', A", DEFINE_ERROR("NotSupportedError", "true", "this constructor has already been used with this registry") },
+        { "'xb', B", NOT_VALID("xb") },
+        { "'X-b', B", NOT_VALID("X-b") },
+        { "'font-face', B", NOT_VALID("font-face") },
+        { "'', B", NOT_VALID("") },
+        { "'1-a', B", NOT_VALID("1-a") },
+        { "'xb', {}", DEFINE_ERROR("TypeError", "false", "parameter 2 is not of type 'Function'.") },
+        { "'x-c', () => 1", DEFINE_ERROR("TypeError", "false", "constructor argument is not a constructor") },
+        { "'x-d', B, { extends: 'x-a' }", DEFINE_ERROR("NotSupportedError", "true", "\"x-a\" is a valid custom element name") },
+        { "'x-b', B", "undefined" },
+        { "'x-\\u00e9', class extends HTMLElement {}", "undefined" },
+    };
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char Code[512], *Value;
+
+    LoadPage(Runtime, Context, "<!DOCTYPE html><html><body><x-b></x-b></body></html>", "https://portal.example/", true);
+    Run(Context, "var made = 0; class A extends HTMLElement {} class B extends HTMLElement { constructor() { super(); made++; } }");
+    for (size_t Index = 0; Index < sizeof(Cases) / sizeof(Cases[0]); Index++)
+    {
+        snprintf(Code, sizeof(Code), "(() => { try { return String(customElements.define(%s)); } catch (e) { return e.name + ' ' + (e instanceof DOMException) + ' ' + e.message; } })()",
+                 Cases[Index].Arguments);
+        Value = Query(Context, Code);
+        CHECK(strcmp(Value, Cases[Index].Expected) == 0, "define(%s) gave %s", Cases[Index].Arguments, Value);
+        free(Value);
+    }
+    Value = Query(Context, "[made, customElements.get('x-b') === B, document.querySelector('x-b') instanceof B].join()");
+    CHECK(strcmp(Value, "1,true,true") == 0, "the element of the page is %s", Value);
+    free(Value);
+    Close(Runtime, Context);
+#undef NOT_VALID
+#undef DEFINE_ERROR
+}
+
 /* An async script of a browser page holds up the load event only */
 static void
 TestAsyncScripts(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
@@ -3836,6 +3879,7 @@ main(int argc, char **argv)
     TestTagProperties(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestShownEarly(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestAsyncScripts(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestDefineErrors(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestPageParts(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestPageSelectors(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestElementProperties(Library, LibraryLength, Bootstrap, BootstrapLength);
