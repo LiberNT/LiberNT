@@ -147,14 +147,19 @@ PUBLIC _RtlpExecuteHandlerForException@20
 FUNC _RtlpExecuteHandlerForException@20
     FPO 0, 5, 0, 0, 0, FRAME_FPO
     mov edx, offset _RtlpExceptionHandler@16
-    jmp CallHandler
+    jmp _RtlpCallHandler
 ENDFUNC
 
 PUBLIC _RtlpExecuteHandlerForUnwind@20
 FUNC _RtlpExecuteHandlerForUnwind@20
     FPO 0, 5, 0, 0, 0, FRAME_FPO
     mov edx, offset _RtlpUnwindHandler@16
-CallHandler:
+    jmp _RtlpCallHandler
+ENDFUNC
+
+/* The arguments of the two routines above, with the handler of the call's own registration in edx */
+FUNC _RtlpCallHandler
+    FPO 0, 5, 3, 0, 1, FRAME_FPO
     push ebp
     mov ebp, esp
     push ebx
