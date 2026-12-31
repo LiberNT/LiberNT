@@ -66,7 +66,7 @@ list(APPEND SOURCE
     debugservice.c
     runencode.c
     processenv.c
-    error.c
+    statuserror.c
     raiseexception.c
     unhandledfilter.c
     findmessage.c

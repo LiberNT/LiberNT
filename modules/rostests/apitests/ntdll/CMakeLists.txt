@@ -353,6 +353,7 @@ list(APPEND SOURCE
     RtlRunOnce.c
     RtlRandom.c
     RtlResource.c
+    RtlStatusErrors.c
     RtlChecksum.c
     RtlSecurityObjects.c
     RtlSystemVolumeFolder.c
