@@ -29,3 +29,6 @@
 #ifdef LANGUAGE_RU_RU
     #include "lang/ru-RU.rc"
 #endif
+#ifdef LANGUAGE_HY_AM
+    #include "lang/hy-AM.rc"
+#endif
