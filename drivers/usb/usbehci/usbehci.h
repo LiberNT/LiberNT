@@ -134,7 +134,8 @@ typedef struct _EHCI_EXTENSION
     ULONG PortsToResume;
 } EHCI_EXTENSION, *PEHCI_EXTENSION;
 
-typedef struct _EHCI_ENDPOINT
+typedef struct _EHCI_ENDPOINT EHCI_ENDPOINT, *PEHCI_ENDPOINT;
+struct _EHCI_ENDPOINT
 {
     USBPORT_ENDPOINT_PROPERTIES Properties;
     PEHCI_QH QH;
@@ -150,10 +151,11 @@ typedef struct _EHCI_ENDPOINT
     ULONG ReclaimTicket;
     BOOLEAN IsInSchedule;
     BOOLEAN IsHalted;
-} EHCI_ENDPOINT, *PEHCI_ENDPOINT;
+};
 
 /* CurrentTD is the first one that is not known to be done, CompletedLength counts those before it */
-typedef struct _EHCI_TRANSFER
+typedef struct _EHCI_TRANSFER EHCI_TRANSFER, *PEHCI_TRANSFER;
+struct _EHCI_TRANSFER
 {
     LIST_ENTRY Link;
     PUSBPORT_TRANSFER_PARAMETERS Parameters;
@@ -161,7 +163,7 @@ typedef struct _EHCI_TRANSFER
     PEHCI_TD CurrentTD;
     PEHCI_TD LastTD;
     ULONG CompletedLength;
-} EHCI_TRANSFER, *PEHCI_TRANSFER;
+};
 
 extern USBPORT_REGISTRATION_PACKET EHCI_Port;
 
