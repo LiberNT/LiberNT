@@ -1229,10 +1229,17 @@ HRESULT marshal_object(struct apartment *apt, STDOBJREF *stdobjref, REFIID riid,
         if (stub) IRpcStubBuffer_Release(stub);
 
         if (hr != S_OK) {
+#ifdef __LIBERNT__
+            /* destroy the stub manager if it has no ifstubs by releasing
+             * zero external references */
+            stub_manager_ext_release(manager, 0, FALSE, TRUE);
+            stub_manager_int_release(manager);
+#else
             stub_manager_int_release(manager);
             /* destroy the stub manager if it has no ifstubs by releasing
              * zero external references */
             stub_manager_ext_release(manager, 0, FALSE, TRUE);
+#endif
             return hr;
         }
     }
