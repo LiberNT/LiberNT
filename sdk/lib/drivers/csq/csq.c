@@ -1,8 +1,28 @@
 /*
- * PROJECT:     LiberNT cancel-safe IRP queue library
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Queue IRPs through driver callbacks so that each one is either removed or cancelled, never both
- * COPYRIGHT:   Copyright 2026 LiberNT
+ * ReactOS Cancel-Safe Queue library
+ * Copyright (c) 2004, Vizzini (vizzini@plasmic.com)
+ * Licensed under the GNU GPL for the ReactOS project
+ *
+ * This file implements the ReactOS CSQ library.  For background and overview
+ * information on these routines, read csq.h.   For the authoritative reference
+ * to using these routines, see the current DDK (IoCsqXXX and CsqXxx callbacks).
+ *
+ * There are a couple of subtle races that this library is designed to avoid.
+ * Please read the code (particularly IoCsqInsertIrpEx and IoCsqRemoveIrp) for
+ * some details.
+ *
+ * In general, we try here to avoid the race between these queue/dequeue
+ * interfaces and our own cancel routine.  This library supplies a cancel
+ * routine that is used in all IRPs that are queued to it.  The major race
+ * conditions surround the proper handling of in-between cases, such as in-progress
+ * queue and de-queue operations.
+ *
+ * When you're thinking about these operations, keep in mind that three or four
+ * processors can have queue and dequeue operations in progress simultaneously,
+ * and a user thread may cancel any IRP at any time.  Also, these operations don't
+ * all happen at DISPATCH_LEVEL all of the time, so thread switching on a single
+ * processor can create races too.
+ * Copyright 2026 LiberNT
  */
 
 #include <ntifs.h>
