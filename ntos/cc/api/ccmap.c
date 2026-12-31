@@ -246,39 +246,22 @@ CcNtSetFileSizes(
         }
     }
 
-    if (NewFileSize < NtMap->Map.FileSize)
+    if (NewFileSize < NtMap->Map.FileSize && !NtMap->PinAccess)
     {
+        PMI_SEGMENT Segment = NtMap->Control->Segment;
         ULONG64 Boundary = (NewFileSize + PAGE_SIZE - 1) & ~((ULONG64)PAGE_SIZE - 1);
         ULONG64 ViewStart = Boundary & ~(ULONG64)CC_VIEW_MASK;
         BOOLEAN Detached;
-        BOOLEAN SegmentPurged;
 
-        if (!CcBcbTruncateDetach(&NtMap->Map, ViewStart, Boundary))
-        {
-            *Purged = FALSE;
-        }
-        else
-        {
-            Detached = CcMapDetachViews(&NtMap->Map, Boundary, (ULONG64)-1);
-            if (!Detached)
-            {
-                *Purged = FALSE;
-            }
-            else
-            {
-                SegmentPurged = MiSegmentPurgeTruncation(NtMap->Control->Segment, Boundary, 0);
-                *Purged = SegmentPurged;
-            }
-        }
+        CcDirtyDiscard(&NtMap->Map, Boundary, (ULONG64)-1);
+        Detached = (BOOLEAN)(CcBcbTruncateDetach(&NtMap->Map, ViewStart, Boundary) &&
+                             CcMapDetachViews(&NtMap->Map, Boundary, (ULONG64)-1));
+        *Purged = MiSegmentCut(Segment, Boundary, Detached);
+        MiSegmentZeroPageTail(Segment, NewFileSize);
     }
 
-    if (*Purged)
-    {
-        if (NewFileSize < NtMap->Map.FileSize)
-            MiSegmentZeroPageTail(NtMap->Control->Segment, NewFileSize);
-        NtMap->AllocationSize = FileSizes->AllocationSize;
-        CcMapSetSizes(&NtMap->Map, SectionSize, NewFileSize, (ULONG64)FileSizes->ValidDataLength.QuadPart);
-    }
+    NtMap->AllocationSize = FileSizes->AllocationSize;
+    CcMapSetSizes(&NtMap->Map, SectionSize, NewFileSize, (ULONG64)FileSizes->ValidDataLength.QuadPart);
     CcNtDereferenceMap(NtMap);
     return STATUS_SUCCESS;
 }
@@ -294,8 +277,6 @@ CcSetFileSizes(
 
     if (!NT_SUCCESS(Status))
         ExRaiseStatus(Status);
-    if (!Purged)
-        ExRaiseStatus(STATUS_PURGE_FAILED);
 }
 
 PFILE_OBJECT
