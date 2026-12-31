@@ -2857,7 +2857,7 @@
                     open + items.slice(0, 50).join(", ") + (items.length > 50 ? ", ..." : "") + close;
                 if (Array.isArray(value))
                     return some(value.slice(0, 51).map(item => show(item, true, next)), "[", "]");
-                const kind = value.constructor && value.constructor !== Object && value.constructor.name ? value.constructor.name + " " : "";
+                const kind = value.constructor && value.constructor !== Object.prototype.constructor && value.constructor.name ? value.constructor.name + " " : "";
                 if (value instanceof Map || value instanceof Set)
                     return kind + some([...value].map(item => show(item, true, next)), "{", "}");
                 return kind + some(Object.keys(value).slice(0, 51).map(key => key + ": " + show(value[key], true, next)), "{", "}");
