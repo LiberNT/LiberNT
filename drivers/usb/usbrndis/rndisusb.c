@@ -2002,6 +2002,7 @@ RndisInterruptComplete(
 
     if (!Adapter->Halting &&
         Status != STATUS_CANCELLED &&
+        Status != STATUS_NO_SUCH_DEVICE &&
         Status != STATUS_DEVICE_NOT_CONNECTED)
     {
         KeInsertQueueDpc(&Adapter->InterruptResubmitDpc, NULL, NULL);
@@ -2104,7 +2105,7 @@ RndisRxComplete(
              */
             UseDelayedResubmit = TRUE;
         }
-        else if (Status == STATUS_DEVICE_NOT_CONNECTED)
+        else if (Status == STATUS_NO_SUCH_DEVICE || Status == STATUS_DEVICE_NOT_CONNECTED)
         {
             ShouldResubmit = FALSE;
         }
