@@ -129,6 +129,7 @@ extern void func_FindWindowExBadName(void);
 extern void func_FontSmoothingSettings(void);
 extern void func_ForegroundConsoleMessageBox(void);
 extern void func_ForegroundHideLaunch(void);
+extern void func_ForegroundLaunchTime(void);
 extern void func_ForegroundLaunch(void);
 extern void func_ForegroundPending(void);
 extern void func_ForegroundRetake(void);
@@ -502,6 +503,7 @@ const struct test winetest_testlist[] =
     { "FontSmoothingSettings", func_FontSmoothingSettings },
     { "ForegroundConsoleMessageBox", func_ForegroundConsoleMessageBox },
     { "ForegroundHideLaunch", func_ForegroundHideLaunch },
+    { "ForegroundLaunchTime", func_ForegroundLaunchTime },
     { "ForegroundLaunch", func_ForegroundLaunch },
     { "ForegroundPending", func_ForegroundPending },
     { "ForegroundRetake", func_ForegroundRetake },

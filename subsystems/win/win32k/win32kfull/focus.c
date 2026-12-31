@@ -41,6 +41,7 @@ typedef struct _W32K_FOREGROUND_GRANT
     HANDLE ProcessId;
     LONGLONG CreateTime;
     BOOLEAN Allowed;
+    BOOLEAN PassedOn;
 } W32K_FOREGROUND_GRANT, *PW32K_FOREGROUND_GRANT;
 
 #define W32K_LAUNCH_DEPTH 8
@@ -271,6 +272,7 @@ W32kSetConsoleForeground(
             return STATUS_NO_MEMORY;
         Grant->ProcessId = PsGetProcessId(Process);
         Grant->Allowed = TRUE;
+        Grant->PassedOn = TRUE;
         InsertTailList(&W32kConsoleForegroundGrants, &Grant->Link);
     }
     Grant->CreateTime = PsGetProcessCreateTimeQuadPart(Process);
@@ -304,7 +306,8 @@ W32kProcessHoldsForeground(
     if (Depth == W32K_LAUNCH_DEPTH)
         return FALSE;
     Grant = W32kGetLaunchGrant(Process, ForegroundProcess, Depth + 1);
-    return Grant != NULL && Grant->Allowed;
+    /* A program passes its launch right on even after it used the right itself */
+    return Grant != NULL && Grant->PassedOn;
 }
 
 static
@@ -327,7 +330,6 @@ W32kGetLaunchGrant(
     if (Grant != NULL && Grant->CreateTime == CreateTime)
         return Grant;
 
-    /* FIXME: Windows records the creator's right when the process is created (SetProcessLaunchForegroundPolicy); it is taken here when the process first asks */
     /* TODO: the launch right expires after the foreground lock time-out */
     if (ForegroundProcess == NULL)
     {
@@ -352,6 +354,7 @@ W32kGetLaunchGrant(
     }
     Grant->CreateTime = CreateTime;
     Grant->Allowed = Allowed;
+    Grant->PassedOn = Allowed;
     return Grant;
 }
 
@@ -978,9 +981,6 @@ W32kProcessQueueEvents(
                 W32kThreadUnlock(&Lock);
             }
         }
-        else if (Event->Type == W32kQueueEventActivateShown)
-        {
-            Window = W32kValidateWindow(Event->Window);
         else if (Event->Type == W32kQueueEventFollowDisplay || Event->Type == W32kQueueEventReturnToDisplay)
         {
             Window = W32kValidateWindow(Event->Window);
@@ -992,6 +992,9 @@ W32kProcessQueueEvents(
                     W32kFollowDisplay(Window, Event->Distance);
             }
         }
+        else if (Event->Type == W32kQueueEventActivateShown)
+        {
+            Window = W32kValidateWindow(Event->Window);
             if (W32kWindowAlive(Window) && Window->Thread == Queue->Thread && (Window->Style & WS_VISIBLE) &&
                 (Window->Style & (WS_POPUP | WS_CHILD)) != WS_CHILD)
             {
@@ -1538,9 +1541,6 @@ W32kPostArrangeEvent(
 }
 
 BOOLEAN
-W32kPostWindowPosEvent(
-    _In_ PW32K_WINDOW Window,
-    _In_ const WINDOWPOS *Position)
 W32kPostDisplayEvent(
     _In_ PW32K_WINDOW Window,
     _In_ BOOLEAN Return,
@@ -1568,6 +1568,9 @@ W32kPostDisplayEvent(
 }
 
 BOOLEAN
+W32kPostWindowPosEvent(
+    _In_ PW32K_WINDOW Window,
+    _In_ const WINDOWPOS *Position)
 {
     PW32K_QUEUE Queue;
     PW32K_QUEUE_EVENT Event;

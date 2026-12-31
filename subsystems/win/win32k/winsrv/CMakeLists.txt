@@ -13,6 +13,6 @@ add_library(winsrv MODULE
 
 set_module_type(winsrv win32dll UNICODE ENTRYPOINT DllMain 12)
 add_delay_importlibs(winsrv gdi32 user32)
-add_importlibs(winsrv csrsrv win32u kernel32 ntdll)
+add_importlibs(winsrv basesrv csrsrv win32u kernel32 ntdll)
 add_dependencies(winsrv psdk)
 add_cd_file(TARGET winsrv DESTINATION libernt/system32 FOR all)

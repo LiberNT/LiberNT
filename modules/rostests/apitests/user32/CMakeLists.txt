@@ -128,6 +128,7 @@ list(APPEND SOURCE
     FontSmoothingSettings.c
     ForegroundConsoleMessageBox.c
     ForegroundHideLaunch.c
+    ForegroundLaunchTime.c
     ForegroundLaunch.c
     ForegroundPending.c
     ForegroundRetake.c

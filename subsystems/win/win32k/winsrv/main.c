@@ -6,11 +6,13 @@
  */
 
 #include "usersrv.h"
+#include <win/base.h>
 
 NTSTATUS NTAPI NtUserInitialize(_In_ HANDLE PowerRequestEvent, _In_ HANDLE MediaChangeEvent);
 NTSTATUS NTAPI NtUserCreateSystemThreads(VOID);
 BOOL NTAPI NtUserUserPowerCalloutWorker(VOID);
 BOOL NTAPI NtUserSoundSentry(VOID);
+BOOL NTAPI NtUserNotifyProcessCreate(_In_ DWORD ProcessId, _In_ DWORD ParentThreadId, _In_ DWORD Data, _In_ DWORD Flags);
 BOOL WINAPI ClientThreadSetup(VOID);
 
 static HANDLE UserPowerRequestEvent;
@@ -104,6 +106,19 @@ _UserSoundSentry(VOID)
     return NtUserSoundSentry();
 }
 
+/* The right to the foreground that a new program inherits is the one its creator has now, not when the program first asks */
+static
+BOOL
+NTAPI
+UserServerProcessCreated(
+    _In_ HANDLE ProcessId,
+    _In_ HANDLE ParentThreadId,
+    _In_ ULONG Data,
+    _In_ ULONG Flags)
+{
+    return NtUserNotifyProcessCreate(HandleToUlong(ProcessId), HandleToUlong(ParentThreadId), Data, Flags);
+}
+
 CSR_SERVER_DLL_INIT(UserServerDllInitialization)
 {
     NTSTATUS Status;
@@ -135,7 +150,10 @@ CSR_SERVER_DLL_INIT(UserServerDllInitialization)
     else if (!ClientThreadSetup())
         DbgPrint("winsrv: the server thread did not connect to the window manager\n");
     if (NT_SUCCESS(Status))
+    {
+        BaseSetProcessCreateNotify(UserServerProcessCreated);
         UserStartSystemThreads();
+    }
 
     return Status;
 }
