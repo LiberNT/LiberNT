@@ -406,7 +406,7 @@ LiberPyUiRegisterClass(_In_ HINSTANCE hInst)
 
     ZeroMemory(&wc, sizeof(wc));
     wc.cbSize = sizeof(wc);
-    wc.style = CS_VREDRAW | CS_HREDRAW;
+    wc.style = CS_IME | CS_VREDRAW | CS_HREDRAW;
     wc.lpfnWndProc = CandWndProc;
     wc.cbWndExtra = sizeof(LONG_PTR);
     wc.hInstance = hInst;
