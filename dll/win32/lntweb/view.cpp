@@ -698,6 +698,24 @@ CreateField(View *Self, size_t Index)
 }
 
 static void
+UpdateColors(View *Self)
+{
+    for (const auto &Field : Self->Controls)
+    {
+        if (!Field->Window)
+            continue;
+        litehtml::web_color Text = Field->css().get_color(), Back = ColorBehind(Field);
+        COLORREF TextColor = RGB(Text.red, Text.green, Text.blue), BackColor = RGB(Back.red, Back.green, Back.blue);
+
+        if (TextColor == Field->TextColor && BackColor == Field->BackColor)
+            continue;
+        Field->TextColor = TextColor;
+        Field->BackColor = BackColor;
+        InvalidateRect(Field->Window, nullptr, TRUE);
+    }
+}
+
+static void
 PlaceFields(View *Self)
 {
     HDWP Positions = BeginDeferWindowPos((int)Self->Controls.size());
@@ -747,6 +765,7 @@ PlaceFields(View *Self)
         Field->CutOff = Part.width.value() <= 0 || Part.height < Box.height;
         UpdateCaret(*Field);
     }
+    UpdateColors(Self);
     if (Positions)
         EndDeferWindowPos(Positions);
     for (const auto &Field : Self->Controls)
@@ -985,6 +1004,7 @@ Paint(View *Self)
     PAINTSTRUCT Ps;
     HDC Dc = BeginPaint(Self->Hwnd, &Ps);
 
+    UpdateColors(Self);
     Render(Self, Dc, Ps.rcPaint);
     EndPaint(Self->Hwnd, &Ps);
 }
@@ -2208,6 +2228,15 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
         case WM_CTLCOLORBTN:
         case WM_CTLCOLOREDIT:
         case WM_CTLCOLORLISTBOX:
+            for (const auto &Field : Self ? Self->Controls : decltype(Self->Controls)())
+            {
+                if (Field->Window != (HWND)LParam)
+                    continue;
+                SetTextColor((HDC)WParam, Field->TextColor);
+                SetBkColor((HDC)WParam, Field->BackColor);
+                SetDCBrushColor((HDC)WParam, Field->BackColor);
+                return (LRESULT)GetStockObject(DC_BRUSH);
+            }
             SetTextColor((HDC)WParam, RGB(0, 0, 0));
             SetBkColor((HDC)WParam, RGB(255, 255, 255));
             return (LRESULT)GetStockObject(WHITE_BRUSH);

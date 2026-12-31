@@ -452,7 +452,7 @@ void litehtml::render_item_image::calc_intrinsic_size()
         }
         // The aspect ratio couples the width with the cross-axis constraints even when a width is
         // specified; flex items use this as their transferred minimum size (CSS Flexbox 1 4.5).
-        intrinsic_width = sz.height != 0_px ? content_height * sz.width / sz.height : sz.width;
+        intrinsic_width = keep_ratio && sz.height != 0_px ? content_height * sz.width / sz.height : sz.width;
 
         // The intrinsic size is a content size, while the min/max sizes are box sizes: for a border-box
         // element the paddings and the borders have to be removed from them. The generic clamp in

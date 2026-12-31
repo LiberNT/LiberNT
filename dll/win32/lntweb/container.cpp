@@ -1659,6 +1659,8 @@ Container::create_element(const char *TagName, const litehtml::string_map &Attri
 
     if (TagName && (strcmp(TagName, "input") == 0 || strcmp(TagName, "select") == 0 || strcmp(TagName, "textarea") == 0))
         Element = std::make_shared<Control>(Document);
+    else if (TagName && strcmp(TagName, "button") == 0)
+        Element = std::make_shared<ButtonBox>(Document);
     else if (TagName && strcmp(TagName, "iframe") == 0)
         Element = std::make_shared<FrameBox>(Document);
     else if (TagName && strcmp(TagName, "body") == 0)

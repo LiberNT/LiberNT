@@ -1623,6 +1623,145 @@ Done:
     OleUninitialize();
 }
 
+/* The pixels of a row in green, blue, light blue and any other color but white */
+static VOID CountRowColors(HWND Window, INT Rows, INT (*Counts)[4])
+{
+    BITMAPINFO Info = { { sizeof(Info.bmiHeader), 400, -40 * Rows, 1, 32, BI_RGB } };
+    DWORD *Bits = NULL;
+    HDC Source = GetDC(Window), Dc = CreateCompatibleDC(NULL);
+    HBITMAP Bitmap = CreateDIBSection(Dc, &Info, DIB_RGB_COLORS, (VOID **)&Bits, NULL, 0);
+    HGDIOBJ Old;
+    INT Index;
+
+    ZeroMemory(Counts, Rows * sizeof(*Counts));
+    ok(Bitmap != NULL, "CreateDIBSection failed with %lu\n", GetLastError());
+    if (Bitmap)
+    {
+        Old = SelectObject(Dc, Bitmap);
+        RedrawWindow(Window, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW | RDW_ALLCHILDREN);
+        BitBlt(Dc, 0, 0, 400, 40 * Rows, Source, 0, 0, SRCCOPY);
+        GdiFlush();
+        for (Index = 0; Index < 400 * 40 * Rows; Index++)
+        {
+            DWORD Color = Bits[Index] & 0xFFFFFF;
+
+            if (Color != 0xFFFFFF)
+                Counts[Index / (400 * 40)][Color == 0x00FF00 ? 0 : Color == 0x0000FF ? 1 : Color == 0xABCDEF ? 2 : 3]++;
+        }
+        SelectObject(Dc, Old);
+        DeleteObject(Bitmap);
+    }
+    DeleteDC(Dc);
+    ReleaseDC(Window, Source);
+}
+
+static SIZE MeasureArial(INT Height, PCSTR Text)
+{
+    HDC Dc = GetDC(NULL);
+    HFONT Font = CreateFontA(-Height, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, 0, 0, "Arial");
+    HGDIOBJ Old = SelectObject(Dc, Font);
+    SIZE Size = { 0 };
+
+    ok(GetTextExtentPoint32A(Dc, Text, (INT)strlen(Text), &Size), "GetTextExtentPoint32 failed with %lu\n", GetLastError());
+    SelectObject(Dc, Old);
+    DeleteObject(Font);
+    ReleaseDC(NULL, Dc);
+    return Size;
+}
+
+START_TEST(DocumentFormFields)
+{
+    static const struct { PCSTR Markup; INT Green, Blue, Light; PCSTR What; } Rows[] =
+    {
+        { "<span><input type=submit value=\"Google Search\" style=\"height:30px;color:#0f0\"></span>", -1, 0, 0, "button in a frame" },
+        { "<input type=submit value=\"\" style=\"width:100px;height:30px;padding:5px\">", 3000, 0, 0, "padding inside of a button" },
+        { "<button style=\"width:100px;height:30px\"></button>", 3000, 0, 0, "button element" },
+        { "<input class=t value=\"The quick brown fox\" style=\"background:#abcdef;color:#abcdef\">", 0, 0, 3000, "text box colors" },
+        { "<span style=\"background:#abcdef\"><input class=t value=\"The quick brown fox\" style=\"background:transparent;color:#abcdef\"></span>", 0, 0, 3000, "clear text box" },
+        { "<input class=t value=\"The quick brown fox\" style=\"height:auto;background:#0f0;color:#0f0;font-size:20px;line-height:20px\">", -2, 0, 0, "text box height" },
+        { "<p>The quick brown fox</p>" },
+    };
+    SIZEL Extent = { 400 * 2540 / 96, 300 * 2540 / 96 };
+    IHTMLDocument2 *Document;
+    IOleObject *Object = NULL;
+    IOleDocument *OleDocument = NULL;
+    IOleDocumentView *View = NULL;
+    RECT Rect = { 0, 0, 400, 300 };
+    INT Index, Counts[ARRAYSIZE(Rows)][4];
+    CHAR Page[2048] = "<!DOCTYPE html><html><head><meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\"><style>"
+                      "body{margin:0;border:0;overflow:hidden;background:#fff}div{height:40px;overflow:hidden}p{margin:0;color:#000}"
+                      "span{display:inline-block;height:30px;background:#00f;vertical-align:top}"
+                      "input,button{border:0;margin:0;padding:0;outline:0;vertical-align:top;font:14px Arial;background:#0f0}"
+                      ".t{width:100px;height:30px}</style></head><body>";
+    HWND Window;
+    HRESULT hr;
+
+    OleInitialize(NULL);
+    InitHost();
+    ShowWindow(g_Host.Window, SW_SHOWNOACTIVATE);
+    Document = CreateDocument();
+    if (!Document)
+        goto Done;
+    IHTMLDocument2_QueryInterface(Document, &IID_IOleObject, (VOID **)&Object);
+    IHTMLDocument2_QueryInterface(Document, &IID_IOleDocument, (VOID **)&OleDocument);
+    ok(Object && OleDocument, "missing view interfaces\n");
+    if (!Object || !OleDocument)
+        goto Release;
+    IOleObject_SetClientSite(Object, &g_Host.IOleClientSite);
+    hr = IOleObject_SetExtent(Object, DVASPECT_CONTENT, &Extent);
+    ok(hr == S_OK, "SetExtent returned %08lx\n", hr);
+    hr = IOleDocument_CreateView(OleDocument, &g_Host.IOleInPlaceSite, NULL, 0, &View);
+    ok(hr == S_OK && View, "CreateView returned %08lx\n", hr);
+    if (!View)
+        goto Release;
+    IOleDocumentView_SetRect(View, &Rect);
+    hr = IOleDocumentView_Show(View, TRUE);
+    ok(hr == S_OK, "Show returned %08lx\n", hr);
+    Window = GetWindow(g_Host.Window, GW_CHILD);
+    ok(Window != NULL, "the view has no window\n");
+
+    for (Index = 0; Index < ARRAYSIZE(Rows); Index++)
+        sprintf(Page + strlen(Page), "<div>%s</div>", Rows[Index].Markup);
+    strcat(Page, "</body></html>");
+    LoadText(Document, Page);
+    CountRowColors(Window, ARRAYSIZE(Rows), Counts);
+    while (!Counts[ARRAYSIZE(Rows) - 1][3])
+    {
+        WaitMessage_();
+        Pump();
+        CountRowColors(Window, ARRAYSIZE(Rows), Counts);
+    }
+    for (Index = 0; Index < ARRAYSIZE(Rows) - 1; Index++)
+    {
+        INT Green = Rows[Index].Green == -1 ? 30 * MeasureArial(14, "Google Search").cx :
+                    Rows[Index].Green == -2 ? 100 * MeasureArial(20, "The quick brown fox").cy : Rows[Index].Green;
+
+        /* Windows 11 lays text out with fractional widths, GDI with whole ones */
+        if (Rows[Index].Green == -1 && Counts[Index][0] % 30 == 0 && abs(Counts[Index][0] - Green) <= 2 * 30)
+            Green = Counts[Index][0];
+        ok(Counts[Index][0] == Green && Counts[Index][1] == Rows[Index].Blue && Counts[Index][2] == Rows[Index].Light &&
+           Counts[Index][3] == 0, "%s: %d green instead of %d, %d blue, %d light, %d other\n", Rows[Index].What,
+           Counts[Index][0], Green, Counts[Index][1], Counts[Index][2], Counts[Index][3]);
+    }
+    IOleDocumentView_Show(View, FALSE);
+    ShowWindow(g_Host.Window, SW_HIDE);
+
+Release:
+    if (View)
+        IOleDocumentView_Release(View);
+    if (OleDocument)
+        IOleDocument_Release(OleDocument);
+    if (Object)
+    {
+        IOleObject_Close(Object, OLECLOSE_NOSAVE);
+        IOleObject_SetClientSite(Object, NULL);
+        IOleObject_Release(Object);
+    }
+    IHTMLDocument2_Release(Document);
+Done:
+    OleUninitialize();
+}
+
 static LONG BoxScrollTop(IHTMLDocument2 *Document, LPCWSTR Id)
 {
     IHTMLDocument3 *Document3 = NULL;

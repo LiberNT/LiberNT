@@ -641,6 +641,20 @@ TestMovedBoxes()
     CHECK(Places.TakeMoved() == std::vector<std::string>{ "b" });
 }
 
+/* Edge 159 on Windows 11 makes the frame as wide as the button */
+static void
+TestButtonFrame()
+{
+    TestContainer Container;
+    litehtml::document::ptr Document = Load(Container, PAGE(
+        "<span id=f style='display:inline-block'><input id=b type=submit value=Search style='height:60px'></span>"
+        "<span id=g style='display:inline-block'><input id=c type=submit value=Search></span>"));
+    litehtml::pixel_t Width = Find(Document, "#c")->get_placement().width;
+
+    CHECK(Width.value() > 0 && Find(Document, "#b")->get_placement().width == Width);
+    CHECK(Find(Document, "#f")->get_placement().width == Find(Document, "#g")->get_placement().width);
+}
+
 /* Edge 159 on Windows 11 moves this far for the same keys */
 static void
 TestKeys()
@@ -690,6 +704,48 @@ TestKeys()
     CHECK(!lntweb::KeyDistance(0x26, 4, 608, Right, Down));
 }
 
+static void
+TestPlainFields()
+{
+    static const struct { const char *Style; int Radius; } Checks[] =
+    {
+        { "", 3 }, { "width:90px;color:red", 3 }, { "background:#eee", 0 }, { "border:0", 0 }, { "border-color:#777", 0 },
+        { "border-left-width:2px", 0 }, { "border-radius:9px", 9 }, { "border:0;border-radius:9px", 9 },
+        { "background-image:url(a.png)", 0 },
+    };
+
+    for (const auto &Check : Checks)
+    {
+        TestContainer Container;
+        litehtml::document::ptr Document = Load(Container, PAGE("<button id=b>x</button><input id=t type=text>"));
+
+        for (const char *Id : { "#b", "#t" })
+        {
+            litehtml::element::ptr Field = Find(Document, Id);
+            Field->set_attr("style", Check.Style);
+            Document->root()->refresh_styles();
+            Field->parse_attributes();
+            Field->compute_styles();
+            lntweb::RoundPlainField(Field->css());
+            CHECK(Field->css().get_borders().radius.top_left_x.val() == Check.Radius);
+        }
+    }
+}
+
+static void
+TestColorBehind()
+{
+    TestContainer Container;
+    litehtml::document::ptr Document = Load(Container, PAGE(
+        "<input id=a><div style='background:#123456'><input id=b style='background:transparent'>"
+        "<input id=c style='background:rgba(255,255,255,0.4)'></div><input id=d style='background:transparent'>"));
+
+    CHECK(lntweb::ColorBehind(Find(Document, "#a")) == litehtml::web_color(255, 255, 255));
+    CHECK(lntweb::ColorBehind(Find(Document, "#b")) == litehtml::web_color(0x12, 0x34, 0x56));
+    CHECK(lntweb::ColorBehind(Find(Document, "#c")) == litehtml::web_color(113, 133, 154));
+    CHECK(lntweb::ColorBehind(Find(Document, "#d")) == litehtml::web_color(255, 255, 255));
+}
+
 int
 main(int argc, char **argv)
 {
@@ -725,6 +781,9 @@ main(int argc, char **argv)
     TestScrollAreas();
     TestMovedBoxes();
     TestKeys();
+    TestButtonFrame();
+    TestPlainFields();
+    TestColorBehind();
     printf("lntweb.layout: %d failures\n", Failures);
     return Failures ? 1 : 0;
 }

@@ -14,6 +14,7 @@
 #include <windows.h>
 #include <unknwn.h>
 #include <litehtml.h>
+#include <litehtml/el_button.h>
 #include <plutovg.h>
 #include "effects.h"
 #include "picturequeue.h"
@@ -225,6 +226,8 @@ public:
     std::shared_ptr<litehtml::render_item> create_render_item(
         const std::shared_ptr<litehtml::render_item> &Parent) override;
 
+    void compute_styles(bool Recursive = true) override;
+
     std::string Type() const;
     bool IsTextLine() const;
     std::string Caption() const;
@@ -235,6 +238,16 @@ public:
     bool Clipped = false;
     bool CutOff = false;
     bool CaretHidden = false;
+    COLORREF TextColor = RGB(0, 0, 0);
+    COLORREF BackColor = RGB(255, 255, 255);
+};
+
+class ButtonBox : public litehtml::el_button
+{
+public:
+    explicit ButtonBox(const std::shared_ptr<litehtml::document> &Document) : litehtml::el_button(Document) {}
+
+    void compute_styles(bool Recursive = true) override;
 };
 
 class FrameBox : public litehtml::html_tag

@@ -7,6 +7,7 @@
 
 #include "lntwebp.h"
 #include "fieldbox.h"
+#include "pagestyle.h"
 
 #include <render_control.h>
 #include <cmath>
@@ -108,15 +109,30 @@ Control::get_content_size(litehtml::size &Size, litehtml::pixel_t)
         litehtml::pixel_t Width = (Document && css().get_font())
                                       ? Document->container()->text_width(Text.c_str(), css().get_font())
                                       : (int)Text.size() * Char;
-        Size.width = Width + 16;
-        Size.height = Height + 6;
+        Size.width = Width;
+        Size.height = Height;
     }
     else
     {
         int Columns = atoi(get_attr("size", "20"));
         Size.width = std::max(Columns, 1) * Char + 8;
-        Size.height = Height + 6;
+        Size.height = Height;
     }
+}
+
+void
+Control::compute_styles(bool Recursive)
+{
+    litehtml::html_tag::compute_styles(Recursive);
+    if (IsButton() || IsTextLine())
+        RoundPlainField(css());
+}
+
+void
+ButtonBox::compute_styles(bool Recursive)
+{
+    litehtml::el_button::compute_styles(Recursive);
+    RoundPlainField(css());
 }
 
 litehtml::control_type
