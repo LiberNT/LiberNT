@@ -7,7 +7,6 @@
 #include "drivers/network/afd/afd/sendwindow.c"
 #include <hostrt.h>
 
-DWORD DebugTraceLevel = MIN_TRACE;
 static LONG Outstanding;
 static BOOLEAN FailAllocation, FailResident;
 static POOL_TYPE LastPool;

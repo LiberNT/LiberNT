@@ -39,11 +39,11 @@ AfdGiveStreamData(PAFD_FCB FCB, PIRP Irp, PNTSTATUS Status)
 }
 
 static BOOLEAN
-AfdGive(PAFD_FCB FCB, PIRP Irp, UINT Function, PNTSTATUS Status)
+AfdGive(PAFD_FCB FCB, PIRP Irp, AFD_LIST Kind, PNTSTATUS Status)
 {
-    if (!IsListEmpty(&FCB->PendingIrpList[Function]))
+    if (!IsListEmpty(&FCB->PendingIrpList[Kind]))
         return FALSE;
-    return Function == FUNCTION_RECV_OOB ? AfdGiveUrgentData(FCB, Irp, Status) : AfdGiveStreamData(FCB, Irp, Status);
+    return Kind == AfdUrgentReceives ? AfdGiveUrgentData(FCB, Irp, Status) : AfdGiveStreamData(FCB, Irp, Status);
 }
 
 /* Urgent bytes come from a place of their own, which only a stream has whose program does not want them between the others */
@@ -57,16 +57,13 @@ AfdCheckUrgent(PAFD_FCB FCB, const AFD_INCOMING *Receive)
     return (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) ? STATUS_NOT_SUPPORTED : STATUS_SUCCESS;
 }
 
-NTSTATUS NTAPI
-AfdConnectedSocketReadData(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp, BOOLEAN Short)
+NTSTATUS
+AfdReceive(PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
     PAFD_FCB FCB = IrpSp->FileObject->FsContext;
     PAFD_INCOMING Receive;
     NTSTATUS Status;
-    UINT Function;
-
-    UNREFERENCED_PARAMETER(DeviceObject);
-    UNREFERENCED_PARAMETER(Short);
+    AFD_LIST Kind;
 
     AfdLock(FCB);
 
@@ -86,8 +83,8 @@ AfdConnectedSocketReadData(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCA
         AfdReleaseReceive(Irp);
         return AfdUnlockAndComplete(FCB, Irp, Status, 0);
     }
-    Function = (Receive->TdiFlags & TDI_RECEIVE_EXPEDITED) ? FUNCTION_RECV_OOB : FUNCTION_RECV;
-    FCB->EventSelectDisabled &= ~(Function == FUNCTION_RECV ? AFD_EVENT_RECEIVE : AFD_EVENT_OOB_RECEIVE);
+    Kind = (Receive->TdiFlags & TDI_RECEIVE_EXPEDITED) ? AfdUrgentReceives : AfdReceives;
+    FCB->EventSelectDisabled &= ~(Kind == AfdReceives ? AFD_EVENT_RECEIVE : AFD_EVENT_OOB_RECEIVE);
 
     Irp->IoStatus.Information = 0;
     if (FCB->ReceiveShutdown)
@@ -100,17 +97,17 @@ AfdConnectedSocketReadData(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCA
         if (FCB->PollState & AFD_EVENT_ABORT)
             FCB->Recv.Content = FCB->Recv.BytesUsed = FCB->OobLength = 0;
 
-        if (!AfdGive(FCB, Irp, Function, &Status))
+        if (!AfdGive(FCB, Irp, Kind, &Status))
         {
             if (AfdMayWait(FCB, Receive))
             {
-                AfdQueueReceive(FCB, Irp, Function);
+                AfdQueueReceive(FCB, Irp, Kind);
                 AfdRetryStream(FCB);
                 AfdUnlock(FCB);
                 return STATUS_PENDING;
             }
             AfdRetryStream(FCB);
-            if (!AfdGive(FCB, Irp, Function, &Status))
+            if (!AfdGive(FCB, Irp, Kind, &Status))
                 Status = Irp->IoStatus.Information ? STATUS_SUCCESS : STATUS_CANT_WAIT;
         }
         AfdRetryStream(FCB);
@@ -122,7 +119,7 @@ AfdConnectedSocketReadData(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCA
 
 /* TRUE if data was there and all of it could be done without a request packet */
 BOOLEAN
-AfdFastConnectedSocketReadData(PFILE_OBJECT FileObject, PVOID InputBuffer, ULONG InputBufferLength, PIO_STATUS_BLOCK IoStatus)
+AfdReceiveAtOnce(PFILE_OBJECT FileObject, PVOID InputBuffer, ULONG InputBufferLength, PIO_STATUS_BLOCK IoStatus)
 {
     PAFD_FCB FCB = FileObject->FsContext;
     KPROCESSOR_MODE Mode = ExGetPreviousMode();
@@ -156,8 +153,8 @@ AfdFastConnectedSocketReadData(PFILE_OBJECT FileObject, PVOID InputBuffer, ULONG
     AfdLookForReset(FCB);
     Available = FCB->Recv.Content - FCB->Recv.BytesUsed;
     if ((FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) || FCB->SharedData.State != SOCKET_STATE_CONNECTED || !Available ||
-        (FCB->PollState & AFD_EVENT_ABORT) || !IsListEmpty(&FCB->PendingIrpList[FUNCTION_RECV]) ||
-        !IsListEmpty(&FCB->PendingIrpList[FUNCTION_RECV_OOB]) || !IsListEmpty(&FCB->PendingIrpList[FUNCTION_ACCEPT]))
+        (FCB->PollState & AFD_EVENT_ABORT) || !IsListEmpty(&FCB->PendingIrpList[AfdReceives]) ||
+        !IsListEmpty(&FCB->PendingIrpList[AfdUrgentReceives]) || !IsListEmpty(&FCB->PendingIrpList[AfdAcceptsData]))
     {
         AfdUnlock(FCB);
         return FALSE;

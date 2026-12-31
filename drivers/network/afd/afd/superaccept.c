@@ -7,6 +7,7 @@
 
 #include "afd.h"
 #include "accept.h"
+#include "receive.h"
 #include "usermemory.h"
 
 /* What the driver keeps of a request while it waits: the buffer of the program, locked, and the socket that was reserved */
@@ -104,7 +105,7 @@ AfdCancelAcceptData(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 static VOID
 AfdAwaitFirstData(PAFD_FCB New, PIRP Irp)
 {
-    InsertTailList(&New->PendingIrpList[FUNCTION_ACCEPT], &Irp->Tail.Overlay.ListEntry);
+    InsertTailList(&New->PendingIrpList[AfdAcceptsData], &Irp->Tail.Overlay.ListEntry);
     (void)IoSetCancelRoutine(Irp, AfdCancelAcceptData);
     if (Irp->Cancel && IoSetCancelRoutine(Irp, NULL))
     {
@@ -112,7 +113,7 @@ AfdAwaitFirstData(PAFD_FCB New, PIRP Irp)
         AfdCompleteAcceptData(Irp, STATUS_CANCELLED, 0);
         return;
     }
-    AfdSatisfyAcceptData(New);
+    AfdAdvanceStream(New);
 }
 
 /* The address begins with its area and the last two bytes of the area are its length. The library looks for it there */
@@ -162,13 +163,13 @@ AfdWriteLocalAddress(PUCHAR Area, ULONG Length, ULONG Type, PFILE_OBJECT Connect
 VOID
 AfdServeSuperAccept(PAFD_FCB FCB, PIRP Irp)
 {
-    PAFD_TDI_OBJECT_QELT Connection = AfdFirstConnection(FCB);
+    PAFD_PEER Connection = AfdFirstConnection(FCB);
     PAFD_WANTED_CONNECTION Wanted = AfdWantedOf(Irp);
     PUCHAR Area = (PUCHAR)Wanted->Buffer->MappedSystemVa + Wanted->DataLength;
     PAFD_FCB New = Wanted->File->FsContext;
     NTSTATUS Status;
 
-    Status = AfdWriteAddress(Area + Wanted->LocalLength, Wanted->RemoteLength, Connection->ConnInfo->RemoteAddress);
+    Status = AfdWriteAddress(Area + Wanted->LocalLength, Wanted->RemoteLength, Connection->Information->RemoteAddress);
     if (NT_SUCCESS(Status) && Wanted->LocalLength)
         Status = AfdWriteLocalAddress(Area, Wanted->LocalLength, FCB->LocalAddress->Address[0].AddressType, Connection->Object.Object);
     if (!NT_SUCCESS(Status))
@@ -277,7 +278,7 @@ AfdCaptureSuperAccept(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION 
 }
 
 NTSTATUS
-AfdSuperAccept(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
+AfdSuperAccept(PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
     PAFD_FCB FCB = IrpSp->FileObject->FsContext;
     AFD_SUPER_ACCEPT_INFO Request;
@@ -291,7 +292,7 @@ AfdSuperAccept(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
     if (NT_SUCCESS(Status) && !AfdPartsFit(&Request, IrpSp->Parameters.DeviceIoControl.InputBufferLength))
         Status = STATUS_BUFFER_TOO_SMALL;
     if (NT_SUCCESS(Status))
-        Status = AfdCaptureSuperAccept(DeviceObject, Irp, IrpSp, &Request);
+        Status = AfdCaptureSuperAccept(IrpSp->DeviceObject, Irp, IrpSp, &Request);
     if (!NT_SUCCESS(Status))
         return AfdUnlockAndComplete(FCB, Irp, Status, 0);
 
@@ -304,7 +305,7 @@ AfdSuperAccept(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
     }
     else
     {
-        Status = AfdWaitInList(FCB, Irp, FUNCTION_PREACCEPT);
+        Status = AfdWaitInList(FCB, Irp, AfdListens);
     }
     AfdUnlock(FCB);
     return Status;
@@ -329,7 +330,7 @@ AfdCancelSuperAcceptFor(PFILE_OBJECT File)
 
     FCB = Listener->FsContext;
     AfdLock(FCB);
-    List = &FCB->PendingIrpList[FUNCTION_PREACCEPT];
+    List = &FCB->PendingIrpList[AfdListens];
     for (Entry = List->Flink; Entry != List; Entry = Entry->Flink)
     {
         Irp = CONTAINING_RECORD(Entry, IRP, Tail.Overlay.ListEntry);

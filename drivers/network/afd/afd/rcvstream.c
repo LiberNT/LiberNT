@@ -11,6 +11,8 @@
 #include "endpoint.h"
 #include "receive.h"
 
+static IO_COMPLETION_ROUTINE AfdStreamArrived;
+
 BOOLEAN
 AfdStreamEnded(PAFD_FCB FCB)
 {
@@ -92,7 +94,7 @@ AfdAskTransport(PAFD_FCB FCB)
             Flags |= TDI_RECEIVE_PEEK;
     }
 
-    if (TdiReceiveEx(&FCB->ReceiveIrp.InFlightRequest, FCB->Connection.Object, Flags, Buffer, Length, ReceiveComplete, FCB,
+    if (TdiReceiveEx(&FCB->ReceiveIrp.InFlightRequest, FCB->Connection.Object, Flags, Buffer, Length, AfdStreamArrived, FCB,
                      AfdWindowResident(FCB->Recv.Window)) != STATUS_PENDING)
     {
         State->Starved = TRUE;
@@ -116,7 +118,7 @@ AfdLookForReset(PAFD_FCB FCB)
 
     State->Asked = AFD_ASKED_LOOK;
     (void)TdiReceiveEx(&FCB->ReceiveIrp.InFlightRequest, FCB->Connection.Object, TDI_RECEIVE_NORMAL | TDI_RECEIVE_PEEK, &State->Byte, 1,
-                       ReceiveComplete, FCB, AfdWindowResident(FCB->Recv.Window));
+                       AfdStreamArrived, FCB, AfdWindowResident(FCB->Recv.Window));
 }
 
 static VOID
@@ -176,7 +178,7 @@ AfdServeAccepts(PAFD_FCB FCB)
     ULONG Length;
     PIRP Irp;
 
-    while ((FCB->Recv.Content != FCB->Recv.BytesUsed || AfdStreamEnded(FCB)) && (Irp = AfdTakeWaiting(FCB, FUNCTION_ACCEPT)) != NULL)
+    while ((FCB->Recv.Content != FCB->Recv.BytesUsed || AfdStreamEnded(FCB)) && (Irp = AfdTakeWaiting(FCB, AfdAcceptsData)) != NULL)
     {
         Length = AfdGiveFirstData(Irp, FCB->Recv.Window + FCB->Recv.BytesUsed, FCB->Recv.Content - FCB->Recv.BytesUsed);
         FCB->Recv.BytesUsed += Length;
@@ -190,11 +192,11 @@ AfdServeReceives(PAFD_FCB FCB)
     NTSTATUS Status;
     PIRP Irp;
 
-    while ((FCB->Recv.Content != FCB->Recv.BytesUsed || AfdStreamEnded(FCB)) && (Irp = AfdTakeWaiting(FCB, FUNCTION_RECV)) != NULL)
+    while ((FCB->Recv.Content != FCB->Recv.BytesUsed || AfdStreamEnded(FCB)) && (Irp = AfdTakeWaiting(FCB, AfdReceives)) != NULL)
     {
         if (!AfdGiveStreamData(FCB, Irp, &Status))
         {
-            AfdReturnWaiting(FCB, Irp, FUNCTION_RECV);
+            AfdReturnWaiting(FCB, Irp, AfdReceives);
             break;
         }
         AfdFinishReceive(Irp, Status, Irp->IoStatus.Information);
@@ -204,7 +206,7 @@ AfdServeReceives(PAFD_FCB FCB)
     if (FCB->ReceiveShutdown && (FCB->Recv.Content != FCB->Recv.BytesUsed || FCB->OobLength))
         AfdAbortConnection(FCB, TRUE);
 
-    while ((FCB->OobLength || AfdStreamEnded(FCB)) && (Irp = AfdTakeWaiting(FCB, FUNCTION_RECV_OOB)) != NULL)
+    while ((FCB->OobLength || AfdStreamEnded(FCB)) && (Irp = AfdTakeWaiting(FCB, AfdUrgentReceives)) != NULL)
     {
         (void)AfdGiveUrgentData(FCB, Irp, &Status);
         AfdFinishReceive(Irp, Status, Irp->IoStatus.Information);
@@ -213,10 +215,10 @@ AfdServeReceives(PAFD_FCB FCB)
     /* Nothing is under way that could complete them */
     if (FCB->Recv.Window && AfdWindowReceiveState(FCB->Recv.Window)->Starved && !FCB->ReceiveIrp.InFlightRequest)
     {
-        while ((Irp = AfdTakeWaiting(FCB, FUNCTION_ACCEPT)) != NULL)
+        while ((Irp = AfdTakeWaiting(FCB, AfdAcceptsData)) != NULL)
             AfdCompleteAcceptData(Irp, STATUS_INSUFFICIENT_RESOURCES, 0);
-        AfdFailWaiting(FCB, FUNCTION_RECV, STATUS_INSUFFICIENT_RESOURCES);
-        AfdFailWaiting(FCB, FUNCTION_RECV_OOB, STATUS_INSUFFICIENT_RESOURCES);
+        AfdFailWaiting(FCB, AfdReceives, STATUS_INSUFFICIENT_RESOURCES);
+        AfdFailWaiting(FCB, AfdUrgentReceives, STATUS_INSUFFICIENT_RESOURCES);
     }
 }
 
@@ -235,7 +237,7 @@ AfdReportStream(PAFD_FCB FCB)
         FCB->PollStatus[FD_OOB_BIT] = STATUS_SUCCESS;
     }
     if (FCB->PollState & (AFD_EVENT_RECEIVE | AFD_EVENT_OOB_RECEIVE | AFD_EVENT_DISCONNECT | AFD_EVENT_ABORT))
-        PollReeval(FCB->DeviceExt, FCB->FileObject);
+        AfdReportEvents(FCB);
 }
 
 /* What completes on the way only asks for another round, so the receives that wait are served strictly in order */
@@ -267,14 +269,8 @@ AfdRetryStream(PAFD_FCB FCB)
     AfdAdvanceStream(FCB);
 }
 
-VOID
-AfdSatisfyAcceptData(PAFD_FCB FCB)
-{
-    AfdAdvanceStream(FCB);
-}
-
-NTSTATUS NTAPI
-ReceiveComplete(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
+static NTSTATUS NTAPI
+AfdStreamArrived(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
 {
     PAFD_FCB FCB = Context;
 
@@ -287,8 +283,8 @@ ReceiveComplete(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
 
     if (FCB->SharedData.State == SOCKET_STATE_CLOSED)
     {
-        AfdFailWaiting(FCB, FUNCTION_RECV, STATUS_FILE_CLOSED);
-        AfdFailWaiting(FCB, FUNCTION_RECV_OOB, STATUS_FILE_CLOSED);
+        AfdFailWaiting(FCB, AfdReceives, STATUS_FILE_CLOSED);
+        AfdFailWaiting(FCB, AfdUrgentReceives, STATUS_FILE_CLOSED);
     }
     else
     {

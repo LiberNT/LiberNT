@@ -42,14 +42,14 @@ AfdTakeSend(PAFD_FCB FCB, PAFD_OUTGOING Send)
 static VOID
 AfdReportRoom(PAFD_FCB FCB)
 {
-    if (FCB->Send.BytesUsed >= FCB->Send.Size || FCB->SendClosed || !IsListEmpty(&FCB->PendingIrpList[FUNCTION_SEND]))
+    if (FCB->Send.BytesUsed >= FCB->Send.Size || FCB->SendClosed || !IsListEmpty(&FCB->PendingIrpList[AfdSends]))
     {
         FCB->PollState &= ~AFD_EVENT_SEND;
         return;
     }
     FCB->PollState |= AFD_EVENT_SEND;
     FCB->PollStatus[FD_WRITE_BIT] = STATUS_SUCCESS;
-    PollReeval(FCB->DeviceExt, FCB->FileObject);
+    AfdReportEvents(FCB);
 }
 
 /* Only while the transport has nothing of it */
@@ -70,7 +70,7 @@ AfdBrokenStatus(PAFD_FCB FCB)
 }
 
 /* The connection is broken. The first reason stays, and nothing keeps a program from a send that tells it */
-VOID
+static VOID
 AfdFailSendQueue(PAFD_FCB FCB, NTSTATUS Status)
 {
     ASSERT(!NT_SUCCESS(Status));
@@ -80,15 +80,15 @@ AfdFailSendQueue(PAFD_FCB FCB, NTSTATUS Status)
         FCB->PollStatus[FD_CLOSE_BIT] = FCB->LastReceiveStatus = Status;
     FCB->PollState |= AFD_EVENT_ABORT | AFD_EVENT_SEND;
     FCB->PollStatus[FD_WRITE_BIT] = STATUS_SUCCESS;
-    AfdEndWaiting(FCB, FUNCTION_SEND, Status);
-    PollReeval(FCB->DeviceExt, FCB->FileObject);
+    AfdEndWaiting(FCB, AfdSends, Status);
+    AfdReportEvents(FCB);
 }
 
 /* The start of the window is free again. Sends that are through with it go to the list, one that is being cancelled ends there */
 static VOID
 AfdRemoveSent(PAFD_FCB FCB, ULONG Length, PLIST_ENTRY Finished)
 {
-    PLIST_ENTRY List = &FCB->PendingIrpList[FUNCTION_SEND], Entry, Next;
+    PLIST_ENTRY List = &FCB->PendingIrpList[AfdSends], Entry, Next;
     PAFD_OUTGOING Send;
     PIRP Irp;
 
@@ -116,7 +116,7 @@ AfdRemoveSent(PAFD_FCB FCB, ULONG Length, PLIST_ENTRY Finished)
 static VOID
 AfdTakeWaitingSends(PAFD_FCB FCB)
 {
-    PLIST_ENTRY List = &FCB->PendingIrpList[FUNCTION_SEND], Entry;
+    PLIST_ENTRY List = &FCB->PendingIrpList[AfdSends], Entry;
     PAFD_OUTGOING Send;
     PIRP Irp;
 
@@ -220,7 +220,7 @@ static VOID
 AfdEndBehindSends(PAFD_FCB FCB)
 {
     if (!FCB->Send.BytesUsed || AfdStreamBroken(FCB))
-        RetryDisconnectCompletion(FCB);
+        AfdSendsDone(FCB);
 }
 
 /* There is room in the window, or a send that others have waited for is gone */
@@ -274,7 +274,7 @@ AfdWindowSent(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
 
     if (FCB->SharedData.State == SOCKET_STATE_CLOSED)
     {
-        AfdEndWaiting(FCB, FUNCTION_SEND, STATUS_FILE_CLOSED);
+        AfdEndWaiting(FCB, AfdSends, STATUS_FILE_CLOSED);
     }
     else
     {
@@ -344,7 +344,7 @@ AfdStartAfterSend(PAFD_FCB FCB, ULONG Length)
     if (FCB->Send.BytesUsed == Length)
     {
         AfdEmptyWindow(FCB);
-        AfdEndWaiting(FCB, FUNCTION_SEND, Status);
+        AfdEndWaiting(FCB, AfdSends, Status);
         AfdReportRoom(FCB);
     }
     else
@@ -362,7 +362,7 @@ AfdSendWithConnect(PAFD_FCB FCB, PIRP Irp)
     const ULONG Length = Send->Length;
     NTSTATUS Status = STATUS_SUCCESS;
 
-    ASSERT(!FCB->Send.BytesUsed && IsListEmpty(&FCB->PendingIrpList[FUNCTION_SEND]));
+    ASSERT(!FCB->Send.BytesUsed && IsListEmpty(&FCB->PendingIrpList[AfdSends]));
 
     if (AfdStreamBroken(FCB))
     {
@@ -373,7 +373,7 @@ AfdSendWithConnect(PAFD_FCB FCB, PIRP Irp)
         AfdTakeSend(FCB, Send);
         if (Send->Taken < Length)
         {
-            (void)AfdWaitInList(FCB, Irp, FUNCTION_SEND);
+            (void)AfdWaitInList(FCB, Irp, AfdSends);
             AfdReportRoom(FCB);
             (void)AfdStartAfterSend(FCB, FCB->Send.BytesUsed);
             return;
@@ -384,17 +384,14 @@ AfdSendWithConnect(PAFD_FCB FCB, PIRP Irp)
     AfdFinishSend(Irp, Status, NT_SUCCESS(Status) ? Length : 0);
 }
 
-NTSTATUS NTAPI
-AfdConnectedSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp, BOOLEAN Short)
+NTSTATUS
+AfdSend(PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
     PAFD_FCB FCB = IrpSp->FileObject->FsContext;
     BOOLEAN Immediate;
     PAFD_OUTGOING Send;
     NTSTATUS Status;
     ULONG Length;
-
-    UNREFERENCED_PARAMETER(DeviceObject);
-    UNREFERENCED_PARAMETER(Short);
 
     AfdLock(FCB);
     if (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS)
@@ -411,7 +408,7 @@ AfdConnectedSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOC
 
     /* A send does not overtake those that wait */
     Immediate = !(Send->AfdFlags & AFD_OVERLAPPED) && ((Send->AfdFlags & AFD_IMMEDIATE) || FCB->NonBlocking);
-    if (IsListEmpty(&FCB->PendingIrpList[FUNCTION_SEND]))
+    if (IsListEmpty(&FCB->PendingIrpList[AfdSends]))
         AfdTakeSend(FCB, Send);
     Length = Send->Taken;
     if (Length ? Length < Send->Length : Immediate)
@@ -430,7 +427,7 @@ AfdConnectedSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOC
         return AfdUnlockAndComplete(FCB, Irp, Status, NT_SUCCESS(Status) ? Length : 0);
     }
 
-    Status = AfdWaitInList(FCB, Irp, FUNCTION_SEND);
+    Status = AfdWaitInList(FCB, Irp, AfdSends);
     if (Length)
         (void)AfdStartAfterSend(FCB, Length);
     AfdUnlock(FCB);
@@ -440,7 +437,7 @@ AfdConnectedSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOC
 /* A small send that need not wait is copied from the memory of the program at once. Everything unusual is left to the slow way,
    a fault on the way too: the window does not count the bytes before all of them are there */
 BOOLEAN
-AfdFastConnectedSocketWriteData(PFILE_OBJECT FileObject, PVOID InputBuffer, ULONG InputBufferLength, PIO_STATUS_BLOCK IoStatus)
+AfdSendAtOnce(PFILE_OBJECT FileObject, PVOID InputBuffer, ULONG InputBufferLength, PIO_STATUS_BLOCK IoStatus)
 {
     PAFD_FCB FCB = FileObject->FsContext;
     KPROCESSOR_MODE Mode = ExGetPreviousMode();
@@ -456,7 +453,7 @@ AfdFastConnectedSocketWriteData(PFILE_OBJECT FileObject, PVOID InputBuffer, ULON
 
     AfdLock(FCB);
     if ((FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) || !NT_SUCCESS(AfdCheckBeforeBuffers(FCB)) || AfdStreamBroken(FCB) ||
-        !IsListEmpty(&FCB->PendingIrpList[FUNCTION_SEND]) || Buffer.len > FCB->Send.Size || !AfdSendRoom(FCB, Buffer.len))
+        !IsListEmpty(&FCB->PendingIrpList[AfdSends]) || Buffer.len > FCB->Send.Size || !AfdSendRoom(FCB, Buffer.len))
     {
         AfdUnlock(FCB);
         return FALSE;

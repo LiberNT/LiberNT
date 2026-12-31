@@ -9,18 +9,82 @@
 #include "endpoint.h"
 #include <mstcpip.h>
 
-#if DBG
-DWORD DebugTraceLevel = MIN_TRACE;
-#endif
-
-VOID
-OskitDumpBuffer(PCHAR Buffer, UINT Len)
+/* TODO: the data of a peer that waits to be accepted, and socket groups */
+static NTSTATUS
+AfdNotImplemented(PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
-    UINT Index;
+    UNREFERENCED_PARAMETER(IrpSp);
+    return AfdComplete(Irp, STATUS_NOT_IMPLEMENTED, 0);
+}
 
-    for (Index = 0; Index < Len; Index++)
-        DbgPrint("%s%02x", Index % 16 ? " " : "\n", (UCHAR)Buffer[Index]);
-    DbgPrint("\n");
+static NTSTATUS
+AfdControl(PIRP Irp, PIO_STACK_LOCATION IrpSp)
+{
+    static const struct
+    {
+        ULONG Code;
+        AFD_HANDLER *Handler;
+    } Controls[] = {
+        { IOCTL_AFD_SEND, AfdSend },
+        { IOCTL_AFD_RECV, AfdReceive },
+        { IOCTL_AFD_SEND_DATAGRAM, AfdSendToAddress },
+        { IOCTL_AFD_RECV_DATAGRAM, AfdReceiveFrom },
+        { IOCTL_AFD_SELECT, AfdSelect },
+        { IOCTL_AFD_EVENT_SELECT, AfdEventSelect },
+        { IOCTL_AFD_ENUM_NETWORK_EVENTS, AfdEnumEvents },
+        { IOCTL_AFD_ADDRESS_LIST_CHANGE, AfdWaitForAddressListChange },
+        { IOCTL_AFD_BIND, AfdBindSocket },
+        { IOCTL_AFD_CONNECT, AfdConnect },
+        { IOCTL_AFD_SUPER_CONNECT, AfdConnect },
+        { IOCTL_AFD_DISCONNECT, AfdDisconnect },
+        { IOCTL_AFD_START_LISTEN, AfdListen },
+        { IOCTL_AFD_WAIT_FOR_LISTEN, AfdWaitForPeer },
+        { IOCTL_AFD_ACCEPT, AfdAccept },
+        { IOCTL_AFD_DEFER_ACCEPT, AfdDeferAccept },
+        { IOCTL_AFD_SUPER_ACCEPT, AfdSuperAccept },
+        { IOCTL_AFD_TRANSMIT_FILE, AfdTransmitFile },
+        { IOCTL_AFD_TRANSMIT_PACKETS, AfdTransmitPackets },
+        { IOCTL_AFD_SET_CONTEXT, AfdSetContext },
+        { IOCTL_AFD_GET_CONTEXT, AfdGetContext },
+        { IOCTL_AFD_GET_CONTEXT_SIZE, AfdGetContextSize },
+        { IOCTL_AFD_SET_INFO, AfdSetInfo },
+        { IOCTL_AFD_GET_INFO, AfdGetInfo },
+        { IOCTL_AFD_GET_SOCK_NAME, AfdGetSocketAddress },
+        { IOCTL_AFD_GET_PEER_NAME, AfdGetPeerAddress },
+        { IOCTL_AFD_GET_TDI_HANDLES, AfdGetTdiHandles },
+        { SIO_LOOPBACK_FAST_PATH, AfdSetLoopbackFastPath },
+        { IOCTL_AFD_SET_CONNECT_DATA, AfdConnectBytes },
+        { IOCTL_AFD_SET_CONNECT_OPTIONS, AfdConnectBytes },
+        { IOCTL_AFD_SET_DISCONNECT_DATA, AfdConnectBytes },
+        { IOCTL_AFD_SET_DISCONNECT_OPTIONS, AfdConnectBytes },
+        { IOCTL_AFD_GET_CONNECT_DATA, AfdConnectBytes },
+        { IOCTL_AFD_GET_CONNECT_OPTIONS, AfdConnectBytes },
+        { IOCTL_AFD_GET_DISCONNECT_DATA, AfdConnectBytes },
+        { IOCTL_AFD_GET_DISCONNECT_OPTIONS, AfdConnectBytes },
+        { IOCTL_AFD_SET_CONNECT_DATA_SIZE, AfdConnectBytes },
+        { IOCTL_AFD_SET_CONNECT_OPTIONS_SIZE, AfdConnectBytes },
+        { IOCTL_AFD_SET_DISCONNECT_DATA_SIZE, AfdConnectBytes },
+        { IOCTL_AFD_SET_DISCONNECT_OPTIONS_SIZE, AfdConnectBytes },
+        { IOCTL_AFD_GET_PENDING_CONNECT_DATA, AfdNotImplemented },
+        { IOCTL_AFD_VALIDATE_GROUP, AfdNotImplemented },
+    };
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Controls); Index++)
+    {
+        if (Controls[Index].Code == IrpSp->Parameters.DeviceIoControl.IoControlCode)
+            return Controls[Index].Handler(Irp, IrpSp);
+    }
+    return AfdComplete(Irp, STATUS_INVALID_DEVICE_REQUEST, 0);
+}
+
+/* Only drivers can send these */
+static NTSTATUS
+AfdInternalControl(PIRP Irp, PIO_STACK_LOCATION IrpSp)
+{
+    if (IrpSp->Parameters.DeviceIoControl.IoControlCode != IOCTL_AFD_SET_QOS_DSCP)
+        return AfdComplete(Irp, STATUS_INVALID_DEVICE_REQUEST, 0);
+    return AfdSetQosDscp(Irp, IrpSp);
 }
 
 static NTSTATUS
@@ -38,114 +102,17 @@ AfdQueryVolume(PIRP Irp, PIO_STACK_LOCATION IrpSp)
     return AfdComplete(Irp, STATUS_SUCCESS, sizeof(*Device));
 }
 
-static NTSTATUS
-AfdControl(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
-{
-    switch (IrpSp->Parameters.DeviceIoControl.IoControlCode)
-    {
-        case IOCTL_AFD_BIND:
-            return AfdBindSocket(Irp, IrpSp);
-        case IOCTL_AFD_CONNECT:
-        case IOCTL_AFD_SUPER_CONNECT:
-            return AfdConnect(Irp, IrpSp);
-        case IOCTL_AFD_START_LISTEN:
-            return AfdListenSocket(DeviceObject, Irp, IrpSp);
-        case IOCTL_AFD_WAIT_FOR_LISTEN:
-            return AfdWaitForListen(DeviceObject, Irp, IrpSp);
-        case IOCTL_AFD_ACCEPT:
-            return AfdAccept(DeviceObject, Irp, IrpSp);
-        case IOCTL_AFD_SUPER_ACCEPT:
-            return AfdSuperAccept(DeviceObject, Irp, IrpSp);
-        case IOCTL_AFD_DEFER_ACCEPT:
-            return AfdDeferAccept(DeviceObject, Irp, IrpSp);
-        case IOCTL_AFD_DISCONNECT:
-            return AfdDisconnect(Irp, IrpSp);
-
-        case IOCTL_AFD_RECV:
-            return AfdConnectedSocketReadData(DeviceObject, Irp, IrpSp, FALSE);
-        case IOCTL_AFD_RECV_DATAGRAM:
-            return AfdPacketSocketReadData(DeviceObject, Irp, IrpSp);
-        case IOCTL_AFD_SEND:
-            return AfdConnectedSocketWriteData(DeviceObject, Irp, IrpSp, FALSE);
-        case IOCTL_AFD_SEND_DATAGRAM:
-            return AfdPacketSocketWriteData(DeviceObject, Irp, IrpSp);
-        case IOCTL_AFD_TRANSMIT_FILE:
-            return AfdTransmitFile(DeviceObject, Irp, IrpSp);
-        case IOCTL_AFD_TRANSMIT_PACKETS:
-            return AfdTransmitPackets(DeviceObject, Irp, IrpSp);
-
-        case IOCTL_AFD_SELECT:
-            return AfdSelect(DeviceObject, Irp, IrpSp);
-        case IOCTL_AFD_EVENT_SELECT:
-            return AfdEventSelect(DeviceObject, Irp, IrpSp);
-        case IOCTL_AFD_ENUM_NETWORK_EVENTS:
-            return AfdEnumEvents(DeviceObject, Irp, IrpSp);
-        case IOCTL_AFD_ADDRESS_LIST_CHANGE:
-            return AfdWaitForAddressListChange(Irp, IrpSp);
-
-        case IOCTL_AFD_GET_INFO:
-            return AfdGetInfo(DeviceObject, Irp, IrpSp);
-        case IOCTL_AFD_SET_INFO:
-            return AfdSetInfo(DeviceObject, Irp, IrpSp);
-        case IOCTL_AFD_GET_CONTEXT_SIZE:
-            return AfdGetContextSize(Irp, IrpSp);
-        case IOCTL_AFD_GET_CONTEXT:
-            return AfdGetContext(Irp, IrpSp);
-        case IOCTL_AFD_SET_CONTEXT:
-            return AfdSetContext(Irp, IrpSp);
-        case IOCTL_AFD_GET_SOCK_NAME:
-            return AfdGetSockName(DeviceObject, Irp, IrpSp);
-        case IOCTL_AFD_GET_PEER_NAME:
-            return AfdGetPeerName(DeviceObject, Irp, IrpSp);
-        case IOCTL_AFD_GET_TDI_HANDLES:
-            return AfdGetTdiHandles(Irp, IrpSp);
-        case SIO_LOOPBACK_FAST_PATH:
-            return AfdSetLoopbackFastPath(Irp, IrpSp);
-
-        case IOCTL_AFD_GET_CONNECT_DATA:
-        case IOCTL_AFD_SET_CONNECT_DATA:
-        case IOCTL_AFD_SET_CONNECT_DATA_SIZE:
-        case IOCTL_AFD_GET_CONNECT_OPTIONS:
-        case IOCTL_AFD_SET_CONNECT_OPTIONS:
-        case IOCTL_AFD_SET_CONNECT_OPTIONS_SIZE:
-        case IOCTL_AFD_GET_DISCONNECT_DATA:
-        case IOCTL_AFD_SET_DISCONNECT_DATA:
-        case IOCTL_AFD_SET_DISCONNECT_DATA_SIZE:
-        case IOCTL_AFD_GET_DISCONNECT_OPTIONS:
-        case IOCTL_AFD_SET_DISCONNECT_OPTIONS:
-        case IOCTL_AFD_SET_DISCONNECT_OPTIONS_SIZE:
-            return AfdConnectBytes(Irp, IrpSp);
-
-        /* TODO: the data of a connection that waits to be accepted, and socket groups */
-        case IOCTL_AFD_GET_PENDING_CONNECT_DATA:
-        case IOCTL_AFD_VALIDATE_GROUP:
-            return AfdComplete(Irp, STATUS_NOT_IMPLEMENTED, 0);
-    }
-    return AfdComplete(Irp, STATUS_INVALID_DEVICE_REQUEST, 0);
-}
-
-static NTSTATUS
-AfdRequest(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
-{
-    switch (IrpSp->MajorFunction)
-    {
-        case IRP_MJ_CLEANUP:
-            return AfdCleanupSocket(Irp, IrpSp);
-        case IRP_MJ_READ:
-            return AfdConnectedSocketReadData(DeviceObject, Irp, IrpSp, TRUE);
-        case IRP_MJ_WRITE:
-            return AfdConnectedSocketWriteData(DeviceObject, Irp, IrpSp, TRUE);
-        case IRP_MJ_QUERY_VOLUME_INFORMATION:
-            return AfdQueryVolume(Irp, IrpSp);
-        case IRP_MJ_DEVICE_CONTROL:
-            return AfdControl(DeviceObject, Irp, IrpSp);
-        case IRP_MJ_INTERNAL_DEVICE_CONTROL:
-            if (IrpSp->Parameters.DeviceIoControl.IoControlCode == IOCTL_AFD_SET_QOS_DSCP)
-                return AfdSetQosDscp(DeviceObject, Irp, IrpSp);
-            break;
-    }
-    return AfdComplete(Irp, STATUS_INVALID_DEVICE_REQUEST, 0);
-}
+/* The kinds of requests that the driver takes. The system refuses the others */
+static AFD_HANDLER *const AfdHandlers[IRP_MJ_MAXIMUM_FUNCTION + 1] = {
+    [IRP_MJ_CREATE] = AfdCreateSocket,
+    [IRP_MJ_READ] = AfdReceive,
+    [IRP_MJ_WRITE] = AfdSend,
+    [IRP_MJ_DEVICE_CONTROL] = AfdControl,
+    [IRP_MJ_INTERNAL_DEVICE_CONTROL] = AfdInternalControl,
+    [IRP_MJ_QUERY_VOLUME_INFORMATION] = AfdQueryVolume,
+    [IRP_MJ_CLEANUP] = AfdCleanupSocket,
+    [IRP_MJ_CLOSE] = AfdCloseSocket,
+};
 
 /* A request can end while its socket is still locked, and it may have the last reference to it if the handle was closed meanwhile */
 static DRIVER_DISPATCH AfdDispatch;
@@ -153,18 +120,18 @@ static NTSTATUS NTAPI
 AfdDispatch(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
     PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
+    const BOOLEAN Alive = IrpSp->MajorFunction != IRP_MJ_CREATE && IrpSp->MajorFunction != IRP_MJ_CLOSE;
     PFILE_OBJECT FileObject = IrpSp->FileObject;
     NTSTATUS Status;
 
-    Irp->IoStatus.Information = 0;
-    if (IrpSp->MajorFunction == IRP_MJ_CREATE)
-        return AfdCreateSocket(DeviceObject, Irp, IrpSp);
-    if (IrpSp->MajorFunction == IRP_MJ_CLOSE)
-        return AfdCloseSocket(Irp, IrpSp);
+    UNREFERENCED_PARAMETER(DeviceObject);
 
-    ObReferenceObject(FileObject);
-    Status = AfdRequest(DeviceObject, Irp, IrpSp);
-    ObDereferenceObject(FileObject);
+    Irp->IoStatus.Information = 0;
+    if (Alive)
+        ObReferenceObject(FileObject);
+    Status = AfdHandlers[IrpSp->MajorFunction](Irp, IrpSp);
+    if (Alive)
+        ObDereferenceObject(FileObject);
     return Status;
 }
 
@@ -179,9 +146,9 @@ AfdFastIoDeviceControl(PFILE_OBJECT FileObject, BOOLEAN Wait, PVOID InputBuffer,
     UNREFERENCED_PARAMETER(DeviceObject);
 
     if (IoControlCode == IOCTL_AFD_RECV)
-        return AfdFastConnectedSocketReadData(FileObject, InputBuffer, InputBufferLength, IoStatus);
+        return AfdReceiveAtOnce(FileObject, InputBuffer, InputBufferLength, IoStatus);
     if (Wait && IoControlCode == IOCTL_AFD_SEND)
-        return AfdFastConnectedSocketWriteData(FileObject, InputBuffer, InputBufferLength, IoStatus);
+        return AfdSendAtOnce(FileObject, InputBuffer, InputBufferLength, IoStatus);
     return FALSE;
 }
 
@@ -197,20 +164,21 @@ DRIVER_INITIALIZE DriverEntry;
 NTSTATUS NTAPI
 DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
 {
-    static const UCHAR Functions[] = { IRP_MJ_CREATE, IRP_MJ_CLEANUP, IRP_MJ_CLOSE, IRP_MJ_READ, IRP_MJ_WRITE,
-                                       IRP_MJ_QUERY_VOLUME_INFORMATION, IRP_MJ_DEVICE_CONTROL, IRP_MJ_INTERNAL_DEVICE_CONTROL };
     static FAST_IO_DISPATCH FastIoDispatch = { .SizeOfFastIoDispatch = sizeof(FastIoDispatch),
                                                .FastIoDeviceControl = AfdFastIoDeviceControl };
     UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Device\\Afd");
     PAFD_DEVICE_EXTENSION Extension;
     PDEVICE_OBJECT DeviceObject;
     NTSTATUS Status;
-    ULONG Index;
+    ULONG Major;
 
     UNREFERENCED_PARAMETER(RegistryPath);
 
-    for (Index = 0; Index < RTL_NUMBER_OF(Functions); Index++)
-        DriverObject->MajorFunction[Functions[Index]] = AfdDispatch;
+    for (Major = 0; Major < RTL_NUMBER_OF(AfdHandlers); Major++)
+    {
+        if (AfdHandlers[Major])
+            DriverObject->MajorFunction[Major] = AfdDispatch;
+    }
     DriverObject->DriverUnload = AfdUnload;
     DriverObject->FastIoDispatch = &FastIoDispatch;
 

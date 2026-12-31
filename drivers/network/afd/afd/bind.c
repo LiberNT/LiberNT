@@ -11,6 +11,7 @@
 
 #include "afd.h"
 #include "endpoint.h"
+#include "receive.h"
 #include "usermemory.h"
 
 /* The transport writes to both blocks at DISPATCH_LEVEL */
@@ -41,8 +42,9 @@ AfdOpenAddressFile(PAFD_FCB FCB, PTRANSPORT_ADDRESS Address, ULONG ShareType)
     if (NT_SUCCESS(Status))
         Status = TdiOpenAddressFile(&FCB->TdiDeviceName, Address, ShareType, &FCB->AddressFile.Handle, &FCB->AddressFile.Object);
 
-    if (NT_SUCCESS(Status) && FCB->QosDscp != QOS_MARK_UNMARKED && !NT_SUCCESS(AfdApplyQosMarking(FCB)))
-        AFD_DbgPrint(MIN_TRACE, ("the packets of socket %p are not marked\n", FCB));
+    /* Without the mark its packets are sent like all others */
+    if (NT_SUCCESS(Status) && FCB->QosDscp != QOS_MARK_UNMARKED)
+        (void)AfdApplyQosMarking(FCB);
     return Status;
 }
 

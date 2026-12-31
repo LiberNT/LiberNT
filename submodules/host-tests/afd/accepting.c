@@ -42,7 +42,7 @@ Refused(PTEST_SOCKET Listener, PVOID Handle, PUCHAR Target, ULONG Receive, ULONG
     if (IsWaiting(&Call))
         Cancel(&Call);
     HOST_CHECK(Call.Io.Information == 0);
-    HOST_CHECK(IsListEmpty(&Listener->Fcb->PendingIrpList[FUNCTION_PREACCEPT]));
+    HOST_CHECK(IsListEmpty(&Listener->Fcb->PendingIrpList[AfdListens]));
     return Done(&Call);
 }
 

@@ -15,7 +15,7 @@ AfdReportDatagramRoom(PAFD_FCB FCB)
 {
     FCB->PollState |= AFD_EVENT_SEND;
     FCB->PollStatus[FD_WRITE_BIT] = STATUS_SUCCESS;
-    PollReeval(FCB->DeviceExt, FCB->FileObject);
+    AfdReportEvents(FCB);
 }
 
 /* The context is the request of the program */
@@ -153,16 +153,14 @@ AfdSendTo(PAFD_FCB FCB, PIRP Irp, const AFD_SEND_PARAMETERS *Parameters, PTRANSP
     return Status;
 }
 
-NTSTATUS NTAPI
-AfdPacketSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
+NTSTATUS
+AfdSendToAddress(PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
     PAFD_FCB FCB = IrpSp->FileObject->FsContext;
     PTRANSPORT_ADDRESS Receiver = NULL;
     AFD_SEND_PARAMETERS Parameters;
     PAFD_OUTGOING Send;
     NTSTATUS Status;
-
-    UNREFERENCED_PARAMETER(DeviceObject);
 
     AfdLock(FCB);
     FCB->EventSelectDisabled &= ~AFD_EVENT_SEND;

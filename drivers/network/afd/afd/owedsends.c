@@ -60,7 +60,7 @@ AfdKeepWaitingSends(PAFD_FCB FCB)
     PIRP Irp;
 
     InitializeListHead(&Sends);
-    while ((Irp = AfdTakeWaiting(FCB, FUNCTION_SEND)) != NULL)
+    while ((Irp = AfdTakeWaiting(FCB, AfdSends)) != NULL)
         InsertTailList(&Sends, &Irp->Tail.Overlay.ListEntry);
     if (IsListEmpty(&Sends))
         return TRUE;

@@ -34,9 +34,9 @@ AfdEndCancelled(PIRP Irp)
 }
 
 static BOOLEAN
-AfdIsWaiting(PAFD_FCB FCB, PIRP Irp, UINT Function)
+AfdIsWaiting(PAFD_FCB FCB, PIRP Irp, AFD_LIST Kind)
 {
-    PLIST_ENTRY List = &FCB->PendingIrpList[Function], Entry;
+    PLIST_ENTRY List = &FCB->PendingIrpList[Kind], Entry;
 
     for (Entry = List->Flink; Entry != List; Entry = Entry->Flink)
     {
@@ -60,7 +60,7 @@ AfdCancelReceive(PDEVICE_OBJECT DeviceObject, PIRP Irp)
     AfdLock(FCB);
 
     /* The cleanup of the socket may have completed the request meanwhile, only one that still waits exists */
-    if (AfdIsWaiting(FCB, Irp, FUNCTION_RECV) || AfdIsWaiting(FCB, Irp, FUNCTION_RECV_OOB))
+    if (AfdIsWaiting(FCB, Irp, AfdReceives) || AfdIsWaiting(FCB, Irp, AfdUrgentReceives))
     {
         RemoveEntryList(&Irp->Tail.Overlay.ListEntry);
         AfdEndCancelled(Irp);
@@ -82,18 +82,18 @@ AfdAllowCancel(PIRP Irp)
 
 /* The request may be complete on return, its caller gets STATUS_PENDING in any case */
 VOID
-AfdQueueReceive(PAFD_FCB FCB, PIRP Irp, UINT Function)
+AfdQueueReceive(PAFD_FCB FCB, PIRP Irp, AFD_LIST Kind)
 {
     IoMarkIrpPending(Irp);
-    InsertTailList(&FCB->PendingIrpList[Function], &Irp->Tail.Overlay.ListEntry);
+    InsertTailList(&FCB->PendingIrpList[Kind], &Irp->Tail.Overlay.ListEntry);
     AfdAllowCancel(Irp);
 }
 
 /* The oldest one that can still be completed. One that is being cancelled stays for its cancel routine */
 PIRP
-AfdTakeWaiting(PAFD_FCB FCB, UINT Function)
+AfdTakeWaiting(PAFD_FCB FCB, AFD_LIST Kind)
 {
-    PLIST_ENTRY List = &FCB->PendingIrpList[Function], Entry;
+    PLIST_ENTRY List = &FCB->PendingIrpList[Kind], Entry;
     PIRP Irp;
 
     for (Entry = List->Flink; Entry != List; Entry = Entry->Flink)
@@ -110,17 +110,17 @@ AfdTakeWaiting(PAFD_FCB FCB, UINT Function)
 }
 
 VOID
-AfdReturnWaiting(PAFD_FCB FCB, PIRP Irp, UINT Function)
+AfdReturnWaiting(PAFD_FCB FCB, PIRP Irp, AFD_LIST Kind)
 {
-    InsertHeadList(&FCB->PendingIrpList[Function], &Irp->Tail.Overlay.ListEntry);
+    InsertHeadList(&FCB->PendingIrpList[Kind], &Irp->Tail.Overlay.ListEntry);
     AfdAllowCancel(Irp);
 }
 
 VOID
-AfdFailWaiting(PAFD_FCB FCB, UINT Function, NTSTATUS Status)
+AfdFailWaiting(PAFD_FCB FCB, AFD_LIST Kind, NTSTATUS Status)
 {
     PIRP Irp;
 
-    while ((Irp = AfdTakeWaiting(FCB, Function)) != NULL)
+    while ((Irp = AfdTakeWaiting(FCB, Kind)) != NULL)
         AfdFailReceive(Irp, Status);
 }

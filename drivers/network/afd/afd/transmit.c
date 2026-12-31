@@ -404,7 +404,7 @@ AfdReleaseTransmitCapture(PAFD_TRANSMIT_CONTEXT Context)
 
 NTSTATUS
 NTAPI
-AfdTransmitFile(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
+AfdTransmitFile(PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
     PFILE_OBJECT FileObject = IrpSp->FileObject;
     PAFD_FCB FCB = FileObject->FsContext;
@@ -412,8 +412,6 @@ AfdTransmitFile(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
     PAFD_TRANSMIT_CONTEXT Context;
     HANDLE ThreadHandle;
     NTSTATUS Status;
-
-    UNREFERENCED_PARAMETER(DeviceObject);
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
 
@@ -806,7 +804,7 @@ AfdCapturePacketOffset(PAFD_TRANSMIT_PKT_ELEMENT Element)
 
 NTSTATUS
 NTAPI
-AfdTransmitPackets(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
+AfdTransmitPackets(PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
     PFILE_OBJECT FileObject = IrpSp->FileObject;
     PAFD_FCB FCB = FileObject->FsContext;
@@ -817,8 +815,6 @@ AfdTransmitPackets(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION Irp
     NTSTATUS Status;
     BOOLEAN Connectionless;
     ULONG i;
-
-    UNREFERENCED_PARAMETER(DeviceObject);
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
 

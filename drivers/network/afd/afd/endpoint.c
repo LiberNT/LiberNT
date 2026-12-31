@@ -6,8 +6,10 @@
  */
 
 #include "afd.h"
+#include "accept.h"
 #include "connection.h"
 #include "endpoint.h"
+#include "window.h"
 #include "usermemory.h"
 
 #define AFD_SEND_WINDOW 0x10000
@@ -55,7 +57,6 @@ AfdFreeSocket(PAFD_FCB FCB)
     AfdFreeIfSet(FCB->Context, TAG_AFD_SOCKET_CONTEXT);
     AfdFreeIfSet(FCB->AddressFrom, TAG_AFD_TDI_CONNECTION_INFORMATION);
     AfdFreeIfSet(FCB->RecvControl, TAG_AFD_DATA_BUFFER);
-    AfdFreeIfSet(FCB->SendDatagramBuffer, TAG_AFD_DATA_BUFFER);
     AfdFreeIfSet(FCB->ConnectCallInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
     AfdFreeIfSet(FCB->ConnectReturnInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
     AfdFreeIfSet(FCB->ListenIrp.ConnectionCallInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
@@ -74,7 +75,7 @@ AfdFreeSocket(PAFD_FCB FCB)
 static VOID
 AfdInitializeSocket(PAFD_FCB FCB, PDEVICE_OBJECT DeviceObject, PFILE_OBJECT FileObject, PAFD_CREATE_PACKET Packet)
 {
-    UINT Function;
+    AFD_LIST Kind;
 
     RtlZeroMemory(FCB, sizeof(*FCB));
     FCB->SharedData.State = SOCKET_STATE_CREATED;
@@ -83,7 +84,6 @@ AfdInitializeSocket(PAFD_FCB FCB, PDEVICE_OBJECT DeviceObject, PFILE_OBJECT File
     FCB->QosDscp = QOS_MARK_UNMARKED;
     FCB->AddressFile.Handle = FCB->Connection.Handle = INVALID_HANDLE_VALUE;
     FCB->Recv.Size = AfdReceiveWindowSize;
-    FCB->ReportedReceiveWindowSize = AfdReportedReceiveWindowSize;
     FCB->Send.Size = AFD_SEND_WINDOW;
     if (Packet)
     {
@@ -95,8 +95,8 @@ AfdInitializeSocket(PAFD_FCB FCB, PDEVICE_OBJECT DeviceObject, PFILE_OBJECT File
     KeInitializeMutex(&FCB->Mutex, 0);
     KeInitializeTimer(&FCB->DisconnectTimer);
     KeInitializeDpc(&FCB->DisconnectDpc, AfdDrainTimeout, FCB);
-    for (Function = 0; Function < MAX_FUNCTIONS; Function++)
-        InitializeListHead(&FCB->PendingIrpList[Function]);
+    for (Kind = 0; Kind < AfdListCount; Kind++)
+        InitializeListHead(&FCB->PendingIrpList[Kind]);
     InitializeListHead(&FCB->DatagramList);
     InitializeListHead(&FCB->PendingConnections);
     InitializeListHead(&FCB->AddressListChangeEntry);
@@ -132,7 +132,7 @@ AfdAllocateParts(PAFD_FCB FCB, PDEVICE_OBJECT DeviceObject, PAFD_CREATE_PACKET P
 
 /* Without a packet the handle is for requests that need no transport */
 NTSTATUS
-AfdCreateSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
+AfdCreateSocket(PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
     PFILE_OBJECT FileObject = IrpSp->FileObject;
     PAFD_CREATE_PACKET Packet;
@@ -147,8 +147,8 @@ AfdCreateSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
     FCB = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*FCB), TAG_AFD_FCB);
     if (!FCB)
         return AfdComplete(Irp, STATUS_NO_MEMORY, 0);
-    AfdInitializeSocket(FCB, DeviceObject, FileObject, Packet);
-    if (!AfdAllocateParts(FCB, DeviceObject, Packet))
+    AfdInitializeSocket(FCB, IrpSp->DeviceObject, FileObject, Packet);
+    if (!AfdAllocateParts(FCB, IrpSp->DeviceObject, Packet))
     {
         AfdFreeSocket(FCB);
         return AfdComplete(Irp, STATUS_NO_MEMORY, 0);
@@ -160,18 +160,18 @@ AfdCreateSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
 static VOID
 AfdFreeQueues(PAFD_FCB FCB)
 {
-    PAFD_STORED_DATAGRAM Datagram;
+    PAFD_DATAGRAM Datagram;
 
     while (!IsListEmpty(&FCB->DatagramList))
     {
-        Datagram = CONTAINING_RECORD(RemoveHeadList(&FCB->DatagramList), AFD_STORED_DATAGRAM, ListEntry);
+        Datagram = CONTAINING_RECORD(RemoveHeadList(&FCB->DatagramList), AFD_DATAGRAM, ListEntry);
         ExFreePoolWithTag(Datagram->Address, TAG_AFD_TRANSPORT_ADDRESS);
         ExFreePoolWithTag(Datagram, TAG_AFD_STORED_DATAGRAM);
     }
 }
 
 VOID
-AfdCloseTransportFile(PAFD_TDI_OBJECT File)
+AfdCloseTransportFile(PAFD_TRANSPORT_FILE File)
 {
     if (File->Object)
         ObDereferenceObject(File->Object);
@@ -182,7 +182,7 @@ AfdCloseTransportFile(PAFD_TDI_OBJECT File)
 }
 
 VOID
-AfdCloseConnection(PAFD_TDI_OBJECT Connection)
+AfdCloseConnection(PAFD_TRANSPORT_FILE Connection)
 {
     if (Connection->Object)
         TdiDisassociateAddressFile(Connection->Object);
@@ -207,7 +207,7 @@ AfdTransportAnswered(PAFD_FCB FCB)
 static VOID
 AfdStopTransport(PAFD_FCB FCB)
 {
-    PAFD_IN_FLIGHT_REQUEST Requests[] = { &FCB->ListenIrp, &FCB->ReceiveIrp, &FCB->SendIrp, &FCB->ConnectIrp, &FCB->DisconnectIrp };
+    PAFD_TRANSPORT_REQUEST Requests[] = { &FCB->ListenIrp, &FCB->ReceiveIrp, &FCB->SendIrp, &FCB->ConnectIrp, &FCB->DisconnectIrp };
     ULONG Index;
 
     for (Index = 0; Index < RTL_NUMBER_OF(Requests); Index++)
@@ -238,7 +238,7 @@ AfdRundownTransport(PAFD_FCB FCB)
 
     /* A listening address does not close as long as it has connections */
     while (!IsListEmpty(&FCB->PendingConnections))
-        AfdFreeQueuedConnection(CONTAINING_RECORD(RemoveHeadList(&FCB->PendingConnections), AFD_TDI_OBJECT_QELT, ListEntry), TRUE);
+        AfdFreePeer(CONTAINING_RECORD(RemoveHeadList(&FCB->PendingConnections), AFD_PEER, ListEntry), TRUE);
     Wait = AfdTransportBusy(FCB);
     if (Wait)
         FCB->TdiRundownEvent = &Done;
@@ -262,7 +262,7 @@ AfdCleanupSocket(PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
     PAFD_FCB FCB = IrpSp->FileObject->FsContext;
     BOOLEAN Connected;
-    UINT Function;
+    AFD_LIST Kind;
 
     AfdLock(FCB);
 
@@ -270,8 +270,8 @@ AfdCleanupSocket(PIRP Irp, PIO_STACK_LOCATION IrpSp)
     Connected = AfdStreamConnected(FCB);
     if (Connected)
         AfdCloseStream(FCB);
-    for (Function = 0; Function < MAX_FUNCTIONS; Function++)
-        AfdCancelWaiting(FCB, Function);
+    for (Kind = 0; Kind < AfdListCount; Kind++)
+        AfdCancelWaiting(FCB, Kind);
     AfdAnswerPolls(FCB);
     AfdUnlock(FCB);
 

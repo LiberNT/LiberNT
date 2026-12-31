@@ -21,10 +21,10 @@ AfdTellSocket(PAFD_FCB FCB, USHORT AddressType)
 
     RemoveEntryList(&FCB->AddressListChangeEntry);
     InitializeListHead(&FCB->AddressListChangeEntry);
-    AfdEndWaiting(FCB, FUNCTION_ADDRESS_LIST_CHANGE, STATUS_SUCCESS);
+    AfdEndWaiting(FCB, AfdAddressChanges, STATUS_SUCCESS);
     FCB->PollState |= AFD_EVENT_ADDRESS_LIST_CHANGE;
     FCB->PollStatus[FD_ADDRESS_LIST_CHANGE_BIT] = STATUS_SUCCESS;
-    PollReeval(FCB->DeviceExt, FCB->FileObject);
+    AfdReportEvents(FCB);
 }
 
 static VOID NTAPI
@@ -94,7 +94,7 @@ AfdWaitForAddressListChange(PIRP Irp, PIO_STACK_LOCATION IrpSp)
     if (Flags & AFD_IMMEDIATE)
         Status = AfdComplete(Irp, STATUS_CANT_WAIT, 0);
     else
-        Status = AfdWaitInList(FCB, Irp, FUNCTION_ADDRESS_LIST_CHANGE);
+        Status = AfdWaitInList(FCB, Irp, AfdAddressChanges);
     AfdUnlock(FCB);
     ExReleaseFastMutex(&AfdAddressListLock);
     return Status;

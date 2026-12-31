@@ -6,6 +6,7 @@
  */
 
 #include "socket.h"
+#include "endpoint.h"
 
 #define HEADER  FIELD_OFFSET(AFD_POLL_INFO, Handles)
 #define FOREVER MAXLONGLONG
@@ -114,7 +115,7 @@ Answered(VOID)
     /* An event that nobody waits for ends nothing */
     PollFor(&Call, 3, Sockets, AFD_EVENT_RECEIVE | AFD_EVENT_DISCONNECT, SECOND, FALSE);
     Timer = LastTimer;
-    PollReeval(Sockets[1]->Fcb->DeviceExt, &Sockets[1]->File);
+    AfdReportEvents(Sockets[1]->Fcb);
     HOST_CHECK(IsWaiting(&Call) && HostTimerSet(Timer));
     ArriveDatagram(Sockets[2], STATUS_SUCCESS, 7, "c", 1, NULL, 0);
     HOST_CHECK(Done(&Call) == STATUS_SUCCESS && Tells(&Call, 0, 1, Sockets[2], AFD_EVENT_RECEIVE));

@@ -27,3 +27,10 @@ PAFD_RECEIVE_STATE AfdWindowReceiveState(PCHAR Window);
 
 /* Not limited to the size that a program may set */
 PCHAR AfdNewWindow(ULONG Size);
+PCHAR AfdAllocateWindow(ULONG Size);
+BOOLEAN AfdWindowResident(PCHAR Window);
+VOID AfdFreeWindow(PCHAR Window);
+
+/* A window of another size takes the place of the one of a socket when the transport does not read from that any more */
+NTSTATUS AfdSetSendWindowSize(PAFD_FCB FCB, ULONG Size);
+VOID AfdApplySendWindow(PAFD_FCB FCB);

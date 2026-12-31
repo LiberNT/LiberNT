@@ -10,6 +10,8 @@
  */
 
 #include "afd.h"
+#include "endpoint.h"
+#include "receive.h"
 #include "usermemory.h"
 #include <tdiinfo.h>
 
@@ -158,7 +160,7 @@ AfdSetSendWindow(PAFD_FCB FCB, ULONG Size)
 static ULONG
 AfdCountSends(PAFD_FCB FCB)
 {
-    PLIST_ENTRY Head = &FCB->PendingIrpList[FUNCTION_SEND], Entry;
+    PLIST_ENTRY Head = &FCB->PendingIrpList[AfdSends], Entry;
     ULONG Count = FCB->SendIrp.InFlightRequest ? 1 : 0;
 
     for (Entry = Head->Flink; Entry != Head; Entry = Entry->Flink)
@@ -166,14 +168,12 @@ AfdCountSends(PAFD_FCB FCB)
     return Count;
 }
 
-NTSTATUS NTAPI
-AfdGetInfo(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
+NTSTATUS
+AfdGetInfo(PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
     PAFD_FCB FCB = IrpSp->FileObject->FsContext;
     AFD_INFO Info;
     NTSTATUS Status;
-
-    UNREFERENCED_PARAMETER(DeviceObject);
 
     if (IrpSp->Parameters.DeviceIoControl.OutputBufferLength < AFD_INFO_LENGTH)
         return AfdComplete(Irp, STATUS_BUFFER_TOO_SMALL, 0);
@@ -210,14 +210,12 @@ AfdGetInfo(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
     return AfdUnlockAndComplete(FCB, Irp, Status, NT_SUCCESS(Status) ? AFD_INFO_LENGTH : 0);
 }
 
-NTSTATUS NTAPI
-AfdSetInfo(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
+NTSTATUS
+AfdSetInfo(PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
     PAFD_FCB FCB = IrpSp->FileObject->FsContext;
     AFD_INFO Info;
     NTSTATUS Status;
-
-    UNREFERENCED_PARAMETER(DeviceObject);
 
     Status = AfdReadInfo(Irp, IrpSp, &Info);
     if (!NT_SUCCESS(Status))
@@ -319,15 +317,14 @@ AfdAskAddress(PFILE_OBJECT Object, PIRP Irp, ULONG Length)
     return TdiQueryInformation(Object, TDI_QUERY_ADDRESS_INFO, Mdl);
 }
 
-NTSTATUS NTAPI
-AfdGetSockName(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
+NTSTATUS
+AfdGetSocketAddress(PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
     PAFD_FCB FCB = IrpSp->FileObject->FsContext;
     ULONG Length = IrpSp->Parameters.DeviceIoControl.OutputBufferLength;
     PFILE_OBJECT Connection, Address;
     NTSTATUS Status = STATUS_INVALID_PARAMETER;
 
-    UNREFERENCED_PARAMETER(DeviceObject);
     ASSERT(!Irp->MdlAddress);
 
     AfdLock(FCB);
@@ -345,14 +342,12 @@ AfdGetSockName(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
     return AfdUnlockAndComplete(FCB, Irp, Status, 0);
 }
 
-NTSTATUS NTAPI
-AfdGetPeerName(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
+NTSTATUS
+AfdGetPeerAddress(PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
     PAFD_FCB FCB = IrpSp->FileObject->FsContext;
     NTSTATUS Status;
     ULONG Length;
-
-    UNREFERENCED_PARAMETER(DeviceObject);
 
     AfdLock(FCB);
     if (!FCB->RemoteAddress)
@@ -386,14 +381,13 @@ AfdApplyQosMarking(PAFD_FCB FCB)
 }
 
 /* Only other drivers can send this request */
-NTSTATUS NTAPI
-AfdSetQosDscp(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
+NTSTATUS
+AfdSetQosDscp(PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
     PAFD_FCB FCB = IrpSp->FileObject->FsContext;
     NTSTATUS Status;
     ULONG Dscp;
 
-    UNREFERENCED_PARAMETER(DeviceObject);
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     ASSERT(Irp->RequestorMode == KernelMode);
     ASSERT(IrpSp->MajorFunction == IRP_MJ_INTERNAL_DEVICE_CONTROL);

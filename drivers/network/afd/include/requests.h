@@ -23,9 +23,9 @@ AfdUnlock(PAFD_FCB FCB)
 /* requests.c. All return what the caller returns to the program */
 NTSTATUS AfdComplete(PIRP Irp, NTSTATUS Status, ULONG_PTR Information);
 NTSTATUS AfdUnlockAndComplete(PAFD_FCB FCB, PIRP Irp, NTSTATUS Status, ULONG_PTR Information);
-NTSTATUS AfdWaitInList(PAFD_FCB FCB, PIRP Irp, UINT Function);
+NTSTATUS AfdWaitInList(PAFD_FCB FCB, PIRP Irp, AFD_LIST Kind);
 
 /* These are for requests that wait in the lists of a socket, which is locked */
-VOID AfdCancelWaiting(PAFD_FCB FCB, UINT Function);
-VOID AfdEndWaiting(PAFD_FCB FCB, UINT Function, NTSTATUS Status);
+VOID AfdCancelWaiting(PAFD_FCB FCB, AFD_LIST Kind);
+VOID AfdEndWaiting(PAFD_FCB FCB, AFD_LIST Kind, NTSTATUS Status);
 VOID AfdEndRequest(PIRP Irp, NTSTATUS Status);

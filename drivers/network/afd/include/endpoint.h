@@ -14,42 +14,29 @@ AfdFreeIfSet(PVOID Block, ULONG Tag)
         ExFreePoolWithTag(Block, Tag);
 }
 
-/* endpoint.c: these lock the socket themselves */
-NTSTATUS AfdCreateSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp);
-NTSTATUS AfdCleanupSocket(PIRP Irp, PIO_STACK_LOCATION IrpSp);
-NTSTATUS AfdCloseSocket(PIRP Irp, PIO_STACK_LOCATION IrpSp);
-NTSTATUS AfdGetTdiHandles(PIRP Irp, PIO_STACK_LOCATION IrpSp);
-NTSTATUS AfdSetLoopbackFastPath(PIRP Irp, PIO_STACK_LOCATION IrpSp);
-VOID AfdCloseTransportFile(PAFD_TDI_OBJECT File);
-VOID AfdCloseConnection(PAFD_TDI_OBJECT Connection);
+/* endpoint.c */
+VOID AfdCloseTransportFile(PAFD_TRANSPORT_FILE File);
+VOID AfdCloseConnection(PAFD_TRANSPORT_FILE Connection);
 VOID AfdTransportAnswered(PAFD_FCB FCB);
 
-/* bind.c: only the request locks the socket itself */
-NTSTATUS AfdBindSocket(PIRP Irp, PIO_STACK_LOCATION IrpSp);
+/* bind.c */
 NTSTATUS AfdBindToAny(PAFD_FCB FCB, USHORT AddressType);
 
-/* context.c: these lock the socket themselves */
-NTSTATUS AfdSetContext(PIRP Irp, PIO_STACK_LOCATION IrpSp);
-NTSTATUS AfdGetContext(PIRP Irp, PIO_STACK_LOCATION IrpSp);
-NTSTATUS AfdGetContextSize(PIRP Irp, PIO_STACK_LOCATION IrpSp);
-
-/* connect.c: only the request locks the socket itself */
-NTSTATUS AfdConnect(PIRP Irp, PIO_STACK_LOCATION IrpSp);
+/* connect.c */
 NTSTATUS AfdSetPeer(PAFD_FCB FCB, PTRANSPORT_ADDRESS Address);
 VOID AfdForgetPeer(PAFD_FCB FCB);
 NTSTATUS AfdOpenConnection(PAFD_FCB FCB);
 NTSTATUS AfdStartStream(PAFD_FCB FCB);
 BOOLEAN AfdStopConnecting(PAFD_FCB FCB);
 
-/* connectdata.c: only the request locks the socket itself */
-NTSTATUS AfdConnectBytes(PIRP Irp, PIO_STACK_LOCATION IrpSp);
+/* connectdata.c */
 VOID AfdOfferBytes(PAFD_FCB FCB, BOOLEAN AtEnd);
 VOID AfdTakeBytes(PAFD_FCB FCB, BOOLEAN AtEnd);
 VOID AfdFreeBytes(PAFD_FCB FCB);
 
 /* disconnect.c */
-NTSTATUS AfdDisconnect(PIRP Irp, PIO_STACK_LOCATION IrpSp);
 KDEFERRED_ROUTINE AfdDrainTimeout;
+VOID AfdSendsDone(PAFD_FCB FCB);
 VOID AfdAbortConnection(PAFD_FCB FCB, BOOLEAN TellPeer);
 VOID AfdResetPeer(PAFD_FCB FCB);
 VOID AfdCloseStream(PAFD_FCB FCB);
@@ -57,11 +44,14 @@ VOID AfdCloseStream(PAFD_FCB FCB);
 /* addresslist.c: these lock the socket themselves */
 VOID AfdStartAddressList(VOID);
 VOID AfdStopAddressList(VOID);
-NTSTATUS AfdWaitForAddressListChange(PIRP Irp, PIO_STACK_LOCATION IrpSp);
 VOID AfdForgetAddressList(PAFD_FCB FCB);
 
-/* poll.c */
+/* poll.c, events.c */
 VOID AfdAnswerPolls(PAFD_FCB FCB);
+VOID AfdReportEvents(PAFD_FCB FCB);
+
+/* info.c */
+NTSTATUS AfdApplyQosMarking(PAFD_FCB FCB);
 
 /* owedsends.c */
 BOOLEAN AfdKeepWaitingSends(PAFD_FCB FCB);

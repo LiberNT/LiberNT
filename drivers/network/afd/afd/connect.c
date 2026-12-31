@@ -75,8 +75,9 @@ AfdOpenConnection(PAFD_FCB FCB)
         return Status;
     }
 
-    if (FCB->QosDscp != QOS_MARK_UNMARKED && !NT_SUCCESS(AfdApplyQosMarking(FCB)))
-        AFD_DbgPrint(MIN_TRACE, ("the connection of socket %p is not marked\n", FCB));
+    /* Without the mark its packets are sent like all others */
+    if (FCB->QosDscp != QOS_MARK_UNMARKED)
+        (void)AfdApplyQosMarking(FCB);
     return STATUS_SUCCESS;
 }
 
@@ -104,7 +105,7 @@ AfdStartStream(PAFD_FCB FCB)
     FCB->PollState |= AFD_EVENT_CONNECT | AFD_EVENT_SEND;
     FCB->PollStatus[FD_CONNECT_BIT] = FCB->PollStatus[FD_WRITE_BIT] = STATUS_SUCCESS;
     AfdAdvanceStream(FCB);
-    PollReeval(FCB->DeviceExt, FCB->FileObject);
+    AfdReportEvents(FCB);
     return STATUS_SUCCESS;
 }
 
@@ -199,11 +200,11 @@ AfdMayConnect(PAFD_FCB FCB, BOOLEAN WithData)
 static VOID
 AfdEndConnect(PAFD_FCB FCB, NTSTATUS Status)
 {
-    PIRP Irp = CONTAINING_RECORD(RemoveHeadList(&FCB->PendingIrpList[FUNCTION_CONNECT]), IRP, Tail.Overlay.ListEntry);
+    PIRP Irp = CONTAINING_RECORD(RemoveHeadList(&FCB->PendingIrpList[AfdConnects]), IRP, Tail.Overlay.ListEntry);
     const BOOLEAN Answered = NT_SUCCESS(Status);
     KIRQL OldIrql;
 
-    ASSERT(IsListEmpty(&FCB->PendingIrpList[FUNCTION_CONNECT]) && !FCB->ConnectIrp.InFlightRequest);
+    ASSERT(IsListEmpty(&FCB->PendingIrpList[AfdConnects]) && !FCB->ConnectIrp.InFlightRequest);
 
     /* A cancel routine that has begun to run has read what it needs of the request when it gives the lock back */
     IoAcquireCancelSpinLock(&OldIrql);
@@ -235,7 +236,7 @@ AfdEndConnect(PAFD_FCB FCB, NTSTATUS Status)
     FCB->SharedData.State = SOCKET_STATE_BOUND;
     FCB->PollState |= AFD_EVENT_CONNECT_FAIL;
     FCB->PollStatus[FD_CONNECT_BIT] = Status;
-    PollReeval(FCB->DeviceExt, FCB->FileObject);
+    AfdReportEvents(FCB);
     AfdEndRequest(Irp, Status);
 }
 
@@ -275,7 +276,7 @@ AfdStopConnecting(PAFD_FCB FCB)
 static NTSTATUS
 AfdStartConnect(PAFD_FCB FCB, PIRP Irp)
 {
-    NTSTATUS Status = AfdWaitInList(FCB, Irp, FUNCTION_CONNECT);
+    NTSTATUS Status = AfdWaitInList(FCB, Irp, AfdConnects);
 
     if (Status != STATUS_PENDING)
     {

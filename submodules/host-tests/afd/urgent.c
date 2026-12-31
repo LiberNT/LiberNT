@@ -160,11 +160,11 @@ Many(VOID)
     ULONG Index;
 
     Arrive(Socket, "abcdefgh", 8);
-    for (Index = 0; Index < AFD_OOB_BUFFER_SIZE + 10; Index++)
+    for (Index = 0; Index < AFD_URGENT_ROOM + 10; Index++)
         ArriveUrgent(Socket, (CHAR)(' ' + Index));
-    HOST_CHECK(Socket->Fcb->OobLength <= AFD_OOB_BUFFER_SIZE);
+    HOST_CHECK(Socket->Fcb->OobLength <= AFD_URGENT_ROOM);
     HOST_CHECK(Get(Socket, Data, 16, TDI_RECEIVE_NORMAL) == 8 && !memcmp(Data, "abcdefgh", 8));
-    for (Index = 0; Index < AFD_OOB_BUFFER_SIZE; Index++)
+    for (Index = 0; Index < AFD_URGENT_ROOM; Index++)
         HOST_CHECK(GetUrgent(Socket, Data, 1, 0, 1) && Data[0] == (CHAR)(' ' + Index));
     Arrive(Socket, "ijk", 3);
     HOST_CHECK(Get(Socket, Data, 16, TDI_RECEIVE_NORMAL) == 3 && !memcmp(Data, "ijk", 3));
@@ -180,9 +180,9 @@ ManyBehindFullWindow(VOID)
     ULONG Index;
 
     Arrive(Socket, "abcd", 4);
-    for (Index = 0; Index < AFD_OOB_BUFFER_SIZE + 10; Index++)
+    for (Index = 0; Index < AFD_URGENT_ROOM + 10; Index++)
         ArriveUrgent(Socket, (CHAR)(' ' + Index));
-    for (Index = 0; Index < AFD_OOB_BUFFER_SIZE + 10; Index++)
+    for (Index = 0; Index < AFD_URGENT_ROOM + 10; Index++)
         HOST_CHECK(GetUrgent(Socket, Data, 1, 0, 1) && Data[0] == (CHAR)(' ' + Index));
     HOST_CHECK(Get(Socket, Data, 8, TDI_RECEIVE_NORMAL) == 4 && !memcmp(Data, "abcd", 4));
     CloseSocket(Socket);

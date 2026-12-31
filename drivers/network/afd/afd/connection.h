@@ -1,5 +1,5 @@
 /*
- * PROJECT:     LiberNT Ancillary Function Driver
+ * PROJECT:     LiberNT Ancillary Kind Driver
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     State of a stream that several files ask for
  * COPYRIGHT:   Copyright 2026 LiberNT

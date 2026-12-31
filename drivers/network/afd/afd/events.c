@@ -47,15 +47,13 @@ AfdReadSelection(PIRP Irp, PIO_STACK_LOCATION IrpSp, PAFD_EVENT_SELECT_INFO Requ
 }
 
 /* A call that fails leaves the present selection as it is */
-NTSTATUS NTAPI
-AfdEventSelect(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
+NTSTATUS
+AfdEventSelect(PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
     PAFD_FCB FCB = IrpSp->FileObject->FsContext;
     AFD_EVENT_SELECT_INFO Request;
     PKEVENT Event, OldEvent;
     NTSTATUS Status;
-
-    UNREFERENCED_PARAMETER(DeviceObject);
 
     AfdLock(FCB);
     Status = AfdReadSelection(Irp, IrpSp, &Request);
@@ -107,8 +105,8 @@ AfdReadEnumeration(PIRP Irp, PIO_STACK_LOCATION IrpSp, PHANDLE Event, PVOID *Ans
 }
 
 /* Events count as told, and the event of the program is reset, once the program has the answer */
-NTSTATUS NTAPI
-AfdEnumEvents(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
+NTSTATUS
+AfdEnumEvents(PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
     PAFD_FCB FCB = IrpSp->FileObject->FsContext;
     AFD_EVENT_REPORT Report = { 0 };
@@ -116,8 +114,6 @@ AfdEnumEvents(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
     PKEVENT Event;
     NTSTATUS Status;
     PVOID Answer;
-
-    UNREFERENCED_PARAMETER(DeviceObject);
 
     AfdLock(FCB);
     Status = AfdReadEnumeration(Irp, IrpSp, &Handle, &Answer);
@@ -144,14 +140,8 @@ AfdEnumEvents(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
 
 /* The socket is locked and something has been added to its PollState */
 VOID
-PollReeval(PAFD_DEVICE_EXTENSION DeviceExt, PFILE_OBJECT FileObject)
+AfdReportEvents(PAFD_FCB FCB)
 {
-    PAFD_FCB FCB = FileObject->FsContext;
-
-    UNREFERENCED_PARAMETER(DeviceExt);
-
-    if (!FCB)
-        return;
     AfdAnswerPolls(FCB);
     AfdSignalSelectedEvents(FCB);
 }

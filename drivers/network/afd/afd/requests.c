@@ -6,6 +6,7 @@
  */
 
 #include "afd.h"
+#include "accept.h"
 #include "endpoint.h"
 #include "receive.h"
 #include "send.h"
@@ -56,20 +57,20 @@ AfdEndRequest(PIRP Irp, NTSTATUS Status)
 }
 
 VOID
-AfdEndWaiting(PAFD_FCB FCB, UINT Function, NTSTATUS Status)
+AfdEndWaiting(PAFD_FCB FCB, AFD_LIST Kind, NTSTATUS Status)
 {
     PIRP Irp;
 
-    while ((Irp = AfdTakeWaiting(FCB, Function)) != NULL)
+    while ((Irp = AfdTakeWaiting(FCB, Kind)) != NULL)
         AfdEndRequest(Irp, Status);
 }
 
 /* Each kind of request has its own cancel routine, which takes it out of the list. One that has begun to run elsewhere waits
    for the lock of the socket */
 VOID
-AfdCancelWaiting(PAFD_FCB FCB, UINT Function)
+AfdCancelWaiting(PAFD_FCB FCB, AFD_LIST Kind)
 {
-    PLIST_ENTRY List = &FCB->PendingIrpList[Function], Entry = List->Flink;
+    PLIST_ENTRY List = &FCB->PendingIrpList[Kind], Entry = List->Flink;
     PIRP Irp;
 
     while (Entry != List)
@@ -85,34 +86,34 @@ AfdCancelWaiting(PAFD_FCB FCB, UINT Function)
     }
 }
 
-/* A request that is in no list any more was completed meanwhile and must not be touched. Those have no function */
-static UINT
+/* A request that is in no list any more was completed meanwhile and must not be touched, AfdListCount stands for that */
+static AFD_LIST
 AfdWaitsFor(PAFD_FCB FCB, PIRP Irp)
 {
     PLIST_ENTRY List, Entry;
-    UINT Function;
+    AFD_LIST Kind;
 
-    for (Function = 0; Function < MAX_FUNCTIONS; Function++)
+    for (Kind = 0; Kind < AfdListCount; Kind++)
     {
-        List = &FCB->PendingIrpList[Function];
+        List = &FCB->PendingIrpList[Kind];
         for (Entry = List->Flink; Entry != List; Entry = Entry->Flink)
         {
             if (CONTAINING_RECORD(Entry, IRP, Tail.Overlay.ListEntry) == Irp)
-                return Function;
+                return Kind;
         }
     }
-    return MAX_FUNCTIONS;
+    return AfdListCount;
 }
 
 static VOID
-AfdCancelRequest(PAFD_FCB FCB, PIRP Irp, UINT Function)
+AfdCancelRequest(PAFD_FCB FCB, PIRP Irp, AFD_LIST Kind)
 {
     /* It ends with the answer of the transport */
-    if (Function == FUNCTION_CONNECT && AfdStopConnecting(FCB))
+    if (Kind == AfdConnects && AfdStopConnecting(FCB))
         return;
 
     RemoveEntryList(&Irp->Tail.Overlay.ListEntry);
-    if (Function == FUNCTION_SEND)
+    if (Kind == AfdSends)
         AfdCancelSend(FCB, Irp);
     else
         AfdEndRequest(Irp, STATUS_CANCELLED);
@@ -124,7 +125,7 @@ AfdCancelWaitingRequest(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
     PFILE_OBJECT FileObject = IoGetCurrentIrpStackLocation(Irp)->FileObject;
     PAFD_FCB FCB = FileObject->FsContext;
-    UINT Function;
+    AFD_LIST Kind;
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
@@ -132,22 +133,22 @@ AfdCancelWaitingRequest(PDEVICE_OBJECT DeviceObject, PIRP Irp)
     IoReleaseCancelSpinLock(Irp->CancelIrql);
 
     AfdLock(FCB);
-    Function = AfdWaitsFor(FCB, Irp);
-    if (Function != MAX_FUNCTIONS)
-        AfdCancelRequest(FCB, Irp, Function);
+    Kind = AfdWaitsFor(FCB, Irp);
+    if (Kind != AfdListCount)
+        AfdCancelRequest(FCB, Irp, Kind);
     AfdUnlock(FCB);
     ObDereferenceObject(FileObject);
 }
 
 /* The request has ended already unless this returns STATUS_PENDING */
 NTSTATUS
-AfdWaitInList(PAFD_FCB FCB, PIRP Irp, UINT Function)
+AfdWaitInList(PAFD_FCB FCB, PIRP Irp, AFD_LIST Kind)
 {
-    InsertTailList(&FCB->PendingIrpList[Function], &Irp->Tail.Overlay.ListEntry);
+    InsertTailList(&FCB->PendingIrpList[Kind], &Irp->Tail.Overlay.ListEntry);
     (void)IoSetCancelRoutine(Irp, AfdCancelWaitingRequest);
     if (Irp->Cancel && IoSetCancelRoutine(Irp, NULL))
     {
-        AfdCancelRequest(FCB, Irp, Function);
+        AfdCancelRequest(FCB, Irp, Kind);
         return STATUS_CANCELLED;
     }
     IoMarkIrpPending(Irp);

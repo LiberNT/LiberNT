@@ -28,7 +28,7 @@ VOID NTAPI ProbeForRead(const VOID *Address, SIZE_T Length, ULONG Alignment) { }
 VOID AfdTransportAnswered(PAFD_FCB FCB) { }
 BOOLEAN NTAPI IoIs32bitProcess(PIRP Irp) { return FALSE; }
 PDEVICE_OBJECT NTAPI IoGetRelatedDeviceObject(PFILE_OBJECT FileObject) { return &Device; }
-VOID PollReeval(PAFD_DEVICE_EXTENSION DeviceExt, PFILE_OBJECT FileObject) { Polls++; }
+VOID AfdReportEvents(PAFD_FCB FCB) { Polls++; }
 
 /* The transport holds what it accepts until the test completes it, and completes at once what it refuses */
 static NTSTATUS NTAPI
@@ -93,7 +93,7 @@ int main(void)
     Device.DriverObject = &Transport;
     Device.StackSize = 1;
     KeInitializeMutex(&Fcb.Mutex, 0);
-    for (i = 0; i < MAX_FUNCTIONS; i++)
+    for (i = 0; i < AfdListCount; i++)
         InitializeListHead(&Fcb.PendingIrpList[i]);
     Fcb.SharedData.State = SOCKET_STATE_CONNECTED;
     Fcb.RemoteAddress = (PTRANSPORT_ADDRESS)&Remote;
@@ -120,7 +120,7 @@ int main(void)
 
     REJECT(Fcb.SendClosed, TRUE);
     REJECT(Fcb.CleanedUp, TRUE);
-    InsertTailList(&Fcb.PendingIrpList[FUNCTION_SEND], &Queued);
+    InsertTailList(&Fcb.PendingIrpList[AfdSends], &Queued);
     HOST_CHECK(!Write(&Fcb, &Request, &Iosb));
     RemoveEntryList(&Queued);
     Fcb.PollStatus[FD_CLOSE_BIT] = STATUS_CONNECTION_RESET;

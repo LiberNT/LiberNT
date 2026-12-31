@@ -8,24 +8,28 @@
 #pragma once
 
 /* listen.c: the connections that no socket has taken yet, the oldest first */
-static inline PAFD_TDI_OBJECT_QELT
+static inline PAFD_PEER
 AfdFirstConnection(PAFD_FCB FCB)
 {
     if (IsListEmpty(&FCB->PendingConnections))
         return NULL;
-    return CONTAINING_RECORD(FCB->PendingConnections.Flink, AFD_TDI_OBJECT_QELT, ListEntry);
+    return CONTAINING_RECORD(FCB->PendingConnections.Flink, AFD_PEER, ListEntry);
 }
 
-PAFD_TDI_OBJECT_QELT AfdFindConnection(PAFD_FCB FCB, ULONG Number);
-VOID AfdDropConnection(PAFD_TDI_OBJECT_QELT Connection);
+PAFD_PEER AfdFindConnection(PAFD_FCB FCB, ULONG Number);
+VOID AfdFreePeer(PAFD_PEER Connection, BOOLEAN CloseConnection);
+VOID AfdDropConnection(PAFD_PEER Connection);
 VOID AfdReportConnections(PAFD_FCB FCB);
 
 /* accept.c: locks a socket that nothing was done with yet, or returns FALSE */
 BOOLEAN AfdLockNewSocket(PAFD_FCB New);
-NTSTATUS AfdTakeConnection(PAFD_FCB New, PAFD_TDI_OBJECT_QELT Connection);
+NTSTATUS AfdTakeConnection(PAFD_FCB New, PAFD_PEER Connection);
 VOID AfdServeWaitingAccepts(PAFD_FCB FCB);
 
 /* superaccept.c: the request is in no list and has no cancel routine, there is a connection */
 BOOLEAN AfdIsSuperAccept(PIRP Irp);
 VOID AfdServeSuperAccept(PAFD_FCB FCB, PIRP Irp);
+VOID AfdSuperAcceptRelease(PIRP Irp);
+VOID AfdCompleteAcceptData(PIRP Irp, NTSTATUS Status, ULONG_PTR Information);
+VOID AfdCancelSuperAcceptFor(PFILE_OBJECT AcceptFile);
 ULONG AfdGiveFirstData(PIRP Irp, const VOID *Data, ULONG Length);

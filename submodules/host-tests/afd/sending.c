@@ -89,7 +89,7 @@ Refused(PCALL Call, PTEST_SOCKET Socket, NTSTATUS Status)
     const ULONG Before = Socket->SentLength;
 
     HOST_CHECK(Ended(Call, Status, 0));
-    HOST_CHECK(Socket->SentLength == Before && !Held(Socket) && IsListEmpty(&Socket->Fcb->PendingIrpList[FUNCTION_SEND]));
+    HOST_CHECK(Socket->SentLength == Before && !Held(Socket) && IsListEmpty(&Socket->Fcb->PendingIrpList[AfdSends]));
     HOST_CHECK(Events(Socket) == AFD_EVENT_SEND);
     HOST_CHECK(SendByte(Socket) == STATUS_SUCCESS && Socket->SentLength == Before + 1);
 }

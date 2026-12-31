@@ -303,10 +303,10 @@ AfdQueuePoll(PAFD_POLL Poll, LARGE_INTEGER Timeout)
     return STATUS_PENDING;
 }
 
-NTSTATUS NTAPI
-AfdSelect(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
+NTSTATUS
+AfdSelect(PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
-    PAFD_DEVICE_EXTENSION DeviceExt = DeviceObject->DeviceExtension;
+    PAFD_DEVICE_EXTENSION DeviceExt = IrpSp->DeviceObject->DeviceExtension;
     LARGE_INTEGER Timeout;
     LIST_ENTRY Taken;
     NTSTATUS Status;
@@ -315,7 +315,7 @@ AfdSelect(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
 
     Status = AfdCheckPoll(Irp, IrpSp);
     if (NT_SUCCESS(Status))
-        Status = AfdCapturePoll(Irp, DeviceObject, &Poll);
+        Status = AfdCapturePoll(Irp, IrpSp->DeviceObject, &Poll);
     if (!NT_SUCCESS(Status))
         return AfdComplete(Irp, Status, 0);
 

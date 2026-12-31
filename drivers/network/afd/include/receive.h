@@ -29,10 +29,10 @@ VOID AfdFinishReceive(PIRP Irp, NTSTATUS Status, ULONG_PTR Information);
 
 /* rcvqueue.c: receives that wait */
 BOOLEAN AfdMayWait(PAFD_FCB FCB, const AFD_INCOMING *Receive);
-VOID AfdQueueReceive(PAFD_FCB FCB, PIRP Irp, UINT Function);
-PIRP AfdTakeWaiting(PAFD_FCB FCB, UINT Function);
-VOID AfdReturnWaiting(PAFD_FCB FCB, PIRP Irp, UINT Function);
-VOID AfdFailWaiting(PAFD_FCB FCB, UINT Function, NTSTATUS Status);
+VOID AfdQueueReceive(PAFD_FCB FCB, PIRP Irp, AFD_LIST Kind);
+PIRP AfdTakeWaiting(PAFD_FCB FCB, AFD_LIST Kind);
+VOID AfdReturnWaiting(PAFD_FCB FCB, PIRP Irp, AFD_LIST Kind);
+VOID AfdFailWaiting(PAFD_FCB FCB, AFD_LIST Kind, NTSTATUS Status);
 
 /* rcvstream.c: the stream between the transport and the window */
 BOOLEAN AfdStreamEnded(PAFD_FCB FCB);
@@ -48,5 +48,10 @@ NTSTATUS AfdCheckUrgent(PAFD_FCB FCB, const AFD_INCOMING *Receive);
 VOID AfdAddUrgentData(PAFD_FCB FCB, const VOID *Data, ULONG_PTR Length);
 BOOLEAN AfdGiveUrgentData(PAFD_FCB FCB, PIRP Irp, PNTSTATUS Status);
 
+/* info.c: the size of the window */
+BOOLEAN AfdTryApplyPendingReceiveWindow(PAFD_FCB FCB);
+NTSTATUS AfdApplyDatagramReceiveWindow(PAFD_FCB FCB);
+
 /* rcvdgram.c */
+NTSTATUS AfdRearmDatagram(PAFD_FCB FCB);
 NTSTATUS AfdReceiveConnectedDatagram(PAFD_FCB FCB, PIRP Irp, PIO_STACK_LOCATION IrpSp);

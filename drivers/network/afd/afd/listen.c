@@ -13,18 +13,18 @@
 #include "accept.h"
 #include "endpoint.h"
 
-static IO_COMPLETION_ROUTINE ListenComplete;
+static IO_COMPLETION_ROUTINE AfdPeerArrived;
 
-PAFD_TDI_OBJECT_QELT
+PAFD_PEER
 AfdFindConnection(PAFD_FCB FCB, ULONG Number)
 {
-    PAFD_TDI_OBJECT_QELT Connection;
+    PAFD_PEER Connection;
     PLIST_ENTRY Entry;
 
     for (Entry = FCB->PendingConnections.Flink; Entry != &FCB->PendingConnections; Entry = Entry->Flink)
     {
-        Connection = CONTAINING_RECORD(Entry, AFD_TDI_OBJECT_QELT, ListEntry);
-        if (Connection->Seq == Number)
+        Connection = CONTAINING_RECORD(Entry, AFD_PEER, ListEntry);
+        if (Connection->Number == Number)
             return Connection;
     }
     return NULL;
@@ -32,19 +32,19 @@ AfdFindConnection(PAFD_FCB FCB, ULONG Number)
 
 /* A socket that has taken the connection keeps its files */
 VOID
-AfdFreeQueuedConnection(PAFD_TDI_OBJECT_QELT Connection, BOOLEAN CloseConnection)
+AfdFreePeer(PAFD_PEER Connection, BOOLEAN CloseConnection)
 {
     if (CloseConnection)
         AfdCloseConnection(&Connection->Object);
-    ExFreePoolWithTag(Connection->ConnInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
+    ExFreePoolWithTag(Connection->Information, TAG_AFD_TDI_CONNECTION_INFORMATION);
     ExFreePoolWithTag(Connection, TAG_AFD_ACCEPT_QUEUE);
 }
 
 VOID
-AfdDropConnection(PAFD_TDI_OBJECT_QELT Connection)
+AfdDropConnection(PAFD_PEER Connection)
 {
     RemoveEntryList(&Connection->ListEntry);
-    AfdFreeQueuedConnection(Connection, TRUE);
+    AfdFreePeer(Connection, TRUE);
 }
 
 /* After every change of the queue */
@@ -58,7 +58,7 @@ AfdReportConnections(PAFD_FCB FCB)
     }
     FCB->PollState |= AFD_EVENT_ACCEPT;
     FCB->PollStatus[FD_ACCEPT_BIT] = STATUS_SUCCESS;
-    PollReeval(FCB->DeviceExt, FCB->FileObject);
+    AfdReportEvents(FCB);
 }
 
 /* The transport gets one connection at a time, which waits there for a peer */
@@ -75,7 +75,7 @@ AfdAwaitPeer(PAFD_FCB FCB)
         Status = TdiBuildNullConnectionInfoInPlace(FCB->ListenIrp.ConnectionReturnInfo, Type);
     if (NT_SUCCESS(Status))
         Status = TdiListen(&FCB->ListenIrp.InFlightRequest, FCB->Connection.Object, &FCB->ListenIrp.ConnectionCallInfo,
-                           &FCB->ListenIrp.ConnectionReturnInfo, ListenComplete, FCB);
+                           &FCB->ListenIrp.ConnectionReturnInfo, AfdPeerArrived, FCB);
     if (!NT_SUCCESS(Status))
         AfdCloseConnection(&FCB->Connection);
     return Status;
@@ -85,9 +85,9 @@ AfdAwaitPeer(PAFD_FCB FCB)
 static VOID
 AfdQueueConnection(PAFD_FCB FCB)
 {
-    PAFD_TDI_OBJECT_QELT Connection = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Connection), TAG_AFD_ACCEPT_QUEUE);
+    PAFD_PEER Connection = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Connection), TAG_AFD_ACCEPT_QUEUE);
 
-    if (Connection && !NT_SUCCESS(TdiBuildConnectionInfo(&Connection->ConnInfo, FCB->ListenIrp.ConnectionReturnInfo->RemoteAddress)))
+    if (Connection && !NT_SUCCESS(TdiBuildConnectionInfo(&Connection->Information, FCB->ListenIrp.ConnectionReturnInfo->RemoteAddress)))
     {
         ExFreePoolWithTag(Connection, TAG_AFD_ACCEPT_QUEUE);
         Connection = NULL;
@@ -97,7 +97,7 @@ AfdQueueConnection(PAFD_FCB FCB)
         AfdCloseConnection(&FCB->Connection);
         return;
     }
-    Connection->Seq = FCB->ConnSeq++;
+    Connection->Number = FCB->NextPeerNumber++;
     Connection->Object = FCB->Connection;
     FCB->Connection.Object = NULL;
     FCB->Connection.Handle = INVALID_HANDLE_VALUE;
@@ -105,7 +105,7 @@ AfdQueueConnection(PAFD_FCB FCB)
 }
 
 static NTSTATUS NTAPI
-ListenComplete(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
+AfdPeerArrived(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
 {
     PAFD_FCB FCB = Context;
 
@@ -154,14 +154,12 @@ AfdReadRequest(PIRP Irp, PIO_STACK_LOCATION IrpSp, PVOID Request, ULONG Length)
 }
 
 NTSTATUS
-AfdListenSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
+AfdListen(PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
     PAFD_FCB FCB = IrpSp->FileObject->FsContext;
     AFD_LISTEN_DATA Request;
     NTSTATUS Status;
     ULONG Type;
-
-    UNREFERENCED_PARAMETER(DeviceObject);
 
     AfdLock(FCB);
 
@@ -171,8 +169,7 @@ AfdListenSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
     if (!NT_SUCCESS(Status))
         return AfdUnlockAndComplete(FCB, Irp, Status, 0);
 
-    /* TODO: the backlog of the request does not limit the queue */
-    FCB->DelayedAccept = Request.UseDelayedAcceptance;
+    /* TODO: the backlog of the request does not limit the queue, and no peer waits for the answer to a delayed acceptance */
     Type = FCB->LocalAddress->Address[0].AddressType;
     if (!FCB->ListenIrp.ConnectionCallInfo)
         Status = TdiBuildNullConnectionInfo(&FCB->ListenIrp.ConnectionCallInfo, Type);
@@ -190,14 +187,12 @@ AfdListenSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
 
 /* What the program answers to a connection it was told of: it is refused, or stays for the next accept */
 NTSTATUS
-AfdDeferAccept(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
+AfdDeferAccept(PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
     PAFD_FCB FCB = IrpSp->FileObject->FsContext;
-    PAFD_TDI_OBJECT_QELT Connection;
+    PAFD_PEER Connection;
     AFD_DEFER_ACCEPT_DATA Request;
     NTSTATUS Status;
-
-    UNREFERENCED_PARAMETER(DeviceObject);
 
     AfdLock(FCB);
 

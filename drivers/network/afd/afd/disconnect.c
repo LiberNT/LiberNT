@@ -19,7 +19,7 @@ static IO_COMPLETION_ROUTINE AfdEndSent, AfdAbortSent;
 static BOOLEAN
 AfdSendsLeft(PAFD_FCB FCB)
 {
-    return FCB->SendIrp.InFlightRequest || !IsListEmpty(&FCB->PendingIrpList[FUNCTION_SEND]);
+    return FCB->SendIrp.InFlightRequest || !IsListEmpty(&FCB->PendingIrpList[AfdSends]);
 }
 
 static BOOLEAN
@@ -70,7 +70,7 @@ AfdFinishEnd(PAFD_FCB FCB, NTSTATUS Status)
 {
     FCB->DisconnectPending = FALSE;
     AfdDropDeadline(FCB);
-    AfdEndWaiting(FCB, FUNCTION_DISCONNECT, Status);
+    AfdEndWaiting(FCB, AfdDisconnects, Status);
     AfdReleaseSocket(FCB);
 }
 
@@ -169,7 +169,7 @@ AfdReportWritable(PAFD_FCB FCB)
 {
     FCB->PollState |= AFD_EVENT_SEND;
     FCB->PollStatus[FD_WRITE_BIT] = STATUS_SUCCESS;
-    PollReeval(FCB->DeviceExt, FCB->FileObject);
+    AfdReportEvents(FCB);
 }
 
 static VOID
@@ -192,10 +192,10 @@ AfdAbortConnection(PAFD_FCB FCB, BOOLEAN TellPeer)
     FCB->Recv.Content = FCB->Recv.BytesUsed = FCB->OobLength = 0;
     AfdReportAbort(FCB);
 
-    AfdFailWaiting(FCB, FUNCTION_RECV, STATUS_CONNECTION_ABORTED);
-    AfdFailWaiting(FCB, FUNCTION_RECV_OOB, STATUS_LOCAL_DISCONNECT);
-    AfdEndWaiting(FCB, FUNCTION_SEND, STATUS_LOCAL_DISCONNECT);
-    AfdEndWaiting(FCB, FUNCTION_DISCONNECT, STATUS_CANCELLED);
+    AfdFailWaiting(FCB, AfdReceives, STATUS_CONNECTION_ABORTED);
+    AfdFailWaiting(FCB, AfdUrgentReceives, STATUS_LOCAL_DISCONNECT);
+    AfdEndWaiting(FCB, AfdSends, STATUS_LOCAL_DISCONNECT);
+    AfdEndWaiting(FCB, AfdDisconnects, STATUS_CANCELLED);
 
     /* The transport takes one request at a time, the abort follows when it has given the graceful end back */
     if (FCB->DisconnectIrp.InFlightRequest)
@@ -220,7 +220,7 @@ AfdResetPeer(PAFD_FCB FCB)
 
 /* Called whenever a send has come back and none follows it */
 VOID
-RetryDisconnectCompletion(PAFD_FCB FCB)
+AfdSendsDone(PAFD_FCB FCB)
 {
     if (FCB->SharedData.State == SOCKET_STATE_CLOSED)
         return;
@@ -258,7 +258,7 @@ AfdDrainTimeoutWorker(PDEVICE_OBJECT DeviceObject, PVOID Context)
         if (FCB->CleanedUp)
             AfdAbortConnection(FCB, TRUE);
         else
-            AfdEndWaiting(FCB, FUNCTION_DISCONNECT, STATUS_SUCCESS);
+            AfdEndWaiting(FCB, AfdDisconnects, STATUS_SUCCESS);
     }
     AfdUnlock(FCB);
     ObDereferenceObjectDeferDelete(FileObject);
@@ -314,9 +314,9 @@ AfdStopSending(PAFD_FCB FCB, PIRP Irp, LARGE_INTEGER Timeout, PNTSTATUS Status)
     }
     if (Irp)
     {
-        if (IsListEmpty(&FCB->PendingIrpList[FUNCTION_DISCONNECT]))
+        if (IsListEmpty(&FCB->PendingIrpList[AfdDisconnects]))
             AfdSetDeadline(FCB, Timeout);
-        *Status = AfdWaitInList(FCB, Irp, FUNCTION_DISCONNECT);
+        *Status = AfdWaitInList(FCB, Irp, AfdDisconnects);
     }
     if (First && !AfdSendsLeft(FCB))
         EndStatus = AfdSendEnd(FCB);
@@ -398,16 +398,16 @@ AfdCloseStream(PAFD_FCB FCB)
         return;
     }
 
-    Interrupted = AfdHasUnreadData(FCB) || !IsListEmpty(&FCB->PendingIrpList[FUNCTION_RECV]) ||
-                  !IsListEmpty(&FCB->PendingIrpList[FUNCTION_RECV_OOB]) || !IsListEmpty(&FCB->PendingIrpList[FUNCTION_ACCEPT]) ||
-                  (!FCB->SendClosed && !IsListEmpty(&FCB->PendingIrpList[FUNCTION_SEND]));
-    AfdCancelWaiting(FCB, FUNCTION_ACCEPT);
+    Interrupted = AfdHasUnreadData(FCB) || !IsListEmpty(&FCB->PendingIrpList[AfdReceives]) ||
+                  !IsListEmpty(&FCB->PendingIrpList[AfdUrgentReceives]) || !IsListEmpty(&FCB->PendingIrpList[AfdAcceptsData]) ||
+                  (!FCB->SendClosed && !IsListEmpty(&FCB->PendingIrpList[AfdSends]));
+    AfdCancelWaiting(FCB, AfdAcceptsData);
 
     /* The peer has the end already, a reset could take away what it has not read yet */
     if (FCB->SendClosed && !FCB->DisconnectPending)
     {
-        AfdCancelWaiting(FCB, FUNCTION_RECV);
-        AfdCancelWaiting(FCB, FUNCTION_RECV_OOB);
+        AfdCancelWaiting(FCB, AfdReceives);
+        AfdCancelWaiting(FCB, AfdUrgentReceives);
         AfdAbortConnection(FCB, FALSE);
         return;
     }

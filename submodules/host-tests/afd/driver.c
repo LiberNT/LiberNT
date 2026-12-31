@@ -124,7 +124,7 @@ Creating(VOID)
     HOST_CHECK(Create(&File, Header + 20 + 2, 20, 0) == STATUS_SUCCESS);
     Fcb = File.FsContext;
     HOST_CHECK(Fcb->TdiDeviceName.Length == 20 && Fcb->TdiDeviceName.Buffer[9] == 0x4141 && Fcb->GroupID == 7 && !Fcb->PollState);
-    HOST_CHECK(Fcb->Recv.Size == AfdReceiveWindowSize && Fcb->ReportedReceiveWindowSize == 0x10000 && Fcb->Send.Size == 0x10000);
+    HOST_CHECK(Fcb->Recv.Size == AfdReceiveWindowSize && Fcb->Send.Size == 0x10000);
     Destroy(&File);
 
     HOST_CHECK(Create(&File, Header + 20 + 2, 20, Datagram) == STATUS_SUCCESS);

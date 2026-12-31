@@ -11,6 +11,8 @@
 
 #define CMSG32_SPACE(Length) (AFD_CMSG32_HEADER_LENGTH + ALIGN_UP_BY(Length, sizeof(ULONG)))
 
+static IO_COMPLETION_ROUTINE AfdDatagramReceived;
+
 NTSTATUS
 AfdRearmDatagram(PAFD_FCB FCB)
 {
@@ -33,7 +35,7 @@ AfdRearmDatagram(PAFD_FCB FCB)
         FCB->AddressFrom->Options = FCB->RecvControl;
         FCB->AddressFrom->OptionsLength = FCB->RecvControl ? AFD_RECV_CONTROL_SIZE : 0;
         Status = TdiReceiveDatagram(&FCB->ReceiveIrp.InFlightRequest, FCB->AddressFile.Object, 0, FCB->Recv.Window,
-                                    FCB->ReceiveWindowAllocationSize, FCB->AddressFrom, PacketSocketRecvComplete, FCB);
+                                    FCB->ReceiveWindowAllocationSize, FCB->AddressFrom, AfdDatagramReceived, FCB);
     }
     FCB->ReceiveRepostPending = FALSE;
     FCB->ReceiveRepostActive = FALSE;
@@ -49,8 +51,8 @@ AfdReportDatagrams(PAFD_FCB FCB)
         return;
     }
     FCB->PollState |= AFD_EVENT_RECEIVE;
-    FCB->PollStatus[FD_READ_BIT] = CONTAINING_RECORD(FCB->DatagramList.Flink, AFD_STORED_DATAGRAM, ListEntry)->Status;
-    PollReeval(FCB->DeviceExt, FCB->FileObject);
+    FCB->PollStatus[FD_READ_BIT] = CONTAINING_RECORD(FCB->DatagramList.Flink, AFD_DATAGRAM, ListEntry)->Status;
+    AfdReportEvents(FCB);
 }
 
 /* Returns the room that all control data needs, and copies it if there is that much */
@@ -106,14 +108,14 @@ AfdPutNumber(PMDL Place, ULONG Number)
 
 /* The control data and the flags, which only a request for the whole message gets */
 static ULONG
-AfdGiveMessage(const AFD_INCOMING *Receive, const AFD_STORED_DATAGRAM *Datagram, ULONG Flags, BOOLEAN Is32Bit)
+AfdGiveMessage(const AFD_INCOMING *Receive, const AFD_DATAGRAM *Datagram, ULONG Flags, BOOLEAN Is32Bit)
 {
     const UINT Room = Receive->Control ? MmGetMdlByteCount(Receive->Control) : 0;
     UINT Length;
 
     if (!Receive->MessageFlags)
         return Flags;
-    Length = AfdCopyControlData(Room ? Receive->Control->MappedSystemVa : NULL, Room, Datagram->Control, Datagram->ControlLen, Is32Bit);
+    Length = AfdCopyControlData(Room ? Receive->Control->MappedSystemVa : NULL, Room, Datagram->Control, Datagram->ControlLength, Is32Bit);
     if (Length > Room)
         Flags |= MSG_CTRUNC;
     AfdPutNumber(Receive->ControlLength, Length);
@@ -125,20 +127,20 @@ AfdGiveMessage(const AFD_INCOMING *Receive, const AFD_STORED_DATAGRAM *Datagram,
 static NTSTATUS
 AfdGiveDatagram(PAFD_FCB FCB, PIRP Irp)
 {
-    PAFD_STORED_DATAGRAM Datagram = CONTAINING_RECORD(FCB->DatagramList.Flink, AFD_STORED_DATAGRAM, ListEntry);
+    PAFD_DATAGRAM Datagram = CONTAINING_RECORD(FCB->DatagramList.Flink, AFD_DATAGRAM, ListEntry);
     const TA_ADDRESS *From = &Datagram->Address->Address[0];
     const AFD_INCOMING *Receive = AfdReceiveOf(Irp);
     NTSTATUS Status = Datagram->Status;
     ULONG Copied, Length, Flags;
 
-    Copied = AfdFillReceive(Receive, 0, Datagram->Buffer, Datagram->Len);
+    Copied = AfdFillReceive(Receive, 0, Datagram->Buffer, Datagram->Length);
     if (Receive->Address)
     {
         Length = min(From->AddressLength + sizeof(From->AddressType), MmGetMdlByteCount(Receive->Address));
         RtlCopyMemory(Receive->Address->MappedSystemVa, &From->AddressType, Length);
         AfdPutNumber(Receive->AddressLength, Length);
     }
-    Flags = AfdGiveMessage(Receive, Datagram, Copied == Datagram->Len ? 0 : MSG_TRUNC, AfdIs32bitIoctl(Irp));
+    Flags = AfdGiveMessage(Receive, Datagram, Copied == Datagram->Length ? 0 : MSG_TRUNC, AfdIs32bitIoctl(Irp));
 
     /* A datagram with a status of its own reports one that the socket sent and nobody took */
     if (NT_SUCCESS(Status) && Flags)
@@ -148,7 +150,7 @@ AfdGiveDatagram(PAFD_FCB FCB, PIRP Irp)
     if (!(Receive->TdiFlags & TDI_RECEIVE_PEEK))
     {
         RemoveEntryList(&Datagram->ListEntry);
-        FCB->Recv.Content -= Datagram->Len;
+        FCB->Recv.Content -= Datagram->Length;
         ExFreePoolWithTag(Datagram->Address, TAG_AFD_TRANSPORT_ADDRESS);
         ExFreePoolWithTag(Datagram, TAG_AFD_STORED_DATAGRAM);
     }
@@ -171,12 +173,12 @@ AfdComesFromPeer(PTRANSPORT_ADDRESS Peer, PTRANSPORT_ADDRESS From)
            RtlEqualMemory(PeerAddress->Address, FromAddress->Address, PeerAddress->AddressLength);
 }
 
-static PAFD_STORED_DATAGRAM
+static PAFD_DATAGRAM
 AfdCopyDatagram(PAFD_FCB FCB, NTSTATUS Status, UINT Length)
 {
     PTDI_CONNECTION_INFORMATION From = FCB->AddressFrom;
-    UINT ControlOffset = ALIGN_UP_BY(FIELD_OFFSET(AFD_STORED_DATAGRAM, Buffer) + Length, MAX_NATURAL_ALIGNMENT), ControlLength = 0;
-    PAFD_STORED_DATAGRAM Datagram;
+    UINT ControlOffset = ALIGN_UP_BY(FIELD_OFFSET(AFD_DATAGRAM, Buffer) + Length, MAX_NATURAL_ALIGNMENT), ControlLength = 0;
+    PAFD_DATAGRAM Datagram;
 
     if (FCB->RecvControl && From->Options == FCB->RecvControl && From->OptionsLength > 0 && From->OptionsLength <= AFD_RECV_CONTROL_SIZE)
         ControlLength = From->OptionsLength;
@@ -191,8 +193,8 @@ AfdCopyDatagram(PAFD_FCB FCB, NTSTATUS Status, UINT Length)
         return NULL;
     }
     Datagram->Status = Status;
-    Datagram->Len = Length;
-    Datagram->ControlLen = ControlLength;
+    Datagram->Length = Length;
+    Datagram->ControlLength = ControlLength;
     Datagram->Control = (PUCHAR)Datagram + ControlOffset;
     RtlCopyMemory(Datagram->Buffer, FCB->Recv.Window, Length);
     RtlCopyMemory(Datagram->Control, FCB->RecvControl, ControlLength);
@@ -204,7 +206,7 @@ static VOID
 AfdStoreDatagram(PAFD_FCB FCB, NTSTATUS Status, ULONG_PTR Length)
 {
     PTRANSPORT_ADDRESS From = FCB->AddressFrom->RemoteAddress;
-    PAFD_STORED_DATAGRAM Datagram;
+    PAFD_DATAGRAM Datagram;
 
     if (FCB->RemoteAddress && From && !AfdComesFromPeer(FCB->RemoteAddress, From))
         return;
@@ -214,13 +216,13 @@ AfdStoreDatagram(PAFD_FCB FCB, NTSTATUS Status, ULONG_PTR Length)
 
     /* One report in the queue is enough to fail the next receive */
     if (!NT_SUCCESS(Status) && !IsListEmpty(&FCB->DatagramList) &&
-        !NT_SUCCESS(CONTAINING_RECORD(FCB->DatagramList.Blink, AFD_STORED_DATAGRAM, ListEntry)->Status))
+        !NT_SUCCESS(CONTAINING_RECORD(FCB->DatagramList.Blink, AFD_DATAGRAM, ListEntry)->Status))
         return;
 
     Datagram = AfdCopyDatagram(FCB, Status, (UINT)Length);
     if (!Datagram)
         return;
-    FCB->Recv.Content += Datagram->Len;
+    FCB->Recv.Content += Datagram->Length;
     InsertTailList(&FCB->DatagramList, &Datagram->ListEntry);
 }
 
@@ -236,14 +238,14 @@ AfdDatagramArrived(PAFD_FCB FCB, PIRP TransportIrp)
 
     if (FCB->SharedData.State == SOCKET_STATE_CLOSED)
     {
-        AfdFailWaiting(FCB, FUNCTION_RECV, STATUS_FILE_CLOSED);
+        AfdFailWaiting(FCB, AfdReceives, STATUS_FILE_CLOSED);
     }
     else
     {
         if (Status == STATUS_SUCCESS || Status == STATUS_PORT_UNREACHABLE)
         {
             AfdStoreDatagram(FCB, Status, TransportIrp->IoStatus.Information);
-            while (!IsListEmpty(&FCB->DatagramList) && (Irp = AfdTakeWaiting(FCB, FUNCTION_RECV)) != NULL)
+            while (!IsListEmpty(&FCB->DatagramList) && (Irp = AfdTakeWaiting(FCB, AfdReceives)) != NULL)
             {
                 Status = AfdGiveDatagram(FCB, Irp);
                 AfdFinishReceive(Irp, Status, Irp->IoStatus.Information);
@@ -255,7 +257,7 @@ AfdDatagramArrived(PAFD_FCB FCB, PIRP TransportIrp)
 
         /* Nothing is under way that could complete them, the next receive asks again */
         if (!NT_SUCCESS(Status))
-            AfdFailWaiting(FCB, FUNCTION_RECV, Status);
+            AfdFailWaiting(FCB, AfdReceives, Status);
     }
 
     AfdTransportAnswered(FCB);
@@ -277,8 +279,8 @@ AfdDatagramArrivedLater(PDEVICE_OBJECT DeviceObject, PVOID Context)
     IoFreeIrp(Irp);
 }
 
-NTSTATUS NTAPI
-PacketSocketRecvComplete(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
+static NTSTATUS NTAPI
+AfdDatagramReceived(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
 {
     PAFD_FCB FCB = Context;
     LARGE_INTEGER NoWait;
@@ -326,7 +328,7 @@ AfdReceiveDatagram(PAFD_FCB FCB, PIRP Irp, PIO_STACK_LOCATION IrpSp)
         else if (AfdMayWait(FCB, Receive))
         {
             AfdReportDatagrams(FCB);
-            AfdQueueReceive(FCB, Irp, FUNCTION_RECV);
+            AfdQueueReceive(FCB, Irp, AfdReceives);
             AfdUnlock(FCB);
             return STATUS_PENDING;
         }
@@ -350,12 +352,10 @@ AfdReceiveConnectedDatagram(PAFD_FCB FCB, PIRP Irp, PIO_STACK_LOCATION IrpSp)
 }
 
 /* recvfrom and WSARecvMsg */
-NTSTATUS NTAPI
-AfdPacketSocketReadData(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
+NTSTATUS
+AfdReceiveFrom(PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
     PAFD_FCB FCB = IrpSp->FileObject->FsContext;
-
-    UNREFERENCED_PARAMETER(DeviceObject);
 
     AfdLock(FCB);
 
