@@ -91,7 +91,6 @@ public:
     HCURSOR Cursor() const { return m_Cursor; }
     void LoadFontFaces(const std::string &Css, const std::string &BaseUrl);
     void LoadInlineFontFaces(const std::string &Html);
-    void SetDrawContext(DrawContext *Context) { m_Draw = Context; }
     void SetClickHandler(void (*Handler)(void *, const std::string &), void *Context)
     {
         m_ClickHandler = Handler;
@@ -102,47 +101,51 @@ public:
                                    litehtml::font_metrics *Metrics) override;
     void delete_font(litehtml::uint_ptr Font) override;
     litehtml::pixel_t text_width(const char *Text, litehtml::uint_ptr Font) override;
-    void draw_text(litehtml::uint_ptr Hdc, const char *Text, litehtml::uint_ptr Font, litehtml::web_color Color,
-                   const litehtml::position &Position) override;
+    void draw_text(litehtml::uint_ptr Hdc, const char *Text, const litehtml::draw_text_opt &Options) override;
     litehtml::pixel_t pt_to_px(float Points) const override;
     litehtml::pixel_t get_default_font_size() const override;
     const char *get_default_font_name() const override;
-    void draw_list_marker(litehtml::uint_ptr Hdc, const litehtml::list_marker &Marker) override;
-    void load_image(const char *Source, const char *BaseUrl, bool RedrawOnReady) override;
-    void get_image_size(const char *Source, const char *BaseUrl, litehtml::size &Size) override;
-    void draw_image(litehtml::uint_ptr Hdc, const litehtml::background_layer &Layer, const std::string &Url,
-                    const std::string &BaseUrl) override;
+    void draw_list_marker(litehtml::uint_ptr Hdc, const litehtml::list_marker &Marker,
+                          const litehtml::clipping *Clip) override;
+    litehtml::uint_ptr load_image(const std::string &Source, const std::string &BaseUrl, bool RedrawOnReady) override;
+    void get_image_size(litehtml::uint_ptr Id, litehtml::size &Size) override;
+    void draw_image(litehtml::uint_ptr Hdc, const litehtml::background_layer &Layer, litehtml::uint_ptr Id,
+                    const litehtml::clipping *Clip) override;
     void draw_solid_fill(litehtml::uint_ptr Hdc, const litehtml::background_layer &Layer,
-                         const litehtml::web_color &Color) override;
+                         const litehtml::web_color &Color, const litehtml::clipping *Clip) override;
     void draw_linear_gradient(litehtml::uint_ptr Hdc, const litehtml::background_layer &Layer,
-                              const litehtml::background_layer::linear_gradient &Gradient) override;
+                              const litehtml::background_layer::linear_gradient &Gradient,
+                              const litehtml::clipping *Clip) override;
     void draw_radial_gradient(litehtml::uint_ptr Hdc, const litehtml::background_layer &Layer,
-                              const litehtml::background_layer::radial_gradient &Gradient) override;
+                              const litehtml::background_layer::radial_gradient &Gradient,
+                              const litehtml::clipping *Clip) override;
     void draw_conic_gradient(litehtml::uint_ptr Hdc, const litehtml::background_layer &Layer,
-                             const litehtml::background_layer::conic_gradient &Gradient) override;
+                             const litehtml::background_layer::conic_gradient &Gradient,
+                             const litehtml::clipping *Clip) override;
     void draw_borders(litehtml::uint_ptr Hdc, const litehtml::borders &Borders, const litehtml::position &Position,
-                      bool Root) override;
+                      bool Root, const litehtml::clipping *Clip) override;
+    void draw_combobox_marker(litehtml::uint_ptr, const litehtml::position &, const litehtml::web_color &,
+                              const litehtml::clipping *) override {}
+    void draw_checkbox_marker(litehtml::uint_ptr, const litehtml::position &, const litehtml::web_color &,
+                              const litehtml::clipping *) override {}
     void set_caption(const char *Caption) override;
     void set_base_url(const char *BaseUrl) override;
     void link(const std::shared_ptr<litehtml::document> &Document, const litehtml::element::ptr &Element) override;
     void on_anchor_click(const char *Url, const litehtml::element::ptr &Element) override;
     void on_mouse_event(const litehtml::element::ptr &Element, litehtml::mouse_event Event) override;
     void set_cursor(const char *Cursor) override;
-    void transform_text(litehtml::string &Text, litehtml::text_transform Transform) override;
-    void import_css(litehtml::string &Text, const litehtml::string &Url, litehtml::string &BaseUrl) override;
-    void set_clip(const litehtml::position &Position, const litehtml::border_radiuses &Radius) override;
-    void del_clip() override;
+    void transform_text(std::string &Text, litehtml::text_transform Transform) override;
+    void import_css(std::string &Text, const std::string &Url, std::string &BaseUrl) override;
     void push_opacity(litehtml::uint_ptr Hdc, float Opacity) override;
     void pop_opacity(litehtml::uint_ptr Hdc) override;
     void get_viewport(litehtml::position &Viewport) const override;
     litehtml::element::ptr create_element(const char *TagName, const litehtml::string_map &Attributes,
                                           const std::shared_ptr<litehtml::document> &Document) override;
     void get_media_features(litehtml::media_features &Media) const override;
-    void get_language(litehtml::string &Language, litehtml::string &Culture) const override;
+    void get_language(std::string &Language, std::string &Culture) const override;
 
 private:
     bool Fetch(const std::string &Url, std::string &Data);
-    const Image *FindImage(const std::string &Url) const;
     std::wstring PickFace(const std::string &Families, int &Weight, bool &Italic);
     HFONT FallbackFont(HDC Dc, HFONT Font, wchar_t Character);
     void SplitRuns(HDC Dc, HFONT Font, const std::wstring &Text, std::vector<TextRun> &Runs);
@@ -166,7 +169,6 @@ private:
     int m_Dpi;
     void (*m_ClickHandler)(void *, const std::string &) = nullptr;
     void *m_ClickContext = nullptr;
-    DrawContext *m_Draw = nullptr;
 };
 
 class Control : public litehtml::html_tag
@@ -176,8 +178,10 @@ public:
 
     bool is_replaced() const override;
     void get_content_size(litehtml::size &Size, litehtml::pixel_t MaxWidth) override;
+    litehtml::control_type get_control_type() const override;
+    litehtml::pixel_t centered_text_line_height() const override;
     void draw(litehtml::uint_ptr Hdc, litehtml::pixel_t X, litehtml::pixel_t Y, const litehtml::position *Clip,
-              const std::shared_ptr<litehtml::render_item> &RenderItem) override;
+              const litehtml::clipping *Chain, const std::shared_ptr<litehtml::render_item> &RenderItem) override;
     std::shared_ptr<litehtml::render_item> create_render_item(
         const std::shared_ptr<litehtml::render_item> &Parent) override;
 
@@ -197,6 +201,7 @@ public:
 
     bool is_replaced() const override;
     void get_content_size(litehtml::size &Size, litehtml::pixel_t MaxWidth) override;
+    litehtml::control_type get_control_type() const override { return litehtml::control_type::image; }
     void parse_attributes() override;
     std::shared_ptr<litehtml::render_item> create_render_item(
         const std::shared_ptr<litehtml::render_item> &Parent) override;

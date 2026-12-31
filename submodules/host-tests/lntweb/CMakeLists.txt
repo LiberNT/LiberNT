@@ -59,11 +59,11 @@ target_compile_options(lntweb_field PRIVATE -Wall -Wextra)
 add_test(NAME lntweb.field COMMAND lntweb_field)
 
 set(LITEHTML_DIR ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/litehtml)
-file(GLOB LITEHTML_SOURCES CONFIGURE_DEPENDS ${LITEHTML_DIR}/src/*.cpp ${LITEHTML_DIR}/src/gumbo/*.c)
+file(GLOB LITEHTML_SOURCES CONFIGURE_DEPENDS ${LITEHTML_DIR}/src/*.cpp ${LITEHTML_DIR}/src/gumbo/src/*.c)
 set_source_files_properties(${LITEHTML_SOURCES} PROPERTIES COMPILE_OPTIONS -w)
 add_executable(lntweb_page layout-test.cpp ${LITEHTML_SOURCES})
 target_include_directories(lntweb_page PRIVATE ${LITEHTML_DIR}/include ${LITEHTML_DIR}/include/litehtml ${LITEHTML_DIR}/src
-    ${LITEHTML_DIR}/src/gumbo/include ${LITEHTML_DIR}/src/gumbo/include/gumbo)
+    ${LITEHTML_DIR}/src/gumbo/src ${LNTWEB_DIR})
 target_compile_features(lntweb_page PRIVATE cxx_std_17)
 target_compile_options(lntweb_page PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-include$<SEMICOLON>cstdlib>)
 add_test(NAME lntweb.layout COMMAND lntweb_page)

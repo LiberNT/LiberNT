@@ -1,0 +1,22 @@
+/*
+ * PROJECT:     LiberNT Web View
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Default page styles added to those of litehtml
+ * COPYRIGHT:   Copyright 2026 Sabaoon Ullah <165472223+sabaoongfx@users.noreply.github.com>
+ */
+
+#pragma once
+
+#define LNTWEB_PAGE_CSS \
+    "noscript { display: none !important }\n" \
+    "[hidden], input[type=hidden] { display: none }\n" \
+    "input, input[type=text], input[type=password], input[type=search], input[type=number], select, textarea { width: auto; height: auto; border: 1px solid #767676; border-radius: 2px; padding: 1px 2px; background-color: white; }\n" \
+    "input[type=checkbox], input[type=radio], input[type=checkbox]:checked, input[type=radio]:checked { width: auto; height: auto; " \
+    "border: none; padding: 0; margin: 3px 3px 3px 4px; background-color: transparent; }\n" \
+    "input[type=submit], input[type=button], input[type=reset], input[type=image], button { border: 1px solid #767676; " \
+    "border-radius: 3px; padding: 1px 6px; background-color: #efefef; color: black; }\n" \
+    "input[disabled], select[disabled], textarea[disabled], button[disabled] { color: rgba(16, 16, 16, 0.3); " \
+    "border-color: rgba(118, 118, 118, 0.3); }\n" \
+    "input[type=submit][disabled], input[type=button][disabled], input[type=reset][disabled], button[disabled] { " \
+    "background-color: rgba(239, 239, 239, 0.3); }\n" \
+    "iframe { display: inline-block; border: 2px inset; }\n"

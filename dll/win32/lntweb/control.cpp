@@ -8,67 +8,12 @@
 #include "lntwebp.h"
 #include "fieldbox.h"
 
-#include <render_image.h>
+#include <render_control.h>
 #include <cmath>
 #include <cstring>
 
 namespace lntweb
 {
-
-class ControlRender : public litehtml::render_item_image
-{
-public:
-    explicit ControlRender(std::shared_ptr<litehtml::element> Element) : render_item_image(std::move(Element)) {}
-
-    std::shared_ptr<litehtml::render_item> clone() override { return std::make_shared<ControlRender>(src_el()); }
-
-protected:
-    litehtml::rendered_width _render(litehtml::pixel_t X, litehtml::pixel_t Y,
-                                     const litehtml::containing_block_context &Containing,
-                                     litehtml::formatting_context *, bool) override;
-};
-
-litehtml::rendered_width
-ControlRender::_render(litehtml::pixel_t X, litehtml::pixel_t Y, const litehtml::containing_block_context &Containing,
-                       litehtml::formatting_context *, bool)
-{
-    typedef litehtml::containing_block_context Context;
-    Context Self = calculate_containing_block_context(Containing);
-    const litehtml::css_properties &Css = src_el()->css();
-    litehtml::size Natural;
-    litehtml::rendered_width Result;
-
-    calc_outlines(Containing.width);
-    m_pos.move_to(X, Y);
-    src_el()->get_content_size(Natural, Containing.width);
-
-    m_pos.width = Self.width.type != Context::cbc_value_type_auto ? (litehtml::pixel_t)Self.render_width : Natural.width;
-    if (Self.min_width.type != Context::cbc_value_type_none)
-        m_pos.width = std::max<litehtml::pixel_t>(m_pos.width, Self.min_width);
-    if (Self.max_width.type != Context::cbc_value_type_none)
-        m_pos.width = std::min<litehtml::pixel_t>(m_pos.width, Self.max_width);
-
-    if (Self.height.type != Context::cbc_value_type_auto && Self.height > 0)
-        m_pos.height = Self.height - box_sizing_height();
-    else
-        m_pos.height = Natural.height;
-    if (Self.min_height.type != Context::cbc_value_type_none)
-        m_pos.height = std::max<litehtml::pixel_t>(m_pos.height, Self.min_height);
-    if (Self.max_height.type != Context::cbc_value_type_none)
-        m_pos.height = std::min<litehtml::pixel_t>(m_pos.height, Self.max_height);
-    m_pos.width = std::max<litehtml::pixel_t>(m_pos.width, 0);
-    m_pos.height = std::max<litehtml::pixel_t>(m_pos.height, 0);
-
-    src_el()->css_w().line_height_w().computed_value = height();
-    m_pos.x += content_offset_left();
-    m_pos.y += content_offset_top();
-
-    Result.natural_width = m_pos.width + content_offset_width();
-    bool Compressible = Css.get_width().units() == litehtml::css_units_percentage ||
-                        Css.get_max_width().units() == litehtml::css_units_percentage;
-    Result.min_width = Compressible ? content_offset_width() : Result.natural_width;
-    return Result;
-}
 
 static std::string
 Lower(const char *Text)
@@ -130,13 +75,13 @@ Control::get_content_size(litehtml::size &Size, litehtml::pixel_t)
 {
     const litehtml::font_metrics &Metrics = css().get_font_metrics();
     litehtml::document::ptr Document = get_document();
-    litehtml::pixel_t Height = Metrics.height > 0 ? Metrics.height : 16;
-    litehtml::pixel_t Char = Metrics.ch_width > 0 ? Metrics.ch_width : Height / 2;
+    litehtml::pixel_t Height = Metrics.height.value() > 0 ? Metrics.height.value() : 16;
+    litehtml::pixel_t Char = Metrics.ch_width.value() > 0 ? Metrics.ch_width.value() : Height.value() / 2;
     std::string Kind = Type();
 
     if (Kind == "checkbox" || Kind == "radio")
     {
-        Size.width = Size.height = std::max<litehtml::pixel_t>(13, std::round(Metrics.font_size * 0.9f));
+        Size.width = Size.height = std::max<litehtml::pixel_t>(13, std::round((float)Metrics.font_size * 0.9f));
     }
     else if (Kind == "select")
     {
@@ -162,7 +107,7 @@ Control::get_content_size(litehtml::size &Size, litehtml::pixel_t)
         std::string Text = Caption();
         litehtml::pixel_t Width = (Document && css().get_font())
                                       ? Document->container()->text_width(Text.c_str(), css().get_font())
-                                      : Text.size() * Char;
+                                      : (int)Text.size() * Char;
         Size.width = Width + 16;
         Size.height = Height + 6;
     }
@@ -174,11 +119,41 @@ Control::get_content_size(litehtml::size &Size, litehtml::pixel_t)
     }
 }
 
+litehtml::control_type
+Control::get_control_type() const
+{
+    static const std::map<std::string, litehtml::control_type> Kinds =
+    {
+        { "select", litehtml::control_type::select },     { "textarea", litehtml::control_type::textarea },
+        { "checkbox", litehtml::control_type::checkbox }, { "radio", litehtml::control_type::radio },
+        { "submit", litehtml::control_type::submit },     { "button", litehtml::control_type::button },
+        { "reset", litehtml::control_type::reset },       { "image", litehtml::control_type::image },
+        { "number", litehtml::control_type::number },     { "password", litehtml::control_type::password },
+        { "search", litehtml::control_type::search },
+    };
+    auto Found = Kinds.find(Type());
+
+    return Found == Kinds.end() ? litehtml::control_type::text : Found->second;
+}
+
+litehtml::pixel_t
+Control::centered_text_line_height() const
+{
+    litehtml::control_type Kind = get_control_type();
+
+    if (Kind == litehtml::control_type::checkbox || Kind == litehtml::control_type::radio ||
+        Kind == litehtml::control_type::textarea)
+    {
+        return 0;
+    }
+    return css().get_font_metrics().height;
+}
+
 void
 Control::draw(litehtml::uint_ptr Hdc, litehtml::pixel_t X, litehtml::pixel_t Y, const litehtml::position *Clip,
-              const std::shared_ptr<litehtml::render_item> &RenderItem)
+              const litehtml::clipping *Chain, const std::shared_ptr<litehtml::render_item> &RenderItem)
 {
-    litehtml::html_tag::draw(Hdc, X, Y, Clip, RenderItem);
+    litehtml::html_tag::draw(Hdc, X, Y, Clip, Chain, RenderItem);
     if (!IsButton() || !css().get_font())
         return;
 
@@ -192,13 +167,19 @@ Control::draw(litehtml::uint_ptr Hdc, litehtml::pixel_t X, litehtml::pixel_t Y, 
     Box.y += Y;
     litehtml::position Line(Box.x + (Box.width - Width) / 2, Box.y + (Box.height - Metrics.height) / 2, Width,
                             Metrics.height);
-    Document->container()->draw_text(Hdc, Text.c_str(), css().get_font(), css().get_color(), Line);
+    litehtml::draw_text_opt Options;
+
+    Options.font = css().get_font();
+    Options.color = css().get_color();
+    Options.pos = Line;
+    Options.clip = Chain;
+    Document->container()->draw_text(Hdc, Text.c_str(), Options);
 }
 
 std::shared_ptr<litehtml::render_item>
 Control::create_render_item(const std::shared_ptr<litehtml::render_item> &Parent)
 {
-    auto Item = std::make_shared<ControlRender>(shared_from_this());
+    auto Item = std::make_shared<litehtml::render_item_control>(shared_from_this());
     Item->parent(Parent);
     return Item;
 }
@@ -232,7 +213,7 @@ FrameBox::parse_attributes()
 std::shared_ptr<litehtml::render_item>
 FrameBox::create_render_item(const std::shared_ptr<litehtml::render_item> &Parent)
 {
-    auto Item = std::make_shared<ControlRender>(shared_from_this());
+    auto Item = std::make_shared<litehtml::render_item_control>(shared_from_this());
     Item->parent(Parent);
     return Item;
 }

@@ -6,6 +6,7 @@
  */
 
 #include <litehtml.h>
+#include "pagestyle.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -36,49 +37,54 @@ public:
     void delete_font(litehtml::uint_ptr) override {}
     litehtml::pixel_t text_width(const char *Text, litehtml::uint_ptr) override
     {
-        return (litehtml::pixel_t)(10 * strlen(Text));
+        return (litehtml::pixel_t)(10 * (int)strlen(Text));
     }
-    void draw_text(litehtml::uint_ptr, const char *, litehtml::uint_ptr, litehtml::web_color,
-                   const litehtml::position &) override {}
+    void draw_text(litehtml::uint_ptr, const char *, const litehtml::draw_text_opt &) override {}
     litehtml::pixel_t pt_to_px(float Points) const override { return (litehtml::pixel_t)(Points * 96 / 72); }
     litehtml::pixel_t get_default_font_size() const override { return 16; }
     const char *get_default_font_name() const override { return "Test"; }
-    void draw_list_marker(litehtml::uint_ptr, const litehtml::list_marker &) override {}
-    void load_image(const char *, const char *, bool) override {}
-    void get_image_size(const char *, const char *, litehtml::size &Size) override
+    void draw_list_marker(litehtml::uint_ptr, const litehtml::list_marker &, const litehtml::clipping *) override {}
+    litehtml::uint_ptr load_image(const std::string &, const std::string &, bool) override { return 1; }
+    void get_image_size(litehtml::uint_ptr, litehtml::size &Size) override
     {
         Size.width = 100;
         Size.height = 30;
     }
-    void draw_image(litehtml::uint_ptr, const litehtml::background_layer &, const std::string &,
-                    const std::string &) override {}
+    void draw_image(litehtml::uint_ptr, const litehtml::background_layer &, litehtml::uint_ptr,
+                    const litehtml::clipping *) override {}
     void draw_solid_fill(litehtml::uint_ptr, const litehtml::background_layer &Layer,
-                         const litehtml::web_color &Color) override
+                         const litehtml::web_color &Color, const litehtml::clipping *) override
     {
         char Text[128];
+        int Alpha = (int)(Color.alpha * (Opacities.empty() ? 1 : Opacities.back()));
 
+        if (Alpha == 0)
+            return;
         snprintf(Text, sizeof(Text), "%d,%d %dx%d #%02x%02x%02x%02x;", (int)Layer.border_box.x, (int)Layer.border_box.y,
                  (int)Layer.border_box.width, (int)Layer.border_box.height, Color.red, Color.green, Color.blue,
-                 (int)(Color.alpha * (Opacities.empty() ? 1 : Opacities.back())));
+                 Alpha);
         Fills += Text;
     }
     void draw_linear_gradient(litehtml::uint_ptr, const litehtml::background_layer &,
-                              const litehtml::background_layer::linear_gradient &) override {}
+                              const litehtml::background_layer::linear_gradient &, const litehtml::clipping *) override {}
     void draw_radial_gradient(litehtml::uint_ptr, const litehtml::background_layer &,
-                              const litehtml::background_layer::radial_gradient &) override {}
+                              const litehtml::background_layer::radial_gradient &, const litehtml::clipping *) override {}
     void draw_conic_gradient(litehtml::uint_ptr, const litehtml::background_layer &,
-                             const litehtml::background_layer::conic_gradient &) override {}
-    void draw_borders(litehtml::uint_ptr, const litehtml::borders &, const litehtml::position &, bool) override {}
+                             const litehtml::background_layer::conic_gradient &, const litehtml::clipping *) override {}
+    void draw_borders(litehtml::uint_ptr, const litehtml::borders &, const litehtml::position &, bool,
+                      const litehtml::clipping *) override {}
+    void draw_combobox_marker(litehtml::uint_ptr, const litehtml::position &, const litehtml::web_color &,
+                              const litehtml::clipping *) override {}
+    void draw_checkbox_marker(litehtml::uint_ptr, const litehtml::position &, const litehtml::web_color &,
+                              const litehtml::clipping *) override {}
     void set_caption(const char *) override {}
     void set_base_url(const char *) override {}
     void link(const std::shared_ptr<litehtml::document> &, const litehtml::element::ptr &) override {}
     void on_anchor_click(const char *, const litehtml::element::ptr &) override {}
     void on_mouse_event(const litehtml::element::ptr &, litehtml::mouse_event) override {}
     void set_cursor(const char *) override {}
-    void transform_text(litehtml::string &, litehtml::text_transform) override {}
-    void import_css(litehtml::string &, const litehtml::string &, litehtml::string &) override {}
-    void set_clip(const litehtml::position &, const litehtml::border_radiuses &) override {}
-    void del_clip() override {}
+    void transform_text(std::string &, litehtml::text_transform) override {}
+    void import_css(std::string &, const std::string &, std::string &) override {}
     void push_opacity(litehtml::uint_ptr, float Opacity) override
     {
         Opacities.push_back(Opacities.empty() ? Opacity : Opacities.back() * Opacity);
@@ -95,13 +101,14 @@ public:
         Media.color = 8;
         Media.resolution = 96;
     }
-    void get_language(litehtml::string &Language, litehtml::string &) const override { Language = "en"; }
+    void get_language(std::string &Language, std::string &) const override { Language = "en"; }
 };
 
 static litehtml::document::ptr
 Load(TestContainer &Container, const std::string &Html)
 {
-    litehtml::document::ptr Document = litehtml::document::createFromString(Html, &Container);
+    litehtml::document::ptr Document = litehtml::document::createFromString(Html, &Container,
+                                                                              std::string(litehtml::master_css) + LNTWEB_PAGE_CSS);
 
     if (Document)
         Document->render(1000);
@@ -180,6 +187,9 @@ TestPercentColumns(void)
                                     "</tr></table>"));
     EXPECT("#a", 0, 0, 200, 20);
     EXPECT("#b", 200, 0, 800, 20);
+    Document = Load(Container, PAGE("<div style='float:left'><table><tr><td id=a width='25%'>aaaaaaaaaa</td><td id=b>b</td></tr></table></div>"));
+    EXPECT("#a", 0, 0, 100, 20);
+    EXPECT("#b", 100, 0, 300, 20);
 }
 
 #define BOX "display:inline-block;width:100px;height:40px"
@@ -276,11 +286,11 @@ TestOpacity(void)
     PAINTED("<div style='" RED "opacity:2'></div>", "0,0 10x10 #ff0000ff;");
     PAINTED("<div style='" RED "opacity:nonsense'></div>", "0,0 10x10 #ff0000ff;");
     PAINTED("<div style='" RED "opacity:.5'></div>", "0,0 10x10 #ff00007f;");
-    PAINTED("<div style='" RED "opacity:50%'></div><div style='" RED "'></div>", "0,0 10x10 #ff00007f;0,10 10x10 #ff0000ff;");
+    PAINTED("<div style='" RED "opacity:50%'></div><div style='" RED "'></div>", "0,10 10x10 #ff0000ff;0,0 10x10 #ff00007f;");
     PAINTED("<div style='opacity:.5'><div style='" RED "opacity:.5'></div></div>", "0,0 10x10 #ff00003f;");
     PAINTED("<div style='opacity:0'><div style='" RED "opacity:1'></div></div>", "");
     PAINTED("<div style='opacity:0'><div style='" RED "position:absolute'></div></div>", "");
-    PAINTED("<div style='opacity:.5'><b style='" RED "display:inline-block'></b></div>", "0,0 10x10 #ff00007f;");
+    PAINTED("<div style='opacity:.5'><b style='" RED "display:inline-block'></b></div>", "0,5 10x10 #ff00007f;");
     PAINTED("<style>#a{" RED "position:relative}#a:before{content:' ';position:absolute;top:0;left:0;width:100%;height:100%;"
             "background:#fff;opacity:0}</style><div id=a></div>", "0,0 10x10 #ff0000ff;");
 }

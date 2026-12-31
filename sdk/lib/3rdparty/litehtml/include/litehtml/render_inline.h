@@ -6,45 +6,92 @@
 
 namespace litehtml
 {
-	class render_item_inline : public render_item
-	{
-	protected:
-		position::vector m_boxes;
+    class render_item_inline : public render_item
+    {
+      protected:
+        void calc_intrinsic_size() override
+        {
+            m_intrinsic_min_size.width = m_intrinsic_max_size.width = content_offset_width();
+        }
 
-	public:
-		explicit render_item_inline(std::shared_ptr<element>  src_el) : render_item(std::move(src_el))
-		{}
+        position::vector m_boxes;
 
-		void get_inline_boxes( position::vector& boxes ) const override { boxes = m_boxes; }
-		void set_inline_boxes( position::vector& boxes ) override { m_boxes = boxes; }
-		void add_inline_box( const position& box ) override { m_boxes.emplace_back(box); };
-		void clear_inline_boxes() override { m_boxes.clear(); }
-		pixel_t get_first_baseline() override
-		{
-			return src_el()->css().get_font_metrics().height - src_el()->css().get_font_metrics().base_line();
-		}
-		pixel_t get_last_baseline() override
-		{
-			return src_el()->css().get_font_metrics().height - src_el()->css().get_font_metrics().base_line();
-		}
+      public:
+        explicit render_item_inline(std::shared_ptr<element> src_el) :
+            render_item(std::move(src_el))
+        {
+        }
 
-		std::shared_ptr<render_item> clone() override
-		{
-			return std::make_shared<render_item_inline>(src_el());
-		}
-		virtual void y_shift(pixel_t shift) override
-		{
-			if(css().get_display() == display_inline_text)
-			{
-				render_item::y_shift(shift);
-			}
-			for(auto& box : m_boxes)
-			{
-				box.y += shift;
-			}
-		}
-	};
-}
+        bool for_inline_boxes([[maybe_unused]] const std::function<bool(const position& box, bool first, bool last)>&
+                                  process) const override
+        {
+            for(auto box = m_boxes.begin(); box != m_boxes.end(); ++box)
+            {
+                if(!process(*box, box == m_boxes.begin(), box == m_boxes.end() - 1))
+                {
+                    break;
+                }
+            }
+            return true;
+        }
 
-#endif //LITEHTML_RENDER_INLINE_H
+        void set_inline_boxes(position::vector& boxes) override
+        {
+            m_boxes = boxes;
+        }
+        void add_inline_box(const position& box) override
+        {
+            m_boxes.emplace_back(box);
+        };
+        size_t add_inline_box_recorded(const position& box) override
+        {
+            m_boxes.emplace_back(box);
+            return m_boxes.size() - 1;
+        }
+        position* inline_box_at(size_t index) override
+        {
+            return index < m_boxes.size() ? &m_boxes[index] : nullptr;
+        }
+        void clear_inline_boxes() override
+        {
+            m_boxes.clear();
+        }
+        pixel_t get_first_baseline() override
+        {
+            return src_el()->css().get_font_metrics().height - src_el()->css().get_font_metrics().base_line();
+        }
+        pixel_t get_last_baseline() override
+        {
+            return src_el()->css().get_font_metrics().height - src_el()->css().get_font_metrics().base_line();
+        }
 
+        std::shared_ptr<render_item> clone() override
+        {
+            return std::make_shared<render_item_inline>(src_el());
+        }
+        void y_shift(pixel_t shift) override
+        {
+            if(css().get_display() == display_inline_text)
+            {
+                render_item::y_shift(shift);
+            }
+            for(auto& box : m_boxes)
+            {
+                box.y += shift;
+            }
+        }
+        bool is_point_inside(pixel_t x, pixel_t y) const override
+        {
+            for(auto& box : m_boxes)
+            {
+                if(box.is_point_inside(x, y))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+    };
+} // namespace litehtml
+
+#endif // LITEHTML_RENDER_INLINE_H

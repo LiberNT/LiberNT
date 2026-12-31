@@ -538,10 +538,10 @@ PlaceChildFrames(ChildFrames *Frames, const std::shared_ptr<litehtml::document> 
         {
             litehtml::position Place = Element->get_placement();
 
-            Rect.left = (LONG)std::lround(Place.x);
-            Rect.top = (LONG)std::lround(Place.y) - ScrollY;
-            Rect.right = Rect.left + (LONG)std::lround(Place.width);
-            Rect.bottom = Rect.top + (LONG)std::lround(Place.height);
+            Rect.left = (LONG)std::lround(Place.x.value());
+            Rect.top = (LONG)std::lround(Place.y.value()) - ScrollY;
+            Rect.right = Rect.left + (LONG)std::lround(Place.width.value());
+            Rect.bottom = Rect.top + (LONG)std::lround(Place.height.value());
         }
         /* a frame that is still being made takes its place with the next layout */
         if (Entry.second.InPlace)

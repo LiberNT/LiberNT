@@ -454,10 +454,10 @@ Notes: and operating-point selections only; no code, and none of that driver's g
 Notes: data. See "3rd Party Apple GPU interface.txt" in this directory.
 Title: litehtml (with its bundled copy of gumbo)
 Path: sdk/lib/3rdparty/litehtml
-Used Version: 0.10
+Used Version: commit 9e829c8ecd492cdcaeb26f003621e228a1042f0d; gumbo 0.14.1
 License: BSD-3-Clause (https://spdx.org/licenses/BSD-3-Clause.html); gumbo: Apache-2.0 (https://spdx.org/licenses/Apache-2.0.html)
 URL: https://github.com/litehtml/litehtml
-Modifications: include/ and src/ only; strcasecmp/strncasecmp mapped to the CRT and <cstdlib> force-included through CMake
+Modifications: include/ and src/ only, without the gumbo CMakeLists.txt; -webkit-center aligns block children and is what <center> uses; percentage column widths widen a shrink-to-fit table; <cstdlib> force-included through CMake
 
 Title: plutovg
 Path: sdk/lib/3rdparty/plutovg

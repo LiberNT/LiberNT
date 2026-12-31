@@ -6,6 +6,7 @@
  */
 
 #include "lntwebp.h"
+#include "pagestyle.h"
 #include "fieldbox.h"
 #include "resource.h"
 
@@ -19,17 +20,6 @@
 #include <cstring>
 
 #define LNTWEB_CLASS L"LiberNTWebView"
-#define LNTWEB_FORM_CSS \
-    "[hidden], noscript, input[type=hidden] { display: none }\n" \
-    "input, select, textarea { border: 1px solid #767676; border-radius: 2px; padding: 1px 2px; background-color: white; }\n" \
-    "input[type=checkbox], input[type=radio] { border: none; padding: 0; margin: 3px 3px 3px 4px; background-color: transparent; }\n" \
-    "input[type=submit], input[type=button], input[type=reset], input[type=image], button { border: 1px solid #767676; " \
-    "border-radius: 3px; padding: 1px 6px; background-color: #efefef; color: black; }\n" \
-    "input[disabled], select[disabled], textarea[disabled], button[disabled] { color: rgba(16, 16, 16, 0.3); " \
-    "border-color: rgba(118, 118, 118, 0.3); }\n" \
-    "input[type=submit][disabled], input[type=button][disabled], input[type=reset][disabled], button[disabled] { " \
-    "background-color: rgba(239, 239, 239, 0.3); }\n" \
-    "iframe { display: inline-block; border: 2px inset; }\n"
 #define LNTWEB_SENT_HISTORY 32
 #define LNTWEB_CONTROL_ID 2000
 #define LNTWEB_LINE 40
@@ -78,6 +68,7 @@ struct View
     int ScrollY = 0;
     int ReportedScroll = 0;
     int ContentHeight = 0;
+    uint64_t LayoutGeneration = 0;
     int ViewWidth = -1;
     bool Minimized = false;
     int ViewHeight = -1;
@@ -115,7 +106,7 @@ BuildDocument(const std::shared_ptr<Resources> &Cache, const std::string &Html, 
         Result->Owner->LoadInlineFontFaces(Html);
         Result->Document = litehtml::document::createFromString(litehtml::estring(Html, litehtml::encoding::utf_8),
                                                                  Result->Owner.get(),
-                                                                 std::string(litehtml::master_css) + LNTWEB_FORM_CSS);
+                                                                 std::string(litehtml::master_css) + LNTWEB_PAGE_CSS);
     }
     catch (...)
     {
@@ -136,20 +127,20 @@ Inherits(const std::shared_ptr<litehtml::html_tag> &Tag, litehtml::string_id Nam
 static bool
 ZIndexAuto(const litehtml::element::ptr &Element)
 {
-    static const litehtml::css_length Auto = litehtml::css_length::predef_value(0);
+    static const std::optional<int> Auto;
     std::shared_ptr<litehtml::html_tag> Tag = std::dynamic_pointer_cast<litehtml::html_tag>(Element);
 
     if (!Tag)
         return true;
     if (Inherits(Tag, litehtml::_z_index_))
         return !Element->parent() || ZIndexAuto(Element->parent());
-    return Tag->get_property<litehtml::css_length>(litehtml::_z_index_, false, Auto, 0).is_predefined();
+    return !Tag->get_property<std::optional<int>>(litehtml::_z_index_, false, Auto, 0).has_value();
 }
 
 static std::string
 FontFamily(const litehtml::element::ptr &Element)
 {
-    static const litehtml::string None;
+    static const std::string None;
 
     for (litehtml::element::ptr Node = Element; Node; Node = Node->parent())
     {
@@ -157,7 +148,7 @@ FontFamily(const litehtml::element::ptr &Element)
 
         if (!Tag || Inherits(Tag, litehtml::_font_family_))
             continue;
-        const litehtml::string &Family = Tag->get_property<litehtml::string>(litehtml::_font_family_, false, None, 0);
+        const std::string &Family = Tag->get_property<std::string>(litehtml::_font_family_, false, None, 0);
         if (&Family != &None)
             return Family;
     }
@@ -378,13 +369,20 @@ PostKey(View *Self, const char *Type, const std::string &Id, int Code)
     PostInput(Self, std::move(Task));
 }
 
+static litehtml::element::ptr
+ElementAt(View *Self, int X, int Y)
+{
+    litehtml::pixel_t Left = X, Top = Y + Self->ScrollY;
+
+    return Self->Document->root_render()->get_element_by_point(Left, Top, Left, (litehtml::pixel_t)Y, Left, Top, nullptr);
+}
+
 static std::string
 IdAt(View *Self, int X, int Y)
 {
     if (!Self->Document || !Self->Scripted)
         return std::string();
-    litehtml::element::ptr Element = Self->Document->root_render()->get_element_by_point(
-        (litehtml::pixel_t)X, (litehtml::pixel_t)(Y + Self->ScrollY), (litehtml::pixel_t)X, (litehtml::pixel_t)Y, nullptr);
+    litehtml::element::ptr Element = ElementAt(Self, X, Y);
     for (; Element; Element = Element->parent())
     {
         const char *Id = Element->get_attr("data-lntid");
@@ -580,7 +578,7 @@ PlaceFields(View *Self)
         if (!Field->IsField())
             continue;
         litehtml::position Box = Field->get_placement();
-        bool Shown = Box.width > 0 && Box.height > 0 && Field->css().get_visibility() != litehtml::visibility_hidden;
+        bool Shown = Box.width.value() > 0 && Box.height.value() > 0 && Field->css().get_visibility() != litehtml::visibility_hidden;
 
         if (Shown && !Field->Window)
             CreateField(Self, Index);
@@ -593,7 +591,7 @@ PlaceFields(View *Self)
         }
         FieldLine Line = { (int)Box.y, (int)Box.height + (Field->Type() == "select" ? LNTWEB_COMBO_DROP : 0) };
         if (Field->IsTextLine())
-            Line = CenterLine(Line.Top, Line.Height, (int)std::ceil(Field->css().get_font_metrics().height));
+            Line = CenterLine(Line.Top, Line.Height, (int)std::ceil(Field->css().get_font_metrics().height.value()));
         if (Positions)
         {
             Positions = DeferWindowPos(Positions, Field->Window, nullptr, (int)Box.x, Line.Top - Self->ScrollY,
@@ -639,6 +637,19 @@ UpdateScroll(View *Self)
 }
 
 static void
+PlaceLayout(View *Self)
+{
+    Self->LayoutGeneration = Self->Document->layout_generation();
+    if (Self->Snapshot)
+        RecordLayout(*Self->Snapshot, Self->Document, Self->Html);
+    Self->ContentHeight = (int)std::ceil(Self->Document->height().value());
+    UpdateScroll(Self);
+    PlaceFields(Self);
+    if (Self->Frames)
+        PlaceChildFrames(Self->Frames, Self->Document, Self->ScrollY);
+}
+
+static void
 Layout(View *Self)
 {
     RECT Client;
@@ -650,13 +661,16 @@ Layout(View *Self)
     Self->Owner->SetViewport(std::max(Width, 1), (int)Client.bottom);
     Self->Document->media_changed();
     Self->Document->render((litehtml::pixel_t)std::max(Width, 1));
-    if (Self->Snapshot)
-        RecordLayout(*Self->Snapshot, Self->Document, Self->Html);
-    Self->ContentHeight = (int)std::ceil(Self->Document->height());
-    UpdateScroll(Self);
-    PlaceFields(Self);
-    if (Self->Frames)
-        PlaceChildFrames(Self->Frames, Self->Document, Self->ScrollY);
+    Self->Document->allow_selection(false);
+    PlaceLayout(Self);
+}
+
+static void
+Restyled(View *Self)
+{
+    if (Self->Document && Self->Document->layout_generation() != Self->LayoutGeneration)
+        PlaceLayout(Self);
+    InvalidateRect(Self->Hwnd, nullptr, FALSE);
 }
 
 static void
@@ -703,12 +717,10 @@ Render(View *Self, HDC Dc, const RECT &Area)
             if (Canvas)
             {
                 DrawContext Context = { Memory, Canvas };
-                litehtml::position Clip((litehtml::pixel_t)Area.left, (litehtml::pixel_t)Area.top,
-                                        (litehtml::pixel_t)(Area.right - Area.left),
-                                        (litehtml::pixel_t)(Area.bottom - Area.top));
-                Self->Owner->SetDrawContext(&Context);
+                litehtml::position Clip((int)Area.left, (int)Area.top,
+                                        (int)(Area.right - Area.left),
+                                        (int)(Area.bottom - Area.top));
                 Self->Document->draw((litehtml::uint_ptr)&Context, 0, (litehtml::pixel_t)-Self->ScrollY, &Clip);
-                Self->Owner->SetDrawContext(nullptr);
                 GdiFlush();
                 plutovg_canvas_destroy(Canvas);
             }
@@ -1020,8 +1032,7 @@ Submit(View *Self, const litehtml::element::ptr &Submitter)
 static void
 ClickAt(View *Self, int X, int Y)
 {
-    litehtml::element::ptr Element = Self->Document->root_render()->get_element_by_point(
-        (litehtml::pixel_t)X, (litehtml::pixel_t)(Y + Self->ScrollY), (litehtml::pixel_t)X, (litehtml::pixel_t)Y, nullptr);
+    litehtml::element::ptr Element = ElementAt(Self, X, Y);
     auto Text = std::dynamic_pointer_cast<Control>(Element);
 
     if (Text && Text->Window && Text->IsTextLine() && IsWindowEnabled(Text->Window))
@@ -1123,8 +1134,7 @@ RequestSave(const LNTWEB_HOST &Host, const SaveRequest &Request)
 static void
 MenuAt(View *Self, int X, int Y)
 {
-    litehtml::element::ptr Element = Self->Document->root_render()->get_element_by_point(
-        (litehtml::pixel_t)X, (litehtml::pixel_t)(Y + Self->ScrollY), (litehtml::pixel_t)X, (litehtml::pixel_t)Y, nullptr);
+    litehtml::element::ptr Element = ElementAt(Self, X, Y);
     LNTWEB_HOST Host = Self->Host;
     SaveRequest Request;
 
@@ -1145,8 +1155,7 @@ MenuAt(View *Self, int X, int Y)
 static void
 HoverAt(View *Self, int X, int Y)
 {
-    litehtml::element::ptr Element = Self->Document->root_render()->get_element_by_point(
-        (litehtml::pixel_t)X, (litehtml::pixel_t)(Y + Self->ScrollY), (litehtml::pixel_t)X, (litehtml::pixel_t)Y, nullptr);
+    litehtml::element::ptr Element = ElementAt(Self, X, Y);
     std::string Url;
 
     for (; Element; Element = Element->parent())
@@ -1404,7 +1413,7 @@ static LRESULT CALLBACK
 ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
 {
     View *Self = (View *)GetWindowLongPtrW(Hwnd, GWLP_USERDATA);
-    litehtml::position::vector Boxes;
+    const auto Ignore = [](const litehtml::position &) {};
 
     switch (Message)
     {
@@ -1678,9 +1687,9 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
                     Self->Tracking = TrackMouseEvent(&Track) != FALSE;
                 }
                 if (Self->Document->on_mouse_over((litehtml::pixel_t)X, (litehtml::pixel_t)(Y + Self->ScrollY),
-                                                  (litehtml::pixel_t)X, (litehtml::pixel_t)Y, Boxes))
+                                                  (litehtml::pixel_t)X, (litehtml::pixel_t)Y, Ignore))
                 {
-                    InvalidateRect(Hwnd, nullptr, FALSE);
+                    Restyled(Self);
                 }
                 HoverAt(Self, X, Y);
                 std::string Id = IdAt(Self, X, Y);
@@ -1705,8 +1714,8 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
             if (Self)
             {
                 Self->Tracking = false;
-                if (Self->Document && Self->Document->on_mouse_leave(Boxes))
-                    InvalidateRect(Hwnd, nullptr, FALSE);
+                if (Self->Document && Self->Document->on_mouse_leave(Ignore))
+                    Restyled(Self);
                 ReportHover(Self, std::string());
                 PostMouse(Self, "mouseout", Self->HoverId, 0, 0, 0);
                 Self->HoverId.clear();
@@ -1720,9 +1729,9 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
             {
                 int X = GET_X_LPARAM(LParam), Y = GET_Y_LPARAM(LParam);
                 if (Self->Document->on_lbutton_down((litehtml::pixel_t)X, (litehtml::pixel_t)(Y + Self->ScrollY),
-                                                    (litehtml::pixel_t)X, (litehtml::pixel_t)Y, Boxes))
+                                                    (litehtml::pixel_t)X, (litehtml::pixel_t)Y, Ignore))
                 {
-                    InvalidateRect(Hwnd, nullptr, FALSE);
+                    Restyled(Self);
                 }
                 Self->PressId = IdAt(Self, X, Y);
                 Self->Press = { X, Y };
@@ -1747,9 +1756,9 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
                 if (DoubleClick)
                     PostMouse(Self, "dblclick", Id, X, Y, 0);
                 if (Keep->on_lbutton_up((litehtml::pixel_t)X, (litehtml::pixel_t)(Y + Self->ScrollY), (litehtml::pixel_t)X,
-                                        (litehtml::pixel_t)Y, Boxes))
+                                        (litehtml::pixel_t)Y, Ignore))
                 {
-                    InvalidateRect(Hwnd, nullptr, FALSE);
+                    Restyled(Self);
                 }
                 if (Keep == Self->Document && !Dragged && !DoubleClick)
                     ClickAt(Self, X, Y);
@@ -1981,8 +1990,8 @@ GetViewContentSize(HWND Window, SIZE *Pixels, int *Dpi)
 
     if (!Self || !Sync(Self) || !Self->Document)
         return false;
-    Pixels->cx = (LONG)std::ceil(Self->Document->width());
-    Pixels->cy = (LONG)std::ceil(Self->Document->height());
+    Pixels->cx = (LONG)std::ceil(Self->Document->width().value());
+    Pixels->cy = (LONG)std::ceil(Self->Document->height().value());
     *Dpi = Self->Dpi;
     return true;
 }
