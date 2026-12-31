@@ -5,6 +5,7 @@ host_c_test(NAME win32k.returning_monitor SOURCE t_returning_monitor.c COMPONENT
 host_c_test(NAME win32k.attach_display_failure SOURCE t_attach_display_failure.c COMPONENT win32k)
 host_c_test(NAME win32k.display_join SOURCE t_display_join.c COMPONENT win32k)
 host_c_test(NAME win32k.new_display_mode SOURCE t_new_display_mode.c COMPONENT win32k)
+host_c_test(NAME win32k.turned_display SOURCE t_turned_display.c COMPONENT win32k)
 host_c_test(NAME win32k.display_paths SOURCE t_display_paths.c COMPONENT user32)
 host_c_test(NAME win32k.display_info_calls SOURCE t_display_info_calls.c COMPONENT user32)
 host_c_test(NAME win32k.find_cursor_icon SOURCE t_find_cursor_icon.c COMPONENT win32k)
