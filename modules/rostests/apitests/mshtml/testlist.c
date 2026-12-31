@@ -20,6 +20,7 @@ extern void func_FrameOrigin(void);
 extern void func_FrameOriginVBScript(void);
 extern void func_FrameScriptAddress(void);
 extern void func_FrameWindowReads(void);
+extern void func_InterfaceCounts(void);
 extern void func_NestedScriptTurn(void);
 extern void func_PageResources(void);
 extern void func_ScriptTimeLimit(void);
@@ -118,6 +119,7 @@ const struct test winetest_testlist[] =
     { "FrameOriginVBScript", func_FrameOriginVBScript },
     { "FrameScriptAddress", func_FrameScriptAddress },
     { "FrameWindowReads", func_FrameWindowReads },
+    { "InterfaceCounts", func_InterfaceCounts },
     { "NestedScriptTurn", func_NestedScriptTurn },
     { "PageResources", func_PageResources },
     { "ScriptTimeLimit", func_ScriptTimeLimit },
