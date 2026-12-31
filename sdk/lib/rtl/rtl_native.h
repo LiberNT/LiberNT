@@ -1,15 +1,12 @@
 /*
- * COPYRIGHT:       See COPYING in the top level directory
- * PROJECT:         ReactOS System Libraries
- * FILE:            lib/rtl/rtl.h
- * PURPOSE:         Run-Time Libary Header
- * PROGRAMMER:      Alex Ionescu
+ * PROJECT:     LiberNT Runtime Library
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Waiting on addresses
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#ifndef RTL_NATIVE_H
-#define RTL_NATIVE_H
+#pragma once
 
-/* Main RTL Header */
 #include "rtl.h"
 
 NTSTATUS
@@ -29,5 +26,3 @@ VOID
 NTAPI
 RtlWakeAddressSingle(
     _In_ const VOID *Address);
-
-#endif /* RTL_NATIVE_H */
