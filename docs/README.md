@@ -7,6 +7,7 @@ The website publishes them in the [LiberNT wiki](https://libernt.com/wiki/).
 ## Pages
 
 - [Applications](applications/README.md)
+- [Boot application files](bootloader/README.md)
 - [Kernel](kernel/README.md)
 - [Service start order](services/README.md)
 
@@ -16,5 +17,5 @@ The website publishes them in the [LiberNT wiki](https://libernt.com/wiki/).
 - State the rule first, then the reason. Use a table when the reader looks something up.
 - Name the function, field or option, so that a search in the source finds it. Do not give line numbers.
 - Write only what the source, a specification or a test run shows. Mark a known gap as a gap.
-- When a change alters a rule described here, update the page in the same change.
+- When a change alters a rule described here, update that page in the same change.
 - Add the page to the list of its directory's `README.md`. The wiki takes the title, the summary and the order from there.
