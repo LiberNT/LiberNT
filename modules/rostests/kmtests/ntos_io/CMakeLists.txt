@@ -182,6 +182,14 @@ add_importlibs(ioclassremove_drv ntoskrnl hal)
 add_rostests_file(TARGET ioclassremove_drv)
 
 #
+# IoKeyboardRemove
+#
+add_library(iokeyboardremove_drv MODULE IoClassRemove_drv.c)
+set_module_type(iokeyboardremove_drv kernelmodedriver)
+add_importlibs(iokeyboardremove_drv ntoskrnl hal)
+add_rostests_file(TARGET iokeyboardremove_drv)
+
+#
 # IoRemoveUnload
 #
 add_library(ioremoveunload_drv MODULE IoRemoveUnload_drv.c)

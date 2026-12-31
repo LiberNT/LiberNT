@@ -1,13 +1,14 @@
 /*
  * PROJECT:     LiberNT kernel-mode tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Mouse port fixture under the mouse class driver that records the requests reaching it after its
+ * PURPOSE:     Port fixture under the mouse or keyboard class driver that records the requests reaching it after its
  *              device was removed
  * COPYRIGHT:   Copyright 2026 mikuta0407 <mikuta0407@mikuta0407.net>
  */
 
 #include <ntddk.h>
 #include <kbdmou.h>
+#include <ntstrsafe.h>
 #include "IoClassRemove.h"
 
 typedef struct _FIXTURE_EXTENSION
@@ -18,6 +19,8 @@ typedef struct _FIXTURE_EXTENSION
 } FIXTURE_EXTENSION, *PFIXTURE_EXTENSION;
 
 static WCHAR ServicePath[256];
+static WCHAR DeviceName[64];
+static WCHAR LinkName[64];
 static PDEVICE_OBJECT ControlDevice;
 static PDEVICE_OBJECT HeldDevice;
 static LONG ConnectCount;
@@ -37,6 +40,39 @@ static NTSTATUS CompleteRequest(PIRP Irp, NTSTATUS Status, ULONG_PTR Information
     return Status;
 }
 
+static VOID DeleteControlDevice(VOID)
+{
+    UNICODE_STRING Link;
+
+    RtlInitUnicodeString(&Link, LinkName);
+    IoDeleteSymbolicLink(&Link);
+    IoDeleteDevice(ControlDevice);
+    ControlDevice = NULL;
+}
+
+static NTSTATUS CreateControlDevice(PDRIVER_OBJECT DriverObject)
+{
+    UNICODE_STRING Name, Link;
+    NTSTATUS Status;
+
+    RtlInitUnicodeString(&Name, DeviceName);
+    RtlInitUnicodeString(&Link, LinkName);
+    Status = IoCreateDevice(DriverObject, sizeof(FIXTURE_EXTENSION), &Name, FILE_DEVICE_UNKNOWN,
+                            FILE_DEVICE_SECURE_OPEN, FALSE, &ControlDevice);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = IoCreateSymbolicLink(&Link, &Name);
+    if (!NT_SUCCESS(Status))
+    {
+        IoDeleteDevice(ControlDevice);
+        ControlDevice = NULL;
+        return Status;
+    }
+    ((PFIXTURE_EXTENSION)ControlDevice->DeviceExtension)->Control = TRUE;
+    ControlDevice->Flags &= ~DO_DEVICE_INITIALIZING;
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS NTAPI FixtureAddDevice(PDRIVER_OBJECT DriverObject, PDEVICE_OBJECT Pdo)
 {
     PFIXTURE_EXTENSION Extension;
@@ -46,8 +82,17 @@ static NTSTATUS NTAPI FixtureAddDevice(PDRIVER_OBJECT DriverObject, PDEVICE_OBJE
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     if (HeldDevice)
         return STATUS_DEVICE_ALREADY_ATTACHED;
+    if (!ControlDevice)
+    {
+        Status = CreateControlDevice(DriverObject);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+    ConnectCount = 0;
+    DisconnectCount = 0;
+    RequestsAfterRemove = 0;
 
-    Status = IoCreateDevice(DriverObject, sizeof(FIXTURE_EXTENSION), NULL, FILE_DEVICE_MOUSE, FILE_DEVICE_SECURE_OPEN,
+    Status = IoCreateDevice(DriverObject, sizeof(FIXTURE_EXTENSION), NULL, FILE_DEVICE_UNKNOWN, FILE_DEVICE_SECURE_OPEN,
                             FALSE, &Fdo);
     if (!NT_SUCCESS(Status))
         return Status;
@@ -66,6 +111,7 @@ static NTSTATUS NTAPI FixtureAddDevice(PDRIVER_OBJECT DriverObject, PDEVICE_OBJE
     ObReferenceObject(Fdo);
     HeldDevice = Fdo;
     Fdo->Flags &= ~DO_DEVICE_INITIALIZING;
+    WriteValue(L"Loaded", 1);
     return STATUS_SUCCESS;
 }
 
@@ -128,12 +174,12 @@ static NTSTATUS NTAPI FixtureInternalControl(PDEVICE_OBJECT DeviceObject, PIRP I
         return CompleteRequest(Irp, STATUS_NO_SUCH_DEVICE, 0);
     }
 
-    if (Code == IOCTL_INTERNAL_MOUSE_CONNECT)
+    if (Code == IOCTL_INTERNAL_MOUSE_CONNECT || Code == IOCTL_INTERNAL_KEYBOARD_CONNECT)
     {
         InterlockedIncrement(&ConnectCount);
         return CompleteRequest(Irp, STATUS_SUCCESS, 0);
     }
-    if (Code == IOCTL_INTERNAL_MOUSE_DISCONNECT)
+    if (Code == IOCTL_INTERNAL_MOUSE_DISCONNECT || Code == IOCTL_INTERNAL_KEYBOARD_DISCONNECT)
     {
         InterlockedIncrement(&DisconnectCount);
         return CompleteRequest(Irp, STATUS_NOT_IMPLEMENTED, 0);
@@ -149,7 +195,6 @@ static NTSTATUS NTAPI FixtureInternalControl(PDEVICE_OBJECT DeviceObject, PIRP I
 static NTSTATUS NTAPI FixtureControl(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
     PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
-    UNICODE_STRING Link = RTL_CONSTANT_STRING(CLASS_REMOVE_LINK);
     PFIXTURE_EXTENSION Extension = DeviceObject->DeviceExtension;
 
     if (!Extension->Control)
@@ -173,14 +218,17 @@ static NTSTATUS NTAPI FixtureControl(PDEVICE_OBJECT DeviceObject, PIRP Irp)
         }
         return CompleteRequest(Irp, STATUS_SUCCESS, 0);
     }
+    if (Stack->MajorFunction == IRP_MJ_DEVICE_CONTROL &&
+        Stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_CLASS_REMOVE_ATTACHED)
+    {
+        return CompleteRequest(Irp, HeldDevice && HeldDevice->AttachedDevice ? STATUS_DEVICE_BUSY : STATUS_SUCCESS, 0);
+    }
     if (Stack->MajorFunction == IRP_MJ_CREATE || Stack->MajorFunction == IRP_MJ_CLOSE ||
         Stack->MajorFunction == IRP_MJ_CLEANUP)
     {
         if (Stack->MajorFunction == IRP_MJ_CLEANUP && HeldDevice == NULL)
         {
-            IoDeleteSymbolicLink(&Link);
-            IoDeleteDevice(ControlDevice);
-            ControlDevice = NULL;
+            DeleteControlDevice();
         }
         return CompleteRequest(Irp, STATUS_SUCCESS, 0);
     }
@@ -205,22 +253,18 @@ static NTSTATUS NTAPI FixturePower(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 
 static VOID NTAPI FixtureUnload(PDRIVER_OBJECT DriverObject)
 {
-    UNICODE_STRING Link = RTL_CONSTANT_STRING(CLASS_REMOVE_LINK);
 
     UNREFERENCED_PARAMETER(DriverObject);
     ASSERT(HeldDevice == NULL);
     if (ControlDevice)
     {
-        IoDeleteSymbolicLink(&Link);
-        IoDeleteDevice(ControlDevice);
-        ControlDevice = NULL;
+        DeleteControlDevice();
     }
 }
 
 NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
 {
-    UNICODE_STRING Name = RTL_CONSTANT_STRING(CLASS_REMOVE_DEVICE);
-    UNICODE_STRING Link = RTL_CONSTANT_STRING(CLASS_REMOVE_LINK);
+    PCWSTR Service;
     ULONG Index;
     NTSTATUS Status;
 
@@ -228,20 +272,14 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING Registry
         return STATUS_NAME_TOO_LONG;
     RtlCopyMemory(ServicePath, RegistryPath->Buffer, RegistryPath->Length);
     ServicePath[RegistryPath->Length / sizeof(WCHAR)] = UNICODE_NULL;
-
-    Status = IoCreateDevice(DriverObject, sizeof(FIXTURE_EXTENSION), &Name, FILE_DEVICE_UNKNOWN, FILE_DEVICE_SECURE_OPEN,
-                            FALSE, &ControlDevice);
+    Service = wcsrchr(ServicePath, L'\\');
+    if (!Service)
+        return STATUS_OBJECT_PATH_SYNTAX_BAD;
+    Status = RtlStringCbPrintfW(DeviceName, sizeof(DeviceName), L"\\Device%s", Service);
+    if (NT_SUCCESS(Status))
+        Status = RtlStringCbPrintfW(LinkName, sizeof(LinkName), L"\\DosDevices%s", Service);
     if (!NT_SUCCESS(Status))
         return Status;
-    Status = IoCreateSymbolicLink(&Link, &Name);
-    if (!NT_SUCCESS(Status))
-    {
-        IoDeleteDevice(ControlDevice);
-        ControlDevice = NULL;
-        return Status;
-    }
-    ((PFIXTURE_EXTENSION)ControlDevice->DeviceExtension)->Control = TRUE;
-    ControlDevice->Flags &= ~DO_DEVICE_INITIALIZING;
 
     for (Index = 0; Index <= IRP_MJ_MAXIMUM_FUNCTION; Index++)
         DriverObject->MajorFunction[Index] = FixtureControl;
@@ -250,6 +288,5 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING Registry
     DriverObject->MajorFunction[IRP_MJ_INTERNAL_DEVICE_CONTROL] = FixtureInternalControl;
     DriverObject->DriverExtension->AddDevice = FixtureAddDevice;
     DriverObject->DriverUnload = FixtureUnload;
-    WriteValue(L"Loaded", 1);
     return STATUS_SUCCESS;
 }

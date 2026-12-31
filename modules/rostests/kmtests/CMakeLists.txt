@@ -966,6 +966,8 @@ configure_file(ntos_io/kmtest_remchild.inf kmtest_remchild.inf COPYONLY)
 add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_remchild.inf")
 configure_file(ntos_io/kmtest_mouremove.inf kmtest_mouremove.inf COPYONLY)
 add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_mouremove.inf")
+configure_file(ntos_io/kmtest_kbdremove.inf kmtest_kbdremove.inf COPYONLY)
+add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_kbdremove.inf")
 configure_file(ntos_io/kmtest_rmunload.inf kmtest_rmunload.inf COPYONLY)
 add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_rmunload.inf")
 configure_file(ntos_io/kmtest_swdinuse.inf kmtest_swdinuse.inf COPYONLY)
@@ -1006,6 +1008,7 @@ add_dependencies(kmtest_drivers
     iopowerdata_drv
     iosecureopen_drv
     ioclassremove_drv
+    iokeyboardremove_drv
     ioremovechild_drv
     ioremoveunload_drv
     ioswdeviceinuse_drv
