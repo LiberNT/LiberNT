@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A request that meets a taken lock is queued once and answered once, and a query of a file may wait
+ * PURPOSE:     A queued request is answered once and holds no lock by then, and a query of a file may wait
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -17,7 +17,7 @@ static ULONG Queued, Completed, Asked;
 static NTSTATUS Answer;
 static PWORKER_THREAD_ROUTINE Worker;
 static PVOID WorkerContext;
-static BOOLEAN Repost;
+static BOOLEAN Repost, WorkerFirst;
 
 static MINIRDR_DISPATCH Dispatch;
 static RDBSS_DEVICE_OBJECT Device;
@@ -50,7 +50,11 @@ static BOOLEAN Take(PERESOURCE Resource, BOOLEAN Wait)
 BOOLEAN NTAPI ExAcquireResourceExclusiveLite(PERESOURCE Resource, BOOLEAN Wait) { return Take(Resource, Wait); }
 BOOLEAN NTAPI ExAcquireResourceSharedLite(PERESOURCE Resource, BOOLEAN Wait) { return Take(Resource, Wait); }
 BOOLEAN NTAPI ExAcquireSharedWaitForExclusive(PERESOURCE Resource, BOOLEAN Wait) { return Take(Resource, Wait); }
-VOID NTAPI ExReleaseResourceLite(PERESOURCE Resource) { Held--; }
+VOID NTAPI ExReleaseResourceLite(PERESOURCE Resource)
+{
+    HOST_CHECK_MSG(Completed == 0, "a lock was released after the request was answered");
+    Held--;
+}
 VOID NTAPI ExConvertExclusiveToSharedLite(PERESOURCE Resource) { }
 BOOLEAN NTAPI ExIsResourceAcquiredExclusiveLite(PERESOURCE Resource) { return Held != 0; }
 ULONG NTAPI ExIsResourceAcquiredSharedLite(PERESOURCE Resource) { return Held; }
@@ -60,6 +64,11 @@ VOID NTAPI ExQueueWorkItem(PWORK_QUEUE_ITEM Item, WORK_QUEUE_TYPE Queue)
     Queued++;
     Worker = Item->WorkerRoutine;
     WorkerContext = Item->Parameter;
+    if (WorkerFirst)
+    {
+        SetFlag(Context.Flags, RX_CONTEXT_FLAG_CANCELLED);
+        Worker(WorkerContext);
+    }
 }
 
 static PIRP TopLevel;
@@ -143,6 +152,23 @@ static VOID Request(PCSTR Name, PRX_DISPATCH Routine)
     HOST_CHECK_MSG(Completed == 1 && Answer == STATUS_SUCCESS, "%s was answered %u times, 0x%08X", Name,
                    (unsigned)Completed, (unsigned)Answer);
     HOST_CHECK_MSG(Queued == 1 && Held == 0, "%s: queued %u times, %d locks", Name, (unsigned)Queued, Held);
+}
+
+/* A cancelled request does not wait for the FCB: the worker is done before the thread that queued it goes on */
+static VOID Cancelled(PCSTR Name, PRX_DISPATCH Routine)
+{
+    NTSTATUS Status;
+
+    WorkerFirst = TRUE;
+    Context.ResumeRoutine = Routine;
+    Context.PendingReturned = TRUE;
+    Status = Routine(&Context, &Irp);
+    WorkerFirst = FALSE;
+    HOST_CHECK_MSG(Status == STATUS_PENDING && Queued == 1, "%s returned 0x%08X, queued %u times", Name,
+                   (unsigned)Status, (unsigned)Queued);
+    HOST_CHECK_MSG(Completed == 1 && Answer == STATUS_CANCELLED, "%s was answered %u times, 0x%08X", Name,
+                   (unsigned)Completed, (unsigned)Answer);
+    HOST_CHECK_MSG(Held == 0 && Context.AcquireReleaseFcbTrackerX == 0, "%s kept %d locks", Name, Held);
 }
 
 static VOID Query(FILE_INFORMATION_CLASS Class, ULONG Length)
@@ -240,7 +266,17 @@ int main(void)
     Prepare(IRP_MJ_DIRECTORY_CONTROL, IRP_MN_QUERY_DIRECTORY, NULL, TRUE);
     Repost = TRUE;
     Request("a listing sent back", RxCommonDirectoryControl);
+    Prepare(IRP_MJ_DIRECTORY_CONTROL, IRP_MN_QUERY_DIRECTORY, NULL, TRUE);
+    Cancelled("a listing sent back", RxCommonDirectoryControl);
+    Prepare(IRP_MJ_SET_INFORMATION, 0, NULL, TRUE);
+    Stack.Parameters.SetFile.FileInformationClass = FileBasicInformation;
+    Stack.Parameters.SetFile.Length = sizeof(FILE_BASIC_INFORMATION);
+    Cancelled("a change sent back", RxCommonSetInformation);
     Repost = FALSE;
+    Prepare(IRP_MJ_SET_INFORMATION, 0, NULL, FALSE);
+    Stack.Parameters.SetFile.FileInformationClass = FileLinkInformation;
+    Stack.Parameters.SetFile.Length = sizeof(FILE_LINK_INFORMATION);
+    Cancelled("a link", RxCommonSetInformation);
 
     MayWait(IRP_MJ_QUERY_INFORMATION, 0, 0, TRUE);
     MayWait(IRP_MJ_QUERY_INFORMATION, IRP_SYNCHRONOUS_API, 0, TRUE);

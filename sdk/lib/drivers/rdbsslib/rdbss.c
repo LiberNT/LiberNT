@@ -4307,8 +4307,8 @@ RxCommonSetInformation(
                 /* Can't wait? Post for async retry */
                 else
                 {
-                    Status = RxFsdPostRequest(Context);
-                    _SEH2_TRY_RETURN(Status);
+                    Context->PostRequest = TRUE;
+                    _SEH2_TRY_RETURN(Status = STATUS_SUCCESS);
                 }
                 break;
 
@@ -4331,14 +4331,6 @@ RxCommonSetInformation(
         }
 
 try_exit: NOTHING;
-        /* If mini-rdr was OK and wants a re-post on this, do it */
-        if (Status == STATUS_SUCCESS)
-        {
-            if (Context->PostRequest)
-            {
-                Status = RxFsdPostRequest(Context);
-            }
-        }
     }
     _SEH2_FINALLY
     {
@@ -4356,6 +4348,12 @@ try_exit: NOTHING;
     _SEH2_END;
 
 #undef _SEH2_TRY_RETURN
+
+    /* If mini-rdr was OK and wants a re-post on this, do it */
+    if (Status == STATUS_SUCCESS && Context->PostRequest)
+    {
+        Status = RxFsdPostRequest(Context);
+    }
 
     return Status;
 }
@@ -8966,12 +8964,7 @@ RxQueryDirectory(
                 MINIRDR_CALL(Status, RxContext, Fcb->MRxDispatch, MRxQueryDirectory, (RxContext));
             }
 
-            /* Post if mini-rdr asks to */
-            if (RxContext->PostRequest)
-            {
-                Status = RxFsdPostRequest(RxContext);
-            }
-            else
+            if (!RxContext->PostRequest)
             {
                 Irp->IoStatus.Information = Length - RxContext->Info.LengthRemaining;
             }
@@ -8982,6 +8975,12 @@ RxQueryDirectory(
         RxReleaseFcb(RxContext, Fcb);
     }
     _SEH2_END;
+
+    /* Post if mini-rdr asks to */
+    if (RxContext->PostRequest)
+    {
+        Status = RxFsdPostRequest(RxContext);
+    }
 
     return Status;
 }
