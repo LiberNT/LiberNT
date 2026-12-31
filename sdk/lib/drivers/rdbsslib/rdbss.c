@@ -4507,6 +4507,36 @@ RxpPurgeEndPage(
     }
 }
 
+/* A write that was to make the file longer did not get so far. The FCB is held exclusively */
+static
+VOID
+RxpTakeBackFileSize(
+    PRX_CONTEXT RxContext,
+    PFILE_OBJECT FileObject,
+    PLONGLONG FileSize)
+{
+    PFCB Fcb = (PFCB)RxContext->pFcb;
+    BOOLEAN PagingIoHeld = RxContext->FcbPagingIoResourceAcquired;
+
+    ASSERT(Fcb->Header.PagingIoResource != NULL);
+    ASSERT(RxContext->FcbResourceAcquired);
+
+    if (!PagingIoHeld)
+    {
+        RxAcquirePagingIoResource(RxContext, Fcb);
+    }
+    RxSetFileSizeWithLock(Fcb, FileSize);
+    if (!PagingIoHeld)
+    {
+        RxReleasePagingIoResource(RxContext, Fcb);
+    }
+
+    if (FileObject->SectionObjectPointer->SharedCacheMap != NULL)
+    {
+        *CcGetFileSizePointer(FileObject) = Fcb->Header.FileSize;
+    }
+}
+
 NTSTATUS
 NTAPI
 RxCommonWrite(
@@ -5327,6 +5357,13 @@ try_exit: NOTHING;
                     if (ExtendingFile)
                     {
                         SetFlag(FileObject->Flags, FO_FILE_SIZE_CHANGED);
+
+                        /* The server took less: the file ends there */
+                        if (ByteOffset.QuadPart + (LONGLONG)Irp->IoStatus.Information < FileSize)
+                        {
+                            FileSize = max(InitialFileSize, ByteOffset.QuadPart + (LONGLONG)Irp->IoStatus.Information);
+                            RxpTakeBackFileSize(RxContext, FileObject, &FileSize);
+                        }
                     }
 
                     /* If VDL was extended, update FCB and inform Cc */
@@ -5340,7 +5377,7 @@ try_exit: NOTHING;
                             LastOffset = FileSize;
                         }
 
-                        Fcb->Header.ValidDataLength.QuadPart = LastOffset;
+                        Fcb->Header.ValidDataLength.QuadPart = max(InitialValidDataLength, LastOffset);
 
                         if (NoCache && CcIsFileCached(FileObject))
                         {
@@ -5354,30 +5391,13 @@ try_exit: NOTHING;
     _SEH2_FINALLY
     {
         /* Finally, if we failed while extension was required */
-        if (_SEH2_AbnormalTermination() && (ExtendingFile || ExtendingValidData))
+        if ((_SEH2_AbnormalTermination() || (!PostIrp && !NT_SUCCESS(Status))) && (ExtendingFile || ExtendingValidData))
         {
             /* Rollback! */
             if (!IsPipe)
             {
-                BOOLEAN PagingIoHeld = RxContext->FcbPagingIoResourceAcquired;
-
-                ASSERT(Fcb->Header.PagingIoResource != NULL);
-
-                if (!PagingIoHeld)
-                {
-                    RxAcquirePagingIoResource(RxContext, Fcb);
-                }
-                RxSetFileSizeWithLock(Fcb, &InitialFileSize);
+                RxpTakeBackFileSize(RxContext, FileObject, &InitialFileSize);
                 Fcb->Header.ValidDataLength.QuadPart = InitialValidDataLength;
-                if (!PagingIoHeld)
-                {
-                    RxReleasePagingIoResource(RxContext, Fcb);
-                }
-
-                if (FileObject->SectionObjectPointer->SharedCacheMap != NULL)
-                {
-                    *CcGetFileSizePointer(FileObject) = Fcb->Header.FileSize;
-                }
             }
         }
 

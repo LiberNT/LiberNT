@@ -22,6 +22,8 @@ static NTSTATUS FlushStatus;
 static BOOLEAN MayCut;
 static LONGLONG CutTo, PurgedAt;
 static ULONG MoreFlags;
+static NTSTATUS Reply;
+static ULONG Missing;
 
 static VOID Step(char Letter)
 {
@@ -168,7 +170,10 @@ NTSTATUS NTAPI RxLowIoSubmit(PRX_CONTEXT RxContext, PIRP Irp, PFCB Fcb, PLOWIO_C
 {
     HOST_CHECK(FcbHeld == 1);
     Step('w');
-    return STATUS_SUCCESS;
+    HOST_CHECK(!PagingHeld || Fcb->NonPaged->SectionObjectPointers.DataSectionObject != NULL);
+    if (NT_SUCCESS(Reply))
+        Irp->IoStatus.Information = RxContext->LowIoContext.ParamsFor.ReadWrite.ByteCount - Missing;
+    return Reply;
 }
 
 static NTSTATUS NTAPI Extend(PRX_CONTEXT RxContext, PLARGE_INTEGER NewFileSize, PLARGE_INTEGER NewAllocationSize)
@@ -254,6 +259,19 @@ static VOID Write(BOOLEAN Mapped, LONGLONG Offset, ULONG Length, NTSTATUS Expect
                    PagingHeld);
 }
 
+/* The next write to the end goes where the server ended the file */
+static VOID Append(BOOLEAN Mapped, LONGLONG Offset, ULONG Lost, NTSTATUS Answer, LONGLONG ExpectedSize)
+{
+    Reply = Answer;
+    Missing = Lost;
+    Write(Mapped, Offset, 512, Answer, Mapped ? "fpw" : "W");
+    HOST_CHECK_MSG(Fcb.Header.FileSize.QuadPart == ExpectedSize && Fcb.Header.ValidDataLength.QuadPart == ExpectedSize,
+                   "a write at %d that lost %u bytes, 0x%08X: the file ends at %d, its data at %d", (int)Offset, (unsigned)Lost,
+                   (unsigned)Answer, (int)Fcb.Header.FileSize.QuadPart, (int)Fcb.Header.ValidDataLength.QuadPart);
+    Reply = STATUS_SUCCESS;
+    Missing = 0;
+}
+
 static VOID Size(BOOLEAN Allocation, LONGLONG NewSize, NTSTATUS Expected, PCSTR ExpectedSteps, LONGLONG ExpectedPurge)
 {
     LARGE_INTEGER Value;
@@ -307,6 +325,16 @@ int main(void)
     Write(TRUE, 4096, 4096, STATUS_CONNECTION_DISCONNECTED, "f");
     Size(FALSE, 100, STATUS_CONNECTION_DISCONNECTED, "f", -1);
     FlushStatus = STATUS_SUCCESS;
+
+    Append(FALSE, 9800, 0, STATUS_SUCCESS, 10312);
+    Append(FALSE, -1, 0, STATUS_SUCCESS, 10512);
+    Append(FALSE, 9800, 0, STATUS_DISK_FULL, 10000);
+    Append(FALSE, -1, 0, STATUS_DISK_FULL, 10000);
+    Append(TRUE, 9800, 0, STATUS_CONNECTION_DISCONNECTED, 10000);
+    Append(FALSE, 9800, 212, STATUS_SUCCESS, 10100);
+    Append(FALSE, 9800, 412, STATUS_SUCCESS, 10000);
+    Append(FALSE, -1, 500, STATUS_SUCCESS, 10012);
+    Append(TRUE, 9800, 212, STATUS_SUCCESS, 10100);
 
     /* A worker writes: it takes the file as the caller would have done */
     MoreFlags = RX_CONTEXT_FLAG_IN_FSP | RX_CONTEXT_FLAG_NO_PREPOSTING_NEEDED;
