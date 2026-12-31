@@ -13,7 +13,8 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/bitmap_round.h
     FUNCTIONS "gdip_floor?" gdip_round)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/bitmap_sample.h
     SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/gdiplus/graphics.c
-    FUNCTIONS blend_colors "wrap_coordinate?" sample_bitmap_pixel resample_bitmap_pixel)
+    FUNCTIONS blend_colors "wrap_coordinate?" "premultiply_color?" "unpremultiply_color?" "blend_channel_pair?"
+        "blend_bitmap_pixels?" sample_bitmap_pixel resample_bitmap_pixel)
 add_executable(gdiplus_bitmap_sample t_bitmap_sample.c ${CMAKE_CURRENT_BINARY_DIR}/bitmap_round.h
     ${CMAKE_CURRENT_BINARY_DIR}/bitmap_sample.h)
 target_include_directories(gdiplus_bitmap_sample PRIVATE ${CMAKE_CURRENT_BINARY_DIR})

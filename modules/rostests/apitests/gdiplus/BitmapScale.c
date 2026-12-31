@@ -75,6 +75,120 @@ static VOID CheckPixels(PCSTR Name, BOOL Turned, WrapMode Wrap)
        Compared, First[0], First[1], Target[First[1] * SIZE + First[0]], First[2], First[3]);
 }
 
+#ifdef _M_IX86
+static ULONG Blend(ULONG First, ULONG Second, ULONG Part)
+{
+    return (First * (256 - Part) + Second * Part + 128) >> 8;
+}
+
+static ULONG Channel(ULONG x, ULONG y, ULONG Shift)
+{
+    ARGB Color = Source[y * SIZE + x];
+
+    return Shift == 24 ? Color >> 24 : ((Color >> Shift & 0xff) * (Color >> 24) + 127) / 255;
+}
+
+static ARGB ExpectedPixel(ULONG SourceX, ULONG SourceY)
+{
+    ULONG x = SourceX >> 16, y = SourceY >> 16, PartX = SourceX >> 8 & 0xff, PartY = SourceY >> 8 & 0xff;
+    ULONG Shift = 24, Value, Alpha = 0;
+    ARGB Color = 0;
+
+    for (;;)
+    {
+        Value = Blend(Blend(Channel(x, y, Shift), Channel(x + 1, y, Shift), PartX),
+                      Blend(Channel(x, y + 1, Shift), Channel(x + 1, y + 1, Shift), PartX), PartY);
+        if (Shift == 24)
+            Alpha = Value;
+        else if (Alpha)
+            Value = min(Value * (0xff0000 / Alpha) >> 16, 255);
+        if (!Alpha)
+            return 0;
+        Color |= Value << Shift;
+        if (!Shift)
+            return Color;
+        Shift -= 8;
+    }
+}
+
+static VOID CheckExactPixels(PCSTR Name, ULONG Start, ULONG Step)
+{
+    ULONG x, y, SourceX, SourceY, Compared = 0, Wrong = 0, First = 0;
+    ARGB Expected = 0, Color;
+
+    for (y = 0; y < SIZE; y++)
+    {
+        for (x = 0; x < SIZE; x++)
+        {
+            SourceX = Start + x * Step;
+            SourceY = Start + y * Step;
+            if (SourceX >> 16 >= SIZE - 1 || SourceY >> 16 >= SIZE - 1)
+                continue;
+            Compared++;
+            Color = ExpectedPixel(SourceX, SourceY);
+            if (Target[y * SIZE + x] == Color)
+                continue;
+            if (!Wrong++)
+            {
+                First = y * SIZE + x;
+                Expected = Color;
+            }
+        }
+    }
+    ok(Compared > SIZE * SIZE / 4, "%s: only %lu pixels compared\n", Name, Compared);
+    ok(Wrong == 0, "%s: %lu of %lu pixels are wrong, the first at %lu,%lu is %08lx instead of %08lx\n", Name, Wrong,
+       Compared, First % SIZE, First / SIZE, Target[First], Expected);
+}
+
+static VOID TestExactPixels(GpGraphics *Graphics, GpImage *Image)
+{
+    static const struct
+    {
+        PCSTR Name;
+        REAL Move;
+        REAL Size;
+        ULONG Start;
+        ULONG Step;
+        BOOL Translucent;
+        BOOL Texture;
+    } Tests[] =
+    {
+        { "Enlarged image", 0.0f, 384.0f, 0, 43691, FALSE, FALSE },
+        { "Enlarged translucent image", 0.0f, 384.0f, 0, 43691, TRUE, FALSE },
+        { "Reduced image", 0.0f, 192.0f, 0, 87381, FALSE, FALSE },
+        { "Moved image", -0.25f, 256.0f, 16384, 65536, FALSE, FALSE },
+        { "Enlarged texture", 0.0f, 512.0f, 0, 32768, FALSE, TRUE },
+        { "Enlarged translucent texture", 0.0f, 512.0f, 0, 32768, TRUE, TRUE },
+    };
+    GpTexture *Texture;
+    GpStatus Status;
+    ULONG i, j;
+
+    for (i = 0; i < RTL_NUMBER_OF(Tests); i++)
+    {
+        for (j = 0; j < SIZE * SIZE; j++)
+            Source[j] = (Tests[i].Translucent ? j * 2246822519u & 0xff000000 : 0xff000000) | (j * 2654435761u) >> 8;
+        Status = GdipGraphicsClear(Graphics, 0);
+        ok(Status == Ok, "%s: GdipGraphicsClear: %d\n", Tests[i].Name, Status);
+        if (Tests[i].Texture)
+        {
+            Texture = NULL;
+            Status = GdipCreateTexture(Image, WrapModeTile, &Texture);
+            ok(Status == Ok, "%s: GdipCreateTexture: %d\n", Tests[i].Name, Status);
+            Status = GdipScaleTextureTransform(Texture, Tests[i].Size / SIZE, Tests[i].Size / SIZE, MatrixOrderPrepend);
+            ok(Status == Ok, "%s: GdipScaleTextureTransform: %d\n", Tests[i].Name, Status);
+            Status = GdipFillRectangle(Graphics, (GpBrush *)Texture, 0.0f, 0.0f, SIZE, SIZE);
+            GdipDeleteBrush((GpBrush *)Texture);
+        }
+        else
+            Status = GdipDrawImageRectRect(Graphics, Image, Tests[i].Move, Tests[i].Move, Tests[i].Size, Tests[i].Size,
+                                           0.0f, 0.0f, SIZE, SIZE, UnitPixel, NULL, NULL, NULL);
+        ok(Status == Ok, "%s: drawing failed: %d\n", Tests[i].Name, Status);
+        CheckExactPixels(Tests[i].Name, Tests[i].Start, Tests[i].Step);
+    }
+}
+#endif
+
 START_TEST(BitmapScale)
 {
     static const struct
@@ -140,6 +254,11 @@ START_TEST(BitmapScale)
         CheckPixels(Tests[i].Name, Tests[i].Turned, Tests[i].Wrap);
         GdipDeleteBrush((GpBrush *)Texture);
     }
+
+#ifdef _M_IX86
+    if (Status == Ok)
+        TestExactPixels(Graphics, (GpImage *)Image);
+#endif
 
     GdipDeleteGraphics(Graphics);
     GdipDisposeImage((GpImage *)Bitmap);

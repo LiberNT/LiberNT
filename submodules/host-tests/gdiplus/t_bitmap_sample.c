@@ -86,29 +86,43 @@ static ARGB expected_sample(int x, int y, int wrap)
     return image[wrap_index(y, wrap & WrapModeTileFlipY) * SIZE + wrap_index(x, wrap & WrapModeTileFlipX)];
 }
 
-static ARGB expected_blend(ARGB start, ARGB end, float position)
+static unsigned expected_channel(const ARGB *colors, int part_x, int part_y, int shift)
 {
-    int pos = floorf(position * 255 + 0.5), shift;
-    int first = (start >> 24) * (255 - pos), second = (end >> 24) * pos, sum = first + second;
-    ARGB color;
+    unsigned value[4], i;
 
-    if (sum < 255)
+    for (i = 0; i < 4; i++)
+        value[i] = shift == 24 ? colors[i] >> 24 : ((colors[i] >> shift & 255) * (colors[i] >> 24) + 127) / 255;
+    for (i = 0; i < 2; i++)
+        value[i] = (value[2 * i] * (256 - part_x) + value[2 * i + 1] * part_x + 128) / 256;
+    return (value[0] * (256 - part_y) + value[1] * part_y + 128) / 256;
+}
+
+static ARGB expected_blend(const ARGB *colors, int part_x, int part_y)
+{
+    unsigned alpha = expected_channel(colors, part_x, part_y, 24), value;
+    ARGB color = alpha << 24;
+    int shift;
+
+    if (!alpha)
         return 0;
-    color = (ARGB)(sum / 255) << 24;
     for (shift = 0; shift < 24; shift += 8)
-        color |= (ARGB)(((start >> shift & 255) * first + (end >> shift & 255) * second) / sum) << shift;
+    {
+        value = expected_channel(colors, part_x, part_y, shift) * (255 * 65536 / alpha) / 65536;
+        color |= min(value, 255) << shift;
+    }
     return color;
 }
 
 static ARGB expected_pixel(float x, float y, int wrap)
 {
     int left = floorf(x), right = ceilf(x), top = floorf(y), bottom = ceilf(y);
+    ARGB colors[4];
 
-    if (left == right && top == bottom)
-        return expected_sample(left, top, wrap);
-    return expected_blend(expected_blend(expected_sample(left, top, wrap), expected_sample(right, top, wrap), x - left),
-                          expected_blend(expected_sample(left, bottom, wrap), expected_sample(right, bottom, wrap), x - left),
-                          y - top);
+    colors[0] = expected_sample(left, top, wrap);
+    colors[1] = expected_sample(right, top, wrap);
+    colors[2] = expected_sample(left, bottom, wrap);
+    colors[3] = expected_sample(right, bottom, wrap);
+    return expected_blend(colors, (x - left) * 256, (y - top) * 256);
 }
 
 static ARGB sample(float x, float y, int wrap)
@@ -156,7 +170,7 @@ int main(void)
         for (i = 0; i < 4; i++)
         {
             feclearexcept(FE_ALL_EXCEPT);
-            check(sample(limits[i][0], limits[i][1], wrap) == OUTSIDE, "wrong color", wrap, limits[i][0], limits[i][1]);
+            check(sample(limits[i][0], limits[i][1], wrap) == expected_pixel(-1, -1, WrapModeClamp), "wrong color", wrap, limits[i][0], limits[i][1]);
             check(!fetestexcept(FE_INVALID), "invalid operation", wrap, limits[i][0], limits[i][1]);
         }
     }
