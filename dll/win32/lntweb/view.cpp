@@ -554,6 +554,28 @@ DrawHint(Control &Field, HDC Target)
 }
 
 static LRESULT CALLBACK
+FocusProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam, UINT_PTR, DWORD_PTR Data)
+{
+    View *Self = (View *)GetWindowLongPtrW((HWND)Data, GWLP_USERDATA);
+    size_t Index = (size_t)GetDlgCtrlID(Hwnd) - LNTWEB_CONTROL_ID;
+
+    if ((Message == WM_SETFOCUS || Message == WM_KILLFOCUS) && Self && Index < Self->Controls.size())
+    {
+        const char *Id = Self->Controls[Index]->get_attr("data-lntid");
+        HWND Other = (HWND)WParam;
+        bool Outside = Other != (HWND)Data && !IsChild((HWND)Data, Other), Gained = Message == WM_SETFOCUS;
+
+        if (Outside && Gained)
+            PostWindowEvent(Self, "focus");
+        if (Id)
+            PostInput(Self, InputTask(Self, ScriptEvent::Window, Gained ? "focus" : "blur", Id, Outside, 0));
+        if (Outside && !Gained)
+            PostWindowEvent(Self, "blur");
+    }
+    return DefSubclassProc(Hwnd, Message, WParam, LParam);
+}
+
+static LRESULT CALLBACK
 FieldProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam, UINT_PTR, DWORD_PTR Data)
 {
     View *Self = (View *)GetWindowLongPtrW((HWND)Data, GWLP_USERDATA);
@@ -562,15 +584,9 @@ FieldProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam, UINT_PTR, DWORD
     if (Self && Index < Self->Controls.size())
     {
         const char *Id = Self->Controls[Index]->get_attr("data-lntid");
-        HWND Other = (HWND)WParam;
-        bool Outside = Other != (HWND)Data && !IsChild((HWND)Data, Other);
 
         if (Id)
             PostKeyMessage(Self, Message, WParam, Id);
-        if (Message == WM_SETFOCUS && Outside)
-            PostWindowEvent(Self, "focus");
-        else if (Message == WM_KILLFOCUS && Outside)
-            PostWindowEvent(Self, "blur");
         if ((Message == WM_PAINT || Message == WM_PRINTCLIENT) && ShowsCover(Self, Self->Controls[Index].get()))
         {
             PAINTSTRUCT Ps;
@@ -694,6 +710,7 @@ CreateField(View *Self, size_t Index)
             SendMessageW(Field->Window, EM_SETREADONLY, TRUE, 0);
         SetWindowSubclass(Field->Window, FieldProc, 1, (DWORD_PTR)Self->Hwnd);
     }
+    SetWindowSubclass(Field->Window, FocusProc, 2, (DWORD_PTR)Self->Hwnd);
     if (Field->get_attr("disabled"))
         EnableWindow(Field->Window, FALSE);
 }

@@ -1639,6 +1639,66 @@ TestNamedElements(const char *Library, size_t LibraryLength, const char *Bootstr
 }
 
 static void
+FocusEvent(JSContext *Context, const char *Type, const char *Field, bool Outside, const char *Expected)
+{
+    char Code[200], *Id = ViewId(Context, Field), *Value;
+
+    snprintf(Code, sizeof(Code), "__lntWindowEvent('%s', [], false, { type: '%s', x: %d, y: 0 })", Id, Type, Outside);
+    Run(Context, Code);
+    free(Id);
+    Value = Query(Context, "log.splice(0).join(' ')");
+    CHECK(strcmp(Value, Expected) == 0, "%s of %s: %s, expected %s", Type, Field, Value, Expected);
+    free(Value);
+}
+
+static void
+TestFocus(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char *const Checks[][2] = {
+        { "a.focus()", "focus,a,,false,false,true,true,FocusEvent,a focusin,a,,true,false,true,true,FocusEvent,a body" },
+        { "a.focus()", "" },
+        { "b.focus()", "blur,a,b,false,false,true,true,FocusEvent,body focusout,a,b,true,false,true,true,FocusEvent,body body "
+                       "focus,b,a,false,false,true,true,FocusEvent,b focusin,b,a,true,false,true,true,FocusEvent,b body" },
+        { "p.focus()", "" },
+        { "c.focus()", "" },
+        { "b.blur()", "blur,b,,false,false,true,true,FocusEvent,body focusout,b,,true,false,true,true,FocusEvent,body body" },
+        { "b.blur()", "" },
+    };
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char Code[200];
+
+    LoadPage(Runtime, Context, "<!DOCTYPE html><body><input id=a><input id=b><input id=c disabled><p id=p>x</p></body>",
+             "https://site.example/", true);
+    Run(Context, "var log = []; for (const t of ['focus', 'blur', 'focusin', 'focusout']) {"
+                 "for (const i of [a, b, c, p]) i.addEventListener(t, e => log.push([e.type, e.target.id, e.relatedTarget && e.relatedTarget.id,"
+                 "e.bubbles, e.cancelable, e.isTrusted, e.composed, e.constructor.name,"
+                 "document.activeElement.id || document.activeElement.localName].join()));"
+                 "document.body.addEventListener(t, () => log.push('body')); }");
+    for (size_t Index = 0; Index < sizeof(Checks) / sizeof(Checks[0]); Index++)
+    {
+        char *Value;
+
+        snprintf(Code, sizeof(Code), "(() => { %s; return log.splice(0).join(' '); })()", Checks[Index][0]);
+        Value = Query(Context, Code);
+        CHECK(strcmp(Value, Checks[Index][1]) == 0, "%s: %s, expected %s", Checks[Index][0], Value, Checks[Index][1]);
+        free(Value);
+    }
+    Run(Context, "for (const i of [a, b]) { const c = i.cloneNode(); i.replaceWith(c); for (const t of ['focus', 'blur'])"
+                 "c.addEventListener(t, () => log.push(t + c.id + document.activeElement.id)); }");
+    FocusEvent(Context, "focus", "a", false, "focusaa body");
+    FocusEvent(Context, "blur", "a", false, "blura body");
+    FocusEvent(Context, "focus", "b", false, "focusbb body");
+    FocusEvent(Context, "blur", "b", true, "blurbb body");
+    FocusEvent(Context, "blur", "b", true, "");
+    FocusEvent(Context, "focus", "b", false, "focusbb body");
+    FocusEvent(Context, "blur", "b", true, "blurbb body");
+    FocusEvent(Context, "focus", "a", false, "focusaa body");
+    CHECK(Reports == 0, "%d script errors on the focus page", Reports);
+    Close(Runtime, Context);
+}
+
+static void
 TestImages(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
     static const char Page[] =
@@ -1943,6 +2003,7 @@ main(int argc, char **argv)
     TestScrollKeys(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestInlineHandlers(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestNamedElements(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestFocus(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestImages(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestStyleRules(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestScriptError(Library, LibraryLength, Bootstrap, BootstrapLength);

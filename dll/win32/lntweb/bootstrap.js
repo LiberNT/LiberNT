@@ -1966,22 +1966,49 @@
                 return tagged(Object.assign({ length: rects.length, item }, rects), "IHTMLRectCollection");
             };
             E.scrollIntoView = function (...how) { scrollToElement(this, how[0]); };
-            let focused = null;
+            let focused = null, focusAway = false;
+            const focusEvents = (el, gained, related) => {
+                for (const type of browserPage ? gained ? ["focus", "focusin"] : ["blur", "focusout"]
+                                               : gained ? ["focusin", "focus"] : ["focusout", "blur"]) {
+                    if (!browserPage) {
+                        dispatchIE(el, ieEvent(type, {}));
+                        continue;
+                    }
+                    const event = new g.FocusEvent(type, { bubbles: /(in|out)$/.test(type), composed: true, relatedTarget: related });
+                    eventState(event).trusted = true;
+                    dispatchIE(el, event);
+                }
+            };
+            const canFocus = el => el.matches("input:not([type=hidden]),select,textarea,button") ? !el.disabled
+                : el.matches("a[href],area[href],iframe,summary,[tabindex],[contenteditable]:not([contenteditable=false])");
+            const leaveFocus = related => {
+                const last = focused, told = focusAway;
+                focused = null;
+                focusAway = false;
+                if (last && !told)
+                    focusEvents(last, false, related);
+                return last;
+            };
             E.focus = function () {
-                if (focused === this)
+                if (focused === this || (browserPage && !canFocus(this)))
                     return;
+                const last = leaveFocus(this);
                 if (focused)
-                    focused.blur();
+                    return;
                 focused = this;
-                dispatchIE(this, ieEvent("focusin", {}));
-                dispatchIE(this, ieEvent("focus", {}));
+                focusEvents(this, true, last);
             };
             E.blur = function () {
-                if (focused !== this)
+                if (focused === this)
+                    leaveFocus(null);
+            };
+            fieldFocus = (el, gained, away) => {
+                if (focused !== el || (gained ? !focusAway : !away))
+                    return gained ? el.focus() : el.blur();
+                if (gained !== focusAway)
                     return;
-                focused = null;
-                dispatchIE(this, ieEvent("focusout", {}));
-                dispatchIE(this, ieEvent("blur", {}));
+                focusAway = !gained;
+                focusEvents(el, gained, null);
             };
             try {
                 Object.defineProperty(document, "activeElement", { configurable: true,
@@ -2928,6 +2955,7 @@
                     } }[name]);
             };
             eventClass("KeyboardEvent", Base, { key: "", code: "", location: 0, repeat: false, isComposing: false, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false });
+            eventClass("FocusEvent", Base, { relatedTarget: null, composed: false });
             eventClass("PointerEvent", Mouse, { pointerId: 0, pointerType: "", isPrimary: false, width: 1, height: 1, pressure: 0 });
             eventClass("ErrorEvent", g.Event, { message: "", filename: "", lineno: 0, colno: 0, error: null });
             eventClass("PromiseRejectionEvent", g.Event, { promise: null, reason: undefined });
@@ -6699,9 +6727,16 @@
         if (info.type === "keydown" && info.code === 112)
             dispatchIE(el, ieEvent("help", keysOf(info)));
     };
+    let fieldFocus = null;
     g.__lntWindowEvent = (id, fields, change, info) => {
         if (!g.document)
             return;
+        if (id && (info.type === "focus" || info.type === "blur")) {
+            const el = find(id);
+            if (el)
+                fieldFocus(el, info.type === "focus", !!info.x);
+            return;
+        }
         if (info.type === "visibilitychange") {
             pageHidden = !!info.x;
             if (documentMode(g.document) >= 10)

@@ -238,6 +238,7 @@ typedef struct
     LONG Events;
     LONG NoFrame;
     LONG AsBrowser;
+    LONG WithInPlaceFrame;
     IWebBrowser2 WebBrowser2;
 } HOST;
 
@@ -302,10 +303,43 @@ static HRESULT WINAPI InPlaceHelp(IOleInPlaceSite *iface, BOOL Enter) { return S
 static HRESULT WINAPI InPlaceCanActivate(IOleInPlaceSite *iface) { return S_OK; }
 static HRESULT WINAPI InPlaceOnActivate(IOleInPlaceSite *iface) { return S_OK; }
 static HRESULT WINAPI InPlaceOnUIActivate(IOleInPlaceSite *iface) { return S_OK; }
+
+static HRESULT WINAPI InPlaceFrameQI(IOleInPlaceFrame *iface, REFIID Iid, VOID **Object)
+{
+    BOOL Known = IsEqualIID(Iid, &IID_IUnknown) || IsEqualIID(Iid, &IID_IOleWindow) || IsEqualIID(Iid, &IID_IOleInPlaceUIWindow) ||
+                 IsEqualIID(Iid, &IID_IOleInPlaceFrame);
+
+    *Object = Known ? iface : NULL;
+    return Known ? S_OK : E_NOINTERFACE;
+}
+static ULONG WINAPI InPlaceFrameAddRef(IOleInPlaceFrame *iface) { return 2; }
+static ULONG WINAPI InPlaceFrameRelease(IOleInPlaceFrame *iface) { return 1; }
+static HRESULT WINAPI InPlaceFrameGetWindow(IOleInPlaceFrame *iface, HWND *Window) { *Window = g_Host.Window; return S_OK; }
+static HRESULT WINAPI InPlaceFrameHelp(IOleInPlaceFrame *iface, BOOL Enter) { return S_OK; }
+static HRESULT WINAPI InPlaceFrameGetBorder(IOleInPlaceFrame *iface, LPRECT Border) { return INPLACE_E_NOTOOLSPACE; }
+static HRESULT WINAPI InPlaceFrameRequestBorder(IOleInPlaceFrame *iface, LPCBORDERWIDTHS Widths) { return INPLACE_E_NOTOOLSPACE; }
+static HRESULT WINAPI InPlaceFrameSetBorder(IOleInPlaceFrame *iface, LPCBORDERWIDTHS Widths) { return S_OK; }
+static HRESULT WINAPI InPlaceFrameSetActive(IOleInPlaceFrame *iface, IOleInPlaceActiveObject *Active, LPCOLESTR Name) { return S_OK; }
+static HRESULT WINAPI InPlaceFrameInsertMenus(IOleInPlaceFrame *iface, HMENU Menu, LPOLEMENUGROUPWIDTHS Widths) { return E_NOTIMPL; }
+static HRESULT WINAPI InPlaceFrameSetMenu(IOleInPlaceFrame *iface, HMENU Menu, HOLEMENU OleMenu, HWND Active) { return S_OK; }
+static HRESULT WINAPI InPlaceFrameRemoveMenus(IOleInPlaceFrame *iface, HMENU Menu) { return S_OK; }
+static HRESULT WINAPI InPlaceFrameStatus(IOleInPlaceFrame *iface, LPCOLESTR Text) { return S_OK; }
+static HRESULT WINAPI InPlaceFrameModeless(IOleInPlaceFrame *iface, BOOL Enable) { return S_OK; }
+static HRESULT WINAPI InPlaceFrameAccelerator(IOleInPlaceFrame *iface, LPMSG Message, WORD Id) { return S_FALSE; }
+
+static const IOleInPlaceFrameVtbl InPlaceFrameVtbl = {
+    InPlaceFrameQI, InPlaceFrameAddRef, InPlaceFrameRelease, InPlaceFrameGetWindow, InPlaceFrameHelp, InPlaceFrameGetBorder,
+    InPlaceFrameRequestBorder, InPlaceFrameSetBorder, InPlaceFrameSetActive, InPlaceFrameInsertMenus, InPlaceFrameSetMenu,
+    InPlaceFrameRemoveMenus, InPlaceFrameStatus, InPlaceFrameModeless, InPlaceFrameAccelerator
+};
+static IOleInPlaceFrame g_InPlaceFrame = { &InPlaceFrameVtbl };
+
 static HRESULT WINAPI InPlaceWindowContext(IOleInPlaceSite *iface, IOleInPlaceFrame **Frame, IOleInPlaceUIWindow **Window,
                                            LPRECT Position, LPRECT Clip, LPOLEINPLACEFRAMEINFO Info)
 {
-    *Frame = NULL;
+    *Frame = g_Host.WithInPlaceFrame ? &g_InPlaceFrame : NULL;
+    if (Info && g_Host.WithInPlaceFrame)
+        Info->hwndFrame = g_Host.Window;
     *Window = NULL;
     SetRect(Position, 0, 0, 400, 300);
     SetRect(Clip, 0, 0, 400, 300);
@@ -1743,6 +1777,121 @@ START_TEST(DocumentFormFields)
            Counts[Index][3] == 0, "%s: %d green instead of %d, %d blue, %d light, %d other\n", Rows[Index].What,
            Counts[Index][0], Green, Counts[Index][1], Counts[Index][2], Counts[Index][3]);
     }
+    IOleDocumentView_Show(View, FALSE);
+    ShowWindow(g_Host.Window, SW_HIDE);
+
+Release:
+    if (View)
+        IOleDocumentView_Release(View);
+    if (OleDocument)
+        IOleDocument_Release(OleDocument);
+    if (Object)
+    {
+        IOleObject_Close(Object, OLECLOSE_NOSAVE);
+        IOleObject_SetClientSite(Object, NULL);
+        IOleObject_Release(Object);
+    }
+    IHTMLDocument2_Release(Document);
+Done:
+    OleUninitialize();
+}
+
+static VOID ClickAt(HWND Window, INT X, INT Y)
+{
+    POINT Point = { X, Y };
+    HWND Child = ChildWindowFromPointEx(Window, Point, CWP_SKIPINVISIBLE), Parent = Window;
+
+    while (Child && Child != Parent)
+    {
+        MapWindowPoints(Parent, Child, &Point, 1);
+        Parent = Child;
+        Child = ChildWindowFromPointEx(Parent, Point, CWP_SKIPINVISIBLE);
+    }
+    SendMessageW(Parent, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(Point.x, Point.y));
+    SendMessageW(Parent, WM_LBUTTONUP, 0, MAKELPARAM(Point.x, Point.y));
+}
+
+static VOID CheckFocusLog(IHTMLDocument2 *Document, LPCWSTR Expected, PCSTR What)
+{
+    BSTR Title = NULL;
+    HRESULT hr;
+
+    Pump();
+    hr = Exec(Document, L"setTimeout(function () { document.title = log + '.'; log = ''; }, 0)");
+    ok(hr == S_OK, "%s: the script returned %08lx\n", What, hr);
+    while (hr == S_OK)
+    {
+        SysFreeString(Title);
+        Title = NULL;
+        IHTMLDocument2_get_title(Document, &Title);
+        if (Title && wcschr(Title, L'.'))
+            break;
+        WaitMessage_();
+        Pump();
+    }
+    if (Expected)
+        ok(Title && !wcscmp(Title, Expected), "%s: %ls instead of %ls\n", What, Title, Expected);
+    SysFreeString(Title);
+    Exec(Document, L"document.title = ''");
+}
+
+START_TEST(DocumentFieldFocus)
+{
+    static const CHAR Page[] =
+        "<!DOCTYPE html><html><head><meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\"><title></title><style>"
+        "body{margin:0;border:0;overflow:hidden}div{height:40px}input{margin:0;width:100px;height:30px}</style>"
+        "<script>var log = ''; function note(e) { log += (e.type === 'focus' ? '+' : '-') + e.target.id; }</script></head><body>"
+        "<div><input id=a onfocus='note(event)' onblur='note(event)'></div>"
+        "<div><input id=b onfocus='note(event)' onblur='note(event)'></div>"
+        "<div><input id=c type=checkbox onfocus='note(event)' onblur='note(event)'></div></body></html>";
+    SIZEL Extent = { 400 * 2540 / 96, 300 * 2540 / 96 };
+    IHTMLDocument2 *Document;
+    IOleObject *Object = NULL;
+    IOleDocument *OleDocument = NULL;
+    IOleDocumentView *View = NULL;
+    RECT Rect = { 0, 0, 400, 300 };
+    HWND Window;
+    HRESULT hr;
+
+    OleInitialize(NULL);
+    InitHost();
+    g_Host.WithInPlaceFrame = TRUE;
+    ShowWindow(g_Host.Window, SW_SHOW);
+    Document = CreateDocument();
+    if (!Document)
+        goto Done;
+    IHTMLDocument2_QueryInterface(Document, &IID_IOleObject, (VOID **)&Object);
+    IHTMLDocument2_QueryInterface(Document, &IID_IOleDocument, (VOID **)&OleDocument);
+    ok(Object && OleDocument, "missing view interfaces\n");
+    if (!Object || !OleDocument)
+        goto Release;
+    IOleObject_SetClientSite(Object, &g_Host.IOleClientSite);
+    IOleObject_SetExtent(Object, DVASPECT_CONTENT, &Extent);
+    hr = IOleDocument_CreateView(OleDocument, &g_Host.IOleInPlaceSite, NULL, 0, &View);
+    ok(hr == S_OK && View, "CreateView returned %08lx\n", hr);
+    if (!View)
+        goto Release;
+    IOleDocumentView_SetRect(View, &Rect);
+    hr = IOleDocumentView_Show(View, TRUE);
+    ok(hr == S_OK, "Show returned %08lx\n", hr);
+    Window = GetWindow(g_Host.Window, GW_CHILD);
+    LoadText(Document, Page);
+    UpdateWindow(Window);
+    SetActiveWindow(g_Host.Window);
+    /* Windows 11 may focus the first field when the window is activated */
+    CheckFocusLog(Document, NULL, "load");
+
+    ClickAt(Window, 50, 15);
+    CheckFocusLog(Document, L"+a.", "click in a text box");
+    ClickAt(Window, 50, 15);
+    CheckFocusLog(Document, L".", "second click in the text box");
+    ClickAt(Window, 50, 55);
+    CheckFocusLog(Document, L"-a+b.", "click in another text box");
+    ClickAt(Window, 50, 95);
+    CheckFocusLog(Document, L"-b+c.", "click on a check box");
+    SetFocus(g_Host.Window);
+    CheckFocusLog(Document, L"-c.", "focus outside of the document");
+
     IOleDocumentView_Show(View, FALSE);
     ShowWindow(g_Host.Window, SW_HIDE);
 
