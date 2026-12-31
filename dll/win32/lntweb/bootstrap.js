@@ -2228,6 +2228,14 @@
             xhrPending.delete(id);
             done(result);
         };
+        inBackground = (start, done) => {
+            const id = ++xhrSends;
+            xhrPending.set(id, done);
+            if (start(id) === true)
+                return true;
+            xhrPending.delete(id);
+            return false;
+        };
         const xhrMode = () => +(g.document && g.document.documentMode) || 11;
         const xhrStateError = () => { const e = new Error("InvalidStateError"); e.name = "InvalidStateError"; return e; };
         const XHR_TYPES = ["", "text", "document", "arraybuffer", "blob", "ms-stream"];
@@ -2598,6 +2606,32 @@
                     define(name, typeof known === "function" ? known : { [name]: class extends g.HTMLElement {
                         static [Symbol.hasInstance](o) { return !!o && o.nodeType === 1 && o.localName === tag; } } }[name]);
                 }
+            let owner = document.createElement("div");
+            while (owner && !Object.prototype.hasOwnProperty.call(owner, "setAttribute"))
+                owner = Object.getPrototypeOf(owner);
+            const setAttribute = owner.setAttribute;
+            Object.defineProperty(owner, "setAttribute", { configurable: true, writable: true, value: ({ setAttribute(name, value) {
+                setAttribute.call(this, name, value);
+                attributeLoads(this, name);
+            } }).setAttribute });
+            const picture = Object.getPrototypeOf(document.createElement("img"));
+            const pictureSize = (el, axis) => (el.isConnected && layoutOf(el)[axis ? "height" : "width"]) || imageLength(el, axis);
+            const settled = el => { const state = imageStates.get(el); return state ? state.complete : !rawAttribute(el, "src"); };
+            for (const [name, get] of [["complete", settled], ["naturalWidth", el => ((imageStates.get(el) || {}).size || [0])[0]],
+                                       ["naturalHeight", el => ((imageStates.get(el) || {}).size || [0, 0])[1]],
+                                       ["currentSrc", el => settled(el) && rawAttribute(el, "src") ? el.src : ""],
+                                       ["width", el => pictureSize(el, 0)], ["height", el => pictureSize(el, 1)]])
+                Object.defineProperty(picture, name, { configurable: true, enumerable: true, get() { return get(this); },
+                    set: /^(width|height)$/.test(name) ? function (v) { rawSetAttribute(this, name, String(v)); } : undefined });
+            Object.defineProperty(picture, "decode", { configurable: true, enumerable: true, writable: true, value: function decode() {
+                return new Promise((ok, fail) => {
+                    const refuse = () => fail(new PageException("The source image cannot be decoded.", "EncodingError"));
+                    if (settled(this))
+                        return this.naturalWidth ? ok() : refuse();
+                    addListener(this, "load", () => ok(), false, true);
+                    addListener(this, "error", refuse, false, true);
+                });
+            } });
             const VIEW = ["detail", "view"], KEYS = [...VIEW, ...Object.keys(MODIFIERS)];
             for (const [name, fields] of [["UIEvent", VIEW], ["KeyboardEvent", [...KEYS, "key", "code", "location", "repeat", "isComposing"]],
                                           ["MouseEvent", [...KEYS, "button", "buttons", "clientX", "clientY", "screenX", "screenY", "relatedTarget"]]]) {
@@ -8344,16 +8378,20 @@
         addTimer(() => {
             if (el.getAttribute("href") !== href)
                 return;
-            const ok = resourceLoads(url);
-            if (ok) {
-                N.stylesheet(href, "");
-                unloadedSheets.delete(el);
-                linkedTexts.delete(url);
-            }
-            const event = ieEvent(ok ? "load" : "error", {});
-            if (!el.isConnected)
-                sources.set(event, null);
-            dispatchIE(el, event);
+            const finish = ok => {
+                if (ok) {
+                    N.stylesheet(href, "");
+                    unloadedSheets.delete(el);
+                    linkedTexts.delete(url);
+                }
+                const event = ieEvent(ok ? "load" : "error", {});
+                if (!el.isConnected)
+                    sources.set(event, null);
+                dispatchIE(el, event);
+            };
+            if (!browserPage || !/^https?:/i.test(url) ||
+                !inBackground(id => N.request("GET", url, "", null, id), result => finish(!!result && result.status >= 200 && result.status < 300)))
+                finish(resourceLoads(url));
         }, 0, [], false);
     };
     const imageCache = new Set();
@@ -8366,19 +8404,36 @@
         keyboardevent: "IDOMEvent,IDOMUIEvent,IDOMKeyboardEvent", customevent: "IDOMEvent,IDOMCustomEvent",
     };
     const eventViews = new WeakMap();
-    let imagesPending = 0;
+    let imagesPending = 0, imagesActive = 0, imagesStarted = false, inBackground = null;
+    const imageQueue = [];
+    const nextImages = () => {
+        while (imagesActive < 6 && imageQueue.length) {
+            const [url, done] = imageQueue.shift();
+            imagesActive++;
+            const finish = result => {
+                imagesActive--;
+                nextImages();
+                done(result);
+            };
+            if (!inBackground(id => N.loadImage(url, id), finish))
+                addTimer(finish, 0, [null], false);
+        }
+    };
     const loadImage = (el, done) => {
         const src = el.getAttribute("src");
         const url = src ? absoluteUrl(src) : "";
         const state = { complete: false };
         imageStates.set(el, state);
-        const finish = ok => {
-            if (imageStates.get(el) !== state)
+        const finish = (ok, size) => {
+            if (imageStates.get(el) !== state) {
+                if (size !== undefined && done)
+                    done();
                 return;
+            }
             state.complete = true;
             if (ok) {
                 imageCache.add(url);
-                state.size = N.imageSize(url);
+                state.size = size || N.imageSize(url);
             }
             try {
                 const event = ieEvent(ok ? "load" : "error", {});
@@ -8398,7 +8453,11 @@
                     done();
                 return;
             }
-            finish(resourceLoads(url));
+            if (browserPage && /^(https?|data):/i.test(url)) {
+                imageQueue.push([url, result => finish(!!result, result ? [result.width, result.height] : null)]);
+                nextImages();
+            } else
+                finish(resourceLoads(url));
         }, 0, [], false);
     };
     const imageElement = el => el.localName === "img" ||
@@ -9115,6 +9174,7 @@
             imagesPending++;
             loadImage(img, () => { imagesPending--; g.__lntFramesLoaded(); });
         }
+        imagesStarted = true;
         framesLoaded = done;
         g.__lntFramesLoaded();
     };
@@ -13644,12 +13704,21 @@
 
     let nextId = 1;
     const renderWatches = new WeakMap();
+    const noteRecords = (watch, records) => {
+        watch.version += records.length;
+        for (const record of records) {
+            if (record.type === "childList")
+                watch.fields = watch.sheets = null;
+            else if (/^(link|style)$/.test(record.target.localName))
+                watch.sheets = null;
+        }
+    };
     const renderWatch = doc => {
         let watch = renderWatches.get(doc);
         if (!watch) {
-            watch = { observer: null, version: 0, seen: {} };
+            watch = { observer: null, version: 0, seen: {}, fields: null, sheets: null };
             try {
-                watch.observer = new renderObserverClass(records => { watch.version += records.length; });
+                watch.observer = new renderObserverClass(records => noteRecords(watch, records));
                 watch.observer.observe(doc, { attributes: true, childList: true, subtree: true, characterData: true });
             } catch (e) {
                 watch.observer = null;
@@ -13658,12 +13727,16 @@
         }
         return watch;
     };
-    const renderState = doc => {
+    const renderState = (doc, watch) => {
         const parts = [];
-        for (const el of doc.querySelectorAll("input,select,textarea"))
+        if (!watch.fields)
+            watch.fields = [...doc.querySelectorAll("input,select,textarea")];
+        for (const el of watch.fields)
             parts.push(el.localName === "select" ? String(el.selectedIndex) : (el.checked ? "1" : "0") + String(el.value));
         try {
-            for (const sheet of doc.styleSheets || [])
+            if (!watch.sheets)
+                watch.sheets = [...(doc.styleSheets || [])];
+            for (const sheet of watch.sheets)
                 parts.push(String((sheet.cssRules || sheet.rules || []).length));
         } catch (e) {
             parts.push("?");
@@ -13681,7 +13754,7 @@
         try { fragment = pageUrl.hash.length > 1 ? decodeURIComponent(pageUrl.hash.slice(1)) : ""; } catch (e) {}
         const watch = renderWatch(document);
         if (watch.observer)
-            watch.version += watch.observer.takeRecords().length;
+            noteRecords(watch, watch.observer.takeRecords());
         const target = fragment && (document.getElementById(fragment) ||
                                     [...document.querySelectorAll("a[name]")].find(a => a.getAttribute("name") === fragment));
         if (target)
@@ -13704,6 +13777,8 @@
         rendered = new Map();
         for (const el of elements) {
             if (!lntIds.has(el)) lntIds.set(el, String(nextId++));
+            if (browserPage && imagesStarted && !imageStates.has(el) && imageElement(el) && rawAttribute(el, "src"))
+                loadImage(el);
             rendered.set(lntIds.get(el), el);
             rawSet(el, "data-lntid", lntIds.get(el));
             if (el.localName === "input") {
@@ -13741,10 +13816,10 @@
         const watch = renderWatch(document);
         if (!watch.observer)
             return true;
-        watch.version += watch.observer.takeRecords().length;
+        noteRecords(watch, watch.observer.takeRecords());
         let fragment = "";
         try { fragment = pageUrl.hash; } catch (e) {}
-        const state = fragment + "" + renderState(document);
+        const state = fragment + "" + renderState(document, watch);
         const last = watch.seen[name];
         watch.seen[name] = { version: watch.version, state };
         return !last || last.version !== watch.version || last.state !== state;

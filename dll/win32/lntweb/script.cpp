@@ -7,6 +7,7 @@
 
 #include "lntwebp.h"
 #include "messagegate.h"
+#include "renderpace.h"
 #include "resource.h"
 #include "scriptscope.h"
 #include "scriptlimit.h"
@@ -22,7 +23,6 @@
 #include <cassert>
 #include <cwchar>
 
-#define LNTWEB_RENDER_INTERVAL 100
 #define LNTWEB_SCRIPT_STACK (8 * 1024 * 1024)
 #define LNTWEB_SCRIPT_MEMORY (512 * 1024 * 1024)
 #define LNTWEB_SCRIPT_TIME_LIMIT 10000
@@ -46,6 +46,8 @@ struct RequestJob
     SIZE_T Length = 0;
     std::shared_ptr<RequestQueue> Queue;
     bool ScriptText = false;
+    std::shared_ptr<Resources> Cache;
+    int Width = 0, Height = 0;
     HANDLE Started = nullptr;
     std::string Text;
 
@@ -121,16 +123,18 @@ public:
     bool TickClock = false;
     bool InTask = false;
     LONG SyncSends = 0;
-    ULONGLONG LastRender = 0;
+    RenderPace Pace;
 
     ULONGLONG Clock() const { return TickClock ? Ticks : GetTickCount64(); }
     bool Dirty = false;
     std::string LastHtml;
     std::string MeasuredHtml;
+    bool NewPictures = false;
     std::shared_ptr<LayoutSnapshot> Snapshot;
     DocumentInfo Info;
 
     void Measure();
+    void StartPictures();
 
 private:
     bool Install();
@@ -611,6 +615,89 @@ RequestThread(LPVOID Parameter)
     return 0;
 }
 
+static void
+LoadPicture(LPVOID Parameter)
+{
+    RequestJob *Job = (RequestJob *)Parameter;
+    std::shared_ptr<RequestQueue> Queue = std::move(Job->Queue);
+    HRESULT Com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    Image Found = Job->Cache->LoadImageData(Job->Url);
+
+    Job->Width = Found.Width;
+    Job->Height = Found.Height;
+    Job->Done = Found.Width > 0 && Found.Height > 0;
+    if (Found.Surface)
+        plutovg_surface_destroy(Found.Surface);
+    if (SUCCEEDED(Com))
+        CoUninitialize();
+    AcquireSRWLockExclusive(&Queue->Lock);
+    Gate.Posted(Queue.get());
+    Queue->Finished.push_back(Job);
+    ReleaseSRWLockExclusive(&Queue->Lock);
+    SetEvent(Queue->Wake);
+}
+
+static DWORD WINAPI
+ImageThread(LPVOID Parameter)
+{
+    LoadPicture(Parameter);
+    FreeLibraryAndExitThread(Module, 0);
+}
+
+static bool
+OpenRequestQueue(Script *Self)
+{
+    return Self->Requests->Wake || DuplicateHandle(GetCurrentProcess(), Self->Wake, GetCurrentProcess(), &Self->Requests->Wake,
+                                                   0, FALSE, DUPLICATE_SAME_ACCESS);
+}
+
+static bool
+StartImage(Script *Self, const std::string &Url, int32_t Id)
+{
+    std::unique_ptr<RequestJob> Job(new RequestJob);
+    HMODULE Pinned;
+    HANDLE Thread;
+
+    if (!OpenRequestQueue(Self) ||
+        !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCWSTR)(void *)ImageThread, &Pinned))
+        return false;
+    Job->Url = Url;
+    Job->Id = Id;
+    Job->Cache = Self->Cache;
+    Job->Queue = Self->Requests;
+    Thread = CreateThread(nullptr, 0, ImageThread, Job.get(), 0, nullptr);
+    if (!Thread)
+    {
+        FreeLibrary(Pinned);
+        return false;
+    }
+    (void)Job.release();
+    CloseHandle(Thread);
+    return true;
+}
+
+void
+Script::StartPictures()
+{
+    std::string Next;
+
+    while (Cache->NextPicture(Next))
+    {
+        if (!StartImage(this, Next, 0) && Cache->FinishPicture())
+            Dirty = NewPictures = true;
+    }
+}
+
+static JSValue
+NativeLoadImage(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    int32_t Id;
+
+    if (Count < 2 || JS_ToInt32(Context, &Id, Arguments[1]) || Id <= 0)
+        return JS_FALSE;
+    return JS_NewBool(Context, StartImage(Owner(Context), ToString(Context, Arguments[0]), Id));
+}
+
 static JSValue
 NativeRequest(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
 {
@@ -637,9 +724,7 @@ NativeRequest(JSContext *Context, JSValueConst, int Count, JSValueConst *Argumen
 
         if (!Self->Host.Request)
             return JS_NULL;
-        if (!Self->Requests->Wake &&
-            !DuplicateHandle(GetCurrentProcess(), Self->Wake, GetCurrentProcess(), &Self->Requests->Wake, 0, FALSE,
-                             DUPLICATE_SAME_ACCESS))
+        if (!OpenRequestQueue(Self))
             return JS_NULL;
         Job = new (std::nothrow) RequestJob;
         if (!Job)
@@ -1791,6 +1876,7 @@ Script::Install()
         { "scroll", NativeScroll, 2 },
         { "measure", NativeMeasure, 0 },
         { "imageSize", NativeImageSize, 1 },
+        { "loadImage", NativeLoadImage, 2 },
         { "box", NativeBox, 1 },
         { "boxes", NativeBoxes, 0 },
         { "clipboard", NativeClipboard, 2 },
@@ -2136,12 +2222,23 @@ Script::FinishRequests()
     ReleaseSRWLockExclusive(&Requests->Lock);
     for (RequestJob *Job : Finished)
     {
-        if (!Stopping)
+        if (!Job->Id)
         {
+            if (Cache->FinishPicture())
+                Dirty = NewPictures = true;
+        }
+        else if (!Stopping)
+        {
+            Task.Start(Clock());
             JSValue Arguments[2] = { JS_NewInt32(Context, Job->Id),
                                      Job->Done ? RequestResult(this, Context, Job->Status, Job->ResponseHeaders,
                                                                Job->Data, Job->Length)
                                                : JS_NULL };
+            if (Job->Done && Job->Cache)
+            {
+                JS_SetPropertyStr(Context, Arguments[1], "width", JS_NewInt32(Context, Job->Width));
+                JS_SetPropertyStr(Context, Arguments[1], "height", JS_NewInt32(Context, Job->Height));
+            }
             if (Job->Done && Job->ScriptText)
                 JS_SetPropertyStr(Context, Arguments[1], "body", JS_NewStringLen(Context, Job->Text.data(), Job->Text.size()));
             JS_FreeValue(Context, CallGlobal("__lntRequestDone", 2, Arguments));
@@ -2189,23 +2286,24 @@ Script::Render(bool First)
     bool Needed = JS_IsUndefined(Changed) || JS_ToBool(Context, Changed) != 0;
 
     JS_FreeValue(Context, Changed);
-    if (!First && !Needed)
+    bool Again = NewPictures;
+
+    NewPictures = false;
+    if (!First && !Needed && !Again)
     {
         Dirty = false;
-        LastRender = GetTickCount64();
         return;
     }
     std::string Text = Serialize(Stamp);
 
     Dirty = false;
-    LastRender = GetTickCount64();
     if (Text.empty())
     {
         if (First)
             Post(Html, false, false, Stamp);
         return;
     }
-    if (!First && Text == LastHtml)
+    if (!First && !Again && Text == LastHtml)
         return;
     LastHtml = Text;
     Post(Text, true, !First, Stamp);
@@ -2215,6 +2313,13 @@ void
 Script::Run()
 {
     bool Loaded = false;
+    auto Draw = [this](bool First)
+    {
+        ULONGLONG Start = GetTickCount64();
+
+        Render(First);
+        Pace.Finish(Start, GetTickCount64());
+    };
 
     Runtime = JS_NewRuntime();
     if (Runtime)
@@ -2278,13 +2383,15 @@ Script::Run()
     }
     else
     {
+        if (Info.Browser)
+            Cache->LoadInBackground(Wake);
         JS_FreeValue(Context, CallGlobal("__lntRunScripts", 0, nullptr, false));
         DrainJobs();
         JS_FreeValue(Context, CallGlobal("__lntReady", 0, nullptr));
         DrainJobs();
         Task.Stop();
         if (!Stopping)
-            Render(true);
+            Draw(true);
     }
 
     while (Loaded && !Stopping)
@@ -2294,13 +2401,14 @@ Script::Run()
         std::deque<ScriptTask> Pending;
         bool Held = Gate.Holds(this, Wake), Turn = Gate.Turn(this, Wake);
 
+        StartPictures();
         for (const auto &Timer : Timers)
         {
             if (Timer.second ? !Held : Turn)
                 Due = std::min(Due, Timer.second);
         }
         if (Dirty)
-            Due = std::min(Due, LastRender + LNTWEB_RENDER_INTERVAL);
+            Due = std::min(Due, Pace.Due());
         if (Due != ~0ULL)
             Wait = Due <= Now ? 0 : (DWORD)std::min<ULONGLONG>(Due - Now, 0x7FFFFFFF);
         WaitForSingleObject(Wake, Wait);
@@ -2336,8 +2444,8 @@ Script::Run()
         CloseSyncSends();
         Task.Stop();
         InTask = false;
-        if (!Stopping && Dirty && GetTickCount64() >= LastRender + LNTWEB_RENDER_INTERVAL)
-            Render(false);
+        if (!Stopping && Dirty && GetTickCount64() >= Pace.Due())
+            Draw(false);
     }
 
     Gate.Remove(this);

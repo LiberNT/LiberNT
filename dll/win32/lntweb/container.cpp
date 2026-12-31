@@ -153,6 +153,8 @@ Resources::~Resources()
     }
     for (HANDLE Font : m_FontHandles)
         RemoveFontMemResourceEx(Font);
+    if (m_Wake)
+        CloseHandle(m_Wake);
 }
 
 static uint16_t
@@ -1127,12 +1129,81 @@ Resources::LoadImageData(const std::string &Url)
     std::string Data;
     Image Result;
 
-    if (FindImage(Url, Result))
+    AcquireSRWLockExclusive(&m_Lock);
+    while (m_Loading.count(Url))
+        SleepConditionVariableSRW(&m_Loaded, &m_Lock, INFINITE, 0);
+    bool Known = m_Images.count(Url) != 0;
+    if (!Known)
+        m_Loading.insert(Url);
+    ReleaseSRWLockExclusive(&m_Lock);
+    if (Known)
+    {
+        FindImage(Url, Result);
         return Result;
-    if ((IsDataUrl(Url) ? DecodeDataUrl(Url, Data) : Fetch(Url, Data)) && !Data.empty())
-        Result = LooksLikeSvg(Data, Url) ? DecodeSvg(Data) : DecodeRaster(Data);
-    AddImage(Url, Result);
+    }
+    try
+    {
+        if ((IsDataUrl(Url) ? DecodeDataUrl(Url, Data) : Fetch(Url, Data)) && !Data.empty())
+            Result = LooksLikeSvg(Data, Url) ? DecodeSvg(Data) : DecodeRaster(Data);
+        AddImage(Url, Result);
+    }
+    catch (const std::bad_alloc &)
+    {
+    }
+    AcquireSRWLockExclusive(&m_Lock);
+    m_Loading.erase(Url);
+    ReleaseSRWLockExclusive(&m_Lock);
+    WakeAllConditionVariable(&m_Loaded);
     return Result;
+}
+
+bool
+Resources::LoadInBackground(HANDLE Wake)
+{
+    HANDLE Copy = nullptr;
+
+    if (!DuplicateHandle(GetCurrentProcess(), Wake, GetCurrentProcess(), &Copy, 0, FALSE, DUPLICATE_SAME_ACCESS))
+        return false;
+    AcquireSRWLockExclusive(&m_Lock);
+    std::swap(m_Wake, Copy);
+    ReleaseSRWLockExclusive(&m_Lock);
+    if (Copy)
+        CloseHandle(Copy);
+    return true;
+}
+
+bool
+Resources::FindOrWant(const std::string &Url, Image &Found)
+{
+    if (FindImage(Url, Found))
+        return true;
+    AcquireSRWLockExclusive(&m_Lock);
+    bool Background = m_Wake && !IsDataUrl(Url);
+    if (Background && m_Pictures.Want(Url))
+        SetEvent(m_Wake);
+    ReleaseSRWLockExclusive(&m_Lock);
+    if (Background)
+        return false;
+    Found = LoadImageData(Url);
+    return true;
+}
+
+bool
+Resources::NextPicture(std::string &Url)
+{
+    AcquireSRWLockExclusive(&m_Lock);
+    bool Found = m_Pictures.Next(GetTickCount64(), Url);
+    ReleaseSRWLockExclusive(&m_Lock);
+    return Found;
+}
+
+bool
+Resources::FinishPicture()
+{
+    AcquireSRWLockExclusive(&m_Lock);
+    bool Draw = m_Pictures.Finish(GetTickCount64());
+    ReleaseSRWLockExclusive(&m_Lock);
+    return Draw;
 }
 
 litehtml::uint_ptr
@@ -1142,7 +1213,12 @@ Container::load_image(const std::string &Source, const std::string &BaseUrl, boo
     auto Entry = m_Images.find(Url);
 
     if (Entry == m_Images.end())
-        Entry = m_Images.emplace(Url, m_Cache->LoadImageData(Url)).first;
+    {
+        Image Found;
+
+        m_Cache->FindOrWant(Url, Found);
+        Entry = m_Images.emplace(Url, Found).first;
+    }
     return (litehtml::uint_ptr)&Entry->second;
 }
 

@@ -343,6 +343,19 @@ NativeTypeofUnknown(JSContext *Context, JSValueConst This, int Count, JSValueCon
 
 static char BoxId[2][16];
 
+static int ImageIds[16];
+static int Images;
+
+static JSValue
+NativeLoadImage(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
+{
+    (void)This;
+    if (Count < 2 || Images == sizeof(ImageIds) / sizeof(ImageIds[0]))
+        return JS_FALSE;
+    JS_ToInt32(Context, &ImageIds[Images++], Arguments[1]);
+    return JS_TRUE;
+}
+
 static JSValue
 NativeMeasure(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
 {
@@ -519,6 +532,7 @@ Open(JSRuntime **Runtime, const char *Library, size_t LibraryLength, const char 
     JSValue Global, Native;
 
     memset(Timers, 0, sizeof(Timers));
+    Images = 0;
     Navigations = Requests = Reports = PendingRequest = Saves = Menus = 0;
     NavigateUrl[0] = NavigateMethod[0] = NavigateBody[0] = NavigateType[0] = RequestLine[0] = 0;
     *Runtime = JS_NewRuntime();
@@ -541,6 +555,7 @@ Open(JSRuntime **Runtime, const char *Library, size_t LibraryLength, const char 
     for (size_t i = 0; i < sizeof(Unused) / sizeof(Unused[0]); i++)
         JS_SetPropertyStr(Context, Native, Unused[i], JS_NewCFunction(Context, NativeNothing, Unused[i], 0));
     JS_SetPropertyStr(Context, Native, "scroll", JS_NewCFunction(Context, NativeScroll, "scroll", 2));
+    JS_SetPropertyStr(Context, Native, "loadImage", JS_NewCFunction(Context, NativeLoadImage, "loadImage", 2));
     JS_SetPropertyStr(Context, Native, "measure", JS_NewCFunction(Context, NativeMeasure, "measure", 0));
     JS_SetPropertyStr(Context, Native, "box", JS_NewCFunction(Context, NativeBox, "box", 1));
     JS_SetPropertyStr(Context, Native, "hostMethod", JS_NewCFunction(Context, NativeHostMethod, "hostMethod", 1));
@@ -1156,6 +1171,15 @@ TestStyleChange(const char *Library, size_t LibraryLength, const char *Bootstrap
         CHECK(strcmp(Value, Wanted) == 0, "the style width is %s instead of %s", Value, Wanted);
         free(Value);
     }
+    Run(Context, "var scans = 0, all = document.querySelectorAll; document.querySelectorAll = function (s) { scans++; return all.call(this, s); };"
+                 "for (var i = 0; i < 5; i++) { document.getElementById('bar').style.width = i + 'em'; __lntRenderCheck(); }");
+    Value = Query(Context, "String(scans <= 2) + __lntRenderCheck()");
+    CHECK(strcmp(Value, "truefalse") == 0, "the fields and style sheets of an unchanged tree are looked up again: %s", Value);
+    free(Value);
+    Run(Context, "var field = document.createElement('input'); document.body.appendChild(field); __lntRenderCheck(); field.value = 'typed'");
+    Value = Query(Context, "String(__lntRenderCheck()) + __lntRenderCheck()");
+    CHECK(strcmp(Value, "truefalse") == 0, "the text of a new field is not drawn once: %s", Value);
+    free(Value);
     CHECK(Reports == 0, "%d script errors while the style changed", Reports);
     Close(Runtime, Context);
 }
@@ -1247,6 +1271,77 @@ TestInlineHandlers(const char *Library, size_t LibraryLength, const char *Bootst
           "the handlers of added elements: %s", Value);
     free(Value);
     CHECK(Reports == 0, "%d script errors with handlers of added elements", Reports);
+    Close(Runtime, Context);
+}
+
+static void
+TestImages(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char Page[] =
+        "<html><body><script>window.seen = ''; window.onload = function () { seen += 'window' };"
+        "for (var i = 0; i < 8; i++) document.write('<img id=i' + i + ' src=\"' + i + '.png\" onload=\"seen += ' + i +"
+        " '\" onerror=\"seen += \\'e\\'\">')</script></body></html>";
+    static const char Steps[] =
+        "var log = [], show = function (i) { return [i.complete, i.naturalWidth, i.naturalHeight, i.width, i.height].join('/'); };"
+        "var a = new Image(), b = new Image(); log.push(show(a));"
+        "a.onload = function () { log.push('load:' + show(a)); a.decode().then(function () { log.push('decoded'); b.src = 'bad.png'; }); };"
+        "b.onerror = function () { log.push('error:' + show(b)); b.decode().catch(function (e) { log.push(e.name); }); };"
+        "a.src = 'good.png'; log.push(show(a));";
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char Code[128], *Value;
+
+    LoadPage(Runtime, Context, Page, "https://portal.example/", true);
+    CHECK(Requests == 0, "the page waited for %d pictures", Requests);
+    CHECK(Images == 6, "%d pictures load at a time", Images);
+    Value = Query(Context, "seen + ' ' + document.getElementById('i0').complete");
+    CHECK(strcmp(Value, " false") == 0, "before the pictures arrive: %s", Value);
+    free(Value);
+    for (int i = 0; i < Images; i++)
+    {
+        snprintf(Code, sizeof(Code), i == 3 ? "__lntRequestDone(%d, null)" : "__lntRequestDone(%d, { width: 40, height: 30 })", ImageIds[i]);
+        Run(Context, Code);
+        Drain(Runtime);
+        FireTimers(Runtime, Context);
+    }
+    CHECK(Images == 8, "%d pictures were loaded", Images);
+    Value = Query(Context, "seen + ' ' + document.getElementById('i0').complete + ' ' + document.getElementById('i7').naturalWidth");
+    CHECK(strcmp(Value, "012e4567window true 40") == 0, "after the pictures arrived: %s", Value);
+    free(Value);
+    Run(Context, Steps);
+    Drain(Runtime);
+    FireTimers(Runtime, Context);
+    for (int i = 8; i < Images; i++)
+    {
+        snprintf(Code, sizeof(Code), i == 9 ? "__lntRequestDone(%d, null)" : "__lntRequestDone(%d, { width: 40, height: 30 })", ImageIds[i]);
+        Run(Context, Code);
+        Drain(Runtime);
+        FireTimers(Runtime, Context);
+    }
+    Value = Query(Context, "log.join(' ')");
+    /* What Edge 159 on Windows 11 answers with the same pictures */
+    CHECK(strcmp(Value, "true/0/0/0/0 false/0/0/0/0 load:true/40/30/40/30 decoded error:true/0/0/0/0 EncodingError") == 0,
+          "the members of a picture: %s", Value);
+    free(Value);
+    Images = 0;
+    Run(Context, "document.body.innerHTML = '<img id=late src=late.png>'; late = document.getElementById('late');"
+                 "late.onload = function () { late.alt = 'here'; }; __lntSerialize(); __lntSerialize()");
+    FireTimers(Runtime, Context);
+    CHECK(Images == 1, "a picture from markup was loaded %d times", Images);
+    snprintf(Code, sizeof(Code), "__lntRequestDone(%d, { width: 40, height: 30 })", ImageIds[0]);
+    Run(Context, Code);
+    Value = Query(Context, "late.alt + ' ' + late.complete");
+    CHECK(strcmp(Value, "here true") == 0, "a picture from markup: %s", Value);
+    free(Value);
+    Run(Context, "var sheet = document.createElement('link'); sheet.rel = 'stylesheet'; sheet.href = '/slow';"
+                 "sheet.onload = function () { late.alt = 'styled'; }; document.head.appendChild(sheet)");
+    FireTimers(Runtime, Context);
+    CHECK(strcmp(RequestLine, "GET https://portal.example/slow||") == 0, "the style sheet of a script: %s", RequestLine);
+    Run(Context, "for (var i = 1; i < 99; i++) __lntRequestDone(i, { status: 200, headers: '', body: '' })");
+    Value = Query(Context, "late.alt");
+    CHECK(strcmp(Value, "styled") == 0, "the load event of a style sheet: %s", Value);
+    free(Value);
+    CHECK(Reports == 0, "%d script errors while pictures load", Reports);
     Close(Runtime, Context);
 }
 
@@ -1447,6 +1542,7 @@ main(int argc, char **argv)
     TestEmptyPage(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestRects(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestInlineHandlers(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestImages(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestScriptError(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestStyleChange(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestReplacedFunctions(Library, LibraryLength, Bootstrap, BootstrapLength);

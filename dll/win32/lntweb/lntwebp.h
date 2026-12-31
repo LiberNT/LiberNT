@@ -16,10 +16,12 @@
 #include <litehtml.h>
 #include <plutovg.h>
 #include "effects.h"
+#include "picturequeue.h"
 #include <deque>
 #include <limits>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -45,6 +47,10 @@ public:
     bool FindImage(const std::string &Url, Image &Found);
     void AddImage(const std::string &Url, const Image &Decoded);
     Image LoadImageData(const std::string &Url);
+    bool LoadInBackground(HANDLE Wake);
+    bool FindOrWant(const std::string &Url, Image &Found);
+    bool NextPicture(std::string &Url);
+    bool FinishPicture();
     bool LoadFont(const std::string &Url, std::wstring &Face);
 
 private:
@@ -54,6 +60,10 @@ private:
     std::map<std::string, std::string> m_Data;
     std::map<std::string, bool> m_Failed;
     std::map<std::string, Image> m_Images;
+    std::set<std::string> m_Loading;
+    CONDITION_VARIABLE m_Loaded = CONDITION_VARIABLE_INIT;
+    PictureQueue m_Pictures;
+    HANDLE m_Wake = nullptr;
     std::map<std::string, std::wstring> m_Fonts;
     std::vector<HANDLE> m_FontHandles;
 };
