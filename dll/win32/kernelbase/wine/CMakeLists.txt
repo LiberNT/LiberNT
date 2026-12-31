@@ -44,7 +44,6 @@ list(APPEND SOURCE_STATIC
     debug.c
     locale.c
     main.c
-    nls_display.c
     path.c
     registry.c
     security.c

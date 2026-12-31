@@ -12,9 +12,6 @@
 
 #include "winnls/locale_rc.rc"
 
-/* FIXME */
-#define NLSRC_OFFSET 5000
-
 #ifdef LANGUAGE_AR_SA
     #include "winnls/lang/ar-SA.rc"
 #endif

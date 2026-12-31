@@ -57,6 +57,7 @@
 
 /dll/directx/wine/                        @ahmedarif193 @lpi @EarzuChan @osbre @eitan3
 /dll/directx/d2d1/                        @ahmedarif193 @lpi @EarzuChan
+/dll/win32/kernelbase/nls/                @ahmedarif193 @lpi @EarzuChan
 /drivers/directx/softgpu/                 @ahmedarif193 @EarzuChan
 /drivers/directx/dxgkrnl/                 @ahmedarif193 @EarzuChan @eitan3 @mikuta0407 @osbre
 /base/system/dwm/                         @ahmedarif193 @EarzuChan @eitan3
