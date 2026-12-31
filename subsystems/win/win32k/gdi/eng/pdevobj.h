@@ -229,6 +229,10 @@ NTSTATUS
 NTAPI
 InitUMPDImpl(VOID);
 
+VOID
+NTAPI
+FreeUMPDImpl(VOID);
+
 struct _LDEVOBJ *
 NTAPI
 UMPD_pldevLoad(VOID);

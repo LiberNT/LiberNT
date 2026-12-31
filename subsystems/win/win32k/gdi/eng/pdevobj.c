@@ -83,6 +83,7 @@ FreePDEVImpl(VOID)
 {
     ASSERT(gppdevList == NULL);
     ASSERT(gppdevDetached == NULL);
+    FreeUMPDImpl();
     if (ghsemPDEV)
     {
         EngDeleteSemaphore(ghsemPDEV);
