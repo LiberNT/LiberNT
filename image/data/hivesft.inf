@@ -207,6 +207,7 @@ HKLM,"SOFTWARE\Microsoft\MSDTC",,0x00000012
 ; NetSH
 HKLM,"SOFTWARE\Microsoft\NetSh",,0x00000012
 HKLM,"SOFTWARE\Microsoft\NetSh","2",0x00000002,"ifmon.dll"
+HKLM,"SOFTWARE\Microsoft\NetSh","4",0x00000002,"authfwcfg.dll"
 
 ; RPC
 HKLM,"SOFTWARE\Microsoft\Rpc",,0x00000012

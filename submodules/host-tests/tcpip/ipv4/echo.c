@@ -14,6 +14,7 @@ static IP_PROTOCOL_HANDLER Handler;
 static UINT Replies;
 static PNEIGHBOR_CACHE_ENTRY Expected;
 static ULONG Sender;
+static BOOLEAN Refused;
 static const UCHAR Payload[] = {0x61, 0x62, 0x63, 0x64, 0x65};
 
 NDIS_STATUS AllocatePacketWithBuffer(PNDIS_PACKET *Packet, PCHAR Data, UINT Size)
@@ -35,6 +36,15 @@ VOID GetDataPtr(PNDIS_PACKET Packet, UINT Offset, PCHAR *Data, PUINT Size)
 }
 
 VOID FreeNdisPacket(PNDIS_PACKET Packet) { TestFree(Packet); }
+
+BOOLEAN WfpShimAuthorizeConnection(const WFP_SHIM_FLOW *Flow)
+{
+    HOST_CHECK(Flow->Protocol == IPPROTO_ICMP);
+    HOST_CHECK(Flow->RemoteAddress == DN2H(Sender));
+    HOST_CHECK(Flow->LocalPort == ICMP_TYPE_ECHO_REQUEST);
+    HOST_CHECK(Flow->InterfaceIndex == Link.Index);
+    return !Refused;
+}
 
 static VOID Release(PVOID Object)
 {
@@ -177,6 +187,9 @@ int main(void)
     Feed(0xc0000202, NULL, TRUE, FALSE);
     Feed(0xc0000202, NULL, FALSE, TRUE);
     Feed(0xc0000204, NULL, FALSE, FALSE);
+    Refused = TRUE;
+    Feed(0xc0000202, NULL, FALSE, FALSE);
+    Refused = FALSE;
     HOST_CHECK(NT_SUCCESS(ICMPShutdown()));
     RouterShutdown();
     HOST_CHECK(!Allocations);

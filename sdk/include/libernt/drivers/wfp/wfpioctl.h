@@ -37,6 +37,39 @@
 #define IOCTL_WFP_FILTER_ENUM_CREATE  WFP_IOCTL(20)
 #define IOCTL_WFP_FILTER_ENUM_PAGE    WFP_IOCTL(21)
 #define IOCTL_WFP_FILTER_ENUM_DESTROY WFP_IOCTL(22)
+#define IOCTL_WFP_NET_EVENT_READ      WFP_IOCTL(23)
+#define IOCTL_WFP_NET_EVENT_COLLECT   WFP_IOCTL(24)
+
+#define WFP_NET_EVENT_COUNT        128
+#define WFP_NET_ALLOWED_COUNT      1024
+
+#define WFP_NET_EVENT_DROPPED      0
+#define WFP_NET_EVENT_ALLOWED      1
+
+typedef struct _WFP_IOCTL_NET_EVENT
+{
+    LARGE_INTEGER TimeStamp;
+    UINT64 FilterId;
+    UINT16 LayerId;
+    UINT16 LocalPort;
+    UINT16 RemotePort;
+    UINT8 Protocol;
+    UINT8 IpVersion;
+    UINT8 LocalAddress[16];
+    UINT8 RemoteAddress[16];
+    UINT32 AppIdSize;
+    UINT32 AppIdOffset;
+    UINT32 UserIdSize;
+    UINT32 ProcessId;
+    UINT8 UserId[SECURITY_MAX_SID_SIZE];
+} WFP_IOCTL_NET_EVENT, *PWFP_IOCTL_NET_EVENT;
+
+typedef struct _WFP_IOCTL_NET_EVENTS
+{
+    UINT32 Count;
+    UINT32 Reserved;
+    WFP_IOCTL_NET_EVENT Events[ANYSIZE_ARRAY];
+} WFP_IOCTL_NET_EVENTS, *PWFP_IOCTL_NET_EVENTS;
 
 typedef struct _WFP_IOCTL_FILTER_TEMPLATE
 {

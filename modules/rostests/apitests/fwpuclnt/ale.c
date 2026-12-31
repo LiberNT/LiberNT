@@ -752,6 +752,114 @@ TestDualStack(VOID)
     closesocket(Listener);
 }
 
+static
+VOID
+ConnectPair(
+    _In_ USHORT Port,
+    _Out_ SOCKET *Client,
+    _Out_ SOCKET *Server)
+{
+    SOCKET Listener = Listen(Port);
+    BOOL NoDelay = TRUE;
+
+    *Client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    ok(Connect(*Client, Port) == 0, "connect to %u failed: %d\n", Port, WSAGetLastError());
+    *Server = accept(Listener, NULL, NULL);
+    ok(*Server != INVALID_SOCKET, "accept failed: %d\n", WSAGetLastError());
+    setsockopt(*Client, IPPROTO_TCP, TCP_NODELAY, (char *)&NoDelay, sizeof(NoDelay));
+    setsockopt(*Server, IPPROTO_TCP, TCP_NODELAY, (char *)&NoDelay, sizeof(NoDelay));
+    closesocket(Listener);
+}
+
+static
+VOID
+ExpectData(
+    _In_ SOCKET Socket,
+    _In_ const char *Data)
+{
+    char Buffer[16] = { 0 };
+    int Length = (int)strlen(Data), Result;
+
+    Result = Ready(Socket, FALSE, 60000) ? recv(Socket, Buffer, sizeof(Buffer), 0) : -1;
+    ok(Result == Length && !memcmp(Buffer, Data, Length), "Expected %s, got %d bytes %.15s\n", Data, Result, Buffer);
+}
+
+/* A block added while a connection is open stops its packets, deleting it lets them through again */
+static
+VOID
+TestReauthorizeStream(
+    _In_ const GUID *Layer,
+    _In_ const GUID *PortField,
+    _In_ USHORT Port)
+{
+    SOCKET Client, Server, OtherClient, OtherServer;
+    UINT64 Id;
+
+    ConnectPair(Port, &Client, &Server);
+    ConnectPair(Port + 1, &OtherClient, &OtherServer);
+    send(Client, "one", 3, 0);
+    ExpectData(Server, "one");
+    send(Server, "two", 3, 0);
+    ExpectData(Client, "two");
+
+    Id = AddBlock(Layer, PortField, Port, NULL);
+    send(Client, "three", 5, 0);
+    send(Server, "four", 4, 0);
+
+    /* Loopback delivers in order, so what was sent before this has arrived if it was going to */
+    send(OtherClient, "mark", 4, 0);
+    ExpectData(OtherServer, "mark");
+    send(OtherServer, "back", 4, 0);
+    ExpectData(OtherClient, "back");
+    ok(!Ready(Server, FALSE, 0), "Data reached the server of blocked port %u\n", Port);
+    ok(!Ready(Client, FALSE, 0), "Data reached the client of blocked port %u\n", Port);
+
+    DeleteFilter(Id);
+    ExpectData(Server, "three");
+    ExpectData(Client, "four");
+
+    closesocket(Client);
+    closesocket(Server);
+    closesocket(OtherClient);
+    closesocket(OtherServer);
+}
+
+static
+VOID
+TestReauthorizeDatagram(
+    _In_ const GUID *Layer,
+    _In_ const GUID *PortField,
+    _In_ USHORT Port)
+{
+    struct sockaddr_in Remote = Loopback(Port), OtherRemote = Loopback(Port + 1);
+    SOCKET Receiver, Sender, OtherReceiver;
+    UINT64 Id;
+
+    Receiver = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    OtherReceiver = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    Sender = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    ok(Bind(Receiver, INADDR_LOOPBACK, Port) == 0, "bind failed: %d\n", WSAGetLastError());
+    ok(Bind(OtherReceiver, INADDR_LOOPBACK, Port + 1) == 0, "bind failed: %d\n", WSAGetLastError());
+    ok(Bind(Sender, INADDR_LOOPBACK, 0) == 0, "bind failed: %d\n", WSAGetLastError());
+
+    sendto(Sender, "one", 3, 0, (struct sockaddr *)&Remote, sizeof(Remote));
+    ExpectData(Receiver, "one");
+
+    Id = AddBlock(Layer, PortField, Port, NULL);
+    sendto(Sender, "two", 3, 0, (struct sockaddr *)&Remote, sizeof(Remote));
+    sendto(Sender, "mark", 4, 0, (struct sockaddr *)&OtherRemote, sizeof(OtherRemote));
+    ExpectData(OtherReceiver, "mark");
+    ok(!Ready(Receiver, FALSE, 0), "Datagram of an open flow reached blocked port %u\n", Port);
+
+    DeleteFilter(Id);
+    sendto(Sender, "three", 5, 0, (struct sockaddr *)&Remote, sizeof(Remote));
+    ExpectData(Receiver, "three");
+
+    closesocket(Sender);
+    closesocket(Receiver);
+    closesocket(OtherReceiver);
+}
+
 START_TEST(ale)
 {
     FWPM_SESSION0 Session;
@@ -785,6 +893,10 @@ START_TEST(ale)
     TestBindFields();
     TestImplicitBind();
     TestDualStack();
+    TestReauthorizeStream(&FWPM_LAYER_ALE_AUTH_CONNECT_V4, &FWPM_CONDITION_IP_REMOTE_PORT, 47301);
+    TestReauthorizeStream(&FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4, &FWPM_CONDITION_IP_LOCAL_PORT, 47311);
+    TestReauthorizeDatagram(&FWPM_LAYER_ALE_AUTH_CONNECT_V4, &FWPM_CONDITION_IP_REMOTE_PORT, 47321);
+    TestReauthorizeDatagram(&FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4, &FWPM_CONDITION_IP_LOCAL_PORT, 47331);
 
     FwpmEngineClose0(Engine);
     WSACleanup();

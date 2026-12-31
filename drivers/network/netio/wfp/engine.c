@@ -56,6 +56,8 @@ static const GUID WfpUniversalSubLayerKey =
 KSPIN_LOCK WfpLock;
 LIST_ENTRY WfpCallouts = { &WfpCallouts, &WfpCallouts };
 LONG WfpLayerFilters[WFP_MAX_LAYERS];
+/* Never zero, so zero marks a state that was never authorized */
+LONG WfpPolicyGeneration = 1;
 NDIS_HANDLE WfpNblPool;
 
 static LIST_ENTRY WfpSessions = { &WfpSessions, &WfpSessions };
@@ -449,6 +451,18 @@ WfpWaitForCallout(
 }
 
 static
+VOID
+WfpNotePolicyChange(
+    _In_ UINT16 LayerId)
+{
+    if (LayerId == FWPS_LAYER_ALE_AUTH_CONNECT_V4 || LayerId == FWPS_LAYER_ALE_AUTH_CONNECT_V6 ||
+        LayerId == FWPS_LAYER_ALE_AUTH_RECV_ACCEPT_V4 || LayerId == FWPS_LAYER_ALE_AUTH_RECV_ACCEPT_V6)
+    {
+        InterlockedIncrement(&WfpPolicyGeneration);
+    }
+}
+
+static
 NTSTATUS
 WfpCommit(VOID)
 {
@@ -510,6 +524,7 @@ WfpCommit(VOID)
             if (!(Filter->State & WFP_STATE_UNCOMMITTED))
             {
                 InterlockedDecrement(&WfpLayerFilters[Filter->LayerId]);
+                WfpNotePolicyChange(Filter->LayerId);
             }
             Filter->Next = NULL;
             *DeletedTail = Filter;
@@ -519,6 +534,7 @@ WfpCommit(VOID)
         {
             Filter->State = 0;
             InterlockedIncrement(&WfpLayerFilters[Filter->LayerId]);
+            WfpNotePolicyChange(Filter->LayerId);
         }
     }
 
@@ -2299,7 +2315,7 @@ WfpFilterCopySize(
     ULONG Index;
 
     Size = ALIGN_UP_BY(sizeof(FWPM_FILTER0), sizeof(UINT64)) + 2 * sizeof(UINT64) + sizeof(GUID) +
-           Filter->Runtime.numFilterConditions * sizeof(FWPM_FILTER_CONDITION0);
+           ALIGN_UP_BY(Filter->Runtime.numFilterConditions * sizeof(FWPM_FILTER_CONDITION0), sizeof(UINT64));
     for (Index = 0; Index < Filter->Runtime.numFilterConditions; Index++)
     {
         WfpValueSize(Filter->Runtime.filterCondition[Index].conditionValue.type,
@@ -2370,7 +2386,8 @@ WfpBuildFilterCopy(
     Copy->numFilterConditions = Filter->Runtime.numFilterConditions;
     Conditions = (FWPM_FILTER_CONDITION0 *)Cursor;
     Copy->filterCondition = Copy->numFilterConditions != 0 ? Conditions : NULL;
-    Cursor = (PUCHAR)(Conditions + Copy->numFilterConditions);
+    /* An odd number of 32-bit conditions leaves the first value unaligned. */
+    Cursor = ALIGN_UP_POINTER_BY(Conditions + Copy->numFilterConditions, sizeof(UINT64));
     for (Index = 0; Index < Copy->numFilterConditions; Index++)
     {
         Conditions[Index].fieldKey = WfpLayers[Filter->LayerId].Fields[Filter->Runtime.filterCondition[Index].fieldId];
@@ -2380,7 +2397,7 @@ WfpBuildFilterCopy(
                      &Cursor);
     }
 
-    Cursor = ALIGN_UP_POINTER_BY(Cursor, sizeof(UINT64));
+    ASSERT((ULONG_PTR)Cursor % sizeof(UINT64) == 0);
     if (Filter->Name != NULL)
     {
         Length = (wcslen(Filter->Name) + 1) * sizeof(WCHAR);

@@ -16,6 +16,7 @@ typedef struct _WFP_FILE
     LIST_ENTRY Enumerators;
     HANDLE Session;
     volatile LONG ReportsState;
+    BOOLEAN CollectsAllowed;
 } WFP_FILE, *PWFP_FILE;
 
 typedef struct _WFP_FILTER_SNAPSHOT
@@ -390,6 +391,20 @@ WfpDeviceControl(
                 return STATUS_INVALID_PARAMETER;
             return WfpDeleteGeneralContext(File->Session, Buffer);
 
+        case IOCTL_WFP_NET_EVENT_READ:
+            return WfpReadNetEvents(InputLength >= sizeof(ULONG) ? *(PULONG)Buffer : WFP_NET_EVENT_DROPPED,
+                                    Buffer, OutputLength, Information);
+
+        case IOCTL_WFP_NET_EVENT_COLLECT:
+            if (InputLength < sizeof(ULONG))
+                return STATUS_INVALID_PARAMETER;
+            if (File->CollectsAllowed != (*(PULONG)Buffer != 0))
+            {
+                File->CollectsAllowed = *(PULONG)Buffer != 0;
+                WfpCollectAllowed(File->CollectsAllowed);
+            }
+            return STATUS_SUCCESS;
+
         case IOCTL_WFP_FILTER_ENUM_CREATE:
             if (OutputLength < sizeof(ULONG))
                 return STATUS_BUFFER_TOO_SMALL;
@@ -556,6 +571,7 @@ WfpDispatch(
             InitializeListHead(&File->Enumerators);
             File->Session = NULL;
             File->ReportsState = FALSE;
+            File->CollectsAllowed = FALSE;
             Stack->FileObject->FsContext = File;
             break;
 
@@ -572,6 +588,11 @@ WfpDispatch(
             {
                 FwpmEngineClose0(File->Session);
                 File->Session = NULL;
+            }
+            if (File->CollectsAllowed)
+            {
+                File->CollectsAllowed = FALSE;
+                WfpCollectAllowed(FALSE);
             }
             ExReleaseFastMutexUnsafe(&File->Lock);
             KeLeaveCriticalRegion();

@@ -15,6 +15,7 @@ list(APPEND SOURCE
     nmr_stubs.c
     wfp/device.c
     wfp/engine.c
+    wfp/events.c
     wfp/flow.c
     wfp/packet.c
     wfp/state.c

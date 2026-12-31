@@ -59,6 +59,7 @@ HKLM,"SOFTWARE\Wow6432Node\Microsoft\DirectPlay\Service Providers\Serial Connect
 HKLM,"SOFTWARE\Wow6432Node\Microsoft\MSDTC",,0x00000012
 HKLM,"SOFTWARE\Wow6432Node\Microsoft\NetSh",,0x00000012
 HKLM,"SOFTWARE\Wow6432Node\Microsoft\NetSh","2",0x00000002,"ifmon.dll"
+HKLM,"SOFTWARE\Wow6432Node\Microsoft\NetSh","4",0x00000002,"authfwcfg.dll"
 HKLM,"SOFTWARE\Wow6432Node\Microsoft\wbem\ess",,0x00000012
 HKLM,"SOFTWARE\Wow6432Node\Microsoft\wbem\Transports",,0x00000012
 HKLM,"SOFTWARE\Wow6432Node\Microsoft\wbem\Scripting",,0x00000012

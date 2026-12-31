@@ -10,6 +10,7 @@ list(APPEND SOURCE
     page_sound.cpp
     page_devices.cpp
     page_network.cpp
+    page_firewall.cpp
     networkview.cpp
     page_personal.cpp
     page_apps.cpp

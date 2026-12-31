@@ -86,6 +86,24 @@ static void test_policy2_rules(INetFwPolicy2 *policy2)
     INetFwRules_Release(rules2);
 }
 
+static void test_default_actions(INetFwPolicy2 *policy2)
+{
+    static const NET_FW_PROFILE_TYPE2 profiles[] =
+    {
+        NET_FW_PROFILE2_DOMAIN, NET_FW_PROFILE2_PRIVATE, NET_FW_PROFILE2_PUBLIC
+    };
+    NET_FW_ACTION action;
+    unsigned int i;
+    HRESULT hr;
+
+    for (i = 0; i < ARRAY_SIZE(profiles); i++)
+    {
+        hr = INetFwPolicy2_get_DefaultInboundAction(policy2, profiles[i], &action);
+        ok(hr == S_OK, "got %#lx\n", hr);
+        ok(action == NET_FW_ACTION_BLOCK, "profile %d: inbound default %d\n", profiles[i], action);
+    }
+}
+
 static void test_interfaces(void)
 {
     INetFwMgr *manager;
@@ -116,6 +134,7 @@ static void test_interfaces(void)
     if(hr == S_OK)
     {
         test_policy2_rules(policy2);
+        test_default_actions(policy2);
 
         INetFwPolicy2_Release(policy2);
     }
@@ -375,6 +394,59 @@ static void test_manager(void)
     INetFwMgr_Release(manager);
 }
 
+/* Removes every firewall rule of the system, so it only runs interactively */
+static void test_restore_defaults(void)
+{
+    INetFwPolicy2 *policy = NULL;
+    INetFwRules *rules = NULL;
+    INetFwRule *rule = NULL, *found = NULL;
+    BSTR name, ports;
+    VARIANT_BOOL enabled = VARIANT_FALSE;
+    HRESULT hr;
+
+    if (!winetest_interactive)
+    {
+        skip("restoring the firewall defaults removes every rule\n");
+        return;
+    }
+
+    hr = CoCreateInstance(&CLSID_NetFwPolicy2, NULL, CLSCTX_INPROC_SERVER, &IID_INetFwPolicy2, (void **)&policy);
+    ok(hr == S_OK, "got %08lx\n", hr);
+    hr = CoCreateInstance(&CLSID_NetFwRule, NULL, CLSCTX_INPROC_SERVER, &IID_INetFwRule, (void **)&rule);
+    ok(hr == S_OK, "got %08lx\n", hr);
+    if (!policy || !rule)
+        return;
+    hr = INetFwPolicy2_get_Rules(policy, &rules);
+    ok(hr == S_OK, "got %08lx\n", hr);
+
+    name = SysAllocString(L"LiberNT_restore_test");
+    ports = SysAllocString(L"54323");
+    INetFwRule_put_Name(rule, name);
+    INetFwRule_put_Protocol(rule, NET_FW_IP_PROTOCOL_TCP);
+    INetFwRule_put_LocalPorts(rule, ports);
+    INetFwRule_put_Enabled(rule, VARIANT_TRUE);
+    hr = INetFwRules_Add(rules, rule);
+    ok(hr == S_OK, "got %08lx\n", hr);
+    INetFwPolicy2_put_FirewallEnabled(policy, NET_FW_PROFILE2_PUBLIC, VARIANT_FALSE);
+
+    hr = INetFwPolicy2_RestoreLocalFirewallDefaults(policy);
+    ok(hr == S_OK, "got %08lx\n", hr);
+
+    hr = INetFwRules_Item(rules, name, &found);
+    ok(hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND), "got %08lx\n", hr);
+    if (found)
+        INetFwRule_Release(found);
+    hr = INetFwPolicy2_get_FirewallEnabled(policy, NET_FW_PROFILE2_PUBLIC, &enabled);
+    ok(hr == S_OK, "got %08lx\n", hr);
+    ok(enabled == VARIANT_TRUE, "the public firewall is still off\n");
+
+    SysFreeString(name);
+    SysFreeString(ports);
+    INetFwRules_Release(rules);
+    INetFwRule_Release(rule);
+    INetFwPolicy2_Release(policy);
+}
+
 START_TEST(policy)
 {
     CoInitialize(NULL);
@@ -383,6 +455,7 @@ START_TEST(policy)
     test_NetFwAuthorizedApplication();
     test_IUPnPNAT();
     test_manager();
+    test_restore_defaults();
 
     CoUninitialize();
 }

@@ -55,6 +55,10 @@ typedef struct _WFP_SHIM_FLOW
     ULONG InterfaceType;
     HANDLE ProcessId;
     ULONG InterfaceIndex;
+    BOOLEAN Ipv6;
+    UCHAR LocalAddressV6[16];
+    UCHAR RemoteAddressV6[16];
+    BOOLEAN Reauthorize;
 } WFP_SHIM_FLOW, *PWFP_SHIM_FLOW;
 
 typedef struct _WFP_SHIM_ENDPOINT
@@ -170,6 +174,17 @@ BOOLEAN
 NTAPI
 WfpShimAuthorizeConnection(
     _In_ const WFP_SHIM_FLOW *Flow);
+
+/* Authorizes an open connection again when the policy changed since *Generation */
+BOOLEAN
+NTAPI
+WfpShimReauthorizeConnection(
+    _In_ const WFP_SHIM_FLOW *Flow,
+    _Inout_ PULONG Generation);
+
+ULONG
+NTAPI
+WfpShimPolicyGeneration(VOID);
 
 VOID
 NTAPI

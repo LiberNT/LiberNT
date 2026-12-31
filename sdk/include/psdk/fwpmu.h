@@ -203,6 +203,28 @@ FwpmFilterEnum0(
 
 DWORD
 WINAPI
+FwpmNetEventCreateEnumHandle0(
+    _In_ HANDLE engineHandle,
+    _In_opt_ const FWPM_NET_EVENT_ENUM_TEMPLATE0 *enumTemplate,
+    _Out_ HANDLE *enumHandle);
+
+DWORD
+WINAPI
+FwpmNetEventEnum0(
+    _In_ HANDLE engineHandle,
+    _In_ HANDLE enumHandle,
+    _In_ UINT32 numEntriesRequested,
+    _Outptr_result_buffer_(*numEntriesReturned) FWPM_NET_EVENT0 ***entries,
+    _Out_ UINT32 *numEntriesReturned);
+
+DWORD
+WINAPI
+FwpmNetEventDestroyEnumHandle0(
+    _In_ HANDLE engineHandle,
+    _Inout_ HANDLE enumHandle);
+
+DWORD
+WINAPI
 FwpmFilterDestroyEnumHandle0(
     _In_ HANDLE engineHandle,
     _Inout_ HANDLE enumHandle);

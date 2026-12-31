@@ -1517,7 +1517,11 @@ Rules_Add(INetFwRules *iface, INetFwRule *Object)
     AcquireSRWLockExclusive(&Rule->Lock);
     hr = Rule->Added ? E_UNEXPECTED : StoreRule(Rules->StoreKey, Id, &Rule->Data);
     if (SUCCEEDED(hr))
+    {
         Rule->Added = TRUE;
+        Rule->StoreKey = Rules->StoreKey;
+        lstrcpynW(Rule->Id, Id, RTL_NUMBER_OF(Rule->Id));
+    }
     ReleaseSRWLockExclusive(&Rule->Lock);
     return hr;
 }
@@ -1909,7 +1913,6 @@ GetProfileSetting(NET_FW_PROFILE_TYPE2 Profile, PCWSTR Name, DWORD Default, DWOR
     return HRESULT_FROM_WIN32(Error);
 }
 
-/* TODO: the firewall service applies the rules, but not these settings */
 HRESULT
 PutProfileSetting(NET_FW_PROFILE_TYPE2 Profile, PCWSTR Name, DWORD Value)
 {
@@ -1918,4 +1921,41 @@ PutProfileSetting(NET_FW_PROFILE_TYPE2 Profile, PCWSTR Name, DWORD Value)
     if (!Key)
         return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
     return HRESULT_FROM_WIN32(RegSetKeyValueW(HKEY_LOCAL_MACHINE, Key, Name, REG_DWORD, &Value, sizeof(Value)));
+}
+
+HRESULT
+RestoreFirewallDefaults(void)
+{
+    static const PCWSTR Values[] =
+    {
+        L"EnableFirewall", L"DefaultInboundAction", L"DefaultOutboundAction", L"DoNotAllowExceptions",
+        L"DisableNotifications", L"DisableUnicastResponsesToMulticastBroadcast"
+    };
+    static const NET_FW_PROFILE_TYPE2 Profiles[] =
+    {
+        NET_FW_PROFILE2_DOMAIN, NET_FW_PROFILE2_PRIVATE, NET_FW_PROFILE2_PUBLIC
+    };
+    UINT32 Profile, Value;
+    LSTATUS Error;
+    HKEY Key;
+
+    for (Profile = 0; Profile < ARRAYSIZE(Profiles); Profile++)
+    {
+        for (Value = 0; Value < ARRAYSIZE(Values); Value++)
+        {
+            Error = RegDeleteKeyValueW(HKEY_LOCAL_MACHINE, ProfileKey(Profiles[Profile]), Values[Value]);
+            if (Error != ERROR_SUCCESS && Error != ERROR_FILE_NOT_FOUND)
+                return HRESULT_FROM_WIN32(Error);
+        }
+    }
+
+    Error = RegOpenKeyExW(HKEY_LOCAL_MACHINE, FirewallRulesKey, 0, KEY_READ | KEY_SET_VALUE | DELETE, &Key);
+    if (Error == ERROR_FILE_NOT_FOUND)
+        return S_OK;
+    if (Error == ERROR_SUCCESS)
+    {
+        Error = RegDeleteTreeW(Key, NULL);
+        RegCloseKey(Key);
+    }
+    return HRESULT_FROM_WIN32(Error);
 }
