@@ -100,6 +100,8 @@ namespace litehtml
         std::optional<std::string> m_ellipsis_text;
         bool                     m_height_dependent             = false;
         uint64_t                 m_height_dependency_generation = 0;
+        bool                     m_reads_auto_height            = false;
+        uint64_t                 m_reads_auto_height_generation = 0;
 
         // Results of recent layouts of a subtree with its own formatting context, valid during one
         // document render. A hit restores the item's own box; when the hit is not the layout the
@@ -117,7 +119,7 @@ namespace litehtml
             litehtml::margins        border_box;
             pixel_t                  result = 0_px;
         };
-        static constexpr int layout_entries_count = 2;
+        static constexpr int layout_entries_count = 4;
         struct layout_cache
         {
             layout_entry entries[layout_entries_count];
@@ -141,6 +143,9 @@ namespace litehtml
         css_direction m_text_direction = css_direction_ltr;
 
         void    update_height_dependency(uint64_t generation);
+        bool    reads_auto_height(uint64_t generation);
+        bool    same_layout_input(const containing_block_context& a, const containing_block_context& b,
+                                  uint64_t generation);
         void    mark_stale_subtree();
         pixel_t execute_render(pixel_t x, pixel_t y, const containing_block_context& containing_block_size,
                                bool second_pass, uint64_t generation, int slot);

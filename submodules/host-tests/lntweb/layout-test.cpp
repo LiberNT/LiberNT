@@ -1337,6 +1337,43 @@ TestColumnsAgain(void)
     }
 }
 
+class CountedPicture : public PictureContainer
+{
+public:
+    unsigned Asked = 0;
+
+    void get_image_size(litehtml::uint_ptr Image, litehtml::size &Size) override
+    {
+        Asked++;
+        PictureContainer::get_image_size(Image, Size);
+    }
+};
+
+/* Boxes inside of each other are not laid out again for a size that changes nothing */
+static void
+TestNestedLayouts(void)
+{
+    static const char *const Boxes[] = { "display:flex", "display:flex;flex-direction:column", "display:grid" };
+
+    for (const char *Box : Boxes)
+    {
+        unsigned Asked[2];
+
+        for (int Deep = 0; Deep < 2; Deep++)
+        {
+            CountedPicture Container;
+            std::string Html = "<!DOCTYPE html><body>";
+
+            for (int Level = 0; Level < (Deep ? 12 : 6); Level++)
+                Html += std::string("<div style='") + Box + "'><p>" + std::to_string(Level) + "</p><div>";
+            litehtml::document::ptr Document = Load(Container, Html + "<img src=a>");
+            Asked[Deep] = Container.Asked;
+        }
+        printf("%s: the size of a picture was read %u and %u times\n", Box, Asked[0], Asked[1]);
+        CHECK(Asked[0] > 0 && Asked[1] <= 3 * Asked[0]);
+    }
+}
+
 /* A document that is changed in place is the same as one that is created from the new text */
 static void
 TestLiveDocument(void)
@@ -1492,6 +1529,7 @@ main(int argc, char **argv)
     TestLaidOutOnce();
     TestDrawnAgain();
     TestColumnsAgain();
+    TestNestedLayouts();
     TestLiveDocument();
     TestMatchesOnce();
     TestSameStyles();

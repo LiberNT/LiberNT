@@ -247,6 +247,23 @@ void litehtml::render_item::update_height_dependency(uint64_t generation)
     }
 }
 
+bool litehtml::render_item::reads_auto_height(uint64_t generation)
+{
+    if(m_reads_auto_height_generation != generation)
+    {
+        const auto& style   = css();
+        const auto  depends = [](const css_length& len) { return len.has_percentage() || len.is_intrinsic_sizing(); };
+        m_reads_auto_height_generation = generation;
+        m_reads_auto_height =
+            depends(style.get_height()) || depends(style.get_min_height()) || depends(style.get_max_height()) ||
+            depends(style.get_flex_basis()) || depends(style.get_row_gap()) || depends(style.get_offsets().top) ||
+            depends(style.get_offsets().bottom) ||
+            std::any_of(m_children.begin(), m_children.end(),
+                        [generation](const auto& child) { return child->reads_auto_height(generation); });
+    }
+    return m_reads_auto_height;
+}
+
 void litehtml::render_item::invalidate_intrinsic_sizes() const
 {
     if(const document::ptr doc = src_el()->get_document())
@@ -448,22 +465,24 @@ litehtml::pixel_t litehtml::render_item::resolve_intrinsic_width(const css_lengt
     }
 }
 
-namespace
+// context_idx is left out: only the indexes of boxes in the same formatting context are compared.
+bool litehtml::render_item::same_layout_input(const containing_block_context& a, const containing_block_context& b,
+                                              uint64_t generation)
 {
-    bool same_layout_input(const litehtml::containing_block_context& a, const litehtml::containing_block_context& b)
-    {
-        const auto same = [](const litehtml::containing_block_context::typed_pixel& l,
-                             const litehtml::containing_block_context::typed_pixel& r) {
-            return l.type == r.type && l.value == r.value;
-        };
-        return same(a.width, b.width) && same(a.render_width, b.render_width) &&
-               a.unclamped_render_width == b.unclamped_render_width && same(a.min_width, b.min_width) &&
-               same(a.max_width, b.max_width) && same(a.height, b.height) && same(a.min_height, b.min_height) &&
-               same(a.max_height, b.max_height) && same(a.quirks_height, b.quirks_height) &&
-               a.height_indefinite == b.height_indefinite && a.context_idx == b.context_idx &&
-               a.size_mode == b.size_mode && a.outline_percentage_width == b.outline_percentage_width;
-    }
-} // namespace
+    const auto same = [](const containing_block_context::typed_pixel& l,
+                         const containing_block_context::typed_pixel& r) {
+        return l.type == r.type && l.value == r.value;
+    };
+    return same(a.width, b.width) && same(a.render_width, b.render_width) &&
+           a.unclamped_render_width == b.unclamped_render_width && same(a.min_width, b.min_width) &&
+           same(a.max_width, b.max_width) && same(a.min_height, b.min_height) && same(a.max_height, b.max_height) &&
+           a.height_indefinite == b.height_indefinite && a.size_mode == b.size_mode &&
+           a.outline_percentage_width == b.outline_percentage_width &&
+           (same(a.quirks_height, b.quirks_height) || src_el()->get_document()->mode() != quirks_mode) &&
+           (same(a.height, b.height) ||
+            (a.height.type == b.height.type && a.height.type == containing_block_context::cbc_value_type_auto &&
+             (a.size_mode & containing_block_context::size_mode_exact_height) == 0 && !reads_auto_height(generation)));
+}
 
 litehtml::pixel_t litehtml::render_item::render(pixel_t x, pixel_t y,
                                                 const containing_block_context& containing_block_size,
@@ -481,7 +500,7 @@ litehtml::pixel_t litehtml::render_item::render(pixel_t x, pixel_t y,
         {
             layout_entry& entry = m_layout_cache->entries[i];
             if(entry.generation == generation && entry.second_pass == second_pass &&
-               same_layout_input(entry.size, containing_block_size))
+               same_layout_input(entry.size, containing_block_size, generation))
             {
                 m_pos                 = entry.pos;
                 m_pos.x              += x;
