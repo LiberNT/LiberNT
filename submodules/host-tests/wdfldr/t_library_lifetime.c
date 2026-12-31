@@ -28,7 +28,7 @@ static VOID LibraryComesBack(VOID)
     HOST_CHECK(Bind(&First) == STATUS_SUCCESS);
     Unbind(&First);
     CheckNothingLeft("first round");
-    InitializeListHead(&WdfLdrGlobals.LoadedModulesList);
+    InitializeListHead(&Loader.LibraryList);
     HOST_CHECK_MSG(Bind(&First) == STATUS_SUCCESS, "no client could bind after the library was unloaded");
     HOST_CHECK(Loads == 2 && LibraryLoaded);
     Unbind(&First);
@@ -59,8 +59,8 @@ static VOID BootLibraryStays(VOID)
     HOST_CHECK(Bind(&Second) == STATUS_SUCCESS);
     HOST_CHECK_MSG(Loads == 1 && Second.Info.Module == Library, "a boot library was not reused");
     Unbind(&Second);
-    HOST_CHECK(!IsListEmpty(&WdfLdrGlobals.LoadedModulesList) && !IsFreed(Library));
-    HOST_CHECK(Library->LibraryRefCount == 1 && Library->ClientRefCount == 0);
+    HOST_CHECK(!IsListEmpty(&Loader.LibraryList) && !IsFreed(Library));
+    HOST_CHECK(Library->Driver.References == 1 && Library->Driver.Clients == 0);
 }
 
 static VOID UnknownClient(VOID)
@@ -70,8 +70,8 @@ static VOID UnknownClient(VOID)
     Start(3);
     HOST_CHECK(Bind(&First) == STATUS_SUCCESS);
     Library = First.Info.Module;
-    HOST_CHECK_MSG(!LibraryUnlinkClient(Library, &Second.Info), "a client that was never bound was unlinked");
-    HOST_CHECK(Unloads == 0 && Library->ClientRefCount == 1 && Library->LibraryRefCount == 1);
+    HOST_CHECK_MSG(!LibraryRemoveClient(Library, &Second.Info), "a client that was never bound was unlinked");
+    HOST_CHECK(Unloads == 0 && Library->Driver.Clients == 1 && Library->Driver.References == 1);
     Unbind(&First);
     CheckNothingLeft("unknown client");
 }
@@ -155,7 +155,7 @@ static VOID ClassRegistration(VOID)
 
     Start(3);
     HOST_CHECK(ZwLoadDriver(&LIBRARY->Path) == STATUS_SUCCESS);
-    HOST_CHECK(LoadClass() == STATUS_SUCCESS && ClassStarts == 1);
+    HOST_CHECK(LoadClassAlone() == STATUS_SUCCESS && ClassStarts == 1);
     DllUnload();
     HOST_CHECK(ClassStops == 1 && !ClassLoaded && Unloads == 1);
     CheckNothingLeft("class library");
@@ -165,7 +165,7 @@ static VOID ClassRegistration(VOID)
         Start(3);
         HOST_CHECK(ZwLoadDriver(&LIBRARY->Path) == STATUS_SUCCESS);
         *Failures[i] = TRUE;
-        HOST_CHECK_MSG(!NT_SUCCESS(LoadClass()), "failure %u of a class library was lost", i);
+        HOST_CHECK_MSG(!NT_SUCCESS(LoadClassAlone()), "failure %u of a class library was lost", i);
         DllUnload();
         HOST_CHECK_MSG(ClassStops == 0, "a class library that did not start was stopped");
         CheckNothingLeft("class library that fails to start");
@@ -197,8 +197,8 @@ static VOID ClassClientBinds(VOID)
         if (NT_SUCCESS(Status))
             WdfVersionUnbindClass(&First.Info, First.Globals, &Info);
         HOST_CHECK(ClassClients == 0 && Info.ClassModule == NULL);
-        HOST_CHECK(IsListEmpty(&((PCLIENT_MODULE)CONTAINING_RECORD(((PLIBRARY_MODULE)First.Info.Module)->ClientsListHead.Flink,
-                                                                  CLIENT_MODULE, LibListEntry))->ClassListHead));
+        HOST_CHECK(IsListEmpty(&((PLIBRARY_CLIENT)CONTAINING_RECORD(((PLIBRARY_MODULE)First.Info.Module)->Driver.ClientList.Flink,
+                                                                  LIBRARY_CLIENT, ListEntry))->UseList));
     }
 }
 
@@ -211,8 +211,8 @@ static VOID InterfaceQuery(VOID)
     WDF_INTERFACE_HEADER Other = { &Unknown, sizeof(Other) };
 
     HOST_CHECK(WdfLdrQueryInterface(&Standard.Header) == STATUS_SUCCESS && Standard.VersionBind == WdfVersionBind);
-    HOST_CHECK(WdfLdrQueryInterface(&Class.Header) == STATUS_SUCCESS && Class.ClassUnbind == WdfVersionUnbindClass);
-    HOST_CHECK(WdfLdrQueryInterface(&Diagnostic.Header) == STATUS_SUCCESS && Diagnostic.DiagnosticsValueByNameAsULONG);
+    HOST_CHECK(WdfLdrQueryInterface(&Class.Common) == STATUS_SUCCESS && Class.Unbind == WdfVersionUnbindClass);
+    HOST_CHECK(WdfLdrQueryInterface(&Diagnostic.Common) == STATUS_SUCCESS && Diagnostic.ReadNumber);
     Standard.Header.InterfaceSize += 8;
     HOST_CHECK_MSG(WdfLdrQueryInterface(&Standard.Header) == STATUS_INVALID_PARAMETER, "an interface of another size was filled in");
     HOST_CHECK(WdfLdrQueryInterface(&Other) == STATUS_NOINTERFACE);

@@ -10,8 +10,8 @@
 #include <hostrt.h>
 #include <stdlib.h>
 
-WDFLDR_DIAGS WdfLdrDiags;
-WDF_LDR_GLOBALS WdfLdrGlobals;
+ULONG LoaderMessages;
+LOADER_STATE Loader;
 static int OpenKeys;
 static ULONG ValueType;
 static const VOID *ValueData;
@@ -68,7 +68,7 @@ static VOID CheckName(PCSTR What, PCWSTR Value, ULONG Length, PCWSTR Expected)
         ULONG Blocks = HostPoolAllocations - HostPoolFrees;
 
         AfterValue = After[i];
-        Status = GetImageName(&Service, &Name);
+        Status = ServiceReadImageName(&Service, &Name);
         if (Expected)
         {
             HOST_CHECK_MSG(Status == STATUS_SUCCESS, "%s, %#x after the value: status %#x", What, After[i], (unsigned)Status);
@@ -102,18 +102,18 @@ int main(void)
     ValueType = REG_EXPAND_SZ;
     ValueData = Path;
     ValueLength = sizeof(Path);
-    Status = GetImageName(&Service, &Name);
+    Status = ServiceReadImageName(&Service, &Name);
     HOST_CHECK_MSG(Status == STATUS_SUCCESS && Name.Length == sizeof(Expected) - sizeof(WCHAR) &&
                    !memcmp(Name.Buffer, Expected, Name.Length) && OpenKeys == 0,
                    "the image name of a service was not read, or its key was left open");
     ValueData = NULL;
-    Status = GetImageName(&Service, &Name);
+    Status = ServiceReadImageName(&Service, &Name);
     HOST_CHECK_MSG(!NT_SUCCESS(Status) && OpenKeys == 0, "the service key stayed open when it had no ImagePath");
     OpenKeys = 0;
     ValueType = REG_DWORD;
     ValueData = &Number;
     ValueLength = sizeof(Number);
-    Status = GetImageName(&Service, &Name);
+    Status = ServiceReadImageName(&Service, &Name);
     HOST_CHECK_MSG(Status == STATUS_OBJECT_TYPE_MISMATCH && OpenKeys == 0,
                    "an ImagePath that is not a string was taken as a name");
 

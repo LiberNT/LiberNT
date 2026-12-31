@@ -11,8 +11,8 @@
 #define SERVICES L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\"
 #define VERSIONS L"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\Wdf\\Kmdf\\KmdfLibrary\\Versions"
 
-WDFLDR_DIAGS WdfLdrDiags;
-WDF_LDR_GLOBALS WdfLdrGlobals;
+ULONG LoaderMessages;
+LOADER_STATE Loader;
 static UNICODE_STRING Name = RTL_CONSTANT_STRING(L"Service");
 static ULONG OpenKeys, Queries, GrowingQueries;
 static BOOLEAN NoVersions;
@@ -83,8 +83,8 @@ static VOID CheckPath(PCSTR What, ULONG Type, PCWSTR Value, ULONG Length, NTSTAT
         NTSTATUS Status;
 
         AfterValue = After[i];
-        HOST_CHECK(FxLdrQueryData((HANDLE)1, &Name, WDFLDR_TAG, &Info) == STATUS_SUCCESS);
-        Status = BuildServicePath(Info, &Path);
+        HOST_CHECK(RegistryReadValue((HANDLE)1, &Name, &Info) == STATUS_SUCCESS);
+        Status = ServiceFromValue(Info, &Path);
         HOST_CHECK_MSG(Status == Expected, "%s, %#x after the value: status %#x", What, After[i], (unsigned)Status);
         if (ExpectedPath)
         {
@@ -111,7 +111,7 @@ static VOID CheckVersion(PCSTR What, PCWSTR ExpectedPath)
     UNICODE_STRING Path = { 0 }, Wanted;
 
     RtlInitUnicodeString(&Wanted, ExpectedPath);
-    HOST_CHECK(GetVersionServicePath(&Info, &Path) == STATUS_SUCCESS);
+    HOST_CHECK(ServiceOfLibrary(&Info, &Path) == STATUS_SUCCESS);
     HOST_CHECK_MSG(RtlEqualUnicodeString(&Path, &Wanted, FALSE), "%s: a path of %u bytes instead of %u", What, Path.Length, Wanted.Length);
     if (Path.Buffer)
         ExFreePoolWithTag(Path.Buffer, WDFLDR_TAG);
@@ -124,7 +124,7 @@ static VOID CheckNumber(ULONG Type, ULONG Stored, ULONG Length, NTSTATUS Expecte
     NTSTATUS Status;
 
     SetValue(Type, &Stored, Length);
-    Status = FxLdrQueryUlong((HANDLE)1, &Name, &Value);
+    Status = RegistryReadNumber((HANDLE)1, &Name, &Value);
     HOST_CHECK_MSG(Status == Expected, "%#x, type %u, %u bytes: status %#x", Stored, Type, Length, (unsigned)Status);
     HOST_CHECK_MSG(Value == (NT_SUCCESS(Expected) ? Stored : 0xA5A5A5A5), "%#x, type %u, %u bytes: read as %#x", Stored, Type, Length, Value);
 }
@@ -134,7 +134,7 @@ static VOID CheckBootStart(ULONG Start, BOOLEAN Expected)
     UNICODE_STRING Service = RTL_CONSTANT_STRING(SERVICES L"Wdf01000");
 
     SetValue(REG_DWORD, &Start, sizeof(Start));
-    HOST_CHECK_MSG(ServiceCheckBootStart(&Service) == Expected, "start type %#x was taken for the wrong kind", Start);
+    HOST_CHECK_MSG(ServiceIsBootStart(&Service) == Expected, "start type %#x was taken for the wrong kind", Start);
     HOST_CHECK(OpenKeys == 0);
 }
 
@@ -182,10 +182,10 @@ int main(void)
     SetValue(REG_SZ, L"Wdf01000", 9 * sizeof(WCHAR));
     Queries = 0;
     GrowingQueries = 2;
-    HOST_CHECK(FxLdrQueryData((HANDLE)1, &Name, WDFLDR_TAG, &Info) == STATUS_SUCCESS && Queries == 6);
+    HOST_CHECK(RegistryReadValue((HANDLE)1, &Name, &Info) == STATUS_SUCCESS && Queries == 6);
     ExFreePoolWithTag(Info, WDFLDR_TAG);
     HostPoolFailAfter = 0;
-    HOST_CHECK(FxLdrQueryData((HANDLE)1, &Name, WDFLDR_TAG, &Info) == STATUS_INSUFFICIENT_RESOURCES && !Info);
+    HOST_CHECK(RegistryReadValue((HANDLE)1, &Name, &Info) == STATUS_INSUFFICIENT_RESOURCES && !Info);
     HostPoolFailAfter = -1;
     HOST_CHECK(HostPoolAllocations == HostPoolFrees);
     return HOST_CHECK_DONE();

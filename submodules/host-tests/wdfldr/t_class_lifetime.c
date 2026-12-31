@@ -130,25 +130,25 @@ static PLIST_ENTRY ClassesOf(PCLIENT Client)
     PLIBRARY_MODULE Library = Client->Info.Module;
     PLIST_ENTRY Entry;
 
-    for (Entry = Library->ClientsListHead.Flink; Entry != &Library->ClientsListHead; Entry = Entry->Flink)
+    for (Entry = Library->Driver.ClientList.Flink; Entry != &Library->Driver.ClientList; Entry = Entry->Flink)
     {
-        PCLIENT_MODULE Module = CONTAINING_RECORD(Entry, CLIENT_MODULE, LibListEntry);
+        PLIBRARY_CLIENT Module = CONTAINING_RECORD(Entry, LIBRARY_CLIENT, ListEntry);
 
-        if (Module->Info == &Client->Info)
-            return &Module->ClassListHead;
+        if (Module->BindInfo == &Client->Info)
+            return &Module->UseList;
     }
     HostFail("the client is unknown to its library");
 }
 
 static BOOLEAN NoClassLeft(PCLIENT Client)
 {
-    return IsListEmpty(&((PLIBRARY_MODULE)Client->Info.Module)->ClassListHead);
+    return IsListEmpty(&((PLIBRARY_MODULE)Client->Info.Module)->ClassList);
 }
 
 /* The class library stays for the next client, and goes with the loader */
 static VOID TestOneClient(VOID)
 {
-    PCLASS_MODULE Module;
+    PCLASS_LIBRARY Module;
     ULONG i;
 
     Start(0);
@@ -158,14 +158,14 @@ static VOID TestOneClient(VOID)
         HOST_CHECK(BindClass(&First, &FirstClass) == STATUS_SUCCESS);
         Module = FirstClass.ClassModule;
         HOST_CHECK(ClassLoads == 1 && ClassStarts == 1 && ClassClients == 1 && ClassLoaded);
-        HOST_CHECK(Module && Module->Library == First.Info.Module && Module->ClassLibraryInfo == &ClassInfo);
-        HOST_CHECK(Module && Module->ClientRefCount == 1 && Module->ClassFileObject == &LibraryFile);
-        HOST_CHECK(RtlEqualUnicodeString(&Module->Service, &CLASS->Path, FALSE));
-        HOST_CHECK(!IsListEmpty(ClassesOf(&First)) && !IsListEmpty(&Module->ClientsListHead));
+        HOST_CHECK(Module && Module->Library == First.Info.Module && Module->Interface == &ClassInfo);
+        HOST_CHECK(Module && Module->Driver.Clients == 1 && Module->Driver.Device == &LibraryFile);
+        HOST_CHECK(RtlEqualUnicodeString(&Module->Driver.Service, &CLASS->Path, FALSE));
+        HOST_CHECK(!IsListEmpty(ClassesOf(&First)) && !IsListEmpty(&Module->Driver.ClientList));
         UnbindClass(&First, &FirstClass);
         HOST_CHECK_MSG(ClassStops == 0 && ClassUnloads == 0 && ClassLoaded, "the class library went with its client");
-        HOST_CHECK(ClassClients == 0 && Module->ClientRefCount == 0 && !IsFreed(Module));
-        HOST_CHECK(IsListEmpty(ClassesOf(&First)) && IsListEmpty(&Module->ClientsListHead));
+        HOST_CHECK(ClassClients == 0 && Module->Driver.Clients == 0 && !IsFreed(Module));
+        HOST_CHECK(IsListEmpty(ClassesOf(&First)) && IsListEmpty(&Module->Driver.ClientList));
     }
     UnloadLoader();
     HOST_CHECK(ClassStops == 1 && ClassUnloads == 1 && !ClassLoaded);
@@ -174,27 +174,27 @@ static VOID TestOneClient(VOID)
 
 static VOID TestTwoClients(VOID)
 {
-    PCLASS_MODULE Module;
+    PCLASS_LIBRARY Module;
 
     Start(3);
     HOST_CHECK(Bind(&First) == STATUS_SUCCESS && Bind(&Second) == STATUS_SUCCESS);
     HOST_CHECK(BindClass(&First, &FirstClass) == STATUS_SUCCESS);
     HOST_CHECK(BindClass(&Second, &SecondClass) == STATUS_SUCCESS);
     Module = FirstClass.ClassModule;
-    HOST_CHECK(SecondClass.ClassModule == Module && Module->ClientRefCount == 2 && ClassLoads == 1 && ClassClients == 2);
+    HOST_CHECK(SecondClass.ClassModule == Module && Module->Driver.Clients == 2 && ClassLoads == 1 && ClassClients == 2);
     UnbindClass(&First, &FirstClass);
-    HOST_CHECK(IsListEmpty(ClassesOf(&First)) && !IsListEmpty(ClassesOf(&Second)) && Module->ClientRefCount == 1);
+    HOST_CHECK(IsListEmpty(ClassesOf(&First)) && !IsListEmpty(ClassesOf(&Second)) && Module->Driver.Clients == 1);
     UnbindClass(&First, &FirstClass);
-    HOST_CHECK_MSG(Module->ClientRefCount == 1 && ClassClients == 1, "a client left twice");
+    HOST_CHECK_MSG(Module->Driver.Clients == 1 && ClassClients == 1, "a client left twice");
     UnbindClass(&Second, &SecondClass);
-    HOST_CHECK(IsListEmpty(ClassesOf(&Second)) && IsListEmpty(&Module->ClientsListHead));
-    HOST_CHECK(Module->ClientRefCount == 0 && ClassClients == 0);
+    HOST_CHECK(IsListEmpty(ClassesOf(&Second)) && IsListEmpty(&Module->Driver.ClientList));
+    HOST_CHECK(Module->Driver.Clients == 0 && ClassClients == 0);
 }
 
 /* A class library belongs to one framework library, clients of another one are refused and change nothing */
 static VOID TestOtherLibrary(VOID)
 {
-    PCLASS_MODULE Module;
+    PCLASS_LIBRARY Module;
     ULONG i;
 
     Start(3);
@@ -216,7 +216,7 @@ static VOID TestOtherLibrary(VOID)
         HOST_CHECK_MSG(!IsFreed(Module), "a refused client freed the class library of others");
         if (IsFreed(Module))
             return;
-        HOST_CHECK(RtlEqualUnicodeString(&Module->Service, &Name, FALSE) && Module->ClientRefCount == 1);
+        HOST_CHECK(RtlEqualUnicodeString(&Module->Driver.Service, &Name, FALSE) && Module->Driver.Clients == 1);
     }
     UnbindClass(&First, &FirstClass);
 }
@@ -323,15 +323,15 @@ static VOID TestLoadedLater(VOID)
 
 static VOID TestBindFails(VOID)
 {
-    PCLASS_MODULE Module;
+    PCLASS_LIBRARY Module;
 
     Start(3);
     HOST_CHECK(Bind(&First) == STATUS_SUCCESS);
     ClassBindFails = TRUE;
     HOST_CHECK(BindClass(&First, &FirstClass) == STATUS_UNSUCCESSFUL);
     HOST_CHECK(FirstClass.ClassModule == NULL && IsListEmpty(ClassesOf(&First)) && ClassLoaded && !NoClassLeft(&First));
-    Module = CONTAINING_RECORD(((PLIBRARY_MODULE)First.Info.Module)->ClassListHead.Flink, CLASS_MODULE, LibraryLinkage);
-    HOST_CHECK(Module->ClientRefCount == 0 && IsListEmpty(&Module->ClientsListHead));
+    Module = CONTAINING_RECORD(((PLIBRARY_MODULE)First.Info.Module)->ClassList.Flink, CLASS_LIBRARY, Driver.ListEntry);
+    HOST_CHECK(Module->Driver.Clients == 0 && IsListEmpty(&Module->Driver.ClientList));
     ClassBindFails = FALSE;
     HOST_CHECK(BindClass(&First, &FirstClass) == STATUS_SUCCESS && ClassLoads == 1);
     UnbindClass(&First, &FirstClass);
@@ -342,7 +342,7 @@ static VOID TestRegisteredFirst(VOID)
 {
     Start(0);
     HOST_CHECK(Bind(&First) == STATUS_SUCCESS);
-    HOST_CHECK(LoadClass() == STATUS_SUCCESS && ClassLoads == 1);
+    HOST_CHECK(LoadClassAlone() == STATUS_SUCCESS && ClassLoads == 1);
     HOST_CHECK(BindClass(&First, &FirstClass) == STATUS_SUCCESS);
     HOST_CHECK_MSG(ClassLoads == 1 && ClassStarts == 1, "a class library that is there was loaded again");
     UnbindClass(&First, &FirstClass);
@@ -356,7 +356,7 @@ static VOID TestRegistrationFails(VOID)
     Start(3);
     HOST_CHECK(Bind(&First) == STATUS_SUCCESS);
     ClassStartFails = TRUE;
-    HOST_CHECK(LoadClass() == STATUS_UNSUCCESSFUL);
+    HOST_CHECK(LoadClassAlone() == STATUS_UNSUCCESSFUL);
     HOST_CHECK(NoClassLeft(&First) && FileReferences == 1);
     ClassStartFails = FALSE;
     HOST_CHECK(BindClass(&First, &FirstClass) == STATUS_SUCCESS && ClassLoads == 2 && ClassClients == 1);
@@ -371,6 +371,37 @@ static VOID TestRegistrationWithoutLibrary(VOID)
     CheckNothingLeft("class library without a framework library");
 }
 
+/* A class library that registers without a client belongs to the framework library that its driver is bound to */
+static VOID TestRegisteredForItsLibrary(VOID)
+{
+    PCLASS_LIBRARY Class;
+
+    Start(3);
+    HOST_CHECK(Bind(&ClassDriver) == STATUS_SUCCESS);
+    LibraryVersion = 2;
+    HOST_CHECK(Bind(&Second) == STATUS_SUCCESS && Second.Info.Module != ClassDriver.Info.Module);
+    HOST_CHECK(LoadClass() == STATUS_SUCCESS && ClassStarts == 1);
+    HOST_CHECK_MSG(NoClassLeft(&Second) && !NoClassLeft(&ClassDriver), "the class library went to another framework library");
+    if (NoClassLeft(&ClassDriver))
+        return;
+    Class = CONTAINING_RECORD(((PLIBRARY_MODULE)ClassDriver.Info.Module)->ClassList.Flink, CLASS_LIBRARY, Driver.ListEntry);
+    HOST_CHECK(Class->Library == ClassDriver.Info.Module);
+}
+
+/* A class driver that is bound to no framework library cannot offer a class library */
+static VOID TestRegisteredByStranger(VOID)
+{
+    NTSTATUS Status;
+
+    Start(3);
+    HOST_CHECK(Bind(&First) == STATUS_SUCCESS);
+    Status = LoadClass();
+    HOST_CHECK_MSG(Status == STATUS_DRIVER_INTERNAL_ERROR, "class driver without a framework library: status %#x", (unsigned)Status);
+    HOST_CHECK(ClassStarts == 0 && NoClassLeft(&First));
+    Unbind(&First);
+    CheckNothingLeft("class driver without a framework library");
+}
+
 static VOID TestTwoClasses(VOID)
 {
     Start(0);
@@ -378,7 +409,7 @@ static VOID TestTwoClasses(VOID)
     HOST_CHECK(BindClass(&First, &FirstClass) == STATUS_SUCCESS);
     HOST_CHECK(BindNamedClass(&First, &SecondClass, L"OtherCx") == STATUS_SUCCESS);
     HOST_CHECK(ClassLoads == 1 && OtherClassLoaded && ClassClients == 2 && FirstClass.ClassModule != SecondClass.ClassModule);
-    HOST_CHECK(((PCLASS_MODULE)SecondClass.ClassModule)->ClassFileObject == NULL);
+    HOST_CHECK(((PCLASS_LIBRARY)SecondClass.ClassModule)->Driver.Device == NULL);
     UnbindClass(&First, &FirstClass);
     HOST_CHECK(BindClass(&First, &FirstClass) == STATUS_SUCCESS && ClassLoads == 1);
     UnbindClass(&First, &SecondClass);
@@ -445,7 +476,7 @@ static VOID TestRegisteredMeanwhile(VOID)
 /* The module describes the image that was loaded for it */
 static VOID TestModuleInformation(VOID)
 {
-    PCLASS_MODULE Module;
+    PCLASS_LIBRARY Module;
 
     Start(3);
     HOST_CHECK(Bind(&First) == STATUS_SUCCESS);
@@ -454,8 +485,8 @@ static VOID TestModuleInformation(VOID)
     Module = FirstClass.ClassModule;
     HOST_CHECK_MSG(Module->Version.Major == 1 && Module->Version.Minor == 7, "class version %u.%u", (unsigned)Module->Version.Major,
                    (unsigned)Module->Version.Minor);
-    HOST_CHECK(Module->ImageAddress == (PVOID)CLASS && Module->ImageSize == 0x4000);
-    HOST_CHECK(Module->ImageName.Length == 10 * sizeof(WCHAR) && !memcmp(Module->ImageName.Buffer, L"testcx.sys", 20));
+    HOST_CHECK(Module->Driver.ImageBase == (PVOID)CLASS && Module->Driver.ImageSize == 0x4000);
+    HOST_CHECK(Module->Driver.Image.Length == 10 * sizeof(WCHAR) && !memcmp(Module->Driver.Image.Buffer, L"testcx.sys", 20));
     UnbindClass(&First, &FirstClass);
 }
 
@@ -549,7 +580,7 @@ static VOID CheckServicePath(PCSTR What, PCWSTR ClassName, ULONG ClassMajor, ULO
     Class.ClassName = (PWSTR)ClassName;
     Class.Version.Major = ClassMajor;
     Info.Version.Major = Major;
-    Status = GetClassServicePath(&Class, &Info, &Path);
+    Status = ServiceOfClass(&Class, &Info, &Path);
     HOST_CHECK_MSG(NT_SUCCESS(Status) == NT_SUCCESS(Expected), "%s: status %#x", What, (unsigned)Status);
     HOST_CHECK_MSG(OpenKeys == 0, "%s: %u keys left", What, OpenKeys);
     if (NT_SUCCESS(Status) && ExpectedPath)
@@ -731,6 +762,8 @@ int main(void)
     RUN_CASE(TestRegisteredMeanwhile);
     RUN_CASE(TestRegistrationFails);
     RUN_CASE(TestRegistrationWithoutLibrary);
+    RUN_CASE(TestRegisteredForItsLibrary);
+    RUN_CASE(TestRegisteredByStranger);
     RUN_CASE(TestTwoClasses);
     RUN_CASE(TestUnknownClient);
     RUN_CASE(TestUnloadRefused);

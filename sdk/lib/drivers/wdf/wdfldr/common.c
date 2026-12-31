@@ -9,210 +9,340 @@
 
 #include "wdfloader.h"
 
-VOID
-FxLdrAcquireLoadedModuleLock(VOID)
+/* What is behind the last backslash. Windows takes a single character there for no name */
+static
+UNICODE_STRING
+PathGetName(
+    _In_ PCUNICODE_STRING Path)
 {
-    KeEnterCriticalRegion();
-    ExAcquireResourceExclusiveLite(&WdfLdrGlobals.LoadedModulesListLock, TRUE);
-}
+    PWCHAR End = Path->Buffer + Path->Length / sizeof(WCHAR);
+    PWCHAR Start = Path->Buffer;
+    PWCHAR Position;
+    UNICODE_STRING Name = { 0 };
 
-VOID
-FxLdrReleaseLoadedModuleLock(VOID)
-{
-    ASSERT(ExIsResourceAcquiredExclusiveLite(&WdfLdrGlobals.LoadedModulesListLock));
-
-    ExReleaseResourceLite(&WdfLdrGlobals.LoadedModulesListLock);
-    KeLeaveCriticalRegion();
-}
-
-VOID
-GetNameFromPath(
-    _In_ PCUNICODE_STRING Path,
-    _Out_ PUNICODE_STRING Name)
-{
-    USHORT end = Path->Length / sizeof(WCHAR);
-    USHORT first = end;
-
-    while (first > 0 && Path->Buffer[first - 1] != L'\\')
-        first--;
-
-    if (first == end || (first > 0 && end - first == 1))
+    for (Position = Start; Position < End; Position++)
     {
-        RtlZeroMemory(Name, sizeof(*Name));
-        return;
+        if (*Position == L'\\')
+            Start = Position + 1;
     }
 
-    Name->Buffer = &Path->Buffer[first];
-    Name->Length = (USHORT)((end - first) * sizeof(WCHAR));
-    Name->MaximumLength = Name->Length;
+    if (Start == Path->Buffer || End - Start > 1)
+    {
+        Name.Buffer = Start;
+        Name.Length = Name.MaximumLength = (USHORT)((End - Start) * sizeof(WCHAR));
+    }
+
+    return Name;
 }
 
+/* The copy is terminated */
 static
 NTSTATUS
-CopyImageName(
-    _In_ PKEY_VALUE_PARTIAL_INFORMATION ImagePath,
-    _Out_ PUNICODE_STRING ImageName)
+StringCopy(
+    _In_ PCUNICODE_STRING Source,
+    _Out_ PUNICODE_STRING Copy)
 {
-    NTSTATUS status;
-    UNICODE_STRING path;
-    UNICODE_STRING name;
-    USHORT size;
+    USHORT Size;
+    NTSTATUS Status;
 
-    if (ImagePath->Type != REG_SZ && ImagePath->Type != REG_EXPAND_SZ)
-        return STATUS_OBJECT_TYPE_MISMATCH;
+    RtlZeroMemory(Copy, sizeof(*Copy));
 
-    if (ImagePath->DataLength == 0 || ImagePath->DataLength > MAXUSHORT)
-        return STATUS_INVALID_PARAMETER;
+    Status = RtlUShortAdd(Source->Length, sizeof(UNICODE_NULL), &Size);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
-    path.Buffer = (PWCH)ImagePath->Data;
-    path.Length = (USHORT)ImagePath->DataLength;
-    path.MaximumLength = path.Length;
-
-    if (path.Length >= sizeof(WCHAR) &&
-        path.Buffer[path.Length / sizeof(WCHAR) - 1] == UNICODE_NULL)
-    {
-        path.Length -= sizeof(WCHAR);
-    }
-
-    GetNameFromPath(&path, &name);
-    if (name.Length == 0)
-        return STATUS_INVALID_PARAMETER;
-
-    status = RtlUShortAdd(name.Length, sizeof(UNICODE_NULL), &size);
-    if (!NT_SUCCESS(status))
-        return status;
-
-    ImageName->Buffer = ExAllocatePoolZero(PagedPool, size, WDFLDR_TAG);
-    if (ImageName->Buffer == NULL)
+    Copy->Buffer = ExAllocatePoolZero(PagedPool, Size, WDFLDR_TAG);
+    if (!Copy->Buffer)
         return STATUS_INSUFFICIENT_RESOURCES;
 
-    ImageName->MaximumLength = size;
-    RtlCopyUnicodeString(ImageName, &name);
-    ASSERT(ImageName->Length == name.Length);
-
+    Copy->MaximumLength = Size;
+    RtlCopyUnicodeString(Copy, Source);
     return STATUS_SUCCESS;
 }
 
 NTSTATUS
-GetImageName(
-    _In_ PCUNICODE_STRING ServicePath,
-    _Out_ PUNICODE_STRING ImageName)
+ServiceReadImageName(
+    _In_ PCUNICODE_STRING Service,
+    _Out_ PUNICODE_STRING Image)
 {
-    NTSTATUS status;
-    OBJECT_ATTRIBUTES objectAttributes;
-    HANDLE keyHandle;
-    PKEY_VALUE_PARTIAL_INFORMATION imagePath;
-    UNICODE_STRING valueName = RTL_CONSTANT_STRING(L"ImagePath");
+    UNICODE_STRING ValueName = RTL_CONSTANT_STRING(L"ImagePath");
+    PKEY_VALUE_PARTIAL_INFORMATION Value = NULL;
+    UNICODE_STRING Path;
+    HANDLE Key;
+    NTSTATUS Status;
 
-    RtlZeroMemory(ImageName, sizeof(*ImageName));
+    RtlZeroMemory(Image, sizeof(*Image));
 
-    InitializeObjectAttributes(&objectAttributes,
-                               (PUNICODE_STRING)ServicePath,
-                               OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE,
-                               NULL,
-                               NULL);
-
-    status = ZwOpenKey(&keyHandle, KEY_READ, &objectAttributes);
-    if (!NT_SUCCESS(status))
+    Status = RegistryOpenKey(NULL, Service, KEY_READ, &Key);
+    if (NT_SUCCESS(Status))
     {
-        __DBGPRINT(("ERROR: GetImageName failed with status 0x%x\n", status));
-        return status;
+        Status = RegistryReadValue(Key, &ValueName, &Value);
+        ZwClose(Key);
     }
 
-    status = FxLdrQueryData(keyHandle, &valueName, WDFLDR_TAG, &imagePath);
-    ZwClose(keyHandle);
-    if (NT_SUCCESS(status))
+    if (NT_SUCCESS(Status))
+        Status = RegistryGetText(Value, &Path);
+
+    if (NT_SUCCESS(Status))
     {
-        status = CopyImageName(imagePath, ImageName);
-        ExFreePoolWithTag(imagePath, WDFLDR_TAG);
+        Path = PathGetName(&Path);
+        Status = Path.Length ? StringCopy(&Path, Image) : STATUS_INVALID_PARAMETER;
     }
 
-    if (NT_SUCCESS(status))
-    {
-        __DBGPRINT(("Version Image Name \"%wZ\"\n", ImageName));
-    }
+    if (Value)
+        ExFreePoolWithTag(Value, WDFLDR_TAG);
+
+    if (NT_SUCCESS(Status))
+        LoaderDetail("The image of %wZ is %wZ\n", Service, Image);
     else
+        LoaderError("The image of %wZ is not known, status 0x%x\n", Service, Status);
+
+    return Status;
+}
+
+/* More images may be loaded between the two calls */
+static
+NTSTATUS
+ImageQueryLoaded(
+    _Outptr_ PAUX_MODULE_EXTENDED_INFO *Modules,
+    _Out_ PULONG Count)
+{
+    NTSTATUS Status = STATUS_BUFFER_TOO_SMALL;
+    ULONG Size = 0;
+
+    while (Status == STATUS_BUFFER_TOO_SMALL)
     {
-        __DBGPRINT(("ERROR: GetImageName failed with status 0x%x\n", status));
+        Status = AuxKlibQueryModuleInformation(&Size, sizeof(**Modules), NULL);
+        if (!NT_SUCCESS(Status))
+            break;
+
+        *Modules = ExAllocatePoolZero(PagedPool, Size, WDFLDR_TAG);
+        if (!*Modules)
+            return STATUS_INSUFFICIENT_RESOURCES;
+
+        Status = AuxKlibQueryModuleInformation(&Size, sizeof(**Modules), *Modules);
+        if (!NT_SUCCESS(Status))
+            ExFreePoolWithTag(*Modules, WDFLDR_TAG);
     }
 
-    return status;
+    *Count = Size / sizeof(**Modules);
+    return Status;
 }
 
 static
-NTSTATUS
-QueryLoadedImages(
-    _Out_ PAUX_MODULE_EXTENDED_INFO* Images,
-    _Out_ PULONG ImagesSize)
+BOOLEAN
+ImageIsNamed(
+    _In_ const AUX_MODULE_EXTENDED_INFO *Module,
+    _In_ PCANSI_STRING Name)
 {
-    NTSTATUS status;
-    PAUX_MODULE_EXTENDED_INFO images;
-
-    *Images = NULL;
-
-    do
-    {
-        status = AuxKlibQueryModuleInformation(ImagesSize, sizeof(*images), NULL);
-        if (!NT_SUCCESS(status))
-            return status;
-
-        images = ExAllocatePoolZero(PagedPool, *ImagesSize, WDFLDR_TAG);
-        if (images == NULL)
-            return STATUS_INSUFFICIENT_RESOURCES;
-
-        status = AuxKlibQueryModuleInformation(ImagesSize, sizeof(*images), images);
-        if (!NT_SUCCESS(status))
-            ExFreePoolWithTag(images, WDFLDR_TAG);
-    } while (status == STATUS_BUFFER_TOO_SMALL);
-
-    if (NT_SUCCESS(status))
-        *Images = images;
-
-    return status;
+    return Module->FileNameOffset < sizeof(Module->FullPathName) &&
+           _strnicmp((PCSTR)Module->FullPathName + Module->FileNameOffset, Name->Buffer, Name->Length) == 0;
 }
 
+/* An image that is not loaded is no error: the library may be loaded later. Base and size stay then */
 NTSTATUS
-GetImageInfo(
-    _In_ PCUNICODE_STRING ImageName,
-    _Out_ PVOID* ImageBase,
-    _Out_ PULONG ImageSize)
+ImageFind(
+    _In_ PCUNICODE_STRING Image,
+    _Inout_ PVOID *Base,
+    _Inout_ PULONG Size)
 {
-    NTSTATUS status;
-    ANSI_STRING ansiImageName;
-    PAUX_MODULE_EXTENDED_INFO images;
-    ULONG imagesSize;
+    PAUX_MODULE_EXTENDED_INFO Modules;
+    ANSI_STRING Name;
+    ULONG Count, i;
+    NTSTATUS Status;
 
-    status = RtlUnicodeStringToAnsiString(&ansiImageName, ImageName, TRUE);
-    if (!NT_SUCCESS(status))
+    Status = RtlUnicodeStringToAnsiString(&Name, Image, TRUE);
+    if (NT_SUCCESS(Status))
     {
-        __DBGPRINT(("ERROR: RtlUnicodeStringToAnsiString failed with Status 0x%x\n", status));
-        return status;
-    }
-
-    status = QueryLoadedImages(&images, &imagesSize);
-    if (NT_SUCCESS(status))
-    {
-        for (ULONG i = 0; i < imagesSize / sizeof(*images); i++)
+        Status = ImageQueryLoaded(&Modules, &Count);
+        if (NT_SUCCESS(Status))
         {
-            if (images[i].FileNameOffset < AUX_KLIB_MODULE_PATH_LEN &&
-                _strnicmp(&images[i].FullPathName[images[i].FileNameOffset],
-                          ansiImageName.Buffer,
-                          ansiImageName.Length) == 0)
+            for (i = 0; i < Count && !ImageIsNamed(&Modules[i], &Name); i++)
+                ;
+
+            if (i < Count)
             {
-                *ImageBase = images[i].BasicInfo.ImageBase;
-                *ImageSize = images[i].ImageSize;
-                break;
+                *Base = Modules[i].BasicInfo.ImageBase;
+                *Size = Modules[i].ImageSize;
             }
+
+            ExFreePoolWithTag(Modules, WDFLDR_TAG);
         }
 
-        ExFreePoolWithTag(images, WDFLDR_TAG);
+        RtlFreeAnsiString(&Name);
     }
-    else
+
+    if (!NT_SUCCESS(Status))
+        LoaderError("The loaded images cannot be searched for %wZ, status 0x%x\n", Image, Status);
+
+    return Status;
+}
+
+static
+VOID
+DriverFree(
+    _In_ PLOADER_DRIVER Driver)
+{
+    ASSERT(IsListEmpty(&Driver->ClientList));
+
+    DriverCloseDevice(Driver);
+
+    if (Driver->Image.Buffer)
+        ExFreePoolWithTag(Driver->Image.Buffer, WDFLDR_TAG);
+    if (Driver->Service.Buffer)
+        ExFreePoolWithTag(Driver->Service.Buffer, WDFLDR_TAG);
+
+    ExDeleteResourceLite(&Driver->ClientLock);
+    ExFreePoolWithTag(Driver, WDFLDR_TAG);
+}
+
+/* The first reference is the one of the list that the caller puts the driver into */
+NTSTATUS
+DriverCreate(
+    _In_ SIZE_T Size,
+    _In_ PCUNICODE_STRING Service,
+    _Outptr_ PVOID *Module)
+{
+    PLOADER_DRIVER Driver;
+    NTSTATUS Status;
+
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&Loader.Lock));
+
+    *Module = NULL;
+
+    Driver = ExAllocatePoolZero(NonPagedPool, Size, WDFLDR_TAG);
+    if (!Driver)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    Status = ExInitializeResourceLite(&Driver->ClientLock);
+    if (!NT_SUCCESS(Status))
     {
-        __DBGPRINT(("ERROR: AuxKlibQueryModuleInformation failed with Status 0x%x\n", status));
+        ExFreePoolWithTag(Driver, WDFLDR_TAG);
+        return Status;
     }
 
-    RtlFreeAnsiString(&ansiImageName);
+    Driver->References = 1;
+    Driver->IsBootStart = ServiceIsBootStart(Service);
+    InitializeListHead(&Driver->ListEntry);
+    InitializeListHead(&Driver->ClientList);
 
-    return status;
+    Status = StringCopy(Service, &Driver->Service);
+    if (NT_SUCCESS(Status))
+        Status = ServiceReadImageName(Service, &Driver->Image);
+    if (NT_SUCCESS(Status))
+        Status = ImageFind(&Driver->Image, &Driver->ImageBase, &Driver->ImageSize);
+
+    if (!NT_SUCCESS(Status))
+    {
+        LoaderError("No library is made for %wZ, status 0x%x\n", Service, Status);
+        DriverFree(Driver);
+        return Status;
+    }
+
+    *Module = Driver;
+    return STATUS_SUCCESS;
+}
+
+BOOLEAN
+DriverLeaveList(
+    _Inout_ PLOADER_DRIVER Driver)
+{
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&Loader.Lock));
+
+    if (IsListEmpty(&Driver->ListEntry))
+        return FALSE;
+
+    RemoveEntryList(&Driver->ListEntry);
+    InitializeListHead(&Driver->ListEntry);
+    return TRUE;
+}
+
+VOID
+DriverReference(
+    _Inout_ PLOADER_DRIVER Driver)
+{
+    LoaderLock(&Loader.Lock);
+    ASSERT(Driver->References > 0);
+    Driver->References++;
+    LoaderUnlock(&Loader.Lock);
+}
+
+VOID
+DriverRelease(
+    _In_ PLOADER_DRIVER Driver)
+{
+    BOOLEAN IsLast;
+
+    LoaderLock(&Loader.Lock);
+    ASSERT(Driver->References > 0);
+    IsLast = --Driver->References == 0;
+    if (IsLast)
+        DriverLeaveList(Driver);
+    LoaderUnlock(&Loader.Lock);
+
+    if (IsLast)
+        DriverFree(Driver);
+}
+
+/* The path of a service key can be written in different ways, so only the name counts */
+PVOID
+DriverFind(
+    _In_ PLIST_ENTRY List,
+    _In_ PCUNICODE_STRING Service)
+{
+    UNICODE_STRING Wanted = PathGetName(Service);
+    PLOADER_DRIVER Driver;
+
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&Loader.Lock));
+
+    FOR_EACH_ENTRY(Driver, List, LOADER_DRIVER, ListEntry)
+    {
+        UNICODE_STRING Name = PathGetName(&Driver->Service);
+
+        if (RtlEqualUnicodeString(&Name, &Wanted, TRUE))
+            return Driver;
+    }
+
+    return NULL;
+}
+
+/* The open device keeps the driver loaded while the loader has pointers into it */
+NTSTATUS
+DriverOpenDevice(
+    _Inout_ PLOADER_DRIVER Driver,
+    _In_opt_ PCUNICODE_STRING DeviceName)
+{
+    PDEVICE_OBJECT DeviceObject;
+
+    if (!DeviceName)
+        return STATUS_SUCCESS;
+
+    return IoGetDeviceObjectPointer((PUNICODE_STRING)DeviceName, FILE_READ_DATA, &Driver->Device, &DeviceObject);
+}
+
+VOID
+DriverCloseDevice(
+    _Inout_ PLOADER_DRIVER Driver)
+{
+    PFILE_OBJECT Device = Driver->Device;
+
+    Driver->Device = NULL;
+    if (Device)
+        ObDereferenceObject(Device);
+}
+
+VOID
+DriverUnload(
+    _Inout_ PLOADER_DRIVER Driver)
+{
+    NTSTATUS Status;
+
+    DriverCloseDevice(Driver);
+
+    LoaderDetail("%wZ is not needed any more\n", &Driver->Service);
+
+    /* Somebody else may have stopped the service already */
+    Status = ZwUnloadDriver(&Driver->Service);
+    if (!NT_SUCCESS(Status))
+        LoaderError("%wZ is not unloaded, status 0x%x\n", &Driver->Service, Status);
 }

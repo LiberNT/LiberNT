@@ -1,19 +1,16 @@
 /*
  * PROJECT:     ReactOS WdfLdr driver
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     WdfLdr driver - exported functions
+ * PURPOSE:     WdfLdr driver - what drivers and libraries share with the loader
  * COPYRIGHT:   Copyright 2021 Max Korostil (mrmks04@yandex.ru)
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#ifndef __WDFLDR_H__
-#define __WDFLDR_H__
+#pragma once
 
 #include <ntddk.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
+/* fxldr.h has the calls between a driver and its framework library. The names here are those of wdf111.h and later */
 
 typedef ULONG WDF_MAJOR_VERSION, WDF_MINOR_VERSION, WDF_BUILD_NUMBER;
 
@@ -22,16 +19,15 @@ typedef struct _WDF_BIND_INFO *PWDF_BIND_INFO;
 typedef struct _WDF_LIBRARY_INFO *PWDF_LIBRARY_INFO;
 typedef struct _WDF_CLASS_BIND_INFO *PWDF_CLASS_BIND_INFO;
 
+/* The caller names the interface it wants and has the room for it behind the header */
 typedef struct _WDF_INTERFACE_HEADER
 {
     const GUID *InterfaceType;
     ULONG InterfaceSize;
 } WDF_INTERFACE_HEADER, *PWDF_INTERFACE_HEADER;
 
-typedef NTSTATUS
-(NTAPI *PWDF_LDR_DIAGNOSTICS_VALUE_BY_NAME_AS_ULONG)(
-    _In_ PUNICODE_STRING ValueName,
-    _Out_ PULONG Value);
+typedef NTSTATUS NTAPI WDF_LDR_DIAGNOSTICS_VALUE(_In_ PUNICODE_STRING ValueName, _Out_ PULONG Value);
+typedef WDF_LDR_DIAGNOSTICS_VALUE *PWDF_LDR_DIAGNOSTICS_VALUE_BY_NAME_AS_ULONG;
 
 typedef struct _WDF_CLASS_VERSION
 {
@@ -40,68 +36,49 @@ typedef struct _WDF_CLASS_VERSION
     WDF_BUILD_NUMBER Build;
 } WDF_CLASS_VERSION, *PWDF_CLASS_VERSION;
 
-typedef NTSTATUS
-(NTAPI *PFN_CLASS_LIBRARY_INIT)(VOID);
-
-typedef VOID
-(NTAPI *PFN_CLASS_LIBRARY_DEINIT)(VOID);
-
-typedef NTSTATUS
-(NTAPI *PFN_CLASS_LIBRARY_BIND_CLIENT)(
-    _In_ PWDF_CLASS_BIND_INFO ClassBindInfo,
-    _In_ PWDF_COMPONENT_GLOBALS ClientGlobals);
-
-typedef VOID
-(NTAPI *PFN_CLASS_LIBRARY_UNBIND_CLIENT)(
-    _In_ PWDF_CLASS_BIND_INFO ClassBindInfo,
-    _In_ PWDF_COMPONENT_GLOBALS ClientGlobals);
+/* What a class library offers to the loader */
+typedef NTSTATUS NTAPI WDF_CLASS_LIBRARY_START(VOID);
+typedef VOID NTAPI WDF_CLASS_LIBRARY_STOP(VOID);
+typedef NTSTATUS NTAPI WDF_CLASS_LIBRARY_ADD_CLIENT(_In_ PWDF_CLASS_BIND_INFO ClassBindInfo,
+                                                    _In_ PWDF_COMPONENT_GLOBALS Globals);
+typedef VOID NTAPI WDF_CLASS_LIBRARY_REMOVE_CLIENT(_In_ PWDF_CLASS_BIND_INFO ClassBindInfo,
+                                                   _In_ PWDF_COMPONENT_GLOBALS Globals);
 
 typedef struct _WDF_CLASS_LIBRARY_INFO
 {
     ULONG Size;
     WDF_CLASS_VERSION Version;
-    PFN_CLASS_LIBRARY_INIT ClassLibraryInitialize;
-    PFN_CLASS_LIBRARY_DEINIT ClassLibraryDeinitialize;
-    PFN_CLASS_LIBRARY_BIND_CLIENT ClassLibraryBindClient;
-    PFN_CLASS_LIBRARY_UNBIND_CLIENT ClassLibraryUnbindClient;
+    WDF_CLASS_LIBRARY_START *ClassLibraryInitialize;
+    WDF_CLASS_LIBRARY_STOP *ClassLibraryDeinitialize;
+    WDF_CLASS_LIBRARY_ADD_CLIENT *ClassLibraryBindClient;
+    WDF_CLASS_LIBRARY_REMOVE_CLIENT *ClassLibraryUnbindClient;
 } WDF_CLASS_LIBRARY_INFO, *PWDF_CLASS_LIBRARY_INFO;
 
-typedef NTSTATUS
-(NTAPI *PFN_WDF_VERSION_BIND_CLASS)(
-    _In_ PWDF_BIND_INFO BindInfo,
-    _In_ PWDF_COMPONENT_GLOBALS ClientGlobals,
-    _In_ PWDF_CLASS_BIND_INFO ClassBindInfo);
+/* A driver can put functions of its own around the bind and the unbind. They get the function of the loader to call */
+typedef NTSTATUS NTAPI WDF_BIND_CLASS(_In_ PWDF_BIND_INFO BindInfo, _In_ PWDF_COMPONENT_GLOBALS Globals,
+                                      _In_ PWDF_CLASS_BIND_INFO ClassBindInfo);
+typedef VOID NTAPI WDF_UNBIND_CLASS(_In_ PWDF_BIND_INFO BindInfo, _In_ PWDF_COMPONENT_GLOBALS Globals,
+                                    _In_ PWDF_CLASS_BIND_INFO ClassBindInfo);
+typedef NTSTATUS NTAPI WDF_CLIENT_BIND_CLASS(_In_ WDF_BIND_CLASS *BindFunction, _In_ PWDF_BIND_INFO BindInfo,
+                                             _In_ PWDF_COMPONENT_GLOBALS Globals,
+                                             _In_ PWDF_CLASS_BIND_INFO ClassBindInfo);
+typedef VOID NTAPI WDF_CLIENT_UNBIND_CLASS(_In_ WDF_UNBIND_CLASS *UnbindFunction, _In_ PWDF_BIND_INFO BindInfo,
+                                           _In_ PWDF_COMPONENT_GLOBALS Globals,
+                                           _In_ PWDF_CLASS_BIND_INFO ClassBindInfo);
 
-typedef VOID
-(NTAPI *PFN_WDF_VERSION_UNBIND_CLASS)(
-    _In_ PWDF_BIND_INFO BindInfo,
-    _In_ PWDF_COMPONENT_GLOBALS ClientGlobals,
-    _In_ PWDF_CLASS_BIND_INFO ClassBindInfo);
-
-typedef NTSTATUS
-(NTAPI *PFN_CLIENT_BIND_CLASS)(
-    _In_ PFN_WDF_VERSION_BIND_CLASS BindFunction,
-    _In_ PWDF_BIND_INFO BindInfo,
-    _In_ PWDF_COMPONENT_GLOBALS ClientGlobals,
-    _In_ PWDF_CLASS_BIND_INFO ClassBindInfo);
-
-typedef VOID
-(NTAPI *PFN_CLIENT_UNBIND_CLASS)(
-    _In_ PFN_WDF_VERSION_UNBIND_CLASS UnbindFunction,
-    _In_ PWDF_BIND_INFO BindInfo,
-    _In_ PWDF_COMPONENT_GLOBALS ClientGlobals,
-    _In_ PWDF_CLASS_BIND_INFO ClassBindInfo);
+/* The class library that a driver wants. The class library fills in the function table */
+typedef VOID (NTAPI *WDF_CLASS_FUNCTION)(VOID);
 
 typedef struct _WDF_CLASS_BIND_INFO
 {
     ULONG Size;
     PWCHAR ClassName;
     WDF_CLASS_VERSION Version;
-    VOID (NTAPI **FunctionTable)(VOID);
+    WDF_CLASS_FUNCTION *FunctionTable;
     ULONG FunctionTableCount;
     PVOID ClassBindInfo;
-    PFN_CLIENT_BIND_CLASS ClientBindClass;
-    PFN_CLIENT_UNBIND_CLASS ClientUnbindClass;
+    WDF_CLIENT_BIND_CLASS *ClientBindClass;
+    WDF_CLIENT_UNBIND_CLASS *ClientUnbindClass;
     PVOID ClassModule;
 } WDF_CLASS_BIND_INFO;
 
@@ -119,71 +96,10 @@ typedef struct _WDF_CLASS_BIND_INFO2
 
 #endif
 
-NTSTATUS
-NTAPI
-DllInitialize(
-    _In_ PUNICODE_STRING RegistryPath);
-
-NTSTATUS
-NTAPI
-DllUnload(VOID);
-
-NTSTATUS
-NTAPI
-WdfLdrQueryInterface(
-    _In_ PWDF_INTERFACE_HEADER LoaderInterface);
-
-NTSTATUS
-NTAPI
-WdfLdrDiagnosticsValueByNameAsULONG(
-    _In_ PUNICODE_STRING ValueName,
-    _Out_ PULONG Value);
-
-NTSTATUS
-NTAPI
-WdfRegisterLibrary(
-    _In_ PWDF_LIBRARY_INFO LibraryInfo,
-    _In_ PUNICODE_STRING ServicePath,
-    _In_ PCUNICODE_STRING LibraryDeviceName);
-
-NTSTATUS
-NTAPI
-WdfVersionBind(
-    _In_ PDRIVER_OBJECT DriverObject,
-    _In_ PUNICODE_STRING RegistryPath,
-    _Inout_ PWDF_BIND_INFO BindInfo,
-    _Out_ PWDF_COMPONENT_GLOBALS *ComponentGlobals);
-
-NTSTATUS
-NTAPI
-WdfVersionUnbind(
-    _In_ PUNICODE_STRING RegistryPath,
-    _In_ PWDF_BIND_INFO BindInfo,
-    _In_ PWDF_COMPONENT_GLOBALS ComponentGlobals);
-
-NTSTATUS
-NTAPI
-WdfRegisterClassLibrary(
-    _In_ PWDF_CLASS_LIBRARY_INFO ClassLibInfo,
-    _In_ PUNICODE_STRING SourceString,
-    _In_ PUNICODE_STRING ObjectName);
-
-NTSTATUS
-NTAPI
-WdfVersionBindClass(
-    _In_ PWDF_BIND_INFO BindInfo,
-    _In_ PWDF_COMPONENT_GLOBALS ClientGlobals,
-    _In_ PWDF_CLASS_BIND_INFO ClassBindInfo);
-
-VOID
-NTAPI
-WdfVersionUnbindClass(
-    _In_ PWDF_BIND_INFO BindInfo,
-    _In_ PWDF_COMPONENT_GLOBALS ClientGlobals,
-    _In_ PWDF_CLASS_BIND_INFO ClassBindInfo);
-
-#ifdef __cplusplus
-}
-#endif
-
-#endif
+EXTERN_C NTSTATUS NTAPI WdfLdrQueryInterface(_Inout_ PWDF_INTERFACE_HEADER LoaderInterface);
+EXTERN_C NTSTATUS NTAPI WdfRegisterClassLibrary(_In_ PWDF_CLASS_LIBRARY_INFO ClassLibraryInfo,
+                                                _In_ PUNICODE_STRING ServicePath,
+                                                _In_opt_ PUNICODE_STRING DeviceName);
+EXTERN_C WDF_LDR_DIAGNOSTICS_VALUE WdfLdrDiagnosticsValueByNameAsULONG;
+EXTERN_C WDF_BIND_CLASS WdfVersionBindClass;
+EXTERN_C WDF_UNBIND_CLASS WdfVersionUnbindClass;

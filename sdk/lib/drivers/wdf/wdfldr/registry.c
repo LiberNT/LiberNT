@@ -13,381 +13,309 @@
 #define KMDF_PATH L"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\Wdf\\Kmdf"
 #define MAX_ULONG_DIGITS 10
 
-static
 NTSTATUS
-OpenKey(
+RegistryOpenKey(
     _In_opt_ HANDLE RootKey,
-    _In_ PUNICODE_STRING Name,
+    _In_ PCUNICODE_STRING Name,
     _In_ ACCESS_MASK Access,
     _Out_ PHANDLE Key)
 {
-    OBJECT_ATTRIBUTES attributes;
-    NTSTATUS status;
+    OBJECT_ATTRIBUTES Attributes;
+    NTSTATUS Status;
 
-    InitializeObjectAttributes(&attributes, Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, RootKey, NULL);
+    InitializeObjectAttributes(&Attributes, (PUNICODE_STRING)Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, RootKey,
+                               NULL);
 
-    status = ZwOpenKey(Key, Access, &attributes);
-    if (!NT_SUCCESS(status))
+    Status = ZwOpenKey(Key, Access, &Attributes);
+    if (!NT_SUCCESS(Status))
+        LoaderError("The key %wZ does not open, status 0x%x\n", Name, Status);
+
+    return Status;
+}
+
+NTSTATUS
+RegistryReadNumber(
+    _In_ HANDLE Key,
+    _In_ PUNICODE_STRING Name,
+    _Out_ PULONG Number)
+{
+    KEY_VALUE_PARTIAL_INFORMATION Value = { 0 };
+    ULONG Length;
+    NTSTATUS Status;
+
+    C_ASSERT(RTL_SIZEOF_THROUGH_FIELD(KEY_VALUE_PARTIAL_INFORMATION, DataLength) + sizeof(ULONG) <= sizeof(Value));
+
+    Status = ZwQueryValueKey(Key, Name, KeyValuePartialInformation, &Value, sizeof(Value), &Length);
+    if (NT_SUCCESS(Status) && (Value.Type != REG_DWORD || Value.DataLength != sizeof(*Number)))
+        Status = STATUS_INVALID_BUFFER_SIZE;
+
+    if (NT_SUCCESS(Status))
+        RtlCopyMemory(Number, Value.Data, sizeof(*Number));
+    else
+        LoaderError("The value %wZ is no number, status 0x%x\n", Name, Status);
+
+    return Status;
+}
+
+/* The value can grow between the two queries */
+NTSTATUS
+RegistryReadValue(
+    _In_ HANDLE Key,
+    _In_ PUNICODE_STRING Name,
+    _Outptr_ PKEY_VALUE_PARTIAL_INFORMATION *Value)
+{
+    ULONG Length;
+    NTSTATUS Status;
+
+    for (;;)
     {
-        *Key = NULL;
-        __DBGPRINT(("ERROR: ZwOpenKey(%wZ) failed with status 0x%x\n", Name, status));
+        *Value = NULL;
+
+        Status = ZwQueryValueKey(Key, Name, KeyValuePartialInformation, NULL, 0, &Length);
+        if (Status != STATUS_BUFFER_TOO_SMALL)
+            break;
+
+        *Value = ExAllocatePoolZero(PagedPool, Length, WDFLDR_TAG);
+        if (!*Value)
+            return STATUS_INSUFFICIENT_RESOURCES;
+
+        Status = ZwQueryValueKey(Key, Name, KeyValuePartialInformation, *Value, Length, &Length);
+        if (NT_SUCCESS(Status))
+            return Status;
+
+        ExFreePoolWithTag(*Value, WDFLDR_TAG);
+        if (Status != STATUS_BUFFER_TOO_SMALL)
+            break;
     }
 
-    return status;
+    ASSERT(!NT_SUCCESS(Status));
+    *Value = NULL;
+    LoaderError("The value %wZ is not read, status 0x%x\n", Name, Status);
+    return Status;
 }
 
-static
 NTSTATUS
-OpenVersionKey(
-    _In_ PWDF_BIND_INFO BindInfo,
-    _Out_ PHANDLE Key)
+RegistryGetText(
+    _In_ PKEY_VALUE_PARTIAL_INFORMATION Value,
+    _Out_ PUNICODE_STRING Text)
 {
-    DECLARE_UNICODE_STRING_SIZE(name, 260);
-    HANDLE versionsKey;
-    NTSTATUS status;
+    USHORT Characters;
 
-    status = RtlUnicodeStringPrintf(&name, KMDF_PATH L"\\%s\\Versions", BindInfo->Component);
-    if (!NT_SUCCESS(status))
-        return status;
+    if (Value->Type != REG_SZ && Value->Type != REG_EXPAND_SZ)
+        return STATUS_OBJECT_TYPE_MISMATCH;
 
-    status = OpenKey(NULL, &name, KEY_QUERY_VALUE, &versionsKey);
-    if (!NT_SUCCESS(status))
-        return status;
-
-    status = RtlIntegerToUnicodeString(BindInfo->Version.Major, 10, &name);
-    if (NT_SUCCESS(status))
-        status = OpenKey(versionsKey, &name, KEY_READ, Key);
-
-    ZwClose(versionsKey);
-    return status;
-}
-
-static
-NTSTATUS
-AllocateServicePath(
-    _In_ SIZE_T NameSize,
-    _Out_ PUNICODE_STRING ServicePath)
-{
-    SIZE_T size = NameSize + sizeof(SERVICES_PATH);
-
-    RtlZeroMemory(ServicePath, sizeof(*ServicePath));
-
-    if (size > UNICODE_STRING_MAX_BYTES)
+    if (Value->DataLength == 0 || Value->DataLength > MAXUSHORT)
         return STATUS_INVALID_PARAMETER;
 
-    ServicePath->Buffer = ExAllocatePoolZero(PagedPool, size, WDFLDR_TAG);
-    if (ServicePath->Buffer == NULL)
-        return STATUS_INSUFFICIENT_RESOURCES;
+    Text->Buffer = (PWCH)Value->Data;
+    Text->Length = Text->MaximumLength = (USHORT)Value->DataLength;
 
-    ServicePath->MaximumLength = (USHORT)size;
+    Characters = Text->Length / sizeof(WCHAR);
+    if (Characters && Text->Buffer[Characters - 1] == UNICODE_NULL)
+        Text->Length -= sizeof(WCHAR);
+
     return STATUS_SUCCESS;
 }
 
+/* Writes the path of a service into a string of its own. NameSize is what the name takes at most, in bytes */
 static
-VOID
-FreeServicePath(
-    _Inout_ PUNICODE_STRING ServicePath)
-{
-    ExFreePoolWithTag(ServicePath->Buffer, WDFLDR_TAG);
-    RtlZeroMemory(ServicePath, sizeof(*ServicePath));
-}
-
 NTSTATUS
-BuildServicePath(
-    _In_ PKEY_VALUE_PARTIAL_INFORMATION KeyValueInformation,
-    _In_ PUNICODE_STRING ServicePath)
+ServicePrintPath(
+    _In_ SIZE_T NameSize,
+    _Out_ PUNICODE_STRING Service,
+    _In_ PCWSTR Format,
+    ...)
 {
-    UNICODE_STRING name;
-    NTSTATUS status;
+    SIZE_T Size = NameSize + sizeof(SERVICES_PATH);
+    va_list Arguments;
+    NTSTATUS Status;
 
-    if (KeyValueInformation->Type != REG_SZ && KeyValueInformation->Type != REG_EXPAND_SZ)
-        return STATUS_OBJECT_TYPE_MISMATCH;
+    RtlZeroMemory(Service, sizeof(*Service));
 
-    if (KeyValueInformation->DataLength == 0 || KeyValueInformation->DataLength > MAXUSHORT)
+    if (Size > UNICODE_STRING_MAX_BYTES)
         return STATUS_INVALID_PARAMETER;
 
-    name.Buffer = (PWCH)KeyValueInformation->Data;
-    name.Length = (USHORT)KeyValueInformation->DataLength;
-    name.MaximumLength = name.Length;
+    Service->Buffer = ExAllocatePoolZero(PagedPool, Size, WDFLDR_TAG);
+    if (!Service->Buffer)
+        return STATUS_INSUFFICIENT_RESOURCES;
 
-    if (name.Length >= sizeof(WCHAR) && name.Buffer[name.Length / sizeof(WCHAR) - 1] == UNICODE_NULL)
-        name.Length -= sizeof(WCHAR);
+    va_start(Arguments, Format);
+    Status = RtlStringCbVPrintfW(Service->Buffer, Size, Format, Arguments);
+    va_end(Arguments);
 
-    status = AllocateServicePath(name.Length, ServicePath);
-    if (!NT_SUCCESS(status))
-        return status;
+    if (NT_SUCCESS(Status))
+    {
+        RtlInitUnicodeString(Service, Service->Buffer);
+    }
+    else
+    {
+        ExFreePoolWithTag(Service->Buffer, WDFLDR_TAG);
+        Service->Buffer = NULL;
+    }
 
-    status = RtlUnicodeStringPrintf(ServicePath, SERVICES_PATH L"%wZ", &name);
-    if (!NT_SUCCESS(status))
-        FreeServicePath(ServicePath);
-
-    return status;
+    return Status;
 }
 
+NTSTATUS
+ServiceFromValue(
+    _In_ PKEY_VALUE_PARTIAL_INFORMATION Value,
+    _Out_ PUNICODE_STRING Service)
+{
+    UNICODE_STRING Name;
+    NTSTATUS Status;
+
+    Status = RegistryGetText(Value, &Name);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    return ServicePrintPath(Name.Length, Service, SERVICES_PATH L"%wZ", &Name);
+}
+
+/* Closes the key */
 static
 NTSTATUS
-ReadServicePath(
+ServiceFromVersionKey(
     _In_ HANDLE VersionKey,
-    _Out_ PUNICODE_STRING ServicePath)
+    _Out_ PUNICODE_STRING Service)
 {
-    UNICODE_STRING valueName = RTL_CONSTANT_STRING(L"Service");
-    PKEY_VALUE_PARTIAL_INFORMATION service;
-    NTSTATUS status;
+    UNICODE_STRING ValueName = RTL_CONSTANT_STRING(L"Service");
+    PKEY_VALUE_PARTIAL_INFORMATION Value;
+    NTSTATUS Status;
 
-    status = FxLdrQueryData(VersionKey, &valueName, WDFLDR_TAG, &service);
-    if (!NT_SUCCESS(status))
-        return status;
+    Status = RegistryReadValue(VersionKey, &ValueName, &Value);
+    ZwClose(VersionKey);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
-    status = BuildServicePath(service, ServicePath);
-    ExFreePoolWithTag(service, WDFLDR_TAG);
-    return status;
+    Status = ServiceFromValue(Value, Service);
+    ExFreePoolWithTag(Value, WDFLDR_TAG);
+    return Status;
 }
 
+/* Opens the key with the number as its name, and closes the root key */
 static
 NTSTATUS
-BuildDefaultServicePath(
-    _In_ PWDF_BIND_INFO BindInfo,
-    _Out_ PUNICODE_STRING ServicePath)
-{
-    NTSTATUS status;
-
-    status = AllocateServicePath(sizeof(L"Wdf01000"), ServicePath);
-    if (!NT_SUCCESS(status))
-        return status;
-
-    status = RtlUnicodeStringPrintf(ServicePath, SERVICES_PATH L"Wdf%02d000", BindInfo->Version.Major);
-    if (!NT_SUCCESS(status))
-        FreeServicePath(ServicePath);
-
-    return status;
-}
-
-NTSTATUS
-GetVersionServicePath(
-    _In_ PWDF_BIND_INFO BindInfo,
-    _Out_ PUNICODE_STRING ServicePath)
-{
-    HANDLE versionKey;
-    NTSTATUS status;
-
-    status = OpenVersionKey(BindInfo, &versionKey);
-    if (NT_SUCCESS(status))
-    {
-        status = ReadServicePath(versionKey, ServicePath);
-        ZwClose(versionKey);
-    }
-
-    if (!NT_SUCCESS(status))
-    {
-        __DBGPRINT(("No service registered, status 0x%x, using the default name\n", status));
-        status = BuildDefaultServicePath(BindInfo, ServicePath);
-    }
-
-    return status;
-}
-
-static
-NTSTATUS
-OpenNumberKey(
+RegistryOpenVersion(
     _In_ HANDLE RootKey,
     _In_ ULONG Number,
+    _In_ ACCESS_MASK Access,
     _Out_ PHANDLE Key)
 {
-    DECLARE_UNICODE_STRING_SIZE(name, MAX_ULONG_DIGITS + 1);
-    NTSTATUS status;
+    DECLARE_UNICODE_STRING_SIZE(Name, MAX_ULONG_DIGITS + 1);
+    NTSTATUS Status;
 
-    status = RtlIntegerToUnicodeString(Number, 10, &name);
-    if (!NT_SUCCESS(status))
-        return status;
+    Status = RtlIntegerToUnicodeString(Number, 10, &Name);
+    if (NT_SUCCESS(Status))
+        Status = RegistryOpenKey(RootKey, &Name, Access, Key);
 
-    return OpenKey(RootKey, &name, KEY_QUERY_VALUE, Key);
+    ZwClose(RootKey);
+    return Status;
 }
 
 static
 NTSTATUS
-OpenClassVersionsKey(
-    _In_ PCWSTR ClassName,
+OpenLibraryVersion(
+    _In_ PWDF_BIND_INFO BindInfo,
     _Out_ PHANDLE Key)
 {
-    DECLARE_CONST_UNICODE_STRING(kmdfPath, KMDF_PATH);
-    DECLARE_UNICODE_STRING_SIZE(name, 260);
-    HANDLE kmdfKey;
-    NTSTATUS status;
+    DECLARE_UNICODE_STRING_SIZE(Path, 260);
+    NTSTATUS Status;
 
-    status = RtlUnicodeStringPrintf(&name, L"%s\\Versions", ClassName);
-    if (!NT_SUCCESS(status))
-        return status;
+    Status = RtlUnicodeStringPrintf(&Path, KMDF_PATH L"\\%s\\Versions", BindInfo->Component);
+    if (NT_SUCCESS(Status))
+        Status = RegistryOpenKey(NULL, &Path, KEY_QUERY_VALUE, Key);
+    if (NT_SUCCESS(Status))
+        Status = RegistryOpenVersion(*Key, BindInfo->Version.Major, KEY_READ, Key);
 
-    status = OpenKey(NULL, (PUNICODE_STRING)&kmdfPath, KEY_QUERY_VALUE, &kmdfKey);
-    if (!NT_SUCCESS(status))
-        return status;
-
-    status = OpenKey(kmdfKey, &name, KEY_QUERY_VALUE, Key);
-    ZwClose(kmdfKey);
-    return status;
+    return Status;
 }
 
+/* A class library has a key for each of its versions, and there one for each version of the framework */
 static
 NTSTATUS
-OpenClassVersionKey(
+OpenClassVersion(
     _In_ PWDF_CLASS_BIND_INFO ClassBindInfo,
     _In_ PWDF_BIND_INFO BindInfo,
     _Out_ PHANDLE Key)
 {
-    HANDLE versionsKey, classVersionKey;
-    NTSTATUS status;
+    static const UNICODE_STRING KmdfPath = RTL_CONSTANT_STRING(KMDF_PATH);
+    DECLARE_UNICODE_STRING_SIZE(Name, 260);
+    HANDLE KmdfKey;
+    NTSTATUS Status;
 
-    status = OpenClassVersionsKey(ClassBindInfo->ClassName, &versionsKey);
-    if (!NT_SUCCESS(status))
-        return status;
+    Status = RtlUnicodeStringPrintf(&Name, L"%s\\Versions", ClassBindInfo->ClassName);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
-    status = OpenNumberKey(versionsKey, ClassBindInfo->Version.Major, &classVersionKey);
-    ZwClose(versionsKey);
-    if (!NT_SUCCESS(status))
-        return status;
+    Status = RegistryOpenKey(NULL, &KmdfPath, KEY_QUERY_VALUE, &KmdfKey);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
-    status = OpenNumberKey(classVersionKey, BindInfo->Version.Major, Key);
-    ZwClose(classVersionKey);
-    return status;
-}
+    Status = RegistryOpenKey(KmdfKey, &Name, KEY_QUERY_VALUE, Key);
+    ZwClose(KmdfKey);
 
-static
-NTSTATUS
-BuildDefaultClassServicePath(
-    _In_ PWDF_CLASS_BIND_INFO ClassBindInfo,
-    _In_ PWDF_BIND_INFO BindInfo,
-    _Out_ PUNICODE_STRING ServicePath)
-{
-    SIZE_T nameLength = wcslen(ClassBindInfo->ClassName) + MAX_ULONG_DIGITS + MAX_ULONG_DIGITS;
-    NTSTATUS status;
+    if (NT_SUCCESS(Status))
+        Status = RegistryOpenVersion(*Key, ClassBindInfo->Version.Major, KEY_QUERY_VALUE, Key);
+    if (NT_SUCCESS(Status))
+        Status = RegistryOpenVersion(*Key, BindInfo->Version.Major, KEY_QUERY_VALUE, Key);
 
-    status = AllocateServicePath(nameLength * sizeof(WCHAR), ServicePath);
-    if (!NT_SUCCESS(status))
-        return status;
-
-    status = RtlUnicodeStringPrintf(ServicePath,
-                                    SERVICES_PATH L"%s%02u%02u",
-                                    ClassBindInfo->ClassName,
-                                    ClassBindInfo->Version.Major,
-                                    BindInfo->Version.Major);
-    if (!NT_SUCCESS(status))
-        FreeServicePath(ServicePath);
-
-    return status;
+    return Status;
 }
 
 NTSTATUS
-GetClassServicePath(
+ServiceOfLibrary(
+    _In_ PWDF_BIND_INFO BindInfo,
+    _Out_ PUNICODE_STRING Service)
+{
+    HANDLE Key;
+    NTSTATUS Status;
+
+    Status = OpenLibraryVersion(BindInfo, &Key);
+    if (NT_SUCCESS(Status))
+        Status = ServiceFromVersionKey(Key, Service);
+    if (NT_SUCCESS(Status))
+        return Status;
+
+    LoaderDetail("No service is registered for the framework library, status 0x%x\n", Status);
+    return ServicePrintPath(sizeof(L"Wdf01000"), Service, SERVICES_PATH L"Wdf%02d000", BindInfo->Version.Major);
+}
+
+NTSTATUS
+ServiceOfClass(
     _In_ PWDF_CLASS_BIND_INFO ClassBindInfo,
     _In_ PWDF_BIND_INFO BindInfo,
-    _Out_ PUNICODE_STRING ServicePath)
+    _Out_ PUNICODE_STRING Service)
 {
-    HANDLE versionKey;
-    NTSTATUS status;
+    SIZE_T NameSize;
+    HANDLE Key;
+    NTSTATUS Status;
 
-    status = OpenClassVersionKey(ClassBindInfo, BindInfo, &versionKey);
-    if (NT_SUCCESS(status))
-    {
-        status = ReadServicePath(versionKey, ServicePath);
-        ZwClose(versionKey);
-    }
+    Status = OpenClassVersion(ClassBindInfo, BindInfo, &Key);
+    if (NT_SUCCESS(Status))
+        Status = ServiceFromVersionKey(Key, Service);
+    if (NT_SUCCESS(Status))
+        return Status;
 
-    if (!NT_SUCCESS(status))
-    {
-        __DBGPRINT(("No class service registered, status 0x%x, using the default name\n", status));
-        status = BuildDefaultClassServicePath(ClassBindInfo, BindInfo, ServicePath);
-    }
+    LoaderDetail("No service is registered for the class library %S, status 0x%x\n", ClassBindInfo->ClassName, Status);
 
-    return status;
+    NameSize = (wcslen(ClassBindInfo->ClassName) + MAX_ULONG_DIGITS + MAX_ULONG_DIGITS) * sizeof(WCHAR);
+    return ServicePrintPath(NameSize, Service, SERVICES_PATH L"%s%02u%02u", ClassBindInfo->ClassName,
+                            ClassBindInfo->Version.Major, BindInfo->Version.Major);
 }
 
 BOOLEAN
-ServiceCheckBootStart(
-    _In_ PUNICODE_STRING Service)
+ServiceIsBootStart(
+    _In_ PCUNICODE_STRING Service)
 {
-    UNICODE_STRING valueName = RTL_CONSTANT_STRING(L"Start");
-    HANDLE serviceKey;
-    ULONG start;
-    NTSTATUS status;
+    UNICODE_STRING ValueName = RTL_CONSTANT_STRING(L"Start");
+    ULONG Start = SERVICE_DISABLED;
+    HANDLE Key;
 
-    status = OpenKey(NULL, Service, KEY_QUERY_VALUE, &serviceKey);
-    if (!NT_SUCCESS(status))
+    if (!NT_SUCCESS(RegistryOpenKey(NULL, Service, KEY_QUERY_VALUE, &Key)))
         return FALSE;
 
-    status = FxLdrQueryUlong(serviceKey, &valueName, &start);
-    ZwClose(serviceKey);
+    RegistryReadNumber(Key, &ValueName, &Start);
+    ZwClose(Key);
 
-    return NT_SUCCESS(status) && start == SERVICE_BOOT_START;
-}
-
-NTSTATUS
-FxLdrQueryUlong(
-    _In_ HANDLE KeyHandle,
-    _In_ PUNICODE_STRING ValueName,
-    _Out_ PULONG Value)
-{
-    KEY_VALUE_PARTIAL_INFORMATION information = { 0 };
-    ULONG length;
-    NTSTATUS status;
-
-    C_ASSERT(sizeof(information) >= FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + sizeof(ULONG));
-
-    status = ZwQueryValueKey(KeyHandle,
-                             ValueName,
-                             KeyValuePartialInformation,
-                             &information,
-                             sizeof(information),
-                             &length);
-    if (!NT_SUCCESS(status))
-    {
-        __DBGPRINT(("ERROR: ZwQueryValueKey(%wZ) failed with status 0x%x\n", ValueName, status));
-        return status;
-    }
-
-    if (information.Type != REG_DWORD || information.DataLength != sizeof(*Value))
-        return STATUS_INVALID_BUFFER_SIZE;
-
-    RtlCopyMemory(Value, information.Data, sizeof(*Value));
-    return STATUS_SUCCESS;
-}
-
-NTSTATUS
-FxLdrQueryData(
-    _In_ HANDLE KeyHandle,
-    _In_ PUNICODE_STRING ValueName,
-    _In_ ULONG Tag,
-    _Out_ PKEY_VALUE_PARTIAL_INFORMATION* KeyValPartialInfo)
-{
-    PKEY_VALUE_PARTIAL_INFORMATION information;
-    ULONG length;
-    NTSTATUS status;
-
-    *KeyValPartialInfo = NULL;
-
-    do
-    {
-        status = ZwQueryValueKey(KeyHandle, ValueName, KeyValuePartialInformation, NULL, 0, &length);
-        if (status != STATUS_BUFFER_TOO_SMALL)
-            break;
-
-        status = RtlULongAdd(length, FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data), &length);
-        if (!NT_SUCCESS(status))
-            break;
-
-        information = ExAllocatePoolZero(PagedPool, length, Tag);
-        if (information == NULL)
-            return STATUS_INSUFFICIENT_RESOURCES;
-
-        status = ZwQueryValueKey(KeyHandle, ValueName, KeyValuePartialInformation, information, length, &length);
-        if (NT_SUCCESS(status))
-        {
-            *KeyValPartialInfo = information;
-            return status;
-        }
-
-        ExFreePoolWithTag(information, Tag);
-    } while (status == STATUS_BUFFER_TOO_SMALL);
-
-    __DBGPRINT(("ERROR: The value %wZ cannot be read, status 0x%x\n", ValueName, status));
-    return status;
+    return Start == SERVICE_BOOT_START;
 }

@@ -14,8 +14,8 @@
 #define CHECK_SIZE(Type, Size) \
     HOST_CHECK_MSG(sizeof(Type) == (Size), #Type " has 0x%lx bytes", (long)sizeof(Type))
 
-WDFLDR_DIAGS WdfLdrDiags;
-WDF_LDR_GLOBALS WdfLdrGlobals;
+ULONG LoaderMessages;
+LOADER_STATE Loader;
 static ULONG Lines;
 
 ULONG __cdecl DbgPrint(PCSTR Format, ...)
@@ -47,11 +47,11 @@ static VOID CheckInterfaces(VOID)
     CHECK_OFFSET(WDF_LOADER_INTERFACE, DiagnosticsValueByNameAsULONG, 0x28);
 
     CHECK_SIZE(WDF_LOADER_INTERFACE_DIAGNOSTIC, 0x18);
-    CHECK_OFFSET(WDF_LOADER_INTERFACE_DIAGNOSTIC, DiagnosticsValueByNameAsULONG, 0x10);
+    CHECK_OFFSET(WDF_LOADER_INTERFACE_DIAGNOSTIC, ReadNumber, 0x10);
 
     CHECK_SIZE(WDF_LOADER_INTERFACE_CLASS_BIND, 0x20);
-    CHECK_OFFSET(WDF_LOADER_INTERFACE_CLASS_BIND, ClassBind, 0x10);
-    CHECK_OFFSET(WDF_LOADER_INTERFACE_CLASS_BIND, ClassUnbind, 0x18);
+    CHECK_OFFSET(WDF_LOADER_INTERFACE_CLASS_BIND, Bind, 0x10);
+    CHECK_OFFSET(WDF_LOADER_INTERFACE_CLASS_BIND, Unbind, 0x18);
 }
 
 static VOID CheckClassBindInfo(VOID)
@@ -97,14 +97,14 @@ static VOID CheckLibraryInfo(VOID)
 
 static ULONG PrintedLines(ULONG Flags, ULONG Kind)
 {
-    WdfLdrDiags.DiagFlags = Flags;
+    LoaderMessages = Flags;
     Lines = 0;
     if (Kind == 0)
-        __DBGPRINT(("%d\n", 42));
+        LoaderError("%d\n", 42);
     else if (Kind == 1)
-        DPRINT_VERBOSE(("%d\n", 42));
+        LoaderDetail("%d\n", 42);
     else
-        DPRINT_ERROR(("%d\n", 42));
+        LoaderPrint(LOADER_CALLS, "%d\n", 42);
     return Lines;
 }
 
@@ -115,10 +115,10 @@ static VOID CheckMessages(VOID)
     for (Kind = 0; Kind < 3; Kind++)
         HOST_CHECK_MSG(PrintedLines(0, Kind) == 0, "message kind %u is printed with all switches off", Kind);
 
-    HOST_CHECK(PrintedLines(DIAGFLAG_ENABLED, 0) == 1);
-    HOST_CHECK(PrintedLines(DIAGFLAG_VERBOSE_LOGGING, 1) == 1);
-    HOST_CHECK(PrintedLines(DIAGFLAG_ENABLED, 1) == 0);
-    HOST_CHECK_MSG(PrintedLines(DIAGFLAG_ENABLED, 2) == 1, "an error is not printed with DbgPrintOn");
+    HOST_CHECK_MSG(PrintedLines(LOADER_ERRORS, 0) == 1, "an error is not printed with DbgPrintOn");
+    HOST_CHECK(PrintedLines(LOADER_DETAILS, 1) == 1);
+    HOST_CHECK(PrintedLines(LOADER_ERRORS, 1) == 0);
+    HOST_CHECK(PrintedLines(LOADER_CALLS, 2) == 1);
 }
 
 int main(void)

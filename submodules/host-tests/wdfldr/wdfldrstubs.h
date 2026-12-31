@@ -58,6 +58,7 @@ static SERVICE Services[] =
 static ULONG LibraryVersion = 1;
 static CLIENT First = { &Services[1] };
 static CLIENT Second = { &Services[2] };
+static CLIENT ClassDriver = { &Services[3] };
 
 static pthread_mutex_t StubLock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t StubChanged = PTHREAD_COND_INITIALIZER;
@@ -70,6 +71,8 @@ static BOOLEAN LibraryLoaded, LoadFails, RegistersNothing, OpenFails, Commission
 static BOOLEAN ClassLoaded, ClassMissing, ClassStartFails, ClassBindFails, ClassUnloadFails, OtherLibraryLoaded, OtherClassLoaded;
 static ULONG ClassLoads, ClassUnloads;
 static ULONG ClassStarts, ClassStops, ClassClients;
+static NTSTATUS Bind(PCLIENT Client);
+static VOID Unbind(PCLIENT Client);
 static PUNICODE_STRING ClientPath;
 static VOID (*WhenSecondIsRead)(VOID);
 static VOID (*WhenLibraryUnloads)(VOID);
@@ -364,6 +367,18 @@ static NTSTATUS LoadClass(VOID)
     return Status;
 }
 
+/* A class driver that is not loaded for a client. It binds to its framework library before it registers */
+static NTSTATUS LoadClassAlone(VOID)
+{
+    NTSTATUS Status = Bind(&ClassDriver);
+
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS, "the class driver is no client, status %#x", (unsigned)Status);
+    Status = LoadClass();
+    if (!NT_SUCCESS(Status))
+        Unbind(&ClassDriver);
+    return Status;
+}
+
 NTSTATUS NTAPI ZwLoadDriver(PUNICODE_STRING DriverServiceName)
 {
     UNICODE_STRING Device = RTL_CONSTANT_STRING(L"\\Device\\KMDF0");
@@ -409,6 +424,8 @@ NTSTATUS NTAPI ZwUnloadDriver(PUNICODE_STRING DriverServiceName)
         if (ClassUnloadFails)
             return STATUS_INVALID_DEVICE_REQUEST;
         ClassLoaded = FALSE;
+        if (ClassDriver.Info.Module)
+            Unbind(&ClassDriver);
         return STATUS_SUCCESS;
     }
     if (RtlEqualUnicodeString(DriverServiceName, &OTHER_CLASS->Path, TRUE))
@@ -437,9 +454,10 @@ NTSTATUS NTAPI ZwUnloadDriver(PUNICODE_STRING DriverServiceName)
 static VOID Start(ULONG LibraryStart)
 {
     LIBRARY->Start = LibraryStart;
-    memset(&WdfLdrGlobals, 0, sizeof(WdfLdrGlobals));
-    InitializeListHead(&WdfLdrGlobals.LoadedModulesList);
-    gAlreadyUnloaded = FALSE;
+    memset(&Loader, 0, sizeof(Loader));
+    InitializeListHead(&Loader.LibraryList);
+    Phase = LoaderRunning;
+    memset(&ClassDriver.Info, 0, sizeof(ClassDriver.Info));
     BlockCount = HeldResources = OpenKeys = FileReferences = 0;
     Loads = Unloads = Commissions = Decommissions = Registered = 0;
     LibraryLoaded = LoadFails = RegistersNothing = OpenFails = CommissionFails = AuxFails = AuxFailsInLibrary = FALSE;
@@ -473,7 +491,7 @@ static VOID CheckNothingLeft(PCSTR What)
     ULONG i;
     SIZE_T j;
 
-    HOST_CHECK_MSG(IsListEmpty(&WdfLdrGlobals.LoadedModulesList), "%s: a module stayed on the list", What);
+    HOST_CHECK_MSG(IsListEmpty(&Loader.LibraryList), "%s: a module stayed on the list", What);
     HOST_CHECK_MSG(HeldResources == 0 && OpenKeys == 0 && FileReferences == 0,
                    "%s: %u locks, %u keys, %u device references left", What, HeldResources, OpenKeys, FileReferences);
     for (i = 0; i < BlockCount; i++)
