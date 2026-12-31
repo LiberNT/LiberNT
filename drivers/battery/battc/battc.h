@@ -1,9 +1,11 @@
 /*
- * PROJECT:     LiberNT Battery Class Driver
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     State of a battery and of the requests that wait for it
- * COPYRIGHT:   Copyright 2026 LiberNT
- */
+* PROJECT:         ReactOS Kernel
+* LICENSE:         GPL - See COPYING in the top level directory
+* FILE:            drivers/battery/battc/battc.h
+* PURPOSE:         Battery Class Driver
+* PROGRAMMERS:     Cameron Gutman (cameron.gutman@reactos.org)
+* COPYRIGHT:       Copyright 2026 LiberNT
+*/
 
 #pragma once
 
