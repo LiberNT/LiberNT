@@ -12,6 +12,7 @@ add_library(oledb32 MODULE
     pool.c
     prompt.c
     rowposition.c
+    rowset.c
     ${CMAKE_CURRENT_BINARY_DIR}/oledb32_stubs.c
     ${CMAKE_CURRENT_BINARY_DIR}/oledb32.def)
 

@@ -50,6 +50,7 @@ HRESULT get_data_source(IUnknown *outer, DWORD clsctx, LPCOLESTR initstring, REF
 #endif
 
 HRESULT create_enumerator(IUnknown *outer, void **obj);
+HRESULT create_connection_enum(BOOL is_points, const CONNECTDATA *items, ULONG count, ULONG pos, void **obj);
 HRESULT create_rowset_convert(void **obj);
 void add_pool_reference(void);
 void release_pool_reference(void);

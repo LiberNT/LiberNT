@@ -15,6 +15,7 @@ extern void func_ErrorInfo(void);
 extern void func_Pool(void);
 extern void func_Prompt(void);
 extern void func_RowPosition(void);
+extern void func_Rowset(void);
 
 const struct test winetest_testlist[] =
 {
@@ -25,5 +26,6 @@ const struct test winetest_testlist[] =
     { "Pool", func_Pool },
     { "Prompt", func_Prompt },
     { "RowPosition", func_RowPosition },
+    { "Rowset", func_Rowset },
     { 0, 0 }
 };

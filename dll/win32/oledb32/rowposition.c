@@ -67,8 +67,6 @@ struct connection_enum
     CONNECTDATA items[1];
 };
 
-static HRESULT create_connection_enum(BOOL is_points, const CONNECTDATA *items, ULONG count, ULONG pos, void **obj);
-
 static struct connection_enum *impl_from_enum(void *iface)
 {
     return CONTAINING_RECORD(iface, struct connection_enum, iface);
@@ -237,7 +235,7 @@ static const IEnumConnectionPointsVtbl enum_points_vtbl =
     enum_points_Clone
 };
 
-static HRESULT create_connection_enum(BOOL is_points, const CONNECTDATA *items, ULONG count, ULONG pos, void **obj)
+HRESULT create_connection_enum(BOOL is_points, const CONNECTDATA *items, ULONG count, ULONG pos, void **obj)
 {
     struct connection_enum *This;
     ULONG i;
