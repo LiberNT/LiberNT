@@ -157,6 +157,18 @@ documented calls.
 - GDI handles: low 16 bits index the table, bits 16 to 22 carry the object
   type, bit 23 marks a stock object, the high byte the reuse count. The type
   bits are what `GetObjectType` reads.
+- `GetCurrentObject(OBJ_BITMAP)` on the DC of a window or display returns the
+  handle of the engine's surface, so every surface has the layout of a bitmap
+  (`W32K_BITMAP`). Three functions turn a bitmap handle into an object:
+  `W32kReferenceBitmap` takes only bitmaps that were created as such, for
+  selecting and for masks; `W32kReferenceBitmapInfo` also takes the picture of
+  a window or display, for sizes and formats; `W32kReferenceBitmapBits` is for
+  reading and writing pixels. The last one gives an empty bitmap of the same
+  size for a display, and for a window protected from capture when another
+  process asks.
+- Engine objects (`W32K_GDI_CREATE_ENGINE`) are deleted only by the engine
+  (`W32kDeleteEngineObject`). `DeleteObject` on one reports success and does
+  nothing.
 
 ### Calls answered in user mode
 

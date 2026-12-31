@@ -34,6 +34,7 @@ host_extract(${glyph_metrics}
         font_GetCharABCWidths font_GetCharABCWidthsI)
 host_c_test(NAME win32k.glyph_metrics SOURCE t_glyph_metrics.c INCLUDES ${CMAKE_CURRENT_BINARY_DIR}
     SOURCES ${glyph_metrics})
+host_c_test(NAME win32k.window_picture SOURCE t_window_picture.c COMPONENT win32kfull)
 set(bezier_code ${CMAKE_CURRENT_BINARY_DIR}/bezier_code.h)
 host_extract(${bezier_code}
     SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kfull/gdi/path.c

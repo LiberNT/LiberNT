@@ -412,6 +412,7 @@ W32kCreatePdev(
             Status = STATUS_INVALID_HANDLE;
             goto Fail;
         }
+        W32K_SURFACE_OF(Primary)->Display = TRUE;
         Pdev->PrimarySurface = W32K_SURFACE_OF(Primary);
     }
     if (Pdev->PrimarySurface->Pdev != Pdev)
@@ -614,6 +615,7 @@ W32kEngChangePdevMode(
     OldSurface = Pdev->PrimarySurface;
     ASSERT(OldSurface != NULL);
     Pdev->Primary = NewPrimary;
+    W32K_SURFACE_OF(NewSurface)->Display = TRUE;
     Pdev->PrimarySurface = W32K_SURFACE_OF(NewSurface);
     Pdev->GdiInfo = GdiInfo;
     Pdev->DevInfo = DevInfo;

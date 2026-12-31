@@ -254,6 +254,7 @@ W32kEngCreateSurface(
     _In_ LONG Width)
 {
     PW32K_SURFACE Surface;
+    PW32K_BITMAP Bitmap;
     PVOID Owned = NULL;
     SIZE_T OwnedSize = 0;
     PEPROCESS UserProcess = NULL;
@@ -308,8 +309,8 @@ W32kEngCreateSurface(
         Delta = 0;
     }
 
-    Surface = W32kCreateGdiObject(W32kGdiTypeSurface, sizeof(W32K_SURFACE), W32K_GDI_CREATE_PUBLIC, &Handle);
-    if (Surface == NULL)
+    Bitmap = W32kCreateGdiObject(W32kGdiTypeSurface, sizeof(*Bitmap), W32K_GDI_CREATE_PUBLIC | W32K_GDI_CREATE_ENGINE, &Handle);
+    if (Bitmap == NULL)
     {
         if (UserProcess != NULL)
             W32kEngFreeUserBits(UserProcess, Owned);
@@ -318,6 +319,12 @@ W32kEngCreateSurface(
         return NULL;
     }
 
+    Bitmap->Info.bmWidth = Size.cx;
+    Bitmap->Info.bmHeight = Size.cy;
+    Bitmap->Info.bmPlanes = 1;
+    Bitmap->Info.bmBitsPixel = (WORD)W32kEngBitsPerPixel(Format);
+    Bitmap->Info.bmWidthBytes = (LONG)((((ULONGLONG)(ULONG)Size.cx * Bitmap->Info.bmBitsPixel + 15) / 16) * 2);
+    Surface = &Bitmap->Surface;
     Surface->OwnedBits = Owned;
     Surface->OwnedSize = OwnedSize;
     Surface->UserBitsProcess = UserProcess;
@@ -395,7 +402,7 @@ EngDeleteSurface(
     _In_ _Post_ptr_invalid_ HSURF Surface)
 {
     PAGED_CODE();
-    return W32kDeleteGdiHandle((HANDLE)Surface, W32kGdiTypeSurface);
+    return W32kDeleteEngineObject((HANDLE)Surface, W32kGdiTypeSurface);
 }
 
 ENGAPI

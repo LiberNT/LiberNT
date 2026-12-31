@@ -728,7 +728,7 @@ NtGdiGetDIBitsInternal(
     if (W32kCaptureUserHeader(pbmi, &Header, &UserSize) && iUsage <= DIB_PAL_COLORS &&
         !(pBits != NULL && (Header.biCompression == BI_JPEG || Header.biCompression == BI_PNG)))
     {
-        Bitmap = W32kReferenceBitmap(hbm);
+        Bitmap = W32kReferenceBitmapBits(hbm);
         if (Bitmap != NULL)
         {
             Result = W32kGetDIBits(Bitmap, Palette, iStartScan, cScans, pBits, pbmi, UserSize, &Header, iUsage,
@@ -1374,7 +1374,7 @@ NtGdiSetBitmapDimension(
     _In_ INT cy,
     _Out_opt_ LPSIZE psizOut)
 {
-    PW32K_BITMAP Bitmap = W32kReferenceBitmap(hbm);
+    PW32K_BITMAP Bitmap = W32kReferenceBitmapInfo(hbm);
     SIZE Previous;
     BOOL Result = TRUE;
 
@@ -1394,7 +1394,7 @@ NtGdiGetBitmapDimension(
     _In_ HBITMAP hbm,
     _Out_ LPSIZE psize)
 {
-    PW32K_BITMAP Bitmap = W32kReferenceBitmap(hbm);
+    PW32K_BITMAP Bitmap = W32kReferenceBitmapInfo(hbm);
     SIZE Dimension;
 
     if (Bitmap == NULL)

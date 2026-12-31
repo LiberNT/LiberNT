@@ -942,7 +942,7 @@ NtGdiGetBitmapBits(
     ULONG Stride;
     LONG Size, Copied, Chunk;
 
-    Bitmap = W32kReferenceBitmap(Handle);
+    Bitmap = W32kReferenceBitmapBits(Handle);
     if (Bitmap == NULL)
     {
         W32kSetLastError(ERROR_INVALID_HANDLE);
@@ -995,10 +995,11 @@ NtGdiSetBitmapBits(
     PUCHAR Target, Source;
     ULONG Stride;
     LONG Size, Copied, Chunk;
+    RECTL Written;
 
     if (Bits == NULL)
         return 0;
-    Bitmap = W32kReferenceBitmap(Handle);
+    Bitmap = W32kReferenceBitmapBits(Handle);
     if (Bitmap == NULL)
     {
         W32kSetLastError(ERROR_INVALID_HANDLE);
@@ -1034,6 +1035,15 @@ NtGdiSetBitmapBits(
     }
     _SEH2_END;
     Surface->iUniq++;
+    if (Count > 0)
+    {
+        Written.left = 0;
+        Written.top = 0;
+        Written.right = Bitmap->Info.bmWidth;
+        Written.bottom = (Count - 1) / (LONG)Stride + 1;
+        ASSERT(Written.bottom <= Bitmap->Info.bmHeight);
+        W32kCompositionSurfaceDrawn(Surface, &Written);
+    }
 
     W32kDereferenceGdiObject(Bitmap);
     return Count;
@@ -1047,7 +1057,7 @@ NtGdiMonoBitmap(
     PW32K_BITMAP Bitmap;
     BOOL Result;
 
-    Bitmap = W32kReferenceBitmap(Handle);
+    Bitmap = W32kReferenceBitmapInfo(Handle);
     if (Bitmap == NULL)
         return FALSE;
     /* FIXME: a 1 bpp DIB section whose colour table is not black and white counts as monochrome */
@@ -1064,7 +1074,7 @@ NtGdiGetDCforBitmap(
     PW32K_BITMAP Bitmap;
     HDC Result;
 
-    Bitmap = W32kReferenceBitmap(Handle);
+    Bitmap = W32kReferenceBitmapInfo(Handle);
     if (Bitmap == NULL)
         return NULL;
     Result = ReadPointerAcquire((PVOID *)&Bitmap->SelectedDc);
@@ -1091,7 +1101,7 @@ APIENTRY
 NtGdiGetBitmapDpiScaleValue(
     _In_ HBITMAP Handle)
 {
-    PW32K_BITMAP Bitmap = W32kReferenceBitmap(Handle);
+    PW32K_BITMAP Bitmap = W32kReferenceBitmapInfo(Handle);
 
     if (Bitmap == NULL)
         return 0;

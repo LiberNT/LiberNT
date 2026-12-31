@@ -370,6 +370,7 @@ extern void func_WaitForInputIdle(void);
 extern void func_WaitMessage(void);
 extern void func_WaitWinEvent(void);
 extern void func_WindowBand(void);
+extern void func_WindowDcBitmap(void);
 extern void func_WindowStationErrors(void);
 extern void func_WindowStationNull(void);
 extern void func_WindowStationAttributes(void);
@@ -753,6 +754,7 @@ const struct test winetest_testlist[] =
     { "WaitMessage", func_WaitMessage },
     { "WaitWinEvent", func_WaitWinEvent },
     { "WindowBand", func_WindowBand },
+    { "WindowDcBitmap", func_WindowDcBitmap },
     { "WindowStationErrors", func_WindowStationErrors },
     { "WindowStationNull", func_WindowStationNull },
     { "WindowStationAttributes", func_WindowStationAttributes },

@@ -116,6 +116,7 @@ W32kSurfaceHoldsSize(
 static
 PW32K_SURFACE
 W32kCreateRedirectionSurface(
+    _In_ PW32K_WINDOW Window,
     _In_ LONG Width,
     _In_ LONG Height,
     _Out_ PVOID *Section,
@@ -183,6 +184,9 @@ W32kCreateRedirectionSurface(
     ASSERT(Surface->BitmapCleanup == NULL);
     ASSERT(Surface->Redirection == NULL);
     Surface->BitmapCleanup = W32kCleanupRedirectionSurface;
+    Surface->Protected = Window->DisplayAffinity != WDA_NONE;
+    WritePointerRelease((PVOID volatile *)&Surface->WindowProcessId, PsGetThreadProcessId(Window->Thread->Thread));
+    ASSERT(Surface->WindowProcessId != NULL);
     *Handle = (HSURF)Bitmap;
     return Surface;
 }
@@ -400,7 +404,7 @@ W32kBeginWindowPrint(
     if (!(TopLevel->Flags & W32K_WINDOW_LAYERED_DRAWN) || Redirection == NULL || Redirection->Surface == NULL ||
         Redirection->PrintSurface != NULL)
         return FALSE;
-    Redirection->PrintSurface = W32kCreateRedirectionSurface(Redirection->Width, Redirection->Height,
+    Redirection->PrintSurface = W32kCreateRedirectionSurface(Redirection->Window, Redirection->Width, Redirection->Height,
                                                              &Redirection->PrintSection, &Stride,
                                                              &Redirection->PrintHandle);
     if (Redirection->PrintSurface == NULL)
@@ -696,7 +700,7 @@ W32kEnsureRedirectionBitmap(
     if (Width <= 0 || Height <= 0)
         return Redirection;
 
-    Surface = W32kCreateRedirectionSurface(Width, Height, &Section, &Stride, &Handle);
+    Surface = W32kCreateRedirectionSurface(TopLevel, Width, Height, &Section, &Stride, &Handle);
     /* FIXME: a window whose new bitmap cannot be allocated keeps drawing into the bitmap of its previous size, or nowhere */
     if (Surface == NULL)
         return Redirection;
@@ -772,6 +776,21 @@ W32kRedirectionSurface(
     ASSERT(Redirection->Surface == NULL || Redirection->Surface->Redirection == Redirection);
     ASSERT(Redirection->PrintSurface == NULL || Redirection->PrintSurface->Redirection == NULL);
     return Redirection->PrintSurface != NULL ? Redirection->PrintSurface : Redirection->Surface;
+}
+
+VOID
+W32kProtectWindowPicture(
+    _In_ PW32K_WINDOW Window)
+{
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Window->Redirection == NULL)
+        return;
+    if (Window->Redirection->Surface != NULL)
+        WriteRelease(&Window->Redirection->Surface->Protected, Window->DisplayAffinity != WDA_NONE);
+    if (Window->Redirection->PrintSurface != NULL)
+        WriteRelease(&Window->Redirection->PrintSurface->Protected, Window->DisplayAffinity != WDA_NONE);
 }
 
 /* The bitmap of a composed window for UpdateLayeredWindow, referenced; NULL if the window has none of its size */

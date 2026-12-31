@@ -24,9 +24,38 @@ typedef struct _W32K_SURFACE
     PW32K_PDEV Pdev;
     PW32K_GDI_CLEANUP BitmapCleanup;
     PVOID Redirection;
+    HANDLE WindowProcessId;
+    LONG Protected;
+    BOOLEAN Display;
 } W32K_SURFACE, *PW32K_SURFACE;
 
 #define W32K_SURFACE_OF(pso) CONTAINING_RECORD((pso), W32K_SURFACE, SurfObj)
+
+typedef struct _W32K_BITMAP_DIB
+{
+    BOOLEAN Present;
+    BOOLEAN External;
+    HANDLE Section;
+    ULONG Offset;
+    PVOID View;
+    PVOID Bits;
+    SIZE_T Size;
+    HANDLE Secure;
+    PEPROCESS Process;
+    BITMAPINFOHEADER Header;
+    DWORD Bitfields[3];
+} W32K_BITMAP_DIB, *PW32K_BITMAP_DIB;
+
+/* Every surface with a handle has this layout: its handle is a bitmap handle to a program */
+typedef struct _W32K_BITMAP
+{
+    W32K_SURFACE Surface;
+    BITMAP Info;
+    SIZE Dimension;
+    HDC SelectedDc;
+    HPALETTE Palette;
+    W32K_BITMAP_DIB Dib;
+} W32K_BITMAP, *PW32K_BITMAP;
 
 typedef struct _W32K_PALETTE
 {

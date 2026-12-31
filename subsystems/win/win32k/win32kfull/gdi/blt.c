@@ -976,6 +976,8 @@ NtGdiSetDIBitsToDeviceInternal(
             W32kDereferenceGdiObject(Bitmap);
             return Lines;
         }
+        if (W32K_GDI_HANDLE_TYPE(hcmXform) == W32kGdiTypeBitmap)
+            return 0;
         /* TODO: ICM color transforms */
     }
     if (pInitBits == NULL || cNumScan == 0)

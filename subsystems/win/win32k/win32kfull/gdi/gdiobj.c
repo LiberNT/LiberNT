@@ -568,8 +568,18 @@ W32kReferenceFont(
     return Object != NULL ? CONTAINING_RECORD(Object, W32K_GDI_FONT, Header) : NULL;
 }
 
+/* The picture of a window or of a display: a bitmap whose bits belong to the engine */
+static
+BOOLEAN
+W32kIsPicture(
+    _In_ const W32K_BITMAP *Bitmap)
+{
+    return Bitmap->Surface.Display || Bitmap->Surface.WindowProcessId != NULL;
+}
+
+/* A bitmap or the picture of a window or display, for functions that do not touch its bits */
 PW32K_BITMAP
-W32kReferenceBitmap(
+W32kReferenceBitmapInfo(
     _In_opt_ HBITMAP Handle)
 {
     PW32K_GDI_OBJECT Object = W32kReferenceGdiHandle(Handle, W32kGdiTypeBitmap);
@@ -578,13 +588,62 @@ W32kReferenceBitmap(
     if (Object == NULL)
         return NULL;
     Bitmap = CONTAINING_RECORD(Object, W32K_BITMAP, Surface.Header);
-    if (Bitmap->Surface.BitmapCleanup == NULL)
+    if (Bitmap->Surface.BitmapCleanup == W32kCleanupBitmap || W32kIsPicture(Bitmap))
+        return Bitmap;
+    W32kDereferenceGdiObject(Object);
+    return NULL;
+}
+
+/* Only a bitmap a program or the window manager created */
+PW32K_BITMAP
+W32kReferenceBitmap(
+    _In_opt_ HBITMAP Handle)
+{
+    PW32K_BITMAP Bitmap = W32kReferenceBitmapInfo(Handle);
+
+    if (Bitmap == NULL)
+        return NULL;
+    if (Bitmap->Surface.BitmapCleanup != W32kCleanupBitmap)
     {
-        W32kDereferenceGdiObject(Object);
+        W32kDereferenceGdiObject(Bitmap);
         return NULL;
     }
-    ASSERT(Bitmap->Surface.BitmapCleanup == W32kCleanupBitmap);
+    ASSERT(!W32kIsPicture(Bitmap));
     return Bitmap;
+}
+
+/*
+ * The same for functions that read or write the bits. A display, and to another process a window that is protected from
+ * capture, shows an empty bitmap of its size.
+ */
+PW32K_BITMAP
+W32kReferenceBitmapBits(
+    _In_opt_ HBITMAP Handle)
+{
+    PW32K_BITMAP Bitmap = W32kReferenceBitmapInfo(Handle);
+    PW32K_BITMAP Empty;
+    HBITMAP EmptyHandle;
+
+    PAGED_CODE();
+    if (Bitmap == NULL || Bitmap->Surface.BitmapCleanup == W32kCleanupBitmap)
+        return Bitmap;
+    ASSERT(W32kIsPicture(Bitmap));
+    if (!Bitmap->Surface.Display &&
+        (!ReadAcquire(&Bitmap->Surface.Protected) || Bitmap->Surface.WindowProcessId == PsGetCurrentProcessId()))
+    {
+        ASSERT(Bitmap->Surface.SurfObj.pvScan0 != NULL);
+        return Bitmap;
+    }
+
+    /* FIXME: what a program writes into the bitmap of a display is lost */
+    Empty = NULL;
+    if (Bitmap->Info.bmWidth > 0 && Bitmap->Info.bmHeight > 0)
+        Empty = W32kCreateBitmapObject(Bitmap->Info.bmWidth, Bitmap->Info.bmHeight, Bitmap->Info.bmBitsPixel,
+                                       W32K_GDI_CREATE_PUBLIC, &EmptyHandle);
+    W32kDereferenceGdiObject(Bitmap);
+    if (Empty != NULL && !W32kDeleteGdiHandle(EmptyHandle, W32kGdiTypeBitmap))
+        ASSERT(FALSE);
+    return Empty;
 }
 
 static
@@ -665,6 +724,7 @@ W32kCopyBitmap(
     if (Copy == NULL)
         return NULL;
     ASSERT(Copy->Surface.SurfObj.cjBits == Source->Surface.SurfObj.cjBits);
+    ASSERT(Copy->Surface.SurfObj.lDelta == Source->Surface.SurfObj.lDelta || Source->Dib.Present);
     RtlCopyMemory(Copy->Surface.SurfObj.pvBits, Source->Surface.SurfObj.pvBits, Copy->Surface.SurfObj.cjBits);
     if (!W32kDeleteGdiHandle(Handle, W32kGdiTypeBitmap))
         ASSERT(FALSE);
@@ -683,7 +743,7 @@ NtGdiCreatePatternBrushInternal(
 
     UNREFERENCED_PARAMETER(Is8x8);
 
-    Bitmap = W32kReferenceBitmap(BitmapHandle);
+    Bitmap = W32kReferenceBitmapBits(BitmapHandle);
     if (Bitmap == NULL)
         return NULL;
     Pattern = W32kCopyBitmap(Bitmap);
@@ -1309,7 +1369,7 @@ W32kGetObject(
             Result = Size;
             break;
         case W32kGdiTypeBitmap:
-            Bitmap = W32kReferenceBitmap(Handle);
+            Bitmap = W32kReferenceBitmapInfo(Handle);
             if (Bitmap == NULL)
                 return 0;
             Local.Section.dsBm = Bitmap->Info;

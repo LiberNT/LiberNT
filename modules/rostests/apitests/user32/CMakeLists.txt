@@ -361,6 +361,7 @@ list(APPEND SOURCE
     WaitMessage.c
     WaitWinEvent.c
     WindowBand.c
+    WindowDcBitmap.c
     WindowStationErrors.c
     WindowStationNull.c
     WindowStationAttributes.c

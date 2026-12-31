@@ -1038,6 +1038,7 @@ VOID W32kFinishWindowPaint(_Inout_ PW32K_WINDOW TopLevel);
 VOID W32kEndWindowPrint(_Inout_ PW32K_WINDOW TopLevel);
 BOOLEAN W32kIsWindowPrinting(_In_ PW32K_WINDOW TopLevel);
 VOID W32kCleanupWindowRedirection(_Inout_ PW32K_WINDOW Window);
+VOID W32kProtectWindowPicture(_In_ PW32K_WINDOW Window);
 
 /* power.c */
 BOOLEAN W32kRegisterPowerNotify(_Inout_ PLNTPOWERNOTIFY Request);

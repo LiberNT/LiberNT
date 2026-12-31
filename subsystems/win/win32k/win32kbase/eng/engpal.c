@@ -188,7 +188,7 @@ EngCreatePalette(
     }
 
     Size = FIELD_OFFSET(W32K_PALETTE, Storage) + (SIZE_T)max(Count, 1) * sizeof(ULONG);
-    Palette = W32kCreateGdiObject(W32kGdiTypePalette, Size, W32K_GDI_CREATE_PUBLIC, &Handle);
+    Palette = W32kCreateGdiObject(W32kGdiTypePalette, Size, W32K_GDI_CREATE_PUBLIC | W32K_GDI_CREATE_ENGINE, &Handle);
     if (Palette == NULL)
         return NULL;
 
@@ -217,7 +217,7 @@ EngDeletePalette(
     _In_ _Post_ptr_invalid_ HPALETTE Palette)
 {
     PAGED_CODE();
-    return W32kDeleteGdiHandle((HANDLE)Palette, W32kGdiTypePalette);
+    return W32kDeleteEngineObject((HANDLE)Palette, W32kGdiTypePalette);
 }
 
 PW32K_PALETTE

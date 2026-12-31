@@ -703,6 +703,7 @@ NtUserSetWindowDisplayAffinity(
     if (Window->DisplayAffinity != Affinity)
     {
         Window->DisplayAffinity = Affinity;
+        W32kProtectWindowPicture(Window);
         W32kCaptureChanged(Window);
     }
     W32kLeaveUser();

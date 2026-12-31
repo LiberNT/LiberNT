@@ -11,6 +11,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+HANDLE NTAPI PsGetThreadProcessId(PETHREAD Thread) { (VOID)Thread; return (HANDLE)(ULONG_PTR)0x40; }
+
 #define MAX_FAKES 32
 
 typedef struct _FAKE_SECTION

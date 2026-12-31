@@ -29,6 +29,10 @@ typedef struct _W32K_GDI_ENTRY
 #define W32K_GDI_ENTRY_STOCK 0x02
 #define W32K_GDI_ENTRY_SYSTEM 0x04
 #define W32K_GDI_ENTRY_UNDELETABLE 0x08
+#define W32K_GDI_ENTRY_ENGINE 0x10
+
+/* The owner of such an object never changes */
+#define W32K_GDI_ENTRY_FIXED (W32K_GDI_ENTRY_STOCK | W32K_GDI_ENTRY_SYSTEM | W32K_GDI_ENTRY_ENGINE)
 
 #define W32K_GDI_TABLE_INITIAL 0x400UL
 #define W32K_GDI_FREE_END ((ULONG_PTR)0)
@@ -320,8 +324,9 @@ W32kCreateGdiObject(
     PAGED_CODE();
     ASSERT(W32kIsGdiType(Type));
     ASSERT(Size >= sizeof(W32K_GDI_OBJECT));
-    ASSERT((Flags & ~(W32K_GDI_CREATE_PUBLIC | W32K_GDI_CREATE_SYSTEM)) == 0);
-    ASSERT(!(Flags & W32K_GDI_CREATE_SYSTEM) || (Flags & W32K_GDI_CREATE_PUBLIC));
+    ASSERT((Flags & ~(W32K_GDI_CREATE_PUBLIC | W32K_GDI_CREATE_SYSTEM | W32K_GDI_CREATE_ENGINE)) == 0);
+    ASSERT(!(Flags & (W32K_GDI_CREATE_SYSTEM | W32K_GDI_CREATE_ENGINE)) || (Flags & W32K_GDI_CREATE_PUBLIC));
+    ASSERT(!(Flags & W32K_GDI_CREATE_ENGINE) || Type == W32kGdiTypeSurface || Type == W32kGdiTypePalette);
     ASSERT(Handle != NULL);
 
     *Handle = NULL;
@@ -342,6 +347,8 @@ W32kCreateGdiObject(
     Entry->Unique++;
     Entry->Type = (UCHAR)Type;
     Entry->Flags = (Flags & W32K_GDI_CREATE_SYSTEM) ? W32K_GDI_ENTRY_SYSTEM : 0;
+    if (Flags & W32K_GDI_CREATE_ENGINE)
+        Entry->Flags |= W32K_GDI_ENTRY_ENGINE;
     Entry->OwnerProcessId = (Flags & W32K_GDI_CREATE_PUBLIC) ? NULL : PsGetCurrentProcessId();
     Object->Handle = W32K_MAKE_GDI_HANDLE(Index, Type, Entry->Unique);
     Object->References = 2;
@@ -449,7 +456,7 @@ W32kSetGdiOwner(
     ASSERT(Index < W32kGdiUsed);
     Entry = &W32kGdiEntries[Index];
     ASSERT(Entry->Object == Header);
-    ASSERT(!(Entry->Flags & (W32K_GDI_ENTRY_STOCK | W32K_GDI_ENTRY_SYSTEM)));
+    ASSERT(!(Entry->Flags & W32K_GDI_ENTRY_FIXED));
     Entry->OwnerProcessId = ProcessId;
     Header->OwnerProcessId = ProcessId;
     if (!(Entry->Flags & W32K_GDI_ENTRY_DELETED))
@@ -656,11 +663,12 @@ W32kRegisterGdiCleanup(
     ASSERT(Previous == NULL || Previous == (PVOID)Cleanup);
 }
 
+static
 BOOLEAN
-NTAPI
-W32kDeleteGdiHandle(
+W32kDeleteGdiEntry(
     _In_ HANDLE Handle,
-    _In_ W32K_GDI_TYPE Type)
+    _In_ W32K_GDI_TYPE Type,
+    _In_ BOOLEAN Engine)
 {
     PW32K_GDI_ENTRY Entry;
     PW32K_GDI_OBJECT Object;
@@ -684,7 +692,7 @@ W32kDeleteGdiHandle(
         W32kReleaseGdiExclusive();
         return TRUE;
     }
-    if (Entry->Flags & W32K_GDI_ENTRY_UNDELETABLE)
+    if ((Entry->Flags & W32K_GDI_ENTRY_UNDELETABLE) || ((Entry->Flags & W32K_GDI_ENTRY_ENGINE) && !Engine))
     {
         W32kReleaseGdiExclusive();
         return TRUE;
@@ -716,6 +724,27 @@ W32kDeleteGdiHandle(
     return TRUE;
 }
 
+/* An object of the engine, such as the picture of a window, outlives DeleteObject, which still reports success */
+BOOLEAN
+NTAPI
+W32kDeleteGdiHandle(
+    _In_ HANDLE Handle,
+    _In_ W32K_GDI_TYPE Type)
+{
+    PAGED_CODE();
+    return W32kDeleteGdiEntry(Handle, Type, FALSE);
+}
+
+BOOLEAN
+W32kDeleteEngineObject(
+    _In_ HANDLE Handle,
+    _In_ W32K_GDI_TYPE Type)
+{
+    PAGED_CODE();
+    ASSERT(Type == W32kGdiTypeSurface || Type == W32kGdiTypePalette);
+    return W32kDeleteGdiEntry(Handle, Type, TRUE);
+}
+
 /* An undeletable object outlives DeleteObject, which still reports success, until its holder marks it deletable */
 BOOLEAN
 NTAPI
@@ -734,7 +763,7 @@ W32kMarkGdiUndeletable(
         return FALSE;
     W32kAcquireGdiExclusive();
     Entry = W32kLookupGdiEntry(Handle, Type);
-    if (Entry != NULL && !(Entry->Flags & (W32K_GDI_ENTRY_STOCK | W32K_GDI_ENTRY_SYSTEM)))
+    if (Entry != NULL && !(Entry->Flags & W32K_GDI_ENTRY_FIXED))
     {
         if (Undeletable)
             Entry->Flags |= W32K_GDI_ENTRY_UNDELETABLE;
@@ -903,7 +932,7 @@ W32kChangeGdiAttributes(
     W32kAcquireGdiExclusive();
     Entry = W32kLookupGdiEntry((HANDLE)((ULONG_PTR)Handle & ~(ULONG_PTR)W32K_GDI_HANDLE_STOCK), Type);
     Index = W32K_GDI_HANDLE_INDEX(Handle);
-    if (Entry != NULL && !(Entry->Flags & W32K_GDI_ENTRY_SYSTEM) &&
+    if (Entry != NULL && !(Entry->Flags & (W32K_GDI_ENTRY_SYSTEM | W32K_GDI_ENTRY_ENGINE)) &&
         (Index < W32K_GDI_FIRST_STOCK_HANDLE || Index >= W32K_GDI_FIRST_STOCK_HANDLE + W32K_GDI_STOCK_COUNT))
     {
         if (Set)
@@ -981,7 +1010,7 @@ W32kTransferGdiObject(
     W32kAcquireGdiExclusive();
     if (Index != 0 && Index < W32kGdiUsed)
         Entry = W32kLookupGdiEntry(Handle, (W32K_GDI_TYPE)W32K_GDI_HANDLE_TYPE(Handle));
-    if (Entry != NULL && !(Entry->Flags & (W32K_GDI_ENTRY_STOCK | W32K_GDI_ENTRY_SYSTEM)) &&
+    if (Entry != NULL && !(Entry->Flags & W32K_GDI_ENTRY_FIXED) &&
         Entry->OwnerProcessId == PsGetCurrentProcessId())
     {
         Entry->OwnerProcessId = ProcessId;
@@ -1020,7 +1049,7 @@ NtGdiMakeObjectUnXferable(
     Index = W32K_GDI_HANDLE_INDEX(Handle);
     W32kAcquireGdiExclusive();
     Entry = (Index != 0 && Index < W32kGdiUsed) ? W32kLookupGdiEntry(Handle, (W32K_GDI_TYPE)W32K_GDI_HANDLE_TYPE(Handle)) : NULL;
-    if (Entry != NULL && !(Entry->Flags & (W32K_GDI_ENTRY_STOCK | W32K_GDI_ENTRY_SYSTEM)) && Entry->OwnerProcessId == NULL)
+    if (Entry != NULL && !(Entry->Flags & W32K_GDI_ENTRY_FIXED) && Entry->OwnerProcessId == NULL)
     {
         Entry->OwnerProcessId = PsGetCurrentProcessId();
         Entry->Object->OwnerProcessId = Entry->OwnerProcessId;

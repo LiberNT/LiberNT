@@ -204,6 +204,10 @@ PW32K_BITMAP W32kReferenceBitmap(HBITMAP Handle)
     return FakeBitmap;
 }
 
+PW32K_BITMAP W32kReferenceBitmapBits(HBITMAP Handle) { return W32kReferenceBitmap(Handle); }
+PW32K_BITMAP W32kReferenceBitmapInfo(HBITMAP Handle) { return W32kReferenceBitmap(Handle); }
+VOID W32kCompositionSurfaceDrawn(SURFOBJ *Surface, const RECTL *Drawn) { (VOID)Surface; (VOID)Drawn; }
+
 HBITMAP APIENTRY NtGdiCreateBitmap(INT Width, INT Height, UINT Planes, UINT BitsPerPixel, PBYTE Bits)
 {
     (VOID)Width;

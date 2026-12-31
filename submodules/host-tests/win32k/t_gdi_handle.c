@@ -165,6 +165,34 @@ static VOID TestProcessHandles(VOID)
     HOST_CHECK(W32kGdiLive == 0);
 }
 
+/* A program that deletes the handle of a surface the engine made is told it worked, and the surface stays */
+static VOID TestEngineObject(VOID)
+{
+    PW32K_GDI_OBJECT Object;
+    HANDLE Handle;
+
+    Cleanups = 0;
+    Object = W32kCreateGdiObject(W32kGdiTypeSurface, sizeof(W32K_GDI_OBJECT), W32K_GDI_CREATE_PUBLIC | W32K_GDI_CREATE_ENGINE,
+                                 &Handle);
+    HOST_CHECK(Object != NULL);
+    W32kDereferenceGdiObject(Object);
+    HOST_CHECK(W32kDeleteGdiHandle(Handle, W32kGdiTypeSurface));
+    HOST_CHECK(W32kMarkGdiUndeletable(Handle, W32kGdiTypeSurface, FALSE) == FALSE);
+    HOST_CHECK(W32kDeleteGdiHandle(Handle, W32kGdiTypeSurface));
+    HOST_CHECK(!NtGdiMakeObjectUnXferable(Handle));
+    HOST_CHECK(NtGdiSetBitmapAttributes((HBITMAP)Handle, W32K_GDI_ATTRIBUTE_STOCK) == NULL);
+    HOST_CHECK_MSG(Cleanups == 0, "a program deleted a surface of the engine");
+    HOST_CHECK(W32kReferenceGdiHandle(Handle, W32kGdiTypeSurface) == Object);
+    W32kDereferenceGdiObject(Object);
+    HOST_CHECK(SharedEntry(Handle)->Owner == 0);
+
+    HOST_CHECK(W32kDeleteEngineObject(Handle, W32kGdiTypeSurface));
+    HOST_CHECK(Cleanups == 1);
+    HOST_CHECK(W32kReferenceGdiHandle(Handle, W32kGdiTypeSurface) == NULL);
+    HOST_CHECK(!W32kDeleteEngineObject(Handle, W32kGdiTypeSurface));
+    HOST_CHECK(W32kGdiLive == 0);
+}
+
 int main(void)
 {
     HostSessionState.UserState = HOST_SESSION_AREA(HostBaseParts);
@@ -174,6 +202,7 @@ int main(void)
 
     TestReusedEntry();
     TestProcessHandles();
+    TestEngineObject();
     HOST_CHECK_MSG(HostPoolAllocations - HostPoolFrees == 1, "only the table itself is left in pool");
     return HOST_CHECK_DONE();
 }

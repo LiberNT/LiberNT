@@ -63,31 +63,6 @@ typedef struct _W32K_GDI_FONT
     ENUMLOGFONTEXDVW Logical;
 } W32K_GDI_FONT, *PW32K_GDI_FONT;
 
-typedef struct _W32K_BITMAP_DIB
-{
-    BOOLEAN Present;
-    BOOLEAN External;
-    HANDLE Section;
-    ULONG Offset;
-    PVOID View;
-    PVOID Bits;
-    SIZE_T Size;
-    HANDLE Secure;
-    PEPROCESS Process;
-    BITMAPINFOHEADER Header;
-    DWORD Bitfields[3];
-} W32K_BITMAP_DIB, *PW32K_BITMAP_DIB;
-
-typedef struct _W32K_BITMAP
-{
-    W32K_SURFACE Surface;
-    BITMAP Info;
-    SIZE Dimension;
-    HDC SelectedDc;
-    HPALETTE Palette;
-    W32K_BITMAP_DIB Dib;
-} W32K_BITMAP, *PW32K_BITMAP;
-
 typedef enum _W32K_DC_KIND
 {
     W32kDcDisplay = 0,
@@ -203,6 +178,8 @@ PW32K_GDI_BRUSH W32kReferenceClassBrush(_In_ ULONG_PTR Background);
 PW32K_GDI_FONT W32kReferenceFont(_In_opt_ HFONT Handle);
 PW32K_COLORSPACE W32kReferenceColorSpace(_In_opt_ HANDLE Handle);
 PW32K_BITMAP W32kReferenceBitmap(_In_opt_ HBITMAP Handle);
+PW32K_BITMAP W32kReferenceBitmapInfo(_In_opt_ HBITMAP Handle);
+PW32K_BITMAP W32kReferenceBitmapBits(_In_opt_ HBITMAP Handle);
 VOID NTAPI W32kCleanupBitmap(_Inout_ PW32K_GDI_OBJECT Object);
 HBITMAP W32kCreatePackedDibBitmap(_In_ const BITMAPINFO *User, _In_ UINT ColorUse, _Outptr_opt_result_maybenull_ PUSHORT *Indices, _Out_opt_ PULONG IndexCount);
 HBITMAP W32kCreateDibOverMemory(_In_ const BITMAPINFO *Info, _In_ PVOID Memory, _In_ UINT Pitch);
