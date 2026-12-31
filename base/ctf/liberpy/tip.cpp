@@ -898,7 +898,7 @@ private:
     void InitCompartments(_In_ ITfThreadMgr *pThreadMgr, _In_ TfClientId tid, _In_ ULONGLONG ullActivationSeq);
     void InitLangBar(_In_ ITfThreadMgr *pThreadMgr, _In_ ULONGLONG ullActivationSeq);
     HRESULT WriteCompartmentDword(_In_opt_ ITfCompartment *pComp, _In_ LONG lValue);
-    BOOL ReadCompartmentDword(_In_opt_ ITfCompartment *pComp, _Out_ LONG *plValue);
+    HRESULT ReadCompartmentDword(_In_opt_ ITfCompartment *pComp, _Out_ LONG *plValue);
     void NotifyInputModeChanged(_In_ DWORD dwFlags);
     void SyncCoreToCompartments(_In_ BOOL bPrevOpen, _In_ BOOL bPrevChinese, _In_ DWORD dwPrevConv);
     void ApplyExternalOpenState(_In_ BOOL bOpen);
@@ -3180,25 +3180,37 @@ STDMETHODIMP CLiberPyTextService::GetDisplayAttributeInfo(REFGUID guid, ITfDispl
     return S_OK;
 }
 
-BOOL CLiberPyTextService::ReadCompartmentDword(_In_opt_ ITfCompartment *pComp, _Out_ LONG *plValue)
+HRESULT CLiberPyTextService::ReadCompartmentDword(_In_opt_ ITfCompartment *pComp, _Out_ LONG *plValue)
 {
     VARIANT var;
     HRESULT hr;
 
+    if (!plValue)
+        return E_POINTER;
     *plValue = 0;
     if (!pComp)
-        return FALSE;
+        return E_POINTER;
 
     VariantInit(&var);
     hr = pComp->GetValue(&var);
-    if (hr == S_OK && var.vt == VT_I4)
+    if (hr == S_OK)
     {
-        *plValue = var.lVal;
+        if (var.vt == VT_I4)
+        {
+            *plValue = var.lVal;
+            VariantClear(&var);
+            return S_OK;
+        }
         VariantClear(&var);
-        return TRUE;
+        return DISP_E_TYPEMISMATCH;
+    }
+    if (hr == S_FALSE && var.vt == VT_EMPTY)
+    {
+        VariantClear(&var);
+        return S_FALSE;
     }
     VariantClear(&var);
-    return FALSE;
+    return FAILED(hr) ? hr : E_UNEXPECTED;
 }
 
 HRESULT CLiberPyTextService::WriteCompartmentDword(_In_opt_ ITfCompartment *pComp, _In_ LONG lValue)
@@ -3254,20 +3266,25 @@ void CLiberPyTextService::InitCompartments(
         }
 
         m_pCompOpenClose = pOpen;
-        if (ReadCompartmentDword(pOpen, &lVal))
-        {
-            m_Core.bOpen = (lVal != 0);
-        }
-        else
-        {
-            m_Core.bOpen = TRUE;
-            WriteCompartmentDword(pOpen, 1);
-        }
-
+        hr = ReadCompartmentDword(pOpen, &lVal);
         if (!IsActivationCurrent(ullActivationSeq))
         {
             pCompMgr->Release();
             return;
+        }
+        if (hr == S_OK)
+        {
+            m_Core.bOpen = (lVal != 0);
+        }
+        else if (hr == S_FALSE)
+        {
+            m_Core.bOpen = TRUE;
+            WriteCompartmentDword(pOpen, 1);
+            if (!IsActivationCurrent(ullActivationSeq))
+            {
+                pCompMgr->Release();
+                return;
+            }
         }
 
         if (SUCCEEDED(pOpen->QueryInterface(IID_ITfSource, (void **)&pSource)) && pSource)
@@ -3300,22 +3317,27 @@ void CLiberPyTextService::InitCompartments(
         }
 
         m_pCompConversion = pConv;
-        if (ReadCompartmentDword(pConv, &lVal))
-        {
-            m_dwConversionMode = (DWORD)lVal;
-            m_Core.bChineseMode = ((m_dwConversionMode & TF_CONVERSIONMODE_NATIVE) != 0);
-        }
-        else
-        {
-            m_dwConversionMode = LIBERPY_DEFAULT_CONVERSION;
-            m_Core.bChineseMode = TRUE;
-            WriteCompartmentDword(pConv, (LONG)m_dwConversionMode);
-        }
-
+        hr = ReadCompartmentDword(pConv, &lVal);
         if (!IsActivationCurrent(ullActivationSeq))
         {
             pCompMgr->Release();
             return;
+        }
+        if (hr == S_OK)
+        {
+            m_dwConversionMode = (DWORD)lVal;
+            m_Core.bChineseMode = ((m_dwConversionMode & TF_CONVERSIONMODE_NATIVE) != 0);
+        }
+        else if (hr == S_FALSE)
+        {
+            m_dwConversionMode = LIBERPY_DEFAULT_CONVERSION;
+            m_Core.bChineseMode = TRUE;
+            WriteCompartmentDword(pConv, (LONG)m_dwConversionMode);
+            if (!IsActivationCurrent(ullActivationSeq))
+            {
+                pCompMgr->Release();
+                return;
+            }
         }
 
         if (SUCCEEDED(pConv->QueryInterface(IID_ITfSource, (void **)&pSource)) && pSource)
@@ -3827,12 +3849,12 @@ STDMETHODIMP CLiberPyTextService::OnChange(REFGUID rguid)
 
     if (IsEqualGUID(rguid, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE))
     {
-        if (ReadCompartmentDword(m_pCompOpenClose, &lVal) && IsActivationCurrent(ullSeq))
+        if (ReadCompartmentDword(m_pCompOpenClose, &lVal) == S_OK && IsActivationCurrent(ullSeq))
             ApplyExternalOpenState(lVal != 0);
     }
     else if (IsEqualGUID(rguid, GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION))
     {
-        if (ReadCompartmentDword(m_pCompConversion, &lVal) && IsActivationCurrent(ullSeq))
+        if (ReadCompartmentDword(m_pCompConversion, &lVal) == S_OK && IsActivationCurrent(ullSeq))
             ApplyExternalConversionMode((DWORD)lVal);
     }
 
