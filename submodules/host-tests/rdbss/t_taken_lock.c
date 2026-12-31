@@ -137,6 +137,12 @@ VOID NTAPI MmProbeAndLockPages(PMDL List, KPROCESSOR_MODE Mode, LOCK_OPERATION O
     ExRaiseStatus(BufferFault);
 }
 
+PVOID NTAPI MmMapLockedPagesSpecifyCache(PMDL List, KPROCESSOR_MODE Mode, MEMORY_CACHING_TYPE Type, PVOID Address,
+                                         ULONG BugCheck, ULONG Priority)
+{
+    return NULL;
+}
+
 static NTSTATUS NTAPI Ask(PRX_CONTEXT RxContext)
 {
     Asked++;
@@ -294,6 +300,22 @@ static VOID Overflowed(WORK_QUEUE_TYPE Queue, ULONG QueueFlag)
     Contexts = Before;
 }
 
+/* The buffer is locked, but there is no room to map it: this is no empty listing */
+static VOID Unmapped(VOID)
+{
+    MDL List = { .MdlFlags = MDL_PAGES_LOCKED };
+    LONG Before = Contexts;
+
+    Prepare(IRP_MJ_DIRECTORY_CONTROL, IRP_MN_QUERY_DIRECTORY, NULL, FALSE);
+    Stack.Parameters.QueryDirectory.Length = 512;
+    Irp.MdlAddress = &List;
+    Irp.Flags = IRP_SYNCHRONOUS_API;
+    RxFsdCommonDispatch(&RxFsdDispatchVector[0], Stack.MajorFunction, &Stack, &FileObject, &Irp, &Device);
+    HOST_CHECK(Asked == 0 && Completed == 1 && Held == 0 && Contexts == Before);
+    HOST_CHECK_MSG(Answer == STATUS_INSUFFICIENT_RESOURCES, "a listing without room was answered 0x%08X", (unsigned)Answer);
+    HOST_CHECK_MSG(Irp.IoStatus.Information == 0, "a listing without room has %u bytes", (unsigned)Irp.IoStatus.Information);
+}
+
 static VOID BadBuffer(NTSTATUS Fault, NTSTATUS Expected)
 {
     static const UCHAR Majors[] = { IRP_MJ_READ, IRP_MJ_WRITE, IRP_MJ_DIRECTORY_CONTROL, IRP_MJ_DIRECTORY_CONTROL };
@@ -398,6 +420,7 @@ int main(void)
     BadBuffer(STATUS_ACCESS_VIOLATION, STATUS_INVALID_USER_BUFFER);
     BadBuffer(STATUS_WORKING_SET_QUOTA, STATUS_WORKING_SET_QUOTA);
     BadBuffer(STATUS_INSUFFICIENT_RESOURCES, STATUS_INSUFFICIENT_RESOURCES);
+    Unmapped();
     SetFlag(SrvOpen.Flags, SRVOPEN_FLAG_FILE_DELETED);
     Prepare(IRP_MJ_FLUSH_BUFFERS, 0, NULL, FALSE);
     Refused("a flush of a deleted file", FALSE, STATUS_FILE_DELETED);

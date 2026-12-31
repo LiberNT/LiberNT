@@ -9027,6 +9027,10 @@ RxQueryDirectory(
             {
                 MINIRDR_CALL(Status, RxContext, Fcb->MRxDispatch, MRxQueryDirectory, (RxContext));
             }
+            else
+            {
+                Status = STATUS_INSUFFICIENT_RESOURCES;
+            }
 
             if (!RxContext->PostRequest)
             {
