@@ -336,6 +336,9 @@ BOOLEAN W32kUmfdIsHostRegistered(VOID);
 VOID W32kUmfdThreadExit(_In_ PETHREAD Thread);
 INT W32kUmfdAddMemoryFont(_In_reads_bytes_(Size) const VOID *Data, _In_ SIZE_T Size, _In_ UINT Flags,
                           _Out_ PULONG MemoryId);
+struct _W32K_UMFD_CHAR;
+BOOLEAN W32kUmfdGetCharMetricsOf(_Inout_ struct gdi_font *Font,
+                                 _Inout_updates_(Count) struct _W32K_UMFD_CHAR *Chars, _In_ ULONG Count);
 VOID W32kUmfdRemoveMemoryFont(_In_ ULONG MemoryId);
 BOOLEAN W32kMemoryFontOwned(_In_ ULONG MemoryId);
 ULONG W32kProcessMemoryFont(_In_ HANDLE ProcessId);

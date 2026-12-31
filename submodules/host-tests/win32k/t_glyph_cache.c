@@ -65,6 +65,24 @@ static VOID TestIndices(struct gdi_font *Font)
     HOST_CHECK_MSG(!W32kGlyphCacheFindIndex(Font, &Glyph, TRUE, &Result), "an index that does not fit is kept");
 }
 
+static VOID TestSmoothing(struct gdi_font *Font)
+{
+    UINT Answer = 7, Index;
+
+    HOST_CHECK_MSG(!W32kGlyphCacheFindSmoothing(Font, GGO_GRAY4_BITMAP, TRUE, &Answer), "an empty cache answers %u", Answer);
+    W32kGlyphCacheAddSmoothing(Font, GGO_GRAY4_BITMAP, TRUE, GGO_BITMAP);
+    HOST_CHECK_MSG(W32kGlyphCacheFindSmoothing(Font, GGO_GRAY4_BITMAP, TRUE, &Answer) && Answer == GGO_BITMAP, "answer %u", Answer);
+    HOST_CHECK_MSG(!W32kGlyphCacheFindSmoothing(Font, GGO_GRAY4_BITMAP, FALSE, &Answer), "emboldened fonts do not count");
+    HOST_CHECK_MSG(!W32kGlyphCacheFindSmoothing(Font, GGO_GRAY8_BITMAP, TRUE, &Answer), "the request does not count");
+    for (Index = 0; Index < 3 * W32K_GLYPH_SMOOTHINGS; Index++)
+    {
+        W32kGlyphCacheAddSmoothing(Font, 100 + Index, FALSE, 200 + Index);
+        HOST_CHECK_MSG(W32kGlyphCacheFindSmoothing(Font, 100 + Index, FALSE, &Answer) && Answer == 200 + Index,
+                       "request %u: answer %u", Index, Answer);
+        HOST_CHECK(Font->glyph_cache->Smoothings <= W32K_GLYPH_SMOOTHINGS);
+    }
+}
+
 static VOID TestPictures(struct gdi_font *Font)
 {
     W32K_GLYPH_KEY Key = { 36, GGO_GRAY4_BITMAP, FALSE }, Other = Key;
@@ -137,6 +155,8 @@ int main(void)
     AllocationFails = TRUE;
     HOST_CHECK(!W32kGlyphCacheFindIndex(&Font, &Glyph, TRUE, &Found));
     W32kGlyphCacheAddIndex(&Font, 'A', TRUE, TRUE, 36);
+    W32kGlyphCacheAddSmoothing(&Font, GGO_BITMAP, FALSE, GGO_BITMAP);
+    HOST_CHECK(!W32kGlyphCacheFindSmoothing(&Font, GGO_BITMAP, FALSE, &Result));
     W32kGlyphCacheAdd(&Font, &Key, &Metrics, &Abc, 0, NULL);
     HOST_CHECK(!W32kGlyphCacheFind(&Font, &Key, NULL, NULL, 0, NULL, &Result));
     W32kGlyphCacheFree(&Font);
@@ -144,6 +164,7 @@ int main(void)
 
     HOST_CHECK(W32kGlyphCacheTakesFormat(GGO_GRAY8_BITMAP | GGO_UNHINTED) && !W32kGlyphCacheTakesFormat(GGO_METRICS) &&
                !W32kGlyphCacheTakesFormat(GGO_NATIVE) && !W32kGlyphCacheTakesFormat(GGO_BITMAP | GGO_GLYPH_INDEX));
+    TestSmoothing(&Font);
     TestIndices(&Font);
     TestPictures(&Font);
     TestLimit(&Font);

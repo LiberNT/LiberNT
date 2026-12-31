@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A glyph the font driver host cannot answer for has no width
+ * PURPOSE:     A glyph the font driver host cannot answer for has no width, and a string asks for its glyphs at once
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -46,9 +46,14 @@ struct dev_funcs
 };
 struct font_physdev { struct dev dev; struct gdi_font *font; };
 
+#define ARRAY_SIZE(Array) RTL_NUMBER_OF(Array)
+#define W32K_UMFD_MAX_CHARS 16
+typedef struct { ULONG Code, Glyph; BOOLEAN Found, HasMetrics; GLYPHMETRICS Metrics; ABC Abc; } W32K_UMFD_CHAR, *PW32K_UMFD_CHAR;
+
 static const MAT2 identity = { 1, 0, 0, 1 };
 static INT font_lock, Held;
-static UINT Failing, Kept;
+static UINT Failing, Kept, Batches, Outlines;
+static struct { BOOLEAN Index, Metrics; GLYPHMETRICS Gm; ABC Widths; } Known[64];
 
 static struct font_physdev *get_font_dev(PHYSDEV Device) { return (struct font_physdev *)Device; }
 static const WCHAR *get_gdi_font_name(struct gdi_font *Font) { return Font->Name; }
@@ -58,15 +63,31 @@ static BOOL check_unicode_tategaki(UINT Glyph) { (void)Glyph; return FALSE; }
 
 static BOOL get_gdi_font_glyph_metrics(struct gdi_font *Font, UINT Index, GLYPHMETRICS *Metrics, ABC *Widths)
 {
-    (void)Font; (void)Index; (void)Metrics; (void)Widths;
-    return FALSE;
+    (void)Font;
+    if (!Known[Index].Metrics)
+        return FALSE;
+    *Metrics = Known[Index].Gm;
+    *Widths = Known[Index].Widths;
+    return TRUE;
 }
 
 static void set_gdi_font_glyph_metrics(struct gdi_font *Font, UINT Index, const GLYPHMETRICS *Metrics, const ABC *Widths)
 {
-    (void)Font; (void)Metrics; (void)Widths;
+    (void)Font;
     HOST_CHECK(Index != Failing);
+    HOST_CHECK(Index < RTL_NUMBER_OF(Known));
+    Known[Index].Metrics = TRUE;
+    Known[Index].Gm = *Metrics;
+    Known[Index].Widths = *Widths;
     Kept++;
+}
+
+static BOOLEAN W32kGlyphCacheFindIndex(struct gdi_font *Font, UINT *Glyph, BOOL Encoding, BOOL *Result)
+{
+    (void)Font;
+    HOST_CHECK(Encoding);
+    *Result = Known[*Glyph].Index;
+    return Known[*Glyph].Index;
 }
 
 static BOOL GetIndex(struct gdi_font *Font, UINT *Glyph, BOOL Symbol)
@@ -79,6 +100,7 @@ static DWORD GetOutline(struct gdi_font *Font, UINT Glyph, UINT Format, GLYPHMET
                         void *Buffer, const MAT2 *Matrix, BOOL Vertical)
 {
     (void)Font; (void)Format; (void)Size; (void)Buffer; (void)Matrix; (void)Vertical;
+    Outlines++;
     memset(Metrics, 0xcc, sizeof(*Metrics));
     memset(Widths, 0xcc, sizeof(*Widths));
     if (Glyph == Failing)
@@ -87,6 +109,25 @@ static DWORD GetOutline(struct gdi_font *Font, UINT Glyph, UINT Format, GLYPHMET
     Widths->abcB = Glyph;
     Widths->abcC = 2;
     return 1;
+}
+
+static BOOLEAN W32kUmfdGetCharMetricsOf(struct gdi_font *Font, PW32K_UMFD_CHAR Chars, ULONG Count)
+{
+    ULONG Index;
+
+    HOST_CHECK(Count != 0 && Count <= W32K_UMFD_MAX_CHARS);
+    for (Index = 0; Index < Count; Index++)
+    {
+        HOST_CHECK(!Known[Chars[Index].Code].Metrics);
+        Chars[Index].Found = TRUE;
+        Chars[Index].Glyph = Chars[Index].Code;
+        Known[Chars[Index].Code].Index = TRUE;
+        Chars[Index].HasMetrics = GetOutline(Font, Chars[Index].Glyph, GGO_METRICS, &Chars[Index].Metrics,
+                                             &Chars[Index].Abc, 0, NULL, NULL, FALSE) != GDI_ERROR;
+        Outlines--;
+    }
+    Batches++;
+    return TRUE;
 }
 
 static const struct font_backend_funcs Backend = { GetIndex, GetOutline };
@@ -110,6 +151,31 @@ static VOID CheckWidths(const ABC *Widths, const WCHAR *Glyphs, ULONG Count, PCS
     }
 }
 
+static VOID CheckRequests(struct font_physdev *Device)
+{
+    WCHAR Text[2 * W32K_UMFD_MAX_CHARS + 6];
+    INT Ends[RTL_NUMBER_OF(Text)];
+    ULONG Index, Round;
+
+    Failing = 0;
+    memset(Known, 0, sizeof(Known));
+    for (Index = 0; Index < RTL_NUMBER_OF(Text); Index++)
+        Text[Index] = (WCHAR)(1 + Index);
+    for (Round = 0; Round < 2; Round++)
+    {
+        Batches = Outlines = 0;
+        HOST_CHECK(font_GetTextExtentExPoint(&Device->dev, Text, RTL_NUMBER_OF(Text), Ends));
+        HOST_CHECK_MSG(Batches == (Round == 0 ? 3 : 0) && Outlines == 0, "round %u: %u batches, %u glyphs alone", Round,
+                       Batches, Outlines);
+    }
+    memset(Known, 0, sizeof(Known));
+    for (Index = 0; Index < RTL_NUMBER_OF(Text); Index++)
+        Text[Index] = (WCHAR)(1 + Index % 3);
+    Batches = Outlines = 0;
+    HOST_CHECK(font_GetTextExtentExPoint(&Device->dev, Text, RTL_NUMBER_OF(Text), Ends));
+    HOST_CHECK_MSG(Batches == 1 && Outlines == 0, "repeated characters: %u batches, %u glyphs alone", Batches, Outlines);
+}
+
 int main(void)
 {
     static WCHAR Glyphs[] = { 10, 20, 30, 40 };
@@ -127,6 +193,7 @@ int main(void)
         for (Form = 0; Form < 2; Form++)
         {
             memset(Ends, 0xcc, sizeof(Ends));
+            memset(Known, 0, sizeof(Known));
             HOST_CHECK(Form == 0 ? font_GetTextExtentExPoint(&Device.dev, Glyphs, RTL_NUMBER_OF(Glyphs), Ends) :
                                    font_GetTextExtentExPointI(&Device.dev, Glyphs, RTL_NUMBER_OF(Glyphs), Ends));
             for (Index = 0, Position = 0; Index < RTL_NUMBER_OF(Glyphs); Index++)
@@ -137,11 +204,13 @@ int main(void)
                                Index, Ends[Index], Position);
             }
             memset(Widths, 0xcc, sizeof(Widths));
+            memset(Known, 0, sizeof(Known));
             HOST_CHECK(Form == 0 ? font_GetCharABCWidths(&Device.dev, 0, RTL_NUMBER_OF(Glyphs), Glyphs, Widths) :
                                    font_GetCharABCWidthsI(&Device.dev, 0, RTL_NUMBER_OF(Glyphs), Glyphs, Widths));
             CheckWidths(Widths, Glyphs, RTL_NUMBER_OF(Glyphs), Form == 0 ? "characters" : "glyph indices");
         }
         HOST_CHECK(Kept == (Failing ? 3 : 4) * 4 && Held == 0);
     }
+    CheckRequests(&Device);
     return HOST_CHECK_DONE();
 }

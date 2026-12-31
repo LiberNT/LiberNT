@@ -21,6 +21,20 @@ W32kGlyphCacheFree(
     _Inout_ struct gdi_font *Font);
 
 BOOLEAN
+W32kGlyphCacheFindSmoothing(
+    _Inout_ struct gdi_font *Font,
+    _In_ UINT Asked,
+    _In_ BOOL Fakes,
+    _Out_ UINT *Answer);
+
+VOID
+W32kGlyphCacheAddSmoothing(
+    _Inout_ struct gdi_font *Font,
+    _In_ UINT Asked,
+    _In_ BOOL Fakes,
+    _In_ UINT Answer);
+
+BOOLEAN
 W32kGlyphCacheFindIndex(
     _Inout_ struct gdi_font *Font,
     _Inout_ UINT *Glyph,

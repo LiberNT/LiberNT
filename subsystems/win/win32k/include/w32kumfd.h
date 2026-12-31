@@ -8,11 +8,12 @@
 #pragma once
 
 #define W32K_UMFD_ESCAPE 0x55464457L
-#define W32K_UMFD_VERSION 2
+#define W32K_UMFD_VERSION 3
 #define W32K_UMFD_NAME_CHARS 256
 #define W32K_UMFD_PATH_CHARS 520
 #define W32K_UMFD_MAX_DATA (16 * 1024 * 1024)
 #define W32K_UMFD_MAX_FACES 64
+#define W32K_UMFD_MAX_CHARS 16
 
 typedef enum _W32K_UMFD_CODE
 {
@@ -34,6 +35,7 @@ typedef enum _W32K_UMFD_CODE
     W32kUmfdGetKerningPairs,
     W32kUmfdAddMemFont,
     W32kUmfdRemoveMemFont,
+    W32kUmfdGetCharMetrics,
     W32kUmfdCodeMax
 } W32K_UMFD_CODE;
 
@@ -87,6 +89,16 @@ typedef struct _W32K_UMFD_FACE
     BOOLEAN HasBitmapSize;
     LONG BitmapSize[6];
 } W32K_UMFD_FACE, *PW32K_UMFD_FACE;
+
+typedef struct _W32K_UMFD_CHAR
+{
+    ULONG Code;
+    ULONG Glyph;
+    BOOLEAN Found;
+    BOOLEAN HasMetrics;
+    GLYPHMETRICS Metrics;
+    ABC Abc;
+} W32K_UMFD_CHAR, *PW32K_UMFD_CHAR;
 
 typedef struct _W32K_UMFD_REQUEST
 {

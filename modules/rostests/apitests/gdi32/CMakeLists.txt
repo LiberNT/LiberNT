@@ -16,6 +16,7 @@ list(APPEND SOURCE
     ColorSpaceObject.c
     CombineRgn.c
     CombineTransform.c
+    CharWidthOrder.c
     ControlCharacters.c
     CreateDC.c
     CreateBitmap.c

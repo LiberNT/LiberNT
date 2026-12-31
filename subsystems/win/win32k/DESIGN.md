@@ -468,8 +468,11 @@ The split is the Windows 11 one:
   next. The requests and the escape are private to LiberNT, as the `Umfd*`
   protocol is on Windows 11.
 - A realized font keeps the glyph indices and pictures the host answered
-  (`win32kfull/font/glyphcache.c`), so that each is asked for once. A cache
-  that reaches its limit is emptied, and it goes with the font.
+  (`win32kfull/font/glyphcache.c`), and the smoothing it gave for a request, so
+  that each is asked for once. A cache that reaches its limit is emptied, and it
+  goes with the font.
+- A request costs two thread switches. Widths and extents therefore ask for the
+  characters they lack together, up to `W32K_UMFD_MAX_CHARS` in one request.
 - `AddFontMemResourceEx` copies the font bytes to the host in the request
   that adds them; the host keeps them under a memory font id until
   `RemoveFontMemResourceEx` and the last realized font of them are gone, and

@@ -18,6 +18,7 @@ extern void func_ClearTypeStrikes(void);
 extern void func_ColorSpaceObject(void);
 extern void func_CombineRgn(void);
 extern void func_CombineTransform(void);
+extern void func_CharWidthOrder(void);
 extern void func_ControlCharacters(void);
 extern void func_CreateDC(void);
 extern void func_CreateBitmap(void);
@@ -169,6 +170,7 @@ const struct test winetest_testlist[] =
     { "ColorSpaceObject", func_ColorSpaceObject },
     { "CombineRgn", func_CombineRgn },
     { "CombineTransform", func_CombineTransform },
+    { "CharWidthOrder", func_CharWidthOrder },
     { "ControlCharacters", func_ControlCharacters },
     { "CreateDC", func_CreateDC },
     { "CreateBitmap", func_CreateBitmap },

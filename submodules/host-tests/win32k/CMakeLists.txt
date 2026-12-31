@@ -30,7 +30,8 @@ host_c_test(NAME win32k.font_gsub_oom SOURCE t_font_gsub_oom.c INCLUDES ${CMAKE_
 set(glyph_metrics ${CMAKE_CURRENT_BINARY_DIR}/glyph_metrics.h)
 host_extract(${glyph_metrics}
     SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kfull/font/font.c
-    FUNCTIONS get_glyph_outline font_GetTextExtentExPoint font_GetTextExtentExPointI font_GetCharABCWidths font_GetCharABCWidthsI)
+    FUNCTIONS get_glyph_outline char_at find_char_metrics load_char_metrics get_char_abc font_GetTextExtentExPoint font_GetTextExtentExPointI
+        font_GetCharABCWidths font_GetCharABCWidthsI)
 host_c_test(NAME win32k.glyph_metrics SOURCE t_glyph_metrics.c INCLUDES ${CMAKE_CURRENT_BINARY_DIR}
     SOURCES ${glyph_metrics})
 host_c_test(NAME win32k.palette_format SOURCE t_palette_format.c COMPONENT win32kbase)

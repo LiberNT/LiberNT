@@ -21,6 +21,8 @@
  */
 
 #include "fontp.h"
+#include "glyphcache.h"
+#include "w32kumfd.h"
 
 typedef struct _W32K_FONT_KEY_SESSION
 {
@@ -2800,6 +2802,66 @@ done:
 }
 
 
+static UINT char_at( const WCHAR *chars, UINT first, UINT i )
+{
+    return chars ? chars[i] : first + i;
+}
+
+/* Whether the glyph of a character is known, and with it whether its metrics are; a linked font has neither */
+static BOOL find_char_metrics( struct gdi_font *font, UINT ch, GLYPHMETRICS *gm, ABC *abc, BOOL *found )
+{
+    UINT index = ch;
+    BOOL result;
+
+    *found = FALSE;
+    if (!W32kGlyphCacheFindIndex( font, &index, TRUE, &result )) return FALSE;
+    if (!result || !index) return TRUE;
+    *found = get_gdi_font_glyph_metrics( font, index, gm, abc );
+    return *found;
+}
+
+static void load_char_metrics( struct gdi_font *font, const WCHAR *chars, UINT first, UINT count )
+{
+    W32K_UMFD_CHAR asked[W32K_UMFD_MAX_CHARS];
+    GLYPHMETRICS gm;
+    ABC abc;
+    BOOL found;
+    UINT i, j, ch, asking = 0;
+
+    for (i = 0; i < count && asking < ARRAY_SIZE(asked); i++)
+    {
+        ch = char_at( chars, first, i );
+        if (find_char_metrics( font, ch, &gm, &abc, &found )) continue;
+        for (j = 0; j < asking; j++) if (asked[j].Code == ch) break;
+        if (j < asking) continue;
+        memset( &asked[asking], 0, sizeof(asked[asking]) );
+        asked[asking++].Code = ch;
+    }
+    if (!asking || !W32kUmfdGetCharMetricsOf( font, asked, asking )) return;
+    for (i = 0; i < asking; i++)
+        if (asked[i].HasMetrics)
+            set_gdi_font_glyph_metrics( font, asked[i].Glyph, &asked[i].Metrics, &asked[i].Abc );
+}
+
+static BOOL get_char_abc( struct gdi_font *font, const WCHAR *chars, UINT first, UINT i, UINT count, ABC *abc )
+{
+    UINT ch = char_at( chars, first, i );
+    GLYPHMETRICS gm;
+    BOOL found;
+
+    if (*get_gdi_font_name( font ) != '@')
+    {
+        if (!find_char_metrics( font, ch, &gm, abc, &found ))
+        {
+            load_char_metrics( font, chars ? chars + i : NULL, ch, count - i );
+            find_char_metrics( font, ch, &gm, abc, &found );
+        }
+        if (found) return TRUE;
+    }
+    return get_glyph_outline( font, ch, GGO_METRICS, NULL, abc, 0, NULL, NULL ) != GDI_ERROR;
+}
+
+
 /*************************************************************
  * font_FontIsLinked
  */
@@ -2822,7 +2884,7 @@ static BOOL font_FontIsLinked( PHYSDEV dev )
 static BOOL font_GetCharABCWidths( PHYSDEV dev, UINT first, UINT count, WCHAR *chars, ABC *buffer )
 {
     struct font_physdev *physdev = get_font_dev( dev );
-    UINT c, i;
+    UINT i;
 
     if (!physdev->font)
     {
@@ -2834,10 +2896,7 @@ static BOOL font_GetCharABCWidths( PHYSDEV dev, UINT first, UINT count, WCHAR *c
 
     W32kFontLock( &font_lock );
     for (i = 0; i < count; i++)
-    {
-        c = chars ? chars[i] : first + i;
-        get_glyph_outline( physdev->font, c, GGO_METRICS, NULL, &buffer[i], 0, NULL, NULL );
-    }
+        get_char_abc( physdev->font, chars, first, i, count, &buffer[i] );
     W32kFontUnlock( &font_lock );
     return TRUE;
 }
@@ -2874,7 +2933,7 @@ static BOOL font_GetCharABCWidthsI( PHYSDEV dev, UINT first, UINT count, WORD *g
 static BOOL font_GetCharWidth( PHYSDEV dev, UINT first, UINT count, const WCHAR *chars, INT *buffer )
 {
     struct font_physdev *physdev = get_font_dev( dev );
-    UINT c, i;
+    UINT i;
     ABC abc;
 
     if (!physdev->font)
@@ -2888,8 +2947,7 @@ static BOOL font_GetCharWidth( PHYSDEV dev, UINT first, UINT count, const WCHAR 
     W32kFontLock( &font_lock );
     for (i = 0; i < count; i++)
     {
-        c = chars ? chars[i] : i + first;
-        if (get_glyph_outline( physdev->font, c, GGO_METRICS, NULL, &abc, 0, NULL, NULL ) == GDI_ERROR)
+        if (!get_char_abc( physdev->font, chars, first, i, count, &abc ))
             buffer[i] = 0;
         else
             buffer[i] = abc.abcA + abc.abcB + abc.abcC;
@@ -3248,7 +3306,7 @@ static BOOL font_GetTextExtentExPoint( PHYSDEV dev, const WCHAR *str, INT count,
     W32kFontLock( &font_lock );
     for (i = pos = 0; i < count; i++)
     {
-        get_glyph_outline( physdev->font, str[i], GGO_METRICS, NULL, &abc, 0, NULL, NULL );
+        get_char_abc( physdev->font, str, 0, i, count, &abc );
         pos += abc.abcA + abc.abcB + abc.abcC;
         dxs[i] = pos;
     }

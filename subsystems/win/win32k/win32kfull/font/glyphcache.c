@@ -11,6 +11,7 @@
 #define W32K_GLYPH_INDEX_SLOTS 256
 #define W32K_GLYPH_BUCKETS 64
 #define W32K_GLYPH_CACHE_BYTES (256 * 1024)
+#define W32K_GLYPH_SMOOTHINGS 4
 
 typedef struct _W32K_GLYPH_INDEX
 {
@@ -30,8 +31,17 @@ typedef struct _W32K_GLYPH_PICTURE
     UCHAR Bits[ANYSIZE_ARRAY];
 } W32K_GLYPH_PICTURE, *PW32K_GLYPH_PICTURE;
 
+typedef struct _W32K_GLYPH_SMOOTHING
+{
+    UINT Asked;
+    UINT Answer;
+    BOOLEAN Fakes;
+} W32K_GLYPH_SMOOTHING, *PW32K_GLYPH_SMOOTHING;
+
 struct _W32K_GLYPH_CACHE
 {
+    W32K_GLYPH_SMOOTHING Smoothing[W32K_GLYPH_SMOOTHINGS];
+    ULONG Smoothings;
     W32K_GLYPH_INDEX Index[2][W32K_GLYPH_INDEX_SLOTS];
     PW32K_GLYPH_PICTURE Picture[W32K_GLYPH_BUCKETS];
     SIZE_T Bytes;
@@ -82,6 +92,50 @@ W32kGlyphCacheFree(
     W32kGlyphCacheDropPictures(Font->glyph_cache);
     W32kFontFree(Font->glyph_cache);
     Font->glyph_cache = NULL;
+}
+
+BOOLEAN
+W32kGlyphCacheFindSmoothing(
+    _Inout_ struct gdi_font *Font,
+    _In_ UINT Asked,
+    _In_ BOOL Fakes,
+    _Out_ UINT *Answer)
+{
+    PW32K_GLYPH_CACHE Cache = W32kGlyphCacheOf(Font);
+    ULONG Index;
+
+    if (Cache == NULL)
+        return FALSE;
+    ASSERT(Cache->Smoothings <= W32K_GLYPH_SMOOTHINGS);
+    for (Index = 0; Index < Cache->Smoothings; Index++)
+    {
+        if (Cache->Smoothing[Index].Asked == Asked && Cache->Smoothing[Index].Fakes == (Fakes != FALSE))
+        {
+            *Answer = Cache->Smoothing[Index].Answer;
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+VOID
+W32kGlyphCacheAddSmoothing(
+    _Inout_ struct gdi_font *Font,
+    _In_ UINT Asked,
+    _In_ BOOL Fakes,
+    _In_ UINT Answer)
+{
+    PW32K_GLYPH_CACHE Cache = W32kGlyphCacheOf(Font);
+    PW32K_GLYPH_SMOOTHING Smoothing;
+
+    if (Cache == NULL)
+        return;
+    if (Cache->Smoothings == W32K_GLYPH_SMOOTHINGS)
+        Cache->Smoothings = 0;
+    Smoothing = &Cache->Smoothing[Cache->Smoothings++];
+    Smoothing->Asked = Asked;
+    Smoothing->Answer = Answer;
+    Smoothing->Fakes = Fakes != FALSE;
 }
 
 BOOLEAN
