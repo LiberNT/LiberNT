@@ -116,6 +116,14 @@ class Table(unittest.TestCase):
         self.assertEqual(table(host + "\nNo Windows 11 test: the DLL is not part of Windows.\n", dll)[0], [])
         self.assertEqual(table(host + "\nNo Windows 11 test:\n", dll)[0], [("table_dll", "dll/win32/foo/foo.c")])
 
+    def test_dll_rule_starts_with_new_pull_requests(self):
+        host = TABLE.replace("12 / 0 | 12 / 3", "n/a (host-native) | 12 / 3")
+        dll = [{"filename": "dll/win32/foo/foo.c", "additions": 3}]
+        last = CONFIG["table"]["dll_after"]
+        for number, wanted in ((last, []), (last + 1, [("table_dll", "dll/win32/foo/foo.c")])):
+            pr = {"number": number, "title": "[FOO] Fix", "body": host}
+            self.assertEqual(pr_rules.evaluate(pr, dll, [], CONFIG)["table"], wanted)
+
     def test_dll_without_code_needs_no_windows_result(self):
         host = TABLE.replace("12 / 0 | 12 / 3", "n/a (host-native) | 12 / 3")
         for name, additions in (("dll/win32/foo/lang/de-DE.rc", 3), ("dll/win32/foo/CMakeLists.txt", 3), ("dll/win32/foo/foo.c", 0)):

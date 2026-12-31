@@ -17,6 +17,7 @@ tools = [
 [table]
 code = ["*.c", "*.cc", "*.cpp", "*.cxx", "*.h", "*.hpp", "*.hxx", "*.s", "*.S", "*.asm", "*.inc", "*.idl", "*.spec", "*.def", "*.rc"]
 exempt = ["submodules/host-tests/**"]
+dll_after = 5223
 dll = ["dll/**/*.c", "dll/**/*.cc", "dll/**/*.cpp", "dll/**/*.cxx", "dll/**/*.h", "dll/**/*.hpp", "dll/**/*.inl", "dll/**/*.spec"]
 
 [text]

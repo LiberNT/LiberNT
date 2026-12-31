@@ -225,7 +225,8 @@ def check_commits(commits, config):
 
 def evaluate(pr, files, commits, config):
     ai_state, ai_what = ai_declaration(pr["body"], config)
-    table, table_state = check_table(pr["body"], needs_table(files, config), changed_dll(files, config))
+    dll = changed_dll(files, config) if pr.get("number", 0) > config["table"]["dll_after"] else None
+    table, table_state = check_table(pr["body"], needs_table(files, config), dll)
     return {
         "title": check_title(pr["title"]),
         "ai": [] if ai_state == "ok" else [f"ai_{ai_state}"],
