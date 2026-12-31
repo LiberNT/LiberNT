@@ -234,6 +234,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ex/ExResourceExtra.c
     ntos_ex/ExResourceStress.c
     ntos_ex/ExRundown.c
+    ntos_ex/ExInterlockedPopLost.c
     ntos_ex/ExSequencedList.c
     ntos_ex/ExTimeZone.c
     ntos_ex/ExSingleList.c
@@ -577,6 +578,14 @@ list(APPEND KMTEST_DRV_SOURCE
     rtl/RtlRangeList.c
     rtl/RtlCmResource.c
     rtl/RtlNameTablesKM.c
+    rtl/RtlUnicodePrefixKM.c
+    rtl/RtlHeapKM.c
+    rtl/RtlOemCharacterKM.c
+    rtl/RtlBootStatusKM.c
+    rtl/RtlAvlRemoveKM.c
+    rtl/RtlFrameChainKM.c
+    rtl/RtlTraceDatabaseKM.c
+    rtl/RtlRangeSetKM.c
     rtl/RtlStringSupportKM.c
     win32ss/CddDisplay.c
     ${COMMON_SOURCE}

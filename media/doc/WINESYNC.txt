@@ -499,7 +499,11 @@ check Wine current sources first as it may already be fixed.
 sdk/lib/drivers/hidparser/hidp.c    # Forked from Wine-11.13 (dlls/hid/hidp.c)
 sdk/lib/drivers/hidparser/hidp.h    # Forked from Wine-11.13 (include/wine/hid.h)
 sdk/lib/drivers/hidparser/parser.c  # Forked from Wine-11.13 (dlls/hidparse.sys/main.c)
+dll/ntdll/rtl/resourcesearch.c      # Based on Wine-11.14 (dlls/ntdll/resource.c)
 sdk/lib/rtl/actctx.c                # Synced to Wine-11.14
+sdk/lib/rtl/findmessage.c           # Based on Wine-11.14 (dlls/ntdll/resource.c)
+sdk/lib/rtl/formatmessage.c         # Based on Wine-11.14 (dlls/ntdll/rtlstr.c)
+sdk/lib/rtl/netaddr.c               # Synced to Wine-11.14 (dlls/ntdll/rtlstr.c)
 sdk/lib/rtl/threadpool.c            # Synced to Wine-11.14
 
 advapi32 -

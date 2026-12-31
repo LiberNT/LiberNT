@@ -384,10 +384,11 @@ list(APPEND SOURCE
     ${LIBERNT_SOURCE_DIR}/ntos/ps/psthreadctx.c
     ${LIBERNT_SOURCE_DIR}/ntos/ps/psuserprocess.c
     ${LIBERNT_SOURCE_DIR}/ntos/ps/psw32callout.c
-    ${LIBERNT_SOURCE_DIR}/ntos/rtl/avltree.c
+    ${LIBERNT_SOURCE_DIR}/ntos/rtl/bootstatus.c
     ${LIBERNT_SOURCE_DIR}/ntos/rtl/guid.c
     ${LIBERNT_SOURCE_DIR}/ntos/rtl/rtlextras.c
     ${LIBERNT_SOURCE_DIR}/ntos/rtl/rtlsupp.c
+    ${LIBERNT_SOURCE_DIR}/ntos/rtl/tracememory.c
     ${LIBERNT_SOURCE_DIR}/ntos/rtl/locale.c
     ${LIBERNT_SOURCE_DIR}/ntos/rtl/misc.c
     ${LIBERNT_SOURCE_DIR}/ntos/rtl/prefetch.c

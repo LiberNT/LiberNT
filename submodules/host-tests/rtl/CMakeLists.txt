@@ -37,7 +37,7 @@ target_compile_options(rtl_srw_tsan PRIVATE -O1 -fsanitize=thread -fno-omit-fram
 target_link_options(rtl_srw_tsan PRIVATE -fsanitize=thread)
 
 function(rtl_critsec_variant NAME)
-    add_executable(${NAME} t_critsec.c ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/critical.c)
+    add_executable(${NAME} t_critsec.c ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/criticalsection.c)
     target_include_directories(${NAME} PRIVATE critsec)
     target_compile_features(${NAME} PRIVATE c_std_11)
     target_compile_options(${NAME} PRIVATE -Wall -Wextra -Werror -Wno-unused-parameter -g)
@@ -133,3 +133,9 @@ add_test(NAME rtl_sidhash COMMAND rtl_sidhash)
 set_tests_properties(rtl_sidhash PROPERTIES TIMEOUT 20)
 
 host_c_test(NAME rtl.unicode_string_printfex SOURCE t_unicode_string_printfex.c TIMEOUT 20)
+
+add_executable(rtl_integer t_integer.c)
+target_include_directories(rtl_integer PRIVATE integer include ${LIBERNT_HOST_SOURCE_ROOT})
+target_compile_features(rtl_integer PRIVATE c_std_11)
+target_compile_options(rtl_integer PRIVATE -Wall -Wextra -Werror -O2)
+add_test(NAME rtl_integer COMMAND rtl_integer)

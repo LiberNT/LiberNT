@@ -50,6 +50,10 @@
     ((End) != NULL && (Fault) != NULL && (Resume) != NULL)
 #endif
 
+#ifndef KiArchIsEntryPopFault
+#define KiArchIsEntryPopFault(TrapFrame) ((VOID)(TrapFrame), FALSE)
+#endif
+
 #ifndef KiArchExceptionContextFlags
 #define KiArchExceptionContextFlags(PreviousMode) ((VOID)(PreviousMode), CONTEXT_ALL)
 #endif
