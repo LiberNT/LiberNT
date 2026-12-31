@@ -13,7 +13,7 @@
 @ stdcall W32kGetSystemMetric(long)
 @ stdcall W32kGetLogicalSystemMetric(long)
 @ stdcall W32kGetSystemMetricForDpi(long long)
-@ stdcall W32kNextCascadeOffset(ptr long long)
+@ stdcall W32kNextCascadeOffset(ptr long long long)
 @ stdcall W32kCompletePowerRequest(ptr)
 @ stdcall W32kDequeuePowerRequest()
 @ stdcall W32kGetConsoleDisplayState()
