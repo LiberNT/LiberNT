@@ -351,6 +351,7 @@ NpTranslateAlias(
     {
         /* Free the allocated buffer */
         ASSERT(UpcaseString.Buffer != UpcaseBuffer);
+        if (BackSlash) UpcaseString.Buffer--;
         RtlFreeUnicodeString(&UpcaseString);
     }
 

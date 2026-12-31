@@ -1,6 +1,6 @@
 
 include_directories(
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/drivers)
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/drivers)
 
 list(APPEND SOURCE
     sdbus.c
@@ -29,6 +29,6 @@ set_module_type(sdbus kernelmodedriver)
 target_link_libraries(sdbus fdtdrv wdmguid)
 add_importlibs(sdbus ntoskrnl hal)
 add_pch(sdbus sdbus.h SOURCE)
-add_cd_file(TARGET sdbus DESTINATION reactos/system32/drivers NO_CAB FOR all)
+add_cd_file(TARGET sdbus DESTINATION libernt/system32/drivers NO_CAB FOR all)
 add_registry_inf(sdbus_reg.inf)
 add_driver_inf(sdbus sdbus.inf)

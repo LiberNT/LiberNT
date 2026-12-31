@@ -309,36 +309,46 @@ MountMgrCheckUnprocessedVolumes(IN PDEVICE_EXTENSION DeviceExtension,
     PLIST_ENTRY NextEntry;
     PDEVICE_INFORMATION DeviceInformation;
     NTSTATUS ArrivalStatus, Status = STATUS_SUCCESS;
+    PLIST_ENTRY Head = &DeviceExtension->OfflineDeviceListHead;
 
-    UNREFERENCED_PARAMETER(Irp);
+    ASSERT(Irp != NULL);
+    ASSERT(KeReadStateMutex(&DeviceExtension->DeviceLock) <= 0);
 
-    /* No offline volumes, nothing more to do */
-    if (IsListEmpty(&(DeviceExtension->OfflineDeviceListHead)))
+    /* A removal during the callout must not give a new arrival a turn in this scan. */
+    for (NextEntry = Head->Flink; NextEntry != Head; NextEntry = NextEntry->Flink)
     {
-        MmpReleaseDeviceLock(DeviceExtension);
-        return STATUS_SUCCESS;
+        DeviceInformation = CONTAINING_RECORD(NextEntry, DEVICE_INFORMATION, DeviceListEntry);
+        if (!DeviceInformation->OfflineScan)
+            DeviceInformation->OfflineScan = Irp;
     }
 
-    MmpReleaseDeviceLock(DeviceExtension);
-
-    /* Reactivate all the offline volumes */
-    while (!IsListEmpty(&(DeviceExtension->OfflineDeviceListHead)))
+    for (;;)
     {
-        NextEntry = RemoveHeadList(&(DeviceExtension->OfflineDeviceListHead));
-        DeviceInformation = CONTAINING_RECORD(NextEntry, DEVICE_INFORMATION, DeviceListEntry);
+        for (NextEntry = Head->Flink; NextEntry != Head; NextEntry = NextEntry->Flink)
+        {
+            DeviceInformation = CONTAINING_RECORD(NextEntry, DEVICE_INFORMATION, DeviceListEntry);
+            if (DeviceInformation->OfflineScan == Irp)
+                break;
+        }
+        if (NextEntry == Head)
+            break;
 
-        ArrivalStatus = MountMgrMountedDeviceArrival(DeviceExtension,
-                                                     &(DeviceInformation->SymbolicName),
-                                                     DeviceInformation->ManuallyRegistered);
+        ASSERT(DeviceInformation->OfflineScan == Irp);
+        DeviceInformation->OfflineScan = NULL;
+        RemoveEntryList(NextEntry);
+        MmpReleaseDeviceLock(DeviceExtension);
+
+        ArrivalStatus = MountMgrMountedDeviceArrival(DeviceExtension, &DeviceInformation->SymbolicName, DeviceInformation->ManuallyRegistered);
+        if (NT_SUCCESS(Status) && !NT_SUCCESS(ArrivalStatus))
+            Status = ArrivalStatus;
+
         /* Then, remove them dead information */
         MountMgrFreeDeadDeviceInfo(DeviceInformation);
 
-        if (NT_SUCCESS(Status))
-        {
-            Status = ArrivalStatus;
-        }
+        MmpAcquireDeviceLock(DeviceExtension);
     }
 
+    MmpReleaseDeviceLock(DeviceExtension);
     return Status;
 }
 

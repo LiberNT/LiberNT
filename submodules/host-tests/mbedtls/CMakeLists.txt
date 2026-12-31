@@ -5,12 +5,12 @@
 
 add_executable(mbedtls_aes_dispatch
     aes-dispatch.c
-    ${REACTOS_HOST_SOURCE_ROOT}/dll/3rdparty/mbedtls/aes.c
-    ${REACTOS_HOST_SOURCE_ROOT}/dll/3rdparty/mbedtls/platform_util.c)
+    ${LIBERNT_HOST_SOURCE_ROOT}/dll/3rdparty/mbedtls/aes.c
+    ${LIBERNT_HOST_SOURCE_ROOT}/dll/3rdparty/mbedtls/platform_util.c)
 target_include_directories(mbedtls_aes_dispatch PRIVATE
     include
-    ${REACTOS_HOST_SOURCE_ROOT}/dll/3rdparty/mbedtls
-    ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt/libs)
+    ${LIBERNT_HOST_SOURCE_ROOT}/dll/3rdparty/mbedtls
+    ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/libernt/libs)
 target_compile_definitions(mbedtls_aes_dispatch PRIVATE
     _WIN32 MBEDTLS_CONFIG_FILE="aes-test-config.h")
 target_compile_options(mbedtls_aes_dispatch PRIVATE

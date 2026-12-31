@@ -1740,7 +1740,8 @@ PartMgrAddDevice(
     // Update now the device type with the actual underlying device type
     deviceObject->DeviceType = deviceExtension->LowerDevice->DeviceType;
 
-    deviceObject->Flags |= DO_DIRECT_IO | DO_POWER_PAGABLE;
+    deviceObject->Flags |= DO_DIRECT_IO;
+    PartMgrInitializeUsage(deviceObject);
 
     ExAcquireFastMutex(&PartMgrDiskListLock);
     InsertTailList(&PartMgrDiskList, &deviceExtension->DiskListEntry);
@@ -1901,6 +1902,12 @@ PartMgrPnp(
     INFO("IRP_MJ_PNP %p Irp %p %s isFDO: %u\n",
         DeviceObject, Irp, GetIRPMinorFunctionString(ioStack->MinorFunction), fdoExtension->IsFDO);
 
+    if ((ioStack->MinorFunction == IRP_MN_QUERY_STOP_DEVICE || ioStack->MinorFunction == IRP_MN_QUERY_REMOVE_DEVICE) &&
+        PartMgrInUse(&fdoExtension->Usage))
+        return PartMgrFailIrp(Irp, STATUS_DEVICE_BUSY);
+    if (ioStack->MinorFunction == IRP_MN_STOP_DEVICE)
+        PartMgrSetStarted(&fdoExtension->Usage, FALSE);
+
     if (!fdoExtension->IsFDO)
     {
         return PartitionHandlePnp(DeviceObject, Irp);
@@ -1924,10 +1931,13 @@ PartMgrPnp(
                 status = FdoHandleStartDevice(fdoExtension, Irp);
             }
 
+            PartMgrSetStarted(&fdoExtension->Usage, NT_SUCCESS(status));
             Irp->IoStatus.Status = status;
             IoCompleteRequest(Irp, IO_NO_INCREMENT);
             return status;
         }
+        case IRP_MN_DEVICE_USAGE_NOTIFICATION:
+            return PartMgrNotifyUsage(DeviceObject, Irp);
         case IRP_MN_QUERY_DEVICE_RELATIONS:
         {
             return FdoHandleDeviceRelations(fdoExtension, Irp);

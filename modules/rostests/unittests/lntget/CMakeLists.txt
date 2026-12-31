@@ -1,13 +1,13 @@
 
 include_directories(
-    ${REACTOS_SOURCE_DIR}/modules/rostests/apitests/include
-    ${REACTOS_SOURCE_DIR}/base/applications/cmdutils/lntget
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/zlib
-    ${REACTOS_SOURCE_DIR}/sdk/lib/3rdparty/zlib/contrib)
+    ${LIBERNT_SOURCE_DIR}/modules/rostests/apitests/include
+    ${LIBERNT_SOURCE_DIR}/base/applications/cmdutils/lntget
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs/zlib
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/3rdparty/zlib/contrib)
 
 foreach(FILE arp category dependencies details hash http installed installer manifest opqueue portable source
              scrollclip source_trust sqlite_index util yaml)
-    list(APPEND LNTGET_SOURCE ${REACTOS_SOURCE_DIR}/base/applications/cmdutils/lntget/${FILE}.cpp)
+    list(APPEND LNTGET_SOURCE ${LIBERNT_SOURCE_DIR}/base/applications/cmdutils/lntget/${FILE}.cpp)
 endforeach()
 
 list(APPEND SOURCE
@@ -15,7 +15,7 @@ list(APPEND SOURCE
     RowButtons.cpp
     ScrollClip.cpp
     ${LNTGET_SOURCE}
-    ${REACTOS_SOURCE_DIR}/base/applications/cmdutils/lntget/lntget.rc
+    ${LIBERNT_SOURCE_DIR}/base/applications/cmdutils/lntget/lntget.rc
     testlist.c)
 
 add_executable(lntget_unittest ${SOURCE})

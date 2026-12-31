@@ -82,6 +82,7 @@ target_compile_definitions(ntfslib_format_host PUBLIC
 )
 target_compile_options(ntfslib_format_host PUBLIC
     -fshort-wchar
+    -fno-builtin-wcslen
     -Wall
     -Wextra
     -Wno-multichar
@@ -103,6 +104,7 @@ endif()
 
 target_compile_options(ntfslib_linux PUBLIC
     -fshort-wchar
+    -fno-builtin-wcslen
     -Wall
     -Wextra
     -Wno-multichar
@@ -132,7 +134,7 @@ if(BUILD_TESTING)
         add_executable(ntfs_fastio_test "${NTFS_DRIVER_DIR}/tests/fastio.cpp")
         target_compile_features(ntfs_fastio_test PRIVATE cxx_std_17)
         target_compile_definitions(ntfs_fastio_test PRIVATE NTFSLIB_PORTABLE=1 _FILE_OFFSET_BITS=64)
-        target_compile_options(ntfs_fastio_test PRIVATE -fshort-wchar -Wall -Wextra -Wno-multichar)
+        target_compile_options(ntfs_fastio_test PRIVATE -fshort-wchar -fno-builtin-wcslen -Wall -Wextra -Wno-multichar)
         target_include_directories(ntfs_fastio_test PRIVATE
             "${NTFSLIB_ROOT}/include/public"
             "${NTFSLIB_ROOT}/env/linux")
@@ -143,7 +145,7 @@ if(BUILD_TESTING)
         add_executable(ntfs_read_test "${NTFS_DRIVER_DIR}/tests/read.cpp")
         target_compile_features(ntfs_read_test PRIVATE cxx_std_17)
         target_compile_definitions(ntfs_read_test PRIVATE NTFSLIB_PORTABLE=1 _FILE_OFFSET_BITS=64)
-        target_compile_options(ntfs_read_test PRIVATE -fshort-wchar -Wall -Wextra -Wno-multichar)
+        target_compile_options(ntfs_read_test PRIVATE -fshort-wchar -fno-builtin-wcslen -Wall -Wextra -Wno-multichar)
         target_include_directories(ntfs_read_test PRIVATE
             "${NTFSLIB_ROOT}/include/public"
             "${NTFSLIB_ROOT}/env/linux")
@@ -156,7 +158,7 @@ if(BUILD_TESTING)
         target_compile_features(ntfs_fileinfo_host INTERFACE cxx_std_17)
         target_compile_definitions(ntfs_fileinfo_host INTERFACE NTFSLIB_PORTABLE=1 _FILE_OFFSET_BITS=64)
         target_compile_options(ntfs_fileinfo_host INTERFACE
-            -fshort-wchar -fpermissive -w -ffunction-sections -fdata-sections)
+            -fshort-wchar -fno-builtin-wcslen -fpermissive -w -ffunction-sections -fdata-sections)
         target_link_options(ntfs_fileinfo_host INTERFACE -Wl,--gc-sections)
         target_include_directories(ntfs_fileinfo_host INTERFACE
             "${NTFS_DRIVER_DIR}/tests/hostinc"

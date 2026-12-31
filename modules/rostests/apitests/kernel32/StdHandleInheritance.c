@@ -197,6 +197,7 @@ TestConsoleCreationStdHandles(
     STARTUPINFOW Startup;
     WCHAR CommandLine[MAX_PATH + 64];
     HANDLE Handles[3] = { INVALID_HANDLE_VALUE, INVALID_HANDLE_VALUE, INVALID_HANDLE_VALUE };
+    ULONG WindowFlags = 0;
     NTSTATUS Status;
     BOOL Success;
 
@@ -218,11 +219,14 @@ TestConsoleCreationStdHandles(
               ReadProcessMemory(ProcessInfo.hProcess, &BasicInfo.PebBaseAddress->ProcessParameters,
                                 &RemoteParameters, sizeof(RemoteParameters), NULL) &&
               ReadProcessMemory(ProcessInfo.hProcess, &RemoteParameters->StandardInput, Handles,
-                                sizeof(Handles), NULL);
+                                sizeof(Handles), NULL) &&
+              ReadProcessMemory(ProcessInfo.hProcess, &RemoteParameters->WindowFlags, &WindowFlags,
+                                sizeof(WindowFlags), NULL);
     ok(Success, "[0x%lx] ReadProcessMemory failed with %lu\n", CreationFlags, GetLastError());
     ok(Handles[0] == NULL, "[0x%lx] input %p\n", CreationFlags, Handles[0]);
     ok(Handles[1] == Output, "[0x%lx] output %p\n", CreationFlags, Handles[1]);
     ok(Handles[2] == NULL, "[0x%lx] error %p\n", CreationFlags, Handles[2]);
+    ok(WindowFlags == (StartupFlags & ~STARTF_USESTDHANDLES), "[0x%lx] flags 0x%lx\n", CreationFlags, WindowFlags);
 
     TerminateProcess(ProcessInfo.hProcess, 0);
     WaitForSingleObject(ProcessInfo.hProcess, 5000);
@@ -253,5 +257,8 @@ START_TEST(StdHandleInheritance)
     TestConsoleCreationStdHandles(Application, CREATE_NO_WINDOW, STARTF_USESHOWWINDOW | STARTF_HASSHELLDATA,
                                   (HANDLE)(ULONG_PTR)0x10001);
     TestConsoleCreationStdHandles(Application, CREATE_NEW_CONSOLE, 0, NULL);
+    TestConsoleCreationStdHandles(Application, CREATE_NEW_CONSOLE, STARTF_USESTDHANDLES | STARTF_HASSHELLDATA,
+                                  (HANDLE)(ULONG_PTR)0x10001);
     TestConsoleCreationStdHandles(Application, DETACHED_PROCESS, 0, NULL);
+    TestConsoleCreationStdHandles(Application, DETACHED_PROCESS, STARTF_USEHOTKEY, (HANDLE)(ULONG_PTR)0x10001);
 }

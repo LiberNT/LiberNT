@@ -21,6 +21,8 @@ static ULONG Created, Destroyed;
 static VOID (*DuringCreate)(VOID);
 static PDXGKRNL_DEVICE Second;
 static NTSTATUS SecondStatus;
+static PDXGKRNL_CONTEXT JobContext;
+static ULONG JobsEnded, OpensClosed;
 
 PDXGKRNL_ADAPTER DxgkReferenceBasicRender(const LUID *DisplayLuid)
 {
@@ -57,8 +59,27 @@ VOID NTAPI DxgkSyncObjectCancelDeviceWaits(PDXGKRNL_DEVICE Device, NTSTATUS Stat
 VOID DxgkContextOrderWakeDevice(PDXGKRNL_DEVICE Device) { (void)Device; }
 NTSTATUS DxgkOverlayCleanupDevice(PDXGKRNL_DEVICE Device) { (void)Device; return STATUS_SUCCESS; }
 VOID DxgkPurgeDmaBufferCacheForDevice(PDXGKRNL_DEVICE Device) { (void)Device; }
-BOOLEAN DxgkVidMmLeaveDeviceToBatches(PDXGKRNL_DEVICE Device) { (void)Device; return FALSE; }
-NTSTATUS DxgkVidMmCleanupDeviceAllocations(PDXGKRNL_DEVICE Device) { (void)Device; return STATUS_SUCCESS; }
+VOID DxgkPresentCancelContext(PDXGKRNL_ADAPTER Adapter, PDXGKRNL_CONTEXT Context) { (void)Adapter; (void)Context; }
+VOID DxgkContextRenderTeardown(PDXGKRNL_CONTEXT Context) { (void)Context; }
+
+VOID NTAPI VidSchCancelContextPackets(PDXGKRNL_ADAPTER Adapter, PDXGKRNL_CONTEXT Context, NTSTATUS Status)
+{
+    HOST_CHECK(Adapter == &RenderAdapter && Context == JobContext && !NT_SUCCESS(Status));
+    JobContext = NULL;
+    JobsEnded++;
+    DxgkDereferenceDevice(Context->Device);
+}
+
+static VOID CloseOpens(PDXGKRNL_DEVICE Device)
+{
+    HOST_CHECK_MSG(JobContext == NULL, "%s: the opens are closed while a job of the device waits", Case);
+    HOST_CHECK_MSG(IsListEmpty(&Device->ContextListHead), "%s: the opens are closed before the contexts", Case);
+    HOST_CHECK_MSG(Device->ReferenceCount == 0, "%s: the opens are closed with %ld references to the device", Case, (long)Device->ReferenceCount);
+    OpensClosed++;
+}
+
+BOOLEAN DxgkVidMmLeaveDeviceToBatches(PDXGKRNL_DEVICE Device) { CloseOpens(Device); return FALSE; }
+NTSTATUS DxgkVidMmCleanupDeviceAllocations(PDXGKRNL_DEVICE Device) { CloseOpens(Device); return STATUS_SUCCESS; }
 
 /* What another thread does at this point runs here, so the order is the same on every run. */
 static NTSTATUS APIENTRY DriverCreateDevice(IN_CONST_HANDLE Adapter, INOUT_PDXGKARG_CREATEDEVICE Create)
@@ -172,6 +193,42 @@ static VOID DeviceGoesWhileThePartnerIsCreated(VOID)
     Finish();
 }
 
+static NTSTATUS APIENTRY DriverDestroyContext(IN_CONST_HANDLE Context)
+{
+    HOST_CHECK(Context == (HANDLE)0x5000);
+    return STATUS_SUCCESS;
+}
+
+static VOID DeviceGoesWithAWaitingJob(PCSTR Name, BOOLEAN MayFinishLater)
+{
+    PDXGKRNL_CONTEXT Context = ExAllocatePoolZero(NonPagedPool, sizeof(*Context), TAG_DXGK_CONTEXT);
+    PDXGKRNL_DEVICE Device;
+
+    Start(Name, NULL);
+    HOST_CHECK(Context != NULL);
+    HOST_CHECK(NT_SUCCESS(DxgkReferenceRenderPartner(&Display, TRUE, &Device)));
+    DxgkDereferenceDevice(Device);
+    Context->Device = Device;
+    Context->ReferenceCount = 1;
+    Context->hMiniportContext = (HANDLE)0x5000;
+    ExInitializeRundownProtection(&Context->StreamAdmissionRundown);
+    KeInitializeMutex(&Context->StreamAdmissionMutex, 0);
+    KeInitializeEvent(&Context->StreamRoomEvent, NotificationEvent, FALSE);
+    InitializeListHead(&Context->StreamOperationList);
+    InsertTailList(&Device->ContextListHead, &Context->ContextListEntry);
+    HOST_CHECK(DxgkReferenceDevice(Device));
+    HOST_CHECK(DxgkReferenceDevice(Device));
+    JobContext = Context;
+    JobsEnded = OpensClosed = 0;
+    HOST_CHECK(DxgkTryClaimTeardown(&Device->TeardownClaimed));
+    RemoveEntryList(&Device->DeviceListEntry);
+    InitializeListHead(&Device->DeviceListEntry);
+    HOST_CHECK(DxgkpDestroyDetachedDevice(Device, MayFinishLater) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(JobsEnded == 1, "%s: %lu jobs ended", Case, (unsigned long)JobsEnded);
+    HOST_CHECK_MSG(OpensClosed == (MayFinishLater ? 2 : 1), "%s: the opens are closed %lu times", Case, (unsigned long)OpensClosed);
+    Finish();
+}
+
 int main(void)
 {
     ExInitializeFastMutex(&DxgkProcessListLock);
@@ -179,6 +236,7 @@ int main(void)
     HOST_CHECK(NT_SUCCESS(DxgkHandleManagerInitialize()));
     Miniport.InitData.s.DxgkDdiCreateDevice = DriverCreateDevice;
     Miniport.InitData.s.DxgkDdiDestroyDevice = DriverDestroyDevice;
+    Miniport.InitData.s.DxgkDdiDestroyContext = DriverDestroyContext;
     DisplayAdapter.MiniportContext = RenderAdapter.MiniportContext = &Miniport;
     RenderAdapter.State = DxgkAdapterStateStarted;
     RenderAdapter.MiniportCallbacksValid = 1;
@@ -193,5 +251,7 @@ int main(void)
     TwoThreadsAskFirst();
     TwoThreadsReplaceALostPartner();
     DeviceGoesWhileThePartnerIsCreated();
+    DeviceGoesWithAWaitingJob("a device closed while its job waits", TRUE);
+    DeviceGoesWithAWaitingJob("a process ended while its job waits", FALSE);
     return HOST_CHECK_DONE();
 }

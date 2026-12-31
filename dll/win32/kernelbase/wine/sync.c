@@ -21,7 +21,6 @@
 #include <stdarg.h>
 #include <string.h>
 #include <stdio.h>
-
 #include "ntstatus.h"
 #define WIN32_NO_STATUS
 #include "windef.h"
@@ -32,21 +31,15 @@
 #include "winternl.h"
 #include "winioctl.h"
 #include "ddk/wdm.h"
-
 #include "kernelbase.h"
+#ifdef __LIBERNT__
+#include "../FileApis.h"
+#endif
 #include "wine/asm.h"
 #include "wine/exception.h"
 #include "wine/debug.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(sync);
-
-static const struct _KUSER_SHARED_DATA *user_shared_data = (struct _KUSER_SHARED_DATA *)0x7ffe0000;
-
-/* check if current version is NT or Win95 */
-static inline BOOL is_version_nt(void)
-{
-    return !(GetVersion() & 0x80000000);
-}
 
 /* helper for kernel32->ntdll timeout format conversion */
 static inline LARGE_INTEGER *get_nt_timeout( LARGE_INTEGER *time, DWORD timeout )
@@ -56,35 +49,13 @@ static inline LARGE_INTEGER *get_nt_timeout( LARGE_INTEGER *time, DWORD timeout 
     return time;
 }
 
-
-/***********************************************************************
- *              BaseGetNamedObjectDirectory  (kernelbase.@)
- */
-NTSTATUS WINAPI BaseGetNamedObjectDirectory( HANDLE *dir )
+static NTSTATUS delay_execution( DWORD timeout, BOOL alertable )
 {
-    static HANDLE handle;
-    WCHAR buffer[64];
-    UNICODE_STRING str;
-    OBJECT_ATTRIBUTES attr;
-    NTSTATUS status = STATUS_SUCCESS;
+    LARGE_INTEGER time;
 
-    if (!handle)
-    {
-        HANDLE dir;
-
-        swprintf( buffer, ARRAY_SIZE(buffer), L"\\Sessions\\%u\\BaseNamedObjects",
-                  NtCurrentTeb()->Peb->SessionId );
-        RtlInitUnicodeString( &str, buffer );
-        InitializeObjectAttributes(&attr, &str, 0, 0, NULL);
-        status = NtOpenDirectoryObject( &dir, DIRECTORY_CREATE_OBJECT|DIRECTORY_TRAVERSE, &attr );
-        if (!status && InterlockedCompareExchangePointer( &handle, dir, 0 ) != 0)
-        {
-            /* someone beat us here... */
-            CloseHandle( dir );
-        }
-    }
-    *dir = handle;
-    return status;
+    if (timeout == INFINITE) time.QuadPart = MINLONGLONG;
+    else time.QuadPart = (ULONGLONG)timeout * -10000;
+    return NtDelayExecution( alertable, &time );
 }
 
 static void get_create_object_attributes( OBJECT_ATTRIBUTES *attr, UNICODE_STRING *nameW,
@@ -101,6 +72,7 @@ static void get_create_object_attributes( OBJECT_ATTRIBUTES *attr, UNICODE_STRIN
         RtlInitUnicodeString( nameW, name );
         attr->ObjectName = nameW;
         BaseGetNamedObjectDirectory( &attr->RootDirectory );
+        BasepAdjustObjectAttributesForPrivateNamespace( attr );
     }
 }
 
@@ -117,157 +89,31 @@ static BOOL get_open_object_attributes( OBJECT_ATTRIBUTES *attr, UNICODE_STRING 
     RtlInitUnicodeString( nameW, name );
     BaseGetNamedObjectDirectory( &dir );
     InitializeObjectAttributes( attr, nameW, inherit ? OBJ_INHERIT : 0, dir, NULL );
+    BasepAdjustObjectAttributesForPrivateNamespace( attr );
     return TRUE;
 }
 
-
-/***********************************************************************
- * Time functions
- ***********************************************************************/
-
-
-/*********************************************************************
- *           GetSystemTimes   (kernelbase.@)
- */
-BOOL WINAPI DECLSPEC_HOTPATCH GetSystemTimes( FILETIME *idle, FILETIME *kernel, FILETIME *user )
+static WCHAR *object_name_AtoW( LPCSTR name )
 {
-    LARGE_INTEGER idle_time, kernel_time, user_time;
-    SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION *info;
-    ULONG ret_size;
-    DWORD i, cpus = NtCurrentTeb()->Peb->NumberOfProcessors;
+#ifdef __LIBERNT__
+    return FileApisNameToUnicode( name );
+#else
+    WCHAR *ret;
+    int len = MultiByteToWideChar( CP_ACP, 0, name, -1, NULL, 0 );
 
-    if (!(info = HeapAlloc( GetProcessHeap(), 0, sizeof(*info) * cpus )))
+    if (!len || len > UNICODE_STRING_MAX_CHARS)
     {
-        SetLastError( ERROR_OUTOFMEMORY );
-        return FALSE;
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return NULL;
     }
-    if (!set_ntstatus( NtQuerySystemInformation( SystemProcessorPerformanceInformation, info,
-                                                 sizeof(*info) * cpus, &ret_size )))
+    if (!(ret = HeapAlloc( GetProcessHeap(), 0, len * sizeof(WCHAR) )))
     {
-        HeapFree( GetProcessHeap(), 0, info );
-        return FALSE;
+        SetLastError( ERROR_NOT_ENOUGH_MEMORY );
+        return NULL;
     }
-    idle_time.QuadPart = 0;
-    kernel_time.QuadPart = 0;
-    user_time.QuadPart = 0;
-    for (i = 0; i < cpus; i++)
-    {
-        idle_time.QuadPart += info[i].IdleTime.QuadPart;
-        kernel_time.QuadPart += info[i].KernelTime.QuadPart;
-        user_time.QuadPart += info[i].UserTime.QuadPart;
-    }
-    if (idle)
-    {
-        idle->dwLowDateTime  = idle_time.u.LowPart;
-        idle->dwHighDateTime = idle_time.u.HighPart;
-    }
-    if (kernel)
-    {
-        kernel->dwLowDateTime  = kernel_time.u.LowPart;
-        kernel->dwHighDateTime = kernel_time.u.HighPart;
-    }
-    if (user)
-    {
-        user->dwLowDateTime  = user_time.u.LowPart;
-        user->dwHighDateTime = user_time.u.HighPart;
-    }
-    HeapFree( GetProcessHeap(), 0, info );
-    return TRUE;
-}
-
-
-/******************************************************************************
- *           GetTickCount   (kernelbase.@)
- */
-ULONG WINAPI DECLSPEC_HOTPATCH GetTickCount(void)
-{
-    /* note: we ignore TickCountMultiplier */
-    return user_shared_data->TickCount.LowPart;
-}
-
-
-/******************************************************************************
- *           GetTickCount64   (kernelbase.@)
- */
-ULONGLONG WINAPI DECLSPEC_HOTPATCH GetTickCount64(void)
-{
-    ULONG high, low;
-
-    do
-    {
-        high = ReadAcquire( (LONG const volatile *)&user_shared_data->TickCount.High1Time );
-        low = ReadAcquire( (LONG const volatile *)&user_shared_data->TickCount.LowPart );
-    }
-    while (high != user_shared_data->TickCount.High2Time);
-    /* note: we ignore TickCountMultiplier */
-    return (ULONGLONG)high << 32 | low;
-}
-
-
-/******************************************************************************
- *           QueryInterruptTime  (kernelbase.@)
- */
-void WINAPI DECLSPEC_HOTPATCH QueryInterruptTime( ULONGLONG *time )
-{
-    ULONG high, low;
-
-    do
-    {
-        high = ReadAcquire( (LONG const volatile *)&user_shared_data->InterruptTime.High1Time );
-        low = ReadAcquire( (LONG const volatile *)&user_shared_data->InterruptTime.LowPart );
-    }
-    while (high != user_shared_data->InterruptTime.High2Time);
-    *time = (ULONGLONG)high << 32 | low;
-}
-
-
-/******************************************************************************
- *           QueryInterruptTimePrecise  (kernelbase.@)
- */
-void WINAPI DECLSPEC_HOTPATCH QueryInterruptTimePrecise( ULONGLONG *time )
-{
-    static int once;
-    if (!once++) FIXME( "(%p) semi-stub\n", time );
-
-    QueryInterruptTime( time );
-}
-
-
-/***********************************************************************
- *           QueryUnbiasedInterruptTimePrecise  (kernelbase.@)
- */
-void WINAPI DECLSPEC_HOTPATCH QueryUnbiasedInterruptTimePrecise( ULONGLONG *time )
-{
-    static int once;
-    if (!once++) FIXME( "(%p): semi-stub.\n", time );
-
-    RtlQueryUnbiasedInterruptTime( time );
-}
-
-
-/***********************************************************************
- *           QueryIdleProcessorCycleTime  (kernelbase.@)
- */
-BOOL WINAPI QueryIdleProcessorCycleTime( ULONG *size, ULONG64 *times )
-{
-    ULONG ret_size;
-    NTSTATUS status = NtQuerySystemInformation( SystemProcessorIdleCycleTimeInformation, times, *size, &ret_size );
-
-    if (!*size || !status) *size = ret_size;
-    return TRUE;
-}
-
-
-/***********************************************************************
- *           QueryIdleProcessorCycleTimeEx  (kernelbase.@)
- */
-BOOL WINAPI QueryIdleProcessorCycleTimeEx( USHORT group_id, ULONG *size, ULONG64 *times )
-{
-    ULONG ret_size;
-    NTSTATUS status = NtQuerySystemInformationEx( SystemProcessorIdleCycleTimeInformation, &group_id, sizeof(group_id),
-                                                  times, *size, &ret_size );
-    if (!*size || !status) *size = ret_size;
-    return TRUE;
+    MultiByteToWideChar( CP_ACP, 0, name, -1, ret, len );
+    return ret;
+#endif
 }
 
 
@@ -278,9 +124,9 @@ BOOL WINAPI QueryIdleProcessorCycleTimeEx( USHORT group_id, ULONG *size, ULONG64
 
 static HANDLE normalize_std_handle( HANDLE handle )
 {
-    if ((handle == (HANDLE)STD_INPUT_HANDLE) ||
-        (handle == (HANDLE)STD_OUTPUT_HANDLE) ||
-        (handle == (HANDLE)STD_ERROR_HANDLE))
+    if ((handle == ULongToHandle( STD_INPUT_HANDLE )) ||
+        (handle == ULongToHandle( STD_OUTPUT_HANDLE )) ||
+        (handle == ULongToHandle( STD_ERROR_HANDLE )))
         return GetStdHandle( HandleToULong(handle) );
 
     return handle;
@@ -329,9 +175,7 @@ DWORD WINAPI DECLSPEC_HOTPATCH SignalObjectAndWait( HANDLE signal, HANDLE wait,
  */
 void WINAPI DECLSPEC_HOTPATCH Sleep( DWORD timeout )
 {
-    LARGE_INTEGER time;
-
-    NtDelayExecution( FALSE, get_nt_timeout( &time, timeout ) );
+    delay_execution( timeout, FALSE );
 }
 
 
@@ -340,11 +184,7 @@ void WINAPI DECLSPEC_HOTPATCH Sleep( DWORD timeout )
  */
 DWORD WINAPI DECLSPEC_HOTPATCH SleepEx( DWORD timeout, BOOL alertable )
 {
-    NTSTATUS status;
-    LARGE_INTEGER time;
-
-    status = NtDelayExecution( alertable, get_nt_timeout( &time, timeout ) );
-    if (status == STATUS_USER_APC) return WAIT_IO_COMPLETION;
+    if (delay_execution( timeout, alertable ) == STATUS_USER_APC) return WAIT_IO_COMPLETION;
     return 0;
 }
 
@@ -363,7 +203,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH UnregisterWaitEx( HANDLE handle, HANDLE event )
  */
 DWORD WINAPI DECLSPEC_HOTPATCH WaitForSingleObject( HANDLE handle, DWORD timeout )
 {
-    return WaitForMultipleObjectsEx( 1, &handle, FALSE, timeout, FALSE );
+    return WaitForSingleObjectEx( handle, timeout, FALSE );
 }
 
 
@@ -372,7 +212,18 @@ DWORD WINAPI DECLSPEC_HOTPATCH WaitForSingleObject( HANDLE handle, DWORD timeout
  */
 DWORD WINAPI DECLSPEC_HOTPATCH WaitForSingleObjectEx( HANDLE handle, DWORD timeout, BOOL alertable )
 {
-    return WaitForMultipleObjectsEx( 1, &handle, FALSE, timeout, alertable );
+    NTSTATUS status;
+    LARGE_INTEGER time;
+
+    status = NtWaitForSingleObject( normalize_std_handle( handle ), alertable,
+                                    get_nt_timeout( &time, timeout ) );
+
+    if (NT_ERROR(status))
+    {
+        SetLastError( RtlNtStatusToDosError(status) );
+        status = WAIT_FAILED;
+    }
+    return status;
 }
 
 
@@ -404,98 +255,14 @@ DWORD WINAPI DECLSPEC_HOTPATCH WaitForMultipleObjectsEx( DWORD count, const HAND
     }
     for (i = 0; i < count; i++) hloc[i] = normalize_std_handle( handles[i] );
 
-    status = NtWaitForMultipleObjects( count, hloc, !wait_all, alertable,
+    status = NtWaitForMultipleObjects( count, hloc, wait_all ? WaitAll : WaitAny, alertable,
                                        get_nt_timeout( &time, timeout ) );
-    if (HIWORD(status))  /* is it an error code? */
+    if (NT_ERROR(status))
     {
         SetLastError( RtlNtStatusToDosError(status) );
         status = WAIT_FAILED;
     }
     return status;
-}
-
-
-/******************************************************************************
- *           WaitForDebugEvent   (kernelbase.@)
- */
-BOOL WINAPI DECLSPEC_HOTPATCH WaitForDebugEvent( DEBUG_EVENT *event, DWORD timeout )
-{
-    NTSTATUS status;
-    LARGE_INTEGER time;
-    DBGUI_WAIT_STATE_CHANGE state;
-
-    for (;;)
-    {
-        status = DbgUiWaitStateChange( &state, get_nt_timeout( &time, timeout ) );
-        switch (status)
-        {
-        case STATUS_SUCCESS:
-            /* continue on wide print exceptions to force resending an ANSI one. */
-            if (state.NewState == DbgExceptionStateChange)
-            {
-                DBGKM_EXCEPTION *info = &state.StateInfo.Exception;
-                DWORD code = info->ExceptionRecord.ExceptionCode;
-                if (code == DBG_PRINTEXCEPTION_WIDE_C && info->ExceptionRecord.NumberParameters >= 2)
-                {
-                    DbgUiContinue( &state.AppClientId, DBG_EXCEPTION_NOT_HANDLED );
-                    break;
-                }
-            }
-            DbgUiConvertStateChangeStructure( &state, event );
-            return TRUE;
-        case STATUS_USER_APC:
-            continue;
-        case STATUS_TIMEOUT:
-            SetLastError( ERROR_SEM_TIMEOUT );
-            return FALSE;
-        default:
-            return set_ntstatus( status );
-        }
-    }
-}
-
-/******************************************************************************
- *           WaitForDebugEventEx   (kernelbase.@)
- */
-BOOL WINAPI DECLSPEC_HOTPATCH WaitForDebugEventEx( DEBUG_EVENT *event, DWORD timeout )
-{
-    NTSTATUS status;
-    LARGE_INTEGER time;
-    DBGUI_WAIT_STATE_CHANGE state;
-
-    for (;;)
-    {
-        status = DbgUiWaitStateChange( &state, get_nt_timeout( &time, timeout ) );
-        switch (status)
-        {
-        case STATUS_SUCCESS:
-            DbgUiConvertStateChangeStructure( &state, event );
-            return TRUE;
-        case STATUS_USER_APC:
-            continue;
-        case STATUS_TIMEOUT:
-            SetLastError( ERROR_SEM_TIMEOUT );
-            return FALSE;
-        default:
-            return set_ntstatus( status );
-        }
-    }
-}
-
-
-/***********************************************************************
- *           WaitOnAddress   (kernelbase.@)
- */
-BOOL WINAPI DECLSPEC_HOTPATCH WaitOnAddress( volatile void *addr, void *cmp, SIZE_T size, DWORD timeout )
-{
-    LARGE_INTEGER to;
-
-    if (timeout != INFINITE)
-    {
-        to.QuadPart = -(LONGLONG)timeout * 10000;
-        return set_ntstatus( RtlWaitOnAddress( (const void *)addr, cmp, size, &to ));
-    }
-    return set_ntstatus( RtlWaitOnAddress( (const void *)addr, cmp, size, NULL ));
 }
 
 
@@ -538,16 +305,15 @@ HANDLE WINAPI DECLSPEC_HOTPATCH CreateEventW( SECURITY_ATTRIBUTES *sa, BOOL manu
 HANDLE WINAPI DECLSPEC_HOTPATCH CreateEventExA( SECURITY_ATTRIBUTES *sa, LPCSTR name,
                                                 DWORD flags, DWORD access )
 {
-    WCHAR buffer[MAX_PATH];
+    WCHAR *nameW;
+    HANDLE ret;
 
     if (!name) return CreateEventExW( sa, NULL, flags, access );
 
-    if (!MultiByteToWideChar( CP_ACP, 0, name, -1, buffer, MAX_PATH ))
-    {
-        SetLastError( ERROR_FILENAME_EXCED_RANGE );
-        return 0;
-    }
-    return CreateEventExW( sa, buffer, flags, access );
+    if (!(nameW = object_name_AtoW( name ))) return 0;
+    ret = CreateEventExW( sa, nameW, flags, access );
+    HeapFree( GetProcessHeap(), 0, nameW );
+    return ret;
 }
 
 
@@ -561,6 +327,12 @@ HANDLE WINAPI DECLSPEC_HOTPATCH CreateEventExW( SECURITY_ATTRIBUTES *sa, LPCWSTR
     UNICODE_STRING nameW;
     OBJECT_ATTRIBUTES attr;
     NTSTATUS status;
+
+    if (flags & ~(CREATE_EVENT_MANUAL_RESET | CREATE_EVENT_INITIAL_SET))
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return 0;
+    }
 
     /* one buggy program needs this
      * ("Van Dale Groot woordenboek der Nederlandse taal")
@@ -592,16 +364,15 @@ HANDLE WINAPI DECLSPEC_HOTPATCH CreateEventExW( SECURITY_ATTRIBUTES *sa, LPCWSTR
  */
 HANDLE WINAPI DECLSPEC_HOTPATCH OpenEventA( DWORD access, BOOL inherit, LPCSTR name )
 {
-    WCHAR buffer[MAX_PATH];
+    WCHAR *nameW;
+    HANDLE ret;
 
     if (!name) return OpenEventW( access, inherit, NULL );
 
-    if (!MultiByteToWideChar( CP_ACP, 0, name, -1, buffer, MAX_PATH ))
-    {
-        SetLastError( ERROR_FILENAME_EXCED_RANGE );
-        return 0;
-    }
-    return OpenEventW( access, inherit, buffer );
+    if (!(nameW = object_name_AtoW( name ))) return 0;
+    ret = OpenEventW( access, inherit, nameW );
+    HeapFree( GetProcessHeap(), 0, nameW );
+    return ret;
 }
 
 
@@ -613,8 +384,6 @@ HANDLE WINAPI DECLSPEC_HOTPATCH OpenEventW( DWORD access, BOOL inherit, LPCWSTR 
     HANDLE ret;
     UNICODE_STRING nameW;
     OBJECT_ATTRIBUTES attr;
-
-    if (!is_version_nt()) access = EVENT_ALL_ACCESS;
 
     if (!get_open_object_attributes( &attr, &nameW, inherit, name )) return 0;
 
@@ -678,19 +447,15 @@ HANDLE WINAPI DECLSPEC_HOTPATCH CreateMutexW( SECURITY_ATTRIBUTES *sa, BOOL owne
 HANDLE WINAPI DECLSPEC_HOTPATCH CreateMutexExA( SECURITY_ATTRIBUTES *sa, LPCSTR name,
                                                 DWORD flags, DWORD access )
 {
-    ANSI_STRING nameA;
-    NTSTATUS status;
+    WCHAR *nameW;
+    HANDLE ret;
 
     if (!name) return CreateMutexExW( sa, NULL, flags, access );
 
-    RtlInitAnsiString( &nameA, name );
-    status = RtlAnsiStringToUnicodeString( &NtCurrentTeb()->StaticUnicodeString, &nameA, FALSE );
-    if (status != STATUS_SUCCESS)
-    {
-        SetLastError( ERROR_FILENAME_EXCED_RANGE );
-        return 0;
-    }
-    return CreateMutexExW( sa, NtCurrentTeb()->StaticUnicodeString.Buffer, flags, access );
+    if (!(nameW = object_name_AtoW( name ))) return 0;
+    ret = CreateMutexExW( sa, nameW, flags, access );
+    HeapFree( GetProcessHeap(), 0, nameW );
+    return ret;
 }
 
 
@@ -704,6 +469,12 @@ HANDLE WINAPI DECLSPEC_HOTPATCH CreateMutexExW( SECURITY_ATTRIBUTES *sa, LPCWSTR
     UNICODE_STRING nameW;
     OBJECT_ATTRIBUTES attr;
     NTSTATUS status;
+
+    if (flags & ~CREATE_MUTEX_INITIAL_OWNER)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return 0;
+    }
 
     get_create_object_attributes( &attr, &nameW, sa, name );
 
@@ -724,8 +495,6 @@ HANDLE WINAPI DECLSPEC_HOTPATCH OpenMutexW( DWORD access, BOOL inherit, LPCWSTR 
     HANDLE ret;
     UNICODE_STRING nameW;
     OBJECT_ATTRIBUTES attr;
-
-    if (!is_version_nt()) access = MUTEX_ALL_ACCESS;
 
     if (!get_open_object_attributes( &attr, &nameW, inherit, name )) return 0;
 
@@ -769,6 +538,12 @@ HANDLE WINAPI DECLSPEC_HOTPATCH CreateSemaphoreExW( SECURITY_ATTRIBUTES *sa, LON
     OBJECT_ATTRIBUTES attr;
     NTSTATUS status;
 
+    if (flags)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return 0;
+    }
+
     get_create_object_attributes( &attr, &nameW, sa, name );
 
     status = NtCreateSemaphore( &ret, access, &attr, initial, max );
@@ -788,8 +563,6 @@ HANDLE WINAPI DECLSPEC_HOTPATCH OpenSemaphoreW( DWORD access, BOOL inherit, LPCW
     HANDLE ret;
     UNICODE_STRING nameW;
     OBJECT_ATTRIBUTES attr;
-
-    if (!is_version_nt()) access = SEMAPHORE_ALL_ACCESS;
 
     if (!get_open_object_attributes( &attr, &nameW, inherit, name )) return 0;
 
@@ -828,15 +601,26 @@ HANDLE WINAPI DECLSPEC_HOTPATCH CreateWaitableTimerW( SECURITY_ATTRIBUTES *sa, B
 HANDLE WINAPI DECLSPEC_HOTPATCH CreateWaitableTimerExW( SECURITY_ATTRIBUTES *sa, LPCWSTR name,
                                                         DWORD flags, DWORD access )
 {
-    HANDLE handle;
+    HANDLE handle = 0;
     NTSTATUS status;
     UNICODE_STRING nameW;
     OBJECT_ATTRIBUTES attr;
 
+    if ((flags & ~(CREATE_WAITABLE_TIMER_MANUAL_RESET | CREATE_WAITABLE_TIMER_HIGH_RESOLUTION)) ||
+        (name && (flags & CREATE_WAITABLE_TIMER_HIGH_RESOLUTION)))
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return 0;
+    }
+
     get_create_object_attributes( &attr, &nameW, sa, name );
 
-    status = NtCreateTimer( &handle, access, &attr,
-                 (flags & CREATE_WAITABLE_TIMER_MANUAL_RESET) ? NotificationTimer : SynchronizationTimer );
+    if (flags & CREATE_WAITABLE_TIMER_HIGH_RESOLUTION)
+        status = NtCreateTimer2( &handle, NULL, sa ? &attr : NULL, EX_TIMER_HIGH_RESOLUTION |
+                     ((flags & CREATE_WAITABLE_TIMER_MANUAL_RESET) ? EX_TIMER_NOTIFICATION : 0), access );
+    else
+        status = NtCreateTimer( &handle, access, &attr,
+                     (flags & CREATE_WAITABLE_TIMER_MANUAL_RESET) ? NotificationTimer : SynchronizationTimer );
     if (status == STATUS_OBJECT_NAME_EXISTS)
         SetLastError( ERROR_ALREADY_EXISTS );
     else
@@ -854,8 +638,6 @@ HANDLE WINAPI DECLSPEC_HOTPATCH OpenWaitableTimerW( DWORD access, BOOL inherit, 
     UNICODE_STRING nameW;
     OBJECT_ATTRIBUTES attr;
 
-    if (!is_version_nt()) access = TIMER_ALL_ACCESS;
-
     if (!get_open_object_attributes( &attr, &nameW, inherit, name )) return 0;
 
     if (!set_ntstatus( NtOpenTimer( &handle, access, &attr ))) return 0;
@@ -869,24 +651,18 @@ HANDLE WINAPI DECLSPEC_HOTPATCH OpenWaitableTimerW( DWORD access, BOOL inherit, 
 BOOL WINAPI DECLSPEC_HOTPATCH SetWaitableTimer( HANDLE handle, const LARGE_INTEGER *when, LONG period,
                                                 PTIMERAPCROUTINE callback, LPVOID arg, BOOL resume )
 {
-    NTSTATUS status = NtSetTimer( handle, when, (PTIMER_APC_ROUTINE)callback,
-                                  arg, resume, period, NULL );
-    return set_ntstatus( status ) || status == STATUS_TIMER_RESUME_IGNORED;
-}
+    NTSTATUS status;
 
-
-/***********************************************************************
- *           SetWaitableTimerEx    (kernelbase.@)
- */
-BOOL WINAPI DECLSPEC_HOTPATCH SetWaitableTimerEx( HANDLE handle, const LARGE_INTEGER *when, LONG period,
-                                                  PTIMERAPCROUTINE callback, LPVOID arg,
-                                                  REASON_CONTEXT *context, ULONG tolerabledelay )
-{
-    static int once;
-    if (!once++) FIXME( "(%p, %p, %ld, %p, %p, %p, %ld) semi-stub\n",
-                        handle, when, period, callback, arg, context, tolerabledelay );
-
-    return SetWaitableTimer( handle, when, period, callback, arg, FALSE );
+    if (!when)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    status = NtSetTimer( handle, (LARGE_INTEGER *)when, (PTIMER_APC_ROUTINE)callback,
+                         arg, !!resume, period, NULL );
+    if (!NT_SUCCESS( status )) return set_ntstatus( status );
+    SetLastError( status == STATUS_TIMER_RESUME_IGNORED ? ERROR_NOT_SUPPORTED : ERROR_SUCCESS );
+    return TRUE;
 }
 
 
@@ -965,7 +741,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH DeleteTimerQueueTimer( HANDLE queue, HANDLE timer,
  */
 BOOL WINAPI DECLSPEC_HOTPATCH InitializeCriticalSectionAndSpinCount( CRITICAL_SECTION *crit, DWORD count )
 {
-    return !RtlInitializeCriticalSectionAndSpinCount( crit, count );
+    return set_ntstatus( RtlInitializeCriticalSectionAndSpinCount( crit, count ));
 }
 
 /***********************************************************************
@@ -974,9 +750,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH InitializeCriticalSectionAndSpinCount( CRITICAL_SE
 BOOL WINAPI DECLSPEC_HOTPATCH InitializeCriticalSectionEx( CRITICAL_SECTION *crit, DWORD spincount,
                                                            DWORD flags )
 {
-    NTSTATUS ret = RtlInitializeCriticalSectionEx( crit, spincount, flags );
-    if (ret) RtlRaiseStatus( ret );
-    return !ret;
+    return set_ntstatus( RtlInitializeCriticalSectionEx( crit, spincount, flags ));
 }
 
 
@@ -990,9 +764,8 @@ BOOL WINAPI DECLSPEC_HOTPATCH InitializeCriticalSectionEx( CRITICAL_SECTION *cri
 HANDLE WINAPI DECLSPEC_HOTPATCH CreateFileMappingW( HANDLE file, LPSECURITY_ATTRIBUTES sa, DWORD protect,
                                                     DWORD size_high, DWORD size_low, LPCWSTR name )
 {
-    static const int sec_flags = (SEC_FILE | SEC_IMAGE | SEC_RESERVE | SEC_COMMIT |
-                                  SEC_NOCACHE | SEC_WRITECOMBINE | SEC_LARGE_PAGES);
-    HANDLE ret;
+    static const DWORD sec_flags = 0xffff0000;
+    HANDLE ret = 0;
     NTSTATUS status;
     DWORD access, sec_type;
     LARGE_INTEGER size;
@@ -1002,9 +775,6 @@ HANDLE WINAPI DECLSPEC_HOTPATCH CreateFileMappingW( HANDLE file, LPSECURITY_ATTR
     sec_type = protect & sec_flags;
     protect &= ~sec_flags;
     if (!sec_type) sec_type = SEC_COMMIT;
-
-    /* Win9x compatibility */
-    if (!protect && !is_version_nt()) protect = PAGE_READONLY;
 
     switch(protect)
     {
@@ -1050,16 +820,6 @@ HANDLE WINAPI DECLSPEC_HOTPATCH CreateFileMappingW( HANDLE file, LPSECURITY_ATTR
     return ret;
 }
 
-
-/***********************************************************************
- *             CreateFileMappingFromApp   (kernelbase.@)
- */
-HANDLE WINAPI DECLSPEC_HOTPATCH CreateFileMappingFromApp( HANDLE file, LPSECURITY_ATTRIBUTES sa, ULONG protect,
-        ULONG64 size, LPCWSTR name )
-{
-    return CreateFileMappingW( file, sa, protect, size << 32, size, name );
-}
-
 /***********************************************************************
  *             OpenFileMappingW   (kernelbase.@)
  */
@@ -1072,169 +832,10 @@ HANDLE WINAPI DECLSPEC_HOTPATCH OpenFileMappingW( DWORD access, BOOL inherit, LP
     if (!get_open_object_attributes( &attr, &nameW, inherit, name )) return 0;
 
     if (access == FILE_MAP_COPY) access = SECTION_MAP_READ;
-
-    if (!is_version_nt())
-    {
-        /* win9x doesn't do access checks, so try with full access first */
-        if (!NtOpenSection( &ret, access | SECTION_MAP_READ | SECTION_MAP_WRITE, &attr )) return ret;
-    }
+    else if (access & FILE_MAP_EXECUTE) access = (access & ~FILE_MAP_EXECUTE) | SECTION_MAP_EXECUTE;
 
     if (!set_ntstatus( NtOpenSection( &ret, access, &attr ))) return 0;
     return ret;
-}
-
-
-/***********************************************************************
- *             OpenFileMappingFromApp   (kernelbase.@)
- */
-HANDLE WINAPI DECLSPEC_HOTPATCH OpenFileMappingFromApp( ULONG access, BOOL inherit, LPCWSTR name )
-{
-    OBJECT_ATTRIBUTES attr;
-    UNICODE_STRING nameW;
-    HANDLE ret;
-
-    if (!get_open_object_attributes( &attr, &nameW, inherit, name )) return 0;
-
-    if (access == FILE_MAP_COPY) access = SECTION_MAP_READ;
-
-    if (!set_ntstatus( NtOpenSection( &ret, access, &attr ))) return 0;
-    return ret;
-}
-
-
-/***********************************************************************
- * Condition variables
- ***********************************************************************/
-
-
-/***********************************************************************
- *           SleepConditionVariableCS   (kernelbase.@)
- */
-BOOL WINAPI DECLSPEC_HOTPATCH SleepConditionVariableCS( CONDITION_VARIABLE *variable,
-                                                        CRITICAL_SECTION *crit, DWORD timeout )
-{
-    LARGE_INTEGER time;
-
-    return set_ntstatus( RtlSleepConditionVariableCS( variable, crit, get_nt_timeout( &time, timeout )));
-}
-
-
-/***********************************************************************
- *           SleepConditionVariableSRW   (kernelbase.@)
- */
-BOOL WINAPI DECLSPEC_HOTPATCH SleepConditionVariableSRW( RTL_CONDITION_VARIABLE *variable,
-                                                         RTL_SRWLOCK *lock, DWORD timeout, ULONG flags )
-{
-    LARGE_INTEGER time;
-
-    return set_ntstatus( RtlSleepConditionVariableSRW( variable, lock,
-                                                       get_nt_timeout( &time, timeout ), flags ));
-}
-
-
-/***********************************************************************
- * I/O completions
- ***********************************************************************/
-
-
-/******************************************************************************
- *		CreateIoCompletionPort   (kernelbase.@)
- */
-HANDLE WINAPI DECLSPEC_HOTPATCH CreateIoCompletionPort( HANDLE handle, HANDLE port,
-                                                        ULONG_PTR key, DWORD threads )
-{
-    FILE_COMPLETION_INFORMATION info;
-    IO_STATUS_BLOCK iosb;
-    HANDLE ret = port;
-
-    TRACE( "(%p, %p, %08Ix, %08lx)\n", handle, port, key, threads );
-
-    if (!port)
-    {
-        if (!set_ntstatus( NtCreateIoCompletion( &ret, IO_COMPLETION_ALL_ACCESS, NULL, threads )))
-            return 0;
-    }
-    else if (handle == INVALID_HANDLE_VALUE)
-    {
-        SetLastError( ERROR_INVALID_PARAMETER );
-        return 0;
-    }
-
-    if (handle != INVALID_HANDLE_VALUE)
-    {
-        info.CompletionPort = ret;
-        info.CompletionKey = key;
-        if (!set_ntstatus( NtSetInformationFile( handle, &iosb, &info, sizeof(info), FileCompletionInformation )))
-        {
-            if (!port) CloseHandle( ret );
-            return 0;
-        }
-    }
-    return ret;
-}
-
-
-/******************************************************************************
- *		GetQueuedCompletionStatus   (kernelbase.@)
- */
-BOOL WINAPI DECLSPEC_HOTPATCH GetQueuedCompletionStatus( HANDLE port, LPDWORD count, PULONG_PTR key,
-                                                         LPOVERLAPPED *overlapped, DWORD timeout )
-{
-    NTSTATUS status;
-    IO_STATUS_BLOCK iosb;
-    LARGE_INTEGER wait_time;
-
-    TRACE( "(%p,%p,%p,%p,%ld)\n", port, count, key, overlapped, timeout );
-
-    *overlapped = NULL;
-    status = NtRemoveIoCompletion( port, key, (PULONG_PTR)overlapped, &iosb,
-                                   get_nt_timeout( &wait_time, timeout ) );
-    if (status == STATUS_SUCCESS)
-    {
-        *count = iosb.Information;
-        if (iosb.Status >= 0) return TRUE;
-        SetLastError( RtlNtStatusToDosError(iosb.Status) );
-        return FALSE;
-    }
-
-    if (status == STATUS_TIMEOUT)        SetLastError( WAIT_TIMEOUT );
-    else if (status == STATUS_ABANDONED) SetLastError( ERROR_ABANDONED_WAIT_0 );
-    else SetLastError( RtlNtStatusToDosError(status) );
-    return FALSE;
-}
-
-/******************************************************************************
- *              GetQueuedCompletionStatusEx   (kernelbase.@)
- */
-BOOL WINAPI DECLSPEC_HOTPATCH GetQueuedCompletionStatusEx( HANDLE port, OVERLAPPED_ENTRY *entries,
-                                                           ULONG count, ULONG *written,
-                                                           DWORD timeout, BOOL alertable )
-{
-    LARGE_INTEGER time;
-    NTSTATUS ret;
-
-    TRACE( "%p %p %lu %p %lu %u\n", port, entries, count, written, timeout, alertable );
-
-    ret = NtRemoveIoCompletionEx( port, (FILE_IO_COMPLETION_INFORMATION *)entries, count,
-                                  written, get_nt_timeout( &time, timeout ), alertable );
-    if (ret == STATUS_SUCCESS) return TRUE;
-    else if (ret == STATUS_TIMEOUT)   SetLastError( WAIT_TIMEOUT );
-    else if (ret == STATUS_USER_APC)  SetLastError( WAIT_IO_COMPLETION );
-    else if (ret == STATUS_ABANDONED) SetLastError( ERROR_ABANDONED_WAIT_0 );
-    else SetLastError( RtlNtStatusToDosError(ret) );
-    return FALSE;
-}
-
-
-/******************************************************************************
- *		PostQueuedCompletionStatus   (kernelbase.@)
- */
-BOOL WINAPI DECLSPEC_HOTPATCH PostQueuedCompletionStatus( HANDLE port, DWORD count,
-                                                          ULONG_PTR key, LPOVERLAPPED overlapped )
-{
-    TRACE( "%p %ld %08Ix %p\n", port, count, key, overlapped );
-
-    return set_ntstatus( NtSetIoCompletion( port, key, (ULONG_PTR)overlapped, STATUS_SUCCESS, count ));
 }
 
 
@@ -1260,6 +861,9 @@ BOOL WINAPI DECLSPEC_HOTPATCH CallNamedPipeW( LPCWSTR name, LPVOID input, DWORD 
     pipe = CreateFileW( name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL );
     if (pipe == INVALID_HANDLE_VALUE)
     {
+#ifdef __LIBERNT__
+        if (!name || !name[0]) return FALSE;
+#endif
         if (!WaitNamedPipeW( name, timeout )) return FALSE;
         pipe = CreateFileW( name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL );
         if (pipe == INVALID_HANDLE_VALUE) return FALSE;
@@ -1313,7 +917,7 @@ HANDLE WINAPI DECLSPEC_HOTPATCH CreateNamedPipeW( LPCWSTR name, DWORD open_mode,
     UNICODE_STRING nt_name;
     OBJECT_ATTRIBUTES attr;
     DWORD access, options, sharing;
-    BOOLEAN pipe_type, read_mode, non_block;
+    ULONG pipe_type, read_mode, non_block;
     NTSTATUS status;
     IO_STATUS_BLOCK iosb;
     LARGE_INTEGER time;
@@ -1321,15 +925,18 @@ HANDLE WINAPI DECLSPEC_HOTPATCH CreateNamedPipeW( LPCWSTR name, DWORD open_mode,
     TRACE( "(%s, %#08lx, %#08lx, %ld, %ld, %ld, %ld, %p)\n", debugstr_w(name),
            open_mode, pipe_mode, instances, out_buff, in_buff, timeout, sa );
 
+    if ((open_mode & ~(PIPE_ACCESS_DUPLEX | FILE_FLAG_WRITE_THROUGH | FILE_FLAG_OVERLAPPED |
+                       FILE_FLAG_FIRST_PIPE_INSTANCE | WRITE_DAC | WRITE_OWNER | ACCESS_SYSTEM_SECURITY)) ||
+        (pipe_mode & ~(PIPE_NOWAIT | PIPE_READMODE_MESSAGE | PIPE_TYPE_MESSAGE | PIPE_REJECT_REMOTE_CLIENTS)) ||
+        !(open_mode & PIPE_ACCESS_DUPLEX) || !instances || instances > PIPE_UNLIMITED_INSTANCES)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return INVALID_HANDLE_VALUE;
+    }
+
     if (!RtlDosPathNameToNtPathName_U( name, &nt_name, NULL, NULL ))
     {
         SetLastError( ERROR_PATH_NOT_FOUND );
-        return INVALID_HANDLE_VALUE;
-    }
-    if (nt_name.Length >= MAX_PATH * sizeof(WCHAR) )
-    {
-        SetLastError( ERROR_FILENAME_EXCED_RANGE );
-        RtlFreeUnicodeString( &nt_name );
         return INVALID_HANDLE_VALUE;
     }
 
@@ -1350,13 +957,10 @@ HANDLE WINAPI DECLSPEC_HOTPATCH CreateNamedPipeW( LPCWSTR name, DWORD open_mode,
         sharing = FILE_SHARE_READ;
         access  = GENERIC_WRITE;
         break;
-    case PIPE_ACCESS_DUPLEX:
+    default:
         sharing = FILE_SHARE_READ | FILE_SHARE_WRITE;
         access  = GENERIC_READ | GENERIC_WRITE;
         break;
-    default:
-        SetLastError( ERROR_INVALID_PARAMETER );
-        return INVALID_HANDLE_VALUE;
     }
     access |= SYNCHRONIZE;
     options = 0;
@@ -1365,16 +969,19 @@ HANDLE WINAPI DECLSPEC_HOTPATCH CreateNamedPipeW( LPCWSTR name, DWORD open_mode,
     if (open_mode & ACCESS_SYSTEM_SECURITY) access |= ACCESS_SYSTEM_SECURITY;
     if (open_mode & FILE_FLAG_WRITE_THROUGH) options |= FILE_WRITE_THROUGH;
     if (!(open_mode & FILE_FLAG_OVERLAPPED)) options |= FILE_SYNCHRONOUS_IO_NONALERT;
-    pipe_type = (pipe_mode & PIPE_TYPE_MESSAGE) != 0;
+    pipe_type = (pipe_mode & (PIPE_TYPE_MESSAGE | PIPE_REJECT_REMOTE_CLIENTS)) / PIPE_TYPE_MESSAGE;
     read_mode = (pipe_mode & PIPE_READMODE_MESSAGE) != 0;
     non_block = (pipe_mode & PIPE_NOWAIT) != 0;
-    if (instances >= PIPE_UNLIMITED_INSTANCES) instances = ~0U;
+    if (instances == PIPE_UNLIMITED_INSTANCES) instances = ~0U;
 
-    time.QuadPart = (ULONGLONG)timeout * -10000;
+    if (timeout == NMPWAIT_WAIT_FOREVER) time.QuadPart = MINLONGLONG;
+    else time.QuadPart = (ULONGLONG)(timeout ? timeout : 50) * -10000;
     status = NtCreateNamedPipeFile( &handle, access, &attr, &iosb, sharing,
-                                    FILE_OPEN_IF, options, pipe_type,
+                                    (open_mode & FILE_FLAG_FIRST_PIPE_INSTANCE) ? FILE_CREATE : FILE_OPEN_IF,
+                                    options, pipe_type,
                                     read_mode, non_block, instances, in_buff, out_buff, &time );
     RtlFreeUnicodeString( &nt_name );
+    if (status == STATUS_INVALID_DEVICE_REQUEST) status = STATUS_OBJECT_NAME_INVALID;
     if (!set_ntstatus( status )) return INVALID_HANDLE_VALUE;
     SetLastError( iosb.Information == FILE_CREATED ? ERROR_SUCCESS : ERROR_ALREADY_EXISTS );
     return handle;
@@ -1387,44 +994,43 @@ HANDLE WINAPI DECLSPEC_HOTPATCH CreateNamedPipeW( LPCWSTR name, DWORD open_mode,
 BOOL WINAPI DECLSPEC_HOTPATCH CreatePipe( HANDLE *read_pipe, HANDLE *write_pipe,
                                           SECURITY_ATTRIBUTES *sa, DWORD size )
 {
-    static unsigned int index;
-    WCHAR name[64];
-    UNICODE_STRING nt_name;
+    UNICODE_STRING nt_name = RTL_CONSTANT_STRING( L"\\Device\\NamedPipe\\" );
+    UNICODE_STRING no_name = { 0 };
+    HANDLE dir, server, client;
     OBJECT_ATTRIBUTES attr;
     IO_STATUS_BLOCK iosb;
     LARGE_INTEGER timeout;
+    NTSTATUS status;
 
-    *read_pipe = *write_pipe = INVALID_HANDLE_VALUE;
-
-    attr.Length             = sizeof(attr);
-    attr.RootDirectory      = 0;
-    attr.ObjectName         = &nt_name;
-    attr.Attributes         = OBJ_CASE_INSENSITIVE | ((sa && sa->bInheritHandle) ? OBJ_INHERIT : 0);
-    attr.SecurityDescriptor = sa ? sa->lpSecurityDescriptor : NULL;
-    attr.SecurityQualityOfService = NULL;
+    InitializeObjectAttributes( &attr, &nt_name, OBJ_CASE_INSENSITIVE, 0, NULL );
+    if (!set_ntstatus( NtOpenFile( &dir, GENERIC_READ | SYNCHRONIZE, &attr, &iosb,
+                                   FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_SYNCHRONOUS_IO_NONALERT )))
+        return FALSE;
 
     if (!size) size = 4096;
+    timeout.QuadPart = (LONGLONG)-120 * 10000000;
 
-    timeout.QuadPart = (ULONGLONG)NMPWAIT_USE_DEFAULT_WAIT * -10000;
+    InitializeObjectAttributes( &attr, &no_name,
+                                OBJ_CASE_INSENSITIVE | ((sa && sa->bInheritHandle) ? OBJ_INHERIT : 0),
+                                dir, sa ? sa->lpSecurityDescriptor : NULL );
+    status = NtCreateNamedPipeFile( &server, GENERIC_READ | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE,
+                                    &attr, &iosb, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_CREATE,
+                                    FILE_SYNCHRONOUS_IO_NONALERT, FILE_PIPE_BYTE_STREAM_TYPE,
+                                    FILE_PIPE_BYTE_STREAM_MODE, FILE_PIPE_QUEUE_OPERATION,
+                                    1, size, size, &timeout );
+    NtClose( dir );
+    if (!set_ntstatus( status )) return FALSE;
 
-    /* generate a unique pipe name (system wide) */
-    for (;;)
+    attr.RootDirectory = server;
+    if (!set_ntstatus( NtOpenFile( &client, GENERIC_WRITE | FILE_READ_ATTRIBUTES | SYNCHRONIZE, &attr,
+                                   &iosb, FILE_SHARE_READ,
+                                   FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE )))
     {
-        swprintf( name, ARRAY_SIZE(name), L"\\??\\pipe\\Win32.Pipes.%08lu.%08u",
-                  GetCurrentProcessId(), ++index );
-        RtlInitUnicodeString( &nt_name, name );
-        if (!NtCreateNamedPipeFile( read_pipe, GENERIC_READ | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE,
-                                    &attr, &iosb, FILE_SHARE_WRITE, FILE_OPEN_IF,
-                                    FILE_SYNCHRONOUS_IO_NONALERT,
-                                    FALSE, FALSE, FALSE, 1, size, size, &timeout ))
-            break;
-    }
-    if (!set_ntstatus( NtOpenFile( write_pipe, GENERIC_WRITE | FILE_READ_ATTRIBUTES | SYNCHRONIZE, &attr,
-                                   &iosb, 0, FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE )))
-    {
-        NtClose( *read_pipe );
+        NtClose( server );
         return FALSE;
     }
+    *read_pipe = server;
+    *write_pipe = client;
     return TRUE;
 }
 
@@ -1442,6 +1048,45 @@ BOOL WINAPI DECLSPEC_HOTPATCH DisconnectNamedPipe( HANDLE pipe )
 }
 
 
+static BOOL get_pipe_client_name( HANDLE pipe, WCHAR *user, DWORD size )
+{
+    BOOL (WINAPI *get_user_name)( WCHAR *, DWORD * );
+    HMODULE advapi32;
+    HANDLE token = 0;
+    IO_STATUS_BLOCK io;
+    NTSTATUS status;
+    DWORD err;
+    BOOL ret;
+
+    if (!(advapi32 = LoadLibraryW( L"advapi32.dll" ))) return FALSE;
+    if (!(get_user_name = (void *)GetProcAddress( advapi32, "GetUserNameW" )))
+    {
+        err = GetLastError();
+        FreeLibrary( advapi32 );
+        SetLastError( err );
+        return FALSE;
+    }
+
+    status = NtOpenThreadToken( GetCurrentThread(), TOKEN_IMPERSONATE, TRUE, &token );
+    if (NT_SUCCESS( status ) || status == STATUS_NO_TOKEN)
+        status = NtFsControlFile( pipe, 0, NULL, NULL, &io, FSCTL_PIPE_IMPERSONATE, NULL, 0, NULL, 0 );
+    ret = set_ntstatus( status );
+    if (ret)
+    {
+        ret = get_user_name( user, &size );
+        err = GetLastError();
+        status = NtSetInformationThread( GetCurrentThread(), ThreadImpersonationToken, &token, sizeof(token) );
+        if (!NT_SUCCESS( status )) RtlRaiseStatus( status );
+        SetLastError( err );
+    }
+    err = GetLastError();
+    if (token) NtClose( token );
+    FreeLibrary( advapi32 );
+    SetLastError( err );
+    return ret;
+}
+
+
 /***********************************************************************
  *           GetNamedPipeHandleStateW   (kernelbase.@)
  */
@@ -1451,11 +1096,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetNamedPipeHandleStateW( HANDLE pipe, DWORD *stat
 {
     IO_STATUS_BLOCK io;
 
-    FIXME( "%p %p %p %p %p %p %ld: semi-stub\n", pipe, state, instances, max_count, timeout, user, size );
-
-    if (max_count) *max_count = 0;
-    if (timeout) *timeout = 0;
-    if (user && size && !GetEnvironmentVariableW( L"WINEUSERNAME", user, size )) user[0] = 0;
+    TRACE( "%p %p %p %p %p %p %ld\n", pipe, state, instances, max_count, timeout, user, size );
 
     if (state)
     {
@@ -1476,6 +1117,17 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetNamedPipeHandleStateW( HANDLE pipe, DWORD *stat
             return FALSE;
         *instances = info.CurrentInstances;
     }
+    if (max_count || timeout)
+    {
+        FILE_PIPE_REMOTE_INFORMATION info;
+
+        if (!set_ntstatus( NtQueryInformationFile( pipe, &io, &info, sizeof(info),
+                                                   FilePipeRemoteInformation )))
+            return FALSE;
+        if (max_count) *max_count = info.MaximumCollectionCount;
+        if (timeout) *timeout = info.CollectDataTime.QuadPart / -10000;
+    }
+    if (user && size) return get_pipe_client_name( pipe, user, size );
     return TRUE;
 }
 
@@ -1551,7 +1203,6 @@ BOOL WINAPI DECLSPEC_HOTPATCH SetNamedPipeHandleState( HANDLE pipe, LPDWORD mode
     NTSTATUS status = STATUS_SUCCESS;
 
     TRACE( "%p %p/%ld %p %p\n", pipe, mode, mode ? *mode : 0, count, timeout );
-    if (count || timeout) FIXME( "Unsupported arguments\n" );
 
     if (mode)
     {
@@ -1563,6 +1214,18 @@ BOOL WINAPI DECLSPEC_HOTPATCH SetNamedPipeHandleState( HANDLE pipe, LPDWORD mode
             info.ReadMode = (*mode & PIPE_READMODE_MESSAGE) ?
                 FILE_PIPE_MESSAGE_MODE : FILE_PIPE_BYTE_STREAM_MODE;
             status = NtSetInformationFile( pipe, &iosb, &info, sizeof(info), FilePipeInformation );
+        }
+    }
+    if (NT_SUCCESS( status ) && (count || timeout))
+    {
+        FILE_PIPE_REMOTE_INFORMATION remote;
+
+        status = NtQueryInformationFile( pipe, &iosb, &remote, sizeof(remote), FilePipeRemoteInformation );
+        if (NT_SUCCESS( status ))
+        {
+            if (count) remote.MaximumCollectionCount = *count;
+            if (timeout) remote.CollectDataTime.QuadPart = (ULONGLONG)*timeout * -10000;
+            status = NtSetInformationFile( pipe, &iosb, &remote, sizeof(remote), FilePipeRemoteInformation );
         }
     }
     return set_ntstatus( status );
@@ -1602,7 +1265,8 @@ BOOL WINAPI DECLSPEC_HOTPATCH TransactNamedPipe( HANDLE handle, LPVOID write_buf
         status = iosb->Status;
     }
 
-    if (bytes_read) *bytes_read = overlapped && status ? 0 : iosb->Information;
+    if (bytes_read && !(overlapped && NT_ERROR( status )))
+        *bytes_read = overlapped && status ? 0 : iosb->Information;
     return set_ntstatus( status );
 }
 
@@ -1612,154 +1276,136 @@ BOOL WINAPI DECLSPEC_HOTPATCH TransactNamedPipe( HANDLE handle, LPVOID write_buf
  */
 BOOL WINAPI DECLSPEC_HOTPATCH WaitNamedPipeW( LPCWSTR name, DWORD timeout )
 {
-    static const int prefix_len = sizeof(L"\\??\\PIPE\\") - sizeof(WCHAR);
-    NTSTATUS status;
-    UNICODE_STRING nt_name, pipe_dev_name;
+#define IS_SEP(ch) ((ch) == '\\' || (ch) == '/')
+    static const WCHAR uncW[] = L"\\??\\UNC\\";
+    const WCHAR *server, *share = NULL;
     FILE_PIPE_WAIT_FOR_BUFFER *pipe_wait;
-    IO_STATUS_BLOCK iosb;
+    UNICODE_STRING dev_name;
     OBJECT_ATTRIBUTES attr;
-    ULONG wait_size;
+    IO_STATUS_BLOCK iosb;
+    WCHAR *buffer, *p;
     HANDLE pipe_dev;
+    ULONG wait_size;
+    SIZE_T len, dev_len;
+    NTSTATUS status;
 
     TRACE( "%s 0x%08lx\n", debugstr_w(name), timeout );
 
-    if (!RtlDosPathNameToNtPathName_U( name, &nt_name, NULL, NULL )) return FALSE;
-
-    if (nt_name.Length >= MAX_PATH * sizeof(WCHAR) ||
-        nt_name.Length < prefix_len ||
-        wcsnicmp( nt_name.Buffer, L"\\??\\PIPE\\", prefix_len / sizeof(WCHAR) ))
+    if (!name)
     {
-        RtlFreeUnicodeString( &nt_name );
-        SetLastError( ERROR_PATH_NOT_FOUND );
+        SetLastError( ERROR_INVALID_PARAMETER );
         return FALSE;
     }
 
-    wait_size = offsetof( FILE_PIPE_WAIT_FOR_BUFFER, Name[(nt_name.Length - prefix_len) / sizeof(WCHAR)] );
-    if (!(pipe_wait = HeapAlloc( GetProcessHeap(), 0,  wait_size)))
+    if (IS_SEP( name[0] ) && IS_SEP( name[1] ))
     {
-        RtlFreeUnicodeString( &nt_name );
-        SetLastError( ERROR_OUTOFMEMORY );
+        for (share = server = name + 2; *share && !IS_SEP( *share ); share++) ;
+        if (share == server || (share == server + 1 && *server == '?') ||
+            !IS_SEP( *share ) || wcsnicmp( share + 1, L"PIPE", 4 ) || !IS_SEP( share[5] ))
+            share = NULL;
+    }
+    if (!share)
+    {
+        SetLastError( ERROR_BAD_PATHNAME );
         return FALSE;
     }
 
-    pipe_dev_name.Buffer = nt_name.Buffer;
-    pipe_dev_name.Length = prefix_len;
-    pipe_dev_name.MaximumLength = prefix_len;
-    InitializeObjectAttributes( &attr,&pipe_dev_name, OBJ_CASE_INSENSITIVE, NULL, NULL );
-    status = NtOpenFile( &pipe_dev, FILE_READ_ATTRIBUTES | SYNCHRONIZE, &attr,
-                         &iosb, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                         FILE_SYNCHRONOUS_IO_NONALERT);
-    if (status != STATUS_SUCCESS)
+    len = wcslen( share + 6 );
+    dev_len = share + 6 - server;
+    if (!len || len + dev_len > UNICODE_STRING_MAX_CHARS - ARRAY_SIZE( uncW ))
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+
+    wait_size = offsetof( FILE_PIPE_WAIT_FOR_BUFFER, Name[len] );
+    pipe_wait = HeapAlloc( GetProcessHeap(), 0, wait_size );
+    buffer = HeapAlloc( GetProcessHeap(), 0, sizeof(uncW) + dev_len * sizeof(WCHAR) );
+    if (!pipe_wait || !buffer)
     {
         HeapFree( GetProcessHeap(), 0, pipe_wait );
-        RtlFreeUnicodeString( &nt_name );
-        SetLastError( ERROR_PATH_NOT_FOUND );
+        HeapFree( GetProcessHeap(), 0, buffer );
+        SetLastError( ERROR_NOT_ENOUGH_MEMORY );
         return FALSE;
     }
 
-    pipe_wait->TimeoutSpecified = !(timeout == NMPWAIT_USE_DEFAULT_WAIT);
-    if (timeout == NMPWAIT_WAIT_FOREVER)
-        pipe_wait->Timeout.QuadPart = ((ULONGLONG)0x7fffffff << 32) | 0xffffffff;
+    if (share == server + 1 && *server == '.')
+        wcscpy( buffer, L"\\??\\PIPE\\" );
     else
-        pipe_wait->Timeout.QuadPart = (ULONGLONG)timeout * -10000;
-    pipe_wait->NameLength = nt_name.Length - prefix_len;
-    memcpy( pipe_wait->Name, nt_name.Buffer + prefix_len/sizeof(WCHAR), pipe_wait->NameLength );
-    RtlFreeUnicodeString( &nt_name );
+    {
+        wcscpy( buffer, uncW );
+        memcpy( buffer + ARRAY_SIZE( uncW ) - 1, server, dev_len * sizeof(WCHAR) );
+        buffer[ARRAY_SIZE( uncW ) - 1 + dev_len] = 0;
+        for (p = buffer; *p; p++) if (*p == '/') *p = '\\';
+    }
+    RtlInitUnicodeString( &dev_name, buffer );
+    InitializeObjectAttributes( &attr, &dev_name, OBJ_CASE_INSENSITIVE, NULL, NULL );
+    status = NtOpenFile( &pipe_dev, FILE_READ_ATTRIBUTES | SYNCHRONIZE, &attr, &iosb,
+                         FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_SYNCHRONOUS_IO_NONALERT );
+    if (NT_SUCCESS( status ))
+    {
+        pipe_wait->TimeoutSpecified = timeout != NMPWAIT_USE_DEFAULT_WAIT;
+        if (timeout == NMPWAIT_WAIT_FOREVER) pipe_wait->Timeout.QuadPart = MINLONGLONG;
+        else pipe_wait->Timeout.QuadPart = (ULONGLONG)timeout * -10000;
+        pipe_wait->NameLength = len * sizeof(WCHAR);
+        memcpy( pipe_wait->Name, share + 6, pipe_wait->NameLength );
+        for (p = pipe_wait->Name; p < pipe_wait->Name + len; p++) if (*p == '/') *p = '\\';
 
-    status = NtFsControlFile( pipe_dev, NULL, NULL, NULL, &iosb, FSCTL_PIPE_WAIT,
-                              pipe_wait, wait_size, NULL, 0 );
+        status = NtFsControlFile( pipe_dev, NULL, NULL, NULL, &iosb, FSCTL_PIPE_WAIT,
+                                  pipe_wait, wait_size, NULL, 0 );
+        NtClose( pipe_dev );
+    }
 
     HeapFree( GetProcessHeap(), 0, pipe_wait );
-    NtClose( pipe_dev );
+    HeapFree( GetProcessHeap(), 0, buffer );
     return set_ntstatus( status );
+#undef IS_SEP
 }
 
 
-
 /***********************************************************************
- * Interlocked functions
+ * Synchronization barrier functions
  ***********************************************************************/
 
 
 /***********************************************************************
- *           InitOnceBeginInitialize    (kernelbase.@)
+ *           InitializeSynchronizationBarrier  (kernelbase.@)
  */
-BOOL WINAPI DECLSPEC_HOTPATCH InitOnceBeginInitialize( INIT_ONCE *once, DWORD flags,
-                                                       BOOL *pending, void **context )
+BOOL WINAPI InitializeSynchronizationBarrier( SYNCHRONIZATION_BARRIER *barrier, LONG thread_count, LONG spin_count )
 {
-    NTSTATUS status = RtlRunOnceBeginInitialize( once, flags, context );
-    if (status >= 0) *pending = (status == STATUS_PENDING);
-    else SetLastError( RtlNtStatusToDosError(status) );
-    return status >= 0;
+    if (thread_count <= 0 || spin_count < -1)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    return set_ntstatus( RtlInitBarrier( barrier, thread_count, spin_count ));
 }
 
 
 /***********************************************************************
- *           InitOnceComplete    (kernelbase.@)
+ *           DeleteSynchronizationBarrier  (kernelbase.@)
  */
-BOOL WINAPI DECLSPEC_HOTPATCH InitOnceComplete( INIT_ONCE *once, DWORD flags, void *context )
+BOOL WINAPI DeleteSynchronizationBarrier( SYNCHRONIZATION_BARRIER *barrier )
 {
-    return set_ntstatus( RtlRunOnceComplete( once, flags, context ));
+    RtlDeleteBarrier( barrier );
+    return TRUE;
 }
 
 
 /***********************************************************************
- *           InitOnceExecuteOnce    (kernelbase.@)
+ *           EnterSynchronizationBarrier  (kernelbase.@)
  */
-BOOL WINAPI DECLSPEC_HOTPATCH InitOnceExecuteOnce( INIT_ONCE *once, PINIT_ONCE_FN func,
-                                                   void *param, void **context )
+BOOL WINAPI EnterSynchronizationBarrier( SYNCHRONIZATION_BARRIER *barrier, DWORD flags )
 {
-    return !RtlRunOnceExecuteOnce( once, (PRTL_RUN_ONCE_INIT_FN)func, param, context );
+    static const DWORD valid_flags = SYNCHRONIZATION_BARRIER_FLAGS_SPIN_ONLY | SYNCHRONIZATION_BARRIER_FLAGS_BLOCK_ONLY
+                                     | SYNCHRONIZATION_BARRIER_FLAGS_NO_DELETE;
+    ULONG rtl_flags = 0;
+
+    if (flags & ~valid_flags) RtlRaiseStatus( STATUS_INVALID_PARAMETER );
+
+    if (flags & SYNCHRONIZATION_BARRIER_FLAGS_SPIN_ONLY) rtl_flags |= RTL_BARRIER_FLAGS_SPIN_ONLY;
+    if (flags & SYNCHRONIZATION_BARRIER_FLAGS_BLOCK_ONLY) rtl_flags |= RTL_BARRIER_FLAGS_BLOCK_ONLY;
+    if (!(flags & SYNCHRONIZATION_BARRIER_FLAGS_NO_DELETE)) rtl_flags |= RTL_BARRIER_FLAGS_DELETE_SAFE;
+
+    return RtlBarrier( barrier, rtl_flags );
 }
-
-#ifdef __i386__
-
-/***********************************************************************
- *	     InterlockedCompareExchange   (kernelbase.@)
- */
-__ASM_STDCALL_FUNC(InterlockedCompareExchange, 12,
-                  "movl 12(%esp),%eax\n\t"
-                  "movl 8(%esp),%ecx\n\t"
-                  "movl 4(%esp),%edx\n\t"
-                  "lock; cmpxchgl %ecx,(%edx)\n\t"
-                  "ret $12")
-
-/***********************************************************************
- *	     InterlockedExchange   (kernelbase.@)
- */
-__ASM_STDCALL_FUNC(InterlockedExchange, 8,
-                  "movl 8(%esp),%eax\n\t"
-                  "movl 4(%esp),%edx\n\t"
-                  "lock; xchgl %eax,(%edx)\n\t"
-                  "ret $8")
-
-/***********************************************************************
- *	     InterlockedExchangeAdd   (kernelbase.@)
- */
-__ASM_STDCALL_FUNC(InterlockedExchangeAdd, 8,
-                  "movl 8(%esp),%eax\n\t"
-                  "movl 4(%esp),%edx\n\t"
-                  "lock; xaddl %eax,(%edx)\n\t"
-                  "ret $8")
-
-/***********************************************************************
- *	     InterlockedIncrement   (kernelbase.@)
- */
-__ASM_STDCALL_FUNC(InterlockedIncrement, 4,
-                  "movl 4(%esp),%edx\n\t"
-                  "movl $1,%eax\n\t"
-                  "lock; xaddl %eax,(%edx)\n\t"
-                  "incl %eax\n\t"
-                  "ret $4")
-
-/***********************************************************************
- *	     InterlockedDecrement   (kernelbase.@)
- */
-__ASM_STDCALL_FUNC(InterlockedDecrement, 4,
-                  "movl 4(%esp),%edx\n\t"
-                  "movl $-1,%eax\n\t"
-                  "lock; xaddl %eax,(%edx)\n\t"
-                  "decl %eax\n\t"
-                  "ret $4")
-
-#endif  /* __i386__ */

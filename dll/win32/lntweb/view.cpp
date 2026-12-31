@@ -19,7 +19,7 @@
 
 #define LNTWEB_CLASS L"LiberNTWebView"
 #define LNTWEB_FORM_CSS \
-    "[hidden] { display: none }\n" \
+    "[hidden], noscript { display: none }\n" \
     "input, select, textarea { border: 1px solid #767676; border-radius: 2px; padding: 1px 2px; background-color: white; }\n" \
     "input[type=checkbox], input[type=radio] { border: none; padding: 0; margin: 3px 3px 3px 4px; background-color: transparent; }\n" \
     "input[type=submit], input[type=button], input[type=reset], input[type=image], button { border: 1px solid #767676; " \
@@ -413,6 +413,44 @@ PostKeyMessage(View *Self, UINT Message, WPARAM WParam, const std::string &Id)
     return false;
 }
 
+static void
+Render(View *Self, HDC Dc, const RECT &Area);
+
+/* TODO: a box over a field that has text stays behind the window of the field */
+static bool
+ShowsCover(View *Self, const Control *Field)
+{
+    const char *Placeholder = Field->get_attr("placeholder");
+    litehtml::position Box = Field->get_placement();
+    litehtml::pixel_t X = Box.x + Box.width / 2, Y = Box.y + Box.height / 2;
+
+    if (!Self->Document || (Placeholder && *Placeholder) || GetWindowTextLengthW(Field->Window))
+        return false;
+    litehtml::element::ptr Top = Self->Document->root_render()->get_element_by_point(X, Y, X, Y - Self->ScrollY, nullptr);
+    if (!Top || Top.get() == Field)
+        return false;
+    for (litehtml::element::ptr Parent = Field->parent(); Parent; Parent = Parent->parent())
+    {
+        if (Parent == Top)
+            return false;
+    }
+    return true;
+}
+
+static void
+PaintCover(View *Self, HWND Hwnd, HDC Dc)
+{
+    POINT Origin = { 0, 0 }, Old;
+    RECT Area;
+
+    MapWindowPoints(Hwnd, Self->Hwnd, &Origin, 1);
+    GetClientRect(Hwnd, &Area);
+    OffsetRect(&Area, Origin.x, Origin.y);
+    OffsetViewportOrgEx(Dc, -Origin.x, -Origin.y, &Old);
+    Render(Self, Dc, Area);
+    SetViewportOrgEx(Dc, Old.x, Old.y, nullptr);
+}
+
 static LRESULT CALLBACK
 FieldProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam, UINT_PTR, DWORD_PTR Data)
 {
@@ -431,6 +469,24 @@ FieldProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam, UINT_PTR, DWORD
             PostWindowEvent(Self, "focus");
         else if (Message == WM_KILLFOCUS && Outside)
             PostWindowEvent(Self, "blur");
+        if ((Message == WM_PAINT || Message == WM_PRINTCLIENT) && ShowsCover(Self, Self->Controls[Index].get()))
+        {
+            PAINTSTRUCT Ps;
+            HDC Dc = WParam ? (HDC)WParam : BeginPaint(Hwnd, &Ps);
+
+            PaintCover(Self, Hwnd, Dc);
+            if (!WParam)
+                EndPaint(Hwnd, &Ps);
+            return 0;
+        }
+    }
+    if (Message == WM_SETFOCUS || Message == WM_KILLFOCUS)
+    {
+        LRESULT Result = DefSubclassProc(Hwnd, Message, WParam, LParam);
+
+        /* The edit control draws its selection at once, over the box of the page */
+        InvalidateRect(Hwnd, nullptr, TRUE);
+        return Result;
     }
     if (Message == WM_KEYDOWN && WParam == VK_RETURN && !(GetWindowLongW(Hwnd, GWL_STYLE) & ES_MULTILINE))
     {
@@ -543,6 +599,13 @@ PlaceFields(View *Self)
     }
     if (Positions)
         EndDeferWindowPos(Positions);
+    for (const auto &Field : Self->Controls)
+    {
+        std::string Kind = Field->Type();
+
+        if (Field->Window && Kind != "checkbox" && Kind != "radio" && Kind != "select" && !GetWindowTextLengthW(Field->Window))
+            InvalidateRect(Field->Window, nullptr, TRUE);
+    }
 }
 
 static void
@@ -1699,6 +1762,8 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
             std::string Kind = Self->Controls[Index]->Type();
             const char *Id = Self->Controls[Index]->get_attr("data-lntid");
             HWND Field = Self->Controls[Index]->Window;
+            if (Field && (HWND)LParam == Field && HIWORD(WParam) == EN_CHANGE && Kind != "select")
+                InvalidateRect(Field, nullptr, TRUE);
             if (Self->Scripted && Field && (HWND)LParam == Field)
             {
                 bool Toggle = Kind == "checkbox" || Kind == "radio";

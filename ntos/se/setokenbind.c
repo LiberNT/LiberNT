@@ -551,27 +551,7 @@ SepEnabledPrivilegesWithin(
     _In_ PTOKEN Token,
     _In_ PTOKEN Other)
 {
-    ULONG i;
-    ULONG j;
-
-    for (i = 0; i < Token->PrivilegeCount; i++)
-    {
-        if (!(Token->Privileges[i].Attributes & SE_PRIVILEGE_ENABLED)) continue;
-
-        for (j = 0; j < Other->PrivilegeCount; j++)
-        {
-            if ((Other->Privileges[j].Attributes & SE_PRIVILEGE_ENABLED) &&
-                RtlEqualLuid(&Token->Privileges[i].Luid,
-                             &Other->Privileges[j].Luid))
-            {
-                break;
-            }
-        }
-
-        if (j == Other->PrivilegeCount) return FALSE;
-    }
-
-    return TRUE;
+    return (Token->Privileges.Enabled & ~Other->Privileges.Enabled) == 0;
 }
 
 /*

@@ -3,7 +3,7 @@
 # PURPOSE:     JPEG XR decoding of images with inconsistent headers, under ASan
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-set(JXR_DIR ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/jxr)
+set(JXR_DIR ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/jxr)
 file(GLOB_RECURSE JXR_SOURCES CONFIGURE_DEPENDS ${JXR_DIR}/*.c)
 add_executable(jxr_decode test.c ${JXR_SOURCES})
 target_include_directories(jxr_decode PRIVATE shim ${JXR_DIR}/image/sys ${JXR_DIR}/jxrgluelib)

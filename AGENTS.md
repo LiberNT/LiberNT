@@ -9,6 +9,7 @@ LiberNT is a free NT operating system. It is a fork of ReactOS with extensive ch
 - Target architectures: amd64, i386 and arm64, with RISC-V64/PPC in progress.
 - Windows 11 is the compatibility reference.
 - A subdirectory can have its own `AGENTS.md`; its rules add to these for that subtree. The kernel has one for the memory manager.
+- `docs/README.md` lists the pages that explain how the parts work together. Read the page of the area you change.
 
 ### How LiberNT differs from ReactOS
 
@@ -153,7 +154,7 @@ Most of the tree is still shared with ReactOS, and the components synchronised w
 ## Testing against Windows 11
 
 - Every feature and every bug fix comes with a test that pins its exact behavior, checked against Windows 11: a unit test, an API test or a kernel-mode test. The tests let the maintainer hold the level the OS has reached as it develops; a feature without one is not finished.
-- Every fix or feature pull request carries a table of its tests, from runs of the same test binary: Windows 11, LiberNT before, LiberNT after, each cell as `checks / failures`. "Before" shows the bug. The Windows 11 column is always there: when there is no way to run a test on Windows 11, its cell says why, for example `n/a (host-native)`.
+- Every fix or feature pull request carries a table of its tests, from runs of the same test binary: Windows 11, LiberNT before, LiberNT after, each cell as `checks / failures`. "Before" shows the bug. The Windows 11 column is always there: when there is no way to run a test on Windows 11, its cell says why, for example `n/a (host-native)`. A change to the code of a DLL needs at least one test with a Windows 11 result, or a line `No Windows 11 test: <reason>`.
 - Before changing behavior to satisfy a LiberNT test, run the same test on Windows 11 and compare per-check results, not totals. Many LiberNT apitests are not Windows 11 clean.
 - If Windows 11 fails a check too, the expectation is the bug.
 - Run the Windows 11 baseline once per test binary and reuse its results. Rerun it only when the test binary changes in a way that alters results, and batch those reruns.
@@ -265,7 +266,8 @@ Apply these rules equally to new code, features and bug fixes.
   jq -e --arg f "/$F" 'any(.[]; .file | endswith($f))' "$SA/clang/compile_commands.json" > /dev/null \
       || echo "$F is not built in this configuration: the analyzers would check nothing"
   cppcheck --project="$SA/clang/compile_commands.json" --file-filter="*/$F" \
-      -D_WIN32 -D_WIN64 -D_M_AMD64 -D__x86_64__ -D__clang__ -D__GNUC__=4 \
+      --library=sdk/tools/cppcheck/libernt.cfg \
+      -Uerrno_t -D_WIN32 -D_WIN64 -D_M_AMD64 -D__x86_64__ -D__clang__ -D__GNUC__=4 \
       '-D__has_cpp_attribute(x)=0' '-D__has_builtin(x)=0' '-D__has_attribute(x)=0' '-D__has_feature(x)=0' \
       --enable=warning,performance,portability --platform=win64 --inline-suppr --quiet > "$SA/cppcheck.txt" 2>&1 &
   clang-tidy -p "$SA/clang" --quiet --extra-arg=-Wno-everything \
@@ -282,6 +284,21 @@ Apply these rules equally to new code, features and bug fixes.
   fi
   wait
   ls -l "$SA"/*.txt
+  ```
+
+  Use the cppcheck installation documented in `sdk/tools/cppcheck/README.md`, with its matching `cppcheckdata.py`; do not use an arbitrary system cppcheck merely because it is first on `PATH`. When using the LiberNT cppcheck build, select it explicitly before the analyzer runs:
+
+  ```sh
+  export LIBERNT_CPPCHECK_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/libernt-cppcheck"
+  export PATH="$LIBERNT_CPPCHECK_HOME/current:$PATH"
+  export CPPCHECKDATA_DIR="$LIBERNT_CPPCHECK_HOME/current/addons"
+  ```
+
+  The LiberNT scanner can be run as an additional manual review pass; it does not replace the cppcheck, clang-tidy and GCC analyzer runs above and is not a mandatory gate unless the project leads decide otherwise. It uses `libernt.cfg` and `libernt_checks.py`, compares findings against the merge base, and returns exit 2 when coverage is incomplete:
+
+  ```sh
+  PYTHON_JIT=1 sdk/tools/cppcheck/cppcheck-libernt.sh \
+      --base upstream/master --worktree --compdb "$SA/clang/compile_commands.json"
   ```
 
   `ninja build.ninja` only regenerates a stale GCC build directory and compiles nothing; the GCC run writes no object and no dependency file. An empty result counts only when the file was analyzed. Read only the findings in the changed files, and treat each one as a claim to verify in the source. A finding the source confirms is a lead and follows "Fixing bugs", pinning test included; a false positive stays as it is, without a suppression.
@@ -301,6 +318,12 @@ Apply these rules equally to new code, features and bug fixes.
  * COPYRIGHT:   Copyright <year> LiberNT
  */
 ```
+
+## Documentation
+
+- `docs/` holds the general logic: the rules that several files share, such as a lock order, a state machine or a start order. A comment in the code explains only the line or function it stands at. `docs/README.md` says how to write a page.
+- A change that alters a rule described in `docs/` updates that page in the same commit. A new rule that several files have to follow gets a page.
+- Check every statement against the source before you write it, and mark a known gap as a gap.
 
 ## Changes and commits
 

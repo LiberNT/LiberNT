@@ -16,6 +16,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(appx);
 struct deployment_result
 {
     IDeploymentResult IDeploymentResult_iface;
+    IDeploymentResult2 IDeploymentResult2_iface;
     LONG ref;
     HSTRING error_text;
     GUID activity_id;
@@ -29,6 +30,8 @@ static inline struct deployment_result *impl_from_IDeploymentResult( IDeployment
 
 static HRESULT WINAPI result_QueryInterface( IDeploymentResult *iface, REFIID iid, void **out )
 {
+    struct deployment_result *impl = impl_from_IDeploymentResult( iface );
+
     TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
 
     if (IsEqualGUID( iid, &IID_IUnknown ) ||
@@ -41,7 +44,13 @@ static HRESULT WINAPI result_QueryInterface( IDeploymentResult *iface, REFIID ii
         return S_OK;
     }
 
-    /* TODO: IDeploymentResult2 (IsRegistered) */
+    if (IsEqualGUID( iid, &IID_IDeploymentResult2 ))
+    {
+        *out = &impl->IDeploymentResult2_iface;
+        IDeploymentResult_AddRef( iface );
+        return S_OK;
+    }
+
     FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
     *out = NULL;
     return E_NOINTERFACE;
@@ -138,6 +147,66 @@ static const struct IDeploymentResultVtbl result_vtbl =
     result_get_ExtendedErrorCode,
 };
 
+static inline struct deployment_result *impl_from_IDeploymentResult2( IDeploymentResult2 *iface )
+{
+    return CONTAINING_RECORD( iface, struct deployment_result, IDeploymentResult2_iface );
+}
+
+static HRESULT WINAPI result2_QueryInterface( IDeploymentResult2 *iface, REFIID iid, void **out )
+{
+    return IDeploymentResult_QueryInterface( &impl_from_IDeploymentResult2( iface )->IDeploymentResult_iface, iid, out );
+}
+
+static ULONG WINAPI result2_AddRef( IDeploymentResult2 *iface )
+{
+    return IDeploymentResult_AddRef( &impl_from_IDeploymentResult2( iface )->IDeploymentResult_iface );
+}
+
+static ULONG WINAPI result2_Release( IDeploymentResult2 *iface )
+{
+    return IDeploymentResult_Release( &impl_from_IDeploymentResult2( iface )->IDeploymentResult_iface );
+}
+
+static HRESULT WINAPI result2_GetIids( IDeploymentResult2 *iface, ULONG *iid_count, IID **iids )
+{
+    return IDeploymentResult_GetIids( &impl_from_IDeploymentResult2( iface )->IDeploymentResult_iface, iid_count, iids );
+}
+
+static HRESULT WINAPI result2_GetRuntimeClassName( IDeploymentResult2 *iface, HSTRING *class_name )
+{
+    return IDeploymentResult_GetRuntimeClassName( &impl_from_IDeploymentResult2( iface )->IDeploymentResult_iface, class_name );
+}
+
+static HRESULT WINAPI result2_GetTrustLevel( IDeploymentResult2 *iface, TrustLevel *trust_level )
+{
+    return IDeploymentResult_GetTrustLevel( &impl_from_IDeploymentResult2( iface )->IDeploymentResult_iface, trust_level );
+}
+
+static HRESULT WINAPI result2_get_IsRegistered( IDeploymentResult2 *iface, boolean *value )
+{
+    struct deployment_result *impl = impl_from_IDeploymentResult2( iface );
+
+    TRACE( "iface %p, value %p.\n", iface, value );
+
+    if (!value) return E_POINTER;
+    /* Windows 11 reports a successful removal as registered too */
+    *value = SUCCEEDED(impl->error);
+    return S_OK;
+}
+
+static const struct IDeploymentResult2Vtbl result2_vtbl =
+{
+    result2_QueryInterface,
+    result2_AddRef,
+    result2_Release,
+    /* IInspectable methods */
+    result2_GetIids,
+    result2_GetRuntimeClassName,
+    result2_GetTrustLevel,
+    /* IDeploymentResult2 methods */
+    result2_get_IsRegistered,
+};
+
 /* TODO: the system message table has no text for the package deployment errors */
 static HRESULT create_error_text( HRESULT error, HSTRING *out )
 {
@@ -164,6 +233,7 @@ static HRESULT deployment_result_create( HRESULT error, const WCHAR *text, IDepl
 
     if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
     impl->IDeploymentResult_iface.lpVtbl = &result_vtbl;
+    impl->IDeploymentResult2_iface.lpVtbl = &result2_vtbl;
     impl->ref = 1;
     impl->error = error;
     CoCreateGuid( &impl->activity_id );

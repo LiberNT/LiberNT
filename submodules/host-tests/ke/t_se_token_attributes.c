@@ -347,7 +347,7 @@ static VOID TestMarkLowBox(VOID)
     HOST_CHECK(Token.pSecurityAttributes->SecurityAttributeCount == 1);
     HOST_CHECK(!SeSecurityAttributePresent(&Token, &Name, 0));
 
-    Token.LowBoxInfo = &Token;
+    Token.Package = &Token;
     HOST_CHECK(AllPackages(&Token));
     HOST_CHECK(Set(&Token, L"WIN://NOALLAPPPKG", SEP_ATTRIBUTES_ADD, Zero, 1) == STATUS_SUCCESS);
     HOST_CHECK(AllPackages(&Token));
