@@ -5388,6 +5388,69 @@ static void load_registry_fonts(void)
     NtClose( hkey );
 }
 
+static struct gdi_font_face *find_face_of_file( const WCHAR *file, UINT index )
+{
+    struct gdi_font_family *family;
+    struct gdi_font_face *face;
+
+    WINE_RB_FOR_EACH_ENTRY( family, &family_name_tree, struct gdi_font_family, name_entry )
+    {
+        LIST_FOR_EACH_ENTRY( face, &family->faces, struct gdi_font_face, entry )
+        {
+            if (face->face_index == index && face->file && !wcsicmp( face->file, file )) return face;
+        }
+    }
+    return NULL;
+}
+
+/* DirectWrite and the font folder take the installed fonts from this list */
+/* TODO: list the bitmap fonts with their sizes */
+static void store_registry_fonts(void)
+{
+    char value_buffer[offsetof(KEY_VALUE_PARTIAL_INFORMATION, Data) + MAX_PATH * sizeof(WCHAR)];
+    WCHAR dir[MAX_PATH], value[LF_FULLFACESIZE * 2];
+    struct gdi_font_family *family;
+    struct gdi_font_face *face, *next;
+    const WCHAR *file;
+    size_t dir_len, len;
+    UINT index;
+    HKEY hkey;
+
+    hkey = reg_create_key( NULL, fonts_winnt_config_keyW, sizeof(fonts_winnt_config_keyW), 0, NULL );
+    if (!hkey) return;
+
+    get_fonts_win_dir_path( NULL, dir );
+    dir_len = lstrlenW( dir );
+    WINE_RB_FOR_EACH_ENTRY( family, &family_name_tree, struct gdi_font_family, name_entry )
+    {
+        LIST_FOR_EACH_ENTRY( face, &family->faces, struct gdi_font_face, entry )
+        {
+            if (!face->scalable || face->face_index || !face->file) continue;
+            if (_wcsnicmp( face->file, dir, dir_len )) continue;
+            file = face->file + dir_len;
+
+            len = lstrlenW( face->full_name );
+            if (len + ARRAY_SIZE(true_type_suffixW) > ARRAY_SIZE(value)) continue;
+            memcpy( value, face->full_name, (len + 1) * sizeof(WCHAR) );
+            for (index = 1; (next = find_face_of_file( face->file, index )); index++)
+            {
+                size_t next_len = lstrlenW( next->full_name );
+
+                if (len + 3 + next_len + ARRAY_SIZE(true_type_suffixW) > ARRAY_SIZE(value)) break;
+                memcpy( value + len, L" & ", 3 * sizeof(WCHAR) );
+                memcpy( value + len + 3, next->full_name, (next_len + 1) * sizeof(WCHAR) );
+                len += 3 + next_len;
+            }
+            ASSERT( len + ARRAY_SIZE(true_type_suffixW) <= ARRAY_SIZE(value) );
+            memcpy( value + len, true_type_suffixW, sizeof(true_type_suffixW) );
+
+            if (!query_reg_value( hkey, value, (KEY_VALUE_PARTIAL_INFORMATION *)value_buffer, sizeof(value_buffer) ))
+                set_reg_value( hkey, value, REG_SZ, file, (lstrlenW( file ) + 1) * sizeof(WCHAR) );
+        }
+    }
+    NtClose( hkey );
+}
+
 UINT font_init(void)
 {
     UINT dpi = init_font_options();
@@ -5396,6 +5459,7 @@ UINT font_init(void)
     load_system_bitmap_fonts();
     load_file_system_fonts();
     load_registry_fonts();
+    store_registry_fonts();
     reorder_font_list();
     load_gdi_font_subst();
     load_system_links();
