@@ -42,7 +42,7 @@ static VOID
 AfdDropPoll(PAFD_POLL Poll)
 {
     if (!InterlockedDecrement(&Poll->References))
-        ExFreePoolWithTag(Poll, TAG_AFD_ACTIVE_POLL);
+        ExFreePoolWithTag(Poll, AFD_TAG_ACTIVE_POLL);
 }
 
 static VOID
@@ -113,7 +113,7 @@ AfdCapturePoll(PIRP Irp, PDEVICE_OBJECT DeviceObject, PAFD_POLL *Captured)
     NTSTATUS Status = STATUS_SUCCESS;
     PAFD_POLL Poll;
 
-    Poll = ExAllocatePoolWithTag(NonPagedPoolNx, FIELD_OFFSET(AFD_POLL, Sockets) + (SIZE_T)Count * sizeof(*Socket), TAG_AFD_ACTIVE_POLL);
+    Poll = ExAllocatePoolWithTag(NonPagedPoolNx, FIELD_OFFSET(AFD_POLL, Sockets) + (SIZE_T)Count * sizeof(*Socket), AFD_TAG_ACTIVE_POLL);
     if (!Poll)
         return STATUS_INSUFFICIENT_RESOURCES;
     RtlZeroMemory(Poll, sizeof(*Poll));

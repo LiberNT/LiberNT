@@ -46,7 +46,7 @@ AfdFreeSocket(PAFD_FCB FCB)
         ObDereferenceObject(FCB->EventSelect);
 
     if (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS)
-        AfdFreeIfSet(FCB->Recv.Window, TAG_AFD_DATA_BUFFER);
+        AfdFreeIfSet(FCB->Recv.Window, AFD_TAG_DATA_BUFFER);
     else if (FCB->Recv.Window)
         AfdFreeWindow(FCB->Recv.Window);
     if (FCB->Send.Window)
@@ -54,22 +54,22 @@ AfdFreeSocket(PAFD_FCB FCB)
     if (FCB->PendingSendWindow)
         AfdFreeWindow(FCB->PendingSendWindow);
 
-    AfdFreeIfSet(FCB->Context, TAG_AFD_SOCKET_CONTEXT);
+    AfdFreeIfSet(FCB->Context, AFD_TAG_SOCKET_CONTEXT);
     AfdFreeIfSet(FCB->AddressFrom, TAG_AFD_TDI_CONNECTION_INFORMATION);
-    AfdFreeIfSet(FCB->RecvControl, TAG_AFD_DATA_BUFFER);
+    AfdFreeIfSet(FCB->RecvControl, AFD_TAG_DATA_BUFFER);
     AfdFreeIfSet(FCB->ConnectCallInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
     AfdFreeIfSet(FCB->ConnectReturnInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
     AfdFreeIfSet(FCB->ListenRequest.CallInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
     AfdFreeIfSet(FCB->ListenRequest.ReturnInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
     AfdFreeBytes(FCB);
-    AfdFreeIfSet(FCB->LocalAddress, TAG_AFD_TRANSPORT_ADDRESS);
-    AfdFreeIfSet(FCB->RemoteAddress, TAG_AFD_TRANSPORT_ADDRESS);
-    AfdFreeIfSet(FCB->TdiDeviceName.Buffer, TAG_AFD_TRANSPORT_ADDRESS);
+    AfdFreeIfSet(FCB->LocalAddress, AFD_TAG_TRANSPORT_ADDRESS);
+    AfdFreeIfSet(FCB->RemoteAddress, AFD_TAG_TRANSPORT_ADDRESS);
+    AfdFreeIfSet(FCB->TdiDeviceName.Buffer, AFD_TAG_TRANSPORT_ADDRESS);
     if (FCB->ReceiveWorkItem)
         IoFreeWorkItem(FCB->ReceiveWorkItem);
     if (FCB->DisconnectWorkItem)
         IoFreeWorkItem(FCB->DisconnectWorkItem);
-    ExFreePoolWithTag(FCB, TAG_AFD_FCB);
+    ExFreePoolWithTag(FCB, AFD_TAG_FCB);
 }
 
 static VOID
@@ -78,7 +78,7 @@ AfdInitializeSocket(PAFD_FCB FCB, PDEVICE_OBJECT DeviceObject, PFILE_OBJECT File
     AFD_LIST Kind;
 
     RtlZeroMemory(FCB, sizeof(*FCB));
-    FCB->SharedData.State = SOCKET_STATE_CREATED;
+    FCB->SharedData.State = AFD_STATE_CREATED;
     FCB->FileObject = FileObject;
     FCB->DeviceExt = DeviceObject->DeviceExtension;
     FCB->QosDscp = QOS_MARK_UNMARKED;
@@ -121,7 +121,7 @@ AfdAllocateParts(PAFD_FCB FCB, PDEVICE_OBJECT DeviceObject, PAFD_CREATE_PACKET P
     }
     if (Packet)
     {
-        FCB->TdiDeviceName.Buffer = ExAllocatePoolWithTag(NonPagedPoolNx, Packet->SizeOfTransportName, TAG_AFD_TRANSPORT_ADDRESS);
+        FCB->TdiDeviceName.Buffer = ExAllocatePoolWithTag(NonPagedPoolNx, Packet->SizeOfTransportName, AFD_TAG_TRANSPORT_ADDRESS);
         if (!FCB->TdiDeviceName.Buffer)
             return FALSE;
         FCB->TdiDeviceName.Length = FCB->TdiDeviceName.MaximumLength = (USHORT)Packet->SizeOfTransportName;
@@ -144,7 +144,7 @@ AfdCreateSocket(PIRP Irp, PIO_STACK_LOCATION IrpSp)
     if (!NT_SUCCESS(Status))
         return AfdComplete(Irp, Status, 0);
 
-    FCB = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*FCB), TAG_AFD_FCB);
+    FCB = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*FCB), AFD_TAG_FCB);
     if (!FCB)
         return AfdComplete(Irp, STATUS_NO_MEMORY, 0);
     AfdInitializeSocket(FCB, IrpSp->DeviceObject, FileObject, Packet);
@@ -165,8 +165,8 @@ AfdFreeQueues(PAFD_FCB FCB)
     while (!IsListEmpty(&FCB->DatagramList))
     {
         Datagram = CONTAINING_RECORD(RemoveHeadList(&FCB->DatagramList), AFD_DATAGRAM, ListEntry);
-        ExFreePoolWithTag(Datagram->Address, TAG_AFD_TRANSPORT_ADDRESS);
-        ExFreePoolWithTag(Datagram, TAG_AFD_STORED_DATAGRAM);
+        ExFreePoolWithTag(Datagram->Address, AFD_TAG_TRANSPORT_ADDRESS);
+        ExFreePoolWithTag(Datagram, AFD_TAG_STORED_DATAGRAM);
     }
 }
 
@@ -227,12 +227,12 @@ AfdRundownTransport(PAFD_FCB FCB)
 
     KeInitializeEvent(&Done, NotificationEvent, FALSE);
     AfdLock(FCB);
-    if (FCB->SharedData.State == SOCKET_STATE_CLOSED)
+    if (FCB->SharedData.State == AFD_STATE_CLOSED)
     {
         AfdUnlock(FCB);
         return;
     }
-    FCB->SharedData.State = SOCKET_STATE_CLOSED;
+    FCB->SharedData.State = AFD_STATE_CLOSED;
     AfdStopTransport(FCB);
     AfdAnswerPolls(FCB);
 
@@ -364,9 +364,9 @@ AfdSetLoopbackFastPath(PIRP Irp, PIO_STACK_LOCATION IrpSp)
 
     AfdLock(FCB);
 
-    if (FCB->CleanedUp || FCB->SharedData.State == SOCKET_STATE_CLOSED)
+    if (FCB->CleanedUp || FCB->SharedData.State == AFD_STATE_CLOSED)
         Status = STATUS_FILE_CLOSED;
-    else if ((FCB->Flags & (AFD_ENDPOINT_CONNECTIONLESS | AFD_ENDPOINT_RAW)) || FCB->SharedData.State == SOCKET_STATE_CONNECTED)
+    else if ((FCB->Flags & (AFD_ENDPOINT_CONNECTIONLESS | AFD_ENDPOINT_RAW)) || FCB->SharedData.State == AFD_STATE_CONNECTED)
         Status = STATUS_NOT_IMPLEMENTED;
     else if (!IrpSp->Parameters.DeviceIoControl.InputBufferLength || !Irp->AssociatedIrp.SystemBuffer)
         Status = STATUS_INVALID_PARAMETER;

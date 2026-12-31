@@ -43,7 +43,7 @@ AfdCaptureReceiver(PTRANSPORT_ADDRESS UserAddress, KPROCESSOR_MODE Mode, PTRANSP
     if (!Length)
         return STATUS_INVALID_PARAMETER;
     ASSERT(Length > HeaderLength);
-    *Address = ExAllocatePoolWithTag(NonPagedPoolNx, Length, TAG_AFD_TRANSPORT_ADDRESS);
+    *Address = ExAllocatePoolWithTag(NonPagedPoolNx, Length, AFD_TAG_TRANSPORT_ADDRESS);
     if (!*Address)
         return STATUS_INSUFFICIENT_RESOURCES;
     Header.TAAddressCount = 1;
@@ -63,7 +63,7 @@ AfdCaptureReceiver(PTRANSPORT_ADDRESS UserAddress, KPROCESSOR_MODE Mode, PTRANSP
     _SEH2_END;
     if (!NT_SUCCESS(Status))
     {
-        ExFreePoolWithTag(*Address, TAG_AFD_TRANSPORT_ADDRESS);
+        ExFreePoolWithTag(*Address, AFD_TAG_TRANSPORT_ADDRESS);
         *Address = NULL;
     }
     return Status;
@@ -173,7 +173,7 @@ AfdCaptureSendControl(PIRP Irp, const AFD_SEND_PARAMETERS *Parameters, PTRANSPOR
         return STATUS_INVALID_PARAMETER;
     if (!Parameters->Control)
         return STATUS_ACCESS_VIOLATION;
-    Captured = ExAllocatePoolWithTag(NonPagedPoolNx, Length, TAG_AFD_DATA_BUFFER);
+    Captured = ExAllocatePoolWithTag(NonPagedPoolNx, Length, AFD_TAG_DATA_BUFFER);
     if (!Captured)
         return STATUS_INSUFFICIENT_RESOURCES;
 
@@ -193,13 +193,13 @@ AfdCaptureSendControl(PIRP Irp, const AFD_SEND_PARAMETERS *Parameters, PTRANSPOR
         *FormatStatus = AfdConvertControl(Captured, Length, Is32Bit, SkippedLevel, NULL, &Needed);
     if (NT_SUCCESS(Status) && NT_SUCCESS(*FormatStatus) && Needed)
     {
-        *Control = ExAllocatePoolWithTag(NonPagedPoolNx, Needed, TAG_AFD_DATA_BUFFER);
+        *Control = ExAllocatePoolWithTag(NonPagedPoolNx, Needed, AFD_TAG_DATA_BUFFER);
         if (*Control)
             NT_VERIFY(NT_SUCCESS(AfdConvertControl(Captured, Length, Is32Bit, SkippedLevel, *Control, ControlLength)));
         else
             Status = STATUS_INSUFFICIENT_RESOURCES;
         ASSERT(!*Control || *ControlLength == Needed);
     }
-    ExFreePoolWithTag(Captured, TAG_AFD_DATA_BUFFER);
+    ExFreePoolWithTag(Captured, AFD_TAG_DATA_BUFFER);
     return Status;
 }

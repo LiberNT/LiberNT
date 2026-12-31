@@ -137,7 +137,7 @@ Failures(VOID)
     HOST_CHECK(OpenConnections == 1);
     Cancel(&Call);
     HOST_CHECK(Done(&Call) == STATUS_CANCELLED && Connection->SentLength == 0);
-    HOST_CHECK(Socket->Fcb->SharedData.State == SOCKET_STATE_BOUND);
+    HOST_CHECK(Socket->Fcb->SharedData.State == AFD_STATE_BOUND);
     CancelledBefore = TRUE;
     HOST_CHECK(Try(Socket, "hello", 5) == STATUS_CANCELLED);
     CancelledBefore = FALSE;
@@ -152,7 +152,7 @@ Failures(VOID)
         Start(&Call, Socket, "hello", 5);
         HostPoolFailAfter = -1;
         ConnectStatus = STATUS_PENDING;
-        Connected = Socket->Fcb->SharedData.State == SOCKET_STATE_CONNECTED;
+        Connected = Socket->Fcb->SharedData.State == AFD_STATE_CONNECTED;
         HOST_CHECK(Done(&Call) == (Attempt(Socket) && Attempt(Socket)->SentLength ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES));
         HOST_CHECK(Call.Io.Information == (Call.Io.Status ? 0 : 5));
     }

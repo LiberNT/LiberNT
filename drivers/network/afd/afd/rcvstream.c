@@ -69,7 +69,7 @@ AfdAskTransport(PAFD_FCB FCB)
     UINT Length = 1;
     USHORT Flags = TDI_RECEIVE_NORMAL;
 
-    if (FCB->ReceiveRequest.Irp || !FCB->Recv.Window || FCB->SharedData.State == SOCKET_STATE_CLOSED || AfdStreamEnded(FCB))
+    if (FCB->ReceiveRequest.Irp || !FCB->Recv.Window || FCB->SharedData.State == AFD_STATE_CLOSED || AfdStreamEnded(FCB))
         return;
     State = AfdWindowReceiveState(FCB->Recv.Window);
     if (State->Starved)
@@ -280,7 +280,7 @@ AfdStreamArrived(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
 
     AfdTakeAnswer(&FCB->ReceiveRequest, Irp);
 
-    if (FCB->SharedData.State == SOCKET_STATE_CLOSED)
+    if (FCB->SharedData.State == AFD_STATE_CLOSED)
     {
         AfdFailWaiting(FCB, AfdReceives, STATUS_FILE_CLOSED);
         AfdFailWaiting(FCB, AfdUrgentReceives, STATUS_FILE_CLOSED);

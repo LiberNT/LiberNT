@@ -92,11 +92,11 @@ Shared(VOID)
 
     HOST_CHECK(Set(Bound, Contents[0], sizeof(Contents[0])) == STATUS_SUCCESS);
     HOST_CHECK(Read(Socket, IOCTL_AFD_GET_CONTEXT, &Info, sizeof(Info), &Information) == STATUS_SUCCESS);
-    HOST_CHECK(Information == sizeof(Info) && Info.State == SOCKET_STATE_CREATED);
+    HOST_CHECK(Information == sizeof(Info) && Info.State == AFD_STATE_CREATED);
     HOST_CHECK(Read(Bound, IOCTL_AFD_GET_CONTEXT, &Info, sizeof(Info), &Information) == STATUS_SUCCESS);
-    HOST_CHECK(Information == sizeof(Info) && Info.State == SOCKET_STATE_BOUND);
+    HOST_CHECK(Information == sizeof(Info) && Info.State == AFD_STATE_BOUND);
     HOST_CHECK(Read(Connected, IOCTL_AFD_GET_CONTEXT, &Info, sizeof(Info), &Information) == STATUS_SUCCESS);
-    HOST_CHECK(Information == sizeof(Info) && Info.State == SOCKET_STATE_CONNECTED);
+    HOST_CHECK(Information == sizeof(Info) && Info.State == AFD_STATE_CONNECTED);
     CloseSocket(Connected);
     CloseSocket(Bound);
     CloseSocket(Socket);

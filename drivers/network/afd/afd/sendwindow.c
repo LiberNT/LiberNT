@@ -55,7 +55,7 @@ AfdNewWindow(ULONG Size)
         Previous = InterlockedCompareExchange(&AfdResidentWindowBytes, Used + Charge, Used);
         if (Previous == Used)
         {
-            Header = ExAllocatePoolWithTag(NonPagedPoolNx, Bytes, TAG_AFD_DATA_BUFFER);
+            Header = ExAllocatePoolWithTag(NonPagedPoolNx, Bytes, AFD_TAG_DATA_BUFFER);
             if (Header)
             {
                 Header->Charge = Charge;
@@ -68,7 +68,7 @@ AfdNewWindow(ULONG Size)
         Used = Previous;
     }
 
-    Header = ExAllocatePoolWithTag(PagedPool, Bytes, TAG_AFD_DATA_BUFFER);
+    Header = ExAllocatePoolWithTag(PagedPool, Bytes, AFD_TAG_DATA_BUFFER);
     if (!Header)
         return NULL;
     Header->Charge = 0;
@@ -105,7 +105,7 @@ AfdFreeWindow(PCHAR Window)
     ASSERT(Window != NULL);
     Header = (PAFD_WINDOW_HEADER)Window - 1;
     Charge = Header->Charge;
-    ExFreePoolWithTag(Header, TAG_AFD_DATA_BUFFER);
+    ExFreePoolWithTag(Header, AFD_TAG_DATA_BUFFER);
     if (Charge)
         AfdReturnWindowCharge(Charge);
 }

@@ -18,9 +18,9 @@
 #include <tdikrnl.h>
 
 /* The headers for programs are used for their types only, windows.h stays out of the driver */
-#define _WINBASE_
-#define _WINDOWS_H
 #define _INC_WINDOWS
+#define _WINDOWS_H 1
+#define _WINBASE_ 1
 #include <windef.h>
 #include <winsock2.h>
 #include <afd/shared.h>
@@ -32,27 +32,31 @@
 #include <tdiconn.h>
 
 /* The three letters that the memory of the driver begins with in a pool listing, and one or two for its purpose */
-#define TAG_AFD_FCB                        'cffA'
-#define TAG_AFD_SOCKET_CONTEXT             'XdfA'
-#define TAG_AFD_TRANSPORT_ADDRESS          'tdfA'
-#define TAG_AFD_CONNECT_BYTES              'cdfA'
-#define TAG_AFD_ACCEPT_QUEUE               'qafA'
-#define TAG_AFD_ACTIVE_POLL                'pafA'
-#define TAG_AFD_DATA_BUFFER                'BdfA'
-#define TAG_AFD_STORED_DATAGRAM            'gsfA'
-#define TAG_AFD_WSA_BUFFER                 'bWfA'
-#define TAG_AFD_TRANSMIT                   'mTfA'
+#define AFD_TAG_FCB                        'cffA'
+#define AFD_TAG_SOCKET_CONTEXT             'XdfA'
+#define AFD_TAG_TRANSPORT_ADDRESS          'tdfA'
+#define AFD_TAG_CONNECT_BYTES              'cdfA'
+#define AFD_TAG_ACCEPT_QUEUE               'qafA'
+#define AFD_TAG_ACTIVE_POLL                'pafA'
+/* tdihelpers knows its two tags by these names */
+#define TAG_AFD_DATA_BUFFER AFD_TAG_DATA_BUFFER
+#define TAG_AFD_TRANSPORT_ADDRESS AFD_TAG_TRANSPORT_ADDRESS
+
+#define AFD_TAG_DATA_BUFFER                'BdfA'
+#define AFD_TAG_STORED_DATAGRAM            'gsfA'
+#define AFD_TAG_WSA_BUFFER                 'bWfA'
+#define AFD_TAG_TRANSMIT                   'mTfA'
 #define TAG_AFD_EA_INFO                    'aefA' /* tdihelpers */
 #define TAG_AFD_TDI_CONNECTION_INFORMATION 'cTfA' /* tdihelpers */
 #define TAG_AFD_TDI_IRP_CONTEXT            'iTfA' /* tdihelpers */
 
 /* What a socket can do, in the part of it that the library reads too */
-#define SOCKET_STATE_CREATED    0
-#define SOCKET_STATE_BOUND      1
-#define SOCKET_STATE_CONNECTING 2
-#define SOCKET_STATE_CONNECTED  3
-#define SOCKET_STATE_LISTENING  4
-#define SOCKET_STATE_CLOSED     0x100 /* The last handle is gone, nothing starts any more */
+#define AFD_STATE_CREATED               0
+#define AFD_STATE_BOUND                 1
+#define AFD_STATE_CONNECTING            2
+#define AFD_STATE_CONNECTED             3
+#define AFD_STATE_LISTENING             4
+#define AFD_STATE_CLOSED                0x100 /* The last handle is gone, nothing starts any more */
 
 /* The lists of requests that wait in a socket */
 typedef enum _AFD_LIST
@@ -86,7 +90,7 @@ typedef struct _AFD_TRANSPORT_REQUEST
 /* Data between the program and the transport. That from BytesUsed to Content is still to be passed on */
 typedef struct _AFD_WINDOW
 {
-    PCHAR Window;
+    CHAR *Window;
     UINT Size;
     UINT Content;
     UINT BytesUsed;
@@ -136,7 +140,8 @@ typedef struct _AFD_DEVICE_EXTENSION
 #define AFD_RECV_CONTROL_SIZE 256 /* Room for what a transport tells about a datagram */
 
 /* A socket. Its lock covers everything that can change */
-typedef struct _AFD_FCB
+typedef struct _AFD_FCB AFD_FCB, *PAFD_FCB;
+struct _AFD_FCB
 {
     KMUTEX Mutex;
     SOCK_SHARED_INFO SharedData; /* Of it the driver has only the state */
@@ -205,8 +210,8 @@ typedef struct _AFD_FCB
     BOOLEAN SendStartPending;
 
     /* The end of a connection. Data that is not sent when the timer runs out is given up */
-    USHORT DisconnectFlags;
     BOOLEAN DisconnectPending;
+    USHORT DisconnectFlags; /* TDI_DISCONNECT_* */
     BOOLEAN BackgroundDisconnect;
     LARGE_INTEGER DisconnectTimeout;
     KTIMER DisconnectTimer;
@@ -223,11 +228,11 @@ typedef struct _AFD_FCB
     /* Events */
     DWORD PollState;
     NTSTATUS PollStatus[FD_MAX_EVENTS];
-    PKEVENT EventSelect;
+    PRKEVENT EventSelect;
     DWORD EventSelectTriggers;
     DWORD EventSelectDisabled;
     LIST_ENTRY AddressListChangeEntry;
-} AFD_FCB, *PAFD_FCB;
+};
 
 /* endpoint.c: the window that a new socket gets, and the size that a program is told for it */
 extern ULONG AfdReceiveWindowSize;

@@ -271,7 +271,7 @@ AfdWindowSent(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
     IoFreeMdl(Irp->MdlAddress);
     IoFreeIrp(Irp);
 
-    if (FCB->SharedData.State == SOCKET_STATE_CLOSED)
+    if (FCB->SharedData.State == AFD_STATE_CLOSED)
     {
         AfdEndWaiting(FCB, AfdSends, STATUS_FILE_CLOSED);
     }

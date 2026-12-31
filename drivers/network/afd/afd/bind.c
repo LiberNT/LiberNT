@@ -20,11 +20,11 @@ AfdPrepareDatagrams(PAFD_FCB FCB)
 {
     if (!FCB->Recv.Window)
     {
-        FCB->Recv.Window = ExAllocatePoolWithTag(NonPagedPool, AfdReceiveWindowSize, TAG_AFD_DATA_BUFFER);
+        FCB->Recv.Window = ExAllocatePoolWithTag(NonPagedPool, AfdReceiveWindowSize, AFD_TAG_DATA_BUFFER);
         FCB->ReceiveWindowAllocationSize = FCB->Recv.Window ? AfdReceiveWindowSize : 0;
     }
     if (!FCB->RecvControl)
-        FCB->RecvControl = ExAllocatePoolWithTag(NonPagedPool, AFD_RECV_CONTROL_SIZE, TAG_AFD_DATA_BUFFER);
+        FCB->RecvControl = ExAllocatePoolWithTag(NonPagedPool, AFD_RECV_CONTROL_SIZE, AFD_TAG_DATA_BUFFER);
     return FCB->Recv.Window && FCB->RecvControl ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
 }
 
@@ -55,7 +55,7 @@ AfdForgetAddress(PAFD_FCB FCB)
     if (FCB->AddressFrom)
         ExFreePoolWithTag(FCB->AddressFrom, TAG_AFD_TDI_CONNECTION_INFORMATION);
     if (FCB->LocalAddress)
-        ExFreePoolWithTag(FCB->LocalAddress, TAG_AFD_TRANSPORT_ADDRESS);
+        ExFreePoolWithTag(FCB->LocalAddress, AFD_TAG_TRANSPORT_ADDRESS);
     FCB->AddressFrom = NULL;
     FCB->LocalAddress = NULL;
 }
@@ -68,7 +68,7 @@ AfdBindTo(PAFD_FCB FCB, PTRANSPORT_ADDRESS Address, ULONG ShareType, PHANDLE Use
     HANDLE Handle = NULL;
     NTSTATUS Status;
 
-    ASSERT(FCB->SharedData.State == SOCKET_STATE_CREATED && !FCB->AddressFile.Object && !FCB->LocalAddress);
+    ASSERT(FCB->SharedData.State == AFD_STATE_CREATED && !FCB->AddressFile.Object && !FCB->LocalAddress);
     Status = Datagrams ? AfdPrepareDatagrams(FCB) : STATUS_SUCCESS;
     if (NT_SUCCESS(Status))
         Status = AfdOpenAddressFile(FCB, Address, ShareType);
@@ -87,7 +87,7 @@ AfdBindTo(PAFD_FCB FCB, PTRANSPORT_ADDRESS Address, ULONG ShareType, PHANDLE Use
         AfdForgetAddress(FCB);
         return Status;
     }
-    FCB->SharedData.State = SOCKET_STATE_BOUND;
+    FCB->SharedData.State = AFD_STATE_BOUND;
     if (UserHandle)
         *UserHandle = Handle;
     return STATUS_SUCCESS;
@@ -102,7 +102,7 @@ AfdBindToAny(PAFD_FCB FCB, USHORT AddressType)
     if (!Address)
         return TaLengthOfTransportAddressByType(AddressType) ? STATUS_INSUFFICIENT_RESOURCES : STATUS_INVALID_PARAMETER;
     Status = AfdBindTo(FCB, Address, AFD_SHARE_WILDCARD, NULL);
-    ExFreePoolWithTag(Address, TAG_AFD_TRANSPORT_ADDRESS);
+    ExFreePoolWithTag(Address, AFD_TAG_TRANSPORT_ADDRESS);
     return Status;
 }
 
@@ -127,16 +127,16 @@ AfdBindSocket(PIRP Irp, PIO_STACK_LOCATION IrpSp)
 
     AfdLock(FCB);
 
-    Status = AfdReadInput(Irp, IrpSp, TAG_AFD_TRANSPORT_ADDRESS, (PVOID *)&Request);
+    Status = AfdReadInput(Irp, IrpSp, AFD_TAG_TRANSPORT_ADDRESS, (PVOID *)&Request);
     if (!NT_SUCCESS(Status))
         return AfdUnlockAndComplete(FCB, Irp, Status, 0);
 
     if (!AfdIsBindRequest(Request, IrpSp->Parameters.DeviceIoControl.InputBufferLength) || FCB->SuperAcceptIrp)
         Status = STATUS_INVALID_PARAMETER;
-    else if (FCB->SharedData.State != SOCKET_STATE_CREATED || FCB->AddressFile.Object)
+    else if (FCB->SharedData.State != AFD_STATE_CREATED || FCB->AddressFile.Object)
         Status = STATUS_ADDRESS_ALREADY_ASSOCIATED;
     else
         Status = AfdBindTo(FCB, &Request->Address, Request->ShareType, Irp->RequestorMode == KernelMode ? NULL : &Handle);
-    ExFreePoolWithTag(Request, TAG_AFD_TRANSPORT_ADDRESS);
+    ExFreePoolWithTag(Request, AFD_TAG_TRANSPORT_ADDRESS);
     return AfdUnlockAndComplete(FCB, Irp, Status, (ULONG_PTR)Handle);
 }

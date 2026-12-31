@@ -174,13 +174,13 @@ ConnectedPeer(VOID)
     HOST_CHECK(!Unread(Socket) && Events(Socket) == AFD_EVENT_SEND);
     ArriveDatagram(Socket, STATUS_SUCCESS, 77, "yes", 3, NULL, 0);
     HOST_CHECK(Unread(Socket) == 3 && Get(Socket, Data, 16, TDI_RECEIVE_NORMAL) == 3);
-    ExFreePoolWithTag(Socket->Fcb->RemoteAddress, TAG_AFD_TRANSPORT_ADDRESS);
+    ExFreePoolWithTag(Socket->Fcb->RemoteAddress, AFD_TAG_TRANSPORT_ADDRESS);
 
     /* No address at all takes from everybody, one of another family from nobody here */
     Socket->Fcb->RemoteAddress = TaCopyTransportAddress(Other);
     ArriveDatagram(Socket, STATUS_SUCCESS, 76, "all", 3, NULL, 0);
     HOST_CHECK(Unread(Socket) == 3 && Get(Socket, Data, 16, TDI_RECEIVE_NORMAL) == 3);
-    ExFreePoolWithTag(Socket->Fcb->RemoteAddress, TAG_AFD_TRANSPORT_ADDRESS);
+    ExFreePoolWithTag(Socket->Fcb->RemoteAddress, AFD_TAG_TRANSPORT_ADDRESS);
     Other->TAAddressCount = 1;
     Other->Address[0].AddressLength = TDI_ADDRESS_LENGTH_IP6;
     Other->Address[0].AddressType = TDI_ADDRESS_TYPE_IP6;

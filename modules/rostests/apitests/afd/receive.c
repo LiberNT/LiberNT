@@ -234,6 +234,20 @@ TestRead(
     ok(!ioctlsocket(Socket, FIONBIO, &NonBlocking), "FIONBIO %d\n", WSAGetLastError());
 }
 
+/* A datagram comes a moment after it was sent, also from the same computer */
+static
+BOOL
+WaitForData(
+    _In_ SOCKET Socket)
+{
+    struct timeval Limit = { 5, 0 };
+    fd_set Sockets;
+
+    FD_ZERO(&Sockets);
+    FD_SET(Socket, &Sockets);
+    return select(0, &Sockets, NULL, NULL, &Limit) == 1;
+}
+
 static
 VOID
 TestDatagram(
@@ -270,6 +284,7 @@ TestDatagram(
     Status = TakeFrom(Socket, TDI_RECEIVE_NORMAL, Address, &Length);
     ok(Status == STATUS_INVALID_PARAMETER, "no room for the address: %lx\n", Status);
 
+    ok(WaitForData(Socket), "no datagram came\n");
     ok(!ioctlsocket(Socket, FIONREAD, &Unread) && Unread == 3, "%lu bytes are left\n", Unread);
     Length = MAXLONG;
     Status = TakeFrom(Socket, TDI_RECEIVE_NORMAL, Address, &Length);

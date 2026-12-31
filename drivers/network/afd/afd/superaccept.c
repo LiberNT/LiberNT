@@ -62,7 +62,7 @@ AfdSuperAcceptRelease(PIRP Irp)
         ObDereferenceObjectDeferDelete(Wanted->File);
     }
     AfdUnlockMemory(&Wanted->Buffer);
-    ExFreePoolWithTag(Wanted, TAG_AFD_ACCEPT_QUEUE);
+    ExFreePoolWithTag(Wanted, AFD_TAG_ACCEPT_QUEUE);
     Irp->Tail.Overlay.DriverContext[0] = NULL;
 }
 
@@ -138,14 +138,14 @@ AfdWriteLocalAddress(PUCHAR Area, ULONG Length, ULONG Type, PFILE_OBJECT Connect
     NTSTATUS Status;
     PMDL Mdl;
 
-    Info = ExAllocatePoolWithTag(NonPagedPool, FIELD_OFFSET(TDI_ADDRESS_INFO, Address) + Room, TAG_AFD_TRANSPORT_ADDRESS);
+    Info = ExAllocatePoolWithTag(NonPagedPool, FIELD_OFFSET(TDI_ADDRESS_INFO, Address) + Room, AFD_TAG_TRANSPORT_ADDRESS);
     if (!Info)
         return STATUS_NO_MEMORY;
     RtlZeroMemory(Info, FIELD_OFFSET(TDI_ADDRESS_INFO, Address) + Room);
     Mdl = IoAllocateMdl(Info, FIELD_OFFSET(TDI_ADDRESS_INFO, Address) + Room, FALSE, FALSE, NULL);
     if (!Mdl)
     {
-        ExFreePoolWithTag(Info, TAG_AFD_TRANSPORT_ADDRESS);
+        ExFreePoolWithTag(Info, AFD_TAG_TRANSPORT_ADDRESS);
         return STATUS_NO_MEMORY;
     }
     MmBuildMdlForNonPagedPool(Mdl);
@@ -155,7 +155,7 @@ AfdWriteLocalAddress(PUCHAR Area, ULONG Length, ULONG Type, PFILE_OBJECT Connect
         Status = STATUS_INVALID_ADDRESS;
     if (NT_SUCCESS(Status))
         Status = AfdWriteAddress(Area, Length, &Info->Address);
-    ExFreePoolWithTag(Info, TAG_AFD_TRANSPORT_ADDRESS);
+    ExFreePoolWithTag(Info, AFD_TAG_TRANSPORT_ADDRESS);
     return Status;
 }
 
@@ -259,7 +259,7 @@ AfdCaptureSuperAccept(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION 
     PAFD_WANTED_CONNECTION Wanted;
     NTSTATUS Status;
 
-    Wanted = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*Wanted), TAG_AFD_ACCEPT_QUEUE);
+    Wanted = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*Wanted), AFD_TAG_ACCEPT_QUEUE);
     if (!Wanted)
         return STATUS_INSUFFICIENT_RESOURCES;
     RtlZeroMemory(Wanted, sizeof(*Wanted));
@@ -287,7 +287,7 @@ AfdSuperAccept(PIRP Irp, PIO_STACK_LOCATION IrpSp)
     AfdLock(FCB);
 
     Status = AfdReadSuperAccept(Irp, IrpSp, &Request);
-    if (NT_SUCCESS(Status) && (FCB->SharedData.State != SOCKET_STATE_LISTENING || FCB->CleanedUp))
+    if (NT_SUCCESS(Status) && (FCB->SharedData.State != AFD_STATE_LISTENING || FCB->CleanedUp))
         Status = STATUS_INVALID_PARAMETER;
     if (NT_SUCCESS(Status) && !AfdPartsFit(&Request, IrpSp->Parameters.DeviceIoControl.InputBufferLength))
         Status = STATUS_BUFFER_TOO_SMALL;

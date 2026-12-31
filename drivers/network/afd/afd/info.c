@@ -129,7 +129,7 @@ AfdSetStreamReceiveWindow(PAFD_FCB FCB, ULONG Size)
         FCB->Recv.Size = Size;
         return;
     }
-    if (FCB->SharedData.State != SOCKET_STATE_CONNECTED)
+    if (FCB->SharedData.State != AFD_STATE_CONNECTED)
         return;
 
     FCB->PendingReceiveWindowSize = Size == FCB->Recv.Size ? 0 : Size;
@@ -144,7 +144,7 @@ AfdSetSendWindow(PAFD_FCB FCB, ULONG Size)
     BOOLEAN Datagram = (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) != 0;
     NTSTATUS Status;
 
-    if (!Datagram && FCB->SharedData.State != SOCKET_STATE_CONNECTED)
+    if (!Datagram && FCB->SharedData.State != AFD_STATE_CONNECTED)
         return STATUS_SUCCESS;
 
     /* FIXME: 0 does not turn the buffering of sends off, and a size above the largest window leaves the window as it is */
@@ -298,15 +298,15 @@ static NTSTATUS
 AfdAskAddress(PFILE_OBJECT Object, PIRP Irp, ULONG Length)
 {
     NTSTATUS Status = STATUS_SUCCESS;
-    PMDL Mdl;
+    PMDL Answer;
 
-    Mdl = IoAllocateMdl(Irp->UserBuffer, Length, FALSE, FALSE, NULL);
-    if (!Mdl)
+    Answer = IoAllocateMdl(Irp->UserBuffer, Length, FALSE, FALSE, NULL);
+    if (!Answer)
         return STATUS_INSUFFICIENT_RESOURCES;
 
     _SEH2_TRY
     {
-        MmProbeAndLockPages(Mdl, Irp->RequestorMode, IoModifyAccess);
+        MmProbeAndLockPages(Answer, Irp->RequestorMode, IoModifyAccess);
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
@@ -316,10 +316,10 @@ AfdAskAddress(PFILE_OBJECT Object, PIRP Irp, ULONG Length)
 
     if (!NT_SUCCESS(Status))
     {
-        IoFreeMdl(Mdl);
+        IoFreeMdl(Answer);
         return Status;
     }
-    return TdiQueryInformation(Object, TDI_QUERY_ADDRESS_INFO, Mdl);
+    return TdiQueryInformation(Object, TDI_QUERY_ADDRESS_INFO, Answer);
 }
 
 NTSTATUS

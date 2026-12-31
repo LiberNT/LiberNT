@@ -162,7 +162,7 @@ AfdCaptureReceive(PIRP Irp, PIO_STACK_LOCATION IrpSp, PAFD_INCOMING *Receive)
 {
     NTSTATUS Status;
 
-    *Receive = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(**Receive), TAG_AFD_WSA_BUFFER);
+    *Receive = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(**Receive), AFD_TAG_WSA_BUFFER);
     if (!*Receive)
         return STATUS_INSUFFICIENT_RESOURCES;
     RtlZeroMemory(*Receive, sizeof(**Receive));
@@ -220,7 +220,7 @@ AfdReleaseReceive(PIRP Irp)
     AfdUnlockMemory(&Receive->Control);
     AfdUnlockMemory(&Receive->ControlLength);
     AfdUnlockMemory(&Receive->MessageFlags);
-    ExFreePoolWithTag(Receive, TAG_AFD_WSA_BUFFER);
+    ExFreePoolWithTag(Receive, AFD_TAG_WSA_BUFFER);
     Irp->Tail.Overlay.DriverContext[0] = NULL;
 }
 

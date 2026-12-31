@@ -97,7 +97,7 @@ OpenSocket(BOOLEAN Connectionless)
     Device.StackSize = 1;
     Socket.FsContext = &Fcb;
     Fcb.Flags = Connectionless ? AFD_ENDPOINT_CONNECTIONLESS : 0;
-    Fcb.SharedData.State = Connectionless ? SOCKET_STATE_BOUND : SOCKET_STATE_CONNECTED;
+    Fcb.SharedData.State = Connectionless ? AFD_STATE_BOUND : AFD_STATE_CONNECTED;
     KeInitializeMutex(&Fcb.Mutex, 0);
     SentBytes = Sends = 0;
 }

@@ -103,7 +103,7 @@ AfdSendToPeer(PAFD_FCB FCB, PIRP Irp, PIO_STACK_LOCATION IrpSp)
         return AfdUnlockAndComplete(FCB, Irp, STATUS_END_OF_FILE, 0);
     if (!FCB->RemoteAddress)
         return AfdUnlockAndComplete(FCB, Irp, STATUS_INVALID_CONNECTION, 0);
-    if (FCB->SharedData.State != SOCKET_STATE_BOUND)
+    if (FCB->SharedData.State != AFD_STATE_BOUND)
         return AfdUnlockAndComplete(FCB, Irp, STATUS_INVALID_PARAMETER, 0);
 
     Status = AfdReadSendParameters(Irp, IrpSp, &Parameters);
@@ -129,7 +129,7 @@ AfdSendTo(PAFD_FCB FCB, PIRP Irp, const AFD_SEND_PARAMETERS *Parameters, PTRANSP
     Status = AfdCaptureSendControl(Irp, Parameters, Receiver ? NULL : Address, &Control, &ControlLength, &FormatStatus);
     if (NT_SUCCESS(Status) && !Address)
         Status = STATUS_INVALID_PARAMETER;
-    if (NT_SUCCESS(Status) && FCB->SharedData.State == SOCKET_STATE_CREATED)
+    if (NT_SUCCESS(Status) && FCB->SharedData.State == AFD_STATE_CREATED)
         Status = AfdBindToAny(FCB, Address->Address[0].AddressType);
 
     if (!NT_SUCCESS(Status))
@@ -148,7 +148,7 @@ AfdSendTo(PAFD_FCB FCB, PIRP Irp, const AFD_SEND_PARAMETERS *Parameters, PTRANSP
         Status = AfdSendDatagram(FCB, Irp, Address, Control, ControlLength);
     }
     if (Control)
-        ExFreePoolWithTag(Control, TAG_AFD_DATA_BUFFER);
+        ExFreePoolWithTag(Control, AFD_TAG_DATA_BUFFER);
     return Status;
 }
 
@@ -163,7 +163,7 @@ AfdSendToAddress(PIRP Irp, PIO_STACK_LOCATION IrpSp)
 
     AfdLock(FCB);
     FCB->EventSelectDisabled &= ~AFD_EVENT_SEND;
-    if (FCB->SharedData.State != SOCKET_STATE_BOUND && FCB->SharedData.State != SOCKET_STATE_CREATED)
+    if (FCB->SharedData.State != AFD_STATE_BOUND && FCB->SharedData.State != AFD_STATE_CREATED)
         return AfdUnlockAndComplete(FCB, Irp, STATUS_INVALID_PARAMETER, 0);
     if (FCB->SendClosed)
         return AfdUnlockAndComplete(FCB, Irp, STATUS_END_OF_FILE, 0);
@@ -179,6 +179,6 @@ AfdSendToAddress(PIRP Irp, PIO_STACK_LOCATION IrpSp)
         (void)AfdComplete(Irp, Status, 0);
     AfdUnlock(FCB);
     if (Receiver)
-        ExFreePoolWithTag(Receiver, TAG_AFD_TRANSPORT_ADDRESS);
+        ExFreePoolWithTag(Receiver, AFD_TAG_TRANSPORT_ADDRESS);
     return Status;
 }

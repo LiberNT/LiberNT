@@ -118,7 +118,7 @@ Creating(VOID)
     /* Without a packet it is a socket that nothing is connected to */
     HOST_CHECK(Create(&File, 0, 0, 0) == STATUS_SUCCESS && File.FsContext && (File.Flags & FO_NAMED_PIPE));
     Fcb = File.FsContext;
-    HOST_CHECK(Fcb->FileObject == &File && Fcb->SharedData.State == SOCKET_STATE_CREATED && !Fcb->TdiDeviceName.Length && !Fcb->PollState);
+    HOST_CHECK(Fcb->FileObject == &File && Fcb->SharedData.State == AFD_STATE_CREATED && !Fcb->TdiDeviceName.Length && !Fcb->PollState);
     Destroy(&File);
 
     HOST_CHECK(Create(&File, Header + 20 + 2, 20, 0) == STATUS_SUCCESS);
@@ -273,7 +273,7 @@ Accepting(VOID)
     {
         Listener = NewSocket(0);
         Socket = NewSocket(0);
-        Listener->Fcb->SharedData.State = SOCKET_STATE_LISTENING;
+        Listener->Fcb->SharedData.State = AFD_STATE_LISTENING;
         References = HostObjectReferences;
         StartAccept(&Call, Listener, Socket);
         if (Way == 0)

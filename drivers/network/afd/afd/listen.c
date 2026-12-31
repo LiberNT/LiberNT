@@ -37,7 +37,7 @@ AfdFreePeer(PAFD_PEER Connection, BOOLEAN CloseConnection)
     if (CloseConnection)
         AfdCloseConnection(&Connection->Object);
     ExFreePoolWithTag(Connection->Information, TAG_AFD_TDI_CONNECTION_INFORMATION);
-    ExFreePoolWithTag(Connection, TAG_AFD_ACCEPT_QUEUE);
+    ExFreePoolWithTag(Connection, AFD_TAG_ACCEPT_QUEUE);
 }
 
 VOID
@@ -85,11 +85,11 @@ AfdAwaitPeer(PAFD_FCB FCB)
 static VOID
 AfdQueueConnection(PAFD_FCB FCB)
 {
-    PAFD_PEER Connection = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Connection), TAG_AFD_ACCEPT_QUEUE);
+    PAFD_PEER Connection = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Connection), AFD_TAG_ACCEPT_QUEUE);
 
     if (Connection && !NT_SUCCESS(TdiBuildConnectionInfo(&Connection->Information, FCB->ListenRequest.ReturnInfo->RemoteAddress)))
     {
-        ExFreePoolWithTag(Connection, TAG_AFD_ACCEPT_QUEUE);
+        ExFreePoolWithTag(Connection, AFD_TAG_ACCEPT_QUEUE);
         Connection = NULL;
     }
     if (!Connection)
@@ -116,7 +116,7 @@ AfdPeerArrived(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
     AfdTakeAnswer(&FCB->ListenRequest, Irp);
 
     /* FIXME: after a listen that failed, here or in the transport, no peer can connect to the socket any more */
-    if (FCB->SharedData.State == SOCKET_STATE_LISTENING && NT_SUCCESS(Irp->IoStatus.Status))
+    if (FCB->SharedData.State == AFD_STATE_LISTENING && NT_SUCCESS(Irp->IoStatus.Status))
     {
         AfdQueueConnection(FCB);
         AfdServeWaitingAccepts(FCB);
@@ -163,7 +163,7 @@ AfdListen(PIRP Irp, PIO_STACK_LOCATION IrpSp)
     AfdLock(FCB);
 
     Status = AfdReadRequest(Irp, IrpSp, &Request, sizeof(Request));
-    if (NT_SUCCESS(Status) && FCB->SharedData.State != SOCKET_STATE_BOUND)
+    if (NT_SUCCESS(Status) && FCB->SharedData.State != AFD_STATE_BOUND)
         Status = STATUS_INVALID_PARAMETER;
     if (!NT_SUCCESS(Status))
         return AfdUnlockAndComplete(FCB, Irp, Status, 0);
@@ -176,10 +176,10 @@ AfdListen(PIRP Irp, PIO_STACK_LOCATION IrpSp)
         Status = TdiBuildNullConnectionInfo(&FCB->ListenRequest.ReturnInfo, Type);
     if (NT_SUCCESS(Status))
     {
-        FCB->SharedData.State = SOCKET_STATE_LISTENING;
+        FCB->SharedData.State = AFD_STATE_LISTENING;
         Status = AfdAwaitPeer(FCB);
         if (!NT_SUCCESS(Status))
-            FCB->SharedData.State = SOCKET_STATE_BOUND;
+            FCB->SharedData.State = AFD_STATE_BOUND;
     }
     return AfdUnlockAndComplete(FCB, Irp, NT_SUCCESS(Status) ? STATUS_SUCCESS : Status, 0);
 }

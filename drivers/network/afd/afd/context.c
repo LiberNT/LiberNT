@@ -22,11 +22,11 @@ AfdSetContext(PIRP Irp, PIO_STACK_LOCATION IrpSp)
 
     AfdLock(FCB);
 
-    Status = AfdReadInput(Irp, IrpSp, TAG_AFD_SOCKET_CONTEXT, &Context);
+    Status = AfdReadInput(Irp, IrpSp, AFD_TAG_SOCKET_CONTEXT, &Context);
     if (NT_SUCCESS(Status))
     {
         if (FCB->Context)
-            ExFreePoolWithTag(FCB->Context, TAG_AFD_SOCKET_CONTEXT);
+            ExFreePoolWithTag(FCB->Context, AFD_TAG_SOCKET_CONTEXT);
         FCB->Context = Context;
         FCB->ContextSize = IrpSp->Parameters.DeviceIoControl.InputBufferLength;
     }

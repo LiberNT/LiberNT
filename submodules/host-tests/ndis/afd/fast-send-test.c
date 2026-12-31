@@ -95,7 +95,7 @@ int main(void)
     KeInitializeMutex(&Fcb.Mutex, 0);
     for (i = 0; i < AfdListCount; i++)
         InitializeListHead(&Fcb.PendingIrpList[i]);
-    Fcb.SharedData.State = SOCKET_STATE_CONNECTED;
+    Fcb.SharedData.State = AFD_STATE_CONNECTED;
     Fcb.RemoteAddress = (PTRANSPORT_ADDRESS)&Remote;
     HOST_CHECK(AfdSetSendWindowSize(&Fcb, 8) == STATUS_SUCCESS && Fcb.Send.Size == 8);
 

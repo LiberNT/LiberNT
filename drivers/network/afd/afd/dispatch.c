@@ -119,9 +119,9 @@ static DRIVER_DISPATCH AfdDispatch;
 static NTSTATUS NTAPI
 AfdDispatch(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
-    PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
-    const BOOLEAN Alive = IrpSp->MajorFunction != IRP_MJ_CREATE && IrpSp->MajorFunction != IRP_MJ_CLOSE;
-    PFILE_OBJECT FileObject = IrpSp->FileObject;
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    const BOOLEAN Alive = Stack->MajorFunction != IRP_MJ_CREATE && Stack->MajorFunction != IRP_MJ_CLOSE;
+    PFILE_OBJECT FileObject = Stack->FileObject;
     NTSTATUS Status;
 
     UNREFERENCED_PARAMETER(DeviceObject);
@@ -129,7 +129,7 @@ AfdDispatch(PDEVICE_OBJECT DeviceObject, PIRP Irp)
     Irp->IoStatus.Information = 0;
     if (Alive)
         ObReferenceObject(FileObject);
-    Status = AfdHandlers[IrpSp->MajorFunction](Irp, IrpSp);
+    Status = AfdHandlers[Stack->MajorFunction](Irp, Stack);
     if (Alive)
         ObDereferenceObject(FileObject);
     return Status;

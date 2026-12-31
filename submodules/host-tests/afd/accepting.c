@@ -91,7 +91,7 @@ Has(PTEST_SOCKET Socket, PTEST_SOCKET Connection)
 {
     CHAR Data[8];
 
-    if (Socket->Fcb->Connection.Object != &Connection->Transport || Socket->Fcb->SharedData.State != SOCKET_STATE_CONNECTED)
+    if (Socket->Fcb->Connection.Object != &Connection->Transport || Socket->Fcb->SharedData.State != AFD_STATE_CONNECTED)
         return FALSE;
     Arrive(Connection, "abc", 3);
     return Get(Socket, Data, sizeof(Data), TDI_RECEIVE_NORMAL) == 3 && !memcmp(Data, "abc", 3);
@@ -592,7 +592,7 @@ Starting(VOID)
     ListenStatus = STATUS_INVALID_CONNECTION;
     HOST_CHECK(Listen(Listener) == STATUS_INVALID_CONNECTION);
     ListenStatus = STATUS_SUCCESS;
-    HOST_CHECK(Listener->Fcb->SharedData.State == SOCKET_STATE_BOUND && OpenConnections == 0);
+    HOST_CHECK(Listener->Fcb->SharedData.State == AFD_STATE_BOUND && OpenConnections == 0);
     HOST_CHECK(Listen(Listener) == STATUS_SUCCESS);
     TakeFirst(Listener, Connect(Listener, 2), IP, 2);
     CloseSocket(Listener);

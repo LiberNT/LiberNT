@@ -28,7 +28,7 @@ static IO_COMPLETION_ROUTINE AfdConnectDone;
 VOID
 AfdForgetPeer(PAFD_FCB FCB)
 {
-    AfdFreeIfSet(FCB->RemoteAddress, TAG_AFD_TRANSPORT_ADDRESS);
+    AfdFreeIfSet(FCB->RemoteAddress, AFD_TAG_TRANSPORT_ADDRESS);
     FCB->RemoteAddress = NULL;
     FCB->ConnectedSourceAddress = FCB->ConnectedSourceScope = 0;
     RtlZeroMemory(FCB->ConnectedSource6, sizeof(FCB->ConnectedSource6));
@@ -45,7 +45,7 @@ AfdSetPeer(PAFD_FCB FCB, PTRANSPORT_ADDRESS Address)
         Status = TdiBuildConnectionInfo(&Return, Address);
     if (!NT_SUCCESS(Status))
     {
-        AfdFreeIfSet(Copy, TAG_AFD_TRANSPORT_ADDRESS);
+        AfdFreeIfSet(Copy, AFD_TAG_TRANSPORT_ADDRESS);
         AfdFreeIfSet(Call, TAG_AFD_TDI_CONNECTION_INFORMATION);
         return Status;
     }
@@ -101,7 +101,7 @@ AfdStartStream(PAFD_FCB FCB)
     }
 
     FCB->ReceiveWindowAllocationSize = Capacity;
-    FCB->SharedData.State = SOCKET_STATE_CONNECTED;
+    FCB->SharedData.State = AFD_STATE_CONNECTED;
     FCB->PollState |= AFD_EVENT_CONNECT | AFD_EVENT_SEND;
     FCB->PollStatus[FD_CONNECT_BIT] = FCB->PollStatus[FD_WRITE_BIT] = STATUS_SUCCESS;
     AfdAdvanceStream(FCB);
@@ -158,7 +158,7 @@ AfdNamePeer(PAFD_FCB FCB, PTRANSPORT_ADDRESS Address)
 {
     PTRANSPORT_ADDRESS Copy;
 
-    if (FCB->SharedData.State != SOCKET_STATE_BOUND)
+    if (FCB->SharedData.State != AFD_STATE_BOUND)
         return STATUS_INVALID_PARAMETER;
     if (AfdIsNobody(&Address->Address[0]))
     {
@@ -186,11 +186,11 @@ AfdBringsData(PIO_STACK_LOCATION IrpSp)
 static NTSTATUS
 AfdMayConnect(PAFD_FCB FCB, BOOLEAN WithData)
 {
-    if (FCB->SharedData.State == SOCKET_STATE_CONNECTED)
+    if (FCB->SharedData.State == AFD_STATE_CONNECTED)
         return STATUS_CONNECTION_ACTIVE;
-    if (FCB->SharedData.State == SOCKET_STATE_CONNECTING && !WithData)
+    if (FCB->SharedData.State == AFD_STATE_CONNECTING && !WithData)
         return STATUS_ADDRESS_ALREADY_ASSOCIATED;
-    if (FCB->SharedData.State != SOCKET_STATE_BOUND || FCB->SuperAcceptIrp || FCB->DisconnectRequest.Irp)
+    if (FCB->SharedData.State != AFD_STATE_BOUND || FCB->SuperAcceptIrp || FCB->DisconnectRequest.Irp)
         return STATUS_INVALID_PARAMETER;
     return STATUS_SUCCESS;
 }
@@ -211,7 +211,7 @@ AfdEndConnect(PAFD_FCB FCB, NTSTATUS Status)
     (void)IoSetCancelRoutine(Irp, NULL);
     IoReleaseCancelSpinLock(OldIrql);
 
-    if (FCB->SharedData.State == SOCKET_STATE_CLOSED)
+    if (FCB->SharedData.State == AFD_STATE_CLOSED)
     {
         AfdEndRequest(Irp, STATUS_FILE_CLOSED);
         return;
@@ -233,7 +233,7 @@ AfdEndConnect(PAFD_FCB FCB, NTSTATUS Status)
     else if (Irp->Cancel)
         Status = STATUS_CANCELLED;
     AfdForgetPeer(FCB);
-    FCB->SharedData.State = SOCKET_STATE_BOUND;
+    FCB->SharedData.State = AFD_STATE_BOUND;
     FCB->PollState |= AFD_EVENT_CONNECT_FAIL;
     FCB->PollStatus[FD_CONNECT_BIT] = Status;
     AfdReportEvents(FCB);
@@ -284,7 +284,7 @@ AfdStartConnect(PAFD_FCB FCB, PIRP Irp)
         return Status;
     }
 
-    FCB->SharedData.State = SOCKET_STATE_CONNECTING;
+    FCB->SharedData.State = AFD_STATE_CONNECTING;
     FCB->PollState &= ~(AFD_EVENT_CONNECT | AFD_EVENT_CONNECT_FAIL);
     FCB->EventSelectDisabled &= ~(AFD_EVENT_CONNECT | AFD_EVENT_CONNECT_FAIL);
     FCB->PollStatus[FD_CONNECT_BIT] = STATUS_SUCCESS;
@@ -293,7 +293,7 @@ AfdStartConnect(PAFD_FCB FCB, PIRP Irp)
                         AfdConnectDone, FCB);
 
     /* The transport was not asked */
-    if (FCB->SharedData.State == SOCKET_STATE_CONNECTING && !FCB->ConnectRequest.Irp)
+    if (FCB->SharedData.State == AFD_STATE_CONNECTING && !FCB->ConnectRequest.Irp)
         AfdEndConnect(FCB, Status);
     return STATUS_PENDING;
 }
@@ -331,14 +331,14 @@ AfdReadAddress(PIRP Irp, PIO_STACK_LOCATION IrpSp, PVOID *Request, PTRANSPORT_AD
     const ULONG Offset = AfdBringsData(IrpSp) ? FIELD_OFFSET(AFD_SUPER_CONNECT_INFO, RemoteAddress)
                                               : FIELD_OFFSET(AFD_CONNECT_INFO, RemoteAddress);
     const ULONG Length = IrpSp->Parameters.DeviceIoControl.InputBufferLength;
-    NTSTATUS Status = AfdReadInput(Irp, IrpSp, TAG_AFD_TRANSPORT_ADDRESS, Request);
+    NTSTATUS Status = AfdReadInput(Irp, IrpSp, AFD_TAG_TRANSPORT_ADDRESS, Request);
 
     if (!NT_SUCCESS(Status))
         return Status;
     *Address = (PTRANSPORT_ADDRESS)((PUCHAR)*Request + Offset);
     if (Length >= Offset && TaIsValidTransportAddress(*Address, Length - Offset) && (*Address)->TAAddressCount == 1)
         return STATUS_SUCCESS;
-    ExFreePoolWithTag(*Request, TAG_AFD_TRANSPORT_ADDRESS);
+    ExFreePoolWithTag(*Request, AFD_TAG_TRANSPORT_ADDRESS);
     return STATUS_INVALID_PARAMETER;
 }
 
@@ -360,13 +360,13 @@ AfdConnect(PIRP Irp, PIO_STACK_LOCATION IrpSp)
         return AfdUnlockAndComplete(FCB, Irp, Status, 0);
 
     /* The library binds a socket before it connects it, a driver need not */
-    if (!WithData && Irp->RequestorMode == KernelMode && FCB->SharedData.State == SOCKET_STATE_CREATED && !FCB->SuperAcceptIrp)
+    if (!WithData && Irp->RequestorMode == KernelMode && FCB->SharedData.State == AFD_STATE_CREATED && !FCB->SuperAcceptIrp)
         Status = AfdBindToAny(FCB, Address->Address[0].AddressType);
     if (NT_SUCCESS(Status) && !Datagrams)
         Status = AfdPrepareConnect(FCB, Irp, Address, WithData);
     else if (NT_SUCCESS(Status))
         Status = WithData ? STATUS_INVALID_PARAMETER : AfdNamePeer(FCB, Address);
-    ExFreePoolWithTag(Request, TAG_AFD_TRANSPORT_ADDRESS);
+    ExFreePoolWithTag(Request, AFD_TAG_TRANSPORT_ADDRESS);
     if (!NT_SUCCESS(Status) || Datagrams)
         return AfdUnlockAndComplete(FCB, Irp, Status, 0);
 

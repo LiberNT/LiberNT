@@ -164,7 +164,7 @@ Drivers(VOID)
     Binding = Socket;
     BindStatus = STATUS_ADDRESS_ALREADY_EXISTS;
     Start(&Call, Socket, TDI_ADDRESS_TYPE_IP6, 9);
-    HOST_CHECK(Done(&Call) == STATUS_ADDRESS_ALREADY_EXISTS && Socket->Fcb->SharedData.State == SOCKET_STATE_CREATED);
+    HOST_CHECK(Done(&Call) == STATUS_ADDRESS_ALREADY_EXISTS && Socket->Fcb->SharedData.State == AFD_STATE_CREATED);
     BindStatus = STATUS_SUCCESS;
     Joining = Socket;
     Start(&Call, Socket, TDI_ADDRESS_TYPE_IP6, 9);
@@ -251,7 +251,7 @@ Refusals(VOID)
             AnswerConnect(Connection, Status);
         }
         HOST_CHECK(Done(&Call) == Status && Call.Io.Information == 0);
-        HOST_CHECK(Socket->Fcb->SharedData.State == SOCKET_STATE_BOUND && Socket->Fcb->PollStatus[FD_CONNECT_BIT] == Status);
+        HOST_CHECK(Socket->Fcb->SharedData.State == AFD_STATE_BOUND && Socket->Fcb->PollStatus[FD_CONNECT_BIT] == Status);
         HOST_CHECK(Events(Socket) == AFD_EVENT_CONNECT_FAIL && Event.Header.SignalState);
         HOST_CHECK(Enumerate(Socket, &Event, NULL) == AFD_EVENT_CONNECT_FAIL && !Event.Header.SignalState);
         HOST_CHECK(PeerName(Socket, Name, sizeof(Name)) == STATUS_INVALID_PARAMETER);
@@ -276,7 +276,7 @@ GivingUp(BOOLEAN Stubborn)
     Connection->KeepWhenCancelled = Stubborn;
     Cancel(&Call);
     HOST_CHECK(Done(&Call) == STATUS_CANCELLED);
-    HOST_CHECK(!Connection->Connecting && Socket->Fcb->SharedData.State == SOCKET_STATE_BOUND);
+    HOST_CHECK(!Connection->Connecting && Socket->Fcb->SharedData.State == AFD_STATE_BOUND);
     HOST_CHECK(Events(Socket) == AFD_EVENT_CONNECT_FAIL);
     if (Connection->Connecting)
         AnswerConnect(Connection, STATUS_CONNECTION_REFUSED);
@@ -314,13 +314,13 @@ Races(VOID)
     CancelledBefore = TRUE;
     Start(&Call, Socket, TDI_ADDRESS_TYPE_IP, 5);
     CancelledBefore = FALSE;
-    HOST_CHECK(Done(&Call) == STATUS_CANCELLED && !Attempt(Socket) && Socket->Fcb->SharedData.State == SOCKET_STATE_BOUND);
+    HOST_CHECK(Done(&Call) == STATUS_CANCELLED && !Attempt(Socket) && Socket->Fcb->SharedData.State == AFD_STATE_BOUND);
 
     Start(&Call, Socket, TDI_ADDRESS_TYPE_IP, 5);
     Racing = Attempt(Socket);
     OnLock = AnswerMeanwhile;
     Cancel(&Call);
-    HOST_CHECK(!OnLock && Done(&Call) == STATUS_SUCCESS && Socket->Fcb->SharedData.State == SOCKET_STATE_CONNECTED);
+    HOST_CHECK(!OnLock && Done(&Call) == STATUS_SUCCESS && Socket->Fcb->SharedData.State == AFD_STATE_CONNECTED);
     Exchange(Socket, Racing);
     CloseSocket(Socket);
     ForgetConnections();
@@ -354,7 +354,7 @@ Shortages(VOID)
         ConnectStatus = STATUS_PENDING;
         Connected = NT_SUCCESS(Done(&Call));
         HOST_CHECK_MSG(Connected || Call.Io.Status == STATUS_INSUFFICIENT_RESOURCES, "allocation %u: %x", Count, Call.Io.Status);
-        HOST_CHECK(Socket->Fcb->SharedData.State == (Connected ? SOCKET_STATE_CONNECTED : SOCKET_STATE_BOUND));
+        HOST_CHECK(Socket->Fcb->SharedData.State == (Connected ? AFD_STATE_CONNECTED : AFD_STATE_BOUND));
         HOST_CHECK(Connected || (!Socket->Fcb->Recv.Window && !Socket->Fcb->Send.Window));
     }
     HOST_CHECK(Connected && Count > 5);

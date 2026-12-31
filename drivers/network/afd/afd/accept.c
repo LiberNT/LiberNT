@@ -13,7 +13,7 @@
 static BOOLEAN
 AfdIsNewSocket(PAFD_FCB New)
 {
-    return New && New->SharedData.State == SOCKET_STATE_CREATED && !(New->Flags & AFD_ENDPOINT_CONNECTIONLESS) &&
+    return New && New->SharedData.State == AFD_STATE_CREATED && !(New->Flags & AFD_ENDPOINT_CONNECTIONLESS) &&
            !New->Connection.Object && !New->SuperAcceptIrp && !New->CleanedUp;
 }
 
@@ -86,7 +86,7 @@ AfdWaitForPeer(PIRP Irp, PIO_STACK_LOCATION IrpSp)
     NTSTATUS Status;
 
     AfdLock(FCB);
-    if (FCB->SharedData.State != SOCKET_STATE_LISTENING || FCB->CleanedUp)
+    if (FCB->SharedData.State != AFD_STATE_LISTENING || FCB->CleanedUp)
         return AfdUnlockAndComplete(FCB, Irp, STATUS_INVALID_PARAMETER, 0);
     if (AfdFirstConnection(FCB))
         Status = AfdTellConnection(FCB, Irp);

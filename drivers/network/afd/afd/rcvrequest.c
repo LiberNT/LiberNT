@@ -70,7 +70,7 @@ AfdReceive(PIRP Irp, PIO_STACK_LOCATION IrpSp)
     if (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS)
         return AfdReceiveConnectedDatagram(FCB, Irp, IrpSp);
 
-    if (FCB->SharedData.State != SOCKET_STATE_CONNECTED && FCB->SharedData.State != SOCKET_STATE_CONNECTING)
+    if (FCB->SharedData.State != AFD_STATE_CONNECTED && FCB->SharedData.State != AFD_STATE_CONNECTING)
         return AfdUnlockAndComplete(FCB, Irp, STATUS_INVALID_CONNECTION, 0);
     AfdLookForReset(FCB);
 
@@ -152,7 +152,7 @@ AfdReceiveAtOnce(PFILE_OBJECT FileObject, PVOID InputBuffer, ULONG InputBufferLe
     AfdLock(FCB);
     AfdLookForReset(FCB);
     Available = FCB->Recv.Content - FCB->Recv.BytesUsed;
-    if ((FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) || FCB->SharedData.State != SOCKET_STATE_CONNECTED || !Available ||
+    if ((FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) || FCB->SharedData.State != AFD_STATE_CONNECTED || !Available ||
         (FCB->PollState & AFD_EVENT_ABORT) || !IsListEmpty(&FCB->PendingIrpList[AfdReceives]) ||
         !IsListEmpty(&FCB->PendingIrpList[AfdUrgentReceives]) || !IsListEmpty(&FCB->PendingIrpList[AfdAcceptsData]))
     {

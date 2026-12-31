@@ -67,12 +67,12 @@ Handles(VOID)
     {
         Socket = NewSocket(Kind & 1 ? DATAGRAMS : 0);
         Length = Fill(&Request, Types[Kind / 2], AFD_SHARE_UNIQUE);
-        HOST_CHECK(State(Socket) == SOCKET_STATE_CREATED);
+        HOST_CHECK(State(Socket) == AFD_STATE_CREATED);
         HandleAttributes = MAXULONG;
         HOST_CHECK(Bind(Socket, &Request, Length, &Information) == STATUS_SUCCESS);
         HOST_CHECK((ULONG)Information == (ULONG)(ULONG_PTR)&Socket->Transport && HandleAttributes == 0);
         HOST_CHECK(OpenedLength == Length - HEADER && !memcmp(OpenedName, &Request.Bind.Address, OpenedLength));
-        HOST_CHECK(State(Socket) == SOCKET_STATE_BOUND && !!Socket->Waiting == (Kind & 1));
+        HOST_CHECK(State(Socket) == AFD_STATE_BOUND && !!Socket->Waiting == (Kind & 1));
         CloseSocket(Socket);
 
         Socket = NewSocket(Kind & 1 ? DATAGRAMS : 0);
@@ -80,7 +80,7 @@ Handles(VOID)
         HandleAttributes = MAXULONG;
         HOST_CHECK(Bind(Socket, &Request, Length, &Information) == STATUS_SUCCESS && Information == 0 && HandleAttributes == MAXULONG);
         CallerMode = UserMode;
-        HOST_CHECK(State(Socket) == SOCKET_STATE_BOUND && !!Socket->Waiting == (Kind & 1));
+        HOST_CHECK(State(Socket) == AFD_STATE_BOUND && !!Socket->Waiting == (Kind & 1));
         CloseSocket(Socket);
     }
 }
@@ -104,7 +104,7 @@ Sharing(VOID)
     for (Type = AFD_SHARE_EXCLUSIVE + 1; Type; Type <<= 1)
     {
         Length = Fill(&Request, TDI_ADDRESS_TYPE_IP, Type);
-        HOST_CHECK(Bind(Socket, &Request, Length, NULL) == STATUS_INVALID_PARAMETER && State(Socket) == SOCKET_STATE_CREATED);
+        HOST_CHECK(Bind(Socket, &Request, Length, NULL) == STATUS_INVALID_PARAMETER && State(Socket) == AFD_STATE_CREATED);
     }
     CloseSocket(Socket);
 }
@@ -144,7 +144,7 @@ BadRequests(VOID)
         HOST_CHECK_MSG(Bind(Socket, &Request, Index, NULL) == STATUS_INVALID_PARAMETER, "%u bytes", Index);
     Request.Bind.Address.Address[0].AddressLength = MAXUSHORT;
     HOST_CHECK(Bind(Socket, &Request, Length, NULL) == STATUS_INVALID_PARAMETER);
-    HOST_CHECK(State(Socket) == SOCKET_STATE_CREATED);
+    HOST_CHECK(State(Socket) == AFD_STATE_CREATED);
     CloseSocket(Socket);
 }
 
@@ -163,11 +163,11 @@ Refused(VOID)
         References = HostObjectReferences;
         Length = Fill(&Request, TDI_ADDRESS_TYPE_IP, AFD_SHARE_UNIQUE);
         BindStatus = STATUS_ADDRESS_ALREADY_EXISTS;
-        HOST_CHECK(Bind(Socket, &Request, Length, NULL) == STATUS_ADDRESS_ALREADY_EXISTS && State(Socket) == SOCKET_STATE_CREATED);
-        HOST_CHECK(Bind(Socket, &Request, Length, NULL) == STATUS_ADDRESS_ALREADY_EXISTS && State(Socket) == SOCKET_STATE_CREATED);
+        HOST_CHECK(Bind(Socket, &Request, Length, NULL) == STATUS_ADDRESS_ALREADY_EXISTS && State(Socket) == AFD_STATE_CREATED);
+        HOST_CHECK(Bind(Socket, &Request, Length, NULL) == STATUS_ADDRESS_ALREADY_EXISTS && State(Socket) == AFD_STATE_CREATED);
         BindStatus = STATUS_SUCCESS;
         HOST_CHECK(HostObjectReferences == References && !Socket->Waiting);
-        HOST_CHECK(Bind(Socket, &Request, Length, NULL) == STATUS_SUCCESS && State(Socket) == SOCKET_STATE_BOUND);
+        HOST_CHECK(Bind(Socket, &Request, Length, NULL) == STATUS_SUCCESS && State(Socket) == AFD_STATE_BOUND);
         CloseSocket(Socket);
     }
 }
@@ -207,11 +207,11 @@ NoHandle(VOID)
         OpenAddresses = 0;
         Length = Fill(&Request, TDI_ADDRESS_TYPE_IP, AFD_SHARE_UNIQUE);
         HandleStatus = STATUS_INSUFFICIENT_RESOURCES;
-        HOST_CHECK(Bind(Socket, &Request, Length, NULL) == STATUS_INSUFFICIENT_RESOURCES && State(Socket) == SOCKET_STATE_CREATED);
+        HOST_CHECK(Bind(Socket, &Request, Length, NULL) == STATUS_INSUFFICIENT_RESOURCES && State(Socket) == AFD_STATE_CREATED);
         HandleStatus = STATUS_SUCCESS;
         HOST_CHECK(OpenAddresses == 0 && HostObjectReferences == References && !Socket->Waiting);
         HOST_CHECK(Bind(Socket, &Request, Length, NULL) == STATUS_SUCCESS && OpenAddresses == 2);
-        HOST_CHECK(State(Socket) == SOCKET_STATE_BOUND && !!Socket->Waiting == Kind);
+        HOST_CHECK(State(Socket) == AFD_STATE_BOUND && !!Socket->Waiting == Kind);
         CloseSocket(Socket);
     }
 }
@@ -239,7 +239,7 @@ NoMemory(VOID)
             if (!NT_SUCCESS(Status))
             {
                 HOST_CHECK_MSG(Status == STATUS_INSUFFICIENT_RESOURCES, "allocation %d: %x", Fail, Status);
-                HOST_CHECK(State(Socket) == SOCKET_STATE_CREATED && !Socket->Waiting);
+                HOST_CHECK(State(Socket) == AFD_STATE_CREATED && !Socket->Waiting);
                 HOST_CHECK_MSG(OpenAddresses == 0 && HostObjectReferences == References, "allocation %d: %d open", Fail, OpenAddresses);
                 HOST_CHECK(Bind(Socket, &Request, Length, NULL) == STATUS_SUCCESS && !!Socket->Waiting == Kind);
             }
@@ -269,7 +269,7 @@ ReceivesAfterSend(VOID)
     Binding = Socket;
     Submit(&Call, Socket, IRP_MJ_DEVICE_CONTROL, IOCTL_AFD_SEND_DATAGRAM, sizeof(Call.Request.SendTo));
     Binding = NULL;
-    HOST_CHECK(Done(&Call) == STATUS_SUCCESS && State(Socket) == SOCKET_STATE_BOUND);
+    HOST_CHECK(Done(&Call) == STATUS_SUCCESS && State(Socket) == AFD_STATE_BOUND);
     HOST_CHECK(Socket->Waiting != NULL);
     if (Socket->Waiting)
     {
@@ -308,7 +308,7 @@ BadAddresses(VOID)
     Socket = NewSocket(0);
     HOST_CHECK(Bind(Socket, NULL, 0, NULL) == STATUS_INVALID_PARAMETER);
     HOST_CHECK(Bind(Socket, NOWHERE, Length, NULL) == STATUS_ACCESS_VIOLATION);
-    HOST_CHECK(State(Socket) == SOCKET_STATE_CREATED);
+    HOST_CHECK(State(Socket) == AFD_STATE_CREATED);
     CloseSocket(Socket);
 }
 

@@ -422,7 +422,7 @@ GivenBack(VOID)
         HOST_CHECK(IsWaiting(&Poll));
         CleanUp(Sockets[Index]);
         HOST_CHECK(Done(&Poll) == STATUS_SUCCESS && Poll.Request.Poll.HandleCount == 1);
-        HOST_CHECK((Sockets[Index]->Fcb->SharedData.State == SOCKET_STATE_CLOSED) == !Index);
+        HOST_CHECK((Sockets[Index]->Fcb->SharedData.State == AFD_STATE_CLOSED) == !Index);
         CloseSocket(Sockets[Index]);
     }
     CloseSocket(Other);

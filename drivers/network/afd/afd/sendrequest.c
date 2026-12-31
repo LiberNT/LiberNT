@@ -89,7 +89,7 @@ AfdReadSendParameters(PIRP Irp, PIO_STACK_LOCATION IrpSp, PAFD_SEND_PARAMETERS P
 static NTSTATUS
 AfdNewSend(PIRP Irp, PAFD_OUTGOING *Send)
 {
-    *Send = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(**Send), TAG_AFD_WSA_BUFFER);
+    *Send = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(**Send), AFD_TAG_WSA_BUFFER);
     if (!*Send)
         return STATUS_INSUFFICIENT_RESOURCES;
     RtlZeroMemory(*Send, sizeof(**Send));
@@ -173,13 +173,13 @@ AfdGatherSend(PAFD_OUTGOING Send)
 
     if (!Send->Data || !Send->Data->Next)
         return TRUE;
-    Data = ExAllocatePoolWithTag(NonPagedPoolNx, Send->Length, TAG_AFD_DATA_BUFFER);
+    Data = ExAllocatePoolWithTag(NonPagedPoolNx, Send->Length, AFD_TAG_DATA_BUFFER);
     if (!Data)
         return FALSE;
     Mdl = IoAllocateMdl(Data, Send->Length, FALSE, FALSE, NULL);
     if (!Mdl)
     {
-        ExFreePoolWithTag(Data, TAG_AFD_DATA_BUFFER);
+        ExFreePoolWithTag(Data, AFD_TAG_DATA_BUFFER);
         return FALSE;
     }
     MmBuildMdlForNonPagedPool(Mdl);
@@ -197,8 +197,8 @@ AfdReleaseSend(PIRP Irp)
 
     AfdUnlockMemory(&Send->Data);
     if (Send->Gathered)
-        ExFreePoolWithTag(Send->Gathered, TAG_AFD_DATA_BUFFER);
-    ExFreePoolWithTag(Send, TAG_AFD_WSA_BUFFER);
+        ExFreePoolWithTag(Send->Gathered, AFD_TAG_DATA_BUFFER);
+    ExFreePoolWithTag(Send, AFD_TAG_WSA_BUFFER);
     Irp->Tail.Overlay.DriverContext[0] = NULL;
 }
 

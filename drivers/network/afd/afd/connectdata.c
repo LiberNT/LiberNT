@@ -29,7 +29,7 @@ C_ASSERT(AFD_BYTES_REQUEST(IOCTL_AFD_SET_DISCONNECT_OPTIONS_SIZE) == AFD_BYTES_S
 static VOID
 AfdReplaceBytes(PAFD_BYTES Bytes, PVOID Data, ULONG Length)
 {
-    AfdFreeIfSet(Bytes->Data, TAG_AFD_CONNECT_BYTES);
+    AfdFreeIfSet(Bytes->Data, AFD_TAG_CONNECT_BYTES);
     Bytes->Data = Data;
     Bytes->Length = Length;
 }
@@ -63,7 +63,7 @@ AfdSetBytes(PAFD_FCB FCB, ULONG Kind, PIRP Irp, PIO_STACK_LOCATION IrpSp)
     if (!AfdMaySetBytes(FCB))
         return STATUS_INVALID_PARAMETER;
     if (Length)
-        Status = AfdReadInput(Irp, IrpSp, TAG_AFD_CONNECT_BYTES, &Data);
+        Status = AfdReadInput(Irp, IrpSp, AFD_TAG_CONNECT_BYTES, &Data);
     if (NT_SUCCESS(Status))
         AfdReplaceBytes(&FCB->SentBytes[Kind], Data, Length);
     return Status;
@@ -80,15 +80,15 @@ AfdSetSize(PAFD_FCB FCB, ULONG Kind, PIRP Irp, PIO_STACK_LOCATION IrpSp)
 
     if (!AfdMaySetBytes(FCB) || IrpSp->Parameters.DeviceIoControl.InputBufferLength < sizeof(Size))
         return STATUS_INVALID_PARAMETER;
-    Status = AfdReadInput(Irp, IrpSp, TAG_AFD_CONNECT_BYTES, &Request);
+    Status = AfdReadInput(Irp, IrpSp, AFD_TAG_CONNECT_BYTES, &Request);
     if (!NT_SUCCESS(Status))
         return Status;
     Size = *(PULONG)Request;
-    ExFreePoolWithTag(Request, TAG_AFD_CONNECT_BYTES);
+    ExFreePoolWithTag(Request, AFD_TAG_CONNECT_BYTES);
 
     if (Size)
     {
-        Room = ExAllocatePoolWithTag(PagedPool, Size, TAG_AFD_CONNECT_BYTES);
+        Room = ExAllocatePoolWithTag(PagedPool, Size, AFD_TAG_CONNECT_BYTES);
         if (!Room)
             return STATUS_INSUFFICIENT_RESOURCES;
         RtlZeroMemory(Room, Size);
@@ -142,7 +142,7 @@ AfdKeepReceived(PAFD_BYTES Bytes, const VOID *Source, LONG Length)
     PVOID Data = NULL;
 
     if (Source && Length > 0 && Length <= AFD_MAX_RECEIVED_BYTES)
-        Data = ExAllocatePoolWithTag(PagedPool, Length, TAG_AFD_CONNECT_BYTES);
+        Data = ExAllocatePoolWithTag(PagedPool, Length, AFD_TAG_CONNECT_BYTES);
     if (Data)
         RtlCopyMemory(Data, Source, Length);
     AfdReplaceBytes(Bytes, Data, Data ? Length : 0);

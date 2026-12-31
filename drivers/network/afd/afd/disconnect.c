@@ -129,7 +129,7 @@ AfdEndSent(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
 
     AfdTakeAnswer(&FCB->DisconnectRequest, Irp);
 
-    if (FCB->SharedData.State == SOCKET_STATE_CLOSED)
+    if (FCB->SharedData.State == AFD_STATE_CLOSED)
     {
         AfdTransportAnswered(FCB);
     }
@@ -220,7 +220,7 @@ AfdResetPeer(PAFD_FCB FCB)
 VOID
 AfdSendsDone(PAFD_FCB FCB)
 {
-    if (FCB->SharedData.State == SOCKET_STATE_CLOSED)
+    if (FCB->SharedData.State == AFD_STATE_CLOSED)
         return;
 
     /* A send that the transport gives back does not say why this side has given up */

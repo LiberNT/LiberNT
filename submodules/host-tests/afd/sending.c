@@ -882,7 +882,7 @@ Datagrams(VOID)
     Call.Buffers[0] = Text(0, "first");
     SendTo(&Call, Socket, &Address, 1, 0, NULL, 0);
     Binding = NULL;
-    HOST_CHECK(Ended(&Call, STATUS_SUCCESS, 5) && SentIs(Socket, "first") && Socket->Fcb->SharedData.State == SOCKET_STATE_BOUND);
+    HOST_CHECK(Ended(&Call, STATUS_SUCCESS, 5) && SentIs(Socket, "first") && Socket->Fcb->SharedData.State == AFD_STATE_BOUND);
     CloseSocket(Socket);
 
     /* A stream has no receivers */

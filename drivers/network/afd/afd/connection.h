@@ -14,7 +14,7 @@ AfdStreamConnected(PAFD_FCB FCB)
     ASSERT(FCB != NULL);
     ASSERT(FCB->Mutex.OwnerThread == KeGetCurrentThread());
 
-    return !(FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) && FCB->SharedData.State == SOCKET_STATE_CONNECTED;
+    return !(FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) && FCB->SharedData.State == AFD_STATE_CONNECTED;
 }
 
 /* The peer or this side has broken the connection */

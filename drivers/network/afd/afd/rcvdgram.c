@@ -27,7 +27,7 @@ AfdRearmDatagram(PAFD_FCB FCB)
     while (NT_SUCCESS(Status) && FCB->ReceiveRepostPending)
     {
         FCB->ReceiveRepostPending = FALSE;
-        if (!(FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) || FCB->CleanedUp || FCB->SharedData.State == SOCKET_STATE_CLOSED ||
+        if (!(FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) || FCB->CleanedUp || FCB->SharedData.State == AFD_STATE_CLOSED ||
             FCB->ReceiveRequest.Irp || !FCB->AddressFile.Object || !FCB->AddressFrom ||
             !FCB->Recv.Window)
             break;
@@ -151,8 +151,8 @@ AfdGiveDatagram(PAFD_FCB FCB, PIRP Irp)
     {
         RemoveEntryList(&Datagram->ListEntry);
         FCB->Recv.Content -= Datagram->Length;
-        ExFreePoolWithTag(Datagram->Address, TAG_AFD_TRANSPORT_ADDRESS);
-        ExFreePoolWithTag(Datagram, TAG_AFD_STORED_DATAGRAM);
+        ExFreePoolWithTag(Datagram->Address, AFD_TAG_TRANSPORT_ADDRESS);
+        ExFreePoolWithTag(Datagram, AFD_TAG_STORED_DATAGRAM);
     }
     return Status;
 }
@@ -183,13 +183,13 @@ AfdCopyDatagram(PAFD_FCB FCB, NTSTATUS Status, UINT Length)
     if (FCB->RecvControl && From->Options == FCB->RecvControl && From->OptionsLength > 0 && From->OptionsLength <= AFD_RECV_CONTROL_SIZE)
         ControlLength = From->OptionsLength;
 
-    Datagram = ExAllocatePoolWithTag(NonPagedPool, ControlOffset + ControlLength, TAG_AFD_STORED_DATAGRAM);
+    Datagram = ExAllocatePoolWithTag(NonPagedPool, ControlOffset + ControlLength, AFD_TAG_STORED_DATAGRAM);
     if (!Datagram)
         return NULL;
     Datagram->Address = TaCopyTransportAddress(From->RemoteAddress);
     if (!Datagram->Address)
     {
-        ExFreePoolWithTag(Datagram, TAG_AFD_STORED_DATAGRAM);
+        ExFreePoolWithTag(Datagram, AFD_TAG_STORED_DATAGRAM);
         return NULL;
     }
     Datagram->Status = Status;
@@ -236,7 +236,7 @@ AfdDatagramArrived(PAFD_FCB FCB, PIRP TransportIrp)
     ASSERT(FCB->ReceiveRequest.Irp == TransportIrp);
     FCB->ReceiveRequest.Irp = NULL;
 
-    if (FCB->SharedData.State == SOCKET_STATE_CLOSED)
+    if (FCB->SharedData.State == AFD_STATE_CLOSED)
     {
         AfdFailWaiting(FCB, AfdReceives, STATUS_FILE_CLOSED);
     }
@@ -360,7 +360,7 @@ AfdReceiveFrom(PIRP Irp, PIO_STACK_LOCATION IrpSp)
     AfdLock(FCB);
 
     FCB->EventSelectDisabled &= ~AFD_EVENT_RECEIVE;
-    if (FCB->SharedData.State != SOCKET_STATE_BOUND)
+    if (FCB->SharedData.State != AFD_STATE_BOUND)
         return AfdUnlockAndComplete(FCB, Irp, STATUS_INVALID_PARAMETER, 0);
     if (FCB->ReceiveShutdown)
         return AfdUnlockAndComplete(FCB, Irp, STATUS_END_OF_FILE, 0);

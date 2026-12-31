@@ -308,7 +308,7 @@ OwnReceiveShutdown(ULONG Type, NTSTATUS Ending)
     CHAR A[16] = "", B[16] = "";
     CALL First, Whole;
 
-    Socket->Fcb->SharedData.State = SOCKET_STATE_CONNECTED;
+    Socket->Fcb->SharedData.State = AFD_STATE_CONNECTED;
     HOST_CHECK(Disconnect(Socket, Type) == STATUS_SUCCESS);
     HOST_CHECK(Events(Socket) == AFD_EVENT_SEND);
     HOST_CHECK(Get(Socket, A, 4, TDI_RECEIVE_NORMAL) == STATUS_END_OF_FILE);
