@@ -47,6 +47,9 @@ static WCHAR WindowsPath[MAX_PATH], SystemPath[MAX_PATH], TextPath[MAX_PATH];
 /* A length of ALL is that of the text, and a question mark is the drive of the system */
 #define ALL 0xFFFF
 
+/* What the network says to a name without a share */
+#define NETWORK ((NTSTATUS)0xDEADBEE0)
+
 static const struct
 {
     PCSTR Text;
@@ -75,7 +78,7 @@ static const struct
     { "two periods", 4, 0, L"..", STATUS_OBJECT_TYPE_MISMATCH, 0, STATUS_DLL_NOT_FOUND },
     { "separator", 2, 0, L"\\", STATUS_DLL_NOT_FOUND, 0, STATUS_DLL_NOT_FOUND },
     { "slash", 2, 0, L"/", STATUS_DLL_NOT_FOUND, 0, STATUS_DLL_NOT_FOUND },
-    { "two separators", 4, 0, L"\\\\", STATUS_DLL_NOT_FOUND, 0, STATUS_DLL_NOT_FOUND },
+    { "two separators", 4, 0, L"\\\\", NETWORK, 0, NETWORK },
     { "space", 2, 0, L" ", STATUS_DLL_NOT_FOUND, 0, STATUS_DLL_NOT_FOUND },
     { "drive", 4, 0, L"?:", STATUS_DLL_NOT_FOUND, 0, STATUS_DLL_NOT_FOUND },
     { "root", 6, 0, L"?:\\", STATUS_DLL_NOT_FOUND, 0, STATUS_DLL_NOT_FOUND },
@@ -117,8 +120,23 @@ static UNICODE_STRING TableName(UINT Index, PWSTR Buffer, UINT Size)
     return String;
 }
 
+/* The redirectors refuse a server without a share as an invalid path. Without any of them there is no such server */
+static NTSTATUS NetworkStatus(void)
+{
+    UNICODE_STRING Path = RTL_CONSTANT_STRING(L"\\??\\UNC\\.DLL");
+    FILE_BASIC_INFORMATION Information;
+    OBJECT_ATTRIBUTES Attributes;
+    NTSTATUS Status;
+
+    InitializeObjectAttributes(&Attributes, &Path, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = NtQueryAttributesFile(&Attributes, &Information);
+    ok(Status == STATUS_OBJECT_PATH_INVALID || Status == STATUS_BAD_NETWORK_PATH, "the network gives 0x%lx\n", Status);
+    return Status == STATUS_OBJECT_PATH_INVALID ? STATUS_DLL_NOT_FOUND : Status;
+}
+
 static void TestNames(void)
 {
+    const NTSTATUS Network = NetworkStatus();
     UNICODE_STRING String;
     WCHAR Buffer[MAX_PATH];
     NTSTATUS Status, Raised;
@@ -139,8 +157,10 @@ static void TestNames(void)
     {
         for (k = 0; k < _countof(Calls); k++)
         {
-            const NTSTATUS Expected = k == 1 || k == 2 ? Names[i].Lookup : Names[i].Status;
+            NTSTATUS Expected = k == 1 || k == 2 ? Names[i].Lookup : Names[i].Status;
 
+            if (Expected == NETWORK)
+                Expected = Network;
             String = TableName(i, Buffer, _countof(Buffer));
             Base = PRESET;
             Status = NOTHING;
