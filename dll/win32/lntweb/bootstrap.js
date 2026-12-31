@@ -6201,7 +6201,6 @@
             if (names.length > 1)
                 N.fetchAhead(...names);
         };
-        /* TODO: an async script of a browser page also runs in its turn, not as soon as it is there */
         const runsLater = script => isModule(script) || script.hasAttribute("src") &&
                                     (script.hasAttribute("async") ? browserPage : script.hasAttribute("defer"));
         /* Shows what there is of the page while its scripts are still loading or running */
@@ -9334,9 +9333,9 @@
             for (const script of parserList)
                 parserScripts.add(script);
             if (browserPage)
-                fetchAhead(parserList);
+                fetchAhead(parserList.filter(script => !script.hasAttribute("async") || script.hasAttribute("nomodule") || !loadExternal(script)));
             for (const script of parserList) {
-                if (ranScripts.has(script) || !script.isConnected)
+                if (ranScripts.has(script) || loadingScripts.has(script) || !script.isConnected)
                     continue;
                 const hidden = [];
                 for (let node = script; node.parentNode && node.parentNode.nodeType === 1; node = node.parentNode) {

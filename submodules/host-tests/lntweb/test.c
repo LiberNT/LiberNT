@@ -2791,6 +2791,50 @@ TestShownEarly(const char *Library, size_t LibraryLength, const char *Bootstrap,
 #undef FILE_SCRIPT
 }
 
+/* An async script of a browser page holds up the load event only */
+static void
+TestAsyncScripts(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const struct { const char *Kind, *Result, *Before, *After; } Cases[] =
+    {
+        { "async", "{ status: 200, body: 'log.push(\"async\" + (document.currentScript === late))' }", "inline,defer,dcl", "inline,defer,dcl,asynctrue,loaded,load" },
+        { "async defer", "{ status: 200, body: 'log.push(\"async\")' }", "inline,defer,dcl", "inline,defer,dcl,async,loaded,load" },
+        { "async type=module", "{ status: 200, body: 'log.push(\"async\" + document.currentScript)' }", "inline,defer,dcl", "inline,defer,dcl,asyncnull,loaded,load" },
+        { "async", "{ status: 404, body: 'log.push(\"async\")' }", "inline,defer,dcl", "inline,defer,dcl,error,load" },
+        { "async nomodule", NULL, "inline,defer,dcl,load", NULL },
+        { "async type=text/plain", NULL, "inline,defer,dcl,load", NULL },
+    };
+
+    for (size_t Index = 0; Index < sizeof(Cases) / sizeof(Cases[0]); Index++)
+    {
+        JSRuntime *Runtime;
+        JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+        char Code[1024], *Value;
+
+        snprintf(Code, sizeof(Code), "<!DOCTYPE html><html><head><script>var log = []; document.addEventListener('DOMContentLoaded', () => log.push('dcl'));"
+                 "addEventListener('load', () => log.push('load'))</script><script id=late %s src=/js/late-async.js onload=\"log.push('loaded')\" onerror=\"log.push('error')\"></script>"
+                 "<script defer src=\"data:text/javascript,log.push('defer')\"></script></head><body><p>text</p><script>log.push('inline')</script></body></html>", Cases[Index].Kind);
+        ScriptRequests = true;
+        ScriptRequest = 0;
+        LoadPage(Runtime, Context, Code, "https://portal.example/", true);
+        ScriptRequests = false;
+        CHECK((ScriptRequest != 0) == (Cases[Index].Result != NULL), "case %d: request %d", (int)Index, ScriptRequest);
+        Value = Query(Context, "log.join()");
+        CHECK(strcmp(Value, Cases[Index].Before) == 0, "case %d before the file is there: %s", (int)Index, Value);
+        free(Value);
+        if (Cases[Index].Result)
+        {
+            snprintf(Code, sizeof(Code), "__lntRequestDone(%d, %s)", ScriptRequest, Cases[Index].Result);
+            Run(Context, Code);
+            FireTimers(Runtime, Context);
+            Value = Query(Context, "log.join()");
+            CHECK(strcmp(Value, Cases[Index].After) == 0, "case %d with the file: %s", (int)Index, Value);
+            free(Value);
+        }
+        Close(Runtime, Context);
+    }
+}
+
 /* A page that is written in parts is the same as one that is written as a whole, whatever has changed. The page
    with the namespace of a picture is written as a whole. */
 static void
@@ -3791,6 +3835,7 @@ main(int argc, char **argv)
     TestFrames(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestTagProperties(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestShownEarly(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestAsyncScripts(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestPageParts(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestPageSelectors(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestElementProperties(Library, LibraryLength, Bootstrap, BootstrapLength);
