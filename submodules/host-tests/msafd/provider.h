@@ -389,6 +389,18 @@ BOOL WINAPI UnmapViewOfFile(LPCVOID Base)
         Sim.Views[i] = NULL;
     return TRUE;
 }
+NTSTATUS NTAPI NtQueryInformationFile(HANDLE File, PIO_STATUS_BLOCK Iosb, PVOID Information, ULONG Length, FILE_INFORMATION_CLASS Class)
+{
+    HOST_CHECK(Class == FilePositionInformation && Length == sizeof(FILE_POSITION_INFORMATION));
+    if (!IndexOf(File) || Sim.Handles[IndexOf(File)] != OtherHandle)
+        return STATUS_INVALID_HANDLE;
+    ((PFILE_POSITION_INFORMATION)Information)->CurrentByteOffset.QuadPart = 0x123456789LL;
+    return STATUS_SUCCESS;
+}
+ULONG NTAPI RtlNtStatusToDosError(NTSTATUS Status)
+{
+    return Status == STATUS_ACCESS_DENIED ? ERROR_ACCESS_DENIED : Status == STATUS_END_OF_FILE ? ERROR_HANDLE_EOF : ERROR_INVALID_PARAMETER;
+}
 static ULONG OpenViews(VOID)
 {
     ULONG i, Count = 0;
@@ -612,6 +624,11 @@ NTSTATUS NTAPI NtDeviceIoControlFile(HANDLE File, HANDLE Event, PIO_APC_ROUTINE 
         case IOCTL_AFD_WAIT_FOR_LISTEN:
             ((PAFD_RECEIVED_ACCEPT_DATA)Output)->SequenceNumber = 77;
             FillAddress(&((PAFD_RECEIVED_ACCEPT_DATA)Output)->Address);
+            break;
+        case IOCTL_AFD_SUPER_ACCEPT:
+            /* Its request is where other codes have their answer */
+            memcpy(Call->Input, Output, min(OutputLength, sizeof(Call->Input)));
+            Information = 5;
             break;
         case IOCTL_AFD_GET_PENDING_CONNECT_DATA:
             Information = 24;
@@ -865,14 +882,6 @@ INT WSPAPI WSPSelect(INT Count, fd_set *Read, fd_set *Write, fd_set *Except, con
     }
     return 1;
 }
-BOOL WSPAPI WSPAcceptEx(SOCKET a, SOCKET b, PVOID c, DWORD d, DWORD e, DWORD f, LPDWORD g, LPOVERLAPPED h) { return FALSE; }
-BOOL WSPAPI WSPDisconnectEx(SOCKET a, LPOVERLAPPED b, DWORD c, DWORD d) { return FALSE; }
-BOOL WSPAPI WSPTransmitFile(SOCKET a, HANDLE b, DWORD c, DWORD d, LPOVERLAPPED e, LPTRANSMIT_FILE_BUFFERS f, DWORD g) { return FALSE; }
-BOOL WSPAPI WSPTransmitPackets(SOCKET a, LPTRANSMIT_PACKETS_ELEMENT b, DWORD c, DWORD d, LPOVERLAPPED e, DWORD f) { return FALSE; }
-INT WSPAPI WSPCancelBlockingCall(LPINT a) { return 0; }
-BOOL WSPAPI WSPGetQOSByName(SOCKET a, LPWSABUF b, LPQOS c, LPINT d) { return FALSE; }
-SOCKET WSPAPI WSPJoinLeaf(SOCKET a, const SOCKADDR *b, INT c, LPWSABUF d, LPWSABUF e, LPQOS f, LPQOS g, DWORD h, LPINT i) { return 0; }
-VOID WSPAPI WSPGetAcceptExSockaddrs(PVOID a, DWORD b, DWORD c, DWORD d, struct sockaddr **e, LPINT f, struct sockaddr **g, LPINT h) { }
 
 static SOCKET WSPAPI ModifyHandle(DWORD Catalog, SOCKET Handle, LPINT Error)
 {

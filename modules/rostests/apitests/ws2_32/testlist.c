@@ -23,6 +23,7 @@ extern void func_AcceptNullAddress(void);
 extern void func_Wsock32Options(void);
 extern void func_SocketCreateFails(void);
 extern void func_SocketTimeouts(void);
+extern void func_AcceptBuffers(void);
 extern void func_AcceptInherits(void);
 extern void func_AddressStringErrors(void);
 extern void func_BadPointers(void);
@@ -114,6 +115,7 @@ const struct test winetest_testlist[] =
     { "Wsock32Options", func_Wsock32Options },
     { "SocketCreateFails", func_SocketCreateFails },
     { "SocketTimeouts", func_SocketTimeouts },
+    { "AcceptBuffers", func_AcceptBuffers },
     { "AcceptInherits", func_AcceptInherits },
     { "AddressStringErrors", func_AddressStringErrors },
     { "BadPointers", func_BadPointers },

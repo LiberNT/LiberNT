@@ -6,7 +6,6 @@
  */
 
 #include "submodules/host-tests/msafd/sources.h"
-#include "dll/win32/msafd/misc/stubs.c"
 #include <hostcheck.h>
 
 #define SOCKET_HANDLE 0x400

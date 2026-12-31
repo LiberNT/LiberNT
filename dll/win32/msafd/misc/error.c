@@ -61,6 +61,7 @@ MsafdCompletionError(_In_ NTSTATUS Status)
         case STATUS_INVALID_CONNECTION:
             return WSAENOTCONN;
         case STATUS_INVALID_HANDLE:
+        case STATUS_OBJECT_TYPE_MISMATCH:
             return WSAENOTSOCK;
         case STATUS_IO_TIMEOUT:
             return WSAETIMEDOUT;

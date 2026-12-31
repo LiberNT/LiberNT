@@ -73,6 +73,8 @@ AfdFreeSocket(PAFD_FCB FCB)
     AfdFreeIfSet(FCB->SendDatagramBuffer, TAG_AFD_DATA_BUFFER);
     AfdFreeIfSet(FCB->ConnectCallInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
     AfdFreeIfSet(FCB->ConnectReturnInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
+    AfdFreeIfSet(FCB->ListenIrp.ConnectionCallInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
+    AfdFreeIfSet(FCB->ListenIrp.ConnectionReturnInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
     AfdFreeIfSet(FCB->ConnectData, TAG_AFD_CONNECT_DATA);
     AfdFreeIfSet(FCB->ConnectOptions, TAG_AFD_CONNECT_OPTIONS);
     AfdFreeIfSet(FCB->DisconnectData, TAG_AFD_DISCONNECT_DATA);
@@ -198,6 +200,14 @@ AfdCloseTransportFile(PAFD_TDI_OBJECT File)
     File->Handle = INVALID_HANDLE_VALUE;
 }
 
+VOID
+AfdCloseConnection(PAFD_TDI_OBJECT Connection)
+{
+    if (Connection->Object)
+        TdiDisassociateAddressFile(Connection->Object);
+    AfdCloseTransportFile(Connection);
+}
+
 /* Ends every request that the transport has, and closes its files. The socket is not locked */
 static VOID
 AfdRundownTransport(PAFD_FCB FCB)
@@ -243,9 +253,7 @@ AfdRundownTransport(PAFD_FCB FCB)
     AfdFreeQueues(FCB);
     SocketStateUnlock(FCB);
 
-    if (FCB->Connection.Object)
-        TdiDisassociateAddressFile(FCB->Connection.Object);
-    AfdCloseTransportFile(&FCB->Connection);
+    AfdCloseConnection(&FCB->Connection);
     AfdCloseTransportFile(&FCB->AddressFile);
 }
 

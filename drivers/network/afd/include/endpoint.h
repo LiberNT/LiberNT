@@ -13,6 +13,7 @@ NTSTATUS AfdCleanupSocket(PIRP Irp, PIO_STACK_LOCATION IrpSp);
 NTSTATUS AfdCloseSocket(PIRP Irp, PIO_STACK_LOCATION IrpSp);
 NTSTATUS AfdGetTdiHandles(PIRP Irp, PIO_STACK_LOCATION IrpSp);
 NTSTATUS AfdSetLoopbackFastPath(PIRP Irp, PIO_STACK_LOCATION IrpSp);
+VOID AfdCloseConnection(PAFD_TDI_OBJECT Connection);
 
 /* disconnect.c */
 NTSTATUS AfdDisconnect(PIRP Irp, PIO_STACK_LOCATION IrpSp);

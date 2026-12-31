@@ -5,6 +5,7 @@ include_directories(
     ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/drivers)
 
 list(APPEND SOURCE
+    afd/accept.c
     afd/addresslist.c
     afd/bind.c
     afd/connect.c
@@ -30,6 +31,7 @@ list(APPEND SOURCE
     afd/sendrequest.c
     afd/sendstream.c
     afd/sendwindow.c
+    afd/superaccept.c
     afd/transmit.c
     ../tdihelpers/tdi.c
     ../tdihelpers/tdiconn.c

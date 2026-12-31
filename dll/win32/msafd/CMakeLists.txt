@@ -12,11 +12,13 @@ list(APPEND SOURCE
     misc/connect.c
     misc/error.c
     misc/event.c
+    misc/extension.c
     misc/helpers.c
     misc/ioctl.c
     misc/name.c
     misc/notify.c
     misc/option.c
+    misc/optional.c
     misc/overlapped.c
     misc/receive.c
     misc/request.c
@@ -24,7 +26,7 @@ list(APPEND SOURCE
     misc/send.c
     misc/socket.c
     misc/startup.c
-    misc/stubs.c
+    misc/transmit.c
     msafd.h)
 
 add_library(msafd MODULE

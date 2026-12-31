@@ -50,6 +50,14 @@ typedef struct _TEST_SOCKET
 
     /* Bytes that come back with a disconnect */
     const CHAR *PeerBytes;
+
+    /* Only for a connection that a listener has opened. It stays with the test when a socket accepts it */
+    struct _TEST_SOCKET *Listener;
+    LIST_ENTRY Link;
+    PIRP Listen;
+    PTDI_CONNECTION_INFORMATION Caller;
+    USHORT AddressType;
+    BOOLEAN Associated, Connected, Closed;
 } TEST_SOCKET, *PTEST_SOCKET;
 
 /* One request of a program; Io.Status is STATUS_PENDING until it is completed */
@@ -72,7 +80,11 @@ typedef struct _CALL
         AFD_POLL_INFO Poll;
         AFD_SEND_INFO Send;
         AFD_SEND_INFO_UDP SendTo;
-        UCHAR Raw[64];
+        AFD_LISTEN_DATA Listen;
+        AFD_ACCEPT_DATA Accept;
+        AFD_DEFER_ACCEPT_DATA Defer;
+        AFD_RECEIVED_ACCEPT_DATA Received;
+        UCHAR Raw[256];
     } Request;
 } CALL, *PCALL;
 
@@ -91,6 +103,11 @@ extern VOID (*OnProbe)(const VOID *Address, SIZE_T Length);
 
 /* The socket whose address may be opened now */
 extern PTEST_SOCKET Binding;
+
+/* What the transport answers when a listener opens a connection, associates it, listens on it or asks for its address */
+extern NTSTATUS OpenStatus, AssociateStatus, ListenStatus, AddressStatus;
+extern ULONG AddressQuestions, OpenConnections;
+extern USHORT WrongAddressLength;
 
 /* Runs when the driver waits for an event that is not set yet */
 extern VOID (*OnWait)(VOID);
@@ -121,11 +138,26 @@ int StartDriver(VOID);
 PTEST_SOCKET NewSocket(ULONG Flags);
 PTEST_SOCKET ConnectedSocket(ULONG Window);
 PTEST_SOCKET DatagramSocket(VOID);
+
+/* A stream socket with an address of this type, and one that has begun to listen */
+PTEST_SOCKET BoundSocket(USHORT Type);
+PTEST_SOCKET ListeningSocket(USHORT Type);
+NTSTATUS Listen(PTEST_SOCKET Socket);
 VOID CleanUp(PTEST_SOCKET Socket);
 VOID CloseSocket(PTEST_SOCKET Socket);
 
 /* References that the driver has taken since the socket was connected */
 LONG Held(PTEST_SOCKET Socket);
+
+/* The address of the peer with this number, or the one it has connected to. Tells its length */
+ULONG MakeAddress(PTRANSPORT_ADDRESS Address, USHORT Type, USHORT Number, BOOLEAN Local);
+
+/* A peer connects. The connection is what Arrive and End are for; the listener may close it before */
+PTEST_SOCKET Connect(PTEST_SOCKET Listener, USHORT Number);
+VOID FailListen(PTEST_SOCKET Listener, NTSTATUS Status);
+
+/* The driver has closed every connection */
+VOID ForgetConnections(VOID);
 
 /* The peer */
 VOID Arrive(PTEST_SOCKET Socket, const VOID *Data, ULONG Length);
@@ -140,6 +172,7 @@ VOID ArriveDatagram(PTEST_SOCKET Socket, NTSTATUS Status, USHORT Port, const VOI
 
 /* The program. A call that is done must be given back with Done, which tells its status */
 VOID Submit(PCALL Call, PTEST_SOCKET Socket, UCHAR Major, ULONG Code, ULONG Length);
+VOID SubmitBuffers(PCALL Call, PTEST_SOCKET Socket, ULONG Code, PVOID Input, ULONG InputLength, PVOID Output, ULONG OutputLength);
 VOID Receive(PCALL Call, PTEST_SOCKET Socket, PVOID Buffer, ULONG Length, ULONG AfdFlags, ULONG TdiFlags);
 VOID ReceiveBuffers(PCALL Call, PTEST_SOCKET Socket, ULONG Count, ULONG AfdFlags, ULONG TdiFlags);
 BOOLEAN Fast(ULONG Code, BOOLEAN Wait, PCALL Call, PTEST_SOCKET Socket, ULONG Length);
@@ -172,3 +205,4 @@ VOID TestShutdown(VOID);
 VOID TestSending(VOID);
 VOID TestClosing(VOID);
 VOID TestDriver(VOID);
+VOID TestAccepting(VOID);
