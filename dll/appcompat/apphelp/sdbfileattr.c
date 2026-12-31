@@ -8,6 +8,7 @@
 #define WIN32_NO_STATUS
 #include <windef.h>
 #include "apphelp.h"
+#include <stdlib.h>
 #include <strsafe.h>
 #include <winver.h>
 #include <rtlfuncs.h>

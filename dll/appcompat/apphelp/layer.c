@@ -8,6 +8,7 @@
 #define WIN32_NO_STATUS
 #include "windef.h"
 #include "winbase.h"
+#include <stdlib.h>
 #include "strsafe.h"
 #include <ntndk.h>
 #include "apphelp.h"

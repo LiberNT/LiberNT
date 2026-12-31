@@ -6,6 +6,7 @@
  */
 
 #include <ntndk.h>
+#include <stdlib.h>
 #include <strsafe.h>
 #include "apphelp.h"
 #include "sdbstringtable.h"

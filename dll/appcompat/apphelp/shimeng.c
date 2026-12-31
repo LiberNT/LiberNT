@@ -9,6 +9,7 @@
 #include <ntndk.h>
 #define IN_APPHELP
 #include "shimlib.h"
+#include <stdlib.h>
 #include <strsafe.h>
 #define APPHELP_NOSDBPAPI
 #include "apphelp.h"
