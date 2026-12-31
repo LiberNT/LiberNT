@@ -163,20 +163,13 @@ RtlGenerate8dot3Name(IN PCUNICODE_STRING Name,
             Context->ExtensionBuffer[0] = L'.';
             Context->ExtensionLength = 1;
 
-            for (Index = DotPos + 1; Index < Length; Index++)
+            while (DotPos < Length && Context->ExtensionLength < 4)
             {
-                Char = Name->Buffer[Index];
+                Char = Name->Buffer[DotPos];
 
                 if ((Char > L' ') && (Char != L'.') &&
                     ((Char < 127) || (AllowExtendedCharacters && RtlIsValidOemCharacter(&Char))))
                 {
-                    ASSERT(Context->ExtensionLength <= RTL_NUMBER_OF(Context->ExtensionBuffer));
-                    if (Context->ExtensionLength == RTL_NUMBER_OF(Context->ExtensionBuffer))
-                    {
-                        Context->ExtensionBuffer[Context->ExtensionLength - 1] = L'~';
-                        break;
-                    }
-
                     if (RtlpIsShortIllegal(Char))
                         Char = L'_';
                     else if (Char >= L'a' && Char <= L'z')
@@ -184,7 +177,13 @@ RtlGenerate8dot3Name(IN PCUNICODE_STRING Name,
 
                     Context->ExtensionBuffer[Context->ExtensionLength++] = Char;
                 }
+
+                Char = UNICODE_NULL;
+                ++DotPos;
             }
+
+            if (Char != UNICODE_NULL)
+                Context->ExtensionBuffer[Context->ExtensionLength - 1] = L'~';
         }
 
         if (Context->NameLength <= 2)
