@@ -880,11 +880,15 @@ CLIPPING_UpdateGCRegion(PDC pDC)
 
     if (DC_bIsScreen(pDC))
     {
-        /* After a display change the DC keeps the old surface until it draws, but its clipping is for the new one */
+        /* After a display change the DC keeps the old surface until it draws, but its clipping is for the new one.
+         * A mode change exchanges the surface and the size under this lock, and nobody locks a DC while holding it. */
+        EngAcquireSemaphore(pDC->ppdev->hsemPointer);
         bCurrent = pDC->dclevel.pSurface == pDC->ppdev->pSurface;
-        sizl = pDC->dclevel.pSurface->SurfObj.sizlBitmap;
-        if (!bCurrent)
+        if (bCurrent)
+            sizl = pDC->dclevel.pSurface->SurfObj.sizlBitmap;
+        else
             PDEVOBJ_sizl(pDC->ppdev, &sizl);
+        EngReleaseSemaphore(pDC->ppdev->hsemPointer);
         CLIPPING_vLimitToSurface(pDC->prgnRao, &sizl);
     }
 

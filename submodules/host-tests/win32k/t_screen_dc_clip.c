@@ -16,11 +16,13 @@
 #include <stdlib.h>
 
 static PDEVOBJ Display;
-static SURFACE Small, Large;
+static SURFACE Small, Large, Other;
 static DC Dc;
 static DC_ATTR DcAttr;
 static LFONT Font;
 static PSURFACE ReturnTo;
+static PSURFACE ChangeTo;
+static ULONG PointerLocks, DeviceLocks;
 static GDI_HANDLE_TABLE HandleTable;
 PGDI_HANDLE_TABLE GdiHandleTable = &HandleTable;
 
@@ -54,12 +56,6 @@ VOID FASTCALL DC_vUpdateLineBrush(PDC pdc) { }
 VOID FASTCALL DC_vUpdateTextBrush(PDC pdc) { }
 PSURFACE NTAPI PDEVOBJ_pSurface(PPDEVOBJ ppdev) { return ppdev->pSurface; }
 
-PSIZEL NTAPI PDEVOBJ_sizl(PPDEVOBJ ppdev, PSIZEL psizl)
-{
-    psizl->cx = ppdev->gdiinfo.ulHorzRes;
-    psizl->cy = ppdev->gdiinfo.ulVertRes;
-    return psizl;
-}
 
 static VOID SetDisplay(PSURFACE Surface)
 {
@@ -68,12 +64,46 @@ static VOID SetDisplay(PSURFACE Surface)
     Display.gdiinfo.ulVertRes = Surface->SurfObj.sizlBitmap.cy;
 }
 
+/* A mode change that waits for the pointer lock */
+static VOID RunModeChange(VOID)
+{
+    if (ChangeTo != NULL && PointerLocks == 0)
+    {
+        SetDisplay(ChangeTo);
+        ChangeTo = NULL;
+    }
+}
+
+PSIZEL NTAPI PDEVOBJ_sizl(PPDEVOBJ ppdev, PSIZEL psizl)
+{
+    psizl->cx = ppdev->gdiinfo.ulHorzRes;
+    RunModeChange();
+    psizl->cy = ppdev->gdiinfo.ulVertRes;
+    return psizl;
+}
+
 /* The display changes while the drawing thread waits for the device lock */
 VOID APIENTRY EngAcquireSemaphore(HSEMAPHORE Semaphore)
 {
+    if (Semaphore == Display.hsemPointer)
+    {
+        PointerLocks++;
+        return;
+    }
+    HOST_CHECK_MSG(PointerLocks == 0, "The device lock is taken under the pointer lock");
+    DeviceLocks++;
     if (ReturnTo != NULL)
         SetDisplay(ReturnTo);
     ReturnTo = NULL;
+}
+
+VOID APIENTRY EngReleaseSemaphore(HSEMAPHORE Semaphore)
+{
+    ULONG *Locks = Semaphore == Display.hsemPointer ? &PointerLocks : &DeviceLocks;
+
+    HOST_CHECK_MSG(*Locks != 0, "A lock is released that is not held");
+    (*Locks)--;
+    RunModeChange();
 }
 
 static VOID SetUp(PSURFACE Own, PSURFACE Current)
@@ -106,8 +136,32 @@ PGDIOBJ NTAPI GDIOBJ_LockObject(HGDIOBJ Object, UCHAR Type)
     return Object == (HGDIOBJ)&Dc ? &Dc.BaseObject : NULL;
 }
 
+/* The display changes between the reads of its width and its height */
+static VOID CheckChangeDuringQuery(const char *Tag, PSURFACE From, PSURFACE To)
+{
+    SIZEL FromSize = From->SurfObj.sizlBitmap, ToSize = To->SurfObj.sizlBitmap;
+    RECTL Clip;
+
+    SetUp(&Other, From);
+    ChangeTo = To;
+    CLIPPING_UpdateGCRegion(&Dc);
+    Clip = Dc.erclClip;
+    HOST_CHECK_MSG(Clip.left == 0 && Clip.top == 0 &&
+                   ((Clip.right == FromSize.cx && Clip.bottom == FromSize.cy) ||
+                    (Clip.right == ToSize.cx && Clip.bottom == ToSize.cy)),
+                   "%s: the clip %dx%d is not from one mode", Tag, (int)Clip.right, (int)Clip.bottom);
+    HOST_CHECK_MSG(ChangeTo == NULL && Display.pSurface == To, "%s: the display did not change", Tag);
+    HOST_CHECK_MSG(PointerLocks == 0, "%s: the pointer lock is still held", Tag);
+    DC_vPrepareDCsForBlit(&Dc, NULL, NULL, NULL);
+    CheckClip(Tag, To);
+}
+
 int main(void)
 {
+    Display.hsemDevLock = (HSEMAPHORE)&DeviceLocks;
+    Display.hsemPointer = (HSEMAPHORE)&PointerLocks;
+    Other.SurfObj.sizlBitmap.cx = 1920;
+    Other.SurfObj.sizlBitmap.cy = 1200;
     Small.SurfObj.sizlBitmap.cx = 800;
     Small.SurfObj.sizlBitmap.cy = 600;
     Large.SurfObj.sizlBitmap.cx = 1280;
@@ -148,5 +202,8 @@ int main(void)
     HOST_CHECK_MSG(Dc.dclevel.pSurface == &Small && !(Dc.fs & DC_REDIRECTION), "The DC did not go back to the screen");
     DC_vPrepareDCsForBlit(&Dc, NULL, NULL, NULL);
     CheckClip("back from composition", &Small);
+
+    CheckChangeDuringQuery("smaller mode during a query", &Large, &Small);
+    CheckChangeDuringQuery("larger mode during a query", &Small, &Large);
     return HOST_CHECK_DONE();
 }
