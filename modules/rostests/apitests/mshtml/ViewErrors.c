@@ -11,9 +11,12 @@
 #include <string.h>
 #include <libernt/lntweb.h>
 
-static HANDLE Done;
+static HANDLE Done, LeftThread;
+static volatile BOOL Leaving;
 static ULONG Errors;
 static char Lines[8192];
+static PFN_LNTWEB_LOAD Load;
+static WNDPROC ViewProc;
 
 static VOID CALLBACK
 Free(PVOID Context, PSTR Data)
@@ -33,6 +36,56 @@ Console(PVOID Context, ULONG Level, PCSTR Text)
     }
     if (!strcmp(Text, "end"))
         SetEvent(Done);
+    if (!strcmp(Text, "leaving"))
+        Leaving = DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &LeftThread, SYNCHRONIZE, FALSE, 0);
+}
+
+static BOOL
+Wait(HANDLE Object)
+{
+    ULONGLONG End = GetTickCount64() + 30000, Now;
+    DWORD Result = WAIT_TIMEOUT;
+    MSG Message;
+
+    while ((Now = GetTickCount64()) < End &&
+           (Result = MsgWaitForMultipleObjects(1, &Object, FALSE, (DWORD)(End - Now), QS_ALLINPUT)) == WAIT_OBJECT_0 + 1)
+    {
+        while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageW(&Message);
+    }
+    return Result == WAIT_OBJECT_0;
+}
+
+/* Loads another page while the script of the first one waits for an answer of the window */
+static LRESULT CALLBACK
+LeaveProc(HWND View, UINT Message, WPARAM WParam, LPARAM LParam)
+{
+    static const char Next[] = "<html><body><script>console.log('end');</script></body></html>";
+
+    if (Leaving && InSendMessage())
+    {
+        Leaving = FALSE;
+        ok(Load(View, Next, sizeof(Next) - 1, "http://test/next"), "the next page did not load: %lu\n", GetLastError());
+    }
+    return CallWindowProcW(ViewProc, View, Message, WParam, LParam);
+}
+
+static void
+TestLeftPage(HWND View)
+{
+    static const char Page[] = "<html><body><script>console.log('leaving'); scrollTo(0, 5); for (let i = 0; i < 1000000; i++);"
+                               "console.log('still here');</script></body></html>";
+
+    Errors = 0;
+    Lines[0] = 0;
+    ResetEvent(Done);
+    ViewProc = (WNDPROC)SetWindowLongPtrW(View, GWLP_WNDPROC, (LONG_PTR)LeaveProc);
+    ok(Load(View, Page, sizeof(Page) - 1, "http://test/left"), "the page did not load: %lu\n", GetLastError());
+    ok(Wait(Done), "the next page did not run\n");
+    ok(LeftThread != NULL && Wait(LeftThread), "the script of the page that was left did not end\n");
+    ok(!strcmp(Lines, "leaving|end|"), "the pages wrote %s\n", Lines);
+    ok(Errors == 0, "leaving a page wrote %lu errors to the console\n", Errors);
+    CloseHandle(LeftThread);
 }
 
 START_TEST(ViewErrors)
@@ -115,12 +168,8 @@ START_TEST(ViewErrors)
         "|end|";
     LNTWEB_HOST Host = { sizeof(Host) };
     PFN_LNTWEB_CREATE Create;
-    PFN_LNTWEB_LOAD Load;
     HMODULE Module = LoadLibraryW(L"lntweb.dll");
-    DWORD Wait = WAIT_TIMEOUT;
     HWND Parent, View;
-    ULONGLONG End, Now;
-    MSG Message;
 
     if (!Module)
     {
@@ -141,16 +190,10 @@ START_TEST(ViewErrors)
     ok(View != NULL, "no view: %lu\n", GetLastError());
     MoveWindow(View, 0, 0, 800, 600, FALSE);
     ok(Load(View, Page, sizeof(Page) - 1, "http://test/"), "the page did not load: %lu\n", GetLastError());
-    End = GetTickCount64() + 30000;
-    while ((Now = GetTickCount64()) < End &&
-           (Wait = MsgWaitForMultipleObjects(1, &Done, FALSE, (DWORD)(End - Now), QS_ALLINPUT)) == WAIT_OBJECT_0 + 1)
-    {
-        while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
-            DispatchMessageW(&Message);
-    }
-    ok(Wait == WAIT_OBJECT_0, "the page did not finish: %lu\n", Wait);
+    ok(Wait(Done), "the page did not finish\n");
     ok(!strcmp(Lines, Expected), "the page wrote %s\n", Lines);
     ok(Errors == 18, "%lu errors in the console\n", Errors);
+    TestLeftPage(View);
     DestroyWindow(Parent);
     CloseHandle(Done);
 }

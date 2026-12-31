@@ -290,9 +290,10 @@ PageToldError(JSContext *Context, JSValueConst Error)
 static void
 ReportException(JSContext *Context, const char *Where)
 {
+    Script *Self = Owner(Context);
     JSValue Error = JS_GetException(Context);
 
-    if (PageToldError(Context, Error))
+    if ((Self && Self->Stopping) || PageToldError(Context, Error))
     {
         JS_FreeValue(Context, Error);
         return;
@@ -306,8 +307,8 @@ ReportException(JSContext *Context, const char *Where)
             Text += "\n" + ToString(Context, Stack);
         JS_FreeValue(Context, Stack);
     }
-    Report(Owner(Context), Text);
-    NotifyError(Owner(Context), Context, Error, Where);
+    Report(Self, Text);
+    NotifyError(Self, Context, Error, Where);
     JS_FreeValue(Context, Error);
 }
 
