@@ -1102,6 +1102,39 @@ RestoreAfterFailure(VOID)
     }
 }
 
+/* An output that was turned comes back turned */
+static VOID
+RestoreTurnedAfterFailure(VOID)
+{
+    const D3DKMDT_2DREGION Size[OUTPUTS] = { MonitorSize[1], MonitorSize[0] };
+    const UINT Rate[OUTPUTS] = { 60, 60 };
+    ULONG Source;
+    UINT Turn;
+
+    TurnsOver = TurnsSideways = TRUE;
+    for (Source = 0; Source < OUTPUTS; Source++)
+    {
+        for (Turn = DMDO_90; Turn <= DMDO_270; Turn++)
+        {
+            UINT Orientation[OUTPUTS] = { DMDO_DEFAULT, DMDO_DEFAULT };
+
+            Orientation[Source] = Turn;
+            StartOutputs(AnySource, 2);
+            HOST_CHECK(SetTurnedMode(Source, Size[Source], 60, Turn) == STATUS_SUCCESS);
+            DxgkDisplayMarkLinksLost(&Adapter);
+            Failure = DriverFails;
+            HOST_CHECK(!NT_SUCCESS(DxgkDisplayCommitVidPn(&Adapter)));
+            Failure = SetWorks;
+            Timed = Repaints = 0;
+            HOST_CHECK(SetTurnedMode(Source, Size[Source], 60, Turn) == STATUS_SUCCESS);
+            CheckTurned("a turned output after a failed wake", Size, Rate, Orientation);
+            HOST_CHECK_MSG(Repaints == 1, "source %u turned to %u: the desktop is drawn %u times", Source, Turn, Repaints);
+            StopOutputs("a failed wake with a turned output");
+        }
+    }
+    TurnsOver = TurnsSideways = FALSE;
+}
+
 static VOID
 CheckFormat(PCSTR Case, D3DDDIFORMAT Format)
 {
@@ -2403,6 +2436,7 @@ main(void)
     SetModes();
     TurnOutputs();
     RestoreAfterFailure();
+    RestoreTurnedAfterFailure();
     SetFormats();
     LostLinks();
     KeepOutputs();
