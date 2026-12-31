@@ -3715,6 +3715,10 @@ HRESULT WINAPI CoRegisterClassObject(REFCLSID rclsid, IUnknown *object, DWORD cl
     static LONG next_cookie;
 
     struct registered_class *newclass;
+#ifdef __LIBERNT__
+    struct registered_class *cur;
+    DWORD class_cookie;
+#endif
     IUnknown *found_object;
     struct apartment *apt;
     HRESULT hr = S_OK;
@@ -3784,6 +3788,10 @@ HRESULT WINAPI CoRegisterClassObject(REFCLSID rclsid, IUnknown *object, DWORD cl
     newclass->object = object;
     IUnknown_AddRef(newclass->object);
 
+#ifdef __LIBERNT__
+    /* Another thread may revoke the class as soon as it is in the list */
+    *cookie = class_cookie = newclass->cookie;
+#endif
     EnterCriticalSection(&registered_classes_cs);
     list_add_tail(&registered_classes, &newclass->entry);
 #ifdef __LIBERNT__
@@ -3791,7 +3799,9 @@ HRESULT WINAPI CoRegisterClassObject(REFCLSID rclsid, IUnknown *object, DWORD cl
 #endif
     LeaveCriticalSection(&registered_classes_cs);
 
+#ifndef __LIBERNT__
     *cookie = newclass->cookie;
+#endif
 
     if (clscontext & CLSCTX_LOCAL_SERVER)
     {
@@ -3811,9 +3821,19 @@ HRESULT WINAPI CoRegisterClassObject(REFCLSID rclsid, IUnknown *object, DWORD cl
 #endif
 #ifdef __LIBERNT__
         EnterCriticalSection(&registered_classes_cs);
-        newclass->local_server_stream = marshal_stream;
-        publish_local_server(newclass);
+        LIST_FOR_EACH_ENTRY(cur, &registered_classes, struct registered_class, entry)
+        {
+            if (cur->cookie != class_cookie)
+                continue;
+            assert(!cur->local_server_stream);
+            cur->local_server_stream = marshal_stream;
+            marshal_stream = NULL;
+            publish_local_server(cur);
+            break;
+        }
         LeaveCriticalSection(&registered_classes_cs);
+        if (marshal_stream)
+            IStream_Release(marshal_stream);
 #else
         hr = rpc_register_local_server(&newclass->clsid, marshal_stream, flags, &newclass->rpcss_cookie);
         IStream_Release(marshal_stream);
