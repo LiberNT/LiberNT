@@ -504,8 +504,85 @@ LONG WINAPI ChangeDisplaySettingsExW( LPCWSTR devname, LPDEVMODEW devmode, HWND 
 }
 
 
+/* The fields of a mode that a structure of this size holds; the position and the orientation are always reported */
+static DWORD get_devmode_fields( DWORD fields, WORD size, BOOL ansi )
+{
+#define FIELD_FITS(field) (size >= (ansi ? RTL_SIZEOF_THROUGH_FIELD(DEVMODEA, field) : RTL_SIZEOF_THROUGH_FIELD(DEVMODEW, field)))
+    if (!FIELD_FITS(dmDisplayFixedOutput)) fields &= ~DM_DISPLAYFIXEDOUTPUT;
+    if (!FIELD_FITS(dmBitsPerPel)) fields &= ~DM_BITSPERPEL;
+    if (!FIELD_FITS(dmPelsWidth)) fields &= ~DM_PELSWIDTH;
+    if (!FIELD_FITS(dmPelsHeight)) fields &= ~DM_PELSHEIGHT;
+    if (!FIELD_FITS(dmDisplayFlags)) fields &= ~DM_DISPLAYFLAGS;
+    if (!FIELD_FITS(dmDisplayFrequency)) fields &= ~DM_DISPLAYFREQUENCY;
+#undef FIELD_FITS
+    return fields;
+}
+
+static BOOL enum_display_settings( const WCHAR *device, DWORD mode, DEVMODEW *info, DWORD flags )
+{
+    UNICODE_STRING str;
+
+    memset( info, 0, sizeof(*info) );
+    info->dmSize = sizeof(*info);
+    RtlInitUnicodeString( &str, device );
+    return !NtUserEnumDisplaySettings( device ? &str : NULL, mode, info, flags );
+}
+
+static BOOL enum_display_settings_W( const WCHAR *device, DWORD mode, DEVMODEW *dev_mode, DWORD flags, WORD size )
+{
+    DEVMODEW info;
+
+    if (!enum_display_settings( device, mode, &info, flags )) return FALSE;
+    size = min( size, FIELD_OFFSET( DEVMODEW, dmICMMethod ));
+    info.dmSize = size;
+    info.dmFields = get_devmode_fields( info.dmFields, size, FALSE );
+    /* A size that ends inside dmFields still gets all of it */
+    if (size > FIELD_OFFSET( DEVMODEW, dmFields ) && size < RTL_SIZEOF_THROUGH_FIELD( DEVMODEW, dmFields ))
+        size = RTL_SIZEOF_THROUGH_FIELD( DEVMODEW, dmFields );
+    memcpy( dev_mode, &info, size );
+    return TRUE;
+}
+
+static BOOL enum_display_settings_A( const char *device, DWORD mode, DEVMODEA *dev_mode, DWORD flags, WORD size )
+{
+    UNICODE_STRING name = { 0 };
+    DEVMODEW info;
+    DEVMODEA infoA;
+    BOOL ret;
+
+    if (device && !RtlCreateUnicodeStringFromAsciiz( &name, device )) return FALSE;
+    ret = enum_display_settings( device ? name.Buffer : NULL, mode, &info, flags );
+    RtlFreeUnicodeString( &name );
+    if (!ret) return FALSE;
+
+    size = min( size, FIELD_OFFSET( DEVMODEA, dmICMMethod ));
+    memset( &infoA, 0, sizeof(infoA) );
+    WideCharToMultiByte( CP_ACP, 0, info.dmDeviceName, -1, (LPSTR)infoA.dmDeviceName, CCHDEVICENAME, NULL, NULL );
+    infoA.dmSpecVersion        = info.dmSpecVersion;
+    infoA.dmDriverVersion      = info.dmDriverVersion;
+    infoA.dmSize               = size;
+    infoA.dmFields             = get_devmode_fields( info.dmFields, size, TRUE );
+    infoA.dmPosition.x         = info.dmPosition.x;
+    infoA.dmPosition.y         = info.dmPosition.y;
+    infoA.dmDisplayOrientation = info.dmDisplayOrientation;
+    infoA.dmDisplayFixedOutput = info.dmDisplayFixedOutput;
+    infoA.dmBitsPerPel         = info.dmBitsPerPel;
+    infoA.dmPelsWidth          = info.dmPelsWidth;
+    infoA.dmPelsHeight         = info.dmPelsHeight;
+    infoA.dmDisplayFlags       = info.dmDisplayFlags;
+    infoA.dmDisplayFrequency   = info.dmDisplayFrequency;
+    /* A size that ends inside dmFields still gets all of it */
+    if (size > FIELD_OFFSET( DEVMODEA, dmFields ) && size < RTL_SIZEOF_THROUGH_FIELD( DEVMODEA, dmFields ))
+        size = RTL_SIZEOF_THROUGH_FIELD( DEVMODEA, dmFields );
+    memcpy( dev_mode, &infoA, size );
+    return TRUE;
+}
+
+
 /***********************************************************************
  *		EnumDisplaySettingsW (USER32.@)
+ *
+ * The size of the structure is not looked at; the Ex functions keep to it.
  *
  * RETURNS
  *	TRUE if nth setting exists found (described in the LPDEVMODEW struct)
@@ -513,7 +590,7 @@ LONG WINAPI ChangeDisplaySettingsExW( LPCWSTR devname, LPDEVMODEW devmode, HWND 
  */
 BOOL WINAPI EnumDisplaySettingsW( LPCWSTR name, DWORD n, LPDEVMODEW devmode )
 {
-    return EnumDisplaySettingsExW(name, n, devmode, 0);
+    return devmode && enum_display_settings_W( name, n, devmode, 0, sizeof(*devmode) );
 }
 
 
@@ -522,7 +599,7 @@ BOOL WINAPI EnumDisplaySettingsW( LPCWSTR name, DWORD n, LPDEVMODEW devmode )
  */
 BOOL WINAPI EnumDisplaySettingsA(LPCSTR name,DWORD n,LPDEVMODEA devmode)
 {
-    return EnumDisplaySettingsExA(name, n, devmode, 0);
+    return devmode && enum_display_settings_A( name, n, devmode, 0, sizeof(*devmode) );
 }
 
 
@@ -532,38 +609,7 @@ BOOL WINAPI EnumDisplaySettingsA(LPCSTR name,DWORD n,LPDEVMODEA devmode)
 BOOL WINAPI EnumDisplaySettingsExA(LPCSTR lpszDeviceName, DWORD iModeNum,
                                    LPDEVMODEA lpDevMode, DWORD dwFlags)
 {
-    DEVMODEW devmodeW;
-    BOOL ret;
-    UNICODE_STRING nameW;
-
-    if (lpszDeviceName) RtlCreateUnicodeStringFromAsciiz(&nameW, lpszDeviceName);
-    else nameW.Buffer = NULL;
-
-    memset(&devmodeW, 0, sizeof(devmodeW));
-    devmodeW.dmSize = sizeof(devmodeW);
-    ret = EnumDisplaySettingsExW(nameW.Buffer,iModeNum,&devmodeW,dwFlags);
-    if (ret)
-    {
-        lpDevMode->dmSize = FIELD_OFFSET(DEVMODEA, dmICMMethod);
-        lpDevMode->dmSpecVersion = devmodeW.dmSpecVersion;
-        lpDevMode->dmDriverVersion = devmodeW.dmDriverVersion;
-        WideCharToMultiByte(CP_ACP, 0, devmodeW.dmDeviceName, -1,
-                            (LPSTR)lpDevMode->dmDeviceName, CCHDEVICENAME, NULL, NULL);
-        lpDevMode->dmDriverExtra      = 0; /* FIXME */
-        lpDevMode->dmBitsPerPel       = devmodeW.dmBitsPerPel;
-        lpDevMode->dmPelsHeight       = devmodeW.dmPelsHeight;
-        lpDevMode->dmPelsWidth        = devmodeW.dmPelsWidth;
-        lpDevMode->dmDisplayFlags  = devmodeW.dmDisplayFlags;
-        lpDevMode->dmDisplayFrequency = devmodeW.dmDisplayFrequency;
-        lpDevMode->dmFields           = devmodeW.dmFields;
-
-        lpDevMode->dmPosition.x = devmodeW.dmPosition.x;
-        lpDevMode->dmPosition.y = devmodeW.dmPosition.y;
-        lpDevMode->dmDisplayOrientation = devmodeW.dmDisplayOrientation;
-        lpDevMode->dmDisplayFixedOutput = devmodeW.dmDisplayFixedOutput;
-    }
-    if (lpszDeviceName) RtlFreeUnicodeString(&nameW);
-    return ret;
+    return lpDevMode && enum_display_settings_A( lpszDeviceName, iModeNum, lpDevMode, dwFlags, lpDevMode->dmSize );
 }
 
 
@@ -573,15 +619,7 @@ BOOL WINAPI EnumDisplaySettingsExA(LPCSTR lpszDeviceName, DWORD iModeNum,
 BOOL WINAPI EnumDisplaySettingsExW( const WCHAR *device, DWORD mode,
                                     DEVMODEW *dev_mode, DWORD flags )
 {
-    UNICODE_STRING str;
-    DEVMODEW info = { .dmSize = sizeof(info) };
-
-    if (!dev_mode) return FALSE;
-    RtlInitUnicodeString( &str, device );
-    if (NtUserEnumDisplaySettings( device ? &str : NULL, mode, &info, flags )) return FALSE;
-    info.dmSize = FIELD_OFFSET( DEVMODEW, dmICMMethod );
-    memcpy( dev_mode, &info, info.dmSize );
-    return TRUE;
+    return dev_mode && enum_display_settings_W( device, mode, dev_mode, flags, dev_mode->dmSize );
 }
 
 static UINT get_ntuser_dpi_context( DPI_AWARENESS_CONTEXT context )

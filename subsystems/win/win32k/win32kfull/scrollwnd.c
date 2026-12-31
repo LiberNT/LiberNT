@@ -428,8 +428,6 @@ W32kScrollChildren(
     _In_opt_ const RECT *Scroll)
 {
     ULONG Dpi = W32kWindowVirtualDpi(Window);
-    W32K_THREAD_LOCK Lock;
-    POINT Place;
     PW32K_WINDOW Child;
     W32K_POOL_LOCK ChildrenLock;
     HWND *Children;
@@ -449,17 +447,24 @@ W32kScrollChildren(
         if (Dpi != 0)
             W32kDpiConvertClientRect(Window, &Rect, Dpi, TRUE);
         if (Scroll != NULL && !W32kScrollIntersectRect(&Dummy, &Rect, Scroll))
+        {
+            Children[Index] = NULL;
             continue;
-        Place.x = Rect.left + Dx;
-        Place.y = Rect.top + Dy;
+        }
+        W32kOffsetRect(&Rect, Dx, Dy);
         if (Dpi != 0)
-            W32kDpiConvertClientPoint(Window, &Place, Dpi, FALSE);
-        W32kThreadLock(Child, &Lock);
-        W32kSetWindowPos(Child, NULL, Place.x, Place.y, 0, 0,
-                         SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOREDRAW | SWP_DEFERERASE);
-        W32kThreadUnlock(&Lock);
-        if (!W32kWindowAlive(Window))
-            break;
+            W32kDpiConvertClientRect(Window, &Rect, Dpi, FALSE);
+        W32kMoveChildSilently(Child, Rect.left, Rect.top);
+    }
+    /* All of them are in place before the first one learns of it */
+    for (Index = 0; Index < Count && W32kWindowAlive(Window); Index++)
+    {
+        Child = W32kValidateWindow(Children[Index]);
+        if (!W32kWindowAlive(Child) || Child->Parent != Window)
+            continue;
+        Rect = Child->ClientRect;
+        W32kScreenToParentRect(Child, &Rect);
+        W32kSendMessage(Child, WM_MOVE, 0, MAKELONG(Rect.left, Rect.top), FALSE);
     }
     if (Children != NULL)
         W32kFreeSnapshot(Children, &ChildrenLock);

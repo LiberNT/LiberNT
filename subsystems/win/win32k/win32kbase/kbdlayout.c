@@ -1439,6 +1439,34 @@ NtUserGetKeyNameText(
     return (INT)Length;
 }
 
+/* The system default moves to the layout that takes the place of this one, or to the first that is left */
+static
+VOID
+W32kUnloadLayout(
+    _Inout_ PW32K_KBD_LAYOUT Layout,
+    _Inout_opt_ PW32K_KBD_LAYOUT Successor)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Layout->Loaded);
+    ASSERT(Successor != Layout);
+
+    /* TODO: threads using an unloaded layout move to another loaded layout */
+    RemoveEntryList(&Layout->Link);
+    Layout->Loaded = FALSE;
+    if (W32kForegroundLayout == Layout->Handle)
+        W32kForegroundLayout = NULL;
+    if (W32kDefaultLayout == Layout)
+    {
+        if (Successor == NULL && !IsListEmpty(&W32kLayouts))
+            Successor = CONTAINING_RECORD(W32kLayouts.Flink, W32K_KBD_LAYOUT, Link);
+        W32kDefaultLayout = Successor;
+        if (Successor != NULL)
+            W32kReferenceLayout(Successor);
+        W32kDereferenceLayout(Layout);
+    }
+    W32kDereferenceLayout(Layout);
+}
+
 HKL
 APIENTRY
 NtUserLoadKeyboardLayoutEx(
@@ -1455,6 +1483,7 @@ NtUserLoadKeyboardLayoutEx(
     WCHAR Name[KL_NAMELENGTH] = { 0 };
     PW32K_KBD_LAYOUT Layout;
     PW32K_KBD_LAYOUT Existing;
+    PW32K_KBD_LAYOUT Replaced;
     PW32K_THREAD W32Thread;
     PUCHAR Data = NULL;
     ULONG Size = 0;
@@ -1467,8 +1496,7 @@ NtUserLoadKeyboardLayoutEx(
     PAGED_CODE();
     /* FIXME: the position of the second table offset among the arguments is not measured */
     UNREFERENCED_PARAMETER(TableMulti);
-    /* TODO: replacing the layout named by Unload, and KLF_REPLACELANG */
-    UNREFERENCED_PARAMETER(Unload);
+    /* TODO: KLF_REPLACELANG */
 
     _SEH2_TRY
     {
@@ -1548,6 +1576,13 @@ NtUserLoadKeyboardLayoutEx(
     if (Existing != NULL)
     {
         W32kReferenceLayout(Existing);
+        Replaced = (Unload != NULL) ? W32kFindLayout(Unload) : NULL;
+        if (Replaced != NULL && Replaced != Existing)
+        {
+            RemoveEntryList(&Existing->Link);
+            InsertTailList(&Replaced->Link, &Existing->Link);
+            W32kUnloadLayout(Replaced, Existing);
+        }
         if (W32kDefaultLayout == NULL)
         {
             W32kReferenceLayout(Existing);
@@ -1746,20 +1781,7 @@ NtUserUnloadKeyboardLayout(
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    /* TODO: threads using an unloaded layout move to another loaded layout */
-    RemoveEntryList(&Layout->Link);
-    Layout->Loaded = FALSE;
-    if (W32kForegroundLayout == Handle)
-        W32kForegroundLayout = NULL;
-    if (W32kDefaultLayout == Layout)
-    {
-        W32kDefaultLayout = IsListEmpty(&W32kLayouts) ? NULL :
-                            CONTAINING_RECORD(W32kLayouts.Flink, W32K_KBD_LAYOUT, Link);
-        if (W32kDefaultLayout != NULL)
-            W32kReferenceLayout(W32kDefaultLayout);
-        W32kDereferenceLayout(Layout);
-    }
-    W32kDereferenceLayout(Layout);
+    W32kUnloadLayout(Layout, NULL);
     W32kLeaveUser();
     return TRUE;
 }

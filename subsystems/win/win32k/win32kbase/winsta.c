@@ -171,11 +171,6 @@ W32kWindowStationDelete(
     ASSERT(WindowStation->FullState == NULL);
     W32kLeaveUser();
 
-    if (WindowStation->AtomTable != NULL)
-    {
-        RtlDestroyAtomTable(WindowStation->AtomTable);
-        WindowStation->AtomTable = NULL;
-    }
     if (WindowStation->UserSid != NULL)
     {
         ExFreePoolWithTag(WindowStation->UserSid, W32K_TAG_WINSTA_USER);
@@ -192,6 +187,7 @@ W32kWindowStationParse(
     _In_ PW32_OBJECT_PARSE_CALLOUT Parameters)
 {
     PW32K_WINSTA WindowStation = Parameters->ParseObject;
+    BOOLEAN Inserted = Parameters->Context == WindowStation;
     PW32K_DESKTOP Desktop;
     UNICODE_STRING Name;
     NTSTATUS Status;
@@ -223,7 +219,7 @@ W32kWindowStationParse(
     for (Index = 0; Index < Name.Length / sizeof(WCHAR); Index++)
     {
         if (Name.Buffer[Index] == OBJ_NAME_PATH_SEPARATOR)
-            return STATUS_OBJECT_PATH_NOT_FOUND;
+            return STATUS_OBJECT_PATH_SYNTAX_BAD;
     }
 
     if (Parameters->ObjectType != NULL && Parameters->ObjectType != ExDesktopObjectType)
@@ -231,12 +227,18 @@ W32kWindowStationParse(
 
     W32kEnterUserShared();
     Desktop = W32kFindDesktopLocked(WindowStation, &Name);
-    if (Desktop != NULL)
+    if (Desktop != NULL && !Inserted)
         ObReferenceObject(Desktop);
     W32kLeaveUser();
 
     if (Desktop == NULL)
         return STATUS_OBJECT_NAME_NOT_FOUND;
+    /* A desktop being inserted finds itself: its creator still holds the reference */
+    if (Inserted)
+    {
+        *Parameters->Found = Desktop;
+        return STATUS_SUCCESS;
+    }
 
     if (Parameters->AccessMode != KernelMode)
     {
@@ -803,13 +805,6 @@ W32kCreateWindowStationObject(
     WindowStation->SessionId = W32kSession.SessionId;
     InitializeListHead(&WindowStation->Desktops);
 
-    Status = RtlCreateAtomTable(0, (PRTL_ATOM_TABLE *)&WindowStation->AtomTable);
-    if (!NT_SUCCESS(Status))
-    {
-        ObDereferenceObject(WindowStation);
-        return Status;
-    }
-
     ObReferenceObject(WindowStation);
     InsertStatus = ObInsertObject(WindowStation, NULL, DesiredAccess, 0, NULL, Handle);
     if (!NT_SUCCESS(InsertStatus))
@@ -1224,7 +1219,9 @@ W32kCaptureDesktopName(
             ProbeForRead(ObjectName, sizeof(*ObjectName), sizeof(ULONG));
 
         Captured = *ObjectName;
-        if (Captured.Length == 0 || Captured.Length % sizeof(WCHAR) != 0 ||
+        if (Captured.Length == 0)
+            _SEH2_YIELD(return STATUS_OBJECT_TYPE_MISMATCH);
+        if (Captured.Length % sizeof(WCHAR) != 0 ||
             Captured.Length > W32K_DESKTOP_NAME_MAX || Captured.Length > Captured.MaximumLength)
         {
             _SEH2_YIELD(return STATUS_OBJECT_NAME_INVALID);
@@ -1261,7 +1258,7 @@ W32kCaptureDesktopName(
         {
             ExFreePoolWithTag(Name->Buffer, W32K_TAG_NAME);
             RtlZeroMemory(Name, sizeof(*Name));
-            return STATUS_OBJECT_NAME_INVALID;
+            return STATUS_OBJECT_PATH_SYNTAX_BAD;
         }
     }
 
@@ -1286,6 +1283,7 @@ W32kCreateStationDesktop(
     PW32K_DESKTOP Desktop;
     PW32K_DESKTOP Existing;
     PSECURITY_DESCRIPTOR Assigned;
+    HANDLE Root;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -1317,12 +1315,22 @@ W32kCreateStationDesktop(
         return Status;
     }
 
-    InitializeObjectAttributes(&KernelAttributes, NULL, Attributes & OBJ_INHERIT, NULL, Assigned);
-    Status = ObCreateObject(KernelMode, ExDesktopObjectType, &KernelAttributes, PreviousMode, NULL,
+    /* The object carries the name of the desktop, which its window station finds when it is inserted */
+    Status = ObOpenObjectByPointer(WindowStation, 0, NULL, 0, ExWindowStationObjectType, KernelMode, &Root);
+    if (!NT_SUCCESS(Status))
+    {
+        SeDeassignSecurity(&Assigned);
+        ExFreePoolWithTag(Name->Buffer, W32K_TAG_NAME);
+        ObDereferenceObject(WindowStation);
+        return Status;
+    }
+    InitializeObjectAttributes(&KernelAttributes, Name, Attributes & OBJ_INHERIT, Root, Assigned);
+    Status = ObCreateObject(KernelMode, ExDesktopObjectType, &KernelAttributes, PreviousMode, WindowStation,
                             sizeof(W32K_DESKTOP), 0, 0, (PVOID *)&Desktop);
     SeDeassignSecurity(&Assigned);
     if (!NT_SUCCESS(Status))
     {
+        ObCloseHandle(Root, KernelMode);
         ExFreePoolWithTag(Name->Buffer, W32K_TAG_NAME);
         ObDereferenceObject(WindowStation);
         return Status;
@@ -1344,6 +1352,7 @@ W32kCreateStationDesktop(
     }
     if (!NT_SUCCESS(Status))
     {
+        ObCloseHandle(Root, KernelMode);
         ObDereferenceObject(Desktop);
         ObDereferenceObject(WindowStation);
         return Status;
@@ -1364,6 +1373,7 @@ W32kCreateStationDesktop(
 
     if (Existing != NULL)
     {
+        ObCloseHandle(Root, KernelMode);
         ObDereferenceObject(Desktop);
         ObDereferenceObject(WindowStation);
         Status = ObOpenObjectByPointer(Existing, Attributes & OBJ_INHERIT, NULL, DesiredAccess,
@@ -1372,7 +1382,9 @@ W32kCreateStationDesktop(
         return Status;
     }
 
-    return ObInsertObject(Desktop, NULL, DesiredAccess, 0, NULL, Handle);
+    Status = ObInsertObject(Desktop, NULL, DesiredAccess, 0, NULL, Handle);
+    ObCloseHandle(Root, KernelMode);
+    return Status;
 }
 
 HDESK
@@ -2103,22 +2115,10 @@ PVOID
 NTAPI
 W32kGlobalAtomTableCallout(VOID)
 {
-    PW32K_PROCESS W32Process;
-    PVOID Table = NULL;
-
     PAGED_CODE();
+    ASSERT(W32kSession.AtomTable != NULL);
 
-    W32Process = W32kGetCurrentProcess();
-    if (W32Process == NULL)
-        return NULL;
-
-    /* FIXME: the table is handed out unreferenced; a concurrent SetProcessWindowStation can release it */
-    W32kEnterUserShared();
-    if (W32Process->WindowStation != NULL)
-        Table = W32Process->WindowStation->AtomTable;
-    W32kLeaveUser();
-
-    return Table;
+    return (W32kGetCurrentProcess() != NULL) ? W32kSession.AtomTable : NULL;
 }
 
 PVOID *
@@ -2132,7 +2132,7 @@ W32kWindowStationFullState(
     return &WindowStation->FullState;
 }
 
-/* The global atom table of the window station, which GlobalAddAtom and window property names share */
+/* The global atom table, which GlobalAddAtom and window property names share: one for every window station of the session */
 PVOID
 NTAPI
 W32kWindowStationAtomTable(
@@ -2140,8 +2140,10 @@ W32kWindowStationAtomTable(
 {
     ASSERT(W32kIsUserLocked());
     ASSERT(WindowStation != NULL);
+    ASSERT(W32kSession.AtomTable != NULL);
+    UNREFERENCED_PARAMETER(WindowStation);
 
-    return WindowStation->AtomTable;
+    return W32kSession.AtomTable;
 }
 
 typedef struct _W32K_NAME_BUILDER

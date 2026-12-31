@@ -402,6 +402,20 @@ NtUserGetCursor(VOID)
     return Result;
 }
 
+/* An input queue counts what each of its threads added, and a thread takes its share along when it leaves */
+LONG
+W32kAddCursorLevel(
+    _Inout_ PW32K_QUEUE Queue,
+    _In_ LONG Change)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Queue->Input != NULL);
+
+    Queue->CursorLevel += Change;
+    Queue->Input->CursorLevel += Change;
+    return Queue->Input->CursorLevel;
+}
+
 INT
 APIENTRY
 NtUserShowCursor(
@@ -414,8 +428,7 @@ NtUserShowCursor(
     Input = W32kEnterInputQueue(&W32Thread);
     if (Input == NULL)
         return 0;
-    Input->CursorLevel += Show ? 1 : -1;
-    Result = Input->CursorLevel;
+    Result = W32kAddCursorLevel(W32kThreadQueue(W32Thread), Show ? 1 : -1);
     if (W32kGetPointerQueue() == Input)
         W32kRefreshScreenPointer(FALSE);
     W32kLeaveUser();

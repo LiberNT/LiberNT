@@ -1284,6 +1284,11 @@ NtUserGetRawInputDeviceInfo(
 
     PAGED_CODE();
 
+    if (Size == NULL)
+    {
+        W32kSetLastError(ERROR_NOACCESS);
+        return (UINT)-1;
+    }
     W32kEnterUserShared();
     Device = W32kValidateUserHandle(Handle, W32kUserRawDevice);
     if (Device != NULL)

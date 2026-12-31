@@ -333,11 +333,10 @@ W32kChildWindowFromPointLocked(
             continue;
         if ((Flags & CWP_SKIPTRANSPARENT) && (Child->ExStyle & WS_EX_TRANSPARENT))
             continue;
-        /* RealChildWindowFromPoint looks behind the transparent inside of a group box */
+        /* RealChildWindowFromPoint looks behind the inside of a group box, and names the last one when nothing is there */
         if (Real && W32kIsGroupBox(Child))
         {
-            if (Behind == NULL)
-                Behind = Child;
+            Behind = Child;
             continue;
         }
         return W32kWindowHandle(Child);
@@ -406,7 +405,7 @@ NtUserRealChildWindowFromPoint(
         Dpi = W32kCallerVirtualDpi();
         if (Dpi != 0)
             W32kDpiConvertClientPoint(Parent, &Point, Dpi, FALSE);
-        Result = W32kChildWindowFromPointLocked(Parent, Point, CWP_SKIPINVISIBLE | CWP_SKIPTRANSPARENT, TRUE);
+        Result = W32kChildWindowFromPointLocked(Parent, Point, CWP_SKIPINVISIBLE, TRUE);
     }
     W32kLeaveUser();
     return Result;

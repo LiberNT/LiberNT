@@ -222,7 +222,7 @@ W32kDropPendingMoves(
     {
         Next = Link->Flink;
         Entry = CONTAINING_RECORD(Link, W32K_INPUT_MESSAGE, Link);
-        if (Entry->WakeBit != QS_MOUSEMOVE || Entry->Translated || Entry->Busy || Entry->Dead)
+        if (Entry->WakeBit != QS_MOUSEMOVE || Entry->Translated || Entry->Busy || Entry->Viewers != 0 || Entry->Dead)
             continue;
         Queue = W32kThreadQueue(Entry->Thread);
         ASSERT(Queue != NULL);
@@ -278,7 +278,8 @@ W32kQueueMouseMove(
     if (Coalesce && !IsListEmpty(&Input->Messages))
     {
         Last = CONTAINING_RECORD(Input->Messages.Blink, W32K_INPUT_MESSAGE, Link);
-        if (Last->WakeBit == QS_MOUSEMOVE && Last->Delegated == W32kInputOwn && !Last->ToSink && !Last->Busy && !Last->Dead &&
+        if (Last->WakeBit == QS_MOUSEMOVE && Last->Delegated == W32kInputOwn && !Last->ToSink && !Last->Busy &&
+            Last->Viewers == 0 && !Last->Dead &&
             Last->Thread == Target->Thread && (Last->Source.originId == IMO_SYSTEM) == (Source->originId == IMO_SYSTEM))
         {
             ASSERT(Last->Translated || Last->Message.message == WM_MOUSEMOVE);
@@ -509,6 +510,7 @@ W32kMouseEvent(
     BOOLEAN NoLegacy;
     BOOLEAN Swapped;
     BOOLEAN Moves;
+    POINT Aimed;
     UINT LeftDown;
     UINT LeftUp;
     UINT RightDown;
@@ -527,6 +529,7 @@ W32kMouseEvent(
 
     if (W32kInputBlocked(Injected))
         return;
+    W32kNoteInputSender(Injected ? PsGetCurrentProcess() : NULL);
     if (Raw == NULL)
     {
         W32kRawMouseFromInput(Mouse, &Converted);
@@ -575,6 +578,7 @@ W32kMouseEvent(
             Point.x += Dx;
             Point.y += Dy;
         }
+        Aimed = Point;
         Clipped = Point;
         W32kClampCursorPosition(&Clipped);
         if (Flags & MOUSEEVENTF_ABSOLUTE)
@@ -584,7 +588,7 @@ W32kMouseEvent(
         /* The low-level hook learns where the motion points, also past the edge of the screen */
         if (Moves && !W32kMouseHookBlocks(WM_MOUSEMOVE, &Point, 0, Time, Mouse->dwExtraInfo, Injected))
         {
-            W32kSetCursorPosition(Clipped.x, Clipped.y);
+            W32kSetCursorPosition(Aimed.x, Aimed.y);
             W32kGetCursorPosition(&Point);
             if (!NoLegacy)
                 W32kPostMouseMove(Desktop, Point, Time, Mouse->dwExtraInfo, !(Flags & MOUSEEVENTF_MOVE_NOCOALESCE), &Source);
@@ -653,6 +657,7 @@ W32kPromotedTouchEvent(
 
     if (W32kInputBlocked(TRUE))
         return;
+    W32kNoteInputSender(W32Thread != NULL ? PsGetCurrentProcess() : NULL);
     W32kUpdateLastInputTime(TRUE);
     /* TODO: the EnableCursorSuppression policy value that keeps the cursor shown under touch */
     W32kSetCursorSuppressed(TRUE);
@@ -746,7 +751,7 @@ W32kReplayMenuMouse(
     {
         Next = Link->Flink;
         Entry = CONTAINING_RECORD(Link, W32K_INPUT_MESSAGE, Link);
-        if (Entry->Thread != Queue->Thread || Entry->Busy || Entry->Dead || Entry->Message.hwnd != Owner ||
+        if (Entry->Thread != Queue->Thread || Entry->Busy || Entry->Viewers != 0 || Entry->Dead || Entry->Message.hwnd != Owner ||
             Entry->Delegated != W32kInputOwn || Entry->ToSink ||
             (Entry->WakeBit != QS_MOUSEMOVE && Entry->WakeBit != QS_MOUSEBUTTON) ||
             Entry->Message.message == WM_MOUSEWHEEL || Entry->Message.message == WM_MOUSEHWHEEL)
@@ -856,7 +861,7 @@ W32kMouseActivate(
     LRESULT Result;
 
     ASSERT(W32kIsUserLockedExclusive());
-    ASSERT(Entry->Busy);
+    ASSERT(Entry->Viewers > 0);
     ASSERT(W32kIsButtonDown(RawMessage));
 
     if (Window == (PW32K_WINDOW)Input->Active)
@@ -939,6 +944,7 @@ W32kTranslateInputLocked(
     W32K_POOL_LOCK BusyLock;
     PW32K_WINDOW Window;
     PW32K_WINDOW Below;
+    PW32K_QUEUE BelowQueue;
     LONG BelowHitTest;
     LONG HitTest;
     UINT Message;
@@ -953,7 +959,9 @@ W32kTranslateInputLocked(
     ASSERT(!Entry->Dead);
 
     Window = W32kValidateWindow(Entry->Message.hwnd);
-    if (Entry->Held && W32kWindowAlive(Window))
+    /* A window that was hidden since the pointer moved over it leaves the message to the one below */
+    if (W32kWindowAlive(Window) &&
+        (Entry->Held || (!W32kIsWindowShown(Window) && (PW32K_WINDOW)Input->Capture != Window)))
     {
         if (Input->Capture == NULL)
             Window = W32kWindowFromScreenPoint(Window->Desktop, Entry->Message.pt);
@@ -1009,8 +1017,23 @@ W32kTranslateInputLocked(
         }
         else
         {
-            /* FIXME: a window of another thread below a transparent one does not get the message; the transparent window takes it in its client area */
-            HitTest = HTCLIENT;
+            BelowQueue = (W32kWindowAlive(Below) && Below->Thread != NULL) ? W32kThreadQueue(Below->Thread) : NULL;
+            if (BelowQueue == NULL || BelowQueue->Exiting || BelowQueue->Input != Input)
+            {
+                /* The message does not leave the input queue: it ends here when the window below reads from another one */
+                W32kFinishMouseTranslation(Entry, Window, TRUE, &BusyLock);
+                W32kThreadUnlock(&WindowLock);
+                return FALSE;
+            }
+            if (W32kFinishMouseTranslation(Entry, Window, FALSE, &BusyLock))
+            {
+                Entry->Thread = Below->Thread;
+                Entry->Message.hwnd = W32kWindowHandle(Below);
+                W32kWakeQueue(BelowQueue, Entry->WakeBit);
+                W32kRefreshQueueBits(Queue);
+            }
+            W32kThreadUnlock(&WindowLock);
+            return FALSE;
         }
     }
 
@@ -1097,15 +1120,18 @@ W32kDeliverMouseInput(
     Raw = Entry->Message;
     Raw.message = Entry->RawMessage;
     W32kLockInputQueue(Input, &InputLock);
-    Entry->Busy = TRUE;
-    W32kPushReleaseLock(Entry, W32kReleaseTranslatingInput, &BusyLock);
+    Entry->Viewers++;
+    W32kPushReleaseLock(Entry, W32kReleaseInputViewer, &BusyLock);
     W32kThreadLock(Window, &WindowLock);
     if (W32kIsButtonDown(Raw.message) && !Refused && (PW32K_WINDOW)Input->Capture == NULL)
         Eat = W32kPrepareClick(Queue, Input, Entry, Window, Entry->HitTest, &Raw);
     if (!Entry->Dead && W32kWindowAlive(Window) && (PW32K_WINDOW)Input->Capture == NULL)
         W32kSendMessage(Window, WM_SETCURSOR, (WPARAM)W32kWindowHandle(Window),
                         MAKELPARAM((WORD)Entry->HitTest, (WORD)Raw.message), FALSE);
-    Result = W32kFinishMouseTranslation(Entry, Window, Eat || Refused, &BusyLock);
+    W32kPopAndFreePoolLock(&BusyLock);
+    Result = !Entry->Dead && !Eat && !Refused && W32kWindowAlive(Window);
+    if (!Result)
+        W32kFreeInputMessage(Entry);
     W32kThreadUnlock(&WindowLock);
     W32kUnlockInputQueue(&InputLock);
     return Result;
@@ -1141,7 +1167,12 @@ W32kSetCursorPosLocked(
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
 
-    if (W32kSetCursorPosition(X, Y))
+    if (!W32kSetCursorPosition(X, Y))
+    {
+        W32kGetCursorPosition(&Point);
+        W32kPrependCursorHistory(Point, W32kGetTickCount(), 0);
+    }
+    else
     {
         W32kGetCursorPosition(&Point);
         W32kPostMouseMove((W32Thread != NULL) ? W32Thread->Desktop : NULL, Point, W32kGetTickCount(), 0, TRUE, &SystemSource);
@@ -1438,16 +1469,20 @@ W32kTrackMouseEventLocked(
 
     W32Thread = W32kGetCurrentThread();
     Queue = (W32Thread != NULL) ? W32kThreadQueue(W32Thread) : NULL;
+    if (Info->dwFlags & TME_QUERY)
+    {
+        if (Queue != NULL)
+            *Info = Queue->Tracking;
+        else
+            RtlZeroMemory(Info, sizeof(*Info));
+        Info->cbSize = sizeof(TRACKMOUSEEVENT);
+        return TRUE;
+    }
+
     if (Queue == NULL)
     {
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
-    }
-    if (Info->dwFlags & TME_QUERY)
-    {
-        *Info = Queue->Tracking;
-        Info->cbSize = sizeof(TRACKMOUSEEVENT);
-        return TRUE;
     }
 
     Window = W32kValidateWindow(Info->hwndTrack);
@@ -1569,6 +1604,22 @@ NtUserTrackMouseEvent(
     return TRUE;
 }
 
+/* A pixel in the 0 to 65535 range of absolute mouse input */
+static
+INT
+W32kHighResolutionCoordinate(
+    _In_ INT Coordinate,
+    _In_ INT Origin,
+    _In_ INT Extent)
+{
+    LONGLONG Value;
+
+    if (Extent <= 0)
+        return 0;
+    Value = (((LONGLONG)Coordinate - Origin) * 65536 + Extent - 1) / Extent;
+    return (INT)max(min(Value, MAXUSHORT), 0);
+}
+
 INT
 NTAPI
 NtUserGetMouseMovePointsEx(
@@ -1582,6 +1633,9 @@ NtUserGetMouseMovePointsEx(
     MOUSEMOVEPOINT Target;
     NTSTATUS Status = STATUS_SUCCESS;
     ULONG Index, Latest;
+    BOOLEAN Interactive;
+    POINT Origin;
+    SIZE Extent;
     INT Copied;
 
     PAGED_CODE();
@@ -1596,9 +1650,8 @@ NtUserGetMouseMovePointsEx(
         W32kSetLastError(ERROR_NOACCESS);
         return -1;
     }
-    if (Resolution != GMMP_USE_DISPLAY_POINTS)
+    if (Resolution != GMMP_USE_DISPLAY_POINTS && Resolution != GMMP_USE_HIGH_RESOLUTION_POINTS)
     {
-        /* TODO: GMMP_USE_HIGH_RESOLUTION_POINTS, the device coordinates of the moves */
         W32kSetLastError(ERROR_POINT_NOT_FOUND);
         return -1;
     }
@@ -1622,7 +1675,17 @@ NtUserGetMouseMovePointsEx(
     Latest = W32kCursorHistoryLatest;
     for (Index = 0; Index < RTL_NUMBER_OF(History); Index++)
         History[Index] = W32kCursorHistory[(Index + Latest) % RTL_NUMBER_OF(W32kCursorHistory)];
+    Interactive = W32kIsOnInteractiveStation();
+    Origin.x = W32kGetSystemMetric(SM_XVIRTUALSCREEN);
+    Origin.y = W32kGetSystemMetric(SM_YVIRTUALSCREEN);
+    Extent.cx = W32kGetSystemMetric(SM_CXVIRTUALSCREEN);
+    Extent.cy = W32kGetSystemMetric(SM_CYVIRTUALSCREEN);
     W32kLeaveUser();
+    if (!Interactive)
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return -1;
+    }
 
     for (Index = 0; Index < RTL_NUMBER_OF(History); Index++)
     {
@@ -1639,6 +1702,15 @@ NtUserGetMouseMovePointsEx(
     Copied = min(Count, (INT)(RTL_NUMBER_OF(History) - Index));
     if (Copied == 0)
         return 0;
+    /* FIXME: the device coordinates of a move are not kept: the pixel stands in for them */
+    if (Resolution == GMMP_USE_HIGH_RESOLUTION_POINTS)
+    {
+        for (Latest = Index; Latest < Index + Copied; Latest++)
+        {
+            History[Latest].x = W32kHighResolutionCoordinate(History[Latest].x, Origin.x, Extent.cx);
+            History[Latest].y = W32kHighResolutionCoordinate(History[Latest].y, Origin.y, Extent.cy);
+        }
+    }
     _SEH2_TRY
     {
         ProbeForWrite(UserOut, Copied * sizeof(MOUSEMOVEPOINT), sizeof(ULONG));

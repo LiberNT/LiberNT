@@ -777,6 +777,7 @@ static int show_message_box( const MSGBOXPARAMSW *msgbox, DWORD timeout )
 
     NtUserModifyUserStartupInfoFlags( STARTF_USESHOWWINDOW, 0 );
     ret = DialogBoxIndirectParamW( msgbox->hInstance, template, msgbox->hwndOwner, MSGBOX_DlgProc, (LPARAM)&timed );
+    if (ret == -1) ret = 0;
     if (ret == IDCANCEL && (msgbox->dwStyle & MB_TYPEMASK) == MB_OK) ret = IDOK;
     HeapFree( GetProcessHeap(), 0, template );
     HeapFree( GetProcessHeap(), 0, timed.text );

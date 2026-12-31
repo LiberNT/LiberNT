@@ -636,8 +636,8 @@ W32kPlanPlacement(
     if (!W32kMovesOwnerTree(Window, Pos->flags))
         return W32kPlanAlone(&Plan, Window, Pos);
 
-    /* A window that gets activated goes to the top of its band */
-    if (!Passive && W32kPlacementActivates(Window, Pos->flags) && Place != HWND_TOPMOST && Place != HWND_NOTOPMOST)
+    /* A window that gets activated goes to the top of its band; one that is active already goes where the caller says */
+    if (!Passive && W32kPlacementActivates(Window, Pos->flags) && !W32kIsActiveWindow(Window) && Place != HWND_TOPMOST && Place != HWND_NOTOPMOST)
         Place = HWND_TOP;
 
     if (W32kIsInsertAfterWindow(Place))

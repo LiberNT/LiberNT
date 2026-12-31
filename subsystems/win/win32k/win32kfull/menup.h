@@ -16,6 +16,7 @@ typedef struct _W32K_MENU_ITEM
     UINT State;
     UINT_PTR Id;
     HMENU SubMenu;
+    struct _W32K_MENU *UsedMenu;
     HBITMAP CheckBitmap;
     HBITMAP UncheckBitmap;
     PWSTR Text;
@@ -31,11 +32,15 @@ typedef struct _W32K_MENU
     W32K_USER_OBJECT Header;
     PW32K_MENU_ITEM Items;
     UINT ItemCount;
+    /* The items and windows this menu is in */
+    ULONG Uses;
     USHORT Flags;
     USHORT Width;
     USHORT Height;
     USHORT TextOffset;
     HWND Window;
+    /* The popup window that just went away, until the owner heard of it */
+    HWND ClosedWindow;
     UINT FocusedItem;
     HWND OwnerWindow;
     BOOLEAN Scrolling;

@@ -103,6 +103,7 @@ list(APPEND SOURCE
     DialogPlacement.c
     DialogShellFont.c
     DialogOwnerDestroyed.c
+    DestroyedSubMenu.c
     DisplayConfigTarget.c
     DM_REPOSITION.c
     Dpi.c
@@ -259,9 +260,15 @@ list(APPEND SOURCE
     OccludedPageSwitch.c
     OwnedWindowAttach.c
     OwnedZOrder.c
+    PeekSentMessages.c
+    BackgroundActivation.c
+    RebuiltMenuBar.c
+    EmptyFocusActivation.c
+    ForegroundInputSender.c
     PeekWakeBits.c
     OwnWindowCalls.c
     OwnerDestroy.c
+    OwnerReparented.c
     OwnerDrawButtonCues.c
     PersianLayout.c
     ArabicText.c

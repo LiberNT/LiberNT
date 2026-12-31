@@ -242,6 +242,40 @@ W32kOwnsKeyboardInput(
     return Window == NULL || Window->Thread == W32Thread;
 }
 
+/* A layout with an identifier of its own names its language in the low word */
+static
+ULONG
+W32kLayoutCodePage(
+    _In_ HKL Layout)
+{
+    W32K_LANGUAGE_PARAMS Params;
+    ULONG CodePage = 0;
+    ULONG OutputLength;
+    NTSTATUS Status;
+    PVOID Output;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Params.Language = (HIWORD((ULONG_PTR)Layout) & 0x8000) ? LOWORD((ULONG_PTR)Layout) : HIWORD((ULONG_PTR)Layout);
+    Status = W32kCallClient(W32kCallbackLanguageCodePage, &Params, sizeof(Params), &Output, &OutputLength);
+    ASSERT(W32kIsUserLockedExclusive());
+    if (NT_SUCCESS(Status) && Output != NULL && OutputLength == sizeof(ULONG))
+    {
+        _SEH2_TRY
+        {
+            ProbeForRead(Output, sizeof(ULONG), sizeof(UCHAR));
+            RtlCopyMemory(&CodePage, Output, sizeof(CodePage));
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            CodePage = 0;
+        }
+        _SEH2_END;
+    }
+    return CodePage != 0 ? CodePage : NlsAnsiCodePage;
+}
+
 /* FIXME: the shell hook reports the window that gets WM_INPUTLANGCHANGE; which window Windows reports is not measured */
 VOID
 NTAPI
@@ -272,9 +306,9 @@ W32kKeyboardLayoutChanged(
     if (Activated && Window != NULL && W32kWindowAlive(Window) && W32Thread == W32kGetCurrentThread())
     {
         RtlZeroMemory(&Charset, sizeof(Charset));
-        /* FIXME: the charset of the system ANSI code page stands in for the one of the layout's language */
-        translate_charset_info((DWORD *)(ULONG_PTR)NlsAnsiCodePage, &Charset, TCI_SRCCODEPAGE);
-        W32kSendMessage(Window, WM_INPUTLANGCHANGE, Charset.ciCharset, (LPARAM)Layout, FALSE);
+        translate_charset_info((DWORD *)(ULONG_PTR)W32kLayoutCodePage(Layout), &Charset, TCI_SRCCODEPAGE);
+        if (W32kWindowAlive(Window))
+            W32kSendMessage(Window, WM_INPUTLANGCHANGE, Charset.ciCharset, (LPARAM)Layout, FALSE);
     }
     if (TellShell)
     {

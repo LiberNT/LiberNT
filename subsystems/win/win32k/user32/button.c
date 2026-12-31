@@ -327,11 +327,32 @@ LRESULT ButtonWndProc_common(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam,
     case WM_SETTEXT:
     {
         /* Clear an old text here as Windows does */
+        HDC hdc = NULL;
+        RECT client, rc;
+
         if (IsWindowVisible(hWnd))
         {
-            HDC hdc = NtUserGetDC(hWnd);
+            hdc = NtUserGetDC(hWnd);
+            GetClientRect(hWnd, &client);
+            rc = client;
+            /* FIXME: check other BS_* handlers */
+            if (btn_type == BS_GROUPBOX)
+                InflateRect(&rc, -7, 1); /* GB_Paint does this */
+            BUTTON_CalcLabelRect(hWnd, hdc, &rc);
+            /* Clip by client rect bounds */
+            if (rc.right > client.right) rc.right = client.right;
+            if (rc.bottom > client.bottom) rc.bottom = client.bottom;
+        }
+
+        if (btn_type != BS_GROUPBOX)
+        {
+            if (unicode) DefWindowProcW( hWnd, WM_SETTEXT, wParam, lParam );
+            else DefWindowProcA( hWnd, WM_SETTEXT, wParam, lParam );
+        }
+
+        if (hdc)
+        {
             HBRUSH hbrush;
-            RECT client, rc;
             HWND parent = GetParent(hWnd);
             UINT message = (btn_type == BS_PUSHBUTTON ||
                             btn_type == BS_DEFPUSHBUTTON ||
@@ -345,32 +366,41 @@ LRESULT ButtonWndProc_common(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam,
             if (!hbrush) /* did the app forget to call DefWindowProc ? */
                 hbrush = (HBRUSH)DefWindowProcW(parent, message,
                                                 (WPARAM)hdc, (LPARAM)hWnd);
-
-            GetClientRect(hWnd, &client);
-            rc = client;
-            /* FIXME: check other BS_* handlers */
-            if (btn_type == BS_GROUPBOX)
-                InflateRect(&rc, -7, 1); /* GB_Paint does this */
-            BUTTON_CalcLabelRect(hWnd, hdc, &rc);
-            /* Clip by client rect bounds */
-            if (rc.right > client.right) rc.right = client.right;
-            if (rc.bottom > client.bottom) rc.bottom = client.bottom;
             FillRect(hdc, &rc, hbrush);
             NtUserReleaseDC( hWnd, hdc );
         }
+        /* A group box clears its old label before it takes the new text, and the place of the new one after it */
+        if (btn_type == BS_GROUPBOX)
+        {
+            if (unicode) DefWindowProcW( hWnd, WM_SETTEXT, wParam, lParam );
+            else DefWindowProcA( hWnd, WM_SETTEXT, wParam, lParam );
+            if (IsWindowVisible(hWnd))
+            {
+                HWND parent = GetParent(hWnd);
+                HBRUSH hbrush;
 
-        if (unicode) DefWindowProcW( hWnd, WM_SETTEXT, wParam, lParam );
-        else DefWindowProcA( hWnd, WM_SETTEXT, wParam, lParam );
-        if (btn_type == BS_GROUPBOX) /* Yes, only for BS_GROUPBOX */
-            NtUserInvalidateRect( hWnd, NULL, TRUE );
-        else
-            paint_button( hWnd, btn_type, ODA_DRAWENTIRE );
+                if (!parent) parent = hWnd;
+                hdc = NtUserGetDC(hWnd);
+                GetClientRect(hWnd, &client);
+                rc = client;
+                InflateRect(&rc, -7, 1);
+                BUTTON_CalcLabelRect(hWnd, hdc, &rc);
+                if (rc.right > client.right) rc.right = client.right;
+                if (rc.bottom > client.bottom) rc.bottom = client.bottom;
+                hbrush = (HBRUSH)SendMessageW(parent, WM_CTLCOLORSTATIC, (WPARAM)hdc, (LPARAM)hWnd);
+                if (!hbrush)
+                    hbrush = (HBRUSH)DefWindowProcW(parent, WM_CTLCOLORSTATIC, (WPARAM)hdc, (LPARAM)hWnd);
+                FillRect(hdc, &rc, hbrush);
+                NtUserReleaseDC(hWnd, hdc);
+            }
+        }
+        paint_button( hWnd, btn_type, ODA_DRAWENTIRE );
         return 1; /* success. FIXME: check text length */
     }
 
     case WM_SETFONT:
         set_button_font( hWnd, (HFONT)wParam );
-        if (lParam) NtUserInvalidateRect(hWnd, NULL, TRUE);
+        if (lParam) NtUserInvalidateRect(hWnd, NULL, btn_type != BS_OWNERDRAW);
         break;
 
     case WM_GETFONT:
@@ -732,6 +762,9 @@ static void PB_Paint( HWND hwnd, HDC hDC, UINT action )
     BOOL pushedState = (state & BST_PUSHED);
     HWND parent;
     HRGN hrgn;
+    UINT dpi = GetDpiForWindow( hwnd );
+    INT borderX = GetSystemMetricsForDpi( SM_CXBORDER, dpi );
+    INT borderY = GetSystemMetricsForDpi( SM_CYBORDER, dpi );
 
     GetClientRect( hwnd, &rc );
 
@@ -750,8 +783,16 @@ static void PB_Paint( HWND hwnd, HDC hDC, UINT action )
     if (get_button_type(style) == BS_DEFPUSHBUTTON)
     {
         if (action != ODA_FOCUS)
-            Rectangle(hDC, rc.left, rc.top, rc.right, rc.bottom);
-	InflateRect( &rc, -1, -1 );
+        {
+            HBRUSH frame = SelectObject( hDC, GetSysColorBrush( COLOR_WINDOWFRAME ));
+
+            PatBlt( hDC, rc.left, rc.top, rc.right - rc.left, borderY, PATCOPY );
+            PatBlt( hDC, rc.left, rc.bottom - borderY, rc.right - rc.left, borderY, PATCOPY );
+            PatBlt( hDC, rc.left, rc.top, borderX, rc.bottom - rc.top, PATCOPY );
+            PatBlt( hDC, rc.right - borderX, rc.top, borderX, rc.bottom - rc.top, PATCOPY );
+            SelectObject( hDC, frame );
+        }
+        InflateRect( &rc, -borderX, -borderY );
     }
 
     /* completely skip the drawing if only focus has changed */
@@ -782,7 +823,7 @@ static void PB_Paint( HWND hwnd, HDC hDC, UINT action )
        goto cleanup;
 
     if (pushedState)
-       OffsetRect(&r, 1, 1);
+       OffsetRect( &r, borderX, borderY );
 
     oldTxtColor = SetTextColor( hDC, GetSysColor(COLOR_BTNTEXT) );
 
@@ -793,7 +834,7 @@ static void PB_Paint( HWND hwnd, HDC hDC, UINT action )
 draw_focus:
     if ((action == ODA_FOCUS || (state & BST_FOCUS)) && !(get_ui_state( hwnd ) & UISF_HIDEFOCUS))
     {
-        InflateRect( &rc, -2, -2 );
+        InflateRect( &rc, -2 * borderX, -2 * borderY );
         DrawFocusRect( hDC, &rc );
     }
 
@@ -819,6 +860,8 @@ static void CB_Paint( HWND hwnd, HDC hDC, UINT action )
     LONG state = get_button_state( hwnd );
     LONG style = GetWindowLongW( hwnd, GWL_STYLE );
     LONG ex_style = GetWindowLongW( hwnd, GWL_EXSTYLE );
+    UINT dpi = GetDpiForWindow( hwnd );
+    INT borderX = GetSystemMetricsForDpi( SM_CXBORDER, dpi );
     HWND parent;
     HRGN hrgn;
 
@@ -831,8 +874,8 @@ static void CB_Paint( HWND hwnd, HDC hDC, UINT action )
     GetClientRect(hwnd, &client);
     rbox = rtext = client;
 
-    checkBoxWidth  = 12 * GetDpiForWindow( hwnd ) / 96 + 1;
-    checkBoxHeight = 12 * GetDpiForWindow( hwnd ) / 96 + 1;
+    checkBoxWidth  = MulDiv( 12, dpi, USER_DEFAULT_SCREEN_DPI ) + borderX;
+    checkBoxHeight = MulDiv( 12, dpi, USER_DEFAULT_SCREEN_DPI ) + GetSystemMetricsForDpi( SM_CYBORDER, dpi );
 
     if ((hFont = get_button_font( hwnd ))) SelectObject( hDC, hFont );
     GetCharWidthW( hDC, '0', '0', &text_offset );
@@ -929,9 +972,9 @@ static void CB_Paint( HWND hwnd, HDC hDC, UINT action )
     /* ... and focus */
     if ((action == ODA_FOCUS || (state & BST_FOCUS)) && !(get_ui_state( hwnd ) & UISF_HIDEFOCUS))
     {
-	rtext.left--;
-	rtext.right++;
-	IntersectRect(&rtext, &rtext, &client);
+        rtext.left -= borderX;
+        rtext.right += borderX;
+        IntersectRect( &rtext, &rtext, &client );
 	DrawFocusRect( hDC, &rtext );
     }
     SelectClipRgn( hDC, hrgn );

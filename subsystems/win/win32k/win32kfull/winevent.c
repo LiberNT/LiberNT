@@ -169,6 +169,7 @@ BOOLEAN
 W32kWinEventApplies(
     _In_ PW32K_WIN_EVENT_HOOK Hook,
     _In_ PW32K_THREAD W32Thread,
+    _In_ PW32K_THREAD Source,
     _In_ DWORD Event)
 {
     if (Hook->Unhooked || Hook->Proc == 0)
@@ -177,13 +178,13 @@ W32kWinEventApplies(
         return FALSE;
     if (Event < Hook->EventMin || Event > Hook->EventMax)
         return FALSE;
-    if (Hook->ProcessId != 0 && Hook->ProcessId != HandleToUlong(PsGetCurrentProcessId()))
+    if (Hook->ProcessId != 0 && Hook->ProcessId != HandleToUlong(PsGetProcessId(Source->Process->Process)))
         return FALSE;
-    if (Hook->HasTarget && Hook->Target != W32Thread)
+    if (Hook->HasTarget && Hook->Target != Source)
         return FALSE;
-    if ((Hook->Flags & WINEVENT_SKIPOWNPROCESS) && Hook->Thread->Process == W32Thread->Process)
+    if ((Hook->Flags & WINEVENT_SKIPOWNPROCESS) && Hook->Thread->Process == Source->Process)
         return FALSE;
-    if ((Hook->Flags & WINEVENT_SKIPOWNTHREAD) && Hook->Thread == W32Thread)
+    if ((Hook->Flags & WINEVENT_SKIPOWNTHREAD) && Hook->Thread == Source)
         return FALSE;
     return TRUE;
 }
@@ -252,6 +253,7 @@ W32kPostWinEvent(
     RtlCopyMemory(Sent->Copy, Record, sizeof(*Record));
     Sent->CopySize = sizeof(*Record);
     InitializeListHead(&Sent->SenderLink);
+    InitializeListHead(&Sent->ResultLink);
     KeInitializeEvent(&Sent->Done, NotificationEvent, FALSE);
     Sent->Kind = W32kSentWinEvent;
     Sent->State = W32kSentQueued;
@@ -295,6 +297,7 @@ W32kNotifyWinEvent(
     _In_ LONG ChildId)
 {
     PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_THREAD Source;
     W32K_WIN_EVENT_RECORD Record;
     PW32K_WIN_EVENT_HOOK Hook;
     W32K_POOL_LOCK CallLock;
@@ -312,14 +315,19 @@ W32kNotifyWinEvent(
     Record.Window = (Window != NULL) ? W32kWindowHandle(Window) : NULL;
     Record.ObjectId = ObjectId;
     Record.ChildId = ChildId;
-    Record.ThreadId = HandleToUlong(PsGetCurrentThreadId());
+    /* A new order comes from the thread that made it, everything else from the thread of the window */
+    Source = (Event != EVENT_OBJECT_REORDER && Window != NULL && Window->Thread != NULL) ? Window->Thread : W32Thread;
+    Record.ThreadId = W32kThreadId(Source);
     Record.Time = W32kGetTickCount();
 
     for (Link = W32kWinEventHooks.Flink; Link != &W32kWinEventHooks; Link = Next)
     {
         Hook = CONTAINING_RECORD(Link, W32K_WIN_EVENT_HOOK, Link);
         Next = Link->Flink;
-        if (!W32kWinEventApplies(Hook, W32Thread, Event))
+        /* The callbacks may have ended the thread of the window */
+        if (Source != W32Thread && (W32kValidateWindow(Record.Window) != Window || Window->Thread != Source))
+            return;
+        if (!W32kWinEventApplies(Hook, W32Thread, Source, Event))
             continue;
         if (!(Hook->Flags & WINEVENT_INCONTEXT))
         {

@@ -481,6 +481,8 @@ NtUserInternalGetWindowIcon(
         case ICON_SMALL:
         case ICON_SMALL2:
             Icon = Window->SmallIcon;
+            if (Icon == NULL)
+                Icon = Window->SystemSmallIcon;
             if (Icon == NULL && Window->Class != NULL)
                 Icon = (HICON)W32kClassSmallIcon(Window->Class);
             if (Icon == NULL && Window->Class != NULL)
@@ -1252,7 +1254,7 @@ W32kDrawWindowFrame(
         Part = Rect;
         Part.bottom = Rect.top + W32kWindowMetric(Window, SM_CYMENU);
         Menu = W32kWindowMenuHandle(Window);
-        if (!W32kIsValidMenu(Menu))
+        if (!W32kIsUsedMenu(Menu))
             Rect.top += W32kWindowMetric(Window, SM_CYMENU);
         else
             Rect.top += W32kDrawMenuBarTemp(Window, Dc, &Part, Menu, NULL);
@@ -1371,7 +1373,7 @@ W32kDefNcActivate(
 }
 
 /* Turns a window rectangle into its client rectangle; the menu bar sizing may call user32 */
-VOID
+UCHAR
 W32kNcCalcClientRect(
     _In_ PW32K_WINDOW Window,
     _Inout_ PRECT WindowRect)
@@ -1379,6 +1381,7 @@ W32kNcCalcClientRect(
     RECT Frame = { 0, 0, 0, 0 };
     ULONG Style = Window->Style;
     ULONG ExStyle = Window->ExStyle;
+    UCHAR Parts = 0;
 
     ASSERT(W32kIsUserLockedExclusive());
 
@@ -1386,7 +1389,7 @@ W32kNcCalcClientRect(
     {
         WindowRect->right = WindowRect->left;
         WindowRect->bottom = WindowRect->top;
-        return;
+        return 0;
     }
 
     W32kInflate(&Frame, W32kWindowBorderWidth(Window, Style, ExStyle), W32kWindowBorderWidth(Window, Style, ExStyle));
@@ -1398,7 +1401,10 @@ W32kNcCalcClientRect(
     WindowRect->bottom -= Frame.bottom;
 
     if ((Style & (WS_CHILD | WS_POPUP)) != WS_CHILD && W32kWindowMenuHandle(Window) != NULL)
+    {
         WindowRect->top += W32kMenuBarHeight(Window, WindowRect->right - WindowRect->left, -Frame.left, -Frame.top);
+        Parts |= W32K_FRAME_MENU;
+    }
 
     if ((ExStyle & WS_EX_CLIENTEDGE) && WindowRect->right - WindowRect->left > 2 * W32kWindowMetric(Window, SM_CXEDGE) &&
         WindowRect->bottom - WindowRect->top > 2 * W32kWindowMetric(Window, SM_CYEDGE))
@@ -1414,14 +1420,19 @@ W32kNcCalcClientRect(
             WindowRect->left += W32kWindowMetric(Window, SM_CXVSCROLL);
         else
             WindowRect->right -= W32kWindowMetric(Window, SM_CXVSCROLL);
+        Parts |= W32K_FRAME_VSCROLL;
     }
     if ((Style & WS_HSCROLL) && WindowRect->bottom - WindowRect->top > W32kWindowMetric(Window, SM_CYHSCROLL))
+    {
         WindowRect->bottom -= W32kWindowMetric(Window, SM_CYHSCROLL);
+        Parts |= W32K_FRAME_HSCROLL;
+    }
 
     if (WindowRect->top > WindowRect->bottom)
         WindowRect->bottom = WindowRect->top;
     if (WindowRect->left > WindowRect->right)
         WindowRect->right = WindowRect->left;
+    return Parts;
 }
 
 /* The button at the start of the caption that opens the system menu, empty in a tool window or a modal frame without an icon */

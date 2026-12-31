@@ -106,7 +106,8 @@ struct user_entry
     USER32_CALLBACK_ENTRY(LoadCursorFile) \
     USER32_CALLBACK_ENTRY(LoadApiHookModule) \
     USER32_CALLBACK_ENTRY(RimDeviceChange) \
-    USER32_CALLBACK_ENTRY(DelegateProc)
+    USER32_CALLBACK_ENTRY(DelegateProc) \
+    USER32_CALLBACK_ENTRY(LanguageCodePage)
 
 enum
 {
@@ -340,6 +341,12 @@ struct rim_device_change_params
     DWORD input_type;
     USHORT usage;
     USHORT usage_page;
+};
+
+/* NtUserLanguageCodePage params */
+struct language_code_page_params
+{
+    UINT language;
 };
 
 /* NtUserDelegateProc params */

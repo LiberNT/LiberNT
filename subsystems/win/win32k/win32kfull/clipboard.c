@@ -349,15 +349,54 @@ W32kRemoveListener(
 }
 
 static
+BOOLEAN
+W32kHandlesDrawClipboard(
+    _In_ PW32K_QUEUE Queue,
+    _In_ HWND Viewer)
+{
+    PW32K_SENT_MESSAGE Sent;
+    PLIST_ENTRY Entry;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Queue->DrawingViewer == Viewer)
+        return TRUE;
+    for (Entry = Queue->Receiving.Flink; Entry != &Queue->Receiving; Entry = Entry->Flink)
+    {
+        Sent = CONTAINING_RECORD(Entry, W32K_SENT_MESSAGE, Link);
+        if (Sent->Message == WM_DRAWCLIPBOARD && Sent->Window == Viewer)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+/* A viewer that changes the clipboard while it handles WM_DRAWCLIPBOARD does not get the message again */
+static
 VOID
 W32kNotifyViewer(
     _In_opt_ HWND Viewer,
     _In_opt_ HWND Owner)
 {
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_QUEUE Queue = (W32Thread != NULL) ? W32kThreadQueue(W32Thread) : NULL;
+    HWND Outer;
+
     ASSERT(W32kIsUserLockedExclusive());
 
-    if (Viewer != NULL)
+    if (Viewer == NULL)
+        return;
+    if (Queue == NULL)
+    {
         W32kSendNotifyMessage(Viewer, WM_DRAWCLIPBOARD, (WPARAM)Owner, 0);
+        return;
+    }
+    if (W32kHandlesDrawClipboard(Queue, Viewer))
+        return;
+    Outer = Queue->DrawingViewer;
+    Queue->DrawingViewer = Viewer;
+    W32kSendNotifyMessage(Viewer, WM_DRAWCLIPBOARD, (WPARAM)Owner, 0);
+    ASSERT(Queue->DrawingViewer == Viewer);
+    Queue->DrawingViewer = Outer;
 }
 
 static
@@ -699,6 +738,8 @@ NtUserEmptyClipboard(VOID)
     PW32K_FULL_PROCESS FullProcess;
     PW32K_CLIPBOARD Clipboard;
     LIST_ENTRY FreeList;
+    BOOLEAN Delivered;
+    HWND Owner;
 
     PAGED_CODE();
 
@@ -717,9 +758,15 @@ NtUserEmptyClipboard(VOID)
         W32kLeaveUser();
         return FALSE;
     }
-    if (Clipboard->Owner != NULL)
-        W32kSendMessageTimeout(Clipboard->Owner, WM_DESTROYCLIPBOARD, 0, 0, SMTO_ABORTIFHUNG,
-                               W32K_CLIP_DESTROY_TIMEOUT, NULL);
+    Owner = Clipboard->Owner;
+    if (Owner != NULL)
+    {
+        W32kSendMessageTimeout(Owner, WM_DESTROYCLIPBOARD, 0, 0, SMTO_ABORTIFHUNG, W32K_CLIP_DESTROY_TIMEOUT,
+                               &Delivered);
+        /* An owner that did not answer in time still learns of its loss once it reads its messages */
+        if (!Delivered && W32kValidateWindow(Owner) != NULL)
+            W32kSendNotifyMessage(Owner, WM_DESTROYCLIPBOARD, 0, 0);
+    }
     FullProcess = W32kClipboardProcess();
     if (FullProcess == NULL || !W32kClipboardOpenedByCaller(Clipboard))
     {

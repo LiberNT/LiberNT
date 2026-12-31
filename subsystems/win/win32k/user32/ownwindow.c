@@ -85,7 +85,7 @@ W32kClientOwnWindowParams(
     Params->func = (WNDPROC)(ProcIndex != W32K_NO_CLIENT_PROC ? W32K_BUILTIN_WINPROC(ProcIndex) :
                                                                 (ULONG_PTR)View->WindowProc);
     Params->ansi_dst = !(View->Flags & W32K_WINDOW_UNICODE);
-    if (!resolve_window_proc(Params, Ansi))
+    if (!resolve_window_proc(Params))
         return FALSE;
     W32kClientFillProcParams(Params, (HWND)W32K_MAKE_USER_HANDLE(W32K_USER_HANDLE_INDEX(Window), Entry->Unique), Message,
                              WParam, LParam, Ansi, Mapping, View->DpiContext);
@@ -104,7 +104,7 @@ W32kClientCallProcParams(
     const W32K_WINDOW_VIEW *View = W32kClientWindowView(Window);
 
     Params->ansi_dst = Ansi;
-    if (View == NULL || Params->func == NULL || !resolve_window_proc(Params, Ansi))
+    if (View == NULL || Params->func == NULL || !resolve_window_proc(Params))
         return FALSE;
     W32kClientFillProcParams(Params, Window, Message, WParam, LParam, Ansi, WMCHAR_MAP_CALLWINDOWPROC, View->DpiContext);
     return TRUE;

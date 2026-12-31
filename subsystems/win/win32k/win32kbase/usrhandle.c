@@ -524,6 +524,36 @@ W32kValidateUserHandle(
     return Entry->Object;
 }
 
+/* A destroyed object that is still referenced keeps its handle entry; its owner may be gone already */
+PVOID
+NTAPI
+W32kFindDestroyedUserObject(
+    _In_opt_ HANDLE Handle,
+    _In_ W32K_USER_TYPE Type)
+{
+    PW32K_USER_ENTRY Entry;
+    ULONG Index;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLocked());
+    ASSERT(Type > W32kUserFree);
+    ASSERT(Type < W32kUserTypeCount);
+
+    Index = W32K_USER_HANDLE_INDEX(Handle);
+    if (Index == 0 || Index >= W32kUserUsed)
+        return NULL;
+    Entry = &W32kUserEntries[Index];
+    if (Entry->Type != (UCHAR)Type || !(Entry->Flags & W32K_USER_ENTRY_DESTROYED))
+        return NULL;
+    if (!W32kUserUniqueMatches(W32K_USER_HANDLE_UNIQUE(Handle), Entry->Unique))
+        return NULL;
+
+    ASSERT(Entry->Object != NULL);
+    ASSERT(Entry->Object->References > 0);
+    ASSERT(Entry->Object->Flags & W32K_USER_OBJECT_DESTROYED);
+    return Entry->Object;
+}
+
 NTSTATUS
 NTAPI
 W32kQueryUserHandleOwner(

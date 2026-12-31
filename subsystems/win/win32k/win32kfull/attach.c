@@ -136,6 +136,8 @@ W32kMoveThreadInput(
         RemoveEntryList(Link);
         InsertTailList(&To->Messages, Link);
     }
+    From->CursorLevel -= Queue->CursorLevel;
+    To->CursorLevel += Queue->CursorLevel;
     To->Threads++;
     Queue->Input = To;
     W32kReleaseInputQueue(From);
@@ -202,6 +204,12 @@ W32kJoinInputs(
     W32kSetQueueWindow(&Gone->MenuOwner, NULL);
     W32kSetQueueWindow(&Gone->MoveSize, NULL);
     W32kResetQueueCaret(Gone);
+    if (Keep->Cursor == NULL)
+    {
+        W32kSetQueueCursor(Keep, Gone->Cursor);
+        if (W32kGetPointerQueue() == Keep)
+            W32kRefreshScreenPointer(FALSE);
+    }
     for (Index = 0; Index < Count; Index++)
     {
         ASSERT(W32kAttachedInput(Threads[Index]) == Gone);

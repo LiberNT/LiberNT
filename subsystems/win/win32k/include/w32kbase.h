@@ -237,7 +237,7 @@ W32KBASEAPI VOID NTAPI W32kRegisterUserCleanup(_In_ W32K_USER_TYPE Type, _In_ PW
 W32KBASEAPI PW32K_DESKTOP NTAPI W32kGetInputDesktop(VOID);
 W32KBASEAPI BOOLEAN NTAPI W32kIsInputDesktop(_In_ PVOID Desktop);
 W32KBASEAPI BOOLEAN NTAPI W32kHasWindowStationAccess(_In_ ACCESS_MASK Access);
-BOOLEAN W32kIsOnInteractiveStation(VOID);
+W32KBASEAPI BOOLEAN NTAPI W32kIsOnInteractiveStation(VOID);
 W32KBASEAPI BOOLEAN NTAPI W32kIsOnInputDesktop(VOID);
 W32KBASEAPI HKL NTAPI W32kActivateKeyboardLayoutLocked(_In_ PW32K_THREAD W32Thread, _In_ HKL Handle, _In_ UINT Flags);
 W32KBASEAPI PW32K_DESKTOP NTAPI W32kNextDesktop(_In_ PW32K_DESKTOP Desktop);
@@ -312,6 +312,7 @@ W32KBASEAPI NTSTATUS NTAPI W32kLookupSessionThread(_In_ DWORD ThreadId, _Outptr_
 
 W32KBASEAPI PVOID NTAPI W32kCreateUserObject(_In_ W32K_USER_TYPE Type, _In_ SIZE_T Size, _In_opt_ PVOID Owner, _Out_ PHANDLE Handle);
 W32KBASEAPI VOID NTAPI W32kMarkConsoleWindow(_In_ PW32K_USER_OBJECT Object);
+W32KBASEAPI PVOID NTAPI W32kFindDestroyedUserObject(_In_opt_ HANDLE Handle, _In_ W32K_USER_TYPE Type);
 W32KBASEAPI PVOID NTAPI W32kValidateUserHandle(_In_opt_ HANDLE Handle, _In_ W32K_USER_TYPE Type);
 W32KBASEAPI VOID NTAPI W32kReferenceUserObject(_In_ PVOID Object);
 W32KBASEAPI VOID NTAPI W32kDereferenceUserObject(_In_ PVOID Object);
@@ -372,9 +373,15 @@ typedef struct _W32K_INPUT_QUEUE
     PW32K_USER_OBJECT Capture;
     PW32K_USER_OBJECT MenuOwner;
     PW32K_USER_OBJECT MoveSize;
+    /* The focus was taken away while a window was active: the next active window has to ask for it */
+    BOOLEAN FocusEmptied;
+    /* The window an activation from another queue is on its way to */
+    HWND Activating;
     W32K_CARET Caret;
     LIST_ENTRY Messages;
     UCHAR KeyState[256];
+    /* The keyboard as the last look at it left the state above */
+    UCHAR KeyStateSync[256];
 } W32K_INPUT_QUEUE, *PW32K_INPUT_QUEUE;
 
 #define W32K_KEY_DOWN 0x80
@@ -387,7 +394,7 @@ W32KBASEAPI VOID NTAPI W32kUnlockInputQueue(_Inout_ PW32K_POOL_LOCK Lock);
 W32KBASEAPI PVOID NTAPI W32kSetQueueCursor(_Inout_ PW32K_INPUT_QUEUE Queue, _In_opt_ PVOID Cursor);
 W32KBASEAPI VOID NTAPI W32kSetQueueWindow(_Inout_ PW32K_USER_OBJECT *Slot, _In_opt_ PVOID Window);
 W32KBASEAPI PW32K_INPUT_QUEUE NTAPI W32kGetForegroundInputQueue(VOID);
-W32KBASEAPI UCHAR NTAPI W32kSpecificKey(_In_ UCHAR Vk, _In_ USHORT Scan, _In_ BOOLEAN Extended);
+W32KBASEAPI UCHAR NTAPI W32kSpecificKey(_In_ UCHAR Vk, _In_ BOOLEAN Right);
 W32KBASEAPI BOOLEAN NTAPI W32kIsAsyncKeyLocked(_In_ UCHAR Vk);
 W32KBASEAPI VOID NTAPI W32kEndKeyMode(_Inout_opt_ PW32K_INPUT_QUEUE Queue, _In_ UCHAR Vk);
 W32KBASEAPI VOID NTAPI W32kUpdateAsyncKeyState(_In_ UCHAR Vk, _In_ UCHAR Specific, _In_ BOOLEAN Down);
@@ -398,12 +405,14 @@ W32KBASEAPI VOID NTAPI W32kUpdateLastInputTime(_In_ BOOLEAN Mouse);
 W32KBASEAPI BOOLEAN NTAPI W32kLastInputWasMouse(VOID);
 W32KBASEAPI ULONG NTAPI W32kGetLastInputTime(VOID);
 W32KBASEAPI SHORT NTAPI W32kGetAsyncKeyState(_In_ UCHAR Vk);
+W32KBASEAPI VOID NTAPI W32kSyncKeyState(_Inout_ PW32K_INPUT_QUEUE Queue);
+W32KBASEAPI VOID NTAPI W32kSetKeyStates(_Inout_ PW32K_INPUT_QUEUE Queue, _In_reads_(256) const UCHAR *State);
 W32KBASEAPI SHORT NTAPI W32kGetKeyState(_In_ PW32K_INPUT_QUEUE Queue, _In_ UCHAR Vk);
 W32KBASEAPI INT NTAPI W32kToUnicode(_In_ PW32K_THREAD W32Thread, _In_ UINT VirtualKey, _In_ UINT Scan, _In_reads_(256) const UCHAR *State, _Out_writes_(8) PWCHAR Buffer, _In_ UINT Flags);
 W32KBASEAPI UCHAR NTAPI W32kNlsKeyFunction(_In_opt_ PW32K_THREAD W32Thread, _In_ UCHAR Vk, _In_ BOOLEAN Down, _Out_ PUCHAR Param);
 W32KBASEAPI UCHAR NTAPI W32kVkFromScan(_In_opt_ PW32K_THREAD W32Thread, _In_ USHORT Scan, _In_ BOOLEAN Extended);
 W32KBASEAPI BOOLEAN NTAPI W32kGetThreadLayoutName(_In_ PW32K_THREAD W32Thread, _Out_writes_(KL_NAMELENGTH) PWCHAR Name);
-W32KBASEAPI VOID NTAPI W32kUpdateKeyStateForMessage(_Inout_ PW32K_INPUT_QUEUE Queue, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam);
+W32KBASEAPI VOID NTAPI W32kUpdateKeyStateForMessage(_Inout_ PW32K_INPUT_QUEUE Queue, _In_ UINT Message, _In_ WPARAM WParam, _In_ UCHAR Specific);
 W32KBASEAPI VOID NTAPI W32kSetForegroundInputQueue(_In_opt_ PW32K_INPUT_QUEUE Queue);
 W32KBASEAPI PVOID NTAPI W32kGetSystemCursor(_In_ W32K_SYSTEM_CURSOR Index);
 W32KBASEAPI BOOLEAN NTAPI W32kInstallSystemCursor(_In_ W32K_SYSTEM_CURSOR Index, _In_ PVOID Cursor);

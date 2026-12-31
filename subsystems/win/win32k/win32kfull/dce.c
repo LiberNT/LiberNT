@@ -11,7 +11,7 @@
 #define W32K_TAG_DCE 'oK3W'
 
 #define W32K_DCX_CLIP_FLAGS (DCX_PARENTCLIP | DCX_CLIPSIBLINGS | DCX_CLIPCHILDREN | DCX_WINDOW)
-#define W32K_DCX_USER_FLAGS (W32K_DCX_CLIP_FLAGS | DCX_NORESETATTRS)
+#define W32K_DCX_USER_FLAGS (W32K_DCX_CLIP_FLAGS | DCX_NORESETATTRS | DCX_LOCKWINDOWUPDATE)
 #define W32K_DCX_REGION_FLAGS (DCX_INTERSECTRGN | DCX_EXCLUDERGN)
 
 struct _W32K_DCE
@@ -75,8 +75,7 @@ W32kIsDceWindowVisible(
     return TRUE;
 }
 
-static
-BOOLEAN
+VOID
 W32kClientAreaRect(
     _In_ PW32K_WINDOW Window,
     _Out_ PRECT Rect)
@@ -89,7 +88,6 @@ W32kClientAreaRect(
         Rect->right = Rect->left;
     if (Rect->bottom < Rect->top)
         Rect->bottom = Rect->top;
-    return TRUE;
 }
 
 static

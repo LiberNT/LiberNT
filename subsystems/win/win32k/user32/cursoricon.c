@@ -517,8 +517,9 @@ static const CURSORICONFILEDIRENTRY *find_best_file_entry( const CURSORICONFILED
     LONGLONG penalty, best_penalty = 0;
 
     get_wanted_size( &width, &height, flags, is_icon );
-    for (i = 0; CURSORICON_GetFileEntry( dir, size, i, &cx, &cy, &bits ); i++)
+    for (i = 0; i < dir->idCount; i++)
     {
+        if (!CURSORICON_GetFileEntry( dir, size, i, &cx, &cy, &bits )) continue;
         penalty = get_entry_penalty( cx, cy, bits, width, height, depth, is_icon );
         if (best >= 0 && (penalty > best_penalty || (penalty == best_penalty && bits <= best_bits))) continue;
         best = i;
@@ -1873,7 +1874,7 @@ static HICON create_icon_indirect( const ICONINFO *iconinfo, BOOL center )
 
     if (!GetObjectW( iconinfo->hbmMask, sizeof(bmpAnd), &bmpAnd ))
     {
-        SetLastError( ERROR_INVALID_PARAMETER );
+        if (iconinfo->hbmMask) SetLastError( ERROR_INVALID_PARAMETER );
         return 0;
     }
     TRACE("mask: width %d, height %d, width bytes %d, planes %u, bpp %u\n",
@@ -2145,7 +2146,7 @@ static HBITMAP BITMAP_Load( HINSTANCE instance, LPCWSTR name,
 
     orig_bm = SelectObject(screen_mem_dc, hbitmap);
     if (info->bmiHeader.biBitCount > 1)
-        SetStretchBltMode(screen_mem_dc, HALFTONE);
+        SetStretchBltMode(screen_mem_dc, COLORONCOLOR);
     StretchDIBits(screen_mem_dc, 0, 0, new_width, new_height, 0, 0, width, height, bits, fix_info, DIB_RGB_COLORS, SRCCOPY);
     SelectObject(screen_mem_dc, orig_bm);
 
@@ -2449,7 +2450,7 @@ HANDLE WINAPI CopyImage( HANDLE hnd, UINT type, INT desiredx,
 
                     dc = CreateCompatibleDC(NULL);
                     if (ds.dsBm.bmBitsPixel > 1)
-                        SetStretchBltMode(dc, HALFTONE);
+                        SetStretchBltMode(dc, COLORONCOLOR);
 
                     bi->bmiHeader.biWidth = ds.dsBm.bmWidth;
                     bi->bmiHeader.biHeight = ds.dsBm.bmHeight;

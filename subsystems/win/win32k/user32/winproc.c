@@ -1200,26 +1200,17 @@ static const struct ntuser_client_procs_table client_procs =
 static const ntuser_client_func_ptr *client_procs_A, *client_procs_W;
 
 /* the procedures behind params->func, as the kernel resolves them; it alone knows the handles of converted procedures */
-BOOL resolve_window_proc( struct win_proc_params *params, BOOL ansi )
+BOOL resolve_window_proc( struct win_proc_params *params )
 {
     ULONG_PTR func = (ULONG_PTR)params->func;
-    unsigned int i = NTUSER_NB_PROCS;
+    unsigned int i;
 
     if (!client_procs_A || !client_procs_W) return FALSE;
     if (func >> 16 == W32K_WINPROC_HANDLE)
     {
         if ((i = func & 0xffff) >= NTUSER_NB_PROCS) return FALSE;
-    }
-    else
-    {
-        for (i = 0; i < NTUSER_NB_PROCS; i++)
-            if (params->func == client_procs_A[i][0] || params->func == client_procs_W[i][0]) break;
-    }
-    if (i < NTUSER_NB_PROCS)
-    {
         params->procA = client_procs_A[i][0];
         params->procW = client_procs_W[i][0];
-        params->ansi_dst = ansi;
     }
     else
     {

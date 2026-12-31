@@ -190,7 +190,7 @@ W32kUpdateWindowView(
         return;
     W32kFlipWindowChanged(Window);
 
-    if (Window->Parent != NULL)
+    if (Window->Parent != NULL && !IsListEmpty(&Window->SiblingLink))
     {
         View->Next = HandleToULong(W32kViewHandle(Window->SiblingLink.Flink, &Window->Parent->Children));
         View->Previous = HandleToULong(W32kViewHandle(Window->SiblingLink.Blink, &Window->Parent->Children));
@@ -217,7 +217,7 @@ W32kUpdateWindowView(
     View->Id = Window->Id;
     View->DialogInfo = Window->DialogInfo;
     View->SystemSubMenu = HandleToULong(W32kWindowSystemSubMenu(Window));
-    View->Parent = HandleToULong(W32kWindowHandle(Window->Parent));
+    View->Parent = HandleToULong(Window->Parent != NULL ? W32kWindowHandle(Window->Parent) : Window->GoneParent);
     View->Owner = HandleToULong(Window->Owner != NULL ? W32kWindowHandle(Window->Owner) : Window->GoneOwner);
     View->InputContext = HandleToULong(Window->InputContext);
     View->LastActivePopup = HandleToULong(Window->LastActivePopup);
@@ -480,6 +480,8 @@ W32kAllocateWindow(
     if (Window == NULL)
         return NULL;
 
+    InitializeListHead(&Window->OwnedWindows);
+    InitializeListHead(&Window->OwnerLink);
     InitializeListHead(&Window->Children);
     InitializeListHead(&Window->SiblingLink);
     InitializeListHead(&Window->ThreadLink);
@@ -521,26 +523,48 @@ W32kAllocateWindow(
     return Window;
 }
 
-/* No sibling keeps a pointer to an owner that goes. A window outlives an owner with the child style and still names it. */
+VOID
+W32kSetWindowOwner(
+    _Inout_ PW32K_WINDOW Window,
+    _In_opt_ PW32K_WINDOW Owner)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Owner != Window);
+    ASSERT(Owner == NULL || W32kWindowAlive(Owner));
+    ASSERT((Window->Owner == NULL) == IsListEmpty(&Window->OwnerLink));
+
+    if (Window->Owner != NULL)
+    {
+        RemoveEntryList(&Window->OwnerLink);
+        InitializeListHead(&Window->OwnerLink);
+    }
+    Window->Owner = Owner;
+    if (Owner != NULL)
+        InsertTailList(&Owner->OwnedWindows, &Window->OwnerLink);
+}
+
+/*
+ * No window keeps a pointer to an owner that goes. A window that is not under the desktop, or whose owner has the child
+ * style, outlives its owner and still names it.
+ */
 static
 VOID
 W32kForgetOwner(
-    _In_ PW32K_WINDOW Parent,
     _In_ PW32K_WINDOW Owner)
 {
     PW32K_WINDOW Other;
-    PLIST_ENTRY Entry;
+    BOOLEAN Named;
 
     ASSERT(W32kIsUserLockedExclusive());
 
-    for (Entry = Parent->Children.Flink; Entry != &Parent->Children; Entry = Entry->Flink)
+    while (!IsListEmpty(&Owner->OwnedWindows))
     {
-        Other = CONTAINING_RECORD(Entry, W32K_WINDOW, SiblingLink);
-        if (Other->Owner != Owner)
-            continue;
+        Other = CONTAINING_RECORD(Owner->OwnedWindows.Flink, W32K_WINDOW, OwnerLink);
+        ASSERT(Other->Owner == Owner);
         W32kLeaveChildInput(Other, Owner);
-        Other->Owner = NULL;
-        Other->GoneOwner = (Owner->Style & WS_CHILD) ? W32kWindowHandle(Owner) : NULL;
+        W32kSetWindowOwner(Other, NULL);
+        Named = (Owner->Style & WS_CHILD) || Other->Parent == NULL || !(Other->Parent->Flags & W32K_WINDOW_DESKTOP);
+        Other->GoneOwner = Named ? W32kWindowHandle(Owner) : NULL;
         W32kUpdateWindowView(Other);
     }
 }
@@ -551,7 +575,6 @@ W32kFreeWindowObject(
     _Inout_ PW32K_WINDOW Window)
 {
     PW32K_WINDOW Parent = Window->Parent;
-    PW32K_WINDOW Desktop = W32kGetDesktopWindow(Window->Desktop);
     PW32K_WINDOW Other;
 
     ASSERT(W32kIsUserLockedExclusive());
@@ -573,14 +596,12 @@ W32kFreeWindowObject(
     W32kForgetDepartedWindow(Window);
     W32kImeWindowGone(Window);
 
-    if (Parent != NULL)
-        W32kForgetOwner(Parent, Window);
-    if (Desktop != NULL && Desktop != Parent && Desktop != Window)
-        W32kForgetOwner(Desktop, Window);
+    W32kForgetOwner(Window);
 
     W32kUnlinkWindow(Window);
     W32kLeaveChildInput(Window, Parent);
     W32kLeaveChildInput(Window, Window->Owner);
+    W32kSetWindowOwner(Window, NULL);
     Window->Parent = NULL;
     W32kUpdateLockWindowGone(Window);
     W32kFreeWindowRegion(Window);
@@ -619,6 +640,25 @@ W32kFreeWindowTreeSilently(
     W32kFreeWindowObject(Window);
 }
 
+/* A window that goes gives the focus to its parent, before it is told and again before its children go */
+static
+VOID
+W32kPassFocusOfDestroyed(
+    _Inout_ PW32K_WINDOW Window)
+{
+    PW32K_INPUT_QUEUE Input = W32kThreadInput(W32kGetCurrentThread());
+    PW32K_WINDOW Parent = Window->Parent;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Input == NULL || Window->Thread != W32kGetCurrentThread() || (PW32K_WINDOW)Input->Focus != Window)
+        return;
+    if ((Window->Style & (WS_CHILD | WS_POPUP)) != WS_CHILD || !W32kWindowAlive(Parent) ||
+        (Parent->Flags & (W32K_WINDOW_DESKTOP | W32K_WINDOW_MESSAGE)))
+        Parent = NULL;
+    W32kSetFocus(Parent);
+}
+
 static
 VOID
 W32kSendDestroyMessages(
@@ -633,6 +673,9 @@ W32kSendDestroyMessages(
 
     ASSERT(W32kIsUserLockedExclusive());
 
+    W32kPassFocusOfDestroyed(Window);
+    if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
+        return;
     W32kSendMessage(Window, WM_DESTROY, 0, 0, FALSE);
     if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
         return;
@@ -654,20 +697,52 @@ W32kSendDestroyMessages(
 
 static
 VOID
+W32kOrphanChild(
+    _Inout_ PW32K_WINDOW Child,
+    _In_ PW32K_WINDOW Window)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Child->Parent == Window);
+    ASSERT(Child->Thread != Window->Thread);
+
+    Child->Style &= ~WS_VISIBLE;
+    W32kUnlinkWindow(Child);
+    W32kLeaveChildInput(Child, Window);
+    Child->Parent = NULL;
+    Child->GoneParent = W32kWindowHandle(Window);
+    W32kInvalidateDces();
+    W32kUpdateWindowView(Child);
+}
+
+static
+VOID
 W32kFreeWindowTree(
     _Inout_ PW32K_WINDOW Window)
 {
+    PW32K_INPUT_QUEUE Input = W32kThreadInput(W32kGetCurrentThread());
     W32K_THREAD_LOCK ChildLock;
     PW32K_WINDOW Child;
 
     ASSERT(W32kIsUserLockedExclusive());
 
+    Window->Flags |= W32K_WINDOW_DESTROYING;
+    W32kPassFocusOfDestroyed(Window);
+    if (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED) && Input != NULL && (PW32K_WINDOW)Input->Capture == Window)
+        W32kSetCaptureLocked(Input, NULL);
     while (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED) && !IsListEmpty(&Window->Children))
     {
         Child = CONTAINING_RECORD(Window->Children.Flink, W32K_WINDOW, SiblingLink);
         W32kThreadLock(Child, &ChildLock);
         Child->Flags |= W32K_WINDOW_DESTROYING;
         W32kUnregisterImeWindow(Child);
+        /* The thread of the child sends its WM_NCDESTROY, after the parent had its own */
+        if (Child->Thread != NULL && Child->Thread != Window->Thread && W32kPostWindowDestroy(Child))
+        {
+            Child->DestroyFollowsParent = TRUE;
+            W32kOrphanChild(Child, Window);
+            W32kThreadUnlock(&ChildLock);
+            continue;
+        }
         W32kFreeWindowTree(Child);
         if (!(Child->Flags & W32K_WINDOW_KERNEL_DESTROYED))
             W32kFreeWindowObject(Child);
@@ -676,6 +751,7 @@ W32kFreeWindowTree(
     if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
         return;
 
+    Window->NcDestroySent = TRUE;
     W32kSendMessage(Window, WM_NCDESTROY, 0, 0, FALSE);
     if (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
     {
@@ -685,12 +761,24 @@ W32kFreeWindowTree(
     }
 }
 
+VOID
+W32kFinishWindowDestroy(
+    _Inout_ PW32K_WINDOW Window)
+{
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Window->DestroyFollowsParent);
+    ASSERT(Window->GoneParent != NULL);
+    ASSERT(Window->Thread == W32kGetCurrentThread());
+
+    W32kFreeWindowTree(Window);
+}
+
 BOOLEAN
 W32kDestroyWindow(
     _Inout_ PW32K_WINDOW Window)
 {
     W32K_THREAD_LOCK WindowLock;
-    W32K_THREAD_LOCK OtherLock;
     PW32K_WINDOW Desktop;
     PW32K_WINDOW Other;
     W32K_POOL_LOCK OwnedLock;
@@ -746,14 +834,12 @@ W32kDestroyWindow(
             /* The default IME window outlives the window that owns it for now */
             if (Other->Thread == Window->Thread && W32kWindowHandle(Other) != W32kDefaultImeWindow(Other->Thread))
             {
-                W32kThreadLock(Other, &OtherLock);
-                W32kDestroyWindow(Other);
-                W32kThreadUnlock(&OtherLock);
+                W32kDestroyWindowUnlessHooked(Other);
             }
             else
             {
                 W32kLeaveChildInput(Other, Window);
-                Other->Owner = NULL;
+                W32kSetWindowOwner(Other, NULL);
                 W32kUpdateWindowView(Other);
             }
         }
@@ -779,6 +865,57 @@ W32kDestroyWindow(
     return TRUE;
 }
 
+/* The children other threads created below a window that goes with its thread are hidden and wait, without a parent, until
+ * their own threads look for a message */
+static
+VOID
+W32kOrphanOtherChildren(
+    _Inout_ PW32K_WINDOW Window)
+{
+    PW32K_WINDOW Child;
+    PLIST_ENTRY Entry;
+    PLIST_ENTRY Next;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    for (Entry = Window->Children.Flink; Entry != &Window->Children; Entry = Next)
+    {
+        Next = Entry->Flink;
+        Child = CONTAINING_RECORD(Entry, W32K_WINDOW, SiblingLink);
+        if (Child->Thread == NULL || Child->Thread == Window->Thread)
+        {
+            W32kOrphanOtherChildren(Child);
+            continue;
+        }
+        if (W32kPostWindowDestroy(Child))
+        {
+            Child->DestroyFollowsParent = TRUE;
+            W32kOrphanChild(Child, Window);
+        }
+    }
+}
+
+/* The place of a visible child in the client area of a parent that stays */
+static
+BOOLEAN
+W32kGetPlaceInParent(
+    _In_ PW32K_WINDOW Window,
+    _Out_ PW32K_RGN Place)
+{
+    PW32K_WINDOW Parent = Window->Parent;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    W32kRgnInitialize(Place);
+    if (!(Window->Style & WS_VISIBLE) || Parent == NULL || Parent->Thread == NULL || Parent->Thread == Window->Thread ||
+        (Parent->Flags & (W32K_WINDOW_DESKTOP | W32K_WINDOW_MESSAGE)))
+        return FALSE;
+    if (!W32kGetWindowVisibleRegion(Window, DCX_WINDOW, Place) || Place->Count == 0)
+        return FALSE;
+    W32kRgnOffset(Place, -Parent->ClientRect.left, -Parent->ClientRect.top);
+    return TRUE;
+}
+
 VOID
 W32kDestroyThreadWindows(
     _Inout_ PW32K_THREAD W32Thread)
@@ -787,17 +924,38 @@ W32kDestroyThreadWindows(
     PW32K_WINDOW Foreground = W32kGetForegroundWindow();
     BOOLEAN HadForeground = Foreground != NULL && Foreground->Thread == W32Thread;
     HWND Next = W32kForegroundAfterThread(W32Thread);
+    PW32K_WINDOW NextWindow;
+    W32K_THREAD_LOCK ParentLock;
+    PW32K_WINDOW Parent;
     PW32K_WINDOW Window;
+    BOOLEAN Uncovers;
+    W32K_RGN Place;
 
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
 
+    /* The threads of its children keep the input queue, unless a window of another queue comes to the foreground */
+    NextWindow = W32kValidateWindow(Next);
+    if (!HadForeground || NextWindow == NULL || W32kWindowInput(NextWindow) == W32kThreadInput(W32Thread))
+        W32kPassInputToChildThread(W32Thread);
     while (!IsListEmpty(&Queue->Windows))
     {
         Window = CONTAINING_RECORD(Queue->Windows.Flink, W32K_WINDOW, ThreadLink);
         ASSERT(Window->Thread == W32Thread);
         W32kShellThreadWindowGone(Window);
+        Parent = Window->Parent;
+        Uncovers = W32kGetPlaceInParent(Window, &Place);
+        W32kOrphanOtherChildren(Window);
+        if (Uncovers)
+            W32kThreadLock(Parent, &ParentLock);
         W32kFreeWindowTreeSilently(Window);
+        if (Uncovers)
+        {
+            if (W32kWindowAlive(Parent))
+                W32kRedrawWindow(Parent, &Place, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+            W32kThreadUnlock(&ParentLock);
+        }
+        W32kRgnFree(&Place);
     }
     if (HadForeground && W32Thread->Desktop != NULL)
         W32kPassForegroundOn(W32Thread->Desktop, Next);
@@ -1211,8 +1369,23 @@ W32kCreateSequence(
 
     ASSERT(W32kIsUserLockedExclusive());
 
+    /* The creation hook still sees the styles as they were asked for, and a window that is not layered yet */
+    Window->ExStyle &= ~WS_EX_LAYERED;
+    W32kUpdateWindowView(Window);
     if (!W32kCbtCreateAllowed(Window, Create))
         return FALSE;
+    Window->ExStyle |= Create->dwExStyle & WS_EX_LAYERED;
+    W32kUpdateWindowView(Window);
+    if ((Window->Style & (WS_CHILD | WS_POPUP)) != WS_CHILD)
+    {
+        Window->Style |= WS_CLIPSIBLINGS;
+        if (!(Window->Style & WS_POPUP))
+        {
+            Window->Style |= WS_CAPTION;
+            Window->ExStyle |= WS_EX_WINDOWEDGE;
+        }
+        W32kUpdateWindowView(Window);
+    }
     Width = Create->cx;
     Height = Create->cy;
 
@@ -1266,6 +1439,7 @@ W32kCreateSequence(
     Result = W32kSendMessage(Window, WM_CREATE, 0, (LPARAM)Create, TRUE);
     if ((Window->Flags & W32K_WINDOW_KERNEL_DESTROYED) || Result == -1)
         return FALSE;
+    Window->FrameParts |= W32K_FRAME_REPORTED;
     W32kNotifyWinEvent(EVENT_OBJECT_CREATE, Window, OBJID_WINDOW, 0);
     if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
         return FALSE;
@@ -1290,10 +1464,7 @@ W32kCreateSequence(
         Flags = W32kMinMaximize(Window, (StateStyle & WS_MINIMIZE) ? SW_MINIMIZE : SW_MAXIMIZE, &Rect);
         if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
             return FALSE;
-        Flags |= SWP_FRAMECHANGED;
-        if (!(Create->style & WS_VISIBLE) || (Window->Style & WS_CHILD) || W32kThreadInput(Window->Thread) == NULL ||
-            W32kThreadInput(Window->Thread)->Active != NULL)
-            Flags |= SWP_NOACTIVATE;
+        Flags |= SWP_FRAMECHANGED | SWP_NOACTIVATE;
         W32kSetWindowPos(Window, NULL, Rect.left, Rect.top, Rect.right - Rect.left, Rect.bottom - Rect.top, Flags);
         if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
             return FALSE;
@@ -1368,6 +1539,11 @@ W32kResolveCreateParent(
     }
     if ((Create->style & (WS_CHILD | WS_POPUP)) == WS_CHILD)
     {
+        if (Parent->NcDestroySent || Parent->GoneParent != NULL)
+        {
+            W32kSetLastError(ERROR_INVALID_PARAMETER);
+            return NULL;
+        }
         if ((Parent->ExStyle & WS_EX_LAYOUTRTL) && !(Parent->ExStyle & WS_EX_NOINHERITLAYOUT))
             Create->dwExStyle |= WS_EX_LAYOUTRTL;
         return Parent;
@@ -1410,6 +1586,7 @@ W32kCreateWindowLocked(
         W32kSetLastNtError(Status);
         return NULL;
     }
+    W32kPrepareFirstWindow(W32Thread);
     if (W32Thread->Desktop == NULL || W32kFullDesktop(W32Thread->Desktop) == NULL)
     {
         W32kSetLastError(ERROR_ACCESS_DENIED);
@@ -1443,7 +1620,7 @@ W32kCreateWindowLocked(
     W32kThreadLock(Window, &WindowLock);
 
     Window->Parent = Parent;
-    Window->Owner = Owner;
+    W32kSetWindowOwner(Window, Owner);
     W32kInheritCloak(Window);
     if ((Parent->Flags & (W32K_WINDOW_DESKTOP | W32K_WINDOW_MESSAGE)) || Parent->DpiHosting == DPI_HOSTING_BEHAVIOR_MIXED)
         Window->DpiContext = W32kThreadDpiContext(W32Thread);
@@ -1460,14 +1637,6 @@ W32kCreateWindowLocked(
     Window->NormalRect.top = Create->y;
     Window->NormalRect.right = (LONG)((ULONG)Create->x + (ULONG)Create->cx);
     Window->NormalRect.bottom = (LONG)((ULONG)Create->y + (ULONG)Create->cy);
-    if ((Window->Style & (WS_CHILD | WS_POPUP)) != WS_CHILD)
-    {
-        Window->Style |= WS_CLIPSIBLINGS;
-        if (!(Window->Style & WS_POPUP))
-            Window->Style |= WS_CAPTION;
-    }
-    if ((Window->Style & (WS_DLGFRAME | WS_THICKFRAME)) && !(Window->Style & (WS_CHILD | WS_POPUP)))
-        Window->ExStyle |= WS_EX_WINDOWEDGE;
     if (!(Window->Style & (WS_CHILD | WS_POPUP)))
         Window->Flags |= W32K_WINDOW_NEED_SIZE;
     if ((Window->Style & (WS_CHILD | WS_POPUP)) == WS_CHILD)
@@ -1486,6 +1655,7 @@ W32kCreateWindowLocked(
         Create->lpszClass = Context->ClassName;
     }
 
+    W32kUpdateWindowView(Window);
     if (!W32kCreateSequence(Window, Parent, Context))
     {
         if (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
@@ -1729,16 +1899,6 @@ NtUserDestroyWindow(
 
 static
 ULONG_PTR
-W32kGetWindowProcFor(
-    _In_ PW32K_WINDOW Window,
-    _In_ BOOLEAN Ansi)
-{
-    return W32kClientProcFor(Window->Thread != NULL ? W32kFullProcess(Window->Thread->Process) : NULL, Window->Class, Window->ProcIndex,
-                             Window->WindowProc, !(Window->Flags & W32K_WINDOW_UNICODE), Ansi);
-}
-
-static
-ULONG_PTR
 W32kSetWindowLongLocked(
     _Inout_ PW32K_WINDOW Window,
     _In_ INT Offset,
@@ -1799,6 +1959,14 @@ W32kSetWindowLongLocked(
         return Previous;
     }
 
+    /* A 64-bit program cannot set a pointer through 32 bits */
+    if (Size < sizeof(PVOID) && (Offset == GWLP_WNDPROC || Offset == GWLP_HINSTANCE || Offset == GWLP_HWNDPARENT) &&
+        PsGetCurrentProcessWow64Process() == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_INDEX);
+        return 0;
+    }
+
     switch (Offset)
     {
         case GWL_STYLE:
@@ -1815,9 +1983,13 @@ W32kSetWindowLongLocked(
                 return 0;
             if (Offset == GWL_STYLE)
             {
-                /* WS_CHILD is not changed through SetWindowLong and WS_MINIMIZE and WS_MAXIMIZE need SetWindowPos */
-                StyleChange.styleNew = (StyleChange.styleNew & ~WS_CHILD) | (Window->Style & WS_CHILD);
+                /* Siblings always clip a top-level window, and an icon opens only through ShowWindow */
+                if (Window->Parent != NULL && (Window->Parent->Flags & W32K_WINDOW_DESKTOP))
+                    StyleChange.styleNew |= WS_CLIPSIBLINGS;
+                StyleChange.styleNew |= Window->Style & WS_MINIMIZE;
                 Window->Style = StyleChange.styleNew;
+                Window->ExStyle = W32kFixExStyle(Window->Style, Window->ExStyle);
+                W32kStyleChanged(Window);
             }
             else
             {
@@ -1849,18 +2021,20 @@ W32kSetWindowLongLocked(
                 W32kSetLastError(ERROR_ACCESS_DENIED);
                 return 0;
             }
-            Previous = W32kGetWindowProcFor(Window, Ansi);
-            W32kTakeClientProc(W32kFullProcess(Window->Thread->Process), Value, Ansi, &Window->ProcIndex, &Window->WindowProc,
-                               &AnsiProc);
-            if (Window->ProcIndex == W32K_NO_CLIENT_PROC)
+            Previous = W32kWindowProcFor(Window, Ansi);
+            /* Without a procedure the window keeps its own and only takes on the character set of the caller */
+            AnsiProc = Ansi;
+            if (Value != 0)
             {
-                if (AnsiProc)
-                    Window->Flags &= ~W32K_WINDOW_UNICODE;
-                else
-                    Window->Flags |= W32K_WINDOW_UNICODE;
+                W32kTakeClientProc(W32kFullProcess(Window->Thread->Process), Value, Ansi, &Window->ProcIndex,
+                                   &Window->WindowProc, &AnsiProc);
+                Window->Flags &= ~W32K_WINDOW_SERVER_PROC;
+                Window->ServerProc = NULL;
             }
-            Window->Flags &= ~W32K_WINDOW_SERVER_PROC;
-            Window->ServerProc = NULL;
+            if (AnsiProc)
+                Window->Flags &= ~W32K_WINDOW_UNICODE;
+            else
+                Window->Flags |= W32K_WINDOW_UNICODE;
             break;
 
         case GWLP_HINSTANCE:
@@ -1875,7 +2049,7 @@ W32kSetWindowLongLocked(
 
         case GWLP_USERDATA:
             Previous = Window->UserData;
-            Window->UserData = Value;
+            Window->UserData = Size == sizeof(WORD) ? (ULONG)MAKELONG(Value, HIWORD(Previous)) : Value;
             break;
 
         case GWLP_HWNDPARENT:
@@ -1901,7 +2075,7 @@ W32kSetWindowLongLocked(
             if (Owner != Window->Owner)
             {
                 W32kLeaveChildInput(Window, Window->Owner);
-                Window->Owner = Owner;
+                W32kSetWindowOwner(Window, Owner);
                 /* FIXME: a join that fails for want of memory leaves the window on its own input */
                 if (Owner != NULL && Window->Class->ProcIndex != W32kProcIme)
                     W32kJoinChildInput(Window, Owner);
@@ -1958,8 +2132,7 @@ NtUserSetWindowLong(
     _In_ LONG Value,
     _In_ BOOL Ansi)
 {
-    return (LONG)W32kSetWindowLongService(Handle, Offset, (ULONG_PTR)(LONG_PTR)Value,
-                                          Offset >= 0 ? sizeof(LONG) : sizeof(LONG_PTR), Ansi);
+    return (LONG)W32kSetWindowLongService(Handle, Offset, (ULONG_PTR)(LONG_PTR)Value, sizeof(LONG), Ansi);
 }
 
 LONG_PTR
@@ -1980,7 +2153,7 @@ NtUserSetWindowWord(
     _In_ INT Offset,
     _In_ WORD Value)
 {
-    if (Offset < 0)
+    if (Offset < 0 && Offset != GWLP_USERDATA)
     {
         W32kSetLastError(ERROR_INVALID_INDEX);
         return 0;
@@ -2047,6 +2220,21 @@ NtUserInternalGetWindowText(
     return (INT)Length;
 }
 
+/* The window GetParent names: the owner of a popup, the parent of a child, nothing for an overlapped window */
+static
+PW32K_WINDOW
+W32kStyleParent(
+    _In_ PW32K_WINDOW Window)
+{
+    ASSERT(W32kIsUserLocked());
+
+    if (Window->Flags & (W32K_WINDOW_DESKTOP | W32K_WINDOW_MESSAGE))
+        return NULL;
+    if (Window->Style & WS_POPUP)
+        return Window->Owner;
+    return (Window->Style & WS_CHILD) ? Window->Parent : NULL;
+}
+
 HWND
 NTAPI
 NtUserGetAncestor(
@@ -2056,6 +2244,7 @@ NtUserGetAncestor(
     PW32K_WINDOW Window;
     PW32K_WINDOW Result = NULL;
     PW32K_WINDOW Desktop;
+    PW32K_WINDOW Next;
     HWND Answer;
 
     PAGED_CODE();
@@ -2074,21 +2263,31 @@ NtUserGetAncestor(
     {
         case GA_PARENT:
             Result = Window->Parent;
+            if (Result == NULL && Window->GoneParent != NULL)
+            {
+                Answer = Window->GoneParent;
+                W32kLeaveUser();
+                return Answer;
+            }
             break;
         case GA_ROOT:
             Result = Window;
-            while (Result->Parent != NULL && Result->Parent != Desktop && (Result->Style & WS_CHILD))
+            while (Result->Parent != NULL && Result->Parent != Desktop && !(Result->Parent->Flags & W32K_WINDOW_MESSAGE))
                 Result = Result->Parent;
             if (Result->Flags & (W32K_WINDOW_DESKTOP | W32K_WINDOW_MESSAGE))
                 Result = NULL;
             break;
         case GA_ROOTOWNER:
             Result = Window;
-            while (Result->Parent != NULL && Result->Parent != Desktop && (Result->Style & WS_CHILD))
-                Result = Result->Parent;
-            while (Result->Owner != NULL)
-                Result = Result->Owner;
-            if (Result->Flags & (W32K_WINDOW_DESKTOP | W32K_WINDOW_MESSAGE))
+            while ((Next = W32kStyleParent(Result)) != NULL)
+                Result = Next;
+            if ((Result->Style & WS_POPUP) && Result->GoneOwner != NULL)
+            {
+                Answer = Result->GoneOwner;
+                W32kLeaveUser();
+                return Answer;
+            }
+            if (Result == Window && (Result->Flags & (W32K_WINDOW_DESKTOP | W32K_WINDOW_MESSAGE)))
                 Result = NULL;
             break;
         default:
@@ -2128,6 +2327,7 @@ W32kFindWindowLocked(
     _In_opt_ PCUNICODE_STRING Title)
 {
     PW32K_WINDOW Parent;
+    PW32K_WINDOW Other = NULL;
     PW32K_WINDOW After = NULL;
     PW32K_WINDOW Window;
     PLIST_ENTRY Entry;
@@ -2158,10 +2358,18 @@ W32kFindWindowLocked(
         W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return NULL;
     }
+    /* Without a parent the message-only windows come after the top-level ones */
+    if (ParentHandle == NULL)
+        Other = W32kFullDesktop(W32Thread->Desktop)->MessageWindow;
 
     if (ChildAfter != NULL)
     {
         After = W32kValidateWindow(ChildAfter);
+        if (After != NULL && Other != NULL && After->Parent == Other)
+        {
+            Parent = Other;
+            Other = NULL;
+        }
         if (After == NULL || After->Parent != Parent)
         {
             W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
@@ -2170,13 +2378,20 @@ W32kFindWindowLocked(
     }
 
     Entry = (After != NULL) ? After->SiblingLink.Flink : Parent->Children.Flink;
-    for (; Entry != &Parent->Children; Entry = Entry->Flink)
+    for (;;)
     {
-        Window = CONTAINING_RECORD(Entry, W32K_WINDOW, SiblingLink);
-        if (W32kWindowMatches(Window, Atom, Title))
-            return W32kWindowHandle(Window);
+        for (; Entry != &Parent->Children; Entry = Entry->Flink)
+        {
+            Window = CONTAINING_RECORD(Entry, W32K_WINDOW, SiblingLink);
+            if (W32kWindowMatches(Window, Atom, Title))
+                return W32kWindowHandle(Window);
+        }
+        if (Other == NULL)
+            return NULL;
+        Parent = Other;
+        Other = NULL;
+        Entry = Parent->Children.Flink;
     }
-    return NULL;
 }
 
 HWND
@@ -2885,7 +3100,7 @@ W32kSetParentLocked(
         return NULL;
     }
     /* FIXME: the error Windows gives for a parent on another desktop is not confirmed */
-    if ((Window->Flags & (W32K_WINDOW_DESKTOP | W32K_WINDOW_MESSAGE)) || Parent->Desktop != Window->Desktop)
+    if (Window->NcDestroySent || Window->GoneParent != NULL || (Window->Flags & (W32K_WINDOW_DESKTOP | W32K_WINDOW_MESSAGE)) || Parent->Desktop != Window->Desktop)
     {
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
@@ -2931,7 +3146,9 @@ W32kSetParentLocked(
     /* FIXME: a join that fails for want of memory leaves the reparented child on its own input */
     W32kJoinChildInput(Window, Parent);
     W32kInvalidateDces();
-    W32kSetWindowPos(Window, HWND_TOP, Rect.left, Rect.top, 0, 0, SWP_NOSIZE);
+    W32kNotifyWinEvent(EVENT_OBJECT_PARENTCHANGE, Window, OBJID_WINDOW, 0);
+    if (W32kWindowAlive(Window))
+        W32kSetWindowPos(Window, HWND_TOP, Rect.left, Rect.top, 0, 0, SWP_NOSIZE);
     if (WasVisible && W32kWindowAlive(Window))
         W32kShowWindow(Window, SW_SHOW);
 

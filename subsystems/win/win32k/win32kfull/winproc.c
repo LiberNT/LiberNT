@@ -164,6 +164,28 @@ W32kClientProcFor(
     return W32kGetClientProcHandle(FullProcess, Proc, ProcAnsi);
 }
 
+ULONG_PTR
+W32kWindowProcFor(
+    _In_ PW32K_WINDOW Window,
+    _In_ BOOLEAN Ansi)
+{
+    PW32K_FULL_PROCESS FullProcess = (Window->Thread != NULL) ? W32kFullProcess(Window->Thread->Process) : NULL;
+    BOOLEAN ProcAnsi = !(Window->Flags & W32K_WINDOW_UNICODE);
+    LONG ProcIndex = Window->ProcIndex;
+    ULONG_PTR Proc = Window->WindowProc;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    /* An edit control keeps the character set of its text whoever subclasses it */
+    if (ProcIndex == W32kProcEdit && ProcAnsi != Ansi && FullProcess != NULL && FullProcess->Pfns.Initialized)
+    {
+        Proc = ProcAnsi ? FullProcess->Pfns.ProcsA[ProcIndex] : FullProcess->Pfns.ProcsW[ProcIndex];
+        ProcIndex = W32K_NO_CLIENT_PROC;
+    }
+    return W32kClientProcFor(FullProcess, Window->Class, ProcIndex, Proc, ProcAnsi, Ansi);
+}
+
 /* A new procedure of a window or class: one of user32's own, one behind a handle, or an address of the caller's character set */
 VOID
 W32kTakeClientProc(
@@ -195,11 +217,10 @@ W32kTakeClientProc(
     {
         *Proc = Entry->Proc;
         *ProcAnsi = Entry->Ansi;
-        return;
     }
     for (Index = 0; Index < W32kProcCount && FullProcess->Pfns.Initialized; Index++)
     {
-        if (Value == FullProcess->Pfns.ProcsA[Index] || Value == FullProcess->Pfns.ProcsW[Index])
+        if (*Proc == FullProcess->Pfns.ProcsA[Index] || *Proc == FullProcess->Pfns.ProcsW[Index])
         {
             *ProcIndex = Index;
             return;
@@ -260,8 +281,7 @@ NtUserGetCPD(
             }
             Class = Window->Class;
             if (Flags & W32K_CPD_WINDOW)
-                Result = W32kClientProcFor(FullProcess, Class, Window->ProcIndex, Window->WindowProc,
-                                           !(Window->Flags & W32K_WINDOW_UNICODE), Ansi);
+                Result = W32kWindowProcFor(Window, Ansi);
             else
                 Result = W32kClientProcFor(FullProcess, Class, Class->ProcIndex, Class->WindowProc,
                                            (Class->Flags & W32K_CLASS_ANSI) != 0, Ansi);

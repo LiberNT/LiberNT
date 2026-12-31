@@ -94,6 +94,7 @@ extern void SCROLL_TrackScrollBar( HWND hwnd, INT scrollbar, POINT pt );
 /* combo box */
 
 /* undocuser.h has them too, but it spells WM_SYSTIMER differently from ntuser.h */
+#define WM_CBLOSTTEXTFOCUS      0x0167
 #define LBCB_STARTTRACK         0x01ae
 #define LBCB_ENDTRACK           0x01af
 

@@ -1597,6 +1597,11 @@ static NTSTATUS WINAPI wow64_NtUserRimDeviceChange( void *arg, ULONG size )
     return dispatch_callback( NtUserRimDeviceChange, arg, size );
 }
 
+static NTSTATUS WINAPI wow64_NtUserLanguageCodePage( void *arg, ULONG size )
+{
+    return dispatch_callback( NtUserLanguageCodePage, arg, size );
+}
+
 static NTSTATUS WINAPI wow64_NtUserDelegateProc( void *arg, ULONG size )
 {
     return dispatch_callback( NtUserDelegateProc, arg, size );

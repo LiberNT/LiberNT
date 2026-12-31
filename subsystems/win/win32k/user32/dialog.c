@@ -450,6 +450,32 @@ HFONT create_message_font( const LOGFONTW *font )
  *       (it's more compatible to do it here, as under Windows the owner
  *       is never disabled if the dialog fails because of an invalid template)
  */
+/***********************************************************************
+ *           DIALOG_UpdateDefaultButton
+ *
+ * The push button that gets the focus becomes the default one, any other
+ * control gives the look back to the default button of the dialog.
+ */
+static void DIALOG_UpdateDefaultButton( HWND hwndDlg, HWND hwndOld, HWND hwndNext )
+{
+    DWORD next_code = SendMessageW( hwndNext, WM_GETDLGCODE, 0, 0 );
+    DWORD old_code = hwndOld ? SendMessageW( hwndOld, WM_GETDLGCODE, 0, 0 ) : 0;
+    DWORD def_id = SendMessageW( hwndDlg, DM_GETDEFID, 0, 0 );
+    HWND hwndDefault = HIWORD(def_id) == DC_HASDEFID ? GetDlgItem( hwndDlg, LOWORD(def_id) ) : NULL;
+    HWND hwndTarget = next_code & (DLGC_DEFPUSHBUTTON | DLGC_UNDEFPUSHBUTTON) ? hwndNext : hwndDefault;
+    DWORD code;
+
+    if (hwndOld != hwndTarget && old_code & DLGC_DEFPUSHBUTTON)
+        SendMessageW( hwndOld, BM_SETSTYLE, BS_PUSHBUTTON, TRUE );
+    if (hwndDefault && hwndDefault != hwndOld && hwndDefault != hwndTarget &&
+        SendMessageW( hwndDefault, WM_GETDLGCODE, 0, 0 ) & DLGC_DEFPUSHBUTTON)
+        SendMessageW( hwndDefault, BM_SETSTYLE, BS_PUSHBUTTON, TRUE );
+    if (!hwndTarget) return;
+    code = hwndTarget == hwndNext ? next_code : SendMessageW( hwndTarget, WM_GETDLGCODE, 0, 0 );
+    if (code & DLGC_UNDEFPUSHBUTTON)
+        SendMessageW( hwndTarget, BM_SETSTYLE, BS_DEFPUSHBUTTON, TRUE );
+}
+
 static HWND DIALOG_CreateIndirect( HINSTANCE hInst, LPCVOID dlgTemplate,
                                    HWND owner, DLGPROC dlgProc, LPARAM param,
                                    BOOL unicode, HWND *modal_owner )
@@ -690,6 +716,7 @@ static HWND DIALOG_CreateIndirect( HINSTANCE hInst, LPCVOID dlgTemplate,
             HWND focus = GetNextDlgTabItem( hwnd, 0, FALSE );
             if (!focus) focus = GetNextDlgGroupItem( hwnd, 0, FALSE );
             if (SendMessageW( hwnd, WM_INITDIALOG, (WPARAM)focus, param ) && IsWindow( hwnd ) &&
+                !(dlgInfo->flags & DF_END) &&
                 ((~template.style & DS_CONTROL) || (template.style & WS_VISIBLE)))
             {
                 /* By returning TRUE, app has requested a default focus assignment.
@@ -702,11 +729,16 @@ static HWND DIALOG_CreateIndirect( HINSTANCE hInst, LPCVOID dlgTemplate,
                     if (SendMessageW( focus, WM_GETDLGCODE, 0, 0 ) & DLGC_HASSETSEL)
                         SendMessageW( focus, EM_SETSEL, 0, MAXLONG );
                     NtUserSetFocus( focus );
+                    DIALOG_UpdateDefaultButton( hwnd, NULL, focus );
                 }
                 else
                 {
                     if (!(template.style & WS_CHILD))
+                    {
+                        if (SendMessageW( hwnd, WM_GETDLGCODE, 0, 0 ) & DLGC_HASSETSEL)
+                            SendMessageW( hwnd, EM_SETSEL, 0, -1 );
                         NtUserSetFocus( hwnd );
+                    }
                 }
             }
         }
@@ -717,7 +749,8 @@ static HWND DIALOG_CreateIndirect( HINSTANCE hInst, LPCVOID dlgTemplate,
         if (!(template.style & WS_CHILD))
             SendMessageW( hwnd, WM_CHANGEUISTATE, MAKEWPARAM( UIS_INITIALIZE, 0 ), 0 );
 
-        if (template.style & WS_VISIBLE && !(GetWindowLongW( hwnd, GWL_STYLE ) & WS_VISIBLE))
+        if (template.style & WS_VISIBLE && IsWindow( hwnd ) && !(dlgInfo->flags & DF_END) &&
+            !(GetWindowLongW( hwnd, GWL_STYLE ) & WS_VISIBLE))
         {
             NtUserShowWindow( hwnd, SW_SHOWNORMAL ); /* SW_SHOW doesn't always work */
             UpdateWindow( hwnd );
@@ -813,7 +846,8 @@ INT_PTR DIALOG_DoDialogBox( HWND hwnd, HWND owner )
                 if (bFirstEmpty)
                 {
                     /* ShowWindow the first time the queue goes empty */
-                    NtUserShowWindow( hwnd, SW_SHOWNORMAL );
+                    if (!NtUserShowWindow( hwnd, SW_SHOWNORMAL ))
+                        NtUserNotifyWinEvent( EVENT_SYSTEM_DIALOGSTART, hwnd, OBJID_WINDOW, 0 );
                     bFirstEmpty = FALSE;
                 }
                 if (!(GetWindowLongW( hwnd, GWL_STYLE ) & DS_NOIDLEMSG))
@@ -929,6 +963,7 @@ INT_PTR WINAPI DialogBoxIndirectParamW(HINSTANCE hInstance, LPCDLGTEMPLATEW temp
 BOOL WINAPI EndDialog( HWND hwnd, INT_PTR retval )
 {
     DIALOGINFO * dlgInfo;
+    BOOL was_active;
     HWND owner;
 
     TRACE("%p %Id\n", hwnd, retval );
@@ -938,6 +973,7 @@ BOOL WINAPI EndDialog( HWND hwnd, INT_PTR retval )
         ERR("got invalid window handle (%p); buggy app !?\n", hwnd);
         return FALSE;
     }
+    was_active = hwnd == GetActiveWindow();
     dlgInfo->idResult = retval;
     dlgInfo->flags |= DF_END;
 
@@ -947,7 +983,7 @@ BOOL WINAPI EndDialog( HWND hwnd, INT_PTR retval )
 
     /* Windows sets the focus to the dialog itself in EndDialog */
 
-    if (IsChild(hwnd, GetFocus()))
+    if (was_active && IsChild(hwnd, GetFocus()))
        NtUserSetFocus( hwnd );
 
     /* Don't have to send a ShowWindow(SW_HIDE), just do
@@ -956,14 +992,11 @@ BOOL WINAPI EndDialog( HWND hwnd, INT_PTR retval )
     NtUserSetWindowPos( hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE
                         | SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW );
 
-    if (hwnd == GetActiveWindow())
-    {
-        /* If this dialog was given an owner then set the focus to that owner. */
-        if (owner)
-            NtUserSetForegroundWindow( owner );
-        else
-            NtUserActivateOtherWindow( hwnd );
-    }
+    /* If this dialog was given an owner then set the focus to that owner. */
+    if (was_active && owner)
+        NtUserSetActiveWindow( owner );
+    else if (hwnd == GetActiveWindow())
+        NtUserActivateOtherWindow( hwnd );
 
     /* unblock dialog loop */
     PostMessageA(hwnd, WM_NULL, 0, 0);
@@ -1077,6 +1110,13 @@ static HWND DIALOG_FindMsgDestination( HWND hwndDlg )
  *
  * Callback helper for DIALOG_FixChildrenOnChangeFocus
  */
+
+/* A dialog whose focus and accelerator cues already show is not asked to show them */
+static void DIALOG_ShowCues( HWND dialog, WORD cues )
+{
+    if (DefWindowProcW( dialog, WM_QUERYUISTATE, 0, 0 ) & cues)
+        SendMessageW( dialog, WM_CHANGEUISTATE, MAKEWPARAM( UIS_CLEAR, cues ), 0 );
+}
 
 static BOOL CALLBACK DIALOG_FixOneChildOnChangeFocus (HWND hwndChild,
         LPARAM lParam)
@@ -1255,12 +1295,27 @@ BOOL WINAPI IsDialogMessageW( HWND hwndDlg, LPMSG msg )
             if (!(dlgCode & DLGC_WANTARROWS))
             {
                 BOOL fPrevious = (msg->wParam == VK_LEFT || msg->wParam == VK_UP);
-                HWND hwndNext = GetNextDlgGroupItem( hwndDlg, msg->hwnd, fPrevious );
+                HWND hwndFirst = msg->hwnd;
+                HWND hwndNext;
 
-                SendMessageW( hwndDlg, WM_CHANGEUISTATE, MAKEWPARAM( UIS_CLEAR, UISF_HIDEFOCUS ), 0 );
-                if (hwndNext && SendMessageW( hwndNext, WM_GETDLGCODE, msg->wParam, (LPARAM)msg ) == (DLGC_BUTTON | DLGC_RADIOBUTTON))
+                DIALOG_ShowCues( hwndDlg, UISF_HIDEFOCUS );
+                /* Static controls are skipped */
+                for (hwndNext = GetNextDlgGroupItem( hwndDlg, hwndFirst, fPrevious );
+                     hwndNext && hwndNext != hwndFirst;
+                     hwndNext = GetNextDlgGroupItem( hwndDlg, hwndNext, fPrevious ))
                 {
+                    dlgCode = SendMessageW( hwndNext, WM_GETDLGCODE, msg->wParam, (LPARAM)msg );
+                    if (!(dlgCode & DLGC_STATIC)) break;
+                }
+                if (!hwndNext) return TRUE;
+                if (hwndNext == hwndFirst)
+                    dlgCode = SendMessageW( hwndNext, WM_GETDLGCODE, msg->wParam, (LPARAM)msg );
+                if ((dlgCode & (DLGC_BUTTON | DLGC_RADIOBUTTON)) == (DLGC_BUTTON | DLGC_RADIOBUTTON))
+                {
+                    if (SendMessageW( hwndNext, WM_GETDLGCODE, 0, 0 ) & DLGC_HASSETSEL)
+                        SendMessageW( hwndNext, EM_SETSEL, 0, -1 );
                     NtUserSetFocus( hwndNext );
+                    DIALOG_UpdateDefaultButton( hwndDlg, msg->hwnd, hwndNext );
                     if ((GetWindowLongW( hwndNext, GWL_STYLE ) & BS_TYPEMASK) == BS_AUTORADIOBUTTON &&
                         SendMessageW( hwndNext, BM_GETCHECK, 0, 0 ) != BST_CHECKED)
                         SendMessageW( hwndNext, BM_CLICK, 1, 0 );
@@ -1752,18 +1807,19 @@ static BOOL DIALOG_DlgDirSelect( HWND hwnd, LPWSTR str, INT len,
     WCHAR *buffer, *ptr;
     INT item, size;
     BOOL ret;
+    DWORD error = GetLastError();
     HWND listbox = GetDlgItem( hwnd, id );
 
     TRACE("%p %s %d\n", hwnd, unicode ? debugstr_w(str) : debugstr_a((LPSTR)str), id );
-    if (!listbox) return FALSE;
+    if (!listbox) goto failed;
 
     item = SendMessageW(listbox, combo ? CB_GETCURSEL : LB_GETCURSEL, 0, 0 );
-    if (item == LB_ERR) return FALSE;
+    if (item == LB_ERR) goto failed;
 
     size = SendMessageW(listbox, combo ? CB_GETLBTEXTLEN : LB_GETTEXTLEN, item, 0 );
-    if (size == LB_ERR) return FALSE;
+    if (size == LB_ERR) goto failed;
 
-    if (!(buffer = HeapAlloc( GetProcessHeap(), 0, (size+2) * sizeof(WCHAR) ))) return FALSE;
+    if (!(buffer = HeapAlloc( GetProcessHeap(), 0, (size+2) * sizeof(WCHAR) ))) goto failed;
 
     SendMessageW( listbox, combo ? CB_GETLBTEXT : LB_GETTEXT, item, (LPARAM)buffer );
 
@@ -1800,7 +1856,12 @@ static BOOL DIALOG_DlgDirSelect( HWND hwnd, LPWSTR str, INT len,
     else lstrcpynW( str, ptr, len );
     HeapFree( GetProcessHeap(), 0, buffer );
     TRACE("Returning %d %s\n", ret, unicode ? debugstr_w(str) : debugstr_a((LPSTR)str) );
+    SetLastError( error );
     return ret;
+
+failed:
+    SetLastError( error );
+    return FALSE;
 }
 
 

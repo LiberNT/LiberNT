@@ -678,7 +678,7 @@ W32kOwnImeWindow(
         if (Current == ImeWindow)
             return;
     }
-    ImeWindow->Owner = Owner;
+    W32kSetWindowOwner(ImeWindow, Owner);
     W32kBringImeWindows(Owner);
 }
 

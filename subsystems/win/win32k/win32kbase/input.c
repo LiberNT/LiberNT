@@ -133,6 +133,7 @@ W32kAllocInputQueue(VOID)
         Queue->KeyState[VK_NUMLOCK] |= W32K_KEY_TOGGLED;
     if (W32kKeyboardIndicators & KEYBOARD_SCROLL_LOCK_ON)
         Queue->KeyState[VK_SCROLL] |= W32K_KEY_TOGGLED;
+    RtlCopyMemory(Queue->KeyStateSync, W32kAsyncKeyState, sizeof(Queue->KeyStateSync));
     Queue->CursorLevel = W32kGetSystemMetric(SM_MOUSEPRESENT) ? 0 : -1;
     Queue->Cursor = W32kSystemCursors[W32kSystemCursorWait];
     if (Queue->Cursor != NULL)
@@ -567,12 +568,11 @@ W32kClampCursorPosition(
     ASSERT(W32kIsUserLockedExclusive());
 
     W32kGetCursorBounds(&Bounds);
-    if (Bounds.right <= Bounds.left || Bounds.bottom <= Bounds.top)
+    if (Bounds.right < Bounds.left || Bounds.bottom < Bounds.top)
         return;
-    Point->x = max(Point->x, Bounds.left);
-    Point->x = min(Point->x, Bounds.right - 1);
-    Point->y = max(Point->y, Bounds.top);
-    Point->y = min(Point->y, Bounds.bottom - 1);
+    /* In a bound without width the pointer jumps from its left edge to the pixel before it and back */
+    Point->x = (Point->x < Bounds.left) ? Bounds.left : min(Point->x, Bounds.right - 1);
+    Point->y = (Point->y < Bounds.top) ? Bounds.top : min(Point->y, Bounds.bottom - 1);
 }
 
 BOOLEAN
@@ -582,24 +582,15 @@ W32kSetCursorPosition(
     _In_ LONG Y)
 {
     POINT Previous;
-    RECT Bounds;
+    POINT Point = { X, Y };
 
     ASSERT(W32kIsUserLockedExclusive());
 
     W32kGetCursorPosition(&Previous);
-    W32kGetCursorBounds(&Bounds);
-    if (Bounds.right <= Bounds.left || Bounds.bottom <= Bounds.top)
-        return FALSE;
-    X = max(X, Bounds.left);
-    X = min(X, Bounds.right - 1);
-    Y = max(Y, Bounds.top);
-    Y = min(Y, Bounds.bottom - 1);
-    W32kCursorPosition.x = X;
-    W32kCursorPosition.y = Y;
+    W32kClampCursorPosition(&Point);
+    W32kCursorPosition = Point;
     W32kCursorPositionSet = TRUE;
-    ASSERT(X >= Bounds.left && X < Bounds.right);
-    ASSERT(Y >= Bounds.top && Y < Bounds.bottom);
-    if (Previous.x == X && Previous.y == Y)
+    if (Previous.x == Point.x && Previous.y == Point.y)
         return FALSE;
     if (W32kFullCallbacks.PointerMoved != NULL)
         W32kFullCallbacks.PointerMoved(FALSE);
@@ -681,7 +672,7 @@ NtUserClipCursor(
         _SEH2_END;
         if (Rect.left > Rect.right || Rect.top > Rect.bottom)
         {
-            W32kSetLastError(ERROR_INVALID_PARAMETER);
+            W32kSetLastError(ERROR_ACCESS_DENIED);
             return FALSE;
         }
     }
@@ -698,7 +689,14 @@ NtUserClipCursor(
     if (UserRect != NULL && Dpi != 0)
         W32kDpiRectToPhysical(&Rect, Dpi);
     W32kGetScreenBounds(&Screen);
-    if (UserRect == NULL || !W32kIntersectRect(&Rect, &Rect, &Screen))
+    if (UserRect != NULL)
+    {
+        Rect.left = max(Rect.left, Screen.left);
+        Rect.top = max(Rect.top, Screen.top);
+        Rect.right = min(Rect.right, Screen.right);
+        Rect.bottom = min(Rect.bottom, Screen.bottom);
+    }
+    if (UserRect == NULL || Rect.left > Rect.right || Rect.top > Rect.bottom)
     {
         W32kCursorClipped = FALSE;
     }
@@ -756,17 +754,16 @@ UCHAR
 NTAPI
 W32kSpecificKey(
     _In_ UCHAR Vk,
-    _In_ USHORT Scan,
-    _In_ BOOLEAN Extended)
+    _In_ BOOLEAN Right)
 {
     switch (Vk)
     {
         case VK_SHIFT:
-            return ((Scan & 0xff) == 0x36) ? VK_RSHIFT : VK_LSHIFT;
+            return Right ? VK_RSHIFT : VK_LSHIFT;
         case VK_CONTROL:
-            return Extended ? VK_RCONTROL : VK_LCONTROL;
+            return Right ? VK_RCONTROL : VK_LCONTROL;
         case VK_MENU:
-            return Extended ? VK_RMENU : VK_LMENU;
+            return Right ? VK_RMENU : VK_LMENU;
         default:
             return 0;
     }
@@ -916,6 +913,44 @@ W32kGetAsyncKeyState(
     return State;
 }
 
+/* The keys that changed since the last look, for a queue that got no message about them */
+VOID
+NTAPI
+W32kSyncKeyState(
+    _Inout_ PW32K_INPUT_QUEUE Queue)
+{
+    BOOLEAN Toggled;
+    ULONG Vk;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Queue != NULL);
+    ASSERT(Queue->Threads > 0);
+
+    for (Vk = 0; Vk < RTL_NUMBER_OF(Queue->KeyState); Vk++)
+    {
+        if (((W32kAsyncKeyState[Vk] ^ Queue->KeyStateSync[Vk]) & (W32K_KEY_DOWN | W32K_KEY_LOCKED)) == 0)
+            continue;
+        Queue->KeyStateSync[Vk] = W32kAsyncKeyState[Vk];
+        Toggled = (Vk == VK_CAPITAL) ? (W32kKeyboardIndicators & KEYBOARD_CAPS_LOCK_ON) != 0 :
+                  (Vk == VK_NUMLOCK) ? (W32kKeyboardIndicators & KEYBOARD_NUM_LOCK_ON) != 0 :
+                  (Vk == VK_SCROLL) ? (W32kKeyboardIndicators & KEYBOARD_SCROLL_LOCK_ON) != 0 :
+                  (W32kAsyncKeyState[Vk] & W32K_KEY_LOCKED) != 0;
+        Queue->KeyState[Vk] = (W32kAsyncKeyState[Vk] & W32K_KEY_DOWN) | (Toggled ? W32K_KEY_TOGGLED : 0);
+    }
+}
+
+VOID
+NTAPI
+W32kSetKeyStates(
+    _Inout_ PW32K_INPUT_QUEUE Queue,
+    _In_reads_(256) const UCHAR *State)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    RtlCopyMemory(Queue->KeyState, State, sizeof(Queue->KeyState));
+    RtlCopyMemory(Queue->KeyStateSync, W32kAsyncKeyState, sizeof(Queue->KeyStateSync));
+}
+
 SHORT
 NTAPI
 W32kGetKeyState(
@@ -938,7 +973,7 @@ W32kUpdateKeyStateForMessage(
     _Inout_ PW32K_INPUT_QUEUE Queue,
     _In_ UINT Message,
     _In_ WPARAM WParam,
-    _In_ LPARAM LParam)
+    _In_ UCHAR Specific)
 {
     UCHAR Vk = (UCHAR)WParam;
     BOOLEAN Down;
@@ -999,10 +1034,7 @@ W32kUpdateKeyStateForMessage(
         default:
             return;
     }
-    if (Vk == VK_PACKET)
-        return;
-    W32kUpdateKeyPair(Queue->KeyState, Vk, W32kSpecificKey(Vk, (USHORT)((LParam >> 16) & 0xff), (LParam & 0x01000000) != 0),
-                      Down, W32K_KEY_TOGGLED);
+    W32kUpdateKeyPair(Queue->KeyState, Vk, Specific, Down, W32K_KEY_TOGGLED);
 }
 
 /* FIXME: which callers may switch the session to OneCore input transforms, and what the mode changes, are not measured */

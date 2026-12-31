@@ -137,6 +137,114 @@ W32kPostSinkMouse(
                         Message == WM_MOUSEMOVE, Source);
 }
 
+static
+BOOLEAN
+W32kSinkTakesPointer(
+    _In_ PW32K_WINDOW Window)
+{
+    PW32K_FULL_PROCESS FullProcess = W32kFullProcess(Window->Thread->Process);
+
+    return W32kThreadQueue(Window->Thread)->MouseInPointer || (FullProcess != NULL && FullProcess->MouseInPointer);
+}
+
+/* What a mouse message says as a pointer message, by the buttons that are down after it */
+static
+POINTER_FLAGS
+W32kMousePointerFlags(
+    _In_ UINT Message,
+    _In_ WORD Buttons,
+    _In_ WORD Button,
+    _In_ BOOLEAN Down,
+    _Out_ POINTER_BUTTON_CHANGE_TYPE *Change,
+    _Out_ PUINT Pointer)
+{
+    static const struct
+    {
+        WORD Button;
+        POINTER_FLAGS Flag;
+        POINTER_BUTTON_CHANGE_TYPE Change;
+    } Map[] =
+    {
+        { MK_LBUTTON, POINTER_FLAG_FIRSTBUTTON, POINTER_CHANGE_FIRSTBUTTON_DOWN },
+        { MK_RBUTTON, POINTER_FLAG_SECONDBUTTON, POINTER_CHANGE_SECONDBUTTON_DOWN },
+        { MK_MBUTTON, POINTER_FLAG_THIRDBUTTON, POINTER_CHANGE_THIRDBUTTON_DOWN },
+        { MK_XBUTTON1, POINTER_FLAG_FOURTHBUTTON, POINTER_CHANGE_FOURTHBUTTON_DOWN },
+        { MK_XBUTTON2, POINTER_FLAG_FIFTHBUTTON, POINTER_CHANGE_FIFTHBUTTON_DOWN },
+    };
+    BOOLEAN Wheel = Message == WM_MOUSEWHEEL || Message == WM_MOUSEHWHEEL;
+    POINTER_FLAGS Flags = POINTER_FLAG_INRANGE;
+    ULONG Index;
+
+    C_ASSERT(POINTER_CHANGE_FIRSTBUTTON_UP == POINTER_CHANGE_FIRSTBUTTON_DOWN + 1);
+    C_ASSERT(POINTER_CHANGE_FIFTHBUTTON_UP == POINTER_CHANGE_FIFTHBUTTON_DOWN + 1);
+
+    *Change = POINTER_CHANGE_NONE;
+    *Pointer = WM_POINTERUPDATE;
+    for (Index = 0; Index < RTL_NUMBER_OF(Map); Index++)
+    {
+        if (Buttons & Map[Index].Button)
+            Flags |= Map[Index].Flag;
+        if (Button == Map[Index].Button)
+            *Change = Map[Index].Change + (Down ? 0 : 1);
+    }
+    if (Buttons & W32K_SINK_BUTTON_FLAGS)
+        Flags |= POINTER_FLAG_INCONTACT;
+    if (Wheel)
+    {
+        *Pointer = Message == WM_MOUSEWHEEL ? WM_POINTERWHEEL : WM_POINTERHWHEEL;
+        Flags |= Message == WM_MOUSEWHEEL ? POINTER_FLAG_WHEEL : POINTER_FLAG_HWHEEL;
+    }
+    else if (Button != 0 && Down && !(Buttons & W32K_SINK_BUTTON_FLAGS & ~Button))
+    {
+        *Pointer = WM_POINTERDOWN;
+        Flags |= POINTER_FLAG_DOWN;
+    }
+    else if (Button != 0 && !Down && !(Buttons & W32K_SINK_BUTTON_FLAGS))
+    {
+        *Pointer = WM_POINTERUP;
+        Flags |= POINTER_FLAG_UP;
+    }
+    else
+    {
+        Flags |= POINTER_FLAG_UPDATE;
+    }
+    return Flags;
+}
+
+/* A thread that takes the mouse as a pointer finds the frame of the mouse message it retrieved last */
+VOID
+W32kRecordMousePointer(
+    _Inout_ PW32K_QUEUE Queue,
+    _In_ const W32K_INPUT_MESSAGE *Entry)
+{
+    PW32K_WINDOW Window = W32kValidateWindow(Entry->Message.hwnd);
+    POINTER_BUTTON_CHANGE_TYPE Change;
+    W32K_MOUSE_FRAME Mouse;
+    POINTER_FLAGS Flags;
+    BOOLEAN Down;
+    WORD Buttons;
+    WORD Button;
+    UINT Pointer;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Entry->Translated);
+    ASSERT(Entry->WakeBit == QS_MOUSEMOVE || Entry->WakeBit == QS_MOUSEBUTTON);
+
+    if (Window == NULL || Window->Thread != Queue->Thread || !W32kSinkTakesPointer(Window))
+        return;
+    RtlZeroMemory(&Mouse, sizeof(Mouse));
+    Mouse.Message = Entry->RawMessage != 0 ? Entry->RawMessage : Entry->Message.message;
+    Mouse.WParam = Entry->Message.wParam;
+    Mouse.Point = Entry->Message.pt;
+    Mouse.Time = Entry->Message.time;
+    Mouse.ExtraInfo = Entry->ExtraInfo;
+    Mouse.Source = Entry->Source;
+    Buttons = Mouse.Message == Entry->Message.message ? LOWORD(Mouse.WParam) : W32kMouseKeyFlags();
+    Button = W32kSinkMouseButton(Mouse.Message, Mouse.WParam, &Down);
+    Flags = W32kMousePointerFlags(Mouse.Message, Buttons, Button, Down, &Change, &Pointer);
+    Queue->PointerFrameId = W32kMakeMouseFrame(Window, &Mouse, Flags | POINTER_FLAG_PRIMARY, Change, Buttons);
+}
+
 /* The program took the press as a mouse message: the pointer is no longer the primary one until the buttons are up */
 VOID
 W32kSinkPressPromoted(
@@ -159,63 +267,20 @@ W32kPostSinkPointer(
     _In_ WORD Button,
     _In_ BOOLEAN Down)
 {
-    static const struct
-    {
-        WORD Button;
-        POINTER_FLAGS Flag;
-        POINTER_BUTTON_CHANGE_TYPE Change;
-    } Map[] =
-    {
-        { MK_LBUTTON, POINTER_FLAG_FIRSTBUTTON, POINTER_CHANGE_FIRSTBUTTON_DOWN },
-        { MK_RBUTTON, POINTER_FLAG_SECONDBUTTON, POINTER_CHANGE_SECONDBUTTON_DOWN },
-        { MK_MBUTTON, POINTER_FLAG_THIRDBUTTON, POINTER_CHANGE_THIRDBUTTON_DOWN },
-        { MK_XBUTTON1, POINTER_FLAG_FOURTHBUTTON, POINTER_CHANGE_FOURTHBUTTON_DOWN },
-        { MK_XBUTTON2, POINTER_FLAG_FIFTHBUTTON, POINTER_CHANGE_FIFTHBUTTON_DOWN },
-    };
     PW32K_MOUSE_SINK_SESSION Sink = W32kMouseSinkSessionOf();
     BOOLEAN Wheel = Mouse->Message == WM_MOUSEWHEEL || Mouse->Message == WM_MOUSEHWHEEL;
-    POINTER_FLAGS Flags = POINTER_FLAG_INRANGE | POINTER_FLAG_HASTRANSFORM;
-    POINTER_BUTTON_CHANGE_TYPE Change = POINTER_CHANGE_NONE;
-    UINT Message = WM_POINTERUPDATE;
+    POINTER_BUTTON_CHANGE_TYPE Change;
+    POINTER_FLAGS Flags;
     LPARAM FrameId;
-    ULONG Index;
+    UINT Message;
     MSG Msg;
 
-    C_ASSERT(POINTER_CHANGE_FIRSTBUTTON_UP == POINTER_CHANGE_FIRSTBUTTON_DOWN + 1);
-    C_ASSERT(POINTER_CHANGE_FIFTHBUTTON_UP == POINTER_CHANGE_FIFTHBUTTON_DOWN + 1);
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(Sink->Window == W32kWindowHandle(Window));
 
-    for (Index = 0; Index < RTL_NUMBER_OF(Map); Index++)
-    {
-        if (Buttons & Map[Index].Button)
-            Flags |= Map[Index].Flag;
-        if (Button == Map[Index].Button)
-            Change = Map[Index].Change + (Down ? 0 : 1);
-    }
+    Flags = W32kMousePointerFlags(Mouse->Message, Buttons, Button, Down, &Change, &Message) | POINTER_FLAG_HASTRANSFORM;
     if (!Sink->Promoted)
         Flags |= POINTER_FLAG_PRIMARY;
-    if (Buttons & W32K_SINK_BUTTON_FLAGS)
-        Flags |= POINTER_FLAG_INCONTACT;
-    if (Wheel)
-    {
-        Message = Mouse->Message == WM_MOUSEWHEEL ? WM_POINTERWHEEL : WM_POINTERHWHEEL;
-        Flags |= Mouse->Message == WM_MOUSEWHEEL ? POINTER_FLAG_WHEEL : POINTER_FLAG_HWHEEL;
-    }
-    else if (Button != 0 && Down && !(Buttons & W32K_SINK_BUTTON_FLAGS & ~Button))
-    {
-        Message = WM_POINTERDOWN;
-        Flags |= POINTER_FLAG_DOWN;
-    }
-    else if (Button != 0 && !Down && !(Buttons & W32K_SINK_BUTTON_FLAGS))
-    {
-        Message = WM_POINTERUP;
-        Flags |= POINTER_FLAG_UP;
-    }
-    else
-    {
-        Flags |= POINTER_FLAG_UPDATE;
-    }
 
     FrameId = W32kMakeMouseFrame(Window, Mouse, Flags, Change, Buttons);
     if (FrameId == 0)
@@ -337,16 +402,6 @@ W32kUsableSink(
         return NULL;
     }
     return Window;
-}
-
-static
-BOOLEAN
-W32kSinkTakesPointer(
-    _In_ PW32K_WINDOW Window)
-{
-    PW32K_FULL_PROCESS FullProcess = W32kFullProcess(Window->Thread->Process);
-
-    return W32kThreadQueue(Window->Thread)->MouseInPointer || (FullProcess != NULL && FullProcess->MouseInPointer);
 }
 
 /* Hands mouse input to the input sink of the composition visual at the mouse. FALSE when it is for the window.

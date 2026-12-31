@@ -276,6 +276,18 @@ static NTSTATUS WINAPI User32RimDeviceChange( void *args, ULONG size )
     return NtCallbackReturn( &ret, sizeof(ret), STATUS_SUCCESS );
 }
 
+static NTSTATUS WINAPI User32LanguageCodePage( void *args, ULONG size )
+{
+    const struct language_code_page_params *params = args;
+    DWORD ret;
+
+    if (size < sizeof(*params)) return STATUS_INVALID_PARAMETER;
+    if (!GetLocaleInfoW( params->language, LOCALE_IDEFAULTANSICODEPAGE | LOCALE_RETURN_NUMBER,
+                         (WCHAR *)&ret, sizeof(ret) / sizeof(WCHAR) ))
+        return STATUS_NOT_FOUND;
+    return NtCallbackReturn( &ret, sizeof(ret), STATUS_SUCCESS );
+}
+
 static NTSTATUS WINAPI User32DelegateProc( void *args, ULONG size )
 {
     const struct delegate_proc_params *params = args;

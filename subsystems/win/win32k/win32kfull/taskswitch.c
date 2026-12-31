@@ -94,7 +94,6 @@ W32kSwitchToTarget(
     _Inout_ PW32K_WINDOW Window)
 {
     W32K_THREAD_LOCK Lock;
-    PW32K_WINDOW Previous;
     PW32K_WINDOW Popup;
 
     PAGED_CODE();
@@ -106,9 +105,6 @@ W32kSwitchToTarget(
     W32kThreadLock(Window, &Lock);
     if (Window->Style & WS_MINIMIZE)
         W32kPostShowWindowEvent(Window, SW_RESTORE);
-    Previous = W32kGetForegroundWindow();
-    if (Previous != NULL && Previous != Window)
-        W32kSendNotifyMessage(W32kWindowHandle(Previous), WM_CANCELMODE, 0, 0);
     if (W32kWindowAlive(Window))
         W32kSetForegroundOtherQueue(Window);
     W32kThreadUnlock(&Lock);

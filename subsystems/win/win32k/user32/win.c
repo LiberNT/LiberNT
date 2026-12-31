@@ -381,7 +381,7 @@ HWND WIN_CreateWindowEx( CREATESTRUCTW *cs, LPCWSTR className, HINSTANCE module,
                 {
                     /* if the new window is maximized don't bother repainting */
                     SendMessageW( top_child, WM_SETREDRAW, FALSE, 0 );
-                    NtUserShowWindow( top_child, SW_SHOWNORMAL );
+                    NtUserMinMaximize( top_child, SW_SHOWNORMAL, TRUE );
                     SendMessageW( top_child, WM_SETREDRAW, TRUE, 0 );
                 }
                 else NtUserShowWindow( top_child, SW_SHOWNORMAL );
@@ -1141,7 +1141,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH SetWindowTextA( HWND hwnd, LPCSTR lpString )
     if (!WIN_IsCurrentProcess( hwnd ))
         WARN( "setting text %s of other process window %p should not use SendMessage\n",
                debugstr_a(lpString), hwnd );
-    return (BOOL)SendMessageA( hwnd, WM_SETTEXT, 0, (LPARAM)lpString );
+    return IsWindow( hwnd ) && SendMessageA( hwnd, WM_SETTEXT, 0, (LPARAM)lpString ) >= 0;
 }
 
 
@@ -1158,7 +1158,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH SetWindowTextW( HWND hwnd, LPCWSTR lpString )
     if (!WIN_IsCurrentProcess( hwnd ))
         WARN( "setting text %s of other process window %p should not use SendMessage\n",
                debugstr_w(lpString), hwnd );
-    return (BOOL)SendMessageW( hwnd, WM_SETTEXT, 0, (LPARAM)lpString );
+    return IsWindow( hwnd ) && SendMessageW( hwnd, WM_SETTEXT, 0, (LPARAM)lpString ) >= 0;
 }
 
 

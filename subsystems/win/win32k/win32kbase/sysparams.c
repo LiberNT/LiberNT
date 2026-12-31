@@ -423,7 +423,8 @@ W32kGetDoubleClickTime(VOID)
 {
     ASSERT(W32kIsUserLocked());
 
-    return (UINT)W32kSysParams.Values[W32kSpiDoubleClickTime];
+    /* A stored time of 0 stands for the default */
+    return W32kSysParams.Values[W32kSpiDoubleClickTime] != 0 ? (UINT)W32kSysParams.Values[W32kSpiDoubleClickTime] : 500;
 }
 
 UINT
@@ -1305,7 +1306,7 @@ W32kComputeMetrics(
     Metrics[SM_CXMIN] = 3 * max(W32kSpiPixels(W32kSpiCaptionWidth, Dpi), 8) + Nc.iCaptionHeight + 4 * Width +
                          2 * Sizing + 4;
     Metrics[SM_CYMIN] = Metrics[SM_CYCAPTION] + 2 * Sizing;
-    Metrics[SM_CXSIZE] = W32kCaptionButtonWidth(Nc.iCaptionHeight);
+    Metrics[SM_CXSIZE] = Nc.iCaptionWidth;
     Metrics[SM_CYSIZE] = Nc.iCaptionHeight;
     Metrics[SM_CXMINTRACK] = Metrics[SM_CXMIN];
     Metrics[SM_CYMINTRACK] = Metrics[SM_CYMIN];
@@ -2267,6 +2268,8 @@ W32kGetValueAsUlong(
         *Value = (ULONG)W32kSpiPixels((W32K_SPI_INDEX)Index, Dpi);
     else
         *Value = (ULONG)W32kSysParams.Values[Index];
+    if (Index == W32kSpiBorder)
+        *Value = max(*Value, W32K_MIN_BORDER);
     return TRUE;
 }
 
@@ -2775,6 +2778,9 @@ W32kSystemParametersLocked(
             W32kSetLastError(ERROR_INVALID_PARAMETER);
             return FALSE;
         }
+        /* The registry holds 2 for smoothing that is on */
+        if (Action == SPI_SETFONTSMOOTHING)
+            Value = (Value != 0) ? 2 : 0;
         if (Action == SPI_SETBORDER)
             Value = min(max(Value, W32K_MIN_BORDER), W32K_MAX_BORDER);
         if (W32kSpiValues[Index].Kind == W32kSpiTwips)

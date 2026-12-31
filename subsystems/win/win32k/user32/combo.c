@@ -62,10 +62,10 @@ static UINT	CBitHeight, CBitWidth;
  */
 
 #define COMBO_YBORDERGAP         5
-#define COMBO_XBORDERSIZE()      2
-#define COMBO_YBORDERSIZE()      2
+#define COMBO_XBORDERSIZE(combo) GetSystemMetricsForDpi( SM_CXEDGE, GetDpiForWindow( (combo)->self ))
+#define COMBO_YBORDERSIZE(combo) GetSystemMetricsForDpi( SM_CYEDGE, GetDpiForWindow( (combo)->self ))
 #define COMBO_EDITBUTTONSPACE()  0
-#define EDIT_CONTROL_PADDING()   1
+#define EDIT_CONTROL_PADDING(combo) GetSystemMetricsForDpi( SM_CXBORDER, GetDpiForWindow( (combo)->self ))
 
 static void CBCalcPlacement(HEADCOMBO *combo);
 static void CBResetPos(HEADCOMBO *combo, BOOL redraw);
@@ -272,7 +272,7 @@ static void CBForceDummyResize(LPHEADCOMBO lphc)
   RECT windowRect;
   int newComboHeight;
 
-  newComboHeight = CBGetTextAreaHeight(lphc, FALSE) + 2*COMBO_YBORDERSIZE();
+  newComboHeight = CBGetTextAreaHeight(lphc, FALSE) + 2*COMBO_YBORDERSIZE(lphc);
 
   GetWindowRect(lphc->self, &windowRect);
 
@@ -308,7 +308,7 @@ static void CBCalcPlacement(HEADCOMBO *combo)
     GetClientRect(combo->self, &combo->textRect);
 
     /* Remove the borders */
-    InflateRect(&combo->textRect, -COMBO_XBORDERSIZE(), -COMBO_YBORDERSIZE());
+    InflateRect(&combo->textRect, -COMBO_XBORDERSIZE(combo), -COMBO_YBORDERSIZE(combo));
 
     /* Chop off the bottom part to fit with the height of the text area. */
     combo->textRect.bottom = combo->textRect.top + CBGetTextAreaHeight(combo, FALSE);
@@ -326,7 +326,8 @@ static void CBCalcPlacement(HEADCOMBO *combo)
          * scrollbar button.
          * size the button horizontally and cut-off the text area.
          */
-        combo->buttonRect.left = combo->buttonRect.right - GetSystemMetrics(SM_CXVSCROLL);
+        combo->buttonRect.left = combo->buttonRect.right -
+                                 GetSystemMetricsForDpi( SM_CXVSCROLL, GetDpiForWindow( combo->self ));
         combo->textRect.right = combo->buttonRect.left;
     }
 
@@ -336,20 +337,20 @@ static void CBCalcPlacement(HEADCOMBO *combo)
 
     /* If we have an edit control, we space it away from the borders slightly. */
     if (CB_GETTYPE(combo) != CBS_DROPDOWNLIST)
-        InflateRect(&combo->textRect, -EDIT_CONTROL_PADDING(), -EDIT_CONTROL_PADDING());
+        InflateRect(&combo->textRect, -EDIT_CONTROL_PADDING(combo), -EDIT_CONTROL_PADDING(combo));
 
     /* Adjust the size of the listbox popup. */
     if (CB_GETTYPE(combo) == CBS_SIMPLE)
     {
         GetClientRect(combo->self, &combo->droppedRect);
-        combo->droppedRect.top = combo->textRect.bottom + COMBO_YBORDERSIZE();
+        combo->droppedRect.top = combo->textRect.bottom + COMBO_YBORDERSIZE(combo);
     }
     else
     {
         /* Make sure the dropped width is as large as the combobox itself. */
-        if (combo->droppedWidth < (combo->buttonRect.right + COMBO_XBORDERSIZE()))
+        if (combo->droppedWidth < (combo->buttonRect.right + COMBO_XBORDERSIZE(combo)))
         {
-            combo->droppedRect.right = combo->droppedRect.left + (combo->buttonRect.right + COMBO_XBORDERSIZE());
+            combo->droppedRect.right = combo->droppedRect.left + (combo->buttonRect.right + COMBO_XBORDERSIZE(combo));
 
             /* In the case of a dropdown, the popup listbox is offset to the right. We want to make sure it's flush
                with the right side of the combobox. */
@@ -379,7 +380,9 @@ static void CBGetDroppedControlRect( LPHEADCOMBO lphc, LPRECT lpRect)
     GetWindowRect(lphc->self, lpRect);
 
     lpRect->right =  lpRect->left + lphc->droppedRect.right - lphc->droppedRect.left;
-    lpRect->bottom = lpRect->top + lphc->droppedRect.bottom - lphc->droppedRect.top;
+    if (CB_GETTYPE(lphc) == CBS_SIMPLE)
+        lpRect->bottom = lpRect->top;
+    lpRect->bottom += lphc->droppedRect.bottom - lphc->droppedRect.top;
 
 }
 
@@ -420,7 +423,9 @@ static LRESULT COMBO_Create( HWND hwnd, LPHEADCOMBO lphc, HWND hwndParent, LONG 
        */
       if ( CB_GETTYPE(lphc) != CBS_SIMPLE )
       {
-	lphc->droppedRect.top   = lphc->textRect.bottom + COMBO_YBORDERSIZE();
+	lphc->droppedRect.top   = lphc->textRect.bottom + COMBO_YBORDERSIZE(lphc);
+	if ( CB_GETTYPE(lphc) == CBS_DROPDOWN )
+	  lphc->droppedRect.top += EDIT_CONTROL_PADDING(lphc);
 
 	/*
 	 * If it's a dropdown, the listbox is offset
@@ -752,8 +757,8 @@ static void CBPaintBorder(const HEADCOMBO *lphc, HDC hdc)
   {
     clientRect = lphc->textRect;
 
-    InflateRect(&clientRect, EDIT_CONTROL_PADDING(), EDIT_CONTROL_PADDING());
-    InflateRect(&clientRect, COMBO_XBORDERSIZE(), COMBO_YBORDERSIZE());
+    InflateRect(&clientRect, EDIT_CONTROL_PADDING(lphc), EDIT_CONTROL_PADDING(lphc));
+    InflateRect(&clientRect, COMBO_XBORDERSIZE(lphc), COMBO_YBORDERSIZE(lphc));
   }
 
   DrawEdge(hdc, &clientRect, EDGE_SUNKEN, BF_RECT);
@@ -795,10 +800,13 @@ static LRESULT COMBO_Paint(LPHEADCOMBO lphc, HDC hParamDC)
       if (CB_GETTYPE(lphc) != CBS_DROPDOWNLIST)
       {
           RECT rPadEdit = lphc->textRect;
+          INT pad = EDIT_CONTROL_PADDING(lphc);
 
-          InflateRect(&rPadEdit, EDIT_CONTROL_PADDING(), EDIT_CONTROL_PADDING());
-
-          FrameRect( hDC, &rPadEdit, GetSysColorBrush(COLOR_WINDOW) );
+          while (pad--)
+          {
+              InflateRect( &rPadEdit, 1, 1 );
+              FrameRect( hDC, &rPadEdit, GetSysColorBrush(COLOR_WINDOW) );
+          }
       }
 
       if( !(lphc->wState & CBF_EDIT) )
@@ -952,8 +960,8 @@ static void CBDropDown( LPHEADCOMBO lphc )
 
       nHeight = nIHeight*nItems;
 
-      if (nHeight < nDroppedHeight - COMBO_YBORDERSIZE())
-         nDroppedHeight = nHeight + COMBO_YBORDERSIZE();
+      if (nHeight < nDroppedHeight - COMBO_YBORDERSIZE(lphc))
+         nDroppedHeight = nHeight + COMBO_YBORDERSIZE(lphc);
    }
 
    r.left = rect.left;
@@ -1076,6 +1084,18 @@ static void COMBO_SetFocus( LPHEADCOMBO lphc )
 {
    if( !(lphc->wState & CBF_FOCUSED) )
    {
+       /* The first time focus is received, select all the text */
+       if( (lphc->wState & CBF_EDIT) && !(lphc->wState & CBF_BEENFOCUSED) )
+       {
+           HWND hwnd = lphc->self;
+
+           lphc->wState |= CBF_BEENFOCUSED;
+           SendMessageW(lphc->hWndEdit, EM_SETSEL, 0, INT_MAX);
+           if( !IsWindow( hwnd ) ) return;
+           UpdateWindow( lphc->hWndEdit );
+           if( !IsWindow( hwnd ) ) return;
+       }
+
        if( CB_GETTYPE(lphc) == CBS_DROPDOWNLIST )
            SendMessageW(lphc->hWndLBox, LB_CARETON, 0, 0);
 
@@ -1106,7 +1126,15 @@ static void COMBO_KillFocus( LPHEADCOMBO lphc )
            if( CB_GETTYPE(lphc) == CBS_DROPDOWNLIST )
                SendMessageW(lphc->hWndLBox, LB_CARETOFF, 0, 0);
 
- 	   lphc->wState &= ~CBF_FOCUSED;
+           if( lphc->wState & CBF_EDIT )
+           {
+               SendMessageW(lphc->hWndEdit, EM_SETSEL, 0, 0);
+               if( !IsWindow( hWnd ) ) return;
+               UpdateWindow( lphc->hWndEdit );
+               if( !IsWindow( hWnd ) ) return;
+           }
+
+ 	   lphc->wState &= ~(CBF_FOCUSED | CBF_BEENFOCUSED);
 
            /* redraw text */
 	   if( !(lphc->wState & CBF_EDIT) )
@@ -1427,7 +1455,7 @@ static void COMBO_Size( HEADCOMBO *lphc )
     GetWindowRect(lphc->self, &rc);
     curComboHeight = rc.bottom - rc.top;
     curComboWidth = rc.right - rc.left;
-    newComboHeight = CBGetTextAreaHeight(lphc, TRUE) + 2*COMBO_YBORDERSIZE();
+    newComboHeight = CBGetTextAreaHeight(lphc, TRUE) + 2*COMBO_YBORDERSIZE(lphc);
 
     /*
      * Resizing a combobox has another side effect, it resizes the dropped
@@ -1760,14 +1788,17 @@ LRESULT ComboWndProc_common( HWND hwnd, UINT message, WPARAM wParam, LPARAM lPar
 	case WM_SETFOCUS:
                if( lphc->wState & CBF_EDIT ) {
                    NtUserSetFocus( lphc->hWndEdit );
-                   /* The first time focus is received, select all the text */
-                   if( !(lphc->wState & CBF_BEENFOCUSED) ) {
-                       SendMessageW(lphc->hWndEdit, EM_SETSEL, 0, -1);
-                       lphc->wState |= CBF_BEENFOCUSED;
-                   }
                }
 		else
 		    COMBO_SetFocus( lphc );
+		return  TRUE;
+	case WM_CBLOSTTEXTFOCUS:
+		if( lphc->hWndEdit )
+		{
+		    SendMessageW( hwnd, WM_LBUTTONUP, 0, MAKELPARAM( -1, -1 ) );
+		    if( IsWindow( hwnd ) )
+		        COMBO_KillFocus( lphc );
+		}
 		return  TRUE;
 	case WM_KILLFOCUS:
             {
@@ -1972,7 +2003,7 @@ LRESULT ComboWndProc_common( HWND hwnd, UINT message, WPARAM wParam, LPARAM lPar
 	case CB_GETITEMHEIGHT:
 		if( (INT)wParam >= 0 )	/* listbox item */
                     return SendMessageW(lphc->hWndLBox, LB_GETITEMHEIGHT, wParam, 0);
-                return CBGetTextAreaHeight(lphc, FALSE);
+                return CBGetTextAreaHeight(lphc, FALSE) - 2;
 	case CB_RESETCONTENT:
 		SendMessageW(lphc->hWndLBox, LB_RESETCONTENT, 0, 0);
                 if( (lphc->wState & CBF_EDIT) && CB_HASSTRINGS(lphc) )
@@ -2011,7 +2042,8 @@ LRESULT ComboWndProc_common( HWND hwnd, UINT message, WPARAM wParam, LPARAM lPar
                     return  lphc->droppedWidth;
 		return  lphc->droppedRect.right - lphc->droppedRect.left;
 	case CB_GETDROPPEDCONTROLRECT:
-		if( lParam ) CBGetDroppedControlRect(lphc, (LPRECT)lParam );
+		if( !lParam ) return FALSE;
+		CBGetDroppedControlRect(lphc, (LPRECT)lParam );
 		return  TRUE;
 	case CB_GETDROPPEDSTATE:
 		return (lphc->wState & CBF_DROPPED) != 0;

@@ -70,7 +70,7 @@ static void DEFDLG_RestoreFocus( HWND hwnd, BOOL justActivate )
         /* If there are no WS_TABSTOP controls, set focus to the first visible,
            non-disabled control in the dialog */
         if (!infoPtr->hwndFocus) infoPtr->hwndFocus = GetNextDlgGroupItem( hwnd, 0, FALSE );
-        if (!IsWindow( infoPtr->hwndFocus )) return;
+        if (!IsWindow( infoPtr->hwndFocus )) infoPtr->hwndFocus = hwnd;
     }
     if (justActivate)
         NtUserSetFocus( infoPtr->hwndFocus );

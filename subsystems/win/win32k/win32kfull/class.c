@@ -42,15 +42,15 @@ static const W32K_BUILTIN_CLASS W32kBuiltinClasses[] =
     { L"#32770", CS_SAVEBITS | CS_DBLCLKS, W32kProcDialog, DLGWINDOWEXTRA, 0 },
     { L"#32772", 0, W32kProcIconTitle, 0, 0 },
     { L"IME", 0, W32kProcIme, sizeof(ULONGLONG), 0 },
-    { L"ListBox", CS_DBLCLKS, W32kProcListBox, sizeof(ULONGLONG), 0 },
+    { L"ListBox", CS_DBLCLKS | CS_PARENTDC, W32kProcListBox, sizeof(ULONGLONG), 0 },
     { L"#32768", CS_DROPSHADOW | CS_SAVEBITS | CS_DBLCLKS, W32kProcMenu, 3 * sizeof(ULONGLONG), COLOR_MENU + 1 },
     { L"MDIClient", 0, W32kProcMDIClient, 2 * sizeof(ULONGLONG), COLOR_APPWORKSPACE + 1 },
-    { L"ScrollBar", CS_DBLCLKS | CS_VREDRAW | CS_HREDRAW | CS_PARENTDC, W32kProcScrollBar, 10 * sizeof(ULONGLONG), 0 },
+    { L"ScrollBar", CS_DBLCLKS | CS_VREDRAW | CS_HREDRAW | CS_PARENTDC, W32kProcScrollBar, W32K_SCROLL_BAR_EXTRA, 0 },
     { L"Static", CS_DBLCLKS | CS_PARENTDC, W32kProcStatic, sizeof(ULONGLONG), 0 },
     { L"Edit", CS_DBLCLKS | CS_PARENTDC, W32kProcEdit, sizeof(ULONGLONG), 0 },
     { L"Message", 0, W32kProcMessage, sizeof(ULONG), 0 },
 };
-C_ASSERT(sizeof(W32K_SCROLL_BAR_DATA) <= 10 * sizeof(ULONGLONG));
+C_ASSERT(sizeof(W32K_SCROLL_BAR_DATA) <= W32K_SCROLL_BAR_EXTRA);
 
 PCWSTR
 W32kBuiltinClassName(
@@ -327,6 +327,16 @@ W32kLookupClassAtom(
     return RtlLookupAtomInAtomTable(W32kUserAtomTable, Name->Buffer, Atom);
 }
 
+/* The low word of an instance handle does not tell modules apart */
+static
+BOOLEAN
+W32kClassServes(
+    _In_ PW32K_CLASS Class,
+    _In_ ULONG_PTR Instance)
+{
+    return Instance == 0 || !(Class->Flags & W32K_CLASS_LOCAL) || ((Class->Instance ^ Instance) & ~(ULONG_PTR)0xFFFF) == 0;
+}
+
 static
 PW32K_CLASS
 W32kFindClassIn(
@@ -342,7 +352,7 @@ W32kFindClassIn(
         Class = CONTAINING_RECORD(Entry, W32K_CLASS, Link);
         if (Class->Atom != Atom)
             continue;
-        if (Instance == 0 || !(Class->Flags & W32K_CLASS_LOCAL) || Class->Instance == Instance)
+        if (W32kClassServes(Class, Instance))
             return Class;
     }
     return NULL;
@@ -387,7 +397,7 @@ W32kFindClassByName(
     {
         Class = CONTAINING_RECORD(Entry, W32K_CLASS, Link);
         if (Class->NameAtom == Atom &&
-            (Instance == 0 || !(Class->Flags & W32K_CLASS_LOCAL) || Class->Instance == Instance))
+            (W32kClassServes(Class, Instance)))
         {
             return Class;
         }
@@ -629,8 +639,6 @@ W32kEnsureBuiltinClasses(
     PW32K_USER_OBJECT IBeam;
     PW32K_USER_OBJECT Cursor;
     PW32K_CLASS Desktop;
-    PVOID Result;
-    ULONG ResultLength;
     ULONG Index;
 
     PAGED_CODE();
@@ -668,9 +676,26 @@ W32kEnsureBuiltinClasses(
         W32kRegisterClassLocked(W32Thread->Process, &WndClass, &Name, &Name, NULL, 1, FALSE);
     }
 
+    return STATUS_SUCCESS;
+}
+
+/* The first window of a process loads the visual styles, registering a class does not */
+VOID
+W32kPrepareFirstWindow(
+    _In_ PW32K_THREAD W32Thread)
+{
+    PW32K_FULL_PROCESS FullProcess = W32kFullProcess(W32Thread->Process);
+    PVOID Result;
+    ULONG ResultLength;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (FullProcess == NULL || !FullProcess->Pfns.Initialized || FullProcess->WindowsPrepared)
+        return;
+    FullProcess->WindowsPrepared = TRUE;
     W32kCallClient(W32kCallbackInitBuiltinClasses, NULL, 0, &Result, &ResultLength);
     ASSERT(W32kIsUserLockedExclusive());
-    return STATUS_SUCCESS;
 }
 
 static

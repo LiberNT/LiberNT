@@ -49,6 +49,7 @@ typedef enum _W32K_CALLBACK
     W32kCallbackLoadApiHookModule,
     W32kCallbackRimDeviceChange,
     W32kCallbackDelegateProc,
+    W32kCallbackLanguageCodePage,
     W32kCallbackCount
 } W32K_CALLBACK;
 
@@ -322,6 +323,12 @@ typedef struct _W32K_LOAD_API_HOOK_MODULE_PARAMS
     WCHAR Function[MAX_PATH];
 } W32K_LOAD_API_HOOK_MODULE_PARAMS, *PW32K_LOAD_API_HOOK_MODULE_PARAMS;
 
+/* The answer to W32kCallbackLanguageCodePage is the ANSI code page of the language */
+typedef struct _W32K_LANGUAGE_PARAMS
+{
+    UINT Language;
+} W32K_LANGUAGE_PARAMS, *PW32K_LANGUAGE_PARAMS;
+
 /* W32kCallbackDelegateProc: struct delegate_proc_params */
 typedef struct _W32K_DELEGATE_PROC_PARAMS
 {
@@ -499,6 +506,7 @@ typedef struct _W32K_SCROLL_INFO
 
 /* The window extra bytes of a scroll bar control: Wine's struct scroll_bar_win_data */
 #define W32K_SCROLL_BAR_MAGIC 0x5c6011baUL
+#define W32K_SCROLL_BAR_EXTRA ((LONG)(10 * sizeof(ULONGLONG)))
 
 typedef struct _W32K_SCROLL_BAR_DATA
 {
@@ -513,6 +521,8 @@ typedef struct _W32K_SCROLL_VIEW
     W32K_SCROLL_INFO Vertical;
     BOOL Tracking;
     INT TrackValue;
+    /* Whether a range was ever set, for SB_HORZ and SB_VERT */
+    BOOL RangeSet[2];
 } W32K_SCROLL_VIEW, *PW32K_SCROLL_VIEW;
 
 /* The NtUserThunkedMenuItemInfo methods: Wine's NtUserThunkedMenuItemInfo codes */

@@ -7,6 +7,18 @@
 
 #pragma once
 
+/* The one colour message of 16-bit Windows: the high word of lParam names the control type */
+#define W32K_WM_KEYF1 0x004D
+#define W32K_WM_CTLCOLOR 0x0019
+
+/* WM_SETTEXT has no wParam; with this one the title changes without EVENT_OBJECT_NAMECHANGE, as an MDI frame's does */
+#define W32K_SETTEXT_QUIET 0x5154
+
+/* Not in the SDK: the command NtUserMinMaximize and HCBT_MINMAX know for a restore without activation */
+#ifndef SW_NORMALNA
+#define SW_NORMALNA 0xCC
+#endif
+
 /* user32 answers every other message with 0 itself, and the window manager does not look at one that is missing here */
 FORCEINLINE
 BOOLEAN
@@ -37,6 +49,7 @@ W32kDefWindowProcActs(
         case WM_GETTEXTLENGTH:
         case WM_GETTEXT:
         case WM_SETTEXT:
+        case WM_NCDESTROY:
         case WM_CLOSE:
         case WM_SYSCOMMAND:
         case WM_CONTEXTMENU:
@@ -74,6 +87,7 @@ W32kDefWindowProcActs(
         case WM_MOUSEWHEEL:
         case WM_MOUSEHWHEEL:
         case WM_HELP:
+        case W32K_WM_KEYF1:
         case WM_VKEYTOITEM:
         case WM_CHARTOITEM:
         case WM_IME_SETCONTEXT:
@@ -89,6 +103,7 @@ W32kDefWindowProcActs(
         case WM_CHANGEUISTATE:
         case WM_UPDATEUISTATE:
         case WM_QUERYUISTATE:
+        case W32K_WM_CTLCOLOR:
         case WM_CTLCOLORMSGBOX:
         case WM_CTLCOLOREDIT:
         case WM_CTLCOLORLISTBOX:

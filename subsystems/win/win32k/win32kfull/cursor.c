@@ -1060,7 +1060,7 @@ NtUserGetCursorFrameInfo(
             }
             else if (IconSteps == 1)
             {
-                Steps = ~0UL;
+                Steps = 1;
                 Rate = Cursor->Delay;
             }
             else

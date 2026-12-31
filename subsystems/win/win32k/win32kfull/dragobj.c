@@ -68,6 +68,7 @@ W32kDragQueryTarget(
 
 typedef struct _W32K_DRAG_STATE
 {
+    PW32K_QUEUE Queue;
     PW32K_INPUT_QUEUE Input;
     PW32K_WINDOW Window;
     PW32K_USER_OBJECT Previous;
@@ -87,6 +88,7 @@ W32kEndDrag(
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(Input != NULL);
 
+    W32kAddCursorLevel(State->Queue, -1);
     if (Input->Threads > 0)
     {
         if ((PW32K_WINDOW)Input->Capture == State->Window)
@@ -97,7 +99,6 @@ W32kEndDrag(
             else
                 W32kSetCaptureLocked(Input, NULL);
         }
-        Input->CursorLevel--;
         W32kSetCursorObjectLocked(Input, Previous != NULL && !(Previous->Flags & W32K_USER_OBJECT_DESTROYED) ? Previous : NULL);
     }
     if (Previous != NULL)
@@ -185,7 +186,8 @@ NtUserDragObject(
     if (Current != NULL)
         W32kSetCursorObjectLocked(Input, Current);
     W32kSetCaptureLocked(Input, Window);
-    Input->CursorLevel++;
+    DragState.Queue = W32kThreadQueue(W32Thread);
+    W32kAddCursorLevel(DragState.Queue, 1);
     DragState.Input = Input;
     DragState.Window = Window;
     DragState.Previous = Previous;

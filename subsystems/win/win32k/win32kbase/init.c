@@ -196,6 +196,9 @@ W32kBaseInitialize(
     ExInitializeFastMutex(&W32kSession.PowerRequestLock);
     InitializeListHead(&W32kSession.PowerRequests);
     W32kSession.DisplayState = PowerMonitorOn;
+    Status = RtlCreateAtomTable(0, (PRTL_ATOM_TABLE *)&W32kSession.AtomTable);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
     Status = W32kInitializeDisplayDevices(DriverObject);
     if (!NT_SUCCESS(Status))

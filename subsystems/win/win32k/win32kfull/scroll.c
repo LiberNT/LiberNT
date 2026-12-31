@@ -341,10 +341,12 @@ W32kGetScrollBarRect(
     PW32K_SCROLL_INFO Info;
     BOOLEAN Vertical;
     INT Arrow = W32kScrollArrowSize(Window);
+    INT MinRect = W32kScrollMulDiv(W32K_SCROLL_MIN_RECT, (INT)W32kScrollDpi(Window), USER_DEFAULT_SCREEN_DPI);
     INT Pixels;
     INT Max;
 
     ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(MinRect > 0);
 
     RtlZeroMemory(Rect, sizeof(*Rect));
     *ArrowSize = 0;
@@ -388,9 +390,9 @@ W32kGetScrollBarRect(
     }
 
     Pixels = Vertical ? Rect->bottom - Rect->top : Rect->right - Rect->left;
-    if (Pixels <= 2 * Arrow + W32K_SCROLL_MIN_RECT)
+    if (Pixels <= 2 * Arrow + MinRect)
     {
-        *ArrowSize = (Pixels > W32K_SCROLL_MIN_RECT) ? (Pixels - W32K_SCROLL_MIN_RECT) / 2 : 0;
+        *ArrowSize = (Pixels > MinRect) ? (Pixels - MinRect) / 2 : 0;
         return Vertical;
     }
 
@@ -1192,8 +1194,10 @@ W32kSetScrollInfoLocked(
     _In_ BOOL Redraw)
 {
     PW32K_SCROLL_INFO Scroll;
+    PBOOL RangeSet = NULL;
     /* The theme code draws the bars of a themed window itself */
     BOOLEAN Themed = (Info->fMask & SIF_THEMED) != 0;
+    BOOLEAN Show;
     UINT NewFlags;
     ULONG Action = 0;
     INT Result = 0;
@@ -1206,6 +1210,14 @@ W32kSetScrollInfoLocked(
     Scroll = W32kScrollInfo(Window, Bar, TRUE);
     if (Scroll == NULL)
         return 0;
+    if (Bar != SB_CTL)
+    {
+        ASSERT(Bar == SB_HORZ || Bar == SB_VERT);
+        ASSERT(Window->Scroll != NULL);
+        RangeSet = &Window->Scroll->RangeSet[Bar];
+    }
+    /* The first range of a bar shows it even when it repeats the defaults, as the theme code does every time */
+    Show = Themed || (RangeSet != NULL && !*RangeSet);
 
     /* SIF_RETURNPREV is not in the documentation: the call returns the position it replaces */
     if (Info->fMask & SIF_RETURNPREV)
@@ -1223,6 +1235,8 @@ W32kSetScrollInfoLocked(
     }
     if (Info->fMask & SIF_RANGE)
     {
+        if (RangeSet != NULL)
+            *RangeSet = TRUE;
         Maximum = max(Info->nMin, Info->nMax);
         if (Scroll->Minimum != Info->nMin || Scroll->Maximum != Maximum)
         {
@@ -1261,7 +1275,7 @@ W32kSetScrollInfoLocked(
             else if ((Info->fMask & ~SIF_THEMED) != SIF_PAGE)
             {
                 NewFlags = ESB_ENABLE_BOTH;
-                if (Bar != SB_CTL && (Action & W32K_SA_SSI_REFRESH))
+                if (Bar != SB_CTL && (Show || (Action & W32K_SA_SSI_REFRESH)))
                     Action |= W32K_SA_SSI_SHOW;
             }
 
@@ -1292,12 +1306,13 @@ W32kSetScrollInfoLocked(
         W32kShowScrollBarLocked(Window, Bar, FALSE, FALSE);
         return Result;
     }
-    if ((Action & W32K_SA_SSI_SHOW) && W32kShowScrollBarLocked(Window, Bar, TRUE, TRUE))
-        return Result;
-    if (Redraw && !Themed)
-        W32kRefreshScrollBar(Window, Bar, TRUE, TRUE);
-    else if ((Action & W32K_SA_SSI_REPAINT_ARROWS) && !Themed)
-        W32kRefreshScrollBar(Window, Bar, TRUE, FALSE);
+    if (!(Action & W32K_SA_SSI_SHOW) || !W32kShowScrollBarLocked(Window, Bar, TRUE, TRUE))
+    {
+        if (Redraw && !Themed)
+            W32kRefreshScrollBar(Window, Bar, TRUE, TRUE);
+        else if ((Action & W32K_SA_SSI_REPAINT_ARROWS) && !Themed)
+            W32kRefreshScrollBar(Window, Bar, TRUE, FALSE);
+    }
     if (Redraw && W32kWindowAlive(Window))
     {
         if (Bar == SB_CTL)
@@ -1368,8 +1383,11 @@ W32kGetScrollBarInfoLocked(
         else
             Info->rgstate[0] |= STATE_SYSTEM_OFFSCREEN;
     }
-    if (Bar == SB_CTL && (Window->Style & WS_DISABLED))
+    if ((Bar == SB_CTL && (Window->Style & WS_DISABLED)) ||
+        (Scroll->Flags == ESB_DISABLE_BOTH && !(Info->rgstate[0] & STATE_SYSTEM_INVISIBLE)))
+    {
         Info->rgstate[0] |= STATE_SYSTEM_UNAVAILABLE;
+    }
 
     Track = W32kScrollTrack();
     Input = W32kThreadInput(W32kGetCurrentThread());
@@ -1481,17 +1499,9 @@ VOID
 W32kInitWindowScrollBars(
     _Inout_ PW32K_WINDOW Window)
 {
-    SCROLLINFO Info;
-
     ASSERT(W32kIsUserLockedExclusive());
 
-    RtlZeroMemory(&Info, sizeof(Info));
-    Info.cbSize = sizeof(Info);
-    Info.fMask = SIF_ALL;
-    Info.nMax = 100;
-    W32kSetScrollInfoLocked(Window, SB_HORZ, &Info, FALSE);
-    if (W32kWindowAlive(Window))
-        W32kSetScrollInfoLocked(Window, SB_VERT, &Info, FALSE);
+    (VOID)W32kWindowScrollView(Window, TRUE);
 }
 
 VOID
@@ -1535,8 +1545,8 @@ W32kCreateScrollBar(
     _In_ const CREATESTRUCTW *Create)
 {
     PW32K_SCROLL_BAR_DATA Data;
-    INT Width = W32kWindowMetric(Window, SM_CXVSCROLL) + 1;
-    INT Height = W32kWindowMetric(Window, SM_CYHSCROLL) + 1;
+    INT Width = W32kWindowMetric(Window, SM_CXVSCROLL) + W32kWindowMetric(Window, SM_CXBORDER);
+    INT Height = W32kWindowMetric(Window, SM_CYHSCROLL) + W32kWindowMetric(Window, SM_CYBORDER);
     UINT Flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW;
 
     if (Window->View == NULL ||
@@ -1818,6 +1828,9 @@ W32kScrollBarProc(
         case WM_CREATE:
             if (LParam == 0 || !NT_SUCCESS(W32kScrollCopyIn(&Create, LParam, sizeof(Create))))
                 return 0;
+            /* The bar keeps its state in the extra bytes, which the class of a superclass may be short of */
+            if (Window->WindowExtra < W32K_SCROLL_BAR_EXTRA)
+                return -1;
             W32kSetWindowFnidLocked(Window, W32K_FNID_BUILTIN | W32kProcScrollBar);
             W32kCreateScrollBar(Window, &Create);
             return 0;

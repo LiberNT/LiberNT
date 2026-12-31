@@ -8,10 +8,11 @@
 #pragma once
 
 struct win_proc_params;
-BOOL resolve_window_proc(struct win_proc_params *Params, BOOL Ansi);
+BOOL resolve_window_proc(struct win_proc_params *Params);
 BOOL W32kClientOwnWindowParams(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam, BOOL Ansi, ULONG Mapping,
                                struct win_proc_params *Params);
 BOOL W32kClientCallProcParams(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam, BOOL Ansi,
                               struct win_proc_params *Params);
 ULONG_PTR W32kClientGetControlData(HWND Window, ULONG Index);
+BOOL W32kClientIsListBox(HWND Window);
 ULONG_PTR W32kClientSetControlData(HWND Window, ULONG Index, ULONG_PTR Value);

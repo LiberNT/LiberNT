@@ -105,6 +105,7 @@ extern void func_DialogDpiChangeBehavior(void);
 extern void func_DialogPlacement(void);
 extern void func_DialogShellFont(void);
 extern void func_DialogOwnerDestroyed(void);
+extern void func_DestroyedSubMenu(void);
 extern void func_DpiHostingBehavior(void);
 extern void func_DM_REPOSITION(void);
 extern void func_Dpi(void);
@@ -270,9 +271,15 @@ extern void func_NonClientUpdate(void);
 extern void func_OccludedPageSwitch(void);
 extern void func_OwnedWindowAttach(void);
 extern void func_OwnedZOrder(void);
+extern void func_PeekSentMessages(void);
+extern void func_BackgroundActivation(void);
+extern void func_RebuiltMenuBar(void);
+extern void func_EmptyFocusActivation(void);
+extern void func_ForegroundInputSender(void);
 extern void func_PeekWakeBits(void);
 extern void func_OwnWindowCalls(void);
 extern void func_OwnerDestroy(void);
+extern void func_OwnerReparented(void);
 extern void func_OwnerDrawButtonCues(void);
 extern void func_PersianLayout(void);
 extern void func_ArabicText(void);
@@ -490,6 +497,7 @@ const struct test winetest_testlist[] =
     { "DialogPlacement", func_DialogPlacement },
     { "DialogShellFont", func_DialogShellFont },
     { "DialogOwnerDestroyed", func_DialogOwnerDestroyed },
+    { "DestroyedSubMenu", func_DestroyedSubMenu },
     { "DpiHostingBehavior", func_DpiHostingBehavior },
     { "DM_REPOSITION", func_DM_REPOSITION },
     { "Dpi", func_Dpi },
@@ -655,9 +663,15 @@ const struct test winetest_testlist[] =
     { "OccludedPageSwitch", func_OccludedPageSwitch },
     { "OwnedWindowAttach", func_OwnedWindowAttach },
     { "OwnedZOrder", func_OwnedZOrder },
+    { "PeekSentMessages", func_PeekSentMessages },
+    { "BackgroundActivation", func_BackgroundActivation },
+    { "RebuiltMenuBar", func_RebuiltMenuBar },
+    { "EmptyFocusActivation", func_EmptyFocusActivation },
+    { "ForegroundInputSender", func_ForegroundInputSender },
     { "PeekWakeBits", func_PeekWakeBits },
     { "OwnWindowCalls", func_OwnWindowCalls },
     { "OwnerDestroy", func_OwnerDestroy },
+    { "OwnerReparented", func_OwnerReparented },
     { "OwnerDrawButtonCues", func_OwnerDrawButtonCues },
     { "PersianLayout", func_PersianLayout },
     { "ArabicText", func_ArabicText },

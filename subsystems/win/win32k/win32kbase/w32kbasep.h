@@ -67,7 +67,6 @@ struct _W32K_WINSTA
     ULONG SessionId;
     ULONG Flags;
     LIST_ENTRY Desktops;
-    PVOID AtomTable;
     UNICODE_STRING Name;
     PVOID FullState;
     LUID UserLuid;
@@ -93,6 +92,7 @@ typedef struct _W32K_SESSION
 {
     ULONG SessionId;
     ERESOURCE UserLock;
+    PVOID AtomTable;
     PEPROCESS CsrProcess;
     PW32K_WINSTA InteractiveWindowStation;
     PW32K_DESKTOP InputDesktop;

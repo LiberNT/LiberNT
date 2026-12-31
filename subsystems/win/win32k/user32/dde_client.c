@@ -30,8 +30,8 @@
 WINE_DEFAULT_DEBUG_CHANNEL(ddeml);
 
 static LRESULT CALLBACK WDML_ClientProc(HWND, UINT, WPARAM, LPARAM);	/* only for one client, not conv list */
-const char WDML_szClientConvClassA[] = "WineDdeClientA";
-const WCHAR WDML_szClientConvClassW[] = L"WineDdeClientW";
+const char WDML_szClientConvClassA[] = "DDEMLAnsiClient";
+const WCHAR WDML_szClientConvClassW[] = L"DDEMLUnicodeClient";
 
 /******************************************************************************
  * DdeConnectList [USER32.@]  Establishes conversation with DDE servers
@@ -1039,6 +1039,7 @@ static HDDEDATA WDML_SyncWaitTransactionReply(HCONV hConv, DWORD dwTimeout, cons
                 {
                     /* check that either pXAct has been processed or no more xActions are pending */
                     BOOL ret = (pConv->transactions == pXAct);
+                    DWORD previous = pConv->instance->lastError;
                     if (WDML_HandleReply(pConv, &msg, &hdd, ack) == WDML_QS_HANDLED)
                     {
                         TRACE("WDML_HandleReply returned WDML_QS_HANDLED\n");
@@ -1049,7 +1050,8 @@ static HDDEDATA WDML_SyncWaitTransactionReply(HCONV hConv, DWORD dwTimeout, cons
 
                     if (ret)
                     {
-                        pConv->instance->lastError = hdd ? DMLERR_NO_ERROR : DMLERR_NOTPROCESSED;
+                        if (!hdd || previous == DMLERR_MEMORY_ERROR || pConv->instance->lastError != DMLERR_MEMORY_ERROR)
+                            pConv->instance->lastError = hdd ? DMLERR_NO_ERROR : DMLERR_NOTPROCESSED;
                         return hdd;
                     }
                 }
@@ -1134,13 +1136,14 @@ HDDEDATA WINAPI DdeClientTransaction(LPBYTE pData, DWORD cbData, HCONV hConv, HS
     if (hConv == 0)
     {
 	WARN("Invalid conversation handle NULL\n");
+	WDML_SetAllLastError(DMLERR_INVALIDPARAMETER);
 	return 0;
     }
 
     pConv = WDML_GetConv(hConv, TRUE);
     if (pConv == NULL)
     {
-	/* cannot set error... cannot get back to DDE instance */
+	WDML_SetAllLastError(DMLERR_INVALIDPARAMETER);
         return 0;
     }
 

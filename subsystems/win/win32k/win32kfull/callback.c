@@ -47,7 +47,8 @@ W32kCallClient(
     return Status;
 }
 
-BOOLEAN
+/* A procedure called by its address gets the message as it is; only a window or a handle says which character set it wants */
+VOID
 W32kResolveProc(
     _In_ ULONG_PTR Func,
     _Out_ PULONG_PTR ProcA,
@@ -62,25 +63,16 @@ W32kResolveProc(
     *ProcA = Func;
     *ProcW = Func;
     if (FullProcess == NULL || !FullProcess->Pfns.Initialized)
-        return FALSE;
+        return;
 
     if ((Func >> 16) == W32K_WINPROC_HANDLE && (Func & 0xFFFF) < W32kProcCount)
     {
         Index = (ULONG)(Func & 0xFFFF);
         *ProcA = FullProcess->Pfns.ProcsA[Index];
         *ProcW = FullProcess->Pfns.ProcsW[Index];
-        return TRUE;
+        return;
     }
 
-    for (Index = 0; Index < W32kProcCount; Index++)
-    {
-        if (Func == FullProcess->Pfns.ProcsA[Index] || Func == FullProcess->Pfns.ProcsW[Index])
-        {
-            *ProcA = FullProcess->Pfns.ProcsA[Index];
-            *ProcW = FullProcess->Pfns.ProcsW[Index];
-            return TRUE;
-        }
-    }
     Entry = W32kFindClientProc(FullProcess, Func);
     if (Entry != NULL)
     {
@@ -88,7 +80,6 @@ W32kResolveProc(
         *ProcW = Entry->Proc;
         *Ansi = Entry->Ansi;
     }
-    return FALSE;
 }
 
 VOID
@@ -102,7 +93,6 @@ W32kInitWinProcParams(
     _In_ ULONG Mapping)
 {
     BOOLEAN AnsiProc = !(Window->Flags & W32K_WINDOW_UNICODE);
-    BOOLEAN Both;
 
     ASSERT(W32kIsUserLocked());
 
@@ -117,8 +107,8 @@ W32kInitWinProcParams(
     Params->Mapping = Mapping;
     Params->DpiContext = W32kWindowDpiContext(Window);
 
-    Both = W32kResolveProc(Params->Func, &Params->ProcA, &Params->ProcW, &AnsiProc);
-    Params->AnsiDst = Both ? Ansi : AnsiProc;
+    W32kResolveProc(Params->Func, &Params->ProcA, &Params->ProcW, &AnsiProc);
+    Params->AnsiDst = AnsiProc;
 }
 
 static

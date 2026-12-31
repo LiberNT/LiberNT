@@ -717,10 +717,12 @@ W32kFlashWindowStep(
     _Inout_ PW32K_WINDOW Window,
     _In_ DWORD Flags)
 {
+    BOOLEAN Shown = Window->FlashShown || (Window->Flags & W32K_WINDOW_NCACTIVATED);
     WPARAM Active;
 
     ASSERT(W32kIsUserLockedExclusive());
 
+    Window->FlashShown = Flags != 0 && !(Flags & FLASHW_CAPTION) && !Shown;
     if ((Flags & FLASHW_TRAY) && W32kIsTaskWindow(Window))
         W32kShellNotifyWindow(Window, HSHELL_REDRAW, TRUE, TRUE);
     if (Window->Style & WS_MINIMIZE)
@@ -741,10 +743,9 @@ W32kFlashWindowStep(
         Active = !(Window->Flags & W32K_WINDOW_NCACTIVATED);
     else
         Active = (W32kGetForegroundWindow() == Window);
-    /* FIXME: Windows returns FALSE for a FLASHW_TIMER flash of a hidden window, which this state does not give */
     if (Flags == 0 || (Flags & FLASHW_CAPTION))
         W32kSendNotifyMessage(W32kWindowHandle(Window), WM_NCACTIVATE, Active, 0);
-    return (BOOL)Active;
+    return Shown;
 }
 
 /* FLASHW_STOP, the end of uCount flashes and the foreground reached by a FLASHW_TIMERNOFG window */
@@ -1033,7 +1034,7 @@ NtUserDragDetect(
             W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
     }
-    if (!(W32kGetKeyState(Input, VK_LBUTTON) & 0x8000))
+    if (!(W32kReadKeyState(Input, VK_LBUTTON) & 0x8000))
     {
         W32kLeaveUser();
         return FALSE;
@@ -1122,14 +1123,13 @@ NtUserUpdateLayeredWindow(
     _In_ DWORD Flags,
     _In_opt_ RECT *UserDirty)
 {
-    UINT Swp = SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW;
     BLENDFUNCTION Blend = { AC_SRC_OVER, 0, 0xFF, 0 };
     POINT Target = { 0 }, Source = { 0 };
     W32K_THREAD_LOCK WindowLock;
     RECT Rect, Dirty = { 0 };
     PW32K_WINDOW Window;
     NTSTATUS Status = STATUS_SUCCESS;
-    BOOLEAN HasDirty = FALSE, Moved, Composed, Protected;
+    BOOLEAN HasDirty = FALSE, Composed, Protected;
     SIZE Size = { 0 };
     PVOID Surface = NULL;
     RECT Place;
@@ -1208,7 +1208,6 @@ NtUserUpdateLayeredWindow(
     if (UserTarget != NULL)
     {
         W32kOffsetRect(&Rect, Target.x - Rect.left, Target.y - Rect.top);
-        Swp &= ~SWP_NOMOVE;
     }
     if (UserSize != NULL)
     {
@@ -1227,7 +1226,6 @@ NtUserUpdateLayeredWindow(
         }
         Rect.right = Rect.left + Size.cx;
         Rect.bottom = Rect.top + Size.cy;
-        Swp &= ~SWP_NOSIZE;
     }
     if (SourceDc != NULL && Window->Parent != NULL && (Window->Parent->Flags & W32K_WINDOW_DESKTOP) &&
         W32kIsComposedTopLevel(Window) && !W32kSurfaceHoldsSize(Rect.right - Rect.left, Rect.bottom - Rect.top))
@@ -1242,14 +1240,12 @@ NtUserUpdateLayeredWindow(
         Window->Flags |= W32K_WINDOW_LAYERED_DRAWN;
         W32kInvalidateDces();
     }
-    Moved = (Swp & (SWP_NOMOVE | SWP_NOSIZE)) != (SWP_NOMOVE | SWP_NOSIZE);
     Place = Rect;
     if (Dpi != 0)
         W32kDpiRectToPhysical(&Place, Dpi);
-    if (Moved)
-        Result = W32kSetWindowPos(Window, NULL, Place.left, Place.top, Place.right - Place.left,
-                                  Place.bottom - Place.top, Swp);
-    Result = Result && W32kWindowAlive(Window);
+    if (UserTarget != NULL || UserSize != NULL)
+        W32kPlaceLayeredWindow(Window, &Place);
+    Result = W32kWindowAlive(Window);
     if (Result && SourceDc != NULL)
         Surface = W32kReferenceLayerSurface(Window);
     else if (Result && (Window->Flags & W32K_WINDOW_LAYERED_DRAWN))

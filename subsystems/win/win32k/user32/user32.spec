@@ -355,7 +355,7 @@
 @ stdcall GetLastActivePopup(long)
 @ stdcall GetLastInputInfo(ptr)
 @ stdcall GetLayeredWindowAttributes(long ptr ptr ptr) NtUserGetLayeredWindowAttributes
-@ stdcall GetListBoxInfo(long) NtUserGetListBoxInfo
+@ stdcall GetListBoxInfo(long)
 @ stdcall GetMagnificationDesktopColorEffect(ptr)
 @ stdcall GetMagnificationDesktopMagnification(ptr ptr ptr)
 @ stdcall GetMagnificationDesktopSamplingMode(ptr)

@@ -389,7 +389,7 @@ NTSTATUS post_dde_message( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, DW
                 (msg == WM_DDE_POKE   && params.size < FIELD_OFFSET(DDEPOKE, Value)))
                 return STATUS_INVALID_PARAMETER;
         }
-        else if (msg != WM_DDE_DATA) return STATUS_INVALID_PARAMETER;
+        else if (msg != WM_DDE_DATA && msg != WM_DDE_POKE) return STATUS_INVALID_PARAMETER;
 
         lp = uiHi;
         if (uiLo)
@@ -463,7 +463,7 @@ BOOL unpack_dde_message( HWND hwnd, UINT message, WPARAM *wparam, LPARAM *lparam
     case WM_DDE_ADVISE:
     case WM_DDE_DATA:
     case WM_DDE_POKE:
-	if (!size && message != WM_DDE_DATA) return FALSE;
+	if (!size && message != WM_DDE_DATA && message != WM_DDE_POKE) return FALSE;
 	uiHi = *lparam;
         if (size)
         {
@@ -680,7 +680,8 @@ BOOL WINAPI InSendMessage(void)
  */
 DWORD WINAPI InSendMessageEx( LPVOID reserved )
 {
-    return NtUserGetThreadInfo()->receive_flags;
+    if (!NtUserGetThreadInfo()->receive_flags) return 0;
+    return NtUserGetThreadState( UserThreadStateInSendMessage );
 }
 
 

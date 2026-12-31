@@ -384,8 +384,8 @@ static void TEXT_WordBreak (HDC hdc, WCHAR *str, unsigned int max_str,
     }
     else
     {
-        /* keep SYMBOL_SPACE on the same line if it fits */
-        while (i > 0 && !(sla[i--].fWhiteSpace || p[-1] == SYMBOL_SPACE ))
+        /* keep SYMBOL_SPACE and TAB on the same line if they fit */
+        while (i > 0 && !(sla[i--].fWhiteSpace || p[-1] == SYMBOL_SPACE || p[-1] == TAB))
             p--;
         p--;
         word_fits = (i != 0 || sla[i+1].fWhiteSpace);
@@ -429,10 +429,10 @@ static void TEXT_WordBreak (HDC hdc, WCHAR *str, unsigned int max_str,
             /* discard any trailing space. */
             const WCHAR *e = str + *len_str;
             p = str + chars_fit;
-            while (p < e && *p != SPACE)
+            while (p < e && *p != SPACE && *p != TAB)
                 p++;
             *chars_used = p - str;
-            if (p < e) /* i.e. loop failed because *p == SPACE */
+            if (p < e) /* i.e. loop failed because *p == SPACE or TAB */
                 (*chars_used)++;
 
             /* include the whole word; it may be ellipsified later */

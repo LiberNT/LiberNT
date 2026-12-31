@@ -475,14 +475,14 @@ static void LISTBOX_UpdateSize( LB_DESCR *descr )
          * where the horizontal scrollbar is repeatedly toggled (which could
          * unnecessarily shrink the scrollbar every time it happens). */
         if (GetWindowLongW( descr->self, GWL_STYLE ) & WS_HSCROLL)
-            height += GetSystemMetrics( SM_CYHSCROLL );
+            height += GetSystemMetricsForDpi( SM_CYHSCROLL, GetDpiForWindow( descr->self ));
 
         GetWindowRect( descr->self, &rect );
         if(descr->item_height != 0)
             remaining = height % descr->item_height;
         else
             remaining = 0;
-        if ((height > descr->item_height) && remaining)
+        if (remaining)
         {
             TRACE( "[%p]: changing height %d -> %d\n", descr->self, height, height - remaining );
             NtUserSetWindowPos( descr->self, 0, 0, 0, rect.right - rect.left,
@@ -1125,10 +1125,12 @@ static LRESULT LISTBOX_Paint( LB_DESCR *descr, HDC hdc )
     RECT focusRect = {-1, -1, -1, -1};
     HFONT oldFont = 0;
     HBRUSH hbrush, oldBrush = 0;
+    HRGN clip;
 
     if (descr->style & LBS_NOREDRAW) return 0;
 
     SetRect( &rect, 0, 0, descr->width, descr->height );
+    clip = set_control_clipping( hdc, &rect );
     if (descr->style & LBS_MULTICOLUMN)
         rect.right = rect.left + descr->column_width;
     else if (descr->horz_pos)
@@ -1224,6 +1226,8 @@ static LRESULT LISTBOX_Paint( LB_DESCR *descr, HDC hdc )
     }
     if (oldFont) SelectObject( hdc, oldFont );
     if (oldBrush) SelectObject( hdc, oldBrush );
+    SelectClipRgn( hdc, clip );
+    if (clip) DeleteObject( clip );
     return 0;
 }
 
@@ -1910,7 +1914,7 @@ static LRESULT LISTBOX_Directory( LB_DESCR *descr, UINT attrib,
                  FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE)
 
                     if ((attrib & DDL_EXCLUSIVE) &&
-                        ((attrib & ATTRIBS) != (entry.dwFileAttributes & ATTRIBS)))
+                        (!(attrib & ATTRIBS) || (attrib & ATTRIBS) != (entry.dwFileAttributes & ATTRIBS)))
                         continue;
 #undef ATTRIBS
                     if (!long_names && entry.cAlternateFileName[0])
@@ -2274,14 +2278,14 @@ static LRESULT LISTBOX_HandleLButtonDownCombo( LB_DESCR *descr, UINT msg, DWORD 
             /* Check Vertical scroll bar */
             if (style & WS_VSCROLL)
             {
-                clientRect.right += GetSystemMetrics(SM_CXVSCROLL);
+                clientRect.right += GetSystemMetricsForDpi( SM_CXVSCROLL, GetDpiForWindow( descr->self ));
                 if (PtInRect( &clientRect, mousePos ))
                     nHitTestType = HTVSCROLL;
             }
               /* Check horizontal scroll bar */
             if (style & WS_HSCROLL)
             {
-                clientRect.bottom += GetSystemMetrics(SM_CYHSCROLL);
+                clientRect.bottom += GetSystemMetricsForDpi( SM_CYHSCROLL, GetDpiForWindow( descr->self ));
                 if (PtInRect( &clientRect, mousePos ))
                     nHitTestType = HTHSCROLL;
             }
@@ -3316,4 +3320,19 @@ LRESULT ListBoxWndProc_common( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
 
     return unicode ? DefWindowProcW( hwnd, msg, wParam, lParam ) :
                      DefWindowProcA( hwnd, msg, wParam, lParam );
+}
+
+/***********************************************************************
+ *		GetListBoxInfo (USER32.@)
+ *
+ * The list box is asked without a message, so a subclass does not see the call.
+ */
+DWORD WINAPI GetListBoxInfo( HWND hwnd )
+{
+    DWORD process;
+
+    if (GetWindowThreadProcessId( hwnd, &process ) && process == GetCurrentProcessId() &&
+        W32kClientIsListBox( hwnd ) && W32kClientGetControlData( hwnd, 0 ))
+        return ListBoxWndProc_common( hwnd, LB_GETLISTBOXINFO, 0, 0, TRUE );
+    return NtUserGetListBoxInfo( hwnd );
 }

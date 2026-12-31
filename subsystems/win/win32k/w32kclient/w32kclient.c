@@ -515,6 +515,49 @@ NtUserCallHwnd(
     }
 }
 
+static
+BOOL
+W32kClientMirrorRgn(
+    HWND Window,
+    HRGN Region)
+{
+    RGNDATA *Data;
+    HRGN Mirrored = NULL;
+    RECT *Rects;
+    RECT Bounds;
+    DWORD Size;
+    DWORD Index;
+    LONG Left;
+    BOOL Result = FALSE;
+
+    if (!GetWindowRect(Window, &Bounds))
+        return FALSE;
+    Size = NtGdiGetRegionData(Region, 0, NULL);
+    if (Size == 0)
+        return FALSE;
+    Data = HeapAlloc(GetProcessHeap(), 0, Size);
+    if (Data == NULL)
+        return FALSE;
+    if (NtGdiGetRegionData(Region, Size, Data) != 0)
+    {
+        Rects = (RECT *)Data->Buffer;
+        for (Index = 0; Index < Data->rdh.nCount; Index++)
+        {
+            Left = Rects[Index].left;
+            Rects[Index].left = Bounds.right - Bounds.left - Rects[Index].right;
+            Rects[Index].right = Bounds.right - Bounds.left - Left;
+        }
+        Mirrored = NtGdiExtCreateRegion(NULL, Size, Data);
+    }
+    if (Mirrored != NULL)
+    {
+        Result = NtGdiCombineRgn(Region, Mirrored, NULL, RGN_COPY) != ERROR;
+        NtGdiDeleteObjectApp(Mirrored);
+    }
+    HeapFree(GetProcessHeap(), 0, Data);
+    return Result;
+}
+
 ULONG_PTR
 WINAPI
 NtUserCallHwndParam(
@@ -553,9 +596,12 @@ NtUserCallHwndParam(
     case NtUserCallHwndParam_GetWinMonitorDpi:
     case NtUserCallHwndParam_IsChild:
     case NtUserCallHwndParam_MapWindowPoints:
-    case NtUserCallHwndParam_MirrorRgn:
     case NtUserCallHwndParam_ScreenToClient:
     case NtUserCallHwndParam_SendHardwareInput:
+        /* TODO: answer from the session's shared window state, or through the Windows 11 service that does the same */
+        return 0;
+    case NtUserCallHwndParam_MirrorRgn:
+        return W32kClientMirrorRgn(Window, UlongToHandle((ULONG)Parameter));
     case NtUserCallHwndParam_SetDialogInfo:
         return NtUserSetDialogPointer(Window, (void *)Parameter);
     case NtUserCallHwndParam_SetMDIClientInfo:
