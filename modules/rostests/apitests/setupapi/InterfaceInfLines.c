@@ -39,20 +39,51 @@ static const char Header[] =
     "[DevInstall.NT.Interfaces]\r\n";
 
 static BOOL
-WriteInf(
-    _In_ PCWSTR Path,
+WriteAll(
+    _In_ HANDLE File,
+    _In_ PCSTR Text)
+{
+    const DWORD Length = (DWORD)strlen(Text);
+    DWORD Written = 0;
+
+    return WriteFile(File, Text, Length, &Written, NULL) && Written == Length;
+}
+
+/* A file that was there before is left alone */
+static BOOL
+CreateInf(
+    _Out_writes_(Length) PWSTR Path,
+    _In_ DWORD Length,
     _In_ PCSTR Lines)
 {
-    DWORD Written = 0;
-    HANDLE File;
+    const DWORD First = GetTickCount();
+    HANDLE File = INVALID_HANDLE_VALUE;
+    WCHAR Folder[MAX_PATH];
+    DWORD Size, Error;
+    ULONG Try;
+    BOOL Result;
 
-    File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    Size = GetTempPathW(ARRAYSIZE(Folder), Folder);
+    if (Size == 0 || Size >= ARRAYSIZE(Folder))
+        return FALSE;
+    for (Try = 0; Try < 100 && File == INVALID_HANDLE_VALUE; Try++)
+    {
+        if (FAILED(StringCchPrintfW(Path, Length, L"%lslnt%08lx.inf", Folder, First + Try)))
+            return FALSE;
+        File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (File == INVALID_HANDLE_VALUE && GetLastError() != ERROR_FILE_EXISTS)
+            return FALSE;
+    }
     if (File == INVALID_HANDLE_VALUE)
         return FALSE;
-    WriteFile(File, Header, sizeof(Header) - 1, &Written, NULL);
-    WriteFile(File, Lines, (DWORD)strlen(Lines), &Written, NULL);
+
+    Result = WriteAll(File, Header) && WriteAll(File, Lines);
+    Error = GetLastError();
     CloseHandle(File);
-    return Written == strlen(Lines);
+    if (!Result)
+        DeleteFileW(Path);
+    SetLastError(Error);
+    return Result;
 }
 
 static UINT
@@ -70,9 +101,9 @@ CountInterfaces(
 }
 
 static VOID
-TestLines(
+InstallLines(
     _In_ PCSTR Name,
-    _In_ PCSTR Lines,
+    _In_ PCWSTR Path,
     _In_ DWORD Expected,
     _In_ UINT FirstCount,
     _In_ UINT SecondCount)
@@ -80,14 +111,9 @@ TestLines(
     SP_DEVINFO_DATA Data = { sizeof(Data) };
     SP_DEVINSTALL_PARAMS_W Params = { sizeof(Params) };
     SP_DRVINFO_DATA_W Driver = { sizeof(Driver) };
-    WCHAR Path[MAX_PATH];
     HDEVINFO Set;
     DWORD Error;
     BOOL Result;
-
-    GetTempPathW(ARRAYSIZE(Path), Path);
-    StringCchCatW(Path, ARRAYSIZE(Path), L"lntlines.inf");
-    ok(WriteInf(Path, Lines), "%s: cannot write the INF file: %lu\n", Name, GetLastError());
 
     Set = SetupDiCreateDeviceInfoList(&GUID_DEVCLASS_SYSTEM, NULL);
     ok(Set != INVALID_HANDLE_VALUE, "%s: SetupDiCreateDeviceInfoList failed: %lu\n", Name, GetLastError());
@@ -127,7 +153,24 @@ TestLines(
 
     SetupDiCallClassInstaller(DIF_REMOVE, Set, &Data);
     SetupDiDestroyDeviceInfoList(Set);
-    DeleteFileW(Path);
+}
+
+static VOID
+TestLines(
+    _In_ PCSTR Name,
+    _In_ PCSTR Lines,
+    _In_ DWORD Expected,
+    _In_ UINT FirstCount,
+    _In_ UINT SecondCount)
+{
+    WCHAR Path[MAX_PATH];
+    BOOL Written = CreateInf(Path, ARRAYSIZE(Path), Lines);
+
+    ok(Written, "%s: cannot write the INF file: %lu\n", Name, GetLastError());
+    if (!Written)
+        return;
+    InstallLines(Name, Path, Expected, FirstCount, SecondCount);
+    ok(DeleteFileW(Path), "%s: cannot delete the INF file: %lu\n", Name, GetLastError());
 }
 
 START_TEST(InterfaceInfLines)
@@ -136,5 +179,8 @@ START_TEST(InterfaceInfLines)
     TestLines("class and reference", "AddInterface=" FIRST ",one\r\nAddInterface=" FIRST ",two\r\n"
               "AddInterface=" SECOND ",one\r\n", NO_ERROR, 2, 1);
     TestLines("flags", "AddInterface=" FIRST ",one,,1\r\n", ERROR_INVALID_FLAGS, 0, 0);
+    /* The classes are checked before any interface is installed, the flags only when it is the turn of the line */
+    TestLines("flags of the second line", "AddInterface=" FIRST ",one\r\nAddInterface=" SECOND ",one,,1\r\n", ERROR_INVALID_FLAGS, 1, 0);
+    TestLines("no flags", "AddInterface=" FIRST ",one,,0\r\nAddInterface=" SECOND ",one,,0\r\n", NO_ERROR, 1, 1);
     TestLines("no class", "AddInterface=" FIRST ",one\r\nAddInterface=wave,one\r\n", ERROR_BAD_INTERFACE_INSTALLSECT, 0, 0);
 }
