@@ -2147,6 +2147,93 @@ GpuVaPublishRootAddress(
     Process->RootPageTableAddress.SegmentOffset = GpuVaTableSegmentOffset(Root);
 }
 
+static VOID
+GpuVaFreePageTable(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKRNL_GPUVA_PAGE_TABLE Table)
+{
+    BOOLEAN HostApertureMapped = Table->HostApertureRun.PageCount != 0;
+
+    if (Table->PagingVa != 0)
+    {
+        GpuVaPoolFree(Adapter, Table->SegmentOffset, Table->Bytes);
+    }
+    else if (Table->SegmentId != 0 && !Table->PlacementPending)
+    {
+        DxgkVidMmUnmapPageTableHostAperture(Adapter, Table->SegmentId, &Table->HostApertureRun);
+        DxgkVidMmUnmapPageTableSegment(Adapter,
+                                       Table->MiniportDeviceHandle,
+                                       Table->SegmentId,
+                                       Table->SegmentOffset,
+                                       Table->Bytes,
+                                       (ULONGLONG)(ULONG_PTR)Table,
+                                       Table->SegmentMdl);
+    }
+    if (Table->Children != NULL)
+        ExFreePoolWithTag(Table->Children, TAG_DXGK_GPUVA_PT);
+    ExFreePoolWithTag(Table->Entries, TAG_DXGK_GPUVA_PT);
+    if (Table->ShadowVa != NULL)
+    {
+        if (!HostApertureMapped)
+            MmUnmapIoSpace(Table->KernelVa, Table->Bytes);
+        MmFreeContiguousMemorySpecifyCache(Table->ShadowVa, Table->Bytes, Table->CacheType);
+    }
+    else
+    {
+        MmFreeContiguousMemorySpecifyCache(Table->KernelVa, Table->Bytes, Table->CacheType);
+    }
+    ExFreePoolWithTag(Table, TAG_DXGK_GPUVA_PT);
+}
+
+/* The GPU may still write tables whose last update was given up */
+static VOID
+GpuVaRetirePageTables(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKRNL_PROCESS Process)
+{
+    PAGED_CODE();
+    ASSERT(Process->PageTableFenceId != 0);
+    ExAcquireFastMutex(&Adapter->RetiredBackingLock);
+    /* The driver stop empties the list once, after it has set this flag. */
+    while (!Adapter->MiniportDeviceStopped && !IsListEmpty(&Process->GpuVaPageTableList))
+    {
+        PDXGKRNL_GPUVA_PAGE_TABLE Table =
+            CONTAINING_RECORD(RemoveHeadList(&Process->GpuVaPageTableList), DXGKRNL_GPUVA_PAGE_TABLE, PageTableListEntry);
+
+        Table->UnfinishedPagingFenceId = Process->PageTableFenceId;
+        PushEntryList(&Adapter->RetiredPageTables, &Table->RetiredListEntry);
+    }
+    ExReleaseFastMutex(&Adapter->RetiredBackingLock);
+}
+
+VOID
+DxgkGpuVaReapRetiredPageTables(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ BOOLEAN Force)
+{
+    SINGLE_LIST_ENTRY Finished = {NULL};
+    PSINGLE_LIST_ENTRY Previous;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ExAcquireFastMutex(&Adapter->RetiredBackingLock);
+    Previous = &Adapter->RetiredPageTables;
+    while (Previous->Next != NULL)
+    {
+        PDXGKRNL_GPUVA_PAGE_TABLE Table = CONTAINING_RECORD(Previous->Next, DXGKRNL_GPUVA_PAGE_TABLE, RetiredListEntry);
+
+        if (Force || DxgkPagingFenceCompleted(Adapter, Table->UnfinishedPagingFenceId))
+            PushEntryList(&Finished, PopEntryList(Previous));
+        else
+            Previous = Previous->Next;
+    }
+    ASSERT(!Force || Adapter->RetiredPageTables.Next == NULL);
+    ExReleaseFastMutex(&Adapter->RetiredBackingLock);
+
+    while (Finished.Next != NULL)
+        GpuVaFreePageTable(Adapter, CONTAINING_RECORD(PopEntryList(&Finished), DXGKRNL_GPUVA_PAGE_TABLE, RetiredListEntry));
+}
+
 /*
  * GpuVaFreePageTables
  * Free every page table of the process and reset the root state.
@@ -2158,40 +2245,8 @@ GpuVaFreePageTables(
 {
     while (!IsListEmpty(&Process->GpuVaPageTableList))
     {
-        PDXGKRNL_GPUVA_PAGE_TABLE Table =
-            CONTAINING_RECORD(RemoveHeadList(&Process->GpuVaPageTableList),
-                              DXGKRNL_GPUVA_PAGE_TABLE, PageTableListEntry);
-        BOOLEAN HostApertureMapped = Table->HostApertureRun.PageCount != 0;
-
-        if (Table->PagingVa != 0)
-        {
-            GpuVaPoolFree(Process->Adapter, Table->SegmentOffset, Table->Bytes);
-        }
-        else if (Table->SegmentId != 0 && !Table->PlacementPending)
-        {
-            DxgkVidMmUnmapPageTableHostAperture(Process->Adapter, Table->SegmentId, &Table->HostApertureRun);
-            DxgkVidMmUnmapPageTableSegment(Process->Adapter,
-                                           Table->MiniportDeviceHandle,
-                                           Table->SegmentId,
-                                           Table->SegmentOffset,
-                                           Table->Bytes,
-                                           (ULONGLONG)(ULONG_PTR)Table,
-                                           Table->SegmentMdl);
-        }
-        if (Table->Children != NULL)
-            ExFreePoolWithTag(Table->Children, TAG_DXGK_GPUVA_PT);
-        ExFreePoolWithTag(Table->Entries, TAG_DXGK_GPUVA_PT);
-        if (Table->ShadowVa != NULL)
-        {
-            if (!HostApertureMapped)
-                MmUnmapIoSpace(Table->KernelVa, Table->Bytes);
-            MmFreeContiguousMemorySpecifyCache(Table->ShadowVa, Table->Bytes, Table->CacheType);
-        }
-        else
-        {
-            MmFreeContiguousMemorySpecifyCache(Table->KernelVa, Table->Bytes, Table->CacheType);
-        }
-        ExFreePoolWithTag(Table, TAG_DXGK_GPUVA_PT);
+        GpuVaFreePageTable(Process->Adapter,
+                           CONTAINING_RECORD(RemoveHeadList(&Process->GpuVaPageTableList), DXGKRNL_GPUVA_PAGE_TABLE, PageTableListEntry));
     }
     Process->GpuVaPageTableCount = 0;
     Process->GpuVaPageTableBytes = 0;
@@ -2666,7 +2721,8 @@ GpuVaExecutePageTableBatch(
                     VidSchOpenAddressSpaceEngine(Adapter, HeldProcess, DxgkpPagingNode(Adapter, Operations[0].NodeOrdinal));
                 DxgkEndKmdTransaction(Adapter);
                 *TransactionHeld = FALSE;
-                (VOID)DxgkPagingWaitForFence(Adapter, FenceId, GPUVA_PAGING_SYNC_TIMEOUT_MS);
+                if (!NT_SUCCESS(DxgkPagingWaitForFence(Adapter, FenceId, GPUVA_PAGING_SYNC_TIMEOUT_MS)))
+                    *QueuedFenceId = FenceId;
             }
             return Status;
         }
@@ -2691,7 +2747,10 @@ GpuVaExecutePageTableBatch(
      * packet when there is no enclosing miniport callback. */
     DxgkEndKmdTransaction(Adapter);
     *TransactionHeld = FALSE;
-    return DxgkPagingWaitForFence(Adapter, FenceId, GPUVA_PAGING_SYNC_TIMEOUT_MS);
+    Status = DxgkPagingWaitForFence(Adapter, FenceId, GPUVA_PAGING_SYNC_TIMEOUT_MS);
+    if (!NT_SUCCESS(Status))
+        *QueuedFenceId = FenceId;
+    return Status;
 }
 
 /*
@@ -4639,6 +4698,8 @@ DxgkGpuVaCreateProcess(
     Process->GpuVaPageTableBudget = max(GPUVA_MIN_PAGE_TABLE_BUDGET,
         ((ULONGLONG)SharedUserData->NumberOfPhysicalPages << PAGE_SHIFT) / 8);
 
+    DxgkGpuVaReapRetiredPageTables(Adapter, FALSE);
+
     /* Call the miniport's DxgkDdiCreateProcess if this table exposes it. */
     if (DxgkpGpuVaProcessDdiTableAvailable(Adapter) &&
         DXGK_CB_FULL(Adapter, DxgkDdiCreateProcess) != NULL)
@@ -4778,9 +4839,13 @@ DxgkGpuVaDestroyProcess(
     /* Free the software page tables (root included).  Releasing a table's
      * placement is a paging submission, so this runs outside GpuVaLock;
      * teardown owns the process exclusively at this point. */
-    if (Process->PageTableFenceId != 0)
-        (VOID)DxgkPagingWaitForFence(Adapter, Process->PageTableFenceId, GPUVA_PAGING_SYNC_TIMEOUT_MS);
+    if (Process->PageTableFenceId != 0 &&
+        !NT_SUCCESS(DxgkPagingWaitForFence(Adapter, Process->PageTableFenceId, GPUVA_PAGING_SYNC_TIMEOUT_MS)))
+    {
+        GpuVaRetirePageTables(Adapter, Process);
+    }
     GpuVaFreePageTables(Process);
+    DxgkGpuVaReapRetiredPageTables(Adapter, FALSE);
 
     /*
      * A successful CreateProcess owns one DestroyProcess callback even when

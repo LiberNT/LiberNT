@@ -271,6 +271,7 @@ UserProcessDestroy(PEPROCESS Process)
 
     if (gppiInputProvider == ppiCurrent) gppiInputProvider = NULL;
     if (gppiLastInput == ppiCurrent) gppiLastInput = NULL;
+    if (gppiThreadForeground == ppiCurrent) gppiThreadForeground = NULL;
 
     if (ppiCurrent->hdeskStartup)
     {
@@ -966,7 +967,7 @@ InitThreadCallback(PETHREAD Thread)
     ptiCurrent->TIF_flags |= TIF_GUITHREADINITIALIZED;
 
     if (!(ptiCurrent->ppi->W32PF_flags & (W32PF_ALLOWFOREGROUNDACTIVATE | W32PF_APPSTARTING)) &&
-         (gptiForeground && gptiForeground->ppi == ptiCurrent->ppi ))
+         ((gptiForeground && gptiForeground->ppi == ptiCurrent->ppi) || gppiThreadForeground == ptiCurrent->ppi))
     {
         ptiCurrent->TIF_flags |= TIF_ALLOWFOREGROUNDACTIVATE;
     }

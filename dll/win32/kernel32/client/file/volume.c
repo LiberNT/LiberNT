@@ -850,6 +850,17 @@ GetVolumePathNameW(IN LPCWSTR lpszFileName,
     {
         USHORT LastSlash;
 
+        if (FullPath.Length == 3 * sizeof(WCHAR) && FullPath.Buffer[1] == L':' &&
+            GetLastError() == ERROR_FILE_NOT_FOUND)
+        {
+            RtlFreeHeap(RtlGetProcessHeap(), 0, VolumeNameBuf);
+            RtlFreeHeap(RtlGetProcessHeap(), 0, FullPathBuf);
+            if (cchBufferLength && lpszVolumePathName)
+                lpszVolumePathName[0] = UNICODE_NULL;
+            SetLastError(cchBufferLength ? ERROR_FILE_NOT_FOUND : ERROR_INVALID_PARAMETER);
+            return FALSE;
+        }
+
         /* Not a mount point, but opening returning access denied? Assume it's one, just not
          * a reparse backed one (classic mount point, a device)!
          */
@@ -1005,16 +1016,22 @@ GetVolumePathNameW(IN LPCWSTR lpszFileName,
     }
 
     /* Make sure we have enough room to copy our volume */
-    if ((cchBufferLength * sizeof(WCHAR)) < FullPath.Length + sizeof(UNICODE_NULL))
+    FullPathLen = FullPath.Length / sizeof(WCHAR);
+    if (FullPathLen && cchBufferLength == FullPathLen && FullPath.Buffer[FullPathLen - 1] == L'\\')
+        --FullPathLen;
+
+    if (cchBufferLength <= FullPathLen)
     {
         RtlFreeHeap(RtlGetProcessHeap(), 0, FullPathBuf);
-        SetLastError(ERROR_FILENAME_EXCED_RANGE);
+        if (cchBufferLength && lpszVolumePathName)
+            lpszVolumePathName[0] = UNICODE_NULL;
+        SetLastError(cchBufferLength ? ERROR_FILENAME_EXCED_RANGE : ERROR_INVALID_PARAMETER);
         return FALSE;
     }
 
     /* Copy and null terminate */
-    RtlCopyMemory(lpszVolumePathName, FullPath.Buffer, FullPath.Length);
-    lpszVolumePathName[FullPath.Length / sizeof(WCHAR)] = UNICODE_NULL;
+    RtlCopyMemory(lpszVolumePathName, FullPath.Buffer, FullPathLen * sizeof(WCHAR));
+    lpszVolumePathName[FullPathLen] = UNICODE_NULL;
 
     RtlFreeHeap(RtlGetProcessHeap(), 0, FullPathBuf);
 

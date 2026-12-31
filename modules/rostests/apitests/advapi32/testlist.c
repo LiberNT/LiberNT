@@ -50,6 +50,7 @@ extern void func_LookupAccountName(void);
 extern void func_ServiceAccountName(void);
 extern void func_LookupAccountSid(void);
 extern void func_MachineGuid(void);
+extern void func_MsdtcKey(void);
 extern void func_MaximumAllowedServiceAccess(void);
 extern void func_NotifyBootConfigStatus(void);
 extern void func_WindowsVersionValues(void);
@@ -192,6 +193,7 @@ const struct test winetest_testlist[] =
     { "ServiceAccountName", func_ServiceAccountName },
     { "LookupAccountSid", func_LookupAccountSid },
     { "MachineGuid", func_MachineGuid },
+    { "MsdtcKey", func_MsdtcKey },
     { "MaximumAllowedServiceAccess", func_MaximumAllowedServiceAccess },
     { "NotifyBootConfigStatus", func_NotifyBootConfigStatus },
     { "WindowsVersionValues", func_WindowsVersionValues },

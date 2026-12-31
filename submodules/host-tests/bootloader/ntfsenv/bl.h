@@ -42,6 +42,7 @@ typedef size_t SIZE_T;
 #endif
 #define _In_
 #define _In_opt_
+#define _In_reads_bytes_(Size)
 #define _Out_
 #define _Inout_
 #define _Out_writes_bytes_(Size)

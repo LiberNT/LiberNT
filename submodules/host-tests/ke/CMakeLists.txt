@@ -37,6 +37,8 @@ host_c_test(NAME kd.boot_dump_volume_lock SOURCE t_boot_dump_volume_lock.c COMPO
 host_c_test(NAME ke.system_start_devices SOURCE t_system_start_devices.c COMPONENT ntoskrnl LIBS pthread)
 host_c_test(NAME ke.thread_misc_flags SOURCE t_thread_misc_flags.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.pnp_software_device_database SOURCE t_pnp_software_device_database.c COMPONENT ntoskrnl)
+host_c_test(NAME ke.pnp_changed_ids SOURCE t_pnp_changed_ids.c COMPONENT ntoskrnl)
+host_c_test(NAME ke.pnp_update_ids SOURCE t_pnp_update_ids.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.pool_kdbg_region SOURCE t_pool_kdbg_region.c COMPONENT ntoskrnl)
 
 if(TARGET ke_smp_check)
@@ -94,6 +96,7 @@ host_c_test(NAME ps.process_fault_flags SOURCE t_process_fault_flags.c COMPONENT
 host_c_test(NAME kd.terminal_size_answer SOURCE t_kd_terminal_size_answer.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.fstub_partition_style SOURCE t_fstub_partition_style.c COMPONENT ntoskrnl)
 host_c_test(NAME ps.tls_cell SOURCE t_ps_tls_cell.c COMPONENT ntoskrnl)
+host_c_test(NAME ps.suspend_ended_thread SOURCE t_suspend_ended_thread.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.amd64_hal_ipi_abi SOURCE t_amd64_hal_ipi_abi.c COMPONENT lib_hal_smp)
 host_c_test(NAME ke.kd_bus_data SOURCE t_kd_bus_data.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.kd_usb_keyboard_drop SOURCE t_kd_usb_keyboard_drop.c COMPONENT ntoskrnl)
@@ -442,3 +445,22 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/ex_user_locale_code.h
 add_executable(ex_user_locale t_ex_user_locale.c ${CMAKE_CURRENT_BINARY_DIR}/ex_user_locale_code.h)
 target_include_directories(ex_user_locale PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME ex.user_locale COMMAND ex_user_locale)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/exit_force_resume.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/thrdctrl.c FUNCTIONS KeForceResumeThread)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/exit_committed.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/include/internal/ps_x.h FUNCTIONS PspThreadTerminationCommitted?)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/exit_suspend.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ps/psstate.c FUNCTIONS PsSuspendThread)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/exit_terminate.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ps/psexit.c FUNCTIONS PspTerminateThreadByPointer)
+add_executable(ps_suspend_failed_termination t_suspend_failed_termination.c
+    ${CMAKE_CURRENT_BINARY_DIR}/exit_force_resume.h
+    ${CMAKE_CURRENT_BINARY_DIR}/exit_committed.h
+    ${CMAKE_CURRENT_BINARY_DIR}/exit_suspend.h
+    ${CMAKE_CURRENT_BINARY_DIR}/exit_terminate.h)
+target_include_directories(ps_suspend_failed_termination PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_compile_features(ps_suspend_failed_termination PRIVATE c_std_11)
+find_package(Threads REQUIRED)
+target_link_libraries(ps_suspend_failed_termination PRIVATE Threads::Threads)
+add_test(NAME ps.suspend_failed_termination COMMAND ps_suspend_failed_termination)

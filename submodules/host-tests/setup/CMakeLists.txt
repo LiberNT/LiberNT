@@ -65,6 +65,13 @@ add_executable(setup_update_check t_update_check.c "${update_check}")
 target_include_directories(setup_update_check PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME setup.update_check COMMAND setup_update_check)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/update_copy.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/base/setup/libernt/updagent.c
+    FUNCTIONS CopyStagedImage StageUpdate)
+add_executable(setup_update_copy t_update_copy.c ${CMAKE_CURRENT_BINARY_DIR}/update_copy.h)
+target_compile_definitions(setup_update_copy PRIVATE _GNU_SOURCE)
+target_include_directories(setup_update_copy PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME setup.update_copy COMMAND setup_update_copy)
+
 set(driver_generator "${LIBERNT_HOST_SOURCE_ROOT}/sdk/tools/mkdrvdb/mkdrvdb.c")
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/finish_classes.h SOURCE ${driver_generator}
     BLOCKS "#define NET_CLASS_GUID" "#define MAX_SET_INFS" FUNCTIONS Equal)

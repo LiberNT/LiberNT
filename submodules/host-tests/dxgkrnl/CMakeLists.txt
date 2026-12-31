@@ -37,6 +37,7 @@ host_c_test(NAME dxgkrnl.surface_size SOURCE t_surface_size.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.rpi5vc4_surface_size SOURCE t_rpi5vc4_surface_size.c COMPONENT softgpu
             INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/drivers/directx/rpi5vc4)
 host_c_test(NAME dxgkrnl.window_blt_open SOURCE t_window_blt_open.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.present_user_lock SOURCE t_present_user_lock.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.desktop_settings SOURCE t_desktop_settings.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.segment_space SOURCE t_segment_space.c COMPONENT dxgmms2
             INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl
@@ -79,6 +80,12 @@ host_c_test(NAME dxgkrnl.client_reset_wait SOURCE t_client_reset_wait.c COMPONEN
 host_c_test(NAME dxgkrnl.full_queue_sync SOURCE t_full_queue_sync.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.growing_context_stream SOURCE t_growing_context_stream.c COMPONENT dxgmms2)
 host_c_test(NAME dxgkrnl.backing_prepare SOURCE t_backing_prepare.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.late_paging_write SOURCE t_late_paging_write.c COMPONENT dxgkrnl
+            INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl
+            SOURCES rtl_tree.c video_memory_ledger.c ${LIBERNT_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/object_core.c ${LIBERNT_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/paging.c
+                    ${LIBERNT_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/paging_core.c ${LIBERNT_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/residency_core.c
+                    ${LIBERNT_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/submit_reservation_core.c)
+host_c_test(NAME dxgkrnl.retired_backing_cleanup SOURCE t_retired_backing_cleanup.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.moved_mappings SOURCE t_moved_mappings.c COMPONENT dxgkrnl
             SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/residency_core.c)
 host_c_test(NAME dxgkrnl.shared_mappings SOURCE t_shared_mappings.c COMPONENT dxgkrnl)
@@ -135,6 +142,7 @@ host_c_test(NAME dxgkrnl.submit_validated_once SOURCE t_submit_validated_once.c 
 host_c_test(NAME dxgkrnl.reset_end_kick SOURCE t_reset_end_kick.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.flip_during_reset SOURCE t_flip_during_reset.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.flip_old_mode SOURCE t_flip_old_mode.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.queued_flip_screen_change SOURCE t_queued_flip_screen_change.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.destroy_during_reset SOURCE t_destroy_during_reset.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.engine_reset_wait SOURCE t_engine_reset_wait.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.destroy_allocation_reset SOURCE t_destroy_allocation_reset.c COMPONENT dxgkrnl)

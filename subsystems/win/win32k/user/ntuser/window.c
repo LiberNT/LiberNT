@@ -5583,8 +5583,7 @@ UserCaptureAffinityRegion(
     pdc = DC_LockDc(hdcSrc);
     if (pdc == NULL)
         return NULL;
-    Screen = pdc->dctype == DCTYPE_DIRECT && pdc->ppdev != NULL &&
-             pdc->dclevel.pSurface != NULL && pdc->dclevel.pSurface == pdc->ppdev->pSurface;
+    Screen = DC_bIsScreen(pdc);
     Direct = (pdc->dctype == DCTYPE_DIRECT);
     DC_UnlockDc(pdc);
     if (!Screen)

@@ -18,8 +18,9 @@ typedef struct _DXGK_PRESENT_DISPATCH
 } DXGK_PRESENT_DISPATCH;
 
 VOID DxgkpStampTrackedDmaReferencesLocked(PDXGKRNL_ADAPTER Adapter, PDXGKRNL_SUBMIT_DMA_BUFFER Entry);
+VOID DxgkpForgetSharedSurface(PDXGKRNL_SHARED_SURFACE_SNAPSHOT Snapshot);
 VOID DxgkQueueTrackedPresent(PDXGKRNL_SUBMIT_DMA_BUFFER Tracker);
-VOID DxgkpPublishPresentDispatch(DXGK_PRESENT_DISPATCH *Dispatch, ULONG Node, ULONG Fence);
+VOID DxgkpPublishPresentDispatch(DXGK_PRESENT_DISPATCH *Dispatch, ULONG Node, ULONG Fence, BOOLEAN Shown);
 
 static __inline DXGK_PRESENT_DISPATCH *
 DxgkpPreparePresentDispatch(PDXGKRNL_PRESENT_ENTRY Entry, LONG Epoch)
@@ -37,6 +38,7 @@ DxgkpPreparePresentDispatch(PDXGKRNL_PRESENT_ENTRY Entry, LONG Epoch)
         Dispatch->Epoch = Epoch;
         Dispatch->Entry = *Entry;
         Dispatch->Entry.DeviceWork = NULL;
+        DxgkpForgetSharedSurface(&Dispatch->Entry.SharedSurface);
     }
     return Dispatch;
 }

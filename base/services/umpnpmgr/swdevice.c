@@ -130,6 +130,50 @@ SetDeviceReported(
 }
 
 static
+BOOL
+AreIdsChanged(
+    _In_ HKEY hInstance,
+    _In_ PCWSTR ValueName,
+    _In_reads_opt_(Length) PCWSTR Ids,
+    _In_ DWORD Length)
+{
+    DWORD Size = 0, Type;
+    PBYTE Stored;
+    LONG Error;
+    BOOL Changed;
+
+    Error = RegQueryValueExW(hInstance, ValueName, NULL, &Type, NULL, &Size);
+    if (Error != ERROR_SUCCESS)
+        return Error != ERROR_FILE_NOT_FOUND;
+    if (Type != REG_MULTI_SZ || Size != Length * sizeof(WCHAR))
+        return TRUE;
+
+    Stored = HeapAlloc(GetProcessHeap(), 0, Size);
+    if (!Stored)
+        return TRUE;
+    Error = RegQueryValueExW(hInstance, ValueName, NULL, &Type, Stored, &Size);
+    Changed = Error != ERROR_SUCCESS || Size != Length * sizeof(WCHAR) || memcmp(Stored, Ids, Size) != 0;
+    HeapFree(GetProcessHeap(), 0, Stored);
+    return Changed;
+}
+
+/* The PnP manager selects the driver of the device again */
+static
+LONG
+RequestReinstall(
+    _In_ HKEY hInstance)
+{
+    DWORD Flags = 0, Size = sizeof(Flags);
+    LONG Error;
+
+    Error = RegQueryValueExW(hInstance, L"ConfigFlags", NULL, NULL, (PBYTE)&Flags, &Size);
+    if (Error != ERROR_SUCCESS && Error != ERROR_FILE_NOT_FOUND)
+        return Error;
+    Flags |= CONFIGFLAG_REINSTALL;
+    return RegSetValueExW(hInstance, L"ConfigFlags", 0, REG_DWORD, (PBYTE)&Flags, sizeof(Flags));
+}
+
+static
 LONG
 WriteDeviceInstance(
     _In_ PCWSTR DeviceId,
@@ -146,6 +190,7 @@ WriteDeviceInstance(
                         Generic + ARRAYSIZE(L"SWD\\GenericRaw") : Generic;
     DWORD GenericLength = ARRAYSIZE(Generic) - (DWORD)(GenericIds - Generic);
     DWORD Capabilities = CM_DEVCAP_UNIQUEID | CM_DEVCAP_SURPRISEREMOVALOK;
+    DWORD Own;
     PWSTR Compatible;
     HKEY hInstance;
     LONG Error;
@@ -155,31 +200,36 @@ WriteDeviceInstance(
     if (Error != ERROR_SUCCESS)
         return Error;
 
-    if (HardwareIdsLength > 1)
-        Error = RegSetValueExW(hInstance, L"HardwareID", 0, REG_MULTI_SZ,
-                               (PBYTE)HardwareIds, HardwareIdsLength * sizeof(WCHAR));
-    else
-        RegDeleteValueW(hInstance, L"HardwareID");
+    Own = CompatibleIdsLength > 1 ? CompatibleIdsLength - 1 : 0;
+    Compatible = HeapAlloc(GetProcessHeap(), 0, (Own + GenericLength) * sizeof(WCHAR));
+    if (!Compatible)
+    {
+        RegCloseKey(hInstance);
+        return ERROR_NOT_ENOUGH_MEMORY;
+    }
+    if (Own)
+        CopyMemory(Compatible, CompatibleIds, Own * sizeof(WCHAR));
+    CopyMemory(Compatible + Own, GenericIds, GenericLength * sizeof(WCHAR));
+
+    /* The request comes first: once the new IDs are stored, nothing shows the change any more */
+    if (AreIdsChanged(hInstance, L"HardwareID", HardwareIds, HardwareIdsLength > 1 ? HardwareIdsLength : 0) ||
+        AreIdsChanged(hInstance, L"CompatibleIDs", Compatible, Own + GenericLength))
+    {
+        Error = RequestReinstall(hInstance);
+    }
 
     if (Error == ERROR_SUCCESS)
     {
-        DWORD Own = CompatibleIdsLength > 1 ? CompatibleIdsLength - 1 : 0;
-
-        Compatible = HeapAlloc(GetProcessHeap(), 0, (Own + GenericLength) * sizeof(WCHAR));
-        if (!Compatible)
-        {
-            Error = ERROR_NOT_ENOUGH_MEMORY;
-        }
+        if (HardwareIdsLength > 1)
+            Error = RegSetValueExW(hInstance, L"HardwareID", 0, REG_MULTI_SZ,
+                                   (PBYTE)HardwareIds, HardwareIdsLength * sizeof(WCHAR));
         else
-        {
-            if (Own)
-                CopyMemory(Compatible, CompatibleIds, Own * sizeof(WCHAR));
-            CopyMemory(Compatible + Own, GenericIds, GenericLength * sizeof(WCHAR));
-            Error = RegSetValueExW(hInstance, L"CompatibleIDs", 0, REG_MULTI_SZ,
-                                   (PBYTE)Compatible, (Own + GenericLength) * sizeof(WCHAR));
-            HeapFree(GetProcessHeap(), 0, Compatible);
-        }
+            RegDeleteValueW(hInstance, L"HardwareID");
     }
+    if (Error == ERROR_SUCCESS)
+        Error = RegSetValueExW(hInstance, L"CompatibleIDs", 0, REG_MULTI_SZ,
+                               (PBYTE)Compatible, (Own + GenericLength) * sizeof(WCHAR));
+    HeapFree(GetProcessHeap(), 0, Compatible);
 
     if (Error == ERROR_SUCCESS)
     {
