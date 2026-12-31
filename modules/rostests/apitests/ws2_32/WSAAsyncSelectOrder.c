@@ -64,10 +64,20 @@ static SOCKET Listen(struct sockaddr_in *Address)
     return Listener;
 }
 
+static BOOL WaitReadable(SOCKET Socket)
+{
+    struct timeval Timeout = { 5, 0 };
+    fd_set Sockets;
+
+    FD_ZERO(&Sockets);
+    FD_SET(Socket, &Sockets);
+    return select(0, &Sockets, NULL, NULL, &Timeout) == 1;
+}
+
 static VOID TestConnect(HWND Window, BOOL SendAndClose)
 {
-    ULONG Round, WrongFirst = 0, WrongSecond = 0, WrongError = 0, Early = 0, Incomplete = 0;
-    CHAR First[512] = "";
+    ULONG Round, WrongFirst = 0, WrongSecond = 0, WrongError = 0, Early = 0, Incomplete = 0, WrongData = 0;
+    CHAR First[512] = "", Buffer[8];
     struct sockaddr_in Address;
     SOCKET Listener, Client, Server;
 
@@ -80,23 +90,38 @@ static VOID TestConnect(HWND Window, BOOL SendAndClose)
         if (WSAAsyncSelect(Client, Window, ++SocketMessage, ALL_EVENTS) != 0)
         {
             ok(FALSE, "WSAAsyncSelect: %d\n", WSAGetLastError());
+            closesocket(Client);
             break;
         }
         Collect(Window, Client, 0, 20);
         Early += MessageCount;
         MessageCount = 0;
         if (connect(Client, (struct sockaddr *)&Address, sizeof(Address)) != 0 && WSAGetLastError() != WSAEWOULDBLOCK)
+        {
             ok(FALSE, "connect: %d\n", WSAGetLastError());
-        Server = accept(Listener, NULL, NULL);
+            closesocket(Client);
+            break;
+        }
+        Server = WaitReadable(Listener) ? accept(Listener, NULL, NULL) : INVALID_SOCKET;
+        if (Server == INVALID_SOCKET)
+        {
+            ok(FALSE, "No connection: %d\n", WSAGetLastError());
+            closesocket(Client);
+            break;
+        }
         if (SendAndClose)
         {
-            send(Server, "test", 4, 0);
+            if (send(Server, "test", 4, 0) != 4)
+                ok(FALSE, "send: %d\n", WSAGetLastError());
             closesocket(Server);
-            Sleep(20);
+            if (!WaitReadable(Client))
+                ok(FALSE, "The data does not arrive\n");
         }
         Collect(Window, Client, SendAndClose ? FD_READ : FD_WRITE, 2000);
-        if (MessageCount < 2)
+        if (MessageCount < 2 || Messages[MessageCount - 1].Event != (SendAndClose ? FD_READ : FD_WRITE))
             Incomplete++;
+        if (SendAndClose && (recv(Client, Buffer, sizeof(Buffer), 0) != 4 || memcmp(Buffer, "test", 4)))
+            WrongData++;
         if (MessageCount < 1 || Messages[0].Event != FD_CONNECT)
             WrongFirst++;
         if (!SendAndClose && (MessageCount < 2 || Messages[1].Event != FD_WRITE))
@@ -111,7 +136,8 @@ static VOID TestConnect(HWND Window, BOOL SendAndClose)
     }
     trace("Messages: %s\n", First);
     ok(Early == 0, "%lu messages before connect\n", Early);
-    ok(Incomplete == 0, "%lu of %u connections without two messages\n", Incomplete, ROUNDS);
+    ok(Incomplete == 0, "%lu of %u connections without the last message\n", Incomplete, ROUNDS);
+    ok(WrongData == 0, "%lu of %u connections with wrong data\n", WrongData, ROUNDS);
     ok(WrongFirst == 0, "%lu of %u connections do not start with FD_CONNECT\n", WrongFirst, ROUNDS);
     ok(WrongSecond == 0, "%lu of %u connections do not go on with FD_WRITE\n", WrongSecond, ROUNDS);
     ok(WrongError == 0, "%lu of %u connections start with an error\n", WrongError, ROUNDS);
@@ -152,7 +178,14 @@ static VOID TestReset(HWND Window)
     Client = socket(AF_INET, SOCK_STREAM, 0);
     ok(WSAAsyncSelect(Client, Window, ++SocketMessage, ALL_EVENTS) == 0, "WSAAsyncSelect: %d\n", WSAGetLastError());
     connect(Client, (struct sockaddr *)&Address, sizeof(Address));
-    Server = accept(Listener, NULL, NULL);
+    Server = WaitReadable(Listener) ? accept(Listener, NULL, NULL) : INVALID_SOCKET;
+    ok(Server != INVALID_SOCKET, "No connection: %d\n", WSAGetLastError());
+    if (Server == INVALID_SOCKET)
+    {
+        closesocket(Client);
+        closesocket(Listener);
+        return;
+    }
     Collect(Window, Client, FD_WRITE, 2000);
     MessageCount = 0;
     ok(setsockopt(Server, SOL_SOCKET, SO_LINGER, (char *)&Linger, sizeof(Linger)) == 0, "setsockopt: %d\n", WSAGetLastError());
