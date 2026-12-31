@@ -799,113 +799,67 @@ static BOOL UITOOLS95_DFC_ButtonCheck(HDC dc, LPRECT r, UINT uFlags)
 }
 
 
-/************************************************************************
- *	UITOOLS_DFC_ButtonRadio
- *
- * Draw a radio/radioimage/radiomask button coming from DrawFrameControl()
- *
- * Does a pretty good job in emulating MS behavior. Some quirks are
- * however there because MS uses a TrueType font (Marlett) to draw
- * the buttons.
- */
-static BOOL UITOOLS95_DFC_ButtonRadio(HDC dc, LPRECT r, UINT uFlags)
+/* The radio button is a circle of an even diameter near the center of the square; its rings are one twelfth of the square wide */
+static BOOL draw_frame_radio( HDC dc, const RECT *rect, UINT flags )
 {
-    RECT myr;
-    int i;
-    int SmallDiam = UITOOLS_MakeSquareRect(r, &myr);
-    int BorderShrink = SmallDiam / 16;
-    HPEN hpsave;
-    HBRUSH hbsave;
-    int xc, yc;
+    enum { none = -1, light_edge, dark_edge, light_inner, dark_inner, center, dot, colors };
+    HBRUSH brushes[colors];
+    int size, diameter, ring, bullet, left, top, x, y;
+    UINT type = flags & 0xff;
+    RECT square = *rect;
 
-    if(BorderShrink < 1) BorderShrink = 1;
+    if (type == DFCS_BUTTONRADIOIMAGE) FillRect( dc, rect, GetStockObject( BLACK_BRUSH ));
+    else if (type == DFCS_BUTTONRADIOMASK) FillRect( dc, rect, GetStockObject( WHITE_BRUSH ));
 
-    if((uFlags & 0xff) == DFCS_BUTTONRADIOIMAGE)
-        FillRect(dc, r, GetStockObject(BLACK_BRUSH));
-    else if((uFlags & 0xff) == DFCS_BUTTONRADIOMASK)
-        FillRect(dc, r, GetStockObject(WHITE_BRUSH));
+    size = UITOOLS_MakeSquareRect( &square, &square );
+    if (size <= 0) return TRUE;
+    diameter = max( 2 * ((3 * size + 6) / 7), 2 );
+    ring = max( diameter / 11, 1 );
+    bullet = 2 * ((3 * diameter + 4) / 14);
+    left = square.left + (size - diameter + 1) / 2;
+    top = square.top + (size - diameter) / 2;
 
-    xc = myr.left + SmallDiam - SmallDiam/2;
-    yc = myr.top  + SmallDiam - SmallDiam/2;
-
-    /* Define bounding box */
-    i = 14*SmallDiam/16;
-    SetRect(&myr, xc - i + i / 2, yc - i + i / 2, xc + i / 2, yc + i / 2);
-
-    if((uFlags & 0xff) == DFCS_BUTTONRADIOMASK)
+    if (type == DFCS_BUTTONRADIOMASK)
     {
-        hbsave = SelectObject(dc, GetStockObject(BLACK_BRUSH));
-        Ellipse(dc, myr.left, myr.top, myr.right, myr.bottom);
-        SelectObject(dc, hbsave);
+        for (x = 0; x < colors; x++) brushes[x] = GetStockObject( BLACK_BRUSH );
     }
     else
     {
-        if(uFlags & (DFCS_FLAT|DFCS_MONO))
-        {
-            hpsave = SelectObject(dc, SYSCOLOR_GetPen(COLOR_WINDOWFRAME));
-            hbsave = SelectObject(dc, GetSysColorBrush(COLOR_WINDOWFRAME));
-            Ellipse(dc, myr.left, myr.top, myr.right, myr.bottom);
-            SelectObject(dc, hbsave);
-            SelectObject(dc, hpsave);
-        }
-        else
-        {
-            hpsave = SelectObject(dc, SYSCOLOR_GetPen(COLOR_BTNHIGHLIGHT));
-            hbsave = SelectObject(dc, GetSysColorBrush(COLOR_BTNHIGHLIGHT));
-            Pie(dc, myr.left, myr.top, myr.right+1, myr.bottom+1, myr.left-1, myr.bottom, myr.right+1, myr.top);
+        BOOL mono = (flags & (DFCS_FLAT | DFCS_MONO)) != 0;
 
-            SelectObject(dc, SYSCOLOR_GetPen(COLOR_BTNSHADOW));
-            SelectObject(dc, GetSysColorBrush(COLOR_BTNSHADOW));
-            Pie(dc, myr.left, myr.top, myr.right+1, myr.bottom+1, myr.right+1, myr.top, myr.left-1, myr.bottom);
-
-            InflateRect(&myr, -BorderShrink, -BorderShrink);
-            SelectObject(dc, SYSCOLOR_GetPen(COLOR_3DLIGHT));
-            SelectObject(dc, GetSysColorBrush(COLOR_3DLIGHT));
-            Pie(dc, myr.left, myr.top, myr.right+1, myr.bottom+1, myr.left-1, myr.bottom, myr.right+1, myr.top);
-
-            SelectObject(dc, SYSCOLOR_GetPen(COLOR_3DDKSHADOW));
-            SelectObject(dc, GetSysColorBrush(COLOR_3DDKSHADOW));
-            Pie(dc, myr.left, myr.top, myr.right+1, myr.bottom+1, myr.right+1, myr.top, myr.left-1, myr.bottom);
-            SelectObject(dc, hbsave);
-            SelectObject(dc, hpsave);
-        }
-
-        i = 10*SmallDiam/16;
-        SetRect(&myr, xc - i + i / 2, yc - i + i / 2, xc + i / 2, yc + i / 2);
-        i= !(uFlags & (DFCS_INACTIVE|DFCS_PUSHED)) ? COLOR_WINDOW : COLOR_BTNFACE;
-        hpsave = SelectObject(dc, SYSCOLOR_GetPen(i));
-        hbsave = SelectObject(dc, GetSysColorBrush(i));
-        Ellipse(dc, myr.left, myr.top, myr.right, myr.bottom);
-        SelectObject(dc, hbsave);
-        SelectObject(dc, hpsave);
+        brushes[light_edge] = GetSysColorBrush( mono ? COLOR_WINDOWFRAME : COLOR_BTNHIGHLIGHT );
+        brushes[dark_edge] = GetSysColorBrush( mono ? COLOR_WINDOWFRAME : COLOR_BTNSHADOW );
+        brushes[light_inner] = GetSysColorBrush( mono ? COLOR_WINDOWFRAME : COLOR_3DLIGHT );
+        brushes[dark_inner] = GetSysColorBrush( mono ? COLOR_WINDOWFRAME : COLOR_3DDKSHADOW );
+        brushes[center] = GetSysColorBrush( (flags & (DFCS_INACTIVE | DFCS_PUSHED)) ? COLOR_BTNFACE : COLOR_WINDOW );
+        brushes[dot] = GetSysColorBrush( (flags & DFCS_INACTIVE) ? COLOR_BTNSHADOW : COLOR_WINDOWTEXT );
     }
 
-    if(uFlags & DFCS_CHECKED)
+    for (y = 0; y < diameter; y++)
     {
-        i = 6*SmallDiam/16;
-        i = i < 1 ? 1 : i;
-        SetRect(&myr, xc - i + i / 2, yc - i + i / 2, xc + i / 2, yc + i / 2);
+        int dy = 2 * y + 1 - diameter, start = 0, last = none;
 
-        i = uFlags & DFCS_INACTIVE ? COLOR_BTNSHADOW : COLOR_WINDOWTEXT;
-        hbsave = SelectObject(dc, GetSysColorBrush(i));
-        hpsave = SelectObject(dc, SYSCOLOR_GetPen(i));
-        Ellipse(dc, myr.left, myr.top, myr.right, myr.bottom);
-        SelectObject(dc, hpsave);
-        SelectObject(dc, hbsave);
+        for (x = 0; x <= diameter; x++)
+        {
+            int dx = 2 * x + 1 - diameter, distance = dx * dx + dy * dy, color = none;
+            BOOL dark = dx + dy < 0 || (dx + dy == 0 && dx > 0);
+
+            if (x == diameter || distance > diameter * diameter) color = none;
+            else if ((flags & DFCS_CHECKED) && distance <= bullet * bullet) color = dot;
+            else if (distance <= (diameter - 4 * ring) * (diameter - 4 * ring)) color = center;
+            else if (distance <= (diameter - 2 * ring) * (diameter - 2 * ring)) color = dark ? dark_inner : light_inner;
+            else color = dark ? dark_edge : light_edge;
+
+            if (color == last) continue;
+            if (last != none)
+            {
+                RECT run = { left + start, top + y, left + x, top + y + 1 };
+                FillRect( dc, &run, brushes[last] );
+            }
+            start = x;
+            last = color;
+        }
     }
-
-    /* FIXME: M$ has a polygon in the center at relative points: */
-    /* 0.476, 0.476 (times SmallDiam, SmallDiam) */
-    /* 0.476, 0.525 */
-    /* 0.500, 0.500 */
-    /* 0.500, 0.499 */
-    /* when the button is unchecked. The reason for it is unknown. The */
-    /* color is COLOR_BTNHIGHLIGHT, although the polygon gets painted at */
-    /* least 3 times (it looks like a clip-region when you see it happen). */
-    /* I do not really see a reason why this should be implemented. If you */
-    /* have a good reason, let me know. Maybe this is a quirk in the Marlett */
-    /* font. */
-
     return TRUE;
 }
 
@@ -926,7 +880,7 @@ static BOOL UITOOLS95_DrawFrameButton(HDC hdc, LPRECT rc, UINT uState)
     case DFCS_BUTTONRADIOIMAGE:
     case DFCS_BUTTONRADIOMASK:
     case DFCS_BUTTONRADIO:
-        return UITOOLS95_DFC_ButtonRadio(hdc, rc, uState);
+        return draw_frame_radio( hdc, rc, uState );
 
     default:
         WARN("Invalid button state=0x%04x\n", uState);

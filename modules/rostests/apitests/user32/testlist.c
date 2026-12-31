@@ -43,6 +43,7 @@ extern void func_CaptionMetrics(void);
 extern void func_CharFuncs(void);
 extern void func_ChildThreadClickActivate(void);
 extern void func_ClassicHiDpi(void);
+extern void func_ClassicRadioButton(void);
 extern void func_ClipCursor(void);
 extern void func_ClipCursorForeground(void);
 extern void func_CloseWindow(void);
@@ -756,6 +757,7 @@ const struct test winetest_testlist[] =
     { "WindowCreateTerminate", func_WindowCreateTerminate },
     { "CallWindowProc", func_CallWindowProc },
     { "ClassicHiDpi", func_ClassicHiDpi },
+    { "ClassicRadioButton", func_ClassicRadioButton },
     { "WindowOrderEvents", func_WindowOrderEvents },
     { "WndProc", func_WndProc },
     { "wsprintfApi", func_wsprintfApi },

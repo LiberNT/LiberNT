@@ -39,6 +39,7 @@ list(APPEND SOURCE
     CharFuncs.c
     ChildThreadClickActivate.c
     ClassicHiDpi.c
+    ClassicRadioButton.c
     ClipCursor.c
     ClipCursorForeground.c
     CompositorWindows.c
