@@ -7,11 +7,13 @@ add_rc_deps(iexplore.rc
 add_executable(iexplore
     main.c
     browser.c
+    downloads.c
     html.c
     glyph.cpp
     plainview.c
     iexplore.rc)
 set_module_type(iexplore win32gui UNICODE)
 target_link_libraries(iexplore shellframe cpprt)
-add_importlibs(iexplore winhttp gdiplus uxtheme dwmapi comctl32 comdlg32 shlwapi user32 gdi32 shell32 msvcrt kernel32)
+add_importlibs(iexplore winhttp gdiplus uxtheme dwmapi comctl32 comdlg32 shlwapi user32 gdi32 shell32 msvcrt kernel32 ole32)
+target_link_libraries(iexplore uuid)
 add_cd_file(TARGET iexplore DESTINATION "Program Files/Internet Explorer" FOR all)

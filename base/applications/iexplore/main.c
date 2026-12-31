@@ -24,6 +24,7 @@
 #include <libernt/lntweb.h>
 
 #include "browser.h"
+#include "downloads.h"
 #include "glyph.h"
 #include "plainview.h"
 #include "resource.h"
@@ -50,6 +51,7 @@
 #define WB_ID_MENU 107
 #define WB_ID_PROGRESS 108
 #define WB_ID_ENGINE 109
+#define WB_ID_DOWNLOADS 110
 #define WB_SETTINGS_KEY L"Software\\LiberNT\\Web Browser"
 #define WB_ENGINE_VALUE L"SearchEngine"
 #define WB_BAR_HEIGHT 48
@@ -97,7 +99,7 @@ typedef struct _WB_RESPONSE
     BOOL Source;
     BOOL Save;
     WCHAR Name[MAX_PATH];
-    WCHAR TempFile[MAX_PATH];
+    DOWNLOAD *File;
 } WB_RESPONSE;
 
 static HINSTANCE Instance;
@@ -107,6 +109,7 @@ static HWND BackButton;
 static HWND ForwardButton;
 static HWND ReloadButton;
 static HWND MenuButton;
+static HWND DownloadsButton;
 static HWND EngineButton;
 static HWND Progress;
 static HWND StatusBar;
@@ -114,7 +117,7 @@ static HWND WebWindow;
 static HFONT UiFont;
 static HWND HotButton;
 static RECT AddressFrame;
-static HICON BarIcons[5][2];
+static HICON BarIcons[6][2];
 static HICON EngineIcons[2];
 static HICON ArrowIcon;
 static HWND ToolTips;
@@ -267,62 +270,6 @@ ReportProgress(LONG Progress, SIZE_T Length)
 }
 
 static DWORD
-ReadToFile(HINTERNET Request, WB_RESPONSE *Response, LONG Progress)
-{
-    WCHAR Folder[MAX_PATH];
-    HANDLE File;
-    DWORD Error = NO_ERROR;
-    char *Buffer = malloc(WB_READ_CHUNK);
-
-    if (!Buffer)
-        return ERROR_NOT_ENOUGH_MEMORY;
-    if (!GetTempPathW(ARRAYSIZE(Folder), Folder) || !GetTempFileNameW(Folder, L"web", 0, Response->TempFile))
-    {
-        free(Buffer);
-        return GetLastError();
-    }
-    File = CreateFileW(Response->TempFile, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY, NULL);
-    if (File == INVALID_HANDLE_VALUE)
-    {
-        Error = GetLastError();
-        DeleteFileW(Response->TempFile);
-        Response->TempFile[0] = 0;
-        free(Buffer);
-        return Error;
-    }
-    for (;;)
-    {
-        DWORD Read = 0, Written = 0;
-        if (!WinHttpReadData(Request, Buffer, WB_READ_CHUNK, &Read))
-        {
-            Error = GetLastError();
-            break;
-        }
-        if (!Read)
-            break;
-        if (!WriteFile(File, Buffer, Read, &Written, NULL) || Written != Read)
-        {
-            Error = GetLastError();
-            break;
-        }
-        Response->Length += Read;
-        ReportProgress(Progress, Response->Length);
-    }
-    CloseHandle(File);
-    free(Buffer);
-    if (Error != NO_ERROR)
-    {
-        DeleteFileW(Response->TempFile);
-        Response->TempFile[0] = 0;
-    }
-    else
-    {
-        Response->Download = TRUE;
-    }
-    return Error;
-}
-
-static DWORD
 ReadToMemory(HINTERNET Request, WB_RESPONSE *Response, LONG Progress)
 {
     for (;;)
@@ -421,6 +368,76 @@ FileFetch(PCWSTR Url, PCWSTR Method, LONG Progress, WB_RESPONSE *Response)
     free(Path);
     free(Utf8Url);
     return Error;
+}
+
+static void
+DownloadName(const WB_RESPONSE *Response, PWSTR Result, size_t Size)
+{
+    char Disposition[WB_TEXT_LENGTH], ContentType[WB_TEXT_LENGTH], *Url = WideToUtf8(Response->Url), Name[MAX_PATH];
+    PWSTR WideName;
+
+    if (!WideCharToMultiByte(CP_UTF8, 0, Response->Disposition, -1, Disposition, sizeof(Disposition), NULL, NULL))
+        Disposition[0] = 0;
+    if (Response->Name[0] && !StrStrIW(Response->Disposition, L"filename"))
+    {
+        char *Suggested = WideToUtf8(Response->Name);
+        BrowserSuggestedName(Suggested, Url, Name, sizeof(Name));
+        free(Suggested);
+    }
+    else
+    {
+        BrowserFileName(Disposition, Url, Name, sizeof(Name));
+    }
+    free(Url);
+    if (!WideCharToMultiByte(CP_UTF8, 0, Response->ContentType, -1, ContentType, sizeof(ContentType), NULL, NULL))
+        ContentType[0] = 0;
+    if (BrowserContentKind(ContentType) == BrowserContentHtml && !strchr(Name, '.'))
+        StringCchCatA(Name, sizeof(Name), ".html");
+    WideName = Utf8ToWide(Name);
+    StringCchCopyW(Result, Size, WideName ? WideName : L"download");
+    free(WideName);
+}
+
+/* Takes the request over from the page: the page goes on, and Stop or another address no longer end the download */
+static DWORD
+StartDownload(HINTERNET *Request, LONG Sequence, WB_RESPONSE *Response)
+{
+    DOWNLOAD *Download = calloc(1, sizeof(*Download));
+    WCHAR Total[32];
+    DWORD Size = sizeof(Total);
+    BOOL Active;
+
+    if (!Download)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    Download->Sequence = Sequence;
+    Download->Ask = Response->Save;
+    DownloadName(Response, Download->Name, ARRAYSIZE(Download->Name));
+    if (WinHttpQueryHeaders(*Request, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_HEADER_NAME_BY_INDEX, Total, &Size,
+                            WINHTTP_NO_HEADER_INDEX))
+    {
+        Download->Total = _wcstoui64(Total, NULL, 10);
+    }
+    DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &Download->Thread, SYNCHRONIZE, FALSE, 0);
+    EnterCriticalSection(&RequestLock);
+    Active = ActiveRequest == *Request;
+    if (Active)
+        ActiveRequest = NULL;
+    LeaveCriticalSection(&RequestLock);
+    Download->Request = Active ? *Request : NULL;
+    *Request = NULL;
+    if (!Active || !PostMessageW(MainWindow, WM_WB_DOWNLOAD, 0, (LPARAM)Download))
+    {
+        if (Download->Request)
+            WinHttpCloseHandle(Download->Request);
+        if (Download->Thread)
+            CloseHandle(Download->Thread);
+        free(Download);
+        return ERROR_WINHTTP_OPERATION_CANCELLED;
+    }
+    Response->File = Download;
+    DownloadReceive(Download);
+    PostMessageW(MainWindow, WM_WB_DOWNLOADED, 0, (LPARAM)Download);
+    return NO_ERROR;
 }
 
 static DWORD
@@ -537,8 +554,13 @@ HttpFetch(PCWSTR Url, PCWSTR Method, const char *Body, DWORD BodyLength, PCWSTR 
         }
         free(Raw);
     }
-    Error = AllowDownload && ShouldDownload(Response) ? ReadToFile(Request, Response, Progress)
-                                                      : ReadToMemory(Request, Response, Progress);
+    if (AllowDownload && ShouldDownload(Response))
+    {
+        Response->Download = TRUE;
+        Error = StartDownload(&Request, Progress, Response);
+        goto Cleanup;
+    }
+    Error = ReadToMemory(Request, Response, Progress);
 
 Cleanup:
     if (Request && Progress)
@@ -562,8 +584,6 @@ FreeResponse(WB_RESPONSE *Response)
 {
     if (!Response)
         return;
-    if (Response->TempFile[0])
-        DeleteFileW(Response->TempFile);
     free(Response->Body);
     free(Response->Headers);
     free(Response);
@@ -586,7 +606,7 @@ NavigateThread(LPVOID Context)
         StringCchCopyW(Response->Url, ARRAYSIZE(Response->Url), Request->Url);
         Response->Error = HttpFetch(Request->Url, Request->Method, Request->Body, Request->BodyLength, Request->Headers,
                                     !Request->Source, Request->Sequence, Response);
-        if (!PostMessageW(MainWindow, WM_WB_PAGE, 0, (LPARAM)Response))
+        if (Response->File || !PostMessageW(MainWindow, WM_WB_PAGE, 0, (LPARAM)Response))
             FreeResponse(Response);
     }
     free(Request->Url);
@@ -792,65 +812,6 @@ ShowMessage(UINT HeadingId, PCWSTR Detail, PCWSTR Url)
 }
 
 static void
-SaveDownload(WB_RESPONSE *Response)
-{
-    WCHAR Filter[WB_TEXT_LENGTH + 8], Target[MAX_PATH] = L"";
-    char Disposition[WB_TEXT_LENGTH], ContentType[WB_TEXT_LENGTH], *Url = WideToUtf8(Response->Url), Name[MAX_PATH];
-    PWSTR WideName;
-    OPENFILENAMEW Dialog;
-    size_t Length;
-
-    if (!WideCharToMultiByte(CP_UTF8, 0, Response->Disposition, -1, Disposition, sizeof(Disposition), NULL, NULL))
-        Disposition[0] = 0;
-    if (Response->Name[0] && !StrStrIW(Response->Disposition, L"filename"))
-    {
-        char *Suggested = WideToUtf8(Response->Name);
-        BrowserSuggestedName(Suggested, Url, Name, sizeof(Name));
-        free(Suggested);
-    }
-    else
-    {
-        BrowserFileName(Disposition, Url, Name, sizeof(Name));
-    }
-    free(Url);
-    if (!WideCharToMultiByte(CP_UTF8, 0, Response->ContentType, -1, ContentType, sizeof(ContentType), NULL, NULL))
-        ContentType[0] = 0;
-    if (BrowserContentKind(ContentType) == BrowserContentHtml && !strchr(Name, '.'))
-        StringCchCatA(Name, sizeof(Name), ".html");
-    WideName = Utf8ToWide(Name);
-    if (WideName)
-        StringCchCopyW(Target, ARRAYSIZE(Target), WideName);
-    free(WideName);
-
-    LoadText(IDS_ALL_FILES, Filter, WB_TEXT_LENGTH);
-    Length = wcslen(Filter);
-    StringCchCopyW(Filter + Length + 1, ARRAYSIZE(Filter) - Length - 1, L"*.*");
-    Filter[Length + 1 + 3 + 1] = 0;
-
-    ZeroMemory(&Dialog, sizeof(Dialog));
-    Dialog.lStructSize = sizeof(Dialog);
-    Dialog.hwndOwner = MainWindow;
-    Dialog.lpstrFilter = Filter;
-    Dialog.lpstrFile = Target;
-    Dialog.nMaxFile = ARRAYSIZE(Target);
-    Dialog.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
-    if (!GetSaveFileNameW(&Dialog))
-    {
-        SetStatus(IDS_DONE, NULL);
-        return;
-    }
-    if (MoveFileExW(Response->TempFile, Target, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED))
-    {
-        Response->TempFile[0] = 0;
-        SetStatus(IDS_SAVED, Target);
-    }
-    else
-    {
-        SetStatus(IDS_SAVE_FAILED, NULL);
-    }
-}
-
-static void
 ShowResponse(WB_RESPONSE *Response)
 {
     char ContentType[WB_TEXT_LENGTH], Charset[64], Title[WB_TITLE_LENGTH], *Utf8Url;
@@ -860,7 +821,7 @@ ShowResponse(WB_RESPONSE *Response)
     WCHAR Shown[WB_URL_LENGTH];
 
     SetLoading(FALSE);
-    if (Response->Save && !Response->Download)
+    if (Response->Save)
     {
         SetWindowTextW(AddressBox, CurrentUrl);
         SetStatus(IDS_SAVE_FAILED, NULL);
@@ -871,12 +832,6 @@ ShowResponse(WB_RESPONSE *Response)
         ShowMessage(Response->Error == ERROR_WINHTTP_SECURE_FAILURE ? IDS_CERTIFICATE : IDS_LOAD_FAILED, Response->Url,
                     Response->Url);
         SetStatus(IDS_DONE, NULL);
-        return;
-    }
-    if (Response->Download)
-    {
-        SetWindowTextW(AddressBox, CurrentUrl);
-        SaveDownload(Response);
         return;
     }
 
@@ -1399,7 +1354,7 @@ static void
 ShowMenu(void)
 {
     static const UINT Items[] = { IDM_NEW_WINDOW, IDS_NEW_WINDOW, IDM_SAVE, IDS_SAVE_PAGE, IDM_SOURCE, IDS_VIEW_SOURCE,
-                                  IDM_COPY, IDS_COPY_ADDRESS, 0, 0, IDM_ABOUT, IDS_ABOUT };
+                                  IDM_COPY, IDS_COPY_ADDRESS, IDM_DOWNLOADS, IDS_MENU_DOWNLOADS, 0, 0, IDM_ABOUT, IDS_ABOUT };
     HMENU Menu = CreatePopupMenu();
     WCHAR Text[WB_TEXT_LENGTH];
     RECT Button;
@@ -1628,6 +1583,26 @@ DrawEngine(const DRAWITEMSTRUCT *Item)
 }
 
 static void
+DrawDownloadRing(GpGraphics *Graphics, int Width, int Height)
+{
+    REAL Line = (REAL)Scale(2), Edge = (REAL)Scale(4);
+    GpPen *Pen = NULL;
+    int Percent;
+
+    if (!DownloadsProgress(&Percent))
+        return;
+    if (GdipCreatePen1(Opaque(WB_COLOR_PRESSED), Line, UnitPixel, &Pen) != Ok)
+        return;
+    GdipDrawEllipse(Graphics, Pen, Edge, Edge, Width - 2 * Edge, Height - 2 * Edge);
+    GdipSetPenColor(Pen, Opaque(WB_COLOR_ICON));
+    if (Percent < 0)
+        GdipDrawArc(Graphics, Pen, Edge, Edge, Width - 2 * Edge, Height - 2 * Edge, (REAL)(GetTickCount64() / 4 % 360), 90);
+    else
+        GdipDrawArc(Graphics, Pen, Edge, Edge, Width - 2 * Edge, Height - 2 * Edge, -90, Percent * 3.6f);
+    GdipDeletePen(Pen);
+}
+
+static void
 DrawButton(const DRAWITEMSTRUCT *Item)
 {
     int Width = Item->rcItem.right, Height = Item->rcItem.bottom, Size = Scale(WB_BAR_ICON), Icon = 0;
@@ -1640,6 +1615,7 @@ DrawButton(const DRAWITEMSTRUCT *Item)
         case WB_ID_FORWARD: Icon = 1; break;
         case WB_ID_RELOAD: Icon = Loading ? 3 : 2; break;
         case WB_ID_MENU: Icon = 4; break;
+        case WB_ID_DOWNLOADS: Icon = 5; break;
     }
     FillRect(Item->hDC, &Item->rcItem, GetSysColorBrush(COLOR_BTNFACE));
     Graphics = OpenGraphics(Item->hDC);
@@ -1656,6 +1632,8 @@ DrawButton(const DRAWITEMSTRUCT *Item)
             FillRound(Graphics, Inset, Inset, Width - 2 * Inset, Height - 2 * Inset,
                       Opaque(Pressed ? WB_COLOR_PRESSED : WB_COLOR_HOT));
         }
+        if (Item->CtlID == WB_ID_DOWNLOADS)
+            DrawDownloadRing(Graphics, Width, Height);
         GdipDeleteGraphics(Graphics);
     }
     if (BarIcons[Icon][Disabled])
@@ -1690,8 +1668,8 @@ static void
 InstallBar(void)
 {
     static const PCWSTR Names[] = { L"arrow_left_16_regular", L"arrow_right_16_regular", L"arrow_clockwise_16_regular",
-                                    L"dismiss_16_regular", L"navigation_16_regular" };
-    HWND Buttons[] = { BackButton, ForwardButton, ReloadButton, MenuButton, EngineButton };
+                                    L"dismiss_16_regular", L"navigation_16_regular", L"arrow_download_16_regular" };
+    HWND Buttons[] = { BackButton, ForwardButton, ReloadButton, MenuButton, EngineButton, DownloadsButton };
 
     ToolTips = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, NULL, WS_POPUP | TTS_NOPREFIX | TTS_ALWAYSTIP, 0, 0, 0, 0,
                                MainWindow, NULL, Instance, NULL);
@@ -1786,10 +1764,11 @@ Layout(void)
     X += Button + Gap;
     MoveWindow(ReloadButton, X, Top, Button, Button, TRUE);
     X += Button + 2 * Gap;
-    SetRect(&AddressFrame, X, Top, max(Client.right - Scale(8) - Button - 2 * Gap, X), Top + Button);
+    SetRect(&AddressFrame, X, Top, max(Client.right - Scale(8) - 2 * Button - 3 * Gap, X), Top + Button);
     MoveWindow(EngineButton, X + Scale(8), Top + (Button - Scale(WB_ENGINE_HEIGHT)) / 2, Scale(WB_ENGINE_WIDTH),
                Scale(WB_ENGINE_HEIGHT), TRUE);
     MoveWindow(AddressBox, X + Icon, Top + (Button - Line) / 2, max(AddressFrame.right - X - Icon - Side, 0), Line, TRUE);
+    MoveWindow(DownloadsButton, max(Client.right - Scale(8) - 2 * Button - Gap, X), Top, Button, Button, TRUE);
     MoveWindow(MenuButton, max(Client.right - Scale(8) - Button, X), Top, Button, Button, TRUE);
     Client.bottom = Bar;
     InvalidateRect(MainWindow, &Client, FALSE);
@@ -1820,6 +1799,7 @@ MainProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
             ReloadButton = CreateChild(WC_BUTTONW, IDS_RELOAD, WS_TABSTOP | BS_OWNERDRAW, 0, WB_ID_RELOAD);
             EngineButton = CreateChild(WC_BUTTONW, 0, WS_TABSTOP | BS_OWNERDRAW, 0, WB_ID_ENGINE);
             AddressBox = CreateChild(WC_EDITW, 0, WS_TABSTOP | ES_AUTOHSCROLL, 0, WB_ID_ADDRESS);
+            DownloadsButton = CreateChild(WC_BUTTONW, IDS_DOWNLOADS, WS_TABSTOP | BS_OWNERDRAW, 0, WB_ID_DOWNLOADS);
             MenuButton = CreateChild(WC_BUTTONW, IDS_MENU, WS_TABSTOP | BS_OWNERDRAW, 0, WB_ID_MENU);
             Progress = CreateChild(WB_PROGRESS_CLASS_NAME, 0, 0, 0, WB_ID_PROGRESS);
             StatusBar = CreateChild(STATUSCLASSNAMEW, 0, SBARS_SIZEGRIP, 0, WB_ID_STATUS);
@@ -1834,7 +1814,8 @@ MainProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
                 WebWindow = PlainViewCreate(Hwnd, WB_ID_VIEW, &Host);
             }
             if (!WebWindow || !BackButton || !ForwardButton || !ReloadButton || !AddressBox || !MenuButton ||
-                !EngineButton || !Progress || !StatusBar)
+                !EngineButton || !DownloadsButton || !Progress || !StatusBar ||
+                !DownloadsStartup(Instance, Hwnd, DownloadsButton, UiFont, Dpi))
             {
                 return -1;
             }
@@ -1846,6 +1827,39 @@ MainProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
 
         case WM_SIZE:
             Layout();
+            DownloadsPlace();
+            return 0;
+
+        case WM_MOVE:
+            DownloadsPlace();
+            return 0;
+
+        case WM_CLOSE:
+            if (DownloadsRunning())
+            {
+                WCHAR Text[WB_TEXT_LENGTH], Title[WB_TEXT_LENGTH];
+                LoadText(IDS_CLOSE_RUNNING, Text, ARRAYSIZE(Text));
+                LoadText(IDS_APP_TITLE, Title, ARRAYSIZE(Title));
+                if (MessageBoxW(Hwnd, Text, Title, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
+                    return 0;
+            }
+            break;
+
+        case WM_WB_DOWNLOAD:
+        {
+            DOWNLOAD *Download = (DOWNLOAD *)LParam;
+            if (Download->Sequence == NavigationSequence)
+            {
+                SetLoading(FALSE);
+                SetWindowTextW(AddressBox, _wcsicmp(CurrentUrl, L"about:blank") ? CurrentUrl : L"");
+                SetStatus(IDS_DONE, NULL);
+            }
+            DownloadStarted(Download);
+            return 0;
+        }
+
+        case WM_WB_DOWNLOADED:
+            DownloadArrived((DOWNLOAD *)LParam);
             return 0;
 
         case WM_PAINT:
@@ -1901,6 +1915,8 @@ MainProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
                         Reload();
                     return 0;
                 case WB_ID_MENU: ShowMenu(); return 0;
+                case WB_ID_DOWNLOADS: DownloadsToggle(FALSE); return 0;
+                case IDM_DOWNLOADS: DownloadsToggle(TRUE); return 0;
                 case WB_ID_ENGINE: ChooseEngine(); return 0;
                 case IDM_NEW_WINDOW: NewWindow(); return 0;
                 case IDM_SAVE: SavePage(); return 0;
@@ -1932,6 +1948,7 @@ MainProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
         }
 
         case WM_DESTROY:
+            DownloadsShutdown();
             PostQuitMessage(0);
             return 0;
     }
@@ -1943,6 +1960,13 @@ HandleShortcut(const MSG *Message)
 {
     BOOL Control = GetKeyState(VK_CONTROL) < 0;
 
+    if (DownloadsFilter(Message))
+        return TRUE;
+    if (Message->message == WM_KEYDOWN && Control && Message->wParam == 'J')
+    {
+        DownloadsToggle(TRUE);
+        return TRUE;
+    }
     if (Message->message == WM_KEYDOWN && Message->wParam == VK_F5)
     {
         Reload();

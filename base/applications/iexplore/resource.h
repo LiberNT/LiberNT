@@ -42,6 +42,17 @@
 #define IDS_SEARCH_ENGINE   132
 #define IDS_GOOGLE          133
 #define IDS_DUCKDUCKGO      134
+#define IDS_DOWNLOADS       135
+#define IDS_NO_DOWNLOADS    136
+#define IDS_DOWNLOAD_DONE   137
+#define IDS_DOWNLOAD_FAILED 138
+#define IDS_DOWNLOAD_CANCELLED 139
+#define IDS_SHOW_IN_FOLDER  140
+#define IDS_CANCEL_DOWNLOAD 141
+#define IDS_REMOVE_DOWNLOAD 142
+#define IDS_OPEN_DOWNLOAD   143
+#define IDS_MENU_DOWNLOADS  144
+#define IDS_CLOSE_RUNNING   145
 
 #define IDM_NEW_WINDOW      201
 #define IDM_SAVE            202
@@ -52,6 +63,7 @@
 #define IDM_SAVE_PICTURE    207
 #define IDM_GOOGLE          208
 #define IDM_DUCKDUCKGO      209
+#define IDM_DOWNLOADS       210
 
 #define IDR_GOOGLE          301
 #define IDR_DUCKDUCKGO      302

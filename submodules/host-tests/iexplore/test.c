@@ -414,6 +414,40 @@ TestCommandLine(void)
     CHECK(!BrowserCommandLineAddress("C:\\long\\path.html", Small, sizeof(Small)), "too long for the buffer");
 }
 
+static void
+Numbered(const char *Name, unsigned Number, const char *Wanted)
+{
+    char Result[64];
+
+    CHECK(BrowserNumberedName(Name, Number, Result, sizeof(Result)) && !strcmp(Result, Wanted), "%s %u gives %s", Name,
+          Number, Result);
+}
+
+static void
+TestDownloads(void)
+{
+    char Small[12];
+
+    Numbered("setup.exe", 0, "setup.exe");
+    Numbered("setup.exe", 1, "setup (1).exe");
+    Numbered("setup.exe", 12, "setup (12).exe");
+    Numbered("source.tar.gz", 1, "source (1).tar.gz");
+    Numbered("my.notes.txt", 2, "my.notes (2).txt");
+    Numbered("README", 1, "README (1)");
+    Numbered(".profile", 1, ".profile (1)");
+    CHECK(BrowserNumberedName("setup.exe", 0, Small, sizeof(Small)), "the name fits");
+    CHECK(!BrowserNumberedName("setup.exe", 1, Small, sizeof(Small)), "too long for the buffer");
+    CHECK(BrowserDownloadPercent(0, 0) == -1, "no size, no percentage");
+    CHECK(BrowserDownloadPercent(0, 200) == 0, "nothing yet");
+    CHECK(BrowserDownloadPercent(199, 200) == 99, "not complete before the end");
+    CHECK(BrowserDownloadPercent(200, 200) == 100, "complete");
+    CHECK(BrowserDownloadPercent(201, 200) == -1, "a wrong size gives no percentage");
+    CHECK(BrowserDownloadPercent(5000000000000000ULL, 10000000000000000ULL) == 50, "large files");
+    CHECK(BrowserDownloadComplete(200, 200) && BrowserDownloadComplete(300, 200) && BrowserDownloadComplete(5, 0),
+          "complete files");
+    CHECK(!BrowserDownloadComplete(199, 200) && !BrowserDownloadComplete(0, 1), "the connection was cut off");
+}
+
 int
 main(void)
 {
@@ -427,6 +461,7 @@ main(void)
     TestPages();
     TestLocalFiles();
     TestCommandLine();
+    TestDownloads();
     printf("iexplore.browser: %d failures\n", Failures);
     return Failures ? 1 : 0;
 }

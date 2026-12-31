@@ -947,3 +947,45 @@ BrowserCommandLineAddress(const char *Tail, char *Address, size_t Size)
         return 0;
     return Copy(Address, Size, Start, (size_t)(End - Start));
 }
+
+/* setup.exe, setup (1).exe, setup (2).exe; the two endings of source.tar.gz stay together */
+int
+BrowserNumberedName(const char *Name, unsigned Number, char *Result, size_t Size)
+{
+    size_t Length = strlen(Name), Stem = Length;
+    int Written;
+
+    while (Stem > 1 && Name[Stem - 1] != '.')
+        Stem--;
+    Stem = Stem > 1 ? Stem - 1 : Length;
+    if (Stem > 4 && Stem < Length && Name[Stem - 4] == '.' && (Name[Stem - 3] | 0x20) == 't' &&
+        (Name[Stem - 2] | 0x20) == 'a' && (Name[Stem - 1] | 0x20) == 'r')
+    {
+        Stem -= 4;
+    }
+    if (Number)
+        Written = snprintf(Result, Size, "%.*s (%u)%s", (int)Stem, Name, Number, Name + Stem);
+    else
+        Written = snprintf(Result, Size, "%s", Name);
+    return Written >= 0 && (size_t)Written < Size;
+}
+
+/* -1 when the size is not known */
+int
+BrowserDownloadPercent(unsigned long long Received, unsigned long long Total)
+{
+    int Percent;
+
+    if (!Total || Received > Total)
+        return -1;
+    if (Received == Total)
+        return 100;
+    Percent = (int)((double)Received * 100 / (double)Total);
+    return Percent > 99 ? 99 : Percent;
+}
+
+int
+BrowserDownloadComplete(unsigned long long Received, unsigned long long Total)
+{
+    return Received >= Total;
+}
