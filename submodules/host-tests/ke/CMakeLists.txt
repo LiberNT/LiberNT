@@ -112,6 +112,7 @@ host_c_test(NAME ke.kd_boot_log_system_partition SOURCE t_kd_boot_log_system_par
 host_c_test(NAME ke.kd_boot_log_ring SOURCE t_kd_boot_log_ring.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.user_name_capture.object_by_name SOURCE t_user_name_capture_object.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.user_name_capture.paging_file_name SOURCE t_user_name_capture_paging.c COMPONENT ntoskrnl)
+host_c_test(NAME mm.paging_file_old_dump SOURCE t_paging_file_old_dump.c COMPONENT ntoskrnl)
 host_c_test(NAME mm.mdl_chunks_no_trim SOURCE t_mdl_chunks_no_trim.c COMPONENT ntoskrnl)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/mm_contiguous_code.h
     SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/mm/nt/ntio.c FUNCTIONS MmAllocateContiguousNodeMemory)

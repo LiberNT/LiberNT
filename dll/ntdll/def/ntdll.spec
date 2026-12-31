@@ -193,7 +193,7 @@
 @ stdcall -version=0x602+ LdrResolveDelayLoadedAPI(ptr ptr ptr ptr ptr long)
 @ stdcall -version=0x602+ LdrResolveDelayLoadsFromDll(ptr str long)
 @ stdcall -version=0x600+ LdrResFindResource(ptr long long long ptr ptr ptr ptr long)
-@ stdcall -version=0x600+ LdrResFindResourceDirectory(ptr long long ptr ptr ptr long ptr)
+@ stdcall -version=0x600+ LdrResFindResourceDirectory(ptr long long ptr ptr ptr long)
 @ stdcall -stub -version=0x600+ LdrResRelease(ptr ptr long long)
 @ stdcall -stub -version=0x600+ LdrResSearchResource(wstr wstr long long long ptr long long)
 @ stdcall LdrSetAppCompatDllRedirectionCallback(long ptr ptr)
@@ -836,6 +836,7 @@
 @ stdcall RtlDecodePointer(ptr)
 @ stdcall RtlDecodeSystemPointer(ptr)
 @ stdcall RtlDecompressBuffer(long ptr long ptr long ptr)
+@ stdcall RtlDecompressBufferEx(long ptr long ptr long ptr ptr)
 @ stdcall RtlDecompressFragment(long ptr long ptr long long ptr ptr)
 @ stdcall RtlDefaultNpAcl(ptr)
 @ stdcall RtlDelete(ptr)
@@ -1015,7 +1016,7 @@
 @ stdcall -version=0x600+ RtlGetLocaleFileMappingAddress(ptr ptr ptr)
 @ stdcall RtlGetLengthWithoutLastFullDosOrNtPathElement(long ptr ptr)
 ; Yes, Microsoft really misspelled this one!
-@ stdcall RtlGetLengthWithoutTrailingPathSeperators(long ptr ptr) RtlGetLengthWithoutTrailingPathSeparators
+@ stdcall RtlGetLengthWithoutTrailingPathSeperators(long ptr ptr)
 @ stdcall RtlGetLongestNtPathLength()
 @ stdcall -arch=i386 RtlGetNativeSystemInformation(long ptr long ptr) NtWow64GetNativeSystemInformation
 @ stdcall -arch=x86_64,arm,ppc RtlGetNativeSystemInformation(long long long long) NtQuerySystemInformation
@@ -1352,6 +1353,7 @@
 @ stdcall RtlStartRXact(ptr)
 @ stdcall RtlStatMemoryStream(ptr ptr long)
 @ stdcall RtlStringFromGUID(ptr ptr)
+@ stdcall RtlStringFromGUIDEx(ptr ptr long)
 @ stdcall RtlStronglyEnumerateEntryHashTable(ptr ptr)
 @ stdcall RtlSubAuthorityCountSid(ptr)
 @ stdcall RtlSubAuthoritySid(ptr long)
@@ -2211,3 +2213,6 @@
 @ varargs RtlInitializeSidEx(ptr ptr long)
 @ stdcall RtlIsPackageSid(ptr)
 @ stdcall RtlLengthSidAsUnicodeString(ptr ptr)
+@ stdcall RtlCrc32(ptr long long)
+@ stdcall RtlCrc64(ptr long int64)
+@ stdcall -version=0xa00+ RtlAreLongPathsEnabled()

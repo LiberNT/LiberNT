@@ -828,7 +828,7 @@
 @ stdcall LdrFindResourceDirectory_U(ptr ptr long ptr)
 @ stdcall LdrFindResource_U(ptr ptr long ptr)
 @ stdcall LdrResFindResource(ptr long long long ptr ptr ptr ptr long)
-@ stdcall LdrResFindResourceDirectory(ptr long long ptr ptr ptr long ptr)
+@ stdcall LdrResFindResourceDirectory(ptr long long ptr ptr ptr long)
 @ extern LpcPortObjectType
 @ stdcall LpcReplyWaitReplyPort(ptr long ptr)
 @ stdcall LpcRequestPort(ptr ptr)
