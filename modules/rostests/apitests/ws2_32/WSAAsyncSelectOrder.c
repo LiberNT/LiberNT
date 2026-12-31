@@ -188,7 +188,8 @@ static VOID TestReset(HWND Window)
         return;
     }
     Collect(Window, Client, FD_WRITE, 2000);
-    ok(MessageCount == 2 && Messages[0].Event == FD_CONNECT && Messages[0].Error == 0 && Messages[1].Event == FD_WRITE,
+    ok(MessageCount == 2 && Messages[0].Event == FD_CONNECT && Messages[0].Error == 0 &&
+       Messages[1].Event == FD_WRITE && Messages[1].Error == 0,
        "Not connected, the messages are %s\n", Describe());
     MessageCount = 0;
     ok(setsockopt(Server, SOL_SOCKET, SO_LINGER, (char *)&Linger, sizeof(Linger)) == 0, "setsockopt: %d\n", WSAGetLastError());
