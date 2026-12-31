@@ -158,6 +158,11 @@ host_c_test(NAME se.privilege_level SOURCE t_se_privilege_level.c COMPONENT ntos
     SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/acl.c ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/sd.c
         ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/accessmask.c
     INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl)
+host_c_test(NAME se.process_token SOURCE t_se_process_token.c COMPONENT ntoskrnl LIBS $<TARGET_OBJECTS:ke_rtl_tables> -Wl,--gc-sections
+    SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/acl.c ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/sd.c
+        ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/accessmask.c
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl
+    OPTIONS -ffunction-sections -fdata-sections)
 host_c_test(NAME ob.token_label SOURCE t_ob_token_label.c COMPONENT ntoskrnl LIBS $<TARGET_OBJECTS:ke_rtl_tables>
     SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/acl.c ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/sd.c
         ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/accessmask.c

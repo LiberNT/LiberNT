@@ -243,129 +243,23 @@ ObpBankGrantedAccess(
     AccessState->RemainingDesiredAccess &= ~(GrantedAccess | MAXIMUM_ALLOWED);
 }
 
+/* The first label a descriptor names, the only one that counts */
 static
-NTSTATUS
-ObpBuildLabelledSacl(
-    _In_opt_ PACL OldSacl,
-    _In_ PSID LabelSid,
-    _Out_ PACL Sacl,
-    _In_ ULONG SaclLength)
+PSYSTEM_MANDATORY_LABEL_ACE
+ObpFindLabel(
+    _In_opt_ PSECURITY_DESCRIPTOR SecurityDescriptor)
 {
+    PACL Sacl = SecurityDescriptor ? SepGetSaclFromDescriptor(SecurityDescriptor) : NULL;
     PACE_HEADER Ace;
-    NTSTATUS Status;
     ULONG Index;
 
-    Status = RtlCreateAcl(Sacl,
-                          SaclLength,
-                          OldSacl ? OldSacl->AclRevision : ACL_REVISION);
-    if (!NT_SUCCESS(Status)) return Status;
-
-    if (OldSacl != NULL)
+    for (Index = 0; Sacl != NULL && Index < Sacl->AceCount; Index++)
     {
-        for (Index = 0; Index < OldSacl->AceCount; Index++)
-        {
-            Status = RtlGetAce(OldSacl, Index, (PVOID *)&Ace);
-            if (!NT_SUCCESS(Status)) return Status;
-            if (Ace->AceType == SYSTEM_MANDATORY_LABEL_ACE_TYPE) continue;
-
-            Status = RtlAddAce(Sacl, Sacl->AclRevision, MAXULONG, Ace, Ace->AceSize);
-            if (!NT_SUCCESS(Status)) return Status;
-        }
+        if (!NT_SUCCESS(RtlGetAce(Sacl, Index, (PVOID *)&Ace))) break;
+        if (Ace->AceType == SYSTEM_MANDATORY_LABEL_ACE_TYPE) return (PSYSTEM_MANDATORY_LABEL_ACE)Ace;
     }
 
-    return RtlAddMandatoryAce(Sacl,
-                              Sacl->AclRevision,
-                              0,
-                              LabelSid,
-                              SYSTEM_MANDATORY_LABEL_ACE_TYPE,
-                              SYSTEM_MANDATORY_LABEL_NO_WRITE_UP);
-}
-
-/*
- * A token carries its own integrity level, so the descriptor it is created with
- * gets a mandatory label for that level instead of an inherited one.
- */
-static
-NTSTATUS
-ObpAssignTokenSecurity(
-    _In_ PACCESS_STATE AccessState,
-    _In_opt_ PSECURITY_DESCRIPTOR ParentDescriptor,
-    _In_ PTOKEN Token,
-    _Out_ PSECURITY_DESCRIPTOR *NewDescriptor,
-    _In_ POBJECT_TYPE Type)
-{
-    PISECURITY_DESCRIPTOR Explicit = AccessState->SecurityDescriptor;
-    SECURITY_DESCRIPTOR Labelled;
-    PACL OldSacl = NULL, Sacl;
-    PACE_HEADER Ace;
-    ULONG Index, Length;
-    NTSTATUS Status;
-    PSID LabelSid;
-
-    /* FIXME: the label is to be the one the caller names, else the level of the caller, and the token's own level only for the token of a new process */
-    LabelSid = SeMediumMandatorySid;
-    if (Token->IntegrityLevelIndex != 0 &&
-        Token->IntegrityLevelIndex < Token->UserAndGroupCount)
-    {
-        LabelSid = Token->UserAndGroups[Token->IntegrityLevelIndex].Sid;
-    }
-
-    RtlCreateSecurityDescriptor(&Labelled, SECURITY_DESCRIPTOR_REVISION);
-    if (Explicit != NULL)
-    {
-        /* The caller answers for the list it named, not for the label that is put in it here */
-        Status = SepCheckNamedSacl(&AccessState->SubjectSecurityContext, Explicit);
-        if (!NT_SUCCESS(Status)) return Status;
-
-        Labelled.Sbz1 = Explicit->Sbz1;
-        Labelled.Control = Explicit->Control & ~SE_SELF_RELATIVE;
-        Labelled.Owner = SepGetOwnerFromDescriptor(Explicit);
-        Labelled.Group = SepGetGroupFromDescriptor(Explicit);
-        Labelled.Dacl = SepGetDaclFromDescriptor(Explicit);
-        OldSacl = SepGetSaclFromDescriptor(Explicit);
-    }
-
-    Length = sizeof(ACL) +
-             FIELD_OFFSET(SYSTEM_MANDATORY_LABEL_ACE, SidStart) +
-             RtlLengthSid(LabelSid);
-
-    if (OldSacl != NULL)
-    {
-        for (Index = 0; Index < OldSacl->AceCount; Index++)
-        {
-            Status = RtlGetAce(OldSacl, Index, (PVOID *)&Ace);
-            if (!NT_SUCCESS(Status)) return Status;
-            if (Ace->AceType != SYSTEM_MANDATORY_LABEL_ACE_TYPE)
-                Length += Ace->AceSize;
-        }
-    }
-
-    if (Length > MAXUSHORT) return STATUS_ALLOTTED_SPACE_EXCEEDED;
-
-    Sacl = ExAllocatePoolWithTag(PagedPool, Length, TAG_ACL);
-    if (Sacl == NULL) return STATUS_INSUFFICIENT_RESOURCES;
-
-    Status = ObpBuildLabelledSacl(OldSacl, LabelSid, Sacl, Length);
-    if (NT_SUCCESS(Status))
-    {
-        RtlSetSaclSecurityDescriptor(&Labelled, TRUE, Sacl, FALSE);
-        Status = SeAssignSecurityEx(ParentDescriptor,
-                                    &Labelled,
-                                    NewDescriptor,
-                                    NULL,
-                                    FALSE,
-                                    SEF_SACL_AUTO_INHERIT | SEF_AVOID_PRIVILEGE_CHECK,
-                                    &AccessState->SubjectSecurityContext,
-                                    &Type->TypeInfo.GenericMapping,
-                                    PagedPool);
-
-        /* The label a token is given is kept as one that takes part in inheritance */
-        if (NT_SUCCESS(Status))
-            ((PISECURITY_DESCRIPTOR)*NewDescriptor)->Control |= SE_SACL_AUTO_INHERITED;
-    }
-
-    ExFreePoolWithTag(Sacl, TAG_ACL);
-    return Status;
+    return NULL;
 }
 
 static
@@ -373,29 +267,13 @@ BOOLEAN
 ObpLabelWithinCallerIntegrity(
     _In_ PSECURITY_DESCRIPTOR SecurityDescriptor)
 {
-    ULONG LabelRid = SECURITY_MANDATORY_UNTRUSTED_RID;
+    PSYSTEM_MANDATORY_LABEL_ACE Label = ObpFindLabel(SecurityDescriptor);
+    ULONG LabelRid = Label ? *RtlSubAuthoritySid(&Label->SidStart, 0) : SECURITY_MANDATORY_UNTRUSTED_RID;
     SECURITY_IMPERSONATION_LEVEL Level;
     BOOLEAN EffectiveOnly;
     PACCESS_TOKEN Token;
     TOKEN_TYPE TokenType;
-    PACE_HEADER Ace;
     ULONG TokenRid;
-    ULONG Index;
-    PACL Sacl;
-
-    Sacl = SepGetSaclFromDescriptor(SecurityDescriptor);
-    if (Sacl != NULL)
-    {
-        for (Index = 0; Index < Sacl->AceCount; Index++)
-        {
-            if (!NT_SUCCESS(RtlGetAce(Sacl, Index, (PVOID *)&Ace))) break;
-            if (Ace->AceType != SYSTEM_MANDATORY_LABEL_ACE_TYPE) continue;
-
-            LabelRid = *RtlSubAuthoritySid(
-                &((PSYSTEM_MANDATORY_LABEL_ACE)Ace)->SidStart, 0);
-            break;
-        }
-    }
 
     Token = PsReferenceEffectiveToken(PsGetCurrentThread(),
                                       &TokenType,
@@ -695,33 +573,38 @@ ObCheckObjectAccess(
 
 /* PUBLIC FUNCTIONS ***********************************************************/
 
-/* A token carries the integrity its own descriptor has to be labelled with, so
- * it is the one type that does not take its label from its parent. */
+/* The policy a type wants in the label of its objects goes into the label that is named, else into one of the creator's level */
 static
 NTSTATUS
 ObpBuildAssignedDescriptor(
     _In_ PACCESS_STATE AccessState,
     _In_opt_ PSECURITY_DESCRIPTOR ParentDescriptor,
-    _In_ PVOID Object,
     _In_ POBJECT_TYPE Type,
     _Out_ PSECURITY_DESCRIPTOR *NewDescriptor)
 {
-    if (Type == SeTokenObjectType)
+    ULONG Flags = 0;
+
+    /* TODO: a label also marks the list of any other type as one that takes part in inheritance */
+    if (Type->SeMandatoryLabelMask != 0)
     {
-        return ObpAssignTokenSecurity(AccessState,
-                                      ParentDescriptor,
-                                      Object,
-                                      NewDescriptor,
-                                      Type);
+        PSYSTEM_MANDATORY_LABEL_ACE Label = ObpFindLabel(AccessState->SecurityDescriptor);
+
+        Flags |= SEF_SACL_AUTO_INHERIT;
+        if (Label != NULL)
+            Label->Mask |= Type->SeMandatoryLabelMask;
+        else
+            Flags |= (Type->SeMandatoryLabelMask << 8) & SEF_MACL_VALID_FLAGS;
     }
 
     /* Only the I/O manager names a device's owner, whatever thread the driver creates it on */
+    if (Type == IoDeviceObjectType) Flags |= SEF_AVOID_OWNER_CHECK;
+
     return SeAssignSecurityEx(ParentDescriptor,
                               AccessState->SecurityDescriptor,
                               NewDescriptor,
                               NULL,
                               (Type == ObpDirectoryObjectType),
-                              (Type == IoDeviceObjectType) ? SEF_AVOID_OWNER_CHECK : 0,
+                              Flags,
                               &AccessState->SubjectSecurityContext,
                               &Type->TypeInfo.GenericMapping,
                               PagedPool);
@@ -742,7 +625,6 @@ ObAssignSecurity(
 
     Status = ObpBuildAssignedDescriptor(AccessState,
                                         SecurityDescriptor,
-                                        Object,
                                         Type,
                                         &NewDescriptor);
     if (!NT_SUCCESS(Status)) return Status;

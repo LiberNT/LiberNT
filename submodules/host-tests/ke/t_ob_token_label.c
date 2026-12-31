@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A creator may make a token above itself, but not name a label above itself, for a token or anything else
+ * PURPOSE:     A new token has the label its creator names, or one of its creator's level, whatever its own level is
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -24,9 +24,18 @@ static SID CreatorGroup = {SID_REVISION, 1, {SECURITY_CREATOR_SID_AUTHORITY}, {S
 static SID Labels[3];
 static SID_AND_ATTRIBUTES Users[3][2];
 static TOKEN Tokens[3], Process;
-static OBJECT_TYPE Types[3];
+static struct
+{
+    DECLSPEC_ALIGN(16) OBJECT_HEADER Header;
+    TOKEN Body;
+} Object;
+C_ASSERT(FIELD_OFFSET(OBJECT_HEADER, Body) % 16 == 0);
+static OBJECT_TYPE Types[4];
+POBJECT_TYPE ObTypeIndexTable[256];
+UCHAR ObHeaderCookie;
 POBJECT_TYPE SeTokenObjectType = &Types[0], IoDeviceObjectType = &Types[1], ObpDirectoryObjectType;
 static KPROCESSOR_MODE Mode = UserMode;
+static PSECURITY_DESCRIPTOR Assigned;
 
 VOID NTAPI CHECK_PAGED_CODE_RTL(char *File, int Line) { }
 KPROCESSOR_MODE NTAPI ExGetPreviousMode(VOID) { return Mode; }
@@ -42,48 +51,79 @@ ULONG NTAPI SepGetTokenIntegrityRid(PACCESS_TOKEN _Token)
     return ((PISID)Token->UserAndGroups[Token->IntegrityLevelIndex].Sid)->SubAuthority[0];
 }
 
-static ULONG LabelOf(PSECURITY_DESCRIPTOR Descriptor)
+static NTSTATUS NTAPI Assign(PVOID Body, SECURITY_OPERATION_CODE Operation, PSECURITY_INFORMATION Information,
+                             PSECURITY_DESCRIPTOR Descriptor, PULONG Length, PSECURITY_DESCRIPTOR *Held, POOL_TYPE Pool,
+                             PGENERIC_MAPPING Mapping, KPROCESSOR_MODE AccessMode)
 {
-    BOOLEAN Present, Defaulted;
-    PACE_HEADER Ace;
-    PACL Sacl;
-
-    if (!NT_SUCCESS(RtlGetSaclSecurityDescriptor(Descriptor, &Present, &Sacl, &Defaulted)) || !Present || !Sacl ||
-        Sacl->AceCount != 1 || !NT_SUCCESS(RtlGetAce(Sacl, 0, (PVOID *)&Ace)) ||
-        Ace->AceType != SYSTEM_MANDATORY_LABEL_ACE_TYPE)
-    {
-        return 0;
-    }
-    return *RtlSubAuthoritySid(&((PSYSTEM_MANDATORY_LABEL_ACE)Ace)->SidStart, 0);
+    HOST_CHECK(Body == &Object.Header.Body && Operation == AssignSecurityDescriptor && Assigned == NULL);
+    Assigned = Descriptor;
+    return STATUS_SUCCESS;
 }
 
-/* Creator makes an object of a type, with a label of its own choice and an owner that is not itself if it asks for them */
-static NTSTATUS Create(ULONG Creator, POBJECT_TYPE Type, ULONG Made, LONG Asked, PSID Owner, ULONG Expected)
+/* The level of the only label of the assigned descriptor and the policy in it, and how many other entries come before it */
+static ULONG AssignedLabel(ULONG *Policy, ULONG *Before)
 {
-    ULONG64 Buffer[8] = {0};
+    BOOLEAN Present, Defaulted;
+    PSYSTEM_MANDATORY_LABEL_ACE Ace;
+    PACL Sacl;
+
+    *Policy = *Before = 0;
+    if (!NT_SUCCESS(RtlGetSaclSecurityDescriptor(Assigned, &Present, &Sacl, &Defaulted)) || !Present || !Sacl) return 0;
+    for (; *Before < Sacl->AceCount; ++*Before)
+    {
+        if (!NT_SUCCESS(RtlGetAce(Sacl, *Before, (PVOID *)&Ace)) ||
+            Ace->Header.AceType != SYSTEM_MANDATORY_LABEL_ACE_TYPE) continue;
+        HOST_CHECK(*Before == Sacl->AceCount - 1u && Ace->Header.AceFlags == 0);
+        *Policy = Ace->Mask;
+        return *RtlSubAuthoritySid(&Ace->SidStart, 0);
+    }
+    return 0;
+}
+
+typedef enum { Nothing, Null, Empty, Audit, Label } LIST;
+
+/* Creator makes an object of a type, with a list of its own choice and an owner that is not itself if it asks for them */
+static NTSTATUS Create(ULONG Creator, POBJECT_TYPE Type, ULONG Made, LIST List, ULONG Asked, PSID Owner, ULONG Expected)
+{
+    ULONG64 Buffer[12] = {0};
     SECURITY_DESCRIPTOR Explicit = {SECURITY_DESCRIPTOR_REVISION, 0, 0, Owner};
-    PSECURITY_DESCRIPTOR New = NULL;
+    const ULONG TypePolicy = Type->SeMandatoryLabelMask;
     ACCESS_STATE State = {0};
+    ULONG Policy, Before;
     NTSTATUS Status;
 
-    if (Asked >= 0)
+    if (List != Nothing) Explicit.Control = SE_SACL_PRESENT;
+    if (List > Null)
     {
         HOST_CHECK(NT_SUCCESS(RtlCreateAcl((PACL)Buffer, sizeof(Buffer), ACL_REVISION)));
-        HOST_CHECK(NT_SUCCESS(RtlAddMandatoryAce((PACL)Buffer, ACL_REVISION, 0, &Labels[Asked],
-                                                 SYSTEM_MANDATORY_LABEL_ACE_TYPE, SYSTEM_MANDATORY_LABEL_NO_WRITE_UP)));
-        Explicit.Control = SE_SACL_PRESENT;
         Explicit.Sacl = (PACL)Buffer;
     }
+    if (List == Audit) HOST_CHECK(NT_SUCCESS(RtlAddAuditAccessAce((PACL)Buffer, ACL_REVISION, 1, &Other, TRUE, FALSE)));
+    if (List == Label)
+        HOST_CHECK(NT_SUCCESS(RtlAddMandatoryAce((PACL)Buffer, ACL_REVISION, 0, &Labels[Asked],
+                                                 SYSTEM_MANDATORY_LABEL_ACE_TYPE, SYSTEM_MANDATORY_LABEL_NO_EXECUTE_UP)));
     State.SecurityDescriptor = &Explicit;
     State.SubjectSecurityContext.ClientToken = &Tokens[Creator];
     State.SubjectSecurityContext.ImpersonationLevel = SecurityImpersonation;
     State.SubjectSecurityContext.PrimaryToken = &Process;
 
-    Status = ObpBuildAssignedDescriptor(&State, NULL, &Tokens[Made], Type, &New);
-    HOST_CHECK(NT_SUCCESS(Status) == (New != NULL));
-    if (New != NULL && Expected != 0)
-        HOST_CHECK_MSG(LabelOf(New) == Expected, "label 0x%x, not 0x%x", (unsigned)LabelOf(New), (unsigned)Expected);
-    SeDeassignSecurity(&New);
+    Object.Body = Tokens[Made];
+    ObpEncodeObjectTypeIndex(&Object.Header, Type);
+    Assigned = NULL;
+    Status = ObAssignSecurity(&State, NULL, &Object.Header.Body, Type);
+    HOST_CHECK(NT_SUCCESS(Status) == (Assigned != NULL));
+    if (Assigned != NULL)
+    {
+        const ULONG Found = AssignedLabel(&Policy, &Before);
+
+        HOST_CHECK_MSG(Found == Expected, "creator %u, token %u, list %d: label 0x%x, not 0x%x", (unsigned)Creator,
+                       (unsigned)Made, List, (unsigned)Found, (unsigned)Expected);
+        HOST_CHECK_MSG(Policy == (TypePolicy | (List == Label ? SYSTEM_MANDATORY_LABEL_NO_EXECUTE_UP : 0)),
+                       "creator %u, token %u, list %d: policy 0x%x", (unsigned)Creator, (unsigned)Made, List, (unsigned)Policy);
+        HOST_CHECK(Before == (List == Audit));
+        HOST_CHECK(!(((PISECURITY_DESCRIPTOR)Assigned)->Control & (SE_OWNER_DEFAULTED | SE_GROUP_DEFAULTED | SE_DACL_DEFAULTED)));
+    }
+    SeDeassignSecurity(&Assigned);
     return Status;
 }
 
@@ -91,8 +131,8 @@ int main(void)
 {
     static const ULONG Levels[] = {SECURITY_MANDATORY_MEDIUM_RID, SECURITY_MANDATORY_HIGH_RID, SECURITY_MANDATORY_SYSTEM_RID};
     const ULONG Outstanding = HostPoolAllocations - HostPoolFrees;
-    ULONG Creator, Made, i;
-    LONG Asked;
+    ULONG Creator, Made, Asked, i;
+    LIST List;
 
     SeCreatorOwnerSid = &CreatorOwner;
     SeCreatorGroupSid = &CreatorGroup;
@@ -114,33 +154,49 @@ int main(void)
     SeMediumMandatorySid = &Labels[0];
     Process = Tokens[2];
 
+    for (i = 0; i < RTL_NUMBER_OF(Types); i++)
+    {
+        ObTypeIndexTable[i + 2] = &Types[i];
+        Types[i].Index = i + 2;
+        Types[i].TypeInfo.SecurityProcedure = Assign;
+    }
+    Types[0].SeMandatoryLabelMask = SYSTEM_MANDATORY_LABEL_NO_WRITE_UP;
+    Types[3].SeMandatoryLabelMask = SYSTEM_MANDATORY_LABEL_NO_WRITE_UP | SYSTEM_MANDATORY_LABEL_NO_READ_UP;
+
     for (Creator = 0; Creator < RTL_NUMBER_OF(Tokens); Creator++)
     {
+        /* The creator holds the privilege for the audit list, not the one for a label above itself */
+        Tokens[Creator].Privileges.Present = Tokens[Creator].Privileges.Enabled = SEP_PRIVILEGE_BIT(SE_SECURITY_PRIVILEGE);
         for (Made = 0; Made < RTL_NUMBER_OF(Tokens); Made++)
         {
-            for (Asked = -1; Asked < (LONG)RTL_NUMBER_OF(Tokens); Asked++)
+            for (List = Nothing; List < Label; List++)
             {
-                /* FIXME: only looked at where the level of the token is also the label that is due */
-                const LONG Due = (Asked < 0) ? (LONG)Creator : Asked;
-                const BOOLEAN TooHigh = (Asked > (LONG)Creator);
-                NTSTATUS Status = Create(Creator, SeTokenObjectType, Made, Asked, NULL, (Due == (LONG)Made) ? Levels[Made] : 0);
+                HOST_CHECK(Create(Creator, SeTokenObjectType, Made, List, 0, NULL, Levels[Creator]) == STATUS_SUCCESS);
+                HOST_CHECK(Create(Creator, SeTokenObjectType, Made, List, 0, &Other, 0) == STATUS_INVALID_OWNER);
+            }
+            for (Asked = 0; Asked < RTL_NUMBER_OF(Tokens); Asked++)
+            {
+                const NTSTATUS Status = Create(Creator, SeTokenObjectType, Made, Label, Asked, NULL, Levels[Asked]);
 
-                HOST_CHECK_MSG(Status == (TooHigh ? STATUS_PRIVILEGE_NOT_HELD : STATUS_SUCCESS),
-                               "level %u makes a token of level %u, asks for %d: 0x%x",
-                               (unsigned)Creator, (unsigned)Made, (int)Asked, (unsigned)Status);
-                HOST_CHECK(Create(Creator, SeTokenObjectType, Made, Asked, &Other, 0) ==
-                           (TooHigh ? STATUS_PRIVILEGE_NOT_HELD : STATUS_INVALID_OWNER));
+                HOST_CHECK_MSG(Status == (Asked > Creator ? STATUS_PRIVILEGE_NOT_HELD : STATUS_SUCCESS),
+                               "level %u makes a token of level %u, asks for %u: 0x%x",
+                               (unsigned)Creator, (unsigned)Made, (unsigned)Asked, (unsigned)Status);
+                HOST_CHECK(Create(Creator, SeTokenObjectType, Made, Label, Asked, &Other, 0) ==
+                           (Asked > Creator ? STATUS_PRIVILEGE_NOT_HELD : STATUS_INVALID_OWNER));
             }
         }
 
         /* Nothing else is put above its creator, the owner of a device being the only thing its creator is not asked about */
-        for (Asked = 0; Asked < (LONG)RTL_NUMBER_OF(Tokens); Asked++)
+        for (Asked = 0; Asked < RTL_NUMBER_OF(Tokens); Asked++)
         {
-            const NTSTATUS Expected = (Asked > (LONG)Creator) ? STATUS_PRIVILEGE_NOT_HELD : STATUS_SUCCESS;
+            const NTSTATUS Expected = (Asked > Creator) ? STATUS_PRIVILEGE_NOT_HELD : STATUS_SUCCESS;
 
-            HOST_CHECK(Create(Creator, &Types[2], 0, Asked, NULL, Levels[Asked]) == Expected);
-            HOST_CHECK(Create(Creator, IoDeviceObjectType, 0, Asked, &Other, Levels[Asked]) == Expected);
+            HOST_CHECK(Create(Creator, &Types[2], 0, Label, Asked, NULL, Levels[Asked]) == Expected);
+            HOST_CHECK(Create(Creator, &Types[3], 0, Label, Asked, NULL, Levels[Asked]) == Expected);
+            HOST_CHECK(Create(Creator, IoDeviceObjectType, 0, Label, Asked, &Other, Levels[Asked]) == Expected);
         }
+        HOST_CHECK(Create(Creator, &Types[2], 0, Nothing, 0, NULL, 0) == STATUS_SUCCESS);
+        HOST_CHECK(Create(Creator, &Types[3], 0, Nothing, 0, NULL, Levels[Creator]) == STATUS_SUCCESS);
     }
     HOST_CHECK(HostPoolAllocations - HostPoolFrees == Outstanding);
     return HOST_CHECK_DONE();

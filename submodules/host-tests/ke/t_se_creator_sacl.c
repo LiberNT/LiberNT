@@ -1,14 +1,16 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     The privileges a creator needs to name the system list of a new object, or to put it above itself
+ * PURPOSE:     What a creator needs to name the system list of a new object, and which entries setting it changes
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "ntos/se/seprivilege.c"
 #include "ntos/se/sesubject.c"
+#include "ntos/se/seaccesschk.c"
 #include "ntos/se/sesd.c"
 #include "ntos/se/seacl.c"
+#include "ntos/se/sesid.c"
 #include <hostrt.h>
 
 #define OWN_LEVEL SECURITY_MANDATORY_HIGH_RID
@@ -16,8 +18,6 @@
 #define SACL_PRIVILEGE 1
 #define LABEL_PRIVILEGE 2
 
-SID_IDENTIFIER_AUTHORITY SeMandatoryLabelAuthority = {SECURITY_MANDATORY_LABEL_AUTHORITY};
-PSID SeWorldSid, SeCreatorOwnerSid, SeCreatorGroupSid;
 PACL SePublicDefaultDacl, SePublicDefaultUnrestrictedDacl, SePublicOpenDacl, SePublicOpenUnrestrictedDacl;
 PACL SeSystemDefaultDacl, SeUnrestrictedDacl;
 
@@ -68,7 +68,17 @@ static VOID Put(PACL Acl, UCHAR Type, UCHAR Flags, UCHAR Authority, ULONG Rid)
     Entry[2] = 0x101;
     Entry[3] = (ULONG)Authority << 24;
     Entry[4] = Rid;
-    Acl->AclSize += 20;
+    if (Type == SYSTEM_RESOURCE_ATTRIBUTE_ACE_TYPE)
+    {
+        /* An attribute with the name "A" and one number, each named by its offset */
+        Entry[0] += 32 << 16;
+        Entry[5] = 20;
+        Entry[6] = CLAIM_SECURITY_ATTRIBUTE_TYPE_INT64;
+        Entry[8] = 1;
+        Entry[9] = 24;
+        Entry[10] = L'A';
+    }
+    Acl->AclSize += Entry[0] >> 16;
     Acl->AceCount++;
 }
 
@@ -147,6 +157,163 @@ static NTSTATUS Create(ULONG Case, PSID Owner, ULONG Flags)
     return Status;
 }
 
+/* A list is written with one digit for each entry, the place of its type in here */
+static const UCHAR Types[] = {0, SYSTEM_AUDIT_ACE_TYPE, SYSTEM_MANDATORY_LABEL_ACE_TYPE, SYSTEM_RESOURCE_ATTRIBUTE_ACE_TYPE,
+                              SYSTEM_SCOPED_POLICY_ID_ACE_TYPE, SYSTEM_PROCESS_TRUST_LABEL_ACE_TYPE};
+
+static ULONG ListOf(PSECURITY_DESCRIPTOR Descriptor)
+{
+    BOOLEAN Present, Defaulted;
+    PACE_HEADER Ace;
+    ULONG i, Type, List = 0;
+    PACL Sacl;
+
+    if (!NT_SUCCESS(RtlGetSaclSecurityDescriptor(Descriptor, &Present, &Sacl, &Defaulted)) || !Present || !Sacl) return 0;
+    for (i = 0; i < Sacl->AceCount; i++)
+    {
+        HOST_CHECK(NT_SUCCESS(RtlGetAce(Sacl, i, (PVOID *)&Ace)));
+        for (Type = RTL_NUMBER_OF(Types) - 1; Type && Types[Type] != Ace->AceType; Type--);
+        List = List << 4 | Type;
+    }
+    return List;
+}
+
+static VOID PutList(PACL Acl, ULONG List)
+{
+    LONG Shift;
+
+    for (Shift = 28; Shift >= 0; Shift -= 4)
+    {
+        const ULONG Type = List >> Shift & 0xF;
+
+        if (Type) Put(Acl, Types[Type], Type == 1 ? SUCCESSFUL_ACCESS_ACE_FLAG : 0, Type == 2 ? 16 : 1, Type == 2 ? OWN_LEVEL : 0);
+    }
+}
+
+/* A part of the list is changed by whoever names that part, and stays as it was held otherwise */
+static VOID TestParts(void)
+{
+    static GENERIC_MAPPING Mapping = {READ_CONTROL, WRITE_DAC, SYNCHRONIZE, STANDARD_RIGHTS_ALL};
+    static const struct { SECURITY_INFORMATION Information; ULONG Held, Given, Due; } Sets[] =
+    {
+        {SACL_SECURITY_INFORMATION, 0x0, 0x12, 0x1},
+        {SACL_SECURITY_INFORMATION, 0x0, 0x31, 0x1},
+        {SACL_SECURITY_INFORMATION, 0x0, 0x2, 0x0},
+        {SACL_SECURITY_INFORMATION, 0x1, 0x5, 0x0},
+        {SACL_SECURITY_INFORMATION, 0x12, 0x1, 0x12},
+        {SACL_SECURITY_INFORMATION, 0x12, 0x4, 0x2},
+        {SACL_SECURITY_INFORMATION, 0x14, 0x12, 0x14},
+        {SACL_SECURITY_INFORMATION, 0x123, 0x0, 0x23},
+        {SACL_SECURITY_INFORMATION, 0x32, 0x11, 0x1123},
+        {SACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION, 0x0, 0x213, 0x12},
+        {SACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION, 0x23, 0x1, 0x13},
+        {LABEL_SECURITY_INFORMATION, 0x1, 0x123, 0x12},
+        {LABEL_SECURITY_INFORMATION, 0x13, 0x2, 0x123},
+        {LABEL_SECURITY_INFORMATION, 0x12, 0x1, 0x1},
+        {ATTRIBUTE_SECURITY_INFORMATION, 0x12, 0x3, 0x123},
+        {SCOPE_SECURITY_INFORMATION, 0x12, 0x43, 0x124},
+    };
+    SECURITY_DESCRIPTOR Descriptors[2];
+    PSECURITY_DESCRIPTOR Object;
+    NTSTATUS Status;
+    ULONG i, j;
+
+    for (i = 0; i < RTL_NUMBER_OF(Sets); i++)
+    {
+        for (j = 0; j < 2; j++)
+        {
+            RtlCreateSecurityDescriptor(&Descriptors[j], SECURITY_DESCRIPTOR_REVISION);
+            Descriptors[j].Sacl = Begin(j);
+            Descriptors[j].Control |= (j && !Sets[i].Held) ? 0 : SE_SACL_PRESENT;
+            Descriptors[j].Owner = Descriptors[j].Group = &Self;
+            PutList(Descriptors[j].Sacl, j ? Sets[i].Held : Sets[i].Given);
+        }
+        Object = &Descriptors[1];
+        Status = SeSetSecurityDescriptorInfo(NULL, (PSECURITY_INFORMATION)&Sets[i].Information, &Descriptors[0], &Object,
+                                             PagedPool, &Mapping);
+        HOST_CHECK_MSG(Status == STATUS_SUCCESS && ListOf(Object) == Sets[i].Due, "set %u: 0x%x, list 0x%x, not 0x%x",
+                       (unsigned)i, (unsigned)Status, (unsigned)ListOf(Object), (unsigned)Sets[i].Due);
+        if (Object != &Descriptors[1]) ExFreePoolWithTag(Object, 0);
+    }
+}
+
+/* A trust label is named by whoever is trusted at least as far, whatever its privileges are */
+static VOID TestTrust(void)
+{
+    static GENERIC_MAPPING Mapping = {READ_CONTROL, WRITE_DAC, SYNCHRONIZE, STANDARD_RIGHTS_ALL};
+    static SID Levels[4][2];
+    static const ULONG Rids[4][2] = {{0, 0}, {0, 0}, {512, 1024}, {1024, 8192}};
+    const SECURITY_INFORMATION Set[] = {PROCESS_TRUST_LABEL_SECURITY_INFORMATION,
+                                        PROCESS_TRUST_LABEL_SECURITY_INFORMATION | SACL_SECURITY_INFORMATION,
+                                        SACL_SECURITY_INFORMATION};
+    SECURITY_DESCRIPTOR Asked = {SECURITY_DESCRIPTOR_REVISION, 0, SE_SACL_PRESENT, &Self, &Self};
+    SECURITY_DESCRIPTOR Plain = {SECURITY_DESCRIPTOR_REVISION, 0, 0, &Self, &Self};
+    SECURITY_SUBJECT_CONTEXT Subject;
+    PSECURITY_DESCRIPTOR New;
+    ULONG Mine, Worn, Named, Flags, i;
+    PSYSTEM_PROCESS_TRUST_LABEL_ACE Ace;
+    NTSTATUS Status, Expected;
+
+    for (i = 0; i < RTL_NUMBER_OF(Levels); i++)
+    {
+        PISID Sid = (PISID)Levels[i];
+
+        Sid->Revision = SID_REVISION;
+        Sid->SubAuthorityCount = 2;
+        Sid->IdentifierAuthority.Value[5] = 19;
+        Sid->SubAuthority[0] = Rids[i][0];
+        Sid->SubAuthority[1] = Rids[i][1];
+    }
+    Level = Client.ImpersonationLevel = SecurityImpersonation;
+    Client.Privileges.Present = Client.Privileges.Enabled = Primary.Privileges.Present = Primary.Privileges.Enabled = ~0ull;
+
+    /* The first level is none for the process, no client at all, and a label of another authority; a client's second is none */
+    for (i = 0; i < 4 * 4 * 4 * 2; i++)
+    {
+        Mine = i % 4;
+        Worn = i / 4 % 4;
+        Named = i / 16 % 4;
+        Flags = i / 64 ? SEF_AVOID_PRIVILEGE_CHECK | SEF_AVOID_OWNER_CHECK : 0;
+        Mode = i / 64 ? KernelMode : UserMode;
+        IsWearing = Worn != 0;
+        Primary.TrustLevelSid = Mine ? Levels[Mine] : NULL;
+        Client.TrustLevelSid = Worn > 1 ? Levels[Worn] : NULL;
+        Expected = (Named && Named <= Mine && (!Worn || (Worn > 1 && Named <= Worn))) ? STATUS_SUCCESS : STATUS_ACCESS_DENIED;
+
+        Asked.Sacl = Begin(0);
+        Asked.Sacl->AclSize = sizeof(ACL) + 24;
+        Asked.Sacl->AceCount = 1;
+        Ace = (PSYSTEM_PROCESS_TRUST_LABEL_ACE)(Asked.Sacl + 1);
+        Ace->Header.AceType = SYSTEM_PROCESS_TRUST_LABEL_ACE_TYPE;
+        Ace->Header.AceSize = 24;
+        Ace->Mask = READ_CONTROL;
+        RtlCopyMemory(&Ace->SidStart, Levels[Named], 16);
+        if (!Named) ((PISID)&Ace->SidStart)->IdentifierAuthority.Value[5] = 1;
+
+        SeCaptureSubjectContext(&Subject);
+        New = NULL;
+        Status = SeAssignSecurityEx(NULL, &Asked, &New, NULL, FALSE, Flags, &Subject, &Mapping, PagedPool);
+        SeReleaseSubjectContext(&Subject);
+        HOST_CHECK_MSG(Status == Expected && (New ? ListOf(New) : 0x5) == 0x5, "process %u, client %u, label %u: 0x%x, not 0x%x",
+                       (unsigned)Mine, (unsigned)Worn, (unsigned)Named, (unsigned)Status, (unsigned)Expected);
+        SeDeassignSecurity(&New);
+
+        for (Flags = 0; Flags < RTL_NUMBER_OF(Set); Flags++)
+        {
+            const NTSTATUS Due = Flags < 2 ? Expected : STATUS_SUCCESS;
+
+            New = &Plain;
+            Status = SeSetSecurityDescriptorInfo(NULL, (PSECURITY_INFORMATION)&Set[Flags], &Asked, &New, PagedPool, &Mapping);
+            HOST_CHECK_MSG(Status == Due && ListOf(New) == (NT_SUCCESS(Due) && Flags < 2 ? 0x5 : 0),
+                           "process %u, client %u, label %u, set %u: 0x%x, list 0x%x", (unsigned)Mine, (unsigned)Worn,
+                           (unsigned)Named, (unsigned)Flags, (unsigned)Status, (unsigned)ListOf(New));
+            if (New != &Plain) ExFreePoolWithTag(New, 0);
+        }
+    }
+    Mode = UserMode;
+    Primary.TrustLevelSid = Client.TrustLevelSid = NULL;
+}
+
 int main(void)
 {
     const ULONG64 Outstanding = HostPoolAllocations - HostPoolFrees;
@@ -200,6 +367,8 @@ int main(void)
             }
         }
     }
+    TestParts();
+    TestTrust();
     HOST_CHECK(HostPoolAllocations - HostPoolFrees == Outstanding);
     return HOST_CHECK_DONE();
 }
