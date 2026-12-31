@@ -202,7 +202,7 @@ KiGetLinkedTrapFrame(PKTRAP_FRAME TrapFrame)
 
 typedef struct _KI_SERVICE_EXCEPTION_STATE
 {
-    UCHAR Reserved;
+    PKTRAP_FRAME LinkedTrapFrame;
 } KI_SERVICE_EXCEPTION_STATE, *PKI_SERVICE_EXCEPTION_STATE;
 
 FORCEINLINE
@@ -217,9 +217,10 @@ KiEnterServiceException(
 {
     UNREFERENCED_PARAMETER(Context);
     UNREFERENCED_PARAMETER(PreviousMode);
-    UNREFERENCED_PARAMETER(State);
     UNREFERENCED_PARAMETER(Thread);
-    UNREFERENCED_PARAMETER(TrapFrame);
+
+    /* The link lives in Edx, which the context loaded into the frame overwrites */
+    State->LinkedTrapFrame = KiGetLinkedTrapFrame(TrapFrame);
     return ExceptionFrame;
 }
 
@@ -239,9 +240,11 @@ FORCEINLINE
 VOID
 KiLeaveServiceException(
     _In_ PKTHREAD Thread,
-    _In_ PKTRAP_FRAME TrapFrame)
+    _In_ PKTRAP_FRAME TrapFrame,
+    _In_ PKI_SERVICE_EXCEPTION_STATE State)
 {
-    Thread->TrapFrame = KiGetLinkedTrapFrame(TrapFrame);
+    UNREFERENCED_PARAMETER(TrapFrame);
+    Thread->TrapFrame = State->LinkedTrapFrame;
 }
 
 #define KeGetTrapFrame(Thread) \
