@@ -33,7 +33,7 @@ typedef struct _POP_HIBER_STATE
     PFILE_OBJECT FileObject;
     PRETRIEVAL_POINTERS_BUFFER Extents;
     ROS_STORAGE_DUMP_INTERFACE Storage;
-    LARGE_INTEGER PartitionOffset;
+    ULONG64 RetrievalBase;
     ULONG64 Capacity;
     ULONG ClusterSize;
     ULONG ExtentIndex;
@@ -229,7 +229,7 @@ PopHiberTranslate(
 
             PopHiber.ExtentIndex = Index;
             PopHiber.ExtentStartVcn = RunStartVcn;
-            *DiskByteOffset = PopHiber.PartitionOffset.QuadPart +
+            *DiskByteOffset = PopHiber.RetrievalBase +
                               (ULONG64)(Extents->Extents[Index].Lcn.QuadPart + (Vcn - RunStartVcn)) *
                               PopHiber.ClusterSize + OffsetInCluster;
             *ContiguousLength = (ULONG)min((ULONG64)Length,
@@ -765,9 +765,7 @@ PopHiberOpenFile(
 {
     FILE_END_OF_FILE_INFORMATION EndOfFile;
     FILE_VALID_DATA_LENGTH_INFORMATION ValidData;
-    FILE_FS_SIZE_INFORMATION SizeInfo;
-    PARTITION_INFORMATION_EX PartitionInfo;
-    STARTING_VCN_INPUT_BUFFER StartingVcn;
+    IOP_FILE_STORAGE_LAYOUT Layout;
     OBJECT_ATTRIBUTES ObjectAttributes;
     IO_STATUS_BLOCK IoStatus;
     LARGE_INTEGER AllocationSize;
@@ -777,7 +775,6 @@ PopHiberOpenFile(
     PLNT_HIBER_HEADER Header;
     KEVENT Event;
     PIRP Irp;
-    PVPB Vpb;
     NTSTATUS Status;
 
     Status = PopHiberBuildPath(&Path);
@@ -836,42 +833,15 @@ PopHiberOpenFile(
     if (!NT_SUCCESS(Status))
         goto Failure;
 
-    Status = ZwQueryVolumeInformationFile(PopHiber.FileHandle, &IoStatus, &SizeInfo, sizeof(SizeInfo), FileFsSizeInformation);
+    Status = IopQueryFileStorageLayout(PopHiber.FileObject, &Layout);
     if (!NT_SUCCESS(Status))
         goto Failure;
 
-    PopHiber.ClusterSize = SizeInfo.BytesPerSector * SizeInfo.SectorsPerAllocationUnit;
-    Vpb = PopHiber.FileObject->Vpb;
-    if (Vpb == NULL && PopHiber.FileObject->DeviceObject != NULL)
-        Vpb = PopHiber.FileObject->DeviceObject->Vpb;
-    if (PopHiber.ClusterSize == 0 || Vpb == NULL || Vpb->RealDevice == NULL)
-    {
-        Status = STATUS_INVALID_DEVICE_STATE;
-        goto Failure;
-    }
-
-    StorageDevice = Vpb->RealDevice;
-    RtlZeroMemory(&PartitionInfo, sizeof(PartitionInfo));
-    KeInitializeEvent(&Event, NotificationEvent, FALSE);
-    Irp = IoBuildDeviceIoControlRequest(IOCTL_DISK_GET_PARTITION_INFO_EX, StorageDevice, NULL, 0,
-                                        &PartitionInfo, sizeof(PartitionInfo), FALSE, &Event, &IoStatus);
-    if (Irp == NULL)
-    {
-        Status = STATUS_INSUFFICIENT_RESOURCES;
-        goto Failure;
-    }
-    Status = IoCallDriver(StorageDevice, Irp);
-    if (Status == STATUS_PENDING)
-    {
-        KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
-        Status = IoStatus.Status;
-    }
-    if (!NT_SUCCESS(Status))
-        goto Failure;
-    PopHiber.PartitionOffset = PartitionInfo.StartingOffset;
-
+    StorageDevice = Layout.Device;
+    PopHiber.ClusterSize = Layout.ClusterSize;
+    PopHiber.RetrievalBase = Layout.PartitionOffset.QuadPart + Layout.FileAreaOffset;
     RtlZeroMemory(&PopHiber.Storage, sizeof(PopHiber.Storage));
-    PopHiber.Storage.BytesPerSector = SizeInfo.BytesPerSector;
+    PopHiber.Storage.BytesPerSector = Layout.BytesPerSector;
     KeInitializeEvent(&Event, NotificationEvent, FALSE);
     Irp = IoBuildDeviceIoControlRequest(IOCTL_REACTOS_STORAGE_GET_DUMP_INTERFACE, StorageDevice,
                                         &PopHiber.Storage, sizeof(PopHiber.Storage),
@@ -893,12 +863,12 @@ PopHiberOpenFile(
     if (PopHiber.Storage.Version != ROS_STORAGE_DUMP_INTERFACE_VERSION ||
         PopHiber.Storage.Size < sizeof(PopHiber.Storage) ||
         PopHiber.Storage.Context == NULL ||
-        PopHiber.Storage.MaximumTransferLength == 0 ||
+        PopHiber.Storage.BytesPerSector != Layout.BytesPerSector ||
+        PopHiber.Storage.MaximumTransferLength < Layout.BytesPerSector ||
+        PopHiber.Storage.MaximumTransferLength % Layout.BytesPerSector != 0 ||
         PopHiber.Storage.Prepare == NULL ||
         PopHiber.Storage.WriteRoutine == NULL ||
-        PopHiber.Storage.Flush == NULL ||
-        (PopHiber.ClusterSize % PopHiber.Storage.BytesPerSector) != 0 ||
-        (PAGE_SIZE % PopHiber.Storage.BytesPerSector) != 0)
+        PopHiber.Storage.Flush == NULL)
     {
         Status = STATUS_REVISION_MISMATCH;
         goto Failure;
@@ -911,17 +881,9 @@ PopHiberOpenFile(
         goto Failure;
     }
 
-    StartingVcn.StartingVcn.QuadPart = 0;
-    Status = ZwFsControlFile(PopHiber.FileHandle, NULL, NULL, NULL, &IoStatus, FSCTL_GET_RETRIEVAL_POINTERS,
-                             &StartingVcn, sizeof(StartingVcn), PopHiber.Extents, POP_HIBER_EXTENT_BUFFER);
+    Status = IopQueryFileExtents(PopHiber.FileHandle, NULL, &Layout, Size, PopHiber.Extents, POP_HIBER_EXTENT_BUFFER);
     if (!NT_SUCCESS(Status))
         goto Failure;
-
-    if (PopHiber.Extents->ExtentCount == 0 || PopHiber.Extents->StartingVcn.QuadPart != 0)
-    {
-        Status = STATUS_FILE_CORRUPT_ERROR;
-        goto Failure;
-    }
 
     Status = PopHiberNotifyUsage(TRUE);
     if (NT_SUCCESS(Status))
@@ -1146,6 +1108,7 @@ PopHiberCaptureLoaderBlock(
 
         PopHiber.HalRanges[PopHiber.HalRangeCount].BasePage = Descriptor->BasePage;
         PopHiber.HalRanges[PopHiber.HalRangeCount].PageCount = Descriptor->PageCount;
+        PopHiber.HalRanges[PopHiber.HalRangeCount].PageCount = (ULONG)Descriptor->PageCount;
         PopHiber.HalRangeCount++;
     }
 
