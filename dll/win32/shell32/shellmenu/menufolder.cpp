@@ -58,8 +58,13 @@ CMenuSFToolbar::~CMenuSFToolbar()
         RegCloseKey(m_Key);
 }
 
-/* The key and the flags are those of the first folder. The key of a later one, or of a call that fails, stays with the caller */
-HRESULT CMenuSFToolbar::SetShellFolder(IShellFolder *Folder, LPCITEMIDLIST Location, HKEY Key, DWORD Flags)
+VOID CMenuSFToolbar::SetKey(HKEY Key, DWORD Flags)
+{
+    m_Key = Key;
+    m_MenuFlags = Flags;
+}
+
+HRESULT CMenuSFToolbar::SetShellFolder(IShellFolder *Folder, LPCITEMIDLIST Location)
 {
     LPITEMIDLIST List = NULL;
 
@@ -70,11 +75,6 @@ HRESULT CMenuSFToolbar::SetShellFolder(IShellFolder *Folder, LPCITEMIDLIST Locat
             return E_OUTOFMEMORY;
     }
     ClearToolbar();
-    if (!m_Folder)
-    {
-        m_Key = Key;
-        m_MenuFlags = Flags;
-    }
     m_Folder = Folder;
     m_Location.Attach(List);
     return S_OK;
@@ -85,7 +85,13 @@ HRESULT CMenuSFToolbar::GetShellFolder(DWORD *Flags, LPITEMIDLIST *Location, REF
     CComHeapPtr<ITEMIDLIST> List;
     HRESULT hr;
 
-    if (!m_Folder)
+    if (Flags)
+        *Flags = m_MenuFlags;
+    if (Location)
+        *Location = NULL;
+    if (Object)
+        *Object = NULL;
+    if (Object && !m_Folder)
         return E_FAIL;
     if (Location && m_Location)
     {
@@ -99,8 +105,6 @@ HRESULT CMenuSFToolbar::GetShellFolder(DWORD *Flags, LPITEMIDLIST *Location, REF
         if (FAILED(hr))
             return hr;
     }
-    if (Flags)
-        *Flags = m_MenuFlags;
     if (Location)
         *Location = List.Detach();
     return S_OK;

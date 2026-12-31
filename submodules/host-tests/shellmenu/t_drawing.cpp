@@ -36,7 +36,7 @@ static void TestWindows()
                          TBSTYLE_REGISTERDROP | TBSTYLE_LIST | TBSTYLE_FLAT | TBSTYLE_CUSTOMERASE | CCS_NODIVIDER | CCS_NOPARENTALIGN |
                          CCS_NORESIZE | CCS_TOP;
     HOST_BAND Folder;
-    HOST_BAND Bar(SMINIT_TOPLEVEL);
+    HOST_BAND Bar(MENU_BAR);
     HWND Window = NULL;
 
     SetFolder(Folder);
@@ -131,8 +131,8 @@ static void TestNoWindows()
     SetFolder(Menu);
     SetMenu(Menu);
     Menu.Site.Attach(new HostSite);
-    HOST_CHECK(FAILED(Menu.Band->SetSite(Menu.Site)));
-    HOST_CHECK(FAILED(Menu.Band->ShowDW(TRUE)));
+    HOST_CHECK(Menu.Band->SetSite(Menu.Site) == S_OK);
+    HOST_CHECK(Menu.Band->ShowDW(TRUE) == S_FALSE);
     Menu.Finish();
 }
 
@@ -161,7 +161,7 @@ static void TestSizes()
     HOST_CHECK(Menu.Band->GetBandInfo(0, 0, &Info) == S_OK && Info.ptMinSize.y == 20);
     Menu.Finish();
 
-    HOST_BAND Bars(SMINIT_TOPLEVEL);
+    HOST_BAND Bars(MENU_BAR);
 
     SetMenu(Bars);
     Bars.Open();
@@ -198,7 +198,7 @@ static void TestPager()
 static void TestImages()
 {
     HOST_BAND Menu;
-    HOST_BAND Bar(SMINIT_TOPLEVEL);
+    HOST_BAND Bar(MENU_BAR);
 
     SetFolder(Menu);
     Menu.Open();
@@ -294,7 +294,7 @@ static void TestArrow()
 static void TestMenuBar()
 {
     NMTBCUSTOMDRAW Info;
-    HOST_BAND Menu(SMINIT_TOPLEVEL);
+    HOST_BAND Menu(MENU_BAR);
 
     SetMenu(Menu);
     Menu.Open();

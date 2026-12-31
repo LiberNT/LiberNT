@@ -31,10 +31,13 @@ public:
     HRESULT SetPosSize(int x, int y, int cx, int cy);
     HRESULT OnWinEvent(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam, LRESULT *Result);
     virtual HRESULT FillToolbar(BOOL ClearFirst = FALSE) = 0;
+    VOID SetPlace(BOOL Top) { m_MenuFlags = (m_MenuFlags & ~(SMSET_TOP | SMSET_BOTTOM)) | (Top ? SMSET_TOP : SMSET_BOTTOM); }
+    BOOL IsOnTop() const { return (m_MenuFlags & SMSET_TOP) != 0; }
 
     HRESULT ChangeHotItem(CMenuToolbarBase *Bar, INT Item, DWORD Flags);
     HRESULT ChangePopupItem(CMenuToolbarBase *Bar, INT Item);
     HRESULT KeyboardItemChange(DWORD Key);
+    HRESULT SelectIndex(INT Index);
     HRESULT PopupItem(INT Item, BOOL ByKey);
     HRESULT PrepareExecuteItem(INT Item);
     HRESULT ExecuteItem();
@@ -77,6 +80,7 @@ private:
     HRESULT ProcessClick(INT Item);
     INT FirstIndex(DWORD Key, INT Count);
     VOID SelectByKey(INT Index, INT Item);
+    HRESULT SelectFrom(INT Index, INT Step);
     LRESULT DrawEntry(NMTBCUSTOMDRAW *Draw);
     LRESULT DrawArrow(const NMCUSTOMDRAW *Draw);
     LRESULT OnCustomDraw(NMTBCUSTOMDRAW *Draw);
@@ -124,14 +128,14 @@ private:
     BOOL m_CancelingPopup;
 };
 
-/* The entries of a menu of the system */
+/* The entries of a menu of the system. The bar destroys that menu, unless the flags say SMSET_DONTOWN */
 class CMenuStaticToolbar : public CMenuToolbarBase
 {
 public:
-    CMenuStaticToolbar(CMenuBand *Band);
+    CMenuStaticToolbar(CMenuBand *Band, HWND Owner, DWORD Flags);
     virtual ~CMenuStaticToolbar();
 
-    HRESULT SetMenu(HMENU Menu, HWND Owner, DWORD Flags);
+    VOID SetMenu(HMENU Menu);
     HRESULT GetMenu(HMENU *Menu, HWND *Owner, DWORD *Flags);
     HRESULT FillToolbar(BOOL ClearFirst = FALSE) override;
 
@@ -145,6 +149,7 @@ protected:
 
 private:
     HRESULT AddMenuEntry(INT Position, BOOL Last);
+    HRESULT CreateSubMenu(INT Item, HMENU Entries, IShellMenu **Menu);
 
     HMENU m_Menu;
     HWND m_Owner;
@@ -157,7 +162,8 @@ public:
     CMenuSFToolbar(CMenuBand *Band);
     virtual ~CMenuSFToolbar();
 
-    HRESULT SetShellFolder(IShellFolder *Folder, LPCITEMIDLIST Location, HKEY Key, DWORD Flags);
+    HRESULT SetShellFolder(IShellFolder *Folder, LPCITEMIDLIST Location);
+    VOID SetKey(HKEY Key, DWORD Flags);
     HRESULT GetShellFolder(DWORD *Flags, LPITEMIDLIST *Location, REFIID Interface, void **Object);
     HRESULT FillToolbar(BOOL ClearFirst = FALSE) override;
 

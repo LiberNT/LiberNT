@@ -49,6 +49,7 @@ list(APPEND SOURCE
     ImageAssociations.cpp
     LockServer.cpp
     MenuBandKey.cpp
+    MenuBandRules.cpp
     Int64ToString.cpp
     FolderViewClosing.cpp
     FolderViewDuplicateItems.cpp

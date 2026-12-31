@@ -353,7 +353,8 @@ struct HOST_CALL
 static HOST_CALL HostCalls[64];
 static UINT HostCallCount;
 static DWORD HostItemFlags;
-static HRESULT HostInfoResult = S_OK, HostObjectResult = S_OK;
+static HRESULT HostInfoResult = S_OK, HostObjectResult = S_OK, HostMenuResult = S_FALSE, HostBarResult = S_OK;
+static UINT HostStrangers;
 
 static UINT HostCallsOf(UINT Message, UINT *Id = NULL, UINT *Item = NULL)
 {
@@ -386,8 +387,17 @@ public:
 
         assert(HostCallCount < _countof(HostCalls));
         HostCalls[HostCallCount++] = { Message, Data->uId, HostNumber(Data->pidlItem) };
+        if (Message != SMC_CREATE && Data->pvUserData != this)
+            HostStrangers++;
         switch (Message)
         {
+            case SMC_CREATE:
+                *(void **)lParam = this;
+                return S_OK;
+            case SMC_INITMENU:
+            case SMC_EXITMENU:
+            case SMC_REFRESH:
+                return HostMenuResult;
             case SMC_GETINFO:
                 HOST_CHECK(Data->dwMask == SMDM_HMENU && Info->dwMask == (SMIM_ICON | SMIM_FLAGS));
                 Info->iIcon = 100 + Data->uId;
@@ -465,6 +475,8 @@ HRESULT WINAPI RSHELL_CMenuDeskBar_CreateInstance(REFIID Interface, LPVOID *Obje
 {
     CComPtr<HostPopup> Bar;
 
+    if (FAILED(HostBarResult))
+        return HostBarResult;
     Bar.Attach(new HostPopup);
     return Bar->QueryInterface(Interface, Object);
 }
@@ -559,6 +571,8 @@ public:
 };
 static HostModule HostAtlModule;
 
+#define MENU_BAR (SMINIT_TOPLEVEL | SMINIT_HORIZONTAL)
+
 /* A menu band and what it lives in */
 struct HOST_BAND
 {
@@ -567,12 +581,12 @@ struct HOST_BAND
     CComObject<CMenuBand> *Band = NULL;
     HMENU Menu = NULL;
 
-    HOST_BAND(DWORD Flags = SMINIT_VERTICAL)
+    HOST_BAND(DWORD Flags = SMINIT_VERTICAL, UINT Ancestor = 8)
     {
         Owner.Attach(new HostOwner);
         CComObject<CMenuBand>::CreateInstance(&Band);
         Band->AddRef();
-        HOST_CHECK(Band->Initialize(Owner, 7, 8, Flags) == S_OK);
+        HOST_CHECK(Band->Initialize(Owner, 7, Ancestor, Flags) == S_OK);
     }
 
     HRESULT SetFolder(UINT Number = 0, HKEY Key = NULL, DWORD Flags = SMSET_TOP, UINT Item = 0)

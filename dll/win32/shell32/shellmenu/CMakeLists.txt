@@ -9,15 +9,16 @@ if(DBG)
 endif()
 
 list(APPEND SOURCE
-    CMenuBand.cpp
     CMenuDeskBar.cpp
     CMenuFocusManager.cpp
     CMenuSite.cpp
     CMergedFolder.cpp
     CStartMenu.cpp
     CTrackShellMenu.cpp
+    menuband.cpp
     menufolder.cpp
     menuitems.cpp
+    menuselect.cpp
     menutoolbar.cpp
     menutracking.cpp)
 

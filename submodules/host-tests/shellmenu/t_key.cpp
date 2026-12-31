@@ -76,12 +76,32 @@ static void TestLateKey()
     HOST_CHECK(!HostClosed[2]);
 }
 
+/* The first call counts even without a folder. A later one needs a folder */
+static void TestNoFolder()
+{
+    CComPtr<IShellFolder> Folder;
+    DWORD Flags = 0;
+    HOST_BAND Menu;
+
+    HostCurrent = &Menu;
+    HOST_CHECK(Menu.Band->SetShellFolder(NULL, NULL, HOST_KEY(1), SMSET_BOTTOM) == S_OK);
+    HOST_CHECK(Menu.Band->GetShellFolder(&Flags, NULL, IID_NULL, NULL) == S_OK && Flags == SMSET_BOTTOM);
+    HOST_CHECK(Menu.Band->GetShellFolder(NULL, NULL, IID_PPV_ARG(IShellFolder, &Folder)) == E_FAIL && !Folder);
+    HOST_CHECK(Menu.Band->SetShellFolder(NULL, NULL, HOST_KEY(2), SMSET_TOP) == E_INVALIDARG);
+    Menu.Open();
+    HOST_CHECK(Menu.Buttons() && !Menu.Buttons()->Count);
+    HOST_CHECK(Menu.SetFolder(2, HOST_KEY(2), SMSET_TOP) == S_OK);
+    HOST_CHECK(Menu.Band->GetShellFolder(&Flags, NULL, IID_PPV_ARG(IShellFolder, &Folder)) == S_OK && Folder && Flags == SMSET_BOTTOM);
+    Folder.Release();
+    Menu.Finish();
+    HOST_CHECK_MSG(HostClosed[1] == 1 && !HostClosed[2], "closed %u and %u times", HostClosed[1], HostClosed[2]);
+}
+
 /* Who gets a failure still has the key */
 static void TestRefused()
 {
     HOST_BAND Menu;
 
-    HOST_CHECK(Menu.Band->SetShellFolder(NULL, NULL, HOST_KEY(1), 0) == E_INVALIDARG);
     HostNoMemory = TRUE;
     HOST_CHECK(Menu.SetFolder(1, HOST_KEY(1), SMSET_TOP, 3) == E_OUTOFMEMORY);
     HostNoMemory = FALSE;
@@ -91,7 +111,7 @@ static void TestRefused()
     HOST_CHECK_MSG(!HostClosed[1] && HostClosed[2] == 1, "closed %u and %u times", HostClosed[1], HostClosed[2]);
 }
 
-/* The menu has the key from the moment it has the folder, even if it finds no window for it */
+/* The menu has the key from the moment it has the folder. That the site has lost its window since then does not matter */
 static void TestLostSite()
 {
     HOST_BAND Menu;
@@ -99,7 +119,7 @@ static void TestLostSite()
     Menu.Site.Attach(new HostSite);
     HOST_CHECK(Menu.Band->SetSite(Menu.Site) == S_OK);
     Menu.Site->Lost = TRUE;
-    HOST_CHECK(Menu.SetFolder(1, HOST_KEY(1)) == E_FAIL);
+    HOST_CHECK(Menu.SetFolder(1, HOST_KEY(1)) == S_OK);
     HOST_CHECK(!HostClosed[1]);
     Menu.Finish();
     HOST_CHECK_MSG(HostClosed[1] == 1, "closed %u times", HostClosed[1]);
@@ -112,6 +132,7 @@ int main()
     HOST_RUN(TestNoKey);
     HOST_RUN(TestSecond);
     HOST_RUN(TestLateKey);
+    HOST_RUN(TestNoFolder);
     HOST_RUN(TestRefused);
     HOST_RUN(TestLostSite);
     return HOST_CHECK_DONE();

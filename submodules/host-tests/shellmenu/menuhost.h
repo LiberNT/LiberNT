@@ -90,12 +90,10 @@ void operator delete(void *Memory) noexcept
 }
 void operator delete(void *Memory, size_t) noexcept { operator delete(Memory); }
 
-#include "dll/win32/shell32/shellmenu/CMenuBand.cpp"
+#include "dll/win32/shell32/shellmenu/menuband.cpp"
+#include "dll/win32/shell32/shellmenu/menuselect.cpp"
 /* The macro takes the name of a method */
 #undef SubclassWindow
-/* A debug channel can only be named once */
-#undef WINE_DEFAULT_DEBUG_CHANNEL
-#define WINE_DEFAULT_DEBUG_CHANNEL(Name) static_assert(TRUE, #Name)
 #include "dll/win32/shell32/shellmenu/menutoolbar.cpp"
 #include "dll/win32/shell32/shellmenu/menutracking.cpp"
 #include "dll/win32/shell32/shellmenu/menuitems.cpp"

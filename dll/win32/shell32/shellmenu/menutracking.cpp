@@ -11,9 +11,6 @@
 
 #define HOVER_TIMER 1
 
-/* Asks to take the mark away */
-#define NO_KEY 0xFFFFFFFF
-
 BOOL CMenuToolbarBase::GetEntry(INT Item, INT *Index, DWORD_PTR *Data)
 {
     TBBUTTONINFOW Info = { sizeof(Info), TBIF_LPARAM };
@@ -329,19 +326,11 @@ VOID CMenuToolbarBase::SelectByKey(INT Index, INT Item)
 }
 
 /* S_FALSE says that the bar has no item in this direction */
-HRESULT CMenuToolbarBase::KeyboardItemChange(DWORD Key)
+HRESULT CMenuToolbarBase::SelectFrom(INT Index, INT Step)
 {
-    const INT Step = Key == VK_UP || Key == VK_END ? -1 : 1;
-    const INT Count = m_hWnd ? GetButtonCount() : 0;
     TBBUTTON Button;
 
-    if (Key == NO_KEY)
-    {
-        if (m_HotItem != -1)
-            m_Band->_ChangeHotItem(NULL, -1, 0);
-        return S_FALSE;
-    }
-    for (INT Index = FirstIndex(Key, Count); Index >= 0 && Index < Count; Index += Step)
+    for (; Index >= 0 && Index < GetButtonCount(); Index += Step)
     {
         if (!GetButton(Index, &Button))
             return E_FAIL;
@@ -352,4 +341,16 @@ HRESULT CMenuToolbarBase::KeyboardItemChange(DWORD Key)
         }
     }
     return S_FALSE;
+}
+
+HRESULT CMenuToolbarBase::SelectIndex(INT Index)
+{
+    return m_hWnd ? SelectFrom(Index, 1) : S_FALSE;
+}
+
+HRESULT CMenuToolbarBase::KeyboardItemChange(DWORD Key)
+{
+    if (!m_hWnd)
+        return S_FALSE;
+    return SelectFrom(FirstIndex(Key, GetButtonCount()), Key == VK_UP || Key == VK_END ? -1 : 1);
 }

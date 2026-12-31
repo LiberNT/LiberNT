@@ -17,25 +17,26 @@ struct MENU_ENTRY
     INT Position;
 };
 
-CMenuStaticToolbar::CMenuStaticToolbar(CMenuBand *Band) :
+CMenuStaticToolbar::CMenuStaticToolbar(CMenuBand *Band, HWND Owner, DWORD Flags) :
     CMenuToolbarBase(Band, FALSE),
     m_Menu(NULL),
-    m_Owner(NULL)
+    m_Owner(Owner)
 {
+    m_MenuFlags = Flags;
 }
 
 CMenuStaticToolbar::~CMenuStaticToolbar()
 {
     Close();
+    SetMenu(NULL);
 }
 
-HRESULT CMenuStaticToolbar::SetMenu(HMENU Menu, HWND Owner, DWORD Flags)
+VOID CMenuStaticToolbar::SetMenu(HMENU Menu)
 {
     ClearToolbar();
+    if (m_Menu && m_Menu != Menu && !(m_MenuFlags & SMSET_DONTOWN))
+        DestroyMenu(m_Menu);
     m_Menu = Menu;
-    m_Owner = Owner;
-    m_MenuFlags = Flags;
-    return S_OK;
 }
 
 HRESULT CMenuStaticToolbar::GetMenu(HMENU *Menu, HWND *Owner, DWORD *Flags)
@@ -111,19 +112,42 @@ HRESULT CMenuStaticToolbar::HasSubMenu(DWORD_PTR Data)
     return Entry && GetSubMenu(m_Menu, Entry->Position) ? S_OK : S_FALSE;
 }
 
+/* The entries stay with this menu */
+HRESULT CMenuStaticToolbar::CreateSubMenu(INT Item, HMENU Entries, IShellMenu **Menu)
+{
+    CComPtr<IShellMenuCallback> Owner;
+    CComPtr<IShellMenu> Band;
+    UINT Ancestor;
+    HRESULT hr;
+
+    m_Band->GetMenuInfo(&Owner, NULL, &Ancestor, NULL);
+    hr = CMenuBand_CreateInstance(IID_PPV_ARG(IShellMenu, &Band));
+    if (SUCCEEDED(hr))
+        hr = Band->Initialize(Owner, Item, Ancestor == ANCESTORDEFAULT ? Item : Ancestor, SMINIT_VERTICAL);
+    if (SUCCEEDED(hr))
+        hr = Band->SetMenu(Entries, m_Owner, SMSET_TOP | SMSET_DONTOWN);
+    if (SUCCEEDED(hr))
+        *Menu = Band.Detach();
+    return hr;
+}
+
 HRESULT CMenuStaticToolbar::OpenSubMenu(INT Item, INT Index, DWORD_PTR Data, BOOL ByKey)
 {
     const MENU_ENTRY *Entry = reinterpret_cast<MENU_ENTRY *>(Data);
+    const HMENU Entries = GetSubMenu(m_Menu, Entry->Position);
     CComPtr<IShellMenu> Menu;
     HRESULT hr;
 
     if (Entry->Info.dwFlags & SMIF_TRACKPOPUP)
-        return ShowSubMenu(Item, Index, GetSubMenu(m_Menu, Entry->Position));
+        return ShowSubMenu(Item, Index, Entries);
     hr = m_Band->_CallCBWithItemId(Item, SMC_GETOBJECT, reinterpret_cast<WPARAM>(&IID_IShellMenu), reinterpret_cast<LPARAM>(&Menu));
-    if (FAILED(hr))
-        return hr;
-    /* TODO: without a menu of the owner, open one with the entries that are there. The band would destroy them with it */
-    return Menu ? ShowSubMenu(Item, Index, Menu, ByKey) : S_OK;
+    /* An owner without a menu of its own leaves it at the entries that are there */
+    if (hr != S_OK)
+    {
+        Menu.Release();
+        hr = CreateSubMenu(Item, Entries, &Menu);
+    }
+    return Menu ? ShowSubMenu(Item, Index, Menu, ByKey) : hr;
 }
 
 HRESULT CMenuStaticToolbar::OpenContextMenu(INT Item, DWORD_PTR Data, POINT Point)

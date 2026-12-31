@@ -496,12 +496,16 @@ EXTERN_C BOOL WINAPI GetMenuItemInfoW(HMENU Handle, UINT Item, BOOL ByPosition, 
     return TRUE;
 }
 
+static void (*HostWhileTracked)();
+
 EXTERN_C BOOL WINAPI TrackPopupMenuEx(HMENU Menu, UINT, INT X, INT Y, HWND, LPTPMPARAMS Parameters)
 {
     HostTracks++;
     HostTrackedMenu = Menu;
     HostTrackPoint = { X, Y };
     HostTrackExclude = Parameters ? Parameters->rcExclude : RECT();
+    if (HostWhileTracked)
+        HostWhileTracked();
     return HostChoice;
 }
 
