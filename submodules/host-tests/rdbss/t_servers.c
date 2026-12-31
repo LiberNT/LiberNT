@@ -232,6 +232,15 @@ static VOID CheckRefused(NTSTATUS Status)
 }
 
 
+/* no worker can be asked to end the server */
+static VOID CheckNoWorker(VOID)
+{
+    RxData.OurProcess = NULL;
+    RxDispatcher.State = RxDispatcherInactive;
+    CheckRefused(STATUS_BAD_NETWORK_PATH);
+    RxData.OurProcess = IoGetCurrentProcess();
+}
+
 int main(void)
 {
     ULONG i;
@@ -265,5 +274,6 @@ int main(void)
     CheckNoShare(RX_V_NETROOT_POOLTAG);
     CheckRefused(STATUS_BAD_NETWORK_PATH);
     CheckRefused(STATUS_IO_TIMEOUT);
+    CheckNoWorker();
     return HOST_CHECK_DONE();
 }

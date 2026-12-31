@@ -3220,7 +3220,11 @@ RxFinalizeSrvCall(
                 /* Extra ref, as usual */
                 InterlockedIncrement((volatile long *)&ThisSrvCall->NodeReferenceCount);
                 /* And dispatch */
-                RxDispatchToWorkerThread(ThisSrvCall->RxDeviceObject, DelayedWorkQueue, RxpDestroySrvCall, ThisSrvCall);
+                Status = RxDispatchToWorkerThread(ThisSrvCall->RxDeviceObject, DelayedWorkQueue, RxpDestroySrvCall, ThisSrvCall);
+                if (!NT_SUCCESS(Status))
+                {
+                    RxpDestroySrvCall(ThisSrvCall);
+                }
 
                 /* Return to the caller, in advance, whether we're freeing the object or not */
                 return WillFree;
