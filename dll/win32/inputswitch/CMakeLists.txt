@@ -1,3 +1,8 @@
+# PROJECT:     LiberNT Input Indicator
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+# PURPOSE:     Input indicator of the shell
+# COPYRIGHT:   Copyright 2026 LiberNT
+
 add_subdirectory(indicdll)
 
 spec2def(inputswitch.dll inputswitch.spec ADD_IMPORTLIB)
