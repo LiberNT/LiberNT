@@ -119,6 +119,8 @@ static inline KIRQL KeGetCurrentIrql(void)
     return 0;
 }
 
+#define EX_PUSH_LOCK_SPIN_COUNT 1024
+
 static inline void HostWaitableInit(HOST_WAITABLE *Waitable)
 {
     pthread_mutex_init(&Waitable->Mutex, NULL);
@@ -197,11 +199,18 @@ static inline LONG ReadNoFence(LONG const volatile *Source)
     return __atomic_load_n(Source, __ATOMIC_RELAXED);
 }
 
+extern void (*HostYieldHook)(void);
+
+static inline void YieldProcessor(void)
+{
 #if defined(__aarch64__)
-#define YieldProcessor() __asm__ __volatile__("yield")
+    __asm__ __volatile__("yield");
 #else
-#define YieldProcessor() __asm__ __volatile__("pause")
+    __asm__ __volatile__("pause");
 #endif
+    if (HostYieldHook != NULL)
+        HostYieldHook();
+}
 
 #define ExpChangePushlock(x, y, z) InterlockedCompareExchangePointer((PVOID *)(x), (PVOID)(y), (PVOID)(z))
 

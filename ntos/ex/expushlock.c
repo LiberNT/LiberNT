@@ -347,7 +347,7 @@ VOID
 NTAPI
 ExpInitializePushLocks(VOID)
 {
-    ExPushLockSpinCount = 1024;
+    ExPushLockSpinCount = EX_PUSH_LOCK_SPIN_COUNT;
 }
 
 VOID

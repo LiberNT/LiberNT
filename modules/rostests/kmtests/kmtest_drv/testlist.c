@@ -150,6 +150,7 @@ KMT_TESTFUNC Test_WheaFatalReport;
 KMT_TESTFUNC Test_IoStartDependencyReserve;
 KMT_TESTFUNC Test_IoStartDependencyResolve;
 KMT_TESTFUNC Test_ExPushLock;
+KMT_TESTFUNC Test_ExPushLockSpin;
 KMT_TESTFUNC Test_ExResourceExtra;
 KMT_TESTFUNC Test_ExResourceStress;
 KMT_TESTFUNC Test_ExTimerExtra;
@@ -915,6 +916,7 @@ const KMT_TEST TestList[] =
     { "ExTimeZone",                         Test_ExTimeZone },
     { "ExHeadless",                         Test_ExHeadless },
     { "ExLicenseDif",                       Test_ExLicenseDif },
+    { "ExPushLockSpin",                     Test_ExPushLockSpin },
     { "ExResource",                         Test_ExResource },
     { "ExResourceDeleteHeld",               Test_ExResourceDeleteHeld },
     { "ExResourceBoost",                    Test_ExResourceBoost },
