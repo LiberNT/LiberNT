@@ -32,6 +32,16 @@ struct regn_result {
     u64 v4, v5, v6, v7;
 };
 
+struct x87_probe_state {
+    u16 control;
+    u16 status;
+    u16 tag;
+    u16 opcode;
+    u64 st0;
+};
+
+extern void seed_x87_probe(u16 control, const u64 *input);
+extern void probe_x87_state(struct x87_probe_state *out);
 extern void call_adj_mem4cw(struct mem_result *out, FARPROC proc, const u64 *input, u32 operand, u16 control);
 extern void call_adj_mem8cw(struct mem_result *out, FARPROC proc, const u64 *input, u64 operand, u16 control);
 extern void call_adj_regncw(struct regn_result *out, FARPROC proc, const u64 *inputs, u32 count, u16 control, u32 selector);
@@ -186,7 +196,24 @@ TestRegisterForms(void)
 
     memset(&r, 0, sizeof(r));
     r.control = r.status = r.tag = r.opcode = 0xffff;
-    call_adj_regncw(&r, Proc, Chain, 8, CW_DEFAULT, 7);
+    {
+        static const u64 Seed = 0x3ff4000000000000ULL;
+        struct x87_probe_state Before;
+        struct x87_probe_state After;
+
+        seed_x87_probe(CW_DEFAULT, &Seed);
+        probe_x87_state(&Before);
+        call_adj_regncw(&r, Proc, Chain, 8, CW_DEFAULT, 7);
+        probe_x87_state(&After);
+        ok(After.control == Before.control,
+           "selector 7 restored control word 0x%x, expected 0x%x\n", After.control, Before.control);
+        ok(After.status == Before.status,
+           "selector 7 restored status word 0x%x, expected 0x%x\n", After.status, Before.status);
+        ok(After.tag == Before.tag,
+           "selector 7 restored tag word 0x%x, expected 0x%x\n", After.tag, Before.tag);
+        ok(After.st0 == Before.st0,
+           "selector 7 restored st(0) 0x%I64x, expected 0x%I64x\n", After.st0, Before.st0);
+    }
     ok(r.opcode == 0x06f0, "_adj_fdiv_r selector 7 opcode 0x%x, expected 0x06f0\n", r.opcode);
     ok(r.control == CW_DEFAULT, "_adj_fdiv_r selector 7 control word 0x%x\n", r.control);
     ok(r.esp_delta == 0, "_adj_fdiv_r selector 7 ESP delta %d\n", (int)r.esp_delta);

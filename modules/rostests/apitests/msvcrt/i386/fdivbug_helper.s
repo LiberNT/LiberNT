@@ -109,12 +109,12 @@ _call_adj_regncw:
     push ebx
     push esi
     push edi
-    sub esp, 40
+    sub esp, 160
 
-    fninit
+    fnsave [esp]
     mov ax, [ebp + 24]
-    mov [esp + 34], ax
-    fldcw [esp + 34]
+    mov [esp + 148], ax
+    fldcw [esp + 148]
     fnclex
     mov esi, [ebp + 12]
     mov edi, [ebp + 8]
@@ -128,6 +128,19 @@ load_input:
     dec ecx
     jmp load_input
 inputs_done:
+    mov eax, [ebp + 20]
+    mov ecx, [ebp + 28]
+    and ecx, 7
+    cmp ecx, 5
+    je pop_result
+    cmp ecx, 7
+    jne store_output_count
+pop_result:
+    test eax, eax
+    jz store_output_count
+    dec eax
+store_output_count:
+    mov [esp + 152], eax
     mov ebx, esp
     mov eax, [ebp + 28]
     call esi
@@ -136,29 +149,77 @@ inputs_done:
     mov esp, ebx
     mov [edi + 32], ecx
 
-    fnstenv [esp]
-    mov dx, [esp]
+    fnstenv [esp + 112]
+    mov dx, [esp + 112]
     mov [edi + 36], dx
-    mov dx, [esp + 4]
+    mov dx, [esp + 116]
     mov [edi + 38], dx
-    mov dx, [esp + 8]
+    mov dx, [esp + 120]
     mov [edi + 40], dx
-    mov dx, [esp + 18]
+    mov dx, [esp + 130]
     mov [edi + 42], dx
-    fstp qword ptr [edi]
-    fstp qword ptr [edi + 8]
-    fstp qword ptr [edi + 16]
-    fstp qword ptr [edi + 24]
-    fstp qword ptr [edi + 48]
-    fstp qword ptr [edi + 56]
-    fstp qword ptr [edi + 64]
-    fstp qword ptr [edi + 72]
 
-    add esp, 40
+    mov ecx, [esp + 152]
+    test ecx, ecx
+    jz outputs_done
+    fstp qword ptr [edi]
+    dec ecx
+    jz outputs_done
+    fstp qword ptr [edi + 8]
+    dec ecx
+    jz outputs_done
+    fstp qword ptr [edi + 16]
+    dec ecx
+    jz outputs_done
+    fstp qword ptr [edi + 24]
+    dec ecx
+    jz outputs_done
+    fstp qword ptr [edi + 48]
+    dec ecx
+    jz outputs_done
+    fstp qword ptr [edi + 56]
+    dec ecx
+    jz outputs_done
+    fstp qword ptr [edi + 64]
+    dec ecx
+    jz outputs_done
+    fstp qword ptr [edi + 72]
+outputs_done:
+    frstor [esp]
+    add esp, 160
     pop edi
     pop esi
     pop ebx
     pop ebp
+    ret
+
+/* cdecl: control word, input double pointer. */
+PUBLIC _seed_x87_probe
+_seed_x87_probe:
+    fninit
+    fldcw [esp + 4]
+    fld qword ptr [esp + 8]
+    ret
+
+/* cdecl: probe state output pointer. */
+PUBLIC _probe_x87_state
+_probe_x87_state:
+    push edi
+    sub esp, 32
+    mov edi, [esp + 40]
+    fnstenv [esp]
+    mov ax, [esp]
+    mov [edi], ax
+    mov ax, [esp + 4]
+    mov [edi + 2], ax
+    mov ax, [esp + 8]
+    mov [edi + 4], ax
+    mov ax, [esp + 18]
+    mov [edi + 6], ax
+    fst qword ptr [edi + 8]
+    fldcw [esp]
+    add esp, 32
+    pop edi
     ret
 
 END
