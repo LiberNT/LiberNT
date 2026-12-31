@@ -194,7 +194,7 @@ class Graph:
                 current = None
                 key, sep, value = line.partition('=')
                 if sep and not key.strip().startswith('pool'):
-                    self.globals[key.strip()] = unescape(value.strip(), self.globals)
+                    self.globals[key.strip()] = unescape(value.lstrip(), self.globals)
 
     def parse_build(self, text):
         edge = Edge()
