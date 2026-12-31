@@ -125,6 +125,7 @@ static BOOL
 Promote(const char *Event, BOOL Submit)
 {
     DWM_FLIP_STATS After;
+    CURSORINFO Pointer = {sizeof(Pointer)};
 
     if (Submit)
     {
@@ -132,9 +133,12 @@ Promote(const char *Event, BOOL Submit)
     }
     ok_hr(DwmFlush(), S_OK);
     After = Observe();
+    GetCursorInfo(&Pointer);
     ok(After.Nominations && After.Grants > Active.Grants && After.Window == (ULONG_PTR)Window,
-       "%s: never nominated or not granted, nominations %I64u grants %I64u revoked %I64u window %I64x expected %p\n",
-       Event, After.Nominations, After.Grants, After.Revocations, After.Window, Window);
+       "%s: never nominated or not granted, nominations %I64u grants %I64u revoked %I64u window %I64x expected %p, "
+       "foreground %p, pointer %p flags %lx\n",
+       Event, After.Nominations, After.Grants, After.Revocations, After.Window, Window, GetForegroundWindow(),
+       Pointer.hCursor, Pointer.flags);
     if (RequireLatch)
         ok(After.Scanout, "%s: no scanout grant\n", Event);
     if (After.Scanout)
@@ -418,18 +422,23 @@ ExitOwner(void)
     PROCESS_INFORMATION Process;
     WCHAR Path[MAX_PATH], Command[MAX_PATH + 64];
     DWORD Result = 1;
-    DWM_FLIP_STATS Before = Observe(), After;
+    DWM_FLIP_STATS Before, After;
     GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
     wsprintfW(Command, L"\"%s\" independent_flip child", Path);
     Start.dwFlags = STARTF_USESTDHANDLES;
     Start.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
     Start.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
     Start.hStdError = GetStdHandle(STD_ERROR_HANDLE);
-    if (!CreateProcessW(Path, Command, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &Start, &Process))
+    /* Started while this process is in the foreground, so that it may take the foreground when the owner is hidden */
+    if (!CreateProcessW(Path, Command, NULL, NULL, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED, NULL, NULL, &Start, &Process))
     {
         ok(0, "Owner process failed %lu\n", GetLastError());
         return;
     }
+    ShowWindow(Window, SW_HIDE);
+    Blocked("owner hidden");
+    Before = Observe();
+    ResumeThread(Process.hThread);
     WaitForSingleObject(Process.hProcess, INFINITE);
     GetExitCodeProcess(Process.hProcess, &Result);
     CloseHandle(Process.hThread);
@@ -542,8 +551,6 @@ START_TEST(independent_flip)
             EnumWindows(ShowTaskbar, FALSE);
             Replacement();
             Events(Width, Height);
-            ShowWindow(Window, SW_HIDE);
-            Blocked("owner hidden");
             ExitOwner();
             ok(SetPropW(GetDesktopWindow(), DWM_PROP_COMPOSITION_HOLD, ULongToHandle(GetTickCount() | 1)), "Cannot hold restore\n");
             ShowWindow(Window, SW_SHOW);
