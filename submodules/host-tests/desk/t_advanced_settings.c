@@ -136,7 +136,7 @@ HPSXA WINAPI SHCreatePropSheetExtArrayEx(HKEY Root, LPCWSTR Key, UINT Most, IDat
 {
     (void)Root;
     (void)Key;
-    HOST_CHECK(Source == &Object && Most <= MAX_ADVANCED_PAGES - 1);
+    HOST_CHECK(Source == &Object && Most <= MOST_PAGES - 1);
     Arrays++;
     return (HPSXA)&Arrays;
 }

@@ -7,15 +7,15 @@
 
 #include "desk.h"
 
-#define MAX_ADVANCED_PAGES  32
-#define MAX_ADVANCED_TITLE  416
+#define MOST_PAGES  32
+#define MOST_TITLE_CHARACTERS  416
 
 static BOOL CALLBACK
 AddPage(HPROPSHEETPAGE Page, LPARAM Parameter)
 {
     PROPSHEETHEADERW *Header = (PROPSHEETHEADERW *)Parameter;
 
-    if (Header->nPages >= MAX_ADVANCED_PAGES)
+    if (Header->nPages >= MOST_PAGES)
         return FALSE;
 
     Header->phpage[Header->nPages++] = Page;
@@ -46,7 +46,7 @@ AddShellPages(_Inout_ PROPSHEETHEADERW *Header, _In_ PCWSTR Key, _In_ IDataObjec
 {
     HPSXA Extensions;
 
-    Extensions = SHCreatePropSheetExtArrayEx(HKEY_LOCAL_MACHINE, Key, MAX_ADVANCED_PAGES - Header->nPages, Settings);
+    Extensions = SHCreatePropSheetExtArrayEx(HKEY_LOCAL_MACHINE, Key, MOST_PAGES - Header->nPages, Settings);
     if (Extensions != NULL)
         SHAddFromPropSheetExtArray(Extensions, AddPage, (LPARAM)Header);
 
@@ -77,8 +77,8 @@ BuildTitle(_In_ IDataObject *Settings, _Out_writes_(Length) PWSTR Title, _In_ SI
 BOOL
 DisplayAdvancedSettings(HWND hWndParent, PDISPLAY_DEVICE_ENTRY DisplayDevice)
 {
-    HPROPSHEETPAGE Pages[MAX_ADVANCED_PAGES];
-    WCHAR Title[MAX_ADVANCED_TITLE];
+    HPROPSHEETPAGE Pages[MOST_PAGES];
+    WCHAR Title[MOST_TITLE_CHARACTERS];
     HPSXA DeviceExtensions, DisplayExtensions;
     PROPSHEETHEADERW Header;
     IDataObject *Settings;

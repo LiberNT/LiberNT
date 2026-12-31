@@ -90,24 +90,24 @@ IsOfferedMode(_In_ const SETTINGS_ENTRY *Mode, _In_ const SETTINGS_ENTRY *Curren
 static VOID
 InsertMode(_Inout_ PDISPLAY_DEVICE_ENTRY Device, _Inout_ PSETTINGS_ENTRY Entry)
 {
-    PSETTINGS_ENTRY Previous = NULL, Next = Device->Settings;
+    PSETTINGS_ENTRY Before = NULL, Behind = Device->Settings;
 
-    while (Next != NULL && SortsBefore(Next, Entry))
+    while (Behind != NULL && SortsBefore(Behind, Entry))
     {
-        Previous = Next;
-        Next = Next->Flink;
+        Before = Behind;
+        Behind = Behind->Flink;
     }
 
-    Entry->Blink = Previous;
-    Entry->Flink = Next;
+    Entry->Blink = Before;
+    Entry->Flink = Behind;
 
-    if (Previous != NULL)
-        Previous->Flink = Entry;
+    if (Before != NULL)
+        Before->Flink = Entry;
     else
         Device->Settings = Entry;
 
-    if (Next != NULL)
-        Next->Blink = Entry;
+    if (Behind != NULL)
+        Behind->Blink = Entry;
 
     Device->SettingsCount++;
 }
@@ -639,14 +639,17 @@ FindNearestMode(_In_ PDISPLAY_DEVICE_ENTRY Device)
 UINT CALLBACK
 SettingsPageCallbackProc(HWND hwnd, UINT uMsg, LPPROPSHEETPAGE ppsp)
 {
+    HINSTANCE Module = hApplet;
+
     UNREFERENCED_PARAMETER(hwnd);
     UNREFERENCED_PARAMETER(ppsp);
 
+    /* The control lives as long as the page */
     if (uMsg == PSPCB_CREATE)
-        return RegisterMonitorSelectionControl(hApplet);
+        return RegisterMonitorSelectionControl(Module);
 
     if (uMsg == PSPCB_RELEASE)
-        UnregisterMonitorSelectionControl(hApplet);
+        UnregisterMonitorSelectionControl(Module);
 
     return 0;
 }
