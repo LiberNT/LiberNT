@@ -2643,7 +2643,8 @@ disk_read(
         WindowOffset = ExFatWindowOffset(Vcb, Buffer, Count << Vcb->SectorShift);
         if (WindowOffset != EXFAT_WINDOW_NONE)
         {
-            ULONG WindowRemaining = Vcb->ActiveReadLength - WindowOffset;
+            /* The rest of a partly used last sector is read through the window of FatFs */
+            ULONG WindowRemaining = (Vcb->ActiveReadLength - WindowOffset) & ~(Vcb->BytesPerSector - 1);
             ULONG RunBytes = ExFatContiguousRunBytes(Vcb,
                                                      Sector,
                                                      Count,

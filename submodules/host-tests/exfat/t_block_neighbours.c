@@ -70,6 +70,14 @@ SIZE_T NTAPI MmSizeOfMdl(PVOID Base, SIZE_T Length)
     return sizeof(MDL) + sizeof(PFN_NUMBER) * ADDRESS_AND_SIZE_TO_SPAN_PAGES(Base, Length);
 }
 
+VOID NTAPI IoBuildPartialMdl(PMDL SourceMdl, PMDL TargetMdl, PVOID VirtualAddress, ULONG Length)
+{
+    ULONG_PTR First = (ULONG_PTR)MmGetMdlVirtualAddress(SourceMdl);
+
+    HOST_CHECK((ULONG_PTR)VirtualAddress >= First && (ULONG_PTR)VirtualAddress + Length <= First + MmGetMdlByteCount(SourceMdl));
+    HOST_CHECK(MmGetMdlVirtualAddress(TargetMdl) == VirtualAddress && MmGetMdlByteCount(TargetMdl) == Length);
+}
+
 VOID NTAPI ExSystemTimeToLocalTime(PLARGE_INTEGER SystemTime, PLARGE_INTEGER LocalTime)
 {
     *LocalTime = *SystemTime;
@@ -167,15 +175,23 @@ static VOID SetEnd(PEXFAT_FCB Fcb, ULONG Size)
     HOST_CHECK(f_size(&Fcb->FatFile) == Size && Fcb->Header.FileSize.QuadPart == Size);
 }
 
-/* Reads in pieces: whole sectors, and with Piece = 1 sector by sector */
-static VOID Check(PEXFAT_FCB Fcb, const UCHAR *Content, ULONG Size, ULONG Piece, const char *What, ULONG Detail)
+/* Reads in pieces of whole sectors. Direct: into the pages of the request, as an uncached read and a page fault do */
+static VOID CheckRead(PEXFAT_FCB Fcb, const UCHAR *Content, ULONG Size, ULONG Piece, BOOLEAN Direct, const char *What, ULONG Detail)
 {
-    ULONG Offset, Wrong = 0, First = 0;
+    ULONG Offset, Length, Wrong = 0, First = 0;
+    IRP Irp = { 0 };
     UINT Read;
 
     RtlFillMemory(Found, Size, 0xCC);
     for (Offset = 0; Offset < Size; Offset += Piece)
-        HOST_CHECK(ExFatReadFileData(Fcb, NULL, &Found[Offset], Offset, min(Piece, Size - Offset), &Read) == FR_OK);
+    {
+        Length = min(Piece, Size - Offset);
+        if (Direct)
+            Irp.MdlAddress = IoAllocateMdl(&Found[Offset], Length, FALSE, FALSE, NULL);
+        HOST_CHECK(ExFatReadFileData(Fcb, Direct ? &Irp : NULL, &Found[Offset], Offset, Length, &Read) == FR_OK && Read == Length);
+        if (Direct)
+            IoFreeMdl(Irp.MdlAddress);
+    }
     for (Offset = 0; Offset < Size; Offset++)
     {
         if (Found[Offset] != Content[Offset] && Wrong++ == 0)
@@ -183,6 +199,12 @@ static VOID Check(PEXFAT_FCB Fcb, const UCHAR *Content, ULONG Size, ULONG Piece,
     }
     HOST_CHECK_MSG(Wrong == 0, "clusters of %u, %s 0x%X: %u bytes are wrong, the first is 0x%X with 0x%02X", (unsigned)Cluster, What,
                    (unsigned)Detail, (unsigned)Wrong, (unsigned)First, Found[First]);
+}
+
+static VOID Check(PEXFAT_FCB Fcb, const UCHAR *Content, ULONG Size, ULONG Piece, const char *What, ULONG Detail)
+{
+    CheckRead(Fcb, Content, Size, Piece, FALSE, What, Detail);
+    CheckRead(Fcb, Content, Size, Piece, TRUE, What, Detail);
 }
 
 /* The last page of a file, as the cache writes it: only up to the end of the file */
