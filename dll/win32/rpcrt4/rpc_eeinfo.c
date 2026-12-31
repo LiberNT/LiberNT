@@ -168,6 +168,15 @@ void RPCRT4_EeThreadDetach(void)
     TlsSetValue(ee_tls, NULL);
 }
 
+/* TODO: free the records of the other threads */
+void RPCRT4_EeProcessDetach(void)
+{
+    if (ee_tls == TLS_OUT_OF_INDEXES) return;
+    RPCRT4_EeThreadDetach();
+    TlsFree(ee_tls);
+    ee_tls = TLS_OUT_OF_INDEXES;
+}
+
 RPC_STATUS RPC_ENTRY RpcErrorAddRecord(RPC_EXTENDED_ERROR_INFO *ErrorInfo)
 {
     struct ee_record *record;
