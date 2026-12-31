@@ -185,6 +185,7 @@ CreateInstanceKey(
     if (rc != ERROR_SUCCESS)
     {
         ERR("RegSetValueExW() failed with error 0x%lx\n", rc);
+        SetLastError(rc);
         goto done;
     }
 
@@ -197,6 +198,7 @@ CreateInstanceKey(
     if (rc != ERROR_SUCCESS)
     {
         ERR("RegSetValueExW() failed with error 0x%lx\n", rc);
+        SetLastError(rc);
         goto done;
     }
 
@@ -209,6 +211,7 @@ CreateInstanceKey(
     if (rc != ERROR_SUCCESS)
     {
         ERR("RegSetValueExW() failed with error 0x%lx\n", rc);
+        SetLastError(rc);
         goto done;
     }
 
@@ -221,6 +224,7 @@ CreateInstanceKey(
     if (rc != ERROR_SUCCESS)
     {
         ERR("RegSetValueExW() failed with error 0x%lx\n", rc);
+        SetLastError(rc);
         goto done;
     }
 
@@ -233,6 +237,7 @@ CreateInstanceKey(
     if (rc != ERROR_SUCCESS)
     {
         ERR("RegSetValueExW() failed with error 0x%lx\n", rc);
+        SetLastError(rc);
         goto done;
     }
 
