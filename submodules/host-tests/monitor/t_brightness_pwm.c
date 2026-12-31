@@ -144,13 +144,18 @@ static VOID SetRegisters(_In_ ULONG Ctl1, _In_ ULONG Ctl2)
 }
 
 #ifdef MONITOR_PWM_PCH_CTL1
-static VOID ProbePwm(_In_ ULONG Enable)
+static VOID ResetPwmState(_In_ ULONG Enable)
 {
     RtlZeroMemory(&MonitorPwmBacklight, sizeof(MonitorPwmBacklight));
     HostRegistryClear();
     if (Enable)
         HostRegistrySet(L"EnablePwmBacklight", REG_DWORD, &Enable, sizeof(Enable), sizeof(ULONG));
-    MonitorPwmProbe();
+}
+
+static VOID ProbePwm(_In_ ULONG Enable)
+{
+    ResetPwmState(Enable);
+    MonitorPwmProbe(NULL);
 }
 #endif
 
@@ -226,28 +231,73 @@ static VOID CheckStopAndRestart(VOID)
     PMONITOR_BRIGHTNESS Brightness;
 
     SetRegisters(0x00000000UL, 0x1D4C1D4CUL);
-    ProbePwm(1);
-    HOST_CHECK(MapCount == 1 && UnmapCalls == 0);
-
-    RtlZeroMemory(&Extension, sizeof(Extension));
-    Brightness = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*Brightness), MONITOR_TAG);
-    HOST_CHECK(Brightness != NULL);
-    InitBrightness(Brightness, 40);
-    Extension.Brightness = Brightness;
-    MonitorBrightnessStop(&Extension);
-    HOST_CHECK(Extension.Brightness == NULL);
-    HOST_CHECK(UnmapCalls == 1);
-    HOST_CHECK(MonitorPwmBacklight.Pch == NULL && !MonitorPwmBacklight.Probed && !MonitorPwmBacklight.Enable);
-
-    SetRegisters(0x00000000UL, 0x1D4C1D4CUL);
+    ResetPwmState(1);
     Brightness = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*Brightness), MONITOR_TAG);
     HOST_CHECK(Brightness != NULL);
     InitBrightness(Brightness, 40);
     MonitorPwmStart(Brightness);
-    HOST_CHECK(MapCount == 1 && PwmWrites == 4);
-    HOST_CHECK(FakePwm[PWM_CTL2_INDEX] == 0x1D4C0BB8UL);
+    HOST_CHECK(MonitorPwmBacklight.Owner == Brightness && MapCount == 1 && UnmapCalls == 0);
+    HOST_CHECK(PwmWrites == 4 && FakePwm[PWM_CTL2_INDEX] == 0x1D4C0BB8UL);
+
     RtlZeroMemory(&Extension, sizeof(Extension));
     Extension.Brightness = Brightness;
+    MonitorBrightnessStop(&Extension);
+    HOST_CHECK(Extension.Brightness == NULL);
+    HOST_CHECK(UnmapCalls == 1);
+    HOST_CHECK(MonitorPwmBacklight.Owner == NULL && MonitorPwmBacklight.Pch == NULL);
+    HOST_CHECK(!MonitorPwmBacklight.Probed && !MonitorPwmBacklight.Enable);
+
+    SetRegisters(0x00000000UL, 0x1D4C1D4CUL);
+    ResetPwmState(1);
+    Brightness = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*Brightness), MONITOR_TAG);
+    HOST_CHECK(Brightness != NULL);
+    InitBrightness(Brightness, 40);
+    MonitorPwmStart(Brightness);
+    HOST_CHECK(MonitorPwmBacklight.Owner == Brightness && MapCount == 1 && UnmapCalls == 0);
+    HOST_CHECK(PwmWrites == 4 && FakePwm[PWM_CTL2_INDEX] == 0x1D4C0BB8UL);
+    RtlZeroMemory(&Extension, sizeof(Extension));
+    Extension.Brightness = Brightness;
+    MonitorBrightnessStop(&Extension);
+    HOST_CHECK(UnmapCalls == 1);
+}
+
+static VOID CheckUnrelatedStopKeepsPwm(VOID)
+{
+    MONITOR_DEVICE_EXTENSION Other, Extension;
+    PMONITOR_BRIGHTNESS Brightness;
+    BOOLEAN Changed;
+    NTSTATUS Status;
+
+    SetRegisters(0x00000000UL, 0x1D4C1D4CUL);
+    ResetPwmState(1);
+    Brightness = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*Brightness), MONITOR_TAG);
+    HOST_CHECK(Brightness != NULL);
+    InitBrightness(Brightness, 40);
+    MonitorPwmStart(Brightness);
+    HOST_CHECK(MonitorPwmBacklight.Owner == Brightness && MapCount == 1 && UnmapCalls == 0);
+    HOST_CHECK(FakePwm[PWM_CTL2_INDEX] == 0x1D4C0BB8UL);
+    PwmWrites = 0;
+    PwmReads = 0;
+    PciCalls = 0;
+
+    RtlZeroMemory(&Other, sizeof(Other));
+    MonitorBrightnessStop(&Other);
+    HOST_CHECK(Other.Brightness == NULL && UnmapCalls == 0 && PwmWrites == 0);
+    HOST_CHECK(MonitorPwmBacklight.Owner == Brightness && MonitorPwmBacklight.Pch == FakePwm);
+    HOST_CHECK(MapCount == 1);
+
+    Status = Apply(Brightness, 47, &Changed);
+    HOST_CHECK(NT_SUCCESS(Status) && Changed);
+    HOST_CHECK(SetCalls == 1 && LastSet == 50);
+    HOST_CHECK(Brightness->Current == 47);
+    HOST_CHECK(PwmWrites == 1);
+    HOST_CHECK(FakePwm[PWM_CTL2_INDEX] == 0x1D4C0EA6UL);
+    HOST_CHECK(UnmapCalls == 0);
+
+    RtlZeroMemory(&Extension, sizeof(Extension));
+    Extension.Brightness = Brightness;
+    MonitorBrightnessStop(&Extension);
+    HOST_CHECK(UnmapCalls == 1 && Extension.Brightness == NULL);
     MonitorBrightnessStop(&Extension);
     HOST_CHECK(UnmapCalls == 1);
 }
@@ -355,6 +405,7 @@ int main(void)
     CheckFailedRequestLeavesPwmAndReadbackAlone();
 #ifdef MONITOR_PWM_PCH_CTL1
     CheckStopAndRestart();
+    CheckUnrelatedStopKeepsPwm();
 #endif
     CheckExistingPathWithPwmDisabled();
     return HOST_CHECK_DONE();

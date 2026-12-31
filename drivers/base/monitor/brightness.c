@@ -439,6 +439,7 @@ MonitorBrightnessEnsureEvent(VOID)
 
 typedef struct _MONITOR_PWM_BACKLIGHT
 {
+    PMONITOR_BRIGHTNESS Owner;
     PVOID Pch;
     ULONGLONG Bar;
     ULONG Ctl1;
@@ -518,7 +519,8 @@ MonitorPwmQueryValue(
 
 static
 PMONITOR_PWM_BACKLIGHT
-MonitorPwmProbe(VOID)
+MonitorPwmProbe(
+    _In_ PMONITOR_BRIGHTNESS Owner)
 {
     ULONG Config[16];
     ULONG Device, Function, Lower;
@@ -527,6 +529,7 @@ MonitorPwmProbe(VOID)
     if (MonitorPwmBacklight.Probed)
         return &MonitorPwmBacklight;
     MonitorPwmBacklight.Probed = TRUE;
+    MonitorPwmBacklight.Owner = Owner;
 
     MonitorPwmBacklight.Enable = MonitorPwmQueryValue(MONITOR_PWM_ENABLE_VALUE, 0) != 0;
     if (!MonitorPwmBacklight.Enable)
@@ -624,8 +627,11 @@ MonitorPwmApply(
 
 static
 VOID
-MonitorPwmStop(VOID)
+MonitorPwmStop(
+    _In_opt_ PMONITOR_BRIGHTNESS Owner)
 {
+    if (MonitorPwmBacklight.Owner != Owner)
+        return;
     if (MonitorPwmBacklight.Pch != NULL)
         MmUnmapIoSpace(MonitorPwmBacklight.Pch, MONITOR_PWM_PAGE_SIZE);
     RtlZeroMemory(&MonitorPwmBacklight, sizeof(MonitorPwmBacklight));
@@ -636,7 +642,7 @@ VOID
 MonitorPwmStart(
     _In_ PMONITOR_BRIGHTNESS Brightness)
 {
-    MonitorPwmProbe();
+    MonitorPwmProbe(Brightness);
     MonitorPwmApply(Brightness->Current);
 }
 
@@ -1146,7 +1152,7 @@ MonitorBrightnessStop(
 
     PAGED_CODE();
 
-    MonitorPwmStop();
+    MonitorPwmStop(Brightness);
     MonitorAcpiHotkeysStop(DeviceExtension);
     if (!Brightness)
         return;
