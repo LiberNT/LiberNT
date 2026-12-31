@@ -330,12 +330,13 @@ LibraryUnload(
     LibraryDereference(LibModule);
 }
 
+/* A thread that is suspended with this lock would stop every bind and unbind of the library */
 BOOLEAN
 LibraryAcquireClientLock(
     _In_ PLIBRARY_MODULE LibModule)
 {
-    KeEnterCriticalRegion();
-    return ExAcquireResourceExclusiveLite(&LibModule->ClientsListLock, TRUE);
+    ExEnterCriticalRegionAndAcquireResourceExclusive(&LibModule->ClientsListLock);
+    return TRUE;
 }
 
 VOID
@@ -343,9 +344,7 @@ LibraryReleaseClientLock(
     _In_ PLIBRARY_MODULE LibModule)
 {
     ASSERT(ExIsResourceAcquiredExclusiveLite(&LibModule->ClientsListLock));
-
-    ExReleaseResourceLite(&LibModule->ClientsListLock);
-    KeLeaveCriticalRegion();
+    ExReleaseResourceAndLeaveCriticalRegion(&LibModule->ClientsListLock);
 }
 
 static
