@@ -549,6 +549,7 @@ struct SaveRequest
 #define WM_LNTWEB_SYNC_DONE (WM_APP + 0x11D)
 #define WM_LNTWEB_VISIBILITY (WM_APP + 0x130)
 #define WM_LNTWEB_SAVE (WM_APP + 0x131)
+#define WM_LNTWEB_SCROLL_KEY (WM_APP + 0x132)
 
 extern HINSTANCE Module;
 

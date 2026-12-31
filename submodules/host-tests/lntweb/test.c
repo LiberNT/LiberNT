@@ -371,6 +371,24 @@ NativeMeasure(JSContext *Context, JSValueConst This, int Count, JSValueConst *Ar
     return JS_ParseJSON(Context, Text, strlen(Text), "measure");
 }
 
+static char ScrollKeys[64];
+
+static JSValue
+NativeScrollKey(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
+{
+    int Code = 0, Keys = 0;
+    size_t Length = strlen(ScrollKeys);
+
+    (void)This;
+    if (Count >= 2)
+    {
+        JS_ToInt32(Context, &Code, Arguments[0]);
+        JS_ToInt32(Context, &Keys, Arguments[1]);
+    }
+    snprintf(ScrollKeys + Length, sizeof(ScrollKeys) - Length, "%d/%d ", Code, Keys);
+    return JS_UNDEFINED;
+}
+
 static JSValue
 NativeBox(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
 {
@@ -587,6 +605,7 @@ Open(JSRuntime **Runtime, const char *Library, size_t LibraryLength, const char 
         JS_SetPropertyStr(Context, Native, Unused[i], JS_NewCFunction(Context, NativeNothing, Unused[i], 0));
     JS_SetPropertyStr(Context, Native, "scroll", JS_NewCFunction(Context, NativeScroll, "scroll", 2));
     JS_SetPropertyStr(Context, Native, "loadImage", JS_NewCFunction(Context, NativeLoadImage, "loadImage", 2));
+    JS_SetPropertyStr(Context, Native, "scrollKey", JS_NewCFunction(Context, NativeScrollKey, "scrollKey", 2));
     JS_SetPropertyStr(Context, Native, "measure", JS_NewCFunction(Context, NativeMeasure, "measure", 0));
     JS_SetPropertyStr(Context, Native, "box", JS_NewCFunction(Context, NativeBox, "box", 1));
     JS_SetPropertyStr(Context, Native, "hostMethod", JS_NewCFunction(Context, NativeHostMethod, "hostMethod", 1));
@@ -1349,6 +1368,30 @@ TestBoxScroll(const char *Library, size_t LibraryLength, const char *Bootstrap, 
 }
 
 static void
+TestScrollKeys(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char Code[256], *Id;
+
+    LoadPage(Runtime, Context, "<html><body><input id=f></body></html>", "http://test/", true);
+    ScrollKeys[0] = 0;
+    Run(Context, "var stop = false; document.addEventListener('keydown', e => { if (stop) e.preventDefault(); });"
+                 "function press(id, type, code, keys) { __lntKey(id, [], false, { type, code, keys, x: 0, y: 0, related: '' }); }"
+                 "press('', 'keydown', 40, 0); press('', 'keypress', 32, 0); press('', 'keyup', 40, 0);"
+                 "press('', 'keydown', 32, 1); stop = true; press('', 'keydown', 34, 0); stop = false;");
+    CHECK(strcmp(ScrollKeys, "40/0 32/1 ") == 0, "the page scrolls for %s", ScrollKeys);
+    ScrollKeys[0] = 0;
+    Id = ViewId(Context, "f");
+    snprintf(Code, sizeof(Code), "press('%s', 'keydown', 40, 0)", Id);
+    Run(Context, Code);
+    free(Id);
+    CHECK(ScrollKeys[0] == 0, "a key in a field scrolls the page: %s", ScrollKeys);
+    CHECK(Reports == 0, "%d script errors for keys", Reports);
+    Close(Runtime, Context);
+}
+
+static void
 TestInlineHandlers(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
     static const char Page[] =
@@ -1684,6 +1727,7 @@ main(int argc, char **argv)
     TestEmptyPage(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestRects(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestBoxScroll(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestScrollKeys(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestInlineHandlers(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestImages(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestStyleRules(Library, LibraryLength, Bootstrap, BootstrapLength);

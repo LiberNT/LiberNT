@@ -1214,6 +1214,19 @@ NativeScroll(JSContext *Context, JSValueConst, int Count, JSValueConst *Argument
 }
 
 static JSValue
+NativeScrollKey(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    Script *Self = Owner(Context);
+    int32_t Code = 0, Keys = 0;
+
+    if (Count < 2 || JS_ToInt32(Context, &Code, Arguments[0]) || JS_ToInt32(Context, &Keys, Arguments[1]))
+        return JS_ThrowTypeError(Context, "bad key");
+    if (!Self->Stopping)
+        PostMessageW(Self->View, WM_LNTWEB_SCROLL_KEY, (WPARAM)Self->Sequence, MAKELPARAM(Code, Keys));
+    return JS_UNDEFINED;
+}
+
+static JSValue
 NativeLimitScripts(JSContext *Context, JSValueConst, int, JSValueConst *)
 {
     Script *Self = Owner(Context);
@@ -1880,6 +1893,7 @@ Script::Install()
         { "plainProtoLiterals", NativePlainProtoLiterals, 1 },
         { "typeofUnknown", NativeTypeofUnknown, 1 },
         { "scroll", NativeScroll, 3 },
+        { "scrollKey", NativeScrollKey, 2 },
         { "measure", NativeMeasure, 0 },
         { "imageSize", NativeImageSize, 1 },
         { "loadImage", NativeLoadImage, 2 },

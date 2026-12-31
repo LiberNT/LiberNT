@@ -641,6 +641,55 @@ TestMovedBoxes()
     CHECK(Places.TakeMoved() == std::vector<std::string>{ "b" });
 }
 
+/* Edge 159 on Windows 11 moves this far for the same keys */
+static void
+TestKeys()
+{
+    static const struct { int Code, Keys, Left, Top; } Checks[] =
+    {
+        { 0x28, 0, 0, 390 }, { 0x26, 0, 0, 310 }, { 0x27, 0, 40, 350 }, { 0x25, 0, 0, 350 }, { 0x22, 0, 0, 612 },
+        { 0x21, 0, 0, 88 }, { 0x20, 0, 0, 612 }, { 0x20, 1, 0, 88 }, { 0x23, 0, 0, 700 }, { 0x24, 0, 0, 0 },
+        { 0x23, 2, 0, 700 }, { 0x24, 2, 0, 0 }, { 0x28, 2, 0, 350 }, { 0x28, 1, 0, 350 }, { 0x22, 1, 0, 350 },
+        { 0x41, 0, 0, 350 },
+    };
+    TestContainer Container;
+    lntweb::KeyTarget Target;
+    int Right = 0, Down = 0;
+    litehtml::document::ptr Document = Load(Container, PAGE(
+        "<div id=b data-lntid=b style='width:200px;height:300px;overflow:auto'><div style='width:900px;height:1000px'>"
+        "<div id=i style='height:100px;overflow:auto'><div style='height:150px'></div></div></div></div>"
+        "<div style='height:3000px'></div>"));
+    std::shared_ptr<litehtml::render_item> Box = Find(Document, "#b")->get_render_item();
+
+    CHECK(!Target.Press(0x28, 0));
+    Target.Click(Document, { 100, 200, 100, 200 });
+    for (const auto &Check : Checks)
+    {
+        Box->h_scroll(-1000);
+        Box->v_scroll(-1000);
+        Box->v_scroll(350);
+        bool Moved = Target.Press(Check.Code, Check.Keys);
+        CHECK(Moved == (Check.Left != 0 || Check.Top != 350));
+        if ((int)Box->get_scroll_left() != Check.Left || (int)Box->get_scroll_top() != Check.Top)
+        {
+            printf("key %x with %d scrolls to %d,%d\n", Check.Code, Check.Keys, (int)Box->get_scroll_left(),
+                   (int)Box->get_scroll_top());
+            Failures++;
+        }
+    }
+    Box->v_scroll(1000);
+    CHECK(!Target.Press(0x28, 0) && !Target.Press(0x23, 0));
+    Box->v_scroll(-1000);
+    Target.Click(Document, { 100, 50, 100, 50 });
+    CHECK(Target.Press(0x23, 0) && TopOf(Document, "#i") == 50 && TopOf(Document, "#b") == 0);
+    CHECK(Target.Press(0x28, 0) && TopOf(Document, "#i") == 50 && TopOf(Document, "#b") == 40);
+    Target.Click(Document, { 100, 400, 100, 400 });
+    CHECK(!Target.Press(0x28, 0) && TopOf(Document, "#b") == 40);
+    CHECK(lntweb::KeyDistance(0x22, 0, 608, Right, Down) && Right == 0 && Down == 532);
+    CHECK(lntweb::KeyDistance(0x26, 0, 608, Right, Down) && Right == 0 && Down == -40);
+    CHECK(!lntweb::KeyDistance(0x26, 4, 608, Right, Down));
+}
+
 int
 main(int argc, char **argv)
 {
@@ -675,6 +724,7 @@ main(int argc, char **argv)
     TestBodyScroll();
     TestScrollAreas();
     TestMovedBoxes();
+    TestKeys();
     printf("lntweb.layout: %d failures\n", Failures);
     return Failures ? 1 : 0;
 }

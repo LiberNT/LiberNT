@@ -22,6 +22,8 @@
 
 #define LNTWEB_WHEEL_TIMEOUT 1500
 #define LNTWEB_WHEEL_MOVE_DELAY 100
+#define LNTWEB_KEY_LINE 40
+#define LNTWEB_KEY_END 1000000000
 
 namespace lntweb
 {
@@ -121,6 +123,68 @@ private:
     std::weak_ptr<litehtml::element> m_Box;
     uint64_t m_Turned = 0, m_MovedAt = 0;
     bool m_Active = false, m_OnPage = false, m_Moved = false;
+};
+
+/* How far a key scrolls a view of this height. Keys has 1 for Shift, 2 for Ctrl and 4 for Alt. */
+inline bool
+KeyDistance(int Code, int Keys, int Height, int &Right, int &Down)
+{
+    const int Page = std::max(Height * 7 / 8, 1);
+
+    Right = Down = 0;
+    if (Keys != 0 && !(Keys == 1 && Code == 0x20) && !(Keys == 2 && (Code == 0x23 || Code == 0x24)))
+        return false;
+    switch (Code)
+    {
+        case 0x20: Down = Keys == 1 ? -Page : Page; return true;
+        case 0x21: Down = -Page; return true;
+        case 0x22: Down = Page; return true;
+        case 0x23: Down = LNTWEB_KEY_END; return true;
+        case 0x24: Down = -LNTWEB_KEY_END; return true;
+        case 0x25: Right = -LNTWEB_KEY_LINE; return true;
+        case 0x26: Down = -LNTWEB_KEY_LINE; return true;
+        case 0x27: Right = LNTWEB_KEY_LINE; return true;
+        case 0x28: Down = LNTWEB_KEY_LINE; return true;
+    }
+    return false;
+}
+
+/* The box that was clicked last. Keys scroll it, or a box around it once it is at its end. */
+class KeyTarget
+{
+public:
+    void Click(const std::shared_ptr<litehtml::document> &Document, const PagePoint &At)
+    {
+        m_Box = BoxAt(Document, At, [](const std::shared_ptr<litehtml::render_item> &Item)
+                      { return Item->can_scroll_vertically() || Item->can_scroll_horizontally(); });
+    }
+
+    bool Press(int Code, int Keys)
+    {
+        litehtml::element::ptr Box = m_Box.lock();
+
+        for (auto Item = Box ? Box->get_render_item() : nullptr; Item; Item = Item->parent())
+        {
+            const int Height = (int)(Item->pos().height + Item->get_paddings().height());
+            int Right, Down;
+
+            if (!Item->uses_overflow_scroll_view())
+                continue;
+            if (!KeyDistance(Code, Keys, Height, Right, Down))
+                return false;
+            if (Right != 0 && Item->is_h_scrollable((litehtml::pixel_t)Right))
+                return Item->h_scroll((litehtml::pixel_t)Right).value() != 0;
+            if (Down != 0 && Item->is_v_scrollable((litehtml::pixel_t)Down))
+                return Item->v_scroll((litehtml::pixel_t)Down).value() != 0;
+        }
+        return false;
+    }
+
+    litehtml::element::ptr Box() const { return m_Box.lock(); }
+    void Replace(const litehtml::element::ptr &Box) { m_Box = Box; }
+
+private:
+    std::weak_ptr<litehtml::element> m_Box;
 };
 
 /* Scroll positions by element, for the documents that a page with scripts goes through */

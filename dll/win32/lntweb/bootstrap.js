@@ -6448,9 +6448,11 @@
     };
     g.__lntKey = (id, fields, change, info) => {
         const el = (id && find(id)) || keyTarget();
+        const done = !el || dispatchIE(el, ieEvent(info.type, Object.assign(keysOf(info), { keyCode: info.code, which: info.code, charCode: info.type === "keypress" ? info.code : 0 })));
+        if (info.type === "keydown" && !id && done && info.code >= 32 && info.code <= 40)
+            N.scrollKey(info.code, info.keys);
         if (!el)
             return;
-        dispatchIE(el, ieEvent(info.type, Object.assign(keysOf(info), { keyCode: info.code, which: info.code, charCode: info.type === "keypress" ? info.code : 0 })));
         if (info.type === "keydown" && info.code === 112)
             dispatchIE(el, ieEvent("help", keysOf(info)));
     };
