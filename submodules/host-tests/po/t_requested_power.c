@@ -20,6 +20,7 @@ typedef struct _TEST_REQUEST
     PDEVICE_OBJECT Device;
     NTSTATUS Status;
     PIRP Irp;
+    ULONG QueuedBefore;
 } TEST_REQUEST;
 
 PKWIN32_POWEREVENT_CALLOUT PopEventCallout;
@@ -80,6 +81,7 @@ Answer(PDEVICE_OBJECT Device, UCHAR Minor, POWER_STATE State, PVOID Context, PIO
     InCallback = TRUE;
     Request->Answered++;
     Request->Status = Status->Status;
+    Request->QueuedBefore = ItemCount;
     HOST_CHECK(Device == Request->Device && Minor == Request->Minor && State.DeviceState == Request->State.DeviceState);
     HOST_CHECK(SeenCount == Before);
     InCallback = FALSE;
@@ -158,6 +160,8 @@ TestHeld(KIRQL Irql, NTSTATUS Status)
     Complete(0, Irql, Status);
     HOST_CHECK(First->Answered == 1 && First->Status == Status && Second->Answered == 0);
     HOST_CHECK_MSG(SeenCount == 1, "the next request came inside of the completion");
+    HOST_CHECK_MSG(First->QueuedBefore == 1, "the next request is let go before the callback of the first");
+    HOST_CHECK(ItemCount == 2);
     RunWork();
     HOST_CHECK_MSG(SeenCount == 2, "the driver has got %u requests, not 2", (unsigned)SeenCount);
     HOST_CHECK(Seen[1] == Second->Irp && Third->Answered == 0);
