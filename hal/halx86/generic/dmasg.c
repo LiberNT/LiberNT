@@ -12,9 +12,9 @@ typedef struct _DMA_LIST_REQUEST
 {
     WAIT_CONTEXT_BLOCK Wcb;
     PADAPTER_OBJECT AdapterObject;
-    PMDL Mdl;
     PUCHAR CurrentVa;
     ULONG Length;
+    PMDL Mdl;
     ULONG MapRegisterCount;
     PVOID MapRegisterBase;
     PMDL MappedMdl;
@@ -366,18 +366,8 @@ HalBuildScatterGatherList(
     _Out_writes_bytes_opt_(ScatterGatherBufferLength) PVOID ScatterGatherBuffer,
     _In_ ULONG ScatterGatherBufferLength)
 {
-    return HalpStartListRequest(AdapterObject,
-                                DeviceObject,
-                                Mdl,
-                                CurrentVa,
-                                Length,
-                                ExecutionRoutine,
-                                Context,
-                                WriteToDevice,
-                                ScatterGatherBuffer,
-                                ScatterGatherBufferLength,
-                                TRUE,
-                                NULL);
+    return HalpStartListRequest(AdapterObject, DeviceObject, Mdl, CurrentVa, Length, ExecutionRoutine, Context,
+                                WriteToDevice, ScatterGatherBuffer, ScatterGatherBufferLength, TRUE, NULL);
 }
 
 NTSTATUS
@@ -392,16 +382,8 @@ HalGetScatterGatherList(
     _In_ PVOID Context,
     _In_ BOOLEAN WriteToDevice)
 {
-    return HalBuildScatterGatherList(AdapterObject,
-                                     DeviceObject,
-                                     Mdl,
-                                     CurrentVa,
-                                     Length,
-                                     ExecutionRoutine,
-                                     Context,
-                                     WriteToDevice,
-                                     NULL,
-                                     0);
+    return HalBuildScatterGatherList(AdapterObject, DeviceObject, Mdl, CurrentVa, Length, ExecutionRoutine, Context,
+                                     WriteToDevice, NULL, 0);
 }
 
 VOID

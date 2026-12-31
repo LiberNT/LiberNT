@@ -169,17 +169,9 @@ HalpStartListEx(
         return STATUS_INVALID_PARAMETER;
 
     /* TODO: CancelAdapterChannel does not find a list request that waits */
-    return HalpStartListRequest((PADAPTER_OBJECT)DmaAdapter,
-                                DeviceObject,
-                                Mdl,
-                                (PUCHAR)MmGetMdlVirtualAddress(Mdl) + Offset,
-                                Length,
-                                ExecutionRoutine,
-                                Context,
-                                WriteToDevice,
-                                ScatterGatherBuffer,
-                                ScatterGatherLength,
-                                !Synchronous,
+    return HalpStartListRequest((PADAPTER_OBJECT)DmaAdapter, DeviceObject, Mdl,
+                                (PUCHAR)MmGetMdlVirtualAddress(Mdl) + Offset, Length, ExecutionRoutine, Context,
+                                WriteToDevice, ScatterGatherBuffer, ScatterGatherLength, !Synchronous,
                                 ScatterGatherList);
 }
 
@@ -208,19 +200,8 @@ HalpBuildScatterGatherListEx(
     if (!ScatterGatherBuffer)
         return STATUS_INVALID_PARAMETER;
 
-    return HalpStartListEx(DmaAdapter,
-                           DeviceObject,
-                           DmaTransferContext,
-                           Mdl,
-                           Offset,
-                           Length,
-                           Flags,
-                           ExecutionRoutine,
-                           Context,
-                           WriteToDevice,
-                           ScatterGatherBuffer,
-                           ScatterGatherLength,
-                           DmaCompletionRoutine,
+    return HalpStartListEx(DmaAdapter, DeviceObject, DmaTransferContext, Mdl, Offset, Length, Flags, ExecutionRoutine,
+                           Context, WriteToDevice, ScatterGatherBuffer, ScatterGatherLength, DmaCompletionRoutine,
                            ScatterGatherList);
 }
 
@@ -244,20 +225,8 @@ HalpGetScatterGatherListEx(
 {
     UNREFERENCED_PARAMETER(CompletionContext);
 
-    return HalpStartListEx(DmaAdapter,
-                           DeviceObject,
-                           DmaTransferContext,
-                           Mdl,
-                           Offset,
-                           Length,
-                           Flags,
-                           ExecutionRoutine,
-                           Context,
-                           WriteToDevice,
-                           NULL,
-                           0,
-                           DmaCompletionRoutine,
-                           ScatterGatherList);
+    return HalpStartListEx(DmaAdapter, DeviceObject, DmaTransferContext, Mdl, Offset, Length, Flags, ExecutionRoutine,
+                           Context, WriteToDevice, NULL, 0, DmaCompletionRoutine, ScatterGatherList);
 }
 
 static
