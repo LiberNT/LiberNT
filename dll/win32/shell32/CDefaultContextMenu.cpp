@@ -10,10 +10,12 @@
 #include "precomp.h"
 #include <menuglyphs.h>
 
-WINE_DEFAULT_DEBUG_CHANNEL(dmenu);
+#define OFFERS(Interface) COM_INTERFACE_ENTRY_IID(IID_##Interface, Interface)
 
-#define MAX_VERB         260
-#define MAX_VERB_TEXT    80
+WINE_DEFAULT_DEBUG_CHANNEL(contextmenu);
+
+#define VERB_CHARACTERS      260
+#define VERB_TEXT_CHARACTERS 80
 #define DEFAULT_IDS      0x1b
 #define RESERVED_IDS     5 /* The menu keeps the last numbers of its caller to itself */
 #define VIEW_COMMANDS    0x7000 /* A view numbers the commands of the default part from here on */
@@ -227,25 +229,25 @@ UINT DCMA_InsertMenuItems(_In_ HDCMA hDCMA, _In_ HDCIA hDCIA, _In_opt_ LPCITEMID
     return Next;
 }
 
-HRESULT DCMA_InvokeCommand(HDCMA hDCMA, CMINVOKECOMMANDINFO *pICI)
+HRESULT DCMA_InvokeCommand(HDCMA List, CMINVOKECOMMANDINFO *Request)
 {
-    const UINT Id = LOWORD(pICI->lpVerb);
+    const UINT Id = LOWORD(Request->lpVerb);
     CMINVOKECOMMANDINFOEX Info = {};
     HRESULT hr = S_FALSE;
     DCMENTRY *Entry;
 
-    for (int i = 0; (Entry = DCMA_GetEntry(hDCMA, i)) != NULL; i++)
+    for (int i = 0; (Entry = DCMA_GetEntry(List, i)) != NULL; i++)
     {
-        if (!IS_INTRESOURCE(pICI->lpVerb))
+        if (!IS_INTRESOURCE(Request->lpVerb))
         {
-            hr = Entry->pCM->InvokeCommand(pICI);
+            hr = Entry->pCM->InvokeCommand(Request);
             if (SUCCEEDED(hr))
                 return hr;
         }
         else if (Id >= Entry->idCmdFirst && Id <= Entry->idCmdLast)
         {
-            CopyMemory(&Info, pICI, min(sizeof(Info), (size_t)pICI->cbSize));
-            Info.cbSize = min(sizeof(Info), (size_t)pICI->cbSize);
+            CopyMemory(&Info, Request, min(sizeof(Info), (size_t)Request->cbSize));
+            Info.cbSize = min(sizeof(Info), (size_t)Request->cbSize);
             Info.lpVerb = MAKEINTRESOURCEA(Id - Entry->idCmdFirst);
             Info.lpVerbW = MAKEINTRESOURCEW(Id - Entry->idCmdFirst);
             return Entry->pCM->InvokeCommand((CMINVOKECOMMANDINFO *)&Info);
@@ -414,12 +416,8 @@ static void CollectHandlers(HKEY Key, CSimpleArray<HANDLER_CLASS> &Classes)
     }
 }
 
-class CDefaultContextMenu :
-    public CComObjectRootEx<CComMultiThreadModelNoCS>,
-    public IContextMenu3,
-    public IShellExtInit,
-    public IObjectWithSite,
-    public IServiceProvider
+class CStandardContextMenu : public CComObjectRootEx<CComMultiThreadModelNoCS>, public IContextMenu3,
+    public IShellExtInit, public IObjectWithSite, public IServiceProvider
 {
     CComPtr<IUnknown> m_Site;
     CComPtr<IShellFolder> m_Folder;
@@ -477,36 +475,36 @@ class CDefaultContextMenu :
     HRESULT CreateFolder(HWND Owner);
 
 public:
-    ~CDefaultContextMenu();
     HRESULT Initialize(const DEFCONTEXTMENU *Definition, LPFNDFMCALLBACK Function);
+    virtual ~CStandardContextMenu();
 
     STDMETHOD(Initialize)(PCIDLIST_ABSOLUTE pidlFolder, IDataObject *pdtobj, HKEY hkeyProgID) override;
 
-    STDMETHOD(QueryContextMenu)(HMENU hMenu, UINT indexMenu, UINT idCmdFirst, UINT idCmdLast, UINT uFlags) override;
-    STDMETHOD(InvokeCommand)(LPCMINVOKECOMMANDINFO lpcmi) override;
-    STDMETHOD(GetCommandString)(UINT_PTR idCommand, UINT uFlags, UINT *lpReserved, LPSTR lpszName, UINT uMaxNameLen) override;
-    STDMETHOD(HandleMenuMsg)(UINT uMsg, WPARAM wParam, LPARAM lParam) override;
-    STDMETHOD(HandleMenuMsg2)(UINT uMsg, WPARAM wParam, LPARAM lParam, LRESULT *plResult) override;
+    STDMETHOD(QueryContextMenu)(HMENU Menu, UINT Index, UINT First, UINT Last, UINT Flags) override;
+    STDMETHOD(InvokeCommand)(CMINVOKECOMMANDINFO *Request) override;
+    STDMETHOD(GetCommandString)(UINT_PTR Command, UINT Kind, UINT *Reserved, LPSTR Text, UINT Count) override;
+    STDMETHOD(HandleMenuMsg)(UINT Message, WPARAM First, LPARAM Second) override;
+    STDMETHOD(HandleMenuMsg2)(UINT Message, WPARAM First, LPARAM Second, LRESULT *Result) override;
 
-    STDMETHOD(SetSite)(IUnknown *pUnkSite) override;
-    STDMETHOD(GetSite)(REFIID riid, void **ppvSite) override;
+    STDMETHOD(SetSite)(IUnknown *Site) override;
+    STDMETHOD(GetSite)(REFIID Interface, void **Object) override;
 
-    STDMETHOD(QueryService)(REFGUID svc, REFIID riid, void **ppv) override
+    STDMETHOD(QueryService)(REFGUID Service, REFIID Interface, void **Object) override
     {
-        return IUnknown_QueryService(m_Site, svc, riid, ppv);
+        return IUnknown_QueryService(m_Site, Service, Interface, Object);
     }
 
-    BEGIN_COM_MAP(CDefaultContextMenu)
-    COM_INTERFACE_ENTRY_IID(IID_IContextMenu, IContextMenu)
-    COM_INTERFACE_ENTRY_IID(IID_IContextMenu2, IContextMenu2)
-    COM_INTERFACE_ENTRY_IID(IID_IContextMenu3, IContextMenu3)
-    COM_INTERFACE_ENTRY_IID(IID_IShellExtInit, IShellExtInit)
-    COM_INTERFACE_ENTRY_IID(IID_IObjectWithSite, IObjectWithSite)
-    COM_INTERFACE_ENTRY_IID(IID_IServiceProvider, IServiceProvider)
+    BEGIN_COM_MAP(CStandardContextMenu)
+    OFFERS(IContextMenu)
+    OFFERS(IContextMenu2)
+    OFFERS(IContextMenu3)
+    OFFERS(IShellExtInit)
+    OFFERS(IObjectWithSite)
+    OFFERS(IServiceProvider)
     END_COM_MAP()
 };
 
-CDefaultContextMenu::~CDefaultContextMenu()
+CStandardContextMenu::~CStandardContextMenu(void)
 {
     Forget();
     for (int i = 0; i < m_Bitmaps.GetSize(); i++)
@@ -516,7 +514,7 @@ CDefaultContextMenu::~CDefaultContextMenu()
     _ILFreeaPidl(m_Items, m_Count);
 }
 
-HRESULT CDefaultContextMenu::Initialize(const DEFCONTEXTMENU *Definition, LPFNDFMCALLBACK Function)
+HRESULT CStandardContextMenu::Initialize(const DEFCONTEXTMENU *Definition, LPFNDFMCALLBACK Function)
 {
     CComPtr<IPersistFolder2> Persist;
 
@@ -548,7 +546,7 @@ HRESULT CDefaultContextMenu::Initialize(const DEFCONTEXTMENU *Definition, LPFNDF
     return S_OK;
 }
 
-STDMETHODIMP CDefaultContextMenu::Initialize(PCIDLIST_ABSOLUTE pidlFolder, IDataObject *pdtobj, HKEY hkeyProgID)
+STDMETHODIMP CStandardContextMenu::Initialize(PCIDLIST_ABSOLUTE pidlFolder, IDataObject *pdtobj, HKEY hkeyProgID)
 {
     if (hkeyProgID)
     {
@@ -573,19 +571,19 @@ STDMETHODIMP CDefaultContextMenu::Initialize(PCIDLIST_ABSOLUTE pidlFolder, IData
     return S_OK;
 }
 
-STDMETHODIMP CDefaultContextMenu::SetSite(IUnknown *pUnkSite)
+STDMETHODIMP CStandardContextMenu::SetSite(IUnknown *pUnkSite)
 {
     m_Site = pUnkSite;
     return S_OK;
 }
 
-STDMETHODIMP CDefaultContextMenu::GetSite(REFIID riid, void **ppvSite)
+STDMETHODIMP CStandardContextMenu::GetSite(REFIID riid, void **ppvSite)
 {
     *ppvSite = NULL;
     return m_Site ? m_Site->QueryInterface(riid, ppvSite) : E_FAIL;
 }
 
-void CDefaultContextMenu::Forget()
+void CStandardContextMenu::Forget()
 {
     for (int i = 0; i < m_Handlers.GetSize(); i++)
         IUnknown_SetSite(m_Handlers[i].Menu, NULL);
@@ -594,7 +592,7 @@ void CDefaultContextMenu::Forget()
     m_First = m_DefaultEnd = m_FolderEnd = m_VerbFirst = m_TopFirst = m_End = 0;
 }
 
-HRESULT CDefaultContextMenu::AskFolder(UINT Message, WPARAM wParam, LPARAM lParam)
+HRESULT CStandardContextMenu::AskFolder(UINT Message, WPARAM wParam, LPARAM lParam)
 {
     if (m_FolderObject)
         return m_FolderObject->CallBack(m_Folder, m_Window, m_Data, Message, wParam, lParam);
@@ -603,7 +601,7 @@ HRESULT CDefaultContextMenu::AskFolder(UINT Message, WPARAM wParam, LPARAM lPara
 
 /* Making the menu: each part goes in front of the part before it, so that every one can use the place that the caller gave */
 
-STDMETHODIMP CDefaultContextMenu::QueryContextMenu(HMENU hMenu, UINT indexMenu, UINT idCmdFirst, UINT idCmdLast, UINT uFlags)
+STDMETHODIMP CStandardContextMenu::QueryContextMenu(HMENU hMenu, UINT indexMenu, UINT idCmdFirst, UINT idCmdLast, UINT uFlags)
 {
     MENU_BUILD Build = { hMenu, indexMenu, idCmdFirst, idCmdLast - min(idCmdLast, RESERVED_IDS), uFlags };
     const int Before = GetMenuItemCount(hMenu);
@@ -660,7 +658,7 @@ STDMETHODIMP CDefaultContextMenu::QueryContextMenu(HMENU hMenu, UINT indexMenu, 
     return MAKE_HRESULT(SEVERITY_SUCCESS, 0, m_End);
 }
 
-void CDefaultContextMenu::AddDefaultPart(MENU_BUILD &Build)
+void CStandardContextMenu::AddDefaultPart(MENU_BUILD &Build)
 {
     SFGAOF Attributes = 0;
     HMENU Source, Items;
@@ -713,7 +711,7 @@ void CDefaultContextMenu::AddDefaultPart(MENU_BUILD &Build)
     DestroyMenu(Source);
 }
 
-HRESULT CDefaultContextMenu::LetFolderAdd(const MENU_BUILD &Build, UINT Message, UINT Index, UINT &End)
+HRESULT CStandardContextMenu::LetFolderAdd(const MENU_BUILD &Build, UINT Message, UINT Index, UINT &End)
 {
     QCMINFO Info = { Build.Menu, Index, Build.First + Build.Next, Build.Last, NULL };
     HRESULT hr;
@@ -727,7 +725,7 @@ HRESULT CDefaultContextMenu::LetFolderAdd(const MENU_BUILD &Build, UINT Message,
 }
 
 /* The result is the place for the verbs: below the item at the top when that is the default one */
-UINT CDefaultContextMenu::AddHandlers(MENU_BUILD &Build)
+UINT CStandardContextMenu::AddHandlers(MENU_BUILD &Build)
 {
     CSimpleArray<HANDLER_CLASS> Classes;
     UINT Place = Build.Index;
@@ -736,7 +734,7 @@ UINT CDefaultContextMenu::AddHandlers(MENU_BUILD &Build)
         CollectHandlers(m_Keys[i], Classes);
     for (int i = Classes.GetSize() - 1; i >= 0 && Build.First + Build.Next <= Build.Last; i--)
     {
-        WCHAR Verb[MAX_VERB];
+        WCHAR Verb[VERB_CHARACTERS];
         MENU_HANDLER New;
         HRESULT hr;
 
@@ -773,7 +771,7 @@ UINT CDefaultContextMenu::AddHandlers(MENU_BUILD &Build)
 }
 
 /* The verbs of a later key go in front until one of them is the default */
-void CDefaultContextMenu::AddVerbs(MENU_BUILD &Build, UINT Top)
+void CStandardContextMenu::AddVerbs(MENU_BUILD &Build, UINT Top)
 {
     UINT Place = Top;
 
@@ -785,7 +783,7 @@ void CDefaultContextMenu::AddVerbs(MENU_BUILD &Build, UINT Top)
     }
 }
 
-void CDefaultContextMenu::AddVerbsOfKey(MENU_BUILD &Build, HKEY Key, UINT &Place)
+void CStandardContextMenu::AddVerbsOfKey(MENU_BUILD &Build, HKEY Key, UINT &Place)
 {
     const BOOL OnlyDefault = (Build.Flags & CMF_DEFAULTONLY) != 0;
     const BOOL OnlyCount = OnlyDefault && HasDefaultItem(Build.Menu);
@@ -804,7 +802,7 @@ void CDefaultContextMenu::AddVerbsOfKey(MENU_BUILD &Build, HKEY Key, UINT &Place
     {
         MENUITEMINFOW Item = { sizeof(Item), MIIM_ID | MIIM_FTYPE | MIIM_STATE | MIIM_STRING };
         MENU_VERB New = { Names[i], Key };
-        WCHAR Text[MAX_VERB_TEXT], Position[20];
+        WCHAR Text[VERB_TEXT_CHARACTERS], Position[20];
         EXPCMDSTATE State = ECS_ENABLED;
         DWORD Size = sizeof(Position);
         CRegKey Verb;
@@ -852,7 +850,7 @@ void CDefaultContextMenu::AddVerbsOfKey(MENU_BUILD &Build, HKEY Key, UINT &Place
     }
 }
 
-BOOL CDefaultContextMenu::IsHidden(HKEY Verb, PCWSTR Name, UINT Flags, EXPCMDSTATE &State)
+BOOL CStandardContextMenu::IsHidden(HKEY Verb, PCWSTR Name, UINT Flags, EXPCMDSTATE &State)
 {
     const BOOL ForInvoke = (Flags & CMF_OPTIMIZEFORINVOKE) != 0;
     DWORD Policy;
@@ -880,7 +878,7 @@ BOOL CDefaultContextMenu::IsHidden(HKEY Verb, PCWSTR Name, UINT Flags, EXPCMDSTA
     return SUCCEEDED(GetHandledState(Verb, Name, State)) && (State & ECS_HIDDEN);
 }
 
-HRESULT CDefaultContextMenu::GetHandledState(HKEY Verb, PCWSTR Name, EXPCMDSTATE &State)
+HRESULT CStandardContextMenu::GetHandledState(HKEY Verb, PCWSTR Name, EXPCMDSTATE &State)
 {
     CComPtr<IExplorerCommandState> Handler;
     CComPtr<IShellItemArray> Items;
@@ -902,7 +900,7 @@ HRESULT CDefaultContextMenu::GetHandledState(HKEY Verb, PCWSTR Name, EXPCMDSTATE
 }
 
 /* FALSE stands for a verb that cannot be shown because its text is too long */
-BOOL CDefaultContextMenu::GetVerbText(HKEY Verb, PCWSTR Name, PWSTR Text, UINT Count)
+BOOL CStandardContextMenu::GetVerbText(HKEY Verb, PCWSTR Name, PWSTR Text, UINT Count)
 {
     static const struct { PCWSTR Verb; UINT Text; } Known[] =
     {
@@ -938,7 +936,7 @@ BOOL CDefaultContextMenu::GetVerbText(HKEY Verb, PCWSTR Name, PWSTR Text, UINT C
     return SUCCEEDED(StringCchPrintfW(Text, Count, L"&%s", Name));
 }
 
-void CDefaultContextMenu::SetVerbPicture(HMENU Menu, UINT Id, HKEY Verb, PCWSTR Name)
+void CStandardContextMenu::SetVerbPicture(HMENU Menu, UINT Id, HKEY Verb, PCWSTR Name)
 {
     MENUITEMINFOW Item = { sizeof(Item), MIIM_BITMAP };
     WCHAR Path[MAX_PATH + 16];
@@ -962,7 +960,7 @@ void CDefaultContextMenu::SetVerbPicture(HMENU Menu, UINT Id, HKEY Verb, PCWSTR 
 }
 
 /* The folder can name a command of the default part. Otherwise the item at the top is the one, if a handler or a class added it */
-void CDefaultContextMenu::PickDefault(const MENU_BUILD &Build)
+void CStandardContextMenu::PickDefault(const MENU_BUILD &Build)
 {
     MENUITEMINFOW Item = { sizeof(Item), MIIM_ID | MIIM_FTYPE };
     WPARAM Command = 0;
@@ -986,14 +984,14 @@ void CDefaultContextMenu::PickDefault(const MENU_BUILD &Build)
 }
 
 /* The first item of a verb stays, and so does the default item */
-void CDefaultContextMenu::RemoveDuplicates(const MENU_BUILD &Build, int Behind)
+void CStandardContextMenu::RemoveDuplicates(const MENU_BUILD &Build, int Behind)
 {
     CSimpleArray<CStringW> Verbs;
 
     for (int i = (int)Build.Index; i < GetMenuItemCount(Build.Menu) - Behind; i++)
     {
         MENUITEMINFOW Item = { sizeof(Item), MIIM_ID | MIIM_FTYPE };
-        WCHAR Verb[MAX_VERB] = L"";
+        WCHAR Verb[VERB_CHARACTERS] = L"";
 
         if (!GetMenuItemInfoW(Build.Menu, i, TRUE, &Item) || (Item.fType & MFT_SEPARATOR) || Item.wID < Build.First ||
             Item.wID >= Build.First + Build.Next ||
@@ -1009,7 +1007,7 @@ void CDefaultContextMenu::RemoveDuplicates(const MENU_BUILD &Build, int Behind)
 }
 
 /* None at the ends of the menu, and never two in a row. The items of the caller stay as they are */
-void CDefaultContextMenu::CleanSeparators(HMENU Menu, UINT Index, int Behind)
+void CStandardContextMenu::CleanSeparators(HMENU Menu, UINT Index, int Behind)
 {
     int i = GetMenuItemCount(Menu) - Behind;
     BOOL Wanted = Behind && !IsSeparator(Menu, i);
@@ -1029,10 +1027,10 @@ void CDefaultContextMenu::CleanSeparators(HMENU Menu, UINT Index, int Behind)
 
 /* Running a command */
 
-STDMETHODIMP CDefaultContextMenu::InvokeCommand(LPCMINVOKECOMMANDINFO lpcmi)
+STDMETHODIMP CStandardContextMenu::InvokeCommand(LPCMINVOKECOMMANDINFO lpcmi)
 {
     CMINVOKECOMMANDINFOEX Info = {};
-    WCHAR Name[MAX_VERB];
+    WCHAR Name[VERB_CHARACTERS];
 
     if (!lpcmi || lpcmi->cbSize < sizeof(*lpcmi))
         return E_INVALIDARG;
@@ -1050,7 +1048,7 @@ STDMETHODIMP CDefaultContextMenu::InvokeCommand(LPCMINVOKECOMMANDINFO lpcmi)
     return RunName(Info, Name);
 }
 
-MENU_HANDLER *CDefaultContextMenu::FindHandler(UINT Offset)
+MENU_HANDLER *CStandardContextMenu::FindHandler(UINT Offset)
 {
     for (int i = 0; i < m_Handlers.GetSize(); i++)
     {
@@ -1060,7 +1058,7 @@ MENU_HANDLER *CDefaultContextMenu::FindHandler(UINT Offset)
     return NULL;
 }
 
-HRESULT CDefaultContextMenu::RunNumber(CMINVOKECOMMANDINFOEX &Info, UINT Offset)
+HRESULT CStandardContextMenu::RunNumber(CMINVOKECOMMANDINFOEX &Info, UINT Offset)
 {
     MENU_HANDLER *Handler = FindHandler(Offset);
 
@@ -1081,7 +1079,7 @@ HRESULT CDefaultContextMenu::RunNumber(CMINVOKECOMMANDINFOEX &Info, UINT Offset)
     return Offset >= VIEW_COMMANDS ? RunDefaultCommand(Info, Offset - VIEW_COMMANDS) : E_INVALIDARG;
 }
 
-HRESULT CDefaultContextMenu::RunName(CMINVOKECOMMANDINFOEX &Info, PWSTR Name)
+HRESULT CStandardContextMenu::RunName(CMINVOKECOMMANDINFOEX &Info, PWSTR Name)
 {
     int Command = -1;
 
@@ -1099,8 +1097,8 @@ HRESULT CDefaultContextMenu::RunName(CMINVOKECOMMANDINFOEX &Info, PWSTR Name)
 
         for (UINT Id = 0; Id < Handler.Count; Id++)
         {
-            CHAR Narrow[MAX_VERB] = "";
-            WCHAR Verb[MAX_VERB] = L"";
+            CHAR Narrow[VERB_CHARACTERS] = "";
+            WCHAR Verb[VERB_CHARACTERS] = L"";
 
             if ((FAILED(Handler.Menu->GetCommandString(Id, GCS_VERBW, NULL, (LPSTR)Verb, _countof(Verb))) || !*Verb) &&
                 SUCCEEDED(Handler.Menu->GetCommandString(Id, GCS_VERBA, NULL, Narrow, _countof(Narrow))))
@@ -1121,14 +1119,14 @@ HRESULT CDefaultContextMenu::RunName(CMINVOKECOMMANDINFOEX &Info, PWSTR Name)
     return m_Handlers.GetSize() || m_Verbs.GetSize() ? HRESULT_FROM_WIN32(ERROR_NO_ASSOCIATION) : E_INVALIDARG;
 }
 
-HRESULT CDefaultContextMenu::RunHandler(CMINVOKECOMMANDINFOEX &Info, MENU_HANDLER &Handler, UINT Command)
+HRESULT CStandardContextMenu::RunHandler(CMINVOKECOMMANDINFOEX &Info, MENU_HANDLER &Handler, UINT Command)
 {
     Info.lpVerb = MAKEINTRESOURCEA(Command);
     Info.lpVerbW = MAKEINTRESOURCEW(Command);
     return Handler.Menu->InvokeCommand((LPCMINVOKECOMMANDINFO)&Info);
 }
 
-HRESULT CDefaultContextMenu::RunFolderCommand(CMINVOKECOMMANDINFOEX &Info, UINT Command)
+HRESULT CStandardContextMenu::RunFolderCommand(CMINVOKECOMMANDINFOEX &Info, UINT Command)
 {
     FOLDER_INVOKE_INFO Folder = { sizeof(Folder), Info.fMask, 0, m_First, m_DefaultEnd, (LPCMINVOKECOMMANDINFO)&Info, m_Site };
     CComHeapPtr<WCHAR> Wide;
@@ -1146,7 +1144,7 @@ HRESULT CDefaultContextMenu::RunFolderCommand(CMINVOKECOMMANDINFOEX &Info, UINT 
 }
 
 /* The folder hears of these commands first, and S_FALSE leaves them to the menu */
-HRESULT CDefaultContextMenu::RunDefaultCommand(CMINVOKECOMMANDINFOEX &Info, UINT Id)
+HRESULT CStandardContextMenu::RunDefaultCommand(CMINVOKECOMMANDINFOEX &Info, UINT Id)
 {
     const DEFAULT_COMMAND *Command = FindDefaultCommand(Id);
     HRESULT hr;
@@ -1181,7 +1179,7 @@ HRESULT CDefaultContextMenu::RunDefaultCommand(CMINVOKECOMMANDINFOEX &Info, UINT
     }
 }
 
-HRESULT CDefaultContextMenu::CopyItems(BOOL Cut)
+HRESULT CStandardContextMenu::CopyItems(BOOL Cut)
 {
     CComPtr<IShellFolderView> View;
     HRESULT hr;
@@ -1197,7 +1195,7 @@ HRESULT CDefaultContextMenu::CopyItems(BOOL Cut)
     return SUCCEEDED(hr) ? S_OK : hr;
 }
 
-HRESULT CDefaultContextMenu::PasteItems(const CMINVOKECOMMANDINFOEX &Info, BOOL Link)
+HRESULT CStandardContextMenu::PasteItems(const CMINVOKECOMMANDINFOEX &Info, BOOL Link)
 {
     CComPtr<IDataObject> Data;
     CComPtr<IDropTarget> Target;
@@ -1296,7 +1294,7 @@ static HRESULT CreateDriveLinkOnDesktop(IShellFolder *Folder, PCIDLIST_ABSOLUTE 
     return hr;
 }
 
-HRESULT CDefaultContextMenu::LinkItems(const CMINVOKECOMMANDINFOEX &Info)
+HRESULT CStandardContextMenu::LinkItems(const CMINVOKECOMMANDINFOEX &Info)
 {
     CComPtr<IDropTarget> Target;
     HRESULT hr;
@@ -1324,7 +1322,7 @@ HRESULT CDefaultContextMenu::LinkItems(const CMINVOKECOMMANDINFOEX &Info)
     return S_OK;
 }
 
-HRESULT CDefaultContextMenu::DeleteItems(const CMINVOKECOMMANDINFOEX &Info)
+HRESULT CStandardContextMenu::DeleteItems(const CMINVOKECOMMANDINFOEX &Info)
 {
     CComPtr<IDropTarget> Target;
     HRESULT hr;
@@ -1338,7 +1336,7 @@ HRESULT CDefaultContextMenu::DeleteItems(const CMINVOKECOMMANDINFOEX &Info)
     return S_OK;
 }
 
-HRESULT CDefaultContextMenu::RenameItem()
+HRESULT CStandardContextMenu::RenameItem()
 {
     CComPtr<IShellView> View;
     HRESULT hr;
@@ -1349,7 +1347,7 @@ HRESULT CDefaultContextMenu::RenameItem()
     return SUCCEEDED(hr) ? View->SelectItem(m_Items[0], SVSI_DESELECTOTHERS | SVSI_EDIT | SVSI_ENSUREVISIBLE | SVSI_FOCUSED | SVSI_SELECT) : hr;
 }
 
-HRESULT CDefaultContextMenu::CreateFolder(HWND Owner)
+HRESULT CStandardContextMenu::CreateFolder(HWND Owner)
 {
     WCHAR Parent[MAX_PATH], Name[80], Path[MAX_PATH];
     CComHeapPtr<ITEMIDLIST_ABSOLUTE> List;
@@ -1374,7 +1372,7 @@ HRESULT CDefaultContextMenu::CreateFolder(HWND Owner)
     return S_OK;
 }
 
-HRESULT CDefaultContextMenu::GetItemArray(CComPtr<IShellItemArray> &Array)
+HRESULT CStandardContextMenu::GetItemArray(CComPtr<IShellItemArray> &Array)
 {
     PCIDLIST_ABSOLUTE Folder = m_FolderList;
 
@@ -1384,7 +1382,7 @@ HRESULT CDefaultContextMenu::GetItemArray(CComPtr<IShellItemArray> &Array)
 }
 
 /* A verb can open its item in the window that shows the menu. The window has other flags while it shows its tree */
-DWORD CDefaultContextMenu::GetBrowseFlags(HKEY Verb)
+DWORD CStandardContextMenu::GetBrowseFlags(HKEY Verb)
 {
     CComPtr<ICommDlgBrowser> Dialog;
     CComPtr<IShellBrowser> Browser;
@@ -1399,7 +1397,7 @@ DWORD CDefaultContextMenu::GetBrowseFlags(HKEY Verb)
     return RegGetDword(Verb, NULL, Tree ? L"ExplorerFlags" : L"BrowserFlags", 0);
 }
 
-HRESULT CDefaultContextMenu::BrowseTo(PCUITEMID_CHILD Item, DWORD Flags)
+HRESULT CStandardContextMenu::BrowseTo(PCUITEMID_CHILD Item, DWORD Flags)
 {
     CComHeapPtr<ITEMIDLIST_ABSOLUTE> List;
     CComPtr<IShellBrowser> Browser;
@@ -1412,7 +1410,7 @@ HRESULT CDefaultContextMenu::BrowseTo(PCUITEMID_CHILD Item, DWORD Flags)
 }
 
 /* The objects that can stand for a command, in the order in which they are asked */
-HRESULT CDefaultContextMenu::RunVerbObject(CMINVOKECOMMANDINFOEX &Info, const MENU_VERB &Entry, HKEY Verb, BOOL &Done)
+HRESULT CStandardContextMenu::RunVerbObject(CMINVOKECOMMANDINFOEX &Info, const MENU_VERB &Entry, HKEY Verb, BOOL &Done)
 {
     POINTL *Point = Info.fMask & CMIC_MASK_PTINVOKE ? (POINTL *)&Info.ptInvoke : NULL;
     CComPtr<IExplorerCommand> Explorer;
@@ -1456,7 +1454,7 @@ HRESULT CDefaultContextMenu::RunVerbObject(CMINVOKECOMMANDINFOEX &Info, const ME
     return S_OK;
 }
 
-HRESULT CDefaultContextMenu::RunVerb(CMINVOKECOMMANDINFOEX &Info, const MENU_VERB &Entry)
+HRESULT CStandardContextMenu::RunVerb(CMINVOKECOMMANDINFOEX &Info, const MENU_VERB &Entry)
 {
     HRESULT hr = S_OK, Result;
     DWORD Browse;
@@ -1491,7 +1489,7 @@ HRESULT CDefaultContextMenu::RunVerb(CMINVOKECOMMANDINFOEX &Info, const MENU_VER
     return hr;
 }
 
-HRESULT CDefaultContextMenu::ExecuteVerb(const CMINVOKECOMMANDINFOEX &Info, const MENU_VERB &Entry, PCUITEMID_CHILD Item)
+HRESULT CStandardContextMenu::ExecuteVerb(const CMINVOKECOMMANDINFOEX &Info, const MENU_VERB &Entry, PCUITEMID_CHILD Item)
 {
     CComHeapPtr<ITEMIDLIST> List(ILCombine(m_FolderList, Item));
     WCHAR Path[MAX_PATH], Directory[MAX_PATH] = L"";
@@ -1535,13 +1533,13 @@ HRESULT CDefaultContextMenu::ExecuteVerb(const CMINVOKECOMMANDINFOEX &Info, cons
 
 /* What a command is called */
 
-STDMETHODIMP CDefaultContextMenu::GetCommandString(UINT_PTR idCommand, UINT uFlags, UINT *lpReserved, LPSTR lpszName, UINT uMaxNameLen)
+STDMETHODIMP CStandardContextMenu::GetCommandString(UINT_PTR idCommand, UINT uFlags, UINT *lpReserved, LPSTR lpszName, UINT uMaxNameLen)
 {
     const UINT Offset = LOWORD(idCommand), Type = uFlags & ~GCS_UNICODE;
     const BOOL Wide = (uFlags & GCS_UNICODE) != 0;
     const DEFAULT_COMMAND *Command = NULL;
     MENU_HANDLER *Handler;
-    WCHAR Text[MAX_VERB] = L"";
+    WCHAR Text[VERB_CHARACTERS] = L"";
 
     if (HIWORD(idCommand))
         return E_INVALIDARG;
@@ -1606,23 +1604,29 @@ STDMETHODIMP CDefaultContextMenu::GetCommandString(UINT_PTR idCommand, UINT uFla
 
 /* The messages of a menu that is shown */
 
-HRESULT SHGetMenuIdFromMenuMsg(UINT uMsg, LPARAM lParam, UINT *CmdId)
+HRESULT SHGetMenuIdFromMenuMsg(UINT Message, LPARAM Item, UINT *Id)
 {
-    if (uMsg == WM_DRAWITEM)
-        *CmdId = reinterpret_cast<const DRAWITEMSTRUCT *>(lParam)->itemID;
-    else if (uMsg == WM_MEASUREITEM)
-        *CmdId = reinterpret_cast<const MEASUREITEMSTRUCT *>(lParam)->itemID;
-    else
-        return E_FAIL;
-    return S_OK;
+    switch (Message)
+    {
+        case WM_DRAWITEM:
+            *Id = reinterpret_cast<const DRAWITEMSTRUCT *>(Item)->itemID;
+            return S_OK;
+
+        case WM_MEASUREITEM:
+            *Id = reinterpret_cast<const MEASUREITEMSTRUCT *>(Item)->itemID;
+            return S_OK;
+
+        default:
+            return E_FAIL;
+    }
 }
 
-STDMETHODIMP CDefaultContextMenu::HandleMenuMsg(UINT uMsg, WPARAM wParam, LPARAM lParam)
+STDMETHODIMP CStandardContextMenu::HandleMenuMsg(UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
     return HandleMenuMsg2(uMsg, wParam, lParam, NULL);
 }
 
-STDMETHODIMP CDefaultContextMenu::HandleMenuMsg2(UINT uMsg, WPARAM wParam, LPARAM lParam, LRESULT *plResult)
+STDMETHODIMP CStandardContextMenu::HandleMenuMsg2(UINT uMsg, WPARAM wParam, LPARAM lParam, LRESULT *plResult)
 {
     const UINT FolderFirst = m_First + m_DefaultEnd;
     MENU_HANDLER *Handler;
@@ -1655,7 +1659,7 @@ STDMETHODIMP CDefaultContextMenu::HandleMenuMsg2(UINT uMsg, WPARAM wParam, LPARA
 
 static HRESULT CreateDefaultMenu(const DEFCONTEXTMENU *Definition, LPFNDFMCALLBACK Function, REFIID Id, void **Object)
 {
-    return ShellObjectCreatorInit<CDefaultContextMenu>(Definition, Function, Id, Object);
+    return ShellObjectCreatorInit<CStandardContextMenu>(Definition, Function, Id, Object);
 }
 
 /*************************************************************************
