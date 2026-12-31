@@ -8,12 +8,9 @@ COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
 set(SmbIncludes ${LIBERNT_HOST_SOURCE_ROOT}/drivers/filesystems/mrxsmb
     ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/libsmb2/include)
 host_c_test(NAME smbc.account SOURCE t_account.c)
-host_c_test(NAME smbc.log SOURCE t_log.c INCLUDES ${SmbIncludes}
-    DEFINES __u_char_defined _SYS_SELECT_H __timeval_defined)
+host_c_test(NAME smbc.log SOURCE t_log.c INCLUDES ${SmbIncludes})
 host_c_test(NAME smbc.status SOURCE t_status.c)
-# winsock2.h declares these itself; the C library of the host must not
-host_c_test(NAME smbc.wait SOURCE t_wait.c INCLUDES ${SmbIncludes}
-    DEFINES __u_char_defined _SYS_SELECT_H __timeval_defined)
+host_c_test(NAME smbc.wait SOURCE t_wait.c INCLUDES ${SmbIncludes})
 host_c_test(NAME smbc.channel SOURCE t_channel.c COMPONENT mrxsmb)
 host_c_test(NAME smbc.shutdown SOURCE t_shutdown.c COMPONENT mrxsmb)
 host_c_test(NAME smbc.rdbss SOURCE t_rdbss.c COMPONENT rdbsslib)
@@ -24,41 +21,33 @@ host_c_test(NAME smbc.security SOURCE t_security.c COMPONENT mrxsmb)
 host_c_test(NAME smbc.open SOURCE t_open.c COMPONENT mrxsmb)
 host_c_test(NAME smbc.control SOURCE t_control.c COMPONENT mrxsmb)
 host_c_test(NAME smbc.pipe SOURCE t_pipe.c COMPONENT mrxsmb)
-host_c_test(NAME smbc.engine SOURCE t_engine.c INCLUDES ${SmbIncludes}
-    DEFINES __u_char_defined _SYS_SELECT_H __timeval_defined)
-host_c_test(NAME smbc.service SOURCE t_service.c INCLUDES ${SmbIncludes}
-    DEFINES __u_char_defined _SYS_SELECT_H __timeval_defined)
-host_c_test(NAME smbc.logon SOURCE t_logon.c INCLUDES ${SmbIncludes}
-    DEFINES __u_char_defined _SYS_SELECT_H __timeval_defined)
-host_c_test(NAME smbc.credstore SOURCE t_credstore.c INCLUDES ${SmbIncludes}
-    DEFINES __u_char_defined _SYS_SELECT_H __timeval_defined)
+host_c_test(NAME smbc.engine SOURCE t_engine.c INCLUDES ${SmbIncludes})
+host_c_test(NAME smbc.service SOURCE t_service.c INCLUDES ${SmbIncludes})
+host_c_test(NAME smbc.logon SOURCE t_logon.c INCLUDES ${SmbIncludes})
+host_c_test(NAME smbc.credstore SOURCE t_credstore.c INCLUDES ${SmbIncludes})
 host_c_test(NAME smbc.provider SOURCE t_provider.c
     INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/base/services/smbc ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/wine
-    DEFINES UNICODE _UNICODE __u_char_defined _SYS_SELECT_H __timeval_defined)
+    DEFINES UNICODE _UNICODE)
 host_c_test(NAME smbc.shares SOURCE t_shares.c INCLUDES ${SmbIncludes}
-    DEFINES UNICODE _UNICODE __u_char_defined _SYS_SELECT_H __timeval_defined)
+    DEFINES UNICODE _UNICODE)
 host_c_test(NAME smbc.servers SOURCE t_servers.c
-    DEFINES UNICODE _UNICODE __u_char_defined _SYS_SELECT_H __timeval_defined)
+    DEFINES UNICODE _UNICODE)
 host_c_test(NAME smbc.letters SOURCE t_letters.c INCLUDES ${SmbIncludes} DEFINES UNICODE _UNICODE)
 host_c_test(NAME smbc.mappings SOURCE t_mappings.c INCLUDES ${SmbIncludes}
-    DEFINES UNICODE _UNICODE __u_char_defined _SYS_SELECT_H __timeval_defined)
+    DEFINES UNICODE _UNICODE)
 host_c_test(NAME smbc.readahead SOURCE t_readahead.c)
-host_c_test(NAME smbc.discovery SOURCE t_discovery.c INCLUDES ${SmbIncludes}
-    DEFINES __u_char_defined _SYS_SELECT_H __timeval_defined)
+host_c_test(NAME smbc.discovery SOURCE t_discovery.c INCLUDES ${SmbIncludes})
 # the readers of the client itself with the sanitizers, which see what damaged data reads outside of a buffer
 host_c_test(NAME smbc.damaged SOURCE t_damaged.c INCLUDES ${SmbIncludes}
-    DEFINES __u_char_defined _SYS_SELECT_H __timeval_defined
     OPTIONS -fsanitize=address,undefined -fno-sanitize=alignment -fno-omit-frame-pointer LIBS -fsanitize=address,undefined)
-host_c_test(NAME smbc.workers SOURCE t_workers.c
-    DEFINES __u_char_defined _SYS_SELECT_H __timeval_defined)
+host_c_test(NAME smbc.workers SOURCE t_workers.c)
 host_c_test(NAME smbc.ccm SOURCE t_ccm.c INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/libsmb2/include)
 host_c_test(NAME smbc.uio SOURCE t_uio.c SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/libsmb2/port/smb2_uio.c
-    DEFINES _WINDOWS WIN32_LEAN_AND_MEAN SMB2_EXTERNAL_UIO __u_char_defined _SYS_SELECT_H __timeval_defined
+    DEFINES _WINDOWS WIN32_LEAN_AND_MEAN SMB2_EXTERNAL_UIO
     OPTIONS -O2 -w "SHELL:-include sys/types.h")
 host_c_test(NAME smbc.cancel SOURCE t_cancel.c INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/libsmb2/include
     ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/libsmb2/include/smb2 ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/libsmb2/lib
     DEFINES _WINDOWS WIN32_LEAN_AND_MEAN SMB2_EXTERNAL_UIO STDC_HEADERS HAVE_STDINT_H HAVE_STDLIB_H HAVE_STRING_H HAVE_TIME_H
-        __u_char_defined _SYS_SELECT_H __timeval_defined
     OPTIONS -w)
 
 # The whole library as it is, over a socket pair
