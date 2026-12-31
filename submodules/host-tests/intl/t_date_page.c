@@ -6,9 +6,9 @@
  */
 
 #include <stdarg.h>
+#include <wctype.h>
 #include <windef.h>
 
-INT iswalnum(WCHAR Char);
 INT _wtoi(PCWSTR Text);
 PWSTR _itow(INT Value, PWSTR Text, INT Radix);
 
@@ -32,11 +32,6 @@ static UINT LastError, Errors;
 static ULONG TwoDigitYearMax;
 static BOOL SampleFails;
 static WCHAR SavedYear[16];
-
-INT iswalnum(WCHAR Char)
-{
-    return (Char >= L'0' && Char <= L'9') || (Char >= L'A' && Char <= L'Z') || (Char >= L'a' && Char <= L'z');
-}
 
 INT _wtoi(PCWSTR Text)
 {
