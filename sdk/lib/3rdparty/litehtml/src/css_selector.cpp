@@ -981,4 +981,35 @@ namespace litehtml
         return result;
     }
 
+    void css_selector::note_dependencies()
+    {
+        m_depends_on_others = m_looks_inside = false;
+        for(const css_selector* part = this; part; part = part->m_left.get())
+        {
+            if(part->m_left && is_one_of(part->m_combinator, combinator_adjacent_sibling, combinator_general_sibling))
+            {
+                m_depends_on_others = true;
+            }
+            for(const auto& attr : part->m_right.m_attrs)
+            {
+                if(attr.type != select_pseudo_class)
+                {
+                    continue;
+                }
+                m_looks_inside = m_looks_inside || attr.name == _has_;
+                if(!is_one_of(attr.name, _is_, _where_, _not_, _hover_, _active_, _focus_, _focus_visible_, _link_, _root_,
+                              _lang_, _checked_, _disabled_, _enabled_, _placeholder_shown_))
+                {
+                    m_depends_on_others = true;
+                }
+                for(const auto& nested : attr.selector_list)
+                {
+                    nested->note_dependencies();
+                    m_depends_on_others = m_depends_on_others || nested->m_depends_on_others;
+                    m_looks_inside      = m_looks_inside || nested->m_looks_inside;
+                }
+            }
+        }
+    }
+
 } // namespace litehtml

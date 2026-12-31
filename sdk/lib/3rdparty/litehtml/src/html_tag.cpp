@@ -2252,6 +2252,48 @@ namespace litehtml
 
     void litehtml::html_tag::apply_placeholder_style(const style& /*style*/) {}
 
+    bool litehtml::html_tag::styles_hold(const litehtml::css& stylesheet, bool siblings, selector_matches& matches)
+    {
+        const auto may_change = [siblings](const css_selector& selector) {
+            return siblings ? selector.m_depends_on_others : selector.m_looks_inside;
+        };
+        for(const auto& used : m_used_styles)
+        {
+            const css_selector& selector = *used.m_selector;
+            if(may_change(selector))
+            {
+                const int  result = select(selector, false);
+                const bool now    = result != select_no_match && selector.is_media_valid() &&
+                                 (!(result & select_match_pseudo_class) || select(selector, true) != select_no_match);
+                if(result == select_no_match || now != used.m_used)
+                {
+                    return false;
+                }
+            }
+        }
+        if(siblings)
+        {
+            for(const auto& found : matches.find(*this))
+            {
+                const auto& selector = stylesheet.selectors()[found.index];
+                if(found.again && select(*selector, false) != select_no_match &&
+                   std::none_of(m_used_styles.begin(), m_used_styles.end(),
+                                [&selector](const used_selector& used) { return used.m_selector == selector; }))
+                {
+                    return false;
+                }
+            }
+        }
+        return std::all_of(m_selection_used_styles.begin(), m_selection_used_styles.end(),
+                           [&](const used_selector& used) {
+                               const css_selector& selector = *used.m_selector;
+                               return !may_change(selector) ||
+                                      used.m_used == (selector.is_media_valid() &&
+                                                      select(selector_without_selection_pseudo_element(selector), true) !=
+                                                          select_no_match);
+                           });
+    }
+
     void litehtml::html_tag::refresh_styles(bool recursive)
     {
         for(auto& el : m_children)

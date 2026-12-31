@@ -18,47 +18,73 @@ struct Page
 {
     std::shared_ptr<int> Document;
     std::string Html;
+    lntweb::PageState State;
+    unsigned Changes = 0;
 
-    Page(const char *Text, bool Built = true) : Document(Built ? std::make_shared<int>(1) : nullptr), Html(Text) { Alive++; }
+    Page(const char *Text, lntweb::PageState Built, bool Good = true)
+        : Document(Good ? std::make_shared<int>(1) : nullptr), Html(Text), State(Built) { Alive++; }
     ~Page() { Alive--; }
 };
 
 int
 main()
 {
+    const lntweb::PageState State = { 2, 800, 600 };
+    const lntweb::PageState Others[] = { { 3, 800, 600 }, { 2, 801, 600 }, { 2, 800, 601 } };
+
     {
         lntweb::MeasuredPage<Page> Measured;
-        Page *First = new Page("a");
+        Page *First = new Page("a", State);
 
-        CHECK(!Measured.Take("a", 0));
-        Measured.Keep(std::unique_ptr<Page>(First), 2);
-        std::unique_ptr<Page> Taken = Measured.Take("a", 2);
+        CHECK(Measured.Empty() && !Measured.Take("a", State) && !Measured.TakeAny(State));
+        Measured.Keep(std::unique_ptr<Page>(First));
+        CHECK(!Measured.Empty());
+        std::unique_ptr<Page> Taken = Measured.Take("a", State);
         CHECK(Taken.get() == First);
-        CHECK(!Measured.Take("a", 2));
-        Taken.reset();
-        CHECK(Alive == 0);
+        CHECK(Measured.Empty() && !Measured.Take("a", State));
 
-        Measured.Keep(std::make_unique<Page>("a"), 2);
-        CHECK(!Measured.Take("b", 2) && Alive == 0);
-        CHECK(!Measured.Take("a", 2));
+        Measured.Keep(std::move(Taken));
+        CHECK(!Measured.Take("b", State) && Alive == 1);
+        Taken = Measured.TakeAny(State);
+        CHECK(Taken.get() == First && Measured.Empty());
 
-        Measured.Keep(std::make_unique<Page>("a"), 2);
-        CHECK(!Measured.Take("a", 3) && Alive == 0);
+        Measured.Keep(std::move(Taken));
+        Measured.LeaveText();
+        CHECK(!Measured.Take("a", State));
+        Taken = Measured.TakeAny(State);
+        CHECK(Taken.get() == First);
 
-        Measured.Keep(std::make_unique<Page>("a"), 2);
-        Measured.Keep(std::make_unique<Page>("b"), 3);
+        First->Changes = lntweb::MeasuredPage<Page>::ChangeLimit - 1;
+        Measured.Keep(std::move(Taken));
+        Taken = Measured.TakeAny(State);
+        CHECK(Taken.get() == First);
+        First->Changes++;
+        Measured.Keep(std::move(Taken));
+        CHECK(!Measured.TakeAny(State) && Alive == 0);
+
+        for (const lntweb::PageState &Other : Others)
+        {
+            Measured.Keep(std::make_unique<Page>("a", State));
+            CHECK(!Measured.Take("a", Other) && Alive == 0);
+            Measured.Keep(std::make_unique<Page>("a", State));
+            CHECK(!Measured.TakeAny(Other) && Alive == 0);
+        }
+
+        Measured.Keep(std::make_unique<Page>("a", State));
+        Measured.Keep(std::make_unique<Page>("b", State));
         CHECK(Alive == 1);
-        CHECK(Measured.Take("b", 3));
+        CHECK(Measured.Take("b", State));
 
-        Measured.Keep(std::make_unique<Page>("a"), 2);
+        Measured.Keep(std::make_unique<Page>("a", State));
         Measured.Drop();
-        CHECK(Alive == 0 && !Measured.Take("a", 2));
+        CHECK(Alive == 0 && !Measured.Take("a", State));
 
-        Measured.Keep(std::make_unique<Page>("a", false), 2);
-        CHECK(Alive == 0 && !Measured.Take("a", 2));
-        Measured.Keep(nullptr, 2);
-        CHECK(!Measured.Take("", 2));
-        Measured.Keep(std::make_unique<Page>("a"), 2);
+        Measured.Keep(std::make_unique<Page>("a", State, false));
+        CHECK(Alive == 0 && Measured.Empty());
+        Measured.Keep(nullptr);
+        CHECK(!Measured.Take("", State));
+        Measured.LeaveText();
+        Measured.Keep(std::make_unique<Page>("a", State));
     }
     CHECK(Alive == 0);
     printf("lntweb.measured: %d failures\n", Failures);

@@ -1245,6 +1245,174 @@ TestDrawnAgain(void)
     CHECK(Different > 200 && Partly > 150);
 }
 
+class LivePicture : public PictureContainer
+{
+public:
+    SheetStore &Store;
+
+    explicit LivePicture(SheetStore &Shared) : Store(Shared) {}
+    bool keeps_document_source() const override { return true; }
+    std::shared_ptr<const litehtml::parsed_stylesheets> get_parsed_stylesheets() override { return Store.Kept; }
+    void keep_parsed_stylesheets(const std::shared_ptr<const litehtml::parsed_stylesheets> &Parsed) override { Store.Kept = Parsed; }
+    std::shared_ptr<litehtml::selector_matches> exchange_selector_matches(const std::shared_ptr<litehtml::selector_matches> &Matches) override
+    {
+        return std::exchange(Store.Matches, Matches);
+    }
+};
+
+class TreeText : public litehtml::dumper
+{
+public:
+    std::string Text;
+
+    void begin_node(const std::string &Name) override { Text += "\n<" + Name; }
+    void end_node() override { Text += ">"; }
+    void begin_attrs_group(const std::string &Name) override { Text += " " + Name; }
+    void end_attrs_group() override {}
+    void add_attr(const std::string &Name, const std::string &Value) override { Text += " " + Name + "=" + Value; }
+};
+
+static std::string
+Describe(LivePicture &Container, const litehtml::document::ptr &Document)
+{
+    litehtml::position Clip(0, 0, PictureContainer::Across, PictureContainer::Down);
+    std::string Boxes;
+    TreeText Tree;
+
+    Document->render(PictureContainer::Across);
+    Container.List = lntweb::DrawList(PictureContainer::Across, PictureContainer::Down);
+    Container.Layers.assign(1, std::vector<uint64_t>(PictureContainer::Across * PictureContainer::Down));
+    Container.Shown.clear();
+    Document->draw(0, 0, 0, &Clip);
+    Document->dump(Tree);
+    std::function<void(const litehtml::element::ptr &)> Add = [&](const litehtml::element::ptr &Element)
+    {
+        litehtml::position Place = Element->get_placement();
+        std::string Text;
+
+        if (Element->is_text())
+            Element->get_text(Text);
+        Boxes += std::string("\n") + Element->get_tagName() + " " + Text;
+        for (litehtml::pixel_t Value : { Place.x, Place.y, Place.width, Place.height, Element->css().get_font_size() })
+            Boxes += " " + std::to_string(Value.value());
+        for (const auto &Child : Element->children())
+            Add(Child);
+        Boxes += ";";
+    };
+    Add(Document->root());
+    return Boxes + Tree.Text;
+}
+
+/* A document that is changed in place is the same as one that is created from the new text */
+static void
+TestLiveDocument(void)
+{
+    static const char Sheet[] =
+        "<style>body{margin:0}p{margin:2px}.a{color:red}.b{padding:3px}.a+.b{margin-left:9px}.a~p{border:1px solid blue}"
+        "li:first-child{color:green}li:last-child{font-size:20px}:empty{height:4px}div:nth-child(2n){background:red}"
+        ".c::before{content:'x'}.c+.c::after{content:open-quote 'y'}.b .c{width:40px}.a .b span{font-size:9px}"
+        "p:only-child{background:blue}.a+div label i{color:red}#n3{height:11px}p:not(.a):first-child{width:50px}%s</style>";
+    static const char *const More[] = { "", "div:has(.a){border:2px solid green}", "li{counter-increment:n}li::before{content:counter(n)}" };
+    static const char *const Tags[] = { "div", "p", "span", "ul", "li", "label", "x-box", "table", "button", "h1", "i" };
+    static const char *const Classes[] = { "", " class=a", " class=b", " class='a b'", " class=c", " style='width:30px;color:blue'", " id=n3", " hidden" };
+    struct Node { std::string Tag, Attributes, Text; std::vector<Node> Children; };
+    unsigned Seed = 11, Live = 0, Kept = 0;
+    auto Random = [&Seed](size_t Limit) { return (Seed = Seed * 1103515245 + 12345) / 65536 % Limit; };
+    std::function<Node(int)> Make = [&](int Depth)
+    {
+        Node Result{ Tags[Random(11)], Classes[Random(8)], Random(3) ? "word " + std::to_string(Random(5)) : "", {} };
+
+        for (size_t Count = Depth < 4 ? Random(4) : 0; Count > 0; Count--)
+            Result.Children.push_back(Make(Depth + 1));
+        return Result;
+    };
+    std::function<std::string(const Node &)> Write = [&](const Node &From)
+    {
+        bool Table = From.Tag == "table";
+        std::string Result = "<" + From.Tag + From.Attributes + ">" + (Table ? "<tr><td>" : "") + From.Text;
+
+        for (const Node &Child : From.Children)
+            Result += Write(Child);
+        return Result + (Table ? "</td></tr>" : "") + "</" + From.Tag + ">";
+    };
+    std::function<Node &(Node &)> Pick = [&](Node &From) -> Node & {
+        return From.Children.empty() || !Random(4) ? From : Pick(From.Children[Random(From.Children.size())]);
+    };
+
+    for (int Round = 0; Round < 60; Round++)
+    {
+        SheetStore Store;
+        char Style[2048];
+        Node Body{ "body", "", "", { Make(0), Make(0), Make(0), Make(0) } };
+        std::unique_ptr<LivePicture> Container(new LivePicture(Store));
+        litehtml::document::ptr Document;
+
+        snprintf(Style, sizeof(Style), Sheet, More[Round % 3]);
+        for (int Step = 0; Step < 25; Step++)
+        {
+            std::string Html = std::string("<!DOCTYPE html><title>t</title>") + Style + Write(Body);
+            LivePicture Fresh(Store);
+            litehtml::document::ptr Expected = Load(Fresh, Html);
+            litehtml::element::ptr Before = Document ? Document->root()->children().back() : nullptr;
+
+            if (Document && Document->update_from_string(Html))
+            {
+                Live++;
+                Document->render(1000);
+                Kept += Document->root()->children().back() == Before;
+            }
+            else
+            {
+                Document.reset();
+                Container.reset(new LivePicture(Store));
+                Document = Load(*Container, Html);
+            }
+            std::string New = Describe(*Container, Document), Right = Describe(Fresh, Expected);
+            if (New != Right || Container->Layers[0] != Fresh.Layers[0])
+            {
+                size_t At = std::mismatch(New.begin(), New.begin() + std::min(New.size(), Right.size()), Right.begin()).first - New.begin();
+
+                printf("round %d step %d differs at %s\ninstead of %s\nin %s\n", Round, Step, New.substr(At < 90 ? 0 : At - 90, 180).c_str(),
+                       Right.substr(At < 90 ? 0 : At - 90, 180).c_str(), Html.substr(Html.find("</style>")).c_str());
+                Fail(__LINE__, "the changed document is not the new one");
+                return;
+            }
+            Node &Place = Pick(Body);
+            switch (Random(6))
+            {
+                case 0: Place.Text = "text " + std::to_string(Random(9)); break;
+                case 1: Place.Attributes = Classes[Random(8)]; break;
+                case 2: Place.Children.insert(Place.Children.begin() + Random(Place.Children.size() + 1), Make(2)); break;
+                case 3: if (!Place.Children.empty()) Place.Children.erase(Place.Children.begin() + Random(Place.Children.size())); break;
+                case 4: if (Place.Children.size() > 1) std::swap(Place.Children.front(), Place.Children.back()); break;
+            }
+        }
+    }
+    static const char *const Pairs[][3] =
+    {
+        { "div:has(.a){height:50px}", "<div><p><i>1</i></p></div>", "<div><p><i class=a>1</i></p></div>" },
+        { ".a+div label i{font-size:30px}", "<p>1</p><div><label><i>2</i></label></div>", "<p class=a>1</p><div><label><i>2</i></label></div>" },
+        { "p:empty{height:50px}", "<p>1</p>2", "<p></p>2" },
+        { "p:last-child{height:50px}", "<p>1</p>", "<p>1</p><p>2</p>" },
+    };
+    for (const auto &Pair : Pairs)
+    {
+        SheetStore Store;
+        LivePicture Changed(Store), Fresh(Store);
+        std::string Start = std::string("<!DOCTYPE html><style>") + Pair[0] + "</style><body>";
+        litehtml::document::ptr Document = Load(Changed, Start + Pair[1]), Expected = Load(Fresh, Start + Pair[2]);
+        std::string Old = Describe(Changed, Document);
+
+        CHECK(Document->update_from_string(Start + Pair[2]));
+        Document->render(1000);
+        std::string New = Describe(Changed, Document);
+        CHECK(New == Describe(Fresh, Expected));
+        CHECK(New != Old);
+    }
+    printf("%u of 1440 documents were changed in place, %u kept their body\n", Live, Kept);
+    CHECK(Live > 700 && Kept > 600);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1289,6 +1457,7 @@ main(int argc, char **argv)
     TestGeneratedOnce();
     TestLaidOutOnce();
     TestDrawnAgain();
+    TestLiveDocument();
     TestMatchesOnce();
     TestSameStyles();
     printf("lntweb.layout: %d failures\n", Failures);

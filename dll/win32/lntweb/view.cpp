@@ -67,6 +67,8 @@ struct View
     std::shared_ptr<Script> Engine;
     std::shared_ptr<LayoutSnapshot> Snapshot;
     std::string Html;
+    PageState State;
+    unsigned Changes = 0;
     ViewSink *Sink = nullptr;
     bool WakePosted = false;
     std::map<std::string, std::deque<std::string>> Sent;
@@ -134,7 +136,49 @@ BuildDocument(const std::shared_ptr<Resources> &Cache, const std::string &Html, 
         Result->Document.reset();
     }
     Result->Html = Html;
+    Result->State.Width = Width;
+    Result->State.Height = Height;
     return Result;
+}
+
+/* The page is of no use anymore when this fails */
+bool
+ChangeDocument(LoadResult &Page, const std::string &Html)
+{
+    try
+    {
+        Page.Owner->LookForImages();
+        if (!Page.Document->update_from_string(Html))
+            return false;
+        LayOut(*Page.Document, Page.State.Width);
+        Page.Html = Html;
+        Page.Changes++;
+        return true;
+    }
+    catch (...)
+    {
+        return false;
+    }
+}
+
+/* Lets a page go that the window does not show anymore */
+static void
+GiveBack(View *Self, std::unique_ptr<LoadResult> Page, const std::vector<std::shared_ptr<Control>> &Controls)
+{
+    if (!Self->Engine || !Page->Document || !Page->Owner || !Page->Owner->HasViewport(Page->State.Width, Page->State.Height))
+        return;
+    for (const auto &Field : Controls)
+        Field->Clipped = Field->CutOff = Field->CaretHidden = false;
+    Page->Owner->SetClickHandler(nullptr, nullptr);
+    try
+    {
+        Page->Document->on_mouse_leave([](const litehtml::position &) {});
+    }
+    catch (...)
+    {
+        return;
+    }
+    GivePageBack(Self->Engine, std::move(Page));
 }
 
 static bool
@@ -1533,6 +1577,7 @@ Adopt(View *Self, LoadResult *Result)
     std::vector<std::shared_ptr<Control>> Old = std::move(Self->Controls);
     std::shared_ptr<litehtml::document> OldDocument = std::move(Self->Document);
     std::unique_ptr<Container> OldOwner = std::move(Self->Owner);
+    std::unique_ptr<LoadResult> OldPage;
     bool Keep = Result->Rerender && Self->Scripted && Result->Document;
     bool HadFocus = IsChild(Self->Hwnd, GetFocus()) != FALSE;
     litehtml::element::ptr Wheeled = Self->Wheel.Box();
@@ -1543,6 +1588,18 @@ Adopt(View *Self, LoadResult *Result)
     /* TODO: a scroll bar that is being dragged is let go when a script redraws the page */
     if (OldOwner && OldOwner->ThumbDrag() && GetCapture() == Self->Hwnd)
         ReleaseCapture();
+    if (Keep && OldDocument && OldOwner)
+    {
+        OldPage.reset(new (std::nothrow) LoadResult);
+        if (OldPage)
+        {
+            OldPage->Html = std::move(Self->Html);
+            OldPage->State = Self->State;
+            OldPage->Changes = Self->Changes;
+        }
+    }
+    Self->State = Result->State;
+    Self->Changes = Result->Changes;
     Self->Controls.clear();
     Self->OptionValues.clear();
     Self->Owner = std::move(Result->Owner);
@@ -1585,6 +1642,13 @@ Adopt(View *Self, LoadResult *Result)
     {
         if (Field->Window)
             DestroyWindow(Field->Window);
+        Field->Window = nullptr;
+    }
+    if (OldPage)
+    {
+        OldPage->Document = std::move(OldDocument);
+        OldPage->Owner = std::move(OldOwner);
+        GiveBack(Self, std::move(OldPage), Old);
     }
     Old.clear();
     OldDocument.reset();

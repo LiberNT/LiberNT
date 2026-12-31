@@ -213,6 +213,11 @@ namespace litehtml
         void calc_specificity();
         bool is_media_valid() const;
         void add_media_to_doc(document* doc) const;
+        // Set when the sheet is sorted: whether the answer for an element can change with its siblings or its
+        // contents, and whether a :has() is anywhere in the selector.
+        bool m_depends_on_others = true;
+        bool m_looks_inside      = true;
+        void note_dependencies();
     };
 
     inline bool css_selector::is_media_valid() const

@@ -1564,6 +1564,17 @@ Resources::FinishPicture()
     return Draw;
 }
 
+/* The pictures that were not there yet when the document asked for them */
+void
+Container::LookForImages()
+{
+    for (auto &Entry : m_Images)
+    {
+        if (!Entry.second.Surface)
+            m_Cache->FindImage(Entry.first, Entry.second);
+    }
+}
+
 litehtml::uint_ptr
 Container::load_image(const std::string &Source, const std::string &BaseUrl, bool)
 {

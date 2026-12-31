@@ -152,6 +152,117 @@ namespace litehtml
             }
             return source.substr(element.start_pos.offset, end - element.start_pos.offset);
         }
+
+        // Elements that only hold their children. The others look at their contents when they are created or
+        // styled, so they are created again when anything in them changes.
+        bool only_holds_children(const GumboNode* node)
+        {
+            if(node->type != GUMBO_NODE_ELEMENT || node->v.element.tag_namespace != GUMBO_NAMESPACE_HTML)
+            {
+                return false;
+            }
+            switch(node->v.element.tag)
+            {
+            case GUMBO_TAG_HTML:
+            case GUMBO_TAG_HEAD:
+            case GUMBO_TAG_BODY:
+            case GUMBO_TAG_DIV:
+            case GUMBO_TAG_SPAN:
+            case GUMBO_TAG_P:
+            case GUMBO_TAG_A:
+            case GUMBO_TAG_SECTION:
+            case GUMBO_TAG_ARTICLE:
+            case GUMBO_TAG_ASIDE:
+            case GUMBO_TAG_NAV:
+            case GUMBO_TAG_MAIN:
+            case GUMBO_TAG_HEADER:
+            case GUMBO_TAG_FOOTER:
+            case GUMBO_TAG_H1:
+            case GUMBO_TAG_H2:
+            case GUMBO_TAG_H3:
+            case GUMBO_TAG_H4:
+            case GUMBO_TAG_H5:
+            case GUMBO_TAG_H6:
+            case GUMBO_TAG_UL:
+            case GUMBO_TAG_OL:
+            case GUMBO_TAG_LI:
+            case GUMBO_TAG_DL:
+            case GUMBO_TAG_DT:
+            case GUMBO_TAG_DD:
+            case GUMBO_TAG_B:
+            case GUMBO_TAG_I:
+            case GUMBO_TAG_EM:
+            case GUMBO_TAG_STRONG:
+            case GUMBO_TAG_SMALL:
+            case GUMBO_TAG_FIGURE:
+            case GUMBO_TAG_FIGCAPTION:
+            case GUMBO_TAG_FORM:
+            case GUMBO_TAG_TABLE:
+            case GUMBO_TAG_TBODY:
+            case GUMBO_TAG_THEAD:
+            case GUMBO_TAG_TFOOT:
+            case GUMBO_TAG_TR:
+            case GUMBO_TAG_TD:
+            case GUMBO_TAG_TH:
+            case GUMBO_TAG_UNKNOWN:
+                return true;
+            default:
+                return false;
+            }
+        }
+
+        // The text says everything about the node, for a whole one also about its contents.
+        void add_node_text(std::string& text, const GumboNode* node, bool whole)
+        {
+            const auto add = [&text](const char* part, std::size_t length) {
+                text += std::to_string(length);
+                text += ':';
+                text.append(part, length);
+            };
+            text += static_cast<char>('0' + node->type);
+            if(node->type != GUMBO_NODE_ELEMENT)
+            {
+                add(node->v.text.text, strlen(node->v.text.text));
+                return;
+            }
+            const GumboElement& el  = node->v.element;
+            const char*         tag = gumbo_normalized_tagname(el.tag);
+            text += static_cast<char>('0' + el.tag_namespace);
+            if(tag[0])
+            {
+                add(tag, strlen(tag));
+            } else
+            {
+                GumboStringPiece name = el.original_tag;
+                gumbo_tag_from_original_text(&name);
+                add(name.data ? name.data : "", name.length);
+            }
+            for(unsigned int i = 0; i < el.attributes.length; i++)
+            {
+                const auto* attr = static_cast<const GumboAttribute*>(el.attributes.data[i]);
+                add(attr->name, strlen(attr->name));
+                add(attr->value, strlen(attr->value));
+            }
+            for(unsigned int i = 0; whole && i < el.children.length; i++)
+            {
+                add_node_text(text, static_cast<const GumboNode*>(el.children.data[i]), true);
+            }
+            text += ';';
+        }
+
+        bool has_sibling_rules(const css& sheet)
+        {
+            return std::any_of(sheet.selectors().begin(), sheet.selectors().end(), [](const css_selector::ptr& selector) {
+                for(const css_selector* part = selector.get(); part->m_left; part = part->m_left.get())
+                {
+                    if(is_one_of(part->m_combinator, combinator_adjacent_sibling, combinator_general_sibling))
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            });
+        }
     } // namespace
 
     document::document(document_container* container)
@@ -205,7 +316,11 @@ namespace litehtml
         root_elements.reserve(1);
         {
             LITEHTML_PERF_SCOPE("parse: document::create_node");
-            doc->create_node(output->root, root_elements, true, true, &doc->m_text);
+            if(container->keeps_document_source())
+            {
+                doc->m_source = std::make_unique<source_node>();
+            }
+            doc->create_node(output->root, root_elements, true, true, &doc->m_text, doc->m_source.get());
         }
         element::ptr root;
         if(!root_elements.empty())
@@ -347,6 +462,7 @@ namespace litehtml
                 parsed->rules->set_cascade_scope(cascade_scope_author);
             }
             const std::shared_ptr<const litehtml::css> rules = reuse ? kept->rules : parsed->rules;
+            m_rules                                          = rules;
             // The media lists of the shared rules are templates; share() returns those of this document.
             const size_t own_media_lists = m_media_lists.size();
             for(size_t i = 0; !reuse && i < parsed->sheets.size(); i++)
@@ -618,9 +734,17 @@ namespace litehtml
         return ret;
     }
 
-    void document::append_node_to_parent(void* gnode, element& parent, bool parseTextNode, const std::string* source)
+    void document::append_node_to_parent(void* gnode, element& parent, bool parseTextNode, const std::string* source,
+                                         source_node* kept)
     {
-        auto* node = static_cast<GumboNode*>(gnode);
+        auto*             node  = static_cast<GumboNode*>(gnode);
+        const std::size_t first = parent.m_children.size();
+        if(kept)
+        {
+            kept->whole = !only_holds_children(node);
+            kept->text.clear();
+            add_node_text(kept->text, node, kept->whole);
+        }
         switch(node->type)
         {
         case GUMBO_NODE_ELEMENT:
@@ -631,7 +755,13 @@ namespace litehtml
                     ret->m_children.reserve(node->v.element.children.length);
                     for(unsigned int i = 0; i < node->v.element.children.length; i++)
                     {
-                        append_node_to_parent(node->v.element.children.data[i], *ret, parseTextNode, source);
+                        source_node* inner = nullptr;
+                        if(kept && !kept->whole)
+                        {
+                            kept->children.push_back(std::make_unique<source_node>());
+                            inner = kept->children.back().get();
+                        }
+                        append_node_to_parent(node->v.element.children.data[i], *ret, parseTextNode, source, inner);
                     }
                     parent.appendChild(ret);
                 }
@@ -684,10 +814,14 @@ namespace litehtml
         default:
             break;
         }
+        if(kept)
+        {
+            kept->elements.assign(parent.m_children.begin() + static_cast<std::ptrdiff_t>(first), parent.m_children.end());
+        }
     }
 
     void document::create_node(void* gnode, elements_list& elements, bool parseTextNode, bool process_root,
-                               const std::string* source)
+                               const std::string* source, source_node* kept)
     {
         auto* node = static_cast<GumboNode*>(gnode);
         switch(node->type)
@@ -702,7 +836,17 @@ namespace litehtml
                         ret->m_children.reserve(node->v.element.children.length);
                         for(unsigned int i = 0; i < node->v.element.children.length; i++)
                         {
-                            append_node_to_parent(node->v.element.children.data[i], *ret, parseTextNode, source);
+                            if(kept)
+                            {
+                                kept->children.push_back(std::make_unique<source_node>());
+                            }
+                            append_node_to_parent(node->v.element.children.data[i], *ret, parseTextNode, source,
+                                                  kept ? kept->children.back().get() : nullptr);
+                        }
+                        if(kept)
+                        {
+                            add_node_text(kept->text, node, false);
+                            kept->elements.push_back(ret);
                         }
                         elements.push_back(std::move(ret));
                     }
@@ -3760,6 +3904,296 @@ namespace litehtml
         }
         resolve_generated_quotes();
         rebuild_render_tree();
+    }
+
+    // Style sheets and counters have an effect on other elements.
+    bool document::can_replace(const element& el)
+    {
+        return !el.m_uses_counters && !is_one_of(el.tag(), _style_, _base_) &&
+               (el.tag() != _link_ || !el.get_attr("rel") || t_strcasecmp(el.get_attr("rel"), "stylesheet") != 0) &&
+               std::all_of(el.m_children.begin(), el.m_children.end(),
+                           [](const element::ptr& child) { return can_replace(*child); });
+    }
+
+    bool document::can_drop(const source_node& node) const
+    {
+        return std::all_of(node.elements.begin(), node.elements.end(),
+                           [](const element::ptr& el) { return can_replace(*el); });
+    }
+
+    bool document::styles_hold(element& el, bool siblings, bool contents, selector_matches& matches) const
+    {
+        auto* tag = dynamic_cast<html_tag*>(&el);
+        if(!tag || is_one_of(el.tag(), _style_, _link_, _base_, __tag_before_, __tag_after_))
+        {
+            return true;
+        }
+        return tag->styles_hold(m_styles, siblings, matches) &&
+               (!contents || std::all_of(el.m_children.begin(), el.m_children.end(), [&](const element::ptr& child) {
+                   return styles_hold(*child, siblings, true, matches);
+               }));
+    }
+
+    // Finds the nodes of the new text among the old ones. New nodes have no elements yet.
+    bool document::update_children(source_node& parent)
+    {
+        const GumboVector& nodes = static_cast<GumboNode*>(parent.node)->v.element.children;
+        std::vector<std::unique_ptr<source_node>> old  = std::move(parent.children);
+        std::size_t                               next = 0;
+        std::unordered_map<std::string, std::vector<std::size_t>> places;
+
+        parent.children.clear();
+        parent.children.reserve(nodes.length);
+        for(unsigned int i = 0; i < nodes.length; i++)
+        {
+            auto* node    = static_cast<GumboNode*>(nodes.data[i]);
+            auto  created = std::make_unique<source_node>();
+            created->whole = !only_holds_children(node);
+            add_node_text(created->text, node, created->whole);
+
+            std::size_t found = old.size();
+            if(next < old.size() && old[next]->text == created->text)
+            {
+                found = next;
+            } else if(node->type == GUMBO_NODE_ELEMENT)
+            {
+                if(places.empty())
+                {
+                    for(std::size_t place = next; place < old.size(); place++)
+                    {
+                        places[old[place]->text].push_back(place);
+                    }
+                }
+                const auto same = places.find(created->text);
+                if(same != places.end())
+                {
+                    const auto place = std::lower_bound(same->second.begin(), same->second.end(), next);
+                    found            = place != same->second.end() ? *place : old.size();
+                }
+            }
+            if(found < old.size())
+            {
+                for(; next < found; next++)
+                {
+                    parent.changed = true;
+                    if(!can_drop(*old[next]))
+                    {
+                        return false;
+                    }
+                }
+                next    = found + 1;
+                created = std::move(old[found]);
+            } else
+            {
+                parent.changed = true;
+                created->fresh = true;
+            }
+            created->node = node;
+            parent.children.push_back(std::move(created));
+        }
+        for(; next < old.size(); next++)
+        {
+            parent.changed = true;
+            if(!can_drop(*old[next]))
+            {
+                return false;
+            }
+        }
+        return std::all_of(parent.children.begin(), parent.children.end(), [this](const auto& child) {
+            return child->fresh || child->whole || update_children(*child);
+        });
+    }
+
+    // Gives the element of the node the children of the node, in their order.
+    void document::set_children(source_node& parent, const std::string& source)
+    {
+        element&      el = *parent.elements.front();
+        elements_list old;
+
+        old.swap(el.m_children);
+        for(const auto& child : old)
+        {
+            child->parent(nullptr);
+        }
+        const auto keep_generated = [&](string_id tag) {
+            for(const auto& child : old)
+            {
+                if(child->tag() == tag)
+                {
+                    el.appendChild(child);
+                }
+            }
+        };
+        keep_generated(__tag_before_);
+        for(auto& child : parent.children)
+        {
+            if(child->node && (child->fresh || child->stale))
+            {
+                void* node = child->node;
+
+                child        = std::make_unique<source_node>();
+                child->fresh = true;
+                append_node_to_parent(node, el, true, &source, child.get());
+            } else
+            {
+                for(const auto& same : child->elements)
+                {
+                    el.appendChild(same);
+                }
+            }
+        }
+        keep_generated(__tag_after_);
+    }
+
+    // Marks the elements that other rules match now because of their siblings or their contents.
+    bool document::find_stale(source_node& parent, bool siblings, bool inside, selector_matches& matches)
+    {
+        for(auto& child : parent.children)
+        {
+            if(child->fresh || child->elements.empty())
+            {
+                continue;
+            }
+            const bool look = siblings || child->changed;
+            if((look || inside) && !styles_hold(*child->elements.front(), look, child->whole, matches))
+            {
+                if(!can_drop(*child))
+                {
+                    return false;
+                }
+                child->stale   = true;
+                parent.changed = true;
+            } else if(!find_stale(*child, look, inside, matches))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    void document::collect_fresh(source_node& parent, const std::string& source, elements_list& fresh)
+    {
+        if(std::any_of(parent.children.begin(), parent.children.end(), [](const auto& child) { return child->stale; }))
+        {
+            set_children(parent, source);
+        }
+        parent.changed = false;
+        parent.node    = nullptr;
+        for(auto& child : parent.children)
+        {
+            if(child->fresh)
+            {
+                fresh.insert(fresh.end(), child->elements.begin(), child->elements.end());
+                child->fresh = false;
+            } else
+            {
+                collect_fresh(*child, source, fresh);
+            }
+        }
+    }
+
+    bool document::update_from_string(const std::string& text)
+    {
+        if(!m_source || !m_root || !m_rules || m_user_css || m_rules->has_import() || !m_master_css ||
+           has_sibling_rules(*m_master_css) || m_over_element || m_active_element || m_focused_element.lock())
+        {
+            return false;
+        }
+
+        std::unique_ptr<GumboOutput, void (*)(GumboOutput*)> output(
+            nullptr, [](GumboOutput* parsed) { gumbo_destroy_output(&kGumboDefaultOptions, parsed); });
+        {
+            LITEHTML_PERF_SCOPE("update: parse text");
+            output.reset(gumbo_parse_with_options(&kGumboDefaultOptions, text.data(), text.size()));
+        }
+        const auto quirks = output->document->v.document.doc_type_quirks_mode;
+        std::string root_text;
+        add_node_text(root_text, output->root, false);
+        if(m_mode != (quirks == GUMBO_DOCTYPE_QUIRKS           ? quirks_mode
+                      : quirks == GUMBO_DOCTYPE_LIMITED_QUIRKS ? limited_quirks_mode
+                                                               : no_quirks_mode) ||
+           root_text != m_source->text)
+        {
+            return false;
+        }
+
+        m_source->node = output->root;
+        {
+            LITEHTML_PERF_SCOPE("update: compare");
+            if(!update_children(*m_source))
+            {
+                return false;
+            }
+        }
+        const auto place = [&](const auto& self, source_node& parent) -> void {
+            if(parent.changed)
+            {
+                set_children(parent, text);
+            }
+            for(auto& child : parent.children)
+            {
+                if(!child->fresh)
+                {
+                    self(self, *child);
+                }
+            }
+        };
+        place(place, *m_source);
+
+        auto matches = m_container->exchange_selector_matches(nullptr);
+        if(!matches || !matches->made_for(m_rules))
+        {
+            matches = std::make_shared<selector_matches>(m_rules);
+        }
+        matches->begin();
+        {
+            LITEHTML_PERF_SCOPE("update: check rules");
+            const auto& rules  = m_rules->selectors();
+            const bool  inside = std::any_of(rules.begin(), rules.end(),
+                                             [](const css_selector::ptr& rule) { return rule->m_looks_inside; });
+            if(((inside || m_source->changed) && !styles_hold(*m_root, m_source->changed, false, *matches)) ||
+               !find_stale(*m_source, m_source->changed, inside, *matches))
+            {
+                return false;
+            }
+        }
+
+        elements_list     fresh;
+        const std::size_t sheets = m_css.size();
+        const std::size_t media  = m_media_lists.size();
+        {
+            LITEHTML_PERF_SCOPE("update: new elements");
+            collect_fresh(*m_source, text, fresh);
+            matches->begin();
+            for(const auto& el : fresh)
+            {
+                el->apply_stylesheet(*m_master_css);
+                if(m_mode == quirks_mode)
+                {
+                    el->apply_stylesheet(pre_parsed_quirks_css());
+                }
+                el->parse_attributes();
+                m_styles.set_matches(matches);
+                el->apply_stylesheet(m_styles);
+                m_styles.set_matches(nullptr);
+                el->compute_styles();
+                if(!can_replace(*el))
+                {
+                    return false;
+                }
+            }
+        }
+        m_container->exchange_selector_matches(matches);
+        if(m_css.size() != sheets || m_media_lists.size() != media)
+        {
+            return false;
+        }
+
+        LITEHTML_PERF_SCOPE("update: render tree");
+        resolve_generated_quotes();
+        m_root_render.reset();
+        rebuild_render_tree();
+        return true;
     }
 
     void document::dump(dumper& cout)

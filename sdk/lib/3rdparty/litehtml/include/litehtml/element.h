@@ -54,6 +54,8 @@ namespace litehtml
 
       private:
         std::map<string_id, int> m_counter_values;
+        // Set when the element reads or changes a counter, which may belong to another element.
+        bool                     m_uses_counters = false;
 
       public:
         explicit element(const std::shared_ptr<document>& doc);

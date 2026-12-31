@@ -1129,6 +1129,7 @@ namespace litehtml
 
     std::string litehtml::element::get_counter_value(const std::string& counter_name)
     {
+        m_uses_counters = true;
         std::map<string_id, int>::iterator i;
         if(find_counter(_id(counter_name), i))
         {
@@ -1139,6 +1140,7 @@ namespace litehtml
 
     std::string litehtml::element::get_counters_value(const string_vector& parameters)
     {
+        m_uses_counters = true;
         std::string result;
         if(parameters.size() >= 2)
         {
@@ -1240,6 +1242,7 @@ namespace litehtml
 
     void litehtml::element::increment_counter(const string_id& counter_name_id, int increment)
     {
+        m_uses_counters = true;
         std::map<string_id, int>::iterator i;
         if(find_counter(counter_name_id, i))
         {
@@ -1253,6 +1256,7 @@ namespace litehtml
 
     void litehtml::element::reset_counter(const string_id& counter_name_id, int value)
     {
+        m_uses_counters = true;
         m_counter_values[counter_name_id] = value;
     }
 

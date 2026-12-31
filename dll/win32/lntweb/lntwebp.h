@@ -28,6 +28,7 @@
 #include <set>
 #include <string>
 #include <vector>
+#include "measuredpage.h"
 
 #include <libernt/lntweb.h>
 
@@ -141,6 +142,9 @@ public:
     ~Container() override;
 
     void SetViewport(int Width, int Height) { m_ViewportWidth = Width; m_ViewportHeight = Height; }
+    bool HasViewport(int Width, int Height) const { return m_ViewportWidth == Width && m_ViewportHeight == Height; }
+    void LookForImages();
+    bool keeps_document_source() const override { return true; }
     std::string Resolve(const std::string &Reference, const std::string &Base = std::string()) const;
     const std::string &BaseUrl() const { return m_BaseUrl; }
     HCURSOR Cursor() const { return m_Cursor; }
@@ -319,6 +323,8 @@ struct LoadResult
     std::unique_ptr<Container> Owner;
     std::shared_ptr<litehtml::document> Document;
     std::string Html;
+    PageState State;
+    unsigned Changes = 0;
 };
 
 struct ElementBox
@@ -547,6 +553,7 @@ struct ScriptTask
 
 class Script;
 
+bool ChangeDocument(LoadResult &Page, const std::string &Html);
 LoadResult *BuildDocument(const std::shared_ptr<Resources> &Cache, const std::string &Html, const std::string &Url,
                           int Width, int Height, int Dpi);
 std::shared_ptr<Script> StartScript(HWND View, LONG Sequence, const LNTWEB_HOST &Host,
@@ -556,6 +563,7 @@ std::shared_ptr<Script> StartScript(HWND View, LONG Sequence, const LNTWEB_HOST 
 void MeasureDocument(LoadResult &Result, int Width, int Height, LayoutSnapshot &Snapshot);
 void PostScriptTask(const std::shared_ptr<Script> &Engine, ScriptTask &&Task);
 void ResizeScript(const std::shared_ptr<Script> &Engine, int Width, int Height);
+void GivePageBack(const std::shared_ptr<Script> &Engine, std::unique_ptr<LoadResult> Page);
 void StopScript(const std::shared_ptr<Script> &Engine);
 bool EvaluateScript(const std::shared_ptr<Script> &Engine, const std::string &Code, ScriptValue &Result,
                     bool Report = false);

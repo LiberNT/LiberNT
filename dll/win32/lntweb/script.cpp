@@ -8,7 +8,6 @@
 #include "lntwebp.h"
 #include "messagegate.h"
 #include "pagetimers.h"
-#include "measuredpage.h"
 #include "renderpace.h"
 #include "resource.h"
 #include "scriptscope.h"
@@ -169,10 +168,12 @@ public:
     unsigned FontChanges = 0;
     size_t MeasuredFonts = 0;
     MeasuredPage<LoadResult> Measured;
+    std::unique_ptr<LoadResult> Returned;
     std::shared_ptr<LayoutSnapshot> Snapshot;
     DocumentInfo Info;
 
     void Measure();
+    std::unique_ptr<LoadResult> BuildPage(const std::string &Text, size_t Fonts);
     void Draw();
     void StartPictures();
 
@@ -1577,6 +1578,30 @@ NativeEvalModule(JSContext *Context, JSValueConst, int Count, JSValueConst *Argu
     return Result;
 }
 
+/* Changes a page that is not used anymore when there is one */
+std::unique_ptr<LoadResult>
+Script::BuildPage(const std::string &Text, size_t Fonts)
+{
+    const PageState State = { Fonts, (int)Width, (int)Height };
+    std::unique_ptr<LoadResult> Page;
+
+    if (Measured.Empty())
+    {
+        AcquireSRWLockExclusive(&Lock);
+        Page.swap(Returned);
+        ReleaseSRWLockExclusive(&Lock);
+        Measured.Keep(std::move(Page));
+    }
+    Page = Measured.TakeAny(State);
+    if (Page && ChangeDocument(*Page, Text))
+        return Page;
+    Page.reset();
+    Page.reset(BuildDocument(Cache, Text, Url, State.Width, State.Height, Dpi));
+    if (Page)
+        Page->State.Fonts = Fonts;
+    return Page;
+}
+
 void
 Script::Measure()
 {
@@ -1602,10 +1627,10 @@ Script::Measure()
     if (Current)
         return;
     MeasuredFonts = Fonts;
-    std::unique_ptr<LoadResult> Result(BuildDocument(Cache, Text, Url, Width, Height, Dpi));
+    std::unique_ptr<LoadResult> Result = BuildPage(Text, Fonts);
     if (Result)
-        MeasureDocument(*Result, Width, Height, *Snapshot);
-    Measured.Keep(std::move(Result), Fonts);
+        MeasureDocument(*Result, Result->State.Width, Result->State.Height, *Snapshot);
+    Measured.Keep(std::move(Result));
     Restart(this);
 }
 
@@ -2665,10 +2690,11 @@ Script::FinishRequests()
 void
 Script::Post(const std::string &Text, bool Scripted, bool Rerender, LONG Stamp)
 {
-    LoadResult *Result = Measured.Take(Text, Cache->FontsLoaded()).release();
+    size_t Fonts = Cache->FontsLoaded();
+    LoadResult *Result = Measured.Take(Text, { Fonts, (int)Width, (int)Height }).release();
 
     if (!Result)
-        Result = BuildDocument(Cache, Text, Url, Width, Height, Dpi);
+        Result = BuildPage(Text, Fonts).release();
     if (!Result)
         return;
     Result->Sequence = Sequence;
@@ -2701,7 +2727,7 @@ Script::Render(bool First)
     bool Again = NewPictures;
 
     if (Again)
-        Measured.Drop();
+        Measured.LeaveText();
     NewPictures = false;
     if (!First && !Needed && !Again)
     {
@@ -2977,6 +3003,14 @@ ResizeScript(const std::shared_ptr<Script> &Engine, int Width, int Height)
         return;
     InterlockedExchange(&Engine->Width, std::max(Width, 1));
     InterlockedExchange(&Engine->Height, std::max(Height, 1));
+}
+
+void
+GivePageBack(const std::shared_ptr<Script> &Engine, std::unique_ptr<LoadResult> Page)
+{
+    AcquireSRWLockExclusive(&Engine->Lock);
+    Engine->Returned.swap(Page);
+    ReleaseSRWLockExclusive(&Engine->Lock);
 }
 
 void

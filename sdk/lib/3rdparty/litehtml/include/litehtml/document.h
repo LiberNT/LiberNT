@@ -85,6 +85,20 @@ namespace litehtml
         std::shared_ptr<element>      m_root;
         std::shared_ptr<render_item>  m_root_render;
         document_container*           m_container;
+        // What the elements were created from, see update_from_string().
+        struct source_node
+        {
+            std::string                               text;             // of the node itself, or with all it contains
+            bool                                      whole   = false; // the contents are part of the text
+            bool                                      fresh   = false; // the elements have no styles yet
+            bool                                      stale   = false; // the elements have to be created again
+            bool                                      changed = false; // other children than before
+            void*                                     node    = nullptr; // only while the document is updated
+            std::vector<std::shared_ptr<element>>     elements;
+            std::vector<std::unique_ptr<source_node>> children;
+        };
+        std::unique_ptr<source_node>         m_source;
+        std::shared_ptr<const litehtml::css> m_rules;
         fonts_map                     m_fonts;
         css_text::vector              m_css;
         litehtml::css                 m_styles;
@@ -338,6 +352,10 @@ namespace litehtml
         }
 
         void append_children_from_string(element& parent, const char* str, bool replace_existing);
+        // Turns the document into the one that createFromString() creates from the UTF-8 text, but keeps the
+        // elements that are the same. Needs document_container::keeps_document_source(). When it returns false the
+        // document is of no use anymore. The layout is missing afterwards.
+        bool update_from_string(const std::string& text);
         void dump(dumper& cout);
 
         // see doc/document_createFromString.md
@@ -368,9 +386,17 @@ namespace litehtml
 
         GumboOutput* parse_html(estring str);
         void         create_node(void* gnode, elements_list& elements, bool parseTextNode, bool process_root,
-                                 const std::string* source);
+                                 const std::string* source, source_node* kept = nullptr);
         std::shared_ptr<element> create_gumbo_element(void* gnode, bool& parseTextNode, const std::string* source);
-        void         append_node_to_parent(void* gnode, element& parent, bool parseTextNode, const std::string* source);
+        void         append_node_to_parent(void* gnode, element& parent, bool parseTextNode, const std::string* source,
+                                           source_node* kept = nullptr);
+        bool         update_children(source_node& parent);
+        bool         find_stale(source_node& parent, bool siblings, bool inside, selector_matches& matches);
+        void         set_children(source_node& parent, const std::string& source);
+        static bool  can_replace(const element& el);
+        bool         can_drop(const source_node& node) const;
+        bool         styles_hold(element& el, bool siblings, bool contents, selector_matches& matches) const;
+        void         collect_fresh(source_node& parent, const std::string& source, elements_list& fresh);
         bool         update_media_lists(const media_features& features);
         bool         update_styles(const std::function<void(const position&)>& redraw_box);
         bool         change_focus(const std::shared_ptr<element>& el, bool focus_visible);

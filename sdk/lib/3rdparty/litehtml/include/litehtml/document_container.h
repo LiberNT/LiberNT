@@ -210,6 +210,11 @@ namespace litehtml
         {
             return nullptr;
         }
+        // Whether documents remember their source, which document::update_from_string() needs.
+        virtual bool keeps_document_source() const
+        {
+            return false;
+        }
         virtual void get_viewport(litehtml::position& viewport) const                                 = 0;
         virtual litehtml::element::ptr create_element(const char* tag_name, const litehtml::string_map& attributes,
                                                       const std::shared_ptr<litehtml::document>& doc) = 0;

@@ -75,6 +75,9 @@ namespace litehtml
         const char* get_attr(const char* name, const char* def = nullptr) const override;
         void        apply_stylesheet(const litehtml::css& stylesheet) override;
         void        refresh_styles(bool recursive = true) override;
+        // Whether the same rules as before match after the contents changed, or also the siblings. The ancestors,
+        // the attributes and the style sheets have to be the same.
+        bool        styles_hold(const litehtml::css& stylesheet, bool siblings, selector_matches& matches);
 
         bool is_white_space() const override;
         bool is_body() const override;

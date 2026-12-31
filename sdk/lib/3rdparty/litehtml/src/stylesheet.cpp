@@ -555,6 +555,7 @@ namespace litehtml
         };
         for(const auto& sel : m_selectors)
         {
+            sel->note_dependencies();
             if(sel->m_style)
             {
                 sel->m_style->m_cascade_scope = m_cascade_scope;
