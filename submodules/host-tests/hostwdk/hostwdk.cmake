@@ -39,6 +39,8 @@ if(NOT EXISTS "${LIBERNT_BINARY_DIR}/sdk/include/ddk/wdm.h")
     message(STATUS "hostwdk: no target build headers in '${LIBERNT_BINARY_DIR}', the C host tests are not built")
     function(host_c_test)
     endfunction()
+    function(host_resources)
+    endfunction()
     return()
 endif()
 
@@ -265,4 +267,33 @@ function(host_c_test)
         add_test(NAME ${T_NAME}.${Case} COMMAND ${Target} ${Case})
         set_tests_properties(${T_NAME}.${Case} PROPERTIES TIMEOUT ${T_TIMEOUT})
     endforeach()
+endfunction()
+
+# host_resources(<test name> <script.rc> [<definitions>])
+# Compiles the whole resource script with the language definitions given, for which HOSTWDK_WINDRES has to be found; the test reads its strings through <hostres.h>.
+find_program(HOSTWDK_WINDRES NAMES llvm-windres)
+find_program(HOSTWDK_RC_CLANG NAMES clang)
+function(host_resources Test Script)
+    string(REPLACE "." "_" Target ${Test})
+    if(NOT TARGET ${Target})
+        return()
+    endif()
+    get_filename_component(Dir ${Script} DIRECTORY)
+    file(GLOB Languages CONFIGURE_DEPENDS ${Dir}/lang/*.rc ${Dir}/*.h)
+    set(Output ${CMAKE_CURRENT_BINARY_DIR}/${Target}.res)
+    set(Flags -I ${Dir} -I ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/wine)
+    foreach(Header IN LISTS HOSTWDK_HEADER_DIRS ITEMS ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/crt)
+        list(APPEND Flags -I ${Header})
+    endforeach()
+    foreach(Define __LIBERNT__ RC_INVOKED ${ARGN})
+        list(APPEND Flags -D${Define})
+    endforeach()
+    add_custom_command(OUTPUT ${Output}
+        COMMAND ${HOSTWDK_WINDRES} --target=x86_64-w64-mingw32 -O res --preprocessor=${HOSTWDK_RC_CLANG}
+                --preprocessor-arg=--target=x86_64-w64-mingw32 --preprocessor-arg=-E --preprocessor-arg=-nostdlibinc
+                --preprocessor-arg=-xc-header ${Flags} ${Script} ${Output}
+        DEPENDS ${Script} ${Languages}
+        VERBATIM)
+    target_sources(${Target} PRIVATE ${Output})
+    target_compile_definitions(${Target} PRIVATE "HOST_RESOURCES=\"${Output}\"")
 endfunction()

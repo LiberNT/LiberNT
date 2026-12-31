@@ -8,6 +8,7 @@
 #include <hostcrt.h>
 #include "base/shell/cmd/builtins.c"
 #include <hostwine.h>
+#include <hostres.h>
 
 #define INPUT ((HANDLE)(ULONG_PTR)7)
 #define QUESTION ((WCHAR *)(ULONG_PTR)0x1000)
@@ -23,6 +24,22 @@ HANDLE WINAPI GetStdHandle(DWORD Id) { return Id == STD_INPUT_HANDLE ? INPUT : N
 BOOL WINAPI GetConsoleMode(HANDLE Handle, LPDWORD Mode) { return Handle == INPUT; }
 RETURN_CODE WCMD_output_flush(void) { return NO_ERROR; }
 
+static int
+LoadMessage(UINT Id, WCHAR *Buffer, int Size)
+{
+    int Length = HostLoadString(LANG_FRENCH, Id, Buffer, Size);
+
+    return Length ? Length : HostLoadString(LANG_ENGLISH, Id, Buffer, Size);
+}
+
+static BOOL
+MessageIs(UINT Id, const WCHAR *Expected)
+{
+    WCHAR Text[16];
+
+    return LoadMessage(Id, Text, ARRAY_SIZE(Text)) && !wcscmp(Text, Expected);
+}
+
 int WINAPI
 LoadStringW(HINSTANCE Module, UINT Id, LPWSTR Buffer, int Size)
 {
@@ -30,9 +47,7 @@ LoadStringW(HINSTANCE Module, UINT Id, LPWSTR Buffer, int Size)
     Buffer[0] = 0;
     if (Missing)
         return 0;
-    HOST_CHECK(wcslen(TEST_LNT_OVERWRITE_KEYS) < (size_t)Size);
-    wcscpy(Buffer, TEST_LNT_OVERWRITE_KEYS);
-    return (int)wcslen(Buffer);
+    return LoadMessage(Id, Buffer, Size);
 }
 
 WCHAR *
@@ -94,8 +109,10 @@ CheckAnswer(const WCHAR *Reply, BOOL Expected, BOOL ExpectedAll, unsigned Count)
 
 int main(void)
 {
-    HOST_CHECK(wcsstr(TEST_LNT_OVERWRITE, L"(Yes/No/All)") != NULL);
-    HOST_CHECK(!wcscmp(TEST_YES, L"O") && !wcscmp(TEST_NO, L"N") && !wcscmp(TEST_ALL, L"T"));
+    WCHAR Question[128];
+
+    HOST_CHECK(LoadMessage(WCMD_LNT_OVERWRITE, Question, ARRAY_SIZE(Question)) && wcsstr(Question, L"(Yes/No/All)"));
+    HOST_CHECK(MessageIs(WCMD_YES, L"O") && MessageIs(WCMD_NO, L"N") && MessageIs(WCMD_ALL, L"T"));
     CheckAnswer(L"y", TRUE, FALSE, 1);
     CheckAnswer(L"N", FALSE, FALSE, 1);
     CheckAnswer(L"a", TRUE, TRUE, 1);

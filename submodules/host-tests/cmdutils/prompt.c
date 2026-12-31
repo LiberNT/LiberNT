@@ -9,6 +9,7 @@
 #include "base/applications/cmdutils/reg/reg.c"
 #include <hostkernel32.h>
 #include <hostwine.h>
+#include <hostres.h>
 
 #define INPUT ((HANDLE)(ULONG_PTR)7)
 #define OUTPUT ((HANDLE)(ULONG_PTR)8)
@@ -22,15 +23,28 @@ HANDLE WINAPI GetStdHandle(DWORD Id) { return Id == STD_INPUT_HANDLE ? INPUT : O
 BOOL WINAPI GetConsoleMode(HANDLE Handle, LPDWORD Mode) { return FALSE; }
 UINT WINAPI GetConsoleCP(void) { return 437; }
 
+static INT
+LoadMessage(UINT Id, PWSTR Buffer, INT Size)
+{
+    INT Length = HostLoadString(LANG_TURKISH, Id, Buffer, Size);
+
+    return Length ? Length : HostLoadString(LANG_ENGLISH, Id, Buffer, Size);
+}
+
+static BOOL
+MessageIs(UINT Id, PCWSTR Expected)
+{
+    WCHAR Text[16];
+
+    return LoadMessage(Id, Text, ARRAY_SIZE(Text)) && !lstrcmpW(Text, Expected);
+}
+
 INT WINAPI
 LoadStringW(HINSTANCE Module, UINT Id, LPWSTR Buffer, INT Size)
 {
-    PCWSTR Text = Id == STRING_DEFAULT_VALUE ? L"(Default)" : Missing ? L"" : TEST_LNT_CONFIRM_KEYS;
-
     HOST_CHECK(Id == STRING_DEFAULT_VALUE || Id == STRING_LNT_CONFIRM_KEYS);
-    HOST_CHECK(lstrlenW(Text) < Size);
-    lstrcpyW(Buffer, Text);
-    return lstrlenW(Text);
+    Buffer[0] = 0;
+    return Missing && Id == STRING_LNT_CONFIRM_KEYS ? 0 : LoadMessage(Id, Buffer, Size);
 }
 
 BOOL WINAPI
@@ -46,10 +60,10 @@ ReadFile(HANDLE File, LPVOID Buffer, DWORD Size, LPDWORD Read, LPOVERLAPPED Over
 PCWSTR
 CmdLoadString(UINT Id)
 {
-    PWSTR Text = malloc(sizeof(TEST_LNT_OVERWRITE_VALUE));
+    PWSTR Text = malloc(256 * sizeof(WCHAR));
 
-    HOST_CHECK(Id == STRING_LNT_OVERWRITE_VALUE);
-    return lstrcpyW(Text, TEST_LNT_OVERWRITE_VALUE);
+    HOST_CHECK(Id == STRING_LNT_OVERWRITE_VALUE && LoadMessage(Id, Text, 256));
+    return Text;
 }
 
 VOID
@@ -73,8 +87,10 @@ CheckAnswer(const char *Reply, BOOL Expected, unsigned Count)
 
 int main(void)
 {
-    HOST_CHECK(wcsstr(TEST_LNT_OVERWRITE_VALUE, L"(Yes/No)") != NULL);
-    HOST_CHECK(!lstrcmpW(TEST_YES, L"E") && !lstrcmpW(TEST_NO, L"H"));
+    WCHAR Question[256];
+
+    HOST_CHECK(LoadMessage(STRING_LNT_OVERWRITE_VALUE, Question, ARRAY_SIZE(Question)) && wcsstr(Question, L"(Yes/No)"));
+    HOST_CHECK(MessageIs(STRING_YES, L"E") && MessageIs(STRING_NO, L"H"));
     CheckAnswer("y", TRUE, 1);
     CheckAnswer("N", FALSE, 1);
     CheckAnswer("En", FALSE, 2);

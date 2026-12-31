@@ -15,15 +15,8 @@ host_c_test(NAME cmdutils.replace_time SOURCE replace_time.c DEFINES UNICODE _UN
             INCLUDES "${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/conutils")
 host_c_test(NAME cmdutils.sort_output SOURCE sort_output.c DEFINES _WIN32_WINNT=0xA00)
 host_c_test(NAME cmdutils.xcopy_restartable SOURCE xcopy_restartable.c DEFINES __WINESRC__)
-# reg.c passes the address of a va_list parameter, which has another type where va_list is an array
-host_c_test(NAME cmdutils.prompt SOURCE prompt.c DEFINES __WINESRC__ OPTIONS -Wno-incompatible-pointer-types)
-
-set(local "${tools}/reg/lang/tr-TR.rc")
-set(fallback "${tools}/reg/lang/libernt-en-US.rc")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${local}" "${fallback}")
-file(STRINGS "${local}" answers REGEX "^ +STRING_(YES|NO),")
-file(STRINGS "${fallback}" messages REGEX "^ +STRING_LNT_(CONFIRM_KEYS|OVERWRITE_VALUE),")
-foreach(entry IN LISTS answers messages)
-    string(REGEX REPLACE "^ +STRING_([A-Z_]+), +" "TEST_\\1=L" definition "${entry}")
-    target_compile_definitions(cmdutils_prompt PRIVATE "${definition}")
-endforeach()
+if(HOSTWDK_WINDRES AND HOSTWDK_RC_CLANG)
+    # reg.c passes the address of a va_list parameter, which has another type where va_list is an array
+    host_c_test(NAME cmdutils.prompt SOURCE prompt.c DEFINES __WINESRC__ OPTIONS -Wno-incompatible-pointer-types)
+    host_resources(cmdutils.prompt ${tools}/reg/reg.rc LANGUAGE_TR_TR LANGUAGE_EN_US)
+endif()

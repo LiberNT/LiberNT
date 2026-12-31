@@ -41,7 +41,7 @@ set(KE_ARM_HAL_INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/ntos/hal/arm64 ${KE_ARM_HAL}
 host_c_test(NAME hal.acpi_ecam_offset SOURCE t_acpi_ecam_offset.c COMPONENT ntoskrnl ARCH arm64
     INCLUDES ${KE_ARM_HAL_INCLUDES} DEFINES _NTHAL_ _NTHALDLL_)
 host_c_test(NAME ke.arm64_cpacr_fp_simd SOURCE t_arm64_cpacr_fp_simd.c COMPONENT ntoskrnl ARCH arm64
-    INCLUDES ${KE_ARM_HAL_INCLUDES} DEFINES _NTHAL_ _NTHALDLL_ "LIBERNT_SOURCE_ROOT=\"${LIBERNT_HOST_SOURCE_ROOT}\"")
+    INCLUDES ${KE_ARM_HAL_INCLUDES} DEFINES _NTHAL_ _NTHALDLL_)
 host_c_test(NAME io.pnp_boot_setting_allocation SOURCE t_pnp_boot_setting_allocation.c COMPONENT ntoskrnl
     INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/cmresource.c)
 
@@ -219,6 +219,28 @@ if(KE_ARM_CLANG AND KE_ARM_LD AND KE_ARM_QEMU)
     set_tests_properties(ke.arm_call_on_stack PROPERTIES TIMEOUT 60)
 endif()
 
+find_program(KE_ARM64_QEMU NAMES qemu-system-aarch64)
+if(KE_ARM_CLANG AND KE_ARM_LD AND KE_ARM64_QEMU)
+    set(KE_ARM64_CPACR ${CMAKE_CURRENT_BINARY_DIR}/arm64-cpacr)
+    set(KE_ARM64_TARGET --target=aarch64-none-elf -march=armv8.2-a)
+    add_custom_command(OUTPUT ${KE_ARM64_CPACR}.elf
+        COMMAND ${KE_ARM_CLANG} ${KE_ARM64_TARGET} -I ${LIBERNT_HOST_SOURCE_ROOT}
+                -c ${CMAKE_CURRENT_SOURCE_DIR}/arm64_cpacr_harness.S -o ${KE_ARM64_CPACR}-asm.o
+        COMMAND ${KE_ARM_CLANG} ${KE_ARM64_TARGET} -O1 -ffreestanding -fno-builtin -mgeneral-regs-only -mstrict-align
+                -c ${CMAKE_CURRENT_SOURCE_DIR}/arm64_cpacr_harness.c -o ${KE_ARM64_CPACR}.o
+        COMMAND ${KE_ARM_LD} --unresolved-symbols=ignore-all -T ${CMAKE_CURRENT_SOURCE_DIR}/arm_harness.ld
+                -o ${KE_ARM64_CPACR}.elf ${KE_ARM64_CPACR}-asm.o ${KE_ARM64_CPACR}.o
+        DEPENDS arm64_cpacr_harness.S arm64_cpacr_harness.c arm_harness.ld
+                ${LIBERNT_HOST_SOURCE_ROOT}/bootloader/arch/arm64/entry.S ${LIBERNT_HOST_SOURCE_ROOT}/ntos/hal/arm64/smp_trampoline.S
+        VERBATIM)
+    add_custom_target(ke_arm64_cpacr_entry_image ALL DEPENDS ${KE_ARM64_CPACR}.elf)
+    add_test(NAME ke.arm64_cpacr_entry
+        COMMAND ${CMAKE_COMMAND} -DQEMU=${KE_ARM64_QEMU} "-DMACHINE=virt,virtualization=on;-cpu;max" -DIMAGE_1=${KE_ARM64_CPACR}.elf
+                "-DWHAT_1=the boot loader and the processor start code enable FP/SIMD in the real CPACR_EL1"
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/arm_qemu_semihost.cmake)
+    set_tests_properties(ke.arm64_cpacr_entry PROPERTIES TIMEOUT 60)
+endif()
+
 set(KE_IOARCNAME ${LIBERNT_HOST_SOURCE_ROOT}/ntos/io/iomgr/ioarcname.c)
 host_c_test(NAME ke.arc_system_partition_wait SOURCE t_arc_system_partition_wait.c COMPONENT ntoskrnl)
 
@@ -228,9 +250,12 @@ host_c_test(NAME ke.acpi_pdo_power_state SOURCE t_acpi_pdo_power_state.c COMPONE
 host_c_test(NAME ke.acpi_power_resource_gpio SOURCE t_acpi_power_resource_gpio.c COMPONENT acpi DEFINES ACPI_USE_SYSTEM_INTTYPES
     SOURCES ${KE_ACPI_SOURCE}/busmgr/bus.c)
 
-add_executable(ke_cmbatt_stack t_cmbatt_stack.c)
-target_compile_options(ke_cmbatt_stack PRIVATE -std=gnu11 -g -Wall)
-add_test(NAME ke.cmbatt_stack COMMAND ke_cmbatt_stack ${LIBERNT_HOST_SOURCE_ROOT}/drivers/acpi/cmbatt)
+if(CMAKE_C_COMPILER_ID MATCHES "Clang")
+    set(FrameLimit -Wframe-larger-than=640 -Werror=frame-larger-than)
+else()
+    set(FrameLimit -Werror=frame-larger-than=640)
+endif()
+host_c_test(NAME ke.cmbatt_stack SOURCE t_cmbatt_stack.c COMPONENT cmbatt OPTIONS ${FrameLimit})
 
 host_c_test(NAME ke.cmbatt_time SOURCE t_cmbatt_time.c COMPONENT cmbatt)
 host_c_test(NAME ke.cmbatt_trip_point SOURCE t_cmbatt_trip_point.c COMPONENT cmbatt)

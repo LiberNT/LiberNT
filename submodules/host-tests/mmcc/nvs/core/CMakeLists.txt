@@ -49,28 +49,13 @@ set(CC_ENGINE
     ${CC_ROOT}/engine/copy.c
     ${CC_ROOT}/engine/readahead.c)
 
-set(MM_TESTS mmharness.c t_core.c t_vm.c t_fault_smp.c t_section.c t_noexec.c t_stress.c t_ccmm.c t_ntfile.c t_writeback.c t_ntpaging.c t_vad.c t_sys.c t_proc.c ../machine/machine.c ${CC_ENGINE} ${CC_ROOT}/api/ccclose.c ${CC_ROOT}/api/ccmap.c ${CC_ROOT}/backing/mmbacking.c ${NVS_ROOT}/nt/ntfileio.c ${NVS_ROOT}/nt/ntpagingio.c)
+set(MM_TESTS main.c mmharness.c t_core.c t_vm.c t_fault_smp.c t_section.c t_noexec.c t_stress.c t_ccmm.c t_ntfile.c t_writeback.c t_ntpaging.c t_vad.c t_sys.c t_proc.c ../machine/machine.c ${CC_ENGINE} ${CC_ROOT}/api/ccclose.c ${CC_ROOT}/api/ccmap.c ${CC_ROOT}/backing/mmbacking.c ${NVS_ROOT}/nt/ntfileio.c ${NVS_ROOT}/nt/ntpagingio.c)
 list(APPEND MM_TESTS t_async.c t_large.c t_lockrun.c t_awe.c t_clone.c t_session.c ${NVS_ROOT}/nt/ntsession.c ${CC_ROOT}/api/ccflush.c)
 list(APPEND MM_TESTS ${NVS_ROOT}/nt/ntprotect.c)
 list(APPEND MM_TESTS ${NVS_ROOT}/nt/ntmapping.c ${NVS_ROOT}/nt/nttruncate.c)
 list(APPEND MM_TESTS t_highmem.c t_fixup.c t_viewcharge.c t_imagecache.c)
 
-set(LXCORE_SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/linux/lxcore)
-set(LXCORE_HOST ${CMAKE_CURRENT_SOURCE_DIR}/../../../lxcore)
-set(LXCORE_COPY ${CMAKE_CURRENT_BINARY_DIR}/lxcore)
-add_custom_command(OUTPUT ${LXCORE_COPY}/mm.c ${LXCORE_COPY}/lxcore.h
-    COMMAND ${CMAKE_COMMAND} -E copy ${LXCORE_SOURCE}/mm.c ${LXCORE_COPY}/mm.c
-    COMMAND ${CMAKE_COMMAND} -E copy ${LXCORE_HOST}/lxcore.h ${LXCORE_COPY}/lxcore.h
-    DEPENDS ${LXCORE_SOURCE}/mm.c ${LXCORE_HOST}/lxcore.h)
-set(LXCORE_TESTS ${LXCORE_HOST}/t_lxmm.c ${LXCORE_HOST}/lxshim.c ${LXCORE_COPY}/mm.c)
-set_source_files_properties(${LXCORE_TESTS} PROPERTIES
-    INCLUDE_DIRECTORIES "${LXCORE_HOST};${CMAKE_CURRENT_SOURCE_DIR};${LXCORE_SOURCE};${LXCORE_SOURCE}/arm64")
-set_source_files_properties(${LXCORE_COPY}/mm.c PROPERTIES COMPILE_OPTIONS -Wno-clobbered)
-set_source_files_properties(${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/rbtree.c PROPERTIES
-    INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/../../../lxcore/rbtree;${LXCORE_HOST}")
-list(APPEND MM_TESTS ${LXCORE_TESTS} ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/rbtree.c)
-
-set(MM_AREAS pfn pagetable vad vm large lockrun awe clone session fault fault_smp paging section image fixup viewcharge imagecache noexec stress ccmm ntfile writeback ntpaging async sys process reclaim highmem lxmm)
+set(MM_AREAS pfn pagetable vad vm large lockrun awe clone session fault fault_smp paging section image fixup viewcharge imagecache noexec stress ccmm ntfile writeback ntpaging async sys process reclaim highmem)
 
 if(APPLE)
     set_source_files_properties(${NVS_ROOT}/vad/vadtree.c PROPERTIES COMPILE_OPTIONS "-UMiVadInsert;-UMiVadNext")
@@ -103,34 +88,67 @@ function(mm_test_variant NAME ARCH MACHINE)
     endforeach()
 endfunction()
 
+# The Linux memory of lxcore runs on a library of the memory manager, which keeps its own names and types to itself
+set(LXCORE_TESTS ${CMAKE_CURRENT_SOURCE_DIR}/../../../lxcore)
+function(mm_lxcore_variant NAME ARCH OPTIONS MACHINE)
+    set(WORLD ${NAME}_world)
+    add_library(${WORLD} SHARED EXCLUDE_FROM_ALL ${LXCORE_TESTS}/world.c mmharness.c ../machine/machine.c ${NVS_ROOT}/nt/ntprotect.c
+        ${MM_CORE} ${NVS_ROOT}/arch/${ARCH}/pte.c ${NVS_ROOT}/arch/${ARCH}/descriptor.c)
+    if(EXISTS ${NVS_ROOT}/arch/${ARCH}/root.c)
+        target_sources(${WORLD} PRIVATE ${NVS_ROOT}/arch/${ARCH}/root.c)
+    endif()
+    target_compile_definitions(${WORLD} PRIVATE MM_HOST_TEST CC_HOST_TEST ${MACHINE} ${ARGN})
+    target_include_directories(${WORLD} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${NVS_ROOT}/.. ${NVS_ROOT}/arch/${ARCH})
+    target_compile_options(${WORLD} PRIVATE -fvisibility=hidden -Wall -Wextra -Wno-unused-parameter -Wno-multichar -g ${OPTIONS})
+    find_package(Threads REQUIRED)
+    target_link_libraries(${WORLD} PRIVATE Threads::Threads ${OPTIONS})
+    if("${OPTIONS}" MATCHES "undefined")
+        # CONTAINING_RECORD of the kernel headers takes the address of a field of a null pointer
+        list(APPEND OPTIONS -fno-sanitize=null)
+    endif()
+    host_c_test(NAME ${NAME}.lxmm SOURCE ${LXCORE_TESTS}/t_lxmm.c SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/rbtree.c
+        COMPONENT lxcore INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl OPTIONS ${OPTIONS} LIBS ${WORLD} Threads::Threads ${OPTIONS}
+        TIMEOUT 600)
+endfunction()
+
 mm_test_variant(mm_arm64 arm64 MACHINE_ARM64)
 target_compile_options(mm_arm64 PRIVATE -O2)
+mm_lxcore_variant(mm_arm64 arm64 -O2 MACHINE_ARM64)
 
 mm_test_variant(mm_amd64 amd64 MACHINE_AMD64)
 target_compile_options(mm_amd64 PRIVATE -O2)
+mm_lxcore_variant(mm_amd64 amd64 -O2 MACHINE_AMD64)
 
 mm_test_variant(mm_i386 i386 MACHINE_I386 MI_ARCH_PTE_BYTES=4)
 target_compile_options(mm_i386 PRIVATE -O2)
+mm_lxcore_variant(mm_i386 i386 -O2 MACHINE_I386 MI_ARCH_PTE_BYTES=4)
 
 mm_test_variant(mm_arm arm MACHINE_ARM MI_ARCH_PTE_BYTES=4 MI_ARCH_SOFT_RESERVED_BITS=2
     ARM_LOADER_KSEG0_BASE=0x80000000UL ARM_LOADER_KSEG0_SIZE=0x3C000000UL)
 target_compile_options(mm_arm PRIVATE -O2)
+mm_lxcore_variant(mm_arm arm -O2 MACHINE_ARM MI_ARCH_PTE_BYTES=4 MI_ARCH_SOFT_RESERVED_BITS=2
+    ARM_LOADER_KSEG0_BASE=0x80000000UL ARM_LOADER_KSEG0_SIZE=0x3C000000UL)
 
 mm_test_variant(mm_amd64_highmem amd64 MACHINE_AMD64 MACHINE_HIGHMEM)
 target_compile_options(mm_amd64_highmem PRIVATE -O2)
+mm_lxcore_variant(mm_amd64_highmem amd64 -O2 MACHINE_AMD64 MACHINE_HIGHMEM)
 
 mm_test_variant(mm_arm64_asan arm64 MACHINE_ARM64 TEST_LIGHT)
 target_compile_options(mm_arm64_asan PRIVATE -O1 -fsanitize=address,undefined -fno-omit-frame-pointer)
 target_link_options(mm_arm64_asan PRIVATE -fsanitize=address,undefined)
+mm_lxcore_variant(mm_arm64_asan arm64 "-O1;-fsanitize=address,undefined;-fno-omit-frame-pointer" MACHINE_ARM64 TEST_LIGHT)
 
 mm_test_variant(mm_arm64_tsan arm64 MACHINE_ARM64 TEST_LIGHT)
 target_compile_options(mm_arm64_tsan PRIVATE -O1 -fsanitize=thread)
 target_link_options(mm_arm64_tsan PRIVATE -fsanitize=thread)
+mm_lxcore_variant(mm_arm64_tsan arm64 "-O1;-fsanitize=thread" MACHINE_ARM64 TEST_LIGHT)
 
 mm_test_variant(mm_amd64_asan amd64 MACHINE_AMD64 TEST_LIGHT)
 target_compile_options(mm_amd64_asan PRIVATE -O1 -fsanitize=address,undefined -fno-omit-frame-pointer)
 target_link_options(mm_amd64_asan PRIVATE -fsanitize=address,undefined)
+mm_lxcore_variant(mm_amd64_asan amd64 "-O1;-fsanitize=address,undefined;-fno-omit-frame-pointer" MACHINE_AMD64 TEST_LIGHT)
 
 mm_test_variant(mm_amd64_tsan amd64 MACHINE_AMD64 TEST_LIGHT)
 target_compile_options(mm_amd64_tsan PRIVATE -O1 -fsanitize=thread)
 target_link_options(mm_amd64_tsan PRIVATE -fsanitize=thread)
+mm_lxcore_variant(mm_amd64_tsan amd64 "-O1;-fsanitize=thread" MACHINE_AMD64 TEST_LIGHT)

@@ -628,9 +628,14 @@ WEAK VOID ExInitializeNPagedLookasideList(PNPAGED_LOOKASIDE_LIST L, PALLOCATE_FU
     L->L.Allocate = Allocate ? Allocate : HostLookasideAllocate;
     L->L.Free = Free ? Free : HostLookasideFree;
 }
-WEAK VOID ExDeleteNPagedLookasideList(PNPAGED_LOOKASIDE_LIST L) { (void)L; }
+WEAK VOID ExDeleteNPagedLookasideList(PNPAGED_LOOKASIDE_LIST L)
+{
+    PSLIST_ENTRY Entry;
+    while ((Entry = InterlockedPopEntrySList(&L->L.ListHead)) != NULL)
+        L->L.Free(Entry);
+}
 WEAK VOID ExInitializePagedLookasideList(PPAGED_LOOKASIDE_LIST L, PALLOCATE_FUNCTION Allocate, PFREE_FUNCTION Free, ULONG Flags, SIZE_T Size, ULONG Tag, USHORT Depth) { ExInitializeNPagedLookasideList((PNPAGED_LOOKASIDE_LIST)L, Allocate, Free, Flags, Size, Tag, Depth); L->L.Type = PagedPool; }
-WEAK VOID ExDeletePagedLookasideList(PPAGED_LOOKASIDE_LIST L) { (void)L; }
+WEAK VOID ExDeletePagedLookasideList(PPAGED_LOOKASIDE_LIST L) { ExDeleteNPagedLookasideList((PNPAGED_LOOKASIDE_LIST)L); }
 
 /* Executive resources, push locks and rundown protection: counts only */
 WEAK NTSTATUS ExInitializeResourceLite(PERESOURCE Resource) { memset(Resource, 0, sizeof(*Resource)); return STATUS_SUCCESS; }
