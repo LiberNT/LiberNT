@@ -357,11 +357,8 @@ Ext4SetFileSize(
     if (!NT_SUCCESS(Status)) return Status;
 
     Ext4TouchFcb(Fcb);
-    if (FileObject != NULL && FileObject->SectionObjectPointer != NULL &&
-        FileObject->SectionObjectPointer->SharedCacheMap != NULL)
-    {
+    if (FileObject != NULL && FileObject->SectionObjectPointer != NULL)
         CcSetFileSizes(FileObject, (PCC_FILE_SIZES)&Fcb->Header.AllocationSize);
-    }
     return STATUS_SUCCESS;
 }
 

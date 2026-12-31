@@ -196,6 +196,30 @@ static VOID CutAndGrow(PTEST_FILE File, ULONG Kept, BOOLEAN Flushed)
     Check(File, "from the disk, cut at", Kept);
 }
 
+/* The pages of a file filled through a view are in memory without a cache map */
+static VOID CutAndGrowUncached(PTEST_FILE File, ULONG Kept, BOOLEAN Flushed)
+{
+    ULONG Page;
+
+    File->Object.PrivateCacheMap = NULL;
+    File->Fcb->SectionObjectPointers.SharedCacheMap = NULL;
+    SetEnd(File, 0);
+    SetEnd(File, FILE_BYTES);
+    RtlFillMemory(File->Expected, FILE_BYTES, 'D');
+    RtlFillMemory(File->Cache, FILE_BYTES, 'D');
+    for (Page = 0; Page < PAGES; Page++)
+    {
+        File->Valid[Page] = File->Dirty[Page] = TRUE;
+        if (Flushed)
+            FlushPage(File, Page);
+    }
+    SetEnd(File, Kept);
+    SetEnd(File, FILE_BYTES);
+    Check(File, "filled by a view, cut at", Kept);
+    Drop(File);
+    Check(File, "from the disk, filled by a view, cut at", Kept);
+}
+
 /* The pages next to a small write into a hole stay zeros */
 static VOID WriteIntoHole(PTEST_FILE File, ULONG Offset)
 {
@@ -302,7 +326,10 @@ static VOID Run(VOID)
         ExAcquireResourceExclusiveLite(&Files[i].Fcb->MainResource, TRUE);
     }
     for (i = 0; i < RTL_NUMBER_OF(Cuts) * 2; i++)
+    {
         CutAndGrow(&Files[0], Cuts[i / 2], (i & 1) != 0);
+        CutAndGrowUncached(&Files[0], Cuts[i / 2], (i & 1) != 0);
+    }
     for (i = 0; i < RTL_NUMBER_OF(Cuts); i++)
         WriteIntoHole(&Files[0], Cuts[i]);
     ManyFiles(400);
