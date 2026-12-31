@@ -10,8 +10,6 @@
  *                  Samuel Serapión
  */
 
-/* Synched with Wine 1.7.55 */
-
 #include <k32.h>
 
 #define NDEBUG
@@ -19,27 +17,25 @@
 DEBUG_CHANNEL(actctx);
 
 /***********************************************************************
- * CreateActCtxA (KERNEL32.@)
- *
- * Create an activation context.
+ *           CreateActCtxA   (KERNEL32.@)
  */
-HANDLE WINAPI CreateActCtxA(PCACTCTXA pActCtx)
+HANDLE WINAPI DECLSPEC_HOTPATCH CreateActCtxA( const ACTCTXA *actctx )
 {
-    ACTCTXW     actw;
-    SIZE_T      len;
-    HANDLE      ret = INVALID_HANDLE_VALUE;
-    LPWSTR      src = NULL, assdir = NULL, resname = NULL, appname = NULL;
+    ACTCTXW actw;
+    SIZE_T len;
+    HANDLE ret = INVALID_HANDLE_VALUE;
+    LPWSTR src = NULL, assdir = NULL, resname = NULL, appname = NULL;
 
-    TRACE("%p %08x\n", pActCtx, pActCtx ? pActCtx->dwFlags : 0);
+    TRACE("%p %08lx\n", actctx, actctx ? actctx->dwFlags : 0);
 
-#define CHECK_LIMIT( field ) (pActCtx->cbSize >= RTL_SIZEOF_THROUGH_FIELD( ACTCTXA, field ))
-    if (!pActCtx || !CHECK_LIMIT( lpSource ) ||
-        ((pActCtx->dwFlags & ACTCTX_FLAG_PROCESSOR_ARCHITECTURE_VALID) && !CHECK_LIMIT( wProcessorArchitecture )) ||
-        ((pActCtx->dwFlags & ACTCTX_FLAG_LANGID_VALID) && !CHECK_LIMIT( wLangId )) ||
-        ((pActCtx->dwFlags & ACTCTX_FLAG_ASSEMBLY_DIRECTORY_VALID) && !CHECK_LIMIT( lpAssemblyDirectory )) ||
-        ((pActCtx->dwFlags & ACTCTX_FLAG_RESOURCE_NAME_VALID) && !CHECK_LIMIT( lpResourceName )) ||
-        ((pActCtx->dwFlags & ACTCTX_FLAG_APPLICATION_NAME_VALID) && !CHECK_LIMIT( lpApplicationName )) ||
-        ((pActCtx->dwFlags & ACTCTX_FLAG_HMODULE_VALID) && !CHECK_LIMIT( hModule )))
+#define CHECK_LIMIT( field ) (actctx->cbSize >= RTL_SIZEOF_THROUGH_FIELD( ACTCTXA, field ))
+    if (!actctx || !CHECK_LIMIT( lpSource ) ||
+        ((actctx->dwFlags & ACTCTX_FLAG_PROCESSOR_ARCHITECTURE_VALID) && !CHECK_LIMIT( wProcessorArchitecture )) ||
+        ((actctx->dwFlags & ACTCTX_FLAG_LANGID_VALID) && !CHECK_LIMIT( wLangId )) ||
+        ((actctx->dwFlags & ACTCTX_FLAG_ASSEMBLY_DIRECTORY_VALID) && !CHECK_LIMIT( lpAssemblyDirectory )) ||
+        ((actctx->dwFlags & ACTCTX_FLAG_RESOURCE_NAME_VALID) && !CHECK_LIMIT( lpResourceName )) ||
+        ((actctx->dwFlags & ACTCTX_FLAG_APPLICATION_NAME_VALID) && !CHECK_LIMIT( lpApplicationName )) ||
+        ((actctx->dwFlags & ACTCTX_FLAG_HMODULE_VALID) && !CHECK_LIMIT( hModule )))
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return INVALID_HANDLE_VALUE;
@@ -47,50 +43,60 @@ HANDLE WINAPI CreateActCtxA(PCACTCTXA pActCtx)
 #undef CHECK_LIMIT
 
     actw.cbSize = sizeof(actw);
-    actw.dwFlags = pActCtx->dwFlags;
-    if (pActCtx->lpSource)
+    actw.dwFlags = actctx->dwFlags;
+    if (actctx->lpSource)
     {
-        len = MultiByteToWideChar(CP_ACP, 0, pActCtx->lpSource, -1, NULL, 0);
+        len = MultiByteToWideChar(CP_ACP, 0, actctx->lpSource, -1, NULL, 0);
         src = HeapAlloc(GetProcessHeap(), 0, len * sizeof(WCHAR));
         if (!src) return INVALID_HANDLE_VALUE;
-        MultiByteToWideChar(CP_ACP, 0, pActCtx->lpSource, -1, src, len);
+        MultiByteToWideChar(CP_ACP, 0, actctx->lpSource, -1, src, len);
     }
     actw.lpSource = src;
 
     if (actw.dwFlags & ACTCTX_FLAG_PROCESSOR_ARCHITECTURE_VALID)
-        actw.wProcessorArchitecture = pActCtx->wProcessorArchitecture;
+        actw.wProcessorArchitecture = actctx->wProcessorArchitecture;
     if (actw.dwFlags & ACTCTX_FLAG_LANGID_VALID)
-        actw.wLangId = pActCtx->wLangId;
+        actw.wLangId = actctx->wLangId;
+#ifdef __LIBERNT__
+    actw.lpAssemblyDirectory = NULL;
+    actw.lpApplicationName = NULL;
+    if ((actw.dwFlags & ACTCTX_FLAG_ASSEMBLY_DIRECTORY_VALID) && actctx->lpAssemblyDirectory)
+#else
     if (actw.dwFlags & ACTCTX_FLAG_ASSEMBLY_DIRECTORY_VALID)
+#endif
     {
-        len = MultiByteToWideChar(CP_ACP, 0, pActCtx->lpAssemblyDirectory, -1, NULL, 0);
+        len = MultiByteToWideChar(CP_ACP, 0, actctx->lpAssemblyDirectory, -1, NULL, 0);
         assdir = HeapAlloc(GetProcessHeap(), 0, len * sizeof(WCHAR));
         if (!assdir) goto done;
-        MultiByteToWideChar(CP_ACP, 0, pActCtx->lpAssemblyDirectory, -1, assdir, len);
+        MultiByteToWideChar(CP_ACP, 0, actctx->lpAssemblyDirectory, -1, assdir, len);
         actw.lpAssemblyDirectory = assdir;
     }
     if (actw.dwFlags & ACTCTX_FLAG_RESOURCE_NAME_VALID)
     {
-        if ((ULONG_PTR)pActCtx->lpResourceName >> 16)
+        if ((ULONG_PTR)actctx->lpResourceName >> 16)
         {
-            len = MultiByteToWideChar(CP_ACP, 0, pActCtx->lpResourceName, -1, NULL, 0);
+            len = MultiByteToWideChar(CP_ACP, 0, actctx->lpResourceName, -1, NULL, 0);
             resname = HeapAlloc(GetProcessHeap(), 0, len * sizeof(WCHAR));
             if (!resname) goto done;
-            MultiByteToWideChar(CP_ACP, 0, pActCtx->lpResourceName, -1, resname, len);
+            MultiByteToWideChar(CP_ACP, 0, actctx->lpResourceName, -1, resname, len);
             actw.lpResourceName = resname;
         }
-        else actw.lpResourceName = (LPCWSTR)pActCtx->lpResourceName;
+        else actw.lpResourceName = (LPCWSTR)actctx->lpResourceName;
     }
+#ifdef __LIBERNT__
+    if ((actw.dwFlags & ACTCTX_FLAG_APPLICATION_NAME_VALID) && actctx->lpApplicationName)
+#else
     if (actw.dwFlags & ACTCTX_FLAG_APPLICATION_NAME_VALID)
+#endif
     {
-        len = MultiByteToWideChar(CP_ACP, 0, pActCtx->lpApplicationName, -1, NULL, 0);
+        len = MultiByteToWideChar(CP_ACP, 0, actctx->lpApplicationName, -1, NULL, 0);
         appname = HeapAlloc(GetProcessHeap(), 0, len * sizeof(WCHAR));
         if (!appname) goto done;
-        MultiByteToWideChar(CP_ACP, 0, pActCtx->lpApplicationName, -1, appname, len);
+        MultiByteToWideChar(CP_ACP, 0, actctx->lpApplicationName, -1, appname, len);
         actw.lpApplicationName = appname;
     }
     if (actw.dwFlags & ACTCTX_FLAG_HMODULE_VALID)
-        actw.hModule = pActCtx->hModule;
+        actw.hModule = actctx->hModule;
 
     ret = CreateActCtxW(&actw);
 
@@ -103,220 +109,26 @@ done:
 }
 
 /***********************************************************************
- * CreateActCtxW (KERNEL32.@)
- *
- * Create an activation context.
+ *           FindActCtxSectionStringA   (KERNEL32.@)
  */
-HANDLE WINAPI CreateActCtxW(PCACTCTXW pActCtx)
+BOOL WINAPI FindActCtxSectionStringA( DWORD flags, const GUID *guid, ULONG id, const char *search,
+                                      ACTCTX_SECTION_KEYED_DATA *info )
 {
-    NTSTATUS    status;
-    HANDLE      hActCtx;
+    LPWSTR searchW;
+    DWORD len;
+    BOOL ret;
 
-    TRACE("%p %08x\n", pActCtx, pActCtx ? pActCtx->dwFlags : 0);
+    TRACE("%08lx %s %lu %s %p\n", flags, debugstr_guid(guid), id, debugstr_a(search), info);
 
-    if ((status = RtlCreateActivationContext(0, (PVOID)pActCtx, 0, NULL, NULL, &hActCtx)))
-    {
-        SetLastError(RtlNtStatusToDosError(status));
-        return INVALID_HANDLE_VALUE;
-    }
-    return hActCtx;
-}
-
-#ifndef __LIBERNT__
-/***********************************************************************
- * ActivateActCtx (KERNEL32.@)
- *
- * Activate an activation context.
- */
-BOOL WINAPI ActivateActCtx(HANDLE hActCtx, ULONG_PTR *ulCookie)
-{
-    NTSTATUS status;
-
-    if ((status = RtlActivateActivationContext( 0, hActCtx, ulCookie )))
-    {
-        SetLastError(RtlNtStatusToDosError(status));
-        return FALSE;
-    }
-    return TRUE;
-}
-
-/***********************************************************************
- * DeactivateActCtx (KERNEL32.@)
- *
- * Deactivate an activation context.
- */
-BOOL WINAPI DeactivateActCtx(DWORD dwFlags, ULONG_PTR ulCookie)
-{
-    RtlDeactivateActivationContext( dwFlags, ulCookie );
-    return TRUE;
-}
-
-/***********************************************************************
- * GetCurrentActCtx (KERNEL32.@)
- *
- * Get the current activation context.
- */
-BOOL WINAPI GetCurrentActCtx(HANDLE* phActCtx)
-{
-    NTSTATUS status;
-
-    if ((status = RtlGetActiveActivationContext(phActCtx)))
-    {
-        SetLastError(RtlNtStatusToDosError(status));
-        return FALSE;
-    }
-    return TRUE;
-}
-
-/***********************************************************************
- * AddRefActCtx (KERNEL32.@)
- *
- * Add a reference to an activation context.
- */
-void WINAPI AddRefActCtx(HANDLE hActCtx)
-{
-    RtlAddRefActivationContext(hActCtx);
-}
-
-/***********************************************************************
- * ReleaseActCtx (KERNEL32.@)
- *
- * Release a reference to an activation context.
- */
-void WINAPI ReleaseActCtx(HANDLE hActCtx)
-{
-    RtlReleaseActivationContext(hActCtx);
-}
-
-/***********************************************************************
- * ZombifyActCtx (KERNEL32.@)
- *
- * Deactivate context without releasing it.
- */
-BOOL WINAPI ZombifyActCtx(HANDLE hActCtx)
-{
-    NTSTATUS status;
-
-    if ((status = RtlZombifyActivationContext(hActCtx)))
-    {
-        SetLastError(RtlNtStatusToDosError(status));
-        return FALSE;
-    }
-    return TRUE;
-}
-#endif // !__LIBERNT__
-
-/***********************************************************************
- * FindActCtxSectionStringA (KERNEL32.@)
- *
- * Find information about a string in an activation context.
- */
-BOOL WINAPI FindActCtxSectionStringA(DWORD dwFlags, const GUID* lpExtGuid,
-                                    ULONG ulId, LPCSTR lpSearchStr,
-                                    PACTCTX_SECTION_KEYED_DATA pInfo)
-{
-    LPWSTR  search_str;
-    DWORD   len;
-    BOOL    ret;
-
-    TRACE("%08x %s %u %s %p\n", dwFlags, debugstr_guid(lpExtGuid),
-          ulId, debugstr_a(lpSearchStr), pInfo);
-
-    if (!lpSearchStr || !pInfo)
+    if (!search || !info)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-
-    len = MultiByteToWideChar(CP_ACP, 0, lpSearchStr, -1, NULL, 0);
-    search_str = HeapAlloc(GetProcessHeap(), 0, len * sizeof(WCHAR));
-    MultiByteToWideChar(CP_ACP, 0, lpSearchStr, -1, search_str, len);
-
-    ret = FindActCtxSectionStringW(dwFlags, lpExtGuid, ulId, search_str, pInfo);
-
-    HeapFree(GetProcessHeap(), 0, search_str);
+    len = MultiByteToWideChar(CP_ACP, 0, search, -1, NULL, 0);
+    searchW = HeapAlloc(GetProcessHeap(), 0, len * sizeof(WCHAR));
+    MultiByteToWideChar(CP_ACP, 0, search, -1, searchW, len);
+    ret = FindActCtxSectionStringW( flags, guid, id, searchW, info );
+    HeapFree(GetProcessHeap(), 0, searchW);
     return ret;
 }
-
-/***********************************************************************
- * FindActCtxSectionStringW (KERNEL32.@)
- *
- * Find information about a string in an activation context.
- */
-BOOL WINAPI FindActCtxSectionStringW(DWORD dwFlags, const GUID* lpExtGuid,
-                                    ULONG ulId, LPCWSTR lpSearchStr,
-                                    PACTCTX_SECTION_KEYED_DATA pInfo)
-{
-    UNICODE_STRING us;
-    NTSTATUS status;
-
-    if (!pInfo)
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-
-    RtlInitUnicodeString(&us, lpSearchStr);
-    if ((status = RtlFindActivationContextSectionString(dwFlags, lpExtGuid, ulId, &us, pInfo)))
-    {
-        SetLastError(RtlNtStatusToDosError(status));
-        return FALSE;
-    }
-    return TRUE;
-}
-
-/***********************************************************************
- * FindActCtxSectionGuid (KERNEL32.@)
- *
- * Find information about a GUID in an activation context.
- */
-BOOL WINAPI FindActCtxSectionGuid(DWORD dwFlags, const GUID* lpExtGuid,
-                                  ULONG ulId, const GUID* lpSearchGuid,
-                                  PACTCTX_SECTION_KEYED_DATA pInfo)
-{
-    NTSTATUS status;
-
-    if ((status = RtlFindActivationContextSectionGuid(dwFlags, lpExtGuid, ulId, lpSearchGuid, pInfo)))
-    {
-        SetLastError(RtlNtStatusToDosError(status));
-        return FALSE;
-    }
-
-    return TRUE;
-}
-
-BOOL WINAPI QueryActCtxSettingsW( DWORD flags, HANDLE ctx, const WCHAR *ns, const WCHAR *settings,
-                                  WCHAR *buffer, SIZE_T size, SIZE_T *written )
-{
-    NTSTATUS status;
-
-    if ((status = RtlQueryActivationContextApplicationSettings( flags, ctx, ns, settings,
-                                                                buffer, size, written )))
-    {
-        SetLastError( RtlNtStatusToDosError( status ));
-        return FALSE;
-    }
-    return TRUE;
-}
-
-#ifndef __LIBERNT__
-/***********************************************************************
- * QueryActCtxW (KERNEL32.@)
- *
- * Get information about an activation context.
- */
-BOOL WINAPI QueryActCtxW(DWORD dwFlags, HANDLE hActCtx, PVOID pvSubInst,
-                         ULONG ulClass, PVOID pvBuff, SIZE_T cbBuff,
-                         SIZE_T *pcbLen)
-{
-    NTSTATUS status;
-
-    if ((status = RtlQueryInformationActivationContext( dwFlags, hActCtx, pvSubInst, ulClass,
-                                                        pvBuff, cbBuff, pcbLen )))
-    {
-        SetLastError(RtlNtStatusToDosError(status));
-        return FALSE;
-    }
-    return TRUE;
-}
-#endif // !__LIBERNT__

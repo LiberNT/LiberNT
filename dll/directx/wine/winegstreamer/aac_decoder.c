@@ -18,6 +18,7 @@
  */
 
 #include "gst_private.h"
+#include "aac_config.h"
 
 #include "mfapi.h"
 #include "mferror.h"
@@ -63,6 +64,8 @@ struct aac_decoder
     UINT input_type_count;
     WAVEFORMATEXTENSIBLE *input_types;
 
+    IMFAttributes *attributes;
+    struct aac_config config;
     IMFMediaType *input_type;
     IMFMediaType *output_type;
 
@@ -130,6 +133,7 @@ static ULONG WINAPI transform_Release(IMFTransform *iface)
             IMFMediaType_Release(decoder->input_type);
         if (decoder->output_type)
             IMFMediaType_Release(decoder->output_type);
+        IMFAttributes_Release(decoder->attributes);
         wg_sample_queue_destroy(decoder->wg_sample_queue);
         free(decoder);
     }
@@ -191,8 +195,13 @@ static HRESULT WINAPI transform_GetOutputStreamInfo(IMFTransform *iface, DWORD i
 
 static HRESULT WINAPI transform_GetAttributes(IMFTransform *iface, IMFAttributes **attributes)
 {
+    struct aac_decoder *decoder = impl_from_IMFTransform(iface);
+
     TRACE("iface %p, attributes %p.\n", iface, attributes);
-    return E_NOTIMPL;
+    if (!attributes)
+        return E_POINTER;
+    IMFAttributes_AddRef(*attributes = decoder->attributes);
+    return S_OK;
 }
 
 static HRESULT WINAPI transform_GetInputStreamAttributes(IMFTransform *iface, DWORD id, IMFAttributes **attributes)
@@ -256,10 +265,12 @@ static HRESULT WINAPI transform_GetOutputAvailableType(IMFTransform *iface, DWOR
 
     wfx = aac_decoder_output_types[index % ARRAY_SIZE(aac_decoder_output_types)];
 
-    if (FAILED(hr = IMFMediaType_GetUINT32(decoder->input_type, &MF_MT_AUDIO_NUM_CHANNELS, &channel_count))
+    if (decoder->config.parametric_stereo
+            || FAILED(IMFMediaType_GetUINT32(decoder->input_type, &MF_MT_AUDIO_NUM_CHANNELS, &channel_count))
             || !channel_count)
         channel_count = wfx.Format.nChannels;
-    if (FAILED(hr = IMFMediaType_GetUINT32(decoder->input_type, &MF_MT_AUDIO_SAMPLES_PER_SECOND, &sample_rate)))
+    sample_rate = decoder->config.extension_rate;
+    if (!sample_rate && FAILED(IMFMediaType_GetUINT32(decoder->input_type, &MF_MT_AUDIO_SAMPLES_PER_SECOND, &sample_rate)))
         sample_rate = wfx.Format.nSamplesPerSec;
 
     if (channel_count >= ARRAY_SIZE(default_channel_mask))
@@ -314,11 +325,43 @@ static BOOL matches_format(const WAVEFORMATEXTENSIBLE *a, const WAVEFORMATEXTENS
     return a->Format.wFormatTag == b->Format.wFormatTag;
 }
 
+static BOOL valid_aac_config(IMFMediaType *type, const WAVEFORMATEXTENSIBLE *format, UINT32 size, struct aac_config *config)
+{
+    const BYTE *data = (const BYTE *)(format + 1);
+    UINT32 payload;
+
+    if (size < sizeof(*format) || format->Format.nChannels >= ARRAY_SIZE(default_channel_mask)
+            || !format->Format.nSamplesPerSec)
+        return FALSE;
+    size -= sizeof(*format);
+    if (format->SubFormat.Data1 == WAVE_FORMAT_MPEG_ADTS_AAC)
+        return TRUE;
+    if (format->SubFormat.Data1 == WAVE_FORMAT_MPEG_HEAAC)
+    {
+        if (size < CBSIZE(HEAACWAVEINFO))
+            return FALSE;
+        if (FAILED(IMFMediaType_GetUINT32(type, &MF_MT_AAC_PAYLOAD_TYPE, &payload)))
+            payload = data[0] | data[1] << 8;
+        if (payload)
+            return payload == 1 || payload == 3;
+        data += CBSIZE(HEAACWAVEINFO);
+        size -= CBSIZE(HEAACWAVEINFO);
+    }
+
+    if (!aac_read_config(data, size, config))
+        return FALSE;
+
+    /* With implicit SBR only the core rate is present in AudioSpecificConfig. */
+    return format->Format.nSamplesPerSec == config->core_rate
+            || format->Format.nSamplesPerSec == (config->extension_rate ? config->extension_rate : 2 * config->core_rate);
+}
+
 static HRESULT WINAPI transform_SetInputType(IMFTransform *iface, DWORD id, IMFMediaType *type, DWORD flags)
 {
     struct aac_decoder *decoder = impl_from_IMFTransform(iface);
     UINT32 size, count = decoder->input_type_count;
-    WAVEFORMATEXTENSIBLE *format, wfx;
+    WAVEFORMATEXTENSIBLE *format, *wfx;
+    struct aac_config config = {0};
     HRESULT hr;
 
     TRACE("iface %p, id %#lx, type %p, flags %#lx.\n", iface, id, type, flags);
@@ -347,23 +390,16 @@ static HRESULT WINAPI transform_SetInputType(IMFTransform *iface, DWORD id, IMFM
         return S_OK;
     }
 
-    if (FAILED(hr = MFCreateWaveFormatExFromMFMediaType(type, (WAVEFORMATEX **)&format, &size,
+    if (FAILED(hr = MFCreateWaveFormatExFromMFMediaType(type, (WAVEFORMATEX **)&wfx, &size,
             MFWaveFormatExConvertFlag_ForceExtensible)))
         return hr;
-    wfx = *format;
-    CoTaskMemFree(format);
 
-    for (format = decoder->input_types; count > 0 && !matches_format(format, &wfx); count--)
+    for (format = decoder->input_types; count > 0 && !matches_format(format, wfx); count--)
         format = NEXT_WAVEFORMATEXTENSIBLE(format);
-    if (!count)
-        return MF_E_INVALIDMEDIATYPE;
-
-    if (wfx.Format.nChannels >= ARRAY_SIZE(default_channel_mask) || !wfx.Format.nSamplesPerSec
-            /* 2 is the minimum size of AudioSpecificConfig() */
-            || wfx.Format.cbSize < 2 + CBSIZE(WAVEFORMATEXTENSIBLE))
-        return MF_E_INVALIDMEDIATYPE;
-    if (flags & MFT_SET_TYPE_TEST_ONLY)
-        return S_OK;
+    hr = count && valid_aac_config(type, wfx, size, &config) ? S_OK : MF_E_INVALIDMEDIATYPE;
+    CoTaskMemFree(wfx);
+    if (FAILED(hr) || (flags & MFT_SET_TYPE_TEST_ONLY))
+        return hr;
 
     if (!decoder->input_type && FAILED(hr = MFCreateMediaType(&decoder->input_type)))
         return hr;
@@ -374,14 +410,16 @@ static HRESULT WINAPI transform_SetInputType(IMFTransform *iface, DWORD id, IMFM
         decoder->output_type = NULL;
     }
 
-    return IMFMediaType_CopyAllItems(type, (IMFAttributes *)decoder->input_type);
+    if (SUCCEEDED(hr = IMFMediaType_CopyAllItems(type, (IMFAttributes *)decoder->input_type)))
+        decoder->config = config;
+    return hr;
 }
 
 static HRESULT WINAPI transform_SetOutputType(IMFTransform *iface, DWORD id, IMFMediaType *type, DWORD flags)
 {
     struct aac_decoder *decoder = impl_from_IMFTransform(iface);
     WAVEFORMATEXTENSIBLE *format, wfx;
-    UINT32 size;
+    UINT32 size, block_align;
     HRESULT hr;
     ULONG i;
 
@@ -422,6 +460,10 @@ static HRESULT WINAPI transform_SetOutputType(IMFTransform *iface, DWORD id, IMF
         return MF_E_INVALIDMEDIATYPE;
 
     if (!wfx.Format.wBitsPerSample || !wfx.Format.nChannels || !wfx.Format.nSamplesPerSec)
+        return MF_E_INVALIDMEDIATYPE;
+    block_align = (UINT32)wfx.Format.nChannels * wfx.Format.wBitsPerSample / 8;
+    if ((wfx.Format.nBlockAlign && wfx.Format.nBlockAlign != block_align)
+            || (wfx.Format.nAvgBytesPerSec && wfx.Format.nAvgBytesPerSec != (UINT64)block_align * wfx.Format.nSamplesPerSec))
         return MF_E_INVALIDMEDIATYPE;
     if (flags & MFT_SET_TYPE_TEST_ONLY)
         return S_OK;
@@ -524,6 +566,17 @@ static HRESULT WINAPI transform_ProcessEvent(IMFTransform *iface, DWORD id, IMFM
 
 static HRESULT WINAPI transform_ProcessMessage(IMFTransform *iface, MFT_MESSAGE_TYPE message, ULONG_PTR param)
 {
+    struct aac_decoder *decoder = impl_from_IMFTransform(iface);
+
+    if (message == MFT_MESSAGE_COMMAND_DRAIN || message == MFT_MESSAGE_COMMAND_FLUSH)
+    {
+        if (!decoder->wg_transform)
+            return MF_E_TRANSFORM_TYPE_NOT_SET;
+        if (message == MFT_MESSAGE_COMMAND_DRAIN)
+            return wg_transform_drain(decoder->wg_transform);
+        return wg_transform_flush(decoder->wg_transform);
+    }
+
     FIXME("iface %p, message %#x, param %p stub!\n", iface, message, (void *)param);
     return S_OK;
 }
@@ -630,8 +683,12 @@ HRESULT aac_decoder_create(REFIID riid, void **ret)
     decoder->input_types = (WAVEFORMATEXTENSIBLE *)aac_decoder_input_types;
     decoder->input_type_count = ARRAY_SIZE(aac_decoder_input_types);
 
-    if (FAILED(hr = wg_sample_queue_create(&decoder->wg_sample_queue)))
+    if (FAILED(hr = MFCreateAttributes(&decoder->attributes, 1))
+            || FAILED(hr = IMFAttributes_SetUINT32(decoder->attributes, &MFT_SUPPORT_DYNAMIC_FORMAT_CHANGE, FALSE))
+            || FAILED(hr = wg_sample_queue_create(&decoder->wg_sample_queue)))
     {
+        if (decoder->attributes)
+            IMFAttributes_Release(decoder->attributes);
         free(decoder);
         return hr;
     }

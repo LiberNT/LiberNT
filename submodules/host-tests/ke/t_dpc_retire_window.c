@@ -10,6 +10,7 @@
 
 PKPRCB KiProcessorBlock[KE_MAXIMUM_PROCESSORS];
 BOOLEAN SmpDbgEnabled;
+volatile LONG EtwpKernelLoggerId;
 ULONG NTAPI KiLegacyProcessorNumber(ULONG Number) { return Number; }
 VOID SmpDbgRemoteDpc(ULONG Target, ULONG Source) { (void)Target; (void)Source; }
 
@@ -34,7 +35,12 @@ VOID FASTCALL HalRequestSoftwareInterrupt(KIRQL Irql)
     SoftwareInterrupts++;
 }
 
-VOID NTAPI KiIpiSendProcessor(ULONG Processor, ULONG Request)
+VOID FASTCALL KiIpiSend(KAFFINITY TargetSet, ULONG IpiRequest)
+{
+    HostFail("a DPC queued on the current processor sent an IPI");
+}
+
+VOID NTAPI (KiIpiSendProcessor)(ULONG Processor, ULONG Request)
 {
     (void)Processor;
     (void)Request;
@@ -60,7 +66,7 @@ static VOID Reset(VOID)
     ULONG i;
 
     memset(&Pcr, 0, sizeof(Pcr));
-    Pcr.Self = (PKPCR)&Pcr;
+    Pcr.Self = (PVOID)&Pcr;
     Pcr.CurrentPrcb = Prcb;
     Prcb->Number = 0;
     Prcb->MaximumDpcQueueDepth = 4;

@@ -57,7 +57,7 @@ BEGIN
     /* Make sure the text fits onto the buttons */
     IDS_ESCAPE "Esc"
     IDS_PRN "Prn"
-    IDS_STOP "Stop"
+    IDS_STOP "停止"
     IDS_ATTN "Attn"
     IDS_INSERT "ins"
     IDS_NUMLOCKKEY "nlk"

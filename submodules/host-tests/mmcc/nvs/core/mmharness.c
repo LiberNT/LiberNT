@@ -60,6 +60,12 @@ MiHostQueueDpc(MI_HOST_DPC_ROUTINE Routine, PVOID Context)
     MiHostLowerIrql(MiHostIrql);
 }
 
+BOOLEAN
+WorldIsIdle(void)
+{
+    return MiHostIrql == 0 && MiHostPendingDpc == NULL;
+}
+
 static
 NTSTATUS
 WorldFault(PVOID Context, ULONG Cpu, ULONG64 VirtualAddress, MACHINE_ACCESS Access, BOOLEAN UserMode)
@@ -333,7 +339,7 @@ FileDestroy(TEST_FILE *File)
 void
 WorldDestroy(TEST_WORLD *World)
 {
-    CHECK(MiHostIrql == 0 && MiHostPendingDpc == NULL);
+    CHECK(WorldIsIdle());
     CHECK(World->System.Pfn.Window.Busy == 0);
     CHECK(World->Machine.DirectViolations == 0);
     if (World->System.PageFile != NULL)
@@ -347,6 +353,33 @@ WorldDestroy(TEST_WORLD *World)
 
     MachineDestroy(&World->Machine);
     free(World->PfnArray);
+}
+
+void
+ProcessDestroy(TEST_WORLD *World, PMI_ADDRESS_SPACE Space)
+{
+    MiCleanAddressSpace(Space);
+    CHECK(Space->VadRoot.NodeCount == 0);
+    CHECK(MI_ATOMIC_READ64(&Space->CommittedPages) == 0);
+    CHECK(MI_ATOMIC_READ64(&Space->ResidentPages) == 0);
+    CHECK(MI_ATOMIC_READ64(&Space->PrivatePages) == 0);
+    CHECK(MI_ATOMIC_READ64(&Space->PageTablePages) == 0);
+    CHECK(MiPtCheck(Space) == 0);
+    WorldAttach(World, 0, NULL);
+    MiAddressSpaceDestroy(Space);
+}
+
+void
+WorldExpectClean(TEST_WORLD *World, ULONG Frames)
+{
+    MiFlushStaleViews(&World->System.SystemSpace);
+    MiPfnDrainCaches(&World->System.Pfn);
+    CHECK(WorldCheck(World) == 0);
+    CHECK(MI_ATOMIC_READ64(&World->System.CommittedPages) == 0);
+    CHECK(MiPfnListCount(&World->System.Pfn, MiPageModified) == 0);
+    CHECK(MiPfnAvailablePages(&World->System.Pfn) == Frames - WORLD_RESERVED_FRAMES - World->WindowPages);
+    if (World->System.PageFile != NULL)
+        CHECK(World->System.PageFile->SlotsInUse == 0);
 }
 
 ULONG64
@@ -368,70 +401,4 @@ NowSeconds(void)
 
     clock_gettime(CLOCK_MONOTONIC, &Ts);
     return (double)Ts.tv_sec + (double)Ts.tv_nsec / 1e9;
-}
-
-typedef struct _TEST_ENTRY
-{
-    const char *Name;
-    void (*Routine)(void);
-    int Bench;
-} TEST_ENTRY;
-
-static const TEST_ENTRY Tests[] =
-{
-    { "pfn", TestPfn, 0 },
-    { "pagetable", TestPageTable, 0 },
-    { "vad", TestVad, 0 },
-    { "vm", TestVm, 0 },
-    { "large", TestLarge, 0 },
-    { "awe", TestAwe, 0 },
-    { "clone", TestClone, 0 },
-    { "session", TestSession, 0 },
-    { "fault", TestFault, 0 },
-    { "fault_smp", TestFaultSmp, 0 },
-    { "paging", TestPaging, 0 },
-    { "section", TestSection, 0 },
-    { "image", TestImage, 0 },
-    { "fixup", TestFixup, 0 },
-    { "viewcharge", TestViewCharge, 0 },
-    { "imagecache", TestImageCache, 0 },
-    { "noexec", TestNoExecImage, 0 },
-    { "stress", TestStress, 0 },
-    { "ccmm", TestCcOnMm, 0 },
-    { "ntfile", TestNtFile, 0 },
-    { "writeback", TestWriteback, 0 },
-    { "ntpaging", TestNtPaging, 0 },
-    { "async", TestAsync, 0 },
-    { "sys", TestSys, 0 },
-    { "process", TestProcess, 0 },
-    { "reclaim", TestReclaim, 0 },
-    { "highmem", TestHighMem, 0 },
-    { "lxmm", TestLxMm, 0 },
-    { "benchsys", TestBenchSys, 1 },
-    { "benchvm", TestBenchVm, 1 },
-    { "benchcc", TestBenchCcDirty, 1 },
-    { "bench", TestBenchCore, 1 },
-};
-
-int
-main(int argc, char **argv)
-{
-    size_t i;
-    int Ran = 0;
-
-    for (i = 0; i < sizeof(Tests) / sizeof(Tests[0]); i++)
-    {
-        if (argc > 1 && strcmp(argv[1], Tests[i].Name) != 0)
-            continue;
-        if (argc <= 1 && Tests[i].Bench)
-            continue;
-
-        Tests[i].Routine();
-        CHECK(MiHostIrql == 0 && MiHostPendingDpc == NULL);
-        Ran++;
-    }
-
-    printf("%s [%s]: %d checks, %d failures\n", argc > 1 ? argv[1] : "all", MiArchDescribe()->Name,
-           TestChecks, TestFailures);
-    return (TestFailures != 0 || Ran == 0) ? 1 : 0;
 }

@@ -1284,9 +1284,7 @@ LxNtEntryType(
     _In_ PLX_FILE Directory,
     _In_ PFILE_ID_FULL_DIR_INFORMATION Entry)
 {
-    OBJECT_ATTRIBUTES ObjectAttributes;
     UNICODE_STRING Name;
-    IO_STATUS_BLOCK Iosb;
     HANDLE Handle;
     ULONG Mode, Uid, Gid;
     ULONG64 Device;
@@ -1299,10 +1297,8 @@ LxNtEntryType(
 
     Name.Buffer = Entry->FileName;
     Name.Length = Name.MaximumLength = (USHORT)Entry->FileNameLength;
-    InitializeObjectAttributes(&ObjectAttributes, &Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, Directory->Handle, NULL);
-    if (NT_SUCCESS(ZwCreateFile(&Handle, FILE_READ_EA | SYNCHRONIZE, &ObjectAttributes, &Iosb, NULL, 0,
-                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
-                                FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_REPARSE_POINT, NULL, 0)))
+    if (NT_SUCCESS(LxNtCreate(LxCurrentClient(), Directory->Handle, &Name, FILE_READ_EA, FILE_OPEN,
+                              FILE_SYNCHRONOUS_IO_NONALERT, 0, LX_NT_SHARE, &Handle)))
     {
         if ((LxNtReadLxAttributes(Handle, &Mode, &Uid, &Gid, &Device) == 0) && (Mode != MAXULONG))
         {
@@ -1335,6 +1331,8 @@ LxNtGetdents(
     PCHAR Name;
     LONG64 Result = 0;
 
+    if (File->Flags & LX_O_PATH)
+        return -LX_EBADF;
     if (!File->Directory)
         return -LX_ENOTDIR;
 

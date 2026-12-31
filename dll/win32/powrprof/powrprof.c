@@ -344,7 +344,6 @@ POWRPROF_OpenSettingKey(
 
 static const WCHAR szPowerSettings[] = L"SYSTEM\\CurrentControlSet\\Control\\Power\\PowerSettings";
 static const WCHAR szDefaultPowerSchemeValues[] = L"DefaultPowerSchemeValues";
-static const WCHAR szPossibleSettings[] = L"PossibleSettings";
 static const WCHAR szFriendlyName[] = L"FriendlyName";
 static const WCHAR szSettingDescription[] = L"Description";
 static const WCHAR szAttributes[] = L"Attributes";
@@ -693,10 +692,15 @@ POWRPROF_ApplySettingValue(
     const void *Data,
     ULONG DataLength)
 {
-    UCHAR Buffer[FIELD_OFFSET(SET_POWER_SETTING_VALUE, Data) + sizeof(GUID)];
-    PSET_POWER_SETTING_VALUE Setting = (PSET_POWER_SETTING_VALUE)Buffer;
+    union
+    {
+        SET_POWER_SETTING_VALUE Value;
+        UCHAR Bytes[FIELD_OFFSET(SET_POWER_SETTING_VALUE, Data) + sizeof(GUID)];
+    } Buffer;
+    PSET_POWER_SETTING_VALUE Setting = &Buffer.Value;
     NTSTATUS Status;
 
+    ASSERT(DataLength <= sizeof(Buffer.Bytes) - FIELD_OFFSET(SET_POWER_SETTING_VALUE, Data));
     Setting->Version = POWER_SETTING_VALUE_VERSION;
     Setting->Guid = *SettingGuid;
     Setting->PowerCondition = PowerCondition;
@@ -825,6 +829,86 @@ POWRPROF_WriteLegacyPolicy(
     return Error;
 }
 
+static BOOL
+POWRPROF_IsBuiltinDefinition(
+    const GUID *Subgroup,
+    const GUID *Setting);
+
+static BOOL
+POWRPROF_GuidFromKeyName(
+    LPCWSTR Name,
+    GUID *Guid)
+{
+    WCHAR Braced[39];
+    UNICODE_STRING String;
+
+    if (wcslen(Name) != 36)
+        return FALSE;
+    swprintf(Braced, L"{%s}", Name);
+    RtlInitUnicodeString(&String, Braced);
+    return NT_SUCCESS(RtlGUIDFromString(&String, Guid));
+}
+
+static VOID
+POWRPROF_ApplyDefinedSetting(
+    const GUID *Scheme,
+    const GUID *Subgroup,
+    const GUID *Setting,
+    SYSTEM_POWER_CONDITION PowerCondition)
+{
+    BYTE Value[sizeof(GUID)];
+    DWORD Index, Size, Error;
+    ULONG Type;
+
+    if (POWRPROF_ReadValueIndex(Scheme, Subgroup, Setting, PowerCondition == PoAc, &Index) != ERROR_SUCCESS)
+        return;
+    Size = sizeof(Value);
+    Error = PowerReadPossibleValue(NULL, Subgroup, Setting, &Type, Index, Value, &Size);
+    if (Error == ERROR_SUCCESS && Size != 0)
+        (void)POWRPROF_ApplySettingValue(Setting, PowerCondition, Value, Size);
+    else if (Error == ERROR_FILE_NOT_FOUND)
+        (void)POWRPROF_ApplyPowerSetting(Setting, PowerCondition, Index);
+}
+
+static VOID
+POWRPROF_ApplyDefinedSettings(
+    const GUID *Scheme,
+    SYSTEM_POWER_CONDITION PowerCondition)
+{
+    WCHAR SubgroupName[40], SettingName[40];
+    GUID Subgroup, Setting;
+    HKEY Settings, SubgroupKey;
+    DWORD SubgroupIndex, SettingIndex, Length, Error;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, szPowerSettings, 0, KEY_ENUMERATE_SUB_KEYS, &Settings) != ERROR_SUCCESS)
+        return;
+    for (SubgroupIndex = 0;; SubgroupIndex++)
+    {
+        Length = _countof(SubgroupName);
+        Error = RegEnumKeyExW(Settings, SubgroupIndex, SubgroupName, &Length, NULL, NULL, NULL, NULL);
+        if (Error == ERROR_MORE_DATA)
+            continue;
+        if (Error != ERROR_SUCCESS)
+            break;
+        if (!POWRPROF_GuidFromKeyName(SubgroupName, &Subgroup) ||
+            RegOpenKeyExW(Settings, SubgroupName, 0, KEY_ENUMERATE_SUB_KEYS, &SubgroupKey) != ERROR_SUCCESS)
+            continue;
+        for (SettingIndex = 0;; SettingIndex++)
+        {
+            Length = _countof(SettingName);
+            Error = RegEnumKeyExW(SubgroupKey, SettingIndex, SettingName, &Length, NULL, NULL, NULL, NULL);
+            if (Error == ERROR_MORE_DATA)
+                continue;
+            if (Error != ERROR_SUCCESS)
+                break;
+            if (POWRPROF_GuidFromKeyName(SettingName, &Setting) && !POWRPROF_IsBuiltinDefinition(&Subgroup, &Setting))
+                POWRPROF_ApplyDefinedSetting(Scheme, &Subgroup, &Setting, PowerCondition);
+        }
+        RegCloseKey(SubgroupKey);
+    }
+    RegCloseKey(Settings);
+}
+
 static DWORD
 POWRPROF_ApplyScheme(
     const GUID *Scheme,
@@ -860,6 +944,8 @@ POWRPROF_ApplyScheme(
     for (PowerCondition = PoAc; PowerCondition <= PoDc && Error == ERROR_SUCCESS; PowerCondition++)
         Error = POWRPROF_ApplyProcessorPolicyValues(Scheme, PowerCondition, &Values[PowerCondition]);
     for (PowerCondition = PoAc; PowerCondition <= PoDc && Error == ERROR_SUCCESS; PowerCondition++)
+        POWRPROF_ApplyDefinedSettings(Scheme, PowerCondition);
+    for (PowerCondition = PoAc; PowerCondition <= PoDc && Error == ERROR_SUCCESS; PowerCondition++)
     {
         POWER_ACTION_POLICY ButtonPolicy = { 0 };
         DWORD ButtonIndex;
@@ -893,6 +979,8 @@ POWRPROF_ApplyScheme(
         for (PowerCondition = PoAc; PowerCondition <= PoDc; PowerCondition++)
             (void)POWRPROF_ApplyProcessorPolicyValues(&OldScheme, PowerCondition, &OldValues[PowerCondition]);
     }
+    for (PowerCondition = PoAc; PowerCondition <= PoDc; PowerCondition++)
+        POWRPROF_ApplyDefinedSettings(&OldScheme, PowerCondition);
     (void)POWRPROF_PersistActiveScheme(&OldScheme, OldLegacyId, UpdateLegacy);
     return Error;
 }
@@ -2094,11 +2182,6 @@ DWORD WINAPI PowerReportThermalEvent(PTHERMAL_EVENT Event)
     return ERROR_SUCCESS;
 }
 
-static BOOL
-POWRPROF_IsBuiltinDefinition(
-    const GUID *Subgroup,
-    const GUID *Setting);
-
 static VOID
 POWRPROF_FormatPossibleKey(
     WCHAR SubKey[32],
@@ -3124,6 +3207,7 @@ POWRPROF_WriteDefinition(
     const GUID *Subgroup,
     const GUID *Setting,
     LPCWSTR SubKey,
+    BOOL CreateSubKey,
     LPCWSTR ValueName,
     DWORD Type,
     const BYTE *Data,
@@ -3139,11 +3223,16 @@ POWRPROF_WriteDefinition(
         return Error;
     Error = POWRPROF_OpenDefinitionKey(Subgroup, Setting, NULL, KEY_QUERY_VALUE, FALSE, &Key);
     if (Error == ERROR_SUCCESS)
+    {
         RegCloseKey(Key);
+    }
     else if (Error == ERROR_FILE_NOT_FOUND && POWRPROF_IsBuiltinDefinition(Subgroup, Setting))
+    {
+        CreateSubKey = TRUE;
         Error = ERROR_SUCCESS;
+    }
     if (Error == ERROR_SUCCESS)
-        Error = POWRPROF_OpenDefinitionKey(Subgroup, Setting, SubKey, KEY_SET_VALUE, TRUE, &Key);
+        Error = POWRPROF_OpenDefinitionKey(Subgroup, Setting, SubKey, KEY_SET_VALUE, CreateSubKey, &Key);
     if (Error == ERROR_SUCCESS)
     {
         if (ValueName)
@@ -3162,7 +3251,7 @@ POWRPROF_WriteDefinitionDword(
     LPCWSTR ValueName,
     DWORD Value)
 {
-    return POWRPROF_WriteDefinition(Subgroup, Setting, SubKey, ValueName, REG_DWORD, (const BYTE *)&Value, sizeof(Value));
+    return POWRPROF_WriteDefinition(Subgroup, Setting, SubKey, TRUE, ValueName, REG_DWORD, (const BYTE *)&Value, sizeof(Value));
 }
 
 static DWORD
@@ -3180,7 +3269,7 @@ POWRPROF_WriteDefinitionText(
     if (!Buffer || !BufferSize)
         return ERROR_INVALID_PARAMETER;
     if (Subgroup || Setting)
-        return POWRPROF_WriteDefinition(Subgroup, Setting, NULL, ValueName, REG_SZ, Buffer, BufferSize);
+        return POWRPROF_WriteDefinition(Subgroup, Setting, NULL, TRUE, ValueName, REG_SZ, Buffer, BufferSize);
     if (!Scheme || !POWRPROF_FindScheme(Scheme))
         return Scheme ? ERROR_FILE_NOT_FOUND : ERROR_INVALID_PARAMETER;
     Error = AcquirePwrProfSemaphoreError();
@@ -3201,7 +3290,7 @@ POWRPROF_FormatPossibleKey(
     WCHAR SubKey[32],
     ULONG PossibleSettingIndex)
 {
-    swprintf(SubKey, L"%s\\%lu", szPossibleSettings, PossibleSettingIndex);
+    swprintf(SubKey, L"%lu", PossibleSettingIndex);
 }
 
 static VOID
@@ -3242,7 +3331,7 @@ DWORD WINAPI PowerCreatePossibleSetting(HKEY RootSystemPowerKey, const GUID *Sub
     if (!PowerSettingGuid)
         return ERROR_INVALID_PARAMETER;
     POWRPROF_FormatPossibleKey(SubKey, PossibleSettingIndex);
-    return POWRPROF_WriteDefinition(SubGroupOfPowerSettingsGuid, PowerSettingGuid, SubKey, NULL, REG_NONE, NULL, 0);
+    return POWRPROF_WriteDefinition(SubGroupOfPowerSettingsGuid, PowerSettingGuid, SubKey, TRUE, NULL, REG_NONE, NULL, 0);
 }
 
 DWORD WINAPI PowerRemovePowerSetting(const GUID *PowerSettingSubKeyGuid, const GUID *PowerSettingGuid)
@@ -3338,7 +3427,7 @@ DWORD WINAPI PowerWritePossibleFriendlyName(HKEY RootPowerKey, const GUID *SubGr
     if (!PowerSettingGuid || !Buffer || !BufferSize)
         return ERROR_INVALID_PARAMETER;
     POWRPROF_FormatPossibleKey(SubKey, PossibleSettingIndex);
-    return POWRPROF_WriteDefinition(SubGroupOfPowerSettingsGuid, PowerSettingGuid, SubKey, szFriendlyName, REG_SZ, Buffer, BufferSize);
+    return POWRPROF_WriteDefinition(SubGroupOfPowerSettingsGuid, PowerSettingGuid, SubKey, FALSE, szFriendlyName, REG_SZ, Buffer, BufferSize);
 }
 
 DWORD WINAPI PowerWritePossibleDescription(HKEY RootPowerKey, const GUID *SubGroupOfPowerSettingsGuid, const GUID *PowerSettingGuid, ULONG PossibleSettingIndex, UCHAR *Buffer, DWORD BufferSize)
@@ -3350,7 +3439,7 @@ DWORD WINAPI PowerWritePossibleDescription(HKEY RootPowerKey, const GUID *SubGro
     if (!PowerSettingGuid || !Buffer || !BufferSize)
         return ERROR_INVALID_PARAMETER;
     POWRPROF_FormatPossibleKey(SubKey, PossibleSettingIndex);
-    return POWRPROF_WriteDefinition(SubGroupOfPowerSettingsGuid, PowerSettingGuid, SubKey, szSettingDescription, REG_SZ, Buffer, BufferSize);
+    return POWRPROF_WriteDefinition(SubGroupOfPowerSettingsGuid, PowerSettingGuid, SubKey, FALSE, szSettingDescription, REG_SZ, Buffer, BufferSize);
 }
 
 DWORD WINAPI PowerWritePossibleValue(HKEY RootPowerKey, const GUID *SubGroupOfPowerSettingsGuid, const GUID *PowerSettingGuid, ULONG Type, ULONG PossibleSettingIndex, UCHAR *Buffer, DWORD BufferSize)
@@ -3362,7 +3451,7 @@ DWORD WINAPI PowerWritePossibleValue(HKEY RootPowerKey, const GUID *SubGroupOfPo
     if (!PowerSettingGuid || !Buffer || !BufferSize)
         return ERROR_INVALID_PARAMETER;
     POWRPROF_FormatPossibleKey(SubKey, PossibleSettingIndex);
-    return POWRPROF_WriteDefinition(SubGroupOfPowerSettingsGuid, PowerSettingGuid, SubKey, L"SettingValue", Type, Buffer, BufferSize);
+    return POWRPROF_WriteDefinition(SubGroupOfPowerSettingsGuid, PowerSettingGuid, SubKey, FALSE, L"SettingValue", Type, Buffer, BufferSize);
 }
 
 DWORD WINAPI PowerWriteSettingAttributes(const GUID *SubGroupGuid, const GUID *PowerSettingGuid, DWORD Attributes)
@@ -3532,7 +3621,7 @@ DWORD WINAPI PowerWriteValueUnitsSpecifier(HKEY RootPowerKey, const GUID *SubGro
 
     if (!PowerSettingGuid || !Buffer || !BufferSize)
         return ERROR_INVALID_PARAMETER;
-    return POWRPROF_WriteDefinition(SubGroupOfPowerSettingsGuid, PowerSettingGuid, NULL, L"ValueUnits", REG_SZ, Buffer, BufferSize);
+    return POWRPROF_WriteDefinition(SubGroupOfPowerSettingsGuid, PowerSettingGuid, NULL, TRUE, L"ValueUnits", REG_SZ, Buffer, BufferSize);
 }
 
 DWORD WINAPI PowerWriteDCValueIndex(

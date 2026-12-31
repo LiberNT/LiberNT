@@ -3,14 +3,62 @@
 # PURPOSE:     NTFS cache coherence and paging write interleavings
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif193@gmail.com>
 
-find_program(NTFS_TEST_CXX NAMES c++ clang++ g++)
+enable_language(CXX)
 
-host_c_test(NAME ntfs.write_stamp SOURCE t_write_stamp.c COMPONENT ntfs)
-host_c_test(NAME ntfs.basic_archive SOURCE t_basic_archive.c COMPONENT ntfs)
+host_c_test(NAME ntfs.volume_flush SOURCE t_volume_flush.cpp COMPONENT ntfslib_new_km)
+host_c_test(NAME ntfs.lazy_flush SOURCE t_lazy_flush.cpp COMPONENT ntfslib_new_km)
+host_c_test(NAME ntfs.eviction SOURCE t_eviction.cpp COMPONENT ntfslib_new_km)
 
-set(fixture "${CMAKE_CURRENT_BINARY_DIR}/settable.h")
-host_extract("${fixture}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/modules/rostests/apitests/ntfs/SettableAttributes.c"
-    BLOCKS "START_TEST(SettableAttributes)" "}")
-add_executable(ntfs_settable_fixture t_settable_fixture.c "${fixture}")
-target_include_directories(ntfs_settable_fixture PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-add_test(NAME ntfs.settable_fixture COMMAND ntfs_settable_fixture)
+set(apitests "${LIBERNT_HOST_SOURCE_ROOT}/modules/rostests/apitests")
+set(journal "${LIBERNT_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/usn.c")
+host_c_test(NAME ntfs.write_stamp SOURCE t_write_stamp.c COMPONENT ntfs SOURCES "${journal}")
+host_c_test(NAME ntfs.transfer SOURCE t_transfer.c COMPONENT ntfs SOURCES "${journal}")
+host_c_test(NAME ntfs.txf_transfer SOURCE t_txf_transfer.c COMPONENT ntfs)
+host_c_test(NAME ntfs.txf_recovery SOURCE t_txf_recovery.c COMPONENT ntfs)
+host_c_test(NAME ntfs.pnp_remove SOURCE t_pnp_remove.c COMPONENT ntfs)
+host_c_test(NAME ntfs.usn_lifetime SOURCE t_usn_lifetime.c COMPONENT ntfs
+    SOURCES "${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/drivers/csq/csq.c")
+host_c_test(NAME ntfs.cleanup SOURCE t_cleanup.c COMPONENT ntfs SOURCES "${journal}"
+    "${LIBERNT_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/pnp.c")
+host_c_test(NAME ntfs.dismount_vpb SOURCE t_dismount_vpb.c COMPONENT ntfs SOURCES
+    "${LIBERNT_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/ntfsinit.c"
+    "${LIBERNT_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/dismount.c"
+    "${LIBERNT_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/pnp.c")
+
+host_c_test(NAME ntfs.dismount SOURCE t_dismount.c COMPONENT ntfs)
+
+host_c_test(NAME ntfs.volume_information SOURCE t_volume_information.c COMPONENT ntfs)
+host_c_test(NAME ntfs.dismount_information SOURCE t_dismount_information.c COMPONENT ntfs)
+host_c_test(NAME ntfs.write_flush SOURCE t_write_flush.c COMPONENT ntfs SOURCES "${journal}")
+host_c_test(NAME ntfs.write_pieces SOURCE t_write_pieces.c COMPONENT ntfs)
+host_c_test(NAME ntfs.write_through SOURCE t_write_through.c COMPONENT ntfs SOURCES "${journal}")
+host_c_test(NAME ntfs.pending_size SOURCE t_pending_size.c COMPONENT ntfs SOURCES "${journal}")
+host_c_test(NAME ntfs.system_volume_lock SOURCE t_system_volume_lock.c COMPONENT ntfs)
+host_c_test(NAME ntfs.volume_write_cache SOURCE t_volume_write_cache.c COMPONENT ntfs)
+host_c_test(NAME ntfs.system_volume_check SOURCE t_system_volume_check.c COMPONENT ntfslib)
+host_c_test(NAME ntfs.device_control SOURCE t_device_control.c COMPONENT ntfs)
+host_c_test(NAME ntfs.basic_archive SOURCE t_basic_archive.c COMPONENT ntfs SOURCES "${journal}")
+host_c_test(NAME ntfs.replace_target SOURCE t_replace_target.c COMPONENT ntfs)
+host_c_test(NAME ntfs.pending_size_transitions SOURCE t_pending_size_transitions.c COMPONENT ntfs)
+
+host_c_test(NAME ntfs.snapshot SOURCE t_snapshot.c COMPONENT ntfs)
+
+host_c_test(NAME ntfs.settable_fixture SOURCE t_settable_fixture.c INCLUDES "${apitests}/include")
+
+host_c_test(NAME ntfs.purge SOURCE t_purge.c COMPONENT ntfs)
+
+host_c_test(NAME ntfs.set_disposition SOURCE t_set_disposition.c COMPONENT ntfs)
+host_c_test(NAME ntfs.posix_close_finalize SOURCE t_posix_close_finalize.c COMPONENT ntfs)
+host_c_test(NAME ntfs.posix_delete_lifetime SOURCE t_posix_delete_lifetime.c COMPONENT ntfs)
+
+host_c_test(NAME ntfs.overwrite_attributes SOURCE t_overwrite_attributes.c COMPONENT ntfs)
+
+host_c_test(NAME ntfs.shutdown SOURCE t_shutdown.c COMPONENT ntfs)
+
+host_c_test(NAME ntfs.overwrite_streams_failure SOURCE t_overwrite_streams_failure.c COMPONENT ntfs)
+
+host_c_test(NAME ntfs.overwrite_break_fixture SOURCE t_overwrite_break.c INCLUDES "${apitests}/include")
+
+host_c_test(NAME ntfs.read_position SOURCE t_read_position.c COMPONENT ntoskrnl)
+
+host_c_test(NAME ntfs.rename_opens SOURCE t_rename_opens.c COMPONENT ntfs LIBS pthread)

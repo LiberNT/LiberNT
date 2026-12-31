@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <mm/include/miarch.h>
 #include "kdpriv.h"
 #include "../kd/kd.h"
 #define NDEBUG
@@ -171,6 +172,7 @@ VOID
 KdpPublishVersion(
     _In_opt_ PLOADER_PARAMETER_BLOCK LoaderBlock)
 {
+    const MI_ARCH_DESCRIPTOR *Arch = MiArchDescribe();
     ULONG_PTR KernelBase = PsNtosImageBase;
 
     if ((LoaderBlock != NULL) && !IsListEmpty(&LoaderBlock->LoadOrderListHead))
@@ -190,6 +192,10 @@ KdpPublishVersion(
     KdDebuggerDataBlock.KernBase = KdVersionBlock.KernBase;
     KdDebuggerDataBlock.BreakpointWithStatus =
         ULPTR64_VALUE(DbgBreakPointWithStatus);
+    ASSERT(Arch->PagingLevels != 0);
+    ASSERT(Arch->PagingLevels <= MI_MAX_PAGING_LEVELS);
+    KdDebuggerDataBlock.PagingLevels = Arch->PagingLevels;
+    KdDebuggerDataBlock.PteBase = ULPTR64_VALUE(Arch->RecursiveMapBase);
 }
 
 /* PUBLIC FUNCTIONS ***********************************************************/

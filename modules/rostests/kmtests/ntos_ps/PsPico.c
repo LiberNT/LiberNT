@@ -94,6 +94,180 @@ static KEVENT WaiterRelease;
 static volatile LONG SystemCalls;
 static volatile LONG Exceptions;
 
+typedef struct _PICO_NOTIFY_COUNT
+{
+    volatile LONG Creations;
+    volatile LONG Exits;
+} PICO_NOTIFY_COUNT, *PPICO_NOTIFY_COUNT;
+
+static HANDLE NotifyProcessId;
+static PICO_NOTIFY_COUNT PlainProcessCount;
+static PICO_NOTIFY_COUNT ExtendedProcessCount;
+static PICO_NOTIFY_COUNT SubsystemsProcessCount;
+static PICO_NOTIFY_COUNT PlainThreadCount;
+static PICO_NOTIFY_COUNT NonSystemThreadCount;
+static PICO_NOTIFY_COUNT SubsystemsThreadCount;
+static BOOLEAN NotifySubsystemProcess;
+static CLIENT_ID NotifyCreator;
+static PETHREAD NotifyThreadCreator;
+
+static
+VOID
+CountPicoNotify(
+    _Inout_ PPICO_NOTIFY_COUNT Count,
+    _In_ HANDLE ProcessId,
+    _In_ BOOLEAN Create)
+{
+    if (ProcessId == NotifyProcessId)
+        InterlockedIncrement(Create ? &Count->Creations : &Count->Exits);
+}
+
+static
+VOID
+NTAPI
+PlainProcessRoutine(
+    _In_ HANDLE ParentId,
+    _In_ HANDLE ProcessId,
+    _In_ BOOLEAN Create)
+{
+    UNREFERENCED_PARAMETER(ParentId);
+    CountPicoNotify(&PlainProcessCount, ProcessId, Create);
+}
+
+static
+VOID
+NTAPI
+ExtendedProcessRoutine(
+    _Inout_ PEPROCESS Process,
+    _In_ HANDLE ProcessId,
+    _Inout_opt_ PPS_CREATE_NOTIFY_INFO CreateInfo)
+{
+    UNREFERENCED_PARAMETER(Process);
+    CountPicoNotify(&ExtendedProcessCount, ProcessId, (BOOLEAN)(CreateInfo != NULL));
+}
+
+static
+VOID
+NTAPI
+SubsystemsProcessRoutine(
+    _Inout_ PEPROCESS Process,
+    _In_ HANDLE ProcessId,
+    _Inout_opt_ PPS_CREATE_NOTIFY_INFO CreateInfo)
+{
+    UNREFERENCED_PARAMETER(Process);
+    if (ProcessId == NotifyProcessId && CreateInfo != NULL)
+    {
+        NotifySubsystemProcess = (BOOLEAN)CreateInfo->IsSubsystemProcess;
+        NotifyCreator = CreateInfo->CreatingThreadId;
+    }
+    CountPicoNotify(&SubsystemsProcessCount, ProcessId, (BOOLEAN)(CreateInfo != NULL));
+}
+
+static
+VOID
+NTAPI
+PlainThreadRoutine(
+    _In_ HANDLE ProcessId,
+    _In_ HANDLE ThreadId,
+    _In_ BOOLEAN Create)
+{
+    UNREFERENCED_PARAMETER(ThreadId);
+    CountPicoNotify(&PlainThreadCount, ProcessId, Create);
+}
+
+static
+VOID
+NTAPI
+NonSystemThreadRoutine(
+    _In_ HANDLE ProcessId,
+    _In_ HANDLE ThreadId,
+    _In_ BOOLEAN Create)
+{
+    UNREFERENCED_PARAMETER(ThreadId);
+    CountPicoNotify(&NonSystemThreadCount, ProcessId, Create);
+}
+
+static
+VOID
+NTAPI
+SubsystemsThreadRoutine(
+    _In_ HANDLE ProcessId,
+    _In_ HANDLE ThreadId,
+    _In_ BOOLEAN Create)
+{
+    UNREFERENCED_PARAMETER(ThreadId);
+    if (ProcessId == NotifyProcessId && Create)
+        NotifyThreadCreator = PsGetCurrentThread();
+    CountPicoNotify(&SubsystemsThreadCount, ProcessId, Create);
+}
+
+static
+VOID
+TestPicoNotifyBegin(
+    _In_ HANDLE ProcessId)
+{
+    NTSTATUS Status;
+
+    RtlZeroMemory(&PlainProcessCount, sizeof(PlainProcessCount));
+    RtlZeroMemory(&ExtendedProcessCount, sizeof(ExtendedProcessCount));
+    RtlZeroMemory(&SubsystemsProcessCount, sizeof(SubsystemsProcessCount));
+    RtlZeroMemory(&PlainThreadCount, sizeof(PlainThreadCount));
+    RtlZeroMemory(&NonSystemThreadCount, sizeof(NonSystemThreadCount));
+    RtlZeroMemory(&SubsystemsThreadCount, sizeof(SubsystemsThreadCount));
+    RtlZeroMemory(&NotifyCreator, sizeof(NotifyCreator));
+    NotifySubsystemProcess = FALSE;
+    NotifyThreadCreator = NULL;
+    NotifyProcessId = ProcessId;
+
+    Status = PsSetCreateProcessNotifyRoutine(PlainProcessRoutine, FALSE);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = PsSetCreateProcessNotifyRoutineEx(ExtendedProcessRoutine, FALSE);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = PsSetCreateProcessNotifyRoutineEx2(PsCreateProcessNotifySubsystems, (PVOID)SubsystemsProcessRoutine, FALSE);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = PsSetCreateThreadNotifyRoutine(PlainThreadRoutine);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = PsSetCreateThreadNotifyRoutineEx(PsCreateThreadNotifyNonSystem, (PVOID)NonSystemThreadRoutine);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = PsSetCreateThreadNotifyRoutineEx(PsCreateThreadNotifySubsystems, (PVOID)SubsystemsThreadRoutine);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+}
+
+static
+VOID
+TestPicoNotifyEnd(VOID)
+{
+    PsRemoveCreateThreadNotifyRoutine(SubsystemsThreadRoutine);
+    PsRemoveCreateThreadNotifyRoutine(NonSystemThreadRoutine);
+    PsRemoveCreateThreadNotifyRoutine(PlainThreadRoutine);
+    PsSetCreateProcessNotifyRoutineEx2(PsCreateProcessNotifySubsystems, (PVOID)SubsystemsProcessRoutine, TRUE);
+    PsSetCreateProcessNotifyRoutineEx(ExtendedProcessRoutine, TRUE);
+    PsSetCreateProcessNotifyRoutine(PlainProcessRoutine, TRUE);
+}
+
+static
+VOID
+TestPicoNotifyResult(VOID)
+{
+    ok_eq_long(PlainProcessCount.Creations, 0L);
+    ok_eq_long(PlainProcessCount.Exits, 0L);
+    ok_eq_long(ExtendedProcessCount.Creations, 0L);
+    ok_eq_long(ExtendedProcessCount.Exits, 0L);
+    ok_eq_long(SubsystemsProcessCount.Creations, 1L);
+    ok_eq_long(SubsystemsProcessCount.Exits, 1L);
+    ok_eq_bool(NotifySubsystemProcess, TRUE);
+    ok_eq_pointer(NotifyCreator.UniqueProcess, PsGetCurrentProcessId());
+    ok_eq_pointer(NotifyCreator.UniqueThread, PsGetCurrentThreadId());
+
+    ok_eq_long(PlainThreadCount.Creations, 0L);
+    ok_eq_long(PlainThreadCount.Exits, 0L);
+    ok_eq_long(NonSystemThreadCount.Creations, 0L);
+    ok_eq_long(NonSystemThreadCount.Exits, 0L);
+    ok_eq_long(SubsystemsThreadCount.Creations, 1L);
+    ok_eq_long(SubsystemsThreadCount.Exits, 1L);
+    ok_eq_pointer(NotifyThreadCreator, PsGetCurrentThread());
+}
+
 static
 VOID
 NTAPI
@@ -667,10 +841,12 @@ START_TEST(PsPico)
 
     TestPicoInitialContext(&Context);
     RtlZeroMemory(&ClientId, sizeof(ClientId));
+    TestPicoNotifyBegin(PsGetProcessId(Process));
     Status = pPsPicoCreateThread(ProcessHandle, &Context, &ParentThread, &ThreadHandle, &ClientId);
     ok_eq_hex(Status, STATUS_SUCCESS);
     if (!NT_SUCCESS(Status))
     {
+        TestPicoNotifyEnd();
         ZwTerminateProcess(ProcessHandle, Status);
         ObDereferenceObject(Process);
         ZwClose(ProcessHandle);
@@ -686,6 +862,8 @@ START_TEST(PsPico)
         ZwTerminateProcess(ProcessHandle, STATUS_UNSUCCESSFUL);
         ZwWaitForSingleObject(ProcessHandle, FALSE, &Timeout);
     }
+    TestPicoNotifyEnd();
+    TestPicoNotifyResult();
 
     TestPicoStartRecord(&ParentThread, Process);
     ok_eq_hex(ParentThread.AllocateStatus, STATUS_SUCCESS);

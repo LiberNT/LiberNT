@@ -28,7 +28,7 @@ static LPCWSTR GetItemFileName(PCUITEMID_CHILD pidl, LPWSTR Buf, UINT cchMax)
     FileStructW* pDataW = _ILGetFileStructW(pidl);
     if (pDataW)
     {
-        lstrcpynW(Buf, pDataW->wszName, cchMax);
+        lstrcpynW(Buf, _ILGetFileStructName(pDataW), cchMax);
         return Buf;
     }
     LPPIDLDATA pdata = _ILGetDataPointer(pidl);
@@ -1892,7 +1892,11 @@ HRESULT WINAPI CFSFolder::SetNameOf(
     {
         LPCWSTR ext = PathFindExtensionW(szSrc);
         if (*ext)
-            PathAddExtensionW(szDest, ext);
+        {
+            HRESULT hrCat = StringCchCatW(szDest, _countof(szDest), ext);
+            if (FAILED(hrCat))
+                return hrCat;
+        }
     }
 
     HRESULT hr = S_OK;

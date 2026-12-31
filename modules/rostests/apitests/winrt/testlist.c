@@ -4,6 +4,7 @@
 extern void func_AnalyticsInfo(void);
 extern void func_AppInstallManager(void);
 extern void func_Calendar(void);
+extern void func_CodecQuery(void);
 extern void func_CoreApplication(void);
 extern void func_DateTimeFormatting(void);
 extern void func_DesignMode(void);
@@ -21,6 +22,7 @@ extern void func_NotificationData(void);
 extern void func_NumberFormatting(void);
 extern void func_PropertyValueArray(void);
 extern void func_PackageManager(void);
+extern void func_ParameterizedIid(void);
 extern void func_PdfRenderer(void);
 extern void func_PenDevice(void);
 extern void func_PowerManager(void);
@@ -32,6 +34,7 @@ extern void func_ToastNotification(void);
 extern void func_ToastShell(void);
 extern void func_PropertyValueDouble(void);
 extern void func_TypeRefProperties(void);
+extern void func_PropertyValueName(void);
 extern void func_ValueSet(void);
 extern void func_XmlDocument(void);
 
@@ -40,6 +43,7 @@ const struct test winetest_testlist[] =
     { "AnalyticsInfo", func_AnalyticsInfo },
     { "AppInstallManager", func_AppInstallManager },
     { "Calendar", func_Calendar },
+    { "CodecQuery", func_CodecQuery },
     { "CoreApplication", func_CoreApplication },
     { "DateTimeFormatting", func_DateTimeFormatting },
     { "DesignMode", func_DesignMode },
@@ -57,6 +61,7 @@ const struct test winetest_testlist[] =
     { "NumberFormatting", func_NumberFormatting },
     { "PropertyValueArray", func_PropertyValueArray },
     { "PackageManager", func_PackageManager },
+    { "ParameterizedIid", func_ParameterizedIid },
     { "PdfRenderer", func_PdfRenderer },
     { "PenDevice", func_PenDevice },
     { "PowerManager", func_PowerManager },
@@ -68,6 +73,7 @@ const struct test winetest_testlist[] =
     { "ToastShell", func_ToastShell },
     { "PropertyValueDouble", func_PropertyValueDouble },
     { "TypeRefProperties", func_TypeRefProperties },
+    { "PropertyValueName", func_PropertyValueName },
     { "ValueSet", func_ValueSet },
     { "XmlDocument", func_XmlDocument },
 

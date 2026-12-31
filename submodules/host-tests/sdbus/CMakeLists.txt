@@ -3,9 +3,8 @@
 # PURPOSE:     SD bus driver host regression tests
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/sdbus_power_clock_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/sd/fdo.c
-    FUNCTIONS SdBusPowerUpBus)
-add_executable(sdbus_power_clock_order t_power_clock_order.c ${CMAKE_CURRENT_BINARY_DIR}/sdbus_power_clock_code.h)
-target_compile_options(sdbus_power_clock_order PRIVATE -std=gnu11 -g -Wall -Wno-unused-function)
-target_include_directories(sdbus_power_clock_order PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)
-add_test(NAME sdbus.power_clock_order COMMAND sdbus_power_clock_order)
+host_c_test(NAME sdbus.power_clock_order SOURCE t_power_clock_order.c COMPONENT sdbus
+            INCLUDES ${LIBERNT_HOST_SOURCE_ROOT})
+host_c_test(NAME sdbus.adma2_tegra SOURCE t_adma2_tegra.c COMPONENT sdbus
+            SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/drivers/bus/sd/hardware.c)
+host_c_test(NAME sdbus.amd_emmc SOURCE t_amd_emmc.c COMPONENT sdbus)

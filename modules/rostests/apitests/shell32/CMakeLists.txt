@@ -9,7 +9,9 @@ list(APPEND SOURCE
     DefaultProperties.cpp
     ILLoadFromStreamEx.cpp
     ItemPropertyStores.cpp
+    KnownFolderThreading.cpp
     KnownFolderName.cpp
+    KnownFolderX64.cpp
     LocalizedName.cpp
     AssocUserChoice.cpp
     SHAssocEnumHandlers.cpp
@@ -48,10 +50,15 @@ list(APPEND SOURCE
     LockServer.cpp
     Int64ToString.cpp
     FolderViewClosing.cpp
+    FolderViewDuplicateItems.cpp
+    FolderViewEmptyMessage.cpp
+    FolderViewIconLoading.cpp
     FolderViewResize.cpp
     FolderViewSelectItem.cpp
+    NamespaceTreeNotify.cpp
     IShellFolderViewCB.cpp
     ItemIDList.cpp
+    ItemIDListLongName.cpp
     #OpenAs_RunDLL.cpp # Test hangs on Win 2003
     PathIsEqualOrSubFolder.cpp
     PathIsSlow.cpp
@@ -62,9 +69,11 @@ list(APPEND SOURCE
     PreviewHandler.cpp
     ProgramFilesDir.cpp
     QuickAccessPin.cpp
+    QuickAccessPins.cpp
     SHGetFolderPathToken.cpp
     SHSetFolderPath.cpp
     RealShellExecuteEx.cpp
+    ScriptFiles.c
     RecycleBin.cpp
     RecentDocs.cpp
     RunFileDlg.cpp
@@ -92,8 +101,10 @@ list(APPEND SOURCE
     #ShellExecCmdLine.cpp # Broke on Windows
     ShellExecuteEx.cpp
     ShellExecuteSlash.cpp
+    TimeDateApplet.c
     ShellExecuteLink.cpp
     ShellApplicationScript.cpp
+    ShellExtensionNames.cpp
     ShellExecuteUrlExe.cpp
     #ShellExecuteW.cpp # Broke on Windows
     ShellHook.cpp
@@ -117,7 +128,6 @@ list(APPEND SOURCE
 list(APPEND PCH_SKIP_SOURCE
     LargeFileSize.c
     DeleteLongPath.c
-    LegacyPrograms.c
     ProgressDialog.c
     ModernShell.c
     StartMenuPin.c

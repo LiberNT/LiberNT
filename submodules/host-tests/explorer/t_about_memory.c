@@ -5,17 +5,31 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#include <hostcrt.h>
 #include <hostcheck.h>
-#include <wchar.h>
-#include <windef.h>
-#include <winbase.h>
-#include <winnls.h>
 
-#ifndef ARRAY_SIZE
-#define ARRAY_SIZE _countof
-#endif
+/* Do not read an uninitialized or unterminated buffer on the unfixed code. */
+static int Written;
+static size_t Capacity;
+#define swprintf(Buffer, Count, ...) \
+    (Capacity = (Count), Written = _snwprintf(Buffer, Count, __VA_ARGS__))
+#include "dll/win32/shell32/wine/shell32_main.c"
+#undef swprintf
 
-static int ReadSeparator(LCID Locale, LCTYPE Type, LPWSTR Buffer, int Count, LPCWSTR Separator)
+HINSTANCE shell32_hInstance;
+static ULONGLONG PhysicalMemory;
+static LPCWSTR Separator, Expected;
+static BOOL Matches;
+
+BOOL WINAPI GlobalMemoryStatusEx(LPMEMORYSTATUSEX Status)
+{
+    HOST_CHECK(Status->dwLength == sizeof(*Status));
+    Status->ullTotalPhys = PhysicalMemory;
+    Written = -2;
+    return TRUE;
+}
+
+int WINAPI GetLocaleInfoW(LCID Locale, LCTYPE Type, LPWSTR Buffer, int Count)
 {
     HOST_CHECK(Locale == LOCALE_USER_DEFAULT);
     HOST_CHECK(Type == LOCALE_SDECIMAL);
@@ -29,19 +43,54 @@ static int ReadSeparator(LCID Locale, LCTYPE Type, LPWSTR Buffer, int Count, LPC
     return (int)wcslen(Separator) + 1;
 }
 
-#define GetLocaleInfoW(Locale, Type, Buffer, Count) ReadSeparator(Locale, Type, Buffer, Count, Separator)
-#define swprintf(...) (Written = _snwprintf(__VA_ARGS__))
-#define SetDlgItemTextW(Window, Control, Text) \
-    Matches = Written >= 0 && (size_t)Written < _countof(Text) && !wcscmp(Text, Expected)
-
-static void CheckMemory(ULONGLONG Bytes, LPCWSTR Separator, LPCWSTR Expected)
+BOOL WINAPI SetDlgItemTextW(HWND Window, int Control, LPCWSTR Text)
 {
-    MEMORYSTATUSEX MemStat;
-    int Written = -2;
-    BOOL Matches = FALSE;
+    if (Control == IDC_ABOUT_PHYSMEM)
+        Matches = Written >= 0 && (size_t)Written < Capacity && !wcscmp(Text, Expected);
+    return TRUE;
+}
 
-    MemStat.ullTotalPhys = Bytes;
-#include "about_memory.h"
+LRESULT WINAPI SendDlgItemMessageW(HWND Window, int Control, UINT Message, WPARAM WParam, LPARAM LParam)
+{
+    return 0;
+}
+
+int WINAPI GetWindowTextW(HWND Window, LPWSTR Text, int Count)
+{
+    Text[0] = 0;
+    return 0;
+}
+
+BOOL WINAPI SetWindowTextW(HWND Window, LPCWSTR Text)
+{
+    return TRUE;
+}
+
+LSTATUS WINAPI RegOpenKeyExW(HKEY Key, LPCWSTR Name, DWORD Options, REGSAM Access, PHKEY Result)
+{
+    return ERROR_FILE_NOT_FOUND;
+}
+
+HWND WINAPI CreateDialogParamW(HINSTANCE Instance, LPCWSTR Name, HWND Parent, DLGPROC Proc, LPARAM Param)
+{
+    return NULL;
+}
+
+int WINAPI LoadStringW(HINSTANCE Instance, UINT Id, LPWSTR Text, int Count)
+{
+    Text[0] = 0;
+    return 0;
+}
+
+static void CheckMemory(ULONGLONG Bytes, LPCWSTR Decimal, LPCWSTR Display)
+{
+    ABOUT_INFO Info = {0};
+
+    PhysicalMemory = Bytes;
+    Separator = Decimal;
+    Expected = Display;
+    Matches = FALSE;
+    AboutDlgProc(NULL, WM_INITDIALOG, 0, (LPARAM)&Info);
     HOST_CHECK_MSG(Matches, "%llu bytes, %s", Bytes,
                    Written == -2 ? "not formatted" : Written < 0 ? "truncated" : "incorrect display");
 }

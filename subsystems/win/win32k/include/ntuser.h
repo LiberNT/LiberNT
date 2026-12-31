@@ -9,6 +9,7 @@ struct tagPOPUPMENU;
 
 #define FIRST_USER_HANDLE 0x0020 /* first possible value for low word of user handle */
 #define LAST_USER_HANDLE 0xffef /* last possible value for low word of user handle */
+#define USER_HANDLE_COUNT ((LAST_USER_HANDLE - FIRST_USER_HANDLE + 1) >> 1) /* number of handles the low word can address */
 
 #define HANDLEENTRY_DESTROY 1
 #define HANDLEENTRY_INDESTROY 2
@@ -4031,6 +4032,7 @@ NtUserYieldTask(VOID);
 #define HWNDLOCK_ROUTINE_SETFOREGROUNDWINDOWMOUSE 0xfffd0052
 #define TWOPARAM_ROUTINE_ROS_REGISTERPOWERSETTING 0xfffd0056
 #define TWOPARAM_ROUTINE_ROS_REGISTERSERVICEPOWERSETTING 0xfffd0057
+#define TWOPARAM_ROUTINE_DWMCLOAK                 0xfffd005a
 #define ONEPARAM_ROUTINE_ROS_UNREGISTERPOWERSETTING 0xfffe0021
 #define ONEPARAM_ROUTINE_ROS_SETTHEMEACTIVE        0xfffe0023
 
