@@ -28,6 +28,7 @@
 #define LNTWEB_SCRIPT_MEMORY (512 * 1024 * 1024)
 #define LNTWEB_SCRIPT_TIME_LIMIT 10000
 #define LNTWEB_JOB_LIMIT 100000
+#define LNTWEB_AHEAD_LOADS 6
 #define LNTWEB_DEFAULT_USER_AGENT "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
 
 namespace lntweb
@@ -849,6 +850,58 @@ NativeFetch(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments
     Fetched = Self->Cache->Fetch(ToString(Context, Arguments[0]), Data);
     Restart(Self);
     return Fetched ? JS_NewStringLen(Context, Data.data(), Data.size()) : JS_NULL;
+}
+
+static DWORD WINAPI
+AheadThread(LPVOID Parameter)
+{
+    {
+        std::unique_ptr<std::shared_ptr<Resources>> Cache((std::shared_ptr<Resources> *)Parameter);
+        HRESULT Com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+
+        while ((*Cache)->FetchNextAhead())
+            ;
+        if (SUCCEEDED(Com))
+            CoUninitialize();
+    }
+    FreeLibraryAndExitThread(Module, 0);
+}
+
+static bool
+StartAhead(const std::shared_ptr<Resources> &Cache)
+{
+    std::unique_ptr<std::shared_ptr<Resources>> Holder(new (std::nothrow) std::shared_ptr<Resources>(Cache));
+    HMODULE Pinned;
+    HANDLE Thread;
+
+    if (!Holder || !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCWSTR)(void *)AheadThread, &Pinned))
+        return false;
+    Thread = CreateThread(nullptr, 0, AheadThread, Holder.get(), 0, nullptr);
+    if (!Thread)
+    {
+        FreeLibrary(Pinned);
+        return false;
+    }
+    (void)Holder.release();
+    CloseHandle(Thread);
+    return true;
+}
+
+static JSValue
+NativeFetchAhead(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    Script *Self = Owner(Context);
+    std::vector<std::string> Urls;
+    size_t Started = 0;
+
+    for (int Index = 0; Index < Count; Index++)
+        Urls.push_back(ToString(Context, Arguments[Index]));
+    size_t Wanted = std::min<size_t>(Self->Cache->WantAhead(Urls), LNTWEB_AHEAD_LOADS);
+    while (Started < Wanted && StartAhead(Self->Cache))
+        Started++;
+    if (!Started)
+        Self->Cache->DropAhead();
+    return JS_UNDEFINED;
 }
 
 ScriptValue
@@ -1931,6 +1984,7 @@ Script::Install()
         { "syncSend", NativeSyncSend, 1 },
         { "storage", NativeStorage, 5 },
         { "fetch", NativeFetch, 1 },
+        { "fetchAhead", NativeFetchAhead, 0 },
         { "stylesheet", NativeStylesheet, 2 },
         { "evalScript", NativeEvalScript, 2 },
         { "evalModule", NativeEvalModule, 2 },
@@ -2509,6 +2563,7 @@ Script::Run()
             Draw(false);
     }
 
+    Cache->DropAhead();
     Gate.Remove(this);
     if (Context)
         JS_FreeContext(Context);

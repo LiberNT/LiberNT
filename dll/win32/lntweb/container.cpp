@@ -384,6 +384,74 @@ Resources::AddWidth(size_t Font, const std::string &Text, int Width, unsigned Ge
 bool
 Resources::Fetch(const std::string &Url, std::string &Data)
 {
+    AcquireSRWLockShared(&m_Lock);
+    while (m_Ahead.count(Url))
+        SleepConditionVariableSRW(&m_AheadDone, &m_Lock, INFINITE, CONDITION_VARIABLE_LOCKMODE_SHARED);
+    ReleaseSRWLockShared(&m_Lock);
+    return FetchNow(Url, Data);
+}
+
+/* The number of files that were not asked for before */
+size_t
+Resources::WantAhead(const std::vector<std::string> &Urls)
+{
+    size_t Count = 0;
+
+    AcquireSRWLockExclusive(&m_Lock);
+    for (const auto &Url : Urls)
+    {
+        if (m_Data.count(Url) || m_Failed.count(Url) || !m_Ahead.insert(Url).second)
+            continue;
+        m_AheadWaiting.push_back(Url);
+        Count++;
+    }
+    ReleaseSRWLockExclusive(&m_Lock);
+    return Count;
+}
+
+bool
+Resources::FetchNextAhead()
+{
+    std::string Url, Data;
+
+    AcquireSRWLockExclusive(&m_Lock);
+    bool Found = !m_AheadWaiting.empty();
+    if (Found)
+    {
+        Url = std::move(m_AheadWaiting.front());
+        m_AheadWaiting.pop_front();
+    }
+    ReleaseSRWLockExclusive(&m_Lock);
+    if (!Found)
+        return false;
+    try
+    {
+        FetchNow(Url, Data);
+    }
+    catch (const std::bad_alloc &)
+    {
+    }
+    AcquireSRWLockExclusive(&m_Lock);
+    m_Ahead.erase(Url);
+    ReleaseSRWLockExclusive(&m_Lock);
+    WakeAllConditionVariable(&m_AheadDone);
+    return true;
+}
+
+void
+Resources::DropAhead()
+{
+    AcquireSRWLockExclusive(&m_Lock);
+    for (const auto &Url : m_AheadWaiting)
+        m_Ahead.erase(Url);
+    m_AheadWaiting.clear();
+    ReleaseSRWLockExclusive(&m_Lock);
+    WakeAllConditionVariable(&m_AheadDone);
+}
+
+bool
+Resources::FetchNow(const std::string &Url, std::string &Data)
+{
     PSTR Buffer = nullptr;
     SIZE_T Length = 0;
     bool Fetched;

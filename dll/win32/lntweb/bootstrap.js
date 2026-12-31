@@ -3364,6 +3364,21 @@
         const boundScripts = [];
         const JS_LANGUAGE = /^(javascript|jscript|ecmascript|livescript)[\d.]*$/i;
         let defaultLanguage = null;
+        const SCRIPT_TYPE = /^(text|application)\/(x-)?(javascript|ecmascript)$/;
+        const fetchAhead = scripts => {
+            const names = [];
+            for (const script of scripts) {
+                const src = script.getAttribute("src"), type = (script.getAttribute("type") || "").trim().toLowerCase();
+                const module = type === "module";
+                if (!src || script.hasAttribute("for") && script.hasAttribute("event") || !module && (type && !SCRIPT_TYPE.test(type) || script.hasAttribute("nomodule")))
+                    continue;
+                const name = resolve(src);
+                if (name && /^https?:/i.test(name) && !names.includes(name))
+                    names.push(name);
+            }
+            if (names.length > 1)
+                N.fetchAhead(...names);
+        };
         const runScriptBody = (script, afterParse) => {
             ranScripts.add(script);
             if (script.hasAttribute("for") && script.hasAttribute("event")) {
@@ -3389,7 +3404,7 @@
                 return;
             }
             const module = isModule(script);
-            if (type && !module && !/^(text|application)\/(x-)?(javascript|ecmascript)$/.test(type))
+            if (type && !module && !SCRIPT_TYPE.test(type))
                 return;
             if (browserPage && !module && script.hasAttribute("nomodule"))
                 return;
@@ -6466,6 +6481,8 @@
             const parserList = [...document.querySelectorAll("script")], afterParse = [];
             for (const script of parserList)
                 parserScripts.add(script);
+            if (browserPage)
+                fetchAhead(parserList);
             for (const script of parserList) {
                 if (ranScripts.has(script) || !script.isConnected)
                     continue;

@@ -615,6 +615,7 @@ Open(JSRuntime **Runtime, const char *Library, size_t LibraryLength, const char 
     JS_SetPropertyStr(Context, Native, "menu", JS_NewCFunction(Context, NativeMenu, "menu", 2));
     JS_SetPropertyStr(Context, Native, "request", JS_NewCFunction(Context, NativeRequest, "request", 4));
     JS_SetPropertyStr(Context, Native, "fetch", JS_NewCFunction(Context, NativeFetch, "fetch", 1));
+    JS_SetPropertyStr(Context, Native, "fetchAhead", JS_NewCFunction(Context, NativeNothing, "fetchAhead", 0));
     JS_SetPropertyStr(Context, Native, "evalScript", JS_NewCFunction(Context, NativeEvalScript, "evalScript", 2));
     JS_SetPropertyStr(Context, Native, "evalModule", JS_NewCFunction(Context, NativeEvalModule, "evalModule", 2));
     JS_SetPropertyStr(Context, Native, "console", JS_NewCFunction(Context, NativeConsole, "console", 2));

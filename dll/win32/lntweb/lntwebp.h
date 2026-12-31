@@ -47,6 +47,9 @@ public:
     ~Resources();
 
     bool Fetch(const std::string &Url, std::string &Data);
+    size_t WantAhead(const std::vector<std::string> &Urls);
+    bool FetchNextAhead();
+    void DropAhead();
     bool FindImage(const std::string &Url, Image &Found);
     void AddImage(const std::string &Url, const Image &Decoded);
     Image LoadImageData(const std::string &Url);
@@ -61,6 +64,8 @@ public:
     void AddWidth(size_t Font, const std::string &Text, int Width, unsigned Generation);
 
 private:
+    bool FetchNow(const std::string &Url, std::string &Data);
+
     LNTWEB_HOST m_Host;
     const std::wstring m_FileDirectory;
     SRWLOCK m_Lock = SRWLOCK_INIT;
@@ -68,6 +73,9 @@ private:
     std::map<std::string, bool> m_Failed;
     std::map<std::string, Image> m_Images;
     std::set<std::string> m_Loading;
+    std::deque<std::string> m_AheadWaiting;
+    std::set<std::string> m_Ahead;
+    CONDITION_VARIABLE m_AheadDone = CONDITION_VARIABLE_INIT;
     CONDITION_VARIABLE m_Loaded = CONDITION_VARIABLE_INIT;
     PictureQueue m_Pictures;
     HANDLE m_Wake = nullptr;
