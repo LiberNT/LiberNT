@@ -46,16 +46,19 @@ FxGetNextClassBindInfo(
     C_ASSERT(sizeof(WDF_CLASS_BIND_INFO) % sizeof(PVOID) == 0);
     C_ASSERT(FIELD_OFFSET(WDF_CLASS_BIND_INFO, Size) == 0);
 
-    while (Current + sizeof(PVOID) <= (const BYTE *)End &&
+    if ((ULONG_PTR)Current > (ULONG_PTR)End)
+        return NULL;
+
+    while ((ULONG_PTR)End - (ULONG_PTR)Current >= sizeof(PVOID) &&
            *(PVOID UNALIGNED const *)Current == NULL)
     {
         Current += sizeof(PVOID);
     }
 
-    if (Current >= (const BYTE *)End)
+    if (Current == (const BYTE *)End)
         return End;
 
-    if (Current + sizeof(WDF_CLASS_BIND_INFO) <= (const BYTE *)End &&
+    if ((ULONG_PTR)End - (ULONG_PTR)Current >= sizeof(WDF_CLASS_BIND_INFO) &&
         ((PWDF_CLASS_BIND_INFO)Current)->Size == sizeof(WDF_CLASS_BIND_INFO))
     {
         return (PWDF_CLASS_BIND_INFO)Current;
@@ -65,7 +68,7 @@ FxGetNextClassBindInfo(
     C_ASSERT(TYPE_ALIGNMENT(WDF_CLASS_BIND_INFO2) % sizeof(PVOID) == 0);
     C_ASSERT(sizeof(WDF_CLASS_BIND_INFO2) % sizeof(PVOID) == 0);
 
-    if (Current + sizeof(WDF_CLASS_BIND_INFO2) <= (const BYTE *)End &&
+    if ((ULONG_PTR)End - (ULONG_PTR)Current >= sizeof(WDF_CLASS_BIND_INFO2) &&
         ((PWDF_CLASS_BIND_INFO)Current)->Size == sizeof(WDF_CLASS_BIND_INFO2))
     {
         return (PWDF_CLASS_BIND_INFO)Current;
@@ -86,9 +89,6 @@ FxStubBindClasses(
         (const BYTE *)&__KMDF_CLASS_BIND_START + sizeof(__KMDF_CLASS_BIND_START);
     PWDF_CLASS_BIND_INFO ClassBindInfo;
     NTSTATUS Status;
-
-    if ((const BYTE *)&__KMDF_CLASS_BIND_START > (const BYTE *)End)
-        return STATUS_INVALID_IMAGE_FORMAT;
 
     for (;;)
     {

@@ -32,16 +32,19 @@ FxGetNextObjectContextTypeInfo(
     C_ASSERT(sizeof(WDF_OBJECT_CONTEXT_TYPE_INFO) % sizeof(PVOID) == 0);
     C_ASSERT(FIELD_OFFSET(WDF_OBJECT_CONTEXT_TYPE_INFO, Size) == 0);
 
-    while (Current + sizeof(PVOID) <= (const BYTE *)End &&
+    if ((ULONG_PTR)Current > (ULONG_PTR)End)
+        return NULL;
+
+    while ((ULONG_PTR)End - (ULONG_PTR)Current >= sizeof(PVOID) &&
            *(PVOID UNALIGNED const *)Current == NULL)
     {
         Current += sizeof(PVOID);
     }
 
-    if (Current >= (const BYTE *)End)
+    if (Current == (const BYTE *)End)
         return End;
 
-    if (Current + sizeof(WDF_OBJECT_CONTEXT_TYPE_INFO) <= (const BYTE *)End &&
+    if ((ULONG_PTR)End - (ULONG_PTR)Current >= sizeof(WDF_OBJECT_CONTEXT_TYPE_INFO) &&
         ((PWDF_OBJECT_CONTEXT_TYPE_INFO)Current)->Size ==
             sizeof(WDF_OBJECT_CONTEXT_TYPE_INFO))
     {
@@ -59,9 +62,6 @@ FxStubInitTypes(VOID)
     const BYTE *Current =
         (const BYTE *)&__KMDF_TYPE_INIT_START + sizeof(__KMDF_TYPE_INIT_START);
     PWDF_OBJECT_CONTEXT_TYPE_INFO TypeInfo;
-
-    if ((const BYTE *)&__KMDF_TYPE_INIT_START > (const BYTE *)End)
-        return STATUS_INVALID_IMAGE_FORMAT;
 
     for (;;)
     {
