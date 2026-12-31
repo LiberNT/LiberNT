@@ -1298,7 +1298,7 @@ static ARGB sample_bitmap_pixel(GDIPCONST GpRect *src_rect, LPBYTE bits, UINT wi
 #endif
 {
 #ifdef __LIBERNT__
-    if (x - x != 0 || y - y != 0) return attributes->outside_color;
+    if (!isfinite(x) || !isfinite(y)) return attributes->outside_color;
 
 #endif
     if (attributes->wrap == WrapModeClamp)
