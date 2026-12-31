@@ -6,5 +6,5 @@ COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
 ]=]
 
 host_c_test(NAME aclui.acledit SOURCE t_acledit.c COMPONENT rtl
-    SOURCES ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl/acl.c ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl/sid.c
-            ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl/access.c)
+    SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/acl.c ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/sid.c
+            ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/accessmask.c)

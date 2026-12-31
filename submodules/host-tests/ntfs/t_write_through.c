@@ -98,14 +98,18 @@ BOOLEAN NTAPI CcCopyWrite(PFILE_OBJECT FileObject, PLARGE_INTEGER FileOffset, UL
 /* Like the cache manager: the pages of the range that the file still has, and success for a range behind its end */
 VOID NTAPI CcFlushCache(PSECTION_OBJECT_POINTERS SectionObjectPointer, PLARGE_INTEGER FileOffset, ULONG Length, PIO_STATUS_BLOCK IoStatus)
 {
-    LONGLONG End = min(FileOffset->QuadPart + Length, Stream.CommonFCBHeader.FileSize.QuadPart);
+    LONGLONG Start = FileOffset ? FileOffset->QuadPart : 0;
+    LONGLONG End = Stream.CommonFCBHeader.FileSize.QuadPart;
     LONGLONG Page;
+
+    if (FileOffset)
+        End = min(Start + Length, End);
 
     HOST_CHECK(ExIsResourceAcquiredSharedLite(&Stream.MainResource));
     Flushes++;
     IoStatus->Status = CacheResult;
     IoStatus->Information = 0;
-    for (Page = FileOffset->QuadPart / PAGE_SIZE; NT_SUCCESS(CacheResult) && Page * PAGE_SIZE < End; Page++)
+    for (Page = Start / PAGE_SIZE; NT_SUCCESS(CacheResult) && Page * PAGE_SIZE < End; Page++)
     {
         if (Dirty[Page])
             memcpy(Disk + Page * PAGE_SIZE, Cache + Page * PAGE_SIZE, PAGE_SIZE);
@@ -269,6 +273,18 @@ int main(void)
         TestMediaRefused(Offsets[i % ARRAYSIZE(Offsets)], FALSE);
         TestMediaRefused(Offsets[i % ARRAYSIZE(Offsets)], TRUE);
     }
+
+    Reset(0);
+    Through.Flags = FO_SYNCHRONOUS_IO | FO_WRITE_THROUGH;
+    RequestFlags = 0;
+    File.ArchivePending = FALSE;
+    HOST_CHECK(Write(&Through, 0, PAGE_SIZE, 'W', &Done) == STATUS_SUCCESS);
+    HOST_CHECK(Done == PAGE_SIZE && All(Disk, PAGE_SIZE, 'W'));
+    HOST_CHECK(File.ArchivePending);
+    HOST_CHECK(NtfsFlushFileRange(&Volume, &File, &Through, NULL, 0) == STATUS_SUCCESS);
+    HOST_CHECK(!File.ArchivePending);
+    Through.Flags = FO_SYNCHRONOUS_IO;
+    RequestFlags = SL_WRITE_THROUGH;
 
     /* The newer data of the other write goes to the disk with this write */
     Reset(PAGE_SIZE);

@@ -7,20 +7,19 @@ COPYRIGHT:   Copyright 2026 LiberNT
 
 enable_language(CXX)
 
-# winsock2.h declares these itself; the C library of the host must not
 host_c_test(NAME shell32.icon_lock SOURCE t_icon_lock.cpp
-    INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/submodules/host-tests/explorer/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/atl ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/shell32
-    DEFINES _ATL_NO_EXCEPTIONS UNICODE _UNICODE __u_char_defined _SYS_SELECT_H __timeval_defined
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/submodules/host-tests/explorer/include ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/atl ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/shell32
+    DEFINES _ATL_NO_EXCEPTIONS UNICODE _UNICODE
     OPTIONS -fno-access-control)
 
 host_c_test(NAME shell32.background_icons SOURCE t_background_icons.cpp
-    INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/submodules/host-tests/explorer/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/atl ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/shell32
-    DEFINES _ATL_NO_EXCEPTIONS UNICODE _UNICODE __u_char_defined _SYS_SELECT_H __timeval_defined)
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/submodules/host-tests/explorer/include ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/atl ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/shell32
+    DEFINES _ATL_NO_EXCEPTIONS UNICODE _UNICODE)
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/ticket_types.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/shell32/shelldesktop/CChangeNotifyServer.h
-    BLOCKS "#define DWORD_ALIGNMENT" "#define DELITICKET_MAGIC")
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/ticket_create.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/shell32/changenotify.cpp
-    FUNCTIONS CreateNotificationParam)
-host_c_test(NAME shell32.change_ticket SOURCE t_change_ticket.c
-    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/ticket_types.h ${CMAKE_CURRENT_BINARY_DIR}/ticket_create.h
-    INCLUDES ${CMAKE_CURRENT_BINARY_DIR} DEFINES __u_char_defined _SYS_SELECT_H __timeval_defined)
+host_c_test(NAME shell32.change_ticket SOURCE t_change_ticket.cpp COMPONENT shell32
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/submodules/host-tests/explorer/include ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/atl
+    DEFINES _ATL_NO_EXCEPTIONS UNICODE _UNICODE OPTIONS -fno-access-control)
+
+host_c_test(NAME shell32.desktop_icon_places SOURCE t_desktop_icon_places.cpp COMPONENT shell32
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/submodules/host-tests/explorer/include ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/atl
+    DEFINES _ATL_NO_EXCEPTIONS UNICODE _UNICODE OPTIONS -fno-access-control)

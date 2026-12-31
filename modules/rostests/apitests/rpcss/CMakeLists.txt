@@ -8,7 +8,7 @@
 include_directories(${CMAKE_CURRENT_BINARY_DIR})
 set(OLD_IDL_FLAGS ${IDL_FLAGS})
 set(IDL_FLAGS ${IDL_FLAGS} --prefix-server=s_ -Oicf)
-add_rpc_files(client ${REACTOS_SOURCE_DIR}/sdk/include/wine/epm.idl)
+add_rpc_files(client ${LIBERNT_SOURCE_DIR}/sdk/include/wine/epm.idl)
 set(IDL_FLAGS ${OLD_IDL_FLAGS})
 
 add_executable(rpcss_apitest

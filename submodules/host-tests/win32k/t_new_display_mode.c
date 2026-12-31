@@ -85,8 +85,58 @@ static VOID Run(const char *Case, ULONG SavedWidth, ULONG SavedHeight, ULONG Dri
     ExFreePoolWithTag(Selected, GDITAG_DEVMODE);
 }
 
+/* The size counts first, then the depth, then the refresh rate, in whichever order the driver lists the modes */
+static VOID RunClosest(ULONG AskedWidth, ULONG AskedHeight, ULONG AskedRate, ULONG Width, ULONG Height, ULONG Depth, ULONG Rate)
+{
+    static const ULONG Listed[][4] = { { 2560, 1440, 32, 60 }, { 1280, 1024, 32, 75 }, { 1920, 1080, 16, 144 }, { 1920, 1080, 32, 60 },
+                                        { 1920, 1080, 32, 120 } };
+    static const UCHAR Orders[][5] = { { 0, 1, 2, 3, 4 }, { 4, 3, 2, 1, 0 }, { 1, 3, 0, 2, 4 }, { 2, 4, 0, 3, 1 } };
+    DEVMODEW Modes[5], Asked, *Selected;
+    DEVMODEENTRY Entries[5] = { 0 };
+    DEVMODEINFO Info = { 0 };
+    GRAPHICS_DEVICE Device = { 0 };
+    ULONG i, Order;
+
+    for (Order = 0; Order < RTL_NUMBER_OF(Orders); Order++)
+    {
+        RtlZeroMemory(Modes, sizeof(Modes));
+        for (i = 0; i < 5; i++)
+        {
+            Modes[i].dmSize = sizeof(DEVMODEW);
+            Modes[i].dmPelsWidth = Listed[Orders[Order][i]][0];
+            Modes[i].dmPelsHeight = Listed[Orders[Order][i]][1];
+            Modes[i].dmBitsPerPel = Listed[Orders[Order][i]][2];
+            Modes[i].dmDisplayFrequency = Listed[Orders[Order][i]][3];
+            Entries[i].pdm = &Modes[i];
+        }
+        Device.pdevmodeInfo = &Info;
+        Device.pDevModeList = Entries;
+        Device.cDevModes = 5;
+        RtlZeroMemory(&Asked, sizeof(Asked));
+        Asked.dmSize = sizeof(Asked);
+        Asked.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_DISPLAYFREQUENCY;
+        Asked.dmPelsWidth = AskedWidth;
+        Asked.dmPelsHeight = AskedHeight;
+        Asked.dmBitsPerPel = 32;
+        Asked.dmDisplayFrequency = AskedRate;
+        Selected = NULL;
+        HOST_CHECK(LDEVOBJ_bProbeAndCaptureDevmode(&Device, &Asked, &Selected, TRUE));
+        if (Selected == NULL)
+            continue;
+        HOST_CHECK_MSG(Selected->dmPelsWidth == Width && Selected->dmPelsHeight == Height && Selected->dmBitsPerPel == Depth &&
+                       Selected->dmDisplayFrequency == Rate, "order %u: %ux%ux%u at %u Hz for %ux%u at %u Hz", Order,
+                       (ULONG)Selected->dmPelsWidth, (ULONG)Selected->dmPelsHeight, (ULONG)Selected->dmBitsPerPel,
+                       (ULONG)Selected->dmDisplayFrequency, AskedWidth, AskedHeight, AskedRate);
+        ExFreePoolWithTag(Selected, GDITAG_DEVMODE);
+    }
+}
+
 int main(void)
 {
+    RunClosest(1920, 1080, 144, 1920, 1080, 32, 120);
+    RunClosest(1920, 1080, 60, 1920, 1080, 32, 60);
+    RunClosest(2560, 1440, 144, 2560, 1440, 32, 60);
+    RunClosest(1280, 960, 60, 1280, 1024, 32, 75);
     Run("a small new monitor", 0, 0, 1, 60, 0, 0, 1024, 600, 60);
     Run("a new 4K monitor", 0, 0, 3, 60, 0, 0, 3840, 2160, 60);
     Run("a new monitor at 120 Hz", 0, 0, 3, 120, 0, 0, 3840, 2160, 120);

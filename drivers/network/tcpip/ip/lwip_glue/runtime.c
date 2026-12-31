@@ -22,7 +22,6 @@ static HANDLE Worker;
 static NTSTATUS StartupStatus;
 static lwip_thread_fn Entry;
 static PVOID Argument;
-static PVOID volatile CoreOwner;
 
 u32_t
 sys_now(void)
@@ -78,30 +77,6 @@ sys_arch_unprotect(sys_prot_t Level)
         WriteULongRelease(&Processor, MAXULONG);
         KeReleaseSpinLock(&Protection, Irql);
     }
-}
-
-void
-LibTCPLockCore(void)
-{
-    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
-    ASSERT(!LibTCPCoreHeld());
-    sys_mutex_lock(&lock_tcpip_core);
-    ASSERT(ReadPointerAcquire(&CoreOwner) == NULL);
-    WritePointerRelease(&CoreOwner, KeGetCurrentThread());
-}
-
-void
-LibTCPUnlockCore(void)
-{
-    ASSERT(LibTCPCoreHeld());
-    WritePointerRelease(&CoreOwner, NULL);
-    sys_mutex_unlock(&lock_tcpip_core);
-}
-
-BOOLEAN
-LibTCPCoreHeld(void)
-{
-    return ReadPointerAcquire(&CoreOwner) == KeGetCurrentThread();
 }
 
 err_t
@@ -303,6 +278,7 @@ sys_init(void)
 {
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     KeInitializeSpinLock(&Protection);
+    LibTCPInitCore();
     KeInitializeEvent(&Stopping, NotificationEvent, FALSE);
     KeQuerySystemTime(&StartSystemTime);
     StartTick = KeQueryInterruptTime() / 10000;

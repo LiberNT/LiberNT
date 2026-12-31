@@ -432,3 +432,163 @@ START_TEST(ImageListStatistics)
     }
     ImageList_Destroy(handle);
 }
+
+static void AddOverlayTestImage(HIMAGELIST List, INT Image, BOOL Alpha)
+{
+    BITMAPINFO Info = {{ sizeof(BITMAPINFOHEADER), IL_IMGSIZE, -IL_IMGSIZE, 1, 32, BI_RGB }};
+    WORD MaskBits[IL_IMGSIZE];
+    DWORD *Pixels;
+    HBITMAP Mask, Bitmap = CreateDIBSection(NULL, &Info, DIB_RGB_COLORS, (void **)&Pixels, NULL, 0);
+    INT x, y;
+
+    ok(Bitmap != NULL, "Could not create the bitmap\n");
+    if (!Bitmap)
+        return;
+    for (y = 0; y < IL_IMGSIZE; y++)
+    {
+        MaskBits[y] = Image == 0 ? 0x0FF0 : (y >= 8 ? 0xFF00 : 0xFFFF);
+        for (x = 0; x < IL_IMGSIZE; x++)
+        {
+            BOOL Inside = Image == 0 ? (x >= 4 && x < 12) : (x < 8 && y >= 8);
+            DWORD Color = Image == 0 ? 0xFF0000 : 0x00FF00;
+
+            if (Alpha)
+                Color |= Image == 1 && y >= 14 ? 0x80000000 : 0xFF000000;
+            Pixels[y * IL_IMGSIZE + x] = Inside ? Color : 0;
+        }
+    }
+    Mask = CreateBitmap(IL_IMGSIZE, IL_IMGSIZE, 1, 1, MaskBits);
+    ok(Mask != NULL, "Could not create the mask\n");
+    ok_int(ImageList_Add(List, Bitmap, Mask), Image);
+    DeleteObject(Mask);
+    DeleteObject(Bitmap);
+}
+
+static DWORD BlendGreen(DWORD Below, BYTE Alpha)
+{
+    static const BYTE Green[3] = { 0x00, 0xFF, 0x00 };
+    DWORD Color = 0;
+    INT i;
+
+    for (i = 0; i < 3; i++)
+        Color |= (DWORD)((Green[i] * Alpha + ((Below >> (i * 8)) & 0xFF) * (255 - Alpha)) / 255) << (i * 8);
+    return Color;
+}
+
+static BOOL IsNear(DWORD Color, DWORD Expected, INT Tolerance)
+{
+    INT i;
+
+    for (i = 0; i < 3; i++)
+    {
+        if (abs((INT)((Color >> (i * 8)) & 0xFF) - (INT)((Expected >> (i * 8)) & 0xFF)) > Tolerance)
+            return FALSE;
+    }
+    return TRUE;
+}
+
+static void TestOverlay(BOOL Masked, BOOL Alpha, BOOL OverlayAlpha)
+{
+    static const struct
+    {
+        const char *Name;
+        UINT Style;
+        DWORD State;
+        COLORREF Background;
+    } Modes[] =
+    {
+        { "normal", ILD_NORMAL, ILS_NORMAL, CLR_NONE },
+        { "background", ILD_NORMAL, ILS_NORMAL, RGB(0, 0, 255) },
+        { "transparent", ILD_TRANSPARENT, ILS_NORMAL, RGB(0, 0, 255) },
+        { "blend 25", ILD_BLEND25, ILS_NORMAL, CLR_NONE },
+        { "blend 50", ILD_BLEND50, ILS_NORMAL, CLR_NONE },
+        { "mask", ILD_MASK, ILS_NORMAL, CLR_NONE },
+        { "image", ILD_IMAGE, ILS_NORMAL, CLR_NONE },
+        { "saturate", ILD_NORMAL, ILS_SATURATE, CLR_NONE },
+        { "alpha", ILD_NORMAL, ILS_ALPHA, CLR_NONE },
+        { "raster operation", ILD_ROP, ILS_NORMAL, CLR_NONE },
+    };
+    BITMAPINFO Info = {{ sizeof(BITMAPINFOHEADER), IL_IMGSIZE, -IL_IMGSIZE, 1, 32, BI_RGB }};
+    HIMAGELIST List = ImageList_Create(IL_IMGSIZE, IL_IMGSIZE, ILC_COLOR32 | (Masked ? ILC_MASK : 0), 2, 0);
+    HDC hDC = CreateCompatibleDC(NULL);
+    DWORD *Pixels = NULL, Reference[IL_IMGSIZE * IL_IMGSIZE];
+    HBITMAP Bitmap = CreateDIBSection(NULL, &Info, DIB_RGB_COLORS, (void **)&Pixels, NULL, 0);
+    HGDIOBJ Old;
+    UINT i, Pass, Pixel, Wrong;
+
+    ok(List && hDC && Bitmap, "Could not create the objects\n");
+    if (!List || !hDC || !Bitmap)
+        goto Cleanup;
+    AddOverlayTestImage(List, 0, Alpha);
+    AddOverlayTestImage(List, 1, OverlayAlpha);
+    if (Masked)
+        ok(ImageList_SetOverlayImage(List, 1, 1), "Could not set the overlay image\n");
+    else
+        ImageList_SetOverlayImage(List, 1, 1);
+
+    Old = SelectObject(hDC, Bitmap);
+    for (i = 0; i < _countof(Modes); i++)
+    {
+        winetest_push_context("list mask %d, image alpha %d, overlay alpha %d, %s", Masked, Alpha, OverlayAlpha, Modes[i].Name);
+        for (Pass = 0; Pass < 2; Pass++)
+        {
+            IMAGELISTDRAWPARAMS Params = { sizeof(Params), List, 0, hDC };
+
+            GdiFlush();
+            for (Pixel = 0; Pixel < _countof(Reference); Pixel++)
+                Pixels[Pixel] = 0x808080;
+            Params.rgbBk = Modes[i].Background;
+            Params.rgbFg = RGB(255, 255, 255);
+            Params.fStyle = Modes[i].Style | (Pass ? INDEXTOOVERLAYMASK(1) : 0);
+            Params.fState = Modes[i].State;
+            Params.Frame = 128;
+            Params.dwRop = SRCAND;
+            ok(ImageList_DrawIndirect(&Params), "Pass %u failed\n", Pass);
+            GdiFlush();
+            if (!Pass)
+                CopyMemory(Reference, Pixels, sizeof(Reference));
+        }
+
+        for (Pixel = Wrong = 0; Pixel < _countof(Reference); Pixel++)
+        {
+            UINT x = Pixel % IL_IMGSIZE, y = Pixel / IL_IMGSIZE;
+            DWORD Color = Pixels[Pixel] & 0xFFFFFF, Below = Reference[Pixel] & 0xFFFFFF;
+            DWORD Expected = Below;
+            INT Tolerance = 0;
+
+            if (Masked && x < 8 && y >= 8)
+            {
+                if (Modes[i].Style & ILD_MASK)
+                {
+                    Expected = 0;
+                }
+                else
+                {
+                    Expected = BlendGreen(Below, OverlayAlpha && y >= 14 ? 0x80 : 0xFF);
+                    Tolerance = 2;
+                }
+            }
+            if (!IsNear(Color, Expected, Tolerance) && !Wrong++)
+                trace("Pixel %u,%u is %06lx, expected %06lx, without the overlay %06lx\n", x, y, Color, Expected, Below);
+        }
+        ok(Wrong == 0, "%u wrong pixels\n", Wrong);
+        winetest_pop_context();
+    }
+    SelectObject(hDC, Old);
+
+Cleanup:
+    if (Bitmap)
+        DeleteObject(Bitmap);
+    if (hDC)
+        DeleteDC(hDC);
+    ImageList_Destroy(List);
+}
+
+START_TEST(ImageListOverlay)
+{
+    UINT i;
+
+    InitCommonControls();
+    for (i = 0; i < 8; i++)
+        TestOverlay(!(i & 4), i & 1, (i >> 1) & 1);
+}

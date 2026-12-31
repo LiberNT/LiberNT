@@ -265,6 +265,7 @@ typedef struct _CONNECTION_ENDPOINT {
     BOOLEAN SendShutdown;
     BOOLEAN ReceiveShutdown;
     NTSTATUS ReceiveShutdownStatus;
+    NTSTATUS ResetStatus;      /* Why the peer's reset ended the connection, or success */
     BOOLEAN Closing;
 
     ULONG64 WfpEndpointId;

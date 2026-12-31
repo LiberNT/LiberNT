@@ -12,5 +12,5 @@ list(APPEND SOURCE
 add_library(k1xdwc3 MODULE ${SOURCE} k1xdwc3.rc)
 set_module_type(k1xdwc3 kernelmodedriver)
 add_importlibs(k1xdwc3 ntoskrnl hal)
-add_cd_file(TARGET k1xdwc3 DESTINATION reactos/system32/drivers NO_CAB FOR all)
+add_cd_file(TARGET k1xdwc3 DESTINATION libernt/system32/drivers NO_CAB FOR all)
 add_driver_inf(k1xdwc3 usbk1xdwc3.inf)

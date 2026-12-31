@@ -38,6 +38,39 @@ template <typename T> static void TestDriverFeature(ID3D12Device *device, D3D12_
     TestLongFeature<T>(device, feature);
 }
 
+static void TestDepthUnorderedAccess(ID3D12Device *device)
+{
+    static const DXGI_FORMAT formats[] = { DXGI_FORMAT_D32_FLOAT, DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_D16_UNORM,
+            DXGI_FORMAT_R16_TYPELESS };
+    D3D12_FEATURE_DATA_UAV_OF_DEPTH_STENCIL depth[2] = {};
+    D3D12_HEAP_PROPERTIES heap = { D3D12_HEAP_TYPE_DEFAULT };
+    HRESULT hr = device->CheckFeatureSupport(D3D12_FEATURE_UAV_OF_DEPTH_STENCIL, depth, sizeof(*depth));
+
+    if (hr == E_INVALIDARG)
+    {
+        skip("The runtime does not know unordered access to depth\n");
+        return;
+    }
+    ok_hr(hr, S_OK);
+    ok(depth->UAVOfDepthStencilSupported == TRUE || !depth->UAVOfDepthStencilSupported, "Got %d\n", depth->UAVOfDepthStencilSupported);
+    ok(!depth->D32S8Interleaved || (depth->D32S8Interleaved == TRUE && depth->UAVOfDepthStencilSupported), "Got %d\n", depth->D32S8Interleaved);
+    ok_hr(device->CheckFeatureSupport(D3D12_FEATURE_UAV_OF_DEPTH_STENCIL, depth, sizeof(BOOL)), E_INVALIDARG);
+    ok_hr(device->CheckFeatureSupport(D3D12_FEATURE_UAV_OF_DEPTH_STENCIL, depth, sizeof(depth)), E_INVALIDARG);
+    for (UINT i = 0; i < ARRAYSIZE(formats); ++i)
+    {
+        D3D12_RESOURCE_DESC desc = { D3D12_RESOURCE_DIMENSION_TEXTURE2D, 0, 64, 64, 1, 1, formats[i], { 1, 0 },
+                D3D12_TEXTURE_LAYOUT_UNKNOWN, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS };
+        ID3D12Resource *texture = NULL;
+
+        winetest_push_context("format %u", formats[i]);
+        hr = device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, NULL,
+                IID_PPV_ARGS(&texture));
+        ok_hr(hr, depth->UAVOfDepthStencilSupported ? S_OK : E_INVALIDARG);
+        if (texture) texture->Release();
+        winetest_pop_context();
+    }
+}
+
 static void RunFeatures(void *)
 {
     static const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
@@ -143,6 +176,7 @@ static void RunFeatures(void *)
 
     TestDriverFeature<D3D12_FEATURE_DATA_PREDICATION>(device, D3D12_FEATURE_PREDICATION);
     TestDriverFeature<D3D12_FEATURE_DATA_HARDWARE_COPY>(device, D3D12_FEATURE_HARDWARE_COPY);
+    TestDepthUnorderedAccess(device);
     TestLongFeature<D3D12_FEATURE_DATA_PLACED_RESOURCE_SUPPORT_INFO>(device, D3D12_FEATURE_PLACED_RESOURCE_SUPPORT_INFO);
     placed.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
     placed.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;

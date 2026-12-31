@@ -8,6 +8,7 @@ extern void func_CompositionFollowsFocus(void);
 extern void func_CompositionKeepsAcrossLayouts(void);
 extern void func_cuas(void);
 extern void func_cuascompwnd(void);
+extern void func_cuaspreservedkey(void);
 extern void func_himc(void);
 extern void func_ImeProperty(void);
 extern void func_imcc(void);
@@ -27,6 +28,7 @@ const struct test winetest_testlist[] =
     { "CompositionKeepsAcrossLayouts", func_CompositionKeepsAcrossLayouts },
     { "cuas", func_cuas },
     { "cuascompwnd", func_cuascompwnd },
+    { "cuaspreservedkey", func_cuaspreservedkey },
     { "himc", func_himc },
     { "ImeProperty", func_ImeProperty },
     { "imcc", func_imcc },

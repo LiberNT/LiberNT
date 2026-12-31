@@ -126,6 +126,7 @@ windows/system32/apphelp.dll
 windows/system32/appwiz.cpl
 windows/system32/appxalluserstore.dll
 windows/system32/appxdeploymentclient.dll
+windows/system32/appxsvc.dll
 windows/system32/arp.exe
 windows/system32/at.exe
 windows/system32/atl.dll
@@ -262,6 +263,7 @@ windows/system32/cabinet.dll
 windows/system32/cabview.dll
 windows/system32/cacls.exe
 windows/system32/calc.exe
+windows/system32/capture.exe
 windows/system32/cdd.dll
 windows/system32/certlm.msc
 windows/system32/certmgr.dll
@@ -315,6 +317,7 @@ windows/system32/d3d8thk.dll
 windows/system32/d3d9.dll
 windows/system32/d3dcompiler_47.dll
 windows/system32/d3dim700.dll
+windows/system32/dataclen.dll
 windows/system32/dbgcore.dll
 windows/system32/dbgeng.dll
 windows/system32/dbghelp.dll
@@ -898,6 +901,7 @@ windows/system32/stobject.dll
 windows/system32/storprop.dll
 windows/system32/streamci.dll
 windows/system32/subst.exe
+windows/system32/sudoku.exe
 windows/system32/svchost.exe
 windows/system32/sxs.dll
 windows/system32/sysdm.cpl
@@ -1080,6 +1084,7 @@ windows/syswow64/advpack.dll
 windows/syswow64/amstream.dll
 windows/syswow64/apphelp.dll
 windows/syswow64/appxalluserstore.dll
+windows/syswow64/appxdeploymentclient.dll
 windows/syswow64/arp.exe
 windows/syswow64/at.exe
 windows/syswow64/atl.dll
@@ -1144,6 +1149,7 @@ windows/syswow64/d3d9.dll
 windows/syswow64/d3dcompiler_47.dll
 windows/syswow64/d3dim700.dll
 windows/syswow64/d3dxof.dll
+windows/syswow64/dataclen.dll
 windows/syswow64/dbgcore.dll
 windows/syswow64/dbghelp.dll
 windows/syswow64/dciman32.dll

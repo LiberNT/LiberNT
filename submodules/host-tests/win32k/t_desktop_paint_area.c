@@ -1,11 +1,13 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A selection rectangle over the desktop paints its frame again, not everything inside of it
+ * PURPOSE:     What is painted of the desktops: the frame of a selection rectangle, and every desktop that is dirty
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "subsystems/win/win32k/user/ntuser/desktop.c"
+#define DbgDefaultChannel PaintingChannel
+#include "subsystems/win/win32k/user/ntuser/painting.c"
 #include <hostrt.h>
 
 #define WIDTH 200
@@ -30,12 +32,18 @@ static UCHAR Painted[HEIGHT][WIDTH];
 
 PVOID NTAPI GDIOBJ_LockObject(HGDIOBJ Object, UCHAR Type) { return Object == TARGET ? &TargetDc : &BufferDc; }
 VOID NTAPI GDIOBJ_vUnlockObject(POBJ Object) { }
-PVOID NTAPI PsGetCurrentThreadWin32Thread(VOID) { return NULL; }
+static THREADINFO DesktopThread, OtherThread;
+static PTHREADINFO CurrentThread;
+static USER_SESSION UserSession;
+
+PVOID NTAPI PsGetCurrentThreadWin32Thread(VOID) { return CurrentThread; }
+PUSER_SESSION FASTCALL UserGetDesktopThreadSession(PTHREADINFO pti) { return pti == &DesktopThread ? &UserSession : NULL; }
+VOID FASTCALL MsqDecPaintCountQueue(PTHREADINFO pti) { pti->cPaintsReady--; }
 PVOID NTAPI PsGetCurrentProcessWin32Process(VOID) { return NULL; }
-PWND FASTCALL UserGetWindowObject(HWND hWnd) { return &DesktopWindow; }
+PWND FASTCALL UserGetWindowObject(HWND hWnd) { return hWnd ? (PWND)hWnd : &DesktopWindow; }
 LONG NTAPI UserGetSystemMetrics(ULONG Index) { return 0; }
 BOOL FASTCALL UserSystemParametersInfo(UINT Action, UINT Param, PVOID Data, UINT Update) { return FALSE; }
-BOOL FASTCALL UserIsEnteredExclusive(VOID) { return FALSE; }
+BOOL FASTCALL UserIsEnteredExclusive(VOID) { return CurrentThread != NULL; }
 HBRUSH APIENTRY NtGdiSelectBrush(HDC hDC, HBRUSH Brush) { return Brush; }
 HBITMAP APIENTRY NtGdiSelectBitmap(HDC hDC, HBITMAP Bitmap) { return Bitmap; }
 BOOL NTAPI GreDeleteObject(HGDIOBJ Object) { return TRUE; }
@@ -143,6 +151,81 @@ BOOL FASTCALL RECTL_bUnionRect(RECTL *Dest, const RECTL *First, const RECTL *Sec
     return TRUE;
 }
 
+/* The desktop thread owns the windows of all desktops, and it is on one of them at a time */
+static void PaintDesktops(void)
+{
+    static WINSTATION_OBJECT Station;
+    static DESKTOP Desktops[3];
+    static DESKTOPINFO Information[3];
+    static WND Windows[3], Child;
+    ULONG Current, Dirty, i;
+    MSG Message;
+
+    InitializeListHead(&Station.DesktopListHead);
+    UserSession.InputWindowStation = &Station;
+    for (i = 0; i < RTL_NUMBER_OF(Desktops); i++)
+    {
+        Windows[i].head.h = &Windows[i];
+        Windows[i].head.pti = &DesktopThread;
+        Windows[i].head.rpdesk = &Desktops[i];
+        Windows[i].style = WS_VISIBLE;
+        Information[i].spwnd = &Windows[i];
+        Desktops[i].pDeskInfo = &Information[i];
+        Desktops[i].DesktopWindow = (HWND)&Windows[i];
+        InsertTailList(&Station.DesktopListHead, &Desktops[i].ListEntry);
+    }
+    Child.head.h = &Child;
+    Child.head.pti = &OtherThread;
+    Child.head.rpdesk = &Desktops[1];
+    Child.style = WS_VISIBLE | WS_CHILD;
+    Child.spwndParent = &Windows[1];
+    Windows[1].spwndChild = &Child;
+
+    CurrentThread = &DesktopThread;
+    for (Current = 0; Current < RTL_NUMBER_OF(Desktops); Current++)
+    {
+        DesktopThread.rpdesk = &Desktops[Current];
+        DesktopThread.pDeskInfo = &Information[Current];
+        for (Dirty = 0; Dirty < 1U << RTL_NUMBER_OF(Desktops); Dirty++)
+        {
+            ULONG Seen = 0;
+
+            DesktopThread.cPaintsReady = 0;
+            for (i = 0; i < RTL_NUMBER_OF(Desktops); i++)
+            {
+                if (Dirty & (1U << i))
+                {
+                    Windows[i].state |= WNDS_INTERNALPAINT;
+                    DesktopThread.cPaintsReady++;
+                }
+            }
+            for (i = 0; i < RTL_NUMBER_OF(Desktops) && IntGetPaintMessage(NULL, 0, 0, &DesktopThread, &Message, TRUE); i++)
+            {
+                HOST_CHECK(Message.message == WM_PAINT);
+                HOST_CHECK(i || !(Dirty & (1U << Current)) || Message.hwnd == (HWND)&Windows[Current]);
+                Seen |= 1U << ((PWND)Message.hwnd - Windows);
+            }
+            HOST_CHECK_MSG(Seen == Dirty, "on desktop %u: %x are dirty, %x were painted", Current, Dirty, Seen);
+            HOST_CHECK(!DesktopThread.cPaintsReady);
+            for (i = 0; i < RTL_NUMBER_OF(Desktops); i++)
+            {
+                HOST_CHECK(!(Windows[i].state & WNDS_INTERNALPAINT));
+                Windows[i].state = 0;
+            }
+        }
+    }
+
+    /* Another thread looks at its own desktop only */
+    CurrentThread = &OtherThread;
+    OtherThread.rpdesk = &Desktops[1];
+    OtherThread.pDeskInfo = &Information[1];
+    OtherThread.cPaintsReady = 1;
+    Child.state = Windows[0].state = WNDS_INTERNALPAINT;
+    HOST_CHECK(IntGetPaintMessage(NULL, 0, 0, &OtherThread, &Message, TRUE) && Message.hwnd == (HWND)&Child);
+    HOST_CHECK(!OtherThread.cPaintsReady && Windows[0].state == WNDS_INTERNALPAINT);
+    CurrentThread = NULL;
+}
+
 int main(void)
 {
     /* The frame of 10,10-190,110 and of 20,20-190,110, one pixel wide */
@@ -189,5 +272,7 @@ int main(void)
     TargetDc.prgnVis = NULL;
     Paint(Frames, RTL_NUMBER_OF(Frames));
     HOST_CHECK(Pixels < 1000);
+
+    PaintDesktops();
     return HOST_CHECK_DONE();
 }

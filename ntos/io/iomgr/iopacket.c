@@ -242,7 +242,7 @@ IoFreeIrp(
         return;
     }
 
-    if (Irp->AllocationFlags & IRP_LOOKASIDE_ALLOCATION)
+    if ((Irp->AllocationFlags & (IRP_ALLOCATED_FIXED_SIZE | IRP_QUOTA_CHARGED)) == IRP_ALLOCATED_FIXED_SIZE)
     {
         IopFreeIrpToLookaside(Irp);
         return;
@@ -943,7 +943,7 @@ IoSetIoPriorityHintIntoFileObject(
     Extension = FileObject->FileObjectExtension;
     ASSERT(Extension != NULL);
     Extension->PriorityHint = PriorityHint;
-    Extension->FoExtFlags |= IOP_FILE_OBJECT_EXT_PRIORITY_HINT;
+    InterlockedOr((PLONG)&Extension->FoExtFlags, IOP_FILE_OBJECT_EXT_PRIORITY_HINT);
     return STATUS_SUCCESS;
 }
 

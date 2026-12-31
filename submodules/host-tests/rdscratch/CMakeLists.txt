@@ -3,8 +3,8 @@
 # PURPOSE:     Boot RAM volume write space host-test build configuration
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 
-set(RDSCRATCH_DIR ${REACTOS_HOST_SOURCE_ROOT}/drivers/storage/rdscratch)
-set(EXPAND_DIR ${REACTOS_HOST_SOURCE_ROOT}/base/applications/cmdutils/lntexpandstorage)
+set(RDSCRATCH_DIR ${LIBERNT_HOST_SOURCE_ROOT}/drivers/storage/rdscratch)
+set(EXPAND_DIR ${LIBERNT_HOST_SOURCE_ROOT}/base/applications/cmdutils/lntexpandstorage)
 
 add_executable(rdscratch_core t_rdscratch.c ${RDSCRATCH_DIR}/rdscore.c ${EXPAND_DIR}/expandcore.c)
 target_include_directories(rdscratch_core PRIVATE ${RDSCRATCH_DIR} ${EXPAND_DIR})

@@ -42,6 +42,8 @@ static ULONG BufferCount, Transactions, Batches, FailBatch, StopBatch, Fallbacks
 static NTSTATUS BatchStatus;
 static ULONG Device;
 static BOOLEAN Dual;
+static ULONG TablesAllocated, TablesFreed, NextFence, FinishedFence;
+static BOOLEAN CardIsLate;
 static DXGK_PAGETABLEUPDATEMODE UpdateMode = DXGK_PAGETABLEUPDATE_GPU_VIRTUAL;
 
 static ULONG
@@ -167,11 +169,19 @@ DxgkPagingExecuteBatch(PDXGKRNL_ADAPTER a, PDXGKRNL_DEVICE d, CONST DXGKRNL_PAGI
         return BatchStatus;
     if (Batches == StopBatch)
         DxgkGpuVaReleasePageTablePool(a);
-    *OutFenceId = 0;
+    *OutFenceId = CardIsLate ? ++NextFence : 0;
     return STATUS_SUCCESS;
 }
 
-NTSTATUS DxgkPagingWaitForFence(PDXGKRNL_ADAPTER a, ULONG PagingFenceId, ULONG TimeoutMs) { return STATUS_SUCCESS; }
+BOOLEAN DxgkPagingFenceCompleted(PDXGKRNL_ADAPTER a, ULONG PagingFenceId) { return PagingFenceId <= FinishedFence; }
+
+NTSTATUS
+DxgkPagingWaitForFence(PDXGKRNL_ADAPTER a, ULONG PagingFenceId, ULONG TimeoutMs)
+{
+    if (DxgkPagingFenceCompleted(a, PagingFenceId))
+        return STATUS_SUCCESS;
+    return a->MiniportDeviceStopped ? STATUS_DEVICE_REMOVED : STATUS_IO_TIMEOUT;
+}
 
 BOOLEAN
 DxgkBeginKmdTransaction(PDXGKRNL_ADAPTER a)
@@ -196,10 +206,11 @@ MmAllocateContiguousMemorySpecifyCache(SIZE_T Bytes, PHYSICAL_ADDRESS Low, PHYSI
     static DECLSPEC_ALIGN(PAGE_SIZE) UCHAR Backing[TABLE_BYTES];
 
     HOST_CHECK(Bytes == sizeof(Backing));
+    TablesAllocated++;
     return Backing;
 }
 
-VOID NTAPI MmFreeContiguousMemorySpecifyCache(PVOID BaseAddress, SIZE_T Bytes, MEMORY_CACHING_TYPE CacheType) { }
+VOID NTAPI MmFreeContiguousMemorySpecifyCache(PVOID BaseAddress, SIZE_T Bytes, MEMORY_CACHING_TYPE CacheType) { TablesFreed++; }
 
 PHYSICAL_ADDRESS NTAPI
 MmGetPhysicalAddress(PVOID Address)
@@ -232,6 +243,9 @@ Start(ULONGLONG Limit)
     RtlZeroMemory(&PagingDevice, sizeof(PagingDevice));
     RtlZeroMemory(&PagingContext, sizeof(PagingContext));
     SegmentLimit = Limit;
+    TablesAllocated = TablesFreed = NextFence = FinishedFence = 0;
+    CardIsLate = FALSE;
+    ExInitializeFastMutex(&Adapter.RetiredBackingLock);
     BufferCount = Batches = FailBatch = StopBatch = Fallbacks = Updates64K = 0;
     Segment.SegmentId = 1;
     Segment.Size = SEGMENT_SIZE;
@@ -427,9 +441,115 @@ TestWindow(VOID)
     Stop();
 }
 
+typedef enum _TABLES_END
+{
+    CardFinishes,
+    CardFinishesFirst,
+    NextLeaves,
+    DriverStops,
+    DriverStoppedFirst
+} TABLES_END;
+
+#define OLD_TABLES 4
+
+/* The GPU may still write the page tables of a process that is gone */
+static VOID
+ProcessLeaves(PCSTR Name, ULONG Operations, ULONG FailedPacket, TABLES_END End)
+{
+    static DXGKRNL_PAGING_OP Ops[2 * PAGE_SIZE / 1024];
+    static DXGKRNL_PROCESS Late;
+    ULONGLONG Old[OLD_TABLES];
+    PLIST_ENTRY Entry;
+    ULONG Freed, Index, Shared = 0;
+    BOOLEAN Held = TRUE;
+    NTSTATUS Status;
+
+    HOST_CHECK(Operations <= RTL_NUMBER_OF(Ops));
+    Start(SEGMENT_SIZE);
+    HOST_CHECK(Place(OLD_TABLES) == STATUS_SUCCESS && CheckTables() == OLD_TABLES);
+    for (Entry = Client.GpuVaPageTableList.Flink, Index = 0; Index < OLD_TABLES; Entry = Entry->Flink, Index++)
+        Old[Index] = CONTAINING_RECORD(Entry, DXGKRNL_GPUVA_PAGE_TABLE, PageTableListEntry)->SegmentOffset;
+    RtlZeroMemory(Ops, sizeof(Ops));
+    for (Index = 0; Index < Operations; Index++)
+        Ops[Index].Type = DxgkPagingOpUpdatePageTable;
+    CardIsLate = TRUE;
+    FailBatch = FailedPacket != 0 ? Batches + FailedPacket : 0;
+    BatchStatus = STATUS_NO_MEMORY;
+    HOST_CHECK(DxgkBeginKmdTransaction(&Adapter));
+    Status = GpuVaExecutePageTableBatch(&Adapter, NULL, Ops, Operations, NULL, &Client.PageTableFenceId, &Held);
+    HOST_CHECK_MSG(Status == (FailedPacket != 0 ? STATUS_NO_MEMORY : STATUS_IO_TIMEOUT) && !Held, "%s: the update returns %#x", Name, Status);
+    HOST_CHECK_MSG(NextFence != 0 && Client.PageTableFenceId == NextFence, "%s: fence %u of %u is noted", Name, Client.PageTableFenceId, NextFence);
+    CardIsLate = FALSE;
+    FailBatch = 0;
+    Freed = TablesFreed;
+    if (End == CardFinishesFirst)
+        FinishedFence = NextFence;
+    Adapter.MiniportDeviceStopped = End == DriverStoppedFirst;
+    DxgkGpuVaDestroyProcess(&Adapter, &Client);
+    HOST_CHECK(IsListEmpty(&Client.GpuVaPageTableList) && Client.GpuVaPageTableCount == 0 && Client.hRootPageTable == NULL);
+    if (End == CardFinishesFirst || End == DriverStoppedFirst)
+        HOST_CHECK_MSG(TablesFreed == Freed + OLD_TABLES, "%s: %u tables are freed", Name, TablesFreed - Freed);
+    else
+    {
+        HOST_CHECK_MSG(TablesFreed == Freed, "%s: %u tables are freed while the GPU can write them", Name, TablesFreed - Freed);
+        RtlZeroMemory(&Client, sizeof(Client));
+        InitializeProcess(&Client);
+        HOST_CHECK(Place(OLD_TABLES) == STATUS_SUCCESS && CheckTables() == OLD_TABLES);
+        for (Entry = Client.GpuVaPageTableList.Flink; Entry != &Client.GpuVaPageTableList; Entry = Entry->Flink)
+        {
+            for (Index = 0; Index < OLD_TABLES; Index++)
+                Shared += CONTAINING_RECORD(Entry, DXGKRNL_GPUVA_PAGE_TABLE, PageTableListEntry)->SegmentOffset == Old[Index];
+        }
+        HOST_CHECK_MSG(Shared == 0, "%s: %u tables of the next process are where the GPU can still write", Name, Shared);
+        HOST_CHECK_MSG(TablesFreed == Freed, "%s: %u tables are freed too early", Name, TablesFreed - Freed);
+    }
+    if (End == CardFinishes)
+    {
+        FinishedFence = NextFence;
+        RtlZeroMemory(&Late, sizeof(Late));
+        InitializeProcess(&Late);
+        HOST_CHECK_MSG(TablesFreed == Freed + OLD_TABLES, "%s: %u tables are freed after the GPU is done", Name, TablesFreed - Freed);
+        DxgkGpuVaDestroyProcess(&Adapter, &Late);
+        HOST_CHECK(Place(OLD_TABLES) == STATUS_SUCCESS && CheckTables() == 2 * OLD_TABLES);
+        for (Entry = Client.GpuVaPageTableList.Flink, Shared = 0; Entry != &Client.GpuVaPageTableList; Entry = Entry->Flink)
+        {
+            for (Index = 0; Index < OLD_TABLES; Index++)
+                Shared += CONTAINING_RECORD(Entry, DXGKRNL_GPUVA_PAGE_TABLE, PageTableListEntry)->SegmentOffset == Old[Index];
+        }
+        HOST_CHECK_MSG(Shared == OLD_TABLES, "%s: %u of the old places are used again", Name, Shared);
+    }
+    if (End == NextLeaves)
+    {
+        FinishedFence = NextFence;
+        DxgkGpuVaDestroyProcess(&Adapter, &Client);
+        HOST_CHECK_MSG(TablesFreed == Freed + 2 * OLD_TABLES, "%s: %u tables are freed when the next process leaves", Name, TablesFreed - Freed);
+        HOST_CHECK(Adapter.RetiredPageTables.Next == NULL);
+    }
+    Adapter.MiniportDeviceStopped = TRUE;
+    if (End == DriverStops)
+    {
+        DxgkGpuVaReleasePageTablePool(&Adapter);
+        DxgkGpuVaReapRetiredPageTables(&Adapter, TRUE);
+        HOST_CHECK_MSG(TablesFreed == Freed + OLD_TABLES, "%s: %u tables are freed after the stop", Name, TablesFreed - Freed);
+    }
+    if (End == DriverStoppedFirst || End == CardFinishesFirst || End == NextLeaves)
+    {
+        RtlZeroMemory(&Client, sizeof(Client));
+        InitializeProcess(&Client);
+    }
+    Stop();
+    HOST_CHECK_MSG(TablesFreed == TablesAllocated, "%s: %u of %u tables are freed", Name, TablesFreed, TablesAllocated);
+}
+
 int
 main(void)
 {
+    ProcessLeaves("an update that is not done in time", 1, 0, CardFinishes);
+    ProcessLeaves("an update that is done before its process leaves", 1, 0, CardFinishesFirst);
+    ProcessLeaves("an update that is done before the next process leaves", 1, 0, NextLeaves);
+    ProcessLeaves("an update that the driver stop ends", 1, 0, DriverStops);
+    ProcessLeaves("a process that leaves after the driver stop", 1, 0, DriverStoppedFirst);
+    ProcessLeaves("an update whose second packet is refused", 2, 2, CardFinishes);
     TestPool();
     TestWindow();
     Dual = TRUE;

@@ -517,8 +517,27 @@ static VOID TestCancelAtCall(BOOLEAN Waited, MINIPORT_MODE CallMode, BOOLEAN Com
     Finish();
 }
 
+static VOID TestPowerFlags(ULONG Flags)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Device\\{0}");
+
+    Pdo.AttachedDevice = &LowerDevice;
+    Pdo.Flags = Flags ^ DO_POWER_PAGABLE;
+    LowerDevice.Flags = Flags;
+    Fdo.Flags = DO_DEVICE_INITIALIZING | DO_POWER_PAGABLE;
+    HOST_CHECK(Ndis6InitializeLogicalAdapter(&Block, &Pdo, &Fdo, NULL, &Name, FALSE, NULL, &Adapter) == NDIS_STATUS_SUCCESS);
+    HOST_CHECK(Adapter.NdisMiniportBlock.NextDeviceObject == &LowerDevice);
+    HOST_CHECK((Fdo.Flags & DO_POWER_PAGABLE) == Flags);
+    HOST_CHECK((Fdo.Flags & (DO_DIRECT_IO | DO_DEVICE_INITIALIZING)) == DO_DIRECT_IO);
+    IoDetachDevice(&LowerDevice);
+    Pdo.AttachedDevice = NULL;
+    ExFreePoolWithTag(NDIS6_EXT(&Adapter), NDIS6_ADAPTER_TAG);
+}
+
 int main(void)
 {
+    TestPowerFlags(0);
+    TestPowerFlags(DO_POWER_PAGABLE);
     HostIrql = PASSIVE_LEVEL;
     TestOrder();
     TestCompletionInsideHandler();

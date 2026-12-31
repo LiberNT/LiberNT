@@ -6,6 +6,7 @@
  */
 
 #include "wfp-glue.h"
+#include <lwip/inet_chksum.h>
 #include <lwip/ip.h>
 #include <lwip/prot/tcp.h>
 
@@ -16,7 +17,7 @@
 struct ip_globals ip_data;
 static struct netif Netif;
 
-u8_t ip4_addr_isbroadcast_u32(u32_t Address, const struct netif *Interface) { return 0; }
+err_t LibTCPWfpInPacket(struct tcp_pcb *Pcb, struct tcp_hdr *Header) { return ERR_OK; }
 
 static struct tcp_pcb *Connect(PCONNECTION_ENDPOINT Connection)
 {
@@ -62,6 +63,7 @@ static struct pbuf *Arrive(u32_t Sequence, u32_t Ack, u8_t Flags, u16_t Length)
         ((UCHAR *)(Header + 1))[i] = (UCHAR)(Sequence + i);
     IP_ADDR4(&ip_data.current_iphdr_dest, 127, 0, 0, 1);
     IP_ADDR4(&ip_data.current_iphdr_src, 127, 0, 0, 2);
+    Header->chksum = ip_chksum_pseudo(Packet, IP_PROTO_TCP, Packet->tot_len, ip_current_src_addr(), ip_current_dest_addr());
     ip_data.current_netif = ip_data.current_input_netif = &Netif;
     pbuf_ref(Packet);
     tcp_input(Packet, &Netif);
@@ -78,7 +80,7 @@ static void Release(struct pbuf *Packet, int References)
 
 static void Gone(PCONNECTION_ENDPOINT Connection)
 {
-    HOST_CHECK(Connection->SocketContext == NULL && Connection->References == 1);
+    HOST_CHECK(Connection->SocketContext == NULL && Connection->RefCount == 1);
     HOST_CHECK(Ends == 1 && Entries == 0);
     HOST_CHECK(tcp_active_pcbs == NULL && tcp_tw_pcbs == NULL && tcp_input_pcb == NULL);
 }

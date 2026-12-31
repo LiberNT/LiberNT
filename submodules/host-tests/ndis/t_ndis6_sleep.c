@@ -212,6 +212,7 @@ NTSTATUS FASTCALL IofCallDriver(PDEVICE_OBJECT DeviceObject, PIRP Irp)
     BOOLEAN System = Next->Parameters.Power.Type == SystemPowerState;
 
     HOST_CHECK(DeviceObject == &LowerDevice);
+    HOST_CHECK_MSG(!(DeviceObject->Flags & DO_POWER_PAGABLE) || KeGetCurrentIrql() == PASSIVE_LEVEL, "pageable bus called at IRQL %u", KeGetCurrentIrql());
     Step(System ? 'S' : 'D');
     if (System)
         SystemForwards++;
@@ -468,6 +469,15 @@ static VOID Follow(UCHAR Minor, SYSTEM_POWER_STATE System, DEVICE_POWER_STATE Ex
         HOST_CHECK(RequestedMinor == Minor);
         HOST_CHECK_MSG(RequestedState == Expected, "S%d: asked for D%d", System - PowerSystemWorking, RequestedState - PowerDeviceD0);
         RunDeviceRequest(Irql, Result);
+        if (Queued != NULL)
+        {
+            PWORK_QUEUE_ITEM Item = Queued;
+
+            HOST_CHECK(SystemForwards == 0 && SystemCompletions == 0);
+            HOST_CHECK(Ext.LifecycleRundown.Count != 0);
+            Queued = NULL;
+            Item->WorkerRoutine(Item->Parameter);
+        }
         LateBusFinishes();
     }
     HOST_CHECK_MSG(!strcmp(Steps, Order), "S%d minor %u: %s, not %s", System - PowerSystemWorking, Minor, Steps, Order);
@@ -696,6 +706,32 @@ static VOID RemovedAsleep(VOID)
     Ndis6ReleaseMiniport(&Ext);
 }
 
+static VOID RaisedSystemPower(UCHAR Minor, SYSTEM_POWER_STATE State)
+{
+    PIRP Irp;
+    PWORK_QUEUE_ITEM Item;
+    NTSTATUS Status;
+
+    Reset(TRUE);
+    SystemIrp = Irp = PowerIrp(Minor, SystemPowerState, State);
+    HostIrql = DISPATCH_LEVEL;
+    Status = Ndis6DispatchPower(&Fdo, Irp);
+    HostIrql = PASSIVE_LEVEL;
+    HOST_CHECK(Status == STATUS_PENDING);
+    Item = Queued;
+    HOST_CHECK(Item != NULL && !SystemForwards && !SystemCompletions);
+    if (Item != NULL)
+    {
+        Queued = NULL;
+        Item->WorkerRoutine(Item->Parameter);
+    }
+    if (Requests != 0)
+        RunDeviceRequest(DISPATCH_LEVEL, STATUS_SUCCESS);
+    HOST_CHECK(SystemForwards == 1 && SystemCompletions == 1);
+    HOST_CHECK(Ext.LifecycleRundown.Count == 0);
+    free(Irp);
+}
+
 int main(void)
 {
     SYSTEM_POWER_STATE System;
@@ -736,6 +772,17 @@ int main(void)
     GoesDown(IRP_MN_QUERY_POWER, PowerSystemSleeping3, 0, STATUS_DEVICE_NOT_READY);
     Reset(TRUE);
     GoesDown(IRP_MN_QUERY_POWER, PowerSystemWorking, 0, STATUS_SUCCESS);
+    Reset(TRUE);
+    LowerDevice.Flags = DO_POWER_PAGABLE;
+    Follow(IRP_MN_SET_POWER, PowerSystemSleeping3, PowerDeviceD3, PASSIVE_LEVEL, STATUS_SUCCESS, "RpmDSc");
+    Follow(IRP_MN_SET_POWER, PowerSystemWorking, PowerDeviceD0, PASSIVE_LEVEL, STATUS_SUCCESS, "SRcDme");
+    WorkerIsFaster = TRUE;
+    Follow(IRP_MN_SET_POWER, PowerSystemSleeping3, PowerDeviceD3, PASSIVE_LEVEL, STATUS_UNSUCCESSFUL, "RpmDSc");
+    WorkerIsFaster = FALSE;
+    HOST_CHECK(Ext.LifecycleRundown.Count == 0);
+    LowerDevice.Flags = 0;
+    RaisedSystemPower(IRP_MN_QUERY_POWER, PowerSystemSleeping3);
+    RaisedSystemPower(IRP_MN_SET_POWER, PowerSystemShutdown);
     StartFails();
     RemovedAsleep();
     WifiSleeps(TRUE);

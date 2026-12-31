@@ -1,10 +1,10 @@
 include_directories(
-    ${REACTOS_SOURCE_DIR}/modules/rostests/apitests/include
-    ${REACTOS_SOURCE_DIR}/base/applications/kbswitch)
+    ${LIBERNT_SOURCE_DIR}/modules/rostests/apitests/include
+    ${LIBERNT_SOURCE_DIR}/base/applications/kbswitch)
 
 list(APPEND SOURCE
     LayoutId.c
-    ${REACTOS_SOURCE_DIR}/base/applications/kbswitch/klid.c
+    ${LIBERNT_SOURCE_DIR}/base/applications/kbswitch/klid.c
     testlist.c)
 
 add_definitions(-DUNICODE -D_UNICODE)

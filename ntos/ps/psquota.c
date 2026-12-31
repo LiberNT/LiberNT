@@ -560,6 +560,8 @@ PspQueryQuotaLimits(
     Limits.MinimumWorkingSetSize = (SIZE_T)Process->Vm.Instance.MinimumWorkingSetSize << PAGE_SHIFT;
     Limits.MaximumWorkingSetSize = (SIZE_T)Process->Vm.Instance.MaximumWorkingSetSize << PAGE_SHIFT;
     Limits.TimeLimit.QuadPart = -1LL;
+    Limits.Flags = (Process->Vm.Instance.Flags.MinimumWorkingSetHard ? QUOTA_LIMITS_HARDWS_MIN_ENABLE : QUOTA_LIMITS_HARDWS_MIN_DISABLE) |
+                   (Process->Vm.Instance.Flags.MaximumWorkingSetHard ? QUOTA_LIMITS_HARDWS_MAX_ENABLE : QUOTA_LIMITS_HARDWS_MAX_DISABLE);
 
     _SEH2_TRY
     {
@@ -641,11 +643,19 @@ PspSetQuotaLimits(
             return STATUS_SUCCESS;
         }
 
+        /* One limit cannot be made hard and soft at once */
+        if ((Limits.Flags & (QUOTA_LIMITS_HARDWS_MIN_ENABLE | QUOTA_LIMITS_HARDWS_MIN_DISABLE)) == (QUOTA_LIMITS_HARDWS_MIN_ENABLE | QUOTA_LIMITS_HARDWS_MIN_DISABLE) ||
+            (Limits.Flags & (QUOTA_LIMITS_HARDWS_MAX_ENABLE | QUOTA_LIMITS_HARDWS_MAX_DISABLE)) == (QUOTA_LIMITS_HARDWS_MAX_ENABLE | QUOTA_LIMITS_HARDWS_MAX_DISABLE))
+        {
+            return STATUS_INVALID_PARAMETER;
+        }
+
         KeStackAttachProcess(&Process->Pcb, &ApcState);
-        Status = MmAdjustWorkingSetSize(Limits.MinimumWorkingSetSize,
-                                        Limits.MaximumWorkingSetSize,
-                                        0,
-                                        FALSE);
+        Status = MmAdjustWorkingSetSizeEx(Limits.MinimumWorkingSetSize,
+                                          Limits.MaximumWorkingSetSize,
+                                          0,
+                                          FALSE,
+                                          Limits.Flags);
         KeUnstackDetachProcess(&ApcState);
 
         return Status;
