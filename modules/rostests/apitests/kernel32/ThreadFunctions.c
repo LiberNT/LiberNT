@@ -152,7 +152,7 @@ TestAttributes(void)
     ResumeThread(Thread);
     WaitForSingleObject(Thread, INFINITE);
     CloseHandle(Thread);
-    Affinity.Mask = (KAFFINITY)1 << 40;
+    Affinity.Mask = (KAFFINITY)1 << (sizeof(KAFFINITY) * 8 - 1);
     EXPECT(CreateRemoteThreadEx(GetCurrentProcess(), NULL, 0, WaitThread, NULL, 0, List, &Id), NULL, ERROR_INVALID_PARAMETER);
     ResetEvent(Go);
     DeleteProcThreadAttributeList(List);
@@ -291,7 +291,7 @@ TestPriorityAndProcessor(void)
     EXPECT(SetThreadAffinityMask(Thread, 1), Mask, KEPT);
     EXPECT(SetThreadAffinityMask(Thread, Mask), 1, KEPT);
     EXPECT(SetThreadAffinityMask(Thread, 0), 0, ERROR_INVALID_PARAMETER);
-    EXPECT(SetThreadAffinityMask(Thread, (DWORD_PTR)1 << 40), 0, ERROR_INVALID_PARAMETER);
+    EXPECT(SetThreadAffinityMask(Thread, (DWORD_PTR)1 << (sizeof(DWORD_PTR) * 8 - 1)), 0, ERROR_INVALID_PARAMETER);
     EXPECT(SetThreadAffinityMask(Bad, 1), 0, ERROR_INVALID_HANDLE);
 
     EXPECT(SetThreadIdealProcessor(Bad, 0), (DWORD)-1, ERROR_INVALID_HANDLE);

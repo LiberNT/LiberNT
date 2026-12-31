@@ -12,6 +12,7 @@
 
 /* A name comes in the code page that SetFileApisToOEM chose, NULL counts as an empty one */
 BOOLEAN
+WINAPI
 Basep8BitStringToDynamicUnicodeString(
     _Out_ PUNICODE_STRING Name,
     _In_opt_ LPCSTR Text)

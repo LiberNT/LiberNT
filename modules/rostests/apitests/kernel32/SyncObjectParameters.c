@@ -188,7 +188,7 @@ TestDuplicateWaitAll(void)
 static void
 TestPrivateNamespaceEvent(void)
 {
-    SID_IDENTIFIER_AUTHORITY Authority = SECURITY_WORLD_SID_AUTHORITY;
+    SID_IDENTIFIER_AUTHORITY Authority = { SECURITY_WORLD_SID_AUTHORITY };
     SECURITY_DESCRIPTOR Descriptor;
     SECURITY_ATTRIBUTES Attributes = { sizeof(Attributes), &Descriptor, FALSE };
     SID World;

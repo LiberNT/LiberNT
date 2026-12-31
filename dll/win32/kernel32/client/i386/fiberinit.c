@@ -7,6 +7,9 @@
 
 #include <k32.h>
 
+#define INITIAL_MXCSR 0x1F80
+#define INITIAL_FPCSR 0x027F
+
 VOID
 WINAPI
 BasepInitializeFiberContext(

@@ -211,14 +211,14 @@ MessageId=0x1E
 Severity=Success
 Facility=System
 Language=Bulgarian
-Уредбата не може да чете от указаното устройство..
+Уредбата не може да чете от указаното устройство.
+.
 
-MessageId=31
+MessageId=0x1F
 Severity=Success
 Facility=System
-SymbolicName=ERROR_GEN_FAILURE
 Language=Bulgarian
-ERROR_GEN_FAILURE - Закаченото към уредбата устройсване не работи.
+Закаченото към уредбата устройсване не работи.
 .
 
 MessageId=0x20

@@ -10,8 +10,8 @@
 BOOL WINAPI GetNumaHighestNodeNumber(PULONG HighestNodeNumber);
 
 #define EXPECT(Call, Result, Error) \
-    do { ULONGLONG Got; DWORD Last; SetLastError(0xdeadbeef); Got = (ULONGLONG)(Call); Last = GetLastError(); \
-         ok(Got == (ULONGLONG)(Result), "%s: result %I64x, expected %I64x\n", #Call, Got, (ULONGLONG)(Result)); \
+    do { ULONGLONG Got; DWORD Last; SetLastError(0xdeadbeef); Got = (ULONG_PTR)(Call); Last = GetLastError(); \
+         ok(Got == (ULONGLONG)(ULONG_PTR)(Result), "%s: result %I64x, expected %I64x\n", #Call, Got, (ULONGLONG)(ULONG_PTR)(Result)); \
          ok(Last == (Error), "%s: error %lu, expected %lu\n", #Call, Last, (DWORD)(Error)); } while (0)
 
 static void

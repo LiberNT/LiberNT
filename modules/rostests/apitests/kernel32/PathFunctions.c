@@ -180,7 +180,7 @@ static void
 TestSearch(void)
 {
     WCHAR PathW[MAX_PATH];
-    CHAR List[MAX_PATH * 2];
+    CHAR List[MAX_PATH * 2 + 10];
     PSTR Part = (PSTR)1;
 
     sprintf(Expected, "%s\\b.txt", Base);

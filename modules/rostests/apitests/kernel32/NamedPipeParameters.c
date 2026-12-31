@@ -192,7 +192,8 @@ TestNameLength(void)
         for (Index = 9; Index < Length; Index++)
             Name[Index] = L'p';
         Name[Length] = UNICODE_NULL;
-        sprintf(NameA, "%S", Name);
+        for (Index = 0; Index <= Length; Index++)
+            NameA[Index] = (CHAR)Name[Index];
         SetLastError(0xdeadbeef);
         Pipe = CreateNamedPipeW(Name, PIPE_ACCESS_DUPLEX, 0, 1, 0, 0, 0, NULL);
         trace("length %lu: %s, error %lu\n", Length, Pipe == INVALID_HANDLE_VALUE ? "failed" : "created", GetLastError());

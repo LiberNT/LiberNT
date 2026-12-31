@@ -191,6 +191,7 @@ BaseGetNamedObjectDirectory(
 
 /* What a process or thread without a name takes from its security attributes */
 POBJECT_ATTRIBUTES
+WINAPI
 BaseFormatObjectAttributes(
     _Out_ POBJECT_ATTRIBUTES ObjectAttributes,
     _In_opt_ PSECURITY_ATTRIBUTES SecurityAttributes)
@@ -203,6 +204,7 @@ BaseFormatObjectAttributes(
 }
 
 PLARGE_INTEGER
+WINAPI
 BaseFormatTimeOut(
     _Out_ PLARGE_INTEGER Timeout,
     _In_ DWORD Milliseconds)
