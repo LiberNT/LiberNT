@@ -71,8 +71,7 @@
 #define IDS_MENU_BOOKMARKS  161
 #define IDS_START_HINT      162
 #define IDS_START_HEADING   163
-#define IDS_START_CLEAR     164
-#define IDS_REMOVE_RECENT   165
+#define IDS_REMOVE_RECENT   164
 
 #define IDM_NEW_WINDOW      201
 #define IDM_SAVE            202
@@ -96,6 +95,7 @@
 
 #define IDR_GOOGLE          301
 #define IDR_DUCKDUCKGO      302
+#define IDR_DISMISS         303
 
 #define IDD_BOOKMARK        401
 #define IDC_BOOKMARK_NAME   402

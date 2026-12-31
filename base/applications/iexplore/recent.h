@@ -7,11 +7,12 @@
 
 #pragma once
 
+#include "startpage.h"
+
 /* Runs on a thread of its own; the caller frees the data */
 typedef BOOL (*RECENT_FETCH)(PCWSTR Url, PSTR *Data, SIZE_T *Length);
 
 void RecentStartup(RECENT_FETCH Fetch);
 void RecentAdd(const char *Url, const char *Title, const char *Html, SIZE_T Length);
 void RecentRemove(const char *Url);
-void RecentClear(void);
-char *RecentPage(const char *Logo, const char *Hint, const char *Heading, const char *Clear, SIZE_T *Length);
+char *RecentPage(const START_TEXTS *Texts, SIZE_T *Length);

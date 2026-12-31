@@ -17,6 +17,7 @@
 
 IDR_GOOGLE RCDATA "res/google.ico"
 IDR_DUCKDUCKGO RCDATA "res/duckduckgo.ico"
+IDR_DISMISS RCDATA "../../shell/shellframe/res/icons/ic_fluent_dismiss_12_regular.svg"
 
 #pragma code_page(65001)
 

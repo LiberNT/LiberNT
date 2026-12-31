@@ -3,7 +3,8 @@ add_rc_deps(iexplore.rc
     ${CMAKE_CURRENT_SOURCE_DIR}/resource.h
     ${CMAKE_CURRENT_SOURCE_DIR}/lang/en-US.rc
     ${CMAKE_CURRENT_SOURCE_DIR}/res/google.ico
-    ${CMAKE_CURRENT_SOURCE_DIR}/res/duckduckgo.ico)
+    ${CMAKE_CURRENT_SOURCE_DIR}/res/duckduckgo.ico
+    ${REACTOS_SOURCE_DIR}/base/shell/shellframe/res/icons/ic_fluent_dismiss_12_regular.svg)
 add_executable(iexplore
     main.c
     bookmarks.c

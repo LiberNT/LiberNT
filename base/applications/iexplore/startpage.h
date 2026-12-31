@@ -13,14 +13,15 @@
 #define START_URL_LENGTH 2048
 #define START_TITLE_LENGTH 256
 #define START_ADDRESS "http://start.invalid/"
-#define START_CLEAR START_ADDRESS "clear"
+#define START_REMOVE START_ADDRESS "remove?u="
 
 typedef struct _START_TEXTS
 {
     const char *Logo;
     const char *Hint;
     const char *Heading;
-    const char *Clear;
+    const char *RemoveIcon;
+    const char *Remove;
 } START_TEXTS;
 
 /* A list has a line for each site, the newest first: address, tab, title */
@@ -30,6 +31,7 @@ int StartListed(const char *Url);
 char *StartAdd(const char *List, const char *Url, const char *Title);
 char *StartRemove(const char *List, const char *Url);
 int StartQuery(const char *Url, char *Text, size_t Size);
+int StartRemoval(const char *Url, char *Text, size_t Size);
 int StartIconLink(const char *Html, size_t Length, char *Href, size_t Size);
 unsigned char *StartIcon(const unsigned char *Data, size_t Length, size_t *IconLength);
 char *StartDataUrl(const unsigned char *Data, size_t Length);

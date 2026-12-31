@@ -156,7 +156,7 @@ TestIcons(void)
 static void
 TestPage(void)
 {
-    const START_TEXTS Texts = { "data:;base64,AA==", "Search \"here\"", "Recent", "Clear" };
+    const START_TEXTS Texts = { "data:;base64,AA==", "Search \"here\"", "Recent", "data:;base64,WA==", "Remove" };
     char *Icons[START_SITES] = { NULL, "data:;base64,YQ==" };
     size_t Length = 0;
     char *Page;
@@ -168,24 +168,30 @@ TestPage(void)
           "a site without an icon: %s", Page);
     CHECK(Page && strstr(Page, "<span class=\"tile\"><img src=\"data:;base64,YQ==\"></span><span class=\"name\">b.example</span>"),
           "a site without a title: %s", Page);
-    CHECK(Page && strstr(Page, "href=\"" START_CLEAR "\""), "clear");
+    CHECK(Page && strstr(Page, "title=\"Remove\" href=\"" START_REMOVE "https%3A%2F%2Fwww%2Ea%2Eexample%2F%3Fx%3D1%26y%3D2\"><img src=\"data:;base64,WA==\">"),
+          "a delete button: %s", Page);
     free(Page);
     Page = StartHtml(&Texts, "", NULL, &Length);
-    CHECK(Page && !strstr(Page, "<h2>") && !strstr(Page, START_CLEAR), "nothing to show");
+    CHECK(Page && !strstr(Page, "<h2>") && !strstr(Page, START_REMOVE), "nothing to show");
     free(Page);
 }
 
 int
 main(void)
 {
+    char Url[64] = "";
+
     TestList();
     Query("http://start.invalid/?q=reactos+wiki", "reactos wiki");
     Query("http://start.invalid/?q=a%2Bb%26c%C3%A9%zz&x=1", "a+b&c\xC3\xA9%zz");
     Query("http://start.invalid/?q=", NULL);
     Query("http://start.invalid/?q=a%00b", NULL);
     Query("http://start.invalid/?q=0123456789012345678901234567890123456789", NULL);
-    Query("http://start.invalid/clear", NULL);
+    Query("http://start.invalid/remove?u=a", NULL);
     Query("https://example.com/?q=a", NULL);
+    CHECK(StartRemoval(START_REMOVE "https%3A%2F%2Fa%2Eexample%2F%3Fx%3D1%26y%3D2", Url, sizeof(Url)) &&
+          !strcmp(Url, "https://a.example/?x=1&y=2"), "removal of %s", Url);
+    CHECK(!StartRemoval("http://start.invalid/?q=a", Url, sizeof(Url)), "a search is not a removal");
     TestIcons();
     TestPage();
     printf("iexplore.start: %d failures\n", Failures);

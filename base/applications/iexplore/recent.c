@@ -12,7 +12,6 @@
 #include <strsafe.h>
 
 #include "recent.h"
-#include "startpage.h"
 
 #define RECENT_LIST L"sites.txt"
 #define RECENT_LIST_LIMIT (64 * 1024)
@@ -253,16 +252,9 @@ RecentRemove(const char *Url)
     free(List);
 }
 
-void
-RecentClear(void)
-{
-    WriteList("");
-}
-
 char *
-RecentPage(const char *Logo, const char *Hint, const char *Heading, const char *Clear, SIZE_T *Length)
+RecentPage(const START_TEXTS *Texts, SIZE_T *Length)
 {
-    const START_TEXTS Texts = { Logo, Hint, Heading, Clear };
     char Url[START_URL_LENGTH], Title[START_TITLE_LENGTH];
     char *Icons[START_SITES] = { NULL }, *List = ReadList(), *Page;
     const char *Next = List;
@@ -285,7 +277,7 @@ RecentPage(const char *Logo, const char *Hint, const char *Heading, const char *
             Icons[Index] = StartDataUrl((const unsigned char *)Icon, IconLength);
         free(Icon);
     }
-    Page = StartHtml(&Texts, List, Icons, &PageLength);
+    Page = StartHtml(Texts, List, Icons, &PageLength);
     for (int Index = 0; Index < START_SITES; Index++)
         free(Icons[Index]);
     free(List);

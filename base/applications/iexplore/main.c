@@ -1000,24 +1000,29 @@ static void
 ShowStart(void)
 {
     BOOL DuckDuckGo = SearchEngine == BrowserSearchDuckDuckGo;
-    char *Logo = LogoUrl(DuckDuckGo ? IDR_DUCKDUCKGO : IDR_GOOGLE), *Hint, *Heading, *Clear, *Page = NULL;
+    char *Logo = LogoUrl(DuckDuckGo ? IDR_DUCKDUCKGO : IDR_GOOGLE), *Icon = LogoUrl(IDR_DISMISS);
+    char *Hint, *Heading, *Remove, *Page = NULL;
     WCHAR Engine[WB_TEXT_LENGTH];
     SIZE_T Length = 0;
 
     LoadText(DuckDuckGo ? IDS_DUCKDUCKGO : IDS_GOOGLE, Engine, ARRAYSIZE(Engine));
     Hint = LoadString8(IDS_START_HINT, Engine);
     Heading = LoadString8(IDS_START_HEADING, NULL);
-    Clear = LoadString8(IDS_START_CLEAR, NULL);
-    if (Hint && Heading && Clear)
-        Page = RecentPage(Logo, Hint, Heading, Clear, &Length);
+    Remove = LoadString8(IDS_REMOVE_RECENT, NULL);
+    if (Icon && Hint && Heading && Remove)
+    {
+        const START_TEXTS Texts = { Logo, Hint, Heading, Icon, Remove };
+        Page = RecentPage(&Texts, &Length);
+    }
     if (Page)
         ShowPage(Page, Length, L"about:blank");
     else
         ShowPage("<!DOCTYPE html><html><body></body></html>", 41, L"about:blank");
     free(Page);
-    free(Clear);
+    free(Remove);
     free(Heading);
     free(Hint);
+    free(Icon);
     free(Logo);
 }
 
@@ -1331,9 +1336,9 @@ HostNavigate(PVOID Context, PCSTR Url, PCSTR Body, SIZE_T BodyLength, PCSTR Cont
 
     if (OnStartPage() && !strncmp(Url, START_ADDRESS, sizeof(START_ADDRESS) - 1))
     {
-        if (!strcmp(Url, START_CLEAR))
+        if (StartRemoval(Url, Query, sizeof(Query)))
         {
-            RecentClear();
+            RecentRemove(Query);
             ShowStart();
         }
         else if (StartQuery(Url, Query, sizeof(Query)))

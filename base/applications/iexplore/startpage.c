@@ -64,6 +64,23 @@ AppendEscaped(TEXT *Text, const char *Data)
     }
 }
 
+static void
+AppendEncoded(TEXT *Text, const char *Data)
+{
+    static const char Digits[] = "0123456789ABCDEF";
+
+    for (; *Data; Data++)
+    {
+        unsigned char Character = (unsigned char)*Data;
+        char Code[3] = { '%', Digits[Character >> 4], Digits[Character & 15] };
+
+        if (Character < 0x80 && isalnum(Character))
+            Append(Text, Data, 1);
+        else
+            Append(Text, Code, sizeof(Code));
+    }
+}
+
 static char *
 Finish(TEXT *Text, size_t *Length)
 {
@@ -226,16 +243,14 @@ Hex(char Digit)
     return isxdigit((unsigned char)Digit) ? (Digit | 0x20) - 'a' + 10 : -1;
 }
 
-/* What was typed in the box of the start page */
-int
-StartQuery(const char *Url, char *Text, size_t Size)
+static int
+Decode(const char *Url, const char *Prefix, char *Text, size_t Size)
 {
-    static const char Prefix[] = START_ADDRESS "?q=";
     size_t Length = 0;
 
-    if (strncmp(Url, Prefix, sizeof(Prefix) - 1))
+    if (strncmp(Url, Prefix, strlen(Prefix)))
         return 0;
-    for (Url += sizeof(Prefix) - 1; *Url && *Url != '&' && *Url != '#'; Url++)
+    for (Url += strlen(Prefix); *Url && *Url != '&' && *Url != '#'; Url++)
     {
         char Character = *Url == '+' ? ' ' : *Url;
 
@@ -250,6 +265,20 @@ StartQuery(const char *Url, char *Text, size_t Size)
     }
     Text[Length] = 0;
     return Length != 0;
+}
+
+/* What was typed in the box of the start page */
+int
+StartQuery(const char *Url, char *Text, size_t Size)
+{
+    return Decode(Url, START_ADDRESS "?q=", Text, Size);
+}
+
+/* The site whose delete button was clicked */
+int
+StartRemoval(const char *Url, char *Text, size_t Size)
+{
+    return Decode(Url, START_REMOVE, Text, Size);
 }
 
 static int
@@ -480,12 +509,16 @@ StartHtml(const START_TEXTS *Texts, const char *List, char *const *Icons, size_t
         "input{flex:1;height:30px;border:0;padding:0;outline:0;background:#fff;font:15px 'Segoe UI',sans-serif}"
         "h2{margin:56px 0 18px;text-align:center;font-size:13px;font-weight:600}"
         ".sites{display:flex;flex-wrap:wrap;justify-content:center;max-width:800px;margin:0 auto}"
-        ".site{display:block;width:88px;margin:0 6px 16px;color:#212121;text-decoration:none;text-align:center}"
+        ".card{position:relative;width:88px;margin:0 6px 16px}"
+        ".site{display:block;color:#212121;text-decoration:none;text-align:center}"
         ".tile{display:flex;align-items:center;justify-content:center;width:64px;height:64px;margin:0 auto 8px;"
         "border-radius:12px;background:#f0f0f0;font-size:26px}"
         ".tile img{width:32px;height:32px}"
         ".name{display:block;height:32px;line-height:16px;overflow:hidden}"
-        ".clear{text-align:center}.clear a{color:#616161}"
+        ".remove{display:flex;visibility:hidden;align-items:center;justify-content:center;box-sizing:border-box;"
+        "position:absolute;top:-8px;right:2px;width:24px;height:24px;border:1px solid #ccc;border-radius:12px;background:#fff}"
+        ".remove img{width:12px;height:12px}"
+        ".card:hover .remove{visibility:visible}.remove:hover{background:#dedede}"
         "</style></head><body><form action=\"" START_ADDRESS "\">";
     char Url[START_URL_LENGTH], Title[START_TITLE_LENGTH], Site[START_TITLE_LENGTH];
     TEXT Text = { 0 };
@@ -511,7 +544,7 @@ StartHtml(const START_TEXTS *Texts, const char *List, char *const *Icons, size_t
             AppendEscaped(&Text, Texts->Heading);
             AppendText(&Text, "</h2><div class=\"sites\">");
         }
-        AppendText(&Text, "<a class=\"site\" href=\"");
+        AppendText(&Text, "<div class=\"card\"><a class=\"site\" href=\"");
         AppendEscaped(&Text, Url);
         AppendText(&Text, "\"><span class=\"tile\">");
         if (Icons && Icons[Index])
@@ -527,14 +560,16 @@ StartHtml(const START_TEXTS *Texts, const char *List, char *const *Icons, size_t
         }
         AppendText(&Text, "</span><span class=\"name\">");
         AppendEscaped(&Text, Title[0] ? Title : Site);
-        AppendText(&Text, "</span></a>");
+        AppendText(&Text, "</span></a><a class=\"remove\" title=\"");
+        AppendEscaped(&Text, Texts->Remove);
+        AppendText(&Text, "\" href=\"" START_REMOVE);
+        AppendEncoded(&Text, Url);
+        AppendText(&Text, "\"><img src=\"");
+        AppendEscaped(&Text, Texts->RemoveIcon);
+        AppendText(&Text, "\"></a></div>");
     }
     if (Index)
-    {
-        AppendText(&Text, "</div><p class=\"clear\"><a href=\"" START_CLEAR "\">");
-        AppendEscaped(&Text, Texts->Clear);
-        AppendText(&Text, "</a></p>");
-    }
+        AppendText(&Text, "</div>");
     AppendText(&Text, "</body></html>");
     return Finish(&Text, PageLength);
 }

@@ -73,8 +73,7 @@ BEGIN
     IDS_MENU_BOOKMARKS "&Bookmarks"
     IDS_START_HINT "Search with %s or enter address"
     IDS_START_HEADING "Recently viewed"
-    IDS_START_CLEAR "Clear"
-    IDS_REMOVE_RECENT "&Remove from this page"
+    IDS_REMOVE_RECENT "Remove from this page"
 END
 
 IDD_BOOKMARK DIALOGEX 0, 0, 220, 62
