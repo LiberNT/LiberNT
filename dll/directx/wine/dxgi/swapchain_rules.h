@@ -247,6 +247,7 @@ public:
 class DxgiFrameStatistics
 {
     enum { HISTORY = 64 };
+    volatile LONG64 latch = 0;
     LONGLONG presents[HISTORY];
     UINT known[HISTORY], known_opening[HISTORY];
     UINT last, held, opening;
@@ -343,6 +344,18 @@ public:
     DxgiFrameStatistics() : presents(), known(), known_opening(), last(0), held(0), opening(0), reserved(false), disjoint(false), monitor(NULL), adapter(0), device(0), source(0), period(0), name() {}
     ~DxgiFrameStatistics() { Close(); }
 
+    void Latched(UINT count, D3DKMT_HANDLE producer)
+    {
+        D3DKMT_GETDEVICESTATE state = {};
+        state.hDevice = producer;
+        state.StateType = D3DKMT_DEVICESTATE_PRESENT;
+        UINT refresh = D3DKMTGetDeviceState(&state) < 0 ? 0 : state.PresentState.PresentStats.PresentRefreshCount;
+        InterlockedExchange64(&latch, (static_cast<ULONGLONG>(refresh) << 32) | count);
+    }
+
+    void ClearLatch() { InterlockedExchange64(&latch, 0); }
+    UINT LatchedCount() { return static_cast<UINT>(InterlockedCompareExchange64(&latch, 0, 0)); }
+
     void Start(bool flip) { disjoint = flip; }
 
     void Presented(UINT count, bool flip, UINT interval)
@@ -410,6 +423,15 @@ public:
         disjoint = false;
         if (!tracked || !last) return hr;
         if (Open(MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY))) LastRefresh(&refreshes, &vblank);
+        ULONGLONG snapshot = InterlockedCompareExchange64(&latch, 0, 0);
+        if (static_cast<UINT>(snapshot) == last)
+        {
+            out->PresentCount = last;
+            out->PresentRefreshCount = min(refreshes, static_cast<UINT>(snapshot >> 32));
+            out->SyncRefreshCount = refreshes;
+            out->SyncQPCTime.QuadPart = vblank;
+            return hr;
+        }
         QueryPerformanceCounter(&now);
         /* A display that stopped signalling vertical blanks holds no frame back. */
         if (!DxgiRefreshIsCurrent(refreshes, vblank, period, now.QuadPart))

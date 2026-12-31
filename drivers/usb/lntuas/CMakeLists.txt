@@ -10,5 +10,5 @@ add_library(lntuas MODULE
 
 set_module_type(lntuas kernelmodedriver)
 add_importlibs(lntuas storport ntoskrnl hal usbd)
-add_cd_file(TARGET lntuas DESTINATION reactos/system32/drivers NO_CAB FOR all)
+add_cd_file(TARGET lntuas DESTINATION libernt/system32/drivers NO_CAB FOR all)
 add_driver_inf(lntuas lntuas.inf)

@@ -1,5 +1,5 @@
 
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/zlib)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs/zlib)
 spec2def(lnttheme.dll lnttheme.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
@@ -33,8 +33,8 @@ set_property(TARGET lnttheme PROPERTY CXX_STANDARD_REQUIRED ON)
 set_target_cpp_properties(lnttheme WITH_EXCEPTIONS WITH_RTTI)
 set_module_type(lnttheme win32dll UNICODE)
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-    target_compile_options(lnttheme PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include ${REACTOS_SOURCE_DIR}/sdk/lib/3rdparty/libstdcxx_libernt.h>")
+    target_compile_options(lnttheme PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include ${LIBERNT_SOURCE_DIR}/sdk/lib/3rdparty/libstdcxx_libernt.h>")
 endif()
 target_link_libraries(lnttheme lunasvg plutovg zlib cppstl cpprt)
 add_importlibs(lnttheme advapi32 user32 gdi32 ucrtbase msvcrt kernel32 ntdll)
-add_cd_file(TARGET lnttheme DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET lnttheme DESTINATION libernt/system32 FOR all)

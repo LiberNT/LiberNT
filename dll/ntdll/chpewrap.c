@@ -520,14 +520,64 @@ ChpepNtTerminateProcess(HANDLE ProcessHandle, NTSTATUS ExitStatus)
 static
 NTSTATUS
 NTAPI
+ChpepNtOpenFile(PHANDLE FileHandle, ACCESS_MASK DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes, PIO_STATUS_BLOCK IoStatusBlock, ULONG ShareAccess, ULONG OpenOptions)
+{
+    PVOID Entry = ChpeGetPatchedCall(ChpePatchableNtOpenFile);
+
+    if (!Entry)
+        return ZwOpenFile(FileHandle, DesiredAccess, ObjectAttributes, IoStatusBlock, ShareAccess, OpenOptions);
+
+    return (NTSTATUS)ChpeCallPatchedCall(Entry, (ULONG_PTR)FileHandle, DesiredAccess, (ULONG_PTR)ObjectAttributes, (ULONG_PTR)IoStatusBlock, ShareAccess, OpenOptions);
+}
+
+static
+NTSTATUS
+NTAPI
+ChpepNtQueryAttributesFile(POBJECT_ATTRIBUTES ObjectAttributes, PFILE_BASIC_INFORMATION FileInformation)
+{
+    PVOID Entry = ChpeGetPatchedCall(ChpePatchableNtQueryAttributesFile);
+
+    if (!Entry)
+        return ZwQueryAttributesFile(ObjectAttributes, FileInformation);
+
+    return (NTSTATUS)ChpeCallPatchedCall(Entry, (ULONG_PTR)ObjectAttributes, (ULONG_PTR)FileInformation, 0, 0, 0, 0);
+}
+
+static
+NTSTATUS
+NTAPI
+ChpepNtClose(HANDLE Handle)
+{
+    PVOID Entry = ChpeGetPatchedCall(ChpePatchableNtClose);
+
+    if (!Entry)
+        return ZwClose(Handle);
+
+    return (NTSTATUS)ChpeCallPatchedCall(Entry, (ULONG_PTR)Handle, 0, 0, 0, 0, 0);
+}
+
+static
+NTSTATUS
+NTAPI
 ChpepNtTerminateThread(HANDLE ThreadHandle, NTSTATUS ExitStatus)
 {
     PVOID CallbackToken;
     NTSTATUS Status;
+    ULONG LastThread = FALSE;
 
-    CallbackToken = ChpeEnterEmulatorCallback();
+    /* The kernel refuses to end the last thread through a NULL handle, and that thread goes on */
+    if (!ThreadHandle)
+        NtQueryInformationThread(NtCurrentThread(), ThreadAmILastThread, &LastThread, sizeof(LastThread), NULL);
+
+    CallbackToken = LastThread ? NULL : ChpeEnterEmulatorCallback();
     if (!CallbackToken)
         return ZwTerminateThread(ThreadHandle, ExitStatus);
+
+    if (!ThreadHandle || ThreadHandle == NtCurrentThread())
+    {
+        ChpeCleanupThread(NtCurrentThread(), ExitStatus);
+        return ZwTerminateThread(ThreadHandle, ExitStatus);
+    }
 
     Status = ChpePrepareThreadTermination(ThreadHandle, ExitStatus);
     if (!NT_SUCCESS(Status))
@@ -564,6 +614,9 @@ ChpeInitializeSyscallWrappers(VOID)
         {(PVOID)NtQuerySystemInformation, (PVOID)ChpepNtQuerySystemInformation},
         {(PVOID)NtTerminateProcess, (PVOID)ChpepNtTerminateProcess},
         {(PVOID)NtTerminateThread, (PVOID)ChpepNtTerminateThread},
+        {(PVOID)NtOpenFile, (PVOID)ChpepNtOpenFile},
+        {(PVOID)NtQueryAttributesFile, (PVOID)ChpepNtQueryAttributesFile},
+        {(PVOID)NtClose, (PVOID)ChpepNtClose},
     };
     struct
     {

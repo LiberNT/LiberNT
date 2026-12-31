@@ -13,6 +13,7 @@ list(APPEND SOURCE
     DeviceDescription.c
     DeviceDisableScope.c
     DeviceExtension.c
+    DeviceIdChange.c
     DeviceInterfaceAlias.c
     DeviceSecurityAlias.c
     DisabledService.c

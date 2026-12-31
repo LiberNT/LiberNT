@@ -21,6 +21,8 @@
 #define MAXULONGLONG (~(ULONGLONG)0)
 #define ASSERT(Condition) do { if (!(Condition)) { std::fprintf(stderr, "assertion: %s\n", #Condition); std::abort(); } } while (0)
 
+struct NtfsVolume {};
+struct NtfsFileRecord {};
 struct Rundown { bool Closed; int References; };
 struct Volume
 {
@@ -29,6 +31,7 @@ struct Volume
     void *StorageDevice;
     BOOLEAN DeviceRemoved, Dismounted;
     Rundown FileWrites;
+    ULONGLONG MetadataMoveGeneration;
 };
 using PVolumeContextBlock = Volume*;
 struct File {
@@ -50,15 +53,21 @@ struct IO_STATUS_BLOCK { NTSTATUS Status; ULONG_PTR Information; };
 struct Irp { Stack Current; IO_STATUS_BLOCK IoStatus; ULONG Completions; };
 using PIRP = Irp*;
 
+static NtfsVolume Disk;
 static std::string Events, FailAt, RemoveAt;
 static Volume *ActiveVolume;
+static unsigned Checks;
 static int Failures;
 static LONGLONG FlushedOffset;
 static ULONG FlushedLength;
 static Attribute Stream;
+static ULONGLONG Allocation = 1;
 static NtfsRetrievalExtent Mapping;
 static NTSTATUS MappingStatus;
 static bool SparsePrefix;
+static unsigned Moves, MediaMoves;
+static File *Locked;
+static Volume *MetadataOwner;
 static ULONG Count;
 static ULONGLONG Start;
 static constexpr NTSTATUS IoError = (NTSTATUS)0xc0000185;
@@ -94,11 +103,12 @@ static void ExReleaseRundownProtection(Rundown *Gate) { --Gate->References; }
 static int KeGetCurrentIrql() { return PASSIVE_LEVEL; }
 static void KeEnterCriticalRegion() {}
 static void KeLeaveCriticalRegion() {}
-static void NtfsAcquireMetadata(Volume*) {}
-static void NtfsReleaseMetadata(Volume*) {}
+static void NtfsAcquireMetadata(Volume *V) { ASSERT(!MetadataOwner); MetadataOwner = V; }
+static void NtfsReleaseMetadata(Volume *V) { ASSERT(MetadataOwner == V); MetadataOwner = nullptr; }
 static File *NtfsGetMainResource(File *F) { return F; }
-static void ExAcquireResourceExclusiveLite(File*, BOOLEAN) {}
-static void ExReleaseResourceLite(File*) {}
+static void ExAcquireResourceExclusiveLite(File *F, BOOLEAN) { ASSERT(!Locked); Locked = F; }
+static void ExReleaseResourceLite(File *F) { ASSERT(Locked == F); Locked = nullptr; }
+static bool ExIsResourceAcquiredExclusiveLite(File *F) { return Locked == F; }
 static void CcFlushCache(void*, PLARGE_INTEGER Offset, ULONG Length, IO_STATUS_BLOCK *Io)
 {
     FlushedOffset = Offset ? Offset->QuadPart : -1;
@@ -110,13 +120,36 @@ static LONG ReadAcquire(LONG *Value) { return *Value; }
 static BOOLEAN ReadBooleanAcquire(BOOLEAN const volatile *Value) { return *Value; }
 static NTSTATUS NtfsApplyPendingArchive(Volume*, File*) { return Record("archive"); }
 static NTSTATUS NtfsFlushVolume(Volume*, BOOLEAN) { return Record("volume"); }
-static NTSTATUS NtfsDiskFlushVolumeKm(void*) { return Record("blocks"); }
-static NTSTATUS NtfsDiskFlushMediaKm(void*) { return Record("media"); }
-static NTSTATUS NtfsDiskFlushRangeKm(void*, ULONGLONG Offset, ULONG Length)
+static void MoveMetadata(void *Storage, unsigned &Remaining)
 {
+    if (Remaining)
+    {
+        --Remaining;
+        ++static_cast<Volume*>(Storage)->MetadataMoveGeneration;
+    }
+}
+
+static NTSTATUS NtfsDiskFlushVolumeKm(void *Storage)
+{
+    ASSERT(!MetadataOwner);
+    MoveMetadata(Storage, Moves);
+    return Record("blocks");
+}
+static NTSTATUS NtfsDiskFlushMediaKm(void *Storage)
+{
+    ASSERT(!MetadataOwner);
+    MoveMetadata(Storage, MediaMoves);
+    return Record("media");
+}
+static NTSTATUS NtfsDiskFlushRangeKm(void *Device, ULONGLONG Offset, ULONG Length)
+{
+    ASSERT(!MetadataOwner);
     if (Offset == 4096 && Length == 1024)
+    {
+        MoveMetadata(Device, Moves);
         return Record("mft");
-    if (Offset == 200 * 4096 && Length == 4096)
+    }
+    if (Offset == 200ULL * 4096 && Length == 4096)
         return Record("data");
     if (Offset == 201 * 4096 && Length == 4096)
         return Record("second");
@@ -137,7 +170,7 @@ static ULONG NtfsFileRecordGetNumber(PNtfsFileRecord) { return RecordNumber; }
 #define NtfsFileRecordQueryRetrievalPointers TestFileRecordQueryRetrievalPointers
 
 static UINT8 NtfsVolumeGetSectorsPerCluster(PNtfsVolume) { return SectorsPerCluster; }
-static ULONGLONG NtfsFileRecordGetAllocationSignature(PNtfsFileRecord) { return 1; }
+static ULONGLONG NtfsFileRecordGetAllocationSignature(PNtfsFileRecord) { return Allocation; }
 static PAttribute NtfsFileRecordGetAttribute(PNtfsFileRecord, AttributeType, PWSTR) { return &Stream; }
 static NTSTATUS NtfsFileRecordGetDiskRange(PNtfsFileRecord, PULONGLONG Offset, PULONG Length)
 {
@@ -167,7 +200,7 @@ static NTSTATUS NtfsFileRecordQueryRetrievalPointers(PNtfsFileRecord, AttributeT
 static void Expect(File &F, const char *Label, const char *Expected, NTSTATUS ExpectedStatus = STATUS_SUCCESS,
                    const char *Failure = "", const char *Removal = "")
 {
-    Volume V = {512, (PNtfsVolume)&F, &F, FALSE, FALSE, {}};
+    Volume V = {512, &Disk, &V, FALSE, FALSE, {}, 0};
     Device D = {&V};
     FileObject Object = {&F, &F};
     Irp Request = {{&Object}, {STATUS_INVALID_PARAMETER, 123}, 0};
@@ -180,6 +213,9 @@ static void Expect(File &F, const char *Label, const char *Expected, NTSTATUS Ex
     V.FileWrites.Closed = RemoveAt == "drain";
     NTSTATUS Status = NtfsFsdFlushBuffers(&D, &Request);
     ActiveVolume = nullptr;
+    ASSERT(!Locked);
+    ASSERT(!MetadataOwner);
+    ++Checks;
     if (V.FileWrites.References || Status != ExpectedStatus || Request.IoStatus.Status != ExpectedStatus ||
         Request.IoStatus.Information != 0 || Request.Completions != 1 || Events != Expected)
     {
@@ -193,13 +229,16 @@ static void Expect(File &F, const char *Label, const char *Expected, NTSTATUS Ex
 static void ExpectRange(File &F, const char *Label, LONGLONG Offset, ULONG Length, const char *Expected,
                         NTSTATUS ExpectedStatus = STATUS_SUCCESS, const char *Failure = "")
 {
-    Volume V = {512, (PNtfsVolume)&F, &F};
+    Volume V = {512, &Disk, &V, FALSE, FALSE, {}, 0};
     FileObject Object = {&F, &F};
     LARGE_INTEGER ByteOffset;
     ByteOffset.QuadPart = Offset;
     Events.clear();
     FailAt = Failure;
     NTSTATUS Status = NtfsFlushFileRange(&V, &F, &Object, &ByteOffset, Length);
+    ASSERT(!Locked);
+    ASSERT(!MetadataOwner);
+    ++Checks;
     if (Status != ExpectedStatus || Events != Expected || FlushedOffset != Offset || FlushedLength != Length)
     {
         std::fprintf(stderr, "%s: status=%08x range=%lld+%u events=[%s], expected %08x [%s]\n",
@@ -211,9 +250,8 @@ static void ExpectRange(File &F, const char *Label, LONGLONG Offset, ULONG Lengt
 
 int main()
 {
-    File F = {};
-    F.FileRec = (PNtfsFileRecord)&F;
-    F.RequestedType = TypeData;
+    NtfsFileRecord Record = {};
+    File F = {&Record, FALSE, FALSE, FALSE, 0, 0, TypeData, nullptr};
     Stream.IsNonResident = TRUE;
     Stream.NonResident.AllocatedSize = 4096;
     Mapping.NextVcn = 1;
@@ -223,6 +261,35 @@ int main()
     Expect(F, "removal during initial flush", "pages size blocks", STATUS_VOLUME_DISMOUNTED, "", "blocks");
     Expect(F, "first file flush", "pages size blocks media");
     Expect(F, "stable allocation", "pages size map data mft media");
+    MediaMoves = 1;
+    Expect(F, "record moved during media flush", "pages size map data mft media blocks media");
+    MediaMoves = 2;
+    Expect(F, "record moved during two media flushes", "pages size map data mft media blocks media blocks media");
+    MediaMoves = 3;
+    Expect(F, "record moved during every media flush", "pages size map data mft media blocks media blocks media", STATUS_RETRY);
+    MediaMoves = 0;
+    Expect(F, "retry after moves during media flush", "pages size blocks media");
+    Moves = 2;
+    Expect(F, "record moved twice during flush", "pages size map data mft media blocks media blocks media");
+    Moves = 3;
+    Expect(F, "moves on every flush attempt", "pages size map data mft media blocks media blocks media", STATUS_RETRY);
+    Expect(F, "retry after continued moves", "pages size blocks media");
+    Moves = 1;
+    Expect(F, "failed retry after record moved", "pages size map data mft media blocks", IoError, "blocks");
+    Moves = 0;
+    Expect(F, "retry after failed move drain", "pages size blocks media");
+    Moves = 1;
+    Expect(F, "media failure during move", "pages size map data mft media", IoError, "media");
+    Moves = 0;
+    Expect(F, "retry after media failure during move", "pages size blocks media");
+    Moves = 1;
+    Expect(F, "removal before a move retry", "pages size map data mft media", STATUS_VOLUME_DISMOUNTED, "", "media");
+    Moves = 0;
+    Expect(F, "flush after an abandoned retry", "pages size blocks media");
+    Allocation++;
+    Expect(F, "media failure after reallocation", "pages size blocks media", IoError, "media");
+    Expect(F, "retry after reallocation", "pages size blocks media");
+    Expect(F, "stable after successful retry", "pages size map data mft media");
     Expect(F, "flush holds write reference", "pages size map data mft media", STATUS_SUCCESS, "", "hold");
     Expect(F, "file after dismount", "", STATUS_VOLUME_DISMOUNTED, "", "dismounted");
     Expect(F, "file during drain", "", STATUS_VOLUME_DISMOUNTED, "", "drain");
@@ -275,6 +342,17 @@ int main()
     ExpectRange(F, "range data failure", 4096, 1, "pages size map second", IoError, "second");
     ExpectRange(F, "range record failure", 0, 1, "pages size map data mft", IoError, "mft");
     ExpectRange(F, "range media failure", 0, 1, "pages size map data mft media", STATUS_SUCCESS, "media");
+    Moves = 1;
+    ExpectRange(F, "record moved during a range flush", 0, 1, "pages size map data mft media blocks media");
+    Moves = 1;
+    Expect(F, "record moved while two clusters are flushed", "pages size map both mft media blocks media");
+    Moves = 3;
+    ExpectRange(F, "moves on every range flush attempt", 0, 1, "pages size map data mft media blocks media blocks media", STATUS_RETRY);
+    ExpectRange(F, "range after continued moves", 0, 1, "pages size blocks media");
+    Moves = 1;
+    ExpectRange(F, "media refused while a record moves", 0, 1, "pages size map data mft media blocks media", STATUS_SUCCESS, "media");
+    Moves = 0;
+    ExpectRange(F, "range after a refused media flush", 0, 1, "pages size map data mft media");
     Stream.Flags = ATTR_COMPRESSED;
     ExpectRange(F, "compressed data lies at the start of its unit", 4096, 1, "pages size map both mft media");
     Stream.Flags = 0;
@@ -307,5 +385,6 @@ int main()
     Expect(F, "volume media failure", "volume media", IoError, "media");
     F.VolumeUnlocked = TRUE;
     Expect(F, "unlocked volume", "", STATUS_VOLUME_DISMOUNTED);
+    std::printf("%u checks, %d failures\n", Checks, Failures);
     return Failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

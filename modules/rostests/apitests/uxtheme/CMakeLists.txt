@@ -17,6 +17,7 @@ list(APPEND SOURCE
     DrawThemeParentBackground.c
     DrawThemeParentBackgroundEx.c
     FrameMica.c
+    GetThemeBackgroundRegion.c
     GetThemeMargins.c
     GetThemeParseErrorInfo.c
     MenuTheme.c
@@ -28,6 +29,7 @@ list(APPEND SOURCE
     NonClientStaticEdge.c
     PanningFeedback.c
     PreferredAppMode.c
+    ScrollBarParent.c
     SettingsBorderPaint.c
     SetWindowTheme.c
     StatusBarTheme.c

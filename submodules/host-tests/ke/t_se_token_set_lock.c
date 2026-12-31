@@ -33,6 +33,8 @@ VOID NTAPI ExAllocateLocallyUniqueId(PLUID Luid) { Luid->LowPart = ++Identities;
 VOID SepAcquireTokenLockShared(PTOKEN Subject) { HOST_CHECK(Locked++ == 0); }
 VOID SepAcquireTokenLockExclusive(PTOKEN Subject) { HOST_CHECK(Locked++ == 0); }
 VOID SepReleaseTokenLock(PTOKEN Subject) { HOST_CHECK(Locked-- == 1); }
+VOID SepLimitPrivilegesToIntegrity(PTOKEN Subject) { HOST_CHECK(Subject == &Token && Locked == 1); }
+VOID SepRenewSidHash(PTOKEN Subject) { HOST_CHECK(Subject == &Token && Locked == 1); }
 
 BOOLEAN NTAPI ExIsResourceAcquiredExclusiveLite(PERESOURCE Lock) { return Lock == &Resource && Locked == 1; }
 VOID NTAPI SepReleaseSid(PSID CapturedSid, KPROCESSOR_MODE AccessMode, BOOLEAN CaptureIfKernel) { }

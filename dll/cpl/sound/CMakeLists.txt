@@ -13,4 +13,4 @@ add_library(mmsys MODULE ${SOURCE} sound.rc ${CMAKE_CURRENT_BINARY_DIR}/mmsys.de
 set_module_type(mmsys cpl UNICODE)
 target_link_libraries(mmsys shellframe cppstl cpprt uuid)
 add_importlibs(mmsys advapi32 comctl32 comdlg32 dwmapi gdi32 gdiplus ole32 shell32 shlwapi user32 uxtheme winmm msvcrt kernel32 ntdll)
-add_cd_file(TARGET mmsys DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET mmsys DESTINATION libernt/system32 FOR all)

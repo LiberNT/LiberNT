@@ -5,4 +5,4 @@
 
 host_c_test(NAME nsi.luid_to_index SOURCE luid_to_index.c COMPONENT nsi
     DEFINES _POSIX_C_SOURCE=200809L
-    SOURCES ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/uuid/npi_moduleid.c)
+    SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/uuid/npi_moduleid.c)

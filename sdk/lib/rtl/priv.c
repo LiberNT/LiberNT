@@ -1,589 +1,319 @@
 /*
- * COPYRIGHT:         See COPYING in the top level directory
- * PROJECT:           ReactOS system libraries
- * FILE:              lib/rtl/priv.c
- * PURPOSE:           Security related functions and Security Objects
- * PROGRAMMER:        Eric Kohl
- *                    Pierre Schweitzer (pierre@reactos.org)
+ * PROJECT:     LiberNT Runtime Library
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Privileges and self impersonation
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-/* INCLUDES *****************************************************************/
-
 #include <rtl.h>
-
 #define NDEBUG
 #include <debug.h>
 
-#define RTLP_ACQUIRE_STATE_IMPERSONATED 0x1
-#define RTLP_ACQUIRE_STATE_PROCESS      0x2
+#define TAG_PRIVILEGE 'vrPR'
+#define RTLP_RESTORE_PRIVILEGES 0x1
+#define RTLP_RESTORE_TOKEN      0x2
+#define RTLP_PRIVILEGE_ACCESS (TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY)
 
-/* FUNCTIONS ***************************************************************/
-
-/*
- * @implemented
- */
-NTSTATUS
-NTAPI
-RtlpOpenThreadToken(IN ACCESS_MASK DesiredAccess,
-                    OUT PHANDLE TokenHandle)
+typedef struct _RTLP_PRIVILEGE_STATE
 {
-    NTSTATUS Status;
+    HANDLE Token;
+    HANDLE OldThreadToken;
+    PTOKEN_PRIVILEGES OldPrivileges;
+    ULONG Flags;
+    TOKEN_PRIVILEGES Privileges;
+} RTLP_PRIVILEGE_STATE, *PRTLP_PRIVILEGE_STATE;
 
-    Status = ZwOpenThreadToken(NtCurrentThread(), DesiredAccess,
-                               TRUE, TokenHandle);
-    if (!NT_SUCCESS(Status))
-    {
-        Status = ZwOpenThreadToken(NtCurrentThread(), DesiredAccess,
-                                   FALSE, TokenHandle);
-    }
-
-    return Status;
+static
+NTSTATUS
+RtlpSetThreadToken(
+    _In_opt_ HANDLE Token)
+{
+    return ZwSetInformationThread(NtCurrentThread(), ThreadImpersonationToken, &Token, sizeof(Token));
 }
 
-/*
- * @implemented
- */
 NTSTATUS
 NTAPI
-RtlImpersonateSelf(IN SECURITY_IMPERSONATION_LEVEL ImpersonationLevel)
+RtlImpersonateSelfEx(
+    _In_ SECURITY_IMPERSONATION_LEVEL ImpersonationLevel,
+    _In_ ACCESS_MASK AdditionalAccess,
+    _Out_opt_ PHANDLE ThreadToken)
 {
-    HANDLE ProcessToken;
-    HANDLE ImpersonationToken;
+    SECURITY_QUALITY_OF_SERVICE Quality;
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    HANDLE ProcessToken, Token;
     NTSTATUS Status;
-    OBJECT_ATTRIBUTES ObjAttr;
-    SECURITY_QUALITY_OF_SERVICE Sqos;
 
     PAGED_CODE_RTL();
+    if (AdditionalAccess != 0 && ThreadToken == NULL)
+        return STATUS_INVALID_PARAMETER_2;
 
-    Status = ZwOpenProcessToken(NtCurrentProcess(),
-                                TOKEN_DUPLICATE,
-                                &ProcessToken);
+    Status = ZwOpenProcessToken(NtCurrentProcess(), TOKEN_DUPLICATE, &ProcessToken);
     if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("NtOpenProcessToken() failed (Status %lx)\n", Status);
         return Status;
-    }
 
-    Sqos.Length = sizeof(SECURITY_QUALITY_OF_SERVICE);
-    Sqos.ImpersonationLevel = ImpersonationLevel;
-    Sqos.ContextTrackingMode = 0;
-    Sqos.EffectiveOnly = FALSE;
+    Quality.Length = sizeof(Quality);
+    Quality.ImpersonationLevel = ImpersonationLevel;
+    Quality.ContextTrackingMode = SECURITY_DYNAMIC_TRACKING;
+    Quality.EffectiveOnly = FALSE;
+    InitializeObjectAttributes(&ObjectAttributes, NULL, 0, NULL, NULL);
+    ObjectAttributes.SecurityQualityOfService = &Quality;
 
-    InitializeObjectAttributes(&ObjAttr,
-                               NULL,
-                               0,
-                               NULL,
-                               NULL);
-
-    ObjAttr.SecurityQualityOfService = &Sqos;
-
-    Status = ZwDuplicateToken(ProcessToken,
-                              TOKEN_IMPERSONATE,
-                              &ObjAttr,
-                              Sqos.EffectiveOnly, /* why both here _and_ in Sqos? */
-                              TokenImpersonation,
-                              &ImpersonationToken);
-    if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("NtDuplicateToken() failed (Status %lx)\n", Status);
-        NtClose(ProcessToken);
-        return Status;
-    }
-
-    Status = ZwSetInformationThread(NtCurrentThread(),
-                                    ThreadImpersonationToken,
-                                    &ImpersonationToken,
-                                    sizeof(HANDLE));
-    if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("NtSetInformationThread() failed (Status %lx)\n", Status);
-    }
-
-    ZwClose(ImpersonationToken);
+    Status = ZwDuplicateToken(ProcessToken, TOKEN_IMPERSONATE | AdditionalAccess, &ObjectAttributes, FALSE,
+                              TokenImpersonation, &Token);
     ZwClose(ProcessToken);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
+    Status = RtlpSetThreadToken(Token);
+    if (NT_SUCCESS(Status) && ThreadToken != NULL)
+        *ThreadToken = Token;
+    else
+        ZwClose(Token);
     return Status;
 }
 
-/*
- * @implemented
- */
 NTSTATUS
 NTAPI
-RtlAcquirePrivilege(IN PULONG Privilege,
-                    IN ULONG NumPriv,
-                    IN ULONG Flags,
-                    OUT PVOID *ReturnedState)
+RtlImpersonateSelf(
+    _In_ SECURITY_IMPERSONATION_LEVEL ImpersonationLevel)
 {
-    PRTL_ACQUIRE_STATE State;
-    NTSTATUS Status, IntStatus;
-    ULONG ReturnLength, i, OldSize;
-    SECURITY_QUALITY_OF_SERVICE Sqos;
-    OBJECT_ATTRIBUTES ObjectAttributes;
-    HANDLE ImpersonationToken = 0, ProcessToken;
+    return RtlImpersonateSelfEx(ImpersonationLevel, 0, NULL);
+}
 
-    DPRINT("RtlAcquirePrivilege(%p, %u, %u, %p)\n", Privilege, NumPriv, Flags, ReturnedState);
+/* The new privileges take effect on a token of the thread's own, or on that of the process */
+static
+NTSTATUS
+RtlpOpenPrivilegeToken(
+    _In_ ULONG Flags,
+    _Inout_ PRTLP_PRIVILEGE_STATE State)
+{
+    NTSTATUS Status;
 
-    /* Validate flags */
-    if (Flags & ~(RTL_ACQUIRE_PRIVILEGE_PROCESS | RTL_ACQUIRE_PRIVILEGE_REVERT))
+    Status = ZwOpenThreadToken(NtCurrentThread(), RTLP_PRIVILEGE_ACCESS | TOKEN_IMPERSONATE, TRUE, &State->Token);
+    if (NT_SUCCESS(Status))
     {
-        return STATUS_INVALID_PARAMETER;
+        if (!(Flags & (RTL_ACQUIRE_PRIVILEGE_REVERT | RTL_ACQUIRE_PRIVILEGE_PROCESS)))
+        {
+            State->Flags = RTLP_RESTORE_PRIVILEGES;
+            return STATUS_SUCCESS;
+        }
+
+        State->OldThreadToken = State->Token;
+        State->Token = NULL;
+        Status = RtlpSetThreadToken(NULL);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        State->Flags = RTLP_RESTORE_TOKEN;
+    }
+    else if (Status != STATUS_NO_TOKEN)
+    {
+        return Status;
     }
 
     if (Flags & RTL_ACQUIRE_PRIVILEGE_PROCESS)
     {
-        Flags |= RTL_ACQUIRE_PRIVILEGE_REVERT;
+        State->Flags |= RTLP_RESTORE_PRIVILEGES;
+        return ZwOpenProcessToken(NtCurrentProcess(), RTLP_PRIVILEGE_ACCESS, &State->Token);
     }
 
-    /* Allocate enough memory to hold: old privileges (fixed buffer size, might not be enough)
-     *                                 new privileges (big enough, after old privileges memory area)
-     */
-    State = RtlAllocateHeap(RtlGetProcessHeap(), 0, sizeof(RTL_ACQUIRE_STATE) + sizeof(TOKEN_PRIVILEGES) +
-                                                    (NumPriv - ANYSIZE_ARRAY) * sizeof(LUID_AND_ATTRIBUTES));
-    if (!State)
-    {
-        return STATUS_NO_MEMORY;
-    }
-
-    /* Only zero a bit of the memory (will be faster that way) */
-    State->Token = 0;
-    State->OldImpersonationToken = 0;
-    State->Flags = 0;
-    State->OldPrivileges = NULL;
-
-    /* Check whether we have already an active impersonation */
-    if (NtCurrentTeb()->IsImpersonating)
-    {
-        /* Check whether we want to impersonate */
-        if (!(Flags & RTL_ACQUIRE_PRIVILEGE_REVERT))
-        {
-            /* That's all fine, just get the token.
-             * We need access for: adjust (obvious...) but also
-             *                     query, to be able to query old privileges
-             */
-            Status = RtlpOpenThreadToken(TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &State->Token);
-            if (!NT_SUCCESS(Status))
-            {
-                RtlFreeHeap(RtlGetProcessHeap(), 0, State);
-                return Status;
-            }
-        }
-        else
-        {
-            /* Otherwise, we have to temporary disable active impersonation.
-             * Get previous impersonation token to save it
-             */
-            Status = RtlpOpenThreadToken(TOKEN_IMPERSONATE, &State->OldImpersonationToken);
-            if (!NT_SUCCESS(Status))
-            {
-                RtlFreeHeap(RtlGetProcessHeap(), 0, State);
-                return Status;
-            }
-
-            /* Remember the fact we had an active impersonation */
-            State->Flags |= RTLP_ACQUIRE_STATE_IMPERSONATED;
-
-            /* Revert impersonation (ie, give 0 as handle) */
-            Status = ZwSetInformationThread(NtCurrentThread(),
-                                            ThreadImpersonationToken,
-                                            &ImpersonationToken,
-                                            sizeof(HANDLE));
-        }
-    }
-
-    /* If we have no token yet (which is likely) */
-    if (!State->Token)
-    {
-        /* If we are asked to use process, then do */
-        if (Flags & RTL_ACQUIRE_PRIVILEGE_PROCESS)
-        {
-            Status = ZwOpenProcessToken(NtCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY,
-                                        &State->Token);
-            if (!NT_SUCCESS(Status))
-            {
-                goto Cleanup;
-            }
-            State->Flags |= RTLP_ACQUIRE_STATE_PROCESS;
-        }
-        else
-        {
-            /* Otherwise, we have to impersonate.
-             * Open token for duplication
-             */
-            Status = ZwOpenProcessToken(NtCurrentProcess(), TOKEN_DUPLICATE, &ProcessToken);
-
-            InitializeObjectAttributes(&ObjectAttributes,
-                                       NULL,
-                                       0,
-                                       NULL,
-                                       NULL);
-
-            ObjectAttributes.SecurityQualityOfService = &Sqos;
-            Sqos.Length = sizeof(SECURITY_QUALITY_OF_SERVICE);
-            Sqos.ImpersonationLevel = SecurityDelegation;
-            Sqos.ContextTrackingMode = 1;
-            Sqos.EffectiveOnly = FALSE;
-
-            /* Duplicate */
-            Status = ZwDuplicateToken(ProcessToken,
-                                      TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY | TOKEN_IMPERSONATE,
-                                      &ObjectAttributes,
-                                      FALSE,
-                                      TokenImpersonation,
-                                      &ImpersonationToken);
-            if (!NT_SUCCESS(Status))
-            {
-                ZwClose(ProcessToken);
-                goto Cleanup;
-            }
-
-            /* Assign our duplicated token to current thread */
-            Status = ZwSetInformationThread(NtCurrentThread(),
-                                            ThreadImpersonationToken,
-                                            &ImpersonationToken,
-                                            sizeof(HANDLE));
-            if (!NT_SUCCESS(Status))
-            {
-                ZwClose(ImpersonationToken);
-                ZwClose(ProcessToken);
-                goto Cleanup;
-            }
-
-            /* Save said token and the fact we have impersonated */
-            State->Token = ImpersonationToken;
-            State->Flags |= RTLP_ACQUIRE_STATE_IMPERSONATED;
-
-            ZwClose(ProcessToken);
-        }
-    }
-
-    /* Properly set the privileges pointers:
-     * OldPrivileges points to the static memory in struct (= OldPrivBuffer)
-     * NewPrivileges points to the dynamic memory after OldPrivBuffer
-     * There's NO overflow risks (OldPrivileges is always used with its size)
-     */
-    State->OldPrivileges = (PTOKEN_PRIVILEGES)State->OldPrivBuffer;
-    State->NewPrivileges = (PTOKEN_PRIVILEGES)(State->OldPrivBuffer + (sizeof(State->OldPrivBuffer) / sizeof(State->OldPrivBuffer[0])));
-
-    /* Assign all the privileges to be acquired */
-    State->NewPrivileges->PrivilegeCount = NumPriv;
-    for (i = 0; i < NumPriv; ++i)
-    {
-        State->NewPrivileges->Privileges[i].Luid.LowPart = Privilege[i];
-        State->NewPrivileges->Privileges[i].Luid.HighPart = 0;
-        State->NewPrivileges->Privileges[i].Attributes = SE_PRIVILEGE_ENABLED;
-    }
-
-    /* Start privileges adjustements */
-    OldSize = sizeof(State->OldPrivBuffer);
-    do
-    {
-        ReturnLength = sizeof(State->OldPrivBuffer);
-        Status = ZwAdjustPrivilegesToken(State->Token, FALSE, State->NewPrivileges,
-                                         OldSize, State->OldPrivileges, &ReturnLength);
-        /* This is returned when OldPrivileges buffer is too small */
-        if (Status == STATUS_BUFFER_TOO_SMALL)
-        {
-            /* Try to allocate a new one, big enough to hold data */
-            State->OldPrivileges = RtlAllocateHeap(RtlGetProcessHeap(), 0, ReturnLength);
-            if (State->OldPrivileges)
-            {
-                DPRINT("Allocated old privileges: %p\n", State->OldPrivileges);
-                OldSize = ReturnLength;
-                continue;
-            }
-            else
-            {
-                /* If we failed, properly set status: we failed because of the lack of memory */
-                Status = STATUS_NO_MEMORY;
-            }
-        }
-
-        /* If we failed to assign at least one privilege */
-        if (Status == STATUS_NOT_ALL_ASSIGNED)
-        {
-            /* If there was actually only one privilege to acquire, use more accurate status */
-            if (NumPriv == 1)
-            {
-                Status = STATUS_PRIVILEGE_NOT_HELD;
-            }
-        }
-
-        /* Fail if needed, otherwise return our state to caller */
-        if (!NT_SUCCESS(Status))
-        {
-            goto Cleanup;
-        }
-        else
-        {
-            *ReturnedState = State;
-            break;
-        }
-    } while (TRUE);
-
-    DPRINT("RtlAcquirePrivilege succeed!\n");
-
-    return Status;
-
-Cleanup:
-    /* If we allocated our own buffer for old privileges, release it */
-    if (State->OldPrivileges && (PVOID)State->OldPrivBuffer != (PVOID)State->OldPrivileges)
-    {
-        RtlFreeHeap(RtlGetProcessHeap(), 0, State->OldPrivileges);
-    }
-
-    /* Do we have to restore previously active impersonation? */
-    if (State->Flags & RTLP_ACQUIRE_STATE_IMPERSONATED)
-    {
-        IntStatus = ZwSetInformationThread(NtCurrentThread(), ThreadImpersonationToken,
-                                           &State->OldImpersonationToken, sizeof(HANDLE));
-        /* If this ever happens, we're in a really bad situation... */
-        if (!NT_SUCCESS(IntStatus))
-        {
-            RtlRaiseStatus(IntStatus);
-        }
-    }
-
-    /* Release token */
-    if (State->Token)
-    {
-        ZwClose(State->Token);
-    }
-
-    /* And free our state buffer */
-    RtlFreeHeap(RtlGetProcessHeap(), 0, State);
-
-    DPRINT("RtlAcquirePrivilege() failed with status: %lx\n", Status);
-
+    Status = RtlImpersonateSelfEx(SecurityDelegation, RTLP_PRIVILEGE_ACCESS, &State->Token);
+    if (NT_SUCCESS(Status))
+        State->Flags |= RTLP_RESTORE_TOKEN;
     return Status;
 }
 
-/*
- * @implemented
- */
+static
 VOID
-NTAPI
-RtlReleasePrivilege(IN PVOID ReturnedState)
+RtlpFreePrivilegeState(
+    _In_ PRTLP_PRIVILEGE_STATE State)
 {
-    NTSTATUS Status;
-    PRTL_ACQUIRE_STATE State = (PRTL_ACQUIRE_STATE)ReturnedState;
+    NTSTATUS Status = STATUS_SUCCESS;
 
-    DPRINT("RtlReleasePrivilege(%p)\n", ReturnedState);
+    if (State->Flags & RTLP_RESTORE_TOKEN)
+        Status = RtlpSetThreadToken(State->OldThreadToken);
 
-    if (!(State->Flags & RTLP_ACQUIRE_STATE_IMPERSONATED) || (State->Flags & RTLP_ACQUIRE_STATE_PROCESS))
-    {
-        Status = ZwAdjustPrivilegesToken(State->Token, FALSE,
-                                         State->OldPrivileges, 0, NULL, NULL);
-        if (!NT_SUCCESS(Status))
-        {
-            RtlRaiseStatus(Status);
-        }
-    }
+    if (State->OldThreadToken != NULL)
+        ZwClose(State->OldThreadToken);
+    if (State->Token != NULL)
+        ZwClose(State->Token);
+    RtlpFreeMemory(State, TAG_PRIVILEGE);
 
-    /* If we had an active impersonation before we acquired privileges
-     * Or if we have impersonated, quit it
-     */
-    if (State->Flags & RTLP_ACQUIRE_STATE_IMPERSONATED)
-    {
-        /* Restore it for the current thread */
-        Status = ZwSetInformationThread(NtCurrentThread(), ThreadImpersonationToken,
-                                        &State->OldImpersonationToken, sizeof(HANDLE));
-        if (!NT_SUCCESS(Status))
-        {
-            RtlRaiseStatus(Status);
-        }
-
-        /* And close the token if needed */
-        if (State->OldImpersonationToken)
-            ZwClose(State->OldImpersonationToken);
-    }
-
-    /* If we used a different buffer for old privileges, just free it */
-    if ((PVOID)State->OldPrivBuffer != (PVOID)State->OldPrivileges)
-    {
-        DPRINT("Releasing old privileges: %p\n", State->OldPrivileges);
-        RtlFreeHeap(RtlGetProcessHeap(), 0, State->OldPrivileges);
-    }
-
-    /* Release token and free state */
-    ZwClose(State->Token);
-    RtlFreeHeap(RtlGetProcessHeap(), 0, State);
+    if (!NT_SUCCESS(Status))
+        RtlRaiseStatus(Status);
 }
 
-/*
- * @implemented
- */
 NTSTATUS
 NTAPI
-RtlAdjustPrivilege(IN ULONG Privilege,
-                   IN BOOLEAN Enable,
-                   IN BOOLEAN CurrentThread,
-                   OUT PBOOLEAN Enabled)
+RtlAcquirePrivilege(
+    _In_reads_(NumPriv) PULONG Privilege,
+    _In_ ULONG NumPriv,
+    _In_ ULONG Flags,
+    _Outptr_ PVOID *ReturnedState)
 {
-    TOKEN_PRIVILEGES NewState;
-    TOKEN_PRIVILEGES OldState;
-    ULONG ReturnLength;
-    HANDLE TokenHandle;
+    PRTLP_PRIVILEGE_STATE State;
+    ULONG Index, ListSize, Needed;
     NTSTATUS Status;
 
     PAGED_CODE_RTL();
+    if (Flags & ~(RTL_ACQUIRE_PRIVILEGE_REVERT | RTL_ACQUIRE_PRIVILEGE_PROCESS))
+        return STATUS_INVALID_PARAMETER;
+    if (NumPriv == 0 || NumPriv > (MAXLONG - sizeof(*State)) / (2 * sizeof(LUID_AND_ATTRIBUTES)))
+        return STATUS_NO_MEMORY;
 
-    DPRINT("RtlAdjustPrivilege() called\n");
+    ListSize = FIELD_OFFSET(TOKEN_PRIVILEGES, Privileges) + NumPriv * sizeof(LUID_AND_ATTRIBUTES);
+    State = RtlpAllocateMemory(FIELD_OFFSET(RTLP_PRIVILEGE_STATE, Privileges) + 2 * ListSize, TAG_PRIVILEGE);
+    if (State == NULL)
+        return STATUS_NO_MEMORY;
 
-    if (CurrentThread)
+    RtlZeroMemory(State, sizeof(*State));
+    State->OldPrivileges = (PTOKEN_PRIVILEGES)((PUCHAR)&State->Privileges + ListSize);
+    State->OldPrivileges->PrivilegeCount = 0;
+    State->Privileges.PrivilegeCount = NumPriv;
+    for (Index = 0; Index < NumPriv; Index++)
     {
-        Status = ZwOpenThreadToken(NtCurrentThread(),
-                                   TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY,
-                                   FALSE,
-                                   &TokenHandle);
-    }
-    else
-    {
-        Status = ZwOpenProcessToken(NtCurrentProcess(),
-                                    TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY,
-                                    &TokenHandle);
-    }
-
-    if (!NT_SUCCESS (Status))
-    {
-        DPRINT1("Retrieving token handle failed (Status %lx)\n", Status);
-        return Status;
+        State->Privileges.Privileges[Index].Luid = RtlConvertUlongToLuid(Privilege[Index]);
+        State->Privileges.Privileges[Index].Attributes = SE_PRIVILEGE_ENABLED;
     }
 
-    OldState.PrivilegeCount = 1;
-
-    NewState.PrivilegeCount = 1;
-    NewState.Privileges[0].Luid.LowPart = Privilege;
-    NewState.Privileges[0].Luid.HighPart = 0;
-    NewState.Privileges[0].Attributes = (Enable) ? SE_PRIVILEGE_ENABLED : 0;
-
-    Status = ZwAdjustPrivilegesToken(TokenHandle,
-                                     FALSE,
-                                     &NewState,
-                                     sizeof(TOKEN_PRIVILEGES),
-                                     &OldState,
-                                     &ReturnLength);
-    ZwClose (TokenHandle);
-    if (Status == STATUS_NOT_ALL_ASSIGNED)
+    Status = RtlpOpenPrivilegeToken(Flags, State);
+    if (NT_SUCCESS(Status))
     {
-        DPRINT1("Failed to assign all privileges\n");
-       return STATUS_PRIVILEGE_NOT_HELD;
+        Status = ZwAdjustPrivilegesToken(State->Token, FALSE, &State->Privileges, ListSize, State->OldPrivileges, &Needed);
+        if (Status == STATUS_NOT_ALL_ASSIGNED)
+            Status = NumPriv == 1 ? STATUS_PRIVILEGE_NOT_HELD : STATUS_SUCCESS;
     }
-
     if (!NT_SUCCESS(Status))
     {
-        DPRINT1("NtAdjustPrivilegesToken() failed (Status %lx)\n", Status);
+        RtlpFreePrivilegeState(State);
         return Status;
     }
 
-    if (OldState.PrivilegeCount == 0)
-    {
-        *Enabled = Enable;
-    }
-    else
-    {
-        *Enabled = (OldState.Privileges[0].Attributes & SE_PRIVILEGE_ENABLED);
-    }
-
-    DPRINT("RtlAdjustPrivilege() done\n");
-
+    *ReturnedState = State;
     return STATUS_SUCCESS;
 }
 
-/**
- * @brief
- * Removes all privileges in the specified access token.
- *
- * @param[in] TokenHandle
- * A handle to the access token that contains the privileges to be removed.
- *
- * @param[in] PrivilegesToKeep
- * A pointer to an array of privilege values (defined as SE_XXX_PRIVILEGE) that specify
- * the privileges to keep in the token.
- *
- * @param[in] PrivilegeCount
- * Specifies the number of entries in the PrivilegesToKeep array.
- *
- * @return
- * Returns STATUS_SUCCESS if privileges removed successfully.
- * STATUS_INVALID_PARAMETER is returned if input privilege value greater than
- * SE_MAX_WELL_KNOWN_PRIVILEGE. STATUS_NOT_ALL_ASSIGNED is returned if The token does
- * not have one or more of the privileges specified in the PrivilegesToKeep parameter,
- * and no privileges were removed. A failure NTSTATUS code is returned otherwise.
- */
+VOID
+NTAPI
+RtlReleasePrivilege(
+    _In_ PVOID ReturnedState)
+{
+    PRTLP_PRIVILEGE_STATE State = ReturnedState;
+    NTSTATUS Status;
+
+    PAGED_CODE_RTL();
+    if (State->Flags & RTLP_RESTORE_PRIVILEGES)
+    {
+        Status = ZwAdjustPrivilegesToken(State->Token, FALSE, State->OldPrivileges, 0, NULL, NULL);
+        if (!NT_SUCCESS(Status))
+            RtlRaiseStatus(Status);
+    }
+    RtlpFreePrivilegeState(State);
+}
+
+NTSTATUS
+NTAPI
+RtlAdjustPrivilege(
+    _In_ ULONG Privilege,
+    _In_ BOOLEAN NewValue,
+    _In_ BOOLEAN ForThread,
+    _Out_ PBOOLEAN OldValue)
+{
+    TOKEN_PRIVILEGES New, Old;
+    ULONG Needed;
+    HANDLE Token;
+    NTSTATUS Status;
+
+    PAGED_CODE_RTL();
+    if (ForThread)
+        Status = ZwOpenThreadToken(NtCurrentThread(), RTLP_PRIVILEGE_ACCESS, FALSE, &Token);
+    else
+        Status = ZwOpenProcessToken(NtCurrentProcess(), RTLP_PRIVILEGE_ACCESS, &Token);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    New.PrivilegeCount = 1;
+    New.Privileges[0].Luid = RtlConvertUlongToLuid(Privilege);
+    New.Privileges[0].Attributes = NewValue ? SE_PRIVILEGE_ENABLED : 0;
+    Old.PrivilegeCount = 0;
+    Status = ZwAdjustPrivilegesToken(Token, FALSE, &New, sizeof(Old), &Old, &Needed);
+    ZwClose(Token);
+    if (Status == STATUS_NOT_ALL_ASSIGNED)
+        return STATUS_PRIVILEGE_NOT_HELD;
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    /* The old list is empty when the state did not change */
+    if (Old.PrivilegeCount == 0)
+        *OldValue = NewValue;
+    else
+        *OldValue = (Old.Privileges[0].Attributes & SE_PRIVILEGE_ENABLED) != 0;
+    return STATUS_SUCCESS;
+}
+
+static
+BOOLEAN
+RtlpKeepPrivilege(
+    _In_ const LUID *Luid,
+    _In_reads_(Count) const ULONG *Keep,
+    _In_ ULONG Count)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < Count; Index++)
+    {
+        if (Luid->HighPart == 0 && Luid->LowPart == Keep[Index])
+            return TRUE;
+    }
+    return FALSE;
+}
+
 NTSTATUS
 NTAPI
 RtlRemovePrivileges(
     _In_ HANDLE TokenHandle,
-    _In_reads_opt_(PrivilegeCount) _When_(PrivilegeCount != 0, _Notnull_)
-         PULONG PrivilegesToKeep,
+    _In_reads_opt_(PrivilegeCount) PULONG PrivilegesToKeep,
     _In_ ULONG PrivilegeCount)
 {
+    PTOKEN_PRIVILEGES Privileges = NULL;
+    ULONG Size = 0, Index, Inner;
     NTSTATUS Status;
-    UINT64 PrivilegesToKeepBitmap;
-    ULONG i, ReturnLength;
-    UCHAR Buffer[sizeof(TOKEN_PRIVILEGES) +
-                 sizeof(LUID_AND_ATTRIBUTES) * (SE_MAX_WELL_KNOWN_PRIVILEGE - SE_MIN_WELL_KNOWN_PRIVILEGE)];
-    PTOKEN_PRIVILEGES Privileges;
 
-    C_ASSERT(SE_MAX_WELL_KNOWN_PRIVILEGE < 64);
-
-    DPRINT("RtlRemovePrivileges(%p, %p, %u)\n", TokenHandle, PrivilegesToKeep, PrivilegeCount);
-
-    /* Save privileges that should be keep */
-    PrivilegesToKeepBitmap = 0;
-    if (PrivilegeCount)
+    PAGED_CODE_RTL();
+    while ((Status = ZwQueryInformationToken(TokenHandle, TokenPrivileges, Privileges, Size, &Size)) == STATUS_BUFFER_TOO_SMALL)
     {
-        for (i = 0; i < PrivilegeCount; i++)
-        {
-            if (PrivilegesToKeep[i] > SE_MAX_WELL_KNOWN_PRIVILEGE)
-            {
-                return STATUS_INVALID_PARAMETER;
-            }
-            PrivilegesToKeepBitmap |= (1ULL << PrivilegesToKeep[i]);
-        }
+        if (Privileges != NULL)
+            RtlpFreeMemory(Privileges, TAG_PRIVILEGE);
+        Privileges = RtlpAllocateMemory(Size, TAG_PRIVILEGE);
+        if (Privileges == NULL)
+            return STATUS_NO_MEMORY;
     }
-
-    /* Get token privileges information */
-    Status = ZwQueryInformationToken(TokenHandle,
-                                     TokenPrivileges,
-                                     Buffer,
-                                     sizeof(Buffer),
-                                     &ReturnLength);
     if (!NT_SUCCESS(Status))
-    {
-        return Status;
-    }
+        goto Done;
+    ASSERT(Privileges != NULL);
 
-    /* Remove all privileges that we don't need to keep */
-    Privileges = (PTOKEN_PRIVILEGES)Buffer;
-    for (i = 0; i < Privileges->PrivilegeCount; i++)
+    for (Index = 0; Index < PrivilegeCount; Index++)
     {
-        LARGE_INTEGER Privilege = *(LARGE_INTEGER*)&Privileges->Privileges[i].Luid;
-        ASSERT(Privilege.QuadPart <= SE_MAX_WELL_KNOWN_PRIVILEGE);
-        if (PrivilegesToKeepBitmap & (1ULL << Privilege.QuadPart))
+        for (Inner = 0; Inner < Privileges->PrivilegeCount; Inner++)
         {
-            PrivilegesToKeepBitmap &= ~(1ULL << Privilege.QuadPart);
+            if (RtlpKeepPrivilege(&Privileges->Privileges[Inner].Luid, &PrivilegesToKeep[Index], 1))
+                break;
         }
-        else
+        if (Inner == Privileges->PrivilegeCount)
         {
-            Privileges->Privileges[i].Attributes = SE_PRIVILEGE_REMOVED;
+            Status = STATUS_NOT_ALL_ASSIGNED;
+            goto Done;
         }
     }
 
-    if (PrivilegesToKeepBitmap)
+    for (Index = 0; Index < Privileges->PrivilegeCount; Index++)
     {
-        Status = STATUS_NOT_ALL_ASSIGNED;
+        if (!RtlpKeepPrivilege(&Privileges->Privileges[Index].Luid, PrivilegesToKeep, PrivilegeCount))
+            Privileges->Privileges[Index].Attributes = SE_PRIVILEGE_REMOVED;
     }
-    else
-    {
-        Status = ZwAdjustPrivilegesToken(TokenHandle,
-                                         FALSE,
-                                         (PTOKEN_PRIVILEGES)Buffer,
-                                         sizeof(Buffer),
-                                         NULL,
-                                         NULL);
-    }
+    Status = ZwAdjustPrivilegesToken(TokenHandle, FALSE, Privileges, Size, NULL, NULL);
 
+Done:
+    if (Privileges != NULL)
+        RtlpFreeMemory(Privileges, TAG_PRIVILEGE);
     return Status;
 }

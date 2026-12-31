@@ -6394,6 +6394,16 @@ public:
         return 0;
     }
 
+    LRESULT OnCaptureChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+    {
+        if ((HWND)lParam != m_hWnd && m_iDragRow != -2)
+        {
+            m_iDragRow = -2;
+            InvalidateRect(NULL, FALSE);
+        }
+        return 0;
+    }
+
     LRESULT OnLButtonUp(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
         POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
@@ -6502,6 +6512,7 @@ public:
     virtual void OnFinalMessage(HWND hWnd) override;
 
     BEGIN_MSG_MAP(CTrayVolumeWnd)
+        MESSAGE_HANDLER(WM_CAPTURECHANGED, OnCaptureChanged)
         MESSAGE_HANDLER(TFY_WM_VOLUMECHANGED, OnVolumeChanged)
         MESSAGE_HANDLER(WM_PAINT, OnPaint)
         MESSAGE_HANDLER(WM_ERASEBKGND, OnEraseBkgnd)
@@ -7270,6 +7281,16 @@ public:
         return 0;
     }
 
+    LRESULT OnCaptureChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+    {
+        if ((HWND)lParam != m_hWnd && m_iDragCol >= -1)
+        {
+            m_iDragCol = -2;
+            InvalidateRect(NULL, FALSE);
+        }
+        return 0;
+    }
+
     LRESULT OnLButtonUp(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
         if (m_iDragCol >= -1)
@@ -7530,6 +7551,7 @@ public:
     virtual void OnFinalMessage(HWND hWnd) override;
 
     BEGIN_MSG_MAP(CVolumeMixerWnd)
+        MESSAGE_HANDLER(WM_CAPTURECHANGED, OnCaptureChanged)
         MESSAGE_HANDLER(TFY_WM_VOLUMECHANGED, OnVolumeChanged)
         MESSAGE_HANDLER(WM_PAINT, OnPaint)
         MESSAGE_HANDLER(WM_ERASEBKGND, OnEraseBkgnd)

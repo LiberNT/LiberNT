@@ -199,6 +199,207 @@ CheckStop(PSERIAL_PORT Port, PIO_STACK_LOCATION Open, BOOLEAN Surprise)
     IoFreeIrp(Irp);
 }
 
+static DEVICE_OBJECT PortDevice;
+static PIRP Waiting;
+static DEVICE_POWER_STATE Requested;
+static PREQUEST_POWER_COMPLETE Done;
+static PVOID SystemContext;
+static NTSTATUS AskStatus;
+static ULONG Attempts;
+static DEVICE_POWER_STATE Reported = PowerDeviceD0;
+
+POWER_STATE NTAPI PoSetPowerState(PDEVICE_OBJECT Device, POWER_STATE_TYPE Type, POWER_STATE State)
+{
+    HOST_CHECK(Device == &PortDevice && Type == DevicePowerState);
+    Reported = State.DeviceState;
+    return State;
+}
+
+NTSTATUS NTAPI PoRequestPowerIrp(PDEVICE_OBJECT Device, UCHAR Minor, POWER_STATE State, PREQUEST_POWER_COMPLETE Complete,
+                                 PVOID Context, PIRP *Out)
+{
+    HOST_CHECK(Device == &PortDevice && Minor == IRP_MN_SET_POWER && !Out && Complete && !Done);
+    ++Attempts;
+    Requested = State.DeviceState;
+    if (AskStatus == STATUS_PENDING)
+    {
+        Done = Complete;
+        SystemContext = Context;
+    }
+    return AskStatus;
+}
+
+static NTSTATUS NTAPI HoldPower(PDEVICE_OBJECT Device, PIRP Irp)
+{
+    HOST_CHECK(!Waiting && Device == &Pdo);
+    IoMarkIrpPending(Irp);
+    Waiting = Irp;
+    return STATUS_PENDING;
+}
+
+static VOID ResumePower(NTSTATUS Status)
+{
+    PIRP Irp = Waiting;
+
+    Waiting = NULL;
+    Irp->IoStatus.Status = Status;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+}
+
+static VOID Transition(PSERIAL_PORT Port, SYSTEM_POWER_STATE S, NTSTATUS Ask, NTSTATUS Result)
+{
+    PIRP System = HostAllocateIrp(2);
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(System);
+    ULONG Count = HostCompletedIrps, Waits = HostWaitCalls;
+    BOOLEAN Wake = S == PowerSystemWorking;
+
+    Stack->DeviceObject = &PortDevice;
+    Stack->MajorFunction = IRP_MJ_POWER;
+    Stack->MinorFunction = IRP_MN_SET_POWER;
+    Stack->Parameters.Power.Type = SystemPowerState;
+    Stack->Parameters.Power.State.SystemState = S;
+    Attempts = 0;
+    AskStatus = Ask;
+    Requested = PowerDeviceUnspecified;
+    HOST_CHECK(SerialDispatch(&PortDevice, System) == STATUS_PENDING);
+    HOST_CHECK(Waiting == System && !Done && Requested == PowerDeviceUnspecified);
+    ResumePower(STATUS_SUCCESS);
+    HOST_CHECK(Requested == (Wake ? PowerDeviceD0 : PowerDeviceD3));
+    HOST_CHECK(!!Done == (Ask == STATUS_PENDING));
+    if (Ask == STATUS_INSUFFICIENT_RESOURCES && Wake)
+    {
+        BOOLEAN Stop = Result == STATUS_DELETE_PENDING;
+        BOOLEAN Recover = Result == STATUS_SUCCESS;
+
+        HOST_CHECK(HostCompletedIrps == Count && Port->Remove.Common.IoCount == 2);
+        HOST_CHECK(HostQueuedWorkItems() == 1);
+        if (Stop)
+            Port->Started = FALSE;
+        if (Recover || Stop)
+            AskStatus = STATUS_PENDING;
+        KeLowerIrql(PASSIVE_LEVEL);
+        HostRunWorkItems();
+        KeRaiseIrqlToDpcLevel();
+        HOST_CHECK(Attempts == (Stop ? 1 : 2) && !HostQueuedWorkItems());
+        HOST_CHECK(!!Done == Recover);
+        if (Stop)
+            Port->Started = TRUE;
+    }
+    if (Done)
+    {
+        PIRP Device = HostAllocateIrp(2);
+        PREQUEST_POWER_COMPLETE Complete = Done;
+        POWER_STATE Target = {0};
+
+        Done = NULL;
+        Target.DeviceState = Requested;
+        Stack = IoGetCurrentIrpStackLocation(Device);
+        Stack->DeviceObject = &PortDevice;
+        Stack->MajorFunction = IRP_MJ_POWER;
+        Stack->MinorFunction = IRP_MN_SET_POWER;
+        Stack->Parameters.Power.Type = DevicePowerState;
+        Stack->Parameters.Power.State = Target;
+        HOST_CHECK(HostCompletedIrps == Count && Port->Remove.Common.IoCount == 2);
+        Port->Remove.Common.Removed = Result == STATUS_DELETE_PENDING;
+        SerialDispatch(&PortDevice, Device);
+        if (Waiting)
+        {
+            HOST_CHECK(Reported == PowerDeviceD3);
+            HOST_CHECK(Waiting == Device && Port->Remove.Common.IoCount == 3);
+            HOST_CHECK(!Port->Engine.Enabled && Port->StoppedPower);
+            HOST_CHECK(!SerialService(&Port->Engine));
+            HOST_CHECK(!Port->Engine.Registers.Base[1] && !Port->Engine.Registers.Base[4]);
+            if (Wake)
+            {
+                Port->Engine.Registers.Base[1] = 0;
+                Port->Engine.Registers.Base[4] = 0;
+            }
+            ResumePower(Result);
+        }
+        HOST_CHECK(HostCompletedIrps == Count + 1 && Device->IoStatus.Status == Result);
+        Complete(&PortDevice, IRP_MN_SET_POWER, Target, SystemContext, &Device->IoStatus);
+        ++Count;
+        free(Device);
+    }
+    HOST_CHECK(System->IoStatus.Status == STATUS_SUCCESS && HostCompletedIrps == Count + 1);
+    HOST_CHECK(Port->Remove.Common.IoCount == 1 && HostWaitCalls == Waits);
+    free(System);
+}
+
+static VOID CheckBaud(PSERIAL_PORT Port)
+{
+    PIRP Irp = HostAllocateIrp(1);
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    SERIAL_BAUD_RATE Baud = {0};
+
+    Stack->MajorFunction = IRP_MJ_DEVICE_CONTROL;
+    Stack->DeviceObject = &PortDevice;
+    Stack->FileObject = Port->Owner;
+    Stack->Parameters.DeviceIoControl.IoControlCode = IOCTL_SERIAL_GET_BAUD_RATE;
+    Stack->Parameters.DeviceIoControl.OutputBufferLength = sizeof(Baud);
+    Irp->AssociatedIrp.SystemBuffer = &Baud;
+    HOST_CHECK(SerialDispatch(&PortDevice, Irp) == STATUS_SUCCESS);
+    HOST_CHECK(Irp->IoStatus.Information == sizeof(Baud) && Baud.BaudRate == 9600);
+    HOST_CHECK(Port->Remove.Common.IoCount == 1);
+    free(Irp);
+}
+
+static VOID TestPower(PSERIAL_PORT Port)
+{
+    static DRIVER_OBJECT Bus;
+    ULONG Before = HostCompletedIrps;
+    KIRQL Old;
+
+    Bus.MajorFunction[IRP_MJ_POWER] = HoldPower;
+    Pdo.DriverObject = &Bus;
+    PortDevice.DeviceExtension = Port;
+    Port->Lower = &Pdo;
+    Port->WakeWork = IoAllocateWorkItem(&PortDevice);
+    CHECK(Port->WakeWork != NULL);
+    CheckBaud(Port);
+    KeRaiseIrql(DISPATCH_LEVEL, &Old);
+    /* The UART can lose its register contents in S3 even without a D3 IRP. */
+    for (ULONG Miss = 0; Miss < 2; ++Miss)
+    {
+        Transition(Port, PowerSystemSleeping3, Miss ? STATUS_INSUFFICIENT_RESOURCES : STATUS_PENDING, STATUS_SUCCESS);
+        HOST_CHECK(!Port->Engine.Enabled && Port->StoppedPower && !HostQueuedWorkItems());
+        Transition(Port, PowerSystemWorking, STATUS_PENDING, STATUS_SUCCESS);
+        HOST_CHECK(Port->Engine.Enabled && !Port->StoppedPower && Reported == PowerDeviceD0);
+        HOST_CHECK(Port->Engine.Registers.Base[1] == 13);
+        HOST_CHECK(Port->Engine.Registers.Base[4] == 8);
+        KeLowerIrql(Old);
+        CheckBaud(Port);
+        KeRaiseIrql(DISPATCH_LEVEL, &Old);
+    }
+    Transition(Port, PowerSystemSleeping3, STATUS_PENDING, STATUS_UNSUCCESSFUL);
+    HOST_CHECK(Port->Engine.Enabled && !Port->StoppedPower);
+    Transition(Port, PowerSystemSleeping3, STATUS_PENDING, STATUS_SUCCESS);
+    HOST_CHECK(!Port->Engine.Enabled && Port->StoppedPower);
+    Transition(Port, PowerSystemSleeping3, STATUS_PENDING, STATUS_UNSUCCESSFUL);
+    HOST_CHECK(!Port->Engine.Enabled && Port->StoppedPower && Reported == PowerDeviceD3);
+    Transition(Port, PowerSystemWorking, STATUS_INSUFFICIENT_RESOURCES, STATUS_INSUFFICIENT_RESOURCES);
+    Transition(Port, PowerSystemWorking, STATUS_PENDING, STATUS_NO_SUCH_DEVICE);
+    HOST_CHECK(!Port->Engine.Enabled && Port->StoppedPower);
+    Transition(Port, PowerSystemWorking, STATUS_PENDING, STATUS_SUCCESS);
+    HOST_CHECK(Port->Engine.Enabled && Port->Engine.Registers.Base[1] == 13 && Port->Engine.Registers.Base[4] == 8);
+    Transition(Port, PowerSystemSleeping3, STATUS_PENDING, STATUS_SUCCESS);
+    Transition(Port, PowerSystemWorking, STATUS_INSUFFICIENT_RESOURCES, STATUS_SUCCESS);
+    HOST_CHECK(Port->Engine.Enabled && !Port->StoppedPower && Reported == PowerDeviceD0);
+    KeLowerIrql(Old);
+    CheckBaud(Port);
+    KeRaiseIrql(DISPATCH_LEVEL, &Old);
+    Transition(Port, PowerSystemSleeping3, STATUS_PENDING, STATUS_SUCCESS);
+    Transition(Port, PowerSystemWorking, STATUS_INSUFFICIENT_RESOURCES, STATUS_DELETE_PENDING);
+    HOST_CHECK(!Port->Engine.Enabled && Port->StoppedPower && Reported == PowerDeviceD3);
+    Transition(Port, PowerSystemWorking, STATUS_PENDING, STATUS_SUCCESS);
+    Transition(Port, PowerSystemSleeping3, STATUS_PENDING, STATUS_DELETE_PENDING);
+    KeLowerIrql(Old);
+    Port->Remove.Common.Removed = FALSE;
+    IoFreeWorkItem(Port->WakeWork);
+    Port->WakeWork = NULL;
+    HostCompletedIrps = Before;
+}
+
 int main(void)
 {
     SERIAL_PORT Port = {0};
@@ -248,6 +449,7 @@ int main(void)
     memset(Reg, 0, sizeof(Reg));
     SerialSetPower(&Port, FALSE);
     CHECK(Port.Engine.Enabled && Reg[0] == 12 && Reg[1] == 13 && Reg[3] == 3 && Reg[4] == 8);
+    TestPower(&Port);
     Irp = IoAllocateIrp(1, FALSE);
     CHECK(Irp);
     IoSetNextIrpStackLocation(Irp);
@@ -272,6 +474,6 @@ int main(void)
     CheckStop(&Port, &Open, TRUE);
     CheckStop(&Port, &Open, FALSE);
     CHECK(HostCompletedIrps == 3);
-    printf("serial.device %u checks, 0 failures\n", Checks);
-    return 0;
+    HostChecks += Checks;
+    return HOST_CHECK_DONE();
 }

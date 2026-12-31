@@ -39,6 +39,8 @@
 #include "nls_display.h"
 #ifdef __LIBERNT__
 #include "../UnknownLocale.h"
+#include "../../kernel32/winnls/string/calendar.h"
+#include "../../kernel32/winnls/string/japanese.h"
 #endif
 #include "wine/debug.h"
 
@@ -713,6 +715,16 @@ static const NLS_LOCALE_DATA *get_locale_by_name( const WCHAR *name, LCID *lcid 
     if (locale || !ParseUnknownLocaleName( name, &unknown )) return locale;
     *lcid = LOCALE_CUSTOM_UNSPECIFIED;
     return get_unknown_locale_data( &unknown );
+}
+#endif
+
+
+#ifdef __LIBERNT__
+BOOL HasLocaleData( PCWSTR name )
+{
+    LCID lcid;
+
+    return get_known_locale_by_name( name, &lcid ) != NULL;
 }
 #endif
 
@@ -2572,7 +2584,24 @@ static NTSTATUS expand_ligatures( const WCHAR *src, int srclen, WCHAR *dst, int 
 static NTSTATUS fold_digits( const WCHAR *src, int srclen, WCHAR *dst, int *dstlen )
 {
     NTSTATUS ret = STATUS_SUCCESS;
+#ifdef __LIBERNT__
+    int i, n, len = 0;
+
+    for (i = 0; i < srclen; i += n)
+    {
+        n = (i + 1 < srclen && IS_SURROGATE_PAIR( src[i], src[i + 1] )) ? 2 : 1;
+        /* The table is newer than the one of Windows 11, which does not know the digits 0x11de0 to 0x11de9 */
+        if (n == 2 && src[i] == 0xd807 && src[i + 1] >= 0xdde0 && src[i + 1] <= 0xdde9)
+        {
+            if (len + n <= *dstlen) memcpy( dst + len, src + i, n * sizeof(WCHAR) );
+            len += n;
+        }
+        else len += casemap_string( charmaps[CHARMAP_FOLDDIGITS], src + i, n, len < *dstlen ? dst + len : NULL,
+                                    max( *dstlen - len, 0 ));
+    }
+#else
     int len = casemap_string( charmaps[CHARMAP_FOLDDIGITS], src, srclen, dst, *dstlen );
+#endif
 
     if (*dstlen && *dstlen < len) ret = STATUS_BUFFER_TOO_SMALL;
     *dstlen = len;
@@ -4771,6 +4800,13 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumLanguageGroupLocales( LANGGROUPLOCALE
         SetLastError( ERROR_INVALID_PARAMETER );
         return FALSE;
     }
+#ifdef __LIBERNT__
+    if (flags)
+    {
+        SetLastError( ERROR_INVALID_FLAGS );
+        return FALSE;
+    }
+#endif
 
     if (RegOpenKeyExW( nls_key, L"Locale", 0, KEY_READ, &key )) return FALSE;
     if (RegOpenKeyExW( key, L"Alternate Sorts", 0, KEY_READ, &altkey )) altkey = 0;
@@ -4789,6 +4825,19 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumLanguageGroupLocales( LANGGROUPLOCALE
         if (type != REG_SZ) continue;
         if (id != wcstoul( value, NULL, 16 )) continue;
         lcid = wcstoul( name, NULL, 16 );
+#ifdef __LIBERNT__
+        if (lcid == LOCALE_CUSTOM_UNSPECIFIED || !IsValidLocale( lcid, LCID_INSTALLED )) continue;
+        if (!unicode)
+        {
+            char nameA[10];
+            WideCharToMultiByte( CP_ACP, 0, name, -1, nameA, sizeof(nameA), NULL, NULL );
+            if (((LANGGROUPLOCALE_ENUMPROCA)proc)( id, lcid, nameA, param )) continue;
+        }
+        else if (proc( id, lcid, name, param )) continue;
+        /* The answer of the callback only ends the list that it is called for */
+        if (alt++) break;
+        index = 0;
+#else
         if (!unicode)
         {
             char nameA[10];
@@ -4796,6 +4845,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumLanguageGroupLocales( LANGGROUPLOCALE
             if (!((LANGGROUPLOCALE_ENUMPROCA)proc)( id, lcid, nameA, param )) break;
         }
         else if (!proc( id, lcid, name, param )) break;
+#endif
     }
     RegCloseKey( altkey );
     RegCloseKey( key );
@@ -4812,15 +4862,42 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumSystemCodePages( CODEPAGE_ENUMPROCW p
     WCHAR name[10];
     DWORD name_len, type, index = 0;
     HKEY key;
+#ifdef __LIBERNT__
+    WCHAR file[MAX_PATH];
+    DWORD size;
+
+    if (!proc)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    if (flags != 0 && flags != CP_INSTALLED && flags != CP_SUPPORTED)
+    {
+        SetLastError( ERROR_INVALID_FLAGS );
+        return FALSE;
+    }
+#endif
 
     if (RegOpenKeyExW( nls_key, L"Codepage", 0, KEY_READ, &key )) return FALSE;
 
     for (;;)
     {
         name_len = ARRAY_SIZE(name);
+#ifdef __LIBERNT__
+        LSTATUS res;
+
+        size = sizeof(file);
+        res = RegEnumValueW( key, index++, name, &name_len, NULL, &type, (BYTE *)file, &size );
+        if (res == ERROR_MORE_DATA) continue;
+        if (res) break;
+        if (type != REG_SZ || !name[0] || name[wcsspn( name, L"0123456789" )]) continue;
+        /* A code page without a file is not installed */
+        if (flags == CP_INSTALLED && size <= 3 * sizeof(WCHAR)) continue;
+#else
         if (RegEnumValueW( key, index++, name, &name_len, NULL, &type, NULL, NULL )) break;
         if (type != REG_SZ) continue;
         if (!wcstoul( name, NULL, 10 )) continue;
+#endif
         if (!unicode)
         {
             char nameA[10];
@@ -4840,9 +4917,12 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumSystemCodePages( CODEPAGE_ENUMPROCW p
 BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumSystemLanguageGroups( LANGUAGEGROUP_ENUMPROCW proc,
                                                                 DWORD flags, LONG_PTR param, BOOL unicode )
 {
-    WCHAR name[10], value[10], descr[80];
+    WCHAR name[10], descr[80];
+#ifndef __LIBERNT__
+    WCHAR value[10];
     DWORD name_len, value_len, type, index = 0;
     HKEY key;
+#endif
     LGRPID id;
 
     if (!proc)
@@ -4864,6 +4944,13 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumSystemLanguageGroups( LANGUAGEGROUP_E
         return FALSE;
     }
 
+#ifdef __LIBERNT__
+    /* Every group is installed, and the callback is told so for each of the flags */
+    for (id = LGRPID_WESTERN_EUROPE; id <= LGRPID_ARMENIAN; id++)
+    {
+        flags = LGRPID_INSTALLED;
+        swprintf( name, ARRAY_SIZE(name), L"%lx", id );
+#else
     if (RegOpenKeyExW( nls_key, L"Language Groups", 0, KEY_READ, &key )) return FALSE;
 
     for (;;)
@@ -4876,6 +4963,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumSystemLanguageGroups( LANGUAGEGROUP_E
         id = wcstoul( name, NULL, 16 );
 
         if (!(flags & LGRPID_SUPPORTED) && !wcstoul( value, NULL, 10 )) continue;
+#endif
         if (!LoadStringW( kernelbase_handle, id, descr, ARRAY_SIZE(descr) )) descr[0] = 0;
         TRACE( "%p: %lu %s %s %lx %Ix\n", proc, id, debugstr_w(name), debugstr_w(descr), flags, param );
         if (!unicode)
@@ -4887,7 +4975,9 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumSystemLanguageGroups( LANGUAGEGROUP_E
         }
         else if (!proc( id, name, descr, flags, param )) break;
     }
+#ifndef __LIBERNT__
     RegCloseKey( key );
+#endif
     return TRUE;
 }
 
@@ -4945,6 +5035,25 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumTimeFormats( TIMEFMT_ENUMPROCW proc,
 }
 
 
+#ifdef __LIBERNT__
+struct ui_languages
+{
+    unsigned int count;
+    LANGID ids[64];
+};
+
+static BOOL CALLBACK add_ui_language( HMODULE module, LPCWSTR type, LPCWSTR name, WORD lang, LONG_PTR param )
+{
+    struct ui_languages *langs = (struct ui_languages *)param;
+    LANGID id = ConvertDefaultLocale( lang );
+    unsigned int i;
+
+    for (i = 0; i < langs->count; i++) if (langs->ids[i] == id) return TRUE;
+    if (langs->count < ARRAY_SIZE(langs->ids)) langs->ids[langs->count++] = id;
+    return TRUE;
+}
+#endif
+
 /******************************************************************************
  *	Internal_EnumUILanguages   (kernelbase.@)
  */
@@ -4954,18 +5063,46 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumUILanguages( UILANGUAGE_ENUMPROCW pro
     WCHAR nameW[LOCALE_NAME_MAX_LENGTH];
     char nameA[LOCALE_NAME_MAX_LENGTH];
     DWORD i;
+#ifdef __LIBERNT__
+    struct ui_languages langs = { 0 };
+#endif
 
     if (!proc)
     {
 	SetLastError( ERROR_INVALID_PARAMETER );
 	return FALSE;
     }
+#ifdef __LIBERNT__
+    if ((flags & ~(MUI_LANGUAGE_ID | MUI_LANGUAGE_NAME | 0x10 | MUI_LANGUAGE_INSTALLED | MUI_LANGUAGE_LICENSED)) ||
+        (flags & (MUI_LANGUAGE_ID | MUI_LANGUAGE_NAME)) == (MUI_LANGUAGE_ID | MUI_LANGUAGE_NAME))
+#else
     if (flags & ~(MUI_LANGUAGE_ID | MUI_LANGUAGE_NAME))
+#endif
     {
 	SetLastError( ERROR_INVALID_FLAGS );
 	return FALSE;
     }
 
+#ifdef __LIBERNT__
+    /* The languages the system is translated to are those that its own strings have */
+    add_ui_language( NULL, NULL, NULL, GetSystemDefaultUILanguage(), (LONG_PTR)&langs );
+    EnumResourceLanguagesW( kernelbase_handle, (LPCWSTR)RT_STRING, MAKEINTRESOURCEW( (1252 >> 4) + 1 ), add_ui_language, (LONG_PTR)&langs );
+    for (i = 0; i < langs.count; i++)
+    {
+        if (!(flags & MUI_LANGUAGE_NAME)) swprintf( nameW, ARRAY_SIZE(nameW), L"%04x", langs.ids[i] );
+        else if (!LCIDToLocaleName( langs.ids[i], nameW, ARRAY_SIZE(nameW), 0 )) continue;
+
+        if (unicode)
+        {
+            if (!proc( nameW, param )) break;
+        }
+        else
+        {
+            WideCharToMultiByte( CP_ACP, 0, nameW, -1, nameA, sizeof(nameA), NULL, NULL );
+            if (!((UILANGUAGE_ENUMPROCA)proc)( nameA, param )) break;
+        }
+    }
+#else
     for (i = 0; i < locale_table->nb_lcnames; i++)
     {
         if (!lcnames_index[i].name) continue;  /* skip invariant locale */
@@ -5002,6 +5139,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumUILanguages( UILANGUAGE_ENUMPROCW pro
             }
         }
     }
+#endif
     return TRUE;
 }
 
@@ -5599,7 +5737,6 @@ INT WINAPI DECLSPEC_HOTPATCH FindStringOrdinal( DWORD flag, const WCHAR *src, IN
     return -1;
 }
 
-#ifndef __LIBERNT__
 
 /******************************************************************************
  *	FoldStringW   (kernelbase.@)
@@ -5649,6 +5786,44 @@ INT WINAPI DECLSPEC_HOTPATCH FoldStringW( DWORD flags, LPCWSTR src, INT srclen, 
     return len;
 }
 
+
+#ifdef __LIBERNT__
+/* The network messages have a file of their own, and a translated table has only the messages that differ */
+static NTSTATUS find_system_message( UINT id, UINT lang, const MESSAGE_RESOURCE_ENTRY **entry )
+{
+    static LONG searched[(PRIMARYLANGID( ~0u ) + 1) / 32];
+    static HMODULE netmsg;
+    HMODULE module = kernelbase_handle, other;
+    NTSTATUS status;
+
+    if ((id & 0xffff0000) == 0x80070000) id = HRESULT_CODE( id );
+    for (;;)
+    {
+        status = RtlFindMessage( module, RT_MESSAGETABLE, lang, id, entry );
+        if (status == STATUS_MESSAGE_NOT_FOUND || (status && !lang))
+            status = RtlFindMessage( module, RT_MESSAGETABLE, MAKELANGID( LANG_ENGLISH, SUBLANG_ENGLISH_US ), id, entry );
+        if (status != STATUS_MESSAGE_NOT_FOUND || module != kernelbase_handle || id < 2100 || id > 5999) break;
+        if (!(module = ReadPointerAcquire( (void **)&netmsg )))
+        {
+            if (!(module = LoadLibraryExW( L"netmsg.dll", 0, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_SEARCH_SYSTEM32 ))) break;
+            if ((other = InterlockedCompareExchangePointer( (void **)&netmsg, module, NULL )))
+            {
+                FreeLibrary( module );
+                module = other;
+            }
+        }
+    }
+    if (status == STATUS_RESOURCE_LANG_NOT_FOUND)
+    {
+        /* Only the first search for a language in a process looks for its file */
+        if (InterlockedOr( &searched[PRIMARYLANGID( lang ) / 32], 1u << (PRIMARYLANGID( lang ) % 32) ) &
+            (1u << (PRIMARYLANGID( lang ) % 32)))
+            status = STATUS_MUI_FILE_NOT_LOADED;
+        else
+            status = STATUS_MUI_FILE_NOT_FOUND;
+    }
+    return status;
+}
 #endif
 
 static const WCHAR *get_message( DWORD flags, const void *src, UINT id, UINT lang,
@@ -5669,12 +5844,12 @@ static const WCHAR *get_message( DWORD flags, const void *src, UINT id, UINT lan
         }
         if (status && (flags & FORMAT_MESSAGE_FROM_SYSTEM))
         {
+#ifdef __LIBERNT__
+            status = find_system_message( id, lang, &entry );
+#else
             /* Fold win32 hresult to its embedded error code. */
             if (HRESULT_SEVERITY(id) == SEVERITY_ERROR && HRESULT_FACILITY(id) == FACILITY_WIN32)
                 id = HRESULT_CODE( id );
-#ifdef __LIBERNT__
-            status = RtlFindMessage( GetModuleHandleW( L"kernel32.dll" ), RT_MESSAGETABLE, lang, id, &entry );
-#else
             status = RtlFindMessage( kernelbase_handle, RT_MESSAGETABLE, lang, id, &entry );
 #endif
         }
@@ -5863,7 +6038,6 @@ DWORD WINAPI DECLSPEC_HOTPATCH FormatMessageW( DWORD flags, const void *source, 
     return retsize / sizeof(WCHAR) - 1;
 }
 
-#ifndef __LIBERNT__
 
 /******************************************************************************
  *	GetACP   (kernelbase.@)
@@ -5899,7 +6073,15 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetCPInfo( UINT codepage, CPINFO *cpinfo )
 BOOL WINAPI GetCPInfoExW( UINT codepage, DWORD flags, CPINFOEXW *cpinfo )
 {
     const CPTABLEINFO *table;
+#ifndef __LIBERNT__
     int min, max, pos;
+#else
+    if (flags)
+    {
+        SetLastError( ERROR_INVALID_FLAGS );
+        return FALSE;
+    }
+#endif
 
     if (!cpinfo || !(table = get_codepage_table( codepage )))
     {
@@ -5912,6 +6094,10 @@ BOOL WINAPI GetCPInfoExW( UINT codepage, DWORD flags, CPINFOEXW *cpinfo )
     cpinfo->CodePage = table->CodePage;
     cpinfo->UnicodeDefaultChar = table->UniDefaultChar;
 
+#ifdef __LIBERNT__
+    if (!LoadStringW( kernelbase_handle, cpinfo->CodePage, cpinfo->CodePageName, ARRAY_SIZE(cpinfo->CodePageName) ))
+        cpinfo->CodePageName[0] = 0;
+#else
     min = 0;
     max = ARRAY_SIZE(codepage_names) - 1;
     cpinfo->CodePageName[0] = 0;
@@ -5926,10 +6112,9 @@ BOOL WINAPI GetCPInfoExW( UINT codepage, DWORD flags, CPINFOEXW *cpinfo )
             break;
         }
     }
+#endif
     return TRUE;
 }
-
-#endif
 
 /***********************************************************************
  *	GetCalendarInfoW   (kernelbase.@)
@@ -6287,6 +6472,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetFileMUIInfo( DWORD flags, const WCHAR *path,
     return TRUE;
 }
 
+
 #ifndef __LIBERNT__
 
 /******************************************************************************
@@ -6303,8 +6489,9 @@ BOOL WINAPI /* DECLSPEC_HOTPATCH */ GetFileMUIPath( DWORD flags, const WCHAR *fi
     return FALSE;
 }
 
-
 #endif
+
+
 
 /******************************************************************************
  *	GetGeoInfoW   (kernelbase.@)
@@ -6654,8 +6841,6 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetNLSVersionEx( NLS_FUNCTION func, const WCHAR *l
     return TRUE;
 }
 
-#ifndef __LIBERNT__
-
 
 /******************************************************************************
  *	GetOEMCP   (kernelbase.@)
@@ -6665,8 +6850,6 @@ UINT WINAPI GetOEMCP(void)
     return oem_cpinfo.CodePage;
 }
 
-
-#endif
 
 /***********************************************************************
  *      GetProcessPreferredUILanguages   (kernelbase.@)
@@ -6739,7 +6922,6 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetStringTypeExW( LCID locale, DWORD type, const W
     return GetStringTypeW( type, src, count, chartype );
 }
 
-#ifndef __LIBERNT__
 
 
 /***********************************************************************
@@ -6759,7 +6941,6 @@ LANGID WINAPI DECLSPEC_HOTPATCH GetSystemDefaultLangID(void)
     return LANGIDFROMLCID( GetSystemDefaultLCID() );
 }
 
-#endif
 
 /***********************************************************************
  *	GetSystemDefaultLocaleName   (kernelbase.@)
@@ -6776,7 +6957,6 @@ INT WINAPI DECLSPEC_HOTPATCH GetSystemDefaultLocaleName( LPWSTR name, INT count 
     return get_locale_info( system_locale, system_lcid, LOCALE_SNAME, name, count );
 }
 
-#ifndef __LIBERNT__
 
 /***********************************************************************
  *	GetSystemDefaultUILanguage   (kernelbase.@)
@@ -6789,7 +6969,6 @@ LANGID WINAPI DECLSPEC_HOTPATCH GetSystemDefaultUILanguage(void)
 }
 
 
-#endif
 
 /***********************************************************************
  *      GetSystemPreferredUILanguages   (kernelbase.@)
@@ -6901,6 +7080,8 @@ done:
 }
 
 
+#endif
+
 /***********************************************************************
  *	GetUserDefaultLCID   (kernelbase.@)
  */
@@ -6918,7 +7099,6 @@ LANGID WINAPI DECLSPEC_HOTPATCH GetUserDefaultLangID(void)
     return LANGIDFROMLCID( GetUserDefaultLCID() );
 }
 
-#endif
 
 /***********************************************************************
  *	GetUserDefaultLocaleName   (kernelbase.@)
@@ -6935,7 +7115,6 @@ INT WINAPI DECLSPEC_HOTPATCH GetUserDefaultLocaleName( LPWSTR name, INT len )
     return get_locale_info( user_locale, user_lcid, LOCALE_SNAME, name, len );
 }
 
-#ifndef __LIBERNT__
 
 /***********************************************************************
  *	GetUserDefaultUILanguage   (kernelbase.@)
@@ -6946,7 +7125,6 @@ LANGID WINAPI DECLSPEC_HOTPATCH GetUserDefaultUILanguage(void)
 }
 
 
-#endif
 
 /******************************************************************************
  *	GetUserGeoID   (kernelbase.@)
@@ -7207,14 +7385,17 @@ BOOL WINAPI DECLSPEC_HOTPATCH IsNormalizedString( NORM_FORM form, const WCHAR *s
     return res;
 }
 
-#ifndef __LIBERNT__
-
 
 /******************************************************************************
  *	IsValidCodePage   (kernelbase.@)
  */
 BOOL WINAPI DECLSPEC_HOTPATCH IsValidCodePage( UINT codepage )
 {
+#ifdef __LIBERNT__
+    DWORD error = GetLastError();
+    BOOL valid;
+#endif
+
     switch (codepage)
     {
     case CP_ACP:
@@ -7223,7 +7404,13 @@ BOOL WINAPI DECLSPEC_HOTPATCH IsValidCodePage( UINT codepage )
     case CP_THREAD_ACP:
         return FALSE;
     default:
+#ifdef __LIBERNT__
+        valid = get_codepage_table( codepage ) != NULL;
+        SetLastError( error );
+        return valid;
+#else
         return get_codepage_table( codepage ) != NULL;
+#endif
     }
 }
 
@@ -7266,7 +7453,6 @@ BOOL WINAPI DECLSPEC_HOTPATCH IsValidLocale( LCID lcid, DWORD flags )
 }
 
 
-#endif
 
 /******************************************************************************
  *	IsValidLocaleName   (kernelbase.@)
@@ -7776,19 +7962,53 @@ BOOL WINAPI DECLSPEC_HOTPATCH SetLocaleInfoW( LCID lcid, LCTYPE lctype, const WC
     return FALSE;
 }
 
-#ifndef __LIBERNT__
 
 /***********************************************************************
  *	SetCalendarInfoW   (kernelbase.@)
  */
 INT WINAPI /* DECLSPEC_HOTPATCH */ SetCalendarInfoW( LCID lcid, CALID calendar, CALTYPE type, const WCHAR *data )
 {
+#ifdef __LIBERNT__
+    WCHAR name[11], value[11];
+    ULONG val = 0;
+    int len;
+    const WCHAR *p;
+    LSTATUS res;
+    HKEY key;
+
+    if ((type & ~CAL_USE_CP_ACP) != CAL_ITWODIGITYEARMAX)
+    {
+        SetLastError( ERROR_INVALID_FLAGS );
+        return 0;
+    }
+    if (!data || !data[0] || !GetCalendarInfoW( lcid, calendar, CAL_ITWODIGITYEARMAX, NULL, 0, NULL ))
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return 0;
+    }
+    for (p = data; *p >= '0' && *p <= '9' && val <= 9999; p++) val = val * 10 + (*p - '0');
+    if (*p || val < 99 || val > 9999)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return 0;
+    }
+    swprintf( name, ARRAY_SIZE(name), L"%lu", calendar );
+    len = swprintf( value, ARRAY_SIZE(value), L"%lu", val );
+    if (!(res = RegCreateKeyExW( intl_key, L"Calendars\\TwoDigitYearMax", 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL )))
+    {
+        res = RegSetValueExW( key, name, 0, REG_SZ, (BYTE *)value, (len + 1) * sizeof(WCHAR) );
+        RegCloseKey( key );
+    }
+    if (!res) return 1;
+    SetLastError( ERROR_INTERNAL_ERROR );
+    return 0;
+#else
     FIXME( "(%08lx,%08lx,%08lx,%s): stub\n", lcid, calendar, type, debugstr_w(data) );
     return 0;
+#endif
 }
 
 
-#endif
 
 /***********************************************************************
  *      SetProcessPreferredUILanguages   (kernelbase.@)
@@ -7921,6 +8141,8 @@ BOOL WINAPI DECLSPEC_HOTPATCH TzSpecificLocalTimeToSystemTime( const TIME_ZONE_I
 }
 
 
+#endif
+
 /***********************************************************************
  *	VerLanguageNameA   (kernelbase.@)
  */
@@ -7938,7 +8160,6 @@ DWORD WINAPI DECLSPEC_HOTPATCH VerLanguageNameW( DWORD lang, LPWSTR buffer, DWOR
     return GetLocaleInfoW( MAKELCID( lang, SORT_DEFAULT ), LOCALE_SENGLANGUAGE, buffer, size );
 }
 
-#endif /* !__LIBERNT__ */
 
 /***********************************************************************
  *	WideCharToMultiByte   (kernelbase.@)
@@ -8061,7 +8282,6 @@ BOOL WINAPI SetUserGeoName(PWSTR geo_name)
     return SetUserGeoID( geo->id );
 }
 
-#ifndef __LIBERNT__
 
 static void grouping_to_string( UINT grouping, WCHAR *buffer )
 {
@@ -8232,7 +8452,13 @@ static WCHAR *format_number( WCHAR *end, const WCHAR *value, const WCHAR *decima
 static int get_number_format( const NLS_LOCALE_DATA *locale, DWORD flags, const WCHAR *value,
                               const NUMBERFMTW *format, WCHAR *buffer, int len )
 {
-    WCHAR *num, fmt_decimal[4], fmt_thousand[4], fmt_neg[5], grouping[24], output[256];
+    WCHAR *num, fmt_decimal[4], fmt_thousand[4], fmt_neg[5], grouping[24];
+#ifdef __LIBERNT__
+    WCHAR *output;
+    SIZE_T size;
+#else
+    WCHAR output[256];
+#endif
     const WCHAR *decimal_sep = fmt_decimal, *thousand_sep = fmt_thousand;
     DWORD digits, lzero, order;
     int ret = 0;
@@ -8265,7 +8491,13 @@ static int get_number_format( const NLS_LOCALE_DATA *locale, DWORD flags, const 
         digits = format->NumDigits;
         lzero = format->LeadingZero;
         order = format->NegativeOrder;
+#ifdef __LIBERNT__
+        if (!decimal_sep || !thousand_sep || digits > 9 || lzero > 1 || format->Grouping > 9999 ||
+            !decimal_sep[0] || wcsnlen( decimal_sep, 4 ) > 3 || wcsnlen( thousand_sep, 4 ) > 3 ||
+            order > 4)
+#else
         if (!decimal_sep || !thousand_sep)
+#endif
         {
             SetLastError( ERROR_INVALID_PARAMETER );
             return 0;
@@ -8278,12 +8510,29 @@ static int get_number_format( const NLS_LOCALE_DATA *locale, DWORD flags, const 
         get_locale_info( locale, 0, LOCALE_SNEGATIVESIGN | flags, fmt_neg, ARRAY_SIZE(fmt_neg) );
     }
 
-    if (!(num = format_number( output + ARRAY_SIZE(output) - 6, value,
+#ifdef __LIBERNT__
+    /* A digit can bring a separator of three characters, the rest are the digits after the point, signs and symbols */
+    size = wcslen( value ) * 4 + 64;
+    if (!(output = HeapAlloc( GetProcessHeap(), 0, size * sizeof(WCHAR) )))
+    {
+        SetLastError( ERROR_NOT_ENOUGH_MEMORY );
+        return 0;
+    }
+#else
+    const SIZE_T size = ARRAY_SIZE(output);
+#endif
+
+    if (!(num = format_number( output + size - 6, value,
                                decimal_sep, thousand_sep, grouping, digits, lzero )))
     {
         SetLastError( ERROR_INVALID_PARAMETER );
-        return 0;
+        goto done;
     }
+
+#ifdef __LIBERNT__
+    /* Zero has no sign */
+    if (!num[wcscspn( num, L"123456789" )]) negative = FALSE;
+#endif
 
     if (negative)
     {
@@ -8307,26 +8556,50 @@ static int get_number_format( const NLS_LOCALE_DATA *locale, DWORD flags, const 
             break;
         default:
             SetLastError( ERROR_INVALID_PARAMETER );
-            return 0;
+            goto done;
         }
     }
 
     ret = wcslen( num ) + 1;
-    if (!len) return ret;
+    if (!len) goto done;
     lstrcpynW( buffer, num, len );
     if (ret > len)
     {
         SetLastError( ERROR_INSUFFICIENT_BUFFER );
-        return 0;
+        ret = 0;
     }
+
+done:
+#ifdef __LIBERNT__
+    HeapFree( GetProcessHeap(), 0, output );
+#endif
     return ret;
 }
 
 
-static int get_currency_format( const NLS_LOCALE_DATA *locale, DWORD flags, const WCHAR *value,
+#ifdef __LIBERNT__
+/* An unknown locale takes its data from a locale that may be of another region */
+static BOOL has_locale_region( const WCHAR *name, const NLS_LOCALE_DATA *locale )
+{
+    UNKNOWN_LOCALE unknown;
+    LCID lcid;
+
+    if (get_known_locale_by_name( name, &lcid ) || !ParseUnknownLocaleName( name, &unknown )) return TRUE;
+    return locale->inotneutral && unknown.Region[0] && !wcscmp( unknown.Region, locale_strings + locale->siso3166ctryname + 1 );
+}
+#endif
+
+
+static int get_currency_format( const NLS_LOCALE_DATA *locale, const WCHAR *name, DWORD flags, const WCHAR *value,
                                 const CURRENCYFMTW *format, WCHAR *buffer, int len )
 {
-    WCHAR *num, fmt_decimal[4], fmt_thousand[4], fmt_symbol[13], fmt_neg[5], grouping[20], output[256];
+    WCHAR *num, fmt_decimal[4], fmt_thousand[4], fmt_symbol[13], fmt_neg[5], grouping[20];
+#ifdef __LIBERNT__
+    WCHAR *output;
+    SIZE_T size;
+#else
+    WCHAR output[256];
+#endif
     const WCHAR *decimal_sep = fmt_decimal, *thousand_sep = fmt_thousand, *symbol = fmt_symbol;
     DWORD digits, lzero, pos_order, neg_order;
     int ret = 0;
@@ -8337,6 +8610,9 @@ static int get_currency_format( const NLS_LOCALE_DATA *locale, DWORD flags, cons
     if (!format)
     {
         get_locale_info( locale, 0, LOCALE_SCURRENCY | flags, fmt_symbol, ARRAY_SIZE(fmt_symbol) );
+#ifdef __LIBERNT__
+        if (name && !has_locale_region( name, locale )) wcscpy( fmt_symbol, L"\x00a4" );
+#endif
         get_locale_info( locale, 0, LOCALE_SMONGROUPING | flags, grouping, ARRAY_SIZE(grouping) );
         get_locale_info( locale, 0, LOCALE_SMONDECIMALSEP | flags, fmt_decimal, ARRAY_SIZE(fmt_decimal) );
         get_locale_info( locale, 0, LOCALE_SMONTHOUSANDSEP | flags, fmt_thousand, ARRAY_SIZE(fmt_thousand) );
@@ -8364,7 +8640,13 @@ static int get_currency_format( const NLS_LOCALE_DATA *locale, DWORD flags, cons
         lzero = format->LeadingZero;
         pos_order = format->PositiveOrder;
         neg_order = format->NegativeOrder;
+#ifdef __LIBERNT__
+        if (!decimal_sep || !thousand_sep || !symbol || digits > 9 || lzero > 1 || format->Grouping > 9999 ||
+            !decimal_sep[0] || wcsnlen( decimal_sep, 4 ) > 3 || wcsnlen( thousand_sep, 4 ) > 3 ||
+            wcsnlen( symbol, 13 ) > 12 || pos_order > 3 || neg_order > 15)
+#else
         if (!decimal_sep || !thousand_sep || !symbol)
+#endif
         {
             SetLastError( ERROR_INVALID_PARAMETER );
             return 0;
@@ -8377,12 +8659,29 @@ static int get_currency_format( const NLS_LOCALE_DATA *locale, DWORD flags, cons
         get_locale_info( locale, 0, LOCALE_SNEGATIVESIGN | flags, fmt_neg, ARRAY_SIZE(fmt_neg) );
     }
 
-    if (!(num = format_number( output + ARRAY_SIZE(output) - 20, value,
+#ifdef __LIBERNT__
+    /* A digit can bring a separator of three characters, the rest are the digits after the point, signs and symbols */
+    size = wcslen( value ) * 4 + 64;
+    if (!(output = HeapAlloc( GetProcessHeap(), 0, size * sizeof(WCHAR) )))
+    {
+        SetLastError( ERROR_NOT_ENOUGH_MEMORY );
+        return 0;
+    }
+#else
+    const SIZE_T size = ARRAY_SIZE(output);
+#endif
+
+    if (!(num = format_number( output + size - 20, value,
                                decimal_sep, thousand_sep, grouping, digits, lzero )))
     {
         SetLastError( ERROR_INVALID_PARAMETER );
-        return 0;
+        goto done;
     }
+
+#ifdef __LIBERNT__
+    /* Zero has no sign */
+    if (!num[wcscspn( num, L"123456789" )]) negative = FALSE;
+#endif
 
     if (negative)
     {
@@ -8452,7 +8751,7 @@ static int get_currency_format( const NLS_LOCALE_DATA *locale, DWORD flags, cons
             break;
         default:
             SetLastError( ERROR_INVALID_PARAMETER );
-            return 0;
+            goto done;
         }
     }
     else
@@ -8473,18 +8772,23 @@ static int get_currency_format( const NLS_LOCALE_DATA *locale, DWORD flags, cons
             break;
         default:
             SetLastError( ERROR_INVALID_PARAMETER );
-            return 0;
+            goto done;
         }
     }
 
     ret = wcslen( num ) + 1;
-    if (!len) return ret;
+    if (!len) goto done;
     lstrcpynW( buffer, num, len );
     if (ret > len)
     {
         SetLastError( ERROR_INSUFFICIENT_BUFFER );
-        return 0;
+        ret = 0;
     }
+
+done:
+#ifdef __LIBERNT__
+    HeapFree( GetProcessHeap(), 0, output );
+#endif
     return ret;
 }
 
@@ -8509,18 +8813,193 @@ static int get_pattern_len( const WCHAR *pattern, const WCHAR *accept )
 }
 
 
-static int get_date_format( const NLS_LOCALE_DATA *locale, DWORD flags, const SYSTEMTIME *systime,
+/* Windows 11 takes a format of 255 characters and makes a text of 256 with the terminating NUL */
+#define FORMAT_MAX_LENGTH 256
+
+#ifdef __LIBERNT__
+
+#define DATE_READING_FLAGS (DATE_LTRREADING | DATE_RTLREADING | DATE_AUTOLAYOUT)
+#define DATE_KIND_FLAGS (DATE_SHORTDATE | DATE_LONGDATE | DATE_YEARMONTH)
+
+static int get_date_format( const NLS_LOCALE_DATA *locale, const WCHAR *name, DWORD flags, const SYSTEMTIME *systime,
+                            const WCHAR *format, WCHAR *buffer, int len );
+
+static BOOL check_date_flags( DWORD flags, const WCHAR *format )
+{
+    DWORD reading = flags & DATE_READING_FLAGS, kind = flags & DATE_KIND_FLAGS;
+
+    if ((flags & ~(DATE_READING_FLAGS | DATE_KIND_FLAGS | DATE_USE_ALT_CALENDAR | LOCALE_USE_CP_ACP | LOCALE_NOUSEROVERRIDE)) ||
+        (reading & (reading - 1)) || (kind & (kind - 1)) || (format && (kind || (flags & LOCALE_NOUSEROVERRIDE))))
+    {
+        SetLastError( ERROR_INVALID_FLAGS );
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL check_time_flags( DWORD flags, const WCHAR *format )
+{
+    if ((flags & ~(TIME_NOMINUTESORSECONDS | TIME_NOSECONDS | TIME_NOTIMEMARKER | TIME_FORCE24HOURFORMAT |
+                   LOCALE_USE_CP_ACP | LOCALE_NOUSEROVERRIDE)) || (format && (flags & LOCALE_NOUSEROVERRIDE)))
+    {
+        SetLastError( ERROR_INVALID_FLAGS );
+        return FALSE;
+    }
+    return TRUE;
+}
+
+struct calendar_date
+{
+    CALID id;
+    UINT  year;
+    UINT  month;       /* as a number */
+    UINT  month_name;  /* as an index of the month names */
+    UINT  day;
+};
+
+/* The calendar of a date: the one that the user or the locale has, or the first optional one of the locale */
+static CALID get_date_calendar( const NLS_LOCALE_DATA *locale, DWORD flags )
+{
+    const USHORT *ids = locale_strings + locale->scalendartype;
+    DWORD id = 0;
+
+    if ((flags & DATE_USE_ALT_CALENDAR) && ids[0] > 1 && get_calendar_data( locale, ids[2] )) return ids[2];
+    get_locale_info( locale, 0, LOCALE_ICALENDARTYPE | LOCALE_RETURN_NUMBER | (flags & LOCALE_NOUSEROVERRIDE),
+                     (WCHAR *)&id, sizeof(id) / sizeof(WCHAR) );
+    return get_calendar_data( locale, id ) ? id : CAL_GREGORIAN;
+}
+
+static BOOL get_calendar_date( CALID id, const SYSTEMTIME *time, struct calendar_date *date )
+{
+    CALDATETIME cal;
+
+    date->id = id;
+    date->year = time->wYear;
+    date->month = date->month_name = time->wMonth;
+    date->day = time->wDay;
+
+    switch (id)
+    {
+    case CAL_JAPAN:
+    {
+        const JAPANESE_ERA *era = JapaneseEra_Find( time );
+
+        if (!era) break;
+        date->year -= era->wYear - 1;
+        return TRUE;
+    }
+    case CAL_TAIWAN:
+        if (time->wYear < 1912) break;
+        date->year -= 1911;
+        return TRUE;
+    case CAL_KOREA:
+        date->year += 2333;
+        return TRUE;
+    case CAL_THAI:
+        date->year += 543;
+        return TRUE;
+    case CAL_HIJRI:
+    case CAL_HEBREW:
+    case CAL_PERSIAN:
+    case CAL_UMALQURA:
+        if (time->wYear > CAL_LAST_YEAR) break;
+        if (!CAL_FromDays( id, CAL_DaysFromDate( time->wYear, time->wMonth, time->wDay ), &cal )) return FALSE;
+        date->year = cal.Year;
+        date->month = date->month_name = cal.Month;
+        date->day = cal.Day;
+        /* The seventh name is the one of the second Adar */
+        if (id == CAL_HEBREW && cal.Month > 6 && !CAL_HebrewIsLeapYear( cal.Year )) date->month_name++;
+        return TRUE;
+    default:
+        return TRUE;
+    }
+    SetLastError( ERROR_INVALID_PARAMETER );
+    return FALSE;
+}
+
+/* A number of a Hebrew date in letters, without the thousands */
+static WCHAR *put_hebrew_number( WCHAR *p, UINT val )
+{
+    static const WCHAR units[] = { 0x05d0, 0x05d1, 0x05d2, 0x05d3, 0x05d4, 0x05d5, 0x05d6, 0x05d7, 0x05d8 };
+    static const WCHAR tens[] = { 0x05d9, 0x05db, 0x05dc, 0x05de, 0x05e0, 0x05e1, 0x05e2, 0x05e4, 0x05e6 };
+    WCHAR *start = p;
+
+    for (val %= 1000; val >= 400; val -= 400) *p++ = 0x05ea;
+    if (val >= 100) *p++ = 0x05e7 + val / 100 - 1;
+    val %= 100;
+    if (val == 15 || val == 16)
+    {
+        *p++ = 0x05d8;
+        val -= 9;
+    }
+    else if (val >= 10) *p++ = tens[val / 10 - 1];
+    if (val % 10) *p++ = units[val % 10 - 1];
+
+    if (p - start == 1) *p++ = '\'';
+    else if (p - start > 1)
+    {
+        *p = p[-1];
+        p[-1] = '"';
+        p++;
+    }
+    return p;
+}
+
+/* The mark that goes before each field and each quoted text of a date, 0 for none */
+static WCHAR get_reading_mark( const NLS_LOCALE_DATA *locale, const WCHAR *name, DWORD flags, const SYSTEMTIME *systime, const WCHAR *format )
+{
+    WCHAR plain[256], *p;
+    DWORD layout = 0;
+
+    if (flags & DATE_LTRREADING) return 0x200e;
+    if (flags & DATE_RTLREADING) return 0x200f;
+    if (!(flags & DATE_AUTOLAYOUT)) return 0;
+
+    /* An unknown locale can have another layout than the locale it takes its data from */
+    if (name) GetLocaleInfoEx( name, LOCALE_IREADINGLAYOUT | LOCALE_RETURN_NUMBER, (WCHAR *)&layout, sizeof(layout) / sizeof(WCHAR) );
+    else get_locale_info( locale, 0, LOCALE_IREADINGLAYOUT | LOCALE_RETURN_NUMBER, (WCHAR *)&layout, sizeof(layout) / sizeof(WCHAR) );
+    if (layout != 1) return 0x200e;
+    if (PRIMARYLANGID( locale->ilanguage ) != LANG_HEBREW) return 0x200f;
+
+    /* Windows 11 marks a Hebrew date right-to-left only when it shows Hebrew text */
+    if (!get_date_format( locale, name, flags & ~DATE_READING_FLAGS, systime, format, plain, ARRAY_SIZE(plain) )) return 0x200e;
+    for (p = plain; *p; p++)
+        if ((*p >= 0x0590 && *p <= 0x08ff) || (*p >= 0xfb1d && *p <= 0xfdff) || (*p >= 0xfe70 && *p <= 0xfefe)) return 0x200f;
+    return 0x200e;
+}
+
+#endif
+
+static int get_date_format( const NLS_LOCALE_DATA *locale, const WCHAR *name, DWORD flags, const SYSTEMTIME *systime,
                             const WCHAR *format, WCHAR *buffer, int len )
 {
     DWORD override = flags & LOCALE_NOUSEROVERRIDE;
     DWORD genitive = 0;
-    WCHAR *p, fmt[80], output[256];
+    WCHAR *p, fmt[80], output[FORMAT_MAX_LENGTH * 3];
     SYSTEMTIME time;
     int ret, val, count, i;
+#ifdef __LIBERNT__
+    struct calendar_date date;
+    CALID id;
+    WCHAR mark;
+
+    if (!check_date_flags( flags, format )) return 0;
+    id = get_date_calendar( locale, flags );
+#endif
 
     if (!format)
     {
+#ifdef __LIBERNT__
+        if ((flags & DATE_USE_ALT_CALENDAR) && id != CAL_GREGORIAN)
+        {
+            if (!get_calendar_info( locale, id, (flags & DATE_LONGDATE) ? CAL_SLONGDATE :
+                                    (flags & DATE_YEARMONTH) ? CAL_SYEARMONTH : CAL_SSHORTDATE,
+                                    fmt, ARRAY_SIZE(fmt), NULL )) return 0;
+        }
+        else
+#else
         if (flags & DATE_USE_ALT_CALENDAR) FIXME( "alt calendar not supported\n" );
+#endif
         switch (flags & (DATE_SHORTDATE | DATE_LONGDATE | DATE_YEARMONTH | DATE_MONTHDAY))
         {
         case 0:
@@ -8558,9 +9037,31 @@ static int get_date_format( const NLS_LOCALE_DATA *locale, DWORD flags, const SY
     }
     else GetLocalTime( &time );
 
+#ifdef __LIBERNT__
+    if (!get_calendar_date( id, &time, &date )) return 0;
+    mark = get_reading_mark( locale, name, flags, systime, format );
+#endif
+
+#ifdef __LIBERNT__
+    if (wcsnlen( format, FORMAT_MAX_LENGTH ) >= FORMAT_MAX_LENGTH)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return 0;
+    }
+#endif
+
     for (p = output; *format; format += count)
     {
+#ifdef __LIBERNT__
+        /* No part of a format makes more text than the rest of the buffer takes */
+        if (p - output >= FORMAT_MAX_LENGTH) break;
+#endif
+#ifdef __LIBERNT__
+        count = get_pattern_len( format, L"yMdg" );
+        if (mark && wcschr( L"yMdg'", *format )) *p++ = mark;
+#else
         count = get_pattern_len( format, L"yMd" );
+#endif
 
         switch (*format)
         {
@@ -8573,16 +9074,40 @@ static int get_date_format( const NLS_LOCALE_DATA *locale, DWORD flags, const SY
             break;
 
         case 'y':
+#ifdef __LIBERNT__
+            if (id == CAL_HEBREW) p = put_hebrew_number( p, date.year );
+            else if (id == CAL_JAPAN && date.year == 1 && JapaneseEra_IsFirstYearGannen()) *p++ = 0x5143;
+            else if (id == CAL_JAPAN || id == CAL_TAIWAN)
+                p += swprintf( p, output + ARRAY_SIZE(output) - p, L"%.*u", min( count, 2 ), date.year );
+            else if (count <= 2) p += swprintf( p, output + ARRAY_SIZE(output) - p, L"%.*u", count, date.year % 100 );
+            else p += swprintf( p, output + ARRAY_SIZE(output) - p, L"%u", date.year );
+#else
             p += swprintf( p, output + ARRAY_SIZE(output) - p, L"%02u",
                            (count <= 2) ? time.wYear % 100 : time.wYear );
+#endif
             break;
 
         case 'M':
+#ifdef __LIBERNT__
+            if (count <= 2)
+            {
+                if (id == CAL_HEBREW) p = put_hebrew_number( p, date.month );
+                else p += swprintf( p, output + ARRAY_SIZE(output) - p, L"%.*u", count, date.month );
+                break;
+            }
+            if (id != CAL_GREGORIAN)
+            {
+                val = (count == 3 ? CAL_SABBREVMONTHNAME1 : CAL_SMONTHNAME1) + date.month_name - 1;
+                if ((i = get_calendar_info( locale, id, val, p, output + ARRAY_SIZE(output) - p, NULL ))) p += i - 1;
+                break;
+            }
+#else
             if (count <= 2)
             {
                 p += swprintf( p, output + ARRAY_SIZE(output) - p, L"%.*u", count, time.wMonth );
                 break;
             }
+#endif
             val = (count == 3 ? LOCALE_SABBREVMONTHNAME1 : LOCALE_SMONTHNAME1) + time.wMonth - 1;
             if (!genitive)
             {
@@ -8602,15 +9127,46 @@ static int get_date_format( const NLS_LOCALE_DATA *locale, DWORD flags, const SY
             if (count <= 2)
             {
                 genitive = LOCALE_RETURN_GENITIVE_NAMES;
+#ifdef __LIBERNT__
+                if (id == CAL_HEBREW) p = put_hebrew_number( p, date.day );
+                else p += swprintf( p, output + ARRAY_SIZE(output) - p, L"%.*u", count, date.day );
+#else
                 p += swprintf( p, output + ARRAY_SIZE(output) - p, L"%.*u", count, time.wDay );
+#endif
                 break;
             }
             genitive = 0;
+#ifdef __LIBERNT__
+            if (id != CAL_GREGORIAN)
+            {
+                val = (count == 3 ? CAL_SABBREVDAYNAME1 : CAL_SDAYNAME1) + (time.wDayOfWeek + 6) % 7;
+                if ((i = get_calendar_info( locale, id, val, p, output + ARRAY_SIZE(output) - p, NULL ))) p += i - 1;
+                break;
+            }
+#endif
             val = (count == 3 ? LOCALE_SABBREVDAYNAME1 : LOCALE_SDAYNAME1) + (time.wDayOfWeek + 6) % 7;
             p += get_locale_info( locale, 0, val | override, p, output + ARRAY_SIZE(output) - p ) - 1;
             break;
 
         case 'g':
+#ifdef __LIBERNT__
+            if (id == CAL_JAPAN)
+            {
+                p += swprintf( p, output + ARRAY_SIZE(output) - p, L"%s", JapaneseEra_Find( &time )->szEraName );
+                break;
+            }
+            if (id != CAL_GREGORIAN)
+            {
+                if ((i = get_calendar_info( locale, id, CAL_SERASTRING, p, output + ARRAY_SIZE(output) - p, NULL ))) p += i - 1;
+                break;
+            }
+            if (PRIMARYLANGID( locale->ilanguage ) == LANG_JAPANESE)
+            {
+                *p++ = 0x897f;
+                *p++ = 0x66a6;
+                break;
+            }
+#endif
             p += locale_return_string( count >= 2 ? locale->serastring : locale->sabbreverastring,
                                        override, p, output + ARRAY_SIZE(output) - p ) - 1;
             break;
@@ -8623,6 +9179,13 @@ static int get_date_format( const NLS_LOCALE_DATA *locale, DWORD flags, const SY
     *p++ = 0;
     ret = p - output;
 
+#ifdef __LIBERNT__
+    if (ret > FORMAT_MAX_LENGTH)
+    {
+        if (len) SetLastError( ERROR_INVALID_PARAMETER );
+        return 0;
+    }
+#endif
     if (!len) return ret;
     lstrcpynW( buffer, output, len );
     if (ret > len)
@@ -8638,10 +9201,14 @@ static int get_time_format( const NLS_LOCALE_DATA *locale, DWORD flags, const SY
                             const WCHAR *format, WCHAR *buffer, int len )
 {
     DWORD override = flags & LOCALE_NOUSEROVERRIDE;
-    WCHAR *p, *last, fmt[80], output[256];
+    WCHAR *p, *last, fmt[80], output[FORMAT_MAX_LENGTH * 3];
     SYSTEMTIME time;
     int i, ret, val, count;
     BOOL skip = FALSE;
+
+#ifdef __LIBERNT__
+    if (!check_time_flags( flags, format )) return 0;
+#endif
 
     if (!format)
     {
@@ -8665,8 +9232,20 @@ static int get_time_format( const NLS_LOCALE_DATA *locale, DWORD flags, const SY
     }
     else GetLocalTime( &time );
 
+#ifdef __LIBERNT__
+    if (wcsnlen( format, FORMAT_MAX_LENGTH ) >= FORMAT_MAX_LENGTH)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return 0;
+    }
+#endif
+
     for (p = last = output; *format; format += count)
     {
+#ifdef __LIBERNT__
+        /* No part of a format makes more text than the rest of the buffer takes */
+        if (p - output >= FORMAT_MAX_LENGTH) break;
+#endif
         count = get_pattern_len( format, L"Hhmst" );
 
         switch (*format)
@@ -8737,6 +9316,13 @@ static int get_time_format( const NLS_LOCALE_DATA *locale, DWORD flags, const SY
     *p++ = 0;
     ret = p - output;
 
+#ifdef __LIBERNT__
+    if (ret > FORMAT_MAX_LENGTH)
+    {
+        if (len) SetLastError( ERROR_INVALID_PARAMETER );
+        return 0;
+    }
+#endif
     if (!len) return ret;
     lstrcpynW( buffer, output, len );
     if (ret > len)
@@ -8802,7 +9388,7 @@ int WINAPI GetCurrencyFormatW( LCID lcid, DWORD flags, const WCHAR *value,
     }
 
     TRACE( "(%04lx,%lx,%s,%p,%p,%d)\n", lcid, flags, debugstr_w(value), format, buffer, len );
-    return get_currency_format( locale, flags, value, format, buffer, len );
+    return get_currency_format( locale, NULL, flags, value, format, buffer, len );
 }
 
 
@@ -8822,7 +9408,7 @@ int WINAPI GetCurrencyFormatEx( const WCHAR *name, DWORD flags, const WCHAR *val
     }
 
     TRACE( "(%s,%lx,%s,%p,%p,%d)\n", debugstr_w(name), flags, debugstr_w(value), format, buffer, len );
-    return get_currency_format( locale, flags, value, format, buffer, len );
+    return get_currency_format( locale, name, flags, value, format, buffer, len );
 }
 
 
@@ -8833,7 +9419,7 @@ int WINAPI GetDateFormatA( LCID lcid, DWORD flags, const SYSTEMTIME *time,
                            const char *format, char *buffer, int len )
 {
     UINT cp = get_lcid_codepage( lcid, flags );
-    WCHAR formatW[128], output[128];
+    WCHAR formatW[FORMAT_MAX_LENGTH], output[FORMAT_MAX_LENGTH];
     int ret;
 
     TRACE( "(0x%04lx,0x%08lx,%p,%s,%p,%d)\n", lcid, flags, time, debugstr_a(format), buffer, len );
@@ -8843,9 +9429,21 @@ int WINAPI GetDateFormatA( LCID lcid, DWORD flags, const SYSTEMTIME *time,
         SetLastError( ERROR_INVALID_PARAMETER );
         return 0;
     }
+#ifdef __LIBERNT__
+    /* An 8-bit string cannot carry the marks */
+    if (flags & (DATE_LTRREADING | DATE_RTLREADING))
+    {
+        SetLastError( ERROR_INVALID_FLAGS );
+        return 0;
+    }
+#endif
     if (format)
     {
-        MultiByteToWideChar( cp, 0, format, -1, formatW, ARRAY_SIZE(formatW) );
+        if (!MultiByteToWideChar( cp, 0, format, -1, formatW, ARRAY_SIZE(formatW) ))
+        {
+            SetLastError( ERROR_INVALID_PARAMETER );
+            return 0;
+        }
         ret = GetDateFormatW( lcid, flags, time, formatW, output, ARRAY_SIZE(output) );
     }
     else ret = GetDateFormatW( lcid, flags, time, NULL, output, ARRAY_SIZE(output) );
@@ -8870,7 +9468,7 @@ int WINAPI GetDateFormatW( LCID lcid, DWORD flags, const SYSTEMTIME *systime,
     }
 
     TRACE( "(%04lx,%lx,%p,%s,%p,%d)\n", lcid, flags, systime, debugstr_w(format), buffer, len );
-    return get_date_format( locale, flags, systime, format, buffer, len );
+    return get_date_format( locale, NULL, flags, systime, format, buffer, len );
 }
 
 
@@ -8890,7 +9488,7 @@ int WINAPI GetDateFormatEx( const WCHAR *name, DWORD flags, const SYSTEMTIME *sy
     }
 
     TRACE( "(%s,%lx,%p,%s,%p,%d)\n", debugstr_w(name), flags, systime, debugstr_w(format), buffer, len );
-    return get_date_format( locale, flags, systime, format, buffer, len );
+    return get_date_format( locale, name, flags, systime, format, buffer, len );
 }
 
 
@@ -8901,7 +9499,7 @@ int WINAPI GetTimeFormatA( LCID lcid, DWORD flags, const SYSTEMTIME *time,
                            const char *format, char *buffer, int len )
 {
     UINT cp = get_lcid_codepage( lcid, flags );
-    WCHAR formatW[128], output[128];
+    WCHAR formatW[FORMAT_MAX_LENGTH], output[FORMAT_MAX_LENGTH];
     int ret;
 
     TRACE( "(0x%04lx,0x%08lx,%p,%s,%p,%d)\n", lcid, flags, time, debugstr_a(format), buffer, len );
@@ -8913,7 +9511,11 @@ int WINAPI GetTimeFormatA( LCID lcid, DWORD flags, const SYSTEMTIME *time,
     }
     if (format)
     {
-        MultiByteToWideChar( cp, 0, format, -1, formatW, ARRAY_SIZE(formatW) );
+        if (!MultiByteToWideChar( cp, 0, format, -1, formatW, ARRAY_SIZE(formatW) ))
+        {
+            SetLastError( ERROR_INVALID_PARAMETER );
+            return 0;
+        }
         ret = GetTimeFormatW( lcid, flags, time, formatW, output, ARRAY_SIZE(output) );
     }
     else ret = GetTimeFormatW( lcid, flags, time, NULL, output, ARRAY_SIZE(output) );
@@ -8960,4 +9562,3 @@ int WINAPI GetTimeFormatEx( const WCHAR *name, DWORD flags, const SYSTEMTIME *sy
     TRACE( "(%s,%lx,%p,%s,%p,%d)\n", debugstr_w(name), flags, systime, debugstr_w(format), buffer, len );
     return get_time_format( locale, flags, systime, format, buffer, len );
 }
-#endif /* __LIBERNT__ */

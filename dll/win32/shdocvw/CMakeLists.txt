@@ -25,7 +25,7 @@ add_library(shdocvw MODULE
     ${CMAKE_CURRENT_BINARY_DIR}/shdocvw.def)
 
 target_include_directories(shdocvw BEFORE PRIVATE
-    ${REACTOS_SOURCE_DIR}/sdk/include/wine
+    ${LIBERNT_SOURCE_DIR}/sdk/include/wine
 )
 
 set_module_type(shdocvw win32dll UNICODE)
@@ -34,7 +34,7 @@ add_delay_importlibs(shdocvw version shell32 user32 gdi32 ole32 oleaut32 ieframe
 add_importlibs(shdocvw shlwapi advapi32 msvcrt comctl32 kernel32 ntdll)
 add_dependencies(shdocvw stdole2)
 add_pch(shdocvw precomp.h SOURCE)
-add_cd_file(TARGET shdocvw DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET shdocvw DESTINATION libernt/system32 FOR all)
 
 add_library(shdocvw_sublib OBJECT
     CAdminToolsFolder.cpp

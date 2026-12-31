@@ -4033,12 +4033,12 @@ static HRESULT WINAPI bytestream_file_GetCapabilities(IMFByteStream *iface, DWOR
 static HRESULT WINAPI bytestream_file_SetLength(IMFByteStream *iface, QWORD length)
 {
 #ifdef __LIBERNT__
-    if (!bytestream_file_is_open(impl_from_IMFByteStream(iface)))
-        return E_UNEXPECTED;
-#endif
+    return bytestream_file_set_length(impl_from_IMFByteStream(iface), length);
+#else
     FIXME("%p, %s\n", iface, wine_dbgstr_longlong(length));
 
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI bytestream_GetCurrentPosition(IMFByteStream *iface, QWORD *position)
@@ -4245,12 +4245,12 @@ static HRESULT WINAPI bytestream_Seek(IMFByteStream *iface, MFBYTESTREAM_SEEK_OR
 static HRESULT WINAPI bytestream_file_Flush(IMFByteStream *iface)
 {
 #ifdef __LIBERNT__
-    if (!bytestream_file_is_open(impl_from_IMFByteStream(iface)))
-        return E_INVALIDARG;
-#endif
+    return bytestream_file_flush(impl_from_IMFByteStream(iface));
+#else
     FIXME("%p\n", iface);
 
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI bytestream_file_Close(IMFByteStream *iface)

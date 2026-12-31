@@ -9,7 +9,7 @@ foreach(Header windef.h winbase.h winsock2.h ws2tcpip.h tchar.h iphlpapi.h)
 endforeach()
 add_executable(nslookup_reply t_reply.c)
 target_include_directories(nslookup_reply PRIVATE ${NSLOOKUP_STUB_DIR} ${CMAKE_CURRENT_SOURCE_DIR}
-                           ${REACTOS_HOST_SOURCE_ROOT}/base/applications/network/nslookup)
+                           ${LIBERNT_HOST_SOURCE_ROOT}/base/applications/network/nslookup)
 target_compile_options(nslookup_reply PRIVATE -std=gnu11 -g -O1 -fno-strict-aliasing -fsanitize=address -w)
 target_link_options(nslookup_reply PRIVATE -fsanitize=address)
 add_test(NAME nslookup.reply COMMAND nslookup_reply)
