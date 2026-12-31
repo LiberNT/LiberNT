@@ -9,6 +9,7 @@
 
 #include <hostrt.h>
 #include <pthread.h>
+#include <sched.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -16,6 +17,34 @@ static pthread_mutex_t State = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t Changed = PTHREAD_COND_INITIALIZER;
 static ULONG Blocked;
 static BOOLEAN HoldWoken; /* A thread that has waited for data goes on once this is cleared */
+
+/* The runtime knows one thread only: it takes a lock that is held for a mistake, and counts in steps that another thread may cut */
+VOID
+KefAcquireSpinLockAtDpcLevel(PKSPIN_LOCK SpinLock)
+{
+    HOST_CHECK(KeGetCurrentIrql() >= DISPATCH_LEVEL);
+    while (__atomic_exchange_n(SpinLock, 1, __ATOMIC_ACQUIRE))
+        sched_yield();
+}
+
+BOOLEAN
+ExAcquireRundownProtection(PEX_RUNDOWN_REF RunRef)
+{
+    ULONG_PTR Count = __atomic_load_n(&RunRef->Count, __ATOMIC_ACQUIRE);
+
+    while (!(Count & 1))
+    {
+        if (__atomic_compare_exchange_n(&RunRef->Count, &Count, Count + 2, FALSE, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+VOID
+ExReleaseRundownProtection(PEX_RUNDOWN_REF RunRef)
+{
+    HOST_CHECK(__atomic_fetch_sub(&RunRef->Count, 2, __ATOMIC_ACQ_REL) >= 2);
+}
 
 VOID
 KeInitializeEvent(PRKEVENT Event, EVENT_TYPE Type, BOOLEAN Signaled)
