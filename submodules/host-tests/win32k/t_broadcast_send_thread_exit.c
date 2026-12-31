@@ -38,10 +38,10 @@ PW32K_WINDOW W32kValidateWindow(HWND Handle) { return Handle == WINDOW_HANDLE ? 
 PVOID NTAPI PsGetCurrentThreadTeb(VOID) { return NULL; }
 BOOLEAN W32kIsHooked(INT Id) { (VOID)Id; return FALSE; }
 
-VOID W32kCallWndProcHooks(INT Id, PW32K_WINDOW Target, UINT Message, WPARAM WParam, LPARAM LParam, BOOLEAN KernelLParam,
+VOID W32kCallWndProcHooks(INT Id, PW32K_WINDOW Target, UINT Message, WPARAM WParam, LPARAM LParam, SIZE_T Packed,
                           BOOLEAN OtherThread, LRESULT Result)
 {
-    (VOID)Id; (VOID)Target; (VOID)Message; (VOID)WParam; (VOID)LParam; (VOID)KernelLParam; (VOID)OtherThread; (VOID)Result;
+    (VOID)Id; (VOID)Target; (VOID)Message; (VOID)WParam; (VOID)LParam; (VOID)Packed; (VOID)OtherThread; (VOID)Result;
 }
 
 VOID NTAPI W32kReferenceUserObject(PVOID Object)

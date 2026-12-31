@@ -99,7 +99,7 @@ static VOID TestReturningHook(VOID)
 {
     HookFrees = 0;
     W32kEnterUserExclusive();
-    W32kCallWndProcHooks(WH_CALLWNDPROC, &Window, WM_USER, 1, 2, FALSE, FALSE, 0);
+    W32kCallWndProcHooks(WH_CALLWNDPROC, &Window, WM_USER, 1, 2, 0, FALSE, 0);
     W32kLeaveUser();
     HOST_CHECK(Callbacks == 1);
     HOST_CHECK_MSG(HookFrees == 2, "a returning hook call frees %lu buffers", (unsigned long)HookFrees);
@@ -114,7 +114,7 @@ static DECLSPEC_NOINLINE VOID CallBelowPad(VOID)
     volatile UCHAR Pad[64 * 1024];
 
     Pad[0] = 0;
-    W32kCallWndProcHooks(WH_CALLWNDPROC, &Window, WM_USER, 3, 4, FALSE, FALSE, 0);
+    W32kCallWndProcHooks(WH_CALLWNDPROC, &Window, WM_USER, 3, 4, 0, FALSE, 0);
     HOST_CHECK_MSG(FALSE, "the hook call returned from a dead thread");
 }
 
