@@ -13,22 +13,52 @@ HANDLE WsSockHeap;
 HINSTANCE WsDllHandle;
 DWORD GlobalTlsIndex = TLS_OUT_OF_INDEXES;
 
-BOOL
-APIENTRY
-Ws2HelpDllMain(HANDLE Module, DWORD Reason, LPVOID Reserved);
+BOOL APIENTRY Ws2HelpDllMain(HANDLE Module, DWORD Reason, LPVOID Reserved);
+
+typedef VOID (WSAAPI *PART_ROUTINE)(VOID);
+
+/* The parts of the library that work for the whole process, in the order they start. They stop the other way round */
+static const struct
+{
+    PART_ROUTINE Start, EndThread, Stop;
+} Parts[] =
+{
+    { WsCreateStartupSynchronization, NULL, WsDestroyStartupSynchronization },
+    { WsAsyncGlobalInitialize, NULL, WsAsyncGlobalTerminate },
+    { WsRasInitializeAutodial, NULL, WsRasUninitializeAutodial },
+    { NULL, NULL, WsSockCleanup },
+    { NULL, WsThreadDestroyCurrentThread, WsThreadCleanup },
+};
+
+static void
+EndThread(void)
+{
+    DWORD Index;
+
+    for (Index = 0; Index < _countof(Parts); ++Index)
+    {
+        if (Parts[Index].EndThread)
+            Parts[Index].EndThread();
+    }
+}
 
 static BOOL
 Attach(HANDLE Module)
 {
-    GlobalTlsIndex = TlsAlloc();
-    if (GlobalTlsIndex == TLS_OUT_OF_INDEXES)
+    DWORD Index = TlsAlloc();
+
+    if (Index == TLS_OUT_OF_INDEXES)
         return FALSE;
 
-    Ws2HelpDllMain(Module, DLL_PROCESS_ATTACH, NULL);
+    GlobalTlsIndex = Index;
     WsSockHeap = GetProcessHeap();
-    WsCreateStartupSynchronization();
-    WsAsyncGlobalInitialize();
-    WsRasInitializeAutodial();
+    Ws2HelpDllMain(Module, DLL_PROCESS_ATTACH, NULL);
+    for (Index = 0; Index < _countof(Parts); ++Index)
+    {
+        if (Parts[Index].Start)
+            Parts[Index].Start();
+    }
+
     WsDllHandle = Module;
     return TRUE;
 }
@@ -38,21 +68,21 @@ static void
 Unload(HANDLE Module)
 {
     PWSPROCESS Process;
+    DWORD Index;
 
     /* TODO: free the thread objects of the other threads */
-    WsThreadDestroyCurrentThread();
+    EndThread();
 
     Process = WsGetProcess();
     if (Process)
         WsProcDelete(Process);
 
-    WsThreadCleanup();
-    WsSockCleanup();
-    WsAsyncGlobalTerminate();
-    WsDestroyStartupSynchronization();
-    TlsFree(GlobalTlsIndex);
+    for (Index = _countof(Parts); Index > 0; --Index)
+        Parts[Index - 1].Stop();
+
+    Index = GlobalTlsIndex;
     GlobalTlsIndex = TLS_OUT_OF_INDEXES;
-    WsRasUninitializeAutodial();
+    TlsFree(Index);
     Ws2HelpDllMain(Module, DLL_PROCESS_DETACH, NULL);
 }
 
@@ -66,7 +96,7 @@ DllMain(HANDLE Module, DWORD Reason, LPVOID Reserved)
             return Attach(Module);
 
         case DLL_THREAD_DETACH:
-            WsThreadDestroyCurrentThread();
+            EndThread();
             break;
 
         case DLL_PROCESS_DETACH:
@@ -81,8 +111,8 @@ DllMain(HANDLE Module, DWORD Reason, LPVOID Reserved)
                 Unload(Module);
 
             /* FIXME: the calls fail with WSANOTINITIALISED instead of WSASYSNOTREADY */
-            CurrentWsProcess = NULL;
-            WsDllHandle = NULL;
+            InterlockedExchangePointer((PVOID *)&CurrentWsProcess, NULL);
+            InterlockedExchangePointer((PVOID *)&WsDllHandle, NULL);
             break;
 
         default:

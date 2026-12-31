@@ -120,14 +120,14 @@ FixList(PCHAR **List, ULONG_PTR Base)
 }
 
 static PHOSTENT
-FindHost(PWSTHREAD Thread, LPCGUID Class, PCHAR Name, DWORD NotFoundError)
+FindHost(PWSTHREAD Caller, LPCGUID Class, PCHAR Name, DWORD NotFoundError)
 {
     PHOSTENT Host = NULL;
     LOOKUP Lookup;
 
     if (FindFirst(&Lookup, Class, Name, FALSE))
     {
-        Host = WsThreadBlobToHostent(Thread, Lookup.Set->lpBlob);
+        Host = WsThreadBlobToHostent(Caller, Lookup.Set->lpBlob);
         if (Host)
         {
             if (Host->h_name)
@@ -147,14 +147,14 @@ FindHost(PWSTHREAD Thread, LPCGUID Class, PCHAR Name, DWORD NotFoundError)
 }
 
 static PSERVENT
-FindService(PWSTHREAD Thread, PCHAR Name)
+FindService(PWSTHREAD Caller, PCHAR Name)
 {
     PSERVENT Service = NULL;
     LOOKUP Lookup;
 
     if (FindFirst(&Lookup, &IANAGuid, Name, FALSE))
     {
-        Service = WsThreadBlobToServent(Thread, Lookup.Set->lpBlob);
+        Service = WsThreadBlobToServent(Caller, Lookup.Set->lpBlob);
         if (Service)
         {
             Service->s_name = (PCHAR)((ULONG_PTR)Service->s_name + (ULONG_PTR)Service);
@@ -172,10 +172,10 @@ FindService(PWSTHREAD Thread, PCHAR Name)
 }
 
 static BOOL
-EnterCall(PWSTHREAD *Thread)
+EnterCall(PWSTHREAD *Caller)
 {
     PWSPROCESS Process;
-    INT Error = WsApiProlog(&Process, Thread);
+    INT Error = WsApiProlog(&Process, Caller);
 
     if (Error == ERROR_SUCCESS)
         return TRUE;
@@ -189,25 +189,25 @@ WSAAPI
 gethostbyname(IN const char FAR *name)
 {
     CHAR LocalName[LOCAL_NAME_LENGTH];
-    PWSTHREAD Thread;
+    PWSTHREAD Caller;
     PHOSTENT Host;
     ULONG Address;
 
-    if (!EnterCall(&Thread))
+    if (!EnterCall(&Caller))
         return NULL;
 
     if (name && *name)
     {
-        Host = FindHost(Thread, &HostAddrByNameGuid, (PCHAR)name, WSAHOST_NOT_FOUND);
+        Host = FindHost(Caller, &HostAddrByNameGuid, (PCHAR)name, WSAHOST_NOT_FOUND);
     }
     else
     {
         if (gethostname(LocalName, sizeof(LocalName)) != ERROR_SUCCESS)
             return NULL;
 
-        Host = FindHost(Thread, &HostAddrByNameGuid, LocalName, WSAHOST_NOT_FOUND);
+        Host = FindHost(Caller, &HostAddrByNameGuid, LocalName, WSAHOST_NOT_FOUND);
         if (!Host)
-            Host = FindHost(Thread, &HostAddrByNameGuid, NULL, WSAHOST_NOT_FOUND);
+            Host = FindHost(Caller, &HostAddrByNameGuid, NULL, WSAHOST_NOT_FOUND);
     }
 
     /* Tell the dialer which address was found */
@@ -228,9 +228,9 @@ gethostbyaddr(IN const char FAR *addr, IN int len, IN int type)
     CHAR Text[ADDRESS_LENGTH];
     IN6_ADDR Address6;
     IN_ADDR Address4;
-    PWSTHREAD Thread;
+    PWSTHREAD Caller;
 
-    if (!EnterCall(&Thread))
+    if (!EnterCall(&Caller))
         return NULL;
 
     if (!addr || (type == AF_INET6 && len != sizeof(Address6)))
@@ -250,7 +250,7 @@ gethostbyaddr(IN const char FAR *addr, IN int len, IN int type)
         RtlIpv4AddressToStringA(&Address4, Text);
     }
 
-    return FindHost(Thread, &AddressGuid, Text, WSANO_DATA);
+    return FindHost(Caller, &AddressGuid, Text, WSANO_DATA);
 }
 
 INT
@@ -258,13 +258,13 @@ WSAAPI
 gethostname(OUT char FAR *name, IN INT namelen)
 {
     DWORD Error = ERROR_SUCCESS, Length;
-    PWSTHREAD Thread;
+    PWSTHREAD Caller;
     LOOKUP Lookup;
 
-    if (!EnterCall(&Thread))
+    if (!EnterCall(&Caller))
         return SOCKET_ERROR;
 
-    if (!name || namelen < 1)
+    if (namelen < 1 || !name)
     {
         SetLastError(WSAEFAULT);
         return SOCKET_ERROR;
@@ -308,14 +308,14 @@ WSAAPI
 GetHostNameW(OUT PWSTR name, IN INT namelen)
 {
     DWORD Error = ERROR_SUCCESS, Length;
-    PWSTHREAD Thread;
+    PWSTHREAD Caller;
     LOOKUP Lookup;
     PCWSTR Found;
 
-    if (!EnterCall(&Thread))
+    if (!EnterCall(&Caller))
         return SOCKET_ERROR;
 
-    if (!name || namelen < 1)
+    if (namelen < 1 || !name)
     {
         SetLastError(WSAEFAULT);
         return SOCKET_ERROR;
@@ -359,11 +359,11 @@ PSERVENT
 WSAAPI
 getservbyport(IN int port, IN const char FAR *proto)
 {
-    PWSTHREAD Thread;
+    PWSTHREAD Caller;
     PSERVENT Service;
     PCHAR Name;
 
-    if (!EnterCall(&Thread))
+    if (!EnterCall(&Caller))
         return NULL;
 
     if (!proto)
@@ -377,7 +377,7 @@ getservbyport(IN int port, IN const char FAR *proto)
     }
 
     sprintf(Name, "%u/%s", ntohs((USHORT)port), proto);
-    Service = FindService(Thread, Name);
+    Service = FindService(Caller, Name);
     HeapFree(WsSockHeap, 0, Name);
     return Service;
 }
@@ -386,11 +386,11 @@ PSERVENT
 WSAAPI
 getservbyname(IN const char FAR *name, IN const char FAR *proto)
 {
-    PWSTHREAD Thread;
+    PWSTHREAD Caller;
     PSERVENT Service;
     PCHAR Name;
 
-    if (!EnterCall(&Thread))
+    if (!EnterCall(&Caller))
         return NULL;
 
     if (!name)
@@ -410,7 +410,7 @@ getservbyname(IN const char FAR *name, IN const char FAR *proto)
     }
 
     sprintf(Name, "%s/%s", name, proto);
-    Service = FindService(Thread, Name);
+    Service = FindService(Caller, Name);
     HeapFree(WsSockHeap, 0, Name);
     return Service;
 }
@@ -418,9 +418,9 @@ getservbyname(IN const char FAR *name, IN const char FAR *proto)
 static BOOL
 EnterAsyncCall(VOID)
 {
-    PWSTHREAD Thread;
+    PWSTHREAD Caller;
 
-    if (!EnterCall(&Thread))
+    if (!EnterCall(&Caller))
         return FALSE;
 
     if (WsAsyncCheckAndInitThread())
@@ -578,10 +578,10 @@ INT
 WSAAPI
 WSACancelAsyncRequest(IN HANDLE hAsyncTaskHandle)
 {
-    PWSTHREAD Thread;
+    PWSTHREAD Caller;
     INT Error;
 
-    if (!EnterCall(&Thread))
+    if (!EnterCall(&Caller))
         return SOCKET_ERROR;
 
     Error = WsAsyncCancelRequest(hAsyncTaskHandle);

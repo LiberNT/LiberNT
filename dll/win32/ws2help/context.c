@@ -123,17 +123,17 @@ GrowBucket(PCONTEXT_BUCKET Bucket, PWAH_HANDLE Context)
 }
 
 static VOID
-DeleteTable(PCONTEXT_TABLE Table, DWORD Buckets)
+DeleteTable(PCONTEXT_TABLE OldTable, DWORD Buckets)
 {
     while (Buckets--)
     {
-        if (Table->Buckets[Buckets].Contexts)
-            HeapFree(GlobalHeap, 0, Table->Buckets[Buckets].Contexts);
+        if (OldTable->Buckets[Buckets].Contexts)
+            HeapFree(GlobalHeap, 0, OldTable->Buckets[Buckets].Contexts);
 
-        DeleteCriticalSection(&Table->Buckets[Buckets].ChangeLock);
+        DeleteCriticalSection(&OldTable->Buckets[Buckets].ChangeLock);
     }
 
-    HeapFree(GlobalHeap, 0, Table);
+    HeapFree(GlobalHeap, 0, OldTable);
 }
 
 DWORD

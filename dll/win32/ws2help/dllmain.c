@@ -28,7 +28,8 @@ ReadSetting(HKEY Key, LPCSTR Name, PDWORD Value)
 }
 
 /* The table of handles has a power of two of buckets, the highest one that the setting contains */
-static void
+/* Each setting has a default, so this does not fail */
+static BOOL
 ReadSettings(void)
 {
     NT_PRODUCT_TYPE Product;
@@ -61,6 +62,7 @@ ReadSettings(void)
 
     gHandleToIndexMask = min(max(Buckets, Least), Most) - 1;
     gdwSpinCount = min(SpinCount, MOST_SPIN_COUNT);
+    return TRUE;
 }
 
 DWORD
@@ -70,8 +72,7 @@ Ws2helpInitialize(VOID)
     EnterCriticalSection(&StartupLock);
     if (!Ws2helpInitialized)
     {
-        ReadSettings();
-        Ws2helpInitialized = TRUE;
+        Ws2helpInitialized = ReadSettings();
     }
 
     LeaveCriticalSection(&StartupLock);
@@ -83,10 +84,12 @@ BOOL
 APIENTRY
 Ws2HelpDllMain(HANDLE Module, DWORD Reason, LPVOID Reserved)
 {
+    HANDLE Heap = GetProcessHeap();
+
     if (Reason == DLL_PROCESS_ATTACH)
     {
-        GlobalHeap = GetProcessHeap();
         InitializeCriticalSection(&StartupLock);
+        GlobalHeap = Heap;
     }
     else if (Reason == DLL_PROCESS_DETACH)
     {
