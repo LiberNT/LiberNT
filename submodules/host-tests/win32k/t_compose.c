@@ -1701,6 +1701,30 @@ static VOID PresentWhileWaiting(PVOID Object)
     CurrentProcess = (PEPROCESS)&AppProcessObject;
 }
 
+static VOID PresentCommitWhileWaiting(PVOID Object)
+{
+    PDISPATCHER_HEADER Header = Object;
+
+    HOST_CHECK(Pull() == STATUS_SUCCESS && Frame.Header.DCompPending);
+    CommitPending = FALSE;
+    HOST_CHECK_MSG(Header->SignalState == 0, "the frame pull releases DwmFlush before the commit is presented");
+    CurrentProcess = (PEPROCESS)&DwmProcessObject;
+    HOST_CHECK(DwmEscape(W32kDwmPresented, DWM_PRESENTED_FRAME) == STATUS_SUCCESS);
+    CurrentProcess = (PEPROCESS)&AppProcessObject;
+}
+
+static VOID PresentContentWhileWaiting(PVOID Object)
+{
+    PDISPATCHER_HEADER Header = Object;
+
+    HOST_CHECK(Header->SignalState == 0);
+    CurrentProcess = (PEPROCESS)&DwmProcessObject;
+    HOST_CHECK(DwmEscape(W32kDwmPresented, DWM_PRESENTED_FRAME) == STATUS_SUCCESS);
+    CurrentProcess = (PEPROCESS)&AppProcessObject;
+    HOST_CHECK(!W32kComposeState()->ContentTaken);
+    HOST_CHECK(Pull() == STATUS_SUCCESS && !Frame.Header.Dirty);
+}
+
 static VOID ExitWhileWaiting(PVOID Object)
 {
     (VOID)Object;
@@ -1761,6 +1785,29 @@ static VOID TestFlushAndExit(VOID)
     HOST_CHECK_MSG(WaitCalls == 1, "DwmFlush returns while the compositor still draws the last frame");
     HOST_CHECK(!State->FramePulled && State->PulledGate == NULL);
     HOST_CHECK(HostPoolAllocations - HostPoolFrees == Outstanding);
+
+    CommitPending = TRUE;
+    WaitCalls = 0;
+    WaitHook = PresentCommitWhileWaiting;
+    HOST_CHECK(DwmEscape(W32kDwmFlush, 0) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(WaitCalls == 1, "DwmFlush returns before a queued commit is presented");
+    CommitPending = FALSE;
+    HOST_CHECK(State->Gate == NULL && State->PulledGate == NULL);
+    HOST_CHECK(HostPoolAllocations - HostPoolFrees == Outstanding);
+
+    HOST_CHECK(Pull() == STATUS_SUCCESS && !Frame.Header.Dirty && !State->FramePulled);
+    W32kEnterUserExclusive();
+    State->ContentTaken = TRUE;
+    W32kLeaveUser();
+    WaitCalls = 0;
+    WaitHook = PresentContentWhileWaiting;
+    HOST_CHECK(DwmEscape(W32kDwmFlush, 0) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(WaitCalls == 1, "DwmFlush returns before a commit the compositor took into an unchanged frame is presented");
+    WaitCalls = 0;
+    HOST_CHECK(DwmEscape(W32kDwmFlush, 0) == STATUS_NOT_FOUND && WaitCalls == 0);
+    HOST_CHECK(State->Gate == NULL && State->PulledGate == NULL);
+    HOST_CHECK(HostPoolAllocations - HostPoolFrees == Outstanding);
+    WaitHook = PresentWhileWaiting;
 
     CurrentProcess = (PEPROCESS)&DwmProcessObject;
     HOST_CHECK(DwmEscape(W32kDwmPresented, DWM_PRESENTED_OCCLUDED) == STATUS_SUCCESS);

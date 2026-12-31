@@ -130,6 +130,7 @@ W32kCompositionContentTaken(VOID)
     ASSERT(W32kIsUserLockedExclusive());
 
     State->MirrorCurrent = FALSE;
+    State->ContentTaken = TRUE;
 }
 
 VOID

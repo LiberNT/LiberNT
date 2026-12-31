@@ -373,6 +373,7 @@ static VOID TestRepeatedReports(VOID)
     W32kCompositionContentTaken();
     W32kLeaveUser();
     HOST_CHECK_MSG(!State.MirrorCurrent, "the copy from before new composition content counts as current");
+    HOST_CHECK_MSG(State.ContentTaken, "DwmFlush does not learn of content taken into a frame");
     WaitHook = MirrorWithoutCopy;
     ReadScreen(SCREEN_DC);
     HOST_CHECK(WaitCalls == 4);

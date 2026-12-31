@@ -305,6 +305,9 @@ typedef struct _W32K_COMPOSE_SESSION
     PW32K_PRESENT_GATE PulledGate;
     /* The compositor took a frame with something to draw and has not presented it yet; protected by DamageLock */
     BOOLEAN FramePulled;
+    /* The compositor took composition content after a frame that had nothing to draw, and has not presented it yet;
+     * protected by the user lock */
+    BOOLEAN ContentTaken;
     LIST_ENTRY Redirections;
     PW32K_REDIRECTION Surfaces[DWM_MAX_SURFACES];
     LIST_ENTRY Publications;

@@ -176,6 +176,7 @@ W32kFrameDone(
     Gate = State->PulledGate;
     State->PulledGate = NULL;
     State->FramePulled = FALSE;
+    State->ContentTaken = FALSE;
     W32kUnlockDamage(State);
     W32kOpenPresentGate(Gate);
 }
@@ -299,6 +300,7 @@ W32kDetachCompositor(
     State->Gate = NULL;
     State->PulledGate = NULL;
     State->FramePulled = FALSE;
+    State->ContentTaken = FALSE;
     State->Damaged = FALSE;
     State->FullDamage = FALSE;
     State->Occluded = FALSE;
@@ -1197,6 +1199,7 @@ W32kBuildFrame(
     State->PulledGate = State->Gate;
     State->Gate = NULL;
     State->FramePulled = TRUE;
+    State->ContentTaken = FALSE;
     W32kUnlockDamage(State);
     W32kOpenPresentGate(PulledGate);
 
@@ -1646,6 +1649,7 @@ W32kWaitForPresent(
     PW32K_PRESENT_GATE Gate = NULL;
     PW32K_WINDOW Desktop;
     NTSTATUS Status = STATUS_INSUFFICIENT_RESOURCES;
+    BOOLEAN Committed;
 
     PAGED_CODE();
     ASSERT(!W32kIsUserLocked());
@@ -1663,12 +1667,13 @@ W32kWaitForPresent(
         W32kLeaveUser();
         return STATUS_SUCCESS;
     }
+    Committed = W32kDCompositionHasPending() || (State->ContentTaken && !State->FramePulled);
     W32kLockDamage(State);
     if (State->Occluded)
     {
         Status = STATUS_NOT_FOUND;
     }
-    else if (State->Damaged || W32kHasUntakenDrawing(State))
+    else if (State->Damaged || Committed || W32kHasUntakenDrawing(State))
     {
         Gate = W32kReferencePresentGateLocked(&State->Gate);
         W32kAddDamageLocked(State, NULL, FALSE);
