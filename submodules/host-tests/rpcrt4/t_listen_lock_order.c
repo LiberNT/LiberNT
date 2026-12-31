@@ -29,9 +29,10 @@
 
 #define MAX_HANDLES 64
 
-static ULONG ServerHeld, ListenHeld, WrongOrder, WaitsWithListenLock, BothTaken;
+static ULONG ServerHeld, ListenHeld, WrongOrder, WaitsWithListenLock, ThreadWaitsWithLock, BothTaken;
 static ULONG_PTR LastHandle;
 static ULONG Waits[MAX_HANDLES], Closes[MAX_HANDLES];
+static BOOLEAN IsThread[MAX_HANDLES];
 static HANDLE RestartOnWait;
 
 VOID WINAPI EnterCriticalSection(LPCRITICAL_SECTION Section)
@@ -85,8 +86,11 @@ HANDLE WINAPI CreateMutexW(LPSECURITY_ATTRIBUTES Security, BOOL Owned, LPCWSTR N
 HANDLE WINAPI CreateThread(LPSECURITY_ATTRIBUTES Security, SIZE_T Stack, LPTHREAD_START_ROUTINE Start, LPVOID Argument, DWORD Flags,
                            LPDWORD Id)
 {
+    HANDLE Thread = NewHandle();
+
     (void)Security; (void)Stack; (void)Start; (void)Argument; (void)Flags; (void)Id;
-    return NewHandle();
+    IsThread[(ULONG_PTR)Thread] = TRUE;
+    return Thread;
 }
 
 DWORD WINAPI WaitForSingleObject(HANDLE Handle, DWORD Timeout)
@@ -94,6 +98,8 @@ DWORD WINAPI WaitForSingleObject(HANDLE Handle, DWORD Timeout)
     (void)Timeout;
     if (ListenHeld)
         WaitsWithListenLock++;
+    if (IsThread[(ULONG_PTR)Handle] && (ServerHeld || ListenHeld))
+        ThreadWaitsWithLock++;
     Waits[(ULONG_PTR)Handle]++;
     if (Handle == RestartOnWait)
     {
@@ -134,8 +140,9 @@ static VOID CheckLocks(const char *What)
 {
     HOST_CHECK_MSG(!WrongOrder, "%s: the server lock was asked for with the listen lock held, %u times", What, WrongOrder);
     HOST_CHECK_MSG(!WaitsWithListenLock, "%s: %u waits with the listen lock held", What, WaitsWithListenLock);
+    HOST_CHECK_MSG(!ThreadWaitsWithLock, "%s: %u waits for a server thread with a lock held", What, ThreadWaitsWithLock);
     HOST_CHECK_MSG(!ServerHeld && !ListenHeld, "%s: a lock is still held", What);
-    WrongOrder = WaitsWithListenLock = 0;
+    WrongOrder = WaitsWithListenLock = ThreadWaitsWithLock = 0;
 }
 
 int main(void)
