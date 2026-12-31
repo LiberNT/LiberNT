@@ -27,6 +27,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(oledb);
 #define POOL_TIMER_PERIOD 5000
 
 typedef struct SERVICE_SOURCE SERVICE_SOURCE;
+typedef struct SESSION SESSION;
 
 typedef struct
 {
@@ -49,19 +50,39 @@ typedef struct
     DWORD Context;
     LUID User;
     BOOL Orphaned;
+    SESSION *Session;
+    LONG SessionReferences;
+    ULONG InnerReferences;
     ULONG Count;
     RECORDED_PROPERTY *Recorded;
 } PROVIDER;
+
+struct SESSION
+{
+    IUnknown IUnknown_inner;
+    LONG References;
+    IUnknown *Inner;
+    SERVICE_SOURCE *Source;
+    BOOL Kept;
+    BOOL Used;
+    BOOL Changed;
+};
 
 struct SERVICE_SOURCE
 {
     IDBInitialize IDBInitialize_iface;
     IDBProperties IDBProperties_iface;
     IPersist IPersist_iface;
+    IDBCreateSession IDBCreateSession_iface;
+    IDBAsynchStatus IDBAsynchStatus_iface;
+    IDBDataSourceAdmin IDBDataSourceAdmin_iface;
+    IUnknown *Marshaler;
     LONG References;
     PROVIDER *Provider;
     PROVIDER *Replaced;
     LONG Initializing;
+    DWORD SessionThread;
+    LONG SessionReferences;
     VARIANT Services;
     VARIANT Persist;
     BOOL Exposed;
@@ -116,10 +137,16 @@ static ULONG WINAPI Provider_AddRef(IUnknown *iface)
 static ULONG WINAPI Provider_Release(IUnknown *iface)
 {
     PROVIDER *Provider = ProviderFromUnknown(iface);
+    ULONG References;
 
     if (Provider->Owner)
         return IDBInitialize_Release(&Provider->Owner->IDBInitialize_iface);
-    return Provider->Orphaned ? IUnknown_Release(Provider->Inner) : 1;
+    if (!Provider->Orphaned)
+        return 1;
+    References = IUnknown_Release(Provider->Inner);
+    if (!References)
+        free(Provider);
+    return References;
 }
 
 static const IUnknownVtbl ProviderVtbl =
@@ -129,10 +156,43 @@ static const IUnknownVtbl ProviderVtbl =
     Provider_Release
 };
 
-static BOOL IsShared(PROVIDER *Provider)
+static ULONG CountReferences(PROVIDER *Provider)
 {
     IUnknown_AddRef(Provider->Inner);
-    return IUnknown_Release(Provider->Inner) > 1;
+    return IUnknown_Release(Provider->Inner);
+}
+
+static BOOL IsShared(PROVIDER *Provider)
+{
+    return CountReferences(Provider) > 1 + Provider->InnerReferences;
+}
+
+static void DestroySession(SESSION *Session)
+{
+    Session->References = 1;
+    if (Session->Inner)
+        IUnknown_Release(Session->Inner);
+    free(Session);
+}
+
+static void DropKeptSession(PROVIDER *Provider)
+{
+    SESSION *Session;
+    BOOL Used = FALSE;
+
+    EnterCriticalSection(&PoolLock);
+    Session = Provider->Session;
+    Provider->Session = NULL;
+    Provider->SessionReferences = 0;
+    Provider->InnerReferences = 0;
+    if (Session)
+    {
+        Session->Kept = FALSE;
+        Used = Session->Used;
+    }
+    LeaveCriticalSection(&PoolLock);
+    if (Session && !Used)
+        DestroySession(Session);
 }
 
 static void ClearRecordedValue(VARIANT *Value)
@@ -147,6 +207,7 @@ static void DestroyProvider(PROVIDER *Provider)
     ULONG i;
 
     Provider->Owner = NULL;
+    DropKeptSession(Provider);
     for (i = 0; i < Provider->Count; i++)
         ClearRecordedValue(&Provider->Recorded[i].Value);
     free(Provider->Recorded);
@@ -158,7 +219,7 @@ static void DestroyProvider(PROVIDER *Provider)
         IUnknown_Release(Provider->Inner);
         if (Provider->Orphaned)
         {
-            WARN("%p is still used by a session\n", Provider);
+            WARN("%p is still used\n", Provider);
             return;
         }
     }
@@ -301,6 +362,8 @@ static BOOL IsUsable(PROVIDER *Provider)
     Status = IDBProperties_SetProperties(Provider->Properties, 1, &Set);
     if (FAILED(Status) && (Status != DB_E_ERRORSOCCURRED || Property.dwStatus != DBPROPSTATUS_NOTSUPPORTED))
         return FALSE;
+    if (Status != S_OK)
+        DropKeptSession(Provider);
 
     return !GetInteger(Provider->Properties, &DBPROPSET_DATASOURCEINFO, DBPROP_CONNECTIONSTATUS, &Value) ||
            Value == DBPROPVAL_CS_INITIALIZED;
@@ -455,9 +518,40 @@ static inline SERVICE_SOURCE *SourceFromPersist(IPersist *iface)
     return CONTAINING_RECORD(iface, SERVICE_SOURCE, IPersist_iface);
 }
 
+static inline SERVICE_SOURCE *SourceFromCreateSession(IDBCreateSession *iface)
+{
+    return CONTAINING_RECORD(iface, SERVICE_SOURCE, IDBCreateSession_iface);
+}
+
+static inline SERVICE_SOURCE *SourceFromAsynchStatus(IDBAsynchStatus *iface)
+{
+    return CONTAINING_RECORD(iface, SERVICE_SOURCE, IDBAsynchStatus_iface);
+}
+
+static inline SERVICE_SOURCE *SourceFromAdmin(IDBDataSourceAdmin *iface)
+{
+    return CONTAINING_RECORD(iface, SERVICE_SOURCE, IDBDataSourceAdmin_iface);
+}
+
+static BOOL IsFreeThreaded(const PROVIDER *Provider)
+{
+    WCHAR Path[80] = L"CLSID\\", Model[16];
+    DWORD Size = sizeof(Model);
+    LONG Value;
+
+    if (GetInteger(Provider->Properties, &DBPROPSET_DATASOURCEINFO, DBPROP_DSOTHREADMODEL, &Value))
+        return (Value & DBPROPVAL_RT_FREETHREAD) != 0;
+
+    StringFromGUID2(&Provider->Clsid, Path + 6, 39);
+    wcscat(Path, L"\\InprocServer32");
+    return !RegGetValueW(HKEY_CLASSES_ROOT, Path, L"ThreadingModel", RRF_RT_REG_SZ, NULL, Model, &Size) &&
+           (!_wcsicmp(Model, L"Both") || !_wcsicmp(Model, L"Free"));
+}
+
 static HRESULT WINAPI Source_QueryInterface(IDBInitialize *iface, REFIID riid, void **obj)
 {
     SERVICE_SOURCE *Source = SourceFromInitialize(iface);
+    IUnknown *Unknown;
     HRESULT Status;
 
     TRACE("(%p)->(%s, %p)\n", Source, debugstr_guid(riid), obj);
@@ -471,6 +565,22 @@ static HRESULT WINAPI Source_QueryInterface(IDBInitialize *iface, REFIID riid, v
         *obj = &Source->IDBProperties_iface;
     else if (IsEqualIID(riid, &IID_IPersist))
         *obj = &Source->IPersist_iface;
+    else if (IsEqualIID(riid, &IID_IDBAsynchStatus))
+        *obj = &Source->IDBAsynchStatus_iface;
+    else if (IsEqualIID(riid, &IID_IDBDataSourceAdmin))
+        *obj = &Source->IDBDataSourceAdmin_iface;
+    else if (IsEqualIID(riid, &IID_IMarshal) && IsFreeThreaded(Source->Provider))
+        return IUnknown_QueryInterface(Source->Marshaler, riid, obj);
+    else if (IsEqualIID(riid, &IID_IDBCreateSession))
+    {
+        Status = IUnknown_QueryInterface(Source->Provider->Inner, riid, (void **)&Unknown);
+        if (FAILED(Status))
+            return Status;
+        IUnknown_Release(Unknown);
+        if (!Source->Initialized)
+            Source->Exposed = TRUE;
+        *obj = &Source->IDBCreateSession_iface;
+    }
 
     if (*obj)
     {
@@ -479,33 +589,215 @@ static HRESULT WINAPI Source_QueryInterface(IDBInitialize *iface, REFIID riid, v
     }
 
     Status = IUnknown_QueryInterface(Source->Provider->Inner, riid, obj);
-    if (SUCCEEDED(Status) && !Source->Initialized && !IsEqualIID(riid, &IID_IMarshal))
+    if (SUCCEEDED(Status) && !Source->Initialized && !IsEqualIID(riid, &IID_IMarshal) &&
+        !IsEqualIID(riid, &IID_IServiceProvider))
+    {
         Source->Exposed = TRUE;
+    }
     return Status;
 }
 
 static ULONG WINAPI Source_AddRef(IDBInitialize *iface)
 {
-    return InterlockedIncrement(&SourceFromInitialize(iface)->References);
+    SERVICE_SOURCE *Source = SourceFromInitialize(iface);
+    ULONG References;
+
+    EnterCriticalSection(&PoolLock);
+    if (Source->SessionThread == GetCurrentThreadId())
+        Source->SessionReferences++;
+    References = ++Source->References - Source->Provider->SessionReferences;
+    LeaveCriticalSection(&PoolLock);
+    return References;
 }
 
 static ULONG WINAPI Source_Release(IDBInitialize *iface)
 {
     SERVICE_SOURCE *Source = SourceFromInitialize(iface);
-    ULONG References = InterlockedDecrement(&Source->References);
+    ULONG References;
 
+    EnterCriticalSection(&PoolLock);
+    if (Source->SessionThread == GetCurrentThreadId())
+        Source->SessionReferences--;
+    References = --Source->References - Source->Provider->SessionReferences;
+    LeaveCriticalSection(&PoolLock);
     if (!References)
     {
         if (!Source->Initialized || !Source->Poolable || !ReturnToPool(Source->Provider))
             DestroyProvider(Source->Provider);
         if (Source->Replaced)
             DestroyProvider(Source->Replaced);
+        if (Source->Marshaler)
+            IUnknown_Release(Source->Marshaler);
         VariantClear(&Source->Services);
         VariantClear(&Source->Persist);
         free(Source);
         release_pool_reference();
     }
     return References;
+}
+
+static inline SESSION *SessionFromUnknown(IUnknown *iface)
+{
+    return CONTAINING_RECORD(iface, SESSION, IUnknown_inner);
+}
+
+static BOOL ChangesSession(REFIID Iid)
+{
+    return IsEqualIID(Iid, &IID_ISessionProperties) || IsEqualIID(Iid, &IID_ITransaction) ||
+           IsEqualIID(Iid, &IID_ITransactionLocal) || IsEqualIID(Iid, &IID_ITransactionJoin) ||
+           IsEqualIID(Iid, &IID_ITransactionObject);
+}
+
+static HRESULT WINAPI Session_QueryInterface(IUnknown *iface, REFIID riid, void **obj)
+{
+    if (!obj)
+        return E_INVALIDARG;
+    *obj = NULL;
+    if (!IsEqualIID(riid, &IID_IUnknown))
+    {
+        SESSION *Session = SessionFromUnknown(iface);
+
+        if (!Session->Inner)
+            return E_NOINTERFACE;
+        if (Session->Used && ChangesSession(riid))
+            Session->Changed = TRUE;
+        return IUnknown_QueryInterface(Session->Inner, riid, obj);
+    }
+    *obj = iface;
+    IUnknown_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI Session_AddRef(IUnknown *iface)
+{
+    SESSION *Session = SessionFromUnknown(iface);
+
+    return InterlockedIncrement(&Session->References) + Session->Kept;
+}
+
+static ULONG WINAPI Session_Release(IUnknown *iface)
+{
+    SESSION *Session = SessionFromUnknown(iface);
+    BOOL Kept = Session->Kept;
+    ULONG References = InterlockedDecrement(&Session->References);
+    SERVICE_SOURCE *Source;
+
+    if (References)
+        return References + Kept;
+
+    EnterCriticalSection(&PoolLock);
+    Source = Session->Source;
+    Session->Source = NULL;
+    Session->Used = FALSE;
+    if (Source && Session->Kept && Session->Changed)
+    {
+        Source->Provider->Session = NULL;
+        Source->Provider->SessionReferences = 0;
+        Source->Provider->InnerReferences = 0;
+        Session->Kept = FALSE;
+    }
+    Kept = Session->Kept;
+    LeaveCriticalSection(&PoolLock);
+    if (!Kept)
+        DestroySession(Session);
+    if (Source)
+        IDBInitialize_Release(&Source->IDBInitialize_iface);
+    return Kept;
+}
+
+static const IUnknownVtbl SessionVtbl =
+{
+    Session_QueryInterface,
+    Session_AddRef,
+    Session_Release
+};
+
+static HRESULT AllocateSession(SESSION **Result)
+{
+    SESSION *Session = calloc(1, sizeof(*Session));
+
+    if (!Session)
+        return E_OUTOFMEMORY;
+    Session->IUnknown_inner.lpVtbl = &SessionVtbl;
+    Session->References = 1;
+    *Result = Session;
+    return S_OK;
+}
+
+static HRESULT CreateSession(SERVICE_SOURCE *Source, IUnknown *Outer, SESSION **Result)
+{
+    IDBCreateSession *Creator;
+    SESSION *Session;
+    HRESULT Status;
+
+    Status = IUnknown_QueryInterface(Source->Provider->Inner, &IID_IDBCreateSession, (void **)&Creator);
+    if (FAILED(Status))
+        return Status;
+    Status = AllocateSession(&Session);
+    if (SUCCEEDED(Status))
+    {
+        Status = IDBCreateSession_CreateSession(Creator, Outer ? Outer : &Session->IUnknown_inner, &IID_IUnknown,
+                                                &Session->Inner);
+        if (SUCCEEDED(Status) && !Session->Inner)
+            Status = E_UNEXPECTED;
+        if (SUCCEEDED(Status))
+            *Result = Session;
+        else
+            DestroySession(Session);
+    }
+    IDBCreateSession_Release(Creator);
+    return Status;
+}
+
+static void KeepSession(SERVICE_SOURCE *Source)
+{
+    PROVIDER *Provider = Source->Provider;
+    ULONG References = CountReferences(Provider);
+    SESSION *Session;
+    HRESULT Status;
+
+    Source->SessionReferences = 0;
+    Source->SessionThread = GetCurrentThreadId();
+    Status = CreateSession(Source, NULL, &Session);
+    Source->SessionThread = 0;
+    if (FAILED(Status))
+        return;
+    References = CountReferences(Provider) - References;
+
+    EnterCriticalSection(&PoolLock);
+    Session->Kept = TRUE;
+    Session->Changed = FALSE;
+    Session->References = 0;
+    Provider->Session = Session;
+    Provider->SessionReferences = Source->SessionReferences;
+    Provider->InnerReferences = References;
+    LeaveCriticalSection(&PoolLock);
+}
+
+static void UseSession(SERVICE_SOURCE *Source, SESSION *Session)
+{
+    Session->Source = Source;
+    Session->Used = TRUE;
+    IDBInitialize_AddRef(&Source->IDBInitialize_iface);
+}
+
+static SESSION *TakeKeptSession(SERVICE_SOURCE *Source)
+{
+    SESSION *Session;
+
+    EnterCriticalSection(&PoolLock);
+    Session = Source->Provider->Session;
+    if (Session && !Session->Used)
+    {
+        InterlockedIncrement(&Session->References);
+        UseSession(Source, Session);
+    }
+    else
+    {
+        Session = NULL;
+    }
+    LeaveCriticalSection(&PoolLock);
+    return Session;
 }
 
 static DWORD GetServices(const SERVICE_SOURCE *Source)
@@ -533,21 +825,6 @@ static BOOL CanPool(SERVICE_SOURCE *Source)
     return Allowed && GetUser(&Source->Provider->User);
 }
 
-static BOOL IsFreeThreaded(const PROVIDER *Provider)
-{
-    WCHAR Path[80] = L"CLSID\\", Model[16];
-    DWORD Size = sizeof(Model);
-    LONG Value;
-
-    if (GetInteger(Provider->Properties, &DBPROPSET_DATASOURCEINFO, DBPROP_DSOTHREADMODEL, &Value))
-        return (Value & DBPROPVAL_RT_FREETHREAD) != 0;
-
-    StringFromGUID2(&Provider->Clsid, Path + 6, 39);
-    wcscat(Path, L"\\InprocServer32");
-    return !RegGetValueW(HKEY_CLASSES_ROOT, Path, L"ThreadingModel", RRF_RT_REG_SZ, NULL, Model, &Size) &&
-           (!_wcsicmp(Model, L"Both") || !_wcsicmp(Model, L"Free"));
-}
-
 static HRESULT WINAPI Source_Initialize(IDBInitialize *iface)
 {
     SERVICE_SOURCE *Source = SourceFromInitialize(iface);
@@ -564,9 +841,12 @@ static HRESULT WINAPI Source_Initialize(IDBInitialize *iface)
     if (Poolable && (Pooled = TakeFromPool(Source->Provider)))
     {
         TRACE("reusing %p\n", Pooled);
+        EnterCriticalSection(&PoolLock);
+        Source->References += Pooled->SessionReferences;
         Pooled->Owner = Source;
         Source->Replaced = Source->Provider;
         InterlockedExchangePointer((void **)&Source->Provider, Pooled);
+        LeaveCriticalSection(&PoolLock);
         Source->Initialized = TRUE;
         Source->Poolable = TRUE;
         InterlockedExchange(&Source->Initializing, FALSE);
@@ -579,7 +859,10 @@ static HRESULT WINAPI Source_Initialize(IDBInitialize *iface)
         Source->Initialized = TRUE;
         Source->Poolable = Status == S_OK && Poolable && IsFreeThreaded(Source->Provider);
         if (Source->Poolable)
+        {
             Source->Provider->Timeout = GetPoolTimeout(&Source->Provider->Clsid);
+            KeepSession(Source);
+        }
     }
     InterlockedExchange(&Source->Initializing, FALSE);
     return Status;
@@ -594,6 +877,7 @@ static HRESULT WINAPI Source_Uninitialize(IDBInitialize *iface)
 
     Source->Exposed = TRUE;
     Source->Poolable = FALSE;
+    DropKeptSession(Source->Provider);
     Status = IDBInitialize_Uninitialize(Source->Provider->Initialize);
     if (SUCCEEDED(Status))
         Source->Initialized = FALSE;
@@ -974,6 +1258,249 @@ static const IPersistVtbl SourcePersistVtbl =
     SourcePersist_GetClassID
 };
 
+#define DEFINE_SOURCE_UNKNOWN(prefix, type, convert) \
+static HRESULT WINAPI prefix##_QueryInterface(type *iface, REFIID riid, void **obj) \
+{ \
+    return Source_QueryInterface(&convert(iface)->IDBInitialize_iface, riid, obj); \
+} \
+static ULONG WINAPI prefix##_AddRef(type *iface) \
+{ \
+    return Source_AddRef(&convert(iface)->IDBInitialize_iface); \
+} \
+static ULONG WINAPI prefix##_Release(type *iface) \
+{ \
+    return Source_Release(&convert(iface)->IDBInitialize_iface); \
+}
+
+DEFINE_SOURCE_UNKNOWN(SourceSession, IDBCreateSession, SourceFromCreateSession)
+DEFINE_SOURCE_UNKNOWN(SourceAsynch, IDBAsynchStatus, SourceFromAsynchStatus)
+DEFINE_SOURCE_UNKNOWN(SourceAdmin, IDBDataSourceAdmin, SourceFromAdmin)
+
+static HRESULT WINAPI SourceSession_CreateSession(IDBCreateSession *iface, IUnknown *outer, REFIID riid,
+                                                  IUnknown **out)
+{
+    SERVICE_SOURCE *Source = SourceFromCreateSession(iface);
+    IDBCreateSession *Creator;
+    SESSION *Session = NULL;
+    HRESULT Status;
+
+    TRACE("(%p)->(%p %s %p)\n", Source, outer, debugstr_guid(riid), out);
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (outer && !IsEqualIID(riid, &IID_IUnknown))
+        return DB_E_NOAGGREGATION;
+
+    if (Source->Initialized)
+    {
+        if (!outer)
+            Session = TakeKeptSession(Source);
+        if (!Session)
+        {
+            Status = CreateSession(Source, outer, &Session);
+            if (SUCCEEDED(Status))
+                UseSession(Source, Session);
+            else if (Status != DB_E_NOAGGREGATION && Status != CLASS_E_NOAGGREGATION)
+                return Status;
+        }
+        if (Session)
+        {
+            Status = Session_QueryInterface(&Session->IUnknown_inner, riid, (void **)out);
+            IUnknown_Release(&Session->IUnknown_inner);
+            return Status;
+        }
+    }
+
+    Status = IUnknown_QueryInterface(Source->Provider->Inner, &IID_IDBCreateSession, (void **)&Creator);
+    if (FAILED(Status))
+        return Status;
+    Status = IDBCreateSession_CreateSession(Creator, outer, riid, out);
+    IDBCreateSession_Release(Creator);
+    return Status;
+}
+
+static const IDBCreateSessionVtbl SourceSessionVtbl =
+{
+    SourceSession_QueryInterface,
+    SourceSession_AddRef,
+    SourceSession_Release,
+    SourceSession_CreateSession
+};
+
+static HRESULT GetProviderInterface(SERVICE_SOURCE *Source, REFIID riid, void **out)
+{
+    return FAILED(IUnknown_QueryInterface(Source->Provider->Inner, riid, out)) ? E_UNEXPECTED : S_OK;
+}
+
+static HRESULT WINAPI SourceAsynch_Abort(IDBAsynchStatus *iface, HCHAPTER chapter, DBASYNCHOP operation)
+{
+    SERVICE_SOURCE *Source = SourceFromAsynchStatus(iface);
+    IDBAsynchStatus *Asynch;
+    HRESULT Status;
+
+    TRACE("(%p)->(%Iu %lu)\n", Source, chapter, operation);
+
+    Status = GetProviderInterface(Source, &IID_IDBAsynchStatus, (void **)&Asynch);
+    if (FAILED(Status))
+        return Status;
+    Status = IDBAsynchStatus_Abort(Asynch, chapter, operation);
+    IDBAsynchStatus_Release(Asynch);
+    return Status;
+}
+
+static HRESULT WINAPI SourceAsynch_GetStatus(IDBAsynchStatus *iface, HCHAPTER chapter, DBASYNCHOP operation,
+                                             DBCOUNTITEM *progress, DBCOUNTITEM *maximum, DBASYNCHPHASE *phase,
+                                             LPOLESTR *text)
+{
+    SERVICE_SOURCE *Source = SourceFromAsynchStatus(iface);
+    IDBAsynchStatus *Asynch;
+    HRESULT Status;
+
+    TRACE("(%p)->(%Iu %lu %p %p %p %p)\n", Source, chapter, operation, progress, maximum, phase, text);
+
+    Status = GetProviderInterface(Source, &IID_IDBAsynchStatus, (void **)&Asynch);
+    if (FAILED(Status))
+        return Status;
+    Status = IDBAsynchStatus_GetStatus(Asynch, chapter, operation, progress, maximum, phase, text);
+    IDBAsynchStatus_Release(Asynch);
+    return Status;
+}
+
+static const IDBAsynchStatusVtbl SourceAsynchVtbl =
+{
+    SourceAsynch_QueryInterface,
+    SourceAsynch_AddRef,
+    SourceAsynch_Release,
+    SourceAsynch_Abort,
+    SourceAsynch_GetStatus
+};
+
+static HRESULT WINAPI SourceAdmin_CreateDataSource(IDBDataSourceAdmin *iface, ULONG count, DBPROPSET sets[],
+                                                   IUnknown *outer, REFIID riid, IUnknown **session)
+{
+    SERVICE_SOURCE *Source = SourceFromAdmin(iface);
+    IDBDataSourceAdmin *Admin;
+    SESSION *Session = NULL;
+    HRESULT Status;
+
+    TRACE("(%p)->(%lu %p %p %s %p)\n", Source, count, sets, outer, debugstr_guid(riid), session);
+
+    if (session)
+        *session = NULL;
+    if (outer && !IsEqualIID(riid, &IID_IUnknown))
+        return DB_E_NOAGGREGATION;
+    if (InterlockedCompareExchange(&Source->Initializing, TRUE, FALSE))
+        return E_UNEXPECTED;
+    if (Source->Initialized)
+    {
+        InterlockedExchange(&Source->Initializing, FALSE);
+        return DB_E_ALREADYINITIALIZED;
+    }
+
+    Status = GetProviderInterface(Source, &IID_IDBDataSourceAdmin, (void **)&Admin);
+    if (SUCCEEDED(Status))
+    {
+        if (session)
+            Status = AllocateSession(&Session);
+        if (SUCCEEDED(Status))
+        {
+            Status = IDBDataSourceAdmin_CreateDataSource(Admin, count, sets,
+                                                         Session && !outer ? &Session->IUnknown_inner : outer,
+                                                         Session ? &IID_IUnknown : riid,
+                                                         Session ? &Session->Inner : NULL);
+        }
+        IDBDataSourceAdmin_Release(Admin);
+    }
+    if (SUCCEEDED(Status))
+        Source->Initialized = TRUE;
+    InterlockedExchange(&Source->Initializing, FALSE);
+
+    if (Session && (FAILED(Status) || !Session->Inner))
+    {
+        DestroySession(Session);
+        return FAILED(Status) ? Status : E_UNEXPECTED;
+    }
+    if (Session)
+    {
+        HRESULT Queried;
+
+        UseSession(Source, Session);
+        Queried = Session_QueryInterface(&Session->IUnknown_inner, riid, (void **)session);
+        IUnknown_Release(&Session->IUnknown_inner);
+        if (FAILED(Queried))
+            return Queried;
+    }
+    return Status;
+}
+
+static HRESULT WINAPI SourceAdmin_DestroyDataSource(IDBDataSourceAdmin *iface)
+{
+    SERVICE_SOURCE *Source = SourceFromAdmin(iface);
+    IDBDataSourceAdmin *Admin;
+    HRESULT Status;
+
+    TRACE("(%p)\n", Source);
+
+    Status = GetProviderInterface(Source, &IID_IDBDataSourceAdmin, (void **)&Admin);
+    if (FAILED(Status))
+        return Status;
+    Source->Exposed = TRUE;
+    Source->Poolable = FALSE;
+    DropKeptSession(Source->Provider);
+    Status = IDBDataSourceAdmin_DestroyDataSource(Admin);
+    if (SUCCEEDED(Status))
+        Source->Initialized = FALSE;
+    IDBDataSourceAdmin_Release(Admin);
+    return Status;
+}
+
+static HRESULT WINAPI SourceAdmin_GetCreationProperties(IDBDataSourceAdmin *iface, ULONG count,
+                                                        const DBPROPIDSET ids[], ULONG *set_count,
+                                                        DBPROPINFOSET **sets, OLECHAR **descriptions)
+{
+    SERVICE_SOURCE *Source = SourceFromAdmin(iface);
+    IDBDataSourceAdmin *Admin;
+    HRESULT Status;
+
+    TRACE("(%p)->(%lu %p %p %p %p)\n", Source, count, ids, set_count, sets, descriptions);
+
+    Status = GetProviderInterface(Source, &IID_IDBDataSourceAdmin, (void **)&Admin);
+    if (FAILED(Status))
+        return Status;
+    Status = IDBDataSourceAdmin_GetCreationProperties(Admin, count, ids, set_count, sets, descriptions);
+    IDBDataSourceAdmin_Release(Admin);
+    return Status;
+}
+
+static HRESULT WINAPI SourceAdmin_ModifyDataSource(IDBDataSourceAdmin *iface, ULONG count, DBPROPSET sets[])
+{
+    SERVICE_SOURCE *Source = SourceFromAdmin(iface);
+    IDBDataSourceAdmin *Admin;
+    HRESULT Status;
+
+    TRACE("(%p)->(%lu %p)\n", Source, count, sets);
+
+    Status = GetProviderInterface(Source, &IID_IDBDataSourceAdmin, (void **)&Admin);
+    if (FAILED(Status))
+        return Status;
+    Source->Poolable = FALSE;
+    Status = IDBDataSourceAdmin_ModifyDataSource(Admin, count, sets);
+    IDBDataSourceAdmin_Release(Admin);
+    return Status;
+}
+
+static const IDBDataSourceAdminVtbl SourceAdminVtbl =
+{
+    SourceAdmin_QueryInterface,
+    SourceAdmin_AddRef,
+    SourceAdmin_Release,
+    SourceAdmin_CreateDataSource,
+    SourceAdmin_DestroyDataSource,
+    SourceAdmin_GetCreationProperties,
+    SourceAdmin_ModifyDataSource
+};
+
 HRESULT create_service_source(REFCLSID clsid, DWORD clsctx, REFIID riid, IUnknown **datasource)
 {
     SERVICE_SOURCE *Source;
@@ -991,11 +1518,16 @@ HRESULT create_service_source(REFCLSID clsid, DWORD clsctx, REFIID riid, IUnknow
     Source->IDBInitialize_iface.lpVtbl = &SourceInitializeVtbl;
     Source->IDBProperties_iface.lpVtbl = &SourcePropertiesVtbl;
     Source->IPersist_iface.lpVtbl = &SourcePersistVtbl;
+    Source->IDBCreateSession_iface.lpVtbl = &SourceSessionVtbl;
+    Source->IDBAsynchStatus_iface.lpVtbl = &SourceAsynchVtbl;
+    Source->IDBDataSourceAdmin_iface.lpVtbl = &SourceAdminVtbl;
     Source->References = 1;
     Source->Provider->Owner = Source;
     add_pool_reference();
 
-    Status = Source_QueryInterface(&Source->IDBInitialize_iface, riid, (void **)datasource);
+    Status = CoCreateFreeThreadedMarshaler((IUnknown *)&Source->IDBInitialize_iface, &Source->Marshaler);
+    if (SUCCEEDED(Status))
+        Status = Source_QueryInterface(&Source->IDBInitialize_iface, riid, (void **)datasource);
     Source_Release(&Source->IDBInitialize_iface);
     return Status;
 }
