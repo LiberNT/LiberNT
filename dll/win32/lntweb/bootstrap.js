@@ -4472,6 +4472,206 @@
                         this.addEventListener(type, entry.call);
                     } });
             };
+            /* the digits of a positive number, rounded half up at a place after the point, zeros added up to "least" */
+            const roundDigits = (text, places, least) => {
+                const [, whole, part = "", power = "0"] = /^(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/.exec(text);
+                let digits = whole + part, point = whole.length + Number(power);
+                if (point < 0)
+                    [digits, point] = ["0".repeat(-point) + digits, 0];
+                digits = digits.padEnd(point, "0");
+                const keep = point + places;
+                if (keep < digits.length) {
+                    const up = keep >= 0 && digits[keep] >= "5", kept = digits.slice(0, Math.max(keep, 0));
+                    const rounded = up ? String(BigInt("1" + kept) + 1n) : "1" + kept;
+                    if (rounded[0] === "2")
+                        point++;
+                    digits = (rounded[0] === "2" ? "1" : "") + rounded.slice(1);
+                    digits = digits.padEnd(point, "0");
+                }
+                return [digits.slice(0, point).replace(/^0+(?=\d)/, "") || "0", digits.slice(point).replace(/0+$/, "").padEnd(least, "0")];
+            };
+            const leadingPlace = text => { const [whole, part] = roundDigits(text, 400, 0); return whole !== "0" ? whole.length : /[1-9]/.test(part) ? -/^0*/.exec(part)[0].length : 1; };
+            const NARROW = "\u202f", SPACE = "\u00a0";
+            /* group, decimal point, digits that a number needs above the first group */
+            const SEPARATORS = { en: [",", ".", 1], de: [".", ",", 1], fr: [NARROW, ",", 1], es: [".", ",", 2], it: [".", ",", 2], pt: [".", ",", 1], "pt-PT": [SPACE, ",", 2], nl: [".", ",", 1],
+                                 "de-CH": ["'", ".", 1], tr: [".", ",", 1], id: [".", ",", 1], da: [".", ",", 1], el: [".", ",", 1], ro: [".", ",", 1], vi: [".", ",", 1], ru: [SPACE, ",", 1],
+                                 uk: [SPACE, ",", 1], pl: [SPACE, ",", 2], cs: [SPACE, ",", 1], sv: [SPACE, ",", 1], fi: [SPACE, ",", 1], nb: [SPACE, ",", 1], no: [SPACE, ",", 1], hu: [SPACE, ",", 2],
+                                 sk: [SPACE, ",", 1], bg: [SPACE, ",", 2], ja: [",", ".", 1], zh: [",", ".", 1], ko: [",", ".", 1], th: [",", ".", 1], he: [",", ".", 1] };
+            const SYMBOLS = { USD: "$", EUR: "\u20ac", GBP: "\u00a3", JPY: "\u00a5", INR: "\u20b9", CNY: "CN\u00a5", KRW: "\u20a9", BRL: "R$", CAD: "CA$", AUD: "A$", MXN: "MX$", NZD: "NZ$", HKD: "HK$",
+                              TWD: "NT$", ILS: "\u20aa", VND: "\u20ab", PHP: "\u20b1" };
+            const UNITS = { bit: ["bit", "bit"], byte: ["byte", "B"], kilobit: ["kb"], kilobyte: ["kB"], megabit: ["Mb"], megabyte: ["MB"], gigabit: ["Gb"], gigabyte: ["GB"], terabyte: ["TB"], petabyte: ["PB"],
+                            millisecond: ["ms"], second: ["sec", "s"], minute: ["min", "m"], hour: ["hr", "h"], day: ["day", "d", "s"], week: ["wk", "w", "s"], month: ["mth", "m", "s"],
+                            year: ["yr", "y", "s"], percent: ["%"], celsius: ["\u00b0C"], fahrenheit: ["\u00b0F"], degree: ["deg", "\u00b0"], millimeter: ["mm"], centimeter: ["cm"], meter: ["m"],
+                            kilometer: ["km"], inch: ["in", "\u2033"], foot: ["ft", "\u2032"], yard: ["yd"], mile: ["mi"], gram: ["g"], kilogram: ["kg"], ounce: ["oz"], pound: ["lb", "#"], stone: ["st"],
+                            liter: ["L"], milliliter: ["mL"], gallon: ["gal"], acre: ["ac"], hectare: ["ha"] };
+            const COMPACT = [["K", " thousand"], ["M", " million"], ["B", " billion"], ["T", " trillion"]];
+            const bad = (Kind, message) => { throw new Kind(message); };
+            const localeList = locales => (locales === undefined ? [] : typeof locales === "string" ? [locales] : [...locales]).map(name => {
+                const text = typeof name === "string" || name && typeof name === "object" ? String(name) : bad(TypeError, "A locale is a string");
+                if (!/^[a-z]{2,8}(-[a-z\d]{1,8})*$/i.test(text))
+                    bad(RangeError, "Incorrect locale information provided");
+                return text.split("-").map((part, i) => i === 0 ? part.toLowerCase() : part.length === 2 ? part.toUpperCase() : part.length === 4 ? part[0].toUpperCase() + part.slice(1).toLowerCase() : part).join("-");
+            });
+            const knownLocale = name => SEPARATORS[name] || SEPARATORS[name.split("-")[0]];
+            const pickLocale = locales => { const plain = name => name.replace(/-u-.*$/i, ""); return plain(localeList(locales).find(knownLocale) || (knownLocale(N.language) ? N.language : "en-US")); };
+            const chosen = (options, key, allowed, initial) => {
+                const v = options[key];
+                if (v === undefined)
+                    return initial;
+                return allowed.includes(String(v)) ? String(v) : bad(RangeError, "Value " + v + " out of range for Intl.NumberFormat options property " + key);
+            };
+            const digitCount = (options, key, low, high, initial) => {
+                if (options[key] === undefined)
+                    return initial;
+                const v = Number(options[key]);
+                return v >= low && v <= high ? Math.floor(v) : bad(RangeError, key + " value is out of range.");
+            };
+            const numberFormats = new WeakMap();
+            const numberSettings = (locales, options = {}) => {
+                const o = options === null ? bad(TypeError, "The options are null") : Object(options), locale = pickLocale(locales);
+                const s = { locale, numberingSystem: "latn", style: chosen(o, "style", ["decimal", "percent", "currency", "unit"], "decimal") };
+                if (o.currency !== undefined && !/^[a-z]{3}$/i.test(o.currency))
+                    bad(RangeError, "Invalid currency code : " + o.currency);
+                if (s.style === "currency") {
+                    s.currency = o.currency === undefined ? bad(TypeError, "Currency code is required with currency style.") : String(o.currency).toUpperCase();
+                    s.currencyDisplay = chosen(o, "currencyDisplay", ["code", "symbol", "narrowSymbol", "name"], "symbol");
+                    s.currencySign = chosen(o, "currencySign", ["standard", "accounting"], "standard");
+                }
+                if (s.style === "unit") {
+                    s.unit = o.unit === undefined ? bad(TypeError, "A unit is required with unit style.") : String(o.unit);
+                    if (!s.unit.split("-per-").every(unit => Object.hasOwn(UNITS, unit)))
+                        bad(RangeError, "Invalid unit argument for Intl.NumberFormat() '" + s.unit + "'");
+                    s.unitDisplay = chosen(o, "unitDisplay", ["short", "narrow", "long"], "short");
+                }
+                const notation = chosen(o, "notation", ["standard", "scientific", "engineering", "compact"], "standard"), compact = notation === "compact";
+                s.minimumIntegerDigits = digitCount(o, "minimumIntegerDigits", 1, 21, 1);
+                const money = s.style === "currency" ? /^(JPY|KRW|VND|CLP|ISK)$/.test(s.currency) ? 0 : 2 : 0, most = compact ? 0 : s.style === "currency" ? money : s.style === "percent" ? 0 : 3;
+                const least = digitCount(o, "minimumFractionDigits", 0, 100), high = digitCount(o, "maximumFractionDigits", 0, 100);
+                s.compactRounding = compact && least === undefined && high === undefined && o.minimumSignificantDigits === undefined && o.maximumSignificantDigits === undefined;
+                if (o.minimumSignificantDigits !== undefined || o.maximumSignificantDigits !== undefined) {
+                    s.minimumSignificantDigits = digitCount(o, "minimumSignificantDigits", 1, 21, 1);
+                    s.maximumSignificantDigits = digitCount(o, "maximumSignificantDigits", s.minimumSignificantDigits, 21, 21);
+                } else {
+                    s.minimumFractionDigits = least ?? Math.min(compact ? 0 : money, high ?? 100);
+                    s.maximumFractionDigits = high ?? Math.max(most, s.minimumFractionDigits);
+                    if (s.minimumFractionDigits > s.maximumFractionDigits)
+                        bad(RangeError, "maximumFractionDigits value is out of range.");
+                }
+                const grouping = o.useGrouping;
+                s.useGrouping = grouping === undefined || grouping === "true" || grouping === "false" ? compact ? "min2" : "auto" : grouping === true ? "always" : grouping ? String(grouping) : false;
+                s.notation = notation;
+                if (compact)
+                    s.compactDisplay = chosen(o, "compactDisplay", ["short", "long"], "short");
+                s.signDisplay = chosen(o, "signDisplay", ["auto", "never", "always", "exceptZero", "negative"], "auto");
+                return Object.assign(s, { roundingIncrement: 1, roundingMode: "halfExpand", roundingPriority: "auto", trailingZeroDisplay: "auto" });
+            };
+            /* FIXME: scientific and engineering notation, words for currencies, and compact and long forms in other languages than English */
+            const numberParts = (s, value) => {
+                const parts = [], add = (type, text) => { if (text) parts.push({ type, value: text }); };
+                const number = typeof value === "bigint" ? value : Number(value), language = s.locale.split("-")[0], [group, point, above] = knownLocale(s.locale);
+                const negative = number < 0 || Object.is(number, -0);
+                let zero = false, word = "", plural = true;
+                if (typeof number === "number" && !Number.isFinite(number)) {
+                    if (Number.isNaN(number)) add("nan", "NaN"); else add("infinity", "\u221e");
+                } else {
+                    let text = String(number < 0 ? -number : number);
+                    const scaled = by => { const [, digits, power = "0"] = /^([\d.]+)(?:e([+-]?\d+))?$/.exec(text); return digits + "e" + (Number(power) + by); };
+                    const rounded = digits => {
+                        const significant = s.compactRounding ? leadingPlace(digits) <= 1 ? 2 : 0 : s.maximumSignificantDigits;
+                        if (!significant)
+                            return roundDigits(digits, s.maximumFractionDigits ?? 0, s.minimumFractionDigits ?? 0);
+                        const place = leadingPlace(digits), whole = roundDigits(digits, significant - place, 0);
+                        return [whole[0], whole[1].padEnd(Math.max((s.compactRounding ? 0 : s.minimumSignificantDigits) - leadingPlace(whole.join(".").replace(/\.$/, "")), 0), "0")];
+                    };
+                    if (s.style === "percent")
+                        text = scaled(2);
+                    let [whole, part] = rounded(text);
+                    if (s.notation === "compact") {
+                        let step = Math.min(Math.floor((leadingPlace(text) - 1) / 3), 4);
+                        if (step > 0) {
+                            [whole, part] = rounded(scaled(-3 * step));
+                            if (whole.length > 3 && step < 4)
+                                [whole, part] = rounded(scaled(-3 * ++step));
+                            word = COMPACT[step - 1][s.compactDisplay === "long" ? 1 : 0];
+                        }
+                    }
+                    zero = !/[1-9]/.test(whole + part);
+                    plural = whole + part !== "1";
+                    whole = whole.padStart(s.minimumIntegerDigits, "0");
+                    const need = s.useGrouping === "always" ? 1 : s.useGrouping === "min2" ? 2 : above;
+                    const pieces = s.useGrouping !== false && whole.length >= 3 + need ? whole.split(/(?=(?:\d{3})+$)/) : [whole];
+                    pieces.forEach((piece, i) => { if (i) add("group", group); add("integer", piece); });
+                    if (part) {
+                        add("decimal", point);
+                        add("fraction", part);
+                    }
+                    if (word) {
+                        if (word[0] === " ") add("literal", " ");
+                        add("compact", word.trim());
+                    }
+                }
+                const sign = { never: "", always: negative ? "-" : "+", exceptZero: zero || Number.isNaN(number) ? "" : negative ? "-" : "+", negative: negative && !zero ? "-" : "", auto: negative ? "-" : "" }[s.signDisplay];
+                const eastern = /^(en|ja|zh|ko|th|he)$/.test(language);
+                let before = [], after = [];
+                if (s.style === "percent") {
+                    const mark = { type: "percentSign", value: "%" };
+                    if (language === "tr") before = [mark];
+                    else after = eastern || /^(it|pt|nl|id|el|vi|pl)$/.test(language) ? [mark] : [{ type: "literal", value: SPACE }, mark];
+                } else if (s.style === "currency") {
+                    const symbol = s.currencyDisplay === "code" || s.currencyDisplay === "name" ? s.currency : s.currencyDisplay === "narrowSymbol" ? (SYMBOLS[s.currency] || s.currency).replace(/^[A-Z]+(?=[$\u00a5])/, "") :
+                                   s.currency === "JPY" && language === "ja" ? "\uffe5" : s.currency === "CNY" && language === "zh" ? "\u00a5" : SYMBOLS[s.currency] || s.currency;
+                    const mark = { type: "currency", value: symbol }, gap = { type: "literal", value: SPACE };
+                    if (eastern || /^(nl|pt|tr)$/.test(language) && s.locale !== "pt-PT") before = /[A-Za-z]$/.test(symbol) || /^(nl|pt)$/.test(language) ? [mark, gap] : [mark];
+                    else after = [gap, mark];
+                } else if (s.style === "unit") {
+                    const [first, per] = s.unit.split("-per-"), short = UNITS[first], long = s.unitDisplay === "long", narrow = s.unitDisplay === "narrow";
+                    let text = long ? first === "percent" ? "percent" : plural ? { foot: "feet", inch: "inches" }[first] || first + "s" : first : narrow ? short[1] ?? short[0] : short[0] + (plural && short[2] || "");
+                    if (per)
+                        text += long ? " per " + per : "/" + (UNITS[per][1] ?? UNITS[per][0]);
+                    after = !long && (narrow || /^[%\u00b0]/.test(text)) ? [] : [{ type: "literal", value: " " }];
+                    after.push({ type: s.unit === "percent" && !long ? "percentSign" : "unit", value: text });
+                }
+                const signs = !sign ? [] : [{ type: sign === "-" ? "minusSign" : "plusSign", value: sign }];
+                if (sign === "-" && s.currencySign === "accounting" && eastern)
+                    return [{ type: "literal", value: "(" }, ...before, ...parts, ...after, { type: "literal", value: ")" }];
+                return [...signs, ...before, ...parts, ...after];
+            };
+            const formatNumber = (s, value) => numberParts(s, value).map(part => part.value).join("");
+            const NumberFormat = function NumberFormat(locales, options) {
+                const format = new.target ? this : Object.create(NumberFormat.prototype);
+                numberFormats.set(format, numberSettings(locales, options));
+                return format;
+            };
+            const formatOf = format => numberFormats.get(format) || bad(TypeError, "This is not an Intl.NumberFormat");
+            const boundFormats = new WeakMap();
+            const formatMethods = {
+                get format() {
+                    const s = formatOf(this);
+                    if (!boundFormats.has(this))
+                        boundFormats.set(this, value => formatNumber(s, value));
+                    return boundFormats.get(this);
+                },
+                formatToParts(value) { return numberParts(formatOf(this), value); },
+                formatRange(start, end) {
+                    const from = formatNumber(formatOf(this), start), to = formatNumber(formatOf(this), end);
+                    return from === to ? "~" + from : from + (formatOf(this).style === "decimal" ? "\u2013" : " \u2013 ") + to;
+                },
+                resolvedOptions() {
+                    const { compactRounding, ...shown } = formatOf(this);
+                    return shown;
+                }
+            };
+            for (const [name, member] of Object.entries(Object.getOwnPropertyDescriptors(formatMethods)))
+                Object.defineProperty(NumberFormat.prototype, name, { ...member, enumerable: false });
+            Object.defineProperty(NumberFormat.prototype, Symbol.toStringTag, { configurable: true, value: "Intl.NumberFormat" });
+            Object.defineProperty(NumberFormat, "prototype", { writable: false });
+            Object.defineProperty(NumberFormat, "supportedLocalesOf", { configurable: true, writable: true, value: { supportedLocalesOf(locales) { return localeList(locales).filter(knownLocale); } }.supportedLocalesOf });
+            Object.defineProperty(g.Intl, "NumberFormat", { configurable: true, writable: true, enumerable: false, value: NumberFormat });
+            for (const Kind of [Number, BigInt]) {
+                const valueOf = Kind.prototype.valueOf;
+                Object.defineProperty(Kind.prototype, "toLocaleString", { configurable: true, writable: true, enumerable: false,
+                    value: { toLocaleString(locales, options) { return formatNumber(numberSettings(locales, options), valueOf.call(this)); } }.toLocaleString });
+            }
             targetHandler(g, "unhandledrejection");
             targetHandler(g, "rejectionhandled");
             const rejected = new Map(), toldRejections = new WeakSet(), handledLater = [];
@@ -4517,6 +4717,8 @@
                     addTimer(tellRejections, 0, [], false);
                 }
             };
+            Object.defineProperty(g.Array.prototype, "toLocaleString", { configurable: true, writable: true, enumerable: false,
+                value: { toLocaleString(...how) { return Array.from(this, item => item === null || item === undefined ? "" : String(item.toLocaleString(...how))).join(","); } }.toLocaleString });
             const signals = new WeakMap(), MAKE = {};
             const abortSignal = (signal, reason) => {
                 const state = signals.get(signal);

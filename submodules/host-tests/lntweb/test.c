@@ -2117,6 +2117,110 @@ TestRejectedPromises(const char *Library, size_t LibraryLength, const char *Boot
 }
 
 static void
+TestNumberFormat(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    /* The expected values are those of Chromium 159 */
+    static const struct { const char *Code, *Expected; } Cases[] = {
+        { "new Intl.NumberFormat('en-US').formatToParts(12345.6)",
+          "[{\"type\":\"integer\",\"value\":\"12\"},{\"type\":\"group\",\"value\":\",\"},{\"type\":\"integer\",\"value\":\"345\"},{\"type\":\"decimal\",\"value\":\".\"},{\"type\":\"fraction\",\"value\":\"6\"}]" },
+        { "new Intl.NumberFormat('de').formatToParts(-12345.6)",
+          "[{\"type\":\"minusSign\",\"value\":\"-\"},{\"type\":\"integer\",\"value\":\"12\"},{\"type\":\"group\",\"value\":\".\"},{\"type\":\"integer\",\"value\":\"345\"},{\"type\":\"decimal\",\"value\":\",\"},{\"type\":\"fraction\",\"value\":\"6\"}]" },
+        { "new Intl.NumberFormat('en').formatToParts(NaN)",
+          "[{\"type\":\"nan\",\"value\":\"NaN\"}]" },
+        { "new Intl.NumberFormat('en').formatToParts(-Infinity)",
+          "[{\"type\":\"minusSign\",\"value\":\"-\"},{\"type\":\"infinity\",\"value\":\"\\u221e\"}]" },
+        { "new Intl.NumberFormat('en', { style: 'currency', currency: 'USD' }).formatToParts(-1234.5)",
+          "[{\"type\":\"minusSign\",\"value\":\"-\"},{\"type\":\"currency\",\"value\":\"$\"},{\"type\":\"integer\",\"value\":\"1\"},{\"type\":\"group\",\"value\":\",\"},{\"type\":\"integer\",\"value\":\"234\"},{\"type\":\"decimal\",\"value\":\".\"},{\"type\":\"fraction\",\"value\":\"50\"}]" },
+        { "new Intl.NumberFormat('en', { style: 'percent' }).formatToParts(0.256)",
+          "[{\"type\":\"integer\",\"value\":\"26\"},{\"type\":\"percentSign\",\"value\":\"%\"}]" },
+        { "new Intl.NumberFormat('en', { notation: 'compact' }).formatToParts(1234567)",
+          "[{\"type\":\"integer\",\"value\":\"1\"},{\"type\":\"decimal\",\"value\":\".\"},{\"type\":\"fraction\",\"value\":\"2\"},{\"type\":\"compact\",\"value\":\"M\"}]" },
+        { "new Intl.NumberFormat('de', { style: 'currency', currency: 'EUR' }).formatToParts(1234.5)",
+          "[{\"type\":\"integer\",\"value\":\"1\"},{\"type\":\"group\",\"value\":\".\"},{\"type\":\"integer\",\"value\":\"234\"},{\"type\":\"decimal\",\"value\":\",\"},{\"type\":\"fraction\",\"value\":\"50\"},{\"type\":\"literal\",\"value\":\"\\u00a0\"},{\"type\":\"currency\",\"value\":\"\\u20ac\"}]" },
+        { "new Intl.NumberFormat('en', { style: 'unit', unit: 'megabyte' }).formatToParts(12)",
+          "[{\"type\":\"integer\",\"value\":\"12\"},{\"type\":\"literal\",\"value\":\" \"},{\"type\":\"unit\",\"value\":\"MB\"}]" },
+        { "[0, -0, 1, 999, 1000, 1234567.891, 1e21, 1.005, 0.0005, 0.00049, 123456789012345680000].map(n => new Intl.NumberFormat('en').format(n))",
+          "[\"0\",\"-0\",\"1\",\"999\",\"1,000\",\"1,234,567.891\",\"1,000,000,000,000,000,000,000\",\"1.005\",\"0.001\",\"0\",\"123,456,789,012,345,680,000\"]" },
+        { "['de', 'fr', 'es', 'it', 'pt', 'ru', 'pl', 'sv', 'ja', 'nl', 'de-CH', 'pt-PT', 'tr'].map(l => [1234.5, 12345.678].map(n => new Intl.NumberFormat(l).format(n)))",
+          "[[\"1.234,5\",\"12.345,678\"],[\"1\\u202f234,5\",\"12\\u202f345,678\"],[\"1234,5\",\"12.345,678\"],[\"1234,5\",\"12.345,678\"],[\"1.234,5\",\"12.345,678\"],[\"1\\u00a0234,5\",\"12\\u00a0345,678\"],[\"1234,5\",\"12\\u00a0345,678\"],[\"1\\u00a0234,5\",\"12\\u00a0345,678\"],[\"1,234.5\",\"12,345.678\"],[\"1.234,5\",\"12.345,678\"],[\"1'234.5\",\"12'345.678\"],[\"1234,5\",\"12\\u00a0345,678\"],[\"1.234,5\",\"12.345,678\"]]" },
+        { "[1.005, 2.5, 1.45, 10, 0].map(n => new Intl.NumberFormat('en', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n))",
+          "[\"1.01\",\"2.50\",\"1.45\",\"10.00\",\"0.00\"]" },
+        { "[0.5, 1.5, 2.5, -0.5, -0.4].map(n => new Intl.NumberFormat('en', { maximumFractionDigits: 0 }).format(n))",
+          "[\"1\",\"2\",\"3\",\"-1\",\"-0\"]" },
+        { "[1234.5678, 0.00012345, 99999, 5].map(n => new Intl.NumberFormat('en', { maximumSignificantDigits: 3 }).format(n))",
+          "[\"1,230\",\"0.000123\",\"100,000\",\"5\"]" },
+        { "[5, 0.1].map(n => new Intl.NumberFormat('en', { minimumSignificantDigits: 3 }).format(n))",
+          "[\"5.00\",\"0.100\"]" },
+        { "[5, 123].map(n => new Intl.NumberFormat('en', { minimumIntegerDigits: 2 }).format(n))",
+          "[\"05\",\"123\"]" },
+        { "[1234567].map(n => new Intl.NumberFormat('en', { useGrouping: false }).format(n))",
+          "[\"1234567\"]" },
+        { "['USD', 'EUR', 'GBP', 'JPY', 'INR', 'CNY', 'KRW', 'BRL', 'CAD', 'AUD', 'CHF'].map(c => new Intl.NumberFormat('en-US', { style: 'currency', currency: c }).format(1234.5))",
+          "[\"$1,234.50\",\"\\u20ac1,234.50\",\"\\u00a31,234.50\",\"\\u00a51,235\",\"\\u20b91,234.50\",\"CN\\u00a51,234.50\",\"\\u20a91,235\",\"R$1,234.50\",\"CA$1,234.50\",\"A$1,234.50\",\"CHF\\u00a01,234.50\"]" },
+        { "['de', 'fr', 'es', 'ja', 'ru'].map(l => new Intl.NumberFormat(l, { style: 'currency', currency: 'EUR' }).format(-1234.5))",
+          "[\"-1.234,50\\u00a0\\u20ac\",\"-1\\u202f234,50\\u00a0\\u20ac\",\"-1234,50\\u00a0\\u20ac\",\"-\\u20ac1,234.50\",\"-1\\u00a0234,50\\u00a0\\u20ac\"]" },
+        { "['code', 'narrowSymbol', 'symbol'].map(d => new Intl.NumberFormat('en', { style: 'currency', currency: 'CAD', currencyDisplay: d }).format(5))",
+          "[\"CAD\\u00a05.00\",\"$5.00\",\"CA$5.00\"]" },
+        { "new Intl.NumberFormat('en', { style: 'currency', currency: 'USD', minimumFractionDigits: 0 }).format(5)",
+          "\"$5\"" },
+        { "new Intl.NumberFormat('en', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(1234.5)",
+          "\"$1,235\"" },
+        { "new Intl.NumberFormat('en', { style: 'currency', currency: 'USD', currencySign: 'accounting' }).format(-5)",
+          "\"($5.00)\"" },
+        { "[0.256, 12, -0.5].map(n => new Intl.NumberFormat('en', { style: 'percent', maximumFractionDigits: 1 }).format(n))",
+          "[\"25.6%\",\"1,200%\",\"-50%\"]" },
+        { "['de', 'fr', 'ru', 'ja', 'tr'].map(l => new Intl.NumberFormat(l, { style: 'percent' }).format(0.5))",
+          "[\"50\\u00a0%\",\"50\\u00a0%\",\"50\\u00a0%\",\"50%\",\"%50\"]" },
+        { "[0, 999, 1000, 1234, 12345, 123456, 999999, 1500000, 2e9, 3.4e12, 1e15, -1234, 0.5, 1.25].map(n => new Intl.NumberFormat('en', { notation: 'compact' }).format(n))",
+          "[\"0\",\"999\",\"1K\",\"1.2K\",\"12K\",\"123K\",\"1M\",\"1.5M\",\"2B\",\"3.4T\",\"1000T\",\"-1.2K\",\"0.5\",\"1.3\"]" },
+        { "[1234, 1500000, 2e9].map(n => new Intl.NumberFormat('en', { notation: 'compact', compactDisplay: 'long' }).format(n))",
+          "[\"1.2 thousand\",\"1.5 million\",\"2 billion\"]" },
+        { "[1234, 12345].map(n => new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(n))",
+          "[\"1.2K\",\"12.3K\"]" },
+        { "['always', 'never', 'exceptZero', 'auto'].map(s => [5, -5, 0].map(n => new Intl.NumberFormat('en', { signDisplay: s }).format(n)))",
+          "[[\"+5\",\"-5\",\"+0\"],[\"5\",\"5\",\"0\"],[\"+5\",\"-5\",\"0\"],[\"5\",\"-5\",\"0\"]]" },
+        { "['byte', 'kilobyte', 'gigabyte', 'second', 'minute', 'hour', 'day', 'percent', 'celsius', 'kilometer', 'kilometer-per-hour', 'mile', 'liter', 'kilogram'].map(u => [1, 5].map(n => new Intl.NumberFormat('en', { style: 'unit', unit: u }).format(n)))",
+          "[[\"1 byte\",\"5 byte\"],[\"1 kB\",\"5 kB\"],[\"1 GB\",\"5 GB\"],[\"1 sec\",\"5 sec\"],[\"1 min\",\"5 min\"],[\"1 hr\",\"5 hr\"],[\"1 day\",\"5 days\"],[\"1%\",\"5%\"],[\"1\\u00b0C\",\"5\\u00b0C\"],[\"1 km\",\"5 km\"],[\"1 km/h\",\"5 km/h\"],[\"1 mi\",\"5 mi\"],[\"1 L\",\"5 L\"],[\"1 kg\",\"5 kg\"]]" },
+        { "['narrow', 'long'].map(d => ['kilobyte', 'second', 'hour', 'mile'].map(u => [1, 5].map(n => new Intl.NumberFormat('en', { style: 'unit', unit: u, unitDisplay: d }).format(n))))",
+          "[[[\"1kB\",\"5kB\"],[\"1s\",\"5s\"],[\"1h\",\"5h\"],[\"1mi\",\"5mi\"]],[[\"1 kilobyte\",\"5 kilobytes\"],[\"1 second\",\"5 seconds\"],[\"1 hour\",\"5 hours\"],[\"1 mile\",\"5 miles\"]]]" },
+        { "[new Intl.NumberFormat('en').format(12345678901234567890n), new Intl.NumberFormat('en').format('1234.5'), new Intl.NumberFormat('en').format()]",
+          "[\"12,345,678,901,234,567,890\",\"1,234.5\",\"NaN\"]" },
+        { "new Intl.NumberFormat('en').resolvedOptions()",
+          "{\"locale\":\"en\",\"numberingSystem\":\"latn\",\"style\":\"decimal\",\"minimumIntegerDigits\":1,\"minimumFractionDigits\":0,\"maximumFractionDigits\":3,\"useGrouping\":\"auto\",\"notation\":\"standard\",\"signDisplay\":\"auto\",\"roundingIncrement\":1,\"roundingMode\":\"halfExpand\",\"roundingPriority\":\"auto\",\"trailingZeroDisplay\":\"auto\"}" },
+        { "new Intl.NumberFormat('de', { style: 'currency', currency: 'eur' }).resolvedOptions()",
+          "{\"locale\":\"de\",\"numberingSystem\":\"latn\",\"style\":\"currency\",\"currency\":\"EUR\",\"currencyDisplay\":\"symbol\",\"currencySign\":\"standard\",\"minimumIntegerDigits\":1,\"minimumFractionDigits\":2,\"maximumFractionDigits\":2,\"useGrouping\":\"auto\",\"notation\":\"standard\",\"signDisplay\":\"auto\",\"roundingIncrement\":1,\"roundingMode\":\"halfExpand\",\"roundingPriority\":\"auto\",\"trailingZeroDisplay\":\"auto\"}" },
+        { "Object.keys(new Intl.NumberFormat('en', { notation: 'compact', maximumSignificantDigits: 3 }).resolvedOptions()).join()",
+          "\"locale,numberingSystem,style,minimumIntegerDigits,minimumSignificantDigits,maximumSignificantDigits,useGrouping,notation,compactDisplay,signDisplay,roundingIncrement,roundingMode,roundingPriority,trailingZeroDisplay\"" },
+        { "[Intl.NumberFormat('en').format(1234), String(new Intl.NumberFormat('en')), Intl.NumberFormat.supportedLocalesOf(['en-US', 'de']).join(), typeof Object.getOwnPropertyDescriptor(Intl.NumberFormat.prototype, 'format').get]",
+          "[\"1,234\",\"[object Intl.NumberFormat]\",\"en-US,de\",\"function\"]" },
+        { "(() => { const { format } = new Intl.NumberFormat('en'); return [1, 1234].map(format); })()",
+          "[\"1\",\"1,234\"]" },
+        { "[() => new Intl.NumberFormat('en', { style: 'currency' }), () => new Intl.NumberFormat('en', { style: 'x' }), () => new Intl.NumberFormat('en', { maximumFractionDigits: 101 }), () => new Intl.NumberFormat('en', { style: 'currency', currency: 'x' }), () => new Intl.NumberFormat('not a locale'), () => new Intl.NumberFormat('en', { minimumFractionDigits: 5, maximumFractionDigits: 2 }), () => new Intl.NumberFormat('en', { style: 'unit' })].map(f => { try { f(); return 'ok'; } catch (e) { return e.name; } })",
+          "[\"TypeError\",\"RangeError\",\"RangeError\",\"RangeError\",\"RangeError\",\"RangeError\",\"TypeError\"]" },
+        { "[(1234.5).toLocaleString(), (1234.5).toLocaleString('de'), (0.5).toLocaleString('en', { style: 'percent' }), (12345678901234567890n).toLocaleString('en'), [1234, 5].toLocaleString()]",
+          "[\"1,234.5\",\"1.234,5\",\"50%\",\"12,345,678,901,234,567,890\",\"1,234,5\"]" },
+        { "[new Intl.NumberFormat('en').formatRange(3, 5), new Intl.NumberFormat('en', { minimumFractionDigits: 3 }).format(1.5), new Intl.NumberFormat('en', { minimumFractionDigits: 4 }).format(1.5)]",
+          "[\"3\\u20135\",\"1.500\",\"1.5000\"]" },
+    };
+    static const char Show[] =
+        "JSON.stringify(%s, (k, v) => typeof v === 'bigint' ? String(v) : v).replace(/[^ -~]/g, c => '\\\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))";
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char Code[2048], *Value;
+    size_t Index;
+
+    LoadPage(Runtime, Context, "<!DOCTYPE html><html><body></body></html>", "http://test/", true);
+    for (Index = 0; Index < sizeof(Cases) / sizeof(Cases[0]); Index++)
+    {
+        snprintf(Code, sizeof(Code), Show, Cases[Index].Code);
+        Value = Query(Context, Code);
+        CHECK(strcmp(Value, Cases[Index].Expected) == 0, "%s gave %s", Cases[Index].Code, Value);
+        free(Value);
+    }
+    Close(Runtime, Context);
+}
+
+static void
 TestTagProperties(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
     static const char Page[] = "<!DOCTYPE html><html><head></head><body><ul type=disc><li value=4>a</ul><ol start=3 compact></ol><div align=center>x</div><hr>"
@@ -3058,6 +3162,7 @@ main(int argc, char **argv)
     TestObservers(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestScriptLanguage(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestRejectedPromises(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestNumberFormat(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestTagProperties(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestPageSelectors(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestElementProperties(Library, LibraryLength, Bootstrap, BootstrapLength);
