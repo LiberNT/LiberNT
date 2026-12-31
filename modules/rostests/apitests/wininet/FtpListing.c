@@ -55,6 +55,7 @@ static const LISTED_FILE g_Unix[] =
     { "-rw-r--r--   1 owner    group           7 Sep 28  1995   leading", "leading", 1995, 9, 28, 0, 0, FILE_ATTRIBUTE_NORMAL, 7 },
     { "-rw-r--r--   1 owner    group           7 Sep 28  1995 trailing  ", "trailing  ", 1995, 9, 28, 0, 0, FILE_ATTRIBUTE_NORMAL, 7 },
     { "-r--r--r--   1 owner    group           7 Sep 28  1995 readonly", "readonly", 1995, 9, 28, 0, 0, FILE_ATTRIBUTE_NORMAL, 7 },
+    { "-rw-r--r--   1 owner    group           7 Feb 30  2004 nosuchday", "nosuchday", 1980, 1, 1, 12, 0, FILE_ATTRIBUTE_NORMAL, 7 },
 };
 
 static SOCKET g_Listener, g_Data;
@@ -72,6 +73,8 @@ static SOCKET ListenOnLoopback(USHORT *Port)
     if (Listener == INVALID_SOCKET || bind(Listener, (struct sockaddr *)&Address, sizeof(Address)) ||
         listen(Listener, 5) || getsockname(Listener, (struct sockaddr *)&Address, &Length))
     {
+        if (Listener != INVALID_SOCKET)
+            closesocket(Listener);
         return INVALID_SOCKET;
     }
     *Port = ntohs(Address.sin_port);
@@ -111,6 +114,12 @@ static VOID Answer(SOCKET Client, PCSTR Command)
     else if (!_strnicmp(Command, "PASV", 4))
     {
         g_Data = ListenOnLoopback(&Port);
+        ok(g_Data != INVALID_SOCKET, "no socket for the data, error %d\n", WSAGetLastError());
+        if (g_Data == INVALID_SOCKET)
+        {
+            Reply(Client, "425 No data connection.\r\n");
+            return;
+        }
         sprintf(Text, "227 Entering Passive Mode (127,0,0,1,%u,%u).\r\n", Port >> 8, Port & 0xFF);
         Reply(Client, Text);
     }
@@ -206,23 +215,17 @@ static VOID TestRecent(HINTERNET Internet, USHORT Port, INT Hours)
     static const PCSTR Months[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
     LISTED_FILE File = { 0 };
     ULARGE_INTEGER Value;
-    SYSTEMTIME Time, Now;
+    SYSTEMTIME Time;
     FILETIME FileTime;
     CHAR Line[128];
 
     GetSystemTimeAsFileTime(&FileTime);
-    FileTimeToSystemTime(&FileTime, &Now);
     Value.LowPart = FileTime.dwLowDateTime;
     Value.HighPart = FileTime.dwHighDateTime;
     Value.QuadPart += Hours * 36000000000LL;
     FileTime.dwLowDateTime = Value.LowPart;
     FileTime.dwHighDateTime = Value.HighPart;
     FileTimeToSystemTime(&FileTime, &Time);
-    if (Hours > 0 && Hours <= 12 && Time.wYear != Now.wYear)
-    {
-        skip("the year ends within %d hours\n", Hours);
-        return;
-    }
     sprintf(Line, "-rw-r--r--   1 owner    group           7 %s %2u %02u:%02u %dhours", Months[Time.wMonth - 1], Time.wDay, Time.wHour, Time.wMinute, Hours);
     File.Line = Line;
     File.Name = strrchr(Line, ' ') + 1;

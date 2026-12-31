@@ -4741,7 +4741,14 @@ static BOOL FTP_ConvertFileProp(LPFILEPROPERTIESW lpafp, LPWIN32_FIND_DATAW lpFi
 
     if (lpafp)
     {
+#ifdef __LIBERNT__
+        static const SYSTEMTIME unknown = { 1980, 1, 2, 1, 12 };
+
+        if (!SystemTimeToFileTime( &lpafp->tmLastModified, &lpFindFileData->ftLastAccessTime ))
+            SystemTimeToFileTime( &unknown, &lpFindFileData->ftLastAccessTime );
+#else
         SystemTimeToFileTime( &lpafp->tmLastModified, &lpFindFileData->ftLastAccessTime );
+#endif
 	lpFindFileData->ftLastWriteTime = lpFindFileData->ftLastAccessTime;
 	lpFindFileData->ftCreationTime = lpFindFileData->ftLastAccessTime;
 	
@@ -4780,27 +4787,28 @@ static char *FTP_ParseName(const char *szSpace)
     return *name ? name : NULL;
 }
 
-/* A date without a year is the last one that is not more than twelve hours ahead */
+/* A date without a year is the last one that is not more than twelve hours ahead, a leap day stays in the only year that has it */
 static void FTP_SetRecentYear(SYSTEMTIME *time)
 {
     ULARGE_INTEGER limit, value;
-    FILETIME now, file;
-    SYSTEMTIME current;
+    SYSTEMTIME latest;
+    FILETIME file;
 
-    GetSystemTimeAsFileTime(&now);
-    FileTimeToSystemTime(&now, &current);
-    limit.u.LowPart = now.dwLowDateTime;
-    limit.u.HighPart = now.dwHighDateTime;
+    GetSystemTimeAsFileTime(&file);
+    limit.u.LowPart = file.dwLowDateTime;
+    limit.u.HighPart = file.dwHighDateTime;
     limit.QuadPart += 12 * (ULONGLONG)36000000000;
+    file.dwLowDateTime = limit.u.LowPart;
+    file.dwHighDateTime = limit.u.HighPart;
+    FileTimeToSystemTime(&file, &latest);
 
-    time->wYear = current.wYear;
-    if (SystemTimeToFileTime(time, &file))
-    {
-        value.u.LowPart = file.dwLowDateTime;
-        value.u.HighPart = file.dwHighDateTime;
-        if (value.QuadPart <= limit.QuadPart) return;
-    }
+    time->wYear = latest.wYear;
+    if (!SystemTimeToFileTime(time, &file)) return;
+    value.u.LowPart = file.dwLowDateTime;
+    value.u.HighPart = file.dwHighDateTime;
+    if (value.QuadPart <= limit.QuadPart) return;
     time->wYear--;
+    if (!SystemTimeToFileTime(time, &file)) time->wYear++;
 }
 #endif
 
