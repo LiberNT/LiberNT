@@ -13,21 +13,20 @@ LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
 
 LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 
-/* TODO: the blocking screen in the other languages */
 STRINGTABLE
 BEGIN
-    200 "Closing 1 app and restarting"
-    201 "Closing %u apps and restarting"
-    202 "This app is preventing restart."
-    203 "Restart anyway"
-    210 "Closing 1 app and shutting down"
-    211 "Closing %u apps and shutting down"
-    212 "This app is preventing shutdown."
-    213 "Shut down anyway"
-    220 "Closing 1 app and signing out"
-    221 "Closing %u apps and signing out"
-    222 "This app is preventing you from signing out."
-    223 "Sign out anyway"
+    IDS_BLOCK_RESTART_TITLE_ONE "Closing 1 app and restarting"
+    IDS_BLOCK_RESTART_TITLE "Closing %u apps and restarting"
+    IDS_BLOCK_RESTART_REASON "This app is preventing restart."
+    IDS_BLOCK_RESTART_FORCE "Restart anyway"
+    IDS_BLOCK_SHUTDOWN_TITLE_ONE "Closing 1 app and shutting down"
+    IDS_BLOCK_SHUTDOWN_TITLE "Closing %u apps and shutting down"
+    IDS_BLOCK_SHUTDOWN_REASON "This app is preventing shutdown."
+    IDS_BLOCK_SHUTDOWN_FORCE "Shut down anyway"
+    IDS_BLOCK_SIGNOUT_TITLE_ONE "Closing 1 app and signing out"
+    IDS_BLOCK_SIGNOUT_TITLE "Closing %u apps and signing out"
+    IDS_BLOCK_SIGNOUT_REASON "This app is preventing you from signing out."
+    IDS_BLOCK_SIGNOUT_FORCE "Sign out anyway"
     IDS_BLOCK_HINT "To go back and save your work, click Cancel and finish what you need to."
     IDS_BLOCK_CANCEL "Cancel"
     IDS_ERROR_CAPTION "System Error"
@@ -39,3 +38,16 @@ BEGIN
     IDS_ERROR_TERMINATE "Click on OK to terminate the program"
     IDS_ERROR_DEBUG "Click on CANCEL to debug the program"
 END
+
+/* UTF-8 */
+#pragma code_page(65001)
+
+#ifdef LANGUAGE_JA_JP
+    #include "lang/ja-JP.rc"
+#endif
+#ifdef LANGUAGE_ZH_CN
+    #include "lang/zh-CN.rc"
+#endif
+#ifdef LANGUAGE_ZH_TW
+    #include "lang/zh-TW.rc"
+#endif

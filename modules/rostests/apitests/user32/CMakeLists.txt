@@ -22,6 +22,7 @@ list(APPEND SOURCE
     AttachThreadInput.c
     AttachedInputLanguage.c
     AttachedQueueMouseMove.c
+    BlockScreenText.c
     BoolReturnValues.c
     ../include/msgtrace.c
     CalculatePopupWindowPosition.c

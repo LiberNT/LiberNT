@@ -32,6 +32,7 @@ extern void func_AnimatedCursor(void);
 extern void func_AttachThreadInput(void);
 extern void func_AttachedInputLanguage(void);
 extern void func_AttachedQueueMouseMove(void);
+extern void func_BlockScreenText(void);
 extern void func_BoolReturnValues(void);
 extern void func_CalculatePopupWindowPosition(void);
 extern void func_CharLowerUpper(void);
@@ -417,6 +418,7 @@ const struct test winetest_testlist[] =
     { "AttachThreadInput", func_AttachThreadInput },
     { "AttachedInputLanguage", func_AttachedInputLanguage },
     { "AttachedQueueMouseMove", func_AttachedQueueMouseMove },
+    { "BlockScreenText", func_BlockScreenText },
     { "BoolReturnValues", func_BoolReturnValues },
     { "CalculatePopupWindowPosition", func_CalculatePopupWindowPosition },
     { "CharLowerUpper", func_CharLowerUpper },
