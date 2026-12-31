@@ -5433,9 +5433,21 @@ DWORD WINAPI DECLSPEC_HOTPATCH EnumDynamicTimeZoneInformation( DWORD index,
         {
             ret = RegLoadMUIStringW( key, L"MUI_Std", info->StandardName,
                                      sizeof(info->StandardName), &size, 0, system_dir );
+            if (ret)
+            {
+                size = sizeof(info->StandardName);
+                ret = RegQueryValueExW( key, L"Std", NULL, NULL, (BYTE *)info->StandardName, &size );
+            }
             if (!ret)
+            {
                 ret = RegLoadMUIStringW( key, L"MUI_Dlt", info->DaylightName,
                                          sizeof(info->DaylightName), &size, 0, system_dir );
+                if (ret)
+                {
+                    size = sizeof(info->DaylightName);
+                    ret = RegQueryValueExW( key, L"Dlt", NULL, NULL, (BYTE *)info->DaylightName, &size );
+                }
+            }
             RegCloseKey( key );
         }
         if (ret)
