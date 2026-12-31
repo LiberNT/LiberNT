@@ -42,10 +42,21 @@ WINAPI
 IsServerSideWindow(
     _In_opt_ HWND Window)
 {
+    static const PCWSTR Classes[] = { L"#32768", L"#32769", L"#32772", L"Message" };
+    WCHAR Name[ARRAYSIZE(L"Message") + 1];
+    ULONG Index;
+
     if (!NtUserIsWindow(Window))
     {
         SetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
+    }
+    if (GetClassNameW(Window, Name, ARRAYSIZE(Name)) == 0)
+        return FALSE;
+    for (Index = 0; Index < ARRAYSIZE(Classes); Index++)
+    {
+        if (_wcsicmp(Name, Classes[Index]) == 0)
+            return TRUE;
     }
     return FALSE;
 }
