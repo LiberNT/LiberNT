@@ -2475,6 +2475,17 @@ ExFatGetSectorCacheBlock(
     {
         NTSTATUS Status;
 
+        if (Vcb->StreamCacheMode == EXFAT_STREAM_CACHE_WRITE &&
+            ExFatSectorRangesOverlap(Vcb->StreamCacheSector,
+                                     Vcb->StreamCacheCount,
+                                     Base,
+                                     Vcb->SectorCacheBlockSectors))
+        {
+            Status = ExFatFlushStreamCache(Vcb);
+            if (!NT_SUCCESS(Status))
+                return Status;
+        }
+
         Status = ExFatFlushSectorCacheSlot(Vcb, Slot);
         if (!NT_SUCCESS(Status))
             return Status;
