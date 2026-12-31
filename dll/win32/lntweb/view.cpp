@@ -61,6 +61,8 @@ struct View
     std::string Url;
     std::string HoverId;
     std::string PressId;
+    BoxPositions Places;
+    WheelTarget Wheel;
     POINT Press = {};
     LONG Sequence = 0;
     LONG Adopted = 0;
@@ -231,7 +233,8 @@ AddBoxes(const litehtml::element::ptr &Element, bool InFixed, std::vector<Elemen
 }
 
 static void
-RecordLayout(LayoutSnapshot &Snapshot, const std::shared_ptr<litehtml::document> &Document, const std::string &Html)
+RecordLayout(LayoutSnapshot &Snapshot, const std::shared_ptr<litehtml::document> &Document, const std::string &Html,
+             const BoxPositions &Places)
 {
     std::vector<ElementBox> Boxes;
     std::map<std::string, size_t> Index;
@@ -245,6 +248,7 @@ RecordLayout(LayoutSnapshot &Snapshot, const std::shared_ptr<litehtml::document>
         Index.emplace(Boxes[Item].Id, Item);
     AcquireSRWLockExclusive(&Snapshot.Lock);
     Snapshot.Html = Html;
+    Snapshot.Places = Places;
     Snapshot.Boxes.swap(Boxes);
     Snapshot.Index.swap(Index);
     Snapshot.DefaultFontSize = DefaultFontSize;
@@ -254,14 +258,28 @@ RecordLayout(LayoutSnapshot &Snapshot, const std::shared_ptr<litehtml::document>
 void
 MeasureDocument(LoadResult &Result, int Width, int Height, LayoutSnapshot &Snapshot)
 {
+    BoxPositions Places;
+
     if (!Result.Document || !Result.Owner)
         return;
     try
     {
+        AcquireSRWLockShared(&Snapshot.Lock);
+        try
+        {
+            Places = Snapshot.Places;
+        }
+        catch (...)
+        {
+            ReleaseSRWLockShared(&Snapshot.Lock);
+            throw;
+        }
+        ReleaseSRWLockShared(&Snapshot.Lock);
         Result.Owner->SetViewport(std::max(Width, 1), std::max(Height, 1));
         Result.Document->media_changed();
         Result.Document->render((litehtml::pixel_t)std::max(Width, 1));
-        RecordLayout(Snapshot, Result.Document, Result.Html);
+        Places.Restore(Result.Document);
+        RecordLayout(Snapshot, Result.Document, Result.Html, Places);
     }
     catch (...)
     {
@@ -468,6 +486,16 @@ PaintCover(View *Self, HWND Hwnd, HDC Dc)
     SetViewportOrgEx(Dc, Old.x, Old.y, nullptr);
 }
 
+/* Edit controls have CS_PARENTDC, so Windows draws their caret outside of the window region */
+static void
+UpdateCaret(Control &Field)
+{
+    if (Field.CutOff && !Field.CaretHidden)
+        Field.CaretHidden = HideCaret(Field.Window) != FALSE;
+    else if (!Field.CutOff && Field.CaretHidden)
+        Field.CaretHidden = !ShowCaret(Field.Window);
+}
+
 static LRESULT CALLBACK
 FieldProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam, UINT_PTR, DWORD_PTR Data)
 {
@@ -496,6 +524,19 @@ FieldProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam, UINT_PTR, DWORD
                 EndPaint(Hwnd, &Ps);
             return 0;
         }
+        if (Message == WM_SETFOCUS)
+        {
+            std::shared_ptr<Control> Field = Self->Controls[Index];
+            LRESULT Result = DefSubclassProc(Hwnd, Message, WParam, LParam);
+
+            Field->CaretHidden = false;
+            if (Field->Window == Hwnd)
+                UpdateCaret(*Field);
+            InvalidateRect(Hwnd, nullptr, TRUE);
+            return Result;
+        }
+        if (Message == WM_KILLFOCUS)
+            Self->Controls[Index]->CaretHidden = false;
     }
     if (Message == WM_SETFOCUS || Message == WM_KILLFOCUS)
     {
@@ -617,6 +658,23 @@ PlaceFields(View *Self)
                                        (int)Box.width, Line.Height,
                                        SWP_NOZORDER | SWP_NOACTIVATE | (Clear ? SWP_HIDEWINDOW : SWP_SHOWWINDOW));
         }
+        litehtml::position Part = VisiblePart(Self->Controls[Index], Box);
+        bool Clipped = Part.width < Box.width || Part.height < Box.height;
+        if (Clipped)
+        {
+            int Left = (int)(Part.x - Box.x), Top = (int)Part.y - Line.Top;
+            HRGN Region = CreateRectRgn(Left, Top, Left + (int)Part.width, Top + (int)Part.height);
+
+            if (Region && !SetWindowRgn(Field->Window, Region, TRUE))
+                DeleteObject(Region);
+        }
+        else if (Field->Clipped)
+        {
+            SetWindowRgn(Field->Window, nullptr, TRUE);
+        }
+        Field->Clipped = Clipped;
+        Field->CutOff = Part.width.value() <= 0 || Part.height < Box.height;
+        UpdateCaret(*Field);
     }
     if (Positions)
         EndDeferWindowPos(Positions);
@@ -660,8 +718,9 @@ static void
 PlaceLayout(View *Self)
 {
     Self->LayoutGeneration = Self->Document->layout_generation();
+    Self->Places.Save(Self->Document);
     if (Self->Snapshot)
-        RecordLayout(*Self->Snapshot, Self->Document, Self->Html);
+        RecordLayout(*Self->Snapshot, Self->Document, Self->Html, Self->Places);
     Self->ContentHeight = (int)std::ceil(Self->Document->height().value());
     UpdateScroll(Self);
     PlaceFields(Self);
@@ -682,6 +741,7 @@ Layout(View *Self)
     Self->Document->media_changed();
     Self->Document->render((litehtml::pixel_t)std::max(Width, 1));
     Self->Document->allow_selection(false);
+    Self->Places.Restore(Self->Document);
     PlaceLayout(Self);
 }
 
@@ -690,6 +750,37 @@ Restyled(View *Self)
 {
     if (Self->Document && Self->Document->layout_generation() != Self->LayoutGeneration)
         PlaceLayout(Self);
+    InvalidateRect(Self->Hwnd, nullptr, FALSE);
+}
+
+static PagePoint
+PointAt(View *Self, int X, int Y)
+{
+    return { (litehtml::pixel_t)X, (litehtml::pixel_t)(Y + Self->ScrollY), (litehtml::pixel_t)X, (litehtml::pixel_t)Y };
+}
+
+static void
+HoverAgain(View *Self)
+{
+    POINT Point;
+
+    if (!Self->Document || !Self->Tracking || Self->Owner->ThumbDrag() || !GetCursorPos(&Point) ||
+        !ScreenToClient(Self->Hwnd, &Point))
+    {
+        return;
+    }
+    const PagePoint At = PointAt(Self, Point.x, Point.y);
+    if (Self->Document->on_mouse_over(At.X, At.Y, At.ClientX, At.ClientY, [](const litehtml::position &) {}))
+    {
+        Restyled(Self);
+    }
+}
+
+static void
+BoxScrolled(View *Self)
+{
+    PlaceLayout(Self);
+    HoverAgain(Self);
     InvalidateRect(Self->Hwnd, nullptr, FALSE);
 }
 
@@ -706,6 +797,31 @@ ScrollTo(View *Self, int Position)
     ScrollWindowEx(Self->Hwnd, 0, Old - Self->ScrollY, nullptr, nullptr, nullptr, nullptr,
                    SW_SCROLLCHILDREN | SW_INVALIDATE | SW_ERASE);
     UpdateScroll(Self);
+}
+
+static void
+TurnWheel(View *Self, LPARAM Where, int Right, int Down)
+{
+    POINT Point = { GET_X_LPARAM(Where), GET_Y_LPARAM(Where) };
+    RECT Client;
+
+    if (!Self->Document || Self->Owner->ThumbDrag() || (!Right && !Down))
+        return;
+    ScreenToClient(Self->Hwnd, &Point);
+    GetClientRect(Self->Hwnd, &Client);
+    bool PageMoves = Down < 0 ? Self->ScrollY > 0 : Down > 0 && Self->ScrollY < Self->ContentHeight - Client.bottom;
+    switch (Self->Wheel.Turn(Self->Document, PointAt(Self, Point.x, Point.y), (litehtml::pixel_t)Right,
+                             (litehtml::pixel_t)Down, PageMoves, GetTickCount64()))
+    {
+        case WheelTarget::Result::Box:
+            BoxScrolled(Self);
+            break;
+        case WheelTarget::Result::Page:
+            ScrollTo(Self, Self->ScrollY + Down);
+            break;
+        case WheelTarget::Result::Nothing:
+            break;
+    }
 }
 
 static void
@@ -895,6 +1011,9 @@ Reuse(View *Self, std::vector<std::shared_ptr<Control>> &Old)
         std::shared_ptr<Control> Previous = Match->second;
         ById.erase(Match);
         Field->Window = Previous->Window;
+        Field->Clipped = Previous->Clipped;
+        Field->CutOff = Previous->CutOff;
+        Field->CaretHidden = Previous->CaretHidden;
         Previous->Window = nullptr;
         SetWindowLongPtrW(Field->Window, GWLP_ID, (LONG_PTR)(LNTWEB_CONTROL_ID + Index));
         SendMessageW(Field->Window, WM_SETFONT, (WPARAM)Field->css().get_font(), FALSE);
@@ -1207,7 +1326,12 @@ Adopt(View *Self, LoadResult *Result)
     std::unique_ptr<Container> OldOwner = std::move(Self->Owner);
     bool Keep = Result->Rerender && Self->Scripted && Result->Document;
     bool HadFocus = IsChild(Self->Hwnd, GetFocus()) != FALSE;
+    litehtml::element::ptr Wheeled = Self->Wheel.Box();
+    const char *WheeledId = Wheeled ? Wheeled->get_attr("data-lntid") : nullptr;
 
+    /* TODO: a scroll bar that is being dragged is let go when a script redraws the page */
+    if (OldOwner && OldOwner->ThumbDrag() && GetCapture() == Self->Hwnd)
+        ReleaseCapture();
     Self->Controls.clear();
     Self->OptionValues.clear();
     Self->Owner = std::move(Result->Owner);
@@ -1222,7 +1346,19 @@ Adopt(View *Self, LoadResult *Result)
         Self->HoverId.clear();
         Self->PressId.clear();
         Self->Pressed = Self->Dragged = Self->DoubleClick = false;
+        Self->Places.Clear();
+        Self->Wheel.End();
     }
+    if (Wheeled && Keep)
+    {
+        litehtml::element::ptr Box = WheeledId ? FindElement(Self->Document->root(), WheeledId) : nullptr;
+
+        if (Box)
+            Self->Wheel.Replace(Box);
+        else
+            Self->Wheel.End();
+    }
+    Wheeled.reset();
     if (Self->Document)
     {
         Self->Owner->SetClickHandler(OnAnchor, Self);
@@ -1244,6 +1380,7 @@ Adopt(View *Self, LoadResult *Result)
     if (!Keep)
         ReportHover(Self, std::string());
     Layout(Self);
+    HoverAgain(Self);
     InvalidateRect(Self->Hwnd, nullptr, TRUE);
 }
 
@@ -1693,8 +1830,26 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
             return 0;
 
         case WM_MOUSEWHEEL:
+        case WM_MOUSEHWHEEL:
             if (Self)
-                ScrollTo(Self, Self->ScrollY - MulDiv(GET_WHEEL_DELTA_WPARAM(WParam), 3 * LNTWEB_LINE, WHEEL_DELTA));
+            {
+                int Delta = MulDiv(GET_WHEEL_DELTA_WPARAM(WParam), 3 * LNTWEB_LINE, WHEEL_DELTA);
+
+                if (Message == WM_MOUSEHWHEEL)
+                    TurnWheel(Self, LParam, Delta, 0);
+                else if (GET_KEYSTATE_WPARAM(WParam) & MK_SHIFT)
+                    TurnWheel(Self, LParam, -Delta, 0);
+                else
+                    TurnWheel(Self, LParam, 0, -Delta);
+            }
+            return 0;
+
+        case WM_CAPTURECHANGED:
+            if (Self && Self->Document && Self->Owner->ThumbDrag() && (HWND)LParam != Hwnd)
+            {
+                Self->Document->on_button_cancel(Ignore);
+                BoxScrolled(Self);
+            }
             return 0;
 
         case WM_SETCURSOR:
@@ -1709,6 +1864,7 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
             if (Self && Self->Document)
             {
                 int X = GET_X_LPARAM(LParam), Y = GET_Y_LPARAM(LParam);
+                Self->Wheel.Move(Self->Document, PointAt(Self, X, Y), GetTickCount64());
                 if (!Self->Tracking)
                 {
                     TRACKMOUSEEVENT Track = { sizeof(Track), TME_LEAVE, Hwnd, 0 };
@@ -1717,8 +1873,13 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
                 if (Self->Document->on_mouse_over((litehtml::pixel_t)X, (litehtml::pixel_t)(Y + Self->ScrollY),
                                                   (litehtml::pixel_t)X, (litehtml::pixel_t)Y, Ignore))
                 {
-                    Restyled(Self);
+                    if (Self->Owner->ThumbDrag())
+                        BoxScrolled(Self);
+                    else
+                        Restyled(Self);
                 }
+                if (Self->Owner->ThumbDrag())
+                    return 0;
                 HoverAt(Self, X, Y);
                 std::string Id = IdAt(Self, X, Y);
                 if (Id != Self->HoverId)
@@ -1761,6 +1922,13 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
                 {
                     Restyled(Self);
                 }
+                Self->Wheel.End();
+                if (Self->Owner->ThumbDrag())
+                {
+                    SetCapture(Hwnd);
+                    BoxScrolled(Self);
+                    return 0;
+                }
                 Self->PressId = IdAt(Self, X, Y);
                 Self->Press = { X, Y };
                 Self->Pressed = true;
@@ -1776,6 +1944,14 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
             {
                 int X = GET_X_LPARAM(LParam), Y = GET_Y_LPARAM(LParam);
                 bool Dragged = Self->Dragged, DoubleClick = Self->DoubleClick;
+                if (Self->Owner->ThumbDrag())
+                {
+                    Self->Document->on_lbutton_up((litehtml::pixel_t)X, (litehtml::pixel_t)(Y + Self->ScrollY),
+                                                  (litehtml::pixel_t)X, (litehtml::pixel_t)Y, Ignore);
+                    ReleaseCapture();
+                    InvalidateRect(Hwnd, nullptr, FALSE);
+                    return 0;
+                }
                 std::string Id = IdAt(Self, X, Y);
                 std::shared_ptr<litehtml::document> Keep = Self->Document;
 
@@ -1842,7 +2018,10 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
         case WM_KEYUP:
         case WM_SYSKEYUP:
             if (Self)
+            {
+                Self->Wheel.End();
                 PostKeyMessage(Self, Message, WParam, std::string());
+            }
             break;
 
         case WM_SETFOCUS:

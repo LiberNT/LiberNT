@@ -7,6 +7,7 @@
 
 #include <litehtml.h>
 #include "pagestyle.h"
+#include "scrollboxes.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -396,6 +397,164 @@ Dump(const litehtml::element::ptr &Element, int Depth)
         Dump(Child, Depth + 1);
 }
 
+#define CHECK(Condition) \
+    do { if (!(Condition)) { printf("line %d: %s\n", __LINE__, #Condition); Failures++; } } while (0)
+
+static litehtml::element::ptr
+Find(const litehtml::document::ptr &Document, const char *Selector)
+{
+    return Document->root()->select_one(Selector);
+}
+
+static int
+TopOf(const litehtml::document::ptr &Document, const char *Selector)
+{
+    return (int)Find(Document, Selector)->get_render_item()->get_scroll_top();
+}
+
+#define LONG_BOX(Id, Rest) "<div id=" Id " data-lntid=" Id " style='height:100px;overflow:auto'><div style='height:300px'>" Rest "</div></div>"
+
+static void
+TestWheel()
+{
+    using lntweb::WheelTarget;
+    TestContainer Container;
+    WheelTarget Wheel;
+    litehtml::document::ptr Document = Load(Container, PAGE(LONG_BOX("a", LONG_BOX("b", "")) "<div style='height:2000px'></div>"));
+    const lntweb::PagePoint Inner = { 10, 50, 10, 50 }, Below = { 10, 150, 10, 150 };
+
+    CHECK(Wheel.Turn(Document, Inner, 0, 120, true, 1000) == WheelTarget::Result::Box);
+    CHECK(TopOf(Document, "#b") == 120 && TopOf(Document, "#a") == 0);
+    CHECK(Wheel.Turn(Document, Inner, 0, 120, true, 1100) == WheelTarget::Result::Box);
+    CHECK(TopOf(Document, "#b") == 200 && TopOf(Document, "#a") == 0);
+    CHECK(Wheel.Turn(Document, Inner, 0, 120, true, 1200) == WheelTarget::Result::Nothing);
+    CHECK(Wheel.Turn(Document, Inner, 0, 120, true, 2600) == WheelTarget::Result::Nothing);
+    CHECK(TopOf(Document, "#a") == 0);
+    CHECK(Wheel.Turn(Document, Inner, 0, 120, true, 2601) == WheelTarget::Result::Box);
+    CHECK(TopOf(Document, "#a") == 120);
+
+    Wheel.End();
+    CHECK(Wheel.Turn(Document, Below, 0, 120, true, 5000) == WheelTarget::Result::Page);
+    CHECK(Wheel.Turn(Document, Inner, 0, -120, true, 5100) == WheelTarget::Result::Page);
+    CHECK(Wheel.Turn(Document, Inner, 0, -120, false, 5200) == WheelTarget::Result::Nothing);
+    Wheel.Move(Document, Inner, 5150);
+    CHECK(Wheel.Turn(Document, Inner, 0, -120, true, 5260) == WheelTarget::Result::Page);
+    Wheel.Move(Document, Inner, 5400);
+    CHECK(Wheel.Turn(Document, Inner, 0, -20, true, 5499) == WheelTarget::Result::Page);
+    Wheel.Move(Document, Inner, 5600);
+    CHECK(Wheel.Turn(Document, Inner, 0, -20, true, 5700) == WheelTarget::Result::Box);
+    CHECK(TopOf(Document, "#a") == 100);
+    Wheel.Move(Document, Below, 5710);
+    CHECK(Wheel.Turn(Document, Below, 0, 120, true, 5720) == WheelTarget::Result::Page);
+
+    Wheel.End();
+    Document = Load(Container, PAGE("<div id=h style='height:100px;overflow:hidden'><div style='height:300px'></div></div>"
+                                    "<div id=x style='width:200px;height:50px;overflow:auto'><div style='width:500px'>a</div></div>"));
+    CHECK(Wheel.Turn(Document, Inner, 0, 120, false, 9000) == WheelTarget::Result::Nothing);
+    CHECK(Wheel.Turn(Document, { 10, 110, 10, 110 }, 0, 120, false, 9000) == WheelTarget::Result::Nothing);
+    CHECK(Wheel.Turn(Document, { 10, 110, 10, 110 }, 120, 0, false, 9000) == WheelTarget::Result::Box);
+    CHECK((int)Find(Document, "#x")->get_render_item()->get_scroll_left() == 120);
+}
+
+static void
+TestWheelNesting()
+{
+    static const char *const Styles[] = { "", "float:left;width:300px", "position:absolute;width:300px", "position:relative",
+                                          "display:inline-block;width:300px" };
+
+    for (const char *Outer : Styles)
+    {
+        for (const char *Inner : Styles)
+        {
+            TestContainer Container;
+            lntweb::WheelTarget Wheel;
+            std::string Html = std::string("<!DOCTYPE html><style>body{margin:0}div{height:100px;overflow:auto}p{height:300px;margin:0}</style>"
+                                           "<div id=a style='") + Outer + "'><div id=b style='" + Inner + "'><p>b</p></div><p>a</p></div>";
+            litehtml::document::ptr Document = Load(Container, Html);
+
+            Find(Document, "#b")->v_scroll(200);
+            bool Moved = Wheel.Turn(Document, { 10, 50, 10, 50 }, 0, 50, true, 1000) == lntweb::WheelTarget::Result::Box;
+            if (!Moved || TopOf(Document, "#a") != 50)
+            {
+                printf("line %d: the outer box (%s) does not scroll over the inner one (%s)\n", __LINE__, Outer, Inner);
+                Failures++;
+            }
+        }
+    }
+}
+
+static void
+TestBoxPositions()
+{
+    TestContainer Container;
+    lntweb::BoxPositions Places;
+    const char *const Page = PAGE(LONG_BOX("a", ""));
+    litehtml::document::ptr Document = Load(Container, Page);
+
+    Find(Document, "#a")->v_scroll(80);
+    Places.Save(Document);
+    Document = Load(Container, Page);
+    CHECK(TopOf(Document, "#a") == 0);
+    Places.Restore(Document);
+    CHECK(TopOf(Document, "#a") == 80);
+    Document = Load(Container, PAGE("<div data-lntid=a id=a style='display:none'></div>"));
+    Places.Restore(Document);
+    Places.Save(Document);
+    Document = Load(Container, Page);
+    Places.Restore(Document);
+    CHECK(TopOf(Document, "#a") == 80);
+    Document = Load(Container, PAGE("<div data-lntid=a id=a style='height:100px;overflow:auto'><div style='height:135px'></div></div>"));
+    Places.Restore(Document);
+    CHECK(TopOf(Document, "#a") == 35);
+    Places.Save(Document);
+    Document = Load(Container, Page);
+    Places.Restore(Document);
+    CHECK(TopOf(Document, "#a") == 35);
+    Find(Document, "#a")->v_scroll(-35);
+    Places.Save(Document);
+    Document = Load(Container, Page);
+    Places.Restore(Document);
+    CHECK(TopOf(Document, "#a") == 0);
+}
+
+static void
+TestVisiblePart()
+{
+    TestContainer Container;
+    litehtml::document::ptr Document = Load(Container,
+        PAGE("<div id=a style='height:100px;overflow:auto'><div style='height:300px'>"
+             "<div id=f style='margin-top:80px;height:40px;width:200px'></div><div id=p style='position:absolute;top:150px;height:10px;width:10px'></div>"
+             "</div></div>"));
+    litehtml::element::ptr Field = Find(Document, "#f"), Outside = Find(Document, "#p");
+    auto Part = [](const litehtml::element::ptr &Element) { return lntweb::VisiblePart(Element, Element->get_placement()); };
+
+    CHECK((int)Part(Field).y == 80 && (int)Part(Field).height == 20 && (int)Part(Field).width == 200);
+    CHECK((int)Part(Outside).height == 10);
+    Find(Document, "#a")->v_scroll(50);
+    CHECK((int)Part(Field).y == 30 && (int)Part(Field).height == 40);
+    Find(Document, "#a")->v_scroll(50);
+    CHECK((int)Part(Field).y == 0 && (int)Part(Field).height == 20);
+    Find(Document, "#a")->v_scroll(50);
+    CHECK((int)Part(Field).height == 0);
+}
+
+static void
+TestBodyScroll()
+{
+    TestContainer Container;
+    litehtml::document::ptr Document = Load(Container,
+        "<!DOCTYPE html><style>html,body{height:100%;margin:0}body{overflow:auto}</style><div id=a style='height:900px'></div>");
+
+    CHECK((int)Document->height() == 900);
+    CHECK((int)Find(Document, "body")->v_scroll(10) == 0);
+    Document = Load(Container, "<!DOCTYPE html><style>html{overflow:hidden}body{margin:0;height:300px;overflow:auto}</style>"
+                               "<div id=a style='height:900px'></div>");
+    CHECK((int)Find(Document, "body")->v_scroll(10) == 10);
+    Document = Load(Container, "<!DOCTYPE html><style>html,body{height:100%;margin:0}body{overflow:hidden}</style>"
+                               "<div id=a style='height:900px'></div>");
+    CHECK((int)Document->height() == 600);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -423,6 +582,11 @@ main(int argc, char **argv)
     TestClearFields();
     TestGenericFaces();
     TestLineBoxes();
+    TestWheel();
+    TestWheelNesting();
+    TestBoxPositions();
+    TestVisiblePart();
+    TestBodyScroll();
     printf("lntweb.layout: %d failures\n", Failures);
     return Failures ? 1 : 0;
 }

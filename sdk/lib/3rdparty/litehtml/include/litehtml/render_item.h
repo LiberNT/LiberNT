@@ -1077,7 +1077,16 @@ namespace litehtml
         bool         uses_element_overflow() const
         {
             // The host manages the viewport; the root is not an element scrollport.
-            return !is_root() && css().get_display() != display_inline;
+            return !is_root() && css().get_display() != display_inline && !scrolls_viewport();
+        }
+        // CSS Overflow 3, 3.3: the viewport takes the overflow of the body when the root element has none.
+        bool scrolls_viewport() const
+        {
+            const auto outer = parent();
+            return outer && outer->is_root() && src_el()->is_body() &&
+                   is_one_of(css().get_overflow_y(), overflow_auto, overflow_scroll) &&
+                   outer->css().get_overflow_x() == overflow_visible &&
+                   outer->css().get_overflow_y() == overflow_visible;
         }
         bool clips_overflow_x() const
         {

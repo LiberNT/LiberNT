@@ -1343,6 +1343,30 @@ Container::draw_solid_fill(litehtml::uint_ptr Hdc, const litehtml::background_la
 }
 
 void
+Container::draw_scrollbar(litehtml::uint_ptr Hdc, litehtml::scrollbar_type Type, const litehtml::position &Track,
+                          const litehtml::position &Thumb, const litehtml::web_color &TrackColor,
+                          const litehtml::web_color &ThumbColor, const litehtml::clipping *Clip)
+{
+    GdiFlush();
+    Painter &Paint = ((DrawContext *)Hdc)->Paint;
+    plutovg_canvas_t *Canvas = Paint.Canvas();
+    float Radius = std::min(Thumb.width, Thumb.height).value() / 2;
+
+    plutovg_canvas_save(Canvas);
+    Paint.Clip(Clip);
+    if (Type == litehtml::scrollbar_vertical || Type == litehtml::scrollbar_horizontal)
+    {
+        SetColor(Canvas, TrackColor);
+        plutovg_canvas_rect(Canvas, Track.x, Track.y, Track.width, Track.height);
+        plutovg_canvas_fill(Canvas);
+    }
+    SetColor(Canvas, ThumbColor);
+    plutovg_canvas_round_rect(Canvas, Thumb.x, Thumb.y, Thumb.width, Thumb.height, Radius, Radius);
+    plutovg_canvas_fill(Canvas);
+    plutovg_canvas_restore(Canvas);
+}
+
+void
 Container::draw_linear_gradient(litehtml::uint_ptr Hdc, const litehtml::background_layer &Layer,
                                 const litehtml::background_layer::linear_gradient &Gradient,
                                 const litehtml::clipping *Clip)

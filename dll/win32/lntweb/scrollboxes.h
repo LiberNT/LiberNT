@@ -1,0 +1,226 @@
+/*
+ * PROJECT:     LiberNT Web View
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Scrolling of the boxes inside a page
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#pragma once
+
+#include <litehtml.h>
+#include <litehtml/render_item.h>
+#include <algorithm>
+#include <cassert>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <string>
+
+#define LNTWEB_WHEEL_TIMEOUT 1500
+#define LNTWEB_WHEEL_MOVE_DELAY 100
+
+namespace lntweb
+{
+
+struct PagePoint
+{
+    litehtml::pixel_t X, Y, ClientX, ClientY;
+};
+
+template <typename Test>
+inline litehtml::element::ptr
+BoxAt(const std::shared_ptr<litehtml::document> &Document, const PagePoint &At, Test Wanted)
+{
+    if (!Document || !Document->root_render())
+        return nullptr;
+    return Document->root_render()->get_element_by_point(At.X, At.Y, At.ClientX, At.ClientY, At.X, At.Y,
+        [&Wanted](const std::shared_ptr<litehtml::render_item> &Item) -> bool { return Wanted(Item); });
+}
+
+/* The box under the pointer that a turn of the wheel scrolls. Turns that follow each other stay with the same box. */
+class WheelTarget
+{
+public:
+    enum class Result { Nothing, Box, Page };
+
+    Result Turn(const std::shared_ptr<litehtml::document> &Document, const PagePoint &At, litehtml::pixel_t Right,
+                litehtml::pixel_t Down, bool PageMoves, uint64_t Now)
+    {
+        assert((Right.value() != 0) != (Down.value() != 0));
+        auto Scrolls = [Right, Down](const std::shared_ptr<litehtml::render_item> &Item)
+        {
+            return Right.value() != 0 ? Item->is_h_scrollable(Right) : Item->is_v_scrollable(Down);
+        };
+        litehtml::element::ptr Box = m_Box.lock();
+
+        if (m_Active && (Now - m_Turned > LNTWEB_WHEEL_TIMEOUT || (m_Moved && Now - m_MovedAt >= LNTWEB_WHEEL_MOVE_DELAY) ||
+                         (!m_OnPage && (!Box || !Box->get_render_item()))))
+        {
+            End();
+        }
+        if (!m_Active)
+        {
+            Box = BoxAt(Document, At, Scrolls);
+            if (!Box && !PageMoves)
+                return Result::Nothing;
+            m_Active = true;
+            m_OnPage = !Box;
+            m_Box = Box;
+        }
+        else if (m_OnPage ? !PageMoves : !Scrolls(Box->get_render_item()))
+        {
+            return Result::Nothing;
+        }
+        m_Turned = Now;
+        m_Moved = false;
+        if (m_OnPage)
+            return Result::Page;
+        if (Right.value() != 0)
+            Box->h_scroll(Right);
+        else
+            Box->v_scroll(Down);
+        return Result::Box;
+    }
+
+    void Move(const std::shared_ptr<litehtml::document> &Document, const PagePoint &At, uint64_t Now)
+    {
+        if (!m_Active)
+            return;
+        litehtml::element::ptr Box = m_Box.lock();
+        if (!m_OnPage && (!Box || BoxAt(Document, At, [&Box](const std::shared_ptr<litehtml::render_item> &Item)
+                                        { return Item->src_el() == Box; }) != Box))
+        {
+            End();
+        }
+        else if (!m_Moved && Now - m_Turned >= LNTWEB_WHEEL_MOVE_DELAY)
+        {
+            m_Moved = true;
+            m_MovedAt = Now;
+        }
+    }
+
+    void End()
+    {
+        m_Active = m_OnPage = m_Moved = false;
+        m_Box.reset();
+    }
+
+    litehtml::element::ptr Box() const { return m_Box.lock(); }
+
+    void Replace(const litehtml::element::ptr &Box)
+    {
+        assert(m_Active && !m_OnPage && Box);
+        m_Box = Box;
+    }
+
+private:
+    std::weak_ptr<litehtml::element> m_Box;
+    uint64_t m_Turned = 0, m_MovedAt = 0;
+    bool m_Active = false, m_OnPage = false, m_Moved = false;
+};
+
+/* Scroll positions by element, for the documents that a page with scripts goes through */
+class BoxPositions
+{
+public:
+    void Save(const std::shared_ptr<litehtml::document> &Document)
+    {
+        if (Document && Document->root())
+            Walk(Document->root(), true);
+    }
+
+    void Restore(const std::shared_ptr<litehtml::document> &Document)
+    {
+        if (!m_Places.empty() && Document && Document->root())
+            Walk(Document->root(), false);
+    }
+
+    void Clear() { m_Places.clear(); }
+
+private:
+    struct Place
+    {
+        litehtml::pixel_t Left, Top;
+    };
+
+    void Walk(const litehtml::element::ptr &Element, bool Saving)
+    {
+        const char *Id = Element->get_attr("data-lntid");
+        std::shared_ptr<litehtml::render_item> Item = Id ? Element->get_render_item() : nullptr;
+
+        if (Item && Item->uses_overflow_scroll_view())
+        {
+            litehtml::pixel_t Left = Item->get_scroll_left(), Top = Item->get_scroll_top();
+            auto Found = m_Places.find(Id);
+
+            if (!Saving && Found != m_Places.end())
+            {
+                Item->h_scroll(Found->second.Left - Left);
+                Item->v_scroll(Found->second.Top - Top);
+            }
+            else if (Saving && (Left.value() != 0 || Top.value() != 0))
+            {
+                m_Places[Id] = { Left, Top };
+            }
+            else if (Saving && Found != m_Places.end())
+            {
+                m_Places.erase(Found);
+            }
+        }
+        for (const auto &Child : Element->children())
+            Walk(Child, Saving);
+    }
+
+    std::map<std::string, Place> m_Places;
+};
+
+/* The part of a box that the boxes around it leave visible, in the coordinates of get_placement() */
+inline litehtml::position
+VisiblePart(const litehtml::element::ptr &Element, const litehtml::position &Box)
+{
+    std::shared_ptr<litehtml::render_item> Item = Element ? Element->get_render_item() : nullptr;
+    litehtml::pixel_t Left = Box.left(), Top = Box.top(), Right = Box.right(), Bottom = Box.bottom();
+
+    if (!Item || Item->is_viewport_fixed())
+        return Box;
+    litehtml::element_position Position = Item->css().get_position();
+    bool Applies = Position != litehtml::element_position_absolute && Position != litehtml::element_position_fixed;
+    for (auto Outer = Item->parent(); Outer; Outer = Outer->parent())
+    {
+        litehtml::element_position Outside = Outer->css().get_position();
+
+        if (Outer->has_transform() ||
+            (Position != litehtml::element_position_fixed && Outside != litehtml::element_position_static))
+        {
+            Applies = true;
+        }
+        if (Applies && (Outer->clips_overflow_x() || Outer->clips_overflow_y()))
+        {
+            litehtml::position Clip = Outer->get_placement();
+
+            Clip += Outer->get_paddings();
+            if (Outer->clips_overflow_x())
+            {
+                Left = std::max(Left, Clip.left());
+                Right = std::min(Right, Clip.right());
+            }
+            if (Outer->clips_overflow_y())
+            {
+                Top = std::max(Top, Clip.top());
+                Bottom = std::min(Bottom, Clip.bottom());
+            }
+        }
+        if (Applies && (Outside == litehtml::element_position_absolute || Outside == litehtml::element_position_fixed))
+        {
+            Position = Outside;
+            Applies = false;
+        }
+        if (Outer->is_viewport_fixed())
+            break;
+    }
+    if (Right <= Left || Bottom <= Top)
+        return { Left, Top, 0, 0 };
+    return { Left, Top, Right - Left, Bottom - Top };
+}
+
+}

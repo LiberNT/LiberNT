@@ -2574,7 +2574,10 @@ std::shared_ptr<litehtml::element> litehtml::render_item::get_child_by_point(
 
                     if(!ret && el_visible && el->is_point_inside(el_pos.x, el_pos.y))
                     {
-                        ret = el->src_el();
+                        if(!check || check(el))
+                        {
+                            ret = el->src_el();
+                        }
                     }
                     process = false;
                 }

@@ -508,7 +508,7 @@ AttachChildFrame(ChildFrames *Frames, HWND View, ViewSink *Sink, FrameRequest &R
     Object->Release();
 }
 
-static litehtml::element::ptr
+litehtml::element::ptr
 FindElement(const litehtml::element::ptr &Element, const std::string &Id)
 {
     const char *Value = Element->get_attr("data-lntid");
@@ -531,21 +531,25 @@ PlaceChildFrames(ChildFrames *Frames, const std::shared_ptr<litehtml::document> 
     for (auto &Entry : Frames->Items)
     {
         litehtml::element::ptr Element = Document && Document->root() ? FindElement(Document->root(), Entry.first) : nullptr;
-        RECT Rect = {};
+        RECT Rect = {}, Clip = {};
 
         /* FIXME: frame elements of a frameset get no layout box, so their documents stay hidden */
         if (Element && Element->get_render_item() && Element->css().get_display() != litehtml::display_none)
         {
-            litehtml::position Place = Element->get_placement();
+            litehtml::position Place = Element->get_placement(), Part = VisiblePart(Element, Place);
 
             Rect.left = (LONG)std::lround(Place.x.value());
             Rect.top = (LONG)std::lround(Place.y.value()) - ScrollY;
             Rect.right = Rect.left + (LONG)std::lround(Place.width.value());
             Rect.bottom = Rect.top + (LONG)std::lround(Place.height.value());
+            Clip.left = (LONG)std::lround(Part.x.value());
+            Clip.top = (LONG)std::lround(Part.y.value()) - ScrollY;
+            Clip.right = Clip.left + (LONG)std::lround(Part.width.value());
+            Clip.bottom = Clip.top + (LONG)std::lround(Part.height.value());
         }
         /* a frame that is still being made takes its place with the next layout */
         if (Entry.second.InPlace)
-            Entry.second.InPlace->SetObjectRects(&Rect, &Rect);
+            Entry.second.InPlace->SetObjectRects(&Rect, &Clip);
     }
 }
 

@@ -17,6 +17,7 @@
 #include <plutovg.h>
 #include "effects.h"
 #include "picturequeue.h"
+#include "scrollboxes.h"
 #include "textwidths.h"
 #include <deque>
 #include <limits>
@@ -167,6 +168,12 @@ public:
     void svg_draw(litehtml::uint_ptr Hdc, litehtml::uint_ptr Id, const litehtml::position &Position,
                   const litehtml::web_color &Color, const litehtml::svg_paint &Fill,
                   const litehtml::clipping *Clip) override;
+    void draw_scrollbar(litehtml::uint_ptr Hdc, litehtml::scrollbar_type Type, const litehtml::position &Track,
+                        const litehtml::position &Thumb, const litehtml::web_color &TrackColor,
+                        const litehtml::web_color &ThumbColor, const litehtml::clipping *Clip) override;
+    void start_thumb_drag() override { m_ThumbDrag = true; }
+    void stop_thumb_drag() override { m_ThumbDrag = false; }
+    bool ThumbDrag() const { return m_ThumbDrag; }
     void get_viewport(litehtml::position &Viewport) const override;
     litehtml::element::ptr create_element(const char *TagName, const litehtml::string_map &Attributes,
                                           const std::shared_ptr<litehtml::document> &Document) override;
@@ -189,6 +196,7 @@ private:
     std::map<std::string, std::wstring> m_Faces;
     std::map<std::string, std::vector<FontFace>> m_FontFaces;
     bool m_InDefaultElement = false;
+    bool m_ThumbDrag = false;
     std::map<litehtml::uint_ptr, int> m_Descents;
     std::map<litehtml::uint_ptr, size_t> m_WidthFonts;
     std::vector<float> m_Opacities;
@@ -224,6 +232,9 @@ public:
     bool IsField() const;
 
     HWND Window = nullptr;
+    bool Clipped = false;
+    bool CutOff = false;
+    bool CaretHidden = false;
 };
 
 class FrameBox : public litehtml::html_tag
@@ -279,6 +290,7 @@ struct LayoutSnapshot
     std::map<std::string, size_t> Index;
     int ScrollX = 0;
     int ScrollY = 0;
+    BoxPositions Places;
     double DefaultFontSize = 0;
 };
 
@@ -550,6 +562,7 @@ void DestroyChildFrames(ChildFrames *Frames);
 void BeforeUnloadChildFrames(ChildFrames *Frames);
 void AttachChildFrame(ChildFrames *Frames, HWND View, ViewSink *Sink, FrameRequest &Request);
 HRESULT CreateFrameDocument(IUnknown *Parent, const std::string &Name, REFIID Iid, void **Object);
+litehtml::element::ptr FindElement(const litehtml::element::ptr &Element, const std::string &Id);
 void PlaceChildFrames(ChildFrames *Frames, const std::shared_ptr<litehtml::document> &Document, int ScrollY);
 void ShowModalDialog(HWND View, const LNTWEB_HOST &Host, ModalRequest &Request);
 
