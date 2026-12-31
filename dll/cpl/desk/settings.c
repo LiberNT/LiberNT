@@ -1,8 +1,10 @@
 /*
- * PROJECT:     LiberNT Display Control Panel
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Settings page: resolution and color depth of each display
- * COPYRIGHT:   Copyright 2026 LiberNT
+ * COPYRIGHT:       See COPYING in the top level directory
+ * PROJECT:         ReactOS Display Control Panel
+ * PURPOSE:         Settings property page
+ * PROGRAMMERS:     Trevor McCort (lycan359@gmail.com)
+ *                  Hervé Poussineau (hpoussin@reactos.org)
+ * COPYRIGHT:       Copyright 2026 LiberNT
  */
 
 #include "desk.h"
