@@ -132,11 +132,9 @@ PciIdeXGetBusInterface(
 VOID
 AtaSleep(VOID)
 {
-    LARGE_INTEGER Period;
+    LARGE_INTEGER Period = { .QuadPart = Int32x32To64(PORT_TIMER_TICK_MS, -10000) };
 
-    ASSERT(KeGetCurrentIrql() < DISPATCH_LEVEL);
-
-    Period.QuadPart = Int32x32To64(PORT_TIMER_TICK_MS, -10000);
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
     KeDelayExecutionThread(KernelMode, FALSE, &Period);
 }
 
@@ -157,8 +155,7 @@ PciIdeXDispatchWmi(
     if (!IS_FDO(Device))
         return PciIdeXCompleteIrp(Irp, Irp->IoStatus.Status);
 
-    IoSkipCurrentIrpStackLocation(Irp);
-    return IoCallDriver(Device->LowerDeviceObject, Irp);
+    return PciIdeXPassDown(Device->LowerDeviceObject, Irp);
 }
 
 /* The sender of the request waits for it only when it is pending, and frees it */
@@ -234,12 +231,10 @@ PciIdeXPnpQueryDeviceUsageNotification(
 
     PAGED_CODE();
 
-    if (!IsController)
-        Status = PciIdeXPnpRepeatRequest(DeviceExtension, Irp, NULL);
-    else if (IoForwardIrpSynchronously(DeviceExtension->LowerDeviceObject, Irp))
-        Status = Irp->IoStatus.Status;
+    if (IsController)
+        Status = IoForwardIrpSynchronously(DeviceExtension->LowerDeviceObject, Irp) ? Irp->IoStatus.Status : STATUS_UNSUCCESSFUL;
     else
-        Status = STATUS_UNSUCCESSFUL;
+        Status = PciIdeXPnpRepeatRequest(DeviceExtension, Irp, NULL);
 
     if (!NT_SUCCESS(Status))
         return Status;
@@ -399,13 +394,12 @@ VOID
 PciIdeXMakeDirectory(VOID)
 {
     UNICODE_STRING Path = RTL_CONSTANT_STRING(L"\\Device\\Ide");
-    OBJECT_ATTRIBUTES Attributes;
+    OBJECT_ATTRIBUTES Attributes =
+        RTL_CONSTANT_OBJECT_ATTRIBUTES(&Path, OBJ_PERMANENT | OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE);
     HANDLE Directory;
 
     PAGED_CODE();
 
-    InitializeObjectAttributes(&Attributes, &Path, OBJ_PERMANENT | OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL,
-                               NULL);
     if (NT_SUCCESS(ZwCreateDirectoryObject(&Directory, DIRECTORY_ALL_ACCESS, &Attributes)))
         ZwClose(Directory);
 }
@@ -414,7 +408,7 @@ PciIdeXMakeDirectory(VOID)
 CODE_SEG("PAGE")
 VOID
 NTAPI
-PciIdeXUnload(
+PciIdeXUnloadDriver(
     _In_ PDRIVER_OBJECT DriverObject)
 {
     PAGED_CODE();
@@ -433,6 +427,7 @@ PciIdeXInitialize(
 {
     PDRIVER_DISPATCH *Dispatch = DriverObject->MajorFunction;
     PPCIIDEX_DRIVER_EXTENSION Miniport;
+    ULONG ExtraBytes = ExtensionSize;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -449,7 +444,7 @@ PciIdeXInitialize(
         Legacy->StartDevice = PciIdeXFdoStartDevice;
         Legacy->AddDevice = PciIdeXAddController;
         Legacy->Version = PCIIDEX_INTERFACE_VERSION;
-        ExtensionSize = 0;
+        ExtraBytes = 0;
 #else
         return STATUS_NOT_SUPPORTED;
 #endif
@@ -460,12 +455,12 @@ PciIdeXInitialize(
         return Status;
 
     Miniport->HwGetControllerProperties = HwGetControllerProperties;
-    Miniport->MiniControllerExtensionSize = ExtensionSize;
+    Miniport->MiniControllerExtensionSize = ExtraBytes;
 
     Dispatch[IRP_MJ_SYSTEM_CONTROL] = PciIdeXDispatchWmi;
     Dispatch[IRP_MJ_POWER] = PciIdeXDispatchPower;
     Dispatch[IRP_MJ_PNP] = PciIdeXDispatchPnp;
-    DriverObject->DriverUnload = PciIdeXUnload;
+    DriverObject->DriverUnload = PciIdeXUnloadDriver;
     DriverObject->DriverExtension->AddDevice = PciIdeXAddDevice;
 
     PciIdeXMakeDirectory();

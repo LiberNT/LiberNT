@@ -134,7 +134,7 @@ typedef struct _PCIIDEX_DRIVER_EXTENSION
 
 CODE_SEG("PAGE") DRIVER_INITIALIZE DriverEntry;
 CODE_SEG("PAGE") DRIVER_ADD_DEVICE PciIdeXAddDevice;
-CODE_SEG("PAGE") DRIVER_UNLOAD PciIdeXUnload;
+CODE_SEG("PAGE") DRIVER_UNLOAD PciIdeXUnloadDriver;
 
 _Dispatch_type_(IRP_MJ_PNP) CODE_SEG("PAGE") DRIVER_DISPATCH_PAGED PciIdeXDispatchPnp;
 _Dispatch_type_(IRP_MJ_POWER) DRIVER_DISPATCH_RAISED PciIdeXDispatchPower;
@@ -145,6 +145,13 @@ IO_COMPLETION_ROUTINE PciIdeXPdoCompletionRoutine;
 /* The driver that finds ISA controllers starts and removes them with these */
 CODE_SEG("PAGE") CONTROLLER_PNP_START_DEVICE PciIdeXFdoStartDevice;
 CODE_SEG("PAGE") CONTROLLER_PNP_REMOVE_DEVICE PciIdeXFdoRemoveDevice;
+
+/* controller.c */
+CODE_SEG("PAGE")
+NTSTATUS
+PciIdeXPassDown(
+    _In_ PDEVICE_OBJECT LowerDeviceObject,
+    _Inout_ PIRP Irp);
 
 /* PNP REQUESTS OF BOTH KINDS OF DEVICES **************************************/
 

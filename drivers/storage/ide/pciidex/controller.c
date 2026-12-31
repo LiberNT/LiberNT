@@ -214,7 +214,6 @@ PciIdeXStartRequest(
     return PciIdeXFdoStartDevice(FdoExt, IoStack->Parameters.StartDevice.AllocatedResourcesTranslated);
 }
 
-static
 CODE_SEG("PAGE")
 NTSTATUS
 PciIdeXPassDown(
