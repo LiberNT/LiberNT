@@ -3036,11 +3036,6 @@ DwmD3dPrepare(void)
         if (State.Window == NULL)
             return FALSE;
     }
-    {
-        WCHAR LpThreads[16];
-        if (!GetEnvironmentVariableW(L"LP_NUM_THREADS", LpThreads, ARRAYSIZE(LpThreads)))
-            SetEnvironmentVariableW(L"LP_NUM_THREADS", L"0");
-    }
     DwmGpuLog("DWM: preparing the Direct3D device\n");
     DwmGpuPrepareStart(&State.Prepare, PrepareDevice, NULL);
     if (DwmGpuPrepareRunning(&State.Prepare))
@@ -5900,6 +5895,23 @@ static void OutputDamage(const RECT &Output, DWM_REPAIR_SET &Damage)
     }
 }
 
+/* The monitor a window is shown on without the canvas; whatever comes back to it is copied whole. */
+static RECT DirectOutput;
+
+void
+DwmD3dDirectOutput(const RECT *Output)
+{
+    if (Output)
+        DirectOutput = *Output;
+    else
+        SetRectEmpty(&DirectOutput);
+}
+
+static BOOL ShownDirectly(const RECT &Output)
+{
+    return !IsRectEmpty(&DirectOutput) && EqualRect(&Output, &DirectOutput);
+}
+
 /* The monitor shows the canvas already and accepted what it shows. */
 static BOOL OutputUnchanged(const ExtraOutput &Output, DWM_REPAIR_SET &Damage)
 {
@@ -5914,6 +5926,11 @@ static BOOL PresentExtraOutputs()
     {
         ExtraOutput &Output = State.Extras[Index];
         DWM_REPAIR_SET Damage;
+        if (ShownDirectly(Output.Rect))
+        {
+            Output.PresentedBuffers = 0;
+            continue;
+        }
         if (OutputUnchanged(Output, Damage))
             continue;
         /* Nothing of the output is on the monitor yet, and no damage stands for all of it */
@@ -5939,7 +5956,13 @@ DwmD3dEnd(void)
     if (!State.Active)
         return DWM_GPU_FAILED;
     UnbindTextures();
-    if (State.ScanoutDevice == NULL)
+    const BOOL Direct = ShownDirectly(State.OutputRect);
+    if (Direct)
+    {
+        State.PresentedBuffers = 0;
+        State.OverlayCount = 0;
+    }
+    else if (State.ScanoutDevice == NULL)
         CopyOutput(State.BackBuffer, State.OutputRect, State.PresentedBuffers);
     else if (!CopyThroughStaging(State.ScanoutStaging, State.ScanoutContext, State.BackBuffer, State.OutputRect,
                                  State.PresentedBuffers))
@@ -5948,7 +5971,7 @@ DwmD3dEnd(void)
     {
         ExtraOutput &Output = State.Extras[Index];
         DWM_REPAIR_SET Damage;
-        if (!OutputUnchanged(Output, Damage) && !CopyExtraOutput(Output))
+        if (!ShownDirectly(Output.Rect) && !OutputUnchanged(Output, Damage) && !CopyExtraOutput(Output))
             return DWM_GPU_FAILED;
     }
     State.WorkPending = TRUE;
@@ -5965,7 +5988,9 @@ DwmD3dEnd(void)
     /* The flip waits for the rendering anyway, and the display for the flip: let the clients go on before it. */
     if (FinishGpuReads())
         DwmDxIdleFrames(Scanout, State.OverlayCount);
-    if (State.OverlayCount != 0)
+    if (Direct)
+        Status = S_OK;
+    else if (State.OverlayCount != 0)
     {
         DWM_OVERLAY_PLANE Planes[DWM_MAX_OVERLAY_PLANES];
         for (ULONG Index = 0; Index < State.OverlayCount; ++Index)
@@ -6039,7 +6064,7 @@ DwmD3dEnd(void)
         return DWM_GPU_DEFERRED;
     }
     DwmOutputPresented(&State.History, &State.Repair);
-    State.PresentedBuffers = DwmOutputCount(State.PresentedBuffers);
+    State.PresentedBuffers = Direct ? 0 : DwmOutputCount(State.PresentedBuffers);
     State.FrameValid = TRUE;
     State.Scene.Valid = TRUE;
     return DWM_GPU_COMPLETE;

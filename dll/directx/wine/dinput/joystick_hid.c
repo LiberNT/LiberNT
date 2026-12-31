@@ -502,17 +502,16 @@ static inline BOOL is_exclusively_acquired( struct hid_joystick *joystick )
 #ifdef __LIBERNT__
 static HRESULT hid_joystick_send_force_feedback_command( IDirectInputDevice8W *iface, DWORD command, BOOL unacquire );
 
-static HRESULT hid_joystick_open_ff_config_key( struct hid_joystick *impl, HKEY *key )
+static HKEY hid_joystick_open_ff_config_key( DWORD vidpid )
 {
     static const WCHAR oem_path[] = L"System\\CurrentControlSet\\Control\\MediaProperties\\PrivateProperties"
                                     "\\Joystick\\OEM\\VID_%04X&PID_%04X\\OEMForceFeedback";
     WCHAR path[MAX_PATH];
+    HKEY key;
 
-    swprintf( path, ARRAY_SIZE(path), oem_path, impl->attrs.VendorID, impl->attrs.ProductID );
-    if (!RegOpenKeyExW( HKEY_CURRENT_USER, path, 0, KEY_QUERY_VALUE, key )) return S_OK;
-    *key = NULL;
-    if (!impl->pid_device_control.id) return E_FAIL;
-    return S_FALSE;
+    swprintf( path, ARRAY_SIZE(path), oem_path, LOWORD(vidpid), HIWORD(vidpid) );
+    if (RegOpenKeyExW( HKEY_CURRENT_USER, path, 0, KEY_QUERY_VALUE, &key )) return NULL;
+    return key;
 }
 
 static HRESULT co_create_effect_driver( const WCHAR *clsid_str, IDirectInputEffectDriver **out, HMODULE *module )
@@ -553,7 +552,8 @@ static HRESULT co_create_effect_driver( const WCHAR *clsid_str, IDirectInputEffe
     return hr;
 }
 
-static HRESULT hid_joystick_create_effect_driver( struct hid_joystick *impl )
+static HRESULT hid_joystick_load_effect_driver( const DIDEVICEINSTANCEW *instance, DWORD joy_id, WCHAR *path,
+                                                BOOL configure_only, IDirectInputEffectDriver **out, HMODULE *out_module )
 {
     DIHIDFFINITINFO init_info = {.dwSize = sizeof(DIHIDFFINITINFO)};
     IDirectInputEffectDriver *driver;
@@ -563,23 +563,26 @@ static HRESULT hid_joystick_create_effect_driver( struct hid_joystick *impl )
     HKEY key;
     HRESULT hr;
 
-    if (impl->effect_driver) return DI_OK;
-    if (FAILED(hid_joystick_open_ff_config_key( impl, &key ))) return E_NOTIMPL;
-
+    key = hid_joystick_open_ff_config_key( instance->guidProduct.Data1 );
+    if (key && configure_only)
+    {
+        RegCloseKey( key );
+        return S_FALSE;
+    }
     if (!key) StringFromGUID2( &IID_IDirectInputPIDDriver, clsid, ARRAY_SIZE(clsid) );
     else
     {
-        size = sizeof(clsid) - sizeof(WCHAR);
-        hr = RegQueryValueExW( key, L"CLSID", NULL, NULL, (BYTE *)clsid, &size ) ? E_NOTIMPL : DI_OK;
+        size = sizeof(clsid);
+        hr = RegGetValueW( key, NULL, L"CLSID", RRF_RT_REG_SZ, NULL, clsid, &size ) ? E_NOTIMPL : DI_OK;
         RegCloseKey( key );
         if (FAILED(hr)) return hr;
     }
 
     if (FAILED(co_create_effect_driver( clsid, &driver, &module ))) return E_NOTIMPL;
 
-    init_info.pwszDeviceInterface = impl->device_path;
-    init_info.GuidInstance = impl->base.instance.guidInstance;
-    if (FAILED(hr = IDirectInputEffectDriver_DeviceID( driver, 0x800, impl->joy_id, TRUE, 0, &init_info )))
+    init_info.pwszDeviceInterface = path;
+    init_info.GuidInstance = instance->guidInstance;
+    if (FAILED(hr = IDirectInputEffectDriver_DeviceID( driver, 0x800, joy_id, TRUE, 0, &init_info )))
     {
         WARN( "DeviceID returned %#lx\n", hr );
         IDirectInputEffectDriver_Release( driver );
@@ -587,8 +590,21 @@ static HRESULT hid_joystick_create_effect_driver( struct hid_joystick *impl )
         return hr;
     }
 
-    impl->effect_driver = driver;
-    impl->effect_driver_module = module;
+    *out = driver;
+    *out_module = module;
+    return DI_OK;
+}
+
+static HRESULT hid_joystick_create_effect_driver( struct hid_joystick *impl )
+{
+    HRESULT hr;
+
+    if (impl->effect_driver) return DI_OK;
+    if (!impl->pid_device_control.id) return E_NOTIMPL;
+    hr = hid_joystick_load_effect_driver( &impl->base.instance, impl->joy_id, impl->device_path, FALSE, &impl->effect_driver, &impl->effect_driver_module );
+    if (hr != DI_OK) return hr;
+    assert( impl->effect_driver );
+    assert( impl->effect_driver_module );
     if (is_exclusively_acquired( impl ))
         hid_joystick_send_force_feedback_command( &impl->base.IDirectInputDevice8W_iface, DISFFC_RESET, FALSE );
     return DI_OK;
@@ -1205,18 +1221,14 @@ static HRESULT hid_joystick_get_property( IDirectInputDevice8W *iface, DWORD pro
     {
         DIPROPDWORD *value = (DIPROPDWORD *)header;
         if (!(impl->base.caps.dwFlags & DIDC_FORCEFEEDBACK)) return DIERR_UNSUPPORTED;
-        if (!is_exclusively_acquired( impl )) return DIERR_NOTEXCLUSIVEACQUIRED;
 #ifdef __LIBERNT__
-        {
-            DWORD state, load;
-            HRESULT hr;
+        DWORD state, load;
+        HRESULT hr;
 
-            EnterCriticalSection( &impl->base.crit );
-            if (SUCCEEDED(hr = hid_joystick_get_force_feedback_state( iface, &state, &load ))) value->dwData = load;
-            LeaveCriticalSection( &impl->base.crit );
-            return hr;
-        }
+        if (SUCCEEDED(hr = hid_joystick_get_force_feedback_state( iface, &state, &load ))) value->dwData = load;
+        return hr;
 #else
+        if (!is_exclusively_acquired( impl )) return DIERR_NOTEXCLUSIVEACQUIRED;
         value->dwData = 0;
         return DI_OK;
 #endif
@@ -1567,6 +1579,7 @@ static HRESULT hid_joystick_get_force_feedback_state( IDirectInputDevice8W *ifac
     HRESULT hr;
 
     if (FAILED(hr = hid_joystick_create_effect_driver( impl ))) return hr;
+    if (!is_exclusively_acquired( impl )) return DIERR_NOTEXCLUSIVEACQUIRED;
     hr = IDirectInputEffectDriver_GetForceFeedbackState( impl->effect_driver, impl->joy_id, &device_state );
     *state = device_state.dwState;
     *load = device_state.dwLoad;
@@ -2236,8 +2249,36 @@ HRESULT hid_joystick_refresh_devices(void)
     return hr;
 }
 
+#ifdef __LIBERNT__
+HRESULT hid_joystick_find_device( const GUID *guid, const WCHAR *name, GUID *instance_guid )
+{
+    struct cache_entry *entry;
+    HRESULT hr;
+
+    if (!IsEqualGUID( guid, &GUID_DEVCLASS_HIDCLASS ) || !*name) return DIERR_DEVICENOTREG;
+    hr = hid_joystick_refresh_devices();
+    if (FAILED(hr)) return hr;
+
+    hr = DIERR_DEVICENOTREG;
+    EnterCriticalSection( &joystick_cache_cs );
+    LIST_FOR_EACH_ENTRY( entry, &joystick_cache, struct cache_entry, entry )
+    {
+        if (wcsicmp( entry->path, name ) != 0) continue;
+        *instance_guid = entry->instance.guidInstance;
+        hr = DI_OK;
+        break;
+    }
+    LeaveCriticalSection( &joystick_cache_cs );
+    return hr;
+}
+
+#endif
 HRESULT hid_joystick_enum_device( DWORD type, DWORD flags, DIDEVICEINSTANCEW *instance, DWORD version, int index )
 {
+#ifdef __LIBERNT__
+    WCHAR path[MAX_PATH];
+    DWORD joy_id;
+#endif
     struct cache_entry *entry;
     HRESULT hr = DI_OK;
 
@@ -2250,6 +2291,8 @@ HRESULT hid_joystick_enum_device( DWORD type, DWORD flags, DIDEVICEINSTANCEW *in
     {
         *instance = entry->instance;
 #ifdef __LIBERNT__
+        joy_id = entry->joy_id;
+        wcscpy( path, entry->path );
         instance->dwDevType = device_type_for_version( instance->dwDevType, version,
                                                        version < 0x0800 && device_path_has_rudder( entry->path ) ) | DIDEVTYPE_HID;
 #else
@@ -2259,6 +2302,19 @@ HRESULT hid_joystick_enum_device( DWORD type, DWORD flags, DIDEVICEINSTANCEW *in
 
     LeaveCriticalSection( &joystick_cache_cs );
 
+#ifdef __LIBERNT__
+    if (SUCCEEDED(hr) && IsEqualGUID( &instance->guidFFDriver, &IID_IDirectInputPIDDriver ))
+    {
+        IDirectInputEffectDriver *driver;
+        HMODULE module;
+
+        if (hid_joystick_load_effect_driver( instance, joy_id, path, TRUE, &driver, &module ) == DI_OK)
+        {
+            IDirectInputEffectDriver_Release( driver );
+            FreeLibrary( module );
+        }
+    }
+#endif
     if (FAILED(hr)) WARN( "index %u not found\n", index );
     return hr;
 }
@@ -2709,12 +2765,7 @@ HRESULT hid_joystick_create_device( struct dinput *dinput, const GUID *guid, IDi
     enum_objects( impl, &filter, DIDFT_AXIS | DIDFT_POV, init_object_properties, NULL );
 #ifdef __LIBERNT__
     if (impl->base.caps.dwFlags & DIDC_FORCEFEEDBACK)
-    {
-        HKEY key;
-
-        if (hid_joystick_open_ff_config_key( impl, &key ) == S_FALSE) hid_joystick_create_effect_driver( impl );
-        else if (key) RegCloseKey( key );
-    }
+        hid_joystick_load_effect_driver( &impl->base.instance, impl->joy_id, impl->device_path, TRUE, &impl->effect_driver, &impl->effect_driver_module );
 #endif
 
     *out = &impl->base.IDirectInputDevice8W_iface;

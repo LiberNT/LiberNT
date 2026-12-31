@@ -40,10 +40,10 @@ add_library(mrvlwifi MODULE ${SOURCE} mrvlwifi.rc)
 target_link_libraries(mrvlwifi sdbuslib)
 set_module_type(mrvlwifi kernelmodedriver)
 add_importlibs(mrvlwifi ndis ntoskrnl hal)
-add_cd_file(TARGET mrvlwifi DESTINATION reactos/system32/drivers NO_CAB FOR all)
+add_cd_file(TARGET mrvlwifi DESTINATION libernt/system32/drivers NO_CAB FOR all)
 add_driver_inf(mrvlwifi mrvlwifi.inf)
 
 foreach(_mrvl_fw sd8797_uapsta.bin LICENCE.Marvell WHENCE)
     add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/fw/${_mrvl_fw}
-        DESTINATION reactos/system32/drivers/mrvl NO_CAB FOR all)
+        DESTINATION libernt/system32/drivers/mrvl NO_CAB FOR all)
 endforeach()

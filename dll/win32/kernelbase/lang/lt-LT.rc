@@ -1,0 +1,29 @@
+/*
+ * PROJECT:     LiberNT KernelBase
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Names of language groups, lt-LT
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_LITHUANIAN, SUBLANG_LITHUANIAN
+
+STRINGTABLE
+BEGIN
+    1 "Vakarų Europos ir JAV"
+    2 "Centrinės Europos"
+    3 "Baltų"
+    4 "Graikų"
+    5 "Kirilica"
+    6 "Turkų"
+    7 "Japonų"
+    8 "Korėjiečių"
+    9 "Kinų tradicinė"
+    10 "Kinų supaprastinta"
+    11 "Tajų"
+    12 "Hebrajų"
+    13 "Arabų"
+    14 "Vietnamiečių"
+    15 "Indų"
+    16 "Gruzinų"
+    17 "Armėnų"
+END

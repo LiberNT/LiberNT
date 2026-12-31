@@ -1,8 +1,9 @@
 /*
- * PROJECT:     ReactOS Win32 Base API
+ * PROJECT:     LiberNT Win32 Base API
  * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
  * PURPOSE:     Get/SetProcessInformation
- * COPYRIGHT:   Copyright 1996, 1998 Alexandre Julliard
+ * COPYRIGHT:   Adapted from Wine dlls/kernelbase/process.c
+ *              Copyright 1996, 1998 Alexandre Julliard
  */
 
 #include "k32_api.h"

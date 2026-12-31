@@ -19,11 +19,11 @@ list(APPEND SOURCE
     oid.c
     ar928x.h)
 
-include_directories(${REACTOS_SOURCE_DIR}/sdk/lib/drivers/rsna_supplicant)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/lib/drivers/rsna_supplicant)
 
 add_library(ar928x MODULE ${SOURCE} ar928x.rc)
 set_module_type(ar928x kernelmodedriver)
 target_link_libraries(ar928x rsna_supplicant)
 add_importlibs(ar928x ndis ntoskrnl hal)
-add_cd_file(TARGET ar928x DESTINATION reactos/system32/drivers NO_CAB FOR all)
+add_cd_file(TARGET ar928x DESTINATION libernt/system32/drivers NO_CAB FOR all)
 add_driver_inf(ar928x netar928x.inf)

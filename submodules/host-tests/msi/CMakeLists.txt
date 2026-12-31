@@ -3,10 +3,10 @@
 # PURPOSE:     Tables and transforms of installer databases
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/msi_string_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/msi/string.c
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/msi_string_code.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/msi/string.c
     BLOCKS "struct msistring" "}" "struct string_table" "}"
     FUNCTIONS st_find_free_entry)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/msi_table_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/msi/table.c
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/msi_table_code.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/msi/table.c
     FUNCTIONS table_create_new_row)
 add_executable(msi_table_growth table_growth.c ${CMAKE_CURRENT_BINARY_DIR}/msi_string_code.h ${CMAKE_CURRENT_BINARY_DIR}/msi_table_code.h)
 target_compile_definitions(msi_table_growth PRIVATE __LIBERNT__)
@@ -15,7 +15,7 @@ target_link_options(msi_table_growth PRIVATE -fsanitize=address)
 target_include_directories(msi_table_growth PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME msi.table_growth COMMAND msi_table_growth)
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/msi_transform_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/msi/table.c
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/msi_transform_code.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/msi/table.c
     FUNCTIONS create_key_string TransformView_add_column TransformView_delete_row)
 add_executable(msi_transform_query transform_query.c ${CMAKE_CURRENT_BINARY_DIR}/msi_transform_code.h)
 target_compile_definitions(msi_transform_query PRIVATE __LIBERNT__)

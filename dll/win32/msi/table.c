@@ -1233,7 +1233,12 @@ static UINT table_set_bytes( struct table_view *tv, UINT row, UINT col, UINT val
 
 static UINT int_to_table_storage( const struct table_view *tv, UINT col, int val, UINT *ret )
 {
+#ifdef __LIBERNT__
+    /* a one-byte column is stored in two bytes, see bytes_per_column() */
+    if ((tv->columns[col-1].type & MSI_DATASIZEMASK) <= 2)
+#else
     if ((tv->columns[col-1].type & MSI_DATASIZEMASK) == 2)
+#endif
     {
         if (val == MSI_NULL_INTEGER)
             *ret = 0;

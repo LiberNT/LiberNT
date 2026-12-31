@@ -1,8 +1,13 @@
 /*
- * PROJECT:     ReactOS Win32 Base API
+ * PROJECT:     LiberNT Win32 Base API
  * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
  * PURPOSE:     Win8+ process, timer and overlapped helpers
- * COPYRIGHT:   Adapted from corresponding Wine kernelbase implementations
+ * COPYRIGHT:   Adapted from Wine dlls/kernelbase/process.c, dlls/kernelbase/sync.c and dlls/kernelbase/file.c
+ *              Copyright 1996, 1998 Alexandre Julliard
+ *              Copyright 1998 Alexandre Julliard
+ *              Copyright 1993 John Burton
+ *              Copyright 1996, 2004 Alexandre Julliard
+ *              Copyright 2008 Jeff Zaroyko
  */
 
 #include "k32_api.h"
@@ -57,8 +62,6 @@ SetWaitableTimerEx(
     _In_opt_ PREASON_CONTEXT WakeContext,
     _In_ ULONG TolerableDelay)
 {
-    BOOL Result;
-
     /* Scheduling at the nominal due time is always within the caller's maximum tolerance. */
     UNREFERENCED_PARAMETER(TolerableDelay);
     if (!BaseValidateTimerWakeContext(WakeContext)) return FALSE;
@@ -68,9 +71,7 @@ SetWaitableTimerEx(
         return FALSE;
     }
 
-    Result = SetWaitableTimer(hTimer, lpDueTime, lPeriod, pfnCompletionRoutine, lpArgToCompletionRoutine, WakeContext != NULL);
-    if (Result) SetLastError(WakeContext ? ERROR_NOT_SUPPORTED : ERROR_SUCCESS);
-    return Result;
+    return SetWaitableTimer(hTimer, lpDueTime, lPeriod, pfnCompletionRoutine, lpArgToCompletionRoutine, WakeContext != NULL);
 }
 
 LONG

@@ -50,7 +50,10 @@ typedef struct _SFFDISK_DEVICE_EXTENSION
     ULONG OutstandingBusRequests;       /**< Commands currently using BusInterface */
     KEVENT BusRequestsDrained;          /**< Signaled when OutstandingBusRequests is zero */
     BOOLEAN BusRequestsBlocked;         /**< TRUE while PnP is closing the bus interface */
-    KEVENT ChannelAvailable;             /**< Signaled when a command sequence may reserve the channel */
+    LIST_ENTRY ChannelAvailable;
+    PIRP DownIrp;
+    PIO_WORKITEM WakeWork;
+    BOOLEAN PowerFailed;
     PFILE_OBJECT ChannelOwner;           /**< File object holding the raw-command channel lock */
     ULONG ChannelLockDepth;              /**< Nested channel locks held by ChannelOwner */
     SD_CARD_TYPE CardType;              /**< Card type (SD, SDHC, eMMC, etc.) */
@@ -111,16 +114,12 @@ SffdiskStartDevice(
 NTSTATUS
 SffdiskAcquireBusRequest(
     _In_ PSFFDISK_DEVICE_EXTENSION DeviceExtension,
-    _In_opt_ PFILE_OBJECT FileObject);
+    _In_ PIRP Irp,
+    _In_ BOOLEAN Lock);
 
 VOID
 SffdiskReleaseBusRequest(
     _In_ PSFFDISK_DEVICE_EXTENSION DeviceExtension);
-
-NTSTATUS
-SffdiskLockChannel(
-    _In_ PSFFDISK_DEVICE_EXTENSION DeviceExtension,
-    _In_ PFILE_OBJECT FileObject);
 
 NTSTATUS
 SffdiskUnlockChannel(

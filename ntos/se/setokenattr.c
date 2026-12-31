@@ -1215,7 +1215,7 @@ SepAnswersToAllPackages(
 
     PAGED_CODE();
     ASSERT(ExIsResourceAcquiredSharedLite(Token->TokenLock));
-    ASSERT(Token->LowBoxInfo != NULL);
+    ASSERT(Token->Package != NULL);
     ASSERT(Token->pSecurityAttributes != NULL);
 
     Attribute = SepFindAttribute(&Token->pSecurityAttributes->SecurityAttributesList, &SepNoAllPackagesName);
@@ -1240,7 +1240,7 @@ SepMarkLessPrivilegedAppContainer(
 
     PAGED_CODE();
 
-    if (Token->LowBoxInfo == NULL) return STATUS_SUCCESS;
+    if (Token->Package == NULL) return STATUS_SUCCESS;
 
     Status = SepMakeAttribute(&SepNoAllPackagesName,
                               CLAIM_SECURITY_ATTRIBUTE_TYPE_UINT64,

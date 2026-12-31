@@ -9,4 +9,4 @@ list(APPEND SOURCE
 add_library(tbs MODULE ${SOURCE})
 set_module_type(tbs win32dll ENTRYPOINT 0 UNICODE)
 add_importlibs(tbs cfgmgr32 kernel32 ntdll)
-add_cd_file(TARGET tbs DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET tbs DESTINATION libernt/system32 FOR all)

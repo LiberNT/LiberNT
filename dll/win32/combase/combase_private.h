@@ -107,6 +107,9 @@ struct tlsdata
     DWORD             spies_lock;
     DWORD             cancelcount;
     CO_MTA_USAGE_COOKIE implicit_mta_cookie; /* mta referenced by roapi from sta thread */
+#ifdef __LIBERNT__
+    BOOL              in_activation_filter;
+#endif
 };
 
 extern HRESULT WINAPI InternalTlsAllocData(struct tlsdata **data);

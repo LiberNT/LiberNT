@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Host environment for compiling sdk/lib/rtl/critical.c
+ * PURPOSE:     Host environment for compiling sdk/lib/rtl/criticalsection.c
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -42,6 +42,7 @@ typedef LONG NTSTATUS;
 #define STATUS_SUCCESS ((NTSTATUS)0x00000000)
 #define STATUS_TIMEOUT ((NTSTATUS)0x00000102)
 #define STATUS_NO_MEMORY ((NTSTATUS)0xC0000017)
+#define STATUS_ACCESS_VIOLATION ((NTSTATUS)0xC0000005)
 #define STATUS_THREAD_IS_TERMINATING ((NTSTATUS)0xC000004B)
 #define STATUS_INVALID_PARAMETER_2 ((NTSTATUS)0xC00000F0)
 #define STATUS_INVALID_PARAMETER_3 ((NTSTATUS)0xC00000F1)
@@ -53,6 +54,9 @@ typedef LONG NTSTATUS;
 #define _WIN32_WINNT_WIN7 0x0601
 #define EXCEPTION_EXECUTE_HANDLER 1
 #define RTL_CRITSECT_TYPE 0
+#define RTL_RESOURCE_TYPE 1
+#define UNREFERENCED_PARAMETER(P) ((void)(P))
+#define ASSERT(Condition) do { if (!(Condition)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #Condition); abort(); } } while (0)
 
 #define RTL_CRITICAL_SECTION_FLAG_NO_DEBUG_INFO    0x01000000
 #define RTL_CRITICAL_SECTION_FLAG_DYNAMIC_SPIN     0x02000000
@@ -101,7 +105,7 @@ typedef struct _RTL_CRITICAL_SECTION_DEBUG
     ULONG ContentionCount;
     ULONG Flags;
     USHORT CreatorBackTraceIndexHigh;
-    USHORT SpareUSHORT;
+    USHORT SpareWORD;
 } RTL_CRITICAL_SECTION_DEBUG, *PRTL_CRITICAL_SECTION_DEBUG;
 
 typedef struct _RTL_CRITICAL_SECTION
@@ -172,6 +176,29 @@ static inline LONG InterlockedCompareExchange(LONG volatile *Target, LONG New, L
     return Old;
 }
 
+static inline LONG InterlockedIncrement(LONG volatile *Target)
+{
+    return __atomic_add_fetch(Target, 1, __ATOMIC_SEQ_CST);
+}
+
+typedef struct _RTL_SRWLOCK
+{
+    LONG Locked;
+} RTL_SRWLOCK, *PRTL_SRWLOCK;
+
+#define RTL_SRWLOCK_INIT { 0 }
+
+static inline void RtlAcquireSRWLockExclusive(PRTL_SRWLOCK Lock)
+{
+    while (__atomic_exchange_n(&Lock->Locked, 1, __ATOMIC_ACQUIRE))
+        ;
+}
+
+static inline void RtlReleaseSRWLockExclusive(PRTL_SRWLOCK Lock)
+{
+    __atomic_store_n(&Lock->Locked, 0, __ATOMIC_RELEASE);
+}
+
 static inline PVOID InterlockedCompareExchangePointer(PVOID volatile *Target, PVOID New, PVOID Old)
 {
     __atomic_compare_exchange_n(Target, &Old, New, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
@@ -218,9 +245,5 @@ NTSTATUS NTAPI RtlEnterCriticalSection(PRTL_CRITICAL_SECTION CriticalSection);
 NTSTATUS NTAPI RtlLeaveCriticalSection(PRTL_CRITICAL_SECTION CriticalSection);
 LOGICAL NTAPI RtlTryEnterCriticalSection(PRTL_CRITICAL_SECTION CriticalSection);
 LONG NTAPI RtlGetCriticalSectionRecursionCount(PRTL_CRITICAL_SECTION CriticalSection);
-VOID NTAPI RtlpInitDeferredCriticalSection(VOID);
-PRTL_CRITICAL_SECTION_DEBUG NTAPI RtlpAllocateDebugInfo(VOID);
-VOID NTAPI RtlpFreeDebugInfo(PRTL_CRITICAL_SECTION_DEBUG DebugInfo);
 NTSTATUS NTAPI RtlpWaitForCriticalSection(PRTL_CRITICAL_SECTION CriticalSection);
 VOID NTAPI RtlpUnWaitCriticalSection(PRTL_CRITICAL_SECTION CriticalSection);
-VOID NTAPI RtlpCreateCriticalSectionSem(PRTL_CRITICAL_SECTION CriticalSection);
