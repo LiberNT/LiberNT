@@ -10,7 +10,7 @@
 #include <hostregistry.h>
 
 static ULONG FakePwm[0x1000 / sizeof(ULONG)];
-static ULONG PwmWrites, MapCount, SetCalls, LastSet;
+static ULONG PwmReads, PwmWrites, PciCalls, MapCount, SetCalls, LastSet;
 static NTSTATUS SetStatus;
 
 static ULONG FakePwmRead(volatile ULONG *Address);
@@ -40,6 +40,7 @@ static ULONG FakePwmRead(volatile ULONG *Address)
     ULONG_PTR Offset = (ULONG_PTR)Address - (ULONG_PTR)FakePwm;
 
     HOST_CHECK(Offset < sizeof(FakePwm) && Offset % sizeof(ULONG) == 0);
+    PwmReads++;
     return *Address;
 }
 
@@ -56,6 +57,7 @@ ULONG NTAPI HalGetBusDataByOffset(BUS_DATA_TYPE Type, ULONG Bus, ULONG Slot, PVO
 {
     PULONG Config = Buffer;
 
+    PciCalls++;
     if (Type != PCIConfiguration || Bus != 0 || Slot != 2 || Offset != 0 || Length < 16 * sizeof(ULONG))
         return 0;
     RtlZeroMemory(Config, 16 * sizeof(ULONG));
@@ -128,7 +130,10 @@ static VOID SetRegisters(_In_ ULONG Ctl1, _In_ ULONG Ctl2)
     RtlZeroMemory(FakePwm, sizeof(FakePwm));
     FakePwm[PWM_CTL1_INDEX] = Ctl1;
     FakePwm[PWM_CTL2_INDEX] = Ctl2;
+    PwmReads = 0;
     PwmWrites = 0;
+    PciCalls = 0;
+    MapCount = 0;
 }
 
 #ifdef MONITOR_PWM_PCH_CTL1
@@ -267,18 +272,19 @@ static VOID CheckExistingPathWithPwmDisabled(VOID)
 #ifdef MONITOR_PWM_PCH_CTL1
     ProbePwm(0);
     HOST_CHECK(!MonitorPwmBacklight.Enable);
+    HOST_CHECK(PciCalls == 0 && MapCount == 0 && PwmReads == 0 && PwmWrites == 0);
 #endif
 
     InitBrightness(&Brightness, 40);
 #ifdef MONITOR_PWM_PCH_CTL1
     MonitorPwmStart(&Brightness);
-    HOST_CHECK(PwmWrites == 0);
+    HOST_CHECK(PciCalls == 0 && MapCount == 0 && PwmReads == 0 && PwmWrites == 0);
 #endif
     Status = Apply(&Brightness, 47, &Changed);
     HOST_CHECK(NT_SUCCESS(Status) && Changed);
     HOST_CHECK(SetCalls == 1 && LastSet == 50);
     HOST_CHECK(Brightness.Current == 47 && QueryCurrent(&Brightness) == 47);
-    HOST_CHECK(PwmWrites == 0);
+    HOST_CHECK(PciCalls == 0 && MapCount == 0 && PwmReads == 0 && PwmWrites == 0);
     HOST_CHECK(FakePwm[PWM_CTL1_INDEX] == 0x00000000UL && FakePwm[PWM_CTL2_INDEX] == 0x1D4C1D4CUL);
 }
 

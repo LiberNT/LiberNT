@@ -528,6 +528,10 @@ MonitorPwmProbe(VOID)
         return &MonitorPwmBacklight;
     MonitorPwmBacklight.Probed = TRUE;
 
+    MonitorPwmBacklight.Enable = MonitorPwmQueryValue(MONITOR_PWM_ENABLE_VALUE, 0) != 0;
+    if (!MonitorPwmBacklight.Enable)
+        return &MonitorPwmBacklight;
+
     /* The integrated GPU is the class 0x03 function on the root bus. */
     for (Device = 0; Device < 32 && Bar == 0; Device++)
     {
@@ -569,12 +573,10 @@ MonitorPwmProbe(VOID)
             (MonitorPwmBacklight.Ctl2 & MONITOR_PWM_PERIOD_MASK) >> MONITOR_PWM_PERIOD_SHIFT;
         MonitorPwmBacklight.Enabled = (MonitorPwmBacklight.Ctl1 & MONITOR_PWM_ENABLE_BIT) != 0;
     }
-    MonitorPwmBacklight.Enable = MonitorPwmQueryValue(MONITOR_PWM_ENABLE_VALUE, 0) != 0;
 
-    DPRINT1("PWM backlight: PCH ctl1=0x%08lx ctl2=0x%08lx period=%lu enabled=%u, writes=%u\n",
+    DPRINT1("PWM backlight: PCH ctl1=0x%08lx ctl2=0x%08lx period=%lu enabled=%u\n",
             MonitorPwmBacklight.Ctl1, MonitorPwmBacklight.Ctl2,
-            MonitorPwmBacklight.Period, (UINT)MonitorPwmBacklight.Enabled,
-            (UINT)MonitorPwmBacklight.Enable);
+            MonitorPwmBacklight.Period, (UINT)MonitorPwmBacklight.Enabled);
     return &MonitorPwmBacklight;
 }
 
