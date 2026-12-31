@@ -2792,7 +2792,8 @@ NtUserRemoveProp(
     if (Window != NULL && NT_SUCCESS(W32kPropertyAtom(Window, Name, FALSE, &Atom)))
     {
         Property = W32kFindProperty(Window, Atom);
-        if (Property != NULL)
+        /* What the system keeps with a window has no number a program could guess */
+        if (Property != NULL && !(Property->Private && Name[0] == UNICODE_NULL))
         {
             Data = Property->Data;
             RemoveEntryList(&Property->Link);
