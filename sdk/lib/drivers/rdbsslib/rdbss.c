@@ -1023,7 +1023,7 @@ RxFindWaitingRequest(
     for (Entry = RxActiveContexts.Flink; Entry != &RxActiveContexts; Entry = Entry->Flink)
     {
         Context = CONTAINING_RECORD(Entry, RX_CONTEXT, ContextListEntry);
-        if (Context->MajorFunction != MajorFunction ||
+        if (Context->CurrentIrp == NULL || Context->MajorFunction != MajorFunction ||
             Context->MinorFunction != (Locks ? IRP_MN_LOCK : IRP_MN_NOTIFY_CHANGE_DIRECTORY) ||
             BooleanFlagOn(Context->Flags, RX_CONTEXT_FLAG_CANCELLED))
         {

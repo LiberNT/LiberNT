@@ -122,7 +122,7 @@ static VOID CheckFolder(VOID)
 /* closing a file ends its own locks that wait, and no lock that the server answers at once, nor an unlock */
 static VOID CheckLocks(VOID)
 {
-    static RX_CONTEXT Contexts[6];
+    static RX_CONTEXT Contexts[7];
     static IO_STACK_LOCATION Stacks[RTL_NUMBER_OF(Contexts)];
     static IRP Irps[RTL_NUMBER_OF(Contexts)];
     static FOBX File, Other;
@@ -142,6 +142,9 @@ static VOID CheckLocks(VOID)
         Contexts[i].MRxCancelRoutine = i == 4 ? NULL : End;
         InsertTailList(&RxActiveContexts, &Contexts[i].ContextListEntry);
     }
+    /* answered, and still in the list: the IRP belongs to the I/O manager again */
+    Contexts[6].CurrentIrp = NULL;
+    Contexts[6].CurrentIrpSp = NULL;
     Ended = 0;
     Irql = PASSIVE_LEVEL;
     RxCancelNotifyChangeDirectoryRequestsForFobx(&File);
@@ -151,7 +154,7 @@ static VOID CheckLocks(VOID)
     for (i = 0; i < RTL_NUMBER_OF(Contexts); i++)
     {
         HOST_CHECK(Contexts[i].ReferenceCount == 1);
-        HOST_CHECK_MSG(BooleanFlagOn(Contexts[i].Flags, RX_CONTEXT_FLAG_CANCELLED) == (i == 0 || i >= 4), "request %u", (unsigned)i);
+        HOST_CHECK_MSG(BooleanFlagOn(Contexts[i].Flags, RX_CONTEXT_FLAG_CANCELLED) == (i == 0 || i == 4 || i == 5), "request %u", (unsigned)i);
     }
 
     /* the caller hears that nothing was locked, or that it took the lock back itself, or that it has the lock */

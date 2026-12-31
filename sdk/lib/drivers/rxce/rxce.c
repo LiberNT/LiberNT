@@ -944,6 +944,7 @@ RxCompleteRequest(
       NTSTATUS Status)
 {
     PIRP Irp;
+    KIRQL OldIrql;
 
     PAGED_CODE();
 
@@ -965,7 +966,9 @@ RxCompleteRequest(
     }
 
     /* Complete for real */
+    KeAcquireSpinLock(&RxStrucSupSpinLock, &OldIrql);
     Context->CurrentIrp = NULL;
+    KeReleaseSpinLock(&RxStrucSupSpinLock, OldIrql);
     RxCompleteRequest_Real(Context, Irp, Status);
 
     DPRINT("Status: %lx\n", Status);
