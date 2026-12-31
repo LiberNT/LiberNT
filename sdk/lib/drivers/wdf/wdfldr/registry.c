@@ -1,7 +1,9 @@
 /*
- * PROJECT:     LiberNT WDF loader
+ * PROJECT:     ReactOS WdfLdr driver
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Registry values of the framework libraries and their services
+ * PURPOSE:     WdfLdr driver - registry functions
+ * COPYRIGHT:   Copyright 2019 Max Korostil <mrmks04@yandex.ru>
+ *              Copyright 2021 Victor Perevertkin <victor.perevertkin@reactos.org>
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
