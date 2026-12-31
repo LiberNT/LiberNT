@@ -455,6 +455,13 @@ SubmitRequest(
     _In_reads_bytes_(Size) const VOID *Data,
     _In_ ULONG Size)
 {
+    const TDIObjectID Object =
+    {
+        .toi_entity = { .tei_entity = Context->AddrFileEntityType, .tei_instance = Context->AddrFileInstance },
+        .toi_class = INFO_CLASS_PROTOCOL,
+        .toi_type = Type,
+        .toi_id = Id,
+    };
     BOOLEAN ToConnection = Type == INFO_TYPE_CONNECTION && Handles->Connection;
     PTCP_REQUEST_SET_INFORMATION_EX Info;
     INT Error;
@@ -462,15 +469,11 @@ SubmitRequest(
     Info = HeapAlloc(GetProcessHeap(), 0, sizeof(*Info) + Size);
     if (!Info)
         return WSAENOBUFS;
-    Info->ID.toi_entity.tei_entity = Context->AddrFileEntityType;
-    Info->ID.toi_entity.tei_instance = Context->AddrFileInstance;
-    Info->ID.toi_class = INFO_CLASS_PROTOCOL;
-    Info->ID.toi_type = Type;
-    Info->ID.toi_id = Id;
+    Info->ID = Object;
     Info->BufferSize = Size;
     RtlCopyMemory(Info->Buffer, Data, Size);
 
-    if (Context->SocketState == SocketStateCreated && !ToConnection)
+    if (!Context->IsBound && !ToConnection)
     {
         Error = QueueRequest(Context, Info);
         if (Error == NO_ERROR)
@@ -852,7 +855,7 @@ CheckValue(
     INT Error;
 
     if (Option->Level == IPPROTO_IPV6)
-        return Context->SocketState == SocketStateCreated ? NO_ERROR : WSAEINVAL;
+        return !Context->IsBound ? NO_ERROR : WSAEINVAL;
     if (Option->Level != IPPROTO_IP)
         return NO_ERROR;
     switch (Option->Name)
@@ -1011,7 +1014,7 @@ ChangeMembership(
 
     if (Length < (INT)Size)
         return WSAEFAULT;
-    if (Context->SocketState == SocketStateCreated)
+    if (!Context->IsBound)
     {
         Error = ChangeUnboundMembership(Context, Side, Join, Buffer);
         if (Error != NO_ERROR)
@@ -1176,7 +1179,7 @@ WSHGetSocketInformation(
     _Inout_ LPINT OptionLength)
 {
     const SOCKET_HANDLES Handles = { TdiAddressObjectHandle, TdiConnectionObjectHandle };
-    PSOCKET_CONTEXT Context = HelperDllSocketContext;
+    SOCKET_CONTEXT *Context = HelperDllSocketContext;
     PCSOCKET_OPTION Option;
     ULONG Side = 0;
     INT Error;
@@ -1858,7 +1861,6 @@ WSHOpenSocket2(
     Context->AddressFamily = *AddressFamily;
     Context->SocketType = Type;
     Context->Protocol = Number;
-    Context->SocketState = SocketStateCreated;
     SetDefaults(Context);
 
     *SocketType = Type;
@@ -1930,7 +1932,7 @@ WSHNotify(
         else
             Context->AddrFileEntityType = CL_TL_ENTITY;
         Context->AddrFileInstance = TRANSPORT_INSTANCE;
-        Context->SocketState = SocketStateBound;
+        Context->IsBound = TRUE;
         /* The address joins the groups before the handle that held them lets go */
         EmptyQueue(Context, TdiAddressObjectHandle);
         CloseMembershipHandle(Context);

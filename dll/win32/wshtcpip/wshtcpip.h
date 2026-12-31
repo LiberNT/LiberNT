@@ -26,33 +26,29 @@
 
 #define MAX_SOCKET_OPTIONS 56
 
-typedef enum _SOCKET_STATE
-{
-    SocketStateCreated,
-    SocketStateBound
-} SOCKET_STATE;
-
 /* What the transport gets when the socket is bound */
-typedef struct _QUEUED_REQUEST
+typedef struct _QUEUED_REQUEST QUEUED_REQUEST, *PQUEUED_REQUEST;
+struct _QUEUED_REQUEST
 {
-    PTCP_REQUEST_SET_INFORMATION_EX Info;
+    TCP_REQUEST_SET_INFORMATION_EX *Info;
     struct _QUEUED_REQUEST *Next;
-} QUEUED_REQUEST, *PQUEUED_REQUEST;
+};
 
-typedef struct _SOCKET_CONTEXT
+typedef struct _SOCKET_CONTEXT SOCKET_CONTEXT, *PSOCKET_CONTEXT;
+struct _SOCKET_CONTEXT
 {
     INT AddressFamily;
     INT SocketType;
     INT Protocol;
     DWORD AddrFileEntityType;
     DWORD AddrFileInstance;
-    SOCKET_STATE SocketState;
-    PQUEUED_REQUEST RequestQueue;
+    BOOLEAN IsBound;
+    QUEUED_REQUEST *RequestQueue; /* For the time before that */
     HANDLE MembershipHandle;
     /* A socket for both families keeps the IP options of each apart: IPv4 first, then IPv6 */
     ULONG Values[2][MAX_SOCKET_OPTIONS];
     BOOLEAN FragmentRuleSet[2];
-} SOCKET_CONTEXT, *PSOCKET_CONTEXT;
+};
 
 INT
 WSHIoctl_GetInterfaceList(
