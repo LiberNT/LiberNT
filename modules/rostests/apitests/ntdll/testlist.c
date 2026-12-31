@@ -428,6 +428,7 @@ extern void func_RtlIpv4StringToAddressEx(void);
 extern void func_RtlEthernetAddress(void);
 extern void func_RtlRunOnce(void);
 extern void func_RtlRandom(void);
+extern void func_RtlResource(void);
 extern void func_RtlChecksum(void);
 extern void func_RtlSecurityObjects(void);
 extern void func_RtlSystemVolumeFolder(void);
@@ -889,6 +890,7 @@ const struct test winetest_testlist[] =
     { "RtlEthernetAddress", func_RtlEthernetAddress },
     { "RtlRunOnce", func_RtlRunOnce },
     { "RtlRandom", func_RtlRandom },
+    { "RtlResource", func_RtlResource },
     { "RtlChecksum", func_RtlChecksum },
     { "RtlSecurityObjects", func_RtlSecurityObjects },
     { "RtlSystemVolumeFolder", func_RtlSystemVolumeFolder },

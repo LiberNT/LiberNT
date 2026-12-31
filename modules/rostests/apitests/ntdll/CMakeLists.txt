@@ -352,6 +352,7 @@ list(APPEND SOURCE
     RtlNetworkAddress.c
     RtlRunOnce.c
     RtlRandom.c
+    RtlResource.c
     RtlChecksum.c
     RtlSecurityObjects.c
     RtlSystemVolumeFolder.c

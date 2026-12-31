@@ -99,7 +99,7 @@ list(APPEND SOURCE
     regquery.c
     registrykeys.c
     res.c
-    resource.c
+    resourcelock.c
     rxact.c
     sd.c
     sectoken.c
