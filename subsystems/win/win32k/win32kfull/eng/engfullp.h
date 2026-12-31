@@ -8,7 +8,6 @@
 #pragma once
 
 #define _W32KFULL_
-#define _ENGINE_EXPORT_
 
 #include <ntifs.h>
 #include <windef.h>

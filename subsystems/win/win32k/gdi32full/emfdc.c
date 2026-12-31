@@ -170,7 +170,7 @@ static UINT get_bitmap_info( HDC *hdc, HBITMAP *bitmap, BITMAPINFO *info )
     }
     else
     {
-        unsigned char dib_info_buffer[FIELD_OFFSET(BITMAPINFO, bmiColors[256])];
+        unsigned char dib_info_buffer[FIELD_OFFSET( BITMAPINFO, bmiColors ) + 256 * sizeof(RGBQUAD)];
         BITMAPINFO *dib_info = (BITMAPINFO *)dib_info_buffer;
         BITMAP bmp = dib.dsBm;
         HPALETTE palette;
@@ -497,7 +497,7 @@ static DWORD emfdc_create_brush( struct emf *emf, HBRUSH brush )
     case BS_DIBPATTERN:
         {
             EMRCREATEDIBPATTERNBRUSHPT *emr;
-            char buffer[FIELD_OFFSET( BITMAPINFO, bmiColors[256] )];
+            char buffer[FIELD_OFFSET( BITMAPINFO, bmiColors ) + 256 * sizeof(RGBQUAD)];
             BITMAPINFO *info = (BITMAPINFO *)buffer;
             DWORD info_size;
             UINT usage;
@@ -764,7 +764,7 @@ static BOOL emfdc_select_pen( DC_ATTR *dc_attr, HPEN pen )
 
 static DWORD emfdc_create_palette( struct emf *emf, HPALETTE hPal )
 {
-    BYTE data[offsetof( EMRCREATEPALETTE, lgpl.palPalEntry[256] )];
+    BYTE data[offsetof( EMRCREATEPALETTE, lgpl.palPalEntry ) + 256 * sizeof(PALETTEENTRY)];
     EMRCREATEPALETTE *hdr = (EMRCREATEPALETTE *)data;
     WORD i;
 
@@ -1732,7 +1732,7 @@ BOOL EMFDC_MaskBlt( DC_ATTR *dc_attr, INT x_dst, INT y_dst, INT width_dst, INT h
                     HDC hdc_src, INT x_src, INT y_src, HBITMAP mask,
                     INT x_mask, INT y_mask, DWORD rop )
 {
-    unsigned char mask_info_buffer[FIELD_OFFSET(BITMAPINFO, bmiColors[256])];
+    unsigned char mask_info_buffer[FIELD_OFFSET( BITMAPINFO, bmiColors ) + 256 * sizeof(RGBQUAD)];
     BITMAPINFO *mask_bits_info = (BITMAPINFO *)mask_info_buffer;
     struct emf *emf = get_dc_emf( dc_attr );
     BITMAPINFO mask_info = {{ sizeof( mask_info.bmiHeader ) }};
@@ -1827,7 +1827,7 @@ err:
 BOOL EMFDC_PlgBlt( DC_ATTR *dc_attr, const POINT *points, HDC hdc_src, INT x_src, INT y_src,
                    INT width, INT height, HBITMAP mask, INT x_mask, INT y_mask )
 {
-    unsigned char mask_info_buffer[FIELD_OFFSET(BITMAPINFO, bmiColors[256])];
+    unsigned char mask_info_buffer[FIELD_OFFSET( BITMAPINFO, bmiColors ) + 256 * sizeof(RGBQUAD)];
     BITMAPINFO *mask_bits_info = (BITMAPINFO *)mask_info_buffer;
     struct emf *emf = get_dc_emf( dc_attr );
     BITMAPINFO mask_info = {{ sizeof( mask_info.bmiHeader ) }};

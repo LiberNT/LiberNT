@@ -87,13 +87,13 @@ set(_user32_curres_args "")
 if(MSVC)
     # rc.exe takes no resource of a predefined type from a file, so the linker gets them compiled
     set(_user32_cursors_res ${CMAKE_CURRENT_BINARY_DIR}/user32_cursors.res)
-    set(_user32_curres_args ${_user32_cursors_res} ${LIBERNT_SOURCE_DIR}/sdk/include/psdk/winuser.h)
+    set(_user32_curres_args ${_user32_cursors_res} ${LIBERNT_SOURCE_DIR}/sdk/include/psdk/winuser.rh)
 endif()
 add_custom_command(
     OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/user32_cursors.rc ${_user32_cursors_res}
     COMMAND ${CURRES_PYTHON_EXECUTABLE} ${LIBERNT_SOURCE_DIR}/sdk/tools/curres.py ${CMAKE_CURRENT_SOURCE_DIR}/cursors.in ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/user32_cursors.rc
         ${_user32_curres_args}
-    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/cursors.in ${LIBERNT_SOURCE_DIR}/sdk/tools/curres.py ${_user32_cursor_files}
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/cursors.in ${LIBERNT_SOURCE_DIR}/sdk/tools/curres.py ${LIBERNT_SOURCE_DIR}/sdk/include/psdk/winuser.rh ${_user32_cursor_files}
     VERBATIM)
 set_source_files_properties(user32.rc PROPERTIES OBJECT_DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/user32_cursors.rc)
 if(MSVC)

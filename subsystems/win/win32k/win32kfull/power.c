@@ -68,6 +68,7 @@ static const GUID W32kGuidSessionDisplayStatus = { 0x2b84c20e, 0xad23, 0x4ddf, {
 
 static
 VOID
+NTAPI
 W32kInitializePowerSession(
     _Inout_ PVOID Part)
 {

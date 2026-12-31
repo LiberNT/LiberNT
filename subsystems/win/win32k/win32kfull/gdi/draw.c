@@ -5,7 +5,6 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#define _ENGINE_EXPORT_
 #include "draw.h"
 #include "dibinfo.h"
 

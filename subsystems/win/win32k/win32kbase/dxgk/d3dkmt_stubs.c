@@ -2006,6 +2006,7 @@ D3DKMTOpenResource(
 }
 
 NTSTATUS
+APIENTRY
 D3dkmtBridgeOpenResourceEntries2(
     _Inout_ D3DKMT_OPENRESOURCE *pData)
 {
