@@ -213,6 +213,25 @@ static VOID CheckNoShare(ULONG Tag)
 }
 
 
+/* a server that is not there is forgotten at once */
+static VOID CheckRefused(NTSTATUS Status)
+{
+    static const PCWSTR Paths[] = { L"\\gone1\\share\\file", L"\\gone2\\share\\file", L"\\gone1\\other" };
+    LONG Before = Allocations;
+    ULONG i;
+
+    Answer = Status;
+    Finalized = 0;
+    for (i = 0; i < RTL_NUMBER_OF(Paths); i++)
+    {
+        HOST_CHECK(Open(Paths[i], 0) == Status);
+        HOST_CHECK_MSG(Finalized == i + 1, "%u of %u servers ended", (unsigned)Finalized, (unsigned)i + 1);
+        HOST_CHECK_MSG(Allocations == Before, "%d blocks stay allocated", (int)(Allocations - Before));
+        HOST_CHECK(Find(L"\\gone1") == NULL && Find(L"\\gone2") == NULL);
+    }
+}
+
+
 int main(void)
 {
     ULONG i;
@@ -244,5 +263,7 @@ int main(void)
     CheckAsync();
     CheckNoShare(RX_NETROOT_POOLTAG);
     CheckNoShare(RX_V_NETROOT_POOLTAG);
+    CheckRefused(STATUS_BAD_NETWORK_PATH);
+    CheckRefused(STATUS_IO_TIMEOUT);
     return HOST_CHECK_DONE();
 }

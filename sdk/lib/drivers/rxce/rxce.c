@@ -3973,7 +3973,7 @@ RetryLookup:
             {
                 DPRINT1("RxConstructSrvCall() = Status: %x\n", Status);
                 RxAcquirePrefixTableLockExclusive(PrefixTable, TRUE);
-                RxDereferenceSrvCall(SrvCall, *LockState);
+                RxDereferenceSrvCall(SrvCall, Status == STATUS_PENDING ? *LockState : LHS_ExclusiveLockHeld);
                 RxReleasePrefixTableLock(PrefixTable);
                 _SEH2_LEAVE;
             }
