@@ -25,6 +25,7 @@ list(APPEND SOURCE
     CreateIconIndirect.c
     CreatePen.c
     CreateRectRgn.c
+    DbcsFixedPitch.c
     DPtoLP.c
     DrawTextShortcut.c
     EngAcquireSemaphore.c

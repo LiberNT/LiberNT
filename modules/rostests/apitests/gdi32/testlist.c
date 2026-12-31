@@ -26,6 +26,7 @@ extern void func_CreateFontIndirect(void);
 extern void func_CreateIconIndirect(void);
 extern void func_CreatePen(void);
 extern void func_CreateRectRgn(void);
+extern void func_DbcsFixedPitch(void);
 extern void func_DPtoLP(void);
 extern void func_DrawTextShortcut(void);
 extern void func_EngAcquireSemaphore(void);
@@ -146,6 +147,7 @@ const struct test winetest_testlist[] =
     { "CreateIconIndirect", func_CreateIconIndirect },
     { "CreatePen", func_CreatePen },
     { "CreateRectRgn", func_CreateRectRgn },
+    { "DbcsFixedPitch", func_DbcsFixedPitch },
     { "DPtoLP", func_DPtoLP },
     { "DrawTextShortcut", func_DrawTextShortcut },
     { "EngAcquireSemaphore", func_EngAcquireSemaphore },

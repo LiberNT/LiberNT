@@ -23,6 +23,7 @@
 #include FT_TRUETYPE_IDS_H
 #include FT_MODULE_H
 #include FT_LCD_FILTER_H
+#include FT_ADVANCES_H
 #include <freetype/internal/ftcalc.h> // INT_TO_FIXED
 
 #include <gdi/eng/floatobj.h>
@@ -3686,6 +3687,23 @@ IntGetRasterFontScale(
     IntGetRasterScale(pFNT->pixel_height, pFNT->internal_leading, pFNT->avg_width, lfHeight, lfWidth, pScaleX, pScaleY);
 }
 
+static FT_Long
+IntGetAverageCharWidth(
+    _In_ FT_Face Face,
+    _In_ const TT_OS2 *pOS2)
+{
+    FT_Fixed Advance;
+
+    if (FT_IS_FIXED_WIDTH(Face) &&
+        FT_Get_Advance(Face, FT_Get_Char_Index(Face, L'x'), FT_LOAD_NO_SCALE, &Advance) == 0 &&
+        Advance > 0)
+    {
+        return Advance;
+    }
+
+    return pOS2->xAvgCharWidth;
+}
+
 static void FASTCALL
 FillTM(TEXTMETRICW *TM, PFONTGDI FontGDI,
        TT_OS2 *pOS2, TT_HoriHeader *pHori,
@@ -3762,7 +3780,7 @@ FillTM(TEXTMETRICW *TM, PFONTGDI FontGDI,
     if (FontGDI->lfWidth != 0)
         TM->tmAveCharWidth = FontGDI->lfWidth;
     else
-        TM->tmAveCharWidth = FT_MulFix(pOS2->xAvgCharWidth, XScale);
+        TM->tmAveCharWidth = FT_MulFix(IntGetAverageCharWidth(Face, pOS2), XScale);
 
     if (TM->tmAveCharWidth == 0)
         TM->tmAveCharWidth = 1;
@@ -4455,7 +4473,7 @@ FontFamilyFillInfo(PFONTFAMILYINFO Info, LPCWSTR FaceName,
     Ntm->ntmSizeEM = Otm->otmEMSquare;
     Ntm->ntmCellHeight = (FT_Short)pOS2->usWinAscent + (FT_Short)pOS2->usWinDescent;
 #ifdef __LIBERNT__
-    Ntm->ntmAvgWidth = pOS2->xAvgCharWidth;
+    Ntm->ntmAvgWidth = IntGetAverageCharWidth(Face, pOS2);
 
     /* For scalable fonts the enumerated metrics describe a nominal
        instance at 32 pixels per em, scaled from the design units
@@ -5537,7 +5555,8 @@ IntRequestFontSize(PFONTGDI FontGDI, LONG lfWidth, LONG lfHeight)
 #if 1
     /* I think this is wrong implementation but its test result is better. */
     if (lfWidth != 0)
-        req.width = (FT_Long)min(FT_MulDiv(lfWidth, face->units_per_EM, pOS2->xAvgCharWidth), USHORT_MAX) << 6;
+        req.width = (FT_Long)min(FT_MulDiv(lfWidth, face->units_per_EM, IntGetAverageCharWidth(face, pOS2)),
+                                 USHORT_MAX) << 6;
 #else
     /* I think this is correct implementation but it is mismatching to the
        other metric functions. The test result is bad. */
@@ -5672,7 +5691,8 @@ IntRequestFontSizeEx(FT_Face face, const LOGFONTW *plf)
 #if 1
     /* I think this is wrong implementation but its test result is better. */
     if (lfWidth != 0)
-        req.width = (FT_Long)min(FT_MulDiv(lfWidth, face->units_per_EM, pOS2->xAvgCharWidth), USHORT_MAX) << 6;
+        req.width = (FT_Long)min(FT_MulDiv(lfWidth, face->units_per_EM, IntGetAverageCharWidth(face, pOS2)),
+                                 USHORT_MAX) << 6;
 #else
     /* I think this is correct implementation but it is mismatching to the
        other metric functions. The test result is bad. */
