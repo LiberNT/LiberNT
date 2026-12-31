@@ -236,7 +236,6 @@ USBPORT_AddToWorkerList(
 {
     if (Endpoint->WorkerLink.Flink ||
         !Endpoint->EndpointLink.Flink ||
-        (Endpoint->Flags & ENDPOINT_FLAG_IDLE) ||
         USBPORT_GetEndpointState(Endpoint) == USBPORT_ENDPOINT_CLOSED)
     {
         return FALSE;

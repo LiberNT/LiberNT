@@ -8,8 +8,8 @@
 #include "usbport.h"
 
 /* Started controllers. USBPORT_SpinLock guards both lists */
-LIST_ENTRY USBPORT_USB1FdoList;
-LIST_ENTRY USBPORT_USB2FdoList;
+static LIST_ENTRY USBPORT_USB1FdoList = {&USBPORT_USB1FdoList, &USBPORT_USB1FdoList};
+static LIST_ENTRY USBPORT_USB2FdoList = {&USBPORT_USB2FdoList, &USBPORT_USB2FdoList};
 
 VOID
 USBPORT_ReferenceRootHubCallbackData(

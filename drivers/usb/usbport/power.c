@@ -178,7 +178,7 @@ USBPORT_ResumeController(IN PDEVICE_OBJECT FdoDevice)
 
     USBPORT_MiniportInterrupts(FdoDevice, FALSE);
     USBPORT_StopIsrDpcRundown(FdoExtension);
-    USBPORT_DrainAsyncCallbacks(FdoExtension);
+    USBPORT_StopAsyncCallbacks(FdoExtension);
 
     Packet->StopController(FdoExtension->MiniPortExt, 1);
 

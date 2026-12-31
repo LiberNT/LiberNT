@@ -7,11 +7,6 @@
 
 #include "usbport.h"
 
-/* The first parameter of BUGCODE_USB_DRIVER */
-#define USBPORT_BUGCODE_INTERNAL_ERROR 1
-#define USBPORT_BUGCODE_DOUBLE_SUBMIT  2
-#define USBPORT_BUGCODE_IRP_PENDING    4
-
 static
 VOID
 USBPORT_CompleteIrp(

@@ -458,8 +458,6 @@ USBPORT_QueuePendingTransfer(
     _In_ PUSBPORT_ENDPOINT Endpoint,
     _In_ PUSBPORT_TRANSFER Transfer)
 {
-    USBPORT_ResetEndpointIdle(Endpoint);
-
     if (Transfer->TimeOut && !Transfer->Time.QuadPart)
         Transfer->Time.QuadPart = KeQueryInterruptTime() + Transfer->TimeOut * 10000ULL;
 

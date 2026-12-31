@@ -10,7 +10,9 @@
 #include "usbport_endpoint.h"
 #include "drivers/usb/usbport/streams.c"
 #include "drivers/usb/usbport/complete.c"
-#include "drivers/usb/usbport/usbport.c"
+#include "drivers/usb/usbport/async.c"
+#include "drivers/usb/usbport/miniport.c"
+#include "drivers/usb/usbport/services.c"
 #include "drivers/usb/usbport/interrupt.c"
 #include "drivers/usb/usbport/worker.c"
 #include <hostrt.h>

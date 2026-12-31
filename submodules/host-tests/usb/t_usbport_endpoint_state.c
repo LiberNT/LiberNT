@@ -190,13 +190,9 @@ static VOID TestInvalidate(VOID)
         InterlockedAnd((PLONG)&Extension->Flags, ~USBPORT_FLAG_HC_SUSPEND);
         EmptyWorkerList();
 
-        InterlockedOr((PLONG)&Endpoint->Flags, ENDPOINT_FLAG_IDLE);
         Second->StateLast = Second->StateNext = USBPORT_ENDPOINT_CLOSED;
-        CheckWake(Endpoint, Type, Type == INVALIDATE_ENDPOINT_INT_NEXT_SOF ? Nobody : Wakes[Type], "an idle endpoint");
         CheckWake(Second, Type, Type == INVALIDATE_ENDPOINT_INT_NEXT_SOF ? Nobody : Wakes[Type], "a closed endpoint");
-        CheckWake(NULL, Type, Type == INVALIDATE_ENDPOINT_INT_NEXT_SOF ? Nobody : Wakes[Type], "an idle and a closed endpoint");
         HOST_CHECK(IsListEmpty(&Extension->WorkerList));
-        InterlockedAnd((PLONG)&Endpoint->Flags, ~ENDPOINT_FLAG_IDLE);
         Second->StateLast = Second->StateNext = USBPORT_ENDPOINT_ACTIVE;
 
         Link = Endpoint->EndpointLink;
