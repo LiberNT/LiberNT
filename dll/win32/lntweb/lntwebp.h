@@ -40,6 +40,16 @@ struct Image
     int Height = 0;
 };
 
+enum class FontState
+{
+    Unknown,
+    Loading,
+    Loaded,
+    Failed
+};
+
+std::string ResolveUrl(const std::string &Reference, const std::string &Base);
+
 class Resources
 {
 public:
@@ -59,12 +69,20 @@ public:
     bool FinishPicture();
     bool LoadFont(const std::string &Url, std::wstring &Face);
     bool FindOrWantFont(const std::string &Url, std::wstring &Face);
+    FontState LookAtFont(const std::string &Url, bool Want);
+    std::string AddFont(std::string &Data);
+    void FailFont(const std::string &Url);
+    size_t FontsLoading();
+    size_t FontsLoaded();
+    unsigned FontChanges();
     size_t WidthFont(const LOGFONTW &Font);
     bool FindWidth(size_t Font, const std::string &Text, int &Width, unsigned &Generation);
     void AddWidth(size_t Font, const std::string &Text, int Width, unsigned Generation);
 
 private:
     bool FetchNow(const std::string &Url, std::string &Data);
+    void StoreFont(const std::string &Url, const std::wstring &Face, HANDLE Font);
+    void WantFont(const std::string &Url);
 
     LNTWEB_HOST m_Host;
     const std::wstring m_FileDirectory;
@@ -80,6 +98,9 @@ private:
     PictureQueue m_Pictures;
     HANDLE m_Wake = nullptr;
     std::map<std::string, std::wstring> m_Fonts;
+    std::set<std::string> m_FontsLoading;
+    unsigned m_FontChanges = 0;
+    unsigned m_OwnFonts = 0;
     std::vector<HANDLE> m_FontHandles;
     TextWidths m_Widths;
 };

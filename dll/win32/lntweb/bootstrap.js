@@ -1087,6 +1087,7 @@
         g.setTimeout(() => fireWindow("hashchange", { oldURL: old, newURL: now }), 0);
     };
     let mediaHolds = () => true;
+    let pageFontRules = () => [], settleFonts = () => {}, drawnFonts = () => "", contentLoaded = false, sheetsLoading = 0;
     const mayGo = url => /^https?:/i.test(url) || /^about:blank$/i.test(url) || (/^file:/i.test(url) && /^(file|about):/i.test(pageUrl.href));
     const webTarget = href => {
         const target = href ? resolve(href) : null;
@@ -4720,6 +4721,317 @@
             Object.defineProperty(g.Array.prototype, "toLocaleString", { configurable: true, writable: true, enumerable: false,
                 value: { toLocaleString(...how) { return Array.from(this, item => item === null || item === undefined ? "" : String(item.toLocaleString(...how))).join(","); } }.toLocaleString });
             const signals = new WeakMap(), MAKE = {};
+            const fontFaces = new WeakMap(), ownFaces = new Set(), loadingFaces = new Set(), readyFaces = new Set(), KEYWORDS = /^(inherit|initial|unset|revert|revert-layer|default)$/i;
+            const RANGE = /^U\+[\da-f?]{1,6}(?:-[\da-f]{1,6})?(?:\s*,\s*U\+[\da-f?]{1,6}(?:-[\da-f]{1,6})?)*$/i, OVERRIDE = /^(normal|[\d.]+%)$/i;
+            const DESCRIPTORS = {
+                style: ["font-style", "normal", /^(normal|italic|oblique(\s+-?[\d.]+(deg|grad|rad|turn)){0,2})$/i],
+                weight: ["font-weight", "normal", /^(auto|normal|bold|[\d.]+(\s+[\d.]+)?)$/i],
+                stretch: ["font-stretch", "normal", /^(auto|normal|((ultra|extra|semi)-)?(condensed|expanded)|[\d.]+%(\s+[\d.]+%)?)$/i],
+                unicodeRange: ["unicode-range", "U+0-10FFFF", RANGE],
+                variant: ["font-variant", "normal", /./],
+                featureSettings: ["font-feature-settings", "normal", /./],
+                display: ["font-display", "auto", /^(auto|block|swap|fallback|optional)$/i],
+                ascentOverride: ["ascent-override", "normal", OVERRIDE],
+                descentOverride: ["descent-override", "normal", OVERRIDE],
+                lineGapOverride: ["line-gap-override", "normal", OVERRIDE],
+                sizeAdjust: ["size-adjust", "100%", /^[\d.]+%$/]
+            };
+            const FONT = new RegExp("^\\s*((?:(?:normal|italic|oblique(?:\\s+-?[\\d.]+deg)?|small-caps|bold|bolder|lighter|(?:(?:ultra|extra|semi)-)?(?:condensed|expanded)|\\d{1,4})\\s+)*)" +
+                                    "(?:[\\d.]+(?:px|pt|pc|em|rem|ex|ch|in|cm|mm|q|vw|vh|vmin|vmax|%)|(?:xx?-)?(?:small|large)|xxx-large|medium|smaller|larger|calc\\([^,]*\\))" +
+                                    "(?:\\s*\\/\\s*[^\\s,]+)?\\s+([^]+)$", "i");
+            const fontError = (message, name) => new g.DOMException(message, name), bareFamily = text => String(text).trim().replace(/^(["'])([^]*)\1$/, "$2");
+            const fontSources = text => {
+                const sources = [], rest = text.replace(/(url|local)\(\s*("[^"]*"|'[^']*'|[^)]*?)\s*\)(?:\s*format\(\s*["']?([\w-]+)["']?\s*\))?(?:\s*tech\([^)]*\))?/gi, (all, kind, name, format) => {
+                    sources.push({ [kind.toLowerCase()]: bareFamily(name), format: (format || "").toLowerCase() });
+                    return "x";
+                });
+                return /^\s*x(\s*,\s*x)*\s*$/.test(rest) ? sources : null;
+            };
+            const settleFace = (face, url, error) => {
+                const state = fontFaces.get(face);
+                loadingFaces.delete(face);
+                state.status = url ? "loaded" : "error";
+                state.drawn = url;
+                if (url && (ownFaces.has(face) || state.css))
+                    renderWatch(document).version++;
+                if (url)
+                    state.resolve(face);
+                else
+                    state.reject(error || fontError("The font could not be loaded.", "NetworkError"));
+            };
+            /* FIXME: local() names no font */
+            const lookAtFace = face => {
+                const state = fontFaces.get(face);
+                if (state.status === "loaded" || state.status === "error")
+                    return;
+                let failed = state.wanted;
+                for (const source of state.sources) {
+                    if (/^data:/i.test(source.url)) {
+                        const bytes = state.wanted && dataAddress(source.url)?.bytes, own = bytes && N.fontBytes(bytes);
+                        if (own)
+                            return settleFace(face, own);
+                    } else if (source.url && (source.format ? /^(truetype|opentype|woff2?)$/ : state.css ? /\.(ttf|otf|woff2?)$/i : /^/)
+                               .test(source.format || source.url.replace(/[?#][^]*$/, ""))) {
+                        const found = N.font(source.url, state.base, state.wanted);
+                        if (found === 2)
+                            return settleFace(face, source.url);
+                        if (found === 1) {
+                            state.status = "loading";
+                            loadingFaces.add(face);
+                        }
+                        if (found !== 3)
+                            return;
+                        failed = true;
+                    }
+                }
+                if (failed)
+                    settleFace(face, "");
+            };
+            const makeFace = (face, family, values, sources, css, base) => {
+                const state = { family, values, sources, css, base, status: "unloaded", wanted: false, drawn: "" };
+                state.loaded = new Promise((resolve, reject) => Object.assign(state, { resolve, reject }));
+                state.loaded.catch(() => {});
+                fontFaces.set(face, state);
+                return state;
+            };
+            const FontFace = class FontFace {
+                constructor(family, source, descriptors) {
+                    if (family === MAKE) {
+                        makeFace(this, ...source);
+                        return;
+                    }
+                    if (arguments.length < 2)
+                        throw new TypeError("FontFace needs a family and a source");
+                    const values = {}, bytes = source instanceof ArrayBuffer ? new Uint8Array(source) :
+                                               ArrayBuffer.isView(source) ? new Uint8Array(source.buffer, source.byteOffset, source.byteLength) : null;
+                    const sources = bytes ? [] : fontSources(String(source)), state = makeFace(this, String(family), values, sources || [], false, "");
+                    let wrong = !sources;
+                    for (const source of state.sources)
+                        if (source.url && !/^data:/i.test(source.url))
+                            source.url = resolve(source.url) || "";
+                    for (const [key, [, , valid]] of Object.entries(DESCRIPTORS)) {
+                        if (descriptors?.[key] === undefined)
+                            continue;
+                        if (valid.test(String(descriptors[key]).trim()))
+                            values[key] = String(descriptors[key]).trim();
+                        else
+                            wrong = true;
+                    }
+                    const own = bytes && !wrong ? N.fontBytes(bytes) : null;
+                    if (wrong || bytes)
+                        settleFace(this, own, fontError("The font is not valid.", "SyntaxError"));
+                }
+                get family() {
+                    const { family, css } = fontFaces.get(this);
+                    return css || /^(["'][^]*["']|-?[a-z_\u0080-\uffff][\w\u0080-\uffff-]*)$/i.test(family) ? family : "\"" + family.replace(/["\\]/g, "\\$&") + "\"";
+                }
+                set family(v) { fontFaces.get(this).family = String(v); }
+                get status() { lookAtFace(this); return fontFaces.get(this).status; }
+                get loaded() { return fontFaces.get(this).loaded; }
+                load() {
+                    const state = fontFaces.get(this);
+                    if (state.status !== "loaded" && state.status !== "error") {
+                        state.wanted = true;
+                        lookAtFace(this);
+                        if (ownFaces.has(this) || state.css)
+                            noteFontLoad(this);
+                    }
+                    return state.loaded;
+                }
+            };
+            for (const [key, [, initial, valid]] of Object.entries(DESCRIPTORS))
+                Object.defineProperty(FontFace.prototype, key, { configurable: true, enumerable: true,
+                    get() { return fontFaces.get(this).values[key] ?? initial; },
+                    set(v) {
+                        v = String(v).trim();
+                        if (!valid.test(v))
+                            throw fontError("'" + v + "' is not a value of " + key + ".", "SyntaxError");
+                        fontFaces.get(this).values[key] = v;
+                        renderWatch(document).version++;
+                    } });
+            let fontSet = null, ruleFaces = new Map(), ruleFacesOf = null, fontsLoading = false, fontsEnding = false, fontsReady = false, fontPromise = null, fontResolve = null;
+            const newFontPromise = () => {
+                fontsReady = false;
+                fontPromise = new Promise(resolve => { fontResolve = resolve; });
+            };
+            const cssFaces = () => {
+                const rules = pageFontRules();
+                if (rules !== ruleFacesOf) {
+                    const old = ruleFaces;
+                    ruleFaces = new Map();
+                    ruleFacesOf = rules;
+                    for (const { body, base } of rules) {
+                        const values = {}, found = {};
+                        let key = base + "\n" + body;
+                        while (ruleFaces.has(key))
+                            key += "\n";
+                        for (const part of body.split(/;(?![^(]*\))/)) {
+                            const colon = part.indexOf(":");
+                            if (colon > 0)
+                                found[part.slice(0, colon).trim().toLowerCase()] = part.slice(colon + 1).trim();
+                        }
+                        if (!found["font-family"] || !found.src)
+                            continue;
+                        for (const [name, [property, , valid]] of Object.entries(DESCRIPTORS))
+                            if (found[property] && valid.test(found[property]))
+                                values[name] = found[property];
+                        ruleFaces.set(key, old.get(key) || new FontFace(MAKE, [bareFamily(found["font-family"]), values, fontSources(found.src) || [], true, base]));
+                    }
+                }
+                return [...ruleFaces.values()];
+            };
+            const allFaces = () => [...cssFaces(), ...ownFaces];
+            const noteFontLoad = face => {
+                readyFaces.add(face);
+                if (!fontsLoading) {
+                    fontsLoading = true;
+                    if (fontsReady)
+                        newFontPromise();
+                    addTimer(() => fontSet.dispatchEvent(new g.FontFaceSetLoadEvent("loading")), 0, [], false);
+                }
+                endFontLoad();
+            };
+            const endFontLoad = () => {
+                if (!fontsLoading || fontsEnding || [...readyFaces].some(face => fontFaces.get(face).status === "loading"))
+                    return;
+                fontsEnding = true;
+                addTimer(() => {
+                    fontsEnding = false;
+                    if ([...readyFaces].some(face => fontFaces.get(face).status === "loading"))
+                        return;
+                    const faces = [...readyFaces], failed = faces.filter(face => face.status === "error");
+                    readyFaces.clear();
+                    fontsLoading = false;
+                    fontSet.dispatchEvent(new g.FontFaceSetLoadEvent("loadingdone", { fontfaces: faces.filter(face => face.status === "loaded") }));
+                    if (failed.length)
+                        fontSet.dispatchEvent(new g.FontFaceSetLoadEvent("loadingerror", { fontfaces: failed }));
+                    settleFonts();
+                }, 0, [], false);
+            };
+            const lookAtFonts = () => {
+                for (const face of new Set([...allFaces(), ...loadingFaces])) {
+                    const before = fontFaces.get(face).status;
+                    lookAtFace(face);
+                    if (before === "unloaded" && fontFaces.get(face).status !== before && (ownFaces.has(face) || fontFaces.get(face).css))
+                        noteFontLoad(face);
+                }
+                endFontLoad();
+            };
+            settleFonts = () => {
+                if (!fontSet || fontsReady || !contentLoaded || sheetsLoading || fontsLoading)
+                    return;
+                N.measure();
+                lookAtFonts();
+                if (fontsLoading || N.fontsLoading())
+                    return;
+                fontsReady = true;
+                fontResolve(fontSet);
+            };
+            g.__lntFonts = () => {
+                if (fontSet || loadingFaces.size) {
+                    lookAtFonts();
+                    settleFonts();
+                }
+            };
+            const weightOf = text => ({ normal: 400, auto: 400, bold: 700, bolder: 700, lighter: 300 })[text] ?? parseFloat(text);
+            const facesFor = (font, text = " ") => {
+                const [, before, families] = FONT.exec(String(font)) || [], names = (families || "").match(/(?:"[^"]*"|'[^']*'|[^,"'])+/g) || [];
+                if (!names.length || names.some(name => !/^\s*("[^"]*"|'[^']*'|-?[a-z_\u0080-\uffff][\w\u0080-\uffff-]*(\s+[a-z_\u0080-\uffff][\w\u0080-\uffff-]*)*)\s*$/i.test(name) || KEYWORDS.test(name.trim())))
+                    throw fontError("'" + font + "' is not a font.", "SyntaxError");
+                const weight = weightOf((/(?:^|\s)(bold|bolder|lighter|\d{1,4})(?=\s)/i.exec(before) || ["", "400"])[1].toLowerCase()), slanted = /italic|oblique/i.test(before);
+                const characters = [...String(text)].map(c => c.codePointAt(0)), found = [];
+                const covers = face => face.unicodeRange.split(",").some(part => {
+                    const [low, high] = part.trim().slice(2).split("-"), first = parseInt(low.replace(/\?/g, "0"), 16), last = parseInt(high || low.replace(/\?/g, "F"), 16);
+                    return characters.some(code => code >= first && code <= last);
+                });
+                const distance = face => {
+                    const [low, high = low] = face.weight.toLowerCase().split(/\s+/).map(weightOf);
+                    return (/italic|oblique/i.test(face.style) === slanted ? 0 : 1000) + (weight < low ? low - weight : weight > high ? weight - high : 0);
+                };
+                for (const name of names) {
+                    const faces = allFaces().filter(face => bareFamily(fontFaces.get(face).family).toLowerCase() === bareFamily(name).toLowerCase());
+                    const best = Math.min(...faces.map(distance));
+                    found.push(...faces.filter(face => distance(face) === best && covers(face)));
+                }
+                return found;
+            };
+            const FontFaceSet = class FontFaceSet extends g.EventTarget {
+                constructor(key) {
+                    if (key !== MAKE)
+                        throw new TypeError("Illegal constructor");
+                    super();
+                }
+                get size() { return allFaces().length; }
+                get status() { return fontsLoading ? "loading" : "loaded"; }
+                get ready() { return fontPromise; }
+                has(face) { return allFaces().includes(face); }
+                add(face) {
+                    if (!fontFaces.has(face))
+                        throw new TypeError("This is not a FontFace");
+                    if (fontFaces.get(face).css) {
+                        if (!allFaces().includes(face))
+                            throw fontError("The font belongs to a style sheet.", "InvalidModificationError");
+                        return this;
+                    }
+                    ownFaces.add(face);
+                    renderWatch(document).version++;
+                    if (face.status === "loading")
+                        noteFontLoad(face);
+                    return this;
+                }
+                delete(face) {
+                    const gone = ownFaces.delete(face);
+                    if (gone) {
+                        readyFaces.delete(face);
+                        renderWatch(document).version++;
+                        endFontLoad();
+                    }
+                    return gone;
+                }
+                clear() { for (const face of [...ownFaces]) this.delete(face); }
+                check(font, text) { return facesFor(font, text).every(face => face.status === "loaded"); }
+                load(font, text) {
+                    try {
+                        const faces = facesFor(font, text);
+                        return Promise.all(faces.map(face => face.load())).then(() => faces);
+                    } catch (e) {
+                        return Promise.reject(e);
+                    }
+                }
+                forEach(fn, self) { for (const face of allFaces()) fn.call(self, face, face, this); }
+                values() { return allFaces().values(); }
+                keys() { return allFaces().values(); }
+                entries() { return allFaces().map(face => [face, face]).values(); }
+                [Symbol.iterator]() { return allFaces().values(); }
+            };
+            for (const Kind of [FontFace, FontFaceSet])
+                Object.defineProperty(Kind.prototype, Symbol.toStringTag, { configurable: true, value: Kind.name });
+            for (const type of ["loading", "loadingdone", "loadingerror"])
+                targetHandler(FontFaceSet.prototype, type);
+            define("FontFace", FontFace);
+            define("FontFaceSet", FontFaceSet);
+            define("FontFaceSetLoadEvent", class FontFaceSetLoadEvent extends g.Event {
+                #faces;
+                constructor(type, init) { super(type, init); this.#faces = Object.freeze([...init?.fontfaces || []]); }
+                get fontfaces() { return this.#faces; }
+            });
+            Object.defineProperty(document, "fonts", { configurable: true, enumerable: true, get() {
+                if (!fontSet) {
+                    newFontPromise();
+                    fontSet = new FontFaceSet(MAKE);
+                    addTimer(settleFonts, 0, [], false);
+                }
+                return fontSet;
+            } });
+            drawnFonts = () => {
+                if (!fontSet)
+                    return "";
+                for (const face of ownFaces)
+                    face.load();
+                return allFaces().map(face => fontFaces.get(face)).filter(state => state.drawn && (!state.css || /^lnt-font:/.test(state.drawn))).map(state =>
+                "<style>@font-face{font-family:\"" + bareFamily(state.family).replace(/[<"]/g, "") + "\";src:url(\"" + state.drawn + "\") format(\"truetype\");font-weight:" +
+                (state.values.weight || "normal") + ";font-style:" + (state.values.style || "normal") + "}</style>").join("");
+            };
             const abortSignal = (signal, reason) => {
                 const state = signals.get(signal);
                 if (state.aborted)
@@ -8914,6 +9226,8 @@
         noteTitle();
         setReadyState("interactive");
         fire(document, "DOMContentLoaded");
+        contentLoaded = true;
+        settleFonts();
         const base = document.querySelector("base[href]");
         for (const link of [...document.querySelectorAll("link[href]")]) {
             if (/(^|\s)stylesheet(\s|$)/i.test(link.getAttribute("rel") || ""))
@@ -10870,10 +11184,14 @@
         const href = el.getAttribute("href");
         const url = href ? absoluteUrl(href) : "";
         unloadedSheets.add(el);
+        sheetsLoading++;
         addTimer(() => {
-            if (el.getAttribute("href") !== href)
+            if (el.getAttribute("href") !== href) {
+                sheetsLoading--;
                 return;
+            }
             const finish = ok => {
+                sheetsLoading--;
                 if (ok) {
                     N.stylesheet(href, "");
                     unloadedSheets.delete(el);
@@ -10883,6 +11201,7 @@
                 if (!el.isConnected)
                     sources.set(event, null);
                 dispatchIE(el, event);
+                settleFonts();
             };
             if (!browserPage || !/^https?:/i.test(url) ||
                 !inBackground(id => N.request("GET", url, "", null, id), result => finish(!!result && result.status >= 200 && result.status < 300)))
@@ -16009,6 +16328,38 @@
             }
             return style;
         };
+        const fontRules = new Map();
+        const collectFontRules = (text, base, found, depth) => {
+            if (!fontRules.has(text)) {
+                const plain = text.replace(/\/\*[^]*?\*\//g, "");
+                fontRules.set(text, { imports: [...plain.matchAll(/@import\s+(?:url\(\s*)?(?:"([^"]*)"|'([^']*)'|([^"'\s);]+))\s*\)?([^;]*);/gi)],
+                                      bodies: [...plain.matchAll(/@font-face\s*\{([^}]*)\}/gi)].map(match => match[1]) });
+            }
+            const { imports, bodies } = fontRules.get(text);
+            for (const [, quoted, single, bare, media] of depth < 4 ? imports : []) {
+                let url = "", inner = null;
+                try { url = new URL(quoted ?? single ?? bare, base || document.baseURI).href; inner = N.fetch(url); } catch (e) {}
+                if (inner && (!media.trim() || mediaHolds(media.trim())))
+                    collectFontRules(String(inner), url, found, depth + 1);
+            }
+            for (const body of bodies)
+                found.push({ body, base });
+        };
+        let fontRulesOf = null, foundFontRules = [];
+        pageFontRules = () => {
+            const style = treeStyle(document);
+            if (style !== fontRulesOf) {
+                fontRulesOf = style;
+                foundFontRules = [];
+                for (const { owner, media } of style.sheets) {
+                    if (owner.disabled === true || media && !mediaHolds(media))
+                        continue;
+                    const changed = changedRules.get(owner), text = changed && changed.sheet === owner.sheet ? changed.rules.join("\n") : sheetSource(owner);
+                    collectFontRules(text, tag(owner) === "link" ? resolve(rawAttribute(owner, "href") || "") || "" : "", foundFontRules, 0);
+                }
+            }
+            return foundFontRules;
+        };
         const ruleMatches = (style, el, selector) => {
             const test = () => { try { return el.matches(selector); } catch (e) { return false; } };
             if (selector.includes(":"))
@@ -16428,6 +16779,9 @@
             for (const el of elements)
                 if (el.localName === "style")
                     html = drawnRules(el, html);
+        const added = drawnFonts();
+        if (added)
+            html = html.replace(/<head\b[^>]*>/i, head => head + added);
         for (const el of elements)
             rawRemove(el, "data-lntid");
         for (const [el, name, old] of restore.reverse()) {

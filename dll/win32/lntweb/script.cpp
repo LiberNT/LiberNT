@@ -163,6 +163,8 @@ public:
     std::string LastHtml;
     std::string MeasuredHtml;
     bool NewPictures = false;
+    unsigned FontChanges = 0;
+    size_t MeasuredFonts = 0;
     std::shared_ptr<LayoutSnapshot> Snapshot;
     DocumentInfo Info;
 
@@ -752,6 +754,8 @@ LoadPicture(LPVOID Parameter)
     }
     catch (const std::bad_alloc &)
     {
+        if (Job->Font)
+            Job->Cache->FailFont(Job->Url);
     }
     Job->Width = Found.Width;
     Job->Height = Found.Height;
@@ -811,7 +815,11 @@ Script::StartPictures()
 
     while (Cache->NextPicture(Next, Font))
     {
-        if (!StartImage(this, Next, 0, Font) && Cache->FinishPicture())
+        if (StartImage(this, Next, 0, Font))
+            continue;
+        if (Font)
+            Cache->FailFont(Next);
+        if (Cache->FinishPicture())
             Dirty = NewPictures = true;
     }
 }
@@ -1552,6 +1560,7 @@ Script::Measure()
 {
     JSValue Changed = CallGlobal("__lntMeasureCheck", 0, nullptr);
     const std::string &Text = MeasuredHtml;
+    size_t Fonts = Cache->FontsLoaded();
     bool Current;
 
     if (MeasuredHtml.empty() || JS_IsUndefined(Changed) || JS_ToBool(Context, Changed) != 0)
@@ -1565,14 +1574,45 @@ Script::Measure()
     if (Text.empty() || !Snapshot)
         return;
     AcquireSRWLockShared(&Snapshot->Lock);
-    Current = Snapshot->Html == Text;
+    Current = Snapshot->Html == Text && MeasuredFonts == Fonts;
     ReleaseSRWLockShared(&Snapshot->Lock);
     if (Current)
         return;
+    MeasuredFonts = Fonts;
     std::unique_ptr<LoadResult> Result(BuildDocument(Cache, Text, Url, Width, Height, Dpi));
     if (Result)
         MeasureDocument(*Result, Width, Height, *Snapshot);
     Restart(this);
+}
+
+static JSValue
+NativeFont(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    if (Count < 3)
+        return JS_NewInt32(Context, (int)FontState::Unknown);
+    Script *Self = Owner(Context);
+    std::string Base = ToString(Context, Arguments[1]);
+    std::string Address = ResolveUrl(ToString(Context, Arguments[0]), Base.empty() ? Self->Url : Base);
+    return JS_NewInt32(Context, (int)Self->Cache->LookAtFont(Address, JS_ToBool(Context, Arguments[2]) > 0));
+}
+
+static JSValue
+NativeFontBytes(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    size_t Length = 0;
+    const uint8_t *Bytes = Count < 1 ? nullptr : JS_GetUint8Array(Context, &Length, Arguments[0]);
+
+    if (!Bytes)
+        return Count < 1 ? JS_NULL : JS_EXCEPTION;
+    std::string Data((const char *)Bytes, Length);
+    std::string Address = Owner(Context)->Cache->AddFont(Data);
+    return Address.empty() ? JS_NULL : JS_NewStringLen(Context, Address.data(), Address.size());
+}
+
+static JSValue
+NativeFontsLoading(JSContext *Context, JSValueConst, int, JSValueConst *)
+{
+    return JS_NewInt32(Context, (int)Owner(Context)->Cache->FontsLoading());
 }
 
 static JSValue
@@ -2147,6 +2187,9 @@ Script::Install()
         { "typeofUnknown", NativeTypeofUnknown, 1 },
         { "scroll", NativeScroll, 3 },
         { "scrollKey", NativeScrollKey, 2 },
+        { "font", NativeFont, 3 },
+        { "fontBytes", NativeFontBytes, 1 },
+        { "fontsLoading", NativeFontsLoading, 0 },
         { "measure", NativeMeasure, 0 },
         { "imageSize", NativeImageSize, 1 },
         { "loadImage", NativeLoadImage, 2 },
@@ -2737,6 +2780,13 @@ Script::Run()
         }
         Task.Start(Clock());
         FinishRequests();
+        if (Info.Browser && FontChanges != Cache->FontChanges())
+        {
+            FontChanges = Cache->FontChanges();
+            Task.Start(Clock());
+            JS_FreeValue(Context, CallGlobal("__lntFonts", 0, nullptr));
+            DrainJobs();
+        }
         Task.Start(Clock());
         FireTimers();
         DrainJobs();

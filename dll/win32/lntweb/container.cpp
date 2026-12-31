@@ -293,11 +293,44 @@ DecodeWoff2(const std::string &Data, std::string &Font)
     return woff2::ConvertWOFF2ToTTF(Woff, Data.size(), &Out);
 }
 
+static HANDLE
+InstallFont(std::string &Data, std::wstring &Face)
+{
+    std::string Unpacked;
+    DWORD Count = 0;
+    HANDLE Font = nullptr;
+
+    if (Data.size() < 4)
+        return nullptr;
+    if ((Data.compare(0, 4, "wOFF") == 0 && DecodeWoff(Data, Unpacked)) || (Data.compare(0, 4, "wOF2") == 0 && DecodeWoff2(Data, Unpacked)))
+        Data.swap(Unpacked);
+    if (Data.size() <= MAXDWORD && FontFamilyName(Data, Face))
+    {
+        Font = AddFontMemResourceEx((PVOID)Data.data(), (DWORD)Data.size(), nullptr, &Count);
+        if (!Font || !Count)
+            Face.clear();
+    }
+    return Font;
+}
+
+/* The caller holds the lock */
+void
+Resources::StoreFont(const std::string &Url, const std::wstring &Face, HANDLE Font)
+{
+    m_Fonts[Url] = Face;
+    m_FontsLoading.erase(Url);
+    m_FontChanges++;
+    if (Font)
+    {
+        m_FontHandles.push_back(Font);
+        m_Widths.FontsChanged();
+    }
+}
+
 bool
 Resources::LoadFont(const std::string &Url, std::wstring &Face)
 {
     std::string Data;
-    DWORD Count = 0;
     HANDLE Font = nullptr;
     bool Known;
 
@@ -311,29 +344,23 @@ Resources::LoadFont(const std::string &Url, std::wstring &Face)
         return !Face.empty();
 
     Face.clear();
-    if (Fetch(Url, Data) && Data.size() >= 4)
-    {
-        std::string Font;
-        if (Data.compare(0, 4, "wOFF") == 0 && DecodeWoff(Data, Font))
-            Data.swap(Font);
-        else if (Data.compare(0, 4, "wOF2") == 0 && DecodeWoff2(Data, Font))
-            Data.swap(Font);
-    }
-    if (Data.size() <= MAXDWORD && FontFamilyName(Data, Face))
-    {
-        Font = AddFontMemResourceEx((PVOID)Data.data(), (DWORD)Data.size(), nullptr, &Count);
-        if (!Font || !Count)
-            Face.clear();
-    }
+    if (Fetch(Url, Data))
+        Font = InstallFont(Data, Face);
     AcquireSRWLockExclusive(&m_Lock);
-    m_Fonts[Url] = Face;
-    if (Font)
-    {
-        m_FontHandles.push_back(Font);
-        m_Widths.FontsChanged();
-    }
+    StoreFont(Url, Face, Font);
     ReleaseSRWLockExclusive(&m_Lock);
     return !Face.empty();
+}
+
+/* The caller holds the lock */
+void
+Resources::WantFont(const std::string &Url)
+{
+    if (!m_Pictures.Want(Url, true))
+        return;
+    m_FontsLoading.insert(Url);
+    m_FontChanges++;
+    SetEvent(m_Wake);
 }
 
 /* False while the font still loads */
@@ -342,13 +369,82 @@ Resources::FindOrWantFont(const std::string &Url, std::wstring &Face)
 {
     AcquireSRWLockExclusive(&m_Lock);
     bool Background = m_Wake && !m_Fonts.count(Url);
-    if (Background && m_Pictures.Want(Url, true))
-        SetEvent(m_Wake);
+    if (Background)
+        WantFont(Url);
     ReleaseSRWLockExclusive(&m_Lock);
     if (Background)
         return false;
     LoadFont(Url, Face);
     return true;
+}
+
+FontState
+Resources::LookAtFont(const std::string &Url, bool Want)
+{
+    FontState State = FontState::Unknown;
+
+    AcquireSRWLockExclusive(&m_Lock);
+    auto Known = m_Fonts.find(Url);
+    if (Known == m_Fonts.end() && Want && m_Wake)
+        WantFont(Url);
+    if (Known != m_Fonts.end())
+        State = Known->second.empty() ? FontState::Failed : FontState::Loaded;
+    else if (m_FontsLoading.count(Url))
+        State = FontState::Loading;
+    ReleaseSRWLockExclusive(&m_Lock);
+    return State;
+}
+
+/* The address of a font that a script made, empty when the data is no font */
+std::string
+Resources::AddFont(std::string &Data)
+{
+    std::wstring Face;
+    HANDLE Font = InstallFont(Data, Face);
+
+    if (Face.empty())
+        return {};
+    AcquireSRWLockExclusive(&m_Lock);
+    std::string Url = ResolveUrl("lnt-font://" + std::to_string(++m_OwnFonts) + "/", {});
+    StoreFont(Url, Face, Font);
+    ReleaseSRWLockExclusive(&m_Lock);
+    return Url;
+}
+
+void
+Resources::FailFont(const std::string &Url)
+{
+    AcquireSRWLockExclusive(&m_Lock);
+    if (!m_Fonts.count(Url))
+        StoreFont(Url, {}, nullptr);
+    ReleaseSRWLockExclusive(&m_Lock);
+}
+
+size_t
+Resources::FontsLoading()
+{
+    AcquireSRWLockShared(&m_Lock);
+    size_t Count = m_FontsLoading.size();
+    ReleaseSRWLockShared(&m_Lock);
+    return Count;
+}
+
+size_t
+Resources::FontsLoaded()
+{
+    AcquireSRWLockShared(&m_Lock);
+    size_t Count = m_FontHandles.size();
+    ReleaseSRWLockShared(&m_Lock);
+    return Count;
+}
+
+unsigned
+Resources::FontChanges()
+{
+    AcquireSRWLockShared(&m_Lock);
+    unsigned Changes = m_FontChanges;
+    ReleaseSRWLockShared(&m_Lock);
+    return Changes;
 }
 
 size_t

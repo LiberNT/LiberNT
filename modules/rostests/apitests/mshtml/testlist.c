@@ -101,6 +101,7 @@ extern void func_WebBrowserEmbed(void);
 extern void func_StorageEvent(void);
 extern void func_TextareaInForm(void);
 extern void func_ViewBinary(void);
+extern void func_ViewFontReady(void);
 extern void func_ViewFonts(void);
 extern void func_ViewParallel(void);
 extern void func_ViewReply(void);
@@ -210,6 +211,7 @@ const struct test winetest_testlist[] =
     { "StorageEvent", func_StorageEvent },
     { "TextareaInForm", func_TextareaInForm },
     { "ViewBinary", func_ViewBinary },
+    { "ViewFontReady", func_ViewFontReady },
     { "ViewFonts", func_ViewFonts },
     { "ViewParallel", func_ViewParallel },
     { "ViewReply", func_ViewReply },

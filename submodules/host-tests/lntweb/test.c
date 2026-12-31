@@ -460,6 +460,69 @@ NativeLoadImage(JSContext *Context, JSValueConst This, int Count, JSValueConst *
     return JS_TRUE;
 }
 
+static struct
+{
+    char Url[128];
+    int State;
+} Fonts[8];
+static int FontCount, OwnFonts;
+static bool PageFonts;
+
+static int
+FindFont(const char *Url, bool Want)
+{
+    int Index;
+
+    for (Index = 0; Index < FontCount; Index++)
+    {
+        if (strcmp(Fonts[Index].Url, Url) == 0)
+            return Fonts[Index].State;
+    }
+    if (!Want || FontCount == (int)(sizeof(Fonts) / sizeof(Fonts[0])))
+        return 0;
+    snprintf(Fonts[FontCount].Url, sizeof(Fonts[0].Url), "%s", Url);
+    return Fonts[FontCount++].State = 1;
+}
+
+static JSValue
+NativeFont(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
+{
+    char Url[128];
+
+    (void)This;
+    (void)Count;
+    CopyString(Context, Arguments[0], Url, sizeof(Url));
+    return JS_NewInt32(Context, FindFont(Url, JS_ToBool(Context, Arguments[2]) > 0));
+}
+
+static JSValue
+NativeFontsLoading(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
+{
+    int Index, Loading = 0;
+
+    (void)This;
+    (void)Count;
+    (void)Arguments;
+    for (Index = 0; Index < FontCount; Index++)
+        Loading += Fonts[Index].State == 1;
+    return JS_NewInt32(Context, Loading);
+}
+
+static JSValue
+NativeFontBytes(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
+{
+    size_t Length = 0;
+    const uint8_t *Data = JS_GetUint8Array(Context, &Length, Arguments[0]);
+    char Url[32];
+
+    (void)This;
+    (void)Count;
+    if (!Data || Length < 4 || memcmp(Data, "font", 4) != 0)
+        return JS_NULL;
+    snprintf(Url, sizeof(Url), "lnt-font://%d/", ++OwnFonts);
+    return JS_NewString(Context, Url);
+}
+
 static JSValue
 NativeMeasure(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
 {
@@ -468,6 +531,8 @@ NativeMeasure(JSContext *Context, JSValueConst This, int Count, JSValueConst *Ar
     (void)This;
     (void)Count;
     (void)Arguments;
+    if (PageFonts)
+        FindFont("seen.ttf", true);
     snprintf(Text, sizeof(Text), "[0,%d,16]", Box.On ? Box.Page : 25);
     return JS_ParseJSON(Context, Text, strlen(Text), "measure");
 }
@@ -693,6 +758,8 @@ Open(JSRuntime **Runtime, const char *Library, size_t LibraryLength, const char 
 
     memset(Timers, 0, sizeof(Timers));
     Images = 0;
+    FontCount = OwnFonts = 0;
+    PageFonts = false;
     Navigations = Requests = Reports = PendingRequest = Saves = Menus = 0;
     NavigateUrl[0] = NavigateMethod[0] = NavigateBody[0] = NavigateType[0] = RequestLine[0] = 0;
     *Runtime = JS_NewRuntime();
@@ -724,6 +791,9 @@ Open(JSRuntime **Runtime, const char *Library, size_t LibraryLength, const char 
     JS_SetPropertyStr(Context, Native, "scroll", JS_NewCFunction(Context, NativeScroll, "scroll", 2));
     JS_SetPropertyStr(Context, Native, "loadImage", JS_NewCFunction(Context, NativeLoadImage, "loadImage", 2));
     JS_SetPropertyStr(Context, Native, "scrollKey", JS_NewCFunction(Context, NativeScrollKey, "scrollKey", 2));
+    JS_SetPropertyStr(Context, Native, "font", JS_NewCFunction(Context, NativeFont, "font", 3));
+    JS_SetPropertyStr(Context, Native, "fontBytes", JS_NewCFunction(Context, NativeFontBytes, "fontBytes", 1));
+    JS_SetPropertyStr(Context, Native, "fontsLoading", JS_NewCFunction(Context, NativeFontsLoading, "fontsLoading", 0));
     JS_SetPropertyStr(Context, Native, "measure", JS_NewCFunction(Context, NativeMeasure, "measure", 0));
     JS_SetPropertyStr(Context, Native, "box", JS_NewCFunction(Context, NativeBox, "box", 1));
     JS_SetPropertyStr(Context, Native, "hostMethod", JS_NewCFunction(Context, NativeHostMethod, "hostMethod", 1));
@@ -2117,6 +2187,108 @@ TestRejectedPromises(const char *Library, size_t LibraryLength, const char *Boot
 }
 
 static void
+FinishFonts(JSRuntime *Runtime, JSContext *Context)
+{
+    int Index;
+
+    for (Index = 0; Index < FontCount; Index++)
+    {
+        if (Fonts[Index].State == 1)
+            Fonts[Index].State = strstr(Fonts[Index].Url, "missing") ? 3 : 2;
+    }
+    Run(Context, "globalThis.__lntFonts && __lntFonts()");
+    Drain(Runtime);
+    FireTimers(Runtime, Context);
+}
+
+static void
+TestFonts(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    /* The expected values are those of Chromium 159 */
+    static const char Page[] =
+        "<!DOCTYPE html><html><head><style>"
+        "@font-face { font-family: 'Page Font'; src: url(seen.ttf) format('truetype'); font-weight: 700; }"
+        "@font-face { font-family: unused; src: url(b.ttf); unicode-range: U+41-5A; font-display: swap }"
+        "</style></head><body><p>x</p><script>"
+        "var log = [], F = document.fonts, first = F.ready;"
+        "const t = f => { try { return String(f()); } catch (e) { return '!' + e.name; } };"
+        "F.onloading = e => log.push('loading ' + e.fontfaces.length + ' ' + F.status);"
+        "F.onloadingdone = e => log.push('done ' + e.fontfaces.map(x => x.family + ':' + x.status) + ' ' + (e instanceof FontFaceSetLoadEvent));"
+        "F.onloadingerror = e => log.push('error ' + e.fontfaces.map(x => x.family + ':' + x.status));"
+        "document.addEventListener('DOMContentLoaded', () => log.push('dcl'));"
+        "first.then(v => log.push('ready ' + (v === F) + ' ' + F.status + ' ' + (F.ready === first)));"
+        "var take = () => log.splice(0).join('|');"
+        "</script></body></html>";
+    static const struct { const char *Code, *Expected; bool Finish; } Cases[] = {
+        { "take()", "dcl|loading 0 loading", true },
+        { "take()", "done Page Font:loaded true|ready true loaded true", false },
+        { "[F instanceof EventTarget, F.constructor.name, String(F), F === document.fonts, F.ready === F.ready, t(() => new FontFaceSet)].join()",
+          "true,FontFaceSet,[object FontFaceSet],true,true,!TypeError", false },
+        { "F.size + ',' + [...F].map(x => [x.family, x.weight, x.style, x.stretch, x.unicodeRange, x.display, x.status, x.variant, x.featureSettings].join('/')).join()",
+          "2,Page Font/700/normal/normal/U+0-10FFFF/auto/loaded/normal/normal,unused/normal/normal/normal/U+41-5A/swap/unloaded/normal/normal", false },
+        { "[[...F.keys()].length, [...F.values()][0] === [...F.entries()][0][0], [...F.entries()][0].length, [...F][0] === [...F][0]].join()", "2,true,2,true", false },
+        { "[F.check('12px serif'), F.check(\"bold 12px 'Page Font'\"), F.check('12px nothere'), F.check('12px unused', 'a'), F.check('12px unused', 'A')].join()",
+          "true,true,true,true,false", false },
+        { "[t(() => F.check('nonsense')), t(() => F.check('12px var(--a)')), t(() => F.check('12px inherit')), t(() => new FontFace('x')), t(() => { new FontFace('x', 'url(a.ttf)').weight = 'rubbish'; })].join()",
+          "!SyntaxError,!SyntaxError,!SyntaxError,!TypeError,!SyntaxError", false },
+        { "(f => [f.family, f.status, f.style, f.weight, f.stretch, f.unicodeRange, f.variant, f.featureSettings, f.display, String(f), f.loaded instanceof Promise].join())(new FontFace('My Font', 'url(a.ttf)'))",
+          "\"My Font\",unloaded,normal,normal,normal,U+0-10FFFF,normal,normal,auto,[object FontFace],true", false },
+        { "(f => [f.weight, f.style, f.display, f.unicodeRange].join())(new FontFace('x', 'url(a.ttf)', { weight: 'bold', style: 'italic', display: 'swap', unicodeRange: 'U+0-7F' }))",
+          "bold,italic,swap,U+0-7F", false },
+        { "[new FontFace('x', 'rubbish()'), new FontFace('x', 'url(a.ttf)', { weight: 'rubbish' })].map(f => { f.loaded.catch(e => log.push(e.name)); return f.status; }).join()",
+          "error,error", true },
+        { "take()", "SyntaxError|SyntaxError", false },
+        { "var mine = new FontFace('Mine', 'url(a.ttf)'); [F.add(mine) === F, F.size, F.has(mine), F.add(mine).size, F.delete(mine), F.delete(mine), F.size, F.delete([...F][0])].join()",
+          "true,3,true,3,true,false,2,false", false },
+        { "F.add(mine); var p = mine.load(); [mine.status, F.status, F.ready !== first, p === mine.loaded, __lntSerialize().includes('Mine')].join()",
+          "loading,loading,true,true,false", true },
+        { "p.then(f => log.push('mine ' + (f === mine))); F.ready.then(() => log.push('again ' + F.status)); mine.status", "loaded", true },
+        { "take()", "loading 0 loading|done Mine:loaded true|mine true|again loaded", false },
+        { "/<style>@font-face\\{font-family:\"Mine\";src:url\\(\"http:\\/\\/test\\/a.ttf\"\\)/.test(__lntSerialize())", "true", false },
+        { "var bad = new FontFace('Bad', 'url(missing.ttf)'); F.add(bad); bad.load().catch(e => log.push(e.name)); bad.status", "loading", true },
+        { "bad.status + '|' + take()", "error|loading 0 loading|NetworkError|done  true|error Bad:error", false },
+        { "var buf = new FontFace('Buf', new Uint8Array([102, 111, 110, 116])), junk = new FontFace('Junk', new ArrayBuffer(8)); F.add(buf);"
+          "junk.loaded.catch(e => log.push(e.name)); [buf.status, junk.status, __lntSerialize().includes('lnt-font://1/')].join()", "loaded,error,true", false },
+        { "F.load(\"bold 12px 'Page Font'\").then(l => log.push(l.map(x => x.family).join())); F.load('12px serif').then(l => log.push(l.length)); F.load('12px unused', 'a').then(l => log.push(l.length));"
+          "F.load('nonsense').catch(e => log.push(e.name)); F.load('12px Bad').catch(e => log.push(e.name)); 1", "1", true },
+        { "take().split('|').sort().join('|')", "0|0|NetworkError|Page Font|SyntaxError|SyntaxError", false },
+        { "var used = new FontFace('Used', 'url(used.ttf)'); F.add(used); var before = used.status; __lntSerialize(); [before, used.status].join()", "unloaded,loading", true },
+        { "used.status + '|' + take()", "loaded|loading 0 loading|done Used:loaded true", false },
+        { "var list = [mine], event = new FontFaceSetLoadEvent('x', { fontfaces: list }); [event.fontfaces === list, event.fontfaces[0] === mine, new FontFaceSetLoadEvent('x').fontfaces.length].join()", "false,true,0", false },
+        { "F.load('12px unused', 'A').then(l => log.push(l.length + l[0].status)); [...F][1].status", "loading", true },
+        { "take()", "loading 0 loading|1loaded|done unused:loaded true", false },
+        { "[F.check('12px Mine'), F.check('12px Bad'), F.clear(), F.size, __lntSerialize().includes('Mine')].join()", "true,false,,2,false", false },
+        { "document.head.insertAdjacentHTML('beforeend', '<style>@font-face { font-family: third; src: url(c.ttf) }</style>'); [...F].map(x => x.family).join()", "Page Font,unused,third", false },
+    };
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char *Value;
+    size_t Index;
+
+    PageFonts = true;
+    LoadPage(Runtime, Context, Page, "http://test/", true);
+    for (Index = 0; Index < sizeof(Cases) / sizeof(Cases[0]); Index++)
+    {
+        Value = Query(Context, Cases[Index].Code);
+        CHECK(strcmp(Value, Cases[Index].Expected) == 0, "%s gave %s", Cases[Index].Code, Value);
+        free(Value);
+        Drain(Runtime);
+        FireTimers(Runtime, Context);
+        if (Cases[Index].Finish)
+            FinishFonts(Runtime, Context);
+    }
+    CHECK(Reports == 0, "%d errors reported", Reports);
+    Close(Runtime, Context);
+
+    Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    Load(Runtime, Context, "<!DOCTYPE html><html><body></body></html>", "http://test/");
+    Value = Query(Context, "typeof document.fonts + typeof FontFace");
+    CHECK(strcmp(Value, "undefinedundefined") == 0, "the MSHTML document has %s", Value);
+    free(Value);
+    Close(Runtime, Context);
+}
+
+static void
 TestNumberFormat(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
     /* The expected values are those of Chromium 159 */
@@ -3162,6 +3334,7 @@ main(int argc, char **argv)
     TestObservers(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestScriptLanguage(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestRejectedPromises(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestFonts(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestNumberFormat(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestTagProperties(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestPageSelectors(Library, LibraryLength, Bootstrap, BootstrapLength);
