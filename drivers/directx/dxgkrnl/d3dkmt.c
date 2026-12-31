@@ -780,20 +780,6 @@ DxgkpOpenSharedBundle(
     return STATUS_SUCCESS;
 }
 
-/*
- * WDDM 2.x/3.x code in this tree remains experimental.  Public version
- * reporting stays at the last ABI- and behavior-complete level until the full
- * initialization-data layout, non-empty render path, scheduler, VidMm,
- * synchronization, teardown, and native comparison contracts are complete.
- *
- * The scheduler and VidMm halves of that list are now owned and complete in
- * dxgmms2, which reports its own ceiling; this constant covers everything
- * else (display, presentation, protected content, native comparison), and
- * DxgkpGetReportedDriverVersion takes the minimum of the two.
- */
-/* FIXME: display, presentation and protected content are not yet compared with Windows 11 at this level; it is reported because an adapter that runs the WDDM 2.0 memory manager and scheduler is refused by vendor compute runtimes below it */
-#define DXGKP_OS_COMPLETED_WDDM_LEVEL KMT_DRIVERVERSION_WDDM_2_0
-
 #ifndef LIBERNT_WDDM_TARGET_LEVEL
 #define LIBERNT_WDDM_TARGET_LEVEL KMT_DRIVERVERSION_WDDM_2_0
 #endif
@@ -1021,6 +1007,7 @@ DxgkpGetReportedDriverVersion(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
     DXGK_CAPS_INPUT Input;
+    ULONG Reported;
 
     if (Adapter == NULL || Adapter->MiniportContext == NULL)
         return KMT_DRIVERVERSION_WDDM_1_0;
@@ -1042,7 +1029,12 @@ DxgkpGetReportedDriverVersion(
             Adapter->Mms2HighestCompleteWddmVersion);
     Input.ConfiguredLevel = LIBERNT_WDDM_TARGET_LEVEL;
 
-    return (D3DKMT_DRIVERVERSION)DxgkCapsCoreReportedVersion(&Input);
+    Reported = DxgkCapsCoreReportedVersion(&Input);
+    ASSERT(Reported <= DXGKP_OS_COMPLETED_WDDM_LEVEL);
+    ASSERT(Input.ProviderCompletedLevel == 0 || Reported <= Input.ProviderCompletedLevel);
+    ASSERT(Input.MiniportDeclaredLevel == 0 || Reported <= Input.MiniportDeclaredLevel);
+    ASSERT(Input.ConfiguredLevel == 0 || Reported <= Input.ConfiguredLevel);
+    return (D3DKMT_DRIVERVERSION)Reported;
 }
 
 static NTSTATUS

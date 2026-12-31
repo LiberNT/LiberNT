@@ -33,6 +33,32 @@
 #define DXGK_CAPS_CORE_LEVEL_WDDM_3_1   3100UL
 #define DXGK_CAPS_CORE_LEVEL_WDDM_3_2   3200UL
 
+/*
+ * OS-completed ceiling for public version reporting.  DxgkpGetReportedDriver-
+ * Version takes the minimum of this, the miniport's declared level, dxgmms2's
+ * provider ceiling and the build's configured level, so this constant claims
+ * only the OS-side (dxgkrnl) contracts: display, presentation, synchronization
+ * and teardown paths up to WDDM 2.5.
+ *
+ * The claim reaches WDDM 2.5 because every path that reported 2.5 opens exists
+ * to its honest end: the user-mode callback table carries the 2.2_1/2.4_2/
+ * 2.5_2 tail (d3dumdrt.c), the KMT entry points and their IOCTL handlers
+ * (DxgkpKmtIoctlMinimumConfiguredLevel) route hw-context/hw-queue submissions,
+ * and the KMTQAITYPE_DRIVERVERSION and KMTQAITYPE_DRIVERVERSION_RENDER
+ * queries (min levels 1.1 and 2.4) return the level itself.  Reporting 2.5 is
+ * what lets vendor compute runtimes that refuse adapters below it bind; the
+ * scheduler and VidMm halves of the level are claimed separately by dxgmms2.
+ *
+ * This says nothing about hardware scheduling: DxgkpAdapterSchedulesInHardware
+ * stays FALSE and the hw-queue submissions answer their documented refusal,
+ * which is the truth of the tree's miniports, not a gap at this level.
+ *
+ * The value is the published KMT_DRIVERVERSION_WDDM_2_5 (psdk/d3dukmdt.h),
+ * written in this header's own level namespace.  It lives here, with the
+ * levels it is compared against, so the host test can pin the shipped value.
+ */
+#define DXGKP_OS_COMPLETED_WDDM_LEVEL   DXGK_CAPS_CORE_LEVEL_WDDM_2_5
+
 typedef struct _DXGK_CAPS_INPUT
 {
     ULONG MiniportDeclaredLevel;

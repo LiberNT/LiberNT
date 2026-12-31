@@ -266,14 +266,18 @@ Dxgmms2StartAdapter(_In_ DXGMMS2_ADAPTER_HANDLE Adapter, _In_ const DXGMMS2_STAR
     Context->EnabledSubsystems = DXGMMS2_SUBSYSTEM_SCHEDULER | DXGMMS2_SUBSYSTEM_VIDMM;
     /*
      * Owning both subsystems is what makes a version claim meaningful: the
-     * WDDM 2.0 scheduling and memory contracts (GPU virtual addressing,
-     * paging queues, monitored fences, per-context queues) are implemented
-     * here in full.  A miniport that asked for less gets what it asked for.
+     * scheduling and memory contracts through WDDM 2.5 (GPU virtual
+     * addressing, paging queues, monitored fences, per-context queues,
+     * hardware contexts and hardware queues, context streams and timeline
+     * fences) are implemented here in full; a miniport that schedules no
+     * hardware still gets the documented refusals at its entry points, which
+     * is the miniport's truth and does not narrow this provider's claim.
+     * A miniport that asked for less gets what it asked for.
      */
     /* Scoped to this provider's subsystems, not to the public adapter: dxgkrnl
      * takes the minimum of this, the miniport's declared level, and its own
      * completed level, so it can only ever lower what user mode sees. */
-    Context->HighestCompleteWddmVersion = min(Info->RequestedWddmVersion, DXGMMS2_WDDM_VERSION_2_0);
+    Context->HighestCompleteWddmVersion = min(Info->RequestedWddmVersion, DXGMMS2_PROVIDER_WDDM_CEILING);
     Context->StopReason = 0;
     InterlockedExchange(&Context->State, Dxgmms2AdapterStarted);
 

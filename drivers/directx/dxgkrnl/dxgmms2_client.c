@@ -40,7 +40,7 @@ C_ASSERT(FIELD_OFFSET(DXGMMS2_CONTEXT_STREAM_INTERFACE_V1, AdapterHandle) == 16)
 C_ASSERT(FIELD_OFFSET(DXGMMS2_CONTEXT_STREAM_INTERFACE_V1, QueryContextStream) == 112);
 C_ASSERT(FIELD_OFFSET(DXGMMS2_CONTEXT_STREAM_INTERFACE_V1, DrainRetirements) == 120);
 C_ASSERT(sizeof(DXGMMS2_PROVIDER_INTERFACE_V5) == 96);
-C_ASSERT(DXGMMS2_WDDM_VERSION_2_0 == DXGKDDI_INTERFACE_VERSION_WDDM2_0);
+C_ASSERT(DXGMMS2_WDDM_VERSION_2_5 == DXGKDDI_INTERFACE_VERSION_WDDM2_5);
 C_ASSERT(FIELD_OFFSET(DXGMMS2_PROVIDER_INTERFACE_V5, QuerySchedulerInterface) == 80);
 C_ASSERT(FIELD_OFFSET(DXGMMS2_PROVIDER_INTERFACE_V5, QueryVidMmInterface) == 88);
 C_ASSERT(FIELD_OFFSET(DXGKP_MMS2_PROVIDER_BUFFER, Canary) == DXGMMS2_PROVIDER_INTERFACE_V5_SIZE);
@@ -339,7 +339,7 @@ DxgkpMms2StartAdapter(_In_ DXGMMS2_ADAPTER_HANDLE Mms2Adapter, _In_ ULONG Minipo
         return STATUS_REVISION_MISMATCH;
     if (!NT_SUCCESS(Status))
         return Status;
-    if (ResultBuffer.Result.Size != DXGMMS2_START_ADAPTER_RESULT_V1_SIZE || ResultBuffer.Result.Version != DXGMMS2_ABI_VERSION_1 || (ResultBuffer.Result.EnabledSubsystems & ~DXGMMS2_SUBSYSTEM_VALID_MASK) != 0 || ResultBuffer.Result.HighestCompleteWddmVersion == 0 || ResultBuffer.Result.HighestCompleteWddmVersion > RequestedWddmVersion || ResultBuffer.Result.HighestCompleteWddmVersion > DXGMMS2_WDDM_VERSION_2_0 || ResultBuffer.Result.Reserved != 0)
+    if (ResultBuffer.Result.Size != DXGMMS2_START_ADAPTER_RESULT_V1_SIZE || ResultBuffer.Result.Version != DXGMMS2_ABI_VERSION_1 || (ResultBuffer.Result.EnabledSubsystems & ~DXGMMS2_SUBSYSTEM_VALID_MASK) != 0 || ResultBuffer.Result.HighestCompleteWddmVersion == 0 || ResultBuffer.Result.HighestCompleteWddmVersion > RequestedWddmVersion || ResultBuffer.Result.HighestCompleteWddmVersion > DXGMMS2_WDDM_VERSION_2_5 || ResultBuffer.Result.Reserved != 0)
         return STATUS_REVISION_MISMATCH;
     *EnabledSubsystems = ResultBuffer.Result.EnabledSubsystems;
     *HighestCompleteWddmVersion = ResultBuffer.Result.HighestCompleteWddmVersion;

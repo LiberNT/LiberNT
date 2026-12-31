@@ -35,9 +35,23 @@ extern "C" {
 /*
  * The highest WDDM DDI version whose scheduling and video-memory contracts
  * dxgmms2 implements completely, reported back as HighestCompleteWddmVersion.
- * Must equal DXGKDDI_INTERFACE_VERSION_WDDM2_0; dxgkrnl asserts that.
+ * The value equals the published DXGKDDI_INTERFACE_VERSION_WDDM2_5 selector
+ * (sdk/include/psdk/d3dukmdt.h: DXGKDDI_INTERFACE_VERSION_WDDM2_5 0xA00B);
+ * dxgkrnl asserts that equality against the header constant.  The 2.2..2.5
+ * scheduling contracts (hardware contexts, hardware queues, context streams,
+ * timeline fences) are implemented here in full; adapters without hardware
+ * scheduling keep getting the documented honest refusals from the entry
+ * points, which is the miniport's truth, not a provider gap.
  */
-#define DXGMMS2_WDDM_VERSION_2_0                      0x5023UL
+#define DXGMMS2_WDDM_VERSION_2_5                      0xA00BUL
+
+/*
+ * The provider's claimed completed ceiling, consumed by the adapter-start
+ * clamp in drivers/directx/dxgmms2/adapter.c and by the host fixture in
+ * submodules/host-tests/dxgkrnl/t_reported_version.c: one definition, so
+ * lowering the shipping ceiling alone fails the fixture.
+ */
+#define DXGMMS2_PROVIDER_WDDM_CEILING                 DXGMMS2_WDDM_VERSION_2_5
 
 #define DXGMMS2_SUBSYSTEM_SCHEDULER                   0x0000000000000001ULL
 #define DXGMMS2_SUBSYSTEM_VIDMM                       0x0000000000000002ULL

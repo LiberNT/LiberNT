@@ -432,6 +432,7 @@ static void Test_DriverVersion(PFND3DKMT_QUERYADAPTERINFO pfn, D3DKMT_HANDLE h)
 {
     D3DKMT_DRIVERVERSION ver = (D3DKMT_DRIVERVERSION)0;
     NTSTATUS st;
+    BOOL TreeCfg = FALSE;
 
     st = QueryAI(pfn, h, KMTQAITYPE_DRIVERVERSION, &ver, sizeof(ver));
     if (NT_SUCCESS(st))
@@ -440,6 +441,62 @@ static void Test_DriverVersion(PFND3DKMT_QUERYADAPTERINFO pfn, D3DKMT_HANDLE h)
         ok(ver >= KMT_DRIVERVERSION_WDDM_1_0,
            "driver version %d should be >= WDDM 1.0 (%d)\n",
            (int)ver, (int)KMT_DRIVERVERSION_WDDM_1_0);
+
+        /*
+         * The number must be one of the constants the SDK publishes
+         * (d3dkmthk.h _QAI_DRIVERVERSION), not a synthesis.  Passes on
+         * Windows 11, which reports 3200, with the same binary.
+         */
+        ok(ver == KMT_DRIVERVERSION_WDDM_1_0 ||
+           ver == KMT_DRIVERVERSION_WDDM_1_1_PRERELEASE ||
+           ver == KMT_DRIVERVERSION_WDDM_1_1 ||
+           ver == KMT_DRIVERVERSION_WDDM_1_2 ||
+           ver == KMT_DRIVERVERSION_WDDM_1_3 ||
+           ver == KMT_DRIVERVERSION_WDDM_2_0 ||
+           ver == KMT_DRIVERVERSION_WDDM_2_1 ||
+           ver == KMT_DRIVERVERSION_WDDM_2_2 ||
+           ver == KMT_DRIVERVERSION_WDDM_2_3 ||
+           ver == KMT_DRIVERVERSION_WDDM_2_4 ||
+           ver == KMT_DRIVERVERSION_WDDM_2_5 ||
+           ver == KMT_DRIVERVERSION_WDDM_2_6 ||
+           ver == KMT_DRIVERVERSION_WDDM_2_7 ||
+           ver == KMT_DRIVERVERSION_WDDM_2_8 ||
+           ver == KMT_DRIVERVERSION_WDDM_2_9 ||
+           ver == KMT_DRIVERVERSION_WDDM_3_0 ||
+           ver == KMT_DRIVERVERSION_WDDM_3_1 ||
+           ver == KMT_DRIVERVERSION_WDDM_3_2,
+           "driver version %d is not a published D3DKMT_DRIVERVERSION constant\n",
+           (int)ver);
+
+        /*
+         * The exact version expectations belong to a fixture with known
+         * ceilings: the host test dxgkrnl.reported_version compiles the
+         * real DxgkCapsCoreReportedVersion and pins the shipped-tree
+         * scenario to 2.5 there.  Nothing an apitest can query on a live
+         * adapter establishes the four input ceilings — a refused DX11
+         * user-mode driver name below the 3.0 family identifies only this
+         * tree's test configuration (the LiberNT guest refuses it for both
+         * adapters, a real adapter answers a name), so it gates the one
+         * expectation that holds for any runtime of this configuration:
+         * the DRIVERVERSION_RENDER query must be answered.  The reported
+         * number itself is only checked to be a published constant, above,
+         * valid in every configuration including lower ceilings and newer
+         * Windows runtimes.
+         */
+        {
+            D3DKMT_UMDFILENAMEINFO name;
+            NTSTATUS namest;
+
+            memset(&name, 0, sizeof(name));
+            name.Version = KMTUMDVERSION_DX11;
+            namest = QueryAI(pfn, h, KMTQAITYPE_UMDRIVERNAME, &name, sizeof(name));
+            TreeCfg = (namest == STATUS_NOT_SUPPORTED &&
+                       ver < KMT_DRIVERVERSION_WDDM_3_0);
+            if (!TreeCfg)
+                skip("tree configuration not identified (UMDRIVERNAME 0x%08lX,"
+                     " version %d): render-answer expectation skipped\n",
+                     (long)namest, (int)ver);
+        }
     }
     else
     {
@@ -447,6 +504,30 @@ static void Test_DriverVersion(PFND3DKMT_QUERYADAPTERINFO pfn, D3DKMT_HANDLE h)
     }
     ExpectRefuseBadBuffers(pfn, h, KMTQAITYPE_DRIVERVERSION,
                            "DRIVERVERSION", sizeof(ver));
+
+    /*
+     * KMTQAITYPE_DRIVERVERSION_RENDER (56) answers with the same reported
+     * level; on the tree configuration it must be answered at all, so an
+     * unexpected failure status fails a check instead of passing silently.
+     */
+    {
+        D3DKMT_DRIVERVERSION renderVer = (D3DKMT_DRIVERVERSION)0;
+
+        st = QueryAI(pfn, h, KMTQAITYPE_DRIVERVERSION_RENDER, &renderVer,
+                     sizeof(renderVer));
+        if (TreeCfg)
+            ok(NT_SUCCESS(st),
+               "DRIVERVERSION_RENDER should be answered on this tree's "
+               "runtime, got 0x%08lX\n",
+               (long)st);
+        if (NT_SUCCESS(st))
+        {
+            trace("DRIVERVERSION_RENDER: %d\n", (int)renderVer);
+            ok(renderVer == ver || ver == 0,
+               "render driver version %d differs from DRIVERVERSION %d\n",
+               (int)renderVer, (int)ver);
+        }
+    }
 }
 
 /* --------------------------------------------------------------------------
