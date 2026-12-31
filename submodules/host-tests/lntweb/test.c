@@ -1427,6 +1427,11 @@ TestBrowserEvents(const char *Library, size_t LibraryLength, const char *Bootstr
         CHECK(strcmp(Value, Checks[Index][1]) == 0, "event '%s': %s, expected %s", Checks[Index][0], Value, Checks[Index][1]);
         free(Value);
     }
+    Value = Query(Context, "(() => { const log = [], p = document.getElementById('in'), on = name => () => { log.push(name); };"
+                           "p.onclick = on('a'); p.addEventListener('click', on('b')); p.onclick = on('c'); p.click();"
+                           "p.onclick = null; p.click(); p.onclick = on('d'); p.click(); p.onclick = null; return log.join(); })()");
+    CHECK(strcmp(Value, "c,b,b,b,d") == 0, "handlers set again after they were cleared: %s", Value);
+    free(Value);
     Value = Query(Context, "(() => { const log = [], p = document.getElementById('in'), d = document.getElementById('out');"
                            "d.addEventListener('click', e => log.push('out', e.target.id, e.currentTarget.id, e.eventPhase));"
                            "p.click(); p.addEventListener('click', e => { log.push('in'); e.stopPropagation(); }); p.click();"

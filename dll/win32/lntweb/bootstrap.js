@@ -762,7 +762,10 @@
         }
         if (handler === null) {
             const hub = hubFor(self, type, false);
-            if (hub) hub.handler = null;
+            if (hub) {
+                hub.handler = null;
+                hub.set = hub.set && !browserPage;
+            }
             return;
         }
         const hub = hubFor(self, type, true);
