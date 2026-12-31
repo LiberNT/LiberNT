@@ -78,9 +78,9 @@ typedef struct _AFD_TRANSPORT_FILE
 /* Of each kind the transport has one request at most */
 typedef struct _AFD_TRANSPORT_REQUEST
 {
-    PIRP InFlightRequest;
-    PTDI_CONNECTION_INFORMATION ConnectionCallInfo;
-    PTDI_CONNECTION_INFORMATION ConnectionReturnInfo;
+    PIRP Irp; /* NULL when it is through */
+    PTDI_CONNECTION_INFORMATION CallInfo;
+    PTDI_CONNECTION_INFORMATION ReturnInfo;
 } AFD_TRANSPORT_REQUEST, *PAFD_TRANSPORT_REQUEST;
 
 /* Data between the program and the transport. That from BytesUsed to Content is still to be passed on */
@@ -173,11 +173,11 @@ typedef struct _AFD_FCB
     ULONG ConnectedSourceScope;
 
     /* What the transport is doing */
-    AFD_TRANSPORT_REQUEST ConnectIrp;
-    AFD_TRANSPORT_REQUEST ListenIrp;
-    AFD_TRANSPORT_REQUEST ReceiveIrp;
-    AFD_TRANSPORT_REQUEST SendIrp;
-    AFD_TRANSPORT_REQUEST DisconnectIrp;
+    AFD_TRANSPORT_REQUEST ConnectRequest;
+    AFD_TRANSPORT_REQUEST ListenRequest;
+    AFD_TRANSPORT_REQUEST ReceiveRequest;
+    AFD_TRANSPORT_REQUEST SendRequest;
+    AFD_TRANSPORT_REQUEST DisconnectRequest;
     PKEVENT TdiRundownEvent; /* Set by a socket that waits for the last of them */
 
     /* Receiving */

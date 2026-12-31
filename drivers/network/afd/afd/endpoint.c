@@ -59,8 +59,8 @@ AfdFreeSocket(PAFD_FCB FCB)
     AfdFreeIfSet(FCB->RecvControl, TAG_AFD_DATA_BUFFER);
     AfdFreeIfSet(FCB->ConnectCallInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
     AfdFreeIfSet(FCB->ConnectReturnInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
-    AfdFreeIfSet(FCB->ListenIrp.ConnectionCallInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
-    AfdFreeIfSet(FCB->ListenIrp.ConnectionReturnInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
+    AfdFreeIfSet(FCB->ListenRequest.CallInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
+    AfdFreeIfSet(FCB->ListenRequest.ReturnInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
     AfdFreeBytes(FCB);
     AfdFreeIfSet(FCB->LocalAddress, TAG_AFD_TRANSPORT_ADDRESS);
     AfdFreeIfSet(FCB->RemoteAddress, TAG_AFD_TRANSPORT_ADDRESS);
@@ -192,8 +192,8 @@ AfdCloseConnection(PAFD_TRANSPORT_FILE Connection)
 static BOOLEAN
 AfdTransportBusy(PAFD_FCB FCB)
 {
-    return FCB->ConnectIrp.InFlightRequest || FCB->ListenIrp.InFlightRequest || FCB->ReceiveIrp.InFlightRequest ||
-           FCB->SendIrp.InFlightRequest || FCB->DisconnectIrp.InFlightRequest;
+    return FCB->ConnectRequest.Irp || FCB->ListenRequest.Irp || FCB->ReceiveRequest.Irp ||
+           FCB->SendRequest.Irp || FCB->DisconnectRequest.Irp;
 }
 
 /* The transport has given a request back. A socket that closes may wait for the last one */
@@ -207,13 +207,13 @@ AfdTransportAnswered(PAFD_FCB FCB)
 static VOID
 AfdStopTransport(PAFD_FCB FCB)
 {
-    PAFD_TRANSPORT_REQUEST Requests[] = { &FCB->ListenIrp, &FCB->ReceiveIrp, &FCB->SendIrp, &FCB->ConnectIrp, &FCB->DisconnectIrp };
+    PAFD_TRANSPORT_REQUEST Requests[] = { &FCB->ListenRequest, &FCB->ReceiveRequest, &FCB->SendRequest, &FCB->ConnectRequest, &FCB->DisconnectRequest };
     ULONG Index;
 
     for (Index = 0; Index < RTL_NUMBER_OF(Requests); Index++)
     {
-        if (Requests[Index]->InFlightRequest)
-            IoCancelIrp(Requests[Index]->InFlightRequest);
+        if (Requests[Index]->Irp)
+            IoCancelIrp(Requests[Index]->Irp);
     }
     (void)AfdStopConnecting(FCB);
 }

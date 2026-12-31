@@ -50,7 +50,7 @@ AfdFreeBytes(PAFD_FCB FCB)
 static BOOLEAN
 AfdMaySetBytes(PAFD_FCB FCB)
 {
-    return !(FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) && !FCB->ConnectIrp.InFlightRequest && !FCB->DisconnectIrp.InFlightRequest;
+    return !(FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) && !FCB->ConnectRequest.Irp && !FCB->DisconnectRequest.Irp;
 }
 
 static NTSTATUS

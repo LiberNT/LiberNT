@@ -81,7 +81,7 @@ AfdTryApplyPendingReceiveWindow(PAFD_FCB FCB)
 
     if (!Size)
         return TRUE;
-    ASSERT(!FCB->ReceiveIrp.InFlightRequest);
+    ASSERT(!FCB->ReceiveRequest.Irp);
 
     if (!(FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS))
     {
@@ -133,7 +133,7 @@ AfdSetStreamReceiveWindow(PAFD_FCB FCB, ULONG Size)
         return;
 
     FCB->PendingReceiveWindowSize = Size == FCB->Recv.Size ? 0 : Size;
-    if (!FCB->ReceiveIrp.InFlightRequest)
+    if (!FCB->ReceiveRequest.Irp)
         AfdTryApplyPendingReceiveWindow(FCB);
 }
 
@@ -161,11 +161,36 @@ static ULONG
 AfdCountSends(PAFD_FCB FCB)
 {
     PLIST_ENTRY Head = &FCB->PendingIrpList[AfdSends], Entry;
-    ULONG Count = FCB->SendIrp.InFlightRequest ? 1 : 0;
+    ULONG Count = FCB->SendRequest.Irp ? 1 : 0;
 
     for (Entry = Head->Flink; Entry != Head; Entry = Entry->Flink)
         Count++;
     return Count;
+}
+
+static NTSTATUS
+AfdTellInfo(PAFD_FCB FCB, PAFD_INFO Info)
+{
+    switch (Info->InformationClass)
+    {
+        case AFD_INFO_RECEIVE_CONTENT_SIZE:
+            Info->Information.Ulong = FCB->Recv.Content - FCB->Recv.BytesUsed;
+            return STATUS_SUCCESS;
+        case AFD_INFO_SENDS_IN_PROGRESS:
+            Info->Information.Ulong = AfdCountSends(FCB);
+            return STATUS_SUCCESS;
+        case AFD_INFO_SEND_WINDOW_SIZE:
+            Info->Information.Ulong = FCB->SendWindowSet ? FCB->ToldSendWindowSize : AFD_DEFAULT_SEND_WINDOW;
+            return STATUS_SUCCESS;
+        case AFD_INFO_RECEIVE_WINDOW_SIZE:
+            Info->Information.Ulong = AfdReportedReceiveWindowSize;
+            return STATUS_SUCCESS;
+        case AFD_INFO_GROUP_ID_TYPE:
+            Info->Information.LargeInteger.LowPart = FCB->GroupID;
+            Info->Information.LargeInteger.HighPart = (LONG)FCB->GroupType;
+            return STATUS_SUCCESS;
+    }
+    return STATUS_INVALID_PARAMETER;
 }
 
 NTSTATUS
@@ -182,32 +207,34 @@ AfdGetInfo(PIRP Irp, PIO_STACK_LOCATION IrpSp)
         return AfdComplete(Irp, Status, 0);
 
     AfdLock(FCB);
-
-    switch (Info.InformationClass)
-    {
-        case AFD_INFO_SENDS_IN_PROGRESS:
-            Info.Information.Ulong = AfdCountSends(FCB);
-            break;
-        case AFD_INFO_RECEIVE_WINDOW_SIZE:
-            Info.Information.Ulong = AfdReportedReceiveWindowSize;
-            break;
-        case AFD_INFO_SEND_WINDOW_SIZE:
-            Info.Information.Ulong = FCB->SendWindowSet ? FCB->ToldSendWindowSize : AFD_DEFAULT_SEND_WINDOW;
-            break;
-        case AFD_INFO_GROUP_ID_TYPE:
-            Info.Information.LargeInteger.u.LowPart = FCB->GroupID;
-            Info.Information.LargeInteger.u.HighPart = FCB->GroupType;
-            break;
-        case AFD_INFO_RECEIVE_CONTENT_SIZE:
-            Info.Information.Ulong = FCB->Recv.Content - FCB->Recv.BytesUsed;
-            break;
-        default:
-            Status = STATUS_INVALID_PARAMETER;
-            break;
-    }
+    Status = AfdTellInfo(FCB, &Info);
     if (NT_SUCCESS(Status))
         Status = AfdWriteOutput(Irp, &Info, AFD_INFO_LENGTH);
     return AfdUnlockAndComplete(FCB, Irp, Status, NT_SUCCESS(Status) ? AFD_INFO_LENGTH : 0);
+}
+
+static NTSTATUS
+AfdTakeInfo(PAFD_FCB FCB, const AFD_INFO *Info)
+{
+    const ULONG Value = Info->Information.Ulong;
+
+    switch (Info->InformationClass)
+    {
+        case AFD_INFO_BLOCKING_MODE:
+            FCB->NonBlocking = Info->Information.Boolean;
+            return STATUS_SUCCESS;
+        case AFD_INFO_INLINING_MODE:
+            FCB->OobInline = Info->Information.Boolean;
+            return STATUS_SUCCESS;
+        case AFD_INFO_SEND_WINDOW_SIZE:
+            return AfdSetSendWindow(FCB, Value);
+        case AFD_INFO_RECEIVE_WINDOW_SIZE:
+            if (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS)
+                return AfdSetDatagramReceiveWindow(FCB, Value);
+            AfdSetStreamReceiveWindow(FCB, Value);
+            return STATUS_SUCCESS;
+    }
+    return STATUS_INVALID_PARAMETER;
 }
 
 NTSTATUS
@@ -215,35 +242,13 @@ AfdSetInfo(PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
     PAFD_FCB FCB = IrpSp->FileObject->FsContext;
     AFD_INFO Info;
-    NTSTATUS Status;
+    NTSTATUS Status = AfdReadInfo(Irp, IrpSp, &Info);
 
-    Status = AfdReadInfo(Irp, IrpSp, &Info);
     if (!NT_SUCCESS(Status))
         return AfdComplete(Irp, Status, 0);
 
     AfdLock(FCB);
-
-    switch (Info.InformationClass)
-    {
-        case AFD_INFO_INLINING_MODE:
-            FCB->OobInline = Info.Information.Boolean;
-            break;
-        case AFD_INFO_BLOCKING_MODE:
-            FCB->NonBlocking = Info.Information.Boolean;
-            break;
-        case AFD_INFO_RECEIVE_WINDOW_SIZE:
-            if (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS)
-                Status = AfdSetDatagramReceiveWindow(FCB, Info.Information.Ulong);
-            else
-                AfdSetStreamReceiveWindow(FCB, Info.Information.Ulong);
-            break;
-        case AFD_INFO_SEND_WINDOW_SIZE:
-            Status = AfdSetSendWindow(FCB, Info.Information.Ulong);
-            break;
-        default:
-            Status = STATUS_INVALID_PARAMETER;
-            break;
-    }
+    Status = AfdTakeInfo(FCB, &Info);
     return AfdUnlockAndComplete(FCB, Irp, Status, 0);
 }
 

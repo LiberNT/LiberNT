@@ -19,7 +19,7 @@ static IO_COMPLETION_ROUTINE AfdEndSent, AfdAbortSent;
 static BOOLEAN
 AfdSendsLeft(PAFD_FCB FCB)
 {
-    return FCB->SendIrp.InFlightRequest || !IsListEmpty(&FCB->PendingIrpList[AfdSends]);
+    return FCB->SendRequest.Irp || !IsListEmpty(&FCB->PendingIrpList[AfdSends]);
 }
 
 static BOOLEAN
@@ -80,7 +80,7 @@ AfdSendEnd(PAFD_FCB FCB)
 {
     NTSTATUS Status;
 
-    ASSERT(FCB->DisconnectPending && !AfdSendsLeft(FCB) && !FCB->DisconnectIrp.InFlightRequest);
+    ASSERT(FCB->DisconnectPending && !AfdSendsLeft(FCB) && !FCB->DisconnectRequest.Irp);
 
     if (AfdStreamBroken(FCB))
     {
@@ -89,7 +89,7 @@ AfdSendEnd(PAFD_FCB FCB)
     else
     {
         AfdOfferBytes(FCB, TRUE);
-        Status = TdiDisconnect(&FCB->DisconnectIrp.InFlightRequest, FCB->Connection.Object, &FCB->DisconnectTimeout,
+        Status = TdiDisconnect(&FCB->DisconnectRequest.Irp, FCB->Connection.Object, &FCB->DisconnectTimeout,
                                TDI_DISCONNECT_RELEASE, AfdEndSent, FCB, FCB->ConnectCallInfo, FCB->ConnectReturnInfo);
     }
     if (Status != STATUS_PENDING)
@@ -102,10 +102,10 @@ AfdSendAbort(PAFD_FCB FCB)
 {
     PTDI_CONNECTION_INFORMATION Call = NULL, Return = NULL;
 
-    ASSERT(!FCB->DisconnectIrp.InFlightRequest);
+    ASSERT(!FCB->DisconnectRequest.Irp);
 
     /* A connect that is under way has both blocks */
-    if (!FCB->ConnectIrp.InFlightRequest)
+    if (!FCB->ConnectRequest.Irp)
     {
         AfdOfferBytes(FCB, TRUE);
         Call = FCB->ConnectCallInfo;
@@ -113,7 +113,7 @@ AfdSendAbort(PAFD_FCB FCB)
     }
 
     /* FIXME: without memory for the request the peer learns of it only when the socket is closed */
-    (void)TdiDisconnect(&FCB->DisconnectIrp.InFlightRequest, FCB->Connection.Object, &FCB->DisconnectTimeout, TDI_DISCONNECT_ABORT,
+    (void)TdiDisconnect(&FCB->DisconnectRequest.Irp, FCB->Connection.Object, &FCB->DisconnectTimeout, TDI_DISCONNECT_ABORT,
                         AfdAbortSent, FCB, Call, Return);
     AfdReleaseSocket(FCB);
 }
@@ -127,8 +127,7 @@ AfdEndSent(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
 
     AfdLock(FCB);
 
-    ASSERT(FCB->DisconnectIrp.InFlightRequest == Irp);
-    FCB->DisconnectIrp.InFlightRequest = NULL;
+    AfdTakeAnswer(&FCB->DisconnectRequest, Irp);
 
     if (FCB->SharedData.State == SOCKET_STATE_CLOSED)
     {
@@ -157,8 +156,7 @@ AfdAbortSent(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
 
     AfdLock(FCB);
 
-    ASSERT(FCB->DisconnectIrp.InFlightRequest == Irp);
-    FCB->DisconnectIrp.InFlightRequest = NULL;
+    AfdTakeAnswer(&FCB->DisconnectRequest, Irp);
     AfdTransportAnswered(FCB);
     AfdUnlock(FCB);
     return STATUS_SUCCESS;
@@ -198,11 +196,11 @@ AfdAbortConnection(PAFD_FCB FCB, BOOLEAN TellPeer)
     AfdEndWaiting(FCB, AfdDisconnects, STATUS_CANCELLED);
 
     /* The transport takes one request at a time, the abort follows when it has given the graceful end back */
-    if (FCB->DisconnectIrp.InFlightRequest)
+    if (FCB->DisconnectRequest.Irp)
     {
         if (FCB->CleanedUp)
             AfdKeepSocket(FCB);
-        IoCancelIrp(FCB->DisconnectIrp.InFlightRequest);
+        IoCancelIrp(FCB->DisconnectRequest.Irp);
     }
     else if (TellPeer)
     {
@@ -214,7 +212,7 @@ AfdAbortConnection(PAFD_FCB FCB, BOOLEAN TellPeer)
 VOID
 AfdResetPeer(PAFD_FCB FCB)
 {
-    if (!FCB->DisconnectIrp.InFlightRequest)
+    if (!FCB->DisconnectRequest.Irp)
         AfdSendAbort(FCB);
 }
 

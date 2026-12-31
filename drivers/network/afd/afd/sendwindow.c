@@ -113,7 +113,7 @@ AfdFreeWindow(PCHAR Window)
 VOID
 AfdApplySendWindow(PAFD_FCB FCB)
 {
-    if (!FCB->PendingSendWindow || FCB->SendIrp.InFlightRequest)
+    if (!FCB->PendingSendWindow || FCB->SendRequest.Irp)
         return;
 
     /* The old window of a closed socket, which the transport has given back */

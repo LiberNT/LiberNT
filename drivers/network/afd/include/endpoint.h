@@ -14,6 +14,14 @@ AfdFreeIfSet(PVOID Block, ULONG Tag)
         ExFreePoolWithTag(Block, Tag);
 }
 
+/* For the completion routines of the driver, with the socket locked */
+static inline VOID
+AfdTakeAnswer(PAFD_TRANSPORT_REQUEST Request, PIRP Irp)
+{
+    ASSERT(Request->Irp == Irp);
+    Request->Irp = NULL;
+}
+
 /* endpoint.c */
 VOID AfdCloseTransportFile(PAFD_TRANSPORT_FILE File);
 VOID AfdCloseConnection(PAFD_TRANSPORT_FILE Connection);

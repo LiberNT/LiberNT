@@ -70,12 +70,12 @@ AfdAwaitPeer(PAFD_FCB FCB)
 
     Status = AfdOpenConnection(FCB);
     if (NT_SUCCESS(Status))
-        Status = TdiBuildNullConnectionInfoInPlace(FCB->ListenIrp.ConnectionCallInfo, Type);
+        Status = TdiBuildNullConnectionInfoInPlace(FCB->ListenRequest.CallInfo, Type);
     if (NT_SUCCESS(Status))
-        Status = TdiBuildNullConnectionInfoInPlace(FCB->ListenIrp.ConnectionReturnInfo, Type);
+        Status = TdiBuildNullConnectionInfoInPlace(FCB->ListenRequest.ReturnInfo, Type);
     if (NT_SUCCESS(Status))
-        Status = TdiListen(&FCB->ListenIrp.InFlightRequest, FCB->Connection.Object, &FCB->ListenIrp.ConnectionCallInfo,
-                           &FCB->ListenIrp.ConnectionReturnInfo, AfdPeerArrived, FCB);
+        Status = TdiListen(&FCB->ListenRequest.Irp, FCB->Connection.Object, &FCB->ListenRequest.CallInfo,
+                           &FCB->ListenRequest.ReturnInfo, AfdPeerArrived, FCB);
     if (!NT_SUCCESS(Status))
         AfdCloseConnection(&FCB->Connection);
     return Status;
@@ -87,7 +87,7 @@ AfdQueueConnection(PAFD_FCB FCB)
 {
     PAFD_PEER Connection = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Connection), TAG_AFD_ACCEPT_QUEUE);
 
-    if (Connection && !NT_SUCCESS(TdiBuildConnectionInfo(&Connection->Information, FCB->ListenIrp.ConnectionReturnInfo->RemoteAddress)))
+    if (Connection && !NT_SUCCESS(TdiBuildConnectionInfo(&Connection->Information, FCB->ListenRequest.ReturnInfo->RemoteAddress)))
     {
         ExFreePoolWithTag(Connection, TAG_AFD_ACCEPT_QUEUE);
         Connection = NULL;
@@ -113,8 +113,7 @@ AfdPeerArrived(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
 
     AfdLock(FCB);
 
-    ASSERT(FCB->ListenIrp.InFlightRequest == Irp);
-    FCB->ListenIrp.InFlightRequest = NULL;
+    AfdTakeAnswer(&FCB->ListenRequest, Irp);
 
     /* FIXME: after a listen that failed, here or in the transport, no peer can connect to the socket any more */
     if (FCB->SharedData.State == SOCKET_STATE_LISTENING && NT_SUCCESS(Irp->IoStatus.Status))
@@ -171,10 +170,10 @@ AfdListen(PIRP Irp, PIO_STACK_LOCATION IrpSp)
 
     /* TODO: the backlog of the request does not limit the queue, and no peer waits for the answer to a delayed acceptance */
     Type = FCB->LocalAddress->Address[0].AddressType;
-    if (!FCB->ListenIrp.ConnectionCallInfo)
-        Status = TdiBuildNullConnectionInfo(&FCB->ListenIrp.ConnectionCallInfo, Type);
-    if (NT_SUCCESS(Status) && !FCB->ListenIrp.ConnectionReturnInfo)
-        Status = TdiBuildNullConnectionInfo(&FCB->ListenIrp.ConnectionReturnInfo, Type);
+    if (!FCB->ListenRequest.CallInfo)
+        Status = TdiBuildNullConnectionInfo(&FCB->ListenRequest.CallInfo, Type);
+    if (NT_SUCCESS(Status) && !FCB->ListenRequest.ReturnInfo)
+        Status = TdiBuildNullConnectionInfo(&FCB->ListenRequest.ReturnInfo, Type);
     if (NT_SUCCESS(Status))
     {
         FCB->SharedData.State = SOCKET_STATE_LISTENING;

@@ -32,8 +32,7 @@ AfdDatagramSent(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
     /* The buffer belongs to the request */
     Irp->MdlAddress = NULL;
     AfdLock(FCB);
-    ASSERT(FCB->SendIrp.InFlightRequest == Irp);
-    FCB->SendIrp.InFlightRequest = NULL;
+    AfdTakeAnswer(&FCB->SendRequest, Irp);
     IoFreeIrp(Irp);
 
     AfdApplySendWindow(FCB);
@@ -56,7 +55,7 @@ AfdSubmitDatagram(PAFD_FCB FCB, PIRP Request, PTDI_CONNECTION_INFORMATION Receiv
     PIRP Irp;
 
     /* The transport gives every datagram back before its call returns */
-    ASSERT(!FCB->SendIrp.InFlightRequest);
+    ASSERT(!FCB->SendRequest.Irp);
     if (Send->Data && Send->Data->Next && Send->Length > MAXUSHORT)
         return STATUS_BUFFER_OVERFLOW;
     if (!AfdGatherSend(Send))
@@ -68,7 +67,7 @@ AfdSubmitDatagram(PAFD_FCB FCB, PIRP Request, PTDI_CONNECTION_INFORMATION Receiv
     IoMarkIrpPending(Request);
     TdiBuildSendDatagram(Irp, DeviceObject, Transport, AfdDatagramSent, Request, Send->Data, Send->Length, Receiver);
     FCB->PollState &= ~AFD_EVENT_SEND;
-    FCB->SendIrp.InFlightRequest = Irp;
+    FCB->SendRequest.Irp = Irp;
     (void)IoCallDriver(DeviceObject, Irp);
     return STATUS_PENDING;
 }

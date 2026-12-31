@@ -66,7 +66,7 @@ AfdKeepWaitingSends(PAFD_FCB FCB)
         return TRUE;
 
     /* The transport still reads from the window that it was given */
-    if (FCB->SendIrp.InFlightRequest)
+    if (FCB->SendRequest.Irp)
         Window = AfdGatherSends(FCB, &Sends, &Used, &UrgentEnd);
     if (Window)
     {

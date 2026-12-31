@@ -28,13 +28,13 @@ AfdRearmDatagram(PAFD_FCB FCB)
     {
         FCB->ReceiveRepostPending = FALSE;
         if (!(FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) || FCB->CleanedUp || FCB->SharedData.State == SOCKET_STATE_CLOSED ||
-            FCB->ReceiveIrp.InFlightRequest || !FCB->AddressFile.Object || !FCB->AddressFrom ||
+            FCB->ReceiveRequest.Irp || !FCB->AddressFile.Object || !FCB->AddressFrom ||
             !FCB->Recv.Window)
             break;
 
         FCB->AddressFrom->Options = FCB->RecvControl;
         FCB->AddressFrom->OptionsLength = FCB->RecvControl ? AFD_RECV_CONTROL_SIZE : 0;
-        Status = TdiReceiveDatagram(&FCB->ReceiveIrp.InFlightRequest, FCB->AddressFile.Object, 0, FCB->Recv.Window,
+        Status = TdiReceiveDatagram(&FCB->ReceiveRequest.Irp, FCB->AddressFile.Object, 0, FCB->Recv.Window,
                                     FCB->ReceiveWindowAllocationSize, FCB->AddressFrom, AfdDatagramReceived, FCB);
     }
     FCB->ReceiveRepostPending = FALSE;
@@ -233,8 +233,8 @@ AfdDatagramArrived(PAFD_FCB FCB, PIRP TransportIrp)
     NTSTATUS Status = TransportIrp->IoStatus.Status;
     PIRP Irp;
 
-    ASSERT(FCB->ReceiveIrp.InFlightRequest == TransportIrp);
-    FCB->ReceiveIrp.InFlightRequest = NULL;
+    ASSERT(FCB->ReceiveRequest.Irp == TransportIrp);
+    FCB->ReceiveRequest.Irp = NULL;
 
     if (FCB->SharedData.State == SOCKET_STATE_CLOSED)
     {
@@ -274,7 +274,7 @@ AfdDatagramArrivedLater(PDEVICE_OBJECT DeviceObject, PVOID Context)
     UNREFERENCED_PARAMETER(DeviceObject);
 
     AfdLock(FCB);
-    Irp = FCB->ReceiveIrp.InFlightRequest;
+    Irp = FCB->ReceiveRequest.Irp;
     AfdDatagramArrived(FCB, Irp);
     IoFreeIrp(Irp);
 }

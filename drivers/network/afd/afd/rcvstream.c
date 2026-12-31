@@ -69,7 +69,7 @@ AfdAskTransport(PAFD_FCB FCB)
     UINT Length = 1;
     USHORT Flags = TDI_RECEIVE_NORMAL;
 
-    if (FCB->ReceiveIrp.InFlightRequest || !FCB->Recv.Window || FCB->SharedData.State == SOCKET_STATE_CLOSED || AfdStreamEnded(FCB))
+    if (FCB->ReceiveRequest.Irp || !FCB->Recv.Window || FCB->SharedData.State == SOCKET_STATE_CLOSED || AfdStreamEnded(FCB))
         return;
     State = AfdWindowReceiveState(FCB->Recv.Window);
     if (State->Starved)
@@ -94,7 +94,7 @@ AfdAskTransport(PAFD_FCB FCB)
             Flags |= TDI_RECEIVE_PEEK;
     }
 
-    if (TdiReceiveEx(&FCB->ReceiveIrp.InFlightRequest, FCB->Connection.Object, Flags, Buffer, Length, AfdStreamArrived, FCB,
+    if (TdiReceiveEx(&FCB->ReceiveRequest.Irp, FCB->Connection.Object, Flags, Buffer, Length, AfdStreamArrived, FCB,
                      AfdWindowResident(FCB->Recv.Window)) != STATUS_PENDING)
     {
         State->Starved = TRUE;
@@ -110,14 +110,14 @@ AfdLookForReset(PAFD_FCB FCB)
 {
     PAFD_RECEIVE_STATE State;
 
-    if (!AfdStreamConnected(FCB) || AfdStreamBroken(FCB) || FCB->ReceiveIrp.InFlightRequest || !FCB->Recv.Window)
+    if (!AfdStreamConnected(FCB) || AfdStreamBroken(FCB) || FCB->ReceiveRequest.Irp || !FCB->Recv.Window)
         return;
     State = AfdWindowReceiveState(FCB->Recv.Window);
     if (AfdStreamEnded(FCB) ? FCB->SendClosed : !State->MoreBehind || FCB->Recv.BytesUsed)
         return;
 
     State->Asked = AFD_ASKED_LOOK;
-    (void)TdiReceiveEx(&FCB->ReceiveIrp.InFlightRequest, FCB->Connection.Object, TDI_RECEIVE_NORMAL | TDI_RECEIVE_PEEK, &State->Byte, 1,
+    (void)TdiReceiveEx(&FCB->ReceiveRequest.Irp, FCB->Connection.Object, TDI_RECEIVE_NORMAL | TDI_RECEIVE_PEEK, &State->Byte, 1,
                        AfdStreamArrived, FCB, AfdWindowResident(FCB->Recv.Window));
 }
 
@@ -213,7 +213,7 @@ AfdServeReceives(PAFD_FCB FCB)
     }
 
     /* Nothing is under way that could complete them */
-    if (FCB->Recv.Window && AfdWindowReceiveState(FCB->Recv.Window)->Starved && !FCB->ReceiveIrp.InFlightRequest)
+    if (FCB->Recv.Window && AfdWindowReceiveState(FCB->Recv.Window)->Starved && !FCB->ReceiveRequest.Irp)
     {
         while ((Irp = AfdTakeWaiting(FCB, AfdAcceptsData)) != NULL)
             AfdCompleteAcceptData(Irp, STATUS_INSUFFICIENT_RESOURCES, 0);
@@ -278,8 +278,7 @@ AfdStreamArrived(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
 
     AfdLock(FCB);
 
-    ASSERT(FCB->ReceiveIrp.InFlightRequest == Irp);
-    FCB->ReceiveIrp.InFlightRequest = NULL;
+    AfdTakeAnswer(&FCB->ReceiveRequest, Irp);
 
     if (FCB->SharedData.State == SOCKET_STATE_CLOSED)
     {

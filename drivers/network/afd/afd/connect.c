@@ -190,7 +190,7 @@ AfdMayConnect(PAFD_FCB FCB, BOOLEAN WithData)
         return STATUS_CONNECTION_ACTIVE;
     if (FCB->SharedData.State == SOCKET_STATE_CONNECTING && !WithData)
         return STATUS_ADDRESS_ALREADY_ASSOCIATED;
-    if (FCB->SharedData.State != SOCKET_STATE_BOUND || FCB->SuperAcceptIrp || FCB->DisconnectIrp.InFlightRequest)
+    if (FCB->SharedData.State != SOCKET_STATE_BOUND || FCB->SuperAcceptIrp || FCB->DisconnectRequest.Irp)
         return STATUS_INVALID_PARAMETER;
     return STATUS_SUCCESS;
 }
@@ -204,7 +204,7 @@ AfdEndConnect(PAFD_FCB FCB, NTSTATUS Status)
     const BOOLEAN Answered = NT_SUCCESS(Status);
     KIRQL OldIrql;
 
-    ASSERT(IsListEmpty(&FCB->PendingIrpList[AfdConnects]) && !FCB->ConnectIrp.InFlightRequest);
+    ASSERT(IsListEmpty(&FCB->PendingIrpList[AfdConnects]) && !FCB->ConnectRequest.Irp);
 
     /* A cancel routine that has begun to run has read what it needs of the request when it gives the lock back */
     IoAcquireCancelSpinLock(&OldIrql);
@@ -251,9 +251,9 @@ AfdConnectDone(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
 
     AfdLock(FCB);
 
-    ASSERT(FCB->ConnectIrp.InFlightRequest == Irp);
+    ASSERT(FCB->ConnectRequest.Irp == Irp);
     ObReferenceObject(FileObject);
-    FCB->ConnectIrp.InFlightRequest = NULL;
+    FCB->ConnectRequest.Irp = NULL;
     AfdEndConnect(FCB, Irp->IoStatus.Status);
     AfdTransportAnswered(FCB);
     AfdUnlock(FCB);
@@ -265,10 +265,10 @@ AfdConnectDone(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
 BOOLEAN
 AfdStopConnecting(PAFD_FCB FCB)
 {
-    if (!FCB->ConnectIrp.InFlightRequest)
+    if (!FCB->ConnectRequest.Irp)
         return FALSE;
-    IoCancelIrp(FCB->ConnectIrp.InFlightRequest);
-    if (FCB->ConnectIrp.InFlightRequest)
+    IoCancelIrp(FCB->ConnectRequest.Irp);
+    if (FCB->ConnectRequest.Irp)
         AfdResetPeer(FCB);
     return TRUE;
 }
@@ -289,11 +289,11 @@ AfdStartConnect(PAFD_FCB FCB, PIRP Irp)
     FCB->EventSelectDisabled &= ~(AFD_EVENT_CONNECT | AFD_EVENT_CONNECT_FAIL);
     FCB->PollStatus[FD_CONNECT_BIT] = STATUS_SUCCESS;
     AfdOfferBytes(FCB, FALSE);
-    Status = TdiConnect(&FCB->ConnectIrp.InFlightRequest, FCB->Connection.Object, FCB->ConnectCallInfo, FCB->ConnectReturnInfo,
+    Status = TdiConnect(&FCB->ConnectRequest.Irp, FCB->Connection.Object, FCB->ConnectCallInfo, FCB->ConnectReturnInfo,
                         AfdConnectDone, FCB);
 
     /* The transport was not asked */
-    if (FCB->SharedData.State == SOCKET_STATE_CONNECTING && !FCB->ConnectIrp.InFlightRequest)
+    if (FCB->SharedData.State == SOCKET_STATE_CONNECTING && !FCB->ConnectRequest.Irp)
         AfdEndConnect(FCB, Status);
     return STATUS_PENDING;
 }

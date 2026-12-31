@@ -56,7 +56,7 @@ AfdReportRoom(PAFD_FCB FCB)
 static VOID
 AfdEmptyWindow(PAFD_FCB FCB)
 {
-    ASSERT(!FCB->SendIrp.InFlightRequest);
+    ASSERT(!FCB->SendRequest.Irp);
     FCB->Send.BytesUsed = 0;
     FCB->SendUrgentEnd = 0;
     AfdApplySendWindow(FCB);
@@ -74,7 +74,7 @@ static VOID
 AfdFailSendQueue(PAFD_FCB FCB, NTSTATUS Status)
 {
     ASSERT(!NT_SUCCESS(Status));
-    if (!FCB->SendIrp.InFlightRequest)
+    if (!FCB->SendRequest.Irp)
         AfdEmptyWindow(FCB);
     if (!AfdStreamBroken(FCB))
         FCB->PollStatus[FD_CLOSE_BIT] = FCB->LastReceiveStatus = Status;
@@ -180,7 +180,7 @@ AfdSubmitWindow(PAFD_FCB FCB)
     }
 
     TdiBuildSend(Irp, DeviceObject, FCB->Connection.Object, AfdWindowSent, FCB, Mdl, Flags, Length);
-    FCB->SendIrp.InFlightRequest = Irp;
+    FCB->SendRequest.Irp = Irp;
     (void)IoCallDriver(DeviceObject, Irp);
     return STATUS_SUCCESS;
 }
@@ -200,7 +200,7 @@ AfdStartSending(PAFD_FCB FCB)
     while (NT_SUCCESS(Status) && FCB->SendStartPending)
     {
         FCB->SendStartPending = FALSE;
-        if (FCB->Send.BytesUsed && !FCB->SendIrp.InFlightRequest)
+        if (FCB->Send.BytesUsed && !FCB->SendRequest.Irp)
         {
             Status = AfdSubmitWindow(FCB);
             if (!NT_SUCCESS(Status) && Submitted)
@@ -265,8 +265,7 @@ AfdWindowSent(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
 
     InitializeListHead(&Finished);
     AfdLock(FCB);
-    ASSERT(FCB->SendIrp.InFlightRequest == Irp);
-    FCB->SendIrp.InFlightRequest = NULL;
+    AfdTakeAnswer(&FCB->SendRequest, Irp);
     if (Irp->MdlAddress->MdlFlags & MDL_PAGES_LOCKED)
         MmUnlockPages(Irp->MdlAddress);
     IoFreeMdl(Irp->MdlAddress);

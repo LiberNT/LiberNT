@@ -116,7 +116,7 @@ int main(void)
     CompleteSend();
     HOST_CHECK(Sent == 2 && WireBytes == 4 && !memcmp(Wire, "efgh", 4) && Fcb.Send.BytesUsed == 4);
     CompleteSend();
-    HOST_CHECK(Sent == 2 && !Fcb.SendIrp.InFlightRequest && !Fcb.Send.BytesUsed);
+    HOST_CHECK(Sent == 2 && !Fcb.SendRequest.Irp && !Fcb.Send.BytesUsed);
 
     REJECT(Fcb.SendClosed, TRUE);
     REJECT(Fcb.CleanedUp, TRUE);
@@ -138,7 +138,7 @@ int main(void)
 
     Fail = TRUE;
     HOST_CHECK(Write(&Fcb, &Request, &Iosb));
-    HOST_CHECK(Sent == 3 && !Fcb.Send.BytesUsed && !Fcb.SendIrp.InFlightRequest);
+    HOST_CHECK(Sent == 3 && !Fcb.Send.BytesUsed && !Fcb.SendRequest.Irp);
     HOST_CHECK(Iosb.Status == STATUS_CONNECTION_RESET && Iosb.Information == 0);
     HOST_CHECK((Fcb.PollState & AFD_EVENT_ABORT) && Fcb.PollStatus[FD_CLOSE_BIT] == STATUS_CONNECTION_RESET);
     AfdFreeWindow(Fcb.Send.Window);
