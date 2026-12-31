@@ -64,6 +64,12 @@ target_compile_features(lntweb_pace PRIVATE cxx_std_17)
 target_compile_options(lntweb_pace PRIVATE -Wall -Wextra)
 add_test(NAME lntweb.pace COMMAND lntweb_pace)
 
+add_executable(lntweb_measured measured-test.cpp)
+target_include_directories(lntweb_measured PRIVATE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/lntweb)
+target_compile_features(lntweb_measured PRIVATE cxx_std_17)
+target_compile_options(lntweb_measured PRIVATE -Wall -Wextra)
+add_test(NAME lntweb.measured COMMAND lntweb_measured)
+
 add_executable(lntweb_timers timers-test.cpp)
 target_include_directories(lntweb_timers PRIVATE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/lntweb)
 target_compile_features(lntweb_timers PRIVATE cxx_std_17)
