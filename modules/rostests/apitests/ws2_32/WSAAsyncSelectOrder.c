@@ -177,7 +177,8 @@ static VOID TestReset(HWND Window)
     MessageCount = 0;
     Client = socket(AF_INET, SOCK_STREAM, 0);
     ok(WSAAsyncSelect(Client, Window, ++SocketMessage, ALL_EVENTS) == 0, "WSAAsyncSelect: %d\n", WSAGetLastError());
-    connect(Client, (struct sockaddr *)&Address, sizeof(Address));
+    ok(connect(Client, (struct sockaddr *)&Address, sizeof(Address)) == 0 || WSAGetLastError() == WSAEWOULDBLOCK,
+       "connect: %d\n", WSAGetLastError());
     Server = WaitReadable(Listener) ? accept(Listener, NULL, NULL) : INVALID_SOCKET;
     ok(Server != INVALID_SOCKET, "No connection: %d\n", WSAGetLastError());
     if (Server == INVALID_SOCKET)
@@ -187,6 +188,8 @@ static VOID TestReset(HWND Window)
         return;
     }
     Collect(Window, Client, FD_WRITE, 2000);
+    ok(MessageCount == 2 && Messages[0].Event == FD_CONNECT && Messages[0].Error == 0 && Messages[1].Event == FD_WRITE,
+       "Not connected, the messages are %s\n", Describe());
     MessageCount = 0;
     ok(setsockopt(Server, SOL_SOCKET, SO_LINGER, (char *)&Linger, sizeof(Linger)) == 0, "setsockopt: %d\n", WSAGetLastError());
     closesocket(Server);
