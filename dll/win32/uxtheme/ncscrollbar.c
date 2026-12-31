@@ -18,7 +18,7 @@ static void ScreenToWindow( HWND hWnd, POINT* pt)
 {
     RECT rcWnd;
     GetWindowRect(hWnd, &rcWnd);
-    pt->x -= rcWnd.left;
+    pt->x = (GetWindowLongW(hWnd, GWL_EXSTYLE) & WS_EX_LAYOUTRTL) ? rcWnd.right - 1 - pt->x : pt->x - rcWnd.left;
     pt->y -= rcWnd.top;
 }
 
@@ -167,8 +167,10 @@ static BOOL SCROLL_InGlassBand(PDRAW_CONTEXT pcontext, const RECT *r)
     return FALSE;
 }
 
-static void SCROLL_DrawBeneath(PDRAW_CONTEXT pcontext, const RECT *r)
+static void SCROLL_DrawBeneath(PDRAW_CONTEXT pcontext, int iPartId, int iStateId, const RECT *r)
 {
+    BOOL Transparent;
+
     /* On the window's glass the transparent parts show the material: the part blends onto transparent black */
     if (SCROLL_InGlassBand(pcontext, r))
     {
@@ -176,16 +178,19 @@ static void SCROLL_DrawBeneath(PDRAW_CONTEXT pcontext, const RECT *r)
     }
     else if (pcontext->wi.dwStyle & WS_CHILD)
     {
-        LONG dx = pcontext->wi.rcClient.left - pcontext->wi.rcWindow.left;
-        LONG dy = pcontext->wi.rcClient.top - pcontext->wi.rcWindow.top;
-        RECT Client = *r;
-        POINT Origin;
-
         FillRect(pcontext->hDC, r, GetSysColorBrush(COLOR_WINDOW));
-        OffsetRect(&Client, -dx, -dy);
-        OffsetViewportOrgEx(pcontext->hDC, dx, dy, &Origin);
-        DrawThemeParentBackground(pcontext->hWnd, pcontext->hDC, &Client);
-        SetViewportOrgEx(pcontext->hDC, Origin.x, Origin.y, NULL);
+        if (UXTHEME_IsWidgetPartTransparent((PTHEME_CLASS)pcontext->scrolltheme, iPartId, iStateId, &Transparent))
+        {
+            LONG dx = pcontext->wi.rcClient.left - pcontext->wi.rcWindow.left;
+            LONG dy = pcontext->wi.rcClient.top - pcontext->wi.rcWindow.top;
+            RECT Client = *r;
+            POINT Origin;
+
+            OffsetRect(&Client, -dx, -dy);
+            OffsetViewportOrgEx(pcontext->hDC, dx, dy, &Origin);
+            DrawThemeParentBackground(pcontext->hWnd, pcontext->hDC, &Client);
+            SetViewportOrgEx(pcontext->hDC, Origin.x, Origin.y, NULL);
+        }
     }
     else
     {
@@ -197,7 +202,7 @@ static void SCROLL_DrawBeneath(PDRAW_CONTEXT pcontext, const RECT *r)
 void ThemeDrawScrollBarCorner(PDRAW_CONTEXT pcontext, const RECT *r)
 {
     if (IsThemeBackgroundPartiallyTransparent(pcontext->scrolltheme, SBP_UPPERTRACKVERT, SCRBS_NORMAL))
-        SCROLL_DrawBeneath(pcontext, r);
+        SCROLL_DrawBeneath(pcontext, SBP_UPPERTRACKVERT, SCRBS_NORMAL, r);
     else
         FillRect(pcontext->hDC, r, GetSysColorBrush(COLOR_BTNFACE));
 }
@@ -229,7 +234,7 @@ static void SCROLL_ThemeDrawPart(PDRAW_CONTEXT pcontext, int iPartId,int iStateI
     /* A bar shows its parent through its transparent parts, not under its gripper */
     if (iPartId != SBP_GRIPPERHORZ && iPartId != SBP_GRIPPERVERT &&
         IsThemeBackgroundPartiallyTransparent(pcontext->scrolltheme, iPartId, iStateId))
-        SCROLL_DrawBeneath(pcontext, r);
+        SCROLL_DrawBeneath(pcontext, iPartId, iStateId, r);
     DrawThemeBackground(pcontext->scrolltheme, pcontext->hDC, iPartId, iStateId, r, NULL);
 }
 
@@ -288,14 +293,14 @@ static void SCROLL_DrawInterior( PDRAW_CONTEXT pcontext, SCROLLBARINFO* psbi,
     if (vertical)
     {
         if (thumb)
-            thumbPos += pcontext->wi.rcClient.top - pcontext->wi.rcWindow.top;
+            thumbPos += psbi->rcScrollBar.top;
         r.top    += psbi->dxyLineButton;
         r.bottom -= (psbi->dxyLineButton);
     }
     else
     {
         if (thumb)
-            thumbPos += pcontext->wi.rcClient.left - pcontext->wi.rcWindow.left;
+            thumbPos += psbi->rcScrollBar.left;
         r.left  += psbi->dxyLineButton;
         r.right -= psbi->dxyLineButton;
     }
@@ -395,7 +400,7 @@ ThemeDrawScrollBarEx(PDRAW_CONTEXT pcontext, INT nBar, PSCROLLBARINFO psbi, POIN
     }
 
     /* The scrollbar rect is in screen coordinates */
-    OffsetRect(&psbi->rcScrollBar, -pcontext->wi.rcWindow.left, -pcontext->wi.rcWindow.top);
+    ThemeScreenRectToWindow(&pcontext->wi, &psbi->rcScrollBar);
 
     if(pt)
     {
@@ -517,7 +522,7 @@ SCROLL_HandleScrollEvent(PWND_DATA pwndData, HWND hwnd, INT nBar, UINT msg, POIN
     ThemeInitDrawContext(&context, hwnd, 0);
 
     /* The scrollbar rect is in screen coordinates */
-    OffsetRect(&sbi.rcScrollBar, -context.wi.rcWindow.left, -context.wi.rcWindow.top);
+    ThemeScreenRectToWindow(&context.wi, &sbi.rcScrollBar);
 
     hwndOwner = (nBar == SB_CTL) ? GetParent(hwnd) : hwnd;
     hwndCtl   = (nBar == SB_CTL) ? hwnd : 0;

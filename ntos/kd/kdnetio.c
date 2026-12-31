@@ -97,6 +97,26 @@ KdpNetIsReady(VOID)
     return KdpNetReady;
 }
 
+/* A sleep takes away everything the transport told its adapter. The caller holds the debugger port */
+VOID
+KdpNetSleep(
+    _In_ BOOLEAN Restore)
+{
+    BOOLEAN LockAcquired;
+    KIRQL OldIrql;
+
+    ASSERT(KdpPortLocked);
+
+    if (!KdpNetReady)
+        return;
+
+    LockAcquired = KdbpAcquireLock(&KdpNetSpinLock, &OldIrql);
+    if (LockAcquired)
+        (Restore ? KdpNetInterface.Restore : KdpNetInterface.Save)();
+
+    KdbpReleaseLock(&KdpNetSpinLock, OldIrql, LockAcquired);
+}
+
 VOID
 KdpNetDisplayStatus(VOID)
 {

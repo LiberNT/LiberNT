@@ -12,12 +12,18 @@ extern void func_MissingSecurity(void);
 extern void func_IndexMetadata(void);
 extern void func_FullBaseGrowth(void);
 extern void func_FreeClusters(void);
+extern void func_VolumeLock(void);
+extern void func_ShrinkLock(void);
+extern void func_DismountInformation(void);
 extern void func_DismountWrite(void);
 extern void func_DismountRemountWrite(void);
+extern void func_DismountFlushRetry(void);
 extern void func_SurpriseRemovalWrite(void);
 extern void func_ConcurrentIo(void);
 extern void func_CreateRace(void);
 extern void func_PagingWriteGap(void);
+extern void func_ReadPosition(void);
+extern void func_WritePosition(void);
 extern void func_DirectIo(void);
 extern void func_ResidentWrite(void);
 extern void func_UnalignedWriteThrough(void);
@@ -35,6 +41,9 @@ extern void func_WriteTime(void);
 extern void func_DirectoryTime(void);
 extern void func_ArchiveAttribute(void);
 extern void func_SettableAttributes(void);
+extern void func_InvalidLeafName(void);
+extern void func_OverwriteAttributes(void);
+extern void func_OverwriteStreams(void);
 extern void func_ShortNameCreation(void);
 extern void func_VolumeDisplay(void);
 extern void func_ShortNameDelete(void);
@@ -47,8 +56,10 @@ extern void func_UsnJournalRecords(void);
 extern void func_UsnJournalFileData(void);
 extern void func_UsnJournalPage(void);
 extern void func_UsnJournalWait(void);
+extern void func_UsnJournalLock(void);
 extern void func_UsnJournalMetadata(void);
 extern void func_StreamAfterChange(void);
+extern void func_StreamGrowth(void);
 
 const struct test winetest_testlist[] =
 {
@@ -56,12 +67,18 @@ const struct test winetest_testlist[] =
     { "IndexMetadata", func_IndexMetadata },
     { "FullBaseGrowth", func_FullBaseGrowth },
     { "FreeClusters", func_FreeClusters },
+    { "VolumeLock", func_VolumeLock },
+    { "ShrinkLock", func_ShrinkLock },
+    { "DismountInformation", func_DismountInformation },
     { "DismountWrite", func_DismountWrite },
     { "DismountRemountWrite", func_DismountRemountWrite },
+    { "DismountFlushRetry", func_DismountFlushRetry },
     { "SurpriseRemovalWrite", func_SurpriseRemovalWrite },
     { "ConcurrentIo", func_ConcurrentIo },
     { "CreateRace", func_CreateRace },
     { "PagingWriteGap", func_PagingWriteGap },
+    { "ReadPosition", func_ReadPosition },
+    { "WritePosition", func_WritePosition },
     { "DirectIo", func_DirectIo },
     { "ResidentWrite", func_ResidentWrite },
     { "UnalignedWriteThrough", func_UnalignedWriteThrough },
@@ -79,6 +96,9 @@ const struct test winetest_testlist[] =
     { "DirectoryTime", func_DirectoryTime },
     { "ArchiveAttribute", func_ArchiveAttribute },
     { "SettableAttributes", func_SettableAttributes },
+    { "InvalidLeafName", func_InvalidLeafName },
+    { "OverwriteAttributes", func_OverwriteAttributes },
+    { "OverwriteStreams", func_OverwriteStreams },
     { "ShortNameCreation", func_ShortNameCreation },
     { "VolumeDisplay", func_VolumeDisplay },
     { "ShortNameDelete", func_ShortNameDelete },
@@ -91,7 +111,9 @@ const struct test winetest_testlist[] =
     { "UsnJournalFileData", func_UsnJournalFileData },
     { "UsnJournalPage", func_UsnJournalPage },
     { "UsnJournalWait", func_UsnJournalWait },
+    { "UsnJournalLock", func_UsnJournalLock },
     { "UsnJournalMetadata", func_UsnJournalMetadata },
     { "StreamAfterChange", func_StreamAfterChange },
+    { "StreamGrowth", func_StreamGrowth },
     { 0, 0 }
 };

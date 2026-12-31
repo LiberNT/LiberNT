@@ -411,9 +411,13 @@ NtUserUnhookWinEvent(
    UserEnterExclusive();
 
    pEH = (PEVENTHOOK)UserGetObject(gHandleTable, hWinEventHook, TYPE_WINEVENTHOOK);
-   if (pEH)
+   if (pEH && !UserObjectInDestroy(hWinEventHook))
    {
       Ret = IntRemoveEvent(pEH);
+   }
+   else
+   {
+      EngSetLastError(ERROR_INVALID_HANDLE);
    }
 
    UserLeave();

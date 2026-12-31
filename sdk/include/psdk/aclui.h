@@ -28,6 +28,7 @@ extern "C" {
 
 DEFINE_GUID(IID_ISecurityInformation, 0x965fc360, 0x16ff, 0x11d0, 0x0091, 0xcb,0x00,0xaa,0x00,0xbb,0xb7,0x23);
 DEFINE_GUID(IID_ISecurityInformation2, 0xc3ccfdb4, 0x6f88, 0x11d2, 0x00a3, 0xce,0x00,0xc0,0x4f,0xb1,0x78,0x2a);
+DEFINE_GUID(IID_ISecurityInformation3, 0xe2cdc9cc, 0x31bd, 0x4f8f, 0x008c, 0x8b,0xb6,0x41,0xaf,0x51,0x6a,0x1a);
 DEFINE_GUID(IID_IEffectivePermission, 0x3853dc76, 0x9f35, 0x407c, 0x0088, 0xa1,0xd1,0x93,0x44,0x36,0x5f,0xbc);
 DEFINE_GUID(IID_ISecurityObjectTypeInfo, 0xfc3066eb, 0x79ef, 0x444b, 0x0091, 0x11,0xd1,0x8a,0x75,0xeb,0xf2,0xfa);
 
@@ -50,8 +51,8 @@ DECLARE_INTERFACE_(ISecurityInformation,IUnknown)
 	STDMETHOD(GetObjectInformation)(THIS_ PSI_OBJECT_INFO) PURE;
 	STDMETHOD(GetSecurity)(THIS_ SECURITY_INFORMATION,PSECURITY_DESCRIPTOR*,BOOL) PURE;
 	STDMETHOD(SetSecurity)(THIS_ SECURITY_INFORMATION,PSECURITY_DESCRIPTOR) PURE;
-	STDMETHOD(GetAccessRights)(THIS_ GUID*,DWORD,PSI_ACCESS*,ULONG*,ULONG*) PURE;
-	STDMETHOD(MapGeneric)(THIS_ GUID*,UCHAR*,PSI_ACCESS*) PURE;
+	STDMETHOD(GetAccessRights)(THIS_ const GUID*,DWORD,PSI_ACCESS*,ULONG*,ULONG*) PURE;
+	STDMETHOD(MapGeneric)(THIS_ const GUID*,UCHAR*,ACCESS_MASK*) PURE;
 	STDMETHOD(GetInheritTypes)(THIS_ PSI_INHERIT_TYPE*,ULONG*) PURE;
 	STDMETHOD(PropertySheetPageCallback)(THIS_ HWND,UINT,SI_PAGE_TYPE) PURE;
 };
@@ -67,8 +68,23 @@ DECLARE_INTERFACE_(ISecurityInformation2,IUnknown)
 	STDMETHOD_(ULONG,Release)(THIS) PURE;
 
 	/* ISecurityInformation2 */
-	STDMETHOD(IsDaclCanonical)(THIS_ PACL) PURE;
+	STDMETHOD_(BOOL,IsDaclCanonical)(THIS_ PACL) PURE;
 	STDMETHOD(LookupSids)(THIS_ ULONG,PSID*,LPDATAOBJECT*) PURE;
+};
+#undef INTERFACE
+
+#undef INTERFACE
+#define INTERFACE ISecurityInformation3
+DECLARE_INTERFACE_(ISecurityInformation3,IUnknown)
+{
+	/* IUnknown */
+	STDMETHOD(QueryInterface)(THIS_ REFIID,PVOID*) PURE;
+	STDMETHOD_(ULONG,AddRef)(THIS) PURE;
+	STDMETHOD_(ULONG,Release)(THIS) PURE;
+
+	/* ISecurityInformation3 */
+	STDMETHOD(GetFullResourceName)(THIS_ LPWSTR*) PURE;
+	STDMETHOD(OpenElevatedEditor)(THIS_ HWND,SI_PAGE_TYPE) PURE;
 };
 #undef INTERFACE
 
@@ -214,15 +230,6 @@ struct IEffectivePermission2
 typedef struct IEffectivePermissionVtbl IEffectivePermissionVtbl;
 
 typedef struct ISecurityInformation2Vtbl ISecurityInformation2Vtbl;
-
-typedef struct ISecurityInformation3Vtbl ISecurityInformation3Vtbl;
-
-typedef struct ISecurityInformation3 ISecurityInformation3;
-
-struct ISecurityInformation3
-{
-    struct ISecurityInformation3Vtbl *lpVtbl;
-};
 
 typedef struct ISecurityInformation4Vtbl ISecurityInformation4Vtbl;
 

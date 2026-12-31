@@ -14,6 +14,7 @@ BYTE GetCharsetFromLangId(_In_ DWORD dwValue);
 HIMC GetActiveContext(VOID);
 BOOL MsimtfIsGuidMapEnable(_In_ HIMC hIMC, _Out_opt_ LPBOOL pbValue);
 BOOL IsVKDBEKey(_In_ UINT uVirtKey);
+BOOL IsAltVKDBEKey(_In_ UINT uVirtKey, _In_ LPARAM lParam);
 
 ITfCategoryMgr *GetUIMCat(PCIC_LIBTHREAD pLibThread);
 HRESULT InitDisplayAttrbuteLib(PCIC_LIBTHREAD pLibThread);

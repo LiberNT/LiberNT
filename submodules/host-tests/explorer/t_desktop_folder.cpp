@@ -5,28 +5,8 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdint.h>
-#include <wchar.h>
-#include "hostcheck.h"
-
-unsigned int HostChecks, HostCheckFailures;
-
-typedef int32_t HRESULT;
-typedef wchar_t WCHAR, *LPWSTR;
-typedef uint16_t *LPITEMIDLIST;
-struct IShellFolder {};
-struct REGFOLDERINITDATA { IShellFolder *Outer; const int *Info; };
-static const int g_RegFolderInfo = 0;
-
-#define WINAPI
-#define MAX_PATH 260
-#define CSIDL_DESKTOPDIRECTORY 0x0010
-#define CSIDL_COMMON_DESKTOPDIRECTORY 0x0019
-#define S_OK 0
-#define E_OUTOFMEMORY ((HRESULT)0x8007000e)
-#define E_FAIL ((HRESULT)0x80004005)
-#define E_UNEXPECTED ((HRESULT)0x8000ffff)
-#define FAILED_UNEXPECTEDLY(hr) ((hr) < 0)
+#include "hostshell.h"
+#include "dll/win32/windows.storage/folders/CDesktopFolder.cpp"
 
 enum Failure
 {
@@ -34,25 +14,44 @@ enum Failure
 };
 
 static Failure FailAt;
-static uint16_t Root;
+static ITEMIDLIST RootPidl;
 static const WCHAR Desktop[] = L"C:\\Users\\Test\\Desktop";
 static WCHAR Path[MAX_PATH];
 static unsigned int RootFrees, PathFrees;
 static bool WrongFree;
 
-#define _ILCreateDesktop() (FailAt == RootAllocation ? NULL : &Root)
-#define SHELL32_CoCreateInitSF(pidl, clsid, folder, ...) \
-    (FailAt == (folder == CSIDL_DESKTOPDIRECTORY ? UserFolder : SharedFolder) ? E_FAIL : S_OK)
-#define CRegFolder_CreateInstance(init, pidl, ...) ((void)(init), FailAt == RegistryFolder ? E_FAIL : S_OK)
-#define SHGetSpecialFolderPathW(hwnd, path, ...) (FailAt != PathLookup && wcscpy(path, Desktop))
+HRESULT SHELL32_CoCreateInitSF(LPCITEMIDLIST, const GUID *, int Folder, REFIID, LPVOID *)
+{
+    return FailAt == (Folder == CSIDL_DESKTOPDIRECTORY ? UserFolder : SharedFolder) ? E_FAIL : S_OK;
+}
 
-static void *SHAlloc(size_t Bytes)
+extern "C"
+{
+LPITEMIDLIST _ILCreateDesktop(void)
+{
+    return FailAt == RootAllocation ? NULL : &RootPidl;
+}
+
+HRESULT CRegFolder_CreateInstance(PREGFOLDERINITDATA, LPCITEMIDLIST, REFIID, void **)
+{
+    return FailAt == RegistryFolder ? E_FAIL : S_OK;
+}
+
+BOOL WINAPI SHGetSpecialFolderPathW(HWND, LPWSTR Buffer, int, BOOL)
+{
+    if (FailAt == PathLookup)
+        return FALSE;
+    lstrcpyW(Buffer, Desktop);
+    return TRUE;
+}
+
+LPVOID WINAPI SHAlloc(SIZE_T Bytes)
 {
     HOST_CHECK(Bytes == sizeof(Desktop));
     return FailAt == PathAllocation ? NULL : Path;
 }
 
-void SHFree(void *Pointer)
+void WINAPI SHFree(LPVOID Pointer)
 {
     if (Pointer)
     {
@@ -62,27 +61,16 @@ void SHFree(void *Pointer)
     }
 }
 
-void ILFree(LPITEMIDLIST Pidl)
+void WINAPI ILFree(LPITEMIDLIST Pidl)
 {
     if (Pidl)
     {
-        if (Pidl != &Root)
+        if (Pidl != &RootPidl)
             WrongFree = true;
         ++RootFrees;
     }
 }
-
-struct CDesktopFolder : IShellFolder
-{
-    LPWSTR sPathTarget;
-    LPITEMIDLIST pidlRoot;
-
-    CDesktopFolder();
-    ~CDesktopFolder();
-    HRESULT WINAPI FinalConstruct();
-};
-
-#include "desktop_folder.inc"
+}
 
 static void CheckFolder(Failure Stage, HRESULT Expected)
 {
@@ -91,14 +79,14 @@ static void CheckFolder(Failure Stage, HRESULT Expected)
     WrongFree = false;
     Path[0] = 0;
     {
-        CDesktopFolder Folder;
+        CComObjectNoLock<CDesktopFolder> Folder;
         HOST_CHECK(!Folder.pidlRoot && !Folder.sPathTarget);
         HRESULT Result = Folder.FinalConstruct();
         HOST_CHECK(Result == Expected);
-        HOST_CHECK(Folder.pidlRoot == (Stage == RootAllocation ? NULL : &Root));
+        HOST_CHECK(Folder.pidlRoot == (Stage == RootAllocation ? NULL : &RootPidl));
         HOST_CHECK(Folder.sPathTarget == (Stage == None ? Path : NULL));
         if (Stage == None)
-            HOST_CHECK(!wcscmp(Path, Desktop));
+            HOST_CHECK(!lstrcmpW(Path, Desktop));
         HOST_CHECK(!RootFrees && !PathFrees);
     }
     HOST_CHECK(!WrongFree);

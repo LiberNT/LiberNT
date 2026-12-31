@@ -1321,6 +1321,15 @@ static HRESULT compile_assignment(compile_ctx_t *ctx, expression_t *left, expres
         if(call_expr->call_expr->type != EXPR_MEMBER) {
             /* Chained call assignment, e.g. aryOrder(0)(1) = 5:
              * compile the inner expression as a read, then assign to the result. */
+#ifdef __LIBERNT__
+            hres = compile_expression(ctx, value_expr);
+            if(FAILED(hres))
+                return hres;
+
+            hres = compile_expression(ctx, call_expr->call_expr);
+            if(FAILED(hres))
+                return hres;
+#else
             hres = compile_expression(ctx, call_expr->call_expr);
             if(FAILED(hres))
                 return hres;
@@ -1328,6 +1337,7 @@ static HRESULT compile_assignment(compile_ctx_t *ctx, expression_t *left, expres
             hres = compile_expression(ctx, value_expr);
             if(FAILED(hres))
                 return hres;
+#endif
 
             hres = compile_args(ctx, call_expr->args, &args_cnt);
             if(FAILED(hres))

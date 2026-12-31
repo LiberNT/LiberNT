@@ -13,6 +13,9 @@
 #define TEST_SECTION_HANDLE ((HANDLE)(ULONG_PTR)0x20)
 
 MI_SYSTEM MiSystem;
+KMUTANT MmSystemLoadLock;
+PVOID MmUnloadedDrivers;
+PVOID MmLastUnloadedDrivers;
 BOOLEAN KdDebuggerEnabled, KdDebuggerNotPresent = TRUE;
 BOOLEAN PsImageNotifyEnabled;
 ULONG NtGlobalFlag;
@@ -134,7 +137,13 @@ NTSTATUS NTAPI MmUnmapViewInSystemSpace(PVOID MappedBase)
     return STATUS_SUCCESS;
 }
 
-NTSTATUS MiReserveSystemPtesEx(PMI_SYSTEM System, ULONG PageCount, PULONG64 Base)
+NTSTATUS MiValidateDriverSigning(PSECTION Section, PCUNICODE_STRING FileName)
+{
+    HOST_CHECK(Section == (PSECTION)FakeSection && FileName->Length != 0);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS MiReserveSystemImage(PMI_SYSTEM System, ULONG PageCount, PULONG64 Base)
 {
     (void)System;
     HOST_CHECK(PageCount == TEST_IMAGE_SIZE >> PAGE_SHIFT);
@@ -156,7 +165,7 @@ NTSTATUS MiWaitForMemory(NTSTATUS Status, PULONG Attempts)
     return STATUS_UNSUCCESSFUL;
 }
 
-BOOLEAN MiSystemPtesContain(PMI_SYSTEM System, ULONG64 VirtualAddress, ULONG64 PageCount)
+BOOLEAN MiSystemImagesContain(PMI_SYSTEM System, ULONG64 VirtualAddress, ULONG64 PageCount)
 {
     (void)System; (void)VirtualAddress; (void)PageCount;
     return FALSE;
@@ -181,8 +190,19 @@ BOOLEAN NTAPI MmIsSessionAddress(PVOID Address) { (void)Address; return FALSE; }
 VOID NTAPI DbgLoadImageSymbols(PSTRING Name, PVOID Base, ULONG_PTR ProcessId) { (void)Name; (void)Base; (void)ProcessId; }
 VOID NTAPI DbgUnLoadImageSymbols(PSTRING Name, PVOID Base, ULONG_PTR ProcessId) { (void)Name; (void)Base; (void)ProcessId; }
 
-VOID MiLockSystemImages(VOID) { }
-VOID MiUnlockSystemImages(VOID) { }
+VOID MiLockSystemImages(VOID)
+{
+    HOST_CHECK(MmSystemLoadLock.OwnerThread == NULL);
+    (KeEnterCriticalRegion)();
+    MmSystemLoadLock.OwnerThread = KeGetCurrentThread();
+}
+
+VOID MiUnlockSystemImages(VOID)
+{
+    HOST_CHECK(MmSystemLoadLock.OwnerThread == KeGetCurrentThread());
+    MmSystemLoadLock.OwnerThread = NULL;
+    (KeLeaveCriticalRegion)();
+}
 
 PKLDR_DATA_TABLE_ENTRY MiFindSystemImage(PCUNICODE_STRING Name, BOOLEAN MatchFullName)
 {
@@ -224,6 +244,8 @@ static NTSTATUS Load(PVOID *Module)
     return MmLoadSystemImage(&Name, NULL, NULL, 0, Module, &Base);
 }
 
+#include "../mm/unloaded.h"
+
 int main(void)
 {
     PKLDR_DATA_TABLE_ENTRY Entry;
@@ -235,6 +257,10 @@ int main(void)
 
     RelocateStatus = STATUS_SUCCESS;
     BindStatus = STATUS_SUCCESS;
+    UnloadWithoutRecord(TRUE);
+    UnloadWithoutRecord(FALSE);
+    HostSetSystemTime(0x1234567887654321ULL);
+    HostSetInterruptTime(0x100000001ULL);
     Status = Load(&Module);
     HOST_CHECK_MSG(NT_SUCCESS(Status), "load failed with %#x", Status);
     Entry = Module;
@@ -242,8 +268,15 @@ int main(void)
     HOST_CHECK_MSG(Entry != NULL && Entry->SectionPointer == FakeSection, "the loaded image has no section");
     HOST_CHECK_MSG(SectionReferences == 1, "the loaded image holds %d section references", SectionReferences);
     HOST_CHECK(FileCloses == 1);
-    if (NT_SUCCESS(Status))
-        MmUnloadSystemImage(Module);
+    if (NT_SUCCESS(Status) && Entry != NULL)
+    {
+        Entry->LoadCount++;
+        HOST_CHECK(MmUnloadSystemImage(Module) == STATUS_SUCCESS);
+        HOST_CHECK(Entry->LoadCount == 1 && SectionReferences == 1);
+        HOST_CHECK(MmUnloadedDrivers == NULL && MmLastUnloadedDrivers == NULL);
+        HOST_CHECK(MmUnloadSystemImage(Module) == STATUS_SUCCESS);
+        HOST_CHECK(MmUnloadedDrivers != NULL);
+    }
     HOST_CHECK_MSG(SectionReferences == 0, "the unloaded image left %d section references", SectionReferences);
     HOST_CHECK(IsListEmpty(&Published));
 
@@ -259,5 +292,7 @@ int main(void)
     HOST_CHECK(Status == STATUS_DLL_NOT_FOUND && Module == NULL);
     HOST_CHECK_MSG(SectionReferences == 0, "a failed import left %d section references", SectionReferences);
     HOST_CHECK(IsListEmpty(&Published));
+    BindStatus = STATUS_SUCCESS;
+    CheckUnloadedDrivers();
     return HOST_CHECK_DONE();
 }

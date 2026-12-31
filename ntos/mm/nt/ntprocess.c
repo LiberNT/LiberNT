@@ -9,6 +9,9 @@
 
 #include <mm/nt/mint.h>
 
+/* A process keeps at least this many pages, measured on Windows 11 */
+#define MI_LOWEST_WORKING_SET_LIMIT 21
+
 SIZE_T MmLargeStackSize = KERNEL_LARGE_STACK_SIZE;
 SIZE_T MmMinimumStackCommitInBytes;
 SIZE_T MmProcessCommit;
@@ -121,12 +124,18 @@ MmGrowKernelStackEx(
     PKTHREAD Thread = KeGetCurrentThread();
     ULONG64 NewLimit = ((ULONG64)(ULONG_PTR)StackPointer - GrowSize) & ~((ULONG64)PAGE_SIZE - 1);
     NTSTATUS Status;
+    ULONG ReservePages;
+
+    ASSERT(Thread->StackBase != NULL);
+    ASSERT((ULONG_PTR)Thread->StackLimit <= (ULONG_PTR)Thread->StackBase);
 
     if (NewLimit >= (ULONG64)Thread->StackLimit)
         return STATUS_SUCCESS;
 
+    ReservePages = (ULONG)(((Thread->LargeStack || Thread->CalloutActive) ?
+                            MmLargeStackSize : KERNEL_STACK_SIZE) >> PAGE_SHIFT);
     Status = MiGrowKernelStack(&MiSystem, (ULONG64)(ULONG_PTR)Thread->StackBase,
-                               (ULONG)(MmLargeStackSize >> PAGE_SHIFT), NewLimit);
+                               ReservePages, NewLimit);
     if (NT_SUCCESS(Status))
         Thread->StackLimit = (ULONG_PTR)NewLimit;
 
@@ -213,7 +222,7 @@ MmCreateProcessAddressSpace(
     Process->Vm.Instance.VmWorkingSetList = (PVOID)Native;
     Process->Vm.Instance.MinimumWorkingSetSize = (ULONG)Native->WorkingSetMinimum;
     Process->Vm.Instance.MaximumWorkingSetSize = (ULONG)Native->WorkingSetMaximum;
-    Process->AddressSpaceInitialized = 1;
+    PspSetProcessFlag(Process, PSF_ADDRESS_SPACE_INITIALIZED_BIT);
     Native->Space.CommitOwner = Process;
 
     DirectoryTableBase[0] = (ULONG_PTR)Native->Space.RootFrame << PAGE_SHIFT;
@@ -221,7 +230,7 @@ MmCreateProcessAddressSpace(
     if (!MiSessionAddProcess(Process))
     {
         Process->Vm.Instance.VmWorkingSetList = NULL;
-        Process->AddressSpaceInitialized = 0;
+        PspClearProcessFlag(Process, PSF_ADDRESS_SPACE_INITIALIZED_BIT);
         MiProcessDelete(&MiProcessManager, Native);
         ExFreePoolWithTag(Native, 'rPmM');
         DirectoryTableBase[0] = 0;
@@ -245,7 +254,7 @@ MmInitializeHandBuiltProcess(
 
     ExInitializePushLock(&Process->AddressCreationLock);
     Process->Vm.Instance.VmWorkingSetList = Current->Vm.Instance.VmWorkingSetList;
-    Process->HasAddressSpace = TRUE;
+    PspSetProcessFlag(Process, PSF_HAS_ADDRESS_SPACE_BIT);
     return STATUS_SUCCESS;
 }
 
@@ -271,38 +280,49 @@ MiSelectBottomUpBase(
     ULONG64 Floor = Space->LowestVa;
     ULONG64 Slots = MI_NT_BOTTOM_UP_SLOTS;
     ULONG64 TopDownCeiling = 0;
-    ULONG64 HighEntropyLimit;
+    ULONG64 HighEntropyUnit;
+    BOOLEAN HighEntropy;
     ULONG Seed;
 
     if (!Control->Image || !(DllCharacteristics & IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE) ||
         (Control->ImageInformation.ImageCharacteristics & IMAGE_FILE_RELOCS_STRIPPED))
     {
-        Process->MitigationFlagsValues.StackRandomizationDisabled = 1;
+        InterlockedOr((PLONG)&Process->MitigationFlags, PSP_MITIGATION_NO_STACK_RANDOMIZATION_BIT);
         return;
     }
 
     if (Control->Image64 && Space->HighestVa > MI_NT_TOP_DOWN_GAP)
         TopDownCeiling = Space->HighestVa - MI_NT_TOP_DOWN_GAP;
 
-    HighEntropyLimit = min(MI_NT_HIGH_ENTROPY_LIMIT, (TopDownCeiling + 1) / 2);
-    if (Control->Image64 && (DllCharacteristics & IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA) &&
-        HighEntropyLimit > MI_NT_HIGH_ENTROPY_FLOOR)
+    HighEntropyUnit = min(MI_NT_HIGH_ENTROPY_UNIT, (TopDownCeiling + 1) / 6) & ~(ULONG64)(MI_ALLOCATION_GRANULARITY - 1);
+    HighEntropy = Control->Image64 && (DllCharacteristics & IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA) &&
+                  HighEntropyUnit > MI_NT_HIGH_ENTROPY_FLOOR;
+    if (HighEntropy)
     {
         Floor = MI_NT_HIGH_ENTROPY_FLOOR;
-        Slots = (HighEntropyLimit - MI_NT_HIGH_ENTROPY_FLOOR) / MI_ALLOCATION_GRANULARITY;
+        Slots = (HighEntropyUnit - MI_NT_HIGH_ENTROPY_FLOOR) / MI_ALLOCATION_GRANULARITY;
     }
 
     if (Floor < Space->LowestVa || Floor + Slots * MI_ALLOCATION_GRANULARITY > Space->HighestVa)
     {
-        Process->MitigationFlagsValues.StackRandomizationDisabled = 1;
+        InterlockedOr((PLONG)&Process->MitigationFlags, PSP_MITIGATION_NO_STACK_RANDOMIZATION_BIT);
         return;
     }
 
-    if (Floor == MI_NT_HIGH_ENTROPY_FLOOR)
-        Process->MitigationFlagsValues.HighEntropyASLREnabled = 1;
-
     Seed = KeQueryPerformanceCounter(NULL).LowPart ^ (ULONG)KeQueryInterruptTime() ^ (ULONG)(ULONG_PTR)Process;
     Space->BottomUpVa = Floor + (RtlRandomEx(&Seed) % Slots) * MI_ALLOCATION_GRANULARITY;
+    if (HighEntropy)
+    {
+        InterlockedOr((PLONG)&Process->MitigationFlags, PSP_MITIGATION_HIGH_ENTROPY_ASLR_BIT);
+        Space->StackVa = Space->BottomUpVa;
+        Space->BottomUpVa += HighEntropyUnit +
+                             (RtlRandomEx(&Seed) % (HighEntropyUnit / MI_ALLOCATION_GRANULARITY)) *
+                             MI_ALLOCATION_GRANULARITY;
+        ASSERT(Space->StackVa < HighEntropyUnit);
+        ASSERT(Space->BottomUpVa >= Space->StackVa + HighEntropyUnit);
+        ASSERT(Space->BottomUpVa < 3 * HighEntropyUnit);
+        ASSERT(Space->BottomUpVa < TopDownCeiling);
+    }
 
     if (TopDownCeiling != 0)
     {
@@ -380,11 +400,6 @@ MmCreateProcessCfgBitmap(
         break;
     }
     MI_RW_RELEASE_EXCLUSIVE(&Space->Lock);
-    if (NT_SUCCESS(Status))
-    {
-        Process->VirtualSize += (SIZE_T)Size;
-        Process->PeakVirtualSize = max(Process->PeakVirtualSize, Process->VirtualSize);
-    }
     return Status;
 }
 
@@ -429,7 +444,9 @@ MmInitializeProcessAddressSpace(
     ASSERT(KPROCESS_DTB0(&Process->Pcb) != 0);
     ASSERT(Process->AddressSpaceInitialized <= 1);
 
-    Process->AddressSpaceInitialized = 2;
+    PspClearProcessFlag(Process, PSF_ADDRESS_SPACE_INITIALIZED_BIT);
+    PspSetProcessFlag(Process, PSF_ADDRESS_SPACE_READY_BIT);
+    ASSERT(Process->AddressSpaceInitialized == 2);
     ExInitializePushLock(&Process->AddressCreationLock);
     if (Process->PicoCreated)
         MiSpaceOfProcess(Process)->Granularity = PAGE_SIZE;
@@ -455,30 +472,23 @@ MmInitializeProcessAddressSpace(
             goto CloneDone;
         }
 #endif
-        if (AuditName != NULL && ProcessClone->SectionObject != NULL)
+        if (AuditName != NULL && ProcessClone->ImageFilePointer != NULL)
         {
-            Status = SeInitializeProcessAuditName(MmGetFileObjectForSection(ProcessClone->SectionObject),
-                                                  FALSE, AuditName);
+            Status = SeInitializeProcessAuditName(ProcessClone->ImageFilePointer, FALSE, AuditName);
             if (!NT_SUCCESS(Status))
                 goto CloneDone;
         }
         MiCleanAddressSpace(&Target->Space);
         Target->Space.BottomUpVa = Source->Space.BottomUpVa;
+        Target->Space.StackVa = Source->Space.StackVa;
         Target->Space.TopDownVa = Source->Space.TopDownVa;
         Status = MiCloneAddressSpace(&Source->Space, &Target->Space);
         if (NT_SUCCESS(Status))
         {
-            PMI_VAD_NODE Node;
-
             RtlCopyMemory(Process->ImageFileName, ProcessClone->ImageFileName, sizeof(Process->ImageFileName));
             Process->SectionBaseAddress = ProcessClone->SectionBaseAddress;
             Process->Peb = ProcessClone->Peb;
             Target->Peb = (ULONG64)(ULONG_PTR)Process->Peb;
-            MI_RW_ACQUIRE_SHARED(&Target->Space.Lock);
-            for (Node = MiVadFirst(&Target->Space.VadRoot); Node != NULL; Node = MiVadNext(Node))
-                Process->VirtualSize += (SIZE_T)((Node->EndingVpn - Node->StartingVpn + 1) << PAGE_SHIFT);
-            MI_RW_RELEASE_SHARED(&Target->Space.Lock);
-            Process->PeakVirtualSize = Process->VirtualSize;
             if (Process->Peb != NULL)
             {
                 KeStackAttachProcess(&Process->Pcb, &ApcState);
@@ -507,7 +517,7 @@ CloneDone:
     KeAttachProcess(&Process->Pcb);
 
     {
-        PFILE_OBJECT FileObject = MmGetFileObjectForSection(Section);
+        PFILE_OBJECT FileObject = Process->ImageFilePointer;
         UNICODE_STRING FileName = FileObject->FileName;
         PWCHAR Source;
         PCHAR Destination = (PCHAR)Process->ImageFileName;
@@ -574,7 +584,6 @@ MmCleanProcessAddressSpace(
     MiCleanAddressSpace(&Native->Space);
     Process->Vm.Instance.WorkingSetSize = 0;
     Process->Vm.Instance.WorkingSetPrivateSize = 0;
-    Process->VirtualSize = 0;
     Process->CommitCharge = 0;
 }
 
@@ -595,7 +604,25 @@ MmDeleteProcessAddressSpace(
 
     KPROCESS_DTB0(&Process->Pcb) = 0;
     KPROCESS_DTB1(&Process->Pcb) = 0;
-    Process->HasAddressSpace = FALSE;
+    PspClearProcessFlag(Process, PSF_HAS_ADDRESS_SPACE_BIT);
+}
+
+BOOLEAN
+NTAPI
+MmGetUserStackRange(
+    _In_ PEPROCESS Process,
+    _Out_ PULONG64 LowestAddress,
+    _Out_ PULONG64 HighestAddress)
+{
+    PMI_ADDRESS_SPACE Space = MiSpaceOfProcess(Process);
+
+    if (Space->StackVa == 0)
+        return FALSE;
+
+    ASSERT(Space->StackVa < Space->BottomUpVa);
+    *LowestAddress = Space->StackVa;
+    *HighestAddress = Space->BottomUpVa - 1;
+    return TRUE;
 }
 
 static
@@ -608,8 +635,18 @@ MiCreatePebOrTeb(
 {
     ULONG64 Address = 0;
     ULONG64 RegionSize = ROUND_TO_PAGES(Size);
+    ULONG64 Lowest, Highest;
     ULONG Attempts = 0;
     NTSTATUS Status;
+
+    if (MmGetUserStackRange(Process, &Lowest, &Highest) && Highest <= HighestAddress)
+    {
+        Status = MiAllocateVirtualMemoryBounded(MiSpaceOfProcess(Process), &Address, &RegionSize,
+                                                MI_MEM_RESERVE | MI_MEM_COMMIT, MI_PROT_READWRITE,
+                                                Lowest, Highest, 0, FALSE);
+        if (NT_SUCCESS(Status))
+            goto Done;
+    }
 
     do
     {
@@ -617,6 +654,7 @@ MiCreatePebOrTeb(
                                            MI_MEM_RESERVE | MI_MEM_COMMIT, MI_PROT_READWRITE, HighestAddress);
     } while (NT_SUCCESS(MiWaitForMemory(Status, &Attempts)) && Status == STATUS_NO_MEMORY);
 
+Done:
     if (NT_SUCCESS(Status))
         MiSetVadNoChange(MiSpaceOfProcess(Process), Address, TRUE);
 
@@ -1014,14 +1052,18 @@ MmSetProcessCriticalMemory(
 
 NTSTATUS
 NTAPI
-MmAdjustWorkingSetSize(
+MmAdjustWorkingSetSizeEx(
     _In_ SIZE_T WorkingSetMinimumInBytes,
     _In_ SIZE_T WorkingSetMaximumInBytes,
     _In_ ULONG SystemCache,
-    _In_ BOOLEAN IncreaseOkay)
+    _In_ BOOLEAN IncreaseOkay,
+    _In_ ULONG HardLimits)
 {
     PEPROCESS Process = PsGetCurrentProcess();
     PMI_PROCESS Native = MI_PROCESS_OF(Process);
+    MMSUPPORT_FLAGS Set = { 0 }, Clear = { 0 };
+    ULONG64 Minimum, Maximum;
+    BOOLEAN MaximumHard;
     NTSTATUS Status;
 
     UNREFERENCED_PARAMETER(IncreaseOkay);
@@ -1035,22 +1077,37 @@ MmAdjustWorkingSetSize(
         return STATUS_SUCCESS;
     }
 
-    if (WorkingSetMinimumInBytes == 0)
-        WorkingSetMinimumInBytes = (SIZE_T)Native->WorkingSetMinimum << PAGE_SHIFT;
-
-    if (WorkingSetMaximumInBytes == 0)
-        WorkingSetMaximumInBytes = (SIZE_T)Native->WorkingSetMaximum << PAGE_SHIFT;
-
-    if (WorkingSetMinimumInBytes > WorkingSetMaximumInBytes)
+    Minimum = WorkingSetMinimumInBytes ? WorkingSetMinimumInBytes >> PAGE_SHIFT : Native->WorkingSetMinimum;
+    Maximum = WorkingSetMaximumInBytes ? WorkingSetMaximumInBytes >> PAGE_SHIFT : Native->WorkingSetMaximum;
+    if (Minimum > Maximum)
         return STATUS_BAD_WORKING_SET_LIMIT;
+    Minimum = max(Minimum, MI_LOWEST_WORKING_SET_LIMIT);
+    Maximum = max(Maximum, MI_LOWEST_WORKING_SET_LIMIT);
 
-    Status = MiProcessSetWorkingSetLimits(Native, BYTES_TO_PAGES(WorkingSetMinimumInBytes),
-                                          BYTES_TO_PAGES(WorkingSetMaximumInBytes),
-                                          (BOOLEAN)Process->Vm.Instance.Flags.MaximumWorkingSetHard);
+    Set.MinimumWorkingSetHard = !!(HardLimits & QUOTA_LIMITS_HARDWS_MIN_ENABLE);
+    Set.MaximumWorkingSetHard = !!(HardLimits & QUOTA_LIMITS_HARDWS_MAX_ENABLE);
+    Clear.MinimumWorkingSetHard = !!(HardLimits & QUOTA_LIMITS_HARDWS_MIN_DISABLE);
+    Clear.MaximumWorkingSetHard = !!(HardLimits & QUOTA_LIMITS_HARDWS_MAX_DISABLE);
+    ASSERT(!(Set.EntireFlags & Clear.EntireFlags));
+    MaximumHard = Set.MaximumWorkingSetHard || (Process->Vm.Instance.Flags.MaximumWorkingSetHard && !Clear.MaximumWorkingSetHard);
+    Status = MiProcessSetWorkingSetLimits(Native, Minimum, Maximum, MaximumHard);
     if (!NT_SUCCESS(Status))
         return STATUS_BAD_WORKING_SET_LIMIT;
 
+    InterlockedOr((PLONG)&Process->Vm.Instance.Flags.EntireFlags, Set.EntireFlags);
+    InterlockedAnd((PLONG)&Process->Vm.Instance.Flags.EntireFlags, ~Clear.EntireFlags);
     Process->Vm.Instance.MinimumWorkingSetSize = (ULONG)Native->WorkingSetMinimum;
     Process->Vm.Instance.MaximumWorkingSetSize = (ULONG)Native->WorkingSetMaximum;
     return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+MmAdjustWorkingSetSize(
+    _In_ SIZE_T WorkingSetMinimumInBytes,
+    _In_ SIZE_T WorkingSetMaximumInBytes,
+    _In_ ULONG SystemCache,
+    _In_ BOOLEAN IncreaseOkay)
+{
+    return MmAdjustWorkingSetSizeEx(WorkingSetMinimumInBytes, WorkingSetMaximumInBytes, SystemCache, IncreaseOkay, 0);
 }

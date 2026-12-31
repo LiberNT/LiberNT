@@ -63,7 +63,9 @@ static const PageInfo Pages[] =
       L"lockscreen;screensaver" },
     { PageId::Fonts, IDS_PAGE_FONTS, L"text_font_20_regular", PageId::Personalization, BuildFonts, L"fonts" },
     { PageId::InstalledApps, IDS_PAGE_INSTALLED, L"apps_list_20_regular", PageId::Apps, BuildInstalledApps,
-      L"appsfeatures;appsfeatures-app" },
+      L"appsfeatures" },
+    { PageId::InstalledApp, IDS_PAGE_INSTALLED, L"apps_20_regular", PageId::InstalledApps, BuildInstalledApp,
+      L"appsfeatures-app" },
     { PageId::DefaultApps, IDS_PAGE_DEFAULT_APPS, L"apps_add_in_20_regular", PageId::Apps, BuildDefaultApps,
       L"defaultapps" },
     { PageId::DefaultApp, IDS_PAGE_DEFAULT_APPS, L"apps_20_regular", PageId::DefaultApps, BuildDefaultApp, NULL },
@@ -81,6 +83,8 @@ static const PageInfo Pages[] =
       L"dateandtime" },
     { PageId::Language, IDS_PAGE_LANGUAGE, L"local_language_20_regular", PageId::Time, BuildLanguage,
       L"regionlanguage;regionformatting;keyboard" },
+    { PageId::LanguageOptions, IDS_PAGE_LANGUAGE_OPTIONS, L"keyboard_20_regular", PageId::Language,
+      BuildLanguageOptions, L"languageoptions" },
 };
 
 const PageInfo *

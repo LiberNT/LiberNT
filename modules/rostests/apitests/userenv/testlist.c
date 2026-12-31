@@ -10,6 +10,7 @@ extern void func_GetProfileDirs(void);
 extern void func_LoadUserProfile(void);
 extern void func_ProfileCreation(void);
 extern void func_SystemProfileLocalLow(void);
+extern void func_UserPath(void);
 
 const struct test winetest_testlist[] =
 {
@@ -21,5 +22,6 @@ const struct test winetest_testlist[] =
     { "LoadUserProfile", func_LoadUserProfile },
     { "ProfileCreation", func_ProfileCreation },
     { "SystemProfileLocalLow", func_SystemProfileLocalLow },
+    { "UserPath", func_UserPath },
     { 0, 0 }
 };

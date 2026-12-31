@@ -62,6 +62,8 @@ typedef struct _PCI_DEVICE
     ULONG MsixPbaOffset;
     // Power Management capability offset (0 if none)
     UCHAR PmCapability;
+    // Interrupt time (100 ns units) of the last low-power PMCSR write
+    ULONGLONG LowPowerWriteTime;
     // Whether this device has an interrupt connected
     BOOLEAN InterruptConnected;
     // Whether MSI has been allocated/enabled for this device
@@ -540,6 +542,12 @@ PciSetPowerLevel(
 DEVICE_POWER_STATE
 PciGetPowerLevel(
     _In_ PPCI_DEVICE Device);
+
+NTSTATUS
+PciPdoEnsureD0ForStart(
+    _In_ PPCI_DEVICE Device,
+    _In_ DEVICE_POWER_STATE TrackedPowerState,
+    _Out_ PBOOLEAN Woke);
 
 VOID
 PciSaveDeviceConfig(

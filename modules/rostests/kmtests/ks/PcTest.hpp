@@ -35,6 +35,11 @@ extern PCFILTER_DESCRIPTOR WaveFilter;
 
 typedef NTSTATUS PCT_START(_In_ PDEVICE_OBJECT DeviceObject, _In_ PIRP Irp, _In_ PRESOURCELIST ResourceList);
 
+/* Starts an adapter device without a filter; KavDelete follows in any case */
+BOOLEAN
+AdapterRun(
+    _In_ PCT_START *Start);
+
 /* Starts an adapter device, whose routine installs a port, and opens its filter; AdapterEnd follows in any case */
 BOOLEAN
 AdapterBegin(

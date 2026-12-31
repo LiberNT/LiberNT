@@ -4,1207 +4,706 @@
  * PURPOSE:           Security descriptor functions
  * FILE:              lib/rtl/sd.c
  * PROGRAMER:         David Welch <welch@cwcom.net>
+ * COPYRIGHT:         Copyright 2026 LiberNT
  */
 
-/* INCLUDES *****************************************************************/
-
 #include <rtl.h>
-#include "../../ntos/include/internal/se.h"
 #define NDEBUG
 #include <debug.h>
 
-/* PRIVATE FUNCTIONS **********************************************************/
+#define RTLP_SETTABLE_CONTROL \
+    (SE_DACL_UNTRUSTED | SE_SERVER_SECURITY | SE_DACL_AUTO_INHERIT_REQ | SE_SACL_AUTO_INHERIT_REQ | \
+     SE_DACL_AUTO_INHERITED | SE_SACL_AUTO_INHERITED | SE_DACL_PROTECTED | SE_SACL_PROTECTED)
 
+typedef struct _RTLP_SD_PARTS
+{
+    PSID Owner;
+    PSID Group;
+    PACL Sacl;
+    PACL Dacl;
+    ULONG OwnerSize;
+    ULONG GroupSize;
+    ULONG SaclSize;
+    ULONG DaclSize;
+} RTLP_SD_PARTS, *PRTLP_SD_PARTS;
+
+C_ASSERT(RTLP_SETTABLE_CONTROL == 0x3FC0);
+C_ASSERT(sizeof(SECURITY_DESCRIPTOR_RELATIVE) == 20);
+C_ASSERT(FIELD_OFFSET(SECURITY_DESCRIPTOR_RELATIVE, Control) == FIELD_OFFSET(SECURITY_DESCRIPTOR, Control));
+
+FORCEINLINE
 BOOLEAN
-NTAPI
-RtlpValidateSDOffsetAndSize(IN ULONG Offset,
-                            IN ULONG Length,
-                            IN ULONG MinLength,
-                            OUT PULONG MaxLength)
+RtlpIsSelfRelative(
+    _In_ PSECURITY_DESCRIPTOR SecurityDescriptor)
 {
-    /* Assume failure */
-    *MaxLength = 0;
-
-    /* Reject out of bounds lengths */
-    if (Offset < sizeof(SECURITY_DESCRIPTOR_RELATIVE)) return FALSE;
-    if (Offset >= Length) return FALSE;
-
-    /* Reject insufficient lengths */
-    if ((Length - Offset) < MinLength) return FALSE;
-
-    /* Reject unaligned offsets */
-    if (ALIGN_DOWN(Offset, ULONG) != Offset) return FALSE;
-
-    /* Return length that is safe to read */
-    *MaxLength = Length - Offset;
-    return TRUE;
+    return (((PISECURITY_DESCRIPTOR)SecurityDescriptor)->Control & SE_SELF_RELATIVE) != 0;
 }
 
+FORCEINLINE
+PVOID
+RtlpRelativePart(
+    _In_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _In_ ULONG Offset)
+{
+    return Offset ? (PUCHAR)SecurityDescriptor + Offset : NULL;
+}
+
+static
 VOID
-NTAPI
-RtlpQuerySecurityDescriptor(IN PSECURITY_DESCRIPTOR SecurityDescriptor,
-                            OUT PSID *Owner,
-                            OUT PULONG OwnerSize,
-                            OUT PSID *PrimaryGroup,
-                            OUT PULONG PrimaryGroupSize,
-                            OUT PACL *Dacl,
-                            OUT PULONG DaclSize,
-                            OUT PACL *Sacl,
-                            OUT PULONG SaclSize)
+RtlpGetParts(
+    _In_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _Out_ PRTLP_SD_PARTS Parts)
 {
-    PAGED_CODE_RTL();
+    PISECURITY_DESCRIPTOR_RELATIVE Relative = SecurityDescriptor;
+    PISECURITY_DESCRIPTOR Absolute = SecurityDescriptor;
 
-    /* Get the owner */
-    *Owner = SepGetOwnerFromDescriptor(SecurityDescriptor);
-    if (*Owner)
+    RtlZeroMemory(Parts, sizeof(*Parts));
+    if (RtlpIsSelfRelative(SecurityDescriptor))
     {
-        /* There's an owner, so align the size */
-        *OwnerSize = ROUND_UP(RtlLengthSid(*Owner), sizeof(ULONG));
+        Parts->Owner = RtlpRelativePart(Relative, Relative->Owner);
+        Parts->Group = RtlpRelativePart(Relative, Relative->Group);
+        if (Relative->Control & SE_SACL_PRESENT)
+            Parts->Sacl = RtlpRelativePart(Relative, Relative->Sacl);
+        if (Relative->Control & SE_DACL_PRESENT)
+            Parts->Dacl = RtlpRelativePart(Relative, Relative->Dacl);
     }
     else
     {
-        /* No owner, no size */
-        *OwnerSize = 0;
+        Parts->Owner = Absolute->Owner;
+        Parts->Group = Absolute->Group;
+        if (Absolute->Control & SE_SACL_PRESENT)
+            Parts->Sacl = Absolute->Sacl;
+        if (Absolute->Control & SE_DACL_PRESENT)
+            Parts->Dacl = Absolute->Dacl;
     }
 
-    /* Get the group */
-    *PrimaryGroup = SepGetGroupFromDescriptor(SecurityDescriptor);
-    if (*PrimaryGroup)
-    {
-        /* There's a group, so align the size */
-        *PrimaryGroupSize = ROUND_UP(RtlLengthSid(*PrimaryGroup), sizeof(ULONG));
-    }
-    else
-    {
-        /* No group, no size */
-        *PrimaryGroupSize = 0;
-    }
-
-    /* Get the DACL */
-    *Dacl = SepGetDaclFromDescriptor(SecurityDescriptor);
-    if (*Dacl)
-    {
-        /* There's a DACL, align the size */
-        *DaclSize = ROUND_UP((*Dacl)->AclSize, sizeof(ULONG));
-    }
-    else
-    {
-        /* No DACL, no size */
-        *DaclSize = 0;
-    }
-
-    /* Get the SACL */
-    *Sacl = SepGetSaclFromDescriptor(SecurityDescriptor);
-    if (*Sacl)
-    {
-        /* There's a SACL, align the size */
-        *SaclSize = ROUND_UP((*Sacl)->AclSize, sizeof(ULONG));
-    }
-    else
-    {
-        /* No SACL, no size */
-        *SaclSize = 0;
-    }
+    if (Parts->Owner)
+        Parts->OwnerSize = (ULONG)ROUND_UP(RtlLengthSid(Parts->Owner), sizeof(ULONG));
+    if (Parts->Group)
+        Parts->GroupSize = (ULONG)ROUND_UP(RtlLengthSid(Parts->Group), sizeof(ULONG));
+    if (Parts->Sacl)
+        Parts->SaclSize = (ULONG)ROUND_UP(Parts->Sacl->AclSize, sizeof(ULONG));
+    if (Parts->Dacl)
+        Parts->DaclSize = (ULONG)ROUND_UP(Parts->Dacl->AclSize, sizeof(ULONG));
 }
 
-/* PUBLIC FUNCTIONS ***********************************************************/
+static
+ULONG
+RtlpPartsSize(
+    _In_ const RTLP_SD_PARTS *Parts)
+{
+    return Parts->OwnerSize + Parts->GroupSize + Parts->SaclSize + Parts->DaclSize;
+}
 
-/*
- * @implemented
- */
 NTSTATUS
 NTAPI
-RtlCreateSecurityDescriptor(IN PSECURITY_DESCRIPTOR SecurityDescriptor,
-                            IN ULONG Revision)
+RtlCreateSecurityDescriptor(
+    _Out_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _In_ ULONG Revision)
 {
-    PISECURITY_DESCRIPTOR Sd = (PISECURITY_DESCRIPTOR)SecurityDescriptor;
-    PAGED_CODE_RTL();
+    if (Revision != SECURITY_DESCRIPTOR_REVISION)
+        return STATUS_UNKNOWN_REVISION;
 
-    /* Fail on invalid revisions */
-    if (Revision != SECURITY_DESCRIPTOR_REVISION) return STATUS_UNKNOWN_REVISION;
-
-    /* Setup an empty SD */
-    RtlZeroMemory(Sd, sizeof(*Sd));
-    Sd->Revision = SECURITY_DESCRIPTOR_REVISION;
-
-    /* All good */
+    RtlZeroMemory(SecurityDescriptor, sizeof(SECURITY_DESCRIPTOR));
+    ((PISECURITY_DESCRIPTOR)SecurityDescriptor)->Revision = SECURITY_DESCRIPTOR_REVISION;
     return STATUS_SUCCESS;
 }
 
-/*
- * @implemented
- */
 NTSTATUS
 NTAPI
-RtlCreateSecurityDescriptorRelative(IN PISECURITY_DESCRIPTOR_RELATIVE SecurityDescriptor,
-                                    IN ULONG Revision)
+RtlCreateSecurityDescriptorRelative(
+    _Out_ PISECURITY_DESCRIPTOR_RELATIVE SecurityDescriptor,
+    _In_ ULONG Revision)
 {
-    PAGED_CODE_RTL();
+    if (Revision != SECURITY_DESCRIPTOR_REVISION)
+        return STATUS_UNKNOWN_REVISION;
 
-    /* Fail on invalid revisions */
-    if (Revision != SECURITY_DESCRIPTOR_REVISION) return STATUS_UNKNOWN_REVISION;
-
-    /* Setup an empty SD */
     RtlZeroMemory(SecurityDescriptor, sizeof(*SecurityDescriptor));
     SecurityDescriptor->Revision = SECURITY_DESCRIPTOR_REVISION;
     SecurityDescriptor->Control = SE_SELF_RELATIVE;
-
-    /* All good */
     return STATUS_SUCCESS;
 }
 
-/*
- * @implemented
- */
 ULONG
 NTAPI
-RtlLengthSecurityDescriptor(IN PSECURITY_DESCRIPTOR SecurityDescriptor)
+RtlLengthSecurityDescriptor(
+    _In_ PSECURITY_DESCRIPTOR SecurityDescriptor)
 {
-    PISECURITY_DESCRIPTOR Sd;
-    PSID Owner, Group;
-    PACL Sacl, Dacl;
-    ULONG Length;
-    PAGED_CODE_RTL();
+    RTLP_SD_PARTS Parts;
 
-    /* Start with the initial length of the SD itself */
-    Sd = (PISECURITY_DESCRIPTOR)SecurityDescriptor;
-    if (Sd->Control & SE_SELF_RELATIVE)
-    {
-        Length = sizeof(SECURITY_DESCRIPTOR_RELATIVE);
-    }
+    RtlpGetParts(SecurityDescriptor, &Parts);
+    return RtlpPartsSize(&Parts) +
+           (RtlpIsSelfRelative(SecurityDescriptor) ? sizeof(SECURITY_DESCRIPTOR_RELATIVE) : sizeof(SECURITY_DESCRIPTOR));
+}
+
+static
+NTSTATUS
+RtlpGetSid(
+    _In_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _In_ BOOLEAN WantGroup,
+    _Out_ PSID *Sid,
+    _Out_ PBOOLEAN Defaulted)
+{
+    PISECURITY_DESCRIPTOR_RELATIVE Relative = SecurityDescriptor;
+    PISECURITY_DESCRIPTOR Absolute = SecurityDescriptor;
+
+    if (Absolute->Revision != SECURITY_DESCRIPTOR_REVISION)
+        return STATUS_UNKNOWN_REVISION;
+
+    if (RtlpIsSelfRelative(SecurityDescriptor))
+        *Sid = RtlpRelativePart(Relative, WantGroup ? Relative->Group : Relative->Owner);
     else
-    {
-        Length = sizeof(SECURITY_DESCRIPTOR);
-    }
-
-    /* Add the length of the individual subcomponents */
-    Owner = SepGetOwnerFromDescriptor(Sd);
-    if (Owner) Length += ROUND_UP(RtlLengthSid(Owner), sizeof(ULONG));
-    Group = SepGetGroupFromDescriptor(Sd);
-    if (Group) Length += ROUND_UP(RtlLengthSid(Group), sizeof(ULONG));
-    Dacl = SepGetDaclFromDescriptor(Sd);
-    if (Dacl) Length += ROUND_UP(Dacl->AclSize, sizeof(ULONG));
-    Sacl = SepGetSaclFromDescriptor(Sd);
-    if (Sacl) Length += ROUND_UP(Sacl->AclSize, sizeof(ULONG));
-
-    /* Return the final length */
-    return Length;
-}
-
-/*
- * @implemented
- */
-NTSTATUS
-NTAPI
-RtlGetDaclSecurityDescriptor(IN PSECURITY_DESCRIPTOR SecurityDescriptor,
-                             OUT PBOOLEAN DaclPresent,
-                             OUT PACL* Dacl,
-                             OUT PBOOLEAN DaclDefaulted)
-{
-    PISECURITY_DESCRIPTOR Sd = (PISECURITY_DESCRIPTOR)SecurityDescriptor;
-    PAGED_CODE_RTL();
-
-    /* Fail on invalid revisions */
-    if (Sd->Revision != SECURITY_DESCRIPTOR_REVISION) return STATUS_UNKNOWN_REVISION;
-
-    /* Is there a DACL? */
-    *DaclPresent = (Sd->Control & SE_DACL_PRESENT) == SE_DACL_PRESENT;
-    if (*DaclPresent)
-    {
-        /* Yes, return it, and check if defaulted */
-        *Dacl = SepGetDaclFromDescriptor(Sd);
-        *DaclDefaulted = (Sd->Control & SE_DACL_DEFAULTED) == SE_DACL_DEFAULTED;
-    }
-
-    /* All good */
+        *Sid = WantGroup ? Absolute->Group : Absolute->Owner;
+    *Defaulted = (Absolute->Control & (WantGroup ? SE_GROUP_DEFAULTED : SE_OWNER_DEFAULTED)) != 0;
     return STATUS_SUCCESS;
 }
 
-/*
- * @implemented
- */
+static
 NTSTATUS
-NTAPI
-RtlGetSaclSecurityDescriptor(IN PSECURITY_DESCRIPTOR SecurityDescriptor,
-                             OUT PBOOLEAN SaclPresent,
-                             OUT PACL* Sacl,
-                             OUT PBOOLEAN SaclDefaulted)
+RtlpGetAcl(
+    _In_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _In_ BOOLEAN WantSacl,
+    _Out_ PBOOLEAN Present,
+    _Out_ PACL *Acl,
+    _Out_ PBOOLEAN Defaulted)
 {
-    PISECURITY_DESCRIPTOR Sd = (PISECURITY_DESCRIPTOR)SecurityDescriptor;
-    PAGED_CODE_RTL();
+    PISECURITY_DESCRIPTOR_RELATIVE Relative = SecurityDescriptor;
+    PISECURITY_DESCRIPTOR Absolute = SecurityDescriptor;
 
-    /* Fail on invalid revisions */
-    if (Sd->Revision != SECURITY_DESCRIPTOR_REVISION) return STATUS_UNKNOWN_REVISION;
+    if (Absolute->Revision != SECURITY_DESCRIPTOR_REVISION)
+        return STATUS_UNKNOWN_REVISION;
 
-    /* Is there a SACL? */
-    *SaclPresent = (Sd->Control & SE_SACL_PRESENT) == SE_SACL_PRESENT;
-    if (*SaclPresent)
-    {
-        /* Yes, return it, and check if defaulted */
-        *Sacl = SepGetSaclFromDescriptor(Sd);
-        *SaclDefaulted = (Sd->Control & SE_SACL_DEFAULTED) == SE_SACL_DEFAULTED;
-    }
-
-    /* All good */
-    return STATUS_SUCCESS;
-}
-
-/*
- * @implemented
- */
-NTSTATUS
-NTAPI
-RtlGetOwnerSecurityDescriptor(IN PSECURITY_DESCRIPTOR SecurityDescriptor,
-                              OUT PSID* Owner,
-                              OUT PBOOLEAN OwnerDefaulted)
-{
-    PISECURITY_DESCRIPTOR Sd = (PISECURITY_DESCRIPTOR)SecurityDescriptor;
-    PAGED_CODE_RTL();
-
-    /* Fail on invalid revision */
-    if (Sd->Revision != SECURITY_DESCRIPTOR_REVISION) return STATUS_UNKNOWN_REVISION;
-
-    /* Get the owner and if defaulted */
-    *Owner = SepGetOwnerFromDescriptor(Sd);
-    *OwnerDefaulted = (Sd->Control & SE_OWNER_DEFAULTED) == SE_OWNER_DEFAULTED;
-
-    /* All good */
-    return STATUS_SUCCESS;
-}
-
-/*
- * @implemented
- */
-NTSTATUS
-NTAPI
-RtlGetGroupSecurityDescriptor(IN PSECURITY_DESCRIPTOR SecurityDescriptor,
-                              OUT PSID* Group,
-                              OUT PBOOLEAN GroupDefaulted)
-{
-    PISECURITY_DESCRIPTOR Sd = (PISECURITY_DESCRIPTOR)SecurityDescriptor;
-    PAGED_CODE_RTL();
-
-    /* Fail on invalid revision */
-    if (Sd->Revision != SECURITY_DESCRIPTOR_REVISION) return STATUS_UNKNOWN_REVISION;
-
-    /* Get the group and if defaulted */
-    *Group = SepGetGroupFromDescriptor(Sd);
-    *GroupDefaulted = (Sd->Control & SE_GROUP_DEFAULTED) == SE_GROUP_DEFAULTED;
-
-    /* All good */
-    return STATUS_SUCCESS;
-}
-
-/*
- * @implemented
- */
-NTSTATUS
-NTAPI
-RtlSetDaclSecurityDescriptor(IN OUT PSECURITY_DESCRIPTOR SecurityDescriptor,
-                             IN BOOLEAN DaclPresent,
-                             IN PACL Dacl,
-                             IN BOOLEAN DaclDefaulted)
-{
-    PISECURITY_DESCRIPTOR Sd = (PISECURITY_DESCRIPTOR)SecurityDescriptor;
-    PAGED_CODE_RTL();
-
-    /* Fail on invalid revision */
-    if (Sd->Revision != SECURITY_DESCRIPTOR_REVISION) return STATUS_UNKNOWN_REVISION;
-
-    /* Fail on relative descriptors */
-    if (Sd->Control & SE_SELF_RELATIVE) return STATUS_INVALID_SECURITY_DESCR;
-
-    /* Is there a DACL? */
-    if (!DaclPresent)
-    {
-        /* Caller is destroying the DACL, unset the flag and we're done */
-        Sd->Control = Sd->Control & ~SE_DACL_PRESENT;
+    *Present = (Absolute->Control & (WantSacl ? SE_SACL_PRESENT : SE_DACL_PRESENT)) != 0;
+    if (!*Present)
         return STATUS_SUCCESS;
-    }
 
-    /* Caller is setting a new DACL, set the pointer and flag */
-    Sd->Dacl = Dacl;
-    Sd->Control |= SE_DACL_PRESENT;
-
-    /* Set if defaulted */
-    Sd->Control &= ~SE_DACL_DEFAULTED;
-    if (DaclDefaulted) Sd->Control |= SE_DACL_DEFAULTED;
-
-    /* All good */
+    if (RtlpIsSelfRelative(SecurityDescriptor))
+        *Acl = RtlpRelativePart(Relative, WantSacl ? Relative->Sacl : Relative->Dacl);
+    else
+        *Acl = WantSacl ? Absolute->Sacl : Absolute->Dacl;
+    *Defaulted = (Absolute->Control & (WantSacl ? SE_SACL_DEFAULTED : SE_DACL_DEFAULTED)) != 0;
     return STATUS_SUCCESS;
 }
 
-/*
- * @implemented
- */
 NTSTATUS
 NTAPI
-RtlSetSaclSecurityDescriptor(IN OUT PSECURITY_DESCRIPTOR SecurityDescriptor,
-                             IN BOOLEAN SaclPresent,
-                             IN PACL Sacl,
-                             IN BOOLEAN SaclDefaulted)
+RtlGetOwnerSecurityDescriptor(
+    _In_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _Out_ PSID *Owner,
+    _Out_ PBOOLEAN OwnerDefaulted)
 {
-    PISECURITY_DESCRIPTOR Sd = (PISECURITY_DESCRIPTOR)SecurityDescriptor;
-    PAGED_CODE_RTL();
-
-    /* Fail on invalid revision */
-    if (Sd->Revision != SECURITY_DESCRIPTOR_REVISION) return STATUS_UNKNOWN_REVISION;
-
-    /* Fail on relative descriptors */
-    if (Sd->Control & SE_SELF_RELATIVE) return STATUS_INVALID_SECURITY_DESCR;
-
-    /* Is there a SACL? */
-    if (!SaclPresent)
-    {
-        /* Caller is clearing the SACL, unset the flag and we're done */
-        Sd->Control = Sd->Control & ~SE_SACL_PRESENT;
-        return STATUS_SUCCESS;
-    }
-
-    /* Caller is setting a new SACL, set it and the flag */
-    Sd->Sacl = Sacl;
-    Sd->Control |= SE_SACL_PRESENT;
-
-    /* Set if defaulted */
-    Sd->Control &= ~SE_SACL_DEFAULTED;
-    if (SaclDefaulted) Sd->Control |= SE_SACL_DEFAULTED;
-
-    /* All good */
-    return STATUS_SUCCESS;
+    return RtlpGetSid(SecurityDescriptor, FALSE, Owner, OwnerDefaulted);
 }
 
-/*
- * @implemented
- */
 NTSTATUS
 NTAPI
-RtlSetOwnerSecurityDescriptor(IN OUT PSECURITY_DESCRIPTOR SecurityDescriptor,
-                              IN PSID Owner,
-                              IN BOOLEAN OwnerDefaulted)
+RtlGetGroupSecurityDescriptor(
+    _In_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _Out_ PSID *Group,
+    _Out_ PBOOLEAN GroupDefaulted)
 {
-    PISECURITY_DESCRIPTOR Sd = (PISECURITY_DESCRIPTOR)SecurityDescriptor;
-    PAGED_CODE_RTL();
-
-    /* Fail on invalid revision */
-    if (Sd->Revision != SECURITY_DESCRIPTOR_REVISION) return STATUS_UNKNOWN_REVISION;
-
-    /* Fail on relative descriptors */
-    if (Sd->Control & SE_SELF_RELATIVE) return STATUS_INVALID_SECURITY_DESCR;
-
-    /* Owner being set or cleared */
-    Sd->Owner = Owner;
-
-    /* Set if defaulted */
-    Sd->Control &= ~SE_OWNER_DEFAULTED;
-    if (OwnerDefaulted) Sd->Control |= SE_OWNER_DEFAULTED;
-
-    /* All good */
-    return STATUS_SUCCESS;
+    return RtlpGetSid(SecurityDescriptor, TRUE, Group, GroupDefaulted);
 }
 
-/*
- * @implemented
- */
 NTSTATUS
 NTAPI
-RtlSetGroupSecurityDescriptor(IN OUT PSECURITY_DESCRIPTOR SecurityDescriptor,
-                              IN PSID Group,
-                              IN BOOLEAN GroupDefaulted)
+RtlGetDaclSecurityDescriptor(
+    _In_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _Out_ PBOOLEAN DaclPresent,
+    _Out_ PACL *Dacl,
+    _Out_ PBOOLEAN DaclDefaulted)
 {
-    PISECURITY_DESCRIPTOR Sd = (PISECURITY_DESCRIPTOR)SecurityDescriptor;
-    PAGED_CODE_RTL();
-
-    /* Fail on invalid revision */
-    if (Sd->Revision != SECURITY_DESCRIPTOR_REVISION) return STATUS_UNKNOWN_REVISION;
-
-    /* Fail on relative descriptors */
-    if (Sd->Control & SE_SELF_RELATIVE) return STATUS_INVALID_SECURITY_DESCR;
-
-    /* Group being set or cleared */
-    Sd->Group = Group;
-
-    /* Set if defaulted */
-    Sd->Control &= ~SE_GROUP_DEFAULTED;
-    if (GroupDefaulted) Sd->Control |= SE_GROUP_DEFAULTED;
-
-    /* All good */
-    return STATUS_SUCCESS;
+    return RtlpGetAcl(SecurityDescriptor, FALSE, DaclPresent, Dacl, DaclDefaulted);
 }
 
-/*
- * @implemented
- */
 NTSTATUS
 NTAPI
-RtlGetControlSecurityDescriptor(IN PSECURITY_DESCRIPTOR SecurityDescriptor,
-                                OUT PSECURITY_DESCRIPTOR_CONTROL Control,
-                                OUT PULONG Revision)
+RtlGetSaclSecurityDescriptor(
+    _In_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _Out_ PBOOLEAN SaclPresent,
+    _Out_ PACL *Sacl,
+    _Out_ PBOOLEAN SaclDefaulted)
 {
-    PISECURITY_DESCRIPTOR Sd = (PISECURITY_DESCRIPTOR)SecurityDescriptor;
-    PAGED_CODE_RTL();
-
-    /* Read current revision, even if invalid */
-    *Revision = Sd->Revision;
-
-    /* Fail on invalid revision */
-    if (Sd->Revision != SECURITY_DESCRIPTOR_REVISION) return STATUS_UNKNOWN_REVISION;
-
-    /* Read current control */
-    *Control = Sd->Control;
-
-    /* All good */
-    return STATUS_SUCCESS;
+    return RtlpGetAcl(SecurityDescriptor, TRUE, SaclPresent, Sacl, SaclDefaulted);
 }
 
-/*
- * @implemented
- */
+static
 NTSTATUS
-NTAPI
-RtlSetControlSecurityDescriptor(IN PSECURITY_DESCRIPTOR SecurityDescriptor,
-                                IN SECURITY_DESCRIPTOR_CONTROL ControlBitsOfInterest,
-                                IN SECURITY_DESCRIPTOR_CONTROL ControlBitsToSet)
+RtlpCheckWritable(
+    _In_ PISECURITY_DESCRIPTOR SecurityDescriptor)
 {
-    PISECURITY_DESCRIPTOR Sd = (PISECURITY_DESCRIPTOR)SecurityDescriptor;
-
-    /* Check for invalid bits */
-    if ((ControlBitsOfInterest & ~(SE_DACL_UNTRUSTED |
-                                   SE_SERVER_SECURITY |
-                                   SE_DACL_AUTO_INHERIT_REQ |
-                                   SE_SACL_AUTO_INHERIT_REQ |
-                                   SE_DACL_AUTO_INHERITED |
-                                   SE_SACL_AUTO_INHERITED |
-                                   SE_DACL_PROTECTED |
-                                   SE_SACL_PROTECTED)) ||
-        (ControlBitsToSet & ~ControlBitsOfInterest))
-    {
-        /* Fail */
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    /* Zero the 'bits of interest' */
-    Sd->Control &= ~ControlBitsOfInterest;
-
-    /* Set the 'bits to set' */
-    Sd->Control |= (ControlBitsToSet & ControlBitsOfInterest);
-
-    /* All good */
-    return STATUS_SUCCESS;
+    if (SecurityDescriptor->Revision != SECURITY_DESCRIPTOR_REVISION)
+        return STATUS_UNKNOWN_REVISION;
+    return SecurityDescriptor->Control & SE_SELF_RELATIVE ? STATUS_INVALID_SECURITY_DESCR : STATUS_SUCCESS;
 }
 
-/*
- * @implemented
- */
-BOOLEAN
-NTAPI
-RtlGetSecurityDescriptorRMControl(IN PSECURITY_DESCRIPTOR SecurityDescriptor,
-                                  OUT PUCHAR RMControl)
-{
-    PISECURITY_DESCRIPTOR Sd = (PISECURITY_DESCRIPTOR)SecurityDescriptor;
-    PAGED_CODE_RTL();
-
-    /* Check if there's no valid RM control */
-    if (!(Sd->Control & SE_RM_CONTROL_VALID))
-    {
-        /* Fail and return nothing */
-        *RMControl = 0;
-        return FALSE;
-    }
-
-    /* Return it, ironically the member is "should be zero" */
-    *RMControl = Sd->Sbz1;
-    return TRUE;
-}
-
-/*
- * @implemented
- */
+static
 VOID
-NTAPI
-RtlSetSecurityDescriptorRMControl(IN PSECURITY_DESCRIPTOR SecurityDescriptor,
-                                  IN PUCHAR RMControl)
+RtlpSetControlBit(
+    _Inout_ PISECURITY_DESCRIPTOR SecurityDescriptor,
+    _In_ SECURITY_DESCRIPTOR_CONTROL Bit,
+    _In_ BOOLEAN Set)
 {
-    PISECURITY_DESCRIPTOR Sd = (PISECURITY_DESCRIPTOR)SecurityDescriptor;
-    PAGED_CODE_RTL();
-
-    /* RM Control is being cleared or set */
-    if (!RMControl)
-    {
-        /* Clear it */
-        Sd->Control &= ~SE_RM_CONTROL_VALID;
-        Sd->Sbz1 = 0;
-    }
+    if (Set)
+        SecurityDescriptor->Control |= Bit;
     else
-    {
-        /* Set it */
-        Sd->Control |= SE_RM_CONTROL_VALID;
-        Sd->Sbz1 = *RMControl;
-    }
+        SecurityDescriptor->Control &= ~Bit;
 }
 
-/*
- * @implemented
- */
 NTSTATUS
 NTAPI
-RtlSetAttributesSecurityDescriptor(IN PSECURITY_DESCRIPTOR SecurityDescriptor,
-                                   IN SECURITY_DESCRIPTOR_CONTROL Control,
-                                   OUT PULONG Revision)
+RtlSetOwnerSecurityDescriptor(
+    _Inout_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _In_opt_ PSID Owner,
+    _In_ BOOLEAN OwnerDefaulted)
 {
-    PISECURITY_DESCRIPTOR Sd = (PISECURITY_DESCRIPTOR)SecurityDescriptor;
-    PAGED_CODE_RTL();
+    PISECURITY_DESCRIPTOR Target = SecurityDescriptor;
+    NTSTATUS Status = RtlpCheckWritable(Target);
 
-    /* Always return revision, even if invalid */
-    *Revision = Sd->Revision;
+    if (!NT_SUCCESS(Status))
+        return Status;
 
-    /* Fail on invalid revision */
-    if (Sd->Revision != SECURITY_DESCRIPTOR_REVISION) return STATUS_UNKNOWN_REVISION;
+    Target->Owner = Owner;
+    RtlpSetControlBit(Target, SE_OWNER_DEFAULTED, OwnerDefaulted);
+    return STATUS_SUCCESS;
+}
 
-    /* Mask out flags which are not attributes */
-    Control &= SE_DACL_UNTRUSTED |
-               SE_SERVER_SECURITY |
-               SE_DACL_AUTO_INHERIT_REQ |
-               SE_SACL_AUTO_INHERIT_REQ |
-               SE_DACL_AUTO_INHERITED |
-               SE_SACL_AUTO_INHERITED |
-               SE_DACL_PROTECTED |
-               SE_SACL_PROTECTED;
+NTSTATUS
+NTAPI
+RtlSetGroupSecurityDescriptor(
+    _Inout_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _In_opt_ PSID Group,
+    _In_opt_ BOOLEAN GroupDefaulted)
+{
+    PISECURITY_DESCRIPTOR Target = SecurityDescriptor;
+    NTSTATUS Status = RtlpCheckWritable(Target);
 
-    /* Call the newer API */
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Target->Group = Group;
+    RtlpSetControlBit(Target, SE_GROUP_DEFAULTED, GroupDefaulted);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+RtlSetDaclSecurityDescriptor(
+    _Inout_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _In_ BOOLEAN DaclPresent,
+    _In_opt_ PACL Dacl,
+    _In_opt_ BOOLEAN DaclDefaulted)
+{
+    PISECURITY_DESCRIPTOR Target = SecurityDescriptor;
+    NTSTATUS Status = RtlpCheckWritable(Target);
+
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    RtlpSetControlBit(Target, SE_DACL_PRESENT, DaclPresent);
+    if (DaclPresent)
+    {
+        Target->Dacl = Dacl;
+        RtlpSetControlBit(Target, SE_DACL_DEFAULTED, DaclDefaulted);
+    }
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+RtlSetSaclSecurityDescriptor(
+    _Inout_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _In_ BOOLEAN SaclPresent,
+    _In_ PACL Sacl,
+    _In_ BOOLEAN SaclDefaulted)
+{
+    PISECURITY_DESCRIPTOR Target = SecurityDescriptor;
+    NTSTATUS Status = RtlpCheckWritable(Target);
+
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    RtlpSetControlBit(Target, SE_SACL_PRESENT, SaclPresent);
+    if (SaclPresent)
+    {
+        Target->Sacl = Sacl;
+        RtlpSetControlBit(Target, SE_SACL_DEFAULTED, SaclDefaulted);
+    }
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+RtlGetControlSecurityDescriptor(
+    _In_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _Out_ PSECURITY_DESCRIPTOR_CONTROL Control,
+    _Out_ PULONG Revision)
+{
+    PISECURITY_DESCRIPTOR Source = SecurityDescriptor;
+
+    *Revision = Source->Revision;
+    if (Source->Revision != SECURITY_DESCRIPTOR_REVISION)
+        return STATUS_UNKNOWN_REVISION;
+
+    *Control = Source->Control;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+RtlSetControlSecurityDescriptor(
+    _Inout_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _In_ SECURITY_DESCRIPTOR_CONTROL ControlBitsOfInterest,
+    _In_ SECURITY_DESCRIPTOR_CONTROL ControlBitsToSet)
+{
+    PISECURITY_DESCRIPTOR Target = SecurityDescriptor;
+
+    if ((ControlBitsOfInterest & ~RTLP_SETTABLE_CONTROL) || (ControlBitsToSet & ~ControlBitsOfInterest))
+        return STATUS_INVALID_PARAMETER;
+
+    Target->Control = (Target->Control & ~ControlBitsOfInterest) | ControlBitsToSet;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+RtlSetAttributesSecurityDescriptor(
+    _Inout_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _In_ SECURITY_DESCRIPTOR_CONTROL Control,
+    _Out_ PULONG Revision)
+{
+    PISECURITY_DESCRIPTOR Target = SecurityDescriptor;
+
+    *Revision = Target->Revision;
+    if (Target->Revision != SECURITY_DESCRIPTOR_REVISION)
+        return STATUS_UNKNOWN_REVISION;
+
+    Control &= RTLP_SETTABLE_CONTROL;
     return RtlSetControlSecurityDescriptor(SecurityDescriptor, Control, Control);
 }
 
-/*
- * @implemented
- */
-NTSTATUS
-NTAPI
-RtlCopySecurityDescriptor(IN PSECURITY_DESCRIPTOR pSourceSecurityDescriptor,
-                          OUT PSECURITY_DESCRIPTOR *pDestinationSecurityDescriptor)
-{
-    PSID Owner, Group;
-    PACL Dacl, Sacl;
-    DWORD OwnerLength, GroupLength, DaclLength, SaclLength, TotalLength;
-    PISECURITY_DESCRIPTOR Sd = pSourceSecurityDescriptor;
-
-    /* Get all the components */
-    RtlpQuerySecurityDescriptor(Sd,
-                                &Owner,
-                                &OwnerLength,
-                                &Group,
-                                &GroupLength,
-                                &Dacl,
-                                &DaclLength,
-                                &Sacl,
-                                &SaclLength);
-
-    /* Add up their lengths */
-    TotalLength = sizeof(SECURITY_DESCRIPTOR_RELATIVE) +
-                  OwnerLength +
-                  GroupLength +
-                  DaclLength +
-                  SaclLength;
-
-    /* Allocate a copy */
-    *pDestinationSecurityDescriptor = RtlAllocateHeap(RtlGetProcessHeap(),
-                                                      0,
-                                                          TotalLength);
-    if (*pDestinationSecurityDescriptor == NULL) return STATUS_NO_MEMORY;
-
-    /* Copy the old in the new */
-    RtlCopyMemory(*pDestinationSecurityDescriptor, Sd, TotalLength);
-
-    /* All good */
-    return STATUS_SUCCESS;
-}
-
-/*
- * @implemented
- */
-NTSTATUS
-NTAPI
-RtlAbsoluteToSelfRelativeSD(IN PSECURITY_DESCRIPTOR AbsoluteSecurityDescriptor,
-                            IN OUT PSECURITY_DESCRIPTOR SelfRelativeSecurityDescriptor,
-                            IN PULONG BufferLength)
-{
-   PISECURITY_DESCRIPTOR Sd = (PISECURITY_DESCRIPTOR)AbsoluteSecurityDescriptor;
-   PAGED_CODE_RTL();
-
-   /* Can't already be relative */
-   if (Sd->Control & SE_SELF_RELATIVE) return STATUS_BAD_DESCRIPTOR_FORMAT;
-
-   /* Call the other API */
-   return RtlMakeSelfRelativeSD(AbsoluteSecurityDescriptor,
-                                SelfRelativeSecurityDescriptor,
-                                BufferLength);
-}
-
-/*
- * @implemented
- */
-NTSTATUS
-NTAPI
-RtlMakeSelfRelativeSD(IN PSECURITY_DESCRIPTOR SecurityDescriptor,
-                      OUT PSECURITY_DESCRIPTOR SelfRelativeSD,
-                      IN OUT PULONG BufferLength)
-{
-    PSID Owner, Group;
-    PACL Sacl, Dacl;
-    ULONG OwnerLength, GroupLength, SaclLength, DaclLength, TotalLength;
-    ULONG_PTR Current;
-    PISECURITY_DESCRIPTOR_RELATIVE RelSd = (PISECURITY_DESCRIPTOR_RELATIVE)SelfRelativeSD;
-    PAGED_CODE_RTL();
-
-    /* Query all components */
-    RtlpQuerySecurityDescriptor(SecurityDescriptor,
-                                &Owner,
-                                &OwnerLength,
-                                &Group,
-                                &GroupLength,
-                                &Dacl,
-                                &DaclLength,
-                                &Sacl,
-                                &SaclLength);
-
-    /* Calculate final length */
-    TotalLength = sizeof(SECURITY_DESCRIPTOR_RELATIVE) +
-                  OwnerLength +
-                  GroupLength +
-                  SaclLength +
-                  DaclLength;
-
-    /* Is there enough space? */
-    if (*BufferLength < TotalLength)
-    {
-        /* Nope, return how much is needed */
-        *BufferLength = TotalLength;
-        return STATUS_BUFFER_TOO_SMALL;
-    }
-
-    /* Start fresh */
-    RtlZeroMemory(RelSd, TotalLength);
-
-    /* Copy the header fields */
-    RtlCopyMemory(RelSd,
-                  SecurityDescriptor,
-                  FIELD_OFFSET(SECURITY_DESCRIPTOR_RELATIVE, Owner));
-
-    /* Set the current copy pointer */
-    Current = (ULONG_PTR)(RelSd + 1);
-
-    /* Is there a SACL? */
-    if (SaclLength)
-    {
-        /* Copy it */
-        RtlCopyMemory((PVOID)Current, Sacl, SaclLength);
-        RelSd->Sacl = (ULONG_PTR)Current - (ULONG_PTR)RelSd;
-        Current += SaclLength;
-    }
-
-    /* Is there a DACL? */
-    if (DaclLength)
-    {
-        /* Copy it */
-        RtlCopyMemory((PVOID)Current, Dacl, DaclLength);
-        RelSd->Dacl = (ULONG_PTR)Current - (ULONG_PTR)RelSd;
-        Current += DaclLength;
-    }
-
-    /* Is there an owner? */
-    if (OwnerLength)
-    {
-        /* Copy it */
-        RtlCopyMemory((PVOID)Current, Owner, OwnerLength);
-        RelSd->Owner = (ULONG_PTR)Current - (ULONG_PTR)RelSd;
-        Current += OwnerLength;
-    }
-
-    /* Is there a group? */
-    if (GroupLength)
-    {
-        /* Copy it */
-        RtlCopyMemory((PVOID)Current, Group, GroupLength);
-        RelSd->Group = (ULONG_PTR)Current - (ULONG_PTR)RelSd;
-    }
-
-    /* Mark it as relative */
-    RelSd->Control |= SE_SELF_RELATIVE;
-
-    /* All good */
-    return STATUS_SUCCESS;
-}
-
-/*
- * @implemented
- */
-NTSTATUS
-NTAPI
-RtlSelfRelativeToAbsoluteSD(IN PSECURITY_DESCRIPTOR SelfRelativeSD,
-                            OUT PSECURITY_DESCRIPTOR AbsoluteSD,
-                            IN PULONG AbsoluteSDSize,
-                            IN PACL Dacl,
-                            IN PULONG DaclSize,
-                            IN PACL Sacl,
-                            IN PULONG SaclSize,
-                            IN PSID Owner,
-                            IN PULONG OwnerSize,
-                            IN PSID PrimaryGroup,
-                            IN PULONG PrimaryGroupSize)
-{
-    PISECURITY_DESCRIPTOR Sd = (PISECURITY_DESCRIPTOR)AbsoluteSD;
-    PISECURITY_DESCRIPTOR RelSd = (PISECURITY_DESCRIPTOR)SelfRelativeSD;
-    ULONG OwnerLength, GroupLength, DaclLength, SaclLength;
-    PSID pOwner, pGroup;
-    PACL pDacl, pSacl;
-    PAGED_CODE_RTL();
-
-    /* Must be relative, otherwiise fail */
-    if (!(RelSd->Control & SE_SELF_RELATIVE)) return STATUS_BAD_DESCRIPTOR_FORMAT;
-
-    /* Get all the components */
-    RtlpQuerySecurityDescriptor(RelSd,
-                                &pOwner,
-                                &OwnerLength,
-                                &pGroup,
-                                &GroupLength,
-                                &pDacl,
-                                &DaclLength,
-                                &pSacl,
-                                &SaclLength);
-
-    /* Fail if there's not enough space */
-    if (!(Sd) ||
-        (sizeof(SECURITY_DESCRIPTOR) > *AbsoluteSDSize) ||
-        (OwnerLength > *OwnerSize) ||
-        (GroupLength > *PrimaryGroupSize) ||
-        (DaclLength > *DaclSize) ||
-        (SaclLength > *SaclSize))
-    {
-        /* Return how much space is needed for each components */
-        *AbsoluteSDSize = sizeof(SECURITY_DESCRIPTOR);
-        *OwnerSize = OwnerLength;
-        *PrimaryGroupSize = GroupLength;
-        *DaclSize = DaclLength;
-        *SaclSize = SaclLength;
-        return STATUS_BUFFER_TOO_SMALL;
-    }
-
-    /* Copy the header fields */
-    RtlMoveMemory(Sd, RelSd, sizeof(SECURITY_DESCRIPTOR_RELATIVE));
-
-    /* Wipe out the pointers and the relative flag */
-    Sd->Owner = NULL;
-    Sd->Group = NULL;
-    Sd->Sacl = NULL;
-    Sd->Dacl = NULL;
-    Sd->Control &= ~SE_SELF_RELATIVE;
-
-    /* Is there an owner? */
-    if (pOwner)
-    {
-        /* Copy it */
-        RtlMoveMemory(Owner, pOwner, RtlLengthSid(pOwner));
-        Sd->Owner = Owner;
-    }
-
-    /* Is there a group? */
-    if (pGroup)
-    {
-        /* Copy it */
-        RtlMoveMemory(PrimaryGroup, pGroup, RtlLengthSid(pGroup));
-        Sd->Group = PrimaryGroup;
-    }
-
-    /* Is there a DACL? */
-    if (pDacl)
-    {
-        /* Copy it */
-        RtlMoveMemory(Dacl, pDacl, pDacl->AclSize);
-        Sd->Dacl = Dacl;
-    }
-
-    /* Is there a SACL? */
-    if (pSacl)
-    {
-        /* Copy it */
-        RtlMoveMemory(Sacl, pSacl, pSacl->AclSize);
-        Sd->Sacl = Sacl;
-    }
-
-    /* All good */
-    return STATUS_SUCCESS;
-}
-
-/*
- * @implemented
- */
-NTSTATUS
-NTAPI
-RtlSelfRelativeToAbsoluteSD2(IN OUT PSECURITY_DESCRIPTOR SelfRelativeSD,
-                             OUT PULONG BufferSize)
-{
-    PISECURITY_DESCRIPTOR Sd = (PISECURITY_DESCRIPTOR)SelfRelativeSD;
-    PISECURITY_DESCRIPTOR_RELATIVE RelSd = (PISECURITY_DESCRIPTOR_RELATIVE)SelfRelativeSD;
-    PVOID DataStart, DataEnd;
-    LONG MoveDelta;
-    ULONG DataSize, OwnerLength, GroupLength, DaclLength, SaclLength;
-    PSID pOwner, pGroup;
-    PACL pDacl, pSacl;
-    PAGED_CODE_RTL();
-
-    /* Need input */
-    if (!RelSd) return STATUS_INVALID_PARAMETER_1;
-
-    /* Need to know how much space we have */
-    if (!BufferSize) return STATUS_INVALID_PARAMETER_2;
-
-    /* Input must be relative */
-    if (!(RelSd->Control & SE_SELF_RELATIVE)) return STATUS_BAD_DESCRIPTOR_FORMAT;
-
-    /* Query all the component sizes */
-    RtlpQuerySecurityDescriptor(Sd,
-                                &pOwner,
-                                &OwnerLength,
-                                &pGroup,
-                                &GroupLength,
-                                &pDacl,
-                                &DaclLength,
-                                &pSacl,
-                                &SaclLength);
-
-    /*
-     * Check if there's a difference in structure layout between relatiev and
-     * absolute descriptors. On 32-bit, there won't be, since an offset is the
-     * same size as a pointer (32-bit), but on 64-bit, the offsets remain 32-bit
-     * as they are not SIZE_T, but ULONG, while the pointers now become 64-bit
-     * and thus the structure is different */
-    MoveDelta = sizeof(SECURITY_DESCRIPTOR) - sizeof(SECURITY_DESCRIPTOR_RELATIVE);
-    if (!MoveDelta)
-    {
-        /* So on 32-bit, simply clear the flag... */
-        Sd->Control &= ~SE_SELF_RELATIVE;
-
-        /* Ensure we're *really* on 32-bit */
-        ASSERT(sizeof(Sd->Owner) == sizeof(RelSd->Owner));
-        ASSERT(sizeof(Sd->Group) == sizeof(RelSd->Group));
-        ASSERT(sizeof(Sd->Sacl) == sizeof(RelSd->Sacl));
-        ASSERT(sizeof(Sd->Dacl) == sizeof(RelSd->Dacl));
-
-        /* And simply set pointers where there used to be offsets */
-        Sd->Owner = pOwner;
-        Sd->Group = pGroup;
-        Sd->Sacl = pSacl;
-        Sd->Dacl = pDacl;
-        return STATUS_SUCCESS;
-    }
-
-    /*
-     * Calculate the start and end of the data area, we simply just move the
-     * data by the difference between the size of the relative and absolute
-     * security descriptor structure
-     */
-    DataStart = pOwner;
-    DataEnd = (PVOID)((ULONG_PTR)pOwner + OwnerLength);
-
-    /* Is there a group? */
-    if (pGroup)
-    {
-        /* Is the group higher than where we started? */
-        if (((ULONG_PTR)pGroup < (ULONG_PTR)DataStart) || !DataStart)
-        {
-            /* Update the start pointer */
-            DataStart = pGroup;
-        }
-
-        /* Is the group beyond where we ended? */
-        if (((ULONG_PTR)pGroup + GroupLength > (ULONG_PTR)DataEnd) || !DataEnd)
-        {
-            /* Update the end pointer */
-            DataEnd = (PVOID)((ULONG_PTR)pGroup + GroupLength);
-        }
-    }
-
-    /* Is there a DACL? */
-    if (pDacl)
-    {
-        /* Is the DACL higher than where we started? */
-        if (((ULONG_PTR)pDacl < (ULONG_PTR)DataStart) || !DataStart)
-        {
-            /* Update the start pointer */
-            DataStart = pDacl;
-        }
-
-        /* Is the DACL beyond where we ended? */
-        if (((ULONG_PTR)pDacl + DaclLength > (ULONG_PTR)DataEnd) || !DataEnd)
-        {
-            /* Update the end pointer */
-            DataEnd = (PVOID)((ULONG_PTR)pDacl + DaclLength);
-        }
-    }
-
-    /* Is there a SACL? */
-    if (pSacl)
-    {
-        /* Is the SACL higher than where we started? */
-        if (((ULONG_PTR)pSacl < (ULONG_PTR)DataStart) || !DataStart)
-        {
-            /* Update the start pointer */
-            DataStart = pSacl;
-        }
-
-        /* Is the SACL beyond where we ended? */
-        if (((ULONG_PTR)pSacl + SaclLength > (ULONG_PTR)DataEnd) || !DataEnd)
-        {
-            /* Update the end pointer */
-            DataEnd = (PVOID)((ULONG_PTR)pSacl + SaclLength);
-        }
-    }
-
-    /* Sanity check */
-    ASSERT((ULONG_PTR)DataEnd >= (ULONG_PTR)DataStart);
-
-    /* Now compute the difference between relative and absolute */
-    DataSize = (ULONG)((ULONG_PTR)DataEnd - (ULONG_PTR)DataStart);
-
-    /* Is the new buffer large enough for this difference? */
-    if (*BufferSize < sizeof(SECURITY_DESCRIPTOR) + DataSize)
-    {
-        /* Nope, bail out */
-        *BufferSize = sizeof(SECURITY_DESCRIPTOR) + DataSize;
-        return STATUS_BUFFER_TOO_SMALL;
-    }
-
-    /* Is there anything actually to copy? */
-    if (DataSize)
-    {
-        /*
-         * There must be at least one SID or ACL in the security descriptor!
-         * Also the data area must be located somewhere after the end of the
-         * SECURITY_DESCRIPTOR_RELATIVE structure
-         */
-        ASSERT(DataStart != NULL);
-        ASSERT((ULONG_PTR)DataStart >= (ULONG_PTR)(RelSd + 1));
-
-        /* It's time to move the data */
-        RtlMoveMemory((PVOID)(Sd + 1),
-                      DataStart,
-                      DataSize);
-    }
-
-    /* Is there an owner? */
-    if (pOwner)
-    {
-        /* Set the pointer to the relative position */
-        Sd->Owner = (PSID)((LONG_PTR)pOwner + MoveDelta);
-    }
-    else
-    {
-        /* No owner, clear the pointer */
-        Sd->Owner = NULL;
-    }
-
-    /* Is there a group */
-    if (pGroup)
-    {
-        /* Set the pointer to the relative position */
-        Sd->Group = (PSID)((LONG_PTR)pGroup + MoveDelta);
-    }
-    else
-    {
-        /* No group, clear the pointer */
-        Sd->Group = NULL;
-    }
-
-    /* Is there a SACL? */
-    if (pSacl)
-    {
-        /* Set the pointer to the relative position */
-        Sd->Sacl = (PACL)((LONG_PTR)pSacl + MoveDelta);
-    }
-    else
-    {
-        /* No SACL, clear the pointer */
-        Sd->Sacl = NULL;
-    }
-
-    /* Is there a DACL? */
-    if (pDacl)
-    {
-        /* Set the pointer to the relative position */
-        Sd->Dacl = (PACL)((LONG_PTR)pDacl + MoveDelta);
-    }
-    else
-    {
-        /* No DACL, clear the pointer */
-        Sd->Dacl = NULL;
-    }
-
-    /* Clear the self-relative flag */
-    Sd->Control &= ~SE_SELF_RELATIVE;
-
-    /* All good */
-    return STATUS_SUCCESS;
-}
-
-/*
- * @implemented
- */
 BOOLEAN
 NTAPI
-RtlValidSecurityDescriptor(IN PSECURITY_DESCRIPTOR SecurityDescriptor)
+RtlGetSecurityDescriptorRMControl(
+    _In_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _Out_ PUCHAR RMControl)
 {
-    PISECURITY_DESCRIPTOR Sd = (PISECURITY_DESCRIPTOR)SecurityDescriptor;
-    PSID Owner, Group;
-    PACL Sacl, Dacl;
-    PAGED_CODE_RTL();
+    PISECURITY_DESCRIPTOR Source = SecurityDescriptor;
 
-    if (SecurityDescriptor == NULL)
+    if (!(Source->Control & SE_RM_CONTROL_VALID))
     {
+        *RMControl = 0;
         return FALSE;
     }
+    *RMControl = Source->Sbz1;
+    return TRUE;
+}
+
+VOID
+NTAPI
+RtlSetSecurityDescriptorRMControl(
+    _Inout_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _In_ PUCHAR RMControl)
+{
+    PISECURITY_DESCRIPTOR Target = SecurityDescriptor;
+
+    RtlpSetControlBit(Target, SE_RM_CONTROL_VALID, RMControl != NULL);
+    Target->Sbz1 = RMControl ? *RMControl : 0;
+}
+
+/* The copy has the size of a self-relative descriptor, so an absolute one is cut */
+NTSTATUS
+NTAPI
+RtlCopySecurityDescriptor(
+    _In_ PSECURITY_DESCRIPTOR pSourceSecurityDescriptor,
+    _Out_ PSECURITY_DESCRIPTOR *pDestinationSecurityDescriptor)
+{
+    RTLP_SD_PARTS Parts;
+    PVOID Copy;
+    ULONG Size;
+
+    PAGED_CODE_RTL();
+    RtlpGetParts(pSourceSecurityDescriptor, &Parts);
+    Size = sizeof(SECURITY_DESCRIPTOR_RELATIVE) + RtlpPartsSize(&Parts);
+    Copy = RtlpAllocateMemory(Size, 'dSpR');
+    if (Copy == NULL)
+        return STATUS_NO_MEMORY;
+
+    RtlCopyMemory(Copy, pSourceSecurityDescriptor, Size);
+    *pDestinationSecurityDescriptor = Copy;
+    return STATUS_SUCCESS;
+}
+
+static
+ULONG
+RtlpAppendPart(
+    _Inout_ PUCHAR Base,
+    _Inout_ PULONG Offset,
+    _In_opt_ const VOID *Part,
+    _In_ ULONG Size)
+{
+    ULONG Start = *Offset;
+
+    if (Part == NULL)
+        return 0;
+    RtlCopyMemory(Base + Start, Part, Size);
+    *Offset = Start + Size;
+    return Start;
+}
+
+NTSTATUS
+NTAPI
+RtlMakeSelfRelativeSD(
+    _In_ PSECURITY_DESCRIPTOR AbsoluteSD,
+    _Out_writes_bytes_(*BufferLength) PSECURITY_DESCRIPTOR SelfRelativeSD,
+    _Inout_ PULONG BufferLength)
+{
+    PISECURITY_DESCRIPTOR Source = AbsoluteSD;
+    PISECURITY_DESCRIPTOR_RELATIVE Target = SelfRelativeSD;
+    ULONG Size, Offset = sizeof(*Target);
+    RTLP_SD_PARTS Parts;
+
+    PAGED_CODE_RTL();
+    RtlpGetParts(AbsoluteSD, &Parts);
+    Size = sizeof(*Target) + RtlpPartsSize(&Parts);
+    if (*BufferLength < Size)
+    {
+        *BufferLength = Size;
+        return STATUS_BUFFER_TOO_SMALL;
+    }
+
+    RtlZeroMemory(Target, Size);
+    Target->Revision = Source->Revision;
+    Target->Sbz1 = Source->Sbz1;
+    Target->Control = Source->Control | SE_SELF_RELATIVE;
+    Target->Sacl = RtlpAppendPart(SelfRelativeSD, &Offset, Parts.Sacl, Parts.SaclSize);
+    Target->Dacl = RtlpAppendPart(SelfRelativeSD, &Offset, Parts.Dacl, Parts.DaclSize);
+    Target->Owner = RtlpAppendPart(SelfRelativeSD, &Offset, Parts.Owner, Parts.OwnerSize);
+    Target->Group = RtlpAppendPart(SelfRelativeSD, &Offset, Parts.Group, Parts.GroupSize);
+    ASSERT(Offset == Size);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+RtlAbsoluteToSelfRelativeSD(
+    _In_ PSECURITY_DESCRIPTOR AbsoluteSecurityDescriptor,
+    _Out_writes_bytes_(*BufferLength) PSECURITY_DESCRIPTOR SelfRelativeSecurityDescriptor,
+    _Inout_ PULONG BufferLength)
+{
+    if (RtlpIsSelfRelative(AbsoluteSecurityDescriptor))
+        return STATUS_BAD_DESCRIPTOR_FORMAT;
+    return RtlMakeSelfRelativeSD(AbsoluteSecurityDescriptor, SelfRelativeSecurityDescriptor, BufferLength);
+}
+
+static
+PVOID
+RtlpCopyPart(
+    _Out_ PVOID Target,
+    _In_opt_ const VOID *Part,
+    _In_ ULONG Size)
+{
+    if (Part == NULL)
+        return NULL;
+    RtlCopyMemory(Target, Part, Size);
+    return Target;
+}
+
+NTSTATUS
+NTAPI
+RtlSelfRelativeToAbsoluteSD(
+    _In_ PSECURITY_DESCRIPTOR SelfRelativeSD,
+    _Out_ PSECURITY_DESCRIPTOR AbsoluteSD,
+    _Inout_ PULONG AbsoluteSDSize,
+    _Out_ PACL Dacl,
+    _Inout_ PULONG DaclSize,
+    _Out_ PACL Sacl,
+    _Inout_ PULONG SaclSize,
+    _Out_ PSID Owner,
+    _Inout_ PULONG OwnerSize,
+    _Out_ PSID PrimaryGroup,
+    _Inout_ PULONG PrimaryGroupSize)
+{
+    PISECURITY_DESCRIPTOR_RELATIVE Source = SelfRelativeSD;
+    PISECURITY_DESCRIPTOR Target = AbsoluteSD;
+    RTLP_SD_PARTS Parts;
+    BOOLEAN Fits;
+
+    PAGED_CODE_RTL();
+    if (!RtlpIsSelfRelative(SelfRelativeSD))
+        return STATUS_BAD_DESCRIPTOR_FORMAT;
+
+    RtlpGetParts(SelfRelativeSD, &Parts);
+    Fits = AbsoluteSD != NULL && *AbsoluteSDSize >= sizeof(*Target) && *DaclSize >= Parts.DaclSize && *SaclSize >= Parts.SaclSize &&
+           *OwnerSize >= Parts.OwnerSize && *PrimaryGroupSize >= Parts.GroupSize;
+    if (!Fits)
+    {
+        *AbsoluteSDSize = sizeof(*Target);
+        *DaclSize = Parts.DaclSize;
+        *SaclSize = Parts.SaclSize;
+        *OwnerSize = Parts.OwnerSize;
+        *PrimaryGroupSize = Parts.GroupSize;
+        return STATUS_BUFFER_TOO_SMALL;
+    }
+
+    RtlZeroMemory(Target, sizeof(*Target));
+    Target->Revision = Source->Revision;
+    Target->Sbz1 = Source->Sbz1;
+    Target->Control = Source->Control & ~SE_SELF_RELATIVE;
+    Target->Owner = RtlpCopyPart(Owner, Parts.Owner, Parts.OwnerSize);
+    Target->Group = RtlpCopyPart(PrimaryGroup, Parts.Group, Parts.GroupSize);
+    Target->Sacl = RtlpCopyPart(Sacl, Parts.Sacl, Parts.SaclSize);
+    Target->Dacl = RtlpCopyPart(Dacl, Parts.Dacl, Parts.DaclSize);
+    return STATUS_SUCCESS;
+}
+
+FORCEINLINE
+PVOID
+RtlpShiftPart(
+    _In_opt_ PVOID Part,
+    _In_ ULONG Distance)
+{
+    return Part ? (PUCHAR)Part + Distance : NULL;
+}
+
+NTSTATUS
+NTAPI
+RtlSelfRelativeToAbsoluteSD2(
+    _Inout_ PSECURITY_DESCRIPTOR SelfRelativeSD,
+    _Out_ PULONG BufferSize)
+{
+    const ULONG Distance = sizeof(SECURITY_DESCRIPTOR) - sizeof(SECURITY_DESCRIPTOR_RELATIVE);
+    PISECURITY_DESCRIPTOR Target = SelfRelativeSD;
+    RTLP_SD_PARTS Parts;
+    ULONG Size;
+
+    PAGED_CODE_RTL();
+    if (SelfRelativeSD == NULL)
+        return STATUS_INVALID_PARAMETER_1;
+    if (BufferSize == NULL)
+        return STATUS_INVALID_PARAMETER_2;
+    if (!RtlpIsSelfRelative(SelfRelativeSD))
+        return STATUS_BAD_DESCRIPTOR_FORMAT;
+    if (*BufferSize < sizeof(SECURITY_DESCRIPTOR_RELATIVE))
+        return STATUS_INVALID_PARAMETER;
+
+    RtlpGetParts(SelfRelativeSD, &Parts);
+    Size = (ULONG)ROUND_UP(sizeof(*Target) + RtlpPartsSize(&Parts), sizeof(PVOID));
+    if (*BufferSize < Size)
+    {
+        *BufferSize = Size;
+        return STATUS_BUFFER_TOO_SMALL;
+    }
+
+    RtlMoveMemory(Target + 1, (PISECURITY_DESCRIPTOR_RELATIVE)SelfRelativeSD + 1, Size - sizeof(*Target));
+    Target->Control &= ~SE_SELF_RELATIVE;
+    Target->Owner = RtlpShiftPart(Parts.Owner, Distance);
+    Target->Group = RtlpShiftPart(Parts.Group, Distance);
+    Target->Sacl = RtlpShiftPart(Parts.Sacl, Distance);
+    Target->Dacl = RtlpShiftPart(Parts.Dacl, Distance);
+    return STATUS_SUCCESS;
+}
+
+BOOLEAN
+NTAPI
+RtlValidSecurityDescriptor(
+    _In_ PSECURITY_DESCRIPTOR SecurityDescriptor)
+{
+    RTLP_SD_PARTS Parts;
+    BOOLEAN Valid = FALSE;
+
+    if (SecurityDescriptor == NULL)
+        return FALSE;
 
     _SEH2_TRY
     {
-        /* Fail on bad revisions */
-        if (Sd->Revision != SECURITY_DESCRIPTOR_REVISION) _SEH2_YIELD(return FALSE);
-
-        /* Owner SID must be valid if present */
-        Owner = SepGetOwnerFromDescriptor(Sd);
-        if ((Owner) && (!RtlValidSid(Owner))) _SEH2_YIELD(return FALSE);
-
-        /* Group SID must be valid if present */
-        Group = SepGetGroupFromDescriptor(Sd);
-        if ((Group) && (!RtlValidSid(Group))) _SEH2_YIELD(return FALSE);
-
-        /* DACL must be valid if present */
-        Dacl = SepGetDaclFromDescriptor(Sd);
-        if ((Dacl) && (!RtlValidAcl(Dacl))) _SEH2_YIELD(return FALSE);
-
-        /* SACL must be valid if present */
-        Sacl = SepGetSaclFromDescriptor(Sd);
-        if ((Sacl) && (!RtlValidAcl(Sacl))) _SEH2_YIELD(return FALSE);
+        if (((PISECURITY_DESCRIPTOR)SecurityDescriptor)->Revision == SECURITY_DESCRIPTOR_REVISION)
+        {
+            RtlpGetParts(SecurityDescriptor, &Parts);
+            Valid = (Parts.Owner == NULL || RtlValidSid(Parts.Owner)) &&
+                    (Parts.Group == NULL || RtlValidSid(Parts.Group)) &&
+                    (Parts.Dacl == NULL || RtlValidAcl(Parts.Dacl)) &&
+                    (Parts.Sacl == NULL || RtlValidAcl(Parts.Sacl));
+        }
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
-        /* Access fault, bail out */
-        _SEH2_YIELD(return FALSE);
+        Valid = FALSE;
     }
     _SEH2_END;
 
-    /* All good */
-    return TRUE;
+    return Valid;
 }
 
-/*
- * @implemented
- */
+static
+BOOLEAN
+RtlpPartInside(
+    _In_ ULONG Length,
+    _In_ ULONG Offset,
+    _In_ ULONG MinimumSize)
+{
+    return Offset >= sizeof(SECURITY_DESCRIPTOR_RELATIVE) &&
+           Offset % sizeof(ULONG) == 0 &&
+           Offset < Length &&
+           Length - Offset >= MinimumSize;
+}
+
+static
+BOOLEAN
+RtlpValidRelativeSid(
+    _In_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _In_ ULONG Length,
+    _In_ ULONG Offset,
+    _In_ BOOLEAN Required)
+{
+    PSID Sid = RtlpRelativePart(SecurityDescriptor, Offset);
+
+    if (Sid == NULL)
+        return !Required;
+    return RtlpPartInside(Length, Offset, FIELD_OFFSET(SID, SubAuthority)) &&
+           ((PISID)Sid)->Revision == SID_REVISION &&
+           RtlValidSid(Sid) &&
+           Length - Offset >= RtlLengthSid(Sid);
+}
+
+static
+BOOLEAN
+RtlpValidRelativeAcl(
+    _In_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _In_ ULONG Length,
+    _In_ ULONG Offset)
+{
+    PACL Acl = RtlpRelativePart(SecurityDescriptor, Offset);
+
+    if (Acl == NULL)
+        return TRUE;
+    return RtlpPartInside(Length, Offset, sizeof(ACL)) &&
+           Length - Offset >= Acl->AclSize &&
+           RtlValidAcl(Acl);
+}
+
 BOOLEAN
 NTAPI
-RtlValidRelativeSecurityDescriptor(IN PSECURITY_DESCRIPTOR SecurityDescriptorInput,
-                                   IN ULONG SecurityDescriptorLength,
-                                   IN SECURITY_INFORMATION RequiredInformation)
+RtlValidRelativeSecurityDescriptor(
+    _In_reads_bytes_(SecurityDescriptorLength) PSECURITY_DESCRIPTOR SecurityDescriptorInput,
+    _In_ ULONG SecurityDescriptorLength,
+    _In_ SECURITY_INFORMATION RequiredInformation)
 {
-    PISECURITY_DESCRIPTOR_RELATIVE Sd = (PISECURITY_DESCRIPTOR_RELATIVE)SecurityDescriptorInput;
-    PSID Owner, Group;
-    PACL Dacl, Sacl;
-    ULONG Length;
-    PAGED_CODE_RTL();
+    PISECURITY_DESCRIPTOR_RELATIVE Source = SecurityDescriptorInput;
 
-    /* Note that Windows allows no DACL/SACL even if RequiredInfo wants it */
-
-    /* Do we have enough space, is the revision vaild, and is this SD relative? */
-    if ((SecurityDescriptorLength < sizeof(SECURITY_DESCRIPTOR_RELATIVE)) ||
-        (Sd->Revision != SECURITY_DESCRIPTOR_REVISION) ||
-        !(Sd->Control & SE_SELF_RELATIVE))
+    if (SecurityDescriptorLength < sizeof(*Source) ||
+        Source->Revision != SECURITY_DESCRIPTOR_REVISION ||
+        !(Source->Control & SE_SELF_RELATIVE))
     {
-        /* Nope, bail out */
         return FALSE;
     }
 
-    /* Is there an owner? */
-    if (Sd->Owner)
-    {
-        /* Try to access it */
-        if (!RtlpValidateSDOffsetAndSize(Sd->Owner,
-                                         SecurityDescriptorLength,
-                                         sizeof(SID),
-                                         &Length))
-        {
-            /* It's beyond the buffer, fail */
-            return FALSE;
-        }
-
-        /* Read the owner, check if it's valid and if the buffer contains it */
-        Owner = (PSID)((ULONG_PTR)Sd->Owner + (ULONG_PTR)Sd);
-        if (!RtlValidSid(Owner) || (Length < RtlLengthSid(Owner))) return FALSE;
-    }
-    else if (RequiredInformation & OWNER_SECURITY_INFORMATION)
-    {
-        /* No owner but the caller expects one, fail */
-        return FALSE;
-    }
-
-    /* Is there a group? */
-    if (Sd->Group)
-    {
-        /* Try to access it */
-        if (!RtlpValidateSDOffsetAndSize(Sd->Group,
-                                         SecurityDescriptorLength,
-                                         sizeof(SID),
-                                         &Length))
-        {
-            /* It's beyond the buffer, fail */
-            return FALSE;
-        }
-
-        /* Read the group, check if it's valid and if the buffer contains it */
-        Group = (PSID)((ULONG_PTR)Sd->Group + (ULONG_PTR)Sd);
-        if (!RtlValidSid(Group) || (Length < RtlLengthSid(Group))) return FALSE;
-    }
-    else if (RequiredInformation & GROUP_SECURITY_INFORMATION)
-    {
-        /* No group, but the caller expects one, fail */
-        return FALSE;
-    }
-
-    /* Is there a DACL? */
-    if ((Sd->Control & SE_DACL_PRESENT) && Sd->Dacl)
-    {
-        /* Try to access it */
-        if (!RtlpValidateSDOffsetAndSize(Sd->Dacl,
-                                         SecurityDescriptorLength,
-                                         sizeof(ACL),
-                                         &Length))
-        {
-            /* It's beyond the buffer, fail */
-            return FALSE;
-        }
-
-        /* Read the DACL, check if it's valid and if the buffer contains it */
-        Dacl = (PSID)((ULONG_PTR)Sd->Dacl + (ULONG_PTR)Sd);
-        if (!(RtlValidAcl(Dacl)) || (Length < Dacl->AclSize)) return FALSE;
-    }
-
-    /* Is there a SACL? */
-    if ((Sd->Control & SE_SACL_PRESENT) && Sd->Sacl)
-    {
-        /* Try to access it */
-        if (!RtlpValidateSDOffsetAndSize(Sd->Sacl,
-                                         SecurityDescriptorLength,
-                                         sizeof(ACL),
-                                         &Length))
-        {
-            /* It's beyond the buffer, fail */
-            return FALSE;
-        }
-
-        /* Read the SACL, check if it's valid and if the buffer contains it */
-        Sacl = (PSID)((ULONG_PTR)Sd->Sacl + (ULONG_PTR)Sd);
-        if (!(RtlValidAcl(Sacl)) || (Length < Sacl->AclSize)) return FALSE;
-    }
-
-    /* All good */
-    return TRUE;
+    return RtlpValidRelativeSid(Source, SecurityDescriptorLength, Source->Owner,
+                                (RequiredInformation & OWNER_SECURITY_INFORMATION) != 0) &&
+           RtlpValidRelativeSid(Source, SecurityDescriptorLength, Source->Group,
+                                (RequiredInformation & GROUP_SECURITY_INFORMATION) != 0) &&
+           (!(Source->Control & SE_DACL_PRESENT) ||
+            RtlpValidRelativeAcl(Source, SecurityDescriptorLength, Source->Dacl)) &&
+           (!(Source->Control & SE_SACL_PRESENT) ||
+            RtlpValidRelativeAcl(Source, SecurityDescriptorLength, Source->Sacl));
 }
-
-/* EOF */

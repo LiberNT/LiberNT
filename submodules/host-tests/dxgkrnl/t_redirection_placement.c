@@ -114,7 +114,7 @@ int main(void)
                    "a staging surface on an adapter without GDI hardware acceleration takes a window Blt in system memory");
     HOST_CHECK_MSG(CreateFor(TRUE, FALSE, D3DKMDT_GDISURFACE_TEXTURE_CPUVISIBLE) == DXGK_REDIRECTION_SURFACE_VIDEO_MEMORY,
                    "a software device bitmap is a texture in video memory");
-    HOST_CHECK_MSG(CreateFor(FALSE, TRUE, D3DKMDT_GDISURFACE_STAGING_CPUVISIBLE) == DXGK_REDIRECTION_SURFACE_VIDEO_MEMORY,
-                   "with GDI hardware acceleration a window Blt lands in the video-memory GDI Blt texture");
+    HOST_CHECK_MSG(CreateFor(FALSE, TRUE, D3DKMDT_GDISURFACE_STAGING_CPUVISIBLE) == 0,
+                   "with GDI hardware acceleration a staging surface still takes a window Blt in system memory");
     return HOST_CHECK_DONE();
 }

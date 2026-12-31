@@ -494,6 +494,17 @@ RcddStoreScreenMirror(PRCDD_PDEV ppdev, CONST DWM_MIRROR_FRAME *Frame, ULONG Byt
    return Result;
 }
 
+VOID
+RcddDropScreenMirror(PRCDD_PDEV ppdev)
+{
+   KeWaitForSingleObject(&ppdev->CaptureMutex, Executive, KernelMode, FALSE, NULL);
+   ASSERT(ppdev->CaptureMutex.OwnerThread == KeGetCurrentThread());
+   ASSERT(!ppdev->ScreenMirrorValid || ppdev->CaptureSurface != NULL);
+   ASSERT(!ppdev->ScreenMirrorValid || ppdev->ScreenMirrorNeeded);
+   ppdev->ScreenMirrorValid = FALSE;
+   KeReleaseMutex(&ppdev->CaptureMutex, FALSE);
+}
+
 /* The compositor asks this before any client reads the screen: have the driver say once whether it can capture. */
 BOOL
 RcddScreenMirrorNeeded(PRCDD_PDEV ppdev)

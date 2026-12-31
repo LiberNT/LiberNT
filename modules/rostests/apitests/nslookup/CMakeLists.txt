@@ -1,0 +1,5 @@
+add_executable(nslookup_apitest Reply.c testlist.c)
+set_module_type(nslookup_apitest win32cui)
+target_link_libraries(nslookup_apitest ${PSEH_LIB})
+add_importlibs(nslookup_apitest ws2_32 msvcrt kernel32)
+add_rostests_file(TARGET nslookup_apitest)

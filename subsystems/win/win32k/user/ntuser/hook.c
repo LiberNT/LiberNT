@@ -320,15 +320,10 @@ co_HOOK_CallLowLevelChain(PHOOK Hook, INT Code, WPARAM wParam, LPARAM lParam)
 {
     PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
     PCLIENTINFO ClientInfo = pti->pClientInfo;
-    PHOOK SaveHook = pti->sphkCurrent;
+    HOOK_CALL Call;
     LRESULT Result;
-    USER_REFERENCE_ENTRY Ref;
 
-    UserRefObjectCo(Hook, &Ref);
-    pti->sphkCurrent = Hook;
-    BOOLEAN bDom0 = UserDomainLockExclusive(DLT_HOOK);
-    Hook->phkNext = IntGetNextHook(Hook);
-    UserDomainUnlockExclusive(DLT_HOOK, bDom0);
+    IntBeginHookCall(&Call, Hook);
     if (ClientInfo)
     {
        _SEH2_TRY
@@ -356,7 +351,7 @@ co_HOOK_CallLowLevelChain(PHOOK Hook, INT Code, WPARAM wParam, LPARAM lParam)
     {
        _SEH2_TRY
        {
-          ClientInfo->phkCurrent = SaveHook;
+          ClientInfo->phkCurrent = Call.Previous;
        }
        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
        {
@@ -364,11 +359,7 @@ co_HOOK_CallLowLevelChain(PHOOK Hook, INT Code, WPARAM wParam, LPARAM lParam)
        }
        _SEH2_END;
     }
-    pti->sphkCurrent = SaveHook;
-    BOOLEAN bDom1 = UserDomainLockExclusive(DLT_HOOK);
-    Hook->phkNext = NULL;
-    UserDomainUnlockExclusive(DLT_HOOK, bDom1);
-    UserDerefObjectCo(Hook);
+    IntEndHookCall(&Call);
     return Result;
 }
 
@@ -1006,7 +997,7 @@ IntGetHookObject(HHOOK hHook)
     }
 
     Hook = (PHOOK)UserGetObject(gHandleTable, hHook, TYPE_HOOK);
-    if (!Hook)
+    if (!Hook || UserObjectInDestroy(hHook))
     {
        EngSetLastError(ERROR_INVALID_HOOK_HANDLE);
        return NULL;
@@ -1051,13 +1042,11 @@ IntGetGlobalHookHandles(PDESKTOP pdo, int HookId)
 }
 
 /* Find the next hook in the chain  */
-PHOOK
-FASTCALL
-IntGetNextHook(PHOOK Hook)
+static PHOOK
+IntGetNextHookOnThread(PHOOK Hook, PTHREADINFO pti)
 {
     int HookId = Hook->HookId;
     PLIST_ENTRY pLastHead, pElem;
-    PTHREADINFO pti;
 
     if (Hook->ptiHooked)
     {
@@ -1066,7 +1055,6 @@ IntGetNextHook(PHOOK Hook)
     }
     else
     {
-       pti = PsGetCurrentThreadWin32Thread();
        pLastHead = &pti->rpdesk->pDeskInfo->aphkStart[HOOKID_TO_INDEX(HookId)];
     }
 
@@ -1076,12 +1064,145 @@ IntGetNextHook(PHOOK Hook)
     return NULL;
 }
 
+PHOOK
+FASTCALL
+IntGetNextHook(PHOOK Hook)
+{
+    return IntGetNextHookOnThread(Hook, PsGetCurrentThreadWin32Thread());
+}
+
+static LIST_ENTRY gHookCalls = { &gHookCalls, &gHookCalls };
+
+VOID
+FASTCALL
+IntBeginHookCall(_Out_ PHOOK_CALL Call, _In_ PHOOK Hook)
+{
+    PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
+    BOOLEAN Locked;
+
+    ASSERT(UserIsEntered());
+    UserRefObjectCo(Hook, &Call->Reference);
+    Call->pti = pti;
+    Call->Hook = Hook;
+    Call->Previous = pti->sphkCurrent;
+    pti->sphkCurrent = Hook;
+
+    Locked = UserDomainLockExclusive(DLT_HOOK);
+    Call->Next = IntGetNextHook(Hook);
+    Hook->phkNext = Call->Next;
+    InsertHeadList(&gHookCalls, &Call->Entry);
+    UserDomainUnlockExclusive(DLT_HOOK, Locked);
+}
+
+/* user32 reads phkNext for the call that runs now, which is the newest one of the hook */
+static VOID
+IntUpdateNextHook(_In_ PHOOK Hook)
+{
+    PLIST_ENTRY Entry;
+    PHOOK_CALL Call;
+
+    Hook->phkNext = NULL;
+    for (Entry = gHookCalls.Flink; Entry != &gHookCalls; Entry = Entry->Flink)
+    {
+        Call = CONTAINING_RECORD(Entry, HOOK_CALL, Entry);
+        if (Call->Hook == Hook)
+        {
+            Hook->phkNext = Call->Next;
+            break;
+        }
+    }
+}
+
+VOID
+FASTCALL
+IntEndHookCall(_Inout_ PHOOK_CALL Call)
+{
+    PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
+    BOOLEAN Locked;
+
+    ASSERT(UserIsEntered());
+    ASSERT(Call->pti == pti);
+
+    Locked = UserDomainLockExclusive(DLT_HOOK);
+    RemoveEntryList(&Call->Entry);
+    IntUpdateNextHook(Call->Hook);
+    UserDomainUnlockExclusive(DLT_HOOK, Locked);
+
+    pti->sphkCurrent = Call->Previous;
+    UserDerefObjectCo(Call->Hook);
+}
+
+/* The hook after the one whose procedure the thread runs now */
+PHOOK
+FASTCALL
+IntGetNextHookToCall(_In_ PTHREADINFO pti)
+{
+    PLIST_ENTRY Entry;
+    PHOOK_CALL Call;
+    PHOOK Next = NULL;
+    BOOLEAN Locked;
+
+    Locked = UserDomainLockExclusive(DLT_HOOK);
+    for (Entry = gHookCalls.Flink; Entry != &gHookCalls; Entry = Entry->Flink)
+    {
+        Call = CONTAINING_RECORD(Entry, HOOK_CALL, Entry);
+        if (Call->pti == pti)
+        {
+            Next = Call->Next;
+            break;
+        }
+    }
+    UserDomainUnlockExclusive(DLT_HOOK, Locked);
+    return Next;
+}
+
+/* A thread that ends inside a hook procedure never returns to IntEndHookCall */
+VOID
+FASTCALL
+IntForgetHookCalls(_In_ PTHREADINFO pti)
+{
+    PLIST_ENTRY Entry, Next;
+    PHOOK_CALL Call;
+
+    ASSERT(UserIsEnteredExclusive());
+    for (Entry = gHookCalls.Flink; Entry != &gHookCalls; Entry = Next)
+    {
+        Next = Entry->Flink;
+        Call = CONTAINING_RECORD(Entry, HOOK_CALL, Entry);
+        if (Call->pti == pti)
+        {
+            RemoveEntryList(Entry);
+            IntUpdateNextHook(Call->Hook);
+        }
+    }
+    pti->sphkCurrent = NULL;
+}
+
+static VOID
+IntSkipHookInCalls(_In_ PHOOK Hook)
+{
+    PLIST_ENTRY Entry;
+    PHOOK_CALL Call;
+
+    ASSERT(UserIsEnteredExclusive());
+    for (Entry = gHookCalls.Flink; Entry != &gHookCalls; Entry = Entry->Flink)
+    {
+        Call = CONTAINING_RECORD(Entry, HOOK_CALL, Entry);
+        if (Call->Next == Hook)
+        {
+            Call->Next = IntGetNextHookOnThread(Hook, Call->pti);
+            IntUpdateNextHook(Call->Hook);
+        }
+    }
+}
+
 /* Free a hook, removing it from its chain */
 static
 VOID
 FASTCALL
 IntFreeHook(PHOOK Hook)
 {
+    IntSkipHookInCalls(Hook);
     RemoveEntryList(&Hook->Chain);
     if (Hook->ModuleName.Buffer)
     {
@@ -1155,6 +1276,28 @@ IntRemoveHook(PVOID Object)
     return TRUE;
 }
 
+/* Hooks end with the thread they are on, whichever thread installed them */
+VOID
+FASTCALL
+IntRemoveThreadHooks(PTHREADINFO pti)
+{
+    PHOOK Hook;
+    ULONG i;
+
+    ASSERT(UserIsEnteredExclusive());
+
+    for (i = 0; i < NB_HOOKS; i++)
+    {
+        while (!IsListEmpty(&pti->aphkStart[i]))
+        {
+            Hook = CONTAINING_RECORD(pti->aphkStart[i].Flink, HOOK, Chain);
+            ASSERT(Hook->ptiHooked == pti);
+            IntRemoveHook(Hook);
+        }
+    }
+    ASSERT(pti->fsHooks == 0);
+}
+
 /*
   Win32k Kernel Space Hook Caller.
  */
@@ -1165,7 +1308,8 @@ co_HOOK_CallHooks( INT HookId,
                    WPARAM wParam,
                    LPARAM lParam)
 {
-    PHOOK Hook, SaveHook;
+    PHOOK Hook;
+    HOOK_CALL Call;
     PTHREADINFO pti;
     PCLIENTINFO ClientInfo;
     PLIST_ENTRY pLastHead;
@@ -1231,20 +1375,15 @@ co_HOOK_CallHooks( INT HookId,
        Hook = CONTAINING_RECORD(pLastHead->Flink, HOOK, Chain);
        ObReferenceObject(pti->pEThread);
        IntReferenceThreadInfo(pti);
-       UserRefObjectCo(Hook, &Ref);
 
        ClientInfo = pti->pClientInfo;
-       SaveHook = pti->sphkCurrent;
        /* Note: Setting pti->sphkCurrent will also lock the next hook to this
         *       hook ID. So, the CallNextHookEx will only call to that hook ID
         *       chain anyway. For Thread Hooks....
         */
 
        /* Load it for the next call. */
-       pti->sphkCurrent = Hook;
-       BOOLEAN bDom2 = UserDomainLockExclusive(DLT_HOOK);
-       Hook->phkNext = IntGetNextHook(Hook);
-       UserDomainUnlockExclusive(DLT_HOOK, bDom2);
+       IntBeginHookCall(&Call, Hook);
        if (ClientInfo)
        {
           _SEH2_TRY
@@ -1270,7 +1409,7 @@ co_HOOK_CallHooks( INT HookId,
        {
           _SEH2_TRY
           {
-             ClientInfo->phkCurrent = SaveHook;
+             ClientInfo->phkCurrent = Call.Previous;
           }
           _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
           {
@@ -1279,11 +1418,7 @@ co_HOOK_CallHooks( INT HookId,
           }
           _SEH2_END;
        }
-       pti->sphkCurrent = SaveHook;
-       BOOLEAN bDom3 = UserDomainLockExclusive(DLT_HOOK);
-       Hook->phkNext = NULL;
-       UserDomainUnlockExclusive(DLT_HOOK, bDom3);
-       UserDerefObjectCo(Hook);
+       IntEndHookCall(&Call);
        ObDereferenceObject(pti->pEThread);
        IntDereferenceThreadInfo(pti);
 
@@ -1309,7 +1444,7 @@ co_HOOK_CallHooks( INT HookId,
        for(i = 0; pHookHandles[i]; ++i)
        {
           Hook = (PHOOK)UserGetObject(gHandleTable, pHookHandles[i], TYPE_HOOK);
-          if(!Hook)
+          if (!Hook || UserObjectInDestroy(pHookHandles[i]))
           {
               ERR("Invalid hook!\n");
               continue;
@@ -1450,7 +1585,8 @@ NtUserCallNextHookEx( int Code,
                       BOOL Ansi)
 {
     PTHREADINFO pti;
-    PHOOK HookObj, NextObj;
+    PHOOK NextObj;
+    HOOK_CALL Call;
     PCLIENTINFO ClientInfo;
     LRESULT lResult = 0;
 
@@ -1459,14 +1595,13 @@ NtUserCallNextHookEx( int Code,
 
     pti = GetW32ThreadInfo();
 
-    HookObj = pti->sphkCurrent;
-
-    if (!HookObj)
+    if (!pti->sphkCurrent)
        goto Exit; // Return 0
 
-    NextObj = HookObj->phkNext;
+    NextObj = IntGetNextHookToCall(pti);
+    if (!NextObj)
+       goto Exit;
 
-    pti->sphkCurrent = NextObj;
     ClientInfo = pti->pClientInfo;
     _SEH2_TRY
     {
@@ -1479,12 +1614,20 @@ NtUserCallNextHookEx( int Code,
     _SEH2_END;
 
     /* Now in List run down. */
-    if (ClientInfo && NextObj)
+    if (ClientInfo)
     {
-       BOOLEAN bDom4 = UserDomainLockExclusive(DLT_HOOK);
-       NextObj->phkNext = IntGetNextHook(NextObj);
-       UserDomainUnlockExclusive(DLT_HOOK, bDom4);
+       IntBeginHookCall(&Call, NextObj);
        lResult = co_UserCallNextHookEx( NextObj, Code, wParam, lParam, NextObj->Ansi);
+       IntEndHookCall(&Call);
+       _SEH2_TRY
+       {
+          ClientInfo->phkCurrent = pti->sphkCurrent;
+       }
+       _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+       {
+          (void)0;
+       }
+       _SEH2_END;
     }
 
 Exit:
@@ -1511,6 +1654,44 @@ NtUserSetWindowsHookAW( int idHook,
                                    idHook,
                                    lpfn,
                                    Ansi);
+}
+
+static
+NTSTATUS
+IntCaptureHookModuleName(
+    _Out_ PUNICODE_STRING ModuleName,
+    _In_ PUNICODE_STRING UnsafeModuleName)
+{
+    UNICODE_STRING Captured;
+    PWSTR Buffer;
+    NTSTATUS Status;
+
+    Status = MmCopyFromCaller(&Captured, UnsafeModuleName, sizeof(Captured));
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if ((Captured.Length & 1) || Captured.Length > Captured.MaximumLength)
+        return STATUS_INVALID_PARAMETER;
+
+    if (Captured.Length >= RTL_FIELD_SIZE(HOOKPROC_CALLBACK_ARGUMENTS, ModuleName))
+        return STATUS_DLL_NOT_FOUND;
+
+    Buffer = ExAllocatePoolWithTag(PagedPool, Captured.Length + sizeof(UNICODE_NULL), TAG_HOOK);
+    if (!Buffer)
+        return STATUS_NO_MEMORY;
+
+    Status = MmCopyFromCaller(Buffer, Captured.Buffer, Captured.Length);
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Buffer, TAG_HOOK);
+        return Status;
+    }
+
+    Buffer[Captured.Length / sizeof(WCHAR)] = UNICODE_NULL;
+    ModuleName->Buffer = Buffer;
+    ModuleName->Length = Captured.Length;
+    ModuleName->MaximumLength = Captured.Length + sizeof(UNICODE_NULL);
+    return STATUS_SUCCESS;
 }
 
 HHOOK
@@ -1651,10 +1832,23 @@ NtUserSetWindowsHookEx( HINSTANCE Mod,
     }
     ObDereferenceObject(WinStaObj);
 
-    Hook = UserCreateObject(gHandleTable, NULL, ptiHook, (PHANDLE)&Handle, TYPE_HOOK, sizeof(HOOK));
+    RtlInitUnicodeString(&ModuleName, NULL);
+    if (Mod)
+    {
+       Status = IntCaptureHookModuleName(&ModuleName, UnsafeModuleName);
+       if (!NT_SUCCESS(Status))
+       {
+          SetLastNtError(Status);
+          goto Cleanup; // Return NULL
+       }
+    }
+
+    Hook = UserCreateObject(gHandleTable, NULL, pti, (PHANDLE)&Handle, TYPE_HOOK, sizeof(HOOK));
 
     if (!Hook)
     {
+       if (ModuleName.Buffer)
+          ExFreePoolWithTag(ModuleName.Buffer, TAG_HOOK);
        goto Cleanup; // Return NULL
     }
 
@@ -1670,7 +1864,6 @@ NtUserSetWindowsHookEx( HINSTANCE Mod,
     if (ThreadId)  /* Thread-local hook */
     {
        InsertHeadList(&ptiHook->aphkStart[HOOKID_TO_INDEX(HookId)], &Hook->Chain);
-       ptiHook->sphkCurrent = NULL;
        Hook->ptiHooked = ptiHook;
        ptiHook->fsHooks |= HOOKID_TO_FLAG(HookId);
 
@@ -1681,7 +1874,6 @@ NtUserSetWindowsHookEx( HINSTANCE Mod,
              _SEH2_TRY
              {
                 ptiHook->pClientInfo->fsHooks = ptiHook->fsHooks;
-                ptiHook->pClientInfo->phkCurrent = NULL;
              }
              _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
              {
@@ -1697,7 +1889,6 @@ NtUserSetWindowsHookEx( HINSTANCE Mod,
              _SEH2_TRY
              {
                 ptiHook->pClientInfo->fsHooks = ptiHook->fsHooks;
-                ptiHook->pClientInfo->phkCurrent = NULL;
              }
              _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
              {
@@ -1714,48 +1905,12 @@ NtUserSetWindowsHookEx( HINSTANCE Mod,
        Hook->ptiHooked = NULL;
        //gptiCurrent->pDeskInfo->fsHooks |= HOOKID_TO_FLAG(HookId);
        ptiHook->rpdesk->pDeskInfo->fsHooks |= HOOKID_TO_FLAG(HookId);
-       ptiHook->sphkCurrent = NULL;
-       ptiHook->pClientInfo->phkCurrent = NULL;
     }
 
-    RtlInitUnicodeString(&Hook->ModuleName, NULL);
+    Hook->ModuleName = ModuleName;
 
     if (Mod)
     {
-       Status = MmCopyFromCaller(&ModuleName,
-                                  UnsafeModuleName,
-                                  sizeof(UNICODE_STRING));
-       if (!NT_SUCCESS(Status))
-       {
-          IntRemoveHook(Hook);
-          SetLastNtError(Status);
-          goto Cleanup; // Return NULL
-       }
-
-       Hook->ModuleName.Buffer = ExAllocatePoolWithTag( PagedPool,
-                                                        ModuleName.MaximumLength,
-                                                        TAG_HOOK);
-       if (NULL == Hook->ModuleName.Buffer)
-       {
-          IntRemoveHook(Hook);
-          EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
-          goto Cleanup; // Return NULL
-       }
-
-       Hook->ModuleName.MaximumLength = ModuleName.MaximumLength;
-       Status = MmCopyFromCaller( Hook->ModuleName.Buffer,
-                                  ModuleName.Buffer,
-                                  ModuleName.MaximumLength);
-       if (!NT_SUCCESS(Status))
-       {
-          ExFreePoolWithTag(Hook->ModuleName.Buffer, TAG_HOOK);
-          Hook->ModuleName.Buffer = NULL;
-          IntRemoveHook(Hook);
-          SetLastNtError(Status);
-          goto Cleanup; // Return NULL
-       }
-
-       Hook->ModuleName.Length = ModuleName.Length;
        //// FIXME: Need to load from user32 to verify hMod before calling hook with hMod set!!!!
        //// Mod + offPfn == new HookProc Justin Case module is from another process.
        FIXME("NtUserSetWindowsHookEx Setting process hMod instance addressing.\n");

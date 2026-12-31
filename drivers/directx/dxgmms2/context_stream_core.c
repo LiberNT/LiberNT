@@ -64,6 +64,50 @@ static DXGMMS2_CONTEXT_STREAM_HANDLE Dxgmms2ContextStreamNextHandleLocked(_Inout
     return ContextHandle;
 }
 
+static PDXGMMS2_CONTEXT_ENTRY Dxgmms2ContextStreamAllocateRing(_In_ ULONG QueueDepth)
+{
+    const SIZE_T Size = (SIZE_T)QueueDepth * (sizeof(DXGMMS2_CONTEXT_ENTRY) + sizeof(DXGMMS2_CONTEXT_RETIREMENT_V1));
+    PDXGMMS2_CONTEXT_ENTRY Entries;
+
+    C_ASSERT(DXGMMS2_CONTEXT_STREAM_MAX_GROWN_DEPTH <= MAXLONG / (sizeof(DXGMMS2_CONTEXT_ENTRY) + sizeof(DXGMMS2_CONTEXT_RETIREMENT_V1)));
+    Entries = ExAllocatePoolWithTag(NonPagedPool, Size, DXGMMS2_CONTEXT_TAG);
+    if (Entries != NULL)
+        RtlZeroMemory(Entries, Size);
+    return Entries;
+}
+
+static NTSTATUS Dxgmms2ContextStreamMakeRoomLocked(_Inout_ PDXGMMS2_CONTEXT_STREAM_CONTEXT Context)
+{
+    PDXGMMS2_CONTEXT_ENTRY Entries;
+    PDXGMMS2_CONTEXT_RETIREMENT_V1 Retirements;
+    ULONG QueueDepth;
+    ULONG Index;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    ASSERT(Context->QueuedEntryCount + Context->RetiredEntryCount <= Context->QueueDepth);
+    if (Context->QueuedEntryCount + Context->RetiredEntryCount < Context->QueueDepth)
+        return STATUS_SUCCESS;
+    if (!Context->Growable || Context->QueueDepth >= DXGMMS2_CONTEXT_STREAM_MAX_GROWN_DEPTH)
+        return STATUS_DEVICE_BUSY;
+    QueueDepth = min(Context->QueueDepth * 2, DXGMMS2_CONTEXT_STREAM_MAX_GROWN_DEPTH);
+    Entries = Dxgmms2ContextStreamAllocateRing(QueueDepth);
+    if (Entries == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    Retirements = (PDXGMMS2_CONTEXT_RETIREMENT_V1)&Entries[QueueDepth];
+    for (Index = 0; Index < Context->QueuedEntryCount; ++Index)
+        Entries[Index] = Context->Entries[(Context->HeadIndex + Index) % Context->QueueDepth];
+    for (Index = 0; Index < Context->RetiredEntryCount; ++Index)
+        Retirements[Index] = Context->Retirements[(Context->RetirementHeadIndex + Index) % Context->QueueDepth];
+    ExFreePoolWithTag(Context->Entries, DXGMMS2_CONTEXT_TAG);
+    Context->Entries = Entries;
+    Context->Retirements = Retirements;
+    Context->HeadIndex = 0;
+    Context->RetirementHeadIndex = 0;
+    Context->QueueDepth = QueueDepth;
+    ASSERT(Context->QueuedEntryCount == 0 || Context->Entries[0].Sequence == Context->LastCompletedSequence + 1);
+    return STATUS_SUCCESS;
+}
+
 static PDXGMMS2_CONTEXT_ENTRY Dxgmms2ContextStreamAppendEntryLocked(_Inout_ PDXGMMS2_CONTEXT_STREAM_CONTEXT Context, _In_ ULONG Type, _In_ ULONG Flags, _In_ ULONGLONG ObjectId, _In_ ULONGLONG FenceValue, _In_ ULONGLONG ClientTag)
 {
     PDXGMMS2_CONTEXT_ENTRY Entry;
@@ -457,7 +501,6 @@ ULONG Dxgmms2ContextStreamManagerGetGeneration(_Inout_ PDXGMMS2_CONTEXT_STREAM_M
 NTSTATUS Dxgmms2ContextStreamCreate(_Inout_ PDXGMMS2_CONTEXT_STREAM_MANAGER Manager, _In_ const DXGMMS2_CREATE_CONTEXT_STREAM_INFO_V1 *Info, _Out_ DXGMMS2_CONTEXT_STREAM_HANDLE *ContextHandle)
 {
     PDXGMMS2_CONTEXT_STREAM_CONTEXT Context;
-    SIZE_T AllocationSize;
     ULONG QueueDepth;
     KIRQL OldIrql;
     NTSTATUS Status = STATUS_SUCCESS;
@@ -471,20 +514,26 @@ NTSTATUS Dxgmms2ContextStreamCreate(_Inout_ PDXGMMS2_CONTEXT_STREAM_MANAGER Mana
         return STATUS_INFO_LENGTH_MISMATCH;
     if (Info->Version != DXGMMS2_CONTEXT_STREAM_VERSION_1)
         return STATUS_REVISION_MISMATCH;
-    if (Info->Flags != 0 || Info->Reserved != 0)
+    if ((Info->Flags & ~DXGMMS2_CONTEXT_STREAM_CREATE_GROWABLE) != 0 || Info->Reserved != 0)
         return STATUS_INVALID_PARAMETER;
     QueueDepth = Info->QueueDepth == 0 ? DXGMMS2_CONTEXT_STREAM_DEFAULT_QUEUE_DEPTH : Info->QueueDepth;
     if (QueueDepth < DXGMMS2_CONTEXT_STREAM_MIN_QUEUE_DEPTH || QueueDepth > DXGMMS2_CONTEXT_STREAM_MAX_QUEUE_DEPTH)
         return STATUS_INVALID_PARAMETER;
-    AllocationSize = FIELD_OFFSET(DXGMMS2_CONTEXT_STREAM_CONTEXT, Entries) + ((SIZE_T)QueueDepth * sizeof(DXGMMS2_CONTEXT_ENTRY)) + ((SIZE_T)QueueDepth * sizeof(DXGMMS2_CONTEXT_RETIREMENT_V1));
-    Context = ExAllocatePoolWithTag(NonPagedPool, AllocationSize, DXGMMS2_CONTEXT_TAG);
+    Context = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Context), DXGMMS2_CONTEXT_TAG);
     if (Context == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
-    RtlZeroMemory(Context, AllocationSize);
+    RtlZeroMemory(Context, sizeof(*Context));
+    Context->Entries = Dxgmms2ContextStreamAllocateRing(QueueDepth);
+    if (Context->Entries == NULL)
+    {
+        ExFreePoolWithTag(Context, DXGMMS2_CONTEXT_TAG);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
     Context->Signature = DXGMMS2_CONTEXT_SIGNATURE;
     Context->State = Dxgmms2ContextStreamPublicActive;
     Context->NodeOrdinal = Info->NodeOrdinal;
     Context->QueueDepth = QueueDepth;
+    Context->Growable = (Info->Flags & DXGMMS2_CONTEXT_STREAM_CREATE_GROWABLE) != 0;
     Context->Retirements = (PDXGMMS2_CONTEXT_RETIREMENT_V1)&Context->Entries[QueueDepth];
     InitializeListHead(&Context->ManagerEntry);
 
@@ -504,6 +553,7 @@ NTSTATUS Dxgmms2ContextStreamCreate(_Inout_ PDXGMMS2_CONTEXT_STREAM_MANAGER Mana
     if (!NT_SUCCESS(Status))
     {
         Context->Signature = 0;
+        ExFreePoolWithTag(Context->Entries, DXGMMS2_CONTEXT_TAG);
         ExFreePoolWithTag(Context, DXGMMS2_CONTEXT_TAG);
     }
     return Status;
@@ -535,7 +585,10 @@ NTSTATUS Dxgmms2ContextStreamDestroy(_Inout_ PDXGMMS2_CONTEXT_STREAM_MANAGER Man
     }
     KeReleaseSpinLock(&Manager->Lock, OldIrql);
     if (NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Context->Entries, DXGMMS2_CONTEXT_TAG);
         ExFreePoolWithTag(Context, DXGMMS2_CONTEXT_TAG);
+    }
     return Status;
 }
 
@@ -563,11 +616,9 @@ NTSTATUS Dxgmms2ContextStreamAdmitWork(_Inout_ PDXGMMS2_CONTEXT_STREAM_MANAGER M
         Status = STATUS_INVALID_HANDLE;
     else if (Context->State != Dxgmms2ContextStreamPublicActive)
         Status = STATUS_DELETE_PENDING;
-    else if (Context->QueuedEntryCount + Context->RetiredEntryCount >= Context->QueueDepth)
-        Status = STATUS_DEVICE_BUSY;
     else if (Context->LastAdmittedSequence == MAXULONGLONG)
         Status = STATUS_INTEGER_OVERFLOW;
-    else
+    else if (NT_SUCCESS(Status = Dxgmms2ContextStreamMakeRoomLocked(Context)))
     {
         Entry = Dxgmms2ContextStreamAppendEntryLocked(Context, Dxgmms2ContextEntryWork, 0, 0, 0, Info->ClientTag);
         *Sequence = Entry->Sequence;
@@ -602,11 +653,9 @@ NTSTATUS Dxgmms2ContextStreamAdmitWait(_Inout_ PDXGMMS2_CONTEXT_STREAM_MANAGER M
         Status = STATUS_INVALID_HANDLE;
     else if (Context->State != Dxgmms2ContextStreamPublicActive)
         Status = STATUS_DELETE_PENDING;
-    else if (Context->QueuedEntryCount + Context->RetiredEntryCount >= Context->QueueDepth)
-        Status = STATUS_DEVICE_BUSY;
     else if (Context->LastAdmittedSequence == MAXULONGLONG)
         Status = STATUS_INTEGER_OVERFLOW;
-    else
+    else if (NT_SUCCESS(Status = Dxgmms2ContextStreamMakeRoomLocked(Context)))
     {
         Entry = Dxgmms2ContextStreamAppendEntryLocked(Context, Dxgmms2ContextEntryWait, 0, Info->ObjectId, Info->FenceValue, Info->ClientTag);
         *Sequence = Entry->Sequence;
@@ -675,11 +724,9 @@ NTSTATUS Dxgmms2ContextStreamAdmitSignal(_Inout_ PDXGMMS2_CONTEXT_STREAM_MANAGER
             Status = STATUS_DELETE_PENDING;
             goto ExitLocked;
         }
-        if (Contexts[ContextIndex]->QueuedEntryCount + Contexts[ContextIndex]->RetiredEntryCount >= Contexts[ContextIndex]->QueueDepth)
-        {
-            Status = STATUS_DEVICE_BUSY;
+        Status = Dxgmms2ContextStreamMakeRoomLocked(Contexts[ContextIndex]);
+        if (!NT_SUCCESS(Status))
             goto ExitLocked;
-        }
         if (Contexts[ContextIndex]->LastAdmittedSequence == MAXULONGLONG)
         {
             Status = STATUS_INTEGER_OVERFLOW;
@@ -1083,7 +1130,7 @@ NTSTATUS Dxgmms2ContextStreamQuery(_Inout_ PDXGMMS2_CONTEXT_STREAM_MANAGER Manag
         Snapshot->Generation = Manager->Generation;
         Snapshot->State = Context->State;
         Snapshot->NodeOrdinal = Context->NodeOrdinal;
-        Snapshot->QueueDepth = Context->QueueDepth;
+        Snapshot->QueueDepth = Context->Growable ? DXGMMS2_CONTEXT_STREAM_MAX_GROWN_DEPTH : Context->QueueDepth;
         Snapshot->QueuedEntryCount = Context->QueuedEntryCount;
         Snapshot->ActiveClaimCount = Context->ActiveClaimCount;
         Snapshot->CancelReason = Context->CancelReason;

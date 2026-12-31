@@ -2002,6 +2002,16 @@ static LONG ShellExecute_FromContextMenuHandlers( LPSHELLEXECUTEINFOW sei )
                 hr = shellex_load_object_and_run(hkey, &guid, sei);
                 if (SUCCEEDED(hr))
                     break;
+                if (hr == HRESULT_FROM_WIN32(ERROR_CANCELLED))
+                {
+                    r = ERROR_CANCELLED;
+                    break;
+                }
+                if (hr == E_ACCESSDENIED && IsEqualGUID(guid, CLSID_ShellLink))
+                {
+                    r = ERROR_ACCESS_DENIED;
+                    break;
+                }
             }
         }
         RegCloseKey(hkeycm);
@@ -2029,10 +2039,11 @@ static UINT_PTR SHELL_execute_class(LPCWSTR wszApplicationName, LPSHELLEXECUTEIN
     if (cmask != SEE_MASK_CLASSNAME)
     {
         WCHAR wcmd[1024];
-        HCR_GetExecuteCommandW((cmask == SEE_MASK_CLASSKEY) ? psei->hkeyClass : NULL,
-                               (cmask == SEE_MASK_CLASSNAME) ? psei->lpClass : NULL,
-                               psei->lpVerb,
-                               execCmd, sizeof(execCmd));
+        if (!HCR_GetExecuteCommandW((cmask == SEE_MASK_CLASSKEY) ? psei->hkeyClass : NULL,
+                                    (cmask == SEE_MASK_CLASSNAME) ? psei->lpClass : NULL,
+                                    psei->lpVerb,
+                                    execCmd, sizeof(execCmd)))
+            return SE_ERR_NOASSOC;
 
         /* FIXME: get the extension of lpFile, check if it fits to the lpClass */
         TRACE("SEE_MASK_CLASSNAME->%s, doc->%s\n", debugstr_w(execCmd), debugstr_w(wszApplicationName));
@@ -2360,21 +2371,27 @@ static BOOL ShellExecute_ShellLinkWithProcess(LPSHELLEXECUTEINFOW psei)
 
     CComPtr<IPersistFile> file;
     if (FAILED(link->QueryInterface(IID_PPV_ARG(IPersistFile, &file))) ||
-        FAILED(file->Load(psei->lpFile, STGM_READ)))
+        FAILED(file->Load(psei->lpFile, STGM_READ)) ||
+        link->Resolve(psei->hwnd, SLR_NO_UI) != S_OK)
+    {
         return FALSE;
+    }
 
-    WCHAR target[MAX_PATH], args[MAX_PATH * 4], dir[MAX_PATH];
+    WCHAR target[MAX_PATH], args[MAX_PATH * 4], dir[MAX_PATH], expanded[MAX_PATH];
     INT show = SW_SHOWNORMAL;
-    if (FAILED(link->GetPath(target, _countof(target), NULL, SLGP_RAWPATH)) || !target[0])
+    if (FAILED(link->GetPath(target, _countof(target), NULL, 0)) || !target[0])
         return FALSE;
     if (FAILED(link->GetArguments(args, _countof(args))))
         args[0] = UNICODE_NULL;
     if (FAILED(link->GetWorkingDirectory(dir, _countof(dir))))
         dir[0] = UNICODE_NULL;
+    DWORD length = ExpandEnvironmentStringsW(dir, expanded, _countof(expanded));
+    if (length && length <= _countof(expanded))
+        StringCchCopyW(dir, _countof(dir), expanded);
     link->GetShowCmd(&show);
 
     SHELLEXECUTEINFOW sei = { sizeof(sei) };
-    sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_DOENVSUBST |
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS |
                 (psei->fMask & (SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI));
     sei.hwnd = psei->hwnd;
     sei.lpFile = target;
@@ -2391,6 +2408,21 @@ static BOOL ShellExecute_ShellLinkWithProcess(LPSHELLEXECUTEINFOW psei)
 
     psei->hProcess = sei.hProcess;
     return TRUE;
+}
+
+static UINT GetMissingItemError(const SHELLEXECUTEINFOW *sei)
+{
+    WCHAR path[MAX_PATH];
+    LPCWSTR file = sei->lpFile;
+
+    if ((sei->fMask & SEE_MASK_IDLIST) && sei->lpIDList)
+        file = SHGetPathFromIDListW((LPCITEMIDLIST)sei->lpIDList, path) ? path : NULL;
+    if (StrIsNullOrEmpty(file) || PathIsRelativeW(file) || GetFileAttributesW(file) != INVALID_FILE_ATTRIBUTES)
+        return 0;
+    DWORD error = GetLastError();
+    if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)
+        return 0;
+    return file == path ? error : ERROR_FILE_NOT_FOUND;
 }
 
 static BOOL SHELL_execute(LPSHELLEXECUTEINFOW sei, SHELL_ExecuteW32 execfunc)
@@ -2606,11 +2638,32 @@ static BOOL SHELL_execute(LPSHELLEXECUTEINFOW sei, SHELL_ExecuteW32 execfunc)
             return TRUE;
         }
         UINT err = HRESULT_FACILITY(hr) == FACILITY_WIN32 ? HRESULT_CODE(hr) : GetLastError();
+        UINT missing = GetMissingItemError(&sei_tmp);
+        if (err == ERROR_CANCELLED)
+        {
+            sei->hInstApp = (HINSTANCE)(UINT_PTR)(missing ? missing : SE_ERR_ACCESSDENIED);
+            SetLastError(ERROR_CANCELLED);
+            return FALSE;
+        }
+        if (err != ERROR_FILE_NOT_FOUND && err != ERROR_PATH_NOT_FOUND)
+            missing = 0;
+        if (missing)
+            err = missing;
+        if (missing || err == ERROR_ACCESS_DENIED)
+            retval = err;
         SetLastError(err ? err : ERROR_ACCESS_DENIED);
-        return ExecuteFailed(retval, *sei, NULL, FALSE) > 32;
+        if (ExecuteFailed(retval, *sei, NULL, FALSE) > 32)
+            return TRUE;
+        if (missing && !(sei->fMask & SEE_MASK_FLAG_NO_UI))
+        {
+            sei->hInstApp = (HINSTANCE)(UINT_PTR)missing;
+            SetLastError(ERROR_CANCELLED);
+        }
+        return FALSE;
     }
 
     if ((sei_tmp.fMask & SEE_MASK_NOCLOSEPROCESS) &&
+        !(sei_tmp.fMask & SEE_MASK_CLASSALL) &&
         (!sei_tmp.lpVerb || !lstrcmpiW(sei_tmp.lpVerb, L"open")) &&
         ShellExecute_ShellLinkWithProcess(&sei_tmp))
     {
@@ -2619,10 +2672,22 @@ static BOOL SHELL_execute(LPSHELLEXECUTEINFOW sei, SHELL_ExecuteW32 execfunc)
         return TRUE;
     }
 
-    if (ERROR_SUCCESS == ShellExecute_FromContextMenuHandlers(&sei_tmp))
+    LONG error = ShellExecute_FromContextMenuHandlers(&sei_tmp);
+    if (error == ERROR_SUCCESS)
     {
         sei->hInstApp = (HINSTANCE) 33;
         return TRUE;
+    }
+    if (error == ERROR_CANCELLED)
+    {
+        sei->hInstApp = (HINSTANCE)SE_ERR_ACCESSDENIED;
+        SetLastError(ERROR_CANCELLED);
+        return FALSE;
+    }
+    if (error == ERROR_ACCESS_DENIED)
+    {
+        SetLastError(ERROR_ACCESS_DENIED);
+        return ExecuteFailed(SE_ERR_ACCESSDENIED, *sei, NULL, FALSE) > 32;
     }
 
     if (sei_tmp.fMask & SEE_MASK_CLASSALL)
@@ -2644,6 +2709,8 @@ static BOOL SHELL_execute(LPSHELLEXECUTEINFOW sei, SHELL_ExecuteW32 execfunc)
             do_error_dialog(retval, sei_tmp.hwnd, wszApplicationName);
         }
         sei->hInstApp = (HINSTANCE)(retval > 32 ? 33 : retval);
+        if (retval == SE_ERR_NOASSOC)
+            SetLastError(ERROR_NO_ASSOCIATION);
         return retval > 32;
     }
 

@@ -138,7 +138,7 @@ DxgkMonitoredInterruptCoreSupported(
     _In_ ULONG NodeCount)
 {
     return ConfiguredWddmLevel >= 2200 &&
-           RuntimeWddmLevel >= 2200 &&
+           RuntimeWddmLevel >= 2000 &&
            NodeCount != 0 &&
            NodeCount <= sizeof(LONG) * 8;
 }

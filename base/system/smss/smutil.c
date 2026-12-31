@@ -481,48 +481,20 @@ NTAPI
 SmpSaveAndClearBootStatusData(OUT PBOOLEAN BootOkay,
                               OUT PBOOLEAN ShutdownOkay)
 {
-    NTSTATUS Status;
     BOOLEAN Value = TRUE;
-    PVOID BootStatusDataHandle;
 
     /* Assume failure */
     *BootOkay = FALSE;
     *ShutdownOkay = FALSE;
 
-    /* Lock the BSD and fail if we couldn't */
-    Status = RtlLockBootStatusData(&BootStatusDataHandle);
-    if (!NT_SUCCESS(Status)) return FALSE;
-
-    /* Read the old settings */
-    RtlGetSetBootStatusData(BootStatusDataHandle,
-                            TRUE,
-                            RtlBsdItemBootGood,
-                            BootOkay,
-                            sizeof(BOOLEAN),
-                            NULL);
-    RtlGetSetBootStatusData(BootStatusDataHandle,
-                            TRUE,
-                            RtlBsdItemBootShutdown,
-                            ShutdownOkay,
-                            sizeof(BOOLEAN),
-                            NULL);
+    /* Read the old settings, there is nothing to restore without them */
+    if (!NT_SUCCESS(RtlGetSystemBootStatus(RtlBsdItemBootGood, BootOkay, sizeof(*BootOkay), NULL)))
+        return FALSE;
+    RtlGetSystemBootStatus(RtlBsdItemBootShutdown, ShutdownOkay, sizeof(*ShutdownOkay), NULL);
 
     /* Set new ones indicating we got at least this far */
-    RtlGetSetBootStatusData(BootStatusDataHandle,
-                            FALSE,
-                            RtlBsdItemBootGood,
-                            &Value,
-                            sizeof(Value),
-                            NULL);
-    RtlGetSetBootStatusData(BootStatusDataHandle,
-                            FALSE,
-                            RtlBsdItemBootShutdown,
-                            &Value,
-                            sizeof(Value),
-                            NULL);
-
-    /* Unlock the BSD and return */
-    RtlUnlockBootStatusData(BootStatusDataHandle);
+    RtlSetSystemBootStatus(RtlBsdItemBootGood, &Value, sizeof(Value), NULL);
+    RtlSetSystemBootStatus(RtlBsdItemBootShutdown, &Value, sizeof(Value), NULL);
     return TRUE;
 }
 
@@ -531,28 +503,7 @@ NTAPI
 SmpRestoreBootStatusData(IN BOOLEAN BootOkay,
                          IN BOOLEAN ShutdownOkay)
 {
-    NTSTATUS Status;
-    PVOID BootState;
-
-    /* Lock the BSD */
-    Status = RtlLockBootStatusData(&BootState);
-    if (NT_SUCCESS(Status))
-    {
-        /* Write the bootokay and bootshutdown values */
-        RtlGetSetBootStatusData(BootState,
-                                FALSE,
-                                RtlBsdItemBootGood,
-                                &BootOkay,
-                                sizeof(BootOkay),
-                                NULL);
-        RtlGetSetBootStatusData(BootState,
-                                FALSE,
-                                RtlBsdItemBootShutdown,
-                                &ShutdownOkay,
-                                sizeof(ShutdownOkay),
-                                NULL);
-
-        /* Unlock the BSD and return */
-        RtlUnlockBootStatusData(BootState);
-    }
+    /* Write the bootokay and bootshutdown values */
+    RtlSetSystemBootStatus(RtlBsdItemBootGood, &BootOkay, sizeof(BootOkay), NULL);
+    RtlSetSystemBootStatus(RtlBsdItemBootShutdown, &ShutdownOkay, sizeof(ShutdownOkay), NULL);
 }

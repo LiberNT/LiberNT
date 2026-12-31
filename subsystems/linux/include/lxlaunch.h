@@ -59,3 +59,16 @@ BOOL LxRootGroupId(_In_ PCWSTR Root, _In_ PCSTR Name, _Out_ PULONG Gid);
 BOOL LxRootAccount(_In_ PCWSTR Root, _In_opt_ PCSTR Name, _In_ ULONG Uid, _Out_ PLX_ACCOUNT Account);
 BOOL LxSetSession(_Inout_ PLX_LAUNCH Launch, _In_ PCWSTR Root, _In_ PLX_ACCOUNT Account);
 VOID LxKeepResolvConf(_In_ PCWSTR Root);
+
+typedef struct _LX_BROKER
+{
+    HANDLE Device, Ready, Stop, Thread;
+    ULONG Flags;
+} LX_BROKER;
+
+PCHAR LxReadRootFile(PCWSTR Root, PCWSTR Relative);
+VOID LxBrokerPrepare(LX_BROKER *Broker, PLX_LAUNCH Launch, HANDLE Device, PCWSTR Root, PCWSTR NtName, ULONG Length);
+VOID LxBrokerClose(LX_BROKER *Broker);
+struct _LX_PACKET;
+PWSTR LxWindowsEnvironment(struct _LX_PACKET *Packet);
+ULONG LxLaunchSettings(PLX_LAUNCH Launch, HANDLE Device, PCWSTR Root, PCWSTR NtName, ULONG Length);

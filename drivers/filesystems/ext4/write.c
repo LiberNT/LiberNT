@@ -269,6 +269,12 @@ Ext4TouchFcb(
     Ext4CurrentTime(&Fcb->Attr.Modify);
     Fcb->Attr.Change = Fcb->Attr.Modify;
     Fcb->TimesDirty = TRUE;
+    if (Fcb->Attr.ArchiveCleared)
+    {
+        Fcb->Attr.ArchiveCleared = false;
+        Fcb->ArchiveDirty = TRUE;
+        Ext4WriteTimes(Fcb);
+    }
 }
 
 /* Records the size in the inode, releasing the blocks past a smaller one */

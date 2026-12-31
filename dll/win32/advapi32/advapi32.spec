@@ -288,6 +288,7 @@
 @ stdcall GetAuditedPermissionsFromAclW(ptr ptr ptr ptr)
 @ stdcall GetCurrentHwProfileA(ptr)
 @ stdcall GetCurrentHwProfileW(ptr)
+@ stdcall -thunk GetDynamicTimeZoneInformationEffectiveYears(ptr ptr ptr) kernel32.GetDynamicTimeZoneInformationEffectiveYears
 @ stdcall GetEffectiveRightsFromAclA(ptr ptr ptr)
 @ stdcall GetEffectiveRightsFromAclW(ptr ptr ptr)
 @ stdcall GetEventLogInformation(long long ptr long ptr)
@@ -578,6 +579,8 @@
 @ stdcall -thunk -version=0x600+ RegDeleteKeyValueA(long str str) kernelbase.RegDeleteKeyValueA
 @ stdcall -thunk -version=0x600+ RegDeleteKeyValueW(long wstr wstr) kernelbase.RegDeleteKeyValueW
 @ stdcall RegDeleteKeyW(long wstr)
+@ stdcall -version=0x600+ RegDeleteKeyTransactedA(long str long long ptr ptr)
+@ stdcall -version=0x600+ RegDeleteKeyTransactedW(long wstr long long ptr ptr)
 @ stdcall -thunk -version=0x600+ RegDeleteTreeA(long str) kernelbase.RegDeleteTreeA
 @ stdcall -thunk -version=0x600+ RegDeleteTreeW(long wstr) kernelbase.RegDeleteTreeW
 @ stdcall -thunk RegDeleteValueA(long str) kernelbase.RegDeleteValueA

@@ -576,11 +576,14 @@ WinUsbDispatchPnp(
             IoSkipCurrentIrpStackLocation(Irp);
             Status = IoCallDriver(Device->Lower, Irp);
             IoReleaseRemoveLockAndWait(&Device->RemoveLock, Irp);
+            if (!Device->Suspended)
+                ExWaitForRundownProtectionRelease(&Device->IoRundown);
             KeWaitForSingleObject(&Device->ConfigurationMutex, Executive, KernelMode, FALSE, NULL);
             WinUsbDeconfigure(Device);
             KeReleaseMutex(&Device->ConfigurationMutex, FALSE);
             WinUsbFreeInterfaces(Device);
             IoDetachDevice(Device->Lower);
+            IoFreeWorkItem(Device->PowerWork);
             IoDeleteDevice(DeviceObject);
             return Status;
 

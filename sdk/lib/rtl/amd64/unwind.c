@@ -1534,3 +1534,14 @@ RtlRestoreContext(
 
     RtlpRestoreContextInternal(ContextRecord);
 }
+
+ULONG
+NTAPI
+RtlpRuntimeFunctionLength(
+    _In_ ULONG_PTR ImageBase,
+    _In_ PRUNTIME_FUNCTION FunctionEntry)
+{
+    UNREFERENCED_PARAMETER(ImageBase);
+
+    return FunctionEntry->EndAddress - FunctionEntry->BeginAddress;
+}

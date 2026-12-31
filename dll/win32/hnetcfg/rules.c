@@ -1291,6 +1291,86 @@ NetFwRule_create(IUnknown *Outer, void **Object)
     return CreateRuleObject(NULL, NULL, NULL, (INetFwRule **)Object);
 }
 
+static HRESULT
+CopyRuleStrings(INetFwRule *Source, INetFwRule *Copy)
+{
+    static const struct
+    {
+        HRESULT (STDMETHODCALLTYPE *Put)(INetFwRule *, BSTR);
+        SIZE_T Offset;
+    } Properties[] =
+    {
+#define STRING_PROPERTY(Property) {Rule_put_##Property, FIELD_OFFSET(INetFwRuleVtbl, get_##Property)}
+        STRING_PROPERTY(Name),
+        STRING_PROPERTY(Description),
+        STRING_PROPERTY(ApplicationName),
+        STRING_PROPERTY(ServiceName),
+        STRING_PROPERTY(LocalPorts),
+        STRING_PROPERTY(RemotePorts),
+        STRING_PROPERTY(LocalAddresses),
+        STRING_PROPERTY(RemoteAddresses),
+        STRING_PROPERTY(IcmpTypesAndCodes),
+        STRING_PROPERTY(InterfaceTypes),
+        STRING_PROPERTY(Grouping),
+#undef STRING_PROPERTY
+    };
+    HRESULT (STDMETHODCALLTYPE *Get)(INetFwRule *, BSTR *);
+    ULONG Index;
+    BSTR Value;
+    HRESULT hr = S_OK;
+
+    for (Index = 0; SUCCEEDED(hr) && Index < RTL_NUMBER_OF(Properties); Index++)
+    {
+        memcpy(&Get, (const BYTE *)Source->lpVtbl + Properties[Index].Offset, sizeof(Get));
+        Value = NULL;
+        hr = Get(Source, &Value);
+        if (SUCCEEDED(hr) && Value)
+            hr = Properties[Index].Put(Copy, Value);
+        SysFreeString(Value);
+    }
+    return hr;
+}
+
+/* The object can live in another process or belong to another library, only its properties can be used */
+static HRESULT
+CopyRule(INetFwRule *Source, INetFwRule **Copy)
+{
+    NET_FW_RULE_DIRECTION Direction;
+    NET_FW_ACTION Action;
+    VARIANT_BOOL Enabled, Edge;
+    LONG Protocol, Profiles;
+    VARIANT Interfaces;
+    HRESULT hr;
+
+    *Copy = NULL;
+    VariantInit(&Interfaces);
+    if (FAILED(hr = INetFwRule_get_Protocol(Source, &Protocol)) ||
+        FAILED(hr = INetFwRule_get_Direction(Source, &Direction)) ||
+        FAILED(hr = INetFwRule_get_Enabled(Source, &Enabled)) ||
+        FAILED(hr = INetFwRule_get_Profiles(Source, &Profiles)) ||
+        FAILED(hr = INetFwRule_get_EdgeTraversal(Source, &Edge)) ||
+        FAILED(hr = INetFwRule_get_Action(Source, &Action)) ||
+        FAILED(hr = INetFwRule_get_Interfaces(Source, &Interfaces)))
+        return hr;
+
+    hr = CreateRuleObject(NULL, NULL, NULL, Copy);
+    if (SUCCEEDED(hr) &&
+        (FAILED(hr = INetFwRule_put_Protocol(*Copy, Protocol)) ||
+         FAILED(hr = INetFwRule_put_Direction(*Copy, Direction)) ||
+         FAILED(hr = INetFwRule_put_Enabled(*Copy, Enabled)) ||
+         FAILED(hr = INetFwRule_put_Profiles(*Copy, Profiles)) ||
+         FAILED(hr = INetFwRule_put_EdgeTraversal(*Copy, Edge)) ||
+         FAILED(hr = INetFwRule_put_Action(*Copy, Action)) ||
+         FAILED(hr = INetFwRule_put_Interfaces(*Copy, Interfaces)) ||
+         FAILED(hr = CopyRuleStrings(Source, *Copy))))
+    {
+        INetFwRule_Release(*Copy);
+        *Copy = NULL;
+    }
+    VariantClear(&Interfaces);
+    return hr;
+}
+
 typedef struct _RULES
 {
     INetFwRules INetFwRules_iface;
@@ -1420,9 +1500,13 @@ Rules_Add(INetFwRules *iface, INetFwRule *Object)
         return E_INVALIDARG;
     if (Object->lpVtbl != &RuleVtbl)
     {
-        /* TODO: a rule object that this library did not create */
-        FIXME("%p is not one of our rules\n", Object);
-        return E_NOTIMPL;
+        hr = CopyRule(Object, &Object);
+        if (SUCCEEDED(hr))
+        {
+            hr = Rules_Add(iface, Object);
+            INetFwRule_Release(Object);
+        }
+        return hr;
     }
     Rule = RuleFromInterface(Object);
     hr = CoCreateGuid(&Guid);

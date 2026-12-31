@@ -3427,7 +3427,9 @@ static const PCSTR LxNetSysctlPaths[LX_NET_SYSCTL_COUNT] =
     "net/core/somaxconn",
     "net/ipv4/conf/all/tag",
     "net/ipv4/conf/default/tag",
-    "net/ipv4/conf/lo/tag"
+    "net/ipv4/conf/lo/tag",
+    "net/mptcp/pm_type",
+    "net/mptcp/path_manager"
 };
 
 static
@@ -3475,6 +3477,9 @@ LxWriteKeySysctl(
 
 static const LX_TABLE_ENTRY LxProcSysTable[] =
 {
+    { "fs/binfmt_misc/register", 0200, "", NULL, LxFormatWrite },
+    { "fs/binfmt_misc/status", 0644, "", NULL, LxFormatWrite },
+    { "fs/binfmt_misc/WSLInterop", 0644, "", NULL, LxFormatWrite },
     { "fs/file-max", 0644, "9223372036854775807\n", NULL, LxWriteAccept },
     { "fs/file-nr", 0444, "1024\t0\t9223372036854775807\n", NULL, NULL },
     { "fs/inotify/max_queued_events", 0644, "16384\n", NULL, LxWriteAccept },
@@ -3534,6 +3539,9 @@ static const LX_TABLE_ENTRY LxProcSysTable[] =
     { "net/ipv4/conf/all/tag", 0644, NULL, LxGenNetSysctl, LxWriteNetSysctl },
     { "net/ipv4/conf/default/tag", 0644, NULL, LxGenNetSysctl, LxWriteNetSysctl },
     { "net/ipv4/conf/lo/tag", 0644, NULL, LxGenNetSysctl, LxWriteNetSysctl },
+    { "net/mptcp/available_path_managers", 0444, "kernel userspace\n", NULL, NULL },
+    { "net/mptcp/path_manager", 0644, NULL, LxGenNetSysctl, LxWriteNetSysctl },
+    { "net/mptcp/pm_type", 0644, NULL, LxGenNetSysctl, LxWriteNetSysctl },
     { "net/unix/max_dgram_qlen", 0644, "512\n", NULL, LxWriteAccept },
     { "user/max_user_namespaces", 0644, NULL, LxGenMaxUserNamespaces, LxWriteMaxUserNamespaces },
     { "vm/compact_memory", 0200, "", NULL, LxWriteAccept },
@@ -3555,8 +3563,19 @@ LxGenNetSysctl(
 {
     LONG Index = LxNetSysctlIndex(LxProcSysTable[Synth->Index].Path);
 
-    if (Index >= 0)
-        LxTextPrintf(Text, "%ld\n", LxProcessNs(Self, LxNsNet)->Net.Sysctl[Index]);
+    PLX_NS Ns = LxProcessNs(Self, LxNsNet);
+
+    if (Index == LxNetPathManager || Index == LxNetPmType)
+    {
+        LONG Userspace = ReadAcquire(&Ns->Net.Sysctl[LxNetPmType]);
+
+        if (Index == LxNetPathManager)
+            LxTextPrintf(Text, "%s\n", Userspace ? "userspace" : "kernel");
+        else
+            LxTextPrintf(Text, "%ld\n", Userspace);
+    }
+    else if (Index >= 0)
+        LxTextPrintf(Text, "%ld\n", Ns->Net.Sysctl[Index]);
 }
 
 static
@@ -3581,6 +3600,28 @@ LxWriteNetSysctl(
         return -LX_EINVAL;
     RtlCopyMemory(Buffer, Data, Length);
     Buffer[Length] = '\0';
+    if (Index == LxNetPathManager || Index == LxNetPmType)
+    {
+        PLX_NS Ns = LxProcessNs(Current->Process, LxNsNet);
+
+        if (!LxNsCapable(Current->Process, LxNsOwner(Ns), LX_CAP_NET_ADMIN))
+            return -LX_EPERM;
+        if (Index == LxNetPathManager)
+        {
+            if (Buffer[Length - 1] == '\n')
+                Buffer[--Length] = '\0';
+            if (Length == 9 && RtlEqualMemory(Buffer, "userspace", 9))
+                Value = 1;
+            else if (Length == 6 && RtlEqualMemory(Buffer, "kernel", 6))
+                Value = 0;
+            else
+                return -LX_EINVAL;
+        }
+        else if (LxParseWriteNumber(Buffer, &Value) || Value < 0 || Value > 1)
+            return -LX_EINVAL;
+        WriteRelease(&Ns->Net.Sysctl[LxNetPmType], (LONG)Value);
+        return 0;
+    }
     Error = LxParseWriteNumber(Buffer, &Value);
     if (Error != 0)
         return Error;
@@ -4718,6 +4759,8 @@ LxResolveProc(
         RtlStringCbCopyA(Synth->Prefix, sizeof(Synth->Prefix), Path);
         Synth->Index = Index;
         Synth->Type = Type;
+        if (!strcmp(Path, "fs/binfmt_misc/WSLInterop") && !LxFormatSnapshot(Self->Instance).Registered)
+            return -LX_ENOENT;
         Synth->Id = (Type == LX_S_IFDIR) ? LxProcSysDir : LxProcSysFile;
         Synth->Mode = (Type == LX_S_IFDIR) ? 0555 : (LxProcSysTable[Index].Mode & 07777);
         return 0;
@@ -5646,7 +5689,10 @@ LxListProc(
         case LxProcSysDir:
             LxDirAdd(List, LX_DT_DIR, ".");
             LxDirAdd(List, LX_DT_DIR, "..");
-            LxTableList(LxProcSysTable, RTL_NUMBER_OF(LxProcSysTable), Synth->Prefix, List);
+            if (!strcmp(Synth->Prefix, "fs/binfmt_misc") && !LxFormatSnapshot(Self->Instance).Registered)
+                LxTableList(LxProcSysTable, LxFormatEntry, Synth->Prefix, List);
+            else
+                LxTableList(LxProcSysTable, RTL_NUMBER_OF(LxProcSysTable), Synth->Prefix, List);
             break;
 
         case LxProcPidDir:
@@ -6572,7 +6618,16 @@ LxSynthOpen(
                 break;
 
             case LxProcSysFile:
-                if (LxProcSysTable[Synth.Index].Generator != NULL)
+                if (LxProcSysTable[Synth.Index].Writer == LxFormatWrite)
+                {
+                    LX_FORMAT Format = LxFormatSnapshot(Process->Instance);
+
+                    if (Synth.Index == LxFormatStatus)
+                        LxTextPrintf(&Text, "%s\n", Format.Stopped ? "disabled" : "enabled");
+                    if (Synth.Index == LxFormatEntry)
+                        LxTextPrintf(&Text, "%s\ninterpreter /init\nflags: P\noffset 0\nmagic 4d5a\n", Format.Disabled ? "disabled" : "enabled");
+                }
+                else if (LxProcSysTable[Synth.Index].Generator != NULL)
                     LxProcSysTable[Synth.Index].Generator(Process, &Synth, &Text);
                 else
                     LxTextAppend(&Text, LxProcSysTable[Synth.Index].Text, (ULONG)strlen(LxProcSysTable[Synth.Index].Text));

@@ -193,9 +193,9 @@ RunShell(VOID)
         return 1;
     }
     Tray->AddRef();
+    RegisterShellWindows();
     Desktop = DesktopCreateWindow(Tray);
     ShellDDEInit(TRUE);
-    RegisterShellWindows();
     SignalShellReady();
     Autostart_Begin();
 

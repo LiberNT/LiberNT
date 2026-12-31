@@ -1884,6 +1884,7 @@ RxCollapseOrCreateSrvOpen(
     else if (Status == STATUS_SUCCESS)
     {
         BOOLEAN IsGood, ExtraOpen;
+        NTSTATUS LockStatus;
 
         /* A reusable SRV_OPEN was found */
         RxContext->CurrentIrp->IoStatus.Information = FILE_OPENED;
@@ -1899,15 +1900,14 @@ RxCollapseOrCreateSrvOpen(
             ++SrvOpen->OpenCount;
             ExtraOpen = TRUE;
 
-            RxReleaseFcb(RxContext, capFcb);
-            RxContext->Create.FcbAcquired = FALSE;
+            /* The counts below need the lock again, also when this open was cancelled */
+            RxReleaseFcb(NULL, capFcb);
 
             RxWaitForStableSrvOpen(SrvOpen, RxContext);
 
-            if (NT_SUCCESS(RxAcquireExclusiveFcb(RxContext, capFcb)))
-            {
-                RxContext->Create.FcbAcquired = TRUE;
-            }
+            LockStatus = RxAcquireExclusiveFcb(NULL, capFcb);
+            ASSERT(LockStatus == STATUS_SUCCESS);
+            DBG_UNREFERENCED_LOCAL_VARIABLE(LockStatus);
 
             IsGood = (SrvOpen->Condition == Condition_Good);
         }
@@ -5921,6 +5921,25 @@ RxFastIoWrite(
     return Ret;
 }
 
+static
+VOID
+RxAbandonNetFcb(
+    PFCB Fcb)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Status = RxAcquireExclusiveFcb(NULL, Fcb);
+    ASSERT(Status == STATUS_SUCCESS);
+    DBG_UNREFERENCED_LOCAL_VARIABLE(Status);
+
+    if (!RxDereferenceAndFinalizeNetFcb(Fcb, NULL, FALSE, FALSE))
+    {
+        RxReleaseFcb(NULL, Fcb);
+    }
+}
+
 NTSTATUS
 RxFindOrCreateFcb(
     PRX_CONTEXT RxContext,
@@ -5931,16 +5950,18 @@ RxFindOrCreateFcb(
     NTSTATUS Status;
     PNET_ROOT NetRoot;
     PV_NET_ROOT VNetRoot;
-    BOOLEAN TableAcquired, AcquiredExclusive;
+    BOOLEAN TableAcquired, AcquiredExclusive, Created;
 
     PAGED_CODE();
 
     NetRoot = (PNET_ROOT)RxContext->Create.pNetRoot;
     VNetRoot = (PV_NET_ROOT)RxContext->Create.pVNetRoot;
     ASSERT(NetRoot == VNetRoot->NetRoot);
+    ASSERT(!RxContext->Create.FcbAcquired);
 
     Status = STATUS_SUCCESS;
     AcquiredExclusive = FALSE;
+    Created = FALSE;
 
     RxAcquireFcbTableLockShared(&NetRoot->FcbTable, TRUE);
     TableAcquired = TRUE;
@@ -6013,6 +6034,7 @@ RxFindOrCreateFcb(
             }
             else
             {
+                Created = TRUE;
                 Status = RxAcquireExclusiveFcb(RxContext, Fcb);
                 RxContext->Create.FcbAcquired = NT_SUCCESS(Status);
             }
@@ -6020,21 +6042,16 @@ RxFindOrCreateFcb(
     }
     _SEH2_FINALLY
     {
+        if (Created && !RxContext->Create.FcbAcquired)
+        {
+            RxTransitionNetFcb(Fcb, Condition_Bad);
+            RxAbandonNetFcb(Fcb);
+        }
+
         if (_SEH2_AbnormalTermination())
         {
             RxReleaseFcbTableLock(&NetRoot->FcbTable);
             TableAcquired = FALSE;
-
-            if (Fcb != NULL)
-            {
-                RxTransitionNetFcb(Fcb, Condition_Bad);
-
-                ExAcquireResourceExclusiveLite(Fcb->Header.Resource, TRUE);
-                if (RxDereferenceAndFinalizeNetFcb(Fcb, NULL, FALSE, FALSE) != 0)
-                {
-                    ExReleaseResourceLite(Fcb->Header.Resource);
-                }
-            }
         }
     }
     _SEH2_END;
@@ -6055,8 +6072,20 @@ RxFindOrCreateFcb(
     if (!RxContext->Create.FcbAcquired)
     {
         RxWaitForStableNetFcb(Fcb, RxContext);
-        Status = RxAcquireExclusiveFcb(RxContext, Fcb);
-        RxContext->Create.FcbAcquired = NT_SUCCESS(Status);
+        _SEH2_TRY
+        {
+            Status = RxAcquireExclusiveFcb(RxContext, Fcb);
+            RxContext->Create.FcbAcquired = NT_SUCCESS(Status);
+        }
+        _SEH2_FINALLY
+        {
+            if (!RxContext->Create.FcbAcquired)
+            {
+                RxContext->pFcb = NULL;
+                RxAbandonNetFcb(Fcb);
+            }
+        }
+        _SEH2_END;
     }
 
     return Status;

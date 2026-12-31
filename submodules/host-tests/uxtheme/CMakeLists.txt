@@ -5,3 +5,5 @@
 
 host_c_test(NAME uxtheme.light_content_widgets SOURCE t_light_content_widgets.c COMPONENT uxtheme)
 host_c_test(NAME uxtheme.light_caption_buttons SOURCE t_light_caption_buttons.c COMPONENT uxtheme)
+host_c_test(NAME uxtheme.enum_themes SOURCE t_enum_themes.c COMPONENT uxtheme)
+host_c_test(NAME uxtheme.classic_caption SOURCE t_classic_caption.c COMPONENT uxtheme)

@@ -1050,6 +1050,22 @@ LxAccessCheck(
 }
 
 static
+ACCESS_MASK
+LxAccessMask(
+    _In_ ULONG Mode)
+{
+    ACCESS_MASK Access = FILE_READ_ATTRIBUTES;
+
+    if (Mode & LX_MAY_READ)
+        Access |= FILE_READ_DATA;
+    if (Mode & LX_MAY_WRITE)
+        Access |= FILE_WRITE_DATA;
+    if (Mode & LX_MAY_EXEC)
+        Access |= FILE_EXECUTE;
+    return Access;
+}
+
+static
 LONG
 LxAccessNode(
     _In_ PLX_PROCESS Process,
@@ -1064,6 +1080,15 @@ LxAccessNode(
         return -LX_EINVAL;
     if ((Mode & 2) && (Node->Mount->Flags & LX_MS_RDONLY))
         return -LX_EROFS;
+    if (Node->Mount->Drive)
+    {
+        HANDLE Handle;
+
+        Error = LxNtOpenHandle(&Node->NtPath, LxAccessMask(Mode), FILE_OPEN, 0, 0, &Handle);
+        if (Error != 0)
+            return Error;
+        ZwClose(Handle);
+    }
     if (Mode == 0)
         return 0;
     Error = LxStatNodeFollow(Process, Node, &Stat);
@@ -1103,7 +1128,16 @@ LxAccess(
                 Error = -LX_EROFS;
             else if (Mode != 0)
             {
-                Error = LxFileStat(File, &Stat);
+                if (File->Mount && File->Mount->Drive && File->Handle)
+                {
+                    HANDLE Handle;
+
+                    Error = LxNtReopenFile(File->Handle, LxAccessMask(Mode), LX_NT_SHARE, &Handle);
+                    if (Error == 0)
+                        ZwClose(Handle);
+                }
+                if (Error == 0)
+                    Error = LxFileStat(File, &Stat);
                 if (Error == 0)
                     Error = LxAccessCheck(Call->Process, &Stat, Mode, Flags);
             }
@@ -1736,6 +1770,7 @@ LX_SYSCALL(LxSysFsync)
 {
     PLX_FILE File = LxCallFile(Call, 0);
     IO_STATUS_BLOCK Iosb;
+    NTSTATUS Status = STATUS_SUCCESS;
 
     if (File == NULL)
         return -LX_EBADF;
@@ -1745,9 +1780,9 @@ LX_SYSCALL(LxSysFsync)
         return -LX_EINVAL;
     }
     if ((File->Handle != NULL) && !File->Directory && !File->NtPipe && ((File->Flags & LX_O_ACCMODE) != LX_O_RDONLY))
-        ZwFlushBuffersFile(File->Handle, &Iosb);
+        Status = ZwFlushBuffersFile(File->Handle, &Iosb);
     LxFileDereference(File);
-    return 0;
+    return NT_SUCCESS(Status) ? 0 : -LxStatusToErrno(Status);
 }
 
 static
@@ -1755,7 +1790,6 @@ VOID
 LxFlushVolume(
     _In_ PCUNICODE_STRING NtPath)
 {
-    OBJECT_ATTRIBUTES ObjectAttributes;
     UNICODE_STRING Volume;
     IO_STATUS_BLOCK Iosb;
     USHORT Count = NtPath->Length / sizeof(WCHAR), Index, Separators = 0;
@@ -1781,9 +1815,8 @@ LxFlushVolume(
 
     Volume.Buffer = NtPath->Buffer;
     Volume.Length = Volume.MaximumLength = Index * sizeof(WCHAR);
-    InitializeObjectAttributes(&ObjectAttributes, &Volume, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
-    if (NT_SUCCESS(ZwOpenFile(&Handle, FILE_WRITE_DATA | SYNCHRONIZE, &ObjectAttributes, &Iosb,
-                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_SYNCHRONOUS_IO_NONALERT)))
+    if (NT_SUCCESS(LxNtCreate(LxCurrentClient(), NULL, &Volume, FILE_WRITE_DATA, FILE_OPEN,
+                              FILE_SYNCHRONOUS_IO_NONALERT, 0, LX_NT_SHARE, &Handle)))
     {
         ZwFlushBuffersFile(Handle, &Iosb);
         ZwClose(Handle);
@@ -1862,11 +1895,7 @@ LxUtimesCore(
         if (Error == 0)
             Error = LxUtimePermission(Call->Process, &Stat, Times);
         if (Error == 0)
-        {
             Error = LxVfsSetTimes(NULL, File, Times);
-            if (Error == -LX_EACCES)
-                Error = 0;
-        }
         LxFileDereference(File);
         return Error;
     }
@@ -3987,9 +4016,7 @@ LxHandleToPath(
     _In_ ULONG64 FileId,
     _Out_ PSTR *Path)
 {
-    OBJECT_ATTRIBUTES ObjectAttributes;
     UNICODE_STRING RootPath, ById;
-    IO_STATUS_BLOCK Iosb;
     HANDLE Root = NULL, Target = NULL;
     ULONG64 Check = 0;
     NTSTATUS Status;
@@ -4002,15 +4029,13 @@ LxHandleToPath(
     Error = LxNtOpenHandle(&RootPath, FILE_READ_ATTRIBUTES, FILE_OPEN, 0, 0, &Root);
     LxFreePaged(RootPath.Buffer);
     if (Error != 0)
-        return -LX_ESTALE;
+        return (Error == -LX_EACCES) ? Error : -LX_ESTALE;
 
     ById.Buffer = (PWCH)&FileId;
     ById.Length = ById.MaximumLength = sizeof(FileId);
-    InitializeObjectAttributes(&ObjectAttributes, &ById, OBJ_KERNEL_HANDLE, Root, NULL);
-    Status = ZwCreateFile(&Target, FILE_READ_ATTRIBUTES | SYNCHRONIZE, &ObjectAttributes, &Iosb, NULL, 0,
-                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
-                          FILE_OPEN_BY_FILE_ID | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
-    Error = -LX_ESTALE;
+    Status = LxNtCreate(LxCurrentClient(), Root, &ById, FILE_READ_ATTRIBUTES, FILE_OPEN,
+                        FILE_OPEN_BY_FILE_ID | FILE_SYNCHRONOUS_IO_NONALERT, 0, LX_NT_SHARE, &Target);
+    Error = (Status == STATUS_ACCESS_DENIED) ? -LX_EACCES : -LX_ESTALE;
     if (!NT_SUCCESS(Status))
     {
         Target = NULL;
@@ -4108,7 +4133,7 @@ LX_SYSCALL(LxSysOpenByHandleAt)
     Error = LxLookup(Process, LX_AT_FDCWD, Path, 0, &Node);
     LxFree(Path);
     if (Error != 0)
-        return -LX_ESTALE;
+        return (Error == -LX_EACCES) ? Error : -LX_ESTALE;
     if (!Node.Exists || (Node.Mount != Mount) || (LxNodeFileId(&Node, &Check) != 0) || (Check != FileId))
     {
         LxNodeFree(&Node);

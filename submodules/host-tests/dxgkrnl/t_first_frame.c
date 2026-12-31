@@ -535,7 +535,7 @@ static VOID QueueEntry(const DXGKRNL_PRESENT_ENTRY *Entry)
     q->Entries[q->Tail] = *Entry;
     q->Tail = (q->Tail + 1) % DXGKRNL_PRESENT_QUEUE_DEPTH;
     q->Count++;
-    HOST_CHECK_MSG(DxgkpProcessPresentQueue(&Adapter, Entry->VidPnSourceId) == STATUS_SUCCESS, "%s: the present failed", Case);
+    HOST_CHECK_MSG(DxgkpProcessPresentQueue(&Adapter, Entry->VidPnSourceId, Entry->PresentId) == STATUS_SUCCESS, "%s: the present failed", Case);
 }
 
 static FRAME_KIND Kind;
@@ -858,7 +858,14 @@ static VOID StartSubmitted(FLIP_KIND Flips, VSYNC_KIND Names)
     VSyncNames = Names;
 }
 
-static VOID Read(VOID) { HOST_CHECK(DxgkpProcessPresentQueue(&Adapter, 0) == STATUS_NO_MORE_ENTRIES); }
+static VOID Read(VOID)
+{
+    BOOLEAN Dropped;
+    ULONG64 PresentId;
+
+    HOST_CHECK(DxgkpRunPresentQueueHead(&Adapter, 0, &PresentId, &Dropped) == STATUS_NO_MORE_ENTRIES);
+    HOST_CHECK(PresentId == 0 && !Dropped);
+}
 
 static VOID StillHidden(PCSTR When, ULONG Before)
 {
