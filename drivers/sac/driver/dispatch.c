@@ -1,7 +1,9 @@
 /*
- * PROJECT:     LiberNT Special Administration Console Driver
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Requests to the console device, serial port polling and unload
+ * PROJECT:     ReactOS Drivers
+ * LICENSE:     BSD - See COPYING.ARM in the top level directory
+ * FILE:        drivers/sac/driver/dispatch.c
+ * PURPOSE:     Driver for the Server Administration Console (SAC) for EMS
+ * PROGRAMMERS: ReactOS Portable Systems Group
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
