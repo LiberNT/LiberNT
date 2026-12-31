@@ -226,8 +226,27 @@ CcMmPrefaultView(
                         ForWrite ? MiFaultWrite : MiFaultRead);
 }
 
+static
+NTSTATUS
+CcMmZeroAbsent(
+    _In_ PVOID Context,
+    _In_ ULONG64 Offset,
+    _In_ ULONG Length)
+{
+    PCC_NT_MAP NtMap = Context;
+    ULONG Attempts = 0;
+    NTSTATUS Status;
+
+    do
+    {
+        Status = MiSegmentZeroAbsent(NtMap->Control->Segment, Offset, Length);
+    } while (NT_SUCCESS(MiWaitForMemory(Status, &Attempts)) && Status == STATUS_NO_MEMORY);
+
+    return Status;
+}
+
 CC_BACKING_OPS CcNtBackingOps =
 {
     CcMmMapView, CcMmUnmapView, CcMmIsResident, CcMmMakeResident, CcMmMarkDirty, CcMmFlush, CcMmPurge, CcMmExtend,
-    CcMmPrefetch, CcMmMakeViewResident, CcMmPrefaultView
+    CcMmPrefetch, CcMmMakeViewResident, CcMmPrefaultView, CcMmZeroAbsent
 };

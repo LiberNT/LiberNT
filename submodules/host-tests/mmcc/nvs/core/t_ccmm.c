@@ -2886,6 +2886,364 @@ Cc3SetFileSizesExRaisesExtendFailure(void)
     Cc3TestFileDestroy(&Test);
 }
 
+_Thread_local CC_HOST_PRCB CcHostPrcb;
+static TEST_WORLD *CcmmCopyWorld;
+
+static
+BOOLEAN
+CcmmHostAccess(const VOID *Address, PVOID Buffer, SIZE_T Length, MACHINE_ACCESS Access)
+{
+    ULONG64 Va = (ULONG64)(ULONG_PTR)Address;
+    NTSTATUS Status;
+
+    if (Va < CcmmCopyWorld->System.SystemSpace.LowestVa || Va > CcmmCopyWorld->System.SystemSpace.HighestVa)
+        return FALSE;
+    Status = MachineAccessMemory(&CcmmCopyWorld->Machine, MiHostCpu, Va, Buffer, Length, Access, FALSE);
+    if (!NT_SUCCESS(Status))
+        ExRaiseStatus(Status);
+    return TRUE;
+}
+
+VOID
+CcmmHostCopy(PVOID To, const VOID *From, SIZE_T Length)
+{
+    if (!CcmmHostAccess(To, (PVOID)From, Length, MachineWrite) && !CcmmHostAccess(From, To, Length, MachineRead))
+        memcpy(To, From, Length);
+}
+
+VOID
+CcmmHostZero(PVOID To, SIZE_T Length)
+{
+    PVOID Zero = calloc(1, Length);
+
+    if (!CcmmHostAccess(To, Zero, Length, MachineWrite))
+        memset(To, 0, Length);
+    free(Zero);
+}
+
+#define CC3_STALE 0xEE
+
+typedef struct _CC3_VALID_FILE
+{
+    CC3_TEST_FILE Test;
+    ULONG64 Valid;
+    ULONG64 ViewBase;
+    ULONG64 TouchDuringRead;
+    BOOLEAN ReadsStale;
+    PUCHAR Expected;
+    PUCHAR Data;
+} CC3_VALID_FILE;
+
+static
+VOID
+Cc3ViewWrite(CC3_VALID_FILE *File, ULONG64 Offset, UCHAR Fill, ULONG64 Length)
+{
+    PUCHAR Bytes = malloc(Length);
+
+    memset(Bytes, Fill, Length);
+    CHECK(NT_SUCCESS(MachineAccessMemory(&File->Test.World.Machine, 0, File->ViewBase + Offset, Bytes, Length,
+                                         MachineWrite, FALSE)));
+    memset(File->Expected + Offset, Fill, Length);
+    free(Bytes);
+}
+
+/* A file system that keeps a valid length: nothing behind it is read from the disk */
+static
+NTSTATUS
+Cc3ValidRead(PVOID Context, ULONG64 Offset, ULONG Length, PVOID Buffer)
+{
+    CC3_VALID_FILE *File = CONTAINING_RECORD(Context, CC3_VALID_FILE, Test.File.File);
+    PUCHAR Bytes = malloc(Length);
+    ULONG64 Touch = File->TouchDuringRead;
+    NTSTATUS Status = File->Test.File.File.FailReads ? STATUS_UNEXPECTED_IO_ERROR : STATUS_SUCCESS;
+    ULONG i;
+
+    if (Touch != 0)
+    {
+        File->TouchDuringRead = 0;
+        Cc3ViewWrite(File, Touch, 'T', 1);
+    }
+    for (i = 0; i < Length; i++)
+        Bytes[i] = (Offset + i < File->Valid || File->ReadsStale) ? File->Test.File.File.Data[Offset + i] : 0;
+    MachineCopyToRam(MachineCurrent, Buffer, Bytes, Length);
+    File->Test.File.File.Reads++;
+    free(Bytes);
+    return Status;
+}
+
+static
+NTSTATUS
+Cc3ValidWrite(PVOID Context, ULONG64 Offset, ULONG Length, PVOID Buffer)
+{
+    CC3_VALID_FILE *File = CONTAINING_RECORD(Context, CC3_VALID_FILE, Test.File.File);
+
+    if (Offset > File->Valid)
+        memset(File->Test.File.File.Data + File->Valid, 0, Offset - File->Valid);
+    if (Offset + Length > File->Valid)
+        File->Valid = Offset + Length;
+    MachineCopyFromRam(MachineCurrent, File->Test.File.File.Data + Offset, Buffer, Length);
+    return STATUS_SUCCESS;
+}
+
+/* The file has its size, but no byte of it has been written yet */
+static
+void
+Cc3ValidFileCreate(CC3_VALID_FILE *File, ULONG64 Size)
+{
+    CC3_TEST_FILE *Test = &File->Test;
+    ULONG64 ViewSize = Size;
+
+    memset(File, 0, sizeof(*File));
+    Cc3TestFileCreate(Test, Size);
+    CcmmCopyWorld = &Test->World;
+    Test->Object.Flags = FO_RANDOM_ACCESS;
+    Test->File.Segment->FileOps.Read = Cc3ValidRead;
+    Test->File.Segment->FileOps.Write = Cc3ValidWrite;
+    Test->NtMap->Map.ValidDataLength = 0;
+    memset(Test->File.File.Data, CC3_STALE, Size);
+    File->Expected = calloc(1, Size);
+    File->Data = malloc(Size);
+    CHECK(NT_SUCCESS(MiMapView(&Test->World.System.SystemSpace, Test->File.Segment, &File->ViewBase, 0, &ViewSize,
+                               MI_PROT_READWRITE, 0)));
+}
+
+static
+void
+Cc3ValidFileCloseView(CC3_VALID_FILE *File)
+{
+    if (File->ViewBase != 0)
+        CHECK(NT_SUCCESS(MiUnmapView(&File->Test.World.System.SystemSpace, File->ViewBase)));
+    File->ViewBase = 0;
+}
+
+static
+void
+Cc3ValidFileDestroy(CC3_VALID_FILE *File)
+{
+    Cc3ValidFileCloseView(File);
+    Cc3TestFileDestroy(&File->Test);
+    CcmmCopyWorld = NULL;
+    free(File->Data);
+    free(File->Expected);
+}
+
+/* What a file system does for a cached write: clear up to the write, copy, raise the valid length */
+static
+void
+Cc3ValidFileWrite(CC3_VALID_FILE *File, ULONG64 Offset, UCHAR Fill, ULONG Length)
+{
+    LARGE_INTEGER Start = { .QuadPart = (LONGLONG)File->Valid };
+    LARGE_INTEGER At = { .QuadPart = (LONGLONG)Offset };
+
+    if (At.QuadPart > Start.QuadPart)
+    {
+        CHECK(!CcZeroData(&File->Test.Object, &Start, &At, FALSE));
+        CHECK(CcZeroData(&File->Test.Object, &Start, &At, TRUE));
+    }
+    memset(File->Data, Fill, Length);
+    CHECK(CcCopyWrite(&File->Test.Object, &At, Length, TRUE, File->Data));
+    memset(File->Expected + Offset, Fill, Length);
+    if (Offset + Length > File->Valid)
+        File->Valid = Offset + Length;
+}
+
+static
+ULONG
+Cc3Differences(const UCHAR *Data, const UCHAR *Expected, ULONG64 Length)
+{
+    ULONG Wrong = 0;
+    ULONG64 i;
+
+    for (i = 0; i < Length; i++)
+        Wrong += Data[i] != Expected[i];
+    return Wrong;
+}
+
+static
+void
+Cc3ValidFileExpect(CC3_VALID_FILE *File)
+{
+    CC3_TEST_FILE *Test = &File->Test;
+    ULONG64 Size = Test->File.File.Size;
+    LARGE_INTEGER Start = { .QuadPart = 0 };
+    IO_STATUS_BLOCK IoStatus;
+
+    if (File->ViewBase != 0)
+    {
+        CHECK(NT_SUCCESS(MachineAccessMemory(&Test->World.Machine, 0, File->ViewBase, File->Data, Size,
+                                             MachineRead, FALSE)));
+        CHECK(Cc3Differences(File->Data, File->Expected, Size) == 0);
+    }
+    memset(File->Data, 0xCC, Size);
+    CHECK(CcCopyRead(&Test->Object, &Start, (ULONG)Size, TRUE, File->Data, &IoStatus));
+    CHECK(IoStatus.Information == Size);
+    CHECK(Cc3Differences(File->Data, File->Expected, Size) == 0);
+    CcFlushCache(&Test->Pointers, NULL, 0, &IoStatus);
+    CHECK(IoStatus.Status == STATUS_SUCCESS);
+    CHECK(Test->NtMap->Map.DirtyPages == 0);
+    CHECK(Cc3Differences(Test->File.File.Data, File->Expected, File->Valid) == 0);
+}
+
+typedef struct _CC3_VIEW_THEN_WRITE
+{
+    ULONG Cached;
+    ULONG ViewFrom, ViewTo;
+    ULONG WriteAt;
+} CC3_VIEW_THEN_WRITE;
+
+/* What a program stored through a view is not cleared by a write behind it */
+static
+void
+Cc3WriteBehindView(const CC3_VIEW_THEN_WRITE *Case, BOOLEAN ViewOpen)
+{
+    CC3_VALID_FILE File;
+    LONG64 Reads;
+
+    Cc3ValidFileCreate(&File, ROUND_TO_PAGES(max(Case->WriteAt + 1, Case->ViewTo)));
+    if (Case->Cached != 0)
+        Cc3ValidFileWrite(&File, 0, 'F', Case->Cached);
+    Cc3ViewWrite(&File, Case->ViewFrom, 'D', Case->ViewTo - Case->ViewFrom);
+    if (!ViewOpen)
+        Cc3ValidFileCloseView(&File);
+    Reads = File.Test.File.File.Reads;
+    Cc3ValidFileWrite(&File, Case->WriteAt, 'W', 1);
+    CHECK(File.Test.File.File.Reads == Reads);
+    CHECK(File.Test.NtMap->ReferenceCount == 1);
+    Cc3ValidFileExpect(&File);
+    Cc3ValidFileDestroy(&File);
+}
+
+static
+void
+Cc3WritesBehindView(void)
+{
+    static const CC3_VIEW_THEN_WRITE Cases[] =
+    {
+        { 0, 0, 4 * PAGE_SIZE, 8 * PAGE_SIZE },
+        { 0, 0, 4 * PAGE_SIZE, 2 * PAGE_SIZE + 0x345 },
+        { 0, 0, 4 * PAGE_SIZE, 4 * PAGE_SIZE - 1 },
+        { 100, 100, 4 * PAGE_SIZE, 8 * PAGE_SIZE },
+        { 100, 500, 600, 3 * PAGE_SIZE },
+        { 100, 500, 600, 700 },
+        { 0, 3 * PAGE_SIZE, 3 * PAGE_SIZE + 0x800, 3 * PAGE_SIZE + 0x900 },
+        { 0, 5 * PAGE_SIZE, 6 * PAGE_SIZE, 12 * PAGE_SIZE },
+        { 0, CC_VIEW_SIZE - PAGE_SIZE, CC_VIEW_SIZE + PAGE_SIZE, CC_VIEW_SIZE + 3 * PAGE_SIZE + 5 },
+    };
+    ULONG i;
+
+    for (i = 0; i < 2 * RTL_NUMBER_OF(Cases); i++)
+        Cc3WriteBehindView(&Cases[i / 2], (BOOLEAN)(i & 1));
+}
+
+/* The page with the valid length has left the memory, and the disk holds old bytes behind that length */
+static
+void
+Cc3ZeroPageOnDisk(ULONG64 End, BOOLEAN TouchedMeanwhile)
+{
+    CC3_VALID_FILE File;
+    LARGE_INTEGER First = { .QuadPart = 0 };
+    ULONG64 Size = (End / PAGE_SIZE + 1) * PAGE_SIZE;
+
+    Cc3ValidFileCreate(&File, Size);
+    Cc3ValidFileWrite(&File, 0, 'F', 100);
+    CHECK(NT_SUCCESS(MiSegmentFlush(File.Test.File.Segment, 0, PAGE_SIZE)));
+    CHECK(NT_SUCCESS(CcDirtyFlush(&File.Test.NtMap->Map, 0, PAGE_SIZE, ~0u, NULL)));
+    CHECK(CcPurgeCacheSection(&File.Test.Pointers, &First, PAGE_SIZE, 0));
+    CHECK(!MiSegmentIsResident(File.Test.File.Segment, 0, PAGE_SIZE));
+    memset(File.Test.File.File.Data + 100, CC3_STALE, Size - 100);
+    File.Valid = 100;
+    File.Test.NtMap->Map.ValidDataLength = 100;
+    File.ReadsStale = !TouchedMeanwhile;
+    File.TouchDuringRead = TouchedMeanwhile ? 200 : 0;
+    Cc3ValidFileWrite(&File, End, 'W', 1);
+    CHECK(File.TouchDuringRead == 0);
+    CHECK(File.Test.File.File.Reads == (TouchedMeanwhile ? 2 : 1));
+    Cc3ValidFileExpect(&File);
+    Cc3ValidFileDestroy(&File);
+}
+
+/* Nothing but the range is cleared where valid bytes surround it */
+static
+void
+Cc3ZeroInsideValidData(void)
+{
+    CC3_VALID_FILE File;
+    LARGE_INTEGER Start = { .QuadPart = 300 };
+    LARGE_INTEGER End = { .QuadPart = 2 * PAGE_SIZE + 700 };
+
+    Cc3ValidFileCreate(&File, 4 * PAGE_SIZE);
+    File.Valid = File.Test.NtMap->Map.ValidDataLength = 4 * PAGE_SIZE;
+    CHECK(CcZeroData(&File.Test.Object, &Start, &End, TRUE));
+    CHECK(File.Test.NtMap->Map.DirtyPages == 3);
+    memset(File.Expected, CC3_STALE, 4 * PAGE_SIZE);
+    memset(File.Expected + 300, 0, 2 * PAGE_SIZE + 400);
+    Cc3ValidFileExpect(&File);
+    Cc3ValidFileDestroy(&File);
+}
+
+static NTSTATUS (*Cc3ZeroAbsent)(PVOID Context, ULONG64 Offset, ULONG Length);
+
+/* Another thread needs memory and gets every page that is not changed */
+static
+NTSTATUS
+Cc3ZeroThenPressure(PVOID Context, ULONG64 Offset, ULONG Length)
+{
+    PCC_NT_MAP NtMap = Context;
+    NTSTATUS Status = Cc3ZeroAbsent(Context, Offset, Length);
+
+    MiPfnPurgeStandby(&NtMap->Control->Segment->System->Pfn);
+    return Status;
+}
+
+/* A page that was cleared is not read again, whatever the disk holds there */
+static
+void
+Cc3ZeroUnderPressure(void)
+{
+    CC3_VALID_FILE File;
+    LARGE_INTEGER Start = { .QuadPart = PAGE_SIZE };
+    LARGE_INTEGER End = { .QuadPart = 3 * PAGE_SIZE };
+
+    Cc3ValidFileCreate(&File, 4 * PAGE_SIZE);
+    File.Valid = File.Test.NtMap->Map.ValidDataLength = 4 * PAGE_SIZE;
+    Cc3ZeroAbsent = File.Test.NtMap->Map.Ops.ZeroAbsent;
+    File.Test.NtMap->Map.Ops.ZeroAbsent = Cc3ZeroThenPressure;
+    CHECK(CcZeroData(&File.Test.Object, &Start, &End, TRUE));
+    CHECK(File.Test.File.File.Reads == 0);
+    memset(File.Expected, CC3_STALE, 4 * PAGE_SIZE);
+    memset(File.Expected + PAGE_SIZE, 0, 2 * PAGE_SIZE);
+    Cc3ValidFileExpect(&File);
+    Cc3ValidFileDestroy(&File);
+}
+
+static
+void
+Cc3ZeroReadFails(void)
+{
+    CC3_VALID_FILE File;
+    LARGE_INTEGER Start = { .QuadPart = 100 };
+    LARGE_INTEGER End = { .QuadPart = PAGE_SIZE };
+    volatile NTSTATUS Raised = STATUS_SUCCESS;
+
+    Cc3ValidFileCreate(&File, 2 * PAGE_SIZE);
+    File.Valid = File.Test.NtMap->Map.ValidDataLength = 100;
+    File.Test.File.File.FailReads = 1;
+    _SEH2_TRY
+    {
+        CcZeroData(&File.Test.Object, &Start, &End, TRUE);
+    }
+    _SEH2_EXCEPT(1)
+    {
+        Raised = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    CHECK(Raised == STATUS_IN_PAGE_ERROR);
+    CHECK(File.Test.NtMap->ReferenceCount == 1);
+    CHECK(File.Test.NtMap->Map.DirtyPages == 0);
+    CHECK(!MiSegmentIsResident(File.Test.File.Segment, 0, PAGE_SIZE));
+    Cc3ValidFileDestroy(&File);
+}
+
 NTSTATUS
 MiWaitForMemory(NTSTATUS Status, PULONG Attempts)
 {
@@ -2894,6 +3252,12 @@ MiWaitForMemory(NTSTATUS Status, PULONG Attempts)
 
 VOID
 CcNtKickLazyWriter(VOID)
+{
+    abort();
+}
+
+VOID
+KeDelayExecutionThread(ULONG Mode, BOOLEAN Alertable, PLARGE_INTEGER Interval)
 {
     abort();
 }
@@ -3287,5 +3651,12 @@ TestCcOnMm(void)
     Cc3CutWithOtherView(TRUE);
     Cc3CutWithOtherView(FALSE);
     Cc3SetFileSizesExRaisesExtendFailure();
+    Cc3WritesBehindView();
+    Cc3ZeroPageOnDisk(PAGE_SIZE - 1, FALSE);
+    Cc3ZeroPageOnDisk(3 * PAGE_SIZE + 5, FALSE);
+    Cc3ZeroPageOnDisk(PAGE_SIZE - 1, TRUE);
+    Cc3ZeroInsideValidData();
+    Cc3ZeroUnderPressure();
+    Cc3ZeroReadFails();
     CcmmSmp();
 }
