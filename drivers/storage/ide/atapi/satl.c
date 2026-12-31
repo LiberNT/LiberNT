@@ -788,21 +788,14 @@ AtaReqCompleteReadCapacity(
         ULONG LogicalSectorAlignment, LowestAlignedBlock;
         ULONG64 MaximumLba;
 
+        /* Word 106 describes the ratio even on a perfectly aligned disk */
+        LogicalSectorsPerPhysicalSector =
+            AtaDevLogicalSectorsPerPhysicalSector(&DevExt->IdentifyDeviceData,
+                                                  &LogicalPerPhysicalExponent);
         LogicalSectorAlignment = AtaDevLogicalSectorAlignment(&DevExt->IdentifyDeviceData);
-        if (LogicalSectorAlignment != 0)
-        {
-            LogicalSectorsPerPhysicalSector =
-                AtaDevLogicalSectorsPerPhysicalSector(&DevExt->IdentifyDeviceData,
-                                                      &LogicalPerPhysicalExponent);
-
-
-            LowestAlignedBlock = (LogicalSectorsPerPhysicalSector - LogicalSectorAlignment);
-            LowestAlignedBlock %= LogicalSectorsPerPhysicalSector;
-        }
-        else
-        {
-            LowestAlignedBlock = 0;
-        }
+        LowestAlignedBlock = (LogicalSectorsPerPhysicalSector -
+                              (LogicalSectorAlignment % LogicalSectorsPerPhysicalSector)) %
+                             LogicalSectorsPerPhysicalSector;
 
         MaximumLba = DevExt->Device.TotalSectors - 1;
 
