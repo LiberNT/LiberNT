@@ -1846,6 +1846,33 @@ TestComputedRules(const char *Library, size_t LibraryLength, const char *Bootstr
 }
 
 static void
+TestInsertedScripts(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char Page[] =
+        "<html><head><script>var seen = [], add = (code, type) => { var s = document.createElement('script'); if (type) s.type = type;"
+        "s.textContent = code; document.head.appendChild(s); return s; };"
+        "var first = document.currentScript, own = add(\"seen.push('in', document.currentScript === own || document.currentScript !== first)\");"
+        "seen.push('after', document.currentScript === first); add(\"seen.push('text')\", 'text/template');"
+        "var box = document.createElement('div'); box.innerHTML = '<script>seen.push(\"markup\")<\\/script>';"
+        "var tree = document.createElement('div'); tree.appendChild(document.createElement('script')).textContent = \"seen.push('tree')\";"
+        "document.head.appendChild(tree); add('missing_name()'); seen.push('end');</script>"
+        "<script>seen.push('second'); document.head.appendChild(own);</script></head>"
+        "<body><script>document.write('<script>seen.push(\"written\")<\\/script>'); seen.push('third')</script>"
+        "<script>seen.push('last')</script></body></html>";
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char *Value;
+
+    LoadPage(Runtime, Context, Page, "http://test/", true);
+    Value = Query(Context, "seen.join(' ')");
+    CHECK(strcmp(Value, "in true after true tree end second written third last") == 0,
+          "scripts that a script inserts while the page loads ran as: %s", Value);
+    free(Value);
+    CHECK(Reports == 1, "%d errors were reported for one failing script", Reports);
+    Close(Runtime, Context);
+}
+
+static void
 TestScriptError(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
     static const char LongPage[] =
@@ -2054,6 +2081,7 @@ main(int argc, char **argv)
     TestImages(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestStyleRules(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestComputedRules(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestInsertedScripts(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestScriptError(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestStyleChange(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestReplacedFunctions(Library, LibraryLength, Bootstrap, BootstrapLength);

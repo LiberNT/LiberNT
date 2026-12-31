@@ -3603,7 +3603,7 @@
                     continue;
                 if (parsing && parserScripts.has(script))
                     continue;
-                if (insertLoaded(script) || loadExternal(script) || parsing)
+                if (insertLoaded(script) || loadExternal(script) || parsing && !browserPage)
                     continue;
                 if (!script.hasAttribute("src") && script.textContent === "")
                     continue;
