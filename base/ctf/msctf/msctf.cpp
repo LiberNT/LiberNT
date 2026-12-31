@@ -430,16 +430,19 @@ static HRESULT deactivate_given_ts(ActivatedTextService *actsvr)
 {
     HRESULT hr = S_OK;
 
-    if (actsvr->pITfTextInputProcessor)
+    ITfTextInputProcessor *processor = actsvr->pITfTextInputProcessor;
+    ITfThreadMgrEx *tm = actsvr->pITfThreadMgrEx;
+
+    if (processor && tm)
     {
-        TfClientId previous = begin_textservice_transition(actsvr->tid);
-        hr = actsvr->pITfTextInputProcessor->Deactivate();
-        end_textservice_transition(previous);
-        ThreadMgr_NotifyProfileActivation(actsvr->pITfThreadMgrEx, &actsvr->LanguageProfile, 0);
-        actsvr->pITfTextInputProcessor->Release();
-        actsvr->pITfThreadMgrEx->Release();
         actsvr->pITfTextInputProcessor = NULL;
         actsvr->pITfThreadMgrEx = NULL;
+        TfClientId previous = begin_textservice_transition(actsvr->tid);
+        hr = processor->Deactivate();
+        end_textservice_transition(previous);
+        ThreadMgr_NotifyProfileActivation(tm, &actsvr->LanguageProfile, 0);
+        processor->Release();
+        tm->Release();
     }
 
     return hr;
@@ -605,19 +608,25 @@ HRESULT activate_textservices(ITfThreadMgrEx *tm)
 EXTERN_C
 HRESULT deactivate_textservices(ITfThreadMgrEx *tm)
 {
-    AtsEntry *ats;
     UINT *pActivated;
-    struct list *list = ThreadMgr_GetTextServices(tm, &pActivated);
+    ThreadMgr_GetTextServices(tm, &pActivated);
 
     if (*pActivated > 0)
         --*pActivated;
 
     if (*pActivated == 0)
-    {
-        LIST_FOR_EACH_ENTRY(ats, list, AtsEntry, entry)
-            deactivate_given_ts(ats->ats);
-    }
+        stop_textservices(tm);
     return S_OK;
+}
+
+EXTERN_C
+void stop_textservices(ITfThreadMgrEx *tm)
+{
+    AtsEntry *ats;
+    struct list *list = ThreadMgr_GetTextServices(tm, NULL);
+
+    LIST_FOR_EACH_ENTRY(ats, list, AtsEntry, entry)
+        deactivate_given_ts(ats->ats);
 }
 
 EXTERN_C

@@ -73,6 +73,7 @@ class CThreadMgr
     , public ITfSourceSingle
     , public ITfThreadMgrEventSink
     , public ITfFunctionProvider
+    , public ILntThreadMgrBridge
 {
 public:
     CThreadMgr();
@@ -87,6 +88,10 @@ public:
     STDMETHODIMP RequestPostponedLock(ITfContext *pContext) override;
     STDMETHODIMP IsKeystrokeFeedEnabled(int *pfEnabled) override;
     STDMETHODIMP CallImm32HotkeyHandler(UINT vKey, LPARAM lParam, HRESULT *phrResult) override;
+
+    // ** ILntThreadMgrBridge methods **
+    STDMETHODIMP OnBridgeDeactivated() override;
+
     void CleanupContextSinks(TfClientId tid);
     void NotifyProfileActivation(const TF_LANGUAGEPROFILE *profile, DWORD flags);
     struct list *TextServices(UINT **ppActivated)
@@ -621,6 +626,8 @@ STDMETHODIMP CThreadMgr::QueryInterface(REFIID iid, LPVOID *ppvObject)
         pUnk = static_cast<ITfSourceSingle *>(this);
     else if (iid == IID_ITfFunctionProvider)
         pUnk = static_cast<ITfFunctionProvider *>(this);
+    else if (iid == IID_ILntThreadMgrBridge)
+        pUnk = static_cast<ILntThreadMgrBridge *>(this);
     else if (iid == IID_ITfLangBarItemMgr)
         return CThreadMgrLangBarItemMgr::Create(static_cast<ITfThreadMgrEx *>(this), (ITfLangBarItemMgr **)ppvObject);
 
@@ -1067,8 +1074,7 @@ STDMETHODIMP CThreadMgr::ActivateEx(
 
     if (m_activationCount)
     {
-        /* The first activation selects the mode. A nested activation may
-         * enable TIPs that were deferred by NOACTIVATETIP. */
+        m_activationFlags |= flags & ~(TF_TMAE_NOACTIVATETIP | TF_TMAE_NOACTIVATEKEYBOARDLAYOUT);
         if (!(flags & TF_TMAE_NOACTIVATETIP))
             m_activationFlags &= ~TF_TMF_NOACTIVATETIP;
         ++m_activationCount;
@@ -1100,6 +1106,16 @@ STDMETHODIMP CThreadMgr::GetActiveFlags(_Out_ DWORD *flags)
         return E_INVALIDARG;
 
     *flags = m_activationFlags;
+    return S_OK;
+}
+
+STDMETHODIMP CThreadMgr::OnBridgeDeactivated()
+{
+    if (m_activationCount)
+    {
+        m_activationFlags |= TF_TMF_NOACTIVATETIP;
+        stop_textservices(this);
+    }
     return S_OK;
 }
 
