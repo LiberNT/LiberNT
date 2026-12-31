@@ -154,8 +154,27 @@ static HRESULT WINAPI Window_get_accChild(IAccessible *iface,
 static HRESULT WINAPI Window_get_accName(IAccessible *iface, VARIANT varID, BSTR *pszName)
 {
     Window *This = impl_from_Window(iface);
+#ifdef __LIBERNT__
+    IAccessible *client;
+    HRESULT hr;
+
+    TRACE("(%p)->(%s %p)\n", This, debugstr_variant(&varID), pszName);
+
+    if (!pszName)
+        return E_INVALIDARG;
+    *pszName = NULL;
+    if (convert_child_id(&varID) != CHILDID_SELF)
+        return E_INVALIDARG;
+    hr = create_client_object(This->hwnd, &IID_IAccessible, (void **)&client);
+    if (FAILED(hr))
+        return hr;
+    hr = IAccessible_get_accName(client, varID, pszName);
+    IAccessible_Release(client);
+    return hr;
+#else
     FIXME("(%p)->(%s %p)\n", This, debugstr_variant(&varID), pszName);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI Window_get_accValue(IAccessible *iface, VARIANT varID, BSTR *pszValue)

@@ -58,6 +58,10 @@ extern void func_StatusBarResize(void);
 extern void func_SysLinkIdealSize(void);
 extern void func_ButtonIdealFont(void);
 extern void func_DialogButtonHeight(void);
+extern void func_TaskDialogCloseButton(void);
+extern void func_TaskDialogCopy(void);
+extern void func_TaskDialogExpando(void);
+extern void func_TaskDialogNavigate(void);
 extern void func_TaskDialogFont(void);
 extern void func_TaskDialogLink(void);
 extern void func_TaskDialogTitle(void);
@@ -133,6 +137,10 @@ const struct test winetest_testlist[] =
     { "SysLinkIdealSize", func_SysLinkIdealSize },
     { "ButtonIdealFont", func_ButtonIdealFont },
     { "DialogButtonHeight", func_DialogButtonHeight },
+    { "TaskDialogCloseButton", func_TaskDialogCloseButton },
+    { "TaskDialogCopy", func_TaskDialogCopy },
+    { "TaskDialogExpando", func_TaskDialogExpando },
+    { "TaskDialogNavigate", func_TaskDialogNavigate },
     { "TaskDialogFont", func_TaskDialogFont },
     { "TaskDialogLink", func_TaskDialogLink },
     { "TaskDialogTitle", func_TaskDialogTitle },

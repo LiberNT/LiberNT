@@ -39,6 +39,7 @@ extern void func_ScreenCaption(void);
 extern void func_NonClientFrameEdge(void);
 extern void func_NonClientContentBackdrop(void);
 extern void func_NonClientHitTest(void);
+extern void func_NonClientStaticEdge(void);
 extern void func_ContextHelpCaption(void);
 extern void func_PreferredAppMode(void);
 extern void func_ScrollBarParent(void);
@@ -101,6 +102,7 @@ const struct test winetest_testlist[] =
     { "NonClientFrameEdge", func_NonClientFrameEdge },
     { "NonClientContentBackdrop", func_NonClientContentBackdrop },
     { "NonClientHitTest", func_NonClientHitTest },
+    { "NonClientStaticEdge", func_NonClientStaticEdge },
     { "ContextHelpCaption", func_ContextHelpCaption },
     { "PreferredAppMode", func_PreferredAppMode },
     { "ScrollBarParent", func_ScrollBarParent },

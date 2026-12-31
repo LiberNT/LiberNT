@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT RDP console server
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Download, check and remove Cisco's OpenH264 binary for the RDP console server
+ * PURPOSE:     Download, check and remove Cisco's OpenH264 binary for the RDP console server and client
  * COPYRIGHT:   Copyright 2026 mikuta0407 <mikuta0407@mikuta0407.net>
  */
 
@@ -139,25 +139,41 @@ static BOOL LibraryPath(WCHAR *path, WCHAR *temporary)
     return TRUE;
 }
 
-static DWORD SetEnabled(DWORD value)
+static DWORD SetEnabled(const WCHAR *keyName, DWORD value)
 {
     HKEY key;
-    LONG error = RegCreateKeyExW(HKEY_LOCAL_MACHINE, OPENH264_PARAMETERS_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL);
-    if (error) return (DWORD)error;
+    LONG error = RegCreateKeyExW(HKEY_LOCAL_MACHINE, keyName, 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL);
+    if (error)
+        return (DWORD)error;
     error = RegSetValueExW(key, OPENH264_VALUE, 0, REG_DWORD, (const BYTE *)&value, sizeof(value));
     RegCloseKey(key);
     return (DWORD)error;
 }
 
-BOOL OpenH264Enabled(void)
+static BOOL Wanted(const WCHAR *keyName)
 {
     DWORD value = 0, size = sizeof(value), type;
-    WCHAR path[MAX_PATH], temporary[MAX_PATH];
     HKEY key;
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, OPENH264_PARAMETERS_KEY, 0, KEY_QUERY_VALUE, &key)) return FALSE;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, keyName, 0, KEY_QUERY_VALUE, &key)) return FALSE;
     if (RegQueryValueExW(key, OPENH264_VALUE, NULL, &type, (BYTE *)&value, &size) || type != REG_DWORD) value = 0;
     RegCloseKey(key);
-    return value && LibraryPath(path, temporary) && GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
+    return value != 0;
+}
+
+static BOOL Installed(void)
+{
+    WCHAR path[MAX_PATH], temporary[MAX_PATH];
+    return LibraryPath(path, temporary) && GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
+}
+
+BOOL OpenH264Enabled(void)
+{
+    return Wanted(OPENH264_PARAMETERS_KEY) && Installed();
+}
+
+BOOL OpenH264ClientEnabled(void)
+{
+    return Wanted(OPENH264_CLIENT_KEY) && Installed();
 }
 
 static BOOL CALLBACK RunProbe(PINIT_ONCE once, PVOID parameter, PVOID *context)
@@ -173,34 +189,43 @@ BOOL OpenH264Once(INIT_ONCE *once, OPENH264_PROBE probe)
     return InitOnceExecuteOnce(once, RunProbe, (PVOID)probe, &context) && context;
 }
 
+static BOOL Verified(HANDLE file, const OPENH264_BINARY *binary)
+{
+    LARGE_INTEGER size;
+    BYTE *library = NULL, hash[32];
+    DWORD read = 0;
+    BOOL verified;
+    assert(file != INVALID_HANDLE_VALUE);
+    assert(binary);
+    if (GetFileSizeEx(file, &size) && size.QuadPart > 0 && size.QuadPart <= OPENH264_MAX_UNPACKED)
+        library = malloc((size_t)size.QuadPart);
+    verified = library && ReadFile(file, library, (DWORD)size.QuadPart, &read, NULL) && read == size.QuadPart &&
+               OpenH264Sha256(library, read, hash) && !memcmp(hash, binary->Sha256, sizeof(hash));
+    free(library);
+    return verified;
+}
+
 HMODULE OpenH264Load(void)
 {
     SYSTEM_INFO system;
     const OPENH264_BINARY *binary;
     WCHAR path[MAX_PATH], temporary[MAX_PATH];
-    LARGE_INTEGER size;
-    BYTE *library = NULL, hash[32];
-    DWORD read = 0;
     HMODULE module = NULL;
     HANDLE file;
     GetNativeSystemInfo(&system);
     binary = OpenH264Binary(system.wProcessorArchitecture);
-    if (!binary || !LibraryPath(path, temporary)) return NULL;
+    if (!binary || !LibraryPath(path, temporary))
+        return NULL;
     file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (file == INVALID_HANDLE_VALUE) return NULL;
-    if (GetFileSizeEx(file, &size) && size.QuadPart > 0 && size.QuadPart <= OPENH264_MAX_UNPACKED)
-        library = malloc((size_t)size.QuadPart);
-    if (library && ReadFile(file, library, (DWORD)size.QuadPart, &read, NULL) && read == size.QuadPart &&
-        OpenH264Sha256(library, read, hash) && !memcmp(hash, binary->Sha256, sizeof(hash)))
-    {
+    if (file == INVALID_HANDLE_VALUE)
+        return NULL;
+    if (Verified(file, binary))
         module = LoadLibraryExW(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
-    }
-    free(library);
     CloseHandle(file);
     return module;
 }
 
-DWORD OpenH264Install(void)
+static DWORD Install(const WCHAR *keyName)
 {
     SYSTEM_INFO system;
     const OPENH264_BINARY *binary;
@@ -208,39 +233,78 @@ DWORD OpenH264Install(void)
     BYTE *packed = NULL, *library = NULL;
     DWORD packedSize = 0, librarySize = 0, written = 0, error;
     HANDLE file;
+    BOOL present;
     GetNativeSystemInfo(&system);
     binary = OpenH264Binary(system.wProcessorArchitecture);
-    if (!binary) return ERROR_NOT_SUPPORTED;
-    if (!LibraryPath(path, temporary)) return ERROR_PATH_NOT_FOUND;
+    if (!binary)
+        return ERROR_NOT_SUPPORTED;
+    if (!LibraryPath(path, temporary))
+        return ERROR_PATH_NOT_FOUND;
+    file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    present = file != INVALID_HANDLE_VALUE && Verified(file, binary);
+    if (file != INVALID_HANDLE_VALUE)
+        CloseHandle(file);
+    if (present)
+        return SetEnabled(keyName, 1);
     error = Download(binary->Name, TRUE, &packed, &packedSize);
-    if (error) error = Download(binary->Name, FALSE, &packed, &packedSize);
-    if (!error) error = OpenH264Unpack(packed, packedSize, binary->Sha256, &library, &librarySize);
+    if (error)
+        error = Download(binary->Name, FALSE, &packed, &packedSize);
+    if (!error)
+        error = OpenH264Unpack(packed, packedSize, binary->Sha256, &library, &librarySize);
     free(packed);
-    if (error) return error;
+    if (error)
+        return error;
     file = CreateFileW(temporary, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (file == INVALID_HANDLE_VALUE)
         error = GetLastError();
     else
     {
-        if (!WriteFile(file, library, librarySize, &written, NULL) || written != librarySize) error = GetLastError();
-        if (!FlushFileBuffers(file) && !error) error = GetLastError();
+        if (!WriteFile(file, library, librarySize, &written, NULL) || written != librarySize)
+            error = GetLastError();
+        if (!FlushFileBuffers(file) && !error)
+            error = GetLastError();
         CloseHandle(file);
         if (!error && !MoveFileExW(temporary, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
             error = GetLastError();
-        if (error) DeleteFileW(temporary);
+        if (error)
+            DeleteFileW(temporary);
     }
     free(library);
-    return error ? error : SetEnabled(1);
+    return error ? error : SetEnabled(keyName, 1);
 }
 
-DWORD OpenH264Remove(void)
+static DWORD Remove(const WCHAR *keyName, const WCHAR *otherKeyName)
 {
     WCHAR path[MAX_PATH], temporary[MAX_PATH];
-    DWORD error = SetEnabled(0);
-    if (error) return error;
-    if (!LibraryPath(path, temporary)) return ERROR_PATH_NOT_FOUND;
+    DWORD error = SetEnabled(keyName, 0);
+    if (error)
+        return error;
+    if (Wanted(otherKeyName))
+        return ERROR_SUCCESS;
+    if (!LibraryPath(path, temporary))
+        return ERROR_PATH_NOT_FOUND;
     if (!DeleteFileW(path) && GetLastError() != ERROR_FILE_NOT_FOUND &&
         !MoveFileExW(path, NULL, MOVEFILE_DELAY_UNTIL_REBOOT))
         return GetLastError();
     return ERROR_SUCCESS;
+}
+
+DWORD OpenH264Install(void)
+{
+    return Install(OPENH264_PARAMETERS_KEY);
+}
+
+DWORD OpenH264Remove(void)
+{
+    return Remove(OPENH264_PARAMETERS_KEY, OPENH264_CLIENT_KEY);
+}
+
+DWORD OpenH264ClientInstall(void)
+{
+    return Install(OPENH264_CLIENT_KEY);
+}
+
+DWORD OpenH264ClientRemove(void)
+{
+    return Remove(OPENH264_CLIENT_KEY, OPENH264_PARAMETERS_KEY);
 }

@@ -1,0 +1,12 @@
+; LiberNT Remote Desktop client: rdcl and mstsc start rdpclient.exe from Run, the Start search and ShellExecute, and rdpclient opens .rdp files.
+
+[AddReg]
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\rdcl.exe",,0x00020000,"%SystemRoot%\system32\rdpclient.exe"
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\rdcl.exe","Path",0x00020000,"%SystemRoot%\system32"
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\mstsc.exe",,0x00020000,"%SystemRoot%\system32\rdpclient.exe"
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\mstsc.exe","Path",0x00020000,"%SystemRoot%\system32"
+HKCR,".rdp","",0x00000000,"rdpfile"
+HKCR,"rdpfile","",0x00000000,"Remote Desktop Connection"
+HKCR,"rdpfile\DefaultIcon","",0x00020000,"%SystemRoot%\system32\rdpclient.exe,0"
+HKCR,"rdpfile\shell\open\command","",0x00020000,"%SystemRoot%\system32\rdpclient.exe ""%1"""
+HKCR,"rdpfile\shell\edit\command","",0x00020000,"%SystemRoot%\system32\rdpclient.exe /edit ""%1"""
