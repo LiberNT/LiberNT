@@ -1,8 +1,10 @@
 /*
- * PROJECT:     LiberNT Runtime Library
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Inheritance and changes of the security of private objects
- * COPYRIGHT:   Copyright 2026 LiberNT
+ * COPYRIGHT:         See COPYING in the top level directory
+ * PROJECT:           ReactOS system libraries
+ * FILE:              lib/rtl/security.c
+ * PURPOSE:           Security related functions and Security Objects
+ * PROGRAMMER:        Eric Kohl
+ * COPYRIGHT:         Copyright 2026 LiberNT
  */
 
 #include <rtl.h>

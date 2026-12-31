@@ -1,8 +1,10 @@
 /*
- * PROJECT:     LiberNT Win32 Base API
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Debugging a process and sending text to a debugger
- * COPYRIGHT:   Copyright 2026 LiberNT
+ * PROJECT:         ReactOS Win32 Base API
+ * LICENSE:         GPL - See COPYING in the top level directory
+ * FILE:            dll/win32/kernel32/client/debugger.c
+ * PURPOSE:         Wrappers for the NT Debug Implementation
+ * PROGRAMMERS:     Alex Ionescu (alex.ionescu@reactos.org)
+ * COPYRIGHT:       Copyright 2026 LiberNT
  */
 
 #include <k32.h>

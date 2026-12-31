@@ -1,22 +1,13 @@
 /*
- * Activation contexts with 8-bit strings
- *
- * Copyright 1996, 1998 Alexandre Julliard
- * Copyright 2005 Jacek Caban for CodeWeavers
- *
- * This library is free software; you can redistribute it and/or
- * modify it under the terms of the GNU Lesser General Public
- * License as published by the Free Software Foundation; either
- * version 2.1 of the License, or (at your option) any later version.
- *
- * This library is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- * Lesser General Public License for more details.
- *
- * You should have received a copy of the GNU Lesser General Public
- * License along with this library; if not, write to the Free Software
- * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+ * COPYRIGHT:       See COPYING in the top level directory
+ * PROJECT:         ReactOS system libraries
+ * FILE:            dll/win32/kernel32/wine/actctx.c
+ * PURPOSE:         Activation contexts
+ * PROGRAMMERS:     Jacek Caban for CodeWeavers
+ *                  Eric Pouech
+ *                  Jon Griffiths
+ *                  Dmitry Chapyshev (dmitry@reactos.org)
+ *                  Samuel Serapión
  */
 
 #include <k32.h>

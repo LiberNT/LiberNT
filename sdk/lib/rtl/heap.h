@@ -1,8 +1,10 @@
 /*
- * PROJECT:     LiberNT Runtime Library
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Private definitions of the NT heap
- * COPYRIGHT:   Copyright 2026 LiberNT
+ * COPYRIGHT:       See COPYING in the top level directory
+ * PROJECT:         ReactOS System Libraries
+ * FILE:            lib/rtl/heap.h
+ * PURPOSE:         Run-Time Libary Heap Manager header
+ * PROGRAMMER:      Aleksey Bragin
+ * COPYRIGHT:       Copyright 2026 LiberNT
  */
 
 #pragma once
