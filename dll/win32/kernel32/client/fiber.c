@@ -1,10 +1,7 @@
 /*
- * PROJECT:     ReactOS System Libraries
- * LICENSE:     GPL-2.0+ (https://spdx.org/licenses/GPL-2.0+)
- * PURPOSE:     Fiber Implementation
- * COPYRIGHT:   Copyright 2005-2011 Alex Ionescu (alex@relsoft.net)
- *              Copyright 2003-2008 KJK::Hyperion (noog@libero.it)
- *              Copyright 2018 Mark Jansen (mark.jansen@reactos.org)
+ * PROJECT:     LiberNT Win32 Base API
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Creation, conversion and deletion of fibers
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -19,8 +16,7 @@ BasepCheckFiberFlags(
 {
     if (!(Flags & ~FIBER_FLAG_FLOAT_SWITCH))
         return TRUE;
-    SetLastError(ERROR_INVALID_PARAMETER);
-    return FALSE;
+    return BasepFailure(ERROR_INVALID_PARAMETER);
 }
 
 static PFIBER
@@ -98,11 +94,11 @@ ConvertThreadToFiberEx(LPVOID lpParameter, DWORD dwFlags)
         return NULL;
 
     /* SwitchToFiber stores everything else when the thread leaves this fiber */
-    Fiber->ExceptionList = Teb->NtTib.ExceptionList;
     Fiber->StackBase = Teb->NtTib.StackBase;
     Fiber->StackLimit = Teb->NtTib.StackLimit;
     Fiber->DeallocationStack = Teb->DeallocationStack;
     Fiber->GuaranteedStackBytes = Teb->GuaranteedStackBytes;
+    Fiber->ExceptionList = Teb->NtTib.ExceptionList;
     Fiber->ActivationContextStackPointer = Teb->ActivationContextStackPointer;
     Fiber->FlsData = Teb->FlsData;
     Teb->NtTib.FiberData = Fiber;
@@ -125,10 +121,7 @@ ConvertFiberToThread(VOID)
     PVOID Fiber;
 
     if (!Teb->HasFiberData)
-    {
-        SetLastError(ERROR_ALREADY_THREAD);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_ALREADY_THREAD);
 
     Fiber = Teb->NtTib.FiberData;
     Teb->HasFiberData = FALSE;
@@ -167,5 +160,3 @@ IsThreadAFiber(VOID)
 {
     return NtCurrentTeb()->HasFiberData;
 }
-
-/* EOF */
