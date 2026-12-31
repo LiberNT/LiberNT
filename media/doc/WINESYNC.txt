@@ -537,19 +537,37 @@ iphlpapi -
   modules/rostests/winetests/iphlpapi # Synced to Wine-11.14
 
 kernel32 -
-  dll/win32/kernel32/wine/actctx.c               # Synced to wine-3.3
+  dll/win32/kernel32/client/CompareObjectHandles.c # Adapted from Wine
+  dll/win32/kernel32/client/cputime.c            # Adapted from Wine
+  dll/win32/kernel32/client/DepPolicy.c          # Adapted from Wine
+  dll/win32/kernel32/client/DiscardVirtualMemory.c # Adapted from Wine
+  dll/win32/kernel32/client/FirefoxCompat.c      # Adapted from Wine
+  dll/win32/kernel32/client/GetActiveProcessorCount.c # Adapted from Wine
+  dll/win32/kernel32/client/GetEnabledXStateFeatures.c # Adapted from Wine
+  dll/win32/kernel32/client/GetOverlappedResultEx.c # Adapted from Wine
+  dll/win32/kernel32/client/GetProcessGroupAffinity.c # Adapted from Wine
+  dll/win32/kernel32/client/Packages.c           # Adapted from Wine
+  dll/win32/kernel32/client/PrefetchVirtualMemory.c # Adapted from Wine
+  dll/win32/kernel32/client/ProcessInformation.c # Adapted from Wine
+  dll/win32/kernel32/client/ProcessMitigationPolicy.c # Adapted from Wine
+  dll/win32/kernel32/client/ProcThreadAttributeList.c # Adapted from Wine
+  dll/win32/kernel32/client/SetFileInformationByHandle.c # Adapted from Wine
+  dll/win32/kernel32/client/ThreadGroupAffinity.c # Adapted from Wine
+  dll/win32/kernel32/wine/actctx.c               # Synced to Wine-11.14
   dll/win32/kernel32/wine/comm.c                 # Synced to wine-3.3
+  dll/win32/kernel32/wine/heap.c                 # Partially synced to Wine-11.14
+  dll/win32/kernel32/wine/locale.c               # Synced to Wine-11.14
   dll/win32/kernel32/wine/lzexpand.c             # Synced to WineStaging-3.3
   dll/win32/kernel32/wine/profile.c              # Synced to Wine-11.14
   dll/win32/kernel32/wine/res.c                  # Partially synced to WineStaging-3.3
-  dll/win32/kernel32/winnls/string/casemap.c     # Synced to WineStaging-3.3
-  dll/win32/kernel32/winnls/string/collation.c   # Synced to WineStaging-3.3
-  dll/win32/kernel32/winnls/string/digitmap.c    # Synced to WineStaging-3.3
-  dll/win32/kernel32/winnls/string/fold.c        # Synced to WineStaging-3.3
+  dll/win32/kernel32/wine/sync.c                 # Partially synced to Wine-11.14
   dll/win32/kernel32/winnls/string/format_msg.c  # Synced to WineStaging-3.3
-  dll/win32/kernel32/winnls/string/locale.c      # Synced in wine-3.3
-  dll/win32/kernel32/winnls/string/lcformat.c    # Synced to WineStaging-3.21
-  dll/win32/kernel32/winnls/string/sortkey.c     # Synced to WineStaging-3.3
+
+kernelbase -
+  dll/win32/kernelbase/VolumeInformation.c       # Adapted from Wine
+  dll/win32/kernelbase/wine/locale.c             # Partially synced to Wine-11.14
+  dll/win32/kernelbase/wine/memory.c             # Partially synced to Wine-11.14
+  dll/win32/kernelbase/wine/sync.c               # Partially synced to Wine-11.14
 
 lpk -
   dll/win32/lpk/bidi.c                           # Synced to Wine-4.9 (gdi32/bidi.c)

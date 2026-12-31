@@ -143,8 +143,9 @@ RtlpDosMapCharacter(WCHAR Ch, BOOLEAN Extended)
 }
 
 /* Count characters for the WDK context, but charge each component in OEM
- * bytes. Leave room for "~1" in the stem. An abbreviated extension ends
- * in '~' only if a further usable character was encountered. */
+ * bytes. Leave room for "~1" in the stem. In user mode an abbreviated
+ * extension ends in '~' if a further usable character was encountered,
+ * while the names that file systems generate just end there. */
 static UCHAR
 RtlpDosComponent(PCWCH Input, ULONG Length, BOOLEAN Extended, PWCHAR Output, ULONG Capacity)
 {
@@ -167,7 +168,7 @@ RtlpDosComponent(PCWCH Input, ULONG Length, BOOLEAN Extended, PWCHAR Output, ULO
         ASSERT(Width <= 2);
         if (Used + Width > Capacity)
         {
-            if (Capacity == 3)
+            if (Capacity == 3 && RtlpGetMode() == UserMode)
             {
                 if (Used == Capacity)
                 {

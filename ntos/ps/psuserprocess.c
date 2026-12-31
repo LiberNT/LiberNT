@@ -1669,6 +1669,7 @@ NtCreateUserProcess(
     HANDLE FileHandle = NULL;
     HANDLE SectionHandle = NULL;
     PVOID Section = NULL;
+    PFILE_OBJECT ImageFile;
     PVOID RemoteParameters = NULL;
     PHANDLE CapturedHandleList = NULL;
     ULONG RemoteParameters32 = 0;
@@ -1828,18 +1829,24 @@ NtCreateUserProcess(
         return Status;
     }
 
-    Status = PspCreateImageProcess(&NewProcess,
-                                   ProcessDesiredAccess,
-                                   ProcessObjectAttributes,
-                                   (Attributes.ParentProcess != NULL)
-                                       ? Attributes.ParentProcess
-                                       : NtCurrentProcess(),
-                                   ProcessFlags & ~PROCESS_CREATE_FLAGS_PROTECTED_PROCESS,
-                                   Section,
-                                   Attributes.DebugPort,
-                                   CapturedHandleList,
-                                   Attributes.HandleCount,
-                                   Attributes.MitigationOptions[0]);
+    Status = ObReferenceObjectByHandle(FileHandle, 0, IoFileObjectType, KernelMode, (PVOID *)&ImageFile, NULL);
+    if (NT_SUCCESS(Status))
+    {
+        Status = PspCreateImageProcess(&NewProcess,
+                                       ProcessDesiredAccess,
+                                       ProcessObjectAttributes,
+                                       (Attributes.ParentProcess != NULL)
+                                           ? Attributes.ParentProcess
+                                           : NtCurrentProcess(),
+                                       ProcessFlags & ~PROCESS_CREATE_FLAGS_PROTECTED_PROCESS,
+                                       Section,
+                                       ImageFile,
+                                       Attributes.DebugPort,
+                                       CapturedHandleList,
+                                       Attributes.HandleCount,
+                                       Attributes.MitigationOptions[0]);
+        ObDereferenceObject(ImageFile);
+    }
     if (CapturedHandleList != NULL)
         ExFreePoolWithTag(CapturedHandleList, TAG_PS_HANDLE_LIST);
     if (!NT_SUCCESS(Status))

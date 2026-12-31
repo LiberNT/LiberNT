@@ -863,6 +863,37 @@ PspCreateWow64ThreadState(
 }
 #endif
 
+/* The stack the kernel made for a thread is the kernel's to free, however the thread ends */
+static
+NTSTATUS
+PspMarkKernelMadeStack(
+    _In_ PETHREAD Thread,
+    _In_ BOOLEAN Wow64Thread)
+{
+    PTEB Teb = Thread->Tcb.Teb;
+    NTSTATUS Status = STATUS_SUCCESS;
+    KAPC_STATE ApcState;
+
+    PAGED_CODE();
+
+    /* A Pico process has no thread blocks */
+    if (Teb == NULL) return STATUS_SUCCESS;
+
+    KeStackAttachProcess(&THREAD_TO_PROCESS(Thread)->Pcb, &ApcState);
+    _SEH2_TRY
+    {
+        Teb->ReservedPad1 = TRUE;
+        if (Wow64Thread) ((TEB32 *)((PUCHAR)Teb + Teb->WowTebOffset))->ReservedPad1 = TRUE;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    KeUnstackDetachProcess(&ApcState);
+    return Status;
+}
+
 /*
  * The newer form, which builds the state the thread starts in from the entry
  * point the caller names and allocates the stack itself.
@@ -888,6 +919,7 @@ NtCreateThreadEx(
     INITIAL_TEB Wow64InitialTeb;
     BOOLEAN Wow64Thread = FALSE;
     HANDLE Handle = NULL;
+    CLIENT_ID ClientId;
     PETHREAD Thread;
     CONTEXT Context;
     NTSTATUS Status;
@@ -949,11 +981,11 @@ NtCreateThreadEx(
                              ObjectAttributes,
                              ProcessHandle,
                              NULL,
-                             Attributes.ClientId,
+                             &ClientId,
                              &Context,
                              &InitialTeb,
                              Wow64Thread ? &Wow64InitialTeb : NULL,
-                             CreateFlags,
+                             CreateFlags | THREAD_CREATE_FLAGS_CREATE_SUSPENDED,
                              NULL,
                              NULL,
                              StartRoutine,
@@ -975,9 +1007,8 @@ NtCreateThreadEx(
     }
 
     /*
-     * Where the thread runs, and where its own block landed, are settled
-     * once the thread exists: a suspended thread has not moved yet, and one
-     * that is already running simply picks the change up.
+     * Where the thread runs, who owns its stack and where its own block
+     * landed are settled before it runs for the first time.
      */
     Status = ObReferenceObjectByHandle(Handle,
                                        0,
@@ -989,28 +1020,33 @@ NtCreateThreadEx(
     {
         PVOID Teb = Thread->Tcb.Teb;
 
-        Status = PspApplyThreadAttributes(Thread, &Attributes);
-        ObDereferenceObject(Thread);
+        Status = PspMarkKernelMadeStack(Thread, Wow64Thread);
+        if (NT_SUCCESS(Status)) Status = PspApplyThreadAttributes(Thread, &Attributes);
 
-        if (NT_SUCCESS(Status) && Attributes.TebAddress != NULL)
+        if (NT_SUCCESS(Status) && PreviousMode != KernelMode)
         {
-            if (PreviousMode != KernelMode)
+            _SEH2_TRY
             {
-                _SEH2_TRY
-                {
-                    *Attributes.TebAddress = Teb;
-                }
-                _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-                {
-                    Status = _SEH2_GetExceptionCode();
-                }
-                _SEH2_END;
+                if (Attributes.ClientId != NULL) *Attributes.ClientId = ClientId;
+                if (Attributes.TebAddress != NULL) *Attributes.TebAddress = Teb;
             }
-            else
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
             {
-                *Attributes.TebAddress = Teb;
+                Status = _SEH2_GetExceptionCode();
             }
+            _SEH2_END;
         }
+        else if (NT_SUCCESS(Status))
+        {
+            if (Attributes.ClientId != NULL) *Attributes.ClientId = ClientId;
+            if (Attributes.TebAddress != NULL) *Attributes.TebAddress = Teb;
+        }
+
+        if (!NT_SUCCESS(Status))
+            PspTerminateThreadByPointer(Thread, Status, FALSE);
+        else if ((CreateFlags & THREAD_CREATE_FLAGS_CREATE_SUSPENDED) == 0)
+            KeResumeThread(&Thread->Tcb);
+        ObDereferenceObject(Thread);
     }
 
     if (!NT_SUCCESS(Status))

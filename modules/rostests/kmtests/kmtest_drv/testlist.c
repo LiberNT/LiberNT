@@ -741,6 +741,7 @@ KMT_TESTFUNC Test_RtlCmResource;
 KMT_TESTFUNC Test_RtlCompareAltitudesKM;
 KMT_TESTFUNC Test_RtlDirectoryEnumKM;
 KMT_TESTFUNC Test_RtlPrefixTableKM;
+KMT_TESTFUNC Test_RtlGenerate8dot3NameKM;
 KMT_TESTFUNC Test_RtlUnicodePrefixKM;
 KMT_TESTFUNC Test_RtlHeapKM;
 KMT_TESTFUNC Test_RtlOemCharacterKM;
@@ -1463,6 +1464,7 @@ const KMT_TEST TestList[] =
     { "RtlCompareAltitudesKM",              Test_RtlCompareAltitudesKM },
     { "RtlDirectoryEnumKM",                 Test_RtlDirectoryEnumKM },
     { "RtlPrefixTableKM",                   Test_RtlPrefixTableKM },
+    { "RtlGenerate8dot3NameKM",             Test_RtlGenerate8dot3NameKM },
     { "RtlUnicodePrefixKM",                 Test_RtlUnicodePrefixKM },
     { "RtlHeapKM",                            Test_RtlHeapKM },
     { "RtlOemCharacterKM",                    Test_RtlOemCharacterKM },

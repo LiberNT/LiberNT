@@ -1340,6 +1340,10 @@ VOID
 NTAPI
 CmpSetGlobalQuotaAllowed(VOID);
 
+ULONG
+NTAPI
+CmpQueryGlobalQuotaUsed(VOID);
+
 BOOLEAN
 NTAPI
 CmpTestRegistryLock(VOID);

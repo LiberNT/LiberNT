@@ -1,4 +1,23 @@
+# PROJECT:     LiberNT Win32 Base API
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+# PURPOSE:     Build of kernel32.dll
+# COPYRIGHT:   Copyright 2026 LiberNT
 
+add_definitions(-D_KERNEL32_)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/subsys)
+
+spec2def(kernel32.dll kernel32.spec ADD_IMPORTLIB)
+
+# Code that kernelbase has too
+add_library(kernel32_shared
+    client/lasterror.c
+    client/werreg.c
+    winnls/string/calendar.c
+    winnls/string/japanese.c)
+target_link_libraries(kernel32_shared PRIVATE pseh)
+add_dependencies(kernel32_shared psdk)
+
+# These include client/k32_api.h, which has only a part of k32.h
 set(KERNEL32_API_SOURCE
     client/ApplicationRecovery.c
     client/ApplicationRestart.c
@@ -13,153 +32,114 @@ set(KERNEL32_API_SOURCE
     client/firmware.c
     client/GetActiveProcessorCount.c
     client/GetEnabledXStateFeatures.c
-    client/GetOverlappedResultEx.c
-    client/GetFileInformationByHandleEx.c
-    client/GetFinalPathNameByHandle.c
     client/GetLogicalProcessorInformationEx.c
-    client/GetNamedPipeClientProcessId.c
+    client/GetOverlappedResultEx.c
     client/GetProcessGroupAffinity.c
-    client/GetTickCount64.c
     client/onetime.c
     client/Packages.c
-    client/ProcThreadAttributeList.c
     client/PrefetchVirtualMemory.c
     client/ProcessInformation.c
     client/ProcessMitigationPolicy.c
+    client/ProcThreadAttributeList.c
     client/SetDefaultDllDirectories.c
     client/SetFileInformationByHandle.c
     client/SetProcessValidCallTargets.c
-    client/sync.c
-    client/ThreadDescription.c
-    client/ThreadGroupAffinity.c
-    client/threadpool.c
-    client/api.c)
-
+    client/ThreadGroupAffinity.c)
 set_source_files_properties(${KERNEL32_API_SOURCE} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
-set_source_files_properties(client/firmware.c PROPERTIES COMPILE_DEFINITIONS NTDDI_VERSION=${LIBERNT_TARGET_NTDDI})
-
-add_definitions(-D_KERNEL32_)
-include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/subsys)
-spec2def(kernel32.dll kernel32.spec ADD_IMPORTLIB)
-
-add_library(kernel32_shared
-    client/shared_utils.c
-    client/file/fileutils.c
-    client/werreg.c
-)
-target_link_libraries(kernel32_shared PRIVATE pseh)
-add_dependencies(kernel32_shared psdk)
 
 list(APPEND SOURCE
-    client/actctx.c
-    client/appcache.c
+    client/appcert.c
+    client/appcompat.c
     client/atomnames.c
+    client/binarytype.c
     client/clock.c
     client/compname.c
     client/cputime.c
+    client/createansi.c
+    client/createproc.c
     client/debugger.c
-    client/dosdev.c
     client/dllmain.c
-    client/variables.c
+    client/dosdev.c
+    client/envsize.c
     client/except.c
     client/faultlog.c
     client/fiber.c
+    client/finalpath.c
     client/handle.c
-    client/heapmem.c
-    client/job.c
+    client/imagename.c
     client/loader.c
-    client/mui.c
-    client/path.c
-    client/pathansi.c
-    client/performance.c
-    client/scale.c
-    client/power.c
-    client/privatens.c
-    client/proc.c
-    client/procansi.c
     client/loadstring.c
     client/memorynotify.c
+    client/mui.c
+    client/numa.c
+    client/objects.c
+    client/pathnames.c
+    client/performance.c
+    client/power.c
+    client/privatens.c
+    client/procattr.c
+    client/procchild.c
+    client/procexit.c
+    client/procinfo.c
+    client/procmem.c
+    client/safer.c
+    client/scale.c
+    client/searchpath.c
     client/sessionpath.c
-    client/synch.c
-    client/synchansi.c
-    client/sysinfo.c
-    client/sysinfoansi.c
-    client/timerperiod.c
-    client/timerqueue.c
-    client/toolhelp.c
-    client/utils.c
+    client/startup.c
+    client/systeminfo.c
     client/thread.c
+    client/timerperiod.c
+    client/timezone.c
+    client/toolhelp.c
+    client/uilanguage.c
     client/ums.c
-    client/vdm.c
+    client/variables.c
     client/verifyversion.c
-    client/virtmem.c
-    client/file/backup.c
-    client/file/cnotify.c
-    client/file/copy.c
-    client/file/copyansi.c
-    client/file/create.c
-    client/file/delete.c
-    client/file/deviceio.c
-    client/file/dir.c
-    client/file/diransi.c
-    client/file/drives.c
-    client/file/metadata.c
-    client/file/filemap.c
-    client/file/filenames.c
-    client/file/find.c
-    client/file/links.c
-    client/file/completion.c
-    client/file/hfile.c
-    client/file/rangelock.c
-    client/file/messageslot.c
-    client/file/move.c
-    client/file/moveansi.c
-    client/file/mntpoint.c
-    client/file/mntpointansi.c
-    client/file/npipe.c
-    client/file/transfer.c
-    client/file/tape.c
-    client/file/transact.c
-    client/file/volume.c
-    client/file/volumeansi.c
+    client/virtualmemory.c
     wine/actctx.c
     wine/comm.c
+    wine/heap.c
+    wine/locale.c
     wine/lzexpand.c
     wine/profile.c
     wine/res.c
-    wine/timezone.c
+    wine/sync.c
+    client/file/backup.c
+    client/file/completion.c
+    client/file/control.c
+    client/file/copying.c
+    client/file/copyrestart.c
+    client/file/copymove.c
+    client/file/create.c
+    client/file/deletion.c
+    client/file/directory.c
+    client/file/drives.c
+    client/file/enumeration.c
+    client/file/fileid.c
+    client/file/filenames.c
+    client/file/hfile.c
+    client/file/links.c
+    client/file/messageslot.c
+    client/file/metadata.c
+    client/file/mntpoint.c
+    client/file/moving.c
+    client/file/nameconversion.c
+    client/file/notification.c
+    client/file/rangelock.c
+    client/file/symlink.c
+    client/file/tape.c
+    client/file/transact.c
+    client/file/transfer.c
+    client/file/volume.c
     winnls/string/caldate.c
-    winnls/string/casemap.c
-    winnls/string/collation.c
-    winnls/string/digitmap.c
-    winnls/string/fold.c
-    winnls/string/japanese.c
-    winnls/string/locale.c
-    winnls/string/localeansi.c
-    winnls/string/lcformat.c
-    winnls/string/lcformatansi.c
+    winnls/string/codepage.c
     winnls/string/text.c
-    winnls/string/nls.c
-    winnls/string/sortkey.c
     k32.h)
 
 if(MSVC)
-    # Disable warning C4146: unary minus operator applied to unsigned type, result still unsigned
+    # C4146: the unary minus of an unsigned value is meant
     set_source_files_properties(wine/res.c PROPERTIES COMPILE_OPTIONS "/wd4146")
-
-    # Disable warning C4267: 'initializing': conversion from 'size_t' to 'DWORD', possible loss of data
-    set_source_files_properties(winnls/string/locale.c PROPERTIES COMPILE_OPTIONS "/wd4267")
-elseif(CMAKE_C_COMPILER_ID STREQUAL "GNU")
-    # Disable warning: 'variable' defined but not used
-    set_source_files_properties(winnls/string/locale.c PROPERTIES COMPILE_OPTIONS "-Wno-unused-variable")
-endif()
-
-if(ARCH STREQUAL "amd64")
-    list(APPEND ASM_SOURCE
-        client/amd64/except.S)
-else()
-    list(APPEND SOURCE
-        client/raise.c)
 endif()
 
 if(ARCH STREQUAL "i386")
@@ -168,12 +148,15 @@ if(ARCH STREQUAL "i386")
         client/i386/thread.S)
     list(APPEND SOURCE
         client/i386/emuwork.c
+        client/i386/fiberinit.c
         client/i386/unwind.c)
 elseif(ARCH STREQUAL "amd64")
     list(APPEND ASM_SOURCE
+        client/amd64/except.S
         client/amd64/fiber.S)
     list(APPEND SOURCE
         client/amd64/emuwork.c
+        client/amd64/fiberinit.c
         client/amd64/unwind.c)
 elseif(ARCH STREQUAL "arm")
     list(APPEND SOURCE
@@ -212,15 +195,9 @@ add_library(kernel32 MODULE
     ${CMAKE_CURRENT_BINARY_DIR}/kernel32_stubs.c
     ${CMAKE_CURRENT_BINARY_DIR}/kernel32.def)
 
-if(NOT MSVC)
-    set_source_files_properties(kernel32.rc PROPERTIES COMPILE_OPTIONS "--codepage=65001")
-endif()
-
 set_module_type(kernel32 win32dll ENTRYPOINT DllMain 12)
-#############################################
-## HACK FOR MSVC COMPILATION WITH win32dll ##
+# The MSVC build does not link with the subsystem of win32dll
 set_subsystem(kernel32 console)
-################# END  HACK #################
 
 target_link_libraries(kernel32 psapi_static kernel32_shared wine chkstk symz ${PSEH_LIB})
 add_importlibs(kernel32 kernelbase ntdll)
@@ -229,7 +206,15 @@ if(CLANG_NATIVE_SEH AND CMAKE_C_COMPILER_ID STREQUAL "Clang" AND NOT USE_DUMMY_P
     set_property(SOURCE client/except.c client/faultlog.c PROPERTY SKIP_PRECOMPILE_HEADERS ON)
     set_property(SOURCE client/except.c client/faultlog.c APPEND PROPERTY COMPILE_OPTIONS -Xclang -fasync-exceptions)
 endif()
-add_dependencies(kernel32 psdk errcodes asm)
+add_dependencies(kernel32 psdk asm errcodes
+    errcodes_bg_message_resources
+    errcodes_de_message_resources
+    errcodes_ja_message_resources
+    errcodes_pl_message_resources
+    errcodes_ro_message_resources
+    errcodes_ru_message_resources
+    errcodes_zh_cn_message_resources
+    errcodes_zh_tw_message_resources)
 add_cd_file(TARGET kernel32 DESTINATION libernt/system32 FOR all)
 
 if(WOW64_I386_RUNTIME AND ARCH STREQUAL "i386")

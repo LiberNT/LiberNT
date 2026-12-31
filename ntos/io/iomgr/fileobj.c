@@ -362,6 +362,13 @@ IopQueryNameInternal(
 
         if (FileObject->Flags & FO_SYNCHRONOUS_IO) IopUnlockFileObject(FileObject);
 
+        if (NT_SUCCESS(Status) && FileSystemName->FileNameLength == 0)
+        {
+            ExFreePoolWithTag(FileSystemName, TAG_IO_NAME);
+            FileSystemName = NULL;
+            Status = STATUS_OBJECT_PATH_INVALID;
+        }
+
         if (NT_SUCCESS(Status) &&
             DeviceLength + FileSystemName->FileNameLength + sizeof(WCHAR) > MAXUSHORT)
         {
