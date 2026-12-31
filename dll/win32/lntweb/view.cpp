@@ -6,6 +6,7 @@
  */
 
 #include "lntwebp.h"
+#include "pagescripts.h"
 #include "pagestyle.h"
 #include "fieldbox.h"
 #include "resource.h"
@@ -2294,16 +2295,6 @@ LntWebCreate(HWND Parent, INT Id, const LNTWEB_HOST *Host)
     return CreateViewWindow(Parent, Id, Host, LNTWEB_CLASS, WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_CLIPCHILDREN | WS_TABSTOP);
 }
 
-static bool
-HasScripts(const std::string &Html)
-{
-    static const char Tag[] = "<script";
-
-    return std::search(Html.begin(), Html.end(), Tag, Tag + sizeof(Tag) - 1, [](char Left, char Right) {
-               return tolower((unsigned char)Left) == Right;
-           }) != Html.end();
-}
-
 namespace lntweb
 {
 
@@ -2400,7 +2391,7 @@ LoadView(HWND Window, const std::string &Html, const std::string &Url, bool Scri
     Self->Cache = std::make_shared<Resources>(Self->Host, Url);
     Self->Snapshot = std::make_shared<LayoutSnapshot>();
 
-    if (Scripted || HasScripts(Page))
+    if (Scripted || lntweb::HasScripts(Page))
     {
         Self->Engine = StartScript(Window, Sequence, Self->Host, Self->Cache, Page, Url, Width, Height, Self->Dpi,
                                    Self->Snapshot, Info);

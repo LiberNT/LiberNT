@@ -76,6 +76,12 @@ target_compile_features(lntweb_field PRIVATE cxx_std_17)
 target_compile_options(lntweb_field PRIVATE -Wall -Wextra)
 add_test(NAME lntweb.field COMMAND lntweb_field)
 
+add_executable(lntweb_pagescripts pagescripts-test.cpp)
+target_include_directories(lntweb_pagescripts PRIVATE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/lntweb)
+target_compile_features(lntweb_pagescripts PRIVATE cxx_std_17)
+target_compile_options(lntweb_pagescripts PRIVATE -Wall -Wextra)
+add_test(NAME lntweb.pagescripts COMMAND lntweb_pagescripts)
+
 set(LITEHTML_DIR ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/litehtml)
 file(GLOB LITEHTML_SOURCES CONFIGURE_DEPENDS ${LITEHTML_DIR}/src/*.cpp ${LITEHTML_DIR}/src/gumbo/src/*.c)
 set_source_files_properties(${LITEHTML_SOURCES} PROPERTIES COMPILE_OPTIONS -w)
