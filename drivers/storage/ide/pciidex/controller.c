@@ -100,24 +100,24 @@ PciIdeXFdoStartDevice(
     _In_ PCM_RESOURCE_LIST Resources)
 {
     PFDO_DEVICE_EXTENSION FdoExt = Context;
-    PATA_CONTROLLER Controller = &FdoExt->Controller;
+    PATA_CONTROLLER Started = &FdoExt->Controller;
     NTSTATUS Status;
 
     PAGED_CODE();
 
     /* What the chip files leave as it is. Only the way the controller was found outlives a stop */
-    Controller->Flags = (Controller->Flags & CTRL_FLAG_NON_PNP) | CTRL_FLAG_NATIVE_PCI;
-    Controller->QueueDepth = PATA_CHANNEL_QUEUE_DEPTH;
-    Controller->AlignmentRequirement = ATA_MIN_BUFFER_ALIGNMENT;
-    Controller->AttachChannel = PataAttachChannel;
-    Controller->ChannelEnableBits = NULL;
+    Started->Flags = (Started->Flags & CTRL_FLAG_NON_PNP) | CTRL_FLAG_NATIVE_PCI;
+    Started->QueueDepth = PATA_CHANNEL_QUEUE_DEPTH;
+    Started->AlignmentRequirement = ATA_MIN_BUFFER_ALIGNMENT;
+    Started->AttachChannel = PataAttachChannel;
+    Started->ChannelEnableBits = NULL;
 
-    Status = PciIdeXMatchController(Controller, Resources);
+    Status = PciIdeXMatchController(Started, Resources);
     if (NT_SUCCESS(Status))
     {
         PciIdeXBindChannels(FdoExt);
-        if (Controller->Start)
-            PciIdeXCallWithLock(Controller, Controller->Start);
+        if (Started->Start)
+            PciIdeXCallWithLock(Started, Started->Start);
     }
     else
     {
@@ -240,7 +240,7 @@ PciIdeXRemoveRequest(
 
     PAGED_CODE();
 
-    IoReleaseRemoveLockAndWait(&FdoExt->Common.RemoveLock, Irp);
+    IoReleaseRemoveLockAndWait(&FdoExt->Common.Users, Irp);
     PciIdeXFdoRemoveDevice(FdoExt);
 
     Irp->IoStatus.Status = STATUS_SUCCESS;
@@ -289,14 +289,13 @@ PciIdeXControllerPnp(
             break;
 
         case IRP_MN_QUERY_DEVICE_RELATIONS:
-            if (IoStack->Parameters.QueryDeviceRelations.Type != BusRelations)
-                break;
-
-            Status = PciIdeXReportChannels(FdoExt, Irp);
-            if (NT_SUCCESS(Status))
-                Irp->IoStatus.Status = Status;
-            else
-                IsAnswered = TRUE;
+            if (IoStack->Parameters.QueryDeviceRelations.Type == BusRelations)
+            {
+                Status = PciIdeXReportChannels(FdoExt, Irp);
+                IsAnswered = !NT_SUCCESS(Status);
+                if (!IsAnswered)
+                    Irp->IoStatus.Status = Status;
+            }
             break;
 
         case IRP_MN_QUERY_INTERFACE:
@@ -330,6 +329,6 @@ PciIdeXControllerPnp(
 
     Status = IsAnswered ? PciIdeXCompleteIrp(Irp, Status) : PciIdeXPassDown(FdoExt->Common.LowerDeviceObject, Irp);
 
-    IoReleaseRemoveLock(&FdoExt->Common.RemoveLock, Irp);
+    IoReleaseRemoveLock(&FdoExt->Common.Users, Irp);
     return Status;
 }

@@ -12,7 +12,7 @@
 #define MAX_CHANNEL_TEXT        64
 
 /* Drivers of a channel are installed by these names, all other controllers have the number in their ID */
-PCIIDEX_PAGED_DATA static const struct
+PAGED_TABLE static const struct
 {
     USHORT VendorID;
     WCHAR Name[8];
@@ -26,7 +26,7 @@ PCIIDEX_PAGED_DATA static const struct
     { 0x8086, L"Intel" },
 };
 
-PCIIDEX_PAGED_DATA static const struct
+PAGED_TABLE static const struct
 {
     USHORT DeviceID;
     WCHAR Name[8];

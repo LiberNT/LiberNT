@@ -292,9 +292,9 @@ VOID
 NTAPI
 AtaPortIoTimer(
     _In_ PDEVICE_OBJECT DeviceObject,
-    _In_opt_ PVOID Context)
+    _In_opt_ PVOID Port)
 {
-    PATAPORT_PORT_DATA PortData = Context;
+    PATAPORT_PORT_DATA PortData = Port;
     ULONG Slot, Running;
 
     UNREFERENCED_PARAMETER(DeviceObject);

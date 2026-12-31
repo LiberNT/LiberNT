@@ -137,21 +137,21 @@ static
 CODE_SEG("PAGE")
 VOID
 PataClaimAddresses(
-    _In_ PCHANNEL_DATA_PATA ChanData)
+    _In_ PCHANNEL_DATA_PATA Channel)
 {
     PCONFIGURATION_INFORMATION Configuration = IoGetConfigurationInformation();
 
     PAGED_CODE();
 
-    if (ChanData->Regs.Data == UlongToPtr(PCIIDE_LEGACY_PRIMARY_COMMAND_BASE))
+    if (Channel->Regs.Data == UlongToPtr(PCIIDE_LEGACY_PRIMARY_COMMAND_BASE))
     {
         Configuration->AtDiskPrimaryAddressClaimed = TRUE;
-        ChanData->ChanInfo |= CHANNEL_FLAG_PRIMARY_ADDRESS_CLAIMED;
+        Channel->ChanInfo |= CHANNEL_FLAG_PRIMARY_ADDRESS_CLAIMED;
     }
-    else if (ChanData->Regs.Data == UlongToPtr(PCIIDE_LEGACY_SECONDARY_COMMAND_BASE))
+    else if (Channel->Regs.Data == UlongToPtr(PCIIDE_LEGACY_SECONDARY_COMMAND_BASE))
     {
         Configuration->AtDiskSecondaryAddressClaimed = TRUE;
-        ChanData->ChanInfo |= CHANNEL_FLAG_SECONDARY_ADDRESS_CLAIMED;
+        Channel->ChanInfo |= CHANNEL_FLAG_SECONDARY_ADDRESS_CLAIMED;
     }
 }
 
@@ -341,19 +341,19 @@ VOID
 PataFreeTable(
     _In_ PVOID Context)
 {
-    PCHANNEL_DATA_PATA ChanData = Context;
+    PCHANNEL_DATA_PATA Channel = Context;
     PHYSICAL_ADDRESS LogicalAddress;
 
     PAGED_CODE();
 
-    if (!ChanData->PrdTable)
+    if (!Channel->PrdTable)
         return;
 
-    LogicalAddress.QuadPart = ChanData->PrdTablePhysicalAddress;
-    ChanData->DmaAdapter->DmaOperations->FreeCommonBuffer(ChanData->DmaAdapter,
-                                                          ChanData->MaximumPhysicalPages * sizeof(*ChanData->PrdTable),
+    LogicalAddress.QuadPart = Channel->PrdTablePhysicalAddress;
+    Channel->DmaAdapter->DmaOperations->FreeCommonBuffer(Channel->DmaAdapter,
+                                                          Channel->MaximumPhysicalPages * sizeof(*Channel->PrdTable),
                                                           LogicalAddress,
-                                                          ChanData->PrdTable,
+                                                          Channel->PrdTable,
                                                           TRUE);
-    ChanData->PrdTable = NULL;
+    Channel->PrdTable = NULL;
 }

@@ -756,7 +756,7 @@ AtaPortCheckDevicePowerState(
 /* dev_timings.c **************************************************************/
 
 VOID
-AtaPortSelectTimings(
+AtaPortSetTimings(
     _In_ PATAPORT_PORT_DATA PortData,
     _In_ BOOLEAN ForceCompatibleTimings);
 

@@ -18,7 +18,7 @@ typedef struct _LEGACY_RESOURCE
 } LEGACY_RESOURCE, *PLEGACY_RESOURCE;
 
 /* The port ranges of the other channel come after the interrupt, where a list has them */
-PCIIDEX_PAGED_DATA static const LEGACY_RESOURCE LegacyResources[MAX_IDE_CHANNEL][RESOURCES_PER_CHANNEL] =
+PAGED_TABLE static const LEGACY_RESOURCE LegacyResources[MAX_IDE_CHANNEL][RESOURCES_PER_CHANNEL] =
 {
     {
         { PCIIDE_LEGACY_PRIMARY_COMMAND_BASE, PCIIDE_LEGACY_COMMAND_IO_RANGE_LENGTH },

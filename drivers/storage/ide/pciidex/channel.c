@@ -160,22 +160,22 @@ PciIdeXStartChannel(
     _In_ PPDO_DEVICE_EXTENSION PdoExt,
     _In_opt_ PCM_RESOURCE_LIST ResourcesTranslated)
 {
-    PCHANNEL_DATA_COMMON ChanData = PdoExt->ChanData;
+    PCHANNEL_DATA_COMMON Channel = PdoExt->ChanData;
     NTSTATUS Status;
 
     PAGED_CODE();
 
-    if (!ChanData)
+    if (!Channel)
         return STATUS_DEVICE_NOT_READY;
 
     /* It is started already */
-    if (ChanData->InterruptObject || ChanData->DmaAdapter)
+    if (Channel->InterruptObject || Channel->DmaAdapter)
         return STATUS_SUCCESS;
 
-    ChanData->StartedModes = ChanData->TransferModeSupported;
-    ChanData->StartedLength = ChanData->MaximumTransferLength;
-    if (!ChanData->StartedLength)
-        ChanData->StartedLength = ATA_MAX_TRANSFER_LENGTH;
+    Channel->StartedModes = Channel->TransferModeSupported;
+    Channel->StartedLength = Channel->MaximumTransferLength;
+    if (!Channel->StartedLength)
+        Channel->StartedLength = ATA_MAX_TRANSFER_LENGTH;
 
     Status = PciIdeXTakeResources(PdoExt, ResourcesTranslated);
     if (!NT_SUCCESS(Status))
@@ -195,11 +195,11 @@ PciIdeXDeleteChannel(
     PAGED_CODE();
 
     PciIdeXStopChannel(PdoExt);
-    IoReleaseRemoveLockAndWait(&PdoExt->Common.RemoveLock, LockTag);
+    IoReleaseRemoveLockAndWait(&PdoExt->Common.Users, LockTag);
 
-    ExAcquireFastMutex(&FdoExt->PdoListSyncMutex);
+    ExAcquireFastMutex(&FdoExt->ChannelsMutex);
     RemoveEntryList(&PdoExt->Link);
-    ExReleaseFastMutex(&FdoExt->PdoListSyncMutex);
+    ExReleaseFastMutex(&FdoExt->ChannelsMutex);
 
     IoDeleteDevice(PdoExt->Common.Self);
 }
@@ -213,9 +213,14 @@ PciIdeXReportTarget(
     _In_ PPDO_DEVICE_EXTENSION PdoExt,
     _Inout_ PIRP Irp)
 {
+    PIO_STACK_LOCATION Request = IoGetCurrentIrpStackLocation(Irp);
     PDEVICE_RELATIONS Relations;
 
     PAGED_CODE();
+
+    /* A channel has no other relations */
+    if (Request->Parameters.QueryDeviceRelations.Type != TargetDeviceRelation)
+        return Irp->IoStatus.Status;
 
     Relations = ExAllocatePoolUninitialized(PagedPool, sizeof(*Relations), TAG_PCIIDEX);
     if (!Relations)
@@ -272,7 +277,7 @@ PciIdeXChannelPnp(
     _Inout_ PIRP Irp)
 {
     PIO_STACK_LOCATION IoStack = IoGetCurrentIrpStackLocation(Irp);
-    NTSTATUS Status;
+    NTSTATUS Status = Irp->IoStatus.Status; /* the answer to every request that is not known here */
 
     PAGED_CODE();
 
@@ -313,9 +318,7 @@ PciIdeXChannelPnp(
             break;
 
         case IRP_MN_QUERY_DEVICE_RELATIONS:
-            Status = Irp->IoStatus.Status;
-            if (IoStack->Parameters.QueryDeviceRelations.Type == TargetDeviceRelation)
-                Status = PciIdeXReportTarget(PdoExt, Irp);
+            Status = PciIdeXReportTarget(PdoExt, Irp);
             break;
 
         case IRP_MN_QUERY_CAPABILITIES:
@@ -349,15 +352,11 @@ PciIdeXChannelPnp(
         case IRP_MN_DEVICE_USAGE_NOTIFICATION:
             Status = PciIdeXPnpQueryDeviceUsageNotification(&PdoExt->Common, Irp);
             break;
-
-        default:
-            Status = Irp->IoStatus.Status;
-            break;
     }
 
     PciIdeXCompleteIrp(Irp, Status);
 
-    IoReleaseRemoveLock(&PdoExt->Common.RemoveLock, Irp);
+    IoReleaseRemoveLock(&PdoExt->Common.Users, Irp);
     return Status;
 }
 
@@ -373,7 +372,7 @@ PciIdeXDispatchPnp(
 
     PAGED_CODE();
 
-    Status = IoAcquireRemoveLock(&DeviceExtension->RemoveLock, Irp);
+    Status = IoAcquireRemoveLock(&DeviceExtension->Users, Irp);
     if (!NT_SUCCESS(Status))
         return PciIdeXCompleteIrp(Irp, Status);
 

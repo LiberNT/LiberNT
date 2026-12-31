@@ -109,14 +109,14 @@ AtaPowerSendCommand(
     _In_ UCHAR Command,
     _In_ ULONG Seconds)
 {
-    PATAPORT_PORT_DATA PortData = DevExt->Device.PortData;
+    PATAPORT_PORT_DATA Port = DevExt->Device.PortData;
     const ATA_TASKFILE TaskFile = { .Command = Command };
 
-    PortData->Worker.InternalRequest.TaskFile = TaskFile;
-    PortData->Worker.InternalRequest.TimeOut = Seconds;
-    PortData->Worker.InternalRequest.Flags = 0;
+    Port->Worker.InternalRequest.TaskFile = TaskFile;
+    Port->Worker.InternalRequest.TimeOut = Seconds;
+    Port->Worker.InternalRequest.Flags = 0;
 
-    return AtaPortSendRequest(PortData, DevExt);
+    return AtaPortSendRequest(Port, DevExt);
 }
 
 static
@@ -303,7 +303,7 @@ AtaPowerSetSystem(
     /* From here on a command does not wake the device of a system that goes to sleep */
     KeAcquireSpinLock(&DevExt->Device.QueueLock, &OldIrql);
     OldState = DevExt->Common.SystemPowerState;
-    DevExt->Common.SystemPowerState = PowerState.SystemState;
+    DevExt->Common.SystemPowerState = IoStack->Parameters.Power.State.SystemState;
     KeReleaseSpinLock(&DevExt->Device.QueueLock, OldIrql);
 
     if (OldState != PowerState.SystemState)

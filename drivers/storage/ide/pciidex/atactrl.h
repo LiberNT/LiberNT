@@ -57,7 +57,10 @@ typedef struct _ATA_PCI_ENABLE_BITS
 #define CTRL_FLAG_USE_TEST_FUNCTION     0x00000200  /* It has a routine in place of enable bits */
 #define CTRL_FLAG_DMA_INTERRUPT         0x00000400  /* The bus master reports the interrupt of PIO commands too */
 
-typedef struct _ATA_CONTROLLER
+/* The flags of an address range */
+enum { RANGE_IS_VALID = 1, RANGE_IS_MEMORY = 2, RANGE_IS_MAPPED = 4 };
+
+struct _ATA_CONTROLLER
 {
     ULONG Flags;
 
@@ -92,10 +95,7 @@ typedef struct _ATA_CONTROLLER
     {
         PVOID IoBase;
         ULONG Length;
-        ULONG Flags;
-#define RANGE_IS_VALID      0x01
-#define RANGE_IS_MEMORY     0x02
-#define RANGE_IS_MAPPED     0x04
+        ULONG Flags;                        /* RANGE_IS_ bits */
     } AccessRange[PCI_TYPE0_ADDRESSES];
     CM_PARTIAL_RESOURCE_DESCRIPTOR InterruptDesc;
     PKINTERRUPT InterruptObject;
@@ -116,11 +116,11 @@ typedef struct _ATA_CONTROLLER
     PINTERFACE_DEREFERENCE BusInterfaceDereference;
 
     /* AHCI only: the registers of the host bus adapter, and what its read-only ones say */
-    PUCHAR IoBase;
+    UCHAR *IoBase;
     ULONG AhciVersion;
     ULONG AhciCapabilities;
     ULONG AhciCapabilitiesEx;
-} ATA_CONTROLLER, *PATA_CONTROLLER;
+};
 
 /* CHIPS **********************************************************************/
 

@@ -343,16 +343,16 @@ AtaChanWaitForThread(
 CODE_SEG("PAGE")
 VOID
 AtaChanStop(
-    _In_ PATAPORT_CHANNEL_EXTENSION ChanExt)
+    _In_ PATAPORT_CHANNEL_EXTENSION Channel)
 {
-    PATAPORT_PORT_DATA PortData = &ChanExt->PortData;
+    PATAPORT_PORT_DATA PortData = &Channel->PortData;
 
     PAGED_CODE();
 
     if (!(PortData->PortFlags & PORT_FLAG_CHANNEL_ATTACHED))
         return;
 
-    AtaChanDisableInterface(ChanExt);
+    AtaChanDisableInterface(Channel);
 
     /* The last interrupt before the channel is quiet may bring new work, and that work turns the interrupts on again */
     do

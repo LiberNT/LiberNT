@@ -45,25 +45,25 @@ static
 VOID
 AtaAhciBuildPacketFis(
     _In_ PATA_DEVICE_REQUEST Request,
-    _Inout_ PAHCI_FIS_HOST_TO_DEVICE Fis)
+    _Inout_ PAHCI_FIS_HOST_TO_DEVICE Frame)
 {
-    ULONG ByteCount;
+    USHORT BlockSize;
 
-    Fis->Command = IDE_COMMAND_ATAPI_PACKET;
+    Frame->Command = IDE_COMMAND_ATAPI_PACKET;
 
-    if (Request->Flags & REQUEST_FLAG_DMA)
+    if (!(Request->Flags & REQUEST_FLAG_DMA))
     {
-        Fis->Features = IDE_FEATURE_DMA;
-
-        /* Some bridges to parallel ATA must be told the direction */
-        if ((Request->Flags & REQUEST_FLAG_DATA_IN) && (Request->Device->TransportFlags & DEVICE_NEED_DMA_DIRECTION))
-            Fis->Features |= IDE_FEATURE_DMADIR;
+        /* The drive hands its data out in pieces of this size */
+        BlockSize = (USHORT)min(Request->DataTransferLength, ATAPI_MAX_DRQ_DATA_BLOCK);
+        Frame->LbaMid = (UCHAR)BlockSize;
+        Frame->LbaHigh = (UCHAR)(BlockSize >> 8);
         return;
     }
 
-    ByteCount = min(Request->DataTransferLength, ATAPI_MAX_DRQ_DATA_BLOCK);
-    Fis->LbaMid = (UCHAR)ByteCount;
-    Fis->LbaHigh = (UCHAR)(ByteCount >> 8);
+    /* Some bridges to parallel ATA must be told the direction */
+    Frame->Features = IDE_FEATURE_DMA;
+    if ((Request->Flags & REQUEST_FLAG_DATA_IN) && (Request->Device->TransportFlags & DEVICE_NEED_DMA_DIRECTION))
+        Frame->Features |= IDE_FEATURE_DMADIR;
 }
 
 /* The FIS has zeroes where a command has no such register. A 28-bit command leaves the high order bytes out */
@@ -98,6 +98,22 @@ AtaAhciBuildCommandFis(
     Fis->Command = Registers->Command;
 }
 
+/* What the header of a command says about its data */
+static
+ULONG
+AtaAhciDataControl(
+    _In_ const ATA_DEVICE_REQUEST *Request)
+{
+    const ULONG Direction = Request->Flags & (REQUEST_FLAG_DATA_IN | REQUEST_FLAG_DATA_OUT);
+    ULONG Entries;
+
+    if (!Direction)
+        return 0;
+
+    Entries = Request->SgList->NumberOfElements << AHCI_COMMAND_HEADER_PRDT_LENGTH_SHIFT;
+    return (Direction & REQUEST_FLAG_DATA_OUT) ? Entries | AHCI_COMMAND_HEADER_WRITE : Entries;
+}
+
 VOID
 AtaAhciPrepareIo(
     _In_ PVOID Context,
@@ -130,12 +146,7 @@ AtaAhciPrepareIo(
     }
 
     /* The descriptor table was made before */
-    if (Request->Flags & (REQUEST_FLAG_DATA_IN | REQUEST_FLAG_DATA_OUT))
-        Control |= Request->SgList->NumberOfElements << AHCI_COMMAND_HEADER_PRDT_LENGTH_SHIFT;
-    if ((Request->Flags & REQUEST_FLAG_DATA_OUT) != 0)
-        Control |= AHCI_COMMAND_HEADER_WRITE;
-
-    Header->Control = Control;
+    Header->Control = Control | AtaAhciDataControl(Request);
     Header->PrdByteCount = 0;
 
     KeFlushIoBuffers(Request->Mdl, (Request->Flags & REQUEST_FLAG_DATA_IN) != 0, TRUE);
@@ -227,24 +238,24 @@ AtaAhciFinishCommand(
     _In_ PCHANNEL_DATA_AHCI ChanData,
     _In_ ULONG Slot)
 {
-    PATA_DEVICE_REQUEST Request = ChanData->Slots[Slot];
+    PATA_DEVICE_REQUEST Done = ChanData->Slots[Slot];
     ULONG Transferred = ChanData->CommandList->CommandHeader[Slot].PrdByteCount;
 
-    ASSERT(Request && Request->Slot == Slot);
+    ASSERT(Done && Done->Slot == Slot);
 
-    Request->SrbStatus = SRB_STATUS_SUCCESS;
+    Done->SrbStatus = SRB_STATUS_SUCCESS;
 
     /* The byte count is not valid for queued commands */
-    if ((Request->Flags & (REQUEST_FLAG_DATA_IN | REQUEST_FLAG_DATA_OUT)) &&
-        !(Request->Flags & REQUEST_FLAG_NCQ) &&
-        Transferred < Request->DataTransferLength)
+    if ((Done->Flags & (REQUEST_FLAG_DATA_IN | REQUEST_FLAG_DATA_OUT)) &&
+        !(Done->Flags & REQUEST_FLAG_NCQ) &&
+        Transferred < Done->DataTransferLength)
     {
-        Request->DataTransferLength = Transferred;
-        Request->SrbStatus = SRB_STATUS_DATA_OVERRUN;
+        Done->DataTransferLength = Transferred;
+        Done->SrbStatus = SRB_STATUS_DATA_OVERRUN;
     }
 
-    if (Request->Flags & REQUEST_FLAG_SAVE_TASK_FILE)
-        AtaAhciSaveTaskFile(ChanData, Request, FALSE);
+    if (Done->Flags & REQUEST_FLAG_SAVE_TASK_FILE)
+        AtaAhciSaveTaskFile(ChanData, Done, FALSE);
 }
 
 static
@@ -286,7 +297,7 @@ AtaAhciForwardNotification(
     AHCI_PORT_WRITE(ChanData->IoBase, PxSataNotification, Devices);
 
     /* TODO: tell the port which devices behind a port multiplier have sent the notification */
-    ChanData->PortNotification(AtaAsyncNotificationDetected, ChanData->PortContext, 0x1);
+    ChanData->PortNotification(AtaAsyncNotificationDetected, ChanData->PortContext, 1UL);
 }
 
 /* Called with the interrupt lock held */
@@ -319,22 +330,22 @@ AtaAhciHbaIsr(
     _In_ PKINTERRUPT Interrupt,
     _In_ PVOID Context)
 {
-    PATA_CONTROLLER Controller = Context;
+    PATA_CONTROLLER Adapter = Context;
     ULONG Status, Ports, Port;
 
     UNREFERENCED_PARAMETER(Interrupt);
 
-    Status = AHCI_HBA_READ(Controller->IoBase, HbaInterruptStatus);
+    Status = AHCI_HBA_READ(Adapter->IoBase, HbaInterruptStatus);
     if (!Status)
         return FALSE;
 
-    for (Ports = Status & Controller->ChannelBitmap; Ports != 0; Ports &= Ports - 1)
+    for (Ports = Status & Adapter->ChannelBitmap; Ports != 0; Ports &= Ports - 1)
     {
         _BitScanForward(&Port, Ports);
-        AtaAhciServicePort(Controller->Channels[Port]);
+        AtaAhciServicePort(Adapter->Channels[Port]);
     }
 
-    AHCI_HBA_WRITE(Controller->IoBase, HbaInterruptStatus, Status);
+    AHCI_HBA_WRITE(Adapter->IoBase, HbaInterruptStatus, Status);
     return TRUE;
 }
 

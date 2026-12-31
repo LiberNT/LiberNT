@@ -42,7 +42,8 @@ AtaChanCreateLinks(
 
     PAGED_CODE();
 
-    if (ChanExt->PortData.PortFlags & PORT_FLAG_SYMLINK_CREATED)
+    /* The link stays when the channel is stopped and started again */
+    if ((ChanExt->PortData.PortFlags & PORT_FLAG_SYMLINK_CREATED) != 0)
         return STATUS_SUCCESS;
 
     AtaChanMakeName(&DeviceName, DeviceBuffer, L"\\Device\\Ide\\IdePort%lu", ChanExt->DeviceObjectNumber);

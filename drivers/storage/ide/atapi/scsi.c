@@ -69,19 +69,19 @@ NTSTATUS
 AtaScsiIoControl(
     _In_ PATAPORT_DEVICE_EXTENSION DevExt,
     _In_ PIRP Irp,
-    _In_ PSCSI_REQUEST_BLOCK Srb)
+    _In_ PSCSI_REQUEST_BLOCK Request)
 {
-    PSRB_IO_CONTROL Control = Srb->DataBuffer;
+    PSRB_IO_CONTROL Control = Request->DataBuffer;
 
     PAGED_CODE();
 
     switch (Control->ControlCode)
     {
         case IOCTL_SCSI_MINIPORT_SMART_VERSION:
-            return AtaPdoHandleMiniportSmartVersion(DevExt, Srb);
+            return AtaPdoHandleMiniportSmartVersion(DevExt, Request);
 
         case IOCTL_SCSI_MINIPORT_IDENTIFY:
-            return AtaPdoHandleMiniportIdentify(DevExt, Srb);
+            return AtaPdoHandleMiniportIdentify(DevExt, Request);
 
         case IOCTL_SCSI_MINIPORT_READ_SMART_ATTRIBS:
         case IOCTL_SCSI_MINIPORT_READ_SMART_THRESHOLDS:
@@ -94,10 +94,10 @@ AtaScsiIoControl(
         case IOCTL_SCSI_MINIPORT_ENABLE_DISABLE_AUTO_OFFLINE:
         case IOCTL_SCSI_MINIPORT_READ_SMART_LOG:
         case IOCTL_SCSI_MINIPORT_WRITE_SMART_LOG:
-            return AtaScsiSubmit(DevExt, Irp, Srb);
+            return AtaScsiSubmit(DevExt, Irp, Request);
 
         default:
-            Srb->SrbStatus = SRB_STATUS_INVALID_REQUEST;
+            Request->SrbStatus = SRB_STATUS_INVALID_REQUEST;
             return STATUS_INVALID_DEVICE_REQUEST;
     }
 }
@@ -144,33 +144,33 @@ NTSTATUS
 AtaScsiExecute(
     _In_ PATAPORT_DEVICE_EXTENSION DevExt,
     _In_ PIRP Irp,
-    _In_ PSCSI_REQUEST_BLOCK Srb)
+    _In_ PSCSI_REQUEST_BLOCK Request)
 {
-    switch (Srb->Function)
+    switch (Request->Function)
     {
         case SRB_FUNCTION_EXECUTE_SCSI:
         case SRB_FUNCTION_FLUSH:
         case SRB_FUNCTION_SHUTDOWN:
-            return AtaScsiSubmit(DevExt, Irp, Srb);
+            return AtaScsiSubmit(DevExt, Irp, Request);
 
         case SRB_FUNCTION_IO_CONTROL:
-            return AtaScsiIoControl(DevExt, Irp, Srb);
+            return AtaScsiIoControl(DevExt, Irp, Request);
 
         case SRB_FUNCTION_CLAIM_DEVICE:
         case SRB_FUNCTION_RELEASE_DEVICE:
-            return AtaScsiClaim(DevExt, Srb);
+            return AtaScsiClaim(DevExt, Request);
 
         case SRB_FUNCTION_LOCK_QUEUE:
         case SRB_FUNCTION_UNLOCK_QUEUE:
         case SRB_FUNCTION_FLUSH_QUEUE:
         case SRB_FUNCTION_RELEASE_QUEUE:
-            return AtaScsiControlQueue(DevExt, Srb);
+            return AtaScsiControlQueue(DevExt, Request);
 
         case SRB_FUNCTION_QUIESCE_DEVICE:
-            return AtaScsiQuiesce(DevExt, Irp, Srb);
+            return AtaScsiQuiesce(DevExt, Irp, Request);
 
         default:
-            Srb->SrbStatus = SRB_STATUS_INVALID_REQUEST;
+            Request->SrbStatus = SRB_STATUS_INVALID_REQUEST;
             return STATUS_INVALID_DEVICE_REQUEST;
     }
 }
@@ -179,9 +179,9 @@ static
 NTSTATUS
 AtaScsiFail(
     _In_ PIRP Irp,
-    _In_ PSCSI_REQUEST_BLOCK Srb)
+    _In_ PSCSI_REQUEST_BLOCK Request)
 {
-    Srb->SrbStatus = SRB_STATUS_NO_DEVICE;
+    Request->SrbStatus = SRB_STATUS_NO_DEVICE;
 
     Irp->IoStatus.Status = STATUS_NO_SUCH_DEVICE;
     IoCompleteRequest(Irp, IO_NO_INCREMENT);

@@ -135,11 +135,13 @@ AtaReqMapReserved(
         return NULL;
 
     Address = MmMapLockedPagesWithReservedMapping(PortData->ReservedVaSpace, ATAPORT_TAG, Request->Mdl, MmCached);
-    if (Address)
-        Request->Flags |= REQUEST_FLAG_HAS_RESERVED_MAPPING;
-    else
+    if (!Address)
+    {
         _InterlockedExchange(&PortData->ReservedMappingLock, 0);
+        return NULL;
+    }
 
+    Request->Flags = Request->Flags | REQUEST_FLAG_HAS_RESERVED_MAPPING;
     return Address;
 }
 

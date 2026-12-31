@@ -62,7 +62,7 @@ PciIdeXCreateChannel(
     PdoExt->Common.Self = DeviceObject;
     PdoExt->Common.FdoExt = FdoExt;
     PdoExt->Channel = Channel;
-    IoInitializeRemoveLock(&PdoExt->Common.RemoveLock, TAG_PCIIDEX, 0, 0);
+    IoInitializeRemoveLock(&PdoExt->Common.Users, TAG_PCIIDEX, 0, 0);
     PciIdeXBindChannel(PdoExt, &FdoExt->Controller);
 
     InsertTailList(&FdoExt->PdoListHead, &PdoExt->Link);
@@ -91,7 +91,7 @@ PciIdeXReportChannels(
     if (!Relations)
         return STATUS_INSUFFICIENT_RESOURCES;
 
-    ExAcquireFastMutex(&FdoExt->PdoListSyncMutex);
+    ExAcquireFastMutex(&FdoExt->ChannelsMutex);
 
     /* A controller that is stopped says nothing about its channels */
     IsStarted = Controller->ChanDataBlock != NULL;
@@ -124,7 +124,7 @@ PciIdeXReportChannels(
         }
     }
 
-    ExReleaseFastMutex(&FdoExt->PdoListSyncMutex);
+    ExReleaseFastMutex(&FdoExt->ChannelsMutex);
 
     Irp->IoStatus.Information = (ULONG_PTR)Relations;
     return STATUS_SUCCESS;
@@ -140,12 +140,12 @@ PciIdeXBindChannels(
 
     PAGED_CODE();
 
-    ExAcquireFastMutex(&FdoExt->PdoListSyncMutex);
+    ExAcquireFastMutex(&FdoExt->ChannelsMutex);
 
     for (Entry = FdoExt->PdoListHead.Flink; Entry != &FdoExt->PdoListHead; Entry = Entry->Flink)
         PciIdeXBindChannel(CONTAINING_RECORD(Entry, PDO_DEVICE_EXTENSION, Link), &FdoExt->Controller);
 
-    ExReleaseFastMutex(&FdoExt->PdoListSyncMutex);
+    ExReleaseFastMutex(&FdoExt->ChannelsMutex);
 }
 
 CODE_SEG("PAGE")
@@ -171,19 +171,19 @@ PciIdeXReferenceChannel(
 
     PAGED_CODE();
 
-    ExAcquireFastMutex(&FdoExt->PdoListSyncMutex);
+    ExAcquireFastMutex(&FdoExt->ChannelsMutex);
 
     for (Entry = FdoExt->PdoListHead.Flink; Entry != &FdoExt->PdoListHead && !Found; Entry = Entry->Flink)
     {
         PdoExt = CONTAINING_RECORD(Entry, PDO_DEVICE_EXTENSION, Link);
-        if (NT_SUCCESS(IoAcquireRemoveLock(&PdoExt->Common.RemoveLock, NULL)))
+        if (NT_SUCCESS(IoAcquireRemoveLock(&PdoExt->Common.Users, NULL)))
         {
             PdoExt->IsReportedGone = TRUE;
             Found = PdoExt;
         }
     }
 
-    ExReleaseFastMutex(&FdoExt->PdoListSyncMutex);
+    ExReleaseFastMutex(&FdoExt->ChannelsMutex);
 
     return Found;
 }

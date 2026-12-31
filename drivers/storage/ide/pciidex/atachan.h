@@ -75,9 +75,9 @@ typedef struct _CHANNEL_DATA_COMMON
     ATA_CHANNEL_FREE *FreeMemory;
     ATA_CHANNEL_INTERRUPTS *EnableInterrupts;
     ATA_TIMING_ROUTINE *SetTransferMode;
-    PCHANNEL_PREPARE_PRD_TABLE PreparePrdTable;
-    PCHANNEL_PREPARE_IO PrepareIo;
-    PCHANNEL_START_IO StartIo;
+    CHANNEL_PREPARE_PRD_TABLE *PreparePrdTable;
+    CHANNEL_PREPARE_IO *PrepareIo;
+    CHANNEL_START_IO *StartIo;
 
     /* An AHCI port has the interrupt of its controller, not one of these */
     CM_PARTIAL_RESOURCE_DESCRIPTOR Interrupt;

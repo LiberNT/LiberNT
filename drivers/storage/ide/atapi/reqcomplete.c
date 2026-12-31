@@ -229,25 +229,25 @@ AtaReqCompletionDpc(
 UCHAR
 AtaReqSetFixedSenseData(
     _In_ PSCSI_REQUEST_BLOCK Srb,
-    _In_ SCSI_SENSE_CODE SenseCode)
+    _In_ SCSI_SENSE_CODE Code)
 {
     const SENSE_DATA Sense =
     {
         .ErrorCode = SCSI_SENSE_ERRORCODE_FIXED_CURRENT,
-        .SenseKey = SenseCode.SenseKey,
+        .SenseKey = Code.SenseKey,
         /* Counts what follows it */
         .AdditionalSenseLength = sizeof(Sense) - FIELD_OFFSET(SENSE_DATA, CommandSpecificInformation),
-        .AdditionalSenseCode = SenseCode.AdditionalSenseCode,
-        .AdditionalSenseCodeQualifier = SenseCode.AdditionalSenseCodeQualifier,
+        .AdditionalSenseCode = Code.AdditionalSenseCode,
+        .AdditionalSenseCodeQualifier = Code.AdditionalSenseCodeQualifier,
     };
 
     if (Srb->SenseInfoBuffer == NULL || Srb->SenseInfoBufferLength == 0)
-        return SenseCode.SrbStatus;
+        return Code.SrbStatus;
 
     RtlCopyMemory(Srb->SenseInfoBuffer, &Sense, min(Srb->SenseInfoBufferLength, sizeof(Sense)));
     Srb->ScsiStatus = SCSISTAT_CHECK_CONDITION;
 
-    return SenseCode.SrbStatus | SRB_STATUS_AUTOSENSE_VALID;
+    return Code.SrbStatus | SRB_STATUS_AUTOSENSE_VALID;
 }
 
 VOID

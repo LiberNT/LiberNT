@@ -26,7 +26,7 @@
 
 #include "debug.h"
 
-#define TAG_PCIIDEX             'XedI'
+#define TAG_PCIIDEX             ((ULONG)'XedI')
 
 /* The period of the timer that resets and polls a channel */
 #define PORT_TIMER_TICK_MS      10
@@ -35,7 +35,8 @@
 #ifdef _MSC_VER
 #pragma section("PAGECONS", read)
 #endif
-#define PCIIDEX_PAGED_DATA      DATA_SEG("PAGECONS")
+#define PAGED_TABLE             DATA_SEG("PAGECONS")
+#define PCIIDEX_PAGED_DATA      PAGED_TABLE
 
 /* Checked by a debug build, taken for granted by the optimizer of a release build */
 #define ASSUME(Condition)       do { ASSERT(Condition); __assume(Condition); } while (0)
@@ -66,28 +67,31 @@ CountSetBits(
 
 /* DEVICES ********************************************************************/
 
+#define DO_IS_FDO               0x80000000
+
 /* Both kinds of devices start with this part. The dispatch routines tell them apart by the flag */
-typedef struct _COMMON_DEVICE_EXTENSION
+typedef struct PCIIDEX_COMMON COMMON_DEVICE_EXTENSION, *PCOMMON_DEVICE_EXTENSION;
+struct PCIIDEX_COMMON
 {
     PDEVICE_OBJECT Self;
-    union
-    {
-        PDEVICE_OBJECT LowerDeviceObject;   /* Controller: the next device of its stack */
-        PVOID FdoExt;                       /* Channel: the extension of its controller */
-    };
-    ULONG Flags;
-#define DO_IS_FDO   0x80000000
-    IO_REMOVE_LOCK RemoveLock;
+    ULONG Flags;                            /* DO_IS_FDO: a controller */
+
+    /* A controller has the next device of its stack here, a channel the extension of its controller */
+    union { PDEVICE_OBJECT LowerDeviceObject; PVOID FdoExt; };
+
+    /* Taken by each request, so that the device stays until the last one has ended */
+    IO_REMOVE_LOCK Users;
 
     /* How many files of each kind the device has below it, changed by interlocked operations */
     LONG volatile PageFiles, HibernateFiles, DumpFiles;
-} COMMON_DEVICE_EXTENSION, *PCOMMON_DEVICE_EXTENSION;
+};
 
 #define IS_FDO(DeviceExtension)     (!!(((PCOMMON_DEVICE_EXTENSION)(DeviceExtension))->Flags & DO_IS_FDO))
 
-typedef struct _FDO_DEVICE_EXTENSION
+typedef struct PCIIDEX_CONTROLLER_DEVICE FDO_DEVICE_EXTENSION, *PFDO_DEVICE_EXTENSION;
+struct PCIIDEX_CONTROLLER_DEVICE
 {
-    COMMON_DEVICE_EXTENSION Common;
+    struct PCIIDEX_COMMON Common;
 
     ATA_CONTROLLER Controller;
     ULONG ControllerNumber;
@@ -95,28 +99,29 @@ typedef struct _FDO_DEVICE_EXTENSION
     PDRIVER_OBJECT DriverObject;
 
     /* The channel devices */
-    FAST_MUTEX PdoListSyncMutex;
-    _Guarded_by_(PdoListSyncMutex) LIST_ENTRY PdoListHead;
+    FAST_MUTEX ChannelsMutex;
+    _Guarded_by_(ChannelsMutex) LIST_ENTRY PdoListHead;
 
     /* A miniport driver has its own data behind the extension */
     IDE_CONTROLLER_PROPERTIES Properties;
     PVOID MiniControllerExtension[];
-} FDO_DEVICE_EXTENSION, *PFDO_DEVICE_EXTENSION;
+};
 
-typedef struct _PDO_DEVICE_EXTENSION
+typedef struct PCIIDEX_CHANNEL_DEVICE PDO_DEVICE_EXTENSION, *PPDO_DEVICE_EXTENSION;
+struct PCIIDEX_CHANNEL_DEVICE
 {
-    COMMON_DEVICE_EXTENSION Common;
+    struct PCIIDEX_COMMON Common;
 
     LIST_ENTRY Link;
     ULONG Channel;
 
     /* NULL while the controller is stopped */
-    PCHANNEL_DATA_COMMON ChanData;
+    struct _CHANNEL_DATA_COMMON *ChanData;
 
     /* The firmware has turned the channel off. Once the PnP manager knows, the next remove deletes the device */
     BOOLEAN IsGone;
     BOOLEAN IsReportedGone;
-} PDO_DEVICE_EXTENSION, *PPDO_DEVICE_EXTENSION;
+};
 
 /* What a miniport driver has passed to PciIdeXInitialize */
 typedef struct _PCIIDEX_DRIVER_EXTENSION
