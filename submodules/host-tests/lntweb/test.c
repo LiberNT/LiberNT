@@ -1988,6 +1988,57 @@ TestTagProperties(const char *Library, size_t LibraryLength, const char *Bootstr
 }
 
 static void
+TestPageSelectors(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char Page[] =
+        "<!DOCTYPE html><html><head></head><body><form id=f><input id=c type=checkbox checked><input id=r1 type=radio name=r value=1 checked><input id=r2 type=radio name=r value=2>"
+        "<input id=q required placeholder=p><input id=t value=x placeholder=p><textarea id=a placeholder=p></textarea><select id=s><option id=o1>1<option id=o2>2</select></form>"
+        "<fieldset disabled id=d><legend><input id=l></legend><input id=i><legend><input id=m></legend></fieldset><fieldset id=e><input id=n type=radio name=z></fieldset>"
+        "<progress id=p1></progress><progress id=p2 value=1></progress><dialog id=g open></dialog><details id=h></details><own-tag id=w></own-tag><p id=x dir=rtl><b id=y></b></p></body></html>";
+    static const struct { const char *Code, *Expected; } Cases[] = {
+        { "ids('input:checked')", "c r1" },
+        { "(__lntSerialize().match(/<input[^>]*>/g) || []).filter(t => / checked/.test(t)).map(t => / id=\"?(\\w+)/.exec(t)[1]).join()", "c,r1" },
+        { "$('c').checked = false, $('r2').checked = true, ids('input:checked') + '|' + document.querySelector('[name=r]:checked').value", "r2|2" },
+        { "[$('r1').checked, $('r2').checked, $('r1').defaultChecked, $('q').checked, 'checked' in $('t')].join()", "false,true,true,false,true" },
+        { "$('f').reset(), ids('input:checked') + [$('c').checked, $('r1').checked, $('r2').checked]", "c r1true,true,false" },
+        { "ids('option:checked')", "o1" },
+        { "$('o2').selected = true, ids('option:checked')", "o2" },
+        { "ids('input:disabled') + '|' + $('i').matches(':enabled') + $('l').matches(':enabled')", "i m|falsetrue" },
+        { "$('t').disabled = true, $('t').matches(':disabled') + ids('#t:enabled')", "true" },
+        { "ids(':focus') + ids(':focus-visible') + ids(':focus-within')", "" },
+        { "$('q').focus(), [ids(':focus'), ids(':focus-visible'), ids('form:focus-within, fieldset:focus-within')].join()", "q,q,f" },
+        { "ids(':target')", "x" },
+        { "ids(':placeholder-shown')", "q a" },
+        { "$('a').value = 'z', ids(':placeholder-shown')", "q" },
+        { "ids('input:invalid, form:invalid, fieldset:invalid') + '|' + $('q').matches(':valid') + $('x').matches(':valid') + $('x').matches(':invalid')", "f q|falsefalsefalse" },
+        { "$('q').value = 'v', ids('input:invalid, form:invalid')", "" },
+        { "ids(':indeterminate')", "n p1" },
+        { "$('c').indeterminate = true, ids('input:indeterminate')", "c n" },
+        { "ids('dialog:open, details:open')", "g" },
+        { "ids(':not(:defined)')", "w" },
+        { "customElements.define('own-tag', class extends HTMLElement {}), ids(':not(:defined)')", "" },
+        { "ids('b:dir(rtl)') + ids('b:dir(ltr)') + ids('form:dir(ltr)')", "yf" },
+        { "ids(':modal') + ids(':popover-open') + ids(':fullscreen') + ids(':autofill') + ids(':-webkit-autofill') + ids(':user-invalid') + ids(':host') + ids(':state(x)')", "" },
+        { "$('y').matches(':is(:target > b, :modal)') + '' + ($('y').closest(':target') === $('x'))", "truetrue" },
+        { "['a,,b', ':nothing', ':dir', ':focus(x)'].map(s => { try { ids(s); return 'none'; } catch (e) { return e.name; } }).join()", "SyntaxError,SyntaxError,SyntaxError,SyntaxError" },
+    };
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char *Value;
+    size_t Index;
+
+    LoadPage(Runtime, Context, Page, "http://test/#x", true);
+    Run(Context, "var $ = id => document.getElementById(id), ids = s => [...document.querySelectorAll(s)].map(e => e.id).join(' ');");
+    for (Index = 0; Index < sizeof(Cases) / sizeof(Cases[0]); Index++)
+    {
+        Value = Query(Context, Cases[Index].Code);
+        CHECK(strcmp(Value, Cases[Index].Expected) == 0, "%s gave %s", Cases[Index].Code, Value);
+        free(Value);
+    }
+    Close(Runtime, Context);
+}
+
+static void
 TestImportMaps(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
     static const char Page[] =
@@ -2645,6 +2696,7 @@ main(int argc, char **argv)
     TestDataScripts(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestScriptEvents(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestTagProperties(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestPageSelectors(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestInterfaceNames(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestDocumentMembers(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestBinaryBodies(Library, LibraryLength, Bootstrap, BootstrapLength);

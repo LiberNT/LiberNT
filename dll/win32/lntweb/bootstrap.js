@@ -3581,6 +3581,85 @@
             define("isSecureContext", pageUrl.protocol === "https:" || /^(localhost|127(\.\d+){3}|\[::1\])$/.test(pageUrl.hostname));
             define("crossOriginIsolated", false);
         };
+        /* the states that the DOM library does not know, or reads from the attributes only */
+        const installSelectorStates = define => {
+            const is = (el, names) => names.split(" ").includes(el.localName);
+            const typeOf = el => el.localName === "input" ? String(el.getAttribute("type") || "text").toLowerCase() : "";
+            const disabled = el => {
+                if (!is(el, "button input select textarea option optgroup fieldset"))
+                    return false;
+                if (el.hasAttribute("disabled"))
+                    return true;
+                if (is(el, "option optgroup"))
+                    return el.localName === "option" && el.parentNode?.localName === "optgroup" && el.parentNode.hasAttribute("disabled");
+                for (let child = el, set = el.parentNode; set; child = set, set = set.parentNode)
+                    if (set.localName === "fieldset" && set.hasAttribute("disabled") && child !== [...set.children].find(c => c.localName === "legend"))
+                        return true;
+                return false;
+            };
+            const focused = el => el.localName !== "body" && el.ownerDocument.activeElement === el;
+            const fieldValid = el => disabled(el) || el.validity.valid;
+            const validity = el => is(el, "input select textarea") ? fieldValid(el)
+                : is(el, "form fieldset") ? [...el.querySelectorAll("input,select,textarea")].every(fieldValid) : null;
+            const never = el => false, neverNamed = (el, name) => false;
+            const direction = el => {
+                const owner = el.closest("[dir]");
+                return owner && owner.getAttribute("dir").trim().toLowerCase() === "rtl" ? "rtl" : "ltr";
+            };
+            const radios = el => [...(el.closest("form") || el.ownerDocument).querySelectorAll("input")]
+                .filter(o => typeOf(o) === "radio" && o.getAttribute("name") === el.getAttribute("name"));
+            const ticks = new WeakMap();
+            Object.defineProperty(g.HTMLInputElement.prototype, "checked", { configurable: true, enumerable: true,
+                get() { return ticks.get(this) ?? this.hasAttribute("checked"); },
+                set(value) {
+                    if (value && typeOf(this) === "radio" && this.getAttribute("name"))
+                        for (const other of radios(this))
+                            ticks.set(other, false);
+                    ticks.set(this, !!value);
+                } });
+            Object.defineProperty(g.HTMLInputElement.prototype, "defaultChecked", { configurable: true, enumerable: true,
+                get() { return this.hasAttribute("checked"); }, set(value) { this.toggleAttribute("checked", !!value); } });
+            const selected = el => {
+                if (el.selected)
+                    return true;
+                const list = el.closest("select");
+                if (!list || list.hasAttribute("multiple") || Number(list.getAttribute("size")) > 1)
+                    return false;
+                const options = [...list.querySelectorAll("option")];
+                return !options.some(o => o.selected) && options.find(o => !disabled(o)) === el;
+            };
+            define("__lntPseudos", {
+                __proto__: null,
+                /* the library prefers its own text for these names to a function */
+                checked: ":-lnt-checked", disabled: ":-lnt-disabled", enabled: ":-lnt-enabled",
+                "-lnt-checked": el => el.localName === "option" ? selected(el) : /^(checkbox|radio)$/.test(typeOf(el)) && el.checked,
+                "-lnt-disabled": disabled,
+                "-lnt-enabled": el => is(el, "button input select textarea option optgroup fieldset") && !disabled(el),
+                focus: focused,
+                "focus-visible": focused,
+                "focus-within": el => {
+                    const active = el.ownerDocument.activeElement;
+                    return !!active && focused(active) && el.contains(active);
+                },
+                target: el => {
+                    if (el.ownerDocument !== document || pageUrl.hash.length < 2 || !el.id)
+                        return false;
+                    try { return el.id === decodeURIComponent(pageUrl.hash.slice(1)); } catch (e) { return false; }
+                },
+                "placeholder-shown": el => is(el, "input textarea") && el.hasAttribute("placeholder") && !el.value,
+                valid: el => validity(el) === true,
+                invalid: el => validity(el) === false,
+                indeterminate: el => typeOf(el) === "checkbox" ? el.indeterminate === true
+                    : typeOf(el) === "radio" ? !radios(el).some(o => o.checked) : el.localName === "progress" && !el.hasAttribute("value"),
+                open: el => is(el, "dialog details") && el.hasAttribute("open"),
+                defined: el => !el.localName.includes("-") || !!g.customElements.get(el.localName),
+                dir: (el, name) => direction(el) === name.trim().toLowerCase(),
+                state: neverNamed,
+                /* TODO: modal dialogs, popovers, the full screen and fields that the user changed */
+                modal: never, "popover-open": never, fullscreen: never, "-webkit-full-screen": never, "user-valid": never, "user-invalid": never,
+                autofill: never, "-webkit-autofill": never, host: never
+            });
+        };
         const installBrowserObjects = () => {
             const define = (name, value) => Object.defineProperty(g, name, { configurable: true, writable: true, enumerable: false, value });
             const NAMES = { IndexSizeError: 1, HierarchyRequestError: 3, WrongDocumentError: 4, InvalidCharacterError: 5, NotFoundError: 8,
@@ -3601,6 +3680,7 @@
             installAnimations(define, PageException);
             installWalkers(define);
             installInterfaces(define);
+            installSelectorStates(define);
             Object.defineProperty(g.HTMLScriptElement, "supports", { configurable: true, writable: true, enumerable: true,
                 value: type => ["classic", "module", "importmap"].includes(String(type)) });
             installDocumentMembers(define);
