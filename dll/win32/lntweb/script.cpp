@@ -1058,6 +1058,16 @@ StartAhead(const std::shared_ptr<Resources> &Cache)
     return true;
 }
 
+void
+LoadAhead(const std::shared_ptr<Resources> &Cache, const std::vector<std::string> &Urls)
+{
+    for (size_t Loaders = Cache->WantAhead(Urls); Loaders; Loaders--)
+    {
+        if (!StartAhead(Cache))
+            Cache->FailAhead();
+    }
+}
+
 static JSValue
 NativeFetchAhead(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
 {
@@ -1066,11 +1076,7 @@ NativeFetchAhead(JSContext *Context, JSValueConst, int Count, JSValueConst *Argu
 
     for (int Index = 0; Index < Count; Index++)
         Urls.push_back(ToString(Context, Arguments[Index]));
-    for (size_t Loaders = Self->Cache->WantAhead(Urls); Loaders; Loaders--)
-    {
-        if (!StartAhead(Self->Cache))
-            Self->Cache->FailAhead();
-    }
+    LoadAhead(Self->Cache, Urls);
     return JS_UNDEFINED;
 }
 

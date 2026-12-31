@@ -1970,6 +1970,22 @@ Container::import_css(std::string &Text, const std::string &Url, std::string &Ba
     }
 }
 
+void
+Container::import_css_ahead(const std::vector<std::string> &Urls, const std::string &BaseUrl)
+{
+    std::string Base = BaseUrl.empty() ? m_BaseUrl : Resolve(BaseUrl, m_DocumentUrl);
+    std::vector<std::string> Files;
+
+    for (const auto &Url : Urls)
+    {
+        std::string Address = WebAddress(Url, Base);
+
+        if (!Address.empty())
+            Files.push_back(std::move(Address));
+    }
+    LoadAhead(m_Cache, Files);
+}
+
 std::shared_ptr<const litehtml::parsed_stylesheets>
 Container::get_parsed_stylesheets()
 {

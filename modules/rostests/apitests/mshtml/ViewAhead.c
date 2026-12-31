@@ -14,7 +14,7 @@
 static CRITICAL_SECTION Lock;
 static HANDLE SecondAsked, Done;
 static char Asked[256];
-static int Alone;
+static int Alone, Answers, LastAnswer;
 
 /* The first file of a page is answered when the second one was asked for */
 static BOOL CALLBACK
@@ -37,6 +37,8 @@ Fetch(PVOID Context, PCSTR Url, PSTR *Data, SIZE_T *Length)
     *Length = *Data ? strlen(*Data) : 0;
     EnterCriticalSection(&Lock);
     Alone += !Waited;
+    if (++Answers == LastAnswer)
+        SetEvent(Done);
     LeaveCriticalSection(&Lock);
     return *Data != NULL;
 }
@@ -60,6 +62,7 @@ START_TEST(ViewAhead)
     {
         const char *Name, *Page;
         const char *Files[2];
+        int Answers;
     } Pages[] =
     {
         { "a sheet",
@@ -78,6 +81,9 @@ START_TEST(ViewAhead)
           "<html><head></head><body><script>Promise.all([import('./one.js'), import('../two.js')])"
           ".then(all => console.log(all.length === 2 ? 'end' : 'wrong'), e => console.log(String(e)));</script></body></html>",
           { "http://test/dir/one.js ", "http://test/two.js " } },
+        { "two sheets without scripts",
+          "<html><head><link rel=stylesheet href=one.css><link rel=stylesheet href=../two.css></head><body><p>Text</p></body></html>",
+          { "http://test/dir/one.css ", "http://test/two.css " }, 2 },
     };
     LNTWEB_HOST Host = { sizeof(Host) };
     PFN_LNTWEB_CREATE Create;
@@ -111,7 +117,8 @@ START_TEST(ViewAhead)
         ResetEvent(SecondAsked);
         ResetEvent(Done);
         Asked[0] = 0;
-        Alone = 0;
+        Alone = Answers = 0;
+        LastAnswer = Pages[Index].Answers;
         View = Create(Parent, 1, &Host);
         ok(View != NULL, "%s: no view: %lu\n", Pages[Index].Name, GetLastError());
         ok(Load(View, Pages[Index].Page, strlen(Pages[Index].Page), "http://test/dir/page"), "%s: the page did not load: %lu\n",

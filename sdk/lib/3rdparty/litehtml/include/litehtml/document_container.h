@@ -197,6 +197,8 @@ namespace litehtml
         }
         virtual void transform_text(std::string& text, litehtml::text_transform tt)                   = 0;
         virtual void import_css(std::string& text, const std::string& url, std::string& baseurl)      = 0;
+        // The stylesheets that import_css is going to ask for, all of them before the first one.
+        virtual void import_css_ahead(const std::vector<std::string>& /*urls*/, const std::string& /*baseurl*/) {}
         // Parsed stylesheets kept from an earlier document, used again when the stylesheets are the same.
         virtual std::shared_ptr<const parsed_stylesheets> get_parsed_stylesheets()
         {

@@ -314,6 +314,32 @@ namespace litehtml
         }
     }
 
+    // The links that el_link is going to import, and the first base address.
+    static void find_linked_stylesheets(const GumboNode* node, std::vector<std::string>& urls, std::string& baseurl)
+    {
+        if(node->type != GUMBO_NODE_ELEMENT)
+        {
+            return;
+        }
+        const GumboElement&   element = node->v.element;
+        const GumboAttribute* href    = gumbo_get_attribute(&element.attributes, "href");
+        if(href && href->value[0])
+        {
+            const GumboAttribute* rel = gumbo_get_attribute(&element.attributes, "rel");
+            if(element.tag == GUMBO_TAG_LINK && rel && !strcmp(rel->value, "stylesheet"))
+            {
+                urls.emplace_back(href->value);
+            } else if(element.tag == GUMBO_TAG_BASE && baseurl.empty())
+            {
+                baseurl = href->value;
+            }
+        }
+        for(unsigned int i = 0; i < element.children.length; i++)
+        {
+            find_linked_stylesheets(static_cast<const GumboNode*>(element.children.data[i]), urls, baseurl);
+        }
+    }
+
     std::pair<document::ptr, std::shared_ptr<element>> document::parse_document_from_string(
         const estring& str, document_container* container)
     {
@@ -339,6 +365,14 @@ namespace litehtml
         case GUMBO_DOCTYPE_LIMITED_QUIRKS:
             doc->m_mode = limited_quirks_mode;
             break;
+        }
+
+        std::vector<std::string> stylesheets;
+        std::string              baseurl;
+        find_linked_stylesheets(output->root, stylesheets, baseurl);
+        if(!stylesheets.empty())
+        {
+            container->import_css_ahead(stylesheets, baseurl);
         }
 
         // Create litehtml::elements.

@@ -1484,6 +1484,50 @@ TestLiveDocument(void)
     CHECK(Live > 700 && Kept > 600);
 }
 
+class AheadPicture : public LivePicture
+{
+public:
+    std::string Log;
+
+    using LivePicture::LivePicture;
+    void import_css_ahead(const std::vector<std::string> &Urls, const std::string &Base) override
+    {
+        Log += "ahead on '" + Base + "':";
+        for (const auto &Url : Urls)
+            Log += ' ' + Url;
+        Log += '|';
+    }
+    void import_css(std::string &Text, const std::string &Url, std::string &) override
+    {
+        Log += Url + '|';
+        Text = "p{color:red}";
+    }
+};
+
+static void
+TestSheetsAhead()
+{
+    static const char *const Pages[][2] =
+    {
+        { "<link rel=stylesheet href=one><link rel=icon href=icon><link rel=stylesheet data-href=none><link rel=stylesheet href=''>"
+          "<style>p{margin:0}</style><body><div><link rel=stylesheet href=two media=print></div><template><link rel=stylesheet href=no></template>",
+          "ahead on '': one two|one|two|" },
+        { "<base target=_top><base href=/dir/><base href=/other/><link rel=stylesheet href=one>", "ahead on '/dir/': one|one|" },
+        { "<link rel=icon href=icon><style>p{margin:0}</style><p>Text", "" },
+    };
+
+    for (const auto &Page : Pages)
+    {
+        SheetStore Store;
+        AheadPicture Picture(Store);
+        litehtml::document::ptr Document = Load(Picture, std::string("<!DOCTYPE html>") + Page[0]);
+
+        if (Picture.Log != Page[1])
+            printf("sheets were loaded as %s\n", Picture.Log.c_str());
+        CHECK(Picture.Log == Page[1]);
+    }
+}
+
 class SheetPicture : public LivePicture
 {
 public:
@@ -1726,6 +1770,7 @@ main(int argc, char **argv)
     TestColumnsAgain();
     TestNestedLayouts();
     TestLiveDocument();
+    TestSheetsAhead();
     TestLiveSheets();
     TestLiveRoot();
     TestMatchesOnce();

@@ -115,6 +115,8 @@ private:
     std::shared_ptr<litehtml::selector_matches> m_Matches;
 };
 
+void LoadAhead(const std::shared_ptr<Resources> &Cache, const std::vector<std::string> &Urls);
+
 struct TextRun
 {
     std::wstring Text;
@@ -200,6 +202,7 @@ public:
     void set_cursor(const char *Cursor) override;
     void transform_text(std::string &Text, litehtml::text_transform Transform) override;
     void import_css(std::string &Text, const std::string &Url, std::string &BaseUrl) override;
+    void import_css_ahead(const std::vector<std::string> &Urls, const std::string &BaseUrl) override;
     std::shared_ptr<const litehtml::parsed_stylesheets> get_parsed_stylesheets() override;
     void keep_parsed_stylesheets(const std::shared_ptr<const litehtml::parsed_stylesheets> &Parsed) override;
     std::shared_ptr<litehtml::selector_matches> exchange_selector_matches(
