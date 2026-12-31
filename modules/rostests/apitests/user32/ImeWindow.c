@@ -13,6 +13,60 @@ static LRESULT CALLBACK ImeParentProc(HWND hwnd, UINT message, WPARAM wParam, LP
     return DefWindowProcW(hwnd, message, wParam, lParam);
 }
 
+static void SetContexts(HWND *Windows, HIMC Context)
+{
+    for (UINT i = 0; i < 3; ++i)
+        ok(ImmAssociateContextEx(Windows[i], Context, 0), "window %u: ImmAssociateContextEx failed\n", i);
+}
+
+static HIMC ContextOf(HWND Window)
+{
+    HIMC Context = ImmGetContext(Window);
+
+    if (Context)
+        ImmReleaseContext(Window, Context);
+    return Context;
+}
+
+/* The flags are a mask: IACE_CHILDREN adds the descendants, IACE_DEFAULT replaces the context, IACE_IGNORENOCONTEXT
+ * leaves out the windows that have none, and other bits do nothing */
+static void Test_AssociateFlags(HINSTANCE Instance)
+{
+    static const DWORD Flags[] = { 0, IACE_CHILDREN, IACE_DEFAULT, IACE_IGNORENOCONTEXT, IACE_CHILDREN | IACE_DEFAULT,
+        IACE_CHILDREN | IACE_IGNORENOCONTEXT, IACE_DEFAULT | IACE_IGNORENOCONTEXT,
+        IACE_CHILDREN | IACE_DEFAULT | IACE_IGNORENOCONTEXT, 2, 0x40 };
+    HWND Windows[3];
+    HIMC Default, Custom, New, Old, Expected;
+
+    Windows[0] = CreateWindowW(L"STATIC", L"", WS_POPUP, 0, 0, 100, 100, NULL, NULL, Instance, NULL);
+    Windows[1] = CreateWindowW(L"STATIC", L"", WS_CHILD, 0, 0, 50, 50, Windows[0], NULL, Instance, NULL);
+    Windows[2] = CreateWindowW(L"STATIC", L"", WS_CHILD, 0, 0, 20, 20, Windows[1], NULL, Instance, NULL);
+    Default = ContextOf(Windows[0]);
+    Custom = ImmCreateContext();
+    ok(Default != NULL && Custom != NULL, "contexts %p, %p\n", Default, Custom);
+    for (UINT i = 0; i < ARRAYSIZE(Flags); ++i)
+    {
+        for (UINT k = 0; k < 3; ++k)
+        {
+            Old = k == 2 ? NULL : Default;
+            New = k == 0 ? NULL : k == 1 ? Custom : Default;
+            SetContexts(Windows, Old);
+            ok(ImmAssociateContextEx(Windows[0], New, Flags[i]), "flags %#lx: ImmAssociateContextEx failed\n", Flags[i]);
+            for (UINT w = 0; w < 3; ++w)
+            {
+                Expected = (Flags[i] & IACE_DEFAULT) ? Default : New;
+                if ((w != 0 && !(Flags[i] & IACE_CHILDREN)) || (Old == NULL && (Flags[i] & IACE_IGNORENOCONTEXT)))
+                    Expected = Old;
+                ok(ContextOf(Windows[w]) == Expected, "flags %#lx, window %u: context %p, expected %p\n", Flags[i], w,
+                   ContextOf(Windows[w]), Expected);
+            }
+        }
+    }
+    SetContexts(Windows, Default);
+    ok(ImmDestroyContext(Custom), "ImmDestroyContext failed\n");
+    DestroyWindow(Windows[0]);
+}
+
 START_TEST(ImeWindow)
 {
     WNDCLASSW wc = {0};
@@ -83,7 +137,7 @@ START_TEST(ImeWindow)
 
         ok(ImmAssociateContextEx(parent, NULL, IACE_CHILDREN), "Disassociating the window tree failed\n");
         current = ImmGetContext(parent);
-        ok(current == context, "IACE_CHILDREN changed the parent context\n");
+        ok(current == NULL, "IACE_CHILDREN left the parent the context %p\n", current);
         if (current) ImmReleaseContext(parent, current);
         if (child) ok(ImmGetContext(child) == NULL, "Child still has a context after disassociation\n");
         ok(ImmAssociateContextEx(parent, NULL, IACE_DEFAULT | IACE_CHILDREN), "Restoring the window tree failed\n");
@@ -98,5 +152,6 @@ START_TEST(ImeWindow)
         ok(DestroyWindow(parent), "DestroyWindow(parent) failed: %lu\n", GetLastError());
         ok(!IsWindow(parent), "Destroyed parent remains valid\n");
     }
+    Test_AssociateFlags(instance);
     ok(UnregisterClassW(wc.lpszClassName, instance), "UnregisterClassW failed: %lu\n", GetLastError());
 }

@@ -371,8 +371,6 @@ NtUserAssociateInputContext(
 
     if (W32Thread == NULL)
         return W32K_AICR_FAILED;
-    if (Flags != 0 && Flags != W32K_IACE_IGNORENOCONTEXT && Flags != W32K_IACE_DEFAULT && Flags != W32K_IACE_CHILDREN)
-        return W32K_AICR_FAILED;
 
     W32kEnterUserExclusive();
     if (!NT_SUCCESS(W32kEnsureThreadState(W32Thread)))
@@ -381,7 +379,7 @@ NtUserAssociateInputContext(
         return W32K_AICR_FAILED;
     }
     Queue = W32kThreadQueue(W32Thread);
-    if (Flags == W32K_IACE_DEFAULT)
+    if (Flags & W32K_IACE_DEFAULT)
     {
         Handle = W32kDefaultInputContext(W32Thread);
         if (Handle == NULL)
@@ -409,21 +407,14 @@ NtUserAssociateInputContext(
         return W32K_AICR_FAILED;
     }
 
-    if (Flags == W32K_IACE_CHILDREN)
+    for (Child = Window; Child != NULL; Child = (Flags & W32K_IACE_CHILDREN) ? W32kNextDescendant(Window, Child) : NULL)
     {
-        /* Only the descendants take the context; those of other threads keep theirs */
-        for (Child = W32kNextDescendant(Window, Window); Child != NULL; Child = W32kNextDescendant(Window, Child))
-        {
-            ASSERT(Child != Window);
-            if (Child->Thread != W32Thread)
-                continue;
-            if (W32kAssociateWindowContext(Child, Handle, Queue))
-                Result = W32K_AICR_FOCUS_CHANGED;
-        }
-    }
-    else if (Flags != W32K_IACE_IGNORENOCONTEXT || Window->InputContext != NULL)
-    {
-        if (W32kAssociateWindowContext(Window, Handle, Queue))
+        /* The descendants of other threads keep their context */
+        if (Child != Window && Child->Thread != W32Thread)
+            continue;
+        if ((Flags & W32K_IACE_IGNORENOCONTEXT) && Child->InputContext == NULL)
+            continue;
+        if (W32kAssociateWindowContext(Child, Handle, Queue))
             Result = W32K_AICR_FOCUS_CHANGED;
     }
     W32kLeaveUser();

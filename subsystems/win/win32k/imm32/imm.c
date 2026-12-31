@@ -1164,8 +1164,8 @@ BOOL WINAPI ImmAssociateContextEx( HWND hwnd, HIMC new_himc, DWORD flags )
     if (!hwnd) return FALSE;
 
 #ifdef __LIBERNT__
-    /* win32k gives the context to the descendants of hwnd, so the focus window is the one that may change */
-    if (flags == IACE_CHILDREN)
+    /* win32k also gives the context to the descendants of hwnd, so the focus window is the one that may change */
+    if (flags & IACE_CHILDREN)
     {
         HWND focus = GetFocus();
 
@@ -1173,6 +1173,7 @@ BOOL WINAPI ImmAssociateContextEx( HWND hwnd, HIMC new_himc, DWORD flags )
         ret = NtUserAssociateInputContext( hwnd, new_himc, flags );
         if (ret == AICR_FOCUS_CHANGED && focus)
         {
+            new_himc = NtUserGetWindowInputContext( focus );
             ImmSetActiveContext( focus, old_himc, FALSE );
             ImmSetActiveContext( focus, new_himc, TRUE );
             set_ime_ui_window_himc( new_himc );
@@ -1191,7 +1192,11 @@ BOOL WINAPI ImmAssociateContextEx( HWND hwnd, HIMC new_himc, DWORD flags )
     ret = NtUserAssociateInputContext( hwnd, new_himc, flags );
     if (ret == AICR_FOCUS_CHANGED)
     {
+#ifdef __LIBERNT__
+        if (flags & IACE_DEFAULT) new_himc = NtUserGetWindowInputContext( hwnd );
+#else
         if (flags == IACE_DEFAULT) new_himc = NtUserGetWindowInputContext( hwnd );
+#endif
         ImmSetActiveContext( hwnd, old_himc, FALSE );
         ImmSetActiveContext( hwnd, new_himc, TRUE );
         if (hwnd == GetFocus()) set_ime_ui_window_himc( new_himc );
