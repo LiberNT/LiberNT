@@ -844,7 +844,7 @@ WORD WINAPI GetWindowWord( HWND hwnd, INT offset )
  *		GetWindowLongA (USER32.@)
  */
 
-#ifdef __i386__
+#if defined(__i386__) && !defined(_MSC_VER)
 
 /* This wrapper is here to workaround a ntlea quirk. First of all, ntlea
  * checks whether GetWindowLongA starts with the Win32 hotpatchable prologue,
