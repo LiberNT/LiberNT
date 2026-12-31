@@ -24,11 +24,13 @@ RtlRunOnceBeginInitialize(
     _In_ ULONG Flags,
     _Outptr_opt_result_maybenull_ PVOID *Context)
 {
+    if (Flags != 0 && Flags != RTL_RUN_ONCE_CHECK_ONLY && Flags != RTL_RUN_ONCE_ASYNC)
+        return STATUS_INVALID_PARAMETER_2;
+
     if (Flags & RTL_RUN_ONCE_CHECK_ONLY)
     {
         ULONG_PTR val = (ULONG_PTR)RunOnce->Ptr;
 
-        if (Flags & RTL_RUN_ONCE_ASYNC) return STATUS_INVALID_PARAMETER;
         if ((val & 3) != 2) return STATUS_UNSUCCESSFUL;
         if (Context) *Context = (void *)(val & ~3);
         return STATUS_SUCCESS;
@@ -75,12 +77,14 @@ RtlRunOnceComplete(
     _In_ ULONG Flags,
     _In_opt_ PVOID Context)
 {
-    if ((ULONG_PTR)Context & 3) return STATUS_INVALID_PARAMETER;
+    if (Flags != 0 && Flags != RTL_RUN_ONCE_ASYNC && Flags != RTL_RUN_ONCE_INIT_FAILED)
+        return STATUS_INVALID_PARAMETER_2;
+
+    if ((ULONG_PTR)Context & 3) return STATUS_INVALID_PARAMETER_3;
 
     if (Flags & RTL_RUN_ONCE_INIT_FAILED)
     {
-        if (Context) return STATUS_INVALID_PARAMETER;
-        if (Flags & RTL_RUN_ONCE_ASYNC) return STATUS_INVALID_PARAMETER;
+        if (Context) return STATUS_INVALID_PARAMETER_3;
     }
     else Context = (void *)((ULONG_PTR)Context | 2);
 
@@ -91,6 +95,7 @@ RtlRunOnceComplete(
         switch (val & 3)
         {
         case 1:  /* in progress */
+            if (Flags & RTL_RUN_ONCE_ASYNC) return STATUS_INVALID_PARAMETER_2;
             if (interlocked_cmpxchg_ptr( &RunOnce->Ptr, Context, (void *)val ) != (void *)val) break;
             val &= ~3;
             while (val)
@@ -102,7 +107,7 @@ RtlRunOnceComplete(
             return STATUS_SUCCESS;
 
         case 3:  /* in progress, async */
-            if (!(Flags & RTL_RUN_ONCE_ASYNC)) return STATUS_INVALID_PARAMETER;
+            if (!(Flags & RTL_RUN_ONCE_ASYNC)) return STATUS_INVALID_PARAMETER_2;
             if (interlocked_cmpxchg_ptr( &RunOnce->Ptr, Context, (void *)val) != (void *)val) break;
             return STATUS_SUCCESS;
 

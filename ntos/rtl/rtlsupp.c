@@ -13,10 +13,12 @@ extern ULONG NtGlobalFlag;
 
 ULONG
 NTAPI
-DebugPrint(
-    _In_ PSTRING DebugString,
-    _In_ ULONG ComponentId,
-    _In_ ULONG Level);
+DebugService(
+    _In_ ULONG Service,
+    _In_ PVOID Argument1,
+    _In_ PVOID Argument2,
+    _In_ PVOID Argument3,
+    _In_ PVOID Argument4);
 
 NTSTATUS
 NTAPI
@@ -156,10 +158,8 @@ RtlpKernelDebuggerEnabled(VOID)
 
 BOOLEAN
 NTAPI
-RtlpDebugPrintWanted(
-    _Out_ PNTSTATUS Status)
+RtlpDebugPrintWanted(VOID)
 {
-    *Status = STATUS_SUCCESS;
     return (BOOLEAN)(KdpDebuggerStructuresInitialized || !KdpPrintDeferred);
 }
 
@@ -174,23 +174,16 @@ RtlpDebugPrint(
     NTSTATUS Status;
 
     if (!KdpPrintDeferred)
-        return DebugPrint(DebugString, ComponentId, Level);
+    {
+        return DebugService(BREAKPOINT_PRINT,
+                            DebugString->Buffer,
+                            (PVOID)(ULONG_PTR)DebugString->Length,
+                            (PVOID)(ULONG_PTR)ComponentId,
+                            (PVOID)(ULONG_PTR)Level);
+    }
 
     Status = KdpPrint(ComponentId, Level, DebugString->Buffer, DebugString->Length, KernelMode, NULL, NULL, &Handled);
     return (Status == STATUS_DEVICE_NOT_CONNECTED) ? STATUS_SUCCESS : Status;
-}
-
-BOOLEAN
-NTAPI
-RtlpSetInDbgPrint(VOID)
-{
-    return FALSE;
-}
-
-VOID
-NTAPI
-RtlpClearInDbgPrint(VOID)
-{
 }
 
 /* PROCESS STATE THE KERNEL DOES NOT KEEP *************************************/
@@ -214,11 +207,13 @@ RtlReleasePebLock(VOID)
 {
 }
 
-NTSTATUS
+VOID
 NTAPI
-LdrShutdownThread(VOID)
+RtlExitUserThread(
+    _In_ NTSTATUS Status)
 {
-    return STATUS_SUCCESS;
+    UNREFERENCED_PARAMETER(Status);
+    ASSERT(FALSE);
 }
 
 BOOLEAN
@@ -343,6 +338,28 @@ RtlpSetHeapParameters(
         Parameters->DeCommitFreeBlockThreshold = MmHeapDeCommitFreeBlockThreshold;
     if (Parameters->DeCommitTotalFreeThreshold == 0)
         Parameters->DeCommitTotalFreeThreshold = MmHeapDeCommitTotalFreeThreshold;
+}
+
+NTSTATUS
+NTAPI
+RtlpFreeHeapMemory(
+    _In_ BOOLEAN Executable,
+    _Inout_ PVOID *BaseAddress,
+    _Inout_ PSIZE_T Size,
+    _In_ ULONG FreeType)
+{
+    UNREFERENCED_PARAMETER(Executable);
+    return ZwFreeVirtualMemory(NtCurrentProcess(), BaseAddress, Size, FreeType);
+}
+
+DECLSPEC_NORETURN
+VOID
+NTAPI
+RtlpReportHeapCorruption(
+    _In_ PVOID Heap,
+    _In_opt_ PVOID Block)
+{
+    KeBugCheckEx(KERNEL_MODE_HEAP_CORRUPTION, 0, (ULONG_PTR)Heap, (ULONG_PTR)Block, 0);
 }
 
 struct _HEAP;
@@ -797,11 +814,19 @@ RtlImageNtHeaderEx(
     {
         Status = RtlpImageNtHeaderEx(Flags, Base, Size, OutHeaders);
     }
-    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    _SEH2_EXCEPT((Flags & RTLP_IMAGE_HEADER_NO_GUARD) ? EXCEPTION_CONTINUE_SEARCH : EXCEPTION_EXECUTE_HANDLER)
     {
-        Status = _SEH2_GetExceptionCode();
+        Status = STATUS_INVALID_IMAGE_FORMAT;
     }
     _SEH2_END;
+
+    if (NT_SUCCESS(Status) &&
+        (ULONG_PTR)Base <= (ULONG_PTR)MmHighestUserAddress &&
+        (ULONG_PTR)*OutHeaders + sizeof(**OutHeaders) > (ULONG_PTR)MmHighestUserAddress)
+    {
+        *OutHeaders = NULL;
+        Status = STATUS_INVALID_IMAGE_FORMAT;
+    }
 
     return Status;
 }

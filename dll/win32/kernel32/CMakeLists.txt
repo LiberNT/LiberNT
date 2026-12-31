@@ -20,7 +20,7 @@ set(KERNEL32_API_SOURCE
     client/GetNamedPipeClientProcessId.c
     client/GetProcessGroupAffinity.c
     client/GetTickCount64.c
-    client/InitOnce.c
+    client/onetime.c
     client/Packages.c
     client/ProcThreadAttributeList.c
     client/PrefetchVirtualMemory.c
@@ -53,14 +53,14 @@ add_dependencies(kernel32_shared psdk)
 list(APPEND SOURCE
     client/actctx.c
     client/appcache.c
-    client/atom.c
-    client/atomansi.c
+    client/atomnames.c
+    client/clock.c
     client/compname.c
     client/cputime.c
     client/debugger.c
     client/dosdev.c
     client/dllmain.c
-    client/environ.c
+    client/variables.c
     client/except.c
     client/faultlog.c
     client/fiber.c
@@ -71,19 +71,19 @@ list(APPEND SOURCE
     client/mui.c
     client/path.c
     client/pathansi.c
-    client/perfcnt.c
+    client/performance.c
+    client/scale.c
     client/power.c
     client/privatens.c
     client/proc.c
     client/procansi.c
     client/loadstring.c
-    client/resntfy.c
-    client/session.c
+    client/memorynotify.c
+    client/sessionpath.c
     client/synch.c
     client/synchansi.c
     client/sysinfo.c
     client/sysinfoansi.c
-    client/time.c
     client/timerperiod.c
     client/timerqueue.c
     client/toolhelp.c
@@ -91,8 +91,7 @@ list(APPEND SOURCE
     client/thread.c
     client/ums.c
     client/vdm.c
-    client/version.c
-    client/versionansi.c
+    client/verifyversion.c
     client/virtmem.c
     client/file/backup.c
     client/file/cnotify.c
@@ -103,23 +102,22 @@ list(APPEND SOURCE
     client/file/deviceio.c
     client/file/dir.c
     client/file/diransi.c
-    client/file/disk.c
-    client/file/fileinfo.c
-    client/file/fileinfoansi.c
+    client/file/drives.c
+    client/file/metadata.c
     client/file/filemap.c
-    client/file/filename.c
+    client/file/filenames.c
     client/file/find.c
-    client/file/hardlink.c
-    client/file/iocompl.c
-    client/file/lfile.c
-    client/file/lock.c
-    client/file/mailslot.c
+    client/file/links.c
+    client/file/completion.c
+    client/file/hfile.c
+    client/file/rangelock.c
+    client/file/messageslot.c
     client/file/move.c
     client/file/moveansi.c
     client/file/mntpoint.c
     client/file/mntpointansi.c
     client/file/npipe.c
-    client/file/rw.c
+    client/file/transfer.c
     client/file/tape.c
     client/file/transact.c
     client/file/volume.c
@@ -127,7 +125,6 @@ list(APPEND SOURCE
     wine/actctx.c
     wine/comm.c
     wine/lzexpand.c
-    wine/muldiv.c
     wine/profile.c
     wine/res.c
     wine/timezone.c
@@ -141,7 +138,7 @@ list(APPEND SOURCE
     winnls/string/localeansi.c
     winnls/string/lcformat.c
     winnls/string/lcformatansi.c
-    winnls/string/lstring.c
+    winnls/string/text.c
     winnls/string/nls.c
     winnls/string/sortkey.c
     k32.h)

@@ -28,7 +28,6 @@ UNICODE_STRING Wow64OptionsString = RTL_CONSTANT_STRING(L"");
 UNICODE_STRING NtDllString = RTL_CONSTANT_STRING(L"ntdll.dll");
 UNICODE_STRING Kernel32String = RTL_CONSTANT_STRING(L"kernel32.dll");
 UNICODE_STRING MscoreeString = RTL_CONSTANT_STRING(L"mscoree.dll");
-const UNICODE_STRING LdrpDotLocal = RTL_CONSTANT_STRING(L".Local");
 
 BOOLEAN LdrpInLdrInit;
 LONG LdrpProcessInitialized;
@@ -123,10 +122,8 @@ ULONG LdrpActiveUnloadCount;
 
 //extern LIST_ENTRY RtlCriticalSectionList;
 
-VOID NTAPI RtlpInitializeVectoredExceptionHandling(VOID);
-VOID NTAPI RtlpInitDeferredCriticalSection(VOID);
 VOID NTAPI RtlInitializeHeapManager(VOID);
-NTSTATUS NTAPI RtlpInitializeLocaleTable(VOID);
+VOID NTAPI RtlpSetNlsTables(_In_ PUSHORT AnsiTableBase, _In_ PUSHORT OemTableBase, _In_ PUSHORT CaseTableBase);
 
 extern ULONG RtlpDisableHeapLookaside;
 ULONG RtlpShutdownProcessFlags; // TODO: Use it
@@ -2537,67 +2534,6 @@ LdrpInitializeProcessCompat(PVOID pProcessActctx, PVOID* pOldShimData)
     }
 }
 
-VOID
-NTAPI
-LdrpInitializeDotLocalSupport(PRTL_USER_PROCESS_PARAMETERS ProcessParameters)
-{
-    UNICODE_STRING ImagePathName = ProcessParameters->ImagePathName;
-    WCHAR LocalBuffer[MAX_PATH];
-    UNICODE_STRING DotLocal;
-    NTSTATUS Status;
-    ULONG RequiredSize;
-
-    RequiredSize = ImagePathName.Length + LdrpDotLocal.Length + sizeof(UNICODE_NULL);
-    if (RequiredSize <= sizeof(LocalBuffer))
-    {
-        RtlInitEmptyUnicodeString(&DotLocal, LocalBuffer, sizeof(LocalBuffer));
-    }
-    else if (RequiredSize <= UNICODE_STRING_MAX_BYTES)
-    {
-        DotLocal.Buffer = RtlAllocateHeap(RtlGetProcessHeap(), 0, RequiredSize);
-        DotLocal.Length = 0;
-        DotLocal.MaximumLength = RequiredSize;
-        if (!DotLocal.Buffer)
-            DPRINT1("LDR: Failed to allocate memory for .local check\n");
-    }
-    else
-    {
-        DotLocal.Buffer = NULL;
-        DotLocal.Length = 0;
-        DotLocal.MaximumLength = 0;
-        DPRINT1("LDR: String too big for .local check\n");
-    }
-
-    if (DotLocal.Buffer)
-    {
-        Status = RtlAppendUnicodeStringToString(&DotLocal, &ImagePathName);
-        ASSERT(NT_SUCCESS(Status));
-        if (NT_SUCCESS(Status))
-        {
-            Status = RtlAppendUnicodeStringToString(&DotLocal, &LdrpDotLocal);
-            ASSERT(NT_SUCCESS(Status));
-        }
-
-        if (NT_SUCCESS(Status))
-        {
-            if (RtlDoesFileExists_UStr(&DotLocal))
-            {
-                ProcessParameters->Flags |= RTL_USER_PROCESS_PARAMETERS_PRIVATE_DLL_PATH;
-            }
-        }
-        else
-        {
-            DPRINT1("LDR: Failed to append: 0x%lx\n", Status);
-        }
-
-        if (DotLocal.Buffer != LocalBuffer)
-        {
-            RtlFreeHeap(RtlGetProcessHeap(), 0, DotLocal.Buffer);
-        }
-    }
-}
-
-
 static
 VOID
 LdrpDoDebuggerBreak(VOID)
@@ -2835,13 +2771,12 @@ LdrpInitializeProcess(IN PCONTEXT Context,
     PIMAGE_NT_HEADERS NtHeader;
     LPWSTR NtDllName = NULL;
     NTSTATUS Status, ImportStatus;
-    NLSTABLEINFO NlsTable;
     PIMAGE_LOAD_CONFIG_DIRECTORY LoadConfig;
     PTEB Teb = NtCurrentTeb();
     PLIST_ENTRY ListHead;
     PLIST_ENTRY NextEntry;
     ULONG i;
-    PWSTR ImagePath;
+    PWSTR ImagePath, DefaultPath, ReservedPath;
     ULONG DebugProcessHeapOnly = 0;
     PLDR_DATA_TABLE_ENTRY NtLdrEntry;
     PWCHAR Current;
@@ -2965,13 +2900,7 @@ LdrpInitializeProcess(IN PCONTEXT Context,
     }
 
     /* Initialize NLS data */
-    RtlInitNlsTables(Peb->AnsiCodePageData,
-                     Peb->OemCodePageData,
-                     Peb->UnicodeCaseTableData,
-                     &NlsTable);
-
-    /* Reset NLS Translations */
-    RtlResetRtlTranslations(&NlsTable);
+    RtlpSetNlsTables(Peb->AnsiCodePageData, Peb->OemCodePageData, Peb->UnicodeCaseTableData);
 
     /* Get the Image Config Directory */
     if (IsWow64)
@@ -3051,12 +2980,6 @@ LdrpInitializeProcess(IN PCONTEXT Context,
     if (RtlpTimeout.QuadPart < Int32x32To64(3600, -10000000))
         RtlpTimeoutDisable = TRUE;
 
-    /* Initialize Critical Section Data */
-    RtlpInitDeferredCriticalSection();
-
-    /* Initialize VEH Call lists */
-    RtlpInitializeVectoredExceptionHandling();
-
     /* Set TLS/FLS Bitmap data */
     Peb->TlsBitmap = &TlsBitMap;
     Peb->TlsExpansionBitmap = &TlsExpansionBitMap;
@@ -3128,26 +3051,11 @@ LdrpInitializeProcess(IN PCONTEXT Context,
         CommandLine = ProcessParameters->CommandLine;
     }
 
-    Status = RtlpInitializeLocaleTable();
-    if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("Failed to initialize locale table\n");
-        return Status;
-    }
-
     /* Allocate an Activation Context Stack */
     Status = RtlAllocateActivationContextStack(&Teb->ActivationContextStackPointer);
     if (!NT_SUCCESS(Status)) return Status;
 
-    RtlZeroMemory(&HeapParameters, sizeof(HeapParameters));
-    HeapFlags = HEAP_GROWABLE | HEAP_CLASS_1;
-    HeapParameters.Length = sizeof(HeapParameters);
-    LdrpHeap = RtlCreateHeap(HeapFlags, 0, 0x10000, 0x6000, 0, &HeapParameters);
-    if (!LdrpHeap)
-    {
-        DPRINT1("Failed to create loader private heap\n");
-        return STATUS_NO_MEMORY;
-    }
+    LdrpHeap = Peb->ProcessHeap;
 
     /* Check for Debug Heap */
     if (OptionsKey)
@@ -3244,9 +3152,10 @@ LdrpInitializeProcess(IN PCONTEXT Context,
         }
         else
         {
-            /* We need a valid path */
-            DPRINT1("No valid DllPath was given!\n");
-            LdrpInitFailure(STATUS_INVALID_PARAMETER);
+            Status = LdrGetDllPath(NULL, 0, &DefaultPath, &ReservedPath);
+            if (!NT_SUCCESS(Status)) return Status;
+
+            RtlInitUnicodeString(&LdrpDefaultPath, DefaultPath);
         }
 
         /* Set the current directory */
@@ -3426,12 +3335,6 @@ LdrpInitializeProcess(IN PCONTEXT Context,
     if (!NT_SUCCESS(Status))
         DPRINT1("LDR: Current directory %wZ is not opened (0x%08lx)\n", &CurrentDirectory, Status);
     if (FreeCurDir) RtlFreeUnicodeString(&CurrentDirectory);
-
-    /* Check if we should look for a .local file */
-    if (ProcessParameters && !(ProcessParameters->Flags & RTL_USER_PROCESS_PARAMETERS_LOCAL_DLL_PATH))
-    {
-        LdrpInitializeDotLocalSupport(ProcessParameters);
-    }
 
 #ifdef _WIN64
     if (IsWow64)
@@ -3895,6 +3798,9 @@ LdrpInit(PCONTEXT Context,
 
         /* Let other code know we're initializing */
         LdrpInLdrInit = TRUE;
+
+        Teb->InitialThread = TRUE;
+        Teb->RanProcessInit = TRUE;
 
         /* Protect with SEH */
         _SEH2_TRY

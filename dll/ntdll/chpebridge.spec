@@ -264,9 +264,9 @@
 1921 cdecl _setjmp(ptr ptr) ChpeSetJmpX64
 1922 cdecl _setjmpex(ptr ptr) ChpeSetJmpX64
 1982 cdecl longjmp(ptr long) ChpeLongJmp
-994 stdcall RtlInitMemoryStream(ptr) ChpeRtlInitMemoryStream
-996 stdcall RtlInitOutOfProcessMemoryStream(ptr) ChpeRtlInitOutOfProcessMemoryStream
-1183 stdcall RtlReleaseMemoryStream(ptr) ChpeRtlReleaseMemoryStream
+994 stdcall RtlInitMemoryStream(ptr) ChpeAutoRtlInitMemoryStream
+996 stdcall RtlInitOutOfProcessMemoryStream(ptr) ChpeAutoRtlInitOutOfProcessMemoryStream
+1183 stdcall RtlReleaseMemoryStream(ptr) ChpeAutoRtlReleaseMemoryStream
 99 stdcall ExpInterlockedPopEntrySListEnd() ChpeUnsupportedKernelEntry
 101 stdcall ExpInterlockedPopEntrySListFault() ChpeUnsupportedKernelEntry
 103 stdcall ExpInterlockedPopEntrySListResume() ChpeUnsupportedKernelEntry
@@ -903,7 +903,7 @@
 738 stdcall RtlContractHashTable(ptr) ChpeAutoRtlContractHashTable
 739 stdcall RtlCreateAtomTable(long ptr) ChpeAutoRtlCreateAtomTable
 740 stdcall RtlCreateHashTable(ptr long long) ChpeAutoRtlCreateHashTable
-741 stdcall RtlCreateBootStatusDataFile() ChpeAutoRtlCreateBootStatusDataFile
+741 stdcall RtlCreateBootStatusDataFile(wstr) ChpeAutoRtlCreateBootStatusDataFile
 742 stdcall -version=0x600+ RtlCreateBoundaryDescriptor(ptr long) ChpeAutoRtlCreateBoundaryDescriptor
 743 stdcall RtlCreateEnvironment(long ptr) ChpeAutoRtlCreateEnvironment
 744 stdcall -version=0x600+ RtlCreateEnvironmentEx(ptr ptr long) ChpeStubRtlCreateEnvironmentEx
@@ -1041,7 +1041,7 @@
 898 stdcall RtlFirstFreeAce(ptr ptr) ChpeAutoRtlFirstFreeAce
 903 stdcall RtlFlushSecureMemoryCache(ptr ptr) ChpeAutoRtlFlushSecureMemoryCache
 905 stdcall RtlFormatMessage(ptr long long long long ptr ptr long ptr) ChpeAutoRtlFormatMessage
-906 stdcall RtlFormatMessageEx(ptr long long long long ptr ptr long ptr long) ChpeAutoRtlFormatMessageEx
+906 stdcall RtlFormatMessageEx(ptr long long long long ptr ptr long ptr ptr) ChpeAutoRtlFormatMessageEx
 907 stdcall RtlFreeActivationContextStack(ptr) ChpeAutoRtlFreeActivationContextStack
 908 stdcall RtlFreeAnsiString(long) ChpeAutoRtlFreeAnsiString
 909 stdcall RtlFreeHandle(ptr ptr) ChpeAutoRtlFreeHandle
@@ -1304,7 +1304,7 @@
 1224 stdcall RtlSetCurrentEnvironment(wstr ptr) ChpeAutoRtlSetCurrentEnvironment
 1225 stdcall -version=0x600+ RtlSetCurrentTransaction(ptr) ChpeAutoRtlSetCurrentTransaction
 1226 stdcall RtlSetDaclSecurityDescriptor(ptr long ptr long) ChpeAutoRtlSetDaclSecurityDescriptor
-1227 stdcall -version=0x600+ RtlSetDynamicTimeZoneInformation(long) ChpeStubRtlSetDynamicTimeZoneInformation
+1227 stdcall -version=0x600+ RtlSetDynamicTimeZoneInformation(ptr) ChpeAutoRtlSetDynamicTimeZoneInformation
 1228 stdcall RtlSetEnvironmentStrings(wstr long) ChpeAutoRtlSetEnvironmentStrings
 1229 stdcall -version=0x600+ RtlSetEnvironmentVar(ptr ptr long ptr long) ChpeStubRtlSetEnvironmentVar
 1230 stdcall RtlSetEnvironmentVariable(ptr ptr ptr) ChpeAutoRtlSetEnvironmentVariable
@@ -1490,7 +1490,7 @@
 1431 stdcall -version=0x600+ TpCallbackSendAlpcMessageOnCompletion(ptr ptr long ptr) ChpeAutoTpCallbackSendAlpcMessageOnCompletion
 1432 stdcall -version=0x600+ TpCallbackSendPendingAlpcMessage(ptr) ChpeAutoTpCallbackSendPendingAlpcMessage
 1436 stdcall -version=0x600+ TpCaptureCaller(long) ChpeStubTpCaptureCaller
-1437 stdcall -version=0x600+ TpCheckTerminateWorker(ptr) ChpeStubTpCheckTerminateWorker
+1437 stdcall -version=0x600+ TpCheckTerminateWorker(ptr) ChpeAutoTpCheckTerminateWorker
 1438 stdcall -version=0x600+ TpDbgDumpHeapUsage(long ptr long) ChpeStubTpDbgDumpHeapUsage
 1439 stdcall -version=0x600+ TpDbgSetLogRoutine() ChpeStubTpDbgSetLogRoutine
 1443 stdcall -version=0x601+ TpQueryPoolStackInformation(ptr ptr) ChpeAutoTpQueryPoolStackInformation
@@ -2048,4 +2048,8 @@
 2039 cdecl wcstombs(ptr ptr long) ChpeAutowcstombs
 2040 cdecl wcstoul(wstr ptr long) ChpeAutowcstoul
 2046 stdcall -version=0x602+ -ret64 RtlGetSystemTimePrecise() ChpeAutoRtlGetSystemTimePrecise
+2071 stdcall RtlEthernetAddressToStringA(ptr ptr) ChpeAutoRtlEthernetAddressToStringA
+2072 stdcall RtlEthernetAddressToStringW(ptr ptr) ChpeAutoRtlEthernetAddressToStringW
+2073 stdcall RtlEthernetStringToAddressA(str ptr ptr) ChpeAutoRtlEthernetStringToAddressA
+2074 stdcall RtlEthernetStringToAddressW(wstr ptr ptr) ChpeAutoRtlEthernetStringToAddressW
 # END typed bridge wrappers
