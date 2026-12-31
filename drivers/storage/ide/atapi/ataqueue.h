@@ -10,6 +10,22 @@
 /* ATAPORT_PORT_DATA.QueueFlags: the port thread owns the slots, no request gets one */
 #define PORT_QUEUE_FLAG_STOPPED                   0x00000004
 
+FORCEINLINE
+PATAPORT_IO_CONTEXT
+AtaReqDevice(
+    _In_ PATA_DEVICE_REQUEST Request)
+{
+    return (PATAPORT_IO_CONTEXT)Request->Device;
+}
+
+FORCEINLINE
+PATAPORT_PORT_DATA
+AtaReqPort(
+    _In_ PATA_DEVICE_REQUEST Request)
+{
+    return AtaReqDevice(Request)->PortData;
+}
+
 /* devqueue.c */
 
 VOID
@@ -20,8 +36,8 @@ AtaDevCompleteIrp(
     _In_ CCHAR PriorityBoost);
 
 _Requires_lock_held_(Device->QueueLock)
-NTSTATUS
-AtaDevQueueSrb(
+BOOLEAN
+AtaDevEnqueue(
     _In_ PATAPORT_IO_CONTEXT Device,
     _In_ PSCSI_REQUEST_BLOCK Srb);
 
@@ -45,14 +61,37 @@ AtaDevCompleteQuiesce(
     _In_ PATAPORT_IO_CONTEXT Device,
     _In_ PSCSI_REQUEST_BLOCK Srb);
 
+DECLSPEC_NOINLINE_FROM_PAGED
+VOID
+AtaDevThaw(
+    _In_ PATAPORT_IO_CONTEXT Device,
+    _In_ ULONG Reasons);
+
+DECLSPEC_NOINLINE_FROM_PAGED
+VOID
+AtaDevAbortWaiting(
+    _In_ PATAPORT_IO_CONTEXT Device);
+
+VOID
+AtaDevQuiesce(
+    _In_ PATAPORT_IO_CONTEXT Device,
+    _In_ PSCSI_REQUEST_BLOCK Srb);
+
+DECLSPEC_NOINLINE_FROM_PAGED
+VOID
+AtaDevDrain(
+    _In_ PATAPORT_IO_CONTEXT Device);
+
 /* portqueue.c */
 
-_Requires_lock_held_(((PATAPORT_IO_CONTEXT)Request->Device)->QueueLock)
+IO_TIMER_ROUTINE AtaPortIoTimer;
+
+_Requires_lock_held_(AtaReqDevice(Request)->QueueLock)
 BOOLEAN
 AtaPortGetSlot(
     _In_ PATA_DEVICE_REQUEST Request);
 
-_Requires_lock_held_(((PATAPORT_IO_CONTEXT)Request->Device)->QueueLock)
+_Requires_lock_held_(AtaReqDevice(Request)->QueueLock)
 _Must_inspect_result_
 PATA_DEVICE_REQUEST
 AtaPortReleaseSlot(
@@ -75,7 +114,17 @@ VOID
 AtaPortCheckIdle(
     _In_ PATAPORT_PORT_DATA PortData);
 
+/* portstate.c */
+
+VOID
+AtaPortHandleTimeout(
+    _In_ PATA_DEVICE_REQUEST Request);
+
 /* reqsend.c */
+
+VOID
+AtaReqSend(
+    _In_ PATA_DEVICE_REQUEST Request);
 
 VOID
 AtaReqStartOnChannel(
@@ -86,3 +135,20 @@ AtaReqStartOnChannel(
 VOID
 AtaReqCompleteRequest(
     _In_ PATA_DEVICE_REQUEST Request);
+
+VOID
+AtaReqQueueCompletion(
+    _In_ PATA_DEVICE_REQUEST Request);
+
+/* For a request that ends without an answer of the drive */
+FORCEINLINE
+VOID
+AtaReqEnd(
+    _In_ PATA_DEVICE_REQUEST Request,
+    _In_ UCHAR SrbStatus,
+    _In_ UCHAR State)
+{
+    Request->InternalState = State;
+    Request->SrbStatus = SrbStatus;
+    AtaReqQueueCompletion(Request);
+}

@@ -11,18 +11,38 @@
 static DRIVER_LIST_CONTROL AtaReqListReady;
 static DRIVER_CONTROL AtaReqControllerReady;
 
-/* FUNCTIONS ******************************************************************/
+/* START **********************************************************************/
 
+/* Called with the interrupt lock held. While the port thread handles an error, only its own commands start */
 static
-VOID
-AtaReqReturnToQueue(
-    _In_ PATA_DEVICE_REQUEST Request,
-    _In_ UCHAR SrbStatus)
+BOOLEAN
+AtaReqStart(
+    _In_ PATAPORT_PORT_DATA PortData,
+    _In_ PATA_DEVICE_REQUEST Request)
 {
-    Request->SrbStatus = SrbStatus;
-    Request->InternalState = REQUEST_STATE_REQUEUE;
+    ULONG SlotBit = 1UL << Request->Slot;
 
-    AtaReqStartCompletionDpc(Request);
+    ASSERT(PortData->Slots[Request->Slot] == Request && !(PortData->ActiveSlotsBitmap & SlotBit));
+
+    if (Request->Flags & REQUEST_FLAG_INTERNAL)
+    {
+        /* A channel that waits for its reset would never answer */
+        if (PortData->Worker.EventsPending & ACTION_PORT_RESET)
+            return FALSE;
+    }
+    else if (!(PortData->InterruptFlags & PORT_INT_FLAG_IS_IO_ACTIVE))
+    {
+        _InterlockedOr(&AtaReqDevice(Request)->QueueFlags, QUEUE_FLAG_FROZEN_PORT_BUSY);
+        return FALSE;
+    }
+
+    PortData->ActiveSlotsBitmap |= SlotBit;
+
+    /* The channel returns TRUE for a command that has ended by now, and that needs no time limit */
+    if (!PortData->StartIo(PortData->ChannelContext, Request))
+        PortData->TimerCount[Request->Slot] = Request->TimeOut;
+
+    return TRUE;
 }
 
 static
@@ -30,63 +50,54 @@ VOID
 AtaReqIssue(
     _In_ PATA_DEVICE_REQUEST Request)
 {
-    PATAPORT_IO_CONTEXT Device = (PATAPORT_IO_CONTEXT)Request->Device;
-    PATAPORT_PORT_DATA PortData = Device->PortData;
-    BOOLEAN IsInternal = (Request->Flags & REQUEST_FLAG_INTERNAL) != 0;
-    BOOLEAN Accepted;
+    PATAPORT_PORT_DATA PortData = AtaReqPort(Request);
+    BOOLEAN IsStarted;
     KIRQL OldIrql;
-
-    ASSERT(PortData->Slots[Request->Slot] == Request);
 
     PortData->PrepareIo(PortData->ChannelContext, Request);
 
     OldIrql = KeAcquireInterruptSpinLock(PortData->InterruptObject);
-
-    /* A channel that waits for its reset would never answer the command of the port thread */
-    if (IsInternal)
-        Accepted = !(PortData->Worker.EventsPending & ACTION_PORT_RESET);
-    else
-        Accepted = (PortData->InterruptFlags & PORT_INT_FLAG_IS_IO_ACTIVE) != 0;
-
-    if (Accepted)
-    {
-        ASSERT(!(PortData->ActiveSlotsBitmap & (1UL << Request->Slot)));
-        PortData->ActiveSlotsBitmap |= 1UL << Request->Slot;
-
-        if (!PortData->StartIo(PortData->ChannelContext, Request))
-            PortData->TimerCount[Request->Slot] = Request->TimeOut;
-    }
-    else if (!IsInternal)
-    {
-        _InterlockedOr(&Device->QueueFlags, QUEUE_FLAG_FROZEN_PORT_BUSY);
-    }
-
+    IsStarted = AtaReqStart(PortData, Request);
     KeReleaseInterruptSpinLock(PortData->InterruptObject, OldIrql);
 
-    if (!Accepted)
-        AtaReqReturnToQueue(Request, IsInternal ? SRB_STATUS_BUS_RESET : SRB_STATUS_BUSY);
+    /* A request that was started may be completed and gone */
+    if (IsStarted)
+        return;
+
+    AtaReqEnd(Request,
+              (Request->Flags & REQUEST_FLAG_INTERNAL) ? SRB_STATUS_BUS_RESET : SRB_STATUS_BUSY,
+              REQUEST_STATE_REQUEUE);
 }
 
+static
+VOID
+AtaReqIssueDma(
+    _In_ PATA_DEVICE_REQUEST Request,
+    _In_ PSCATTER_GATHER_LIST SgList)
+{
+    PATAPORT_PORT_DATA PortData = AtaReqPort(Request);
+
+    Request->Flags |= REQUEST_FLAG_HAS_SG_LIST;
+    Request->SgList = SgList;
+    PortData->PreparePrdTable(PortData->ChannelContext, Request, SgList);
+
+    AtaReqIssue(Request);
+}
+
+/* The adapter calls this when it has enough map registers, which can be later */
 static
 VOID
 NTAPI
 AtaReqListReady(
     _In_ PDEVICE_OBJECT DeviceObject,
     _In_ PIRP Irp,
-    _In_ PSCATTER_GATHER_LIST SgList,
+    _In_ PSCATTER_GATHER_LIST ScatterGather,
     _In_ PVOID Context)
 {
-    PATA_DEVICE_REQUEST Request = Context;
-    PATAPORT_PORT_DATA PortData = ((PATAPORT_IO_CONTEXT)Request->Device)->PortData;
-
     UNREFERENCED_PARAMETER(DeviceObject);
     UNREFERENCED_PARAMETER(Irp);
 
-    Request->SgList = SgList;
-    Request->Flags |= REQUEST_FLAG_HAS_SG_LIST;
-
-    PortData->PreparePrdTable(PortData->ChannelContext, Request, SgList);
-    AtaReqIssue(Request);
+    AtaReqIssueDma(Context, ScatterGather);
 }
 
 static
@@ -95,16 +106,14 @@ AtaReqGetList(
     _In_ PATAPORT_PORT_DATA PortData,
     _In_ PATA_DEVICE_REQUEST Request)
 {
-    PDMA_ADAPTER DmaAdapter = PortData->DmaAdapter;
+    PDMA_ADAPTER Adapter = PortData->DmaAdapter;
+    BOOLEAN WriteToDevice = (Request->Flags & REQUEST_FLAG_DATA_OUT) != 0;
+    NTSTATUS Status;
 
-    return NT_SUCCESS(DmaAdapter->DmaOperations->GetScatterGatherList(DmaAdapter,
-                                                                      PortData->ChannelObject,
-                                                                      Request->Mdl,
-                                                                      Request->DataBuffer,
-                                                                      Request->DataTransferLength,
-                                                                      AtaReqListReady,
-                                                                      Request,
-                                                                      !!(Request->Flags & REQUEST_FLAG_DATA_OUT)));
+    Status = Adapter->DmaOperations->GetScatterGatherList(Adapter, PortData->ChannelObject, Request->Mdl,
+                                                          Request->DataBuffer, Request->DataTransferLength,
+                                                          AtaReqListReady, Request, WriteToDevice);
+    return NT_SUCCESS(Status);
 }
 
 static
@@ -163,7 +172,7 @@ AtaReqSendLocalBuffer(
     if (Request->Flags & REQUEST_FLAG_PROGRAM_DMA)
     {
         SgList->Elements[0].Length = Request->DataTransferLength;
-        AtaReqListReady(Device->PortData->ChannelObject, NULL, SgList, Request);
+        AtaReqIssueDma(Request, SgList);
     }
     else
     {
@@ -172,27 +181,27 @@ AtaReqSendLocalBuffer(
     }
 }
 
+/* For a buffer of the driver, which has no MDL of the caller */
 BOOLEAN
 AtaReqAllocateMdl(
     _In_ PATA_DEVICE_REQUEST Request)
 {
-    PMDL Mdl = IoAllocateMdl(Request->DataBuffer, Request->DataTransferLength, FALSE, FALSE, NULL);
+    Request->Mdl = IoAllocateMdl(Request->DataBuffer, Request->DataTransferLength, FALSE, FALSE, NULL);
 
-    if (!Mdl)
-        return FALSE;
+    if (Request->Mdl)
+    {
+        Request->Flags |= REQUEST_FLAG_HAS_MDL;
+        MmBuildMdlForNonPagedPool(Request->Mdl);
+    }
 
-    MmBuildMdlForNonPagedPool(Mdl);
-
-    Request->Mdl = Mdl;
-    Request->Flags |= REQUEST_FLAG_HAS_MDL;
-    return TRUE;
+    return Request->Mdl != NULL;
 }
 
 VOID
-AtaReqSendRequest(
+AtaReqSend(
     _In_ PATA_DEVICE_REQUEST Request)
 {
-    PATAPORT_IO_CONTEXT Device = (PATAPORT_IO_CONTEXT)Request->Device;
+    PATAPORT_IO_CONTEXT Device = AtaReqDevice(Request);
     BOOLEAN DmaOnly = (Device->DeviceFlags & DEVICE_PIO_VIA_DMA) != 0;
     PULONG IdleCounter;
 
@@ -223,14 +232,14 @@ AtaReqSendRequest(
 
             if (DmaOnly || !AtaReqDmaTransferToPioTransfer(Request))
             {
-                AtaReqReturnToQueue(Request, SRB_STATUS_INSUFFICIENT_RESOURCES);
+                AtaReqEnd(Request, SRB_STATUS_INSUFFICIENT_RESOURCES, REQUEST_STATE_REQUEUE);
                 return;
             }
         }
 
         if (!AtaReqMapData(Device->PortData, Request))
         {
-            AtaReqReturnToQueue(Request, SRB_STATUS_INSUFFICIENT_RESOURCES);
+            AtaReqEnd(Request, SRB_STATUS_INSUFFICIENT_RESOURCES, REQUEST_STATE_REQUEUE);
             return;
         }
     }
@@ -238,6 +247,7 @@ AtaReqSendRequest(
     AtaReqIssue(Request);
 }
 
+/* The end of the request gives the controller back */
 static
 IO_ALLOCATION_ACTION
 NTAPI
@@ -247,22 +257,19 @@ AtaReqControllerReady(
     _In_ PVOID MapRegisterBase,
     _In_ PVOID Context)
 {
-    UNREFERENCED_PARAMETER(DeviceObject);
-    UNREFERENCED_PARAMETER(Irp);
-    UNREFERENCED_PARAMETER(MapRegisterBase);
-
-    AtaReqSendRequest(Context);
+    AtaReqSend(Context);
     return KeepObject;
 }
 
+/* The channels of a simplex adapter take turns */
 VOID
 AtaReqStartOnChannel(
     _In_ PATA_DEVICE_REQUEST Request)
 {
-    PATAPORT_PORT_DATA PortData = ((PATAPORT_IO_CONTEXT)Request->Device)->PortData;
+    PATAPORT_PORT_DATA PortData = AtaReqPort(Request);
 
     if (PortData->PortFlags & PORT_FLAG_IS_SIMPLEX)
         IoAllocateController(PortData->HwSyncObject, PortData->ChannelObject, AtaReqControllerReady, Request);
     else
-        AtaReqSendRequest(Request);
+        AtaReqSend(Request);
 }

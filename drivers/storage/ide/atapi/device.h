@@ -16,6 +16,17 @@ AtaDevIsStarted(
     return (DevExt->Device.DeviceFlags & DEVICE_PNP_STARTED) && !(DevExt->Device.QueueFlags & QUEUE_FLAG_FROZEN_REMOVED);
 }
 
+/* dev_power.c */
+
+/* STATUS_ADAPTER_HARDWARE_ERROR: the port needs a reset, and the work is done after it */
+NTSTATUS
+AtaPowerServe(
+    _In_ PATAPORT_DEVICE_EXTENSION DevExt);
+
+VOID
+AtaDeviceFlushPowerIrpQueue(
+    _In_ PATAPORT_DEVICE_EXTENSION DevExt);
+
 /* devid.c */
 
 CODE_SEG("PAGE")

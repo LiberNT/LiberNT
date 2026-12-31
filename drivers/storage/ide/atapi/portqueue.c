@@ -17,8 +17,7 @@ AtaPortClaimSlot(
     _In_ PATAPORT_PORT_DATA PortData,
     _In_ PATA_DEVICE_REQUEST Request)
 {
-    PATAPORT_IO_CONTEXT Device = (PATAPORT_IO_CONTEXT)Request->Device;
-    ULONG Slot, Candidates;
+    ULONG Slot, SlotBit, Candidates;
     LONG QueueDepth;
 
     if (PortData->QueueFlags & (PORT_QUEUE_FLAG_EXCLUSIVE_MODE | PORT_QUEUE_FLAG_STOPPED))
@@ -29,7 +28,7 @@ AtaPortClaimSlot(
 
     if (Request->Flags & REQUEST_FLAG_NCQ)
     {
-        QueueDepth = (Device->TransportFlags & DEVICE_QUEUE_DEPTH_MASK) >> DEVICE_QUEUE_DEPTH_SHIFT;
+        QueueDepth = (Request->Device->TransportFlags & DEVICE_QUEUE_DEPTH_MASK) >> DEVICE_QUEUE_DEPTH_SHIFT;
 
         if (PortData->AllocatedSlots < 0 || PortData->AllocatedSlots >= QueueDepth)
             return FALSE;
@@ -43,13 +42,12 @@ AtaPortClaimSlot(
     if (Candidates == 0)
         Candidates = PortData->FreeSlotsBitmap;
 
-    if (!_BitScanForward(&Slot, Candidates))
-        return FALSE;
-
-    if (!PortData->AllocateSlot(PortData->ChannelContext, Request, TRUE))
+    /* The channel may have a limit of its own */
+    if (!_BitScanForward(&Slot, Candidates) || !PortData->AllocateSlot(PortData->ChannelContext, Request, TRUE))
         return FALSE;
 
     ASSERT(PortData->Slots[Slot] == NULL);
+    SlotBit = 1UL << Slot;
 
     if (Request->Flags & REQUEST_EXCLUSIVE_ACCESS_FLAGS)
         PortData->QueueFlags |= PORT_QUEUE_FLAG_EXCLUSIVE_MODE;
@@ -62,9 +60,9 @@ AtaPortClaimSlot(
     Request->Slot = Slot;
     PortData->Slots[Slot] = Request;
     PortData->LastUsedSlot = Slot;
-    PortData->FreeSlotsBitmap &= ~(1UL << Slot);
+    PortData->FreeSlotsBitmap &= ~SlotBit;
     PortData->TimerCount[Slot] = 0;
-    PortData->ActiveTimersBitmap |= 1UL << Slot;
+    PortData->ActiveTimersBitmap |= SlotBit;
 
     return TRUE;
 }
@@ -76,7 +74,6 @@ AtaPortClaimForWaiting(
     _In_ PATAPORT_PORT_DATA PortData)
 {
     PATA_DEVICE_REQUEST Request;
-    PATAPORT_IO_CONTEXT Device;
 
     if (IsListEmpty(&PortData->PortQueueList) || (PortData->QueueFlags & PORT_QUEUE_FLAG_STOPPED))
         return NULL;
@@ -90,19 +87,19 @@ AtaPortClaimForWaiting(
         return NULL;
     }
 
-    Device = (PATAPORT_IO_CONTEXT)Request->Device;
-    _InterlockedAnd(&Device->QueueFlags, ~QUEUE_FLAG_FROZEN_SLOT);
+    _InterlockedAnd(&AtaReqDevice(Request)->QueueFlags, ~QUEUE_FLAG_FROZEN_SLOT);
 
     return Request;
 }
 
-_Requires_lock_held_(((PATAPORT_IO_CONTEXT)Request->Device)->QueueLock)
+/* A device whose request waits for a slot starts no other one, so it has at most one request in the port queue */
+_Requires_lock_held_(AtaReqDevice(Request)->QueueLock)
 BOOLEAN
 AtaPortGetSlot(
     _In_ PATA_DEVICE_REQUEST Request)
 {
-    PATAPORT_IO_CONTEXT Device = (PATAPORT_IO_CONTEXT)Request->Device;
-    PATAPORT_PORT_DATA PortData = Device->PortData;
+    PATAPORT_PORT_DATA PortData = AtaReqPort(Request);
+    PLONG DeviceFlags = &AtaReqDevice(Request)->QueueFlags;
     BOOLEAN HasSlot;
 
     KeAcquireSpinLockAtDpcLevel(&PortData->QueueLock);
@@ -110,9 +107,9 @@ AtaPortGetSlot(
     HasSlot = AtaPortClaimSlot(PortData, Request);
     if (!HasSlot)
     {
-        ASSERT(!(Device->QueueFlags & QUEUE_FLAG_FROZEN_SLOT));
+        ASSERT(!(*DeviceFlags & QUEUE_FLAG_FROZEN_SLOT));
 
-        _InterlockedOr(&Device->QueueFlags, QUEUE_FLAG_FROZEN_SLOT);
+        _InterlockedOr(DeviceFlags, QUEUE_FLAG_FROZEN_SLOT);
         InsertTailList(&PortData->PortQueueList, &Request->PortEntry);
     }
 
@@ -132,7 +129,7 @@ AtaPortIsIdle(
     KIRQL OldIrql;
 
     OldIrql = KeAcquireInterruptSpinLock(PortData->InterruptObject);
-    Idle = AtaPortQueueEmpty(PortData);
+    Idle = (PortData->FreeSlotsBitmap | PortData->Worker.PausedSlotsBitmap) == PortData->MaxSlotsBitmap;
     KeReleaseInterruptSpinLock(PortData->InterruptObject, OldIrql);
 
     return Idle;
@@ -155,7 +152,7 @@ PATA_DEVICE_REQUEST
 AtaPortReleaseSlot(
     _In_ PATA_DEVICE_REQUEST Request)
 {
-    PATAPORT_PORT_DATA PortData = ((PATAPORT_IO_CONTEXT)Request->Device)->PortData;
+    PATAPORT_PORT_DATA PortData = AtaReqPort(Request);
     PATA_DEVICE_REQUEST Waiting;
     ULONG SlotBit = 1UL << Request->Slot;
 
@@ -198,41 +195,47 @@ AtaPortStartWaiting(
     return Request;
 }
 
+_Requires_lock_held_(PortData->QueueLock)
+static
+PATA_DEVICE_REQUEST
+AtaPortFindWaiting(
+    _In_ PATAPORT_PORT_DATA PortData,
+    _In_ PATAPORT_IO_CONTEXT Device)
+{
+    PLIST_ENTRY Entry = &PortData->PortQueueList;
+    PATA_DEVICE_REQUEST Request;
+
+    while ((Entry = Entry->Flink) != &PortData->PortQueueList)
+    {
+        Request = CONTAINING_RECORD(Entry, ATA_DEVICE_REQUEST, PortEntry);
+        if (AtaReqDevice(Request) == Device)
+            return Request;
+    }
+
+    return NULL;
+}
+
+/* Returns the request of the device that waits for a slot, and it waits no longer */
 _Requires_lock_held_(Device->QueueLock)
 PATA_DEVICE_REQUEST
 AtaPortTakeBack(
     _In_ PATAPORT_IO_CONTEXT Device)
 {
-    PATAPORT_PORT_DATA PortData = Device->PortData;
-    PATA_DEVICE_REQUEST Request, Found = NULL;
-    PLIST_ENTRY Entry;
+    PATA_DEVICE_REQUEST Request = NULL;
 
-    KeAcquireSpinLockAtDpcLevel(&PortData->QueueLock);
+    KeAcquireSpinLockAtDpcLevel(&Device->PortData->QueueLock);
 
-    if (Device->QueueFlags & QUEUE_FLAG_FROZEN_SLOT)
+    if (_InterlockedAnd(&Device->QueueFlags, ~QUEUE_FLAG_FROZEN_SLOT) & QUEUE_FLAG_FROZEN_SLOT)
     {
-        for (Entry = PortData->PortQueueList.Flink;
-             Entry != &PortData->PortQueueList;
-             Entry = Entry->Flink)
-        {
-            Request = CONTAINING_RECORD(Entry, ATA_DEVICE_REQUEST, PortEntry);
-            ASSERT_REQUEST(Request);
+        Request = AtaPortFindWaiting(Device->PortData, Device);
+        ASSERT_REQUEST(Request);
 
-            if (Request->Device != (PATA_IO_CONTEXT_COMMON)Device)
-                continue;
-
-            RemoveEntryList(Entry);
-            _InterlockedAnd(&Device->QueueFlags, ~QUEUE_FLAG_FROZEN_SLOT);
-            Found = Request;
-            break;
-        }
-
-        ASSERT(Found != NULL);
+        RemoveEntryList(&Request->PortEntry);
     }
 
-    KeReleaseSpinLockFromDpcLevel(&PortData->QueueLock);
+    KeReleaseSpinLockFromDpcLevel(&Device->PortData->QueueLock);
 
-    return Found;
+    return Request;
 }
 
 /* For commands that were paused: they keep their slots, so none of them reports an idle port */
@@ -245,7 +248,7 @@ AtaPortCheckIdle(
     KeReleaseSpinLockFromDpcLevel(&PortData->QueueLock);
 }
 
-/* Waits for the commands under way and takes the slots over, until AtaPortResumeIo gives them back */
+/* Waits for the commands under way and takes the slots over, until the port thread gives them back */
 VOID
 AtaPortStopQueue(
     _In_ PATAPORT_PORT_DATA PortData)
@@ -269,6 +272,22 @@ AtaPortStopQueue(
     KeReleaseSpinLock(&PortData->QueueLock, OldIrql);
 }
 
+/* Called with the queue lock held. A command that has just been answered is not active any more */
+static
+VOID
+AtaPortCheckTimeout(
+    _In_ PATAPORT_PORT_DATA PortData,
+    _In_ ULONG Slot)
+{
+    KIRQL OldIrql = KeAcquireInterruptSpinLock(PortData->InterruptObject);
+
+    if (PortData->ActiveSlotsBitmap & (1UL << Slot))
+        AtaPortHandleTimeout(PortData->Slots[Slot]);
+
+    KeReleaseInterruptSpinLock(PortData->InterruptObject, OldIrql);
+}
+
+/* Runs once a second. A count of zero belongs to a command that is not at the drive yet */
 VOID
 NTAPI
 AtaPortIoTimer(
@@ -277,7 +296,6 @@ AtaPortIoTimer(
 {
     PATAPORT_PORT_DATA PortData = Context;
     ULONG Slot, Running;
-    KIRQL OldIrql;
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
@@ -291,13 +309,8 @@ AtaPortIoTimer(
             continue;
 
         PortData->TimerCount[Slot]--;
-        if (PortData->TimerCount[Slot] != 0)
-            continue;
-
-        OldIrql = KeAcquireInterruptSpinLock(PortData->InterruptObject);
-        if (PortData->ActiveSlotsBitmap & (1UL << Slot))
-            AtaPortTimeout(PortData, Slot);
-        KeReleaseInterruptSpinLock(PortData->InterruptObject, OldIrql);
+        if (PortData->TimerCount[Slot] == 0)
+            AtaPortCheckTimeout(PortData, Slot);
     }
 
     KeReleaseSpinLockFromDpcLevel(&PortData->QueueLock);

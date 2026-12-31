@@ -13,6 +13,22 @@
 SLIST_HEADER AtapCompletionQueueList;
 KDPC AtapCompletionDpc;
 
+static const struct
+{
+    UCHAR SrbStatus;
+    NTSTATUS Status;
+} AtaReqStatusTable[] =
+{
+    { SRB_STATUS_SUCCESS,                STATUS_SUCCESS },
+    { SRB_STATUS_ABORTED,                STATUS_CANCELLED },
+    { SRB_STATUS_DATA_OVERRUN,           STATUS_BUFFER_OVERFLOW },
+    { SRB_STATUS_INSUFFICIENT_RESOURCES, STATUS_INSUFFICIENT_RESOURCES },
+    { SRB_STATUS_INVALID_REQUEST,        STATUS_INVALID_DEVICE_REQUEST },
+    { SRB_STATUS_NO_DEVICE,              STATUS_DEVICE_DOES_NOT_EXIST },
+    { SRB_STATUS_SELECTION_TIMEOUT,      STATUS_DEVICE_NOT_CONNECTED },
+    { SRB_STATUS_TIMEOUT,                STATUS_IO_TIMEOUT },
+};
+
 /* FUNCTIONS ******************************************************************/
 
 static
@@ -20,51 +36,28 @@ NTSTATUS
 AtaReqStatusFromSrb(
     _In_ UCHAR SrbStatus)
 {
-    switch (SRB_STATUS(SrbStatus))
+    ULONG i;
+
+    for (i = 0; i < RTL_NUMBER_OF(AtaReqStatusTable); i++)
     {
-        case SRB_STATUS_SUCCESS:
-            return STATUS_SUCCESS;
-
-        case SRB_STATUS_INVALID_REQUEST:
-            return STATUS_INVALID_DEVICE_REQUEST;
-
-        case SRB_STATUS_NO_DEVICE:
-            return STATUS_DEVICE_DOES_NOT_EXIST;
-
-        case SRB_STATUS_SELECTION_TIMEOUT:
-            return STATUS_DEVICE_NOT_CONNECTED;
-
-        case SRB_STATUS_TIMEOUT:
-            return STATUS_IO_TIMEOUT;
-
-        case SRB_STATUS_DATA_OVERRUN:
-            return STATUS_BUFFER_OVERFLOW;
-
-        case SRB_STATUS_ABORTED:
-            return STATUS_CANCELLED;
-
-        case SRB_STATUS_INSUFFICIENT_RESOURCES:
-            return STATUS_INSUFFICIENT_RESOURCES;
-
-        default:
-            return STATUS_IO_DEVICE_ERROR;
+        if (AtaReqStatusTable[i].SrbStatus == SRB_STATUS(SrbStatus))
+            return AtaReqStatusTable[i].Status;
     }
+
+    return STATUS_IO_DEVICE_ERROR;
 }
 
 static
 VOID
 AtaReqReleaseResources(
     _In_ PATAPORT_PORT_DATA PortData,
-    _In_ PATA_DEVICE_REQUEST Request)
+    _Inout_ PATA_DEVICE_REQUEST Request)
 {
-    PDMA_ADAPTER DmaAdapter = PortData->DmaAdapter;
+    PDMA_ADAPTER Adapter = PortData->DmaAdapter;
+    BOOLEAN WriteToDevice = (Request->Flags & REQUEST_FLAG_DATA_OUT) != 0;
 
     if (Request->Flags & REQUEST_FLAG_HAS_SG_LIST)
-    {
-        DmaAdapter->DmaOperations->PutScatterGatherList(DmaAdapter,
-                                                        Request->SgList,
-                                                        !!(Request->Flags & REQUEST_FLAG_DATA_OUT));
-    }
+        Adapter->DmaOperations->PutScatterGatherList(Adapter, Request->SgList, WriteToDevice);
 
     if (Request->Flags & REQUEST_FLAG_HAS_RESERVED_MAPPING)
     {
@@ -97,7 +90,7 @@ AtaReqRetry(
         SRB_SET_FLAGS(Srb, SRB_FLAG_LOW_MEM_RETRY);
     }
 
-    if (AtaDevQueueSrb(Device, Srb) == STATUS_PENDING)
+    if (AtaDevEnqueue(Device, Srb))
         return TRUE;
 
     Request->SrbStatus = Srb->SrbStatus;
@@ -108,8 +101,8 @@ VOID
 AtaReqCompleteRequest(
     _In_ PATA_DEVICE_REQUEST Request)
 {
-    PATAPORT_IO_CONTEXT Device = (PATAPORT_IO_CONTEXT)Request->Device;
-    PATAPORT_PORT_DATA PortData = Device->PortData;
+    PATAPORT_PORT_DATA PortData = AtaReqPort(Request);
+    PATAPORT_IO_CONTEXT Device = AtaReqDevice(Request);
     PATA_DEVICE_REQUEST Waiting = NULL, Next;
     PSCSI_REQUEST_BLOCK Srb = Request->Srb, Quiesce;
     ATA_COMPLETION_ACTION Action = COMPLETE_IRP;
@@ -121,9 +114,10 @@ AtaReqCompleteRequest(
 
     ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
 
+    /* The port thread waits for this command, and it owns the request and the slot */
     if (Request->Flags & REQUEST_FLAG_INTERNAL)
     {
-        Request->Complete(Request);
+        KeSetEvent(&PortData->Worker.CompletionEvent, IO_NO_INCREMENT, FALSE);
         return;
     }
 
@@ -191,34 +185,35 @@ AtaReqCompleteRequest(
         AtaDevCompleteQuiesce(Device, Quiesce);
 }
 
+/* The DPC serves the requests of all channels */
 VOID
-AtaReqStartCompletionDpc(
+AtaReqQueueCompletion(
     _In_ PATA_DEVICE_REQUEST Request)
 {
-    ASSERT_REQUEST(Request);
-
     InterlockedPushEntrySList(&AtapCompletionQueueList, &Request->CompletionEntry);
     KeInsertQueueDpc(&AtapCompletionDpc, NULL, NULL);
 }
 
+_Use_decl_annotations_
 VOID
 NTAPI
 AtaReqCompletionDpc(
-    _In_ PKDPC Dpc,
-    _In_opt_ PVOID DeferredContext,
-    _In_opt_ PVOID SystemArgument1,
-    _In_opt_ PVOID SystemArgument2)
+    PKDPC Dpc,
+    PVOID Context,
+    PVOID Argument1,
+    PVOID Argument2)
 {
     PATA_DEVICE_REQUEST Request;
     PSLIST_ENTRY Entry, Next;
 
     UNREFERENCED_PARAMETER(Dpc);
-    UNREFERENCED_PARAMETER(DeferredContext);
-    UNREFERENCED_PARAMETER(SystemArgument1);
-    UNREFERENCED_PARAMETER(SystemArgument2);
+    UNREFERENCED_PARAMETER(Context);
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
 
     for (Entry = ExInterlockedFlushSList(&AtapCompletionQueueList); Entry != NULL; Entry = Next)
     {
+        /* The request is gone after its completion */
         Next = Entry->Next;
 
         Request = CONTAINING_RECORD(Entry, ATA_DEVICE_REQUEST, CompletionEntry);
@@ -228,25 +223,28 @@ AtaReqCompletionDpc(
     }
 }
 
+/* SENSE DATA *****************************************************************/
+
+/* TODO: sense data in descriptor format, for a device whose D_SENSE bit is set */
 UCHAR
 AtaReqSetFixedSenseData(
     _In_ PSCSI_REQUEST_BLOCK Srb,
     _In_ SCSI_SENSE_CODE SenseCode)
 {
-    SENSE_DATA SenseData = { 0 };
+    const SENSE_DATA Sense =
+    {
+        .ErrorCode = SCSI_SENSE_ERRORCODE_FIXED_CURRENT,
+        .SenseKey = SenseCode.SenseKey,
+        /* Counts what follows it */
+        .AdditionalSenseLength = sizeof(Sense) - FIELD_OFFSET(SENSE_DATA, CommandSpecificInformation),
+        .AdditionalSenseCode = SenseCode.AdditionalSenseCode,
+        .AdditionalSenseCodeQualifier = SenseCode.AdditionalSenseCodeQualifier,
+    };
 
     if (Srb->SenseInfoBuffer == NULL || Srb->SenseInfoBufferLength == 0)
         return SenseCode.SrbStatus;
 
-    /* TODO: sense data in descriptor format, for a device whose D_SENSE bit is set */
-    SenseData.ErrorCode = SCSI_SENSE_ERRORCODE_FIXED_CURRENT;
-    SenseData.SenseKey = SenseCode.SenseKey;
-    SenseData.AdditionalSenseCode = SenseCode.AdditionalSenseCode;
-    SenseData.AdditionalSenseCodeQualifier = SenseCode.AdditionalSenseCodeQualifier;
-    SenseData.AdditionalSenseLength =
-        sizeof(SenseData) - RTL_SIZEOF_THROUGH_FIELD(SENSE_DATA, AdditionalSenseLength);
-
-    RtlCopyMemory(Srb->SenseInfoBuffer, &SenseData, min(Srb->SenseInfoBufferLength, sizeof(SenseData)));
+    RtlCopyMemory(Srb->SenseInfoBuffer, &Sense, min(Srb->SenseInfoBufferLength, sizeof(Sense)));
     Srb->ScsiStatus = SCSISTAT_CHECK_CONDITION;
 
     return SenseCode.SrbStatus | SRB_STATUS_AUTOSENSE_VALID;

@@ -6,6 +6,7 @@
  */
 
 #include "atapi.h"
+#include "ataqueue.h"
 #include "channel.h"
 #include <ntifs.h>
 
@@ -104,8 +105,10 @@ NTSTATUS
 AtaChanAllocateMemory(
     _In_ PATAPORT_PORT_DATA PortData)
 {
+    const PHYSICAL_ADDRESS Lowest = { .QuadPart = 0 }, Highest = { .QuadPart = MAXULONG };
+    const PHYSICAL_ADDRESS Boundary = { .QuadPart = 0x10000 };
     PSCATTER_GATHER_LIST SgList = (PSCATTER_GATHER_LIST)PortData->LocalSgListBuffer;
-    PHYSICAL_ADDRESS Lowest, Highest, Boundary;
+    PVOID Buffer;
 
     PAGED_CODE();
 
@@ -116,19 +119,14 @@ AtaChanAllocateMemory(
     if (PortData->LocalBuffer)
         return STATUS_SUCCESS;
 
-    Lowest.QuadPart = 0;
-    Highest.QuadPart = MAXULONG;
-    Boundary.QuadPart = 0x10000;
-    PortData->LocalBuffer = MmAllocateContiguousMemorySpecifyCache(ATA_LOCAL_BUFFER_SIZE,
-                                                                   Lowest,
-                                                                   Highest,
-                                                                   Boundary,
-                                                                   MmNonCached);
-    if (!PortData->LocalBuffer)
+    Buffer = MmAllocateContiguousMemorySpecifyCache(ATA_LOCAL_BUFFER_SIZE, Lowest, Highest, Boundary, MmNonCached);
+    if (!Buffer)
         return STATUS_INSUFFICIENT_RESOURCES;
 
+    PortData->LocalBuffer = Buffer;
+
     SgList->NumberOfElements = 1;
-    SgList->Elements[0].Address = MmGetPhysicalAddress(PortData->LocalBuffer);
+    SgList->Elements[0].Address = MmGetPhysicalAddress(Buffer);
     SgList->Elements[0].Length = ATA_LOCAL_BUFFER_SIZE;
 
     return STATUS_SUCCESS;
@@ -158,7 +156,6 @@ AtaChanInitializePort(
     KeInitializeEvent(&Worker->CompletionEvent, NotificationEvent, FALSE);
     KeInitializeDpc(&Worker->Dpc, AtaPortWorkerSignalDpc, PortData);
     KeInitializeDpc(&Worker->NotificationDpc, AtaStorageNotificationlDpc, PortData);
-    Worker->InternalRequest.Complete = AtaPortCompleteInternalRequest;
 #if DBG
     Worker->InternalRequest.Signature = ATA_DEVICE_REQUEST_SIGNATURE;
 #endif
@@ -182,25 +179,19 @@ NTSTATUS
 AtaChanCreateThread(
     _In_ PATAPORT_PORT_DATA PortData)
 {
-    OBJECT_ATTRIBUTES ObjectAttributes;
-    HANDLE ThreadHandle;
+    OBJECT_ATTRIBUTES Attributes;
+    HANDLE Handle;
     PVOID Thread;
     NTSTATUS Status;
 
     PAGED_CODE();
 
-    InitializeObjectAttributes(&ObjectAttributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
-    Status = PsCreateSystemThread(&ThreadHandle,
-                                  THREAD_ALL_ACCESS,
-                                  &ObjectAttributes,
-                                  NULL,
-                                  NULL,
-                                  AtaPortWorkerThread,
-                                  PortData);
+    InitializeObjectAttributes(&Attributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = PsCreateSystemThread(&Handle, SYNCHRONIZE, &Attributes, NULL, NULL, AtaPortWorkerThread, PortData);
     if (!NT_SUCCESS(Status))
         return Status;
 
-    Status = ObReferenceObjectByHandle(ThreadHandle, SYNCHRONIZE, *PsThreadType, KernelMode, &Thread, NULL);
+    Status = ObReferenceObjectByHandle(Handle, SYNCHRONIZE, *PsThreadType, KernelMode, &Thread, NULL);
     if (NT_SUCCESS(Status))
     {
         PortData->Worker.Thread = Thread;
@@ -209,10 +200,10 @@ AtaChanCreateThread(
     {
         /* Nobody could wait for the thread later on, and it uses the device extension */
         AtaChanTellThreadToEnd(PortData);
-        ZwWaitForSingleObject(ThreadHandle, FALSE, NULL);
+        ZwWaitForSingleObject(Handle, FALSE, NULL);
     }
 
-    ZwClose(ThreadHandle);
+    ZwClose(Handle);
 
     return Status;
 }
@@ -224,21 +215,22 @@ AtaChanStartTimer(
     _In_ PATAPORT_CHANNEL_EXTENSION ChanExt)
 {
     PATAPORT_PORT_DATA PortData = &ChanExt->PortData;
-    NTSTATUS Status;
+    PDEVICE_OBJECT Fdo = ChanExt->Common.Self;
+    NTSTATUS Status = STATUS_SUCCESS;
 
     PAGED_CODE();
 
-    if (PortData->PortFlags & PORT_FLAG_IO_TIMER_ACTIVE)
-        return STATUS_SUCCESS;
+    if (!(PortData->PortFlags & PORT_FLAG_IO_TIMER_ACTIVE))
+    {
+        Status = IoInitializeTimer(Fdo, AtaPortIoTimer, PortData);
+        if (NT_SUCCESS(Status))
+        {
+            PortData->PortFlags |= PORT_FLAG_IO_TIMER_ACTIVE;
+            IoStartTimer(Fdo);
+        }
+    }
 
-    Status = IoInitializeTimer(ChanExt->Common.Self, AtaPortIoTimer, PortData);
-    if (!NT_SUCCESS(Status))
-        return Status;
-
-    IoStartTimer(ChanExt->Common.Self);
-    PortData->PortFlags |= PORT_FLAG_IO_TIMER_ACTIVE;
-
-    return STATUS_SUCCESS;
+    return Status;
 }
 
 /* What the first start makes. The thread, the names and the timer outlive a stop */
@@ -271,41 +263,50 @@ AtaChanPrepare(
     return Status;
 }
 
-/*
- * After a failure the PnP manager removes the device, and what is there by then goes with it.
- * A channel that works is started again when the resources of a device in its stack have changed.
- */
+/* The controller driver gives a channel out through an interface, and owns its registers */
+static
 CODE_SEG("PAGE")
 NTSTATUS
-AtaFdoStartDevice(
-    _In_ PATAPORT_CHANNEL_EXTENSION ChanExt,
-    _In_ PCM_RESOURCE_LIST ResourcesTranslated)
+AtaChanOpen(
+    _In_ PATAPORT_CHANNEL_EXTENSION ChanExt)
 {
-    PATAPORT_PORT_DATA PortData = &ChanExt->PortData;
     PCIIDEX_CHANNEL_INTERFACE Interface = { 0 };
     NTSTATUS Status;
 
     PAGED_CODE();
-    UNREFERENCED_PARAMETER(ResourcesTranslated);
+
+    Status = AtaPnpQueryInterface(&ChanExt->Common, &GUID_PCIIDE_INTERFACE_ROS, &Interface, PCIIDEX_INTERFACE_VERSION,
+                                  sizeof(Interface));
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    AtaChanTakeInterface(&ChanExt->PortData, &Interface);
+    AtaSetPortRegistryKey(ChanExt, DD_ATA_REG_MAX_TARGET_ID, ChanExt->PortData.MaxTargetId);
+
+    return STATUS_SUCCESS;
+}
+
+/*
+ * After a failure the PnP manager removes the device, and what is there by then goes with it.
+ * A channel that works is started again when the resources of a device in its stack have changed.
+ * The channel has no resources of its own: the controller driver has mapped its registers.
+ */
+CODE_SEG("PAGE")
+NTSTATUS
+AtaChanStart(
+    _In_ PATAPORT_CHANNEL_EXTENSION ChanExt)
+{
+    PATAPORT_PORT_DATA PortData = &ChanExt->PortData;
+    NTSTATUS Status;
+
+    PAGED_CODE();
 
     if (PortData->PortFlags & PORT_FLAG_CHANNEL_ATTACHED)
         return STATUS_SUCCESS;
 
-    INFO("Starting channel %lu\n", ChanExt->DeviceObjectNumber);
-
-    Status = AtaPnpQueryInterface(&ChanExt->Common,
-                                  &GUID_PCIIDE_INTERFACE_ROS,
-                                  &Interface,
-                                  PCIIDEX_INTERFACE_VERSION,
-                                  sizeof(Interface));
+    Status = AtaChanOpen(ChanExt);
     if (NT_SUCCESS(Status))
-    {
-        AtaChanTakeInterface(PortData, &Interface);
-        AtaSetPortRegistryKey(ChanExt, DD_ATA_REG_MAX_TARGET_ID, PortData->MaxTargetId);
-
         Status = AtaChanPrepare(ChanExt);
-    }
-
     if (NT_SUCCESS(Status))
         Status = PortData->AttachChannel(PortData->ChannelContext, TRUE);
 
@@ -371,6 +372,7 @@ AtaChanClose(
     _In_ PATAPORT_CHANNEL_EXTENSION ChanExt)
 {
     PATAPORT_PORT_DATA PortData = &ChanExt->PortData;
+    PKTHREAD Thread = PortData->Worker.Thread;
 
     PAGED_CODE();
 
@@ -378,12 +380,14 @@ AtaChanClose(
     AtaChanDeleteLinks(ChanExt);
 
     /* The thread ends the commands and gives the channel back before it ends */
-    if (PortData->Worker.Thread)
+    if (Thread)
     {
         AtaChanTellThreadToEnd(PortData);
-        KeWaitForSingleObject(PortData->Worker.Thread, Executive, KernelMode, FALSE, NULL);
-        ObDereferenceObject(PortData->Worker.Thread);
+        KeWaitForSingleObject(Thread, Executive, KernelMode, FALSE, NULL);
+
+        /* The thread compares itself with this until its end */
         PortData->Worker.Thread = NULL;
+        ObDereferenceObject(Thread);
     }
 
     if (PortData->PortFlags & PORT_FLAG_IO_TIMER_ACTIVE)
@@ -412,7 +416,7 @@ AtaChanFree(
         if (NT_SUCCESS(IoAcquireRemoveLock(&DevExt->Common.RemoveLock, DevExt)))
             IoReleaseRemoveLockAndWait(&DevExt->Common.RemoveLock, DevExt);
 
-        AtaReqFlushDeviceQueue(&DevExt->Device);
+        AtaDevAbortWaiting(&DevExt->Device);
         AtaPdoFreeDevice(DevExt);
     }
 

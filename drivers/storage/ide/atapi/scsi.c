@@ -11,40 +11,28 @@
 
 /* FUNCTIONS ******************************************************************/
 
+/* One class driver has the device at a time. It gets the device object, to which it sends its requests */
 static
 DECLSPEC_NOINLINE_FROM_NOT_PAGED
 CODE_SEG("PAGE")
 NTSTATUS
-AtaScsiClaimDevice(
+AtaScsiClaim(
     _In_ PATAPORT_DEVICE_EXTENSION DevExt,
-    _In_ PSCSI_REQUEST_BLOCK Srb)
+    _Inout_ PSCSI_REQUEST_BLOCK Srb)
 {
+    BOOLEAN Claim = Srb->Function == SRB_FUNCTION_CLAIM_DEVICE;
+
     PAGED_CODE();
 
-    if (DevExt->DeviceClaimed)
+    if (Claim && DevExt->DeviceClaimed)
     {
         Srb->SrbStatus = SRB_STATUS_BUSY;
         return STATUS_DEVICE_BUSY;
     }
 
-    DevExt->DeviceClaimed = TRUE;
-
-    Srb->DataBuffer = DevExt->Common.Self;
-    Srb->SrbStatus = SRB_STATUS_SUCCESS;
-    return STATUS_SUCCESS;
-}
-
-static
-DECLSPEC_NOINLINE_FROM_NOT_PAGED
-CODE_SEG("PAGE")
-NTSTATUS
-AtaScsiReleaseDevice(
-    _In_ PATAPORT_DEVICE_EXTENSION DevExt,
-    _In_ PSCSI_REQUEST_BLOCK Srb)
-{
-    PAGED_CODE();
-
-    DevExt->DeviceClaimed = FALSE;
+    DevExt->DeviceClaimed = Claim;
+    if (Claim)
+        Srb->DataBuffer = DevExt->Common.Self;
 
     Srb->SrbStatus = SRB_STATUS_SUCCESS;
     return STATUS_SUCCESS;
@@ -126,18 +114,26 @@ AtaScsiQuiesce(
     Srb->SrbStatus = SRB_STATUS_PENDING;
     IoMarkIrpPending(Irp);
 
-    AtaReqWaitForOutstandingIoToComplete(&DevExt->Device, Srb);
+    AtaDevQuiesce(&DevExt->Device, Srb);
     return STATUS_PENDING;
 }
 
+/* A class driver locks the queue for a while. An error freezes it until the class driver has dealt with that */
 static
 NTSTATUS
-AtaScsiThaw(
+AtaScsiControlQueue(
     _In_ PATAPORT_DEVICE_EXTENSION DevExt,
-    _In_ PSCSI_REQUEST_BLOCK Srb,
-    _In_ ULONG ReasonFlags)
+    _Inout_ PSCSI_REQUEST_BLOCK Srb)
 {
-    AtaReqThawQueue(DevExt, ReasonFlags);
+    if (Srb->Function == SRB_FUNCTION_FLUSH_QUEUE)
+        AtaDevAbortWaiting(&DevExt->Device);
+
+    if (Srb->Function == SRB_FUNCTION_LOCK_QUEUE)
+        AtaReqFreezeQueue(DevExt, QUEUE_FLAG_FROZEN_QUEUE_LOCK);
+    else if (Srb->Function == SRB_FUNCTION_UNLOCK_QUEUE)
+        AtaDevThaw(&DevExt->Device, QUEUE_FLAG_FROZEN_QUEUE_LOCK);
+    else
+        AtaDevThaw(&DevExt->Device, QUEUE_FLAG_FROZEN_QUEUE_FREEZE);
 
     Srb->SrbStatus = SRB_STATUS_SUCCESS;
     return STATUS_SUCCESS;
@@ -161,28 +157,17 @@ AtaScsiExecute(
             return AtaScsiIoControl(DevExt, Irp, Srb);
 
         case SRB_FUNCTION_CLAIM_DEVICE:
-            return AtaScsiClaimDevice(DevExt, Srb);
-
         case SRB_FUNCTION_RELEASE_DEVICE:
-            return AtaScsiReleaseDevice(DevExt, Srb);
+            return AtaScsiClaim(DevExt, Srb);
 
         case SRB_FUNCTION_LOCK_QUEUE:
-            AtaReqFreezeQueue(DevExt, QUEUE_FLAG_FROZEN_QUEUE_LOCK);
-            Srb->SrbStatus = SRB_STATUS_SUCCESS;
-            return STATUS_SUCCESS;
-
         case SRB_FUNCTION_UNLOCK_QUEUE:
-            return AtaScsiThaw(DevExt, Srb, QUEUE_FLAG_FROZEN_QUEUE_LOCK);
+        case SRB_FUNCTION_FLUSH_QUEUE:
+        case SRB_FUNCTION_RELEASE_QUEUE:
+            return AtaScsiControlQueue(DevExt, Srb);
 
         case SRB_FUNCTION_QUIESCE_DEVICE:
             return AtaScsiQuiesce(DevExt, Irp, Srb);
-
-        case SRB_FUNCTION_FLUSH_QUEUE:
-            AtaReqFlushDeviceQueue(&DevExt->Device);
-            return AtaScsiThaw(DevExt, Srb, QUEUE_FLAG_FROZEN_QUEUE_FREEZE);
-
-        case SRB_FUNCTION_RELEASE_QUEUE:
-            return AtaScsiThaw(DevExt, Srb, QUEUE_FLAG_FROZEN_QUEUE_FREEZE);
 
         default:
             Srb->SrbStatus = SRB_STATUS_INVALID_REQUEST;

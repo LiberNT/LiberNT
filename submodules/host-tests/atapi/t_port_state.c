@@ -7,6 +7,7 @@
 
 #include "drivers/storage/ide/atapi/atapi.h"
 #include "drivers/storage/ide/atapi/ataqueue.h"
+#include "drivers/storage/ide/atapi/channel.h"
 #include <hostrt.h>
 #include <pthread.h>
 #include <sched.h>
@@ -210,7 +211,7 @@ static BOOLEAN Unanswered;
 static ATA_DEVICE_STATUS IdentifyStatus[DEVICES];
 static VOID (*TimingHook)(VOID), (*CommandHook)(VOID), (*PrepareHook)(VOID);
 static BOOLEAN ReportsReset, LinkFlaps, IsSilent, ControllerBusy, ControllerTaken, Detached;
-static ULONG Aborts, Counts;
+static ULONG Aborts, Counts, Resets;
 static PDRIVER_CONTROL WaitingRoutine;
 static PVOID WaitingContext;
 static ULONG Rescans;
@@ -271,6 +272,7 @@ static VOID NTAPI ResetChannel(PVOID Context)
     HOST_CHECK(Port->InterruptFlags == PORT_INT_FLAG_IGNORE_LINK_IRQ && !Detached);
     CheckOwner();
     Note("reset");
+    Resets++;
     ChangeLink();
     HOST_CHECK_MSG(Aborts == Before, "the reset takes its own link change for a new one");
 }
@@ -604,7 +606,6 @@ static VOID StartPort(ULONG Depth, ULONG PortFlags)
     KeInitializeEvent(&Port->Worker.ThreadEvent, NotificationEvent, FALSE);
     KeInitializeEvent(&Port->Worker.EnumerationEvent, NotificationEvent, FALSE);
     KeInitializeEvent(&Port->Worker.CompletionEvent, NotificationEvent, FALSE);
-    Port->Worker.InternalRequest.Complete = AtaPortCompleteInternalRequest;
 #if DBG
     Port->Worker.InternalRequest.Signature = ATA_DEVICE_REQUEST_SIGNATURE;
 #endif
@@ -739,7 +740,7 @@ static VOID ScanWhile(PCSTR What, VOID (*Event)(PTEST_IO Io))
         HOST_CHECK(First->Done && Devices[0].Device.QueueFlags == QUEUE_FLAG_FROZEN_QUEUE_FREEZE && Waits->Starts == 1);
         End(Waits, SRB_STATUS_SUCCESS);
         REST(What);
-        AtaReqThawQueue(&Devices[0], QUEUE_FLAG_FROZEN_QUEUE_FREEZE);
+        AtaDevThaw(&Devices[0].Device, QUEUE_FLAG_FROZEN_QUEUE_FREEZE);
     }
     HOST_CHECK(Second->Starts == 2);
     if (!First->Done)
@@ -749,7 +750,7 @@ static VOID ScanWhile(PCSTR What, VOID (*Event)(PTEST_IO Io))
     HOST_CHECK(First->Done == 1 && Second->Done == 1 && Waits->Starts == 1);
     if (!Waits->Done)
         End(Waits, SRB_STATUS_SUCCESS);
-    AtaReqThawQueue(&Devices[0], QUEUE_FLAG_FROZEN_QUEUE_FREEZE);
+    AtaDevThaw(&Devices[0].Device, QUEUE_FLAG_FROZEN_QUEUE_FREEZE);
     IDLE();
 }
 static VOID LinkEvent(PTEST_IO Io) { ChangeLink(); }
@@ -777,7 +778,7 @@ static VOID TestError(VOID)
     HOST_CHECK(Failed->Sense[2] == SCSI_SENSE_NOT_READY && Failed->Srb.ScsiStatus == SCSISTAT_CHECK_CONDITION);
     HOST_CHECK(Devices[0].Device.QueueFlags == QUEUE_FLAG_FROZEN_QUEUE_FREEZE && Other->Starts == 1 && Aborts == 1 && !Rescans);
     End(Other, SRB_STATUS_SUCCESS);
-    AtaReqThawQueue(&Devices[0], QUEUE_FLAG_FROZEN_QUEUE_FREEZE);
+    AtaDevThaw(&Devices[0].Device, QUEUE_FLAG_FROZEN_QUEUE_FREEZE);
     IDLE();
 
     /* The device does not give its sense data: the command runs again, three times at most */
@@ -810,7 +811,7 @@ static VOID TestQueuedError(VOID)
     REST("queued error");
     EXPECT("cmd(1:2f)");
     HOST_CHECK(Io[1]->Done == 1 && !Io[0]->Done && !Io[2]->Done);
-    AtaReqThawQueue(&Devices[1], QUEUE_FLAG_FROZEN_QUEUE_FREEZE);
+    AtaDevThaw(&Devices[1].Device, QUEUE_FLAG_FROZEN_QUEUE_FREEZE);
     HOST_CHECK(Io[0]->Starts == 2);
     End(Io[0], SRB_STATUS_SUCCESS);
     REST("queued commands again");
@@ -1070,7 +1071,7 @@ static VOID TestBadPort(VOID)
     Request(ACTION_ENUM_DEVICE, 0);
     REST("bad port");
     HOST_CHECK(Devices[0].RemovalPending && Devices[1].RemovalPending && Devices[2].RemovalPending);
-    HOST_CHECK(Port->Worker.ResetRetryCount >= 10 || Port->Worker.BadDeviceBitmap == 7);
+    HOST_CHECK_MSG(Resets == 10, "the port is given up after %u resets", (unsigned)Resets);
 }
 
 /* A command of the port thread has its own time, whatever is left of a command that it interrupted */
@@ -1294,7 +1295,7 @@ static VOID TestManyCompletions(VOID)
 static PTEST_IO Waiter;
 static VOID ThawOther(VOID)
 {
-    AtaReqThawQueue(&Devices[2], QUEUE_FLAG_FROZEN_PNP);
+    AtaDevThaw(&Devices[2].Device, QUEUE_FLAG_FROZEN_PNP);
     HOST_CHECK_MSG(Port->Slots[0] == &Port->Worker.InternalRequest, "the slot of the port thread was given away");
 }
 static VOID TestThawDuringRecovery(VOID)
@@ -1421,7 +1422,7 @@ static VOID TestNoExtraRun(VOID)
     ChangeLink();
     REST("reset");
     EXPECT(RESET);
-    AtaReqThawQueue(&Devices[0], QUEUE_FLAG_FROZEN_QUEUE_FREEZE);
+    AtaDevThaw(&Devices[0].Device, QUEUE_FLAG_FROZEN_QUEUE_FREEZE);
     IDLE();
 }
 

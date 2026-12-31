@@ -4,6 +4,7 @@ include_directories(
 
 list(APPEND SOURCE
     atapi.c
+    atairp.h
     atapi.h
     ataqueue.h
     channame.c

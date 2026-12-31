@@ -37,7 +37,31 @@ VOID
 AtaChanDeleteInterface(
     _In_ PATAPORT_CHANNEL_EXTENSION ChanExt);
 
+/* fdo.c */
+
+CODE_SEG("PAGE")
+NTSTATUS
+AtaChanPnp(
+    _In_ PATAPORT_CHANNEL_EXTENSION ChanExt,
+    _Inout_ PIRP Irp);
+
+/* portstate.c */
+
+KSTART_ROUTINE AtaPortWorkerThread;
+KDEFERRED_ROUTINE AtaPortWorkerSignalDpc;
+PORT_NOTIFICATION AtaPortNotification;
+
+DECLSPEC_NOINLINE_FROM_PAGED
+VOID
+AtaPortSignalWorkerThread(
+    _In_ PATAPORT_PORT_DATA PortData);
+
 /* channel.c */
+
+CODE_SEG("PAGE")
+NTSTATUS
+AtaChanStart(
+    _In_ PATAPORT_CHANNEL_EXTENSION ChanExt);
 
 CODE_SEG("PAGE")
 VOID
@@ -55,6 +79,18 @@ AtaChanFree(
     _In_ PATAPORT_CHANNEL_EXTENSION ChanExt);
 
 /* devlist.c */
+
+/* The list is read with PdoListLock held */
+FORCEINLINE
+PATAPORT_DEVICE_EXTENSION
+AtaListEntry(
+    _In_opt_ PSINGLE_LIST_ENTRY Entry)
+{
+    return Entry ? CONTAINING_RECORD(Entry, ATAPORT_DEVICE_EXTENSION, ListEntry) : NULL;
+}
+
+#define FOR_EACH_DEVICE(DevExt, ChanExt) \
+    for ((DevExt) = AtaListEntry((ChanExt)->PdoList.Next); (DevExt); (DevExt) = AtaListEntry((DevExt)->ListEntry.Next))
 
 DECLSPEC_NOINLINE_FROM_PAGED
 PATAPORT_DEVICE_EXTENSION

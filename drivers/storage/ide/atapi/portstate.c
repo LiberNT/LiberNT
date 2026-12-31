@@ -8,6 +8,7 @@
 
 #include "atapi.h"
 #include "ataqueue.h"
+#include "channel.h"
 #include "device.h"
 
 #define DEVICE_RESET_LIMIT 4
@@ -22,6 +23,17 @@
 
 /* The PnP manager waits for the scan of this device */
 #define DEV_WORKER_FLAG_SCANNED 0x00000004
+
+/* The work of the port thread from the first event until none is left */
+typedef struct _ATA_PORT_RUN
+{
+    ULONG DeviceCount;
+
+    /* The devices that are given up, one bit for each target */
+    ULONG BadDevices;
+    ULONG Resets;
+    ULONG Steps;
+} ATA_PORT_RUN, *PATA_PORT_RUN;
 
 static DRIVER_CONTROL AtaPortControllerReady;
 
@@ -53,7 +65,7 @@ AtaPortTakeCommands(
             Internal->SrbStatus = SRB_STATUS_BUS_RESET;
 
         PortData->ActiveSlotsBitmap &= ~1UL;
-        AtaReqStartCompletionDpc(Internal);
+        AtaReqQueueCompletion(Internal);
     }
 
     if (PortData->ActiveSlotsBitmap)
@@ -88,11 +100,9 @@ AtaPortRaiseEvents(
         _InterlockedOr(&DevExt->Worker.EventsPending, Events);
     _InterlockedOr(&PortData->Worker.EventsPending, Events);
 
-    if (PortData->InterruptFlags & PORT_INT_FLAG_IS_IO_ACTIVE)
-    {
-        _InterlockedAnd(&PortData->InterruptFlags, ~PORT_INT_FLAG_IS_IO_ACTIVE);
+    /* A thread that works already sees the event by itself */
+    if (_InterlockedAnd(&PortData->InterruptFlags, ~PORT_INT_FLAG_IS_IO_ACTIVE) & PORT_INT_FLAG_IS_IO_ACTIVE)
         KeInsertQueueDpc(&PortData->Worker.Dpc, NULL, NULL);
-    }
 }
 
 /* Called with the interrupt lock held. Without a request it is not known which command failed */
@@ -126,6 +136,7 @@ AtaPortHandleFailure(
         AtaPortRaiseEvents(PortData, NULL, ACTION_PORT_RESET);
 }
 
+/* For the requests of the PnP and power managers. What the hardware reports comes from the interrupt side */
 DECLSPEC_NOINLINE_FROM_PAGED
 VOID
 AtaDeviceQueueEvent(
@@ -196,7 +207,7 @@ AtaPortNotification(
             {
                 _BitScanForward(&Slot, Bitmap);
                 ASSERT(PortData->Slots[Slot] && PortData->Slots[Slot]->Slot == Slot);
-                AtaReqStartCompletionDpc(PortData->Slots[Slot]);
+                AtaReqQueueCompletion(PortData->Slots[Slot]);
             }
             break;
 
@@ -213,8 +224,8 @@ AtaPortNotification(
             break;
 
         case AtaResetDetected:
-            ASSERT(PortData->Worker.Thread == KeGetCurrentThread());
-            ASSERT(!(PortData->InterruptFlags & PORT_INT_FLAG_IS_IO_ACTIVE));
+            /* Only the port thread resets a device */
+            ASSERT(KeGetCurrentThread() == PortData->Worker.Thread);
 
             AtaPortNoteReset(PortData, va_arg(Arguments, ULONG));
             break;
@@ -233,96 +244,83 @@ AtaPortNotification(
     va_end(Arguments);
 }
 
+/* Called with the interrupt lock held */
 VOID
-AtaPortTimeout(
-    _In_ PATAPORT_PORT_DATA PortData,
-    _In_ ULONG Slot)
+AtaPortHandleTimeout(
+    _In_ PATA_DEVICE_REQUEST Request)
 {
-    PATA_DEVICE_REQUEST Request = PortData->Slots[Slot];
-    PATAPORT_DEVICE_EXTENSION DevExt;
-
-    ASSERT_REQUEST(Request);
-
-    DevExt = CONTAINING_RECORD(Request->Device, ATAPORT_DEVICE_EXTENSION, Device);
+    PATAPORT_DEVICE_EXTENSION DevExt = CONTAINING_RECORD(Request->Device, ATAPORT_DEVICE_EXTENSION, Device);
+    PATAPORT_PORT_DATA PortData = DevExt->Device.PortData;
 
     ERR("CH %lu: Command %02x in slot %lu timed out after %lu s, flags %lx, device %u '%s'\n",
         PortData->PortNumber,
         (Request->Flags & REQUEST_FLAG_PACKET_COMMAND) ? Request->Cdb[0] : Request->TaskFile.Command,
-        Slot,
+        Request->Slot,
         Request->TimeOut,
         Request->Flags,
         DevExt->Device.AtaScsiAddress.TargetId,
         DevExt->FriendlyName);
 
-    Request->SrbStatus = SRB_STATUS_TIMEOUT;
-    Request->Output.Status = IDE_STATUS_ERROR;
+    /* The drive has not answered, so its registers say nothing about this command */
     Request->Output.Error = IDE_ERROR_COMMAND_ABORTED;
+    Request->Output.Status = IDE_STATUS_ERROR;
+    Request->SrbStatus = SRB_STATUS_TIMEOUT;
 
     AtaPortHandleFailure(PortData, Request, TRUE);
 }
 
 /* COMMANDS OF THE PORT THREAD ************************************************/
 
-ATA_COMPLETION_ACTION
-AtaPortCompleteInternalRequest(
-    _In_ PATA_DEVICE_REQUEST Request)
+static
+VOID
+AtaPortWatchCommand(
+    _In_ PATAPORT_PORT_DATA PortData,
+    _In_ BOOLEAN Watch)
 {
-    PATAPORT_PORT_DATA PortData = ((PATAPORT_IO_CONTEXT)Request->Device)->PortData;
+    KIRQL OldIrql;
 
-    ASSERT(Request->Flags & REQUEST_FLAG_INTERNAL);
-    KeSetEvent(&PortData->Worker.CompletionEvent, IO_NO_INCREMENT, FALSE);
-
-    return COMPLETE_IRP;
+    KeAcquireSpinLock(&PortData->QueueLock, &OldIrql);
+    PortData->ActiveTimersBitmap &= ~1UL;
+    PortData->ActiveTimersBitmap |= Watch;
+    PortData->TimerCount[0] = 0;
+    KeReleaseSpinLock(&PortData->QueueLock, OldIrql);
 }
 
-/* The command takes the place of what is in slot 0: the slots belong to the port thread now */
+/* The slots belong to the port thread now, and its command takes the first one for a while */
 NTSTATUS
 AtaPortSendRequest(
     _In_ PATAPORT_PORT_DATA PortData,
     _In_ PATAPORT_DEVICE_EXTENSION DevExt)
 {
-    PATA_DEVICE_REQUEST Request = &PortData->Worker.InternalRequest;
+    PATA_DEVICE_REQUEST Paused = PortData->Slots[0], Command = &PortData->Worker.InternalRequest;
+    PRKEVENT Done = &PortData->Worker.CompletionEvent;
     KIRQL OldIrql;
 
     ASSERT(PortData->QueueFlags & PORT_QUEUE_FLAG_STOPPED);
 
-    KeClearEvent(&PortData->Worker.CompletionEvent);
+    Command->Device = (PATA_IO_CONTEXT_COMMON)&DevExt->Device;
+    Command->Flags |= REQUEST_FLAG_INTERNAL;
+    PortData->Slots[0] = Command;
+    KeClearEvent(Done);
 
-    Request->Flags |= REQUEST_FLAG_INTERNAL;
-    Request->Device = (PATA_IO_CONTEXT_COMMON)&DevExt->Device;
+    AtaPortWatchCommand(PortData, TRUE);
 
-    PortData->Worker.OldRequest = PortData->Slots[0];
-    PortData->Slots[0] = Request;
-
-    KeAcquireSpinLock(&PortData->QueueLock, &OldIrql);
-    PortData->TimerCount[0] = 0;
-    PortData->ActiveTimersBitmap |= 1;
-    KeReleaseSpinLockFromDpcLevel(&PortData->QueueLock);
-
-    AtaReqSendRequest(Request);
-
+    KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
+    AtaReqSend(Command);
     KeLowerIrql(OldIrql);
+    KeWaitForSingleObject(Done, Executive, KernelMode, FALSE, NULL);
 
-    KeWaitForSingleObject(&PortData->Worker.CompletionEvent, Executive, KernelMode, FALSE, NULL);
+    AtaPortWatchCommand(PortData, FALSE);
+    PortData->Slots[0] = Paused;
 
-    KeAcquireSpinLock(&PortData->QueueLock, &OldIrql);
-    PortData->ActiveTimersBitmap &= ~1UL;
-    KeReleaseSpinLock(&PortData->QueueLock, OldIrql);
+    if (Command->SrbStatus == SRB_STATUS_SUCCESS)
+        return STATUS_SUCCESS;
 
-    PortData->Slots[0] = PortData->Worker.OldRequest;
+    /* The channel does not answer before its next reset */
+    if (Command->SrbStatus == SRB_STATUS_TIMEOUT || Command->SrbStatus == SRB_STATUS_BUS_RESET)
+        return STATUS_ADAPTER_HARDWARE_ERROR;
 
-    switch (Request->SrbStatus)
-    {
-        case SRB_STATUS_SUCCESS:
-            return STATUS_SUCCESS;
-
-        case SRB_STATUS_TIMEOUT:
-        case SRB_STATUS_BUS_RESET:
-            return STATUS_ADAPTER_HARDWARE_ERROR;
-
-        default:
-            return STATUS_IO_DEVICE_ERROR;
-    }
+    return STATUS_IO_DEVICE_ERROR;
 }
 
 /* ACTIONS ********************************************************************/
@@ -332,36 +330,33 @@ static
 PATAPORT_DEVICE_EXTENSION
 AtaPortFindDevice(
     _In_ PATAPORT_PORT_DATA PortData,
-    _In_ ATA_PORT_ACTION Action)
+    _In_ ULONG Event)
 {
     PATAPORT_CHANNEL_EXTENSION ChanExt = CONTAINING_RECORD(PortData, ATAPORT_CHANNEL_EXTENSION, PortData);
-    PATAPORT_DEVICE_EXTENSION DevExt, Found = NULL;
-    PSINGLE_LIST_ENTRY Entry;
+    PATAPORT_DEVICE_EXTENSION DevExt;
     KIRQL OldIrql, OldLevel;
 
     KeAcquireSpinLock(&ChanExt->PdoListLock, &OldIrql);
     OldLevel = KeAcquireInterruptSpinLock(PortData->InterruptObject);
 
-    for (Entry = ChanExt->PdoList.Next; Entry != NULL && !Found; Entry = Entry->Next)
+    FOR_EACH_DEVICE(DevExt, ChanExt)
     {
-        DevExt = CONTAINING_RECORD(Entry, ATAPORT_DEVICE_EXTENSION, ListEntry);
-
         if (DevExt->Device.AtaScsiAddress.PathId == PortData->PortNumber &&
             !DevExt->ReportedMissing &&
             !(DevExt->Worker.Flags & DEV_WORKER_FLAG_REMOVED) &&
-            (DevExt->Worker.EventsPending & Action))
+            (DevExt->Worker.EventsPending & Event))
         {
-            Found = DevExt;
+            break;
         }
     }
 
-    if (!Found)
-        AtaPortClearEvent(&PortData->Worker.EventsPending, Action);
+    if (!DevExt)
+        AtaPortClearEvent(&PortData->Worker.EventsPending, Event);
 
     KeReleaseInterruptSpinLock(PortData->InterruptObject, OldLevel);
     KeReleaseSpinLock(&ChanExt->PdoListLock, OldIrql);
 
-    return Found;
+    return DevExt;
 }
 
 /* A device that fails again and again is left alone */
@@ -369,7 +364,8 @@ static
 VOID
 AtaPortCountDeviceFailure(
     _In_ PATAPORT_PORT_DATA PortData,
-    _In_ PATAPORT_DEVICE_EXTENSION DevExt)
+    _In_ PATAPORT_DEVICE_EXTENSION DevExt,
+    _Inout_ PATA_PORT_RUN Run)
 {
     ULONG TargetId = DevExt->Device.AtaScsiAddress.TargetId;
 
@@ -379,7 +375,7 @@ AtaPortCountDeviceFailure(
     ERR("CH %lu: Too many reset attempts for the device %lu, giving up\n", PortData->PortNumber, TargetId);
 
     DevExt->Worker.Flags |= DEV_WORKER_FLAG_REMOVED;
-    PortData->Worker.BadDeviceBitmap |= 1UL << TargetId;
+    Run->BadDevices |= 1UL << TargetId;
 }
 
 static
@@ -445,59 +441,64 @@ AtaPortResetChannel(
 }
 
 static
-ULONG
+VOID
 AtaPortReset(
-    _In_ PATAPORT_PORT_DATA PortData)
+    _In_ PATAPORT_PORT_DATA PortData,
+    _Inout_ PATA_PORT_RUN Run)
 {
-    ULONG DeviceCount;
-
     AtaPortResetChannel(PortData);
-    DeviceCount = AtaPortCountDevices(PortData);
+    Run->DeviceCount = AtaPortCountDevices(PortData);
     AtaPortNoteReset(PortData, MAXULONG);
 
     /* The devices may be back in their slowest mode, and they are identified before the timings are set */
     AtaPortSelectTimings(PortData, TRUE);
 
-    if (++PortData->Worker.ResetRetryCount >= PORT_RESET_LIMIT)
+    if (++Run->Resets >= PORT_RESET_LIMIT)
     {
         ERR("CH %lu: Too many port reset attempts, giving up\n", PortData->PortNumber);
-        PortData->Worker.BadDeviceBitmap = MAXULONG;
+        Run->BadDevices = MAXULONG;
     }
+}
 
-    return DeviceCount;
+/* A new device is not in the list yet, and the PnP manager waits for it alone */
+static
+PATAPORT_DEVICE_EXTENSION
+AtaPortTakeNewDevice(
+    _In_ PATAPORT_PORT_DATA PortData)
+{
+    PATAPORT_DEVICE_EXTENSION DevExt = PortData->Worker.EnumDevExt;
+
+    PortData->Worker.Flags |= WORKER_FLAG_PNP_SCAN;
+    AtaReqFreezeQueue(DevExt, QUEUE_FLAG_FROZEN_PORT_BUSY);
+
+    return DevExt;
 }
 
 static
 NTSTATUS
 AtaPortScanDevice(
     _In_ PATAPORT_PORT_DATA PortData,
-    _In_ ATA_PORT_ACTION Action)
+    _In_ ULONG Event,
+    _Inout_ PATA_PORT_RUN Run)
 {
+    BOOLEAN IsNew = Event == ACTION_ENUM_DEVICE_NEW;
     PATAPORT_DEVICE_EXTENSION DevExt;
-    ATA_DEVICE_STATUS EnumStatus = DEV_STATUS_NO_DEVICE;
+    ATA_DEVICE_STATUS EnumStatus;
 
-    if (Action == ACTION_ENUM_DEVICE_NEW)
-    {
-        /* This device is not in the list yet */
-        DevExt = PortData->Worker.EnumDevExt;
-        AtaReqFreezeQueue(DevExt, QUEUE_FLAG_FROZEN_PORT_BUSY);
-        PortData->Worker.Flags |= WORKER_FLAG_PNP_SCAN;
-    }
+    DevExt = IsNew ? AtaPortTakeNewDevice(PortData) : AtaPortFindDevice(PortData, Event);
+    if (!DevExt)
+        return STATUS_SUCCESS;
+
+    if (Run->BadDevices & (1UL << DevExt->Device.AtaScsiAddress.TargetId))
+        EnumStatus = DEV_STATUS_NO_DEVICE;
     else
-    {
-        DevExt = AtaPortFindDevice(PortData, Action);
-        if (!DevExt)
-            return STATUS_SUCCESS;
-    }
-
-    if (!(PortData->Worker.BadDeviceBitmap & (1UL << DevExt->Device.AtaScsiAddress.TargetId)))
         EnumStatus = AtaPortIdentifyDevice(PortData, DevExt);
 
     DevExt->Worker.EnumStatus = EnumStatus;
 
     if (EnumStatus == DEV_STATUS_FAILED)
     {
-        AtaPortCountDeviceFailure(PortData, DevExt);
+        AtaPortCountDeviceFailure(PortData, DevExt, Run);
         return STATUS_ADAPTER_HARDWARE_ERROR;
     }
 
@@ -505,12 +506,12 @@ AtaPortScanDevice(
         DevExt->Worker.Flags |= DEV_WORKER_FLAG_REMOVED;
 
     /* The event goes last: to identify a device behind a port multiplier resets it, which raises the event again */
-    if (!AtaPortClearEvent(&DevExt->Worker.EventsPending, Action))
+    if (!AtaPortClearEvent(&DevExt->Worker.EventsPending, Event))
         return STATUS_SUCCESS;
 
-    if (Action == ACTION_ENUM_DEVICE_NEW)
+    if (IsNew)
     {
-        AtaPortClearEvent(&PortData->Worker.EventsPending, Action);
+        AtaPortClearEvent(&PortData->Worker.EventsPending, Event);
         KeSetEvent(&DevExt->Worker.EnumerationEvent, IO_NO_INCREMENT, FALSE);
     }
     else
@@ -526,42 +527,42 @@ static
 NTSTATUS
 AtaPortServeDevice(
     _In_ PATAPORT_PORT_DATA PortData,
-    _In_ ATA_PORT_ACTION Action)
+    _In_ ULONG Event,
+    _Inout_ PATA_PORT_RUN Run)
 {
-    PATAPORT_DEVICE_EXTENSION DevExt;
+    PATAPORT_DEVICE_EXTENSION DevExt = AtaPortFindDevice(PortData, Event);
     NTSTATUS Status;
 
-    DevExt = AtaPortFindDevice(PortData, Action);
     if (!DevExt)
         return STATUS_SUCCESS;
 
     /* The next power request may come while this one is completed, so the event goes first */
-    if (Action == ACTION_DEVICE_POWER)
-        AtaPortClearEvent(&DevExt->Worker.EventsPending, Action);
+    if (Event == ACTION_DEVICE_POWER)
+        AtaPortClearEvent(&DevExt->Worker.EventsPending, Event);
 
-    if (Action == ACTION_DEVICE_CONFIG)
+    if (Event == ACTION_DEVICE_CONFIG)
         Status = AtaPortDeviceProcessConfig(PortData, DevExt);
-    else if (Action == ACTION_DEVICE_ERROR)
+    else if (Event == ACTION_DEVICE_ERROR)
         Status = AtaPortDeviceProcessError(PortData, DevExt);
     else
-        Status = AtaPortDeviceProcessPowerChange(PortData, DevExt);
+        Status = AtaPowerServe(DevExt);
 
     /* The action is repeated after the reset */
     if (Status == STATUS_ADAPTER_HARDWARE_ERROR)
     {
-        _InterlockedOr(&DevExt->Worker.EventsPending, Action);
-        AtaPortCountDeviceFailure(PortData, DevExt);
+        _InterlockedOr(&DevExt->Worker.EventsPending, Event);
+        AtaPortCountDeviceFailure(PortData, DevExt, Run);
         return Status;
     }
 
-    if (Action == ACTION_DEVICE_POWER)
+    if (Event == ACTION_DEVICE_POWER)
         return STATUS_SUCCESS;
 
     /* A reset that comes before the PnP manager goes on with the start has to configure the device again */
-    if (Action == ACTION_DEVICE_CONFIG)
+    if (Event == ACTION_DEVICE_CONFIG)
         DevExt->Device.DeviceFlags |= DEVICE_PNP_STARTED;
 
-    if (AtaPortClearEvent(&DevExt->Worker.EventsPending, Action) && Action == ACTION_DEVICE_CONFIG)
+    if (AtaPortClearEvent(&DevExt->Worker.EventsPending, Event) && Event == ACTION_DEVICE_CONFIG)
         KeSetEvent(&DevExt->Worker.ConfigureEvent, IO_NO_INCREMENT, FALSE);
 
     return STATUS_SUCCESS;
@@ -586,7 +587,7 @@ AtaPortReturnCommands(
 
     /* The error handling has taken a request that ends with an error out of the paused ones */
     if (Request && !(Paused & (1UL << Request->Slot)))
-        AtaReqStartCompletionDpc(Request);
+        AtaReqQueueCompletion(Request);
 
     for (; Paused != 0; Paused &= Paused - 1)
     {
@@ -595,9 +596,7 @@ AtaPortReturnCommands(
         Request = PortData->Slots[Slot];
         ASSERT_REQUEST(Request);
 
-        Request->SrbStatus = SRB_STATUS_BUSY;
-        Request->InternalState = REQUEST_STATE_REQUEUE;
-        AtaReqStartCompletionDpc(Request);
+        AtaReqEnd(Request, SRB_STATUS_BUSY, REQUEST_STATE_REQUEUE);
     }
 }
 
@@ -627,64 +626,66 @@ AtaPortNextAction(
     return Action;
 }
 
+/* STATUS_ADAPTER_HARDWARE_ERROR: a device needs a reset, and only the whole port can be reset */
+static
+NTSTATUS
+AtaPortDoAction(
+    _In_ PATAPORT_PORT_DATA PortData,
+    _In_ ULONG Event,
+    _Inout_ PATA_PORT_RUN Run)
+{
+    switch (Event)
+    {
+        case ACTION_PORT_RESET:
+            AtaPortReset(PortData, Run);
+            return STATUS_SUCCESS;
+
+        case ACTION_ENUM_PORT:
+            Run->DeviceCount = AtaPortCountDevices(PortData);
+            return STATUS_SUCCESS;
+
+        case ACTION_ENUM_DEVICE_NEW:
+        case ACTION_ENUM_DEVICE:
+            return AtaPortScanDevice(PortData, Event, Run);
+
+        case ACTION_PORT_TIMING:
+            /* A device that arrives meanwhile asks again, so the event goes first */
+            AtaPortClearEvent(&PortData->Worker.EventsPending, ACTION_PORT_TIMING);
+            AtaPortSelectTimings(PortData, FALSE);
+            return STATUS_SUCCESS;
+
+        case ACTION_FIND_NEW_DEVICES:
+            AtaPortFindNewDevices(PortData, Run->DeviceCount);
+            return STATUS_SUCCESS;
+
+        default:
+            ASSERT(Event & (ACTION_DEVICE_CONFIG | ACTION_DEVICE_ERROR | ACTION_DEVICE_POWER));
+            return AtaPortServeDevice(PortData, Event, Run);
+    }
+}
+
 static
 VOID
 AtaPortRunActions(
     _In_ PATAPORT_PORT_DATA PortData)
 {
-    ULONG Action, DeviceCount = 0;
-    NTSTATUS Status;
+    ATA_PORT_RUN Run = { 0 };
+    ULONG Event;
 
-    while ((Action = AtaPortNextAction(PortData)) != 0)
+    PortData->Worker.Flags = 0;
+
+    while ((Event = AtaPortNextAction(PortData)) != 0)
     {
-#if DBG
-        ASSERT(PortData->Worker.StateLoopCount++ <= STATE_LOOP_LIMIT);
-#endif
-        Status = STATUS_SUCCESS;
+        Run.Steps++;
+        ASSERT(Run.Steps <= STATE_LOOP_LIMIT);
 
-        switch (Action)
-        {
-            case ACTION_PORT_RESET:
-                DeviceCount = AtaPortReset(PortData);
-                break;
-
-            case ACTION_ENUM_PORT:
-                DeviceCount = AtaPortCountDevices(PortData);
-                break;
-
-            case ACTION_ENUM_DEVICE_NEW:
-            case ACTION_ENUM_DEVICE:
-                Status = AtaPortScanDevice(PortData, Action);
-                break;
-
-            case ACTION_PORT_TIMING:
-                /* A device that arrives meanwhile asks again, so the event goes first */
-                AtaPortClearEvent(&PortData->Worker.EventsPending, ACTION_PORT_TIMING);
-                AtaPortSelectTimings(PortData, FALSE);
-                break;
-
-            case ACTION_DEVICE_CONFIG:
-            case ACTION_DEVICE_ERROR:
-            case ACTION_DEVICE_POWER:
-                Status = AtaPortServeDevice(PortData, Action);
-                break;
-
-            case ACTION_FIND_NEW_DEVICES:
-                AtaPortFindNewDevices(PortData, DeviceCount);
-                break;
-
-            default:
-                ASSERT(FALSE);
-                UNREACHABLE;
-        }
-
-        if (Status == STATUS_ADAPTER_HARDWARE_ERROR)
+        if (AtaPortDoAction(PortData, Event, &Run) == STATUS_ADAPTER_HARDWARE_ERROR)
             _InterlockedOr(&PortData->Worker.EventsPending, ACTION_PORT_RESET);
     }
 
     /* Only a scan that is answered changes the count: the PnP manager may still have to read the one before */
     if (PortData->Worker.Flags & WORKER_FLAG_COMPLETE_PORT_ENUM_EVENT)
-        PortData->Worker.DeviceCount = DeviceCount;
+        PortData->Worker.DeviceCount = Run.DeviceCount;
 }
 
 static
@@ -714,23 +715,29 @@ AtaPortHoldDevices(
     }
 }
 
+/* The device is gone. The PnP manager finds that out by the next scan, and removes the device object */
 static
 VOID
 AtaPortDropDevice(
     _In_ PATAPORT_PORT_DATA PortData,
     _In_ PATAPORT_DEVICE_EXTENSION DevExt)
 {
-    PATAPORT_CHANNEL_EXTENSION ChanExt = CONTAINING_RECORD(PortData, ATAPORT_CHANNEL_EXTENSION, PortData);
+    PATAPORT_CHANNEL_EXTENSION ChanExt = DevExt->Common.FdoExt;
+    BOOLEAN IsKnown;
     KIRQL OldIrql;
 
+    /* A start of the device looks at this under the same lock, before it lets commands in */
     KeAcquireSpinLock(&ChanExt->PdoListLock, &OldIrql);
-    if (!DevExt->RemovalPending)
-        PortData->Worker.Flags |= WORKER_FLAG_NEED_RESCAN;
+    IsKnown = DevExt->RemovalPending;
     DevExt->RemovalPending = TRUE;
     KeReleaseSpinLock(&ChanExt->PdoListLock, OldIrql);
 
+    if (!IsKnown)
+        PortData->Worker.Flags |= WORKER_FLAG_NEED_RESCAN;
+
+    /* No request gets into a queue after the freeze */
     AtaReqFreezeQueue(DevExt, QUEUE_FLAG_FROZEN_REMOVED);
-    AtaReqFlushDeviceQueue(&DevExt->Device);
+    AtaDevAbortWaiting(&DevExt->Device);
     AtaDeviceFlushPowerIrpQueue(DevExt);
 
     DevExt->Worker.EnumStatus = DEV_STATUS_NO_DEVICE;
@@ -758,7 +765,7 @@ AtaPortReleaseDevices(
         if (Flags & DEV_WORKER_FLAG_REMOVED)
             AtaPortDropDevice(PortData, DevExt);
         else
-            AtaReqThawQueue(DevExt, QUEUE_FLAG_FROZEN_PORT_BUSY);
+            AtaDevThaw(&DevExt->Device, QUEUE_FLAG_FROZEN_PORT_BUSY);
 
         if (Flags & DEV_WORKER_FLAG_SCANNED)
             KeSetEvent(&DevExt->Worker.EnumerationEvent, IO_NO_INCREMENT, FALSE);
@@ -784,10 +791,6 @@ AtaPortControllerReady(
     _In_ PVOID MapRegisterBase,
     _In_ PVOID Context)
 {
-    UNREFERENCED_PARAMETER(DeviceObject);
-    UNREFERENCED_PARAMETER(Irp);
-    UNREFERENCED_PARAMETER(MapRegisterBase);
-
     KeSetEvent(Context, IO_NO_INCREMENT, FALSE);
     return KeepObject;
 }
@@ -825,13 +828,6 @@ AtaPortHandleEvents(
     AtaPortHoldDevices(PortData, 0);
     AtaPortStopQueue(PortData);
     HasController = AtaPortTakeController(PortData);
-
-    PortData->Worker.Flags = 0;
-    PortData->Worker.BadDeviceBitmap = 0;
-    PortData->Worker.ResetRetryCount = 0;
-#if DBG
-    PortData->Worker.StateLoopCount = 0;
-#endif
 
     AtaPortRunActions(PortData);
 

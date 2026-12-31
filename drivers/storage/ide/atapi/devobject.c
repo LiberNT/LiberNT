@@ -36,16 +36,11 @@ AtaDevCreateObject(
                                             (ULONG)InterlockedIncrement(&LastNumber))));
     RtlInitUnicodeString(&Name, NameBuffer);
 
-    Status = IoCreateDevice(Fdo->DriverObject,
-                            sizeof(ATAPORT_DEVICE_EXTENSION),
-                            &Name,
-                            FILE_DEVICE_MASS_STORAGE,
-                            FILE_DEVICE_SECURE_OPEN,
-                            FALSE,
-                            &Pdo);
+    Status = IoCreateDevice(Fdo->DriverObject, sizeof(ATAPORT_DEVICE_EXTENSION), &Name, FILE_DEVICE_MASS_STORAGE,
+                            FILE_DEVICE_SECURE_OPEN, FALSE, &Pdo);
     if (!NT_SUCCESS(Status))
     {
-        ERR("Failed to create '%wZ' with status 0x%lx\n", &Name, Status);
+        ERR("No device object '%wZ', status 0x%lx\n", &Name, Status);
         return NULL;
     }
 
@@ -126,45 +121,57 @@ AtaDevInitQueue(
     return TRUE;
 }
 
+/* The I/O manager has zeroed the device extension */
+static
+CODE_SEG("PAGE")
+BOOLEAN
+AtaDevInitExtension(
+    _In_ PATAPORT_CHANNEL_EXTENSION ChanExt,
+    _In_ PDEVICE_OBJECT Pdo,
+    _In_ ATA_SCSI_ADDRESS Address)
+{
+    PATAPORT_DEVICE_EXTENSION DevExt = Pdo->DeviceExtension;
+    PATAPORT_IO_CONTEXT Device = &DevExt->Device;
+
+    PAGED_CODE();
+
+    AtaPnpInitializeCommonExtension(&DevExt->Common, Pdo, ChanExt->Common.Flags & ~DO_IS_FDO);
+    DevExt->Common.FdoExt = ChanExt;
+
+    InitializeListHead(&DevExt->PowerIrpQueueList);
+    KeInitializeEvent(&DevExt->Worker.EnumerationEvent, NotificationEvent, FALSE);
+    KeInitializeEvent(&DevExt->Worker.ConfigureEvent, NotificationEvent, FALSE);
+
+    /* Errors take modes away later on */
+    DevExt->TransferModeAllowedMask = MAXULONG;
+
+    Device->PortData = &ChanExt->PortData;
+    Device->LocalBuffer = ChanExt->PortData.LocalBuffer;
+    Device->SectorSize = ATA_MIN_SECTOR_SIZE;
+    Device->DeviceFlags = AtaDevInitialFlags(&ChanExt->PortData);
+    AtaDevInitAddress(Device, Address);
+
+    return AtaDevInitQueue(Device);
+}
+
 CODE_SEG("PAGE")
 PATAPORT_DEVICE_EXTENSION
 AtaPdoCreateDevice(
     _In_ PATAPORT_CHANNEL_EXTENSION ChanExt,
     _In_ ATA_SCSI_ADDRESS AtaScsiAddress)
 {
-    PATAPORT_DEVICE_EXTENSION DevExt;
-    PDEVICE_OBJECT Pdo;
+    PDEVICE_OBJECT Pdo = AtaDevCreateObject(ChanExt->Common.Self, ChanExt->DeviceObjectNumber, AtaScsiAddress);
 
     PAGED_CODE();
 
-    Pdo = AtaDevCreateObject(ChanExt->Common.Self, ChanExt->DeviceObjectNumber, AtaScsiAddress);
     if (!Pdo)
         return NULL;
 
-    DevExt = Pdo->DeviceExtension;
-    RtlZeroMemory(DevExt, sizeof(*DevExt));
+    if (AtaDevInitExtension(ChanExt, Pdo, AtaScsiAddress))
+        return Pdo->DeviceExtension;
 
-    AtaPnpInitializeCommonExtension(&DevExt->Common, Pdo, ChanExt->Common.Flags & ~DO_IS_FDO);
-    DevExt->Common.FdoExt = ChanExt;
-    DevExt->TransferModeAllowedMask = MAXULONG;
-
-    InitializeListHead(&DevExt->PowerIrpQueueList);
-    KeInitializeEvent(&DevExt->Worker.EnumerationEvent, NotificationEvent, FALSE);
-    KeInitializeEvent(&DevExt->Worker.ConfigureEvent, NotificationEvent, FALSE);
-
-    DevExt->Device.PortData = &ChanExt->PortData;
-    DevExt->Device.LocalBuffer = ChanExt->PortData.LocalBuffer;
-    DevExt->Device.SectorSize = ATA_MIN_SECTOR_SIZE;
-    DevExt->Device.DeviceFlags = AtaDevInitialFlags(&ChanExt->PortData);
-    AtaDevInitAddress(&DevExt->Device, AtaScsiAddress);
-
-    if (!AtaDevInitQueue(&DevExt->Device))
-    {
-        AtaPdoFreeDevice(DevExt);
-        return NULL;
-    }
-
-    return DevExt;
+    AtaPdoFreeDevice(Pdo->DeviceExtension);
+    return NULL;
 }
 
 /* Nobody uses the device any more, and it is not in the list of the channel */
@@ -173,15 +180,18 @@ VOID
 AtaPdoFreeDevice(
     _In_ PATAPORT_DEVICE_EXTENSION DevExt)
 {
+    PATAPORT_IO_CONTEXT Device = &DevExt->Device;
+    PDEVICE_OBJECT Pdo = DevExt->Common.Self;
+
     PAGED_CODE();
 
-    if (DevExt->Device.PowerIdleCounter)
-        PoRegisterDeviceForIdleDetection(DevExt->Common.Self, 0, 0, PowerDeviceD3);
+    if (Device->PowerIdleCounter)
+        PoRegisterDeviceForIdleDetection(Pdo, 0, 0, PowerDeviceD3);
 
+    if (Device->Requests)
+        ExFreePoolWithTag(Device->Requests, ATAPORT_TAG);
     if (DevExt->GtfDataBuffer)
         ExFreePoolWithTag(DevExt->GtfDataBuffer, ATAPORT_TAG);
-    if (DevExt->Device.Requests)
-        ExFreePoolWithTag(DevExt->Device.Requests, ATAPORT_TAG);
 
-    IoDeleteDevice(DevExt->Common.Self);
+    IoDeleteDevice(Pdo);
 }

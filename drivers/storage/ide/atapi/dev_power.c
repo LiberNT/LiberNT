@@ -7,29 +7,14 @@
  */
 
 #include "atapi.h"
+#include "atairp.h"
+#include "ataqueue.h"
 #include "device.h"
 
 #define ATA_FLUSH_TIMEOUT    30
 #define ATA_POWER_TIMEOUT    20
 
-static REQUEST_POWER_COMPLETE AtaPdoSystemPowerDone;
-
-static
-NTSTATUS
-AtaPowerComplete(
-    _In_ PATAPORT_COMMON_EXTENSION CommonExt,
-    _Inout_ PIRP Irp,
-    _In_ NTSTATUS Status)
-{
-    Irp->IoStatus.Status = Status;
-
-    PoStartNextPowerIrp(Irp);
-    IoCompleteRequest(Irp, IO_NO_INCREMENT);
-
-    IoReleaseRemoveLock(&CommonExt->RemoveLock, Irp);
-
-    return Status;
-}
+static REQUEST_POWER_COMPLETE AtaPowerSystemDone;
 
 /* A command that came while nobody could ask for power still waits for it */
 static
@@ -87,7 +72,7 @@ AtaPowerEndIrp(
     RemoveEntryList(&Irp->Tail.Overlay.ListEntry);
     KeReleaseSpinLock(&DevExt->Device.QueueLock, OldIrql);
 
-    AtaPowerComplete(&DevExt->Common, Irp, Status);
+    AtaIrpEnd(&DevExt->Common, Irp, Status, IO_NO_INCREMENT);
 }
 
 /* The device is gone */
@@ -116,20 +101,20 @@ AtaDeviceGetFlushCacheCommand(
     return AtaDevHasFlushCache(IdentifyData) ? IDE_COMMAND_FLUSH_CACHE : 0;
 }
 
+/* For commands without data */
 static
 NTSTATUS
 AtaPowerSendCommand(
-    _In_ PATAPORT_PORT_DATA PortData,
     _In_ PATAPORT_DEVICE_EXTENSION DevExt,
     _In_ UCHAR Command,
-    _In_ ULONG TimeOut)
+    _In_ ULONG Seconds)
 {
-    PATA_DEVICE_REQUEST Request = &PortData->Worker.InternalRequest;
+    PATAPORT_PORT_DATA PortData = DevExt->Device.PortData;
+    const ATA_TASKFILE TaskFile = { .Command = Command };
 
-    Request->Flags = 0;
-    Request->TimeOut = TimeOut;
-    RtlZeroMemory(&Request->TaskFile, sizeof(Request->TaskFile));
-    Request->TaskFile.Command = Command;
+    PortData->Worker.InternalRequest.TaskFile = TaskFile;
+    PortData->Worker.InternalRequest.TimeOut = Seconds;
+    PortData->Worker.InternalRequest.Flags = 0;
 
     return AtaPortSendRequest(PortData, DevExt);
 }
@@ -151,7 +136,6 @@ AtaPowerSetState(
 static
 NTSTATUS
 AtaPowerDown(
-    _In_ PATAPORT_PORT_DATA PortData,
     _In_ PATAPORT_DEVICE_EXTENSION DevExt)
 {
     UCHAR FlushCommand = AtaDeviceGetFlushCacheCommand(DevExt);
@@ -164,9 +148,9 @@ AtaPowerDown(
     AtaReqFreezeQueue(DevExt, QUEUE_FLAG_FROZEN_POWER);
 
     if (FlushCommand)
-        Status = AtaPowerSendCommand(PortData, DevExt, FlushCommand, ATA_FLUSH_TIMEOUT);
+        Status = AtaPowerSendCommand(DevExt, FlushCommand, ATA_FLUSH_TIMEOUT);
     if (Status != STATUS_ADAPTER_HARDWARE_ERROR)
-        Status = AtaPowerSendCommand(PortData, DevExt, IDE_COMMAND_STANDBY_IMMEDIATE, ATA_POWER_TIMEOUT);
+        Status = AtaPowerSendCommand(DevExt, IDE_COMMAND_STANDBY_IMMEDIATE, ATA_POWER_TIMEOUT);
     if (Status == STATUS_ADAPTER_HARDWARE_ERROR)
         return Status;
 
@@ -178,7 +162,6 @@ AtaPowerDown(
 static
 NTSTATUS
 AtaPowerUp(
-    _In_ PATAPORT_PORT_DATA PortData,
     _In_ PATAPORT_DEVICE_EXTENSION DevExt,
     _In_ DEVICE_POWER_STATE NewState)
 {
@@ -186,7 +169,7 @@ AtaPowerUp(
     NTSTATUS Status;
 
     /* A device that refuses the command wakes with its next access to the media */
-    Status = AtaPowerSendCommand(PortData, DevExt, IDE_COMMAND_IDLE_IMMEDIATE, ATA_POWER_TIMEOUT);
+    Status = AtaPowerSendCommand(DevExt, IDE_COMMAND_IDLE_IMMEDIATE, ATA_POWER_TIMEOUT);
     if (Status == STATUS_ADAPTER_HARDWARE_ERROR)
         return Status;
 
@@ -195,42 +178,36 @@ AtaPowerUp(
     PowerState.DeviceState = NewState;
     PoSetPowerState(DevExt->Common.Self, DevicePowerState, PowerState);
 
-    AtaReqThawQueue(DevExt, QUEUE_FLAG_FROZEN_POWER);
+    AtaDevThaw(&DevExt->Device, QUEUE_FLAG_FROZEN_POWER);
 
     /* The settings may be lost. Those of a device that is not started are not known yet */
     if (AtaDevIsStarted(DevExt))
     {
         _InterlockedOr(&DevExt->Worker.EventsPending, ACTION_DEVICE_CONFIG);
-        _InterlockedOr(&PortData->Worker.EventsPending, ACTION_DEVICE_CONFIG);
+        _InterlockedOr(&DevExt->Device.PortData->Worker.EventsPending, ACTION_DEVICE_CONFIG);
     }
 
     return STATUS_SUCCESS;
 }
 
+/* One event stands for all requests that have come */
 NTSTATUS
-AtaPortDeviceProcessPowerChange(
-    _In_ PATAPORT_PORT_DATA PortData,
+AtaPowerServe(
     _In_ PATAPORT_DEVICE_EXTENSION DevExt)
 {
     DEVICE_POWER_STATE NewState;
     NTSTATUS Status = STATUS_SUCCESS;
     PIRP Irp;
 
-    /* One event stands for all requests that have come */
     while ((Irp = AtaPowerFirstIrp(DevExt)) != NULL)
     {
         NewState = IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State.DeviceState;
 
         if (NewState != DevExt->Common.DevicePowerState)
-        {
-            if (NewState == PowerDeviceD3)
-                Status = AtaPowerDown(PortData, DevExt);
-            else
-                Status = AtaPowerUp(PortData, DevExt, NewState);
+            Status = (NewState == PowerDeviceD3) ? AtaPowerDown(DevExt) : AtaPowerUp(DevExt, NewState);
 
-            if (Status == STATUS_ADAPTER_HARDWARE_ERROR)
-                return Status;
-        }
+        if (Status == STATUS_ADAPTER_HARDWARE_ERROR)
+            return Status;
 
         AtaPowerEndIrp(DevExt, Irp, STATUS_SUCCESS);
     }
@@ -246,12 +223,9 @@ AtaPortCheckDevicePowerState(
     _In_ PATAPORT_PORT_DATA PortData,
     _In_ PATAPORT_DEVICE_EXTENSION DevExt)
 {
-    if (DevExt->Common.DevicePowerState == PowerDeviceD0)
-        return STATUS_SUCCESS;
+    UNREFERENCED_PARAMETER(PortData);
 
-    INFO("CH %lu: Powering up idle device '%s'\n", PortData->PortNumber, DevExt->FriendlyName);
-
-    return AtaPowerUp(PortData, DevExt, PowerDeviceD0);
+    return (DevExt->Common.DevicePowerState == PowerDeviceD0) ? STATUS_SUCCESS : AtaPowerUp(DevExt, PowerDeviceD0);
 }
 
 /* DEVICE OBJECTS *************************************************************/
@@ -259,7 +233,7 @@ AtaPortCheckDevicePowerState(
 /* The port thread serves the requests in their order, also those that change nothing by then */
 static
 NTSTATUS
-AtaPdoSetDevicePower(
+AtaPowerSetDevice(
     _In_ PATAPORT_DEVICE_EXTENSION DevExt,
     _Inout_ PIRP Irp)
 {
@@ -289,33 +263,32 @@ AtaPdoSetDevicePower(
     KeReleaseSpinLock(&Device->QueueLock, OldIrql);
 
     if (Status != STATUS_PENDING)
-        AtaPowerComplete(&DevExt->Common, Irp, Status);
+        AtaIrpEnd(&DevExt->Common, Irp, Status, IO_NO_INCREMENT);
 
     return STATUS_PENDING;
 }
 
+/* The device request that belongs to a system request has ended, and its result is that of the system request */
 static
 VOID
 NTAPI
-AtaPdoSystemPowerDone(
-    _In_ PDEVICE_OBJECT DeviceObject,
-    _In_ UCHAR MinorFunction,
-    _In_ POWER_STATE PowerState,
-    _In_opt_ PVOID Context,
+AtaPowerSystemDone(
+    _In_ PDEVICE_OBJECT Pdo,
+    _In_ UCHAR Minor,
+    _In_ POWER_STATE State,
+    _In_opt_ PVOID SystemIrp,
     _In_ PIO_STATUS_BLOCK IoStatus)
 {
-    PATAPORT_DEVICE_EXTENSION DevExt = DeviceObject->DeviceExtension;
+    UNREFERENCED_PARAMETER(Minor);
+    UNREFERENCED_PARAMETER(State);
 
-    UNREFERENCED_PARAMETER(MinorFunction);
-    UNREFERENCED_PARAMETER(PowerState);
-
-    AtaPowerComplete(&DevExt->Common, Context, IoStatus->Status);
+    AtaIrpEnd(Pdo->DeviceExtension, SystemIrp, IoStatus->Status, IO_NO_INCREMENT);
 }
 
 /* A device sleeps with the system. After that it wakes for its first command */
 static
 NTSTATUS
-AtaPdoSetSystemPower(
+AtaPowerSetSystem(
     _In_ PATAPORT_DEVICE_EXTENSION DevExt,
     _Inout_ PIRP Irp)
 {
@@ -341,7 +314,7 @@ AtaPdoSetSystemPower(
         !AtaDevIsStarted(DevExt))
     {
         AtaPowerWakeForWork(DevExt);
-        AtaPowerComplete(&DevExt->Common, Irp, STATUS_SUCCESS);
+        AtaIrpEnd(&DevExt->Common, Irp, STATUS_SUCCESS, IO_NO_INCREMENT);
         return STATUS_PENDING;
     }
 
@@ -356,59 +329,45 @@ AtaPdoSetSystemPower(
         PowerState.DeviceState = PowerDeviceD3;
     }
 
-    Status = PoRequestPowerIrp(DevExt->Common.Self,
-                               IRP_MN_SET_POWER,
-                               PowerState,
-                               AtaPdoSystemPowerDone,
-                               Irp,
-                               NULL);
+    Status = PoRequestPowerIrp(DevExt->Common.Self, IRP_MN_SET_POWER, PowerState, AtaPowerSystemDone, Irp, NULL);
     if (!NT_SUCCESS(Status))
-        AtaPowerComplete(&DevExt->Common, Irp, Status);
+        AtaIrpEnd(&DevExt->Common, Irp, Status, IO_NO_INCREMENT);
 
     return STATUS_PENDING;
 }
 
 static
 NTSTATUS
-AtaPdoPower(
+AtaPowerDevice(
     _In_ PATAPORT_DEVICE_EXTENSION DevExt,
     _Inout_ PIRP Irp)
 {
     PIO_STACK_LOCATION IoStack = IoGetCurrentIrpStackLocation(Irp);
+    NTSTATUS Status = Irp->IoStatus.Status;
+
+    if (IoStack->MinorFunction == IRP_MN_SET_POWER && IoStack->Parameters.Power.Type == SystemPowerState)
+        return AtaPowerSetSystem(DevExt, Irp);
+
+    if (IoStack->MinorFunction == IRP_MN_SET_POWER && IoStack->Parameters.Power.Type == DevicePowerState)
+        return AtaPowerSetDevice(DevExt, Irp);
 
     if (IoStack->MinorFunction == IRP_MN_QUERY_POWER)
-        return AtaPowerComplete(&DevExt->Common, Irp, STATUS_SUCCESS);
+        Status = STATUS_SUCCESS;
 
-    if (IoStack->MinorFunction == IRP_MN_SET_POWER)
-    {
-        if (IoStack->Parameters.Power.Type == SystemPowerState)
-            return AtaPdoSetSystemPower(DevExt, Irp);
-        if (IoStack->Parameters.Power.Type == DevicePowerState)
-            return AtaPdoSetDevicePower(DevExt, Irp);
-    }
-
-    return AtaPowerComplete(&DevExt->Common, Irp, Irp->IoStatus.Status);
+    return AtaIrpEnd(&DevExt->Common, Irp, Status, IO_NO_INCREMENT);
 }
 
+/* TODO: A sleeping system does not ask for a power state of the channel, so the channel stays in D0 */
 static
 NTSTATUS
-AtaFdoPower(
+AtaPowerChannel(
     _In_ PATAPORT_CHANNEL_EXTENSION ChanExt,
     _Inout_ PIRP Irp)
 {
-    NTSTATUS Status;
-
-    /* TODO: A sleeping system does not ask for a power state of the channel, so the channel stays in D0 */
     if (IoGetCurrentIrpStackLocation(Irp)->MinorFunction == IRP_MN_QUERY_POWER)
         Irp->IoStatus.Status = STATUS_SUCCESS;
 
-    PoStartNextPowerIrp(Irp);
-    IoSkipCurrentIrpStackLocation(Irp);
-    Status = PoCallDriver(ChanExt->Common.LowerDeviceObject, Irp);
-
-    IoReleaseRemoveLock(&ChanExt->Common.RemoveLock, Irp);
-
-    return Status;
+    return AtaIrpPassDown(&ChanExt->Common, Irp);
 }
 
 NTSTATUS
@@ -417,20 +376,13 @@ AtaDispatchPower(
     _In_ PDEVICE_OBJECT DeviceObject,
     _Inout_ PIRP Irp)
 {
-    PATAPORT_COMMON_EXTENSION CommonExt = DeviceObject->DeviceExtension;
-    NTSTATUS Status;
+    NTSTATUS Status = AtaIrpBegin(DeviceObject->DeviceExtension, Irp);
 
-    Status = IoAcquireRemoveLock(&CommonExt->RemoveLock, Irp);
     if (!NT_SUCCESS(Status))
-    {
-        Irp->IoStatus.Status = Status;
-        PoStartNextPowerIrp(Irp);
-        IoCompleteRequest(Irp, IO_NO_INCREMENT);
         return Status;
-    }
 
-    if (IS_FDO(CommonExt))
-        return AtaFdoPower(DeviceObject->DeviceExtension, Irp);
+    if (IS_FDO(DeviceObject->DeviceExtension))
+        return AtaPowerChannel(DeviceObject->DeviceExtension, Irp);
 
-    return AtaPdoPower(DeviceObject->DeviceExtension, Irp);
+    return AtaPowerDevice(DeviceObject->DeviceExtension, Irp);
 }

@@ -6,6 +6,7 @@
  */
 
 #include "drivers/storage/ide/atapi/atapi.h"
+#include "drivers/storage/ide/atapi/ataqueue.h"
 #include "drivers/storage/ide/atapi/channel.h"
 #include <hostrt.h>
 #include <stdarg.h>
@@ -351,7 +352,7 @@ NTSTATUS PsCreateSystemThread(PHANDLE Handle, ULONG Access, POBJECT_ATTRIBUTES A
 {
     HOST_CHECK(Routine == AtaPortWorkerThread && Context == Port && (Attributes->Attributes & OBJ_KERNEL_HANDLE));
     HOST_CHECK_MSG(!Held.Threads, "a second port thread is made");
-    HOST_CHECK(Port->Worker.InternalRequest.Complete == AtaPortCompleteInternalRequest && IsListEmpty(&Port->PortQueueList));
+    HOST_CHECK(Port->Worker.CompletionEvent.Header.Type == NotificationEvent && IsListEmpty(&Port->PortQueueList));
     if (Fails())
         return STATUS_INSUFFICIENT_RESOURCES;
     ThreadRoutine = Routine;
@@ -503,7 +504,6 @@ VOID AtaDeviceQueueEvent(PATAPORT_PORT_DATA PortData, PATAPORT_DEVICE_EXTENSION 
 VOID NTAPI AtaPortWorkerSignalDpc(PKDPC Dpc, PVOID Context, PVOID Argument1, PVOID Argument2) { }
 VOID NTAPI AtaPortIoTimer(PDEVICE_OBJECT DeviceObject, PVOID Context) { }
 VOID AtaPortNotification(PORT_NOTIFICATION_TYPE Type, PVOID Context, ...) { }
-ATA_COMPLETION_ACTION AtaPortCompleteInternalRequest(PATA_DEVICE_REQUEST Request) { return COMPLETE_NO_IRP; }
 VOID NTAPI AtaReqCompletionDpc(PKDPC Dpc, PVOID Context, PVOID Argument1, PVOID Argument2) { }
 SLIST_HEADER AtapCompletionQueueList;
 KDPC AtapCompletionDpc;
@@ -512,9 +512,9 @@ NTSTATUS NTAPI AtaDispatchPower(PDEVICE_OBJECT DeviceObject, PIRP Irp) { return 
 NTSTATUS NTAPI AtaDispatchWmi(PDEVICE_OBJECT DeviceObject, PIRP Irp) { return STATUS_NOT_SUPPORTED; }
 NTSTATUS NTAPI AtaDispatchDeviceControl(PDEVICE_OBJECT DeviceObject, PIRP Irp) { return STATUS_NOT_SUPPORTED; }
 VOID AtaReqFreezeQueue(PATAPORT_DEVICE_EXTENSION DevExt, ULONG Flags) { DevExt->Device.QueueFlags |= Flags; }
-VOID AtaReqThawQueue(PATAPORT_DEVICE_EXTENSION DevExt, ULONG Flags) { DevExt->Device.QueueFlags &= ~Flags; }
-VOID AtaReqWaitForOutstandingIoToComplete(PATAPORT_IO_CONTEXT Device, PSCSI_REQUEST_BLOCK Srb) { }
-VOID AtaReqFlushDeviceQueue(PATAPORT_IO_CONTEXT Device) { }
+VOID AtaDevThaw(PATAPORT_IO_CONTEXT Device, ULONG Flags) { Device->QueueFlags &= ~Flags; }
+VOID AtaDevDrain(PATAPORT_IO_CONTEXT Device) { }
+VOID AtaDevAbortWaiting(PATAPORT_IO_CONTEXT Device) { }
 VOID AtaCreateStandardInquiryData(PATAPORT_DEVICE_EXTENSION DevExt) { }
 NTSTATUS AtaPdoWmiRegistration(PATAPORT_DEVICE_EXTENSION DevExt, BOOLEAN Register) { return STATUS_SUCCESS; }
 PULONG PoRegisterDeviceForIdleDetection(PDEVICE_OBJECT DeviceObject, ULONG ConservationIdleTime, ULONG PerformanceIdleTime, DEVICE_POWER_STATE State) { return NULL; }
@@ -668,7 +668,7 @@ static VOID TestStart(VOID)
     HOST_CHECK(Port->InterruptFlags == PORT_INT_FLAG_IS_IO_ACTIVE && Port->FreeSlotsBitmap == 0xF && Port->MaxSlotsBitmap == 0xF);
     HOST_CHECK(Port->LastUsedSlot == 31 && Port->ActiveSlotsBitmap == 0 && IsListEmpty(&Port->PortQueueList));
     HOST_CHECK(PORT_FLAGS == OWN_FLAGS);
-    HOST_CHECK((PVOID)Port->Worker.Thread == &ThreadObject && Port->Worker.InternalRequest.Complete == AtaPortCompleteInternalRequest);
+    HOST_CHECK((PVOID)Port->Worker.Thread == &ThreadObject && !Port->Worker.CompletionEvent.Header.SignalState);
     HOST_CHECK(Port->Worker.Dpc.DeferredRoutine == AtaPortWorkerSignalDpc && Port->Worker.Dpc.DeferredContext == Port);
     HOST_CHECK(Port->Worker.NotificationDpc.DeferredRoutine != NULL && Port->Worker.NotificationDpc.DeferredContext == Port);
     HOST_CHECK(Port->QueueStoppedEvent.Header.Type == NotificationEvent && Port->Worker.CompletionEvent.Header.Type == NotificationEvent &&

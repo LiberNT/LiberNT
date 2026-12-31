@@ -6,6 +6,7 @@
  */
 
 #include "atapi.h"
+#include "atairp.h"
 #include "ataqueue.h"
 
 static DRIVER_CANCEL AtaDevCancelIrp;
@@ -23,7 +24,6 @@ AtaDevSrbFromIrp(
     return Srb;
 }
 
-/* Every request holds the device until it is completed, so that no removal frees the device before */
 VOID
 AtaDevCompleteIrp(
     _In_ PATAPORT_IO_CONTEXT Device,
@@ -33,10 +33,16 @@ AtaDevCompleteIrp(
 {
     PATAPORT_DEVICE_EXTENSION DevExt = CONTAINING_RECORD(Device, ATAPORT_DEVICE_EXTENSION, Device);
 
-    Irp->IoStatus.Status = Status;
-    IoCompleteRequest(Irp, PriorityBoost);
+    AtaIrpEnd(&DevExt->Common, Irp, Status, PriorityBoost);
+}
 
-    IoReleaseRemoveLock(&DevExt->Common.RemoveLock, Irp);
+static
+VOID
+AtaDevSetAborted(
+    _Inout_ PSCSI_REQUEST_BLOCK Srb)
+{
+    Srb->SrbStatus = SRB_STATUS_ABORTED;
+    Srb->InternalStatus = STATUS_CANCELLED;
 }
 
 static
@@ -45,10 +51,7 @@ AtaDevAbortIrp(
     _In_ PATAPORT_IO_CONTEXT Device,
     _In_ PIRP Irp)
 {
-    PSCSI_REQUEST_BLOCK Srb = AtaDevSrbFromIrp(Irp);
-
-    Srb->SrbStatus = SRB_STATUS_ABORTED;
-    Srb->InternalStatus = STATUS_CANCELLED;
+    AtaDevSetAborted(AtaDevSrbFromIrp(Irp));
 
     Irp->IoStatus.Information = 0;
     AtaDevCompleteIrp(Device, Irp, STATUS_CANCELLED, IO_NO_INCREMENT);
@@ -128,19 +131,42 @@ AtaDevMayStart(
 }
 
 static
-UCHAR
-AtaDevTranslateSrb(
-    _In_ PATAPORT_DEVICE_EXTENSION DevExt,
-    _In_ PATA_DEVICE_REQUEST Request,
+VOID
+AtaDevInitRequest(
+    _Inout_ PATA_DEVICE_REQUEST Request,
     _In_ PSCSI_REQUEST_BLOCK Srb)
 {
-    switch (Srb->Function)
+    PIRP Irp = Srb->OriginalRequest;
+
+    Request->Irp = Irp;
+    Request->Srb = Srb;
+
+    /* The translation says how the request runs, and what has to be done at its end */
+    Request->State = 0;
+    Request->Flags = 0;
+    Request->Complete = NULL;
+
+    Request->Mdl = Irp->MdlAddress;
+    Request->DataBuffer = Srb->DataBuffer;
+    Request->DataTransferLength = Srb->DataTransferLength;
+    Request->TimeOut = Srb->TimeOutValue;
+}
+
+/* Returns SRB_STATUS_PENDING for a request that needs a command. All others end here */
+static
+UCHAR
+AtaDevTranslate(
+    _Inout_ PATA_DEVICE_REQUEST Request)
+{
+    PATAPORT_DEVICE_EXTENSION DevExt = CONTAINING_RECORD(AtaReqDevice(Request), ATAPORT_DEVICE_EXTENSION, Device);
+
+    switch (Request->Srb->Function)
     {
         case SRB_FUNCTION_EXECUTE_SCSI:
-            return AtaReqExecuteScsi(DevExt, Request, Srb);
+            return AtaReqExecuteScsi(DevExt, Request, Request->Srb);
 
         case SRB_FUNCTION_IO_CONTROL:
-            return AtaReqSmartIoControl(DevExt, Request, Srb);
+            return AtaReqSmartIoControl(DevExt, Request, Request->Srb);
 
         case SRB_FUNCTION_FLUSH:
         case SRB_FUNCTION_SHUTDOWN:
@@ -151,6 +177,7 @@ AtaDevTranslateSrb(
     }
 }
 
+/* Returns the request when it has a slot. Without one it waits for the port, and the end of a command starts it */
 _Requires_lock_held_(Device->QueueLock)
 static
 PATA_DEVICE_REQUEST
@@ -170,23 +197,12 @@ AtaDevStartSrb(
     Request->Tag = 1UL << Index;
     Device->FreeRequestsBitmap &= ~Request->Tag;
 
-    Request->Srb = Srb;
-    Request->Irp = Srb->OriginalRequest;
-    Request->Mdl = Request->Irp->MdlAddress;
-    Request->DataBuffer = Srb->DataBuffer;
-    Request->DataTransferLength = Srb->DataTransferLength;
-    Request->TimeOut = Srb->TimeOutValue;
-    Request->Complete = NULL;
-    Request->Flags = 0;
-    Request->State = 0;
+    AtaDevInitRequest(Request, Srb);
 
-    SrbStatus = AtaDevTranslateSrb(CONTAINING_RECORD(Device, ATAPORT_DEVICE_EXTENSION, Device), Request, Srb);
-
+    SrbStatus = AtaDevTranslate(Request);
     if (SrbStatus != SRB_STATUS_PENDING)
     {
-        Request->SrbStatus = SrbStatus;
-        Request->InternalState = REQUEST_STATE_NOT_STARTED;
-        AtaReqStartCompletionDpc(Request);
+        AtaReqEnd(Request, SrbStatus, REQUEST_STATE_NOT_STARTED);
         return NULL;
     }
 
@@ -195,20 +211,21 @@ AtaDevStartSrb(
     return AtaPortGetSlot(Request) ? Request : NULL;
 }
 
+/* Returns FALSE when the request ends instead, because the device is gone or the caller has cancelled it */
 _Requires_lock_held_(Device->QueueLock)
-NTSTATUS
-AtaDevQueueSrb(
+BOOLEAN
+AtaDevEnqueue(
     _In_ PATAPORT_IO_CONTEXT Device,
     _In_ PSCSI_REQUEST_BLOCK Srb)
 {
-    PIRP Irp = Srb->OriginalRequest;
-    PREQUEST_QUEUE_ENTRY QueueEntry = QUEUE_ENTRY_FROM_IRP(Irp);
+    PREQUEST_QUEUE_ENTRY QueueEntry = QUEUE_ENTRY_FROM_IRP(Srb->OriginalRequest);
+    PIRP Irp = IRP_FROM_QUEUE_ENTRY(QueueEntry);
     PLIST_ENTRY Entry;
 
     if (Device->QueueFlags & QUEUE_FLAG_FROZEN_REMOVED)
     {
         Srb->SrbStatus = SRB_STATUS_NO_DEVICE;
-        return STATUS_NO_SUCH_DEVICE;
+        return FALSE;
     }
 
     QueueEntry->Context = Device;
@@ -225,14 +242,13 @@ AtaDevQueueSrb(
 
     if (Irp->Cancel && AtaDevClaimEntry(QueueEntry))
     {
-        Srb->SrbStatus = SRB_STATUS_ABORTED;
-        Srb->InternalStatus = STATUS_CANCELLED;
-        return STATUS_CANCELLED;
+        AtaDevSetAborted(Srb);
+        return FALSE;
     }
 
     AtaDevRequestPower(Device);
 
-    return STATUS_PENDING;
+    return TRUE;
 }
 
 _Requires_lock_held_(Device->QueueLock)
@@ -280,8 +296,8 @@ AtaDevSubmitSrb(
 
     if (AtaDevMayStart(Device, Srb))
         Request = AtaDevStartSrb(Device, Srb);
-    else
-        Status = AtaDevQueueSrb(Device, Srb);
+    else if (!AtaDevEnqueue(Device, Srb))
+        Status = Srb->SrbStatus == SRB_STATUS_ABORTED ? STATUS_CANCELLED : STATUS_NO_SUCH_DEVICE;
 
     KeReleaseSpinLockFromDpcLevel(&Device->QueueLock);
 
@@ -331,45 +347,46 @@ AtaDevCompleteQuiesce(
     }
 }
 
+/* The request had no slot, so the drive has never seen it */
 static
 VOID
-AtaDevEndWaitingRequest(
+AtaDevEndWaiting(
     _In_ PATA_DEVICE_REQUEST Request,
     _In_ UCHAR SrbStatus)
 {
-    KIRQL OldIrql;
+    KIRQL OldIrql = KeRaiseIrqlToDpcLevel();
 
-    Request->SrbStatus = SrbStatus;
-    Request->InternalState = REQUEST_STATE_NOT_STARTED;
     Request->DataTransferLength = 0;
-
-    KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
+    Request->InternalState = REQUEST_STATE_NOT_STARTED;
+    Request->SrbStatus = SrbStatus;
     AtaReqCompleteRequest(Request);
+
     KeLowerIrql(OldIrql);
 }
 
+/* FREEZE AND THAW ************************************************************/
+
+/* Every reason freezes the queue for itself, and it works again when none is left */
 DECLSPEC_NOINLINE_FROM_PAGED
 VOID
 AtaReqFreezeQueue(
     _In_ PATAPORT_DEVICE_EXTENSION DevExt,
     _In_ ULONG ReasonFlags)
 {
-    PATAPORT_IO_CONTEXT Device = &DevExt->Device;
     KIRQL OldIrql;
 
-    KeAcquireSpinLock(&Device->QueueLock, &OldIrql);
-    _InterlockedOr(&Device->QueueFlags, ReasonFlags);
-    KeReleaseSpinLock(&Device->QueueLock, OldIrql);
+    KeAcquireSpinLock(&DevExt->Device.QueueLock, &OldIrql);
+    _InterlockedOr(&DevExt->Device.QueueFlags, ReasonFlags);
+    KeReleaseSpinLock(&DevExt->Device.QueueLock, OldIrql);
 }
 
 DECLSPEC_NOINLINE_FROM_PAGED
 VOID
-AtaReqThawQueue(
-    _In_ PATAPORT_DEVICE_EXTENSION DevExt,
-    _In_ ULONG ReasonFlags)
+AtaDevThaw(
+    _In_ PATAPORT_IO_CONTEXT Device,
+    _In_ ULONG Reasons)
 {
-    PATAPORT_IO_CONTEXT Device = &DevExt->Device;
-    PATA_DEVICE_REQUEST Waiting, Request;
+    PATA_DEVICE_REQUEST Waiting, Next;
     KIRQL OldIrql;
 
     KeAcquireSpinLock(&Device->QueueLock, &OldIrql);
@@ -379,8 +396,8 @@ AtaReqThawQueue(
 
     Waiting = AtaPortStartWaiting(Device->PortData);
 
-    _InterlockedAnd(&Device->QueueFlags, ~ReasonFlags);
-    Request = AtaDevStartNext(Device);
+    _InterlockedAnd(&Device->QueueFlags, ~Reasons);
+    Next = AtaDevStartNext(Device);
 
     KeReleaseSpinLockFromDpcLevel(&Device->QueueLock);
 
@@ -388,67 +405,88 @@ AtaReqThawQueue(
         AtaReqStartOnChannel(Waiting);
 
     /* The device gets as many commands as it takes: after this only the end of a command starts another one */
-    while (Request)
+    while (Next)
     {
-        AtaReqStartOnChannel(Request);
+        AtaReqStartOnChannel(Next);
 
         KeAcquireSpinLockAtDpcLevel(&Device->QueueLock);
-        Request = AtaDevStartNext(Device);
+        Next = AtaDevStartNext(Device);
         KeReleaseSpinLockFromDpcLevel(&Device->QueueLock);
     }
 
     KeLowerIrql(OldIrql);
 }
 
-DECLSPEC_NOINLINE_FROM_PAGED
+/* STOP ***********************************************************************/
+
+/* A request without a slot goes back to the queue. The commands at the drive end first, and the last one reports it */
+static
 VOID
-AtaReqWaitForOutstandingIoToComplete(
+AtaDevStopQueue(
     _In_ PATAPORT_IO_CONTEXT Device,
-    _In_ PSCSI_REQUEST_BLOCK Srb)
+    _In_opt_ PSCSI_REQUEST_BLOCK QuiesceSrb)
 {
-    PATA_DEVICE_REQUEST Request;
-    PSCSI_REQUEST_BLOCK Quiesce;
+    PSCSI_REQUEST_BLOCK Stopped;
+    PATA_DEVICE_REQUEST Waiting;
     KIRQL OldIrql;
 
     KeAcquireSpinLock(&Device->QueueLock, &OldIrql);
 
-    ASSERT(Device->QueueFlags & QUEUE_FLAGS_FROZEN);
-
-    KeClearEvent(&Device->QueueStoppedEvent);
-    if (Srb)
+    if (QuiesceSrb)
     {
-        Srb->NextSrb = Device->QuiescenceSrb;
-        Device->QuiescenceSrb = Srb;
+        QuiesceSrb->NextSrb = Device->QuiescenceSrb;
+        Device->QuiescenceSrb = QuiesceSrb;
     }
 
+    KeClearEvent(&Device->QueueStoppedEvent);
     _InterlockedOr(&Device->QueueFlags, QUEUE_FLAG_SIGNAL_STOP);
 
-    Request = AtaPortTakeBack(Device);
-    Quiesce = AtaDevReportStopped(Device);
+    Waiting = AtaPortTakeBack(Device);
+    Stopped = AtaDevReportStopped(Device);
 
     KeReleaseSpinLock(&Device->QueueLock, OldIrql);
 
-    if (Request)
-        AtaDevEndWaitingRequest(Request, SRB_STATUS_BUSY);
-    if (Quiesce)
-        AtaDevCompleteQuiesce(Device, Quiesce);
-
-    if (!Srb)
-        KeWaitForSingleObject(&Device->QueueStoppedEvent, Executive, KernelMode, FALSE, NULL);
+    if (Waiting)
+        AtaDevEndWaiting(Waiting, SRB_STATUS_BUSY);
+    if (Stopped)
+        AtaDevCompleteQuiesce(Device, Stopped);
 }
 
+/* The request is completed when the device has no command any more */
+VOID
+AtaDevQuiesce(
+    _In_ PATAPORT_IO_CONTEXT Device,
+    _In_ PSCSI_REQUEST_BLOCK Srb)
+{
+    AtaDevStopQueue(Device, Srb);
+}
+
+/* Returns when the device has no command any more */
 DECLSPEC_NOINLINE_FROM_PAGED
 VOID
-AtaReqFlushDeviceQueue(
+AtaDevDrain(
     _In_ PATAPORT_IO_CONTEXT Device)
 {
-    PATA_DEVICE_REQUEST Request;
+    /* The wait has no end while new commands start */
+    ASSERT(Device->QueueFlags & QUEUE_FLAGS_FROZEN);
+
+    AtaDevStopQueue(Device, NULL);
+    KeWaitForSingleObject(&Device->QueueStoppedEvent, Executive, KernelMode, FALSE, NULL);
+}
+
+/* Cancels all requests that no command stands for yet */
+DECLSPEC_NOINLINE_FROM_PAGED
+VOID
+AtaDevAbortWaiting(
+    _In_ PATAPORT_IO_CONTEXT Device)
+{
     PREQUEST_QUEUE_ENTRY QueueEntry;
+    PATA_DEVICE_REQUEST Waiting;
     PLIST_ENTRY Entry, Next;
-    LIST_ENTRY Flushed;
+    LIST_ENTRY Aborted;
     KIRQL OldIrql;
 
-    InitializeListHead(&Flushed);
+    InitializeListHead(&Aborted);
 
     KeAcquireSpinLock(&Device->QueueLock, &OldIrql);
 
@@ -458,19 +496,19 @@ AtaReqFlushDeviceQueue(
 
         QueueEntry = CONTAINING_RECORD(Entry, REQUEST_QUEUE_ENTRY, ListEntry);
         if (AtaDevClaimEntry(QueueEntry))
-            InsertTailList(&Flushed, &QueueEntry->ListEntry);
+            InsertTailList(&Aborted, &QueueEntry->ListEntry);
     }
 
-    Request = AtaPortTakeBack(Device);
+    Waiting = AtaPortTakeBack(Device);
 
     KeReleaseSpinLock(&Device->QueueLock, OldIrql);
 
-    while (!IsListEmpty(&Flushed))
+    while (!IsListEmpty(&Aborted))
     {
-        QueueEntry = CONTAINING_RECORD(RemoveHeadList(&Flushed), REQUEST_QUEUE_ENTRY, ListEntry);
+        QueueEntry = CONTAINING_RECORD(RemoveHeadList(&Aborted), REQUEST_QUEUE_ENTRY, ListEntry);
         AtaDevAbortIrp(Device, IRP_FROM_QUEUE_ENTRY(QueueEntry));
     }
 
-    if (Request)
-        AtaDevEndWaitingRequest(Request, SRB_STATUS_ABORTED);
+    if (Waiting)
+        AtaDevEndWaiting(Waiting, SRB_STATUS_ABORTED);
 }

@@ -175,11 +175,11 @@ BOOLEAN AtaReqDmaTransferToPioTransfer(PATA_DEVICE_REQUEST Request)
 }
 NTSTATUS AtaPdoHandleMiniportSmartVersion(PATAPORT_DEVICE_EXTENSION DevExt, PSCSI_REQUEST_BLOCK Srb) { Srb->SrbStatus = SRB_STATUS_SUCCESS; Note("version"); return STATUS_SUCCESS; }
 NTSTATUS AtaPdoHandleMiniportIdentify(PATAPORT_DEVICE_EXTENSION DevExt, PSCSI_REQUEST_BLOCK Srb) { Srb->SrbStatus = SRB_STATUS_ERROR; Note("identify"); return STATUS_IO_DEVICE_ERROR; }
-VOID AtaPortTimeout(PATAPORT_PORT_DATA PortData, ULONG Slot)
+VOID AtaPortHandleTimeout(PATA_DEVICE_REQUEST Request)
 {
-    HOST_CHECK(InterruptLock != 0);
-    TimedOut |= 1UL << Slot;
-    Note("timeout(%u)", (unsigned)Slot);
+    HOST_CHECK(InterruptLock != 0 && Port->Slots[Request->Slot] == Request);
+    TimedOut |= 1UL << Request->Slot;
+    Note("timeout(%u)", (unsigned)Request->Slot);
 }
 
 /* The channel */
@@ -450,7 +450,7 @@ static VOID Interrupt(PTEST_IO Io, UCHAR SrbStatus, UCHAR State)
     Port->ActiveSlotsBitmap &= ~(1UL << Io->Request->Slot);
     Io->Request->SrbStatus = SrbStatus;
     Io->Request->InternalState = State;
-    AtaReqStartCompletionDpc(Io->Request);
+    AtaReqQueueCompletion(Io->Request);
     KeReleaseInterruptSpinLock(NULL, Old);
 }
 static VOID Finish(PTEST_IO Io, UCHAR SrbStatus)
@@ -661,7 +661,7 @@ static VOID TestSlots(VOID)
     EXPECT("start(a2) free(a) done(a)");
     HOST_CHECK(Devices[0].Device.QueueFlags == QUEUE_FLAG_FROZEN_SLOT && Devices[1].Device.QueueFlags == QUEUE_FLAG_FROZEN_SLOT);
     SlotRefused = FALSE;
-    AtaReqThawQueue(&Devices[0], QUEUE_FLAG_FROZEN_PNP);
+    AtaDevThaw(&Devices[0].Device, QUEUE_FLAG_FROZEN_PNP);
     EXPECT("start(c3) start(d0)");
     Good(C);
     EXPECT("free(c) start(b1) done(c)");
@@ -763,8 +763,6 @@ static VOID TestData(VOID)
     Idle();
 }
 
-static ATA_COMPLETION_ACTION InternalDone(PATA_DEVICE_REQUEST Request) { Note("internal"); return COMPLETE_IRP; }
-
 static VOID TestInternal(VOID)
 {
     PATA_DEVICE_REQUEST Request = &Port->Worker.InternalRequest;
@@ -776,25 +774,25 @@ static VOID TestInternal(VOID)
 #endif
     Port->InterruptFlags = 0;
     Request->Device = (PATA_IO_CONTEXT_COMMON)&Devices[0].Device;
-    Request->Complete = InternalDone;
+    KeInitializeEvent(&Port->Worker.CompletionEvent, NotificationEvent, FALSE);
     Request->TimeOut = 3;
     Request->DataTransferLength = 96;
     Port->Slots[0] = Request;
     Devices[0].Device.LocalBuffer = Data;
     Old = KfRaiseIrql(DISPATCH_LEVEL);
     Request->Flags = REQUEST_FLAG_INTERNAL | REQUEST_FLAG_DATA_IN | REQUEST_FLAG_HAS_LOCAL_BUFFER;
-    AtaReqSendRequest(Request);
+    AtaReqSend(Request);
     HOST_CHECK(Request->DataBuffer == Data && Port->ActiveSlotsBitmap == 1 && Port->TimerCount[0] == 3);
     Port->ActiveSlotsBitmap = 0;
     Request->Flags = REQUEST_FLAG_INTERNAL | REQUEST_FLAG_DATA_IN | REQUEST_FLAG_HAS_LOCAL_BUFFER | REQUEST_FLAG_PROGRAM_DMA;
-    AtaReqSendRequest(Request);
+    AtaReqSend(Request);
     HOST_CHECK(Request->SgList == (PSCATTER_GATHER_LIST)Port->LocalSgListBuffer && Request->SgList->Elements[0].Length == 96);
     Port->ActiveSlotsBitmap = 0;
-    AtaReqStartCompletionDpc(Request);
+    AtaReqQueueCompletion(Request);
     KeLowerIrql(Old);
     RunDpcs();
-    EXPECT("start(-) prd(-) start(-) internal");
-    HOST_CHECK(Port->FreeSlotsBitmap == 1 && Devices[0].Device.FreeRequestsBitmap == 1);
+    EXPECT("start(-) prd(-) start(-)");
+    HOST_CHECK(Port->Worker.CompletionEvent.Header.SignalState && Port->FreeSlotsBitmap == 1 && Devices[0].Device.FreeRequestsBitmap == 1);
 }
 
 static ATA_COMPLETION_ACTION KeepIrp(PATA_DEVICE_REQUEST Request)
@@ -854,7 +852,7 @@ static VOID TestCommandNeverRan(VOID)
     RunDpcs();
     HOST_CHECK_MSG(!A->Done, "a command that never ran ends with %#x", (unsigned)A->Status);
     EXPECT("start(a0) free(a)");
-    AtaReqThawQueue(&Devices[0], QUEUE_FLAG_FROZEN_PORT_BUSY);
+    AtaDevThaw(&Devices[0].Device, QUEUE_FLAG_FROZEN_PORT_BUSY);
     EXPECT("start(a0)");
     if (!A->Done)
         Good(A);
@@ -901,7 +899,7 @@ static VOID TestFreeze(VOID)
         }
         Good(C);
         HOST_CHECK(strstr(Log, "start(a") == NULL && !A->Done);
-        AtaReqThawQueue(&Devices[0], Reasons[i]);
+        AtaDevThaw(&Devices[0].Device, Reasons[i]);
         HOST_CHECK(strstr(Log, "start(a") != NULL);
         Good(A);
         if (!Bypass)
@@ -921,7 +919,7 @@ static VOID TestFreeze(VOID)
     Good(A);
     EXPECT("start(a0) free(a) start(c0) done(a)");
     Good(C);
-    AtaReqThawQueue(&Devices[0], QUEUE_FLAG_FROZEN_QUEUE_LOCK);
+    AtaDevThaw(&Devices[0].Device, QUEUE_FLAG_FROZEN_QUEUE_LOCK);
     EXPECT("free(c) done(c) start(b0)");
     Good(B);
     Idle();
@@ -939,7 +937,7 @@ static VOID TestThawStartsAll(VOID)
     C = SendFlags(0, 'c', REQUEST_FLAG_NCQ);
     D = SendFlags(0, 'd', REQUEST_FLAG_NCQ);
     EXPECT("");
-    AtaReqThawQueue(&Devices[0], QUEUE_FLAG_FROZEN_PNP);
+    AtaDevThaw(&Devices[0].Device, QUEUE_FLAG_FROZEN_PNP);
     EXPECT("start(a0) start(b1) start(c2)");
     Good(A);
     EXPECT("free(a) start(d0) done(a)");
@@ -953,7 +951,7 @@ static VOID TestThawStartsAll(VOID)
     Submit(0, A);
     B = SendFlags(0, 'b', REQUEST_FLAG_NCQ);
     C = SendFlags(0, 'c', REQUEST_FLAG_NCQ);
-    AtaReqThawQueue(&Devices[0], QUEUE_FLAG_FROZEN_PNP);
+    AtaDevThaw(&Devices[0].Device, QUEUE_FLAG_FROZEN_PNP);
     RunDpcs();
     HOST_CHECK_MSG(A->Done == 1 && strstr(Log, "start(b") && strstr(Log, "start(c"), "%s", Log);
     Good(B); Good(C);
@@ -965,9 +963,9 @@ static VOID TestThawStartsAll(VOID)
     A = SendFlags(0, 'a', REQUEST_FLAG_NCQ);
     B = SendFlags(0, 'b', 0);
     C = SendFlags(0, 'c', REQUEST_FLAG_NCQ);
-    AtaReqThawQueue(&Devices[0], QUEUE_FLAG_FROZEN_PNP);
+    AtaDevThaw(&Devices[0].Device, QUEUE_FLAG_FROZEN_PNP);
     EXPECT("");
-    AtaReqThawQueue(&Devices[0], QUEUE_FLAG_FROZEN_POWER);
+    AtaDevThaw(&Devices[0].Device, QUEUE_FLAG_FROZEN_POWER);
     HOST_CHECK_MSG(strstr(Log, "start(a") && !strstr(Log, "start(b") && !strstr(Log, "start(c"), "%s", Log);
     Good(A);
     HOST_CHECK_MSG(strstr(Log, "start(b") && !strstr(Log, "start(c"), "%s", Log);
@@ -1018,7 +1016,7 @@ static VOID TestPortStopped(VOID)
     EXPECT("free(a)");
     HOST_CHECK(A->Returned == STATUS_PENDING && !A->Done && Devices[0].Device.QueueFlags == QUEUE_FLAG_FROZEN_PORT_BUSY);
     Port->InterruptFlags = PORT_INT_FLAG_IS_IO_ACTIVE;
-    AtaReqThawQueue(&Devices[0], QUEUE_FLAG_FROZEN_PORT_BUSY);
+    AtaDevThaw(&Devices[0].Device, QUEUE_FLAG_FROZEN_PORT_BUSY);
     EXPECT("start(a1)");
 
     /* Commands that the reset took away are sent again */
@@ -1028,7 +1026,7 @@ static VOID TestPortStopped(VOID)
     Interrupt(B, SRB_STATUS_BUSY, REQUEST_STATE_REQUEUE);
     RunDpcs();
     EXPECT("start(b0) free(b) free(a)");
-    AtaReqThawQueue(&Devices[0], QUEUE_FLAG_FROZEN_PORT_BUSY);
+    AtaDevThaw(&Devices[0].Device, QUEUE_FLAG_FROZEN_PORT_BUSY);
     EXPECT("start(b1) start(a0)");
     Good(B);
     Good(A);
@@ -1128,10 +1126,10 @@ static VOID TestQuiesce(VOID)
     A = Send(0, 'a');
     AtaReqFreezeQueue(&Devices[0], QUEUE_FLAG_FROZEN_PNP);
     WaitedFor = A;
-    AtaReqWaitForOutstandingIoToComplete(&Devices[0].Device, NULL);
+    AtaDevDrain(&Devices[0].Device);
     HOST_CHECK(A->Done == 1 && Devices[0].Device.QueueStoppedEvent.Header.SignalState == 1);
-    AtaReqWaitForOutstandingIoToComplete(&Devices[0].Device, NULL);
-    AtaReqThawQueue(&Devices[0], QUEUE_FLAG_FROZEN_PNP);
+    AtaDevDrain(&Devices[0].Device);
+    AtaDevThaw(&Devices[0].Device, QUEUE_FLAG_FROZEN_PNP);
     Idle();
 }
 
@@ -1153,7 +1151,7 @@ static VOID TestFlush(VOID)
 
     /* The device goes, with a request that waits for a slot */
     AtaReqFreezeQueue(&Devices[1], QUEUE_FLAG_FROZEN_REMOVED);
-    AtaReqFlushDeviceQueue(&Devices[1].Device);
+    AtaDevAbortWaiting(&Devices[1].Device);
     HOST_CHECK(D->Done == 1 && D->Srb.SrbStatus == SRB_STATUS_ABORTED);
     HOST_CHECK_MSG(D->Status == STATUS_CANCELLED, "a request that waited for a slot ends with %#x", (unsigned)D->Status);
     B = Send(1, 'b');
@@ -1169,10 +1167,10 @@ static VOID TestFlush(VOID)
     B = Send(1, 'b');
     C = Send(0, 'c');
     AtaReqFreezeQueue(&Devices[0], QUEUE_FLAG_FROZEN_QUEUE_LOCK);
-    AtaReqFlushDeviceQueue(&Devices[0].Device);
+    AtaDevAbortWaiting(&Devices[0].Device);
     HOST_CHECK(C->Done == 1 && !B->Done && Devices[1].Device.QueueFlags == QUEUE_FLAG_FROZEN_SLOT);
     SlotRefused = FALSE;
-    AtaReqThawQueue(&Devices[0], QUEUE_FLAG_FROZEN_QUEUE_LOCK);
+    AtaDevThaw(&Devices[0].Device, QUEUE_FLAG_FROZEN_QUEUE_LOCK);
     Good(A);
     Good(B);
     Idle();
@@ -1193,7 +1191,7 @@ static VOID TestFlushFreed(VOID)
     for (i = 0; i < 3; i++)
         Io[i] = Send(0, (CHAR)('a' + i));
     Freed = TRUE;
-    AtaReqFlushDeviceQueue(&Devices[0].Device);
+    AtaDevAbortWaiting(&Devices[0].Device);
     for (i = 0; i < 3; i++)
         HOST_CHECK(Io[i]->Done == 1);
 }
@@ -1292,7 +1290,7 @@ static VOID TestCancelMeetsFlush(VOID)
     A = Send(0, 'a');
     B = Send(0, 'b');
     Routine = TakeCancel(A);
-    AtaReqFlushDeviceQueue(&Devices[0].Device);
+    AtaDevAbortWaiting(&Devices[0].Device);
     HOST_CHECK(!A->Done && B->Done == 1);
     RunCancel(A, Routine);
     HOST_CHECK(A->Done == 1 && A->Status == STATUS_CANCELLED);
@@ -1333,13 +1331,13 @@ static VOID TestPower(VOID)
     HOST_CHECK(PowerRequests == 1 && !A->Done);
 
     /* A thaw asks for power only while commands are under way */
-    AtaReqThawQueue(&Devices[0], QUEUE_FLAG_FROZEN_PNP);
+    AtaDevThaw(&Devices[0].Device, QUEUE_FLAG_FROZEN_PNP);
     HOST_CHECK(PowerRequests == 1);
     Start(1);
     Send(0, 'a');
     AtaReqFreezeQueue(&Devices[0], QUEUE_FLAG_FROZEN_POWER);
     Devices[0].Common.DevicePowerState = PowerDeviceD3;
-    AtaReqThawQueue(&Devices[0], QUEUE_FLAG_FROZEN_PNP);
+    AtaDevThaw(&Devices[0].Device, QUEUE_FLAG_FROZEN_PNP);
     HOST_CHECK(PowerRequests == 2);
 }
 
@@ -1575,7 +1573,7 @@ static VOID TestTakeBackMeetsSlot(VOID)
     AtaReqFreezeQueue(&Devices[1], QUEUE_FLAG_FROZEN_REMOVED);
     HookedLock = &Port->QueueLock;
     LockHook = FinishHooked;
-    AtaReqFlushDeviceQueue(&Devices[1].Device);
+    AtaDevAbortWaiting(&Devices[1].Device);
     HOST_CHECK(Hooked->Done == 1 && !B->Done);
     Good(B);
     HOST_CHECK(B->Done == 1);

@@ -14,8 +14,6 @@
  */
 #define ATA_FIRST_SERIAL    0xAA
 
-#define DEVICE_FROM_ENTRY(Entry) CONTAINING_RECORD(Entry, ATAPORT_DEVICE_EXTENSION, ListEntry)
-
 FORCEINLINE
 ULONG
 AtaListPlace(
@@ -58,30 +56,24 @@ AtaFdoFindDeviceByPath(
     _In_ ATA_SCSI_ADDRESS AtaScsiAddress,
     _In_ PVOID ReferenceTag)
 {
-    PATAPORT_DEVICE_EXTENSION DevExt, Result = NULL;
-    PSINGLE_LIST_ENTRY Entry;
+    ULONG Place = AtaListPlace(AtaScsiAddress);
+    PATAPORT_DEVICE_EXTENSION DevExt;
     KIRQL OldIrql;
 
     KeAcquireSpinLock(&ChanExt->PdoListLock, &OldIrql);
 
-    for (Entry = ChanExt->PdoList.Next; Entry != NULL; Entry = Entry->Next)
+    FOR_EACH_DEVICE(DevExt, ChanExt)
     {
-        DevExt = DEVICE_FROM_ENTRY(Entry);
-
-        if (AtaListPlace(DevExt->Device.AtaScsiAddress) != AtaListPlace(AtaScsiAddress) ||
-            DevExt->ReportedMissing || DevExt->RemovalPending)
-        {
-            continue;
-        }
-
-        if (AtaListReference(DevExt, ReferenceTag))
-            Result = DevExt;
-        break;
+        if (AtaListPlace(DevExt->Device.AtaScsiAddress) == Place && !DevExt->ReportedMissing && !DevExt->RemovalPending)
+            break;
     }
+
+    if (DevExt && !AtaListReference(DevExt, ReferenceTag))
+        DevExt = NULL;
 
     KeReleaseSpinLock(&ChanExt->PdoListLock, OldIrql);
 
-    return Result;
+    return DevExt;
 }
 
 /* Returns the device behind the one at the address and moves the address there. The list may change between calls */
@@ -93,32 +85,28 @@ AtaFdoFindNextDeviceByPath(
     _In_ BOOLEAN SearchRemoveDev,
     _In_ PVOID ReferenceTag)
 {
-    PATAPORT_DEVICE_EXTENSION DevExt, Result = NULL;
-    PSINGLE_LIST_ENTRY Entry;
+    const ATA_SCSI_ADDRESS Position = *AtaScsiAddress;
+    PATAPORT_DEVICE_EXTENSION DevExt;
     KIRQL OldIrql;
 
     KeAcquireSpinLock(&ChanExt->PdoListLock, &OldIrql);
 
-    for (Entry = ChanExt->PdoList.Next; Entry != NULL && !Result; Entry = Entry->Next)
+    FOR_EACH_DEVICE(DevExt, ChanExt)
     {
-        DevExt = DEVICE_FROM_ENTRY(Entry);
-
-        if (!AtaListIsBehind(DevExt->Device.AtaScsiAddress, *AtaScsiAddress) ||
-            DevExt->ReportedMissing || (DevExt->RemovalPending && !SearchRemoveDev))
-        {
+        if (DevExt->ReportedMissing || (DevExt->RemovalPending && !SearchRemoveDev))
             continue;
-        }
 
-        if (AtaListReference(DevExt, ReferenceTag))
+        /* A device that is removed just now gets no new reference, and the walk leaves it out */
+        if (AtaListIsBehind(DevExt->Device.AtaScsiAddress, Position) && AtaListReference(DevExt, ReferenceTag))
         {
             *AtaScsiAddress = DevExt->Device.AtaScsiAddress;
-            Result = DevExt;
+            break;
         }
     }
 
     KeReleaseSpinLock(&ChanExt->PdoListLock, OldIrql);
 
-    return Result;
+    return DevExt;
 }
 
 _Requires_lock_held_(ChanExt->PdoListLock)
@@ -134,7 +122,7 @@ AtaListInsert(
 
     while (Previous->Next != NULL)
     {
-        ATA_SCSI_ADDRESS Address = DEVICE_FROM_ENTRY(Previous->Next)->Device.AtaScsiAddress;
+        ATA_SCSI_ADDRESS Address = AtaListEntry(Previous->Next)->Device.AtaScsiAddress;
 
         if (AtaListPlace(Address) > Place)
             break;
@@ -169,6 +157,7 @@ AtaListRemove(
     DevExt->ListEntry.Next = NULL;
 }
 
+/* Puts a device into the list, or takes it out */
 DECLSPEC_NOINLINE_FROM_PAGED
 VOID
 AtaFdoDeviceListInsert(
@@ -179,12 +168,7 @@ AtaFdoDeviceListInsert(
     KIRQL OldIrql;
 
     KeAcquireSpinLock(&ChanExt->PdoListLock, &OldIrql);
-
-    if (DoInsert)
-        AtaListInsert(ChanExt, DevExt);
-    else
-        AtaListRemove(ChanExt, DevExt);
-
+    (DoInsert ? AtaListInsert : AtaListRemove)(ChanExt, DevExt);
     KeReleaseSpinLock(&ChanExt->PdoListLock, OldIrql);
 }
 
@@ -201,5 +185,5 @@ AtaChanTakeDevice(
     Entry = PopEntryList(&ChanExt->PdoList);
     KeReleaseSpinLock(&ChanExt->PdoListLock, OldIrql);
 
-    return Entry ? DEVICE_FROM_ENTRY(Entry) : NULL;
+    return AtaListEntry(Entry);
 }

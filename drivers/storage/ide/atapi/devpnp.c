@@ -6,6 +6,9 @@
  */
 
 #include "atapi.h"
+#include "atairp.h"
+#include "ataqueue.h"
+#include "channel.h"
 #include "device.h"
 
 /* START **********************************************************************/
@@ -99,25 +102,13 @@ AtaDevStart(
             return STATUS_NO_SUCH_DEVICE;
     }
 
-    AtaReqThawQueue(DevExt, QUEUE_FLAG_FROZEN_PNP);
+    /* The class driver sends its first command after the start */
+    AtaDevThaw(&DevExt->Device, QUEUE_FLAG_FROZEN_PNP);
+
     return STATUS_SUCCESS;
 }
 
 /* STOP AND REMOVE ************************************************************/
-
-static
-CODE_SEG("PAGE")
-NTSTATUS
-AtaDevStop(
-    _In_ PATAPORT_DEVICE_EXTENSION DevExt)
-{
-    PAGED_CODE();
-
-    AtaReqFreezeQueue(DevExt, QUEUE_FLAG_FROZEN_PNP);
-    AtaReqWaitForOutstandingIoToComplete(&DevExt->Device, NULL);
-
-    return STATUS_SUCCESS;
-}
 
 /* Memory pages of these files could not be reached without the device */
 static
@@ -143,7 +134,7 @@ AtaDevTakeDown(
     PAGED_CODE();
 
     AtaReqFreezeQueue(DevExt, QUEUE_FLAG_FROZEN_PNP | QUEUE_FLAG_FROZEN_REMOVED);
-    AtaReqFlushDeviceQueue(&DevExt->Device);
+    AtaDevAbortWaiting(&DevExt->Device);
 
     if (DevExt->Device.PowerIdleCounter)
     {
@@ -169,23 +160,20 @@ AtaDevRemove(
     PAGED_CODE();
 
     AtaDevTakeDown(DevExt);
-    AtaReqWaitForOutstandingIoToComplete(&DevExt->Device, NULL);
+    AtaDevDrain(&DevExt->Device);
 
     /* These belong to the drivers that go now */
-    AtaReqThawQueue(DevExt, QUEUE_FLAG_FROZEN_QUEUE_FREEZE | QUEUE_FLAG_FROZEN_QUEUE_LOCK);
+    AtaDevThaw(&DevExt->Device, QUEUE_FLAG_FROZEN_QUEUE_FREEZE | QUEUE_FLAG_FROZEN_QUEUE_LOCK);
 
-    if (IsMissing)
-    {
-        IoReleaseRemoveLockAndWait(&DevExt->Common.RemoveLock, Irp);
-        AtaFdoDeviceListInsert(DevExt->Common.FdoExt, DevExt, FALSE);
-        AtaPdoFreeDevice(DevExt);
-    }
+    if (!IsMissing)
+        return AtaIrpEnd(&DevExt->Common, Irp, STATUS_SUCCESS, IO_NO_INCREMENT);
+
+    IoReleaseRemoveLockAndWait(&DevExt->Common.RemoveLock, Irp);
+    AtaFdoDeviceListInsert(DevExt->Common.FdoExt, DevExt, FALSE);
+    AtaPdoFreeDevice(DevExt);
 
     Irp->IoStatus.Status = STATUS_SUCCESS;
     IoCompleteRequest(Irp, IO_NO_INCREMENT);
-
-    if (!IsMissing)
-        IoReleaseRemoveLock(&DevExt->Common.RemoveLock, Irp);
 
     return STATUS_SUCCESS;
 }
@@ -196,16 +184,51 @@ AtaDevRemove(
 NTSTATUS
 NTAPI
 AtaPdoCompletionRoutine(
-    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PDEVICE_OBJECT Unused,
     _In_ PIRP Irp,
-    _In_reads_opt_(_Inexpressible_("varies")) PVOID Context)
+    _In_reads_opt_(_Inexpressible_("varies")) PVOID SenderEvent)
 {
-    UNREFERENCED_PARAMETER(DeviceObject);
+    UNREFERENCED_PARAMETER(Unused);
 
     if (Irp->PendingReturned)
-        KeSetEvent(Context, IO_NO_INCREMENT, FALSE);
+        KeSetEvent(SenderEvent, IO_NO_INCREMENT, FALSE);
 
     return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+/* The requests that every device object answers for itself. All others keep their status */
+static
+CODE_SEG("PAGE")
+NTSTATUS
+AtaDevAnswerQuery(
+    _In_ PATAPORT_DEVICE_EXTENSION DevExt,
+    _Inout_ PIRP Irp)
+{
+    PAGED_CODE();
+
+    switch (IoGetCurrentIrpStackLocation(Irp)->MinorFunction)
+    {
+        case IRP_MN_QUERY_ID:
+            return AtaDevQueryId(DevExt, Irp);
+
+        case IRP_MN_QUERY_DEVICE_TEXT:
+            return AtaDevQueryText(DevExt, Irp);
+
+        case IRP_MN_QUERY_CAPABILITIES:
+            return AtaDevQueryCapabilities(DevExt, Irp);
+
+        case IRP_MN_QUERY_DEVICE_RELATIONS:
+            return AtaDevQueryRelations(DevExt, Irp);
+
+        case IRP_MN_QUERY_PNP_DEVICE_STATE:
+            return AtaPnpQueryPnpDeviceState(&DevExt->Common, Irp);
+
+        case IRP_MN_DEVICE_USAGE_NOTIFICATION:
+            return AtaPnpQueryDeviceUsageNotification(&DevExt->Common, Irp);
+
+        default:
+            return Irp->IoStatus.Status;
+    }
 }
 
 static
@@ -215,42 +238,27 @@ AtaDevPnp(
     _In_ PATAPORT_DEVICE_EXTENSION DevExt,
     _Inout_ PIRP Irp)
 {
-    PIO_STACK_LOCATION IoStack = IoGetCurrentIrpStackLocation(Irp);
-    NTSTATUS Status;
+    NTSTATUS Status = STATUS_SUCCESS;
 
     PAGED_CODE();
 
-    INFO("(%p, %p) Tid.%lu %s\n",
-         DevExt->Common.Self,
-         Irp,
-         DevExt->Device.AtaScsiAddress.TargetId,
-         GetIRPMinorFunctionString(IoStack->MinorFunction));
-
-    Status = IoAcquireRemoveLock(&DevExt->Common.RemoveLock, Irp);
-    if (!NT_SUCCESS(Status))
+    switch (IoGetCurrentIrpStackLocation(Irp)->MinorFunction)
     {
-        Irp->IoStatus.Status = Status;
-        IoCompleteRequest(Irp, IO_NO_INCREMENT);
-        return Status;
-    }
+        case IRP_MN_REMOVE_DEVICE:
+            return AtaDevRemove(DevExt, Irp);
 
-    switch (IoStack->MinorFunction)
-    {
         case IRP_MN_START_DEVICE:
             Status = AtaDevStart(DevExt);
             break;
 
         case IRP_MN_STOP_DEVICE:
-            Status = AtaDevStop(DevExt);
+            AtaReqFreezeQueue(DevExt, QUEUE_FLAG_FROZEN_PNP);
+            AtaDevDrain(&DevExt->Device);
             break;
-
-        case IRP_MN_REMOVE_DEVICE:
-            return AtaDevRemove(DevExt, Irp);
 
         /* The removal of the port ends the commands at the drive. Without that they end by themselves */
         case IRP_MN_SURPRISE_REMOVAL:
             AtaDevTakeDown(DevExt);
-            Status = STATUS_SUCCESS;
             break;
 
         case IRP_MN_QUERY_STOP_DEVICE:
@@ -260,43 +268,14 @@ AtaDevPnp(
 
         case IRP_MN_CANCEL_STOP_DEVICE:
         case IRP_MN_CANCEL_REMOVE_DEVICE:
-            Status = STATUS_SUCCESS;
-            break;
-
-        case IRP_MN_QUERY_ID:
-            Status = AtaDevQueryId(DevExt, Irp);
-            break;
-
-        case IRP_MN_QUERY_DEVICE_TEXT:
-            Status = AtaDevQueryText(DevExt, Irp);
-            break;
-
-        case IRP_MN_QUERY_CAPABILITIES:
-            Status = AtaDevQueryCapabilities(DevExt, Irp);
-            break;
-
-        case IRP_MN_QUERY_DEVICE_RELATIONS:
-            Status = AtaDevQueryRelations(DevExt, Irp);
-            break;
-
-        case IRP_MN_QUERY_PNP_DEVICE_STATE:
-            Status = AtaPnpQueryPnpDeviceState(&DevExt->Common, Irp);
-            break;
-
-        case IRP_MN_DEVICE_USAGE_NOTIFICATION:
-            Status = AtaPnpQueryDeviceUsageNotification(&DevExt->Common, Irp);
             break;
 
         default:
-            Status = Irp->IoStatus.Status;
+            Status = AtaDevAnswerQuery(DevExt, Irp);
             break;
     }
 
-    Irp->IoStatus.Status = Status;
-    IoCompleteRequest(Irp, IO_NO_INCREMENT);
-    IoReleaseRemoveLock(&DevExt->Common.RemoveLock, Irp);
-
-    return Status;
+    return AtaIrpEnd(&DevExt->Common, Irp, Status, IO_NO_INCREMENT);
 }
 
 CODE_SEG("PAGE")
@@ -306,10 +285,18 @@ AtaDispatchPnp(
     _In_ PDEVICE_OBJECT DeviceObject,
     _Inout_ PIRP Irp)
 {
+    NTSTATUS Status;
+
     PAGED_CODE();
 
-    if (IS_FDO(DeviceObject->DeviceExtension))
-        return AtaFdoPnp(DeviceObject->DeviceExtension, Irp);
+    INFO("Device object %p: %s\n",
+         DeviceObject,
+         GetIRPMinorFunctionString(IoGetCurrentIrpStackLocation(Irp)->MinorFunction));
 
-    return AtaDevPnp(DeviceObject->DeviceExtension, Irp);
+    Status = AtaIrpBegin(DeviceObject->DeviceExtension, Irp);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    return IS_FDO(DeviceObject->DeviceExtension) ? AtaChanPnp(DeviceObject->DeviceExtension, Irp)
+                                                 : AtaDevPnp(DeviceObject->DeviceExtension, Irp);
 }
