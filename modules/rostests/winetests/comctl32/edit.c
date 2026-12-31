@@ -2405,6 +2405,12 @@ static void test_undo_notifications(void)
         ok(!!edit, "Failed to create edit control.\n");
         if (edit)
         {
+            ok(!SendMessageW(edit, EM_CANUNDO, 0, 0), "Unexpected undo history on a new edit control.\n");
+            zero_notify();
+            SendMessageW(edit, tests[i].message, 0, 0);
+            ok(!notifications.en_update, "Undo without history sent %d EN_UPDATE notifications.\n",
+               notifications.en_update);
+
             SendMessageW(edit, EM_SETSEL, 1, tests[i].end);
             SendMessageW(edit, EM_REPLACESEL, TRUE, (LPARAM)L"x");
             ok(SendMessageW(edit, EM_CANUNDO, 0, 0), "Cannot undo replacement.\n");
