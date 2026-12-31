@@ -61,35 +61,33 @@ SendTo(SOCKET Sender, BOOL DualStack, const char *Data, int Length, const struct
     return sendto(Sender, Data, Length, 0, (const struct sockaddr *)&Mapped, sizeof(Mapped));
 }
 
-/* Datagrams from one sender arrive in order, so the fence arrives after every segment */
 static void
-CheckSegments(SOCKET Receiver, SOCKET Sender, SOCKET Fence, const struct sockaddr_in *FenceAddress,
-              BOOL DualStack, int Expected, const int *Lengths, PCSTR Tag)
+CheckSegments(SOCKET Receiver, int Expected, const int *Lengths, PCSTR Tag)
 {
-    struct timeval Timeout = { 0, 500 * 1000 };
+    struct timeval Timeout;
     fd_set ReadSet;
     u_long NonBlocking = 1;
     int Count = 0, Offset = 0, Result;
-    CHAR Byte = 0;
 
-    Result = SendTo(Sender, DualStack, &Byte, 1, FenceAddress);
-    ok(Result == 1, "%s: fence send returned %d error %d\n", Tag, Result, WSAGetLastError());
-    FD_ZERO(&ReadSet);
-    FD_SET(Fence, &ReadSet);
-    Result = select(0, &ReadSet, NULL, NULL, &Timeout);
-    ok(Result == 1, "%s: fence did not arrive\n", Tag);
-    if (Result == 1)
-        recv(Fence, &Byte, 1, 0);
+    Result = ioctlsocket(Receiver, FIONBIO, &NonBlocking);
+    ok(Result == 0, "%s: FIONBIO failed with %d\n", Tag, WSAGetLastError());
+    if (Result != 0)
+        return;
 
-    ioctlsocket(Receiver, FIONBIO, &NonBlocking);
     for (;;)
     {
-        Result = recv(Receiver, Received, sizeof(Received), 0);
-        if (Result == SOCKET_ERROR)
-        {
-            ok(WSAGetLastError() == WSAEWOULDBLOCK, "%s: recv failed with %d\n", Tag, WSAGetLastError());
+        Timeout.tv_sec = Count < Expected ? 2 : 0;
+        Timeout.tv_usec = Count < Expected ? 0 : 200 * 1000;
+        FD_ZERO(&ReadSet);
+        FD_SET(Receiver, &ReadSet);
+        Result = select(0, &ReadSet, NULL, NULL, &Timeout);
+        ok(Result != SOCKET_ERROR, "%s: select failed with %d\n", Tag, WSAGetLastError());
+        if (Result != 1)
             break;
-        }
+        Result = recv(Receiver, Received, sizeof(Received), 0);
+        ok(Result != SOCKET_ERROR, "%s: recv failed with %d\n", Tag, WSAGetLastError());
+        if (Result == SOCKET_ERROR)
+            break;
         if (Count < Expected)
         {
             ok(Result == Lengths[Count], "%s: datagram %d is %d bytes, expected %d\n", Tag, Count, Result, Lengths[Count]);
@@ -105,11 +103,11 @@ CheckSegments(SOCKET Receiver, SOCKET Sender, SOCKET Fence, const struct sockadd
 static void
 TestSendMessageSize(BOOL DualStack, BOOL SocketOption, DWORD SegmentSize, int Total, int Expected, const int *Lengths)
 {
-    struct sockaddr_in Address, FenceAddress;
+    struct sockaddr_in Address;
     struct sockaddr_in6 Local, Mapped;
     CHAR Control[WSA_CMSG_SPACE(sizeof(DWORD))];
     CHAR Tag[64];
-    SOCKET Receiver, Sender, Fence;
+    SOCKET Receiver, Sender;
     PWSASENDMSG pWSASendMsg;
     WSACMSGHDR *Header;
     WSAMSG Message;
@@ -122,11 +120,10 @@ TestSendMessageSize(BOOL DualStack, BOOL SocketOption, DWORD SegmentSize, int To
         Sent[i] = (CHAR)(i * 7 + i / 1200 + 3);
 
     Receiver = BindLoopback(&Address);
-    Fence = BindLoopback(&FenceAddress);
     Sender = socket(DualStack ? AF_INET6 : AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    ok(Receiver != INVALID_SOCKET && Fence != INVALID_SOCKET && Sender != INVALID_SOCKET,
+    ok(Receiver != INVALID_SOCKET && Sender != INVALID_SOCKET,
        "%s: socket setup failed with %d\n", Tag, WSAGetLastError());
-    if (Receiver == INVALID_SOCKET || Fence == INVALID_SOCKET || Sender == INVALID_SOCKET)
+    if (Receiver == INVALID_SOCKET || Sender == INVALID_SOCKET)
         goto Cleanup;
 
     if (DualStack)
@@ -184,13 +181,11 @@ TestSendMessageSize(BOOL DualStack, BOOL SocketOption, DWORD SegmentSize, int To
            Tag, Result, Result == SOCKET_ERROR ? WSAGetLastError() : 0, Bytes);
     }
 
-    CheckSegments(Receiver, Sender, Fence, &FenceAddress, DualStack, Expected, Lengths, Tag);
+    CheckSegments(Receiver, Expected, Lengths, Tag);
 
 Cleanup:
     if (Receiver != INVALID_SOCKET)
         closesocket(Receiver);
-    if (Fence != INVALID_SOCKET)
-        closesocket(Fence);
     if (Sender != INVALID_SOCKET)
         closesocket(Sender);
 }
