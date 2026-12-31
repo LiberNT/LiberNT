@@ -76,7 +76,7 @@ CheckString(
     ok(String->MaximumLength == MaximumLength, "string %lu has room 0x%x, expected 0x%x\n",
        Index, String->MaximumLength, MaximumLength);
     ok((PUCHAR)String->Buffer == (PUCHAR)Parameters + *Offset, "string %lu is at 0x%Ix, expected 0x%Ix\n",
-       Index, (SIZE_T)((PUCHAR)String->Buffer - (PUCHAR)Parameters), *Offset);
+       Index, (size_t)((SIZE_T)((PUCHAR)String->Buffer - (PUCHAR)Parameters)), (size_t)(*Offset));
     *Offset += ALIGN_UP_BY(Space, sizeof(PVOID));
 }
 

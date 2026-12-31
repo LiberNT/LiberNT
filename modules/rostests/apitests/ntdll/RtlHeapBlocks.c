@@ -51,7 +51,7 @@ CheckNewHeap(
     PVOID Heap;
 
     Heap = RtlCreateHeap(0, NULL, Reserve, Commit, NULL, NULL);
-    ok(Heap != NULL, "Reserve 0x%Ix commit 0x%Ix: no heap\n", Reserve, Commit);
+    ok(Heap != NULL, "Reserve 0x%Ix commit 0x%Ix: no heap\n", (size_t)Reserve, (size_t)Commit);
     if (!Heap)
         return;
 
@@ -61,9 +61,9 @@ CheckNewHeap(
     ok(Entry.DataAddress == Heap, "Region at %p, heap %p\n", Entry.DataAddress, Heap);
     ok(Entry.Flags == RTL_HEAP_ENTRY_REGION, "Flags 0x%x\n", Entry.Flags);
     ok(Entry.Segment.CommittedSize == ExpectedCommit, "Reserve 0x%Ix commit 0x%Ix: committed 0x%lx, expected 0x%lx\n",
-       Reserve, Commit, Entry.Segment.CommittedSize, ExpectedCommit);
+       (size_t)Reserve, (size_t)Commit, Entry.Segment.CommittedSize, ExpectedCommit);
     ok(Entry.Segment.CommittedSize + Entry.Segment.UnCommittedSize == ExpectedReserve,
-       "Reserve 0x%Ix commit 0x%Ix: reserved 0x%lx, expected 0x%lx\n", Reserve, Commit,
+       "Reserve 0x%Ix commit 0x%Ix: reserved 0x%lx, expected 0x%lx\n", (size_t)Reserve, (size_t)Commit,
        Entry.Segment.CommittedSize + Entry.Segment.UnCommittedSize, ExpectedReserve);
     ok(OffsetIn(Heap, Entry.Segment.LastEntry) == ExpectedReserve, "Region ends at 0x%lx\n",
        OffsetIn(Heap, Entry.Segment.LastEntry));
@@ -143,12 +143,12 @@ START_TEST(RtlWalkHeap)
             break;
         ok(OffsetIn(Heap, Entry.DataAddress) == Steps[Index].Offset, "Step %lu: offset 0x%lx\n", Index,
            OffsetIn(Heap, Entry.DataAddress));
-        ok(Entry.DataSize == Steps[Index].Size, "Step %lu: size 0x%Ix\n", Index, Entry.DataSize);
+        ok(Entry.DataSize == Steps[Index].Size, "Step %lu: size 0x%Ix\n", Index, (size_t)Entry.DataSize);
         ok(Entry.OverheadBytes == Steps[Index].Overhead, "Step %lu: overhead 0x%x\n", Index, Entry.OverheadBytes);
         ok(Entry.Flags == Steps[Index].Flags, "Step %lu: flags 0x%x\n", Index, Entry.Flags);
         ok(Entry.SegmentIndex == 0, "Step %lu: segment %u\n", Index, Entry.SegmentIndex);
         if (Entry.Flags & RTL_HEAP_ENTRY_BLOCK)
-            ok(Entry.Block.Settable == 0x1234, "Step %lu: value 0x%Ix\n", Index, Entry.Block.Settable);
+            ok(Entry.Block.Settable == 0x1234, "Step %lu: value 0x%Ix\n", Index, (size_t)Entry.Block.Settable);
     }
     if (Index == RTL_NUMBER_OF(Steps))
         ok_ntstatus(RtlWalkHeap(Heap, &Entry), STATUS_NO_MORE_ENTRIES);

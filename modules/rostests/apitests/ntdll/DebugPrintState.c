@@ -72,7 +72,7 @@ do { \
     MessageSize = 0; \
     ok_ntstatus(Call, STATUS_SUCCESS); \
     ok(MessageCount == (Count), "%s: %lu messages\n", #Call, MessageCount); \
-    ok(MessageSize == (Size), "%s: size %Iu\n", #Call, MessageSize); \
+    ok(MessageSize == (Size), "%s: size %Iu\n", #Call, (size_t)MessageSize); \
     ok(NtCurrentTeb()->InDebugPrint == 0, "%s: InDebugPrint is still set\n", #Call); \
 } while (0)
 
@@ -154,7 +154,7 @@ TestPrompt(VOID)
 
     ok_ntstatus(Record.ExceptionCode, STATUS_BREAKPOINT);
     ok(Record.NumberParameters == 1, "%lu parameters\n", Record.NumberParameters);
-    ok(Record.ExceptionInformation[0] == 2, "service %Iu\n", Record.ExceptionInformation[0]);
+    ok(Record.ExceptionInformation[0] == 2, "service %Iu\n", (size_t)Record.ExceptionInformation[0]);
     ok_str(Response, "before");
 }
 

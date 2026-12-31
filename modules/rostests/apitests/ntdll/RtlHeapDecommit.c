@@ -98,7 +98,7 @@ TestMergedBlock(VOID)
         RtlFreeHeap(Heap, 0, Second);
         GetHeapState(Heap, &Uncommitted, &Free);
         ok((Uncommitted > PreviousUncommitted) == (Case == 1), "Case %lu: a range of 0x%Ix bytes, decommitted 0x%Ix\n",
-           Case, Total, Uncommitted - PreviousUncommitted);
+           Case, (size_t)Total, (size_t)(Uncommitted - PreviousUncommitted));
         ok(RtlDestroyHeap(Heap) == NULL, "Failed to destroy heap\n");
     }
 }
@@ -126,9 +126,9 @@ TestSeparateBlocks(VOID)
     for (Index = 1; Index < Count; Index += 2)
         RtlFreeHeap(Heap, 0, Blocks[Index]);
     GetHeapState(Heap, &Uncommitted, &Free);
-    ok(Free >= 32 * 128 * 1024, "Only 0x%Ix bytes are free\n", Free);
+    ok(Free >= 32 * 128 * 1024, "Only 0x%Ix bytes are free\n", (size_t)Free);
     ok(Uncommitted == PreviousUncommitted, "Separate blocks: decommitted 0x%Ix bytes\n",
-       Uncommitted - PreviousUncommitted);
+       (size_t)(Uncommitted - PreviousUncommitted));
     ok(RtlDestroyHeap(Heap) == NULL, "Failed to destroy heap\n");
 }
 
