@@ -1166,6 +1166,38 @@
         }
         return result + text(source.slice(last));
     };
+    /* the html, head and body elements a page may leave out */
+    const impliedTags = document => {
+        const inHead = new Set(["base", "basefont", "bgsound", "link", "meta", "noframes", "noscript", "script", "style", "template", "title"]);
+        let root = document.documentElement;
+        const top = [...document.childNodes].filter(node => node.nodeType !== 10);
+        const child = (...names) => [...root.children].find(e => names.includes(e.localName));
+        if (!root)
+            return;
+        if (!top.some(node => node.localName === "html")) {
+            root = document.createElement("html");
+            document.insertBefore(root, top[0]);
+            for (const node of top)
+                root.appendChild(node);
+        }
+        let head = child("head");
+        if (!head) {
+            head = document.createElement("head");
+            root.insertBefore(head, root.firstChild);
+            for (let node; (node = head.nextSibling) &&
+                           (node.nodeType === 1 ? inHead.has(node.localName) : node.nodeType === 8 || !node.data.trim());)
+                head.appendChild(node);
+        }
+        if (!child("body", "frameset")) {
+            const body = document.createElement("body");
+            const rest = [];
+            for (let node = head.nextSibling; node; node = node.nextSibling)
+                rest.push(node);
+            root.appendChild(body);
+            for (const node of rest)
+                body.appendChild(node);
+        }
+    };
     g.__lntLoad = (html, url, info) => {
         if (!URL) {
             URL = g.URL;
@@ -1185,6 +1217,8 @@
         const dom = __lntParseHTML(html);
         const window = dom.window;
         const document = dom.document;
+        if (browserPage)
+            impliedTags(document);
         conditionalComments(document);
         rawNoscript(document);
         colorDocument(document);

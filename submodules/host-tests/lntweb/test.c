@@ -1036,6 +1036,46 @@ TestSave(const char *Library, size_t LibraryLength, const char *Bootstrap, size_
 }
 
 static void
+TestImpliedTags(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    /* The documents Edge 159 builds from the same text on Windows 11 */
+    static const struct { const char *Html, *Document; } Pages[] =
+    {
+        { "<title>T</title><div id=o>a</div><script>1</script>",
+          "<html><head><title>T</title></head><body><div id=\"o\">a</div><script>1</script></body></html>" },
+        { "<!DOCTYPE html><meta charset=utf-8><style>p{}</style><p>a</p><script>1</script>",
+          "<html><head><meta charset=\"utf-8\"><style>p{}</style></head><body><p>a</p><script>1</script></body></html>" },
+        { "<!DOCTYPE html><html lang=en><title>T</title><p>a</p><script>1</script></html>",
+          "<html lang=\"en\"><head><title>T</title></head><body><p>a</p><script>1</script></body></html>" },
+        { "<html><head><title>T</title></head><p>a</p>b<script>1</script></html>",
+          "<html><head><title>T</title></head><body><p>a</p>b<script>1</script></body></html>" },
+        { "<head><script>1</script></head><body class=x><p>a</p></body>",
+          "<html><head><script>1</script></head><body class=\"x\"><p>a</p></body></html>" },
+        { "<script>1</script><p>a</p>", "<html><head><script>1</script></head><body><p>a</p></body></html>" },
+        { "<script>1</script><body class=x><p>a</p>",
+          "<html><head><script>1</script></head><body class=\"x\"><p>a</p></body></html>" },
+        { "text<script>1</script><p>a</p>",
+          "<html><head></head><body>text<script>1</script><p>a</p></body></html>" },
+        { "<html><body><p>a</p><script>1</script></body></html>",
+          "<html><head></head><body><p>a</p><script>1</script></body></html>" },
+    };
+
+    for (size_t Index = 0; Index < sizeof(Pages) / sizeof(Pages[0]); Index++)
+    {
+        JSRuntime *Runtime;
+        JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+        char *Value;
+
+        LoadPage(Runtime, Context, Pages[Index].Html, "http://test/", true);
+        Value = Query(Context, "document.documentElement.outerHTML");
+        CHECK(strcmp(Value, Pages[Index].Document) == 0, "the page %s became %s", Pages[Index].Html, Value);
+        free(Value);
+        Close(Runtime, Context);
+    }
+    CHECK(Reports == 0, "%d script errors in pages with implied tags", Reports);
+}
+
+static void
 TestEmptyPage(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
     JSRuntime *Runtime;
@@ -1279,6 +1319,7 @@ main(int argc, char **argv)
     TestBrowserPage(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestBrowserEvents(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestSave(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestImpliedTags(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestEmptyPage(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestScriptError(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestStyleChange(Library, LibraryLength, Bootstrap, BootstrapLength);
