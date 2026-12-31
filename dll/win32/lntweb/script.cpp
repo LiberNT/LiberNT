@@ -13,6 +13,7 @@
 #include "scriptscope.h"
 #include "scriptlimit.h"
 #include "scriptmodule.h"
+#include "scriptrejections.h"
 
 #include <objbase.h>
 #include <ntsecapi.h>
@@ -146,6 +147,7 @@ public:
 
     JSRuntime *Runtime = nullptr;
     JSContext *Context = nullptr;
+    LNTWEB_REJECTIONS Rejections = {};
     PageTimers Timers;
     ScriptLimit Task;
     ULONGLONG TimeLimit = LNTWEB_SCRIPT_TIME_LIMIT;
@@ -493,6 +495,12 @@ NativeReport(JSContext *Context, JSValueConst, int Count, JSValueConst *Argument
     if (Count >= 2)
         NotifyError(Owner(Context), Context, Arguments[1], "event");
     return JS_UNDEFINED;
+}
+
+static JSValue
+NativeRejections(JSContext *Context, JSValueConst, int, JSValueConst *)
+{
+    return LntWebTakeRejections(Context, &Owner(Context)->Rejections);
 }
 
 static JSValue
@@ -2105,6 +2113,7 @@ Script::Install()
         int Length;
     } Functions[] = {
         { "report", NativeReport, 1 },
+        { "rejections", NativeRejections, 0 },
         { "setTimer", NativeSetTimer, 2 },
         { "clearTimer", NativeClearTimer, 1 },
         { "messagePosted", NativeMessagePosted, 0 },
@@ -2296,6 +2305,8 @@ Script::DrainJobs()
             ReportException(JobContext, "promise job");
         Dirty = true;
     }
+    if (!Stopping && !LntWebTellRejections(Context, &Rejections))
+        ReportException(Context, "rejected promise");
 }
 
 void
@@ -2622,6 +2633,8 @@ Script::Run()
         JS_SetMemoryLimit(Runtime, LNTWEB_SCRIPT_MEMORY);
         JS_SetInterruptHandler(Runtime, Interrupt, this);
         JS_SetModuleLoaderFunc(Runtime, LntWebModuleName, LntWebModuleLoad, nullptr);
+        if (Info.Browser)
+            JS_SetHostPromiseRejectionTracker(Runtime, LntWebNoteRejection, &Rejections);
         Context = JS_NewContext(Runtime);
     }
     if (Context)
@@ -2739,8 +2752,13 @@ Script::Run()
     ReleaseSRWLockExclusive(&Requests->Lock);
     Cache->DropAhead();
     Gate.Remove(this);
+    if (Runtime)
+        JS_SetHostPromiseRejectionTracker(Runtime, nullptr, nullptr);
     if (Context)
+    {
+        JS_FreeValue(Context, LntWebTakeRejections(Context, &Rejections));
         JS_FreeContext(Context);
+    }
     if (Runtime)
         JS_FreeRuntime(Runtime);
     Context = nullptr;

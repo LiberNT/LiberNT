@@ -7,6 +7,7 @@
 
 #include "scriptscope.h"
 #include "scriptmodule.h"
+#include "scriptrejections.h"
 
 #include <quickjs.h>
 #include <stdbool.h>
@@ -27,6 +28,8 @@ typedef struct
 static int Failures;
 static int Reports;
 static TIMER Timers[MAX_TIMERS];
+static LNTWEB_REJECTIONS Rejections;
+static JSContext *Page;
 static char NavigateUrl[1024];
 static char NavigateMethod[16];
 static char NavigateBody[1024];
@@ -570,6 +573,7 @@ Drain(JSRuntime *Runtime)
 
     while (JS_ExecutePendingJob(Runtime, &Job) != 0)
         ;
+    CHECK(LntWebTellRejections(Page, &Rejections), "the page did not take its rejected promises");
 }
 
 static void
@@ -664,6 +668,15 @@ NativeScroll(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arg
     return Pair;
 }
 
+static JSValue
+NativeRejections(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
+{
+    (void)This;
+    (void)Count;
+    (void)Arguments;
+    return LntWebTakeRejections(Context, &Rejections);
+}
+
 static void
 Run(JSContext *Context, const char *Code)
 {
@@ -685,9 +698,10 @@ Open(JSRuntime **Runtime, const char *Library, size_t LibraryLength, const char 
     *Runtime = JS_NewRuntime();
     JS_SetMaxStackSize(*Runtime, 6 * 1024 * 1024);
     JS_SetModuleLoaderFunc(*Runtime, LntWebModuleName, LntWebModuleLoad, NULL);
-    Context = JS_NewContext(*Runtime);
+    Page = Context = JS_NewContext(*Runtime);
     Global = JS_GetGlobalObject(Context);
     Native = JS_NewObject(Context);
+    JS_SetPropertyStr(Context, Native, "rejections", JS_NewCFunction(Context, NativeRejections, "rejections", 0));
     JS_SetPropertyStr(Context, Native, "report", JS_NewCFunction(Context, NativeReport, "report", 1));
     JS_SetPropertyStr(Context, Native, "setTimer", JS_NewCFunction(Context, NativeSetTimer, "setTimer", 2));
     JS_SetPropertyStr(Context, Native, "clearTimer", JS_NewCFunction(Context, NativeClearTimer, "clearTimer", 1));
@@ -739,6 +753,8 @@ LoadPage(JSRuntime *Runtime, JSContext *Context, const char *Html, const char *U
     JSValue Result;
 
     JS_SetPropertyStr(Context, Arguments[2], "browser", JS_NewBool(Context, Browser));
+    if (Browser)
+        JS_SetHostPromiseRejectionTracker(Runtime, LntWebNoteRejection, &Rejections);
     Result = JS_Call(Context, Function, Global, 3, Arguments);
     CHECK(!JS_IsException(Result) && JS_ToBool(Context, Result) > 0, "__lntLoad failed for %s", Url);
     if (JS_IsException(Result))
@@ -765,6 +781,8 @@ Load(JSRuntime *Runtime, JSContext *Context, const char *Html, const char *Url)
 static void
 Close(JSRuntime *Runtime, JSContext *Context)
 {
+    JS_SetHostPromiseRejectionTracker(Runtime, NULL, NULL);
+    JS_FreeValue(Context, LntWebTakeRejections(Context, &Rejections));
     JS_FreeContext(Context);
     JS_FreeRuntime(Runtime);
 }
@@ -2040,6 +2058,65 @@ TestScriptLanguage(const char *Library, size_t LibraryLength, const char *Bootst
 }
 
 static void
+TestRejectedPromises(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    /* The expected values are those of Chromium 159 */
+    static const char Page[] =
+        "<!DOCTYPE html><html><body><script>"
+        "var log = [], late;"
+        "addEventListener('unhandledrejection', e => {"
+        "  log.push(['un', e instanceof PromiseRejectionEvent, e.cancelable, e.bubbles, e.promise instanceof Promise, String(e.reason), e.target === window].join());"
+        "  if (e.reason === 'in') e.promise.catch(() => {}); if (e.reason === 'stop') e.preventDefault(); });"
+        "addEventListener('rejectionhandled', e => log.push(['handled', e.cancelable, String(e.reason), e.promise === late].join()));"
+        "onunhandledrejection = e => log.push('on ' + String(e.reason));"
+        "addEventListener('error', e => log.push('error ' + e.message));"
+        "Promise.reject('one');"
+        "(async () => { throw new Error('two'); })();"
+        "Promise.reject('caught').catch(() => {});"
+        "{ const p = Promise.reject('same'); Promise.resolve().then(() => p.catch(() => {})); }"
+        "Promise.reject('in'); Promise.reject('stop');"
+        "late = Promise.reject('late');"
+        "setTimeout(() => setTimeout(() => { log.push('timer'); late.catch(() => log.push('caught late')); }, 0), 0);"
+        "</script></body></html>";
+    static const char DocumentPage[] =
+        "<!DOCTYPE html><html><body><script>"
+        "var log = []; window.onunhandledrejection = function () { log.push('on'); };"
+        "(async () => { throw new Error('one'); })();"
+        "</script></body></html>";
+    static const struct { const char *Code, *Expected; } Cases[] = {
+        { "log.join('|')",
+          "un,true,true,false,true,one,true|on one|un,true,true,false,true,Error: two,true|on Error: two|un,true,true,false,true,in,true|on in|"
+          "un,true,true,false,true,stop,true|on stop|un,true,true,false,true,late,true|on late|timer|caught late|handled,false,late,true" },
+        { "[() => new PromiseRejectionEvent('x'), () => new PromiseRejectionEvent('x', { reason: 1 })].map(f => { try { f(); return 'made'; } catch (e) { return e.name; } }).join()",
+          "TypeError,TypeError" },
+        { "(() => { const e = new PromiseRejectionEvent('x', { promise: late, reason: 5 }); return e.reason + ' ' + (e.promise === late); })()", "5 true" },
+        { "typeof onunhandledrejection + ' ' + onrejectionhandled", "function null" },
+    };
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char *Value;
+    size_t Index;
+
+    LoadPage(Runtime, Context, Page, "http://test/", true);
+    for (Index = 0; Index < sizeof(Cases) / sizeof(Cases[0]); Index++)
+    {
+        Value = Query(Context, Cases[Index].Code);
+        CHECK(strcmp(Value, Cases[Index].Expected) == 0, "%s gave %s", Cases[Index].Code, Value);
+        free(Value);
+    }
+    CHECK(Reports == 3, "%d errors reported", Reports);
+    Close(Runtime, Context);
+
+    Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    Load(Runtime, Context, DocumentPage, "http://test/");
+    Value = Query(Context, "log.length");
+    CHECK(strcmp(Value, "0") == 0, "the MSHTML document saw a rejected promise");
+    CHECK(Reports == 0, "%d errors reported in the MSHTML document", Reports);
+    free(Value);
+    Close(Runtime, Context);
+}
+
+static void
 TestTagProperties(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
     static const char Page[] = "<!DOCTYPE html><html><head></head><body><ul type=disc><li value=4>a</ul><ol start=3 compact></ol><div align=center>x</div><hr>"
@@ -2980,6 +3057,7 @@ main(int argc, char **argv)
     TestScriptEvents(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestObservers(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestScriptLanguage(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestRejectedPromises(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestTagProperties(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestPageSelectors(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestElementProperties(Library, LibraryLength, Bootstrap, BootstrapLength);

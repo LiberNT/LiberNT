@@ -4443,7 +4443,18 @@
             eventClass("AnimationEvent", g.Event, { animationName: "", elapsedTime: 0, pseudoElement: "" });
             eventClass("TransitionEvent", g.Event, { propertyName: "", elapsedTime: 0, pseudoElement: "" });
             eventClass("ErrorEvent", g.Event, { message: "", filename: "", lineno: 0, colno: 0, error: null });
-            eventClass("PromiseRejectionEvent", g.Event, { promise: null, reason: undefined });
+            define("PromiseRejectionEvent", class PromiseRejectionEvent extends g.Event {
+                #promise; #reason;
+                constructor(type, init) {
+                    if (init?.promise === undefined)
+                        throw new TypeError("PromiseRejectionEvent needs a promise");
+                    super(type, init);
+                    this.#promise = init.promise;
+                    this.#reason = init.reason;
+                }
+                get promise() { return this.#promise; }
+                get reason() { return this.#reason; }
+            });
 
             const targetHandler = (proto, type) => {
                 const handlers = new WeakMap();
@@ -4460,6 +4471,51 @@
                         handlers.set(this, entry);
                         this.addEventListener(type, entry.call);
                     } });
+            };
+            targetHandler(g, "unhandledrejection");
+            targetHandler(g, "rejectionhandled");
+            const rejected = new Map(), toldRejections = new WeakSet(), handledLater = [];
+            let rejectionTimer = false, toldNow = null;
+            const noteRejections = () => {
+                for (const [promise, reason, handled] of N.rejections()) {
+                    if (!handled)
+                        rejected.set(promise, reason);
+                    else if (promise === toldNow)
+                        toldNow = null;
+                    else if (!rejected.delete(promise) && toldRejections.delete(promise))
+                        handledLater.push([promise, reason]);
+                }
+            };
+            const rejectionEvent = (type, promise, reason) =>
+                g.dispatchEvent(new g.PromiseRejectionEvent(type, { cancelable: type === "unhandledrejection", promise, reason }));
+            const tellRejections = () => {
+                rejectionTimer = false;
+                for (const [promise, reason] of [...rejected]) {
+                    noteRejections();
+                    if (!rejected.delete(promise))
+                        continue;
+                    toldNow = promise;
+                    const shown = rejectionEvent("unhandledrejection", promise, reason);
+                    noteRejections();
+                    if (!toldNow)
+                        continue;
+                    toldNow = null;
+                    toldRejections.add(promise);
+                    if (shown) {
+                        let text = "a value without a text", stack = "";
+                        try { text = String(reason); stack = reason?.stack ? "\n" + reason.stack : ""; } catch (e) {}
+                        N.report("Uncaught (in promise) " + text + stack);
+                    }
+                }
+                for (const [promise, reason] of handledLater.splice(0))
+                    rejectionEvent("rejectionhandled", promise, reason);
+            };
+            g.__lntRejections = () => {
+                noteRejections();
+                if ((rejected.size || handledLater.length) && !rejectionTimer) {
+                    rejectionTimer = true;
+                    addTimer(tellRejections, 0, [], false);
+                }
             };
             const signals = new WeakMap(), MAKE = {};
             const abortSignal = (signal, reason) => {
