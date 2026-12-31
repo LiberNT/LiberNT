@@ -1014,7 +1014,7 @@
 @ stdcall -version=0x600+ RtlGetLocaleFileMappingAddress(ptr ptr ptr)
 @ stdcall RtlGetLengthWithoutLastFullDosOrNtPathElement(long ptr ptr)
 ; Yes, Microsoft really misspelled this one!
-@ stdcall RtlGetLengthWithoutTrailingPathSeperators(long ptr ptr) RtlGetLengthWithoutTrailingPathSeparators
+@ stdcall RtlGetLengthWithoutTrailingPathSeperators(long ptr ptr)
 @ stdcall RtlGetLongestNtPathLength()
 @ stdcall -arch=i386 RtlGetNativeSystemInformation(long ptr long ptr) NtWow64GetNativeSystemInformation
 @ stdcall -arch=x86_64,arm,ppc RtlGetNativeSystemInformation(long long long long) NtQuerySystemInformation
@@ -2201,3 +2201,4 @@
 @ stdcall RtlLengthSidAsUnicodeString(ptr ptr)
 @ stdcall RtlCrc32(ptr long long)
 @ stdcall RtlCrc64(ptr long int64)
+@ stdcall -version=0xa00+ RtlAreLongPathsEnabled()

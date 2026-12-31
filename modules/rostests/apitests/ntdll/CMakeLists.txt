@@ -361,6 +361,7 @@ list(APPEND SOURCE
     RtlSecurityObjects.c
     RtlSystemVolumeFolder.c
     RtlRXact.c
+    RtlPathNames.c
     RtlPrivileges.c
     RtlSecurityDescriptor.c
     RtlAcl.c

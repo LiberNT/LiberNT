@@ -438,6 +438,7 @@ extern void func_TpActivationContext(void);
 extern void func_RtlSecurityObjects(void);
 extern void func_RtlSystemVolumeFolder(void);
 extern void func_RtlRXact(void);
+extern void func_RtlPathNames(void);
 extern void func_RtlPrivileges(void);
 extern void func_RtlSecurityDescriptor(void);
 extern void func_RtlAcl(void);
@@ -905,6 +906,7 @@ const struct test winetest_testlist[] =
     { "RtlSecurityObjects", func_RtlSecurityObjects },
     { "RtlSystemVolumeFolder", func_RtlSystemVolumeFolder },
     { "RtlRXact", func_RtlRXact },
+    { "RtlPathNames",                                  func_RtlPathNames },
     { "RtlPrivileges", func_RtlPrivileges },
     { "RtlSecurityDescriptor", func_RtlSecurityDescriptor },
     { "RtlAcl", func_RtlAcl },

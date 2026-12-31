@@ -12,7 +12,7 @@
 68 stdcall -version=0x600+ EtwEventWrite(int64 ptr long ptr) ChpeEtwEventWrite
 74 stdcall -version=0x600+ EtwEventWriteTransfer(int64 ptr ptr ptr long ptr) ChpeEtwEventWriteTransfer
 1922 cdecl __C_specific_handler(ptr long ptr ptr) ChpeCSpecificHandler
-2089 stdcall ChpeDispatchExceptionNative(ptr ptr)
+2090 stdcall ChpeDispatchExceptionNative(ptr ptr)
 108 stdcall KiUserExceptionDispatcher(ptr ptr) ChpeKiUserExceptionDispatcher
 111 stdcall LdrAccessResource(ptr ptr ptr ptr) ChpeLdrAccessResource
 114 stdcall LdrAddRefDll(long ptr) ChpeLdrAddRefDll
@@ -217,8 +217,8 @@
 1923 cdecl __chkstk() ChpeChkStk
 1937 cdecl _local_unwind(ptr ptr) ChpeLocalUnwind
 2007 cdecl memcpy(ptr ptr long) ChpeMemcpy
-2090 stdcall ChpeEmulationDispatch(ptr)
-2091 cdecl __chkstk_arm64ec()
+2091 stdcall ChpeEmulationDispatch(ptr)
+2092 cdecl __chkstk_arm64ec()
 1368 stdcall RtlWow64GetThreadSelectorEntry(ptr ptr long ptr) ChpeRtlWow64GetThreadSelectorEntry
 
 285 stdcall NtCreateThread(ptr long ptr long ptr ptr ptr long) ChpeNtCreateThread
@@ -2097,4 +2097,5 @@
 2086 stdcall RtlLengthSidAsUnicodeString(ptr ptr) ChpeAutoRtlLengthSidAsUnicodeString
 2087 stdcall RtlCrc32(ptr long long) ChpeAutoRtlCrc32
 2088 stdcall RtlCrc64(ptr long int64) ChpeAutoRtlCrc64
+2089 stdcall -version=0xa00+ RtlAreLongPathsEnabled() ChpeAutoRtlAreLongPathsEnabled
 # END typed bridge wrappers
