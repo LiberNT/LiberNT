@@ -649,7 +649,7 @@ AfdConnectedSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
     {
         PAFD_SEND_INFO_UDP SendReq;
 
-        FCB->EventSelectDisabled &= ~AFD_EVENT_SEND;
+        AfdReenableEventSelect(FCB, AFD_EVENT_SEND);
         PTDI_CONNECTION_INFORMATION TargetAddress;
 
         if (FCB->SendClosed)
@@ -795,7 +795,7 @@ AfdConnectedSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         FCB->PollState &= ~AFD_EVENT_SEND;
         if (Immediate)
         {
-            FCB->EventSelectDisabled &= ~AFD_EVENT_SEND;
+            AfdReenableEventSelect(FCB, AFD_EVENT_SEND);
             UnlockBuffers(SendReq->BufferArray, SendReq->BufferCount, FALSE);
             return UnlockAndMaybeComplete(FCB, STATUS_CANT_WAIT, Irp, 0);
         }
@@ -820,7 +820,7 @@ AfdConnectedSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
             /* Immediate sends fail if we can send nothing */
             if (Immediate)
             {
-                FCB->EventSelectDisabled &= ~AFD_EVENT_SEND;
+                AfdReenableEventSelect(FCB, AFD_EVENT_SEND);
                 UnlockBuffers( SendReq->BufferArray, SendReq->BufferCount, FALSE );
                 return UnlockAndMaybeComplete( FCB, STATUS_CANT_WAIT, Irp, 0 );
             }
@@ -875,7 +875,7 @@ AfdConnectedSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
     }
 
     if (TotalBytesCopied < SendLength)
-        FCB->EventSelectDisabled &= ~AFD_EVENT_SEND;
+        AfdReenableEventSelect(FCB, AFD_EVENT_SEND);
 
     /* An urgent send that may wait completes with the transport's send, which follows what it looped back */
     if (Immediate || (TotalBytesCopied == SendLength && !(SendReq->TdiFlags & TDI_SEND_EXPEDITED)))
@@ -1136,7 +1136,7 @@ AfdPacketSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
 
     if( !SocketAcquireStateLock( FCB ) ) return LostSocket( Irp );
 
-    FCB->EventSelectDisabled &= ~AFD_EVENT_SEND;
+    AfdReenableEventSelect(FCB, AFD_EVENT_SEND);
 
     /* Check that the socket is bound */
     if( FCB->SharedData.State != SOCKET_STATE_BOUND &&

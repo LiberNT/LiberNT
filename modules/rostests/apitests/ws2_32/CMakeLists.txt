@@ -3,6 +3,7 @@ list(APPEND SOURCE
     AsyncSelectThreads.c
     BufferedRecv.c
     EventSelectPending.c
+    EventSelectRecorded.c
     SocketHandleInherit.c
     OverlappedResultApc.c
     RefusedConnectClose.c

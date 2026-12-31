@@ -297,6 +297,7 @@ typedef struct _AFD_FCB {
     PKEVENT EventSelect;
     DWORD EventSelectTriggers;
     DWORD EventSelectDisabled;
+    DWORD EventSelectRecorded;
     UNICODE_STRING TdiDeviceName;
     PVOID Context;
     DWORD PollState;
@@ -325,6 +326,15 @@ typedef struct _AFD_FCB {
     PIRP SuperAcceptIrp;
     PFILE_OBJECT SuperAcceptListener;
 } AFD_FCB, *PAFD_FCB;
+
+static __inline VOID
+AfdReenableEventSelect(PAFD_FCB FCB, DWORD Events)
+{
+    ASSERT(FCB->Mutex.OwnerThread == KeGetCurrentThread());
+
+    FCB->EventSelectDisabled &= ~Events;
+    FCB->EventSelectRecorded &= ~Events;
+}
 
 /* bind.c */
 
