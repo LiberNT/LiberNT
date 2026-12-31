@@ -8,6 +8,8 @@
 #pragma once
 
 #include <litehtml.h>
+#include <litehtml/render_item.h>
+#include <vector>
 
 #define LNTWEB_PAGE_CSS \
     "noscript { display: none !important }\n" \
@@ -36,6 +38,18 @@ GenericFace(const std::string &Family)
     if (Family == "monospace")
         return L"Courier New";
     return nullptr;
+}
+
+inline std::vector<litehtml::position>
+LineBoxes(const litehtml::element::ptr &Element)
+{
+    std::vector<litehtml::position> Boxes;
+
+    std::shared_ptr<litehtml::render_item> Item = Element ? Element->get_render_item() : nullptr;
+
+    if (Item)
+        Item->get_rendering_boxes([&Boxes](const litehtml::position &Box) { Boxes.push_back(Box); }, false);
+    return Boxes;
 }
 
 inline bool

@@ -341,6 +341,38 @@ NativeTypeofUnknown(JSContext *Context, JSValueConst This, int Count, JSValueCon
     return JS_DupValue(Context, Arguments[0]);
 }
 
+static char BoxId[2][16];
+
+static JSValue
+NativeMeasure(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
+{
+    (void)This;
+    (void)Count;
+    (void)Arguments;
+    return JS_ParseJSON(Context, "[0,25,16]", 9, "measure");
+}
+
+static JSValue
+NativeBox(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
+{
+    static const char *const Boxes[] =
+    {
+        "[30,40,116,66,5,5,true,false,\"Arial\",16,\"#000000\",false,[30,40,80,20,30,60,116,46]]",
+        "[7,9,50,20,0,0,false,false,\"Arial\",16,\"#000000\",true,[7,9,50,20]]",
+    };
+    const char *Id = Count ? JS_ToCString(Context, Arguments[0]) : NULL;
+    JSValue Result = JS_NULL;
+
+    (void)This;
+    for (size_t i = 0; Id && i < sizeof(Boxes) / sizeof(Boxes[0]); i++)
+    {
+        if (BoxId[i][0] && !strcmp(BoxId[i], Id))
+            Result = JS_ParseJSON(Context, Boxes[i], strlen(Boxes[i]), "box");
+    }
+    JS_FreeCString(Context, Id);
+    return Result;
+}
+
 static JSValue
 NativeState(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
 {
@@ -509,6 +541,8 @@ Open(JSRuntime **Runtime, const char *Library, size_t LibraryLength, const char 
     for (size_t i = 0; i < sizeof(Unused) / sizeof(Unused[0]); i++)
         JS_SetPropertyStr(Context, Native, Unused[i], JS_NewCFunction(Context, NativeNothing, Unused[i], 0));
     JS_SetPropertyStr(Context, Native, "scroll", JS_NewCFunction(Context, NativeScroll, "scroll", 2));
+    JS_SetPropertyStr(Context, Native, "measure", JS_NewCFunction(Context, NativeMeasure, "measure", 0));
+    JS_SetPropertyStr(Context, Native, "box", JS_NewCFunction(Context, NativeBox, "box", 1));
     JS_SetPropertyStr(Context, Native, "hostMethod", JS_NewCFunction(Context, NativeHostMethod, "hostMethod", 1));
     JS_SetPropertyStr(Context, Native, "deleteHook", JS_NewCFunction(Context, NativeDeleteHook, "deleteHook", 2));
     JS_SetPropertyStr(Context, Native, "typeofUnknown", JS_NewCFunction(Context, NativeTypeofUnknown, "typeofUnknown", 1));
@@ -1127,6 +1161,57 @@ TestStyleChange(const char *Library, size_t LibraryLength, const char *Bootstrap
 }
 
 static void
+TestRects(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char Rects[] =
+        "(function (e) { var s = function (r) { return [r.x, r.y, r.left, r.top, r.right, r.bottom, r.width, r.height].join() };"
+        " var l = e.getClientRects(), t = s(e.getBoundingClientRect()) + '/' + l.length;"
+        " for (var i = 0; i < l.length; i++) t += ' ' + s(l.item(i)); return t + ' ' + l.item(l.length); })";
+    /* The page is scrolled down by 25; Edge 159 on Windows 11 gives these values for the same boxes */
+    static const struct { const char *Element, *Wanted; } Checks[] =
+    {
+        { "document.getElementById('a')", "30,15,30,15,146,81,116,66/2 30,15,30,15,110,35,80,20 30,35,30,35,146,81,116,46 null" },
+        { "document.getElementById('b')", "7,9,7,9,57,29,50,20/1 7,9,7,9,57,29,50,20 null" },
+        { "document.getElementById('c')", "0,0,0,0,0,0,0,0/0 null" },
+        { "document.createElement('div')", "0,0,0,0,0,0,0,0/0 null" },
+    };
+    static const char Changed[] = "String(__lntMeasureCheck())";
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char Code[1024], *Value;
+
+    LoadPage(Runtime, Context, "<html><body><a id=a>a</a><p id=b>b</p><p id=c style='display:none'>c</p></body></html>",
+             "http://test/", true);
+    for (int i = 0; i < 2; i++)
+    {
+        Value = ViewId(Context, i ? "b" : "a");
+        snprintf(BoxId[i], sizeof(BoxId[i]), "%s", Value);
+        free(Value);
+    }
+    for (size_t i = 0; i < sizeof(Checks) / sizeof(Checks[0]); i++)
+    {
+        snprintf(Code, sizeof(Code), "%s(%s)", Rects, Checks[i].Element);
+        Value = Query(Context, Code);
+        CHECK(strcmp(Value, Checks[i].Wanted) == 0, "the rectangles of %s are %s", Checks[i].Element, Value);
+        free(Value);
+    }
+    for (int i = 0; i < 2; i++)
+    {
+        Value = Query(Context, Changed);
+        CHECK(strcmp(Value, "true") == 0, "a changed page is not measured: %s", Value);
+        free(Value);
+        Run(Context, "__lntRenderCheck()");
+        Value = Query(Context, Changed);
+        CHECK(strcmp(Value, "false") == 0, "an unchanged page is measured again: %s", Value);
+        free(Value);
+        Run(Context, "document.getElementById('a').style.width = '9px'; __lntRenderCheck()");
+    }
+    CHECK(Reports == 0, "%d script errors while reading rectangles", Reports);
+    memset(BoxId, 0, sizeof(BoxId));
+    Close(Runtime, Context);
+}
+
+static void
 TestScriptError(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
     static const char LongPage[] =
@@ -1321,6 +1406,7 @@ main(int argc, char **argv)
     TestSave(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestImpliedTags(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestEmptyPage(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestRects(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestScriptError(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestStyleChange(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestReplacedFunctions(Library, LibraryLength, Bootstrap, BootstrapLength);

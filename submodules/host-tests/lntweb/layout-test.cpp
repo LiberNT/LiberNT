@@ -361,6 +361,27 @@ TestClearFields()
 }
 
 static void
+TestLineBoxes()
+{
+    TestContainer Container;
+    litehtml::document::ptr Document =
+        Load(Container, PAGE("<div style='width:100px'>aaa <a id=a>bbbb cccc</a></div><div id=b style='padding:3px;border:5px solid'>b</div>"));
+    auto Boxes = [&Document](const char *Selector) {
+        std::string Text;
+        for (const auto &Box : lntweb::LineBoxes(Document->root()->select_one(Selector)))
+            Text += std::to_string((int)Box.x) + "," + std::to_string((int)Box.y) + "," + std::to_string((int)Box.width) + "," +
+                    std::to_string((int)Box.height) + ";";
+        return Text;
+    };
+
+    if (Boxes("#a") != "40,0,40,20;0,20,40,20;" || Boxes("#b") != "0,40,1000,36;")
+    {
+        printf("line boxes: %s and %s\n", Boxes("#a").c_str(), Boxes("#b").c_str());
+        Failures++;
+    }
+}
+
+static void
 Dump(const litehtml::element::ptr &Element, int Depth)
 {
     litehtml::position Box = Element->get_placement();
@@ -401,6 +422,7 @@ main(int argc, char **argv)
     TestPrefixedMask();
     TestClearFields();
     TestGenericFaces();
+    TestLineBoxes();
     printf("lntweb.layout: %d failures\n", Failures);
     return Failures ? 1 : 0;
 }

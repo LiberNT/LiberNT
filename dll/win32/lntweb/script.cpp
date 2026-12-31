@@ -126,6 +126,7 @@ public:
     ULONGLONG Clock() const { return TickClock ? Ticks : GetTickCount64(); }
     bool Dirty = false;
     std::string LastHtml;
+    std::string MeasuredHtml;
     std::shared_ptr<LayoutSnapshot> Snapshot;
     DocumentInfo Info;
 
@@ -1202,11 +1203,18 @@ NativeEvalModule(JSContext *Context, JSValueConst, int Count, JSValueConst *Argu
 void
 Script::Measure()
 {
-    JSValue Value = CallGlobal("__lntSerialize", 0, nullptr);
-    std::string Text = JS_IsString(Value) ? ToString(Context, Value) : std::string();
+    JSValue Changed = CallGlobal("__lntMeasureCheck", 0, nullptr);
+    const std::string &Text = MeasuredHtml;
     bool Current;
 
-    JS_FreeValue(Context, Value);
+    if (MeasuredHtml.empty() || JS_IsUndefined(Changed) || JS_ToBool(Context, Changed) != 0)
+    {
+        JSValue Value = CallGlobal("__lntSerialize", 0, nullptr);
+
+        MeasuredHtml = JS_IsString(Value) ? ToString(Context, Value) : std::string();
+        JS_FreeValue(Context, Value);
+    }
+    JS_FreeValue(Context, Changed);
     if (Text.empty() || !Snapshot)
         return;
     AcquireSRWLockShared(&Snapshot->Lock);
@@ -1293,6 +1301,15 @@ NativeBox(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
     JS_SetPropertyUint32(Context, Result, 8, JS_NewStringLen(Context, Box.FontFamily.data(), Box.FontFamily.size()));
     JS_SetPropertyUint32(Context, Result, 9, JS_NewFloat64(Context, Box.FontSize));
     JS_SetPropertyUint32(Context, Result, 10, JS_NewStringLen(Context, Box.Color.data(), Box.Color.size()));
+    JS_SetPropertyUint32(Context, Result, 11, JS_NewBool(Context, Box.InFixed));
+    JSValue Lines = JS_NewArray(Context);
+    uint32_t Next = 0;
+    for (const auto &Line : Box.Lines)
+    {
+        for (double Part : { (double)Line.x, (double)Line.y, (double)Line.width, (double)Line.height })
+            JS_SetPropertyUint32(Context, Lines, Next++, JS_NewFloat64(Context, Part));
+    }
+    JS_SetPropertyUint32(Context, Result, 12, Lines);
     return Result;
 }
 

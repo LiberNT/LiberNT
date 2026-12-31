@@ -243,6 +243,7 @@ struct ElementBox
     double Height = 0;
     double BorderLeft = 0;
     double BorderTop = 0;
+    std::vector<litehtml::position> Lines;
     bool Positioned = false;
     bool Fixed = false;
     bool InFixed = false;

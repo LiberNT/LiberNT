@@ -1913,16 +1913,31 @@
                 }
                 return r;
             };
-            if (!E.getBoundingClientRect) E.getBoundingClientRect = function () { return legacyRect(this, hostProto({ x: 0, y: 0, top: 0, left: 0, right: 100, bottom: 20, width: 100, height: 20 }, "ClientRect")); };
-            else {
-                const rect = E.getBoundingClientRect;
-                E.getBoundingClientRect = ({ getBoundingClientRect() { return legacyRect(this, hostProto(rect.call(this), "ClientRect")); } }).getBoundingClientRect;
-            }
+            /* FIXME: transforms are not applied */
+            const clientRects = (el, whole) => {
+                const scroll = N.measure(), box = boxOf(el);
+                if (!box)
+                    return [];
+                const parts = whole || !box[12].length ? box.slice(0, 4) : box[12], rects = [];
+                for (let i = 0; i < parts.length; i += 4) {
+                    const [x, y, width, height] = [parts[i] - (box[11] ? 0 : scroll[0]), parts[i + 1] - (box[11] ? 0 : scroll[1]), parts[i + 2], parts[i + 3]];
+                    rects.push(legacyRect(el, hostProto({ x, y, top: y, left: x, right: x + width, bottom: y + height, width, height }, "ClientRect")));
+                }
+                return rects;
+            };
+            E.getBoundingClientRect = ({ getBoundingClientRect() {
+                return clientRects(this, true)[0] ||
+                       legacyRect(this, hostProto({ x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }, "ClientRect"));
+            } }).getBoundingClientRect;
             if (!E.getClientRects) E.getClientRects = function () {
-                const r = this.getBoundingClientRect();
-                if (documentMode(this.ownerDocument || g.document) >= 9)
-                    return hostProto(this.isConnected ? [r] : [], "ClientRectList");
-                return tagged({ 0: r, length: 1, item: i => +i === 0 ? r : null }, "IHTMLRectCollection");
+                const rects = clientRects(this, false), item = i => rects[+i || 0] || null;
+                if (documentMode(this.ownerDocument || g.document) >= 9) {
+                    const list = hostProto(rects.slice(), "ClientRectList");
+                    if (typeof list.item !== "function")
+                        Object.defineProperty(list, "item", { configurable: true, writable: true, value: item });
+                    return list;
+                }
+                return tagged(Object.assign({ length: rects.length, item }, rects), "IHTMLRectCollection");
             };
             E.scrollIntoView = function (alignTop) { scrollToElement(this, alignTop); };
             let focused = null;
@@ -13606,7 +13621,7 @@
     const renderWatch = doc => {
         let watch = renderWatches.get(doc);
         if (!watch) {
-            watch = { observer: null, version: 0, rendered: -1, state: null };
+            watch = { observer: null, version: 0, seen: {} };
             try {
                 watch.observer = new renderObserverClass(records => { watch.version += records.length; });
                 watch.observer.observe(doc, { attributes: true, childList: true, subtree: true, characterData: true });
@@ -13694,7 +13709,7 @@
             watch.observer.takeRecords();
         return html;
     };
-    g.__lntRenderCheck = () => {
+    const changedSince = name => {
         if (!document.documentElement)
             return true;
         const watch = renderWatch(document);
@@ -13704,9 +13719,10 @@
         let fragment = "";
         try { fragment = pageUrl.hash; } catch (e) {}
         const state = fragment + "" + renderState(document);
-        const changed = watch.version !== watch.rendered || state !== watch.state;
-        watch.rendered = watch.version;
-        watch.state = state;
-        return changed;
+        const last = watch.seen[name];
+        watch.seen[name] = { version: watch.version, state };
+        return !last || last.version !== watch.version || last.state !== state;
     };
+    g.__lntRenderCheck = () => changedSince("render");
+    g.__lntMeasureCheck = () => changedSince("measure");
 })();

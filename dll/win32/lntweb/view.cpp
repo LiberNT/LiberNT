@@ -196,6 +196,24 @@ AddBoxes(const litehtml::element::ptr &Element, bool InFixed, std::vector<Elemen
             Box.Height = Place.height + Padding.height() + Border.height();
             Box.BorderLeft = Border.left;
             Box.BorderTop = Border.top;
+            if (Element->css().get_display() == litehtml::display_inline)
+                Box.Lines = LineBoxes(Element);
+            if (!Box.Lines.empty())
+            {
+                double Right = Box.Lines[0].right(), Bottom = Box.Lines[0].bottom();
+
+                Box.X = Box.Lines[0].x;
+                Box.Y = Box.Lines[0].y;
+                for (const auto &Line : Box.Lines)
+                {
+                    Box.X = std::min(Box.X, (double)Line.x);
+                    Box.Y = std::min(Box.Y, (double)Line.y);
+                    Right = std::max(Right, (double)Line.right());
+                    Bottom = std::max(Bottom, (double)Line.bottom());
+                }
+                Box.Width = Right - Box.X;
+                Box.Height = Bottom - Box.Y;
+            }
             Box.Positioned = Element->css().get_position() != litehtml::element_position_static;
             Box.Fixed = Own;
             Box.InFixed = Fixed;
