@@ -35,18 +35,16 @@ BOOL WINAPI CloseHandle(HANDLE Object)
     return TRUE;
 }
 
-ULONG_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine)
+LONG NTAPI DwmKmAttach(ULONG_PTR Param)
+{
+    ((DWM_ATTACH *)Param)->hWake = WAKE_EVENT;
+    return STATUS_SUCCESS;
+}
+
+LONG NTAPI DwmKmGetFrame(ULONG_PTR Param)
 {
     PDWM_FRAME_HEADER Header = (PDWM_FRAME_HEADER)Param;
     PDWM_WIN Wins;
-
-    if (Routine == DWM_ROUTINE_ATTACH)
-    {
-        ((DWM_ATTACH *)Param)->hWake = WAKE_EVENT;
-        return STATUS_SUCCESS;
-    }
-    if (Routine != DWM_ROUTINE_GETFRAME)
-        return STATUS_SUCCESS;
 
     Fetches++;
     memset(Header, 0, sizeof(*Header));

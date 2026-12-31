@@ -22,18 +22,16 @@ static BOOL ReadPending, Stopped;
 
 DPT_BANK g_DwmPresentTrace;
 
-ULONG_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine)
+LONG NTAPI DwmKmAttach(ULONG_PTR Param)
+{
+    ((DWM_ATTACH *)Param)->hWake = WAKE_EVENT;
+    return STATUS_SUCCESS;
+}
+
+LONG NTAPI DwmKmGetFrame(ULONG_PTR Param)
 {
     PDWM_FRAME_HEADER Header = (PDWM_FRAME_HEADER)Param;
     PDWM_WIN Window;
-
-    if (Routine == DWM_ROUTINE_ATTACH)
-    {
-        ((DWM_ATTACH *)Param)->hWake = WAKE_EVENT;
-        return STATUS_SUCCESS;
-    }
-    if (Routine != DWM_ROUTINE_GETFRAME)
-        return STATUS_SUCCESS;
 
     Stopped |= ++Fetches >= MaxFetches;
     memset(Header, 0, sizeof(*Header));

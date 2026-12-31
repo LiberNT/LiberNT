@@ -396,9 +396,8 @@ NTSTATUS APIENTRY D3DKMTLock(D3DKMT_LOCK *Lock)
 
 NTSTATUS APIENTRY D3DKMTUnlock(const D3DKMT_UNLOCK *Unlock) { Locked--; return STATUS_SUCCESS; }
 
-DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine)
+LONG NTAPI DwmKmChrome(ULONG_PTR Param)
 {
-    HOST_CHECK(Routine == DWM_ROUTINE_CHROME);
     Answers++;
     Answer = *(const DWM_CHROME_COPY *)Param;
     if (Answer.Pixels != 0)

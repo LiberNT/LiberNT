@@ -98,6 +98,8 @@ int main(void)
     Status = W32kEnsureBuiltinClasses(&Thread);
 
     HOST_CHECK_MSG(NT_SUCCESS(Status), "status %#lx", (unsigned long)Status);
+    HOST_CHECK_MSG(Callbacks == 0, "registering the builtin classes prepares the process for windows");
+    W32kPrepareFirstWindow(&Thread);
     HOST_CHECK_MSG(Callbacks == 1, "%u callbacks instead of one", (unsigned)Callbacks);
     HOST_CHECK_MSG(DepthAtCallback == 1, "the callout is entered at lock depth %ld instead of the caller's 1",
                    (long)DepthAtCallback);
@@ -108,6 +110,7 @@ int main(void)
 
     Callbacks = 0;
     Status = W32kEnsureBuiltinClasses(&Thread);
+    W32kPrepareFirstWindow(&Thread);
     HOST_CHECK_MSG(NT_SUCCESS(Status) && Callbacks == 0, "a second call registers the builtins again");
     return HOST_CHECK_DONE();
 }

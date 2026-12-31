@@ -67,8 +67,8 @@ host_c_test(NAME win32k.boot_display SOURCE t_boot_display.c COMPONENT win32kful
 host_c_test(NAME win32k.display_devices SOURCE t_display_devices.c COMPONENT win32kbase)
 host_c_test(NAME win32k.api_hook SOURCE t_api_hook.c COMPONENT win32kfull)
 
-host_c_test(NAME win32k.tile_windows SOURCE t_tile_windows.c COMPONENT user32 DEFINES DECLSPEC_HOTPATCH=)
-host_c_test(NAME win32k.msgbox_oom SOURCE t_msgbox_oom.c COMPONENT user32 DEFINES DECLSPEC_HOTPATCH=)
+host_c_test(NAME win32k.tile_windows SOURCE t_tile_windows.c COMPONENT user32 DEFINES DECLSPEC_HOTPATCH= _WINSOCKAPI_ _WINSOCK2API_)
+host_c_test(NAME win32k.msgbox_oom SOURCE t_msgbox_oom.c COMPONENT user32 DEFINES DECLSPEC_HOTPATCH= _WINSOCKAPI_ _WINSOCK2API_)
 host_c_test(NAME win32k.winstation_oom SOURCE t_winstation_oom.c COMPONENT user32 DEFINES DECLSPEC_HOTPATCH= OPTIONS -ftrivial-auto-var-init=pattern)
 host_c_test(NAME win32k.freetype_oom SOURCE t_freetype_oom.c COMPONENT fontdrvhost DEFINES wcsicmp=_wcsicmp)
 host_c_test(NAME win32k.metafile_exttextout SOURCE t_metafile_exttextout.c COMPONENT gdi32full)
