@@ -55,7 +55,7 @@ CallRoutine(
     LPWSAOVERLAPPED_COMPLETION_ROUTINE Routine = (LPWSAOVERLAPPED_COMPLETION_ROUTINE)Context;
 
     UNREFERENCED_PARAMETER(Reserved);
-    Routine(TranslateNtStatusError(Iosb->Status), (DWORD)Iosb->Information, (LPWSAOVERLAPPED)Iosb, 0);
+    Routine(MsafdRoutineError(Iosb->Status), (DWORD)Iosb->Information, (LPWSAOVERLAPPED)Iosb, 0);
 }
 
 /* The driver sets the event, queues the routine or posts the packet. Bit 0 of the event forbids the packet */

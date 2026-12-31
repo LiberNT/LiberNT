@@ -108,6 +108,8 @@ TranslateNtStatusError(NTSTATUS Status)
             return WSAEWOULDBLOCK;
         case STATUS_TIMEOUT:
             return WSAETIMEDOUT;
+        case STATUS_CANCELLED:
+            return WSAEINTR;
         case STATUS_FILE_CLOSED:
             return WSAECONNRESET;
         case STATUS_END_OF_FILE:
@@ -117,6 +119,12 @@ TranslateNtStatusError(NTSTATUS Status)
         default:
             return MsafdCompletionError(Status);
     }
+}
+
+INT
+MsafdRoutineError(_In_ NTSTATUS Status)
+{
+    return Status == STATUS_CANCELLED ? WSA_OPERATION_ABORTED : TranslateNtStatusError(Status);
 }
 
 ULONG

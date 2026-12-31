@@ -51,7 +51,7 @@ CallCompletionRoutine(
     LPWSAOVERLAPPED_COMPLETION_ROUTINE Routine = (LPWSAOVERLAPPED_COMPLETION_ROUTINE)Context;
 
     UNREFERENCED_PARAMETER(Reserved);
-    Routine(TranslateNtStatusError(Iosb->Status), (DWORD)Iosb->Information, (LPWSAOVERLAPPED)Iosb, ReceivedFlags(Iosb->Status));
+    Routine(MsafdRoutineError(Iosb->Status), (DWORD)Iosb->Information, (LPWSAOVERLAPPED)Iosb, ReceivedFlags(Iosb->Status));
 }
 
 static NTSTATUS
