@@ -243,6 +243,11 @@ litehtml::rendered_width litehtml::render_item_block::_render(pixel_t x, pixel_t
 			m_pos.width = self_size.min_width;
 			requires_rerender = true;
 		}
+		if(css().get_min_width().units() != css_units_percentage)
+		{
+			ret_width = std::max<pixel_t>(ret_width, self_size.min_width);
+			ret_min_width = std::max<pixel_t>(ret_min_width, self_size.min_width);
+		}
 	} else if(m_pos.width < 0)
 	{
 		m_pos.width = 0;

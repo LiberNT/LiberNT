@@ -10,6 +10,7 @@
 #include "resource.h"
 #include "scriptscope.h"
 #include "scriptlimit.h"
+#include "scriptmodule.h"
 
 #include <objbase.h>
 #include <ntsecapi.h>
@@ -508,6 +509,37 @@ NativeNavigate(JSContext *Context, JSValueConst, int Count, JSValueConst *Argume
         delete Request;
     }
     return JS_UNDEFINED;
+}
+
+static JSValue
+PostSave(JSContext *Context, int Count, JSValueConst *Arguments, bool Menu)
+{
+    Script *Self = Owner(Context);
+
+    if (Count < 2)
+        return JS_UNDEFINED;
+    std::unique_ptr<SaveRequest> Request(new (std::nothrow) SaveRequest);
+    if (!Request)
+        return JS_UNDEFINED;
+    Request->Sequence = Self->Sequence;
+    Request->Menu = Menu;
+    Request->Url = ToString(Context, Arguments[0]);
+    (Menu ? Request->Image : Request->Name) = ToString(Context, Arguments[1]);
+    if (PostMessageW(Self->View, WM_LNTWEB_SAVE, 0, (LPARAM)Request.get()))
+        Request.release();
+    return JS_UNDEFINED;
+}
+
+static JSValue
+NativeSave(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    return PostSave(Context, Count, Arguments, false);
+}
+
+static JSValue
+NativeMenu(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    return PostSave(Context, Count, Arguments, true);
 }
 
 static JSValue
@@ -1141,6 +1173,32 @@ NativeEvalScript(JSContext *Context, JSValueConst, int Count, JSValueConst *Argu
     return JS_UNDEFINED;
 }
 
+static JSValue
+NativeEvalModule(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    Script *Self = Owner(Context);
+    JSValue Result;
+
+    if (Count < 2)
+        return JS_UNDEFINED;
+    bool Interrupted;
+    {
+        ScriptTurn Turn(Self);
+        std::string Code = ToString(Context, Arguments[0]), Name = ToString(Context, Arguments[1]);
+
+        Result = LntWebEvalModule(Context, Code.c_str(), Code.size(), Name.c_str());
+        Interrupted = JS_IsException(Result) && Self->Task.Exceeded(Self->Clock(), Self->TimeLimit, Self->StepLimit);
+        if (JS_IsException(Result))
+        {
+            ReportException(Context, Name.c_str());
+            Result = JS_UNDEFINED;
+        }
+    }
+    if (Interrupted)
+        Restart(Self);
+    return Result;
+}
+
 void
 Script::Measure()
 {
@@ -1692,12 +1750,15 @@ Script::Install()
         { "messagePosted", NativeMessagePosted, 0 },
         { "messageHandled", NativeMessageHandled, 2 },
         { "navigate", NativeNavigate, 4 },
+        { "save", NativeSave, 2 },
+        { "menu", NativeMenu, 2 },
         { "request", NativeRequest, 4 },
         { "syncSend", NativeSyncSend, 1 },
         { "storage", NativeStorage, 5 },
         { "fetch", NativeFetch, 1 },
         { "stylesheet", NativeStylesheet, 2 },
         { "evalScript", NativeEvalScript, 2 },
+        { "evalModule", NativeEvalModule, 2 },
         { "external", NativeExternal, 1 },
         { "state", NativeState, 1 },
         { "limitScripts", NativeLimitScripts, 0 },
@@ -2152,6 +2213,7 @@ Script::Run()
         JS_SetMaxStackSize(Runtime, LNTWEB_SCRIPT_STACK - 512 * 1024);
         JS_SetMemoryLimit(Runtime, LNTWEB_SCRIPT_MEMORY);
         JS_SetInterruptHandler(Runtime, Interrupt, this);
+        JS_SetModuleLoaderFunc(Runtime, LntWebModuleName, LntWebModuleLoad, nullptr);
         Context = JS_NewContext(Runtime);
     }
     if (Context)
@@ -2172,6 +2234,7 @@ Script::Run()
             JS_SetPropertyStr(Context, Arguments[2], "navigationType", JS_NewInt32(Context, Info.NavigationType));
             JS_SetPropertyStr(Context, Arguments[2], "inPlaceActive", JS_NewBool(Context, Info.InPlaceActive));
             JS_SetPropertyStr(Context, Arguments[2], "designMode", JS_NewBool(Context, Info.DesignMode));
+            JS_SetPropertyStr(Context, Arguments[2], "browser", JS_NewBool(Context, Info.Browser));
             JS_SetPropertyStr(Context, Arguments[2], "parentMode", JS_NewInt32(Context, Info.ParentMode));
             JS_SetPropertyStr(Context, Arguments[2], "windowName", JS_NewStringLen(Context, Info.WindowName.data(), Info.WindowName.size()));
             JS_SetPropertyStr(Context, Arguments[2], "mimeName",

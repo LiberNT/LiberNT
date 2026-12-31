@@ -132,6 +132,8 @@ public:
     void import_css(litehtml::string &Text, const litehtml::string &Url, litehtml::string &BaseUrl) override;
     void set_clip(const litehtml::position &Position, const litehtml::border_radiuses &Radius) override;
     void del_clip() override;
+    void push_opacity(litehtml::uint_ptr Hdc, float Opacity) override;
+    void pop_opacity(litehtml::uint_ptr Hdc) override;
     void get_viewport(litehtml::position &Viewport) const override;
     litehtml::element::ptr create_element(const char *TagName, const litehtml::string_map &Attributes,
                                           const std::shared_ptr<litehtml::document> &Document) override;
@@ -154,6 +156,7 @@ private:
     std::map<std::string, std::vector<FontFace>> m_FontFaces;
     bool m_InDefaultElement = false;
     std::map<litehtml::uint_ptr, int> m_Descents;
+    std::vector<float> m_Opacities;
     std::map<std::pair<HFONT, size_t>, HFONT> m_FallbackFonts;
     std::map<std::pair<HFONT, wchar_t>, HFONT> m_FallbackChoice;
     HDC m_MeasureDc;
@@ -179,6 +182,7 @@ public:
         const std::shared_ptr<litehtml::render_item> &Parent) override;
 
     std::string Type() const;
+    bool IsTextLine() const;
     std::string Caption() const;
     bool IsButton() const;
     bool IsField() const;
@@ -307,6 +311,7 @@ struct DocumentInfo
     ScriptValue DialogArguments;
     int ParentMode = 0;
     std::string WindowName;
+    bool Browser = false;
 };
 
 struct FrameRequest
@@ -467,6 +472,15 @@ struct NavigateRequest
     std::string ContentType;
 };
 
+struct SaveRequest
+{
+    LONG Sequence = 0;
+    bool Menu = false;
+    std::string Url;
+    std::string Image;
+    std::string Name;
+};
+
 #define WM_LNTWEB_READY (WM_APP + 0x100)
 #define WM_LNTWEB_SUBMIT (WM_APP + 0x101)
 #define WM_LNTWEB_NAVIGATE (WM_APP + 0x102)
@@ -482,6 +496,7 @@ struct NavigateRequest
 #define WM_LNTWEB_TIMER (WM_APP + 0x11C)
 #define WM_LNTWEB_SYNC_DONE (WM_APP + 0x11D)
 #define WM_LNTWEB_VISIBILITY (WM_APP + 0x130)
+#define WM_LNTWEB_SAVE (WM_APP + 0x131)
 
 extern HINSTANCE Module;
 

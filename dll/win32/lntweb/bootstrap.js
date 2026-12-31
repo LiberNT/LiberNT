@@ -562,12 +562,12 @@
             byType.set(type, []);
         return byType.get(type) || [];
     };
-    const addListener = (target, type, fn, capture) => {
+    const addListener = (target, type, fn, capture, once) => {
         if (fn === null || (typeof fn !== "function" && typeof fn !== "object"))
             return;
         const list = listenersOf(target, String(type), true);
         if (!list.some(entry => entry.fn === fn && entry.capture === capture))
-            list.push({ fn, capture });
+            list.push({ fn, capture, once });
     };
     const removeListener = (target, type, fn, capture) => {
         const list = listenersOf(target, String(type), false), index = list.findIndex(entry => entry.fn === fn && entry.capture === capture);
@@ -620,11 +620,13 @@
             } else if (ieFired.has(event) && !internalListeners.has(entry.fn))
                 continue;
             else if (state.phase === 1 ? entry.capture : state.phase === 2 || !entry.capture)
-                calls.push({ fn: entry.fn, self, view: event, settles: false });
+                calls.push({ fn: entry.fn, self, view: event, settles: false, once: entry.once ? entry : null });
         }
         state.current = self;
         for (const call of calls) {
             const previous = g.event;
+            if (call.once)
+                removeListener(current, type, call.fn, call.once.capture);
             if (call.settles)
                 g.event = eventViews.get(event) || event;
             try {
@@ -661,7 +663,7 @@
                 runListeners(path[i], event, state);
         } finally {
             state.refused = state.prevented;
-            Object.assign(state, { running: false, current: null, prevented: false, stopped: false, immediate: false });
+            Object.assign(state, { running: false, current: null, prevented: browserPage && state.prevented, stopped: false, immediate: false });
         }
         return !state.refused;
     };
@@ -1060,6 +1062,10 @@
     };
     let mediaHolds = () => true;
     const mayGo = url => /^https?:/i.test(url) || /^about:blank$/i.test(url) || (/^file:/i.test(url) && /^(file|about):/i.test(pageUrl.href));
+    const webTarget = href => {
+        const target = href ? resolve(href) : null;
+        return target && /^https?:/i.test(target) ? target : "";
+    };
     const go = (href, method = "GET", body = null, type = null) => {
         const target = resolve(href);
         if (!target || !mayGo(target))
@@ -1171,6 +1177,7 @@
         loadInfo = info || {};
         inPlaceActive = !!loadInfo.inPlaceActive;
         parentMode = Math.min(11, +loadInfo.parentMode || 0);
+        browserPage = !!loadInfo.browser;
         if (loadInfo.windowName)
             g.name = loadInfo.windowName;
         documentModes = null;
@@ -1940,8 +1947,22 @@
                 T = p;
         if (T && !listenerSetup.has(T)) {
             listenerSetup.add(T);
-            T.addEventListener = function (type, listener, capture) { addListener(this, type, listener, !!capture); };
-            T.removeEventListener = function (type, listener, capture) { removeListener(this, type, listener, !!capture); };
+            T.addEventListener = function (type, listener, options) {
+                if (!browserPage || options === null || typeof options !== "object") {
+                    addListener(this, type, listener, !!options);
+                    return;
+                }
+                const signal = options.signal;
+                if (signal && signal.aborted)
+                    return;
+                addListener(this, type, listener, !!options.capture, !!options.once);
+                if (signal)
+                    signal.addEventListener("abort", () => removeListener(this, type, listener, !!options.capture));
+            };
+            T.removeEventListener = function (type, listener, options) {
+                const capture = browserPage && options !== null && typeof options === "object" ? options.capture : options;
+                removeListener(this, type, listener, !!capture);
+            };
             T.dispatchEvent = function (event) { return dispatchTo(this, event); };
         }
         if (T && windowTarget)
@@ -2477,6 +2498,460 @@
         g.__lntInteractive = () => { if (stream !== null && document.readyState === "loading") setReadyState("interactive"); };
         for (const [name, fn] of [["open", open], ["write", write], ["writeln", (...parts) => write(...parts, "\n")], ["close", close]])
             Object.defineProperty(document, name, { configurable: true, writable: true, value: fn });
+        const installBrowserObjects = () => {
+            const define = (name, value) => Object.defineProperty(g, name, { configurable: true, writable: true, enumerable: false, value });
+            const NAMES = { IndexSizeError: 1, HierarchyRequestError: 3, WrongDocumentError: 4, InvalidCharacterError: 5, NotFoundError: 8,
+                            NotSupportedError: 9, InvalidStateError: 11, SyntaxError: 12, NamespaceError: 14, SecurityError: 18, NetworkError: 19,
+                            AbortError: 20, QuotaExceededError: 22, TimeoutError: 23, InvalidNodeTypeError: 24, DataCloneError: 25 };
+            const PageException = class DOMException extends Error {
+                #name;
+                constructor(message = "", name = "Error") { super(String(message)); this.#name = String(name); }
+                get name() { return this.#name; }
+                get code() { return Object.hasOwn(NAMES, this.#name) ? NAMES[this.#name] : 0; }
+                static [Symbol.hasInstance](o) { return o !== null && typeof o === "object" && (#name in o || domErrors.has(o)); }
+            };
+            define("DOMException", PageException);
+            installPageEvents();
+            delete g.ActiveXObject;
+            for (const name of ["attachEvent", "detachEvent", "execScript", "XDomainRequest"])
+                delete g[name];
+            for (const [name, tag] of [["HTMLIFrameElement", "iframe"], ["HTMLCanvasElement", "canvas"], ["HTMLOptionElement", "option"],
+                                       ["HTMLLabelElement", "label"], ["HTMLStyleElement", "style"], ["HTMLLinkElement", "link"],
+                                       ["HTMLVideoElement", "video"], ["HTMLAudioElement", "audio"], ["HTMLBodyElement", "body"]])
+                if (g[name] === undefined) {
+                    const known = engineClass(name) || window[name];
+                    define(name, typeof known === "function" ? known : { [name]: class extends g.HTMLElement {
+                        static [Symbol.hasInstance](o) { return !!o && o.nodeType === 1 && o.localName === tag; } } }[name]);
+                }
+            const VIEW = ["detail", "view"], KEYS = [...VIEW, ...Object.keys(MODIFIERS)];
+            for (const [name, fields] of [["UIEvent", VIEW], ["KeyboardEvent", [...KEYS, "key", "code", "location", "repeat", "isComposing"]],
+                                          ["MouseEvent", [...KEYS, "button", "buttons", "clientX", "clientY", "screenX", "screenY", "relatedTarget"]]]) {
+                const Kind = g[name];
+                if (typeof Kind !== "function")
+                    continue;
+                define(name, new Proxy(Kind, { construct(target, args, made) {
+                    const event = Reflect.construct(target, args, made), init = args[1] || {};
+                    for (const key of fields)
+                        if (init[key] !== undefined)
+                            Object.defineProperty(event, key, { configurable: true, enumerable: true, value: init[key] });
+                    return event;
+                } }));
+            }
+            const Base = g.UIEvent || g.Event, Mouse = g.MouseEvent || Base;
+            const eventClass = (name, parent, defaults) => {
+                if (g[name] === undefined)
+                    define(name, { [name]: class extends parent {
+                        constructor(type, init = {}) {
+                            super(type, init);
+                            for (const key of Object.keys(defaults))
+                                Object.defineProperty(this, key, { configurable: true, enumerable: true, value: init[key] === undefined ? defaults[key] : init[key] });
+                        }
+                    } }[name]);
+            };
+            eventClass("KeyboardEvent", Base, { key: "", code: "", location: 0, repeat: false, isComposing: false, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false });
+            eventClass("PointerEvent", Mouse, { pointerId: 0, pointerType: "", isPrimary: false, width: 1, height: 1, pressure: 0 });
+            eventClass("ErrorEvent", g.Event, { message: "", filename: "", lineno: 0, colno: 0, error: null });
+            eventClass("PromiseRejectionEvent", g.Event, { promise: null, reason: undefined });
+
+            const targetHandler = (proto, type) => {
+                const handlers = new WeakMap();
+                Object.defineProperty(proto, "on" + type, { configurable: true, enumerable: true,
+                    get() { return handlers.get(this)?.fn ?? null; },
+                    set(fn) {
+                        const old = handlers.get(this);
+                        if (old)
+                            this.removeEventListener(type, old.call);
+                        handlers.delete(this);
+                        if (typeof fn !== "function")
+                            return;
+                        const entry = { fn, call: event => entry.fn.call(this, event) };
+                        handlers.set(this, entry);
+                        this.addEventListener(type, entry.call);
+                    } });
+            };
+            const signals = new WeakMap(), MAKE = {};
+            const abortSignal = (signal, reason) => {
+                const state = signals.get(signal);
+                if (state.aborted)
+                    return;
+                state.aborted = true;
+                state.reason = reason === undefined ? new PageException("signal is aborted without reason", "AbortError") : reason;
+                for (const run of state.steps.splice(0))
+                    run();
+                signal.dispatchEvent(new g.Event("abort"));
+            };
+            const Signal = class AbortSignal extends g.EventTarget {
+                constructor(key) {
+                    if (key !== MAKE)
+                        throw new TypeError("Illegal constructor");
+                    super();
+                    signals.set(this, { aborted: false, reason: undefined, steps: [] });
+                }
+                get aborted() { return signals.get(this).aborted; }
+                get reason() { return signals.get(this).reason; }
+                throwIfAborted() { if (this.aborted) throw this.reason; }
+                static abort(reason) { const signal = new Signal(MAKE); abortSignal(signal, reason); return signal; }
+                static timeout(ms) {
+                    const signal = new Signal(MAKE);
+                    g.setTimeout(() => abortSignal(signal, new PageException("signal timed out", "TimeoutError")), ms);
+                    return signal;
+                }
+                static any(list) {
+                    const signal = new Signal(MAKE), sources = [...list], done = sources.find(source => source.aborted);
+                    if (done)
+                        abortSignal(signal, done.reason);
+                    else
+                        for (const source of sources)
+                            signals.get(source).steps.push(() => abortSignal(signal, source.reason));
+                    return signal;
+                }
+            };
+            targetHandler(Signal.prototype, "abort");
+            define("AbortSignal", Signal);
+            define("AbortController", class AbortController {
+                #signal = new Signal(MAKE);
+                get signal() { return this.#signal; }
+                abort(reason) { abortSignal(this.#signal, reason); }
+            });
+
+            const encode = text => new g.TextEncoder().encode(text), decode = bytes => new g.TextDecoder().decode(bytes);
+            const blobs = new WeakMap();
+            const bytesOf = part => part instanceof ArrayBuffer ? new Uint8Array(part.slice(0)) :
+                ArrayBuffer.isView(part) ? new Uint8Array(part.buffer.slice(part.byteOffset, part.byteOffset + part.byteLength)) :
+                blobs.has(part) ? blobs.get(part) : encode(String(part));
+            const PageBlob = class Blob {
+                #type;
+                constructor(parts = [], options = {}) {
+                    const list = [...parts].map(bytesOf), bytes = new Uint8Array(list.reduce((size, part) => size + part.length, 0));
+                    let at = 0;
+                    for (const part of list) {
+                        bytes.set(part, at);
+                        at += part.length;
+                    }
+                    blobs.set(this, bytes);
+                    this.#type = options.type === undefined || /[^\x20-\x7e]/.test(options.type) ? "" : String(options.type).toLowerCase();
+                }
+                get size() { return blobs.get(this).length; }
+                get type() { return this.#type; }
+                slice(start, end, type = "") { return new PageBlob([blobs.get(this).slice(start, end)], { type }); }
+                async arrayBuffer() { return blobs.get(this).slice().buffer; }
+                async text() { return decode(blobs.get(this)); }
+            };
+            define("Blob", PageBlob);
+
+            const structured = (value, seen) => {
+                const refuse = () => { throw new PageException("The object could not be cloned.", "DataCloneError"); };
+                if (typeof value === "symbol" || typeof value === "function")
+                    refuse();
+                if (value === null || typeof value !== "object")
+                    return value;
+                if (seen.has(value))
+                    return seen.get(value);
+                const keep = copy => { seen.set(value, copy); return copy; };
+                const kind = Object.prototype.toString.call(value).slice(8, -1);
+                if (value instanceof Date)
+                    return keep(new Date(value.getTime()));
+                if (value instanceof RegExp)
+                    return keep(new RegExp(value.source, value.flags));
+                if (blobs.has(value))
+                    return keep(value);
+                if (value instanceof ArrayBuffer)
+                    return keep(value.slice(0));
+                if (ArrayBuffer.isView(value)) {
+                    const buffer = structured(value.buffer, seen);
+                    return keep(new value.constructor(buffer, value.byteOffset, value instanceof DataView ? value.byteLength : value.length));
+                }
+                if (value instanceof Map) {
+                    const copy = keep(new Map());
+                    for (const [k, v] of [...value])
+                        copy.set(structured(k, seen), structured(v, seen));
+                    return copy;
+                }
+                if (value instanceof Set) {
+                    const copy = keep(new Set());
+                    for (const v of [...value])
+                        copy.add(structured(v, seen));
+                    return copy;
+                }
+                if (value instanceof Error) {
+                    const make = { EvalError, RangeError, ReferenceError, SyntaxError, TypeError, URIError }[value.name] || Error;
+                    const copy = keep(new make(value.message));
+                    if ("cause" in value)
+                        copy.cause = structured(value.cause, seen);
+                    return copy;
+                }
+                if (value instanceof Number || value instanceof String || value instanceof Boolean)
+                    return keep(Object(value.valueOf()));
+                if (value === g || typeof value.nodeType === "number" && value instanceof g.Node || /^(Promise|WeakMap|WeakSet|WeakRef)$/.test(kind))
+                    refuse();
+                const copy = keep(Array.isArray(value) ? new Array(value.length) : {});
+                for (const key of Object.keys(value))
+                    copy[key] = structured(value[key], seen);
+                return copy;
+            };
+            define("structuredClone", value => structured(value, new Map()));
+
+            const ports = new WeakMap();
+            const deliver = port => {
+                const state = ports.get(port);
+                if (state.closed || !state.started)
+                    return;
+                for (const data of state.queue.splice(0))
+                    g.setTimeout(() => {
+                        if (!state.closed)
+                            port.dispatchEvent(Object.defineProperty(new g.Event("message"), "data", { configurable: true, enumerable: true, value: data }));
+                    }, 0);
+            };
+            const Port = class MessagePort extends g.EventTarget {
+                constructor(key) {
+                    if (key !== MAKE)
+                        throw new TypeError("Illegal constructor");
+                    super();
+                    ports.set(this, { other: null, queue: [], started: false, closed: false });
+                }
+                postMessage(message) {
+                    const data = structured(message, new Map()), other = ports.get(this).other;
+                    if (!other)
+                        return;
+                    ports.get(other).queue.push(data);
+                    deliver(other);
+                }
+                start() { ports.get(this).started = true; deliver(this); }
+                close() {
+                    const state = ports.get(this);
+                    state.closed = true;
+                    if (state.other)
+                        ports.get(state.other).other = null;
+                    state.other = null;
+                }
+            };
+            targetHandler(Port.prototype, "message");
+            const handler = Object.getOwnPropertyDescriptor(Port.prototype, "onmessage");
+            Object.defineProperty(Port.prototype, "onmessage", { ...handler, set(fn) { handler.set.call(this, fn); this.start(); } });
+            define("MessagePort", Port);
+            define("MessageChannel", class MessageChannel {
+                constructor() {
+                    this.port1 = new Port(MAKE);
+                    this.port2 = new Port(MAKE);
+                    ports.get(this.port1).other = this.port2;
+                    ports.get(this.port2).other = this.port1;
+                }
+            });
+
+            const PageHeaders = class Headers {
+                #map = new Map();
+                constructor(init) {
+                    if (init === undefined || init === null)
+                        return;
+                    for (const [name, value] of typeof init[Symbol.iterator] === "function" ? init : Object.entries(init))
+                        this.append(name, value);
+                }
+                static #name(name) {
+                    if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(String(name)))
+                        throw new TypeError("Invalid header name");
+                    return String(name).toLowerCase();
+                }
+                static #value(value) {
+                    const text = String(value).replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, "");
+                    if (/[\0\r\n]/.test(text))
+                        throw new TypeError("Invalid header value");
+                    return text;
+                }
+                append(name, value) {
+                    const key = PageHeaders.#name(name), text = PageHeaders.#value(value);
+                    this.#map.set(key, this.#map.has(key) ? this.#map.get(key) + ", " + text : text);
+                }
+                set(name, value) { this.#map.set(PageHeaders.#name(name), PageHeaders.#value(value)); }
+                get(name) { return this.#map.get(PageHeaders.#name(name)) ?? null; }
+                has(name) { return this.#map.has(PageHeaders.#name(name)); }
+                delete(name) { this.#map.delete(PageHeaders.#name(name)); }
+                forEach(fn, self) { for (const [name, value] of this) fn.call(self, value, name, this); }
+                *entries() { for (const name of [...this.#map.keys()].sort()) yield [name, this.#map.get(name)]; }
+                *keys() { for (const [name] of this) yield name; }
+                *values() { for (const [, value] of this) yield value; }
+                [Symbol.iterator]() { return this.entries(); }
+            };
+            define("Headers", PageHeaders);
+
+            const bodyOf = (value, headers) => {
+                if (value === null || value === undefined)
+                    return null;
+                let body = value, type = "text/plain;charset=UTF-8";
+                if (blobs.has(value)) {
+                    type = value.type;
+                } else if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) {
+                    body = bytesOf(value);
+                    type = "";
+                } else if (value instanceof URLSearchParams) {
+                    body = String(value);
+                    type = "application/x-www-form-urlencoded;charset=UTF-8";
+                } else if (value instanceof g.FormData) {
+                    const mark = "----LntWebFormBoundary" + Array.from(g.crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, "0")).join("");
+                    const quote = name => name.replace(/\r\n|\r|\n/g, "%0D%0A").replace(/"/g, "%22");
+                    body = [...value].map(([name, text]) => "--" + mark + "\r\nContent-Disposition: form-data; name=\"" + quote(name) + "\"\r\n\r\n" + text + "\r\n").join("") + "--" + mark + "--\r\n";
+                    type = "multipart/form-data; boundary=" + mark;
+                } else
+                    body = String(value);
+                if (type && !headers.has("content-type"))
+                    headers.set("content-type", type);
+                return body;
+            };
+            const bodies = new WeakMap();
+            const PageBody = class {
+                get bodyUsed() { return bodies.get(this).used; }
+                #take() {
+                    const state = bodies.get(this);
+                    if (state.used)
+                        throw new TypeError("body stream already read");
+                    state.used = state.body !== null;
+                    return state.body === null ? "" : state.body;
+                }
+                async text() { const body = this.#take(); return typeof body === "string" ? body : decode(bytesOf(body)); }
+                async json() { return JSON.parse(await this.text()); }
+                async arrayBuffer() { return bytesOf(this.#take()).slice().buffer; }
+                async blob() { return new PageBlob([this.#take()], { type: this.headers.get("content-type") || "" }); }
+            };
+            const PageRequest = class Request extends PageBody {
+                constructor(input, init = {}) {
+                    super();
+                    const from = input instanceof PageRequest ? input : null, url = from ? from.url : resolve(String(input));
+                    if (!url)
+                        throw new TypeError("Failed to parse URL from " + input);
+                    const method = String(init.method ?? (from ? from.method : "GET"));
+                    this.url = url;
+                    this.method = /^(delete|get|head|options|post|put)$/i.test(method) ? method.toUpperCase() : method;
+                    this.headers = new PageHeaders(init.headers ?? (from ? from.headers : undefined));
+                    this.signal = init.signal ?? (from ? from.signal : new Signal(MAKE));
+                    this.credentials = init.credentials ?? (from ? from.credentials : "same-origin");
+                    this.mode = init.mode ?? (from ? from.mode : "cors");
+                    const given = init.body ?? null;
+                    if (given !== null && /^(GET|HEAD)$/.test(this.method))
+                        throw new TypeError("Request with GET/HEAD method cannot have body");
+                    let body = given === null ? null : bodyOf(given, this.headers);
+                    if (given === null && from) {
+                        if (from.bodyUsed)
+                            throw new TypeError("body stream already read");
+                        body = bodies.get(from).body;
+                        bodies.get(from).used = body !== null;
+                    }
+                    bodies.set(this, { body, used: false });
+                }
+                clone() {
+                    if (this.bodyUsed)
+                        throw new TypeError("body stream already read");
+                    const body = bodies.get(this).body;
+                    return new PageRequest(this.url, { method: this.method, headers: this.headers, signal: this.signal, credentials: this.credentials,
+                                                       mode: this.mode, ...(body === null ? {} : { body }) });
+                }
+            };
+            const PageResponse = class Response extends PageBody {
+                constructor(body = null, init = {}) {
+                    super();
+                    this.status = init.status === undefined ? 200 : +init.status;
+                    if (!(this.status >= 200 && this.status <= 599))
+                        throw new RangeError("Invalid response status");
+                    this.statusText = init.statusText === undefined ? "" : String(init.statusText);
+                    this.headers = new PageHeaders(init.headers);
+                    this.url = "";
+                    this.type = "default";
+                    this.redirected = false;
+                    bodies.set(this, { body: bodyOf(body, this.headers), used: false });
+                }
+                get ok() { return this.status >= 200 && this.status < 300; }
+                clone() {
+                    if (this.bodyUsed)
+                        throw new TypeError("body stream already read");
+                    const copy = new PageResponse(bodies.get(this).body, this);
+                    copy.url = this.url;
+                    copy.type = this.type;
+                    return copy;
+                }
+                static json(data, init = {}) {
+                    const response = new PageResponse(JSON.stringify(data), init);
+                    if (!new PageHeaders(init.headers).has("content-type"))
+                        response.headers.set("content-type", "application/json");
+                    return response;
+                }
+            };
+            define("Request", PageRequest);
+            define("Response", PageResponse);
+            /* FIXME: the host passes bodies as text, so binary data in a request or a response is damaged */
+            g.fetch = async (input, init) => {
+                const request = new PageRequest(input, init), signal = request.signal, body = bodies.get(request).body;
+                signal.throwIfAborted();
+                const data = body === null ? null : typeof body === "string" ? body : decode(bytesOf(body));
+                bodies.get(request).used = body !== null;
+                const result = await new Promise((ok, fail) => {
+                    const id = ++xhrSends;
+                    signals.get(signal).steps.push(() => { xhrPending.delete(id); fail(signal.reason); });
+                    xhrPending.set(id, ok);
+                    if (N.request(request.method, request.url, [...request.headers].map(([name, value]) => name + ": " + value).join("\r\n"), data, id) !== true) {
+                        xhrPending.delete(id);
+                        ok(null);
+                    }
+                });
+                if (!result)
+                    throw new TypeError("Failed to fetch");
+                const raw = String(result.headers || ""), line = /^HTTP\/\S+\s+\d+\s*([^\r\n]*)/i.exec(raw), headers = new PageHeaders();
+                for (const text of raw.split(/\r?\n/)) {
+                    const at = text.indexOf(":");
+                    if (at > 0 && !/^HTTP\//i.test(text) && /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(text.slice(0, at)))
+                        headers.append(text.slice(0, at), text.slice(at + 1));
+                }
+                const empty = [204, 205, 304].includes(result.status);
+                const response = new PageResponse(null, { status: result.status, statusText: line ? line[1] : "", headers });
+                bodies.get(response).body = empty ? null : String(result.body ?? "");
+                response.url = request.url;
+                response.type = "basic";
+                return response;
+            };
+
+            Object.defineProperty(Object.getPrototypeOf(document.createDocumentFragment()), "textContent", { configurable: true, enumerable: true,
+                get() { return [...this.childNodes].filter(n => n.nodeType !== 8 && n.nodeType !== 7).map(n => n.textContent ?? "").join(""); },
+                set(v) {
+                    const text = v === null || v === undefined ? "" : String(v);
+                    this.replaceChildren(...(text ? [document.createTextNode(text)] : []));
+                } });
+
+            const media = g.matchMedia;
+            g.matchMedia = query => {
+                const list = media.call(g, String(query).trim() || "all");
+                list.addEventListener = (type, listener) => { if (type === "change") list.addListener(listener); };
+                list.removeEventListener = (type, listener) => { if (type === "change") list.removeListener(listener); };
+                return list;
+            };
+            g.crypto.randomUUID = () => {
+                const b = g.crypto.getRandomValues(new Uint8Array(16));
+                b[6] = b[6] & 15 | 64;
+                b[8] = b[8] & 63 | 128;
+                return Array.from(b, (v, i) => ([4, 6, 8, 10].includes(i) ? "-" : "") + v.toString(16).padStart(2, "0")).join("");
+            };
+            try { Object.defineProperty(document, "compatMode", { configurable: true, get: () => document.doctype ? "CSS1Compat" : "BackCompat" }); } catch (e) {}
+        };
+        g.__lntModuleName = (base, name) => {
+            const from = /^[a-z][a-z0-9+.-]*:/i.test(base) && base !== pageUrl.href ? base : document.baseURI || pageUrl.href;
+            /* TODO: import maps, which give bare names an address */
+            if (!/^(\.{0,2}\/|[a-z][a-z0-9+.-]*:)/i.test(name))
+                throw new TypeError("Failed to resolve module specifier \"" + name + "\"");
+            return new URL(name, from).href;
+        };
+        g.__lntModuleSource = name => {
+            const code = N.fetch(name);
+            if (code === null || code === undefined)
+                throw new TypeError("Failed to fetch module " + name);
+            return code;
+        };
+        const isModule = script => browserPage && (script.getAttribute("type") || "").trim().toLowerCase() === "module";
+        const evaluate = (script, code, name) => {
+            if (!isModule(script)) {
+                N.evalScript(code, name);
+                return;
+            }
+            const done = N.evalModule(code, name);
+            if (done && typeof done.then === "function")
+                done.then(undefined, e => N.report("module " + name + ": " + e, e));
+        };
+
         const ranScripts = new WeakSet();
         let scriptsStarted = false;
         const boundScripts = [];
@@ -2506,7 +2981,10 @@
                 runForeign(0, "VBScript", script.textContent, 0);
                 return;
             }
-            if (type && !/^(text|application)\/(x-)?(javascript|ecmascript)$/.test(type))
+            const module = isModule(script);
+            if (type && !module && !/^(text|application)\/(x-)?(javascript|ecmascript)$/.test(type))
+                return;
+            if (browserPage && !module && script.hasAttribute("nomodule"))
                 return;
             const src = script.getAttribute("src");
             const name = src ? resolve(src) : pageUrl.href;
@@ -2515,14 +2993,14 @@
                 N.report("script not loaded: " + src);
                 return;
             }
-            if (afterParse && src && script.hasAttribute("defer") && !script.hasAttribute("async")) {
+            if (afterParse && (module || src && script.hasAttribute("defer") && !script.hasAttribute("async"))) {
                 scriptStates.set(script, "loaded");
                 afterParse.push({ script, code, name });
                 return true;
             }
-            current = script;
+            current = module ? null : script;
             pageScripts++;
-            try { N.evalScript(code, name); }
+            try { evaluate(script, code, name); }
             finally { pageScripts--; }
         };
         const completeScript = (script, later) => {
@@ -2607,9 +3085,9 @@
             ranScripts.add(script);
             g.__lntNameElements(document);
             const previous = current;
-            current = script;
+            current = isModule(script) ? null : script;
             pageScripts++;
-            try { N.evalScript(code, name); }
+            try { evaluate(script, code, name); }
             catch (e) { N.report("script: " + e); }
             finally { pageScripts--; current = previous; }
         };
@@ -4168,7 +4646,7 @@
             for (const el of [...document.querySelectorAll("*")])
                 ieFlatInstance(ieRetag(el));
         };
-        g.__lntRunScripts = () => {
+        const installDocumentMode = () => {
             const mode = documentMode(document);
             N.legacyScript(mode < 9);
             N.jscriptFunctions(true);
@@ -5569,6 +6047,14 @@
                 fragmentClone();
                 interfaceObjects();
             }
+        };
+        g.__lntRunScripts = () => {
+            if (browserPage) {
+                installBrowserObjects();
+                N.state("started");
+                parsing = true;
+            } else
+                installDocumentMode();
             N.limitScripts();
             const parserList = [...document.querySelectorAll("script")], afterParse = [];
             for (const script of parserList)
@@ -5748,7 +6234,13 @@
         if (act.localName === "a") {
             const href = act.getAttribute("href") || "";
             if (/^javascript:/i.test(href)) { try { (0, eval)(decodeURIComponent(href.slice(11))); } catch (e) { N.report("javascript: " + e); } }
-            else if (href) goIn(rawAttribute(act, "target") || "", href);
+            else if (href) {
+                const file = act.hasAttribute("download") ? webTarget(href) : "";
+                if (file && new URL(file).origin === pageUrl.origin)
+                    N.save(file, rawAttribute(act, "download") || "");
+                else
+                    goIn(rawAttribute(act, "target") || "", href);
+            }
             return;
         }
         const form = act.form || act.closest("form");
@@ -5808,6 +6300,13 @@
         if (info.type === "mousedown" && info.button === 1 && done && pageFunction(el.closest) &&
             !el.closest("input,select,textarea,button"))
             dispatchIE(el, ieEvent("selectstart", {}));
+        if (info.type === "contextmenu" && done && pageFunction(el.closest)) {
+            const anchor = el.closest("a[href]"), image = el.closest("img[src]");
+            const link = anchor ? webTarget(rawAttribute(anchor, "href")) : "";
+            const picture = image ? webTarget(rawAttribute(image, "src")) : "";
+            if (link || picture)
+                N.menu(link, picture);
+        }
     };
     g.__lntKey = (id, fields, change, info) => {
         const el = (id && find(id)) || keyTarget();
@@ -7214,6 +7713,7 @@
     const locationPort = u => u.hostname ? (u.port || defaultPorts[u.protocol] || null) : null;
     const locationPart = (name, get) => value(get, v => { g.location[name] = v; });
     let parentMode = 0;
+    let browserPage = false;
     const uaCompatible = content => {
         const p = String(content || ""), space = c => c !== undefined && /\s/.test(c);
         const delimiter = c => c === undefined || c === ";" || c === "," || space(c);
@@ -7326,6 +7826,8 @@
     /* modesAgain has no caller in the tree: the JS gate calls it before each entry point */
     const modesAgain = () => { if (modeObserver) modeChanged(modeObserver.takeRecords().length); else documentModes = null; };
     const documentModeNow = d => {
+        if (browserPage)
+            return 11;
         if (parentMode >= 9 && d === g.document)
             return parentMode;
         const standards = !!(hiddenDoctypes.has(d) ? hiddenDoctypes.get(d) : d.doctype) && standardsDoctype(d);
@@ -7350,6 +7852,8 @@
         return m[1] ? !r : r;
     };
     const conditionalComments = d => {
+        if (browserPage)
+            return;
         const found = [];
         const walk = node => {
             for (let c = node.firstChild; c; c = c.nextSibling) {
@@ -8247,7 +8751,7 @@
             Object.defineProperty(document, "__lntLegacyDocument", { value: true });
             if (Object.prototype.hasOwnProperty.call(document, "getElementsByTagName"))
                 ownerBound(document, "getElementsByTagName");
-            if (!("documentMode" in document))
+            if (!browserPage && !("documentMode" in document))
                 Object.defineProperty(document, "documentMode", { configurable: true, get: () => documentMode(document) });
             if (!Object.prototype.hasOwnProperty.call(document, "createEventObject"))
                 Object.defineProperty(document, "createEventObject", { configurable: true, writable: true, value: () => {

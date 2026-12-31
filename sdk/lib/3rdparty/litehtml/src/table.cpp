@@ -297,6 +297,36 @@ litehtml::pixel_t litehtml::table_grid::calc_table_width(pixel_t block_width, bo
 	pixel_t cur_width = 0;
 	pixel_t max_w = 0;
 	pixel_t min_w = 0;
+	pixel_t percent_width = 0;
+
+	if(is_auto)
+	{
+		float percent = 0;
+		float wanted = 0;
+		float other = 0;
+
+		for(int col = 0; col < m_cols_count; col++)
+		{
+			const table_column& column = m_columns[col];
+			if(!column.css_width.is_predefined() && column.css_width.units() == css_units_percentage && column.css_width.val() > 0)
+			{
+				percent += column.css_width.val();
+				wanted = std::max(wanted, (float) column.max_width * 100 / column.css_width.val());
+			} else
+			{
+				other += (float) column.max_width;
+			}
+		}
+		if(percent > 0)
+		{
+			if(other > 0)
+			{
+				wanted = percent < 100 ? std::max(wanted, other * 100 / (100 - percent)) : (float) block_width;
+			}
+			block_width = percent_width = std::min(block_width, (pixel_t) wanted);
+			is_auto = false;
+		}
+	}
 
 	for(int col = 0; col < m_cols_count; col++)
 	{
@@ -316,6 +346,7 @@ litehtml::pixel_t litehtml::table_grid::calc_table_width(pixel_t block_width, bo
 
 		cur_width += m_columns[col].width;
 	}
+	max_table_width = std::max(max_table_width, percent_width);
 
 	if(cur_width == block_width)
 	{

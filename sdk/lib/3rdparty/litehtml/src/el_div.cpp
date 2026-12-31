@@ -1,3 +1,4 @@
+#include "html.h"
 #include "el_div.h"
 #include "document.h"
 
@@ -12,7 +13,7 @@ void litehtml::el_div::parse_attributes()
 	const char* str = get_attr("align");
 	if(str)
 	{
-		m_style.add_property(_text_align_, str);
+		m_style.add_property(_text_align_, litehtml::align_descendants(str));
 	}
 	html_tag::parse_attributes();
 }

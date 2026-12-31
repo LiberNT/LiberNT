@@ -847,6 +847,8 @@ Container::draw_text(litehtml::uint_ptr Hdc, const char *Text, litehtml::uint_pt
     std::wstring Wide = Utf8ToWide(Text);
     auto Descent = m_Descents.find(Font);
 
+    if (!m_Opacities.empty())
+        Color.alpha = (litehtml::byte)std::lround(Color.alpha * m_Opacities.back());
     if (Color.alpha == 0 || Wide.empty())
         return;
     std::vector<TextRun> Runs;
@@ -1389,6 +1391,21 @@ Container::import_css(litehtml::string &Text, const litehtml::string &Url, liteh
         BaseUrl = Resolved;
         LoadFontFaces(Text, Resolved);
     }
+}
+
+/* FIXME: overlapping children of a partly transparent element blend with each other instead of as one group */
+void
+Container::push_opacity(litehtml::uint_ptr Hdc, float Opacity)
+{
+    m_Opacities.push_back(m_Opacities.empty() ? Opacity : m_Opacities.back() * Opacity);
+    plutovg_canvas_set_opacity(((DrawContext *)Hdc)->Canvas, m_Opacities.back());
+}
+
+void
+Container::pop_opacity(litehtml::uint_ptr Hdc)
+{
+    m_Opacities.pop_back();
+    plutovg_canvas_set_opacity(((DrawContext *)Hdc)->Canvas, m_Opacities.empty() ? 1.0f : m_Opacities.back());
 }
 
 void

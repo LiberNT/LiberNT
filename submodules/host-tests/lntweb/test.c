@@ -6,6 +6,7 @@
  */
 
 #include "scriptscope.h"
+#include "scriptmodule.h"
 
 #include <quickjs.h>
 #include <stdbool.h>
@@ -152,6 +153,9 @@ NativeClearTimer(JSContext *Context, JSValueConst This, int Count, JSValueConst 
     return JS_UNDEFINED;
 }
 
+static char SaveUrl[512], SaveName[128], MenuLink[512], MenuImage[512];
+static int Saves, Menus;
+
 static JSValue
 NativeNavigate(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
 {
@@ -163,6 +167,30 @@ NativeNavigate(JSContext *Context, JSValueConst This, int Count, JSValueConst *A
     CopyString(Context, Arguments[2], NavigateBody, sizeof(NavigateBody));
     CopyString(Context, Arguments[3], NavigateType, sizeof(NavigateType));
     Navigations++;
+    return JS_UNDEFINED;
+}
+
+static JSValue
+NativeSave(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
+{
+    (void)This;
+    if (Count < 2)
+        return JS_UNDEFINED;
+    CopyString(Context, Arguments[0], SaveUrl, sizeof(SaveUrl));
+    CopyString(Context, Arguments[1], SaveName, sizeof(SaveName));
+    Saves++;
+    return JS_UNDEFINED;
+}
+
+static JSValue
+NativeMenu(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
+{
+    (void)This;
+    if (Count < 2)
+        return JS_UNDEFINED;
+    CopyString(Context, Arguments[0], MenuLink, sizeof(MenuLink));
+    CopyString(Context, Arguments[1], MenuImage, sizeof(MenuImage));
+    Menus++;
     return JS_UNDEFINED;
 }
 
@@ -181,6 +209,8 @@ NativeRequest(JSContext *Context, JSValueConst This, int Count, JSValueConst *Ar
     CopyString(Context, Arguments[3], Body, sizeof(Body));
     snprintf(RequestLine, sizeof(RequestLine), "%s %s|%s|%s", Method, Url, Headers, Body);
     Requests++;
+    if (strcmp(Url, "https://portal.example/slow") == 0)
+        return JS_TRUE;
     if (strcmp(Url, "https://portal.example/api/register") != 0)
         return JS_NULL;
     if (Count >= 5)
@@ -212,6 +242,14 @@ NativeFetch(JSContext *Context, JSValueConst This, int Count, JSValueConst *Argu
                                      ".animate{color:red;animation-duration:.25s}@keyframes hide{from{left:0}to{left:-200px}}");
     if (strcmp(Url, "https://portal.example/css/print.css") == 0)
         return JS_NewString(Context, ".paper{animation:hide .1s}");
+    if (strcmp(Url, "https://portal.example/js/lib.js") == 0)
+        return JS_NewString(Context, "import { base } from './base.js'; window.loads = (window.loads || 0) + 1;"
+                                     "export const twice = n => n * base, where = import.meta.url; export default window.loads;");
+    if (strcmp(Url, "https://portal.example/js/base.js") == 0)
+        return JS_NewString(Context, "export const base = 2;");
+    if (strcmp(Url, "https://portal.example/js/late.js") == 0)
+        return JS_NewString(Context, "document.body.setAttribute('data-late', 'late' + window.loads);"
+                                     "document.body.setAttribute('data-await', await Promise.resolve('ok'));");
     return JS_NULL;
 }
 
@@ -247,6 +285,22 @@ NativeEvalScript(JSContext *Context, JSValueConst This, int Count, JSValueConst 
     if (Name)
         JS_FreeCString(Context, Name);
     return JS_UNDEFINED;
+}
+
+static JSValue
+NativeEvalModule(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
+{
+    size_t Length = 0;
+    const char *Code = Count < 2 ? NULL : JS_ToCStringLen(Context, &Length, Arguments[0]);
+    const char *Name = Count < 2 ? NULL : JS_ToCString(Context, Arguments[1]);
+    JSValue Result = Code && Name ? LntWebEvalModule(Context, Code, Length, Name) : JS_UNDEFINED;
+
+    (void)This;
+    if (Code)
+        JS_FreeCString(Context, Code);
+    if (Name)
+        JS_FreeCString(Context, Name);
+    return Result;
 }
 
 static JSValue
@@ -405,6 +459,19 @@ ViewId(JSContext *Context, const char *Id)
     return Query(Context, Expression);
 }
 
+static JSValue
+NativeScroll(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
+{
+    JSValue Pair = JS_NewArray(Context);
+
+    (void)This;
+    (void)Count;
+    (void)Arguments;
+    JS_SetPropertyUint32(Context, Pair, 0, JS_NewInt32(Context, 0));
+    JS_SetPropertyUint32(Context, Pair, 1, JS_NewInt32(Context, 0));
+    return Pair;
+}
+
 static void
 Run(JSContext *Context, const char *Code)
 {
@@ -415,15 +482,16 @@ static JSContext *
 Open(JSRuntime **Runtime, const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
     static const char *const Unused[] = { "discarded", "jscriptFunctions", "legacyScript", "limitScripts", "messageHandled",
-                                          "messagePosted", "plainProtoLiterals", "scroll", "storage", "stylesheet", "syncSend" };
+                                          "messagePosted", "plainProtoLiterals", "storage", "stylesheet", "syncSend" };
     JSContext *Context;
     JSValue Global, Native;
 
     memset(Timers, 0, sizeof(Timers));
-    Navigations = Requests = Reports = PendingRequest = 0;
+    Navigations = Requests = Reports = PendingRequest = Saves = Menus = 0;
     NavigateUrl[0] = NavigateMethod[0] = NavigateBody[0] = NavigateType[0] = RequestLine[0] = 0;
     *Runtime = JS_NewRuntime();
     JS_SetMaxStackSize(*Runtime, 6 * 1024 * 1024);
+    JS_SetModuleLoaderFunc(*Runtime, LntWebModuleName, LntWebModuleLoad, NULL);
     Context = JS_NewContext(*Runtime);
     Global = JS_GetGlobalObject(Context);
     Native = JS_NewObject(Context);
@@ -431,12 +499,16 @@ Open(JSRuntime **Runtime, const char *Library, size_t LibraryLength, const char 
     JS_SetPropertyStr(Context, Native, "setTimer", JS_NewCFunction(Context, NativeSetTimer, "setTimer", 2));
     JS_SetPropertyStr(Context, Native, "clearTimer", JS_NewCFunction(Context, NativeClearTimer, "clearTimer", 1));
     JS_SetPropertyStr(Context, Native, "navigate", JS_NewCFunction(Context, NativeNavigate, "navigate", 4));
+    JS_SetPropertyStr(Context, Native, "save", JS_NewCFunction(Context, NativeSave, "save", 2));
+    JS_SetPropertyStr(Context, Native, "menu", JS_NewCFunction(Context, NativeMenu, "menu", 2));
     JS_SetPropertyStr(Context, Native, "request", JS_NewCFunction(Context, NativeRequest, "request", 4));
     JS_SetPropertyStr(Context, Native, "fetch", JS_NewCFunction(Context, NativeFetch, "fetch", 1));
     JS_SetPropertyStr(Context, Native, "evalScript", JS_NewCFunction(Context, NativeEvalScript, "evalScript", 2));
+    JS_SetPropertyStr(Context, Native, "evalModule", JS_NewCFunction(Context, NativeEvalModule, "evalModule", 2));
     JS_SetPropertyStr(Context, Native, "external", JS_NewCFunction(Context, NativeExternal, "external", 1));
     for (size_t i = 0; i < sizeof(Unused) / sizeof(Unused[0]); i++)
         JS_SetPropertyStr(Context, Native, Unused[i], JS_NewCFunction(Context, NativeNothing, Unused[i], 0));
+    JS_SetPropertyStr(Context, Native, "scroll", JS_NewCFunction(Context, NativeScroll, "scroll", 2));
     JS_SetPropertyStr(Context, Native, "hostMethod", JS_NewCFunction(Context, NativeHostMethod, "hostMethod", 1));
     JS_SetPropertyStr(Context, Native, "deleteHook", JS_NewCFunction(Context, NativeDeleteHook, "deleteHook", 2));
     JS_SetPropertyStr(Context, Native, "typeofUnknown", JS_NewCFunction(Context, NativeTypeofUnknown, "typeofUnknown", 1));
@@ -456,19 +528,22 @@ Open(JSRuntime **Runtime, const char *Library, size_t LibraryLength, const char 
 }
 
 static void
-Load(JSRuntime *Runtime, JSContext *Context, const char *Html, const char *Url)
+LoadPage(JSRuntime *Runtime, JSContext *Context, const char *Html, const char *Url, bool Browser)
 {
     JSValue Global = JS_GetGlobalObject(Context);
     JSValue Function = JS_GetPropertyStr(Context, Global, "__lntLoad");
-    JSValue Arguments[2] = { JS_NewString(Context, Html), JS_NewString(Context, Url) };
-    JSValue Result = JS_Call(Context, Function, Global, 2, Arguments);
+    JSValue Arguments[3] = { JS_NewString(Context, Html), JS_NewString(Context, Url), JS_NewObject(Context) };
+    JSValue Result;
 
+    JS_SetPropertyStr(Context, Arguments[2], "browser", JS_NewBool(Context, Browser));
+    Result = JS_Call(Context, Function, Global, 3, Arguments);
     CHECK(!JS_IsException(Result) && JS_ToBool(Context, Result) > 0, "__lntLoad failed for %s", Url);
     if (JS_IsException(Result))
         Eval(Context, "throw 0", 7, "load");
     JS_FreeValue(Context, Result);
     JS_FreeValue(Context, Arguments[0]);
     JS_FreeValue(Context, Arguments[1]);
+    JS_FreeValue(Context, Arguments[2]);
     JS_FreeValue(Context, Function);
     JS_FreeValue(Context, Global);
     Run(Context, "__lntRunScripts()");
@@ -476,6 +551,12 @@ Load(JSRuntime *Runtime, JSContext *Context, const char *Html, const char *Url)
     Run(Context, "__lntReady()");
     Drain(Runtime);
     FireTimers(Runtime, Context);
+}
+
+static void
+Load(JSRuntime *Runtime, JSContext *Context, const char *Html, const char *Url)
+{
+    LoadPage(Runtime, Context, Html, Url, false);
 }
 
 static void
@@ -706,6 +787,251 @@ TestApi(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t
     free(Email);
     free(Send);
     free(Stay);
+    Close(Runtime, Context);
+}
+
+static const char ModernPage[] =
+    "<!DOCTYPE html><html><head><title>Modern</title></head><body><!--[if IE]><p id=\"ie\">IE</p><![endif]-->"
+    "<script>"
+    "const names = ['Promise', 'Symbol', 'Proxy', 'Reflect', 'WeakSet', 'WeakRef', 'BigInt', 'JSON', 'Intl', 'Uint8Array',"
+    "  'fetch', 'URL', 'URLSearchParams', 'TextEncoder', 'TextDecoder', 'queueMicrotask', 'IntersectionObserver',"
+    "  'ResizeObserver', 'customElements', 'EventTarget', 'requestIdleCallback', 'scrollY'];"
+    "document.body.setAttribute('data-missing', names.filter(name => typeof window[name] === 'undefined').join());"
+    "document.body.setAttribute('data-mode', typeof document.documentMode + '|' + document.compatMode + '|' +"
+    "  (document.getElementById('ie') === null));"
+    "document.body.setAttribute('data-values', [new URLSearchParams('a=1&b=2').get('b'),"
+    "  new URL('../x?q=1#h', 'https://portal.example/a/b').href, [...new Set([1, 1, 2])].length,"
+    "  Object.entries({ a: 1 }).join()].join('|'));"
+    "class Counter { #count = 0; add() { return ++this.#count; } }"
+    "(async () => {"
+    "  const answer = await (await fetch('/api/register', { method: 'POST', body: 'probe' })).json();"
+    "  document.body.setAttribute('data-fetched', answer?.redirect ?? 'none');"
+    "  document.body.setAttribute('data-count', new Counter().add());"
+    "})();"
+    "</script></body></html>";
+
+static const char ObjectsPage[] =
+    "<!DOCTYPE html><html><head><title>Objects</title></head><body><div id=\"d\"></div><script>"
+    "const put = (name, value) => document.body.setAttribute('data-' + name, String(value)), d = document.getElementById('d');"
+    "let once = 0, gone = 0; const off = new AbortController();"
+    "d.addEventListener('ping', () => once++, { once: true });"
+    "d.addEventListener('ping', () => gone++, { signal: off.signal });"
+    "d.dispatchEvent(new Event('ping')); off.abort(); d.dispatchEvent(new Event('ping')); put('listeners', once + '|' + gone);"
+    "const source = { when: new Date(5), map: new Map([['k', [1]]]), bytes: new Uint8Array([1, 2]) }; source.self = source;"
+    "const copy = structuredClone(source); let refused = '';"
+    "try { structuredClone(() => {}); } catch (e) { refused = e.name + (e instanceof DOMException) + e.code; }"
+    "put('clone', [copy !== source, copy.self === copy, copy.when.getTime(), copy.map.get('k')[0], copy.bytes.join(), refused].join('|'));"
+    "const headers = new Headers({ 'X-A': '1' }); headers.append('x-a', '2'); put('headers', [...headers].join(';'));"
+    "put('react', !(d instanceof HTMLIFrameElement) + '|' + new KeyboardEvent('keydown', { key: 'a' }).key);"
+    "const piece = document.createDocumentFragment(); piece.append(document.createElement('p'), 'a', document.createComment('c'));"
+    "const before = piece.textContent; piece.textContent = ''; const cleared = piece.childNodes.length; piece.textContent = 'xy';"
+    "put('fragment', [before, cleared, piece.childNodes.length, piece.textContent].join('|'));"
+    "put('media', matchMedia('(min-width: 1px)').matches + '|' + typeof matchMedia('all').addEventListener);"
+    "put('ie', typeof ActiveXObject + '|' + ('ActiveXObject' in window) + '|' + typeof attachEvent);"
+    "const channel = new MessageChannel(); channel.port1.onmessage = event => put('channel', event.data.n); channel.port2.postMessage({ n: 7 });"
+    "(async () => {"
+    "  const blob = new Blob(['h\u00e9', new Uint8Array([33])], { type: 'Text/Plain' }); put('blob', blob.size + blob.type + await blob.text());"
+    "  const response = new Response('{\"a\":1}', { status: 404 }), twin = response.clone();"
+    "  put('response', response.ok + '|' + (await response.json()).a + '|' + response.bodyUsed + '|' + await twin.text());"
+    "  const answer = await fetch(new Request('/api/register', { method: 'post', body: new URLSearchParams({ q: 'a b' }) }));"
+    "  put('answer', [answer.status, answer.headers.get('Content-Type'), answer.url].join('|'));"
+    "  const stop = new AbortController(), pending = fetch('/slow', { signal: stop.signal }); stop.abort();"
+    "  try { await pending; } catch (e) { put('aborted', e.name + '|' + stop.signal.aborted); }"
+    "})();"
+    "</script></body></html>";
+
+static const char ModulePage[] =
+    "<!DOCTYPE html><html><head><title>Modules</title>"
+    "<script type=\"module\">import { twice, where } from './js/lib.js'; import again from '/js/lib.js';"
+    "document.body.setAttribute('data-module', [twice(21), where, again, import.meta.url, document.currentScript, this].join('|'));"
+    "</script>"
+    "<script nomodule>document.documentElement.setAttribute('data-legacy', '1');</script>"
+    "<script type=\"module\" src=\"/js/late.js\"></script></head><body>"
+    "<script>document.body.setAttribute('data-first', String(document.body.getAttribute('data-module')));"
+    "document.addEventListener('DOMContentLoaded', () => document.body.setAttribute('data-ready', document.body.getAttribute('data-late')));"
+    "import('/js/lib.js').then(m => document.body.setAttribute('data-dynamic', m.twice(4)));"
+    "import('bare').catch(e => document.body.setAttribute('data-bare', e.name));</script>"
+    "</body></html>";
+
+static void
+CheckAttribute(JSContext *Context, const char *Name, const char *Expected)
+{
+    char Code[128], *Value;
+
+    snprintf(Code, sizeof(Code), "String(document.body.getAttribute('%s'))", Name);
+    Value = Query(Context, Code);
+    CHECK(strcmp(Value, Expected) == 0, "%s is '%s', expected '%s'", Name, Value, Expected);
+    free(Value);
+}
+
+static void
+TestBrowserPage(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char *Value;
+
+    LoadPage(Runtime, Context, ModernPage, "https://portal.example/start", true);
+    FireTimers(Runtime, Context);
+    CHECK(Reports == 0, "%d script errors on the browser page", Reports);
+    CheckAttribute(Context, "data-missing", "");
+    CheckAttribute(Context, "data-mode", "undefined|CSS1Compat|true");
+    CheckAttribute(Context, "data-values", "2|https://portal.example/x?q=1#h|2|a,1");
+    CheckAttribute(Context, "data-fetched", "https://portal.example/welcome?id=7");
+    CheckAttribute(Context, "data-count", "1");
+    Close(Runtime, Context);
+
+    Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    LoadPage(Runtime, Context, ObjectsPage, "https://portal.example/start", true);
+    FireTimers(Runtime, Context);
+    CHECK(Reports == 0, "%d script errors on the objects page", Reports);
+    CheckAttribute(Context, "data-listeners", "1|1");
+    CheckAttribute(Context, "data-clone", "true|true|5|1|1,2|DataCloneErrortrue25");
+    CheckAttribute(Context, "data-headers", "x-a,1, 2");
+    CheckAttribute(Context, "data-react", "true|a");
+    CheckAttribute(Context, "data-fragment", "a|0|1|xy");
+    CheckAttribute(Context, "data-media", "true|function");
+    CheckAttribute(Context, "data-ie", "undefined|false|undefined");
+    CheckAttribute(Context, "data-channel", "7");
+    CheckAttribute(Context, "data-blob", "4text/plainh\xc3\xa9!");
+    CheckAttribute(Context, "data-response", "false|1|true|{\"a\":1}");
+    CheckAttribute(Context, "data-answer", "201|application/json|https://portal.example/api/register");
+    CheckAttribute(Context, "data-aborted", "AbortError|true");
+    Close(Runtime, Context);
+
+    Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    LoadPage(Runtime, Context, ModulePage, "https://portal.example/start", true);
+    FireTimers(Runtime, Context);
+    CHECK(Reports == 0, "%d script errors on the module page", Reports);
+    CheckAttribute(Context, "data-first", "null");
+    CheckAttribute(Context, "data-module", "42|https://portal.example/js/lib.js|1|https://portal.example/start||");
+    CheckAttribute(Context, "data-late", "late1");
+    CheckAttribute(Context, "data-ready", "late1");
+    CheckAttribute(Context, "data-await", "ok");
+    CheckAttribute(Context, "data-dynamic", "8");
+    CheckAttribute(Context, "data-bare", "TypeError");
+    Value = Query(Context, "String(document.documentElement.getAttribute('data-legacy'))");
+    CHECK(strcmp(Value, "null") == 0, "a nomodule script ran: %s", Value);
+    free(Value);
+    Close(Runtime, Context);
+
+    Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    Load(Runtime, Context, "<!DOCTYPE html><html><head></head><body></body></html>", "https://portal.example/start");
+    Value = Query(Context, "document.documentMode + '|' + typeof Promise + '|' + typeof fetch + '|' + typeof JSON");
+    CHECK(strcmp(Value, "7|undefined|undefined|undefined") == 0, "an embedded page keeps its document mode: %s", Value);
+    free(Value);
+    Close(Runtime, Context);
+}
+
+static void
+TestBrowserEvents(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char *const Checks[][2] = {
+        { "", "true" },
+        { "e.preventDefault()", "false" },
+        { "e.preventDefault(); log.push(e.defaultPrevented)", "true,false" },
+        { "log.push(e.target.id, e.currentTarget.id, e.eventPhase)", "in,in,2,true" },
+        { "log.push(e.bubbles, e.cancelable, e.isTrusted, e.type)", "true,true,false,click,true" },
+        { "log.push(e.clientX, e.button, e instanceof MouseEvent, e instanceof Event)", "7,0,true,true,true" },
+    };
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char Code[1024], *Value;
+
+    LoadPage(Runtime, Context, "<!DOCTYPE html><body><div id=out><p id=in>x</p></div><a id=a href='/x' onclick='return false'>1</a>"
+                               "<a id=b href='/y'>2</a></body>", "https://site.example/", true);
+    for (size_t Index = 0; Index < sizeof(Checks) / sizeof(Checks[0]); Index++)
+    {
+        snprintf(Code, sizeof(Code),
+                 "(() => { const log = [], p = document.getElementById('in'), f = e => { %s };"
+                 "p.addEventListener('click', f);"
+                 "log.push(p.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: 7 })));"
+                 "p.removeEventListener('click', f); return log.join(); })()", Checks[Index][0]);
+        Value = Query(Context, Code);
+        CHECK(strcmp(Value, Checks[Index][1]) == 0, "event '%s': %s, expected %s", Checks[Index][0], Value, Checks[Index][1]);
+        free(Value);
+    }
+    Value = Query(Context, "(() => { const log = [], p = document.getElementById('in'), d = document.getElementById('out');"
+                           "d.addEventListener('click', e => log.push('out', e.target.id, e.currentTarget.id, e.eventPhase));"
+                           "p.click(); p.addEventListener('click', e => { log.push('in'); e.stopPropagation(); }); p.click();"
+                           "p.addEventListener('click', e => e.stopImmediatePropagation(), true);"
+                           "p.addEventListener('click', () => log.push('late')); p.click(); return log.join(); })()");
+    CHECK(strcmp(Value, "out,in,out,3,in,in") == 0, "bubbling and stopping: %s", Value);
+    free(Value);
+    Value = Query(Context, "(() => { const k = new KeyboardEvent('keydown', { key: 'a', ctrlKey: true }), p = new PointerEvent('pointerdown',"
+                           "{ clientX: 3, pointerId: 9 }), m = new MouseEvent('click'); return [k.key, k.ctrlKey, k.shiftKey, p.clientX, p.pointerId,"
+                           "p instanceof MouseEvent, m.clientX, m.shiftKey].join(); })()");
+    CHECK(strcmp(Value, "a,true,false,3,9,true,0,false") == 0, "keyboard and pointer events: %s", Value);
+    free(Value);
+    Value = Query(Context, "(() => { const e = new Event('x'), c = new CustomEvent('y', { detail: 5, cancelable: true }); let t;"
+                           "window.addEventListener('y', v => { t = v.target === window; v.preventDefault(); });"
+                           "const went = window.dispatchEvent(c);"
+                           "return [e.type, e.bubbles, e.cancelable, e.target, e.defaultPrevented, c.detail, t, went, c.defaultPrevented].join(); })()");
+    CHECK(strcmp(Value, "x,false,false,,false,5,true,false,true") == 0, "plain and custom events: %s", Value);
+    free(Value);
+    Run(Context, "document.getElementById('a').click();"
+                 "document.addEventListener('click', e => { if (e.target.id === 'b') e.preventDefault(); });"
+                 "document.getElementById('b').click()");
+    CHECK(Navigations == 0, "a page that cancels its clicks stays: %d navigations to %s", Navigations, NavigateUrl);
+    CHECK(Reports == 0, "%d script errors on the event page", Reports);
+    Close(Runtime, Context);
+}
+
+static void
+RightClick(JSContext *Context, const char *Id)
+{
+    char Code[512];
+
+    MenuLink[0] = MenuImage[0] = 0;
+    snprintf(Code, sizeof(Code),
+             "__lntMouse(new DOMParser().parseFromString(__lntSerialize(), 'text/html').getElementById('%s')"
+             ".getAttribute('data-lntid'), [], null, { type: 'contextmenu', button: 2, x: 1, y: 1, top: 0 })", Id);
+    Run(Context, Code);
+}
+
+static void
+TestSave(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char Html[] =
+        "<body><a id=named href='/f/a.txt' download='My notes.txt'>1</a><a id=bare href='b.png' download>2</a>"
+        "<a id=other href='https://cdn.example/c.txt' download='c.txt'>3</a><a id=plain href='/d.html'>4</a>"
+        "<a id=held href='/e.txt' download onclick='return false'>5</a><a id=mail href='mailto:a@b.example' download>6</a>"
+        "<a href='/big.html'><img id=both src='small.png'></a><img id=picture src='/p.jpg'><img id=inline src='data:image/png;base64,AA=='>"
+        "<p id=text>x</p><p id=own oncontextmenu='return false'><a id=stopped href='/g.txt'>7</a></p></body>";
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+
+    LoadPage(Runtime, Context, Html, "https://site.example/dir/page.html", true);
+    Run(Context, "document.getElementById('named').click()");
+    CHECK(Saves == 1 && Navigations == 0 && strcmp(SaveUrl, "https://site.example/f/a.txt") == 0 &&
+          strcmp(SaveName, "My notes.txt") == 0, "a download link saves under its name: %d %s '%s'", Saves, SaveUrl, SaveName);
+    Run(Context, "document.getElementById('bare').click()");
+    CHECK(Saves == 2 && Navigations == 0 && strcmp(SaveUrl, "https://site.example/dir/b.png") == 0 && SaveName[0] == 0,
+          "a download link without a name: %d %s '%s'", Saves, SaveUrl, SaveName);
+    Run(Context, "document.getElementById('other').click()");
+    CHECK(Saves == 2 && Navigations == 1, "a download link to another site opens: %d saves, %d navigations", Saves, Navigations);
+    Run(Context, "document.getElementById('plain').click()");
+    CHECK(Saves == 2 && Navigations == 2, "a plain link opens: %d saves, %d navigations", Saves, Navigations);
+    Run(Context, "document.getElementById('held').click(); document.getElementById('mail').click()");
+    CHECK(Saves == 2 && Navigations == 2, "a cancelled click and a mail link save nothing: %d saves, %d navigations", Saves,
+          Navigations);
+
+    RightClick(Context, "plain");
+    CHECK(Menus == 1 && strcmp(MenuLink, "https://site.example/d.html") == 0 && MenuImage[0] == 0,
+          "the menu of a link: %d '%s' '%s'", Menus, MenuLink, MenuImage);
+    RightClick(Context, "both");
+    CHECK(Menus == 2 && strcmp(MenuLink, "https://site.example/big.html") == 0 &&
+          strcmp(MenuImage, "https://site.example/dir/small.png") == 0, "the menu of a linked picture: %d '%s' '%s'", Menus,
+          MenuLink, MenuImage);
+    RightClick(Context, "picture");
+    CHECK(Menus == 3 && MenuLink[0] == 0 && strcmp(MenuImage, "https://site.example/p.jpg") == 0,
+          "the menu of a picture: %d '%s' '%s'", Menus, MenuLink, MenuImage);
+    RightClick(Context, "text");
+    RightClick(Context, "inline");
+    RightClick(Context, "mail");
+    RightClick(Context, "stopped");
+    CHECK(Menus == 3, "text, inline pictures, mail links and a page that cancels the menu get none: %d", Menus);
+    CHECK(Reports == 0, "%d script errors on the download page", Reports);
     Close(Runtime, Context);
 }
 
@@ -950,6 +1276,9 @@ main(int argc, char **argv)
     TestHotel(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestApi(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestHash(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestBrowserPage(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestBrowserEvents(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestSave(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestEmptyPage(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestScriptError(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestStyleChange(Library, LibraryLength, Bootstrap, BootstrapLength);

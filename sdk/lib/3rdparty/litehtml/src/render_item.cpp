@@ -109,6 +109,12 @@ litehtml::pixel_t litehtml::render_item::calc_auto_margins(pixel_t parent_width)
             m_margins.right = parent_width - el_width;
             if (m_margins.right < 0) m_margins.right = 0;
         }
+        else if (parent() && parent()->css().get_text_align() == text_align_block_center)
+        {
+            pixel_t shift = std::max<pixel_t>((parent_width - width()) / 2, 0);
+            m_margins.left += shift;
+            return shift;
+        }
     }
 	return 0;
 }
@@ -177,7 +183,7 @@ std::tuple<
             }
             break;
         }
-        if(!child->children().empty())
+        if(child->src_el()->css().get_display() == display_inline && !child->children().empty())
         {
             auto child_split = child->split_inlines();
             if(std::get<0>(child_split))
@@ -840,9 +846,12 @@ void litehtml::render_item::draw_children(uint_ptr hdc, pixel_t x, pixel_t y, co
 
     for (const auto& el : m_children)
     {
-        if (el->is_visible())
+        float opacity = el->src_el()->css().get_opacity();
+        if (el->is_visible() && opacity > 0)
         {
             bool process = true;
+            if (opacity < 1)
+                doc->container()->push_opacity(hdc, opacity);
             switch (flag)
             {
                 case draw_positioned:
@@ -910,6 +919,8 @@ void litehtml::render_item::draw_children(uint_ptr hdc, pixel_t x, pixel_t y, co
                     }
                 }
             }
+            if (opacity < 1)
+                doc->container()->pop_opacity(hdc);
         }
     }
 

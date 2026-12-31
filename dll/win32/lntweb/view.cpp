@@ -6,6 +6,7 @@
  */
 
 #include "lntwebp.h"
+#include "fieldbox.h"
 #include "resource.h"
 
 #include <objbase.h>
@@ -19,7 +20,7 @@
 
 #define LNTWEB_CLASS L"LiberNTWebView"
 #define LNTWEB_FORM_CSS \
-    "[hidden], noscript { display: none }\n" \
+    "[hidden], noscript, input[type=hidden] { display: none }\n" \
     "input, select, textarea { border: 1px solid #767676; border-radius: 2px; padding: 1px 2px; background-color: white; }\n" \
     "input[type=checkbox], input[type=radio] { border: none; padding: 0; margin: 3px 3px 3px 4px; background-color: transparent; }\n" \
     "input[type=submit], input[type=button], input[type=reset], input[type=image], button { border: 1px solid #767676; " \
@@ -590,11 +591,13 @@ PlaceFields(View *Self)
             ShowWindow(Field->Window, SW_HIDE);
             continue;
         }
-        int Height = (int)Box.height + (Field->Type() == "select" ? LNTWEB_COMBO_DROP : 0);
+        FieldLine Line = { (int)Box.y, (int)Box.height + (Field->Type() == "select" ? LNTWEB_COMBO_DROP : 0) };
+        if (Field->IsTextLine())
+            Line = CenterLine(Line.Top, Line.Height, (int)std::ceil(Field->css().get_font_metrics().height));
         if (Positions)
         {
-            Positions = DeferWindowPos(Positions, Field->Window, nullptr, (int)Box.x, (int)Box.y - Self->ScrollY,
-                                       (int)Box.width, Height, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            Positions = DeferWindowPos(Positions, Field->Window, nullptr, (int)Box.x, Line.Top - Self->ScrollY,
+                                       (int)Box.width, Line.Height, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
         }
     }
     if (Positions)
@@ -1019,6 +1022,10 @@ ClickAt(View *Self, int X, int Y)
 {
     litehtml::element::ptr Element = Self->Document->root_render()->get_element_by_point(
         (litehtml::pixel_t)X, (litehtml::pixel_t)(Y + Self->ScrollY), (litehtml::pixel_t)X, (litehtml::pixel_t)Y, nullptr);
+    auto Text = std::dynamic_pointer_cast<Control>(Element);
+
+    if (Text && Text->Window && Text->IsTextLine() && IsWindowEnabled(Text->Window))
+        SetFocus(Text->Window);
 
     if (Self->Scripted)
     {
@@ -1094,6 +1101,45 @@ ReportHover(View *Self, const std::string &Url)
     Self->HoverUrl = Url;
     if (Self->Host.Hover)
         Self->Host.Hover(Self->Host.Context, Url.empty() ? nullptr : Url.c_str());
+}
+
+static bool
+IsWebTarget(const std::string &Url)
+{
+    return Url.compare(0, 7, "http://") == 0 || Url.compare(0, 8, "https://") == 0;
+}
+
+static void
+RequestSave(const LNTWEB_HOST &Host, const SaveRequest &Request)
+{
+    bool Link = IsWebTarget(Request.Url), Image = IsWebTarget(Request.Image);
+
+    if (Request.Menu && Host.Menu && (Link || Image))
+        Host.Menu(Host.Context, Link ? Request.Url.c_str() : nullptr, Image ? Request.Image.c_str() : nullptr);
+    else if (!Request.Menu && Host.Save && Link)
+        Host.Save(Host.Context, Request.Url.c_str(), Request.Name.c_str());
+}
+
+static void
+MenuAt(View *Self, int X, int Y)
+{
+    litehtml::element::ptr Element = Self->Document->root_render()->get_element_by_point(
+        (litehtml::pixel_t)X, (litehtml::pixel_t)(Y + Self->ScrollY), (litehtml::pixel_t)X, (litehtml::pixel_t)Y, nullptr);
+    LNTWEB_HOST Host = Self->Host;
+    SaveRequest Request;
+
+    Request.Menu = true;
+    for (; Element; Element = Element->parent())
+    {
+        const char *Tag = Element->get_tagName();
+        const char *Href = Element->get_attr("href"), *Source = Element->get_attr("src");
+
+        if (Tag && strcmp(Tag, "a") == 0 && Href && *Href && Request.Url.empty())
+            Request.Url = Self->Owner->Resolve(Href);
+        if (Tag && strcmp(Tag, "img") == 0 && Source && *Source && Request.Image.empty())
+            Request.Image = Self->Owner->Resolve(Source);
+    }
+    RequestSave(Host, Request);
 }
 
 static void
@@ -1425,6 +1471,17 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
             return 0;
         }
 
+        case WM_LNTWEB_SAVE:
+        {
+            std::unique_ptr<SaveRequest> Request((SaveRequest *)LParam);
+            if (Self && Request->Sequence == Self->Sequence)
+            {
+                LNTWEB_HOST Host = Self->Host;
+                RequestSave(Host, *Request);
+            }
+            return 0;
+        }
+
         case WM_LNTWEB_EXTERNAL:
             if (Self && Self->Sink && (LONG)WParam == Self->Sequence)
             {
@@ -1733,6 +1790,13 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
                 Task.Button = 2;
                 PostInput(Self, std::move(Task));
             }
+            else if (Self && Self->Document && (HWND)WParam == Hwnd && LParam != -1)
+            {
+                POINT Point = { GET_X_LPARAM(LParam), GET_Y_LPARAM(LParam) };
+
+                ScreenToClient(Hwnd, &Point);
+                MenuAt(Self, Point.x, Point.y);
+            }
             break;
 
         case WM_KEYDOWN:
@@ -2005,5 +2069,7 @@ LntWebLoad(HWND Window, PCSTR Html, SIZE_T Length, PCSTR Url)
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    return LoadView(Window, std::string(Html, Length), Url, false);
+    DocumentInfo Info;
+    Info.Browser = true;
+    return LoadView(Window, std::string(Html, Length), Url, false, Info);
 }

@@ -31,6 +31,10 @@ script {
 	display: none
 }
 
+noscript {
+	display: none !important
+}
+
 body {
 	display:block; 
 	margin:8px; 
@@ -62,7 +66,7 @@ del, s, strike {
 
 center 
 {
-	text-align:center;
+	text-align:-webkit-center;
 	display:block;
 }
 

@@ -92,6 +92,10 @@ namespace litehtml
 		if (s1.size() != s2.size()) return false;
 		return t_strncasecmp(s1.c_str(), s2.c_str(), s1.size()) == 0;
 	}
+	inline const char* align_descendants(const char* align)
+	{
+		return t_strcasecmp(align, "center") && t_strcasecmp(align, "middle") ? align : "-webkit-center";
+	}
 	inline bool match(const string& str, int index /*may be negative*/, const string& substr)
 	{
 		if (index < 0) index += (int)str.size();

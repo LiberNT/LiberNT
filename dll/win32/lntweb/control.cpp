@@ -6,6 +6,7 @@
  */
 
 #include "lntwebp.h"
+#include "fieldbox.h"
 
 #include <render_image.h>
 #include <cmath>
@@ -99,6 +100,13 @@ Control::IsButton() const
 }
 
 bool
+Control::IsTextLine() const
+{
+    std::string Kind = Type();
+    return IsField() && Kind != "checkbox" && Kind != "radio" && Kind != "select" && Kind != "textarea";
+}
+
+bool
 Control::IsField() const
 {
     std::string Kind = Type();
@@ -108,16 +116,7 @@ Control::IsField() const
 std::string
 Control::Caption() const
 {
-    const char *Value = get_attr("value");
-    std::string Kind = Type();
-
-    if (Value && *Value)
-        return Value;
-    if (Kind == "image")
-        return get_attr("alt", "Submit");
-    if (Kind == "reset")
-        return "Reset";
-    return Kind == "submit" ? "Submit" : "";
+    return ButtonCaption(Type(), get_attr("value"), get_attr("alt"));
 }
 
 bool

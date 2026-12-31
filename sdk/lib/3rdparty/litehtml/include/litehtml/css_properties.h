@@ -80,6 +80,7 @@ namespace litehtml
 		css_length				m_css_border_spacing_x;
 		css_length				m_css_border_spacing_y;
 
+		float					m_opacity;
 		float					m_flex_grow;
 		float					m_flex_shrink;
 		css_length				m_flex_basis;
@@ -137,6 +138,7 @@ namespace litehtml
 				m_border_collapse(border_collapse_separate),
 				m_css_border_spacing_x(),
 				m_css_border_spacing_y(),
+				m_opacity(1),
 				m_flex_grow(0),
 				m_flex_shrink(1),
 				m_flex_direction(flex_direction_row),
@@ -271,6 +273,7 @@ namespace litehtml
 		caption_side get_caption_side() const;
 		void set_caption_side(caption_side side);
 
+		float get_opacity() const;
 		float get_flex_grow() const;
 		float get_flex_shrink() const;
 		const css_length& get_flex_basis() const;
@@ -647,6 +650,11 @@ namespace litehtml
 	inline void css_properties::set_border_spacing_y(const css_length& mBorderSpacingY)
 	{
 		m_css_border_spacing_y = mBorderSpacingY;
+	}
+
+	inline float css_properties::get_opacity() const
+	{
+		return m_opacity;
 	}
 
 	inline float css_properties::get_flex_grow() const

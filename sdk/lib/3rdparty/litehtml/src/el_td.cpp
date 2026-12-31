@@ -1,3 +1,4 @@
+#include "html.h"
 #include "el_td.h"
 #include "document.h"
 
@@ -39,7 +40,7 @@ void el_td::parse_attributes()
 	str = get_attr("align");
 	if(str)
 	{
-		m_style.add_property(_text_align_, str);
+		m_style.add_property(_text_align_, litehtml::align_descendants(str));
 	}
 
 	str = get_attr("valign");

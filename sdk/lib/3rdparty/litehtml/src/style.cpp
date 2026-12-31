@@ -474,6 +474,14 @@ void style::add_property(string_id name, const css_token_vector& value, const st
 		parse_flex(value, important);
 		break;
 
+	case _opacity_:   // <number> | <percentage>
+		if (val.type == NUMBER || val.type == PERCENTAGE)
+		{
+			float opacity = val.type == PERCENTAGE ? val.n.number / 100 : val.n.number;
+			add_parsed_property(name, property_value(std::min(std::max(opacity, 0.0f), 1.0f), important));
+		}
+		break;
+
 	case _flex_grow_:   // <number [0,∞]>
 	case _flex_shrink_:
 		if (val.type == NUMBER && val.n.number >= 0)

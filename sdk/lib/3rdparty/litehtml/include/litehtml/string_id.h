@@ -306,6 +306,7 @@ STRING_ID(
 
 	_caption_side_,
 	_order_,
+	_opacity_,
 
 	_counter_reset_,
 	_counter_increment_,
