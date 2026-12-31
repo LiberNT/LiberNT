@@ -2831,6 +2831,18 @@ static struct thread_context
     OXID oxid;
 } *mta_context;
 
+#ifdef __LIBERNT__
+static struct thread_context *neutral_context;
+
+/* The context shared by the threads of the apartment, NULL when each thread has its own */
+static struct thread_context **get_shared_context(const struct apartment *apt)
+{
+    if (apt->neutral)
+        return &neutral_context;
+    return apt->multi_threaded ? &mta_context : NULL;
+}
+#endif
+
 static inline struct thread_context *impl_from_IComThreadingInfo(IComThreadingInfo *iface)
 {
     return CONTAINING_RECORD(iface, struct thread_context, IComThreadingInfo_iface);
@@ -2896,6 +2908,9 @@ static void context_token_release(IObjContext *iface)
             return;
         }
         if (context == mta_context) mta_context = NULL;
+#ifdef __LIBERNT__
+        if (context == neutral_context) neutral_context = NULL;
+#endif
         LeaveCriticalSection(&context_cs);
 
         free(context);
@@ -3058,7 +3073,7 @@ static HRESULT WINAPI thread_context_callback_ContextCallback(IContextCallback *
     }
 
 #ifdef __LIBERNT__
-    if (!apt->multi_threaded && context == mta_context)
+    if ((!apt->multi_threaded || apt->neutral) && context == mta_context)
     {
         IComThreadingInfo *cti = NULL;
         IObjContext *saved_token;
@@ -3262,6 +3277,9 @@ static const IObjContextVtbl thread_object_context_vtbl =
 HRESULT WINAPI CoGetContextToken(ULONG_PTR *token)
 {
     struct tlsdata *tlsdata;
+#ifdef __LIBERNT__
+    struct thread_context **shared;
+#endif
     struct apartment *apt;
     HRESULT hr;
 
@@ -3279,25 +3297,45 @@ HRESULT WINAPI CoGetContextToken(ULONG_PTR *token)
         return CO_E_NOTINITIALIZED;
     }
 
+#ifdef __LIBERNT__
+    shared = get_shared_context(apt);
+#endif
+
     if (tlsdata->context_token)
     {
         struct thread_context *context = impl_from_IObjContext(tlsdata->context_token);
+#ifdef __LIBERNT__
+        if (shared ? context != *shared : (context == mta_context || context == neutral_context))
+#else
         if ((apt->multi_threaded && context != mta_context) ||
             (!apt->multi_threaded && context == mta_context))
+#endif
         {
             context_token_release(tlsdata->context_token);
             tlsdata->context_token = NULL;
         }
     }
 
+#ifdef __LIBERNT__
+    if (!tlsdata->context_token && shared && *shared)
+#else
     if (!tlsdata->context_token && apt->multi_threaded && mta_context)
+#endif
     {
         EnterCriticalSection(&context_cs);
+#ifdef __LIBERNT__
+        if (*shared)
+        {
+            tlsdata->context_token = &(*shared)->IObjContext_iface;
+            InterlockedIncrement(&(*shared)->ref);
+        }
+#else
         if (mta_context)
         {
             tlsdata->context_token = &mta_context->IObjContext_iface;
             InterlockedIncrement(&mta_context->ref);
         }
+#endif
         LeaveCriticalSection(&context_cs);
     }
 
@@ -3319,15 +3357,28 @@ HRESULT WINAPI CoGetContextToken(ULONG_PTR *token)
         context->reported_ref = 0;
         context->oxid = apt->oxid;
 
+#ifdef __LIBERNT__
+        if (shared)
+#else
         if (apt->multi_threaded)
+#endif
         {
             EnterCriticalSection(&context_cs);
+#ifdef __LIBERNT__
+            if (!*shared)
+                *shared = context;
+#else
             if (!mta_context)
                 mta_context = context;
+#endif
             else
             {
                 context_token_release(&context->IObjContext_iface);
+#ifdef __LIBERNT__
+                context = *shared;
+#else
                 context = mta_context;
+#endif
                 InterlockedIncrement(&context->ref);
             }
             LeaveCriticalSection(&context_cs);
@@ -3576,6 +3627,10 @@ HRESULT WINAPI CoGetApartmentType(APTTYPE *type, APTTYPEQUALIFIER *qualifier)
 
     if (!tlsdata->apt)
         *type = APTTYPE_CURRENT;
+#ifdef __LIBERNT__
+    else if (tlsdata->apt->neutral)
+        *type = APTTYPE_NA;
+#endif
     else if (tlsdata->apt->multi_threaded)
         *type = APTTYPE_MTA;
     else if (tlsdata->apt->main)
@@ -3584,6 +3639,10 @@ HRESULT WINAPI CoGetApartmentType(APTTYPE *type, APTTYPEQUALIFIER *qualifier)
         *type = APTTYPE_STA;
 
     *qualifier = APTTYPEQUALIFIER_NONE;
+#ifdef __LIBERNT__
+    if (*type == APTTYPE_NA)
+        *qualifier = APTTYPEQUALIFIER_NA_ON_MTA;
+#endif
 
     if (!tlsdata->apt && (apt = apartment_get_mta()))
     {
@@ -3952,7 +4011,11 @@ HRESULT WINAPI CoDisconnectObject(IUnknown *object, DWORD reserved)
     {
         stub_manager_disconnect(manager);
         /* Release stub manager twice, to remove the apartment reference. */
+#ifdef __LIBERNT__
+        stub_manager_release_apartment_ref(manager);
+#else
         stub_manager_int_release(manager);
+#endif
         stub_manager_int_release(manager);
     }
 
@@ -3981,6 +4044,9 @@ HRESULT WINAPI CoLockObjectExternal(IUnknown *object, BOOL lock, BOOL last_unloc
         return CO_E_NOTINITIALIZED;
     }
 
+#ifdef __LIBERNT__
+    apt = apartment_for_object(apt, object);
+#endif
     stubmgr = get_stub_manager_from_object(apt, object, lock);
     if (!stubmgr)
     {
@@ -4186,7 +4252,11 @@ static void com_cleanup_tlsdata(void)
         return;
 
     if (tlsdata->apt)
+#ifdef __LIBERNT__
+        apartment_leave(tlsdata->apt, FALSE, tlsdata->hosting);
+#else
         apartment_leave(tlsdata->apt, FALSE);
+#endif
     if (tlsdata->implicit_mta_cookie)
         apartment_decrement_mta_usage(tlsdata->implicit_mta_cookie, FALSE);
 

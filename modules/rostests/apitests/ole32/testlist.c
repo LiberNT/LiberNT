@@ -15,6 +15,7 @@ extern void func_ClassLoadError(void);
 extern void func_CoMisc(void);
 extern void func_CoWaitForMultipleObjects(void);
 extern void func_ElevationMoniker(void);
+extern void func_FreeThreadedIdentity(void);
 extern void func_FreeThreadedProxy(void);
 extern void func_BitmapMarshal(void);
 extern void func_GlobalInterfaceTable(void);
@@ -45,6 +46,7 @@ const struct test winetest_testlist[] =
     { "CoMisc", func_CoMisc },
     { "CoWaitForMultipleObjects", func_CoWaitForMultipleObjects },
     { "ElevationMoniker", func_ElevationMoniker },
+    { "FreeThreadedIdentity", func_FreeThreadedIdentity },
     { "FreeThreadedProxy", func_FreeThreadedProxy },
     { "MtaCallTeardown", func_MtaCallTeardown },
     { "ObjectCollectionMta", func_ObjectCollectionMta },

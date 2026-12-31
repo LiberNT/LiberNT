@@ -466,10 +466,30 @@ static HRESULT WINAPI ftmarshaler_ReleaseMarshalData(IMarshal *iface, IStream *s
 
 static HRESULT WINAPI ftmarshaler_DisconnectObject(IMarshal *iface, DWORD reserved)
 {
+#ifdef __LIBERNT__
+    struct ftmarshaler *marshaler = impl_ft_from_IMarshal(iface);
+    struct stub_manager *manager;
+    struct apartment *apt;
+
+    TRACE("%p, %#lx\n", iface, reserved);
+
+    if (!(apt = apartment_get_current_or_mta()))
+        return CO_E_NOTINITIALIZED;
+    apt = apartment_for_object(apt, marshaler->outer_unk);
+    if ((manager = get_stub_manager_from_object(apt, marshaler->outer_unk, FALSE)))
+    {
+        stub_manager_disconnect(manager);
+        stub_manager_release_apartment_ref(manager);
+        stub_manager_int_release(manager);
+    }
+    apartment_release(apt);
+    return S_OK;
+#else
     TRACE("\n");
 
     /* nothing to do */
     return S_OK;
+#endif
 }
 
 static const IMarshalVtbl ftmarshaler_vtbl =
@@ -883,7 +903,29 @@ static HRESULT std_unmarshal_interface(MSHCTX dest_context, void *dest_context_d
     }
 
     /* check if we're marshalling back to ourselves */
+#ifdef __LIBERNT__
+    if (apartment_getoxid(apt) == obj.std.oxid)
+        stubmgr = get_stub_manager(apt, obj.std.oid);
+    else if ((obj.std.flags & SORFP_FREE_THREADED) && (stub_apt = apartment_findfromoxid(obj.std.oxid)))
+    {
+        stubmgr = get_stub_manager(stub_apt, obj.std.oid);
+        if (stubmgr && !(stub_apt->neutral && stubmgr->free_threaded))
+        {
+            stub_manager_int_release(stubmgr);
+            stubmgr = NULL;
+        }
+        if (stubmgr)
+        {
+            apartment_release(apt);
+            apt = stub_apt;
+        }
+        else
+            apartment_release(stub_apt);
+    }
+    if (stubmgr)
+#else
     if ((apartment_getoxid(apt) == obj.std.oxid) && (stubmgr = get_stub_manager(apt, obj.std.oid)))
+#endif
     {
         TRACE("Unmarshalling object marshalled in same apartment for iid %s, "
               "returning original object %p\n", debugstr_guid(riid), stubmgr->object);
@@ -1092,14 +1134,42 @@ static inline HRESULT get_facbuf_for_iid(REFIID riid, IPSFactoryBuffer **facbuf)
 }
 
 /* marshals an object into a STDOBJREF structure */
+#ifdef __LIBERNT__
 HRESULT marshal_object(struct apartment *apt, STDOBJREF *stdobjref, REFIID riid, IUnknown *object,
     DWORD dest_context, void *dest_context_data, MSHLFLAGS mshlflags)
 {
     struct stub_manager *manager;
+    HRESULT hr;
+
+    hr = apartment_createwindowifneeded(apt);
+    if (hr != S_OK)
+        return hr;
+
+    if (!(manager = get_stub_manager_from_object(apt, object, TRUE)))
+        return E_OUTOFMEMORY;
+
+    return marshal_managed_object(manager, stdobjref, riid, dest_context, dest_context_data, mshlflags);
+}
+
+/* Takes over the caller's internal reference to the manager */
+HRESULT marshal_managed_object(struct stub_manager *manager, STDOBJREF *stdobjref, REFIID riid,
+    DWORD dest_context, void *dest_context_data, MSHLFLAGS mshlflags)
+#else
+HRESULT marshal_object(struct apartment *apt, STDOBJREF *stdobjref, REFIID riid, IUnknown *object,
+    DWORD dest_context, void *dest_context_data, MSHLFLAGS mshlflags)
+#endif
+{
+#ifndef __LIBERNT__
+    struct stub_manager *manager;
+#endif
     struct ifstub       *ifstub;
     BOOL                 tablemarshal;
     HRESULT              hr;
 
+#ifdef __LIBERNT__
+    stdobjref->oxid = apartment_getoxid(manager->apt);
+    hr = S_OK;
+#else
     stdobjref->oxid = apartment_getoxid(apt);
 
     hr = apartment_createwindowifneeded(apt);
@@ -1108,6 +1178,7 @@ HRESULT marshal_object(struct apartment *apt, STDOBJREF *stdobjref, REFIID riid,
 
     if (!(manager = get_stub_manager_from_object(apt, object, TRUE)))
         return E_OUTOFMEMORY;
+#endif
 
     stdobjref->flags = SORF_NULL;
     if (mshlflags & MSHLFLAGS_TABLEWEAK)
@@ -1323,6 +1394,14 @@ static HRESULT WINAPI ClientIdentity_QueryMultipleInterfaces(IMultiQI *iface, UL
             IRemUnknown_Release(remunk);
             if (FAILED(hr))
                 WARN("IRemUnknown_RemQueryInterface failed with error %#lx\n", hr);
+#ifdef __LIBERNT__
+            if (hr == CO_E_OBJNOTCONNECTED)
+            {
+                refused = hr;
+                for (i = 0; i < nonlocal_mqis; i++)
+                    pMQIs[mapping[i]].hr = hr;
+            }
+#endif
         }
 
         /* IRemUnknown_RemQueryInterface can return S_FALSE if only some of
@@ -1368,6 +1447,10 @@ static HRESULT WINAPI ClientIdentity_QueryMultipleInterfaces(IMultiQI *iface, UL
 
     if (successful_mqis == cMQIs)
         return S_OK; /* we got all requested interfaces */
+#ifdef __LIBERNT__
+    else if (successful_mqis == 0 && refused != S_OK)
+        return refused;
+#endif
     else if (successful_mqis == 0)
         return E_NOINTERFACE; /* we didn't get any interfaces */
     else
@@ -2099,11 +2182,18 @@ static void ifproxy_destroy(struct ifproxy * This)
     free(This);
 }
 
+#ifdef __LIBERNT__
+static struct proxy_manager *find_alive_proxy_manager(struct apartment *apt, OXID oxid, OID oid);
+
+#endif
 static HRESULT proxy_manager_construct(
     struct apartment * apt, ULONG sorflags, OXID oxid, OID oid,
     const OXID_INFO *oxid_info, struct proxy_manager ** proxy_manager)
 {
     struct proxy_manager * This = malloc(sizeof(*This));
+#ifdef __LIBERNT__
+    struct proxy_manager *other;
+#endif
     if (!This) return E_OUTOFMEMORY;
 
     This->remoting_mutex = CreateMutexW(NULL, FALSE, NULL);
@@ -2190,8 +2280,16 @@ static HRESULT proxy_manager_construct(
      * regular proxy. Ideally, we should maintain a separate list for the
      * IRemUnknown proxies that need late destruction */
 #ifdef __LIBERNT__
-    list_add_tail(apt ? &apt->proxies : &any_apartment_proxies, &This->entry);
+    /* Another thread may have unmarshaled the same object since the caller looked */
+    if (!(other = find_alive_proxy_manager(apt, oxid, oid)))
+        list_add_tail(apt ? &apt->proxies : &any_apartment_proxies, &This->entry);
     LeaveCriticalSection(apt ? &apt->cs : &any_apartment_cs);
+    if (other)
+    {
+        proxy_manager_destroy(This);
+        *proxy_manager = other;
+        return S_OK;
+    }
 #else
     list_add_tail(&apt->proxies, &This->entry);
     LeaveCriticalSection(&apt->cs);
@@ -2604,30 +2702,48 @@ static void proxy_manager_destroy(struct proxy_manager * This)
     free(This);
 }
 
+#ifdef __LIBERNT__
+/* (CS apt->cs or any_apartment_cs) */
+static struct proxy_manager *find_alive_proxy_manager(struct apartment *apt, OXID oxid, OID oid)
+{
+    struct proxy_manager *proxy;
+
+    assert((apt ? &apt->cs : &any_apartment_cs)->OwningThread == ULongToHandle(GetCurrentThreadId()));
+    LIST_FOR_EACH_ENTRY(proxy, apt ? &apt->proxies : &any_apartment_proxies, struct proxy_manager, entry)
+    {
+        if (oxid != proxy->oxid || oid != proxy->oid || (proxy->any_apartment && proxy->retired))
+            continue;
+        /* a proxy whose last reference is gone is about to be destroyed */
+        if (proxy_manager_addref_if_alive(proxy))
+            return proxy;
+    }
+    return NULL;
+}
+#endif
+
 /* finds the proxy manager corresponding to a given OXID and OID that has
  * been unmarshaled in the specified apartment. The caller must release the
  * reference to the proxy_manager when the object is no longer used. */
 static BOOL find_proxy_manager(struct apartment * apt, OXID oxid, OID oid, struct proxy_manager ** proxy_found)
 {
-    struct proxy_manager *proxy;
-    BOOL found = FALSE;
 #ifdef __LIBERNT__
     CRITICAL_SECTION *cs = apt ? &apt->cs : &any_apartment_cs;
+    struct proxy_manager *proxy;
 
     EnterCriticalSection(cs);
-    LIST_FOR_EACH_ENTRY(proxy, apt ? &apt->proxies : &any_apartment_proxies, struct proxy_manager, entry)
+    if ((proxy = find_alive_proxy_manager(apt, oxid, oid)))
+        *proxy_found = proxy;
+    LeaveCriticalSection(cs);
+    return proxy != NULL;
 #else
+    struct proxy_manager *proxy;
+    BOOL found = FALSE;
 
     EnterCriticalSection(&apt->cs);
     LIST_FOR_EACH_ENTRY(proxy, &apt->proxies, struct proxy_manager, entry)
-#endif
     {
         if ((oxid == proxy->oxid) && (oid == proxy->oid))
         {
-#ifdef __LIBERNT__
-            if (proxy->any_apartment && proxy->retired)
-                continue;
-#endif
             /* be careful of a race with ClientIdentity_Release, which would
              * cause us to return a proxy which is in the process of being
              * destroyed */
@@ -2639,12 +2755,9 @@ static BOOL find_proxy_manager(struct apartment * apt, OXID oxid, OID oid, struc
             }
         }
     }
-#ifdef __LIBERNT__
-    LeaveCriticalSection(cs);
-#else
     LeaveCriticalSection(&apt->cs);
-#endif
     return found;
+#endif
 }
 
 HRESULT apartment_disconnectproxies(struct apartment *apt)
@@ -2797,6 +2910,10 @@ static HRESULT WINAPI StdMarshalImpl_MarshalInterface(IMarshal *iface, IStream *
         ERR("Apartment not initialized\n");
         return CO_E_NOTINITIALIZED;
     }
+
+#ifdef __LIBERNT__
+    apt = apartment_for_object(apt, pv);
+#endif
 
     /* make sure this apartment can be reached from other threads / processes */
     rpc_start_remoting(apt);
