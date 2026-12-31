@@ -2357,6 +2357,7 @@ struct SecurityPolicy
 {
     std::vector<SecurityRule> Rules;
     std::unordered_set<std::string> Components;
+    std::unordered_map<std::string, ULONG> Attributes;
 };
 
 static bool
@@ -2766,6 +2767,15 @@ LoadSecurityRules(const char* PolicyPath, SecurityPolicy& Policy)
             Definitions[Name] = Value;
             continue;
         }
+        if (Kind == "attributes")
+        {
+            ULONGLONG Attributes;
+
+            if (!ParseUnsigned(Value.c_str(), MAXULONG, &Attributes))
+                break;
+            Policy.Attributes[SecurityRulePath(Name)] = (ULONG)Attributes;
+            continue;
+        }
         if (Kind == "dir" || Kind == "dirs")
             Rule.Directory = true;
         else if (Kind == "file" || Kind == "files" || Kind == "components")
@@ -2854,6 +2864,22 @@ ApplySecurityRules(NtfsFuseState* State,
                 File,
                 Rule->Descriptor.data(),
                 (ULONG)Rule->Descriptor.size());
+        }
+    }
+    if (NT_SUCCESS(Status))
+    {
+        const auto Attributes = Policy.Attributes.find(SecurityRulePath(Path));
+
+        if (Attributes != Policy.Attributes.end())
+        {
+            NtfsFileBasicInformation Information;
+
+            Status = NtfsFileRecordGetBasicInformation(File, &Information);
+            if (NT_SUCCESS(Status))
+            {
+                Information.FileAttributes |= Attributes->second;
+                Status = NtfsFileRecordSetBasicInformation(File, &Information);
+            }
         }
     }
     if (NT_SUCCESS(Status) && IsDirectory)
