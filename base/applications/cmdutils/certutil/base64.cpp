@@ -10,7 +10,7 @@
 #include <wincrypt.h>
 #include <stdlib.h>
 
-static BOOL ReadInput(LPCWSTR Path, BYTE **Data, DWORD *Length)
+BOOL read_file(LPCWSTR Path, BYTE **Data, DWORD *Length)
 {
     LARGE_INTEGER Size;
     DWORD Read = 0;
@@ -64,14 +64,13 @@ static BOOL ReadInput(LPCWSTR Path, BYTE **Data, DWORD *Length)
     return TRUE;
 }
 
-static BOOL WriteOutput(LPCWSTR Path, const void *Data, DWORD Length)
+BOOL write_file(LPCWSTR Path, const void *Data, DWORD Length, DWORD Disposition)
 {
     DWORD Written = 0, Error;
     HANDLE File;
     BOOL Ok;
 
-    File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, g_ForceOverwrite ? CREATE_ALWAYS : CREATE_NEW,
-                       FILE_ATTRIBUTE_NORMAL, NULL);
+    File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, Disposition, FILE_ATTRIBUTE_NORMAL, NULL);
     if (File == INVALID_HANDLE_VALUE)
         return FALSE;
     Ok = WriteFile(File, Data, Length, &Written, NULL);
@@ -97,7 +96,7 @@ BOOL encode_file(LPCWSTR InFile, LPCWSTR OutFile)
     DWORD Length, Chars = 0;
     BOOL Ok;
 
-    if (!ReadInput(InFile, &Data, &Length))
+    if (!read_file(InFile, &Data, &Length))
     {
         certutil_report_failure(L"encode", L"DecodeFile", GetLastError());
         return FALSE;
@@ -115,7 +114,7 @@ BOOL encode_file(LPCWSTR InFile, LPCWSTR OutFile)
     if (Ok)
         Ok = CryptBinaryToStringA(Data, Length, CRYPT_STRING_BASE64HEADER, Text, &Chars);
     if (Ok)
-        Ok = WriteOutput(OutFile, Text, Chars);
+        Ok = write_file(OutFile, Text, Chars, g_ForceOverwrite ? CREATE_ALWAYS : CREATE_NEW);
     if (Ok)
         ConPrintf(StdOut, L"Output Length = %lu\n", Chars);
     else
@@ -132,7 +131,7 @@ BOOL decode_file(LPCWSTR InFile, LPCWSTR OutFile)
     DWORD Length, Needed = 0, Error;
     BOOL Ok;
 
-    if (!ReadInput(InFile, &Text, &Length))
+    if (!read_file(InFile, &Text, &Length))
     {
         certutil_report_failure(L"decode", L"DecodeFile", GetLastError());
         return FALSE;
@@ -163,7 +162,7 @@ BOOL decode_file(LPCWSTR InFile, LPCWSTR OutFile)
     }
 
     ConPrintf(StdOut, L"Input Length = %lu\n", Length);
-    Ok = WriteOutput(OutFile, Data, Needed);
+    Ok = write_file(OutFile, Data, Needed, g_ForceOverwrite ? CREATE_ALWAYS : CREATE_NEW);
     if (Ok)
         ConPrintf(StdOut, L"Output Length = %lu\n", Needed);
     else
