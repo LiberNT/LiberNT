@@ -218,6 +218,9 @@ share: the USER handle table, object references and the thread lock chain.
   key) run when the thread peeks for both sent messages and input. A message sent
   while one of them runs is received by the same peek or still ends the next
   wait. Events end only waits that ask for `QS_SENDMESSAGE`.
+- Mouse tracking: when the mouse goes to the window of another thread, the
+  tracked thread is woken, but `WM_MOUSELEAVE` is posted only while it reads its
+  queue. That read does not return it, the next one does.
 - Arranged windows: `arrange.h` holds the zones, the arrangements and their
   places, `arrange.c` the state. A window keeps its normal rectangle while it is
   arranged; `Arrangement` and `ArrangedRect` survive minimizing, and maximizing or

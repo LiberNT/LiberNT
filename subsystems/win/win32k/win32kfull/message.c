@@ -332,7 +332,7 @@ W32kRefreshQueueBits(
     if (Queue->PaintCount == 0)
         Queue->WakeBits &= ~QS_PAINT;
     Queue->WakeBits &= ~(W32K_QS_INPUT_MESSAGES & ~W32kInputMessageBits(Queue));
-    if (IsListEmpty(&Queue->Events))
+    if (IsListEmpty(&Queue->Events) && Queue->LeftWindow == NULL)
         Queue->WakeBits &= ~W32K_QS_EVENT;
 }
 
@@ -2430,6 +2430,9 @@ W32kPeekMessageLocked(
         W32kRefreshQueueBits(Queue);
         return TRUE;
     }
+
+    if (RunsEvents)
+        W32kPostPendingMouseLeave(Queue);
 
     if ((Types & W32K_QS_INPUT_MESSAGES) && W32kPeekInput(Queue, Filter, Types, Message))
     {

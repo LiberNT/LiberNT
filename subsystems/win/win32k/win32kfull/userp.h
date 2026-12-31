@@ -558,6 +558,8 @@ struct _W32K_QUEUE
     PVOID CurrentRawInput;
     W32K_MENU_STATE MenuState;
     TRACKMOUSEEVENT Tracking;
+    HWND LeftWindow;
+    DWORD LeftFlags;
     POINT TrackPosition;
     HWND LastMouseWindow;
     LONG LastMouseHitTest;
@@ -1382,6 +1384,7 @@ VOID W32kRevertFocus(_In_ PW32K_WINDOW Window);
 VOID W32kReleaseWindowInput(_In_ PW32K_WINDOW Window);
 BOOLEAN W32kActivateForMouse(_In_ PW32K_WINDOW Top);
 VOID W32kProcessQueueEvents(_Inout_ PW32K_QUEUE Queue);
+VOID W32kPostPendingMouseLeave(_Inout_ PW32K_QUEUE Queue);
 VOID W32kFreeQueueEvents(_Inout_ PW32K_QUEUE Queue);
 BOOLEAN W32kWindowAlive(_In_opt_ PW32K_WINDOW Window);
 PW32K_WINDOW W32kRootWindow(_In_ PW32K_WINDOW Window);

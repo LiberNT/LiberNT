@@ -1300,10 +1300,30 @@ W32kEndTrackingElsewhere(
     if (Queue != NULL && Queue->Tracking.hwndTrack == Session->TrackedWindow)
     {
         if (Queue->Tracking.dwFlags & TME_LEAVE)
-            W32kPostMouseLeave(Queue->Tracking.hwndTrack, Queue->Tracking.dwFlags);
+        {
+            W32kPostPendingMouseLeave(Queue);
+            Queue->LeftWindow = Queue->Tracking.hwndTrack;
+            Queue->LeftFlags = Queue->Tracking.dwFlags;
+            W32kWakeQueue(Queue, W32K_QS_EVENT);
+        }
         W32kStopMouseTracking(Queue);
     }
     Session->TrackedWindow = NULL;
+}
+
+/* The thread learns that the mouse went to another thread while it retrieves messages; the next retrieval returns the leave */
+VOID
+W32kPostPendingMouseLeave(
+    _Inout_ PW32K_QUEUE Queue)
+{
+    HWND Left = Queue->LeftWindow;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Left == NULL)
+        return;
+    Queue->LeftWindow = NULL;
+    W32kPostMouseLeave(Left, Queue->LeftFlags);
 }
 
 /* A retrieved mouse message ends the tracking of the window it left, even when a hook drops it */
