@@ -106,6 +106,19 @@ static VOID TestFullFrame(VOID)
     HOST_CHECK(PoolIsFull() && !PoolBlocks);
 }
 
+/* The miniports of USB 1.1 chain 63 heads to a tree, 2 * n + 1 and 2 * n + 2 lead to n. A frame starts at one of the last 32 */
+static VOID AddLoad(PULONG Load, PUSBPORT_ENDPOINT_PROPERTIES Properties)
+{
+    ULONG Leaf, Head;
+
+    for (Leaf = 0; Leaf < 32; Leaf++)
+    {
+        for (Head = 31 + Leaf; Head > Properties->Period - 1u + Properties->ScheduleOffset; Head = (Head - 1) / 2);
+        if (Head == Properties->Period - 1u + Properties->ScheduleOffset)
+            Load[Leaf] += Properties->UsbBandwidth;
+    }
+}
+
 /* An interrupt pipe goes to the frames that have the most time left */
 static VOID TestSchedule(VOID)
 {
@@ -114,10 +127,10 @@ static VOID TestSchedule(VOID)
         UCHAR Interval;
         ULONG Period;
         ULONG Offset;
-    } Cases[] = { { 2, 2, 0 }, { 2, 2, 1 }, { 4, 4, 0 }, { 4, 4, 1 }, { 4, 4, 2 }, { 8, 8, 3 }, { 8, 8, 7 }, { 32, 32, 0 }, { 32, 32, 1 } };
+    } Cases[] = { { 2, 2, 0 }, { 2, 2, 1 }, { 4, 4, 0 }, { 4, 4, 1 }, { 4, 4, 2 }, { 8, 8, 6 }, { 8, 8, 7 }, { 32, 32, 0 }, { 32, 32, 1 } };
     USBPORT_PIPE_HANDLE Pipes[RTL_NUMBER_OF(Cases)];
     PUSBPORT_ENDPOINT_PROPERTIES Properties;
-    ULONG Used[32] = { 0 }, i, j;
+    ULONG Load[32] = { 0 }, i, j;
 
     StartController(0, TOTAL_USB11_BUS_BANDWIDTH);
     InitDevice(&Device, UsbFullSpeed, 1);
@@ -127,15 +140,72 @@ static VOID TestSchedule(VOID)
         Properties = &OpenEndpointOf(&Device, &Pipes[i])->EndpointProperties;
         HOST_CHECK_MSG(Properties->Period == Cases[i].Period && Properties->ScheduleOffset == Cases[i].Offset,
                        "pipe %u goes to every %uth frame from %u", i, Properties->Period, (unsigned)Properties->ScheduleOffset);
-        for (j = Properties->ScheduleOffset; j < 32; j += Properties->Period)
-            Used[j] += Properties->UsbBandwidth;
+        AddLoad(Load, Properties);
         for (j = 0; j < 32; j++)
-            HOST_CHECK(Controller.Extension.Bandwidth[j] == Controller.Extension.TotalBusBandwidth - Used[j]);
+            HOST_CHECK(Controller.Extension.Bandwidth[j] == Controller.Extension.TotalBusBandwidth - Load[j]);
     }
     HOST_CHECK(Controller.Extension.PeriodicEndpoints == RTL_NUMBER_OF(Cases));
     for (i = 0; i < RTL_NUMBER_OF(Cases); i++)
         Close(&Pipes[i]);
     HOST_CHECK(PoolIsFull() && !PoolBlocks && !Controller.Extension.PeriodicEndpoints);
+}
+
+/* The fullest frame of a branch counts, and that need not be its first one */
+static VOID TestFullestLeaf(VOID)
+{
+    USBPORT_PIPE_HANDLE First, Second, Third;
+
+    StartController(0, TOTAL_USB11_BUS_BANDWIDTH);
+    InitDevice(&Device, UsbFullSpeed, 1);
+    InitPipe(&First, USB_ENDPOINT_TYPE_INTERRUPT, 0x81, 64, 32);
+    InitPipe(&Second, USB_ENDPOINT_TYPE_INTERRUPT, 0x82, 64, 32);
+    InitPipe(&Third, USB_ENDPOINT_TYPE_INTERRUPT, 0x83, 64, 16);
+    OpenEndpointOf(&Device, &First);
+    OpenEndpointOf(&Device, &Second);
+    Close(&First);
+    HOST_CHECK(Second.Endpoint->EndpointProperties.ScheduleOffset == 1);
+    OpenEndpointOf(&Device, &Third);
+    HOST_CHECK_MSG(Third.Endpoint->EndpointProperties.ScheduleOffset == 1, "the pipe goes to branch %u, which has a full frame",
+                   (unsigned)Third.Endpoint->EndpointProperties.ScheduleOffset);
+    Close(&Second);
+    Close(&Third);
+    HOST_CHECK(PoolIsFull() && !PoolBlocks);
+}
+
+/* Pipes are opened until the bus is full: no frame has more than its time */
+static VOID TestNoOverload(VOID)
+{
+    static const UCHAR Intervals[][4] = { { 32, 32, 32, 32 }, { 16, 32, 16, 32 }, { 1, 2, 4, 8 }, { 32, 16, 8, 4 }, { 2, 32, 32, 32 }, { 8, 16, 2, 1 } };
+    static USBPORT_PIPE_HANDLE Pipes[1024];
+    ULONG Load[32], Count, Refused, i, j, Most;
+    USBD_STATUS Status;
+
+    for (i = 0; i < RTL_NUMBER_OF(Intervals); i++)
+    {
+        StartController(0, TOTAL_USB11_BUS_BANDWIDTH);
+        InitDevice(&Device, UsbFullSpeed, 1);
+        memset(Load, 0, sizeof(Load));
+        for (Count = Refused = 0; Refused < 4 && Count < RTL_NUMBER_OF(Pipes);)
+        {
+            InitPipe(&Pipes[Count], USB_ENDPOINT_TYPE_INTERRUPT, 0x81, 64, Intervals[i][(Count + Refused) % 4]);
+            if (!NT_SUCCESS(USBPORT_OpenPipe(&Fdo, &Device, &Pipes[Count], &Status)))
+            {
+                HOST_CHECK(Status == USBD_STATUS_NO_BANDWIDTH);
+                Refused++;
+                continue;
+            }
+            AddLoad(Load, &Pipes[Count++].Endpoint->EndpointProperties);
+        }
+        for (j = Most = 0; j < 32; j++)
+            Most = max(Most, Load[j]);
+        HOST_CHECK_MSG(Most <= Controller.Extension.TotalBusBandwidth, "pipes of %u, %u, %u, %u ms: a frame has %u bits for %u", Intervals[i][0],
+                       Intervals[i][1], Intervals[i][2], Intervals[i][3], (unsigned)Most, (unsigned)Controller.Extension.TotalBusBandwidth);
+        for (j = 0; j < 32; j++)
+            HOST_CHECK(Controller.Extension.Bandwidth[j] == Controller.Extension.TotalBusBandwidth - Load[j]);
+        while (Count)
+            Close(&Pipes[--Count]);
+        HOST_CHECK(PoolIsFull() && !PoolBlocks);
+    }
 }
 
 /* SuperSpeed has no frames to share out, and a root hub is no device on the bus */
@@ -166,6 +236,8 @@ int main(void)
     TestBusTime();
     TestFullFrame();
     TestSchedule();
+    TestFullestLeaf();
+    TestNoOverload();
     TestNothingReserved();
     CheckLockOrder();
     return HOST_CHECK_DONE();

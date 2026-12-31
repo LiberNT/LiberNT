@@ -53,6 +53,19 @@ USBPORT_ReservesBandwidth(
            !(Endpoint->Flags & ENDPOINT_FLAG_ROOTHUB_EP0);
 }
 
+/*
+ * The schedule of a USB 1.1 controller is a tree with a leaf for each of the 32 frame list heads. An endpoint with a
+ * period of P hangs on one of P branches, and the leaves of a branch are neighbours.
+ */
+static
+ULONG
+USBPORT_GetLeavesPerBranch(
+    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_ENDPOINT_PROPERTIES Properties)
+{
+    return RTL_NUMBER_OF(FdoExtension->Bandwidth) / Properties->Period;
+}
+
 BOOLEAN
 USBPORT_AllocateBandwidth(
     _In_ PDEVICE_OBJECT FdoDevice,
@@ -61,9 +74,10 @@ USBPORT_AllocateBandwidth(
     PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
     PUSBPORT_ENDPOINT_PROPERTIES Properties = &Endpoint->EndpointProperties;
     ULONG MostFree = 0;
+    ULONG Leaves;
     ULONG Free;
     ULONG Offset;
-    ULONG Frame;
+    ULONG Leaf;
 
     Properties->UsbBandwidth = USBPORT_GetBusTime(Properties);
     Properties->ScheduleOffset = 0;
@@ -71,11 +85,13 @@ USBPORT_AllocateBandwidth(
     if (!USBPORT_ReservesBandwidth(Endpoint))
         return TRUE;
 
+    Leaves = USBPORT_GetLeavesPerBranch(FdoExtension, Properties);
+
     for (Offset = 0; Offset < Properties->Period; Offset++)
     {
         Free = MAXULONG;
-        for (Frame = Offset; Frame < RTL_NUMBER_OF(FdoExtension->Bandwidth); Frame += Properties->Period)
-            Free = min(Free, FdoExtension->Bandwidth[Frame]);
+        for (Leaf = 0; Leaf < Leaves; Leaf++)
+            Free = min(Free, FdoExtension->Bandwidth[Offset * Leaves + Leaf]);
 
         if (Free > MostFree)
         {
@@ -87,8 +103,8 @@ USBPORT_AllocateBandwidth(
     if (MostFree < Properties->UsbBandwidth)
         return FALSE;
 
-    for (Frame = Properties->ScheduleOffset; Frame < RTL_NUMBER_OF(FdoExtension->Bandwidth); Frame += Properties->Period)
-        FdoExtension->Bandwidth[Frame] -= Properties->UsbBandwidth;
+    for (Leaf = 0; Leaf < Leaves; Leaf++)
+        FdoExtension->Bandwidth[Properties->ScheduleOffset * Leaves + Leaf] -= Properties->UsbBandwidth;
 
     return TRUE;
 }
@@ -101,11 +117,13 @@ USBPORT_FreeBandwidth(
 {
     PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
     PUSBPORT_ENDPOINT_PROPERTIES Properties = &Endpoint->EndpointProperties;
-    ULONG Frame;
+    ULONG Leaves;
+    ULONG Leaf;
 
     if (!USBPORT_ReservesBandwidth(Endpoint))
         return;
 
-    for (Frame = Properties->ScheduleOffset; Frame < RTL_NUMBER_OF(FdoExtension->Bandwidth); Frame += Properties->Period)
-        FdoExtension->Bandwidth[Frame] += Properties->UsbBandwidth;
+    Leaves = USBPORT_GetLeavesPerBranch(FdoExtension, Properties);
+    for (Leaf = 0; Leaf < Leaves; Leaf++)
+        FdoExtension->Bandwidth[Properties->ScheduleOffset * Leaves + Leaf] += Properties->UsbBandwidth;
 }
