@@ -2736,6 +2736,74 @@ TestTagProperties(const char *Library, size_t LibraryLength, const char *Bootstr
     Close(Runtime, Context);
 }
 
+/* A page that is written in parts is the same as one that is written as a whole, whatever has changed. The page
+   with the namespace of a picture is written as a whole. */
+static void
+TestPageParts(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char Page[] =
+        "<!DOCTYPE html><html><head><title>a &amp; b</title><style id=s>p { top: 1px }</style></head><body class='x'>"
+        "<div id=a><p class=one title='\"q\"'>text &lt;b&gt;</p><img src=a.png><br><input id=i value=v><input type=checkbox id=c checked></div>"
+        "<details id=d><summary>s</summary><p>inside</p><p>more</p></details><dialog id=g>dialog</dialog>"
+        "<ul id=u><li>1</li><li>2<ul><li>3</li></ul></li></ul><noscript>plain</noscript><noscript><i>tag</i></noscript>"
+        "<svg id=v><path d='M0 0'></path><g><circle r=1></circle></g></svg><textarea id=t>typed</textarea>"
+        "<select id=l><option>1<option selected>2</select><!-- note --><a name=here>here</a><a href='/x'><i>link</i></a><script>1 < 2</script><template><p>in <img src=t.png></p></template><b id=b hidden></b></body></html>";
+    static const char Code[] =
+        "var seed = 7, random = n => (seed = (seed * 1103515245 + 12345) % 2147483648, Math.floor(seed / 65536) % n), away = [], made = 0;"
+        "var root = document.documentElement, whole = () => { Object.defineProperty(root, 'namespaceURI', { configurable: true, value: 'svg' });"
+        " try { return __lntSerialize(); } finally { delete root.namespaceURI; } };"
+        "var all = () => [...document.body.querySelectorAll('*')], any = () => { const list = all(); return list[random(list.length)] || document.body; };"
+        "var box = () => { const list = [document.body, ...document.body.querySelectorAll('div,p,li,ul,b,g,i,span,details,dialog')]; return list[random(list.length)]; };"
+        "var fresh = () => { const el = document.createElement(['div', 'p', 'span', 'input', 'details', 'img'][random(6)]); el.id = 'n' + made++;"
+        " if (!/input|img/.test(el.localName)) el.innerHTML = '<i>' + made + '</i> & <b class=k>x</b>'; return el; };"
+        "var changes = ["
+        " () => any().setAttribute(['title', 'class', 'id', 'hidden', 'style', 'data-x'][random(6)], ['', 'a', 'b \"c\" <d>', '&'][random(4)]),"
+        " () => any().removeAttribute(['title', 'class', 'id', 'hidden', 'style', 'type'][random(6)]),"
+        " () => { any().className = 'c' + random(4); }, () => any().classList.toggle('on'), () => { any().style.color = ['red', 'blue', ''][random(3)]; },"
+        " () => { any().style.cssText = 'top: ' + random(9) + 'px'; }, () => { any().dataset.k = random(9); }, () => { box().textContent = 'new ' + random(9) + ' <'; },"
+        " () => { box().innerHTML = '<p>in <b>' + random(9) + '</b><!--c--></p><input value=' + random(9) + '>'; }, () => box().append(fresh(), 'tail'),"
+        " () => box().prepend(fresh()), () => any().before(fresh()), () => any().replaceWith(fresh()), () => { const el = any(); el.remove(); away.push(el); },"
+        " () => { const el = away.pop(); if (el) { el.append && !/input|img|br/.test(el.localName) && el.append('while away'); const b = box(); if (!el.contains(b)) b.append(el); } },"
+        " () => { const el = away.pop(), outer = document.createElement('div'); if (el) { outer.append(el); const inner = el.querySelector('*') || el; inner.title = 'moved';"
+        "   if (random(2)) outer.append(inner); const b = box(); if (!outer.contains(b)) b.append(outer); } },"
+        " () => { const el = any(), b = box(); if (!el.contains(b)) b.insertBefore(el, b.firstChild); },"
+        " () => { for (const el of document.querySelectorAll('input')) if (random(2)) el.value = 'v\"' + random(9); },"
+        " () => { for (const el of document.querySelectorAll('input')) if (random(2)) el.checked = !el.checked; },"
+        " () => { const el = document.querySelector('input'); if (el) el.type = ['text', 'checkbox', 'radio', 'hidden'][random(4)]; },"
+        " () => { const el = document.querySelector('details'); if (el) el.open = !el.open; },"
+        " () => { const el = document.querySelector('dialog'); if (el) { if (el.open) el.close(); else if (random(2)) el.showModal(); else el.show(); } },"
+        " () => { const el = document.getElementById('s'); if (el) el.sheet.insertRule('b { left: ' + random(9) + 'px }', 0); },"
+        " () => { const el = document.getElementById('s'); if (el) el.textContent = 'i { left: ' + random(9) + 'px }'; },"
+        " () => { const walk = document.createTreeWalker(document.body, 4), texts = []; while (walk.nextNode()) texts.push(walk.currentNode);"
+        "   const text = texts[random(texts.length)]; if (text) { if (random(2)) text.data = 'data & ' + random(9); else text.appendData('+'); } },"
+        " () => { location.hash = ['here', 'a', 'u', 'none', ''][random(5)]; }, () => { document.title = 'title ' + random(9); },"
+        " () => { const el = document.querySelector('noscript'); if (el) el.textContent = 'none ' + random(9); }];"
+        "var differs = () => { const parts = __lntSerialize(), full = whole(); if (parts === full) return ''; let at = 0; while (parts[at] === full[at]) at++;"
+        " return parts.slice(Math.max(0, at - 60), at + 60) + ' <> ' + full.slice(Math.max(0, at - 60), at + 60); };"
+        "var result = differs(), errors = 0;"
+        "for (let step = 0; step < 600 && !result; step++) { const kinds = []; for (let n = random(3); n >= 0; n--) { const kind = random(changes.length);"
+        " kinds.push(kind); try { changes[kind](); } catch (e) { errors++; if (errors === 1) globalThis.firstError = kind + ' ' + e; } } const found = differs();"
+        " if (found) result = 'step ' + step + ' changes ' + kinds + ': ' + found; }";
+    static const char Reads[] =
+        "(() => { const list = document.createElement('div'); list.innerHTML = '<p><b>x</b></p>'.repeat(200); document.body.append(list); __lntSerialize();"
+        " const proto = Object.getPrototypeOf(document.createTextNode('')), old = proto.toString; let count = 0;"
+        " proto.toString = function () { count++; return old.call(this); };"
+        " try { list.firstChild.title = 'one'; __lntSerialize(); return count < 60 ? 'few' : count; } finally { proto.toString = old; } })()";
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char *Value;
+
+    LoadPage(Runtime, Context, Page, "http://test/", true);
+    Run(Context, Code);
+    Value = Query(Context, "result || (errors > 60 ? errors + ' errors, first ' + firstError : 'same')");
+    CHECK(strcmp(Value, "same") == 0, "a page written in parts: %s", Value);
+    free(Value);
+    Value = Query(Context, Reads);
+    CHECK(strcmp(Value, "few") == 0, "parts that did not change were written again: %s", Value);
+    free(Value);
+    Close(Runtime, Context);
+}
+
 static void
 TestPageSelectors(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
@@ -3667,6 +3735,7 @@ main(int argc, char **argv)
     TestMediaQueries(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestFrames(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestTagProperties(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestPageParts(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestPageSelectors(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestElementProperties(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestInterfaceNames(Library, LibraryLength, Bootstrap, BootstrapLength);

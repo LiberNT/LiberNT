@@ -17109,7 +17109,9 @@
                 const result = run.apply(sheet, args);
                 change(rules, ...args);
                 changedRules.set(el, { sheet, rules });
-                renderWatch(el.ownerDocument).version++;
+                const watch = renderWatch(el.ownerDocument);
+                forget(watch, el);
+                watch.version++;
                 return result;
             } });
         };
@@ -17125,7 +17127,26 @@
         const from = start + tag[0].length;
         return html.slice(0, from) + changed.rules.join("\n").replace(/<\/style/gi, "<\\/style") + html.slice(html.indexOf("</style>", from));
     };
+    /* what is no longer true about the parts of the page that were written before */
+    const forget = (watch, node) => {
+        for (; watch.parts && node; node = node.parentNode)
+            watch.parts.delete(node);
+    };
+    const forgetChanged = (watch, record) => {
+        forget(watch, record.target);
+        if (record.target.localName === "details")
+            for (const child of record.target.childNodes)
+                watch.parts.delete(child);
+        for (const node of record.addedNodes)
+            if (node.nodeType === 1)
+                for (const el of [node, ...node.querySelectorAll("*")])
+                    watch.parts.delete(el);
+        watch.gone.push(...record.removedNodes);
+    };
     const noteRecords = (watch, records) => {
+        if (watch.parts)
+            for (const record of records)
+                forgetChanged(watch, record);
         if (watch.names)
             for (const record of records)
                 for (const node of record.type === "childList" ? record.addedNodes : [record.target])
@@ -17141,7 +17162,7 @@
     const renderWatch = doc => {
         let watch = renderWatches.get(doc);
         if (!watch) {
-            watch = { observer: null, version: 0, seen: {}, fields: null, sheets: null, names: null };
+            watch = { observer: null, version: 0, seen: {}, fields: null, sheets: null, names: null, parts: null, gone: [], states: new WeakMap(), target: null, images: false };
             try {
                 watch.observer = new renderObserverClass(records => noteRecords(watch, records));
                 watch.observer.observe(doc, { attributes: true, childList: true, subtree: true, characterData: true });
@@ -17170,18 +17191,137 @@
             parts.push(String(sheetEditCount(el)));
         return parts.join("");
     };
+    const linkedTarget = () => {
+        let fragment = "";
+        try { fragment = pageUrl.hash.length > 1 ? decodeURIComponent(pageUrl.hash.slice(1)) : ""; } catch (e) {}
+        return (fragment && (document.getElementById(fragment) ||
+                             [...document.querySelectorAll("a[name]")].find(a => a.getAttribute("name") === fragment))) || null;
+    };
+    /* TODO: text that stands in closed details without an element of its own */
+    const drawnBox = el => {
+        if (foldedAway(el))
+            return "shut";
+        if (el.localName === "dialog")
+            return !el.hasAttribute("open") ? "closed" : modalDialogs.has(el) ? "modal" : "open";
+        return el.localName === "details" || el.localName === "summary" ? "block" : null;
+    };
+    /* the attribute that shows what is in a field: its name and value, which is null when it is not there */
+    const drawnField = el => {
+        const type = ((attributeGet || el.getAttribute).call(el, "type") || "text").toLowerCase();
+        if (type === "checkbox" || type === "radio")
+            return ["checked", el.checked ? "" : null];
+        return el.value === undefined ? null : ["value", String(el.value)];
+    };
+    const PART_LIMIT = 32768, EMPTY_LEFT_OUT = new Set(["id", "class", "style"]);
+    const VOID_TAG = /^(?:area|base|br|col|embed|hr|img|input|keygen|link|menuitem|meta|param|source|track|wbr)$/i;
+    const RAW_TAG = /^(?:script|style|textarea|title)$/;
+    let nextNode = null, lastNode = null, writtenText = null;
+    /* Writes what drawnPage() writes, but only looks at the parts that have changed since the last time */
+    const writeParts = watch => {
+        const target = linkedTarget(), root = document.documentElement;
+        if (!nextNode) {
+            const keys = Object.getOwnPropertySymbols(root), key = name => keys.find(k => k.description === name);
+            nextNode = key("next");
+            lastNode = key("end");
+            const attribute = document.createAttribute("value");
+            writtenText = text => { attribute.value = text; return attribute.toString(); };
+        }
+        const first = !watch.parts || watch.images !== imagesStarted;
+        if (first) {
+            watch.parts = new WeakMap();
+            watch.gone = [];
+            watch.images = imagesStarted;
+            rendered = new Map();
+        }
+        for (const node of watch.gone.splice(0))
+            if (node.nodeType === 1 && !node.isConnected)
+                for (const el of [node, ...node.querySelectorAll("*")])
+                    if (lntIds.has(el) && !el.isConnected)
+                        rendered.delete(lntIds.get(el));
+        if (watch.target !== target) {
+            forget(watch, watch.target);
+            forget(watch, target);
+            watch.target = target;
+        }
+        if (!watch.fields)
+            watch.fields = [...document.querySelectorAll("input,select,textarea")];
+        for (const el of watch.fields)
+            if (el.localName === "input" && JSON.stringify(drawnField(el)) !== watch.states.get(el))
+                forget(watch, el);
+        const write = el => {
+            const known = watch.parts.get(el);
+            if (known !== undefined)
+                return known;
+            if (!lntIds.has(el))
+                lntIds.set(el, String(nextId++));
+            const id = lntIds.get(el), name = el.localName, box = drawnBox(el);
+            if (imagesStarted && !imageStates.has(el) && imageElement(el) && rawAttribute(el, "src"))
+                loadImage(el);
+            rendered.set(id, el);
+            const own = { "data-lntid": id };
+            if (el === target)
+                own["data-lnt-target"] = "";
+            own["data-lnt-box"] = box;
+            let field = null;
+            if (name === "input") {
+                field = drawnField(el);
+                watch.states.set(el, JSON.stringify(field));
+            }
+            let text = "", node = el[nextNode];
+            for (; node.nodeType === 2; node = node[nextNode]) {
+                if (field && node.name === field[0]) {
+                    if (field[1] !== null)
+                        text += " " + (field[1] === node.value ? node.toString() : field[0] === "value" ? writtenText(field[1]) : field[0]);
+                    field = null;
+                } else if (!(node.name in own)) {
+                    const attribute = node.toString();
+                    if (!EMPTY_LEFT_OUT.has(attribute))
+                        text += " " + attribute;
+                }
+            }
+            text = " data-lntid=\"" + id + "\"" + (box === null ? "" : " data-lnt-box=\"" + box + "\"") +
+                   (el === target ? " data-lnt-target=\"\"" : "") + text;
+            if (field && field[1] !== null)
+                text = " " + (field[0] === "value" ? writtenText(field[1]) : field[0]) + text;
+            text = "<" + name + text + ">";
+            const end = el[lastNode], empty = node === end, changed = name === "style" ? changedRules.get(el) : null;
+            if (changed && changed.sheet === el.sheet) {
+                text += changed.rules.join("\n").replace(/<\/style/gi, "<\\/style");
+            } else if (RAW_TAG.test(name)) {
+                text += el.textContent;
+            } else {
+                let content = "";
+                for (; node !== end; node = node[nextNode]) {
+                    if (node.nodeType === 1) {
+                        content += name === "template" ? node.outerHTML : write(node);
+                        node = node[lastNode];
+                    } else {
+                        content += node.toString();
+                    }
+                }
+                text += name === "noscript" && !content.includes("<") ? "" : content;
+            }
+            if (!empty || !VOID_TAG.test(name))
+                text += "</" + name + ">";
+            if (text.length < PART_LIMIT)
+                watch.parts.set(el, text);
+            return text;
+        };
+        return "<!DOCTYPE html>" + write(root);
+    };
+    const withFonts = html => {
+        const added = drawnFonts();
+        return added ? html.replace(/<head\b[^>]*>/i, head => head + added) : html;
+    };
     const drawnPage = () => {
         if (!document.documentElement)
             return "";
         for (const el of frameList())
             frameWindow(el);
-        let fragment = "";
-        try { fragment = pageUrl.hash.length > 1 ? decodeURIComponent(pageUrl.hash.slice(1)) : ""; } catch (e) {}
         const watch = renderWatch(document);
         if (watch.observer)
             noteRecords(watch, watch.observer.takeRecords());
-        const target = fragment && (document.getElementById(fragment) ||
-                                    [...document.querySelectorAll("a[name]")].find(a => a.getAttribute("name") === fragment));
+        const target = linkedTarget();
         const elements = [...document.querySelectorAll("*")];
         if (target)
             target.setAttribute("data-lnt-target", "");
@@ -17199,30 +17339,18 @@
             else
                 rawSet(el, name, v);
         };
-        /* TODO: text that stands in closed details without an element of its own */
-        const boxOf = el => {
-            if (foldedAway(el))
-                return "shut";
-            if (el.localName === "dialog")
-                return !el.hasAttribute("open") ? "closed" : modalDialogs.has(el) ? "modal" : "open";
-            return el.localName === "details" || el.localName === "summary" ? "block" : null;
-        };
         rendered = new Map();
         for (const el of elements) {
             if (!lntIds.has(el)) lntIds.set(el, String(nextId++));
             if (browserPage)
-                stateAttr(el, "data-lnt-box", boxOf(el));
+                stateAttr(el, "data-lnt-box", drawnBox(el));
             if (browserPage && imagesStarted && !imageStates.has(el) && imageElement(el) && rawAttribute(el, "src"))
                 loadImage(el);
             rendered.set(lntIds.get(el), el);
             rawSet(el, "data-lntid", lntIds.get(el));
-            if (el.localName === "input") {
-                const type = (rawGet(el, "type") || "text").toLowerCase();
-                if (type === "checkbox" || type === "radio")
-                    stateAttr(el, "checked", el.checked ? "" : null);
-                else if (el.value !== undefined)
-                    stateAttr(el, "value", String(el.value));
-            }
+            const field = el.localName === "input" ? drawnField(el) : null;
+            if (field)
+                stateAttr(el, ...field);
         }
         let html = "<!DOCTYPE html>" + document.documentElement.outerHTML;
         html = html.replace(/(<noscript\b[^>]*>)[^<]*(?=<\/noscript>)/gi, "$1");
@@ -17230,9 +17358,7 @@
             for (const el of elements)
                 if (el.localName === "style")
                     html = drawnRules(el, html);
-        const added = drawnFonts();
-        if (added)
-            html = html.replace(/<head\b[^>]*>/i, head => head + added);
+        html = withFonts(html);
         for (const el of elements)
             rawRemove(el, "data-lntid");
         for (const [el, name, old] of restore.reverse()) {
@@ -17250,6 +17376,16 @@
     /* the observers of a page must not see how it is drawn */
     g.__lntSerialize = () => {
         const watch = browserPage && document.documentElement ? renderWatch(document) : null;
+        if (watch && watch.observer && !document.documentElement.namespaceURI?.endsWith("svg")) {
+            for (const el of frameList())
+                frameWindow(el);
+            noteRecords(watch, watch.observer.takeRecords());
+            try {
+                return withFonts(writeParts(watch));
+            } catch (e) {
+                watch.parts = null;
+            }
+        }
         const observing = watch && Object.getOwnPropertySymbols(document).map(key => document[key]).find(o => o && o.active && o.observers instanceof Set);
         if (!observing)
             return drawnPage();
