@@ -2184,6 +2184,221 @@ Cc3CutWithDirtyPages(BOOLEAN PinAccess)
     Cc3TestFileDestroy(&Test);
 }
 
+typedef enum _CC3_CLOSE
+{
+    Cc3CloseExpired,
+    Cc3CloseAfterRead,
+    Cc3CloseSectionInUse
+} CC3_CLOSE;
+
+typedef struct _CC3_LOCKED_FILE
+{
+    CC3_TEST_FILE Test;
+    volatile LONG Owner;
+    volatile LONG Flushing;
+    volatile LONG WriteEntered;
+    volatile LONG Expired;
+    ULONG UnlockedWrites;
+    ULONG Deadlocks;
+} CC3_LOCKED_FILE;
+
+static
+NTSTATUS
+Cc3FileTryLock(PVOID Context, ULONG64 EndingOffset, PVOID *Token)
+{
+    CC3_LOCKED_FILE *Locked = CONTAINING_RECORD(Context, CC3_LOCKED_FILE, Test.File.File);
+
+    UNREFERENCED_PARAMETER(EndingOffset);
+    *Token = NULL;
+    return MI_ATOMIC_CAS32(&Locked->Owner, (LONG)MiHostCpu + 1, 0) == 0 ? STATUS_SUCCESS : STATUS_CANT_WAIT;
+}
+
+static
+VOID
+Cc3FileUnlock(PVOID Context, PVOID Token)
+{
+    CC3_LOCKED_FILE *Locked = CONTAINING_RECORD(Context, CC3_LOCKED_FILE, Test.File.File);
+
+    UNREFERENCED_PARAMETER(Token);
+    CHECK(MI_ATOMIC_READ32(&Locked->Owner) == (LONG)MiHostCpu + 1);
+    MI_ATOMIC_WRITE32(&Locked->Owner, 0);
+}
+
+/* The file system needs its lock for the write. Whoever has it may wait for the flush of this section,
+ * unless the section is being deleted: nobody else can flush it then. */
+static
+NTSTATUS
+Cc3LockedFileWrite(PVOID Context, ULONG64 Offset, ULONG Length, PVOID Buffer)
+{
+    CC3_LOCKED_FILE *Locked = CONTAINING_RECORD(Context, CC3_LOCKED_FILE, Test.File.File);
+
+    if (Locked->Test.File.Segment->State != MI_SEGMENT_DELETING &&
+        MI_ATOMIC_READ32(&Locked->Owner) != (LONG)MiHostCpu + 1)
+    {
+        Locked->UnlockedWrites++;
+        MI_ATOMIC_WRITE32(&Locked->WriteEntered, 1);
+        while (MI_ATOMIC_READ32(&Locked->Owner) != 0)
+        {
+            if (MI_ATOMIC_READ32(&Locked->Flushing))
+            {
+                Locked->Deadlocks++;
+                return STATUS_UNEXPECTED_IO_ERROR;
+            }
+            sched_yield();
+        }
+    }
+    return CcmmFileWrite(Context, Offset, Length, Buffer);
+}
+
+static
+void
+Cc3LockedFileCreate(CC3_LOCKED_FILE *Locked)
+{
+    CC3_TEST_FILE *Test = &Locked->Test;
+    ULONG64 Base = 0;
+    ULONG64 Size = PAGE_SIZE;
+    UCHAR Page[PAGE_SIZE];
+
+    memset(Locked, 0, sizeof(*Locked));
+    Cc3TestFileCreate(Test, 3 * PAGE_SIZE);
+    CcNtLinkMap(Test->NtMap);
+    Test->File.Segment->FileOps.Write = Cc3LockedFileWrite;
+    Test->File.Segment->FileOps.AcquireForModWrite = Cc3FileTryLock;
+    Test->File.Segment->FileOps.ReleaseForModWrite = Cc3FileUnlock;
+
+    memset(Page, 0xB7, sizeof(Page));
+    CHECK(NT_SUCCESS(MiMapView(&Test->World.System.SystemSpace, Test->File.Segment, &Base, 0, &Size,
+                               MI_PROT_READWRITE, 0)));
+    CHECK(NT_SUCCESS(MachineAccessMemory(&Test->World.Machine, 0, Base, Page, sizeof(Page), MachineWrite, FALSE)));
+    CHECK(NT_SUCCESS(MiUnmapView(&Test->World.System.SystemSpace, Base)));
+    CHECK(MiPfnListCount(&Test->World.System.Pfn, MiPageModified) == 1);
+    CHECK(Test->NtMap->Map.DirtyPages == 0);
+}
+
+static
+void
+Cc3LockedFileDestroy(CC3_LOCKED_FILE *Locked)
+{
+    CC3_TEST_FILE *Test = &Locked->Test;
+
+    Cc3ExpectBackingPage(Test, 0, 0xB7);
+    CHECK(MiPfnListCount(&Test->World.System.Pfn, MiPageModified) == 0);
+    CHECK(Locked->UnlockedWrites == 0);
+    CHECK(Locked->Deadlocks == 0);
+    CHECK(Locked->Owner == 0);
+    MiSegmentPurgeUnused(&Test->World.System, ~0u);
+    CHECK(Test->File.Released == 1);
+    Cc3TestFileDestroyCache(Test);
+}
+
+/* A page that a program changed in its own view stays for the page writer, which tries the lock of the file first */
+static
+void
+Cc3CloseLeavesMappedPage(CC3_CLOSE Close)
+{
+    CC3_LOCKED_FILE Locked;
+    CC3_TEST_FILE *Test = &Locked.Test;
+    PMI_SEGMENT Segment;
+
+    Cc3LockedFileCreate(&Locked);
+    Segment = Test->File.Segment;
+    Test->NtMap->Map.OpenCount = 0;
+    switch (Close)
+    {
+        case Cc3CloseExpired:
+            CcNtDereferenceMap(Test->NtMap);
+            CHECK(Test->Pointers.SharedCacheMap == Test->NtMap && Test->Object.References == 1);
+            CcNtExpireClosedMaps();
+            break;
+
+        case Cc3CloseAfterRead:
+            Segment->FileOps.ReadAsync = CcmmReadAsync;
+            CHECK(NT_SUCCESS(CcNtBackingOps.Prefetch(Test->NtMap, PAGE_SIZE, PAGE_SIZE)));
+            CHECK(Test->File.ReadCount == 1 && Segment->PendingReadCount == 1);
+            CcNtDereferenceMap(Test->NtMap);
+            CcNtExpireClosedMaps();
+            CHECK(Test->Object.References == 1 && Locked.UnlockedWrites == 0);
+            Test->File.ReadCompletion[0](Test->File.ReadContext[0], STATUS_SUCCESS);
+            break;
+
+        case Cc3CloseSectionInUse:
+            CHECK(MiSegmentTryReference(Segment));
+            Test->NtMap->PurgeOnClose = TRUE;
+            CcNtDereferenceMap(Test->NtMap);
+            break;
+    }
+    CHECK(Test->Object.References == 0 && Test->Pointers.SharedCacheMap == NULL);
+    CHECK(Locked.UnlockedWrites == 0 && Test->File.File.Writes == 0 && Test->File.Released == 0);
+
+    Locked.Owner = 2;
+    CHECK(MiWriteModifiedPages(&Test->World.System, 16) == 0);
+    Locked.Owner = 0;
+    CHECK(MiWriteModifiedPages(&Test->World.System, 16) == 1);
+    CHECK(Test->File.File.Writes == 1);
+    if (Close == Cc3CloseSectionInUse)
+        MiSegmentDereference(Segment);
+    Cc3LockedFileDestroy(&Locked);
+}
+
+static
+void *
+Cc3ExpireWorker(void *Context)
+{
+    CC3_LOCKED_FILE *Locked = Context;
+
+    MiHostCpu = 1;
+    CcHostProcessor = 1;
+    CcNtExpireClosedMaps();
+    MI_ATOMIC_WRITE32(&Locked->Expired, 1);
+    return NULL;
+}
+
+/* An unbuffered write takes the lock of the file, then it flushes the section */
+static
+void
+Cc3ExpireDuringUnbufferedWrite(void)
+{
+    static CC3_LOCKED_FILE Locked;
+    CC3_TEST_FILE *Test = &Locked.Test;
+    IO_STATUS_BLOCK IoStatus;
+    pthread_t LazyWriter;
+
+    Cc3LockedFileCreate(&Locked);
+    Test->NtMap->Map.OpenCount = 0;
+    CcNtDereferenceMap(Test->NtMap);
+    Locked.Owner = (LONG)MiHostCpu + 1;
+    CHECK(pthread_create(&LazyWriter, NULL, Cc3ExpireWorker, &Locked) == 0);
+    while (!MI_ATOMIC_READ32(&Locked.WriteEntered) && !MI_ATOMIC_READ32(&Locked.Expired))
+        sched_yield();
+
+    MI_ATOMIC_WRITE32(&Locked.Flushing, 1);
+    CcFlushCache(&Test->Pointers, NULL, 0, &IoStatus);
+    MI_ATOMIC_WRITE32(&Locked.Flushing, 0);
+    CHECK(IoStatus.Status == STATUS_SUCCESS);
+    Cc3ExpectBackingPage(Test, 0, 0xB7);
+    MI_ATOMIC_WRITE32(&Locked.Owner, 0);
+    CHECK(pthread_join(LazyWriter, NULL) == 0);
+    Cc3LockedFileDestroy(&Locked);
+}
+
+/* The event tells the owner of the file that nothing of it is left to write */
+static
+void
+Cc3CloseWithEventWritesMappedPage(void)
+{
+    CC3_LOCKED_FILE Locked;
+    CC3_TEST_FILE *Test = &Locked.Test;
+    KEVENT Event = { .Context = &Test->File };
+
+    Cc3LockedFileCreate(&Locked);
+    Test->NtMap->Map.OpenCount = 0;
+    Test->NtMap->UninitializeEvent = &Event;
+    CcNtDereferenceMap(Test->NtMap);
+    CHECK(Event.State == 1 && Test->Object.References == 0);
+    CHECK(Test->File.File.Writes == 1);
+    Cc3LockedFileDestroy(&Locked);
+}
+
 static
 void
 Cc3GrowthAfterCutShowsZeros(void)
@@ -2818,6 +3033,11 @@ TestCcOnMm(void)
     Cc3CutWithDirtyPages(FALSE);
     Cc3CutWithDirtyPages(TRUE);
     Cc3GrowthAfterCutShowsZeros();
+    Cc3CloseLeavesMappedPage(Cc3CloseExpired);
+    Cc3CloseLeavesMappedPage(Cc3CloseAfterRead);
+    Cc3CloseLeavesMappedPage(Cc3CloseSectionInUse);
+    Cc3ExpireDuringUnbufferedWrite();
+    Cc3CloseWithEventWritesMappedPage();
     Cc3CloseAfterCutWithDirtyBcb(FALSE);
     Cc3CloseAfterCutWithDirtyBcb(TRUE);
     Cc3SetFileSizesDetachesPartialView();
