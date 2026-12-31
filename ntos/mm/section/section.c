@@ -1350,6 +1350,23 @@ MiSegmentDereferenceAndClose(
     return MiSegmentRelease(Segment, FALSE, FALSE, NULL);
 }
 
+/* The pages behind the cut are only dropped with the last reference: others may have written them since */
+VOID
+MiSegmentDereferenceAndCut(
+    _Inout_ PMI_SEGMENT Segment,
+    _In_ ULONG64 Offset)
+{
+    PMI_SEGMENT Victim;
+
+    MI_ASSERT((Offset & (PAGE_SIZE - 1)) == 0);
+    MiSegmentRelease(Segment, FALSE, FALSE, &Victim);
+    if (Victim == NULL)
+        return;
+
+    MiSegmentPurge(Victim, Offset, 0);
+    MiSegmentDelete(Victim, TRUE);
+}
+
 VOID
 MiSegmentCloseWhenUnused(
     _Inout_ PMI_SEGMENT Segment)

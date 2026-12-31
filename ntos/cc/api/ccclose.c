@@ -275,10 +275,8 @@ CcNtCompleteDestroyMap(
 
     Uninitialized = CcMapUninitialize(&NtMap->Map);
     ASSERT(Uninitialized);
-    /* FIXME: also discards what a newer cache map of the same file has written behind this size */
-    MiSegmentPurge(Segment, ROUND_UP(FileSize, (ULONG64)PAGE_SIZE), 0);
     if (Event != NULL || FileSize == 0 || NtMap->PurgeOnClose)
-        MiSegmentDereferenceAndClose(Segment);
+        MiSegmentDereferenceAndCut(Segment, ROUND_UP(FileSize, (ULONG64)PAGE_SIZE));
     else
         MiSegmentDereference(Segment);
 

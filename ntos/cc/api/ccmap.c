@@ -166,6 +166,27 @@ CcInitializeCacheMapEx2(
     CcNtInitializeCacheMap(FileObject, FileSizes, PinAccess, NULL, &AsyncCallbacks->Functions, LazyWriteContext, Flags);
 }
 
+static
+BOOLEAN
+CcNtCutMap(
+    _Inout_ PCC_NT_MAP NtMap,
+    _In_ ULONG64 NewFileSize)
+{
+    PMI_SEGMENT Segment = NtMap->Control->Segment;
+    ULONG64 Boundary = (NewFileSize + PAGE_SIZE - 1) & ~((ULONG64)PAGE_SIZE - 1);
+    ULONG64 ViewStart = Boundary & ~(ULONG64)CC_VIEW_MASK;
+    BOOLEAN Detached;
+    BOOLEAN Purged;
+
+    CC_ASSERT(!NtMap->PinAccess && NewFileSize < NtMap->Map.FileSize);
+    CcDirtyDiscard(&NtMap->Map, Boundary, (ULONG64)-1);
+    Detached = (BOOLEAN)(CcBcbTruncateDetach(&NtMap->Map, ViewStart, Boundary) &&
+                         CcMapDetachViews(&NtMap->Map, Boundary, (ULONG64)-1));
+    Purged = MiSegmentCut(Segment, Boundary, Detached);
+    MiSegmentZeroPageTail(Segment, NewFileSize);
+    return Purged;
+}
+
 BOOLEAN
 NTAPI
 CcUninitializeCacheMap(
@@ -190,7 +211,12 @@ CcUninitializeCacheMap(
 
         if (NewSize < NtMap->Map.FileSize)
         {
-            CcDirtyDiscard(&NtMap->Map, NewSize, (ULONG64)-1);
+            if (NtMap->PinAccess || NewSize == 0)
+                CcDirtyDiscard(&NtMap->Map, NewSize, (ULONG64)-1);
+            else
+                CcNtCutMap(NtMap, NewSize);
+            if (NtMap->PinAccess)
+                NtMap->PurgeOnClose = TRUE;
             CcMapSetSizes(&NtMap->Map, NtMap->Map.SectionSize, NewSize, min(NtMap->Map.ValidDataLength, NewSize));
         }
     }
@@ -247,18 +273,7 @@ CcNtSetFileSizes(
     }
 
     if (NewFileSize < NtMap->Map.FileSize && !NtMap->PinAccess)
-    {
-        PMI_SEGMENT Segment = NtMap->Control->Segment;
-        ULONG64 Boundary = (NewFileSize + PAGE_SIZE - 1) & ~((ULONG64)PAGE_SIZE - 1);
-        ULONG64 ViewStart = Boundary & ~(ULONG64)CC_VIEW_MASK;
-        BOOLEAN Detached;
-
-        CcDirtyDiscard(&NtMap->Map, Boundary, (ULONG64)-1);
-        Detached = (BOOLEAN)(CcBcbTruncateDetach(&NtMap->Map, ViewStart, Boundary) &&
-                             CcMapDetachViews(&NtMap->Map, Boundary, (ULONG64)-1));
-        *Purged = MiSegmentCut(Segment, Boundary, Detached);
-        MiSegmentZeroPageTail(Segment, NewFileSize);
-    }
+        *Purged = CcNtCutMap(NtMap, NewFileSize);
 
     NtMap->AllocationSize = FileSizes->AllocationSize;
     CcMapSetSizes(&NtMap->Map, SectionSize, NewFileSize, (ULONG64)FileSizes->ValidDataLength.QuadPart);

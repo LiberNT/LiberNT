@@ -1520,8 +1520,16 @@ static TEST_WORLD *Cc3ControlWorld;
 NTSTATUS
 MiCreateDataControlArea(PFILE_OBJECT FileObject, ULONG64 Size, PMI_CONTROL_AREA *ControlOut)
 {
-    PMI_CONTROL_AREA Control;
+    PMI_CONTROL_AREA Control = MiReferenceDataControlArea(FileObject->SectionObjectPointer);
     NTSTATUS Status;
+
+    if (Control != NULL)
+    {
+        Status = MiSegmentExtend(Control->Segment, Size);
+        CHECK(NT_SUCCESS(Status));
+        *ControlOut = Control;
+        return Status;
+    }
 
     Control = calloc(1, sizeof(*Control));
     if (Control == NULL)
@@ -2399,6 +2407,171 @@ Cc3CloseWithEventWritesMappedPage(void)
     Cc3LockedFileDestroy(&Locked);
 }
 
+typedef struct _CC3_REOPENED_FILE
+{
+    CC3_TEST_FILE Test;
+    FILE_OBJECT Handles[2];
+    CACHE_MANAGER_CALLBACKS Callbacks;
+} CC3_REOPENED_FILE;
+
+static
+PCC_NT_MAP
+Cc3OpenCached(CC3_REOPENED_FILE *File, ULONG Handle, ULONG64 Size, BOOLEAN PinAccess)
+{
+    PFILE_OBJECT Object = &File->Handles[Handle];
+    CC_FILE_SIZES Sizes;
+    PCC_NT_MAP NtMap;
+
+    Object->SectionObjectPointer = &File->Test.Pointers;
+    Object->FsContext = &File->Test.File;
+    Object->References = 1;
+    Sizes.AllocationSize.QuadPart = Size;
+    Sizes.FileSize.QuadPart = Size;
+    Sizes.ValidDataLength.QuadPart = Size;
+    CcInitializeCacheMap(Object, &Sizes, PinAccess, &File->Callbacks, NULL);
+    NtMap = File->Test.Pointers.SharedCacheMap;
+    CHECK(NtMap != NULL && NtMap->Map.OpenCount == 1);
+    NtMap->Map.Ops.MakeViewResident = CcmmNtMakeViewResident;
+    File->Test.NtMap = NtMap;
+    return NtMap;
+}
+
+/* One file with four pages of 0x11 on the disk, opened through the real interface */
+static
+void
+Cc3ReopenedFileCreate(CC3_REOPENED_FILE *File, ULONG64 Size, BOOLEAN PinAccess)
+{
+    CC3_TEST_FILE *Test = &File->Test;
+
+    memset(File, 0, sizeof(*File));
+    WorldCreate(&Test->World, 256, 1, 10000);
+    Test->World.System.UnusedSegmentLimit = 4;
+    WorldAttach(&Test->World, 0, NULL);
+    CHECK(NT_SUCCESS(CcCacheInitialize(&CcNtCache, CC_MIN_VIEWS, 1024)));
+    CcmmFileCreate(&Test->File, &Test->World, &CcNtCache, 4 * PAGE_SIZE);
+    CHECK(CcMapUninitialize(&Test->File.Map));
+    memset(Test->File.File.Data, 0x11, 4 * PAGE_SIZE);
+    Test->Control.Segment = Test->File.Segment;
+    Test->Pointers.DataSectionObject = &Test->Control;
+    Cc3OpenCached(File, 0, Size, PinAccess);
+    MiSegmentDereference(Test->File.Segment);
+}
+
+static
+void
+Cc3ReopenedFileDestroy(CC3_REOPENED_FILE *File)
+{
+    CC3_TEST_FILE *Test = &File->Test;
+    IO_STATUS_BLOCK IoStatus;
+
+    CcFlushCache(&Test->Pointers, NULL, 0, &IoStatus);
+    CHECK(IoStatus.Status == STATUS_SUCCESS);
+    CHECK(CcUninitializeCacheMap(&File->Handles[1], NULL, NULL));
+    CcNtExpireClosedMaps();
+    CHECK(CcNtIsMapTableEmpty());
+    CHECK(File->Handles[0].References == 1 && File->Handles[1].References == 1);
+    MiSegmentPurgeUnused(&Test->World.System, ~0u);
+    CHECK(Test->File.Released == 1);
+    CcCacheUninitialize(&CcNtCache);
+    WorldExpectClean(&Test->World, 256);
+    FileDestroy(&Test->File.File);
+    WorldDestroy(&Test->World);
+}
+
+/* The end of a map waits for a read. The file is opened again, grows and is written before the read ends. */
+static
+void
+Cc3OldMapEndsAfterNewWrite(BOOLEAN PinAccess)
+{
+    CC3_REOPENED_FILE File;
+    CC3_TEST_FILE *Test = &File.Test;
+    LARGE_INTEGER Zero = { .QuadPart = 0 };
+    PMI_SEGMENT Segment;
+
+    Cc3ReopenedFileCreate(&File, PAGE_SIZE, PinAccess);
+    Segment = Test->File.Segment;
+    Segment->FileOps.ReadAsync = CcmmReadAsync;
+    CHECK(NT_SUCCESS(CcNtBackingOps.Prefetch(Test->NtMap, 0, PAGE_SIZE)));
+    CHECK(Test->File.ReadCount == 1 && Segment->PendingReadCount == 1);
+    CHECK(CcUninitializeCacheMap(&File.Handles[0], PinAccess ? &Zero : NULL, NULL));
+    CcNtExpireClosedMaps();
+    CHECK(Test->Pointers.SharedCacheMap == NULL && File.Handles[0].References == 2);
+
+    Cc3OpenCached(&File, 1, 3 * PAGE_SIZE, PinAccess);
+    Cc3CopyPage(Test, 2 * PAGE_SIZE, 0xE9, TRUE);
+    CHECK(CcCacheReleaseIdle(&CcNtCache, 1) == 1);
+    CHECK(Segment->MappedViews == 0);
+    Test->File.ReadCompletion[0](Test->File.ReadContext[0], STATUS_SUCCESS);
+    CHECK(File.Handles[0].References == 1 && Segment->PendingReadCount == 0);
+
+    Cc3ExpectCachedPage(Test, 2 * PAGE_SIZE, 0xE9);
+    Cc3ReopenedFileDestroy(&File);
+}
+
+/* The file system cuts the file with the last close, and the file grows again before or after the map has ended */
+static
+void
+Cc3CloseWithCutThenGrow(BOOLEAN Expired)
+{
+    CC3_REOPENED_FILE File;
+    CC3_TEST_FILE *Test = &File.Test;
+    LARGE_INTEGER Cut = { .QuadPart = PAGE_SIZE + 512 };
+    CC_FILE_SIZES Sizes;
+    UCHAR Expected[4 * PAGE_SIZE], Data[4 * PAGE_SIZE];
+    CCMM_MOVE Move = { &Test->World, 0, Data, 0, FALSE };
+    ULONG i;
+
+    Cc3ReopenedFileCreate(&File, 4 * PAGE_SIZE, FALSE);
+    for (i = 0; i < 4; i++)
+        Cc3CopyPage(Test, i * PAGE_SIZE, 0xD5, TRUE);
+    CHECK(CcUninitializeCacheMap(&File.Handles[0], &Cut, NULL));
+    CHECK(NT_SUCCESS(CcMapFlush(&Test->NtMap->Map, 0, (ULONG64)-1, ~0u, NULL, NULL, NULL)));
+    Cc3ExpectBackingPage(Test, 0, 0xD5);
+    Cc3ExpectBackingPage(Test, 2 * PAGE_SIZE, 0x11);
+    Cc3ExpectBackingPage(Test, 3 * PAGE_SIZE, 0x11);
+    CcNtDereferenceMap(CcNtReferenceMap(&Test->Pointers));
+    if (Expired)
+    {
+        CcNtExpireClosedMaps();
+        CHECK(Test->Pointers.SharedCacheMap == NULL);
+    }
+
+    memset(Test->File.File.Data + PAGE_SIZE + 512, 0, 3 * PAGE_SIZE - 512);
+    Cc3OpenCached(&File, 1, 4 * PAGE_SIZE, FALSE);
+    Sizes.AllocationSize.QuadPart = Sizes.FileSize.QuadPart = Sizes.ValidDataLength.QuadPart = 4 * PAGE_SIZE;
+    CcSetFileSizes(&File.Handles[1], &Sizes);
+    memset(Expected, 0, sizeof(Expected));
+    memset(Expected, 0xD5, PAGE_SIZE + 512);
+    CHECK(NT_SUCCESS(CcCopyRange(&Test->NtMap->Map, 0, sizeof(Data), FALSE, CcmmMove, &Move, NULL)));
+    CHECK(memcmp(Data, Expected, PAGE_SIZE + 512) == 0);
+    CHECK(memcmp(Data + PAGE_SIZE + 512, Expected + PAGE_SIZE + 512, PAGE_SIZE - 512) == 0);
+    CHECK(memcmp(Data + 2 * PAGE_SIZE, Expected + 2 * PAGE_SIZE, 2 * PAGE_SIZE) == 0);
+    Cc3ReopenedFileDestroy(&File);
+}
+
+/* The end of a map that was cut drops the changed pages behind the cut */
+static
+void
+Cc3CloseCutFile(ULONG64 Size, BOOLEAN PinAccess)
+{
+    CC3_REOPENED_FILE File;
+    CC3_TEST_FILE *Test = &File.Test;
+    LARGE_INTEGER Cut = { .QuadPart = (LONG64)Size };
+
+    Cc3ReopenedFileCreate(&File, 4 * PAGE_SIZE, PinAccess);
+    Cc3CopyPage(Test, 2 * PAGE_SIZE, 0xD5, TRUE);
+    CHECK(CcUninitializeCacheMap(&File.Handles[0], &Cut, NULL));
+    CcNtExpireClosedMaps();
+    CHECK(Test->Pointers.SharedCacheMap == NULL && File.Handles[0].References == 1);
+    MiSegmentPurgeUnused(&Test->World.System, ~0u);
+    CHECK(Test->File.Released == 1);
+    Cc3ExpectBackingPage(Test, 2 * PAGE_SIZE, 0x11);
+    CcCacheUninitialize(&CcNtCache);
+    WorldExpectClean(&Test->World, 256);
+    FileDestroy(&Test->File.File);
+    WorldDestroy(&Test->World);
+}
+
 static
 void
 Cc3GrowthAfterCutShowsZeros(void)
@@ -3033,6 +3206,13 @@ TestCcOnMm(void)
     Cc3CutWithDirtyPages(FALSE);
     Cc3CutWithDirtyPages(TRUE);
     Cc3GrowthAfterCutShowsZeros();
+    Cc3OldMapEndsAfterNewWrite(FALSE);
+    Cc3OldMapEndsAfterNewWrite(TRUE);
+    Cc3CloseWithCutThenGrow(FALSE);
+    Cc3CloseWithCutThenGrow(TRUE);
+    Cc3CloseCutFile(0, FALSE);
+    Cc3CloseCutFile(0, TRUE);
+    Cc3CloseCutFile(PAGE_SIZE, TRUE);
     Cc3CloseLeavesMappedPage(Cc3CloseExpired);
     Cc3CloseLeavesMappedPage(Cc3CloseAfterRead);
     Cc3CloseLeavesMappedPage(Cc3CloseSectionInUse);
