@@ -1799,6 +1799,52 @@ TestStyleRules(const char *Library, size_t LibraryLength, const char *Bootstrap,
 }
 
 static void
+TestComputedRules(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char Page[] =
+        "<html><head><style id=s>p { top: 1px } .a { top: 2px } #p.b { top: 3px } p { left: 4px !important; left: 5px }"
+        " .off p { top: 6px } @media print { p { top: 8px } }</style></head>"
+        "<body><div id=d><p id=p style='left: 9px'>x</p></div></body></html>";
+    static const char Steps[] =
+        "var log = [], id = n => document.getElementById(n), p = id('p'), top_ = e => getComputedStyle(e || p).top;"
+        "log.push(top_(), getComputedStyle(p).left);"
+        "p.className = 'a'; log.push(top_()); p.className = 'a b'; log.push(top_()); p.classList.remove('b'); log.push(top_());"
+        "p.removeAttribute('class'); id('d').className = 'off'; log.push(top_()); id('d').className = ''; log.push(top_());"
+        "id('s').firstChild.data += ' p { top: 10px }'; log.push(top_());"
+        "var t = document.createElement('style'); t.textContent = 'p { top: 11px }'; document.head.appendChild(t); log.push(top_());"
+        "t.disabled = true; log.push(top_()); t.disabled = false; log.push(top_());"
+        "t.setAttribute('media', 'print'); log.push(top_()); t.remove(); log.push(top_());"
+        "p.style.top = '12px'; log.push(top_()); p.style.top = ''; log.push(top_());"
+        "p.remove(); p.className = 'a'; id('d').appendChild(p); log.push(top_());"
+        "var inner = document.createElement('p'); id('d').attachShadow({ mode: 'open' }).appendChild(inner);"
+        "log.push(top_(inner)); inner.className = 'a'; log.push(top_(inner));";
+    static const char Counts[] =
+        "var scans = 0, all = document.querySelectorAll, tests = 0, proto = p, matches;"
+        "document.querySelectorAll = function (s) { scans++; return all.call(this, s); };"
+        "while (!Object.prototype.hasOwnProperty.call(proto, 'matches')) proto = Object.getPrototypeOf(proto);"
+        "matches = proto.matches; proto.matches = function (s) { tests++; return matches.call(this, s); };"
+        "getComputedStyle(p).width; var none = tests; p.id = 'q'; p.id = 'p'; scans = 0;"
+        "for (var i = 0; i < 5; i++) { top_(); getComputedStyle(p).left; }"
+        "var first = tests - none;";
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char *Value;
+
+    LoadPage(Runtime, Context, Page, "http://test/", true);
+    Run(Context, Steps);
+    Value = Query(Context, "log.join(' ')");
+    CHECK(strcmp(Value, "1px 4px 2px 3px 2px 6px 1px 10px 11px 10px 11px 10px 10px 12px 10px 2px 10px 2px") == 0,
+          "the values of the rules after each change: %s", Value);
+    free(Value);
+    Run(Context, Counts);
+    Value = Query(Context, "[scans, none, first].join(' ')");
+    CHECK(strcmp(Value, "1 0 4") == 0, "sheet lookups, matches for a value without a rule, matches for ten reads: %s", Value);
+    free(Value);
+    CHECK(Reports == 0, "%d script errors with computed rules", Reports);
+    Close(Runtime, Context);
+}
+
+static void
 TestScriptError(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
     static const char LongPage[] =
@@ -2006,6 +2052,7 @@ main(int argc, char **argv)
     TestFocus(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestImages(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestStyleRules(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestComputedRules(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestScriptError(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestStyleChange(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestReplacedFunctions(Library, LibraryLength, Bootstrap, BootstrapLength);

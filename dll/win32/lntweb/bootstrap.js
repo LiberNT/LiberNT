@@ -13820,22 +13820,64 @@
             const count = pattern => (bare.match(pattern) || []).length;
             return count(/#[\w-]+/g) * 1e6 + count(/[.:][\w-]+/g) * 1e3 + count(/(^|[\s>+~])[a-z][\w-]*/gi);
         };
-        /* FIXME: the rules are matched again for every value that is read */
+        const parsedSheet = text => {
+            if (!parsedSheets.has(text))
+                parsedSheets.set(text, { rules: parseRules(text.replace(/\/\*[^]*?\*\/|<!--|-->/g, "")), byName: new Map() });
+            return parsedSheets.get(text);
+        };
+        const rulesFor = (sheet, k) => {
+            let list = sheet.byName.get(k);
+            if (!list) {
+                list = [];
+                for (const rule of sheet.rules) {
+                    const own = declarations(rule.body), which = own.important.getPropertyValue(k) ? "important" : "plain", v = own[which].getPropertyValue(k);
+                    if (v)
+                        list.push({ rule, which, v });
+                }
+                sheet.byName.set(k, list);
+            }
+            return list;
+        };
+        /* what the tree alone decides, until the tree or the address of the page changes */
+        const treeStyles = new WeakMap();
+        const treeStyle = d => {
+            const watch = renderWatch(d);
+            if (watch.observer)
+                noteRecords(watch, watch.observer.takeRecords());
+            let style = treeStyles.get(d);
+            if (!style || !watch.observer || style.version !== watch.version || style.url !== pageUrl.href) {
+                const owners = [...d.querySelectorAll("style,link")].filter(owner =>
+                    tag(owner) !== "link" || /(^|\s)stylesheet(\s|$)/i.test(rawAttribute(owner, "rel") || ""));
+                style = { version: watch.version, url: pageUrl.href, matches: new WeakMap(),
+                          sheets: owners.map(owner => ({ owner, media: rawAttribute(owner, "media"), sheet: null })) };
+                treeStyles.set(d, style);
+            }
+            return style;
+        };
+        const ruleMatches = (style, el, selector) => {
+            const test = () => { try { return el.matches(selector); } catch (e) { return false; } };
+            if (selector.includes(":"))
+                return test();
+            let known = style.matches.get(el);
+            if (!known)
+                style.matches.set(el, known = new Map());
+            if (!known.has(selector))
+                known.set(selector, test());
+            return known.get(selector);
+        };
         const ruled = (el, k) => {
             const d = el.ownerDocument, found = { plain: "", important: "" }, at = { plain: -1, important: -1 };
             if (!d || !d.querySelectorAll || !el.isConnected)
                 return found;
-            for (const owner of activeSheets(d)) {
-                const text = sheetSource(owner);
-                if (!parsedSheets.has(text))
-                    parsedSheets.set(text, parseRules(text.replace(/\/\*[^]*?\*\/|<!--|-->/g, "")));
-                for (const rule of parsedSheets.get(text)) {
-                    const own = declarations(rule.body), which = own.important.getPropertyValue(k) ? "important" : "plain", v = own[which].getPropertyValue(k);
-                    if (!v || rule.media && !rule.media.every(mediaHolds))
+            const style = treeStyle(d);
+            for (const entry of style.sheets) {
+                if (entry.owner.disabled === true || entry.media && !mediaHolds(entry.media))
+                    continue;
+                entry.sheet ??= parsedSheet(sheetSource(entry.owner));
+                for (const { rule, which, v } of rulesFor(entry.sheet, k)) {
+                    if (rule.media && !rule.media.every(mediaHolds))
                         continue;
-                    let hit = false;
-                    try { hit = el.matches(rule.selector); } catch (e) {}
-                    if (hit && (rule.weight ??= weight(rule.selector)) >= at[which]) {
+                    if (ruleMatches(style, el, rule.selector) && (rule.weight ??= weight(rule.selector)) >= at[which]) {
                         at[which] = rule.weight;
                         found[which] = v;
                     }
