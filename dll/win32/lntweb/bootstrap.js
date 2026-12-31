@@ -1087,7 +1087,7 @@
         g.setTimeout(() => fireWindow("hashchange", { oldURL: old, newURL: now }), 0);
     };
     let mediaHolds = () => true;
-    let pageFontRules = () => [], settleFonts = () => {}, drawnFonts = () => "", contentLoaded = false, sheetsLoading = 0;
+    let observeLayout = () => {}, measureAgain = () => {}, pageFontRules = () => [], settleFonts = () => {}, drawnFonts = () => "", contentLoaded = false, sheetsLoading = 0;
     const mayGo = url => /^https?:/i.test(url) || /^about:blank$/i.test(url) || (/^file:/i.test(url) && /^(file|about):/i.test(pageUrl.href));
     const webTarget = href => {
         const target = href ? resolve(href) : null;
@@ -1619,7 +1619,7 @@
                                                    t[k] = v;
                                                    return true;
                                                },
-                                               has: (t, k) => k in t || styleExposed(documentMode(el && el.ownerDocument || g.document), false).includes(k),
+                                               has: (t, k) => k in t || !!g.__lntStyles?.has(k) || styleExposed(documentMode(el && el.ownerDocument || g.document), false).includes(k),
                                                ownKeys: () => [],
                                                getPrototypeOf: t => {
                                                    const ctor = ownClass("CSSStyleDeclaration");
@@ -4268,6 +4268,30 @@
                 } });
             Object.defineProperty(g.HTMLInputElement.prototype, "defaultChecked", { configurable: true, enumerable: true,
                 get() { return this.hasAttribute("checked"); }, set(value) { this.toggleAttribute("checked", !!value); } });
+            /* the style properties the layout knows; a page that asks for others uses its fallback */
+            const drawnStyles = (
+                "align-content align-items align-self appearance aspect-ratio background background-attachment background-clip background-color background-image " +
+                "background-origin background-position background-repeat background-size block-size border border-block border-block-color border-block-end border- " +
+                "block-end-color border-block-end-style border-block-end-width border-block-start border-block-start-color border-block-start-style border-block-start- " +
+                "width border-block-style border-block-width border-bottom border-bottom-color border-bottom-left-radius border-bottom-right-radius border-bottom-style " +
+                "border-bottom-width border-collapse border-color border-inline border-inline-color border-inline-style border-inline-width border-left border-left- " +
+                "color border-left-style border-left-width border-radius border-right border-right-color border-right-style border-right-width border-spacing border- " +
+                "style border-top border-top-color border-top-left-radius border-top-right-radius border-top-style border-top-width border-width bottom box-decoration- " +
+                "break box-shadow box-sizing caption-side clear color column-count column-fill column-gap column-rule column-rule-color column-rule-style column-rule- " +
+                "width column-span column-width columns container-type content counter-increment counter-reset cursor direction display empty-cells fill flex flex- " +
+                "basis flex-direction flex-flow flex-grow flex-shrink flex-wrap float font font-family font-size font-style font-variant font-weight gap grid grid-area " +
+                "grid-auto-columns grid-auto-flow grid-auto-rows grid-column grid-column-end grid-column-start grid-row grid-row-end grid-row-start grid-template grid- " +
+                "template-areas grid-template-columns grid-template-rows height inline-size inset inset-block inset-block-end inset-block-start inset-inline justify- " +
+                "content justify-items justify-self left line-height list-style list-style-image list-style-position list-style-type margin margin-block margin-block- " +
+                "end margin-block-start margin-bottom margin-inline margin-left margin-right margin-top mask mask-clip mask-composite mask-image mask-mode mask-origin " +
+                "mask-position mask-repeat mask-size max-block-size max-height max-inline-size max-width min-block-size min-height min-inline-size min-width mix-blend- " +
+                "mode object-fit object-position opacity order outline outline-color outline-offset outline-style outline-width overflow overflow-wrap overflow-x " +
+                "overflow-y padding padding-block padding-block-end padding-block-start padding-bottom padding-inline padding-left padding-right padding-top position " +
+                "quotes right row-gap scrollbar-color table-layout text-align text-decoration text-decoration-color text-decoration-line text-decoration-style text- " +
+                "decoration-thickness text-emphasis text-emphasis-color text-emphasis-position text-emphasis-style text-indent text-overflow text-shadow text-transform " +
+                "top transform transform-origin vertical-align visibility white-space width word-break z-index").split(" ");
+            const camelCase = name => name.replace(/-([a-z])/g, (whole, letter) => letter.toUpperCase());
+            define("__lntStyles", new Set(["cssFloat", ...drawnStyles, ...drawnStyles.map(camelCase)]));
             define("__lntPseudos", {
                 __proto__: null,
                 /* the library prefers its own text for these names to a function */
@@ -4673,6 +4697,389 @@
                 Object.defineProperty(Kind.prototype, "toLocaleString", { configurable: true, writable: true, enumerable: false,
                     value: { toLocaleString(locales, options) { return formatNumber(numberSettings(locales, options), valueOf.call(this)); } }.toLocaleString });
             }
+            const pageFrames = new Map(), pageObservers = new Set();
+            let runningFrames = null, nextFrame = 1, frameTimer = false, observersDue = false;
+            const startFrame = () => {
+                if (!frameTimer) {
+                    frameTimer = true;
+                    addTimer(runFrame, 16, [], false);
+                }
+            };
+            const callPage = (fn, self, ...args) => { try { fn.apply(self, args); } catch (e) { g.reportError(e); } };
+            /* the callbacks of one frame get the same time, then come the observers */
+            const runFrame = () => {
+                const now = g.performance.now();
+                frameTimer = false;
+                runningFrames = new Map(pageFrames);
+                pageFrames.clear();
+                for (const [id, fn] of runningFrames)
+                    if (runningFrames.delete(id))
+                        callPage(fn, g, now);
+                runningFrames = null;
+                if (observersDue)
+                    lookAtObservers(now);
+            };
+            define("requestAnimationFrame", function requestAnimationFrame(callback) {
+                if (typeof callback !== "function")
+                    throw new TypeError("The callback is not a function.");
+                pageFrames.set(nextFrame, callback);
+                startFrame();
+                return nextFrame++;
+            });
+            define("cancelAnimationFrame", function cancelAnimationFrame(id) {
+                pageFrames.delete(Number(id));
+                if (runningFrames)
+                    runningFrames.delete(Number(id));
+            });
+            observeLayout = () => {
+                if (pageObservers.size) {
+                    observersDue = true;
+                    startFrame();
+                }
+            };
+            /* a page that changes itself, measures and changes back leaves the layout of the change behind */
+            measureAgain = () => {
+                if (pageObservers.size) {
+                    N.measure();
+                    observeLayout();
+                }
+            };
+            const lookAtObservers = now => {
+                const scroll = N.layout();
+                if (!scroll || scroll[2] && changedSince("measure", false))
+                    return;
+                observersDue = false;
+                const observers = [...pageObservers].sort((a, b) => b.sizes - a.sizes);
+                for (const observer of observers)
+                    observer.gather(now, scroll);
+                for (const observer of observers) {
+                    const records = observer.records.splice(0);
+                    if (records.length)
+                        callPage(observer.callback, observer.self, records, observer.self);
+                }
+            };
+            const readOnlyRect = (x, y, width, height) => new g.DOMRectReadOnly(x, y, width, height);
+            const placeOf = (box, scroll) => [box[0] - (box[11] ? 0 : scroll[0]), box[1] - (box[11] ? 0 : scroll[1]), box[2], box[3]];
+            const recordClass = (name, key) => {
+                const Kind = { [name]: class {
+                    constructor(own, fields) {
+                        if (own !== key)
+                            throw new TypeError("Illegal constructor");
+                        for (const [field, value] of Object.entries(fields))
+                            Object.defineProperty(this, field, { configurable: true, enumerable: true, value });
+                    }
+                } }[name];
+                Object.defineProperty(Kind.prototype, Symbol.toStringTag, { configurable: true, value: name });
+                define(name, Kind);
+                return Kind;
+            };
+            const RECORD = {}, SizeEntry = recordClass("ResizeObserverEntry", RECORD), BoxSize = recordClass("ResizeObserverSize", RECORD);
+            const MeetingEntry = recordClass("IntersectionObserverEntry", RECORD), states = new WeakMap();
+            const observerState = (self, callback, sizes, gather) => {
+                if (typeof callback !== "function")
+                    throw new TypeError("The callback is not a function.");
+                const state = { self, callback, sizes, targets: new Map(), records: [], gather };
+                states.set(self, state);
+                return state;
+            };
+            const observerClass = (name, Kind, members) => {
+                Object.defineProperties(Kind.prototype, Object.fromEntries(Object.entries({ ...Object.getOwnPropertyDescriptors(members), ...Object.getOwnPropertyDescriptors({
+                    unobserve(target) {
+                        const state = states.get(this);
+                        if (target?.nodeType !== 1)
+                            throw new TypeError("The target is not an element.");
+                        state.targets.delete(target);
+                        state.records = state.records.filter(record => record.target !== target);
+                        if (!state.targets.size)
+                            pageObservers.delete(state);
+                    },
+                    disconnect() {
+                        const state = states.get(this);
+                        state.targets.clear();
+                        state.records = [];
+                        pageObservers.delete(state);
+                    }
+                }) }).map(([key, member]) => [key, { ...member, enumerable: true }])));
+                Object.defineProperty(Kind.prototype, Symbol.toStringTag, { configurable: true, value: name });
+                define(name, Kind);
+            };
+            const observeTarget = (self, target, seen) => {
+                const state = states.get(self);
+                if (target?.nodeType !== 1)
+                    throw new TypeError("The target is not an element.");
+                if (state.targets.has(target) && state.targets.get(target).box === seen.box)
+                    return;
+                state.targets.set(target, seen);
+                pageObservers.add(state);
+                observeLayout();
+            };
+            const notDrawn = target => target.isConnected && !lntIds.has(target);
+            const pixels = text => parseFloat(text) || 0;
+            /* FIXME: a new padding is not seen when the outer size of the box stays the same */
+            const sizesOf = (el, box) => {
+                const style = box ? g.getComputedStyle(el) : null;
+                if (!box || style.display === "inline" && !/^(img|input|button|select|textarea|video|audio|canvas|iframe|object|embed|svg)$/.test(el.localName))
+                    return [0, 0, 0, 0, 0, 0];
+                const left = pixels(style.paddingLeft), top = pixels(style.paddingTop);
+                return [left, top, Math.max(box[13] - left - pixels(style.paddingRight), 0), Math.max(box[14] - top - pixels(style.paddingBottom), 0), box[2], box[3]];
+            };
+            const BOXES = ["content-box", "border-box", "device-pixel-content-box"];
+            observerClass("ResizeObserver", class ResizeObserver {
+                constructor(callback) {
+                    observerState(this, callback, true, function () {
+                        for (const [target, seen] of this.targets) {
+                            if (notDrawn(target))
+                                continue;
+                            const box = target.isConnected ? boxOf(target) : null, raw = box ? [box[2], box[3], box[13], box[14]].join() : "";
+                            if (seen.raw === raw)
+                                continue;
+                            seen.raw = raw;
+                            const [left, top, width, height, outerWidth, outerHeight] = sizesOf(target, box), size = seen.box === "border-box" ? outerWidth + "x" + outerHeight : width + "x" + height;
+                            if (seen.size === size)
+                                continue;
+                            seen.size = size;
+                            const boxSize = (inlineSize, blockSize) => Object.freeze([new BoxSize(RECORD, { inlineSize, blockSize })]), ratio = g.devicePixelRatio || 1;
+                            this.records.push(new SizeEntry(RECORD, { target, contentRect: readOnlyRect(left, top, width, height), borderBoxSize: boxSize(outerWidth, outerHeight),
+                                contentBoxSize: boxSize(width, height), devicePixelContentBoxSize: boxSize(Math.round(width * ratio), Math.round(height * ratio)) }));
+                        }
+                    });
+                }
+            }, {
+                observe(target, options) {
+                    const box = options?.box === undefined ? BOXES[0] : String(options.box);
+                    if (!BOXES.includes(box))
+                        throw new TypeError("'" + box + "' is not a box.");
+                    observeTarget(this, target, { box, raw: null, size: null });
+                }
+            });
+            const cutBy = (a, b) => {
+                const left = Math.max(a[0], b[0]), top = Math.max(a[1], b[1]), right = Math.min(a[0] + a[2], b[0] + b[2]), bottom = Math.min(a[1] + a[3], b[1] + b[3]);
+                return right >= left && bottom >= top ? [left, top, right - left, bottom - top] : null;
+            };
+            const within = (a, b) => a[0] >= b[0] && a[1] >= b[1] && a[0] + a[2] <= b[0] + b[2] && a[1] + a[3] <= b[1] + b[3];
+            const innerPlace = (box, scroll) => { const [x, y] = placeOf(box, scroll); return [x + box[4], y + box[5], box[13], box[14]]; };
+            /* FIXME: clip-path and transforms are not looked at */
+            const meetingOf = (target, root, margin, scroll) => {
+                const box = target.isConnected ? boxOf(target) : null, rootBox = root ? boxOf(root) : null;
+                if (!box || root && (!rootBox || root === target || !root.contains(target)))
+                    return { place: box ? placeOf(box, scroll) : [0, 0, 0, 0], bounds: [0, 0, 0, 0], cut: null };
+                const base = root ? innerPlace(rootBox, scroll) : [0, 0, g.innerWidth, g.innerHeight], place = placeOf(box, scroll);
+                const [up, right, down, left] = margin.map((part, i) => part.percent ? part.n * base[i % 2 ? 2 : 3] / 100 : part.n);
+                const bounds = [base[0] - left, base[1] - up, base[2] + left + right, base[3] + up + down];
+                let cut = place;
+                for (let up = box[7] ? null : target.parentElement; cut && up && up !== root && up.localName !== "body"; up = up.parentElement) {
+                    const outer = boxOf(up);
+                    if (outer && !within(cut, innerPlace(outer, scroll)) && g.getComputedStyle(up).display !== "inline" && /hidden|scroll|auto|clip/.test(g.getComputedStyle(up).overflowX + g.getComputedStyle(up).overflowY))
+                        cut = cutBy(cut, innerPlace(outer, scroll));
+                }
+                return { place, bounds, cut: cut && cutBy(cut, bounds) };
+            };
+            observerClass("IntersectionObserver", class IntersectionObserver {
+                constructor(callback, options) {
+                    const state = observerState(this, callback, false, function (time, scroll) {
+                        for (const [target, seen] of this.targets) {
+                            if (notDrawn(target))
+                                continue;
+                            const { place, bounds, cut } = meetingOf(target, this.root?.nodeType === 1 ? this.root : null, this.margin, scroll), area = place[2] * place[3];
+                            const ratio = !cut ? 0 : area ? Math.min(cut[2] * cut[3] / area, 1) : 1, at = cut ? this.thresholds.filter(threshold => threshold <= ratio).length : 0;
+                            if (seen.at === at && seen.meets === !!cut)
+                                continue;
+                            Object.assign(seen, { at, meets: !!cut });
+                            this.records.push(new MeetingEntry(RECORD, { time, rootBounds: readOnlyRect(...bounds), boundingClientRect: readOnlyRect(...place),
+                                intersectionRect: readOnlyRect(...cut || [0, 0, 0, 0]), isIntersecting: !!cut, isVisible: false, intersectionRatio: ratio, target }));
+                        }
+                    });
+                    const root = options?.root ?? null, thresholds = [options?.threshold ?? 0].flat().map(Number), margins = String(options?.rootMargin ?? "0px").trim().split(/\s+/).filter(part => part);
+                    if (root !== null && root.nodeType !== 1 && root.nodeType !== 9)
+                        throw new TypeError("The root is not an element or a document.");
+                    if (thresholds.some(threshold => Number.isNaN(threshold)))
+                        throw new TypeError("A threshold is not a number.");
+                    if (thresholds.some(threshold => threshold < 0 || threshold > 1))
+                        throw new RangeError("Threshold values must be numbers between 0 and 1");
+                    if (margins.length > 4 || margins.some(part => !/^[+-]?(\d+\.?\d*|\.\d+)(px|%)$/i.test(part)))
+                        throw new g.DOMException("rootMargin must be specified in pixels or percent.", "SyntaxError");
+                    const [up = "0px", right = up, down = up, left = right] = margins;
+                    state.root = root;
+                    state.thresholds = Object.freeze((thresholds.length ? thresholds : [0]).sort((a, b) => a - b));
+                    state.margin = [up, right, down, left].map(part => ({ n: parseFloat(part), percent: part.endsWith("%") }));
+                }
+            }, {
+                observe(target) { observeTarget(this, target, { at: -1, meets: null }); },
+                takeRecords() { return states.get(this).records.splice(0); },
+                get root() { return states.get(this).root; },
+                get rootMargin() { return states.get(this).margin.map(part => part.n + (part.percent ? "%" : "px")).join(" "); },
+                get thresholds() { return states.get(this).thresholds; }
+            });
+            const UNITS_LENGTH = { px: 1, cm: 96 / 2.54, mm: 9.6 / 2.54, q: 2.4 / 2.54, in: 96, pt: 4 / 3, pc: 16, em: 16, rem: 16, ex: 8, ch: 8 }, UNITS_DENSITY = { dppx: 1, x: 1, dpi: 1 / 96, dpcm: 2.54 / 96 };
+            const ratioOf = (width, height) => height ? width / height : 0;
+            const MEASURED = { width: ["length", () => g.innerWidth], height: ["length", () => g.innerHeight], "device-width": ["length", () => g.screen.width], "device-height": ["length", () => g.screen.height],
+                               "aspect-ratio": ["ratio", () => ratioOf(g.innerWidth, g.innerHeight)], "device-aspect-ratio": ["ratio", () => ratioOf(g.screen.width, g.screen.height)],
+                               resolution: ["density", () => g.devicePixelRatio || 1], "-webkit-device-pixel-ratio": ["number", () => g.devicePixelRatio || 1],
+                               color: ["number", () => Math.min(8, Math.floor(g.screen.colorDepth / 3))], "color-index": ["number", () => 0], monochrome: ["number", () => 0], grid: ["number", () => 0] };
+            /* TODO: the contrast and animation settings of the user */
+            const CHOSEN = { "prefers-reduced-motion": ["no-preference", "reduce"], "prefers-reduced-transparency": ["no-preference", "reduce"], "prefers-reduced-data": ["no-preference", "reduce"],
+                             "prefers-color-scheme": ["light", "dark"], "prefers-contrast": ["no-preference", "more", "less", "custom"], "forced-colors": ["none", "active"],
+                             "inverted-colors": ["none", "inverted"], hover: ["hover", "none"], "any-hover": ["hover", "none"], pointer: ["fine", "none", "coarse"], "any-pointer": ["fine", "none", "coarse"],
+                             "display-mode": ["browser", "standalone", "minimal-ui", "fullscreen"], scripting: ["enabled", "none", "initial-only"], update: ["fast", "none", "slow"],
+                             "dynamic-range": ["standard", "high"], "video-dynamic-range": ["standard", "high"], "color-gamut": ["srgb", "p3", "rec2020"], "overflow-block": ["scroll", "none", "paged"],
+                             "overflow-inline": ["scroll", "none"], orientation: null };
+            const mediaNumber = (kind, text) => {
+                const [, n, unit, below] = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)([a-z]*)(?:\s*\/\s*([\d.]+))?$/.exec(text) || [], number = parseFloat(n);
+                if (n === undefined || below !== undefined && kind !== "ratio")
+                    return null;
+                if (kind === "length")
+                    return unit ? /^d?s?l?v[wh]$/.test(unit) ? number * (unit.endsWith("w") ? g.innerWidth : g.innerHeight) / 100 : UNITS_LENGTH[unit] ? number * UNITS_LENGTH[unit] : null : number === 0 ? 0 : null;
+                if (kind === "density")
+                    return UNITS_DENSITY[unit] ? number * UNITS_DENSITY[unit] : null;
+                return unit ? null : kind === "ratio" ? number / parseFloat(below ?? "1") : number;
+            };
+            const compare = { "<": (a, b) => a < b, "<=": (a, b) => a <= b, ">": (a, b) => a > b, ">=": (a, b) => a >= b, "=": (a, b) => a === b };
+            const not3 = v => v === null ? null : !v, and3 = (a, b) => a === false || b === false ? false : a === null || b === null ? null : true, or3 = (a, b) => not3(and3(not3(a), not3(b)));
+            const mediaFeature = raw => {
+                const text = raw.trim().replace(/\s+/g, " "), nothing = () => null;
+                const range = /^([^<>=:]+?)\s*(<=|>=|[<>=])\s*([^<>=:]+?)(?:\s*(<=|>=|[<>=])\s*([^<>=:]+))?$/.exec(text), shown = value => value.replace(/\s*\/\s*/, " / ");
+                if (range) {
+                    const [, first, sign, second, more, third] = range, named = Object.hasOwn(MEASURED, first) && !more, name = named ? first : second, [kind, now] = Object.hasOwn(MEASURED, name) ? MEASURED[name] : [];
+                    const holds = !kind || more && more[0] !== sign[0] ? nothing : () => {
+                        const values = (named ? [second] : more ? [first, third] : [first]).map(value => mediaNumber(kind, value));
+                        if (values.includes(null))
+                            return null;
+                        return named ? compare[sign](now(), values[0]) : compare[sign](values[0], now()) && (!more || compare[more](now(), values[1]));
+                    };
+                    return { text: "(" + shown(first) + " " + sign + " " + shown(second) + (more ? " " + more + " " + shown(third) : "") + ")", holds };
+                }
+                const [, name, value] = /^(-?[a-z][\w-]*)(?:\s*:\s*([^]+))?$/.exec(text) || [], [, vendor = "", bound, rest] = /^(-webkit-)?(min|max)-([\w-]+)$/.exec(name || "") || [], plain = bound ? vendor + rest : name;
+                const print = "(" + (name === undefined ? text : name + (value === undefined ? "" : ": " + shown(value))) + ")";
+                if (name === undefined)
+                    return { text: print, holds: nothing };
+                if (Object.hasOwn(MEASURED, plain)) {
+                    const [kind, now] = MEASURED[plain];
+                    return { text: print, holds: value === undefined ? bound ? nothing : () => now() !== 0 : () => {
+                        const want = mediaNumber(kind, value);
+                        return want === null ? null : compare[bound === "min" ? ">=" : bound === "max" ? "<=" : "="](now(), want);
+                    } };
+                }
+                if (!Object.hasOwn(CHOSEN, name))
+                    return { text: print, holds: nothing };
+                const values = () => CHOSEN[name] || (g.innerHeight >= g.innerWidth ? ["portrait", "landscape"] : ["landscape", "portrait"]);
+                return { text: print, holds: value === undefined ? () => !/^(none|no-preference)$/.test(values()[0]) : () => values().includes(value) ? values()[0] === value : null };
+            };
+            const unpaired = brackets => brackets.includes("()") ? unpaired(brackets.replaceAll("()", "")) : brackets;
+            const parseMedia = source => {
+                const open = unpaired(source.replace(/[^()]/g, "")), text = (source.toLowerCase() + (/^\(+$/.test(open) ? ")".repeat(open.length) : "")).trim();
+                const wrong = { text: "not all", holds: () => false };
+                let at = 0;
+                const space = () => { while (/\s/.test(text[at])) at++; }, word = () => { space(); const found = /^-?[a-z][\w-]*/.exec(text.slice(at)); return found ? found[0] : ""; };
+                const take = name => { if (word() !== name) return false; at += name.length; return true; };
+                const closing = () => { let depth = 0; for (let i = at; i < text.length; i++) { if (text[i] === "(") depth++; else if (text[i] === ")" && !--depth) return i; } return -1; };
+                const inParens = () => {
+                    space();
+                    if (text[at] !== "(")
+                        return null;
+                    if (/^\(\s*(\(|not\s)/.test(text.slice(at))) {
+                        at++;
+                        const nested = condition(true);
+                        space();
+                        return nested && text[at++] === ")" ? { text: "(" + nested.text + ")", holds: nested.holds } : null;
+                    }
+                    const from = at + 1, end = closing();
+                    at = end + 1;
+                    return end < 0 ? null : mediaFeature(text.slice(from, end));
+                };
+                const condition = allowOr => {
+                    if (take("not")) {
+                        const inner = inParens();
+                        return inner && { text: "not " + inner.text, holds: () => not3(inner.holds()) };
+                    }
+                    let result = inParens(), kind = "";
+                    while (result && (word() === "and" || word() === "or")) {
+                        const next = word();
+                        if (kind && kind !== next || next === "or" && !allowOr)
+                            return null;
+                        kind = next;
+                        take(next);
+                        const left = result, right = inParens();
+                        result = right && { text: left.text + " " + next + " " + right.text, holds: () => (next === "and" ? and3 : or3)(left.holds(), right.holds()) };
+                    }
+                    return result;
+                };
+                const whole = result => { space(); return result && at === text.length ? result : null; };
+                if (!text)
+                    return wrong;
+                const first = word();
+                if (!first || first === "not" && /^not\s*\(/.test(text.slice(at)))
+                    return whole(condition(true)) || wrong;
+                const how = take("not") ? "not " : take("only") ? "only " : "", type = word();
+                if (!type || /^(and|or|not|only|layer)$/.test(type))
+                    return wrong;
+                take(type);
+                space();
+                let rest = null;
+                if (at < text.length && !(take("and") && (rest = whole(condition(false)))))
+                    return wrong;
+                return { text: how + type + (rest ? " and " + rest.text : ""), holds: () => {
+                    const holds = and3(type === "all" || type === "screen", rest ? rest.holds() : true);
+                    return how === "not " ? not3(holds) : holds;
+                } };
+            };
+            const mediaList = source => {
+                const parts = [""];
+                let depth = 0;
+                for (const c of String(source)) {
+                    depth = Math.max(depth + (c === "(" ? 1 : c === ")" ? -1 : 0), 0);
+                    if (c === "," && !depth) parts.push(""); else parts[parts.length - 1] += c;
+                }
+                if (parts.length === 1 && !parts[0].trim())
+                    return { text: "", holds: () => true };
+                const queries = parts.map(part => parseMedia(part));
+                return { text: queries.map(query => query.text).join(", "), holds: () => queries.some(query => query.holds() === true) };
+            };
+            const mediaTexts = new Map(), queryStates = new WeakMap(), heardQueries = new Set();
+            mediaHolds = text => {
+                if (!mediaTexts.has(text))
+                    mediaTexts.set(text, mediaList(text));
+                return mediaTexts.get(text).holds();
+            };
+            define("MediaQueryListEvent", class MediaQueryListEvent extends g.Event {
+                #matches; #media;
+                constructor(type, init) { super(type, init); this.#matches = !!init?.matches; this.#media = String(init?.media ?? ""); }
+                get matches() { return this.#matches; }
+                get media() { return this.#media; }
+            });
+            const QueryList = class MediaQueryList extends g.EventTarget {
+                constructor(key, source) {
+                    if (key !== RECORD)
+                        throw new TypeError("Illegal constructor");
+                    super();
+                    const query = mediaList(source);
+                    queryStates.set(this, { query, matches: query.holds() });
+                }
+                get media() { return queryStates.get(this).query.text; }
+                get matches() { return queryStates.get(this).query.holds(); }
+                addEventListener(...how) {
+                    heardQueries.add(this);
+                    super.addEventListener(...how);
+                }
+                addListener(listener) { this.addEventListener("change", listener); }
+                removeListener(listener) { this.removeEventListener("change", listener); }
+            };
+            Object.defineProperty(QueryList.prototype, Symbol.toStringTag, { configurable: true, value: "MediaQueryList" });
+            targetHandler(QueryList.prototype, "change");
+            define("MediaQueryList", QueryList);
+            define("matchMedia", function matchMedia(query) {
+                if (!arguments.length)
+                    throw new TypeError("matchMedia needs a query");
+                return new QueryList(RECORD, query);
+            });
+            mediaResize = () => {
+                for (const list of heardQueries) {
+                    const state = queryStates.get(list), matches = state.query.holds();
+                    if (matches !== state.matches) {
+                        state.matches = matches;
+                        list.dispatchEvent(new g.MediaQueryListEvent("change", { matches, media: list.media }));
+                    }
+                }
+            };
             targetHandler(g, "unhandledrejection");
             targetHandler(g, "rejectionhandled");
             const rejected = new Map(), toldRejections = new WeakSet(), handledLater = [];
@@ -5637,13 +6044,6 @@
                     this.replaceChildren(...(text ? [document.createTextNode(text)] : []));
                 } });
 
-            const media = g.matchMedia;
-            g.matchMedia = query => {
-                const list = media.call(g, String(query).trim() || "all");
-                list.addEventListener = (type, listener) => { if (type === "change") list.addListener(listener); };
-                list.removeEventListener = (type, listener) => { if (type === "change") list.removeListener(listener); };
-                return list;
-            };
             g.crypto.randomUUID = () => {
                 const b = g.crypto.getRandomValues(new Uint8Array(16));
                 b[6] = b[6] & 15 | 64;
@@ -9151,6 +9551,10 @@
                 fieldFocus(el, info.type === "focus", !!info.x);
             return;
         }
+        if (info.type === "laidout" || info.type === "scroll")
+            observeLayout();
+        if (info.type === "laidout")
+            return;
         if (info.type === "visibilitychange") {
             pageHidden = !!info.x;
             if (documentMode(g.document) >= 10)
@@ -9178,6 +9582,8 @@
         fireWindow(info.type, {});
         if (info.type === "resize" && mediaResize)
             mediaResize();
+        if (info.type === "resize")
+            observeLayout();
     };
     let unloaded = false;
     g.__lntBeforeUnload = () => {
@@ -16811,7 +17217,7 @@
             observing.active = true;
         }
     };
-    const changedSince = name => {
+    const changedSince = (name, note = true) => {
         if (!document.documentElement)
             return true;
         const watch = renderWatch(document);
@@ -16822,9 +17228,11 @@
         try { fragment = pageUrl.hash; } catch (e) {}
         const state = fragment + "" + renderState(document, watch);
         const last = watch.seen[name];
-        watch.seen[name] = { version: watch.version, state };
+        if (note)
+            watch.seen[name] = { version: watch.version, state };
         return !last || last.version !== watch.version || last.state !== state;
     };
     g.__lntRenderCheck = () => changedSince("render");
     g.__lntMeasureCheck = () => changedSince("measure");
+    g.__lntMeasureAgain = () => measureAgain();
 })();

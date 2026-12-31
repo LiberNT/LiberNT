@@ -103,6 +103,7 @@ extern void func_TextareaInForm(void);
 extern void func_ViewBinary(void);
 extern void func_ViewFontReady(void);
 extern void func_ViewFonts(void);
+extern void func_ViewObservers(void);
 extern void func_ViewParallel(void);
 extern void func_ViewReply(void);
 extern void func_ViewScripts(void);
@@ -213,6 +214,7 @@ const struct test winetest_testlist[] =
     { "ViewBinary", func_ViewBinary },
     { "ViewFontReady", func_ViewFontReady },
     { "ViewFonts", func_ViewFonts },
+    { "ViewObservers", func_ViewObservers },
     { "ViewParallel", func_ViewParallel },
     { "ViewReply", func_ViewReply },
     { "ViewScripts", func_ViewScripts },

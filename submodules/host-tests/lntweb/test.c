@@ -556,6 +556,29 @@ NativeScrollKey(JSContext *Context, JSValueConst This, int Count, JSValueConst *
 }
 
 static JSValue
+NativeLayout(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
+{
+    JSValue Global = JS_GetGlobalObject(Context), Layout = JS_GetPropertyStr(Context, Global, "testLayout");
+
+    (void)This;
+    (void)Count;
+    (void)Arguments;
+    JS_FreeValue(Context, Global);
+    return JS_IsUndefined(Layout) ? JS_NULL : Layout;
+}
+
+static JSValue
+TestBox(JSContext *Context, const char *Id)
+{
+    JSValue Global = JS_GetGlobalObject(Context), Boxes = JS_GetPropertyStr(Context, Global, "testBoxes");
+    JSValue Found = JS_IsObject(Boxes) ? JS_GetPropertyStr(Context, Boxes, Id) : JS_UNDEFINED;
+
+    JS_FreeValue(Context, Boxes);
+    JS_FreeValue(Context, Global);
+    return Found;
+}
+
+static JSValue
 NativeBox(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
 {
     static const char *const Boxes[] =
@@ -564,9 +587,15 @@ NativeBox(JSContext *Context, JSValueConst This, int Count, JSValueConst *Argume
         "[7,9,50,20,0,0,false,false,\"Arial\",16,\"#000000\",true,[7,9,50,20],50,20,50,20,0,0]",
     };
     const char *Id = Count ? JS_ToCString(Context, Arguments[0]) : NULL;
-    JSValue Result = JS_NULL;
+    JSValue Result = Id ? TestBox(Context, Id) : JS_UNDEFINED;
 
     (void)This;
+    if (!JS_IsUndefined(Result))
+    {
+        JS_FreeCString(Context, Id);
+        return Result;
+    }
+    Result = JS_NULL;
     if (Box.On && Id)
     {
         char Text[160] = "null";
@@ -795,6 +824,7 @@ Open(JSRuntime **Runtime, const char *Library, size_t LibraryLength, const char 
     JS_SetPropertyStr(Context, Native, "fontBytes", JS_NewCFunction(Context, NativeFontBytes, "fontBytes", 1));
     JS_SetPropertyStr(Context, Native, "fontsLoading", JS_NewCFunction(Context, NativeFontsLoading, "fontsLoading", 0));
     JS_SetPropertyStr(Context, Native, "measure", JS_NewCFunction(Context, NativeMeasure, "measure", 0));
+    JS_SetPropertyStr(Context, Native, "layout", JS_NewCFunction(Context, NativeLayout, "layout", 0));
     JS_SetPropertyStr(Context, Native, "box", JS_NewCFunction(Context, NativeBox, "box", 1));
     JS_SetPropertyStr(Context, Native, "hostMethod", JS_NewCFunction(Context, NativeHostMethod, "hostMethod", 1));
     JS_SetPropertyStr(Context, Native, "deleteHook", JS_NewCFunction(Context, NativeDeleteHook, "deleteHook", 2));
@@ -2393,6 +2423,163 @@ TestNumberFormat(const char *Library, size_t LibraryLength, const char *Bootstra
 }
 
 static void
+TestMediaQueries(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    /* The expected values are those of Chromium 159 with a window of 800 by 600 */
+    static const struct { const char *Query, *Text; bool Matches; } Cases[] = {
+        { "(min-width: 100px)", "(min-width: 100px)", true },
+        { "(MIN-WIDTH:100PX)", "(min-width: 100px)", true },
+        { "screen and (min-width:100px)", "screen and (min-width: 100px)", true },
+        { "not print", "not print", true },
+        { "not all and (min-width: 100px)", "not all and (min-width: 100px)", false },
+        { "only screen", "only screen", true },
+        { "(width >= 400px)", "(width >= 400px)", true },
+        { "(400px <= width <= 5000px)", "(400px <= width <= 5000px)", true },
+        { "(400px > width)", "(400px > width)", false },
+        { "(width = 800px)", "(width = 800px)", true },
+        { "not (width < 400px)", "not (width < 400px)", true },
+        { "(min-width: 100px) and (max-width: 200px)", "(min-width: 100px) and (max-width: 200px)", false },
+        { "(min-width: 100px) or (max-width: 50px)", "(min-width: 100px) or (max-width: 50px)", true },
+        { "((min-width: 100px) or (hover)) and (max-width: 9000px)", "((min-width: 100px) or (hover)) and (max-width: 9000px)", true },
+        { "(prefers-reduced-motion)", "(prefers-reduced-motion)", false },
+        { "(prefers-reduced-motion: no-preference)", "(prefers-reduced-motion: no-preference)", true },
+        { "(prefers-reduced-motion: reduce)", "(prefers-reduced-motion: reduce)", false },
+        { "(prefers-color-scheme: light)", "(prefers-color-scheme: light)", true },
+        { "(prefers-color-scheme: dark)", "(prefers-color-scheme: dark)", false },
+        { "(prefers-contrast: no-preference)", "(prefers-contrast: no-preference)", true },
+        { "(forced-colors: active)", "(forced-colors: active)", false },
+        { "(forced-colors)", "(forced-colors)", false },
+        { "(orientation: landscape)", "(orientation: landscape)", true },
+        { "(orientation:portrait)", "(orientation: portrait)", false },
+        { "(aspect-ratio > 1/1)", "(aspect-ratio > 1 / 1)", true },
+        { "(min-aspect-ratio: 1/2)", "(min-aspect-ratio: 1 / 2)", true },
+        { "(min-resolution: 1dppx)", "(min-resolution: 1dppx)", true },
+        { "(min-resolution: 96dpi)", "(min-resolution: 96dpi)", true },
+        { "(resolution: 1x)", "(resolution: 1x)", true },
+        { "(-webkit-min-device-pixel-ratio: 1)", "(-webkit-min-device-pixel-ratio: 1)", true },
+        { "(min-device-pixel-ratio: 1)", "(min-device-pixel-ratio: 1)", false },
+        { "(color)", "(color)", true },
+        { "(monochrome)", "(monochrome)", false },
+        { "(grid)", "(grid)", false },
+        { "(display-mode: browser)", "(display-mode: browser)", true },
+        { "(display-mode: standalone)", "(display-mode: standalone)", false },
+        { "(scripting: enabled)", "(scripting: enabled)", true },
+        { "(update: fast)", "(update: fast)", true },
+        { "", "", true },
+        { "(color", "(color)", true },
+        { "((min-width: 1px) and (color", "((min-width: 1px) and (color))", true },
+        { "color ), ( color", "not all, (color)", true },
+        { ",", "not all, not all", false },
+        { "(nonsense: 3)", "(nonsense: 3)", false },
+        { "(min-width)", "(min-width)", false },
+        { "(width)", "(width)", true },
+        { "print, (min-width: 1px)", "print, (min-width: 1px)", true },
+        { "(min-width: 10em)", "(min-width: 10em)", true },
+        { "(min-width: 10)", "(min-width: 10)", false },
+        { "(min-width: 0)", "(min-width: 0)", true },
+        { "all", "all", true },
+        { "tv", "tv", false },
+        { "(dynamic-range: standard)", "(dynamic-range: standard)", true },
+        { "(color-gamut: srgb)", "(color-gamut: srgb)", true },
+        { "not (nonsense)", "not (nonsense)", false },
+        { "screen and (nonsense: 1)", "screen and (nonsense: 1)", false },
+        { "(max-width: 639.98px)", "(max-width: 639.98px)", false },
+        { "(min-width:1px) and (min-height:1px)", "(min-width: 1px) and (min-height: 1px)", true },
+        { "(width>=1px)and (height>=1px)", "(width >= 1px) and (height >= 1px)", true },
+    };
+    static const struct { const char *Code, *Expected; } Others[] = {
+        { "(l => [String(l), l instanceof EventTarget, l.onchange, typeof l.addListener].join())(matchMedia('(min-width: 1px)'))", "[object MediaQueryList],true,,function" },
+        { "[() => matchMedia(), () => new MediaQueryList()].map(f => { try { f(); return 'ok'; } catch (e) { return e.name; } }).join()", "TypeError,TypeError" },
+        { "var log = [], list = matchMedia('(width < 700px)'); list.addEventListener('change', e => log.push(e.matches + ' ' + e.media + ' ' + (e.target === list)));"
+          "list.onchange = () => log.push('on'); list.addListener(() => log.push('old'));"
+          "for (const x of [650, 640, 900]) __lntWindowEvent('', [], false, { type: 'resize', x, y: 500 }); log.join('|')",
+          "true (width < 700px) true|on|old|false (width < 700px) true|on|old" },
+    };
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char Code[512], Expected[256], *Value;
+    size_t Index;
+
+    LoadPage(Runtime, Context, "<!DOCTYPE html><html><body></body></html>", "http://test/", true);
+    Run(Context, "__lntWindowEvent('', [], false, { type: 'resize', x: 800, y: 600 }); devicePixelRatio = 1");
+    for (Index = 0; Index < sizeof(Cases) / sizeof(Cases[0]); Index++)
+    {
+        snprintf(Code, sizeof(Code), "(l => l.matches + ' ' + l.media)(matchMedia('%s'))", Cases[Index].Query);
+        snprintf(Expected, sizeof(Expected), "%s %s", Cases[Index].Matches ? "true" : "false", Cases[Index].Text);
+        Value = Query(Context, Code);
+        CHECK(strcmp(Value, Expected) == 0, "%s gave %s", Cases[Index].Query, Value);
+        free(Value);
+    }
+    for (Index = 0; Index < sizeof(Others) / sizeof(Others[0]); Index++)
+    {
+        Value = Query(Context, Others[Index].Code);
+        CHECK(strcmp(Value, Others[Index].Expected) == 0, "%s gave %s", Others[Index].Code, Value);
+        free(Value);
+    }
+    Close(Runtime, Context);
+}
+
+static void
+TestFrames(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    /* The expected values are those of Chromium 159 */
+    static const char Page[] =
+        "<!DOCTYPE html><html><body><div id=a></div><div id=n></div><script>"
+        "var log = [], $ = id => document.getElementById(id), take = () => log.splice(0).join('|') || 'none';"
+        "addEventListener('error', e => { log.push('error ' + e.message); e.preventDefault(); });"
+        "const t = f => { try { return String(f()); } catch (e) { return '!' + e.name; } };"
+        "var place = (id, x, y, w, h) => { const at = __lntSerialize().split('\" id=\"' + id + '\"')[0].split('\"').pop();"
+        " testBoxes[at] = [x, y, w, h, 1, 1, false, false, '', 16, '', false, [], w - 2, h - 2, 0, 0, 0, 0, 0, 0]; };"
+        "var testBoxes = {}, testLayout = null, laidOut = () => __lntWindowEvent('', [], false, { type: 'laidout' });"
+        "</script></body></html>";
+    static const struct { const char *Code, *Expected; } Cases[] = {
+        { "var c; requestAnimationFrame(x => { log.push(typeof x, Math.abs(x - performance.now()) < 1000); globalThis.first = x; requestAnimationFrame(y => log.push(y >= x)); });"
+          "requestAnimationFrame(x => { log.push(x === first); cancelAnimationFrame(c); throw new Error('one'); }); c = requestAnimationFrame(() => log.push('not cancelled')); take()", "none" },
+        { "take()", "number|true|true|error one|true" },
+        { "[t(() => requestAnimationFrame()), t(() => requestAnimationFrame(5)), t(() => cancelAnimationFrame(99999))].join()", "!TypeError,!TypeError,undefined" },
+        { "['0', '10', '1em', '1px 2px 3px 4px 5px', '', ' 5px ', '10px 5%'].map(m => t(() => new IntersectionObserver(() => {}, { rootMargin: m }).rootMargin)).join()",
+          "!SyntaxError,!SyntaxError,!SyntaxError,!SyntaxError,0px 0px 0px 0px,5px 5px 5px 5px,10px 5% 10px 5%" },
+        { "[() => new IntersectionObserver(() => {}, { threshold: [] }).thresholds, () => new IntersectionObserver(() => {}, { threshold: [1, 0, .5] }).thresholds,"
+          "() => new IntersectionObserver(() => {}, { threshold: 'x' }), () => new IntersectionObserver(() => {}, { threshold: 2 }), () => new IntersectionObserver(() => {}, { root: 5 }),"
+          "() => new IntersectionObserver(() => {}, { root: document }).root === document, () => new IntersectionObserver, () => new IntersectionObserver(() => {}).observe(5),"
+          "() => new ResizeObserver, () => new ResizeObserver(() => {}).observe(5), () => new ResizeObserver(() => {}).observe(document.body, { box: 'x' }),"
+          "() => new IntersectionObserver(() => {}), () => IntersectionObserver(() => {}), () => new IntersectionObserver(() => {}).takeRecords().length].map(t).join('|')",
+          "0|0,0.5,1|!TypeError|!RangeError|!TypeError|true|!TypeError|!TypeError|!TypeError|!TypeError|!TypeError|[object IntersectionObserver]|!TypeError|0" },
+        { "place('a', 0, 10, 102, 52); var size = new ResizeObserver(function (l, o) { log.push(['size', this === o, l.length, l[0].constructor.name, l[0].contentRect.constructor.name,"
+          "l[0].borderBoxSize[0].constructor.name, Object.isFrozen(l[0].borderBoxSize), l[0].contentRect.width, l[0].borderBoxSize[0].blockSize].join()); throw new Error('two'); });"
+          "var meet = new IntersectionObserver(function (l, o) { log.push(['meet', this === o, l.length, l[0].constructor.name, l[0].rootBounds.constructor.name, typeof l[0].time, l[0].isIntersecting].join()); });"
+          "meet.observe($('a')); meet.observe($('n')); size.observe($('a')); take()", "none" },
+        { "take()", "none" },
+        { "testLayout = [0, 0]; laidOut(); take()", "none" },
+        { "take()", "size,true,1,ResizeObserverEntry,DOMRectReadOnly,ResizeObserverSize,true,100,52|error two|meet,true,2,IntersectionObserverEntry,DOMRectReadOnly,number,true" },
+        { "laidOut(); size.observe($('a')); meet.observe($('a')); 1", "1" },
+        { "take()", "none" },
+        { "place('a', 0, 10, 122, 52); testLayout = [0, 2000]; __lntWindowEvent('', [], false, { type: 'scroll' }); 1", "1" },
+        { "take()", "size,true,1,ResizeObserverEntry,DOMRectReadOnly,ResizeObserverSize,true,120,52|error two|meet,true,1,IntersectionObserverEntry,DOMRectReadOnly,number,false" },
+        { "size.disconnect(); meet.unobserve($('a')); meet.unobserve($('n')); testLayout = [0, 0]; place('a', 0, 10, 52, 52); laidOut(); 1", "1" },
+        { "take()", "none" },
+        { "var fresh = document.createElement('p'); document.body.append(fresh); meet.observe(fresh); 1", "1" },
+        { "take()", "none" },
+        { "__lntSerialize(); laidOut(); 1", "1" },
+        { "take()", "meet,true,1,IntersectionObserverEntry,DOMRectReadOnly,number,false" },
+    };
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char *Value;
+    size_t Index;
+
+    LoadPage(Runtime, Context, Page, "http://test/", true);
+    for (Index = 0; Index < sizeof(Cases) / sizeof(Cases[0]); Index++)
+    {
+        Value = Query(Context, Cases[Index].Code);
+        CHECK(strcmp(Value, Cases[Index].Expected) == 0, "%s gave %s", Cases[Index].Code, Value);
+        free(Value);
+        FireTimers(Runtime, Context);
+    }
+    Close(Runtime, Context);
+}
+
+static void
 TestTagProperties(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
     static const char Page[] = "<!DOCTYPE html><html><head></head><body><ul type=disc><li value=4>a</ul><ol start=3 compact></ol><div align=center>x</div><hr>"
@@ -2405,6 +2592,12 @@ TestTagProperties(const char *Library, size_t LibraryLength, const char *Bootstr
         { "(() => { const u = document.createElement('ul'); u.type = 'none'; return u.getAttribute('type'); })()", "none" },
         { "(() => { const l = document.createElement('li'); l.value = 7; document.querySelector('ul').appendChild(l); return l.getAttribute('value') + l.cloneNode().value; })()", "77" },
         { "(() => { const s = document.createElement('style'), was = s.type + s.media; s.media = 'print'; return was + s.getAttribute('media'); })()", "print" },
+        { "['opacity', 'transform', 'backgroundColor', 'background-color', 'cssFloat', 'float', 'display', 'length', '0', 'nonsense', '--x', 'transition'].filter(n => n in document.querySelector('ol').style).join()",
+          "opacity,transform,backgroundColor,background-color,cssFloat,float,display,length" },
+        { "['opacity', 'transform', 'font-size', 'nonsense'].filter(n => n in getComputedStyle(document.body)).join()", "opacity,transform,font-size" },
+        { "(() => { const p = document.createElement('p'), s = p.style, r = []; p.setAttribute('style', 'opacity:0'); s.color = 'red'; s.opacity = ''; r.push(p.getAttribute('style'), 0 in s, 1 in s);"
+          "s.setProperty('color', ''); r.push(p.getAttribute('style'), s.length); s.cssText = 'top: 0'; s.top = null; r.push(p.getAttribute('style'), s.cssFloat); s.cssFloat = 'left'; r.push(s.float, s.cssFloat); s.setProperty('--fooBar', '1'); r.push(s.getPropertyValue('--fooBar'), p.getAttribute('style')); return r.join('|'); })()",
+          "color:red|true|false||0|||left|left|1|float:left;--fooBar:1" },
         { "['ul', 'li', 'div', 'hr', 'b'].every(n => document.querySelector(n) instanceof HTMLElement && document.createElement(n) instanceof HTMLElement)", "true" },
     };
     JSRuntime *Runtime;
@@ -3336,6 +3529,8 @@ main(int argc, char **argv)
     TestRejectedPromises(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestFonts(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestNumberFormat(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestMediaQueries(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestFrames(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestTagProperties(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestPageSelectors(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestElementProperties(Library, LibraryLength, Bootstrap, BootstrapLength);

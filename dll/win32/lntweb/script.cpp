@@ -162,6 +162,7 @@ public:
     bool Dirty = false;
     std::string LastHtml;
     std::string MeasuredHtml;
+    bool MeasuredLast = false;
     bool NewPictures = false;
     unsigned FontChanges = 0;
     size_t MeasuredFonts = 0;
@@ -1568,6 +1569,7 @@ Script::Measure()
         JSValue Value = CallGlobal("__lntSerialize", 0, nullptr);
 
         MeasuredHtml = JS_IsString(Value) ? ToString(Context, Value) : std::string();
+        MeasuredLast = true;
         JS_FreeValue(Context, Value);
     }
     JS_FreeValue(Context, Changed);
@@ -1653,6 +1655,32 @@ NativeMeasure(JSContext *Context, JSValueConst, int, JSValueConst *)
     JS_SetPropertyUint32(Context, Pair, 0, JS_NewInt32(Context, X));
     JS_SetPropertyUint32(Context, Pair, 1, JS_NewInt32(Context, Y));
     JS_SetPropertyUint32(Context, Pair, 2, JS_NewFloat64(Context, FontSize));
+    return Pair;
+}
+
+/* The scroll position of the last layout and whether a script asked for it, null while a newer one is on its way */
+static JSValue
+NativeLayout(JSContext *Context, JSValueConst, int, JSValueConst *)
+{
+    Script *Self = Owner(Context);
+    const std::string &Newest = Self->MeasuredLast ? Self->MeasuredHtml : Self->LastHtml;
+    bool Ready = false;
+    int X = 0, Y = 0;
+
+    if (Self->Snapshot && !Newest.empty())
+    {
+        AcquireSRWLockShared(&Self->Snapshot->Lock);
+        Ready = Self->Snapshot->Html == Newest;
+        X = Self->Snapshot->ScrollX;
+        Y = Self->Snapshot->ScrollY;
+        ReleaseSRWLockShared(&Self->Snapshot->Lock);
+    }
+    if (!Ready)
+        return JS_NULL;
+    JSValue Pair = JS_NewArray(Context);
+    JS_SetPropertyUint32(Context, Pair, 0, JS_NewInt32(Context, X));
+    JS_SetPropertyUint32(Context, Pair, 1, JS_NewInt32(Context, Y));
+    JS_SetPropertyUint32(Context, Pair, 2, JS_NewBool(Context, Self->MeasuredLast));
     return Pair;
 }
 
@@ -2193,6 +2221,7 @@ Script::Install()
         { "measure", NativeMeasure, 0 },
         { "imageSize", NativeImageSize, 1 },
         { "loadImage", NativeLoadImage, 2 },
+        { "layout", NativeLayout, 0 },
         { "box", NativeBox, 1 },
         { "boxes", NativeBoxes, 0 },
         { "clipboard", NativeClipboard, 2 },
@@ -2644,8 +2673,13 @@ Script::Render(bool First)
         return;
     }
     if (!First && !Again && Text == LastHtml)
+    {
+        if (MeasuredLast && MeasuredHtml != Text)
+            JS_FreeValue(Context, CallGlobal("__lntMeasureAgain", 0, nullptr));
         return;
+    }
     LastHtml = Text;
+    MeasuredLast = false;
     Post(Text, true, !First, Stamp);
 }
 

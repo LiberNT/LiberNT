@@ -79,6 +79,7 @@ struct View
     int Dpi = 96;
     bool Tracking = false;
     bool Scripted = false;
+    bool Browser = false;
     bool Updating = false;
     bool Pressed = false;
     bool Dragged = false;
@@ -835,6 +836,8 @@ PlaceLayout(View *Self)
         PostInput(Self, InputTask(Self, ScriptEvent::Window, "scroll", Id, 0, 0));
     Self->ContentHeight = (int)std::ceil(Self->Document->height().value());
     UpdateScroll(Self);
+    if (Self->Browser)
+        PostWindowEvent(Self, "laidout");
     PlaceFields(Self);
     if (Self->Frames)
         PlaceChildFrames(Self->Frames, Self->Document, Self->ScrollY);
@@ -2410,6 +2413,7 @@ LoadView(HWND Window, const std::string &Html, const std::string &Url, bool Scri
 
     if (Scripted || lntweb::HasScripts(Page))
     {
+        Self->Browser = Info.Browser;
         Self->Engine = StartScript(Window, Sequence, Self->Host, Self->Cache, Page, Url, Width, Height, Self->Dpi,
                                    Self->Snapshot, Info);
         if (Self->Engine)

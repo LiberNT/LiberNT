@@ -47,6 +47,7 @@ list(APPEND SOURCE
     ViewBinary.c
     ViewFontReady.c
     ViewFonts.c
+    ViewObservers.c
     ViewParallel.c
     ViewReply.c
     ViewScripts.c
