@@ -145,7 +145,12 @@ BOOLEAN NTAPI MmFlushImageSection(PSECTION_OBJECT_POINTERS SectionPointer, MMFLU
 /* The cache holds the first Dirty bytes of the file */
 VOID NTAPI CcInitializeCacheMap(PFILE_OBJECT FileObject, PCC_FILE_SIZES FileSizes, BOOLEAN PinAccess,
                                 PCACHE_MANAGER_CALLBACKS Callbacks, PVOID LazyWriteContext) { }
-VOID NTAPI CcSetFileSizes(PFILE_OBJECT FileObject, PCC_FILE_SIZES FileSizes) { }
+VOID NTAPI CcSetFileSizes(PFILE_OBJECT FileObject, PCC_FILE_SIZES FileSizes)
+{
+    HOST_CHECK(FileObject->SectionObjectPointer == &File.SectionObjectPointers);
+    Dirty = (ULONG)min(Dirty, FileSizes->FileSize.QuadPart);
+}
+
 BOOLEAN NTAPI CcCopyWrite(PFILE_OBJECT FileObject, PLARGE_INTEGER FileOffset, ULONG Length, BOOLEAN Wait, PVOID Buffer)
 {
     Dirty = max(Dirty, FileOffset->LowPart + Length);

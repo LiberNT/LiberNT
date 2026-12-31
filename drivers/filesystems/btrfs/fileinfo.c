@@ -455,8 +455,7 @@ BtrfsSetFileSize(
     if (NT_SUCCESS(Status))
     {
         FileObject->Flags |= FO_FILE_SIZE_CHANGED;
-        if (Fcb->SectionObjectPointers.SharedCacheMap != NULL)
-            CcSetFileSizes(FileObject, (PCC_FILE_SIZES)&Fcb->Header.AllocationSize);
+        CcSetFileSizes(FileObject, (PCC_FILE_SIZES)&Fcb->Header.AllocationSize);
     }
     return Status;
 }

@@ -217,7 +217,7 @@ BtrfsOverwrite(
     }
 
     ExReleaseResourceLite(&Fcb->PagingIoResource);
-    if (NT_SUCCESS(Status) && Fcb->SectionObjectPointers.SharedCacheMap != NULL)
+    if (NT_SUCCESS(Status))
     {
         FileObject->SectionObjectPointer = &Fcb->SectionObjectPointers;
         CcSetFileSizes(FileObject, (PCC_FILE_SIZES)&Fcb->Header.AllocationSize);
