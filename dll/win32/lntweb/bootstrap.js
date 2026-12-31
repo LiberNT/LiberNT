@@ -3520,11 +3520,11 @@
             } }.define });
             expose("CSSStyleSheet", classOf(sheet));
             expose("StyleSheet", parentClass(g.CSSStyleSheet));
-            let Rule = classOf(sheet.cssRules[0]);
-            expose("CSSStyleRule", Rule);
-            while (parentClass(Rule) !== Object)
-                Rule = parentClass(Rule);
-            expose("CSSRule", Rule);
+            let CSSRoot = classOf(sheet.cssRules[0]);
+            while (Object.getPrototypeOf(CSSRoot.prototype) !== Object.prototype)
+                CSSRoot = parentClass(CSSRoot);
+            expose("CSSRule", CSSRoot);
+            define("CSSStyleRule", unmakeable("CSSStyleRule", g.CSSRule));
             let Observed = g.HTMLElement;
             while (Observed && !Object.hasOwn(Observed, "observedAttributes"))
                 Observed = Object.getPrototypeOf(Observed);

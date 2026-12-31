@@ -4116,6 +4116,19 @@ TestLinkedAnimation(const char *Library, size_t LibraryLength, const char *Boots
     Close(Runtime, Context);
 }
 
+static void
+TestRuleClasses(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    LoadPage(Runtime, Context, "<!DOCTYPE html><html><head><title>Rules</title></head><body></body></html>", "https://portal.example/start", true);
+    char *Value = Query(Context, "Object.name + '|' + (typeof CSSStyleRule !== 'undefined' && CSSStyleRule !== Object) + '|' + (typeof CSSRule !== 'undefined' && CSSRule !== Object)");
+
+    CHECK(strcmp(Value, "Object|true|true") == 0, "the rule classes keep their own names and do not replace Object: %s", Value);
+    free(Value);
+    Close(Runtime, Context);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -4192,6 +4205,7 @@ main(int argc, char **argv)
     TestStyleChange(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestReplacedFunctions(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestInsertedRules(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestRuleClasses(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestLinkedAnimation(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestSupportedLocales(Library, LibraryLength, Bootstrap, BootstrapLength);
     free(Library);
