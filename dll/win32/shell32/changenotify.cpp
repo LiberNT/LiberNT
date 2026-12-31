@@ -95,12 +95,13 @@ CreateNotificationParam(LONG wEventId, UINT uFlags, LPCITEMIDLIST pidl1, LPCITEM
 {
     // pidl1 and pidl2 have variable length. To store them into the delivery ticket,
     // we have to consider the offsets and the sizes of pidl1 and pidl2.
-    DWORD cbSize = sizeof(DELITICKET), cbPidl1 = 0, cbPidl2 = 0, ibOffset1 = 0, ibOffset2 = 0;
+    ULONGLONG cbSize = sizeof(DELITICKET), ibOffset2 = 0;
+    DWORD cbPidl1 = 0, cbPidl2 = 0, ibOffset1 = 0;
     if (pidl1)
     {
         cbPidl1 = ILGetSize(pidl1);
-        ibOffset1 = DWORD_ALIGNMENT(cbSize);
-        cbSize = ibOffset1 + cbPidl1;
+        ibOffset1 = (DWORD)DWORD_ALIGNMENT(cbSize);
+        cbSize = (ULONGLONG)ibOffset1 + cbPidl1;
     }
     if (pidl2)
     {
@@ -109,8 +110,11 @@ CreateNotificationParam(LONG wEventId, UINT uFlags, LPCITEMIDLIST pidl1, LPCITEM
         cbSize = ibOffset2 + cbPidl2;
     }
 
+    if (cbSize > MAXDWORD - sizeof(DWORD))
+        return NULL;
+
     // allocate the delivery ticket
-    HANDLE hTicket = SHAllocShared(NULL, cbSize, dwOwnerPID);
+    HANDLE hTicket = SHAllocShared(NULL, (DWORD)cbSize, dwOwnerPID);
     if (hTicket == NULL)
     {
         ERR("Out of memory\n");
@@ -132,7 +136,7 @@ CreateNotificationParam(LONG wEventId, UINT uFlags, LPCITEMIDLIST pidl1, LPCITEM
     pTicket->uFlags = uFlags;
     pTicket->dwTick = dwTick;
     pTicket->ibOffset1 = ibOffset1;
-    pTicket->ibOffset2 = ibOffset2;
+    pTicket->ibOffset2 = (DWORD)ibOffset2;
     if (pidl1)
         memcpy((LPBYTE)pTicket + ibOffset1, pidl1, cbPidl1);
     if (pidl2)
