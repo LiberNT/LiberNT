@@ -267,6 +267,7 @@ typedef struct _USBPORT_COMMON_DEVICE_EXTENSION
     BOOL IsInterfaceEnabled;
     DEVICE_POWER_STATE DevicePowerState;
     ULONG PnpStateFlags;
+    LONG PagingPathCount; /* of files that are written while the system goes down */
 } USBPORT_COMMON_DEVICE_EXTENSION, *PUSBPORT_COMMON_DEVICE_EXTENSION;
 
 typedef struct _USBPORT_AUX_EXTENSION
@@ -292,15 +293,14 @@ typedef struct DECLSPEC_ALIGN(MEMORY_ALLOCATION_ALIGNMENT) _USBPORT_DEVICE_EXTEN
     KSPIN_LOCK RootHubSpinLock; /* held while the miniport works on the ports of the root hub */
     ULONG FdoNameNumber;
     UNICODE_STRING DosDeviceSymbolicName;
-    ULONG UsbBIOSx;
     LIST_ENTRY ControllerLink;
-    ULONG CommonBufferLimit;
 
     ULONG MiniPortFlags;
     PVOID MiniPortExt;
     PUSBPORT_MINIPORT_INTERFACE MiniPortInterface;
     USBPORT_RESOURCES UsbPortResources;
-    PHYSICAL_ADDRESS MemoryBasePhysical;
+    BOOLEAN IsRegisterSpaceMapped;
+    BOOLEAN HasFailed; /* it did not start again after a suspend */
     INTERFACE_TYPE BusInterfaceType;
     PUSBPORT_COMMON_BUFFER_HEADER MiniPortCommonBuffer;
     KSPIN_LOCK MiniportSpinLock;
@@ -322,8 +322,6 @@ typedef struct DECLSPEC_ALIGN(MEMORY_ALLOCATION_ALIGNMENT) _USBPORT_DEVICE_EXTEN
     PKINTERRUPT InterruptObject;
     PIO_INTERRUPT_MESSAGE_INFO InterruptMessageInfo;
     BOOLEAN MessageInterruptsEnabled;
-    UCHAR MessageInterruptCount;
-    UCHAR ReservedInterruptPad[2];
     KDPC IsrDpc;
     LONG IsrDpcCounter;
     LONG IsrDpcHandlerCounter; /* 0 while somebody handles or excludes state changes */
@@ -363,11 +361,8 @@ typedef struct DECLSPEC_ALIGN(MEMORY_ALLOCATION_ALIGNMENT) _USBPORT_DEVICE_EXTEN
     KDPC TimerDpc;
     KSPIN_LOCK TimerFlagsSpinLock;
 
-    /* TODO: remove WorkerThread and WorkerThreadEventSpinLock together with the initialization in pnp.c */
-    PRKTHREAD WorkerThread;
     HANDLE WorkerThreadHandle;
     KEVENT WorkerThreadEvent;
-    KSPIN_LOCK WorkerThreadEventSpinLock;
 
     ULONG UsbAddressBitMap[4];
     LIST_ENTRY DeviceHandleList;
@@ -396,7 +391,6 @@ typedef struct DECLSPEC_ALIGN(MEMORY_ALLOCATION_ALIGNMENT) _USBPORT_DEVICE_EXTEN
     PIRP HcWakeIrp;
     KEVENT HcWakeDone;
     BOOLEAN IsSystemWake; /* the request of the controller has ended because it woke up the system */
-    KSPIN_LOCK SetPowerD0SpinLock;
     KDPC WorkerRequestDpc;
     KDPC HcWakeDpc;
 
@@ -428,14 +422,11 @@ struct _USBPORT_RHDEVICE_EXTENSION
     USBPORT_COMMON_DEVICE_EXTENSION CommonExtension;
     ULONG Flags;
     PDEVICE_OBJECT FdoDevice;
-    ULONG PdoNameNumber;
     USBPORT_DEVICE_HANDLE DeviceHandle;
     PUSBPORT_RH_DESCRIPTORS RootHubDescriptors;
     PUSBPORT_ENDPOINT Endpoint;
     ULONG ConfigurationValue;
-    PRH_INIT_CALLBACK RootHubInitCallback;
-    PVOID RootHubInitContext;
-    PVOID RootHubCallbackData;
+    PUSBPORT_ROOT_HUB_CALLBACK_DATA RootHubCallbackData;
     DEVICE_CAPABILITIES Capabilities;
     PIRP WakeIrp;
 };

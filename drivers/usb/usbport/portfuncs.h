@@ -36,6 +36,11 @@ ULONG USBPORT_GetConsumedBandwidth(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
 NTSTATUS NTAPI USBPORT_USBDStatusToNtStatus(_Inout_opt_ PURB Urb, _In_ USBD_STATUS USBDStatus);
 VOID NTAPI USBPORT_CompleteTransfer(_In_ PUSBPORT_TRANSFER Transfer, _In_ USBD_STATUS TransferStatus);
 
+/* connect.c */
+NTSTATUS USBPORT_ConnectInterrupt(_In_ PDEVICE_OBJECT FdoDevice, _Inout_ PUSBPORT_RESOURCES Resources);
+VOID USBPORT_EnableLineInterrupt(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
+VOID USBPORT_DisconnectInterrupt(_Inout_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
+
 /* setup.c */
 NTSTATUS NTAPI USBPORT_SendSetupPacket(
     _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle, _In_ PDEVICE_OBJECT FdoDevice, _In_ PUSB_DEFAULT_PIPE_SETUP_PACKET SetupPacket,
@@ -118,6 +123,11 @@ BOOLEAN NTAPI USBPORT_EndpointHasQueuedTransfers(
 /* epworker.c */
 VOID NTAPI USBPORT_EndpointWorker(_In_ PUSBPORT_ENDPOINT Endpoint, _In_ BOOLEAN IsLocked);
 
+/* hcinfo.c */
+VOID USBPORT_IdentifyController(_In_ PDEVICE_OBJECT FdoDevice);
+NTSTATUS USBPORT_LocateController(_In_ PDEVICE_OBJECT FdoDevice);
+VOID USBPORT_ReadOptions(_In_ PDEVICE_OBJECT FdoDevice);
+
 /* idle.c */
 VOID USBPORT_QueueIdleNotification(_In_ PDEVICE_OBJECT FdoDevice);
 NTSTATUS NTAPI USBPORT_IdleNotification(_In_ PDEVICE_OBJECT PdoDevice, _In_ PIRP Irp);
@@ -176,6 +186,14 @@ ULONG NTAPI USBPORT_CompleteIsoTransfer(
 /* miniport.c */
 extern KSPIN_LOCK USBPORT_SpinLock;
 
+/* names.c */
+VOID USBPORT_EnableInterface(
+    _In_ PDEVICE_OBJECT PdoDevice, _Inout_ PUSBPORT_COMMON_DEVICE_EXTENSION CommonExtension,
+    _In_ const GUID *InterfaceClass);
+VOID USBPORT_DisableInterface(_Inout_ PUSBPORT_COMMON_DEVICE_EXTENSION CommonExtension);
+VOID USBPORT_CreateLegacyLink(_In_ PDEVICE_OBJECT FdoDevice);
+VOID USBPORT_DeleteLegacyLink(_Inout_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
+
 /* pipe.c */
 VOID NTAPI USBPORT_ComputeTopologyProperties(
     _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle, _Inout_ PUSBPORT_ENDPOINT_PROPERTIES EndpointProperties);
@@ -200,8 +218,9 @@ USBD_STATUS USBPORT_ResetPipeAndClearStall(
     _In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle, _In_ PUSBPORT_PIPE_HANDLE PipeHandle);
 
 /* pnp.c */
+NTSTATUS USBPORT_SendPnpRequest(_In_ PDEVICE_OBJECT DeviceObject, _In_ const IO_STACK_LOCATION *Request);
 NTSTATUS NTAPI USBPORT_FdoPnP(_In_ PDEVICE_OBJECT FdoDevice, _In_ PIRP Irp);
-NTSTATUS NTAPI USBPORT_PdoPnP(_In_ PDEVICE_OBJECT FdoDevice, _In_ PIRP Irp);
+NTSTATUS NTAPI USBPORT_PdoPnP(_In_ PDEVICE_OBJECT PdoDevice, _In_ PIRP Irp);
 
 /* portattr.c */
 VOID USBPORT_DescribeRootHubPorts(_In_ PDEVICE_OBJECT PdoDevice, _Out_ PUSB_EXTHUB_INFORMATION_0 Information);
@@ -217,10 +236,19 @@ VOID NTAPI USBPORT_QueueTransferUrb(_In_ PURB Urb);
 VOID NTAPI USBPORT_FlushAllEndpoints(_In_ PDEVICE_OBJECT FdoDevice);
 VOID NTAPI USBPORT_FlushPendingTransfers(_In_ PUSBPORT_ENDPOINT Endpoint);
 
+/* resources.c */
+VOID USBPORT_ReleaseResources(_Inout_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
+VOID USBPORT_LimitMessageInterrupts(_Inout_opt_ PIO_RESOURCE_REQUIREMENTS_LIST Requirements);
+
 /* restore.c */
 NTSTATUS NTAPI USBPORT_RestoreDevice(
     _In_ PDEVICE_OBJECT FdoDevice, _Inout_ PUSBPORT_DEVICE_HANDLE OldDeviceHandle,
     _Inout_ PUSBPORT_DEVICE_HANDLE NewDeviceHandle);
+
+/* rhpdo.c */
+NTSTATUS USBPORT_CreateRootHubDevice(_In_ PDEVICE_OBJECT FdoDevice);
+VOID USBPORT_StopRootHub(_In_ PDEVICE_OBJECT PdoDevice);
+VOID USBPORT_DeleteRootHubDevice(_In_ PDEVICE_OBJECT FdoDevice);
 
 /* rhstatus.c */
 VOID NTAPI USBPORT_RootHubEndpointWorker(_In_ PUSBPORT_ENDPOINT Endpoint);
@@ -327,6 +355,7 @@ VOID NTAPI USBPORT_RemoveUSBxFdo(_In_ PDEVICE_OBJECT FdoDevice);
 BOOLEAN NTAPI USBPORT_FindUSB2Controller(_In_ PDEVICE_OBJECT FdoDevice);
 PDEVICE_RELATIONS NTAPI USBPORT_FindCompanionControllers(
     _In_ PDEVICE_OBJECT USB2FdoDevice, _In_ BOOLEAN IsObRefer, _In_ BOOLEAN IsFDOsReturned);
+VOID USBPORT_DoRootHubCallback(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
 VOID USBPORT_StartRootHub(_In_ PDEVICE_OBJECT FdoDevice);
 VOID NTAPI USBPORT_SynchronizeControllersStart(_In_ PDEVICE_OBJECT FdoDevice);
 

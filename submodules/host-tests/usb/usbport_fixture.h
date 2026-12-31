@@ -121,7 +121,6 @@ static const char *LockName(ULONG Place)
     NAME(USBPORT_DEVICE_EXTENSION, 0, FlushTransferSpinLock);
     NAME(USBPORT_DEVICE_EXTENSION, 0, FlushPendingTransferSpinLock);
     NAME(USBPORT_DEVICE_EXTENSION, 0, MapTransferSpinLock);
-    NAME(USBPORT_DEVICE_EXTENSION, 0, WorkerThreadEventSpinLock);
     NAME(USBPORT_DEVICE_EXTENSION, 0, TtSpinLock);
     NAME(USBPORT_ENDPOINT, 0x10000, EndpointSpinLock);
     NAME(USBPORT_ENDPOINT, 0x10000, StateChangeSpinLock);
@@ -488,6 +487,7 @@ static VOID StartController(ULONG MiniportFlags, ULONG BusBandwidth)
     memset(&RootHub, 0, sizeof(RootHub));
     Fdo.DeviceExtension = Extension;
     RootHubPdo.DeviceExtension = &RootHub;
+    RootHub.FdoDevice = &Fdo;
     Extension->Flags = USBPORT_FLAG_HC_STARTED;
     Extension->MiniPortExt = Controller.Miniport;
     Extension->MiniPortInterface = &Interface;

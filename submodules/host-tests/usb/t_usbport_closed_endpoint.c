@@ -95,11 +95,10 @@ static VOID InitEndpoint(PUSBPORT_ENDPOINT Endpoint, PDEVICE_OBJECT Fdo)
 typedef enum _CONTROLLER_STATE
 {
     TimerStopped,
-    RootHubStopped,
     ControllerSuspended
 } CONTROLLER_STATE;
 
-static const char *StateNames[] = { "timer stopped", "root hub stopped", "controller suspended" };
+static const char *StateNames[] = { "timer stopped", "controller suspended" };
 
 static VOID SetControllerState(CONTROLLER_STATE State)
 {
@@ -107,8 +106,6 @@ static VOID SetControllerState(CONTROLLER_STATE State)
     Extension.TimerFlags = USBPORT_TMFLAG_TIMER_QUEUED;
     if (State == TimerStopped)
         Extension.TimerFlags = 0;
-    else if (State == RootHubStopped)
-        Extension.Flags |= USBPORT_FLAG_RH_STOPPED;
     else
         Extension.TimerFlags |= USBPORT_TMFLAG_HC_SUSPENDED;
 }

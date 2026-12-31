@@ -103,11 +103,16 @@ USBPORT_RestartController(
 
     USBPORT_AllowAsyncCallbacks(FdoExtension);
 
-    /* TODO: report a controller that does not start to the PnP manager as failed */
     if (MpStatus == MP_STATUS_SUCCESS)
     {
         USBPORT_StartIsrDpcRundown(FdoExtension);
         USBPORT_MiniportInterrupts(FdoDevice, TRUE);
+    }
+    else
+    {
+        /* The PnP manager asks for the state then, and removes the controller */
+        FdoExtension->HasFailed = TRUE;
+        IoInvalidateDeviceState(FdoExtension->CommonExtension.LowerPdoDevice);
     }
 
     USBPORT_ChangeTimerFlags(FdoExtension, USBPORT_TMFLAG_HC_SUSPENDED | USBPORT_TMFLAG_HC_RESUME, 0);

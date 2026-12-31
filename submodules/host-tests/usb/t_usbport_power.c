@@ -60,6 +60,7 @@ static PREQUEST_POWER_COMPLETE AskedRoutine;
 static PVOID AskedContext;
 static PIRP SystemWakeIrp, ToldIrp;
 static VOID (*WakeWait)(VOID);
+static ULONG StateChanges;
 
 static BOOLEAN IsDone(POWER_IRP *Power)
 {
@@ -95,6 +96,12 @@ NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPRO
         WakeWait();
     HOST_CHECK_MSG(Event->Header.SignalState == 1, "a wait that never ends");
     return STATUS_SUCCESS;
+}
+
+VOID NTAPI IoInvalidateDeviceState(PDEVICE_OBJECT DeviceObject)
+{
+    HOST_CHECK(DeviceObject == &LowerPdo && KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    StateChanges++;
 }
 
 BOOLEAN NTAPI PoGetSystemWake(PIRP Irp)
@@ -482,8 +489,11 @@ static VOID TestRestart(VOID)
         ResumeStatus = MP_STATUS_HW_ERROR;
         StartStatus = IsStarted ? MP_STATUS_SUCCESS : MP_STATUS_HW_ERROR;
         WaitHook = CheckFlagStays;
+        StateChanges = 0;
         HOST_CHECK(SetDevice(&RootHubPdo, PowerDeviceD0) == STATUS_SUCCESS);
         CHECK_CALLS(IsStarted ? "resume off stop1 start on " : "resume off stop1 start ", "a restart");
+        HOST_CHECK_MSG(StateChanges == !IsStarted, "the PnP manager hears %u times of a controller that %s", (unsigned)StateChanges,
+                       IsStarted ? "runs" : "does not run");
         HOST_CHECK_MSG(!!(Extension->Flags & USBPORT_FLAG_INTERRUPT_ENABLED) == IsStarted, "interrupts of a controller that %s",
                        IsStarted ? "runs are off" : "does not run are on");
         HOST_CHECK(Extension->IsrDpcRundownState == (IsStarted ? 0 : USBPORT_ISR_DPC_RUNDOWN_STOPPING) && !Extension->AsyncCallbacks.IsStopped);

@@ -172,7 +172,7 @@ USBPORT_TimerDpc(
     UNREFERENCED_PARAMETER(SystemArgument1);
     UNREFERENCED_PARAMETER(SystemArgument2);
 
-    if ((TimerFlags & USBPORT_TMFLAG_TIMER_QUEUED) && !(FdoExtension->Flags & USBPORT_FLAG_RH_STOPPED))
+    if (TimerFlags & USBPORT_TMFLAG_TIMER_QUEUED)
     {
         USBPORT_SynchronizeControllersStart(FdoDevice);
         USBPORT_CheckController(FdoExtension, TimerFlags);

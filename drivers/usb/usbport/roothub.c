@@ -119,6 +119,24 @@ USBPORT_CreateRootHubDescriptors(
     return Descriptors;
 }
 
+/* A program can ask for the number of ports at any time and reads the descriptors under the lock */
+VOID
+USBPORT_FreeRootHubDescriptors(
+    _Inout_ PUSBPORT_RHDEVICE_EXTENSION PdoExtension)
+{
+    PUSBPORT_DEVICE_EXTENSION FdoExtension = PdoExtension->FdoDevice->DeviceExtension;
+    PUSBPORT_RH_DESCRIPTORS Descriptors;
+    KIRQL OldIrql;
+
+    OldIrql = USBPORT_LockRootHub(FdoExtension);
+    Descriptors = PdoExtension->RootHubDescriptors;
+    PdoExtension->RootHubDescriptors = NULL;
+    USBPORT_UnlockRootHub(FdoExtension, OldIrql);
+
+    if (Descriptors)
+        ExFreePoolWithTag(Descriptors, USB_PORT_TAG);
+}
+
 static
 VOID
 USBPORT_InitializeRootHubHandle(
@@ -179,8 +197,7 @@ USBPORT_RootHubCreateDevice(
     if (!NT_SUCCESS(Status))
     {
         USBPORT_RemoveDevice(FdoDevice, DeviceHandle, 0);
-        PdoExtension->RootHubDescriptors = NULL;
-        ExFreePoolWithTag(Descriptors, USB_PORT_TAG);
+        USBPORT_FreeRootHubDescriptors(PdoExtension);
     }
 
     return Status;

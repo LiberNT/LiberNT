@@ -20,7 +20,7 @@
 #include "drivers/usb/usbport/interrupt.c"
 #include "drivers/usb/usbport/worker.c"
 #include "usbport_endpoint.h"
-#include "drivers/usb/usbport/pnp.c"
+#include "usbport_pnp.h"
 #include "drivers/usb/usbport/power.c"
 #include "drivers/usb/usbport/waitwake.c"
 #include <hostrt.h>

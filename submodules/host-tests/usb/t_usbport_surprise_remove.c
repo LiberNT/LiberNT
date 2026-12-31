@@ -21,7 +21,7 @@
 #include "drivers/usb/usbport/worker.c"
 #include "drivers/usb/usbport/dispatch.c"
 #include "usbport_endpoint.h"
-#include "drivers/usb/usbport/pnp.c"
+#include "usbport_pnp.h"
 #include <hostrt.h>
 
 static USBPORT_DEVICE_EXTENSION Controller;
@@ -49,6 +49,21 @@ VOID NTAPI USBPORT_InvalidateTimeSyncGeneration(PUSBPORT_DEVICE_EXTENSION Extens
 VOID NTAPI USBPORT_DisarmHcWake(PDEVICE_OBJECT Device)
 {
     HOST_CHECK(Device == &Fdo);
+}
+
+VOID USBPORT_EndPdoWaitWake(PDEVICE_OBJECT Device, NTSTATUS Status)
+{
+    HOST_CHECK(Device == &Fdo);
+}
+
+VOID USBPORT_ResumeController(PDEVICE_OBJECT Device)
+{
+    HOST_CHECK(Device == &Fdo);
+}
+
+VOID USBPORT_FreeRootHubDescriptors(PUSBPORT_RHDEVICE_EXTENSION Extension)
+{
+    HOST_CHECK(Extension == &Hub);
 }
 
 VOID USBPORT_FreeDumpContext(PUSBPORT_DUMP_CONTEXT Context)

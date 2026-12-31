@@ -285,7 +285,6 @@ USBPORT_StartCompanionRootHubs(
 }
 
 /* Tells the hub driver once that it can look for devices */
-static
 VOID
 USBPORT_DoRootHubCallback(
     _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension)

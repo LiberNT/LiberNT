@@ -814,11 +814,43 @@ static VOID TestTransport(VOID)
                     UserMode, NULL, NULL) == STATUS_SUCCESS && !PoolBlocks);
 }
 
+/* The root hub can be disabled at any time, and its descriptors are freed under the lock of the root hub */
+static PUSBPORT_RH_DESCRIPTORS SharedDescriptors;
+
+static VOID ShowDescriptors(PKSPIN_LOCK Lock)
+{
+    if (Lock == &Controller.Extension.RootHubSpinLock)
+        mprotect(SharedDescriptors, PAGE_SIZE, PROT_READ | PROT_WRITE);
+}
+
+static VOID HideDescriptors(PKSPIN_LOCK Lock)
+{
+    if (Lock == &Controller.Extension.RootHubSpinLock)
+        mprotect(SharedDescriptors, PAGE_SIZE, PROT_NONE);
+}
+
+static VOID TestHubLock(VOID)
+{
+    PUSBUSER_CONTROLLER_INFO_0 Info;
+
+    Start(0, TOTAL_USB11_BUS_BANDWIDTH);
+    SharedDescriptors = mmap(NULL, PAGE_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    *SharedDescriptors = *RootHub.RootHubDescriptors;
+    RootHub.RootHubDescriptors = SharedDescriptors;
+    mprotect(SharedDescriptors, PAGE_SIZE, PROT_NONE);
+    AcquireHook = ShowDescriptors;
+    ReleaseHook = HideDescriptors;
+    Info = Get(USBUSER_GET_CONTROLLER_INFO_0, sizeof(*Info), UsbUserSuccess);
+    HOST_CHECK(Info->Info0.NumberOfRootPorts == 6);
+    AcquireHook = ReleaseHook = NULL;
+    munmap(SharedDescriptors, PAGE_SIZE);
+}
+
 int main(int argc, char **argv)
 {
     static VOID (*const Tests[])(VOID) = { TestDiagnosticMode, TestNames, TestSymbolicName, TestHeader, TestLengths, TestUserNames, TestNoRootHub,
                                            TestController, TestBandwidth, TestPower, TestDriverVersion, TestStatistics, TestOthers, TestRootHub,
-                                           TestHubName, TestTransport };
+                                           TestHubName, TestTransport, TestHubLock };
     ULONG i;
 
     for (i = 0; i < RTL_NUMBER_OF(Tests); i++)
