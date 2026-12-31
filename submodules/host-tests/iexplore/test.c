@@ -448,6 +448,65 @@ TestDownloads(void)
     CHECK(!BrowserDownloadComplete(199, 200) && !BrowserDownloadComplete(0, 1), "the connection was cut off");
 }
 
+static void
+BookmarkFile(const char *Title, const char *Url, const char *Expected)
+{
+    char Name[200];
+
+    CHECK(BrowserBookmarkFile(Title, Url, Name, sizeof(Name)) && !strcmp(Name, Expected), "\"%s\" gives \"%s\", not \"%s\"",
+          Title, Name, Expected);
+}
+
+static void
+ShortcutUrl(const char *Text, const char *Expected)
+{
+    char Url[200] = "";
+    int Found = BrowserShortcutUrl(Text, strlen(Text), Url, sizeof(Url));
+
+    CHECK(Found == (Expected != NULL) && (!Expected || !strcmp(Url, Expected)), "read %d \"%s\" from \"%s\"", Found, Url, Text);
+}
+
+static void
+TestBookmarks(void)
+{
+    char Long[400], Name[200], Text[200], Url[100];
+
+    BookmarkFile("ReactOS", "https://reactos.org/", "ReactOS.url");
+    BookmarkFile("Node.js", "https://nodejs.org/", "Node.js.url");
+    BookmarkFile("What is AC/DC?", "https://example.com/", "What is AC_DC_.url");
+    BookmarkFile("  spaces and dots... ", "https://example.com/", "spaces and dots.url");
+    BookmarkFile("", "https://www.example.com/a/b?c", "www.example.com.url");
+    BookmarkFile("...", "http://user@example.com:8080/", "example.com.url");
+    BookmarkFile(NULL, "file:///C:/page.html", "Bookmark.url");
+    memset(Long, 'a', sizeof(Long) - 1);
+    Long[sizeof(Long) - 1] = 0;
+    memcpy(Long + 119, "\xC3\xA9", 2);
+    CHECK(BrowserBookmarkFile(Long, "https://example.com/", Name, sizeof(Name)) && strlen(Name) == 123 &&
+              !strcmp(Name + 118, "a.url"),
+          "a long title is cut between characters: %s", Name);
+    CHECK(!BrowserBookmarkFile("title", "https://example.com/", Name, 9), "too long for the buffer");
+
+    CHECK(BrowserShortcutText("https://example.com/a?b=c%20d", Text, sizeof(Text)) &&
+              !strcmp(Text, "[InternetShortcut]\r\nURL=https://example.com/a?b=c%20d\r\n"),
+          "wrote %s", Text);
+    CHECK(BrowserShortcutText("https://example.com/\xC3\xA9\r\nURL=x", Text, sizeof(Text)) &&
+              !strcmp(Text, "[InternetShortcut]\r\nURL=https://example.com/%C3%A9%0D%0AURL=x\r\n"),
+          "wrote %s", Text);
+    CHECK(!BrowserShortcutText("https://example.com/", Text, 30), "too long for the buffer");
+    CHECK(BrowserShortcutText("https://example.com/", Text, sizeof(Text)) &&
+              BrowserShortcutUrl(Text, strlen(Text), Url, sizeof(Url)) && !strcmp(Url, "https://example.com/"),
+          "read back %s", Url);
+
+    ShortcutUrl("[InternetShortcut]\r\nURL=https://a.example/\r\n", "https://a.example/");
+    ShortcutUrl("[DEFAULT]\r\nBASEURL=https://b.example/\r\nURL=no\r\n[internetshortcut]\nIconIndex=0\n url = https://a.example/ \n",
+                "https://a.example/");
+    ShortcutUrl("[InternetShortcut]\nURL=https://a.example/", "https://a.example/");
+    ShortcutUrl("[InternetShortcut]\nURL=\n", NULL);
+    ShortcutUrl("URL=https://a.example/", NULL);
+    ShortcutUrl("[InternetShortcut]\n[Other]\nURL=https://a.example/", NULL);
+    ShortcutUrl("", NULL);
+}
+
 int
 main(void)
 {
@@ -462,6 +521,7 @@ main(void)
     TestLocalFiles();
     TestCommandLine();
     TestDownloads();
+    TestBookmarks();
     printf("iexplore.browser: %d failures\n", Failures);
     return Failures ? 1 : 0;
 }

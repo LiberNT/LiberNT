@@ -6,6 +6,7 @@ add_rc_deps(iexplore.rc
     ${CMAKE_CURRENT_SOURCE_DIR}/res/duckduckgo.ico)
 add_executable(iexplore
     main.c
+    bookmarks.c
     browser.c
     console.c
     downloads.c

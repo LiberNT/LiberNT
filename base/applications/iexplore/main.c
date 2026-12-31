@@ -23,6 +23,7 @@
 
 #include <libernt/lntweb.h>
 
+#include "bookmarks.h"
 #include "browser.h"
 #include "console.h"
 #include "downloads.h"
@@ -54,6 +55,8 @@
 #define WB_ID_ENGINE 109
 #define WB_ID_DOWNLOADS 110
 #define WB_ID_CONSOLE 111
+#define WB_ID_STAR 112
+#define WB_ID_BOOKMARKS 113
 #define WB_SETTINGS_KEY L"Software\\LiberNT\\Web Browser"
 #define WB_ENGINE_VALUE L"SearchEngine"
 #define WB_BAR_HEIGHT 48
@@ -113,6 +116,8 @@ static HWND ReloadButton;
 static HWND MenuButton;
 static HWND DownloadsButton;
 static HWND ConsoleWindow;
+static HWND StarButton;
+static HWND BookmarksBar;
 static HWND EngineButton;
 static HWND Progress;
 static HWND StatusBar;
@@ -120,7 +125,7 @@ static HWND WebWindow;
 static HFONT UiFont;
 static HWND HotButton;
 static RECT AddressFrame;
-static HICON BarIcons[6][2];
+static HICON BarIcons[8][2];
 static HICON EngineIcons[2];
 static HICON ArrowIcon;
 static HWND ToolTips;
@@ -133,6 +138,7 @@ static PWSTR History[WB_HISTORY];
 static int HistoryCount;
 static int HistoryIndex = -1;
 static WCHAR CurrentUrl[WB_URL_LENGTH];
+static WCHAR CurrentTitle[WB_TITLE_LENGTH];
 static WCHAR StatusBase[WB_TEXT_LENGTH + MAX_PATH];
 static char *CurrentSource;
 static SIZE_T CurrentSourceLength;
@@ -769,6 +775,23 @@ PushHistory(PCWSTR Url)
     HistoryIndex = HistoryCount - 1;
 }
 
+static BOOL
+CanBookmark(void)
+{
+    return CurrentUrl[0] && _wcsicmp(CurrentUrl, L"about:blank") && !StartsWithNoCase(CurrentUrl, L"view-source:");
+}
+
+static void
+UpdateStar(void)
+{
+    WCHAR Text[WB_TEXT_LENGTH];
+
+    LoadText(BookmarksContain(CurrentUrl) ? IDS_EDIT_BOOKMARK : IDS_ADD_BOOKMARK, Text, ARRAYSIZE(Text));
+    SetWindowTextW(StarButton, Text);
+    EnableWindow(StarButton, CanBookmark());
+    InvalidateRect(StarButton, NULL, FALSE);
+}
+
 static void
 SetPageTitle(const char *Title)
 {
@@ -782,6 +805,8 @@ SetPageTitle(const char *Title)
     else
         StringCchCopyW(Text, ARRAYSIZE(Text), Application);
     SetWindowTextW(MainWindow, Text);
+    StringCchCopyW(CurrentTitle, ARRAYSIZE(CurrentTitle), Wide ? Wide : L"");
+    UpdateStar();
     free(Wide);
 }
 
@@ -1400,14 +1425,22 @@ static void
 ShowMenu(void)
 {
     static const UINT Items[] = { IDM_NEW_WINDOW, IDS_NEW_WINDOW, IDM_SAVE, IDS_SAVE_PAGE, IDM_SOURCE, IDS_VIEW_SOURCE,
+                                  IDM_BOOKMARK, IDS_MENU_BOOKMARK, IDM_BOOKMARKS, IDS_MENU_BOOKMARKS,
                                   IDM_COPY, IDS_COPY_ADDRESS, IDM_DOWNLOADS, IDS_MENU_DOWNLOADS, IDM_CONSOLE, IDS_MENU_CONSOLE, 0, 0, IDM_ABOUT, IDS_ABOUT };
-    HMENU Menu = CreatePopupMenu();
+    HMENU Menu = CreatePopupMenu(), Bookmarks = CreatePopupMenu();
     WCHAR Text[WB_TEXT_LENGTH];
     RECT Button;
     BOOL Page = CurrentUrl[0] && _wcsicmp(CurrentUrl, L"about:blank");
 
-    if (!Menu)
+    if (!Menu || !Bookmarks)
+    {
+        if (Menu)
+            DestroyMenu(Menu);
+        if (Bookmarks)
+            DestroyMenu(Bookmarks);
         return;
+    }
+    BookmarksFillMenu(Bookmarks);
     for (size_t Index = 0; Index < ARRAYSIZE(Items); Index += 2)
     {
         UINT Flags = MF_STRING;
@@ -1418,16 +1451,54 @@ ShowMenu(void)
         }
         if ((Items[Index] == IDM_SAVE && !CurrentSource) ||
             (Items[Index] == IDM_SOURCE && (!Page || StartsWithNoCase(CurrentUrl, L"view-source:"))) ||
-            (Items[Index] == IDM_COPY && !Page))
+            (Items[Index] == IDM_COPY && !Page) || (Items[Index] == IDM_BOOKMARK && !CanBookmark()))
         {
             Flags |= MF_GRAYED;
         }
         LoadText(Items[Index + 1], Text, ARRAYSIZE(Text));
-        AppendMenuW(Menu, Flags, Items[Index], Text);
+        if (Items[Index] == IDM_BOOKMARKS)
+            AppendMenuW(Menu, Flags | MF_POPUP, (UINT_PTR)Bookmarks, Text);
+        else
+            AppendMenuW(Menu, Flags, Items[Index], Text);
     }
     GetWindowRect(MenuButton, &Button);
     TrackPopupMenuEx(Menu, TPM_RIGHTALIGN | TPM_TOPALIGN | TPM_LEFTBUTTON, Button.right, Button.bottom, MainWindow, NULL);
     DestroyMenu(Menu);
+}
+
+static void
+Bookmark(void)
+{
+    RECT Button;
+
+    if (!CanBookmark())
+        return;
+    if (!BookmarksContain(CurrentUrl))
+    {
+        if (BookmarksAdd(CurrentTitle, CurrentUrl))
+            SetStatus(IDS_BOOKMARK_ADDED, NULL);
+        return;
+    }
+    GetWindowRect(StarButton, &Button);
+    BookmarksEdit(CurrentUrl, &Button);
+}
+
+static void
+OpenBookmark(PCWSTR Url)
+{
+    /* Url goes away when the bookmarks are read again */
+    PWSTR Copy = _wcsdup(Url);
+
+    if (Copy)
+        Navigate(Copy, NULL, 0, NULL, TRUE);
+    free(Copy);
+    SetFocus(WebWindow);
+}
+
+static void
+HoverBookmark(PCWSTR Url)
+{
+    SendMessageW(StatusBar, SB_SETTEXTW, 0, (LPARAM)(Url ? Url : StatusBase));
 }
 
 static HICON
@@ -1629,6 +1700,30 @@ DrawEngine(const DRAWITEMSTRUCT *Item)
 }
 
 static void
+DrawStar(const DRAWITEMSTRUCT *Item)
+{
+    int Width = Item->rcItem.right, Height = Item->rcItem.bottom, Size = Scale(WB_BAR_ICON);
+    BOOL Disabled = (Item->itemState & ODS_DISABLED) != 0, Focus = (Item->itemState & (ODS_FOCUS | ODS_NOFOCUSRECT)) == ODS_FOCUS;
+    HICON Icon = BarIcons[!Disabled && BookmarksContain(CurrentUrl) ? 7 : 6][Disabled];
+    GpGraphics *Graphics;
+
+    FillRect(Item->hDC, &Item->rcItem, GetSysColorBrush(COLOR_WINDOW));
+    if (!Disabled && (Focus || HotButton == Item->hwndItem) && (Graphics = OpenGraphics(Item->hDC)))
+    {
+        FillRound(Graphics, 0, 0, Width, Height,
+                  Opaque(Focus ? WB_COLOR_FOCUS : Item->itemState & ODS_SELECTED ? WB_COLOR_PRESSED : WB_COLOR_HOT));
+        if (Focus)
+        {
+            int Inset = Scale(2);
+            FillRound(Graphics, Inset, Inset, Width - 2 * Inset, Height - 2 * Inset, Opaque(GetSysColor(COLOR_WINDOW)));
+        }
+        GdipDeleteGraphics(Graphics);
+    }
+    if (Icon)
+        DrawIconEx(Item->hDC, (Width - Size) / 2, (Height - Size) / 2, Icon, Size, Size, 0, NULL, DI_NORMAL);
+}
+
+static void
 DrawDownloadRing(GpGraphics *Graphics, int Width, int Height)
 {
     REAL Line = (REAL)Scale(2), Edge = (REAL)Scale(4);
@@ -1714,8 +1809,9 @@ static void
 InstallBar(void)
 {
     static const PCWSTR Names[] = { L"arrow_left_16_regular", L"arrow_right_16_regular", L"arrow_clockwise_16_regular",
-                                    L"dismiss_16_regular", L"navigation_16_regular", L"arrow_download_16_regular" };
-    HWND Buttons[] = { BackButton, ForwardButton, ReloadButton, MenuButton, EngineButton, DownloadsButton };
+                                    L"dismiss_16_regular", L"navigation_16_regular", L"arrow_download_16_regular",
+                                    L"star_16_regular", L"star_16_filled" };
+    HWND Buttons[] = { BackButton, ForwardButton, ReloadButton, MenuButton, EngineButton, DownloadsButton, StarButton };
 
     ToolTips = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, NULL, WS_POPUP | TTS_NOPREFIX | TTS_ALWAYSTIP, 0, 0, 0, 0,
                                MainWindow, NULL, Instance, NULL);
@@ -1781,7 +1877,7 @@ Layout(void)
 {
     RECT Client;
     int Bar = Scale(WB_BAR_HEIGHT), Button = Scale(WB_BAR_ITEM), Gap = Scale(6), Status = Scale(22), X = Scale(8);
-    int Console, Top = (Bar - Button) / 2, Line = Button / 2, Side = Button / 2, Icon = Scale(8 + WB_ENGINE_WIDTH + 4);
+    int Console, Favorites, Star = Scale(WB_ENGINE_HEIGHT), Top = (Bar - Button) / 2, Line = Button / 2, Side = Button / 2, Icon = Scale(8 + WB_ENGINE_WIDTH + 4);
     TEXTMETRICW Metrics;
     HDC Dc;
 
@@ -1813,17 +1909,28 @@ Layout(void)
     SetRect(&AddressFrame, X, Top, max(Client.right - Scale(8) - 2 * Button - 3 * Gap, X), Top + Button);
     MoveWindow(EngineButton, X + Scale(8), Top + (Button - Scale(WB_ENGINE_HEIGHT)) / 2, Scale(WB_ENGINE_WIDTH),
                Scale(WB_ENGINE_HEIGHT), TRUE);
-    MoveWindow(AddressBox, X + Icon, Top + (Button - Line) / 2, max(AddressFrame.right - X - Icon - Side, 0), Line, TRUE);
+    MoveWindow(AddressBox, X + Icon, Top + (Button - Line) / 2, max(AddressFrame.right - X - Icon - Side - Star, 0), Line, TRUE);
+    MoveWindow(StarButton, max(AddressFrame.right - Scale(4) - Star, X), Top + (Button - Star) / 2, Star, Star, TRUE);
     MoveWindow(DownloadsButton, max(Client.right - Scale(8) - 2 * Button - Gap, X), Top, Button, Button, TRUE);
     MoveWindow(MenuButton, max(Client.right - Scale(8) - Button, X), Top, Button, Button, TRUE);
     Client.bottom = Bar;
     InvalidateRect(MainWindow, &Client, FALSE);
     GetClientRect(MainWindow, &Client);
     MoveWindow(Progress, 0, Bar - Scale(3), Client.right, Scale(3), TRUE);
+    Favorites = min(BookmarksHeight(), max(Client.bottom - Bar - Status, 0));
+    MoveWindow(BookmarksBar, 0, Bar, Client.right, Favorites, TRUE);
+    Bar += Favorites;
     Console = min(ConsoleHeight(), max(Client.bottom - Bar - Status, 0));
     if (WebWindow)
         MoveWindow(WebWindow, 0, Bar, Client.right, max(Client.bottom - Bar - Status - Console, 0), TRUE);
     MoveWindow(ConsoleWindow, 0, Client.bottom - Status - Console, Client.right, Console, TRUE);
+}
+
+static void
+BookmarksChanged(void)
+{
+    UpdateStar();
+    Layout();
 }
 
 static LRESULT CALLBACK
@@ -1836,6 +1943,7 @@ MainProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
             static const LNTWEB_HOST Host = { sizeof(LNTWEB_HOST), NULL,        HostFetch,          HostFree,
                                               HostNavigate,        HostRequest, WB_USER_AGENT_TEXT, HostHover,
                                               HostSave,            HostMenu,            HostConsole };
+            static const BOOKMARKS_HOST Bookmarks = { OpenBookmark, HoverBookmark, BookmarksChanged };
             HMODULE Web = LoadLibraryW(L"lntweb.dll");
             PFN_LNTWEB_CREATE CreateView = Web ? (PFN_LNTWEB_CREATE)GetProcAddress(Web, "LntWebCreate") : NULL;
 
@@ -1847,6 +1955,8 @@ MainProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
             ReloadButton = CreateChild(WC_BUTTONW, IDS_RELOAD, WS_TABSTOP | BS_OWNERDRAW, 0, WB_ID_RELOAD);
             EngineButton = CreateChild(WC_BUTTONW, 0, WS_TABSTOP | BS_OWNERDRAW, 0, WB_ID_ENGINE);
             AddressBox = CreateChild(WC_EDITW, 0, WS_TABSTOP | ES_AUTOHSCROLL, 0, WB_ID_ADDRESS);
+            StarButton = CreateChild(WC_BUTTONW, IDS_ADD_BOOKMARK, WS_TABSTOP | BS_OWNERDRAW | WS_DISABLED, 0, WB_ID_STAR);
+            BookmarksBar = BookmarksCreate(Instance, Hwnd, WB_ID_BOOKMARKS, UiFont, Dpi, &Bookmarks);
             DownloadsButton = CreateChild(WC_BUTTONW, IDS_DOWNLOADS, WS_TABSTOP | BS_OWNERDRAW, 0, WB_ID_DOWNLOADS);
             MenuButton = CreateChild(WC_BUTTONW, IDS_MENU, WS_TABSTOP | BS_OWNERDRAW, 0, WB_ID_MENU);
             Progress = CreateChild(WB_PROGRESS_CLASS_NAME, 0, 0, 0, WB_ID_PROGRESS);
@@ -1864,6 +1974,7 @@ MainProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
             }
             if (!WebWindow || !BackButton || !ForwardButton || !ReloadButton || !AddressBox || !MenuButton ||
                 !EngineButton || !DownloadsButton || !Progress || !StatusBar || !ConsoleWindow ||
+                !StarButton || !BookmarksBar ||
                 !DownloadsStartup(Instance, Hwnd, DownloadsButton, UiFont, Dpi))
             {
                 return -1;
@@ -1873,6 +1984,15 @@ MainProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
             Layout();
             return 0;
         }
+
+        case WM_ACTIVATE:
+            /* Another window of the browser may have changed them */
+            if (LOWORD(WParam) != WA_INACTIVE && BookmarksBar)
+            {
+                BookmarksLoad();
+                BookmarksChanged();
+            }
+            break;
 
         case WM_SIZE:
             Layout();
@@ -1929,6 +2049,8 @@ MainProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
         case WM_DRAWITEM:
             if (WParam == WB_ID_ENGINE)
                 DrawEngine((const DRAWITEMSTRUCT *)LParam);
+            else if (WParam == WB_ID_STAR)
+                DrawStar((const DRAWITEMSTRUCT *)LParam);
             else
                 DrawButton((const DRAWITEMSTRUCT *)LParam);
             return TRUE;
@@ -1958,8 +2080,13 @@ MainProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
             return 0;
 
         case WM_COMMAND:
+            if (HIWORD(WParam) == 0 && !LParam && BookmarksCommand(LOWORD(WParam)))
+                return 0;
             switch (LOWORD(WParam))
             {
+                case WB_ID_STAR:
+                case IDM_BOOKMARK: Bookmark(); return 0;
+                case IDM_SHOW_BOOKMARKS: BookmarksToggleBar(); return 0;
                 case WB_ID_BACK: GoHistory(-1); return 0;
                 case WB_ID_FORWARD: GoHistory(1); return 0;
                 case WB_ID_RELOAD:
@@ -2004,6 +2131,7 @@ MainProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
 
         case WM_DESTROY:
             DownloadsShutdown();
+            BookmarksDestroy();
             PostQuitMessage(0);
             return 0;
     }
@@ -2020,6 +2148,16 @@ HandleShortcut(const MSG *Message)
     if (Message->message == WM_KEYDOWN && Control && Message->wParam == 'J')
     {
         DownloadsToggle(TRUE);
+        return TRUE;
+    }
+    if (Message->message == WM_KEYDOWN && Control && Message->wParam == 'D')
+    {
+        PostMessageW(MainWindow, WM_COMMAND, IDM_BOOKMARK, 0);
+        return TRUE;
+    }
+    if (Message->message == WM_KEYDOWN && Control && GetKeyState(VK_SHIFT) < 0 && Message->wParam == 'B')
+    {
+        BookmarksToggleBar();
         return TRUE;
     }
     if (Message->message == WM_KEYDOWN && Message->wParam == VK_F5)

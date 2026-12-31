@@ -302,6 +302,7 @@ Files used, copied unmodified and drawn from their path data at run time:
 - assets/Square/SVG/ic_fluent_square_16_regular.svg
 - assets/Square/SVG/ic_fluent_square_20_regular.svg
 - assets/Square Multiple/SVG/ic_fluent_square_multiple_16_regular.svg
+- assets/Star/SVG/ic_fluent_star_16_filled.svg
 - assets/Star/SVG/ic_fluent_star_16_regular.svg
 - assets/Star/SVG/ic_fluent_star_20_regular.svg
 - assets/Star Add/SVG/ic_fluent_star_add_16_regular.svg

@@ -970,6 +970,114 @@ BrowserNumberedName(const char *Name, unsigned Number, char *Result, size_t Size
     return Written >= 0 && (size_t)Written < Size;
 }
 
+/* The file of a bookmark: its title, or the host when there is none */
+int
+BrowserBookmarkFile(const char *Title, const char *Url, char *Name, size_t Size)
+{
+    char Stem[121];
+    size_t Length;
+    int Written;
+
+    while (Title && isspace((unsigned char)*Title))
+        Title++;
+    Length = Title ? strlen(Title) : 0;
+    if (Length >= sizeof(Stem))
+    {
+        Length = sizeof(Stem) - 1;
+        while (Length && ((unsigned char)Title[Length] & 0xC0) == 0x80)
+            Length--;
+    }
+    if (Length)
+        memcpy(Stem, Title, Length);
+    Stem[Length] = 0;
+    if (!CleanFileName(Stem, Length))
+    {
+        const char *Host = strstr(Url, "://"), *User;
+
+        Host = Host ? Host + 3 : "";
+        Length = strcspn(Host, "/?#");
+        User = memchr(Host, '@', Length);
+        if (User)
+        {
+            Length -= (size_t)(User + 1 - Host);
+            Host = User + 1;
+        }
+        if (Host[0] != '[' && memchr(Host, ':', Length))
+            Length = strcspn(Host, ":");
+        if (!Length || !Copy(Stem, sizeof(Stem), Host, Length) || !CleanFileName(Stem, Length))
+            Copy(Stem, sizeof(Stem), "Bookmark", 8);
+    }
+    Written = snprintf(Name, Size, "%s.url", Stem);
+    return Written >= 0 && (size_t)Written < Size;
+}
+
+int
+BrowserShortcutText(const char *Url, char *Text, size_t Size)
+{
+    static const char Head[] = "[InternetShortcut]\r\nURL=", Digits[] = "0123456789ABCDEF";
+    size_t Out = sizeof(Head) - 1;
+
+    if (Size < sizeof(Head))
+        return 0;
+    memcpy(Text, Head, Out);
+    for (; *Url; Url++)
+    {
+        unsigned char Character = (unsigned char)*Url;
+
+        if (Out + 6 > Size)
+            return 0;
+        if (Character > 0x20 && Character < 0x7F)
+        {
+            Text[Out++] = (char)Character;
+            continue;
+        }
+        Text[Out++] = '%';
+        Text[Out++] = Digits[Character >> 4];
+        Text[Out++] = Digits[Character & 15];
+    }
+    if (Out + 3 > Size)
+        return 0;
+    memcpy(Text + Out, "\r\n", 3);
+    return 1;
+}
+
+/* FIXME: shortcuts written as UTF-16 are not read */
+int
+BrowserShortcutUrl(const char *Text, size_t Length, char *Url, size_t Size)
+{
+    const char *End = Text + Length;
+    int Section = 0;
+
+    while (Text < End)
+    {
+        const char *Line = Text, *Stop = memchr(Text, '\n', (size_t)(End - Text)), *Equals;
+
+        Stop = Stop ? Stop : End;
+        Text = Stop < End ? Stop + 1 : End;
+        while (Line < Stop && isspace((unsigned char)*Line))
+            Line++;
+        while (Stop > Line && isspace((unsigned char)Stop[-1]))
+            Stop--;
+        if (Line < Stop && *Line == '[')
+        {
+            Section = Stop - Line == 18 && FindNoCase(Line, 18, "[internetshortcut]") != NULL;
+            continue;
+        }
+        Equals = Section && Line < Stop ? memchr(Line, '=', (size_t)(Stop - Line)) : NULL;
+        if (!Equals || Equals - Line < 3 || FindNoCase(Line, 3, "url") != Line)
+            continue;
+        Line += 3;
+        while (Line < Equals && isspace((unsigned char)*Line))
+            Line++;
+        if (Line != Equals)
+            continue;
+        for (Line++; Line < Stop && isspace((unsigned char)*Line); Line++)
+            ;
+        return Line < Stop && Copy(Url, Size, Line, (size_t)(Stop - Line));
+    }
+    return 0;
+}
+
 /* -1 when the size is not known */
 int
 BrowserDownloadPercent(unsigned long long Received, unsigned long long Total)

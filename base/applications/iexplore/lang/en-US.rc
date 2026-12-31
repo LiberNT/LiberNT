@@ -61,4 +61,25 @@ BEGIN
     IDS_MENU_CONSOLE "C&onsole\tF12"
     IDS_NOT_LOADED "Failed to load %s (error %u)"
     IDS_NOT_LOADED_STATUS "Failed to load %s (status %u)"
+    IDS_ADD_BOOKMARK "Bookmark this page (Ctrl+D)"
+    IDS_EDIT_BOOKMARK "Edit bookmark (Ctrl+D)"
+    IDS_BOOKMARK_ADDED "Bookmark added"
+    IDS_BOOKMARK_FAILED "The bookmark could not be saved."
+    IDS_OPEN_BOOKMARK "&Open"
+    IDS_RENAME_BOOKMARK "Re&name..."
+    IDS_REMOVE_BOOKMARK "&Remove"
+    IDS_SHOW_BOOKMARKS "&Show bookmarks bar\tCtrl+Shift+B"
+    IDS_MENU_BOOKMARK "Book&mark this page\tCtrl+D"
+    IDS_MENU_BOOKMARKS "&Bookmarks"
+END
+
+IDD_BOOKMARK DIALOGEX 0, 0, 220, 62
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Rename bookmark"
+FONT 8, "MS Shell Dlg", 0, 0, 1
+BEGIN
+    LTEXT "&Name:", -1, 7, 10, 28, 8
+    EDITTEXT IDC_BOOKMARK_NAME, 38, 8, 175, 14, ES_AUTOHSCROLL
+    DEFPUSHBUTTON "OK", IDOK, 109, 41, 50, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 163, 41, 50, 14
 END
