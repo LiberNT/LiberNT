@@ -23,9 +23,9 @@ typedef struct _REQUEST
     PFN_NUMBER Pages[PAGES];
 } REQUEST;
 
-static PUSBPORT_DEVICE_EXTENSION Extension = &Controller.Extension;
-static USBPORT_DEVICE_HANDLE Device;
-static USBPORT_PIPE_HANDLE Pipe;
+static PUSBPORT_CONTROLLER Extension = &Controller.Extension;
+static USBPORT_DEVICE Device;
+static USBPORT_PIPE Pipe;
 static PUSBPORT_ENDPOINT Endpoint;
 static USBPORT_IRP_TABLE ActiveTable, PendingTable;
 static REQUEST *Request;
@@ -227,12 +227,12 @@ static VOID Pump(VOID)
 
     for (i = 0; i < 3; i++)
     {
-        USBPORT_FlushDoneTransfers(&Fdo);
+        USBPORT_EndDoneTransfers(&Fdo);
         USBPORT_WorkerThreadHandler(&Fdo);
         NextFrame();
         Work(Endpoint);
     }
-    USBPORT_FlushDoneTransfers(&Fdo);
+    USBPORT_EndDoneTransfers(&Fdo);
 }
 
 static VOID Start(ULONG Type, BOOLEAN Usb3, ULONG MaxLength)
@@ -303,7 +303,7 @@ static VOID Send(ULONG Offset, ULONG Length)
     if (USBPORT_AllocateTransfer(&Fdo, &Request->Urb, &Device, &Request->Irp, NULL) != USBD_STATUS_SUCCESS)
         HostFail("no transfer");
     Parent = Request->Urb.UrbControlTransfer.hca.Reserved8[0];
-    InterlockedIncrement(&Device.DeviceHandleLock);
+    InterlockedIncrement(&Device.DeviceUsers);
     USBPORT_QueueTransferUrb(&Request->Urb);
 }
 
@@ -316,9 +316,9 @@ static VOID CheckEnded(const char *Name, USBD_STATUS Status, ULONG Length)
     HOST_CHECK_MSG(EndIrpStatus == USBPORT_USBDStatusToNtStatus(NULL, Status), "%s: the IRP has 0x%x", Name, (unsigned)EndIrpStatus);
     HOST_CHECK_MSG(EndLength == Length, "%s: %u bytes, expected %u", Name, EndLength, Length);
     HOST_CHECK_MSG(PoolBlocks == BaseBlocks, "%s: %d blocks are left", Name, (int)(PoolBlocks - BaseBlocks));
-    HOST_CHECK_MSG(IsListEmpty(&Endpoint->TransferList) && IsListEmpty(&Endpoint->CancelList) && IsListEmpty(&Endpoint->MappingTransferList) &&
-                   IsListEmpty(&Endpoint->PendingTransferList) && IsListEmpty(&Extension->DoneTransferList), "%s: a list is not empty", Name);
-    HOST_CHECK(!OpenParts() && !HeldCount && !Endpoint->TimeoutPin && !Device.DeviceHandleLock);
+    HOST_CHECK_MSG(IsListEmpty(&Endpoint->TransferList) && IsListEmpty(&Endpoint->CancelledTransfers) && IsListEmpty(&Endpoint->MappingTransfers) &&
+                   IsListEmpty(&Endpoint->WaitingTransfers) && IsListEmpty(&Extension->DoneTransferList), "%s: a list is not empty", Name);
+    HOST_CHECK(!OpenParts() && !HeldCount && !Endpoint->TimeoutPin && !Device.DeviceUsers);
     for (i = 0; i < RTL_NUMBER_OF(ActiveTable.irp) && !ActiveTable.irp[i] && !PendingTable.irp[i]; i++)
         ;
     HOST_CHECK_MSG(i == RTL_NUMBER_OF(ActiveTable.irp), "%s: the request is still in a table", Name);
@@ -433,7 +433,7 @@ static VOID TestStates(ULONG Which, BOOLEAN IsError)
         /* Nothing is sent by the driver */
         IsFull = TRUE;
         Send(0, 4 * PART);
-        KeAcquireSpinLock(&Endpoint->EndpointSpinLock, &OldIrql);
+        KeAcquireSpinLock(&Endpoint->EndpointLock, &OldIrql);
         for (n = 0, Entry = Endpoint->TransferList.Flink; Entry != &Endpoint->TransferList && n < 4; Entry = Entry->Flink, n++)
             Parts[n] = CONTAINING_RECORD(Entry, USBPORT_TRANSFER, TransferLink);
         HOST_CHECK(n == 4 && Entry == &Endpoint->TransferList && !SentCount);
@@ -443,10 +443,10 @@ static VOID TestStates(ULONG Which, BOOLEAN IsError)
             Sent[n].List = &Parts[n]->SgList;
             Sent[n].IsOpen = State[n] != Unsent;
             if (State[n] != Unsent)
-                InterlockedOr((PLONG)&Parts[n]->Flags, TRANSFER_FLAG_SUBMITED);
+                InterlockedOr((PLONG)&Parts[n]->Flags, USBPORT_TRANSFER_SUBMITTED);
         }
         SentCount = 4;
-        KeReleaseSpinLock(&Endpoint->EndpointSpinLock, OldIrql);
+        KeReleaseSpinLock(&Endpoint->EndpointLock, OldIrql);
         Length = 0;
         Expected = IsError ? USBD_STATUS_DEV_NOT_RESPONDING : USBD_STATUS_SUCCESS;
         for (n = 0; n < 4; n++)
@@ -458,7 +458,7 @@ static VOID TestStates(ULONG Which, BOOLEAN IsError)
             }
         }
         if (End & 1)
-            USBPORT_FlushDoneTransfers(&Fdo);
+            USBPORT_EndDoneTransfers(&Fdo);
         EndPart(Which, Expected, 100);
         Length += 100;
         IsStopped = TRUE;
@@ -525,7 +525,7 @@ static VOID NextVisit(VOID)
 {
     NextFrame();
     USBPORT_WorkerThreadHandler(&Fdo);
-    USBPORT_FlushDoneTransfers(&Fdo);
+    USBPORT_EndDoneTransfers(&Fdo);
 }
 
 static VOID Stop(STOP How)
@@ -549,15 +549,15 @@ static VOID Stop(STOP How)
     {
         if (How == LoseController)
         {
-            /* USBPORT_NukeAllEndpoints comes after the miniport has stopped the hardware */
+            /* USBPORT_LoseEndpoints comes after the miniport has stopped the hardware */
             for (i = 0; i < SentCount; i++)
                 Sent[i].IsOpen = FALSE;
         }
         if (How != AbortPipe)
         {
-            KeAcquireSpinLock(&Endpoint->EndpointSpinLock, &OldIrql);
-            InterlockedOr((PLONG)&Endpoint->Flags, How == LoseController ? ENDPOINT_FLAG_NUKE : ENDPOINT_FLAG_ABORTING);
-            KeReleaseSpinLock(&Endpoint->EndpointSpinLock, OldIrql);
+            KeAcquireSpinLock(&Endpoint->EndpointLock, &OldIrql);
+            InterlockedOr((PLONG)&Endpoint->Flags, How == LoseController ? USBPORT_ENDPOINT_LOST : USBPORT_ENDPOINT_ABORTING);
+            KeReleaseSpinLock(&Endpoint->EndpointLock, OldIrql);
         }
         USBPORT_AbortEndpoint(&Fdo, Endpoint, NULL);
     }
@@ -632,7 +632,7 @@ static VOID EndAtParent(PKSPIN_LOCK Lock)
     if (Lock != &Parent->TransferSpinLock)
         return;
     AcquireHook = NULL;
-    InterlockedAnd((PLONG)&HalfEnded->Flags, ~TRANSFER_FLAG_COMPLETED);
+    InterlockedAnd((PLONG)&HalfEnded->Flags, ~USBPORT_TRANSFER_COMPLETED);
     EndPart(1, USBD_STATUS_SUCCESS, 100);
     IsStopped = TRUE;
     HalfEnded = NULL;
@@ -653,7 +653,7 @@ static VOID TestHalfEnded(VOID)
         if (IsCanceled)
             Stop(CancelRequest);
         HalfEnded = CONTAINING_RECORD(Sent[1].Parameters, USBPORT_TRANSFER, TransferParameters);
-        InterlockedOr((PLONG)&HalfEnded->Flags, TRANSFER_FLAG_COMPLETED);
+        InterlockedOr((PLONG)&HalfEnded->Flags, USBPORT_TRANSFER_COMPLETED);
         AcquireHook = EndAtParent;
         for (i = 0; i < 4; i++)
         {
@@ -697,7 +697,7 @@ static VOID ActWork(VOID)
 
 static VOID ActFlush(VOID)
 {
-    USBPORT_FlushDoneTransfers(&Fdo);
+    USBPORT_EndDoneTransfers(&Fdo);
 }
 
 static VOID ActCancel(VOID)
@@ -798,7 +798,7 @@ static VOID TestNoMemory(VOID)
         HostPoolFailAfter = i;
         Send(0, 4 * PART);
         HostPoolFailAfter = -1;
-        HOST_CHECK(IsListEmpty(&Parent->SplitTransfersList) && !(Parent->Flags & TRANSFER_FLAG_PARENT));
+        HOST_CHECK(IsListEmpty(&Parent->SplitTransfersList) && !(Parent->Flags & USBPORT_TRANSFER_PARENT));
         Pump();
         HOST_CHECK(!SentCount);
         CheckEnded("no memory for a part", USBD_STATUS_INSUFFICIENT_RESOURCES, 0);

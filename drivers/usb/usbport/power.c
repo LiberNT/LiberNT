@@ -17,28 +17,44 @@
 static
 VOID
 USBPORT_ChangeTimerFlags(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _In_ ULONG Cleared,
     _In_ ULONG Set)
 {
     KIRQL OldIrql;
 
-    KeAcquireSpinLock(&FdoExtension->TimerFlagsSpinLock, &OldIrql);
+    KeAcquireSpinLock(&FdoExtension->TimerFlagsLock, &OldIrql);
     FdoExtension->TimerFlags = (FdoExtension->TimerFlags & ~Cleared) | Set;
-    KeReleaseSpinLock(&FdoExtension->TimerFlagsSpinLock, OldIrql);
+    KeReleaseSpinLock(&FdoExtension->TimerFlagsLock, OldIrql);
 }
 
 static
 VOID
 USBPORT_HoldPendingTransfers(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _In_ BOOLEAN IsHeld)
 {
     KIRQL OldIrql;
 
-    KeAcquireSpinLock(&FdoExtension->FlushPendingTransferSpinLock, &OldIrql);
+    KeAcquireSpinLock(&FdoExtension->StartLock, &OldIrql);
     FdoExtension->PendingTransfersStopped = IsHeld;
-    KeReleaseSpinLock(&FdoExtension->FlushPendingTransferSpinLock, OldIrql);
+    KeReleaseSpinLock(&FdoExtension->StartLock, OldIrql);
+}
+
+/* A miniport whose interrupts are off is not told, the flag says whether it was */
+static
+VOID
+USBPORT_SuspendMiniport(
+    _In_ PDEVICE_OBJECT FdoDevice)
+{
+    PUSBPORT_CONTROLLER Controller = FdoDevice->DeviceExtension;
+
+    if (!(Controller->MiniPortFlags & USBPORT_MPFLAG_INTERRUPTS_ENABLED))
+        return;
+
+    USBPORT_Wait(FdoDevice, USBPORT_SUSPEND_TIME);
+    Controller->MiniPortFlags = Controller->MiniPortFlags | USBPORT_MPFLAG_SUSPENDED;
+    Controller->MiniPortInterface->Packet.SuspendController(Controller->MiniPortExt);
 }
 
 /* No transfer is on the bus when the miniport is told */
@@ -47,31 +63,51 @@ VOID
 USBPORT_SuspendController(
     _In_ PDEVICE_OBJECT FdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
+    BOOLEAN IsHeld;
 
     /* From here on USBPORT_HandleSubmitURB refuses new requests */
-    USBPORT_ChangeTimerFlags(FdoExtension, 0, USBPORT_TMFLAG_RH_SUSPENDED);
-    USBPORT_FlushController(FdoDevice);
+    USBPORT_ChangeTimerFlags(FdoExtension, 0, USBPORT_TIMER_HUB_SUSPENDED);
 
-    if (FdoExtension->Flags & USBPORT_FLAG_HC_SUSPEND)
-        return;
-
-    /* Another processor can have started a transfer after the flush */
-    USBPORT_HoldPendingTransfers(FdoExtension, TRUE);
-    USBPORT_FlushController(FdoDevice);
-
-    USBPORT_SuspendTimer(FdoExtension, USBPORT_TMFLAG_HC_SUSPENDED);
-
-    if (FdoExtension->MiniPortFlags & USBPORT_MPFLAG_INTERRUPTS_ENABLED)
+    /* Another processor can start a transfer after the first flush, so there is a second one with the transfers held back */
+    for (IsHeld = FALSE; ; IsHeld = TRUE)
     {
-        FdoExtension->MiniPortFlags |= USBPORT_MPFLAG_SUSPENDED;
-        USBPORT_Wait(FdoDevice, USBPORT_SUSPEND_TIME);
-        FdoExtension->MiniPortInterface->Packet.SuspendController(FdoExtension->MiniPortExt);
+        USBPORT_FlushController(FdoDevice);
+        if (IsHeld)
+            break;
+        if (FdoExtension->Flags & USBPORT_HC_SUSPENDED)
+            return;
+        USBPORT_HoldPendingTransfers(FdoExtension, TRUE);
     }
 
+    USBPORT_SuspendTimer(FdoExtension, USBPORT_TIMER_HC_SUSPENDED);
+    USBPORT_SuspendMiniport(FdoDevice);
+
     /* The flag holds the transfers back from now on */
-    InterlockedOr((PLONG)&FdoExtension->Flags, USBPORT_FLAG_HC_SUSPEND);
+    InterlockedOr((PLONG)&FdoExtension->Flags, USBPORT_HC_SUSPENDED);
     USBPORT_HoldPendingTransfers(FdoExtension, FALSE);
+}
+
+/* The miniport begins with memory that is as empty as at its first start. Nobody else may call it meanwhile */
+static
+BOOLEAN
+USBPORT_StartMiniportAgain(
+    _In_ PDEVICE_OBJECT FdoDevice)
+{
+    PUSBPORT_CONTROLLER Controller = FdoDevice->DeviceExtension;
+    PUSBPORT_REGISTRATION_PACKET Packet = &Controller->MiniPortInterface->Packet;
+    PUSBPORT_RESOURCES Resources = &Controller->HcResources;
+    BOOLEAN IsStarted;
+
+    Packet->StopController(Controller->MiniPortExt, TRUE);
+    USBPORT_LoseEndpoints(FdoDevice);
+    RtlZeroMemory((PVOID)Resources->StartVA, Packet->MiniPortResourcesSize);
+    RtlZeroMemory(Controller->MiniPortExt, Packet->MiniPortExtensionSize);
+
+    Resources->IsChirpHandled = TRUE;
+    IsStarted = Packet->StartController(Controller->MiniPortExt, Resources) == MP_STATUS_SUCCESS;
+    Resources->IsChirpHandled = FALSE;
+    return IsStarted;
 }
 
 /* The controller has lost its state with its power, so it is started as if it were new. Every endpoint is lost */
@@ -80,55 +116,43 @@ VOID
 USBPORT_RestartController(
     _In_ PDEVICE_OBJECT FdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
-    PUSBPORT_REGISTRATION_PACKET Packet = &FdoExtension->MiniPortInterface->Packet;
-    PUSBPORT_RESOURCES Resources = &FdoExtension->UsbPortResources;
-    MPSTATUS MpStatus;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
+    BOOLEAN IsStarted;
 
-    /* Nobody calls the miniport while its memory is cleared */
-    USBPORT_SuspendTimer(FdoExtension, USBPORT_TMFLAG_HC_SUSPENDED | USBPORT_TMFLAG_HC_RESUME);
-    USBPORT_MiniportInterrupts(FdoDevice, FALSE);
+    USBPORT_SuspendTimer(FdoExtension, USBPORT_TIMER_HC_SUSPENDED | USBPORT_TIMER_HC_RESUMES);
+    USBPORT_SwitchInterrupts(FdoDevice, FALSE);
     USBPORT_StopIsrDpcRundown(FdoExtension);
     USBPORT_StopAsyncCallbacks(FdoExtension);
 
-    Packet->StopController(FdoExtension->MiniPortExt, TRUE);
-    USBPORT_NukeAllEndpoints(FdoDevice);
-
-    RtlZeroMemory(FdoExtension->MiniPortExt, Packet->MiniPortExtensionSize);
-    RtlZeroMemory((PVOID)Resources->StartVA, Packet->MiniPortResourcesSize);
-
-    Resources->IsChirpHandled = TRUE;
-    MpStatus = Packet->StartController(FdoExtension->MiniPortExt, Resources);
-    Resources->IsChirpHandled = FALSE;
-
+    IsStarted = USBPORT_StartMiniportAgain(FdoDevice);
     USBPORT_AllowAsyncCallbacks(FdoExtension);
 
-    if (MpStatus == MP_STATUS_SUCCESS)
-    {
-        USBPORT_StartIsrDpcRundown(FdoExtension);
-        USBPORT_MiniportInterrupts(FdoDevice, TRUE);
-    }
-    else
+    if (!IsStarted)
     {
         /* The PnP manager asks for the state then, and removes the controller */
         FdoExtension->HasFailed = TRUE;
         IoInvalidateDeviceState(FdoExtension->CommonExtension.LowerPdoDevice);
     }
+    else
+    {
+        USBPORT_StartIsrDpcRundown(FdoExtension);
+        USBPORT_SwitchInterrupts(FdoDevice, TRUE);
+    }
 
-    USBPORT_ChangeTimerFlags(FdoExtension, USBPORT_TMFLAG_HC_SUSPENDED | USBPORT_TMFLAG_HC_RESUME, 0);
+    USBPORT_ChangeTimerFlags(FdoExtension, USBPORT_TIMER_HC_SUSPENDED | USBPORT_TIMER_HC_RESUMES, 0);
 }
 
 VOID
 USBPORT_ResumeController(
     _In_ PDEVICE_OBJECT FdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PUSBPORT_REGISTRATION_PACKET Packet = &FdoExtension->MiniPortInterface->Packet;
 
-    if (!(FdoExtension->Flags & USBPORT_FLAG_HC_SUSPEND))
+    if (!(FdoExtension->Flags & USBPORT_HC_SUSPENDED))
         return;
 
-    USBPORT_ChangeTimerFlags(FdoExtension, USBPORT_TMFLAG_HC_SUSPENDED | USBPORT_TMFLAG_RH_SUSPENDED, 0);
+    USBPORT_ChangeTimerFlags(FdoExtension, USBPORT_TIMER_HC_SUSPENDED | USBPORT_TIMER_HUB_SUSPENDED, 0);
 
     /* The miniport was not told of the suspend when its interrupts were off */
     if (FdoExtension->MiniPortFlags & USBPORT_MPFLAG_SUSPENDED)
@@ -141,7 +165,7 @@ USBPORT_ResumeController(
         USBPORT_Wait(FdoDevice, USBPORT_RECOVERY_TIME);
     }
 
-    InterlockedAnd((PLONG)&FdoExtension->Flags, ~USBPORT_FLAG_HC_SUSPEND);
+    InterlockedAnd((PLONG)&FdoExtension->Flags, ~USBPORT_HC_SUSPENDED);
 }
 
 /* The status is that of the request */
@@ -151,9 +175,9 @@ USBPORT_SetRootHubState(
     _In_ PDEVICE_OBJECT PdoDevice,
     _In_ PIRP Irp)
 {
-    PUSBPORT_RHDEVICE_EXTENSION PdoExtension = PdoDevice->DeviceExtension;
+    PUSBPORT_ROOT_HUB PdoExtension = PdoDevice->DeviceExtension;
     PDEVICE_OBJECT FdoDevice = PdoExtension->FdoDevice;
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
     DEVICE_POWER_STATE State = Stack->Parameters.Power.State.DeviceState;
 
@@ -168,8 +192,8 @@ USBPORT_SetRootHubState(
                 return FdoExtension->PowerUpStatus;
 
             USBPORT_ResumeController(FdoDevice);
-            PdoExtension->CommonExtension.DevicePowerState = PowerDeviceD0;
-            USBPORT_CompletePdoWaitWake(FdoDevice);
+            PdoExtension->CommonExtension.DevicePowerState = State;
+            USBPORT_WakeRootHub(FdoDevice);
             USBPORT_EndIdleNotification(FdoDevice);
             return STATUS_SUCCESS;
 
@@ -180,7 +204,7 @@ USBPORT_SetRootHubState(
             if (Stack->Parameters.Power.ShutdownType == PowerActionHibernate && FdoExtension->HibernationPathCount != 0)
                 return STATUS_SUCCESS;
 
-            USBPORT_ChangeTimerFlags(FdoExtension, 0, USBPORT_TMFLAG_WAKE);
+            USBPORT_ChangeTimerFlags(FdoExtension, 0, USBPORT_TIMER_WAKES);
             USBPORT_SuspendController(FdoDevice);
             PdoExtension->CommonExtension.DevicePowerState = State;
             return STATUS_SUCCESS;
@@ -196,8 +220,8 @@ USBPORT_PdoPower(
     _In_ PDEVICE_OBJECT PdoDevice,
     _In_ PIRP Irp)
 {
-    PUSBPORT_RHDEVICE_EXTENSION PdoExtension = PdoDevice->DeviceExtension;
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = PdoExtension->FdoDevice->DeviceExtension;
+    PUSBPORT_ROOT_HUB PdoExtension = PdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = PdoExtension->FdoDevice->DeviceExtension;
     PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
     NTSTATUS Status = Irp->IoStatus.Status;
 
@@ -218,9 +242,9 @@ USBPORT_PdoPower(
             {
                 /* While the system sleeps, the bus driver of the controller reports the wake-up */
                 if (Stack->Parameters.Power.State.SystemState == PowerSystemWorking)
-                    USBPORT_ChangeTimerFlags(FdoExtension, 0, USBPORT_TMFLAG_WAKE);
+                    USBPORT_ChangeTimerFlags(FdoExtension, 0, USBPORT_TIMER_WAKES);
                 else
-                    USBPORT_ChangeTimerFlags(FdoExtension, USBPORT_TMFLAG_WAKE, 0);
+                    USBPORT_ChangeTimerFlags(FdoExtension, USBPORT_TIMER_WAKES, 0);
                 Status = STATUS_SUCCESS;
             }
             break;
@@ -233,10 +257,7 @@ USBPORT_PdoPower(
             break;
     }
 
-    Irp->IoStatus.Status = Status;
-    Irp->IoStatus.Information = 0;
-    IoCompleteRequest(Irp, IO_NO_INCREMENT);
-
+    USBPORT_CompleteIrp(Irp, Status);
     return Status;
 }
 
@@ -251,7 +272,7 @@ USBPORT_PowerUpWorker(
     _In_ PIO_WORKITEM IoWorkItem)
 {
     PDEVICE_OBJECT FdoDevice = IoObject;
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PIRP Irp = Context;
 
     USBPORT_ResumeController(FdoDevice);
@@ -259,7 +280,7 @@ USBPORT_PowerUpWorker(
     FdoExtension->PowerUpStatus = STATUS_SUCCESS;
     FdoExtension->CommonExtension.DevicePowerState = PowerDeviceD0;
 
-    USBPORT_CompletePdoWaitWake(FdoDevice);
+    USBPORT_WakeRootHub(FdoDevice);
     USBPORT_EndIdleNotification(FdoDevice);
 
     IoCompleteRequest(Irp, IO_NO_INCREMENT);
@@ -278,7 +299,7 @@ USBPORT_PoweredUp(
     _In_opt_ PVOID Context)
 {
     PDEVICE_OBJECT FdoDevice = Context;
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PIO_WORKITEM WorkItem;
 
     UNREFERENCED_PARAMETER(DeviceObject);
@@ -306,7 +327,7 @@ USBPORT_FdoPower(
     _In_ PDEVICE_OBJECT FdoDevice,
     _In_ PIRP Irp)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PDEVICE_OBJECT LowerDevice = FdoExtension->CommonExtension.LowerDevice;
     PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
     POWER_STATE State = Stack->Parameters.Power.State;
@@ -363,8 +384,8 @@ USBPORT_AdjustDeviceCapabilities(
     _In_ PDEVICE_OBJECT FdoDevice,
     _In_ PDEVICE_OBJECT PdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
-    PUSBPORT_RHDEVICE_EXTENSION PdoExtension = PdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_ROOT_HUB PdoExtension = PdoDevice->DeviceExtension;
     PDEVICE_CAPABILITIES Capabilities = &PdoExtension->Capabilities;
     SYSTEM_POWER_STATE State;
 
@@ -374,15 +395,10 @@ USBPORT_AdjustDeviceCapabilities(
     Capabilities->Removable = FALSE;
 
     /* D2 is the suspended bus, the only state besides D0 in which a device can ask for a wake-up */
-    Capabilities->DeviceD1 = FALSE;
-    Capabilities->DeviceD2 = TRUE;
-    Capabilities->WakeFromD0 = TRUE;
-    Capabilities->WakeFromD1 = FALSE;
-    Capabilities->WakeFromD2 = TRUE;
-    Capabilities->WakeFromD3 = FALSE;
     Capabilities->DeviceWake = PowerDeviceD2;
-    if (Capabilities->SystemWake == PowerSystemUnspecified)
-        Capabilities->SystemWake = PowerSystemWorking;
+    Capabilities->DeviceD2 = Capabilities->WakeFromD2 = Capabilities->WakeFromD0 = TRUE;
+    Capabilities->DeviceD1 = Capabilities->WakeFromD1 = Capabilities->WakeFromD3 = FALSE;
+    Capabilities->SystemWake = max(Capabilities->SystemWake, PowerSystemWorking);
 
     /*
      * TODO: D2 for the states from which the controller can wake the system. The hub driver keeps a root hub powered

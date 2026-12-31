@@ -19,7 +19,7 @@
 static
 VOID
 USBPORT_InitializeDeviceDescriptor(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _Out_ PUSB_DEVICE_DESCRIPTOR Descriptor)
 {
     BOOLEAN IsUsb2 = (FdoExtension->MiniPortInterface->Packet.MiniPortFlags & USB_MINIPORT_FLAGS_USB2) != 0;
@@ -42,13 +42,13 @@ USBPORT_InitializeDeviceDescriptor(
 static
 VOID
 USBPORT_InitializeConfigurationDescriptor(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _In_ ULONG NumberOfPorts,
-    _Out_ PUSBPORT_RH_DESCRIPTORS Descriptors)
+    _Out_ PUSBPORT_HUB_DESCRIPTORS Descriptors)
 {
-    PUSB_CONFIGURATION_DESCRIPTOR Configuration = &Descriptors->ConfigDescriptor;
-    PUSB_INTERFACE_DESCRIPTOR Interface = &Descriptors->InterfaceDescriptor;
-    PUSB_ENDPOINT_DESCRIPTOR Endpoint = &Descriptors->EndPointDescriptor;
+    PUSB_CONFIGURATION_DESCRIPTOR Configuration = &Descriptors->Configuration;
+    PUSB_INTERFACE_DESCRIPTOR Interface = &Descriptors->Interface;
+    PUSB_ENDPOINT_DESCRIPTOR Endpoint = &Descriptors->StatusChange;
 
     RtlZeroMemory(Configuration, sizeof(*Configuration));
     Configuration->bLength = sizeof(*Configuration);
@@ -64,7 +64,7 @@ USBPORT_InitializeConfigurationDescriptor(
     Interface->bNumEndpoints = 1;
     Interface->bInterfaceClass = USB_DEVICE_CLASS_HUB;
     Interface->bInterfaceSubClass = 1;
-    if (FdoExtension->UsbPortResources.Reserved & USBPORT_RES_INTEGRATED_TT)
+    if (FdoExtension->HcResources.Reserved & USBPORT_RES_INTEGRATED_TT)
         Interface->bInterfaceProtocol = 1;
 
     Endpoint->bLength = sizeof(*Endpoint);
@@ -79,7 +79,7 @@ USBPORT_InitializeConfigurationDescriptor(
 static
 VOID
 USBPORT_InitializeHubDescriptor(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _In_ const USBPORT_ROOT_HUB_DATA *HubData,
     _Out_ PUSB_HUB_DESCRIPTOR Descriptor)
 {
@@ -97,24 +97,24 @@ USBPORT_InitializeHubDescriptor(
 }
 
 static
-PUSBPORT_RH_DESCRIPTORS
+PUSBPORT_HUB_DESCRIPTORS
 USBPORT_CreateRootHubDescriptors(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _In_ const USBPORT_ROOT_HUB_DATA *HubData)
 {
-    PUSBPORT_RH_DESCRIPTORS Descriptors;
+    PUSBPORT_HUB_DESCRIPTORS Descriptors;
     SIZE_T Length;
 
-    Length = FIELD_OFFSET(USBPORT_RH_DESCRIPTORS, Descriptor) + FIELD_OFFSET(USB_HUB_DESCRIPTOR, bRemoveAndPowerMask) +
+    Length = FIELD_OFFSET(USBPORT_HUB_DESCRIPTORS, Hub) + FIELD_OFFSET(USB_HUB_DESCRIPTOR, bRemoveAndPowerMask) +
              2 * USBPORT_GetPortMapLength(HubData->NumberOfPorts);
 
     Descriptors = ExAllocatePoolWithTag(NonPagedPool, Length, USB_PORT_TAG);
     if (!Descriptors)
         return NULL;
 
-    USBPORT_InitializeDeviceDescriptor(FdoExtension, &Descriptors->DeviceDescriptor);
+    USBPORT_InitializeDeviceDescriptor(FdoExtension, &Descriptors->Device);
     USBPORT_InitializeConfigurationDescriptor(FdoExtension, HubData->NumberOfPorts, Descriptors);
-    USBPORT_InitializeHubDescriptor(FdoExtension, HubData, &Descriptors->Descriptor);
+    USBPORT_InitializeHubDescriptor(FdoExtension, HubData, &Descriptors->Hub);
 
     return Descriptors;
 }
@@ -122,15 +122,15 @@ USBPORT_CreateRootHubDescriptors(
 /* A program can ask for the number of ports at any time and reads the descriptors under the lock */
 VOID
 USBPORT_FreeRootHubDescriptors(
-    _Inout_ PUSBPORT_RHDEVICE_EXTENSION PdoExtension)
+    _Inout_ PUSBPORT_ROOT_HUB PdoExtension)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = PdoExtension->FdoDevice->DeviceExtension;
-    PUSBPORT_RH_DESCRIPTORS Descriptors;
+    PUSBPORT_CONTROLLER FdoExtension = PdoExtension->FdoDevice->DeviceExtension;
+    PUSBPORT_HUB_DESCRIPTORS Descriptors;
     KIRQL OldIrql;
 
     OldIrql = USBPORT_LockRootHub(FdoExtension);
-    Descriptors = PdoExtension->RootHubDescriptors;
-    PdoExtension->RootHubDescriptors = NULL;
+    Descriptors = PdoExtension->HubDescriptors;
+    PdoExtension->HubDescriptors = NULL;
     USBPORT_UnlockRootHub(FdoExtension, OldIrql);
 
     if (Descriptors)
@@ -140,22 +140,22 @@ USBPORT_FreeRootHubDescriptors(
 static
 VOID
 USBPORT_InitializeRootHubHandle(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
-    _In_ PUSBPORT_RH_DESCRIPTORS Descriptors,
-    _Out_ PUSBPORT_DEVICE_HANDLE DeviceHandle)
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
+    _In_ PUSBPORT_HUB_DESCRIPTORS Descriptors,
+    _Out_ PUSBPORT_DEVICE DeviceHandle)
 {
     BOOLEAN IsUsb2 = (FdoExtension->MiniPortInterface->Packet.MiniPortFlags & USB_MINIPORT_FLAGS_USB2) != 0;
     PUSB_ENDPOINT_DESCRIPTOR Endpoint = &DeviceHandle->PipeHandle.EndpointDescriptor;
 
     RtlZeroMemory(DeviceHandle, sizeof(*DeviceHandle));
-    InitializeListHead(&DeviceHandle->PipeHandleList);
+    InitializeListHead(&DeviceHandle->OpenPipes);
     InitializeListHead(&DeviceHandle->TtList);
     DeviceHandle->IsRootHub = TRUE;
-    DeviceHandle->Flags = DEVICE_HANDLE_FLAG_ROOTHUB;
+    DeviceHandle->Flags = USBPORT_DEVICE_ROOT_HUB;
     DeviceHandle->DeviceSpeed = IsUsb2 ? UsbHighSpeed : UsbFullSpeed;
-    DeviceHandle->DeviceDescriptor = Descriptors->DeviceDescriptor;
+    DeviceHandle->DeviceDescriptor = Descriptors->Device;
 
-    DeviceHandle->PipeHandle.Flags = PIPE_HANDLE_FLAG_CLOSED;
+    DeviceHandle->PipeHandle.Flags = USBPORT_PIPE_CLOSED;
     Endpoint->bLength = sizeof(*Endpoint);
     Endpoint->bDescriptorType = USB_ENDPOINT_DESCRIPTOR_TYPE;
     Endpoint->wMaxPacketSize = 64;
@@ -167,10 +167,10 @@ USBPORT_RootHubCreateDevice(
     _In_ PDEVICE_OBJECT FdoDevice,
     _In_ PDEVICE_OBJECT PdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
-    PUSBPORT_RHDEVICE_EXTENSION PdoExtension = PdoDevice->DeviceExtension;
-    PUSBPORT_DEVICE_HANDLE DeviceHandle = &PdoExtension->DeviceHandle;
-    PUSBPORT_RH_DESCRIPTORS Descriptors;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_ROOT_HUB PdoExtension = PdoDevice->DeviceExtension;
+    PUSBPORT_DEVICE DeviceHandle = &PdoExtension->DeviceHandle;
+    PUSBPORT_HUB_DESCRIPTORS Descriptors;
     USBPORT_ROOT_HUB_DATA HubData;
     NTSTATUS Status;
 
@@ -185,13 +185,13 @@ USBPORT_RootHubCreateDevice(
         return STATUS_INSUFFICIENT_RESOURCES;
 
     USBPORT_InitializeRootHubHandle(FdoExtension, Descriptors, DeviceHandle);
-    PdoExtension->RootHubDescriptors = Descriptors;
+    PdoExtension->HubDescriptors = Descriptors;
     PdoExtension->ConfigurationValue = 0;
     USBPORT_AddDeviceHandle(FdoDevice, DeviceHandle);
 
     Status = USBPORT_OpenPipe(FdoDevice, DeviceHandle, &DeviceHandle->PipeHandle, NULL);
 
-    if (NT_SUCCESS(Status) && (FdoExtension->UsbPortResources.Reserved & USBPORT_RES_INTEGRATED_TT))
+    if (NT_SUCCESS(Status) && (FdoExtension->HcResources.Reserved & USBPORT_RES_INTEGRATED_TT))
         Status = USBPORT_InitializeRootHubTts(FdoDevice, DeviceHandle, HubData.NumberOfPorts);
 
     if (!NT_SUCCESS(Status))
@@ -207,7 +207,7 @@ USBPORT_RootHubCreateDevice(
 static
 VOID
 USBPORT_PowerAllPorts(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension)
+    _In_ PUSBPORT_CONTROLLER FdoExtension)
 {
     PUSBPORT_REGISTRATION_PACKET Packet = &FdoExtension->MiniPortInterface->Packet;
     USBPORT_ROOT_HUB_DATA HubData;
@@ -252,7 +252,7 @@ NTAPI
 USBPORT_RootHubPowerAndChirpAllCcPorts(
     _In_ PDEVICE_OBJECT FdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PUSBPORT_REGISTRATION_PACKET Packet = &FdoExtension->MiniPortInterface->Packet;
     USBPORT_ROOT_HUB_DATA HubData;
     USHORT Port;
@@ -271,6 +271,6 @@ USBPORT_RootHubPowerAndChirpAllCcPorts(
     Packet->RH_GetRootHubData(FdoExtension->MiniPortExt, &HubData);
 
     /* The miniport waits in this function, so no lock is held */
-    for (Port = 1; Port <= HubData.NumberOfPorts; Port++)
-        Packet->RH_ChirpRootPort(FdoExtension->MiniPortExt, Port);
+    for (Port = 0; Port < HubData.NumberOfPorts; Port++)
+        Packet->RH_ChirpRootPort(FdoExtension->MiniPortExt, (USHORT)(Port + 1));
 }

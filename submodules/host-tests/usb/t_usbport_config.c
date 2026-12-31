@@ -41,7 +41,7 @@ static const WANTED DiskAndSecond[] = { { 0, 0, 2 }, { 1, 2, 2 } };
 static const WANTED DiskAndFirst[] = { { 0, 0, 2 }, { 1, 1, 1 } };
 static const WANTED DiskAndNone[] = { { 0, 0, 2 }, { 1, 0, 0 } };
 
-static PUSBPORT_DEVICE_HANDLE Device;
+static PUSBPORT_DEVICE Device;
 static ULONG FreeTime[32];
 static union
 {
@@ -74,9 +74,9 @@ static USBD_STATUS Answer(PUSBPORT_ENDPOINT Endpoint, PUSB_DEFAULT_PIPE_SETUP_PA
     return USBD_STATUS_SUCCESS;
 }
 
-USBD_STATUS USBPORT_ResetPipeAndClearStall(PDEVICE_OBJECT FdoDevice, PUSBPORT_DEVICE_HANDLE DeviceHandle, PUSBPORT_PIPE_HANDLE Pipe)
+USBD_STATUS USBPORT_ResetPipeAndClearStall(PDEVICE_OBJECT FdoDevice, PUSBPORT_DEVICE DeviceHandle, PUSBPORT_PIPE Pipe)
 {
-    HOST_CHECK(FdoDevice == &Fdo && DeviceHandle == Device && USBPORT_ValidatePipeHandle(Device, Pipe) && !(Pipe->Flags & PIPE_HANDLE_FLAG_CLOSED));
+    HOST_CHECK(FdoDevice == &Fdo && DeviceHandle == Device && USBPORT_ValidatePipeHandle(Device, Pipe) && !(Pipe->Flags & USBPORT_PIPE_CLOSED));
     Record("reset%02x ", Pipe->EndpointDescriptor.bEndpointAddress);
     return ResetStatus;
 }
@@ -96,7 +96,7 @@ static VOID Start(ULONG MiniportFlags, ULONG Speed)
 
 static VOID CheckHeld(const char *Name)
 {
-    HOST_CHECK_MSG(IsSemaphoreFree && !HeldCount && !Device->DeviceHandleLock, "%s: something stays held", Name);
+    HOST_CHECK_MSG(IsSemaphoreFree && !HeldCount && !Device->DeviceUsers, "%s: something stays held", Name);
 }
 
 /* Only the default pipe is left */
@@ -104,9 +104,9 @@ static VOID CheckUnconfigured(const char *Name)
 {
     Settle();
     CheckHeld(Name);
-    HOST_CHECK_MSG(!Device->ConfigHandle, "%s: the device keeps a configuration", Name);
-    HOST_CHECK_MSG(CountList(&Device->PipeHandleList) == 1 && CountList(&Extension->EndpointList) == 1, "%s: %u pipes and %u endpoints are open", Name,
-                   (unsigned)CountList(&Device->PipeHandleList), (unsigned)CountList(&Extension->EndpointList));
+    HOST_CHECK_MSG(!Device->Configured, "%s: the device keeps a configuration", Name);
+    HOST_CHECK_MSG(CountList(&Device->OpenPipes) == 1 && CountList(&Extension->EndpointList) == 1, "%s: %u pipes and %u endpoints are open", Name,
+                   (unsigned)CountList(&Device->OpenPipes), (unsigned)CountList(&Extension->EndpointList));
 }
 
 static VOID End(const char *Name)
@@ -184,31 +184,31 @@ static VOID CheckRefused(NTSTATUS Status, USBD_STATUS Expected, const char *Name
     CheckUnconfigured(Name);
 }
 
-static PUSBPORT_INTERFACE_HANDLE HandleAt(ULONG Number)
+static PUSBPORT_INTERFACE HandleAt(ULONG Number)
 {
-    PLIST_ENTRY Entry = Device->ConfigHandle->InterfaceHandleList.Flink;
+    PLIST_ENTRY Entry = Device->Configured->InterfaceHandleList.Flink;
 
     while (Number--)
         Entry = Entry->Flink;
-    return CONTAINING_RECORD(Entry, USBPORT_INTERFACE_HANDLE, InterfaceLink);
+    return CONTAINING_RECORD(Entry, USBPORT_INTERFACE, InterfaceLink);
 }
 
 static VOID CheckInfo(PUSBD_INTERFACE_INFORMATION Info, const WANTED *Wanted, const char *Name)
 {
-    PUSBPORT_INTERFACE_HANDLE Handle = Info->InterfaceHandle;
+    PUSBPORT_INTERFACE Handle = Info->InterfaceHandle;
     ULONG i;
 
-    HOST_CHECK_MSG(Device->ConfigHandle != NULL, "%s: the device has no configuration", Name);
-    if (!Device->ConfigHandle)
+    HOST_CHECK_MSG(Device->Configured != NULL, "%s: the device has no configuration", Name);
+    if (!Device->Configured)
         return;
     HOST_CHECK_MSG(Info->Length == INFO_SIZE(Wanted->Pipes) && Info->NumberOfPipes == Wanted->Pipes, "%s: interface %u has %u pipes in %u bytes", Name,
                    Wanted->Number, (unsigned)Info->NumberOfPipes, Info->Length);
     HOST_CHECK_MSG(Info->Class == 0x10 + Wanted->Number && Info->SubClass == 0x20 + Wanted->Setting && Info->Protocol == 0x30 && !Info->Reserved,
                    "%s: interface %u has the class %02x %02x %02x", Name, Wanted->Number, Info->Class, Info->SubClass, Info->Protocol);
-    for (i = 0; i < CountList(&Device->ConfigHandle->InterfaceHandleList) && HandleAt(i) != Handle; i++)
+    for (i = 0; i < CountList(&Device->Configured->InterfaceHandleList) && HandleAt(i) != Handle; i++)
         ;
-    HOST_CHECK_MSG(i < CountList(&Device->ConfigHandle->InterfaceHandleList), "%s: the handle of interface %u is not known", Name, Wanted->Number);
-    if (i == CountList(&Device->ConfigHandle->InterfaceHandleList))
+    HOST_CHECK_MSG(i < CountList(&Device->Configured->InterfaceHandleList), "%s: the handle of interface %u is not known", Name, Wanted->Number);
+    if (i == CountList(&Device->Configured->InterfaceHandleList))
         return;
     HOST_CHECK(Handle->InterfaceDescriptor.bInterfaceNumber == Wanted->Number && Handle->InterfaceDescriptor.bAlternateSetting == Wanted->Setting &&
                Handle->InterfaceDescriptor.bNumEndpoints == Wanted->Pipes);
@@ -235,10 +235,10 @@ static VOID TestConfigure(VOID)
     Start(0, UsbFullSpeed);
     Status = CONFIGURE(Disk, DiskAndSecond);
     HOST_CHECK_MSG(Status == STATUS_SUCCESS && Request.Urb.UrbHeader.Status == USBD_STATUS_SUCCESS, "%s: 0x%x", Name, (unsigned)Status);
-    HOST_CHECK_MSG(Request.Urb.UrbSelectConfiguration.ConfigurationHandle && Request.Urb.UrbSelectConfiguration.ConfigurationHandle == Device->ConfigHandle,
+    HOST_CHECK_MSG(Request.Urb.UrbSelectConfiguration.ConfigurationHandle && Request.Urb.UrbSelectConfiguration.ConfigurationHandle == Device->Configured,
                    "%s: no configuration", Name);
-    HOST_CHECK(CountList(&Device->ConfigHandle->InterfaceHandleList) == 2 && HandleAt(0) == InfoAt(0)->InterfaceHandle && HandleAt(1) == InfoAt(1)->InterfaceHandle);
-    HOST_CHECK(!memcmp(Device->ConfigHandle->ConfigurationDescriptor, Given, sizeof(Disk)) && (PUCHAR)Device->ConfigHandle->ConfigurationDescriptor != Given);
+    HOST_CHECK(CountList(&Device->Configured->InterfaceHandleList) == 2 && HandleAt(0) == InfoAt(0)->InterfaceHandle && HandleAt(1) == InfoAt(1)->InterfaceHandle);
+    HOST_CHECK(!memcmp(Device->Configured->ConfigurationDescriptor, Given, sizeof(Disk)) && (PUCHAR)Device->Configured->ConfigurationDescriptor != Given);
     HOST_CHECK_MSG(!strncmp(Calls, "config7@1 query open81@1 activate query open02@1 activate ", 58) && strstr(Calls, "if1.2@1 query open83@1 activate query open04@1 "),
                    "%s: \"%s\"", Name, Calls);
     CheckInfo(InfoAt(0), &DiskAndSecond[0], Name);
@@ -270,17 +270,17 @@ static VOID TestFirstSetting(VOID)
 static VOID TestSecondConfiguration(VOID)
 {
     const char *Name = "a second configuration";
-    PUSBPORT_CONFIGURATION_HANDLE Configuration;
+    PUSBPORT_CONFIGURATION Configuration;
 
     Start(0, UsbFullSpeed);
     HOST_CHECK(CONFIGURE(Disk, DiskAndSecond) == STATUS_SUCCESS);
-    Configuration = Device->ConfigHandle;
+    Configuration = Device->Configured;
     HOST_CHECK(CONFIGURE(Disk, DiskAndFirst) == STATUS_SUCCESS);
-    HOST_CHECK(Device->ConfigHandle != Configuration);
+    HOST_CHECK(Device->Configured != Configuration);
     CheckInfo(InfoAt(1), &DiskAndFirst[1], Name);
     Settle();
-    HOST_CHECK_MSG(CountList(&Device->PipeHandleList) == 4 && CountList(&Extension->EndpointList) == 4, "%s: %u pipes and %u endpoints are open", Name,
-                   (unsigned)CountList(&Device->PipeHandleList), (unsigned)CountList(&Extension->EndpointList));
+    HOST_CHECK_MSG(CountList(&Device->OpenPipes) == 4 && CountList(&Extension->EndpointList) == 4, "%s: %u pipes and %u endpoints are open", Name,
+                   (unsigned)CountList(&Device->OpenPipes), (unsigned)CountList(&Extension->EndpointList));
 
     /* The last configuration has ended even when the next one is refused */
     RefusedRequest = USB_REQUEST_SET_CONFIGURATION;
@@ -418,7 +418,7 @@ static VOID TestInvalidInterface(VOID)
         if (1UL << i & 0x13F)
         {
             HOST_CHECK_MSG(Status == STATUS_SUCCESS, "pipe flag 0x%lx: 0x%x", 1UL << i, (unsigned)Request.Urb.UrbHeader.Status);
-            HOST_CHECK(Status != STATUS_SUCCESS || ((PUSBPORT_PIPE_HANDLE)InfoAt(1)->Pipes[1].PipeHandle)->PipeFlags == 1UL << i);
+            HOST_CHECK(Status != STATUS_SUCCESS || ((PUSBPORT_PIPE)InfoAt(1)->Pipes[1].PipeHandle)->PipeFlags == 1UL << i);
         }
         else
         {
@@ -495,7 +495,7 @@ static VOID TestLastDescriptor(VOID)
     static const UCHAR Edge[] = { CONFIG(1), INTERFACE(0, 0, 2), ENDPOINT(0x81, BULK, 64, 0), ENDPOINT(0x02, BULK, 64, 0), 8, 0x24, 1, 2, 3, 4, 5, 6 };
     static const WANTED Wanted[] = { { 0, 0, 2 } };
 
-    HOST_CHECK((sizeof(USBPORT_CONFIGURATION_HANDLE) + sizeof(Edge)) % 16 == 0);
+    HOST_CHECK((sizeof(USBPORT_CONFIGURATION) + sizeof(Edge)) % 16 == 0);
     Start(0, UsbFullSpeed);
     HOST_CHECK(CONFIGURE(Edge, Wanted) == STATUS_SUCCESS);
     CheckInfo(InfoAt(0), &Wanted[0], "the last descriptor");
@@ -566,7 +566,7 @@ static VOID TestPipeInformation(VOID)
         { UsbSuperSpeed, INTERRUPT, 1024, 9, 1024, 9 }
     };
     static const WANTED Wanted[] = { { 0, 0, 1 } };
-    PUSBPORT_PIPE_HANDLE Pipe;
+    PUSBPORT_PIPE Pipe;
     char Name[80];
     ULONG i;
 
@@ -611,7 +611,7 @@ static VOID TestCompanions(VOID)
         ENDPOINT(0x04, BULK, 1024, 0), 6, 0x30, 3
     };
     static const WANTED Wanted[] = { { 0, 0, 5 } };
-    PUSBPORT_PIPE_HANDLE Pipes;
+    PUSBPORT_PIPE Pipes;
     ULONG i;
 
     for (i = 0; i < 2; i++)
@@ -693,7 +693,7 @@ static VOID PrepareInterface(const WANTED *Wanted)
     Request.Urb.UrbHeader.Function = URB_FUNCTION_SELECT_INTERFACE;
     Request.Urb.UrbHeader.UsbdDeviceHandle = Device;
     Request.Urb.UrbHeader.Status = 0x12345;
-    Request.Urb.UrbSelectInterface.ConfigurationHandle = Device->ConfigHandle;
+    Request.Urb.UrbSelectInterface.ConfigurationHandle = Device->Configured;
     Info->Length = INFO_SIZE(Wanted->Pipes);
     Info->InterfaceNumber = Wanted->Number;
     Info->AlternateSetting = Wanted->Setting;
@@ -709,15 +709,15 @@ static NTSTATUS SelectInterface(const WANTED *Wanted)
 
 static VOID CheckSelected(NTSTATUS Status, const WANTED *Wanted, const char *Name)
 {
-    PUSBPORT_INTERFACE_HANDLE Handle;
+    PUSBPORT_INTERFACE Handle;
 
     HOST_CHECK_MSG(Status == STATUS_SUCCESS && Request.Urb.UrbHeader.Status == USBD_STATUS_SUCCESS, "%s: 0x%x", Name, (unsigned)Request.Urb.UrbHeader.Status);
     HOST_CHECK_MSG(Request.Urb.UrbHeader.Length == FIELD_OFFSET(struct _URB_SELECT_INTERFACE, Interface) + INFO_SIZE(Wanted->Pipes),
                    "%s: the request has %u bytes", Name, Request.Urb.UrbHeader.Length);
     CheckInfo(&Request.Urb.UrbSelectInterface.Interface, Wanted, Name);
     Handle = Request.Urb.UrbSelectInterface.Interface.InterfaceHandle;
-    HOST_CHECK_MSG(CountList(&Device->ConfigHandle->InterfaceHandleList) == 2 && HandleAt(1) == Handle, "%s: the configuration has %u interfaces", Name,
-                   (unsigned)CountList(&Device->ConfigHandle->InterfaceHandleList));
+    HOST_CHECK_MSG(CountList(&Device->Configured->InterfaceHandleList) == 2 && HandleAt(1) == Handle, "%s: the configuration has %u interfaces", Name,
+                   (unsigned)CountList(&Device->Configured->InterfaceHandleList));
     Settle();
     HOST_CHECK_MSG(CountList(&Extension->EndpointList) == 3u + Wanted->Pipes, "%s: %u endpoints are open", Name, (unsigned)CountList(&Extension->EndpointList));
     CheckHeld(Name);
@@ -725,8 +725,8 @@ static VOID CheckSelected(NTSTATUS Status, const WANTED *Wanted, const char *Nam
 
 static VOID TestSelectInterface(VOID)
 {
-    PUSBPORT_CONFIGURATION_HANDLE Configuration;
-    PUSBPORT_INTERFACE_HANDLE Before;
+    PUSBPORT_CONFIGURATION Configuration;
+    PUSBPORT_INTERFACE Before;
 
     Start(0, UsbFullSpeed);
     HOST_CHECK(CONFIGURE(Disk, DiskAndNone) == STATUS_SUCCESS);
@@ -747,7 +747,7 @@ static VOID TestSelectInterface(VOID)
     RefusedRequest = 0;
 
     PrepareInterface(&DiskAndSecond[1]);
-    Configuration = Device->ConfigHandle;
+    Configuration = Device->Configured;
     Request.Urb.UrbSelectInterface.ConfigurationHandle = NULL;
     CheckSelected(USBPORT_HandleSelectInterface(&Fdo, NULL, &Request.Urb), &DiskAndSecond[1], "no configuration handle");
     HOST_CHECK(Request.Urb.UrbSelectInterface.ConfigurationHandle == Configuration);
@@ -787,8 +787,8 @@ static VOID TestRefusedInterface(VOID)
         HOST_CHECK(Request.Urb.UrbSelectInterface.Interface.InterfaceHandle == (PVOID)-1);
         Settle();
         CheckHeld(Name);
-        HOST_CHECK_MSG(CountList(&Device->ConfigHandle->InterfaceHandleList) == 1 && CountList(&Extension->EndpointList) == 3, "%s: %u interfaces, %u endpoints",
-                       Name, (unsigned)CountList(&Device->ConfigHandle->InterfaceHandleList), (unsigned)CountList(&Extension->EndpointList));
+        HOST_CHECK_MSG(CountList(&Device->Configured->InterfaceHandleList) == 1 && CountList(&Extension->EndpointList) == 3, "%s: %u interfaces, %u endpoints",
+                       Name, (unsigned)CountList(&Device->Configured->InterfaceHandleList), (unsigned)CountList(&Extension->EndpointList));
         FailedOpen = RefusedRequest = 0;
         CheckSelected(SelectInterface(&DiskAndFirst[1]), &DiskAndFirst[1], "the setting after a refused one");
         End(Name);
@@ -806,7 +806,7 @@ static VOID TestNoConfiguration(VOID)
 /* A device goes on with its settings after a reset, the first one included */
 static VOID TestReset(VOID)
 {
-    PUSBPORT_DEVICE_HANDLE Before;
+    PUSBPORT_DEVICE Before;
 
     Start(0, UsbFullSpeed);
     HOST_CHECK(CONFIGURE(Disk, DiskAndNone) == STATUS_SUCCESS);

@@ -9,9 +9,9 @@
 
 #define MAX_VISITS 200
 
-static USBPORT_DEVICE_HANDLE Device;
-static USBPORT_PIPE_HANDLE Pipe;
-static PUSBPORT_DEVICE_EXTENSION Extension = &Controller.Extension;
+static USBPORT_DEVICE Device;
+static USBPORT_PIPE Pipe;
+static PUSBPORT_CONTROLLER Extension = &Controller.Extension;
 static PUSBPORT_ENDPOINT Endpoint;
 static PUSBPORT_TRANSFER Transfers[4];
 static USBPORT_ISO_BLOCK IsoBlocks[4];
@@ -48,7 +48,7 @@ static VOID Add(ULONG Flags)
     Urbs[Number].UrbHeader.UsbdDeviceHandle = &Device;
     Urbs[Number].UrbHeader.Function = URB_FUNCTION_BULK_OR_INTERRUPT_TRANSFER;
     Urbs[Number].UrbControlTransfer.hca.Reserved8[0] = Transfer;
-    if (Flags & TRANSFER_FLAG_ISO)
+    if (Flags & USBPORT_TRANSFER_ISO)
     {
         memset(&IsoBlocks[Number], 0, sizeof(IsoBlocks[Number]));
         IsoBlocks[Number].StartFrame = Frame + 4;
@@ -63,13 +63,13 @@ static VOID Add(ULONG Flags)
 
 static VOID Abort(ULONG Number)
 {
-    InterlockedOr((PLONG)&Transfers[Number]->Flags, TRANSFER_FLAG_ABORTED);
+    InterlockedOr((PLONG)&Transfers[Number]->Flags, USBPORT_TRANSFER_ABORTED);
 }
 
 /* Every round of the worker thread looks at its list; one that does not end lets go of the endpoint after a while */
 static VOID CountRounds(PKSPIN_LOCK Lock)
 {
-    if (Lock == &Extension->EndpointListSpinLock && ++Rounds == MAX_VISITS)
+    if (Lock == &Extension->EndpointListLock && ++Rounds == MAX_VISITS)
     {
         AcquireHook = NULL;
         Release();
@@ -80,14 +80,14 @@ static VOID CountRounds(PKSPIN_LOCK Lock)
 static VOID RunWorkerThread(const char *Name)
 {
     Rounds = 0;
-    USBPORT_InvalidateEndpointHandler(&Fdo, Endpoint, INVALIDATE_ENDPOINT_WORKER_THREAD);
+    USBPORT_InvalidateEndpointHandler(&Fdo, Endpoint, USBPORT_VISIT_BY_THREAD);
     Signals = 0;
     AcquireHook = CountRounds;
     USBPORT_WorkerThreadHandler(&Fdo);
     AcquireHook = NULL;
     HOST_CHECK_MSG(Rounds < MAX_VISITS / 10, "%s: the worker thread runs without a pause", Name);
     HOST_CHECK_MSG(!Signals || Rounds >= MAX_VISITS, "%s: the worker thread wakes itself", Name);
-    HOST_CHECK(IsListEmpty(&Extension->WorkerList) || Rounds >= MAX_VISITS);
+    HOST_CHECK(IsListEmpty(&Extension->VisitList) || Rounds >= MAX_VISITS);
 }
 
 /* As long as somebody wakes the thread it comes again */
@@ -166,7 +166,7 @@ static VOID TestIso(ULONG MiniportFlags, const char *Name)
     ULONG i;
 
     Start(MiniportFlags, USB_ENDPOINT_TYPE_ISOCHRONOUS);
-    Add(TRANSFER_FLAG_ISO);
+    Add(USBPORT_TRANSFER_ISO);
     Work(Endpoint);
     Abort(0);
     Work(Endpoint);
@@ -210,7 +210,7 @@ static VOID TestLost(VOID)
     Abort(0);
     Work(Endpoint);
     NextFrame();
-    USBPORT_NukeAllEndpoints(&Fdo);
+    USBPORT_LoseEndpoints(&Fdo);
     Calls[0] = 0;
     Release = AbortAll;
     RunWorkerThread("a lost endpoint");
@@ -220,7 +220,7 @@ static VOID TestLost(VOID)
     HOST_CHECK(CountList(&Endpoint->TransferList) == 1);
     USBPORT_AbortEndpoint(&Fdo, Endpoint, NULL);
     USBPORT_WorkerThreadHandler(&Fdo);
-    HOST_CHECK(IsListEmpty(&Endpoint->TransferList) && IsListEmpty(&Extension->WorkerList));
+    HOST_CHECK(IsListEmpty(&Endpoint->TransferList) && IsListEmpty(&Extension->VisitList));
 }
 
 int main(void)

@@ -41,10 +41,10 @@
 
 static struct
 {
-    USBPORT_DEVICE_EXTENSION Extension;
+    USBPORT_CONTROLLER Extension;
     UCHAR Miniport[256];
 } Controller;
-static USBPORT_RHDEVICE_EXTENSION RootHub;
+static USBPORT_ROOT_HUB RootHub;
 static USBPORT_MINIPORT_INTERFACE Interface;
 static DEVICE_OBJECT Fdo, RootHubPdo;
 static DMA_ADAPTER Adapter;
@@ -113,17 +113,17 @@ static _Thread_local ULONG HeldCount;
 static const char *LockName(ULONG Place)
 {
 #define NAME(Type, Bit, Field) if (Place == (Bit | FIELD_OFFSET(Type, Field))) return #Field
-    NAME(USBPORT_DEVICE_EXTENSION, 0, MiniportSpinLock);
-    NAME(USBPORT_DEVICE_EXTENSION, 0, EndpointListSpinLock);
-    NAME(USBPORT_DEVICE_EXTENSION, 0, EpStateChangeSpinLock);
-    NAME(USBPORT_DEVICE_EXTENSION, 0, EndpointClosedSpinLock);
-    NAME(USBPORT_DEVICE_EXTENSION, 0, DoneTransferSpinLock);
-    NAME(USBPORT_DEVICE_EXTENSION, 0, FlushTransferSpinLock);
-    NAME(USBPORT_DEVICE_EXTENSION, 0, FlushPendingTransferSpinLock);
-    NAME(USBPORT_DEVICE_EXTENSION, 0, MapTransferSpinLock);
-    NAME(USBPORT_DEVICE_EXTENSION, 0, TtSpinLock);
-    NAME(USBPORT_ENDPOINT, 0x10000, EndpointSpinLock);
-    NAME(USBPORT_ENDPOINT, 0x10000, StateChangeSpinLock);
+    NAME(USBPORT_CONTROLLER, 0, MiniportSpinLock);
+    NAME(USBPORT_CONTROLLER, 0, EndpointListLock);
+    NAME(USBPORT_CONTROLLER, 0, ChangingEndpointsLock);
+    NAME(USBPORT_CONTROLLER, 0, ClosedEndpointsLock);
+    NAME(USBPORT_CONTROLLER, 0, DoneTransferSpinLock);
+    NAME(USBPORT_CONTROLLER, 0, FlushLock);
+    NAME(USBPORT_CONTROLLER, 0, StartLock);
+    NAME(USBPORT_CONTROLLER, 0, MapTransferSpinLock);
+    NAME(USBPORT_CONTROLLER, 0, TtSpinLock);
+    NAME(USBPORT_ENDPOINT, 0x10000, EndpointLock);
+    NAME(USBPORT_ENDPOINT, 0x10000, StateLock);
 #undef NAME
     return "another lock";
 }
@@ -271,7 +271,7 @@ VOID NTAPI ExFreePool(PVOID P)
     ExFreePoolWithTag(P, USB_PORT_TAG);
 }
 
-static PVOID NTAPI AllocateBuffer(PDMA_ADAPTER DmaAdapter, ULONG Length, PPHYSICAL_ADDRESS LogicalAddress, BOOLEAN Cached)
+static PVOID NTAPI AllocateBuffer(PDMA_ADAPTER DmaAdapter, ULONG Length, PPHYSICAL_ADDRESS BusAddress, BOOLEAN Cached)
 {
     PVOID Buffer;
 
@@ -280,12 +280,12 @@ static PVOID NTAPI AllocateBuffer(PDMA_ADAPTER DmaAdapter, ULONG Length, PPHYSIC
         return NULL;
     if (posix_memalign(&Buffer, PAGE_SIZE, Length))
         HostFail("no memory");
-    LogicalAddress->QuadPart = 0x10000000 + Buffers * 0x100000;
+    BusAddress->QuadPart = 0x10000000 + Buffers * 0x100000;
     Buffers++;
     return Buffer;
 }
 
-static VOID NTAPI FreeBuffer(PDMA_ADAPTER DmaAdapter, ULONG Length, PHYSICAL_ADDRESS LogicalAddress, PVOID VirtualAddress,
+static VOID NTAPI FreeBuffer(PDMA_ADAPTER DmaAdapter, ULONG Length, PHYSICAL_ADDRESS BusAddress, PVOID VirtualAddress,
                              BOOLEAN Cached)
 {
     HOST_CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL);
@@ -322,7 +322,7 @@ static VOID NextFrame(VOID)
 
     Frame++;
     KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
-    USBPORT_IsrDpcHandler(&Fdo, FALSE);
+    USBPORT_RunInterruptWork(&Fdo, FALSE);
     KeLowerIrql(OldIrql);
 }
 
@@ -478,7 +478,7 @@ static VOID NTAPI CheckController(PVOID MiniPortExtension)
 
 static VOID StartController(ULONG MiniportFlags, ULONG BusBandwidth)
 {
-    PUSBPORT_DEVICE_EXTENSION Extension = &Controller.Extension;
+    PUSBPORT_CONTROLLER Extension = &Controller.Extension;
     PUSBPORT_REGISTRATION_PACKET Packet = &Interface.Packet;
     ULONG i;
 
@@ -488,24 +488,24 @@ static VOID StartController(ULONG MiniportFlags, ULONG BusBandwidth)
     Fdo.DeviceExtension = Extension;
     RootHubPdo.DeviceExtension = &RootHub;
     RootHub.FdoDevice = &Fdo;
-    Extension->Flags = USBPORT_FLAG_HC_STARTED;
+    Extension->Flags = USBPORT_HC_STARTED;
     Extension->MiniPortExt = Controller.Miniport;
     Extension->MiniPortInterface = &Interface;
     Extension->RootHubPdo = &RootHubPdo;
     Extension->RootHubPdoExtension = &RootHub;
     Extension->IsrDpcCounter = -1;
-    Extension->IsrDpcHandlerCounter = -1;
+    Extension->InterruptWorkCount = -1;
     Extension->TotalBusBandwidth = BusBandwidth - BusBandwidth / 10;
     for (i = 0; i < RTL_NUMBER_OF(Extension->Bandwidth); i++)
         Extension->Bandwidth[i] = Extension->TotalBusBandwidth;
     InitializeListHead(&Extension->EndpointList);
-    InitializeListHead(&Extension->EpStateChangeList);
-    InitializeListHead(&Extension->EndpointClosedList);
-    InitializeListHead(&Extension->WorkerList);
+    InitializeListHead(&Extension->ChangingEndpoints);
+    InitializeListHead(&Extension->ClosedEndpoints);
+    InitializeListHead(&Extension->VisitList);
     InitializeListHead(&Extension->DoneTransferList);
     InitializeListHead(&Extension->MapTransferList);
     KeInitializeDpc(&Extension->WorkerRequestDpc, USBPORT_WorkerRequestDpc, &Fdo);
-    KeInitializeDpc(&Extension->TransferFlushDpc, USBPORT_TransferFlushDpc, &Fdo);
+    KeInitializeDpc(&Extension->FlushDpc, USBPORT_TransferFlushDpc, &Fdo);
 
     AdapterOperations.AllocateCommonBuffer = AllocateBuffer;
     AdapterOperations.FreeCommonBuffer = FreeBuffer;
@@ -549,19 +549,19 @@ static VOID StartController(ULONG MiniportFlags, ULONG BusBandwidth)
     Calls[0] = 0;
 }
 
-static VOID InitDevice(PUSBPORT_DEVICE_HANDLE Device, ULONG Speed, USHORT Address)
+static VOID InitDevice(PUSBPORT_DEVICE Device, ULONG Speed, USHORT Address)
 {
     memset(Device, 0, sizeof(*Device));
     Device->DeviceSpeed = Speed;
     Device->DeviceAddress = Address;
     Device->PortNumber = 3;
-    InitializeListHead(&Device->PipeHandleList);
+    InitializeListHead(&Device->OpenPipes);
 }
 
-static VOID InitPipe(PUSBPORT_PIPE_HANDLE Pipe, UCHAR Type, UCHAR Address, USHORT MaxPacketSize, UCHAR Interval)
+static VOID InitPipe(PUSBPORT_PIPE Pipe, UCHAR Type, UCHAR Address, USHORT MaxPacketSize, UCHAR Interval)
 {
     memset(Pipe, 0, sizeof(*Pipe));
-    Pipe->Flags = PIPE_HANDLE_FLAG_CLOSED;
+    Pipe->Flags = USBPORT_PIPE_CLOSED;
     Pipe->EndpointDescriptor.bLength = sizeof(USB_ENDPOINT_DESCRIPTOR);
     Pipe->EndpointDescriptor.bDescriptorType = USB_ENDPOINT_DESCRIPTOR_TYPE;
     Pipe->EndpointDescriptor.bmAttributes = Type;
@@ -570,7 +570,7 @@ static VOID InitPipe(PUSBPORT_PIPE_HANDLE Pipe, UCHAR Type, UCHAR Address, USHOR
     Pipe->EndpointDescriptor.bInterval = Interval;
 }
 
-static PUSBPORT_ENDPOINT OpenEndpointOf(PUSBPORT_DEVICE_HANDLE Device, PUSBPORT_PIPE_HANDLE Pipe)
+static PUSBPORT_ENDPOINT OpenEndpointOf(PUSBPORT_DEVICE Device, PUSBPORT_PIPE Pipe)
 {
     NTSTATUS Status = USBPORT_OpenPipe(&Fdo, Device, Pipe, NULL);
 
@@ -588,9 +588,9 @@ static VOID SetStateOf(PUSBPORT_ENDPOINT Endpoint, ULONG State)
 {
     KIRQL OldIrql;
 
-    KeAcquireSpinLock(&Endpoint->EndpointSpinLock, &OldIrql);
+    KeAcquireSpinLock(&Endpoint->EndpointLock, &OldIrql);
     USBPORT_SetEndpointState(Endpoint, State);
-    KeReleaseSpinLock(&Endpoint->EndpointSpinLock, OldIrql);
+    KeReleaseSpinLock(&Endpoint->EndpointLock, OldIrql);
 }
 
 static ULONG StateOf(PUSBPORT_ENDPOINT Endpoint)

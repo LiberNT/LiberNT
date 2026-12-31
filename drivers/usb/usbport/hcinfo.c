@@ -37,7 +37,7 @@ VOID
 USBPORT_IdentifyController(
     _In_ PDEVICE_OBJECT FdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PBUS_INTERFACE_STANDARD Bus = &FdoExtension->BusInterface;
     PCI_COMMON_CONFIG Config;
     ULONG Length = 0;
@@ -64,30 +64,30 @@ USBPORT_QueryCapabilities(
     _In_ PDEVICE_OBJECT LowerDevice,
     _Out_ PDEVICE_CAPABILITIES Capabilities)
 {
+    static const DEVICE_CAPABILITIES Unknown =
+    {
+        .Size = sizeof(DEVICE_CAPABILITIES), .Version = 1, .UINumber = MAXULONG, .Address = MAXULONG
+    };
     PIO_STACK_LOCATION Stack;
     NTSTATUS Status;
-    PIRP Irp;
+    PIRP Query;
 
-    RtlZeroMemory(Capabilities, sizeof(*Capabilities));
-    Capabilities->Size = sizeof(*Capabilities);
-    Capabilities->Version = 1;
-    Capabilities->Address = MAXULONG;
-    Capabilities->UINumber = MAXULONG;
+    *Capabilities = Unknown;
 
-    Irp = IoAllocateIrp((CCHAR)(LowerDevice->StackSize + 1), FALSE);
-    if (!Irp)
+    Query = IoAllocateIrp((CCHAR)(LowerDevice->StackSize + 1), FALSE);
+    if (!Query)
         return STATUS_INSUFFICIENT_RESOURCES;
 
-    Irp->IoStatus.Status = STATUS_NOT_SUPPORTED;
-    IoSetNextIrpStackLocation(Irp);
-    Stack = IoGetCurrentIrpStackLocation(Irp);
+    Query->IoStatus.Status = STATUS_NOT_SUPPORTED;
+    IoSetNextIrpStackLocation(Query);
+    Stack = IoGetCurrentIrpStackLocation(Query);
     Stack->MajorFunction = IRP_MJ_PNP;
     Stack->MinorFunction = IRP_MN_QUERY_CAPABILITIES;
     Stack->Parameters.DeviceCapabilities.Capabilities = Capabilities;
 
-    IoForwardIrpSynchronously(LowerDevice, Irp);
-    Status = Irp->IoStatus.Status;
-    IoFreeIrp(Irp);
+    IoForwardIrpSynchronously(LowerDevice, Query);
+    Status = Query->IoStatus.Status;
+    IoFreeIrp(Query);
 
     return Status;
 }
@@ -96,7 +96,7 @@ NTSTATUS
 USBPORT_LocateController(
     _In_ PDEVICE_OBJECT FdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PDEVICE_CAPABILITIES Capabilities = &FdoExtension->Capabilities;
     NTSTATUS Status;
     ULONG Length;
@@ -141,7 +141,7 @@ USBPORT_HasUsb2Controller(
         Parameters.Size = sizeof(Parameters);
         Parameters.BaseClass = PCI_CLASS_SERIAL_BUS_CTLR;
         Parameters.SubClass = PCI_SUBCLASS_SB_USB;
-        Parameters.ProgIf = PCI_INTERFACE_USB_ID_EHCI;
+        Parameters.ProgIf = USBPORT_PCI_EHCI;
         Parameters.Flags = PCI_USE_LOCAL_BUS | PCI_USE_LOCAL_DEVICE | PCI_USE_CLASS_SUBCLASS | PCI_USE_PROGIF;
         IsPresent = Bus.IsDevicePresentEx(Bus.Context, &Parameters);
     }
@@ -203,7 +203,7 @@ USBPORT_ReadOption(
     _In_ ULONG NameLength,
     _In_ ULONG Default)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     ULONG Value;
 
     if (!NT_SUCCESS(USBPORT_GetRegistryKeyValueFullInfo(FdoDevice, FdoExtension->CommonExtension.LowerPdoDevice, TRUE,
@@ -220,7 +220,7 @@ VOID
 USBPORT_ReadOptions(
     _In_ PDEVICE_OBJECT FdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PUSBPORT_REGISTRATION_PACKET Packet = &FdoExtension->MiniPortInterface->Packet;
     ULONG DisableSelectiveSuspend, DisableCcDetect, Bandwidth, i;
     ULONG Flags = 0;
@@ -232,24 +232,24 @@ USBPORT_ReadOptions(
     if (!DisableSelectiveSuspend && !(Packet->MiniPortFlags & USB_MINIPORT_FLAGS_DISABLE_SS) &&
         !USBPORT_ReadOption(FdoDevice, L"HcDisableAllSelectiveSuspend", sizeof(L"HcDisableAllSelectiveSuspend"), 0))
     {
-        Flags |= USBPORT_FLAG_SELECTIVE_SUSPEND;
+        Flags |= USBPORT_HC_MAY_IDLE;
     }
 
     if (Packet->MiniPortFlags & USB_MINIPORT_FLAGS_POLLING)
-        Flags |= USBPORT_FLAG_HC_POLLING;
+        Flags |= USBPORT_HC_POLLED;
 
     if (Packet->MiniPortFlags & USB_MINIPORT_FLAGS_WAKE_SUPPORT)
-        Flags |= USBPORT_FLAG_HC_WAKE_SUPPORT;
+        Flags |= USBPORT_HC_CAN_WAKE;
 
     if (!DisableCcDetect && FdoExtension->BaseClass == PCI_CLASS_SERIAL_BUS_CTLR &&
-        FdoExtension->SubClass == PCI_SUBCLASS_SB_USB && FdoExtension->ProgIf < PCI_INTERFACE_USB_ID_EHCI &&
+        FdoExtension->SubClass == PCI_SUBCLASS_SB_USB && FdoExtension->ProgIf < USBPORT_PCI_EHCI &&
         USBPORT_HasUsb2Controller(FdoDevice))
     {
-        Flags |= USBPORT_FLAG_COMPANION_HC;
+        Flags |= USBPORT_HC_COMPANION;
     }
 
-    InterlockedAnd((PLONG)&FdoExtension->Flags, ~(USBPORT_FLAG_SELECTIVE_SUSPEND | USBPORT_FLAG_HC_POLLING |
-                                                 USBPORT_FLAG_HC_WAKE_SUPPORT | USBPORT_FLAG_COMPANION_HC));
+    InterlockedAnd((PLONG)&FdoExtension->Flags, ~(USBPORT_HC_MAY_IDLE | USBPORT_HC_POLLED |
+                                                 USBPORT_HC_CAN_WAKE | USBPORT_HC_COMPANION));
     InterlockedOr((PLONG)&FdoExtension->Flags, Flags);
 
     Bandwidth = Packet->MiniPortBusBandwidth;

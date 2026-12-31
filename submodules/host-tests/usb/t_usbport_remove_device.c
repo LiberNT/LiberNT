@@ -9,8 +9,8 @@
 
 static const PIPE Storage[] = { { USB_ENDPOINT_TYPE_BULK, 0x81, 64 }, { USB_ENDPOINT_TYPE_BULK, 0x02, 64 } };
 
-static PUSBPORT_DEVICE_HANDLE Hub, Device;
-static PUSBPORT_INTERFACE_HANDLE Handle;
+static PUSBPORT_DEVICE Hub, Device;
+static PUSBPORT_INTERFACE Handle;
 static BOOLEAN IsHolderWaiting, IsHubRemoved;
 static REQUEST Late;
 static NTSTATUS SecondStatus;
@@ -32,8 +32,8 @@ static VOID CheckEmpty(const char *Name)
     Settle();
     HOST_CHECK_MSG(!PoolBlocks && IsListEmpty(&Extension->EndpointList), "%s: %d blocks of memory and %u endpoints are left", Name, (int)PoolBlocks,
                    (unsigned)CountList(&Extension->EndpointList));
-    HOST_CHECK_MSG(CountAddresses() == 1 && CountList(&Extension->DeviceHandleList) == 1 && IsSemaphoreFree, "%s: %u addresses, %u devices", Name,
-                   (unsigned)CountAddresses(), (unsigned)CountList(&Extension->DeviceHandleList));
+    HOST_CHECK_MSG(CountAddresses() == 1 && CountList(&Extension->DeviceList) == 1 && IsSemaphoreFree, "%s: %u addresses, %u devices", Name,
+                   (unsigned)CountAddresses(), (unsigned)CountList(&Extension->DeviceList));
     for (i = 0; i < 32; i++)
         HOST_CHECK(Extension->Bandwidth[i] == TOTAL_USB11_BUS_BANDWIDTH - TOTAL_USB11_BUS_BANDWIDTH / 10);
     CheckLockOrder();
@@ -47,14 +47,14 @@ static VOID CheckGone(REQUEST *Request, const char *Name)
 
 static VOID TestList(VOID)
 {
-    USBPORT_DEVICE_HANDLE Unknown;
+    USBPORT_DEVICE Unknown;
 
     Prepare();
     HOST_CHECK(USBPORT_ValidateDeviceHandle(&Fdo, Root) && USBPORT_ValidateDeviceHandle(&Fdo, Hub) && USBPORT_ValidateDeviceHandle(&Fdo, Device));
     HOST_CHECK(!USBPORT_ValidateDeviceHandle(&Fdo, &Unknown) && !USBPORT_ValidateDeviceHandle(&Fdo, NULL));
     HOST_CHECK(!USBPORT_HoldDeviceHandle(&Fdo, &Unknown) && !USBPORT_HoldDeviceHandle(&Fdo, NULL));
-    HOST_CHECK(USBPORT_HoldDeviceHandle(&Fdo, Device) && Device->DeviceHandleLock == 1 && !Hub->DeviceHandleLock);
-    InterlockedDecrement(&Device->DeviceHandleLock);
+    HOST_CHECK(USBPORT_HoldDeviceHandle(&Fdo, Device) && Device->DeviceUsers == 1 && !Hub->DeviceUsers);
+    InterlockedDecrement(&Device->DeviceUsers);
 
     HOST_CHECK(USBPORT_RemoveDevice(&Fdo, Device, USBD_KEEP_DEVICE_DATA) == STATUS_SUCCESS);
     HOST_CHECK(USBPORT_RemoveDevice(&Fdo, Device, USBD_MARK_DEVICE_BUSY) == STATUS_SUCCESS);
@@ -73,7 +73,7 @@ static VOID TestList(VOID)
     InitPipe(&Root->PipeHandle, USB_ENDPOINT_TYPE_CONTROL, 0, 64, 0);
     OpenEndpointOf(Root, &Root->PipeHandle);
     HOST_CHECK(USBPORT_RemoveDevice(&Fdo, Root, 0) == STATUS_SUCCESS && !strstr(Calls, "gone0"));
-    HOST_CHECK(IsListEmpty(&Extension->DeviceHandleList) && CountAddresses() == 1);
+    HOST_CHECK(IsListEmpty(&Extension->DeviceList) && CountAddresses() == 1);
 }
 
 static VOID TestAddresses(VOID)
@@ -119,8 +119,8 @@ static VOID WithoutInterrupts(VOID)
 {
     Frame += 100;
     USBPORT_WorkerThreadHandler(&Fdo);
-    KeRemoveQueueDpc(&Extension->TransferFlushDpc);
-    USBPORT_FlushDoneTransfers(&Fdo);
+    KeRemoveQueueDpc(&Extension->FlushDpc);
+    USBPORT_EndDoneTransfers(&Fdo);
     if (Waits > 200)
         HostFail("a request never ends without interrupts");
 }
@@ -150,7 +150,7 @@ static VOID HolderRuns(VOID)
     if (IsHolderWaiting && IsSemaphoreFree)
     {
         IsHolderWaiting = FALSE;
-        InterlockedDecrement(&Device->DeviceHandleLock);
+        InterlockedDecrement(&Device->DeviceUsers);
     }
 }
 
@@ -173,7 +173,7 @@ static VOID HolderSends(VOID)
         return;
     IsHolderWaiting = FALSE;
     Send(&Late, Device, &Handle->PipeHandle[1]);
-    InterlockedDecrement(&Device->DeviceHandleLock);
+    InterlockedDecrement(&Device->DeviceUsers);
 }
 
 static VOID TestLateRequest(VOID)
@@ -196,7 +196,7 @@ static VOID RemoveAgain(VOID)
     if (Waits == 2 && IsSemaphoreFree)
         SecondStatus = USBPORT_RemoveDevice(&Fdo, Device, 0);
     if (Waits == 4)
-        InterlockedDecrement(&Device->DeviceHandleLock);
+        InterlockedDecrement(&Device->DeviceUsers);
 }
 
 static VOID TestTwoRemovals(VOID)
@@ -228,7 +228,7 @@ static VOID TestHubFirst(BOOLEAN IsSameTime)
     else
         RemoveHub();
     if (!IsSameTime)
-        HOST_CHECK_MSG(!Device->HubDeviceHandle, "a device keeps the handle of a hub that is gone");
+        HOST_CHECK_MSG(!Device->ParentHub, "a device keeps the handle of a hub that is gone");
     HOST_CHECK(USBPORT_RemoveDevice(&Fdo, Device, 0) == STATUS_SUCCESS && IsHubRemoved);
     HOST_CHECK(strstr(Calls, "gone1(2,0) ") && strstr(Calls, "gone2("));
     CheckEmpty("a hub that goes first");
@@ -243,7 +243,7 @@ static VOID HolderNeedsRequest(VOID)
     if (IsHolderWaiting && Late.Event.Header.SignalState)
     {
         IsHolderWaiting = FALSE;
-        InterlockedDecrement(&Device->DeviceHandleLock);
+        InterlockedDecrement(&Device->DeviceUsers);
     }
 }
 
@@ -272,7 +272,7 @@ static VOID TestIsochronous(BOOLEAN IsStuck)
     Send(&Request, Device, &Handle->PipeHandle[0]);
     HOST_CHECK(SubmittedCount == 1);
     Transfer = Request.Urb.UrbControlTransfer.hca.Reserved8[0];
-    Transfer->Flags |= TRANSFER_FLAG_ISO;
+    Transfer->Flags |= USBPORT_TRANSFER_ISO;
     Transfer->IsoBlockPtr = &Block;
     Block.StartFrame = Frame + (IsStuck ? 1000000 : 11);
     Block.NumberOfPackets = Request.Urb.UrbIsochronousTransfer.NumberOfPackets = 1;
@@ -333,7 +333,7 @@ static VOID TakeBack(VOID)
 {
     if (Waits == 3)
     {
-        USBPORT_NukeAllEndpoints(&Fdo);
+        USBPORT_LoseEndpoints(&Fdo);
         USBPORT_AbortEndpoint(&Fdo, Handle->PipeHandle[0].Endpoint, NULL);
     }
     Serve();
@@ -347,7 +347,7 @@ static VOID TestStoppedController(VOID)
 
     Prepare();
     Send(&Request, Device, &Handle->PipeHandle[0]);
-    Extension->Flags &= ~USBPORT_FLAG_HC_STARTED;
+    Extension->Flags &= ~USBPORT_HC_STARTED;
     Calls[0] = 0;
     WaitHook = TakeBack;
     HOST_CHECK(USBPORT_RemoveDevice(&Fdo, Device, 0) == STATUS_SUCCESS);
@@ -359,7 +359,7 @@ static VOID TestStoppedController(VOID)
 
 static VOID *AddAndRemove(VOID *Context)
 {
-    PUSBPORT_DEVICE_HANDLE Entries = Context;
+    PUSBPORT_DEVICE Entries = Context;
     ULONG i;
 
     for (i = 0; i < 100000; i++)
@@ -374,7 +374,7 @@ static VOID *AddAndRemove(VOID *Context)
 /* Devices are found on several processors: every request looks for its device */
 static VOID TestListIsLocked(VOID)
 {
-    static USBPORT_DEVICE_HANDLE Entries[2][4];
+    static USBPORT_DEVICE Entries[2][4];
     PLIST_ENTRY Entry;
     pthread_t Threads[2];
     ULONG i;
@@ -385,7 +385,7 @@ static VOID TestListIsLocked(VOID)
         pthread_create(&Threads[i], NULL, AddAndRemove, Entries[i]);
     for (i = 0; i < 2; i++)
         pthread_join(Threads[i], NULL);
-    for (i = 0, Entry = Extension->DeviceHandleList.Flink; Entry != &Extension->DeviceHandleList && i < 20; i++, Entry = Entry->Flink)
+    for (i = 0, Entry = Extension->DeviceList.Flink; Entry != &Extension->DeviceList && i < 20; i++, Entry = Entry->Flink)
     {
         if (!Entry || Entry->Flink->Blink != Entry)
             HostFail("the list of devices is damaged");

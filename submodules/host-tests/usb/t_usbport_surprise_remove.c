@@ -24,24 +24,24 @@
 #include "usbport_pnp.h"
 #include <hostrt.h>
 
-static USBPORT_DEVICE_EXTENSION Controller;
-static USBPORT_RHDEVICE_EXTENSION Hub;
+static USBPORT_CONTROLLER Controller;
+static USBPORT_ROOT_HUB Hub;
 static DEVICE_OBJECT Fdo, Root, Lower;
 static ULONG Surprises, Removes, DeletedControllers, DeletedHubs;
 
-BOOLEAN NTAPI USBPORT_ValidateDeviceHandle(PDEVICE_OBJECT Device, PUSBPORT_DEVICE_HANDLE Handle)
+BOOLEAN NTAPI USBPORT_ValidateDeviceHandle(PDEVICE_OBJECT Device, PUSBPORT_DEVICE Handle)
 {
     HOST_CHECK(Device == &Fdo);
     HOST_CHECK(Handle == &Hub.DeviceHandle);
     return FALSE;
 }
 
-VOID NTAPI USBPORT_SignalTransportChange(PUSBPORT_DEVICE_EXTENSION Extension, ULONG Flags)
+VOID NTAPI USBPORT_SignalTransportChange(PUSBPORT_CONTROLLER Extension, ULONG Flags)
 {
     HOST_CHECK(Extension == &Controller);
 }
 
-VOID NTAPI USBPORT_InvalidateTimeSyncGeneration(PUSBPORT_DEVICE_EXTENSION Extension)
+VOID NTAPI USBPORT_InvalidateTimeSyncGeneration(PUSBPORT_CONTROLLER Extension)
 {
     HOST_CHECK(Extension == &Controller);
 }
@@ -61,7 +61,7 @@ VOID USBPORT_ResumeController(PDEVICE_OBJECT Device)
     HOST_CHECK(Device == &Fdo);
 }
 
-VOID USBPORT_FreeRootHubDescriptors(PUSBPORT_RHDEVICE_EXTENSION Extension)
+VOID USBPORT_FreeRootHubDescriptors(PUSBPORT_ROOT_HUB Extension)
 {
     HOST_CHECK(Extension == &Hub);
 }
@@ -130,7 +130,7 @@ int main(void)
     Controller.CommonExtension.SelfDevice = &Fdo;
     Controller.CommonExtension.LowerDevice = &Lower;
     Controller.CommonExtension.LowerPdoDevice = &Lower;
-    Controller.CommonExtension.PnpStateFlags = USBPORT_PNP_STATE_STARTED;
+    Controller.CommonExtension.PnpStateFlags = USBPORT_PNP_STARTED;
     Controller.MiniPortInterface = &Interface;
     Controller.RootHubPdo = &Root;
     Controller.RootHubPdoExtension = &Hub;
@@ -141,7 +141,7 @@ int main(void)
     Root.DeviceExtension = &Hub;
     Hub.CommonExtension.IsPDO = TRUE;
     Hub.CommonExtension.SelfDevice = &Root;
-    Hub.CommonExtension.PnpStateFlags = USBPORT_PNP_STATE_STARTED;
+    Hub.CommonExtension.PnpStateFlags = USBPORT_PNP_STARTED;
     Hub.FdoDevice = &Fdo;
 
     Send(&Root, IRP_MJ_PNP, IRP_MN_SURPRISE_REMOVAL, STATUS_SUCCESS);

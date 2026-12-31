@@ -9,69 +9,34 @@
 #pragma once
 
 #include <ntifs.h>
-#include <windef.h>
-#include <stdio.h>
-#include <wdmguid.h>
 #include <ntstrsafe.h>
+#include <windef.h>
+#include <wdmguid.h>
+#include <stdio.h>
+
 #include <usb.h>
 #include <usbioctl.h>
+#include <usbuser.h>
 #include <hubbusif.h>
 #include <usbbusif.h>
 #include <usbdlib.h>
-#include <usbuser.h>
 #include <drivers/usbport/usbmport.h>
 #include <libernt/drivers/dumpstor.h>
 #include <libernt/drivers/usbcapability.h>
 
-#define USB_PORT_TAG 'pbsu'
+/* usbdi.h, which comes with hubbusif.h, turns the flag of a transfer into a macro with a parameter */
+#undef USBD_TRANSFER_DIRECTION
+#define USBD_TRANSFER_DIRECTION USBD_TRANSFER_DIRECTION_IN
+
+#define USB_PORT_TAG             'pbsu'
 #define USBPORT_DUMP_CONTEXT_TAG 'pDsU'
 
-/* hubbusif.h includes usbdi.h, which makes a macro with a parameter of it */
-#ifdef USBD_TRANSFER_DIRECTION
-#undef USBD_TRANSFER_DIRECTION
-#define USBD_TRANSFER_DIRECTION 0x00000001
-#endif
+/* Times: of the timer and of a control request in ms (USB 2.0, 9.2.6.4), of the wait for the other controllers in 100 ns */
+#define USBPORT_TIMER_PERIOD             500
+#define USBPORT_CONTROL_TRANSFER_TIMEOUT 5000
+#define USBPORT_COMPANION_WAIT_TIMEOUT   (30ULL * 1000 * 1000 * 10)
 
-#define PCI_INTERFACE_USB_ID_UHCI 0x00
-#define PCI_INTERFACE_USB_ID_OHCI 0x10
-#define PCI_INTERFACE_USB_ID_EHCI 0x20
-
-/* The first parameter of BUGCODE_USB_DRIVER */
-#define USBPORT_BUGCODE_INTERNAL_ERROR 1
-#define USBPORT_BUGCODE_DOUBLE_SUBMIT  2
-#define USBPORT_BUGCODE_MINIPORT       3
-#define USBPORT_BUGCODE_IRP_PENDING    4
-#define USBPORT_BUGCODE_ASSERTION      7
-
-#define USBPORT_RECIPIENT_PORT BMREQUEST_TO_OTHER
-
-#define FEATURE_PORT_ENABLE         1
-#define FEATURE_PORT_SUSPEND        2
-#define FEATURE_PORT_RESET          4
-#define FEATURE_PORT_POWER          8
-#define FEATURE_C_PORT_CONNECTION   16
-#define FEATURE_C_PORT_ENABLE       17
-#define FEATURE_C_PORT_SUSPEND      18
-#define FEATURE_C_PORT_OVER_CURRENT 19
-#define FEATURE_C_PORT_RESET        20
-
-#define FEATURE_C_HUB_LOCAL_POWER   0
-#define FEATURE_C_HUB_OVER_CURRENT  1
-
-/* USBPORT_InvalidateEndpointHandler: who visits the endpoint */
-#define INVALIDATE_ENDPOINT_ONLY          0
-#define INVALIDATE_ENDPOINT_WORKER_THREAD 1
-#define INVALIDATE_ENDPOINT_WORKER_DPC    2
-#define INVALIDATE_ENDPOINT_INT_NEXT_SOF  3
-
-#define USBPORT_DMA_DIRECTION_FROM_DEVICE 1
-#define USBPORT_DMA_DIRECTION_TO_DEVICE   2
-
-/* USB 2.0, 9.2.6.4: a control request with a data stage ends within 5 seconds */
-#define USBPORT_CONTROL_TRANSFER_TIMEOUT    5000
-#define USBPORT_TIMER_PERIOD                500 /* in ms */
-#define USBPORT_COMPANION_WAIT_TIMEOUT      (30ULL * 1000 * 1000 * 10)
-#define USBPORT_DUMP_MAX_TRANSFER           0x100000
+#define USBPORT_DUMP_MAX_TRANSFER 0x100000
 
 /* The hub address in the endpoint properties behind the translator of a root hub */
 #define USBPORT_INTEGRATED_TT_HUB_ADDRESS 0
@@ -79,88 +44,129 @@
 /* The high bit closes the gate, the low bits count who is inside */
 #define USBPORT_ISR_DPC_RUNDOWN_STOPPING ((LONG)0x80000000)
 
-/* USBPORT_DEVICE_EXTENSION.Flags */
-#define USBPORT_FLAG_INT_CONNECTED      0x00000001
-#define USBPORT_FLAG_HC_STARTED         0x00000002
-#define USBPORT_FLAG_HC_POLLING         0x00000004
-#define USBPORT_FLAG_WORKER_THREAD_EXIT 0x00000010
-#define USBPORT_FLAG_HC_SUSPEND         0x00000100
-#define USBPORT_FLAG_INTERRUPT_ENABLED  0x00000400
-#define USBPORT_FLAG_SELECTIVE_SUSPEND  0x00000800
-#define USBPORT_FLAG_DOS_SYMBOLIC_NAME  0x00010000
-#define USBPORT_FLAG_LEGACY_SUPPORT     0x00080000
-#define USBPORT_FLAG_HC_WAKE_SUPPORT    0x00200000
-#define USBPORT_FLAG_DIAGNOSTIC_MODE    0x00800000
-#define USBPORT_FLAG_COMPANION_HC       0x01000000
-#define USBPORT_FLAG_REGISTERED_FDO     0x02000000
-#define USBPORT_FLAG_POWER_AND_CHIRP_OK 0x40000000
-#define USBPORT_FLAG_RH_INIT_CALLBACK   0x80000000
+/* The programming interfaces that the PCI specification has for USB controllers */
+enum
+{
+    USBPORT_PCI_UHCI = 0x00,
+    USBPORT_PCI_OHCI = 0x10,
+    USBPORT_PCI_EHCI = 0x20
+};
 
-/* USBPORT_DEVICE_EXTENSION.MiniPortFlags */
-#define USBPORT_MPFLAG_INTERRUPTS_ENABLED 0x00000001
-#define USBPORT_MPFLAG_SUSPENDED          0x00000002
+/* The first parameter of BUGCODE_USB_DRIVER */
+enum
+{
+    USBPORT_BUGCODE_INTERNAL_ERROR = 1,
+    USBPORT_BUGCODE_DOUBLE_SUBMIT = 2,
+    USBPORT_BUGCODE_MINIPORT = 3,
+    USBPORT_BUGCODE_IRP_PENDING = 4,
+    USBPORT_BUGCODE_ASSERTION = 7
+};
 
-/* USBPORT_DEVICE_EXTENSION.TimerFlags */
-#define USBPORT_TMFLAG_TIMER_QUEUED      0x00000001
-#define USBPORT_TMFLAG_HC_SUSPENDED      0x00000002
-#define USBPORT_TMFLAG_HC_RESUME         0x00000004
-#define USBPORT_TMFLAG_RH_SUSPENDED      0x00000008
-#define USBPORT_TMFLAG_WAKE              0x00000020
-#define USBPORT_TMFLAG_IDLE_QUEUEITEM_ON 0x00000040
+/* USBPORT_InvalidateEndpointHandler: who visits the endpoint */
+enum
+{
+    USBPORT_VISIT_BY_NOBODY,
+    USBPORT_VISIT_BY_THREAD,
+    USBPORT_VISIT_BY_DPC,
+    USBPORT_VISIT_AT_NEXT_FRAME
+};
 
-/* USBPORT_DEVICE_EXTENSION.HcWakeState */
-#define USBPORT_HC_WAKE_IDLE       0
-#define USBPORT_HC_WAKE_ARMED      1
-#define USBPORT_HC_WAKE_CANCELLING 2
-#define USBPORT_HC_WAKE_SENT       3 /* passed down, the IRP can be cancelled */
-#define USBPORT_HC_WAKE_STOPPING   4 /* IoCancelIrp is called for it */
-#define USBPORT_HC_WAKE_HELD       5 /* it ended meanwhile, whoever cancels completes it */
+/* USBPORT_TRANSFER.Direction, 0 without data */
+enum
+{
+    USBPORT_FROM_DEVICE = 1,
+    USBPORT_TO_DEVICE
+};
 
-/* USBPORT_COMMON_DEVICE_EXTENSION.PnpStateFlags */
-#define USBPORT_PNP_STATE_NOT_INIT 0x00000001
-#define USBPORT_PNP_STATE_STARTED  0x00000002
-#define USBPORT_PNP_STATE_FAILED   0x00000004
-#define USBPORT_PNP_STATE_STOPPED  0x00000008
+/* USBPORT_CONTROLLER.HcWakeState */
+enum
+{
+    USBPORT_HC_WAKE_IDLE,
+    USBPORT_HC_WAKE_ARMED,
+    USBPORT_HC_WAKE_CANCELLING,
+    USBPORT_HC_WAKE_SENT,     /* passed down, the IRP can be cancelled */
+    USBPORT_HC_WAKE_STOPPING, /* IoCancelIrp is called for it */
+    USBPORT_HC_WAKE_HELD      /* it ended meanwhile, whoever cancels completes it */
+};
 
-/* USBPORT_DEVICE_HANDLE.Flags */
-#define DEVICE_HANDLE_FLAG_ROOTHUB 0x00000002
-#define DEVICE_HANDLE_FLAG_REMOVED 0x00000008
-#define DEVICE_HANDLE_FLAG_USB2HUB 0x00000010
+/* USBPORT_PNP_OBJECT.PnpStateFlags */
+#define USBPORT_PNP_NEW     (1u << 0)
+#define USBPORT_PNP_STARTED (1u << 1)
+#define USBPORT_PNP_FAILED  (1u << 2)
+#define USBPORT_PNP_STOPPED (1u << 3)
 
-/* USBPORT_PIPE_HANDLE.Flags */
-#define PIPE_HANDLE_FLAG_CLOSED           0x00000001
-#define PIPE_HANDLE_FLAG_NULL_PACKET_SIZE 0x00000002
+/* USBPORT_CONTROLLER.Flags. What the controller is able to do */
+#define USBPORT_HC_COMPANION        (1u << 0)
+#define USBPORT_HC_POLLED           (1u << 1)
+#define USBPORT_HC_MAY_IDLE         (1u << 2)
+#define USBPORT_HC_CAN_WAKE         (1u << 3)
+#define USBPORT_HC_USED_BY_FIRMWARE (1u << 4) /* before the driver came */
+/* What has been set up for it */
+#define USBPORT_HC_LISTED              (1u << 8)
+#define USBPORT_HC_HAS_DOS_NAME        (1u << 9)
+#define USBPORT_HC_INTERRUPT_CONNECTED (1u << 10)
+#define USBPORT_HC_DIAGNOSTICS         (1u << 11)
+/* What it is doing */
+#define USBPORT_HC_STARTED       (1u << 16)
+#define USBPORT_HC_SUSPENDED     (1u << 17)
+#define USBPORT_HC_INTERRUPTS_ON (1u << 18)
+#define USBPORT_HC_PORTS_POWERED (1u << 19) /* and each one belongs to this controller or to its companion */
+#define USBPORT_HC_HUB_WAITS     (1u << 20) /* until that is so */
+#define USBPORT_HC_THREAD_ENDS   (1u << 21)
+
+/* USBPORT_CONTROLLER.MiniPortFlags */
+#define USBPORT_MPFLAG_INTERRUPTS_ENABLED (1u << 0)
+#define USBPORT_MPFLAG_SUSPENDED          (1u << 1)
+
+/* USBPORT_CONTROLLER.TimerFlags */
+#define USBPORT_TIMER_RUNS          (1u << 0)
+#define USBPORT_TIMER_IDLE_QUEUED   (1u << 1)
+#define USBPORT_TIMER_HC_SUSPENDED  (1u << 2)
+#define USBPORT_TIMER_HC_RESUMES    (1u << 3)
+#define USBPORT_TIMER_HUB_SUSPENDED (1u << 4)
+#define USBPORT_TIMER_WAKES         (1u << 5)
+
+/* USBPORT_DEVICE.Flags */
+#define USBPORT_DEVICE_REMOVED  (1u << 0)
+#define USBPORT_DEVICE_ROOT_HUB (1u << 1)
+#define USBPORT_DEVICE_USB2_HUB (1u << 2)
+
+/* USBPORT_PIPE.Flags */
+#define USBPORT_PIPE_CLOSED       (1u << 0)
+#define USBPORT_PIPE_NO_BANDWIDTH (1u << 1) /* its largest packet has no bytes */
 
 /* USBPORT_ENDPOINT.Flags */
-#define ENDPOINT_FLAG_DMA_TYPE      0x00000001
-#define ENDPOINT_FLAG_ROOTHUB_EP0   0x00000002
-#define ENDPOINT_FLAG_NUKE          0x00000008
-#define ENDPOINT_FLAG_QUEUENE_EMPTY 0x00000010
-#define ENDPOINT_FLAG_ABORTING      0x00000020
-#define ENDPOINT_FLAG_OPENED        0x00000200
-#define ENDPOINT_FLAG_CLOSED        0x00000400
-#define ENDPOINT_FLAG_VISIT         0x00000800 /* somebody found the endpoint locked and has to come again */
-#define ENDPOINT_FLAG_TT_BUFFER     0x00001000 /* the translator holds a transaction of a transfer that was taken back */
+#define USBPORT_ENDPOINT_DMA         (1u << 0)
+#define USBPORT_ENDPOINT_HUB_CONTROL (1u << 1)
+#define USBPORT_ENDPOINT_OPENED      (1u << 2)
+#define USBPORT_ENDPOINT_IS_CLOSED   (1u << 3)
+#define USBPORT_ENDPOINT_LOST        (1u << 4) /* the controller knows nothing of it any more */
+#define USBPORT_ENDPOINT_ABORTING    (1u << 5)
+#define USBPORT_ENDPOINT_DRAINED     (1u << 6) /* the next isochronous transfer starts anew */
+#define USBPORT_ENDPOINT_REVISIT     (1u << 7) /* somebody found the endpoint locked and has to come again */
+#define USBPORT_ENDPOINT_TT_BUFFER   (1u << 8) /* the translator holds a transaction of a transfer that was taken back */
 
-/* The UsbdFlags of an URB */
-#define USBD_FLAG_ALLOCATED_MDL      0x00000002
-#define USBD_FLAG_ALLOCATED_TRANSFER 0x00000020
-#define USBD_FLAG_LOCKED_MDL         0x00000080 /* the driver has locked the pages of its MDL */
+/* USBPORT_TRANSFER.Flags. What the transfer is */
+#define USBPORT_TRANSFER_ISO    (1u << 0)
+#define USBPORT_TRANSFER_PARENT (1u << 1)
+#define USBPORT_TRANSFER_PART   (1u << 2)
+#define USBPORT_TRANSFER_DUMP   (1u << 3)
+/* How far it is */
+#define USBPORT_TRANSFER_MAP_QUEUED    (1u << 8) /* TransferLink is on MapTransferList, guarded by MapTransferSpinLock */
+#define USBPORT_TRANSFER_MAPPED        (1u << 9)
+#define USBPORT_TRANSFER_SUBMITTED     (1u << 10)
+#define USBPORT_TRANSFER_COMPLETED_BIT 11
+#define USBPORT_TRANSFER_COMPLETED     (1u << USBPORT_TRANSFER_COMPLETED_BIT)
+/* Why it ends early */
+#define USBPORT_TRANSFER_CANCELLED   (1u << 16)
+#define USBPORT_TRANSFER_ABORTED     (1u << 17)
+#define USBPORT_TRANSFER_TIMED_OUT   (1u << 18)
+#define USBPORT_TRANSFER_DEVICE_GONE (1u << 19)
 
-/* USBPORT_TRANSFER.Flags */
-#define TRANSFER_FLAG_CANCELED      0x00000001
-#define TRANSFER_FLAG_DMA_MAPPED    0x00000002
-#define TRANSFER_FLAG_SUBMITED      0x00000008
-#define TRANSFER_FLAG_ABORTED       0x00000010
-#define TRANSFER_FLAG_ISO           0x00000020
-#define TRANSFER_FLAG_DEVICE_GONE   0x00000080
-#define TRANSFER_FLAG_SPLITED       0x00000100
-#define TRANSFER_FLAG_COMPLETED     0x00000200
-#define TRANSFER_FLAG_COMPLETED_BIT 9
-#define TRANSFER_FLAG_PARENT        0x00000400
-#define TRANSFER_FLAG_DUMP          0x00004000
-#define TRANSFER_FLAG_TIMED_OUT     0x00008000
-#define TRANSFER_FLAG_MAP_QUEUED    0x00010000 /* TransferLink is on MapTransferList, guarded by MapTransferSpinLock */
+/* The UsbdFlags of an URB: what the driver has to give back with it. Drivers send URBs whose field was never set to 0 */
+#define USBPORT_URB_OWN_MDL      0x00000002
+#define USBPORT_URB_HAS_TRANSFER 0x00000020
+#define USBPORT_URB_LOCKED_MDL   0x00000080 /* the pages of the MDL that came with the URB */
 
 #if defined(_MSC_VER)
 #define USBPORT_RETURN_ADDRESS() _ReturnAddress()
@@ -185,3 +191,4 @@
 #include "porttypes.h"
 #include "ttbudget.h"
 #include "portfuncs.h"
+#include "helpers.h"

@@ -49,13 +49,13 @@ USBPORT_GetPortSpeed(
 static
 BOOLEAN
 USBPORT_ResetInMiniport(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
-    _In_opt_ PUSBPORT_DEVICE_HANDLE HubDeviceHandle,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
+    _In_opt_ PUSBPORT_DEVICE ParentHub,
     _In_ USHORT Port)
 {
     PUSBPORT_REGISTRATION_PACKET Packet = &FdoExtension->MiniPortInterface->Packet;
 
-    if (!Packet->ResetDevice || !HubDeviceHandle || !HubDeviceHandle->IsRootHub)
+    if (!Packet->ResetDevice || !ParentHub || !ParentHub->IsRootHub)
         return TRUE;
 
     return Packet->ResetDevice(FdoExtension->MiniPortExt, Port) == MP_STATUS_SUCCESS;
@@ -66,24 +66,24 @@ static
 NTSTATUS
 USBPORT_AddNewDevice(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_DEVICE_HANDLE HubDeviceHandle,
+    _In_ PUSBPORT_DEVICE ParentHub,
     _In_ USHORT PortStatus,
     _In_ USHORT Port,
-    _Out_ PUSBPORT_DEVICE_HANDLE *NewDeviceHandle)
+    _Out_ PUSBPORT_DEVICE *NewDeviceHandle)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PUSBPORT_REGISTRATION_PACKET Packet = &FdoExtension->MiniPortInterface->Packet;
-    PUSBPORT_DEVICE_HANDLE DeviceHandle, TtHubDeviceHandle;
+    PUSBPORT_DEVICE DeviceHandle, TtHubDeviceHandle;
     PUSB_ENDPOINT_DESCRIPTOR Descriptor;
     USHORT TtPort = Port;
     NTSTATUS Status;
 
     *NewDeviceHandle = NULL;
 
-    if (!USBPORT_ValidateDeviceHandle(FdoDevice, HubDeviceHandle))
+    if (!USBPORT_ValidateDeviceHandle(FdoDevice, ParentHub))
         return STATUS_DEVICE_NOT_CONNECTED;
 
-    if (!USBPORT_ResetInMiniport(FdoExtension, HubDeviceHandle, Port))
+    if (!USBPORT_ResetInMiniport(FdoExtension, ParentHub, Port))
         return STATUS_DEVICE_DATA_ERROR;
 
     DeviceHandle = ExAllocatePoolWithTag(NonPagedPool, sizeof(*DeviceHandle), USB_PORT_TAG);
@@ -91,15 +91,15 @@ USBPORT_AddNewDevice(
         return STATUS_INSUFFICIENT_RESOURCES;
 
     RtlZeroMemory(DeviceHandle, sizeof(*DeviceHandle));
-    InitializeListHead(&DeviceHandle->PipeHandleList);
+    InitializeListHead(&DeviceHandle->OpenPipes);
     InitializeListHead(&DeviceHandle->TtList);
-    DeviceHandle->HubDeviceHandle = HubDeviceHandle;
+    DeviceHandle->ParentHub = ParentHub;
     DeviceHandle->PortNumber = Port;
     DeviceHandle->DeviceSpeed = USBPORT_GetPortSpeed(Packet, PortStatus);
 
     /* A controller without this flag looks after the translators itself */
     if ((Packet->MiniPortFlags & USB_MINIPORT_FLAGS_USB2) && DeviceHandle->DeviceSpeed < UsbHighSpeed)
-        DeviceHandle->TtExtension = USBPORT_GetTt(FdoDevice, HubDeviceHandle, &TtPort, &TtHubDeviceHandle);
+        DeviceHandle->TtExtension = USBPORT_GetTt(FdoDevice, ParentHub, &TtPort, &TtHubDeviceHandle);
 
     Descriptor = &DeviceHandle->PipeHandle.EndpointDescriptor;
     Descriptor->bLength = sizeof(*Descriptor);
@@ -130,7 +130,7 @@ USBPORT_AddNewDevice(
 static
 USHORT
 USBPORT_GetControlPacketSize(
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle)
+    _In_ PUSBPORT_DEVICE DeviceHandle)
 {
     PUSB_DEVICE_DESCRIPTOR Descriptor = &DeviceHandle->DeviceDescriptor;
     UCHAR Size = Descriptor->bMaxPacketSize0;
@@ -152,7 +152,7 @@ static
 VOID
 USBPORT_DropNewDevice(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle)
+    _In_ PUSBPORT_DEVICE DeviceHandle)
 {
     PUSB_DEVICE_DESCRIPTOR Descriptor = &DeviceHandle->DeviceDescriptor;
 
@@ -172,13 +172,13 @@ NTAPI
 USBPORT_CreateDevice(
     _Out_ PUSB_DEVICE_HANDLE *UsbdDeviceHandle,
     _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_DEVICE_HANDLE HubDeviceHandle,
+    _In_ PUSBPORT_DEVICE ParentHub,
     _In_ USHORT PortStatus,
     _In_ USHORT Port)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     ULONG Length = USBPORT_FIRST_DESCRIPTOR_LENGTH;
-    PUSBPORT_DEVICE_HANDLE DeviceHandle;
+    PUSBPORT_DEVICE DeviceHandle;
     USHORT PacketSize;
     NTSTATUS Status;
 
@@ -187,7 +187,7 @@ USBPORT_CreateDevice(
     /* The hub and its transaction translators stay until this is given back */
     KeWaitForSingleObject(&FdoExtension->DeviceSemaphore, Executive, KernelMode, FALSE, NULL);
 
-    Status = USBPORT_AddNewDevice(FdoDevice, HubDeviceHandle, PortStatus, Port, &DeviceHandle);
+    Status = USBPORT_AddNewDevice(FdoDevice, ParentHub, PortStatus, Port, &DeviceHandle);
     if (NT_SUCCESS(Status))
     {
         /* An error after the last byte does not matter here, and what has not arrived is 0 */
@@ -220,14 +220,14 @@ static
 NTSTATUS
 USBPORT_AddressDevice(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _Inout_ PUSBPORT_DEVICE_HANDLE DeviceHandle)
+    _Inout_ PUSBPORT_DEVICE DeviceHandle)
 {
     PUSBPORT_ENDPOINT Endpoint = DeviceHandle->PipeHandle.Endpoint;
     USB_DEFAULT_PIPE_SETUP_PACKET SetupPacket;
     USHORT DeviceAddress;
     NTSTATUS Status;
 
-    if (!USBPORT_ResetInMiniport(FdoDevice->DeviceExtension, DeviceHandle->HubDeviceHandle, DeviceHandle->PortNumber))
+    if (!USBPORT_ResetInMiniport(FdoDevice->DeviceExtension, DeviceHandle->ParentHub, DeviceHandle->PortNumber))
         return STATUS_DEVICE_DATA_ERROR;
 
     DeviceAddress = USBPORT_AllocateUsbAddress(FdoDevice);
@@ -262,7 +262,7 @@ static
 BOOLEAN
 USBPORT_ReadDeviceDescriptor(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _Inout_ PUSBPORT_DEVICE_HANDLE DeviceHandle)
+    _Inout_ PUSBPORT_DEVICE DeviceHandle)
 {
     ULONG Attempts = DeviceHandle->DeviceSpeed == UsbSuperSpeed ? USBPORT_SUPERSPEED_ATTEMPTS : 1;
     NTSTATUS Status;
@@ -290,10 +290,10 @@ USBPORT_ReadDeviceDescriptor(
 NTSTATUS
 NTAPI
 USBPORT_InitializeDevice(
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle,
+    _In_ PUSBPORT_DEVICE DeviceHandle,
     _In_ PDEVICE_OBJECT FdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     NTSTATUS Status;
 
     KeWaitForSingleObject(&FdoExtension->DeviceSemaphore, Executive, KernelMode, FALSE, NULL);
@@ -313,7 +313,7 @@ USBPORT_InitializeDevice(
         if (DeviceHandle->DeviceSpeed == UsbHighSpeed &&
             DeviceHandle->DeviceDescriptor.bDeviceClass == USB_DEVICE_CLASS_HUB)
         {
-            DeviceHandle->Flags |= DEVICE_HANDLE_FLAG_USB2HUB;
+            DeviceHandle->Flags |= USBPORT_DEVICE_USB2_HUB;
         }
 
         if (DeviceHandle->DeviceSpeed == UsbSuperSpeed)

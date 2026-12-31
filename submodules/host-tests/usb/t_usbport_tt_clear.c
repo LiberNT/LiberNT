@@ -11,9 +11,9 @@
 #define HUB_ADDRESS 9
 #define MAX_REQUESTS 16
 
-static PUSBPORT_DEVICE_EXTENSION Extension = &Controller.Extension;
-static USBPORT_DEVICE_HANDLE RootHubDevice, Hub, InnerHub, Device;
-static USBPORT_PIPE_HANDLE Pipes[3];
+static PUSBPORT_CONTROLLER Extension = &Controller.Extension;
+static USBPORT_DEVICE RootHubDevice, Hub, InnerHub, Device;
+static USBPORT_PIPE Pipes[3];
 static PUSBPORT_ENDPOINT Endpoints[3];
 static USB2_TT_EXTENSION Tt;
 
@@ -29,7 +29,7 @@ static PWORK Queued;
 static ULONG WorkItems, WorkRuns;
 static struct
 {
-    PUSBPORT_DEVICE_HANDLE Hub;
+    PUSBPORT_DEVICE Hub;
     USB_DEFAULT_PIPE_SETUP_PACKET Packet;
 } Requests[MAX_REQUESTS];
 static ULONG RequestCount, FailedRequest;
@@ -105,11 +105,11 @@ NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPRO
     return STATUS_SUCCESS;
 }
 
-NTSTATUS NTAPI USBPORT_SendSetupPacket(PUSBPORT_DEVICE_HANDLE DeviceHandle, PDEVICE_OBJECT FdoDevice, PUSB_DEFAULT_PIPE_SETUP_PACKET SetupPacket,
+NTSTATUS NTAPI USBPORT_SendSetupPacket(PUSBPORT_DEVICE DeviceHandle, PDEVICE_OBJECT FdoDevice, PUSB_DEFAULT_PIPE_SETUP_PACKET SetupPacket,
                                        PVOID Buffer, ULONG Length, PULONG TransferedLen, PUSBD_STATUS pUSBDStatus)
 {
     HOST_CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL && !HeldCount && FdoDevice == &Fdo && !Buffer && !Length);
-    HOST_CHECK_MSG(DeviceHandle->DeviceHandleLock > 0, "the hub can be removed while it is asked");
+    HOST_CHECK_MSG(DeviceHandle->DeviceUsers > 0, "the hub can be removed while it is asked");
     if (RequestCount == MAX_REQUESTS)
         HostFail("too many requests");
     Requests[RequestCount].Hub = DeviceHandle;
@@ -131,7 +131,7 @@ static VOID Discard(VOID)
     for (i = 0; i < RTL_NUMBER_OF(Endpoints); i++)
     {
         if (Endpoints[i])
-            USBPORT_FreeCommonBuffer(&Fdo, Endpoints[i]->HeaderBuffer);
+            USBPORT_FreeCommonBuffer(&Fdo, Endpoints[i]->DmaBlock);
         Endpoints[i] = NULL;
     }
 }
@@ -149,11 +149,11 @@ static VOID Start(UCHAR Type, UCHAR Address, USHORT DeviceAddress, USHORT TtNumb
     InitDevice(&RootHubDevice, UsbHighSpeed, 1);
     RootHubDevice.IsRootHub = TRUE;
     InitDevice(&Hub, UsbHighSpeed, HUB_ADDRESS);
-    Hub.HubDeviceHandle = &RootHubDevice;
+    Hub.ParentHub = &RootHubDevice;
     InitDevice(&InnerHub, UsbFullSpeed, HUB_ADDRESS + 1);
-    InnerHub.HubDeviceHandle = &Hub;
+    InnerHub.ParentHub = &Hub;
     InitDevice(&Device, UsbFullSpeed, DeviceAddress);
-    Device.HubDeviceHandle = &InnerHub;
+    Device.ParentHub = &InnerHub;
     memset(&Tt, 0, sizeof(Tt));
     Tt.DeviceAddress = HUB_ADDRESS;
     Tt.TtNumber = TtNumber;
@@ -163,7 +163,7 @@ static VOID Start(UCHAR Type, UCHAR Address, USHORT DeviceAddress, USHORT TtNumb
         Endpoints[i] = OpenEndpointOf(&Device, &Pipes[i]);
         Endpoints[i]->EndpointProperties.DeviceAddress = DeviceAddress;
         Endpoints[i]->TtExtension = &Tt;
-        Endpoints[i]->WorkerLink.Flink = NULL;
+        Endpoints[i]->VisitLink.Flink = NULL;
     }
     WorkItems = WorkRuns = RequestCount = 0;
     FailedRequest = MAXULONG;
@@ -191,7 +191,7 @@ static BOOLEAN Queue(PUSBPORT_ENDPOINT Endpoint)
 static VOID CheckReleased(PUSBPORT_ENDPOINT Endpoint, const char *Name)
 {
     HOST_CHECK_MSG(Endpoint->LockCounter == -1, "%s: the endpoint stays locked", Name);
-    HOST_CHECK_MSG(Endpoint->WorkerLink.Flink != NULL, "%s: the endpoint is not visited", Name);
+    HOST_CHECK_MSG(Endpoint->VisitLink.Flink != NULL, "%s: the endpoint is not visited", Name);
 }
 
 static VOID Stop(VOID)
@@ -201,7 +201,7 @@ static VOID Stop(VOID)
     USBPORT_StopTtClear(Extension);
     USBPORT_StopTtClear(Extension);
     HOST_CHECK_MSG(!WorkItems, "%u work items are left", (unsigned)WorkItems);
-    HOST_CHECK(!Hub.DeviceHandleLock && !InnerHub.DeviceHandleLock && !Device.DeviceHandleLock);
+    HOST_CHECK(!Hub.DeviceUsers && !InnerHub.DeviceUsers && !Device.DeviceUsers);
     for (i = 0; i < RTL_NUMBER_OF(Endpoints); i++)
         HOST_CHECK(Endpoints[i]->LockCounter == -1);
 }
@@ -217,7 +217,7 @@ static VOID TestRequest(UCHAR Type, UCHAR Address, USHORT DeviceAddress, USHORT 
              (int)Failure);
     Start(Type, Address, DeviceAddress, TtNumber);
     FailedRequest = Failure;
-    HOST_CHECK(Queue(Endpoints[0]) && Endpoints[0]->LockCounter == 0 && Hub.DeviceHandleLock == 1 && !RequestCount);
+    HOST_CHECK(Queue(Endpoints[0]) && Endpoints[0]->LockCounter == 0 && Hub.DeviceUsers == 1 && !RequestCount);
     HOST_CHECK(RunWork() == 1);
 
     if (Type != USB_ENDPOINT_TYPE_CONTROL)
@@ -274,7 +274,7 @@ static VOID TestHubs(VOID)
 {
     Start(USB_ENDPOINT_TYPE_BULK, 0x81, 2, 1);
     Tt.DeviceAddress = HUB_ADDRESS + 1;
-    HOST_CHECK(Queue(Endpoints[0]) && InnerHub.DeviceHandleLock == 1 && !Hub.DeviceHandleLock);
+    HOST_CHECK(Queue(Endpoints[0]) && InnerHub.DeviceUsers == 1 && !Hub.DeviceUsers);
     HOST_CHECK(RunWork() == 1 && Requests[0].Hub == &InnerHub);
     Stop();
 
@@ -284,13 +284,13 @@ static VOID TestHubs(VOID)
     Tt.DeviceAddress = 77;
     TestRefused("a hub that is not above the device");
     Tt.DeviceAddress = HUB_ADDRESS;
-    Hub.Flags = DEVICE_HANDLE_FLAG_REMOVED;
+    Hub.Flags = USBPORT_DEVICE_REMOVED;
     TestRefused("a removed hub");
     Hub.Flags = 0;
-    Hub.DeviceHandleLock = -1;
+    Hub.DeviceUsers = -1;
     TestRefused("a hub that is being removed");
-    HOST_CHECK(Hub.DeviceHandleLock == -1);
-    Hub.DeviceHandleLock = 0;
+    HOST_CHECK(Hub.DeviceUsers == -1);
+    Hub.DeviceUsers = 0;
     Endpoints[0]->TtExtension = NULL;
     TestRefused("no translator");
     Endpoints[0]->TtExtension = &Tt;
@@ -318,13 +318,13 @@ static VOID TestGone(VOID)
         Start(USB_ENDPOINT_TYPE_CONTROL, 0, 2, 1);
         HOST_CHECK(Queue(Endpoints[0]));
         if (i == 0)
-            Hub.Flags = DEVICE_HANDLE_FLAG_REMOVED;
+            Hub.Flags = USBPORT_DEVICE_REMOVED;
         else if (i == 1)
             Tt.Flags = USB2_TT_EXTENSION_FLAG_DELETED;
         else if (i == 2)
-            Endpoints[0]->Flags |= ENDPOINT_FLAG_NUKE;
+            Endpoints[0]->Flags |= USBPORT_ENDPOINT_LOST;
         else if (i == 3)
-            Endpoints[0]->Flags |= ENDPOINT_FLAG_CLOSED;
+            Endpoints[0]->Flags |= USBPORT_ENDPOINT_IS_CLOSED;
         else
             MiniportStatus = USBPORT_ENDPOINT_RUN;
         HOST_CHECK(RunWork() == 1);
@@ -382,7 +382,7 @@ static VOID TestQueue(VOID)
     ULONG i;
 
     Start(USB_ENDPOINT_TYPE_BULK, 0x81, 2, 1);
-    HOST_CHECK(Queue(Endpoints[0]) && Queue(Endpoints[1]) && Queue(Endpoints[2]) && Hub.DeviceHandleLock == 3);
+    HOST_CHECK(Queue(Endpoints[0]) && Queue(Endpoints[1]) && Queue(Endpoints[2]) && Hub.DeviceUsers == 3);
     HOST_CHECK_MSG(RunWork() == 1 && RequestCount == 3, "%u requests", (unsigned)RequestCount);
     for (i = 0; i < RequestCount; i++)
         HOST_CHECK_MSG((Requests[i].Packet.wValue.W & 0xF) == i + 1, "request %u is for endpoint %u", (unsigned)i, Requests[i].Packet.wValue.W & 0xF);
@@ -472,14 +472,14 @@ static VOID TestClose(VOID)
         }
         else if (i == 5)
         {
-            Hub.Flags = DEVICE_HANDLE_FLAG_REMOVED;
+            Hub.Flags = USBPORT_DEVICE_REMOVED;
         }
         RequestHook = NoteState;
         StateAtRequest = USBPORT_ENDPOINT_ACTIVE;
         USBPORT_ClosePipe(&Device, &Fdo, &Pipes[0]);
         HOST_CHECK_MSG(RequestCount == Cases[i].Requests, "%s: %u requests to the hub", Cases[i].Name, (unsigned)RequestCount);
         HOST_CHECK_MSG(StateAtRequest == USBPORT_ENDPOINT_ACTIVE, "%s: the endpoint is removed first", Cases[i].Name);
-        HOST_CHECK(Endpoints[0]->StateNext == USBPORT_ENDPOINT_REMOVE && !Endpoints[0]->DeviceHandle && !Hub.DeviceHandleLock);
+        HOST_CHECK(Endpoints[0]->StateNext == USBPORT_ENDPOINT_REMOVE && !Endpoints[0]->DeviceHandle && !Hub.DeviceUsers);
         RequestHook = NULL;
         Stop();
     }

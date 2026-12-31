@@ -21,7 +21,7 @@ NTSTATUS
 USBPORT_StartTtClear(
     _In_ PDEVICE_OBJECT FdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PUSBPORT_TT_CLEAR_QUEUE Queue = &FdoExtension->TtClear;
 
     ASSERT(!Queue->WorkItem);
@@ -40,7 +40,7 @@ USBPORT_StartTtClear(
 /* What is queued is still cleared, everything after that is refused */
 VOID
 USBPORT_StopTtClear(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension)
+    _In_ PUSBPORT_CONTROLLER FdoExtension)
 {
     PUSBPORT_TT_CLEAR_QUEUE Queue = &FdoExtension->TtClear;
 
@@ -57,7 +57,7 @@ static
 NTSTATUS
 USBPORT_SendClearTtBuffer(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_DEVICE_HANDLE HubDeviceHandle,
+    _In_ PUSBPORT_DEVICE ParentHub,
     _In_ USHORT Buffer,
     _In_ USHORT TtPort)
 {
@@ -71,14 +71,14 @@ USBPORT_SendClearTtBuffer(
     SetupPacket.wValue.W = Buffer;
     SetupPacket.wIndex.W = TtPort;
 
-    return USBPORT_SendSetupPacket(HubDeviceHandle, FdoDevice, &SetupPacket, NULL, 0, NULL, NULL);
+    return USBPORT_SendSetupPacket(ParentHub, FdoDevice, &SetupPacket, NULL, 0, NULL, NULL);
 }
 
 static
 VOID
 USBPORT_ClearTtBuffers(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_DEVICE_HANDLE HubDeviceHandle,
+    _In_ PUSBPORT_DEVICE ParentHub,
     _In_ PUSBPORT_ENDPOINT Endpoint)
 {
     PUSBPORT_ENDPOINT_PROPERTIES Properties = &Endpoint->EndpointProperties;
@@ -86,7 +86,7 @@ USBPORT_ClearTtBuffers(
     USHORT Buffer;
 
     if (!TtExtension || !TtExtension->TtNumber || (TtExtension->Flags & USB2_TT_EXTENSION_FLAG_DELETED) ||
-        (HubDeviceHandle->Flags & DEVICE_HANDLE_FLAG_REMOVED))
+        (ParentHub->Flags & USBPORT_DEVICE_REMOVED))
     {
         return;
     }
@@ -101,7 +101,7 @@ USBPORT_ClearTtBuffers(
         Buffer |= USB_ENDPOINT_TYPE_BULK << TT_BUFFER_TYPE_SHIFT;
     }
     else if (!NT_SUCCESS(USBPORT_SendClearTtBuffer(FdoDevice,
-                                                   HubDeviceHandle,
+                                                   ParentHub,
                                                    Buffer ^ TT_BUFFER_DIRECTION_IN,
                                                    TtExtension->TtNumber)))
     {
@@ -109,14 +109,14 @@ USBPORT_ClearTtBuffers(
         return;
     }
 
-    USBPORT_SendClearTtBuffer(FdoDevice, HubDeviceHandle, Buffer, TtExtension->TtNumber);
+    USBPORT_SendClearTtBuffer(FdoDevice, ParentHub, Buffer, TtExtension->TtNumber);
 }
 
 /* The endpoint goes on, whether the hub has cleared the buffers or not */
 static
 VOID
 USBPORT_ResumeEndpoint(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _In_ PUSBPORT_ENDPOINT Endpoint)
 {
     PUSBPORT_REGISTRATION_PACKET Packet = &FdoExtension->MiniPortInterface->Packet;
@@ -140,9 +140,9 @@ USBPORT_TtClearWorker(
     _In_ PDEVICE_OBJECT FdoDevice,
     _In_opt_ PVOID Context)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PUSBPORT_TT_CLEAR_QUEUE Queue = &FdoExtension->TtClear;
-    PUSBPORT_DEVICE_HANDLE HubDeviceHandle;
+    PUSBPORT_DEVICE ParentHub;
     PUSBPORT_ENDPOINT Endpoint;
     BOOLEAN IsLast;
     KIRQL OldIrql;
@@ -153,18 +153,18 @@ USBPORT_TtClearWorker(
     {
         /* Whoever adds to a queue that is not empty does not start another worker, so the endpoint stays on it */
         Endpoint = CONTAINING_RECORD(Queue->Endpoints.Flink, USBPORT_ENDPOINT, TtClearLink);
-        HubDeviceHandle = Endpoint->TtClearHub;
+        ParentHub = Endpoint->TtClearHub;
 
-        USBPORT_ClearTtBuffers(FdoDevice, HubDeviceHandle, Endpoint);
+        USBPORT_ClearTtBuffers(FdoDevice, ParentHub, Endpoint);
         USBPORT_ResumeEndpoint(FdoExtension, Endpoint);
-        InterlockedDecrement(&HubDeviceHandle->DeviceHandleLock);
+        InterlockedDecrement(&ParentHub->DeviceUsers);
 
         KeAcquireSpinLock(&Queue->Lock, &OldIrql);
         RemoveEntryList(&Endpoint->TtClearLink);
         IsLast = IsListEmpty(&Queue->Endpoints);
         KeReleaseSpinLock(&Queue->Lock, OldIrql);
 
-        USBPORT_InvalidateEndpointHandler(FdoDevice, Endpoint, INVALIDATE_ENDPOINT_WORKER_THREAD);
+        USBPORT_InvalidateEndpointHandler(FdoDevice, Endpoint, USBPORT_VISIT_BY_THREAD);
         USBPORT_ReleaseEndpointLock(Endpoint);
 
         /* Nothing of the queue is used after the last one, a stop and a new start can follow at once */
@@ -173,36 +173,36 @@ USBPORT_TtClearWorker(
     while (!IsLast);
 }
 
-/* The removal of a device waits for whoever holds it, DeviceHandleSpinLock keeps it on the way from its child */
+/* The removal of a device waits for whoever holds it, DeviceListLock keeps it on the way from its child */
 static
-PUSBPORT_DEVICE_HANDLE
+PUSBPORT_DEVICE
 USBPORT_HoldTtHub(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _In_ PUSBPORT_ENDPOINT Endpoint)
 {
-    PUSBPORT_DEVICE_HANDLE HubDeviceHandle;
+    PUSBPORT_DEVICE ParentHub;
 
     if (!Endpoint->DeviceHandle || !Endpoint->TtExtension)
         return NULL;
 
-    KeAcquireSpinLockAtDpcLevel(&FdoExtension->DeviceHandleSpinLock);
+    KeAcquireSpinLockAtDpcLevel(&FdoExtension->DeviceListLock);
 
-    HubDeviceHandle = Endpoint->DeviceHandle->HubDeviceHandle;
-    while (HubDeviceHandle && HubDeviceHandle->DeviceAddress != Endpoint->TtExtension->DeviceAddress)
-        HubDeviceHandle = HubDeviceHandle->HubDeviceHandle;
+    ParentHub = Endpoint->DeviceHandle->ParentHub;
+    while (ParentHub && ParentHub->DeviceAddress != Endpoint->TtExtension->DeviceAddress)
+        ParentHub = ParentHub->ParentHub;
 
-    if (HubDeviceHandle && (HubDeviceHandle->IsRootHub || (HubDeviceHandle->Flags & DEVICE_HANDLE_FLAG_REMOVED)))
-        HubDeviceHandle = NULL;
+    if (ParentHub && (ParentHub->IsRootHub || (ParentHub->Flags & USBPORT_DEVICE_REMOVED)))
+        ParentHub = NULL;
 
-    if (HubDeviceHandle && InterlockedIncrement(&HubDeviceHandle->DeviceHandleLock) <= 0)
+    if (ParentHub && InterlockedIncrement(&ParentHub->DeviceUsers) <= 0)
     {
-        InterlockedDecrement(&HubDeviceHandle->DeviceHandleLock);
-        HubDeviceHandle = NULL;
+        InterlockedDecrement(&ParentHub->DeviceUsers);
+        ParentHub = NULL;
     }
 
-    KeReleaseSpinLockFromDpcLevel(&FdoExtension->DeviceHandleSpinLock);
+    KeReleaseSpinLockFromDpcLevel(&FdoExtension->DeviceListLock);
 
-    return HubDeviceHandle;
+    return ParentHub;
 }
 
 /* The caller holds the endpoint. When this returns TRUE, it is released after its buffers have been cleared. */
@@ -212,7 +212,7 @@ USBPORT_QueueTtClear(
     _In_ PUSBPORT_ENDPOINT Endpoint)
 {
     PDEVICE_OBJECT FdoDevice = Endpoint->FdoDevice;
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PUSBPORT_TT_CLEAR_QUEUE Queue = &FdoExtension->TtClear;
     BOOLEAN IsFirst;
 
@@ -263,19 +263,19 @@ USBPORT_ClearTtOfEndpoint(
     _In_ PDEVICE_OBJECT FdoDevice,
     _In_ PUSBPORT_ENDPOINT Endpoint)
 {
-    PUSBPORT_DEVICE_HANDLE HubDeviceHandle;
+    PUSBPORT_DEVICE ParentHub;
     KIRQL OldIrql;
 
     if (!USBPORT_HasTtBuffer(Endpoint))
         return;
 
     KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
-    HubDeviceHandle = USBPORT_HoldTtHub(FdoDevice->DeviceExtension, Endpoint);
+    ParentHub = USBPORT_HoldTtHub(FdoDevice->DeviceExtension, Endpoint);
     KeLowerIrql(OldIrql);
 
-    if (!HubDeviceHandle)
+    if (!ParentHub)
         return;
 
-    USBPORT_ClearTtBuffers(FdoDevice, HubDeviceHandle, Endpoint);
-    InterlockedDecrement(&HubDeviceHandle->DeviceHandleLock);
+    USBPORT_ClearTtBuffers(FdoDevice, ParentHub, Endpoint);
+    InterlockedDecrement(&ParentHub->DeviceUsers);
 }

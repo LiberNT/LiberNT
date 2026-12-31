@@ -10,8 +10,8 @@
 
 #define USB3_FLAGS (USB_MINIPORT_FLAGS_USB3 | USB_MINIPORT_FLAGS_CLOSE_AT_PASSIVE)
 
-static USBPORT_DEVICE_HANDLE Device;
-static USBPORT_PIPE_HANDLE Pipe;
+static USBPORT_DEVICE Device;
+static USBPORT_PIPE Pipe;
 static PUSBPORT_ENDPOINT Endpoint;
 
 static VOID Open(ULONG MiniportFlags)
@@ -34,7 +34,7 @@ static VOID Close(const char *Name)
         NextFrame();
         USBPORT_WorkerThreadHandler(&Fdo);
     }
-    HOST_CHECK_MSG(!PoolBlocks && !Buffers && IsListEmpty(&Controller.Extension.EpStateChangeList),
+    HOST_CHECK_MSG(!PoolBlocks && !Buffers && IsListEmpty(&Controller.Extension.ChangingEndpoints),
                    "%s: %u blocks and %u buffers are left", Name, (unsigned)PoolBlocks, (unsigned)Buffers);
 }
 
@@ -65,9 +65,9 @@ static VOID TestReopen(VOID)
         CHECK_CALLS("remove close-last query open activate ", Cases[i].Name);
         HOST_CHECK(((PULONG)(Endpoint + 1))[1] == 0 && ((PULONG)(Endpoint + 1))[MINIPORT_ENDPOINT_SIZE / 4 - 1] == 0);
         HOST_CHECK(Endpoint->LockCounter == -1 && StateOf(Endpoint) == USBPORT_ENDPOINT_ACTIVE && Buffers == 1);
-        HOST_CHECK(Endpoint->EndpointProperties.BufferVA == Endpoint->HeaderBuffer->VirtualAddress);
+        HOST_CHECK(Endpoint->EndpointProperties.BufferVA == Endpoint->DmaBlock->VirtualAddress);
         HOST_CHECK(Endpoint->EndpointProperties.Reserved3 == USBPORT_EP_LPM_VALID);
-        HOST_CHECK((Endpoint->Flags & (ENDPOINT_FLAG_OPENED | ENDPOINT_FLAG_CLOSED | ENDPOINT_FLAG_NUKE)) == ENDPOINT_FLAG_OPENED);
+        HOST_CHECK((Endpoint->Flags & (USBPORT_ENDPOINT_OPENED | USBPORT_ENDPOINT_IS_CLOSED | USBPORT_ENDPOINT_LOST)) == USBPORT_ENDPOINT_OPENED);
         Close(Cases[i].Name);
     }
 
@@ -109,7 +109,7 @@ static VOID TestWaits(VOID)
     WaitHook = NoChange;
     HOST_CHECK(USBPORT_ReopenPipe(&Fdo, Endpoint) == STATUS_IO_TIMEOUT && Waits == 1000 && Endpoint->LockCounter == -1);
     CHECK_CALLS("remove ", "an endpoint that stays in the schedule");
-    HOST_CHECK((Endpoint->Flags & ENDPOINT_FLAG_OPENED) && Buffers == 1);
+    HOST_CHECK((Endpoint->Flags & USBPORT_ENDPOINT_OPENED) && Buffers == 1);
     StateNeverChanges = FALSE;
     WaitHook = NULL;
     Close("an endpoint that stays in the schedule");
@@ -142,12 +142,12 @@ static VOID TestNotReopened(ULONG MiniportFlags, MPSTATUS Answer, BOOLEAN NoBuff
     Transfer->Endpoint = Endpoint;
     Transfer->FdoDevice = &Fdo;
     Transfer->Urb = &Urb;
-    Transfer->Flags = TRANSFER_FLAG_ABORTED;
+    Transfer->Flags = USBPORT_TRANSFER_ABORTED;
     Urb.UrbHeader.UsbdDeviceHandle = &Device;
     Urb.UrbHeader.Function = URB_FUNCTION_CONTROL_TRANSFER;
     Urb.UrbControlTransfer.hca.Reserved8[0] = Transfer;
     InsertTailList(&Endpoint->TransferList, &Transfer->TransferLink);
-    USBPORT_InvalidateEndpointHandler(&Fdo, Endpoint, INVALIDATE_ENDPOINT_ONLY);
+    USBPORT_InvalidateEndpointHandler(&Fdo, Endpoint, USBPORT_VISIT_BY_NOBODY);
     USBPORT_WorkerThreadHandler(&Fdo);
     NextFrame();
     USBPORT_WorkerThreadHandler(&Fdo);
@@ -166,7 +166,7 @@ static VOID TestLost(ULONG MiniportFlags, const char *Name)
 
     Open(MiniportFlags);
     KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
-    USBPORT_NukeAllEndpoints(&Fdo);
+    USBPORT_LoseEndpoints(&Fdo);
     KeLowerIrql(OldIrql);
     Status = USBPORT_ReopenPipe(&Fdo, Endpoint);
     HOST_CHECK_MSG(Status == STATUS_DEVICE_NOT_CONNECTED, "%s: 0x%x", Name, (unsigned)Status);

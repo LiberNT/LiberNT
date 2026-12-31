@@ -42,7 +42,7 @@ USBPORT_CrossesPageInPacket(
 static
 BOOLEAN
 USBPORT_NeedsBounceBuffer(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _In_ PUSBPORT_TRANSFER Transfer)
 {
     ULONG Version = FdoExtension->MiniPortInterface->Packet.MiniPortVersion;
@@ -52,14 +52,14 @@ USBPORT_NeedsBounceBuffer(
     PMDL Mdl = Transfer->TransferBufferMDL;
     ULONG PageCount;
 
-    if (!Length || !Mdl || (Transfer->Flags & TRANSFER_FLAG_ISO) || !(Endpoint->Flags & ENDPOINT_FLAG_DMA_TYPE))
+    if (!Length || !Mdl || (Transfer->Flags & USBPORT_TRANSFER_ISO) || !(Endpoint->Flags & USBPORT_ENDPOINT_DMA))
         return FALSE;
 
     /* It reaches all memory, but what it writes can share a cache line with the client's other data */
     if (Version == USB_MINIPORT_VERSION_XHCI)
     {
         return Endpoint->EndpointProperties.TransferType == USBPORT_TRANSFER_TYPE_CONTROL &&
-               Transfer->Direction == USBPORT_DMA_DIRECTION_FROM_DEVICE &&
+               Transfer->Direction == USBPORT_FROM_DEVICE &&
                DmaAdapter->DmaOperations->GetDmaAlignment(DmaAdapter) > 1;
     }
 
@@ -75,9 +75,9 @@ BOOLEAN
 USBPORT_SetUpBounceBuffer(
     _Inout_ PUSBPORT_TRANSFER Transfer)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = Transfer->FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = Transfer->FdoDevice->DeviceExtension;
     ULONG Length = Transfer->TransferParameters.TransferBufferLength;
-    PUSBPORT_COMMON_BUFFER_HEADER Buffer;
+    PUSBPORT_DMA_BLOCK Buffer;
     PVOID ClientBuffer;
 
     if (!USBPORT_NeedsBounceBuffer(FdoExtension, Transfer))
@@ -106,7 +106,7 @@ USBPORT_SetUpBounceBuffer(
     MmBuildMdlForNonPagedPool(Transfer->BounceMdl);
     Transfer->BounceBuffer = Buffer;
 
-    if (Transfer->Direction == USBPORT_DMA_DIRECTION_TO_DEVICE)
+    if (Transfer->Direction == USBPORT_TO_DEVICE)
         RtlCopyMemory((PVOID)Buffer->VirtualAddress, ClientBuffer, Length);
     else
         RtlZeroMemory((PVOID)Buffer->VirtualAddress, Length);
@@ -123,7 +123,7 @@ USBPORT_ReleaseBounceBuffer(
     if (!Transfer->BounceBuffer)
         return;
 
-    if (Transfer->Direction == USBPORT_DMA_DIRECTION_FROM_DEVICE)
+    if (Transfer->Direction == USBPORT_FROM_DEVICE)
     {
         /* USBPORT_SetUpBounceBuffer has mapped it */
         RtlCopyMemory(MmGetSystemAddressForMdlSafe(Transfer->TransferBufferMDL, NormalPagePriority),

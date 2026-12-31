@@ -29,7 +29,7 @@ static VOID USBPORT_DumpClearHalt(_In_ PUSBPORT_DUMP_CONTEXT DumpContext, _In_ P
 
 static NTSTATUS USBPORT_DumpStart(_In_ PUSBPORT_DUMP_CONTEXT DumpContext, _In_ PUSBPORT_ENDPOINT Endpoint, _In_opt_ PUSB_DEFAULT_PIPE_SETUP_PACKET SetupPacket, _In_ BOOLEAN DirectionIn, _Inout_updates_bytes_opt_(Length) PVOID Buffer, _In_ PHYSICAL_ADDRESS PhysicalAddress, _In_ BOOLEAN UsePhysicalAddress, _In_ ULONG Length)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension;
+    PUSBPORT_CONTROLLER FdoExtension;
     PUSBPORT_REGISTRATION_PACKET Packet;
     PUSBPORT_TRANSFER Transfer;
     MPSTATUS MpStatus;
@@ -79,7 +79,7 @@ static NTSTATUS USBPORT_DumpStart(_In_ PUSBPORT_DUMP_CONTEXT DumpContext, _In_ P
             RtlCopyMemory(DumpContext->BounceBuffer, Buffer, Length);
     }
 
-    Transfer->Flags = TRANSFER_FLAG_DUMP;
+    Transfer->Flags = USBPORT_TRANSFER_DUMP;
     Transfer->Endpoint = Endpoint;
     Transfer->FdoDevice = Endpoint->FdoDevice;
     Transfer->PortTransferLength = sizeof(*Transfer);
@@ -151,7 +151,7 @@ static VOID USBPORT_DumpReportFailure(_In_ PUSBPORT_DUMP_CONTEXT DumpContext, _I
 
 static NTSTATUS USBPORT_DumpFinish(_In_ PUSBPORT_DUMP_CONTEXT DumpContext, _In_ PUSBPORT_ENDPOINT Endpoint, _In_opt_ PUSB_DEFAULT_PIPE_SETUP_PACKET SetupPacket, _In_ BOOLEAN DirectionIn, _Inout_updates_bytes_opt_(Length) PVOID Buffer, _In_ ULONG Length, _In_ BOOLEAN ShortOk, _In_opt_ PUSBPORT_DUMP_CONTEXT StatusContext)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension;
+    PUSBPORT_CONTROLLER FdoExtension;
     PUSBPORT_REGISTRATION_PACKET Packet;
     BOOLEAN StatusFirst = FALSE;
     NTSTATUS Status = STATUS_SUCCESS;
@@ -310,7 +310,7 @@ static NTSTATUS USBPORT_DumpControl(_In_ PUSBPORT_DUMP_CONTEXT DumpContext, _In_
 
 static VOID USBPORT_DumpResetPipe(_In_ PUSBPORT_DUMP_CONTEXT DumpContext, _In_opt_ PUSBPORT_ENDPOINT Endpoint)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = DumpContext->FdoExtension;
+    PUSBPORT_CONTROLLER FdoExtension = DumpContext->FdoExtension;
     PUSBPORT_REGISTRATION_PACKET Packet = &FdoExtension->MiniPortInterface->Packet;
 
     if ((Endpoint == NULL) || (Packet->SetEndpointStatus == NULL))
@@ -362,7 +362,7 @@ static NTSTATUS USBPORT_DumpClearStreamHalts(_In_ PUSBPORT_DUMP_CONTEXT DumpCont
 static NTSTATUS NTAPI USBPORT_DumpPrepare(_In_ PVOID Context)
 {
     PUSBPORT_DUMP_CONTEXT DumpContext = Context;
-    PUSBPORT_DEVICE_EXTENSION FdoExtension;
+    PUSBPORT_CONTROLLER FdoExtension;
     PUSBPORT_REGISTRATION_PACKET Packet;
     NTSTATUS Status;
 
@@ -405,7 +405,7 @@ static NTSTATUS NTAPI USBPORT_DumpPrepare(_In_ PVOID Context)
 static NTSTATUS NTAPI USBPORT_KeyboardPrepare(_In_ PVOID Context)
 {
     PUSBPORT_DUMP_CONTEXT KeyboardContext = Context;
-    PUSBPORT_DEVICE_EXTENSION FdoExtension;
+    PUSBPORT_CONTROLLER FdoExtension;
     PUSBPORT_REGISTRATION_PACKET Packet;
 
     if ((KeyboardContext->ControlEndpoint == NULL) || (KeyboardContext->BulkInEndpoint == NULL))
@@ -423,7 +423,7 @@ static NTSTATUS NTAPI USBPORT_KeyboardPrepare(_In_ PVOID Context)
 static NTSTATUS NTAPI USBPORT_KeyboardPoll(_In_ PVOID Context, _Out_writes_bytes_(Length) PUCHAR Report, _In_ ULONG Length, _Out_ PULONG ReturnedLength)
 {
     PUSBPORT_DUMP_CONTEXT KeyboardContext = Context;
-    PUSBPORT_DEVICE_EXTENSION FdoExtension;
+    PUSBPORT_CONTROLLER FdoExtension;
     PUSBPORT_REGISTRATION_PACKET Packet;
     PHYSICAL_ADDRESS PhysicalAddress;
     NTSTATUS Status;
@@ -478,7 +478,7 @@ static VOID NTAPI USBPORT_KeyboardRelease(_In_ PVOID Context)
         USBPORT_FreeDumpContext(KeyboardContext);
 }
 
-/* Called with EndpointListSpinLock held: an endpoint leaving its device stops being usable at crash time. */
+/* Called with EndpointListLock held: an endpoint leaving its device stops being usable at crash time. */
 VOID USBPORT_DetachDumpEndpoint(_Inout_opt_ PUSBPORT_DUMP_CONTEXT DumpContext, _In_ PUSBPORT_ENDPOINT Endpoint)
 {
     ASSERT(Endpoint != NULL);
@@ -497,8 +497,8 @@ VOID USBPORT_DetachDumpEndpoint(_Inout_opt_ PUSBPORT_DUMP_CONTEXT DumpContext, _
         DumpContext->DataOutEndpoint = NULL;
 }
 
-/* Called with EndpointListSpinLock held: a reset device keeps its interface endpoints under a new handle and default pipe. */
-VOID USBPORT_RetargetDumpContext(_Inout_opt_ PUSBPORT_DUMP_CONTEXT DumpContext, _In_ PUSBPORT_DEVICE_HANDLE OldDeviceHandle, _In_opt_ PUSBPORT_DEVICE_HANDLE NewDeviceHandle)
+/* Called with EndpointListLock held: a reset device keeps its interface endpoints under a new handle and default pipe. */
+VOID USBPORT_RetargetDumpContext(_Inout_opt_ PUSBPORT_DUMP_CONTEXT DumpContext, _In_ PUSBPORT_DEVICE OldDeviceHandle, _In_opt_ PUSBPORT_DEVICE NewDeviceHandle)
 {
     PUSBPORT_ENDPOINT ControlEndpoint = NULL;
 
@@ -544,7 +544,7 @@ VOID USBPORT_FreeDumpContext(_In_opt_ PUSBPORT_DUMP_CONTEXT DumpContext)
     ExFreePoolWithTag(DumpContext, USBPORT_DUMP_CONTEXT_TAG);
 }
 
-static PUSBPORT_DUMP_CONTEXT USBPORT_AllocateDumpContext(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension, _In_ ULONG BounceLength)
+static PUSBPORT_DUMP_CONTEXT USBPORT_AllocateDumpContext(_In_ PUSBPORT_CONTROLLER FdoExtension, _In_ ULONG BounceLength)
 {
     PUSBPORT_DUMP_CONTEXT DumpContext;
     PHYSICAL_ADDRESS LowestAddress;
@@ -596,12 +596,12 @@ static ULONG USBPORT_DumpMaximumTransfer(_In_ PUSBPORT_DUMP_CONTEXT DumpContext,
 
 NTSTATUS USBPORT_GetDumpInterface(_Inout_ PROS_USB_DUMP_INTERFACE Interface)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension;
+    PUSBPORT_CONTROLLER FdoExtension;
     PUSBPORT_DUMP_CONTEXT DumpContext;
-    PUSBPORT_DEVICE_HANDLE DeviceHandle;
-    PUSBPORT_PIPE_HANDLE BulkInPipe;
-    PUSBPORT_PIPE_HANDLE BulkOutPipe;
-    PUSBPORT_PIPE_HANDLE DataOutPipe;
+    PUSBPORT_DEVICE DeviceHandle;
+    PUSBPORT_PIPE BulkInPipe;
+    PUSBPORT_PIPE BulkOutPipe;
+    PUSBPORT_PIPE DataOutPipe;
     PUSBPORT_ENDPOINT ControlEndpoint;
     PUSBPORT_ENDPOINT BulkInEndpoint;
     PUSBPORT_ENDPOINT BulkOutEndpoint;
@@ -662,11 +662,11 @@ NTSTATUS USBPORT_GetDumpInterface(_Inout_ PROS_USB_DUMP_INTERFACE Interface)
             return STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    KeAcquireSpinLock(&FdoExtension->EndpointListSpinLock, &OldIrql);
+    KeAcquireSpinLock(&FdoExtension->EndpointListLock, &OldIrql);
     if ((DumpContext->DeviceHandle != NULL) && (DumpContext->BulkInEndpoint != NULL) && (DumpContext->BulkOutEndpoint != NULL) &&
         ((DumpContext->DeviceHandle != DeviceHandle) || (DumpContext->BulkInEndpoint != BulkInEndpoint) || (DumpContext->BulkOutEndpoint != BulkOutEndpoint)))
     {
-        KeReleaseSpinLock(&FdoExtension->EndpointListSpinLock, OldIrql);
+        KeReleaseSpinLock(&FdoExtension->EndpointListLock, OldIrql);
         USBPORT_FreeDumpContext(StatusContext);
         return STATUS_DEVICE_BUSY;
     }
@@ -691,7 +691,7 @@ NTSTATUS USBPORT_GetDumpInterface(_Inout_ PROS_USB_DUMP_INTERFACE Interface)
     DumpContext->InterfaceNumber = Interface->InterfaceNumber;
     DumpContext->BulkInEndpointAddress = Interface->BulkInEndpointAddress;
     DumpContext->BulkOutEndpointAddress = Interface->BulkOutEndpointAddress;
-    KeReleaseSpinLock(&FdoExtension->EndpointListSpinLock, OldIrql);
+    KeReleaseSpinLock(&FdoExtension->EndpointListLock, OldIrql);
     USBPORT_FreeDumpContext(StatusContext);
     USBPORT_FreeDumpContext(OldStatusContext);
 
@@ -709,10 +709,10 @@ NTSTATUS USBPORT_GetDumpInterface(_Inout_ PROS_USB_DUMP_INTERFACE Interface)
 
 NTSTATUS USBPORT_GetKeyboardInterface(_Inout_ PROS_USB_KEYBOARD_INTERFACE Interface)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension;
+    PUSBPORT_CONTROLLER FdoExtension;
     PUSBPORT_DUMP_CONTEXT KeyboardContext;
-    PUSBPORT_DEVICE_HANDLE DeviceHandle;
-    PUSBPORT_PIPE_HANDLE InterruptPipe;
+    PUSBPORT_DEVICE DeviceHandle;
+    PUSBPORT_PIPE InterruptPipe;
     PUSBPORT_ENDPOINT ControlEndpoint;
     PUSBPORT_ENDPOINT InterruptEndpoint;
 

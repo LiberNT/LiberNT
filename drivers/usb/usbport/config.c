@@ -29,7 +29,7 @@ static
 USBD_STATUS
 USBPORT_SendSelectRequest(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle,
+    _In_ PUSBPORT_DEVICE DeviceHandle,
     _In_ UCHAR Recipient,
     _In_ UCHAR Request,
     _In_ UCHAR Value,
@@ -62,7 +62,7 @@ static
 USBD_STATUS
 USBPORT_SelectInDevice(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle,
+    _In_ PUSBPORT_DEVICE DeviceHandle,
     _In_ UCHAR Recipient,
     _In_ UCHAR Value,
     _In_ UCHAR InterfaceNumber,
@@ -116,32 +116,32 @@ USBPORT_SelectInDevice(
 VOID
 USBPORT_SelectConfigurationAgain(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle)
+    _In_ PUSBPORT_DEVICE DeviceHandle)
 {
-    PUSBPORT_CONFIGURATION_HANDLE ConfigHandle = DeviceHandle->ConfigHandle;
+    PUSBPORT_CONFIGURATION Configured = DeviceHandle->Configured;
     PUSB_INTERFACE_DESCRIPTOR Descriptor;
-    PUSBPORT_INTERFACE_HANDLE InterfaceHandle;
+    PUSBPORT_INTERFACE InterfaceHandle;
     PLIST_ENTRY Entry;
     USBD_STATUS Status;
 
-    if (!ConfigHandle)
+    if (!Configured)
         return;
 
     Status = USBPORT_SendSelectRequest(FdoDevice,
                                        DeviceHandle,
                                        BMREQUEST_TO_DEVICE,
                                        USB_REQUEST_SET_CONFIGURATION,
-                                       ConfigHandle->ConfigurationDescriptor->bConfigurationValue,
+                                       Configured->ConfigurationDescriptor->bConfigurationValue,
                                        0,
                                        NULL);
     if (!USBD_SUCCESS(Status))
         return;
 
-    for (Entry = ConfigHandle->InterfaceHandleList.Flink;
-         Entry != &ConfigHandle->InterfaceHandleList;
+    for (Entry = Configured->InterfaceHandleList.Flink;
+         Entry != &Configured->InterfaceHandleList;
          Entry = Entry->Flink)
     {
-        InterfaceHandle = CONTAINING_RECORD(Entry, USBPORT_INTERFACE_HANDLE, InterfaceLink);
+        InterfaceHandle = CONTAINING_RECORD(Entry, USBPORT_INTERFACE, InterfaceLink);
         Descriptor = &InterfaceHandle->InterfaceDescriptor;
 
         if (InterfaceHandle->HasAlternates)
@@ -235,7 +235,7 @@ USBPORT_FindSetting(
 static
 USBD_STATUS
 USBPORT_CheckInterfaceInformation(
-    _In_ PUSBPORT_CONFIGURATION_HANDLE ConfigHandle,
+    _In_ PUSBPORT_CONFIGURATION Configured,
     _Inout_ PUSBD_INTERFACE_INFORMATION InterfaceInfo,
     _Out_ PUSB_INTERFACE_DESCRIPTOR *Descriptor,
     _Out_ PBOOLEAN HasAlternates)
@@ -245,7 +245,7 @@ USBPORT_CheckInterfaceInformation(
 
     InterfaceInfo->Length = FIELD_OFFSET(USBD_INTERFACE_INFORMATION, Pipes);
 
-    *Descriptor = USBPORT_FindSetting(ConfigHandle->ConfigurationDescriptor,
+    *Descriptor = USBPORT_FindSetting(Configured->ConfigurationDescriptor,
                                       InterfaceInfo->InterfaceNumber,
                                       InterfaceInfo->AlternateSetting,
                                       HasAlternates);
@@ -293,10 +293,10 @@ USBPORT_IsPacketSizeValid(
 static
 VOID
 USBPORT_InitializePipe(
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle,
+    _In_ PUSBPORT_DEVICE DeviceHandle,
     _Inout_ PUSB_ENDPOINT_DESCRIPTOR Descriptor,
     _In_opt_ PUSB_COMMON_DESCRIPTOR Next,
-    _Inout_ PUSBPORT_PIPE_HANDLE PipeHandle,
+    _Inout_ PUSBPORT_PIPE PipeHandle,
     _Inout_ PUSBD_PIPE_INFORMATION PipeInfo)
 {
     PUSB_SUPERSPEED_ENDPOINT_COMPANION_DESCRIPTOR Companion = (PUSB_SUPERSPEED_ENDPOINT_COMPANION_DESCRIPTOR)Next;
@@ -330,9 +330,9 @@ static
 USBD_STATUS
 USBPORT_InitializePipes(
     _In_ PUSB_CONFIGURATION_DESCRIPTOR Configuration,
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle,
+    _In_ PUSBPORT_DEVICE DeviceHandle,
     _In_ PUSB_INTERFACE_DESCRIPTOR InterfaceDescriptor,
-    _Inout_ PUSBPORT_INTERFACE_HANDLE InterfaceHandle,
+    _Inout_ PUSBPORT_INTERFACE InterfaceHandle,
     _Inout_ PUSBD_INTERFACE_INFORMATION InterfaceInfo)
 {
     PUSB_COMMON_DESCRIPTOR Descriptor = (PUSB_COMMON_DESCRIPTOR)InterfaceDescriptor;
@@ -364,13 +364,13 @@ USBPORT_InitializePipes(
 static
 UCHAR
 USBPORT_GetPipeInterval(
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle,
-    _In_ PUSBPORT_PIPE_HANDLE PipeHandle)
+    _In_ PUSBPORT_DEVICE DeviceHandle,
+    _In_ PUSBPORT_PIPE PipeHandle)
 {
     PUSB_ENDPOINT_DESCRIPTOR Descriptor = &PipeHandle->EndpointDescriptor;
 
     if ((Descriptor->bmAttributes & USB_ENDPOINT_TYPE_MASK) != USB_ENDPOINT_TYPE_INTERRUPT ||
-        (PipeHandle->Flags & PIPE_HANDLE_FLAG_NULL_PACKET_SIZE))
+        (PipeHandle->Flags & USBPORT_PIPE_NO_BANDWIDTH))
     {
         return Descriptor->bInterval;
     }
@@ -393,12 +393,12 @@ static
 USBD_STATUS
 USBPORT_OpenPipes(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle,
-    _Inout_ PUSBPORT_INTERFACE_HANDLE InterfaceHandle,
+    _In_ PUSBPORT_DEVICE DeviceHandle,
+    _Inout_ PUSBPORT_INTERFACE InterfaceHandle,
     _Inout_ PUSBD_INTERFACE_INFORMATION InterfaceInfo,
     _In_ BOOLEAN ResetPipes)
 {
-    PUSBPORT_PIPE_HANDLE PipeHandle;
+    PUSBPORT_PIPE PipeHandle;
     USBD_STATUS Status;
     ULONG Index;
 
@@ -425,8 +425,8 @@ static
 VOID
 USBPORT_ClosePipes(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle,
-    _Inout_ PUSBPORT_INTERFACE_HANDLE InterfaceHandle)
+    _In_ PUSBPORT_DEVICE DeviceHandle,
+    _Inout_ PUSBPORT_INTERFACE InterfaceHandle)
 {
     ULONG Index;
 
@@ -439,14 +439,14 @@ static
 USBD_STATUS
 USBPORT_OpenInterface(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle,
-    _In_ PUSBPORT_CONFIGURATION_HANDLE ConfigHandle,
+    _In_ PUSBPORT_DEVICE DeviceHandle,
+    _In_ PUSBPORT_CONFIGURATION Configured,
     _In_ PUSB_INTERFACE_DESCRIPTOR Descriptor,
     _In_ BOOLEAN HasAlternates,
     _In_ BOOLEAN ResetPipes,
     _Inout_ PUSBD_INTERFACE_INFORMATION InterfaceInfo)
 {
-    PUSBPORT_INTERFACE_HANDLE InterfaceHandle;
+    PUSBPORT_INTERFACE InterfaceHandle;
     USBD_STATUS Status;
     SIZE_T Size;
     ULONG Index;
@@ -463,7 +463,7 @@ USBPORT_OpenInterface(
             return Status;
     }
 
-    Size = FIELD_OFFSET(USBPORT_INTERFACE_HANDLE, PipeHandle) + Descriptor->bNumEndpoints * sizeof(USBPORT_PIPE_HANDLE);
+    Size = FIELD_OFFSET(USBPORT_INTERFACE, PipeHandle) + Descriptor->bNumEndpoints * sizeof(USBPORT_PIPE);
     InterfaceHandle = ExAllocatePoolWithTag(NonPagedPool, Size, USB_PORT_TAG);
     if (!InterfaceHandle)
         return USBD_STATUS_INSUFFICIENT_RESOURCES;
@@ -472,7 +472,7 @@ USBPORT_OpenInterface(
     InterfaceHandle->HasAlternates = HasAlternates;
     InterfaceHandle->InterfaceDescriptor = *Descriptor;
     for (Index = 0; Index < Descriptor->bNumEndpoints; Index++)
-        InterfaceHandle->PipeHandle[Index].Flags = PIPE_HANDLE_FLAG_CLOSED;
+        InterfaceHandle->PipeHandle[Index].Flags = USBPORT_PIPE_CLOSED;
 
     InterfaceInfo->Class = Descriptor->bInterfaceClass;
     InterfaceInfo->SubClass = Descriptor->bInterfaceSubClass;
@@ -480,7 +480,7 @@ USBPORT_OpenInterface(
     InterfaceInfo->Reserved = 0;
     InterfaceInfo->NumberOfPipes = Descriptor->bNumEndpoints;
 
-    Status = USBPORT_InitializePipes(ConfigHandle->ConfigurationDescriptor,
+    Status = USBPORT_InitializePipes(Configured->ConfigurationDescriptor,
                                      DeviceHandle,
                                      Descriptor,
                                      InterfaceHandle,
@@ -495,7 +495,7 @@ USBPORT_OpenInterface(
         return Status;
     }
 
-    InsertTailList(&ConfigHandle->InterfaceHandleList, &InterfaceHandle->InterfaceLink);
+    InsertTailList(&Configured->InterfaceHandleList, &InterfaceHandle->InterfaceLink);
     InterfaceInfo->InterfaceHandle = InterfaceHandle;
 
     return USBD_STATUS_SUCCESS;
@@ -505,26 +505,26 @@ USBPORT_OpenInterface(
 VOID
 NTAPI
 USBPORT_CloseConfiguration(
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle,
+    _In_ PUSBPORT_DEVICE DeviceHandle,
     _In_ PDEVICE_OBJECT FdoDevice)
 {
-    PUSBPORT_CONFIGURATION_HANDLE ConfigHandle = DeviceHandle->ConfigHandle;
-    PUSBPORT_INTERFACE_HANDLE InterfaceHandle;
+    PUSBPORT_CONFIGURATION Configured = DeviceHandle->Configured;
+    PUSBPORT_INTERFACE InterfaceHandle;
 
-    if (!ConfigHandle)
+    if (!Configured)
         return;
 
-    while (!IsListEmpty(&ConfigHandle->InterfaceHandleList))
+    while (!IsListEmpty(&Configured->InterfaceHandleList))
     {
-        InterfaceHandle = CONTAINING_RECORD(RemoveHeadList(&ConfigHandle->InterfaceHandleList),
-                                            USBPORT_INTERFACE_HANDLE,
+        InterfaceHandle = CONTAINING_RECORD(RemoveHeadList(&Configured->InterfaceHandleList),
+                                            USBPORT_INTERFACE,
                                             InterfaceLink);
         USBPORT_ClosePipes(FdoDevice, DeviceHandle, InterfaceHandle);
         ExFreePoolWithTag(InterfaceHandle, USB_PORT_TAG);
     }
 
-    DeviceHandle->ConfigHandle = NULL;
-    ExFreePoolWithTag(ConfigHandle, USB_PORT_TAG);
+    DeviceHandle->Configured = NULL;
+    ExFreePoolWithTag(Configured, USB_PORT_TAG);
 }
 
 /* The request has to have the information of every interface, what follows them does not matter */
@@ -558,45 +558,45 @@ USBPORT_IsConfigurationRequestValid(
 }
 
 static
-PUSBPORT_CONFIGURATION_HANDLE
+PUSBPORT_CONFIGURATION
 USBPORT_AllocateConfiguration(
     _In_ PUSB_CONFIGURATION_DESCRIPTOR Descriptor)
 {
-    PUSBPORT_CONFIGURATION_HANDLE ConfigHandle;
+    PUSBPORT_CONFIGURATION Configured;
 
-    ConfigHandle = ExAllocatePoolWithTag(NonPagedPool, sizeof(*ConfigHandle) + Descriptor->wTotalLength, USB_PORT_TAG);
-    if (!ConfigHandle)
+    Configured = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Configured) + Descriptor->wTotalLength, USB_PORT_TAG);
+    if (!Configured)
         return NULL;
 
-    InitializeListHead(&ConfigHandle->InterfaceHandleList);
-    ConfigHandle->ConfigurationDescriptor = (PUSB_CONFIGURATION_DESCRIPTOR)(ConfigHandle + 1);
-    RtlCopyMemory(ConfigHandle->ConfigurationDescriptor, Descriptor, Descriptor->wTotalLength);
+    InitializeListHead(&Configured->InterfaceHandleList);
+    Configured->ConfigurationDescriptor = (PUSB_CONFIGURATION_DESCRIPTOR)(Configured + 1);
+    RtlCopyMemory(Configured->ConfigurationDescriptor, Descriptor, Descriptor->wTotalLength);
 
-    return ConfigHandle;
+    return Configured;
 }
 
 static
 USBD_STATUS
 USBPORT_OpenInterfaces(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle,
+    _In_ PUSBPORT_DEVICE DeviceHandle,
     _In_ BOOLEAN ResetPipes,
     _Inout_ PUSBD_INTERFACE_INFORMATION InterfaceInfo)
 {
-    PUSBPORT_CONFIGURATION_HANDLE ConfigHandle = DeviceHandle->ConfigHandle;
+    PUSBPORT_CONFIGURATION Configured = DeviceHandle->Configured;
     PUSB_INTERFACE_DESCRIPTOR Descriptor;
     BOOLEAN HasAlternates;
     USBD_STATUS Status;
     ULONG Index;
 
-    for (Index = 0; Index < ConfigHandle->ConfigurationDescriptor->bNumInterfaces; Index++)
+    for (Index = 0; Index < Configured->ConfigurationDescriptor->bNumInterfaces; Index++)
     {
-        Status = USBPORT_CheckInterfaceInformation(ConfigHandle, InterfaceInfo, &Descriptor, &HasAlternates);
+        Status = USBPORT_CheckInterfaceInformation(Configured, InterfaceInfo, &Descriptor, &HasAlternates);
         if (USBD_SUCCESS(Status))
         {
             Status = USBPORT_OpenInterface(FdoDevice,
                                            DeviceHandle,
-                                           ConfigHandle,
+                                           Configured,
                                            Descriptor,
                                            HasAlternates,
                                            ResetPipes,
@@ -617,7 +617,7 @@ static
 VOID
 USBPORT_Unconfigure(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle)
+    _In_ PUSBPORT_DEVICE DeviceHandle)
 {
     USBPORT_SendSelectRequest(FdoDevice, DeviceHandle, BMREQUEST_TO_DEVICE, USB_REQUEST_SET_CONFIGURATION, 0, 0, NULL);
 }
@@ -627,7 +627,7 @@ static
 USBD_STATUS
 USBPORT_SelectConfiguration(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle,
+    _In_ PUSBPORT_DEVICE DeviceHandle,
     _Inout_ struct _URB_SELECT_CONFIGURATION *Request)
 {
     PUSB_CONFIGURATION_DESCRIPTOR Descriptor = Request->ConfigurationDescriptor;
@@ -646,8 +646,8 @@ USBPORT_SelectConfiguration(
     if (!USBPORT_IsConfigurationRequestValid(Request))
         return USBD_STATUS_INVALID_CONFIGURATION_DESCRIPTOR;
 
-    DeviceHandle->ConfigHandle = USBPORT_AllocateConfiguration(Descriptor);
-    if (!DeviceHandle->ConfigHandle)
+    DeviceHandle->Configured = USBPORT_AllocateConfiguration(Descriptor);
+    if (!DeviceHandle->Configured)
         return USBD_STATUS_INSUFFICIENT_RESOURCES;
 
     Status = USBPORT_SelectInDevice(FdoDevice,
@@ -670,25 +670,25 @@ USBPORT_SelectConfiguration(
         return Status;
     }
 
-    Request->ConfigurationHandle = DeviceHandle->ConfigHandle;
+    Request->ConfigurationHandle = DeviceHandle->Configured;
 
     return USBD_STATUS_SUCCESS;
 }
 
 static
-PUSBPORT_INTERFACE_HANDLE
+PUSBPORT_INTERFACE
 USBPORT_GetInterfaceHandle(
-    _In_ PUSBPORT_CONFIGURATION_HANDLE ConfigHandle,
+    _In_ PUSBPORT_CONFIGURATION Configured,
     _In_ UCHAR InterfaceNumber)
 {
-    PUSBPORT_INTERFACE_HANDLE InterfaceHandle;
+    PUSBPORT_INTERFACE InterfaceHandle;
     PLIST_ENTRY Entry;
 
-    for (Entry = ConfigHandle->InterfaceHandleList.Flink;
-         Entry != &ConfigHandle->InterfaceHandleList;
+    for (Entry = Configured->InterfaceHandleList.Flink;
+         Entry != &Configured->InterfaceHandleList;
          Entry = Entry->Flink)
     {
-        InterfaceHandle = CONTAINING_RECORD(Entry, USBPORT_INTERFACE_HANDLE, InterfaceLink);
+        InterfaceHandle = CONTAINING_RECORD(Entry, USBPORT_INTERFACE, InterfaceLink);
 
         if (InterfaceHandle->InterfaceDescriptor.bInterfaceNumber == InterfaceNumber)
             return InterfaceHandle;
@@ -702,27 +702,27 @@ static
 USBD_STATUS
 USBPORT_SelectInterface(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle,
+    _In_ PUSBPORT_DEVICE DeviceHandle,
     _Inout_ struct _URB_SELECT_INTERFACE *Request)
 {
-    PUSBPORT_CONFIGURATION_HANDLE ConfigHandle = DeviceHandle->ConfigHandle;
+    PUSBPORT_CONFIGURATION Configured = DeviceHandle->Configured;
     PUSBD_INTERFACE_INFORMATION InterfaceInfo = &Request->Interface;
-    PUSBPORT_INTERFACE_HANDLE OldInterfaceHandle;
+    PUSBPORT_INTERFACE OldInterfaceHandle;
     PUSB_INTERFACE_DESCRIPTOR Descriptor;
     BOOLEAN HasAlternates;
     USBD_STATUS Status;
 
-    if (!ConfigHandle)
+    if (!Configured)
         return USBD_STATUS_INVALID_PARAMETER;
 
-    Request->ConfigurationHandle = ConfigHandle;
+    Request->ConfigurationHandle = Configured;
 
-    Status = USBPORT_CheckInterfaceInformation(ConfigHandle, InterfaceInfo, &Descriptor, &HasAlternates);
+    Status = USBPORT_CheckInterfaceInformation(Configured, InterfaceInfo, &Descriptor, &HasAlternates);
     Request->Hdr.Length = FIELD_OFFSET(struct _URB_SELECT_INTERFACE, Interface) + InterfaceInfo->Length;
     if (!USBD_SUCCESS(Status))
         return Status;
 
-    OldInterfaceHandle = USBPORT_GetInterfaceHandle(ConfigHandle, InterfaceInfo->InterfaceNumber);
+    OldInterfaceHandle = USBPORT_GetInterfaceHandle(Configured, InterfaceInfo->InterfaceNumber);
     if (OldInterfaceHandle)
     {
         RemoveEntryList(&OldInterfaceHandle->InterfaceLink);
@@ -731,7 +731,7 @@ USBPORT_SelectInterface(
 
     Status = USBPORT_OpenInterface(FdoDevice,
                                    DeviceHandle,
-                                   ConfigHandle,
+                                   Configured,
                                    Descriptor,
                                    HasAlternates,
                                    FALSE,
@@ -751,7 +751,7 @@ USBPORT_HandleSelectConfiguration(
     _In_ PIRP Irp,
     _In_ PURB Urb)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     USBD_STATUS Status;
 
     UNREFERENCED_PARAMETER(Irp);
@@ -770,7 +770,7 @@ USBPORT_HandleSelectInterface(
     _In_ PIRP Irp,
     _In_ PURB Urb)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     USBD_STATUS Status;
 
     UNREFERENCED_PARAMETER(Irp);

@@ -10,8 +10,8 @@
 static
 VOID
 USBPORT_FreeStream(
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle,
-    _In_ PUSBPORT_PIPE_HANDLE StreamHandle)
+    _In_ PUSBPORT_DEVICE DeviceHandle,
+    _In_ PUSBPORT_PIPE StreamHandle)
 {
     StreamHandle->BasePipe->StreamCount--;
     RemoveEntryList(&StreamHandle->StreamLink);
@@ -22,24 +22,24 @@ USBPORT_FreeStream(
 static
 VOID
 USBPORT_FreeStreams(
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle,
-    _In_ PUSBPORT_PIPE_HANDLE PipeHandle)
+    _In_ PUSBPORT_DEVICE DeviceHandle,
+    _In_ PUSBPORT_PIPE PipeHandle)
 {
     while (!IsListEmpty(&PipeHandle->StreamList))
     {
         USBPORT_FreeStream(DeviceHandle,
-                           CONTAINING_RECORD(PipeHandle->StreamList.Flink, USBPORT_PIPE_HANDLE, StreamLink));
+                           CONTAINING_RECORD(PipeHandle->StreamList.Flink, USBPORT_PIPE, StreamLink));
     }
 }
 
 static
 BOOLEAN
 USBPORT_AllocateStreams(
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle,
-    _In_ PUSBPORT_PIPE_HANDLE PipeHandle,
+    _In_ PUSBPORT_DEVICE DeviceHandle,
+    _In_ PUSBPORT_PIPE PipeHandle,
     _In_ ULONG Count)
 {
-    PUSBPORT_PIPE_HANDLE StreamHandle;
+    PUSBPORT_PIPE StreamHandle;
 
     while (PipeHandle->StreamCount < Count)
     {
@@ -67,7 +67,7 @@ USBPORT_AllocateStreams(
 static
 BOOLEAN
 USBPORT_SetStreamCount(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _In_ PUSBPORT_ENDPOINT Endpoint,
     _In_ ULONG Count)
 {
@@ -88,8 +88,8 @@ static
 USBD_STATUS
 USBPORT_CheckStreamPipe(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle,
-    _In_ PUSBPORT_PIPE_HANDLE PipeHandle)
+    _In_ PUSBPORT_DEVICE DeviceHandle,
+    _In_ PUSBPORT_PIPE PipeHandle)
 {
     PUSBPORT_ENDPOINT Endpoint;
 
@@ -98,7 +98,7 @@ USBPORT_CheckStreamPipe(
 
     if (!USBPORT_ValidatePipeHandle(DeviceHandle, PipeHandle) ||
         PipeHandle->BasePipe ||
-        (PipeHandle->Flags & PIPE_HANDLE_FLAG_NULL_PACKET_SIZE))
+        (PipeHandle->Flags & USBPORT_PIPE_NO_BANDWIDTH))
     {
         return USBD_STATUS_INVALID_PIPE_HANDLE;
     }
@@ -124,9 +124,9 @@ USBPORT_HandleOpenStreams(
     _Inout_ PURB Urb)
 {
     struct _URB_OPEN_STATIC_STREAMS *Request = &Urb->UrbOpenStaticStreams;
-    PUSBPORT_DEVICE_HANDLE DeviceHandle = Request->Hdr.UsbdDeviceHandle;
-    PUSBPORT_PIPE_HANDLE PipeHandle = Request->PipeHandle;
-    PUSBPORT_PIPE_HANDLE StreamHandle;
+    PUSBPORT_DEVICE DeviceHandle = Request->Hdr.UsbdDeviceHandle;
+    PUSBPORT_PIPE PipeHandle = Request->PipeHandle;
+    PUSBPORT_PIPE StreamHandle;
     PUSBD_STREAM_INFORMATION Information = Request->Streams;
     PLIST_ENTRY Entry;
     USBD_STATUS Status;
@@ -166,7 +166,7 @@ USBPORT_HandleOpenStreams(
 
     for (Entry = PipeHandle->StreamList.Flink; Entry != &PipeHandle->StreamList; Entry = Entry->Flink)
     {
-        StreamHandle = CONTAINING_RECORD(Entry, USBPORT_PIPE_HANDLE, StreamLink);
+        StreamHandle = CONTAINING_RECORD(Entry, USBPORT_PIPE, StreamLink);
 
         Information->PipeHandle = StreamHandle;
         Information->StreamID = StreamHandle->StreamId;
@@ -185,8 +185,8 @@ USBPORT_HandleCloseStreams(
     _In_ PIRP Irp,
     _Inout_ PURB Urb)
 {
-    PUSBPORT_DEVICE_HANDLE DeviceHandle = Urb->UrbHeader.UsbdDeviceHandle;
-    PUSBPORT_PIPE_HANDLE PipeHandle = Urb->UrbPipeRequest.PipeHandle;
+    PUSBPORT_DEVICE DeviceHandle = Urb->UrbHeader.UsbdDeviceHandle;
+    PUSBPORT_PIPE PipeHandle = Urb->UrbPipeRequest.PipeHandle;
     USBD_STATUS Status;
 
     UNREFERENCED_PARAMETER(Irp);
@@ -214,21 +214,21 @@ USBPORT_IsEndpointIdle(
 {
     BOOLEAN IsIdle;
 
-    KeAcquireSpinLock(&Endpoint->EndpointSpinLock, &Endpoint->EndpointOldIrql);
+    KeAcquireSpinLock(&Endpoint->EndpointLock, &Endpoint->LockIrql);
 
     IsIdle = Endpoint->FlushPendingLock <= 1 &&
-             IsListEmpty(&Endpoint->PendingTransferList) &&
-             IsListEmpty(&Endpoint->MappingTransferList) &&
+             IsListEmpty(&Endpoint->WaitingTransfers) &&
+             IsListEmpty(&Endpoint->MappingTransfers) &&
              IsListEmpty(&Endpoint->TransferList) &&
-             IsListEmpty(&Endpoint->CancelList) &&
-             IsListEmpty(&Endpoint->AbortList);
+             IsListEmpty(&Endpoint->CancelledTransfers) &&
+             IsListEmpty(&Endpoint->AbortIrps);
 
-    KeAcquireSpinLockAtDpcLevel(&Endpoint->StateChangeSpinLock);
+    KeAcquireSpinLockAtDpcLevel(&Endpoint->StateLock);
     if (Endpoint->StateLast != Endpoint->StateNext)
         IsIdle = FALSE;
-    KeReleaseSpinLockFromDpcLevel(&Endpoint->StateChangeSpinLock);
+    KeReleaseSpinLockFromDpcLevel(&Endpoint->StateLock);
 
-    KeReleaseSpinLock(&Endpoint->EndpointSpinLock, Endpoint->EndpointOldIrql);
+    KeReleaseSpinLock(&Endpoint->EndpointLock, Endpoint->LockIrql);
 
     if (InterlockedIncrement(&Endpoint->LockCounter))
         IsIdle = FALSE;
@@ -240,16 +240,16 @@ USBPORT_IsEndpointIdle(
 VOID
 NTAPI
 USBPORT_ClosePipe(
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle,
+    _In_ PUSBPORT_DEVICE DeviceHandle,
     _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_PIPE_HANDLE PipeHandle)
+    _In_ PUSBPORT_PIPE PipeHandle)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
-    PUSBPORT_RHDEVICE_EXTENSION PdoExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_ROOT_HUB PdoExtension;
     PUSBPORT_ENDPOINT Endpoint = PipeHandle->Endpoint;
     KIRQL OldIrql;
 
-    if (PipeHandle->Flags & PIPE_HANDLE_FLAG_CLOSED)
+    if (PipeHandle->Flags & USBPORT_PIPE_CLOSED)
         return;
 
     if (PipeHandle->BasePipe)
@@ -259,11 +259,11 @@ USBPORT_ClosePipe(
     }
 
     USBPORT_RemovePipeHandle(DeviceHandle, PipeHandle);
-    PipeHandle->Flags |= PIPE_HANDLE_FLAG_CLOSED;
+    PipeHandle->Flags |= USBPORT_PIPE_CLOSED;
 
-    if (PipeHandle->Flags & PIPE_HANDLE_FLAG_NULL_PACKET_SIZE)
+    if (PipeHandle->Flags & USBPORT_PIPE_NO_BANDWIDTH)
     {
-        PipeHandle->Flags &= ~PIPE_HANDLE_FLAG_NULL_PACKET_SIZE;
+        PipeHandle->Flags &= ~USBPORT_PIPE_NO_BANDWIDTH;
         return;
     }
 
@@ -272,9 +272,9 @@ USBPORT_ClosePipe(
 
     USBPORT_FreeStreams(DeviceHandle, PipeHandle);
 
-    KeAcquireSpinLock(&FdoExtension->EndpointListSpinLock, &OldIrql);
+    KeAcquireSpinLock(&FdoExtension->EndpointListLock, &OldIrql);
 
-    if (Endpoint->Flags & ENDPOINT_FLAG_ROOTHUB_EP0)
+    if (Endpoint->Flags & USBPORT_ENDPOINT_HUB_CONTROL)
     {
         PdoExtension = USBPORT_GetRootHubExtension(FdoExtension);
         if (PdoExtension && PdoExtension->Endpoint == Endpoint)
@@ -284,7 +284,7 @@ USBPORT_ClosePipe(
     USBPORT_DetachDumpEndpoint(FdoExtension->Aux.DumpContext, Endpoint);
     USBPORT_DetachDumpEndpoint(FdoExtension->Aux.KeyboardContext, Endpoint);
 
-    KeReleaseSpinLock(&FdoExtension->EndpointListSpinLock, OldIrql);
+    KeReleaseSpinLock(&FdoExtension->EndpointListLock, OldIrql);
 
     while (!USBPORT_IsEndpointIdle(Endpoint))
         USBPORT_Wait(FdoDevice, 1);
@@ -293,19 +293,13 @@ USBPORT_ClosePipe(
 
     Endpoint->DeviceHandle = NULL;
 
-    if (FdoExtension->MiniPortInterface->Packet.MiniPortFlags & USB_MINIPORT_FLAGS_USB2)
-    {
-        USBPORT_FreeBandwidthUSB2(FdoDevice, Endpoint);
+    USBPORT_ReturnBandwidth(FdoDevice, Endpoint);
+    if (Endpoint->TtExtension)
         USBPORT_ReleaseTt(FdoExtension, Endpoint);
-    }
-    else
-    {
-        USBPORT_FreeBandwidth(FdoDevice, Endpoint);
-    }
 
-    KeAcquireSpinLock(&Endpoint->EndpointSpinLock, &Endpoint->EndpointOldIrql);
+    KeAcquireSpinLock(&Endpoint->EndpointLock, &Endpoint->LockIrql);
     USBPORT_SetEndpointState(Endpoint, USBPORT_ENDPOINT_REMOVE);
-    KeReleaseSpinLock(&Endpoint->EndpointSpinLock, Endpoint->EndpointOldIrql);
+    KeReleaseSpinLock(&Endpoint->EndpointLock, Endpoint->LockIrql);
 
     USBPORT_SignalWorkerThread(FdoDevice);
 }

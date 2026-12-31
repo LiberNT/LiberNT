@@ -15,10 +15,10 @@
 #define STREAMS 4
 
 static DEVICE_OBJECT Fdo;
-static USBPORT_DEVICE_EXTENSION Extension;
+static USBPORT_CONTROLLER Extension;
 static USBPORT_MINIPORT_INTERFACE Miniport;
-static USBPORT_DEVICE_HANDLE Device;
-static PUSBPORT_PIPE_HANDLE Base;
+static USBPORT_DEVICE Device;
+static PUSBPORT_PIPE Base;
 static PUSBPORT_ENDPOINT Endpoint;
 static USBD_STREAM_INFORMATION Streams[STREAMS];
 static ULONG Signals, RemovedState, Waits;
@@ -51,7 +51,7 @@ static ULONG CountPipes(VOID)
     PLIST_ENTRY Entry;
     ULONG Count = 0;
 
-    for (Entry = Device.PipeHandleList.Flink; Entry != &Device.PipeHandleList; Entry = Entry->Flink)
+    for (Entry = Device.OpenPipes.Flink; Entry != &Device.OpenPipes; Entry = Entry->Flink)
         Count++;
     return Count;
 }
@@ -81,7 +81,7 @@ static NTSTATUS Open(LONG Failing)
     NTSTATUS Status;
 
     memset(&Device, 0, sizeof(Device));
-    InitializeListHead(&Device.PipeHandleList);
+    InitializeListHead(&Device.OpenPipes);
 
     Endpoint = calloc(1, sizeof(*Endpoint));
     Endpoint->EndpointProperties.TransferType = USBPORT_TRANSFER_TYPE_BULK;
@@ -89,11 +89,11 @@ static NTSTATUS Open(LONG Failing)
     Endpoint->StateLast = Endpoint->StateNext = USBPORT_ENDPOINT_ACTIVE;
     Endpoint->FdoDevice = &Fdo;
     Endpoint->LockCounter = -1;
-    InitializeListHead(&Endpoint->PendingTransferList);
-    InitializeListHead(&Endpoint->MappingTransferList);
+    InitializeListHead(&Endpoint->WaitingTransfers);
+    InitializeListHead(&Endpoint->MappingTransfers);
     InitializeListHead(&Endpoint->TransferList);
-    InitializeListHead(&Endpoint->CancelList);
-    InitializeListHead(&Endpoint->AbortList);
+    InitializeListHead(&Endpoint->CancelledTransfers);
+    InitializeListHead(&Endpoint->AbortIrps);
 
     Base = calloc(1, sizeof(*Base));
     Base->Endpoint = Endpoint;
@@ -119,7 +119,7 @@ static VOID OpenAll(VOID)
     HOST_CHECK(CountPipes() == STREAMS + 1 && CountStreams() == STREAMS && Base->StreamCount == STREAMS);
 }
 
-static NTSTATUS Close(PUSBPORT_PIPE_HANDLE Pipe)
+static NTSTATUS Close(PUSBPORT_PIPE Pipe)
 {
     NTSTATUS Status = STATUS_SUCCESS;
 
@@ -189,8 +189,8 @@ int main(void)
     Miniport.Packet.ReopenEndpoint = Reopen;
     Miniport.Packet.Get32BitFrameNumber = GetFrame;
     Miniport.Packet.InterruptNextSOF = InterruptNextFrame;
-    InitializeListHead(&Extension.EndpointClosedList);
-    InitializeListHead(&Extension.EpStateChangeList);
+    InitializeListHead(&Extension.ClosedEndpoints);
+    InitializeListHead(&Extension.ChangingEndpoints);
     TestFailedOpen();
     TestCloseBase();
     TestCloseStreams();

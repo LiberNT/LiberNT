@@ -15,7 +15,7 @@ static
 USBD_STATUS
 USBPORT_RunSetupRequest(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle,
+    _In_ PUSBPORT_DEVICE DeviceHandle,
     _Inout_ PURB Urb)
 {
     USBD_STATUS Status;
@@ -31,7 +31,7 @@ USBPORT_RunSetupRequest(
     }
 
     /* This hold ends when the transfer is mapped */
-    InterlockedIncrement(&DeviceHandle->DeviceHandleLock);
+    InterlockedIncrement(&DeviceHandle->DeviceUsers);
     USBPORT_QueueTransferUrb(Urb);
 
     KeWaitForSingleObject(&Event, Suspended, KernelMode, FALSE, NULL);
@@ -43,7 +43,7 @@ USBPORT_RunSetupRequest(
 NTSTATUS
 NTAPI
 USBPORT_SendSetupPacket(
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle,
+    _In_ PUSBPORT_DEVICE DeviceHandle,
     _In_ PDEVICE_OBJECT FdoDevice,
     _In_ PUSB_DEFAULT_PIPE_SETUP_PACKET SetupPacket,
     _Inout_updates_bytes_opt_(Length) PVOID Buffer,
@@ -79,7 +79,7 @@ USBPORT_SendSetupPacket(
         if (Request->TransferBufferMDL)
         {
             MmBuildMdlForNonPagedPool(Request->TransferBufferMDL);
-            Request->Hdr.UsbdFlags |= USBD_FLAG_ALLOCATED_MDL;
+            Request->Hdr.UsbdFlags |= USBPORT_URB_OWN_MDL;
         }
 
         if (!Length || Request->TransferBufferMDL)
@@ -103,19 +103,19 @@ USBPORT_SendSetupPacket(
 NTSTATUS
 NTAPI
 USBPORT_GetUsbDescriptor(
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle,
+    _In_ PUSBPORT_DEVICE DeviceHandle,
     _In_ PDEVICE_OBJECT FdoDevice,
     _In_ UCHAR Type,
     _Out_writes_bytes_(*Length) PVOID Buffer,
     _Inout_ PULONG Length)
 {
-    USB_DEFAULT_PIPE_SETUP_PACKET SetupPacket;
-
-    RtlZeroMemory(&SetupPacket, sizeof(SetupPacket));
-    SetupPacket.bmRequestType.Dir = BMREQUEST_DEVICE_TO_HOST;
-    SetupPacket.bRequest = USB_REQUEST_GET_DESCRIPTOR;
-    SetupPacket.wValue.HiByte = Type;
-    SetupPacket.wLength = (USHORT)min(*Length, MAXUSHORT);
+    USB_DEFAULT_PIPE_SETUP_PACKET SetupPacket =
+    {
+        .bmRequestType = { .Dir = BMREQUEST_DEVICE_TO_HOST },
+        .bRequest = USB_REQUEST_GET_DESCRIPTOR,
+        .wValue = { .HiByte = Type },
+        .wLength = (USHORT)min(*Length, MAXUSHORT)
+    };
 
     return USBPORT_SendSetupPacket(DeviceHandle, FdoDevice, &SetupPacket, Buffer, SetupPacket.wLength, Length, NULL);
 }

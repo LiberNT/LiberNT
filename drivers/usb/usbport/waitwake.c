@@ -13,8 +13,8 @@ USBPORT_EndPdoWaitWake(
     _In_ PDEVICE_OBJECT FdoDevice,
     _In_ NTSTATUS Status)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
-    PUSBPORT_RHDEVICE_EXTENSION PdoExtension = USBPORT_GetRootHubExtension(FdoExtension);
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_ROOT_HUB PdoExtension = USBPORT_GetRootHubExtension(FdoExtension);
     BOOLEAN IsSystemWake = FALSE;
     PIRP Irp = NULL;
     KIRQL OldIrql;
@@ -40,14 +40,12 @@ USBPORT_EndPdoWaitWake(
     if (IsSystemWake && NT_SUCCESS(Status))
         PoSetSystemWake(Irp);
 
-    Irp->IoStatus.Status = Status;
-    Irp->IoStatus.Information = 0;
-    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    USBPORT_CompleteIrp(Irp, Status);
 }
 
 VOID
 NTAPI
-USBPORT_CompletePdoWaitWake(
+USBPORT_WakeRootHub(
     _In_ PDEVICE_OBJECT FdoDevice)
 {
     USBPORT_EndPdoWaitWake(FdoDevice, STATUS_SUCCESS);
@@ -65,7 +63,7 @@ USBPORT_HcWakeDpc(
     UNREFERENCED_PARAMETER(SystemArgument1);
     UNREFERENCED_PARAMETER(SystemArgument2);
 
-    USBPORT_CompletePdoWaitWake(DeferredContext);
+    USBPORT_WakeRootHub(DeferredContext);
 }
 
 /* The miniport reports the wake-up with its lock held, so the request is completed later */
@@ -74,7 +72,7 @@ NTAPI
 USBPORT_HcQueueWakeDpc(
     _In_ PDEVICE_OBJECT FdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
 
     KeInsertQueueDpc(&FdoExtension->HcWakeDpc, NULL, NULL);
 }
@@ -88,8 +86,8 @@ USBPORT_CancelPdoWaitWake(
     _In_ PDEVICE_OBJECT PdoDevice,
     _In_ PIRP Irp)
 {
-    PUSBPORT_RHDEVICE_EXTENSION PdoExtension = PdoDevice->DeviceExtension;
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = PdoExtension->FdoDevice->DeviceExtension;
+    PUSBPORT_ROOT_HUB PdoExtension = PdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = PdoExtension->FdoDevice->DeviceExtension;
     KIRQL OldIrql;
 
     IoReleaseCancelSpinLock(Irp->CancelIrql);
@@ -99,9 +97,7 @@ USBPORT_CancelPdoWaitWake(
     PdoExtension->WakeIrp = NULL;
     KeReleaseSpinLock(&FdoExtension->PowerWakeSpinLock, OldIrql);
 
-    Irp->IoStatus.Status = STATUS_CANCELLED;
-    Irp->IoStatus.Information = 0;
-    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    USBPORT_CompleteIrp(Irp, STATUS_CANCELLED);
 }
 
 static REQUEST_POWER_COMPLETE USBPORT_HcWakeComplete;
@@ -117,7 +113,7 @@ USBPORT_HcWakeComplete(
     _In_ PIO_STATUS_BLOCK IoStatus)
 {
     PDEVICE_OBJECT FdoDevice = Context;
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
 
     UNREFERENCED_PARAMETER(DeviceObject);
     UNREFERENCED_PARAMETER(MinorFunction);
@@ -137,7 +133,7 @@ VOID
 USBPORT_ArmHcWake(
     _In_ PDEVICE_OBJECT FdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     POWER_STATE PowerState;
     IO_STATUS_BLOCK IoStatus;
 
@@ -175,7 +171,7 @@ NTAPI
 USBPORT_DisarmHcWake(
     _In_ PDEVICE_OBJECT FdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     volatile LONG *State = &FdoExtension->HcWakeState;
     LONG WakeState;
 
@@ -209,7 +205,7 @@ USBPORT_HcWakeEnded(
     _In_ PIRP Irp,
     _In_opt_ PVOID Context)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = Context;
+    PUSBPORT_CONTROLLER FdoExtension = Context;
     volatile LONG *State = &FdoExtension->HcWakeState;
 
     UNREFERENCED_PARAMETER(DeviceObject);
@@ -233,7 +229,7 @@ USBPORT_HcWake(
     _In_ PDEVICE_OBJECT FdoDevice,
     _In_ PIRP Irp)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     LONG WakeState = USBPORT_HC_WAKE_IDLE;
 
     if (Irp == FdoExtension->HcWakeIrp)
@@ -266,34 +262,26 @@ USBPORT_PdoWaitWake(
     _In_ PDEVICE_OBJECT PdoDevice,
     _In_ PIRP Irp)
 {
-    PUSBPORT_RHDEVICE_EXTENSION PdoExtension = PdoDevice->DeviceExtension;
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = PdoExtension->FdoDevice->DeviceExtension;
+    PUSBPORT_ROOT_HUB PdoExtension = PdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = PdoExtension->FdoDevice->DeviceExtension;
     NTSTATUS Status = STATUS_PENDING;
     KIRQL OldIrql;
 
-    if (!(FdoExtension->Flags & USBPORT_FLAG_HC_STARTED))
+    if (!(FdoExtension->Flags & USBPORT_HC_STARTED))
         return STATUS_NOT_SUPPORTED;
 
     KeAcquireSpinLock(&FdoExtension->PowerWakeSpinLock, &OldIrql);
 
+    /* A cancel routine that runs already waits for the lock and then completes the request */
     if (PdoExtension->WakeIrp)
-    {
         Status = STATUS_DEVICE_BUSY;
-    }
+    else if (!USBPORT_SetCancelRoutine(Irp, USBPORT_CancelPdoWaitWake))
+        Status = STATUS_CANCELLED;
     else
-    {
-        IoSetCancelRoutine(Irp, USBPORT_CancelPdoWaitWake);
-
-        /* When IoCancelIrp has taken the routine already, it waits for the lock and completes the request */
-        if (Irp->Cancel && IoSetCancelRoutine(Irp, NULL))
-            Status = STATUS_CANCELLED;
-    }
+        PdoExtension->WakeIrp = Irp;
 
     if (Status == STATUS_PENDING)
-    {
         IoMarkIrpPending(Irp);
-        PdoExtension->WakeIrp = Irp;
-    }
 
     KeReleaseSpinLock(&FdoExtension->PowerWakeSpinLock, OldIrql);
 

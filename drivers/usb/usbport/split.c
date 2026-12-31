@@ -77,7 +77,7 @@ USBPORT_CreatePart(
 
     RtlZeroMemory(Part, PortLength + MiniportLength);
 
-    Part->Flags = TRANSFER_FLAG_SPLITED;
+    Part->Flags = USBPORT_TRANSFER_PART;
     Part->Irp = ParentTransfer->Irp;
     Part->Urb = ParentTransfer->Urb;
     Part->PortTransferLength = PortLength;
@@ -135,11 +135,11 @@ USBPORT_CreateParts(
         InsertTailList(&Transfer->SplitTransfersList, &Part->SplitLink);
     }
 
-    InterlockedOr((PLONG)&Transfer->Flags, TRANSFER_FLAG_PARENT);
+    InterlockedOr((PLONG)&Transfer->Flags, USBPORT_TRANSFER_PARENT);
     return TRUE;
 }
 
-/* List gets what is to be sent: the transfer, or its parts, or nothing when it cannot be sent. The caller holds EndpointSpinLock */
+/* List gets what is to be sent: the transfer, or its parts, or nothing when it cannot be sent. The caller holds EndpointLock */
 VOID
 NTAPI
 USBPORT_SplitTransfer(
@@ -153,9 +153,9 @@ USBPORT_SplitTransfer(
 
     UNREFERENCED_PARAMETER(FdoDevice);
 
-    InitializeListHead(List);
+    Transfer->USBDStatus = USBD_STATUS_SUCCESS; /* the first part that fails changes it */
     InitializeListHead(&Transfer->SplitTransfersList);
-    Transfer->USBDStatus = USBD_STATUS_SUCCESS;
+    InitializeListHead(List);
 
     if (Transfer->TransferParameters.TransferBufferLength <= Properties->MaxTransferSize)
     {
@@ -190,18 +190,18 @@ USBPORT_CompletePart(
 
     KeAcquireSpinLock(&ParentTransfer->TransferSpinLock, &OldIrql);
 
-    IsFirst = !InterlockedBitTestAndSet((PLONG)&Part->Flags, TRANSFER_FLAG_COMPLETED_BIT);
+    IsFirst = !InterlockedBitTestAndSet((PLONG)&Part->Flags, USBPORT_TRANSFER_COMPLETED_BIT);
 
-    if (IsFirst && Part->CompletedTransferLen < Part->TransferParameters.TransferBufferLength)
+    if (IsFirst && Part->MovedLength < Part->TransferParameters.TransferBufferLength)
     {
         for (Entry = ParentTransfer->SplitTransfersList.Flink; Entry != &ParentTransfer->SplitTransfersList; Entry = Entry->Flink)
         {
             OtherPart = CONTAINING_RECORD(Entry, USBPORT_TRANSFER, SplitLink);
 
-            if (OtherPart->Flags & (TRANSFER_FLAG_SUBMITED | TRANSFER_FLAG_COMPLETED))
+            if (OtherPart->Flags & (USBPORT_TRANSFER_SUBMITTED | USBPORT_TRANSFER_COMPLETED))
                 continue;
 
-            InterlockedOr((PLONG)&OtherPart->Flags, TRANSFER_FLAG_COMPLETED);
+            InterlockedOr((PLONG)&OtherPart->Flags, USBPORT_TRANSFER_COMPLETED);
             USBPORT_InsertDoneTransfer(OtherPart, USBD_STATUS_SUCCESS);
         }
     }
@@ -211,7 +211,7 @@ USBPORT_CompletePart(
     return IsFirst;
 }
 
-/* Waits until the part in front is through with the others. The caller holds EndpointSpinLock, so the part is not freed */
+/* Waits until the part in front is through with the others. The caller holds EndpointLock, so the part is not freed */
 BOOLEAN
 USBPORT_IsPartCompleted(
     _In_ PUSBPORT_TRANSFER Part)
@@ -220,7 +220,7 @@ USBPORT_IsPartCompleted(
     BOOLEAN IsCompleted;
 
     KeAcquireSpinLockAtDpcLevel(&ParentTransfer->TransferSpinLock);
-    IsCompleted = (Part->Flags & TRANSFER_FLAG_COMPLETED) != 0;
+    IsCompleted = (Part->Flags & USBPORT_TRANSFER_COMPLETED) != 0;
     KeReleaseSpinLockFromDpcLevel(&ParentTransfer->TransferSpinLock);
 
     return IsCompleted;
@@ -234,7 +234,7 @@ USBPORT_AccountPart(
     _In_ PUSBPORT_TRANSFER Part,
     _In_ USBD_STATUS Status)
 {
-    ParentTransfer->CompletedTransferLen += Part->CompletedTransferLen;
+    ParentTransfer->MovedLength += Part->MovedLength;
     if (ParentTransfer->USBDStatus == USBD_STATUS_SUCCESS)
         ParentTransfer->USBDStatus = Status;
 
@@ -246,7 +246,7 @@ USBPORT_AccountPart(
 /* The part is on no list of the endpoint any more, and the caller keeps the endpoint from being deleted */
 VOID
 NTAPI
-USBPORT_DoneSplitTransfer(
+USBPORT_EndTransferPart(
     _In_ PUSBPORT_TRANSFER SplitTransfer)
 {
     PUSBPORT_TRANSFER ParentTransfer = SplitTransfer->ParentTransfer;
@@ -265,19 +265,19 @@ USBPORT_DoneSplitTransfer(
 
     if (ParentTransfer->USBDStatus != USBD_STATUS_CANCELED)
     {
-        USBPORT_DoneTransfer(ParentTransfer);
+        USBPORT_EndTransfer(ParentTransfer);
         return;
     }
 
     /* Another part was taken back, so the request ends in the same way as if that one had been the last */
-    KeAcquireSpinLock(&Endpoint->EndpointSpinLock, &OldIrql);
-    InsertTailList(&Endpoint->CancelList, &ParentTransfer->TransferLink);
-    KeReleaseSpinLock(&Endpoint->EndpointSpinLock, OldIrql);
+    KeAcquireSpinLock(&Endpoint->EndpointLock, &OldIrql);
+    InsertTailList(&Endpoint->CancelledTransfers, &ParentTransfer->TransferLink);
+    KeReleaseSpinLock(&Endpoint->EndpointLock, OldIrql);
 
     USBPORT_FlushCancelList(Endpoint);
 }
 
-/* Takes a part back that the controller does not have any more. The caller holds EndpointSpinLock */
+/* Takes a part back that the controller does not have any more. The caller holds EndpointLock */
 VOID
 NTAPI
 USBPORT_CancelSplitTransfer(
@@ -290,12 +290,12 @@ USBPORT_CancelSplitTransfer(
 
     KeAcquireSpinLockAtDpcLevel(&ParentTransfer->TransferSpinLock);
 
-    /* USBPORT_FlushDoneTransfers has a completed one */
-    IsCompleted = (SplitTransfer->Flags & TRANSFER_FLAG_COMPLETED) != 0;
+    /* USBPORT_EndDoneTransfers has a completed one */
+    IsCompleted = (SplitTransfer->Flags & USBPORT_TRANSFER_COMPLETED) != 0;
     if (!IsCompleted)
     {
         RemoveEntryList(&SplitTransfer->TransferLink);
-        InterlockedOr((PLONG)&ParentTransfer->Flags, SplitTransfer->Flags & TRANSFER_FLAG_DEVICE_GONE);
+        InterlockedOr((PLONG)&ParentTransfer->Flags, SplitTransfer->Flags & USBPORT_TRANSFER_DEVICE_GONE);
         IsLast = USBPORT_AccountPart(ParentTransfer, SplitTransfer, USBD_STATUS_CANCELED);
     }
 
@@ -305,5 +305,5 @@ USBPORT_CancelSplitTransfer(
         ExFreePoolWithTag(SplitTransfer, USB_PORT_TAG);
 
     if (IsLast)
-        InsertTailList(&Endpoint->CancelList, &ParentTransfer->TransferLink);
+        InsertTailList(&Endpoint->CancelledTransfers, &ParentTransfer->TransferLink);
 }

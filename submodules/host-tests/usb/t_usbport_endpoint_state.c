@@ -10,9 +10,9 @@
 
 #define USB3_FLAGS (USB_MINIPORT_FLAGS_USB3 | USB_MINIPORT_FLAGS_CLOSE_AT_PASSIVE)
 
-static USBPORT_DEVICE_HANDLE Device;
-static USBPORT_PIPE_HANDLE Pipes[4];
-static PUSBPORT_DEVICE_EXTENSION Extension = &Controller.Extension;
+static USBPORT_DEVICE Device;
+static USBPORT_PIPE Pipes[4];
+static PUSBPORT_CONTROLLER Extension = &Controller.Extension;
 
 static PUSBPORT_ENDPOINT Open(ULONG Index, UCHAR Type)
 {
@@ -41,22 +41,22 @@ static VOID TestChange(VOID)
     HOST_CHECK(First->StateNext == USBPORT_ENDPOINT_PAUSED && First->FrameNumber == 500);
     SetStateOf(Second, USBPORT_ENDPOINT_PAUSED);
     SetStateOf(First, USBPORT_ENDPOINT_PAUSED);
-    HOST_CHECK_MSG(CountList(&Extension->EpStateChangeList) == 2, "%u changes are queued for two endpoints",
-                   (unsigned)CountList(&Extension->EpStateChangeList));
-    HOST_CHECK(Extension->EpStateChangeList.Flink == &First->StateChangeLink);
-    HOST_CHECK(StateOf(Second) == USBPORT_ENDPOINT_UNKNOWN && !Signals && IsListEmpty(&Extension->WorkerList));
+    HOST_CHECK_MSG(CountList(&Extension->ChangingEndpoints) == 2, "%u changes are queued for two endpoints",
+                   (unsigned)CountList(&Extension->ChangingEndpoints));
+    HOST_CHECK(Extension->ChangingEndpoints.Flink == &First->StateLink);
+    HOST_CHECK(StateOf(Second) == USBPORT_ENDPOINT_UNKNOWN && !Signals && IsListEmpty(&Extension->VisitList));
 
     NextFrame();
     HOST_CHECK(StateOf(First) == USBPORT_ENDPOINT_PAUSED && StateOf(Second) == USBPORT_ENDPOINT_PAUSED);
-    HOST_CHECK(IsListEmpty(&Extension->EpStateChangeList) && CountList(&Extension->WorkerList) == 2 && Signals == 2);
+    HOST_CHECK(IsListEmpty(&Extension->ChangingEndpoints) && CountList(&Extension->VisitList) == 2 && Signals == 2);
     HOST_CHECK(First->LockCounter == -1 && Second->LockCounter == -1);
     Calls[0] = 0;
 
     USBPORT_QueueEndpointStateChange(Second);
     USBPORT_QueueEndpointStateChange(First);
     USBPORT_QueueEndpointStateChange(Second);
-    HOST_CHECK(Extension->EpStateChangeList.Flink == &Second->StateChangeLink &&
-               Extension->EpStateChangeList.Blink == &First->StateChangeLink && CountList(&Extension->EpStateChangeList) == 2);
+    HOST_CHECK(Extension->ChangingEndpoints.Flink == &Second->StateLink &&
+               Extension->ChangingEndpoints.Blink == &First->StateLink && CountList(&Extension->ChangingEndpoints) == 2);
 }
 
 /* Nothing more is asked of the miniport for an endpoint that is given up; only the worker thread may delete it */
@@ -72,14 +72,14 @@ static VOID TestGivenUp(VOID)
         BOOLEAN AtOnce;
     } Cases[] =
     {
-        { "nuked bulk, removed", 0, USB_ENDPOINT_TYPE_BULK, ENDPOINT_FLAG_NUKE, USBPORT_ENDPOINT_REMOVE, TRUE },
-        { "nuked bulk, paused", 0, USB_ENDPOINT_TYPE_BULK, ENDPOINT_FLAG_NUKE, USBPORT_ENDPOINT_PAUSED, TRUE },
-        { "nuked and aborting, removed", USB3_FLAGS, USB_ENDPOINT_TYPE_BULK, ENDPOINT_FLAG_NUKE | ENDPOINT_FLAG_ABORTING, USBPORT_ENDPOINT_REMOVE, TRUE },
-        { "aborting, removed", 0, USB_ENDPOINT_TYPE_BULK, ENDPOINT_FLAG_ABORTING, USBPORT_ENDPOINT_REMOVE, FALSE },
-        { "aborting on USB 3, removed", USB3_FLAGS, USB_ENDPOINT_TYPE_BULK, ENDPOINT_FLAG_ABORTING, USBPORT_ENDPOINT_REMOVE, TRUE },
-        { "aborting on USB 3, paused", USB3_FLAGS, USB_ENDPOINT_TYPE_BULK, ENDPOINT_FLAG_ABORTING, USBPORT_ENDPOINT_PAUSED, FALSE },
-        { "aborting on USB 3 with states", USB3_FLAGS | USB_MINIPORT_FLAGS_ASYNC_ENDPOINT_STATE, USB_ENDPOINT_TYPE_BULK, ENDPOINT_FLAG_ABORTING, USBPORT_ENDPOINT_REMOVE, FALSE },
-        { "aborting interrupt on USB 3 with states", USB3_FLAGS | USB_MINIPORT_FLAGS_ASYNC_ENDPOINT_STATE, USB_ENDPOINT_TYPE_INTERRUPT, ENDPOINT_FLAG_ABORTING, USBPORT_ENDPOINT_REMOVE, TRUE },
+        { "nuked bulk, removed", 0, USB_ENDPOINT_TYPE_BULK, USBPORT_ENDPOINT_LOST, USBPORT_ENDPOINT_REMOVE, TRUE },
+        { "nuked bulk, paused", 0, USB_ENDPOINT_TYPE_BULK, USBPORT_ENDPOINT_LOST, USBPORT_ENDPOINT_PAUSED, TRUE },
+        { "nuked and aborting, removed", USB3_FLAGS, USB_ENDPOINT_TYPE_BULK, USBPORT_ENDPOINT_LOST | USBPORT_ENDPOINT_ABORTING, USBPORT_ENDPOINT_REMOVE, TRUE },
+        { "aborting, removed", 0, USB_ENDPOINT_TYPE_BULK, USBPORT_ENDPOINT_ABORTING, USBPORT_ENDPOINT_REMOVE, FALSE },
+        { "aborting on USB 3, removed", USB3_FLAGS, USB_ENDPOINT_TYPE_BULK, USBPORT_ENDPOINT_ABORTING, USBPORT_ENDPOINT_REMOVE, TRUE },
+        { "aborting on USB 3, paused", USB3_FLAGS, USB_ENDPOINT_TYPE_BULK, USBPORT_ENDPOINT_ABORTING, USBPORT_ENDPOINT_PAUSED, FALSE },
+        { "aborting on USB 3 with states", USB3_FLAGS | USB_MINIPORT_FLAGS_ASYNC_ENDPOINT_STATE, USB_ENDPOINT_TYPE_BULK, USBPORT_ENDPOINT_ABORTING, USBPORT_ENDPOINT_REMOVE, FALSE },
+        { "aborting interrupt on USB 3 with states", USB3_FLAGS | USB_MINIPORT_FLAGS_ASYNC_ENDPOINT_STATE, USB_ENDPOINT_TYPE_INTERRUPT, USBPORT_ENDPOINT_ABORTING, USBPORT_ENDPOINT_REMOVE, TRUE },
     };
     PUSBPORT_ENDPOINT Endpoint;
     ULONG i;
@@ -89,7 +89,7 @@ static VOID TestGivenUp(VOID)
         Start(Cases[i].MiniportFlags);
         Endpoint = Open(0, Cases[i].Type);
         SetStateOf(Endpoint, USBPORT_ENDPOINT_PAUSED);
-        HOST_CHECK(CountList(&Extension->EpStateChangeList) == 1);
+        HOST_CHECK(CountList(&Extension->ChangingEndpoints) == 1);
         Calls[0] = 0;
         InterlockedOr((PLONG)&Endpoint->Flags, Cases[i].Flags);
         SetStateOf(Endpoint, Cases[i].State);
@@ -97,14 +97,14 @@ static VOID TestGivenUp(VOID)
         if (Cases[i].AtOnce)
         {
             CHECK_CALLS("", Cases[i].Name);
-            HOST_CHECK_MSG(StateOf(Endpoint) == Cases[i].State && IsListEmpty(&Extension->EpStateChangeList),
+            HOST_CHECK_MSG(StateOf(Endpoint) == Cases[i].State && IsListEmpty(&Extension->ChangingEndpoints),
                            "%s: the change is not through", Cases[i].Name);
-            HOST_CHECK(Signals == 1 && Extension->WorkerList.Flink == &Endpoint->WorkerLink);
+            HOST_CHECK(Signals == 1 && Extension->VisitList.Flink == &Endpoint->VisitLink);
         }
         else
         {
             CHECK_CALLS(Cases[i].State == USBPORT_ENDPOINT_REMOVE ? "remove sof " : "pause sof ", Cases[i].Name);
-            HOST_CHECK(StateOf(Endpoint) == USBPORT_ENDPOINT_UNKNOWN && CountList(&Extension->EpStateChangeList) == 1 && !Signals);
+            HOST_CHECK(StateOf(Endpoint) == USBPORT_ENDPOINT_UNKNOWN && CountList(&Extension->ChangingEndpoints) == 1 && !Signals);
         }
     }
 }
@@ -117,10 +117,10 @@ static VOID TestRootHub(VOID)
     Device.IsRootHub = TRUE;
     Endpoint = Open(0, USB_ENDPOINT_TYPE_INTERRUPT);
     SetStateOf(Endpoint, USBPORT_ENDPOINT_PAUSED);
-    HOST_CHECK(StateOf(Endpoint) == USBPORT_ENDPOINT_PAUSED && !Signals && IsListEmpty(&Extension->WorkerList));
+    HOST_CHECK(StateOf(Endpoint) == USBPORT_ENDPOINT_PAUSED && !Signals && IsListEmpty(&Extension->VisitList));
     SetStateOf(Endpoint, USBPORT_ENDPOINT_REMOVE);
-    HOST_CHECK(StateOf(Endpoint) == USBPORT_ENDPOINT_REMOVE && Signals == 1 && !IsListEmpty(&Extension->WorkerList));
-    HOST_CHECK(IsListEmpty(&Extension->EpStateChangeList));
+    HOST_CHECK(StateOf(Endpoint) == USBPORT_ENDPOINT_REMOVE && Signals == 1 && !IsListEmpty(&Extension->VisitList));
+    HOST_CHECK(IsListEmpty(&Extension->ChangingEndpoints));
     CHECK_CALLS("", "a root hub");
 }
 
@@ -149,9 +149,9 @@ static VOID EmptyWorkerList(VOID)
 {
     PLIST_ENTRY Entry;
 
-    while (!IsListEmpty(&Extension->WorkerList))
+    while (!IsListEmpty(&Extension->VisitList))
     {
-        Entry = RemoveHeadList(&Extension->WorkerList);
+        Entry = RemoveHeadList(&Extension->VisitList);
         Entry->Flink = Entry->Blink = NULL;
     }
 }
@@ -169,36 +169,36 @@ static VOID TestInvalidate(VOID)
     Device.IsRootHub = TRUE;
     Hub = Open(2, USB_ENDPOINT_TYPE_INTERRUPT);
 
-    for (Type = INVALIDATE_ENDPOINT_ONLY; Type <= INVALIDATE_ENDPOINT_INT_NEXT_SOF; Type++)
+    for (Type = USBPORT_VISIT_BY_NOBODY; Type <= USBPORT_VISIT_AT_NEXT_FRAME; Type++)
     {
         CheckWake(Endpoint, Type, Wakes[Type], "one endpoint");
-        HOST_CHECK(CountList(&Extension->WorkerList) == 1 && Extension->WorkerList.Flink == &Endpoint->WorkerLink);
-        CheckWake(Endpoint, Type, Type == INVALIDATE_ENDPOINT_INT_NEXT_SOF ? Nobody : Wakes[Type], "one endpoint again");
-        HOST_CHECK(CountList(&Extension->WorkerList) == 1);
+        HOST_CHECK(CountList(&Extension->VisitList) == 1 && Extension->VisitList.Flink == &Endpoint->VisitLink);
+        CheckWake(Endpoint, Type, Type == USBPORT_VISIT_AT_NEXT_FRAME ? Nobody : Wakes[Type], "one endpoint again");
+        HOST_CHECK(CountList(&Extension->VisitList) == 1);
         EmptyWorkerList();
 
         CheckWake(NULL, Type, Wakes[Type], "all endpoints");
-        HOST_CHECK(CountList(&Extension->WorkerList) == 2 && !Hub->WorkerLink.Flink && Second->WorkerLink.Flink);
+        HOST_CHECK(CountList(&Extension->VisitList) == 2 && !Hub->VisitLink.Flink && Second->VisitLink.Flink);
         EmptyWorkerList();
 
         CheckWake(Hub, Type, Thread, "the root hub");
-        HOST_CHECK(CountList(&Extension->WorkerList) == 1);
+        HOST_CHECK(CountList(&Extension->VisitList) == 1);
         EmptyWorkerList();
 
-        InterlockedOr((PLONG)&Extension->Flags, USBPORT_FLAG_HC_SUSPEND);
+        InterlockedOr((PLONG)&Extension->Flags, USBPORT_HC_SUSPENDED);
         CheckWake(Endpoint, Type, Thread, "a suspended controller");
-        InterlockedAnd((PLONG)&Extension->Flags, ~USBPORT_FLAG_HC_SUSPEND);
+        InterlockedAnd((PLONG)&Extension->Flags, ~USBPORT_HC_SUSPENDED);
         EmptyWorkerList();
 
         Second->StateLast = Second->StateNext = USBPORT_ENDPOINT_CLOSED;
-        CheckWake(Second, Type, Type == INVALIDATE_ENDPOINT_INT_NEXT_SOF ? Nobody : Wakes[Type], "a closed endpoint");
-        HOST_CHECK(IsListEmpty(&Extension->WorkerList));
+        CheckWake(Second, Type, Type == USBPORT_VISIT_AT_NEXT_FRAME ? Nobody : Wakes[Type], "a closed endpoint");
+        HOST_CHECK(IsListEmpty(&Extension->VisitList));
         Second->StateLast = Second->StateNext = USBPORT_ENDPOINT_ACTIVE;
 
         Link = Endpoint->EndpointLink;
         Endpoint->EndpointLink.Flink = Endpoint->EndpointLink.Blink = NULL;
-        CheckWake(Endpoint, Type, Type == INVALIDATE_ENDPOINT_INT_NEXT_SOF ? Nobody : Wakes[Type], "an endpoint not yet published");
-        HOST_CHECK(IsListEmpty(&Extension->WorkerList));
+        CheckWake(Endpoint, Type, Type == USBPORT_VISIT_AT_NEXT_FRAME ? Nobody : Wakes[Type], "an endpoint not yet published");
+        HOST_CHECK(IsListEmpty(&Extension->VisitList));
         Endpoint->EndpointLink = Link;
     }
 }
@@ -208,7 +208,7 @@ static PUSBPORT_ENDPOINT Deleted;
 
 static VOID DeleteOnRelease(PKSPIN_LOCK Lock)
 {
-    if (Lock == &Extension->EndpointListSpinLock)
+    if (Lock == &Extension->EndpointListLock)
     {
         ReleaseHook = NULL;
         ExFreePoolWithTag(Deleted, USB_PORT_TAG);
@@ -224,7 +224,7 @@ static VOID TestDeletedWhileInvalidated(VOID)
     ReleaseHook = DeleteOnRelease;
     _SEH2_TRY
     {
-        USBPORT_InvalidateEndpointHandler(&Fdo, Deleted, INVALIDATE_ENDPOINT_WORKER_THREAD);
+        USBPORT_InvalidateEndpointHandler(&Fdo, Deleted, USBPORT_VISIT_BY_THREAD);
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
@@ -243,8 +243,8 @@ static VOID TestNuke(VOID)
     Second = Open(1, USB_ENDPOINT_TYPE_INTERRUPT);
     Device.IsRootHub = TRUE;
     Hub = Open(2, USB_ENDPOINT_TYPE_INTERRUPT);
-    USBPORT_NukeAllEndpoints(&Fdo);
-    HOST_CHECK((Endpoint->Flags & ENDPOINT_FLAG_NUKE) && (Second->Flags & ENDPOINT_FLAG_NUKE) && !(Hub->Flags & ENDPOINT_FLAG_NUKE));
+    USBPORT_LoseEndpoints(&Fdo);
+    HOST_CHECK((Endpoint->Flags & USBPORT_ENDPOINT_LOST) && (Second->Flags & USBPORT_ENDPOINT_LOST) && !(Hub->Flags & USBPORT_ENDPOINT_LOST));
     CHECK_CALLS("", "giving up all endpoints");
 }
 
@@ -256,7 +256,7 @@ static VOID NukeOnAcquire(PKSPIN_LOCK Lock)
     if (Lock == &Extension->MiniportSpinLock && !NukeAt--)
     {
         AcquireHook = NULL;
-        InterlockedOr((PLONG)&CONTAINING_RECORD(Extension->EndpointList.Flink, USBPORT_ENDPOINT, EndpointLink)->Flags, ENDPOINT_FLAG_NUKE);
+        InterlockedOr((PLONG)&CONTAINING_RECORD(Extension->EndpointList.Flink, USBPORT_ENDPOINT, EndpointLink)->Flags, USBPORT_ENDPOINT_LOST);
         memset(Controller.Miniport, 0, sizeof(Controller.Miniport));
     }
 }
@@ -272,7 +272,7 @@ static VOID TestNukedBeforeChange(VOID)
     SetStateOf(Endpoint, USBPORT_ENDPOINT_PAUSED);
     HOST_CHECK(!AcquireHook);
     CHECK_CALLS("", "an endpoint of the controller before its reset");
-    HOST_CHECK_MSG(StateOf(Endpoint) == USBPORT_ENDPOINT_PAUSED && Signals == 1 && IsListEmpty(&Extension->EpStateChangeList),
+    HOST_CHECK_MSG(StateOf(Endpoint) == USBPORT_ENDPOINT_PAUSED && Signals == 1 && IsListEmpty(&Extension->ChangingEndpoints),
                    "the state change of an endpoint that was given up is still open");
 }
 
@@ -291,19 +291,19 @@ static VOID TestQueuedTransfers(VOID)
     HOST_CHECK(USBPORT_EndpointHasQueuedTransfers(&Fdo, Endpoint, NULL));
     Endpoint->FlushPendingLock = 0;
 
-    InsertTailList(&Endpoint->PendingTransferList, &Pending.TransferLink);
+    InsertTailList(&Endpoint->WaitingTransfers, &Pending.TransferLink);
     HOST_CHECK(USBPORT_EndpointHasQueuedTransfers(&Fdo, Endpoint, NULL));
     RemoveEntryList(&Pending.TransferLink);
-    InsertTailList(&Endpoint->MappingTransferList, &Pending.MappingLink);
+    InsertTailList(&Endpoint->MappingTransfers, &Pending.MappingLink);
     HOST_CHECK(USBPORT_EndpointHasQueuedTransfers(&Fdo, Endpoint, NULL));
     RemoveEntryList(&Pending.MappingLink);
 
-    Done.Flags = TRANSFER_FLAG_COMPLETED | TRANSFER_FLAG_SUBMITED;
+    Done.Flags = USBPORT_TRANSFER_COMPLETED | USBPORT_TRANSFER_SUBMITTED;
     InsertTailList(&Endpoint->TransferList, &Done.TransferLink);
     HOST_CHECK(!USBPORT_EndpointHasQueuedTransfers(&Fdo, Endpoint, &Count) && !Count);
     InsertTailList(&Endpoint->TransferList, &Waiting.TransferLink);
     HOST_CHECK(USBPORT_EndpointHasQueuedTransfers(&Fdo, Endpoint, &Count) && !Count);
-    Sent.Flags = TRANSFER_FLAG_SUBMITED;
+    Sent.Flags = USBPORT_TRANSFER_SUBMITTED;
     InsertTailList(&Endpoint->TransferList, &Sent.TransferLink);
     HOST_CHECK(USBPORT_EndpointHasQueuedTransfers(&Fdo, Endpoint, &Count) && Count == 1);
     HOST_CHECK(USBPORT_EndpointHasQueuedTransfers(&Fdo, Endpoint, NULL));
@@ -324,11 +324,11 @@ static VOID TestLists(VOID)
 
     HOST_CHECK(USBPORT_ValidatePipeHandle(&Device, &Pipes[0]) && USBPORT_ValidatePipeHandle(&Device, &Pipes[1]));
     HOST_CHECK(!USBPORT_ValidatePipeHandle(&Device, &Pipes[2]) && !USBPORT_ValidatePipeHandle(&Device, NULL));
-    HOST_CHECK(!USBPORT_ValidatePipeHandle(&Device, (PUSBPORT_PIPE_HANDLE)-1));
+    HOST_CHECK(!USBPORT_ValidatePipeHandle(&Device, (PUSBPORT_PIPE)-1));
     USBPORT_RemovePipeHandle(&Device, &Pipes[0]);
     HOST_CHECK(!USBPORT_ValidatePipeHandle(&Device, &Pipes[0]) && !Pipes[0].PipeLink.Flink && !Pipes[0].PipeLink.Blink);
     USBPORT_AddPipeHandle(&Device, &Pipes[0]);
-    HOST_CHECK(USBPORT_ValidatePipeHandle(&Device, &Pipes[0]) && Device.PipeHandleList.Blink == &Pipes[0].PipeLink);
+    HOST_CHECK(USBPORT_ValidatePipeHandle(&Device, &Pipes[0]) && Device.OpenPipes.Blink == &Pipes[0].PipeLink);
 }
 
 int main(void)

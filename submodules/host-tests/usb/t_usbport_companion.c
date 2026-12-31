@@ -15,22 +15,22 @@
 
 static struct
 {
-    USBPORT_DEVICE_EXTENSION Extension;
+    USBPORT_CONTROLLER Extension;
     UCHAR Miniport[256];
 } Usb2;
 static USBPORT_MINIPORT_INTERFACE Usb2Interface;
 static DEVICE_OBJECT Usb2Fdo, Usb2Pdo;
-static USBPORT_RHDEVICE_EXTENSION Usb2RootHub;
+static USBPORT_ROOT_HUB Usb2RootHub;
 static USBPORT_ROOT_HUB_CALLBACK_DATA CallbackData[2];
 static const PDEVICE_OBJECT Fdos[2] = { &Fdo, &Usb2Fdo };
 static ULONG Started[2], ThreadWaits[2], EndlessWaits;
 static LONG Wakes[2];
 static ULONG Chirps, References;
 static BOOLEAN IsRunning[2], StopsInWait, IsUsb2Leaving;
-static USBPORT_DEVICE_EXTENSION Deleted;
+static USBPORT_CONTROLLER Deleted;
 static jmp_buf Endless;
 
-static PUSBPORT_DEVICE_EXTENSION ExtensionOf(ULONG i)
+static PUSBPORT_CONTROLLER ExtensionOf(ULONG i)
 {
     return Fdos[i]->DeviceExtension;
 }
@@ -96,7 +96,7 @@ NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESS
         if (Object == &ExtensionOf(i)->WorkerThreadEvent)
         {
             if (ThreadWaits[i]++)
-                ExtensionOf(i)->Flags |= USBPORT_FLAG_WORKER_THREAD_EXIT;
+                ExtensionOf(i)->Flags |= USBPORT_HC_THREAD_ENDS;
             return STATUS_SUCCESS;
         }
     }
@@ -117,7 +117,7 @@ static VOID RunThread(ULONG i)
     IsRunning[i] = TRUE;
     USBPORT_WorkerThread(Fdos[i]);
     IsRunning[i] = FALSE;
-    ExtensionOf(i)->Flags &= ~USBPORT_FLAG_WORKER_THREAD_EXIT;
+    ExtensionOf(i)->Flags &= ~USBPORT_HC_THREAD_ENDS;
 }
 
 static VOID Tick(ULONG i)
@@ -135,7 +135,7 @@ static VOID WhileWaiting(VOID)
     if (++EndlessWaits > MAX_WAITS)
         longjmp(Endless, 1);
     if (StopsInWait)
-        Controller.Extension.Flags |= USBPORT_FLAG_WORKER_THREAD_EXIT;
+        Controller.Extension.Flags |= USBPORT_HC_THREAD_ENDS;
     else
         RunThread(IsRunning[COMPANION] ? USB2 : COMPANION);
 }
@@ -149,7 +149,7 @@ static VOID Register(ULONG i)
 
 static VOID Start(BOOLEAN HasUsb2)
 {
-    PUSBPORT_DEVICE_EXTENSION Extension;
+    PUSBPORT_CONTROLLER Extension;
     ULONG i;
 
     /* The blocks of the last run are not needed any more */
@@ -182,13 +182,13 @@ static VOID Start(BOOLEAN HasUsb2)
     {
         Extension = ExtensionOf(i);
         Extension->CommonExtension.SelfDevice = Fdos[i];
-        Extension->CommonExtension.PnpStateFlags = USBPORT_PNP_STATE_STARTED;
+        Extension->CommonExtension.PnpStateFlags = USBPORT_PNP_STARTED;
         Extension->MiniPortFlags |= USBPORT_MPFLAG_INTERRUPTS_ENABLED;
         Extension->RootHubCallbackData = &CallbackData[i];
         InitializeListHead(&Extension->EndpointList);
-        InitializeListHead(&Extension->EpStateChangeList);
-        InitializeListHead(&Extension->EndpointClosedList);
-        InitializeListHead(&Extension->WorkerList);
+        InitializeListHead(&Extension->ChangingEndpoints);
+        InitializeListHead(&Extension->ClosedEndpoints);
+        InitializeListHead(&Extension->VisitList);
         InitializeListHead(&Extension->DoneTransferList);
         InitializeListHead(&Extension->MapTransferList);
     }
@@ -199,7 +199,7 @@ static VOID Start(BOOLEAN HasUsb2)
     USBPORT_AddUSB1Fdo(&Fdo);
     if (HasUsb2)
     {
-        Controller.Extension.Flags |= USBPORT_FLAG_COMPANION_HC;
+        Controller.Extension.Flags |= USBPORT_HC_COMPANION;
         USBPORT_AddUSB2Fdo(&Usb2Fdo);
     }
     EventHook = CountWake;
@@ -334,7 +334,7 @@ static VOID TestSleepingUsb2(VOID)
     ULONG i;
 
     Start(TRUE);
-    Usb2.Extension.Flags |= USBPORT_FLAG_HC_SUSPEND;
+    Usb2.Extension.Flags |= USBPORT_HC_SUSPENDED;
     Register(COMPANION);
     for (i = 0; i < 3; i++)
     {
@@ -353,7 +353,7 @@ static VOID TestRelease(VOID)
     Start(TRUE);
     Register(USB2);
     RunThread(USB2);
-    HOST_CHECK(Started[USB2] == 1 && !Wakes[COMPANION] && !(Usb2.Extension.Flags & USBPORT_FLAG_RH_INIT_CALLBACK));
+    HOST_CHECK(Started[USB2] == 1 && !Wakes[COMPANION] && !(Usb2.Extension.Flags & USBPORT_HC_HUB_WAITS));
     Start(TRUE);
     Register(COMPANION);
     Tick(COMPANION);
@@ -365,7 +365,7 @@ static VOID TestRelease(VOID)
     RunThread(USB2);
     RunThread(COMPANION);
     HOST_CHECK(Started[COMPANION] == 1 && !PoolBlocks);
-    HOST_CHECK(!((Usb2.Extension.Flags | Controller.Extension.Flags) & USBPORT_FLAG_RH_INIT_CALLBACK));
+    HOST_CHECK(!((Usb2.Extension.Flags | Controller.Extension.Flags) & USBPORT_HC_HUB_WAITS));
 }
 
 static VOID TestCallbackData(VOID)
@@ -392,7 +392,7 @@ static VOID TestLeavingUsb2(VOID)
     IsUsb2Leaving = TRUE;
     Tick(COMPANION);
     ReleaseHook = NULL;
-    HOST_CHECK_MSG(Usb2Fdo.DeviceExtension != &Deleted || !(Deleted.Flags & USBPORT_FLAG_RH_INIT_CALLBACK),
+    HOST_CHECK_MSG(Usb2Fdo.DeviceExtension != &Deleted || !(Deleted.Flags & USBPORT_HC_HUB_WAITS),
                    "a deleted controller is asked to start its root hub");
 }
 
@@ -414,7 +414,7 @@ static VOID TestRegistration(VOID)
     HOST_CHECK(Started[COMPANION] == 2);
     Register(COMPANION);
     Wakes[COMPANION] = 0;
-    Controller.Extension.Flags &= ~USBPORT_FLAG_RH_INIT_CALLBACK;
+    Controller.Extension.Flags &= ~USBPORT_HC_HUB_WAITS;
     Tick(COMPANION);
     RunThread(COMPANION);
     HOST_CHECK(Started[COMPANION] == 3);
@@ -430,22 +430,22 @@ static VOID TestList(VOID)
         ULONG Bus, Device, Function, Flags;
     } Places[] =
     {
-        { 0, 29, 2, USBPORT_FLAG_COMPANION_HC },
-        { 0, 29, 0, USBPORT_FLAG_COMPANION_HC },
-        { 0, 28, 1, USBPORT_FLAG_COMPANION_HC },
-        { 1, 29, 1, USBPORT_FLAG_COMPANION_HC },
+        { 0, 29, 2, USBPORT_HC_COMPANION },
+        { 0, 29, 0, USBPORT_HC_COMPANION },
+        { 0, 28, 1, USBPORT_HC_COMPANION },
+        { 1, 29, 1, USBPORT_HC_COMPANION },
         { 0, 29, 3, 0 },
-        { 0, 29, 1, USBPORT_FLAG_COMPANION_HC },
+        { 0, 29, 1, USBPORT_HC_COMPANION },
     };
     static const ULONG Order[] = { 1, 5, 0 };
-    static USBPORT_DEVICE_EXTENSION Extensions[RTL_NUMBER_OF(Places)];
+    static USBPORT_CONTROLLER Extensions[RTL_NUMBER_OF(Places)];
     static DEVICE_OBJECT Devices[RTL_NUMBER_OF(Places)], Pdos[RTL_NUMBER_OF(Places)];
     PDEVICE_RELATIONS List;
     ULONG i, Mode;
 
     Start(TRUE);
     USBPORT_RemoveUSBxFdo(&Fdo);
-    HOST_CHECK(!(Controller.Extension.Flags & USBPORT_FLAG_REGISTERED_FDO) && !Controller.Extension.ControllerLink.Flink);
+    HOST_CHECK(!(Controller.Extension.Flags & USBPORT_HC_LISTED) && !Controller.Extension.ControllerLink.Flink);
     Usb2.Extension.PciDeviceNumber = 29;
     Usb2.Extension.PciFunctionNumber = 7;
     HOST_CHECK(!USBPORT_FindCompanionControllers(&Usb2Fdo, TRUE, TRUE) && !PoolBlocks && !References);
@@ -460,7 +460,7 @@ static VOID TestList(VOID)
         Extensions[i].CommonExtension.LowerPdoDevice = &Pdos[i];
         Devices[i].DeviceExtension = &Extensions[i];
         USBPORT_AddUSB1Fdo(&Devices[i]);
-        HOST_CHECK(Extensions[i].Flags == (Places[i].Flags | USBPORT_FLAG_REGISTERED_FDO));
+        HOST_CHECK(Extensions[i].Flags == (Places[i].Flags | USBPORT_HC_LISTED));
         HOST_CHECK(!USBPORT_FindUSB2Controller(&Devices[i]) == (Places[i].Bus != 0 || Places[i].Device != 29));
     }
     for (Mode = 0; Mode < 4; Mode++)

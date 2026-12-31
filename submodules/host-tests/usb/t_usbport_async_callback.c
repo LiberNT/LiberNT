@@ -32,7 +32,7 @@ typedef struct
 
 static struct
 {
-    USBPORT_DEVICE_EXTENSION Extension;
+    USBPORT_CONTROLLER Extension;
     MINIPORT MiniPort;
 } Controller;
 static PKTIMER Armed[8];
@@ -104,17 +104,17 @@ static VOID NTAPI PutDmaAdapter(PDMA_ADAPTER DmaAdapter)
     HOST_CHECK_MSG(!CommonBuffers, "%d kept common buffers are lost with the DMA adapter", CommonBuffers);
 }
 
-static PVOID NTAPI AllocateCommon(PDMA_ADAPTER DmaAdapter, ULONG Length, PPHYSICAL_ADDRESS LogicalAddress, BOOLEAN CacheEnabled)
+static PVOID NTAPI AllocateCommon(PDMA_ADAPTER DmaAdapter, ULONG Length, PPHYSICAL_ADDRESS BusAddress, BOOLEAN CacheEnabled)
 {
     static UCHAR Block[2 * PAGE_SIZE] __attribute__((aligned(PAGE_SIZE)));
 
     HOST_CHECK(Length <= sizeof(Block) && !CommonBuffers);
     CommonBuffers++;
-    LogicalAddress->QuadPart = 0x100000;
+    BusAddress->QuadPart = 0x100000;
     return Block;
 }
 
-static VOID NTAPI FreeCommon(PDMA_ADAPTER DmaAdapter, ULONG Length, PHYSICAL_ADDRESS LogicalAddress, PVOID VirtualAddress, BOOLEAN Cached)
+static VOID NTAPI FreeCommon(PDMA_ADAPTER DmaAdapter, ULONG Length, PHYSICAL_ADDRESS BusAddress, PVOID VirtualAddress, BOOLEAN Cached)
 {
     CommonBuffers--;
 }
@@ -132,8 +132,8 @@ static VOID Start(PDEVICE_OBJECT Fdo)
     Controller.Extension.CommonExtension.SelfDevice = Fdo;
     Controller.Extension.MiniPortExt = &Controller.MiniPort;
     Controller.Extension.MiniPortInterface = &Interface;
-    Controller.Extension.UsbPortResources.StartVA = (ULONG_PTR)Resources;
-    Controller.Extension.Flags = USBPORT_FLAG_HC_STARTED;
+    Controller.Extension.HcResources.StartVA = (ULONG_PTR)Resources;
+    Controller.Extension.Flags = USBPORT_HC_STARTED;
     Controller.Extension.DmaAdapter = &Adapter;
     InitializeListHead(&Controller.Extension.EndpointList);
     InitializeListHead(&Controller.Extension.MapTransferList);
@@ -171,7 +171,7 @@ int main(void)
     HOST_CHECK_MSG(!LateCallbacks, "%d callbacks ran after the controller was stopped", LateCallbacks);
 
     Start(&Fdo);
-    Controller.Extension.Flags |= USBPORT_FLAG_HC_SUSPEND;
+    Controller.Extension.Flags |= USBPORT_HC_SUSPENDED;
     Controller.Extension.MiniPortFlags = USBPORT_MPFLAG_SUSPENDED;
     USBPORT_RequestAsyncCallback(&Controller.MiniPort, 20, &Port, sizeof(Port), PortDone);
     USBPORT_ResumeController(&Fdo);

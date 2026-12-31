@@ -10,7 +10,7 @@
 /* Requests are refused until USBPORT_AllowAsyncCallbacks */
 VOID
 USBPORT_InitializeAsyncCallbacks(
-    _Inout_ PUSBPORT_DEVICE_EXTENSION FdoExtension)
+    _Inout_ PUSBPORT_CONTROLLER FdoExtension)
 {
     PUSBPORT_ASYNC_CALLBACKS Callbacks = &FdoExtension->AsyncCallbacks;
 
@@ -35,7 +35,7 @@ USBPORT_SetAsyncCallbacksStopped(
 
 VOID
 USBPORT_AllowAsyncCallbacks(
-    _Inout_ PUSBPORT_DEVICE_EXTENSION FdoExtension)
+    _Inout_ PUSBPORT_CONTROLLER FdoExtension)
 {
     USBPORT_SetAsyncCallbacksStopped(&FdoExtension->AsyncCallbacks, FALSE);
 }
@@ -43,7 +43,7 @@ USBPORT_AllowAsyncCallbacks(
 /* No callback runs any more on return, all that were requested before have run */
 VOID
 USBPORT_StopAsyncCallbacks(
-    _Inout_ PUSBPORT_DEVICE_EXTENSION FdoExtension)
+    _Inout_ PUSBPORT_CONTROLLER FdoExtension)
 {
     PUSBPORT_ASYNC_CALLBACKS Callbacks = &FdoExtension->AsyncCallbacks;
 
@@ -63,8 +63,8 @@ USBPORT_AsyncCallbackDpc(
     _In_opt_ PVOID SystemArgument1,
     _In_opt_ PVOID SystemArgument2)
 {
-    PUSBPORT_ASYNC_CALLBACK_DATA Request = DeferredContext;
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = Request->FdoDevice->DeviceExtension;
+    PUSBPORT_DELAYED_CALL Request = DeferredContext;
+    PUSBPORT_CONTROLLER FdoExtension = Request->FdoDevice->DeviceExtension;
     PUSBPORT_ASYNC_CALLBACKS Callbacks = &FdoExtension->AsyncCallbacks;
 
     UNREFERENCED_PARAMETER(Dpc);
@@ -93,9 +93,9 @@ USBPORT_RequestAsyncCallback(
     _In_ SIZE_T Length,
     _In_ ASYNC_TIMER_CALLBACK *Callback)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = (PUSBPORT_DEVICE_EXTENSION)MiniPortExtension - 1;
+    PUSBPORT_CONTROLLER FdoExtension = (PUSBPORT_CONTROLLER)MiniPortExtension - 1;
     PUSBPORT_ASYNC_CALLBACKS Callbacks = &FdoExtension->AsyncCallbacks;
-    PUSBPORT_ASYNC_CALLBACK_DATA Request;
+    PUSBPORT_DELAYED_CALL Request;
     LARGE_INTEGER DueTime;
     KIRQL OldIrql;
 
@@ -112,8 +112,8 @@ USBPORT_RequestAsyncCallback(
     RtlCopyMemory(&Request->CallbackContext, Context, Length);
     Request->FdoDevice = FdoExtension->CommonExtension.SelfDevice;
     Request->CallbackFunction = Callback;
-    KeInitializeTimer(&Request->AsyncTimer);
-    KeInitializeDpc(&Request->AsyncTimerDpc, USBPORT_AsyncCallbackDpc, Request);
+    KeInitializeTimer(&Request->DelayTimer);
+    KeInitializeDpc(&Request->DelayDpc, USBPORT_AsyncCallbackDpc, Request);
     DueTime.QuadPart = USBPORT_GetDueTime(Milliseconds);
 
     KeAcquireSpinLock(&Callbacks->SpinLock, &OldIrql);
@@ -128,7 +128,7 @@ USBPORT_RequestAsyncCallback(
     if (Callbacks->Count++ == 0)
         KeClearEvent(&Callbacks->Ended);
 
-    KeSetTimer(&Request->AsyncTimer, DueTime, &Request->AsyncTimerDpc);
+    KeSetTimer(&Request->DelayTimer, DueTime, &Request->DelayDpc);
 
     KeReleaseSpinLock(&Callbacks->SpinLock, OldIrql);
 

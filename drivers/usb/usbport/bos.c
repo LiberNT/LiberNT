@@ -15,7 +15,7 @@ static
 PUSB_BOS_DESCRIPTOR
 USBPORT_ReadBos(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle,
+    _In_ PUSBPORT_DEVICE DeviceHandle,
     _Inout_ PULONG Length)
 {
     PUSB_BOS_DESCRIPTOR Bos;
@@ -42,7 +42,7 @@ USBPORT_ReadBos(
 VOID
 USBPORT_ReadLinkPolicy(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _Inout_ PUSBPORT_DEVICE_HANDLE DeviceHandle)
+    _Inout_ PUSBPORT_DEVICE DeviceHandle)
 {
     PUSB_DEVICE_CAPABILITY_SUPERSPEED_USB_DESCRIPTOR Capability;
     PUSB_COMMON_DESCRIPTOR Descriptor;

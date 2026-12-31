@@ -14,12 +14,12 @@
 
 static USB_EXTHUB_INFORMATION_0 Information;
 static USB_BUS_INTERFACE_HUB_V5 Hub;
-static USBPORT_RH_DESCRIPTORS Descriptors;
+static USBPORT_HUB_DESCRIPTORS Descriptors;
 static DEVICE_OBJECT Acpi, ControllerPdo, CompanionFdo, CompanionPdo, CompanionHub;
-static USBPORT_RHDEVICE_EXTENSION CompanionHubExtension;
+static USBPORT_ROOT_HUB CompanionHubExtension;
 static struct
 {
-    USBPORT_DEVICE_EXTENSION Extension;
+    USBPORT_CONTROLLER Extension;
     UCHAR Miniport[256];
 } Companion;
 
@@ -346,9 +346,9 @@ static VOID Start(ULONG MiniportFlags)
     memset(&Descriptors, 0, sizeof(Descriptors));
     InitializeListHead(&USBPORT_USB1FdoList);
     InitializeListHead(&USBPORT_USB2FdoList);
-    Descriptors.Descriptor.bNumberOfPorts = PORTS;
+    Descriptors.Hub.bNumberOfPorts = PORTS;
     RootHub.FdoDevice = &Fdo;
-    RootHub.RootHubDescriptors = &Descriptors;
+    RootHub.HubDescriptors = &Descriptors;
     Controller.Extension.CommonExtension.SelfDevice = &Fdo;
     Controller.Extension.CommonExtension.LowerDevice = &Acpi;
     Controller.Extension.CommonExtension.LowerPdoDevice = &ControllerPdo;
@@ -457,7 +457,7 @@ static VOID TestMiniport(VOID)
     CheckPorts("a USB 2 controller", Expected, USB_PORTATTR_SHARED_USB2);
 
     /* The registers of a sleeping controller are out of reach */
-    Controller.Extension.Flags |= USBPORT_FLAG_HC_SUSPEND;
+    Controller.Extension.Flags |= USBPORT_HC_SUSPENDED;
     Controller.Extension.MiniPortFlags |= USBPORT_MPFLAG_SUSPENDED;
     Expected[3] = 0;
     Query("a sleeping USB 2 controller");
@@ -471,7 +471,7 @@ static VOID TestCompanions(VOID)
 
     /* The miniport knows the wires */
     Start(USB_MINIPORT_FLAGS_USB2);
-    Companion.Extension.Flags = USBPORT_FLAG_HC_STARTED | USBPORT_FLAG_COMPANION_HC;
+    Companion.Extension.Flags = USBPORT_HC_STARTED | USBPORT_HC_COMPANION;
     USBPORT_AddUSB1Fdo(&CompanionFdo);
     Interface.Packet.QueryCompanionPortInfo = QueryCompanion;
     IsRouted = TRUE;
@@ -494,10 +494,10 @@ static VOID TestCompanions(VOID)
 
     /* The other side */
     Start(0);
-    Controller.Extension.Flags |= USBPORT_FLAG_COMPANION_HC;
+    Controller.Extension.Flags |= USBPORT_HC_COMPANION;
     Query("a companion alone");
     CheckPorts("a companion alone", NULL, 0);
-    Companion.Extension.Flags = USBPORT_FLAG_HC_STARTED;
+    Companion.Extension.Flags = USBPORT_HC_STARTED;
     USBPORT_AddUSB1Fdo(&Fdo);
     USBPORT_AddUSB2Fdo(&CompanionFdo);
     Query("a companion");

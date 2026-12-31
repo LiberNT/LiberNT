@@ -9,7 +9,7 @@
 #include <hostrt.h>
 
 static USBPORT_ENDPOINT OldControl, NewControl, BulkIn, BulkOut, DataOut;
-static USBPORT_DEVICE_HANDLE Old, New;
+static USBPORT_DEVICE Old, New;
 static UCHAR Ram[USBPORT_DUMP_MAX_TRANSFER + 2 * PAGE_SIZE];
 static UCHAR Bounce[USBPORT_DUMP_MAX_TRANSFER];
 static ULONG Submitted, SubmittedLength;
@@ -33,7 +33,7 @@ LargeWrites(VOID)
 {
     static UCHAR TransferBuffer[sizeof(USBPORT_TRANSFER) + sizeof(USBPORT_MINIPORT_TRANSFER_HEADER) + 64];
     static USBPORT_MINIPORT_INTERFACE MiniPort;
-    static USBPORT_DEVICE_EXTENSION Fdo;
+    static USBPORT_CONTROLLER Fdo;
     static USBPORT_DUMP_CONTEXT Context;
     PHYSICAL_ADDRESS Address;
     NTSTATUS Status;

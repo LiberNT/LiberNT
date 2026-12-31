@@ -15,8 +15,8 @@
 
 typedef struct _OPEN_PIPE
 {
-    PUSBPORT_DEVICE_HANDLE Device;
-    PUSBPORT_PIPE_HANDLE Pipe;
+    PUSBPORT_DEVICE Device;
+    PUSBPORT_PIPE Pipe;
     USBPORT_ENDPOINT_PROPERTIES Told; /* what the miniport has heard last */
 } OPEN_PIPE;
 
@@ -24,7 +24,7 @@ static OPEN_PIPE Open[MAX_OPEN];
 static ULONG OpenCount;
 static ULONG Moves;
 static ULONG FreeTime[32];
-static PUSBPORT_DEVICE_HANDLE Hub, HighSpeed, Slow[TRANSLATORS], Slower[TRANSLATORS];
+static PUSBPORT_DEVICE Hub, HighSpeed, Slow[TRANSLATORS], Slower[TRANSLATORS];
 
 #define PROPERTIES(Number) (&Open[Number].Pipe->Endpoint->EndpointProperties)
 
@@ -64,7 +64,7 @@ static VOID Prepare(ULONG Flags)
     }
 }
 
-static BOOLEAN OpenPipe(PUSBPORT_DEVICE_HANDLE Device, UCHAR Address, USHORT PacketSize, UCHAR Interval)
+static BOOLEAN OpenPipe(PUSBPORT_DEVICE Device, UCHAR Address, USHORT PacketSize, UCHAR Interval)
 {
     OPEN_PIPE *New = &Open[OpenCount];
     USBD_STATUS Status = USBD_STATUS_SUCCESS;
@@ -353,7 +353,7 @@ static ULONG Random(ULONG Limit)
 static VOID TestRandom(ULONG Flags, ULONG Rounds, const char *Name)
 {
     static USBPORT_ENDPOINT_PROPERTIES Before[MAX_OPEN];
-    PUSBPORT_DEVICE_HANDLE Device;
+    PUSBPORT_DEVICE Device;
     ULONG Round, Step, Refused = 0, Changed = 0, i;
 
     for (Round = 0; Round < Rounds; Round++)

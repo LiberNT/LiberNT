@@ -368,7 +368,7 @@ USB2_AddHighSpeed(
 static
 VOID
 USB2_UpdateBandwidth(
-    _Inout_ PUSBPORT_DEVICE_EXTENSION FdoExtension)
+    _Inout_ PUSBPORT_CONTROLLER FdoExtension)
 {
     PUSB2_HC_EXTENSION HcExtension = FdoExtension->Usb2Extension;
     ULONG Frame;
@@ -411,7 +411,7 @@ USB2_SetProperties(
 static
 VOID
 USB2_MoveEndpoints(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _In_ PUSB2_TT Tt,
     _In_ BOOLEAN IsToOtherFrames)
 {
@@ -437,14 +437,14 @@ USB2_MoveEndpoints(
             continue;
         }
 
-        KeAcquireSpinLock(&Endpoint->EndpointSpinLock, &Endpoint->EndpointOldIrql);
+        KeAcquireSpinLock(&Endpoint->EndpointLock, &Endpoint->LockIrql);
         USB2_SetProperties(TtEndpoint);
 
         KeAcquireSpinLock(&FdoExtension->MiniportSpinLock, &OldIrql);
         FdoExtension->MiniPortInterface->Packet.RebalanceEndpoint(FdoExtension->MiniPortExt, Properties, Endpoint + 1);
         KeReleaseSpinLock(&FdoExtension->MiniportSpinLock, OldIrql);
 
-        KeReleaseSpinLock(&Endpoint->EndpointSpinLock, Endpoint->EndpointOldIrql);
+        KeReleaseSpinLock(&Endpoint->EndpointLock, Endpoint->LockIrql);
     }
 }
 
@@ -455,13 +455,13 @@ USBPORT_AllocateBandwidthUSB2(
     _In_ PDEVICE_OBJECT FdoDevice,
     _In_ PUSBPORT_ENDPOINT Endpoint)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PUSB2_HC_EXTENSION HcExtension = FdoExtension->Usb2Extension;
     PUSB2_TT_ENDPOINT TtEndpoint = Endpoint->TtEndpoint;
     PUSB2_TT Tt = &HcExtension->HcTt;
     BOOLEAN IsHighSpeed = Endpoint->EndpointProperties.DeviceSpeed == UsbHighSpeed;
 
-    if (!USBPORT_IsPeriodicEndpoint(Endpoint) || (Endpoint->Flags & ENDPOINT_FLAG_ROOTHUB_EP0))
+    if (!USBPORT_IsPeriodicEndpoint(Endpoint) || (Endpoint->Flags & USBPORT_ENDPOINT_HUB_CONTROL))
         return TRUE;
 
     if (!IsHighSpeed)
@@ -493,7 +493,7 @@ USBPORT_FreeBandwidthUSB2(
     _In_ PDEVICE_OBJECT FdoDevice,
     _In_ PUSBPORT_ENDPOINT Endpoint)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PUSB2_TT_ENDPOINT TtEndpoint = Endpoint->TtEndpoint;
     PUSB2_TT Tt = TtEndpoint->Tt;
     ULONG Index;
@@ -527,12 +527,12 @@ USBPORT_FreeBandwidthUSB2(
 
 VOID
 NTAPI
-USB2_InitTT(
-    _In_ PUSB2_HC_EXTENSION HcExtension,
+USB2_PrepareTranslator(
+    _In_ PUSB2_HC_EXTENSION Controller,
     _Out_ PUSB2_TT Tt)
 {
     RtlZeroMemory(Tt, sizeof(*Tt));
-    Tt->HcExtension = HcExtension;
+    Tt->HcExtension = Controller;
     InitializeListHead(&Tt->EndpointList);
 }
 
@@ -542,5 +542,5 @@ USB2_InitController(
     _Out_ PUSB2_HC_EXTENSION HcExtension)
 {
     RtlZeroMemory(HcExtension, sizeof(*HcExtension));
-    USB2_InitTT(HcExtension, &HcExtension->HcTt);
+    USB2_PrepareTranslator(HcExtension, &HcExtension->HcTt);
 }

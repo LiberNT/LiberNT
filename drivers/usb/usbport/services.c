@@ -39,16 +39,16 @@ USBPORT_SetRegistryKeyValue(
     _In_ ULONG Length)
 {
     UNICODE_STRING ValueName;
-    HANDLE KeyHandle;
+    HANDLE DeviceKey;
     NTSTATUS Status;
 
-    Status = USBPORT_OpenDeviceKey(PdoDevice, IsDriverKey, &KeyHandle);
+    Status = USBPORT_OpenDeviceKey(PdoDevice, IsDriverKey, &DeviceKey);
     if (!NT_SUCCESS(Status))
         return Status;
 
     RtlInitUnicodeString(&ValueName, Name);
-    Status = ZwSetValueKey(KeyHandle, &ValueName, 0, Type, Data, Length);
-    ZwClose(KeyHandle);
+    Status = ZwSetValueKey(DeviceKey, &ValueName, 0, Type, Data, Length);
+    ZwClose(DeviceKey);
 
     return Status;
 }
@@ -69,7 +69,7 @@ USBPORT_GetRegistryKeyValueFullInfo(
     ULONGLONG ValueLength = sizeof(*Value) + (ULONGLONG)NameLength + Length;
     UNICODE_STRING ValueName;
     ULONG ResultLength;
-    HANDLE KeyHandle;
+    HANDLE Parameters;
     NTSTATUS Status;
 
     UNREFERENCED_PARAMETER(FdoDevice);
@@ -77,32 +77,27 @@ USBPORT_GetRegistryKeyValueFullInfo(
     if (ValueLength > MAXULONG)
         return STATUS_INTEGER_OVERFLOW;
 
-    Status = USBPORT_OpenDeviceKey(PdoDevice, IsDriverKey, &KeyHandle);
+    Status = USBPORT_OpenDeviceKey(PdoDevice, IsDriverKey, &Parameters);
     if (!NT_SUCCESS(Status))
         return Status;
 
-    Value = ExAllocatePoolWithTag(PagedPool, (ULONG)ValueLength, USB_PORT_TAG);
-    if (!Value)
-    {
-        ZwClose(KeyHandle);
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
-
     RtlInitUnicodeString(&ValueName, Name);
-    Status = ZwQueryValueKey(KeyHandle,
-                             &ValueName,
-                             KeyValueFullInformation,
-                             Value,
-                             (ULONG)ValueLength,
-                             &ResultLength);
+    Status = STATUS_INSUFFICIENT_RESOURCES;
+    Value = ExAllocatePoolWithTag(PagedPool, (ULONG)ValueLength, USB_PORT_TAG);
+    if (Value)
+        Status = ZwQueryValueKey(Parameters, &ValueName, KeyValueFullInformation, Value, (ULONG)ValueLength,
+                                 &ResultLength);
+
+    ZwClose(Parameters);
+
     if (NT_SUCCESS(Status))
     {
         RtlZeroMemory(Buffer, Length);
         RtlCopyMemory(Buffer, (PUCHAR)Value + Value->DataOffset, min(Length, Value->DataLength));
     }
 
-    ExFreePoolWithTag(Value, USB_PORT_TAG);
-    ZwClose(KeyHandle);
+    if (Value)
+        ExFreePoolWithTag(Value, USB_PORT_TAG);
 
     return Status;
 }
@@ -117,7 +112,7 @@ USBPORT_GetMiniportRegistryKeyValue(
     _Out_writes_bytes_(Length) PVOID Buffer,
     _In_ SIZE_T Length)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = (PUSBPORT_DEVICE_EXTENSION)MiniPortExtension - 1;
+    PUSBPORT_CONTROLLER FdoExtension = (PUSBPORT_CONTROLLER)MiniPortExtension - 1;
     NTSTATUS Status;
 
     if (NameLength > MAXULONG || Length > MAXULONG)
@@ -138,7 +133,7 @@ USBPORT_GetMiniportRegistryKeyValue(
 static
 NTSTATUS
 USBPORT_AccessConfigSpace(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _In_ BOOLEAN IsRead,
     _Inout_updates_bytes_(Length) PVOID Buffer,
     _In_ ULONG Offset,
@@ -170,7 +165,7 @@ USBPORT_ReadWriteConfigSpace(
     _In_ ULONG Offset,
     _In_ ULONG Length)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = (PUSBPORT_DEVICE_EXTENSION)MiniPortExtension - 1;
+    PUSBPORT_CONTROLLER FdoExtension = (PUSBPORT_CONTROLLER)MiniPortExtension - 1;
 
     return USBPORT_NtStatusToMpStatus(USBPORT_AccessConfigSpace(FdoExtension, IsRead, Buffer, Offset, Length));
 }
@@ -209,10 +204,10 @@ USBPORT_InvalidateEndpoint(
     _In_ PVOID MiniPortExtension,
     _In_opt_ PVOID MiniPortEndpoint)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = (PUSBPORT_DEVICE_EXTENSION)MiniPortExtension - 1;
+    PUSBPORT_CONTROLLER FdoExtension = (PUSBPORT_CONTROLLER)MiniPortExtension - 1;
     PUSBPORT_ENDPOINT Endpoint = MiniPortEndpoint ? (PUSBPORT_ENDPOINT)MiniPortEndpoint - 1 : NULL;
 
-    USBPORT_InvalidateEndpointHandler(FdoExtension->CommonExtension.SelfDevice, Endpoint, INVALIDATE_ENDPOINT_ONLY);
+    USBPORT_InvalidateEndpointHandler(FdoExtension->CommonExtension.SelfDevice, Endpoint, USBPORT_VISIT_BY_NOBODY);
 
     return 0;
 }
@@ -264,7 +259,7 @@ NTAPI
 USBPORT_BugCheck(
     _In_ PVOID MiniPortExtension)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = (PUSBPORT_DEVICE_EXTENSION)MiniPortExtension - 1;
+    PUSBPORT_CONTROLLER FdoExtension = (PUSBPORT_CONTROLLER)MiniPortExtension - 1;
     ULONG PciId = ((ULONG)FdoExtension->VendorID << 16) | FdoExtension->DeviceID;
 
     KeBugCheckEx(BUGCODE_USB_DRIVER, USBPORT_BUGCODE_MINIPORT, PciId, 0, 0);

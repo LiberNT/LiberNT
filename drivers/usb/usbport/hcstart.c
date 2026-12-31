@@ -18,20 +18,20 @@ VOID
 USBPORT_InitializeStart(
     _In_ PDEVICE_OBJECT FdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
 
-    KeInitializeSpinLock(&FdoExtension->EndpointListSpinLock);
-    KeInitializeSpinLock(&FdoExtension->EpStateChangeSpinLock);
-    KeInitializeSpinLock(&FdoExtension->EndpointClosedSpinLock);
-    KeInitializeSpinLock(&FdoExtension->DeviceHandleSpinLock);
-    KeInitializeSpinLock(&FdoExtension->IdleIoCsqSpinLock);
+    KeInitializeSpinLock(&FdoExtension->EndpointListLock);
+    KeInitializeSpinLock(&FdoExtension->ChangingEndpointsLock);
+    KeInitializeSpinLock(&FdoExtension->ClosedEndpointsLock);
+    KeInitializeSpinLock(&FdoExtension->DeviceListLock);
+    KeInitializeSpinLock(&FdoExtension->IdleQueueLock);
     KeInitializeSpinLock(&FdoExtension->MapTransferSpinLock);
-    KeInitializeSpinLock(&FdoExtension->FlushTransferSpinLock);
-    KeInitializeSpinLock(&FdoExtension->FlushPendingTransferSpinLock);
+    KeInitializeSpinLock(&FdoExtension->FlushLock);
+    KeInitializeSpinLock(&FdoExtension->StartLock);
     KeInitializeSpinLock(&FdoExtension->DoneTransferSpinLock);
     KeInitializeSpinLock(&FdoExtension->MiniportSpinLock);
-    KeInitializeSpinLock(&FdoExtension->MiniportInterruptsSpinLock);
-    KeInitializeSpinLock(&FdoExtension->TimerFlagsSpinLock);
+    KeInitializeSpinLock(&FdoExtension->InterruptSwitchLock);
+    KeInitializeSpinLock(&FdoExtension->TimerFlagsLock);
     KeInitializeSpinLock(&FdoExtension->PowerWakeSpinLock);
     KeInitializeSpinLock(&FdoExtension->RootHubCallbackSpinLock);
     KeInitializeSpinLock(&FdoExtension->RootHubSpinLock);
@@ -43,27 +43,22 @@ USBPORT_InitializeStart(
     KeInitializeEvent(&FdoExtension->HcWakeDone, NotificationEvent, FALSE);
 
     KeInitializeDpc(&FdoExtension->IsrDpc, USBPORT_IsrDpc, FdoDevice);
-    KeInitializeDpc(&FdoExtension->TransferFlushDpc, USBPORT_TransferFlushDpc, FdoDevice);
+    KeInitializeDpc(&FdoExtension->FlushDpc, USBPORT_TransferFlushDpc, FdoDevice);
     KeInitializeDpc(&FdoExtension->MapTransferDpc, USBPORT_MapTransferDpc, FdoDevice);
     KeInitializeDpc(&FdoExtension->WorkerRequestDpc, USBPORT_WorkerRequestDpc, FdoDevice);
     KeInitializeDpc(&FdoExtension->HcWakeDpc, USBPORT_HcWakeDpc, FdoDevice);
 
-    IoCsqInitialize(&FdoExtension->IdleIoCsq,
-                    USBPORT_InsertIdleIrp,
-                    USBPORT_RemoveIdleIrp,
-                    USBPORT_PeekNextIdleIrp,
-                    USBPORT_AcquireIdleLock,
-                    USBPORT_ReleaseIdleLock,
-                    USBPORT_CompleteCanceledIdleIrp);
+    IoCsqInitialize(&FdoExtension->IdleQueue, USBPORT_InsertIdleIrp, USBPORT_RemoveIdleIrp, USBPORT_PeekNextIdleIrp,
+                    USBPORT_AcquireIdleLock, USBPORT_ReleaseIdleLock, USBPORT_CompleteCanceledIdleIrp);
 
     FdoExtension->IsrDpcCounter = -1;
-    FdoExtension->IsrDpcHandlerCounter = -1;
+    FdoExtension->InterruptWorkCount = -1;
     FdoExtension->IsrDpcRundownState = USBPORT_ISR_DPC_RUNDOWN_STOPPING;
     FdoExtension->IdleLockCounter = -1;
 
     /* A device without an address answers at address 0 */
-    RtlZeroMemory(FdoExtension->UsbAddressBitMap, sizeof(FdoExtension->UsbAddressBitMap));
-    FdoExtension->UsbAddressBitMap[0] = 1;
+    RtlZeroMemory(FdoExtension->UsedAddresses, sizeof(FdoExtension->UsedAddresses));
+    FdoExtension->UsedAddresses[0] = 1;
 
     FdoExtension->HasFailed = FALSE;
 }
@@ -96,7 +91,7 @@ USBPORT_CreateDmaAdapter(
     _In_ PDEVICE_OBJECT FdoDevice,
     _Inout_ PUSBPORT_RESOURCES Resources)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     BOOLEAN Is64Bit = USBPORT_Has64AddressBits(&FdoExtension->MiniPortInterface->Packet, Resources);
     DEVICE_DESCRIPTION Description;
     DMA_ADAPTER_INFO Information;
@@ -147,7 +142,7 @@ USBPORT_FindIntegratedTt(
     _In_ PDEVICE_OBJECT FdoDevice,
     _Inout_ PUSBPORT_RESOURCES Resources)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     ULONG Value = 0;
 
     if (FdoExtension->MiniPortInterface->Packet.MiniPortVersion != USB_MINIPORT_VERSION_EHCI)
@@ -168,9 +163,9 @@ USBPORT_AllocateMemory(
     _In_ PDEVICE_OBJECT FdoDevice,
     _Inout_ PUSBPORT_RESOURCES Resources)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PUSBPORT_REGISTRATION_PACKET Packet = &FdoExtension->MiniPortInterface->Packet;
-    PUSBPORT_COMMON_BUFFER_HEADER Buffer;
+    PUSBPORT_DMA_BLOCK Buffer;
 
     FdoExtension->ActiveIrpTable = ExAllocatePoolZero(NonPagedPool, sizeof(USBPORT_IRP_TABLE), USB_PORT_TAG);
     FdoExtension->PendingIrpTable = ExAllocatePoolZero(NonPagedPool, sizeof(USBPORT_IRP_TABLE), USB_PORT_TAG);
@@ -224,7 +219,7 @@ USBPORT_StartMiniport(
     _In_ PDEVICE_OBJECT FdoDevice,
     _Inout_ PUSBPORT_RESOURCES Resources)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     ULONG IsLegacyBios;
     MPSTATUS MpStatus;
 
@@ -240,7 +235,7 @@ USBPORT_StartMiniport(
     /* The firmware worked with the controller until now */
     IsLegacyBios = Resources->LegacySupport != 0;
     if (IsLegacyBios)
-        InterlockedOr((PLONG)&FdoExtension->Flags, USBPORT_FLAG_LEGACY_SUPPORT);
+        InterlockedOr((PLONG)&FdoExtension->Flags, USBPORT_HC_USED_BY_FIRMWARE);
 
     USBPORT_SetRegistryKeyValue(FdoExtension->CommonExtension.LowerPdoDevice, FALSE, REG_DWORD, L"DetectedLegacyBIOS",
                                 &IsLegacyBios, sizeof(IsLegacyBios));
@@ -254,7 +249,7 @@ USBPORT_TryStart(
     _In_ PDEVICE_OBJECT FdoDevice,
     _Inout_ PUSBPORT_RESOURCES Resources)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     NTSTATUS Status;
 
     USBPORT_IdentifyController(FdoDevice);
@@ -297,7 +292,7 @@ USBPORT_StartDevice(
     _In_ PDEVICE_OBJECT FdoDevice,
     _Inout_ PUSBPORT_RESOURCES Resources)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -314,7 +309,7 @@ USBPORT_StartDevice(
 
     USBPORT_StartIsrDpcRundown(FdoExtension);
     FdoExtension->MiniPortFlags |= USBPORT_MPFLAG_INTERRUPTS_ENABLED;
-    USBPORT_MiniportInterrupts(FdoDevice, TRUE);
+    USBPORT_SwitchInterrupts(FdoDevice, TRUE);
     USBPORT_EnableLineInterrupt(FdoExtension);
 
     USBPORT_StartTimer(FdoDevice, USBPORT_TIMER_PERIOD);
@@ -323,14 +318,14 @@ USBPORT_StartDevice(
                             &GUID_DEVINTERFACE_USB_HOST_CONTROLLER);
     USBPORT_CreateLegacyLink(FdoDevice);
 
-    InterlockedOr((PLONG)&FdoExtension->Flags, USBPORT_FLAG_HC_STARTED);
+    InterlockedOr((PLONG)&FdoExtension->Flags, USBPORT_HC_STARTED);
     return STATUS_SUCCESS;
 }
 
 static
 VOID
 USBPORT_EndTransportNotifications(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension)
+    _In_ PUSBPORT_CONTROLLER FdoExtension)
 {
     PUSBPORT_TRANSPORT_REGISTRATION Registration;
     PLIST_ENTRY Entry;
@@ -360,7 +355,7 @@ USBPORT_EndTransportNotifications(
 static
 VOID
 USBPORT_EndTimeTracking(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension)
+    _In_ PUSBPORT_CONTROLLER FdoExtension)
 {
     PLIST_ENTRY Entry;
 
@@ -379,13 +374,13 @@ VOID
 USBPORT_StopController(
     _In_ PDEVICE_OBJECT FdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
 
     USBPORT_StopTtClear(FdoExtension);
 
     if (FdoExtension->MiniPortFlags & USBPORT_MPFLAG_INTERRUPTS_ENABLED)
     {
-        USBPORT_MiniportInterrupts(FdoDevice, FALSE);
+        USBPORT_SwitchInterrupts(FdoDevice, FALSE);
         FdoExtension->MiniPortFlags &= ~(USBPORT_MPFLAG_INTERRUPTS_ENABLED | USBPORT_MPFLAG_SUSPENDED);
     }
 
@@ -394,12 +389,12 @@ USBPORT_StopController(
     USBPORT_StopIsrDpcRundown(FdoExtension);
     USBPORT_StopAsyncCallbacks(FdoExtension);
 
-    if (FdoExtension->Flags & USBPORT_FLAG_HC_STARTED)
+    if (FdoExtension->Flags & USBPORT_HC_STARTED)
         FdoExtension->MiniPortInterface->Packet.StopController(FdoExtension->MiniPortExt, FALSE);
 
     InterlockedAnd((PLONG)&FdoExtension->Flags,
-                   ~(USBPORT_FLAG_HC_STARTED | USBPORT_FLAG_INTERRUPT_ENABLED | USBPORT_FLAG_LEGACY_SUPPORT |
-                     USBPORT_FLAG_HC_POLLING | USBPORT_FLAG_HC_SUSPEND | USBPORT_FLAG_RH_INIT_CALLBACK));
+                   ~(USBPORT_HC_STARTED | USBPORT_HC_INTERRUPTS_ON | USBPORT_HC_USED_BY_FIRMWARE |
+                     USBPORT_HC_POLLED | USBPORT_HC_SUSPENDED | USBPORT_HC_HUB_WAITS));
 }
 
 static
@@ -407,7 +402,7 @@ VOID
 USBPORT_FreeMemory(
     _In_ PDEVICE_OBJECT FdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
 
     if (FdoExtension->MiniPortCommonBuffer)
         USBPORT_FreeCommonBuffer(FdoDevice, FdoExtension->MiniPortCommonBuffer);
@@ -428,7 +423,7 @@ VOID
 USBPORT_ReleaseDmaAdapter(
     _In_ PDEVICE_OBJECT FdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
 
     if (!FdoExtension->DmaAdapter)
         return;
@@ -445,7 +440,7 @@ NTAPI
 USBPORT_StopDevice(
     _In_ PDEVICE_OBJECT FdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PBUS_INTERFACE_STANDARD Bus = &FdoExtension->BusInterface;
 
     PAGED_CODE();

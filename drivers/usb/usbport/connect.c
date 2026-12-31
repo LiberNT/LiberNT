@@ -40,10 +40,10 @@ USBPORT_GetLegacyInterruptVector(
     _Out_ PKAFFINITY OutAffinity)
 {
     BUS_INTERFACE_STANDARD BusInterface;
-    KEVENT Event;
+    KEVENT Done;
     NTSTATUS Status;
     PIRP Irp;
-    IO_STATUS_BLOCK IoStatusBlock;
+    IO_STATUS_BLOCK Answer;
     PIO_STACK_LOCATION IrpSp;
     PDEVICE_OBJECT TargetDevice;
     UCHAR InterruptLine;
@@ -77,16 +77,10 @@ USBPORT_GetLegacyInterruptVector(
     /* Get the top of the device stack to send the query */
     TargetDevice = IoGetAttachedDeviceReference(PdoDevice);
 
-    KeInitializeEvent(&Event, NotificationEvent, FALSE);
+    KeInitializeEvent(&Done, NotificationEvent, FALSE);
 
     /* Build IRP to query bus interface */
-    Irp = IoBuildSynchronousFsdRequest(IRP_MJ_PNP,
-                                        TargetDevice,
-                                        NULL,
-                                        0,
-                                        NULL,
-                                        &Event,
-                                        &IoStatusBlock);
+    Irp = IoBuildSynchronousFsdRequest(IRP_MJ_PNP, TargetDevice, NULL, 0, NULL, &Done, &Answer);
     if (!Irp)
     {
         ObDereferenceObject(TargetDevice);
@@ -109,8 +103,8 @@ USBPORT_GetLegacyInterruptVector(
     Status = IoCallDriver(TargetDevice, Irp);
     if (Status == STATUS_PENDING)
     {
-        KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
-        Status = IoStatusBlock.Status;
+        KeWaitForSingleObject(&Done, Executive, KernelMode, FALSE, NULL);
+        Status = Answer.Status;
     }
 
     ObDereferenceObject(TargetDevice);
@@ -148,11 +142,7 @@ USBPORT_GetLegacyInterruptVector(
         RtlZeroMemory(&PciConfig, sizeof(PciConfig));
 
         /* Read PCI common header from offset 0 to trigger HAL _PRT translation */
-        ReadLen = BusInterface.GetBusData(BusInterface.Context,
-                                          PCI_WHICHSPACE_CONFIG,
-                                          &PciConfig,
-                                          0,
-                                          PCI_COMMON_HDR_LENGTH);
+        ReadLen = BusInterface.GetBusData(BusInterface.Context, PCI_WHICHSPACE_CONFIG, &PciConfig, 0, PCI_COMMON_HDR_LENGTH);
 
         /* Release the bus interface reference */
         if (BusInterface.InterfaceDereference)
@@ -212,7 +202,7 @@ USBPORT_GetLegacyInterruptVector(
 static
 VOID
 USBPORT_SetLineInterruptDisable(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _In_ BOOLEAN Disable)
 {
     PBUS_INTERFACE_STANDARD BusInterface = &FdoExtension->BusInterface;
@@ -247,7 +237,7 @@ USBPORT_ConnectMessages(
     _In_ PDEVICE_OBJECT FdoDevice,
     _In_ const USBPORT_RESOURCES *Resources)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     IO_CONNECT_INTERRUPT_PARAMETERS Parameters;
     PIO_INTERRUPT_MESSAGE_INFO Messages = NULL;
     NTSTATUS Status;
@@ -287,7 +277,7 @@ USBPORT_ConnectLine(
     _In_ PDEVICE_OBJECT FdoDevice,
     _Inout_ PUSBPORT_RESOURCES Resources)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     KAFFINITY Affinity = Resources->InterruptAffinity;
     ULONG Vector = Resources->InterruptVector;
     KIRQL Level = Resources->InterruptLevel;
@@ -331,7 +321,7 @@ USBPORT_ConnectInterrupt(
     _In_ PDEVICE_OBJECT FdoDevice,
     _Inout_ PUSBPORT_RESOURCES Resources)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     NTSTATUS Status = STATUS_NOT_SUPPORTED;
 
     PAGED_CODE();
@@ -352,14 +342,14 @@ USBPORT_ConnectInterrupt(
         Status = USBPORT_ConnectLine(FdoDevice, Resources);
 
     if (NT_SUCCESS(Status))
-        InterlockedOr((PLONG)&FdoExtension->Flags, USBPORT_FLAG_INT_CONNECTED);
+        InterlockedOr((PLONG)&FdoExtension->Flags, USBPORT_HC_INTERRUPT_CONNECTED);
 
     return Status;
 }
 
 VOID
 USBPORT_EnableLineInterrupt(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension)
+    _In_ PUSBPORT_CONTROLLER FdoExtension)
 {
     if (!FdoExtension->MessageInterruptsEnabled)
         USBPORT_SetLineInterruptDisable(FdoExtension, FALSE);
@@ -367,7 +357,7 @@ USBPORT_EnableLineInterrupt(
 
 VOID
 USBPORT_DisconnectInterrupt(
-    _Inout_ PUSBPORT_DEVICE_EXTENSION FdoExtension)
+    _Inout_ PUSBPORT_CONTROLLER FdoExtension)
 {
     IO_DISCONNECT_INTERRUPT_PARAMETERS Parameters;
 
@@ -388,5 +378,5 @@ USBPORT_DisconnectInterrupt(
     FdoExtension->InterruptMessageInfo = NULL;
     FdoExtension->InterruptObject = NULL;
     FdoExtension->MessageInterruptsEnabled = FALSE;
-    InterlockedAnd((PLONG)&FdoExtension->Flags, ~USBPORT_FLAG_INT_CONNECTED);
+    InterlockedAnd((PLONG)&FdoExtension->Flags, ~USBPORT_HC_INTERRUPT_CONNECTED);
 }

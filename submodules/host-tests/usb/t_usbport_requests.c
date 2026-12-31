@@ -19,7 +19,7 @@
 #define HEADER ((ULONG)sizeof(USBUSER_REQUEST_HEADER))
 #define UNTOUCHED 0xA5
 
-static PUSBPORT_DEVICE_EXTENSION Extension = &Controller.Extension;
+static PUSBPORT_CONTROLLER Extension = &Controller.Extension;
 static DEVICE_OBJECT Lower, LowerPdo;
 static DRIVER_OBJECT LowerDriver;
 static ULONG Passed, WaitWakes, Urbs;
@@ -34,7 +34,7 @@ static struct
 static PVOID Buffer;
 static ULONG_PTR Information;
 
-VOID NTAPI USBPORT_CompletePdoWaitWake(PDEVICE_OBJECT FdoDevice)
+VOID NTAPI USBPORT_WakeRootHub(PDEVICE_OBJECT FdoDevice)
 {
     HOST_CHECK(FdoDevice == &Fdo);
     WaitWakes++;
@@ -103,11 +103,11 @@ static VOID SetLink(PCWSTR Link)
 
 static VOID Start(ULONG MiniportFlags, ULONG BusBandwidth)
 {
-    static USBPORT_RH_DESCRIPTORS Descriptors;
+    static USBPORT_HUB_DESCRIPTORS Descriptors;
 
     BlockCount = 0;
     StartController(MiniportFlags, BusBandwidth);
-    InitializeListHead(&Extension->DeviceHandleList);
+    InitializeListHead(&Extension->DeviceList);
     InitializeListHead(&Extension->Aux.TransportRegistrationList);
     InitializeListHead(&Extension->Aux.TimeSyncTrackingList);
     LowerDriver.MajorFunction[IRP_MJ_DEVICE_CONTROL] = LowerControl;
@@ -116,12 +116,12 @@ static VOID Start(ULONG MiniportFlags, ULONG BusBandwidth)
     Extension->CommonExtension.LowerDevice = &Lower;
     Extension->CommonExtension.LowerPdoDevice = &LowerPdo;
     Extension->CommonExtension.DevicePowerState = PowerDeviceD0;
-    RootHub.CommonExtension.PnpStateFlags = USBPORT_PNP_STATE_STARTED;
+    RootHub.CommonExtension.PnpStateFlags = USBPORT_PNP_STARTED;
     RootHub.CommonExtension.DevicePowerState = PowerDeviceD0;
     RootHub.FdoDevice = &Fdo;
-    RootHub.RootHubDescriptors = &Descriptors;
+    RootHub.HubDescriptors = &Descriptors;
     memset(&Descriptors, 0, sizeof(Descriptors));
-    Descriptors.Descriptor.bNumberOfPorts = 6;
+    Descriptors.Hub.bNumberOfPorts = 6;
     SetLink(L"\\??\\" NAME);
     KeyStatus = STATUS_SUCCESS;
     Passed = WaitWakes = Urbs = 0;
@@ -225,10 +225,10 @@ static VOID TestDiagnosticMode(VOID)
 {
     Start(0, TOTAL_USB11_BUS_BANDWIDTH);
     HOST_CHECK(Send(USBPORT_FdoDeviceControl, &Fdo, IOCTL_USB_DIAGNOSTIC_MODE_ON, 0, 0, UserMode, NULL, NULL) == STATUS_SUCCESS);
-    HOST_CHECK((Extension->Flags & USBPORT_FLAG_DIAGNOSTIC_MODE) && (Extension->Flags & USBPORT_FLAG_HC_STARTED));
+    HOST_CHECK((Extension->Flags & USBPORT_HC_DIAGNOSTICS) && (Extension->Flags & USBPORT_HC_STARTED));
     HOST_CHECK_MSG(WaitWakes == 1, "%u wake requests ended", (unsigned)WaitWakes);
     HOST_CHECK(Send(USBPORT_FdoDeviceControl, &Fdo, IOCTL_USB_DIAGNOSTIC_MODE_OFF, 0, 0, UserMode, NULL, NULL) == STATUS_SUCCESS);
-    HOST_CHECK(Extension->Flags == USBPORT_FLAG_HC_STARTED && WaitWakes == 1);
+    HOST_CHECK(Extension->Flags == USBPORT_HC_STARTED && WaitWakes == 1);
 
     Extension->RootHubPdo = NULL;
     Extension->RootHubPdoExtension = NULL;
@@ -464,8 +464,8 @@ static VOID TestController(VOID)
     };
     static const struct { ULONG Flags; USHORT Characteristics; ULONG Features; } Features[] =
     {
-        { 0, 0, 0 }, { 0, 1, 1 }, { 0, 2, 0 }, { 0, 3, 0 }, { 0, 0xFC, 0 }, { USBPORT_FLAG_SELECTIVE_SUSPEND, 0, 2 },
-        { USBPORT_FLAG_LEGACY_SUPPORT, 0, 4 }, { USBPORT_FLAG_SELECTIVE_SUSPEND | USBPORT_FLAG_LEGACY_SUPPORT, 0xFD, 7 },
+        { 0, 0, 0 }, { 0, 1, 1 }, { 0, 2, 0 }, { 0, 3, 0 }, { 0, 0xFC, 0 }, { USBPORT_HC_MAY_IDLE, 0, 2 },
+        { USBPORT_HC_USED_BY_FIRMWARE, 0, 4 }, { USBPORT_HC_MAY_IDLE | USBPORT_HC_USED_BY_FIRMWARE, 0xFD, 7 },
     };
     PUSBUSER_CONTROLLER_INFO_0 Info;
     ULONG i;
@@ -485,8 +485,8 @@ static VOID TestController(VOID)
     }
     for (i = 0; i < RTL_NUMBER_OF(Features); i++)
     {
-        Extension->Flags = USBPORT_FLAG_HC_STARTED | Features[i].Flags;
-        RootHub.RootHubDescriptors->Descriptor.wHubCharacteristics = Features[i].Characteristics;
+        Extension->Flags = USBPORT_HC_STARTED | Features[i].Flags;
+        RootHub.HubDescriptors->Hub.wHubCharacteristics = Features[i].Characteristics;
         Info = Get(USBUSER_GET_CONTROLLER_INFO_0, sizeof(*Info), UsbUserSuccess);
         HOST_CHECK_MSG(Info->Info0.HcFeatureFlags == Features[i].Features, "features %u: %x, not %x", (unsigned)i,
                        (unsigned)Info->Info0.HcFeatureFlags, (unsigned)Features[i].Features);
@@ -503,17 +503,17 @@ static VOID AddEndpoint(PUSBPORT_ENDPOINT Endpoint, ULONG Type, ULONG Period, UL
     InsertTailList(&Extension->EndpointList, &Endpoint->EndpointLink);
 }
 
-static VOID AddDevice(PUSBPORT_DEVICE_HANDLE Device, ULONG Flags)
+static VOID AddDevice(PUSBPORT_DEVICE Device, ULONG Flags)
 {
     memset(Device, 0, sizeof(*Device));
     Device->Flags = Flags;
-    InsertTailList(&Extension->DeviceHandleList, &Device->DeviceHandleLink);
+    InsertTailList(&Extension->DeviceList, &Device->DeviceLink);
 }
 
 static VOID TestBandwidth(VOID)
 {
     static USBPORT_ENDPOINT Endpoints[12];
-    static USBPORT_DEVICE_HANDLE Devices[4];
+    static USBPORT_DEVICE Devices[4];
     PUSBUSER_BANDWIDTH_INFO_REQUEST Bandwidth;
     PUSB_BANDWIDTH_INFO Info;
     PULONG Slots;
@@ -525,7 +525,7 @@ static VOID TestBandwidth(VOID)
         Total = Extension->TotalBusBandwidth;
         Intervals = Usb2 ? 256 : 32;
         for (i = 0; i < RTL_NUMBER_OF(Devices); i++)
-            AddDevice(&Devices[i], i == 1 ? DEVICE_HANDLE_FLAG_REMOVED : 0);
+            AddDevice(&Devices[i], i == 1 ? USBPORT_DEVICE_REMOVED : 0);
 
         Bandwidth = Get(USBUSER_GET_BANDWIDTH_INFORMATION, sizeof(*Bandwidth), UsbUserSuccess);
         Info = &Bandwidth->BandwidthInformation;
@@ -542,7 +542,7 @@ static VOID TestBandwidth(VOID)
         AddEndpoint(&Endpoints[9], USBPORT_TRANSFER_TYPE_BULK, 1, 7777, UsbFullSpeed);
         AddEndpoint(&Endpoints[10], USBPORT_TRANSFER_TYPE_CONTROL, 1, 7777, UsbFullSpeed);
         AddEndpoint(&Endpoints[11], USBPORT_TRANSFER_TYPE_INTERRUPT, 1, 7777, UsbFullSpeed);
-        Endpoints[11].Flags = ENDPOINT_FLAG_ROOTHUB_EP0;
+        Endpoints[11].Flags = USBPORT_ENDPOINT_HUB_CONTROL;
         Bandwidth = Get(USBUSER_GET_BANDWIDTH_INFORMATION, sizeof(*Bandwidth), UsbUserSuccess);
         Info = &Bandwidth->BandwidthInformation;
         HOST_CHECK_MSG(Info->AllocedIso == 1500 * Intervals, "%u bits for isochronous transfers", (unsigned)Info->AllocedIso);
@@ -634,13 +634,13 @@ static VOID TestDriverVersion(VOID)
 
 static VOID TestStatistics(VOID)
 {
-    static USBPORT_DEVICE_HANDLE Devices[2];
+    static USBPORT_DEVICE Devices[2];
     PUSBUSER_BUS_STATISTICS_0_REQUEST Statistics;
     LARGE_INTEGER Now;
 
     Start(0, TOTAL_USB11_BUS_BANDWIDTH);
     AddDevice(&Devices[0], 0);
-    AddDevice(&Devices[1], DEVICE_HANDLE_FLAG_REMOVED);
+    AddDevice(&Devices[1], USBPORT_DEVICE_REMOVED);
     Frame = 1234567;
     KeQuerySystemTime(&Now);
     Statistics = Get(USBUSER_GET_BUS_STATISTICS_0, sizeof(*Statistics), UsbUserSuccess);
@@ -657,8 +657,8 @@ static VOID TestStatistics(VOID)
     HOST_CHECK_MSG(!Statistics->BusStatistics0.RootHubEnabled, "a root hub that is not started is enabled");
 
     /* The registers of a controller that sleeps are not there */
-    Extension->Flags |= USBPORT_FLAG_HC_SUSPEND;
-    Extension->Flags &= ~USBPORT_FLAG_HC_STARTED;
+    Extension->Flags |= USBPORT_HC_SUSPENDED;
+    Extension->Flags &= ~USBPORT_HC_STARTED;
     Extension->MiniPortFlags |= USBPORT_MPFLAG_SUSPENDED;
     Interface.Packet.Get32BitFrameNumber = GetFrameAsleep;
     Statistics = Get(USBUSER_GET_BUS_STATISTICS_0, sizeof(*Statistics), UsbUserSuccess);
@@ -815,7 +815,7 @@ static VOID TestTransport(VOID)
 }
 
 /* The root hub can be disabled at any time, and its descriptors are freed under the lock of the root hub */
-static PUSBPORT_RH_DESCRIPTORS SharedDescriptors;
+static PUSBPORT_HUB_DESCRIPTORS SharedDescriptors;
 
 static VOID ShowDescriptors(PKSPIN_LOCK Lock)
 {
@@ -835,8 +835,8 @@ static VOID TestHubLock(VOID)
 
     Start(0, TOTAL_USB11_BUS_BANDWIDTH);
     SharedDescriptors = mmap(NULL, PAGE_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    *SharedDescriptors = *RootHub.RootHubDescriptors;
-    RootHub.RootHubDescriptors = SharedDescriptors;
+    *SharedDescriptors = *RootHub.HubDescriptors;
+    RootHub.HubDescriptors = SharedDescriptors;
     mprotect(SharedDescriptors, PAGE_SIZE, PROT_NONE);
     AcquireHook = ShowDescriptors;
     ReleaseHook = HideDescriptors;

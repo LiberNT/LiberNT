@@ -49,10 +49,10 @@ VOID USBPORT_FreePoolWithTagDbg(PVOID P, ULONG Tag, PCSTR File, ULONG Line)
 }
 #endif
 
-static USBPORT_DEVICE_EXTENSION Extension;
+static USBPORT_CONTROLLER Extension;
 static DEVICE_OBJECT Fdo;
-static USBPORT_DEVICE_HANDLE Device;
-static USBPORT_CONFIGURATION_HANDLE Configuration;
+static USBPORT_DEVICE Device;
+static USBPORT_CONFIGURATION Configuration;
 
 static VOID Select(const char *Step, UCHAR Interface, BOOLEAN Fail, NTSTATUS Expected, int Handles)
 {
@@ -72,7 +72,7 @@ static VOID Select(const char *Step, UCHAR Interface, BOOLEAN Fail, NTSTATUS Exp
     for (Entry = Configuration.InterfaceHandleList.Flink; Entry != &Configuration.InterfaceHandleList;
          Entry = Entry->Flink)
         Linked++;
-    for (Entry = Device.PipeHandleList.Flink; Entry != &Device.PipeHandleList; Entry = Entry->Flink)
+    for (Entry = Device.OpenPipes.Flink; Entry != &Device.OpenPipes; Entry = Entry->Flink)
         Pipes++;
     HOST_CHECK_MSG(Status == Expected, "%s: status 0x%08X", Step, (unsigned)Status);
     HOST_CHECK_MSG(Linked == Handles && Pipes == Handles, "%s: %d interfaces and %d pipes are open, expected %d", Step,
@@ -100,13 +100,13 @@ int main(void)
     static USBPORT_MINIPORT_INTERFACE Interface;
 
     Fdo.DeviceExtension = &Extension;
-    Extension.Flags = USBPORT_FLAG_HC_STARTED;
+    Extension.Flags = USBPORT_HC_STARTED;
     Extension.MiniPortInterface = &Interface;
     KeInitializeSemaphore(&Extension.DeviceSemaphore, 1, 1);
-    InitializeListHead(&Device.PipeHandleList);
+    InitializeListHead(&Device.OpenPipes);
     InitializeListHead(&Configuration.InterfaceHandleList);
     Configuration.ConfigurationDescriptor = &Descriptors.Configuration;
-    Device.ConfigHandle = &Configuration;
+    Device.Configured = &Configuration;
     Device.DeviceSpeed = UsbHighSpeed;
 
     Select("first interface", 0, FALSE, STATUS_SUCCESS, 1);

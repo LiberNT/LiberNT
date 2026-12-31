@@ -44,7 +44,7 @@ USBPORT_CreateControllerDevice(
     _In_ SIZE_T ExtensionLength,
     _Outptr_ PDEVICE_OBJECT *FdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension;
+    PUSBPORT_CONTROLLER FdoExtension;
     UNICODE_STRING DeviceName;
     WCHAR NameBuffer[32];
     NTSTATUS Status;
@@ -83,7 +83,7 @@ USBPORT_InitializeControllerExtension(
     _In_ PDEVICE_OBJECT PdoDevice,
     _In_ PUSBPORT_MINIPORT_INTERFACE MiniPortInterface)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
 
     FdoExtension->CommonExtension.SelfDevice = FdoDevice;
     FdoExtension->CommonExtension.LowerPdoDevice = PdoDevice;
@@ -107,12 +107,12 @@ USBPORT_InitializeControllerExtension(
 
     InitializeListHead(&FdoExtension->EndpointList);
     InitializeListHead(&FdoExtension->DoneTransferList);
-    InitializeListHead(&FdoExtension->WorkerList);
-    InitializeListHead(&FdoExtension->EpStateChangeList);
+    InitializeListHead(&FdoExtension->VisitList);
+    InitializeListHead(&FdoExtension->ChangingEndpoints);
     InitializeListHead(&FdoExtension->MapTransferList);
-    InitializeListHead(&FdoExtension->DeviceHandleList);
-    InitializeListHead(&FdoExtension->IdleIrpList);
-    InitializeListHead(&FdoExtension->EndpointClosedList);
+    InitializeListHead(&FdoExtension->DeviceList);
+    InitializeListHead(&FdoExtension->IdleIrps);
+    InitializeListHead(&FdoExtension->ClosedEndpoints);
     InitializeListHead(&FdoExtension->Aux.TransportRegistrationList);
     InitializeListHead(&FdoExtension->Aux.TimeSyncTrackingList);
     FdoExtension->Aux.NextTimeSyncId = 1;
@@ -126,7 +126,7 @@ USBPORT_AddDevice(
     _In_ PDEVICE_OBJECT PdoDevice)
 {
     PUSBPORT_MINIPORT_INTERFACE MiniPortInterface;
-    PUSBPORT_DEVICE_EXTENSION FdoExtension;
+    PUSBPORT_CONTROLLER FdoExtension;
     PDEVICE_OBJECT LowerDevice;
     PDEVICE_OBJECT FdoDevice;
     SIZE_T ExtensionLength;
@@ -136,7 +136,7 @@ USBPORT_AddDevice(
     if (!MiniPortInterface)
         return STATUS_UNSUCCESSFUL;
 
-    ExtensionLength = sizeof(USBPORT_DEVICE_EXTENSION) + sizeof(USB2_HC_EXTENSION) +
+    ExtensionLength = sizeof(USBPORT_CONTROLLER) + sizeof(USB2_HC_EXTENSION) +
                       MiniPortInterface->Packet.MiniPortExtensionSize;
 
     Status = USBPORT_CreateControllerDevice(DriverObject, ExtensionLength, &FdoDevice);
@@ -213,15 +213,17 @@ VOID
 USBPORT_SetDispatchRoutines(
     _Inout_ PDRIVER_OBJECT DriverObject)
 {
-    DriverObject->DriverExtension->AddDevice = USBPORT_AddDevice;
+    static const UCHAR Served[] =
+    {
+        IRP_MJ_PNP, IRP_MJ_POWER, IRP_MJ_INTERNAL_DEVICE_CONTROL, IRP_MJ_DEVICE_CONTROL, IRP_MJ_SYSTEM_CONTROL,
+        IRP_MJ_CREATE, IRP_MJ_CLOSE
+    };
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Served); Index++)
+        DriverObject->MajorFunction[Served[Index]] = USBPORT_Dispatch;
     DriverObject->DriverUnload = USBPORT_Unload;
-    DriverObject->MajorFunction[IRP_MJ_CREATE] = USBPORT_Dispatch;
-    DriverObject->MajorFunction[IRP_MJ_CLOSE] = USBPORT_Dispatch;
-    DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] = USBPORT_Dispatch;
-    DriverObject->MajorFunction[IRP_MJ_INTERNAL_DEVICE_CONTROL] = USBPORT_Dispatch;
-    DriverObject->MajorFunction[IRP_MJ_PNP] = USBPORT_Dispatch;
-    DriverObject->MajorFunction[IRP_MJ_POWER] = USBPORT_Dispatch;
-    DriverObject->MajorFunction[IRP_MJ_SYSTEM_CONTROL] = USBPORT_Dispatch;
+    DriverObject->DriverExtension->AddDevice = USBPORT_AddDevice;
 }
 
 ULONG
@@ -257,10 +259,11 @@ USBPORT_RegisterUSBPortDriver(
 
     RtlZeroMemory(MiniPortInterface, sizeof(*MiniPortInterface));
     RtlCopyMemory(&MiniPortInterface->Packet, Packet, PacketLength);
-    MiniPortInterface->DriverObject = DriverObject;
-    MiniPortInterface->DriverUnload = DriverObject->DriverUnload;
     MiniPortInterface->Version = Version;
+    MiniPortInterface->DriverObject = DriverObject;
 
+    /* USBPORT_Unload calls the miniport's own routine */
+    MiniPortInterface->DriverUnload = DriverObject->DriverUnload;
     USBPORT_SetDispatchRoutines(DriverObject);
 
     ExInterlockedInsertTailList(&USBPORT_MiniPortDrivers, &MiniPortInterface->DriverLink, &USBPORT_SpinLock);

@@ -14,7 +14,7 @@
 
 #define TABLE_SIZE 0x200
 
-static USBPORT_DEVICE_EXTENSION Extension;
+static USBPORT_CONTROLLER Extension;
 static DEVICE_OBJECT Fdo;
 static struct
 {
@@ -95,15 +95,15 @@ static VOID InitExtension(VOID)
 {
     memset(&Extension, 0, sizeof(Extension));
     Fdo.DeviceExtension = &Extension;
-    InitializeListHead(&Extension.IdleIrpList);
-    IoCsqInitialize(&Extension.IdleIoCsq, USBPORT_InsertIdleIrp, USBPORT_RemoveIdleIrp, USBPORT_PeekNextIdleIrp, USBPORT_AcquireIdleLock,
+    InitializeListHead(&Extension.IdleIrps);
+    IoCsqInitialize(&Extension.IdleQueue, USBPORT_InsertIdleIrp, USBPORT_RemoveIdleIrp, USBPORT_PeekNextIdleIrp, USBPORT_AcquireIdleLock,
                     USBPORT_ReleaseIdleLock, USBPORT_CompleteCanceledIdleIrp);
 }
 
 static VOID TestIdleQueue(VOID)
 {
     volatile LONG *Counter = (volatile LONG *)&Extension.IdleLockCounter;
-    PIO_CSQ Csq = &Extension.IdleIoCsq;
+    PIO_CSQ Csq = &Extension.IdleQueue;
     ULONG i;
 
     InitRequests();
@@ -129,7 +129,7 @@ static VOID TestIdleQueue(VOID)
     IoCsqInsertIrp(Csq, &Requests[0].Irp, NULL);
     CheckCompletions("0=c0000120 ", "a request that was cancelled before");
     HOST_CHECK(!IoCsqRemoveNextIrp(Csq, NULL) && *Counter == RTL_NUMBER_OF(Requests) - 2);
-    HOST_CHECK(!Extension.IdleIoCsqSpinLock && KeGetCurrentIrql() == PASSIVE_LEVEL);
+    HOST_CHECK(!Extension.IdleQueueLock && KeGetCurrentIrql() == PASSIVE_LEVEL);
 }
 
 static PIRP FakeIrp(ULONG Number)

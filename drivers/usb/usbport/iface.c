@@ -14,7 +14,7 @@ PDEVICE_OBJECT
 USBPORT_GetBusController(
     _In_ PVOID BusContext)
 {
-    PUSBPORT_RHDEVICE_EXTENSION RootHubExtension = ((PDEVICE_OBJECT)BusContext)->DeviceExtension;
+    PUSBPORT_ROOT_HUB RootHubExtension = ((PDEVICE_OBJECT)BusContext)->DeviceExtension;
 
     return RootHubExtension->FdoDevice;
 }
@@ -43,13 +43,13 @@ USB_BUSIFFN
 USBPORT_BusCreateDevice(
     _In_ PVOID BusContext,
     _Out_ PUSB_DEVICE_HANDLE *DeviceHandle,
-    _In_ PUSB_DEVICE_HANDLE HubDeviceHandle,
+    _In_ PUSB_DEVICE_HANDLE ParentHub,
     _In_ USHORT PortStatus,
     _In_ USHORT PortNumber)
 {
     PDEVICE_OBJECT FdoDevice = USBPORT_GetBusController(BusContext);
 
-    return USBPORT_CreateDevice(DeviceHandle, FdoDevice, HubDeviceHandle, PortStatus, PortNumber);
+    return USBPORT_CreateDevice(DeviceHandle, FdoDevice, ParentHub, PortStatus, PortNumber);
 }
 
 static
@@ -89,10 +89,10 @@ NTSTATUS
 USB_BUSIFFN
 USBPORT_BusInitializeUsb2Hub(
     _In_ PVOID BusContext,
-    _In_ PUSB_DEVICE_HANDLE HubDeviceHandle,
+    _In_ PUSB_DEVICE_HANDLE ParentHub,
     _In_ ULONG TtCount)
 {
-    return USBPORT_Initialize20Hub(USBPORT_GetBusController(BusContext), HubDeviceHandle, TtCount);
+    return USBPORT_Initialize20Hub(USBPORT_GetBusController(BusContext), ParentHub, TtCount);
 }
 
 /* The device descriptor is known. The configuration descriptor comes from the device, if the caller wants it */
@@ -107,7 +107,7 @@ USBPORT_BusGetDescriptors(
     _Out_writes_bytes_opt_(*ConfigurationLength) PUCHAR ConfigurationDescriptor,
     _Inout_opt_ PULONG ConfigurationLength)
 {
-    PUSBPORT_DEVICE_HANDLE Device = DeviceHandle;
+    PUSBPORT_DEVICE Device = DeviceHandle;
 
     if (DeviceDescriptor && DeviceLength)
     {
@@ -129,11 +129,11 @@ USBPORT_BusGetDescriptors(
 static
 ULONG
 USBPORT_DescribePipes(
-    _In_opt_ PUSBPORT_CONFIGURATION_HANDLE Configuration,
+    _In_opt_ PUSBPORT_CONFIGURATION Configuration,
     _Out_opt_ PUSB_PIPE_INFORMATION_0 Pipes)
 {
-    PUSBPORT_INTERFACE_HANDLE Interface;
-    PUSBPORT_PIPE_HANDLE Pipe;
+    PUSBPORT_INTERFACE Interface;
+    PUSBPORT_PIPE Pipe;
     PLIST_ENTRY Entry;
     ULONG Count = 0;
     ULONG i;
@@ -145,7 +145,7 @@ USBPORT_DescribePipes(
          Entry != &Configuration->InterfaceHandleList;
          Entry = Entry->Flink)
     {
-        Interface = CONTAINING_RECORD(Entry, USBPORT_INTERFACE_HANDLE, InterfaceLink);
+        Interface = CONTAINING_RECORD(Entry, USBPORT_INTERFACE, InterfaceLink);
 
         for (i = 0; Pipes && i < Interface->InterfaceDescriptor.bNumEndpoints; i++)
         {
@@ -153,7 +153,7 @@ USBPORT_DescribePipes(
             Pipes[Count + i].EndpointDescriptor = Pipe->EndpointDescriptor;
 
             /* A pipe for packets of no length has no endpoint at the controller */
-            if (Pipe->Endpoint && !(Pipe->Flags & (PIPE_HANDLE_FLAG_CLOSED | PIPE_HANDLE_FLAG_NULL_PACKET_SIZE)))
+            if (Pipe->Endpoint && !(Pipe->Flags & (USBPORT_PIPE_CLOSED | USBPORT_PIPE_NO_BANDWIDTH)))
                 Pipes[Count + i].ScheduleOffset = Pipe->Endpoint->EndpointProperties.ScheduleOffset;
             else
                 Pipes[Count + i].ScheduleOffset = 1;
@@ -169,12 +169,12 @@ USBPORT_DescribePipes(
 static
 NTSTATUS
 USBPORT_DescribeDevice(
-    _In_ PUSBPORT_DEVICE_HANDLE Device,
+    _In_ PUSBPORT_DEVICE Device,
     _Out_writes_bytes_to_(BufferLength, *CopiedLength) PUSB_DEVICE_INFORMATION_0 Information,
     _In_ ULONG BufferLength,
     _Out_ PULONG CopiedLength)
 {
-    ULONG PipeCount = USBPORT_DescribePipes(Device->ConfigHandle, NULL);
+    ULONG PipeCount = USBPORT_DescribePipes(Device->Configured, NULL);
     ULONG Length = FIELD_OFFSET(USB_DEVICE_INFORMATION_0, PipeList) + PipeCount * sizeof(USB_PIPE_INFORMATION_0);
 
     if (BufferLength < Length)
@@ -193,10 +193,10 @@ USBPORT_DescribeDevice(
     Information->DeviceType = Device->DeviceSpeed >= UsbHighSpeed ? Usb20Device : Usb11Device;
     Information->NumberOfOpenPipes = PipeCount;
 
-    if (Device->ConfigHandle)
+    if (Device->Configured)
     {
-        Information->CurrentConfigurationValue = Device->ConfigHandle->ConfigurationDescriptor->bConfigurationValue;
-        USBPORT_DescribePipes(Device->ConfigHandle, Information->PipeList);
+        Information->CurrentConfigurationValue = Device->Configured->ConfigurationDescriptor->bConfigurationValue;
+        USBPORT_DescribePipes(Device->Configured, Information->PipeList);
     }
 
     *CopiedLength = Length;
@@ -214,7 +214,7 @@ USBPORT_BusQueryDeviceInformation(
     _Inout_ PULONG CopiedLength)
 {
     PDEVICE_OBJECT FdoDevice = USBPORT_GetBusController(BusContext);
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     NTSTATUS Status = STATUS_DEVICE_NOT_CONNECTED;
 
     *CopiedLength = 0;
@@ -244,7 +244,7 @@ USBPORT_BusGetControllerInformation(
     _In_ ULONG BufferLength,
     _Inout_ PULONG CopiedLength)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = USBPORT_GetBusController(BusContext)->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = USBPORT_GetBusController(BusContext)->DeviceExtension;
     PUSB_CONTROLLER_INFORMATION_0 Information = Buffer;
 
     *CopiedLength = 0;
@@ -263,7 +263,7 @@ USBPORT_BusGetControllerInformation(
     if (BufferLength < sizeof(*Information))
         return STATUS_BUFFER_OVERFLOW;
 
-    Information->SelectiveSuspendEnabled = (FdoExtension->Flags & USBPORT_FLAG_SELECTIVE_SUSPEND) != 0;
+    Information->SelectiveSuspendEnabled = (FdoExtension->Flags & USBPORT_HC_MAY_IDLE) != 0;
     return STATUS_SUCCESS;
 }
 
@@ -369,8 +369,8 @@ USBPORT_BusNotifyRootHubStart(
     _In_opt_ PRH_INIT_CALLBACK Callback)
 {
     PDEVICE_OBJECT FdoDevice = USBPORT_GetBusController(BusContext);
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
-    PUSBPORT_RHDEVICE_EXTENSION RootHubExtension = ((PDEVICE_OBJECT)BusContext)->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_ROOT_HUB RootHubExtension = ((PDEVICE_OBJECT)BusContext)->DeviceExtension;
     PUSBPORT_ROOT_HUB_CALLBACK_DATA CallbackData = RootHubExtension->RootHubCallbackData;
     KIRQL OldIrql;
 
@@ -384,9 +384,9 @@ USBPORT_BusNotifyRootHubStart(
     KeReleaseSpinLock(&CallbackData->Lock, OldIrql);
 
     /* The timer starts the root hub of a companion */
-    if (Callback && !(FdoExtension->Flags & USBPORT_FLAG_COMPANION_HC))
+    if (Callback && !(FdoExtension->Flags & USBPORT_HC_COMPANION))
     {
-        InterlockedOr((PLONG)&FdoExtension->Flags, USBPORT_FLAG_RH_INIT_CALLBACK);
+        InterlockedOr((PLONG)&FdoExtension->Flags, USBPORT_HC_HUB_WAITS);
         USBPORT_SignalWorkerThread(FdoDevice);
     }
 
@@ -425,7 +425,7 @@ USB_BUSIFFN
 USBPORT_BusIsHighSpeed(
     _In_opt_ PVOID BusContext)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = USBPORT_GetBusController(BusContext)->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = USBPORT_GetBusController(BusContext)->DeviceExtension;
 
     return (FdoExtension->MiniPortInterface->Packet.MiniPortFlags & USB_MINIPORT_FLAGS_USB2) != 0;
 }
@@ -493,7 +493,7 @@ USBPORT_BusQueryInformation(
     _Inout_ PULONG BufferLength,
     _Out_opt_ PULONG ActualLength)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = USBPORT_GetBusController(BusContext)->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = USBPORT_GetBusController(BusContext)->DeviceExtension;
     PUNICODE_STRING Name = &FdoExtension->CommonExtension.SymbolicLinkName;
     PUSB_BUS_INFORMATION_LEVEL_1 Information = Buffer;
     ULONG Length;
@@ -600,7 +600,7 @@ static const USHORT USBPORT_BusInterfaceSizes[] =
 
 NTSTATUS
 NTAPI
-USBPORT_PdoQueryInterface(
+USBPORT_QueryRootHubInterface(
     _In_ PDEVICE_OBJECT FdoDevice,
     _In_ PDEVICE_OBJECT PdoDevice,
     _In_ PIRP Irp)

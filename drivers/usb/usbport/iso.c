@@ -101,7 +101,7 @@ USBPORT_CheckIsoTransfer(
 /* Returns FALSE and MAXULONG while the controller sleeps or is started anew, its miniport has no frame number then */
 BOOLEAN
 USBPORT_GetCurrentFrame(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _Out_ PULONG CurrentFrame)
 {
     BOOLEAN IsRunning;
@@ -111,7 +111,7 @@ USBPORT_GetCurrentFrame(
 
     KeAcquireSpinLock(&FdoExtension->MiniportSpinLock, &OldIrql);
 
-    IsRunning = (FdoExtension->Flags & (USBPORT_FLAG_HC_STARTED | USBPORT_FLAG_HC_SUSPEND)) == USBPORT_FLAG_HC_STARTED;
+    IsRunning = (FdoExtension->Flags & (USBPORT_HC_STARTED | USBPORT_HC_SUSPENDED)) == USBPORT_HC_STARTED;
     if (IsRunning)
         *CurrentFrame = FdoExtension->MiniPortInterface->Packet.Get32BitFrameNumber(FdoExtension->MiniPortExt);
 
@@ -133,7 +133,7 @@ USBPORT_GetNextIsoFrame(
 {
     LONG MaxDelay = Packet->MiniPortFlags & USB_MINIPORT_FLAGS_USB3 ? -1 : (LONG)USBPORT_GetMaxPackets(Endpoint);
 
-    if ((Endpoint->Flags & ENDPOINT_FLAG_QUEUENE_EMPTY) || (LONG)(CurrentFrame - Endpoint->NextIsoFrame) > MaxDelay)
+    if ((Endpoint->Flags & USBPORT_ENDPOINT_DRAINED) || (LONG)(CurrentFrame - Endpoint->NextIsoFrame) > MaxDelay)
         return CurrentFrame + USBPORT_ISO_START_DELAY;
 
     return Endpoint->NextIsoFrame;
@@ -148,8 +148,8 @@ USBPORT_ScheduleIsoTransfer(
     _In_ PDEVICE_OBJECT FdoDevice,
     _Inout_ struct _URB_ISOCH_TRANSFER *Request)
 {
-    PUSBPORT_ENDPOINT Endpoint = ((PUSBPORT_PIPE_HANDLE)Request->PipeHandle)->Endpoint;
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_ENDPOINT Endpoint = ((PUSBPORT_PIPE)Request->PipeHandle)->Endpoint;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PUSBPORT_REGISTRATION_PACKET Packet = &FdoExtension->MiniPortInterface->Packet;
     ULONG NumberOfPackets = Request->NumberOfPackets;
     ULONG LatePackets = NumberOfPackets;
@@ -160,11 +160,11 @@ USBPORT_ScheduleIsoTransfer(
     KIRQL OldIrql;
     ULONG i;
 
-    KeAcquireSpinLock(&Endpoint->EndpointSpinLock, &OldIrql);
+    KeAcquireSpinLock(&Endpoint->EndpointLock, &OldIrql);
 
     if (!USBPORT_GetCurrentFrame(FdoExtension, &CurrentFrame))
     {
-        KeReleaseSpinLock(&Endpoint->EndpointSpinLock, OldIrql);
+        KeReleaseSpinLock(&Endpoint->EndpointLock, OldIrql);
         return USBD_STATUS_DEVICE_GONE;
     }
 
@@ -180,7 +180,7 @@ USBPORT_ScheduleIsoTransfer(
         Status = USBD_STATUS_SUCCESS;
     }
 
-    KeReleaseSpinLock(&Endpoint->EndpointSpinLock, OldIrql);
+    KeReleaseSpinLock(&Endpoint->EndpointLock, OldIrql);
 
     Request->StartFrame = StartFrame;
     for (i = 0; i < NumberOfPackets; i++)
@@ -197,7 +197,7 @@ VOID
 USBPORT_InitializeIsoBlock(
     _Inout_ PUSBPORT_TRANSFER Transfer)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = Transfer->FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = Transfer->FdoDevice->DeviceExtension;
     PUSBPORT_ENDPOINT_PROPERTIES Properties = &Transfer->Endpoint->EndpointProperties;
     struct _URB_ISOCH_TRANSFER *Request = &Transfer->Urb->UrbIsochronousTransfer;
     PUSBPORT_ISO_BLOCK Block = Transfer->IsoBlockPtr;
@@ -240,18 +240,18 @@ USBPORT_GetIsoEndFrame(
 /*
  * The frame list of a controller has a place for each of the next frames, and a packet for a later one would be sent a
  * whole round too early. A transfer that is longer than the list goes when it is time for its first packet. A miniport
- * for USB 3 has no such list, and an endpoint that is lost waits for nothing. The caller holds EndpointSpinLock.
+ * for USB 3 has no such list, and an endpoint that is lost waits for nothing. The caller holds EndpointLock.
  */
 BOOLEAN
 USBPORT_FitsFrameList(
     _In_ PUSBPORT_TRANSFER Transfer)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = Transfer->FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = Transfer->FdoDevice->DeviceExtension;
     PUSBPORT_REGISTRATION_PACKET Packet = &FdoExtension->MiniPortInterface->Packet;
     ULONG CurrentFrame = 0;
     BOOLEAN IsLost;
 
-    if (!(Transfer->Flags & TRANSFER_FLAG_ISO) || (Packet->MiniPortFlags & USB_MINIPORT_FLAGS_USB3))
+    if (!(Transfer->Flags & USBPORT_TRANSFER_ISO) || (Packet->MiniPortFlags & USB_MINIPORT_FLAGS_USB3))
         return TRUE;
 
     KeAcquireSpinLockAtDpcLevel(&FdoExtension->MiniportSpinLock);
@@ -270,7 +270,7 @@ MPSTATUS
 USBPORT_SubmitIsoTransfer(
     _Inout_ PUSBPORT_TRANSFER Transfer)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = Transfer->FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = Transfer->FdoDevice->DeviceExtension;
     PUSBPORT_REGISTRATION_PACKET Packet = &FdoExtension->MiniPortInterface->Packet;
     PUSBD_ISO_PACKET_DESCRIPTOR Results = Transfer->Urb->UrbIsochronousTransfer.IsoPacket;
     PUSBPORT_ISO_BLOCK Block = Transfer->IsoBlockPtr;
@@ -322,7 +322,7 @@ USBPORT_EndIsoTransfer(
     ULONG i;
 
     Request->ErrorCount = 0;
-    Transfer->CompletedTransferLen = 0;
+    Transfer->MovedLength = 0;
 
     for (i = 0; i < Request->NumberOfPackets; i++)
     {
@@ -338,13 +338,13 @@ USBPORT_EndIsoTransfer(
             Result->Status = Packet->Status == USBD_STATUS_DATA_UNDERRUN ? USBD_STATUS_SUCCESS : Packet->Status;
         }
 
-        if (Transfer->Direction == USBPORT_DMA_DIRECTION_FROM_DEVICE)
+        if (Transfer->Direction == USBPORT_FROM_DEVICE)
             Result->Length = Length;
 
         if (Result->Status != USBD_STATUS_SUCCESS)
             Request->ErrorCount++;
 
-        Transfer->CompletedTransferLen += Length;
+        Transfer->MovedLength += Length;
     }
 
     if (USBD_SUCCESS(Status) && Request->ErrorCount == Request->NumberOfPackets)

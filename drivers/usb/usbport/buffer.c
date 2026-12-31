@@ -12,7 +12,7 @@
 
 static const ULONG USBPORT_KeptBufferLimits[] = {8, 4};
 
-C_ASSERT(RTL_NUMBER_OF(USBPORT_KeptBufferLimits) == RTL_NUMBER_OF(((PUSBPORT_DEVICE_EXTENSION)0)->KeptBuffers));
+C_ASSERT(RTL_NUMBER_OF(USBPORT_KeptBufferLimits) == RTL_NUMBER_OF(((PUSBPORT_CONTROLLER)0)->KeptBuffers));
 
 /* The header is at the end of the block. Returns 0 for a length that no block can have */
 static
@@ -20,40 +20,40 @@ ULONG
 USBPORT_GetBlockLength(
     _In_ SIZE_T BufferLength)
 {
-    if (!BufferLength || BufferLength > MAXULONG - PAGE_SIZE - sizeof(USBPORT_COMMON_BUFFER_HEADER))
+    if (!BufferLength || BufferLength > MAXULONG - PAGE_SIZE - sizeof(USBPORT_DMA_BLOCK))
         return 0;
 
-    return (ULONG)ROUND_TO_PAGES(BufferLength + sizeof(USBPORT_COMMON_BUFFER_HEADER));
+    return (ULONG)ROUND_TO_PAGES(BufferLength + sizeof(USBPORT_DMA_BLOCK));
 }
 
-PUSBPORT_COMMON_BUFFER_HEADER
+PUSBPORT_DMA_BLOCK
 NTAPI
 USBPORT_AllocateCommonBuffer(
     _In_ PDEVICE_OBJECT FdoDevice,
     _In_ SIZE_T BufferLength)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PDMA_ADAPTER DmaAdapter = FdoExtension->DmaAdapter;
     ULONG Length = USBPORT_GetBlockLength(BufferLength);
-    PUSBPORT_COMMON_BUFFER_HEADER Header;
-    PHYSICAL_ADDRESS LogicalAddress;
+    PUSBPORT_DMA_BLOCK Header;
+    PHYSICAL_ADDRESS BusAddress;
     PUCHAR Block;
 
     if (!Length || !DmaAdapter)
         return NULL;
 
-    Block = DmaAdapter->DmaOperations->AllocateCommonBuffer(DmaAdapter, Length, &LogicalAddress, TRUE);
+    Block = DmaAdapter->DmaOperations->AllocateCommonBuffer(DmaAdapter, Length, &BusAddress, TRUE);
     if (!Block)
         return NULL;
 
     RtlZeroMemory(Block, Length);
 
-    Header = (PUSBPORT_COMMON_BUFFER_HEADER)(Block + Length) - 1;
+    Header = (PUSBPORT_DMA_BLOCK)(Block + Length) - 1;
     Header->Length = Length;
-    Header->LogicalAddress = LogicalAddress;
+    Header->BusAddress = BusAddress;
     Header->BufferLength = Length - sizeof(*Header);
     Header->VirtualAddress = (ULONG_PTR)Block;
-    Header->PhysicalAddress = LogicalAddress.QuadPart;
+    Header->PhysicalAddress = BusAddress.QuadPart;
 
     return Header;
 }
@@ -62,21 +62,21 @@ VOID
 NTAPI
 USBPORT_FreeCommonBuffer(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_COMMON_BUFFER_HEADER HeaderBuffer)
+    _In_ PUSBPORT_DMA_BLOCK DmaBlock)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PDMA_ADAPTER DmaAdapter = FdoExtension->DmaAdapter;
 
     DmaAdapter->DmaOperations->FreeCommonBuffer(DmaAdapter,
-                                                HeaderBuffer->Length,
-                                                HeaderBuffer->LogicalAddress,
-                                                (PVOID)HeaderBuffer->VirtualAddress,
+                                                DmaBlock->Length,
+                                                DmaBlock->BusAddress,
+                                                (PVOID)DmaBlock->VirtualAddress,
                                                 TRUE);
 }
 
 VOID
 USBPORT_InitializeKeptBuffers(
-    _Out_ PUSBPORT_DEVICE_EXTENSION FdoExtension)
+    _Out_ PUSBPORT_CONTROLLER FdoExtension)
 {
     ULONG Index;
 
@@ -90,14 +90,14 @@ USBPORT_InitializeKeptBuffers(
 }
 
 /* The contents are those of the last transfer */
-PUSBPORT_COMMON_BUFFER_HEADER
+PUSBPORT_DMA_BLOCK
 USBPORT_TakeKeptBuffer(
-    _Inout_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _Inout_ PUSBPORT_CONTROLLER FdoExtension,
     _In_ SIZE_T BufferLength)
 {
     ULONG Length = USBPORT_GetBlockLength(BufferLength);
     PUSBPORT_KEPT_BUFFERS Kept = &FdoExtension->KeptBuffers[Length > USBPORT_SHORT_BLOCK];
-    PUSBPORT_COMMON_BUFFER_HEADER Header = NULL;
+    PUSBPORT_DMA_BLOCK Header = NULL;
     PLIST_ENTRY Entry;
     KIRQL OldIrql;
 
@@ -108,9 +108,9 @@ USBPORT_TakeKeptBuffer(
 
     for (Entry = Kept->List.Flink; Entry != &Kept->List; Entry = Entry->Flink)
     {
-        if (CONTAINING_RECORD(Entry, USBPORT_COMMON_BUFFER_HEADER, KeptLink)->Length >= Length)
+        if (CONTAINING_RECORD(Entry, USBPORT_DMA_BLOCK, KeptLink)->Length >= Length)
         {
-            Header = CONTAINING_RECORD(Entry, USBPORT_COMMON_BUFFER_HEADER, KeptLink);
+            Header = CONTAINING_RECORD(Entry, USBPORT_DMA_BLOCK, KeptLink);
             RemoveEntryList(Entry);
             Kept->Count--;
             break;
@@ -126,10 +126,10 @@ USBPORT_TakeKeptBuffer(
 VOID
 USBPORT_KeepCommonBuffer(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _Inout_ PUSBPORT_COMMON_BUFFER_HEADER HeaderBuffer)
+    _Inout_ PUSBPORT_DMA_BLOCK DmaBlock)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
-    ULONG Index = HeaderBuffer->Length > USBPORT_SHORT_BLOCK;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
+    ULONG Index = DmaBlock->Length > USBPORT_SHORT_BLOCK;
     PUSBPORT_KEPT_BUFFERS Kept = &FdoExtension->KeptBuffers[Index];
     BOOLEAN IsTooMuch;
     PLIST_ENTRY Entry;
@@ -139,12 +139,12 @@ USBPORT_KeepCommonBuffer(
 
     Entry = Kept->List.Flink;
     while (Entry != &Kept->List &&
-           CONTAINING_RECORD(Entry, USBPORT_COMMON_BUFFER_HEADER, KeptLink)->Length < HeaderBuffer->Length)
+           CONTAINING_RECORD(Entry, USBPORT_DMA_BLOCK, KeptLink)->Length < DmaBlock->Length)
     {
         Entry = Entry->Flink;
     }
 
-    InsertTailList(Entry, &HeaderBuffer->KeptLink);
+    InsertTailList(Entry, &DmaBlock->KeptLink);
     IsTooMuch = ++Kept->Count > USBPORT_KeptBufferLimits[Index];
 
     KeReleaseSpinLock(&FdoExtension->KeptBufferSpinLock, OldIrql);
@@ -159,8 +159,8 @@ USBPORT_FreeKeptBuffers(
     _In_ PDEVICE_OBJECT FdoDevice,
     _In_ BOOLEAN IsAll)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
-    PUSBPORT_COMMON_BUFFER_HEADER Header;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_DMA_BLOCK Header;
     PUSBPORT_KEPT_BUFFERS Kept;
     KIRQL OldIrql;
     ULONG Index;
@@ -177,7 +177,7 @@ USBPORT_FreeKeptBuffers(
 
             if (Kept->Count > (IsAll ? 0 : USBPORT_KeptBufferLimits[Index]))
             {
-                Header = CONTAINING_RECORD(RemoveHeadList(&Kept->List), USBPORT_COMMON_BUFFER_HEADER, KeptLink);
+                Header = CONTAINING_RECORD(RemoveHeadList(&Kept->List), USBPORT_DMA_BLOCK, KeptLink);
                 Kept->Count--;
             }
 
@@ -198,7 +198,7 @@ USBPORT_GetMappedVirtualAddress(
     _In_ PVOID MiniPortExtension,
     _In_opt_ PVOID MiniPortEndpoint)
 {
-    PUSBPORT_COMMON_BUFFER_HEADER Header;
+    PUSBPORT_DMA_BLOCK Header;
     ULONGLONG Offset;
 
     UNREFERENCED_PARAMETER(MiniPortExtension);
@@ -206,7 +206,7 @@ USBPORT_GetMappedVirtualAddress(
     if (!MiniPortEndpoint)
         return NULL;
 
-    Header = ((PUSBPORT_ENDPOINT)MiniPortEndpoint - 1)->HeaderBuffer;
+    Header = ((PUSBPORT_ENDPOINT)MiniPortEndpoint - 1)->DmaBlock;
     if (!Header)
         return NULL;
 

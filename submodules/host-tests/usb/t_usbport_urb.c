@@ -79,7 +79,7 @@ static VOID TestLengths(VOID)
         USHORT Function, Length;
     } Functions[] = {{0x02, 0x28}, {0x1E, 0x28}, {0x30, 0x28}, {0x31, 0x28}, {0x07, 0x20}, {0x08, 0x88}, {0x09, 0x80},
                      {0x32, 0x88}, {0x35, 0x30}, {0x36, 0x28}};
-    PUSBPORT_INTERFACE_HANDLE Handle;
+    PUSBPORT_INTERFACE Handle;
     PIPE Pipes[] = {{USB_ENDPOINT_TYPE_BULK, 0x81, 64}};
     ULONG i, j, Count = RTL_NUMBER_OF(Functions) + RTL_NUMBER_OF(ControlRequests), Function, Length;
     PURB Urb;
@@ -211,7 +211,7 @@ static VOID TestControlTransfer(VOID)
     static const UCHAR Packet[8] = {0xC1, 0x33, 0x11, 0x22, 0x44, 0x55, 100, 0};
     static const ULONG Timeouts[] = {0, 1, 5000, 123456};
     PIPE Pipes[] = {{USB_ENDPOINT_TYPE_CONTROL, 0x03, 8}};
-    PUSBPORT_INTERFACE_HANDLE Handle;
+    PUSBPORT_INTERFACE Handle;
     ULONG i, Function, IsDefault, Expected;
     PURB Urb;
 
@@ -276,10 +276,10 @@ static VOID TestTransferChecks(VOID)
     PIPE Pipes[] = {{USB_ENDPOINT_TYPE_BULK, 0x81, 64}, {USB_ENDPOINT_TYPE_BULK, 0x02, 64}, {USB_ENDPOINT_TYPE_INTERRUPT, 0x83, 8},
                     {USB_ENDPOINT_TYPE_ISOCHRONOUS, 0x84, 100}};
     PIPE None[] = {{USB_ENDPOINT_TYPE_ISOCHRONOUS, 0x85, 0}};
-    USBPORT_PIPE_HANDLE Closed;
+    USBPORT_PIPE Closed;
     PVOID Handles[PipeCount] = {0};
-    PUSBPORT_INTERFACE_HANDLE Handle, Empty;
-    PUSBPORT_DEVICE_HANDLE Other;
+    PUSBPORT_INTERFACE Handle, Empty;
+    PUSBPORT_DEVICE Other;
     ULONG i, IsLinked;
     PURB Urb;
 
@@ -341,7 +341,7 @@ static VOID TestLargeTransfers(VOID)
         {USB_MINIPORT_FLAGS_USB3, 1, 0x400001, USBD_STATUS_INVALID_PARAMETER},
     };
     PIPE Pipes[] = {{USB_ENDPOINT_TYPE_BULK, 0x81, 64}, {USB_ENDPOINT_TYPE_INTERRUPT, 0x82, 8}};
-    PUSBPORT_INTERFACE_HANDLE Handle;
+    PUSBPORT_INTERFACE Handle;
     char Name[64];
     ULONG i;
     PURB Urb;
@@ -399,7 +399,7 @@ static VOID TestDirections(VOID)
     static const ULONG FirstFlags[] = {0, 1, 2, 3, 8, 11, 0xFFFFFFF7, 0xFFFFFFFE};
     PIPE Pipes[] = {{USB_ENDPOINT_TYPE_BULK, 0x81, 64}, {USB_ENDPOINT_TYPE_BULK, 0x02, 64}, {USB_ENDPOINT_TYPE_INTERRUPT, 0x83, 8},
                     {USB_ENDPOINT_TYPE_INTERRUPT, 0x04, 8}};
-    PUSBPORT_INTERFACE_HANDLE Handle;
+    PUSBPORT_INTERFACE Handle;
     PUSBPORT_ENDPOINT Endpoint;
     ULONG i, k, Length;
     KIRQL OldIrql;
@@ -518,7 +518,7 @@ static VOID TestGone(VOID)
 {
     static const USHORT Functions[][2] = {{0x0B, 0x88}, {0x09, 0x80}, {0x02, 0x28}, {0x1E, 0x28}, {0x07, 0x20}, {0x00, 0x40}, {0x01, 0x60},
                                           {0x35, 0x30}, {0x03, 0x18}};
-    USBPORT_DEVICE_HANDLE Unknown;
+    USBPORT_DEVICE Unknown;
     ULONG i, Mode;
     PURB Urb;
 
@@ -532,11 +532,11 @@ static VOID TestGone(VOID)
         if (Mode == 0)
             Urb->UrbHeader.UsbdDeviceHandle = &Unknown;
         else
-            Extension->TimerFlags |= USBPORT_TMFLAG_RH_SUSPENDED;
+            Extension->TimerFlags |= USBPORT_TIMER_HUB_SUSPENDED;
         if (Mode == 2)
             Urb->UrbHeader.UsbdDeviceHandle = NULL;
         CheckEnds(&Clients[0], USBD_STATUS_DEVICE_GONE, Mode ? "a request to a suspended controller" : "a request to an unknown device");
-        HOST_CHECK(Unknown.DeviceHandleLock == 0x5A5A5A5A);
+        HOST_CHECK(Unknown.DeviceUsers == 0x5A5A5A5A);
     }
 }
 
@@ -551,9 +551,9 @@ static VOID TestPipeRequests(VOID)
     static const UCHAR ClearHalt[8] = {0x02, 1, 0, 0, 0x81, 0, 0, 0};
     PIPE Pipes[] = {{USB_ENDPOINT_TYPE_BULK, 0x81, 64}, {USB_ENDPOINT_TYPE_ISOCHRONOUS, 0x82, 100}};
     PIPE None[] = {{USB_ENDPOINT_TYPE_ISOCHRONOUS, 0x85, 0}};
-    PUSBPORT_INTERFACE_HANDLE Handle, Empty;
+    PUSBPORT_INTERFACE Handle, Empty;
     PUSBPORT_ENDPOINT Endpoint;
-    USBPORT_PIPE_HANDLE Closed, StatusPipe;
+    USBPORT_PIPE Closed, StatusPipe;
     ULONG i;
     KIRQL OldIrql;
     PURB Urb;
@@ -577,34 +577,34 @@ static VOID TestPipeRequests(VOID)
     Calls[0] = 0;
 
     /* The host's side only */
-    InterlockedAnd((PLONG)&Endpoint->Flags, ~ENDPOINT_FLAG_QUEUENE_EMPTY);
+    InterlockedAnd((PLONG)&Endpoint->Flags, ~USBPORT_ENDPOINT_DRAINED);
     MakePipeRequest(&Clients[0], 0x30, &Handle->PipeHandle[0]);
     CheckEnds(&Clients[0], USBD_STATUS_SUCCESS, "reset of a pipe");
     CHECK_CALLS("status0 ", "reset of a pipe");
-    HOST_CHECK(Endpoint->Flags & ENDPOINT_FLAG_QUEUENE_EMPTY);
+    HOST_CHECK(Endpoint->Flags & USBPORT_ENDPOINT_DRAINED);
 
     /* The device's side only */
     SetupCount = 0;
     MakePipeRequest(&Clients[0], 0x31, &Handle->PipeHandle[0]);
     HOST_CHECK(Submit(&Clients[0]) == STATUS_SUCCESS && Clients[0].Ended == 1 && Clients[0].UrbStatus == USBD_STATUS_SUCCESS);
-    HOST_CHECK(SetupCount == 1 && !memcmp(Setup, ClearHalt, 8) && !Device->DeviceHandleLock);
+    HOST_CHECK(SetupCount == 1 && !memcmp(Setup, ClearHalt, 8) && !Device->DeviceUsers);
     HOST_CHECK_MSG(!strstr(Calls, "status") && !strstr(Calls, "toggle"), "clearing the stall: %s", Calls);
     Calls[0] = 0;
 
     /* Both, the host first: a controller for USB 3 has to be ready when the device goes on */
     SetupCount = 0;
-    InterlockedAnd((PLONG)&Endpoint->Flags, ~ENDPOINT_FLAG_QUEUENE_EMPTY);
+    InterlockedAnd((PLONG)&Endpoint->Flags, ~USBPORT_ENDPOINT_DRAINED);
     MakePipeRequest(&Clients[0], 0x1E, &Handle->PipeHandle[0]);
     HOST_CHECK(Submit(&Clients[0]) == STATUS_SUCCESS && Clients[0].Ended == 1 && Clients[0].UrbStatus == USBD_STATUS_SUCCESS);
-    HOST_CHECK(SetupCount == 1 && !memcmp(Setup, ClearHalt, 8) && !Device->DeviceHandleLock);
+    HOST_CHECK(SetupCount == 1 && !memcmp(Setup, ClearHalt, 8) && !Device->DeviceUsers);
     HOST_CHECK_MSG(!strncmp(Calls, "toggle0 status0 request", 23), "reset and clear stall: %s", Calls);
-    HOST_CHECK(Endpoint->Flags & ENDPOINT_FLAG_QUEUENE_EMPTY);
+    HOST_CHECK(Endpoint->Flags & USBPORT_ENDPOINT_DRAINED);
     Calls[0] = 0;
 
     /* The device does not answer */
     DeviceStatus = USBD_STATUS_DEV_NOT_RESPONDING;
     MakePipeRequest(&Clients[0], 0x1E, &Handle->PipeHandle[0]);
-    HOST_CHECK(Submit(&Clients[0]) == STATUS_UNSUCCESSFUL && Clients[0].UrbStatus == USBD_STATUS_DEV_NOT_RESPONDING && !Device->DeviceHandleLock);
+    HOST_CHECK(Submit(&Clients[0]) == STATUS_UNSUCCESSFUL && Clients[0].UrbStatus == USBD_STATUS_DEV_NOT_RESPONDING && !Device->DeviceUsers);
     DeviceStatus = USBD_STATUS_SUCCESS;
     Calls[0] = 0;
 
@@ -630,7 +630,7 @@ static VOID TestPipeRequests(VOID)
     MakePipeRequest(&Clients[0], 0x1E, &Handle->PipeHandle[0]);
     CheckEnds(&Clients[0], USBD_STATUS_ERROR_BUSY, "reset and clear stall of a busy pipe");
     CHECK_CALLS("", "a busy pipe");
-    HOST_CHECK(!(Endpoint->Flags & ENDPOINT_FLAG_QUEUENE_EMPTY));
+    HOST_CHECK(!(Endpoint->Flags & USBPORT_ENDPOINT_DRAINED));
 
     /* A transfer that has ended can still be on the list, its client can already be told */
     KeAcquireSpinLock(&Extension->MiniportSpinLock, &OldIrql);
@@ -650,7 +650,7 @@ static VOID TestPipeRequests(VOID)
     HOST_CHECK(!Clients[0].Ended && (Clients[0].Stack[0].Control & SL_PENDING_RETURNED));
     HOST_CHECK(WaitFor(&Clients[0]) && Clients[1].Ended == 1 && Clients[1].UrbStatus == USBD_STATUS_CANCELED);
     HOST_CHECK(Clients[0].Irp.IoStatus.Status == STATUS_SUCCESS && Clients[0].UrbStatus == USBD_STATUS_SUCCESS && !SubmittedCount &&
-               !Device->DeviceHandleLock);
+               !Device->DeviceUsers);
 
     /* The controller knows nothing of a pipe of the root hub */
     InitPipe(&StatusPipe, USB_ENDPOINT_TYPE_INTERRUPT, 0x81, 1, 10);
@@ -664,7 +664,7 @@ static VOID TestPipeRequests(VOID)
         CheckEnds(&Clients[0], USBD_STATUS_SUCCESS, "a pipe of the root hub");
     }
     CHECK_CALLS("", "a pipe of the root hub");
-    HOST_CHECK(!SetupCount && !Root->DeviceHandleLock);
+    HOST_CHECK(!SetupCount && !Root->DeviceUsers);
     End();
 }
 
@@ -673,8 +673,8 @@ static VOID TestLostPipe(VOID)
 {
     static const USHORT Functions[] = {0x30, 0x1E, 0x31};
     PIPE Pipes[] = {{USB_ENDPOINT_TYPE_BULK, 0x81, 64}, {USB_ENDPOINT_TYPE_ISOCHRONOUS, 0x82, 100}};
-    PUSBPORT_INTERFACE_HANDLE Handle;
-    PUSBPORT_DEVICE_HANDLE NewDevice;
+    PUSBPORT_INTERFACE Handle;
+    PUSBPORT_DEVICE NewDevice;
     ULONG i, p, IsRestored;
 
     for (p = 0; p < RTL_NUMBER_OF(Pipes); p++)
@@ -682,7 +682,7 @@ static VOID TestLostPipe(VOID)
     {
         Start();
         Handle = AddInterface(Device, 0, 0, Pipes, RTL_NUMBER_OF(Pipes));
-        USBPORT_NukeAllEndpoints(&Fdo);
+        USBPORT_LoseEndpoints(&Fdo);
         NewDevice = Attach(Root, 1, UsbFullSpeed);
         FailedOpen = IsRestored ? 0 : Pipes[p].Address;
         HOST_CHECK(USBPORT_RestoreDevice(&Fdo, Device, NewDevice) == STATUS_SUCCESS);
@@ -694,7 +694,7 @@ static VOID TestLostPipe(VOID)
             SetupCount = 0;
             MakePipeRequest(&Clients[0], Functions[i], &Handle->PipeHandle[p]);
             HOST_CHECK(Submit(&Clients[0]) == STATUS_SUCCESS && Clients[0].Ended == 1 && Clients[0].UrbStatus == USBD_STATUS_SUCCESS);
-            HOST_CHECK(!Device->DeviceHandleLock);
+            HOST_CHECK(!Device->DeviceUsers);
             if (IsRestored)
                 HOST_CHECK_MSG(!!strstr(Calls, "status0") == (Functions[i] != 0x31), "function 0x%x of a restored pipe: %s", Functions[i], Calls);
             else
@@ -714,7 +714,7 @@ static ULONG NTAPI GetFrameAsleep(PVOID MiniPortExtension)
 static VOID TestFrameNumber(VOID)
 {
     static const ULONG Frames[] = {0, 0x12345678, 0xFFFFFFFF};
-    static const ULONG Asleep[] = {USBPORT_FLAG_HC_STARTED | USBPORT_FLAG_HC_SUSPEND, USBPORT_FLAG_HC_SUSPEND, 0};
+    static const ULONG Asleep[] = {USBPORT_HC_STARTED | USBPORT_HC_SUSPENDED, USBPORT_HC_SUSPENDED, 0};
     ULONG i;
     PURB Urb;
 
@@ -738,7 +738,7 @@ static VOID TestFrameNumber(VOID)
         CheckEnds(&Clients[0], USBD_STATUS_SUCCESS, "the frame number of a sleeping controller");
         HOST_CHECK(Urb->UrbGetCurrentFrameNumber.FrameNumber == MAXULONG);
         Interface.Packet.Get32BitFrameNumber = GetFrame;
-        Extension->Flags = USBPORT_FLAG_HC_STARTED;
+        Extension->Flags = USBPORT_HC_STARTED;
     }
 }
 
@@ -760,7 +760,7 @@ static VOID TestRootHub(VOID)
     HOST_CHECK_MSG(strstr(Calls, "rhworker"), "the root hub does not see it: %s", Calls);
     Transfer = Urb->UrbControlTransfer.hca.Reserved8[0];
     USBPORT_QueueDoneTransfer(Transfer, USBD_STATUS_SUCCESS);
-    HOST_CHECK(WaitFor(&Clients[0]) && !Root->DeviceHandleLock);
+    HOST_CHECK(WaitFor(&Clients[0]) && !Root->DeviceUsers);
 }
 
 typedef struct _STREAM_URB
@@ -800,8 +800,8 @@ static VOID TestStreams(VOID)
 {
     static const ULONG Counts[] = {0, 3, 6, 0x10000, 0x80000000, 0xFFFFFFFF};
     PIPE Pipes[] = {{USB_ENDPOINT_TYPE_BULK, 0x81, 1024}, {USB_ENDPOINT_TYPE_INTERRUPT, 0x82, 8}};
-    PUSBPORT_INTERFACE_HANDLE Handle;
-    PUSBPORT_PIPE_HANDLE Pipe, Stream;
+    PUSBPORT_INTERFACE Handle;
+    PUSBPORT_PIPE Pipe, Stream;
     ULONG i, Count, Fail;
     KIRQL OldIrql;
     PURB Urb;
@@ -896,7 +896,7 @@ static VOID TestStreams(VOID)
         HOST_CHECK_MSG(Submit(&Clients[1]) == STATUS_INVALID_DEVICE_STATE && Clients[1].UrbStatus == USBD_STATUS_INVALID_PARAMETER &&
                        Clients[1].Irp.IoStatus.Status == STATUS_INVALID_DEVICE_STATE && Clients[1].Ended == 1, "closing no streams: 0x%x",
                        (unsigned)Clients[1].Irp.IoStatus.Status);
-        HOST_CHECK(Reopens == 1 && !Device->DeviceHandleLock);
+        HOST_CHECK(Reopens == 1 && !Device->DeviceUsers);
     }
 
     /* The controller has no room for them */

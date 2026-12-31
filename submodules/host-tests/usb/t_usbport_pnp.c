@@ -95,7 +95,7 @@ NTSTATUS NTAPI IoCreateDevice(PDRIVER_OBJECT DriverObject, ULONG ExtensionSize, 
 {
     CHECK_PASSIVE("IoCreateDevice");
     HOST_CHECK(DriverObject == &Driver && Name && !Exclusive && Type == FILE_DEVICE_BUS_EXTENDER);
-    HOST_CHECK(ExtensionSize == sizeof(USBPORT_RHDEVICE_EXTENSION) && Name->Length < sizeof(CreatedName));
+    HOST_CHECK(ExtensionSize == sizeof(USBPORT_ROOT_HUB) && Name->Length < sizeof(CreatedName));
     memset(CreatedName, 0, sizeof(CreatedName));
     memcpy(CreatedName, Name->Buffer, Name->Length);
     if (TakenNames)
@@ -252,9 +252,9 @@ BOOLEAN NTAPI IoForwardIrpSynchronously(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 /* The miniport */
 static VOID NTAPI DisableIrq(PVOID MiniPortExtension)
 {
-    HOST_CHECK_MSG(Extension->Flags & USBPORT_FLAG_HC_STARTED, "the miniport is called after the controller was stopped");
+    HOST_CHECK_MSG(Extension->Flags & USBPORT_HC_STARTED, "the miniport is called after the controller was stopped");
     HOST_CHECK_MSG(!(Extension->MiniPortFlags & USBPORT_MPFLAG_SUSPENDED), "the registers of a suspended controller are written");
-    if (!IsHeld(&Extension->MiniportInterruptsSpinLock))
+    if (!IsHeld(&Extension->InterruptSwitchLock))
         IrqUnlocked++;
     Record("irq-off ");
 }
@@ -325,7 +325,7 @@ static VOID Start(const KIND *Kind)
         munmap(Blocks[BlockCount].Pages, Blocks[BlockCount].Length + PAGE_SIZE);
     }
     StartBus(Kind->Flags, Kind->Flags & USB_MINIPORT_FLAGS_USB2 ? TOTAL_USB20_BUS_BANDWIDTH : TOTAL_USB11_BUS_BANDWIDTH);
-    RemoveEntryList(&Root->DeviceHandleLink);
+    RemoveEntryList(&Root->DeviceLink);
     memset(&RootHub, 0xCC, sizeof(RootHub));
     Interface.DriverObject = &Driver;
     Packet->MiniPortVersion = Kind->Version;
@@ -351,7 +351,7 @@ static VOID Start(const KIND *Kind)
     Extension->CommonExtension.LowerDevice = &Lower;
     Extension->CommonExtension.LowerPdoDevice = &LowerPdo;
     Extension->CommonExtension.DevicePowerState = PowerDeviceD0;
-    Extension->CommonExtension.PnpStateFlags = USBPORT_PNP_STATE_STARTED;
+    Extension->CommonExtension.PnpStateFlags = USBPORT_PNP_STARTED;
     Extension->IdleLockCounter = -1;
     USBPORT_InitializeAsyncCallbacks(Extension);
     USBPORT_AllowAsyncCallbacks(Extension);
@@ -444,7 +444,7 @@ static VOID StartHub(const KIND *Kind)
 static VOID StopController(VOID)
 {
     USBPORT_StopControllerTimer(Extension);
-    Extension->CommonExtension.PnpStateFlags &= ~USBPORT_PNP_STATE_STARTED;
+    Extension->CommonExtension.PnpStateFlags &= ~USBPORT_PNP_STARTED;
 }
 
 /* The devices are gone, and all that they had */
@@ -718,12 +718,12 @@ static VOID TestHubAgain(VOID)
                        STATUS_SUCCESS);
             HOST_CHECK_MSG(HubCallbacks == Pass + 1, "controller %u, stop %u: the hub driver waits for ever", (unsigned)i, (unsigned)Pass);
             CHECK_CALLS("callback no-interface irq-off ", "a root hub that stops");
-            HOST_CHECK_MSG(HostTimerSet(&Extension->TimerObject), "controller %u, stop %u: the timer of the controller ends", (unsigned)i,
+            HOST_CHECK_MSG(HostTimerSet(&Extension->PollTimer), "controller %u, stop %u: the timer of the controller ends", (unsigned)i,
                            (unsigned)Pass);
-            HOST_CHECK(!RootHub.RootHubDescriptors && !EnabledNames && !Names && !RootHub.ConfigurationValue);
+            HOST_CHECK(!RootHub.HubDescriptors && !EnabledNames && !Names && !RootHub.ConfigurationValue);
             HOST_CHECK(RootHub.CommonExtension.DevicePowerState == PowerDeviceD3 && !IsPdoDeleted);
             Settle();
-            HOST_CHECK(IsListEmpty(&Extension->EndpointList) && IsListEmpty(&Extension->DeviceHandleList));
+            HOST_CHECK(IsListEmpty(&Extension->EndpointList) && IsListEmpty(&Extension->DeviceList));
 
             /* A second removal finds nothing to do */
             Calls[0] = 0;
@@ -731,7 +731,7 @@ static VOID TestHubAgain(VOID)
             CHECK_CALLS("", "a root hub that is removed again");
 
             HOST_CHECK(SendPnp(&RootHubPdo, IRP_MN_START_DEVICE) == STATUS_SUCCESS);
-            HOST_CHECK(EnabledNames == 1 && RootHub.RootHubDescriptors && RootHub.RootHubDescriptors->Descriptor.bNumberOfPorts == PORTS);
+            HOST_CHECK(EnabledNames == 1 && RootHub.HubDescriptors && RootHub.HubDescriptors->Hub.bNumberOfPorts == PORTS);
             HOST_CHECK(RootHub.CommonExtension.DevicePowerState == PowerDeviceD0 && Root->IsRootHub);
             Settle();
         }
@@ -743,7 +743,7 @@ static VOID TestHubAgain(VOID)
     AddHub();
     RegisterStatus = STATUS_INVALID_DEVICE_REQUEST;
     HOST_CHECK(SendPnp(&RootHubPdo, IRP_MN_START_DEVICE) == STATUS_SUCCESS);
-    HOST_CHECK(RootHub.CommonExtension.DevicePowerState == PowerDeviceD0 && RootHub.RootHubDescriptors);
+    HOST_CHECK(RootHub.CommonExtension.DevicePowerState == PowerDeviceD0 && RootHub.HubDescriptors);
     Remove("a root hub without an interface");
 
     /* A root hub that does not start leaves nothing */
@@ -753,7 +753,7 @@ static VOID TestHubAgain(VOID)
     HOST_CHECK(SendPnp(&RootHubPdo, IRP_MN_START_DEVICE) == STATUS_INSUFFICIENT_RESOURCES);
     HostPoolFailAfter = -1;
     CHECK_CALLS("", "a root hub that does not start");
-    HOST_CHECK(!RootHub.RootHubDescriptors && !Names);
+    HOST_CHECK(!RootHub.HubDescriptors && !Names);
     Remove("a root hub that did not start");
 }
 
@@ -777,7 +777,7 @@ static VOID TestHubAsleep(VOID)
     HOST_CHECK(SendPnp(&RootHubPdo, IRP_MN_REMOVE_DEVICE) == STATUS_SUCCESS);
     CHECK_CALLS("no-interface resume irq-off ", "a root hub that is stopped while it sleeps");
     HOST_CHECK_MSG(IsDone(&Wake) && Wake.Irp.IoStatus.Status == STATUS_CANCELLED, "a request that waits for a device outlives its root hub");
-    HOST_CHECK(!(Extension->Flags & USBPORT_FLAG_HC_SUSPEND) && HostTimerSet(&Extension->TimerObject));
+    HOST_CHECK(!(Extension->Flags & USBPORT_HC_SUSPENDED) && HostTimerSet(&Extension->PollTimer));
     Settle();
     Calls[0] = 0;
     if (IsDone(&Wake))
@@ -788,7 +788,7 @@ static VOID TestHubAsleep(VOID)
 static VOID TestHubLast(VOID)
 {
     StartHub(&Kinds[1]);
-    Extension->Flags &= ~USBPORT_FLAG_HC_STARTED;
+    Extension->Flags &= ~USBPORT_HC_STARTED;
     HOST_CHECK(SendPnp(&RootHubPdo, IRP_MN_SURPRISE_REMOVAL) == STATUS_SUCCESS);
     CHECK_CALLS("no-interface ", "a root hub whose controller has gone");
     Remove("a root hub whose controller has gone");

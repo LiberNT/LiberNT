@@ -140,7 +140,7 @@ static VOID Unregister(PDRIVER Driver)
     Driver->Object.DriverUnload(&Driver->Object);
 }
 
-static PUSBPORT_DEVICE_EXTENSION AddDevice(PDRIVER Driver, NTSTATUS Expected)
+static PUSBPORT_CONTROLLER AddDevice(PDRIVER Driver, NTSTATUS Expected)
 {
     NTSTATUS Status = Driver->Object.DriverExtension->AddDevice(&Driver->Object, &Pdo);
 
@@ -158,7 +158,7 @@ static VOID TestRegistration(ULONG Version)
 {
     static DRIVER Driver;
     PUSBPORT_REGISTRATION_PACKET Packet = &Driver.Packet, Kept;
-    PUSBPORT_DEVICE_EXTENSION Extension;
+    PUSBPORT_CONTROLLER Extension;
     ULONG i;
 
     HOST_CHECK(Register(&Driver, Version, 0, NULL) == STATUS_SUCCESS);
@@ -221,7 +221,7 @@ static VOID TestRefusedRegistration(VOID)
 static VOID TestTwoDrivers(VOID)
 {
     static DRIVER First, Second, Stranger;
-    PUSBPORT_DEVICE_EXTENSION Extension;
+    PUSBPORT_CONTROLLER Extension;
     LONG Blocks = BLOCKS;
     ULONG OldCreated;
 
@@ -264,7 +264,7 @@ static VOID TestTwoDrivers(VOID)
 static VOID TestNames(PDRIVER Driver)
 {
     static const NTSTATUS Failures[] = { STATUS_INSUFFICIENT_RESOURCES, STATUS_ACCESS_DENIED };
-    PUSBPORT_DEVICE_EXTENSION Extension;
+    PUSBPORT_CONTROLLER Extension;
     WCHAR Expected[64];
     ULONG i, Old;
 
@@ -292,10 +292,10 @@ static VOID TestNames(PDRIVER Driver)
 
 static VOID TestDevice(PDRIVER Driver)
 {
-    PUSBPORT_DEVICE_EXTENSION Extension = AddDevice(Driver, STATUS_SUCCESS);
-    PLIST_ENTRY Lists[] = { &Extension->EndpointList, &Extension->DoneTransferList, &Extension->WorkerList,
-                            &Extension->EpStateChangeList, &Extension->MapTransferList, &Extension->DeviceHandleList,
-                            &Extension->IdleIrpList, &Extension->EndpointClosedList,
+    PUSBPORT_CONTROLLER Extension = AddDevice(Driver, STATUS_SUCCESS);
+    PLIST_ENTRY Lists[] = { &Extension->EndpointList, &Extension->DoneTransferList, &Extension->VisitList,
+                            &Extension->ChangingEndpoints, &Extension->MapTransferList, &Extension->DeviceList,
+                            &Extension->IdleIrps, &Extension->ClosedEndpoints,
                             &Extension->Aux.TransportRegistrationList, &Extension->Aux.TimeSyncTrackingList };
     ULONG i;
 

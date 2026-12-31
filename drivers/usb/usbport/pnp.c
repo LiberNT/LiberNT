@@ -55,7 +55,7 @@ static
 VOID
 USBPORT_CountUsage(
     _In_ PDEVICE_OBJECT DeviceObject,
-    _Inout_ PUSBPORT_COMMON_DEVICE_EXTENSION CommonExtension,
+    _Inout_ PUSBPORT_PNP_OBJECT CommonExtension,
     _In_ PIO_STACK_LOCATION Stack)
 {
     switch (Stack->Parameters.UsageNotification.Type)
@@ -84,7 +84,7 @@ USBPORT_NotifyControllerUsage(
     _In_ PDEVICE_OBJECT FdoDevice,
     _Inout_ PIRP Irp)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
 
     if (!IoForwardIrpSynchronously(FdoExtension->CommonExtension.LowerDevice, Irp))
@@ -108,7 +108,7 @@ USBPORT_AddRootHub(
     _In_ PDEVICE_OBJECT FdoDevice,
     _Inout_ PIRP Irp)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PDEVICE_RELATIONS Others = (PDEVICE_RELATIONS)Irp->IoStatus.Information;
     ULONG Count = Others ? Others->Count : 0;
     PDEVICE_RELATIONS Relations;
@@ -144,18 +144,18 @@ VOID
 USBPORT_EndController(
     _In_ PDEVICE_OBJECT FdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
 
-    if (!(FdoExtension->CommonExtension.PnpStateFlags & USBPORT_PNP_STATE_STARTED))
+    if (!(FdoExtension->CommonExtension.PnpStateFlags & USBPORT_PNP_STARTED))
         return;
 
     USBPORT_StopWorkerThread(FdoDevice);
     USBPORT_StopDevice(FdoDevice);
 
-    if (FdoExtension->Flags & USBPORT_FLAG_REGISTERED_FDO)
+    if (FdoExtension->Flags & USBPORT_HC_LISTED)
         USBPORT_RemoveUSBxFdo(FdoDevice);
 
-    FdoExtension->CommonExtension.PnpStateFlags &= ~USBPORT_PNP_STATE_STARTED;
+    FdoExtension->CommonExtension.PnpStateFlags &= ~USBPORT_PNP_STARTED;
 }
 
 static
@@ -163,13 +163,13 @@ VOID
 USBPORT_LoseController(
     _In_ PDEVICE_OBJECT FdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
 
-    if (!(FdoExtension->CommonExtension.PnpStateFlags & USBPORT_PNP_STATE_FAILED))
+    if (!(FdoExtension->CommonExtension.PnpStateFlags & USBPORT_PNP_FAILED))
         USBPORT_InvalidateControllerHandler(FdoDevice, USBPORT_INVALIDATE_CONTROLLER_SURPRISE_REMOVE);
 
     USBPORT_EndController(FdoDevice);
-    FdoExtension->CommonExtension.PnpStateFlags |= USBPORT_PNP_STATE_FAILED;
+    FdoExtension->CommonExtension.PnpStateFlags |= USBPORT_PNP_FAILED;
 }
 
 static
@@ -178,11 +178,11 @@ USBPORT_RemoveController(
     _In_ PDEVICE_OBJECT FdoDevice,
     _In_ PIRP Irp)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PDEVICE_OBJECT LowerDevice = FdoExtension->CommonExtension.LowerDevice;
     NTSTATUS Status;
 
-    FdoExtension->CommonExtension.PnpStateFlags |= USBPORT_PNP_STATE_FAILED;
+    FdoExtension->CommonExtension.PnpStateFlags |= USBPORT_PNP_FAILED;
     USBPORT_DisarmHcWake(FdoDevice);
 
     USBPORT_FreeDumpContext(FdoExtension->Aux.DumpContext);
@@ -220,7 +220,7 @@ USBPORT_FdoPnP(
     _In_ PDEVICE_OBJECT FdoDevice,
     _In_ PIRP Irp)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
     NTSTATUS Status;
 
@@ -288,7 +288,7 @@ USBPORT_FdoPnP(
 static
 PCWSTR
 USBPORT_GetRootHubId(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension)
+    _In_ PUSBPORT_CONTROLLER FdoExtension)
 {
     ULONG MiniPortFlags = FdoExtension->MiniPortInterface->Packet.MiniPortFlags;
 
@@ -302,7 +302,7 @@ USBPORT_GetRootHubId(
 static
 NTSTATUS
 USBPORT_QueryRootHubId(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
     _In_ BUS_QUERY_ID_TYPE Type,
     _Inout_ PIO_STATUS_BLOCK IoStatus)
 {
@@ -402,8 +402,8 @@ NTSTATUS
 USBPORT_BeginRootHub(
     _In_ PDEVICE_OBJECT PdoDevice)
 {
-    PUSBPORT_RHDEVICE_EXTENSION PdoExtension = PdoDevice->DeviceExtension;
-    PUSBPORT_COMMON_DEVICE_EXTENSION CommonExtension = &PdoExtension->CommonExtension;
+    PUSBPORT_ROOT_HUB PdoExtension = PdoDevice->DeviceExtension;
+    PUSBPORT_PNP_OBJECT CommonExtension = &PdoExtension->CommonExtension;
     NTSTATUS Status;
 
     Status = USBPORT_RootHubCreateDevice(PdoExtension->FdoDevice, PdoDevice);
@@ -413,8 +413,8 @@ USBPORT_BeginRootHub(
     USBPORT_EnableInterface(PdoDevice, CommonExtension, &GUID_DEVINTERFACE_USB_HUB);
 
     CommonExtension->DevicePowerState = PowerDeviceD0;
-    CommonExtension->PnpStateFlags &= ~USBPORT_PNP_STATE_FAILED;
-    CommonExtension->PnpStateFlags |= USBPORT_PNP_STATE_STARTED;
+    CommonExtension->PnpStateFlags &= ~USBPORT_PNP_FAILED;
+    CommonExtension->PnpStateFlags |= USBPORT_PNP_STARTED;
 
     return STATUS_SUCCESS;
 }
@@ -424,13 +424,13 @@ VOID
 USBPORT_EndRootHub(
     _In_ PDEVICE_OBJECT PdoDevice)
 {
-    PUSBPORT_RHDEVICE_EXTENSION PdoExtension = PdoDevice->DeviceExtension;
+    PUSBPORT_ROOT_HUB PdoExtension = PdoDevice->DeviceExtension;
 
-    if (!(PdoExtension->CommonExtension.PnpStateFlags & USBPORT_PNP_STATE_STARTED))
+    if (!(PdoExtension->CommonExtension.PnpStateFlags & USBPORT_PNP_STARTED))
         return;
 
     USBPORT_StopRootHub(PdoDevice);
-    PdoExtension->CommonExtension.PnpStateFlags &= ~USBPORT_PNP_STATE_STARTED;
+    PdoExtension->CommonExtension.PnpStateFlags &= ~USBPORT_PNP_STARTED;
 }
 
 /* The root hub has no driver below it, but the controller is on the way too and has to hear of it */
@@ -440,7 +440,7 @@ USBPORT_NotifyRootHubUsage(
     _In_ PDEVICE_OBJECT PdoDevice,
     _In_ PIO_STACK_LOCATION Stack)
 {
-    PUSBPORT_RHDEVICE_EXTENSION PdoExtension = PdoDevice->DeviceExtension;
+    PUSBPORT_ROOT_HUB PdoExtension = PdoDevice->DeviceExtension;
     NTSTATUS Status = USBPORT_SendPnpRequest(PdoExtension->FdoDevice, Stack);
 
     if (NT_SUCCESS(Status))
@@ -455,7 +455,7 @@ USBPORT_PdoPnP(
     _In_ PDEVICE_OBJECT PdoDevice,
     _In_ PIRP Irp)
 {
-    PUSBPORT_RHDEVICE_EXTENSION PdoExtension = PdoDevice->DeviceExtension;
+    PUSBPORT_ROOT_HUB PdoExtension = PdoDevice->DeviceExtension;
     PDEVICE_OBJECT FdoDevice = PdoExtension->FdoDevice;
     PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
     NTSTATUS Status = Irp->IoStatus.Status;
@@ -477,7 +477,7 @@ USBPORT_PdoPnP(
         case IRP_MN_SURPRISE_REMOVAL:
             /* The device object stays: the controller still has this root hub, and it can be enabled again */
             USBPORT_EndRootHub(PdoDevice);
-            PdoExtension->CommonExtension.PnpStateFlags |= USBPORT_PNP_STATE_FAILED;
+            PdoExtension->CommonExtension.PnpStateFlags |= USBPORT_PNP_FAILED;
             Status = STATUS_SUCCESS;
             break;
 
@@ -495,7 +495,7 @@ USBPORT_PdoPnP(
             break;
 
         case IRP_MN_QUERY_INTERFACE:
-            Status = USBPORT_PdoQueryInterface(FdoDevice, PdoDevice, Irp);
+            Status = USBPORT_QueryRootHubInterface(FdoDevice, PdoDevice, Irp);
             break;
 
         case IRP_MN_QUERY_CAPABILITIES:

@@ -37,10 +37,10 @@ USBPORT_TakeReusableTransfer(
     if (Endpoint->EndpointProperties.TransferType != USBPORT_TRANSFER_TYPE_INTERRUPT)
         return NULL;
 
-    KeAcquireSpinLock(&Endpoint->EndpointSpinLock, &OldIrql);
+    KeAcquireSpinLock(&Endpoint->EndpointLock, &OldIrql);
     Transfer = Endpoint->ReusableTransfer;
     Endpoint->ReusableTransfer = NULL;
-    KeReleaseSpinLock(&Endpoint->EndpointSpinLock, OldIrql);
+    KeReleaseSpinLock(&Endpoint->EndpointLock, OldIrql);
 
     return Transfer;
 }
@@ -64,9 +64,9 @@ USBPORT_IsReusable(
     _In_ PUSBPORT_TRANSFER Transfer)
 {
     return Endpoint->EndpointProperties.TransferType == USBPORT_TRANSFER_TYPE_INTERRUPT &&
-           Transfer->Direction == USBPORT_DMA_DIRECTION_FROM_DEVICE &&
-           !(Transfer->Flags & TRANSFER_FLAG_PARENT) &&
-           !(Endpoint->Flags & (ENDPOINT_FLAG_NUKE | ENDPOINT_FLAG_ABORTING | ENDPOINT_FLAG_CLOSED));
+           Transfer->Direction == USBPORT_FROM_DEVICE &&
+           !(Transfer->Flags & USBPORT_TRANSFER_PARENT) &&
+           !(Endpoint->Flags & (USBPORT_ENDPOINT_LOST | USBPORT_ENDPOINT_ABORTING | USBPORT_ENDPOINT_IS_CLOSED));
 }
 
 /* Returns FALSE when the endpoint does not take the transfer */
@@ -78,13 +78,13 @@ USBPORT_KeepTransfer(
     BOOLEAN IsKept;
     KIRQL OldIrql;
 
-    KeAcquireSpinLock(&Endpoint->EndpointSpinLock, &OldIrql);
+    KeAcquireSpinLock(&Endpoint->EndpointLock, &OldIrql);
 
     IsKept = !Endpoint->ReusableTransfer && USBPORT_IsReusable(Endpoint, Transfer);
     if (IsKept)
         Endpoint->ReusableTransfer = Transfer;
 
-    KeReleaseSpinLock(&Endpoint->EndpointSpinLock, OldIrql);
+    KeReleaseSpinLock(&Endpoint->EndpointLock, OldIrql);
 
     return IsKept;
 }
@@ -94,16 +94,16 @@ VOID
 USBPORT_ReleaseUrb(
     _Inout_ PURB Urb)
 {
-    if (Urb->UrbHeader.UsbdFlags & USBD_FLAG_ALLOCATED_MDL)
+    if (Urb->UrbHeader.UsbdFlags & USBPORT_URB_OWN_MDL)
     {
-        if (Urb->UrbHeader.UsbdFlags & USBD_FLAG_LOCKED_MDL)
+        if (Urb->UrbHeader.UsbdFlags & USBPORT_URB_LOCKED_MDL)
             MmUnlockPages(Urb->UrbControlTransfer.TransferBufferMDL);
 
         IoFreeMdl(Urb->UrbControlTransfer.TransferBufferMDL);
         Urb->UrbControlTransfer.TransferBufferMDL = NULL;
     }
 
-    Urb->UrbHeader.UsbdFlags &= ~(USBD_FLAG_ALLOCATED_MDL | USBD_FLAG_LOCKED_MDL | USBD_FLAG_ALLOCATED_TRANSFER);
+    Urb->UrbHeader.UsbdFlags &= ~(USBPORT_URB_OWN_MDL | USBPORT_URB_LOCKED_MDL | USBPORT_URB_HAS_TRANSFER);
 }
 
 /*
@@ -115,13 +115,13 @@ NTAPI
 USBPORT_AllocateTransfer(
     _In_ PDEVICE_OBJECT FdoDevice,
     _In_ PURB Urb,
-    _In_opt_ PUSBPORT_DEVICE_HANDLE DeviceHandle,
+    _In_opt_ PUSBPORT_DEVICE DeviceHandle,
     _In_opt_ PIRP Irp,
     _In_opt_ PRKEVENT Event)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     struct _URB_CONTROL_TRANSFER *Request = &Urb->UrbControlTransfer;
-    PUSBPORT_PIPE_HANDLE PipeHandle = Request->PipeHandle;
+    PUSBPORT_PIPE PipeHandle = Request->PipeHandle;
     PUSBPORT_ENDPOINT Endpoint = PipeHandle->Endpoint;
     PUSBPORT_ENDPOINT_PROPERTIES Properties = &Endpoint->EndpointProperties;
     BOOLEAN IsIso = Urb->UrbHeader.Function == URB_FUNCTION_ISOCH_TRANSFER;
@@ -167,8 +167,8 @@ USBPORT_AllocateTransfer(
     Transfer->PortTransferLength = PortLength;
     Transfer->FullTransferLength = FullLength;
     Transfer->TransferBufferMDL = Request->TransferBufferMDL;
-    Transfer->Direction = Request->TransferFlags & USBD_TRANSFER_DIRECTION_IN ? USBPORT_DMA_DIRECTION_FROM_DEVICE
-                                                                              : USBPORT_DMA_DIRECTION_TO_DEVICE;
+    Transfer->Direction = Request->TransferFlags & USBD_TRANSFER_DIRECTION_IN ? USBPORT_FROM_DEVICE
+                                                                              : USBPORT_TO_DEVICE;
     KeInitializeSpinLock(&Transfer->TransferSpinLock);
     InitializeListHead(&Transfer->DoubleBufferList);
     USBPORT_InitializeMiniportTransfer(Transfer);
@@ -187,7 +187,7 @@ USBPORT_AllocateTransfer(
 
     if (IsIso)
     {
-        Transfer->Flags = TRANSFER_FLAG_ISO;
+        Transfer->Flags = USBPORT_TRANSFER_ISO;
         Transfer->Period = Properties->Period;
         Transfer->IsoBlockPtr = (PVOID)((PUCHAR)Transfer + IsoOffset);
         USBPORT_InitializeIsoBlock(Transfer);
@@ -201,7 +201,7 @@ USBPORT_AllocateTransfer(
     }
 
     Request->hca.Reserved8[0] = Transfer;
-    Urb->UrbHeader.UsbdFlags |= USBD_FLAG_ALLOCATED_TRANSFER;
+    Urb->UrbHeader.UsbdFlags |= USBPORT_URB_HAS_TRANSFER;
 
     return USBD_STATUS_SUCCESS;
 }

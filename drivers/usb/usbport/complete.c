@@ -11,12 +11,12 @@ NTSTATUS
 NTAPI
 USBPORT_USBDStatusToNtStatus(
     _Inout_opt_ PURB Urb,
-    _In_ USBD_STATUS USBDStatus)
+    _In_ USBD_STATUS UsbStatus)
 {
     if (Urb)
-        Urb->UrbHeader.Status = USBDStatus;
+        Urb->UrbHeader.Status = UsbStatus;
 
-    switch (USBDStatus)
+    switch (UsbStatus)
     {
         case USBD_STATUS_INVALID_URB_FUNCTION:
         case USBD_STATUS_INVALID_PARAMETER:
@@ -37,7 +37,7 @@ USBPORT_USBDStatusToNtStatus(
             return STATUS_CANCELLED;
 
         default:
-            return USBD_ERROR(USBDStatus) ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS;
+            return USBD_ERROR(UsbStatus) ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS;
     }
 }
 
@@ -47,13 +47,13 @@ ULONG
 USBPORT_GetFlushLength(
     _In_ PUSBPORT_TRANSFER Transfer)
 {
-    if ((Transfer->Flags & TRANSFER_FLAG_ISO) ||
-        (!Transfer->CompletedTransferLen && Transfer->Direction == USBPORT_DMA_DIRECTION_FROM_DEVICE))
+    if ((Transfer->Flags & USBPORT_TRANSFER_ISO) ||
+        (!Transfer->MovedLength && Transfer->Direction == USBPORT_FROM_DEVICE))
     {
         return Transfer->TransferParameters.TransferBufferLength;
     }
 
-    return Transfer->CompletedTransferLen;
+    return Transfer->MovedLength;
 }
 
 /*
@@ -76,10 +76,10 @@ USBPORT_CompleteTransfer(
     if (InterlockedCompareExchangePointer(&Urb->UrbControlTransfer.hca.Reserved8[0], NULL, Transfer) != Transfer)
         return;
 
-    if (TransferStatus == USBD_STATUS_CANCELED && (Transfer->Flags & TRANSFER_FLAG_TIMED_OUT))
+    if (TransferStatus == USBD_STATUS_CANCELED && (Transfer->Flags & USBPORT_TRANSFER_TIMED_OUT))
         TransferStatus = USBD_STATUS_TIMEOUT;
 
-    if (Transfer->Flags & TRANSFER_FLAG_ISO)
+    if (Transfer->Flags & USBPORT_TRANSFER_ISO)
         TransferStatus = USBPORT_EndIsoTransfer(Transfer, TransferStatus);
 
     FlushLength = USBPORT_GetFlushLength(Transfer);
@@ -88,9 +88,9 @@ USBPORT_CompleteTransfer(
 
     /* FIXME: a control read that the device answers without data is reported as a full one */
     if (NT_SUCCESS(Status) && Urb->UrbHeader.Function == URB_FUNCTION_CONTROL_TRANSFER)
-        Transfer->CompletedTransferLen = FlushLength;
+        Transfer->MovedLength = FlushLength;
 
-    Urb->UrbControlTransfer.TransferBufferLength = Transfer->CompletedTransferLen;
+    Urb->UrbControlTransfer.TransferBufferLength = Transfer->MovedLength;
 
     USBPORT_UnmapTransfer(Transfer, FlushLength);
     USBPORT_ReleaseBounceBuffer(Transfer, FlushLength);
@@ -98,11 +98,8 @@ USBPORT_CompleteTransfer(
 
     if (Irp)
     {
-        Irp->IoStatus.Status = Status;
-        Irp->IoStatus.Information = 0;
-
         KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
-        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        USBPORT_CompleteIrp(Irp, Status);
         KeLowerIrql(OldIrql);
     }
 

@@ -19,13 +19,13 @@ VOID
 NTAPI
 USBPORT_AddDeviceHandle(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle)
+    _In_ PUSBPORT_DEVICE DeviceHandle)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
 
-    ExInterlockedInsertTailList(&FdoExtension->DeviceHandleList,
-                                &DeviceHandle->DeviceHandleLink,
-                                &FdoExtension->DeviceHandleSpinLock);
+    ExInterlockedInsertTailList(&FdoExtension->DeviceList,
+                                &DeviceHandle->DeviceLink,
+                                &FdoExtension->DeviceListLock);
 }
 
 /* The caller frees the device or has it to itself */
@@ -33,32 +33,32 @@ VOID
 NTAPI
 USBPORT_RemoveDeviceHandle(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle)
+    _In_ PUSBPORT_DEVICE DeviceHandle)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     KIRQL OldIrql;
 
-    KeAcquireSpinLock(&FdoExtension->DeviceHandleSpinLock, &OldIrql);
-    RemoveEntryList(&DeviceHandle->DeviceHandleLink);
-    KeReleaseSpinLock(&FdoExtension->DeviceHandleSpinLock, OldIrql);
+    KeAcquireSpinLock(&FdoExtension->DeviceListLock, &OldIrql);
+    RemoveEntryList(&DeviceHandle->DeviceLink);
+    KeReleaseSpinLock(&FdoExtension->DeviceListLock, OldIrql);
 }
 
 /*
  * A device that is about to end stays on the list for USBPORT_MoveChildDevices, but nobody finds it any more.
- * The caller holds DeviceHandleSpinLock.
+ * The caller holds DeviceListLock.
  */
 static
 BOOLEAN
 USBPORT_IsDeviceListed(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
-    _In_opt_ PUSBPORT_DEVICE_HANDLE DeviceHandle)
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
+    _In_opt_ PUSBPORT_DEVICE DeviceHandle)
 {
     PLIST_ENTRY Entry;
 
-    for (Entry = FdoExtension->DeviceHandleList.Flink; Entry != &FdoExtension->DeviceHandleList; Entry = Entry->Flink)
+    for (Entry = FdoExtension->DeviceList.Flink; Entry != &FdoExtension->DeviceList; Entry = Entry->Flink)
     {
-        if (CONTAINING_RECORD(Entry, USBPORT_DEVICE_HANDLE, DeviceHandleLink) == DeviceHandle)
-            return !(DeviceHandle->Flags & DEVICE_HANDLE_FLAG_REMOVED);
+        if (CONTAINING_RECORD(Entry, USBPORT_DEVICE, DeviceLink) == DeviceHandle)
+            return !(DeviceHandle->Flags & USBPORT_DEVICE_REMOVED);
     }
 
     return FALSE;
@@ -68,19 +68,19 @@ USBPORT_IsDeviceListed(
 static
 BOOLEAN
 USBPORT_HideDevice(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle)
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
+    _In_ PUSBPORT_DEVICE DeviceHandle)
 {
     BOOLEAN IsListed;
     KIRQL OldIrql;
 
-    KeAcquireSpinLock(&FdoExtension->DeviceHandleSpinLock, &OldIrql);
+    KeAcquireSpinLock(&FdoExtension->DeviceListLock, &OldIrql);
 
     IsListed = USBPORT_IsDeviceListed(FdoExtension, DeviceHandle);
     if (IsListed)
-        DeviceHandle->Flags |= DEVICE_HANDLE_FLAG_REMOVED;
+        DeviceHandle->Flags |= USBPORT_DEVICE_REMOVED;
 
-    KeReleaseSpinLock(&FdoExtension->DeviceHandleSpinLock, OldIrql);
+    KeReleaseSpinLock(&FdoExtension->DeviceListLock, OldIrql);
 
     return IsListed;
 }
@@ -90,37 +90,37 @@ BOOLEAN
 NTAPI
 USBPORT_ValidateDeviceHandle(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle)
+    _In_ PUSBPORT_DEVICE DeviceHandle)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     BOOLEAN IsListed;
     KIRQL OldIrql;
 
-    KeAcquireSpinLock(&FdoExtension->DeviceHandleSpinLock, &OldIrql);
+    KeAcquireSpinLock(&FdoExtension->DeviceListLock, &OldIrql);
     IsListed = USBPORT_IsDeviceListed(FdoExtension, DeviceHandle);
-    KeReleaseSpinLock(&FdoExtension->DeviceHandleSpinLock, OldIrql);
+    KeReleaseSpinLock(&FdoExtension->DeviceListLock, OldIrql);
 
     return IsListed;
 }
 
-/* The holder decrements DeviceHandleLock when it is done, the end of the device waits for that */
+/* The holder decrements DeviceUsers when it is done, the end of the device waits for that */
 BOOLEAN
 NTAPI
 USBPORT_HoldDeviceHandle(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle)
+    _In_ PUSBPORT_DEVICE DeviceHandle)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     BOOLEAN IsListed;
     KIRQL OldIrql;
 
-    KeAcquireSpinLock(&FdoExtension->DeviceHandleSpinLock, &OldIrql);
+    KeAcquireSpinLock(&FdoExtension->DeviceListLock, &OldIrql);
 
     IsListed = USBPORT_IsDeviceListed(FdoExtension, DeviceHandle);
     if (IsListed)
-        InterlockedIncrement(&DeviceHandle->DeviceHandleLock);
+        InterlockedIncrement(&DeviceHandle->DeviceUsers);
 
-    KeReleaseSpinLock(&FdoExtension->DeviceHandleSpinLock, OldIrql);
+    KeReleaseSpinLock(&FdoExtension->DeviceListLock, OldIrql);
 
     return IsListed;
 }
@@ -130,14 +130,14 @@ USHORT
 USBPORT_AllocateUsbAddress(
     _In_ PDEVICE_OBJECT FdoDevice)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     USHORT Address;
 
     for (Address = 1; Address <= USBPORT_LAST_USB_ADDRESS; Address++)
     {
-        if (!(FdoExtension->UsbAddressBitMap[Address / 32] & (1UL << (Address % 32))))
+        if (!(FdoExtension->UsedAddresses[Address / 32] & (1UL << (Address % 32))))
         {
-            FdoExtension->UsbAddressBitMap[Address / 32] |= 1UL << (Address % 32);
+            FdoExtension->UsedAddresses[Address / 32] |= 1UL << (Address % 32);
             return Address;
         }
     }
@@ -150,35 +150,35 @@ USBPORT_FreeUsbAddress(
     _In_ PDEVICE_OBJECT FdoDevice,
     _In_ USHORT DeviceAddress)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
 
     if (DeviceAddress != 0 && DeviceAddress <= USBPORT_LAST_USB_ADDRESS)
-        FdoExtension->UsbAddressBitMap[DeviceAddress / 32] &= ~(1UL << (DeviceAddress % 32));
+        FdoExtension->UsedAddresses[DeviceAddress / 32] &= ~(1UL << (DeviceAddress % 32));
 }
 
 /* An endpoint keeps the way to its hub through these pointers, and the devices behind a hub can end after it */
 static
 VOID
 USBPORT_MoveChildDevices(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
-    _In_ PUSBPORT_DEVICE_HANDLE HubDeviceHandle,
-    _In_opt_ PUSBPORT_DEVICE_HANDLE NewHubDeviceHandle)
+    _In_ PUSBPORT_CONTROLLER FdoExtension,
+    _In_ PUSBPORT_DEVICE ParentHub,
+    _In_opt_ PUSBPORT_DEVICE NewHubDeviceHandle)
 {
-    PUSBPORT_DEVICE_HANDLE DeviceHandle;
+    PUSBPORT_DEVICE DeviceHandle;
     PLIST_ENTRY Entry;
     KIRQL OldIrql;
 
-    KeAcquireSpinLock(&FdoExtension->DeviceHandleSpinLock, &OldIrql);
+    KeAcquireSpinLock(&FdoExtension->DeviceListLock, &OldIrql);
 
-    for (Entry = FdoExtension->DeviceHandleList.Flink; Entry != &FdoExtension->DeviceHandleList; Entry = Entry->Flink)
+    for (Entry = FdoExtension->DeviceList.Flink; Entry != &FdoExtension->DeviceList; Entry = Entry->Flink)
     {
-        DeviceHandle = CONTAINING_RECORD(Entry, USBPORT_DEVICE_HANDLE, DeviceHandleLink);
+        DeviceHandle = CONTAINING_RECORD(Entry, USBPORT_DEVICE, DeviceLink);
 
-        if (DeviceHandle->HubDeviceHandle == HubDeviceHandle)
-            DeviceHandle->HubDeviceHandle = NewHubDeviceHandle;
+        if (DeviceHandle->ParentHub == ParentHub)
+            DeviceHandle->ParentHub = NewHubDeviceHandle;
     }
 
-    KeReleaseSpinLock(&FdoExtension->DeviceHandleSpinLock, OldIrql);
+    KeReleaseSpinLock(&FdoExtension->DeviceListLock, OldIrql);
 }
 
 /*
@@ -189,9 +189,9 @@ VOID
 NTAPI
 USBPORT_NotifyMiniportRemoveDevice(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle)
+    _In_ PUSBPORT_DEVICE DeviceHandle)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PUSBPORT_REGISTRATION_PACKET Packet = &FdoExtension->MiniPortInterface->Packet;
     USBPORT_ENDPOINT_PROPERTIES Topology;
 
@@ -211,24 +211,24 @@ static
 VOID
 USBPORT_AbortPipes(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle,
+    _In_ PUSBPORT_DEVICE DeviceHandle,
     _In_ BOOLEAN IsGivenUp)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PUSBPORT_ENDPOINT Endpoint;
     ULONG Number;
     KIRQL OldIrql;
 
     for (Number = 0; (Endpoint = USBPORT_PinEndpoint(DeviceHandle, Number)) != NULL; Number++)
     {
-        InterlockedOr((PLONG)&Endpoint->Flags, ENDPOINT_FLAG_ABORTING);
+        InterlockedOr((PLONG)&Endpoint->Flags, USBPORT_ENDPOINT_ABORTING);
 
         if (IsGivenUp)
         {
-            KeAcquireSpinLock(&Endpoint->EndpointSpinLock, &OldIrql);
+            KeAcquireSpinLock(&Endpoint->EndpointLock, &OldIrql);
             if (!USBPORT_EndpointHasAsyncState(Endpoint, &FdoExtension->MiniPortInterface->Packet))
-                InterlockedOr((PLONG)&Endpoint->Flags, ENDPOINT_FLAG_NUKE);
-            KeReleaseSpinLock(&Endpoint->EndpointSpinLock, OldIrql);
+                InterlockedOr((PLONG)&Endpoint->Flags, USBPORT_ENDPOINT_LOST);
+            KeReleaseSpinLock(&Endpoint->EndpointLock, OldIrql);
         }
 
         USBPORT_AbortEndpoint(FdoDevice, Endpoint, NULL);
@@ -240,7 +240,7 @@ static
 BOOLEAN
 USBPORT_DeviceHasTransfers(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle)
+    _In_ PUSBPORT_DEVICE DeviceHandle)
 {
     PUSBPORT_ENDPOINT Endpoint;
     BOOLEAN HasTransfers = FALSE;
@@ -263,13 +263,13 @@ static
 VOID
 USBPORT_AbortTransfers(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle)
+    _In_ PUSBPORT_DEVICE DeviceHandle)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     ULONG Polls;
 
     /* The miniport's memory is not valid. FIXME: USBPORT_ClosePipe waits for ever when a transfer is left by then */
-    if (!(FdoExtension->Flags & USBPORT_FLAG_HC_STARTED))
+    if (!(FdoExtension->Flags & USBPORT_HC_STARTED))
         return;
 
     for (Polls = 1;; Polls++)
@@ -290,7 +290,7 @@ USBPORT_AbortTransfers(
 BOOLEAN
 USBPORT_RetireDevice(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle)
+    _In_ PUSBPORT_DEVICE DeviceHandle)
 {
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
 
@@ -298,9 +298,9 @@ USBPORT_RetireDevice(
         return FALSE;
 
     /* A holder can be waiting for a transfer of its own */
-    while (InterlockedDecrement(&DeviceHandle->DeviceHandleLock) >= 0)
+    while (InterlockedDecrement(&DeviceHandle->DeviceUsers) >= 0)
     {
-        InterlockedIncrement(&DeviceHandle->DeviceHandleLock);
+        InterlockedIncrement(&DeviceHandle->DeviceUsers);
         USBPORT_AbortTransfers(FdoDevice, DeviceHandle);
         USBPORT_Wait(FdoDevice, USBPORT_REMOVAL_POLL);
     }
@@ -315,20 +315,20 @@ USBPORT_RetireDevice(
 VOID
 USBPORT_DeleteDevice(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle,
-    _In_opt_ PUSBPORT_DEVICE_HANDLE NewDeviceHandle)
+    _In_ PUSBPORT_DEVICE DeviceHandle,
+    _In_opt_ PUSBPORT_DEVICE NewDeviceHandle)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     KIRQL OldIrql;
 
     USBPORT_CloseConfiguration(DeviceHandle, FdoDevice);
     USBPORT_NotifyMiniportRemoveDevice(FdoDevice, DeviceHandle);
     USBPORT_ClosePipe(DeviceHandle, FdoDevice, &DeviceHandle->PipeHandle);
 
-    KeAcquireSpinLock(&FdoExtension->EndpointListSpinLock, &OldIrql);
+    KeAcquireSpinLock(&FdoExtension->EndpointListLock, &OldIrql);
     USBPORT_RetargetDumpContext(FdoExtension->Aux.DumpContext, DeviceHandle, NewDeviceHandle);
     USBPORT_RetargetDumpContext(FdoExtension->Aux.KeyboardContext, DeviceHandle, NewDeviceHandle);
-    KeReleaseSpinLock(&FdoExtension->EndpointListSpinLock, OldIrql);
+    KeReleaseSpinLock(&FdoExtension->EndpointListLock, OldIrql);
 
     USBPORT_FreeUsbAddress(FdoDevice, DeviceHandle->DeviceAddress);
     USBPORT_MoveChildDevices(FdoExtension, DeviceHandle, NewDeviceHandle);
@@ -336,7 +336,7 @@ USBPORT_DeleteDevice(
     USBPORT_RemoveDeviceHandle(FdoDevice, DeviceHandle);
 
     /* The handle of the root hub is a part of its device extension */
-    if (!(DeviceHandle->Flags & DEVICE_HANDLE_FLAG_ROOTHUB))
+    if (!(DeviceHandle->Flags & USBPORT_DEVICE_ROOT_HUB))
         ExFreePoolWithTag(DeviceHandle, USB_PORT_TAG);
 }
 
@@ -344,10 +344,10 @@ NTSTATUS
 NTAPI
 USBPORT_RemoveDevice(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _Inout_ PUSBPORT_DEVICE_HANDLE DeviceHandle,
+    _Inout_ PUSBPORT_DEVICE DeviceHandle,
     _In_ ULONG Flags)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
 
     /* The device stays for USBPORT_RestoreDevice */
     if (Flags & (USBD_KEEP_DEVICE_DATA | USBD_MARK_DEVICE_BUSY))

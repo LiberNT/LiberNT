@@ -8,17 +8,6 @@
 #include "usbport.h"
 
 static
-VOID
-USBPORT_CompleteIrp(
-    _In_ PIRP Irp,
-    _In_ NTSTATUS Status)
-{
-    Irp->IoStatus.Status = Status;
-    Irp->IoStatus.Information = 0;
-    IoCompleteRequest(Irp, IO_NO_INCREMENT);
-}
-
-static
 PIRP
 USBPORT_GetNextIrp(
     _In_ PLIST_ENTRY ListHead,
@@ -35,9 +24,9 @@ USBPORT_InsertIdleIrp(
     _In_ PIO_CSQ Csq,
     _In_ PIRP Irp)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = CONTAINING_RECORD(Csq, USBPORT_DEVICE_EXTENSION, IdleIoCsq);
+    PUSBPORT_CONTROLLER FdoExtension = CONTAINING_RECORD(Csq, USBPORT_CONTROLLER, IdleQueue);
 
-    InsertTailList(&FdoExtension->IdleIrpList, &Irp->Tail.Overlay.ListEntry);
+    InsertTailList(&FdoExtension->IdleIrps, &Irp->Tail.Overlay.ListEntry);
 }
 
 VOID
@@ -48,7 +37,7 @@ USBPORT_RemoveIdleIrp(
 {
     UNREFERENCED_PARAMETER(Csq);
 
-    RemoveEntryList(&Irp->Tail.Overlay.ListEntry);
+    USBPORT_Unlink(&Irp->Tail.Overlay.ListEntry);
 }
 
 PIRP
@@ -58,11 +47,11 @@ USBPORT_PeekNextIdleIrp(
     _In_opt_ PIRP Irp,
     _In_opt_ PVOID PeekContext)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = CONTAINING_RECORD(Csq, USBPORT_DEVICE_EXTENSION, IdleIoCsq);
+    PUSBPORT_CONTROLLER FdoExtension = CONTAINING_RECORD(Csq, USBPORT_CONTROLLER, IdleQueue);
 
     UNREFERENCED_PARAMETER(PeekContext);
 
-    return USBPORT_GetNextIrp(&FdoExtension->IdleIrpList, Irp);
+    return USBPORT_GetNextIrp(&FdoExtension->IdleIrps, Irp);
 }
 
 VOID
@@ -71,9 +60,9 @@ USBPORT_AcquireIdleLock(
     _In_ PIO_CSQ Csq,
     _Out_ PKIRQL Irql)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = CONTAINING_RECORD(Csq, USBPORT_DEVICE_EXTENSION, IdleIoCsq);
+    PUSBPORT_CONTROLLER FdoExtension = CONTAINING_RECORD(Csq, USBPORT_CONTROLLER, IdleQueue);
 
-    KeAcquireSpinLock(&FdoExtension->IdleIoCsqSpinLock, Irql);
+    KeAcquireSpinLock(&FdoExtension->IdleQueueLock, Irql);
 }
 
 VOID
@@ -82,9 +71,9 @@ USBPORT_ReleaseIdleLock(
     _In_ PIO_CSQ Csq,
     _In_ KIRQL Irql)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = CONTAINING_RECORD(Csq, USBPORT_DEVICE_EXTENSION, IdleIoCsq);
+    PUSBPORT_CONTROLLER FdoExtension = CONTAINING_RECORD(Csq, USBPORT_CONTROLLER, IdleQueue);
 
-    KeReleaseSpinLock(&FdoExtension->IdleIoCsqSpinLock, Irql);
+    KeReleaseSpinLock(&FdoExtension->IdleQueueLock, Irql);
 }
 
 VOID
@@ -93,7 +82,7 @@ USBPORT_CompleteCanceledIdleIrp(
     _In_ PIO_CSQ Csq,
     _In_ PIRP Irp)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = CONTAINING_RECORD(Csq, USBPORT_DEVICE_EXTENSION, IdleIoCsq);
+    PUSBPORT_CONTROLLER FdoExtension = CONTAINING_RECORD(Csq, USBPORT_CONTROLLER, IdleQueue);
 
     InterlockedDecrement(&FdoExtension->IdleLockCounter);
     USBPORT_CompleteIrp(Irp, STATUS_CANCELLED);
@@ -135,7 +124,7 @@ USBPORT_RemoveFromTable(
     return Irp;
 }
 
-/* FlushPendingTransferSpinLock guards PendingIrpTable, FlushTransferSpinLock guards ActiveIrpTable */
+/* StartLock guards PendingIrpTable, FlushLock guards ActiveIrpTable */
 VOID
 NTAPI
 USBPORT_InsertIrpInTable(
@@ -169,7 +158,7 @@ USBPORT_RemovePendingTransferIrp(
     _In_ PDEVICE_OBJECT FdoDevice,
     _In_ PIRP Irp)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
 
     return USBPORT_RemoveFromTable(FdoExtension->PendingIrpTable, Irp);
 }
@@ -180,7 +169,7 @@ USBPORT_RemoveActiveTransferIrp(
     _In_ PDEVICE_OBJECT FdoDevice,
     _In_ PIRP Irp)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
 
     return USBPORT_RemoveFromTable(FdoExtension->ActiveIrpTable, Irp);
 }
@@ -190,7 +179,7 @@ USBPORT_IsTransferIrpActive(
     _In_ PDEVICE_OBJECT FdoDevice,
     _In_ PIRP Irp)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
 
     return USBPORT_FindInTable(FdoExtension->ActiveIrpTable, Irp) != NULL;
 }

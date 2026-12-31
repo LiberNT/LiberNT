@@ -21,7 +21,7 @@ USBPORT_HasUnfinishedTransfer(
 
     for (Entry = Endpoint->TransferList.Flink; Entry != &Endpoint->TransferList; Entry = Entry->Flink)
     {
-        if (!(CONTAINING_RECORD(Entry, USBPORT_TRANSFER, TransferLink)->Flags & TRANSFER_FLAG_COMPLETED))
+        if (!(CONTAINING_RECORD(Entry, USBPORT_TRANSFER, TransferLink)->Flags & USBPORT_TRANSFER_COMPLETED))
             return TRUE;
     }
 
@@ -35,16 +35,16 @@ USBPORT_ResetEndpoint(
     _In_ PUSBPORT_ENDPOINT Endpoint,
     _In_ BOOLEAN IsToggleReset)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
     PUSBPORT_REGISTRATION_PACKET Packet = &FdoExtension->MiniPortInterface->Packet;
     USBD_STATUS Status = USBD_STATUS_ERROR_BUSY;
     KIRQL OldIrql;
 
-    KeAcquireSpinLock(&Endpoint->EndpointSpinLock, &OldIrql);
+    KeAcquireSpinLock(&Endpoint->EndpointLock, &OldIrql);
 
     if (!USBPORT_HasUnfinishedTransfer(Endpoint))
     {
-        InterlockedOr((PLONG)&Endpoint->Flags, ENDPOINT_FLAG_QUEUENE_EMPTY);
+        InterlockedOr((PLONG)&Endpoint->Flags, USBPORT_ENDPOINT_DRAINED);
 
         /* An endpoint that is lost begins anew when the miniport opens it again */
         KeAcquireSpinLockAtDpcLevel(&FdoExtension->MiniportSpinLock);
@@ -59,7 +59,7 @@ USBPORT_ResetEndpoint(
         Status = USBD_STATUS_SUCCESS;
     }
 
-    KeReleaseSpinLock(&Endpoint->EndpointSpinLock, OldIrql);
+    KeReleaseSpinLock(&Endpoint->EndpointLock, OldIrql);
 
     return Status;
 }
@@ -68,7 +68,7 @@ static
 USBD_STATUS
 USBPORT_ClearHalt(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle,
+    _In_ PUSBPORT_DEVICE DeviceHandle,
     _In_ PUSBPORT_ENDPOINT Endpoint)
 {
     USB_DEFAULT_PIPE_SETUP_PACKET SetupPacket;
@@ -88,10 +88,10 @@ USBPORT_ClearHalt(
 static
 PUSBPORT_ENDPOINT
 USBPORT_GetControllerEndpoint(
-    _In_ PUSBPORT_PIPE_HANDLE PipeHandle)
+    _In_ PUSBPORT_PIPE PipeHandle)
 {
-    if ((PipeHandle->Flags & PIPE_HANDLE_FLAG_NULL_PACKET_SIZE) ||
-        (PipeHandle->Endpoint->Flags & ENDPOINT_FLAG_ROOTHUB_EP0))
+    if ((PipeHandle->Flags & USBPORT_PIPE_NO_BANDWIDTH) ||
+        (PipeHandle->Endpoint->Flags & USBPORT_ENDPOINT_HUB_CONTROL))
     {
         return NULL;
     }
@@ -106,8 +106,8 @@ USBPORT_GetControllerEndpoint(
 USBD_STATUS
 USBPORT_ResetPipeAndClearStall(
     _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle,
-    _In_ PUSBPORT_PIPE_HANDLE PipeHandle)
+    _In_ PUSBPORT_DEVICE DeviceHandle,
+    _In_ PUSBPORT_PIPE PipeHandle)
 {
     PUSBPORT_ENDPOINT Endpoint = USBPORT_GetControllerEndpoint(PipeHandle);
     USBD_STATUS Status;
@@ -132,8 +132,8 @@ USBPORT_HandleResetPipeAndClearStall(
     _In_ PIRP Irp,
     _Inout_ PURB Urb)
 {
-    PUSBPORT_DEVICE_HANDLE DeviceHandle = Urb->UrbHeader.UsbdDeviceHandle;
-    PUSBPORT_PIPE_HANDLE PipeHandle = Urb->UrbPipeRequest.PipeHandle;
+    PUSBPORT_DEVICE DeviceHandle = Urb->UrbHeader.UsbdDeviceHandle;
+    PUSBPORT_PIPE PipeHandle = Urb->UrbPipeRequest.PipeHandle;
     USBD_STATUS Status = USBD_STATUS_INVALID_PIPE_HANDLE;
 
     UNREFERENCED_PARAMETER(Irp);
@@ -151,7 +151,7 @@ USBPORT_HandleResetPipe(
     _In_ PIRP Irp,
     _Inout_ PURB Urb)
 {
-    PUSBPORT_PIPE_HANDLE PipeHandle = Urb->UrbPipeRequest.PipeHandle;
+    PUSBPORT_PIPE PipeHandle = Urb->UrbPipeRequest.PipeHandle;
     USBD_STATUS Status = USBD_STATUS_SUCCESS;
     PUSBPORT_ENDPOINT Endpoint;
 
@@ -174,8 +174,8 @@ USBPORT_HandleClearStall(
     _In_ PIRP Irp,
     _Inout_ PURB Urb)
 {
-    PUSBPORT_DEVICE_HANDLE DeviceHandle = Urb->UrbHeader.UsbdDeviceHandle;
-    PUSBPORT_PIPE_HANDLE PipeHandle = Urb->UrbPipeRequest.PipeHandle;
+    PUSBPORT_DEVICE DeviceHandle = Urb->UrbHeader.UsbdDeviceHandle;
+    PUSBPORT_PIPE PipeHandle = Urb->UrbPipeRequest.PipeHandle;
     USBD_STATUS Status = USBD_STATUS_SUCCESS;
     PUSBPORT_ENDPOINT Endpoint;
 
@@ -199,12 +199,12 @@ USBPORT_HandleAbortPipe(
     _In_ PIRP Irp,
     _Inout_ PURB Urb)
 {
-    PUSBPORT_PIPE_HANDLE PipeHandle = Urb->UrbPipeRequest.PipeHandle;
+    PUSBPORT_PIPE PipeHandle = Urb->UrbPipeRequest.PipeHandle;
 
     if (!USBPORT_ValidatePipeHandle(Urb->UrbHeader.UsbdDeviceHandle, PipeHandle))
         return USBPORT_USBDStatusToNtStatus(Urb, USBD_STATUS_INVALID_PIPE_HANDLE);
 
-    if (PipeHandle->Flags & PIPE_HANDLE_FLAG_NULL_PACKET_SIZE)
+    if (PipeHandle->Flags & USBPORT_PIPE_NO_BANDWIDTH)
         return USBPORT_USBDStatusToNtStatus(Urb, USBD_STATUS_SUCCESS);
 
     IoMarkIrpPending(Irp);

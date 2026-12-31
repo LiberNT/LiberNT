@@ -21,8 +21,8 @@
 #define MAX_SUBMITTED 16
 #define MAX_PIPES     4
 
-static PUSBPORT_DEVICE_EXTENSION Extension = &Controller.Extension;
-static PUSBPORT_DEVICE_HANDLE Root = &RootHub.DeviceHandle;
+static PUSBPORT_CONTROLLER Extension = &Controller.Extension;
+static PUSBPORT_DEVICE Root = &RootHub.DeviceHandle;
 static USB2_HC_EXTENSION Usb2;
 
 static struct
@@ -42,14 +42,14 @@ static USHORT FailedOpen; /* the endpoint address that OpenEndpoint refuses */
 static BOOLEAN IsSemaphoreFree;
 static ULONG SemaphoreUses;
 static VOID (*SemaphoreHook)(VOID);
-static PUSBPORT_DEVICE_HANDLE DumpOld[2], DumpNew[2];
+static PUSBPORT_DEVICE DumpOld[2], DumpNew[2];
 static ULONG Retargets;
 
 VOID USBPORT_DetachDumpEndpoint(PUSBPORT_DUMP_CONTEXT Context, PUSBPORT_ENDPOINT Endpoint) {}
 
-VOID USBPORT_RetargetDumpContext(PUSBPORT_DUMP_CONTEXT Context, PUSBPORT_DEVICE_HANDLE OldHandle, PUSBPORT_DEVICE_HANDLE NewHandle)
+VOID USBPORT_RetargetDumpContext(PUSBPORT_DUMP_CONTEXT Context, PUSBPORT_DEVICE OldHandle, PUSBPORT_DEVICE NewHandle)
 {
-    HOST_CHECK(IsHeld(&Extension->EndpointListSpinLock));
+    HOST_CHECK(IsHeld(&Extension->EndpointListLock));
     if (Retargets < RTL_NUMBER_OF(DumpOld))
     {
         DumpOld[Retargets] = OldHandle;
@@ -165,8 +165,8 @@ static VOID Serve(VOID)
         USBPORT_MiniportCompleteTransfer(Controller.Miniport, Endpoint + 1, Parameters, Status, Length);
         KeReleaseSpinLock(&Extension->MiniportSpinLock, OldIrql);
     }
-    KeRemoveQueueDpc(&Extension->TransferFlushDpc);
-    USBPORT_FlushDoneTransfers(&Fdo);
+    KeRemoveQueueDpc(&Extension->FlushDpc);
+    USBPORT_EndDoneTransfers(&Fdo);
     NextFrame();
     USBPORT_WorkerThreadHandler(&Fdo);
 }
@@ -259,8 +259,8 @@ static VOID StartBus(ULONG MiniportFlags, ULONG BusBandwidth)
     PUSBPORT_REGISTRATION_PACKET Packet = &Interface.Packet;
 
     StartController(MiniportFlags, BusBandwidth);
-    InitializeListHead(&Extension->DeviceHandleList);
-    Extension->UsbAddressBitMap[0] = 1;
+    InitializeListHead(&Extension->DeviceList);
+    Extension->UsedAddresses[0] = 1;
     Packet->OpenEndpoint = OpenAtDevice;
     Packet->PollEndpoint = PollQuietly;
     Packet->InterruptNextSOF = InterruptQuietly;
@@ -282,9 +282,9 @@ static VOID StartBus(ULONG MiniportFlags, ULONG BusBandwidth)
 
     memset(Root, 0, sizeof(*Root));
     Root->IsRootHub = TRUE;
-    Root->Flags = DEVICE_HANDLE_FLAG_ROOTHUB;
+    Root->Flags = USBPORT_DEVICE_ROOT_HUB;
     Root->DeviceSpeed = UsbFullSpeed;
-    InitializeListHead(&Root->PipeHandleList);
+    InitializeListHead(&Root->OpenPipes);
     InitializeListHead(&Root->TtList);
     USBPORT_AddDeviceHandle(&Fdo, Root);
 
@@ -303,20 +303,20 @@ static ULONG CountAddresses(VOID)
     ULONG i, Count = 0;
 
     for (i = 0; i < 128; i++)
-        Count += Extension->UsbAddressBitMap[i / 32] >> (i % 32) & 1;
+        Count += Extension->UsedAddresses[i / 32] >> (i % 32) & 1;
     return Count;
 }
 
 /* A device that has got its address */
-static PUSBPORT_DEVICE_HANDLE Attach(PUSBPORT_DEVICE_HANDLE Hub, USHORT Port, ULONG Speed)
+static PUSBPORT_DEVICE Attach(PUSBPORT_DEVICE Hub, USHORT Port, ULONG Speed)
 {
-    PUSBPORT_DEVICE_HANDLE Device, TtHub;
+    PUSBPORT_DEVICE Device, TtHub;
     USHORT TtPort = Port;
 
     Device = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Device), USB_PORT_TAG);
     InitDevice(Device, Speed, USBPORT_AllocateUsbAddress(&Fdo));
     InitializeListHead(&Device->TtList);
-    Device->HubDeviceHandle = Hub;
+    Device->ParentHub = Hub;
     Device->PortNumber = Port;
     Device->DeviceDescriptor.bLength = sizeof(Device->DeviceDescriptor);
     Device->DeviceDescriptor.idVendor = 0x1234;
@@ -336,10 +336,10 @@ typedef struct _PIPE
     UCHAR Interval; /* 0 stands for 8 */
 } PIPE;
 
-static PUSBPORT_INTERFACE_HANDLE AddInterface(PUSBPORT_DEVICE_HANDLE Device, UCHAR Number, UCHAR Setting, const PIPE *Pipes, ULONG Count)
+static PUSBPORT_INTERFACE AddInterface(PUSBPORT_DEVICE Device, UCHAR Number, UCHAR Setting, const PIPE *Pipes, ULONG Count)
 {
-    PUSBPORT_CONFIGURATION_HANDLE Config = Device->ConfigHandle;
-    PUSBPORT_INTERFACE_HANDLE Handle;
+    PUSBPORT_CONFIGURATION Config = Device->Configured;
+    PUSBPORT_INTERFACE Handle;
     ULONG i;
 
     if (!Config)
@@ -349,10 +349,10 @@ static PUSBPORT_INTERFACE_HANDLE AddInterface(PUSBPORT_DEVICE_HANDLE Device, UCH
         Config->ConfigurationDescriptor = (PUSB_CONFIGURATION_DESCRIPTOR)(Config + 1);
         memset(Config + 1, 0, sizeof(USB_CONFIGURATION_DESCRIPTOR));
         Config->ConfigurationDescriptor->bConfigurationValue = 5;
-        Device->ConfigHandle = Config;
+        Device->Configured = Config;
     }
-    Handle = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Handle) + MAX_PIPES * sizeof(USBPORT_PIPE_HANDLE), USB_PORT_TAG);
-    memset(Handle, 0, sizeof(*Handle) + MAX_PIPES * sizeof(USBPORT_PIPE_HANDLE));
+    Handle = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Handle) + MAX_PIPES * sizeof(USBPORT_PIPE), USB_PORT_TAG);
+    memset(Handle, 0, sizeof(*Handle) + MAX_PIPES * sizeof(USBPORT_PIPE));
     Handle->HasAlternates = Setting != 0;
     Handle->InterfaceDescriptor.bInterfaceNumber = Number;
     Handle->InterfaceDescriptor.bAlternateSetting = Setting;
@@ -376,7 +376,7 @@ typedef struct _REQUEST
 } REQUEST;
 
 /* A request of the device's driver without a buffer. It is under way when this returns. */
-static VOID Send(REQUEST *Request, PUSBPORT_DEVICE_HANDLE Device, PUSBPORT_PIPE_HANDLE Pipe)
+static VOID Send(REQUEST *Request, PUSBPORT_DEVICE Device, PUSBPORT_PIPE Pipe)
 {
     memset(Request, 0, sizeof(*Request));
     KeInitializeEvent(&Request->Event, NotificationEvent, FALSE);
@@ -386,7 +386,7 @@ static VOID Send(REQUEST *Request, PUSBPORT_DEVICE_HANDLE Device, PUSBPORT_PIPE_
     Request->Urb.UrbBulkOrInterruptTransfer.PipeHandle = Pipe;
     if (USBPORT_AllocateTransfer(&Fdo, &Request->Urb, Device, NULL, &Request->Event) != USBD_STATUS_SUCCESS)
         HostFail("no transfer");
-    InterlockedIncrement(&Device->DeviceHandleLock);
+    InterlockedIncrement(&Device->DeviceUsers);
     USBPORT_QueueTransferUrb(&Request->Urb);
     Serve();
 }

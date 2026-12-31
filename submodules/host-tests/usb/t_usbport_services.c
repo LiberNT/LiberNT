@@ -18,7 +18,7 @@
 
 static struct
 {
-    USBPORT_DEVICE_EXTENSION Extension;
+    USBPORT_CONTROLLER Extension;
     UCHAR Miniport[64];
 } Controller;
 static DEVICE_OBJECT Fdo, Pdo;
@@ -282,9 +282,9 @@ static VOID TestVisits(VOID)
     static USBPORT_ENDPOINT Endpoint[2];
 
     USBPORT_InvalidateEndpoint(Controller.Miniport, Endpoint + 1);
-    HOST_CHECK(Visits == 1 && VisitedEndpoint == Endpoint && VisitType == INVALIDATE_ENDPOINT_ONLY);
+    HOST_CHECK(Visits == 1 && VisitedEndpoint == Endpoint && VisitType == USBPORT_VISIT_BY_NOBODY);
     USBPORT_InvalidateEndpoint(Controller.Miniport, NULL);
-    HOST_CHECK(Visits == 2 && !VisitedEndpoint && VisitType == INVALIDATE_ENDPOINT_ONLY);
+    HOST_CHECK(Visits == 2 && !VisitedEndpoint && VisitType == USBPORT_VISIT_BY_NOBODY);
 }
 
 /* A debugger is there */

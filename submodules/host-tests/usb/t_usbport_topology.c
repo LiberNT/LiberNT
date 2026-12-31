@@ -49,7 +49,7 @@ static const struct
 int main(void)
 {
     USBPORT_ENDPOINT_PROPERTIES Properties;
-    USBPORT_DEVICE_HANDLE Devices[DEPTH + 1];
+    USBPORT_DEVICE Devices[DEPTH + 1];
     ULONG i, j;
 
     for (i = 0; i < RTL_NUMBER_OF(Cases); i++)
@@ -60,7 +60,7 @@ int main(void)
         Devices[0].TtCount = Cases[i].RootTts;
         for (j = 0; j < Cases[i].Count; j++)
         {
-            Devices[j + 1].HubDeviceHandle = &Devices[j];
+            Devices[j + 1].ParentHub = &Devices[j];
             Devices[j + 1].DeviceSpeed = Cases[i].Nodes[j].Speed;
             Devices[j + 1].PortNumber = Cases[i].Nodes[j].Port;
             Devices[j + 1].DeviceAddress = 10 + j;
