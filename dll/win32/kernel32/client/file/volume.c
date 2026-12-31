@@ -778,26 +778,6 @@ FindVolumeClose(IN HANDLE hFindVolume)
     return RtlFreeHeap(RtlGetProcessHeap(), 0, hFindVolume);
 }
 
-static BOOL
-BasepIsExtendedVolumeRoot(const UNICODE_STRING *Path)
-{
-    PCWSTR Name = Path->Buffer;
-
-    if (Path->Length != 7 * sizeof(WCHAR) && Path->Length != 49 * sizeof(WCHAR))
-        return FALSE;
-
-    if (Name[0] != L'\\' || Name[1] != L'\\' ||
-        (Name[2] != L'?' && Name[2] != L'.') || Name[3] != L'\\')
-        return FALSE;
-
-    if (Path->Length == 7 * sizeof(WCHAR))
-        return Name[5] == L':' && Name[6] == L'\\';
-
-    return !_wcsnicmp(Name + 4, L"Volume{", 7) &&
-           Name[19] == L'-' && Name[24] == L'-' && Name[29] == L'-' &&
-           Name[34] == L'-' && Name[47] == L'}' && Name[48] == L'\\';
-}
-
 /*
  * @implemented
  */
@@ -865,18 +845,6 @@ GetVolumePathNameW(IN LPCWSTR lpszFileName,
     while (!BasepGetVolumeNameForVolumeMountPoint(FullPath.Buffer, VolumeNameBuf, 0x2000u, &MountPoint))
     {
         USHORT LastSlash;
-        DWORD Error = GetLastError();
-
-        if ((Error == ERROR_FILE_NOT_FOUND || Error == ERROR_PATH_NOT_FOUND) &&
-            BasepIsExtendedVolumeRoot(&FullPath))
-        {
-            RtlFreeHeap(RtlGetProcessHeap(), 0, VolumeNameBuf);
-            RtlFreeHeap(RtlGetProcessHeap(), 0, FullPathBuf);
-            if (cchBufferLength && lpszVolumePathName)
-                lpszVolumePathName[0] = UNICODE_NULL;
-            SetLastError(cchBufferLength ? ERROR_INVALID_NAME : ERROR_INVALID_PARAMETER);
-            return FALSE;
-        }
 
         /* Not a mount point, but opening returning access denied? Assume it's one, just not
          * a reparse backed one (classic mount point, a device)!
