@@ -5,6 +5,7 @@ list(APPEND FONT_FILES
     arialbi.ttf
     ariali.ttf
     ariblk.ttf
+    BIZUDGothic-Regular.ttf
     CascadiaCode-Bold.ttf
     CascadiaCode-BoldItalic.ttf
     CascadiaCode-Italic.ttf
@@ -97,6 +98,8 @@ foreach(item ${FONT_FILES})
     add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/${item}" DESTINATION libernt/Fonts FOR all)
 endforeach(item)
 
+add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/BIZUDGothic/LICENSE.txt"
+    DESTINATION libernt/3rdParty NAME_ON_CD BIZUDGothic-LICENSE.txt NO_CAB FOR all)
 add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/NotoSans/LICENSE.txt"
     DESTINATION libernt/3rdParty NAME_ON_CD NotoSans-LICENSE.txt NO_CAB FOR all)
 add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/NotoSansJP/LICENSE.txt"

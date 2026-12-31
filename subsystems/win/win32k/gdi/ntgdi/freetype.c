@@ -1477,6 +1477,7 @@ FontLink_CjkGroup(_In_ PCWSTR pszFaceName)
         { L"Meiryo",                  FONTLINK_CJK_JAPANESE },
         { L"Yu Gothic",               FONTLINK_CJK_JAPANESE },
         { L"Yu Mincho",               FONTLINK_CJK_JAPANESE },
+        { L"BIZ UDGothic",            FONTLINK_CJK_JAPANESE },
         { L"Noto Sans JP",            FONTLINK_CJK_JAPANESE },
         { L"Noto Serif JP",           FONTLINK_CJK_JAPANESE },
         { L"Noto Sans CJK JP",        FONTLINK_CJK_JAPANESE },
