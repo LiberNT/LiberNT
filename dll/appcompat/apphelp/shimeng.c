@@ -1,7 +1,8 @@
 /*
- * PROJECT:     LiberNT application compatibility library
+ * PROJECT:     ReactOS Application compatibility module
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Shim engine
+ * PURPOSE:     Shim engine core
+ * COPYRIGHT:   Copyright 2015-2019 Mark Jansen (mark.jansen@reactos.org)
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 

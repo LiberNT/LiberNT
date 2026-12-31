@@ -1,7 +1,8 @@
 /*
- * PROJECT:     LiberNT application compatibility library
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Layers that the registry holds for a program
+ * PROJECT:     ReactOS Application compatibility module
+ * LICENSE:     GPL-2.0+ (https://spdx.org/licenses/GPL-2.0+)
+ * PURPOSE:     Registry layer manipulation functions
+ * COPYRIGHT:   Copyright 2015-2019 Mark Jansen (mark.jansen@reactos.org)
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 

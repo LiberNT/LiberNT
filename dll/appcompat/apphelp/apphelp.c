@@ -1,7 +1,10 @@
 /*
- * PROJECT:     LiberNT application compatibility library
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Entry point, start check and registration of databases
+ * PROJECT:     ReactOS Application compatibility module
+ * LICENSE:     GPL-2.0+ (https://spdx.org/licenses/GPL-2.0+)
+ * PURPOSE:     apphelp entrypoint / generic interface functions
+ * COPYRIGHT:   Copyright 2011 André Hentschel
+ *              Copyright 2013 Mislav Blaževic
+ *              Copyright 2015-2019 Mark Jansen (mark.jansen@reactos.org)
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 

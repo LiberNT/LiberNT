@@ -1,7 +1,10 @@
 /*
- * PROJECT:     LiberNT application compatibility library
+ * PROJECT:     ReactOS Application compatibility module
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Database handles, application matching and the data handed to a new process
+ * PURPOSE:     Shim matching / data (un)packing
+ * COPYRIGHT:   Copyright 2011 André Hentschel
+ *              Copyright 2013 Mislav Blaževic
+ *              Copyright 2015-2025 Mark Jansen <mark.jansen@reactos.org>
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 

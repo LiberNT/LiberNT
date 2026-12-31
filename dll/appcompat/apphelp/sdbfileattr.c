@@ -1,7 +1,10 @@
 /*
- * PROJECT:     LiberNT application compatibility library
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Attributes of a file that a database entry can ask for
+ * PROJECT:     ReactOS Application compatibility module
+ * LICENSE:     GPL-2.0+ (https://spdx.org/licenses/GPL-2.0+)
+ * PURPOSE:     Query file attributes used to match exe's
+ * COPYRIGHT:   Copyright 2011 André Hentschel
+ *              Copyright 2013 Mislav Blaževic
+ *              Copyright 2015-2017 Mark Jansen (mark.jansen@reactos.org)
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
