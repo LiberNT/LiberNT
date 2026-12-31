@@ -1032,8 +1032,7 @@
 @ stdcall QueueUserWorkItem(ptr ptr long)
 @ stdcall QuirkIsEnabled(ptr)
 @ stdcall QuirkIsEnabled3(ptr ptr)
-@ stdcall -thunk -arch=x86_64 RaiseException(long long long ptr) kernel32.RaiseException
-@ stdcall -norelay -arch=!x86_64 RaiseException(long long long ptr)
+@ stdcall -norelay RaiseException(long long long ptr)
 @ stdcall RaiseFailFastException(ptr ptr long)
 @ stdcall -thunk ReOpenFile(ptr long long long) kernel32.ReOpenFile
 @ stdcall ReadConsoleA(long ptr long ptr ptr)

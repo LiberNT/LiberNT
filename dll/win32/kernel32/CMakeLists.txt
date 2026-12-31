@@ -151,7 +151,6 @@ if(ARCH STREQUAL "i386")
         client/i386/unwind.c)
 elseif(ARCH STREQUAL "amd64")
     list(APPEND ASM_SOURCE
-        client/amd64/except.S
         client/amd64/fiber.S)
     list(APPEND SOURCE
         client/amd64/emuwork.c
