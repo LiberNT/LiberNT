@@ -228,6 +228,8 @@ private:
     std::wstring PickFace(const std::string &Families, int &Weight, bool &Italic);
     HFONT FallbackFont(HDC Dc, HFONT Font, wchar_t Character);
     void SplitRuns(HDC Dc, HFONT Font, const std::wstring &Text, std::vector<TextRun> &Runs);
+    int FontReach(HFONT Font);
+    float TextReach(HFONT Font, const std::wstring &Text);
     SurfacePtr DrawRuns(HDC Dc, const std::vector<TextRun> &Runs, const litehtml::web_color &Color, int Margin, SIZE &Origin);
 
     std::shared_ptr<Resources> m_Cache;
@@ -243,6 +245,7 @@ private:
     std::map<litehtml::uint_ptr, int> m_Descents;
     std::map<litehtml::uint_ptr, size_t> m_WidthFonts;
     std::map<litehtml::uint_ptr, uint64_t> m_FontMarks;
+    std::map<HFONT, int> m_Reaches;
     DrawList *m_List = nullptr;
     std::vector<float> m_Opacities;
     std::map<std::pair<HFONT, size_t>, HFONT> m_FallbackFonts;

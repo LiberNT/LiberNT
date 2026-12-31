@@ -946,6 +946,7 @@ Container::delete_font(litehtml::uint_ptr Font)
 {
     HFONT Primary = (HFONT)Font;
 
+    m_Reaches.clear();
     for (auto Entry = m_FallbackFonts.begin(); Entry != m_FallbackFonts.end();)
     {
         if (Entry->first.first != Primary)
@@ -1053,6 +1054,47 @@ Container::SplitRuns(HDC Dc, HFONT Font, const std::wstring &Text, std::vector<T
             Runs.push_back({ std::wstring(), Use });
         Runs.back().Text += Character;
     }
+}
+
+/* How far a letter of the font can be drawn from where it starts */
+int
+Container::FontReach(HFONT Font)
+{
+    auto Known = m_Reaches.find(Font);
+
+    if (Known != m_Reaches.end())
+        return Known->second;
+
+    HGDIOBJ Old = SelectObject(m_MeasureDc, Font);
+    UINT Size = GetOutlineTextMetricsW(m_MeasureDc, 0, nullptr);
+    std::vector<BYTE> Buffer(std::max<size_t>(Size, sizeof(OUTLINETEXTMETRICW)));
+    OUTLINETEXTMETRICW *Metrics = (OUTLINETEXTMETRICW *)Buffer.data();
+    int Reach = 0;
+
+    if (Size && GetOutlineTextMetricsW(m_MeasureDc, Size, Metrics))
+    {
+        const RECT &Box = Metrics->otmrcFontBox;
+        Reach = (int)std::max({ std::abs(Box.left), std::abs(Box.top), std::abs(Box.right), std::abs(Box.bottom) });
+    }
+    SelectObject(m_MeasureDc, Old);
+    m_Reaches[Font] = Reach;
+    return Reach;
+}
+
+float
+Container::TextReach(HFONT Font, const std::wstring &Text)
+{
+    int Reach = FontReach(Font);
+
+    if (std::any_of(Text.begin(), Text.end(), [](wchar_t Character) { return Character > 0x7E; }))
+    {
+        std::vector<TextRun> Runs;
+
+        SplitRuns(m_MeasureDc, Font, Text, Runs);
+        for (const auto &Run : Runs)
+            Reach = std::max(Reach, FontReach(Run.Font));
+    }
+    return (float)Reach;
 }
 
 litehtml::pixel_t
@@ -1164,7 +1206,7 @@ Container::draw_text(litehtml::uint_ptr Hdc, const char *Text, const litehtml::d
     if (m_List)
     {
         m_List->Add(DrawMark() << 't' << std::string(Text) << m_FontMarks[Font] << Color << Position, Options.clip, Position,
-                    Position.height.value() + 2);
+                    std::max(Position.height.value(), TextReach((HFONT)Font, Wide)) + 2);
         return;
     }
     std::vector<TextRun> Runs;
@@ -1264,7 +1306,6 @@ MarkImage(DrawMark &Mark, litehtml::uint_ptr Id)
     Mark << Id << (Found ? (litehtml::uint_ptr)Found->Surface : 0) << (Found ? Found->Width : 0) << (Found ? Found->Height : 0);
 }
 
-/* TODO: a letter that reaches more than its height beyond its line is not drawn again as a whole */
 void
 Container::ListDrawing(litehtml::document &Document, int ScrollY, int Width, int Height, DrawList &List)
 {
