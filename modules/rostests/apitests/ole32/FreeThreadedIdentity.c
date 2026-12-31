@@ -336,6 +336,7 @@ static DWORD WINAPI ApartmentThread(PVOID Parameter)
 {
     APARTMENT *Apartment = Parameter;
     BOOL Pump = Apartment->Model == COINIT_APARTMENTTHREADED;
+    BOOL Leave;
     MSG Message;
 
     Apartment->Result = CoInitializeEx(NULL, Apartment->Model);
@@ -348,9 +349,10 @@ static DWORD WINAPI ApartmentThread(PVOID Parameter)
                 DispatchMessageW(&Message);
             continue;
         }
+        Leave = Apartment->Action == LeaveAction;
         Apartment->Result = PerformAction(Apartment);
         SetEvent(Apartment->Done);
-        if (Apartment->Action == LeaveAction)
+        if (Leave)
             return 0;
     }
 }
