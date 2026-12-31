@@ -86,7 +86,7 @@ static VOID WriteAs(BOOLEAN Paging, ULONG Fail, ULONG Length, NTSTATUS ExpectedS
     FailAt = Fail;
     End = 5 + Length;
     Status = MrxsmbWrite(&Context);
-    HOST_CHECK_MSG(Status == ExpectedStatus && (Status != STATUS_SUCCESS || Context.IoStatusBlock.Information == Expected),
+    HOST_CHECK_MSG(Status == ExpectedStatus && Context.IoStatusBlock.Information == Expected,
                    "a write of %u bytes returned 0x%08X and %u bytes", (unsigned)Length, (unsigned)Status,
                    (unsigned)Context.IoStatusBlock.Information);
     if (Status != STATUS_SUCCESS)
@@ -116,9 +116,9 @@ int main(void)
     Write(3, 3);
     EngineLimit = PAGE_SIZE;
     Write(SMB2_RDR_MAX_DATA + 1, SMB2_RDR_MAX_DATA + 1);
-    /* a program is told how much was written; the memory manager would take the rest of the pages for clean */
-    WriteAs(FALSE, 3, SMB2_RDR_MAX_DATA, STATUS_SUCCESS, 2 * PAGE_SIZE);
-    WriteAs(TRUE, 3, SMB2_RDR_MAX_DATA, STATUS_DISK_FULL, 0);
+    /* RDBSS ends the file after the bytes that the server took */
+    WriteAs(FALSE, 3, SMB2_RDR_MAX_DATA, STATUS_DISK_FULL, 2 * PAGE_SIZE);
+    WriteAs(TRUE, 3, SMB2_RDR_MAX_DATA, STATUS_DISK_FULL, 2 * PAGE_SIZE);
     WriteAs(FALSE, 1, SMB2_RDR_MAX_DATA, STATUS_DISK_FULL, 0);
     /* a server that takes nothing and calls that a success */
     EngineLimit = 0;

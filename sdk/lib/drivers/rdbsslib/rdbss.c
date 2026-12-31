@@ -5396,9 +5396,23 @@ try_exit: NOTHING;
             /* Rollback! */
             if (!IsPipe)
             {
+                /* The server may have taken a part before it failed: the file ends there */
+                if (!_SEH2_AbnormalTermination() && Irp->IoStatus.Information != 0)
+                {
+                    LONGLONG Taken = min(FileSize, ByteOffset.QuadPart + (LONGLONG)Irp->IoStatus.Information);
+
+                    InitialFileSize = max(InitialFileSize, Taken);
+                    InitialValidDataLength = max(InitialValidDataLength, Taken);
+                }
                 RxpTakeBackFileSize(RxContext, FileObject, &InitialFileSize);
                 Fcb->Header.ValidDataLength.QuadPart = InitialValidDataLength;
             }
+        }
+
+        /* A program is not told about a part of a write that failed */
+        if (!_SEH2_AbnormalTermination() && !PostIrp && !NT_SUCCESS(Status))
+        {
+            Irp->IoStatus.Information = 0;
         }
 
         /* One async write less */

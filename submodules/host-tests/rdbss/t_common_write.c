@@ -23,7 +23,7 @@ static BOOLEAN MayCut;
 static LONGLONG CutTo, PurgedAt;
 static ULONG MoreFlags;
 static NTSTATUS Reply;
-static ULONG Missing;
+static ULONG Missing, Taken;
 
 static VOID Step(char Letter)
 {
@@ -171,8 +171,7 @@ NTSTATUS NTAPI RxLowIoSubmit(PRX_CONTEXT RxContext, PIRP Irp, PFCB Fcb, PLOWIO_C
     HOST_CHECK(FcbHeld == 1);
     Step('w');
     HOST_CHECK(!PagingHeld || Fcb->NonPaged->SectionObjectPointers.DataSectionObject != NULL);
-    if (NT_SUCCESS(Reply))
-        Irp->IoStatus.Information = RxContext->LowIoContext.ParamsFor.ReadWrite.ByteCount - Missing;
+    Irp->IoStatus.Information = NT_SUCCESS(Reply) ? RxContext->LowIoContext.ParamsFor.ReadWrite.ByteCount - Missing : Taken;
     return Reply;
 }
 
@@ -268,6 +267,8 @@ static VOID Append(BOOLEAN Mapped, LONGLONG Offset, ULONG Lost, NTSTATUS Answer,
     HOST_CHECK_MSG(Fcb.Header.FileSize.QuadPart == ExpectedSize && Fcb.Header.ValidDataLength.QuadPart == ExpectedSize,
                    "a write at %d that lost %u bytes, 0x%08X: the file ends at %d, its data at %d", (int)Offset, (unsigned)Lost,
                    (unsigned)Answer, (int)Fcb.Header.FileSize.QuadPart, (int)Fcb.Header.ValidDataLength.QuadPart);
+    HOST_CHECK_MSG(NT_SUCCESS(Answer) || Irp.IoStatus.Information == 0, "a failed write reports %u bytes",
+                   (unsigned)Irp.IoStatus.Information);
     Reply = STATUS_SUCCESS;
     Missing = 0;
 }
@@ -335,6 +336,13 @@ int main(void)
     Append(FALSE, 9800, 412, STATUS_SUCCESS, 10000);
     Append(FALSE, -1, 500, STATUS_SUCCESS, 10012);
     Append(TRUE, 9800, 212, STATUS_SUCCESS, 10100);
+    Taken = 300;
+    Append(FALSE, 9800, 0, STATUS_DISK_FULL, 10100);
+    Append(FALSE, -1, 0, STATUS_DISK_FULL, 10300);
+    Append(TRUE, 9800, 0, STATUS_DISK_FULL, 10100);
+    Taken = 100;
+    Append(FALSE, 9800, 0, STATUS_DISK_FULL, 10000);
+    Taken = 0;
 
     /* A worker writes: it takes the file as the caller would have done */
     MoreFlags = RX_CONTEXT_FLAG_IN_FSP | RX_CONTEXT_FLAG_NO_PREPOSTING_NEEDED;

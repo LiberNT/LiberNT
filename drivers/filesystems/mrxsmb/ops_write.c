@@ -8,8 +8,8 @@
  * The buffer of a lowio write is locked and mapped by RDBSS (RxLockUserBuffer, rdbss.c:4141
  * and before): one upcall per chunk of SMB2_RDR_MAX_DATA, the chunk in the record's data
  * section, the completion's data a ULONG with the bytes the server took.
- * A short chunk ends the write; what went before a failure is a short write, as a lost
- * connection leaves it. RxLowIoSubmit hands the result to RxLowIoWriteShellCompletion
+ * A failure ends the write; IoStatusBlock.Information then has what the server took before
+ * it, and RDBSS ends the file there. RxLowIoSubmit hands the result to RxLowIoWriteShellCompletion
  * (rdbss.c:7498), which moves IoStatusBlock.Information to the IRP. Modelled on
  * nfs41_Write (nfs41_driver.c:6048 is the read it mirrors).
  */
@@ -81,17 +81,10 @@ MrxsmbWrite(PRX_CONTEXT RxContext)
         Returned = 0;
         status = Smb2ChannelUpcall(&DevExt->Channel, &Request, &Count, sizeof(Count), &Returned);
         if (status != STATUS_SUCCESS)
-        {
-            /* what arrived before the failure is a short write, as a lost connection leaves it; the memory
-             * manager would take the rest of its pages for written */
-            if (Total != 0 && !Request.PagingIo)
-                status = STATUS_SUCCESS;
             break;
-        }
         if (Returned != sizeof(Count) || Count == 0)
         {
-            if (Total == 0 || Request.PagingIo)
-                status = STATUS_INVALID_NETWORK_RESPONSE;
+            status = STATUS_INVALID_NETWORK_RESPONSE;
             break;
         }
         if (Count > Length)
