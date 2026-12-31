@@ -167,7 +167,15 @@ Test_Objects(VOID)
     DeactivateActCtx(0, Cookie);
     ok(WorkObject && TimerObject && WaitObject, "error %lu\n", GetLastError());
     if (!WorkObject || !TimerObject || !WaitObject)
+    {
+        if (WorkObject)
+            CloseThreadpoolWork(WorkObject);
+        if (TimerObject)
+            CloseThreadpoolTimer(TimerObject);
+        if (WaitObject)
+            CloseThreadpoolWait(WaitObject);
         return;
+    }
 
     /* The context of the creator counts, not the one of the thread that starts the object */
     SubmitThreadpoolWork(WorkObject);
@@ -220,22 +228,34 @@ Test_WaitsAndTimers(VOID)
     static const ULONG TimerFlags[] = { WT_EXECUTEONLYONCE, WT_EXECUTEONLYONCE | WT_EXECUTEINTIMERTHREAD };
     HANDLE Queue, Object;
     ULONG_PTR Cookie;
+    BOOL Started;
     ULONG Index;
 
     Queue = CreateTimerQueue();
+    ok(Queue != NULL, "error %lu\n", GetLastError());
+    if (!Queue)
+        return;
     for (Index = 0; Index < RTL_NUMBER_OF(WaitFlags); Index++)
     {
         winetest_push_context("%lu", Index);
         Cookie = Activate(First);
-        Expect(RegisterWaitForSingleObject(&Object, Signaled, WaitOrTimer, NULL, INFINITE, WaitFlags[Index]), First);
-        UnregisterWaitEx(Object, INVALID_HANDLE_VALUE);
-        Expect(CreateTimerQueueTimer(&Object, Queue, WaitOrTimer, NULL, 0, 0, TimerFlags[Index]), First);
-        DeleteTimerQueueTimer(Queue, Object, INVALID_HANDLE_VALUE);
-        Expect(CreateTimerQueueTimer(&Object, Queue, WaitOrTimer, NULL, 1, 0, TimerFlags[Index]), First);
-        DeleteTimerQueueTimer(Queue, Object, INVALID_HANDLE_VALUE);
+        Started = RegisterWaitForSingleObject(&Object, Signaled, WaitOrTimer, NULL, INFINITE, WaitFlags[Index]);
+        Expect(Started, First);
+        if (Started)
+            UnregisterWaitEx(Object, INVALID_HANDLE_VALUE);
+        Started = CreateTimerQueueTimer(&Object, Queue, WaitOrTimer, NULL, 0, 0, TimerFlags[Index]);
+        Expect(Started, First);
+        if (Started)
+            DeleteTimerQueueTimer(Queue, Object, INVALID_HANDLE_VALUE);
+        Started = CreateTimerQueueTimer(&Object, Queue, WaitOrTimer, NULL, 1, 0, TimerFlags[Index]);
+        Expect(Started, First);
+        if (Started)
+            DeleteTimerQueueTimer(Queue, Object, INVALID_HANDLE_VALUE);
         DeactivateActCtx(0, Cookie);
-        Expect(CreateTimerQueueTimer(&Object, Queue, WaitOrTimer, NULL, 0, 0, TimerFlags[Index]), NULL);
-        DeleteTimerQueueTimer(Queue, Object, INVALID_HANDLE_VALUE);
+        Started = CreateTimerQueueTimer(&Object, Queue, WaitOrTimer, NULL, 0, 0, TimerFlags[Index]);
+        Expect(Started, NULL);
+        if (Started)
+            DeleteTimerQueueTimer(Queue, Object, INVALID_HANDLE_VALUE);
         winetest_pop_context();
     }
     DeleteTimerQueueEx(Queue, INVALID_HANDLE_VALUE);
