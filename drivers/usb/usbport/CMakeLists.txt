@@ -30,6 +30,7 @@ list(APPEND SOURCE
     pipe.c
     piperequest.c
     pnp.c
+    portattr.c
     power.c
     queue.c
     restore.c

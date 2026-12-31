@@ -130,3 +130,26 @@ USBPORT_FreeBandwidth(
     for (Leaf = 0; Leaf < Leaves; Leaf++)
         FdoExtension->Bandwidth[Properties->ScheduleOffset * Leaves + Leaf] += Properties->UsbBandwidth;
 }
+
+/* The bus time of the busiest frame. The part of a USB 1.1 frame that periodic pipes cannot get counts as used */
+ULONG
+USBPORT_GetConsumedBandwidth(
+    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension)
+{
+    ULONG Total = FdoExtension->TotalBusBandwidth;
+    ULONG Consumed = 0;
+    ULONG Used;
+    ULONG i;
+
+    for (i = 0; i < RTL_NUMBER_OF(FdoExtension->Bandwidth); i++)
+    {
+        if (FdoExtension->MiniPortInterface->Packet.MiniPortFlags & USB_MINIPORT_FLAGS_USB2)
+            Used = FdoExtension->Usb2Extension->UsedBandwidth[i];
+        else
+            Used = Total - min(Total, FdoExtension->Bandwidth[i]);
+
+        Consumed = max(Consumed, Used);
+    }
+
+    return Consumed;
+}

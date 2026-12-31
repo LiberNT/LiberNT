@@ -6,7 +6,7 @@
  */
 
 #include "usbport_fixture.h"
-#include "drivers/usb/usbport/iface.c"
+#include "usbport_interface.h"
 #include <setjmp.h>
 
 #define COMPANION 0
@@ -142,7 +142,9 @@ static VOID WhileWaiting(VOID)
 
 static VOID Register(ULONG i)
 {
-    HOST_CHECK(USBHI_RootHubInitNotification(i ? &Usb2Pdo : &RootHubPdo, (PVOID)(ULONG_PTR)i, HubCallback) == STATUS_SUCCESS);
+    PDEVICE_OBJECT Pdo = i ? &Usb2Pdo : &RootHubPdo;
+
+    HOST_CHECK(QueryHubInterface(Pdo).RootHubInitNotification(Pdo, (PVOID)(ULONG_PTR)i, HubCallback) == STATUS_SUCCESS);
 }
 
 static VOID Start(BOOLEAN HasUsb2)
@@ -401,7 +403,7 @@ static VOID TestRegistration(VOID)
     Tick(COMPANION);
     HOST_CHECK(!Wakes[COMPANION]);
     Register(COMPANION);
-    HOST_CHECK(USBHI_RootHubInitNotification(&RootHubPdo, NULL, NULL) == STATUS_SUCCESS);
+    HOST_CHECK(QueryHubInterface(&RootHubPdo).RootHubInitNotification(&RootHubPdo, NULL, NULL) == STATUS_SUCCESS);
     RunThread(COMPANION);
     HOST_CHECK(!Started[COMPANION]);
     Register(COMPANION);

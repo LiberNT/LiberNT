@@ -35,7 +35,8 @@ host_c_test(NAME usb.usbport_endpoint_race SOURCE t_usbport_endpoint_race.c COMP
 host_c_test(NAME usb.usbport_worker_visits SOURCE t_usbport_worker_visits.c COMPONENT usbport LIBS pthread)
 host_c_test(NAME usb.usbport_worker_thread SOURCE t_usbport_worker_thread.c COMPONENT usbport LIBS pthread)
 host_c_test(NAME usb.usbport_interrupts SOURCE t_usbport_interrupts.c COMPONENT usbport LIBS pthread)
-host_c_test(NAME usb.usbport_companion SOURCE t_usbport_companion.c COMPONENT usbport LIBS pthread)
+host_c_test(NAME usb.usbport_companion SOURCE t_usbport_companion.c COMPONENT usbport LIBS pthread
+            SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/drivers/usb/usbport/guid.c)
 host_c_test(NAME usb.usbport_timer SOURCE t_usbport_timer.c COMPONENT usbport LIBS pthread)
 host_c_test(NAME usb.usbport_tt_clear SOURCE t_usbport_tt_clear.c COMPONENT usbport LIBS pthread)
 host_c_test(NAME usb.usbport_idle SOURCE t_usbport_idle.c COMPONENT usbport
@@ -50,6 +51,10 @@ host_c_test(NAME usb.usbport_map SOURCE t_usbport_map.c COMPONENT usbport LIBS p
 host_c_test(NAME usb.usbport_irp_queue SOURCE t_usbport_irp_queue.c COMPONENT usbport
             SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/drivers/csq/csq.c)
 host_c_test(NAME usb.usbport_flags SOURCE t_usbport_flags.c COMPONENT usbport)
+host_c_test(NAME usb.usbport_interface SOURCE t_usbport_interface.c COMPONENT usbport LIBS pthread
+            SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/drivers/usb/usbport/guid.c)
+host_c_test(NAME usb.usbport_port_attributes SOURCE t_usbport_port_attributes.c COMPONENT usbport LIBS pthread
+            SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/drivers/usb/usbport/guid.c)
 host_c_test(NAME usb.usbport_endpoint_flags SOURCE t_usbport_endpoint_flags.c COMPONENT usbport)
 host_c_test(NAME usb.usbport_transfer_flags SOURCE t_usbport_transfer_flags.c COMPONENT usbport)
 host_c_test(NAME usb.xhci_transfer_flags SOURCE t_xhci_transfer_flags.c COMPONENT usbxhci)
