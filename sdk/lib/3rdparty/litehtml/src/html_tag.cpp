@@ -233,9 +233,7 @@ namespace litehtml
             m_selection_used_styles.emplace_back(sel, matched);
         };
 
-        const auto apply_selector = [this](const css_selector::ptr& sel) {
-            uint32_t apply = select(*sel, false);
-
+        const auto apply_selector = [this](const css_selector::ptr& sel, uint32_t apply) {
             if(apply != select_no_match)
             {
                 used_selector us(sel, false);
@@ -342,7 +340,7 @@ namespace litehtml
                     }
                     continue;
                 }
-                apply_selector(sel);
+                apply_selector(sel, select(*sel, false));
             }
         } else
         {
@@ -352,11 +350,21 @@ namespace litehtml
                 apply_selection_selector(selectors[index]);
             }
 
-            thread_local selector_lookup::index_vector candidates;
-            lookup.candidates(m_tag, m_id, m_classes, m_attrs, candidates);
-            for(const std::uint32_t index : candidates)
+            if(selector_matches* matches = stylesheet.matches())
             {
-                apply_selector(selectors[index]);
+                for(const auto& found : matches->find(*this))
+                {
+                    const auto& sel = selectors[found.index];
+                    apply_selector(sel, found.again ? select(*sel, false) : found.result);
+                }
+            } else
+            {
+                thread_local selector_lookup::index_vector candidates;
+                lookup.candidates(m_tag, m_id, m_classes, m_attrs, candidates);
+                for(const std::uint32_t index : candidates)
+                {
+                    apply_selector(selectors[index], select(*selectors[index], false));
+                }
             }
         }
 

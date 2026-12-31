@@ -346,6 +346,7 @@ namespace litehtml
                 parsed->rules = std::make_shared<litehtml::css>();
                 parsed->rules->set_cascade_scope(cascade_scope_author);
             }
+            const std::shared_ptr<const litehtml::css> rules = reuse ? kept->rules : parsed->rules;
             // The media lists of the shared rules are templates; share() returns those of this document.
             const size_t own_media_lists = m_media_lists.size();
             for(size_t i = 0; !reuse && i < parsed->sheets.size(); i++)
@@ -375,7 +376,7 @@ namespace litehtml
                         m_container->keep_parsed_stylesheets(parsed);
                     }
                 }
-                for(const auto& list : m_styles.share(reuse ? kept->rules : parsed->rules))
+                for(const auto& list : m_styles.share(rules))
                 {
                     add_media_list(list);
                 }
@@ -406,7 +407,19 @@ namespace litehtml
             {
                 LITEHTML_PERF_SCOPE("parse: apply_parsed_styles");
                 // Apply parsed styles.
+                auto matches = m_container->exchange_selector_matches(nullptr);
+                if(!matches || !matches->made_for(rules))
+                {
+                    matches = std::make_shared<selector_matches>(rules);
+                }
+                matches->begin();
+                m_styles.set_matches(matches);
                 m_root->apply_stylesheet(m_styles);
+                m_styles.set_matches(nullptr);
+                if(!rules->has_import())
+                {
+                    m_container->exchange_selector_matches(matches);
+                }
             }
 
             if(m_user_css)

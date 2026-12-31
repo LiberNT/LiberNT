@@ -494,6 +494,15 @@ Resources::KeepStyleSheets(std::shared_ptr<const litehtml::parsed_stylesheets> P
     ReleaseSRWLockExclusive(&m_Lock);
 }
 
+std::shared_ptr<litehtml::selector_matches>
+Resources::ExchangeMatches(std::shared_ptr<litehtml::selector_matches> Matches)
+{
+    AcquireSRWLockExclusive(&m_Lock);
+    m_Matches.swap(Matches);
+    ReleaseSRWLockExclusive(&m_Lock);
+    return Matches;
+}
+
 bool
 Resources::Fetch(const std::string &Url, std::string &Data)
 {
@@ -1781,6 +1790,12 @@ void
 Container::keep_parsed_stylesheets(const std::shared_ptr<const litehtml::parsed_stylesheets> &Parsed)
 {
     m_Cache->KeepStyleSheets(Parsed);
+}
+
+std::shared_ptr<litehtml::selector_matches>
+Container::exchange_selector_matches(const std::shared_ptr<litehtml::selector_matches> &Matches)
+{
+    return m_Cache->ExchangeMatches(Matches);
 }
 
 void

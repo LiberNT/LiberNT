@@ -21,6 +21,7 @@ static int Failures;
 namespace litehtml
 {
 struct parsed_stylesheets;
+class selector_matches;
 }
 
 class TestContainer : public litehtml::document_container
@@ -804,6 +805,7 @@ struct SheetStore
 {
     std::shared_ptr<const litehtml::parsed_stylesheets> Kept;
     int Colors = 0;
+    std::shared_ptr<litehtml::selector_matches> Matches;
 };
 
 class StoreContainer : public TestContainer
@@ -822,6 +824,10 @@ public:
     }
     std::shared_ptr<const litehtml::parsed_stylesheets> get_parsed_stylesheets() { return Store.Kept; }
     void keep_parsed_stylesheets(const std::shared_ptr<const litehtml::parsed_stylesheets> &Parsed) { Store.Kept = Parsed; }
+    std::shared_ptr<litehtml::selector_matches> exchange_selector_matches(const std::shared_ptr<litehtml::selector_matches> &Matches)
+    {
+        return std::exchange(Store.Matches, Matches);
+    }
     void import_css(std::string &Text, const std::string &, std::string &) override { Text = "#a{height:90px}"; }
     void get_media_features(litehtml::media_features &Media) const override
     {
@@ -900,6 +906,158 @@ TestGeneratedOnce(void)
         }
 }
 
+static size_t
+Looks(const SheetStore &Store)
+{
+    return Store.Matches ? Store.Matches->size() : 0;
+}
+
+/* Only what a change can reach is matched against the rules again */
+static void
+TestMatchesOnce(void)
+{
+#define SHEET "<!DOCTYPE html><style>.on p{height:30px}.box>p.x{color:red}[data-s] i{margin:0}.q+.z{color:red}</style>"
+    static const struct { const char *Page; size_t Looked; } Pages[] = {
+        { "<body class=top><div class=box data-n=1><p>a</p></div><div class=box data-n=2><p>b</p></div>", 5 },
+        { "<body class=top><div class=box data-n=3><p>a</p></div><div class='box new'><p>b</p><p>c</p></div>", 0 },
+        { "<body class=top2><div class=box><p>a</p></div>", 0 },
+        { "<body class=top><div class=box><p>a</p></div><div class='box on'><p>b</p></div>", 1 },
+        { "<body class=top><div class=box><p>a</p><p class=x>b</p></div>", 1 },
+        { "<body class=top><div class=box data-s><p>a</p></div>", 1 },
+        { "<body class=on><div class=box><p>a</p></div>", 2 },
+    };
+    SheetStore Store;
+    StoreContainer Container(Store, 1000);
+    size_t Before = 0;
+
+    for (const auto &Page : Pages)
+    {
+        litehtml::document::ptr Document = Load(Container, std::string(SHEET) + Page.Page);
+        size_t Now = Looks(Store);
+
+        if (&Page == Pages)
+            Before = Now > Page.Looked ? Now - Page.Looked : 0;
+        if (Now != Before + Page.Looked)
+        {
+            printf("%s: %d elements looked up, not %d\n", Page.Page, (int)(Now - Before), (int)Page.Looked);
+            Failures++;
+        }
+        Before = Now;
+    }
+#undef SHEET
+    Store = SheetStore();
+    for (int Height : { 20, 30, 20 })
+    {
+        litehtml::document::ptr Document = Load(Container, std::string("<!DOCTYPE html><style>body{margin:0}:is(.on){height:30px}</style>"
+                                                                       "<div id=a class=") + (Height == 30 ? "on" : "off") + ">a</div>");
+        EXPECT("#a", 0, 0, 1000, Height);
+    }
+}
+
+static void
+Styles(const litehtml::element::ptr &Element, std::string &Text)
+{
+    litehtml::position Box = Element->get_placement();
+    char Line[200];
+
+    snprintf(Line, sizeof(Line), "%s %g,%g,%g,%g", Element->get_tagName(), (double)Box.x, (double)Box.y, (double)Box.width,
+             (double)Box.height);
+    Text += Line;
+    for (const auto &Entry : Element->dump_get_attrs())
+        Text += ";" + std::get<0>(Entry) + "=" + std::get<1>(Entry);
+    Text += "\n";
+    for (const auto &Child : Element->children())
+        Styles(Child, Text);
+}
+
+/* Remembered matches give the same styles as matching every element, which is what adding elements later does */
+static void
+TestSameStyles(void)
+{
+    static const char *const Parts[] = {
+        "div", "p", ".a", ".b", ".c", ".d", "#i", "#j", "[data-x]", "[data-x=\"1\"]", "[data-x^=\"2\"]", "[class~=a]", "*",
+        "p.a", ".a.b", ".c:first-child", ".a:last-child", "p:nth-child(2n+1)", ":is(.b)", ":where(.c)", ":is(.a,#i)",
+        ":not(.a)", ":not([data-x])", "div:empty", ".b:has(.c)", ".d:has(+p)", "p:only-child", "div:is(.d)",
+    };
+    static const char *const Joins[] = { " ", ">", "+", "~", " " };
+    static const char *const Attributes[] = { "", " data-x=1", " data-x=22", " data-x", " data-y=1", " id=i", " id=j" };
+    unsigned Seed = 12345;
+    auto Random = [&Seed](unsigned Limit)
+    {
+        Seed = Seed * 1103515245 + 12345;
+        return (Seed >> 16) % Limit;
+    };
+
+    for (int Sheet = 0; Sheet < 10; Sheet++)
+    {
+        std::string Rules;
+        SheetStore Store;
+        StoreContainer Kept(Store, 1000);
+        std::vector<std::string> Nodes(60);
+        std::vector<int> Ups(Nodes.size());
+
+        for (int Rule = 0; Rule < 60; Rule++)
+        {
+            static const char *const Names[] = { "margin-left", "height", "width", "padding-top" };
+            std::string Selector = Parts[Random(std::size(Parts))];
+
+            for (unsigned Left = Random(3); Left > 0; Left--)
+                Selector += std::string(Joins[Random(std::size(Joins))]) + Parts[Random(std::size(Parts))];
+            if (Random(8) == 0)
+                Selector += "::before{content:'x'}" + Selector + "::before";
+            Rules += Selector + "{" + Names[Random(std::size(Names))] + ":" + std::to_string(Random(90)) + "px}\n";
+            if (Random(10) == 0)
+                Rules += "@media (max-width:" + std::to_string(500 + Random(1000)) + "px){.a " + Parts[Random(std::size(Parts))] +
+                         "{height:7px}}\n";
+        }
+        auto Change = [&](size_t Index)
+        {
+            std::string Classes;
+
+            for (const char *Name : { "a", "b", "c", "d", "e" })
+                if (Random(4) == 0)
+                    Classes += std::string(" ") + Name;
+            Nodes[Index] = " class='" + Classes + "'" + Attributes[Random(std::size(Attributes))];
+        };
+        for (size_t Index = 0; Index < Nodes.size(); Index++)
+        {
+            Change(Index);
+            Ups[Index] = (int)Random(4);
+        }
+        for (int Round = 0; Round < 12; Round++)
+        {
+            std::string Head = "<!DOCTYPE html><style>" + Rules + "</style><body>", Page = "<main>", Expected, Found;
+            int Depth = 0;
+
+            for (size_t Index = 0; Index < Nodes.size(); Index++)
+            {
+                for (int Up = Ups[Index]; Up > 1 && Depth > 0; Up--, Depth--)
+                    Page += "</div>";
+                if (Index % 3 == 0)
+                    Page += "<p" + Nodes[Index] + ">t</p>";
+                else
+                    Page += "<div" + Nodes[Index] + ">", Depth++;
+            }
+            TestContainer Fresh;
+            litehtml::document::ptr Plain = Load(Fresh, Head);
+            Plain->append_children_from_string(*Find(Plain, "body"), Page.c_str(), false);
+            Plain->render(1000);
+            Styles(Plain->root(), Expected);
+            Styles(Load(Kept, Head + Page)->root(), Found);
+            if (Expected != Found)
+            {
+                printf("sheet %d round %d: the styles differ\n", Sheet, Round);
+                Failures++;
+                break;
+            }
+            Change(Random((unsigned)Nodes.size()));
+            Ups[Random((unsigned)Ups.size())] = (int)Random(4);
+        }
+        if (Looks(Store) == 0)
+            Fail(__LINE__, "nothing was remembered");
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -942,6 +1100,8 @@ main(int argc, char **argv)
     TestStyleMedia();
     TestSharedSheets();
     TestGeneratedOnce();
+    TestMatchesOnce();
+    TestSameStyles();
     printf("lntweb.layout: %d failures\n", Failures);
     return Failures ? 1 : 0;
 }

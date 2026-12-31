@@ -4,8 +4,11 @@
 #include <cassert>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
+#include <vector>
 
 #include "css_selector.h"
 #include "css_tokenizer.h"
@@ -139,6 +142,72 @@ namespace litehtml
         bool         m_built = false;
     };
 
+    class css;
+    class html_tag;
+
+    // Remembers which selectors of a sorted stylesheet match an element. The answer only depends on the element and
+    // its ancestors, and only on those of their classes, ids and attributes that a selector mentions, so it is the
+    // same for every element that looks the same to the stylesheet, also in a later document. Selectors with a
+    // sibling combinator are only remembered as candidates. Not for use by two threads at the same time.
+    class selector_matches
+    {
+      public:
+        struct match
+        {
+            std::uint32_t index  = 0;     // position in css::selectors()
+            int           result = 0;     // what html_tag::select() returned without pseudo-classes
+            bool          again  = false; // depends on siblings, has to be selected again
+        };
+        using match_vector = std::vector<match>;
+
+        explicit selector_matches(std::shared_ptr<const css> rules);
+
+        bool made_for(const std::shared_ptr<const css>& rules) const
+        {
+            return m_rules == rules;
+        }
+
+        // Has to be called before the elements of another document are looked up.
+        void begin();
+
+        // The matches in cascade order. The reference is valid until the next call of begin().
+        const match_vector& find(html_tag& el);
+
+        // Number of different elements looked up so far.
+        std::size_t size() const
+        {
+            return m_matches.size();
+        }
+
+      private:
+        struct mentioned
+        {
+            std::unordered_set<string_id, string_id_hash> ids;
+            std::unordered_set<string_id, string_id_hash> classes;
+            std::unordered_set<std::string>               attributes;
+
+            void add(const css_element_selector& selector);
+        };
+
+        struct step
+        {
+            const html_tag* el;
+            std::uint32_t   node;
+        };
+
+        void          make_key(std::uint32_t parent, const html_tag& el, const mentioned& names);
+        std::uint32_t find_node(const html_tag* el);
+
+        std::shared_ptr<const css>                     m_rules;
+        mentioned                                      m_own;       // names in the right-most compound selectors
+        mentioned                                      m_ancestors; // names in all other compound selectors
+        std::vector<bool>                              m_siblings;  // selectors with a sibling combinator
+        std::unordered_map<std::string, std::uint32_t> m_nodes;
+        std::unordered_map<std::string, match_vector>  m_matches;
+        std::vector<step>                              m_path;
+        std::string                                    m_key;
+    };
+
     class css
     {
         css_selector::vector m_selectors;
@@ -152,6 +221,7 @@ namespace litehtml
         // Set when the rules were taken over from another stylesheet, which then owns the layers and the lookup.
         std::shared_ptr<const css> m_origin;
         bool                       m_has_import = false;
+        std::shared_ptr<selector_matches> m_matches;
 
       public:
         const css_selector::vector& selectors() const
@@ -162,6 +232,17 @@ namespace litehtml
         const selector_lookup& lookup() const
         {
             return m_origin ? m_origin->m_lookup : m_lookup;
+        }
+
+        // Matches of the shared rules, only set while they are applied to a whole document.
+        void set_matches(const std::shared_ptr<selector_matches>& matches)
+        {
+            m_matches = matches;
+        }
+
+        selector_matches* matches() const
+        {
+            return m_matches.get();
         }
 
         bool has_import() const

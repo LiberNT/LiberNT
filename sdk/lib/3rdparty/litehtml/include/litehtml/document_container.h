@@ -20,6 +20,7 @@
 namespace litehtml
 {
     struct parsed_stylesheets;
+    class selector_matches;
 
     struct list_marker
     {
@@ -202,6 +203,13 @@ namespace litehtml
             return nullptr;
         }
         virtual void keep_parsed_stylesheets(const std::shared_ptr<const parsed_stylesheets>& /*parsed*/) {}
+        // Keeps the matches of these stylesheets and returns the ones kept before. A document takes them away
+        // while it uses them, so that no other document does at the same time.
+        virtual std::shared_ptr<selector_matches> exchange_selector_matches(
+            const std::shared_ptr<selector_matches>& /*matches*/)
+        {
+            return nullptr;
+        }
         virtual void get_viewport(litehtml::position& viewport) const                                 = 0;
         virtual litehtml::element::ptr create_element(const char* tag_name, const litehtml::string_map& attributes,
                                                       const std::shared_ptr<litehtml::document>& doc) = 0;

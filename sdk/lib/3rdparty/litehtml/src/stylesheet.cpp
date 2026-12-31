@@ -1,5 +1,6 @@
 #include "html.h"
 #include "stylesheet.h"
+#include "html_tag.h"
 #include "css_parser.h"
 #include "document.h"
 #include "document_container.h"
@@ -719,6 +720,160 @@ namespace litehtml
         {
             std::sort(out.begin(), out.end());
         }
+    }
+
+    void selector_matches::mentioned::add(const css_element_selector& selector)
+    {
+        for(const auto& attr : selector.m_attrs)
+        {
+            if(attr.type == select_id)
+            {
+                ids.insert(attr.name);
+            } else if(attr.type == select_class)
+            {
+                classes.insert(attr.name);
+            } else if(attr.type == select_attr)
+            {
+                attributes.insert(_s(attr.name));
+            } else if(attr.type == select_pseudo_class)
+            {
+                // selector_lookup also uses the names inside :is() and :where()
+                for(const auto& nested : attr.selector_list)
+                {
+                    add(nested->m_right);
+                }
+            }
+        }
+    }
+
+    selector_matches::selector_matches(std::shared_ptr<const css> rules) :
+        m_rules(std::move(rules))
+    {
+        assert(m_rules && m_rules->lookup().built());
+        m_siblings.reserve(m_rules->selectors().size());
+        for(const auto& selector : m_rules->selectors())
+        {
+            bool siblings = false;
+            m_own.add(selector->m_right);
+            for(const css_selector* part = selector.get(); part->m_left; part = part->m_left.get())
+            {
+                siblings = siblings || part->m_combinator == combinator_adjacent_sibling ||
+                           part->m_combinator == combinator_general_sibling;
+                m_ancestors.add(part->m_left->m_right);
+            }
+            m_siblings.push_back(siblings);
+        }
+    }
+
+    void selector_matches::begin()
+    {
+        constexpr std::size_t limit = 50000;
+
+        m_path.clear();
+        if(m_nodes.size() > limit || m_matches.size() > limit)
+        {
+            m_nodes.clear();
+            m_matches.clear();
+        }
+    }
+
+    void selector_matches::make_key(std::uint32_t parent, const html_tag& el, const mentioned& names)
+    {
+        const auto add = [this](std::uint32_t value) {
+            for(int shift = 0; shift < 32; shift += 8)
+            {
+                m_key.push_back(static_cast<char>(value >> shift));
+            }
+        };
+        const auto add_text = [&](const std::string& text) {
+            add(static_cast<std::uint32_t>(text.size()));
+            m_key += text;
+        };
+
+        m_key.clear();
+        add(parent);
+        add(static_cast<std::uint32_t>(el.tag()));
+        add(static_cast<std::uint32_t>(names.ids.count(el.id()) ? el.id() : empty_id));
+        for(const string_id cls : el.classes())
+        {
+            if(names.classes.count(cls))
+            {
+                m_key.push_back('.');
+                add(static_cast<std::uint32_t>(cls));
+            }
+        }
+        if(!names.attributes.empty())
+        {
+            for(const auto& attribute : el.attributes())
+            {
+                if(names.attributes.count(attribute.first))
+                {
+                    m_key.push_back('=');
+                    add_text(attribute.first);
+                    add_text(attribute.second);
+                }
+            }
+        }
+    }
+
+    // Node 0 stands for the missing parent of the root element.
+    std::uint32_t selector_matches::find_node(const html_tag* el)
+    {
+        if(!el)
+        {
+            return 0;
+        }
+
+        const element::ptr parent = el->parent();
+        const auto         enter  = [this](const html_tag* step_el) {
+            make_key(m_path.empty() ? 0 : m_path.back().node, *step_el, m_ancestors);
+            const auto found = m_nodes.emplace(m_key, static_cast<std::uint32_t>(m_nodes.size() + 1)).first;
+            m_path.push_back({step_el, found->second});
+        };
+        while(!m_path.empty() && m_path.back().el != el && m_path.back().el != parent.get())
+        {
+            m_path.pop_back();
+        }
+        if(m_path.empty())
+        {
+            std::vector<const html_tag*> chain;
+            for(element::ptr up = parent; up; up = up->parent())
+            {
+                const auto* tag = dynamic_cast<const html_tag*>(up.get());
+                assert(tag);
+                chain.push_back(tag);
+            }
+            std::for_each(chain.rbegin(), chain.rend(), enter);
+        }
+        if(m_path.empty() || m_path.back().el != el)
+        {
+            enter(el);
+        }
+        return m_path.back().node;
+    }
+
+    const selector_matches::match_vector& selector_matches::find(html_tag& el)
+    {
+        const element::ptr parent = el.parent();
+
+        make_key(find_node(dynamic_cast<const html_tag*>(parent.get())), el, m_own);
+        const auto [found, added] = m_matches.try_emplace(m_key);
+        if(added)
+        {
+            selector_lookup::index_vector candidates;
+            m_rules->lookup().candidates(el.tag(), el.id(), el.classes(), el.attributes(), candidates);
+            for(const std::uint32_t index : candidates)
+            {
+                const css_selector& selector = *m_rules->selectors()[index];
+                const bool          again    = m_siblings[index];
+                const int           result   = again ? el.select(selector.m_right, false) : el.select(selector, false);
+                if(result != select_no_match)
+                {
+                    found->second.push_back({index, result, again});
+                }
+            }
+        }
+        return found->second;
     }
 
 } // namespace litehtml
