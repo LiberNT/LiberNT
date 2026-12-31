@@ -434,7 +434,7 @@ W32kReadCursorState(
     if (W32Thread == NULL)
         return FALSE;
     W32kEnterUserShared();
-    Result = W32Thread->Desktop != NULL && W32Thread->Desktop == W32kGetInputDesktop();
+    Result = W32kHasWindowStationAccess(WINSTA_READATTRIBUTES) && W32Thread->Desktop != NULL && W32Thread->Desktop == W32kGetInputDesktop();
     if (Result)
         W32kGetCursorState(Flags, Cursor, Position);
     W32kLeaveUser();
@@ -450,7 +450,6 @@ NtUserGetCursorInfo(
 {
     CURSORINFO Info;
     DWORD Size;
-    BOOLEAN Allowed;
 
     _SEH2_TRY
     {
@@ -469,14 +468,6 @@ NtUserGetCursorInfo(
         return FALSE;
     }
 
-    W32kEnterUserShared();
-    Allowed = W32kHasWindowStationAccess(WINSTA_READATTRIBUTES);
-    W32kLeaveUser();
-    if (!Allowed)
-    {
-        W32kSetLastError(ERROR_ACCESS_DENIED);
-        return FALSE;
-    }
     RtlZeroMemory(&Info, sizeof(Info));
     if (!W32kReadCursorState(&Info.flags, (PHANDLE)&Info.hCursor, &Info.ptScreenPos))
         return FALSE;
@@ -505,7 +496,6 @@ NtUserGetCursorPos(
     POINT Position;
     HANDLE Cursor;
     ULONG Flags;
-    BOOLEAN Allowed;
 
     /* FIXME: the values of Mode are not measured; the position is always the one the cursor state keeps */
     UNREFERENCED_PARAMETER(Mode);
@@ -519,15 +509,7 @@ NtUserGetCursorPos(
         _SEH2_YIELD(return FALSE);
     }
     _SEH2_END;
-    W32kEnterUserShared();
-    Allowed = W32kHasWindowStationAccess(WINSTA_READATTRIBUTES) && W32kIsOnInputDesktop();
-    W32kLeaveUser();
-    if (!Allowed)
-    {
-        /* FIXME: the last error of a refused caller stands in until measured */
-        W32kSetLastError(ERROR_ACCESS_DENIED);
-        return FALSE;
-    }
+    /* FIXME: the last error of a refused caller stands in until measured */
     if (!W32kReadCursorState(&Flags, &Cursor, &Position))
         return FALSE;
     _SEH2_TRY

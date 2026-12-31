@@ -1424,6 +1424,10 @@ static HICON CURSORICON_Load(HINSTANCE hInstance, LPCWSTR name,
     /* don't cache 16-bit instances (FIXME: should never get 16-bit instances in the first place) */
     if ((ULONG_PTR)hInstance >> 16 == 0) loadflags &= ~LR_SHARED;
 
+    /* A shared image outlives the data file it came from */
+    if ((loadflags & LR_SHARED) && (hIcon = find_loaded_icon( hInstance, name, width, height, fCursor, loadflags )))
+        return hIcon;
+
     /* Get directory resource ID */
 
     if (!(hRsrc = FindResourceW( hInstance, name,
@@ -1432,15 +1436,7 @@ static HICON CURSORICON_Load(HINSTANCE hInstance, LPCWSTR name,
         /* try animated resource */
         if (!(hRsrc = FindResourceW( hInstance, name,
                                     (LPWSTR)(fCursor ? RT_ANICURSOR : RT_ANIICON) )))
-        {
-            /* A shared image outlives the data file it came from */
-            if ((loadflags & LR_SHARED) && ((ULONG_PTR)hInstance & 3))
-                return find_loaded_icon( hInstance, name, width, height, fCursor, loadflags );
             return 0;
-        }
-        if ((loadflags & LR_SHARED) &&
-            (hIcon = find_loaded_icon( hInstance, name, width, height, fCursor, loadflags )))
-            return hIcon;
         if (!(handle = LoadResource( hInstance, hRsrc ))) return 0;
         bits = LockResource( handle );
         return CURSORICON_CreateIconFromANI( bits, SizeofResource( hInstance, hRsrc ), hInstance, name, hRsrc,
@@ -1461,9 +1457,6 @@ static HICON CURSORICON_Load(HINSTANCE hInstance, LPCWSTR name,
 
     if (!(hRsrc = FindResourceW(hInstance,MAKEINTRESOURCEW(wResId),
                                 (LPWSTR)(fCursor ? RT_CURSOR : RT_ICON) ))) return 0;
-
-    if ((loadflags & LR_SHARED) && (hIcon = find_loaded_icon( hInstance, name, width, height, fCursor, loadflags )))
-        return hIcon;
 
     if (!(handle = LoadResource( hInstance, hRsrc ))) return 0;
     size = SizeofResource( hInstance, hRsrc );
