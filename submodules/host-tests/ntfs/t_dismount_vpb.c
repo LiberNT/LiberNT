@@ -54,6 +54,7 @@ VOID NtfsRemoveOpenLink(PVolumeContextBlock VolCB, PFileContextBlock FileCB) { }
 VOID NtfsUsnFinishClose(PVolumeContextBlock VolCB, PFileContextBlock FileCB, PVOID Captured) { }
 VOID NtfsUsnCleanupVolumeOpen(PVolumeContextBlock VolCB, PFILE_OBJECT FileObject) { }
 VOID NtfsUsnDismountVolume(PVolumeContextBlock VolCB) { Dismounts++; }
+VOID NtfsDiskReleaseKm(PDEVICE_OBJECT DeviceObject) { }
 
 BOOLEAN NtfsVolumeIsReadOnly(PNtfsVolume Disk) { return FALSE; }
 UINT8 NtfsVolumeGetSectorsPerCluster(PNtfsVolume Disk) { return 8; }
