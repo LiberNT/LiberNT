@@ -338,6 +338,42 @@ ChpepNtProtectVirtualMemory(HANDLE ProcessHandle,
     return Status;
 }
 
+static
+NTSTATUS
+ChpepFinishViewMapping(HANDLE ProcessHandle,
+                       PVOID BaseAddress,
+                       SIZE_T ViewSize,
+                       ULONG AllocationType,
+                       ULONG Protect,
+                       NTSTATUS Status)
+{
+    PVOID CallbackToken;
+    NTSTATUS NotifyStatus;
+
+    NotifyStatus = LdrpArchApplyImageView(BaseAddress);
+    if (!NT_SUCCESS(NotifyStatus))
+    {
+        ZwUnmapViewOfSection(ProcessHandle, BaseAddress);
+        return NotifyStatus;
+    }
+
+    CallbackToken = ChpeEnterEmulatorCallback();
+    if (!CallbackToken)
+        return Status;
+
+    NotifyStatus = ChpeNotifyMapViewOfSection(NULL, BaseAddress, NULL, ViewSize, AllocationType, Protect);
+    if (!NT_SUCCESS(NotifyStatus))
+    {
+        ChpeNotifyUnmapViewOfSection(BaseAddress, FALSE, 0);
+        Status = ZwUnmapViewOfSection(ProcessHandle, BaseAddress);
+        ChpeNotifyUnmapViewOfSection(BaseAddress, TRUE, Status);
+        Status = NotifyStatus;
+    }
+
+    ChpeLeaveEmulatorCallback(CallbackToken);
+    return Status;
+}
+
 /*
  * @implemented
  */
@@ -355,9 +391,7 @@ ChpepNtMapViewOfSection(HANDLE SectionHandle,
                         ULONG AllocationType,
                         ULONG Protect)
 {
-    PVOID CallbackToken;
     NTSTATUS Status;
-    NTSTATUS NotifyStatus;
     BOOLEAN IsCurrent = ChpeIsCurrentProcessHandle(ProcessHandle);
 
     Status = ZwMapViewOfSection(SectionHandle, ProcessHandle, BaseAddress, ZeroBits, CommitSize, SectionOffset, ViewSize, InheritDisposition, AllocationType, Protect);
@@ -365,28 +399,34 @@ ChpepNtMapViewOfSection(HANDLE SectionHandle,
     if (!IsCurrent || !NT_SUCCESS(Status))
         return Status;
 
-    NotifyStatus = LdrpArchApplyImageView(*BaseAddress);
-    if (!NT_SUCCESS(NotifyStatus))
-    {
-        ZwUnmapViewOfSection(ProcessHandle, *BaseAddress);
-        return NotifyStatus;
-    }
+    return ChpepFinishViewMapping(ProcessHandle, *BaseAddress, ViewSize ? *ViewSize : 0, AllocationType, Protect, Status);
+}
 
-    CallbackToken = ChpeEnterEmulatorCallback();
-    if (!CallbackToken)
+/*
+ * @implemented
+ */
+static
+NTSTATUS
+NTAPI
+ChpepNtMapViewOfSectionEx(HANDLE SectionHandle,
+                          HANDLE ProcessHandle,
+                          PVOID *BaseAddress,
+                          PLARGE_INTEGER SectionOffset,
+                          PSIZE_T ViewSize,
+                          ULONG AllocationType,
+                          ULONG Protect,
+                          PMEM_EXTENDED_PARAMETER ExtendedParameters,
+                          ULONG ExtendedParameterCount)
+{
+    NTSTATUS Status;
+    BOOLEAN IsCurrent = ChpeIsCurrentProcessHandle(ProcessHandle);
+
+    Status = ZwMapViewOfSectionEx(SectionHandle, ProcessHandle, BaseAddress, SectionOffset, ViewSize, AllocationType, Protect, ExtendedParameters, ExtendedParameterCount);
+
+    if (!IsCurrent || !NT_SUCCESS(Status))
         return Status;
 
-    NotifyStatus = ChpeNotifyMapViewOfSection(NULL, *BaseAddress, NULL, ViewSize ? *ViewSize : 0, AllocationType, Protect);
-    if (!NT_SUCCESS(NotifyStatus))
-    {
-        ChpeNotifyUnmapViewOfSection(*BaseAddress, FALSE, 0);
-        Status = ZwUnmapViewOfSection(ProcessHandle, *BaseAddress);
-        ChpeNotifyUnmapViewOfSection(*BaseAddress, TRUE, Status);
-        Status = NotifyStatus;
-    }
-
-    ChpeLeaveEmulatorCallback(CallbackToken);
-    return Status;
+    return ChpepFinishViewMapping(ProcessHandle, *BaseAddress, ViewSize ? *ViewSize : 0, AllocationType, Protect, Status);
 }
 
 /*
@@ -409,6 +449,31 @@ ChpepNtUnmapViewOfSection(HANDLE ProcessHandle, PVOID BaseAddress)
 
     ChpeNotifyUnmapViewOfSection(BaseAddress, FALSE, 0);
     Status = ZwUnmapViewOfSection(ProcessHandle, BaseAddress);
+    ChpeNotifyUnmapViewOfSection(BaseAddress, TRUE, Status);
+    ChpeLeaveEmulatorCallback(CallbackToken);
+    return Status;
+}
+
+/*
+ * @implemented
+ */
+static
+NTSTATUS
+NTAPI
+ChpepNtUnmapViewOfSectionEx(HANDLE ProcessHandle, PVOID BaseAddress, ULONG Flags)
+{
+    PVOID CallbackToken;
+    NTSTATUS Status;
+
+    if (!ChpeIsCurrentProcessHandle(ProcessHandle))
+        return ZwUnmapViewOfSectionEx(ProcessHandle, BaseAddress, Flags);
+
+    CallbackToken = ChpeEnterEmulatorCallback();
+    if (!CallbackToken)
+        return ZwUnmapViewOfSectionEx(ProcessHandle, BaseAddress, Flags);
+
+    ChpeNotifyUnmapViewOfSection(BaseAddress, FALSE, 0);
+    Status = ZwUnmapViewOfSectionEx(ProcessHandle, BaseAddress, Flags);
     ChpeNotifyUnmapViewOfSection(BaseAddress, TRUE, Status);
     ChpeLeaveEmulatorCallback(CallbackToken);
     return Status;
@@ -608,7 +673,9 @@ ChpeInitializeSyscallWrappers(VOID)
         {(PVOID)NtFreeVirtualMemory, (PVOID)ChpepNtFreeVirtualMemory},
         {(PVOID)NtProtectVirtualMemory, (PVOID)ChpepNtProtectVirtualMemory},
         {(PVOID)NtMapViewOfSection, (PVOID)ChpepNtMapViewOfSection},
+        {(PVOID)NtMapViewOfSectionEx, (PVOID)ChpepNtMapViewOfSectionEx},
         {(PVOID)NtUnmapViewOfSection, (PVOID)ChpepNtUnmapViewOfSection},
+        {(PVOID)NtUnmapViewOfSectionEx, (PVOID)ChpepNtUnmapViewOfSectionEx},
         {(PVOID)NtFlushInstructionCache, (PVOID)ChpepNtFlushInstructionCache},
         {(PVOID)NtReadFile, (PVOID)ChpepNtReadFile},
         {(PVOID)NtQuerySystemInformation, (PVOID)ChpepNtQuerySystemInformation},
