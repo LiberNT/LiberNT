@@ -13,6 +13,7 @@
 #include <stdint.h>
 
 void __remainder_piby2(double x, double *r, double *rr, int *region);
+void crt_raise_x87_denormal(double x);
 
 #if defined(_MSC_VER) && !defined(sin)
 #pragma function(sin)
@@ -39,6 +40,47 @@ static __inline double TrigClearLowWord(double x)
     t.d = x;
     t.u &= 0xffffffff00000000ULL;
     return t.d;
+}
+
+/* Keep the measured tiny-input flag operations even though the results are exact. */
+static void TrigRaiseInexact(void)
+{
+    volatile double one = 1.0;
+    volatile double three = 3.0;
+    volatile double inexact = one / three;
+
+    (void)inexact;
+}
+
+static void TrigRaiseTinyInputFlags(double x, int raise_underflow)
+{
+    TRIG_DBL bits;
+    uint32_t ix;
+
+    bits.d = x;
+    bits.u &= 0x7fffffffffffffffULL;
+    if (bits.u == 0)
+        return;
+    ix = (uint32_t)(bits.u >> 32);
+    if (ix < 0x00100000)
+    {
+        volatile double input = x;
+
+        crt_raise_x87_denormal(x);
+        if (raise_underflow)
+        {
+            volatile double underflow = input * input;
+            (void)underflow;
+        }
+        else
+        {
+            volatile double denormal = input + 0.0;
+            (void)denormal;
+            TrigRaiseInexact();
+        }
+        return;
+    }
+    TrigRaiseInexact();
 }
 
 static const double
@@ -252,7 +294,10 @@ double sin(double x)
     if (ix <= 0x3fe921fb)
     {
         if (ix < 0x3e500000)
+        {
+            TrigRaiseTinyInputFlags(x, 1);
             return x;
+        }
         return TrigKernelSin(x, 0.0, 0);
     }
     if (ix >= 0x7ff00000)
@@ -277,7 +322,10 @@ double cos(double x)
     if (ix <= 0x3fe921fb)
     {
         if (ix < 0x3e46a09e)
+        {
+            TrigRaiseTinyInputFlags(x, 0);
             return 1.0;
+        }
         return TrigKernelCos(x, 0.0);
     }
     if (ix >= 0x7ff00000)
@@ -302,7 +350,10 @@ double tan(double x)
     if (ix <= 0x3fe921fb)
     {
         if (ix < 0x3e400000)
+        {
+            TrigRaiseTinyInputFlags(x, 1);
             return x;
+        }
         return TrigKernelTan(x, 0.0, 0);
     }
     if (ix >= 0x7ff00000)

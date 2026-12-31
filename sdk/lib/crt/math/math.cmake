@@ -114,6 +114,7 @@ if(ARCH STREQUAL "i386")
         math/i386/sin_asm.s
         math/i386/sqrt_asm.s
         math/i386/statfp87_asm.s
+        math/i386/x87denormal_asm.s
         math/i386/tan_asm.s
     )
     list(APPEND CRT_MATH_ASM_SOURCE
@@ -242,6 +243,7 @@ else()
         math/log10.c
         math/pow.c
         math/libm_sse2/remainder_piby2.c
+        math/generic/x87denormal.c
         math/round.c
         math/roundf.c
         math/sqrt.c

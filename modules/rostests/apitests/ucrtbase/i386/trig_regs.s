@@ -25,4 +25,21 @@ _mxcsr_bits:
     pop     ebp
     ret
 
+PUBLIC _x87_clear_status
+_x87_clear_status:
+    fnclex
+    ret
+
+PUBLIC _mxcsr_clear_status
+_mxcsr_clear_status:
+    push    ebp
+    mov     ebp, esp
+    sub     esp, 4
+    stmxcsr [ebp-4]
+    and     dword ptr [ebp-4], HEX(ffffffc0)
+    ldmxcsr [ebp-4]
+    mov     esp, ebp
+    pop     ebp
+    ret
+
 END
