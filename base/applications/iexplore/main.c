@@ -737,6 +737,13 @@ SetSecurity(PCWSTR Url)
 }
 
 static void
+ShowAddress(PCWSTR Url)
+{
+    if (!SendMessageW(AddressBox, EM_GETMODIFY, 0, 0))
+        SetWindowTextW(AddressBox, _wcsicmp(Url, L"about:blank") ? Url : L"");
+}
+
+static void
 Stop(void)
 {
     if (!Loading)
@@ -855,7 +862,7 @@ ShowResponse(WB_RESPONSE *Response)
     SetLoading(FALSE);
     if (Response->Save)
     {
-        SetWindowTextW(AddressBox, CurrentUrl);
+        ShowAddress(CurrentUrl);
         SetStatus(IDS_SAVE_FAILED, NULL);
         return;
     }
@@ -941,7 +948,7 @@ ShowResponse(WB_RESPONSE *Response)
 
     StringCchCopyW(CurrentUrl, ARRAYSIZE(CurrentUrl), Shown);
     SetSecurity(CurrentUrl);
-    SetWindowTextW(AddressBox, CurrentUrl);
+    ShowAddress(CurrentUrl);
     if (Response->Push)
         PushHistory(CurrentUrl);
     else if (HistoryIndex >= 0 && HistoryIndex < HistoryCount && wcscmp(History[HistoryIndex], CurrentUrl))
@@ -1079,6 +1086,8 @@ Navigate(PCWSTR Url, const char *Body, SIZE_T BodyLength, PCWSTR ContentType, BO
 {
     WB_REQUEST *Request;
 
+    if (GetFocus() != AddressBox)
+        SendMessageW(AddressBox, EM_SETMODIFY, FALSE, 0);
     if (!_wcsicmp(Url, L"about:blank"))
     {
         InterlockedIncrement(&NavigationSequence);
@@ -1087,7 +1096,7 @@ Navigate(PCWSTR Url, const char *Body, SIZE_T BodyLength, PCWSTR ContentType, BO
         SetSecurity(L"");
         ShowStart();
         StringCchCopyW(CurrentUrl, ARRAYSIZE(CurrentUrl), L"about:blank");
-        SetWindowTextW(AddressBox, L"");
+        ShowAddress(CurrentUrl);
         if (Push)
             PushHistory(CurrentUrl);
         UpdateButtons();
@@ -1127,7 +1136,7 @@ Navigate(PCWSTR Url, const char *Body, SIZE_T BodyLength, PCWSTR ContentType, BO
     if (!Request->Url || !Request->Method || (Body && !Request->Body))
         goto Failed;
 
-    SetWindowTextW(AddressBox, Url);
+    ShowAddress(Url);
     if (StartRequest(Request))
         return;
 
@@ -1179,6 +1188,7 @@ GoToAddress(void)
     if (!Text)
         return;
     GetWindowTextW(AddressBox, Text, Length + 1);
+    SendMessageW(AddressBox, EM_SETMODIFY, FALSE, 0);
     Utf8 = WideToUtf8(Text);
     if (Utf8)
         GoTo(Utf8);
@@ -2139,7 +2149,7 @@ MainProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
             if (Download->Sequence == NavigationSequence)
             {
                 SetLoading(FALSE);
-                SetWindowTextW(AddressBox, _wcsicmp(CurrentUrl, L"about:blank") ? CurrentUrl : L"");
+                ShowAddress(CurrentUrl);
                 SetStatus(IDS_DONE, NULL);
             }
             DownloadStarted(Download);
