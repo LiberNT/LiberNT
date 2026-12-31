@@ -1257,6 +1257,7 @@ RxConstructSrvCall(
     IN PSRV_CALL SrvCall,
     OUT PLOCK_HOLDING_STATE LockHoldingState)
 {
+    BOOLEAN Async;
     NTSTATUS Status;
     PRX_PREFIX_TABLE PrefixTable;
     PRDBSS_DEVICE_OBJECT RxDeviceObject;
@@ -1302,7 +1303,8 @@ RxConstructSrvCall(
     RxReferenceSrvCall(SrvCall);
 
     /* If we're async, we'll post, otherwise, we'll have to wait for completion */
-    if (BooleanFlagOn(RxContext->Flags, RX_CONTEXT_FLAG_ASYNC_OPERATION))
+    Async = BooleanFlagOn(RxContext->Flags, RX_CONTEXT_FLAG_ASYNC_OPERATION);
+    if (Async)
     {
         ASSERT(Irp == RxContext->CurrentIrp);
         RxPrePostIrp(RxContext, Irp);
@@ -1330,7 +1332,7 @@ RxConstructSrvCall(
     ASSERT(Status == STATUS_PENDING);
 
     /* No async, start completion */
-    if (!BooleanFlagOn(RxContext->Flags, RX_CONTEXT_FLAG_ASYNC_OPERATION))
+    if (!Async)
     {
         KeWaitForSingleObject(&Calldown->FinishEvent, Executive, KernelMode, FALSE, NULL);
 
