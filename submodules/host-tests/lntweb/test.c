@@ -1026,6 +1026,26 @@ TestSvgContent(const char *Library, size_t LibraryLength, const char *Bootstrap,
     Close(Runtime, Context);
 }
 
+/* The markup parser of the view moves text out of a noscript in the head, where the style that hides it no longer applies */
+static void
+TestNoScript(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char *Html;
+
+    LoadPage(Runtime, Context, "<!DOCTYPE html><html><head><noscript><meta name=a><style>b{}</style></noscript></head>"
+                               "<body><noscript id=n><p>off</p></noscript><p>on</p></body></html>",
+             "https://portal.example/start", true);
+    Html = Query(Context, "__lntSerialize()");
+    CHECK(!strstr(Html, "b{}") && !strstr(Html, "off") && strstr(Html, "on</p>"), "noscript is not drawn: %s", Html);
+    free(Html);
+    Html = Query(Context, "document.getElementById('n').textContent");
+    CHECK(strcmp(Html, "<p>off</p>") == 0, "the page still reads it: %s", Html);
+    free(Html);
+    Close(Runtime, Context);
+}
+
 static void
 TestBrowserPage(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
@@ -1784,6 +1804,7 @@ main(int argc, char **argv)
     TestApi(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestHash(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestSvgContent(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestNoScript(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestTokens(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestBrowserPage(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestBrowserEvents(Library, LibraryLength, Bootstrap, BootstrapLength);
