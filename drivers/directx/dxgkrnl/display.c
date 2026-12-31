@@ -5722,6 +5722,7 @@ DxgkpPointerBridgeSupported(
     UCHAR CapsBuffer[DXGKP_DRIVERCAPS_QUERY_SIZE];
     PDXGK_DRIVERCAPS Caps = (PDXGK_DRIVERCAPS)CapsBuffer;
     BOOLEAN Supported;
+    LONG Changes;
     NTSTATUS Status;
 
     if (Adapter == NULL || Adapter->MiniportContext == NULL)
@@ -5734,6 +5735,7 @@ DxgkpPointerBridgeSupported(
     if (InterlockedCompareExchange(&Adapter->PointerCapsQueried, 0, 0))
         return Adapter->PointerHwSupported;
 
+    Changes = ReadAcquire(&Adapter->PointerCapsChanges);
     Status = DxgkpGetDriverCaps(Adapter, Caps);
     Supported = NT_SUCCESS(Status) &&
                 DXGK_CB(Adapter, DxgkDdiSetPointerShape) != NULL &&
@@ -5753,6 +5755,9 @@ DxgkpPointerBridgeSupported(
     }
     Adapter->PointerHwSupported = Supported;
     InterlockedExchange(&Adapter->PointerCapsQueried, TRUE);
+    /* The driver may have reported a change after it gave this answer: the next question asks it again */
+    if (ReadAcquire(&Adapter->PointerCapsChanges) != Changes)
+        InterlockedExchange(&Adapter->PointerCapsQueried, FALSE);
     return Supported;
 }
 

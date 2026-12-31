@@ -1431,6 +1431,7 @@ struct _DXGKRNL_ADAPTER
      * All state is written from the display IOCTL dispatch at PASSIVE_LEVEL.
      */
     LONG                        PointerCapsQueried;
+    LONG                        PointerCapsChanges;     /* counts what DxgkCbNotifyCursorSupportChange reported */
     BOOLEAN                     PointerHwSupported;
     ULONG                       PointerMaxWidth;
     ULONG                       PointerMaxHeight;

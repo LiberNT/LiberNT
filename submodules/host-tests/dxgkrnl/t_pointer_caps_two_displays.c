@@ -17,7 +17,7 @@ static DXGKRNL_ADAPTER Adapter;
 static DXGKRNL_MINIPORT_CONTEXT Miniport;
 static NTSTATUS CapsStatus;
 static ULONG Color, Queries, Width, Height;
-static BOOLEAN OtherAsks;
+static BOOLEAN OtherAsks, ChangeInQuery, OtherAsksAfterChange;
 
 static NTSTATUS Ask(ULONG Source, PVIDEO_POINTER_CAPABILITIES Caps)
 {
@@ -44,6 +44,18 @@ NTSTATUS DxgkpGetDriverCaps(PDXGKRNL_ADAPTER Queried, PDXGK_DRIVERCAPS Caps)
     Caps->PointerCaps.Color = Color;
     Caps->MaxPointerWidth = Width;
     Caps->MaxPointerHeight = Height;
+    if (ChangeInQuery)
+    {
+        DXGKARGCB_NOTIFYCURSORSUPPORTCHANGE Change = { &Adapter, 0 };
+
+        /* The answer above is from before the change */
+        ChangeInQuery = FALSE;
+        Width = 128;
+        Height = 96;
+        HOST_CHECK(DxgkCbNotifyCursorSupportChange(&Change) == STATUS_SUCCESS);
+        if (OtherAsksAfterChange)
+            HOST_CHECK(Ask(1, &Other) == STATUS_SUCCESS && Other.MaxWidth == 128 && Other.MaxHeight == 96);
+    }
     return CapsStatus;
 }
 
@@ -94,6 +106,28 @@ static VOID TestSupportChange(VOID)
     HOST_CHECK(Ask(0, &Caps) == STATUS_NOT_SUPPORTED && Ask(1, &Caps) == STATUS_NOT_SUPPORTED && Queries == 3);
 }
 
+/* The pointer changes while the driver answers: that answer is not the last one, also when another display has the new one already */
+static VOID TestChangeInQuery(BOOLEAN Other)
+{
+    VIDEO_POINTER_CAPABILITIES Caps;
+    ULONG Asked;
+
+    Start(STATUS_SUCCESS, 1);
+    ExInitializeRundownProtection(&Adapter.ReverseCallbackRundownRef);
+    InitializeListHead(&DxgkAdapterGlobalListHead);
+    InsertTailList(&DxgkAdapterGlobalListHead, &Adapter.GlobalAdapterListEntry);
+    ChangeInQuery = TRUE;
+    OtherAsksAfterChange = Other;
+    HOST_CHECK(Ask(0, &Caps) == STATUS_SUCCESS && !ChangeInQuery);
+
+    Asked = Queries;
+    HOST_CHECK(Ask(1, &Caps) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Caps.MaxWidth == 128 && Caps.MaxHeight == 96, "other display %u: the pointer stays %ux%u", Other,
+                   (unsigned)Caps.MaxWidth, (unsigned)Caps.MaxHeight);
+    HOST_CHECK(Queries == Asked + 1);
+    HOST_CHECK(Ask(0, &Caps) == STATUS_SUCCESS && Caps.MaxWidth == 128 && Caps.MaxHeight == 96 && Queries == Asked + 1);
+}
+
 int main(void)
 {
     VIDEO_POINTER_CAPABILITIES Caps;
@@ -117,5 +151,7 @@ int main(void)
     HOST_CHECK(Ask(0, &Caps) == STATUS_SUCCESS && Caps.MaxWidth == 64);
     HOST_CHECK(!OtherAsks && Ask(1, &Caps) == STATUS_SUCCESS);
     TestSupportChange();
+    TestChangeInQuery(FALSE);
+    TestChangeInQuery(TRUE);
     return HOST_CHECK_DONE();
 }
