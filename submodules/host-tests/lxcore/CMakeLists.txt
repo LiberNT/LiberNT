@@ -29,3 +29,9 @@ host_c_test(NAME lxcore.inet_limits SOURCE t_inet_limits.c COMPONENT lxcore
     LIBS -fsanitize=address pthread
     SOURCES ${lxcore_dir}/process.c ${lxcore_dir}/cred.c ${lxcore_dir}/ns.c ${lxcore_dir}/file.c ${lxcore_dir}/poll.c
         ${lxcore_dir}/fs.c ${lxcore_dir}/socket.c ${lxcore_dir}/netlink.c)
+host_c_test(NAME lxcore.inet_shutdown SOURCE t_inet_shutdown.c COMPONENT lxcore
+    OPTIONS "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/hostsockets.h" -fsanitize=address -fno-omit-frame-pointer
+        -ftrivial-auto-var-init=pattern
+    LIBS -fsanitize=address pthread
+    SOURCES ${lxcore_dir}/process.c ${lxcore_dir}/cred.c ${lxcore_dir}/ns.c ${lxcore_dir}/file.c ${lxcore_dir}/poll.c
+        ${lxcore_dir}/fs.c ${lxcore_dir}/socket.c ${lxcore_dir}/netlink.c)

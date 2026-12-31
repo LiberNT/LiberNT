@@ -722,7 +722,7 @@ LxInetQueryEvents(
     Info.HandleCount = 1;
     Info.Handles[0].Handle = (SOCKET)Socket->Handle;
     Info.Handles[0].Events = LX_INET_EVENTS;
-    if (!NT_SUCCESS(LxAfdIoctl(Socket, IOCTL_AFD_SELECT, &Info, sizeof(Info), &Info, sizeof(Info), &Information)))
+    if (!NT_SUCCESS(LxAfdIoctl(Socket, IOCTL_AFD_SELECT, &Info, sizeof(Info), &Info, sizeof(Info), &Information)) || !Info.HandleCount)
         return 0;
     if (Info.Handles[0].Events & AFD_EVENT_RECEIVE)
         *ReadStatus = Info.Handles[0].Status;
@@ -839,7 +839,8 @@ LxInetSelectComplete(
 {
     PLX_INET_SELECT Select = Context;
     PLX_INET_SOCKET Socket = Select->Socket;
-    ULONG Events = NT_SUCCESS(Irp->IoStatus.Status) ? (Select->Info.Handles[0].Events & Select->Mask) : 0;
+    const BOOLEAN Answered = NT_SUCCESS(Irp->IoStatus.Status) && Select->Info.HandleCount;
+    ULONG Events = Answered ? (Select->Info.Handles[0].Events & Select->Mask) : 0;
 
     UNREFERENCED_PARAMETER(DeviceObject);
     LxInetFreeIrp(Irp);
@@ -2287,7 +2288,7 @@ LxInetShutdown(
 {
     PLX_INET_SOCKET Socket = File->Object;
     ULONG How = (ULONG)Call->Args[1];
-    AFD_DISCONNECT_INFO Disconnect;
+    AFD_DISCONNECT_INFO Disconnect = { AFD_DISCONNECT_SEND };
     NTSTATUS Status;
 
     if (How > LX_SHUT_RDWR)
@@ -2295,18 +2296,14 @@ LxInetShutdown(
     if ((Socket->Type == LX_SOCK_STREAM) ? (Socket->State != LX_INET_CONNECTED) : !Socket->PeerValid)
         return -LX_ENOTCONN;
 
-    RtlZeroMemory(&Disconnect, sizeof(Disconnect));
     if ((How == LX_SHUT_RD) || (How == LX_SHUT_RDWR))
-    {
         Socket->ShutRead = TRUE;
-        Disconnect.DisconnectType |= AFD_DISCONNECT_RECV;
-    }
     if ((How == LX_SHUT_WR) || (How == LX_SHUT_RDWR))
-    {
         Socket->ShutWrite = TRUE;
-        Disconnect.DisconnectType |= AFD_DISCONNECT_SEND;
-    }
-    if (Socket->Type == LX_SOCK_STREAM)
+
+    /* The driver resets a connection that has data for a receive side that was shut, a Linux peer must not see that */
+    /* TODO: data that comes after both sides were shut resets the connection */
+    if ((Socket->Type == LX_SOCK_STREAM) && (How != LX_SHUT_RD))
     {
         Disconnect.Timeout.QuadPart = -10000000LL;
         Status = LxAfdIoctl(Socket, IOCTL_AFD_DISCONNECT, &Disconnect, sizeof(Disconnect), NULL, 0, NULL);

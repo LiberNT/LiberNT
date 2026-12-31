@@ -24,6 +24,8 @@ typedef struct _ENDPOINT
     ULONG Sequence;    /* Of the first one */
     ULONG StolenConnections; /* Accepted by somebody else once they have been shown */
     ULONG64 Sent;
+    ULONG Disconnects;
+    ULONG DisconnectType; /* Of the last one */
     PIRP Connect;
     PIRP Selects[8];
 } ENDPOINT;
@@ -84,6 +86,7 @@ Notify(ENDPOINT *Endpoint)
                 continue;
             Irp = Endpoint->Selects[Index];
             Endpoint->Selects[Index] = NULL;
+            Info->HandleCount = 1;
             Info->Handles[0].Events = Events;
         }
         pthread_mutex_unlock(&EndpointLock);
@@ -197,8 +200,10 @@ ZwDeviceIoControlFile(HANDLE Handle, HANDLE Event, PIO_APC_ROUTINE Apc, PVOID Co
     switch (Code)
     {
         case IOCTL_AFD_SELECT:
-            Poll->Handles[0].Events &= EventsOf(Endpoint);
-            Poll->Handles[0].Status = STATUS_SUCCESS;
+            HOST_CHECK(Poll->HandleCount == 1 && !Poll->Timeout.QuadPart);
+            Poll->HandleCount = (Poll->Handles[0].Events & EventsOf(Endpoint)) != 0;
+            if (Poll->HandleCount)
+                Poll->Handles[0] = (AFD_HANDLE){ Poll->Handles[0].Handle, Poll->Handles[0].Events & EventsOf(Endpoint), STATUS_SUCCESS };
             break;
         case IOCTL_AFD_START_LISTEN:
             Endpoint->Listening = TRUE;
@@ -232,6 +237,10 @@ ZwDeviceIoControlFile(HANDLE Handle, HANDLE Event, PIO_APC_ROUTINE Apc, PVOID Co
         case IOCTL_AFD_SEND:
             Status = Move(&Endpoint->Room, ((PAFD_SEND_INFO)Input)->BufferArray[0].len, Iosb);
             Endpoint->Sent += Iosb->Information;
+            break;
+        case IOCTL_AFD_DISCONNECT:
+            Endpoint->Disconnects++;
+            Endpoint->DisconnectType = ((PAFD_DISCONNECT_INFO)Input)->DisconnectType;
             break;
         case IOCTL_AFD_RECV:
             Status = Move(&Endpoint->Ready, ((PAFD_RECV_INFO)Input)->BufferArray[0].len, Iosb);
