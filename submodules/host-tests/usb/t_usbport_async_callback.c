@@ -6,7 +6,9 @@
  */
 
 #include "drivers/usb/usbport/usbport.h"
-#include "drivers/usb/usbport/usbport.c"
+#include "drivers/usb/usbport/async.c"
+#include "drivers/usb/usbport/miniport.c"
+#include "drivers/usb/usbport/services.c"
 #include "drivers/usb/usbport/buffer.c"
 #include "drivers/usb/usbport/bounce.c"
 #include "drivers/usb/usbport/transfer.c"
@@ -146,7 +148,8 @@ static VOID Start(PDEVICE_OBJECT Fdo)
     Interface.Packet.MiniPortResourcesSize = sizeof(Resources);
     Controller.MiniPort.Registers = &Hardware;
     USBPORT_InitializeKeptBuffers(&Controller.Extension);
-    USBPORT_StartAsyncCallbacks(&Controller.Extension);
+    USBPORT_InitializeAsyncCallbacks(&Controller.Extension);
+    USBPORT_AllowAsyncCallbacks(&Controller.Extension);
     Callbacks = LateCallbacks = ZeroedCallbacks = 0;
     Stopped = FALSE;
 }

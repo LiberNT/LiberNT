@@ -13,6 +13,14 @@ VOID NTAPI USBPORT_FlushCancelList(_In_ PUSBPORT_ENDPOINT Endpoint);
 VOID NTAPI USBPORT_FlushController(_In_ PDEVICE_OBJECT FdoDevice);
 VOID NTAPI USBPORT_AbortEndpoint(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_ENDPOINT Endpoint, _In_opt_ PIRP Irp);
 
+/* async.c */
+VOID USBPORT_InitializeAsyncCallbacks(_Inout_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
+VOID USBPORT_AllowAsyncCallbacks(_Inout_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
+VOID USBPORT_StopAsyncCallbacks(_Inout_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
+ULONG NTAPI USBPORT_RequestAsyncCallback(
+    _In_ PVOID MiniPortExtension, _In_ ULONG Milliseconds, _In_reads_bytes_(Length) PVOID Context, _In_ SIZE_T Length,
+    _In_ ASYNC_TIMER_CALLBACK *Callback);
+
 /* bandwidth.c */
 VOID NTAPI USBPORT_FreeBandwidth(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_ENDPOINT Endpoint);
 
@@ -172,6 +180,9 @@ VOID NTAPI USBPORT_ErrorCompleteIsoTransfer(_In_ PUSBPORT_TRANSFER Transfer);
 ULONG NTAPI USBPORT_CompleteIsoTransfer(
     _In_ PVOID MiniPortExtension, _In_ PVOID MiniPortEndpoint, _In_ PVOID TransferParameters, _In_ ULONG TransferLength);
 
+/* miniport.c */
+extern KSPIN_LOCK USBPORT_SpinLock;
+
 /* pipe.c */
 VOID NTAPI USBPORT_ComputeTopologyProperties(
     _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle, _Inout_ PUSBPORT_ENDPOINT_PROPERTIES EndpointProperties);
@@ -208,6 +219,23 @@ VOID NTAPI USBPORT_RootHubEndpointWorker(_In_ PUSBPORT_ENDPOINT Endpoint);
 NTSTATUS NTAPI USBPORT_RootHubCreateDevice(_In_ PDEVICE_OBJECT FdoDevice, _In_ PDEVICE_OBJECT PdoDevice);
 ULONG NTAPI USBPORT_InvalidateRootHub(_In_ PVOID MiniPortExtension);
 VOID NTAPI USBPORT_RootHubPowerAndChirpAllCcPorts(_In_ PDEVICE_OBJECT FdoDevice);
+
+/* services.c */
+NTSTATUS NTAPI USBPORT_SetRegistryKeyValue(
+    _In_ PDEVICE_OBJECT PdoDevice, _In_ BOOL IsDriverKey, _In_ ULONG Type, _In_ PCWSTR Name,
+    _In_reads_bytes_(Length) PVOID Data, _In_ ULONG Length);
+NTSTATUS NTAPI USBPORT_GetRegistryKeyValueFullInfo(
+    _In_ PDEVICE_OBJECT FdoDevice, _In_ PDEVICE_OBJECT PdoDevice, _In_ BOOL IsDriverKey, _In_ PCWSTR Name,
+    _In_ ULONG NameLength, _Out_writes_bytes_(Length) PVOID Buffer, _In_ ULONG Length);
+MPSTATUS NTAPI USBPORT_GetMiniportRegistryKeyValue(
+    _In_ PVOID MiniPortExtension, _In_ BOOL IsDriverKey, _In_ PCWSTR Name, _In_ SIZE_T NameLength,
+    _Out_writes_bytes_(Length) PVOID Buffer, _In_ SIZE_T Length);
+MPSTATUS NTAPI USBPORT_ReadWriteConfigSpace(
+    _In_ PVOID MiniPortExtension, _In_ BOOLEAN IsRead, _Inout_updates_bytes_(Length) PVOID Buffer, _In_ ULONG Offset,
+    _In_ ULONG Length);
+LONGLONG USBPORT_GetDueTime(_In_ ULONG Milliseconds);
+NTSTATUS NTAPI USBPORT_Wait(_In_ PVOID MiniPortExtension, _In_ ULONG Milliseconds);
+ULONG NTAPI USBPORT_InvalidateEndpoint(_In_ PVOID MiniPortExtension, _In_opt_ PVOID MiniPortEndpoint);
 
 /* streams.c */
 VOID NTAPI USBPORT_ClosePipe(
@@ -247,8 +275,6 @@ VOID NTAPI USB2_InitTT(_In_ PUSB2_HC_EXTENSION HcExtension, _Out_ PUSB2_TT Tt);
 VOID NTAPI USB2_InitController(_Out_ PUSB2_HC_EXTENSION HcExtension);
 
 /* companion.c */
-extern LIST_ENTRY USBPORT_USB1FdoList;
-extern LIST_ENTRY USBPORT_USB2FdoList;
 VOID USBPORT_ReferenceRootHubCallbackData(_Inout_opt_ PUSBPORT_ROOT_HUB_CALLBACK_DATA CallbackData);
 VOID USBPORT_DereferenceRootHubCallbackData(_Inout_opt_ PUSBPORT_ROOT_HUB_CALLBACK_DATA CallbackData);
 VOID NTAPI USBPORT_AddUSB1Fdo(_In_ PDEVICE_OBJECT FdoDevice);
@@ -290,20 +316,6 @@ VOID NTAPI USBPORT_MapTransferDpc(
 VOID USBPORT_UnmapTransfer(_Inout_ PUSBPORT_TRANSFER Transfer, _In_ ULONG FlushLength);
 ULONG NTAPI USBPORT_NotifyDoubleBuffer(
     _In_ PVOID MiniPortExtension, _In_ PVOID TransferParameters, _In_ PVOID Buffer, _In_ SIZE_T Length);
-
-/* usbport.c */
-NTSTATUS NTAPI USBPORT_Wait(_In_ PVOID MiniPortExtension, _In_ ULONG Milliseconds);
-NTSTATUS USBPORT_StartAsyncCallbacks(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
-VOID USBPORT_DrainAsyncCallbacks(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
-VOID USBPORT_AllowAsyncCallbacks(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
-VOID USBPORT_StopAsyncCallbacks(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
-NTSTATUS NTAPI USBPORT_SetRegistryKeyValue(
-    _In_ PDEVICE_OBJECT DeviceObject, _In_ BOOL UseDriverKey, _In_ ULONG Type, _In_ PCWSTR ValueNameString, _In_ PVOID Data,
-    _In_ ULONG DataSize);
-NTSTATUS NTAPI USBPORT_GetRegistryKeyValueFullInfo(
-    _In_ PDEVICE_OBJECT FdoDevice, _In_ PDEVICE_OBJECT PdoDevice, _In_ BOOL UseDriverKey, _In_ PCWSTR SourceString,
-    _In_ ULONG LengthStr, _Out_writes_bytes_(NumberOfBytes) PVOID Buffer, _In_ ULONG NumberOfBytes);
-VOID NTAPI USBPORT_ResetEndpointIdle(_In_ PUSBPORT_ENDPOINT Endpoint);
 
 /* worker.c */
 VOID NTAPI USBPORT_SignalWorkerThread(_In_ PDEVICE_OBJECT FdoDevice);

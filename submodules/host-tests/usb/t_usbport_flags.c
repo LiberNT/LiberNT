@@ -7,7 +7,9 @@
 
 #include "drivers/usb/usbport/usbport.h"
 #include <hostatomic.h>
-#include "drivers/usb/usbport/usbport.c"
+#include "drivers/usb/usbport/async.c"
+#include "drivers/usb/usbport/miniport.c"
+#include "drivers/usb/usbport/services.c"
 #include "drivers/usb/usbport/buffer.c"
 #include "drivers/usb/usbport/bounce.c"
 #include "drivers/usb/usbport/transfer.c"

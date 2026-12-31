@@ -20,9 +20,6 @@ typedef struct _USB2_TT_EXTENSION *PUSB2_TT_EXTENSION;
 typedef struct _USB2_TT *PUSB2_TT;
 typedef struct _USB2_TT_ENDPOINT *PUSB2_TT_ENDPOINT;
 
-extern KSPIN_LOCK USBPORT_SpinLock;
-extern LIST_ENTRY USBPORT_MiniPortDrivers;
-
 typedef struct _USBPORT_COMMON_BUFFER_HEADER
 {
     ULONG Length; /* of the whole block, the header is at its end */
@@ -237,13 +234,14 @@ typedef struct _USBPORT_TT_CLEAR_QUEUE
     LIST_ENTRY Endpoints;
 } USBPORT_TT_CLEAR_QUEUE, *PUSBPORT_TT_CLEAR_QUEUE;
 
-typedef struct _USBPORT_ASYNC_CALLBACK_RUNDOWN
+/* Ended is signaled while Count, the number of callbacks that still have to run or run now, is 0 */
+typedef struct _USBPORT_ASYNC_CALLBACKS
 {
-    KSPIN_LOCK Lock;
+    KSPIN_LOCK SpinLock;
     ULONG Count;
-    BOOLEAN Stopping;
-    KEVENT Idle;
-} USBPORT_ASYNC_CALLBACK_RUNDOWN, *PUSBPORT_ASYNC_CALLBACK_RUNDOWN;
+    BOOLEAN IsStopped;
+    KEVENT Ended;
+} USBPORT_ASYNC_CALLBACKS, *PUSBPORT_ASYNC_CALLBACKS;
 
 /* CallbackContext is the start of the miniport's context, the rest follows the structure */
 typedef struct _USBPORT_ASYNC_CALLBACK_DATA
@@ -290,11 +288,10 @@ typedef struct _USBPORT_AUX_EXTENSION
     ULONG NextTimeSyncId;
     PVOID DumpContext;
     PVOID KeyboardContext;
-    PUSBPORT_ASYNC_CALLBACK_RUNDOWN AsyncCallbackRundown;
 } USBPORT_AUX_EXTENSION;
 
-/* The miniport's extension follows this structure */
-typedef struct _USBPORT_DEVICE_EXTENSION
+/* The miniport's extension follows this structure and is aligned like a pool block */
+typedef struct DECLSPEC_ALIGN(MEMORY_ALLOCATION_ALIGNMENT) _USBPORT_DEVICE_EXTENSION
 {
     USBPORT_COMMON_DEVICE_EXTENSION CommonExtension;
     ULONG Flags;
@@ -302,6 +299,7 @@ typedef struct _USBPORT_DEVICE_EXTENSION
     PUSBPORT_RHDEVICE_EXTENSION RootHubPdoExtension;
     PUSBPORT_ROOT_HUB_CALLBACK_DATA RootHubCallbackData;
     KSPIN_LOCK RootHubCallbackSpinLock;
+    KSPIN_LOCK RootHubSpinLock; /* held while the miniport works on the ports of the root hub */
     LONG ChirpRootPortLock;
     ULONG FdoNameNumber;
     UNICODE_STRING DosDeviceSymbolicName;
@@ -317,6 +315,7 @@ typedef struct _USBPORT_DEVICE_EXTENSION
     INTERFACE_TYPE BusInterfaceType;
     PUSBPORT_COMMON_BUFFER_HEADER MiniPortCommonBuffer;
     KSPIN_LOCK MiniportSpinLock;
+    USBPORT_ASYNC_CALLBACKS AsyncCallbacks;
 
     BUS_INTERFACE_STANDARD BusInterface;
     USHORT VendorID;

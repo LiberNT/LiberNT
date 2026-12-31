@@ -6,7 +6,9 @@
  */
 
 #include "drivers/usb/usbport/usbport.h"
-#include "drivers/usb/usbport/usbport.c"
+#include "drivers/usb/usbport/async.c"
+#include "drivers/usb/usbport/miniport.c"
+#include "drivers/usb/usbport/services.c"
 #include "drivers/usb/usbport/buffer.c"
 #include "drivers/usb/usbport/bounce.c"
 #include "drivers/usb/usbport/transfer.c"
@@ -118,6 +120,7 @@ int main(void)
     Controller.MiniPortInterface = &Interface;
     Controller.RootHubPdo = &Root;
     Controller.RootHubPdoExtension = &Hub;
+    USBPORT_InitializeAsyncCallbacks(&Controller);
     InitializeListHead(&Controller.Aux.TransportRegistrationList);
     InitializeListHead(&Controller.Aux.TimeSyncTrackingList);
     KeInitializeEvent(&Controller.IsrDpcRundownEvent, NotificationEvent, FALSE);

@@ -3,6 +3,7 @@ spec2def(usbport.sys usbport.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
     abort.c
+    async.c
     bandwidth.c
     bounce.c
     buffer.c
@@ -23,11 +24,13 @@ list(APPEND SOURCE
     iso.c
     fdostart.c
     map.c
+    miniport.c
     pipe.c
     pnp.c
     power.c
     queue.c
     roothub.c
+    services.c
     split.c
     streams.c
     timer.c
@@ -35,7 +38,6 @@ list(APPEND SOURCE
     ttclear.c
     urb.c
     usb2.c
-    usbport.c
     worker.c)
 
 list(APPEND PCH_SKIP_SOURCE

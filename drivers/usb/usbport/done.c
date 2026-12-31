@@ -26,7 +26,7 @@ USBPORT_InsertDoneTransfer(
 }
 
 /* CompletedTransferLen of a part is set before. The caller can hold EndpointSpinLock or MiniportSpinLock */
-/* TODO: no return value and no CallerHoldsEndpointLock, once iso.c and usbport.c do not pass it any more */
+/* TODO: no return value and no CallerHoldsEndpointLock, once iso.c and roothub.c do not pass it any more */
 BOOLEAN
 NTAPI
 USBPORT_QueueDoneTransfer(

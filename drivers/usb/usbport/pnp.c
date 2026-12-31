@@ -1218,7 +1218,7 @@ USBPORT_StartDevice(IN PDEVICE_OBJECT FdoDevice,
          * PCI header. The firmware has already programmed MEM decode / bus
          * mastering and the HAL provides the DMA window, so tolerate this and
          * continue with zeroed identity fields instead of failing the start.
-         * Modelled on the null-guard in USBPORT_GetSetConfigSpaceData. */
+         * Modelled on the null-guard in USBPORT_AccessConfigSpace. */
         DPRINT("USBPORT_StartDevice: no PCI config space (ACPI-enumerated controller), continuing\n");
         FdoExtension->VendorID = 0;
         FdoExtension->DeviceID = 0;
@@ -1347,11 +1347,7 @@ USBPORT_StartDevice(IN PDEVICE_OBJECT FdoDevice,
     if (!NT_SUCCESS(Status))
         goto ExitWithError;
 
-    Status = USBPORT_StartAsyncCallbacks(FdoExtension);
-    if (!NT_SUCCESS(Status))
-    {
-        goto ExitWithError;
-    }
+    USBPORT_AllowAsyncCallbacks(FdoExtension);
     KeInitializeSpinLock(&FdoExtension->PowerWakeSpinLock);
     KeInitializeEvent(&FdoExtension->HcWakeDone, NotificationEvent, FALSE);
     KeInitializeSpinLock(&FdoExtension->SetPowerD0SpinLock);
