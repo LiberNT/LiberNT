@@ -291,6 +291,8 @@ typedef struct _AFD_FCB {
     AFD_DATA_WINDOW Send, Recv;
     PCHAR PendingSendWindow;
     UINT PendingSendWindowSize;
+    BOOLEAN SendWindowSet;
+    ULONG ToldSendWindowSize;
     UINT ReceiveWindowAllocationSize, PendingReceiveWindowSize, ReportedReceiveWindowSize;
     KMUTEX Mutex;
     PKEVENT TdiRundownEvent;
