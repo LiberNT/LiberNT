@@ -3503,6 +3503,14 @@ NTSTATUS FileRecord::SetFileValidDataLength(_In_ AttributeType AttrType, _In_opt
     return Status;
 }
 
+static
+ULONGLONG
+NtfsRoundUp64(_In_ ULONGLONG Size, _In_ ULONGLONG Unit)
+{
+    ASSERT(Unit != 0 && Size <= ~(ULONGLONG)0 - (Unit - 1));
+    return (Size + Unit - 1) / Unit * Unit;
+}
+
 NTSTATUS
 FileRecord::SetFileAllocationSize(
     _In_ AttributeType AttrType,
@@ -3546,13 +3554,13 @@ FileRecord::SetFileAllocationSize(
     if (!TargetAttribute->IsNonResident)
     {
         /* data in the file record counts in units of the record and stays there */
-        RecordSize = ALIGN_UP_BY(NewAllocationSize, (ULONGLONG)sizeof(ULONGLONG));
+        RecordSize = NtfsRoundUp64(NewAllocationSize, sizeof(ULONGLONG));
         if (RecordSize < TargetAttribute->Resident.DataLength)
             return SetFileDataSize(AttrType, StreamName, RecordSize);
         if (NewAllocationSize <= TargetAttribute->Resident.DataLength)
             return STATUS_SUCCESS;
     }
-    NewAllocationSize = ALIGN_UP_BY(NewAllocationSize, (ULONGLONG)BytesPerCluster(DiskVolume));
+    NewAllocationSize = NtfsRoundUp64(NewAllocationSize, BytesPerCluster(DiskVolume));
     if (TargetAttribute->AttributeType == TypeData &&
         TargetAttribute->Flags == ATTR_COMPRESSED)
     {

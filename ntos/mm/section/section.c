@@ -201,7 +201,7 @@ MiSegmentDefaultProto(
     _In_ ULONG64 Page)
 {
     if (Segment->Kind == MiSegmentDataFile)
-        return MiSoftMake(MiSoftSubsection, Segment->Protection, Page << (PAGE_SHIFT - MI_SECTOR_SHIFT));
+        return MiSoftMake(MiSoftSubsection, Segment->Protection, 0);
 
     if (Segment->Kind == MiSegmentPageFileBacked)
         return MiSoftMake(Segment->Reserved ? MiSoftDecommitted : MiSoftDemandZero, Segment->Protection, 0);
@@ -885,8 +885,7 @@ MiSegmentCreateEx(
 
             MiArchPteWrite(MiSegmentProto(Segment, Layout[i].FirstPage + Page),
                            ((Page << PAGE_SHIFT) < Layout[i].FileBytes)
-                               ? MiSoftMake(MiSoftSubsection, PageProtection,
-                                            (Layout[i].FileOffset + (Page << PAGE_SHIFT)) >> MI_SECTOR_SHIFT)
+                               ? MiSoftMake(MiSoftSubsection, PageProtection, 0)
                                : MiSoftMake(MiSoftDemandZero, PageProtection, 0));
         }
     }
@@ -1532,6 +1531,41 @@ MiSegmentWriteUnlockFrame(
 }
 
 static
+PMI_SEGMENT_LAYOUT
+MiSegmentPageLayout(
+    _In_ PMI_SEGMENT Segment,
+    _In_ ULONG64 Page)
+{
+    ULONG i;
+
+    MI_ASSERT(Segment->Kind == MiSegmentImage);
+    for (i = Segment->LayoutCount; i != 0; i--)
+    {
+        PMI_SEGMENT_LAYOUT Entry = &Segment->Layout[i - 1];
+
+        if (Page >= Entry->FirstPage && Page - Entry->FirstPage < Entry->PageCount)
+            return Entry;
+    }
+
+    return NULL;
+}
+
+static
+ULONG64
+MiSegmentFileOffset(
+    _In_ PMI_SEGMENT Segment,
+    _In_ ULONG64 Page)
+{
+    PMI_SEGMENT_LAYOUT Entry;
+
+    if (Segment->Kind != MiSegmentImage)
+        return Page << PAGE_SHIFT;
+
+    Entry = MiSegmentPageLayout(Segment, Page);
+    return (Entry != NULL) ? Entry->FileOffset + ((Page - Entry->FirstPage) << PAGE_SHIFT) : 0;
+}
+
+static
 ULONG
 MiSegmentPageBytes(
     _In_ PMI_SEGMENT Segment,
@@ -1539,24 +1573,19 @@ MiSegmentPageBytes(
     _In_ ULONG64 FileOffset)
 {
     ULONG64 End = MiSegmentSize(Segment);
-    ULONG i;
 
     if (Segment->Kind == MiSegmentImage)
     {
-        for (i = Segment->LayoutCount; i != 0; i--)
-        {
-            PMI_SEGMENT_LAYOUT Entry = &Segment->Layout[i - 1];
-            ULONG64 Done;
+        PMI_SEGMENT_LAYOUT Entry = MiSegmentPageLayout(Segment, Page);
+        ULONG64 Done;
 
-            if (Page < Entry->FirstPage || Page - Entry->FirstPage >= Entry->PageCount)
-                continue;
+        if (Entry == NULL)
+            return 0;
 
-            Done = (Page - Entry->FirstPage) << PAGE_SHIFT;
-            if (Done >= Entry->FileBytes)
-                return 0;
-            return (Entry->FileBytes - Done < PAGE_SIZE) ? (ULONG)(Entry->FileBytes - Done) : PAGE_SIZE;
-        }
-        return 0;
+        Done = (Page - Entry->FirstPage) << PAGE_SHIFT;
+        if (Done >= Entry->FileBytes)
+            return 0;
+        return (Entry->FileBytes - Done < PAGE_SIZE) ? (ULONG)(Entry->FileBytes - Done) : PAGE_SIZE;
     }
 
     if (FileOffset >= End)
@@ -1862,7 +1891,7 @@ MiSegmentMaterialize(
         return STATUS_ACCESS_VIOLATION;
 
     Zero = (BOOLEAN)(Kind == MiSoftDemandZero ||
-                     (Kind == MiSoftSubsection && (MiSoftValue(Pte) << MI_SECTOR_SHIFT) >= ZeroFrom));
+                     (Kind == MiSoftSubsection && MiSegmentFileOffset(Segment, Page) >= ZeroFrom));
     Frame = MiPfnAllocatePage(&System->Pfn, Zero ? MI_ALLOCATE_ZEROED : 0);
     if (Frame == MI_FRAME_INVALID)
         return STATUS_NO_MEMORY;
@@ -1883,7 +1912,7 @@ MiSegmentMaterialize(
 
     if (Kind == MiSoftSubsection && !Zero)
     {
-        ULONG64 Offset = MiSoftValue(Pte) << MI_SECTOR_SHIFT;
+        ULONG64 Offset = MiSegmentFileOffset(Segment, Page);
         ULONG Bytes = MiSegmentReadBytes(Segment, Page, Offset);
 
         Mapping = MiArchMapFrame(Frame);
@@ -4166,10 +4195,9 @@ NTSTATUS
 MiSegmentWritePage(
     _Inout_ PMI_SEGMENT Segment,
     _In_ ULONG64 Page,
-    _In_ ULONG Frame,
-    _In_ MI_PTE Original)
+    _In_ ULONG Frame)
 {
-    ULONG64 Offset = MiSoftValue(Original) << MI_SECTOR_SHIFT;
+    ULONG64 Offset = MiSegmentFileOffset(Segment, Page);
 
     return MiSegmentWriteFrames(Segment, Offset, MiSegmentPageBytes(Segment, Page, Offset), &Frame, 1);
 }
@@ -4358,12 +4386,9 @@ MiSegmentFlush(
             }
 
             /* The page writer does not wait for FlushLock, and marks a page that it could not write as modified again */
-            FileOffset = MiSoftValue(MiSegmentSettledOriginalPte(System, Frame, Proto)) << MI_SECTOR_SHIFT;
-            if (Count != 0 && FileOffset != RunOffset + Count * PAGE_SIZE)
-            {
-                MiSegmentReleasePage(Segment, Proto, Frame);
-                break;
-            }
+            (VOID)MiSegmentSettledOriginalPte(System, Frame, Proto);
+            FileOffset = MiSegmentFileOffset(Segment, Page);
+            MI_ASSERT(Count == 0 || FileOffset == RunOffset + (ULONG64)Count * PAGE_SIZE);
             if (!MiPfnClearModified(&System->Pfn, Frame) && Count == 0)
             {
                 MiSegmentReleasePage(Segment, Proto, Frame);
@@ -4786,7 +4811,7 @@ MiSegmentPrefetch(
             MI_MUTEX_RELEASE(&Segment->Lock);
             return STATUS_NO_MEMORY;
         }
-        FileOffset = MiSoftValue(Original) << MI_SECTOR_SHIFT;
+        FileOffset = MiSegmentFileOffset(Segment, Page);
         Read->Segment = Segment;
         Read->Proto = Proto;
         Read->Original = Original;
@@ -4846,7 +4871,7 @@ MiSegmentReadClusterEx(
     Originals[0] = MiSegmentProtoRead(Segment, Page);
     if (MiSoftKind(Originals[0]) != MiSoftSubsection)
         return 0;
-    Offset = MiSoftValue(Originals[0]) << MI_SECTOR_SHIFT;
+    Offset = MiSegmentFileOffset(Segment, Page);
     /* The image header uses the single-page normalization callback. */
     if (Segment->Kind == MiSegmentImage && Offset == 0)
         return 0;
@@ -4862,7 +4887,7 @@ MiSegmentReadClusterEx(
             break;
         Pte = MiArchPteRead(Slot);
         if (MiSoftKind(Pte) != MiSoftSubsection ||
-            (MiSoftValue(Pte) << MI_SECTOR_SHIFT) != FileOffset ||
+            MiSegmentFileOffset(Segment, Page + Count) != FileOffset ||
             MiSegmentPageBytes(Segment, Page + Count, FileOffset) != PAGE_SIZE ||
             FileOffset >= ValidDataLength || ValidDataLength - FileOffset < PAGE_SIZE ||
             MiSegmentIsCached(Segment, FileOffset, PAGE_SIZE))
@@ -5018,7 +5043,7 @@ MiSegmentFaultInEx(
                     Trace->Bytes = Pages ? Pages * PAGE_SIZE : PAGE_SIZE;
                     if (Kind == MiSoftSubsection)
                     {
-                        Trace->Offset = MiSoftValue(Original) << MI_SECTOR_SHIFT;
+                        Trace->Offset = MiSegmentFileOffset(Segment, Page);
                         Trace->File = MiKmSegmentFile(Segment);
                     }
                     else
@@ -5309,7 +5334,7 @@ MiWritePrototypePage(
         /* A busy file keeps the page modified for a later pass. */
         if (Segment->FileOps.AcquireForModWrite != NULL)
         {
-            ULONG64 EndingOffset = (MiSoftValue(Entry->OriginalPte) << MI_SECTOR_SHIFT) + PAGE_SIZE;
+            ULONG64 EndingOffset = MiSegmentFileOffset(Segment, Page) + PAGE_SIZE;
 
             Status = Segment->FileOps.AcquireForModWrite(Segment->FileContext, EndingOffset, &ModWriteToken);
         }
@@ -5322,7 +5347,7 @@ MiWritePrototypePage(
         {
             if (MI_MUTEX_TRY_ACQUIRE(&Segment->FlushLock))
             {
-                Status = MiSegmentWritePage(Segment, Page, Frame, Entry->OriginalPte);
+                Status = MiSegmentWritePage(Segment, Page, Frame);
                 MiSegmentFileChanged(Segment, Page, Page + 1);
                 MiPfnWriteComplete(&System->Pfn, Frame, Entry->OriginalPte, (BOOLEAN)NT_SUCCESS(Status));
                 MI_MUTEX_RELEASE(&Segment->FlushLock);
