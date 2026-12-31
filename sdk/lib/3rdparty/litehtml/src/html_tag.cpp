@@ -587,10 +587,10 @@ namespace litehtml
             return select_no_match;
         }
 
-        // Generated boxes are not DOM elements and must not match ordinary selectors.
+        // Generated boxes are not DOM elements and must not match ordinary selectors, nor generate boxes themselves.
         if(is_one_of(m_tag, __tag_before_, __tag_after_) &&
-           std::none_of(selector.m_attrs.begin(), selector.m_attrs.end(),
-                        [](const css_attribute_selector& attr) { return attr.type == select_pseudo_element; }))
+           (selector.m_tag != star_id || selector.m_attrs.size() != 1 ||
+            selector.m_attrs[0].type != select_pseudo_element))
         {
             return select_no_match;
         }

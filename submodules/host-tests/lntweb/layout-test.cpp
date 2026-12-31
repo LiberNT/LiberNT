@@ -883,6 +883,23 @@ TestSharedSheets(void)
 #undef SHEET
 }
 
+/* Edge 159 on Windows 11 is as wide for both */
+static void
+TestGeneratedOnce(void)
+{
+    static const char *const Selectors[] = { "#a", ":not(.b)", ":first-child", "*:not(.b)", "#a:not(.b)" };
+    TestContainer Container;
+    litehtml::document::ptr Document;
+
+    for (const char *Selector : Selectors)
+        for (const char *Side : { "before", "after" })
+        {
+            Document = Load(Container, std::string("<!DOCTYPE html><style>body{margin:0}div{float:left}") + Selector + "::" + Side +
+                                       "{content:'xx'}</style><html class=b><body class=b><div id=a>a</div>");
+            EXPECT("#a", 0, 0, 30, 20);
+        }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -924,6 +941,7 @@ main(int argc, char **argv)
     TestDialogs();
     TestStyleMedia();
     TestSharedSheets();
+    TestGeneratedOnce();
     printf("lntweb.layout: %d failures\n", Failures);
     return Failures ? 1 : 0;
 }
