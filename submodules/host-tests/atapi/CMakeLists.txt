@@ -12,3 +12,7 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/scsi_sense.h SOURCE ${REACTOS_HOST_SOUR
     FUNCTIONS AtaReqSetFixedSenseData AtaReqSetLbaInformation)
 host_c_test(NAME atapi.error_lba SOURCE t_error_lba.c COMPONENT atapi
             INCLUDES ${CMAKE_CURRENT_BINARY_DIR} SOURCES ${CMAKE_CURRENT_BINARY_DIR}/scsi_sense.h)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/scsi_translate.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/storage/ide/atapi/scsi.c
+    FUNCTIONS AtaReqSetFixedSenseData AtaReqTranslateRequest)
+host_c_test(NAME atapi.range_rejection SOURCE t_range_rejection.c COMPONENT atapi
+            INCLUDES ${CMAKE_CURRENT_BINARY_DIR} SOURCES ${CMAKE_CURRENT_BINARY_DIR}/scsi_translate.h)
