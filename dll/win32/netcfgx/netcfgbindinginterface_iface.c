@@ -4,12 +4,17 @@ typedef struct
 {
     const INetCfgBindingInterface *lpVtbl;
     LONG ref;
+    NetCfgComponentItem *pUpper;
+    NetCfgComponentItem *pLower;
+    INetCfg *pNCfg;
 } INetCfgBindingInterfaceImpl;
 
 typedef struct
 {
     const IEnumNetCfgBindingInterface *lpVtbl;
     LONG ref;
+    INetCfgBindingPath *pPath;
+    ULONG ulCurrent;
 } IEnumNetCfgBindingInterfaceImpl;
 
 
@@ -31,6 +36,7 @@ INetCfgBindingInterface_fnQueryInterface(
         IsEqualIID (iid, &IID_INetCfgBindingInterface))
     {
         *ppvObj = This;
+        INetCfgBindingInterface_AddRef(iface);
         return S_OK;
     }
 
@@ -58,6 +64,7 @@ INetCfgBindingInterface_fnRelease(
 
     if (!refCount)
     {
+       INetCfg_Release(This->pNCfg);
        CoTaskMemFree(This);
     }
     return refCount;
@@ -69,7 +76,12 @@ INetCfgBindingInterface_fnGetName(
     INetCfgBindingInterface *iface,
     LPWSTR *ppszwInterfaceName)
 {
-    return E_NOTIMPL;
+    INetCfgBindingInterfaceImpl *This = (INetCfgBindingInterfaceImpl*)iface;
+
+    if (!ppszwInterfaceName)
+        return E_POINTER;
+
+    return GetBindingInterfaceName(This->pUpper, This->pLower, ppszwInterfaceName);
 }
 
 HRESULT
@@ -78,7 +90,9 @@ INetCfgBindingInterface_fnGetUpperComponent(
     INetCfgBindingInterface *iface,
     INetCfgComponent **ppnccItem)
 {
-    return E_NOTIMPL;
+    INetCfgBindingInterfaceImpl *This = (INetCfgBindingInterfaceImpl*)iface;
+
+    return INetCfgComponent_Constructor(NULL, &IID_INetCfgComponent, (LPVOID *)ppnccItem, This->pUpper, This->pNCfg);
 }
 
 HRESULT
@@ -87,7 +101,9 @@ INetCfgBindingInterface_fnGetLowerComponent(
     INetCfgBindingInterface *iface,
     INetCfgComponent **ppnccItem)
 {
-    return E_NOTIMPL;
+    INetCfgBindingInterfaceImpl *This = (INetCfgBindingInterfaceImpl*)iface;
+
+    return INetCfgComponent_Constructor(NULL, &IID_INetCfgComponent, (LPVOID *)ppnccItem, This->pLower, This->pNCfg);
 }
 
 static const INetCfgBindingInterfaceVtbl vt_NetCfgBindingInterface =
@@ -105,9 +121,13 @@ WINAPI
 INetCfgBindingInterface_Constructor(
     IUnknown *pUnkOuter,
     REFIID riid,
-    LPVOID *ppv)
+    LPVOID *ppv,
+    NetCfgComponentItem *pUpper,
+    NetCfgComponentItem *pLower,
+    INetCfg *pNCfg)
 {
     INetCfgBindingInterfaceImpl *This;
+    HRESULT hr;
 
     if (!ppv)
         return E_POINTER;
@@ -118,14 +138,14 @@ INetCfgBindingInterface_Constructor(
 
     This->ref = 1;
     This->lpVtbl = (const INetCfgBindingInterface*)&vt_NetCfgBindingInterface;
+    This->pUpper = pUpper;
+    This->pLower = pLower;
+    This->pNCfg = pNCfg;
+    INetCfg_AddRef(pNCfg);
 
-    if (!SUCCEEDED(INetCfgBindingInterface_QueryInterface((INetCfgBindingInterface*)This, riid, ppv)))
-    {
-        return E_NOINTERFACE;
-    }
-
+    hr = INetCfgBindingInterface_QueryInterface((INetCfgBindingInterface*)This, riid, ppv);
     INetCfgBindingInterface_Release((INetCfgBindingInterface*)This);
-    return S_OK;
+    return hr;
 }
 
 
@@ -147,6 +167,7 @@ IEnumNetCfgBindingInterface_fnQueryInterface(
         IsEqualIID (iid, &IID_IEnumNetCfgBindingInterface))
     {
         *ppvObj = This;
+        IEnumNetCfgBindingInterface_AddRef(iface);
         return S_OK;
     }
 
@@ -173,6 +194,11 @@ IEnumNetCfgBindingInterface_fnRelease(
     IEnumNetCfgBindingInterfaceImpl *This = (IEnumNetCfgBindingInterfaceImpl*)iface;
     ULONG refCount = InterlockedDecrement(&This->ref);
 
+    if (!refCount)
+    {
+        INetCfgBindingPath_Release(This->pPath);
+        CoTaskMemFree(This);
+    }
     return refCount;
 }
 
@@ -184,30 +210,35 @@ IEnumNetCfgBindingInterface_fnNext(
     INetCfgBindingInterface **rgelt,
     ULONG *pceltFetched)
 {
-#if 0
     IEnumNetCfgBindingInterfaceImpl *This = (IEnumNetCfgBindingInterfaceImpl*)iface;
-    HRESULT hr;
+    ULONG ulFetched;
+    HRESULT hr = S_OK;
 
-    if (!iface || !rgelt)
+    if (!rgelt)
         return E_POINTER;
 
-    if (celt != 1)
-        return E_INVALIDARG;
-
-    if (!This->pCurrent)
-        return S_FALSE;
-
-    hr = INetCfgBindingInterface_Constructor(NULL, &IID_INetCfgBindingInterface, (LPVOID*)rgelt);
-    if (SUCCEEDED(hr))
+    ZeroMemory(rgelt, celt * sizeof(*rgelt));
+    for (ulFetched = 0; ulFetched < celt; ulFetched++)
     {
-        This->pCurrent = This->pCurrent->pNext;
-        if (pceltFetched)
-            *pceltFetched = 1;
+        hr = GetBindingPathInterface(This->pPath, This->ulCurrent, &rgelt[ulFetched]);
+        if (hr != S_OK)
+            break;
+        This->ulCurrent++;
     }
-    return hr;
-#endif
 
-    return E_NOTIMPL;
+    if (FAILED(hr))
+    {
+        This->ulCurrent -= ulFetched;
+        while (ulFetched > 0)
+        {
+            ulFetched--;
+            INetCfgBindingInterface_Release(rgelt[ulFetched]);
+            rgelt[ulFetched] = NULL;
+        }
+    }
+    if (pceltFetched)
+        *pceltFetched = ulFetched;
+    return hr;
 }
 
 HRESULT
@@ -216,22 +247,21 @@ IEnumNetCfgBindingInterface_fnSkip(
     IEnumNetCfgBindingInterface *iface,
     ULONG celt)
 {
-#if 0
     IEnumNetCfgBindingInterfaceImpl *This = (IEnumNetCfgBindingInterfaceImpl*)iface;
+    ULONG ulDepth;
+    HRESULT hr;
 
-    if (!This->pCurrent)
+    hr = INetCfgBindingPath_GetDepth(This->pPath, &ulDepth);
+    if (FAILED(hr))
+        return hr;
+
+    if (celt > ulDepth - 1 - This->ulCurrent)
+    {
+        This->ulCurrent = ulDepth - 1;
         return S_FALSE;
-
-    while (celt-- > 0 && This->pCurrent)
-        This->pCurrent = This->pCurrent->pNext;
-
-    if (!celt)
-        return S_OK;
-    else
-        return S_FALSE;
-#endif
-
-    return E_NOTIMPL;
+    }
+    This->ulCurrent += celt;
+    return S_OK;
 }
 
 HRESULT
@@ -239,14 +269,10 @@ WINAPI
 IEnumNetCfgBindingInterface_fnReset(
     IEnumNetCfgBindingInterface *iface)
 {
-#if 0
     IEnumNetCfgBindingInterfaceImpl *This = (IEnumNetCfgBindingInterfaceImpl*)iface;
 
-    This->pCurrent = This->pHead;
+    This->ulCurrent = 0;
     return S_OK;
-#endif
-
-    return E_NOTIMPL;
 }
 
 HRESULT
@@ -271,9 +297,10 @@ static const IEnumNetCfgBindingInterfaceVtbl vt_EnumNetCfgBindingInterface =
 
 HRESULT
 WINAPI
-IEnumNetCfgBindingInterface_Constructor(IUnknown *pUnkOuter, REFIID riid, LPVOID *ppv)
+IEnumNetCfgBindingInterface_Constructor(IUnknown *pUnkOuter, REFIID riid, LPVOID *ppv, INetCfgBindingPath *pPath)
 {
     IEnumNetCfgBindingInterfaceImpl *This;
+    HRESULT hr;
 
     if (!ppv)
         return E_POINTER;
@@ -284,18 +311,11 @@ IEnumNetCfgBindingInterface_Constructor(IUnknown *pUnkOuter, REFIID riid, LPVOID
 
     This->ref = 1;
     This->lpVtbl = (const IEnumNetCfgBindingInterface*)&vt_EnumNetCfgBindingInterface;
-#if 0
-    This->pCurrent = pItem;
-    This->pHead = pItem;
-    This->pNCfg = pNCfg;
-#endif
+    This->pPath = pPath;
+    This->ulCurrent = 0;
+    INetCfgBindingPath_AddRef(pPath);
 
-    if (!SUCCEEDED (IEnumNetCfgBindingInterface_QueryInterface((INetCfgBindingInterface*)This, riid, ppv)))
-    {
-        IEnumNetCfgBindingInterface_Release((INetCfg*)This);
-        return E_NOINTERFACE;
-    }
-
+    hr = IEnumNetCfgBindingInterface_QueryInterface((IEnumNetCfgBindingInterface*)This, riid, ppv);
     IEnumNetCfgBindingInterface_Release((IEnumNetCfgBindingInterface*)This);
-    return S_OK;
+    return hr;
 }

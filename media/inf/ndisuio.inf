@@ -12,9 +12,18 @@ Provider   = %ReactOS%
 DriverVer  = 04/12/2006,1.00
 
 [Manufacturer]
-%ReactOS% = ReactOS
+%ReactOS% = ReactOS,NTx86,NTamd64,NTARM64
 
 [ReactOS]
+%NDISUIO_DisplayName% = Install, MS_NDISUIO
+
+[ReactOS.NTx86]
+%NDISUIO_DisplayName% = Install, MS_NDISUIO
+
+[ReactOS.NTamd64]
+%NDISUIO_DisplayName% = Install, MS_NDISUIO
+
+[ReactOS.NTARM64]
 %NDISUIO_DisplayName% = Install, MS_NDISUIO
 
 ;--------------------------- NDISUIO DRIVER -----------------------------

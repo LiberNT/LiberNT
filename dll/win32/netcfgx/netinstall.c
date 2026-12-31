@@ -9,7 +9,7 @@
 /* INCLUDES *****************************************************************/
 
 #include "precomp.h"
-#include <rpc.h>
+#include <strsafe.h>
 
 
 typedef struct _COMPONENT_INFO
@@ -20,6 +20,7 @@ typedef struct _COMPONENT_INFO
     PWSTR pszComponentId;
     PWSTR pszDescription;
     PWSTR pszClassGuid;
+    PWSTR pszInstanceId;
     DWORD dwCharacteristics;
 } COMPONENT_INFO, *PCOMPONENT_INFO;
 
@@ -38,8 +39,12 @@ InstallInfSections(
     _In_ LPCWSTR InfSection)
 {
     WCHAR Buffer[MAX_PATH];
+    WCHAR SourceRoot[MAX_PATH];
     HINF hInf = INVALID_HANDLE_VALUE;
+    INFCONTEXT ServiceContext;
+    PWSTR Separator;
     UINT BufferSize;
+    DWORD Error;
     PVOID Context = NULL;
     BOOL ret = FALSE;
 
@@ -68,6 +73,12 @@ InstallInfSections(
     if (hInf == INVALID_HANDLE_VALUE)
         goto cleanup;
 
+    if (!SetupGetInfDriverStoreLocationW(Buffer, NULL, NULL, SourceRoot, ARRAYSIZE(SourceRoot), NULL))
+        SourceRoot[0] = UNICODE_NULL;
+    Separator = wcsrchr(SourceRoot, L'\\');
+    if (Separator)
+        *Separator = UNICODE_NULL;
+
     Context = SetupInitDefaultQueueCallback(hWnd);
     if (Context == NULL)
         goto cleanup;
@@ -75,7 +86,7 @@ InstallInfSections(
     ret = SetupInstallFromInfSectionW(
                 hWnd, hInf,
                 InfSection, SPINST_ALL,
-                hKey, NULL, SP_COPY_NEWER,
+                hKey, SourceRoot[0] ? SourceRoot : NULL, SP_COPY_NEWER,
                 SetupDefaultQueueCallbackW, Context,
                 NULL, NULL);
     if (ret == FALSE)
@@ -84,8 +95,14 @@ InstallInfSections(
         goto cleanup;
     }
 
-    wcscpy(Buffer, InfSection);
-    wcscat(Buffer, L".Services");
+    if (FAILED(StringCchPrintfW(Buffer, ARRAYSIZE(Buffer), L"%s.Services", InfSection)))
+    {
+        SetLastError(ERROR_INVALID_DATA);
+        ret = FALSE;
+        goto cleanup;
+    }
+    if (!SetupFindFirstLineW(hInf, Buffer, NULL, &ServiceContext))
+        goto cleanup;
 
     ret = SetupInstallServicesFromInfSectionW(hInf, Buffer, 0);
     if (ret == FALSE)
@@ -95,11 +112,13 @@ InstallInfSections(
     }
 
 cleanup:
+    Error = GetLastError();
     if (Context)
         SetupTermDefaultQueueCallback(Context);
 
     if (hInf != INVALID_HANDLE_VALUE)
         SetupCloseInfFile(hInf);
+    SetLastError(Error);
 
     TRACE("InstallInfSections() done %u\n", ret);
 
@@ -111,13 +130,13 @@ static
 BOOL
 CreateInstanceKey(
     _In_ PCOMPONENT_INFO pComponentInfo,
-    _Out_ PHKEY pInstanceKey)
+    _In_ REFGUID InstanceId,
+    _Out_ PHKEY pInstanceKey,
+    _Out_ PBOOL pCreated)
 {
-    WCHAR szKeyBuffer[128];
-    LPWSTR UuidString = NULL;
-    UUID Uuid;
-    RPC_STATUS RpcStatus;
-    HKEY hInstanceKey;
+    WCHAR szKeyBuffer[128], szInstanceId[40];
+    HKEY hInstanceKey = NULL;
+    DWORD dwDisposition;
     DWORD rc;
     BOOL ret = FALSE;
 
@@ -125,29 +144,16 @@ CreateInstanceKey(
 
     *pInstanceKey = NULL;
 
-    wcscpy(szKeyBuffer, L"SYSTEM\\CurrentControlSet\\Control\\Network\\");
-    wcscat(szKeyBuffer, pComponentInfo->pszClassGuid);
-    wcscat(szKeyBuffer, L"\\{");
+    *pCreated = FALSE;
 
-    /* Create a new UUID */
-    RpcStatus = UuidCreate(&Uuid);
-    if (RpcStatus != RPC_S_OK && RpcStatus != RPC_S_UUID_LOCAL_ONLY)
+    if (!StringFromGUID2(InstanceId, szInstanceId, ARRAYSIZE(szInstanceId)) ||
+        FAILED(StringCchPrintfW(szKeyBuffer, ARRAYSIZE(szKeyBuffer),
+                                L"SYSTEM\\CurrentControlSet\\Control\\Network\\%s\\%s",
+                                pComponentInfo->pszClassGuid, szInstanceId)))
     {
-        ERR("UuidCreate() failed with RPC status 0x%lx\n", RpcStatus);
+        SetLastError(ERROR_INVALID_DATA);
         goto done;
     }
-
-    RpcStatus = UuidToStringW(&Uuid, &UuidString);
-    if (RpcStatus != RPC_S_OK)
-    {
-        ERR("UuidToStringW() failed with RPC status 0x%lx\n", RpcStatus);
-        goto done;
-    }
-
-    wcscat(szKeyBuffer, UuidString);
-    wcscat(szKeyBuffer, L"}");
-
-    RpcStringFreeW(&UuidString);
 
     TRACE("szKeyBuffer %S\n", szKeyBuffer);
 
@@ -159,12 +165,14 @@ CreateInstanceKey(
                          KEY_CREATE_SUB_KEY | KEY_SET_VALUE,
                          NULL,
                          &hInstanceKey,
-                         NULL);
+                         &dwDisposition);
     if (rc != ERROR_SUCCESS)
     {
         ERR("RegCreateKeyExW() failed with error 0x%lx\n", rc);
+        SetLastError(rc);
         goto done;
     }
+    *pCreated = dwDisposition == REG_CREATED_NEW_KEY;
 
     rc = RegSetValueExW(hInstanceKey,
                         L"Characteristics",
@@ -230,7 +238,7 @@ CreateInstanceKey(
     ret = TRUE;
 
 done:
-    if (ret == FALSE)
+    if (ret == FALSE && hInstanceKey != NULL)
         RegCloseKey(hInstanceKey);
 
     TRACE("CreateInstanceKey() done %u\n", ret);
@@ -240,157 +248,111 @@ done:
 
 
 static
+PWSTR
+GetInfString(
+    _In_ PINFCONTEXT pContext,
+    _In_ DWORD dwField)
+{
+    DWORD dwLength;
+    PWSTR pszString;
+
+    if (!SetupGetStringFieldW(pContext, dwField, NULL, 0, &dwLength))
+        return NULL;
+
+    pszString = HeapAlloc(GetProcessHeap(), 0, dwLength * sizeof(WCHAR));
+    if (pszString && !SetupGetStringFieldW(pContext, dwField, pszString, dwLength, NULL))
+    {
+        HeapFree(GetProcessHeap(), 0, pszString);
+        pszString = NULL;
+    }
+    return pszString;
+}
+
+static
+BOOL
+GetModelsSection(
+    _In_ PINFCONTEXT pMfgContext,
+    _Out_writes_(cchSection) PWSTR pszSection,
+    _In_ DWORD cchSection)
+{
+    /* Only 32-bit x86 takes models without a platform decoration */
+    if (sizeof(PVOID) == sizeof(ULONG) && SetupGetFieldCount(pMfgContext) == 1)
+        return SetupGetStringFieldW(pMfgContext, 1, pszSection, cchSection, NULL);
+
+    return SetupDiGetActualModelsSectionW(pMfgContext, NULL, pszSection, cchSection, NULL, NULL);
+}
+
+static
+BOOL
+ReadComponentInfo(
+    _In_ HINF hInf,
+    _In_ PINFCONTEXT pDevContext,
+    _Inout_ PCOMPONENT_INFO pComponentInfo)
+{
+    WCHAR szSection[LINE_LEN], szActualSection[LINE_LEN];
+    INFCONTEXT Context;
+
+    if (!SetupGetStringFieldW(pDevContext, 1, szSection, ARRAYSIZE(szSection), NULL) ||
+        !SetupDiGetActualSectionToInstallW(hInf, szSection, szActualSection, ARRAYSIZE(szActualSection), NULL, NULL))
+        return FALSE;
+
+    pComponentInfo->pszInfSection = HeapAlloc(GetProcessHeap(), 0, (wcslen(szActualSection) + 1) * sizeof(WCHAR));
+    if (pComponentInfo->pszInfSection)
+        wcscpy(pComponentInfo->pszInfSection, szActualSection);
+
+    pComponentInfo->pszDescription = GetInfString(pDevContext, 0);
+
+    if (SetupFindFirstLineW(hInf, L"Version", L"ClassGuid", &Context))
+        pComponentInfo->pszClassGuid = GetInfString(&Context, 1);
+
+    if (SetupFindFirstLineW(hInf, szActualSection, L"NetCfgInstanceId", &Context))
+        pComponentInfo->pszInstanceId = GetInfString(&Context, 1);
+
+    if (SetupFindFirstLineW(hInf, szActualSection, L"Characteristics", &Context))
+        SetupGetIntField(&Context, 1, (PINT)&pComponentInfo->dwCharacteristics);
+
+    return pComponentInfo->pszInfSection && pComponentInfo->pszDescription && pComponentInfo->pszClassGuid;
+}
+
+static
 BOOL
 CheckInfFile(
     _In_ PWSTR pszFullInfName,
     _In_ PCWSTR pszComponentId,
     _In_ PCOMPONENT_INFO pComponentInfo)
 {
-    WCHAR szLineBuffer[MAX_PATH];
-    HINF hInf = INVALID_HANDLE_VALUE;
-    INFCONTEXT MfgContext, DevContext, MiscContext;
-    DWORD dwLength;
+    WCHAR szModels[LINE_LEN], szId[MAX_PATH];
+    INFCONTEXT MfgContext, DevContext;
+    BOOL bManufacturer, bDevice, bFound = FALSE;
+    HINF hInf;
 
-    hInf = SetupOpenInfFileW(pszFullInfName,
-                             NULL,
-                             INF_STYLE_WIN4,
-                             NULL);
+    hInf = SetupOpenInfFileW(pszFullInfName, NULL, INF_STYLE_WIN4, NULL);
     if (hInf == INVALID_HANDLE_VALUE)
-    {
-        ERR("\n");
         return FALSE;
-    }
 
-    if (!SetupFindFirstLineW(hInf,
-                             L"Manufacturer",
-                             NULL,
-                             &MfgContext))
+    for (bManufacturer = SetupFindFirstLineW(hInf, L"Manufacturer", NULL, &MfgContext);
+         bManufacturer && !bFound;
+         bManufacturer = SetupFindNextLine(&MfgContext, &MfgContext))
     {
-        ERR("No Manufacurer section found!\n");
-        goto done;
-    }
+        if (!GetModelsSection(&MfgContext, szModels, ARRAYSIZE(szModels)))
+            continue;
 
-    for (;;)
-    {
-        if (!SetupGetStringFieldW(&MfgContext,
-                                  1,
-                                  szLineBuffer,
-                                  MAX_PATH,
-                                  NULL))
-            break;
-
-        TRACE("Manufacturer: %S\n", szLineBuffer);
-        if (!SetupFindFirstLineW(hInf,
-                                 szLineBuffer,
-                                 NULL,
-                                 &DevContext))
-            break;
-
-        for (;;)
+        TRACE("Models: %S\n", szModels);
+        for (bDevice = SetupFindFirstLineW(hInf, szModels, NULL, &DevContext);
+             bDevice;
+             bDevice = SetupFindNextLine(&DevContext, &DevContext))
         {
-            if (!SetupGetStringFieldW(&DevContext,
-                                      2,
-                                      szLineBuffer,
-                                      MAX_PATH,
-                                      NULL))
-                break;
-
-            TRACE("Device: %S\n", szLineBuffer);
-            if (_wcsicmp(szLineBuffer, pszComponentId) == 0)
+            if (SetupGetStringFieldW(&DevContext, 2, szId, ARRAYSIZE(szId), NULL) &&
+                _wcsicmp(szId, pszComponentId) == 0)
             {
-                TRACE("Found it!\n");
-
-                /* Get the section name*/
-                SetupGetStringFieldW(&DevContext,
-                                     1,
-                                     NULL,
-                                     0,
-                                     &dwLength);
-
-                pComponentInfo->pszInfSection = HeapAlloc(GetProcessHeap(),
-                                                          0,
-                                                          dwLength * sizeof(WCHAR));
-                if (pComponentInfo->pszInfSection)
-                {
-                    SetupGetStringFieldW(&DevContext,
-                                         1,
-                                         pComponentInfo->pszInfSection,
-                                         dwLength,
-                                         &dwLength);
-                }
-
-                /* Get the description*/
-                SetupGetStringFieldW(&DevContext,
-                                     0,
-                                     NULL,
-                                     0,
-                                     &dwLength);
-
-                pComponentInfo->pszDescription = HeapAlloc(GetProcessHeap(),
-                                                           0,
-                                                           dwLength * sizeof(WCHAR));
-                if (pComponentInfo->pszDescription)
-                {
-                    SetupGetStringFieldW(&DevContext,
-                                         0,
-                                         pComponentInfo->pszDescription,
-                                         dwLength,
-                                         &dwLength);
-                }
-
-                /* Get the class GUID */
-                if (SetupFindFirstLineW(hInf,
-                                        L"Version",
-                                        L"ClassGuid",
-                                        &MiscContext))
-                {
-                    SetupGetStringFieldW(&MiscContext,
-                                         1,
-                                         NULL,
-                                         0,
-                                         &dwLength);
-
-                    pComponentInfo->pszClassGuid = HeapAlloc(GetProcessHeap(),
-                                                             0,
-                                                             dwLength * sizeof(WCHAR));
-                    if (pComponentInfo->pszInfSection)
-                    {
-                        SetupGetStringFieldW(&MiscContext,
-                                             1,
-                                             pComponentInfo->pszClassGuid,
-                                             dwLength,
-                                             &dwLength);
-                    }
-                }
-
-                /* Get the Characteristics value */
-                if (SetupFindFirstLineW(hInf,
-                                        pComponentInfo->pszInfSection,
-                                        L"Characteristics",
-                                        &MiscContext))
-                {
-                    SetupGetIntField(&MiscContext,
-                                     1,
-                                     (PINT)&pComponentInfo->dwCharacteristics);
-                }
-
-                SetupCloseInfFile(hInf);
-                return TRUE;
-            }
-
-            if (!SetupFindNextLine(&DevContext, &DevContext))
+                bFound = ReadComponentInfo(hInf, &DevContext, pComponentInfo);
                 break;
+            }
         }
-
-        if (!SetupFindNextLine(&MfgContext, &MfgContext))
-            break;
     }
 
-done:
-    if (hInf != INVALID_HANDLE_VALUE)
-        SetupCloseInfFile(hInf);
-
-    return FALSE;
+    SetupCloseInfFile(hInf);
+    return bFound;
 }
 
 
@@ -499,7 +461,7 @@ StartNetworkServices(
     }
 
     pServiceSection = HeapAlloc(GetProcessHeap(), 0,
-                                (wcslen(pComponentInfo->pszInfSection) + wcslen(L".Service") + 1) * sizeof(WCHAR));
+                                (wcslen(pComponentInfo->pszInfSection) + wcslen(L".Services") + 1) * sizeof(WCHAR));
     if (pServiceSection == NULL)
     {
         ERR("\n");
@@ -507,7 +469,7 @@ StartNetworkServices(
     }
 
     wcscpy(pServiceSection, pComponentInfo->pszInfSection);
-    wcscat(pServiceSection, L".Service");
+    wcscat(pServiceSection, L".Services");
 
     TRACE("ServiceSection: %S\n", pServiceSection);
 
@@ -516,24 +478,17 @@ StartNetworkServices(
                              L"AddService",
                              &Context))
     {
-        ERR("\n");
         goto done;
     }
 
     for (;;)
     {
-        SetupGetStringFieldW(&Context,
-                             1,
-                             szServiceName,
-                             64,
-                             NULL);
-
-        hService = OpenServiceW(hManager,
-                                szServiceName,
-                                SERVICE_START);
+        hService = NULL;
+        if (SetupGetStringFieldW(&Context, 1, szServiceName, ARRAYSIZE(szServiceName), NULL) && szServiceName[0])
+            hService = OpenServiceW(hManager, szServiceName, SERVICE_START);
         if (hService)
         {
-            if (!StartService(hService, 0, NULL))
+            if (!StartService(hService, 0, NULL) && GetLastError() != ERROR_SERVICE_ALREADY_RUNNING)
             {
                 ERR("StartService() %S failed %lu\n", szServiceName, GetLastError());
             }
@@ -541,7 +496,7 @@ StartNetworkServices(
             CloseServiceHandle(hService);
         }
 
-        if (!SetupFindNextLine(&Context, &Context))
+        if (!SetupFindNextMatchLineW(&Context, L"AddService", &Context))
             break;
     }
 
@@ -557,32 +512,102 @@ done:
 }
 
 
+static
+HRESULT
+HresultFromSetupError(
+    _In_ DWORD dwError)
+{
+    static const DWORD dwSetupMask = APPLICATION_ERROR_MASK | ERROR_SEVERITY_ERROR;
+
+    if ((dwError & dwSetupMask) == dwSetupMask)
+        return MAKE_HRESULT(SEVERITY_ERROR, FACILITY_SETUPAPI, dwError & 0xffff);
+    return dwError == ERROR_SUCCESS ? E_FAIL : HRESULT_FROM_WIN32(dwError);
+}
+
+static
+VOID
+FreeComponentInfo(
+    _In_ PCOMPONENT_INFO pComponentInfo)
+{
+    HeapFree(GetProcessHeap(), 0, pComponentInfo->pszFullInfPath);
+    HeapFree(GetProcessHeap(), 0, pComponentInfo->pszInfPath);
+    HeapFree(GetProcessHeap(), 0, pComponentInfo->pszInfSection);
+    HeapFree(GetProcessHeap(), 0, pComponentInfo->pszComponentId);
+    HeapFree(GetProcessHeap(), 0, pComponentInfo->pszDescription);
+    HeapFree(GetProcessHeap(), 0, pComponentInfo->pszClassGuid);
+    HeapFree(GetProcessHeap(), 0, pComponentInfo->pszInstanceId);
+}
+
+static
 BOOL
+OpenClassKey(
+    _In_ REFGUID ClassGuid,
+    _Out_ PHKEY phKey)
+{
+    WCHAR szPath[128], szClass[40];
+
+    return StringFromGUID2(ClassGuid, szClass, ARRAYSIZE(szClass)) &&
+           SUCCEEDED(StringCchPrintfW(szPath, ARRAYSIZE(szPath),
+                                      L"SYSTEM\\CurrentControlSet\\Control\\Network\\%s", szClass)) &&
+           RegOpenKeyExW(HKEY_LOCAL_MACHINE, szPath, 0, KEY_ALL_ACCESS, phKey) == ERROR_SUCCESS;
+}
+
+static
+VOID
+DeleteInstanceKey(
+    _In_ REFGUID ClassGuid,
+    _In_ REFGUID InstanceId)
+{
+    WCHAR szInstance[40];
+    HKEY hKey;
+
+    if (!OpenClassKey(ClassGuid, &hKey))
+        return;
+    if (StringFromGUID2(InstanceId, szInstance, ARRAYSIZE(szInstance)))
+        RegDeleteTreeW(hKey, szInstance);
+    RegCloseKey(hKey);
+}
+
+HRESULT
 InstallNetworkComponent(
-    _In_ PCWSTR pszComponentId)
+    _In_ PCWSTR pszComponentId,
+    _Out_ GUID *pClassGuid,
+    _Out_ GUID *pInstanceId)
 {
     COMPONENT_INFO ComponentInfo;
     HKEY hInstanceKey = NULL;
-    BOOL bResult = FALSE;
+    BOOL bCreated;
+    HRESULT hr;
 
     TRACE("InstallNetworkComponent(%S)\n", pszComponentId);
 
     ZeroMemory(&ComponentInfo, sizeof(COMPONENT_INFO));
 
     if (!ScanForInfFile(pszComponentId, &ComponentInfo))
-        goto done;
+    {
+        FreeComponentInfo(&ComponentInfo);
+        return SPAPI_E_NO_DRIVER_SELECTED;
+    }
 
     TRACE("Characteristics: 0x%lx\n", ComponentInfo.dwCharacteristics);
-    TRACE("ComponentId: %S\n", ComponentInfo.pszComponentId);
     TRACE("Description: %S\n", ComponentInfo.pszDescription);
     TRACE("InfPath: %S\n", ComponentInfo.pszInfPath);
     TRACE("InfSection: %S\n", ComponentInfo.pszInfSection);
     TRACE("ClassGuid: %S\n", ComponentInfo.pszClassGuid);
 
-    if (!CreateInstanceKey(&ComponentInfo,
-                           &hInstanceKey))
+    hr = CLSIDFromString(ComponentInfo.pszClassGuid, pClassGuid);
+    if (SUCCEEDED(hr))
+        hr = ComponentInfo.pszInstanceId ? CLSIDFromString(ComponentInfo.pszInstanceId, pInstanceId) :
+                                           CoCreateGuid(pInstanceId);
+    if (FAILED(hr))
+        goto done;
+
+    if (!CreateInstanceKey(&ComponentInfo, pInstanceId, &hInstanceKey, &bCreated))
     {
-        ERR("CreateInstanceKey() failed (Error %lx)\n", GetLastError());
+        hr = HresultFromSetupError(GetLastError());
+        ERR("CreateInstanceKey() failed (Error %lx)\n", hr);
+        if (bCreated)
+            DeleteInstanceKey(pClassGuid, pInstanceId);
         goto done;
     }
 
@@ -591,37 +616,78 @@ InstallNetworkComponent(
                             ComponentInfo.pszInfPath,
                             ComponentInfo.pszInfSection))
     {
-        ERR("InstallInfSections() failed (Error %lx)\n", GetLastError());
+        hr = HresultFromSetupError(GetLastError());
+        ERR("InstallInfSections() failed (Error %lx)\n", hr);
+        if (bCreated)
+            DeleteInstanceKey(pClassGuid, pInstanceId);
         goto done;
     }
 
-    bResult = TRUE;
-
     StartNetworkServices(&ComponentInfo);
+    hr = S_OK;
 
 done:
     if (hInstanceKey != NULL)
         RegCloseKey(hInstanceKey);
+    FreeComponentInfo(&ComponentInfo);
+    return hr;
+}
 
-    if (ComponentInfo.pszFullInfPath)
-        HeapFree(GetProcessHeap(), 0, ComponentInfo.pszFullInfPath);
+HRESULT
+RemoveNetworkComponent(
+    _In_ REFGUID ClassGuid,
+    _In_ REFGUID InstanceId)
+{
+    WCHAR szInstance[40], szInf[MAX_PATH], szSection[LINE_LEN], szRemove[LINE_LEN + 16];
+    HKEY hClassKey, hKey = NULL;
+    INFCONTEXT Context;
+    DWORD dwSize;
+    LSTATUS Status;
+    HINF hInf;
 
-    if (ComponentInfo.pszInfPath)
-        HeapFree(GetProcessHeap(), 0, ComponentInfo.pszInfPath);
+    if (!StringFromGUID2(InstanceId, szInstance, ARRAYSIZE(szInstance)) || !OpenClassKey(ClassGuid, &hClassKey))
+        return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
 
-    if (ComponentInfo.pszInfSection)
-        HeapFree(GetProcessHeap(), 0, ComponentInfo.pszInfSection);
+    Status = RegOpenKeyExW(hClassKey, szInstance, 0, KEY_ALL_ACCESS, &hKey);
+    if (Status != ERROR_SUCCESS)
+        goto done;
 
-    if (ComponentInfo.pszComponentId)
-        HeapFree(GetProcessHeap(), 0, ComponentInfo.pszComponentId);
+    dwSize = sizeof(szInf);
+    Status = RegGetValueW(hKey, NULL, L"InfPath", RRF_RT_REG_SZ, NULL, szInf, &dwSize);
+    if (Status == ERROR_SUCCESS)
+    {
+        dwSize = sizeof(szSection);
+        Status = RegGetValueW(hKey, NULL, L"InfSection", RRF_RT_REG_SZ, NULL, szSection, &dwSize);
+    }
+    if (Status == ERROR_SUCCESS)
+    {
+        hInf = SetupOpenInfFileW(szInf, NULL, INF_STYLE_WIN4, NULL);
+        if (hInf == INVALID_HANDLE_VALUE)
+        {
+            Status = GetLastError();
+        }
+        else
+        {
+            if (SUCCEEDED(StringCchPrintfW(szRemove, ARRAYSIZE(szRemove), L"%s.Remove", szSection)) &&
+                SetupFindFirstLineW(hInf, szRemove, NULL, &Context) &&
+                !SetupInstallFromInfSectionW(NULL, hInf, szRemove, SPINST_REGISTRY, hKey, NULL, 0, NULL, NULL, NULL, NULL))
+                Status = GetLastError();
+            if (Status == ERROR_SUCCESS &&
+                SUCCEEDED(StringCchPrintfW(szRemove, ARRAYSIZE(szRemove), L"%s.Remove.Services", szSection)) &&
+                SetupFindFirstLineW(hInf, szRemove, NULL, &Context) &&
+                !SetupInstallServicesFromInfSectionW(hInf, szRemove, 0))
+                Status = GetLastError();
+            SetupCloseInfFile(hInf);
+        }
+    }
 
-    if (ComponentInfo.pszDescription)
-        HeapFree(GetProcessHeap(), 0, ComponentInfo.pszDescription);
+    RegCloseKey(hKey);
+    if (Status == ERROR_SUCCESS)
+        Status = RegDeleteTreeW(hClassKey, szInstance);
 
-    if (ComponentInfo.pszClassGuid)
-        HeapFree(GetProcessHeap(), 0, ComponentInfo.pszClassGuid);
-
-    return bResult;
+done:
+    RegCloseKey(hClassKey);
+    return Status == ERROR_SUCCESS ? S_OK : HresultFromSetupError(Status);
 }
 
 /* EOF */

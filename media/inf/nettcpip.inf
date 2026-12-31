@@ -12,9 +12,18 @@ Provider   = %ReactOS%
 DriverVer  = 04/12/2006,1.00
 
 [Manufacturer]
-%ReactOS% = ReactOS
+%ReactOS% = ReactOS,NTx86,NTamd64,NTARM64
 
 [ReactOS]
+%MS_TCPIP.DisplayName% = MS_TCPIP.PrimaryInstall, MS_TCPIP
+
+[ReactOS.NTx86]
+%MS_TCPIP.DisplayName% = MS_TCPIP.PrimaryInstall, MS_TCPIP
+
+[ReactOS.NTamd64]
+%MS_TCPIP.DisplayName% = MS_TCPIP.PrimaryInstall, MS_TCPIP
+
+[ReactOS.NTARM64]
 %MS_TCPIP.DisplayName% = MS_TCPIP.PrimaryInstall, MS_TCPIP
 
 ;--------------------------- TCP/IPv4 DRIVER ----------------------------
