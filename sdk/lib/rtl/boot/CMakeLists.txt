@@ -17,7 +17,7 @@ list(APPEND SOURCE
     ${NTOS_RTL_SOURCE_DIR}/bitset.c
     # ${NTOS_RTL_SOURCE_DIR}/bootstatus.c ## Requires a local implementation.
     ${NTOS_RTL_SOURCE_DIR}/calendar.c
-    ${NTOS_RTL_SOURCE_DIR}/compress.c
+    ${NTOS_RTL_SOURCE_DIR}/compression.c
     ${NTOS_RTL_SOURCE_DIR}/checksum.c
     # ${NTOS_RTL_SOURCE_DIR}/debug.c    ## Requires a local implementation.
     ${NTOS_RTL_SOURCE_DIR}/imagefile.c
@@ -33,6 +33,7 @@ list(APPEND SOURCE
     ${NTOS_RTL_SOURCE_DIR}/numbertext.c
     ${NTOS_RTL_SOURCE_DIR}/stringbuffer.c
     ${NTOS_RTL_SOURCE_DIR}/textcompare.c
+    ${NTOS_RTL_SOURCE_DIR}/xpress.c
     ${NTOS_RTL_SOURCE_DIR}/rtl.h)
 
 list(APPEND SOURCE

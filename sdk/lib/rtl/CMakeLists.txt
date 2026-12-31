@@ -57,7 +57,7 @@ list(APPEND SOURCE
     bootstatus.c
     calendar.c
     resourcelength.c
-    compress.c
+    compression.c
     checksum.c
     criticalsection.c
     dbgbuffer.c
@@ -113,6 +113,7 @@ list(APPEND SOURCE
     splay.c
     sxsmanifest.c
     sysvol.c
+    xpress.c
     zoneinfo.c
     tracedatabase.c
     codepages.c

@@ -574,6 +574,7 @@ list(APPEND KMTEST_DRV_SOURCE
     rtl/RtlIsValidOemCharacter.c
     rtl/RtlModern.c
     rtl/RtlTokenMembership.c
+    rtl/RtlChunksKM.c
     rtl/RtlImageResourcesKM.c
     rtl/RtlRandomKM.c
     rtl/RtlRangeList.c

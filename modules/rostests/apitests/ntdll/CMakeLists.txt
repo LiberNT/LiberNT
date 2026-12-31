@@ -356,6 +356,7 @@ list(APPEND SOURCE
     RtlResource.c
     RtlStatusErrors.c
     RtlChecksum.c
+    RtlCompression.c
     RtlSecurityObjects.c
     RtlSystemVolumeFolder.c
     RtlRXact.c
