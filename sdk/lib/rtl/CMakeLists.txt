@@ -110,7 +110,6 @@ list(APPEND SOURCE
     sid.c
     sidhash.c
     boundary.c
-    slist.c
     shortname.c
     splay.c
     sxsmanifest.c
@@ -140,7 +139,8 @@ if(ARCH STREQUAL "i386")
         i386/res_asm.s)
     list(APPEND SOURCE
         i386/except.c
-        i386/thread.c)
+        i386/thread.c
+        slist.c)
 elseif(ARCH STREQUAL "amd64")
     list(APPEND ASM_SOURCE
         amd64/debug_asm.S
@@ -151,6 +151,7 @@ elseif(ARCH STREQUAL "amd64")
         bitset64.c
         functiontables.c
         amd64/except.c
+        amd64/slist.c
         amd64/unwind.c
         amd64/stubs.c
         unwind2.c)
@@ -169,9 +170,10 @@ elseif(ARCH STREQUAL "arm")
     list(APPEND SOURCE
         arm/context.c
         arm/except.c
-        arm/unwind.c)
+        arm/unwind.c
+        slist.c
+        slistops.c)
 elseif(ARCH STREQUAL "arm64")
-    list(REMOVE_ITEM SOURCE slist.c)
     list(APPEND ASM_SOURCE
         arm64/context_asm.S
         arm64/debug_asm.S
@@ -189,7 +191,6 @@ elseif(ARCH STREQUAL "arm64")
         functiontables.c
         unwind2.c)
 elseif(ARCH STREQUAL "riscv64")
-    list(REMOVE_ITEM SOURCE slist.c)
     list(APPEND ASM_SOURCE
         riscv64/context_asm.S
         riscv64/restore_asm.S
@@ -207,7 +208,9 @@ elseif(ARCH STREQUAL "ppc")
         ppc/context_asm.S)
     list(APPEND SOURCE
         ppc/except.c
-        ppc/unwind.c)
+        ppc/unwind.c
+        slist.c
+        slistops.c)
 endif()
 
 if(ARCH STREQUAL "arm64")

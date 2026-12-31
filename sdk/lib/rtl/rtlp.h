@@ -1,9 +1,8 @@
 /*
- * COPYRIGHT:       See COPYING in the top level directory
- * PROJECT:         ReactOS System Libraries
- * FILE:            lib/rtl/rtlp.h
- * PURPOSE:         Run-Time Libary Internal Header
- * PROGRAMMER:      Alex Ionescu
+ * PROJECT:     LiberNT Runtime Library
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Private declarations of the runtime library
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #pragma once
@@ -31,8 +30,8 @@
 #define PAGED_CODE_RTL()
 #endif
 
-#define RtlpAllocateStringMemory RtlpAllocateMemory
-#define RtlpFreeStringMemory RtlpFreeMemory
+#define RtlpAllocateStringMemory(Bytes, Tag) RtlpAllocateMemory(Bytes, Tag)
+#define RtlpFreeStringMemory(Memory, Tag) RtlpFreeMemory(Memory, Tag)
 
 typedef struct _RTL_BITMAP64
 {
@@ -70,13 +69,13 @@ CHECK_PAGED_CODE_RTL(
 
 PVOID
 NTAPI
-RtlpAllocateMemory(
+    RtlpAllocateMemory(
     _In_ SIZE_T Bytes,
     _In_ ULONG Tag);
 
 VOID
 NTAPI
-RtlpFreeMemory(
+    RtlpFreeMemory(
     _In_ PVOID Memory,
     _In_ ULONG Tag);
 
@@ -120,8 +119,11 @@ RtlpGetRandomSeed(VOID);
 ULONG
 NTAPI
 RtlGetTickCount(VOID);
-
 #define NtGetTickCount RtlGetTickCount
+
+BOOLEAN
+NTAPI
+RtlpCheckForActiveDebugger(VOID);
 
 BOOLEAN
 NTAPI
@@ -212,7 +214,11 @@ RtlpKernelDebuggerEnabled(VOID);
 
 BOOLEAN
 NTAPI
-RtlpCheckForActiveDebugger(VOID);
+RtlpHandleDpcStackException(
+    _In_ PEXCEPTION_REGISTRATION_RECORD RegistrationFrame,
+    _In_ ULONG_PTR RegistrationFrameEnd,
+    _Inout_ PULONG_PTR StackLow,
+    _Inout_ PULONG_PTR StackHigh);
 
 VOID
 NTAPI
@@ -372,13 +378,13 @@ RtlpCallWorkItemCallback(
 /* vectoredhandlers.c */
 BOOLEAN
 NTAPI
-RtlCallVectoredExceptionHandlers(
+    RtlCallVectoredExceptionHandlers(
     _In_ PEXCEPTION_RECORD ExceptionRecord,
     _In_ PCONTEXT Context);
 
 VOID
 NTAPI
-RtlCallVectoredContinueHandlers(
+    RtlCallVectoredContinueHandlers(
     _In_ PEXCEPTION_RECORD ExceptionRecord,
     _In_ PCONTEXT Context);
 
