@@ -262,9 +262,11 @@ list(APPEND SOURCE
     RtlAceHelpers.c
     RtlAllocateHeap.c
     RtlCreateTagHeap.c
+    RtlAvlTable.c
     RtlBitmap.c
     RtlBarrier.c
     RtlSList.c
+    RtlSListHeader.c
     RtlComputePrivatizedDllName_U.c
     RtlConditionVariable.c
     RtlCopyMappedMemory.c
@@ -325,24 +327,67 @@ list(APPEND SOURCE
     RtlHeapFreeCoalesce.c
     RtlImageDirectoryEntryToData.c
     RtlImageRvaToVa.c
+    RtlIntegerMath.c
     RtlIsNameInExpression.c
     RtlIsNameLegalDOS8Dot3.c
     RtlLocale.c
+    RtlLocaleNames.c
     RtlLocateExtendedFeature.c
     RtlMemoryStream.c
     PfxPrefixTable.c
+    RtlApplicationVerifierStop.c
+    RtlSmallHelpers.c
     RtlAddressInSectionTable.c
     RtlAddMandatoryAce.c
+    RtlAtomNames.c
     RtlCompareAltitudes.c
+    RtlCountedText.c
     RtlCopyMemoryNonTemporal.c
+    RtlMemoryOperations.c
     RtlEnumerateGenericTableLikeADirectory.c
+    RtlSplayLinks.c
+    RtlOrderedTable.c
+    RtlUtfConversion.c
     RtlIpv6StringToAddressEx.c
+    RtlNetworkAddress.c
+    RtlRunOnce.c
+    RtlSecurityObjects.c
+    RtlSystemVolumeFolder.c
+    RtlRXact.c
+    RtlPrivileges.c
+    RtlSecurityDescriptor.c
+    RtlAcl.c
+    RtlSid.c
+    RtlImportTableHash.c
+    RtlFileIsolation.c
+    RtlHeapBlocks.c
+    RtlCodePageTables.c
+    RtlBootStatus.c
+    RtlFormatMessage.c
+    DebugPrintState.c
+    RtlCreateUserProcess.c
+    RtlEncodePointer.c
+    RtlProcessParameters.c
+    RtlRemoteCall.c
+    ThreadPoolExit.c
+    UserStackLayout.c
+    RtlImageHeaders.c
+    LdrVerifyImageMatchesChecksum.c
+    RtlFunctionTables.c
+    RtlRaiseException.c
+    RtlVectoredHandlers.c
+    RtlCriticalSectionState.c
+    RtlWorkItems.c
+    RtlUnloadEvents.c
+    RtlTraceDatabase.c
+    RtlRegistryKeys.c
     RtlMemIoResource.c
     RtlMultipleAllocateHeap.c
     RtlNtPathNameToDosPathName.c
     RtlPortableOperatingSystem.c
     RtlpApplyLengthFunction.c
     RtlpEnsureBufferSize.c
+    RtlEnvironmentBlock.c
     RtlQueryEnvironmentVariable.c
     RtlQueryRegistryValues.c
     RtlQueryEnvironmentVariable_U.c

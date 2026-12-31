@@ -78,6 +78,21 @@ RtlExpressionTest RtlExpressionTests[] =
     { L"*",                  L"",                           FALSE,  NULL,               FALSE },
     { L"**",                 L"",                           FALSE,  NULL,               FALSE },
     { L"**",                 L"a",                          FALSE,  NULL,               TRUE  },
+    { L"*.*",                L"plain",                       FALSE,  NULL,               FALSE },
+    { L"*.*",                L"plain.",                      FALSE,  NULL,               TRUE  },
+    { L"<",                  L"file.",                       FALSE,  NULL,               TRUE  },
+    { L"<",                  L"a.b.c",                       FALSE,  NULL,               FALSE },
+    { L"<c",                 L"a.b.c",                       FALSE,  NULL,               TRUE  },
+    { L"<<",                 L"a.b.c",                       FALSE,  NULL,               TRUE  },
+    { L"<.c",                L"a.b.c",                       FALSE,  NULL,               TRUE  },
+    { L"<.b",                L"a.b.c",                       FALSE,  NULL,               FALSE },
+    { L"file>",              L"file.",                       FALSE,  NULL,               TRUE  },
+    { L"file>>.c",           L"file.c",                      FALSE,  NULL,               TRUE  },
+    { L"file>>c",            L"file.c",                      FALSE,  NULL,               FALSE },
+    { L">>",                 L".",                           FALSE,  NULL,               TRUE  },
+    { L"abc",                L"abc",                         TRUE,   NULL,               FALSE },
+    { L"*.txt",              L"A.TXT",                       TRUE,   NULL,               FALSE },
+    { L"*.TXT",              L"a.txt",                       TRUE,   NULL,               TRUE  },
     { L"ntdll.dll",          L".",                          FALSE,  NULL,               FALSE },
     { L"ntdll.dll",          L"~1",                         FALSE,  NULL,               FALSE },
     { L"ntdll.dll",          L"..",                         FALSE,  NULL,               FALSE },
@@ -312,9 +327,39 @@ static void RtlIsNameInExpressionTest()
     }
 }
 
+static void
+TestCountedExpression(void)
+{
+    WCHAR Pattern[400], Text[200];
+    UNICODE_STRING Expression = { sizeof(Pattern), sizeof(Pattern), Pattern };
+    UNICODE_STRING Name = { sizeof(Text), sizeof(Text), Text };
+    ULONG Index;
+
+    for (Index = 0; Index < ARRAYSIZE(Text); ++Index)
+    {
+        Pattern[2 * Index] = L'*';
+        Pattern[2 * Index + 1] = L'A';
+        Text[Index] = L'a';
+    }
+    ok(pRtlIsNameInExpression(&Expression, &Name, TRUE, NULL), "Long expression did not match\n");
+    Text[ARRAYSIZE(Text) - 1] = L'b';
+    ok(!pRtlIsNameInExpression(&Expression, &Name, TRUE, NULL), "Last character ignored\n");
+
+    Expression.Length = Name.Length = 3 * sizeof(WCHAR);
+    Pattern[0] = Text[0] = L'A';
+    Pattern[1] = Text[1] = 0;
+    Pattern[2] = L'B';
+    Text[2] = L'C';
+    ok(!pRtlIsNameInExpression(&Expression, &Name, FALSE, NULL), "Counted suffix ignored\n");
+    Text[2] = L'B';
+    ok(pRtlIsNameInExpression(&Expression, &Name, FALSE, NULL), "Embedded NUL stopped the match\n");
+}
+
 START_TEST(RtlIsNameInExpression)
 {
     HMODULE hdll = GetModuleHandleW(L"ntdll.dll");
     pRtlIsNameInExpression = (PVOID)GetProcAddress(hdll, "RtlIsNameInExpression");
     RtlIsNameInExpressionTest();
+    if (pRtlIsNameInExpression)
+        TestCountedExpression();
 }

@@ -741,6 +741,15 @@ KMT_TESTFUNC Test_RtlCmResource;
 KMT_TESTFUNC Test_RtlCompareAltitudesKM;
 KMT_TESTFUNC Test_RtlDirectoryEnumKM;
 KMT_TESTFUNC Test_RtlPrefixTableKM;
+KMT_TESTFUNC Test_RtlUnicodePrefixKM;
+KMT_TESTFUNC Test_RtlHeapKM;
+KMT_TESTFUNC Test_RtlOemCharacterKM;
+KMT_TESTFUNC Test_RtlBootStatusKM;
+KMT_TESTFUNC Test_ExInterlockedPopLost;
+KMT_TESTFUNC Test_RtlAvlRemoveKM;
+KMT_TESTFUNC Test_RtlFrameChainKM;
+KMT_TESTFUNC Test_RtlTraceDatabaseKM;
+KMT_TESTFUNC Test_RtlRangeSetKM;
 KMT_TESTFUNC Test_RtlRegistry;
 KMT_TESTFUNC Test_RtlSehUnwind;
 KMT_TESTFUNC Test_RtlSplayTree;
@@ -1454,6 +1463,15 @@ const KMT_TEST TestList[] =
     { "RtlCompareAltitudesKM",              Test_RtlCompareAltitudesKM },
     { "RtlDirectoryEnumKM",                 Test_RtlDirectoryEnumKM },
     { "RtlPrefixTableKM",                   Test_RtlPrefixTableKM },
+    { "RtlUnicodePrefixKM",                 Test_RtlUnicodePrefixKM },
+    { "RtlHeapKM",                            Test_RtlHeapKM },
+    { "RtlOemCharacterKM",                    Test_RtlOemCharacterKM },
+    { "RtlBootStatusKM",                      Test_RtlBootStatusKM },
+    { "ExInterlockedPopLost",                 Test_ExInterlockedPopLost },
+    { "RtlAvlRemoveKM",                       Test_RtlAvlRemoveKM },
+    { "RtlFrameChainKM",                      Test_RtlFrameChainKM },
+    { "RtlTraceDatabaseKM",                   Test_RtlTraceDatabaseKM },
+    { "RtlRangeSetKM",                        Test_RtlRangeSetKM },
     { "RtlRegistryKM",                      Test_RtlRegistry },
     { "RtlTimeKM",                          Test_RtlTimeKM },
     { "RtlStringSupportKM",                 Test_RtlStringSupportKM },

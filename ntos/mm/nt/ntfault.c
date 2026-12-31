@@ -183,7 +183,7 @@ MmAccessFaultEx(
     BOOLEAN ExecuteData = FALSE;
     ETWP_KERNEL_TIMING Timing;
     MI_FAULT_TRACE Trace;
-    BOOLEAN Tracing, Watched;
+    BOOLEAN Tracing, Watched, KeepGuard;
 
     UNREFERENCED_PARAMETER(AddressSpaceLocked);
 
@@ -239,10 +239,15 @@ MmAccessFaultEx(
 
     Tracing = ReadAcquire(&EtwpKernelLoggerId) && EtwpBeginKernelEvent(&Timing);
     Watched = Process != NULL && TrapInformation != NULL && ReadPointerAcquire((PVOID *)&Process->WorkingSetWatch) != NULL;
+    KeepGuard = Access == MiFaultRead && KiArchIsEntryPopFault((PKTRAP_FRAME)TrapInformation);
     for (;;)
     {
-        Status = MiTraceFault(Space, (ULONG64)(ULONG_PTR)Address, Access, Mode != KernelMode,
-                              AllowExecutableWrite, (Tracing || Watched) ? &Trace : NULL);
+        if (KeepGuard)
+            Status = MiFaultForCopy(Space, (ULONG64)(ULONG_PTR)Address, Mode != KernelMode, FALSE,
+                                    (Tracing || Watched) ? &Trace : NULL);
+        else
+            Status = MiTraceFault(Space, (ULONG64)(ULONG_PTR)Address, Access, Mode != KernelMode,
+                                  AllowExecutableWrite, (Tracing || Watched) ? &Trace : NULL);
         if (Status != STATUS_NO_MEMORY)
             break;
 
@@ -289,6 +294,9 @@ MmAccessFaultEx(
 
     if (NT_SUCCESS(Status) && Watched)
         PsWatchWorkingSet(Process, (PVOID)KeGetTrapFramePc((PKTRAP_FRAME)TrapInformation), Address, Trace.Bytes == 0);
+
+    if (Status == STATUS_GUARD_PAGE_VIOLATION && KeepGuard)
+        Status = STATUS_ACCESS_VIOLATION;
 
     if (Status == STATUS_GUARD_PAGE_VIOLATION && Process != NULL)
         Status = MiCheckForUserStackOverflow(Space, Address);
