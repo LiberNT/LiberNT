@@ -777,6 +777,7 @@ NrFindChild(
     ULONG BlockSize, Units, Unit, Shift, Depth;
 
     *Reference = 0;
+    Directory->Volume->UpCaseFailed = FALSE;
     if (!NrBuildStream(Directory, NR_TYPE_INDEX_ROOT, "$I30", &Root))
         return FALSE;
     if (!Root.Resident)

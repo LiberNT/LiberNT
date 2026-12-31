@@ -39,19 +39,37 @@ static int Checks, Failures;
 static BOOLEAN CdfsImageFileSeen;
 static ULONGLONG CdfsImageFileSize;
 static UCHAR CdfsImageFileData[16];
+static ULONGLONG FailReadOffset;
+static ULONG FailReadCount;
+static SIZE_T FailAllocationSize;
+static ULONG FailAllocationCount;
 
 #define CHECK(Condition, ...) \
     do { Checks++; if (!(Condition)) { printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); Failures++; } } while (0)
 
 BOOLEAN DkRead(PDK_DEVICE Device, ULONGLONG Offset, ULONG Length, PVOID Buffer)
 {
+    if (FailReadCount != 0 && Offset == FailReadOffset)
+    {
+        FailReadCount--;
+        return FALSE;
+    }
     if (Offset > Device->Length || Length > Device->Length - Offset)
         return FALSE;
     memcpy(Buffer, Device->Memory + Device->Offset + Offset, Length);
     return TRUE;
 }
 
-PVOID FwAllocate(SIZE_T Size) { Allocations++; return memset(malloc(Size ? Size : 1), 0xA5, Size ? Size : 1); }
+PVOID FwAllocate(SIZE_T Size)
+{
+    if (FailAllocationCount != 0 && Size == FailAllocationSize)
+    {
+        FailAllocationCount--;
+        return NULL;
+    }
+    Allocations++;
+    return memset(malloc(Size ? Size : 1), 0xA5, Size ? Size : 1);
+}
 VOID FwFree(PVOID Memory) { Allocations--; free(Memory); }
 PVOID FwAllocatePages(SIZE_T Size) { return FwAllocate(Size); }
 VOID FwFreePages(PVOID Memory, SIZE_T Size) { (void)Size; FwFree(Memory); }
@@ -509,6 +527,67 @@ static void UnicodePath(void)
     CHECK(Allocations == 0, "%ld allocations left after a Unicode path", Allocations);
 }
 
+static void UnicodeUpCaseRetry(void)
+{
+    UCHAR Entries[256];
+    ULONG Length, Size, Failure;
+    PVOID Data;
+    DK_DEVICE Reset = {NULL, 1, 0, 512, NULL};
+
+    for (Failure = 0; Failure < 2; Failure++)
+    {
+        Simple();
+        StartRecord(8, 0);
+        AddResident(8, TYPE_DATA, "", "ascii", 5);
+        StartRecord(9, 0);
+        AddResident(9, TYPE_DATA, "", "unicode", 7);
+        Length = AddWideEntry(Entries, L"ABC", 8, -1);
+        Length += AddWideEntry(Entries + Length, L"Caf\u00E9", 9, -1);
+        Length += AddWideEntry(Entries + Length, NULL, 0, -1);
+        SetRoot(Entries, Length);
+        Seal();
+
+        if (Failure == 0)
+        {
+            FailReadOffset = IMAGE_SIZE - UPCASE_SIZE;
+            FailReadCount = 1;
+        }
+        else
+        {
+            FailAllocationSize = UPCASE_SIZE;
+            FailAllocationCount = 1;
+        }
+
+        Data = LoadWide(L"\\ABC", &Size);
+        CHECK(Data && Size == 5 && memcmp(Data, "ascii", 5) == 0,
+              "an ASCII file failed before a one-time $UpCase failure");
+        if (Data)
+            FwFreePages(Data, Size);
+
+        Data = LoadWide(L"\\Caf\u00E9", &Size);
+        CHECK(!Data && Size == 0, "a one-time $UpCase failure was not reported");
+        if (Data)
+            FwFreePages(Data, Size);
+
+        Data = LoadWide(L"\\ABC", &Size);
+        CHECK(Data && Size == 5 && memcmp(Data, "ascii", 5) == 0,
+              "an ASCII lookup remained broken after a one-time $UpCase failure");
+        if (Data)
+            FwFreePages(Data, Size);
+
+        Data = LoadWide(L"\\Caf\u00E9", &Size);
+        CHECK(Data && Size == 7 && memcmp(Data, "unicode", 7) == 0,
+              "a later Unicode lookup did not retry loading $UpCase");
+        if (Data)
+            FwFreePages(Data, Size);
+
+        FsReadFile(&Reset, L"", &Size);
+        CHECK(Allocations == 0, "%ld allocations left after a $UpCase retry", Allocations);
+        FailReadCount = 0;
+        FailAllocationCount = 0;
+    }
+}
+
 static void UnicodeImagePath(void)
 {
     static const UCHAR Expected[] = "unicode";
@@ -794,6 +873,7 @@ int main(void)
     Extents();
     ManyExtents();
     UnicodePath();
+    UnicodeUpCaseRetry();
     UnicodeImagePath();
     Splits();
     Mirror();
