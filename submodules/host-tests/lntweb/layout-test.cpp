@@ -6,6 +6,7 @@
  */
 
 #include <litehtml.h>
+#include "drawlist.h"
 #include "pagelayout.h"
 #include "pagestyle.h"
 #include "scrollboxes.h"
@@ -1085,6 +1086,165 @@ TestSameStyles(void)
     }
 }
 
+/* Lists the drawing calls and draws them into a picture in which every call leaves a trace */
+class PictureContainer : public TestContainer
+{
+public:
+    static const int Across = 200, Down = 400;
+    lntweb::DrawList List{ Across, Down };
+    std::vector<std::vector<uint64_t>> Layers{ std::vector<uint64_t>(Across * Down) };
+    std::vector<litehtml::transform_matrix> Moves;
+    std::vector<float> Shown;
+
+    void Draw(const lntweb::DrawMark &Mark, const litehtml::clipping *Clip, const litehtml::position &Box)
+    {
+        double Left = (double)Box.left(), Top = (double)Box.top(), Right = (double)Box.right(), Bottom = (double)Box.bottom();
+
+        List.Add(Mark, Clip, Box, 0);
+        for (auto Move = Moves.rbegin(); Move != Moves.rend(); ++Move)
+        {
+            Left = Move->xx * Left + Move->x0;
+            Right = Move->xx * Right + Move->x0;
+            Top = Move->yy * Top + Move->y0;
+            Bottom = Move->yy * Bottom + Move->y0;
+        }
+        for (; Clip; Clip = Clip->parent())
+        {
+            if (Clip->transform_depth() == 0 && Clip->clips_x())
+            {
+                Left = std::max(Left, (double)Clip->pos().left());
+                Right = std::min(Right, (double)Clip->pos().right());
+            }
+            if (Clip->transform_depth() == 0 && Clip->clips_y())
+            {
+                Top = std::max(Top, (double)Clip->pos().top());
+                Bottom = std::min(Bottom, (double)Clip->pos().bottom());
+            }
+        }
+        for (int Row = std::max((int)std::floor(Top), 0); Row < Down && Row < Bottom; Row++)
+            for (int Column = std::max((int)std::floor(Left), 0); Column < Across && Column < Right; Column++)
+                Blend(Layers.back()[Row * Across + Column], Mark.Value());
+    }
+    static void Blend(uint64_t &Pixel, uint64_t Value) { Pixel = (lntweb::DrawMark() << Pixel << Value).Value(); }
+
+    void draw_text(litehtml::uint_ptr, const char *Text, const litehtml::draw_text_opt &Options) override
+    {
+        Draw(lntweb::DrawMark() << 't' << std::string(Text) << Options.color << Options.pos, Options.clip, Options.pos);
+    }
+    void draw_solid_fill(litehtml::uint_ptr, const litehtml::background_layer &Layer, const litehtml::web_color &Color,
+                         const litehtml::clipping *Clip) override
+    {
+        Draw(lntweb::DrawMark() << 'f' << List.Seen(Layer.border_box, 1) << Color, Clip, Layer.border_box);
+    }
+    void draw_borders(litehtml::uint_ptr, const litehtml::borders &Borders, const litehtml::position &Box, bool,
+                      const litehtml::clipping *Clip) override
+    {
+        Draw(lntweb::DrawMark() << 'b' << Borders << List.Seen(Box, 9), Clip, Box);
+    }
+    void push_mask(litehtml::uint_ptr, const std::vector<litehtml::mask_layer> &Masks) override
+    {
+        lntweb::DrawMark Whole;
+
+        List.BeginGroup(lntweb::DrawMark() << 'k', true);
+        for (const auto &Mask : Masks)
+        {
+            List.Add(lntweb::DrawMark() << 'i' << Mask.source.url << Mask.clip_box, nullptr, Mask.clip_box, 0);
+            Whole << Mask.source.url << Mask.clip_box;
+        }
+        List.EndMask();
+        Shown.push_back((float)(Whole.Value() % 65536));
+        Layers.emplace_back(Across * Down);
+    }
+    void pop_mask(litehtml::uint_ptr Hdc) override { pop_opacity(Hdc); }
+    void push_opacity(litehtml::uint_ptr, float Opacity) override
+    {
+        List.BeginGroup(lntweb::DrawMark() << 'o' << Opacity, false);
+        Shown.push_back(Opacity);
+        Layers.emplace_back(Across * Down);
+    }
+    void pop_opacity(litehtml::uint_ptr) override
+    {
+        std::vector<uint64_t> Top = std::move(Layers.back());
+        uint64_t Opacity = (lntweb::DrawMark() << Shown.back()).Value();
+
+        List.EndGroup();
+        Layers.pop_back();
+        Shown.pop_back();
+        for (size_t Index = 0; Index < Top.size(); Index++)
+            if (Top[Index])
+            {
+                Blend(Layers.back()[Index], Top[Index]);
+                Blend(Layers.back()[Index], Opacity);
+            }
+    }
+    void push_transform(litehtml::uint_ptr, const litehtml::transform_matrix &Matrix) override
+    {
+        List.BeginTransform(Matrix);
+        Moves.push_back(Matrix);
+    }
+    void pop_transform(litehtml::uint_ptr) override
+    {
+        List.EndTransform();
+        Moves.pop_back();
+    }
+};
+
+/* Whatever looks different after a change lies in the part of the window that is drawn again */
+static void
+TestDrawnAgain(void)
+{
+    static const char *const Styles[] =
+    {
+        "background:red", "background:blue", "border:2px solid green", "opacity:.5", "opacity:.7", "margin-top:7px",
+        "transform:translate(9px,4px)", "transform:scale(1.5)", "transform:scale(1.5,3)", "position:absolute;left:90px;top:60px", "color:red",
+        "position:relative;z-index:-1;left:5px", "visibility:hidden", "display:none", "width:60px;overflow:hidden", "margin-top:90px",
+        "mask-image:url(a.png)", "mask-image:url(b.png)", "height:9px;overflow:hidden", "",
+    };
+    const size_t Count = sizeof(Styles) / sizeof(Styles[0]), Boxes = 16;
+    litehtml::position Clip(0, 0, PictureContainer::Across, PictureContainer::Down);
+    std::unique_ptr<PictureContainer> Before;
+    std::vector<size_t> Style(Boxes, Count - 1);
+    unsigned Seed = 7, Different = 0, Partly = 0, Missed = 0, Idle = 0;
+    auto Random = [&Seed](size_t Limit) { return (Seed = Seed * 1103515245 + 12345) / 65536 % Limit; };
+
+    for (int Step = 0; Step < 600; Step++)
+    {
+        std::unique_ptr<PictureContainer> After(new PictureContainer);
+        std::string Html = "<!DOCTYPE html><style>html{background:white}body{margin:0;border:1px solid blue}div{width:50px}</style>";
+        lntweb::DrawArea Area;
+
+        if (Step % 5)
+            Style[Random(Boxes)] = Random(Count);
+        for (size_t Box = 0; Box < Boxes; Box++)
+            Html += std::string("<div style='") + Styles[Style[Box]] + "'>b" + (Box % 3 == 1 ? "<div>i</div>" : "") + (Box % 4 ? "</div>" : "");
+        {
+            litehtml::document::ptr Document = Load(*After, Html);
+            Document->draw(0, 0, 0, &Clip);
+        }
+        if (Before)
+        {
+            const std::vector<uint64_t> &Old = Before->Layers[0], &New = After->Layers[0];
+            bool Changed = lntweb::DrawList::Changed(Before->List, After->List, Area);
+
+            for (int Index = 0; Index < (int)New.size(); Index++)
+            {
+                int X = Index % After->Across, Y = Index / After->Across;
+                bool Again = Changed && X >= Area.Left && X < Area.Right && Y >= Area.Top && Y < Area.Bottom;
+
+                Missed += Old[Index] != New[Index] && !Again;
+            }
+            Different += Old != New;
+            Partly += Changed && (Area.Right - Area.Left) * (Area.Bottom - Area.Top) < After->Across * After->Down / 2;
+            Idle += Changed && !(Step % 5);
+        }
+        Before = std::move(After);
+    }
+    printf("%u of 600 steps look different, %u draw less than half of the window\n", Different, Partly);
+    CHECK(Missed == 0);
+    CHECK(Idle == 0);
+    CHECK(Different > 200 && Partly > 150);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1128,6 +1288,7 @@ main(int argc, char **argv)
     TestSharedSheets();
     TestGeneratedOnce();
     TestLaidOutOnce();
+    TestDrawnAgain();
     TestMatchesOnce();
     TestSameStyles();
     printf("lntweb.layout: %d failures\n", Failures);

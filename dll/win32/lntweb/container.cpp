@@ -936,6 +936,8 @@ Container::create_font(const litehtml::font_description &Description, const lite
     }
     m_Descents[(litehtml::uint_ptr)Handle] = Text.tmDescent;
     m_WidthFonts[(litehtml::uint_ptr)Handle] = m_Cache->WidthFont(Font);
+    m_FontMarks[(litehtml::uint_ptr)Handle] = (DrawMark() << WideToUtf8(Font.lfFaceName) << Font.lfHeight << Font.lfWeight
+                                                          << Font.lfItalic << Font.lfUnderline << Font.lfStrikeOut).Value();
     return (litehtml::uint_ptr)Handle;
 }
 
@@ -1159,6 +1161,12 @@ Container::draw_text(litehtml::uint_ptr Hdc, const char *Text, const litehtml::d
 
     if (Color.alpha == 0 || Wide.empty())
         return;
+    if (m_List)
+    {
+        m_List->Add(DrawMark() << 't' << std::string(Text) << m_FontMarks[Font] << Color << Position, Options.clip, Position,
+                    Position.height.value() + 2);
+        return;
+    }
     std::vector<TextRun> Runs;
     SplitRuns(Context->Dc, (HFONT)Font, Wide, Runs);
     int X = (int)std::lround(Position.x.value());
@@ -1204,6 +1212,16 @@ Container::draw_text_shadow(litehtml::uint_ptr Hdc, const char *Text, const lite
 
     if (Shadow.color.alpha == 0 || Wide.empty())
         return;
+    if (m_List)
+    {
+        litehtml::position Place = Options.pos;
+
+        Place.x += Shadow.x;
+        Place.y += Shadow.y;
+        m_List->Add(DrawMark() << 's' << std::string(Text) << m_FontMarks[Options.font] << Shadow.color << Shadow.blur << Place,
+                    Options.clip, Place, Place.height.value() + std::ceil(Deviation * 3) + 2);
+        return;
+    }
     SplitRuns(Context->Dc, (HFONT)Options.font, Wide, Runs);
     SurfacePtr Surface = DrawRuns(Context->Dc, Runs, Shadow.color, (int)std::ceil(Deviation * 3), Origin);
     if (!Surface)
@@ -1238,10 +1256,48 @@ Container::get_default_font_name() const
     return m_DefaultFont.c_str();
 }
 
+static void
+MarkImage(DrawMark &Mark, litehtml::uint_ptr Id)
+{
+    const Image *Found = (const Image *)Id;
+
+    Mark << Id << (Found ? (litehtml::uint_ptr)Found->Surface : 0) << (Found ? Found->Width : 0) << (Found ? Found->Height : 0);
+}
+
+/* TODO: a letter that reaches more than its height beyond its line is not drawn again as a whole */
+void
+Container::ListDrawing(litehtml::document &Document, int ScrollY, int Width, int Height, DrawList &List)
+{
+    litehtml::position Clip(0, 0, (litehtml::pixel_t)Width, (litehtml::pixel_t)Height);
+
+    List.Add(DrawMark() << m_Cache->FontsLoaded());
+    m_List = &List;
+    try
+    {
+        Document.draw(0, 0, (litehtml::pixel_t)-ScrollY, &Clip);
+    }
+    catch (...)
+    {
+        m_List = nullptr;
+        throw;
+    }
+    m_List = nullptr;
+}
+
 void
 Container::draw_list_marker(litehtml::uint_ptr Hdc, const litehtml::list_marker &Marker,
                             const litehtml::clipping *Clip)
 {
+    if (m_List)
+    {
+        DrawMark Mark;
+
+        Mark << 'l' << Marker.marker_type << Marker.color << Marker.pos;
+        if (Marker.image_id)
+            MarkImage(Mark, *Marker.image_id);
+        m_List->Add(Mark, Clip, Marker.pos, 2);
+        return;
+    }
     GdiFlush();
     DrawContext *Context = (DrawContext *)Hdc;
     Painter &Paint = Context->Paint;
@@ -1496,6 +1552,14 @@ void
 Container::draw_image(litehtml::uint_ptr Hdc, const litehtml::background_layer &Layer, litehtml::uint_ptr Id,
                       const litehtml::clipping *Clip)
 {
+    if (m_List)
+    {
+        DrawMark Mark;
+
+        MarkImage(Mark << 'i' << Layer, Id);
+        m_List->Add(Mark, Clip, Layer.border_box, 1);
+        return;
+    }
     GdiFlush();
     DrawContext *Context = (DrawContext *)Hdc;
     Painter &Paint = Context->Paint;
@@ -1543,6 +1607,18 @@ void
 Container::draw_solid_fill(litehtml::uint_ptr Hdc, const litehtml::background_layer &Layer,
                            const litehtml::web_color &Color, const litehtml::clipping *Clip)
 {
+    if (m_List)
+    {
+        DrawMark Mark;
+
+        Mark << 'f' << Color;
+        if (IsSquare(Layer.border_radius))
+            Mark << m_List->Seen(Layer.border_box, 1) << m_List->Seen(Layer.clip_box, 1);
+        else
+            Mark << Layer.border_box << Layer.border_radius << Layer.clip_box;
+        m_List->Add(Mark, Clip, Layer.border_box, 1);
+        return;
+    }
     GdiFlush();
     Painter &Paint = ((DrawContext *)Hdc)->Paint;
     plutovg_canvas_t *Canvas = Paint.Canvas();
@@ -1563,6 +1639,12 @@ Container::draw_scrollbar(litehtml::uint_ptr Hdc, litehtml::scrollbar_type Type,
                           const litehtml::position &Thumb, const litehtml::web_color &TrackColor,
                           const litehtml::web_color &ThumbColor, const litehtml::clipping *Clip)
 {
+    if (m_List)
+    {
+        m_List->Add(DrawMark() << 'b' << Type << Track << TrackColor, Clip, Track, 1);
+        m_List->Add(DrawMark() << 'h' << Thumb << ThumbColor, Clip, Thumb, 1);
+        return;
+    }
     GdiFlush();
     Painter &Paint = ((DrawContext *)Hdc)->Paint;
     plutovg_canvas_t *Canvas = Paint.Canvas();
@@ -1587,6 +1669,11 @@ Container::draw_linear_gradient(litehtml::uint_ptr Hdc, const litehtml::backgrou
                                 const litehtml::background_layer::linear_gradient &Gradient,
                                 const litehtml::clipping *Clip)
 {
+    if (m_List)
+    {
+        m_List->Add(DrawMark() << 'g' << Layer << Gradient << Gradient.start << Gradient.end, Clip, Layer.border_box, 1);
+        return;
+    }
     GdiFlush();
     ((DrawContext *)Hdc)->Paint.DrawLinearGradient(Layer, Gradient, Clip);
 }
@@ -1596,6 +1683,11 @@ Container::draw_radial_gradient(litehtml::uint_ptr Hdc, const litehtml::backgrou
                                 const litehtml::background_layer::radial_gradient &Gradient,
                                 const litehtml::clipping *Clip)
 {
+    if (m_List)
+    {
+        m_List->Add(DrawMark() << 'r' << Layer << Gradient << Gradient.position << Gradient.radius, Clip, Layer.border_box, 1);
+        return;
+    }
     GdiFlush();
     ((DrawContext *)Hdc)->Paint.DrawRadialGradient(Layer, Gradient, Clip);
 }
@@ -1605,6 +1697,12 @@ Container::draw_conic_gradient(litehtml::uint_ptr Hdc, const litehtml::backgroun
                                const litehtml::background_layer::conic_gradient &Gradient,
                                const litehtml::clipping *Clip)
 {
+    if (m_List)
+    {
+        m_List->Add(DrawMark() << 'n' << Layer << Gradient << Gradient.position << Gradient.angle << Gradient.radius,
+                    Clip, Layer.border_box, 1);
+        return;
+    }
     GdiFlush();
     ((DrawContext *)Hdc)->Paint.DrawConicGradient(Layer, Gradient, Clip);
 }
@@ -1613,6 +1711,20 @@ void
 Container::draw_box_shadow(litehtml::uint_ptr Hdc, const litehtml::position &Box, const litehtml::border_radiuses &Radius,
                            const litehtml::shadow_paint &Shadow, const litehtml::clipping *Clip)
 {
+    if (m_List)
+    {
+        litehtml::position Shape = Box;
+
+        if (!Shadow.inset)
+        {
+            Shape.x += Shadow.x;
+            Shape.y += Shadow.y;
+        }
+        m_List->Add(DrawMark() << 'w' << Box << Radius << Shadow.x << Shadow.y << Shadow.blur << Shadow.spread << Shadow.color
+                               << Shadow.inset,
+                    Clip, Shape, std::fabs(Shadow.spread.value()) + std::ceil(Shadow.blur.value() * 1.5f) + 4);
+        return;
+    }
     GdiFlush();
     ((DrawContext *)Hdc)->Paint.DrawBoxShadow(Box, Radius, Shadow, Clip);
 }
@@ -1638,6 +1750,12 @@ void
 Container::svg_draw(litehtml::uint_ptr Hdc, litehtml::uint_ptr Id, const litehtml::position &Position,
                     const litehtml::web_color &Color, const litehtml::svg_paint &Fill, const litehtml::clipping *Clip)
 {
+    if (m_List)
+    {
+        m_List->Add(DrawMark() << 'v' << ((SvgImage *)Id)->Code() << Position << Color << Fill.type << Fill.color << Fill.url,
+                    Clip, Position, 1);
+        return;
+    }
     GdiFlush();
     ((DrawContext *)Hdc)->Paint.DrawSvg(*(SvgImage *)Id, Position, Color, Fill, Clip);
 }
@@ -1653,6 +1771,14 @@ void
 Container::draw_borders(litehtml::uint_ptr Hdc, const litehtml::borders &Borders, const litehtml::position &Position,
                         bool, const litehtml::clipping *Clip)
 {
+    if (m_List)
+    {
+        float Widest = std::max(std::max(Borders.left.width, Borders.right.width), std::max(Borders.top.width, Borders.bottom.width)).value();
+
+        m_List->Add(DrawMark() << 'o' << Borders << (IsSquare(Borders.radius) ? m_List->Seen(Position, Widest + 1) : Position), Clip,
+                    Position, 1);
+        return;
+    }
     GdiFlush();
     Painter &Paint = ((DrawContext *)Hdc)->Paint;
     plutovg_canvas_t *Canvas = Paint.Canvas();
@@ -1812,6 +1938,11 @@ Container::push_opacity(litehtml::uint_ptr Hdc, float Opacity)
 {
     const plutovg_rect_t Nothing = {};
 
+    if (m_List)
+    {
+        m_List->BeginGroup(DrawMark() << 'a' << Opacity, false);
+        return;
+    }
     GdiFlush();
     m_Opacities.push_back(Opacity);
     ((DrawContext *)Hdc)->Paint.PushGroup(Opacity > 0 ? nullptr : &Nothing);
@@ -1820,6 +1951,11 @@ Container::push_opacity(litehtml::uint_ptr Hdc, float Opacity)
 void
 Container::pop_opacity(litehtml::uint_ptr Hdc)
 {
+    if (m_List)
+    {
+        m_List->EndGroup();
+        return;
+    }
     ((DrawContext *)Hdc)->Paint.PopGroup(m_Opacities.back());
     m_Opacities.pop_back();
 }
@@ -1827,6 +1963,21 @@ Container::pop_opacity(litehtml::uint_ptr Hdc)
 void
 Container::push_mask(litehtml::uint_ptr Hdc, const std::vector<litehtml::mask_layer> &Layers)
 {
+    if (m_List)
+    {
+        m_List->BeginGroup(DrawMark() << 'k' << Layers.size(), true);
+        for (const litehtml::mask_layer &Layer : Layers)
+        {
+            litehtml::background Source;
+            litehtml::background_layer Place;
+
+            MaskSource(Layer, Source, Place);
+            m_List->Add(DrawMark() << 'p' << Layer.mode << Layer.composite, nullptr, Place.clip_box, 0);
+            Source.draw_layer(0, 0, Place, this, nullptr);
+        }
+        m_List->EndMask();
+        return;
+    }
     GdiFlush();
     ((DrawContext *)Hdc)->Paint.PushMask(Layers);
 }
@@ -1834,6 +1985,11 @@ Container::push_mask(litehtml::uint_ptr Hdc, const std::vector<litehtml::mask_la
 void
 Container::pop_mask(litehtml::uint_ptr Hdc)
 {
+    if (m_List)
+    {
+        m_List->EndGroup();
+        return;
+    }
     DrawContext *Context = (DrawContext *)Hdc;
 
     Context->Paint.PopMask([this, Context](Painter &Paint, const litehtml::background &Source,
@@ -1847,12 +2003,22 @@ Container::pop_mask(litehtml::uint_ptr Hdc)
 void
 Container::push_transform(litehtml::uint_ptr Hdc, const litehtml::transform_matrix &Matrix)
 {
+    if (m_List)
+    {
+        m_List->BeginTransform(Matrix);
+        return;
+    }
     ((DrawContext *)Hdc)->Paint.PushTransform(Matrix);
 }
 
 void
 Container::pop_transform(litehtml::uint_ptr Hdc)
 {
+    if (m_List)
+    {
+        m_List->EndTransform();
+        return;
+    }
     ((DrawContext *)Hdc)->Paint.PopTransform();
 }
 

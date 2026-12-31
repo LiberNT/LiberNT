@@ -18,6 +18,7 @@
 #include <plutovg.h>
 #include "effects.h"
 #include "picturequeue.h"
+#include "drawlist.h"
 #include "scrollboxes.h"
 #include "textwidths.h"
 #include <deque>
@@ -145,6 +146,7 @@ public:
     HCURSOR Cursor() const { return m_Cursor; }
     void LoadFontFaces(const std::string &Css, const std::string &BaseUrl);
     void LoadInlineFontFaces(const std::string &Html);
+    void ListDrawing(litehtml::document &Document, int ScrollY, int Width, int Height, DrawList &List);
     void SetClickHandler(void (*Handler)(void *, const std::string &), void *Context)
     {
         m_ClickHandler = Handler;
@@ -240,6 +242,8 @@ private:
     bool m_ThumbDrag = false;
     std::map<litehtml::uint_ptr, int> m_Descents;
     std::map<litehtml::uint_ptr, size_t> m_WidthFonts;
+    std::map<litehtml::uint_ptr, uint64_t> m_FontMarks;
+    DrawList *m_List = nullptr;
     std::vector<float> m_Opacities;
     std::map<std::pair<HFONT, size_t>, HFONT> m_FallbackFonts;
     std::map<std::pair<HFONT, wchar_t>, HFONT> m_FallbackChoice;

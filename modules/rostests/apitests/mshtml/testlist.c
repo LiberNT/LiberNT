@@ -106,6 +106,7 @@ extern void func_ViewFontReady(void);
 extern void func_ViewFonts(void);
 extern void func_ViewObservers(void);
 extern void func_ViewParallel(void);
+extern void func_ViewRepaint(void);
 extern void func_ViewReply(void);
 extern void func_ViewScripts(void);
 extern void func_ViewStream(void);
@@ -219,6 +220,7 @@ const struct test winetest_testlist[] =
     { "ViewFonts", func_ViewFonts },
     { "ViewObservers", func_ViewObservers },
     { "ViewParallel", func_ViewParallel },
+    { "ViewRepaint", func_ViewRepaint },
     { "ViewReply", func_ViewReply },
     { "ViewScripts", func_ViewScripts },
     { "ViewStream", func_ViewStream },

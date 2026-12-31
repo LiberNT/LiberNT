@@ -43,6 +43,18 @@ struct LoadJob
     int Dpi = 0;
 };
 
+/* What the window shows once it is painted; gone as soon as something else than a new page changes that */
+struct DrawnPage
+{
+    DrawnPage(int ViewWidth, int ViewHeight, int Scrolled)
+        : List(ViewWidth, ViewHeight), Width(ViewWidth), Height(ViewHeight), ScrollY(Scrolled)
+    {
+    }
+
+    DrawList List;
+    int Width, Height, ScrollY;
+};
+
 struct View
 {
     HWND Hwnd = nullptr;
@@ -87,6 +99,7 @@ struct View
     bool DoubleClick = false;
     bool Dialog = false;
     ChildFrames *Frames = nullptr;
+    std::unique_ptr<DrawnPage> Drawn;
 };
 
 HINSTANCE Module;
@@ -869,11 +882,51 @@ Layout(View *Self)
 }
 
 static void
+Repaint(View *Self)
+{
+    Self->Drawn.reset();
+    InvalidateRect(Self->Hwnd, nullptr, FALSE);
+}
+
+static void
 Restyled(View *Self)
 {
     if (Self->Document && Self->Document->layout_generation() != Self->LayoutGeneration)
         PlaceLayout(Self);
-    InvalidateRect(Self->Hwnd, nullptr, FALSE);
+    Repaint(Self);
+}
+
+/* Paints what a new page draws differently than the one before */
+static void
+RepaintChanged(View *Self, const std::unique_ptr<DrawnPage> &Before)
+{
+    std::unique_ptr<DrawnPage> Now;
+    RECT Client;
+    DrawArea Area;
+
+    GetClientRect(Self->Hwnd, &Client);
+    try
+    {
+        if (Self->Document)
+        {
+            Now.reset(new DrawnPage(Client.right, Client.bottom, Self->ScrollY));
+            Self->Owner->ListDrawing(*Self->Document, Now->ScrollY, Now->Width, Now->Height, Now->List);
+        }
+    }
+    catch (...)
+    {
+        Now.reset();
+    }
+    if (!Before || !Now || Before->Width != Now->Width || Before->Height != Now->Height || Before->ScrollY != Now->ScrollY)
+    {
+        InvalidateRect(Self->Hwnd, nullptr, TRUE);
+    }
+    else if (DrawList::Changed(Before->List, Now->List, Area))
+    {
+        const RECT Again = { Area.Left, Area.Top, Area.Right, Area.Bottom };
+        InvalidateRect(Self->Hwnd, &Again, FALSE);
+    }
+    Self->Drawn = std::move(Now);
 }
 
 static PagePoint
@@ -893,9 +946,10 @@ HoverAgain(View *Self)
         return;
     }
     const PagePoint At = PointAt(Self, Point.x, Point.y);
-    if (Self->Document->on_mouse_over(At.X, At.Y, At.ClientX, At.ClientY, [](const litehtml::position &) {}))
+    if (Self->Document->on_mouse_over(At.X, At.Y, At.ClientX, At.ClientY, [](const litehtml::position &) {}) &&
+        Self->Document->layout_generation() != Self->LayoutGeneration)
     {
-        Restyled(Self);
+        PlaceLayout(Self);
     }
 }
 
@@ -904,7 +958,7 @@ BoxScrolled(View *Self)
 {
     PlaceLayout(Self);
     HoverAgain(Self);
-    InvalidateRect(Self->Hwnd, nullptr, FALSE);
+    Repaint(Self);
 }
 
 static void
@@ -917,6 +971,7 @@ ScrollTo(View *Self, int Position)
     Self->ScrollY = std::max(0, std::min(Position, Self->ContentHeight - (int)Client.bottom));
     if (Self->ScrollY == Old)
         return;
+    Self->Drawn.reset();
     ScrollWindowEx(Self->Hwnd, 0, Old - Self->ScrollY, nullptr, nullptr, nullptr, nullptr,
                    SW_SCROLLCHILDREN | SW_INVALIDATE | SW_ERASE);
     UpdateScroll(Self);
@@ -1474,6 +1529,7 @@ HoverAt(View *Self, int X, int Y)
 static void
 Adopt(View *Self, LoadResult *Result)
 {
+    std::unique_ptr<DrawnPage> Before = std::move(Self->Drawn);
     std::vector<std::shared_ptr<Control>> Old = std::move(Self->Controls);
     std::shared_ptr<litehtml::document> OldDocument = std::move(Self->Document);
     std::unique_ptr<Container> OldOwner = std::move(Self->Owner);
@@ -1495,6 +1551,7 @@ Adopt(View *Self, LoadResult *Result)
     Self->Scripted = Result->Scripted;
     if (!Keep)
     {
+        Before.reset();
         Self->ScrollY = 0;
         Self->ReportedScroll = 0;
         Self->Sent.clear();
@@ -1538,7 +1595,7 @@ Adopt(View *Self, LoadResult *Result)
         ReportHover(Self, std::string());
     Layout(Self);
     HoverAgain(Self);
-    InvalidateRect(Self->Hwnd, nullptr, TRUE);
+    RepaintChanged(Self, Before);
 }
 
 static bool
@@ -1962,7 +2019,7 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
                 Self->ViewHeight = Height;
                 ResizeScript(Self->Engine, PageSize(Self).cx, Height);
                 Layout(Self);
-                InvalidateRect(Hwnd, nullptr, FALSE);
+                Repaint(Self);
                 if (Changed)
                     PostWindowEvent(Self, "resize", Width, Height);
             }
@@ -2110,7 +2167,7 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
                     Self->Document->on_lbutton_up((litehtml::pixel_t)X, (litehtml::pixel_t)(Y + Self->ScrollY),
                                                   (litehtml::pixel_t)X, (litehtml::pixel_t)Y, Ignore);
                     ReleaseCapture();
-                    InvalidateRect(Hwnd, nullptr, FALSE);
+                    Repaint(Self);
                     return 0;
                 }
                 std::string Id = IdAt(Self, X, Y);

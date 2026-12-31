@@ -542,6 +542,16 @@ Painter::PushMask(const std::vector<litehtml::mask_layer> &Layers)
 }
 
 void
+MaskSource(const litehtml::mask_layer &Layer, litehtml::background &Source, litehtml::background_layer &Place)
+{
+    Place.origin_box = Layer.origin_box;
+    Place.repeat = Layer.repeat;
+    Place.clip_box = Layer.no_clip ? litehtml::position(-FarAway, -FarAway, 2 * FarAway, 2 * FarAway) : Layer.clip_box;
+    Place.border_box = Place.clip_box;
+    Source.m_image.push_back(Layer.source);
+}
+
+void
 Painter::PopMask(const std::function<void(Painter &, const litehtml::background &, const litehtml::background_layer &)> &Draw)
 {
     if (m_Masks.empty() || m_Groups.empty())
@@ -563,11 +573,7 @@ Painter::PopMask(const std::function<void(Painter &, const litehtml::background 
 
         if (!Inner)
             continue;
-        Place.origin_box = Layer.origin_box;
-        Place.repeat = Layer.repeat;
-        Place.clip_box = Layer.no_clip ? litehtml::position(-FarAway, -FarAway, 2 * FarAway, 2 * FarAway) : Layer.clip_box;
-        Place.border_box = Place.clip_box;
-        Source.m_image.push_back(Layer.source);
+        MaskSource(Layer, Source, Place);
         Painter Paint(Inner.get(), *this);
         Draw(Paint, Source, Place);
         if (Layer.mode == litehtml::mask_mode_luminance)

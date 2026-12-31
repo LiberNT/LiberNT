@@ -98,6 +98,7 @@ class SvgImage
 public:
     static std::unique_ptr<SvgImage> Load(const std::string &Code);
     litehtml::size Size() const { return m_Size; }
+    const std::string &Code() const { return m_Code; }
     plutovg_surface_t *Render(int Width, int Height, int PixelWidth, int PixelHeight, const litehtml::web_color &Color,
                               const litehtml::svg_paint &Fill);
 
@@ -107,6 +108,7 @@ private:
     std::map<std::string, SurfacePtr> m_Rendered;
 };
 
+void MaskSource(const litehtml::mask_layer &Layer, litehtml::background &Source, litehtml::background_layer &Place);
 void SetColor(plutovg_canvas_t *Canvas, const litehtml::web_color &Color);
 void RoundedRect(plutovg_canvas_t *Canvas, const litehtml::position &Box, const litehtml::border_radiuses &Radius);
 void LuminanceToAlpha(plutovg_surface_t *Surface);
