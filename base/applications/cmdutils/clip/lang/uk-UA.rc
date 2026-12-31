@@ -1,0 +1,9 @@
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE "\nВведіть ""CLIP /?"" для отримання довідки.\n"
+    IDS_HELP "\nПереспрямовує вивід програм командного рядка до буфера обміну.\n\n\
+CLIP [/?]\n\n\
+    /?  Відображає це повідомлення довідки.\n"
+END

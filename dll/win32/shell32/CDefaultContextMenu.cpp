@@ -670,14 +670,14 @@ CDefaultContextMenu::EnumerateDynamicContextHandlerForKey(HKEY hRootKey)
 
         /* Key name or key value is CLSID */
         CLSID clsid;
-        hr = CLSIDFromString(wszName, &clsid);
+        hr = IIDFromString(wszName, &clsid);
         if (hr == S_OK)
             pwszClsid = wszName;
         else
         {
             DWORD cchBuf = _countof(wszBuf);
             if (RegGetValueW(hKey, wszName, NULL, RRF_RT_REG_SZ, NULL, wszBuf, &cchBuf) == ERROR_SUCCESS)
-                hr = CLSIDFromString(wszBuf, &clsid);
+                hr = IIDFromString(wszBuf, &clsid);
             pwszClsid = wszBuf;
         }
 
@@ -1791,7 +1791,12 @@ CDefaultContextMenu::InvokePidl(LPCMINVOKECOMMANDINFOEX lpcmi, LPCITEMIDLIST pid
     if (!sei.lpClass && (lpcmi->fMask & (CMIC_MASK_HASLINKNAME | CMIC_MASK_HASTITLE)) && unicode)
         sei.lpClass = lpcmi->lpTitleW; // Forward .lnk path from CShellLink::DoOpen (for consrv STARTF_TITLEISLINKNAME)
 
-    HRESULT hr = ShellExecuteExW(&sei) ? S_OK : HResultFromWin32(GetLastError());
+    HRESULT hr = S_OK;
+    if (!ShellExecuteExW(&sei))
+    {
+        DWORD dwError = (lpcmi->fMask & CMIC_MASK_FLAG_NO_UI) ? GetLastError() : ERROR_CANCELLED;
+        hr = dwError ? HResultFromWin32(dwError) : E_FAIL;
+    }
     ILFree(pidlFull);
     return hr;
 }
@@ -1834,7 +1839,7 @@ CDefaultContextMenu::InvokeRegVerb(
     LPCMINVOKECOMMANDINFOEX lpcmi)
 {
     INT iCmd = LOWORD(lpcmi->lpVerb);
-    HRESULT hr;
+    HRESULT hr, hrItems = S_OK;
     UINT i;
 
     POSITION it = m_StaticEntries.FindIndex(iCmd);
@@ -1940,13 +1945,15 @@ CDefaultContextMenu::InvokeRegVerb(
             }
         }
 
-        InvokePidl(lpcmi, m_apidl[i], pEntry);
+        HRESULT hrItem = InvokePidl(lpcmi, m_apidl[i], pEntry);
+        if (FAILED(hrItem) && SUCCEEDED(hrItems))
+            hrItems = hrItem;
     }
 
     if (!m_cidl && m_pidlFolder)
         return InvokePidl(lpcmi, NULL, pEntry);
 
-    return S_OK;
+    return hrItems;
 }
 
 HRESULT

@@ -14,7 +14,7 @@ static void (WINAPI *pTerminateProcessOnMemoryExhaustion)(SIZE_T);
 
 static void CheckChild(LPCWSTR Path, SIZE_T Size, SIZE_T ProcessLimit, SIZE_T JobLimit)
 {
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION Limits = { { { 0 } } };
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION Limits = { { { { 0 } } } };
     STARTUPINFOW Startup = { sizeof(Startup) };
     PROCESS_INFORMATION Process;
     UINT Exceptions = 0;

@@ -59,7 +59,7 @@ static int Shown(PWND Window)
     Entry.NewWindowRect = Window->rcWindow;
     Entry.NewClientRect = Window->rcClient;
     Released = 0;
-    co_WinPosBatchApply(&Entry);
+    co_WinPosBatchApply(&Entry, TRUE);
     return Released;
 }
 

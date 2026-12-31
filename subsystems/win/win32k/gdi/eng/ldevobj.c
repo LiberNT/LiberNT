@@ -768,38 +768,23 @@ LDEVOBJ_bGetClosestMode(
     _In_ PDEVMODEW RequestedMode,
     _Out_ PDEVMODEW *pSelectedMode)
 {
-    DEVMODEW dmDiff;
     PDEVMODEW pdmCurrent, pdmBest = NULL;
-    ULONG i;
+    ULONGLONG Size, BestSize = 0;
+    ULONG i, Depth, Rate, BestDepth = 0, BestRate = 0;
 
-    /* Use a DEVMODE to keep the differences between best mode found and expected mode.
-     * Initialize fields to max value so we can find better modes. */
-    dmDiff.dmPelsWidth = 0xffffffff;
-    dmDiff.dmPelsHeight = 0xffffffff;
-    dmDiff.dmBitsPerPel = 0xffffffff;
-    dmDiff.dmDisplayFrequency = 0xffffffff;
-
-    /* Search the closest mode */
-#define DM_DIFF(field) (RequestedMode->field > pdmCurrent->field ? (RequestedMode->field - pdmCurrent->field) : (pdmCurrent->field - RequestedMode->field))
+    /* The size counts first, then the depth, then the refresh rate */
+#define DM_DIFF(field) (RequestedMode->field == 0 ? 0 : RequestedMode->field > pdmCurrent->field ? (RequestedMode->field - pdmCurrent->field) : (pdmCurrent->field - RequestedMode->field))
     for (i = 0; i < pGraphicsDevice->cDevModes; i++)
     {
         pdmCurrent = pGraphicsDevice->pDevModeList[i].pdm;
-
-        /* Skip current mode if it is worse than best mode found */
-        if (RequestedMode->dmPelsWidth != 0 && DM_DIFF(dmPelsWidth) > dmDiff.dmPelsWidth)
+        Size = (ULONGLONG)DM_DIFF(dmPelsWidth) + DM_DIFF(dmPelsHeight);
+        Depth = DM_DIFF(dmBitsPerPel);
+        Rate = DM_DIFF(dmDisplayFrequency);
+        if (pdmBest != NULL && (Size > BestSize || (Size == BestSize && (Depth > BestDepth || (Depth == BestDepth && Rate > BestRate)))))
             continue;
-        if (RequestedMode->dmPelsHeight != 0 && DM_DIFF(dmPelsHeight) > dmDiff.dmPelsHeight)
-            continue;
-        if (RequestedMode->dmBitsPerPel != 0 && DM_DIFF(dmBitsPerPel) > dmDiff.dmBitsPerPel)
-            continue;
-        if (RequestedMode->dmDisplayFrequency != 0 && DM_DIFF(dmDisplayFrequency) > dmDiff.dmDisplayFrequency)
-            continue;
-
-        /* Better (or equivalent) mode found. Update differences */
-        dmDiff.dmPelsWidth = DM_DIFF(dmPelsWidth);
-        dmDiff.dmPelsHeight = DM_DIFF(dmPelsHeight);
-        dmDiff.dmBitsPerPel = DM_DIFF(dmBitsPerPel);
-        dmDiff.dmDisplayFrequency = DM_DIFF(dmDisplayFrequency);
+        BestSize = Size;
+        BestDepth = Depth;
+        BestRate = Rate;
         pdmBest = pdmCurrent;
     }
 #undef DM_DIFF

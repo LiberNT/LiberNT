@@ -30,7 +30,7 @@ MiAllocateSystemImage(
 
     do
     {
-        Status = MiReserveSystemPtesEx(&MiSystem, Pages, &Base);
+        Status = MiReserveSystemImage(&MiSystem, Pages, &Base);
     } while (Status == STATUS_NO_MEMORY && NT_SUCCESS(MiWaitForMemory(Status, &Attempts)));
     if (!NT_SUCCESS(Status))
         return Status;
@@ -44,7 +44,7 @@ MiAllocateSystemImage(
 
     if (!NT_SUCCESS(Status))
     {
-        MiReleaseSystemPtes(&MiSystem, Base, Pages);
+        MiReleaseSystemImage(&MiSystem, Base, Pages);
         return Status;
     }
 
@@ -57,7 +57,7 @@ BOOLEAN
 MiIsLoadedSystemImage(
     _In_ PVOID ImageBase)
 {
-    return MiSystemPtesContain(&MiSystem, (ULONG64)(ULONG_PTR)ImageBase, 1);
+    return MiSystemImagesContain(&MiSystem, (ULONG64)(ULONG_PTR)ImageBase, 1);
 }
 
 static
@@ -70,7 +70,7 @@ MiFreeSystemImage(
         return;
 
     MiSystemDecommitPages(&MiSystem, (ULONG64)(ULONG_PTR)ImageBase, Pages);
-    MiReleaseSystemPtes(&MiSystem, (ULONG64)(ULONG_PTR)ImageBase, Pages);
+    MiReleaseSystemImage(&MiSystem, (ULONG64)(ULONG_PTR)ImageBase, Pages);
 }
 
 static
@@ -390,21 +390,9 @@ MmVerifyImageIsOkForMpUse(
 static
 NTSTATUS
 MiValidateMappedSystemImage(
-    _In_ HANDLE FileHandle,
-    _In_ PVOID View,
-    _In_ SIZE_T ViewSize)
+    _In_ PVOID View)
 {
-    FILE_STANDARD_INFORMATION Standard;
-    IO_STATUS_BLOCK IoStatus;
     PIMAGE_NT_HEADERS Headers;
-    NTSTATUS Status;
-
-    Status = ZwQueryInformationFile(FileHandle, &IoStatus, &Standard, sizeof(Standard), FileStandardInformation);
-    if (!NT_SUCCESS(Status))
-        return Status;
-
-    if (!LdrVerifyMappedImageMatchesChecksum(View, ViewSize, Standard.EndOfFile.LowPart))
-        return STATUS_IMAGE_CHECKSUM_MISMATCH;
 
     Headers = RtlImageNtHeader(View);
     if (Headers == NULL)
@@ -443,7 +431,7 @@ MmCheckSystemImage(
     Status = ZwMapViewOfSection(SectionHandle, NtCurrentProcess(), &View, 0, 0, NULL, &ViewSize, ViewShare, 0, PAGE_EXECUTE);
     if (NT_SUCCESS(Status))
     {
-        Status = MiValidateMappedSystemImage(ImageHandle, View, ViewSize);
+        Status = MiValidateMappedSystemImage(View);
         ZwUnmapViewOfSection(NtCurrentProcess(), View);
     }
 
@@ -506,6 +494,8 @@ MmPrepareSystemImage(
                                        &PreparedImage->Section, NULL);
     ZwClose(SectionHandle);
     if (NT_SUCCESS(Status))
+        Status = MiValidateDriverSigning(PreparedImage->Section, FileName);
+    if (NT_SUCCESS(Status))
         return STATUS_SUCCESS;
 
 Fail:
@@ -536,6 +526,7 @@ MiCreateImageEntry(
     Entry->EntryPoint = (PUCHAR)ImageBase + Headers->OptionalHeader.AddressOfEntryPoint;
     Entry->SizeOfImage = ImageSize;
     Entry->CheckSum = Headers->OptionalHeader.CheckSum;
+    Entry->TimeDateStamp = Headers->FileHeader.TimeDateStamp;
     Entry->SectionPointer = Section;
     Entry->LoadCount = 1;
     Entry->LoadedImports = MM_SYSLDR_NO_IMPORTS;
@@ -939,7 +930,10 @@ MmUnloadSystemImage(
 
     Published = (BOOLEAN)(Entry->InLoadOrderLinks.Flink != NULL);
     if (Published)
+    {
         MiWithdrawSystemImage(Entry);
+        MiRememberUnloadedDriver(Entry);
+    }
 
     MiFreeSystemImage(Entry->DllBase, (ULONG)(ROUND_TO_PAGES(Entry->SizeOfImage) >> PAGE_SHIFT));
 

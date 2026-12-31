@@ -47,4 +47,4 @@ add_importlibs(rosautotest advapi32 shell32 user32 wininet msvcrt kernel32 ntdll
 add_pch(rosautotest precomp.h SOURCE)
 add_message_headers(ANSI rosautotestmsg.mc)
 add_dependencies(rosautotest rosautotestmsg)
-add_cd_file(TARGET rosautotest DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET rosautotest DESTINATION libernt/system32 FOR all)

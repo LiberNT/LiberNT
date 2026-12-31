@@ -19,6 +19,10 @@
 #include <ntddser.h>
 #include <libernt/drivers/bthlocal.h>
 
+#define LE_INITIATOR_IDLE                   0
+#define LE_INITIATOR_DIRECT                 1
+#define LE_INITIATOR_ACCEPT_LIST            2
+
 #define BTHMINI_TAG                     'iMhB'
 #define BTHMINI_EVENT_READS             2
 #define BTHMINI_ACL_READS               2
@@ -226,6 +230,8 @@ typedef struct _BTHMINI_REMOTE
     BOOLEAN Connecting;
     BOOLEAN Encrypted;
     BOOLEAN Pairing;
+    BOOLEAN PendingLinkKey;
+    BOOLEAN PairingAborted;
     BOOLEAN HasLinkKey;
     UCHAR LinkKeyType;
     UCHAR LinkKey[16];
@@ -242,6 +248,7 @@ typedef struct _BTHMINI_REMOTE
     UCHAR LeAddressType;
     USHORT LeHandle;
     BOOLEAN LeConnected;
+    BOOLEAN LeDisconnecting;
     BOOLEAN LeConnecting;
     BOOLEAN LeEncrypted;
     USHORT LeAclOutstanding;
@@ -295,6 +302,7 @@ typedef struct _BTHMINI_CHANNEL_CALLBACKS
 typedef enum _BTHMINI_CHANNEL_STATE
 {
     BthChannelWaitLink,
+    BthChannelWaitPeer,
     BthChannelWaitConnect,
     BthChannelWaitSecurity,
     BthChannelWaitAccept,
@@ -735,6 +743,12 @@ BthConnLoadDevice(
 VOID
 BthConnLoadPaired(
     _In_ PBTHMINI_DEVICE Dev);
+
+VOID
+BthConnCompletePairing(
+    _In_ PBTHMINI_REMOTE Remote,
+    _In_ WDFREQUEST Request,
+    _In_ NTSTATUS Status);
 
 VOID
 BthConnCancelAll(

@@ -421,9 +421,21 @@ PoRequestPowerIrp(
     }
     else
     {
+        Stack->Parameters.Power.SystemContext = 0;
         Stack->Parameters.Power.Type = DevicePowerState;
         Stack->Parameters.Power.State = PowerState;
         Stack->Parameters.Power.ShutdownType = PowerActionNone;
+        if (PowerState.DeviceState >= PowerDeviceD1 && PowerState.DeviceState <= PowerDeviceD3)
+        {
+            KeAcquireSpinLock(&PopDopeGlobalLock, &OldIrql);
+            if (PopAction.IrpMinor != 0 && PopAction.SystemState != PowerSystemWorking)
+            {
+                ASSERT(PopAction.IrpMinor == IRP_MN_QUERY_POWER || PopAction.IrpMinor == IRP_MN_SET_POWER);
+                ASSERT(PopAction.Action != PowerActionNone);
+                Stack->Parameters.Power.ShutdownType = PopAction.Action;
+            }
+            KeReleaseSpinLock(&PopDopeGlobalLock, OldIrql);
+        }
     }
 
     if (IrpOut != NULL) *IrpOut = Irp;
@@ -594,8 +606,8 @@ PoSetSystemState(
     _In_ EXECUTION_STATE Flags)
 {
     /* An asking that nobody holds on to counts once and is forgotten */
-    if (Flags & ES_DISPLAY_REQUIRED)
-        PopNoteDisplayActivity();
+    if (Flags & (ES_DISPLAY_REQUIRED | ES_USER_PRESENT))
+        PopNoteDisplayActivity(Flags);
 
     /* TODO: no system idle timer exists for ES_SYSTEM_REQUIRED to put back */
 }

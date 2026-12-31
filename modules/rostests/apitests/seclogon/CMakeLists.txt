@@ -1,12 +1,12 @@
 
 include_directories(
     ${CMAKE_CURRENT_BINARY_DIR}
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl
-    ${REACTOS_SOURCE_DIR}/base/services/seclogon)
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl
+    ${LIBERNT_SOURCE_DIR}/base/services/seclogon)
 set(OLD_IDL_FLAGS ${IDL_FLAGS})
 set(IDL_FLAGS ${IDL_FLAGS} -Oicf)
-add_rpc_files(server ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/seclogon.idl)
+add_rpc_files(server ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/seclogon.idl)
 set(IDL_FLAGS ${OLD_IDL_FLAGS})
 
 list(APPEND SOURCE

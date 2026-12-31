@@ -44,6 +44,9 @@
 #define STAGE_STATUS_SECTION    L"Install"
 #define STAGE_BACKUP            L"Rollback"
 #define STAGE_MISSED_STARTS     2
+#define STAGE_COPY_ATTEMPTS     3
+#define HASH_BUFFER_SIZE        0x100000
+#define FAILURE_REPORT          L"LiberNT-Update.log"
 #define BOOT_UPDATE_STATE       L"EFI\\LiberNT\\Boot\\update.state"
 #define SETUP_KEY               L"SYSTEM\\Setup"
 #define RUN_KEY                 L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run"
@@ -720,6 +723,10 @@ CheckForUpdate(
         HeapFree(ProcessHeap, 0, Info->Notes);
     ZeroMemory(Info, sizeof(*Info));
 
+    /* An unnumbered local build can be newer than the latest published image. */
+    if (!LocalBuild)
+        return ERROR_INVALID_DATA;
+
     if (RegGetValueW(HKEY_LOCAL_MACHINE, UPDATE_KEY, L"Server", RRF_RT_REG_SZ, NULL, Server, &Size) != ERROR_SUCCESS)
         StringCchCopyW(Server, ARRAYSIZE(Server), DEFAULT_SERVER);
     if (FAILED(StringCchPrintfW(Url, ARRAYSIZE(Url), L"%s?arch=%s&build=%lu&package=iso", Server,
@@ -747,8 +754,7 @@ CheckForUpdate(
     CopyJsonString(Json, "sha256", Info->Sha256, ARRAYSIZE(Info->Sha256));
     Info->Notes = JsonString(Json, "notes", UPDATE_NOTES_MAX);
     Info->Available = JsonBoolean(Json, "available") && Info->TagId != 0 && Info->Url[0] &&
-                      Info->Size != 0 && IsSha256(Info->Sha256) &&
-                      (LocalBuild == 0 || Info->Build > LocalBuild);
+                      Info->Size != 0 && IsSha256(Info->Sha256) && Info->Build > LocalBuild;
     if (JsonBoolean(Json, "available") && !Info->Available && (!IsSha256(Info->Sha256) || Info->Size == 0))
         DPRINT1("The update server offered tag %lu without a size or SHA-256; it is not offered\n", Info->TagId);
     HeapFree(ProcessHeap, 0, Json);
@@ -768,6 +774,7 @@ CheckForUpdate(
     return ERROR_SUCCESS;
 }
 
+/* Reads past the cache: the boot loader finds what is on the disk, not what is in memory */
 static BOOL
 HashFile(
     _In_ PCWSTR Path,
@@ -782,11 +789,12 @@ HashFile(
     BOOL Hashed = FALSE;
 
     Text[0] = UNICODE_NULL;
-    File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+    File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+                       FILE_FLAG_NO_BUFFERING | FILE_FLAG_SEQUENTIAL_SCAN, NULL);
     if (File == INVALID_HANDLE_VALUE)
         return FALSE;
 
-    Buffer = HeapAlloc(ProcessHeap, 0, 0x100000);
+    Buffer = VirtualAlloc(NULL, HASH_BUFFER_SIZE, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (Buffer &&
         BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(&hAlgorithm, BCRYPT_SHA256_ALGORITHM, NULL, 0)) &&
         BCRYPT_SUCCESS(BCryptCreateHash(hAlgorithm, &hHash, NULL, 0, NULL, 0, 0)))
@@ -794,7 +802,7 @@ HashFile(
         Hashed = TRUE;
         for (;;)
         {
-            if (!ReadFile(File, Buffer, 0x100000, &Read, NULL))
+            if (!ReadFile(File, Buffer, HASH_BUFFER_SIZE, &Read, NULL))
             {
                 Hashed = FALSE;
                 break;
@@ -815,7 +823,7 @@ HashFile(
     if (hAlgorithm)
         BCryptCloseAlgorithmProvider(hAlgorithm, 0);
     if (Buffer)
-        HeapFree(ProcessHeap, 0, Buffer);
+        VirtualFree(Buffer, 0, MEM_RELEASE);
     CloseHandle(File);
     if (!Hashed)
         return FALSE;
@@ -892,6 +900,38 @@ WriteStagedRequest(
     return Error;
 }
 
+/* The hash of a package that is a plain image is known, so a bad copy is made again before the restart */
+static DWORD
+CopyStagedImage(
+    _In_ PSTAGE_CONTEXT Context,
+    _In_ PCWSTR Zip,
+    _In_ PCWSTR Image,
+    _Out_writes_(SHA256_CHARS) PWSTR ImageHash)
+{
+    BOOL Plain = IsPlainImageFile(Zip);
+    ULONG Attempt;
+    DWORD Error;
+
+    ImageHash[0] = UNICODE_NULL;
+    for (Attempt = 1; ; Attempt++)
+    {
+        Context->Step = StageExtract;
+        Error = ExtractZipImage(Zip, Image, StageProgress, Context);
+        if (Error != ERROR_SUCCESS)
+            return Error;
+
+        Context->Step = StagePrepare;
+        StageProgress(Context, 0, 0);
+        if (!HashFile(Image, ImageHash))
+            Error = ERROR_READ_FAULT;
+        else if (Plain && _wcsicmp(ImageHash, Update.Sha256) != 0)
+            Error = ERROR_CRC;
+        DPRINT1("Copy %lu of the image has SHA-256 %S: %lu\n", Attempt, ImageHash, Error);
+        if (Error == ERROR_SUCCESS || Attempt >= STAGE_COPY_ATTEMPTS)
+            return Error;
+    }
+}
+
 static DWORD
 StageUpdate(
     _Inout_ PSTAGE_CONTEXT Context)
@@ -942,17 +982,10 @@ StageUpdate(
     if (!HashMatches(Zip, Update.Sha256))
         return ERROR_INVALID_DATA;
 
-    Context->Step = StageExtract;
-    Error = ExtractZipImage(Zip, Image, StageProgress, Context);
+    Error = CopyStagedImage(Context, Zip, Image, ImageHash);
     DeleteFileW(Zip);
     if (Error != ERROR_SUCCESS)
         return Error;
-
-    Context->Step = StagePrepare;
-    StageProgress(Context, 0, 0);
-    if (!HashFile(Image, ImageHash))
-        return ERROR_READ_FAULT;
-    DPRINT1("The staged image has SHA-256 %S\n", ImageHash);
     Error = ExtractImageFile(Image, UPDATE_IMAGE_LOADER, Loader);
     if (Error == ERROR_SUCCESS)
         Error = WriteStagedRequest(ImageHash, NULL, NULL);
@@ -1082,7 +1115,9 @@ CheckPageProc(
             {
                 WCHAR Text[512];
 
-                if (wParam == ERROR_SUCCESS)
+                if (!LocalBuild)
+                    LoadPrintfW(Text, ARRAYSIZE(Text), IDS_UPDATE_UNKNOWNBUILD);
+                else if (wParam == ERROR_SUCCESS)
                     LoadPrintfW(Text, ARRAYSIZE(Text), IDS_UPDATE_UPTODATE, LocalBuild);
                 else
                     LoadPrintfW(Text, ARRAYSIZE(Text), IDS_UPDATE_CHECKFAILED, (DWORD)wParam);
@@ -1943,6 +1978,31 @@ ShowCompleteMessage(
     SetupMessage(NULL, Icon, TDCBF_CLOSE_BUTTON, IDCLOSE, NULL, Text);
 }
 
+/* What the boot loader read and what is on the disk now, kept after the staged files are gone */
+static VOID
+KeepFailureReport(
+    _In_ PCWSTR ImageHash)
+{
+    WCHAR Status[MAX_PATH], Report[MAX_PATH], Image[MAX_PATH], StagedHash[SHA256_CHARS];
+
+    StagePath(STAGE_STATUS, Status);
+    StagePath(UPDATE_STAGE_IMAGE, Image);
+    if (!GetWindowsDirectoryW(Report, ARRAYSIZE(Report)) ||
+        FAILED(StringCchCatW(Report, ARRAYSIZE(Report), L"\\Logs")))
+    {
+        return;
+    }
+    CreateDirectoryW(Report, NULL);
+    if (FAILED(StringCchCatW(Report, ARRAYSIZE(Report), L"\\" FAILURE_REPORT)) || !CopyFileW(Status, Report, FALSE))
+        return;
+
+    if (!HashFile(Image, StagedHash))
+        StringCchPrintfW(StagedHash, ARRAYSIZE(StagedHash), L"error %lu", GetLastError());
+    WritePrivateProfileStringW(STAGE_STATUS_SECTION, L"Update", Update.TagName, Report);
+    WritePrivateProfileStringW(STAGE_STATUS_SECTION, L"Expected", ImageHash, Report);
+    WritePrivateProfileStringW(STAGE_STATUS_SECTION, L"OnDisk", StagedHash, Report);
+}
+
 static INT
 RunComplete(VOID)
 {
@@ -2001,6 +2061,7 @@ RunComplete(VOID)
             MessageId = IDS_UPDATE_COMPLETE_DAMAGED;
         else
             MessageId = IDS_UPDATE_COMPLETE_FAILED;
+        KeepFailureReport(ImageHash);
         DPRINT1("Update staging removed with %lu\n", RemoveStage());
         ShowCompleteMessage(MessageId, TD_ERROR_ICON);
         return ERROR_INSTALL_FAILURE;

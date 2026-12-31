@@ -92,6 +92,154 @@ WinUsbDispatchClose(
 }
 
 static
+VOID
+NTAPI
+WinUsbSystemDone(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ UCHAR MinorFunction,
+    _In_ POWER_STATE State,
+    _In_opt_ PVOID Context,
+    _In_ PIO_STATUS_BLOCK Result)
+{
+    PWINUSB_DEVICE Device = DeviceObject->DeviceExtension;
+    PIRP Irp = Context;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(MinorFunction == IRP_MN_SET_POWER);
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    PoStartNextPowerIrp(Irp);
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    IoReleaseRemoveLock(&Device->RemoveLock, Irp);
+}
+
+static
+VOID
+NTAPI
+WinUsbRetryWake(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_opt_ PVOID Context)
+{
+    PWINUSB_DEVICE Device = DeviceObject->DeviceExtension;
+    PIRP Irp = Context;
+    POWER_STATE State;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State.SystemState == PowerSystemWorking);
+    State.DeviceState = PowerDeviceD0;
+    if (Device->Started && !Device->Gone &&
+        PoRequestPowerIrp(DeviceObject, IRP_MN_SET_POWER, State, WinUsbSystemDone, Irp, NULL) == STATUS_PENDING)
+        return;
+
+    WinUsbFailWake(Device);
+    WinUsbSystemDone(DeviceObject, IRP_MN_SET_POWER, State, Irp, &Irp->IoStatus);
+}
+
+static IO_WORKITEM_ROUTINE WinUsbChangePower;
+
+static
+NTSTATUS
+NTAPI
+WinUsbSystemPassed(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Inout_ PIRP Irp,
+    _In_opt_ PVOID Context)
+{
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    POWER_STATE State;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(Stack->Parameters.Power.Type == SystemPowerState);
+    State.DeviceState = Stack->Parameters.Power.State.SystemState == PowerSystemWorking ? PowerDeviceD0 : PowerDeviceD3;
+    Status = PoRequestPowerIrp(DeviceObject, IRP_MN_SET_POWER, State, WinUsbSystemDone, Irp, NULL);
+    if (Status == STATUS_INSUFFICIENT_RESOURCES)
+    {
+        PWINUSB_DEVICE Device = DeviceObject->DeviceExtension;
+        if (State.DeviceState == PowerDeviceD0)
+            IoQueueWorkItem(Device->PowerWork, WinUsbRetryWake, DelayedWorkQueue, Irp);
+        else
+            IoQueueWorkItem(Device->PowerWork, WinUsbChangePower, CriticalWorkQueue, Irp);
+    }
+    else if (Status != STATUS_PENDING)
+        WinUsbSystemDone(DeviceObject, IRP_MN_SET_POWER, State, Irp, &Irp->IoStatus);
+    return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+static
+NTSTATUS
+NTAPI
+WinUsbDevicePassed(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Inout_ PIRP Irp,
+    _In_opt_ PVOID Context)
+{
+    PWINUSB_DEVICE Device = DeviceObject->DeviceExtension;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    if (IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State.DeviceState == PowerDeviceD0)
+    {
+        IoQueueWorkItem(Device->PowerWork, WinUsbChangePower, CriticalWorkQueue, Irp);
+        return STATUS_MORE_PROCESSING_REQUIRED;
+    }
+    PoStartNextPowerIrp(Irp);
+    IoReleaseRemoveLock(&Device->RemoveLock, Irp);
+    return STATUS_CONTINUE_COMPLETION;
+}
+
+static
+VOID
+NTAPI
+WinUsbChangePower(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_opt_ PVOID Context)
+{
+    PWINUSB_DEVICE Device = DeviceObject->DeviceExtension;
+    PIRP Irp = Context;
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    POWER_STATE State = Stack->Parameters.Power.State;
+    BOOLEAN System = Stack->Parameters.Power.Type == SystemPowerState;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Stack->MinorFunction == IRP_MN_SET_POWER);
+    ASSERT(!System || State.SystemState != PowerSystemWorking);
+    if (System || State.DeviceState != PowerDeviceD0)
+    {
+        if (!Device->Suspended)
+        {
+            KIRQL Irql;
+            KeAcquireSpinLock(&Device->Lock, &Irql);
+            Device->Suspended = TRUE;
+            KeReleaseSpinLock(&Device->Lock, Irql);
+            ExWaitForRundownProtectionRelease(&Device->IoRundown);
+            ExRundownCompleted(&Device->IoRundown);
+        }
+        /* Without a D3 IRP, suspend locally. The bus already saw the system IRP. */
+        if (System)
+        {
+            State.DeviceState = PowerDeviceD3;
+            WinUsbSystemDone(DeviceObject, IRP_MN_SET_POWER, State, Irp, &Irp->IoStatus);
+            return;
+        }
+        PoSetPowerState(DeviceObject, DevicePowerState, State);
+        PoCallDriver(Device->Lower, Irp);
+        return;
+    }
+    if (NT_SUCCESS(Irp->IoStatus.Status))
+    {
+        if (Device->Suspended)
+            WinUsbResumePipes(Device);
+        PoSetPowerState(DeviceObject, DevicePowerState, State);
+    }
+    else
+    {
+        WinUsbFailWake(Device);
+    }
+    PoStartNextPowerIrp(Irp);
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    IoReleaseRemoveLock(&Device->RemoveLock, Irp);
+}
+
+static
 NTSTATUS
 NTAPI
 WinUsbDispatchPower(
@@ -99,16 +247,36 @@ WinUsbDispatchPower(
     _Inout_ PIRP Irp)
 {
     PWINUSB_DEVICE Device = DeviceObject->DeviceExtension;
-    NTSTATUS Status;
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
 
-    PoStartNextPowerIrp(Irp);
-    Status = IoAcquireRemoveLock(&Device->RemoveLock, Irp);
-    if (!NT_SUCCESS(Status))
-        return WinUsbCompleteIrp(Irp, Status, 0);
-    IoSkipCurrentIrpStackLocation(Irp);
-    Status = PoCallDriver(Device->Lower, Irp);
-    IoReleaseRemoveLock(&Device->RemoveLock, Irp);
-    return Status;
+    if (Stack->MinorFunction != IRP_MN_SET_POWER)
+    {
+        PoStartNextPowerIrp(Irp);
+        IoSkipCurrentIrpStackLocation(Irp);
+        return PoCallDriver(Device->Lower, Irp);
+    }
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    if (!NT_SUCCESS(IoAcquireRemoveLock(&Device->RemoveLock, Irp)))
+    {
+        PoStartNextPowerIrp(Irp);
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_SUCCESS;
+    }
+    IoMarkIrpPending(Irp);
+    IoCopyCurrentIrpStackLocationToNext(Irp);
+    if (Stack->Parameters.Power.Type == SystemPowerState)
+        IoSetCompletionRoutine(Irp, WinUsbSystemPassed, NULL, TRUE, TRUE, TRUE);
+    else
+    {
+        IoSetCompletionRoutine(Irp, WinUsbDevicePassed, NULL, TRUE, TRUE, TRUE);
+        if (Stack->Parameters.Power.State.DeviceState != PowerDeviceD0)
+        {
+            IoQueueWorkItem(Device->PowerWork, WinUsbChangePower, CriticalWorkQueue, Irp);
+            return STATUS_PENDING;
+        }
+    }
+    PoCallDriver(Device->Lower, Irp);
+    return STATUS_PENDING;
 }
 
 static
@@ -336,9 +504,9 @@ WinUsbPipeFromRequest(
     return WinUsbFindPipe(Device, Request->InterfaceIndex, Request->PipeId);
 }
 
+static
 NTSTATUS
-NTAPI
-WinUsbDispatchDeviceControl(
+WinUsbControl(
     _In_ PDEVICE_OBJECT DeviceObject,
     _Inout_ PIRP Irp)
 {
@@ -355,10 +523,6 @@ WinUsbDispatchDeviceControl(
     NTSTATUS Status;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
-
-    Status = IoAcquireRemoveLock(&Device->RemoveLock, Irp);
-    if (!NT_SUCCESS(Status))
-        return WinUsbCompleteIrp(Irp, Status, 0);
 
     if (!Device->Started || Device->Gone)
     {
@@ -474,6 +638,33 @@ WinUsbDispatchDeviceControl(
 
 NTSTATUS
 NTAPI
+WinUsbDispatchDeviceControl(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Inout_ PIRP Irp)
+{
+    PWINUSB_DEVICE Device = DeviceObject->DeviceExtension;
+    NTSTATUS Status = IoAcquireRemoveLock(&Device->RemoveLock, Irp);
+
+    if (!NT_SUCCESS(Status))
+        return WinUsbCompleteIrp(Irp, Status, 0);
+    if (!ExAcquireRundownProtection(&Device->IoRundown))
+    {
+        ULONG Code = IoGetCurrentIrpStackLocation(Irp)->Parameters.DeviceIoControl.IoControlCode;
+
+        /* The remove lock protects the queue. WinUsbSubmitChunk takes rundown before bus I/O. */
+        if (Code == IOCTL_LNT_WINUSB_READ_PIPE || Code == IOCTL_LNT_WINUSB_WRITE_PIPE)
+            return WinUsbControl(DeviceObject, Irp);
+
+        IoReleaseRemoveLock(&Device->RemoveLock, Irp);
+        return WinUsbCompleteIrp(Irp, STATUS_DEVICE_NOT_READY, 0);
+    }
+    Status = WinUsbControl(DeviceObject, Irp);
+    ExReleaseRundownProtection(&Device->IoRundown);
+    return Status;
+}
+
+NTSTATUS
+NTAPI
 WinUsbAddDevice(
     _In_ PDRIVER_OBJECT DriverObject,
     _In_ PDEVICE_OBJECT PhysicalDeviceObject)
@@ -505,7 +696,15 @@ WinUsbAddDevice(
         return STATUS_NO_SUCH_DEVICE;
     }
 
-    DeviceObject->Flags |= DO_POWER_PAGABLE;
+    Device->PowerWork = IoAllocateWorkItem(DeviceObject);
+    if (!Device->PowerWork)
+    {
+        IoDetachDevice(Device->Lower);
+        IoDeleteDevice(DeviceObject);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    ExInitializeRundownProtection(&Device->IoRundown);
+    DeviceObject->Flags |= (Device->Lower->Flags & DO_POWER_PAGABLE);
     DeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
     return STATUS_SUCCESS;
 }

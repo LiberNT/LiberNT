@@ -63,6 +63,7 @@ Setup(BOOL Ready)
 #define MarkOffline(name, set) ((set) ? Setup(Failure != Offline) : TRUE)
 #define RunCases(tests, count) do { (void)(count); if (Errors) Invalid++; Runs++; } while (0)
 #define TestHelp() RunCases(NULL, 0)
+#define TestClosedOutput() RunCases(NULL, 0)
 #include "groups.h"
 
 int
@@ -85,7 +86,7 @@ main(void)
         Errors = Enters = Leaves = Deletes = Groups = Runs = Invalid = 0;
         comp();
         if (Errors != (Failure != Success) || Invalid || Enters != Owned || Leaves != Owned ||
-            Deletes != Owned || Groups != Expected || (Failure == Success && Runs != 8))
+            Deletes != Owned || Groups != Expected || (Failure == Success && Runs != 9))
         {
             fprintf(stderr, "case %d: errors %d, invalid %d, enter %d, leave %d, delete %d, groups %d, runs %d\n",
                     Failure, Errors, Invalid, Enters, Leaves, Deletes, Groups, Runs);

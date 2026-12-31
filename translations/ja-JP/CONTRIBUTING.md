@@ -41,7 +41,7 @@ LiberNT はクリーンルームで開発されています。Windows SDK と WD
 
 ### ドキュメントを書く
 
-ガイドや設計メモは [Wiki](https://github.com/LiberNT/LiberNT/wiki) に置きます。[クリーンルームのリバースエンジニアリング]の慣行を守り、ソースコード、ドキュメント、テスト実行で確認できることだけを書いてください。
+ガイドや設計メモは [docs](../../docs/README.md) に置きます。[クリーンルームのリバースエンジニアリング]の慣行を守り、ソースコード、ドキュメント、テスト実行で確認できることだけを書いてください。
 
 ### サードパーティのコード
 
@@ -101,7 +101,7 @@ LiberNT と ReactOS を支える人々については [CREDITS.md](../../CREDITS
 
 - オープンな [Issues](https://github.com/LiberNT/LiberNT/issues) を見てください。
 - 失敗しているテストを見つけ、Windows 11 と比較して、通るようにしてください。
-- ガイドや設計メモは [Wiki](https://github.com/LiberNT/LiberNT/wiki) で読めます。
+- ガイドや設計メモは [Wiki](https://libernt.com/wiki/) で読めます。
 - [Discord](https://discord.gg/ETvp4kxHDZ) または [Matrix](https://matrix.to/#/#libernt:matrix.org) で助けを求めてください。
 
   [クリーンルームのリバースエンジニアリング]:                     https://en.wikipedia.org/wiki/Clean_room_design

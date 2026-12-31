@@ -3,7 +3,7 @@
 # PURPOSE:     Registry hive maker host-test build configuration
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 
-set(MKHIVE_ROOT ${REACTOS_HOST_SOURCE_ROOT})
+set(MKHIVE_ROOT ${LIBERNT_HOST_SOURCE_ROOT})
 set(MKHIVE_HOST_INCLUDE ${MKHIVE_ROOT}/sdk/include/host)
 
 set(MKHIVE_UNICODE_SOURCES
@@ -110,6 +110,7 @@ target_compile_options(mkhive_inflib PRIVATE -g -std=gnu99 -fshort-wchar -w)
 
 set(MKHIVE_CMLIB ${MKHIVE_ROOT}/sdk/lib/cmlib)
 add_library(mkhive_cmlib STATIC
+    ${MKHIVE_CMLIB}/cmbigvalue.c
     ${MKHIVE_CMLIB}/cmcheck.c
     ${MKHIVE_CMLIB}/cmheal.c
     ${MKHIVE_CMLIB}/cmindex.c

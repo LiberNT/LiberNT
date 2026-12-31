@@ -44,7 +44,7 @@ endif()
 target_link_libraries(rpiwav fdtdrv stdunk libcntpr ${PSEH_LIB})
 add_importlibs(rpiwav ntoskrnl hal portcls)
 
-add_cd_file(TARGET rpiwav DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET rpiwav DESTINATION libernt/system32/drivers FOR all)
 add_driver_inf(rpiwav "${_rpi3winsync_root}/reactos-compat/audio/rpiwav.inf")
 
 set_target_properties(rpiwav PROPERTIES FOLDER "Drivers/Platform/Raspberry Pi 3")

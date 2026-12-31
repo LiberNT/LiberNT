@@ -64,11 +64,32 @@ static LRESULT IYUV_Open(const ICINFO *icinfo)
     return 1;
 }
 
+static BOOL get_image_sizes(const BITMAPINFOHEADER *in, WORD depth, DWORD *source_size, DWORD *target_size)
+{
+    ULONGLONG width, height, source, target;
+
+    if (in->biWidth <= 0 || !in->biHeight || in->biHeight == MINLONG)
+        return FALSE;
+
+    width = in->biWidth;
+    height = abs(in->biHeight);
+    source = width * height + 2 * ((width + 1) / 2) * ((height + 1) / 2);
+    target = (width * depth + 31) / 32 * 4 * height;
+    if (source > MAXLONG || target > MAXLONG)
+        return FALSE;
+
+    *source_size = source;
+    *target_size = target;
+    return TRUE;
+}
+
 static LRESULT IYUV_DecompressQuery(const BITMAPINFOHEADER *in, const BITMAPINFOHEADER *out)
 {
+    DWORD source_size, target_size;
+
     if (!in || (compare_fourcc(in->biCompression, FOURCC_I420) && compare_fourcc(in->biCompression, FOURCC_IYUV)))
         return ICERR_BADFORMAT;
-    if (!in->biHeight || !in->biWidth)
+    if (!get_image_sizes(in, 24, &source_size, &target_size))
         return ICERR_BADFORMAT;
 
     if (out)
@@ -86,11 +107,15 @@ static LRESULT IYUV_DecompressQuery(const BITMAPINFOHEADER *in, const BITMAPINFO
 
 static LRESULT IYUV_DecompressGetFormat(BITMAPINFOHEADER *in, BITMAPINFOHEADER *out)
 {
+    DWORD source_size, target_size;
+
     if (!in || (compare_fourcc(in->biCompression, FOURCC_I420) && compare_fourcc(in->biCompression, FOURCC_IYUV)))
         return ICERR_BADFORMAT;
 
     if (!out)
         return sizeof(*out);
+    if (!get_image_sizes(in, 24, &source_size, &target_size))
+        return ICERR_BADFORMAT;
 
     memset(out, 0, sizeof(*out));
     out->biSize = sizeof(*out);
@@ -99,7 +124,7 @@ static LRESULT IYUV_DecompressGetFormat(BITMAPINFOHEADER *in, BITMAPINFOHEADER *
     out->biCompression = BI_RGB;
     out->biPlanes = 1;
     out->biBitCount = 24;
-    out->biSizeImage = out->biWidth * out->biHeight * 3;
+    out->biSizeImage = target_size;
     return ICERR_OK;
 }
 
@@ -114,6 +139,7 @@ static LRESULT IYUV_Decompress(const ICDECOMPRESS *params)
     const BYTE *source, *y_plane, *u_plane, *v_plane;
     BYTE *target;
     LONG width, height, source_stride, chroma_stride, target_stride;
+    DWORD source_size, target_size;
     LONG x, y;
 
     if (!params || !params->lpbiInput || !params->lpbiOutput || !params->lpInput || !params->lpOutput)
@@ -123,11 +149,12 @@ static LRESULT IYUV_Decompress(const ICDECOMPRESS *params)
     out = params->lpbiOutput;
     if (IYUV_DecompressQuery(in, out) != ICERR_OK)
         return ICERR_BADFORMAT;
+    if (!get_image_sizes(in, out->biBitCount, &source_size, &target_size) || in->biSizeImage < source_size ||
+        (out->biSizeImage && out->biSizeImage < target_size))
+        return ICERR_BADIMAGESIZE;
 
     width = in->biWidth;
     height = abs(in->biHeight);
-    if (width < 0)
-        width = -width;
     source_stride = width;
     chroma_stride = (width + 1) / 2;
     target_stride = ((width * out->biBitCount + 31) / 32) * 4;

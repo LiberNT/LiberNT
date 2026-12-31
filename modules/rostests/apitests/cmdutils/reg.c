@@ -587,6 +587,64 @@ TestCompareDenied(VOID)
     ok(Error == ERROR_SUCCESS, "Removing %ls returned %ld\n", CopyKey, Error);
 }
 
+typedef struct _TYPE_TEST
+{
+    PCWSTR Name;
+    DWORD Type;
+    DWORD Size;
+    PCSTR Shown;
+} TYPE_TEST;
+
+/* The default value of a device property has the property's own type, above the registry's */
+static VOID
+TestQueryTypes(VOID)
+{
+    static const BYTE Data[] = { 0x04, 0x03, 0x02, 0x01, 0xAB, 0xCD, 0xEF, 0x10 };
+    static const TYPE_TEST Tests[] =
+    {
+        { L"None", REG_NONE, 4, "    None    REG_NONE    04030201\r\n" },
+        { L"Link", REG_LINK, 4, "    Link    REG_LINK    04030201\r\n" },
+        { L"BigEndian", REG_DWORD_BIG_ENDIAN, 4, "    BigEndian    REG_DWORD_BIG_ENDIAN    0x1020304\r\n" },
+        { L"Resources", REG_RESOURCE_LIST, 8, "    Resources    REG_RESOURCE_LIST    04030201ABCDEF10\r\n" },
+        { L"Descriptor", REG_FULL_RESOURCE_DESCRIPTOR, 8, "    Descriptor    REG_FULL_RESOURCE_DESCRIPTOR    04030201ABCDEF10\r\n" },
+        { L"Requirements", REG_RESOURCE_REQUIREMENTS_LIST, 8, "    Requirements    REG_NONE    04030201ABCDEF10\r\n" },
+        { L"Empty", REG_RESOURCE_LIST, 0, "    Empty    REG_RESOURCE_LIST    \r\n" },
+        { L"Twelve", 12, 4, "    Twelve    REG_NONE    04030201\r\n" },
+        { L"Property", 0xFFFF0012, 8, "    Property    REG_NONE    04030201ABCDEF10\r\n" },
+        { L"ShortDword", REG_DWORD, 2, "    ShortDword    REG_DWORD    0x304\r\n" },
+        { L"LongDword", REG_DWORD, 8, "    LongDword    REG_DWORD    0x1020304\r\n" },
+        { L"ShortQword", REG_QWORD, 4, "    ShortQword    REG_QWORD    0x1020304\r\n" },
+        { L"NoDword", REG_DWORD, 0, "    NoDword    REG_DWORD    \r\n" },
+    };
+    CHAR Expected[512];
+    WCHAR Arguments[256];
+    DWORD Result;
+    LSTATUS Error;
+    BOOL Finished;
+    HKEY Handle;
+    ULONG i;
+
+    Error = RegCreateKeyExW(HKEY_CURRENT_USER, Key, 0, NULL, 0, KEY_SET_VALUE, NULL, &Handle, NULL);
+    ok(Error == ERROR_SUCCESS, "Creating %ls returned %ld\n", Key, Error);
+    if (Error != ERROR_SUCCESS)
+        return;
+    for (i = 0; i < ARRAYSIZE(Tests); i++)
+    {
+        Error = RegSetValueExW(Handle, Tests[i].Name, 0, Tests[i].Type, Data, Tests[i].Size);
+        ok(Error == ERROR_SUCCESS, "Setting %ls returned %ld\n", Tests[i].Name, Error);
+        ExpandArguments(L"query {K} /v ", Arguments, ARRAYSIZE(Arguments));
+        wcscat(Arguments, Tests[i].Name);
+        Finished = RunToolBounded(L"reg", Arguments, NULL, FALSE, &Result);
+        ok(Finished && Result == 0, "reg %ls returned %lu\n", Arguments, Result);
+        sprintf(Expected, "\r\n%s\r\n%s\r\n", FullKey, Tests[i].Shown);
+        ok(!strcmp(Output, Expected), "reg %ls wrote '%s', expected '%s'\n", Arguments, Visible(0, Output), Visible(1, Expected));
+        ok(!*Errors, "reg %ls wrote the error '%s'\n", Arguments, Visible(0, Errors));
+    }
+    RegCloseKey(Handle);
+    Error = RegDeleteTreeW(HKEY_CURRENT_USER, Key);
+    ok(Error == ERROR_SUCCESS, "Removing %ls returned %ld\n", Key, Error);
+}
+
 START_TEST(reg)
 {
     WCHAR Folder[MAX_PATH];
@@ -617,6 +675,7 @@ START_TEST(reg)
         TestMessages();
         TestCompare();
         TestBigEndian();
+        TestQueryTypes();
         TestCompareDenied();
         LeaveTestFolder();
         DeleteTestFolder(Folder);

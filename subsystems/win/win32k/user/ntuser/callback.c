@@ -772,6 +772,7 @@ co_IntCallHookProc(INT HookId,
    Common->lParamSize = lParamSize;
    if (ModuleName->Buffer && ModuleName->Length)
    {
+      ASSERT(ModuleName->Length < sizeof(Common->ModuleName));
       RtlCopyMemory(&Common->ModuleName, ModuleName->Buffer, ModuleName->Length);
       // If ModuleName->Buffer NULL while in destroy,
       //    this will make User32:Hook.c complain about not loading the library module.

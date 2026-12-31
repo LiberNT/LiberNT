@@ -42,7 +42,7 @@ static BOOLEAN UserBufferFault(PVOID Address)
     HOST_CHECK_MSG(!Locked, "the caller's buffer is written under the watch lock");
     HOST_CHECK(PspQueryWorkingSetWatch(&Process, NULL, 2 * sizeof(PROCESS_WS_WATCH_INFORMATION), &Size, TRUE) == STATUS_NO_MORE_ENTRIES);
     HOST_CHECK(Size == 0);
-    PsWatchWorkingSet(&Process, (PVOID)3, (PVOID)4);
+    PsWatchWorkingSet(&Process, (PVOID)3, (PVOID)4, FALSE);
     if (FailCopy)
         return FALSE;
     return mprotect(Pages, PageSize, PROT_READ | PROT_WRITE) == 0;
@@ -67,7 +67,7 @@ int main(void)
     HostFaultHook = UserBufferFault;
     Process.WorkingSetWatch = (PVOID)&Watch;
 
-    PsWatchWorkingSet(&Process, (PVOID)1, (PVOID)2);
+    PsWatchWorkingSet(&Process, (PVOID)1, (PVOID)2, TRUE);
     HOST_CHECK(Watch.Count == 1 && !Watch.Lost);
     HOST_CHECK(PspQueryWorkingSetWatch(&Process, NULL, 0, &Size, FALSE) == STATUS_BUFFER_TOO_SMALL);
     HOST_CHECK(Size == 2 * sizeof(PROCESS_WS_WATCH_INFORMATION));
@@ -82,11 +82,11 @@ int main(void)
     Status = PspQueryWorkingSetWatch(&Process, ArmBuffer(FALSE), Size, &Size, FALSE);
     HOST_CHECK(Status == STATUS_SUCCESS && Faults == 2);
     Records = (PPROCESS_WS_WATCH_INFORMATION)Pages;
-    HOST_CHECK(Records[0].FaultingPc == (PVOID)1 && Records[0].FaultingVa == (PVOID)2);
+    HOST_CHECK(Records[0].FaultingPc == (PVOID)1 && Records[0].FaultingVa == (PVOID)3);
     HOST_CHECK(Records[1].FaultingPc == NULL && Records[1].FaultingVa == NULL);
     HOST_CHECK(!Watch.Count && !Watch.Lost && !Watch.QueryInProgress);
 
-    PsWatchWorkingSet(&Process, (PVOID)3, (PVOID)4);
+    PsWatchWorkingSet(&Process, (PVOID)3, (PVOID)4, FALSE);
     HOST_CHECK(Watch.Count == 1 && Watch.Records[0].FaultingVa == (PVOID)4);
     HostFaultHook = NULL;
     return HOST_CHECK_DONE();

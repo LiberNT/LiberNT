@@ -305,6 +305,8 @@ IntCalcStartCursorHide(
     DWORD timeHide = 0;
     PPROCESSINFO ppiCur;
 
+    ASSERT(UserIsEnteredExclusive());
+
     if (ppi)
     {
         if (timeAdd)
@@ -505,6 +507,17 @@ is_icon(PCURICON_OBJECT object)
     return MAKEINTRESOURCE(object->rt) == RT_ICON;
 }
 
+static
+BOOL
+IntHasRequestedSize(
+    _In_ PCURICON_OBJECT CurIcon,
+    _In_ const FINDEXISTINGCURICONPARAM *Param)
+{
+    if (CurIcon->CURSORF_flags & CURSORF_ACON)
+        CurIcon = ((PACON)CurIcon)->aspcur[0];
+    return (!Param->cx || CurIcon->cx == (ULONG)Param->cx) && (!Param->cy || CurIcon->cy == (ULONG)Param->cy);
+}
+
 /* This function creates a reference for the object! */
 PCURICON_OBJECT FASTCALL UserGetCurIconObject(HCURSOR hCurIcon)
 {
@@ -629,10 +642,7 @@ IntCreateCurIconHandle(BOOLEAN Animated)
         Animated ? sizeof(ACON) : sizeof(CURICON_OBJECT));
 
     if (!CurIcon)
-    {
-        EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
-        return FALSE;
-    }
+        return NULL;
 
     if (Animated)
     {
@@ -933,26 +943,31 @@ NtUserGetIconInfo(
         }
         else
         {
+            BufLen = sizeof(awcModule);
+            Status = RtlQueryAtomInAtomTable(gAtomTable, CurIcon->atomModName, NULL, NULL, awcModule, &BufLen);
+            if (!NT_SUCCESS(Status))
+            {
+                SetLastNtError(Status);
+                goto leave;
+            }
 
-            RtlQueryAtomInAtomTable(gAtomTable, CurIcon->atomModName, NULL, NULL, NULL, &BufLen);
-            /* Get the module name from the atom table */
+            ASSERT(BufLen % sizeof(WCHAR) == 0);
+            ASSERT(BufLen < sizeof(awcModule));
+            ASSERT(awcModule[BufLen / sizeof(WCHAR)] == UNICODE_NULL);
             _SEH2_TRY
             {
                 ProbeForWrite(lpModule, sizeof(UNICODE_STRING), 1);
                 Captured = *lpModule;
-                BufLen += sizeof(WCHAR);
-                if (BufLen > Captured.MaximumLength)
+                if (BufLen + sizeof(WCHAR) > Captured.MaximumLength)
                 {
                     lpModule->Length = 0;
-                    lpModule->MaximumLength = BufLen;
+                    lpModule->MaximumLength = (USHORT)(BufLen + sizeof(WCHAR));
                 }
                 else
                 {
-                    ProbeForWrite(Captured.Buffer, Captured.MaximumLength, 1);
-                    BufLen = min(Captured.MaximumLength, sizeof(awcModule));
-                    if (NT_SUCCESS(RtlQueryAtomInAtomTable(gAtomTable, CurIcon->atomModName, NULL, NULL, awcModule, &BufLen)))
-                        RtlCopyMemory(Captured.Buffer, awcModule, BufLen + sizeof(WCHAR));
-                    lpModule->Length = BufLen;
+                    ProbeForWrite(Captured.Buffer, BufLen + sizeof(WCHAR), 1);
+                    RtlCopyMemory(Captured.Buffer, awcModule, BufLen + sizeof(WCHAR));
+                    lpModule->Length = (USHORT)BufLen;
                 }
             }
             _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
@@ -1381,7 +1396,7 @@ NtUserFindExistingCursorIcon(
     while (CurIcon)
     {
         /* Icon/cursor */
-        if (paramSafe.bIcon != is_icon(CurIcon))
+        if (paramSafe.bIcon != is_icon(CurIcon) || !IntHasRequestedSize(CurIcon, &paramSafe))
         {
             CurIcon = CurIcon->pcurNext;
             continue;
@@ -2585,6 +2600,7 @@ NtUserDrawIconEx(
     BOOL Ret;
 
     TRACE("Enter NtUserDrawIconEx\n");
+    IntCompositionMergeFrame(hdc);
     UserEnterShared();
 
     if (!(pIcon = UserGetCurIconObject(hIcon)))

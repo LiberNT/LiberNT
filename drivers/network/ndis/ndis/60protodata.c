@@ -153,7 +153,6 @@ NdisReturnNetBufferLists(
 {
     PNDIS6_PROTOCOL_BINDING Binding = (PNDIS6_PROTOCOL_BINDING)NdisBindingHandle;
     PNET_BUFFER_LIST        CurrentNbl;
-    PNET_BUFFER_LIST        NextNbl;
 
     if (Binding == NULL || NetBufferLists == NULL)
         return;
@@ -161,13 +160,9 @@ NdisReturnNetBufferLists(
     /* Hand the receive NBLs back to the miniport's ReturnNetBufferListsHandler
      * via the filter chain. Each NBL carries the native receive context that
      * keeps this binding alive until the protocol releases its final NBL. */
-    for (CurrentNbl = NetBufferLists; CurrentNbl != NULL; CurrentNbl = NextNbl)
-    {
-        NextNbl = NET_BUFFER_LIST_NEXT_NBL(CurrentNbl);
-        NET_BUFFER_LIST_NEXT_NBL(CurrentNbl) = NULL;
-
-        Ndis6RxReturnNativeNetBufferList(Binding, CurrentNbl, ReturnFlags);
-    }
+    CurrentNbl = NetBufferLists;
+    while (CurrentNbl)
+        CurrentNbl = Ndis6RxReturnNativeNetBufferList(Binding, CurrentNbl, ReturnFlags);
 }
 
 /* Every open of an adapter keeps its own packet filter, and the miniport is

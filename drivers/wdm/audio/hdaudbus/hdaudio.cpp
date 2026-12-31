@@ -531,18 +531,22 @@ HDA_GetDeviceInformation(
 		return STATUS_NO_SUCH_DEVICE;
 	}
 
-	if (DeviceInformation->Size >= sizeof(HDAUDIO_DEVICE_INFORMATION)) {
-		DeviceInformation->CodecsDetected = devData->FdoContext->numCodecs;
-		DeviceInformation->DeviceVersion = devData->FdoContext->hwVersion;
-		DeviceInformation->DriverVersion = 0x100;
-		DeviceInformation->IsStripingSupported = TRUE;
-	}
+	if (DeviceInformation->Size < sizeof(HDAUDIO_DEVICE_INFORMATION))
+		return STATUS_BUFFER_TOO_SMALL;
+
+	USHORT filledSize = sizeof(HDAUDIO_DEVICE_INFORMATION);
+	DeviceInformation->CodecsDetected = devData->FdoContext->codecMask;
+	DeviceInformation->DeviceVersion = devData->FdoContext->hwVersion;
+	DeviceInformation->DriverVersion = 0x100;
+	DeviceInformation->IsStripingSupported = devData->FdoContext->isStripingSupported;
 	if (DeviceInformation->Size >= sizeof(HDAUDIO_DEVICE_INFORMATION_V2)) {
 		PHDAUDIO_DEVICE_INFORMATION_V2 DeviceInformationV2 = (PHDAUDIO_DEVICE_INFORMATION_V2)DeviceInformation;
 		DeviceInformationV2->CtrlRevision = devData->FdoContext->revId;
 		DeviceInformationV2->CtrlVendorId = devData->FdoContext->venId;
 		DeviceInformationV2->CtrlDeviceId = devData->FdoContext->devId;
+		filledSize = sizeof(HDAUDIO_DEVICE_INFORMATION_V2);
 	}
+	DeviceInformation->Size = filledSize;
 
 	return STATUS_SUCCESS;
 }

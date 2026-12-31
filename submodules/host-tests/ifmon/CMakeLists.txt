@@ -3,10 +3,10 @@
 # PURPOSE:     Exercise the IFMON interface command with failed output
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-set(ifmon "${REACTOS_HOST_SOURCE_ROOT}/dll/win32/ifmon")
+set(ifmon "${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/ifmon")
 set(types "${CMAKE_CURRENT_BINARY_DIR}/tag-types.h")
 set(command "${CMAKE_CURRENT_BINARY_DIR}/show-interface.h")
-host_extract("${types}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/sdk/include/psdk/netsh.h"
+host_extract("${types}" SOURCE "${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/psdk/netsh.h"
     BLOCKS "#define NETSH_ERROR_BASE" "} NS_REQS" "typedef struct _TAG_TYPE" "} TAG_TYPE")
 host_extract("${command}" SOURCE "${ifmon}/interface.c"
     BLOCKS "typedef struct _LAN_INTERFACE" "} LAN_INTERFACE"

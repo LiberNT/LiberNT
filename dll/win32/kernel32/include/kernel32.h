@@ -1,19 +1,46 @@
+/*
+ * PROJECT:     LiberNT Win32 Base API
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Declarations that the sources of kernel32 share
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
 #pragma once
 
-//
-// Kernel32 Filter IDs
-//
-#define kernel32file            200
-#define kernel32ver             201
-#define actctx                  202
-#define resource                203
-#define kernel32session         204
-#define comm                    205
-#define profile                 206
-#define nls                     207
-#define kernel32sync            208
+/* Names that the sources taken from Wine use */
+#define ARRAY_SIZE(Array) RTL_NUMBER_OF(Array)
+#define HeapAlloc RtlAllocateHeap
+#define HeapReAlloc RtlReAllocateHeap
+#define HeapFree RtlFreeHeap
+#define _lread(File, Buffer, Size) _hread((HFILE)(File), Buffer, Size)
+
+#define DEBUG_CHANNEL(Name) C_ASSERT(sizeof(#Name) > 1)
+#define TRACE DPRINT
+#define WARN DPRINT1
+#define FIXME DPRINT1
+#define ERR DPRINT1
+#define debugstr_a(Text) (Text)
+#define debugstr_w(Text) (Text)
+#define debugstr_wn(Text, Length) (Text)
+#define debugstr_guid(Guid) (Guid)
+#define wine_dbgstr_w(Text) (Text)
+
+#define __TRY _SEH2_TRY
+#define __EXCEPT_PAGE_FAULT _SEH2_EXCEPT(_SEH2_GetExceptionCode() == STATUS_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : \
+                                         EXCEPTION_CONTINUE_SEARCH)
+#define __ENDTRY _SEH2_END
+
+#ifndef PAGE_ENCLAVE_UNVALIDATED
+#define PAGE_ENCLAVE_UNVALIDATED 0x20000000
+#endif
 
 #define PROC_THREAD_ATTRIBUTE_CONSOLE_REFERENCE ProcThreadAttributeValue(10, FALSE, TRUE, FALSE)
+
+/* \\?\Volume{...}\ with its terminating NUL */
+#define BASEP_VOLUME_NAME_SIZE 50
+
+/* Longer than any device of a volume the mount manager knows */
+#define BASEP_DEVICE_NAME_SIZE 260
 
 typedef struct _BASE_PROC_THREAD_ATTRIBUTE
 {
@@ -32,264 +59,76 @@ typedef struct _BASE_PROC_THREAD_ATTRIBUTE_LIST
     BASE_PROC_THREAD_ATTRIBUTE Attributes[1];
 } BASE_PROC_THREAD_ATTRIBUTE_LIST, *PBASE_PROC_THREAD_ATTRIBUTE_LIST;
 
-NTSTATUS
-WINAPI
-BasepValidateThreadAttributeList(
-    _In_opt_ LPPROC_THREAD_ATTRIBUTE_LIST AttributeList);
-
-NTSTATUS
-WINAPI
-BasepApplyThreadAttributeList(
-    _In_opt_ LPPROC_THREAD_ATTRIBUTE_LIST AttributeList,
-    _In_ HANDLE ThreadHandle);
-
-#define DEBUG_CHANNEL(ch) static ULONG gDebugChannel = ch;
-
-#define TRACE(fmt, ...)         TRACE__(gDebugChannel, fmt, ##__VA_ARGS__)
-#define WARN(fmt, ...)          WARN__(gDebugChannel, fmt, ##__VA_ARGS__)
-#define FIXME(fmt, ...)         WARN__(gDebugChannel, fmt,## __VA_ARGS__)
-#define ERR(fmt, ...)           ERR__(gDebugChannel, fmt, ##__VA_ARGS__)
-
-#define STUB \
-  SetLastError(ERROR_CALL_NOT_IMPLEMENTED); \
-  DPRINT1("%s() is UNIMPLEMENTED!\n", __FUNCTION__)
-
-#define debugstr_a
-#define debugstr_w
-#define debugstr_wn(s, n) (s)
-#define wine_dbgstr_w
-#define debugstr_guid
-
-#include "wine/unicode.h"
-#include "baseheap.h"
-
-#define MAGIC(c1,c2,c3,c4)  ((c1) + ((c2)<<8) + ((c3)<<16) + ((c4)<<24))
-
-#define MAGIC_HEAP      MAGIC( 'H','E','A','P' )
-
-#define ROUNDUP(a,b)    ((((a)+(b)-1)/(b))*(b))
-#define ROUNDDOWN(a,b)  (((a)/(b))*(b))
-
-#define ROUND_DOWN(n, align) \
-    (((ULONG)n) & ~((align) - 1l))
-
-#define ROUND_UP(n, align) \
-    ROUND_DOWN(((ULONG)n) + (align) - 1, (align))
-
-#define ARRAY_SIZE(a) (sizeof(a)/sizeof((a)[0]))
-
-#define __TRY _SEH2_TRY
-#define __EXCEPT_PAGE_FAULT _SEH2_EXCEPT(_SEH2_GetExceptionCode() == STATUS_ACCESS_VIOLATION)
-#define __ENDTRY _SEH2_END
-
-typedef struct _CODEPAGE_ENTRY
-{
-    LIST_ENTRY Entry;
-    UINT CodePage;
-    PBYTE SectionMapping;
-    CPTABLEINFO CodePageTable;
-} CODEPAGE_ENTRY, *PCODEPAGE_ENTRY;
-
-typedef struct tagLOADPARMS32
-{
-    LPSTR lpEnvAddress;
-    LPSTR lpCmdLine;
-    LPSTR lpCmdShow;
-    DWORD dwReserved;
-} LOADPARMS32;
-
-typedef enum _BASE_SEARCH_PATH_TYPE
-{
-    BaseSearchPathInvalid,
-    BaseSearchPathDll,
-    BaseSearchPathApp,
-    BaseSearchPathDefault,
-    BaseSearchPathSystem,
-    BaseSearchPathEnv,
-    BaseSearchPathCurrent,
-    BaseSearchPathMax
-} BASE_SEARCH_PATH_TYPE, *PBASE_SEARCH_PATH_TYPE;
-
-typedef enum _BASE_CURRENT_DIR_PLACEMENT
-{
-    BaseCurrentDirPlacementInvalid = -1,
-    BaseCurrentDirPlacementDefault,
-    BaseCurrentDirPlacementSafe,
-    BaseCurrentDirPlacementMax
-} BASE_CURRENT_DIR_PLACEMENT;
-
-typedef struct _BASEP_ACTCTX_BLOCK
-{
-    ULONG Flags;
-    PVOID ActivationContext;
-    PVOID CompletionContext;
-    LPOVERLAPPED_COMPLETION_ROUTINE CompletionRoutine;
-} BASEP_ACTCTX_BLOCK, *PBASEP_ACTCTX_BLOCK;
-
-#define BASEP_GET_MODULE_HANDLE_EX_PARAMETER_VALIDATION_ERROR    1
-#define BASEP_GET_MODULE_HANDLE_EX_PARAMETER_VALIDATION_SUCCESS  2
-#define BASEP_GET_MODULE_HANDLE_EX_PARAMETER_VALIDATION_CONTINUE 3
-
-extern PBASE_STATIC_SERVER_DATA BaseStaticServerData;
-
-typedef
-DWORD
-(*WaitForInputIdleType)(
-    HANDLE hProcess,
-    DWORD dwMilliseconds);
-
-extern WaitForInputIdleType UserWaitForInputIdleRoutine;
-
-/* Flags for PrivCopyFileExW && BasepCopyFileExW */
-#define BASEP_COPY_METADATA         0x10
-#define BASEP_COPY_SACL             0x20
-#define BASEP_COPY_OWNER_AND_GROUP  0x40
-#define BASEP_COPY_DIRECTORY        0x80
-#define BASEP_COPY_BACKUP_SEMANTICS 0x100
-#define BASEP_COPY_REPLACE          0x200
-#define BASEP_COPY_SKIP_DACL        0x400
-#define BASEP_COPY_PUBLIC_MASK      0xF
-#define BASEP_COPY_BASEP_MASK       0xFFFFFFF0
-
-/* Flags for PrivMoveFileIdentityW */
-#define PRIV_DELETE_ON_SUCCESS      0x1
-#define PRIV_ALLOW_NON_TRACKABLE    0x2
-
-/* GLOBAL VARIABLES **********************************************************/
-
-extern BOOL bIsFileApiAnsi;
-extern HMODULE hCurrentModule;
-
-VOID
-BasepInheritDllDirectory(VOID);
-
-extern UNICODE_STRING BaseDefaultPath;
-extern UNICODE_STRING BaseDefaultPathAppend;
-extern PLDR_DATA_TABLE_ENTRY BasepExeLdrEntry;
-
-extern LPTOP_LEVEL_EXCEPTION_FILTER GlobalTopLevelExceptionFilter;
-
-extern SYSTEM_BASIC_INFORMATION BaseCachedSysInfo;
+typedef DWORD (WINAPI *PPROCESS_START_ROUTINE)(VOID);
+typedef DWORD (WINAPI *WaitForInputIdleType)(HANDLE Process, DWORD Milliseconds);
 
 extern BOOLEAN BaseRunningInServerProcess;
+extern PBASE_STATIC_SERVER_DATA BaseStaticServerData;
+extern UNICODE_STRING BaseWindowsDirectory, BaseWindowsSystemDirectory;
+extern LIST_ENTRY BasepAppCertDllsList;
+extern RTL_CRITICAL_SECTION gcsAppCert;
+extern HMODULE kernel32_handle;
+extern WaitForInputIdleType UserWaitForInputIdleRoutine;
 
-/* FUNCTION PROTOTYPES *******************************************************/
+/* Strings, errors and object names */
+DWORD
+WINAPI
+BaseSetLastNTError(
+    _In_ NTSTATUS Status);
 
-VOID
-NTAPI
-BaseDllInitializeMemoryManager(VOID);
+BOOLEAN
+WINAPI
+Basep8BitStringToDynamicUnicodeString(
+    _Out_ PUNICODE_STRING Name,
+    _In_opt_ LPCSTR Text);
 
-PTEB GetTeb(VOID);
+PWSTR
+FilenameA2W(
+    _In_opt_ LPCSTR NameA);
 
-PWCHAR FilenameA2W(LPCSTR NameA, BOOL alloc);
-DWORD FilenameW2A_N(LPSTR dest, INT destlen, LPCWSTR src, INT srclen);
-
-DWORD FilenameW2A_FitOrFail(LPSTR  DestA, INT destLen, LPCWSTR SourceW, INT sourceLen);
-DWORD FilenameU2A_FitOrFail(LPSTR  DestA, INT destLen, PUNICODE_STRING SourceU);
-
-#define HeapAlloc RtlAllocateHeap
-#define HeapReAlloc RtlReAllocateHeap
-#define HeapFree RtlFreeHeap
-#define _lread(a, b, c)  (long)(_hread(a, b, (long)c))
+DWORD
+FilenameW2A_FitOrFail(
+    _Out_writes_(TargetSize) LPSTR Target,
+    _In_ INT TargetSize,
+    _In_ LPCWSTR Source,
+    _In_ INT SourceSize);
 
 PLARGE_INTEGER
 WINAPI
-BaseFormatTimeOut(OUT PLARGE_INTEGER Timeout,
-                  IN DWORD dwMilliseconds);
+BaseFormatTimeOut(
+    _Out_ PLARGE_INTEGER Timeout,
+    _In_ DWORD Milliseconds);
+
+POBJECT_ATTRIBUTES
+WINAPI
+BaseFormatObjectAttributes(
+    _Out_ POBJECT_ATTRIBUTES ObjectAttributes,
+    _In_opt_ PSECURITY_ATTRIBUTES SecurityAttributes);
 
 VOID
 WINAPI
 BasepAdjustObjectAttributesForPrivateNamespace(
     _Inout_ POBJECT_ATTRIBUTES ObjectAttributes);
 
-POBJECT_ATTRIBUTES
-WINAPI
-BaseFormatObjectAttributes(OUT POBJECT_ATTRIBUTES ObjectAttributes,
-                             IN PSECURITY_ATTRIBUTES SecurityAttributes OPTIONAL,
-                             IN PUNICODE_STRING ObjectName);
-
 NTSTATUS
 WINAPI
-BaseCreateStack(
-    _In_ HANDLE hProcess,
-    _In_opt_ SIZE_T StackCommit,
-    _In_opt_ SIZE_T StackReserve,
-    _Out_ PINITIAL_TEB InitialTeb);
+BaseGetNamedObjectDirectory(
+    _Out_ PHANDLE DirectoryHandle);
 
+HANDLE
+TranslateStdHandle(
+    _In_ HANDLE Handle);
+
+/* Processes */
 VOID
 WINAPI
-BaseFreeThreadStack(
-    _In_ HANDLE hProcess,
-    _In_ PINITIAL_TEB InitialTeb);
+InitCommandLines(VOID);
 
-VOID
+BOOLEAN
 WINAPI
-BaseInitializeContext(IN PCONTEXT Context,
-                       IN PVOID Parameter,
-                       IN PVOID StartAddress,
-                       IN PVOID StackAddress,
-                       IN ULONG ContextType);
-
-VOID
-WINAPI
-BaseThreadStartupThunk(VOID);
-
-VOID
-WINAPI
-BaseProcessStartThunk(VOID);
-
-BOOL
-BasepArchUnwindFrame(
-    _Inout_ PCONTEXT Context,
-    _Out_ PULONG_PTR ReturnAddress);
-
-VOID
-WINAPI
-BasepRunApplicationRecovery(VOID);
-
-VOID
-NTAPI
-BasepFreeActivationContextActivationBlock(
-    IN PBASEP_ACTCTX_BLOCK ActivationBlock
-);
-
-NTSTATUS
-NTAPI
-BasepAllocateActivationContextActivationBlock(
-    IN DWORD Flags,
-    IN PVOID CompletionRoutine,
-    IN PVOID CompletionContext,
-    OUT PBASEP_ACTCTX_BLOCK *ActivationBlock
-);
-
-NTSTATUS
-NTAPI
-BasepProbeForDllManifest(
-    IN PVOID DllHandle,
-    IN PCWSTR FullDllName,
-    OUT PVOID *ActCtx
-);
-
-DECLSPEC_NORETURN
-VOID
-WINAPI
-BaseThreadStartup(
-    _In_ LPTHREAD_START_ROUTINE lpStartAddress,
-    _In_ LPVOID lpParameter);
-
-VOID
-FASTCALL
-BaseThreadInitThunk(
-    _In_ DWORD Unknown,
-    _In_ LPTHREAD_START_ROUTINE lpStartAddress,
-    _In_ LPVOID lpParameter);
-
-DECLSPEC_NORETURN
-VOID
-WINAPI
-BaseFiberStartup(VOID);
-
-typedef DWORD (WINAPI *PPROCESS_START_ROUTINE)(VOID);
+ConDllInitialize(
+    _In_ ULONG Reason,
+    _In_opt_ PWSTR SessionDirectory);
 
 DECLSPEC_NORETURN
 VOID
@@ -297,47 +136,19 @@ WINAPI
 BaseProcessStartup(
     _In_ PPROCESS_START_ROUTINE lpStartAddress);
 
-PVOID
-WINAPI
-BasepIsRealtimeAllowed(IN BOOLEAN Keep);
-
-BOOLEAN
-WINAPI
-BasepIsValidNumaNode(IN ULONG Node);
-
 VOID
+BasepInheritDllDirectory(VOID);
+
+LPWSTR
 WINAPI
-BasepAnsiStringToHeapUnicodeString(IN LPCSTR AnsiString,
-                                   OUT LPWSTR* UnicodeString);
+BaseComputeProcessDllPath(
+    _In_opt_ LPWSTR FullPath,
+    _In_opt_ PVOID Environment);
 
-PUNICODE_STRING
+LPWSTR
 WINAPI
-Basep8BitStringToStaticUnicodeString(IN LPCSTR AnsiString);
-
-BOOLEAN
-WINAPI
-Basep8BitStringToDynamicUnicodeString(OUT PUNICODE_STRING UnicodeString,
-                                      IN LPCSTR String);
-
-typedef NTSTATUS (NTAPI *PRTL_CONVERT_STRING)(IN PUNICODE_STRING UnicodeString,
-                                              IN PANSI_STRING AnsiString,
-                                              IN BOOLEAN AllocateMemory);
-
-typedef ULONG (NTAPI *PRTL_COUNT_STRING)(IN PUNICODE_STRING UnicodeString);
-
-typedef NTSTATUS (NTAPI *PRTL_CONVERT_STRINGA)(IN PANSI_STRING AnsiString,
-                                              IN PCUNICODE_STRING UnicodeString,
-                                              IN BOOLEAN AllocateMemory);
-
-typedef ULONG (NTAPI *PRTL_COUNT_STRINGA)(IN PANSI_STRING UnicodeString);
-
-ULONG
-NTAPI
-BasepUnicodeStringToAnsiSize(IN PUNICODE_STRING String);
-
-ULONG
-NTAPI
-BasepAnsiStringToUnicodeSize(IN PANSI_STRING String);
+BaseComputeProcessExePath(
+    _In_opt_ LPWSTR FullPath);
 
 NTSTATUS
 NTAPI
@@ -351,79 +162,140 @@ BasepQueryEnvironmentSizeW(
     _In_ PCWSTR Environment,
     _Out_ PSIZE_T EnvironmentSize);
 
-extern PRTL_CONVERT_STRING Basep8BitStringToUnicodeString;
-extern PRTL_CONVERT_STRINGA BasepUnicodeStringTo8BitString;
-extern PRTL_COUNT_STRING BasepUnicodeStringTo8BitSize;
-extern PRTL_COUNT_STRINGA Basep8BitStringToUnicodeSize;
-
-extern UNICODE_STRING BaseWindowsDirectory, BaseWindowsSystemDirectory;
-extern HANDLE BaseNamedObjectDirectory;
-
-HANDLE
-WINAPI
-BasepGetNamedObjectDirectory(VOID);
-
 NTSTATUS
-WINAPI
-BasepMapFile(IN LPCWSTR lpApplicationName,
-             OUT PHANDLE hSection,
-             OUT PUNICODE_STRING ApplicationName);
-
-PCODEPAGE_ENTRY FASTCALL
-IntGetCodePageEntry(UINT CodePage);
-
-LPWSTR
-WINAPI
-BaseComputeProcessDllPath(
-    IN LPWSTR FullPath,
-    IN PVOID Environment
-);
-
-LPWSTR
-WINAPI
-BaseComputeProcessExePath(
-    IN LPWSTR FullPath
-);
-
-ULONG
-WINAPI
-BaseIsDosApplication(
-    IN PUNICODE_STRING PathName,
-    IN NTSTATUS Status
-);
-
-NTSTATUS
-WINAPI
-BasepCheckBadapp(
-    IN HANDLE FileHandle,
-    IN PWCHAR ApplicationName,
-    IN PWCHAR Environment,
-    IN USHORT ExeType,
-    IN PVOID* SdbQueryAppCompatData,
-    IN PULONG SdbQueryAppCompatDataSize,
-    IN PVOID* SxsData,
-    IN PULONG SxsDataSize,
-    OUT PULONG FusionFlags
-);
-
-BOOLEAN
-WINAPI
-IsShimInfrastructureDisabled(
-    VOID
-);
+BasepBuildShimData(
+    _In_ HANDLE File,
+    _In_ PCWSTR Path,
+    _In_opt_ PWSTR Environment,
+    _In_ USHORT Machine,
+    _Outptr_ PVOID *ShimData,
+    _Out_ PULONG ShimDataSize,
+    _Outptr_result_maybenull_ PVOID *SxsData,
+    _Out_ PULONG SxsDataSize,
+    _Out_ PULONG FusionFlags);
 
 VOID
 WINAPI
-InitCommandLines(VOID);
+BasepFreeAppCompatData(
+    _In_opt_ PVOID ShimData,
+    _In_opt_ PVOID SxsData);
 
-DWORD
+NTSTATUS
 WINAPI
-BaseSetLastNTError(IN NTSTATUS Status);
+BasepCheckWinSaferRestrictions(
+    _In_opt_ HANDLE UserToken,
+    _In_ PWSTR ApplicationName,
+    _In_opt_ HANDLE FileHandle,
+    _Out_ PBOOLEAN InJob,
+    _Out_ PHANDLE NewToken,
+    _Out_ PHANDLE JobHandle);
 
-#ifndef PAGE_ENCLAVE_UNVALIDATED
-#define PAGE_ENCLAVE_UNVALIDATED 0x20000000
-#endif
+BOOL
+BasepIsEmulatedMachine(
+    _In_ USHORT Machine);
 
+BOOLEAN
+WINAPI
+BasepIsValidNumaNode(
+    _In_ ULONG Node);
+
+DECLSPEC_NORETURN
+NTSYSAPI
+VOID
+NTAPI
+RtlExitUserProcess(
+    _In_ NTSTATUS Status);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlReportSilentProcessExit(
+    _In_ HANDLE ProcessHandle,
+    _In_ NTSTATUS ExitStatus);
+
+/* Threads and fibers */
+NTSTATUS
+WINAPI
+BasepValidateThreadAttributeList(
+    _In_opt_ LPPROC_THREAD_ATTRIBUTE_LIST AttributeList);
+
+NTSTATUS
+WINAPI
+BasepApplyThreadAttributeList(
+    _In_opt_ LPPROC_THREAD_ATTRIBUTE_LIST AttributeList,
+    _In_ HANDLE ThreadHandle);
+
+NTSTATUS
+WINAPI
+BasepNotifyCsrOfThread(
+    _In_ HANDLE ThreadHandle,
+    _In_ PCLIENT_ID ClientId);
+
+VOID
+FASTCALL
+BaseThreadInitThunk(
+    _In_ DWORD Unknown,
+    _In_ LPTHREAD_START_ROUTINE lpStartAddress,
+    _In_ LPVOID lpParameter);
+
+DECLSPEC_NORETURN
+VOID
+WINAPI
+BaseThreadStartup(
+    _In_ LPTHREAD_START_ROUTINE lpStartAddress,
+    _In_ LPVOID lpParameter);
+
+DECLSPEC_NORETURN
+VOID
+WINAPI
+BaseFiberStartup(VOID);
+
+VOID
+WINAPI
+BasepInitializeFiberContext(
+    _Inout_ PFIBER Fiber,
+    _In_ LPFIBER_START_ROUTINE Start,
+    _In_opt_ PVOID Parameter);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlCreateUserStack(
+    _In_opt_ SIZE_T CommittedStackSize,
+    _In_opt_ SIZE_T MaximumStackSize,
+    _In_opt_ ULONG ZeroBits,
+    _In_ SIZE_T CommitAlignment,
+    _In_ SIZE_T ReserveAlignment,
+    _Out_ PINITIAL_TEB InitialTeb);
+
+NTSYSAPI
+VOID
+NTAPI
+RtlFreeUserStack(
+    _In_ PVOID AllocationBase);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlWow64SuspendThread(
+    _In_ HANDLE ThreadHandle,
+    _Out_ PULONG PreviousSuspendCount);
+
+/* Unhandled exceptions */
+BOOL
+BasepArchUnwindFrame(
+    _Inout_ PCONTEXT Context,
+    _Out_ PULONG_PTR ReturnAddress);
+
+VOID
+BasepLogUnhandledException(
+    _In_ PEXCEPTION_POINTERS ExceptionInfo);
+
+VOID
+WINAPI
+BasepRunApplicationRecovery(VOID);
+
+/* Processes of another machine type */
 PVOID
 WINAPI
 BasepOpenEmulatorWork(
@@ -471,136 +343,26 @@ BasepWriteNativeMemory(
     _In_reads_bytes_(Size) const VOID *Buffer,
     _In_ ULONG Size);
 
-NTSYSAPI
-NTSTATUS
-NTAPI
-RtlWow64SuspendThread(
-    _In_ HANDLE ThreadHandle,
-    _Out_ PULONG PreviousSuspendCount);
-
-VOID
-NTAPI
-BasepLocateExeLdrEntry(IN PLDR_DATA_TABLE_ENTRY Entry,
-                       IN PVOID Context,
-                       OUT BOOLEAN *StopEnumeration);
-
-typedef NTSTATUS
-(NTAPI *PBASEP_APPCERT_PLUGIN_FUNC)(
-    IN LPWSTR ApplicationName,
-    IN ULONG CertFlag
-);
-
-typedef NTSTATUS
-(NTAPI *PBASEP_APPCERT_EMBEDDED_FUNC)(
-    IN LPWSTR ApplicationName
-);
-
-typedef NTSTATUS
-(NTAPI *PSAFER_REPLACE_PROCESS_THREAD_TOKENS)(
-    IN HANDLE Token,
-    IN HANDLE Process,
-    IN HANDLE Thread
-);
-
-typedef struct _BASEP_APPCERT_ENTRY
-{
-    LIST_ENTRY Entry;
-    UNICODE_STRING Name;
-    PBASEP_APPCERT_PLUGIN_FUNC fPluginCertFunc;
-} BASEP_APPCERT_ENTRY, *PBASEP_APPCERT_ENTRY;
-
-typedef struct _BASE_MSG_SXS_HANDLES
-{
-    HANDLE File;
-    HANDLE Process;
-    HANDLE Section;
-    LARGE_INTEGER ViewBase;
-} BASE_MSG_SXS_HANDLES, *PBASE_MSG_SXS_HANDLES;
-
-typedef struct _SXS_WIN32_NT_PATH_PAIR
-{
-    PUNICODE_STRING Win32;
-    PUNICODE_STRING Nt;
-} SXS_WIN32_NT_PATH_PAIR, *PSXS_WIN32_NT_PATH_PAIR;
-
-typedef struct _SXS_OVERRIDE_MANIFEST
-{
-    PCWCH Name;
-    PVOID Address;
-    ULONG Size;
-} SXS_OVERRIDE_MANIFEST, *PSXS_OVERRIDE_MANIFEST;
-
-NTSTATUS
-NTAPI
-BasepConfigureAppCertDlls(
-    IN PWSTR ValueName,
-    IN ULONG ValueType,
-    IN PVOID ValueData,
-    IN ULONG ValueLength,
-    IN PVOID Context,
-    IN PVOID EntryContext
-);
-
-extern LIST_ENTRY BasepAppCertDllsList;
-extern RTL_CRITICAL_SECTION gcsAppCert;
-
-VOID
-WINAPI
-BaseMarkFileForDelete(
-    IN HANDLE FileHandle,
-    IN ULONG FileAttributes
-);
-
-BOOL
-BasepCopyFileExW(
-    IN LPCWSTR lpExistingFileName,
-    IN LPCWSTR lpNewFileName,
-    IN LPPROGRESS_ROUTINE lpProgressRoutine OPTIONAL,
-    IN LPVOID lpData OPTIONAL,
-    IN LPBOOL pbCancel OPTIONAL,
-    IN DWORD dwCopyFlags,
-    IN DWORD dwBasepFlags,
-    OUT LPHANDLE lpExistingHandle,
-    OUT LPHANDLE lpNewHandle
-);
-
-BOOL
-BasepGetVolumeNameForVolumeMountPoint(
-    IN LPCWSTR lpszMountPoint,
-    OUT LPWSTR lpszVolumeName,
-    IN DWORD cchBufferLength,
-    OUT LPBOOL IsAMountPoint
-);
-
-BOOL
-BasepGetVolumeNameFromReparsePoint(
-    IN LPCWSTR lpszMountPoint,
-    OUT LPWSTR lpszVolumeName,
-    IN DWORD cchBufferLength,
-    OUT LPBOOL IsAMountPoint
-);
-
+/* Volumes */
 BOOL
 IsThisARootDirectory(
-    IN HANDLE VolumeHandle,
-    IN PUNICODE_STRING NtPathName
-);
+    _In_opt_ HANDLE VolumeHandle,
+    _In_opt_ PUNICODE_STRING NtPathName);
 
-/* FIXME: This is EXPORTED! It should go in an external kernel32.h header */
-VOID
-WINAPI
-BasepFreeAppCompatData(
-    IN PVOID AppCompatData,
-    IN PVOID AppCompatSxsData
-);
+BOOL
+BasepVolumeNameOfTarget(
+    _In_ PCUNICODE_STRING Device,
+    _Out_writes_z_(Size) PWSTR VolumeName,
+    _In_ DWORD Size);
 
-NTSTATUS
-WINAPI
-BasepCheckWinSaferRestrictions(
-    IN HANDLE UserToken,
-    IN LPWSTR ApplicationName,
-    IN HANDLE FileHandle,
-    OUT PBOOLEAN InJob,
-    OUT PHANDLE NewToken,
-    OUT PHANDLE JobHandle
-);
+PVOID
+BasepQueryMountManager(
+    _In_ DWORD Code,
+    _In_ PVOID Input,
+    _In_ DWORD InputSize);
+
+BOOL
+BasepCopyVolumeName(
+    _In_ PCUNICODE_STRING Link,
+    _Out_writes_z_(Size) PWSTR VolumeName,
+    _In_ DWORD Size);

@@ -27,6 +27,67 @@ FN_GetFinalPathNameByHandleW* pGetFinalPathNameByHandleW = NULL;
 #define FILE_NAME_NORMALIZED 0x0
 #define FILE_NAME_OPENED 0x8
 
+static void Test_Ansi(HANDLE hFile)
+{
+    typedef DWORD (WINAPI *QUERY_PATH_A)(HANDLE, LPSTR, DWORD, DWORD);
+    static const DWORD Flags[] = { VOLUME_NAME_NONE, VOLUME_NAME_NT };
+    HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
+    QUERY_PATH_A QueryA = (QUERY_PATH_A)GetProcAddress(Kernel32, "GetFinalPathNameByHandleA");
+    WCHAR Wide[2 * MAX_PATH];
+    CHAR Expected[4 * ARRAYSIZE(Wide)], Buffer[sizeof(Expected) + 1];
+    DWORD Result, Error, i;
+    int Bytes;
+
+    if (!QueryA)
+    {
+        skip("GetFinalPathNameByHandleA unavailable\n");
+        return;
+    }
+
+    for (i = 0; i < ARRAYSIZE(Flags); ++i)
+    {
+        Result = pGetFinalPathNameByHandleW(hFile, Wide, ARRAYSIZE(Wide), Flags[i]);
+        ok(Result && Result < ARRAYSIZE(Wide), "Flags %lu: wide length %lu\n", Flags[i], Result);
+        if (!Result || Result >= ARRAYSIZE(Wide))
+            continue;
+
+        Bytes = WideCharToMultiByte(CP_ACP, 0, Wide, Result + 1, Expected, sizeof(Expected), NULL, NULL);
+        ok(Bytes > 1, "Flags %lu: conversion failed with %lu\n", Flags[i], GetLastError());
+        if (Bytes <= 1)
+            continue;
+
+        SetLastError(0xdeadbeef);
+        Result = QueryA(hFile, NULL, 0, Flags[i]);
+        Error = GetLastError();
+        ok_eq_ulong(Result, (DWORD)Bytes - 1);
+        ok_eq_ulong(Error, 0xdeadbeef);
+
+        memset(Buffer, 0xCC, sizeof(Buffer));
+        SetLastError(0xdeadbeef);
+        Result = QueryA(hFile, Buffer, Bytes - 1, Flags[i]);
+        Error = GetLastError();
+        ok_eq_ulong(Result, (DWORD)Bytes - 1);
+        ok_eq_ulong(Error, 0xdeadbeef);
+        ok_eq_int((BYTE)Buffer[0], 0xCC);
+        ok_eq_int((BYTE)Buffer[Bytes - 1], 0xCC);
+
+        memset(Buffer, 0xCC, sizeof(Buffer));
+        SetLastError(0xdeadbeef);
+        Result = QueryA(hFile, Buffer, Bytes, Flags[i]);
+        Error = GetLastError();
+        ok_eq_ulong(Result, (DWORD)Bytes - 1);
+        ok_eq_ulong(Error, 0xdeadbeef);
+        ok(!memcmp(Buffer, Expected, Bytes), "Flags %lu: wrong ANSI path\n", Flags[i]);
+        ok_eq_int((BYTE)Buffer[Bytes], 0xCC);
+    }
+
+    SetLastError(0xdeadbeef);
+    Result = QueryA(hFile, Buffer, sizeof(Buffer), VOLUME_NAME_NT | VOLUME_NAME_NONE);
+    Error = GetLastError();
+    ok_eq_ulong(Result, 0);
+    ok_eq_ulong(Error, ERROR_INVALID_PARAMETER);
+}
+
 static void Test_File(void)
 {
     WCHAR FilePath[MAX_PATH];
@@ -62,6 +123,8 @@ static void Test_File(void)
         skip("File '%S': Opening failed\n", FilePath);
         return;
     }
+
+    Test_Ansi(hFile);
 
     /* Expected string for VOLUME_NAME_DOS:
        L"\\\\?\\C:\\ReactOS\\bin\\kernel32_apitest.exe" */

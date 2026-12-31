@@ -12,7 +12,7 @@
 #include "unwind_private.h"
 
 /* Function tables registered with RtlAddFunctionTable and
- * RtlInstallFunctionTableCallback (dynfntbl.c). */
+ * RtlInstallFunctionTableCallback (functiontables.c). */
 PRUNTIME_FUNCTION
 NTAPI
 RtlpLookupDynamicFunctionEntry(
@@ -656,4 +656,15 @@ RtlVirtualUnwind(
         __fastfail(FAST_FAIL_FATAL_APP_EXIT);
 
     return Handler;
+}
+
+ULONG
+NTAPI
+RtlpRuntimeFunctionLength(
+    _In_ ULONG_PTR ImageBase,
+    _In_ PRUNTIME_FUNCTION FunctionEntry)
+{
+    UNREFERENCED_PARAMETER(ImageBase);
+
+    return FunctionEntry->EndAddress - FunctionEntry->BeginAddress;
 }
