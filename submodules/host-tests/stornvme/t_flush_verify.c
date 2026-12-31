@@ -328,6 +328,35 @@ int main(void)
     HOST_CHECK(NvmeHwStartIo(&Device, &Srb) == TRUE);
     CheckIllegal(0x24);
 
+    /* The valid side of the block-count limit is submitted with its zero-based count */
+    Reset(SRB_FUNCTION_EXECUTE_SCSI);
+    Device.Oncs = 0x0080;
+    Device.Namespaces[0].Blocks = 0x200000000ULL;
+    Verify16(100, 65535);
+    HOST_CHECK(NvmeHwStartIo(&Device, &Srb) == TRUE);
+    HOST_CHECK(SubmitCount == 1);
+    HOST_CHECK(LastCommand.CDW0 == 0x0C && LastCommand.NSID == 1);
+    HOST_CHECK(LastCommand.CDW10 == 100 && LastCommand.CDW11 == 0);
+    HOST_CHECK(LastCommand.CDW12 == (0x40000000 | 65534));
+
+    Reset(SRB_FUNCTION_EXECUTE_SCSI);
+    Device.Oncs = 0x0080;
+    Device.Namespaces[0].Blocks = 0x200000000ULL;
+    Verify16(100, 65536);
+    HOST_CHECK(NvmeHwStartIo(&Device, &Srb) == TRUE);
+    HOST_CHECK(SubmitCount == 1);
+    HOST_CHECK(LastCommand.CDW0 == 0x0C && LastCommand.NSID == 1);
+    HOST_CHECK(LastCommand.CDW12 == (0x40000000 | 65535));
+
+    /* A one-block VERIFY(12) at the last valid LBA is in range */
+    Reset(SRB_FUNCTION_EXECUTE_SCSI);
+    Device.Oncs = 0x0080;
+    Verify12(4095, 1);
+    HOST_CHECK(NvmeHwStartIo(&Device, &Srb) == TRUE);
+    HOST_CHECK(SubmitCount == 1);
+    HOST_CHECK(LastCommand.CDW0 == 0x0C && LastCommand.NSID == 1);
+    HOST_CHECK(LastCommand.CDW10 == 4095 && LastCommand.CDW11 == 0 && LastCommand.CDW12 == 0x40000000);
+
     /* Protected namespaces and non-PCI transports do not use the NVM Verify command */
     Reset(SRB_FUNCTION_EXECUTE_SCSI);
     Device.Oncs = 0x0080;
