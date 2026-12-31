@@ -767,6 +767,7 @@ IopUnloadDriver(
     HANDLE ServiceHandle;
 
     PAGED_CODE();
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&IopDriverLoadResource));
 
     /* The caller names the service by the full path of its key */
     InitializeObjectAttributes(&ObjectAttributes,
@@ -790,7 +791,11 @@ IopUnloadDriver(
 
     if (!NT_SUCCESS(Status)) return Status;
 
-    Status = IopTryUnloadDriver(DriverObject, UnloadPnpDrivers);
+    /* Only the PnP manager unloads a PnP driver, once the driver's last device is removed */
+    if (!UnloadPnpDrivers && !(DriverObject->Flags & DRVO_LEGACY_DRIVER))
+        Status = STATUS_INVALID_DEVICE_REQUEST;
+    else
+        Status = IopTryUnloadDriver(DriverObject, UnloadPnpDrivers);
 
     ObDereferenceObject(DriverObject);
 

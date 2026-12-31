@@ -190,6 +190,14 @@ add_importlibs(ioremoveunload_drv ntoskrnl hal)
 add_rostests_file(TARGET ioremoveunload_drv)
 
 #
+# IoStopPnpDriver
+#
+add_library(iostoppnpdriver_drv MODULE IoStopPnpDriver_drv.c)
+set_module_type(iostoppnpdriver_drv kernelmodedriver)
+add_importlibs(iostoppnpdriver_drv ntoskrnl hal)
+add_rostests_file(TARGET iostoppnpdriver_drv)
+
+#
 # IoSwDeviceInUse
 #
 add_library(ioswdeviceinuse_drv MODULE IoSwDeviceInUse_drv.c)

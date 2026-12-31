@@ -97,6 +97,7 @@ KMT_TESTFUNC Test_IoRemoveChild;
 KMT_TESTFUNC Test_IoClassRemove;
 KMT_TESTFUNC Test_IoDisableVeto;
 KMT_TESTFUNC Test_IoRemoveUnload;
+KMT_TESTFUNC Test_IoStopPnpDriver;
 KMT_TESTFUNC Test_IoSwDeviceInUse;
 KMT_TESTFUNC Test_IoSwDeviceRemoveInUse;
 KMT_TESTFUNC Test_IoSwDeviceUninstallInUse;
@@ -254,6 +255,7 @@ const KMT_TEST TestList[] =
     { "IoClassRemove",                Test_IoClassRemove },
     { "-IoDisableVeto",               Test_IoDisableVeto },
     { "IoRemoveUnload",               Test_IoRemoveUnload },
+    { "IoStopPnpDriver",              Test_IoStopPnpDriver },
     { "IoSwDeviceInUse",              Test_IoSwDeviceInUse },
     { "IoSwDeviceRemoveInUse",        Test_IoSwDeviceRemoveInUse },
     { "IoSwDeviceUninstallInUse",     Test_IoSwDeviceUninstallInUse },
