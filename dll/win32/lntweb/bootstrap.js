@@ -4468,11 +4468,6 @@
                     addListener(this, "error", refuse, false, true);
                 });
             } });
-            let styleOwner = document.createElement("style");
-            while (styleOwner && !Object.prototype.hasOwnProperty.call(styleOwner, "sheet"))
-                styleOwner = Object.getPrototypeOf(styleOwner);
-            const sheetGet = Object.getOwnPropertyDescriptor(styleOwner, "sheet").get;
-            Object.defineProperty(styleOwner, "sheet", { configurable: true, enumerable: true, get() { return followRules(this, sheetGet.call(this)); } });
             Object.defineProperty(document, "styleSheets", { configurable: true, enumerable: true, get() {
                 const sheets = [...document.querySelectorAll("style,link")].map(el => el.sheet).filter(sheet => sheet);
                 return Object.assign(sheets, { item: i => sheets[i] || null });
@@ -9366,6 +9361,7 @@
                 parsing = true;
             } else
                 installDocumentMode();
+            installSheetTracking();
             N.limitScripts();
             const parserList = [...document.querySelectorAll("script")], afterParse = [];
             let shown = false;
@@ -17250,6 +17246,13 @@
     let nextId = 1;
     const renderWatches = new WeakMap();
     /* the rules of a sheet that a script has changed: they are drawn, but are not in the text of the element */
+    const installSheetTracking = () => {
+        let styleOwner = document.createElement("style");
+        while (styleOwner && !Object.prototype.hasOwnProperty.call(styleOwner, "sheet"))
+            styleOwner = Object.getPrototypeOf(styleOwner);
+        const sheetGet = Object.getOwnPropertyDescriptor(styleOwner, "sheet").get;
+        Object.defineProperty(styleOwner, "sheet", { configurable: true, enumerable: true, get() { return followRules(this, sheetGet.call(this)); } });
+    };
     const changedRules = new WeakMap(), followedSheets = new WeakSet();
     const followRules = (el, sheet) => {
         if (!sheet || followedSheets.has(sheet))
@@ -17520,10 +17523,9 @@
         }
         let html = "<!DOCTYPE html>" + document.documentElement.outerHTML;
         html = html.replace(/(<noscript\b[^>]*>)[^<]*(?=<\/noscript>)/gi, "$1");
-        if (browserPage)
-            for (const el of elements)
-                if (el.localName === "style")
-                    html = drawnRules(el, html);
+        for (const el of elements)
+            if (el.localName === "style")
+                html = drawnRules(el, html);
         html = withFonts(html);
         for (const el of elements)
             rawRemove(el, "data-lntid");

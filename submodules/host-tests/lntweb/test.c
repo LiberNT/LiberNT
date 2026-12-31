@@ -4073,7 +4073,7 @@ TestInsertedRules(const char *Library, size_t LibraryLength, const char *Bootstr
     CHECK(strcmp(Text, "3") == 0, "the sheet has %s rules", Text);
     free(Text);
     Text = Query(Context, "/<style data-lntid=\"\\d+\">([^<]*)<\\/style><\\/head>/.exec(__lntSerialize())[1].replace(/\\s/g, '')");
-    CHECK(strcmp(Text, "@keyframesslide{0%{left:9px;}100%{left:0px;}}.timed{animation-duration:0.25s;}.named{animation-name:slide;}") == 0,
+    CHECK(strcmp(Text, "@keyframesslide{from{left:9px;}to{left:0px;}}.timed{animation-duration:0.25s;}.named{animation-name:slide;}") == 0,
           "the rules the view gets: %s", Text);
     free(Text);
     Text = Query(Context, "/<style data-lntid=\"\\d+\">([^<]*)<\\/style>/.exec(__lntSerialize())[1]");
