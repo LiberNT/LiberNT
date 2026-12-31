@@ -2614,6 +2614,35 @@ static int add_font_resource( const WCHAR *str, DWORD flags, void *dv )
     return add_font_file( path, flags, dv );
 }
 
+/* Several files, split by '|', are one font only as the metrics and the outlines of a Type 1 font */
+static int add_font_files( const WCHAR *str )
+{
+    WCHAR path[MAX_PATH];
+    const WCHAR *end;
+    size_t len;
+
+    for (;; str = end + 1)
+    {
+        end = wcschr( str, '|' );
+        len = end ? end - str : wcslen( str );
+        if (len >= ARRAY_SIZE(path))
+        {
+            SetLastError( ERROR_FILE_NOT_FOUND );
+            return 0;
+        }
+        memcpy( path, str, len * sizeof(WCHAR) );
+        path[len] = 0;
+        if (GetFileAttributesW( path ) == INVALID_FILE_ATTRIBUTES)
+        {
+            SetLastError( ERROR_FILE_NOT_FOUND );
+            return 0;
+        }
+        if (!end) break;
+    }
+    /* TODO: Type 1 fonts, a .pfm file and a .pfb file; no font is added */
+    return 0;
+}
+
 /***********************************************************************
  *           AddFontResourceExW    (GDI32.@)
  */
@@ -2628,6 +2657,7 @@ INT WINAPI AddFontResourceExW( const WCHAR *str, DWORD flags, void *dv )
         SetLastError( ERROR_INVALID_PARAMETER );
         return 0;
     }
+    if (wcschr( str, '|' )) return add_font_files( str );
     if ((ret = add_font_resource( str, flags, dv )))
     {
         uniscribe_fonts_changed();
