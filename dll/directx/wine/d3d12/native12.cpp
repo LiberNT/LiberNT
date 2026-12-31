@@ -890,7 +890,10 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter)
     {
         D3D12DDI_OPTIONS_DATA_0102 limits = {};
         if (SUCCEEDED(QueryCaps(D3D12DDICAPS_TYPE_OPTIONS_0102, NULL, &limits, sizeof(limits))))
+        {
             validation.outputless_sample_counts = limits.SupportedSampleCountsWithNoOutputs;
+            validation.max_sampler_heap_size = limits.MaxSamplerDescriptorHeapSize;
+        }
     }
     if (ddi_build >= D3D12DDI_BUILD_VERSION_0090)
         QueryCaps(D3D12DDICAPS_TYPE_OPTIONS_0090, NULL, &relaxed_casting, sizeof(relaxed_casting));

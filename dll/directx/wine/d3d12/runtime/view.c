@@ -519,7 +519,7 @@ HRESULT d3d12_runtime_check_descriptor_heap(const struct d3d12_runtime *runtime,
     if ((desc->Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE)
             && ((desc->Type != D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV && desc->Type != D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER)
             || (desc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER
-            && desc->NumDescriptors > D3D12_MAX_SHADER_VISIBLE_SAMPLER_HEAP_SIZE)))
+            && desc->NumDescriptors > runtime->max_sampler_heap_size)))
         return E_INVALIDARG;
     return S_OK;
 }

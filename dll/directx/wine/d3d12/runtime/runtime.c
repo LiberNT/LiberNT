@@ -23,6 +23,7 @@ void d3d12_runtime_init(struct d3d12_runtime *runtime, const struct d3d12_runtim
     runtime->anisotropic_point_mip = FALSE;
     runtime->mesh_shaders = FALSE;
     runtime->outputless_sample_counts = 1;
+    runtime->max_sampler_heap_size = D3D12_MAX_SHADER_VISIBLE_SAMPLER_HEAP_SIZE;
     runtime->resource_heap_tier = D3D12_RESOURCE_HEAP_TIER_1;
     runtime->uma = FALSE;
     runtime->gpu_upload_heaps = FALSE;
