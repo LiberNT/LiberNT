@@ -29,6 +29,9 @@ ReactOS changes are intentionally limited to:
 * CMakeLists.txt defines the target-side static library.
 * ff.c provides ReactOS-only replacements for selected exFAT optimizations
   identified in "Patent-related changes" below.
+* ff.c load_xdir() refuses an exFAT entry block whose FileSize exceeds the
+  clusters of the volume, so a damaged chain that loops is never followed
+  for the length of a size no file on that volume can have.
 
 Patent-related changes
 ----------------------
