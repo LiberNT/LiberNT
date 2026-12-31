@@ -43,6 +43,35 @@ host_c_test(NAME usb.winusb_power SOURCE t_hidusb_select_config.c DEFINES TEST_W
 host_c_test(NAME usb.usbaudio_volume SOURCE t_usbaudio_volume.c COMPONENT usbaudio)
 host_c_test(NAME usb.usbstor_csw_residue SOURCE t_usbstor_csw_residue.c COMPONENT usbstor)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/usbstor_config_scan_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/usb/usbstor/descriptor.c
+    FUNCTIONS USBSTOR_ScanConfigurationDescriptor)
+add_executable(usb_usbstor_config_scan t_usbstor_config_scan.c ${CMAKE_CURRENT_BINARY_DIR}/usbstor_config_scan_code.h)
+target_compile_options(usb_usbstor_config_scan PRIVATE -std=gnu11 -O1 -g -w)
+target_include_directories(usb_usbstor_config_scan PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME usb.usbstor_config_scan COMMAND usb_usbstor_config_scan)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/usbstor_start_interface_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/usb/usbstor/descriptor.c
+    FUNCTIONS USBSTOR_ScanConfigurationDescriptor)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/usbstor_start_device_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/usb/usbstor/fdo.c
+    FUNCTIONS USBSTOR_FdoHandleStartDevice)
+add_executable(usb_usbstor_start_interface t_usbstor_start_interface.c ${CMAKE_CURRENT_BINARY_DIR}/usbstor_start_interface_code.h
+    ${CMAKE_CURRENT_BINARY_DIR}/usbstor_start_device_code.h)
+target_compile_options(usb_usbstor_start_interface PRIVATE -std=gnu11 -O1 -g -w)
+target_include_directories(usb_usbstor_start_interface PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME usb.usbstor_start_interface COMMAND usb_usbstor_start_interface)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/usbport_config_length_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/usb/usbport/device.c
+    FUNCTIONS USBPORT_IsDescriptorInRange? USBPORT_GetInterfaceLength)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/usbport_config_parse_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/usb/usbport/device.c
+    FUNCTIONS USBPORT_ParseConfigurationDescriptor)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/usbport_config_open_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/usb/usbport/device.c
+    FUNCTIONS USBPORT_OpenInterface)
+add_executable(usb_usbport_config_walk t_usbport_config_walk.c ${CMAKE_CURRENT_BINARY_DIR}/usbport_config_length_code.h
+    ${CMAKE_CURRENT_BINARY_DIR}/usbport_config_parse_code.h ${CMAKE_CURRENT_BINARY_DIR}/usbport_config_open_code.h)
+target_compile_options(usb_usbport_config_walk PRIVATE -std=gnu11 -O1 -g -w)
+target_include_directories(usb_usbport_config_walk PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME usb.usbport_config_walk COMMAND usb_usbport_config_walk)
+
 # xHCI miniport start/stop unwind host regression test: compiles the real
 # miniport translation unit and drives StartController
 # failure exits with allocation injection against an emulated register file.

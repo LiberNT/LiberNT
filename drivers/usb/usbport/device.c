@@ -291,67 +291,51 @@ USBPORT_QueryCurrentInterface(IN PUSBPORT_DEVICE_HANDLE DeviceHandle,
     return FALSE;
 }
 
+static
+BOOLEAN
+USBPORT_IsDescriptorInRange(IN PUSB_COMMON_DESCRIPTOR Descriptor,
+                            IN ULONG_PTR EndDescriptors)
+{
+    ULONG_PTR Start = (ULONG_PTR)Descriptor;
+
+    return Start < EndDescriptors &&
+           EndDescriptors - Start >= sizeof(USB_COMMON_DESCRIPTOR) &&
+           Descriptor->bLength >= sizeof(USB_COMMON_DESCRIPTOR) &&
+           Descriptor->bLength <= EndDescriptors - Start;
+}
+
 ULONG
 NTAPI
 USBPORT_GetInterfaceLength(IN PUSB_INTERFACE_DESCRIPTOR iDescriptor,
                            IN ULONG_PTR EndDescriptors)
 {
     SIZE_T Length;
-    PUSB_ENDPOINT_DESCRIPTOR Descriptor;
-    ULONG ix;
+    PUSB_COMMON_DESCRIPTOR Descriptor;
 
     DPRINT("USBPORT_GetInterfaceLength ... \n");
 
+    ASSERT(USBPORT_IsDescriptorInRange((PUSB_COMMON_DESCRIPTOR)iDescriptor, EndDescriptors));
+
     Length = iDescriptor->bLength;
-    Descriptor = (PUSB_ENDPOINT_DESCRIPTOR)((ULONG_PTR)iDescriptor + Length);
+    Descriptor = (PUSB_COMMON_DESCRIPTOR)((ULONG_PTR)iDescriptor + Length);
 
-    if (iDescriptor->bNumEndpoints)
+    while ((ULONG_PTR)Descriptor < EndDescriptors)
     {
-        for (ix = 0; ix < iDescriptor->bNumEndpoints; ix++)
-        {
-            while ((Descriptor->bDescriptorType != USB_ENDPOINT_DESCRIPTOR_TYPE) &&
-                   (Descriptor->bLength > 0))
-            {
-                Length += Descriptor->bLength;
-                Descriptor = (PUSB_ENDPOINT_DESCRIPTOR)((ULONG_PTR)Descriptor +
-                                                        Descriptor->bLength);
-            }
+        if (!USBPORT_IsDescriptorInRange(Descriptor, EndDescriptors))
+            return (ULONG)(EndDescriptors - (ULONG_PTR)iDescriptor);
 
-            Length += Descriptor->bLength;
-            Descriptor = (PUSB_ENDPOINT_DESCRIPTOR)((ULONG_PTR)Descriptor +
-                                                    Descriptor->bLength);
+        if (Descriptor->bDescriptorType == USB_INTERFACE_DESCRIPTOR_TYPE)
+            break;
 
-            /*
-             * Skip over any SuperSpeed Endpoint Companion descriptors
-             * or other class/vendor-specific descriptors that directly
-             * follow this endpoint. They increase the interface length
-             * but do not change the endpoint count.
-             *
-             * USB 3.0 companion descriptors use bDescriptorType 0x30.
-             * We treat them as opaque and ignore their contents here.
-             */
-            while ((ULONG_PTR)Descriptor < EndDescriptors &&
-                   Descriptor->bDescriptorType != USB_INTERFACE_DESCRIPTOR_TYPE &&
-                   Descriptor->bDescriptorType != USB_ENDPOINT_DESCRIPTOR_TYPE &&
-                   Descriptor->bLength > 0)
-            {
-                Length += Descriptor->bLength;
-                Descriptor = (PUSB_ENDPOINT_DESCRIPTOR)((ULONG_PTR)Descriptor +
-                                                        Descriptor->bLength);
-            }
-        }
-    }
-
-    while (((ULONG_PTR)Descriptor < EndDescriptors) &&
-           (Descriptor->bDescriptorType != USB_INTERFACE_DESCRIPTOR_TYPE) &&
-           (Descriptor->bLength > 0))
-    {
         Length += Descriptor->bLength;
-        Descriptor = (PUSB_ENDPOINT_DESCRIPTOR)((ULONG_PTR)Descriptor +
-                                                Descriptor->bLength);
+        Descriptor = (PUSB_COMMON_DESCRIPTOR)((ULONG_PTR)Descriptor +
+                                              Descriptor->bLength);
     }
 
-    return Length;
+    ASSERT(Length >= sizeof(USB_COMMON_DESCRIPTOR));
+    ASSERT(Length <= EndDescriptors - (ULONG_PTR)iDescriptor);
+
+    return (ULONG)Length;
 }
 
 PUSB_INTERFACE_DESCRIPTOR
@@ -361,10 +345,9 @@ USBPORT_ParseConfigurationDescriptor(IN PUSB_CONFIGURATION_DESCRIPTOR ConfigDesc
                                      IN UCHAR Alternate,
                                      OUT PBOOLEAN HasAlternates)
 {
-    PUSB_CONFIGURATION_DESCRIPTOR TmpDescriptor;
     PUSB_INTERFACE_DESCRIPTOR iDescriptor;
     PUSB_INTERFACE_DESCRIPTOR OutDescriptor = NULL;
-    ULONG_PTR Descriptor = (ULONG_PTR)ConfigDescriptor;
+    ULONG_PTR Descriptor;
     ULONG_PTR EndDescriptors;
     ULONG ix;
 
@@ -373,39 +356,35 @@ USBPORT_ParseConfigurationDescriptor(IN PUSB_CONFIGURATION_DESCRIPTOR ConfigDesc
     if (HasAlternates)
         *HasAlternates = FALSE;
 
-    for (TmpDescriptor = (PUSB_CONFIGURATION_DESCRIPTOR)((ULONG_PTR)ConfigDescriptor + ConfigDescriptor->bLength);
-         TmpDescriptor->bDescriptorType != USB_INTERFACE_DESCRIPTOR_TYPE && TmpDescriptor->bLength > 0;
-         TmpDescriptor = (PUSB_CONFIGURATION_DESCRIPTOR)((ULONG_PTR)TmpDescriptor + TmpDescriptor->bLength))
-    ;
-
-    iDescriptor = (PUSB_INTERFACE_DESCRIPTOR)TmpDescriptor;
-
     EndDescriptors = (ULONG_PTR)ConfigDescriptor +
                                 ConfigDescriptor->wTotalLength;
 
-    while ((Descriptor < EndDescriptors) &&
-           (iDescriptor->bInterfaceNumber != InterfaceNumber))
-    {
-        Descriptor = (ULONG_PTR)iDescriptor +
-                     USBPORT_GetInterfaceLength(iDescriptor, EndDescriptors);
-
-        iDescriptor = (PUSB_INTERFACE_DESCRIPTOR)Descriptor;
-    }
+    Descriptor = (ULONG_PTR)ConfigDescriptor + ConfigDescriptor->bLength;
 
     ix = 0;
 
-    while (Descriptor < EndDescriptors &&
-           iDescriptor->bInterfaceNumber == InterfaceNumber)
+    while (USBPORT_IsDescriptorInRange((PUSB_COMMON_DESCRIPTOR)Descriptor, EndDescriptors))
     {
-        if (iDescriptor->bAlternateSetting == Alternate)
-            OutDescriptor = iDescriptor;
-
-        Descriptor = (ULONG_PTR)iDescriptor +
-                     USBPORT_GetInterfaceLength(iDescriptor, EndDescriptors);
-
         iDescriptor = (PUSB_INTERFACE_DESCRIPTOR)Descriptor;
 
-        ++ix;
+        if (iDescriptor->bDescriptorType != USB_INTERFACE_DESCRIPTOR_TYPE)
+        {
+            Descriptor += iDescriptor->bLength;
+            continue;
+        }
+
+        if (iDescriptor->bLength < sizeof(USB_INTERFACE_DESCRIPTOR))
+            break;
+
+        if (iDescriptor->bInterfaceNumber == InterfaceNumber)
+        {
+            if (iDescriptor->bAlternateSetting == Alternate)
+                OutDescriptor = iDescriptor;
+
+            ++ix;
+        }
+
+        Descriptor += USBPORT_GetInterfaceLength(iDescriptor, EndDescriptors);
     }
 
     if ((ix > 1) && HasAlternates)
@@ -442,6 +421,7 @@ USBPORT_OpenInterface(IN PURB Urb,
     USBD_STATUS USBDStatus = USBD_STATUS_SUCCESS;
     NTSTATUS Status;
     ULONG OpenedPipes = 0;
+    ULONG_PTR EndDescriptors;
 
     DPRINT("USBPORT_OpenInterface: ...\n");
 
@@ -558,6 +538,9 @@ SkipSetInterface:
     InterfaceInfo->Reserved = 0;
     InterfaceInfo->NumberOfPipes = InterfaceDescriptor->bNumEndpoints;
 
+    EndDescriptors = (ULONG_PTR)ConfigHandle->ConfigurationDescriptor +
+                     ConfigHandle->ConfigurationDescriptor->wTotalLength;
+
     Descriptor = (PUSB_ENDPOINT_DESCRIPTOR)((ULONG_PTR)InterfaceDescriptor +
                                             InterfaceDescriptor->bLength);
 
@@ -565,17 +548,20 @@ SkipSetInterface:
     {
         PipeHandle = &InterfaceHandle->PipeHandle[ix];
 
-        while (Descriptor->bDescriptorType != USB_ENDPOINT_DESCRIPTOR_TYPE)
+        while (USBPORT_IsDescriptorInRange((PUSB_COMMON_DESCRIPTOR)Descriptor, EndDescriptors) &&
+               Descriptor->bDescriptorType != USB_ENDPOINT_DESCRIPTOR_TYPE &&
+               Descriptor->bDescriptorType != USB_INTERFACE_DESCRIPTOR_TYPE)
         {
-            if (Descriptor->bLength == 0)
-            {
-                break;
-            }
-            else
-            {
-                Descriptor = (PUSB_ENDPOINT_DESCRIPTOR)((ULONG_PTR)Descriptor +
-                                                        Descriptor->bLength);
-            }
+            Descriptor = (PUSB_ENDPOINT_DESCRIPTOR)((ULONG_PTR)Descriptor +
+                                                    Descriptor->bLength);
+        }
+
+        if (!USBPORT_IsDescriptorInRange((PUSB_COMMON_DESCRIPTOR)Descriptor, EndDescriptors) ||
+            Descriptor->bDescriptorType != USB_ENDPOINT_DESCRIPTOR_TYPE ||
+            Descriptor->bLength < sizeof(USB_ENDPOINT_DESCRIPTOR))
+        {
+            USBDStatus = USBD_STATUS_INVALID_CONFIGURATION_DESCRIPTOR;
+            break;
         }
 
         if (InterfaceInfo->Pipes[ix].PipeFlags & USBD_PF_CHANGE_MAX_PACKET)
@@ -637,11 +623,9 @@ SkipSetInterface:
          * follow this endpoint. They do not correspond to additional
          * USBD pipes.
          */
-        while ((ULONG_PTR)Descriptor < (ULONG_PTR)ConfigHandle->ConfigurationDescriptor +
-                                      ConfigHandle->ConfigurationDescriptor->wTotalLength &&
+        while (USBPORT_IsDescriptorInRange((PUSB_COMMON_DESCRIPTOR)Descriptor, EndDescriptors) &&
                Descriptor->bDescriptorType != USB_INTERFACE_DESCRIPTOR_TYPE &&
-               Descriptor->bDescriptorType != USB_ENDPOINT_DESCRIPTOR_TYPE &&
-               Descriptor->bLength > 0)
+               Descriptor->bDescriptorType != USB_ENDPOINT_DESCRIPTOR_TYPE)
         {
             Descriptor = (PUSB_ENDPOINT_DESCRIPTOR)((ULONG_PTR)Descriptor +
                                                     Descriptor->bLength);
