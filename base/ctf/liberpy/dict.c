@@ -376,23 +376,25 @@ static
 BOOL
 DictEnsureLoadedUnlocked(VOID)
 {
+    static const WCHAR szDictSuffix[] = L"\\liberpy.dat";
+    static const WCHAR szSysnativeDictSuffix[] = L"\\Sysnative\\liberpy.dat";
     WCHAR szPath[MAX_PATH];
     LARGE_INTEGER liSize;
     LIBERPY_DICT_VIEW View;
     UINT uLen;
-    DWORD dwError;
+    DWORD dwError = ERROR_SUCCESS;
 
     if (g_Dict.bLoaded)
         return TRUE;
 
     uLen = GetSystemDirectoryW(szPath, _countof(szPath));
-    if (uLen == 0 || uLen >= _countof(szPath) - 16)
+    if (uLen == 0 || uLen > _countof(szPath) - _countof(szDictSuffix))
     {
         g_Dict.Status = LIBERPY_DICT_STATUS_IO_ERROR;
         return FALSE;
     }
 
-    if (FAILED(StringCchCatW(szPath, _countof(szPath), L"\\liberpy.dat")))
+    if (FAILED(StringCchCatW(szPath, _countof(szPath), szDictSuffix)))
     {
         g_Dict.Status = LIBERPY_DICT_STATUS_IO_ERROR;
         return FALSE;
@@ -403,6 +405,29 @@ DictEnsureLoadedUnlocked(VOID)
     if (g_Dict.hFile == INVALID_HANDLE_VALUE)
     {
         dwError = GetLastError();
+        if (dwError == ERROR_FILE_NOT_FOUND || dwError == ERROR_PATH_NOT_FOUND)
+        {
+            BOOL bWow64 = FALSE;
+            if (IsWow64Process(GetCurrentProcess(), &bWow64) && bWow64)
+            {
+                uLen = GetSystemWindowsDirectoryW(szPath, _countof(szPath));
+                if (uLen == 0 || uLen > _countof(szPath) - _countof(szSysnativeDictSuffix) ||
+                    FAILED(StringCchCatW(szPath, _countof(szPath), szSysnativeDictSuffix)))
+                {
+                    g_Dict.Status = LIBERPY_DICT_STATUS_IO_ERROR;
+                    return FALSE;
+                }
+
+                g_Dict.hFile = CreateFileW(szPath, GENERIC_READ, FILE_SHARE_READ, NULL,
+                                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+                if (g_Dict.hFile == INVALID_HANDLE_VALUE)
+                    dwError = GetLastError();
+            }
+        }
+    }
+
+    if (g_Dict.hFile == INVALID_HANDLE_VALUE)
+    {
         if (dwError == ERROR_FILE_NOT_FOUND || dwError == ERROR_PATH_NOT_FOUND)
         {
             ZeroMemory(&g_Dict.View, sizeof(g_Dict.View));

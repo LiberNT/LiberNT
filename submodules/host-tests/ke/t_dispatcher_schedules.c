@@ -6,6 +6,7 @@
  */
 
 #include <ucontext.h>
+#include <hostyield.h>
 #include <ntoskrnl.h>
 
 static VOID LowerIrql(KIRQL NewIrql);
@@ -77,6 +78,9 @@ volatile ULONG KiTickPhase;
 volatile KSYSTEM_TIME KeTickCount;
 volatile LONG EtwpKernelLoggerId;
 static KSPIN_LOCK TimerLocks[LOCK_QUEUE_TIMER_TABLE_LOCKS];
+#ifdef _M_ARM64
+VOID NTAPI KiArm64ClockTimerInserted(ULONGLONG DueTime) { }
+#endif
 
 static __attribute__((noreturn)) VOID Broken(PCSTR What)
 {
@@ -331,7 +335,7 @@ static VOID ResetCpus(VOID)
         PKPRCB Prcb = &Cpu->Pcr.Prcb;
         PKTHREAD Thread = &Cpu->Thread;
 
-        Cpu->Pcr.Self = (PKPCR)&Cpu->Pcr;
+        Cpu->Pcr.Self = (PVOID)&Cpu->Pcr;
         Cpu->Pcr.CurrentPrcb = Prcb;
         Prcb->Number = Index;
         Prcb->CurrentThread = Thread;

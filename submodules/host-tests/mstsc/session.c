@@ -5,11 +5,15 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "session.h"
-#include "uimain.h"
-
 #include <sys/mman.h>
 #include <sys/wait.h>
+#include "session.h"
+#include "uimain.h"
+#include <hostkernel32.h>
+
+pid_t fork(void);
+unsigned int alarm(unsigned int);
+void _exit(int) __attribute__((noreturn));
 
 typedef struct _PACKET
 {
@@ -398,7 +402,7 @@ char *tcp_get_address(void)
     return "127.0.0.1";
 }
 
-DWORD GetModuleFileNameA(HINSTANCE module, char *name, DWORD size)
+DWORD WINAPI GetModuleFileNameA(HMODULE module, LPSTR name, DWORD size)
 {
     (void)module;
     snprintf(name, size, "C:\\Windows\\system32\\mstsc.exe");

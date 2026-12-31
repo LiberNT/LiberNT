@@ -5,27 +5,7 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#define fd_set HostFdSet
-#define select HostSelect
-#define timeval HostTimeval
-#define u_long HostULong
-#include <stdarg.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#undef FD_CLR
-#undef FD_ISSET
-#undef FD_SET
-#undef FD_SETSIZE
-#undef FD_ZERO
-#undef fd_set
-#undef htonl
-#undef htons
-#undef ntohl
-#undef ntohs
-#undef select
-#undef timeval
-#undef u_long
+#include "hostsocket.h"
 
 #include "dll/win32/msafd/misc/dllmain.c"
 #include "dll/win32/msafd/misc/error.c"

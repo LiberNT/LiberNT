@@ -5,9 +5,11 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-/* The host is not the ARM64 machine of this driver */
+/* On another host than the ARM64 machine of this driver */
+#ifndef _M_ARM64
 #define _ARM64_BARRIER_SY 0xF
 #define __dsb(Type) __sync_synchronize()
+#endif
 
 #include "drivers/directx/rpi5vc4/rpi5vc4_wddm.c"
 #include <hostrt.h>
