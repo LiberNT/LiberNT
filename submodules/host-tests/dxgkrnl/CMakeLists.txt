@@ -182,3 +182,5 @@ host_c_test(NAME dxgkrnl.primary_reuse SOURCE t_primary_reuse.c COMPONENT dxgkrn
             SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/present_queue_core.c)
 host_c_test(NAME dxgkrnl.hdgfx_flip SOURCE t_hdgfx_flip.c COMPONENT hdgfx)
 host_c_test(NAME dxgkrnl.pointer_caps_two_displays SOURCE t_pointer_caps_two_displays.c COMPONENT dxgkrnl DEFINES _GNU_SOURCE)
+host_c_test(NAME dxgkrnl.displib_allowlist SOURCE t_displib_allowlist.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.present_dispatch SOURCE t_present_dispatch.c COMPONENT dxgkrnl)

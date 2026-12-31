@@ -870,6 +870,7 @@ list(APPEND KMTEST_SOURCE
     directx/DxgkEnumHeldRelations_user.c
     directx/DxgkPowerStart_user.c
     directx/DisplayClassInstall_user.c
+    directx/T007Wddm_user.c
     ntos_io/IoAsyncStart_user.c
     ntos_io/IoAsyncEnum_user.c
     ntos_ke/KeWaitTerminate_user.c
@@ -970,6 +971,8 @@ configure_file(directx/kmtest_dxgkasyncstart.inf kmtest_dxgkasyncstart.inf COPYO
 add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_dxgkasyncstart.inf")
 configure_file(directx/kmtest_dispclass.inf kmtest_dispclass.inf COPYONLY)
 add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_dispclass.inf")
+configure_file(directx/kmtest_t007wddm.inf kmtest_t007wddm.inf COPYONLY)
+add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_t007wddm.inf")
 configure_file(ntos_io/kmtest_asyncstart.inf kmtest_asyncstart.inf COPYONLY)
 add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_asyncstart.inf")
 configure_file(ntos_io/kmtest_asyncenum.inf kmtest_asyncenum.inf COPYONLY)
@@ -1010,6 +1013,7 @@ add_dependencies(kmtest_drivers
     dxgkasyncstart_filter
     dxgkdisplay_mp
     dispclass_drv
+    t007wddm_mp
     iofilterrequirements_drv
     iocreatefile_drv
     iocancelopen_drv

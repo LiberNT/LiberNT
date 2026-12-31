@@ -39,6 +39,19 @@ static BOOLEAN DisplibIsSupportedVersion(_In_ ULONG Version)
 {
     switch (Version)
     {
+        /*
+         * The WDDM 3.0 family base. dxgkrnl already maps it to WDDM 3.0
+         * (object_core.c DxgkCapsCoreInterfaceVersionToLevel), so a miniport
+         * that declares it must pass this gate too, or DxgkInitialize returns
+         * STATUS_REVISION_MISMATCH before the kernel ever sees the version.
+         * 0xF000 is published as D3D_UMD_INTERFACE_VERSION_WDDM3_0_1 /
+         * _WDDM3_0 in psdk/d3dukmdt.h:139-140 and nvlddmkm writes it into
+         * DRIVER_INITIALIZATION_DATA.Version while running on Windows 11
+         * (issue #3639). Only this base joins: the kit publishes no WDDM 2.2
+         * base (0x7000 stays refused) and no shipping miniport has declared
+         * the 3.1/3.2 bases (0x10000/0x11000), so those stay out as well.
+         */
+        case 0xF000:
         case DXGKDDI_INTERFACE_VERSION_WDDM3_2:
         case DXGKDDI_INTERFACE_VERSION_WDDM3_1:
         case DXGKDDI_INTERFACE_VERSION_WDDM3_0:

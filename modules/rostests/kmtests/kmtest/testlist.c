@@ -49,6 +49,7 @@ KMT_TESTFUNC Test_DxgkDriverCapsOnce;
 KMT_TESTFUNC Test_DxgkEnumHeldRelations;
 KMT_TESTFUNC Test_DxgkPowerStart;
 KMT_TESTFUNC Test_DisplayClassInstall;
+KMT_TESTFUNC Test_T007Wddm;
 KMT_TESTFUNC Test_IoAsyncStart;
 KMT_TESTFUNC Test_IoAsyncEnum;
 KMT_TESTFUNC Test_IoFilterMessages;
@@ -210,6 +211,7 @@ const KMT_TEST TestList[] =
     { "DxgkEnumHeldRelations",        Test_DxgkEnumHeldRelations },
     { "DxgkPowerStart",               Test_DxgkPowerStart },
     { "DisplayClassInstall",          Test_DisplayClassInstall },
+    { "T007Wddm",                     Test_T007Wddm },
     { "IoAsyncStart",                 Test_IoAsyncStart },
     { "IoAsyncEnum",                  Test_IoAsyncEnum },
     { "IoFilterMessages",             Test_IoFilterMessages },
