@@ -1,7 +1,9 @@
 #ifndef LITEHTML_STYLESHEET_H
 #define LITEHTML_STYLESHEET_H
 
+#include <cassert>
 #include <cstdint>
+#include <memory>
 #include <unordered_map>
 #include <utility>
 
@@ -147,6 +149,9 @@ namespace litehtml
         // Selector index used by the style application. It is built by sort_selectors() because it depends on
         // the selector order.
         selector_lookup m_lookup;
+        // Set when the rules were taken over from another stylesheet, which then owns the layers and the lookup.
+        std::shared_ptr<const css> m_origin;
+        bool                       m_has_import = false;
 
       public:
         const css_selector::vector& selectors() const
@@ -156,8 +161,17 @@ namespace litehtml
 
         const selector_lookup& lookup() const
         {
-            return m_lookup;
+            return m_origin ? m_origin->m_lookup : m_lookup;
         }
+
+        bool has_import() const
+        {
+            return m_has_import;
+        }
+
+        // Shares the sorted rules of origin, which must not change anymore. Whether a media query applies is
+        // state of one document, so the rules with a media query are copied and use the lists returned here.
+        media_query_list_list::vector share(const std::shared_ptr<const css>& origin);
 
         void set_cascade_scope(std::uint32_t scope)
         {
@@ -194,6 +208,7 @@ namespace litehtml
 
     inline void css::add_selector(const css_selector::ptr& selector)
     {
+        assert(!m_origin);
         selector->m_order = static_cast<int>(m_selectors.size());
         m_selectors.push_back(selector);
         m_lookup.invalidate();

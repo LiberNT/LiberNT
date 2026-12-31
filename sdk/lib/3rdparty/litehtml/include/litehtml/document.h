@@ -35,6 +35,28 @@ namespace litehtml
             url(src_url ? src_url : "")
         {
         }
+
+        bool operator==(const css_text& other) const
+        {
+            return text == other.text && baseurl == other.baseurl && media == other.media && url == other.url;
+        }
+    };
+
+    // The parsed author stylesheets of a document and everything the result depends on. It is immutable, so
+    // documents with the same stylesheets can share it, also on different threads.
+    struct parsed_stylesheets
+    {
+        css_text::vector     sheets;
+        document_mode        mode              = no_quirks_mode;
+        pixel_t              default_font_size = 0;
+        pixel_t              point             = 0;
+        std::shared_ptr<css> rules;
+
+        bool same_input(const parsed_stylesheets& other) const
+        {
+            return mode == other.mode && default_font_size == other.default_font_size && point == other.point &&
+                   sheets == other.sheets;
+        }
     };
 
     class dumper

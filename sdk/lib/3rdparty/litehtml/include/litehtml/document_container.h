@@ -19,6 +19,8 @@
 
 namespace litehtml
 {
+    struct parsed_stylesheets;
+
     struct list_marker
     {
         std::optional<uint_ptr> image_id;
@@ -194,6 +196,12 @@ namespace litehtml
         }
         virtual void transform_text(std::string& text, litehtml::text_transform tt)                   = 0;
         virtual void import_css(std::string& text, const std::string& url, std::string& baseurl)      = 0;
+        // Parsed stylesheets kept from an earlier document, used again when the stylesheets are the same.
+        virtual std::shared_ptr<const parsed_stylesheets> get_parsed_stylesheets()
+        {
+            return nullptr;
+        }
+        virtual void keep_parsed_stylesheets(const std::shared_ptr<const parsed_stylesheets>& /*parsed*/) {}
         virtual void get_viewport(litehtml::position& viewport) const                                 = 0;
         virtual litehtml::element::ptr create_element(const char* tag_name, const litehtml::string_map& attributes,
                                                       const std::shared_ptr<litehtml::document>& doc) = 0;

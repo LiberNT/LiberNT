@@ -18,6 +18,11 @@
 
 static int Failures;
 
+namespace litehtml
+{
+struct parsed_stylesheets;
+}
+
 class TestContainer : public litehtml::document_container
 {
 public:
@@ -788,6 +793,96 @@ TestStyleMedia(void)
     }
 }
 
+static void
+Fail(int Line, const char *Text)
+{
+    printf("line %d: %s\n", Line, Text);
+    Failures++;
+}
+
+struct SheetStore
+{
+    std::shared_ptr<const litehtml::parsed_stylesheets> Kept;
+    int Colors = 0;
+};
+
+class StoreContainer : public TestContainer
+{
+public:
+    SheetStore &Store;
+    int Width;
+
+    StoreContainer(SheetStore &Shared, int ViewWidth) : Store(Shared), Width(ViewWidth) {}
+    std::string resolve_color(const std::string &Name) const override
+    {
+        if (Name != "testcolor")
+            return "";
+        Store.Colors++;
+        return "#123456";
+    }
+    std::shared_ptr<const litehtml::parsed_stylesheets> get_parsed_stylesheets() { return Store.Kept; }
+    void keep_parsed_stylesheets(const std::shared_ptr<const litehtml::parsed_stylesheets> &Parsed) { Store.Kept = Parsed; }
+    void import_css(std::string &Text, const std::string &, std::string &) override { Text = "#a{height:90px}"; }
+    void get_media_features(litehtml::media_features &Media) const override
+    {
+        TestContainer::get_media_features(Media);
+        Media.width = (litehtml::pixel_t)Width;
+    }
+};
+
+static void
+TestSharedSheets(void)
+{
+#define SHEET "<!DOCTYPE html><style>@layer low,high;@layer high{#a{height:30px}}@layer low{#a{height:40px}}" \
+              "body,div{margin:0}#a{color:testcolor}@media (max-width:500px){#b{height:70px}}</style>"
+    SheetStore Store;
+    StoreContainer Wide(Store, 1000), Narrow(Store, 400), Later(Store, 1000);
+    litehtml::document::ptr Document = Load(Wide, SHEET "<div id=a>a</div><div id=b>b</div>"), Other;
+    int Colors = Store.Colors;
+
+    if (Colors < 1)
+        Fail(__LINE__, "the color of the sheet was not read");
+    EXPECT("#a", 0, 0, 1000, 30);
+    EXPECT("#b", 0, 30, 1000, 20);
+    Other = Load(Narrow, SHEET "<div id=b>b</div><div id=a>a</div>");
+    if (Store.Colors != Colors)
+        Fail(__LINE__, "the same style sheet was parsed again");
+    std::swap(Document, Other);
+    EXPECT("#b", 0, 0, 1000, 70);
+    EXPECT("#a", 0, 70, 1000, 30);
+    std::swap(Document, Other);
+    if (Document->media_changed())
+        Fail(__LINE__, "the media of another document changed this one");
+    Document->render(1000);
+    EXPECT("#b", 0, 30, 1000, 20);
+    Wide.Width = 300;
+    if (!Document->media_changed())
+        Fail(__LINE__, "a media query did not follow its document");
+    Document->render(1000);
+    EXPECT("#b", 0, 30, 1000, 70);
+    Document.reset();
+    Store.Kept.reset();
+    Narrow.Width = 1000;
+    if (!Other->media_changed())
+        Fail(__LINE__, "a media query ended with another document");
+    Other->render(1000);
+    std::swap(Document, Other);
+    EXPECT("#b", 0, 0, 1000, 20);
+    EXPECT("#a", 0, 20, 1000, 30);
+
+    Document = Load(Later, SHEET "<style>#a{height:50px}</style><div id=a>a</div>");
+    EXPECT("#a", 0, 0, 1000, 50);
+    Document = Load(Later, SHEET "<style>#a{height:60px}</style><div id=a>a</div>");
+    EXPECT("#a", 0, 0, 1000, 60);
+
+    Store.Kept.reset();
+    Document = Load(Later, "<!DOCTYPE html><style>@import 'x.css';body{margin:0}</style><div id=a>a</div>");
+    EXPECT("#a", 0, 0, 1000, 90);
+    if (Store.Kept)
+        Fail(__LINE__, "a sheet with an import was kept");
+#undef SHEET
+}
+
 int
 main(int argc, char **argv)
 {
@@ -828,6 +923,7 @@ main(int argc, char **argv)
     TestColorBehind();
     TestDialogs();
     TestStyleMedia();
+    TestSharedSheets();
     printf("lntweb.layout: %d failures\n", Failures);
     return Failures ? 1 : 0;
 }

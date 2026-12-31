@@ -471,6 +471,7 @@ namespace litehtml
         }
         std::string         css_text;
         std::string         css_baseurl = baseurl;
+        m_has_import = true;
         container->import_css(css_text, url, css_baseurl);
 
         auto new_media = media;
@@ -514,8 +515,35 @@ namespace litehtml
         return true;
     }
 
+    media_query_list_list::vector css::share(const std::shared_ptr<const css>& origin)
+    {
+        assert(origin && origin->m_lookup.built() && !origin->m_origin && m_selectors.empty());
+        std::unordered_map<const media_query_list_list*, media_query_list_list::ptr> copies;
+        media_query_list_list::vector                                                lists;
+
+        m_origin    = origin;
+        m_selectors = origin->m_selectors;
+        for(auto& selector : m_selectors)
+        {
+            if(!selector->m_media_query)
+            {
+                continue;
+            }
+            auto& copy = copies[selector->m_media_query.get()];
+            if(!copy)
+            {
+                copy = std::make_shared<media_query_list_list>(*selector->m_media_query);
+                lists.push_back(copy);
+            }
+            selector                = std::make_shared<css_selector>(*selector);
+            selector->m_media_query = copy;
+        }
+        return lists;
+    }
+
     void css::sort_selectors()
     {
+        assert(!m_origin);
         // Flatten the cascade layer tree once all rules are parsed. Rules directly in a layer are sorted after the
         // rules of its nested layers, and unlayered rules are sorted last (see flatten_layers).
         std::uint32_t order = 0;

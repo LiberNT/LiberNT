@@ -477,6 +477,23 @@ Resources::AddWidth(size_t Font, const std::string &Text, int Width, unsigned Ge
     ReleaseSRWLockExclusive(&m_Lock);
 }
 
+std::shared_ptr<const litehtml::parsed_stylesheets>
+Resources::StyleSheets()
+{
+    AcquireSRWLockShared(&m_Lock);
+    std::shared_ptr<const litehtml::parsed_stylesheets> Result = m_StyleSheets;
+    ReleaseSRWLockShared(&m_Lock);
+    return Result;
+}
+
+void
+Resources::KeepStyleSheets(std::shared_ptr<const litehtml::parsed_stylesheets> Parsed)
+{
+    AcquireSRWLockExclusive(&m_Lock);
+    m_StyleSheets.swap(Parsed);
+    ReleaseSRWLockExclusive(&m_Lock);
+}
+
 bool
 Resources::Fetch(const std::string &Url, std::string &Data)
 {
@@ -1752,6 +1769,18 @@ Container::import_css(std::string &Text, const std::string &Url, std::string &Ba
         BaseUrl = Resolved;
         LoadFontFaces(Text, Resolved);
     }
+}
+
+std::shared_ptr<const litehtml::parsed_stylesheets>
+Container::get_parsed_stylesheets()
+{
+    return m_Cache->StyleSheets();
+}
+
+void
+Container::keep_parsed_stylesheets(const std::shared_ptr<const litehtml::parsed_stylesheets> &Parsed)
+{
+    m_Cache->KeepStyleSheets(Parsed);
 }
 
 void

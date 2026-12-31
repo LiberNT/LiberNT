@@ -78,6 +78,8 @@ public:
     size_t WidthFont(const LOGFONTW &Font);
     bool FindWidth(size_t Font, const std::string &Text, int &Width, unsigned &Generation);
     void AddWidth(size_t Font, const std::string &Text, int Width, unsigned Generation);
+    std::shared_ptr<const litehtml::parsed_stylesheets> StyleSheets();
+    void KeepStyleSheets(std::shared_ptr<const litehtml::parsed_stylesheets> Parsed);
 
 private:
     bool FetchNow(const std::string &Url, std::string &Data);
@@ -103,6 +105,7 @@ private:
     unsigned m_OwnFonts = 0;
     std::vector<HANDLE> m_FontHandles;
     TextWidths m_Widths;
+    std::shared_ptr<const litehtml::parsed_stylesheets> m_StyleSheets;
 };
 
 struct TextRun
@@ -186,6 +189,8 @@ public:
     void set_cursor(const char *Cursor) override;
     void transform_text(std::string &Text, litehtml::text_transform Transform) override;
     void import_css(std::string &Text, const std::string &Url, std::string &BaseUrl) override;
+    std::shared_ptr<const litehtml::parsed_stylesheets> get_parsed_stylesheets() override;
+    void keep_parsed_stylesheets(const std::shared_ptr<const litehtml::parsed_stylesheets> &Parsed) override;
     void push_opacity(litehtml::uint_ptr Hdc, float Opacity) override;
     void pop_opacity(litehtml::uint_ptr Hdc) override;
     void push_mask(litehtml::uint_ptr Hdc, const std::vector<litehtml::mask_layer> &Layers) override;

@@ -327,14 +327,30 @@ namespace litehtml
             }
 
             // parse style sheets linked in document
-            auto skip = find_overridden_duplicates(m_css);
+            auto parsed               = std::make_shared<parsed_stylesheets>();
+            parsed->mode              = m_mode;
+            parsed->default_font_size = m_container->get_default_font_size();
+            parsed->point             = m_container->pt_to_px(1);
+            auto skip                 = find_overridden_duplicates(m_css);
             for(size_t i = 0; i < m_css.size(); i++)
             {
-                if(skip[i])
+                if(!skip[i])
                 {
-                    continue;
+                    parsed->sheets.push_back(m_css[i]);
                 }
-                const auto&                css = m_css[i];
+            }
+            auto       kept  = m_container->get_parsed_stylesheets();
+            const bool reuse = kept && kept->same_input(*parsed);
+            if(!reuse)
+            {
+                parsed->rules = std::make_shared<litehtml::css>();
+                parsed->rules->set_cascade_scope(cascade_scope_author);
+            }
+            // The media lists of the shared rules are templates; share() returns those of this document.
+            const size_t own_media_lists = m_media_lists.size();
+            for(size_t i = 0; !reuse && i < parsed->sheets.size(); i++)
+            {
+                const auto&                css = parsed->sheets[i];
                 media_query_list_list::ptr media;
                 if(css.media != "")
                 {
@@ -344,13 +360,25 @@ namespace litehtml
                 }
                 {
                     LITEHTML_PERF_SCOPE("parse: parse_linked_styles");
-                    m_styles.parse_css_stylesheet(css.text, css.baseurl, shared_from_this(), media);
+                    parsed->rules->parse_css_stylesheet(css.text, css.baseurl, shared_from_this(), media);
                 }
             }
             // Sort css selectors using CSS rules.
             {
                 LITEHTML_PERF_SCOPE("parse: sort_selectors");
-                m_styles.sort_selectors();
+                if(!reuse)
+                {
+                    m_media_lists.resize(own_media_lists);
+                    parsed->rules->sort_selectors();
+                    if(!parsed->rules->has_import())
+                    {
+                        m_container->keep_parsed_stylesheets(parsed);
+                    }
+                }
+                for(const auto& list : m_styles.share(reuse ? kept->rules : parsed->rules))
+                {
+                    add_media_list(list);
+                }
             }
 
             // Apply media features.
