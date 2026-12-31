@@ -12,12 +12,12 @@ endif()
 
 # Replace the global CRT include directory with the msvcrt include directory
 get_property(INCLUDE_DIRS DIRECTORY . PROPERTY INCLUDE_DIRECTORIES)
-list(REMOVE_ITEM INCLUDE_DIRS "${REACTOS_SOURCE_DIR}/sdk/include/crt")
+list(REMOVE_ITEM INCLUDE_DIRS "${LIBERNT_SOURCE_DIR}/sdk/include/crt")
 set_property(DIRECTORY . PROPERTY INCLUDE_DIRECTORIES ${INCLUDE_DIRS})
 include_directories(include)
 
 # includes for wine code
-include_directories(BEFORE ${REACTOS_SOURCE_DIR}/sdk/include/wine)
+include_directories(BEFORE ${LIBERNT_SOURCE_DIR}/sdk/include/wine)
 
 add_definitions(
     -D_CRTIMP=
@@ -191,31 +191,31 @@ list(APPEND MSVCRT_SOURCE
 
 if(ARCH STREQUAL "arm64" AND NOT ARM64EC_RUNTIME)
     list(APPEND MSVCRT_ASM_SOURCE
-        ${REACTOS_SOURCE_DIR}/sdk/lib/crt/string/arm64/strlen.S
-        ${REACTOS_SOURCE_DIR}/sdk/lib/crt/string/arm64/strcpy.S
-        ${REACTOS_SOURCE_DIR}/sdk/lib/crt/string/arm64/strchr.S
-        ${REACTOS_SOURCE_DIR}/sdk/lib/crt/string/arm64/strrchr.S
+        ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/string/arm64/strlen.S
+        ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/string/arm64/strcpy.S
+        ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/string/arm64/strchr.S
+        ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/string/arm64/strrchr.S
     )
     # msvcrt.dll of Windows on ARM64 allocates from the process heap; its x64 and x86 ones keep a heap of their own
     set(MSVCRT_ARCH_ROUTINES MSVCRT_ARCH_STRLEN MSVCRT_ARCH_STRCPY MSVCRT_ARCH_STRCHR MSVCRT_ARCH_STRRCHR MSVCRT_ARCH_PROCESS_HEAP)
 elseif(ARCH STREQUAL "riscv64")
     list(APPEND MSVCRT_SOURCE
-        ${REACTOS_SOURCE_DIR}/sdk/lib/crt/string/riscv64/rvdispatch.c
+        ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/string/riscv64/rvdispatch.c
     )
     list(APPEND MSVCRT_ASM_SOURCE
-        ${REACTOS_SOURCE_DIR}/sdk/lib/crt/string/riscv64/rvscalar.S
-        ${REACTOS_SOURCE_DIR}/sdk/lib/crt/string/riscv64/rvvector.S
+        ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/string/riscv64/rvscalar.S
+        ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/string/riscv64/rvvector.S
     )
-    set_source_files_properties(${REACTOS_SOURCE_DIR}/sdk/lib/crt/string/riscv64/rvdispatch.c
+    set_source_files_properties(${LIBERNT_SOURCE_DIR}/sdk/lib/crt/string/riscv64/rvdispatch.c
         PROPERTIES COMPILE_OPTIONS "-fno-builtin")
     set(MSVCRT_ARCH_ROUTINES MSVCRT_ARCH_STRLEN MSVCRT_ARCH_STRCPY MSVCRT_ARCH_STRCMP MSVCRT_ARCH_MEMCPY MSVCRT_ARCH_MEMSET MSVCRT_ARCH_MEMCMP)
 elseif(ARCH STREQUAL "amd64")
     list(APPEND MSVCRT_ASM_SOURCE
-        ${REACTOS_SOURCE_DIR}/sdk/lib/crt/mem/amd64/memset_asm.s
+        ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/mem/amd64/memset_asm.s
     )
     list(APPEND MSVCRT_SOURCE
-        ${REACTOS_SOURCE_DIR}/sdk/lib/crt/mem/amd64/memset_nt.c
-        ${REACTOS_SOURCE_DIR}/sdk/lib/crt/mem/amd64/memmove_nt.c
+        ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/mem/amd64/memset_nt.c
+        ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/mem/amd64/memmove_nt.c
     )
     set(MSVCRT_ARCH_ROUTINES MSVCRT_ARCH_MEMSET)
 endif()
@@ -263,14 +263,14 @@ if(ARCH STREQUAL "i386")
     target_sources(msvcrt PRIVATE i386/math_x87.c ${msvcrt_x87_asm})
 endif()
 
-target_sources(msvcrt PRIVATE ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/bessel01.c)
-set_source_files_properties(${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/bessel01.c
+target_sources(msvcrt PRIVATE ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/math/bessel01.c)
+set_source_files_properties(${LIBERNT_SOURCE_DIR}/sdk/lib/crt/math/bessel01.c
     PROPERTIES COMPILE_DEFINITIONS MSVCRT_BESSEL_ERRORS)
 if(ARCH STREQUAL "i386")
-    set_property(SOURCE ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/bessel01.c
+    set_property(SOURCE ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/math/bessel01.c
         APPEND PROPERTY COMPILE_DEFINITIONS BESSEL_MAX_ZERO=msvcrt_bessel_max_zero)
     if(NOT MSVC)
-        set_source_files_properties(${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/bessel01.c
+        set_source_files_properties(${LIBERNT_SOURCE_DIR}/sdk/lib/crt/math/bessel01.c
             PROPERTIES COMPILE_OPTIONS "-msse2;-mfpmath=sse")
     endif()
 endif()
@@ -287,7 +287,7 @@ if(MSVC)
     set_property(TARGET libmsvcrt APPEND PROPERTY STATIC_LIBRARY_OPTIONS "/ignore:4102")
 endif()
 
-add_cd_file(TARGET msvcrt DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET msvcrt DESTINATION libernt/system32 FOR all)
 
 ###############################################################################
 # Import library

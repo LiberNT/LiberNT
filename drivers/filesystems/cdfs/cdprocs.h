@@ -1448,9 +1448,9 @@ CdDismountVcb (
 #define CdUpdateMediaChangeCount( V, C)  (V)->MediaChangeCount = (C)
 #define CdUpdateVcbCondition( V, C)      (V)->VcbCondition = (C)
 
-#define CdMarkRealDevForVerify( DO)  SetFlag( (DO)->Flags, DO_VERIFY_VOLUME)
+#define CdMarkRealDevForVerify( DO)  InterlockedOr( (PLONG)&(DO)->Flags, DO_VERIFY_VOLUME)
 
-#define CdMarkRealDevVerifyOk( DO)   ClearFlag( (DO)->Flags, DO_VERIFY_VOLUME)
+#define CdMarkRealDevVerifyOk( DO)   InterlockedAnd( (PLONG)&(DO)->Flags, ~DO_VERIFY_VOLUME)
 
 
 #define CdRealDevNeedsVerify( DO)    BooleanFlagOn( (DO)->Flags, DO_VERIFY_VOLUME)

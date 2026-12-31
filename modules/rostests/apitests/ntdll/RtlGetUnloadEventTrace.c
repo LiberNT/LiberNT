@@ -7,10 +7,6 @@
 
 #include "precomp.h"
 
-PRTL_UNLOAD_EVENT_TRACE
-NTAPI
-RtlGetUnloadEventTrace(VOID);
-
 #ifndef _WIN64
 C_ASSERT(sizeof(RTL_UNLOAD_EVENT_TRACE) == 84);
 C_ASSERT(sizeof(RTL_UNLOAD_EVENT_TRACE) * RTL_UNLOAD_EVENT_TRACE_NUMBER == 0x1500);

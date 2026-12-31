@@ -71,7 +71,7 @@ UCHAR IopSetOperationLength[FileMaximumInformation] =
     [FileTrackingInformation] = sizeof(FILE_TRACKING_INFORMATION),
     [FileValidDataLengthInformation] =
         sizeof(FILE_VALID_DATA_LENGTH_INFORMATION),
-    [FileShortNameInformation] = sizeof(UNICODE_STRING),
+    [FileShortNameInformation] = sizeof(FILE_NAME_INFORMATION),
     [FileIoCompletionNotificationInformation] =
         sizeof(FILE_IO_COMPLETION_NOTIFICATION_INFORMATION),
     [FileIoStatusBlockRangeInformation] =
@@ -1497,7 +1497,7 @@ NtSetInformationFile(
 
         Extension = FileObject->FileObjectExtension;
         Extension->PriorityHint = Hint->PriorityHint;
-        Extension->FoExtFlags |= IOP_FILE_OBJECT_EXT_PRIORITY_HINT;
+        InterlockedOr((PLONG)&Extension->FoExtFlags, IOP_FILE_OBJECT_EXT_PRIORITY_HINT);
 
         ExFreePoolWithTag(Buffer, TAG_IOBUF);
 

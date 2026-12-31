@@ -422,7 +422,15 @@ PspCreateThread(
      * it never executes an instruction the caller did not allow.
      */
     if ((CreateFlags & THREAD_CREATE_FLAGS_CREATE_SUSPENDED) != 0)
+    {
+        /* A creator stopped halfway would leave a thread that was told to end suspended */
+        KeEnterCriticalRegion();
         KeSuspendThread(&Thread->Tcb);
+
+        /* The process may have been ended since the thread went on its list, and that end released the thread only once */
+        if (PspThreadTerminationCommitted(Thread)) KeForceResumeThread(&Thread->Tcb);
+        KeLeaveCriticalRegion();
+    }
 
     /*
      * This reference is what keeps the thread object alive while the thread
@@ -445,6 +453,7 @@ PspCreateThread(
          * dropped: it is started only to run its own termination.
          */
         PspSetCrossThreadFlag(Thread, CT_TERMINATED_BIT);
+        KeForceResumeThread(&Thread->Tcb);
         KeStartThread(&Thread->Tcb);
         KeReadyThread(&Thread->Tcb);
         ObDereferenceObject(Process);
@@ -832,7 +841,7 @@ PspCreateWow64ThreadState(
     ObDereferenceObject(Process);
     if (!NT_SUCCESS(Status)) return Status;
 
-    Status = PspAllocateUserStack(ProcessHandle, MAXLONG, Reserve, Commit, 0, Wow64InitialTeb);
+    Status = PspAllocateUserStack(ProcessHandle, MAXLONG, Reserve, Commit, MM_WOW64_STACK_GUARD_PAGES * PAGE_SIZE, Wow64InitialTeb);
     if (!NT_SUCCESS(Status)) return Status;
 
     Status = PspCreateWow64CpuArea(ProcessHandle,
@@ -881,8 +890,6 @@ NtCreateThreadEx(
     HANDLE Handle = NULL;
     PETHREAD Thread;
     CONTEXT Context;
-    SIZE_T Reserve;
-    SIZE_T Commit;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -903,21 +910,10 @@ NtCreateThreadEx(
     Status = PspCaptureAttributes(AttributeList, PreviousMode, &Attributes);
     if (!NT_SUCCESS(Status)) return Status;
 
-    /*
-     * The two sizes are what the caller wants committed and reserved. Either
-     * one left at nothing falls back to what the image asked for.
-     */
-    Commit = StackSize;
-    Reserve = MaximumStackSize;
-    /* TODO: a zero reserve takes the system default instead of the process image's SizeOfStackReserve */
-    if (Reserve == 0) Reserve = PSP_DEFAULT_STACK_RESERVE;
-    if (Commit == 0) Commit = PAGE_SIZE;
-    if (Commit >= Reserve) Reserve = ROUND_UP(Commit, PSP_DEFAULT_STACK_RESERVE);
-
     Status = PspAllocateUserStack(ProcessHandle,
                                   ZeroBits,
-                                  Reserve,
-                                  Commit,
+                                  MaximumStackSize,
+                                  StackSize,
                                   0,
                                   &InitialTeb);
     if (!NT_SUCCESS(Status)) return Status;
@@ -927,8 +923,8 @@ NtCreateThreadEx(
                                        PreviousMode,
                                        StartRoutine,
                                        Argument,
-                                       Reserve,
-                                       Commit,
+                                       MaximumStackSize,
+                                       StackSize,
                                        &InitialTeb,
                                        &Wow64InitialTeb,
                                        &Wow64Thread);

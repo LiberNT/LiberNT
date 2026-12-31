@@ -52,6 +52,8 @@ list(APPEND SOURCE
     ApiSetCoreSynch.c
     ApplicationRecovery.c
     ApplicationRestart.c
+    AtomNames.c
+    SmallObjects.c
     AuditAlarmApis.c
     BaseSetLastNTError.c
     BaseThreadInitThunk.c
@@ -77,6 +79,7 @@ list(APPEND SOURCE
     ConsoleHostStart.c
     ConsoleInputSignal.c
     ConsoleManifestVersion.c
+    CompletionResults.c
     ConsoleNotConsoleHandle.c
     ConsoleRepaintRate.c
     ConsoleRequestStress.c
@@ -92,12 +95,15 @@ list(APPEND SOURCE
     ConsoleVirtualTerminal.c
     CopyContext.c
     CopyFile.c
+    UnstartedThreadExit.c
     VerifyPackageNames.c
+    VerifyVersion.c
     ZeroFillExtend.c
     OplockCreate.c
     OplockFilter.c
     OplockLevel2Break.c
     CopyFileProgress.c
+    CopyFileRestart.c
     CopyFileSharing.c
     CpuSetsApi.c
     CreateAfterMissingName.c
@@ -111,6 +117,7 @@ list(APPEND SOURCE
     BatchShellPath.c
     JobCloseAssign.c
     ProcessIdToSessionId.c
+    ProcessInitModuleName.c
     ProcessImageRename.c
     PipeRelisten.c
     PipeTransactMoreData.c
@@ -122,6 +129,7 @@ list(APPEND SOURCE
     DeviceIoControl.c
     DiskAttributes.c
     DiskDumpRequests.c
+    RawDiskPosition.c
     DiskSignatureCollision.c
     EmulatedProcess.c
     DispatcherStress.c
@@ -137,12 +145,16 @@ list(APPEND SOURCE
     EnumDateTimeFormats.c
     EnumSystemCodePages.c
     EventLogMessages.c
+    EnvironmentBlock.c
     ExpandEnvironmentStrings.c
     FindActCtxSectionStringW.c
     FileStorageInfo.c
     FileIoOverlappedRange.c
+    FileNames.c
+    FileTransfer.c
     FindFileNames.c
     FileInfoByHandleEx.c
+    FileMetadata.c
     FileObjectId.c
     FiberFloatSwitch.c
     FindFiles.c
@@ -181,11 +193,14 @@ list(APPEND SOURCE
     HeapLowFragmentation.c
     HighResolutionTimerClock.c
     HeapSummary.c
+    HardLinks.c
+    Hfile.c
     IdleClockAccounting.c
     InitOnce.c
     interlck.c
     IoCompletion.c
     CancelIoEx.c
+    CancelWaitingOpen.c
     CreateProcessParameters.c
     IsDBCSLeadByteEx.c
     JapaneseCalendar.c
@@ -205,6 +220,7 @@ list(APPEND SOURCE
     OpenFileModes.c
     LoaderLock.c
     PagingFileOpen.c
+    ChildProcessPolicy.c
     ProcessMitigationPolicy.c
     PriorityBoost.c
     WakePriority.c
@@ -238,6 +254,7 @@ list(APPEND SOURCE
     LocaleNameToLCID.c
     lstrcpynW.c
     lstrlen.c
+    StringApi.c
     MaximumProcessorCount.c
     MulDiv.c
     MuiResources.c
@@ -322,6 +339,7 @@ list(APPEND SOURCE
     SleepZeroPriority.c
     SwitchToThreadPriority.c
     QueryInterruptTimePrecise.c
+    QueryPerformanceCounter.c
     ProcessAffinityQueued.c
     SwitchToThreadRoundRobin.c
     YieldStealSwitch.c

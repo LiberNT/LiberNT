@@ -206,37 +206,37 @@ IopAllocateFileObject(
     if (OpenPacket->CreateOptions &
         (FILE_SYNCHRONOUS_IO_ALERT | FILE_SYNCHRONOUS_IO_NONALERT))
     {
-        FileObject->Flags |= FO_SYNCHRONOUS_IO;
+        InterlockedOr((PLONG)&FileObject->Flags, FO_SYNCHRONOUS_IO);
 
         if (OpenPacket->CreateOptions & FILE_SYNCHRONOUS_IO_ALERT)
         {
-            FileObject->Flags |= FO_ALERTABLE_IO;
+            InterlockedOr((PLONG)&FileObject->Flags, FO_ALERTABLE_IO);
         }
     }
 
     if (OpenPacket->CreateOptions & FILE_NO_INTERMEDIATE_BUFFERING)
     {
-        FileObject->Flags |= FO_NO_INTERMEDIATE_BUFFERING;
+        InterlockedOr((PLONG)&FileObject->Flags, FO_NO_INTERMEDIATE_BUFFERING);
     }
 
     if (OpenPacket->CreateOptions & FILE_WRITE_THROUGH)
     {
-        FileObject->Flags |= FO_WRITE_THROUGH;
+        InterlockedOr((PLONG)&FileObject->Flags, FO_WRITE_THROUGH);
     }
 
     if (OpenPacket->CreateOptions & FILE_SEQUENTIAL_ONLY)
     {
-        FileObject->Flags |= FO_SEQUENTIAL_ONLY;
+        InterlockedOr((PLONG)&FileObject->Flags, FO_SEQUENTIAL_ONLY);
     }
 
     if (OpenPacket->CreateOptions & FILE_RANDOM_ACCESS)
     {
-        FileObject->Flags |= FO_RANDOM_ACCESS;
+        InterlockedOr((PLONG)&FileObject->Flags, FO_RANDOM_ACCESS);
     }
 
     if (!(Attributes & OBJ_CASE_INSENSITIVE))
     {
-        FileObject->Flags |= FO_OPENED_CASE_SENSITIVE;
+        InterlockedOr((PLONG)&FileObject->Flags, FO_OPENED_CASE_SENSITIVE);
     }
 
     if (RemainingName->Length != 0)
@@ -714,6 +714,57 @@ IopQueryOpenFast(
 }
 
 static
+VOID
+IopQueueOpenIrp(
+    _In_ PIRP Irp)
+{
+    PETHREAD Thread = PsGetCurrentThread();
+
+    ASSERT(Irp->Tail.Overlay.Thread == Thread);
+    ASSERT(IopIsOpenIrp(Irp));
+    ASSERT(IsListEmpty(&Irp->ThreadListEntry));
+
+    IopQueueIrpToThread(Irp);
+
+    /* What a thread opens on its way out may still wait, see IopWaitForOpenIrp */
+    if (PsIsThreadTerminating(Thread) && Thread->ExitStatus == STATUS_PENDING) IoCancelIrp(Irp);
+}
+
+static
+VOID
+IopWaitForOpenIrp(
+    _In_ PIRP Irp,
+    _In_ PKEVENT Event)
+{
+    ASSERT(Irp->Tail.Overlay.Thread == PsGetCurrentThread());
+    ASSERT(!IsListEmpty(&Irp->ThreadListEntry));
+
+    /* A thread that another one told to end was alerted for it, one that ends itself was not and waits */
+    if (PsIsThreadTerminating(PsGetCurrentThread()))
+    {
+        if (KeWaitForSingleObject(Event, Executive, KernelMode, TRUE, NULL) != STATUS_ALERTED) return;
+        IoCancelIrp(Irp);
+    }
+    KeWaitForSingleObject(Event, Executive, KernelMode, FALSE, NULL);
+}
+
+static
+VOID
+IopUnQueueOpenIrp(
+    _In_ PIRP Irp)
+{
+    KIRQL OldIrql;
+
+    ASSERT(Irp->Tail.Overlay.Thread == PsGetCurrentThread());
+
+    KeRaiseIrql(APC_LEVEL, &OldIrql);
+    IopUnQueueIrpFromThread(Irp);
+    KeLowerIrql(OldIrql);
+
+    ASSERT(IsListEmpty(&Irp->ThreadListEntry));
+}
+
+static
 NTSTATUS
 IopSendCreateIrp(
     _In_ PDEVICE_OBJECT DeviceObject,
@@ -851,12 +902,16 @@ IopSendCreateIrp(
             OpenPacket->DriverCreateContext.ExtraCreateParameter);
     }
 
+    IopQueueOpenIrp(Irp);
+
     Status = IoCallDriver(DeviceObject, Irp);
     if (Status == STATUS_PENDING)
     {
-        KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+        IopWaitForOpenIrp(Irp, &Event);
         Status = Irp->IoStatus.Status;
     }
+
+    IopUnQueueOpenIrp(Irp);
 
     if (OpenPacket->DriverCreateContext.ExtraCreateParameter != NULL)
     {
@@ -892,7 +947,6 @@ IopQueryOpenedFile(
     _In_ POPEN_PACKET OpenPacket)
 {
     PIO_STACK_LOCATION StackPtr;
-    IO_STATUS_BLOCK IoStatusBlock;
     PDEVICE_OBJECT DeviceObject;
     KEVENT Event;
     NTSTATUS Status;
@@ -913,7 +967,7 @@ IopQueryOpenedFile(
     if (Irp == NULL) return STATUS_INSUFFICIENT_RESOURCES;
 
     Irp->AssociatedIrp.SystemBuffer = OpenPacket->FileInformation;
-    Irp->UserIosb = &IoStatusBlock;
+    Irp->UserIosb = &Irp->IoStatus;
     Irp->RequestorMode = KernelMode;
     Irp->Flags = IRP_SYNCHRONOUS_API | IRP_BUFFERED_IO;
     Irp->Tail.Overlay.Thread = PsGetCurrentThread();
@@ -929,11 +983,15 @@ IopQueryOpenedFile(
 
     IoSetCompletionRoutine(Irp, IopQueryOnlyComplete, &Event, TRUE, TRUE, TRUE);
 
+    IopQueueOpenIrp(Irp);
+
     Status = IoCallDriver(DeviceObject, Irp);
     if (Status == STATUS_PENDING)
     {
-        KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+        IopWaitForOpenIrp(Irp, &Event);
     }
+
+    IopUnQueueOpenIrp(Irp);
 
     Status = Irp->IoStatus.Status;
     IoFreeIrp(Irp);
@@ -1017,7 +1075,7 @@ IopCompleteCreate(
         return Status;
     }
 
-    FileObject->Flags |= FO_HANDLE_CREATED;
+    InterlockedOr((PLONG)&FileObject->Flags, FO_HANDLE_CREATED);
     KeSetEvent(&FileObject->Event, IO_NO_INCREMENT, FALSE);
 
     OpenPacket->FileObject = FileObject;
@@ -1186,7 +1244,7 @@ IopDetachLocalFileObjectExtension(
 
     ExFreePoolWithTag(FileObject->FileObjectExtension, TAG_IO);
     FileObject->FileObjectExtension = NULL;
-    FileObject->Flags &= ~FO_FILE_OBJECT_HAS_EXTENSION;
+    InterlockedAnd((PLONG)&FileObject->Flags, ~FO_FILE_OBJECT_HAS_EXTENSION);
 }
 
 /* PARSE METHODS **************************************************************/
@@ -1374,16 +1432,16 @@ IopParseDeviceEx(
 
     if (DirectOpen)
     {
-        FileObject->Flags |= FO_DIRECT_DEVICE_OPEN;
+        InterlockedOr((PLONG)&FileObject->Flags, FO_DIRECT_DEVICE_OPEN);
     }
     else if (Vpb != NULL && RemainingName->Length == 0 && OpenPacket->RelatedFileObject == NULL)
     {
-        FileObject->Flags |= FO_VOLUME_OPEN;
+        InterlockedOr((PLONG)&FileObject->Flags, FO_VOLUME_OPEN);
     }
 
     if (OpenPacket->CreateOptions & FILE_DELETE_ON_CLOSE)
     {
-        FileObject->Flags |= FO_DELETE_ON_CLOSE;
+        InterlockedOr((PLONG)&FileObject->Flags, FO_DELETE_ON_CLOSE);
     }
 
     IopSetFileObjectAccess(FileObject,

@@ -9,4 +9,4 @@ add_executable(filebrowser ${SOURCE})
 set_module_type(filebrowser win32gui UNICODE)
 add_importlibs(filebrowser shell32 explorerframe msvcrt kernel32)
 
-add_cd_file(TARGET filebrowser DESTINATION reactos FOR all)
+add_cd_file(TARGET filebrowser DESTINATION libernt FOR all)

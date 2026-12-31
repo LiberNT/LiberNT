@@ -217,6 +217,11 @@ KiArm64LastChanceKernelDebugger(
     _Inout_ PCONTEXT Context);
 #define KiArchLastChanceKernelDebugger(ExceptionRecord, Context) KiArm64LastChanceKernelDebugger(ExceptionRecord, Context)
 
+BOOLEAN
+KiArm64IsEntryPopFault(
+    _In_opt_ PKTRAP_FRAME TrapFrame);
+#define KiArchIsEntryPopFault(TrapFrame) KiArm64IsEntryPopFault(TrapFrame)
+
 VOID
 KiArm64PrepareUserBreakpoint(
     _Inout_ PEXCEPTION_RECORD ExceptionRecord,

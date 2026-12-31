@@ -509,8 +509,8 @@ IopCreateDeviceObject(
     CreatedDevice->SectorSize = 0;
     CreatedDevice->Flags = DO_DEVICE_INITIALIZING;
 
-    if (DeviceName != NULL) CreatedDevice->Flags |= DO_DEVICE_HAS_NAME;
-    if (Exclusive) CreatedDevice->Flags |= DO_EXCLUSIVE;
+    if (DeviceName != NULL) InterlockedOr((PLONG)&CreatedDevice->Flags, DO_DEVICE_HAS_NAME);
+    if (Exclusive) InterlockedOr((PLONG)&CreatedDevice->Flags, DO_EXCLUSIVE);
 
     if (DeviceExtensionSize != 0)
     {
@@ -557,8 +557,8 @@ IopCreateDeviceObject(
     /* Naming the device assigned it the descriptor, which is the one the system keeps for this kind of device */
     if (DefaultSdPresent)
     {
-        IoGetDevObjExtension(CreatedDevice)->ExtensionFlags |=
-            DOE_DEFAULT_SD_PRESENT;
+        InterlockedOr((PLONG)&IoGetDevObjExtension(CreatedDevice)->ExtensionFlags,
+                      DOE_DEFAULT_SD_PRESENT);
     }
 
     IopEditDeviceList(DriverObject, CreatedDevice, IopAdd);
@@ -810,7 +810,7 @@ IoDeleteDevice(
 
     Extension = IoGetDevObjExtension(DeviceObject);
     DriverObject = DeviceObject->DriverObject;
-    Extension->ExtensionFlags |= DOE_DELETE_PENDING;
+    InterlockedOr((PLONG)&Extension->ExtensionFlags, DOE_DELETE_PENDING);
 
     if (DeviceObject->ReferenceCount != 0)
     {
@@ -1077,7 +1077,7 @@ IoAttachDeviceToDeviceStackSafe(
 
     SourceExtension = IoGetDevObjExtension(SourceDevice);
     SourceExtension->AttachedTo = Top;
-    SourceExtension->ExtensionFlags |= TargetExtension->ExtensionFlags & DOE_START_PENDING;
+    InterlockedOr((PLONG)&SourceExtension->ExtensionFlags, TargetExtension->ExtensionFlags & DOE_START_PENDING);
 
     SourceDevice->StackSize = (CCHAR)(Top->StackSize + 1);
     SourceDevice->AlignmentRequirement = Top->AlignmentRequirement;
@@ -1157,14 +1157,14 @@ IopReadyDeviceObjects(
     PDEVICE_OBJECT DeviceObject;
     KIRQL OldIrql;
 
-    Driver->Flags |= DRVO_INITIALIZED;
+    InterlockedOr((PLONG)&Driver->Flags, DRVO_INITIALIZED);
 
     KeAcquireSpinLock(&IopDeviceTreeLock, &OldIrql);
 
     DeviceObject = Driver->DeviceObject;
     while (DeviceObject != NULL)
     {
-        DeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
+        InterlockedAnd((PLONG)&DeviceObject->Flags, ~DO_DEVICE_INITIALIZING);
         DeviceObject = DeviceObject->NextDevice;
     }
 

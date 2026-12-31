@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include <wincon.h>
 
 static NTSTATUS
 OpenConDrv(PHANDLE Handle, PCWSTR Name, ACCESS_MASK Access, HANDLE Root, ULONG Options)
@@ -55,11 +56,56 @@ TestReference(PCWSTR Name)
     NtClose(Server);
 }
 
+static VOID
+TestConsoleSelection(VOID)
+{
+    static const struct
+    {
+        PCWSTR Name;
+        ACCESS_MASK Mode;
+        NTSTATUS Expected;
+    } Cases[] =
+    {
+        {L"\\Device\\ConDrv", FILE_GENERIC_READ, STATUS_NOT_FOUND},
+        {L"\\Device\\ConDrv\\", FILE_GENERIC_WRITE, STATUS_NOT_FOUND},
+        {L"\\Device\\ConDrv\\Console", FILE_READ_ATTRIBUTES, STATUS_INVALID_PARAMETER},
+        {L"\\Device\\ConDrv\\Console", FILE_WRITE_ATTRIBUTES, STATUS_INVALID_PARAMETER},
+        {L"\\Device\\ConDrv\\Console", FILE_READ_DATA | SYNCHRONIZE, STATUS_INVALID_PARAMETER},
+        {L"\\Device\\ConDrv\\Console", FILE_WRITE_DATA | SYNCHRONIZE, STATUS_INVALID_PARAMETER},
+        {L"\\Device\\ConDrv\\Console", FILE_GENERIC_READ | FILE_GENERIC_WRITE, STATUS_INVALID_PARAMETER},
+        {L"\\??\\CON", FILE_READ_ATTRIBUTES, STATUS_INVALID_PARAMETER},
+        {L"\\??\\CON", FILE_GENERIC_READ, STATUS_SUCCESS},
+        {L"\\??\\CON", FILE_GENERIC_WRITE, STATUS_SUCCESS},
+        {L"\\??\\CON", FILE_GENERIC_READ | FILE_WRITE_DATA, STATUS_SUCCESS},
+        {L"\\??\\CON", FILE_GENERIC_WRITE | FILE_READ_DATA, STATUS_SUCCESS},
+        {L"\\??\\CONIN$", FILE_READ_ATTRIBUTES, STATUS_SUCCESS},
+        {L"\\??\\CONOUT$", FILE_READ_ATTRIBUTES, STATUS_SUCCESS}
+    };
+    HANDLE File;
+    ULONG Index;
+    NTSTATUS Status;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        if (Cases[Index].Expected == STATUS_SUCCESS && !GetConsoleCP())
+        {
+            skip("No attached console for %S\n", Cases[Index].Name);
+            continue;
+        }
+        Status = OpenConDrv(&File, Cases[Index].Name, Cases[Index].Mode, NULL, 0);
+        ok(Status == Cases[Index].Expected, "%S mode %#lx returned %#lx, expected %#lx\n",
+           Cases[Index].Name, Cases[Index].Mode, Status, Cases[Index].Expected);
+        if (NT_SUCCESS(Status))
+            NtClose(File);
+    }
+}
+
 START_TEST(ConDrvRelativeOpen)
 {
     HANDLE Server, Handle;
     NTSTATUS Status;
 
+    TestConsoleSelection();
     TestReference(L"\\Reference");
 
     Status = OpenConDrv(&Server, L"\\Device\\ConDrv\\Server", GENERIC_ALL, NULL, 0);

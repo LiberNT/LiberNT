@@ -350,7 +350,12 @@ UINT msi_view_refresh_row(MSIDATABASE *db, MSIVIEW *view, UINT row, MSIRECORD *r
         }
         else
         {
+#ifdef __LIBERNT__
+            /* a one-byte column is stored in two bytes */
+            if ((type & MSI_DATASIZEMASK) <= 2)
+#else
             if ((type & MSI_DATASIZEMASK) == 2)
+#endif
                 MSI_RecordSetInteger(rec, i, ival ? ival - (1<<15) : MSI_NULL_INTEGER);
             else
                 MSI_RecordSetInteger(rec, i, ival - (1u<<31));

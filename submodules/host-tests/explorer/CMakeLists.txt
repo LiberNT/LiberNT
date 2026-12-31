@@ -8,7 +8,7 @@ find_program(HOST_TEST_CXX NAMES c++ g++ clang++)
 enable_language(CXX)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/association_lifetime.inc
-             SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/windows.storage/CQueryAssociations.cpp
+             SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/windows.storage/CQueryAssociations.cpp
              FUNCTIONS CQueryAssociations::CQueryAssociations CQueryAssociations::~CQueryAssociations
                        CQueryAssociations::CloseKeys? CQueryAssociations::Init)
 add_executable(windows_storage_association_lifetime t_association_lifetime.cpp
@@ -19,12 +19,12 @@ target_include_directories(windows_storage_association_lifetime PRIVATE ${CMAKE_
 add_test(NAME windows_storage.association_lifetime COMMAND windows_storage_association_lifetime)
 
 host_c_test(NAME explorer.traywnd_nccalcsize SOURCE t_traywnd_nccalcsize.cpp COMPONENT explorer
-            INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/atl
+            INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/atl
             DEFINES _ATL_NO_EXCEPTIONS
             OPTIONS -fno-access-control)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/association_progid.inc
-             SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/windows.storage/CQueryAssociations.cpp
+             SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/windows.storage/CQueryAssociations.cpp
              FUNCTIONS CQueryAssociations::CQueryAssociations
                        CQueryAssociations::CloseKeys? CQueryAssociations::Init)
 add_executable(windows_storage_association_progid t_association_progid.cpp
@@ -35,15 +35,15 @@ target_include_directories(windows_storage_association_progid PRIVATE ${CMAKE_CU
 add_test(NAME windows_storage.association_progid COMMAND windows_storage_association_progid)
 
 host_c_test(NAME explorer.display_work_area SOURCE t_display_work_area.cpp COMPONENT explorer
-            INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/atl
+            INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/atl
             DEFINES _ATL_NO_EXCEPTIONS
             OPTIONS -fno-access-control)
 
 host_c_test(NAME explorer.plasma_shadow_teardown SOURCE t_plasma_shadow_teardown.cpp COMPONENT explorer
-            INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/atl
+            INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/atl
             DEFINES _ATL_NO_EXCEPTIONS
             OPTIONS -fno-access-control)
-set(win32 "${REACTOS_HOST_SOURCE_ROOT}/dll/win32")
+set(win32 "${LIBERNT_HOST_SOURCE_ROOT}/dll/win32")
 host_extract(enum_node.inc SOURCE "${win32}/shell32/CEnumIDListBase.h" BLOCKS "struct ENUMLIST" "}")
 host_extract(enum_list.inc SOURCE "${win32}/shell32/CEnumIDListBase.cpp"
     FUNCTIONS CEnumIDListBase::CEnumIDListBase CEnumIDListBase::~CEnumIDListBase CEnumIDListBase::AddToEnumList CEnumIDListBase::DeleteList)
@@ -56,7 +56,7 @@ target_compile_options(storage_drive_enum PRIVATE -Wall -Wextra -Werror)
 add_test(NAME windows.storage.drive_enum COMMAND storage_drive_enum)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/association_command.inc
-             SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/windows.storage/CQueryAssociations.cpp
+             SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/windows.storage/CQueryAssociations.cpp
              FUNCTIONS CQueryAssociations::GetExecutable)
 add_executable(windows_storage_association_command t_association_command.cpp
     ${CMAKE_CURRENT_BINARY_DIR}/association_command.inc)
@@ -66,10 +66,10 @@ target_include_directories(windows_storage_association_command PRIVATE ${CMAKE_C
 add_test(NAME windows_storage.association_command COMMAND windows_storage_association_command)
 
 host_c_test(NAME explorer.trayclock_minute SOURCE t_trayclock_minute.cpp COMPONENT explorer
-            INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/atl
+            INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/atl
             DEFINES _ATL_NO_EXCEPTIONS
             OPTIONS -fno-access-control)
-host_extract(format_enum.inc SOURCE "${REACTOS_HOST_SOURCE_ROOT}/dll/win32/shell32/CIDLDataObj.cpp"
+host_extract(format_enum.inc SOURCE "${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/shell32/CIDLDataObj.cpp"
     FUNCTIONS IEnumFORMATETCImpl::IEnumFORMATETCImpl IEnumFORMATETCImpl::~IEnumFORMATETCImpl
               IEnumFORMATETCImpl::Initialize IEnumFORMATETCImpl::Next)
 add_executable(shell32_format_enum t_format_enum.cpp format_enum.inc)
@@ -80,7 +80,7 @@ add_test(NAME shell32.format_enum COMMAND shell32_format_enum)
 
 find_package(Threads REQUIRED)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/link_error_mode.inc
-             SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/windows.storage/CShellLink.cpp
+             SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/windows.storage/CShellLink.cpp
              FUNCTIONS CheckTarget)
 add_executable(windows_storage_link_error_mode t_link_error_mode.cpp
     ${CMAKE_CURRENT_BINARY_DIR}/link_error_mode.inc)
@@ -93,8 +93,23 @@ foreach(CASE overlap extension exits)
     add_test(NAME windows_storage.link_error_mode_${CASE} COMMAND windows_storage_link_error_mode ${CASE})
 endforeach()
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/link_lengths.inc
+             SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/windows.storage/CShellLink.cpp
+             FUNCTIONS Stream_LoadString Stream_ReadChunk Stream_LoadVolume Stream_LoadPath Stream_LoadLocation
+                       ShellLink_TerminateStrings? ShellLink_UpdatePath)
+add_executable(windows_storage_link_lengths t_link_lengths.cpp
+    ${CMAKE_CURRENT_BINARY_DIR}/link_lengths.inc)
+target_compile_features(windows_storage_link_lengths PRIVATE cxx_std_11)
+target_compile_definitions(windows_storage_link_lengths PRIVATE __LIBERNT__)
+target_include_directories(windows_storage_link_lengths PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_compile_options(windows_storage_link_lengths PRIVATE -g -O1 -fshort-wchar -fno-builtin -fsanitize=address -fno-omit-frame-pointer)
+target_link_options(windows_storage_link_lengths PRIVATE -fsanitize=address)
+foreach(CASE relative folder string label volume blocks valid)
+    add_test(NAME windows_storage.link_lengths_${CASE} COMMAND windows_storage_link_lengths ${CASE})
+endforeach()
+
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/pidl_oom_libernt.inc
-             SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/windows.storage/wine/pidl.c
+             SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/windows.storage/wine/pidl.c
              FROM "#else /* __LIBERNT__ */")
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/pidl_oom.inc
              SOURCE ${CMAKE_CURRENT_BINARY_DIR}/pidl_oom_libernt.inc
@@ -110,7 +125,7 @@ add_executable(systemsettings_network_rows t_network_rows.cpp)
 add_test(NAME systemsettings.network_rows COMMAND systemsettings_network_rows)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/shellfind.inc
-             SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/shell32/utils.cpp
+             SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/shell32/utils.cpp
              FUNCTIONS SHFindComputer)
 add_executable(shell32_findcomputer_activation t_shellfind.cpp ${CMAKE_CURRENT_BINARY_DIR}/shellfind.inc)
 target_compile_features(shell32_findcomputer_activation PRIVATE cxx_std_11)
@@ -119,14 +134,14 @@ target_include_directories(shell32_findcomputer_activation PRIVATE ${CMAKE_CURRE
 add_test(NAME shell32.findcomputer_activation COMMAND shell32_findcomputer_activation)
 
 add_executable(explorer_tray_icon_alpha t_tray_icon_alpha.c)
-target_include_directories(explorer_tray_icon_alpha PRIVATE ${REACTOS_HOST_SOURCE_ROOT})
+target_include_directories(explorer_tray_icon_alpha PRIVATE ${LIBERNT_HOST_SOURCE_ROOT})
 target_compile_options(explorer_tray_icon_alpha PRIVATE -Wall -Wextra -Werror)
 add_test(NAME explorer.tray_icon_alpha COMMAND explorer_tray_icon_alpha)
 
 set(clock "${CMAKE_CURRENT_BINARY_DIR}/tray_update.h")
 set(calendar "${CMAKE_CURRENT_BINARY_DIR}/plasma_cells.h")
 set(refresh "${CMAKE_CURRENT_BINARY_DIR}/plasma_update.h")
-set(shell_dir "${REACTOS_HOST_SOURCE_ROOT}/base/shell/explorer")
+set(shell_dir "${LIBERNT_HOST_SOURCE_ROOT}/base/shell/explorer")
 host_extract("${clock}" SOURCE "${shell_dir}/trayclock.cpp" BLOCKS "VOID CTrayClockWnd::Update()" "}")
 host_extract("${calendar}" SOURCE "${shell_dir}/plasmaclock.cpp"
     BLOCKS "    BOOL CellEnabled(" "    }" "    INT DecadeYear(" "    }" "    BYTE CellHighlight(" "    }")
@@ -136,11 +151,11 @@ target_include_directories(explorer_plasma_date PRIVATE "${CMAKE_CURRENT_BINARY_
 add_test(NAME explorer.plasma_date COMMAND explorer_plasma_date)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/desktop_create.inc
-             SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/shell32/shelldesktop/CDesktopBrowser.cpp
+             SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/shell32/shelldesktop/CDesktopBrowser.cpp
              BLOCKS "    Create(NULL, NULL, szProgmanWindowName" "    ChangeWindowMessageFilterEx")
 host_c_test(NAME explorer.full_screen_taskbars SOURCE t_full_screen_taskbars.cpp COMPONENT explorer
             SOURCES ${CMAKE_CURRENT_BINARY_DIR}/desktop_create.inc
-            INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/atl
+            INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/atl
                      ${CMAKE_CURRENT_BINARY_DIR}
             DEFINES _ATL_NO_EXCEPTIONS
             OPTIONS -fno-access-control)

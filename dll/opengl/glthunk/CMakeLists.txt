@@ -7,13 +7,13 @@ if(ARCH STREQUAL "amd64")
 endif()
 
 if(NOT (ARCH STREQUAL "riscv64" AND ENABLE_FELIX86 AND TARGET mesa_host_build AND
-        EXISTS "${REACTOS_SOURCE_DIR}/submodules/felix86/src/felix86/v2/recompiler.cpp"))
+        EXISTS "${LIBERNT_SOURCE_DIR}/submodules/felix86/src/felix86/v2/recompiler.cpp"))
     return()
 endif()
 
 find_program(GLTHUNK_PYTHON NAMES python3 python REQUIRED)
-set(_glthunk_registry "${REACTOS_SOURCE_DIR}/submodules/mesa/src/mesa/glapi/glapi/registry/gl.xml")
-set(_glthunk_icd_header "${REACTOS_SOURCE_DIR}/dll/opengl/opengl32/icd.h")
+set(_glthunk_registry "${LIBERNT_SOURCE_DIR}/submodules/mesa/src/mesa/glapi/glapi/registry/gl.xml")
+set(_glthunk_icd_header "${LIBERNT_SOURCE_DIR}/dll/opengl/opengl32/icd.h")
 set(_glthunk_signatures "${CMAKE_CURRENT_BINARY_DIR}/glsig.c")
 add_custom_command(
     OUTPUT "${_glthunk_signatures}"
@@ -56,13 +56,13 @@ add_custom_command(
         -Wl,--whole-archive "${_glthunk_mesa}/libwgl.a" $<TARGET_FILE:glthunk_host> -Wl,--no-whole-archive
         ${_glthunk_mesa_libraries}
         $<TARGET_FILE:libcntpr> $<TARGET_FILE:crtmath> $<TARGET_FILE:vcruntime>
-        "${REACTOS_LIBCXX_ROOT}/lib/libc++.a" "${REACTOS_LIBCXX_ROOT}/lib/libc++abi.a"
-        "${REACTOS_LIBCXX_ROOT}/lib/libunwind.a"
+        "${LIBERNT_LIBCXX_ROOT}/lib/libc++.a" "${LIBERNT_LIBCXX_ROOT}/lib/libc++abi.a"
+        "${LIBERNT_LIBCXX_ROOT}/lib/libunwind.a"
         "${_glthunk_sdk}/libmsvcrtex.a" "${_glthunk_sdk}/libuuid.a"
         $<TARGET_FILE:libamd64emu> "${_glthunk_sdk}/libntdll.a"
-        "${REACTOS_LIBCXX_ROOT}/lib/windows/libclang_rt.builtins-riscv64.a"
+        "${LIBERNT_LIBCXX_ROOT}/lib/windows/libclang_rt.builtins-riscv64.a"
     DEPENDS mesa_host_build glthunk_host libcntpr crtmath vcruntime libamd64emu
     COMMENT "Linking the native OpenGL host mesa_host.dll"
     VERBATIM)
 add_custom_target(mesa_host ALL DEPENDS "${_glthunk_host_dll}")
-add_cd_file(TARGET mesa_host FILE "${_glthunk_host_dll}" DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET mesa_host FILE "${_glthunk_host_dll}" DESTINATION libernt/system32 FOR all)

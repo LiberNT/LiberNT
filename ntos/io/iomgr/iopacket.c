@@ -943,7 +943,7 @@ IoSetIoPriorityHintIntoFileObject(
     Extension = FileObject->FileObjectExtension;
     ASSERT(Extension != NULL);
     Extension->PriorityHint = PriorityHint;
-    Extension->FoExtFlags |= IOP_FILE_OBJECT_EXT_PRIORITY_HINT;
+    InterlockedOr((PLONG)&Extension->FoExtFlags, IOP_FILE_OBJECT_EXT_PRIORITY_HINT);
     return STATUS_SUCCESS;
 }
 

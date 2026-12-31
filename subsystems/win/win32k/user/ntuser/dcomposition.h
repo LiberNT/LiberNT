@@ -7,6 +7,7 @@ VOID IntDCompositionDisconnectProcess(PEPROCESS Process);
 VOID IntDCompositionCleanupProcess(PPROCESSINFO ProcessInfo);
 VOID IntDCompositionOnWindowDestroy(_In_ PWND Wnd);
 ULONG IntDCompositionQueryWindowTargets(_In_ PWND Wnd);
+PWND IntDCompositionNextTargetWindow(_In_ PWND TopWnd, _Inout_ PUINT BindingId);
 BOOLEAN IntDCompositionHasPending(VOID);
 NTSTATUS IntDCompositionCall(_In_ PVOID pUser);
 BOOLEAN IntDCompositionHasInputRegions(VOID);

@@ -9,7 +9,7 @@ include_directories($<TARGET_FILE_DIR:load_notifications>)
 include_directories($<TARGET_FILE_DIR:empty_dll>)
 include_directories($<TARGET_FILE_DIR:ldrfwd_a>)
 include_directories($<TARGET_FILE_DIR:ldrinit_a>)
-include_directories(${REACTOS_SOURCE_DIR}/ntos/include)
+include_directories(${LIBERNT_SOURCE_DIR}/ntos/include)
 spec2def(ntdll_apitest.exe ntdll_apitest.spec)
 
 list(APPEND SOURCE_CRT_TESTS
@@ -82,6 +82,7 @@ list(APPEND SOURCE
     DbgCommandString.c
     DpcBehaviorRegistry.c
     DebugRegisters.c
+    KernelDebuggerSwitch.c
     ExFatRename.c
     ExFatOverwrite.c
     FileStatInformation.c
@@ -170,7 +171,7 @@ list(APPEND SOURCE
     NtKeHandoff.c
     NtKeyedEvent.c
     ChildDeviceMap.c
-    ${REACTOS_SOURCE_DIR}/dll/win32/syssetup/childproc.c
+    ${LIBERNT_SOURCE_DIR}/dll/win32/syssetup/childproc.c
     NtProcessDeviceMap.c
     NtQueryDirectoryObject.c
     QueryDirectoryBufferProtect.c
@@ -233,6 +234,15 @@ list(APPEND SOURCE
     NtSetInformationProcess.c
     NtSetInformationThread.c
     NtSetInformationToken.c
+    NtSetInformationTokenTcb.c
+    LinkedToken.c
+    BnoIsolation.c
+    LowBoxCapabilities.c
+    LowBoxHandles.c
+    TokenDynamicSpace.c
+    TokenLongSids.c
+    TokenPrivileges.c
+    TokenSidHash.c
     NtSetValueKey.c
     NtSetTimerEx.c
     NtSetVolumeInformationFile.c
@@ -252,9 +262,11 @@ list(APPEND SOURCE
     RtlAceHelpers.c
     RtlAllocateHeap.c
     RtlCreateTagHeap.c
+    RtlAvlTable.c
     RtlBitmap.c
     RtlBarrier.c
     RtlSList.c
+    RtlSListHeader.c
     RtlComputePrivatizedDllName_U.c
     RtlConditionVariable.c
     RtlCopyMappedMemory.c
@@ -287,6 +299,7 @@ list(APPEND SOURCE
     RtlDosPathNameToNtPathName_U_PebLock.c
     RtlDosSearchPath_U.c
     RtlDosSearchPath_Ustr.c
+    RtlExecutableHeap.c
     RtlExitUserProcess.c
     RtlFirstFreeAce.c
     RtlGenerate8dot3Name.c
@@ -314,24 +327,67 @@ list(APPEND SOURCE
     RtlHeapFreeCoalesce.c
     RtlImageDirectoryEntryToData.c
     RtlImageRvaToVa.c
+    RtlIntegerMath.c
     RtlIsNameInExpression.c
     RtlIsNameLegalDOS8Dot3.c
     RtlLocale.c
+    RtlLocaleNames.c
     RtlLocateExtendedFeature.c
     RtlMemoryStream.c
     PfxPrefixTable.c
+    RtlApplicationVerifierStop.c
+    RtlSmallHelpers.c
     RtlAddressInSectionTable.c
     RtlAddMandatoryAce.c
+    RtlAtomNames.c
     RtlCompareAltitudes.c
+    RtlCountedText.c
     RtlCopyMemoryNonTemporal.c
+    RtlMemoryOperations.c
     RtlEnumerateGenericTableLikeADirectory.c
+    RtlSplayLinks.c
+    RtlOrderedTable.c
+    RtlUtfConversion.c
     RtlIpv6StringToAddressEx.c
+    RtlNetworkAddress.c
+    RtlRunOnce.c
+    RtlSecurityObjects.c
+    RtlSystemVolumeFolder.c
+    RtlRXact.c
+    RtlPrivileges.c
+    RtlSecurityDescriptor.c
+    RtlAcl.c
+    RtlSid.c
+    RtlImportTableHash.c
+    RtlFileIsolation.c
+    RtlHeapBlocks.c
+    RtlCodePageTables.c
+    RtlBootStatus.c
+    RtlFormatMessage.c
+    DebugPrintState.c
+    RtlCreateUserProcess.c
+    RtlEncodePointer.c
+    RtlProcessParameters.c
+    RtlRemoteCall.c
+    ThreadPoolExit.c
+    UserStackLayout.c
+    RtlImageHeaders.c
+    LdrVerifyImageMatchesChecksum.c
+    RtlFunctionTables.c
+    RtlRaiseException.c
+    RtlVectoredHandlers.c
+    RtlCriticalSectionState.c
+    RtlWorkItems.c
+    RtlUnloadEvents.c
+    RtlTraceDatabase.c
+    RtlRegistryKeys.c
     RtlMemIoResource.c
     RtlMultipleAllocateHeap.c
     RtlNtPathNameToDosPathName.c
     RtlPortableOperatingSystem.c
     RtlpApplyLengthFunction.c
     RtlpEnsureBufferSize.c
+    RtlEnvironmentBlock.c
     RtlQueryEnvironmentVariable.c
     RtlQueryRegistryValues.c
     RtlQueryEnvironmentVariable_U.c
@@ -362,6 +418,7 @@ list(APPEND SOURCE
     WorkingSetWatchRecords.c
     StackOverflow.c
     StackProbe.c
+    UserStackGuard.c
     SystemInfo.c
     SystemProcessAccess.c
     SystemProcessCounters.c
@@ -431,7 +488,7 @@ set_target_properties(ntdll_apitest
 
 target_link_libraries(ntdll_apitest ntdll_crt_test_lib rtl_test_lib wine uuid ${PSEH_LIB})
 set_module_type(ntdll_apitest win32cui)
-add_importlibs(ntdll_apitest msvcrt advapi32 kernel32 ntdll)
+add_importlibs(ntdll_apitest netapi32 msvcrt advapi32 kernel32 ntdll)
 add_pch(ntdll_apitest precomp.h "${PCH_SKIP_SOURCE}")
 add_dependencies(ntdll_apitest load_notifications empty_dll ldrfwd_a ldrfwd_b ldrfwd_c ldrinit_a ldrinit_x ldrinit_b ldrinit_c ldrinit_exe)
 

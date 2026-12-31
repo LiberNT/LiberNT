@@ -573,6 +573,17 @@ KxIsFreezeOwner(
     return KiArmFreezeOwner == Prcb;
 }
 
+KCONTINUE_STATUS
+NTAPI
+KxSwitchKdProcessor(
+    _In_ ULONG ProcessorIndex)
+{
+    UNREFERENCED_PARAMETER(ProcessorIndex);
+
+    /* A frozen ARM processor only waits for thaw. Report the stop again on the owner. */
+    return ContinueProcessorReselected;
+}
+
 VOID
 NTAPI
 KxThawExecution(VOID)

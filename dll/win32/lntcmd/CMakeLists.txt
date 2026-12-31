@@ -8,4 +8,4 @@ add_library(lntcmd MODULE
 set_module_type(lntcmd win32dll UNICODE)
 add_importlibs(lntcmd user32 msvcrt kernel32)
 add_delay_importlibs(lntcmd mpr)
-add_cd_file(TARGET lntcmd DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET lntcmd DESTINATION libernt/system32 FOR all)

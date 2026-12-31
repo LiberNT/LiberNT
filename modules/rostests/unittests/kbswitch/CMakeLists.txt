@@ -1,10 +1,10 @@
 include_directories(
-    ${REACTOS_SOURCE_DIR}/modules/rostests/apitests/include
-    ${REACTOS_SOURCE_DIR}/dll/win32/inputswitch)
+    ${LIBERNT_SOURCE_DIR}/modules/rostests/apitests/include
+    ${LIBERNT_SOURCE_DIR}/dll/win32/inputswitch)
 
 list(APPEND SOURCE
     LayoutId.c
-    ${REACTOS_SOURCE_DIR}/dll/win32/inputswitch/klid.c
+    ${LIBERNT_SOURCE_DIR}/dll/win32/inputswitch/klid.c
     testlist.c)
 
 add_definitions(-DUNICODE -D_UNICODE)

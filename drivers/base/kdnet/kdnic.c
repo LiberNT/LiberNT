@@ -39,9 +39,25 @@ static PWCHAR KdpShownErrorString;
 static ULONG KdpHardwareId;
 static BOOLEAN KdpNicStarted;
 
+#define KDNET_POWER_SETTLE      10000
+#define KDNET_WAKE_STEP         1000
+#define KDNET_WAKE_TRIES        1000
+#define KDNET_BRIDGE_COUNT      8
+
+typedef struct _KDNET_BRIDGE
+{
+    ULONG Bus;
+    ULONG Slot;
+    PCI_COMMON_HEADER Config;
+} KDNET_BRIDGE, *PKDNET_BRIDGE;
+
+/* The way to the adapter as it was while the adapter worked: a system sleep may clear all of it */
+static KDNET_BRIDGE KdpBridges[KDNET_BRIDGE_COUNT];
+static ULONG KdpBridgeCount;
+static PCI_COMMON_HEADER KdpNicConfig;
+
 #ifdef REMOTE_ASSISTANCE
 #define KDNET_STANDBY_COUNT     8
-#define KDNET_POWER_SETTLE      10000
 #define KDNET_RELEASE_TRIES     200
 
 typedef struct _KDNET_STANDBY
@@ -384,16 +400,52 @@ KdpReleaseDevice(
     }
 }
 
-/* A bridge forwards its secondary side's memory requests upstream only with Bus Master set; firmware may leave it clear */
 static
 VOID
-KdpEnableUpstreamBridges(
-    _In_ ULONG TargetBus)
+KdpPowerDevice(
+    _In_ ULONG Bus,
+    _In_ ULONG Slot,
+    _In_ PPCI_COMMON_HEADER Config)
+{
+    PCI_PM_CAPABILITY Power;
+    UCHAR Offset;
+    ULONG Count;
+
+    if (!(Config->Status & PCI_STATUS_CAPABILITIES_LIST))
+        return;
+
+    Offset = Config->u.type0.CapabilitiesPtr & ~3;
+    for (Count = 0; Offset >= PCI_COMMON_HDR_LENGTH && Count < 48; Count++)
+    {
+        if (KdpGetPciData(Bus, Slot, &Power, Offset, sizeof(Power)) < sizeof(Power))
+            return;
+
+        if (Power.Header.CapabilityID == PCI_CAPABILITY_ID_POWER_MANAGEMENT)
+        {
+            if (Power.PMCSR.ControlStatus.PowerState == 0)
+                return;
+
+            Power.PMCSR.ControlStatus.PowerState = 0;
+            KdpSetPciData(Bus, Slot, &Power.PMCSR.AsUSHORT,
+                          Offset + FIELD_OFFSET(PCI_PM_CAPABILITY, PMCSR), sizeof(USHORT));
+            KdpStall(KDNET_POWER_SETTLE);
+            return;
+        }
+
+        Offset = Power.Header.Next & ~3;
+    }
+}
+
+/* The bridges between the processor and a bus, the one next to the processor first */
+static
+ULONG
+KdpFindUpstreamBridges(
+    _In_ ULONG TargetBus,
+    _Out_writes_to_(KDNET_BRIDGE_COUNT, return) PKDNET_BRIDGE Bridges)
 {
     PCI_COMMON_HEADER Config;
     PCI_SLOT_NUMBER Slot;
-    ULONG Bus, Device, Function, Length;
-    USHORT Command;
+    ULONG Bus, Device, Function, Length, Count = 0;
 
     for (Bus = 0; Bus < TargetBus; Bus++)
     {
@@ -414,19 +466,42 @@ KdpEnableUpstreamBridges(
                     continue;
                 }
 
-                if (PCI_CONFIGURATION_TYPE(&Config) == PCI_BRIDGE_TYPE &&
-                    Config.u.type1.SecondaryBus <= TargetBus && TargetBus <= Config.u.type1.SubordinateBus &&
-                    !(Config.Command & PCI_ENABLE_BUS_MASTER))
+                if (PCI_CONFIGURATION_TYPE(&Config) == PCI_BRIDGE_TYPE && Count < KDNET_BRIDGE_COUNT &&
+                    Config.u.type1.SecondaryBus <= TargetBus && TargetBus <= Config.u.type1.SubordinateBus)
                 {
-                    Command = Config.Command | PCI_ENABLE_BUS_MASTER;
-                    KdpSetPciData(Bus, Slot.u.AsULONG, &Command, FIELD_OFFSET(PCI_COMMON_HEADER, Command),
-                                  sizeof(Command));
+                    Bridges[Count].Bus = Bus;
+                    Bridges[Count].Slot = Slot.u.AsULONG;
+                    Bridges[Count++].Config = Config;
                 }
 
                 if (!Function && !PCI_MULTIFUNCTION_DEVICE(&Config))
                     break;
             }
         }
+    }
+
+    return Count;
+}
+
+/* A bridge forwards its secondary side's memory requests upstream only with Bus Master set; firmware may leave it clear */
+static
+VOID
+KdpEnableUpstreamBridges(
+    _In_ ULONG TargetBus)
+{
+    KDNET_BRIDGE Bridges[KDNET_BRIDGE_COUNT];
+    ULONG Count, i;
+    USHORT Command;
+
+    Count = KdpFindUpstreamBridges(TargetBus, Bridges);
+    for (i = 0; i < Count; i++)
+    {
+        if (Bridges[i].Config.Command & PCI_ENABLE_BUS_MASTER)
+            continue;
+
+        Command = Bridges[i].Config.Command | PCI_ENABLE_BUS_MASTER;
+        KdpSetPciData(Bridges[i].Bus, Bridges[i].Slot, &Command, FIELD_OFFSET(PCI_COMMON_HEADER, Command),
+                      sizeof(Command));
     }
 }
 
@@ -1115,41 +1190,6 @@ KdpPrepareStandby(
 }
 
 static
-VOID
-KdpPowerDevice(
-    _In_ const DEBUG_DEVICE_DESCRIPTOR *Device,
-    _In_ PPCI_COMMON_HEADER Config)
-{
-    PCI_PM_CAPABILITY Power;
-    UCHAR Offset;
-    ULONG Count;
-
-    if (!(Config->Status & PCI_STATUS_CAPABILITIES_LIST))
-        return;
-
-    Offset = Config->u.type0.CapabilitiesPtr & ~3;
-    for (Count = 0; Offset >= PCI_COMMON_HDR_LENGTH && Count < 48; Count++)
-    {
-        if (KdpGetPciData(Device->Bus, Device->Slot, &Power, Offset, sizeof(Power)) < sizeof(Power))
-            return;
-
-        if (Power.Header.CapabilityID == PCI_CAPABILITY_ID_POWER_MANAGEMENT)
-        {
-            if (Power.PMCSR.ControlStatus.PowerState == 0)
-                return;
-
-            Power.PMCSR.ControlStatus.PowerState = 0;
-            KdpSetPciData(Device->Bus, Device->Slot, &Power.PMCSR.AsUSHORT,
-                          Offset + FIELD_OFFSET(PCI_PM_CAPABILITY, PMCSR), sizeof(USHORT));
-            KdpStall(KDNET_POWER_SETTLE);
-            return;
-        }
-
-        Offset = Power.Header.Next & ~3;
-    }
-}
-
-static
 BOOLEAN
 KdpTakeStandby(
     _In_ PKDNET_STANDBY Standby)
@@ -1166,7 +1206,7 @@ KdpTakeStandby(
         return FALSE;
     }
 
-    KdpPowerDevice(Device, &Config);
+    KdpPowerDevice(Device->Bus, Device->Slot, &Config);
     KdpSetPciData(Device->Bus, Device->Slot, Standby->Bars,
                   FIELD_OFFSET(PCI_COMMON_HEADER, u.type0.BaseAddresses), sizeof(Standby->Bars));
     Command = Config.Command | PCI_ENABLE_MEMORY_SPACE | PCI_ENABLE_BUS_MASTER;
@@ -1493,6 +1533,8 @@ KdNicInitialize(
     Status = KdpSelectDevice(LoaderBlock);
     if (!NT_SUCCESS(Status))
         KdNicLinkState = 0;
+    else if (KdNicDevice.NameSpace == KdNameSpacePCI)
+        KdpGetPciData(KdNicDevice.Bus, KdNicDevice.Slot, &KdpNicConfig, 0, PCI_COMMON_HDR_LENGTH);
 
 #ifdef REMOTE_ASSISTANCE
     /* A chosen location is the only adapter the person allows */
@@ -1514,6 +1556,98 @@ KdNicInitialize(
         return STATUS_SUCCESS;
 #endif
     return Status;
+}
+
+/* Whether a sleep takes away what the debugger set up itself */
+static
+BOOLEAN
+KdpOwnsAdapter(VOID)
+{
+    /* TODO: a USB adapter is lost after a sleep; its controller has to be shared with the system's driver again */
+    return KdpNicStarted && KdpActiveShared == &KdpShared && KdNicDevice.BaseClass != PCI_CLASS_SERIAL_BUS_CTLR;
+}
+
+/* Runs with the debugger port held. The adapter's own configuration is known since the boot: its bridge may be in D3 already */
+VOID
+KdNicSave(VOID)
+{
+    KdpBridgeCount = 0;
+    if (KdpOwnsAdapter() && KdNicDevice.NameSpace == KdNameSpacePCI)
+        KdpBridgeCount = KdpFindUpstreamBridges(KdNicDevice.Bus, KdpBridges);
+}
+
+static
+VOID
+KdpRestoreBridge(
+    _In_ PKDNET_BRIDGE Bridge)
+{
+    const ULONG First = FIELD_OFFSET(PCI_COMMON_HEADER, u.type1.BaseAddresses);
+    PCI_COMMON_HEADER Config;
+
+    if (KdpGetPciData(Bridge->Bus, Bridge->Slot, &Config, 0, PCI_COMMON_HDR_LENGTH) < PCI_COMMON_HDR_LENGTH ||
+        Config.VendorID != Bridge->Config.VendorID || Config.DeviceID != Bridge->Config.DeviceID)
+    {
+        return;
+    }
+
+    KdpPowerDevice(Bridge->Bus, Bridge->Slot, &Config);
+    KdpSetPciData(Bridge->Bus, Bridge->Slot, (PUCHAR)&Bridge->Config + First, First, PCI_COMMON_HDR_LENGTH - First);
+    KdpSetPciData(Bridge->Bus, Bridge->Slot, &Bridge->Config.Command, FIELD_OFFSET(PCI_COMMON_HEADER, Command),
+                  sizeof(Bridge->Config.Command));
+}
+
+static
+BOOLEAN
+KdpRestoreConfiguration(VOID)
+{
+    PCI_COMMON_HEADER Config;
+    ULONG i;
+
+    for (i = 0; i < KdpBridgeCount; i++)
+        KdpRestoreBridge(&KdpBridges[i]);
+
+    /* A device has up to a second after its link is back before it has to answer */
+    for (i = 0; i < KDNET_WAKE_TRIES; i++)
+    {
+        if (KdpGetPciData(KdNicDevice.Bus, KdNicDevice.Slot, &Config, 0, PCI_COMMON_HDR_LENGTH) ==
+                PCI_COMMON_HDR_LENGTH &&
+            Config.VendorID != PCI_INVALID_VENDORID)
+        {
+            break;
+        }
+
+        KdpStall(KDNET_WAKE_STEP);
+    }
+
+    if (i == KDNET_WAKE_TRIES || Config.VendorID != KdNicDevice.VendorID || Config.DeviceID != KdNicDevice.DeviceID)
+        return FALSE;
+
+    KdpPowerDevice(KdNicDevice.Bus, KdNicDevice.Slot, &Config);
+    KdpSetPciData(KdNicDevice.Bus, KdNicDevice.Slot, KdpNicConfig.u.type0.BaseAddresses,
+                  FIELD_OFFSET(PCI_COMMON_HEADER, u.type0.BaseAddresses), sizeof(KdpNicConfig.u.type0.BaseAddresses));
+    KdpSetPciData(KdNicDevice.Bus, KdNicDevice.Slot, &KdpNicConfig.Command, FIELD_OFFSET(PCI_COMMON_HEADER, Command),
+                  sizeof(KdpNicConfig.Command));
+    return TRUE;
+}
+
+/* Runs with the debugger port held. The adapter keeps the address the network knows it by */
+VOID
+KdNicRestore(VOID)
+{
+    if (!KdpOwnsAdapter())
+        return;
+
+    if ((KdNicDevice.NameSpace != KdNameSpacePCI || KdpRestoreConfiguration()) &&
+        NT_SUCCESS(KdpExports.KdInitializeController(&KdpShared)))
+    {
+        return;
+    }
+
+    KdpNicStarted = FALSE;
+    KdNicLinkState = 0;
+#ifdef REMOTE_ASSISTANCE
+    KdpBaseStarted = FALSE;
+#endif
 }
 
 PUCHAR

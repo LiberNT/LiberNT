@@ -431,53 +431,134 @@ SffdiskCloseBusInterface(
     }
 }
 
+typedef struct _SFFDISK_WAITER
+{
+    LIST_ENTRY Link;
+    KEVENT Ready;
+    PIRP Irp;
+    NTSTATUS Status;
+    BOOLEAN Lock;
+} SFFDISK_WAITER, *PSFFDISK_WAITER;
+
+static VOID SffdiskSendPower(PSFFDISK_DEVICE_EXTENSION Extension, PIRP Irp);
+
+static NTSTATUS
+SffdiskReserve(PSFFDISK_DEVICE_EXTENSION Extension, PFILE_OBJECT File, BOOLEAN Lock)
+{
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    if (Extension->BusRequestsBlocked || !Extension->InterfaceOpen || Extension->PowerFailed)
+        return STATUS_NO_MEDIA_IN_DEVICE;
+    if (Extension->DevicePowerState != PowerDeviceD0 ||
+        (Extension->ChannelOwner && Extension->ChannelOwner != File))
+        return STATUS_PENDING;
+    if (Lock)
+    {
+        if (!Extension->ChannelOwner && Extension->OutstandingBusRequests)
+            return STATUS_PENDING;
+        if (Extension->ChannelLockDepth == MAXULONG)
+            return STATUS_INTEGER_OVERFLOW;
+        Extension->ChannelOwner = File;
+        Extension->ChannelLockDepth++;
+    }
+    else
+    {
+        if (Extension->OutstandingBusRequests == MAXULONG)
+            return STATUS_INTEGER_OVERFLOW;
+        if (!Extension->OutstandingBusRequests++)
+            KeClearEvent(&Extension->BusRequestsDrained);
+    }
+    return STATUS_SUCCESS;
+}
+
+static VOID
+SffdiskWakeChannel(PSFFDISK_DEVICE_EXTENSION Extension)
+{
+    PLIST_ENTRY Head = &Extension->ChannelAvailable;
+    PLIST_ENTRY Link, Next;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    for (Link = Head->Flink; Link != Head; Link = Next)
+    {
+        PSFFDISK_WAITER Waiter = CONTAINING_RECORD(Link, SFFDISK_WAITER, Link);
+        PFILE_OBJECT File = IoGetCurrentIrpStackLocation(Waiter->Irp)->FileObject;
+
+        Next = Link->Flink;
+        if (!Extension->BusRequestsBlocked && !Extension->PowerFailed)
+        {
+            if (Extension->DevicePowerState != PowerDeviceD0 || Extension->OutstandingBusRequests)
+                break;
+            if (Extension->ChannelOwner && Extension->ChannelOwner != File)
+                continue;
+        }
+        if (!IoSetCancelRoutine(Waiter->Irp, NULL))
+            continue;
+        RemoveEntryList(Link);
+        Waiter->Status = SffdiskReserve(Extension, File, Waiter->Lock);
+        ASSERT(Waiter->Status != STATUS_PENDING);
+        KeSetEvent(&Waiter->Ready, IO_NO_INCREMENT, FALSE);
+    }
+}
+
+static VOID NTAPI
+SffdiskCancelWait(PDEVICE_OBJECT Device, PIRP Irp)
+{
+    PSFFDISK_DEVICE_EXTENSION Extension = Device->DeviceExtension;
+    PSFFDISK_WAITER Waiter;
+
+    KIRQL Old = Irp->CancelIrql;
+
+    KeAcquireSpinLockAtDpcLevel(&Extension->BusRequestLock);
+    Waiter = Irp->Tail.Overlay.DriverContext[0];
+    ASSERT(Waiter->Irp == Irp);
+    RemoveEntryList(&Waiter->Link);
+    Waiter->Status = STATUS_CANCELLED;
+    KeSetEvent(&Waiter->Ready, IO_NO_INCREMENT, FALSE);
+    SffdiskWakeChannel(Extension);
+    KeReleaseSpinLockFromDpcLevel(&Extension->BusRequestLock);
+    IoReleaseCancelSpinLock(Old);
+}
+
 NTSTATUS
 SffdiskAcquireBusRequest(
     _In_ PSFFDISK_DEVICE_EXTENSION DeviceExtension,
-    _In_opt_ PFILE_OBJECT FileObject)
+    _In_ PIRP Irp,
+    _In_ BOOLEAN Lock)
 {
-    KIRQL OldIrql;
-    NTSTATUS Status;
+    PFILE_OBJECT File = IoGetCurrentIrpStackLocation(Irp)->FileObject;
+    SFFDISK_WAITER Waiter;
+    KIRQL Old;
+    NTSTATUS Status = STATUS_PENDING;
 
-    for (;;)
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    if (Lock && !File)
+        return STATUS_INVALID_PARAMETER;
+
+    IoAcquireCancelSpinLock(&Old);
+    KeAcquireSpinLockAtDpcLevel(&DeviceExtension->BusRequestLock);
+    if (Irp->Cancel)
+        Status = STATUS_CANCELLED;
+    else if (IsListEmpty(&DeviceExtension->ChannelAvailable) ||
+             (File && File == DeviceExtension->ChannelOwner) || DeviceExtension->BusRequestsBlocked ||
+             DeviceExtension->PowerFailed)
+        Status = SffdiskReserve(DeviceExtension, File, Lock);
+    if (Status == STATUS_PENDING)
     {
-        KeAcquireSpinLock(&DeviceExtension->BusRequestLock, &OldIrql);
-        if (DeviceExtension->BusRequestsBlocked ||
-            !DeviceExtension->InterfaceOpen)
-        {
-            KeReleaseSpinLock(&DeviceExtension->BusRequestLock, OldIrql);
-            return STATUS_DEVICE_NOT_READY;
-        }
-
-        if (DeviceExtension->OutstandingBusRequests == MAXULONG)
-        {
-            KeReleaseSpinLock(&DeviceExtension->BusRequestLock, OldIrql);
-            return STATUS_INTEGER_OVERFLOW;
-        }
-
-        if (DeviceExtension->ChannelOwner == NULL ||
-            DeviceExtension->ChannelOwner == FileObject)
-        {
-            if (DeviceExtension->OutstandingBusRequests++ == 0)
-            {
-                KeClearEvent(&DeviceExtension->BusRequestsDrained);
-            }
-            KeClearEvent(&DeviceExtension->ChannelAvailable);
-            KeReleaseSpinLock(&DeviceExtension->BusRequestLock, OldIrql);
-            return STATUS_SUCCESS;
-        }
-        KeReleaseSpinLock(&DeviceExtension->BusRequestLock, OldIrql);
-
-        Status = KeWaitForSingleObject(&DeviceExtension->ChannelAvailable,
-                                       Executive,
-                                       KernelMode,
-                                       FALSE,
-                                       NULL);
-        if (!NT_SUCCESS(Status))
-        {
-            return Status;
-        }
+        KeInitializeEvent(&Waiter.Ready, NotificationEvent, FALSE);
+        Waiter.Irp = Irp;
+        Waiter.Lock = Lock;
+        Irp->Tail.Overlay.DriverContext[0] = &Waiter;
+        InsertTailList(&DeviceExtension->ChannelAvailable, &Waiter.Link);
+        IoSetCancelRoutine(Irp, SffdiskCancelWait);
     }
+    KeReleaseSpinLockFromDpcLevel(&DeviceExtension->BusRequestLock);
+    IoReleaseCancelSpinLock(Old);
+    if (Status == STATUS_PENDING)
+    {
+        KeWaitForSingleObject(&Waiter.Ready, Executive, KernelMode, FALSE, NULL);
+        Irp->Tail.Overlay.DriverContext[0] = NULL;
+        Status = Waiter.Status;
+    }
+    return Status;
 }
 
 VOID
@@ -485,81 +566,20 @@ SffdiskReleaseBusRequest(
     _In_ PSFFDISK_DEVICE_EXTENSION DeviceExtension)
 {
     KIRQL OldIrql;
+    PIRP Down = NULL;
 
     KeAcquireSpinLock(&DeviceExtension->BusRequestLock, &OldIrql);
     ASSERT(DeviceExtension->OutstandingBusRequests != 0);
     if (--DeviceExtension->OutstandingBusRequests == 0)
     {
-        KeSetEvent(&DeviceExtension->BusRequestsDrained,
-                   IO_NO_INCREMENT,
-                   FALSE);
-        if (DeviceExtension->ChannelOwner == NULL)
-        {
-            KeSetEvent(&DeviceExtension->ChannelAvailable,
-                       IO_NO_INCREMENT,
-                       FALSE);
-        }
+        Down = DeviceExtension->DownIrp;
+        DeviceExtension->DownIrp = NULL;
+        KeSetEvent(&DeviceExtension->BusRequestsDrained, IO_NO_INCREMENT, FALSE);
+        SffdiskWakeChannel(DeviceExtension);
     }
     KeReleaseSpinLock(&DeviceExtension->BusRequestLock, OldIrql);
-}
-
-NTSTATUS
-SffdiskLockChannel(
-    _In_ PSFFDISK_DEVICE_EXTENSION DeviceExtension,
-    _In_ PFILE_OBJECT FileObject)
-{
-    KIRQL OldIrql;
-    NTSTATUS Status;
-
-    if (FileObject == NULL)
-    {
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    for (;;)
-    {
-        KeAcquireSpinLock(&DeviceExtension->BusRequestLock, &OldIrql);
-        if (DeviceExtension->BusRequestsBlocked ||
-            !DeviceExtension->InterfaceOpen)
-        {
-            KeReleaseSpinLock(&DeviceExtension->BusRequestLock, OldIrql);
-            return STATUS_DEVICE_NOT_READY;
-        }
-
-        if (DeviceExtension->ChannelOwner == FileObject)
-        {
-            if (DeviceExtension->ChannelLockDepth == MAXULONG)
-            {
-                KeReleaseSpinLock(&DeviceExtension->BusRequestLock, OldIrql);
-                return STATUS_INTEGER_OVERFLOW;
-            }
-
-            DeviceExtension->ChannelLockDepth++;
-            KeReleaseSpinLock(&DeviceExtension->BusRequestLock, OldIrql);
-            return STATUS_SUCCESS;
-        }
-
-        if (DeviceExtension->ChannelOwner == NULL &&
-            DeviceExtension->OutstandingBusRequests == 0)
-        {
-            DeviceExtension->ChannelOwner = FileObject;
-            DeviceExtension->ChannelLockDepth = 1;
-            KeClearEvent(&DeviceExtension->ChannelAvailable);
-            KeReleaseSpinLock(&DeviceExtension->BusRequestLock, OldIrql);
-            return STATUS_SUCCESS;
-        }
-        KeReleaseSpinLock(&DeviceExtension->BusRequestLock, OldIrql);
-
-        Status = KeWaitForSingleObject(&DeviceExtension->ChannelAvailable,
-                                       Executive,
-                                       KernelMode,
-                                       FALSE,
-                                       NULL);
-        if (!NT_SUCCESS(Status))
-        {
-            return Status;
-        }
-    }
+    if (Down)
+        SffdiskSendPower(DeviceExtension, Down);
 }
 
 NTSTATUS
@@ -596,9 +616,7 @@ SffdiskUnlockChannel(
         {
             DeviceExtension->ChannelOwner = NULL;
             DeviceExtension->ChannelLockDepth = 0;
-            KeSetEvent(&DeviceExtension->ChannelAvailable,
-                       IO_NO_INCREMENT,
-                       FALSE);
+            SffdiskWakeChannel(DeviceExtension);
             KeReleaseSpinLock(&DeviceExtension->BusRequestLock, OldIrql);
             return STATUS_SUCCESS;
         }
@@ -635,9 +653,7 @@ SffdiskReleaseChannelForFile(
         DeviceExtension->ChannelLockDepth = 0;
         if (DeviceExtension->OutstandingBusRequests == 0)
         {
-            KeSetEvent(&DeviceExtension->ChannelAvailable,
-                       IO_NO_INCREMENT,
-                       FALSE);
+            SffdiskWakeChannel(DeviceExtension);
         }
     }
     KeReleaseSpinLock(&DeviceExtension->BusRequestLock, OldIrql);
@@ -655,9 +671,7 @@ SffdiskBlockBusRequests(
     DeviceExtension->BusRequestsBlocked = TRUE;
     DeviceExtension->ChannelOwner = NULL;
     DeviceExtension->ChannelLockDepth = 0;
-    KeSetEvent(&DeviceExtension->ChannelAvailable,
-               IO_NO_INCREMENT,
-               FALSE);
+    SffdiskWakeChannel(DeviceExtension);
     WaitForDrain = (DeviceExtension->OutstandingBusRequests != 0);
     KeReleaseSpinLock(&DeviceExtension->BusRequestLock, OldIrql);
 
@@ -680,12 +694,11 @@ SffdiskUnblockBusRequests(
 
     KeAcquireSpinLock(&DeviceExtension->BusRequestLock, &OldIrql);
     ASSERT(DeviceExtension->InterfaceOpen);
+    DeviceExtension->PowerFailed = FALSE;
     DeviceExtension->BusRequestsBlocked = FALSE;
     if (DeviceExtension->OutstandingBusRequests == 0)
     {
-        KeSetEvent(&DeviceExtension->ChannelAvailable,
-                   IO_NO_INCREMENT,
-                   FALSE);
+        SffdiskWakeChannel(DeviceExtension);
     }
     KeReleaseSpinLock(&DeviceExtension->BusRequestLock, OldIrql);
 }
@@ -1459,16 +1472,26 @@ SffdiskAddDevice(
     KeInitializeEvent(&DeviceExtension->BusRequestsDrained,
                       NotificationEvent,
                       TRUE);
-    KeInitializeEvent(&DeviceExtension->ChannelAvailable,
-                      NotificationEvent,
-                      TRUE);
+    InitializeListHead(&DeviceExtension->ChannelAvailable);
     DeviceExtension->BusRequestsBlocked = TRUE;
+
+    /* Reserve the retry before a wake can run short of memory. */
+    DeviceExtension->WakeWork = IoAllocateWorkItem(DeviceObject);
+    if (!DeviceExtension->WakeWork)
+    {
+        ExFreePoolWithTag(DeviceExtension->DeviceName.Buffer, TAG_SFFDISK);
+        IoDeleteDevice(DeviceObject);
+        ZwMakeTemporaryObject(DirHandle);
+        ZwClose(DirHandle);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
 
     /* Attach to the device stack */
     DeviceExtension->LowerDevice = IoAttachDeviceToDeviceStack(DeviceObject,
                                                                PhysicalDeviceObject);
     if (DeviceExtension->LowerDevice == NULL)
     {
+        IoFreeWorkItem(DeviceExtension->WakeWork);
         DPRINT1("SffdiskAddDevice: IoAttachDeviceToDeviceStack failed\n");
         if (DeviceExtension->DeviceName.Buffer)
             ExFreePoolWithTag(DeviceExtension->DeviceName.Buffer, TAG_SFFDISK);
@@ -1522,6 +1545,7 @@ SffdiskAddDevice(
             DPRINT1("SffdiskAddDevice: IoRegisterDeviceInterface(disk) failed 0x%08lx\n",
                     IfStatus);
             IoDetachDevice(DeviceExtension->LowerDevice);
+            IoFreeWorkItem(DeviceExtension->WakeWork);
             ExFreePoolWithTag(DeviceExtension->DeviceName.Buffer, TAG_SFFDISK);
             DeviceExtension->DeviceName.Buffer = NULL;
             IoDeleteDevice(DeviceObject);
@@ -1673,7 +1697,7 @@ SffdiskPnp(
             DeviceExtension->Present = FALSE;
             DeviceExtension->MediaPresent = FALSE;
             DeviceExtension->SurpriseRemoved = TRUE;
-            DeviceObject->Flags |= DO_VERIFY_VOLUME;
+            InterlockedOr((PLONG)&DeviceObject->Flags, DO_VERIFY_VOLUME);
             SffdiskStopDevice(DeviceExtension);
 
             Irp->IoStatus.Status = STATUS_SUCCESS;
@@ -1687,6 +1711,7 @@ SffdiskPnp(
             SffdiskStopDevice(DeviceExtension);
 
             IoReleaseRemoveLockAndWait(&DeviceExtension->RemoveLock, Irp);
+            IoFreeWorkItem(DeviceExtension->WakeWork);
             SffdiskCleanupDevice(DeviceExtension);
 
             Irp->IoStatus.Status = STATUS_SUCCESS;
@@ -1778,41 +1803,172 @@ SffdiskPnp(
     }
 }
 
-static
-NTSTATUS
-NTAPI
-SffdiskPowerUpCompletion(
-    _In_ PDEVICE_OBJECT DeviceObject,
-    _In_ PIRP Irp,
-    _In_ PVOID Context)
+static VOID
+SffdiskFailResume(PSFFDISK_DEVICE_EXTENSION Extension)
 {
-    PSFFDISK_DEVICE_EXTENSION DeviceExtension;
-    PIO_STACK_LOCATION IrpSp;
+    KIRQL Old;
 
-    UNREFERENCED_PARAMETER(Context);
+    KeAcquireSpinLock(&Extension->BusRequestLock, &Old);
+    Extension->PowerFailed = TRUE;
+    SffdiskWakeChannel(Extension);
+    KeReleaseSpinLock(&Extension->BusRequestLock, Old);
+}
 
-    if (Irp->PendingReturned)
+static VOID NTAPI
+SffdiskRequestedPowerDone(PDEVICE_OBJECT Device, UCHAR Minor, POWER_STATE Target, PVOID Context, PIO_STATUS_BLOCK Result)
+{
+    PIRP Irp = Context;
+    PIO_REMOVE_LOCK Lock = Irp->Tail.Overlay.DriverContext[0];
+
+    UNREFERENCED_PARAMETER(Device);
+    UNREFERENCED_PARAMETER(Minor);
+    UNREFERENCED_PARAMETER(Target);
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.Type == SystemPowerState);
+    ASSERT(Lock != NULL);
+
+    UNREFERENCED_PARAMETER(Result);
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    PoStartNextPowerIrp(Irp);
+    IoReleaseRemoveLock(Lock, Irp);
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+}
+
+/* The pending system IRP holds the remove lock through the retry. */
+static VOID NTAPI
+SffdiskRetryWake(PDEVICE_OBJECT Device, PVOID Context)
+{
+    PSFFDISK_DEVICE_EXTENSION Extension = Device->DeviceExtension;
+    PIRP Irp = Context;
+    POWER_STATE State;
+    BOOLEAN Retry;
+    KIRQL Old;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.Type == SystemPowerState);
+    ASSERT(IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State.SystemState == PowerSystemWorking);
+    ASSERT(Irp->Tail.Overlay.DriverContext[0] == &Extension->RemoveLock);
+    KeAcquireSpinLock(&Extension->BusRequestLock, &Old);
+    Retry = !Extension->BusRequestsBlocked && Extension->InterfaceOpen;
+    KeReleaseSpinLock(&Extension->BusRequestLock, Old);
+
+    State.DeviceState = PowerDeviceD0;
+    if (Retry)
     {
-        IoMarkIrpPending(Irp);
+        if (PoRequestPowerIrp(Device, IRP_MN_SET_POWER, State, SffdiskRequestedPowerDone, Irp, NULL) == STATUS_PENDING)
+            return;
+        SffdiskFailResume(Extension);
     }
+    SffdiskRequestedPowerDone(Device, IRP_MN_SET_POWER, State, Irp, &Irp->IoStatus);
+}
 
-    DeviceExtension = (PSFFDISK_DEVICE_EXTENSION)DeviceObject->DeviceExtension;
-    IrpSp = IoGetCurrentIrpStackLocation(Irp);
+static NTSTATUS NTAPI
+SffdiskSystemPowerDone(PDEVICE_OBJECT Device, PIRP Irp, PVOID Context)
+{
+    PIO_REMOVE_LOCK Lock = Context;
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    POWER_STATE Target;
+    NTSTATUS Status;
 
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(Stack->MinorFunction == IRP_MN_SET_POWER);
+    ASSERT(Stack->Parameters.Power.Type == SystemPowerState);
     if (NT_SUCCESS(Irp->IoStatus.Status))
     {
-        DeviceExtension->DevicePowerState =
-            IrpSp->Parameters.Power.State.DeviceState;
+        Target.DeviceState = Stack->Parameters.Power.State.SystemState == PowerSystemWorking ? PowerDeviceD0 : PowerDeviceD3;
+        Irp->Tail.Overlay.DriverContext[0] = Lock;
+        Status = PoRequestPowerIrp(Device, IRP_MN_SET_POWER, Target, SffdiskRequestedPowerDone, Irp, NULL);
+        if (Status == STATUS_PENDING)
+            return STATUS_MORE_PROCESSING_REQUIRED;
+        if (Status == STATUS_INSUFFICIENT_RESOURCES && Target.DeviceState == PowerDeviceD0)
+        {
+            PSFFDISK_DEVICE_EXTENSION Extension = Device->DeviceExtension;
 
-        PoSetPowerState(DeviceObject,
-                        IrpSp->Parameters.Power.Type,
-                        IrpSp->Parameters.Power.State);
+            ASSERT(Extension->WakeWork != NULL);
+            IoQueueWorkItem(Extension->WakeWork, SffdiskRetryWake, DelayedWorkQueue, Irp);
+            return STATUS_MORE_PROCESSING_REQUIRED;
+        }
+        if (Status == STATUS_INSUFFICIENT_RESOURCES && Target.DeviceState == PowerDeviceD3)
+        {
+            PSFFDISK_DEVICE_EXTENSION Extension = Device->DeviceExtension;
+            KIRQL Old;
+            BOOLEAN Defer;
+
+            /* No device IRP will close the channel. Hold the system IRP
+             * instead until the last outstanding bus transfer returns. */
+            KeAcquireSpinLock(&Extension->BusRequestLock, &Old);
+            ASSERT(!Extension->DownIrp);
+            Extension->DevicePowerState = PowerDeviceD3;
+            Defer = Extension->OutstandingBusRequests != 0;
+            if (Defer)
+                Extension->DownIrp = Irp;
+            KeReleaseSpinLock(&Extension->BusRequestLock, Old);
+            if (Defer)
+                return STATUS_MORE_PROCESSING_REQUIRED;
+        }
     }
+    if (Stack->Parameters.Power.State.SystemState == PowerSystemWorking)
+        SffdiskFailResume(Device->DeviceExtension);
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    PoStartNextPowerIrp(Irp);
+    IoReleaseRemoveLock(Lock, Irp);
+    return STATUS_CONTINUE_COMPLETION;
+}
+
+static NTSTATUS
+SffdiskForwardSystemPower(PDEVICE_OBJECT Lower, PIRP Irp, PIO_REMOVE_LOCK Lock)
+{
+    ASSERT(Lower != NULL);
+    ASSERT(Lock != NULL);
+    IoMarkIrpPending(Irp);
+    IoCopyCurrentIrpStackLocationToNext(Irp);
+    IoSetCompletionRoutine(Irp, SffdiskSystemPowerDone, Lock, TRUE, TRUE, TRUE);
+    PoCallDriver(Lower, Irp);
+    return STATUS_PENDING;
+}
+
+static NTSTATUS NTAPI
+SffdiskDevicePowerDone(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
+{
+    PSFFDISK_DEVICE_EXTENSION Extension = DeviceObject->DeviceExtension;
+    POWER_STATE State = IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State;
+    KIRQL OldIrql;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    if (!NT_SUCCESS(Irp->IoStatus.Status))
+        State.DeviceState = (DEVICE_POWER_STATE)(ULONG_PTR)Context;
+
+    KeAcquireSpinLock(&Extension->BusRequestLock, &OldIrql);
+    if (IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State.DeviceState == PowerDeviceD0)
+        Extension->PowerFailed = !NT_SUCCESS(Irp->IoStatus.Status);
+    Extension->DevicePowerState = State.DeviceState;
+    SffdiskWakeChannel(Extension);
+    KeReleaseSpinLock(&Extension->BusRequestLock, OldIrql);
+    if (State.DeviceState == PowerDeviceD0)
+        PoSetPowerState(DeviceObject, DevicePowerState, State);
 
     PoStartNextPowerIrp(Irp);
-    IoReleaseRemoveLock(&DeviceExtension->RemoveLock, Irp);
+    return SffdiskReleaseRemoveLockCompletion(DeviceObject, Irp, Extension);
+}
 
-    return STATUS_SUCCESS;
+static VOID
+SffdiskSendPower(PSFFDISK_DEVICE_EXTENSION Extension, PIRP Irp)
+{
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    POWER_STATE State = Stack->Parameters.Power.State;
+
+    ASSERT(Stack->MinorFunction == IRP_MN_SET_POWER);
+    if (Stack->Parameters.Power.Type == SystemPowerState)
+    {
+        /* The lower stack has already completed the system request. */
+        ASSERT(State.SystemState != PowerSystemWorking);
+        State.DeviceState = PowerDeviceD3;
+        SffdiskRequestedPowerDone(Extension->Self, IRP_MN_SET_POWER, State, Irp, &Irp->IoStatus);
+        return;
+    }
+    if (State.DeviceState != PowerDeviceD0)
+        PoSetPowerState(Extension->Self, DevicePowerState, State);
+    PoCallDriver(Extension->LowerDevice, Irp);
 }
 
 NTSTATUS
@@ -1832,34 +1988,37 @@ SffdiskPower(
     if (!NT_SUCCESS(Status))
     {
         PoStartNextPowerIrp(Irp);
+        if (IrpSp->MinorFunction == IRP_MN_SET_POWER && IrpSp->Parameters.Power.Type == SystemPowerState)
+            Status = STATUS_SUCCESS;
         Irp->IoStatus.Status = Status;
         IoCompleteRequest(Irp, IO_NO_INCREMENT);
         return Status;
     }
 
+    if (IrpSp->MinorFunction == IRP_MN_SET_POWER && IrpSp->Parameters.Power.Type == SystemPowerState)
+        return SffdiskForwardSystemPower(DeviceExtension->LowerDevice, Irp, &DeviceExtension->RemoveLock);
+
     if (IrpSp->MinorFunction == IRP_MN_SET_POWER &&
         IrpSp->Parameters.Power.Type == DevicePowerState)
     {
-        DEVICE_POWER_STATE NewState = IrpSp->Parameters.Power.State.DeviceState;
+        POWER_STATE State = IrpSp->Parameters.Power.State;
+        KIRQL OldIrql;
+        BOOLEAN Defer;
 
-        if (NewState == PowerDeviceD0)
-        {
-            IoCopyCurrentIrpStackLocationToNext(Irp);
-            IoSetCompletionRoutine(Irp,
-                                   SffdiskPowerUpCompletion,
-                                   NULL,
-                                   TRUE,
-                                   TRUE,
-                                   TRUE);
-            return PoCallDriver(DeviceExtension->LowerDevice, Irp);
-        }
-        else
-        {
-            PoSetPowerState(DeviceObject,
-                            IrpSp->Parameters.Power.Type,
-                            IrpSp->Parameters.Power.State);
-            DeviceExtension->DevicePowerState = NewState;
-        }
+        IoMarkIrpPending(Irp);
+        IoCopyCurrentIrpStackLocationToNext(Irp);
+        KeAcquireSpinLock(&DeviceExtension->BusRequestLock, &OldIrql);
+        ASSERT(!DeviceExtension->DownIrp);
+        IoSetCompletionRoutine(Irp, SffdiskDevicePowerDone, (PVOID)(ULONG_PTR)DeviceExtension->DevicePowerState, TRUE, TRUE, TRUE);
+        Defer = State.DeviceState != PowerDeviceD0 && DeviceExtension->OutstandingBusRequests != 0;
+        if (State.DeviceState != PowerDeviceD0)
+            DeviceExtension->DevicePowerState = State.DeviceState;
+        if (Defer)
+            DeviceExtension->DownIrp = Irp;
+        KeReleaseSpinLock(&DeviceExtension->BusRequestLock, OldIrql);
+        if (!Defer)
+            SffdiskSendPower(DeviceExtension, Irp);
+        return STATUS_PENDING;
     }
 
     PoStartNextPowerIrp(Irp);

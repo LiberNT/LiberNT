@@ -19,7 +19,20 @@ typedef struct _SCROLL_MOTION
     int Shown;
     double Exact;
     LONGLONG Last;
+    int Turned;
 } SCROLL_MOTION;
+
+/* Where the page will be when it stops */
+int
+SettingsScrollGoal(const SCROLL_MOTION *Motion, int Position);
+
+/* The distance of one notch of the wheel, from what three lines take and the height of the view */
+int
+SettingsWheelNotch(int ThreeLines, int View);
+
+/* The distance of a turn of the wheel. What is less than a pixel is kept for the next turn the same way. */
+int
+SettingsWheelDistance(SCROLL_MOTION *Motion, int Delta, int Notch);
 
 /* Sends the page further by the distance; FALSE if it already is where it has to go */
 BOOL
