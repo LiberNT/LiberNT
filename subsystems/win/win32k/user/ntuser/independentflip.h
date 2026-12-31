@@ -8,7 +8,7 @@
 #pragma once
 #include <libernt/dwmflip.h>
 
-/* A game that stops right after its grant shows its last picture through dwm again */
+/* A game that delivers nothing for this long shows its last picture through dwm */
 #define FLIP_BEHIND_MS 100
 
 typedef enum
@@ -217,7 +217,7 @@ IntFlipGrant(VOID)
         return;
     }
     Behind = IntFlipBehind();
-    if (!Behind && !Publication->Idle)
+    if (Behind ? KeQueryInterruptTime() - Publication->Published >= FLIP_BEHIND_MS * 10000ULL : !Publication->Idle)
         return;
 
     Request.Adapter = Slot->Owner.AdapterLuid;
@@ -234,7 +234,8 @@ IntFlipGrant(VOID)
         Request.Process = Request.Wake = 0;
         g_Flip.Grant = Request;
         g_Flip.Stats.Scanout = TRUE;
-        g_Flip.BehindSince = Behind ? KeQueryInterruptTime() : 0;
+        ASSERT(!Behind || Publication->Published);
+        g_Flip.BehindSince = Behind ? Publication->Published : 0;
         IntFlipReason(Behind ? "granted, a newer picture waits" : "granted");
     }
     else

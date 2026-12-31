@@ -165,9 +165,99 @@ TestIoResources(VOID)
     Status = pRtlIoEncodeMemIoResource(&Descriptor, CmResourceTypeMemory, 0x100000001ULL, 0x1000, 0, MAXULONGLONG);
     ok(Status == STATUS_UNSUCCESSFUL, "Unencodable length status 0x%08lx\n", Status);
     Status = pRtlIoEncodeMemIoResource(&Descriptor, CmResourceTypeMemory, 0x100000000ULL, 0x1001, 0, MAXULONGLONG);
-    ok(Status == STATUS_UNSUCCESSFUL, "Unencodable alignment status 0x%08lx\n", Status);
+    ok(Status == STATUS_SUCCESS, "Odd alignment status 0x%08lx\n", Status);
+    ok(Descriptor.u.Memory.Alignment == 0x1001, "Odd alignment 0x%lx\n", Descriptor.u.Memory.Alignment);
     Status = pRtlIoEncodeMemIoResource(&Descriptor, CmResourceTypeDma, 1, 1, 0, 0);
     ok(Status == STATUS_INVALID_PARAMETER, "DMA type status 0x%08lx\n", Status);
+}
+
+static
+VOID
+TestDecodeTypes(VOID)
+{
+    static const struct
+    {
+        UCHAR Type;
+        USHORT Flags;
+        ULONGLONG Length;
+    } Cases[] =
+    {
+        { CmResourceTypePort, CM_RESOURCE_MEMORY_LARGE_40, 0x12345678ULL },
+        { CmResourceTypeMemory, CM_RESOURCE_MEMORY_LARGE_40, 0x12345678ULL },
+        { CmResourceTypeMemoryLarge, CM_RESOURCE_MEMORY_LARGE_40, 0x1234567800ULL },
+        { CmResourceTypeMemoryLarge, CM_RESOURCE_MEMORY_LARGE_48, 0x123456780000ULL },
+        { CmResourceTypeMemoryLarge, CM_RESOURCE_MEMORY_LARGE_64, 0x1234567800000000ULL },
+        { CmResourceTypeMemoryLarge, CM_RESOURCE_MEMORY_LARGE, 0x1234567800ULL },
+        { CmResourceTypeMemoryLarge, 0, 0 },
+        { CmResourceTypeDma, CM_RESOURCE_MEMORY_LARGE_40, 0x1234567800ULL },
+        { CmResourceTypeDma, 0, 0 },
+    };
+    CM_PARTIAL_RESOURCE_DESCRIPTOR Partial;
+    IO_RESOURCE_DESCRIPTOR Descriptor;
+    ULONGLONG Alignment, Length;
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Cases); Index++)
+    {
+        RtlZeroMemory(&Partial, sizeof(Partial));
+        Partial.Type = Cases[Index].Type;
+        Partial.Flags = Cases[Index].Flags;
+        Partial.u.Memory.Length = 0x12345678;
+        Length = pRtlCmDecodeMemIoResource(&Partial, NULL);
+        ok(Length == Cases[Index].Length, "Case %lu: decoded length 0x%I64x\n", Index, Length);
+
+        RtlZeroMemory(&Descriptor, sizeof(Descriptor));
+        Descriptor.Type = Cases[Index].Type;
+        Descriptor.Flags = Cases[Index].Flags;
+        Descriptor.u.Memory.Length = 0x12345678;
+        Descriptor.u.Memory.Alignment = 0x12345678;
+        Alignment = 1;
+        Length = pRtlIoDecodeMemIoResource(&Descriptor, &Alignment, NULL, NULL);
+        ok(Length == Cases[Index].Length, "Case %lu: requirement length 0x%I64x\n", Index, Length);
+        ok(Alignment == Cases[Index].Length, "Case %lu: requirement alignment 0x%I64x\n", Index, Alignment);
+    }
+}
+
+static
+VOID
+TestLargeAlignment(VOID)
+{
+    static const struct
+    {
+        ULONGLONG Length;
+        ULONGLONG Alignment;
+        NTSTATUS Status;
+        USHORT Flags;
+        ULONG EncodedLength;
+        ULONG EncodedAlignment;
+    } Cases[] =
+    {
+        { 0x1000ULL,        0x800000000ULL,   STATUS_SUCCESS, CM_RESOURCE_MEMORY_LARGE_40, 0x10,      0x8000000 },
+        { 0x1000ULL,        0x20000000000ULL, STATUS_UNSUCCESSFUL },
+        { 0x100000000ULL,   0x20000000000ULL, STATUS_UNSUCCESSFUL },
+        { 0x100000000ULL,   0x100000000ULL,   STATUS_SUCCESS, CM_RESOURCE_MEMORY_LARGE_40, 0x1000000, 0x1000000 },
+        { 0x100000000ULL,   0x20ULL,          STATUS_SUCCESS, CM_RESOURCE_MEMORY_LARGE_40, 0x1000000, 1 },
+        { 0x100000000ULL,   0xfffffULL,       STATUS_SUCCESS, CM_RESOURCE_MEMORY_LARGE_40, 0x1000000, 0xfffff },
+        { 0x100000000ULL,   0ULL,             STATUS_SUCCESS, CM_RESOURCE_MEMORY_LARGE_40, 0x1000000, 0 },
+        { 0x20000000000ULL, 0xb3b00ULL,       STATUS_SUCCESS, CM_RESOURCE_MEMORY_LARGE_48, 0x2000000, 0xb3b },
+    };
+    IO_RESOURCE_DESCRIPTOR Descriptor;
+    NTSTATUS Status;
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Cases); Index++)
+    {
+        RtlZeroMemory(&Descriptor, sizeof(Descriptor));
+        Status = pRtlIoEncodeMemIoResource(&Descriptor, CmResourceTypeMemory, Cases[Index].Length, Cases[Index].Alignment, 0, MAXULONGLONG);
+        ok(Status == Cases[Index].Status, "Case %lu: status 0x%08lx\n", Index, Status);
+        if (!NT_SUCCESS(Cases[Index].Status))
+            continue;
+
+        ok(Descriptor.Type == CmResourceTypeMemoryLarge, "Case %lu: type %u\n", Index, Descriptor.Type);
+        ok(Descriptor.Flags == Cases[Index].Flags, "Case %lu: flags 0x%x\n", Index, Descriptor.Flags);
+        ok(Descriptor.u.Memory.Length == Cases[Index].EncodedLength, "Case %lu: length 0x%lx\n", Index, Descriptor.u.Memory.Length);
+        ok(Descriptor.u.Memory.Alignment == Cases[Index].EncodedAlignment, "Case %lu: alignment 0x%lx\n", Index, Descriptor.u.Memory.Alignment);
+    }
 }
 
 START_TEST(RtlMemIoResource)
@@ -187,4 +277,6 @@ START_TEST(RtlMemIoResource)
 
     TestCmResources();
     TestIoResources();
+    TestDecodeTypes();
+    TestLargeAlignment();
 }

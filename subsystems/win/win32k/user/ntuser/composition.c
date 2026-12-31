@@ -890,6 +890,7 @@ typedef struct _DWM_DX_PUBLICATION
     ULONG SurfaceId;
     ULONG Generation;
     ULONGLONG UpdateId;
+    ULONGLONG Published;
     BOOL Retired;
     BOOL Retained;  /* DWM_DX_PUBLISH_RETAINED: released only by RELEASE */
     BOOL Scanout;   /* DWM_DX_PUBLISH_SCANOUT: the display can read it after the compositor's GPU */
@@ -7421,6 +7422,19 @@ IntCompositionIsCompositorProcess(_In_opt_ PEPROCESS Process)
     return g_DwmAttached && Process != NULL && Process == g_DwmProcess;
 }
 
+static VOID
+IntCompositionDropScreenCopy(VOID)
+{
+    PPDEVOBJ ppdev;
+
+    ASSERT(!g_DwmAttached);
+    ASSERT(g_DwmProcess == NULL);
+    ppdev = IntCompositionLockDevice();
+    if (ppdev != NULL && ppdev->DriverFunctions.Escape != NULL && ppdev->pSurface != NULL)
+        ppdev->DriverFunctions.Escape(&ppdev->pSurface->SurfObj, CDD_ESCAPE_MIRROR_DROP, 0, NULL, 0, NULL);
+    IntCompositionUnlockDevice(ppdev);
+}
+
 /* Release the attached dwm, drop the wake-event reference, and clear the
  * compositor identity. */
 static VOID
@@ -7458,6 +7472,7 @@ IntCompositionDwmTeardown(VOID)
 
     Process = g_DwmProcess;
     g_DwmProcess = NULL;
+    IntCompositionDropScreenCopy();
     if (Process != NULL)
     {
         IntDCompositionDisconnectProcess(Process);
@@ -8548,6 +8563,7 @@ IntCompositionExchangeDxSurface(_In_ PVOID pUser, _Inout_ REDIRECT_ENTRY **Child
                 Publication->SurfaceId = (ULONG)(Entry - g_Redirects);
                 Publication->Generation = Entry->Redirect.DxGeneration;
                 Publication->UpdateId = Request.UpdateId;
+                Publication->Published = KeQueryInterruptTime();
                 Publication->Retained = (Request.Flags & DWM_DX_PUBLISH_RETAINED) != 0;
                 Publication->Scanout = (Request.Flags & DWM_DX_PUBLISH_SCANOUT) != 0;
                 Publication->Delivered = FALSE;

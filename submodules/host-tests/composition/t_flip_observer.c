@@ -346,7 +346,7 @@ Place(ULONG Output, ULONG Source, LONG X)
     g_DwmGpuOutputs[Output].Owner.VidPnSourceId = Source;
 }
 
-static ULONG Newer;
+static ULONG Newer, Age;
 
 /* The game delivers a picture dwm has not read yet, in its next buffer */
 static VOID
@@ -356,6 +356,7 @@ Publish(ULONGLONG Update)
     ++g_Redirects[0].Redirect.DxGeneration;
     ++g_DxPublications[0].Generation;
     g_DxPublications[0].Delivered = g_DxPublications[0].Idle = FALSE;
+    g_DxPublications[0].Published = InterruptTime;
     g_CompositionDamaged = TRUE;
 }
 
@@ -395,6 +396,7 @@ Compose(ULONG Output)
     DwmObserveFlip(&Frame, g_DwmFrameWindows, FALSE, FALSE);
     if (Newer == 2)
         Publish(88);
+    InterruptTime += Age * 10000;
     IntFlipPresented(Serial);
 }
 
@@ -469,6 +471,55 @@ TestFastGame(VOID)
         }
     }
     Newer = 0;
+}
+
+/* A picture that waits is on the screen 100 ms after its delivery at the latest, or dwm composes it first */
+static VOID
+TestStoppedGame(VOID)
+{
+    static const ULONG Ages[] = {0, 1, 60, 99, 100, 101, 1000};
+
+    for (Newer = 1; Newer <= 2; ++Newer)
+    {
+        for (ULONG Index = 0; Index < RTL_NUMBER_OF(Ages); ++Index)
+        {
+            BOOLEAN Stopped = Ages[Index] >= 100;
+            ULONG Before = Calls[RXGK_FLIP_GRANT];
+
+            RtlZeroMemory(&g_Flip, sizeof(g_Flip));
+            g_CompositionFullDamage = FALSE;
+            g_CompositionPositionDamageValid = FALSE;
+            InterruptTime = 1000 * 10000;
+            Age = Ages[Index];
+            Compose(0);
+            HOST_CHECK_MSG(g_Flip.Stats.Scanout == !Stopped, "a picture that waited %u ms: direct %d", Age, g_Flip.Stats.Scanout);
+            HOST_CHECK(Calls[RXGK_FLIP_GRANT] == Before + !Stopped);
+            HOST_CHECK(g_CompositionDamaged);
+            if (g_Flip.Stats.Scanout == Stopped)
+                continue;
+            if (!Stopped)
+            {
+                HOST_CHECK_MSG(IntFlipRetry() == 100 - Age, "a picture that waited %u ms: asked again after %u", Age, IntFlipRetry());
+                InterruptTime += (99 - Age) * 10000;
+                IntFlipRecheck();
+                HOST_CHECK(g_Flip.Stats.Scanout && IntFlipRetry() == 1);
+                InterruptTime += 10000;
+                IntFlipRecheck();
+                HOST_CHECK_MSG(!g_Flip.Stats.Scanout && RedrawsOnly(0), "a picture that waited %u ms still waits after 100", Age);
+                continue;
+            }
+            HOST_CHECK(!IntFlipRetry());
+            g_DwmFrameWindows[0].DxUpdateId = 88;
+            g_DwmFrameWindows[0].DxGeneration = g_Redirects[0].Redirect.DxGeneration;
+            g_DxPublications[0].Delivered = TRUE;
+            IntFlipSnapshot(&Frame, ++Serial);
+            DwmObserveFlip(&Frame, g_DwmFrameWindows, FALSE, FALSE);
+            g_DxPublications[0].Idle = TRUE;
+            IntFlipPresented(Serial);
+            HOST_CHECK(g_Flip.Stats.Scanout && Asked.Update == 88 && !IntFlipRetry());
+        }
+    }
+    Newer = Age = 0;
 }
 
 /* dwm draws the pointer: moving it over the other monitor says nothing about the game, moving it over the game does */
@@ -805,6 +856,7 @@ int main(void)
     HOST_CHECK(g_Flip.Phase == FlipComposed && g_Flip.Stats.RevokedAt < g_Flip.Stats.Presented);
     TestFrameMaterial();
     TestFastGame();
+    TestStoppedGame();
     TestPointer();
     TestTwoMonitors();
     TestNewWindow();

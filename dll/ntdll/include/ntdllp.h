@@ -191,7 +191,7 @@ LdrpReferenceLoadedDll(
     _In_ BOOLEAN Redirected,
     _Out_ PVOID *BaseAddress);
 
-/* libsupp.c */
+/* dllredirect.c */
 NTSYSAPI
 NTSTATUS
 NTAPI

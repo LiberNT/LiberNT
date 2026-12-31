@@ -890,8 +890,6 @@ NtCreateThreadEx(
     HANDLE Handle = NULL;
     PETHREAD Thread;
     CONTEXT Context;
-    SIZE_T Reserve;
-    SIZE_T Commit;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -912,21 +910,10 @@ NtCreateThreadEx(
     Status = PspCaptureAttributes(AttributeList, PreviousMode, &Attributes);
     if (!NT_SUCCESS(Status)) return Status;
 
-    /*
-     * The two sizes are what the caller wants committed and reserved. Either
-     * one left at nothing falls back to what the image asked for.
-     */
-    Commit = StackSize;
-    Reserve = MaximumStackSize;
-    /* TODO: a zero reserve takes the system default instead of the process image's SizeOfStackReserve */
-    if (Reserve == 0) Reserve = PSP_DEFAULT_STACK_RESERVE;
-    if (Commit == 0) Commit = PAGE_SIZE;
-    if (Commit >= Reserve) Reserve = ROUND_UP(Commit, PSP_DEFAULT_STACK_RESERVE);
-
     Status = PspAllocateUserStack(ProcessHandle,
                                   ZeroBits,
-                                  Reserve,
-                                  Commit,
+                                  MaximumStackSize,
+                                  StackSize,
                                   0,
                                   &InitialTeb);
     if (!NT_SUCCESS(Status)) return Status;
@@ -936,8 +923,8 @@ NtCreateThreadEx(
                                        PreviousMode,
                                        StartRoutine,
                                        Argument,
-                                       Reserve,
-                                       Commit,
+                                       MaximumStackSize,
+                                       StackSize,
                                        &InitialTeb,
                                        &Wow64InitialTeb,
                                        &Wow64Thread);
