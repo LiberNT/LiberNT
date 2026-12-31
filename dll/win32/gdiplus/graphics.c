@@ -845,6 +845,12 @@ static ARGB blend_colors(ARGB start, ARGB end, REAL position)
     INT pos;
 
     pos = gdip_round(position * 0xff);
+#ifdef __LIBERNT__
+    if (start == end || pos == 0)
+        return start >> 24 ? start : 0;
+    if (pos == 0xff)
+        return end >> 24 ? end : 0;
+#endif
 
     start_a = ((start >> 24) & 0xff) * (pos ^ 0xff);
     end_a = ((end >> 24) & 0xff) * pos;
@@ -1273,6 +1279,17 @@ static void get_bitmap_sample_size(InterpolationMode interpolation, WrapMode wra
     rect->Height = bottom - top + 1;
 }
 
+#ifdef __LIBERNT__
+static inline DOUBLE wrap_coordinate(DOUBLE x, DOUBLE period)
+{
+    if (x < -period || x >= period * 2.0)
+        x = fmod(x, period);
+    if (x < 0)
+        return x + period;
+    return x >= period ? x - period : x;
+}
+#endif
+
 static ARGB sample_bitmap_pixel(GDIPCONST GpRect *src_rect, LPBYTE bits, UINT width,
 #ifdef __LIBERNT__
     UINT height, DOUBLE x, DOUBLE y, GDIPCONST GpImageAttributes *attributes)
@@ -1281,7 +1298,7 @@ static ARGB sample_bitmap_pixel(GDIPCONST GpRect *src_rect, LPBYTE bits, UINT wi
 #endif
 {
 #ifdef __LIBERNT__
-    if (!isfinite(x) || !isfinite(y)) return attributes->outside_color;
+    if (x - x != 0 || y - y != 0) return attributes->outside_color;
 
 #endif
     if (attributes->wrap == WrapModeClamp)
@@ -1293,10 +1310,8 @@ static ARGB sample_bitmap_pixel(GDIPCONST GpRect *src_rect, LPBYTE bits, UINT wi
     {
         /* Tiling. Make sure co-ordinates are positive as it simplifies the math. */
 #ifdef __LIBERNT__
-        x = fmod(x, width * 2.0);
-        y = fmod(y, height * 2.0);
-        if (x < 0) x += width * 2.0;
-        if (y < 0) y += height * 2.0;
+        x = wrap_coordinate(x, width * 2.0);
+        y = wrap_coordinate(y, height * 2.0);
 #else
         if (x < 0)
             x = width*2 + x % (INT)(width * 2);
@@ -1308,21 +1323,21 @@ static ARGB sample_bitmap_pixel(GDIPCONST GpRect *src_rect, LPBYTE bits, UINT wi
         {
 #ifdef __LIBERNT__
             if (x < width)
-                x = fmod(x, width);
+                x = wrap_coordinate(x, width);
 #else
             if ((x / width) % 2 == 0)
                 x = x % width;
 #endif
             else
 #ifdef __LIBERNT__
-                x = width - 1 - fmod(x, width);
+                x = width - 1 - wrap_coordinate(x, width);
 #else
                 x = width - 1 - x % width;
 #endif
         }
         else
 #ifdef __LIBERNT__
-            x = fmod(x, width);
+            x = wrap_coordinate(x, width);
 #else
             x = x % width;
 #endif
@@ -1331,21 +1346,21 @@ static ARGB sample_bitmap_pixel(GDIPCONST GpRect *src_rect, LPBYTE bits, UINT wi
         {
 #ifdef __LIBERNT__
             if (y < height)
-                y = fmod(y, height);
+                y = wrap_coordinate(y, height);
 #else
             if ((y / height) % 2 == 0)
                 y = y % height;
 #endif
             else
 #ifdef __LIBERNT__
-                y = height - 1 - fmod(y, height);
+                y = height - 1 - wrap_coordinate(y, height);
 #else
                 y = height - 1 - y % height;
 #endif
         }
         else
 #ifdef __LIBERNT__
-            y = fmod(y, height);
+            y = wrap_coordinate(y, height);
 #else
             y = y % height;
 #endif
@@ -1388,19 +1403,21 @@ static ARGB resample_bitmap_pixel(GDIPCONST GpRect *src_rect, LPBYTE bits, UINT 
         ARGB top, bottom;
         float x_offset;
 
-        leftxf = floorf(point->X);
 #ifdef __LIBERNT__
+        leftxf = gdip_floor(point->X);
         leftx = leftxf;
-        rightx = ceilf(point->X);
+        rightx = -gdip_floor(-point->X);
 #else
+        leftxf = floorf(point->X);
         leftx = (INT)leftxf;
         rightx = (INT)ceilf(point->X);
 #endif
-        topyf = floorf(point->Y);
 #ifdef __LIBERNT__
+        topyf = gdip_floor(point->Y);
         topy = topyf;
-        bottomy = ceilf(point->Y);
+        bottomy = -gdip_floor(-point->Y);
 #else
+        topyf = floorf(point->Y);
         topy = (INT)topyf;
         bottomy = (INT)ceilf(point->Y);
 #endif
@@ -1409,6 +1426,22 @@ static ARGB resample_bitmap_pixel(GDIPCONST GpRect *src_rect, LPBYTE bits, UINT 
             return sample_bitmap_pixel(src_rect, bits, width, height,
                 leftx, topy, attributes);
 
+#ifdef __LIBERNT__
+        if (leftx >= max(src_rect->X, 0) && rightx < min(src_rect->X + src_rect->Width, (INT)width) &&
+            topy >= max(src_rect->Y, 0) && bottomy < min(src_rect->Y + src_rect->Height, (INT)height))
+        {
+            const ARGB *pixel = (const ARGB *)bits + (INT)leftx - src_rect->X +
+                                ((INT)topy - src_rect->Y) * src_rect->Width;
+            INT right = rightx > leftx, below = bottomy > topy ? src_rect->Width : 0;
+
+            topleft = pixel[0];
+            topright = pixel[right];
+            bottomleft = pixel[below];
+            bottomright = pixel[below + right];
+        }
+        else
+        {
+#endif
         topleft = sample_bitmap_pixel(src_rect, bits, width, height,
             leftx, topy, attributes);
         topright = sample_bitmap_pixel(src_rect, bits, width, height,
@@ -1417,6 +1450,9 @@ static ARGB resample_bitmap_pixel(GDIPCONST GpRect *src_rect, LPBYTE bits, UINT 
             leftx, bottomy, attributes);
         bottomright = sample_bitmap_pixel(src_rect, bits, width, height,
             rightx, bottomy, attributes);
+#ifdef __LIBERNT__
+        }
+#endif
 
         x_offset = point->X - leftxf;
         top = blend_colors(topleft, topright, x_offset);

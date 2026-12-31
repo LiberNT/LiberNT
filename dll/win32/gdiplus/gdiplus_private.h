@@ -170,9 +170,25 @@ extern GpStatus get_hatch_data(GpHatchStyle hatchstyle, const unsigned char **re
 
 extern GpStatus region_element_to_spans(const struct region_element *element, const RECT *bounds, struct span_list *spans);
 
+#ifdef __LIBERNT__
+static inline REAL gdip_floor(REAL x)
+{
+    INT i;
+
+    if (!(x > -8388608.0f && x < 8388608.0f))
+        return x;
+    i = (INT)x;
+    return i > x ? i - 1 : i;
+}
+#endif
+
 static inline INT gdip_round(REAL x)
 {
+#ifdef __LIBERNT__
+    return (INT) gdip_floor(x + 0.5);
+#else
     return (INT) floorf(x + 0.5);
+#endif
 }
 
 static inline INT ceilr(REAL x)

@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     AntialiasPixelOffset.c
+    BitmapScaleTime.c
     ClearTypeText.c
     EncoderParameters.c
     FontFamilyName.c
