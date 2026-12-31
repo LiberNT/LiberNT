@@ -30,6 +30,7 @@ ULONG NTAPI USBPORT_RequestAsyncCallback(
 
 /* bandwidth.c */
 VOID NTAPI USBPORT_FreeBandwidth(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_ENDPOINT Endpoint);
+ULONG USBPORT_GetConsumedBandwidth(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
 
 /* complete.c */
 NTSTATUS NTAPI USBPORT_USBDStatusToNtStatus(_Inout_opt_ PURB Urb, _In_ USBD_STATUS USBDStatus);
@@ -201,6 +202,9 @@ USBD_STATUS USBPORT_ResetPipeAndClearStall(
 /* pnp.c */
 NTSTATUS NTAPI USBPORT_FdoPnP(_In_ PDEVICE_OBJECT FdoDevice, _In_ PIRP Irp);
 NTSTATUS NTAPI USBPORT_PdoPnP(_In_ PDEVICE_OBJECT FdoDevice, _In_ PIRP Irp);
+
+/* portattr.c */
+VOID USBPORT_DescribeRootHubPorts(_In_ PDEVICE_OBJECT PdoDevice, _Out_ PUSB_EXTHUB_INFORMATION_0 Information);
 
 /* power.c */
 NTSTATUS NTAPI USBPORT_PdoPower(_In_ PDEVICE_OBJECT PdoDevice, _In_ PIRP Irp);
