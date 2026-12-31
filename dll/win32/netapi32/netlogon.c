@@ -13,6 +13,7 @@
 #include <rpc.h>
 #include <dsrole.h>
 #include <dsgetdc.h>
+#include "dclocator.h"
 #include "netlogon_c.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(netapi32);
@@ -895,6 +896,8 @@ DsGetDcNameWithAccountA(
           debugstr_a(DomainName), debugstr_guid(DomainGuid),
           debugstr_a(SiteName), Flags, DomainControllerInfo);
 
+    *DomainControllerInfo = NULL;
+
     if (ComputerName != NULL)
     {
         pComputerNameW = NetpAllocWStrFromAnsiStr((PSTR)ComputerName);
@@ -915,18 +918,24 @@ DsGetDcNameWithAccountA(
         }
     }
 
-    pDomainNameW = NetpAllocWStrFromAnsiStr((PSTR)DomainName);
-    if (pDomainNameW == NULL)
+    if (DomainName != NULL)
     {
-        status = ERROR_NOT_ENOUGH_MEMORY;
-        goto done;
+        pDomainNameW = NetpAllocWStrFromAnsiStr((PSTR)DomainName);
+        if (pDomainNameW == NULL)
+        {
+            status = ERROR_NOT_ENOUGH_MEMORY;
+            goto done;
+        }
     }
 
-    pSiteNameW = NetpAllocWStrFromAnsiStr((PSTR)SiteName);
-    if (pSiteNameW == NULL)
+    if (SiteName != NULL)
     {
-        status = ERROR_NOT_ENOUGH_MEMORY;
-        goto done;
+        pSiteNameW = NetpAllocWStrFromAnsiStr((PSTR)SiteName);
+        if (pSiteNameW == NULL)
+        {
+            status = ERROR_NOT_ENOUGH_MEMORY;
+            goto done;
+        }
     }
 
     status = DsGetDcNameWithAccountW(pComputerNameW,
@@ -1170,9 +1179,8 @@ DsGetDcNameWithAccountW(
     }
     RpcEndExcept;
 
-    /* FIXME: no domain controller locator runs outside the netlogon service: every domain is reported missing */
-    if (status == RPC_S_SERVER_UNAVAILABLE && ComputerName == NULL)
-        status = ERROR_NO_SUCH_DOMAIN;
+    if (status == RPC_S_SERVER_UNAVAILABLE && NETAPI_IsLocalComputer(ComputerName))
+        status = LocateDomainController(DomainName, DomainGuid, SiteName, Flags, DomainControllerInfo);
 
     return status;
 }
