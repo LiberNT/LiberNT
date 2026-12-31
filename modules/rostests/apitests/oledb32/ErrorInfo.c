@@ -305,6 +305,9 @@ static void Test_StandardTexts(void)
         { DB_S_ENDOFROWSET, TRUE }, { DB_S_ERRORSOCCURRED, TRUE }, { E_FAIL, TRUE }, { E_ACCESSDENIED, TRUE },
         { REGDB_E_CLASSNOTREG, TRUE }, { (HRESULT)0x80049999, FALSE }, { (HRESULT)0x80040e66, FALSE },
         { (HRESULT)0x80040ec6, FALSE }, { 0x00040e14, FALSE },
+        { (HRESULT)0x80040e6a, TRUE }, { (HRESULT)0x80040e6b, TRUE }, { (HRESULT)0x80040e6c, TRUE },
+        { (HRESULT)0x80040e6d, TRUE }, { (HRESULT)0x80040e6e, TRUE }, { (HRESULT)0x80040e6f, TRUE },
+        { (HRESULT)0x80040e70, TRUE }, { (HRESULT)0x80040e71, TRUE },
     };
     IErrorRecords *Records;
     IErrorInfo *Info;
