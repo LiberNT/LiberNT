@@ -564,6 +564,48 @@ static void TestSelection(PCWSTR Directory, const SELECTION *Selection)
     }
 }
 
+static void TestInboxInfs(void)
+{
+    static const struct
+    {
+        PCWSTR File, Id;
+    } Infs[] = { { L"nettcpip.inf", L"MS_TCPIP" }, { L"ndisuio.inf", L"MS_NDISUIO" } };
+    static const WORD Architectures[] =
+    {
+        PROCESSOR_ARCHITECTURE_INTEL, PROCESSOR_ARCHITECTURE_AMD64, PROCESSOR_ARCHITECTURE_ARM,
+        PROCESSOR_ARCHITECTURE_ARM64, PROCESSOR_ARCHITECTURE_RISCV64, PROCESSOR_ARCHITECTURE_PPC
+    };
+    SP_ALTPLATFORM_INFO Platform = { sizeof(Platform), VER_PLATFORM_WIN32_NT, 10, 0 };
+    INFCONTEXT Manufacturer, Model;
+    WCHAR Section[LINE_LEN], Id[LINE_LEN];
+    ULONG i, j;
+    HINF Inf;
+
+    if (!is_reactos())
+    {
+        skip("The INFs of Windows are for one architecture\n");
+        return;
+    }
+    for (i = 0; i < ARRAYSIZE(Infs); i++)
+    {
+        Inf = SetupOpenInfFileW(Infs[i].File, NULL, INF_STYLE_WIN4, NULL);
+        ok(Inf != INVALID_HANDLE_VALUE, "%ls does not open, error 0x%08lx\n", Infs[i].File, GetLastError());
+        if (Inf == INVALID_HANDLE_VALUE)
+            continue;
+        ok(SetupFindFirstLineW(Inf, L"Manufacturer", NULL, &Manufacturer), "%ls has no manufacturer\n", Infs[i].File);
+        for (j = 0; j < ARRAYSIZE(Architectures); j++)
+        {
+            Platform.ProcessorArchitecture = Architectures[j];
+            Id[0] = UNICODE_NULL;
+            if (SetupDiGetActualModelsSectionW(&Manufacturer, &Platform, Section, ARRAYSIZE(Section), NULL, NULL) &&
+                SetupFindFirstLineW(Inf, Section, NULL, &Model))
+                SetupGetStringFieldW(&Model, 2, Id, ARRAYSIZE(Id), NULL);
+            ok(!wcscmp(Id, Infs[i].Id), "%ls, architecture %u: got '%ls'\n", Infs[i].File, Architectures[j], Id);
+        }
+        SetupCloseInfFile(Inf);
+    }
+}
+
 static void RunPackages(PCWSTR Directory)
 {
     WCHAR Path[MAX_PATH], Copied[ARRAYSIZE(Packages)][MAX_PATH], *FileName[ARRAYSIZE(Packages)] = { NULL };
@@ -591,6 +633,7 @@ static void RunPackages(PCWSTR Directory)
         TestSelection(Directory, &Selections[i]);
         winetest_pop_context();
     }
+    TestInboxInfs();
 
     for (i = 0; i < ARRAYSIZE(Packages); i++)
     {
