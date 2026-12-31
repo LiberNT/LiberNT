@@ -9,8 +9,9 @@
  * session (learned = connect). The values are the last transport address, when one is known,
  * the time it was last seen and how it was learned, and an optional comment. The registry only:
  * the snapshot reads it back for any module (WNetEnumResource, `smbc --servers`, `net view`),
- * so a server learned in one session is listed in the next. A server not seen for a week is
- * not listed (a device that left); an entry without a LastSeen (written by hand) always is.
+ * so a server learned in one session is known in the next. Listed is what the last search found,
+ * like Windows 11 does it; an entry without a LastSeen (written by hand) always is. A server not
+ * seen for a week is forgotten (a device that left).
  * The key is the one of 64-bit programs, for 32-bit ones too: that is where the service writes.
  */
 #include <windows.h>
@@ -23,10 +24,14 @@
 #define SMBC_SERVER_VALUE_LEARNED  L"Learned"
 #define SMBC_SERVER_VALUE_COMMENT  L"Comment"
 #define SMBC_SERVER_VALUE_FOUND    L"Found"
+#define SMBC_SERVER_VALUE_SEARCH   L"Search"
+#define SMBC_SERVER_VALUE_SEARCH6  L"Search6"
 #define SMBC_SERVER_STALE_SECONDS  (7 * 86400)
 #define SMBC_SERVER_PATH_MAX       160
 #define SMBC_SERVER_KEYS_MAX       4096
 #define SMBC_SERVER_FOUND_MAX      512      /* more are not learned from the network */
+
+static ULONG g_ServersSearch;   /* the number of the last search of this process, 0 before the first */
 
 /* the time as Unix seconds */
 static ULONGLONG
@@ -85,6 +90,61 @@ SmbcServersGetString(HKEY Key, const WCHAR *Value, PWSTR Out, ULONG Chars)
     Out[Size / sizeof(WCHAR) - 1] = 0;
 }
 
+static DWORD
+SmbcServersGetNumber(HKEY Key, const WCHAR *Value)
+{
+    DWORD Number = 0, Size = sizeof(Number), Type = 0;
+
+    if (RegQueryValueExW(Key, Value, NULL, &Type, (LPBYTE)&Number, &Size) != ERROR_SUCCESS || Type != REG_DWORD ||
+        Size != sizeof(Number))
+        return 0;
+    return Number;
+}
+
+static DWORD
+SmbcServersLastSearch(VOID)
+{
+    DWORD Number;
+    HKEY Root;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, SMBC_SERVERS_KEY, 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &Root) != ERROR_SUCCESS)
+        return 0;
+    Number = max(SmbcServersGetNumber(Root, SMBC_SERVER_VALUE_SEARCH), SmbcServersGetNumber(Root, SMBC_SERVER_VALUE_SEARCH6));
+    RegCloseKey(Root);
+    return Number;
+}
+
+/* the number of the search that runs, or of the last one */
+static VOID
+SmbcServersSetSearch(HKEY Key, const WCHAR *Value)
+{
+    if (g_ServersSearch == 0)
+        g_ServersSearch = SmbcServersLastSearch();
+    RegSetValueExW(Key, Value, 0, REG_DWORD, (const BYTE *)&g_ServersSearch, sizeof(g_ServersSearch));
+}
+
+VOID
+SmbcServersSearchBegin(VOID)
+{
+    g_ServersSearch = max(g_ServersSearch, SmbcServersLastSearch()) + 1;
+}
+
+VOID
+SmbcServersSearchEnd(BOOL Asked4, BOOL Asked6)
+{
+    HKEY Root;
+
+    if ((!Asked4 && !Asked6) ||
+        RegCreateKeyExW(HKEY_LOCAL_MACHINE, SMBC_SERVERS_KEY, 0, NULL, 0, KEY_WRITE | KEY_WOW64_64KEY, NULL, &Root, NULL) !=
+        ERROR_SUCCESS)
+        return;
+    if (Asked4)
+        SmbcServersSetSearch(Root, SMBC_SERVER_VALUE_SEARCH);
+    if (Asked6)
+        SmbcServersSetSearch(Root, SMBC_SERVER_VALUE_SEARCH6);
+    RegCloseKey(Root);
+}
+
 /* one key read into an entry; FALSE when its name does not fit or it is stale */
 static BOOL
 SmbcServersRead(const WCHAR *Name, ULONGLONG Now, PSMBC_SERVER_ENTRY Entry)
@@ -105,8 +165,35 @@ SmbcServersRead(const WCHAR *Name, ULONGLONG Now, PSMBC_SERVER_ENTRY Entry)
     if (RegQueryValueExW(Key, SMBC_SERVER_VALUE_LASTSEEN, NULL, &Type, (LPBYTE)&Entry->LastSeen, &Size) != ERROR_SUCCESS ||
         Type != REG_QWORD || Size != sizeof(Entry->LastSeen))
         Entry->LastSeen = 0;
+    Entry->Search = SmbcServersGetNumber(Key, SMBC_SERVER_VALUE_SEARCH);
     RegCloseKey(Key);
     return Entry->LastSeen == 0 || Entry->LastSeen + SMBC_SERVER_STALE_SECONDS > Now;
+}
+
+VOID
+SmbcServersAnswered(const WCHAR *Address)
+{
+    WCHAR Name[SMBC_SERVER_NAME_MAX], Found[SMBC_SERVER_NAME_MAX];
+    SMBC_SERVER_ENTRY Entry;
+    DWORD Index, Length;
+    LONG Status = ERROR_SUCCESS;
+    HKEY Root, Key;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, SMBC_SERVERS_KEY, 0, KEY_READ | KEY_WOW64_64KEY, &Root) != ERROR_SUCCESS)
+        return;
+    for (Index = 0; Status != ERROR_NO_MORE_ITEMS && Index < SMBC_SERVER_KEYS_MAX; Index++)
+    {
+        Length = ARRAYSIZE(Name);
+        Status = RegEnumKeyExW(Root, Index, Name, &Length, NULL, NULL, NULL, NULL);
+        if (Status != ERROR_SUCCESS || !SmbcServersRead(Name, SmbcServersNow(), &Entry) ||
+            RegOpenKeyExW(Root, Name, 0, KEY_QUERY_VALUE | KEY_SET_VALUE | KEY_WOW64_64KEY, &Key) != ERROR_SUCCESS)
+            continue;
+        SmbcServersGetString(Key, SMBC_SERVER_VALUE_FOUND, Found, ARRAYSIZE(Found));
+        if (_wcsicmp(Entry.Address, Address) == 0 || _wcsicmp(Found, Address) == 0)
+            SmbcServersSetSearch(Key, SMBC_SERVER_VALUE_SEARCH);
+        RegCloseKey(Key);
+    }
+    RegCloseKey(Root);
 }
 
 BOOL
@@ -218,8 +305,6 @@ SmbcServersRemember(const WCHAR *Name, const WCHAR *Address, const WCHAR *Learne
         return TRUE;
     /* anybody on the network can take the name of a server, but not the place of the one that a logon reached */
     Kept = !FromLogon && Entry.Address[0] != 0 && wcscmp(Entry.Learned, L"connect") == 0;
-    if (Kept && (Address == NULL || Address[0] == 0))
-        return TRUE;
     Status = RegCreateKeyExW(HKEY_LOCAL_MACHINE, SMBC_SERVERS_KEY, 0, NULL, 0, KEY_READ | KEY_WRITE | KEY_WOW64_64KEY, NULL, &Root, NULL);
     if (Status == ERROR_SUCCESS && !SmbcServersKnown(Root, Name) && SmbcServersPrune(Root, Now) >= SMBC_SERVER_FOUND_MAX &&
         !SmbcServersEvict(Root, Now) && !FromLogon)
@@ -232,6 +317,13 @@ SmbcServersRemember(const WCHAR *Name, const WCHAR *Address, const WCHAR *Learne
         RegCloseKey(Root);
     if (Status != ERROR_SUCCESS)
         return FALSE;
+    if (!FromLogon)
+        SmbcServersSetSearch(Key, SMBC_SERVER_VALUE_SEARCH);
+    if (Kept && (Address == NULL || Address[0] == 0))
+    {
+        RegCloseKey(Key);
+        return TRUE;
+    }
     if (Kept && _wcsicmp(Entry.Address, Address) != 0)
     {
         SmbcServersSetString(Key, SMBC_SERVER_VALUE_FOUND, Address);
@@ -262,7 +354,7 @@ ULONG
 SmbcServersSnapshot(PSMBC_SERVER_ENTRY Entries, ULONG Count, PULONG Total)
 {
     HKEY Root;
-    DWORD SubKeys = 0, MaxName = 0, Index, Found = 0, Written = 0, i;
+    DWORD SubKeys = 0, MaxName = 0, Index, Found = 0, Written = 0, Known = 0, Search, Search6, i;
     PWCHAR Name;
     PSMBC_SERVER_ENTRY All;
     ULONGLONG Now = SmbcServersNow();
@@ -276,6 +368,8 @@ SmbcServersSnapshot(PSMBC_SERVER_ENTRY Entries, ULONG Count, PULONG Total)
         RegCloseKey(Root);
         return 0;
     }
+    Search = SmbcServersGetNumber(Root, SMBC_SERVER_VALUE_SEARCH);
+    Search6 = SmbcServersGetNumber(Root, SMBC_SERVER_VALUE_SEARCH6);
     if (SubKeys > SMBC_SERVER_KEYS_MAX)
         SubKeys = SMBC_SERVER_KEYS_MAX;
     All = (PSMBC_SERVER_ENTRY)calloc(SubKeys, sizeof(SMBC_SERVER_ENTRY));
@@ -286,8 +380,12 @@ SmbcServersSnapshot(PSMBC_SERVER_ENTRY Entries, ULONG Count, PULONG Total)
         {
             DWORD Length = MaxName + 1;
 
-            if (RegEnumKeyExW(Root, Index, Name, &Length, NULL, NULL, NULL, NULL) == ERROR_SUCCESS &&
-                SmbcServersRead(Name, Now, &All[Found]))
+            if (RegEnumKeyExW(Root, Index, Name, &Length, NULL, NULL, NULL, NULL) != ERROR_SUCCESS ||
+                !SmbcServersRead(Name, Now, &All[Found]))
+                continue;
+            Known++;
+            if (All[Found].LastSeen == 0 ||
+                All[Found].Search >= (wcschr(All[Found].Address, L':') != NULL ? Search6 : Search))
                 Found++;
         }
         /* those that a logon reached first, whatever else calls itself a server, and the most recently seen first */
@@ -309,6 +407,6 @@ SmbcServersSnapshot(PSMBC_SERVER_ENTRY Entries, ULONG Count, PULONG Total)
     free(Name);
     free(All);
     RegCloseKey(Root);
-    *Total = Found;
+    *Total = Known;
     return Written;
 }

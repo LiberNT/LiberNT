@@ -26,7 +26,9 @@ extern "C" {
 /* the servers the client learned: HKLM\SOFTWARE\LiberNT\SmbClient\Servers\<name>, one subkey
  * per server named by the name a UNC uses, with Address (REG_SZ), LastSeen (REG_QWORD, Unix
  * seconds), Learned (REG_SZ: how: wsd or connect), Comment (REG_SZ, optional), Found (REG_SZ,
- * optional: where a device says it is that calls itself like the server a logon reached at Address) */
+ * optional: where a device says it is that calls itself like the server a logon reached at Address),
+ * Search (REG_DWORD: the number of the last search that found it). In the key Servers itself, Search and
+ * Search6 are the numbers of the last searches that asked every network over IPv4 and over IPv6 */
 #define SMBC_SERVERS_KEY  L"SOFTWARE\\LiberNT\\SmbClient\\Servers"
 
 #define SMBC_SERVER_NAME_MAX     64
@@ -39,6 +41,7 @@ typedef struct _SMBC_SERVER_ENTRY {
     WCHAR Learned[16];                       /* how it was learned: wsd, connect */
     WCHAR Comment[SMBC_SERVER_COMMENT_MAX];  /* its description, or empty */
     ULONGLONG LastSeen;                      /* Unix seconds, 0 when unknown */
+    DWORD Search;                            /* the number of the last search that found it */
 } SMBC_SERVER_ENTRY, *PSMBC_SERVER_ENTRY;
 
 /* ---- the cache (smbc_servers.c: the registry only) ---------------------------------------------- */
@@ -49,12 +52,24 @@ typedef struct _SMBC_SERVER_ENTRY {
 BOOL
 SmbcServersRemember(const WCHAR *Name, const WCHAR *Address, const WCHAR *Learned, const WCHAR *Comment);
 
+/* a search for all the servers runs between these two: after it, only those that answered are listed, and those whose
+ * address is one of a protocol that the search did not ask every network over */
+VOID
+SmbcServersSearchBegin(VOID);
+
+VOID
+SmbcServersSearchEnd(BOOL Asked4, BOOL Asked6);
+
+/* a device answered at Address and did not say its name: the servers that are known there were found */
+VOID
+SmbcServersAnswered(const WCHAR *Address);
+
 /* another address where the network says that a server is which a logon reached at Address; FALSE when there is none */
 BOOL
 SmbcServersFound(const WCHAR *Name, WCHAR *Address, ULONG Chars);
 
-/* a snapshot of the known servers, the most recently seen first: up to Count entries are
- * written, *Total is the number known; returns the entries written */
+/* the servers that the last search found and those written by hand, the most recently seen first: up to Count entries
+ * are written, *Total is the number known; returns the entries written */
 ULONG
 SmbcServersSnapshot(PSMBC_SERVER_ENTRY Entries, ULONG Count, PULONG Total);
 

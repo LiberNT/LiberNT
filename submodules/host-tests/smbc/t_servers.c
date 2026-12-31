@@ -24,7 +24,8 @@ static PCWSTR FindAny(PCWSTR Text, PCWSTR Any)
 
 /* the registry: one key with the servers in it */
 #define ROOT ((HKEY)(ULONG_PTR)1)
-static struct { BOOL Used, HasSeen; WCHAR Name[160], Address[64], Learned[16], Found[64]; ULONGLONG Seen; } Servers[600];
+static struct { BOOL Used, HasSeen; WCHAR Name[160], Address[64], Learned[16], Found[64]; ULONGLONG Seen; DWORD Search; } Servers[600];
+static DWORD LastSearch, LastSearch6;   /* the values of the key itself */
 static ULONGLONG Seconds = 1000000;
 static BOOL Resolves;                   /* DNS or LLMNR knows every name */
 static ULONG Asked;
@@ -118,6 +119,12 @@ LONG WINAPI RegSetValueExW(HKEY Key, LPCWSTR Name, DWORD Reserved, DWORD Type, c
 {
     __typeof__(&Servers[0]) Server = (void *)Key;
 
+    if (wcscmp(Name, L"Search") == 0 || (Key == ROOT && wcscmp(Name, L"Search6") == 0))
+    {
+        HOST_CHECK(Type == REG_DWORD && Size == sizeof(DWORD));
+        memcpy(Key != ROOT ? &Server->Search : Name[6] ? &LastSearch6 : &LastSearch, Data, Size);
+        return ERROR_SUCCESS;
+    }
     if (wcscmp(Name, L"Address") == 0)
         memcpy(Server->Address, Data, Size);
     else if (wcscmp(Name, L"Learned") == 0)
@@ -135,7 +142,19 @@ LONG WINAPI RegSetValueExW(HKEY Key, LPCWSTR Name, DWORD Reserved, DWORD Type, c
 LONG WINAPI RegQueryValueExW(HKEY Key, LPCWSTR Name, LPDWORD Reserved, LPDWORD Type, LPBYTE Data, LPDWORD Size)
 {
     __typeof__(&Servers[0]) Server = (void *)Key;
-    PCWSTR Text = wcscmp(Name, L"Address") == 0 ? Server->Address : wcscmp(Name, L"Learned") == 0 ? Server->Learned :
+    DWORD Number;
+    PCWSTR Text;
+
+    if (wcscmp(Name, L"Search") == 0 || (Key == ROOT && wcscmp(Name, L"Search6") == 0))
+    {
+        if ((Number = Key != ROOT ? Server->Search : Name[6] ? LastSearch6 : LastSearch) == 0)
+            return ERROR_FILE_NOT_FOUND;
+        *Type = REG_DWORD;
+        *Size = sizeof(Number);
+        memcpy(Data, &Number, sizeof(Number));
+        return ERROR_SUCCESS;
+    }
+    Text = wcscmp(Name, L"Address") == 0 ? Server->Address : wcscmp(Name, L"Learned") == 0 ? Server->Learned :
                   wcscmp(Name, L"Found") == 0 && Server->Found[0] != 0 ? Server->Found : NULL;
 
     if (Text == NULL && (wcscmp(Name, L"LastSeen") != 0 || !Server->HasSeen))
@@ -330,6 +349,84 @@ static VOID TestMoved(VOID)
     FoundAt = NULL;
 }
 
+static BOOL Listed(PCWSTR Names, ULONG Known)
+{
+    SMBC_SERVER_ENTRY Entries[8];
+    WCHAR List[128] = L"";
+    ULONG Total, Count = SmbcServersSnapshot(Entries, ARRAYSIZE(Entries), &Total), i;
+
+    for (i = 0; i < Count; i++)
+        wcscat(wcscat(List, Entries[i].Name), L" ");
+    HOST_CHECK_MSG(wcscmp(List, Names) == 0 && Total == Known, "listed: %ls, known: %u", List, Total);
+    return Count != 0;
+}
+
+/* Windows 11 lists a server as long as a search finds it, and one that is off is still reached by its name at once later */
+static VOID TestListed(VOID)
+{
+    WCHAR Address[SMBC_SERVER_NAME_MAX];
+
+    memset(Servers, 0, sizeof(Servers));
+    SmbcServersRemember(L"opened", L"192.0.2.30", L"connect", NULL);
+    Listed(L"opened ", 1);
+    SmbcServersSearchBegin();
+    SmbcServersRemember(L"nas", L"192.0.2.10", L"wsd", NULL);
+    Seconds++;
+    SmbcServersRemember(L"pc", L"192.0.2.11", L"wsd", NULL);
+    /* the last list counts until the search is over */
+    Listed(L"opened pc nas ", 3);
+    SmbcServersSearchEnd(TRUE, FALSE);
+    Listed(L"pc nas ", 3);
+    /* a logon does not make it one that is found, and one that is found somewhere else is found */
+    Seconds++;
+    SmbcServersRemember(L"nas", L"192.0.2.10", L"connect", NULL);
+    SmbcServersRemember(L"opened", L"192.0.2.30", L"connect", NULL);
+    Listed(L"nas pc ", 3);
+    SmbcServersSearchBegin();
+    SmbcServersRemember(L"nas", L"192.0.2.77", L"wsd", NULL);
+    SmbcServersSearchEnd(TRUE, FALSE);
+    Listed(L"nas ", 3);
+    HOST_CHECK(SmbcServersAddress(L"opened", Address, ARRAYSIZE(Address), NULL) && wcscmp(Address, L"192.0.2.30") == 0);
+    HOST_CHECK(SmbcServersAddress(L"pc", Address, ARRAYSIZE(Address), NULL) && wcscmp(Address, L"192.0.2.11") == 0);
+    /* a search for one name, after the service was started again too */
+    g_ServersSearch = 0;
+    SmbcServersRemember(L"pc", L"192.0.2.11", L"wsd", NULL);
+    Listed(L"nas pc ", 3);
+    /* a search that was given up counts for nothing in the next one */
+    SmbcServersSearchBegin();
+    SmbcServersRemember(L"pc", L"192.0.2.11", L"wsd", NULL);
+    SmbcServersSearchBegin();
+    SmbcServersRemember(L"nas", NULL, L"wsd", NULL);
+    SmbcServersSearchEnd(TRUE, FALSE);
+    Listed(L"nas ", 3);
+    /* a search that could not ask changes nothing, and one over a single protocol nothing for the other one */
+    SmbcServersSearchBegin();
+    SmbcServersSearchEnd(FALSE, FALSE);
+    Listed(L"nas ", 3);
+    SmbcServersRemember(L"six", L"fe80::10%4", L"wsd", NULL);
+    Listed(L"nas six ", 4);
+    SmbcServersSearchBegin();
+    SmbcServersSearchEnd(TRUE, FALSE);
+    Listed(L"six ", 4);
+    SmbcServersSearchBegin();
+    SmbcServersRemember(L"nas", L"192.0.2.10", L"wsd", NULL);
+    SmbcServersSearchEnd(FALSE, TRUE);
+    Listed(L"nas ", 4);
+    /* they answered, and their names could not be read this time: at the address of the logon, and at the other one */
+    SmbcServersRemember(L"nas", L"192.0.2.77", L"wsd", NULL);
+    SmbcServersSearchBegin();
+    SmbcServersAnswered(L"192.0.2.77");
+    SmbcServersAnswered(L"FE80::10%4");
+    SmbcServersAnswered(L"192.0.2.99");
+    SmbcServersSearchEnd(TRUE, TRUE);
+    Listed(L"nas six ", 4);
+    /* somebody wrote this one */
+    Servers[Slot(L"opened")].HasSeen = FALSE;
+    SmbcServersSearchBegin();
+    SmbcServersSearchEnd(TRUE, TRUE);
+    Listed(L"opened ", 4);
+}
+
 int main(void)
 {
     WCHAR Plain[SMBC_SERVER_NAME_MAX];
@@ -397,5 +494,6 @@ int main(void)
     HOST_CHECK(SmbcServersSnapshot(&Entry, 1, &Total) == 0 && Total == 0);
     TestCrowd();
     TestMoved();
+    TestListed();
     return HOST_CHECK_DONE();
 }

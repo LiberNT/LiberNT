@@ -37,6 +37,11 @@
 #define SMBC_WSD_CONNECT_MS     3000
 #define SMBC_WSD_HTTP_MS        4000
 #define SMBC_WSD_NEXT_MS        1000     /* for the first try of an address, when the device may have another one */
+#define SMBC_WSD_REPEATS        2        /* SOAP-over-UDP 1.1, appendix A: how often a multicast goes out again, */
+#define SMBC_WSD_HOST_REPEATS   1        /* and what goes to one host, */
+#define SMBC_WSD_REPEAT_MIN_MS  50       /* the first time after a while between these two, */
+#define SMBC_WSD_REPEAT_MAX_MS  250
+#define SMBC_WSD_REPEAT_TOP_MS  500      /* and then after twice as long, but no longer than this */
 #define SMBC_WSD_TARGETS_MAX    32
 #define SMBC_WSD_LINKS_MAX      64
 #define SMBC_WSD_PACKET_SIZE    8192     /* a SOAP-over-UDP datagram is at most 64 KB; a ProbeMatches is far smaller */
@@ -69,6 +74,7 @@ C_ASSERT(SMBC_WSD_TARGETS_MAX <= FD_SETSIZE);
 
 static LONG g_WsdStopped;   /* the service ends: a search that runs ends early */
 static SMBC_DISCOVERY_REPORT g_WsdReport;   /* of the search that runs, or of the last one */
+static BOOL g_WsdAsked4, g_WsdAsked6;       /* it asked every network over that protocol, and heard every answer */
 
 static ULONGLONG
 SmbcWsdNow(void)
@@ -416,47 +422,89 @@ SmbcWsdOpenTargets(const SMBC_WSD_TARGET *Targets, size_t Count, SOCKET *Sockets
     }
 }
 
-/* a Resolve for Endpoint, or a Probe without one, to the targets of the protocol; the number of those it went out to */
-static ULONG
+/* a question that goes out more than once, because nobody says that it was lost */
+typedef struct _SMBC_WSD_REPEAT {
+    ULONG Round;                 /* how often it was sent again */
+    ULONG DelayMs;
+    ULONGLONG At;
+} SMBC_WSD_REPEAT, *PSMBC_WSD_REPEAT;
+
+static void
+SmbcWsdRepeatStart(PSMBC_WSD_REPEAT Repeat, const unsigned char Random[16])
+{
+    Repeat->Round = 0;
+    Repeat->DelayMs = SMBC_WSD_REPEAT_MIN_MS +
+                      (Random[0] | Random[1] << 8) % (SMBC_WSD_REPEAT_MAX_MS - SMBC_WSD_REPEAT_MIN_MS + 1);
+    Repeat->At = SmbcWsdNow() + Repeat->DelayMs;
+}
+
+static BOOL
+SmbcWsdRepeatDue(PSMBC_WSD_REPEAT Repeat)
+{
+    if (Repeat->Round == SMBC_WSD_REPEATS || SmbcWsdNow() < Repeat->At)
+        return FALSE;
+    Repeat->Round++;
+    Repeat->DelayMs = min(Repeat->DelayMs * 2, SMBC_WSD_REPEAT_TOP_MS);
+    Repeat->At = SmbcWsdNow() + Repeat->DelayMs;
+    return TRUE;
+}
+
+/* a Resolve for Endpoint, or a Probe without one, to the targets of the protocol, for the first time or in a later Round
+ * with the same IDs. Errors has 0 for each target that it went out to in any round */
+static void
 SmbcWsdSendTargets(const SOCKET *Sockets, int Family, const SMBC_WSD_TARGET *Targets, size_t Count,
-                   const char *MessageId, const char *Endpoint)
+                   const char *MessageId, const char *Endpoint, ULONG Round, int *Errors)
 {
     char Envelope[SMBC_WSD_ENVELOPE_SIZE], Own[SMBC_WSD_MESSAGE_ID_SIZE];
     int Length;
-    ULONG Sent = 0;
     size_t i;
 
     for (i = 0; i < Count; i++)
     {
-        if (Targets[i].Address.ss_family != Family || Sockets[i] == INVALID_SOCKET)
+        if (Targets[i].Address.ss_family != Family || Sockets[i] == INVALID_SOCKET ||
+            (Targets[i].Configured && Round > SMBC_WSD_HOST_REPEATS))
             continue;
         SmbcWsdQuestionId(MessageId, (unsigned int)i, Own);
         Length = Endpoint != NULL ? SmbcWsdBuildResolve(Envelope, sizeof(Envelope), Own, Endpoint)
                                   : SmbcWsdBuildProbe(Envelope, sizeof(Envelope), Own);
         assert(Length > 0);
         if (sendto(Sockets[i], Envelope, Length, 0, (const struct sockaddr *)&Targets[i].Address, Targets[i].Length) > 0)
-        {
-            Sent++;
-            continue;
-        }
-        SmbcLog("smbc: wsd: question %lu did not go out over %s: %d\n", (ULONG)i, Family == AF_INET ? "IPv4" : "IPv6",
-                WSAGetLastError());
+            Errors[i] = 0;
+        else if (Errors[i] != 0)
+            Errors[i] = WSAGetLastError();
     }
-    return Sent;
 }
 
-/* a Resolve for every match that came without its address, over the protocol that it answered on */
-static void
-SmbcWsdAskAddresses(const SOCKET *Sockets, int Family, const SMBC_WSD_TARGET *Targets, size_t Count, PSMBC_WSD_PROBE Probe)
+static int
+SmbcWsdMatchFamily(const SMBC_WSD_MATCH *Match)
 {
+    return strchr(Match->Sender, ':') != NULL ? AF_INET6 : AF_INET;
+}
+
+/* a Resolve for every match that came without its address, over the protocol that it answered on, and the ones that went
+ * out before once more when it is time. Repeats has one entry for each match */
+static void
+SmbcWsdAskAddresses(const SOCKET *Sockets, const SMBC_WSD_TARGET *Targets, size_t Count, PSMBC_WSD_PROBE Probe,
+                    PSMBC_WSD_REPEAT Repeats)
+{
+    int Errors[SMBC_WSD_TARGETS_MAX] = { 0 };
     PSMBC_WSD_MATCH Match;
     unsigned char Uuid[16];
+    size_t i;
 
     while ((Match = SmbcWsdProbeUnresolved(Probe)) != NULL)
     {
         SmbcWsdUuid(Uuid);
         SmbcWsdMessageId(Uuid, Match->ResolveId);
-        SmbcWsdSendTargets(Sockets, Family, Targets, Count, Match->ResolveId, Match->Endpoint);
+        SmbcWsdRepeatStart(&Repeats[Match - Probe->Matches], Uuid);
+        SmbcWsdSendTargets(Sockets, SmbcWsdMatchFamily(Match), Targets, Count, Match->ResolveId, Match->Endpoint, 0, Errors);
+    }
+    for (i = 0; i < Probe->Count; i++)
+    {
+        Match = &Probe->Matches[i];
+        if (Match->ResolveId[0] && !Match->XAddrs[0] && SmbcWsdRepeatDue(&Repeats[i]))
+            SmbcWsdSendTargets(Sockets, SmbcWsdMatchFamily(Match), Targets, Count, Match->ResolveId, Match->Endpoint,
+                               Repeats[i].Round, Errors);
     }
 }
 
@@ -585,6 +633,50 @@ SmbcWsdReceive(SOCKET Sock, const SMBC_WSD_NETWORK *Network, PSMBC_WSD_PROBE Pro
     }
 }
 
+/* the devices that answered and whose names could not be read are there all the same: the servers that are known at their
+ * addresses */
+static void
+SmbcWsdAnswered(const SMBC_WSD_PROBE *Probe)
+{
+    WCHAR Address[SMBC_WSD_SENDER_SIZE];
+    size_t i;
+
+    for (i = 0; i < Probe->Count; i++)
+        if (!SmbcWsdProbeNamed(Probe, &Probe->Matches[i]) &&
+            MultiByteToWideChar(CP_UTF8, 0, Probe->Matches[i].Sender, -1, Address, ARRAYSIZE(Address)) > 0)
+            SmbcServersAnswered(Address);
+}
+
+/* the targets that the Probe never went out to, and whether each protocol asked all of its own */
+static ULONG
+SmbcWsdUnsent(const SMBC_WSD_TARGET *Targets, size_t Count, const int *Errors)
+{
+    ULONG Unsent = 0;
+    size_t i;
+
+    for (i = 0; i < Count; i++)
+    {
+        BOOL Six = Targets[i].Address.ss_family == AF_INET6;
+
+        if (Six)
+            g_WsdAsked6 = TRUE;
+        else
+            g_WsdAsked4 = TRUE;
+        if (Errors[i] == 0)
+            continue;
+        SmbcLog("smbc: wsd: question %lu did not go out over %s: %d\n", (ULONG)i, Six ? "IPv6" : "IPv4", Errors[i]);
+        Unsent++;
+    }
+    for (i = 0; i < Count; i++)
+    {
+        if (Errors[i] != 0 && Targets[i].Address.ss_family == AF_INET6)
+            g_WsdAsked6 = FALSE;
+        else if (Errors[i] != 0)
+            g_WsdAsked4 = FALSE;
+    }
+    return Unsent;
+}
+
 /* a device whose names were read; TRUE when no other one is wanted */
 typedef BOOL (*SMBC_WSD_FOUND)(const SMBC_WSD_DEVICE *Device, void *Context);
 
@@ -634,13 +726,15 @@ SmbcDiscoveryCycle(const SMBC_WSD_NETWORK *Network, ULONG WindowMs, ULONGLONG En
     char MessageId[SMBC_WSD_MESSAGE_ID_SIZE];
     unsigned char Uuid[16];
     ULONGLONG WindowEnd, Asked;
-    ULONG Sent;
+    SMBC_WSD_REPEAT Repeat, Repeats[SMBC_WSD_MATCHES_MAX] = { { 0 } };
     SOCKET Sockets[SMBC_WSD_TARGETS_MAX];
+    int Errors[SMBC_WSD_TARGETS_MAX];
     int FoundCount = 0;
-    BOOL Over = FALSE;
+    BOOL Over = FALSE, Deaf = FALSE;
     size_t i;
 
     memset(&g_WsdReport, 0, sizeof(g_WsdReport));
+    g_WsdAsked4 = g_WsdAsked6 = FALSE;
     if (Count == 0)
         return 0;
     SmbcWsdUuid(Uuid);
@@ -649,17 +743,10 @@ SmbcDiscoveryCycle(const SMBC_WSD_NETWORK *Network, ULONG WindowMs, ULONGLONG En
     assert(Count <= SMBC_WSD_TARGETS_MAX);
     Probe.Questions = (unsigned int)Count;
     SmbcWsdOpenTargets(Targets, Count, Sockets);
-    Sent = SmbcWsdSendTargets(Sockets, AF_INET, Targets, Count, MessageId, NULL) +
-           SmbcWsdSendTargets(Sockets, AF_INET6, Targets, Count, MessageId, NULL);
-    assert(Sent <= Count);
-    g_WsdReport.Questions = Sent;
-    g_WsdReport.Unsent = (ULONG)Count - Sent;
-    if (Sent == 0)
-    {
-        for (i = 0; i < Count; i++)
-            SmbcWsdClose(Sockets[i]);
-        return -1;
-    }
+    memset(Errors, 0xff, sizeof(Errors));
+    SmbcWsdSendTargets(Sockets, AF_INET, Targets, Count, MessageId, NULL, 0, Errors);
+    SmbcWsdSendTargets(Sockets, AF_INET6, Targets, Count, MessageId, NULL, 0, Errors);
+    SmbcWsdRepeatStart(&Repeat, Uuid);
     /* the window */
     WindowEnd = min(End, SmbcWsdNow() + WindowMs);
     while (!Over && SmbcWsdWanted(WindowEnd))
@@ -668,6 +755,12 @@ SmbcDiscoveryCycle(const SMBC_WSD_NETWORK *Network, ULONG WindowMs, ULONGLONG En
         struct timeval Timeout;
         int N = 0, Ready;
 
+        if (SmbcWsdRepeatDue(&Repeat))
+        {
+            SmbcWsdSendTargets(Sockets, AF_INET, Targets, Count, MessageId, NULL, Repeat.Round, Errors);
+            SmbcWsdSendTargets(Sockets, AF_INET6, Targets, Count, MessageId, NULL, Repeat.Round, Errors);
+        }
+        SmbcWsdAskAddresses(Sockets, Targets, Count, &Probe, Repeats);
         FD_ZERO(&ReadFds);
         for (i = 0; i < Count; i++)
         {
@@ -681,13 +774,16 @@ SmbcDiscoveryCycle(const SMBC_WSD_NETWORK *Network, ULONG WindowMs, ULONGLONG En
         if (Ready == 0)
             continue;
         if (Ready < 0)
+        {
+            Deaf = TRUE;
             break;
+        }
         for (i = 0; i < Count; i++)
         {
             if (Sockets[i] == INVALID_SOCKET || !FD_ISSET(Sockets[i], &ReadFds))
                 continue;
             SmbcWsdReceive(Sockets[i], Network, &Probe, Packet, sizeof(Packet));
-            SmbcWsdAskAddresses(Sockets, Targets[i].Address.ss_family, Targets, Count, &Probe);
+            SmbcWsdAskAddresses(Sockets, Targets, Count, &Probe, Repeats);
         }
         if (Early)
         {
@@ -702,6 +798,13 @@ SmbcDiscoveryCycle(const SMBC_WSD_NETWORK *Network, ULONG WindowMs, ULONGLONG En
     SmbcWsdProbeEnd(&Probe);
     if (!Over)
         SmbcWsdResolve(&Probe, End, Found, Context, &FoundCount);
+    g_WsdReport.Unsent = SmbcWsdUnsent(Targets, Count, Errors);
+    g_WsdReport.Questions = (ULONG)Count - g_WsdReport.Unsent;
+    if (g_WsdReport.Questions == 0)
+        return -1;
+    if (Deaf || Probe.Full)
+        g_WsdAsked4 = g_WsdAsked6 = FALSE;
+    SmbcWsdAnswered(&Probe);
     g_WsdReport.Devices = (ULONG)FoundCount;
     g_WsdReport.Nameless = SmbcWsdProbeNameless(&Probe);
     return FoundCount;
@@ -971,6 +1074,8 @@ SmbcDiscoveryRun(PCWSTR Name)
     SMBC_WSD_SEARCH Search = { Name, FALSE };
     int Found;
 
+    if (Name == NULL)
+        SmbcServersSearchBegin();
     SmbcWsdNetwork(&Network);
     if (Network.Count == 0)
     {
@@ -1001,6 +1106,7 @@ SmbcDiscoveryRun(PCWSTR Name)
     }
     else
     {
+        SmbcServersSearchEnd(g_WsdAsked4, g_WsdAsked6);
         g_WsdSearched = TRUE;
         g_WsdLast = SmbcWsdNow();
     }

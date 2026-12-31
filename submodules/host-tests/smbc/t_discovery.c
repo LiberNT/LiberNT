@@ -57,7 +57,12 @@ typedef struct _NETWORK_DEVICE {
 static ULONGLONG Clock;
 static int OpenSockets, Unreachable, Deaf;
 static PCSTR Dead;    /* no computer of this network can be connected to */
-static BOOL NoSend;
+static BOOL NoSend, NoSelect;
+static ULONGLONG SendAt;     /* nothing goes out before */
+/* the questions by their MessageID; everybody answers one once, when it was not among the first Lost ones */
+static struct { char Id[SMBC_WSD_MESSAGE_ID_SIZE]; ULONG Times, Host; ULONGLONG At; } Heard[160];
+static ULONG HeardCount, Lost;
+static BOOL Prompt;          /* nothing else holds the search up */
 static ULONGLONG AwakeAt;    /* nobody can be connected to before */
 static char Logged[4096];
 static struct { char Text[4096], Sender[64]; int Family; ULONGLONG At; SOCKET To; } Datagram[96];
@@ -210,7 +215,7 @@ SOCKET WSAAPI socket(int Family, int Type, int Protocol)
     UNREFERENCED_PARAMETER(Protocol);
     OpenSockets++;
     if (Type != SOCK_DGRAM) return HTTP_SOCKET;
-    if (OpenSockets == 1) ProbingCount = 0;
+    if (OpenSockets == 1) ProbingCount = HeardCount = 0;
     HOST_CHECK(ProbingCount < ARRAYSIZE(Probing));
     memset(&Probing[ProbingCount], 0, sizeof(Probing[0]));
     Probing[ProbingCount].Family = Family;
@@ -272,6 +277,7 @@ int WSAAPI select(int Count, fd_set *Read, fd_set *Write, fd_set *Except, const 
 
     UNREFERENCED_PARAMETER(Count);
     UNREFERENCED_PARAMETER(Except);
+    if (NoSelect && Write == NULL && Read->fd_array[0] != HTTP_SOCKET) return SOCKET_ERROR;
     if (Write != NULL)
         Ready = !Unreachable && !Deaf && Clock >= AwakeAt;
     else if (Read->fd_array[0] != HTTP_SOCKET)
@@ -300,6 +306,30 @@ static void MessageIdOf(const char *Envelope, char *Id)
 }
 
 static ULONG Probes;
+
+/* how often this one was sent. A question goes out again after 50 to 250 ms and then after twice that, up to 500 ms */
+static ULONG Hear(PCSTR Id, ULONG Host)
+{
+    ULONG i, Late;
+
+    for (i = 0; i < HeardCount && strcmp(Heard[i].Id, Id) != 0; i++)
+        ;
+    if (i == HeardCount)
+    {
+        HOST_CHECK(HeardCount < ARRAYSIZE(Heard));
+        strcpy(Heard[HeardCount].Id, Id);
+        Heard[HeardCount].Times = 0;
+        Heard[HeardCount++].Host = Host;
+    }
+    else
+    {
+        Late = (ULONG)(Clock - Heard[i].At);
+        HOST_CHECK_MSG(Late >= 50 * Heard[i].Times && (!Prompt || Late <= 250 * Heard[i].Times + SMBC_WSD_SLICE_MS),
+                       "sent again after %u ms", Late);
+    }
+    Heard[i].At = Clock;
+    return ++Heard[i].Times;
+}
 
 static void TypeOf(const char *Envelope, char Type[64])
 {
@@ -396,10 +426,11 @@ int WSAAPI sendto(SOCKET Socket, const char *Buffer, int Length, int Flags, cons
     Source4 = Probing[Socket - PROBE_SOCKET].Bound != 0 ? Probing[Socket - PROBE_SOCKET].Bound : 0xC0000202;
     HOST_CHECK(Probing[Socket - PROBE_SOCKET].Bound == 0 || Probing[Socket - PROBE_SOCKET].Bound == Probing[Socket - PROBE_SOCKET].Interface);
     HOST_CHECK(((const struct sockaddr_in *)To)->sin_port == htons(SMBC_WSD_PORT_WIRE));
-    if (NoSend && To->sa_family == AF_INET6) return SOCKET_ERROR;
+    if ((NoSend && To->sa_family == AF_INET6) || Clock < SendAt) return SOCKET_ERROR;
     memcpy(Probe, Buffer, Length);
     Probe[Length] = 0;
     MessageIdOf(Probe, Id);
+    if (Hear(Id, To->sa_family == AF_INET ? ((const struct sockaddr_in *)To)->sin_addr.s_addr : 0) != Lost + 1) return Length;
     if (Devices != NULL)
     {
         AskDevices(Probe, Id, To->sa_family);
@@ -785,6 +816,22 @@ int WINAPI MultiByteToWideChar(UINT CodePage, DWORD Flags, LPCSTR Text, int Text
     return Length;
 }
 
+static ULONG Begun, Ended;
+static BOOL Asked4, Asked6;
+static char Answered[4096];
+
+VOID SmbcServersSearchBegin(VOID) { HOST_CHECK(Probes == 0); Begun++; }
+VOID SmbcServersSearchEnd(BOOL Four, BOOL Six) { Ended++; Asked4 = Four; Asked6 = Six; }
+VOID SmbcServersAnswered(const WCHAR *Address)
+{
+    size_t Used = strlen(Answered);
+
+    HOST_CHECK(Used + wcslen(Address) + 2 <= sizeof(Answered));
+    while (*Address != 0)
+        Answered[Used++] = (char)*Address++;
+    strcpy(Answered + Used, ";");
+}
+
 BOOL SmbcServersRemember(const WCHAR *Name, const WCHAR *Address, const WCHAR *Learned, const WCHAR *Comment)
 {
     HOST_CHECK(wcscmp(Learned, L"wsd") == 0);
@@ -907,7 +954,7 @@ static int CycleOf(const NETWORK_DEVICE *List, ULONG Count, BOOL First)
     Mute = FALSE;
     Clock = 1000;
     FirstDatagram = LastDatagram = 0;
-    Found[0] = 0;
+    Found[0] = Answered[0] = 0;
     Result = SmbcDiscoveryCycle(&Network, 2000, Clock + 7000, First, First ? CollectFirst : Collect, Found);
     HOST_CHECK(OpenSockets == 0);
     Devices = NULL;
@@ -1114,6 +1161,67 @@ static void TestSlow(void)
     AwakeAt = 0;
 }
 
+/* a datagram that is lost, or a card that is not ready at once, hides nobody */
+static void TestLost(void)
+{
+    static const NETWORK_DEVICE Wsdd[] = { WSDD("21") };
+    static const NETWORK_DEVICE Silent[] = { { "urn:uuid:" UUID_OF("21"), "192.0.2.21", AF_INET, TRUE, NULL, NULL } };
+    ULONG i;
+
+    Prompt = TRUE;
+    for (Lost = 0; Lost < 4; Lost++)
+        HOST_CHECK_MSG(CycleOf(Wsdd, 1, FALSE) == (Lost < 3), "%u datagrams of each question were lost: %s", Lost, Found);
+    Lost = 1;
+    HOST_CHECK(CycleOf(Wsdd, 1, TRUE) == 1 && Clock <= 1000 + SMBC_WSD_FIND_WINDOW_MS);
+    Lost = 0;
+    CycleOf(Silent, 1, FALSE);
+    HOST_CHECK(HeardCount > 3);
+    for (i = 0; i < HeardCount; i++)
+        HOST_CHECK_MSG(Heard[i].Times == 3, "question %u was sent %u times", i, Heard[i].Times);
+    HOST_CHECK(strcmp(Answered, "192.0.2.21;") == 0);
+    Configured = "203.0.113.5";
+    CycleOf(Silent, 1, FALSE);
+    for (i = 0; i < HeardCount; i++)
+        HOST_CHECK(Heard[i].Times == (Heard[i].Host == htonl(0xCB007105) ? 2 : 3));
+    Configured = NULL;
+    Prompt = FALSE;
+    SendAt = 1000 + 50;
+    HOST_CHECK(CycleOf(Wsdd, 1, FALSE) == 1 && g_WsdReport.Unsent == 0 && g_WsdAsked4 && g_WsdAsked6);
+    SendAt = 1000 + 7000;
+    HOST_CHECK(CycleOf(Wsdd, 1, FALSE) == -1 && !g_WsdAsked4 && !g_WsdAsked6);
+    SendAt = 0;
+}
+
+/* what a search can say about those that it did not find */
+static void TestWhole(void)
+{
+    static const NETWORK_DEVICE Wsdd[] = { WSDD("21") };
+    static char Names[40][64], Senders[40][16], Places[40][80];
+    NETWORK_DEVICE Many[40];
+    ULONG i;
+
+    HOST_CHECK(CycleOf(Wsdd, 1, FALSE) == 1 && g_WsdAsked4 && g_WsdAsked6 && Answered[0] == 0);
+    NoSend = TRUE;
+    HOST_CHECK(CycleOf(Wsdd, 1, FALSE) == 1 && g_WsdAsked4 && !g_WsdAsked6);
+    NoSend = FALSE;
+    NoSelect = TRUE;
+    HOST_CHECK(CycleOf(Wsdd, 1, FALSE) == 0 && !g_WsdAsked4 && !g_WsdAsked6);
+    NoSelect = FALSE;
+    /* it is there, and does not say its name */
+    Dead = "192.0.2.";
+    HOST_CHECK(CycleOf(Wsdd, 1, FALSE) == 0 && g_WsdAsked4 && strcmp(Answered, "192.0.2.21;") == 0);
+    Dead = NULL;
+    for (i = 0; i < 40; i++)
+    {
+        snprintf(Names[i], sizeof(Names[i]), "urn:uuid:00000000-0000-4000-8000-0000000002%02u", i);
+        snprintf(Senders[i], sizeof(Senders[i]), "192.0.2.%u", 100 + i);
+        snprintf(Places[i], sizeof(Places[i]), "http://%s:5357/00000000-0000-4000-8000-0000000002%02u", Senders[i], i);
+        Many[i] = (NETWORK_DEVICE){ Names[i], Senders[i], AF_INET, TRUE, Places[i], NULL };
+    }
+    HOST_CHECK(CycleOf(Many, SMBC_WSD_MATCHES_MAX, FALSE) == SMBC_WSD_MATCHES_MAX && g_WsdAsked4 && g_WsdAsked6);
+    HOST_CHECK(CycleOf(Many, SMBC_WSD_MATCHES_MAX + 1, FALSE) == SMBC_WSD_MATCHES_MAX && !g_WsdAsked4 && !g_WsdAsked6);
+}
+
 /* one address cannot take the places of all the others */
 static void TestCrowd(void)
 {
@@ -1303,9 +1411,16 @@ static void TestSearch(void)
     Mute = TRUE;
     NoNetwork = TRUE;
     HOST_CHECK(Search(100000, FALSE) == 0);
+    /* the list stays as it is when nobody was asked */
+    HOST_CHECK(Begun == 1 && Ended == 0);
     /* the network is there now, and nothing was found out before */
     NoNetwork = FALSE;
     HOST_CHECK(Search(100001, TRUE) == 1);
+    HOST_CHECK(Begun == 2 && Ended == 1 && Asked4 && !Asked6);
+    SendAt = Clock + SMBC_WSD_FRESH_MS + 600000;
+    HOST_CHECK(Search(Clock + SMBC_WSD_FRESH_MS, FALSE) == 0 && Begun == 3 && Ended == 1);
+    SendAt = 0;
+    HOST_CHECK(Search(Clock, FALSE) == 1);
     HOST_CHECK(Search(Clock, FALSE) == 0);
     HOST_CHECK(Search(Clock + SMBC_WSD_FRESH_MS - 1, TRUE) == 0);
     HOST_CHECK(Search(Clock + 1, TRUE) == 1);
@@ -1316,6 +1431,16 @@ static void TestSearch(void)
     Remembered[0] = 0;
     HOST_CHECK(Search(Clock, FALSE) == 1);
     HOST_CHECK(wcscmp(Remembered, L"NAS-TWO|192.0.2.7|-") == 0);
+    /* the list stays as it is when a search is given up */
+    Mute = TRUE;
+    Begun = Ended = 0;
+    OverAt = Clock + SMBC_WSD_FRESH_MS + 300;
+    HOST_CHECK(Search(Clock + SMBC_WSD_FRESH_MS, FALSE) == 1 && Begun == 1 && Ended == 0);
+    CallOver = FALSE;
+    OverAt = 0;
+    Mute = FALSE;
+    HOST_CHECK(Search(Clock, FALSE) == 1 && Begun == 2 && Ended == 1);
+    Begun = Ended = 0;
     TestFind();
     SmbcDiscoveryStop();
     HOST_CHECK(Search(Clock + SMBC_WSD_FRESH_MS, FALSE) == 0);
@@ -1337,6 +1462,8 @@ int main(void)
     TestAddresses();
     TestReport();
     TestSlow();
+    TestLost();
+    TestWhole();
     TestNetwork();
     TestRemember();
     TestSearch();

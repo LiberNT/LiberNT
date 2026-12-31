@@ -576,6 +576,7 @@ typedef struct _SMBC_WSD_PROBE {
     unsigned int Questions;                              /* the targets, each with an ID of its own (SmbcWsdQuestionId) */
     SMBC_WSD_MATCH Matches[SMBC_WSD_MATCHES_MAX];
     size_t Count;
+    int Full;                                            /* an answer found no place any more */
 } SMBC_WSD_PROBE, *PSMBC_WSD_PROBE;
 
 static inline void
@@ -830,6 +831,8 @@ SmbcWsdProbeFeed(SMBC_WSD_PROBE *Probe, const char *Sender, const char *Packet, 
                 break;
             Same++;
         }
+        if (i == SMBC_WSD_MATCHES_MAX)
+            Probe->Full = 1;
         if (i == SMBC_WSD_MATCHES_MAX || (i == Probe->Count && Same == SMBC_WSD_SENDER_MAX) ||
             (i < Probe->Count && (Probe->Matches[i].XAddrs[0] || !Match.XAddrs[0])))
             continue;
