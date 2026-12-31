@@ -19,6 +19,7 @@ typedef struct _START_CASE
 {
     CHANGE_TIME Time;
     RECT Before, After;
+    SIZE Primary;
 } START_CASE;
 
 static ULONG BackdropPixels[MaxSide * MaxSide];
@@ -117,8 +118,10 @@ int WINAPI GetSystemMetrics(int Index)
 {
     switch (Index)
     {
-        case SM_CXSCREEN: case SM_CXVIRTUALSCREEN: return Desktop.right - Desktop.left;
-        case SM_CYSCREEN: case SM_CYVIRTUALSCREEN: return Desktop.bottom - Desktop.top;
+        case SM_CXSCREEN: return Case->Primary.cx ? Case->Primary.cx : Desktop.right - Desktop.left;
+        case SM_CYSCREEN: return Case->Primary.cy ? Case->Primary.cy : Desktop.bottom - Desktop.top;
+        case SM_CXVIRTUALSCREEN: return Desktop.right - Desktop.left;
+        case SM_CYVIRTUALSCREEN: return Desktop.bottom - Desktop.top;
         case SM_XVIRTUALSCREEN: return Desktop.left;
         case SM_YVIRTUALSCREEN: return Desktop.top;
     }
@@ -193,7 +196,11 @@ int main(void)
         {WhilePrepared, {0, 0, 64, 48}, {0, 0, 128, 48}},
         {WhilePrepared, {0, 0, 128, 40}, {-64, 0, 64, 40}},
         {WhileAttached, {0, 0, 128, 40}, {0, 0, 64, 48}},
-        {WhileStarted, {0, 0, 128, 40}, {0, 0, 64, 48}}};
+        {WhileStarted, {0, 0, 128, 40}, {0, 0, 64, 48}},
+        /* The second display leaves the desktop, and the first one keeps its size */
+        {NoChange, {0, 0, 128, 40}, {0, 0, 128, 40}, {64, 40}},
+        {WhilePrepared, {0, 0, 128, 40}, {0, 0, 64, 40}, {64, 40}},
+        {WhileStarted, {0, 0, 128, 40}, {0, 0, 64, 40}, {64, 40}}};
     ULONG i;
 
     for (i = 0; i < RTL_NUMBER_OF(Cases); i++)

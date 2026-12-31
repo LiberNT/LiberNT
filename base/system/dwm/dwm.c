@@ -1230,6 +1230,9 @@ DwmComposeLoop(HANDLE hStopEvent)
         vh = (primH > 0) ? primH : 600;
         g_originX = g_originY = 0;
     }
+    /* A frame reports the size of the whole desktop, and is compared with these. */
+    primW = vw;
+    primH = vh;
 
     if (!DwmCreateSurfaces(hdcScreen, vw, vh))
     {
