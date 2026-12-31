@@ -6,6 +6,7 @@
  */
 
 #include "vhdmp.h"
+#include <ndk/obfuncs.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -626,25 +627,11 @@ VhdmpSecureDevice(
     _In_ PDEVICE_OBJECT Device,
     _In_ PSECURITY_DESCRIPTOR Sd)
 {
-    BOOLEAN Present, Defaulted;
-    HANDLE Handle;
-    PACL Acl;
-    NTSTATUS Status;
-
     PAGED_CODE();
     ASSERT(RtlValidSecurityDescriptor(Sd));
 
-    /* TODO: apply the mandatory label of the descriptor */
-    if (!NT_SUCCESS(RtlGetDaclSecurityDescriptor(Sd, &Present, &Acl, &Defaulted)) || !Present)
-        return STATUS_SUCCESS;
-    Status = ObOpenObjectByPointer(Device, OBJ_KERNEL_HANDLE, NULL, WRITE_DAC, NULL, KernelMode, &Handle);
-    if (!NT_SUCCESS(Status))
-        return Status;
-
     /* The device keeps the owner every device has, whoever the descriptor names */
-    Status = ZwSetSecurityObject(Handle, DACL_SECURITY_INFORMATION, Sd);
-    ZwClose(Handle);
-    return Status;
+    return ObSetSecurityObjectByPointer(Device, DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION, Sd);
 }
 
 static
@@ -659,12 +646,13 @@ VhdmpVolumeSd(
     PAGED_CODE();
 
     *Result = NULL;
-    if (Input->Flags & VHDMP_ATTACH_NON_PNP)
-        return STATUS_SUCCESS;
     if (!Input->SecurityDescriptorLength)
     {
         if (Input->Flags & VHDMP_ATTACH_NO_SECURITY_DESCRIPTOR)
-            return Image->DeviceId == VHDMP_DEVICE_ISO ? VhdmpCdRomSd(Result) : STATUS_SUCCESS;
+        {
+            return (Image->DeviceId == VHDMP_DEVICE_ISO && !(Input->Flags & VHDMP_ATTACH_NON_PNP)) ? VhdmpCdRomSd(Result)
+                                                                                                   : STATUS_SUCCESS;
+        }
         return VhdmpDefaultVolumeSd(Image->FileObject, Result);
     }
     Copy = ExAllocatePoolWithTag(PagedPool, Input->SecurityDescriptorLength, TAG_VHDMP);
@@ -790,24 +778,21 @@ VhdmpAttach(
     Disk->DeviceNumber = MAXULONG;
     VhdmpImageReference(Image);
     Disk->Image = Image;
-    if (!NonPnp)
-    {
-        Status = VhdmpVolumeSd(Image, Input, &Disk->VolumeSd);
-        if (!NT_SUCCESS(Status))
-            DPRINT1("vhdmp: no security for the volumes of LUN %lu: 0x%08lx\n", Lun, Status);
-        if (!Disk->IsDisk && Disk->VolumeSd)
-        {
-            Status = VhdmpSecureDevice(Pdo, Disk->VolumeSd);
-            if (!NT_SUCCESS(Status))
-                DPRINT1("vhdmp: cannot secure the device of LUN %lu: 0x%08lx\n", Lun, Status);
-        }
-    }
     KeInitializeSpinLock(&Disk->QueueLock);
     InitializeListHead(&Disk->Queue);
     KeInitializeEvent(&Disk->QueueEvent, SynchronizationEvent, FALSE);
     KeInitializeEvent(&Disk->RemovedEvent, NotificationEvent, FALSE);
 
-    Status = VhdmpCopyString(&Disk->DosPath, &Handle->DosPath);
+    Status = VhdmpVolumeSd(Image, Input, &Disk->VolumeSd);
+    if (!NT_SUCCESS(Status) && !Input->SecurityDescriptorLength)
+    {
+        DPRINT1("vhdmp: no security for the volumes of LUN %lu: 0x%08lx\n", Lun, Status);
+        Status = STATUS_SUCCESS;
+    }
+    if (NT_SUCCESS(Status) && Disk->VolumeSd && (NonPnp || !Disk->IsDisk))
+        Status = VhdmpSecureDevice(Pdo, Disk->VolumeSd);
+    if (NT_SUCCESS(Status))
+        Status = VhdmpCopyString(&Disk->DosPath, &Handle->DosPath);
     if (NT_SUCCESS(Status))
         Status = VhdmpCopyString(&Disk->HostVolume, &Handle->HostVolume);
     if (NT_SUCCESS(Status))
@@ -1729,18 +1714,25 @@ VhdmpCheckCreate(
     _In_ PIRP Irp)
 {
     PIO_SECURITY_CONTEXT Context = IoGetCurrentIrpStackLocation(Irp)->Parameters.Create.SecurityContext;
+    PSECURITY_DESCRIPTOR Sd;
     ACCESS_MASK Granted;
-    NTSTATUS Status = STATUS_SUCCESS;
-    BOOLEAN Allowed;
+    NTSTATUS Status;
+    BOOLEAN Allowed, Allocated;
 
     PAGED_CODE();
 
     if (Disk->IsDisk || !Disk->VolumeSd || Irp->RequestorMode == KernelMode || !Context || !Context->AccessState)
         return STATUS_SUCCESS;
+
+    /* The device has an owner and mapped rights, the descriptor that was asked for may lack both */
+    Status = ObGetObjectSecurity(Disk->Common.Self, &Sd, &Allocated);
+    if (!NT_SUCCESS(Status))
+        return Status;
     SeLockSubjectContext(&Context->AccessState->SubjectSecurityContext);
-    Allowed = SeAccessCheck(Disk->VolumeSd, &Context->AccessState->SubjectSecurityContext, TRUE, Context->DesiredAccess, 0,
+    Allowed = SeAccessCheck(Sd, &Context->AccessState->SubjectSecurityContext, TRUE, Context->DesiredAccess, 0,
                             NULL, IoGetFileObjectGenericMapping(), UserMode, &Granted, &Status);
     SeUnlockSubjectContext(&Context->AccessState->SubjectSecurityContext);
+    ObReleaseObjectSecurity(Sd, Allocated);
     return Allowed ? STATUS_SUCCESS : Status;
 }
 
@@ -2225,7 +2217,6 @@ VhdmpVolumeWorker(
     BOOLEAN NoLetter = FALSE, IsCdRom, Found, Pending;
     ULONG DiskNumber, Length, Try;
     LARGE_INTEGER Delay;
-    HANDLE Handle;
     NTSTATUS Status;
 
     UNREFERENCED_PARAMETER(DeviceObject);
@@ -2271,17 +2262,7 @@ VhdmpVolumeWorker(
         }
         if (Sd)
         {
-            OBJECT_ATTRIBUTES Attributes;
-            IO_STATUS_BLOCK Iosb;
-
-            InitializeObjectAttributes(&Attributes, &Work->Link, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
-            Status = ZwOpenFile(&Handle, WRITE_DAC | SYNCHRONIZE, &Attributes, &Iosb,
-                                FILE_SHARE_READ | FILE_SHARE_WRITE, 0);
-            if (NT_SUCCESS(Status))
-            {
-                Status = ZwSetSecurityObject(Handle, DACL_SECURITY_INFORMATION, Sd);
-                ZwClose(Handle);
-            }
+            Status = VhdmpSecureDevice(FileObject->DeviceObject, Sd);
             if (!NT_SUCCESS(Status))
                 DPRINT1("vhdmp: cannot secure %wZ: 0x%08lx\n", &Work->Link, Status);
             ExFreePoolWithTag(Sd, TAG_VHDMP);
