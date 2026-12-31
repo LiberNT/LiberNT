@@ -515,8 +515,6 @@ USBHI_GetUsbDescriptors(IN PVOID BusContext,
                                       ConfigDescBuffer,
                                       ConfigDescBufferLen);
 
-    USBPORT_DumpingDeviceDescriptor((PUSB_DEVICE_DESCRIPTOR)DeviceDescBuffer);
-
     return Status;
 }
 
@@ -639,8 +637,6 @@ USBHI_QueryDeviceInformation(IN PVOID BusContext,
     RtlCopyMemory(&DeviceInfo->DeviceDescriptor,
                   &DeviceHandle->DeviceDescriptor,
                   sizeof(USB_DEVICE_DESCRIPTOR));
-
-    USBPORT_DumpingDeviceDescriptor(&DeviceInfo->DeviceDescriptor);
 
     if (DeviceHandle->DeviceSpeed == UsbFullSpeed ||
         DeviceHandle->DeviceSpeed == UsbLowSpeed)

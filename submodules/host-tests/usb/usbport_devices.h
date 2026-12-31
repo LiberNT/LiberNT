@@ -8,8 +8,6 @@
 #pragma once
 
 #include "usbport_fixture.h"
-#define ExAllocatePoolWithTag(Type, Size, Tag) USBPORT_AllocPoolWithTagDbg(Type, Size, Tag, __FILE__, __LINE__)
-#define ExFreePoolWithTag(P, Tag) USBPORT_FreePoolWithTagDbg(P, Tag, __FILE__, __LINE__)
 #include "drivers/usb/usbport/streams.c"
 #include "drivers/usb/usbport/devhandle.c"
 #include "drivers/usb/usbport/restore.c"
@@ -19,8 +17,6 @@
 #include "drivers/usb/usbport/bos.c"
 #include "drivers/usb/usbport/newdevice.c"
 #include "drivers/usb/usbport/usb2.c"
-#undef ExAllocatePoolWithTag
-#undef ExFreePoolWithTag
 
 #define MAX_SUBMITTED 16
 #define MAX_PIPES     4
@@ -181,7 +177,7 @@ static VOID Serve(VOID)
 PMDL NTAPI IoAllocateMdl(PVOID VirtualAddress, ULONG Length, BOOLEAN SecondaryBuffer, BOOLEAN ChargeQuota, PIRP Irp)
 {
     SIZE_T Size = sizeof(MDL) + ADDRESS_AND_SIZE_TO_SPAN_PAGES(VirtualAddress, Length) * sizeof(PFN_NUMBER);
-    PMDL Mdl = USBPORT_AllocPoolWithTagDbg(NonPagedPool, Size, USB_PORT_TAG, __FILE__, __LINE__);
+    PMDL Mdl = ExAllocatePoolWithTag(NonPagedPool, Size, USB_PORT_TAG);
 
     if (!Mdl)
         return NULL;
@@ -194,7 +190,7 @@ PMDL NTAPI IoAllocateMdl(PVOID VirtualAddress, ULONG Length, BOOLEAN SecondaryBu
 
 VOID NTAPI IoFreeMdl(PMDL Mdl)
 {
-    USBPORT_FreePoolWithTagDbg(Mdl, USB_PORT_TAG, __FILE__, __LINE__);
+    ExFreePoolWithTag(Mdl, USB_PORT_TAG);
 }
 
 /* The controller sees the memory as it is */
@@ -320,7 +316,7 @@ static PUSBPORT_DEVICE_HANDLE Attach(PUSBPORT_DEVICE_HANDLE Hub, USHORT Port, UL
     PUSBPORT_DEVICE_HANDLE Device, TtHub;
     USHORT TtPort = Port;
 
-    Device = USBPORT_AllocPoolWithTagDbg(NonPagedPool, sizeof(*Device), USB_PORT_TAG, __FILE__, __LINE__);
+    Device = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Device), USB_PORT_TAG);
     InitDevice(Device, Speed, USBPORT_AllocateUsbAddress(&Fdo));
     InitializeListHead(&Device->TtList);
     Device->HubDeviceHandle = Hub;
@@ -351,14 +347,14 @@ static PUSBPORT_INTERFACE_HANDLE AddInterface(PUSBPORT_DEVICE_HANDLE Device, UCH
 
     if (!Config)
     {
-        Config = USBPORT_AllocPoolWithTagDbg(NonPagedPool, sizeof(*Config) + sizeof(USB_CONFIGURATION_DESCRIPTOR), USB_PORT_TAG, __FILE__, __LINE__);
+        Config = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Config) + sizeof(USB_CONFIGURATION_DESCRIPTOR), USB_PORT_TAG);
         InitializeListHead(&Config->InterfaceHandleList);
         Config->ConfigurationDescriptor = (PUSB_CONFIGURATION_DESCRIPTOR)(Config + 1);
         memset(Config + 1, 0, sizeof(USB_CONFIGURATION_DESCRIPTOR));
         Config->ConfigurationDescriptor->bConfigurationValue = 5;
         Device->ConfigHandle = Config;
     }
-    Handle = USBPORT_AllocPoolWithTagDbg(NonPagedPool, sizeof(*Handle) + MAX_PIPES * sizeof(USBPORT_PIPE_HANDLE), USB_PORT_TAG, __FILE__, __LINE__);
+    Handle = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Handle) + MAX_PIPES * sizeof(USBPORT_PIPE_HANDLE), USB_PORT_TAG);
     memset(Handle, 0, sizeof(*Handle) + MAX_PIPES * sizeof(USBPORT_PIPE_HANDLE));
     Handle->HasAlternates = Setting != 0;
     Handle->InterfaceDescriptor.bInterfaceNumber = Number;

@@ -35,23 +35,6 @@ VOID NTAPI USBPORT_FreeBandwidth(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_EN
 NTSTATUS NTAPI USBPORT_USBDStatusToNtStatus(_Inout_opt_ PURB Urb, _In_ USBD_STATUS USBDStatus);
 VOID NTAPI USBPORT_CompleteTransfer(_In_ PUSBPORT_TRANSFER Transfer, _In_ USBD_STATUS TransferStatus);
 
-/* debug.c */
-ULONG USBPORT_DbgPrint(_In_ PVOID MiniPortExtension, _In_ ULONG Level, _In_ PCH Format, ...);
-ULONG NTAPI USBPORT_TestDebugBreak(_In_ PVOID MiniPortExtension);
-ULONG NTAPI USBPORT_AssertFailure(
-    _In_ PVOID MiniPortExtension, _In_ PVOID FailedAssertion, _In_ PVOID FileName, _In_ ULONG LineNumber,
-    _In_opt_ PCHAR Message);
-VOID NTAPI USBPORT_BugCheck(_In_ PVOID MiniPortExtension);
-ULONG NTAPI USBPORT_LogEntry(
-    _In_ PVOID MiniPortExtension, _In_ ULONG DriverTag, _In_ ULONG EnumTag, _In_ ULONG P1, _In_ ULONG P2, _In_ ULONG P3);
-VOID NTAPI USBPORT_DumpingDeviceDescriptor(_In_ PUSB_DEVICE_DESCRIPTOR DeviceDescriptor);
-VOID NTAPI USBPORT_DumpingCapabilities(_In_ PDEVICE_CAPABILITIES Capabilities);
-VOID NTAPI USBPORT_DumpingSetupPacket(_In_ PUSB_DEFAULT_PIPE_SETUP_PACKET SetupPacket);
-VOID NTAPI USBPORT_DumpingURB(_In_ PURB Urb);
-VOID NTAPI USBPORT_DumpingIDs(_In_ PVOID Buffer);
-VOID NTAPI USBPORT_DumpingEndpointProperties(_In_ PUSBPORT_ENDPOINT_PROPERTIES EndpointProperties);
-VOID NTAPI USBPORT_DumpingTtEndpoint(_In_ PUSB2_TT_ENDPOINT TtEndpoint);
-
 /* setup.c */
 NTSTATUS NTAPI USBPORT_SendSetupPacket(
     _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle, _In_ PDEVICE_OBJECT FdoDevice, _In_ PUSB_DEFAULT_PIPE_SETUP_PACKET SetupPacket,
@@ -264,6 +247,14 @@ MPSTATUS NTAPI USBPORT_ReadWriteConfigSpace(
 LONGLONG USBPORT_GetDueTime(_In_ ULONG Milliseconds);
 NTSTATUS NTAPI USBPORT_Wait(_In_ PVOID MiniPortExtension, _In_ ULONG Milliseconds);
 ULONG NTAPI USBPORT_InvalidateEndpoint(_In_ PVOID MiniPortExtension, _In_opt_ PVOID MiniPortEndpoint);
+ULONG USBPORT_DbgPrint(_In_ PVOID MiniPortExtension, _In_ ULONG Level, _In_ PCH Format, ...);
+ULONG NTAPI USBPORT_TestDebugBreak(_In_ PVOID MiniPortExtension);
+ULONG NTAPI USBPORT_AssertFailure(
+    _In_ PVOID MiniPortExtension, _In_ PVOID FailedAssertion, _In_ PVOID FileName, _In_ ULONG LineNumber,
+    _In_opt_ PCHAR Message);
+VOID NTAPI USBPORT_BugCheck(_In_ PVOID MiniPortExtension);
+ULONG NTAPI USBPORT_LogEntry(
+    _In_ PVOID MiniPortExtension, _In_ ULONG DriverTag, _In_ ULONG EnumTag, _In_ ULONG P1, _In_ ULONG P2, _In_ ULONG P3);
 
 /* streams.c */
 VOID NTAPI USBPORT_ClosePipe(

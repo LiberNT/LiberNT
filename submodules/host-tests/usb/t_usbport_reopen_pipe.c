@@ -135,7 +135,7 @@ static VOID TestNotReopened(ULONG MiniportFlags, MPSTATUS Answer, BOOLEAN NoBuff
                                  !Endpoint->EndpointProperties.BufferLength), "%s: the freed buffer is still known", Name);
 
     /* A transfer sent meanwhile ends */
-    Transfer = USBPORT_AllocPoolWithTagDbg(NonPagedPool, sizeof(*Transfer) + sizeof(Miniport) * 8, USB_PORT_TAG, __FILE__, __LINE__);
+    Transfer = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Transfer) + sizeof(Miniport) * 8, USB_PORT_TAG);
     memset(Transfer, 0, sizeof(*Transfer));
     Transfer->PortTransferLength = sizeof(*Transfer);
     USBPORT_InitializeMiniportTransfer(Transfer);

@@ -9,7 +9,6 @@
 #include "drivers/usb/usbport/async.c"
 #include "drivers/usb/usbport/miniport.c"
 #include "drivers/usb/usbport/services.c"
-#include "drivers/usb/usbport/debug.c"
 #include <hostrt.h>
 #include <setjmp.h>
 #include <stdlib.h>

@@ -11,7 +11,6 @@ list(APPEND SOURCE
     companion.c
     complete.c
     config.c
-    debug.c
     devhandle.c
     dispatch.c
     done.c

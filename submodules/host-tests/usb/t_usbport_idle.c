@@ -37,7 +37,7 @@ VOID NTAPI ExQueueWorkItem(PWORK_QUEUE_ITEM WorkItem, WORK_QUEUE_TYPE QueueType)
 
 PIO_WORKITEM NTAPI IoAllocateWorkItem(PDEVICE_OBJECT DeviceObject)
 {
-    PIO_WORKITEM WorkItem = USBPORT_AllocPoolWithTagDbg(NonPagedPool, IoSizeofWorkItem(), USB_PORT_TAG, __FILE__, __LINE__);
+    PIO_WORKITEM WorkItem = ExAllocatePoolWithTag(NonPagedPool, IoSizeofWorkItem(), USB_PORT_TAG);
 
     HOST_CHECK(DeviceObject == &Fdo);
     if (WorkItem)
@@ -47,7 +47,7 @@ PIO_WORKITEM NTAPI IoAllocateWorkItem(PDEVICE_OBJECT DeviceObject)
 
 VOID NTAPI IoFreeWorkItem(PIO_WORKITEM IoWorkItem)
 {
-    USBPORT_FreePoolWithTagDbg(IoWorkItem, USB_PORT_TAG, __FILE__, __LINE__);
+    ExFreePoolWithTag(IoWorkItem, USB_PORT_TAG);
 }
 
 VOID FASTCALL IofCompleteRequest(PIRP Irp, CCHAR PriorityBoost)

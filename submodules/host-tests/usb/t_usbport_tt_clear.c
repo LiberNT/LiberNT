@@ -38,7 +38,7 @@ static VOID (*RundownHook)(BOOLEAN IsLast);
 
 PIO_WORKITEM NTAPI IoAllocateWorkItem(PDEVICE_OBJECT DeviceObject)
 {
-    PWORK Work = USBPORT_AllocPoolWithTagDbg(NonPagedPool, sizeof(*Work), USB_PORT_TAG, __FILE__, __LINE__);
+    PWORK Work = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Work), USB_PORT_TAG);
 
     if (!Work)
         return NULL;
@@ -52,7 +52,7 @@ VOID NTAPI IoFreeWorkItem(PIO_WORKITEM IoWorkItem)
 {
     HOST_CHECK_MSG(!((PWORK)IoWorkItem)->IsQueued, "a queued work item is freed");
     WorkItems--;
-    USBPORT_FreePoolWithTagDbg(IoWorkItem, USB_PORT_TAG, __FILE__, __LINE__);
+    ExFreePoolWithTag(IoWorkItem, USB_PORT_TAG);
 }
 
 VOID NTAPI IoQueueWorkItem(PIO_WORKITEM IoWorkItem, PIO_WORKITEM_ROUTINE WorkerRoutine, WORK_QUEUE_TYPE QueueType, PVOID Context)

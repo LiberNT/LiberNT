@@ -26,7 +26,6 @@
 #include "drivers/usb/usbport/worker.c"
 #include <hostrt.h>
 #include <stdlib.h>
-#undef ExFreePoolWithTag
 
 static USBPORT_DEVICE_EXTENSION Extension;
 static PUSBPORT_ENDPOINT Busy;
@@ -77,13 +76,6 @@ VOID NTAPI ExFreePoolWithTag(PVOID Block, ULONG Tag)
 {
     Deletions++;
 }
-
-#if DBG
-VOID USBPORT_FreePoolWithTagDbg(PVOID P, ULONG Tag, PCSTR File, ULONG Line)
-{
-    ExFreePoolWithTag(P, Tag);
-}
-#endif
 
 static VOID InitEndpoint(PUSBPORT_ENDPOINT Endpoint, PDEVICE_OBJECT Fdo)
 {

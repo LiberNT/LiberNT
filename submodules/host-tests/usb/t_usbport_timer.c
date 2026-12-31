@@ -106,8 +106,8 @@ static PUSBPORT_TRANSFER Prepare(VOID)
     InitDevice(&Device, UsbFullSpeed, 1);
     InitPipe(&Pipe, USB_ENDPOINT_TYPE_CONTROL, 0, 64, 0);
     Endpoint = OpenEndpointOf(&Device, &Pipe);
-    Transfer = USBPORT_AllocPoolWithTagDbg(NonPagedPool, sizeof(*Transfer) + sizeof(USBPORT_MINIPORT_TRANSFER_HEADER) + MINIPORT_TRANSFER_SIZE,
-                                           USB_PORT_TAG, __FILE__, __LINE__);
+    Transfer = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Transfer) + sizeof(USBPORT_MINIPORT_TRANSFER_HEADER) + MINIPORT_TRANSFER_SIZE,
+                                           USB_PORT_TAG);
     memset(Transfer, 0, sizeof(*Transfer));
     Transfer->PortTransferLength = sizeof(*Transfer);
     USBPORT_InitializeMiniportTransfer(Transfer);
@@ -238,7 +238,7 @@ static VOID TestTransfer(ULONG Flags, BOOLEAN HasIrp, BOOLEAN IsPending, ULONG T
         HOST_CHECK_MSG(Transfer->Flags == (Flags | Added), "%s: has the flags %x", Name, (unsigned)Transfer->Flags);
         HOST_CHECK_MSG(!Endpoint->WorkerLink.Flink == !Added && Signals == !!Added, "%s: is visited", Name);
         RemoveEntryList(&Transfer->TransferLink);
-        USBPORT_FreePoolWithTagDbg(Transfer, USB_PORT_TAG, __FILE__, __LINE__);
+        ExFreePoolWithTag(Transfer, USB_PORT_TAG);
     }
 }
 

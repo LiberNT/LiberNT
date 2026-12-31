@@ -22,7 +22,6 @@
 #include "usbport_endpoint.h"
 #include "drivers/usb/usbport/pnp.c"
 #include "drivers/usb/usbport/power.c"
-#include "drivers/usb/usbport/debug.c"
 #include <hostrt.h>
 
 typedef struct

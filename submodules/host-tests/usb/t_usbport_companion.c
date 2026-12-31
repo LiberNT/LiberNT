@@ -371,7 +371,7 @@ static VOID TestCallbackData(VOID)
     PUSBPORT_ROOT_HUB_CALLBACK_DATA Data;
 
     Start(FALSE);
-    Data = USBPORT_AllocPoolWithTagDbg(NonPagedPool, sizeof(*Data), USB_PORT_TAG, __FILE__, __LINE__);
+    Data = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Data), USB_PORT_TAG);
     Data->RefCount = 1;
     USBPORT_ReferenceRootHubCallbackData(Data);
     USBPORT_DereferenceRootHubCallbackData(Data);
@@ -469,7 +469,7 @@ static VOID TestList(VOID)
             HOST_CHECK_MSG(List->Objects[i] == (Mode & 2 ? &Devices[Order[i]] : &Pdos[Order[i]]), "mode %u: place %u is wrong",
                            (unsigned)Mode, (unsigned)i);
         if (List)
-            USBPORT_FreePoolWithTagDbg(List, USB_PORT_TAG, __FILE__, __LINE__);
+            ExFreePoolWithTag(List, USB_PORT_TAG);
         HOST_CHECK(!PoolBlocks);
         References = 0;
     }

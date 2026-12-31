@@ -6,13 +6,9 @@
  */
 
 #include "usbport_devices.h"
-#define ExAllocatePoolWithTag(Type, Size, Tag) USBPORT_AllocPoolWithTagDbg(Type, Size, Tag, __FILE__, __LINE__)
-#define ExFreePoolWithTag(P, Tag) USBPORT_FreePoolWithTagDbg(P, Tag, __FILE__, __LINE__)
 #include "drivers/usb/usbport/rhrequest.c"
 #include "drivers/usb/usbport/rhstatus.c"
 #include "drivers/usb/usbport/roothub.c"
-#undef ExAllocatePoolWithTag
-#undef ExFreePoolWithTag
 
 #define COMPANIONS 3
 #define MAX_PORTS  255
@@ -324,7 +320,7 @@ static VOID CloseHub(const char *Name)
     if (StatusPipe.Endpoint)
         USBPORT_ClosePipe(Root, &Fdo, &StatusPipe);
     HOST_CHECK(USBPORT_RemoveDevice(&Fdo, Root, 0) == STATUS_SUCCESS);
-    USBPORT_FreePoolWithTagDbg(RootHub.RootHubDescriptors, USB_PORT_TAG, __FILE__, __LINE__);
+    ExFreePoolWithTag(RootHub.RootHubDescriptors, USB_PORT_TAG);
     RootHub.RootHubDescriptors = NULL;
     for (i = 0; i < 5; i++)
         USBPORT_WorkerThreadHandler(&Fdo);

@@ -11,8 +11,6 @@
 #include "drivers/usb/usbport/ttclear.c"
 #include <hostrt.h>
 #include <pseh/pseh2.h>
-#undef ExAllocatePoolWithTag
-#undef ExFreePoolWithTag
 
 #define STREAMS 4
 
@@ -25,16 +23,6 @@ static PUSBPORT_ENDPOINT Endpoint;
 static USBD_STREAM_INFORMATION Streams[STREAMS];
 static ULONG Signals, RemovedState, Waits;
 static LIST_ENTRY Pending;
-
-PVOID NTAPI USBPORT_AllocPoolWithTagDbg(POOL_TYPE PoolType, SIZE_T NumberOfBytes, ULONG Tag, PCSTR File, ULONG Line)
-{
-    return ExAllocatePoolWithTag(PoolType, NumberOfBytes, Tag);
-}
-
-VOID NTAPI USBPORT_FreePoolWithTagDbg(PVOID P, ULONG Tag, PCSTR File, ULONG Line)
-{
-    ExFreePoolWithTag(P, Tag);
-}
 
 VOID NTAPI USBPORT_DetachDumpEndpoint(PUSBPORT_DUMP_CONTEXT Context, PUSBPORT_ENDPOINT DumpEndpoint) { }
 VOID NTAPI USBPORT_SignalWorkerThread(PDEVICE_OBJECT FdoDevice) { Signals++; }

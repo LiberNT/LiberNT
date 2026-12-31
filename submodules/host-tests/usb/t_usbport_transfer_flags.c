@@ -33,12 +33,12 @@ static PUSBPORT_TRANSFER Transfer = &Buffer.Transfer;
 static USBPORT_ENDPOINT Endpoint;
 static DEVICE_OBJECT Fdo;
 
-PVOID USBPORT_AllocPoolWithTagDbg(POOL_TYPE PoolType, SIZE_T NumberOfBytes, ULONG Tag, PCSTR File, ULONG Line)
+PVOID NTAPI ExAllocatePoolWithTag(POOL_TYPE PoolType, SIZE_T NumberOfBytes, ULONG Tag)
 {
     return malloc(NumberOfBytes);
 }
 
-VOID USBPORT_FreePoolWithTagDbg(PVOID P, ULONG Tag, PCSTR File, ULONG Line)
+VOID NTAPI ExFreePoolWithTag(PVOID P, ULONG Tag)
 {
     free(P);
 }

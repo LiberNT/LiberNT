@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     The registry, the PCI configuration space, waiting and endpoint visits as a USB miniport gets them
+ * PURPOSE:     The registry, the PCI configuration space, waiting, endpoint visits and debugging as a USB miniport gets them
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -9,8 +9,8 @@
 #include "drivers/usb/usbport/async.c"
 #include "drivers/usb/usbport/miniport.c"
 #include "drivers/usb/usbport/services.c"
-#include "drivers/usb/usbport/debug.c"
 #include <hostrt.h>
+#include <setjmp.h>
 #include <string.h>
 
 #define KEY_HANDLE (HANDLE)(ULONG_PTR)0x1234
@@ -287,6 +287,71 @@ static VOID TestVisits(VOID)
     HOST_CHECK(Visits == 2 && !VisitedEndpoint && VisitType == INVALIDATE_ENDPOINT_ONLY);
 }
 
+/* A debugger is there */
+static BOOLEAN IsEnabled = TRUE, IsMissing = FALSE;
+BOOLEAN *KdDebuggerEnabled = &IsEnabled, *KdDebuggerNotPresent = &IsMissing;
+
+static jmp_buf Stopped;
+static ULONG StopCode, Prints, Breaks;
+static ULONG_PTR StopValues[4];
+
+DECLSPEC_NORETURN VOID NTAPI KeBugCheckEx(ULONG Code, ULONG_PTR P1, ULONG_PTR P2, ULONG_PTR P3, ULONG_PTR P4)
+{
+    StopCode = Code;
+    StopValues[0] = P1;
+    StopValues[1] = P2;
+    StopValues[2] = P3;
+    StopValues[3] = P4;
+    longjmp(Stopped, 1);
+}
+
+ULONG NTAPI vDbgPrintExWithPrefix(PCCH Prefix, ULONG ComponentId, ULONG Level, PCCH Format, va_list Arguments)
+{
+    Prints++;
+    return 0;
+}
+
+VOID NTAPI DbgBreakPoint(VOID)
+{
+    Breaks++;
+}
+
+VOID NTAPI RtlAssert(PVOID FailedAssertion, PVOID FileName, ULONG LineNumber, PCHAR Message)
+{
+}
+
+static VOID CheckStop(ULONG_PTR First, ULONG_PTR Second, ULONG_PTR Third, ULONG_PTR Fourth, const char *Name)
+{
+    HOST_CHECK_MSG(StopCode == BUGCODE_USB_DRIVER && StopValues[0] == First && StopValues[1] == Second && StopValues[2] == Third && StopValues[3] == Fourth,
+                   "%s: bug check 0x%x (0x%lx, 0x%lx, 0x%lx, 0x%lx)", Name, (unsigned)StopCode, (unsigned long)StopValues[0],
+                   (unsigned long)StopValues[1], (unsigned long)StopValues[2], (unsigned long)StopValues[3]);
+    StopCode = 0;
+    memset(StopValues, 0, sizeof(StopValues));
+}
+
+static VOID TestDebugging(VOID)
+{
+    static CHAR Assertion[] = "Ring->Enqueue", File[] = "ring.c", Message[] = "the ring is full";
+
+    HOST_CHECK(!USBPORT_DbgPrint(Controller.Miniport, 0, "%s %u", File, 7u) && !USBPORT_DbgPrint(Controller.Miniport, 0, NULL));
+    HOST_CHECK(!USBPORT_TestDebugBreak(Controller.Miniport));
+    HOST_CHECK_MSG(!Prints && !Breaks, "a miniport prints %u times and stops %u times", (unsigned)Prints, (unsigned)Breaks);
+    HOST_CHECK(!USBPORT_LogEntry(Controller.Miniport, 'ICHE', 'tset', 1, 2, 3));
+
+    if (!setjmp(Stopped))
+        USBPORT_AssertFailure(Controller.Miniport, Assertion, File, 12, Message);
+    CheckStop(7, 0, (ULONG_PTR)Message, (ULONG_PTR)File, "an assertion of the miniport");
+    if (!setjmp(Stopped))
+        USBPORT_AssertFailure(Controller.Miniport, Assertion, File, 12, NULL);
+    CheckStop(7, 0, 0, (ULONG_PTR)File, "an assertion without a message");
+
+    Controller.Extension.VendorID = 0x8086;
+    Controller.Extension.DeviceID = 0x9D2F;
+    if (!setjmp(Stopped))
+        USBPORT_BugCheck(Controller.Miniport);
+    CheckStop(3, 0x80869D2F, 0, 0, "a miniport that cannot go on");
+}
+
 int main(void)
 {
     Fdo.DeviceExtension = &Controller.Extension;
@@ -300,5 +365,6 @@ int main(void)
     TestConfigSpace();
     TestWait();
     TestVisits();
+    TestDebugging();
     return HOST_CHECK_DONE();
 }
