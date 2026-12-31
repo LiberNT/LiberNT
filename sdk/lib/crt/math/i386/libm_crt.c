@@ -46,6 +46,8 @@ double __cdecl x87_hw_sin(double x);
 double __cdecl x87_hw_cos(double x);
 double __cdecl x87_hw_tan(double x);
 int __cdecl x87_rc_nearest(void);
+void __cdecl x87_raise_invalid(void);
+void __cdecl x87_raise_inexact(void);
 
 static __inline uint64_t x87_double_bits(double Value)
 {
@@ -62,31 +64,6 @@ static __inline int x87_is_nan_bits(uint64_t Bits)
 static __inline int x87_is_signaling_nan_bits(uint64_t Bits)
 {
     return x87_is_nan_bits(Bits) && (Bits & 0x0008000000000000ULL) == 0;
-}
-
-static void x87_raise_invalid(void)
-{
-    static const volatile double Zero = 0.0;
-    __asm__ __volatile__(
-        "fldl %0\n\t"
-        "fldl %0\n\t"
-        "fdivp %%st, %%st(1)\n\t"
-        "fstp %%st(0)"
-        :
-        : "m" (Zero)
-        : "memory");
-}
-
-static void x87_raise_inexact(void)
-{
-    __asm__ __volatile__(
-        "fldpi\n\t"
-        "fld1\n\t"
-        "faddp %%st, %%st(1)\n\t"
-        "fstp %%st(0)"
-        :
-        :
-        : "memory");
 }
 
 double __cdecl acos(double x)
