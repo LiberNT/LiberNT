@@ -17,13 +17,27 @@ typedef HRESULT (WINAPI *PFN_XAUDIO2_CREATE)(IXAudio2 **, UINT32, UINT32);
 
 START_TEST(CreateVoice)
 {
-    WAVEFORMATEX Format = { WAVE_FORMAT_PCM, 0, 44100, 176400, 4, 16, 0 };
+    static const struct
+    {
+        WORD Channels;
+        HRESULT Result;
+    } Sources[] =
+    {
+        { 0, XAUDIO2_E_INVALID_CALL },
+        { 1, S_OK },
+        { 2, S_OK },
+        { XAUDIO2_MAX_AUDIO_CHANNELS, S_OK },
+        { XAUDIO2_MAX_AUDIO_CHANNELS + 1, XAUDIO2_E_INVALID_CALL },
+        { 1000, XAUDIO2_E_INVALID_CALL },
+    };
+    WAVEFORMATEX Format = { WAVE_FORMAT_PCM, 2, 44100, 176400, 4, 16, 0 };
     PFN_XAUDIO2_CREATE pXAudio2Create;
     IXAudio2MasteringVoice *Mastering;
     IXAudio2SourceVoice *Source;
     IXAudio2 *Engine = NULL;
     HMODULE Module;
     HRESULT hr;
+    ULONG i;
 
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
     Module = LoadLibraryW(L"xaudio2_9.dll");
@@ -59,7 +73,22 @@ START_TEST(CreateVoice)
     {
         ok_hex(hr, S_OK);
         ok(Mastering != NULL && Mastering != UNTOUCHED, "The voice is %p\n", Mastering);
-        if (SUCCEEDED(hr))
+        for (i = 0; i < _countof(Sources); i++)
+        {
+            Format.nChannels = Sources[i].Channels;
+            Format.nBlockAlign = Format.nChannels * sizeof(SHORT);
+            Format.nAvgBytesPerSec = Format.nSamplesPerSec * Format.nBlockAlign;
+            Source = UNTOUCHED;
+            hr = IXAudio2_CreateSourceVoice(Engine, &Source, &Format, 0, 1.0f, NULL, NULL, NULL);
+            ok(hr == Sources[i].Result, "%u channels: 0x%lx\n", Sources[i].Channels, hr);
+            if (FAILED(Sources[i].Result))
+                ok(Source == UNTOUCHED, "%u channels: The voice is %p\n", Sources[i].Channels, Source);
+            else
+                ok(Source && Source != UNTOUCHED, "%u channels: The voice is %p\n", Sources[i].Channels, Source);
+            if (Source && Source != UNTOUCHED)
+                IXAudio2SourceVoice_DestroyVoice(Source);
+        }
+        if (Mastering && Mastering != UNTOUCHED)
             IXAudio2MasteringVoice_DestroyVoice(Mastering);
     }
 
