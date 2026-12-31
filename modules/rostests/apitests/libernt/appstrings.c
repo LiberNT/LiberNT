@@ -62,6 +62,14 @@ typedef struct _EXPECTED_CONTROL
 
 static const EXPECTED_CONTROL ExpectedControls[] =
 {
+    { L"regedit.exe", 2019, CAPTION_ID, 0, L"\x30ea\x30bd\x30fc\x30b9\x4e00\x89a7" },
+    { L"regedit.exe", 2019, 2021, 0, L"\x8868\x793a(&S)..." },
+    { L"regedit.exe", 2022, STATIC_ID, 4, L"\x30c7\x30d0\x30a4\x30b9\x56fa\x6709\x306e\x30c7\x30fc\x30bf:" },
+    { L"regedit.exe", 2022, STATIC_ID, 5, L"\x5171\x6709\x30c7\x30a3\x30b9\x30dd\x30b8\x30b7\x30e7\x30f3" },
+    { L"regedit.exe", 2022, STATIC_ID, 6, L"\x30a4\x30f3\x30bf\x30fc\x30d5\x30a7\x30a4\x30b9\x306e\x7a2e\x985e:" },
+    { L"regedit.exe", 2022, 2028, 0, L"\x672a\x5b9a\x7fa9" },
+    { L"regedit.exe", 2022, 2030, 0, L"\x6392\x4ed6\x30c7\x30d0\x30a4\x30b9" },
+    { L"regedit.exe", 2022, 2031, 0, L"\x6392\x4ed6\x30c9\x30e9\x30a4\x30d0\x30fc" },
     { L"regedit.exe", 2037, CAPTION_ID, 0, L"\x8981\x4ef6\x4e00\x89a7" },
     { L"regedit.exe", 2043, STATIC_ID, 2, L"\x914d\x7f6e:" },
     { L"regedit.exe", 2043, STATIC_ID, 5, L"\x5171\x6709\x30c7\x30a3\x30b9\x30dd\x30b8\x30b7\x30e7\x30f3:" },
