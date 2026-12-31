@@ -123,5 +123,5 @@ if(DEFINED FROM AND NOT FROM STREQUAL "")
 endif()
 
 file(WRITE "${OUTPUT}.tmp" "${Result}")
-file(COPY_FILE "${OUTPUT}.tmp" "${OUTPUT}" ONLY_IF_DIFFERENT)
+configure_file("${OUTPUT}.tmp" "${OUTPUT}" COPYONLY)
 file(REMOVE "${OUTPUT}.tmp")
