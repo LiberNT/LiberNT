@@ -2,6 +2,8 @@
 extern const BOOLEAN NtfsCachedReadsEnabled;
 extern ULONG NtfsMaxCachedRecords;
 
+#define NTFS_METADATA_MOVE_RETRIES 2
+
 struct _FCB;
 
 BOOLEAN
@@ -296,7 +298,7 @@ NtfsApplyPendingArchive(_In_ struct _VolumeContextBlock* VolCB,
 
 NTSTATUS
 NtfsCommitFileRange(_In_ struct _VolumeContextBlock* VolCB,
-                    _In_ struct _FCB* FileCB,
+                    _Inout_ struct _FCB* FileCB,
                     _In_ ULONGLONG FileOffset,
                     _In_ ULONGLONG Length);
 
