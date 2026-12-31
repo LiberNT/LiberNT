@@ -759,9 +759,8 @@ NTSTATUS
 LsarQueryDnsDomainInt(PLSA_DB_OBJECT PolicyObject,
                       PLSAPR_POLICY_INFORMATION *PolicyInformation)
 {
-    FIXME("\n");
     *PolicyInformation = NULL;
-    return STATUS_NOT_IMPLEMENTED;
+    return STATUS_INVALID_PARAMETER;
 }
 
 
@@ -820,53 +819,6 @@ LsarSetAuditEvents(PLSA_DB_OBJECT PolicyObject,
                                     AttributeSize);
 
     RtlFreeHeap(RtlGetProcessHeap(), 0, AuditData);
-
-    return Status;
-}
-
-
-NTSTATUS
-LsarSetPrimaryDomain(PLSA_DB_OBJECT PolicyObject,
-                     PLSAPR_POLICY_PRIMARY_DOM_INFO Info)
-{
-    PUNICODE_STRING Buffer;
-    ULONG Length = 0;
-    NTSTATUS Status;
-    LPWSTR Ptr;
-
-    TRACE("(%p %p)\n", PolicyObject, Info);
-
-    Length = sizeof(UNICODE_STRING) + Info->Name.MaximumLength;
-    Buffer = RtlAllocateHeap(RtlGetProcessHeap(),
-                             0,
-                             Length);
-    if (Buffer == NULL)
-        return STATUS_INSUFFICIENT_RESOURCES;
-
-    Buffer->Length = Info->Name.Length;
-    Buffer->MaximumLength = Info->Name.MaximumLength;
-    Buffer->Buffer = (LPWSTR)sizeof(UNICODE_STRING);
-    Ptr = (LPWSTR)((ULONG_PTR)Buffer + sizeof(UNICODE_STRING));
-    memcpy(Ptr, Info->Name.Buffer, Info->Name.MaximumLength);
-
-    Status = LsapSetObjectAttribute(PolicyObject,
-                                    L"PolPrDmN",
-                                    Buffer,
-                                    Length);
-
-    RtlFreeHeap(RtlGetProcessHeap(), 0, Buffer);
-
-    if (!NT_SUCCESS(Status))
-        return Status;
-
-    Length = 0;
-    if (Info->Sid != NULL)
-        Length = RtlLengthSid(Info->Sid);
-
-    Status = LsapSetObjectAttribute(PolicyObject,
-                                    L"PolPrDmS",
-                                    (LPBYTE)Info->Sid,
-                                    Length);
 
     return Status;
 }
@@ -1005,20 +957,10 @@ done:
 
 
 NTSTATUS
-LsarSetDnsDomain(PLSA_DB_OBJECT PolicyObject,
-                 PLSAPR_POLICY_DNS_DOMAIN_INFO Info)
-{
-    FIXME("\n");
-    return STATUS_NOT_IMPLEMENTED;
-}
-
-
-NTSTATUS
 LsarSetDnsDomainInt(PLSA_DB_OBJECT PolicyObject,
                     PLSAPR_POLICY_DNS_DOMAIN_INFO Info)
 {
-    FIXME("\n");
-    return STATUS_NOT_IMPLEMENTED;
+    return STATUS_INVALID_PARAMETER;
 }
 
 

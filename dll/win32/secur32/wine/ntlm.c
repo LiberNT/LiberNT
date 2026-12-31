@@ -1160,7 +1160,8 @@ SECURITY_STATUS SEC_ENTRY ntlm_QueryContextAttributesW(PCtxtHandle phContext,
             return ntlm_QueryNegotiationInfo(pBuffer, TRUE);
         _x(SECPKG_ATTR_PACKAGE_INFO);
         _x(SECPKG_ATTR_PASSWORD_EXPIRY);
-        _x(SECPKG_ATTR_SESSION_KEY);
+        case SECPKG_ATTR_SESSION_KEY:
+            return NtlmQuerySessionKey((PNegoHelper)phContext->dwLower, pBuffer);
         case SECPKG_ATTR_SIZES:
         {
             PSecPkgContext_Sizes spcs = (PSecPkgContext_Sizes)pBuffer;
@@ -1605,6 +1606,8 @@ SECURITY_STATUS SEC_ENTRY ntlm_DecryptMessage(PCtxtHandle phContext,
     ULONG ntlmssp_flags_save;
     PNegoHelper helper;
     int token_idx, data_idx;
+    SecBuffer parts[2], *data;
+    SecBufferDesc parts_desc = { SECBUFFER_VERSION, 2, parts };
     TRACE("(%p %p %d %p)\n", phContext, pMessage, MessageSeqNo, pfQOP);
 
     if(!phContext)
@@ -1617,7 +1620,14 @@ SECURITY_STATUS SEC_ENTRY ntlm_DecryptMessage(PCtxtHandle phContext,
         return SEC_E_INVALID_TOKEN;
 
     if((token_idx = ntlm_GetTokenBufferIndex(pMessage)) == -1)
-        return SEC_E_INVALID_TOKEN;
+    {
+        if(!NtlmSplitStream(pMessage, parts, &data))
+            return SEC_E_INVALID_TOKEN;
+        ret = ntlm_DecryptMessage(phContext, &parts_desc, MessageSeqNo, pfQOP);
+        data->cbBuffer = parts[1].cbBuffer;
+        data->pvBuffer = parts[1].pvBuffer;
+        return ret;
+    }
 
     if((data_idx = ntlm_GetDataBufferIndex(pMessage)) ==-1)
         return SEC_E_INVALID_TOKEN;

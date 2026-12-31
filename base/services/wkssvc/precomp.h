@@ -45,10 +45,6 @@ NetpCopyLsaUnicodeString(_In_ PUNICODE_STRING UnicodeString);
 /* domain.c */
 
 NET_API_STATUS
-NetpJoinWorkgroup(
-    _In_ LPCWSTR WorkgroupName);
-
-NET_API_STATUS
 NetpGetJoinInformation(
     LPWSTR *NameBuffer,
     PNETSETUP_JOIN_STATUS BufferType);

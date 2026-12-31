@@ -31,7 +31,7 @@ UpdateServiceStatus(
 {
     ServiceStatus.dwServiceType = SERVICE_WIN32_OWN_PROCESS;
     ServiceStatus.dwCurrentState = dwState;
-    ServiceStatus.dwControlsAccepted = 0;
+    ServiceStatus.dwControlsAccepted = dwState == SERVICE_RUNNING ? SERVICE_ACCEPT_STOP : 0;
     ServiceStatus.dwWin32ExitCode = 0;
     ServiceStatus.dwServiceSpecificExitCode = 0;
     ServiceStatus.dwCheckPoint = 0;
@@ -64,8 +64,7 @@ ServiceControlHandler(
     {
         case SERVICE_CONTROL_STOP:
             TRACE("  SERVICE_CONTROL_STOP received\n");
-            /* Stop listening to incoming RPC messages */
-            RpcMgmtStopServerListening(NULL);
+            StopRpcServer();
             UpdateServiceStatus(SERVICE_STOPPED);
             return ERROR_SUCCESS;
 
@@ -97,31 +96,6 @@ ServiceControlHandler(
 }
 
 
-static
-DWORD
-ServiceInit(VOID)
-{
-    HANDLE hThread;
-
-    hThread = CreateThread(NULL,
-                           0,
-                           (LPTHREAD_START_ROUTINE)RpcThreadRoutine,
-                           NULL,
-                           0,
-                           NULL);
-
-    if (!hThread)
-    {
-        ERR("Can't create PortThread\n");
-        return GetLastError();
-    }
-    else
-        CloseHandle(hThread);
-
-    return ERROR_SUCCESS;
-}
-
-
 VOID WINAPI
 NlNetlogonMain(
     _In_ INT ArgCount,
@@ -145,10 +119,10 @@ NlNetlogonMain(
 
     UpdateServiceStatus(SERVICE_START_PENDING);
 
-    dwError = ServiceInit();
+    dwError = StartRpcServer();
     if (dwError != ERROR_SUCCESS)
     {
-        ERR("Service stopped (dwError: %lu\n", dwError);
+        ERR("Service stopped (dwError: %lu)\n", dwError);
         UpdateServiceStatus(SERVICE_STOPPED);
         return;
     }

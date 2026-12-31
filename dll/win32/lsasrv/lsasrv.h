@@ -248,6 +248,12 @@ VOID
 LsapNotifyPolicyChange(
     POLICY_NOTIFICATION_INFORMATION_CLASS InformationClass);
 
+/* lsasrv.c */
+VOID
+NTAPI
+LsaIFree_LSAPR_POLICY_INFORMATION(IN POLICY_INFORMATION_CLASS InformationClass,
+                                  IN PLSAPR_POLICY_INFORMATION PolicyInformation);
+
 /* policy.c */
 NTSTATUS
 WINAPI

@@ -212,6 +212,8 @@ ULONG CDECL ldap_bind_sW( LDAP *ld, WCHAR *dn, WCHAR *cred, ULONG method )
 
         ret = map_error( ldap_sasl_interactive_bind_s( CTX(ld), NULL, NULL, NULL, NULL, LDAP_SASL_QUIET,
                                                        interact_callback, id ) );
+        if (ret == WLDAP32_LDAP_SUCCESS)
+            SIGN(ld) = ENCRYPT(ld) = TRUE;
         if (id && (id->Flags & SEC_WINNT_AUTH_IDENTITY_ANSI))
         {
             free( idW.User );

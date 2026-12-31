@@ -26,6 +26,15 @@ TestDcName(
         NetApiBufferFree(Info);
 }
 
+static
+BOOL
+IsServiceStopped(
+    _In_ DWORD Error)
+{
+    /* The second status means that Netlogon has run since the system started */
+    return Error == RPC_S_SERVER_UNAVAILABLE || Error == RPC_S_UNKNOWN_IF;
+}
+
 START_TEST(DcLocator)
 {
     PDSROLE_PRIMARY_DOMAIN_INFO_BASIC Role = NULL;
@@ -61,19 +70,19 @@ START_TEST(DcLocator)
     Trusts = (PDS_DOMAIN_TRUSTSW)(ULONG_PTR)0x5555;
     Count = 0x5555;
     Error = DsEnumerateDomainTrustsW(NULL, DS_DOMAIN_PRIMARY, &Trusts, &Count);
-    ok(Error == RPC_S_SERVER_UNAVAILABLE, "DsEnumerateDomainTrustsW returned %lu\n", Error);
+    ok(IsServiceStopped(Error), "DsEnumerateDomainTrustsW returned %lu\n", Error);
     ok(Trusts == NULL, "DsEnumerateDomainTrustsW: %p\n", Trusts);
     ok(Count == 0, "DsEnumerateDomainTrustsW: count %lu\n", Count);
 
     Sites = (LPWSTR *)(ULONG_PTR)0x5555;
     Count = 0x5555;
     Error = DsGetDcSiteCoverageW(NULL, &Count, &Sites);
-    ok(Error == RPC_S_SERVER_UNAVAILABLE, "DsGetDcSiteCoverageW returned %lu\n", Error);
+    ok(IsServiceStopped(Error), "DsGetDcSiteCoverageW returned %lu\n", Error);
     ok(Sites == NULL, "DsGetDcSiteCoverageW: %p\n", Sites);
     ok(Count == 0x5555, "DsGetDcSiteCoverageW: count %lu\n", Count);
 
     Name = (LPWSTR)(ULONG_PTR)0x5555;
     Error = NetGetAnyDCName(NULL, NULL, (LPBYTE *)&Name);
-    ok(Error == RPC_S_SERVER_UNAVAILABLE, "NetGetAnyDCName returned %lu\n", Error);
+    ok(IsServiceStopped(Error), "NetGetAnyDCName returned %lu\n", Error);
     ok(Name == NULL, "NetGetAnyDCName: %p\n", Name);
 }

@@ -1,10 +1,14 @@
 
 list(APPEND SOURCE
     AddressName.c
+    CacheMiss.c
     DnsQuery.c
     DnsQueryTwoAdapters.c
     HostsFile.c
+    QueryName.c
+    RecordNames.c
     ResolverCore.c
+    ServerOrder.c
     ReverseLoopback.c
     testlist.c)
 
