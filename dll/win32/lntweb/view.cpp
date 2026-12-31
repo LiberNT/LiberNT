@@ -843,18 +843,25 @@ PlaceLayout(View *Self)
         PlaceChildFrames(Self->Frames, Self->Document, Self->ScrollY);
 }
 
-static void
-Layout(View *Self)
+static SIZE
+PageSize(View *Self)
 {
     RECT Client;
 
+    GetClientRect(Self->Hwnd, &Client);
+    LONG Bar = (GetWindowLongW(Self->Hwnd, GWL_STYLE) & WS_VSCROLL) ? 0 : GetSystemMetrics(SM_CXVSCROLL);
+    return { std::max<LONG>(Client.right - Bar, 1), Client.bottom };
+}
+
+static void
+Layout(View *Self)
+{
     if (!Self->Document)
         return;
-    GetClientRect(Self->Hwnd, &Client);
-    int Width = Client.right - ((GetWindowLongW(Self->Hwnd, GWL_STYLE) & WS_VSCROLL) ? 0 : GetSystemMetrics(SM_CXVSCROLL));
-    Self->Owner->SetViewport(std::max(Width, 1), (int)Client.bottom);
+    SIZE Size = PageSize(Self);
+    Self->Owner->SetViewport(Size.cx, Size.cy);
     Self->Document->media_changed();
-    Self->Document->render((litehtml::pixel_t)std::max(Width, 1));
+    Self->Document->render((litehtml::pixel_t)(int)Size.cx);
     Self->Document->allow_selection(false);
     Self->Places.Restore(Self->Document);
     PlaceLayout(Self);
@@ -1538,14 +1545,13 @@ Sync(View *Self)
 {
     std::string Html;
     LONG Stamp;
-    RECT Client;
 
     if (!SerializeScript(Self->Engine, Html, Stamp))
         return Self->Document != nullptr;
     assert(Stamp > Self->Stamp);
-    GetClientRect(Self->Hwnd, &Client);
-    int Width = std::max<int>(Client.right - GetSystemMetrics(SM_CXVSCROLL), 1), Height = std::max<int>(Client.bottom, 1);
-    std::unique_ptr<LoadResult> Result(BuildDocument(Self->Cache, Html, Self->Url, Width, Height, Self->Dpi));
+    SIZE Size = PageSize(Self);
+    std::unique_ptr<LoadResult> Result(BuildDocument(Self->Cache, Html, Self->Url, Size.cx, std::max<LONG>(Size.cy, 1),
+                                                     Self->Dpi));
     if (!Result || !Result->Document)
         return Self->Document != nullptr;
     Result->Sequence = Self->Sequence;
@@ -1953,7 +1959,7 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
 
                 Self->ViewWidth = Width;
                 Self->ViewHeight = Height;
-                ResizeScript(Self->Engine, Width, Height);
+                ResizeScript(Self->Engine, PageSize(Self).cx, Height);
                 Layout(Self);
                 InvalidateRect(Hwnd, nullptr, FALSE);
                 if (Changed)
@@ -2380,14 +2386,12 @@ BOOL
 LoadView(HWND Window, const std::string &Html, const std::string &Url, bool Scripted, const DocumentInfo &Info)
 {
     View *Self = (View *)GetWindowLongPtrW(Window, GWLP_USERDATA);
-    RECT Client;
 
     if (!Self)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    GetClientRect(Window, &Client);
     if (Self->Engine)
     {
         ScriptValue Ignored;
@@ -2406,7 +2410,8 @@ LoadView(HWND Window, const std::string &Html, const std::string &Url, bool Scri
     Self->Dialog = Info.Dialog;
     Self->Url = Url;
     LONG Sequence = InterlockedIncrement(&Self->Sequence);
-    int Width = std::max<int>(Client.right - GetSystemMetrics(SM_CXVSCROLL), 1), Height = std::max<int>(Client.bottom, 1);
+    SIZE Size = PageSize(Self);
+    int Width = Size.cx, Height = std::max<LONG>(Size.cy, 1);
     std::string Page = Html;
     Self->Cache = std::make_shared<Resources>(Self->Host, Url);
     Self->Snapshot = std::make_shared<LayoutSnapshot>();
