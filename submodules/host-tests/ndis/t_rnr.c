@@ -5,20 +5,9 @@
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif193@gmail.com>
  */
 
-#undef NDEBUG
-#include <assert.h>
-#include <stdio.h>
-#include <string.h>
-
-typedef unsigned char UCHAR;
-typedef unsigned long ULONG;
-typedef UCHAR BOOLEAN;
-#define FORCEINLINE static inline
-#define _In_
-#define _In_reads_bytes_(x)
-#define _Out_writes_to_(x, y)
-
-#include "ndis6_rnr.h"
+#include <ntddk.h>
+#include "drivers/network/ndis/include/ndis6_rnr.h"
+#include <hostrt.h>
 
 static const UCHAR Bssid1[6] = { 0x02, 0x11, 0x22, 0x33, 0x44, 0x55 };
 static const UCHAR Bssid2[6] = { 0x02, 0x66, 0x77, 0x88, 0x99, 0xAA };
@@ -62,9 +51,9 @@ TestSingle6Ghz(void)
     ULONG Length = AddNeighbor(Body, 0, 1, 13, 131, 37, Bssids);
     ULONG IesLength = Element(Ies, Body, Length);
 
-    assert(Ndis6RnrCollect6Ghz(Ies, IesLength, Aps, 4) == 1);
-    assert(memcmp(Aps[0].Bssid, Bssid1, 6) == 0);
-    assert(Aps[0].Channel == 37 && Aps[0].OperatingClass == 131);
+    HOST_CHECK(Ndis6RnrCollect6Ghz(Ies, IesLength, Aps, 4) == 1);
+    HOST_CHECK(memcmp(Aps[0].Bssid, Bssid1, 6) == 0);
+    HOST_CHECK(Aps[0].Channel == 37 && Aps[0].OperatingClass == 131);
 }
 
 static void
@@ -86,10 +75,10 @@ TestFiltering(void)
     IesLength += 4;
     IesLength += Element(Ies + IesLength, Body, Length);
 
-    assert(Ndis6RnrCollect6Ghz(Ies, IesLength, Aps, 4) == 2);
-    assert(memcmp(Aps[0].Bssid, Bssid1, 6) == 0 && Aps[0].Channel == 69);
-    assert(memcmp(Aps[1].Bssid, Bssid2, 6) == 0 && Aps[1].Channel == 69);
-    assert(Ndis6RnrCollect6Ghz(Ies, IesLength, Aps, 1) == 1);
+    HOST_CHECK(Ndis6RnrCollect6Ghz(Ies, IesLength, Aps, 4) == 2);
+    HOST_CHECK(memcmp(Aps[0].Bssid, Bssid1, 6) == 0 && Aps[0].Channel == 69);
+    HOST_CHECK(memcmp(Aps[1].Bssid, Bssid2, 6) == 0 && Aps[1].Channel == 69);
+    HOST_CHECK(Ndis6RnrCollect6Ghz(Ies, IesLength, Aps, 1) == 1);
 }
 
 static void
@@ -102,14 +91,14 @@ TestMalformed(void)
     ULONG IesLength = Element(Ies, Body, Length);
 
     Ies[1] = (UCHAR)(Length - 1);
-    assert(Ndis6RnrCollect6Ghz(Ies, IesLength - 1, Aps, 4) == 0);
+    HOST_CHECK(Ndis6RnrCollect6Ghz(Ies, IesLength - 1, Aps, 4) == 0);
     Ies[1] = (UCHAR)(Length + 10);
-    assert(Ndis6RnrCollect6Ghz(Ies, IesLength, Aps, 4) == 0);
+    HOST_CHECK(Ndis6RnrCollect6Ghz(Ies, IesLength, Aps, 4) == 0);
     Ies[1] = (UCHAR)Length;
     Body[1] = 0;
     IesLength = Element(Ies, Body, Length);
-    assert(Ndis6RnrCollect6Ghz(Ies, IesLength, Aps, 4) == 0);
-    assert(Ndis6RnrCollect6Ghz(Ies, 1, Aps, 4) == 0);
+    HOST_CHECK(Ndis6RnrCollect6Ghz(Ies, IesLength, Aps, 4) == 0);
+    HOST_CHECK(Ndis6RnrCollect6Ghz(Ies, 1, Aps, 4) == 0);
 }
 
 static void
@@ -120,9 +109,9 @@ TestTbttLayouts(void)
     ULONG i;
 
     for (i = 0; i < sizeof(With) / sizeof(With[0]); i++)
-        assert(Ndis6RnrTbttHasBssid(With[i]));
+        HOST_CHECK(Ndis6RnrTbttHasBssid(With[i]));
     for (i = 0; i < sizeof(Without) / sizeof(Without[0]); i++)
-        assert(!Ndis6RnrTbttHasBssid(Without[i]));
+        HOST_CHECK(!Ndis6RnrTbttHasBssid(Without[i]));
 }
 
 int
@@ -132,6 +121,5 @@ main(void)
     TestFiltering();
     TestMalformed();
     TestTbttLayouts();
-    printf("ndis.rnr: ok\n");
-    return 0;
+    return HOST_CHECK_DONE();
 }

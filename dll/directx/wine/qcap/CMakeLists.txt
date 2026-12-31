@@ -25,5 +25,5 @@ set_module_type(qcap win32dll)
 target_link_libraries(qcap strmbase strmiids uuid wine wine_dll_canunload)
 add_importlibs(qcap ole32 oleaut32 user32 winmm ksuser msvcrt kernel32 ntdll)
 add_delay_importlibs(qcap msvfw32)
-add_cd_file(TARGET qcap DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET qcap DESTINATION libernt/system32 FOR all)
 set_wine_module_FIXME(qcap) # CORE-5743: No CONST_VTABLE

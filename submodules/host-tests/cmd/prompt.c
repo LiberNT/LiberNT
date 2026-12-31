@@ -5,58 +5,89 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdio.h>
-#include <wchar.h>
-#include <wctype.h>
+#include <hostcrt.h>
+#include "base/shell/cmd/builtins.c"
+#include <hostwine.h>
+#include <hostres.h>
 
-#define TRUE 1
-#define FALSE 0
-#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
-typedef wchar_t WCHAR;
-typedef int BOOL;
+#define INPUT ((HANDLE)(ULONG_PTR)7)
+#define QUESTION ((WCHAR *)(ULONG_PTR)0x1000)
 
+WCHAR quals[MAXSTRING], param1[MAXSTRING], param2[MAXSTRING];
+int errorlevel;
+struct batch_context *context;
 static const WCHAR *Input;
-static unsigned Prompts;
-static int Failures;
+static unsigned Prompts, Frees;
 static BOOL Missing;
 
-static int
-LoadText(const WCHAR *Text, WCHAR *Buffer, size_t Size)
-{
-    size_t Length = wcslen(Text);
+HANDLE WINAPI GetStdHandle(DWORD Id) { return Id == STD_INPUT_HANDLE ? INPUT : NULL; }
+BOOL WINAPI GetConsoleMode(HANDLE Handle, LPDWORD Mode) { return Handle == INPUT; }
+RETURN_CODE WCMD_output_flush(void) { return NO_ERROR; }
 
-    if (Missing)
-    {
-        Buffer[0] = 0;
-        return 0;
-    }
-    if (Length >= Size)
-        Length = Size - 1;
-    wmemcpy(Buffer, Text, Length);
-    Buffer[Length] = 0;
-    return (int)Length;
+static int
+LoadMessage(UINT Id, WCHAR *Buffer, int Size)
+{
+    int Length = HostLoadString(LANG_FRENCH, Id, Buffer, Size);
+
+    return Length ? Length : HostLoadString(LANG_ENGLISH, Id, Buffer, Size);
 }
 
-#define LoadStringW(module, id, buf, size) LoadText(id, buf, size)
-#define MAX_PATH 260
-#define GetStdHandle(id) 1
-#define GetConsoleMode(input, mode) ((void)(mode), TRUE)
-#define WCMD_LoadMessage(id) (id)
-#define WCMD_format_string(message, name) ((void)(name), (message))
-#define WCMD_output_asis(text) (++Prompts)
-#define WCMD_output_flush() ((void)0)
-#define LocalFree(ptr) ((void)(ptr))
-typedef int HANDLE;
-typedef unsigned DWORD;
-
-static WCHAR *
-WCMD_fgets(WCHAR *Line, size_t Size, HANDLE InputHandle)
+static BOOL
+MessageIs(UINT Id, const WCHAR *Expected)
 {
-    if (Size < 2 || InputHandle != GetStdHandle(STD_INPUT_HANDLE))
-    {
-        ++Failures;
-        return NULL;
-    }
+    WCHAR Text[16];
+
+    return LoadMessage(Id, Text, ARRAY_SIZE(Text)) && !wcscmp(Text, Expected);
+}
+
+int WINAPI
+LoadStringW(HINSTANCE Module, UINT Id, LPWSTR Buffer, int Size)
+{
+    HOST_CHECK(Id == WCMD_LNT_OVERWRITE_KEYS);
+    Buffer[0] = 0;
+    if (Missing)
+        return 0;
+    return LoadMessage(Id, Buffer, Size);
+}
+
+WCHAR *
+WCMD_LoadMessage(UINT Id)
+{
+    HOST_CHECK(Id == WCMD_LNT_OVERWRITE);
+    return L"%1?";
+}
+
+WCHAR * WINAPIV
+WCMD_format_string(const WCHAR *Format, ...)
+{
+    va_list Arguments;
+
+    va_start(Arguments, Format);
+    HOST_CHECK(!wcscmp(Format, L"%1?") && !wcscmp(va_arg(Arguments, const WCHAR *), L"test"));
+    va_end(Arguments);
+    return QUESTION;
+}
+
+RETURN_CODE
+WCMD_output_asis(const WCHAR *Text)
+{
+    HOST_CHECK(Text == QUESTION);
+    ++Prompts;
+    return NO_ERROR;
+}
+
+HLOCAL WINAPI
+LocalFree(HLOCAL Memory)
+{
+    HOST_CHECK(Memory == (HLOCAL)QUESTION);
+    ++Frees;
+    return NULL;
+}
+
+WCHAR *
+WCMD_fgets(WCHAR *Line, DWORD Size, HANDLE Handle)
+{
+    HOST_CHECK(Size >= 2 && Handle == INPUT);
     if (!*Input)
         return NULL;
     Line[0] = *Input++;
@@ -64,28 +95,24 @@ WCMD_fgets(WCHAR *Line, size_t Size, HANDLE InputHandle)
     return Line;
 }
 
-#include "prompt.h"
-
 static void
 CheckAnswer(const WCHAR *Reply, BOOL Expected, BOOL ExpectedAll, unsigned Count)
 {
     BOOL Result, All = FALSE;
 
     Input = Reply;
-    Prompts = 0;
+    Prompts = Frees = 0;
     Result = WCMD_ask_overwrite(L"test", &All);
-    if (Result != Expected || All != ExpectedAll || Prompts != Count)
-    {
-        fprintf(stderr, "%ls returned %d, all %d after %u prompts\n", Reply, Result, All, Prompts);
-        ++Failures;
-    }
+    HOST_CHECK_MSG(Result == Expected && All == ExpectedAll, "answer %c: %d, all %d", (char)Reply[0], Result, All);
+    HOST_CHECK_MSG(Prompts == Count && Frees == Count, "answer %c: %u prompts, %u freed", (char)Reply[0], Prompts, Frees);
 }
 
 int main(void)
 {
-    if (!wcsstr(WCMD_LNT_OVERWRITE, L"(Yes/No/All)") ||
-        wcscmp(WCMD_YES, L"O") != 0 || wcscmp(WCMD_NO, L"N") != 0 || wcscmp(WCMD_ALL, L"T") != 0)
-        return 1;
+    WCHAR Question[128];
+
+    HOST_CHECK(LoadMessage(WCMD_LNT_OVERWRITE, Question, ARRAY_SIZE(Question)) && wcsstr(Question, L"(Yes/No/All)"));
+    HOST_CHECK(MessageIs(WCMD_YES, L"O") && MessageIs(WCMD_NO, L"N") && MessageIs(WCMD_ALL, L"T"));
     CheckAnswer(L"y", TRUE, FALSE, 1);
     CheckAnswer(L"N", FALSE, FALSE, 1);
     CheckAnswer(L"a", TRUE, TRUE, 1);
@@ -94,5 +121,5 @@ int main(void)
     CheckAnswer(L"", FALSE, FALSE, 1);
     Missing = TRUE;
     CheckAnswer(L"a", FALSE, FALSE, 0);
-    return Failures != 0;
+    return HOST_CHECK_DONE();
 }

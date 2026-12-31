@@ -673,7 +673,7 @@ KiTryPlaceReadyThread(
         Current->DeferPreemption &&
         (Priority > (KPRIORITY)Current->Priority))
     {
-        Current->QueueDeferPreemption = TRUE;
+        InterlockedBitTestAndSet((PLONG)&Current->ThreadFlags, KTHREAD_QUEUE_DEFER_PREEMPTION_BIT);
     }
 
     Wake = (Current == Prcb->IdleThread);
@@ -1369,14 +1369,13 @@ KiAdjustQuantumThread(
 
     ASSERT(Thread == Prcb->CurrentThread);
 
-    if (Thread->BasePriority >= LOW_REALTIME_PRIORITY)
+    KiAcquireThreadLock(Thread);
+    if (Thread->BasePriority >= LOW_REALTIME_PRIORITY || Thread->DisableQuantum ||
+        !KiDecrementThreadQuantum(Thread, WAIT_QUANTUM_DECREMENT))
+    {
+        KiReleaseThreadLock(Thread);
         return;
-
-    if (Thread->DisableQuantum)
-        return;
-
-    if (!KiDecrementThreadQuantum(Thread, WAIT_QUANTUM_DECREMENT))
-        return;
+    }
 
     /* The turn is over: hand back the boost and start a new one */
     KiSetThreadQuantum(Thread, Thread->QuantumReset);
@@ -1385,14 +1384,13 @@ KiAdjustQuantumThread(
     if (Priority < Thread->BasePriority)
         Priority = Thread->BasePriority;
 
-    KiAcquireThreadLock(Thread);
     KiSetPriorityThread(Thread, Priority);
     KiReleaseThreadLock(Thread);
 
     KiAcquirePrcbLock(Prcb);
     if ((Prcb->NextThread == NULL) && (Prcb->CurrentThread == Thread))
     {
-        PKTHREAD Next = KiSelectReadyThread(Priority, Prcb);
+        PKTHREAD Next = KiSelectReadyThread(Thread->Priority, Prcb);
 
         if (Next != NULL)
         {
@@ -1490,8 +1488,8 @@ KiQuantumEnd(VOID)
      */
     if (Thread->QueueDeferPreemption)
     {
-        Thread->QueueDeferPreemption = FALSE;
-        Thread->DeferPreemption = FALSE;
+        InterlockedAnd((PLONG)&Thread->ThreadFlags,
+                       ~((1L << KTHREAD_QUEUE_DEFER_PREEMPTION_BIT) | (1L << KTHREAD_DEFER_PREEMPTION_BIT)));
         Thread->WaitReason = WrDeferredPreempt;
 
         KiAcquirePrcbLock(Prcb);

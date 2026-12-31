@@ -14,6 +14,6 @@ target_include_directories(bcmauxspi BEFORE PRIVATE
 target_compile_options(bcmauxspi PRIVATE -Wno-unknown-pragmas -Wno-missing-braces -Wno-pragma-pack -Wno-unused-variable -Wno-unused-private-field)
 target_link_libraries(bcmauxspi spbcxstubs libcntpr ${PSEH_LIB})
 add_importlibs(bcmauxspi ntoskrnl hal)
-add_cd_file(TARGET bcmauxspi DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET bcmauxspi DESTINATION libernt/system32/drivers FOR all)
 add_driver_inf(bcmauxspi ${_rpi3winsync_root}/reactos-compat/spi/bcmauxspi.inf)
 set_target_properties(bcmauxspi PROPERTIES FOLDER "Drivers/Platform/Raspberry Pi 3")

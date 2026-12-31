@@ -41,7 +41,7 @@ Windows 11 is the compatibility reference. Before starting a larger piece of wor
 
 ### Write documentation
 
-Guides and design notes go in the [Wiki](https://github.com/LiberNT/LiberNT/wiki). Respect [clean room reverse engineering] practices, and write only what the source code, the documentation or a test run shows.
+Guides and design notes go in [docs](docs/README.md), and the [Wiki](https://libernt.com/wiki/) shows them. Respect [clean room reverse engineering] practices, and write only what the source code, the documentation or a test run shows.
 
 ### Third-party code
 
@@ -59,7 +59,7 @@ Before you open it:
 
 - Build amd64, i386 and arm64, not only the architecture you work on.
 - Boot or run the tests that cover your change, and say in the pull request what you ran.
-- Put a table of those tests in the description, from runs of the same test binary: Windows 11, LiberNT before your change and LiberNT after it, each cell as `checks / failures`, for example `3 / 2`. "Before" must show the bug. Keep the Windows 11 column even when a test cannot run there, and write why in its cell, for example `n/a (host-native)`.
+- Put a table of those tests in the description, from runs of the same test binary: Windows 11, LiberNT before your change and LiberNT after it, each cell as `checks / failures`, for example `3 / 2`. "Before" must show the bug. Keep the Windows 11 column even when a test cannot run there, and write why in its cell, for example `n/a (host-native)`. A change to the code of a DLL needs at least one test with a Windows 11 result, because a test program can call the DLL there too; if that is not possible, write `No Windows 11 test: <reason>`.
 - Keep architecture-specific code in the architecture layer. See [Architecture neutrality](AGENTS.md#architecture-neutrality).
 
 A bot checks the title, the commit messages, the test table and the AI assistance section of every pull request, and requests changes until they follow these rules.
@@ -104,7 +104,7 @@ See [CREDITS.md](CREDITS.md) for the people behind LiberNT and ReactOS.
 
 - Look at the open [Issues](https://github.com/LiberNT/LiberNT/issues).
 - Find a test that fails, compare it with Windows 11, and make it pass.
-- Read the [Wiki](https://github.com/LiberNT/LiberNT/wiki) for guides and design notes.
+- Read the [Wiki](https://libernt.com/wiki/) for guides and design notes.
 - Ask for help on [Discord](https://discord.gg/ETvp4kxHDZ) or [Matrix](https://matrix.to/#/#libernt:matrix.org).
 
   [clean room reverse engineering]:                              https://en.wikipedia.org/wiki/Clean_room_design

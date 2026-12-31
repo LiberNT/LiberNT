@@ -56,6 +56,7 @@ HKLM,"SOFTWARE\Wow6432Node\Microsoft\DirectPlay\Service Providers\Serial Connect
 HKLM,"SOFTWARE\Wow6432Node\Microsoft\DirectPlay\Service Providers\Serial Connection For DirectPlay","Guid",,"{0F1D6860-88D9-11cf-9C4E-00A0C905425E}"
 HKLM,"SOFTWARE\Wow6432Node\Microsoft\DirectPlay\Service Providers\Serial Connection For DirectPlay","Path",,"dpmodemx.dll"
 HKLM,"SOFTWARE\Wow6432Node\Microsoft\DirectPlay\Service Providers\Serial Connection For DirectPlay\Address Types\{F2F0CE00-E0AF-11cf-9C4E-00A0C905425E}",,0x00000012
+HKLM,"SOFTWARE\Wow6432Node\Microsoft\MSDTC",,0x00000012
 HKLM,"SOFTWARE\Wow6432Node\Microsoft\NetSh",,0x00000012
 HKLM,"SOFTWARE\Wow6432Node\Microsoft\NetSh","2",0x00000002,"ifmon.dll"
 HKLM,"SOFTWARE\Wow6432Node\Microsoft\wbem\ess",,0x00000012

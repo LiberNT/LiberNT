@@ -9,7 +9,7 @@ if(MSVC)
     set(GLMARK2_UCRT_INCLUDE_DIR)
     set(GLMARK2_UCRT_IMPORTLIB)
 else()
-    set(GLMARK2_UCRT_INCLUDE_DIR ${REACTOS_SOURCE_DIR}/sdk/include/ucrt)
+    set(GLMARK2_UCRT_INCLUDE_DIR ${LIBERNT_SOURCE_DIR}/sdk/include/ucrt)
     set(GLMARK2_UCRT_IMPORTLIB ucrtbase)
 endif()
 
@@ -153,7 +153,7 @@ set_property(TARGET glmark2 PROPERTY CXX_STANDARD 17)
 set_property(TARGET glmark2 PROPERTY CXX_STANDARD_REQUIRED ON)
 target_include_directories(glmark2 BEFORE PRIVATE
     "$<$<COMPILE_LANGUAGE:C>:${GLMARK2_UCRT_INCLUDE_DIR}>"
-    "$<$<COMPILE_LANG_AND_ID:CXX,Clang>:${REACTOS_SOURCE_DIR}/sdk/include/ucrt>"
+    "$<$<COMPILE_LANG_AND_ID:CXX,Clang>:${LIBERNT_SOURCE_DIR}/sdk/include/ucrt>"
     ${GLMARK2_SOURCE_DIR}/src
     ${GLMARK2_SOURCE_DIR}/src/libmatrix
     ${GLMARK2_SOURCE_DIR}/src/scene-ideas
@@ -161,8 +161,8 @@ target_include_directories(glmark2 BEFORE PRIVATE
     ${GLMARK2_SOURCE_DIR}/src/glad/include
     ${GLMARK2_SOURCE_DIR}/src/libpng
     ${GLMARK2_SOURCE_DIR}/src/zlib
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/libjpeg
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/zlib)
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs/libjpeg
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs/zlib)
 target_compile_definitions(glmark2 PRIVATE
     GLMARK_VERSION="2023.01"
     GLMARK_DATA_PATH="C:/Windows/system32/glmark2"
@@ -202,12 +202,12 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
 endif()
 set_module_type(glmark2 win32cui)
 add_importlibs(glmark2 libjpeg opengl32 gdi32 user32 ${GLMARK2_UCRT_IMPORTLIB} kernel32 msvcrt ntdll)
-add_cd_file(TARGET glmark2 DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET glmark2 DESTINATION libernt/system32 FOR all)
 
 add_executable(glmark2_runner glmark2-runner.c)
 set_module_type(glmark2_runner win32cui)
 add_importlibs(glmark2_runner user32 msvcrt kernel32)
-add_cd_file(TARGET glmark2_runner DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET glmark2_runner DESTINATION libernt/system32 FOR all)
 
 file(GLOB_RECURSE GLMARK2_DATA_FILES RELATIVE "${GLMARK2_SOURCE_DIR}/data"
     "${GLMARK2_SOURCE_DIR}/data/models/*"
@@ -217,13 +217,13 @@ foreach(GLMARK2_DATA_FILE IN LISTS GLMARK2_DATA_FILES)
     get_filename_component(GLMARK2_DATA_DIRECTORY "${GLMARK2_DATA_FILE}" DIRECTORY)
     add_cd_file(
         FILE "${GLMARK2_SOURCE_DIR}/data/${GLMARK2_DATA_FILE}"
-        DESTINATION "reactos/system32/glmark2/${GLMARK2_DATA_DIRECTORY}"
+        DESTINATION "libernt/system32/glmark2/${GLMARK2_DATA_DIRECTORY}"
         NO_CAB
         FOR all)
     if(ENABLE_WOW64)
         add_cd_file(
             FILE "${GLMARK2_SOURCE_DIR}/data/${GLMARK2_DATA_FILE}"
-            DESTINATION "reactos/SysWOW64/glmark2/${GLMARK2_DATA_DIRECTORY}"
+            DESTINATION "libernt/SysWOW64/glmark2/${GLMARK2_DATA_DIRECTORY}"
             NO_CAB
             FOR all)
     endif()

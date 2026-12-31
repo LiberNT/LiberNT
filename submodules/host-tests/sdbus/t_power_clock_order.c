@@ -152,8 +152,8 @@ static ULONG SignalsNow(VOID) { return *(PULONG)&Registers[SDHCI_INT_SIGNAL_ENAB
 #include <debug.h>
 #include <drivers/bus/sd/sdhost.h>
 #include <drivers/bus/sd/dwmmc.h>
-#include "sdbus_power_clock_code.h"
-#include "sdbus_interrupt_code.h"
+#include <drivers/bus/sd/fdo.c>
+#include <drivers/bus/sd/hotplug.c>
 /* Bits 23, 22 and 19 of the card status, as the answer to CMD3 holds them */
 #define SD_R6_COM_CRC_ERROR 0x00008000
 #define SD_R6_ILLEGAL_CMD   0x00004000
@@ -165,7 +165,7 @@ static ULONG SignalsNow(VOID) { return *(PULONG)&Registers[SDHCI_INT_SIGNAL_ENAB
 #undef SdBusEnumerateCard
 #undef SdBusWaitForBusyRelease
 #include <drivers/bus/sd/emmc.c>
-#include "sdbus_sdio_response_code.h"
+#include <drivers/bus/sd/sdio.c>
 #include <sdk/lib/drivers/csq/csq.c>
 #include <drivers/bus/sd/request.c>
 #include <drivers/bus/sd/pdo.c>
@@ -255,11 +255,8 @@ VOID SdBusHardwareSetPllClock(PFDO_EXTENSION FdoExtension, ULONG TargetClockKhz)
 }
 
 VOID SdBusHardwareSelectPins(PFDO_EXTENSION FdoExtension, BOOLEAN MmcTiming) { UNREFERENCED_PARAMETER(FdoExtension); UNREFERENCED_PARAMETER(MmcTiming); }
-NTSTATUS SdBusSetSdioFunctionEnabled(PPDO_EXTENSION PdoExtension, BOOLEAN Enable) { UNREFERENCED_PARAMETER(PdoExtension); UNREFERENCED_PARAMETER(Enable); return STATUS_SUCCESS; }
 VOID SdBusHardwareInitializeController(PFDO_EXTENSION FdoExtension) { UNREFERENCED_PARAMETER(FdoExtension); }
-VOID SdBusProcessPendingSdioEnables(PFDO_EXTENSION FdoExtension) { UNREFERENCED_PARAMETER(FdoExtension); }
 VOID SdBusRefreshCardInterrupt(PFDO_EXTENSION FdoExtension) { UNREFERENCED_PARAMETER(FdoExtension); }
-VOID SdBusDeleteMissingInternalSdioHosts(PFDO_EXTENSION FdoExtension) { UNREFERENCED_PARAMETER(FdoExtension); }
 VOID NTAPI IoInvalidateDeviceRelations(PDEVICE_OBJECT DeviceObject, DEVICE_RELATION_TYPE Type) { UNREFERENCED_PARAMETER(DeviceObject); UNREFERENCED_PARAMETER(Type); }
 
 /* The worker thread runs until it would wait */

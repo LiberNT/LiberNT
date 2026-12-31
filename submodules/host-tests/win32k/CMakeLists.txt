@@ -1,3 +1,4 @@
+host_c_test(NAME win32k.capture_affinity SOURCE t_capture_affinity.c COMPONENT win32k)
 host_c_test(NAME win32k.display_layout SOURCE t_display_layout.c COMPONENT win32k)
 host_c_test(NAME win32k.lost_monitor SOURCE t_lost_monitor.c COMPONENT win32k)
 host_c_test(NAME win32k.returning_monitor SOURCE t_returning_monitor.c COMPONENT win32k)
@@ -8,9 +9,10 @@ host_c_test(NAME win32k.display_paths SOURCE t_display_paths.c COMPONENT user32)
 host_c_test(NAME win32k.display_info_calls SOURCE t_display_info_calls.c COMPONENT user32)
 host_c_test(NAME win32k.find_cursor_icon SOURCE t_find_cursor_icon.c COMPONENT win32k)
 host_c_test(NAME win32k.input_wait_lock SOURCE t_input_wait_lock.c COMPONENT win32k
-            SOURCES ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser/msgqueue.c
-                    ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser/message.c
-                    ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser/cursoricon.c)
+            SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser/msgqueue.c
+                    ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser/message.c
+                    ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser/cursoricon.c)
+host_c_test(NAME win32k.input_wakes_display SOURCE t_input_wakes_display.c COMPONENT win32k)
 host_c_test(NAME win32k.desktop_open_trace SOURCE t_desktop_open_trace.c COMPONENT win32k)
 host_c_test(NAME win32k.display_settings_type SOURCE t_display_settings_type.c COMPONENT win32k)
 host_c_test(NAME win32k.change_display_settings_partial SOURCE t_change_display_settings_partial.c COMPONENT win32k)
@@ -41,69 +43,61 @@ host_c_test(NAME win32k.video_callout SOURCE t_video_callout.c COMPONENT win32k)
 host_c_test(NAME win32k.first_desktop SOURCE t_first_desktop.c COMPONENT win32k)
 host_c_test(NAME win32k.freed_event_device SOURCE t_freed_event_device.c COMPONENT win32k)
 host_c_test(NAME win32k.user_handle_table SOURCE t_user_handle_table.c COMPONENT win32k)
+host_c_test(NAME win32k.hook_calls SOURCE t_hook_calls.c COMPONENT win32k)
 host_c_test(NAME win32k.removed_only_display SOURCE t_removed_only_display.c COMPONENT win32k)
 host_c_test(NAME win32k.unplugged_only_display SOURCE t_unplugged_only_display.c COMPONENT win32k)
 host_c_test(NAME win32k.removed_device_wait SOURCE t_removed_device_wait.c COMPONENT win32k)
 host_c_test(NAME win32k.display_sequences SOURCE t_display_sequences.c COMPONENT win32k)
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/mouse_accel_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser/mouse.c
-    BLOCKS "#define MOUSE_CURVE_POINTS" "static LONGLONG gMouseAccelRemainder"
-    FUNCTIONS IntMouseAccelApplyGain IntApplyMouseAcceleration)
-add_executable(win32k_mouse_accel t_mouse_accel.c ${CMAKE_CURRENT_BINARY_DIR}/mouse_accel_code.h)
-target_compile_options(win32k_mouse_accel PRIVATE -std=gnu11 -g -O1 -Wall -fsanitize=undefined -fno-sanitize-recover=undefined
-                       -fno-omit-frame-pointer)
-target_link_options(win32k_mouse_accel PRIVATE -fsanitize=undefined)
-target_include_directories(win32k_mouse_accel PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME win32k.mouse_accel COMMAND win32k_mouse_accel)
-set_tests_properties(win32k.mouse_accel PROPERTIES TIMEOUT 30)
+host_c_test(NAME win32k.mouse_accel SOURCE t_mouse_accel.c COMPONENT win32k TIMEOUT 30
+    OPTIONS -fsanitize=undefined -fno-sanitize-recover=undefined -fno-sanitize=alignment LIBS -fsanitize=undefined)
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/font_replay_code.h
-    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/ntgdi/freetype.c
-    BLOCKS "#define FONT_MATCH_CACHE_SIZE" "static ULONG g_FontMatchNext"
-    FUNCTIONS FindBestFontFromList)
-add_executable(font_replay t_font_replay.c ${CMAKE_CURRENT_BINARY_DIR}/font_replay_code.h)
-target_include_directories(font_replay PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME win32k.font_match_replay COMMAND font_replay)
+host_c_test(NAME win32k.font_match_replay SOURCE t_font_replay.c COMPONENT win32k
+    OPTIONS -Wno-incompatible-pointer-types)
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/wow64_pointer_info_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/wow64win/user.c
-    BLOCKS "    POINTER_INPUT_TYPE pointerType" "} POINTER_PEN_INFO32"
-    FUNCTIONS get_pointer_info_sizes put_pointer_info wow64_NtUserGetPointerInfoList)
-host_c_test(NAME win32k.wow64_pointer_info SOURCE t_wow64_pointer_info.c COMPONENT user32
-    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/wow64_pointer_info_code.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
+host_c_test(NAME win32k.wow64_pointer_info SOURCE t_wow64_pointer_info.c COMPONENT wow64win)
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/drag_flags.h
-    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt/dwmframe.h
-    BLOCKS "#define DWM_LWA_COLORKEY " "#define DWM_WINDOW_DX_UNSCALED ")
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/frame_shadow.h
-    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser/composition.c
-    BLOCKS "            if ((!(w->style & (WS_MINIMIZE | WS_MAXIMIZE))" "            }")
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/shadow_effects.h
-    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/base/system/dwm/settings.h
-    BLOCKS "#define DWM_EFFECT_ANIMATIONS" "#define DWM_EFFECT_ALL")
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/apply_shadow.h
-    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/base/system/dwm/settings.c
-    BLOCKS "    if (!(Effects & DWM_EFFECT_SHADOWS)" "        Window->LayerFlags &= ~DWM_WINDOW_NC_SHADOW;")
-add_executable(win32k_drag_shadow t_drag_shadow.c ${CMAKE_CURRENT_BINARY_DIR}/drag_flags.h
-    ${CMAKE_CURRENT_BINARY_DIR}/frame_shadow.h
-    ${CMAKE_CURRENT_BINARY_DIR}/shadow_effects.h ${CMAKE_CURRENT_BINARY_DIR}/apply_shadow.h)
-target_include_directories(win32k_drag_shadow PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME win32k.drag_shadow COMMAND win32k_drag_shadow)
+# The two drag harnesses drive statements inside the move loop and frame builder.
+# Track their sources so an incremental build regenerates the fixtures too.
+function(drag_fixture Header Source First Last)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${Source}")
+    file(READ "${Source}" Text)
+    string(FIND "\n${Text}" "\n${First}" Begin)
+    if(Begin LESS 0)
+        message(FATAL_ERROR "Missing start of ${Header} in ${Source}")
+    endif()
+    string(SUBSTRING "${Text}" ${Begin} -1 Text)
+    string(FIND "${Text}" "\n${Last}" End)
+    if(End LESS 0)
+        message(FATAL_ERROR "Missing end of ${Header} in ${Source}")
+    endif()
+    string(SUBSTRING "${Text}" ${End} -1 Tail)
+    string(REGEX MATCH "^\n[^\n]*" LastLine "${Tail}")
+    string(SUBSTRING "${Text}" 0 ${End} Body)
+    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${Header}" CONTENT "${Body}${LastLine}\n")
+endfunction()
 
-set(drag_source ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/drag_setter.h
-    SOURCE ${drag_source}/composition.c
-    FUNCTIONS IntCompositionSetRemoteDragActive)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/drag_position.h
-    SOURCE ${drag_source}/nonclient.c
-    BLOCKS "                    BOOL bRedirectedMove =" "                    if (hrgnNew) GreDeleteObject")
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/drag_exit.h
-    SOURCE ${drag_source}/nonclient.c
-    BLOCKS "      if (msg.message == WM_KEYDOWN && (msg.wParam == VK_RETURN" "      }")
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/drag_cleanup.h
-    SOURCE ${drag_source}/nonclient.c
-    BLOCKS "   if (RemoteDragActive)" "      IntCompositionSetRemoteDragActive(pwnd, FALSE)")
-add_executable(win32k_drag_position t_drag_position.c
-    ${CMAKE_CURRENT_BINARY_DIR}/drag_setter.h ${CMAKE_CURRENT_BINARY_DIR}/drag_position.h
-    ${CMAKE_CURRENT_BINARY_DIR}/drag_exit.h ${CMAKE_CURRENT_BINARY_DIR}/drag_cleanup.h)
-target_include_directories(win32k_drag_position PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME win32k.drag_position COMMAND win32k_drag_position)
+set(DragSource ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser)
+set(DragDwm ${LIBERNT_HOST_SOURCE_ROOT}/base/system/dwm)
+drag_fixture(drag_flags.h ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/libernt/dwmframe.h
+    "#define DWM_LWA_COLORKEY " "#define DWM_WINDOW_DX_UNSCALED ")
+drag_fixture(frame_shadow.h ${DragSource}/composition.c
+    "            if ((!(w->style & (WS_MINIMIZE | WS_MAXIMIZE))" "            }")
+drag_fixture(shadow_effects.h ${DragDwm}/settings.h
+    "#define DWM_EFFECT_ANIMATIONS " "#define DWM_EFFECT_ALL ")
+drag_fixture(apply_shadow.h ${DragDwm}/settings.c
+    "    if (!(Effects & DWM_EFFECT_SHADOWS)" "        Window->LayerFlags &= ~DWM_WINDOW_NC_SHADOW;")
+drag_fixture(drag_setter.h ${DragSource}/composition.c
+    "VOID\nIntCompositionSetRemoteDragActive(" "}")
+drag_fixture(drag_position.h ${DragSource}/nonclient.c
+    "                    BOOL bRedirectedMove =" "                    if (hrgnNew) GreDeleteObject(hrgnNew);")
+drag_fixture(drag_exit.h ${DragSource}/nonclient.c
+    "      if (msg.message == WM_KEYDOWN && (msg.wParam == VK_RETURN" "      }")
+drag_fixture(drag_cleanup.h ${DragSource}/nonclient.c
+    "   if (RemoteDragActive)" "      IntCompositionSetRemoteDragActive(pwnd, FALSE);")
+
+foreach(Test IN ITEMS drag_shadow drag_position)
+    add_executable(win32k_${Test} t_${Test}.c)
+    target_include_directories(win32k_${Test} PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+    add_test(NAME win32k.${Test} COMMAND win32k_${Test})
+endforeach()

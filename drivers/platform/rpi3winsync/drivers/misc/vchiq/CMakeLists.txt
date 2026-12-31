@@ -36,7 +36,7 @@ endif()
 target_link_libraries(vchiq libcntpr ${PSEH_LIB})
 add_importlibs(vchiq ntoskrnl hal)
 
-add_cd_file(TARGET vchiq DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET vchiq DESTINATION libernt/system32/drivers FOR all)
 
 add_driver_inf(vchiq "${_rpi3winsync_root}/reactos-compat/vchiq/vchiq.inf")
 

@@ -154,7 +154,7 @@ NpCancelWaiter(IN PNP_WAIT_QUEUE WaitQueue,
 
         if (WaitEntry->AliasName.Length)
         {
-            ASSERT(FALSE);
+            ASSERT(WaitEntry->AliasName.Buffer[0] == OBJ_NAME_PATH_SEPARATOR);
             /* We have an alias. Use that for comparison */
             WaitName = WaitEntry->AliasName;
             PipeName = PipePathUpper;

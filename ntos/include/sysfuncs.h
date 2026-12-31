@@ -6,6 +6,12 @@
 #endif
 #endif
 
+/* Calls an emulated process can patch; their Nt and Zw entries differ, like those of SVC_WRAP_ */
+#ifndef SVC_PATCHABLE_
+#define SVC_PATCHABLE_ SVC_WRAP_
+#define SYSFUNCS_DEFAULT_PATCHABLE
+#endif
+
     SVC_(AcceptConnectPort, 6)
     SVC_(AccessCheck, 8)
     SVC_(AccessCheckAndAuditAlarm, 11)
@@ -40,7 +46,7 @@
     SVC_(CancelSynchronousIoFile, 3)
     SVC_(CancelTimer, 2)
     SVC_(ClearEvent, 1)
-    SVC_(Close, 1)
+    SVC_PATCHABLE_(Close, 1)
     SVC_(CloseObjectAuditAlarm, 3)
     SVC_(CompactKeys, 2)
     SVC_(CompareTokens, 3)
@@ -135,7 +141,7 @@
     SVC_(OpenDirectoryObject, 3)
     SVC_(OpenEvent, 3)
     SVC_(OpenEventPair, 3)
-    SVC_(OpenFile, 6)
+    SVC_PATCHABLE_(OpenFile, 6)
     SVC_(OpenIoCompletion, 3)
     SVC_(OpenJobObject, 3)
     SVC_(OpenKey, 3)
@@ -158,7 +164,7 @@
     SVC_(PrivilegedServiceAuditAlarm, 5)
     SVC_WRAP_(ProtectVirtualMemory, 5)
     SVC_(PulseEvent, 2)
-    SVC_(QueryAttributesFile, 2)
+    SVC_PATCHABLE_(QueryAttributesFile, 2)
     SVC_(QueryBootEntryOrder, 2)
     SVC_(QueryBootOptions, 2)
     SVC_(QueryDebugFilterState, 2)
@@ -453,4 +459,9 @@
     SVC_(Wow64QueryInformationProcess64, 5)
     SVC_(Wow64ReadVirtualMemory64, 7)
     SVC_(Wow64WriteVirtualMemory64, 7)
+#endif
+
+#ifdef SYSFUNCS_DEFAULT_PATCHABLE
+#undef SYSFUNCS_DEFAULT_PATCHABLE
+#undef SVC_PATCHABLE_
 #endif

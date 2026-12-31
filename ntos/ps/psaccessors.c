@@ -17,8 +17,13 @@
 #define PSP_FAULT_GHOST             0x4
 #define PSP_FAULT_PREFILTER         0x8
 
-/* The counters a process keeps of those reports do not go past this */
-#define PSP_FAULT_COUNT_MAX         7
+/* HangCount, GhostCount and PrefilterException share the byte between Protection and Flags3; the counts stop at their mask */
+#define PSP_FAULT_HANG_COUNT_ONE    0x01
+#define PSP_FAULT_HANG_COUNT_MASK   0x07
+#define PSP_FAULT_GHOST_COUNT_ONE   0x08
+#define PSP_FAULT_GHOST_COUNT_MASK  0x38
+#define PSP_FAULT_PREFILTER_BIT     0x40
+C_ASSERT(FIELD_OFFSET(EPROCESS, Flags3) == FIELD_OFFSET(EPROCESS, Protection) + sizeof(PS_PROTECTION) + 1);
 
 /* GLOBALS ********************************************************************/
 
@@ -422,23 +427,23 @@ PsSetProcessFaultInformation(
     _Inout_ PEPROCESS Process,
     _In_ PVOID FaultInformation)
 {
+    volatile CHAR *Faults = (volatile CHAR *)&Process->Protection + sizeof(Process->Protection);
     ULONG Flags = *(PULONG)FaultInformation;
+    CHAR Old, New;
 
-    if ((Flags & PSP_FAULT_CRASHED) != 0) Process->Crashed = TRUE;
+    if ((Flags & PSP_FAULT_CRASHED) != 0) PspSetProcessFlag3(Process, PSF3_CRASHED_BIT);
 
-    if ((Flags & PSP_FAULT_HANG) != 0 &&
-        Process->HangCount != PSP_FAULT_COUNT_MAX)
+    do
     {
-        Process->HangCount++;
-    }
-
-    if ((Flags & PSP_FAULT_GHOST) != 0 &&
-        Process->GhostCount != PSP_FAULT_COUNT_MAX)
-    {
-        Process->GhostCount++;
-    }
-
-    if ((Flags & PSP_FAULT_PREFILTER) != 0) Process->PrefilterException = TRUE;
+        Old = ReadNoFence8(Faults);
+        New = Old;
+        if ((Flags & PSP_FAULT_HANG) != 0 && (New & PSP_FAULT_HANG_COUNT_MASK) != PSP_FAULT_HANG_COUNT_MASK)
+            New += PSP_FAULT_HANG_COUNT_ONE;
+        if ((Flags & PSP_FAULT_GHOST) != 0 && (New & PSP_FAULT_GHOST_COUNT_MASK) != PSP_FAULT_GHOST_COUNT_MASK)
+            New += PSP_FAULT_GHOST_COUNT_ONE;
+        if ((Flags & PSP_FAULT_PREFILTER) != 0)
+            New |= PSP_FAULT_PREFILTER_BIT;
+    } while (_InterlockedCompareExchange8(Faults, New, Old) != Old);
 }
 
 /*
@@ -1068,9 +1073,12 @@ PspQueryOtherMitigationFlags(
             Token = PsReferencePrimaryToken(Process);
             TokenFlags = SepQueryTokenFlags(Token);
             PsDereferencePrimaryToken(Token);
-            if (TokenFlags & (TOKEN_NO_CHILD_PROCESS | TOKEN_NO_CHILD_PROCESS_UNLESS_SECURE)) Flags |= 0x1;
             if (TokenFlags & TOKEN_AUDIT_NO_CHILD_PROCESS) Flags |= 0x2;
-            if (TokenFlags & TOKEN_NO_CHILD_PROCESS_UNLESS_SECURE) Flags |= 0x4;
+            if (TokenFlags & TOKEN_NO_CHILD_PROCESS)
+            {
+                Flags |= 0x1;
+                if (TokenFlags & TOKEN_NO_CHILD_PROCESS_UNLESS_SECURE) Flags |= 0x4;
+            }
             break;
 
         case PSP_REDIRECTION_TRUST_POLICY:
@@ -1114,7 +1122,10 @@ PspStoreOtherMitigationFlags(
 
         case PSP_CHILD_PROCESS_POLICY:
             if (Flags & 0x1)
-                TokenFlags |= (Flags & 0x4) ? TOKEN_NO_CHILD_PROCESS_UNLESS_SECURE : TOKEN_NO_CHILD_PROCESS;
+            {
+                TokenFlags |= TOKEN_NO_CHILD_PROCESS;
+                if (Flags & 0x4) TokenFlags |= TOKEN_NO_CHILD_PROCESS_UNLESS_SECURE;
+            }
             if (Flags & 0x2) TokenFlags |= TOKEN_AUDIT_NO_CHILD_PROCESS;
             if (TokenFlags == 0) break;
 

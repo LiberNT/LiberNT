@@ -2195,6 +2195,13 @@ HRESULT WINAPI GetThemeBackgroundRegion(HTHEME hTheme, HDC hdc, int iPartId,
         return E_HANDLE;
     if(!pRect || !pRegion)
         return E_POINTER;
+#ifdef __LIBERNT__
+    if(IsRectEmpty(pRect))
+    {
+        *pRegion = NULL;
+        return S_FALSE;
+    }
+#endif
 
     GetThemeEnumValue(hTheme, iPartId, iStateId, TMT_BGTYPE, &bgtype);
     if(bgtype == BT_IMAGEFILE) {

@@ -103,7 +103,7 @@ START_TEST(RtlpApplyLengthFunction)
     ok_int(String.Length, 2);       /* Unchanged */
     ok_hex(Status, STATUS_NAME_TOO_LONG);
 
-    /* Now try it with the RTL_UNICODE_STRING_BUFFER, this works fine on 2k3 but not on Win10!! */
+    /* Now try it with the RTL_UNICODE_STRING_BUFFER */
     RtlInitBuffer(&Buffer.ByteBuffer, (PUCHAR)StaticBuffer, sizeof(StaticBuffer));
     /* In this case the Buffer is modified, so we should have a valid UNICODE_STRING! */
     Buffer.String.Length = 5;

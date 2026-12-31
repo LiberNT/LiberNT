@@ -30,7 +30,7 @@ VOID FASTCALL KiCheckProcessorUnpark(PKTHREAD Thread) { (void)Thread; }
 BOOLEAN FASTCALL KiIsDpcThreadBusy(PKPRCB Prcb, PKTHREAD Thread) { (void)Prcb; (void)Thread; return FALSE; }
 BOOLEAN FASTCALL KiShouldVacateProcessor(PKTHREAD Thread, PKPRCB Prcb) { (void)Thread; (void)Prcb; return FALSE; }
 VOID FASTCALL KiIpiSend(KAFFINITY TargetSet, ULONG IpiRequest) { (void)TargetSet; (void)IpiRequest; }
-VOID FASTCALL KiIpiSendProcessor(ULONG Processor, ULONG IpiRequest) { (void)Processor; (void)IpiRequest; }
+VOID FASTCALL (KiIpiSendProcessor)(ULONG Processor, ULONG IpiRequest) { (void)Processor; (void)IpiRequest; }
 BOOLEAN FASTCALL KiSwapContext(KIRQL WaitIrql, PKTHREAD CurrentThread) { (void)WaitIrql; (void)CurrentThread; return FALSE; }
 
 static KIPCR Pcr[CPUS];
@@ -77,7 +77,7 @@ static VOID Reset(VOID)
     {
         PKPRCB Prcb = &Pcr[Cpu].Prcb;
 
-        Pcr[Cpu].Self = (PKPCR)&Pcr[Cpu];
+        Pcr[Cpu].Self = (PVOID)&Pcr[Cpu];
         Pcr[Cpu].CurrentPrcb = Prcb;
         Prcb->Number = Cpu;
         for (Level = 0; Level < MAXIMUM_PRIORITY; Level++)

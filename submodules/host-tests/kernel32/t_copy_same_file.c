@@ -6,9 +6,15 @@
  */
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
-#include "dll/win32/kernel32/client/file/copy.c"
+#include "dll/win32/kernel32/client/file/copyrestart.c"
+#include "dll/win32/kernel32/client/file/copying.c"
 #include <hostcheck.h>
+
+static PEB Peb;
+static TEB Teb = { .NtTib.Self = &Teb.NtTib, .ProcessEnvironmentBlock = &Peb };
+VOID HostUseProcessorBlock(PVOID Block);
 
 #define ALL (FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
 
@@ -30,7 +36,14 @@ DWORD WINAPI GetLastError(VOID) { return LastError; }
 VOID WINAPI SetLastError(DWORD Error) { LastError = Error; }
 DWORD WINAPI BaseSetLastNTError(NTSTATUS Status) { return LastError = ERROR_GEN_FAILURE; }
 BOOL WINAPI SetFileAttributesW(LPCWSTR Name, DWORD Attributes) { return TRUE; }
-BOOL WINAPI DeleteFileW(LPCWSTR Name) { Deletes++; return TRUE; }
+PVOID NTAPI RtlAllocateHeap(PVOID Heap, ULONG Flags, SIZE_T Size) { return calloc(1, Size); }
+LOGICAL NTAPI RtlFreeHeap(PVOID Heap, ULONG Flags, PVOID Block) { free(Block); return TRUE; }
+NTSTATUS NTAPI NtWaitForSingleObject(HANDLE Handle, BOOLEAN Alertable, PLARGE_INTEGER Timeout) { return STATUS_SUCCESS; }
+NTSTATUS BasepReadReparsePoint(HANDLE Handle, PREPARSE_DATA_BUFFER *Data) { return STATUS_NOT_A_REPARSE_POINT; }
+NTSTATUS BasepWriteReparsePoint(HANDLE Handle, PREPARSE_DATA_BUFFER Data) { return STATUS_NOT_A_REPARSE_POINT; }
+NTSTATUS BasepDeleteByHandle(HANDLE Handle) { Deletes++; return STATUS_SUCCESS; }
+DWORD WINAPI GetFileAttributesW(LPCWSTR Name) { return INVALID_FILE_ATTRIBUTES; }
+NTSTATUS NTAPI NtFlushBuffersFile(HANDLE Handle, PIO_STATUS_BLOCK Iosb) { return STATUS_SUCCESS; }
 
 HANDLE WINAPI CreateFileW(LPCWSTR Name, DWORD Access, DWORD Share, LPSECURITY_ATTRIBUTES Security, DWORD Disposition,
                           DWORD Flags, HANDLE Template)
@@ -106,6 +119,8 @@ NTSTATUS NTAPI NtQueryVolumeInformationFile(HANDLE Handle, PIO_STATUS_BLOCK Iosb
         ((PFILE_FS_SIZE_INFORMATION)Buffer)->BytesPerSector = Sector;
         return STATUS_SUCCESS;
     }
+    if (Class == FileFsAttributeInformation)
+        return STATUS_SUCCESS;
     if (Class == FileFsDeviceInformation)
     {
         ((PFILE_FS_DEVICE_INFORMATION)Buffer)->DeviceType = FILE_DEVICE_DISK;
@@ -211,6 +226,7 @@ int main(void)
     };
     ULONG i, j;
 
+    HostUseProcessorBlock(&Teb);
     /* the sector size is what the disk or the server says */
     CopyUnbuffered(512, 0, TRUE);
     CopyUnbuffered(4096, 0, TRUE);

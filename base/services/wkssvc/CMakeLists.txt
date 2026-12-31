@@ -1,6 +1,6 @@
 
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl)
-add_rpc_files(server ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/wkssvc.idl)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl)
+add_rpc_files(server ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/wkssvc.idl)
 spec2def(wkssvc.dll wkssvc.spec ADD_IMPORTLIB)
 
 add_library(wkssvc MODULE
@@ -15,4 +15,4 @@ add_library(wkssvc MODULE
 set_module_type(wkssvc win32dll UNICODE)
 target_link_libraries(wkssvc wine)
 add_importlibs(wkssvc secur32 advapi32 rpcrt4 msvcrt kernel32 ntdll)
-add_cd_file(TARGET wkssvc DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET wkssvc DESTINATION libernt/system32 FOR all)
