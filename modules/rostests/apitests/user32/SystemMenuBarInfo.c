@@ -130,8 +130,44 @@ static void TestMenu(void)
     DestroyWindow(Window);
 }
 
+static void TestTemplates(void)
+{
+    HINSTANCE Instance = GetModuleHandleW(NULL);
+    CLIENTCREATESTRUCT Client = { NULL, 1 };
+    HWND Frame, MdiClient, Child;
+    HMENU Menu;
+
+    Frame = CreateWindowExW(0, L"Static", NULL, WS_OVERLAPPEDWINDOW, 0, 0, 400, 300,
+                            NULL, NULL, Instance, NULL);
+    ok(Frame != NULL, "Create frame failed: %lu\n", GetLastError());
+    if (!Frame)
+        return;
+
+    Menu = GetSystemMenu(Frame, FALSE);
+    ok(Menu && GetMenuState(Menu, SC_CLOSE, MF_BYCOMMAND) != (UINT)-1, "Missing frame close command\n");
+    ok(Menu && GetMenuState(Menu, SC_NEXTWINDOW, MF_BYCOMMAND) == (UINT)-1, "Unexpected frame next command\n");
+
+    MdiClient = CreateWindowExW(0, L"MDICLIENT", NULL, WS_CHILD | WS_VISIBLE, 0, 0, 380, 260,
+                                Frame, NULL, Instance, &Client);
+    ok(MdiClient != NULL, "Create MDI client failed: %lu\n", GetLastError());
+    if (MdiClient)
+    {
+        Child = CreateWindowExW(WS_EX_MDICHILD, L"Static", NULL, WS_CHILD | WS_CAPTION | WS_SYSMENU,
+                                0, 0, 200, 150, MdiClient, NULL, Instance, NULL);
+        ok(Child != NULL, "Create MDI child failed: %lu\n", GetLastError());
+        if (Child)
+        {
+            Menu = GetSystemMenu(Child, FALSE);
+            ok(Menu && GetMenuState(Menu, SC_CLOSE, MF_BYCOMMAND) != (UINT)-1, "Missing MDI close command\n");
+            ok(Menu && GetMenuState(Menu, SC_NEXTWINDOW, MF_BYCOMMAND) != (UINT)-1, "Missing MDI next command\n");
+        }
+    }
+    DestroyWindow(Frame);
+}
+
 START_TEST(SystemMenuBarInfo)
 {
+    TestTemplates();
     TestMenu();
     TestButtons();
 }

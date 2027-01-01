@@ -18,7 +18,7 @@ co_IntCallSentMessageCallback(SENDASYNCPROC CompletionCallback,
 
 
 HMENU APIENTRY
-co_IntLoadSysMenuTemplate(VOID);
+co_IntLoadSysMenuTemplate(BOOL MdiChild);
 
 BOOL APIENTRY
 co_IntLoadDefaultCursors(VOID);

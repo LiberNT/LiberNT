@@ -533,7 +533,7 @@ co_IntCallWindowProc(WNDPROC Proc,
 }
 
 HMENU APIENTRY
-co_IntLoadSysMenuTemplate(VOID)
+co_IntLoadSysMenuTemplate(BOOL MdiChild)
 {
    LRESULT Result = 0;
    NTSTATUS Status;
@@ -549,26 +549,18 @@ co_IntLoadSysMenuTemplate(VOID)
    UserLeaveCo();
 
    Status = KeUserModeCallback(USER32_CALLBACK_LOADSYSMENUTEMPLATE,
-                               &ResultPointer,
-                               0,
+                               &MdiChild,
+                               sizeof(MdiChild),
                                &ResultPointer,
                                &ResultLength);
-   if (NT_SUCCESS(Status))
-   {
-      /* Simulate old behaviour: copy into our local buffer */
-      _SEH2_TRY
-      {
-        ProbeForRead(ResultPointer, sizeof(LRESULT), 1);
-        Result = *(LRESULT*)ResultPointer;
-      }
-      _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-      {
-        Result = 0;
-      }
-      _SEH2_END;
-   }
 
    UserEnterCo();
+
+   if (!NT_SUCCESS(Status) || ResultLength != sizeof(Result) ||
+       !NT_SUCCESS(IntCaptureCallbackResult(&Result, ResultPointer, sizeof(Result))))
+   {
+      return NULL;
+   }
 
    return (HMENU)Result;
 }
