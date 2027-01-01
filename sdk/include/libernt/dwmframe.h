@@ -909,6 +909,8 @@ typedef struct _DWM_DX_SURFACE_EXCHANGE
 #define DWM_DCOMP_OP_COMPLETE_BATCHES 9u
 #define DWM_DCOMP_OP_SURFACE_OPEN     10u
 #define DWM_DCOMP_OP_SET_INPUT_REGIONS 11u
+#define DWM_DCOMP_OP_CREATE_SHARED    12u
+#define DWM_DCOMP_OP_OPEN_SHARED      13u
 
 #define DWM_DCOMP_SURFACE_PREMULTIPLIED  0x00000001u
 #define DWM_DCOMP_SURFACE_RETAINED       0x00000002u
@@ -917,6 +919,8 @@ typedef struct _DWM_DX_SURFACE_EXCHANGE
 #define DWM_DCOMP_SURFACE_CLEAR          0x00000010u
 /* GlobalShare holds the producer's NT handle to an NT-shared resource. */
 #define DWM_DCOMP_SURFACE_NT_HANDLE      0x00000020u
+/* The surface shows the client area of Window. */
+#define DWM_DCOMP_SURFACE_WINDOW         0x00000040u
 
 typedef struct _DWM_DCOMP_EXCHANGE
 {
@@ -942,6 +946,9 @@ typedef struct _DWM_DCOMP_EXCHANGE
     ULONG TimeoutMs;
     ULONG SourceWidth; /* top-left texels the surface shows, 0 for all */
     ULONG SourceHeight;
+    ULONGLONG SharedHandle;
+    ULONG ResourceId;
+    ULONG Reserved;
 } DWM_DCOMP_EXCHANGE, *PDWM_DCOMP_EXCHANGE;
 
 #define DWM_DCOMP_INPUT_MAX_REGIONS 4096u
@@ -990,6 +997,7 @@ typedef struct _DWM_DCOMP_SURFACE_UPDATE_RECORD
     ULONG Flags;
     ULONG SourceWidth;
     ULONG SourceHeight;
+    ULONGLONG Window;
 } DWM_DCOMP_SURFACE_UPDATE_RECORD, *PDWM_DCOMP_SURFACE_UPDATE_RECORD;
 
 typedef struct _DWM_DCOMP_TARGET_DETACHED_RECORD
