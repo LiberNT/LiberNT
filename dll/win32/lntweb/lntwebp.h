@@ -379,7 +379,8 @@ enum class ExternalOperation
     ForeignGlobal,
     StorageEvent,
     ParentWindow,
-    ClassName
+    ClassName,
+    ActiveX
 };
 
 #define LNTWEB_EXTERNAL_DISCARDED 0x100
