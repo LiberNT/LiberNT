@@ -12,7 +12,6 @@ list(APPEND SOURCE
     psehtest2.c
     RoundingInlines.c
     seh_context.c
-    seh_filter.c
     setjmp_align.c
     testlist.c)
 
