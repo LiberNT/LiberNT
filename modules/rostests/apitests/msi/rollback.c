@@ -12,7 +12,10 @@
 #include <msiquery.h>
 #include <strsafe.h>
 
-#define PRODUCT_CODE L"{3E94B7D0-58C2-4A1F-B06D-92F7E1C4A835}"
+NTSYSAPI PVOID NTAPI RtlImageDirectoryEntryToData(PVOID, BOOLEAN, USHORT, PULONG);
+#include <apitest_iathook.h>
+
+#define LONGEST_NAME 40
 
 static const PCWSTR Tables[] =
 {
@@ -21,18 +24,18 @@ static const PCWSTR Tables[] =
     L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductVersion', '1.0.0')",
     L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductLanguage', '1033')",
     L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('Manufacturer', 'LiberNT')",
-    L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductCode', '{3E94B7D0-58C2-4A1F-B06D-92F7E1C4A835}')",
+    L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductCode', '%ls00}')",
     L"CREATE TABLE `Directory` (`Directory` CHAR(72) NOT NULL, `Directory_Parent` CHAR(72), `DefaultDir` CHAR(255) NOT NULL LOCALIZABLE PRIMARY KEY `Directory`)",
     L"INSERT INTO `Directory` (`Directory`, `DefaultDir`) VALUES ('TARGETDIR', 'SourceDir')",
     L"INSERT INTO `Directory` (`Directory`, `Directory_Parent`, `DefaultDir`) VALUES ('SUBDIR', 'TARGETDIR', 'sub')",
     L"CREATE TABLE `Feature` (`Feature` CHAR(38) NOT NULL, `Feature_Parent` CHAR(38), `Title` CHAR(64), `Description` CHAR(255), `Display` SHORT, `Level` SHORT NOT NULL, `Directory_` CHAR(72), `Attributes` SHORT NOT NULL PRIMARY KEY `Feature`)",
     L"INSERT INTO `Feature` (`Feature`, `Display`, `Level`, `Attributes`) VALUES ('main', 0, 1, 0)",
     L"CREATE TABLE `Component` (`Component` CHAR(72) NOT NULL, `ComponentId` CHAR(38), `Directory_` CHAR(72) NOT NULL, `Attributes` SHORT NOT NULL, `Condition` CHAR(255), `KeyPath` CHAR(72) PRIMARY KEY `Component`)",
-    L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `KeyPath`) VALUES ('old', '{61F0B9A4-2C37-4D85-9E1B-7A40D3C58E01}', 'TARGETDIR', 0, 'old')",
-    L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `KeyPath`) VALUES ('same', '{61F0B9A4-2C37-4D85-9E1B-7A40D3C58E02}', 'TARGETDIR', 0, 'same')",
-    L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `KeyPath`) VALUES ('new', '{61F0B9A4-2C37-4D85-9E1B-7A40D3C58E03}', 'SUBDIR', 0, 'new')",
-    L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `KeyPath`) VALUES ('packed', '{61F0B9A4-2C37-4D85-9E1B-7A40D3C58E04}', 'TARGETDIR', 0, 'packed')",
-    L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `Condition`) VALUES ('wrong', '{61F0B9A4-2C37-4D85-9E1B-7A40D3C58E05}', 'TARGETDIR', 0, 'WRONG')",
+    L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `KeyPath`) VALUES ('old', '%ls01}', 'TARGETDIR', 0, 'old')",
+    L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `KeyPath`) VALUES ('same', '%ls02}', 'TARGETDIR', 0, 'same')",
+    L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `KeyPath`) VALUES ('new', '%ls03}', 'SUBDIR', 0, 'new')",
+    L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `KeyPath`) VALUES ('packed', '%ls04}', 'TARGETDIR', 0, 'packed')",
+    L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `Condition`) VALUES ('wrong', '%ls05}', 'TARGETDIR', 0, 'WRONG')",
     L"CREATE TABLE `DuplicateFile` (`FileKey` CHAR(72) NOT NULL, `Component_` CHAR(72) NOT NULL, `File_` CHAR(72), `DestName` CHAR(255) LOCALIZABLE, `DestFolder` CHAR(72) PRIMARY KEY `FileKey`)",
     L"INSERT INTO `DuplicateFile` (`FileKey`, `Component_`, `DestName`, `DestFolder`) VALUES ('wrong', 'wrong', 'copy.txt', 'TARGETDIR')",
     L"CREATE TABLE `FeatureComponents` (`Feature_` CHAR(38) NOT NULL, `Component_` CHAR(72) NOT NULL PRIMARY KEY `Feature_`, `Component_`)",
@@ -42,8 +45,8 @@ static const PCWSTR Tables[] =
     L"INSERT INTO `FeatureComponents` (`Feature_`, `Component_`) VALUES ('main', 'packed')",
     L"INSERT INTO `FeatureComponents` (`Feature_`, `Component_`) VALUES ('main', 'wrong')",
     L"CREATE TABLE `File` (`File` CHAR(72) NOT NULL, `Component_` CHAR(72) NOT NULL, `FileName` CHAR(255) NOT NULL LOCALIZABLE, `FileSize` LONG NOT NULL, `Version` CHAR(72), `Language` CHAR(20), `Attributes` SHORT, `Sequence` LONG NOT NULL PRIMARY KEY `File`)",
-    L"INSERT INTO `File` (`File`, `Component_`, `FileName`, `FileSize`, `Attributes`, `Sequence`) VALUES ('old', 'old', 'old.txt', 7, 0, 1)",
-    L"INSERT INTO `File` (`File`, `Component_`, `FileName`, `FileSize`, `Attributes`, `Sequence`) VALUES ('same', 'same', 'same.txt', 4, 0, 2)",
+    L"INSERT INTO `File` (`File`, `Component_`, `FileName`, `FileSize`, `Attributes`, `Sequence`) VALUES ('old', 'old', 'old.txt', 43, 0, 1)",
+    L"INSERT INTO `File` (`File`, `Component_`, `FileName`, `FileSize`, `Attributes`, `Sequence`) VALUES ('same', 'same', 'same.txt', 40, 0, 2)",
     L"INSERT INTO `File` (`File`, `Component_`, `FileName`, `FileSize`, `Attributes`, `Sequence`) VALUES ('new', 'new', 'new.txt', 7, 0, 3)",
     L"INSERT INTO `File` (`File`, `Component_`, `FileName`, `FileSize`, `Attributes`, `Sequence`) VALUES ('packed', 'packed', 'packed.txt', 7, 16384, 4)",
     L"CREATE TABLE `RemoveFile` (`FileKey` CHAR(72) NOT NULL, `Component_` CHAR(72) NOT NULL, `FileName` CHAR(255) LOCALIZABLE, `DirProperty` CHAR(72) NOT NULL, `InstallMode` SHORT NOT NULL PRIMARY KEY `FileKey`)",
@@ -76,15 +79,68 @@ static const PCWSTR Tables[] =
     L"INSERT INTO `InstallExecuteSequence` (`Action`, `Condition`, `Sequence`) VALUES ('FailLate', 'FAILLATE', 750)",
 };
 
-static WCHAR Root[MAX_PATH];
+static WCHAR RunId[39], ProductCode[39], Root[MAX_PATH];
+static CHAR OldText[50], PackageText[50], SameText[50];
+static WCHAR BackupFolders[32][MAX_PATH];
+static UINT BackupFolderCount;
+static BOOL (WINAPI *RealCreateDirectory)(PCWSTR, LPSECURITY_ATTRIBUTES);
 
 static BOOL
-Query(MSIHANDLE Database, PCWSTR Text)
+CreateIdentifiers(void)
 {
-    MSIHANDLE View;
-    UINT Error = MsiDatabaseOpenViewW(Database, Text, &View);
+    GUID Guid;
+    BOOL Result;
 
-    if (Error)
+    Result = SUCCEEDED(CoCreateGuid(&Guid)) && StringFromGUID2(&Guid, RunId, _countof(RunId));
+    ok(Result, "Cannot create the identifiers\n");
+    if (!Result)
+        return FALSE;
+    RunId[35] = UNICODE_NULL;
+    Result = SUCCEEDED(StringCchPrintfW(ProductCode, _countof(ProductCode), L"%ls00}", RunId)) &&
+             MsiQueryProductStateW(ProductCode) == INSTALLSTATE_UNKNOWN;
+    ok(Result, "The product is already there\n");
+    return Result;
+}
+
+static BOOL
+CreateRoot(void)
+{
+    DWORD Length = GetTempPathW(_countof(Root), Root);
+    BOOL Result;
+
+    Result = Length && Length < _countof(Root) - LONGEST_NAME &&
+             SUCCEEDED(StringCchPrintfW(Root + Length, _countof(Root) - LONGEST_NAME - Length, L"msi_rollback%ls\\", RunId + 1)) &&
+             CreateDirectoryW(Root, NULL);
+    ok(Result, "Cannot create the root folder: %lu\n", GetLastError());
+    return Result;
+}
+
+static UINT
+RunInstaller(PCWSTR Package, PCWSTR CommandLine)
+{
+    UINT Error = ERROR_SUCCESS, i;
+
+    for (i = 0; i < 120; i++)
+    {
+        if (Package)
+            Error = MsiInstallProductW(Package, CommandLine);
+        else
+            Error = MsiConfigureProductExW(ProductCode, 0, INSTALLSTATE_ABSENT, CommandLine);
+        if (Error != ERROR_INSTALL_ALREADY_RUNNING)
+            break;
+        Sleep(500);
+    }
+    return Error;
+}
+
+static BOOL
+Query(MSIHANDLE Database, PCWSTR Format, PCWSTR Argument)
+{
+    WCHAR Text[600];
+    MSIHANDLE View;
+    UINT Error;
+
+    if (FAILED(StringCchPrintfW(Text, _countof(Text), Format, Argument)) || MsiDatabaseOpenViewW(Database, Text, &View))
         return FALSE;
     Error = MsiViewExecute(View, 0);
     MsiViewClose(View);
@@ -110,11 +166,12 @@ CreateFolder(PCWSTR Name)
 static BOOL
 RemoveProduct(void)
 {
-    UINT Error = MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT);
+    UINT Error = RunInstaller(NULL, NULL);
 
     ok(Error == ERROR_SUCCESS || Error == ERROR_UNKNOWN_PRODUCT, "Cannot remove the product: %u\n", Error);
     return Error == ERROR_SUCCESS || Error == ERROR_UNKNOWN_PRODUCT;
 }
+
 
 static BOOL
 IsMissing(void)
@@ -151,19 +208,19 @@ CreatePackage(void)
 {
     MSIHANDLE Database, Summary;
     BOOL Result = TRUE;
-    WCHAR Text[MAX_PATH + 100];
+    WCHAR PackageCode[39];
     UINT i;
 
     if (MsiOpenDatabaseW(InRoot(L"source\\package.msi"), (LPCWSTR)MSIDBOPEN_CREATE, &Database))
         return FALSE;
     for (i = 0; Result && i < _countof(Tables); i++)
-        Result = Query(Database, Tables[i]);
-    StringCchPrintfW(Text, _countof(Text), L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('TARGETDIR', '%lstarget')", Root);
-    Result = Result && Query(Database, Text);
+        Result = Query(Database, Tables[i], RunId);
+    Result = Result && Query(Database, L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('TARGETDIR', '%lstarget')", Root);
+    Result = Result && SUCCEEDED(StringCchPrintfW(PackageCode, _countof(PackageCode), L"%lsFF}", RunId));
     if (Result && !MsiGetSummaryInformationW(Database, NULL, 4, &Summary))
     {
         Result = !MsiSummaryInfoSetPropertyW(Summary, PID_TEMPLATE, VT_LPSTR, 0, NULL, L"Intel;1033") &&
-                 !MsiSummaryInfoSetPropertyW(Summary, PID_REVNUMBER, VT_LPSTR, 0, NULL, L"{D15A6C83-7E20-4B9F-8A34-F0C6B27E9D18}") &&
+                 !MsiSummaryInfoSetPropertyW(Summary, PID_REVNUMBER, VT_LPSTR, 0, NULL, PackageCode) &&
                  !MsiSummaryInfoSetPropertyW(Summary, PID_PAGECOUNT, VT_I4, 200, NULL, NULL) &&
                  !MsiSummaryInfoSetPropertyW(Summary, PID_WORDCOUNT, VT_I4, 8, NULL, NULL) && !MsiSummaryInfoPersist(Summary);
         MsiCloseHandle(Summary);
@@ -265,32 +322,42 @@ CreateSource(void)
         return FALSE;
     Result = WriteFile(File, Cabinet, sizeof(Cabinet), &Written, NULL) && Written == sizeof(Cabinet);
     CloseHandle(File);
-    return Result && WriteText(L"source\\old.txt", "package") && WriteText(L"source\\same.txt", "same") &&
+    return Result && WriteText(L"source\\old.txt", PackageText) && WriteText(L"source\\same.txt", SameText) &&
            WriteText(L"source\\sub\\new.txt", "package");
+}
+
+static BOOL WINAPI
+HookCreateDirectory(PCWSTR Path, LPSECURITY_ATTRIBUTES Attributes)
+{
+    PCWSTR Name = wcsrchr(Path, L'\\');
+    BOOL Result = RealCreateDirectory(Path, Attributes);
+    DWORD Error = GetLastError();
+
+    if (Result && Name && !_wcsnicmp(Name, L"\\Config.Msi.", 12))
+    {
+        if (BackupFolderCount < _countof(BackupFolders))
+            StringCchCopyW(BackupFolders[BackupFolderCount], _countof(BackupFolders[0]), Path);
+        BackupFolderCount++;
+    }
+    SetLastError(Error);
+    return Result;
 }
 
 static void
 CheckBackups(void)
 {
-    WIN32_FIND_DATAW Data;
-    WCHAR Path[MAX_PATH], Left[MAX_PATH] = L"";
-    HANDLE Find;
+    PCWSTR Left = NULL;
+    UINT i;
 
     if (!is_reactos())
         return;
-    GetVolumePathNameW(Root, Path, _countof(Path));
-    StringCchCatW(Path, _countof(Path), L"Config.Msi.*");
-    Find = FindFirstFileW(Path, &Data);
-    if (Find != INVALID_HANDLE_VALUE)
+    ok(BackupFolderCount <= _countof(BackupFolders), "%u backup folders\n", BackupFolderCount);
+    for (i = 0; i < min(BackupFolderCount, _countof(BackupFolders)); i++)
     {
-        do
-        {
-            if (lstrcmpiW(Data.cFileName, L"Config.Msi"))
-                StringCchCopyW(Left, _countof(Left), Data.cFileName);
-        } while (FindNextFileW(Find, &Data));
-        FindClose(Find);
+        if (GetFileAttributesW(BackupFolders[i]) != INVALID_FILE_ATTRIBUTES)
+            Left = BackupFolders[i];
     }
-    ok(!Left[0], "%ls was left behind\n", Left);
+    ok(!Left, "%ls was left behind\n", Left);
 }
 
 /* Opens a file for reading and lets nobody write to it. */
@@ -315,52 +382,68 @@ LockFiles(LPVOID Context, UINT Type, LPCWSTR Message)
     return 0;
 }
 
-/* Counts the files with this text in the backup folders, and deletes them. */
+static BOOL
+HasText(PCWSTR Path, PCSTR Expected)
+{
+    CHAR Text[50];
+    DWORD Size;
+    HANDLE File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+
+    if (File == INVALID_HANDLE_VALUE)
+        return FALSE;
+    if (!ReadFile(File, Text, sizeof(Text) - 1, &Size, NULL))
+        Size = 0;
+    CloseHandle(File);
+    Text[Size] = ANSI_NULL;
+    return !lstrcmpA(Text, Expected);
+}
+
+/* Counts the files with this text in the backup folders of this run, and deletes them. */
 static UINT
 TakeBackups(PCSTR Expected)
 {
-    WCHAR Volume[MAX_PATH], Folder[MAX_PATH], Path[MAX_PATH];
-    WIN32_FIND_DATAW FolderData, Data;
-    HANDLE FindFolder, Find, File;
-    UINT Count = 0;
-    CHAR Text[50];
-    DWORD Size;
+    WCHAR Path[MAX_PATH];
+    WIN32_FIND_DATAW Data;
+    UINT Count = 0, i;
+    HANDLE Find;
 
-    GetVolumePathNameW(Root, Volume, _countof(Volume));
-    StringCchPrintfW(Path, _countof(Path), L"%lsConfig.Msi.*", Volume);
-    FindFolder = FindFirstFileW(Path, &FolderData);
-    if (FindFolder == INVALID_HANDLE_VALUE)
-        return 0;
-    do
+    for (i = 0; i < min(BackupFolderCount, _countof(BackupFolders)); i++)
     {
-        if (!lstrcmpiW(FolderData.cFileName, L"Config.Msi"))
-            continue;
-        StringCchPrintfW(Folder, _countof(Folder), L"%ls%ls", Volume, FolderData.cFileName);
-        StringCchPrintfW(Path, _countof(Path), L"%ls\\*.rbf", Folder);
+        StringCchPrintfW(Path, _countof(Path), L"%ls\\*.rbf", BackupFolders[i]);
         Find = FindFirstFileW(Path, &Data);
         if (Find == INVALID_HANDLE_VALUE)
             continue;
         do
         {
-            StringCchPrintfW(Path, _countof(Path), L"%ls\\%ls", Folder, Data.cFileName);
-            File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-            if (File == INVALID_HANDLE_VALUE)
-                continue;
-            if (!ReadFile(File, Text, sizeof(Text) - 1, &Size, NULL))
-                Size = 0;
-            CloseHandle(File);
-            Text[Size] = ANSI_NULL;
-            if (lstrcmpA(Text, Expected))
+            StringCchPrintfW(Path, _countof(Path), L"%ls\\%ls", BackupFolders[i], Data.cFileName);
+            if (!HasText(Path, Expected))
                 continue;
             Count++;
             SetFileAttributesW(Path, FILE_ATTRIBUTE_NORMAL);
             DeleteFileW(Path);
         } while (FindNextFileW(Find, &Data));
         FindClose(Find);
-        RemoveDirectoryW(Folder);
-    } while (FindNextFileW(FindFolder, &FolderData));
-    FindClose(FindFolder);
+        RemoveDirectoryW(BackupFolders[i]);
+    }
     return Count;
+}
+
+static BOOL
+CreateOtherBackup(PWSTR Folder, PWSTR File, UINT Size)
+{
+    WCHAR Volume[MAX_PATH];
+    BOOL Result;
+
+    Result = GetVolumePathNameW(Root, Volume, _countof(Volume)) &&
+             SUCCEEDED(StringCchPrintfW(Folder, Size, L"%lsConfig.Msi.%ls", Volume, RunId + 1)) &&
+             SUCCEEDED(StringCchPrintfW(File, Size, L"%ls\\00000000.rbf", Folder)) && CreateDirectoryW(Folder, NULL);
+    if (Result && !CopyFileW(InRoot(L"target\\old.txt"), File, TRUE))
+    {
+        RemoveDirectoryW(Folder);
+        Result = FALSE;
+    }
+    ok(Result, "Cannot create the other backup: %lu\n", GetLastError());
+    return Result;
 }
 
 static void
@@ -369,16 +452,16 @@ TestFailedInstall(PCWSTR Package, const FILETIME *Time)
     BOOL Ready;
 
     Ready = RemoveProduct() && SetOldFile("mine", Time) && WriteText(L"target\\packed.txt", "mine") &&
-            WriteText(L"target\\same.txt", "same") && WriteText(L"target\\gone.txt", "mine") &&
+            WriteText(L"target\\same.txt", SameText) && WriteText(L"target\\gone.txt", "mine") &&
             WriteText(L"target\\later.txt", "mine");
     ok(Ready, "Cannot prepare the failed install\n");
     if (!Ready)
         return;
 
-    ok_int(MsiInstallProductW(Package, L"REINSTALLMODE=amus FAIL=1"), ERROR_INSTALL_FAILURE);
+    ok_int(RunInstaller(Package, L"REINSTALLMODE=amus FAIL=1"), ERROR_INSTALL_FAILURE);
     CheckText("install failed", L"target\\old.txt", "mine");
     CheckOldFile(Time, is_reactos() || !IsElevated());
-    CheckText("install failed", L"target\\same.txt", "same");
+    CheckText("install failed", L"target\\same.txt", SameText);
     CheckText("install failed", L"target\\gone.txt", "mine");
     CheckText("install failed", L"target\\later.txt", "mine");
     CheckText("install failed", L"target\\packed.txt", "mine");
@@ -399,7 +482,7 @@ TestWrongRow(PCWSTR Package)
     if (!Ready)
         return;
 
-    ok(MsiInstallProductW(Package, L"REINSTALLMODE=amus WRONG=1") != ERROR_SUCCESS, "The install succeeded\n");
+    ok(RunInstaller(Package, L"REINSTALLMODE=amus WRONG=1") != ERROR_SUCCESS, "The install succeeded\n");
     CheckText("wrong row", L"target\\old.txt", "mine");
     CheckText("wrong row", L"target\\sub\\new.txt", NULL);
     CheckBackups();
@@ -417,16 +500,16 @@ TestInstall(PCWSTR Package)
     if (!Ready)
         return;
 
-    ok_int(MsiInstallProductW(Package, L"REINSTALLMODE=amus"), ERROR_SUCCESS);
-    CheckText("installed", L"target\\old.txt", "package");
-    CheckText("installed", L"target\\same.txt", "same");
+    ok_int(RunInstaller(Package, L"REINSTALLMODE=amus"), ERROR_SUCCESS);
+    CheckText("installed", L"target\\old.txt", PackageText);
+    CheckText("installed", L"target\\same.txt", SameText);
     CheckText("installed", L"target\\gone.txt", NULL);
     CheckText("installed", L"target\\later.txt", "mine");
     CheckText("installed", L"target\\packed.txt", "package");
     CheckText("installed", L"target\\sub\\new.txt", "package");
     CheckBackups();
 
-    ok_int(MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT), ERROR_SUCCESS);
+    ok_int(RunInstaller(NULL, NULL), ERROR_SUCCESS);
     CheckText("uninstalled", L"target\\old.txt", NULL);
     CheckText("uninstalled", L"target\\same.txt", NULL);
     CheckText("uninstalled", L"target\\later.txt", NULL);
@@ -446,11 +529,11 @@ TestFailureAfterTheEnd(PCWSTR Package)
     if (!Ready)
         return;
 
-    ok_int(MsiInstallProductW(Package, L"FAILLATE=1"), ERROR_INSTALL_FAILURE);
-    CheckText("failed after the end", L"target\\old.txt", "package");
+    ok_int(RunInstaller(Package, L"FAILLATE=1"), ERROR_INSTALL_FAILURE);
+    CheckText("failed after the end", L"target\\old.txt", PackageText);
     CheckText("failed after the end", L"target\\sub\\new.txt", "package");
     CheckBackups();
-    ok_int(MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT), ERROR_SUCCESS);
+    ok_int(RunInstaller(NULL, NULL), ERROR_SUCCESS);
 }
 
 static void
@@ -461,7 +544,7 @@ TestFailedUninstall(PCWSTR Package, const FILETIME *Time)
 
     if (!RemoveProduct())
         return;
-    Error = MsiInstallProductW(Package, NULL);
+    Error = RunInstaller(Package, NULL);
     ok_int(Error, ERROR_SUCCESS);
     if (Error != ERROR_SUCCESS)
         return;
@@ -471,11 +554,11 @@ TestFailedUninstall(PCWSTR Package, const FILETIME *Time)
     if (!Ready)
         return;
 
-    ok_int(MsiConfigureProductExW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT, L"FAIL=1"), ERROR_INSTALL_FAILURE);
+    ok_int(RunInstaller(NULL, L"FAIL=1"), ERROR_INSTALL_FAILURE);
     CheckText("uninstall failed", L"target\\old.txt", "changed");
     CheckOldFile(Time, TRUE);
     CheckText("uninstall failed", L"target\\packed.txt", "package");
-    CheckText("uninstall failed", L"target\\same.txt", "same");
+    CheckText("uninstall failed", L"target\\same.txt", SameText);
     CheckText("uninstall failed", L"target\\later.txt", "mine");
     CheckText("uninstall failed", L"target\\sub\\new.txt", "package");
     CheckBackups();
@@ -486,7 +569,8 @@ static void
 TestLockedFiles(PCWSTR Package, const FILETIME *Time)
 {
     static const PCWSTR Names[] = { L"target\\old.txt", L"target\\same.txt", L"source\\old.txt", L"source\\same.txt" };
-    static const PCSTR Texts[] = { "my file", "same", "package", "same" };
+    const PCSTR Texts[] = { OldText, SameText, PackageText, SameText };
+    WCHAR OtherFolder[MAX_PATH], OtherFile[MAX_PATH];
     WIN32_FILE_ATTRIBUTE_DATA Data;
     INSTALLUI_HANDLERW Handler;
     BOOL Ready;
@@ -499,34 +583,36 @@ TestLockedFiles(PCWSTR Package, const FILETIME *Time)
     }
     Ready = Ready && WriteText(L"source\\sub\\new.txt", "package");
     ok(Ready, "Cannot prepare the locked files\n");
-    if (!Ready)
+    if (!Ready || (is_reactos() && !CreateOtherBackup(OtherFolder, OtherFile, MAX_PATH)))
         return;
 
     Handler = MsiSetExternalUIW(LockFiles, INSTALLLOGMODE_ACTIONSTART, NULL);
-    ok_int(MsiInstallProductW(Package, L"REINSTALLMODE=amus FAIL=1"), ERROR_INSTALL_FAILURE);
+    ok_int(RunInstaller(Package, L"REINSTALLMODE=amus FAIL=1"), ERROR_INSTALL_FAILURE);
     MsiSetExternalUIW(Handler, 0, NULL);
     Ready = LockedOld != INVALID_HANDLE_VALUE && LockedSame != INVALID_HANDLE_VALUE;
     ok(Ready, "The files were not locked\n");
     if (Ready)
     {
-        CheckText("locked", L"target\\old.txt", "package");
-        CheckText("locked", L"target\\same.txt", "same");
+        CheckText("locked", L"target\\old.txt", PackageText);
+        CheckText("locked", L"target\\same.txt", SameText);
         ZeroMemory(&Data, sizeof(Data));
-        ok(GetFileAttributesExW(InRoot(L"target\\old.txt"), GetFileExInfoStandard, &Data) && Data.nFileSizeLow == 7 &&
+        ok(GetFileAttributesExW(InRoot(L"target\\old.txt"), GetFileExInfoStandard, &Data) && Data.nFileSizeLow == lstrlenA(OldText) &&
            !CompareFileTime(&Data.ftLastWriteTime, Time), "old.txt has another size or time\n");
     }
     if (LockedOld != INVALID_HANDLE_VALUE)
         CloseHandle(LockedOld);
     if (LockedSame != INVALID_HANDLE_VALUE)
         CloseHandle(LockedSame);
-    if (!Ready)
+    if (!is_reactos())
         return;
-    if (is_reactos())
+    if (Ready)
     {
-        ok_int(TakeBackups("my file"), 1);
-        ok_int(TakeBackups("same"), 0);
+        ok_int(TakeBackups(OldText), 1);
+        ok_int(TakeBackups(SameText), 0);
+        CheckBackups();
     }
-    CheckBackups();
+    ok(HasText(OtherFile, OldText), "The other backup changed\n");
+    ok(DeleteFileW(OtherFile) && RemoveDirectoryW(OtherFolder), "Cannot delete the other backup: %lu\n", GetLastError());
 }
 
 static void
@@ -555,15 +641,18 @@ START_TEST(rollback)
         L"target\\packed.txt", L"source\\files.cab",
         L"source\\old.txt", L"source\\same.txt", L"source\\sub\\new.txt", L"source\\package.msi"
     };
-    static const PCWSTR Folders[] = { L"target\\sub", L"target", L"source\\sub", L"source", L"" };
+    static const PCWSTR Folders[] = { L"target\\sub", L"target", L"source\\sub", L"source" };
     static const FILETIME Time = { 0x9A2B4000, 0x01D5C0F5 };
     WCHAR Package[MAX_PATH];
     INSTALLUILEVEL Level;
-    BOOL Ready = TRUE;
+    BOOL Ready;
     UINT i;
 
-    GetTempPathW(_countof(Root), Root);
-    StringCchCatW(Root, _countof(Root), L"msi_rollback\\");
+    if (!CreateIdentifiers() || !CreateRoot())
+        return;
+    Ready = SUCCEEDED(StringCchPrintfA(OldText, _countof(OldText), "my file %ls", RunId)) &&
+            SUCCEEDED(StringCchPrintfA(PackageText, _countof(PackageText), "package %ls", RunId)) &&
+            SUCCEEDED(StringCchPrintfA(SameText, _countof(SameText), "same %ls", RunId));
     for (i = _countof(Folders); Ready && i-- > 1;)
         Ready = CreateFolder(Folders[i]);
     ok(Ready, "Cannot create the folders: %lu\n", GetLastError());
@@ -576,8 +665,19 @@ START_TEST(rollback)
     }
     if (Ready)
     {
-        if (!is_reactos())
+        if (is_reactos())
+        {
+            Ready = RedirectIat(GetModuleHandleW(L"msi.dll"), "kernel32.dll", "CreateDirectoryW", (ULONG_PTR)HookCreateDirectory,
+                                (ULONG_PTR *)&RealCreateDirectory);
+            ok(Ready, "Cannot watch msi.dll\n");
+        }
+        else
+        {
             skip("Windows keeps its backups elsewhere, so they are not checked\n");
+        }
+    }
+    if (Ready)
+    {
         TestFailedInstall(Package, &Time);
         TestWrongRow(Package);
         TestInstall(Package);
@@ -585,6 +685,8 @@ START_TEST(rollback)
         TestFailedUninstall(Package, &Time);
         TestLockedFiles(Package, &Time);
         RemoveProduct();
+        if (RealCreateDirectory)
+            RestoreIat(GetModuleHandleW(L"msi.dll"), "kernel32.dll", "CreateDirectoryW", (ULONG_PTR)RealCreateDirectory);
     }
     MsiSetInternalUI(Level, NULL);
     DeleteWindowsBackups();
@@ -595,4 +697,5 @@ START_TEST(rollback)
     }
     for (i = 0; i < _countof(Folders); i++)
         RemoveDirectoryW(InRoot(Folders[i]));
+    ok(RemoveDirectoryW(Root), "Cannot remove the root folder: %lu\n", GetLastError());
 }
