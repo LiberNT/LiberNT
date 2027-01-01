@@ -24,6 +24,7 @@
 typedef struct _PACKET
 {
     ULONG Commands;
+    ULONG PrivateBytes;
     ULONG Signals;
     ULONG References;
     BOOLEAN GpuSignal;
@@ -46,6 +47,7 @@ static ULONG PacketCount, RefusedPacket, CpuSignals, Waits, LastWait;
 static ULONG Ran[2 * MAX_OPERATIONS], RanCount;
 static ULONG Passes, SilentFrom, RefusedOperation, Mapped, Unmapped;
 static ULONG SignalCommands, SignalReferences;
+static BOOLEAN RefusalsWriteRecords;
 static LONG Calls;
 
 BOOLEAN NTAPI DxgkAcquireKmdCall(PDXGKRNL_ADAPTER a) { HOST_CHECK(a == &Adapter); ++Calls; return TRUE; }
@@ -153,6 +155,7 @@ VidSchSubmitCommandTracked(PDXGKRNL_ADAPTER a, ULONG Node, ULONG Engine, PDXGKRN
         ++SignalCommands;
     }
     Packets[PacketCount].Commands = Buffer->SubmissionEndOffset / COMMAND_BYTES;
+    Packets[PacketCount].PrivateBytes = Buffer->PrivateDataUsed;
     Packets[PacketCount].Signals = Track->hSignalSyncObject != 0;
     Packets[PacketCount].GpuSignal = Track->SignalWrittenByGpu;
     Packets[PacketCount].References = Track->LifetimeAllocationReferenceCount;
@@ -196,7 +199,14 @@ BuildPagingBuffer(HANDLE Context, DXGKARG_BUILDPAGINGBUFFER *Args)
     for (; Args->MultipassOffset < Passes; ++Args->MultipassOffset)
     {
         if (Args->DmaSize < COMMAND_BYTES || (PrivateBytes != 0 && Args->DmaBufferPrivateDataSize < RECORD_BYTES))
+        {
+            if (RefusalsWriteRecords && Args->DmaBufferPrivateDataSize >= RECORD_BYTES)
+            {
+                Args->pDmaBufferPrivateData = (PUCHAR)Args->pDmaBufferPrivateData + RECORD_BYTES;
+                Args->DmaBufferPrivateDataSize -= RECORD_BYTES;
+            }
             return STATUS_GRAPHICS_INSUFFICIENT_DMA_BUFFER;
+        }
         *(PULONG)Args->pDmaBuffer = Operation * Passes + Args->MultipassOffset;
         Args->pDmaBuffer = (PUCHAR)Args->pDmaBuffer + COMMAND_BYTES;
         Args->DmaSize -= COMMAND_BYTES;
@@ -217,6 +227,7 @@ Reset(ULONG PrivateRecords)
     RtlZeroMemory(Packets, sizeof(Packets));
     PrivateBytes = PrivateRecords * RECORD_BYTES;
     Passes = 1;
+    RefusalsWriteRecords = FALSE;
     SilentFrom = RefusedOperation = MAXULONG;
     PacketCount = RefusedPacket = CpuSignals = Waits = LastWait = RanCount = MostHeld = Mapped = Unmapped = SignalCommands = 0;
     Adapter.LastCompletedSubmissionFenceId = 0;
@@ -261,6 +272,9 @@ CheckPackets(PCSTR Case, ULONG Expected, ULONG Commands, ULONG Signals)
     for (Index = 0; Index < PacketCount; ++Index)
     {
         HOST_CHECK(Packets[Index].References == 2);
+        HOST_CHECK_MSG(Packets[Index].PrivateBytes == (PrivateBytes != 0 ? Packets[Index].Commands * RECORD_BYTES : 0),
+                       "%s: packet %u of %u has %u commands and %u bytes of private data", Case, (unsigned)Index, (unsigned)PacketCount,
+                       (unsigned)Packets[Index].Commands, (unsigned)Packets[Index].PrivateBytes);
         HOST_CHECK_MSG(!Packets[Index].Signals || Index + 1 == PacketCount, "%s: packet %u of %u signals", Case, (unsigned)Index, (unsigned)PacketCount);
         Signaled += Packets[Index].Signals;
     }
@@ -308,6 +322,14 @@ main(void)
     HOST_CHECK_MSG(Status == STATUS_SUCCESS, "a full command buffer fails with 0x%08x", (unsigned)Status);
     if (NT_SUCCESS(Status))
         CheckPackets("commands", MAX_OPERATIONS / BUFFER_COMMANDS, MAX_OPERATIONS, 1);
+
+    /* The refused operation wrote a private record before it found no room for its command */
+    Reset(MAX_OPERATIONS);
+    RefusalsWriteRecords = TRUE;
+    Status = Run(DxgkPagingOpFlushTlb, MAX_OPERATIONS, SYNC_OBJECT, NULL, &FenceId, &Queued);
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS, "a full command buffer with private data fails with 0x%08x", (unsigned)Status);
+    if (NT_SUCCESS(Status))
+        CheckPackets("refused record", MAX_OPERATIONS / BUFFER_COMMANDS, MAX_OPERATIONS, 1);
 
     /* One operation needs several buffers, and one that started in a full buffer goes on where it stopped */
     Reset(5);
@@ -393,7 +415,7 @@ main(void)
     if (NT_SUCCESS(Status))
     {
         CheckPackets("double fence write in the next buffer", 2, 2, 1);
-        HOST_CHECK(SignalCommands == 2 && Packets[1].Commands == 2);
+        HOST_CHECK(SignalCommands == 2 && Packets[0].Commands == 2 && Packets[1].Commands == 2);
     }
     return HOST_CHECK_DONE();
 }
