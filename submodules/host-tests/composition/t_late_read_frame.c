@@ -55,7 +55,7 @@ LONG NTAPI DwmKmGetFrame(ULONG_PTR Param)
     return STATUS_SUCCESS;
 }
 
-BOOL DwmGpuComposeReadChrome(const DWM_WIN *Window, ULONGLONG Request, ULONG Content, LONG OriginX, LONG OriginY)
+BOOL DwmGpuComposeReadChrome(const DWM_WIN *Window, ULONGLONG Request, ULONG Content, LONG OriginX, LONG OriginY, DWM_SURFACE_VIEW SurfaceView)
 {
     HOST_CHECK(Window != NULL && Window->WindowHandle == READ_WINDOW);
     HOST_CHECK(Request == READ_REQUEST && Content == DWM_READ_CLIENT);

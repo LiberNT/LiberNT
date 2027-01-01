@@ -957,6 +957,7 @@ W32kApplyPlacement(
         Window->Style &= ~WS_VISIBLE;
     }
     W32kUpdateWindowView(Window);
+    (VOID)W32kUpdateLayer(Window);
     if ((Pos->flags & W32K_SWP_AGG_STATUSFLAGS) != W32K_SWP_AGG_NOPOSCHANGE)
         W32kCompositionPlacementChanged(Window, &OldScreenWindow, &OldScreenClient, WasShown);
     W32kInvalidateDces();
@@ -1028,6 +1029,7 @@ W32kPlaceSilently(
         W32kOffsetWindowTree(Window, Dx, Dy);
     W32kUpdateMonitorRegion(Window, &OldWindow, FALSE);
     W32kUpdateWindowView(Window);
+    (VOID)W32kUpdateLayer(Window);
     W32kCompositionPlacementChanged(Window, &OldWindow, &OldClient, (Window->Style & WS_VISIBLE) != 0);
     W32kInvalidateDces();
     W32kExposeWindowPos(Window, &OldWindow, &OldClient, &OldVisible,

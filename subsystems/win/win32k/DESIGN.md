@@ -410,9 +410,25 @@ share: the USER handle table, object references and the thread lock chain.
   `WS_EX_NOREDIRECTIONBITMAP`, shows nothing (`W32kIsLayeredWithoutPicture`).
   It cuts nothing out of its parent and its siblings, and the region of its own
   DC is empty. One without attributes and picture is not hit by the mouse
-  either. Gap: a layered child with a picture is drawn into the bitmap of its
-  top-level window instead of being blended over it, so it still clips what is
-  beneath and what it covered does not come back.
+  either.
+- A layered child with attributes or a picture draws into a bitmap of its own
+  (`overlay.c`), and so do the windows inside it (`W32kRedirectionHolder`). It
+  cuts nothing out of its parent and its siblings either, and the compositor
+  blends it over them: its opacity is the product of its own, that of the
+  layered children around it and that of the top-level window, and its visible
+  part is what its parents and the windows above it leave of it
+  (`W32kFillLayerShape`). `W32kUpdateLayer` is called after every change of the
+  style, the attributes, the size and the parent, and gives or takes the
+  bitmap. When that changes, the DCs are calculated again and the parent and
+  the other children paint where the child was cut out of them. Gaps: without a
+  compositor, in a window that is stretched to the DPI of the screen and
+  without the memory for the bitmap, the child draws into the bitmap of its
+  parent and is not blended; it is not rounded with a corner of its top-level
+  window.
+- A child without a bitmap that moves, changes its order or its look has no
+  entry in the frame. It still asks for a frame when its top-level window has
+  children with pictures (`W32kWakeForChildFrames`), because it covers or
+  uncovers them.
 - A frame keeps a reference on the section of every bitmap it names until the
   next frame is taken, so the compositor can open them although the window was
   resized or closed since.

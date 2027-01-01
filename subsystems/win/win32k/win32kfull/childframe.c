@@ -1,14 +1,14 @@
 /*
  * PROJECT:     LiberNT Win32k
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     The Direct3D frames of child windows and the visible part of a frame
+ * PURPOSE:     The frames of child windows and the visible part of a frame
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "userp.h"
 #include "composep.h"
 
-/* The child window with a frame that is drawn after Previous, a parent before its children and the lowest sibling first */
+/* The child window with a Direct3D frame or a bitmap that is drawn after Previous, a parent before its children and the lowest sibling first */
 PW32K_REDIRECTION
 W32kNextChildFrame(
     _In_ PW32K_WINDOW TopLevel,
@@ -35,7 +35,8 @@ W32kNextChildFrame(
             Window = CONTAINING_RECORD(Window->SiblingLink.Blink, W32K_WINDOW, SiblingLink);
         }
         /* A window that was a top-level window until now becomes a child frame with the next composed frame */
-        if (Window->Redirection != NULL && Window->Redirection->Child && W32kHasDxContent(Window->Redirection))
+        if (Window->Redirection != NULL && Window->Redirection->Child &&
+            (Window->Redirection->Surface != NULL || W32kHasDxContent(Window->Redirection)))
             return Window->Redirection;
     }
 }

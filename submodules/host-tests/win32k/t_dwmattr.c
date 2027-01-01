@@ -94,6 +94,8 @@ PW32K_WINDOW W32kValidateWindow(HWND Handle)
     return NULL;
 }
 
+VOID W32kWakeForChildFrames(PW32K_COMPOSE_SESSION State, PW32K_WINDOW Window) { (VOID)State; HOST_CHECK(Window->Redirection == NULL); }
+
 PW32K_WINDOW W32kRedirectionTopLevel(PW32K_WINDOW Window)
 {
     PW32K_WINDOW Current;

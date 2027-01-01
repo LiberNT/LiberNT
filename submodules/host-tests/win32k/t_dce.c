@@ -184,6 +184,8 @@ VOID W32kRedirectDc(PW32K_DC Dc, PW32K_SURFACE Surface, const W32K_RGN *Vis, con
     Fake->Device = *Device;
 }
 
+BOOLEAN W32kHasLayer(PW32K_WINDOW Window) { (VOID)Window; return FALSE; }
+PW32K_WINDOW W32kRedirectionHolder(PW32K_WINDOW Window) { (VOID)Window; return NULL; }
 PW32K_WINDOW W32kRedirectionTopLevel(PW32K_WINDOW Window) { (VOID)Window; return NULL; }
 BOOLEAN W32kIsRedirectedTopLevel(PW32K_WINDOW TopLevel) { (VOID)TopLevel; return FALSE; }
 PW32K_REDIRECTION W32kCreateOrGetRedirectionBitmap(PW32K_WINDOW TopLevel) { (VOID)TopLevel; return NULL; }

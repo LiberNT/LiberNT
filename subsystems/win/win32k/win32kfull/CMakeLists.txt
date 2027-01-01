@@ -87,6 +87,7 @@ add_library(win32kfull MODULE
     dwmread.c
     winread.c
     childframe.c
+    overlay.c
     lntspi.c
     menutheme.c
     screenptr.c

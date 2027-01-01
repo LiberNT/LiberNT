@@ -723,7 +723,7 @@ static void Read(const char *Case, const DWM_WIN *Window, BOOL Client, ANSWER Ex
     Answer = {};
     ZeroMemory(AnswerPixels, sizeof(AnswerPixels));
     State.WorkPending = FALSE;
-    BOOL Answered = DwmGpuComposeReadChrome(Window, ++Request, Client, 0, 0);
+    BOOL Answered = DwmGpuComposeReadChrome(Window, ++Request, Client, 0, 0, NULL);
     HOST_CHECK_MSG(Answered == (Expected != NoAnswer), "%s: result %d", Case, Answered);
     HOST_CHECK_MSG(Answers == (Expected != NoAnswer), "%s: %d answers", Case, Answers);
     HOST_CHECK_MSG(Expected == NoAnswer || Answer.Request == Request, "%s: the answer is for request %llu", Case, Answer.Request);

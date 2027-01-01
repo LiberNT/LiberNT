@@ -323,6 +323,7 @@ struct Compositor : PipelineObjects
     AnimSnapshot AnimSnapshots[16];
     BOOL CapturingSnapshot;
     RECT ReadScene;
+    DWM_SURFACE_VIEW SurfaceView;
     LayerFrame Layers[4];
     ULONG LayerDepth;
     FLOAT VisualHostBounds[4];
@@ -2782,7 +2783,7 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
         Data.ClientRect[2] = (FLOAT)Interior.right;
         Data.ClientRect[3] = (FLOAT)Interior.bottom;
     }
-    SetColor(Data.ColorKey, Window->ColorKey);
+    SetColor(Data.ColorKey, RGB(Window->ColorKey >> 16 & 0xFF, Window->ColorKey >> 8 & 0xFF, Window->ColorKey & 0xFF));
     BOOL Premultiplied = !!(Window->LayerFlags & DWM_WINDOW_PREMULTIPLIED_ALPHA) ||
         (Client && !!(Window->LayerFlags & DWM_WINDOW_DX_PREMULTIPLIED_ALPHA));
     Data.Flags[2] = !Client && (Window->BlurFlags & DWM_BLUR_ENABLE) != 0 ? 1.0f : 0.0f;
@@ -4483,6 +4484,20 @@ DrawExistingWindowLayers(const DWM_WIN *Window, LONG OriginX, LONG OriginY,
     return TRUE;
 }
 
+/* A layered child in the picture of its top-level window, which leaves the opacity of that window out */
+static BOOL
+DrawLayeredChild(const DWM_WIN *Owner, DWM_WIN *Child, LONG OriginX, LONG OriginY)
+{
+    const BYTE *Pixels = NULL;
+
+    if (DwmD3dNeedsSurfacePixels(Child) && (State.SurfaceView == NULL || (Pixels = State.SurfaceView(Child)) == NULL))
+        return FALSE;
+    Child->AnimFlags = 0;
+    if ((Owner->LayerFlags & DWM_LWA_ALPHA) && Owner->Alpha != 0)
+        Child->Alpha = min((Child->Alpha * 255 + Owner->Alpha / 2) / Owner->Alpha, 255u);
+    return DwmD3dWindow(Child, Pixels, OriginX, OriginY);
+}
+
 static BOOL
 FlattenWindowToTexture(const DWM_WIN *Window, const BYTE *Pixels,
                        Texture &Out, BOOL UseExistingSurfacesOnly, BOOL ChromeOnly = FALSE,
@@ -4606,6 +4621,12 @@ FlattenWindowToTexture(const DWM_WIN *Window, const BYTE *Pixels,
     {
         DWM_WIN Child = Window[Index];
 
+        if (!(Child.ChromeFlags & DWM_CHROME_NO_REDIRECTION))
+        {
+            if (ReadVisuals)
+                Ok = DrawLayeredChild(Window, &Child, OrgX, OrgY);
+            continue;
+        }
         /* The backing already holds a frame without an update */
         if (Child.DxUpdateId == 0 || (!ReadVisuals && (Child.LayerFlags & DWM_WINDOW_DX_FLIP)))
             continue;
@@ -4669,7 +4690,8 @@ ReadWaitsForMaterial(const DWM_WIN *Window, ULONGLONG Request)
 }
 
 BOOL
-DwmGpuComposeReadChrome(const DWM_WIN *Window, ULONGLONG Request, ULONG Content, LONG OriginX, LONG OriginY)
+DwmGpuComposeReadChrome(const DWM_WIN *Window, ULONGLONG Request, ULONG Content, LONG OriginX, LONG OriginY,
+                        DWM_SURFACE_VIEW SurfaceView)
 {
     const BOOL ReadClient = (Content & DWM_READ_CLIENT) != 0, ReadVisuals = (Content & DWM_READ_VISUALS) != 0;
     DWM_CHROME_COPY Copy = {};
@@ -4694,6 +4716,11 @@ DwmGpuComposeReadChrome(const DWM_WIN *Window, ULONGLONG Request, ULONG Content,
             do
             {
                 ++Children;
+                if (ReadVisuals && !(Window[Children].ChromeFlags & DWM_CHROME_NO_REDIRECTION) &&
+                    DwmD3dNeedsSurfacePixels(&Window[Children]) && SurfaceView(&Window[Children]) == NULL)
+                {
+                    return FALSE;
+                }
                 if ((ReadVisuals || !(Window[Children].LayerFlags & DWM_WINDOW_DX_FLIP)) &&
                     !ImportForRead(&Window[Children], &Child))
                 {
@@ -4702,6 +4729,7 @@ DwmGpuComposeReadChrome(const DWM_WIN *Window, ULONGLONG Request, ULONG Content,
             } while (!(Window[Children].LayerFlags & DWM_WINDOW_LAST_CHILD_LAYER));
         }
         State.NextConstants = State.ConstantsHead;
+        State.SurfaceView = SurfaceView;
         if ((!ReadClient || Client != NULL) &&
             FlattenWindowToTexture(Window, NULL, Image, FALSE, TRUE, Client, OriginX, OriginY, ReadVisuals,
                                    Children))

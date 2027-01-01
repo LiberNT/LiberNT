@@ -1053,9 +1053,17 @@ BOOLEAN NTAPI W32kDeleteDce(_In_ HDC Handle);
 HDC W32kGetDcEx(_In_ PW32K_WINDOW Window, _In_opt_ HRGN ClipRegion, _In_ ULONG Flags);
 BOOLEAN W32kReleaseDc(_In_ HDC Handle, _In_ BOOLEAN EndPaint);
 BOOLEAN W32kGetWindowFrameRegion(_In_ PW32K_WINDOW Window, _Out_ PW32K_RGN Region);
+BOOLEAN W32kGetLayerRegion(_In_ PW32K_WINDOW Window, _Out_ PW32K_RGN Region);
 BOOLEAN W32kGetWindowVisibleRegion(_In_ PW32K_WINDOW Window, _In_ ULONG Flags, _Out_ PW32K_RGN Region);
-VOID W32kChangeRedirectionParentInDces(_In_ PW32K_WINDOW TopLevel);
+VOID W32kChangeRedirectionParentInDces(_In_ PW32K_WINDOW Holder);
 VOID W32kReleaseRedirectedDces(_In_ PW32K_SURFACE Surface);
+
+/* overlay.c */
+BOOLEAN W32kHasLayer(_In_ PW32K_WINDOW Window);
+BOOLEAN W32kUpdateLayer(_Inout_ PW32K_WINDOW Window);
+VOID W32kUpdateLayersBelow(_Inout_ PW32K_WINDOW Root);
+VOID W32kLayerParentChanged(_Inout_ PW32K_WINDOW Window);
+PW32K_WINDOW W32kRedirectionHolder(_In_ PW32K_WINDOW Window);
 
 /* redirect.c */
 PW32K_WINDOW W32kRedirectionTopLevel(_In_ PW32K_WINDOW Window);

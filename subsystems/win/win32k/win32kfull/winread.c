@@ -201,7 +201,8 @@ W32kStampChildFrames(
     *Inside = FALSE;
     for (Child = W32kNextChildFrame(TopLevel, NULL); Child != NULL; Child = W32kNextChildFrame(TopLevel, Child))
     {
-        if (!W32kIsFrameReadable(Child) || !W32kGetWindowFrameRegion(Child->Window, &Region))
+        if (!W32kIsFrameReadable(Child) || W32kRedirectionHolder(Child->Window) != TopLevel ||
+            !W32kGetWindowFrameRegion(Child->Window, &Region))
             continue;
         Found = TRUE;
         Stamp = W32kStampBytes(Stamp, &Child->Dx.PublishedUpdateId, sizeof(Child->Dx.PublishedUpdateId));
@@ -267,6 +268,9 @@ W32kFindPictureNeed(
         return FALSE;
     Window = W32kWindowOfDc(Source, &Whole);
     Need->TopLevel = Window != NULL ? W32kRedirectionTopLevel(Window) : NULL;
+    /* TODO: what a Direct3D program shows in a layered child window, for a DC of that window */
+    if (Need->TopLevel != NULL && W32kRedirectionHolder(Window) != Need->TopLevel)
+        return FALSE;
     if (Need->TopLevel == NULL || !W32kIsPictureReadable(State, Need->TopLevel) ||
         Need->TopLevel->Redirection->Surface == NULL)
     {
@@ -539,8 +543,11 @@ W32kCoveredByChildren(
     for (Entry = TopLevel->Children.Flink; Entry != &TopLevel->Children; Entry = Entry->Flink)
     {
         Window = CONTAINING_RECORD(Entry, W32K_WINDOW, SiblingLink);
-        if (!(Window->Style & WS_VISIBLE) || (Window->ExStyle & WS_EX_TRANSPARENT) || W32kIsLayeredWithoutPicture(Window))
+        if (!(Window->Style & WS_VISIBLE) || (Window->ExStyle & WS_EX_TRANSPARENT) ||
+            W32kIsLayeredWithoutPicture(Window) || W32kHasLayer(Window))
+        {
             continue;
+        }
         if (!W32kGetWindowScreenRegion(Window, &Region))
             return FALSE;
         Added = W32kRgnCombine(Covered, Covered, &Region, RGN_OR);
@@ -846,7 +853,7 @@ W32kVisitFramesUnder(
          Frame = W32kNextChildFrame(TopLevel, Frame->Child ? Frame : NULL))
     {
         if ((!W32kIsFrameReadable(Frame) && Frame->Dx.DirectPresents == 0) || !W32kHasDxContent(Frame) ||
-            !W32kGetFrameOnBitmap(TopLevel, Frame, &Region))
+            W32kRedirectionHolder(Frame->Window) != TopLevel || !W32kGetFrameOnBitmap(TopLevel, Frame, &Region))
         {
             continue;
         }
@@ -953,7 +960,7 @@ W32kMergeFramesUnder(
         Window = State->Compositor != NULL ? W32kWindowOfDc(Target, &Whole) : NULL;
         TopLevel = Window != NULL ? W32kRedirectionTopLevel(Window) : NULL;
         Over = TopLevel != NULL && W32kIsPictureReadable(State, TopLevel) && TopLevel->Redirection->Surface != NULL &&
-               W32kVisitFramesUnder(TopLevel, Target, Bounds, NULL, 0);
+               W32kRedirectionHolder(Window) == TopLevel && W32kVisitFramesUnder(TopLevel, Target, Bounds, NULL, 0);
         W32kLeaveUser();
         if (!Over)
             return;

@@ -1119,7 +1119,10 @@ W32kInputDesktopSwitched(
         return;
     Window = W32kGetDesktopWindow(Desktop);
     if (Window != NULL)
+    {
+        W32kUpdateLayersBelow(Window);
         W32kRedrawWindow(Window, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+    }
     W32kMoveForegroundToDesktop(Desktop);
     /* The calls above can drop the lock, and the input can have left again */
     FullDesktop = Desktop->FullState;
@@ -1589,7 +1592,7 @@ W32kKeepWindowBits(
     ASSERT(Valid[0].right - Valid[0].left == Valid[1].right - Valid[1].left);
     ASSERT(Valid[0].bottom - Valid[0].top == Valid[1].bottom - Valid[1].top);
 
-    if (TopLevel == Window && W32kIsRedirectedTopLevel(Window))
+    if (W32kHasLayer(Window) || (TopLevel == Window && W32kIsRedirectedTopLevel(Window)))
     {
         /* The new bitmap of a window starts with the top left part of the old one that fits into it */
         Holder = Window;
@@ -1699,6 +1702,22 @@ W32kIsInCompositedWindow(
     return FALSE;
 }
 
+/* What a layered child painted so far: its parents cut its update region, but not its bitmap */
+static
+VOID
+W32kClipLayerToParents(
+    _In_ PW32K_WINDOW Window,
+    _In_ const RECT *Place,
+    _Inout_ PW32K_RGN Region)
+{
+    RECT Rect = *Place;
+
+    ASSERT(W32kHasLayer(Window));
+
+    if (!W32kClipToParents(Window, &Rect) || !W32kRgnCombineRect(Region, Region, &Rect, RGN_AND))
+        W32kRgnFree(Region);
+}
+
 VOID
 W32kExposeWindowPos(
     _Inout_ PW32K_WINDOW Window,
@@ -1712,7 +1731,9 @@ W32kExposeWindowPos(
     W32K_RGN Exposed;
     W32K_RGN Uncovered;
     W32K_RGN Kept;
+    W32K_RGN OldPart;
     PW32K_WINDOW Parent = Window->Parent;
+    BOOLEAN Layer = W32kHasLayer(Window);
     BOOLEAN RectChanged;
     BOOLEAN Composed;
     BOOLEAN Moved;
@@ -1723,7 +1744,7 @@ W32kExposeWindowPos(
 
     RectChanged = (SwpFlags & SWP_FRAMECHANGED) || !RtlEqualMemory(OldWindow, &Window->WindowRect, sizeof(RECT)) ||
                   !RtlEqualMemory(OldClient, &Window->ClientRect, sizeof(RECT));
-    Composed = Parent != NULL && W32kIsDesktopWindow(Parent) && W32kIsComposedTopLevel(Window);
+    Composed = Layer || (Parent != NULL && W32kIsDesktopWindow(Parent) && W32kIsComposedTopLevel(Window));
     Moved = Composed && !(SwpFlags & (SWP_FRAMECHANGED | SWP_SHOWWINDOW)) &&
             OldWindow->right - OldWindow->left == Window->WindowRect.right - Window->WindowRect.left &&
             OldWindow->bottom - OldWindow->top == Window->WindowRect.bottom - Window->WindowRect.top &&
@@ -1735,9 +1756,17 @@ W32kExposeWindowPos(
     W32kRgnInitialize(&NewVisible);
     W32kRgnInitialize(&Exposed);
     W32kRgnInitialize(&Uncovered);
+    W32kRgnInitialize(&OldPart);
     if (!(SwpFlags & SWP_NOREDRAW))
     {
         W32kGetWindowVisibleRegion(Window, DCX_WINDOW, &NewVisible);
+        if (Layer)
+        {
+            if (W32kRgnCopy(&OldPart, OldVisible))
+                W32kClipLayerToParents(Window, OldWindow, &OldPart);
+            W32kClipLayerToParents(Window, &Window->WindowRect, &NewVisible);
+            OldVisible = &OldPart;
+        }
         if (Parent != NULL && !Composed && W32kRgnCombine(&Uncovered, OldVisible, &NewVisible, RGN_DIFF) &&
             Uncovered.Count != 0)
         {
@@ -1752,6 +1781,7 @@ W32kExposeWindowPos(
     {
         W32kValidateWindowTree(Window);
         W32kRgnFree(&NewVisible);
+        W32kRgnFree(&OldPart);
         return;
     }
 
@@ -1791,7 +1821,7 @@ W32kExposeWindowPos(
 
     /* The compositor shows no minimized window: it paints when it is restored */
     if (!(SwpFlags & SWP_NOREDRAW) && !(Window->Flags & W32K_WINDOW_LAYERED_DRAWN) &&
-        !(Composed && (Window->Style & WS_MINIMIZE)))
+        !(Composed && !Layer && (Window->Style & WS_MINIMIZE)))
     {
         W32kRgnInitialize(&Exposed);
         if (RectChanged && !Moved)
@@ -1815,7 +1845,7 @@ W32kExposeWindowPos(
                     if (!W32kRgnCombine(&Kept, &Kept, &Uncovered, RGN_DIFF))
                         W32kRgnFree(&Kept);
                     /* A parent that clips its children repaints with the unpainted area its child moved */
-                    if ((Window->Style & WS_CHILD) && Parent != NULL && !W32kIsDesktopWindow(Parent) &&
+                    if (!Layer && (Window->Style & WS_CHILD) && Parent != NULL && !W32kIsDesktopWindow(Parent) &&
                         (Parent->Style & WS_CLIPCHILDREN) && W32kIsPaintVisible(Parent))
                     {
                         W32kRgnOffset(&Uncovered, -Parent->ClientRect.left, -Parent->ClientRect.top);
@@ -1831,6 +1861,13 @@ W32kExposeWindowPos(
             }
             W32kRgnFree(&Kept);
         }
+        else if (Layer && Moved)
+        {
+            /* The bitmap moves with the window; only what its parents hid until now is missing in it */
+            W32kRgnOffset(&OldPart, Window->WindowRect.left - OldWindow->left, Window->WindowRect.top - OldWindow->top);
+            if (!W32kRgnCombine(&Exposed, &NewVisible, &OldPart, RGN_DIFF))
+                W32kRgnFree(&Exposed);
+        }
         else if (!RectChanged && !W32kRgnCombine(&Exposed, &NewVisible, OldVisible, RGN_DIFF))
         {
             W32kRgnFree(&Exposed);
@@ -1838,7 +1875,7 @@ W32kExposeWindowPos(
         if (Exposed.Count != 0)
         {
             /* A parent that does not clip its children draws below them first */
-            if ((Window->Style & WS_CHILD) && Parent != NULL && !W32kIsDesktopWindow(Parent) &&
+            if (!Layer && (Window->Style & WS_CHILD) && Parent != NULL && !W32kIsDesktopWindow(Parent) &&
                 (!(Parent->Style & WS_CLIPCHILDREN) || (Window->ExStyle & WS_EX_TRANSPARENT) ||
                  W32kIsInCompositedWindow(Window)) &&
                 W32kIsPaintVisible(Parent))
@@ -1853,6 +1890,7 @@ W32kExposeWindowPos(
         W32kRgnFree(&Exposed);
     }
     W32kRgnFree(&NewVisible);
+    W32kRgnFree(&OldPart);
 }
 
 BOOLEAN

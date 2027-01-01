@@ -303,7 +303,8 @@ NtUserSetLayeredWindowAttributes(
         Window->Flags &= ~W32K_WINDOW_LAYERED_DRAWN;
         W32kInvalidateDces();
     }
-    /* TODO: blend a child window, and any window without a compositor, with its alpha and color key */
+    (VOID)W32kUpdateLayer(Window);
+    /* TODO: blend any window without a compositor with its alpha and color key */
     W32kCompositionWindowChanged(Window);
     if (!WasLayered)
         W32kRedrawWindow(Window, NULL, RDW_ALLCHILDREN | RDW_INVALIDATE | RDW_ERASE | RDW_FRAME);
@@ -1284,7 +1285,7 @@ NtUserUpdateLayeredWindow(
     /* Only the compositor can show a protected window without letting others read it */
     if (!Composed && (Protected || Rect.left >= Rect.right || Rect.top >= Rect.bottom))
         return TRUE;
-    /* FIXME: for a child window, and without a compositor, the content is drawn once on the screen instead of being kept and composed with what is below it */
+    /* FIXME: for a child window without a bitmap of its own, and without a compositor, the content is drawn once on the screen instead of being kept and composed with what is below it */
     WindowDc = NtUserGetDCEx(Handle, NULL, DCX_WINDOW | DCX_CACHE);
     if (WindowDc == NULL)
         return FALSE;

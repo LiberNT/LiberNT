@@ -20,11 +20,14 @@ typedef enum _DWM_GPU_RESULT
     DWM_GPU_RETRY
 } DWM_GPU_RESULT;
 
+/* The mapped pixels of the bitmap a window has, NULL when they cannot be had */
+typedef const BYTE *(*DWM_SURFACE_VIEW)(const struct _DWM_WIN *Window);
+
 #ifdef __cplusplus
 extern "C"
 #endif
 BOOL DwmGpuComposeReadChrome(const struct _DWM_WIN *Window, ULONGLONG Request, ULONG Content,
-                             LONG OriginX, LONG OriginY);
+                             LONG OriginX, LONG OriginY, DWM_SURFACE_VIEW SurfaceView);
 BOOL DwmGpuComposePrepare(void);
 BOOL DwmGpuComposePreparing(void);
 BOOL DwmGpuComposeWaitPrepared(HANDLE Stop);

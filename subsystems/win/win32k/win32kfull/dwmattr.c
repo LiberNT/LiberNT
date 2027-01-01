@@ -203,7 +203,10 @@ W32kCompositionWindowChanged(
     ASSERT(W32kIsUserLockedExclusive());
 
     if (Redirection == NULL)
+    {
+        W32kWakeForChildFrames(State, Window);
         return;
+    }
     ASSERT(Redirection->Window == Window);
     W32kFlipLookChanged(State, Window);
     Redirection->WholeDamaged = TRUE;

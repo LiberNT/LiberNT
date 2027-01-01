@@ -208,6 +208,7 @@ VOID W32kLinkWindow(PW32K_WINDOW Window, PW32K_WINDOW Parent, HWND InsertAfter)
 }
 
 VOID W32kUpdateWindowView(PW32K_WINDOW Window) { (VOID)Window; }
+BOOLEAN W32kUpdateLayer(PW32K_WINDOW Window) { (VOID)Window; return FALSE; }
 VOID W32kInvalidateDces(VOID) { DceUpdates++; }
 VOID W32kValidateWindowTree(PW32K_WINDOW Window) { (VOID)Window; }
 

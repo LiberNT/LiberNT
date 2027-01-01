@@ -123,6 +123,7 @@ LRESULT W32kSendMessage(PW32K_WINDOW Window, UINT Message, WPARAM WParam, LPARAM
 
 #include "subsystems/win/win32k/win32kfull/window.c"
 
+BOOLEAN W32kUpdateLayer(PW32K_WINDOW Window) { (VOID)Window; return FALSE; }
 VOID W32kInvalidateDces(VOID) { }
 VOID W32kNotifyStillMouse(PW32K_DESKTOP Desktop) { (VOID)Desktop; }
 VOID W32kNotifyWinEvent(DWORD Event, PW32K_WINDOW Window, LONG Object, LONG Child)

@@ -144,6 +144,17 @@ BOOLEAN W32kParkDxSurface(PW32K_COMPOSE_SESSION State, PW32K_REDIRECTION Redirec
     return FlipFrame;
 }
 
+static BOOLEAN LayerWanted;
+
+BOOLEAN W32kWantsLayer(PW32K_WINDOW Window) { (VOID)Window; return LayerWanted; }
+BOOLEAN W32kUpdateLayer(PW32K_WINDOW Window) { (VOID)Window; return FALSE; }
+
+BOOLEAN W32kHasLayer(PW32K_WINDOW Window)
+{
+    return Window->Redirection != NULL && Window->Redirection->Child && Window->Redirection->Surface != NULL &&
+           ComposeState.Compositor != NULL;
+}
+
 BOOLEAN W32kIsCompositorAttached(VOID) { return ComposeState.Compositor != NULL; }
 
 BOOLEAN W32kMayAddChildFrame(PW32K_COMPOSE_SESSION State, PW32K_WINDOW TopLevel)

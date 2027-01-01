@@ -170,6 +170,14 @@ PW32K_WINDOW W32kValidateWindow(HWND Handle)
     return NULL;
 }
 
+BOOLEAN W32kHasLayer(PW32K_WINDOW Window) { (VOID)Window; return FALSE; }
+
+VOID W32kReleaseChildFrame(PW32K_COMPOSE_SESSION State, PW32K_REDIRECTION Redirection)
+{
+    HOST_CHECK(Redirection->Child && Redirection->Surface == NULL);
+    W32kDeleteRedirection(State, Redirection);
+}
+
 PW32K_WINDOW W32kRedirectionTopLevel(PW32K_WINDOW Window)
 {
     PW32K_WINDOW Current;

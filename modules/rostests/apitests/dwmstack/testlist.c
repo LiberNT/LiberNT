@@ -26,6 +26,8 @@ extern void func_present_cost(void);
 extern void func_present_damage(void);
 extern void func_resize_between(void);
 extern void func_resize_frames(void);
+extern void func_layered_child(void);
+extern void func_layered_child_restart(void);
 extern void func_layered_flush(void);
 extern void func_background_effect(void);
 extern void func_blur_shader(void);
@@ -122,6 +124,8 @@ const struct test winetest_testlist[] =
     { "present_damage", func_present_damage },
     { "resize_between", func_resize_between },
     { "resize_frames", func_resize_frames },
+    { "layered_child", func_layered_child },
+    { "layered_child_restart", func_layered_child_restart },
     { "layered_flush", func_layered_flush },
     { "background_effect", func_background_effect },
     { "blur_shader", func_blur_shader },

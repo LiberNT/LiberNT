@@ -397,6 +397,36 @@ NTSTATUS NTAPI W32kDCompositionCall(PVOID Request)
     return STATUS_SUCCESS;
 }
 
+static BOOLEAN LayerHidden, LayerShapeChanged;
+
+VOID W32kUpdateLayersBelow(PW32K_WINDOW Root) { HOST_CHECK(Root != NULL); }
+VOID W32kFitLayerBitmap(PW32K_COMPOSE_SESSION State, PW32K_REDIRECTION Redirection) { (VOID)State; HOST_CHECK(Redirection->Child); }
+
+VOID W32kFinishLayerFrame(PW32K_REDIRECTION Redirection, const DWM_WIN *Top, PDWM_WIN Out)
+{
+    HOST_CHECK(Redirection->Child && Out > Top);
+}
+
+BOOLEAN W32kFillLayerShape(PW32K_REDIRECTION Redirection, PDWM_WIN Out, PRECTL ShapeRects, PULONG ShapeCount)
+{
+    BOOLEAN Changed = LayerShapeChanged;
+
+    HOST_CHECK(Redirection->Child);
+    Out->LayerFlags |= DWM_WINDOW_SHAPED;
+    Out->ShapeRectBase = *ShapeCount;
+    Out->ShapeRectCount = LayerHidden ? 0 : 1;
+    if (!LayerHidden)
+    {
+        ShapeRects[*ShapeCount].left = 0;
+        ShapeRects[*ShapeCount].top = 0;
+        ShapeRects[*ShapeCount].right = Out->cx;
+        ShapeRects[*ShapeCount].bottom = Out->cy;
+        (*ShapeCount)++;
+    }
+    LayerShapeChanged = FALSE;
+    return Changed;
+}
+
 PW32K_WINDOW W32kRedirectionTopLevel(PW32K_WINDOW Window)
 {
     while (Window->Parent != NULL && Window->Parent != &DesktopWindow)
@@ -1004,6 +1034,29 @@ static VOID TestAttach(VOID)
     CurrentProcess = (PEPROCESS)&AppProcessObject;
 }
 
+/* A child without a picture of its own that moves above or beneath the frames of others changes what they show */
+static VOID TestPlainChildWakes(VOID)
+{
+    PW32K_COMPOSE_SESSION State = W32kComposeState();
+    static W32K_WINDOW Plain, Other;
+    RECT Rect;
+
+    Plain.Parent = &A;
+    Other.Parent = &B;
+    Plain.Style = Other.Style = WS_CHILD | WS_VISIBLE;
+    SetRect4(&Plain.WindowRect, 140, 140, 180, 180);
+    Plain.ClientRect = Rect = Plain.WindowRect;
+    LockDepth++;
+    HOST_CHECK(!State->Damaged);
+    W32kCompositionPlacementChanged(&Other, &Rect, &Rect, TRUE);
+    HOST_CHECK_MSG(!State->Damaged, "a child of a window without child frames wakes the compositor");
+    W32kCompositionPlacementChanged(&Plain, &Rect, &Rect, TRUE);
+    HOST_CHECK_MSG(State->Damaged && !State->FullDamage, "a child that changes the order of child frames asks for no frame");
+    LockDepth--;
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK(!State->Damaged);
+}
+
 static VOID TestChildFrames(VOID)
 {
     static W32K_WINDOW Low, High;
@@ -1048,6 +1101,7 @@ static VOID TestChildFrames(VOID)
     HOST_CHECK(Pull() == STATUS_SUCCESS);
     HOST_CHECK_MSG(DamageIs(130, 140, 180, 180), "a moved child damages %ld,%ld,%ld,%ld", (long)Frame.Header.DmgL,
                    (long)Frame.Header.DmgT, (long)Frame.Header.DmgR, (long)Frame.Header.DmgB);
+    TestPlainChildWakes();
     Low.Style |= WS_CLIPSIBLINGS;
     HOST_CHECK(Pull() == STATUS_SUCCESS);
     HOST_CHECK_MSG((Win(1)->LayerFlags & DWM_WINDOW_DX_CLIPPED) && Win(1)->DxShownCount == 1 && Win(1)->Damaged &&

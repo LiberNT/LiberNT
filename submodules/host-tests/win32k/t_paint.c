@@ -419,6 +419,8 @@ VOID W32kMoveWindowsWithDisplays(PW32K_DESKTOP Desktop, const W32K_OLD_MONITORS 
 VOID W32kMoveForegroundToDesktop(PW32K_DESKTOP Desktop) { if (InputLeaves) InputDesktop = NULL; (VOID)Desktop; }
 VOID W32kDesktopSwitchRight(VOID) { }
 VOID W32kGetScreenRect(PRECT Rect) { SetRectFields(Rect, 0, 0, 640, 480); }
+BOOLEAN W32kHasLayer(PW32K_WINDOW Window) { (VOID)Window; return FALSE; }
+VOID W32kUpdateLayersBelow(PW32K_WINDOW Root) { HOST_CHECK(Root != NULL); }
 BOOLEAN W32kIsCompositorAttached(VOID) { return FALSE; }
 VOID W32kQueueDpiFollow(PW32K_WINDOW Window) { HOST_CHECK(Window == &Main); }
 VOID W32kFreeSnapshot(HWND *Handles, PW32K_POOL_LOCK Lock) { (VOID)Handles; (VOID)Lock; }

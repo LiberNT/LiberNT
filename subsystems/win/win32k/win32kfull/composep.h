@@ -192,7 +192,7 @@ struct _W32K_REDIRECTION
     BOOLEAN WholeDamaged;
     /* Only the pixels of that layer changed */
     BOOLEAN LayerDamaged;
-    /* The entry holds the frame of a child window and never a bitmap */
+    /* The entry holds the frame of a child window, and its bitmap if it is a layered one */
     BOOLEAN Child;
 };
 
@@ -442,10 +442,19 @@ INT W32kDwmIsCloakedRequest(_In_ HWND Handle);
 NTSTATUS W32kDwmSetGpuOutputRequest(_In_ PVOID User);
 VOID W32kReleaseGpuOutputs(_Inout_ PW32K_COMPOSE_SESSION State);
 BOOLEAN W32kHasFrameContent(_In_ PW32K_REDIRECTION Redirection);
+VOID W32kWakeForChildFrames(_Inout_ PW32K_COMPOSE_SESSION State, _In_ PW32K_WINDOW Window);
 BOOLEAN W32kIsFrameWindow(_In_ PW32K_COMPOSE_SESSION State, _In_ PW32K_WINDOW Window);
 BOOLEAN W32kIsDxClientPlaced(_In_ PW32K_WINDOW Source, _In_ const W32K_DX_SURFACE *Dx);
 
+/* overlay.c */
+BOOLEAN W32kWantsLayer(_In_ PW32K_WINDOW Window);
+VOID W32kFinishLayerFrame(_In_ PW32K_REDIRECTION Redirection, _In_ const DWM_WIN *Top, _Inout_ PDWM_WIN Out);
+BOOLEAN W32kFillLayerShape(_Inout_ PW32K_REDIRECTION Redirection, _Inout_ PDWM_WIN Out, _Inout_updates_(DWM_MAX_SHAPE_RECTS) PRECTL ShapeRects, _Inout_ PULONG ShapeCount);
+
 /* redirect.c */
+VOID W32kFitLayerBitmap(_Inout_ PW32K_COMPOSE_SESSION State, _Inout_ PW32K_REDIRECTION Redirection);
+VOID W32kDropLayerBitmap(_Inout_ PW32K_COMPOSE_SESSION State, _Inout_ PW32K_REDIRECTION Redirection);
+VOID W32kReleaseChildFrame(_Inout_ PW32K_COMPOSE_SESSION State, _Inout_ PW32K_REDIRECTION Redirection);
 PW32K_REDIRECTION W32kEnsureRedirectionBitmap(_Inout_ PW32K_WINDOW TopLevel);
 BOOLEAN W32kAwaitsPaint(_In_ const W32K_REDIRECTION *Redirection);
 VOID W32kReleaseHeldPicture(_Inout_ PW32K_REDIRECTION Redirection);

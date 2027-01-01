@@ -80,6 +80,9 @@ PW32K_WINDOW W32kValidateWindow(HWND Handle)
     return Alive && Handle == W32kWindowHandle(&Window) ? &Window : NULL;
 }
 
+BOOLEAN W32kHasLayer(PW32K_WINDOW Target) { HOST_CHECK(Target != NULL); return FALSE; }
+PW32K_WINDOW W32kRedirectionHolder(PW32K_WINDOW Target) { return W32kRedirectionTopLevel(Target); }
+
 PW32K_WINDOW W32kRedirectionTopLevel(PW32K_WINDOW Target)
 {
     HOST_CHECK(LockDepth == 1 && (Target == &Child || Target == &Window));

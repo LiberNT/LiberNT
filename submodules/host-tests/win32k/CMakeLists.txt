@@ -54,6 +54,7 @@ host_c_test(NAME win32k.dde_unpack_thread_exit SOURCE t_dde_unpack_thread_exit.c
 host_c_test(NAME win32k.redirect SOURCE t_redirect.c COMPONENT win32kfull)
 host_c_test(NAME win32k.compose SOURCE t_compose.c COMPONENT win32kfull SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kfull/childframe.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/region.c)
 host_c_test(NAME win32k.child_frame SOURCE t_child_frame.c COMPONENT win32kfull SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/region.c)
+host_c_test(NAME win32k.overlay SOURCE t_overlay.c COMPONENT win32kfull SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/region.c)
 host_c_test(NAME win32k.dxpub SOURCE t_dxpub.c COMPONENT win32kfull)
 host_c_test(NAME win32k.directflip SOURCE t_directflip.c COMPONENT win32kfull)
 host_c_test(NAME win32k.dwmattr SOURCE t_dwmattr.c COMPONENT win32kfull)

@@ -2083,6 +2083,7 @@ W32kSetWindowLongLocked(
                     Window->LayeredPixelAlpha = FALSE;
                     Window->LayeredKeepsPicture = FALSE;
                 }
+                (VOID)W32kUpdateLayer(Window);
                 W32kCompositionWindowChanged(Window);
             }
             W32kUpdateWindowView(Window);
@@ -3238,6 +3239,7 @@ W32kSetParentLocked(
     W32kLinkWindow(Window, Parent, HWND_TOP);
     /* FIXME: a join that fails for want of memory leaves the reparented child on its own input */
     W32kJoinChildInput(Window, Parent);
+    W32kLayerParentChanged(Window);
     W32kInvalidateDces();
     W32kNotifyWinEvent(EVENT_OBJECT_PARENTCHANGE, Window, OBJID_WINDOW, 0);
     if (W32kWindowAlive(Window))

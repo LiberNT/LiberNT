@@ -385,6 +385,7 @@ W32kDwmAttachRequest(
     _In_ PVOID User)
 {
     PW32K_COMPOSE_SESSION State;
+    PW32K_DESKTOP Desktop;
     PEPROCESS Process = PsGetCurrentProcess();
     DWM_ATTACH Request;
     HANDLE Handle = NULL;
@@ -443,6 +444,9 @@ W32kDwmAttachRequest(
             W32kSetCompositor(Process);
             W32kSetDpiVirtualization(TRUE);
             W32kAdoptRedirections(State);
+            Desktop = W32kGetInputDesktop();
+            if (Desktop != NULL && W32kGetDesktopWindow(Desktop) != NULL)
+                W32kUpdateLayersBelow(W32kGetDesktopWindow(Desktop));
             W32kRedrawComposedDesktop();
             if (State->RedirectionStarted != NULL)
                 KeSetEvent(State->RedirectionStarted, IO_NO_INCREMENT, FALSE);
@@ -603,6 +607,9 @@ W32kFillFrameWindow(
         Out->BaseClientWidth = (ULONG)Content.cx;
         Out->BaseClientHeight = (ULONG)Content.cy;
     }
+    /* The compositor draws the composition targets of the children with the top-level window */
+    if (Redirection->Child)
+        return;
     Out->WindowHandle = (ULONGLONG)(ULONG_PTR)W32kWindowHandle(Window);
     Out->DCompTargetFlags = W32kDCompositionQueryWindowTargets(W32kWindowHandle(Window));
 }
@@ -623,12 +630,20 @@ BOOLEAN
 W32kHasFrameContent(
     _In_ PW32K_REDIRECTION Redirection)
 {
+    PW32K_REDIRECTION Child;
+
     if (Redirection->Generation != 0 ? Redirection->UpdateId != 0 :
         (Redirection->Window->ExStyle & WS_EX_NOREDIRECTIONBITMAP) != 0)
     {
         return TRUE;
     }
-    return W32kHasDxContent(Redirection) || W32kNextChildFrame(Redirection->Window, NULL) != NULL ||
+    for (Child = W32kNextChildFrame(Redirection->Window, NULL); Child != NULL;
+         Child = W32kNextChildFrame(Redirection->Window, Child))
+    {
+        if (W32kHasDxContent(Child))
+            return TRUE;
+    }
+    return W32kHasDxContent(Redirection) ||
            W32kDCompositionQueryWindowTargets(W32kWindowHandle(Redirection->Window)) != 0;
 }
 
@@ -754,6 +769,56 @@ W32kDamageChildFrame(
     return TRUE;
 }
 
+/* The same for a layered child with a bitmap; Drawn says whether that got new pixels */
+static
+BOOLEAN
+W32kDamageLayeredChild(
+    _Inout_ PW32K_REDIRECTION Redirection,
+    _In_ const DWM_WIN *Out,
+    _In_ BOOLEAN Drawn,
+    _In_ BOOLEAN Changed,
+    _Inout_ PRECTL Damage,
+    _Inout_ PRECTL Content)
+{
+    BOOLEAN Published = Redirection->LayerDamaged;
+    BOOLEAN Same = W32kDamageLayer(Redirection, Out, Content);
+    RECTL Rect;
+    RECT Place;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Redirection->Child);
+
+    Place.left = Out->x;
+    Place.top = Out->y;
+    Place.right = Out->x + Out->cx;
+    Place.bottom = Out->y + Out->cy;
+    Redirection->LayerDamaged = FALSE;
+    if (Redirection->Shown && !Redirection->WholeDamaged && !Changed && Same &&
+        RtlEqualMemory(&Redirection->ShownRect, &Place, sizeof(Place)))
+    {
+        if (Drawn)
+        {
+            Rect.left = Redirection->PublishedDirty.left + Place.left;
+            Rect.top = Redirection->PublishedDirty.top + Place.top;
+            Rect.right = Redirection->PublishedDirty.right + Place.left;
+            Rect.bottom = Redirection->PublishedDirty.bottom + Place.top;
+            W32kUnionRectl(Content, &Rect);
+        }
+        return Drawn || Published;
+    }
+    if (Redirection->Shown)
+    {
+        W32kScreenRectl(&Redirection->ShownRect, &Rect);
+        W32kUnionRectl(Damage, &Rect);
+    }
+    W32kScreenRectl(&Place, &Rect);
+    W32kUnionRectl(Damage, &Rect);
+    Redirection->WholeDamaged = FALSE;
+    Redirection->Shown = TRUE;
+    Redirection->ShownRect = Place;
+    return TRUE;
+}
+
 static
 VOID
 W32kFrameShadowLayer(
@@ -845,6 +910,33 @@ W32kCompositionForegroundChanged(VOID)
         W32kCompositionWindowChanged(Window);
 }
 
+/* A window without a picture of its own covers or uncovers the children that the compositor draws in the same top-level
+ * window, and only the next frame tells it */
+VOID
+W32kWakeForChildFrames(
+    _Inout_ PW32K_COMPOSE_SESSION State,
+    _In_ PW32K_WINDOW Window)
+{
+    PW32K_WINDOW TopLevel = W32kRedirectionTopLevel(Window);
+    PW32K_REDIRECTION Redirection;
+    PLIST_ENTRY Entry;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (TopLevel == NULL || State->Compositor == NULL)
+        return;
+    for (Entry = State->Redirections.Flink; Entry != &State->Redirections; Entry = Entry->Flink)
+    {
+        Redirection = CONTAINING_RECORD(Entry, W32K_REDIRECTION, Link);
+        if (!Redirection->Child || W32kRedirectionTopLevel(Redirection->Window) != TopLevel)
+            continue;
+        W32kLockDamage(State);
+        W32kAddDamageLocked(State, NULL, FALSE);
+        W32kUnlockDamage(State);
+        return;
+    }
+}
+
 /* OldWindow and OldClient are where the window was, WasShown whether it was visible there */
 VOID
 W32kCompositionPlacementChanged(
@@ -858,7 +950,10 @@ W32kCompositionPlacementChanged(
     ASSERT(W32kIsUserLockedExclusive());
 
     if (Window->Redirection == NULL)
+    {
+        W32kWakeForChildFrames(State, Window);
         return;
+    }
     ASSERT(Window->Redirection->Window == Window);
     if (!Window->Redirection->Child)
         W32kMotionPlacementChanged(State, Window->Redirection, OldWindow, OldClient, WasShown);
@@ -1124,6 +1219,7 @@ W32kBuildFrame(
     PDWM_WIN Top;
     BOOLEAN Reordered;
     BOOLEAN Shown;
+    BOOLEAN Drawn;
     BOOLEAN Damaged;
     BOOLEAN Excluded = FALSE;
     BOOLEAN Moving = FALSE;
@@ -1361,6 +1457,26 @@ W32kBuildFrame(
         for (Child = W32kNextChildFrame(Window, NULL); Child != NULL; Child = W32kNextChildFrame(Window, Child))
         {
             ASSERT(Count < DWM_MAX_WINDOWS);
+            if (Child->Surface != NULL)
+            {
+                W32kFitLayerBitmap(State, Child);
+                Drawn = W32kTakeRedirectionDirty(State, Child);
+                if (Child->UpdateId == 0 && !W32kHasDxContent(Child))
+                    continue;
+                W32kFillFrameWindow(Child, Drawn, &Windows[Count]);
+                W32kFillFrameDx(State, Child, &Windows[Count]);
+                W32kFinishLayerFrame(Child, Top, &Windows[Count]);
+                Shown = W32kFillLayerShape(Child, &Windows[Count], ShapeRects, &ShapeCount);
+                if (Windows[Count].ShapeRectCount == 0)
+                    continue;
+                if (W32kTakeFrameSlot(State, Child, Count))
+                    Reordered = TRUE;
+                Windows[Count].Damaged = W32kDamageLayeredChild(Child, &Windows[Count], Drawn, Shown, &Damage, &Content);
+                if (Windows[Count].Damaged)
+                    Published = TRUE;
+                Count++;
+                continue;
+            }
             if (W32kTakeFrameSlot(State, Child, Count))
                 Reordered = TRUE;
             W32kFillChildFrame(State, Child, Top, &Windows[Count]);

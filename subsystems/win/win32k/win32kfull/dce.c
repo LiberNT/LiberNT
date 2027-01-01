@@ -143,8 +143,11 @@ W32kClipChildWindows(
         Child = CONTAINING_RECORD(Entry, W32K_WINDOW, SiblingLink);
         if (Child == Last)
             break;
-        if (!(Child->Style & WS_VISIBLE) || (Child->ExStyle & WS_EX_TRANSPARENT) || W32kIsLayeredWithoutPicture(Child))
+        if (!(Child->Style & WS_VISIBLE) || (Child->ExStyle & WS_EX_TRANSPARENT) || W32kIsLayeredWithoutPicture(Child) ||
+            W32kHasLayer(Child))
+        {
             continue;
+        }
         if (Child->WindowRegion != NULL)
         {
             if (!W32kClipWindowRegion(Child, Region, RGN_DIFF))
@@ -160,12 +163,16 @@ W32kClipChildWindows(
     return TRUE;
 }
 
+/* Whatever the styles say, for a window that the compositor draws over the bitmap of the windows above it */
+#define W32K_DCX_CLIPABOVE 0x00020000UL
+
+/* Holder is the window whose bitmap takes the drawing, NULL for the screen */
 static
 BOOLEAN
 W32kComputeVisibleRegion(
     _In_ PW32K_WINDOW Window,
     _In_ ULONG Flags,
-    _In_ BOOLEAN Redirected,
+    _In_opt_ PW32K_WINDOW Holder,
     _Inout_ PW32K_RGN Region)
 {
     PW32K_WINDOW Current;
@@ -207,11 +214,11 @@ W32kComputeVisibleRegion(
         return FALSE;
 
     Current = Window;
-    ClipSiblings = (Flags & DCX_CLIPSIBLINGS) != 0;
+    ClipSiblings = (Flags & (DCX_CLIPSIBLINGS | W32K_DCX_CLIPABOVE)) != 0;
     while (Current->Parent != NULL && W32kRgnComplexity(Region) != NULLREGION)
     {
         Parent = Current->Parent;
-        if (Redirected && W32kIsDesktop(Parent))
+        if (Current == Holder)
         {
             /* Only UpdateLayeredWindow changes the picture it gave the window */
             if ((Current->Flags & W32K_WINDOW_LAYERED_DRAWN) && !W32kIsWindowPrinting(Current))
@@ -233,7 +240,7 @@ W32kComputeVisibleRegion(
         if (W32kIsDesktop(Parent))
             break;
         Current = Parent;
-        ClipSiblings = (Current->Style & WS_CLIPSIBLINGS) != 0;
+        ClipSiblings = (Current->Style & WS_CLIPSIBLINGS) || (Flags & W32K_DCX_CLIPABOVE);
     }
     return TRUE;
 }
@@ -259,25 +266,25 @@ W32kDceRedirection(
     _Out_ PPOINT Origin)
 {
     PW32K_REDIRECTION Redirection;
-    PW32K_WINDOW TopLevel;
     PW32K_SURFACE Surface;
+    PW32K_WINDOW Holder;
 
     ASSERT(W32kIsUserLockedExclusive());
 
     Origin->x = 0;
     Origin->y = 0;
-    TopLevel = W32kRedirectionTopLevel(Dce->Window);
-    if (TopLevel == NULL)
+    Holder = W32kRedirectionHolder(Dce->Window);
+    if (Holder == NULL)
         return NULL;
-    Redirection = W32kCreateOrGetRedirectionBitmap(TopLevel);
+    Redirection = W32kCreateOrGetRedirectionBitmap(Holder);
     if (Redirection == NULL)
         return NULL;
     Surface = W32kRedirectionSurface(Redirection);
     /* FIXME: GDI drawing into a WS_EX_NOREDIRECTIONBITMAP window reaches the primary surface instead of nowhere */
     if (Surface == NULL)
         return NULL;
-    Origin->x = TopLevel->WindowRect.left;
-    Origin->y = TopLevel->WindowRect.top;
+    Origin->x = Holder->WindowRect.left;
+    Origin->y = Holder->WindowRect.top;
     return Surface;
 }
 
@@ -303,6 +310,8 @@ W32kDceVirtualDpi(
     PW32K_WINDOW TopLevel = W32kRedirectionTopLevel(Dce->Window);
 
     ASSERT(TopLevel != NULL);
+    if (W32kRedirectionHolder(Dce->Window) != TopLevel)
+        return 0;
     return (Dce->Flags & DCX_WINDOW) ? W32kFrameVirtualDpi(Dce->Window) : W32kWindowVirtualDpi(TopLevel);
 }
 
@@ -362,7 +371,8 @@ W32kUpdateDceVisibleRegion(
 
     Surface = W32kDceRedirection(Dce, &Origin);
     W32kRgnInitialize(&Region);
-    Valid = W32kComputeVisibleRegion(Dce->Window, Dce->Flags, Surface != NULL, &Region);
+    Valid = W32kComputeVisibleRegion(Dce->Window, Dce->Flags,
+                                     Surface != NULL ? W32kRedirectionHolder(Dce->Window) : NULL, &Region);
     if (Valid && (Dce->Flags & W32K_DCX_REGION_FLAGS))
     {
         W32kRgnInitialize(&Clip);
@@ -409,19 +419,19 @@ W32kIsDceActive(
 
 VOID
 W32kChangeRedirectionParentInDces(
-    _In_ PW32K_WINDOW TopLevel)
+    _In_ PW32K_WINDOW Holder)
 {
     PLIST_ENTRY Entry;
     PW32K_DCE Dce;
 
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
-    ASSERT(TopLevel->Redirection != NULL);
+    ASSERT(Holder->Redirection != NULL);
 
     for (Entry = W32kDces.Flink; Entry != &W32kDces; Entry = Entry->Flink)
     {
         Dce = CONTAINING_RECORD(Entry, W32K_DCE, Link);
-        if (W32kIsDceActive(Dce) && W32kRedirectionTopLevel(Dce->Window) == TopLevel)
+        if (W32kIsDceActive(Dce) && W32kRedirectionHolder(Dce->Window) == Holder)
             W32kUpdateDceVisibleRegion(Dce);
     }
 }
@@ -1054,14 +1064,16 @@ W32kGetWindowVisibleRegion(
     _In_ ULONG Flags,
     _Out_ PW32K_RGN Region)
 {
-    PW32K_WINDOW TopLevel;
+    PW32K_WINDOW Holder;
 
     PAGED_CODE();
     ASSERT(W32kIsUserLocked());
 
-    TopLevel = W32kRedirectionTopLevel(Window);
+    Holder = W32kRedirectionHolder(Window);
+    if (Holder != NULL && !W32kHasLayer(Holder) && !W32kIsRedirectedTopLevel(Holder))
+        Holder = NULL;
     W32kRgnInitialize(Region);
-    if (W32kComputeVisibleRegion(Window, Flags, TopLevel != NULL && W32kIsRedirectedTopLevel(TopLevel), Region))
+    if (W32kComputeVisibleRegion(Window, Flags, Holder, Region))
         return TRUE;
     W32kRgnFree(Region);
     return FALSE;
@@ -1083,8 +1095,31 @@ W32kGetWindowFrameRegion(
     if (Window->Style & WS_CLIPSIBLINGS)
         Flags |= DCX_CLIPSIBLINGS;
     W32kRgnInitialize(Region);
-    if (W32kComputeVisibleRegion(Window, Flags, TRUE, Region))
+    if (W32kComputeVisibleRegion(Window, Flags, W32kRedirectionTopLevel(Window), Region))
         return TRUE;
+    W32kRgnFree(Region);
+    return FALSE;
+}
+
+/* The pixels of a layered child that its parents and the windows above it in its top-level window leave visible */
+BOOLEAN
+W32kGetLayerRegion(
+    _In_ PW32K_WINDOW Window,
+    _Out_ PW32K_RGN Region)
+{
+    PW32K_WINDOW TopLevel = W32kRedirectionTopLevel(Window);
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLocked());
+    ASSERT(W32kHasLayer(Window));
+    ASSERT(TopLevel != NULL);
+
+    W32kRgnInitialize(Region);
+    if (W32kComputeVisibleRegion(Window, DCX_WINDOW | DCX_LOCKWINDOWUPDATE | W32K_DCX_CLIPABOVE, TopLevel, Region) &&
+        (TopLevel->WindowRegion == NULL || W32kClipWindowRegion(TopLevel, Region, RGN_AND)))
+    {
+        return TRUE;
+    }
     W32kRgnFree(Region);
     return FALSE;
 }
@@ -1099,7 +1134,7 @@ W32kGetWindowScreenRegion(
     ASSERT(W32kIsUserLocked());
 
     W32kRgnInitialize(Region);
-    if (W32kComputeVisibleRegion(Window, DCX_WINDOW | DCX_CLIPSIBLINGS, FALSE, Region))
+    if (W32kComputeVisibleRegion(Window, DCX_WINDOW | DCX_CLIPSIBLINGS, NULL, Region))
         return TRUE;
     W32kRgnFree(Region);
     return FALSE;

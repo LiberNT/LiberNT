@@ -633,7 +633,7 @@ W32kFillFrameDx(
     _Inout_ PDWM_WIN Out)
 {
     PW32K_WINDOW Source = Redirection->Window;
-    PW32K_WINDOW TopLevel = W32kRedirectionTopLevel(Source);
+    PW32K_WINDOW TopLevel = W32kHasLayer(Source) ? Source : W32kRedirectionTopLevel(Source);
     PW32K_DX_SURFACE Dx = &Redirection->Dx;
     BOOLEAN Merged = W32kIsFrameMerged(Dx);
     PW32K_WINDOW Window;
@@ -655,7 +655,7 @@ W32kFillFrameDx(
         return;
     ASSERT(TopLevel != NULL);
     Dpi = W32kWindowVirtualDpi(TopLevel);
-    ASSERT(Redirection->Child == (Source != TopLevel));
+    ASSERT(Redirection->Child == (Source != TopLevel) || Redirection->Surface != NULL);
     ASSERT((HWND)(ULONG_PTR)Dx->Window == W32kWindowHandle(Source));
 
     Client.left = Source->ClientRect.left - TopLevel->WindowRect.left;
@@ -1312,7 +1312,7 @@ W32kDxProducerAction(
             else
                 Status = W32kDxPublish(State, User, Request, NtHandle, Primary, Source, Redirection, ReadyEvent, Publication);
             if (!NT_SUCCESS(Status) && Redirection->Child && Dx->GlobalShare == 0)
-                W32kDeleteRedirection(State, Redirection);
+                W32kReleaseChildFrame(State, Redirection);
             return Status;
         case DWM_DX_SURFACE_UNREGISTER:
             if (Source->Thread->Process->Process != PsGetCurrentProcess() && Dx->Producer != PsGetCurrentProcess())
@@ -1320,7 +1320,7 @@ W32kDxProducerAction(
             /* A child gives back the surface it reserved for a first frame that never came */
             if (Redirection->Child && Dx->GlobalShare == 0 && Request->GlobalShare == 0)
             {
-                W32kDeleteRedirection(State, Redirection);
+                W32kReleaseChildFrame(State, Redirection);
                 return STATUS_SUCCESS;
             }
             if (!W32kIsSameDxResource(Dx, Request) || Dx->Generation != Request->Generation)
@@ -1328,7 +1328,7 @@ W32kDxProducerAction(
             if (!(Dx->Flags & DWM_DX_PUBLISH_RETAINED) && Dx->IssuedUpdateId > Dx->ConsumedUpdateId)
                 return STATUS_DEVICE_BUSY;
             if (Redirection->Child)
-                W32kDeleteRedirection(State, Redirection);
+                W32kReleaseChildFrame(State, Redirection);
             else
                 W32kFreeDxSurface(State, Redirection);
             return STATUS_SUCCESS;
