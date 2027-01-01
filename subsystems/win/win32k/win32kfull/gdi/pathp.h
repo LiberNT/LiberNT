@@ -132,7 +132,8 @@ W32kDcRecordsMetafile(
     return W32K_GDI_HANDLE_TYPE(Dc->Header.Handle) == W32kGdiTypeEnhMetaDc;
 }
 
-BOOL W32kMetafileShape(_Inout_ PW32K_PATH_CONTEXT Context, _In_ const W32K_SHAPE *Shape);
+VOID W32kAddDeviceBounds(_Inout_ PW32K_DC Dc, _In_ const RECT *Box);
+BOOL W32kMetafileShape(_Inout_ PW32K_DC Dc, _Inout_ PW32K_PATH_CONTEXT Context, _In_ const W32K_SHAPE *Shape);
 VOID W32kMetafilePixel(_In_ PW32K_DC Dc, _In_ INT X, _In_ INT Y);
 BOOLEAN W32kPathAddOutline(_Inout_ PW32K_GDI_PATH Path, _In_ LONG X, _In_ LONG Y, _In_reads_bytes_(Size) const VOID *Outline, _In_ ULONG Size);
 BOOLEAN W32kPathAddPolygon(_Inout_ PW32K_GDI_PATH Path, _In_reads_(Count) const POINT *Points, _In_ ULONG Count);

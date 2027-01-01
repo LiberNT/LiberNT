@@ -63,7 +63,7 @@ typedef struct _W32K_FOREGROUND_SESSION
     BOOLEAN W32kAllowAnyForeground;
     W32K_PROCESS_MARK W32kLastInputProcess;
     W32K_PROCESS_MARK W32kInputSender;
-    BOOLEAN W32kInputSeen;
+    ULONGLONG W32kInputSerial;
     W32K_PROCESS_MARK W32kThreadForeground;
     W32K_PROCESS_MARK W32kForegroundLock;
     HWND W32kFallbackForeground;
@@ -90,7 +90,7 @@ W32K_DEFINE_SESSION_PART(W32kForegroundSession, W32K_FOREGROUND_SESSION, W32kIni
 #define W32kAllowedForeground (W32kForegroundSessionOf()->W32kAllowedForeground)
 #define W32kAllowAnyForeground (W32kForegroundSessionOf()->W32kAllowAnyForeground)
 #define W32kInputSender (W32kForegroundSessionOf()->W32kInputSender)
-#define W32kInputSeen (W32kForegroundSessionOf()->W32kInputSeen)
+#define W32kInputSerial (W32kForegroundSessionOf()->W32kInputSerial)
 #define W32kLastInputProcess (W32kForegroundSessionOf()->W32kLastInputProcess)
 #define W32kThreadForeground (W32kForegroundSessionOf()->W32kThreadForeground)
 #define W32kForegroundLock (W32kForegroundSessionOf()->W32kForegroundLock)
@@ -122,7 +122,9 @@ W32kForegroundInputEvent(
     _In_ PW32K_THREAD Target,
     _In_ BOOLEAN AltKey)
 {
+    PW32K_FOREGROUND_GRANT Grant;
     PEPROCESS Process;
+    PLIST_ENTRY Entry;
 
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(Target != NULL);
@@ -134,6 +136,13 @@ W32kForegroundInputEvent(
     if (!W32kIsMarkedProcess(&W32kAllowedForeground, Process))
         W32kMarkProcess(&W32kAllowedForeground, NULL);
     W32kAllowAnyForeground = FALSE;
+    /* The other programs lose the right they were started with */
+    for (Entry = W32kLaunchForegroundGrants.Flink; Entry != &W32kLaunchForegroundGrants; Entry = Entry->Flink)
+    {
+        Grant = CONTAINING_RECORD(Entry, W32K_FOREGROUND_GRANT, Link);
+        if (Grant->ProcessId != PsGetProcessId(Process) || Grant->CreateTime != PsGetProcessCreateTimeQuadPart(Process))
+            Grant->Allowed = FALSE;
+    }
     if (AltKey)
         W32kMarkProcess(&W32kForegroundLock, NULL);
 }
@@ -143,10 +152,32 @@ VOID
 W32kNoteInputSender(
     _In_opt_ PEPROCESS Process)
 {
+    PW32K_DESKTOP Desktop = W32kGetInputDesktop();
+    PW32K_FULL_DESKTOP Full = (Desktop != NULL) ? W32kFullDesktop(Desktop) : NULL;
+
     ASSERT(W32kIsUserLockedExclusive());
 
     W32kMarkProcess(&W32kInputSender, Process);
-    W32kInputSeen = TRUE;
+    W32kInputSerial++;
+    ASSERT(W32kInputSerial != 0);
+    if (Full != NULL)
+        Full->InputSerial = W32kInputSerial;
+}
+
+/* Until the shown desktop gets input any program may set the foreground window, again when the last input went to another desktop */
+static
+BOOLEAN
+W32kShownDesktopHadInput(VOID)
+{
+    PW32K_DESKTOP Desktop = W32kGetInputDesktop();
+    PW32K_FULL_DESKTOP Full = (Desktop != NULL) ? W32kFullDesktop(Desktop) : NULL;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Full == NULL || W32kInputSerial == 0)
+        return FALSE;
+    ASSERT(Full->InputSerial <= W32kInputSerial);
+    return Full->InputSerial == W32kInputSerial;
 }
 
 PW32K_INPUT_QUEUE
@@ -436,7 +467,7 @@ W32kMaySetForeground(
         return TRUE;
     if (W32kIsMarkedProcess(&W32kLastInputProcess, Process) || W32kIsMarkedProcess(&W32kInputSender, Process))
         return TRUE;
-    if (!W32kInputSeen)
+    if (!W32kShownDesktopHadInput())
         return TRUE;
     if (PsIsProcessBeingDebugged(Process) ||
         (ForegroundProcess != NULL && PsIsProcessBeingDebugged(ForegroundProcess)))
@@ -473,12 +504,29 @@ W32kStartsInForeground(
     _In_ PW32K_THREAD W32Thread)
 {
     PW32K_WINDOW Window = W32kGetForegroundWindow();
+    PEPROCESS Process = W32Thread->Process->Process;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    /* Whether the process was started with the right is settled before any input can take it away */
+    W32kGetLaunchGrant(Process, (Window != NULL && Window->Thread != NULL) ? Window->Thread->Process->Process : NULL, 0);
+    if (W32kIsMarkedProcess(&W32kThreadForeground, Process))
+        return TRUE;
+    return Window != NULL && Window->Thread != NULL && Window->Thread->Process == W32Thread->Process;
+}
+
+/* The thread that shows another desktop may bring one window to the foreground, whatever input comes first */
+VOID
+W32kDesktopSwitchRight(VOID)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_QUEUE Queue = (W32Thread != NULL) ? W32kThreadQueue(W32Thread) : NULL;
 
     ASSERT(W32kIsUserLockedExclusive());
 
-    if (W32kIsMarkedProcess(&W32kThreadForeground, W32Thread->Process->Process))
-        return TRUE;
-    return Window != NULL && Window->Thread != NULL && Window->Thread->Process == W32Thread->Process;
+    if (Queue != NULL)
+        Queue->ForegroundRight = TRUE;
 }
 
 /* Hiding the active window of the foreground queue lets its thread take the foreground back once */

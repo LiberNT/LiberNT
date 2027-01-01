@@ -786,8 +786,11 @@ W32kReplayMenuMouse(
             continue;
         ASSERT(TargetQueue->Input != NULL);
         Entry->Thread = Target->Thread;
-        if (Entry->WakeBit == QS_MOUSEBUTTON)
+        if (Entry->WakeBit == QS_MOUSEBUTTON && Entry->Message.message != WM_MOUSEWHEEL &&
+            Entry->Message.message != WM_MOUSEHWHEEL)
+        {
             W32kForegroundInputEvent(Target->Thread, FALSE);
+        }
         if (TargetQueue->Input != Input)
         {
             RemoveEntryList(&Entry->Link);

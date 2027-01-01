@@ -23,6 +23,7 @@
 static
 VOID
 W32kMetafileAddBounds(
+    _Inout_ PW32K_DC Dc,
     _Inout_ PW32K_PATH_CONTEXT Context,
     _In_ LONG Left,
     _In_ LONG Top,
@@ -32,12 +33,21 @@ W32kMetafileAddBounds(
     RECTL *Bounds = &Context->Attr.EmfBounds;
     POINT Points[2] = { { Left, Top }, { Right, Bottom } };
     RECTL Device;
+    RECT Box;
 
     W32kPathLogicalToDevice(Context, Points, 2);
     Device.left = min(Points[0].x, Points[1].x);
     Device.top = min(Points[0].y, Points[1].y);
     Device.right = max(Points[0].x, Points[1].x);
     Device.bottom = max(Points[0].y, Points[1].y);
+    if (Dc->BoundsEnabled)
+    {
+        Box.left = Device.left;
+        Box.top = Device.top;
+        Box.right = Device.right < MAXLONG ? Device.right + 1 : MAXLONG;
+        Box.bottom = Device.bottom < MAXLONG ? Device.bottom + 1 : MAXLONG;
+        W32kAddDeviceBounds(Dc, &Box);
+    }
     if (Bounds->left > Bounds->right)
     {
         *Bounds = Device;
@@ -52,6 +62,7 @@ W32kMetafileAddBounds(
 static
 BOOL
 W32kMetafileArcBounds(
+    _Inout_ PW32K_DC Dc,
     _Inout_ PW32K_PATH_CONTEXT Context,
     _In_reads_(8) const INT *Value,
     _In_ INT Lines,
@@ -131,13 +142,14 @@ W32kMetafileArcBounds(
         Box.right = max(Box.right, Context->Attr.CurrentPosition.x);
         Box.bottom = max(Box.bottom, Context->Attr.CurrentPosition.y);
     }
-    W32kMetafileAddBounds(Context, Box.left, Box.top, Box.right, Box.bottom);
+    W32kMetafileAddBounds(Dc, Context, Box.left, Box.top, Box.right, Box.bottom);
     return TRUE;
 }
 
 /* gdi32 adds the bounds of the other shapes when it records them */
 BOOL
 W32kMetafileShape(
+    _Inout_ PW32K_DC Dc,
     _Inout_ PW32K_PATH_CONTEXT Context,
     _In_ const W32K_SHAPE *Shape)
 {
@@ -149,7 +161,7 @@ W32kMetafileShape(
     switch (Shape->Kind)
     {
         case W32kShapeLineTo:
-            W32kMetafileAddBounds(Context, min(v[0], Context->Attr.CurrentPosition.x),
+            W32kMetafileAddBounds(Dc, Context, min(v[0], Context->Attr.CurrentPosition.x),
                                   min(v[1], Context->Attr.CurrentPosition.y), max(v[0], Context->Attr.CurrentPosition.x),
                                   max(v[1], Context->Attr.CurrentPosition.y));
             return TRUE;
@@ -158,11 +170,11 @@ W32kMetafileShape(
         case W32kShapeEllipse:
             if (v[0] == v[2] || v[1] == v[3])
                 return FALSE;
-            W32kMetafileAddBounds(Context, min(v[0], v[2]), min(v[1], v[3]), max(v[0], v[2]) - Shrink,
+            W32kMetafileAddBounds(Dc, Context, min(v[0], v[2]), min(v[1], v[3]), max(v[0], v[2]) - Shrink,
                                   max(v[1], v[3]) - Shrink);
             return TRUE;
         case W32kShapeArc:
-            return W32kMetafileArcBounds(Context, v, Shape->Lines, Context->Attr.ArcDirection == AD_CLOCKWISE);
+            return W32kMetafileArcBounds(Dc, Context, v, Shape->Lines, Context->Attr.ArcDirection == AD_CLOCKWISE);
         case W32kShapeAngleArc:
             Radius = (LONG)Shape->Radius;
             Arc[0] = v[0] - Radius;
@@ -173,7 +185,7 @@ W32kMetafileShape(
             Arc[5] = W32kRound(v[1] - sin(Shape->StartAngle * M_PI / 180) * Radius);
             Arc[6] = Shape->Position.x;
             Arc[7] = Shape->Position.y;
-            return W32kMetafileArcBounds(Context, Arc, -1, Shape->SweepAngle < 0);
+            return W32kMetafileArcBounds(Dc, Context, Arc, -1, Shape->SweepAngle < 0);
         default:
             return TRUE;
     }
@@ -190,6 +202,6 @@ W32kMetafilePixel(
     ASSERT(Dc->Lock != 0);
     ASSERT(W32kDcRecordsMetafile(Dc));
     W32kPathContext(Dc, &Context);
-    W32kMetafileAddBounds(&Context, X, Y, X, Y);
+    W32kMetafileAddBounds(Dc, &Context, X, Y, X, Y);
     W32kDcWriteAttr(Dc, &Context.Attr);
 }

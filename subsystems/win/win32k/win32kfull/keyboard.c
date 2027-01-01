@@ -160,7 +160,8 @@ W32kPostInputMessage(
     Entry->Translated = (WakeBit == QS_KEY || WakeBit == QS_RAWINPUT);
     if (Source != NULL)
         Entry->Source = *Source;
-    if ((WakeBit == QS_KEY && Message != WM_KEYUP && Message != WM_SYSKEYUP) || WakeBit == QS_MOUSEBUTTON)
+    if ((WakeBit == QS_KEY && Message != WM_KEYUP && Message != WM_SYSKEYUP) ||
+        (WakeBit == QS_MOUSEBUTTON && Message != WM_MOUSEWHEEL && Message != WM_MOUSEHWHEEL))
         W32kForegroundInputEvent(Window->Thread,
                                  (Message == WM_KEYDOWN || Message == WM_SYSKEYDOWN) && WParam == VK_MENU);
     InsertTailList(&Input->Messages, &Entry->Link);

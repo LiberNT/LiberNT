@@ -677,6 +677,8 @@ typedef struct _W32K_FULL_DESKTOP
     BOOLEAN PointerTargetObserve[4];
     /* The window that had the foreground when the input left the desktop */
     HWND LeftForeground;
+    /* The number of the last input sent while the desktop was shown */
+    ULONGLONG InputSerial;
     /* The windows have not heard of a display change that came while the input was elsewhere */
     BOOLEAN DisplayChangePending;
     ULONG ChangedBitsPerPixel;
@@ -1412,6 +1414,7 @@ BOOLEAN W32kCallMsgFilter(_Inout_ PMSG Message, _In_ INT Code);
 PW32K_WINDOW W32kGetForegroundWindow(VOID);
 BOOLEAN W32kStartsInForeground(_In_ PW32K_THREAD W32Thread);
 VOID W32kGrantForegroundRight(_In_ PW32K_WINDOW Window);
+VOID W32kDesktopSwitchRight(VOID);
 ULONG W32kReceivedMessageFlags(_In_ PW32K_QUEUE Queue);
 DWORD W32kThreadId(_In_opt_ PW32K_THREAD W32Thread);
 HWND W32kSetFocus(_In_opt_ PW32K_WINDOW Window);

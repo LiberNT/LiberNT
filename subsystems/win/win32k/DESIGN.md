@@ -519,8 +519,15 @@ share: the USER handle table, object references and the thread lock chain.
   sender of the last keyboard or mouse input has it until anybody else sends
   input, and so has the process whose window got the last key. `SetCursorPos`
   is no input, and a sender that ended gives the right to nobody. Starting a
-  child gives no right. Before the first input of a session every process has
-  it. None of these gives the foreground to a window that is only shown.
+  child gives no right. Every process has it until the shown desktop gets
+  input, and again when the last input went to another desktop. None of these
+  gives the foreground to a window that is only shown.
+- A program started by one that holds the foreground gets one activation in the
+  foreground (`W32kGetLaunchGrant`), settled when its first thread appears. A key
+  or mouse button for a window of another process takes it away; mouse moves and
+  the wheel do not.
+- The thread that switches to another desktop gets the thread's right described
+  next, and input for other processes leaves that one alone.
 - A thread whose foreground window is destroyed or hidden keeps a right for its
   next activation (`ForegroundRight`). `SetFocus` uses it up, while activating
   a window that is not visible keeps it. A hidden foreground window that is

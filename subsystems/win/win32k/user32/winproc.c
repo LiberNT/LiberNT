@@ -1191,12 +1191,26 @@ struct wow_handlers16 wow_handlers =
 #define GhostWndProcA DefWindowProcA
 #define GhostWndProcW DefWindowProcW
 
-static const struct ntuser_client_procs_table client_procs =
+NTSYSAPI LRESULT WINAPI NtdllDefWindowProc_A( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam );
+NTSYSAPI LRESULT WINAPI NtdllDefWindowProc_W( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam );
+NTSYSAPI LRESULT WINAPI NtdllDialogWndProc_A( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam );
+NTSYSAPI LRESULT WINAPI NtdllDialogWndProc_W( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam );
+
+static struct
 {
+    struct ntuser_client_procs_table table;
+    ntuser_client_func_ptr defwnd_A, defwnd_W, dialog_A, dialog_W; /* what the ntdll exports call */
+} client_procs =
+{
+    {
 #define USER_FUNC(name,proc) .A[proc] = { name##A }, .W[proc] = { name##W },
-    ALL_NTUSER_CLIENT_PROCS
+        ALL_NTUSER_CLIENT_PROCS
 #undef USER_FUNC
+    },
+    { DefWindowProcA }, { DefWindowProcW }, { DialogWndProcA }, { DialogWndProcW }
 };
+
+C_ASSERT( FIELD_OFFSET( __typeof__(client_procs), defwnd_A ) == sizeof(struct ntuser_client_procs_table) );
 
 static const ntuser_client_func_ptr *client_procs_A, *client_procs_W;
 
@@ -1225,9 +1239,15 @@ void winproc_init(void)
 {
     const ntuser_client_func_ptr *ptr_A, *ptr_W, *ptr_workers;
 
-    RtlInitializeNtUserPfn( client_procs.A, sizeof(client_procs.A),
-                            client_procs.W, sizeof(client_procs.W),
-                            client_procs.workers, sizeof(client_procs.workers) );
+    /* the exports of user32 forward to ntdll, so the published procedures are those of ntdll */
+    client_procs.table.A[NTUSER_WNDPROC_DEFWND][0] = NtdllDefWindowProc_A;
+    client_procs.table.W[NTUSER_WNDPROC_DEFWND][0] = NtdllDefWindowProc_W;
+    client_procs.table.A[NTUSER_WNDPROC_DIALOG][0] = NtdllDialogWndProc_A;
+    client_procs.table.W[NTUSER_WNDPROC_DIALOG][0] = NtdllDialogWndProc_W;
+    RtlInitializeNtUserPfn( client_procs.table.A, sizeof(client_procs.table.A),
+                            client_procs.table.W, sizeof(client_procs.table.W),
+                            client_procs.table.workers,
+                            sizeof(client_procs) - FIELD_OFFSET( struct ntuser_client_procs_table, workers ) );
     RtlRetrieveNtUserPfn( (const void **)&ptr_A, (const void **)&ptr_W, (const void **)&ptr_workers );
     if (!NtUserInitializeClientPfnArrays( ptr_A, ptr_W, ptr_workers, user32_module ))
     {

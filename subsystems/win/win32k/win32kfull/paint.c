@@ -1090,6 +1090,7 @@ W32kInputDesktopSwitched(
     ASSERT(Desktop == W32kGetInputDesktop());
 
     W32kInvalidateDces();
+    W32kDesktopSwitchRight();
     if (Desktop->FullState == NULL)
         return;
     Window = W32kGetDesktopWindow(Desktop);

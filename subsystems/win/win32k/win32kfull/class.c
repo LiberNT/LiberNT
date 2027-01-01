@@ -524,6 +524,33 @@ W32kAddClassAtom(
     return Status;
 }
 
+/* The name that the plain and a versioned class of a process share outlives both */
+static
+VOID
+W32kKeepSharedClassName(
+    _In_ PW32K_FULL_PROCESS FullProcess,
+    _In_ PW32K_CLASS Class)
+{
+    PW32K_CLASS Other;
+    PLIST_ENTRY Entry;
+    NTSTATUS Status;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Class->NameAtom != 0);
+
+    if (Class->NameAtom < MAXINTATOM)
+        return;
+    for (Entry = FullProcess->Classes.Flink; Entry != &FullProcess->Classes; Entry = Entry->Flink)
+    {
+        Other = CONTAINING_RECORD(Entry, W32K_CLASS, Link);
+        if (Other->NameAtom != Class->NameAtom || Other->Atom == Class->Atom)
+            continue;
+        Status = RtlPinAtomInAtomTable(W32kUserAtomTable, Class->NameAtom);
+        ASSERT(NT_SUCCESS(Status));
+        return;
+    }
+}
+
 static
 ATOM
 W32kRegisterClassLocked(
@@ -623,6 +650,7 @@ W32kRegisterClassLocked(
         Class->Flags &= ~W32K_CLASS_ANSI;
 
     W32kInsertClass(&FullProcess->Classes, Class);
+    W32kKeepSharedClassName(FullProcess, Class);
     if (!Builtin)
         W32kCreateClassSmallIcon(Class);
     return NameAtom;

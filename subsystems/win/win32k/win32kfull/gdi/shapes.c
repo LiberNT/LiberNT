@@ -363,7 +363,6 @@ W32kClampBound(
 }
 
 /* The bounds of a DC grow by the part of a box in device units that the clip region of the program leaves */
-static
 VOID
 W32kAddDeviceBounds(
     _Inout_ PW32K_DC Dc,
@@ -704,7 +703,7 @@ W32kPaintShape(
     }
     else if (W32kDcRecordsMetafile(Dc))
     {
-        Result = W32kMetafileShape(&Context, Shape);
+        Result = W32kMetafileShape(Dc, &Context, Shape);
         if (Result && !Shape->SetPosition)
             W32kDcWriteAttr(Dc, &Context.Attr);
     }

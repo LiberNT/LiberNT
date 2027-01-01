@@ -201,6 +201,7 @@ list(APPEND SOURCE
     MessageBoxLayout.c
     MouseInput.c
     MouseLeaveOtherThread.c
+    ForegroundRightInput.c
     ForegroundSwitch.c
     LargeMessageBuffers.c
     keybd_event.c
