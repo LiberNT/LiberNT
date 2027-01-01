@@ -101,6 +101,7 @@ list(APPEND SOURCE
     EditMirroring.c
     MirroredScrollLook.c
     MirroredScrollBar.c
+    PasswordEditProtection.c
     EnableScrollBar.c
     EnumDisplaySettings.c
     FocusInputLanguage.c
