@@ -25,14 +25,20 @@ BasepCheckFiberFlags(
 
 static PFIBER
 BasepAllocateFiber(
-    _In_opt_ PVOID Parameter)
+    _In_opt_ PVOID Parameter,
+    _In_ DWORD Flags)
 {
     PFIBER Fiber = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Fiber));
 
-    if (Fiber)
-        Fiber->FiberData = Parameter;
-    else
+    if (!Fiber)
+    {
         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+    Fiber->FiberData = Parameter;
+    Fiber->FiberContext.ContextFlags = CONTEXT_FULL;
+    if (Flags & FIBER_FLAG_FLOAT_SWITCH)
+        Fiber->FiberContext.ContextFlags |= CONTEXT_FLOATING_POINT;
     return Fiber;
 }
 
@@ -47,7 +53,7 @@ CreateFiberEx(SIZE_T dwStackCommitSize, SIZE_T dwStackReserveSize, DWORD dwFlags
 
     if (!BasepCheckFiberFlags(dwFlags))
         return NULL;
-    Fiber = BasepAllocateFiber(lpParameter);
+    Fiber = BasepAllocateFiber(lpParameter, dwFlags);
     if (!Fiber)
         return NULL;
 
@@ -93,7 +99,7 @@ ConvertThreadToFiberEx(LPVOID lpParameter, DWORD dwFlags)
         SetLastError(ERROR_ALREADY_FIBER);
         return NULL;
     }
-    Fiber = BasepAllocateFiber(lpParameter);
+    Fiber = BasepAllocateFiber(lpParameter, dwFlags);
     if (!Fiber)
         return NULL;
 
