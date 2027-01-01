@@ -3,6 +3,7 @@ spec2def(httpapi.dll httpapi.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
     httpapi_main.c
+    url.c
     ${CMAKE_CURRENT_BINARY_DIR}/httpapi_stubs.c
     ${CMAKE_CURRENT_BINARY_DIR}/httpapi.def)
 
