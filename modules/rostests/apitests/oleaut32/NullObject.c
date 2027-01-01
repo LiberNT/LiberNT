@@ -5,6 +5,7 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#define COBJMACROS
 #include <apitest.h>
 #include <winnls.h>
 #include <ole2.h>
@@ -288,6 +289,122 @@ static void TestObject(void)
     }
 }
 
+typedef struct _STRING_SOURCE STRING_SOURCE;
+typedef HRESULT (STDMETHODCALLTYPE *GET_STRING)(STRING_SOURCE *, BSTR *);
+
+struct _STRING_SOURCE
+{
+    const GET_STRING *Vtbl;
+    PCWSTR Text;
+    UINT Calls;
+};
+
+static HRESULT STDMETHODCALLTYPE GetString(STRING_SOURCE *Source, BSTR *Value)
+{
+    Source->Calls++;
+    if (!Value)
+        return E_POINTER;
+    *Value = Source->Text ? SysAllocString(Source->Text) : NULL;
+    return Source->Text && !*Value ? E_OUTOFMEMORY : S_OK;
+}
+
+static void CheckStrings(ITypeInfo *Info)
+{
+    static const GET_STRING Method = GetString;
+    static const PCWSTR Texts[] = { NULL, L"", L"value" };
+    DISPPARAMS Params = { 0 };
+    UINT i;
+
+    for (i = 0; i < _countof(Texts); i++)
+    {
+        STRING_SOURCE Source = { &Method, Texts[i], 0 };
+        VARIANT Result;
+        HRESULT hr;
+
+        VariantInit(&Result);
+        hr = ITypeInfo_Invoke(Info, &Source, 1, DISPATCH_METHOD, &Params, &Result, NULL, NULL);
+        ok(hr == S_OK, "%u: Invoke returned %#lx\n", i, hr);
+        ok(Source.Calls == 1, "%u: %u calls\n", i, Source.Calls);
+        ok(V_VT(&Result) == VT_BSTR, "%u: type %u\n", i, V_VT(&Result));
+        if (V_VT(&Result) == VT_BSTR)
+        {
+            BSTR String = V_BSTR(&Result);
+            if (!Texts[i])
+                ok(String == NULL, "NULL retval became %p\n", String);
+            else
+                ok(String && SysStringLen(String) == (UINT)lstrlenW(Texts[i]) && !wcscmp(String, Texts[i]),
+                   "%u: expected %s, got %s\n", i, wine_dbgstr_w(Texts[i]), wine_dbgstr_w(String));
+        }
+        hr = VariantClear(&Result);
+        ok(hr == S_OK && V_VT(&Result) == VT_EMPTY, "%u: VariantClear returned %#lx, type %u\n", i, hr, V_VT(&Result));
+    }
+}
+
+static void TestStringRetval(void)
+{
+    ICreateTypeLib2 *Library = NULL;
+    ICreateTypeInfo *Create = NULL;
+    ITypeInfo *Info = NULL;
+    FUNCDESC Method = { 0 };
+    ELEMDESC Result = { 0 };
+    TYPEDESC String = { 0 };
+    WCHAR Folder[MAX_PATH], Path[MAX_PATH];
+    DWORD Length;
+    HRESULT hr;
+
+    Length = GetTempPathW(_countof(Folder), Folder);
+    ok(Length && Length < _countof(Folder), "GetTempPathW returned %lu\n", Length);
+    if (!Length || Length >= _countof(Folder))
+        return;
+    if (!GetTempFileNameW(Folder, L"ole", 0, Path))
+    {
+        ok(0, "GetTempFileNameW failed with %lu\n", GetLastError());
+        return;
+    }
+
+    hr = CreateTypeLib2(sizeof(void *) == 8 ? SYS_WIN64 : SYS_WIN32, Path, &Library);
+    ok_hr(hr, S_OK);
+    if (FAILED(hr))
+        goto Done;
+    hr = ICreateTypeLib2_CreateTypeInfo(Library, L"IStringSource", TKIND_INTERFACE, &Create);
+    ok_hr(hr, S_OK);
+    if (FAILED(hr))
+        goto Done;
+
+    String.vt = VT_BSTR;
+    Result.tdesc.vt = VT_PTR;
+    Result.tdesc.lptdesc = &String;
+    Result.paramdesc.wParamFlags = PARAMFLAG_FOUT | PARAMFLAG_FRETVAL;
+    Method.memid = 1;
+    Method.funckind = FUNC_PUREVIRTUAL;
+    Method.invkind = INVOKE_FUNC;
+    Method.callconv = CC_STDCALL;
+    Method.cParams = 1;
+    Method.lprgelemdescParam = &Result;
+    Method.elemdescFunc.tdesc.vt = VT_HRESULT;
+    hr = ICreateTypeInfo_AddFuncDesc(Create, 0, &Method);
+    ok_hr(hr, S_OK);
+    if (FAILED(hr))
+        goto Done;
+    hr = ICreateTypeInfo_LayOut(Create);
+    ok_hr(hr, S_OK);
+    if (FAILED(hr))
+        goto Done;
+    hr = ICreateTypeInfo_QueryInterface(Create, &IID_ITypeInfo, (void **)&Info);
+    ok_hr(hr, S_OK);
+    if (SUCCEEDED(hr))
+        CheckStrings(Info);
+
+Done:
+    if (Info)
+        ITypeInfo_Release(Info);
+    if (Create)
+        ICreateTypeInfo_Release(Create);
+    if (Library)
+        ICreateTypeLib2_Release(Library);
+    ok(DeleteFileW(Path), "DeleteFileW failed with %lu\n", GetLastError());
+}
+
 START_TEST(NullObject)
 {
     static const VARTYPE Sources[] = { VT_DISPATCH, VT_UNKNOWN };
@@ -340,4 +457,5 @@ START_TEST(NullObject)
     Check("VarBstrFromDisp: %08lx", VarBstrFromDisp(NULL, LOCALE_USER_DEFAULT, 0, (BSTR *)Buffer));
     TestObject();
     ok(Line == _countof(Expected), "%lu lines, %u expected\n", Line, (unsigned)_countof(Expected));
+    TestStringRetval();
 }
