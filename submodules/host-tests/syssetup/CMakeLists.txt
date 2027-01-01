@@ -3,4 +3,6 @@
 # PURPOSE:     System setup tests
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-host_c_test(NAME syssetup.network_component SOURCE t_network_component.c COMPONENT syssetup)
+set(NetInst ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/netinst)
+host_c_test(NAME syssetup.network_component SOURCE t_network_component.c COMPONENT syssetup INCLUDES ${NetInst}
+            SOURCES ${NetInst}/netinst.c)
