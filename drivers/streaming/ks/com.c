@@ -331,9 +331,9 @@ NTAPI
 KspBaseNonDelegatedRelease(
     _In_ PKSP_BASE_UNKNOWN This)
 {
-    LONG References = InterlockedDecrement(&This->References);
     BOOLEAN UsingClassId = This->UsingClassId;
     GUID ClassId = This->ClassId;
+    LONG References = InterlockedDecrement(&This->References);
 
     ASSERT(References >= 0);
     if (References != 0)

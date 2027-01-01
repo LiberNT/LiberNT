@@ -165,6 +165,10 @@ OslBuildRamdisk(
     _Out_ PDK_DEVICE Device);
 
 BOOLEAN
+OslLoadVirtualDisk(
+    _Inout_ PDK_DEVICE Device);
+
+BOOLEAN
 OslGetRamdisk(
     _Out_ PUCHAR* Base,
     _Out_ PULONGLONG Size);

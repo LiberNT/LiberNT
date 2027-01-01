@@ -818,6 +818,9 @@ MmCreatePeb32(
 
     *BasePeb = NULL;
     SectionOffset.QuadPart = 0;
+    MiProcessSetLowEnd(MI_PROCESS_OF(Process),
+                       (ImageInformation->ImageCharacteristics & IMAGE_FILE_LARGE_ADDRESS_AWARE) ? 0x100000000ULL :
+                                                                                                  0x80000000ULL);
 
     KeAttachProcess(&Process->Pcb);
 

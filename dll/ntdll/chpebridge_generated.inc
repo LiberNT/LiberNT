@@ -7319,12 +7319,6 @@ NTSTATUS NTAPI ChpeAutoRtlVerifyVersionInfo(PRTL_OSVERSIONINFOEXW a0, ULONG a1, 
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlVerifyVersionInfo), __typeof__(&RtlVerifyVersionInfo)), "RtlVerifyVersionInfo bridge signature mismatch");
 
-NTSTATUS NTAPI ChpeAutoRtlVirtualUnwind2(ULONG a0, ULONG_PTR a1, ULONG_PTR a2, PRUNTIME_FUNCTION a3, PCONTEXT a4, PBOOLEAN a5, PVOID * a6, PULONG_PTR a7, PKNONVOLATILE_CONTEXT_POINTERS a8, PULONG_PTR a9, PULONG_PTR a10, PEXCEPTION_ROUTINE * a11, ULONG a12)
-{
-    return RtlVirtualUnwind2(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12);
-}
-_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlVirtualUnwind2), __typeof__(&RtlVirtualUnwind2)), "RtlVirtualUnwind2 bridge signature mismatch");
-
 ULONG NTAPI ChpeAutoRtlWalkFrameChain(PVOID * a0, ULONG a1, ULONG a2)
 {
     return RtlWalkFrameChain(a0, a1, a2);

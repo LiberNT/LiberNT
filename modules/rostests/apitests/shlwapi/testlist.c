@@ -1,6 +1,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_AssocGetPerceivedType(void);
 extern void func_AssocQueryKey(void);
 extern void func_StrCmpCW(void);
 extern void func_AssocQueryString(void);
@@ -73,6 +74,7 @@ extern void func_UrlUnescapeW(void);
 extern void func_StrChrNIW(void);
 const struct test winetest_testlist[] =
 {
+    { "AssocGetPerceivedType", func_AssocGetPerceivedType },
     { "AssocQueryKey", func_AssocQueryKey },
     { "StrCmpCW", func_StrCmpCW },
     { "AssocQueryString", func_AssocQueryString },

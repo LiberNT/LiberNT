@@ -2,6 +2,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_FtpListing(void);
 extern void func_HeadCache(void);
 extern void func_InternetOpen(void);
 extern void func_KeepAliveQuery(void);
@@ -15,6 +16,7 @@ extern void func_StatusCodeSize(void);
 extern void func_UrlCacheSyncTime(void);
 const struct test winetest_testlist[] =
 {
+    { "FtpListing", func_FtpListing },
     { "HeadCache", func_HeadCache },
     { "InternetOpen", func_InternetOpen },
     { "KeepAliveQuery", func_KeepAliveQuery },
