@@ -58,9 +58,12 @@ extern void func_DocumentExternal(void);
 extern void func_DocumentFactoryNavigate(void);
 extern void func_DocumentHandlers(void);
 extern void func_DocumentIndirectEval(void);
+extern void func_DocumentFileFolders(void);
 extern void func_DocumentFileStyle(void);
 extern void func_DocumentResourceScript(void);
 extern void func_DocumentDeferredScript(void);
+extern void func_DocumentEncodedResource(void);
+extern void func_DocumentPageOverflow(void);
 extern void func_DocumentImageLoad(void);
 extern void func_DocumentLoad(void);
 extern void func_DocumentMembers(void);
@@ -156,9 +159,12 @@ const struct test winetest_testlist[] =
     { "DocumentFactoryNavigate", func_DocumentFactoryNavigate },
     { "DocumentHandlers", func_DocumentHandlers },
     { "DocumentIndirectEval", func_DocumentIndirectEval },
+    { "DocumentFileFolders", func_DocumentFileFolders },
     { "DocumentFileStyle", func_DocumentFileStyle },
     { "DocumentResourceScript", func_DocumentResourceScript },
     { "DocumentDeferredScript", func_DocumentDeferredScript },
+    { "DocumentEncodedResource", func_DocumentEncodedResource },
+    { "DocumentPageOverflow", func_DocumentPageOverflow },
     { "DocumentImageLoad", func_DocumentImageLoad },
     { "DocumentLoad", func_DocumentLoad },
     { "DocumentMembers", func_DocumentMembers },

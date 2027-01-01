@@ -48,7 +48,7 @@ public:
 
 private:
     LNTWEB_HOST m_Host;
-    const std::wstring m_FileDirectory;
+    const bool m_FromDrive;
     SRWLOCK m_Lock = SRWLOCK_INIT;
     std::map<std::string, std::string> m_Data;
     std::map<std::string, bool> m_Failed;
@@ -379,7 +379,8 @@ enum class ExternalOperation
     ForeignGlobal,
     StorageEvent,
     ParentWindow,
-    ClassName
+    ClassName,
+    ActiveX
 };
 
 #define LNTWEB_EXTERNAL_DISCARDED 0x100

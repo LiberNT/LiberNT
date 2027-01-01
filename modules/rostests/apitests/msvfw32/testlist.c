@@ -8,10 +8,12 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_RleInputDepth(void);
 extern void func_YuvFrames(void);
 
 const struct test winetest_testlist[] =
 {
+    { "RleInputDepth", func_RleInputDepth },
     { "YuvFrames", func_YuvFrames },
     { 0, 0 }
 };

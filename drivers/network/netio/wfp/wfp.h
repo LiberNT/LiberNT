@@ -113,8 +113,22 @@ typedef struct _WFP_FILTER
     PWSTR Name;
     PWSTR Description;
     FWP_BYTE_BLOB ProviderData;
+    struct _WFP_CONTEXT_COPY *ProviderContext;
     FWPS_FILTER0 Runtime;
 } WFP_FILTER, *PWFP_FILTER;
+
+typedef struct _WFP_CONTEXT_COPY
+{
+    FWPM_PROVIDER_CONTEXT2 Context;
+    union
+    {
+        FWP_BYTE_BLOB Blob;
+        FWPM_CLASSIFY_OPTIONS0 Options;
+    };
+    WFP_IOCTL_GENERAL_CONTEXT Data;
+} WFP_CONTEXT_COPY, *PWFP_CONTEXT_COPY;
+
+#define WFP_CONTEXT_COPY_SIZE(Length) (sizeof(WFP_CONTEXT_COPY) + 2 * ALIGN_UP_BY((SIZE_T)(Length), sizeof(UINT64)))
 
 typedef struct _WFP_FLOW_CONTEXT
 {
@@ -271,7 +285,8 @@ NTSTATUS
 WfpGetProviderObject(
     _In_ HANDLE EngineHandle,
     _In_ BOOLEAN IsContext,
-    _In_ const GUID *Key,
+    _In_opt_ const GUID *Key,
+    _In_ UINT64 Id,
     _Out_writes_bytes_(Capacity) PVOID Buffer,
     _In_ ULONG Capacity,
     _Out_ PULONG Length);
@@ -279,7 +294,13 @@ WfpGetProviderObject(
 NTSTATUS
 WfpDeleteGeneralContext(
     _In_ HANDLE EngineHandle,
-    _In_ const GUID *Key);
+    _In_opt_ const GUID *Key,
+    _In_ UINT64 Id);
+
+VOID
+WfpUnpackContext(
+    _Inout_ PWFP_CONTEXT_COPY Copy,
+    _In_ ULONG Length);
 
 NTSTATUS
 WfpSnapshotFilters(
@@ -295,6 +316,28 @@ WfpQueryFilter(
     _In_ UINT64 Id,
     _Out_ FWPM_FILTER0 **Result,
     _Out_ PSIZE_T Size);
+
+NTSTATUS
+WfpSubscribeCallouts(
+    _In_ PVOID Owner,
+    _In_ const WFP_IOCTL_CALLOUT_SUBSCRIPTION *Input,
+    _Out_ PULONG Id);
+
+NTSTATUS
+WfpUnsubscribeCallouts(
+    _In_ PVOID Owner,
+    _In_ ULONG Id);
+
+NTSTATUS
+WfpReadCalloutChange(
+    _In_ PVOID Owner,
+    _In_ ULONG Id,
+    _Out_ PWFP_IOCTL_CALLOUT_CHANGE Change);
+
+VOID
+WfpQueueCalloutChangeLocked(
+    _In_ PWFP_CALLOUT Callout,
+    _In_ FWPM_CHANGE_TYPE Type);
 
 VOID
 WfpSetServiceState(

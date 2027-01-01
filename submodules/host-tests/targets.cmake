@@ -62,12 +62,24 @@ if(TARGET msado15_idlheader)
     add_dependencies(host_tests_build msado15_idlheader)
 endif()
 
+if(TARGET wshom_idlheader)
+    add_dependencies(host_tests_build wshom_idlheader)
+endif()
+
 if(TARGET rpcrt4_epm_c_header)
     add_dependencies(host_tests_build rpcrt4_epm_c_header)
 endif()
 
+if(TARGET wlanapi_wlansvc_c_header)
+    add_dependencies(host_tests_build wlanapi_wlansvc_c_header)
+endif()
+
 if(TARGET bugcodes)
     add_dependencies(host_tests_build bugcodes)
+endif()
+
+if(TARGET sacmsg)
+    add_dependencies(host_tests_build sacmsg)
 endif()
 
 if(TARGET services_svcctl_s_header)
@@ -111,8 +123,16 @@ if(TARGET eventlog_eventlogrpc_s_header)
     add_dependencies(host_tests_build eventlog_eventlogrpc_s_header)
 endif()
 
+if(TARGET saxreader_extensions_idlheader)
+    add_dependencies(host_tests_build saxreader_extensions_idlheader)
+endif()
+
 if(TARGET windows_gaming_input_private_idl)
     add_dependencies(host_tests_build windows_gaming_input_private_idl)
+endif()
+
+if(TARGET dxsdk)
+    add_dependencies(host_tests_build dxsdk)
 endif()
 
 if(TARGET wineheaders)
