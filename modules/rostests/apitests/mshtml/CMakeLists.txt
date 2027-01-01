@@ -19,6 +19,7 @@ list(APPEND SOURCE
     FrameWindowReads.c
     InterfaceCounts.c
     NestedScriptTurn.c
+    ListenerMethods.c
     PageResources.c
     ScriptTypes.c
     ScriptTimeLimit.c

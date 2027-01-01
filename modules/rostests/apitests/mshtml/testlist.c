@@ -24,6 +24,7 @@ extern void func_FrameScriptAddress(void);
 extern void func_FrameWindowReads(void);
 extern void func_InterfaceCounts(void);
 extern void func_NestedScriptTurn(void);
+extern void func_ListenerMethods(void);
 extern void func_PageResources(void);
 extern void func_ScriptTypes(void);
 extern void func_ScriptTimeLimit(void);
@@ -131,6 +132,7 @@ const struct test winetest_testlist[] =
     { "FrameWindowReads", func_FrameWindowReads },
     { "InterfaceCounts", func_InterfaceCounts },
     { "NestedScriptTurn", func_NestedScriptTurn },
+    { "ListenerMethods", func_ListenerMethods },
     { "PageResources", func_PageResources },
     { "ScriptTypes", func_ScriptTypes },
     { "ScriptTimeLimit", func_ScriptTimeLimit },
