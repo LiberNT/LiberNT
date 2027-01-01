@@ -35,6 +35,15 @@ target_link_libraries(dxgkasyncstart_mp displib)
 add_importlibs(dxgkasyncstart_mp ntoskrnl hal)
 add_rostests_file(TARGET dxgkasyncstart_mp)
 
+#
+# T007Wddm: full (non-DOD) miniport declaring the 0xF000 family base
+#
+add_library(t007wddm_mp MODULE T007Wddm_mp.c)
+set_module_type(t007wddm_mp kernelmodedriver)
+target_link_libraries(t007wddm_mp displib)
+add_importlibs(t007wddm_mp ntoskrnl hal)
+add_rostests_file(TARGET t007wddm_mp)
+
 add_library(dxgkasyncstart_filter MODULE DxgkAsyncStart_filter.c)
 set_module_type(dxgkasyncstart_filter kernelmodedriver)
 add_importlibs(dxgkasyncstart_filter ntoskrnl hal)
