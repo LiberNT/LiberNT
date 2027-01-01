@@ -1,0 +1,26 @@
+/*
+ * PROJECT:     LiberNT DirectComposition
+ * LICENSE:     GPL-3.0-only (https://spdx.org/licenses/GPL-3.0-only)
+ * PURPOSE:     Windows.UI.Composition classes of dcomp.dll
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#pragma makedep register
+#pragma winrt ns_prefix
+
+import "windows.ui.composition.idl";
+import "windows.ui.composition.core.idl";
+import "windows.ui.composition.interactions.idl";
+
+namespace Windows.UI.Composition {
+    runtimeclass Compositor;
+    runtimeclass CompositionCapabilities;
+}
+
+namespace Windows.UI.Composition.Core {
+    runtimeclass CompositorController;
+}
+
+namespace Windows.UI.Composition.Interactions {
+    runtimeclass VisualInteractionSource;
+}

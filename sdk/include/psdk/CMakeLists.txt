@@ -32,6 +32,7 @@ list(APPEND SOURCE
     control.idl
     cor.idl
     cordebug.idl
+    corpub.idl
     corsym.idl
 #   crtrow.idl
     ctffunc.idl
@@ -288,7 +289,10 @@ list(APPEND SOURCE
     windows.system.profile.systemmanufacturers.idl
     windows.system.threading.idl
     windows.system.userprofile.idl
+    windows.ui.composition.core.idl
+    windows.ui.composition.desktop.idl
     windows.ui.composition.idl
+    windows.ui.composition.interactions.idl
     windows.ui.composition.interop.idl
     windows.ui.core.idl
     windows.ui.idl

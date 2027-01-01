@@ -19,7 +19,7 @@
 @ stdcall DCompositionCreateSurfaceHandle(long ptr ptr)
 @ stub DeserializeEffectDescription
 @ stdcall -private DllCanUnloadNow()
-@ stub DllGetActivationFactory
+@ stdcall -private DllGetActivationFactory(ptr ptr)
 @ stub -private DllGetClassObject
 @ stub DwmEnableMMCSS
 @ stdcall DwmFlush()
