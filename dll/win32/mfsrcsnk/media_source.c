@@ -272,6 +272,7 @@ struct media_source
     float rate;
     BOOL thin;
     BOOL seekable;
+    HRESULT read_result;
 
     struct winedmo_demuxer winedmo_demuxer;
     struct winedmo_stream winedmo_stream;
@@ -498,7 +499,8 @@ static HRESULT media_source_start(struct media_source *source, IMFPresentationDe
         media_stream_start(stream, source->stream_map[i], position);
     }
 
-    if (position->vt == VT_I8 && (status = winedmo_demuxer_seek(source->winedmo_demuxer, position->hVal.QuadPart)))
+    if (position->vt == VT_I8 && (source->seekable || position->hVal.QuadPart)
+            && (status = winedmo_demuxer_seek(source->winedmo_demuxer, position->hVal.QuadPart)))
         WARN("Failed to seek to %I64d, status %#lx\n", position->hVal.QuadPart, status);
     source->state = SOURCE_RUNNING;
 
@@ -1806,7 +1808,7 @@ static NTSTATUS CDECL media_source_read_cb(struct winedmo_stream *stream, BYTE *
     struct media_source *source = CONTAINING_RECORD(stream, struct media_source, winedmo_stream);
     TRACE("stream %p, buffer %p, size %p\n", stream, buffer, size);
 
-    if (FAILED(IMFByteStream_Read(source->stream, buffer, *size, size)))
+    if (FAILED(source->read_result = IMFByteStream_Read(source->stream, buffer, *size, size)))
         return STATUS_UNSUCCESSFUL;
     return STATUS_SUCCESS;
 }
@@ -1831,14 +1833,17 @@ static HRESULT media_source_async_create(struct media_source *source, IMFAsyncRe
         hr = S_OK;
     }
 
-    source->winedmo_stream.p_seek = media_source_seek_cb;
+    source->winedmo_stream.p_seek = source->seekable ? media_source_seek_cb : NULL;
     source->winedmo_stream.p_read = media_source_read_cb;
 
     if ((status = winedmo_demuxer_create(source->url, &source->winedmo_stream, source->file_size, &source->duration,
             &stream_count, source->mime_type, &source->winedmo_demuxer)))
     {
         WARN("Failed to create demuxer, status %#lx\n", status);
-        hr = HRESULT_FROM_NT(status);
+        if (FAILED(source->read_result))
+            hr = source->read_result;
+        else
+            hr = status == STATUS_UNSUCCESSFUL ? MF_E_INVALID_FILE_FORMAT : HRESULT_FROM_NT(status);
         goto done;
     }
 
@@ -1873,7 +1878,7 @@ static HRESULT media_source_async_create(struct media_source *source, IMFAsyncRe
     media_source_init_descriptors(source);
 
 done:
-    IMFAsyncResult_SetStatus(result, hr);
+    IMFAsyncResult_SetStatus((IMFAsyncResult *)state, hr);
     return MFInvokeCallback((IMFAsyncResult *)state);
 }
 
@@ -2007,8 +2012,6 @@ static HRESULT WINAPI byte_stream_handler_BeginCreateObject(IMFByteStreamHandler
         return E_INVALIDARG;
     if (flags != MF_RESOLUTION_MEDIASOURCE)
         FIXME("Unimplemented flags %#lx\n", flags);
-
-    /* FIXME: the demuxer still repositions non-seekable byte streams while probing and reading */
 
     if (FAILED(hr = media_source_create(url, stream, &source)))
         return hr;

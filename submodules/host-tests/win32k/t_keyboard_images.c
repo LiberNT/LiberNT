@@ -5,57 +5,48 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdio.h>
-#include <stdlib.h>
+#include <win32k.h>
+#include <hostcheck.h>
+#include "subsystems/win/win32k/user/ntuser/dcomposition.h"
+#include "subsystems/win/win32k/user/ntuser/composition.h"
+#include "drivers/wddm/wddm_bridge.h"
 
-#define VOID void
-#define NTAPI
-#define IN
-#define _In_
-#define _Function_class_(x)
-#define PDRIVER_OBJECT void *
-#define ASSERT(x) do { if (!(x)) { fprintf(stderr, "Failed: %s\n", #x); exit(1); } } while (0)
-#define NT_ASSERT ASSERT
-
-typedef struct _KBDFILE
-{
-    struct _KBDFILE *pkfNext;
-    int *hBase;
-    void *pKbdTbl;
-} KBDFILE, *PKBDFILE;
-
-static PKBDFILE gpkfList;
+PMDEVOBJ gpmdev;
+PPDEVOBJ gppdevDetached;
 static int PrimaryRefs, OtherRefs;
 static int Exclusive, Checked, Failed;
 
 #define UserIsEnteredExclusive() Exclusive
-#define UserEnterExclusive() do { ASSERT(!Exclusive); Exclusive = 1; } while (0)
-#define UserLeave() do { ASSERT(Exclusive); Exclusive = 0; } while (0)
+#define UserEnterExclusive() do { HOST_CHECK(!Exclusive); Exclusive = 1; } while (0)
+#define UserLeave() do { HOST_CHECK(Exclusive); Exclusive = 0; } while (0)
 #define UserDeleteObject(handle, type) ((void)0)
 
 static void
-EngUnloadImage(int *Refs)
+ReleaseImage(int *Refs)
 {
-    ASSERT(Exclusive);
-    ASSERT(Refs == &PrimaryRefs || Refs == &OtherRefs);
-    ASSERT(*Refs > 1);
+    HOST_CHECK(Exclusive);
+    HOST_CHECK(Refs == &PrimaryRefs || Refs == &OtherRefs);
+    if (Refs != &PrimaryRefs && Refs != &OtherRefs)
+        return;
+    HOST_CHECK(*Refs > 1);
     --*Refs;
 }
 
-#include "keyboard_files.h"
+#define EngUnloadImage(image) ReleaseImage(image)
+#include "subsystems/win/win32k/user/ntuser/kbdlayout.c"
 
 static void
-FreeLDEVImpl(void)
+CheckImages(void)
 {
-    ASSERT(!Exclusive);
-    ASSERT(!Checked);
+    HOST_CHECK(!Exclusive);
+    HOST_CHECK(!Checked);
     Checked = 1;
     Failed = gpkfList != NULL || PrimaryRefs != 1 || OtherRefs != 1;
     printf("primary=%d other=%d list=%s %s\n", PrimaryRefs, OtherRefs,
            gpkfList ? "nonempty" : "empty", Failed ? "FAIL" : "PASS");
 }
 
-static void *gpmdev, *gppdevDetached, *gpsi;
+#define FreeLDEVImpl() CheckImages()
 #define UserBeginSessionsEnd()
 #define IntReleaseSessionCursors()
 #define IntReleaseInputDesktop()
@@ -81,14 +72,14 @@ static void *gpmdev, *gppdevDetached, *gpsi;
 #define FreeSessionImpl()
 #define UserDestroyGlobalHeap()
 
-#include "keyboard_driver.h"
+#include "subsystems/win/win32k/user/ntuser/main.c"
 
 static void
 OpenFile(PKBDFILE File, int *Refs)
 {
     ++*Refs;
     File->hBase = Refs;
-    File->pKbdTbl = Refs;
+    File->pKbdTbl = (struct _KBDTABLES *)Refs;
     File->pkfNext = gpkfList;
     gpkfList = File;
 }
@@ -115,14 +106,14 @@ RunCase(enum Scenario Case, const char *Name)
     if (Case == RemoveHead || Case == RemoveMiddle)
     {
         UnloadKbdFile(&Active);
-        ASSERT(PrimaryRefs == 2);
-        ASSERT(Case == RemoveHead ? gpkfList == &Base : gpkfList == &Other && Other.pkfNext == &Base);
+        HOST_CHECK(PrimaryRefs == 2);
+        HOST_CHECK(Case == RemoveHead ? gpkfList == &Base : gpkfList == &Other && Other.pkfNext == &Base);
     }
     UserLeave();
 
     printf("%s: ", Name);
     DriverUnload(NULL);
-    ASSERT(Checked);
+    HOST_CHECK(Checked);
     return Failed;
 }
 
@@ -137,5 +128,6 @@ main(void)
     Failures += RunCase(Distinct, "distinct");
     Failures += RunCase(RemoveHead, "explicit head");
     Failures += RunCase(RemoveMiddle, "explicit middle");
-    return Failures;
+    HOST_CHECK(Failures == 0);
+    return HOST_CHECK_DONE();
 }

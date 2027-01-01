@@ -7747,6 +7747,7 @@ static void validate_uav_type(struct hlsl_ctx *ctx, enum hlsl_sampler_dim dim,
 %type <name> var_identifier
 %type <name> stateblock_lhs_identifier
 %type <name> name_opt
+%type <name> string_literal
 %destructor { vkd3d_free($$); } <name>
 
 %type <parameter> parameter
@@ -8107,6 +8108,17 @@ field:
                 YYABORT;
         }
 
+string_literal:
+      STRING
+    | string_literal STRING
+        {
+            $$ = hlsl_sprintf_alloc(ctx, "%s%s", $1, $2);
+            vkd3d_free($1);
+            vkd3d_free($2);
+            if (!$$)
+                YYABORT;
+        }
+
 attribute:
       '[' any_identifier ']'
         {
@@ -8245,7 +8257,8 @@ func_prototype_no_attrs:
             /* Functions are unconditionally inlined. */
             modifiers &= ~HLSL_MODIFIER_INLINE;
 
-            if (modifiers & ~(HLSL_MODIFIERS_MAJORITY_MASK | HLSL_STORAGE_EXPORT | HLSL_STORAGE_STATIC))
+            if (modifiers & ~(HLSL_MODIFIERS_MAJORITY_MASK | HLSL_MODIFIER_PRECISE
+                    | HLSL_STORAGE_EXPORT | HLSL_STORAGE_STATIC))
                 hlsl_error(ctx, &@1, VKD3D_SHADER_ERROR_HLSL_INVALID_MODIFIER,
                         "Unexpected modifier used on a function.");
             if (!(type = apply_type_modifiers(ctx, $2, &modifiers, true, &@1)))
@@ -9618,7 +9631,10 @@ var_modifiers:
             $$ = $2;
 
             if (!strcmp($1, "precise"))
+            {
                 $$ = add_modifiers(ctx, $2, HLSL_MODIFIER_PRECISE, &@1);
+                ctx->uses_precise = true;
+            }
             else if (!strcmp($1, "single"))
                 $$ = add_modifiers(ctx, $2, HLSL_MODIFIER_SINGLE, &@1);
             else if (!strcmp($1, "sample"))
@@ -10016,7 +10032,7 @@ primary_expr:
                 YYABORT;
             }
         }
-    | STRING
+    | string_literal
         {
             struct hlsl_ir_node *c;
 

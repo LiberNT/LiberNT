@@ -125,6 +125,84 @@ TestManyEntries(VOID)
     }
 }
 
+static
+VOID
+TestTrailingSeparator(VOID)
+{
+    PREFIX_TABLE Table;
+    PREFIX_TABLE_ENTRY Closed, Open;
+    STRING ClosedName, OpenName;
+
+    RtlInitString(&ClosedName, "\\ab\\");
+    RtlInitString(&OpenName, "\\ab");
+    pPfxInitialize(&Table);
+    ok(pPfxInsertPrefix(&Table, &ClosedName, &Closed) == TRUE, "Insert \\ab\\ failed\n");
+    ok(FindName(&Table, "\\ab\\") == &Closed, "\\ab\\ did not find its own entry\n");
+    ok(FindName(&Table, "\\ab\\q") == NULL, "\\ab\\q matched an entry that ends in a separator\n");
+    ok(FindName(&Table, "\\ab") == NULL, "\\ab matched the longer \\ab\\\n");
+    ok(pPfxInsertPrefix(&Table, &OpenName, &Open) == TRUE, "Insert \\ab failed\n");
+    ok(FindName(&Table, "\\ab") == &Open, "\\ab did not find its own entry\n");
+    ok(FindName(&Table, "\\ab\\q\\r") == &Open, "\\ab\\q\\r did not find \\ab\n");
+}
+
+static
+VOID
+TestNodes(VOID)
+{
+    static const struct
+    {
+        PCSTR Name;
+        CSHORT Components;
+    } Cases[] =
+    {
+        { "\\", 1 }, { "\\a", 2 }, { "\\a\\b", 3 }, { "\\c\\d\\e", 4 }, { "a", 1 }, { "a\\b", 2 }, { "\\a\\", 2 },
+    };
+    PREFIX_TABLE Table;
+    PREFIX_TABLE_ENTRY Entries[RTL_NUMBER_OF(Cases)], *Tree;
+    STRING Names[RTL_NUMBER_OF(Cases)];
+    ULONG Index, Trees = 0;
+    CSHORT Last = MAXSHORT;
+
+    FillMemory(&Table, sizeof(Table), 0xcc);
+    pPfxInitialize(&Table);
+    ok_hex(Table.NodeTypeCode, 0x200);
+    ok_int(Table.NameLength, 0);
+    ok_ptr(Table.NextPrefixTree, &Table);
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Cases); ++Index)
+    {
+        PREFIX_TABLE Single;
+
+        FillMemory(&Entries[Index], sizeof(Entries[Index]), 0xcc);
+        RtlInitString(&Names[Index], Cases[Index].Name);
+        pPfxInitialize(&Single);
+        ok(pPfxInsertPrefix(&Single, &Names[Index], &Entries[Index]) == TRUE, "Insert %s failed\n", Cases[Index].Name);
+        ok(Entries[Index].NameLength == Cases[Index].Components, "%s has length %d, expected %d\n",
+           Cases[Index].Name, Entries[Index].NameLength, Cases[Index].Components);
+        ok_hex(Entries[Index].NodeTypeCode, 0x201);
+        ok_ptr(Entries[Index].NextPrefixTree, &Single);
+        ok_ptr(Single.NextPrefixTree, &Entries[Index]);
+    }
+
+    for (Index = 0; Index < 6; ++Index)
+        ok(pPfxInsertPrefix(&Table, &Names[Index], &Entries[Index]) == TRUE, "Insert %s failed\n", Cases[Index].Name);
+
+    ok_hex(Entries[4].NodeTypeCode, 0x202);
+    ok_ptr(Entries[4].NextPrefixTree, NULL);
+    ok_hex(Entries[5].NodeTypeCode, 0x202);
+    ok_ptr(Entries[5].NextPrefixTree, NULL);
+
+    for (Tree = Table.NextPrefixTree; Tree != (PPREFIX_TABLE_ENTRY)&Table && Trees < 5; Tree = Tree->NextPrefixTree)
+    {
+        ok_hex(Tree->NodeTypeCode, 0x201);
+        ok(Tree->NameLength < Last, "Tree %lu has length %d after %d\n", Trees, Tree->NameLength, Last);
+        ok_ptr(Tree->Links.Parent, &Tree->Links);
+        Last = Tree->NameLength;
+        ++Trees;
+    }
+    ok_eq_ulong(Trees, 4);
+}
+
 START_TEST(PfxPrefixTable)
 {
     HMODULE Ntdll = GetModuleHandleW(L"ntdll.dll");
@@ -141,4 +219,6 @@ START_TEST(PfxPrefixTable)
 
     TestBasicTable();
     TestManyEntries();
+    TestTrailingSeparator();
+    TestNodes();
 }

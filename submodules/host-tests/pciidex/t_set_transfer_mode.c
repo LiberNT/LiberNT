@@ -5,7 +5,7 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "drivers/storage/ide/pciidex/fdo.c"
+#include "drivers/storage/ide/pciidex/chanops.c"
 #include <hostrt.h>
 
 ULONG InitSafeBootMode;
@@ -29,7 +29,6 @@ static VOID SetMode(PATA_CONTROLLER Controller, ULONG Channel, PCHANNEL_DEVICE_C
 int main(void)
 {
     static ATA_CONTROLLER Controller;
-    static PDO_DEVICE_EXTENSION Pdo;
     static CHANNEL_DATA_PATA Channel;
     static CHANNEL_DEVICE_CONFIG Device;
     PCHANNEL_DEVICE_CONFIG DeviceList[ATA_MAX_DEVICE] = { &Device };
@@ -37,14 +36,13 @@ int main(void)
     KeInitializeSpinLock(&Controller.Lock);
     Channel.Controller = &Controller;
     Channel.ChanInfo = CHANNEL_FLAG_HAS_ACPI_GTM;
-    Channel.Current.TransferModeSupported = 0x3FF;
+    Channel.StartedModes = 0x3FF;
     Channel.SetTransferMode = SetMode;
-    Channel.PdoExt = &Pdo;
     Device.IsNewDevice = TRUE;
     Device.IsFixedDisk = TRUE;
     Device.SupportedModes = 0x3FF;
 
-    AtaCtrlSetTransferMode(&Channel, DeviceList);
+    AtaChannelSetModes(&Channel, DeviceList);
     HOST_CHECK_MSG(StmCalls == 1 && StmIrql == PASSIVE_LEVEL, "_STM was evaluated %d times, at IRQL %u", StmCalls, StmIrql);
     HOST_CHECK_MSG(ModeCalls == 1 && ModeIrql == DISPATCH_LEVEL, "the timings were set %d times, at IRQL %u", ModeCalls,
                    ModeIrql);

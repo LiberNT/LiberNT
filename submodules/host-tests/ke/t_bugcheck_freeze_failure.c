@@ -66,6 +66,10 @@ VOID NTAPI InbvRestoreDriverDisplay(VOID)
     DisplayRestores++;
 }
 
+/* A page a breakpoint kept is given back only once the locks of the frozen processors can move again */
+VOID KdbReleaseBreakPointPages(VOID) { HOST_CHECK(Thaws == 1 && PortUnlocks == 1); }
+BOOLEAN KdbIsUserBreakPointTrap(NTSTATUS Code) { (void)Code; return FALSE; }
+
 VOID KiFreezeInterruptTime(VOID) { }
 VOID KiThawInterruptTime(VOID) { }
 VOID NTAPI KdpPortLock(VOID) { PortLocks++; }
@@ -110,7 +114,7 @@ int main(void)
 
     for (i = 0; i < 2; i++)
     {
-        Pcr[i].Self = (PKPCR)&Pcr[i];
+        Pcr[i].Self = (PVOID)&Pcr[i];
         Pcr[i].CurrentPrcb = &Pcr[i].Prcb;
         Pcr[i].Prcb.Number = i;
         Pcr[i].Prcb.CurrentThread = &Threads[i];

@@ -5,10 +5,19 @@
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
-#include "../../../bootloader/bios/disk.c"
+#include <bl.h>
+#include <bios.h>
 
-#include <stdio.h>
-#include <stdlib.h>
+/* The real mode transfer area is in host memory */
+enum { BIOS_REAL_TRANSFER_BASE = BIOS_TRANSFER_BASE };
+static UCHAR BiosHostTransfer[BIOS_TRANSFER_SIZE];
+#undef BIOS_TRANSFER_BASE
+#undef BIOS_TRANSFER_DATA
+#define BIOS_TRANSFER_BASE          ((ULONG_PTR)BiosHostTransfer)
+#define BIOS_TRANSFER_DATA          (BIOS_TRANSFER_BASE + 0x1000)
+
+#include "bootloader/bios/disk.c"
+#include <hostcheck.h>
 
 #define TEST_DRIVE      0x80
 #define TEST_CYLINDERS  40
@@ -16,12 +25,12 @@
 #define TEST_SPT        63
 #define TEST_SECTORS    (TEST_CYLINDERS * TEST_HEADS * TEST_SPT)
 
-UCHAR BiosHostTransfer[BIOS_TRANSFER_SIZE];
 PBIOS_STARTUP_INFO BiosStartup;
 PBIOS_APPLICATION_PARAMETERS BiosParameters;
 
 static UCHAR* TestDisk;
-static BOOLEAN TestExtensions;
+static BOOLEAN TestExtensions, TestSilentEnd;
+static ULONG TestReported = TEST_SECTORS;
 static ULONG TestExtendedCalls, TestChsCalls, TestFailNext;
 static int Failures;
 
@@ -32,7 +41,7 @@ static UCHAR* TestReal(USHORT Segment, ULONG Offset)
 {
     ULONG Linear = ((ULONG)Segment << 4) + (Offset & 0xFFFF);
 
-    assert(Linear >= BIOS_REAL_TRANSFER_BASE && Linear < BIOS_REAL_TRANSFER_BASE + BIOS_TRANSFER_SIZE);
+    ASSERT(Linear >= BIOS_REAL_TRANSFER_BASE && Linear < BIOS_REAL_TRANSFER_BASE + BIOS_TRANSFER_SIZE);
     return BiosHostTransfer + (Linear - BIOS_REAL_TRANSFER_BASE);
 }
 
@@ -60,7 +69,7 @@ VOID BiosCall(UCHAR Interrupt, PBIOS_REGISTERS Registers)
     UCHAR* Packet;
     UCHAR* Data;
 
-    assert(Interrupt == 0x13);
+    ASSERT(Interrupt == 0x13);
     Registers->Eflags &= ~BIOS_CARRY_FLAG;
 
     if ((Registers->Edx & 0xFF) != TEST_DRIVE)
@@ -101,7 +110,7 @@ VOID BiosCall(UCHAR Interrupt, PBIOS_REGISTERS Registers)
             }
             Block = ((ULONGLONG)Cylinder * TEST_HEADS + Head) * TEST_SPT + Sector - 1;
             Data = TestReal(Registers->Es, Registers->Ebx);
-            assert(Data + Count * BIOS_SECTOR <= BiosHostTransfer + BIOS_TRANSFER_SIZE);
+            ASSERT(Data + Count * BIOS_SECTOR <= BiosHostTransfer + BIOS_TRANSFER_SIZE);
             if (Function == 0x02)
                 memcpy(Data, TestDisk + Block * BIOS_SECTOR, Count * BIOS_SECTOR);
             else
@@ -121,7 +130,7 @@ VOID BiosCall(UCHAR Interrupt, PBIOS_REGISTERS Registers)
             if (!TestExtensions)
                 break;
             Packet = TestReal(Registers->Ds, Registers->Esi);
-            *(PULONGLONG)(Packet + 0x10) = TEST_SECTORS;
+            *(PULONGLONG)(Packet + 0x10) = TestReported;
             *(PUSHORT)(Packet + 0x18) = BIOS_SECTOR;
             Registers->Eax &= ~0xFF00U;
             return;
@@ -136,7 +145,10 @@ VOID BiosCall(UCHAR Interrupt, PBIOS_REGISTERS Registers)
             Block = *(PULONGLONG)(Packet + 8);
             if (Block >= TEST_SECTORS || Count > TEST_SECTORS - Block)
             {
-                TestFail(Registers, 0x04);
+                if (TestSilentEnd)
+                    Registers->Eax &= ~0xFF00U;
+                else
+                    TestFail(Registers, 0x04);
                 return;
             }
             Data = TestReal(*(PUSHORT)(Packet + 6), *(PUSHORT)(Packet + 4));
@@ -166,13 +178,6 @@ PVOID FsReadFile(PDK_DEVICE Device, PCWSTR Path, PULONG Size)
     UNREFERENCED_PARAMETER(Path);
     *Size = 0;
     return NULL;
-}
-
-int _wcsicmp(const WCHAR* First, const WCHAR* Second)
-{
-    UNREFERENCED_PARAMETER(First);
-    UNREFERENCED_PARAMETER(Second);
-    return 1;
 }
 
 VOID FwFreePages(PVOID Memory, SIZE_T Size)
@@ -283,6 +288,50 @@ static VOID TestDrive(BOOLEAN Extensions)
     }
 }
 
+/* The Hyper-V BIOS reports whole cylinders only, and success for a read past the last sector that transfers nothing */
+static VOID TestShortSize(VOID)
+{
+    static const UCHAR Fills[] = {0x00, 0x55, 0xAA, 0xFF};
+    UCHAR Sectors[3 * BIOS_SECTOR];
+    DK_DEVICE Disk;
+    ULONG Index;
+
+    BiosDiskCount = 0;
+    TestExtensions = TestSilentEnd = TRUE;
+    TestReported = TEST_SECTORS - 200;
+    TestFailNext = 0;
+    TestFill();
+
+    if (!BiosProbeDisk(TEST_DRIVE, FALSE) || !FwGetDisk(0, &Disk))
+    {
+        CHECK(FALSE, "short size: no disk 0");
+        return;
+    }
+    CHECK(Disk.Length == (ULONGLONG)TestReported * BIOS_SECTOR, "short size: length %llu", (unsigned long long)Disk.Length);
+
+    TestRead(&Disk, TestReported - 1, 1, "short size");
+    TestRead(&Disk, TestReported - 1, 2, "short size");
+    TestRead(&Disk, TestReported, 1, "short size");
+    TestRead(&Disk, TestReported - 100, 300, "short size");
+    TestRead(&Disk, TEST_SECTORS - 1, 1, "short size");
+
+    CHECK(!FwReadBlocks(Disk.Firmware, TEST_SECTORS, 1, Sectors), "short size: read past the last sector");
+    CHECK(!FwReadBlocks(Disk.Firmware, TEST_SECTORS - 1, 2, Sectors), "short size: read across the last sector");
+    CHECK(!FwReadBlocks(Disk.Firmware, 0x100000000ULL, 1, Sectors), "short size: read at 4 GiB sectors");
+
+    for (Index = 0; Index < sizeof(Fills); Index++)
+    {
+        memset(TestDisk + (TEST_SECTORS - 1) * BIOS_SECTOR, Fills[Index], BIOS_SECTOR);
+        memset(Sectors, 0x11, sizeof(Sectors));
+        CHECK(FwReadBlocks(Disk.Firmware, TEST_SECTORS - 1, 1, Sectors) &&
+              memcmp(Sectors, TestDisk + (TEST_SECTORS - 1) * BIOS_SECTOR, BIOS_SECTOR) == 0,
+              "short size: a last sector of 0x%02X bytes does not read back", Fills[Index]);
+    }
+
+    TestSilentEnd = FALSE;
+    TestReported = TEST_SECTORS;
+}
+
 int main(void)
 {
     TestDisk = malloc((SIZE_T)TEST_SECTORS * BIOS_SECTOR);
@@ -291,6 +340,7 @@ int main(void)
 
     TestDrive(TRUE);
     TestDrive(FALSE);
+    TestShortSize();
 
     BiosDiskCount = 0;
     TestExtensions = FALSE;

@@ -837,7 +837,11 @@ IopMarkBootPartition(
     if (!NT_SUCCESS(Status))
         KeBugCheckEx(INACCESSIBLE_BOOT_DEVICE, (ULONG_PTR)&DeviceName, Status, 0, 0);
 
-    FileObject->DeviceObject->Flags |= DO_SYSTEM_BOOT_PARTITION;
+    InterlockedOr((PLONG)&FileObject->DeviceObject->Flags, DO_SYSTEM_BOOT_PARTITION);
+
+    Status = IopAnnounceBootDevice(FileObject->DeviceObject);
+    if (!NT_SUCCESS(Status))
+        DPRINT1("I/O: the drivers of the boot device did not take the boot path (%lx)\n", Status);
 
     if (!IoInitializeDedicatedCrashDump(FileObject))
         IoInitializeBootPageFileCrashDump(&DeviceName);

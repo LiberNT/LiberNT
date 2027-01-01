@@ -822,6 +822,10 @@ void OpenType_GDEF_UpdateGlyphProps(ScriptCache *psc, const WORD *pwGlyphs, cons
 /**********
  * GSUB
  **********/
+#ifdef __LIBERNT__
+#define GSUB_MAX_DEPTH 8
+
+#endif
 static INT GSUB_apply_lookup(const OT_LookupList* lookup, INT lookup_index, WORD *glyphs, INT glyph_index, INT write_dir, INT *glyph_count);
 
 static int GSUB_is_glyph_covered(const void *table, unsigned int glyph)
@@ -956,8 +960,27 @@ static INT GSUB_apply_MultipleSubst(const OT_LookupTable *look, WORD *glyphs, IN
             sub_count = GET_BE_WORD(seq->GlyphCount);
             TRACE("  Glyph 0x%x (+%i)->",glyphs[glyph_index],(sub_count-1));
 
+#ifdef __LIBERNT__
+            {
+                GLYPH_RUN *run = CONTAINING_RECORD(glyph_count, GLYPH_RUN, count);
+
+                if (sub_count - 1 > run->limit - run->count)
+                {
+                    run->failed = TRUE;
+                    return GSUB_E_NOGLYPH;
+                }
+
+                if (sub_count - 1 > run->max_glyphs - run->count)
+                {
+                    run->full = TRUE;
+                    return GSUB_E_NOGLYPH;
+                }
+            }
+            memmove(&glyphs[glyph_index + sub_count], &glyphs[glyph_index + 1], (*glyph_count - glyph_index - 1) * sizeof(*glyphs));
+#else
             for (j = (*glyph_count)+(sub_count-1); j > glyph_index; j--)
                     glyphs[j] =glyphs[j-(sub_count-1)];
+#endif
 
             for (j = 0; j < sub_count; j++)
                     if (write_dir < 0)
@@ -1068,7 +1091,11 @@ static INT GSUB_apply_LigatureSubst(const OT_LookupTable *look, WORD *glyphs, IN
                     if (CompCount > 0)
                     {
                         unsigned int j = replaceIdx + 1;
+#ifdef __LIBERNT__
+                        memmove(&glyphs[j], &glyphs[j + CompCount], (*glyph_count - j - CompCount) * sizeof(*glyphs));
+#else
                         memmove(&glyphs[j], &glyphs[j + CompCount], (*glyph_count - j) * sizeof(*glyphs));
+#endif
                         *glyph_count = *glyph_count - CompCount;
                     }
                     return replaceIdx + write_dir;
@@ -1581,6 +1608,11 @@ static INT GSUB_apply_lookup(const OT_LookupList* lookup, INT lookup_index, WORD
     enum gsub_lookup_type type;
     const OT_LookupTable *look;
 
+#ifdef __LIBERNT__
+    if (glyph_index < 0 || glyph_index >= *glyph_count)
+        return GSUB_E_NOGLYPH;
+
+#endif
     offset = GET_BE_WORD(lookup->Lookup[lookup_index]);
     look = (const OT_LookupTable*)((const BYTE*)lookup + offset);
     type = GET_BE_WORD(look->LookupType);
@@ -1618,9 +1650,43 @@ static INT GSUB_apply_lookup(const OT_LookupList* lookup, INT lookup_index, WORD
         case GSUB_LOOKUP_LIGATURE:
             return GSUB_apply_LigatureSubst(look, glyphs, glyph_index, write_dir, glyph_count);
         case GSUB_LOOKUP_CONTEXT:
+#ifdef __LIBERNT__
+        {
+            GLYPH_RUN *run = CONTAINING_RECORD(glyph_count, GLYPH_RUN, count);
+            INT ret = GSUB_E_NOGLYPH;
+
+            if (run->depth < GSUB_MAX_DEPTH)
+            {
+                run->depth++;
+                ret = GSUB_apply_ContextSubst(lookup, look, glyphs, glyph_index, write_dir, glyph_count);
+                run->depth--;
+            }
+            else
+                run->failed = TRUE;
+            return ret;
+        }
+#else
             return GSUB_apply_ContextSubst(lookup, look, glyphs, glyph_index, write_dir, glyph_count);
+#endif
         case GSUB_LOOKUP_CONTEXT_CHAINED:
+#ifdef __LIBERNT__
+        {
+            GLYPH_RUN *run = CONTAINING_RECORD(glyph_count, GLYPH_RUN, count);
+            INT ret = GSUB_E_NOGLYPH;
+
+            if (run->depth < GSUB_MAX_DEPTH)
+            {
+                run->depth++;
+                ret = GSUB_apply_ChainContextSubst(lookup, look, glyphs, glyph_index, write_dir, glyph_count);
+                run->depth--;
+            }
+            else
+                run->failed = TRUE;
+            return ret;
+        }
+#else
             return GSUB_apply_ChainContextSubst(lookup, look, glyphs, glyph_index, write_dir, glyph_count);
+#endif
         case GSUB_LOOKUP_EXTENSION:
             FIXME("Extension Substitution types not valid here\n");
             break;

@@ -539,6 +539,29 @@ DC_vUpdateDC(PDC pdc)
     CLIPPING_UpdateGCRegion(pdc);
 }
 
+/* Gives a DC the current surface of its display. The caller holds the device lock, under which displays change. */
+static
+VOID
+DC_vUpdateScreen(PDC pdc)
+{
+    /* Never for a DC_REDIRECTION DC, whose surface is deliberately a composition backing, not the PDEV primary. */
+    if (pdc->fs & DC_REDIRECTION)
+        return;
+
+    if (pdc->ppdev->pSurface != pdc->dclevel.pSurface)
+        DC_vUpdateDC(pdc);
+    else if (pdc->fs & DC_DIRTY_RAO)
+        CLIPPING_UpdateGCRegion(pdc);
+
+    if (pdc->dclevel.pSurface != NULL)
+    {
+        ASSERT(pdc->erclClip.left >= 0);
+        ASSERT(pdc->erclClip.top >= 0);
+        ASSERT(pdc->erclClip.right <= pdc->dclevel.pSurface->SurfObj.sizlBitmap.cx);
+        ASSERT(pdc->erclClip.bottom <= pdc->dclevel.pSurface->SurfObj.sizlBitmap.cy);
+    }
+}
+
 /* Prepare a blit for up to 2 DCs */
 /* rc1 and rc2 are the rectangles where we want to draw or
  * from where we take pixels. */
@@ -601,14 +624,7 @@ DC_vPrepareDCsForBlit(
     if (pdcFirst->dctype == DCTYPE_DIRECT)
     {
         EngAcquireSemaphore(pdcFirst->ppdev->hsemDevLock);
-
-        /* Update surface if needed — but never for a DC_REDIRECTION DC, whose
-         * surface is deliberately a composition backing, not the PDEV primary. */
-        if (pdcFirst->ppdev->pSurface != pdcFirst->dclevel.pSurface &&
-            !(pdcFirst->fs & DC_REDIRECTION))
-        {
-            DC_vUpdateDC(pdcFirst);
-        }
+        DC_vUpdateScreen(pdcFirst);
     }
 
     if (pdcFirst->dctype == DCTYPE_DIRECT && !(pdcFirst->fs & DC_REDIRECTION))
@@ -645,13 +661,7 @@ DC_vPrepareDCsForBlit(
     if (pdcSecond->dctype == DCTYPE_DIRECT)
     {
         EngAcquireSemaphore(pdcSecond->ppdev->hsemDevLock);
-
-        /* Update surface if needed — but never for a DC_REDIRECTION DC. */
-        if (pdcSecond->ppdev->pSurface != pdcSecond->dclevel.pSurface &&
-            !(pdcSecond->fs & DC_REDIRECTION))
-        {
-            DC_vUpdateDC(pdcSecond);
-        }
+        DC_vUpdateScreen(pdcSecond);
     }
 
     if (pdcSecond->dctype == DCTYPE_DIRECT && !(pdcSecond->fs & DC_REDIRECTION))
@@ -973,6 +983,7 @@ GreCreateCompatibleDC(HDC hdc, BOOL bAltDc)
     HDC hdcNew;
     PPDEVOBJ ppdev;
     PDC pdc, pdcNew;
+    DWORD dwLayout = 0;
 
     DPRINT("NtGdiCreateCompatibleDC(0x%p)\n", hdc);
 
@@ -990,6 +1001,7 @@ GreCreateCompatibleDC(HDC hdc, BOOL bAltDc)
         /* Get the pdev from the DC */
         ppdev = pdc->ppdev;
         PDEVOBJ_vReference(ppdev);
+        dwLayout = pdc->pdcattr->dwLayout;
 
         /* Unlock the source DC */
         DC_UnlockDc(pdc);
@@ -1024,6 +1036,9 @@ GreCreateCompatibleDC(HDC hdc, BOOL bAltDc)
 
     /* Allocate a dc attribute */
     DC_bAllocDcAttr(pdcNew);
+
+    if (dwLayout & LAYOUT_RTL)
+        DC_vSetLayout(pdcNew, -1, dwLayout);
 
     DC_UnlockDc(pdcNew);
 

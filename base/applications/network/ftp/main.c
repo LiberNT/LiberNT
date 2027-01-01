@@ -434,8 +434,9 @@ void makeargv(void)
 	stringbase = line;		/* scan from first of buffer */
 	argbase = argbuf;		/* store from first of buffer */
 	slrflag = 0;
-	while ((*argp++ = slurpstring()))
+	while (margc < (int)(sizeof(margv) / sizeof(margv[0])) - 1 && (*argp++ = slurpstring()))
 		margc++;
+	margv[margc] = NULL;
 }
 
 /*

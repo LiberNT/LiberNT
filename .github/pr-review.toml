@@ -1,0 +1,26 @@
+[model]
+url = "https://api.deepseek.com/chat/completions"
+name = "deepseek-flash"
+effort = "medium"
+max_tokens = 32000
+timeout = 300
+
+[limits]
+prompt = 240000
+patch = 40000
+file = 60000
+files = 40
+findings = 8
+
+[checks]
+test_not_used = "A test is not in use"
+host_test_copy = "A host test does not test the real source"
+host_test_weak = "A host test does not pin the fix"
+destructive = "The change is destructive"
+taste = "The change is mostly a matter of taste"
+
+[text]
+intro = "An automatic review by a language model found points for a maintainer to look at. It can be wrong, and it decides nothing."
+decide = "A maintainer decides whether to close this pull request."
+partial = "The pull request is large, so only a part of it was read."
+resolved = "The automatic review has no open points on the current commit."

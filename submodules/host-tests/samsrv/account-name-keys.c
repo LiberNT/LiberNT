@@ -5,110 +5,96 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#undef NDEBUG
-#include <assert.h>
-#include <stdint.h>
-#include <stdio.h>
+#include "dll/win32/samsrv/domain.c"
+#include <hostwine.h>
 #include <string.h>
-#include <wchar.h>
 
-typedef int32_t NTSTATUS;
-typedef uint32_t ULONG;
-typedef const wchar_t *LPCWSTR;
-typedef struct TestKey { unsigned Open; } *HANDLE;
-typedef struct { HANDLE KeyHandle; } SAM_DB_OBJECT, *PSAM_DB_OBJECT;
+typedef struct { BOOL Open; } TEST_KEY;
 
-#define IN
-#define TRACE(...) ((void)0)
-#define KEY_READ 0x20019
-#define NT_SUCCESS(status) ((status) >= 0)
-#define STATUS_SUCCESS ((NTSTATUS)0)
-#define STATUS_ACCESS_DENIED ((NTSTATUS)0xC0000022)
-#define STATUS_OBJECT_NAME_NOT_FOUND ((NTSTATUS)0xC0000034)
-#define STATUS_USER_EXISTS ((NTSTATUS)0xC0000063)
-#define STATUS_GROUP_EXISTS ((NTSTATUS)0xC0000065)
-#define STATUS_ALIAS_EXISTS ((NTSTATUS)0xC0000154)
-
-static const wchar_t *const Containers[] = {L"Aliases", L"Groups", L"Users"};
-static struct TestKey Keys[6], Domain;
+static const WCHAR *const Containers[] = {L"Aliases", L"Groups", L"Users"};
+static TEST_KEY Keys[6], Domain;
 static NTSTATUS QueryStatus[3];
 static unsigned Queries;
 
-static NTSTATUS SampRegOpenKey(HANDLE parent, LPCWSTR name, ULONG access, HANDLE *result)
+static BOOL Same(LPCWSTR First, LPCWSTR Second)
 {
-    unsigned index;
+    while (*First && *First == *Second)
+        First++, Second++;
+    return *First == *Second;
+}
 
-    assert(access == KEY_READ);
-    if (parent == &Domain)
+NTSTATUS SampRegOpenKey(HANDLE ParentKey, LPCWSTR KeyName, ACCESS_MASK DesiredAccess, PHANDLE KeyHandle)
+{
+    TEST_KEY *Parent = ParentKey;
+    unsigned Index;
+
+    HOST_CHECK(DesiredAccess == KEY_READ);
+    if (Parent == &Domain)
     {
-        for (index = 0; index < 3; index++)
-            if (!wcscmp(name, Containers[index]))
-                break;
-        assert(index < 3);
+        for (Index = 0; Index < 2 && !Same(KeyName, Containers[Index]); Index++)
+            ;
+        HOST_CHECK(Same(KeyName, Containers[Index]));
     }
     else
     {
-        assert(parent >= &Keys[0] && parent < &Keys[3] && parent->Open);
-        assert(!wcscmp(name, L"Names"));
-        index = (unsigned)(parent - &Keys[0]) + 3;
+        HOST_CHECK(Parent >= &Keys[0] && Parent < &Keys[3] && Parent->Open && Same(KeyName, L"Names"));
+        Index = (unsigned)(Parent - &Keys[0]) + 3;
     }
 
-    assert(!Keys[index].Open);
-    Keys[index].Open = 1;
-    *result = &Keys[index];
+    HOST_CHECK(!Keys[Index].Open);
+    Keys[Index].Open = TRUE;
+    *KeyHandle = &Keys[Index];
     return STATUS_SUCCESS;
 }
 
-static NTSTATUS SampRegQueryValue(HANDLE key, LPCWSTR name, void *type, void *data, void *length)
+NTSTATUS SampRegQueryValue(HANDLE KeyHandle, LPCWSTR ValueName, PULONG Type, LPVOID Data, PULONG DataLength)
 {
-    assert(key >= &Keys[3] && key < &Keys[6]);
-    assert(key->Open && !wcscmp(name, L"account"));
-    assert(!type && !data && !length);
+    TEST_KEY *Key = KeyHandle;
+
+    HOST_CHECK(Key >= &Keys[3] && Key < &Keys[6] && Key->Open && Same(ValueName, L"account"));
+    HOST_CHECK(!Type && !Data && !DataLength);
     Queries++;
-    return QueryStatus[key - &Keys[3]];
+    return QueryStatus[Key - &Keys[3]];
 }
 
-static void SampRegCloseKey(HANDLE *key)
+NTSTATUS SampRegCloseKey(PHANDLE KeyHandle)
 {
-    assert(*key && (*key)->Open);
-    (*key)->Open = 0;
-    *key = NULL;
+    TEST_KEY *Key = *KeyHandle;
+
+    HOST_CHECK(Key && Key->Open);
+    Key->Open = FALSE;
+    *KeyHandle = NULL;
+    return STATUS_SUCCESS;
 }
 
-#include "account-name-implementation.h"
-
-static int CheckCase(const char *description, unsigned stop, NTSTATUS query, NTSTATUS expected)
+static void CheckCase(const char *Description, unsigned Stop, NTSTATUS Query, NTSTATUS Expected)
 {
-    SAM_DB_OBJECT domain = {&Domain};
-    unsigned index, open = 0;
-    NTSTATUS status;
+    SAM_DB_OBJECT Object = {.KeyHandle = &Domain};
+    unsigned Index, Open = 0;
+    NTSTATUS Status;
 
     memset(Keys, 0, sizeof(Keys));
     Queries = 0;
-    for (index = 0; index < 3; index++)
-        QueryStatus[index] = index == stop ? query : STATUS_OBJECT_NAME_NOT_FOUND;
+    for (Index = 0; Index < 3; Index++)
+        QueryStatus[Index] = Index == Stop ? Query : STATUS_OBJECT_NAME_NOT_FOUND;
 
-    status = SampCheckAccountNameInDomain(&domain, L"account");
-    for (index = 0; index < 6; index++)
-        open += Keys[index].Open;
+    Status = SampCheckAccountNameInDomain(&Object, L"account");
+    for (Index = 0; Index < 6; Index++)
+        Open += Keys[Index].Open;
 
-    if (status == expected && Queries == (stop < 3 ? stop + 1 : 3) && !open)
-        return 0;
-
-    fprintf(stderr, "%s: status %#x, expected %#x, queries %u, keys still open %u\n",
-            description, (unsigned)status, (unsigned)expected, Queries, open);
-    return 1;
+    HOST_CHECK_MSG(Status == Expected, "%s: status %#x", Description, (unsigned)Status);
+    HOST_CHECK_MSG(Queries == (Stop < 3 ? Stop + 1 : 3), "%s: %u queries", Description, Queries);
+    HOST_CHECK_MSG(!Open, "%s: %u keys still open", Description, Open);
 }
 
 int main(void)
 {
-    int failed = CheckCase("absent from all containers", 3, STATUS_SUCCESS, STATUS_SUCCESS);
-
-    failed |= CheckCase("alias exists", 0, STATUS_SUCCESS, STATUS_ALIAS_EXISTS);
-    failed |= CheckCase("group exists", 1, STATUS_SUCCESS, STATUS_GROUP_EXISTS);
-    failed |= CheckCase("user exists", 2, STATUS_SUCCESS, STATUS_USER_EXISTS);
-    failed |= CheckCase("alias query failed", 0, STATUS_ACCESS_DENIED, STATUS_ACCESS_DENIED);
-    failed |= CheckCase("group query failed", 1, STATUS_ACCESS_DENIED, STATUS_ACCESS_DENIED);
-    failed |= CheckCase("user query failed", 2, STATUS_ACCESS_DENIED, STATUS_ACCESS_DENIED);
-    return failed;
+    CheckCase("absent from all containers", 3, STATUS_SUCCESS, STATUS_SUCCESS);
+    CheckCase("alias exists", 0, STATUS_SUCCESS, STATUS_ALIAS_EXISTS);
+    CheckCase("group exists", 1, STATUS_SUCCESS, STATUS_GROUP_EXISTS);
+    CheckCase("user exists", 2, STATUS_SUCCESS, STATUS_USER_EXISTS);
+    CheckCase("alias query failed", 0, STATUS_ACCESS_DENIED, STATUS_ACCESS_DENIED);
+    CheckCase("group query failed", 1, STATUS_ACCESS_DENIED, STATUS_ACCESS_DENIED);
+    CheckCase("user query failed", 2, STATUS_ACCESS_DENIED, STATUS_ACCESS_DENIED);
+    return HOST_CHECK_DONE();
 }

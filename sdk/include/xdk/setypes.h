@@ -166,6 +166,13 @@ $endif (_WINNT_)
 
 $if (_WDMDDK_)
 
+#if (NTDDI_VERSION >= NTDDI_WIN8)
+/* RtlCheckTokenMembershipEx flags */
+#define CTMF_INCLUDE_APPCONTAINER 0x00000001UL
+#define CTMF_INCLUDE_LPAC         0x00000002UL
+#define CTMF_VALID_FLAGS          (CTMF_INCLUDE_APPCONTAINER | CTMF_INCLUDE_LPAC)
+#endif
+
 typedef enum _SECURITY_OPERATION_CODE {
   SetSecurityDescriptor,
   QuerySecurityDescriptor,

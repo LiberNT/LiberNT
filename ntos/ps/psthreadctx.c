@@ -33,6 +33,9 @@ PspAskThreadForContext(
     PVOID Argument1;
     PVOID Argument2;
     GET_SET_CTX_CONTEXT Request;
+#ifdef _M_ARM64
+    LARGE_INTEGER Timeout;
+#endif
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -69,6 +72,7 @@ PspAskThreadForContext(
      */
     if (Thread == PsGetCurrentThread())
     {
+        Request.Immediate = TRUE;
         Request.Apc.SystemArgument1 = Argument1;
         Request.Apc.SystemArgument2 = Argument2;
 
@@ -91,6 +95,17 @@ PspAskThreadForContext(
     {
         return STATUS_THREAD_IS_TERMINATING;
     }
+
+#ifdef _M_ARM64
+    Timeout.QuadPart = -10 * 10000000LL;
+    Status = KeWaitForSingleObject(&Request.Event, Executive, KernelMode, FALSE, &Timeout);
+    if (Status == STATUS_TIMEOUT && KiChpeCancelContextApc(&Thread->Tcb, &Request.Apc))
+    {
+        Request.Immediate = TRUE;
+        if (!KeInsertQueueApc(&Request.Apc, Argument1, Argument2, IO_NO_INCREMENT))
+            return STATUS_THREAD_IS_TERMINATING;
+    }
+#endif
 
     /*
      * The wait is not alertable and has no timeout: the request lives on this

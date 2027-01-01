@@ -111,6 +111,7 @@ WritebackAttempt(PVOID Context, ULONG64 Offset, ULONG Length, PVOID Buffer)
     WRITEBACK_FILE *File = Context;
 
     File->Calls++;
+    CHECK(MiHostSuspendBlocks == 1);
     return TestFileOps.Write(&File->File, Offset, Length, Buffer);
 }
 
@@ -140,6 +141,7 @@ WritebackFailureProgress(void)
     File.File.FailWrites = FALSE;
     CHECK(MiWriteModifiedPages(&World.System, 256) == 1);
     CHECK(File.Calls == 3 && File.Segment->PagesWritten == 1);
+    CHECK(MiHostSuspendBlocks == 0);
     CHECK(MiWriteModifiedPages(&World.System, 256) == 0);
     CHECK(MiPfnListCount(&World.System.Pfn, MiPageModified) == 0);
     for (i = 0; i < PAGE_SIZE; i++)
@@ -318,6 +320,7 @@ PagefileWhileMapped(PVOID Context)
 {
     PAGEFILE_REDIRTY *State = Context;
 
+    CHECK(MiHostSuspendBlocks == 1);
     if (MI_ATOMIC_READ32(&State->Copied) != 0)
         return;
     MI_ATOMIC_ADD32(&State->Copied, 1);

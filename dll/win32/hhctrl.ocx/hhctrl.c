@@ -134,6 +134,20 @@ static BOOL resolve_filename(const WCHAR *env_filename, WCHAR *fullname, DWORD b
             *index = wcsdup(extra + 2);
     }
 
+#ifdef __LIBERNT__
+    env_len = GetFullPathNameW(filename, buflen, fullname, NULL);
+    if (!env_len || env_len >= buflen || GetFileAttributesW(fullname) == INVALID_FILE_ATTRIBUTES)
+    {
+        env_len = GetWindowsDirectoryW(fullname, buflen);
+        if (env_len + ARRAY_SIZE(L"\\help\\") + lstrlenW(filename) <= buflen)
+        {
+            lstrcatW(fullname, L"\\help\\");
+            lstrcatW(fullname, filename);
+        }
+        else
+            fullname[0] = 0;
+    }
+#else
     GetFullPathNameW(filename, buflen, fullname, NULL);
     if (GetFileAttributesW(fullname) == INVALID_FILE_ATTRIBUTES)
     {
@@ -141,6 +155,7 @@ static BOOL resolve_filename(const WCHAR *env_filename, WCHAR *fullname, DWORD b
         lstrcatW(fullname, L"\\help\\");
         lstrcatW(fullname, filename);
     }
+#endif
 
     free(filename);
 
@@ -201,7 +216,11 @@ HWND WINAPI HtmlHelpW(HWND caller, LPCWSTR filename, UINT command, DWORD_PTR dat
         }
 
         if(!index)
+#ifdef __LIBERNT__
+            index = info->WinType.pszFile && *info->WinType.pszFile ? info->WinType.pszFile : L"/default.htm";
+#else
             index = info->WinType.pszFile;
+#endif
         if(!info->WinType.pszType)
             info->WinType.pszType = info->stringsW.pszType = window;
         else
@@ -536,6 +555,14 @@ int WINAPI doWinMain(HINSTANCE hInstance, LPSTR szCmdLine)
         space = strchr(ptr, ' ');
         if(!strncmp(ptr, "mapid", space-ptr))
         {
+#ifdef __LIBERNT__
+            ptr += strlen("mapid");
+            while(*ptr == ' ') ptr++;
+            space = strchr(ptr, ' ');
+            if (!space)
+                return 0;
+            mapid = strtoul(ptr, NULL, strncmp(ptr + (*ptr == '-' || *ptr == '+'), "0x", 2) ? 10 : 16);
+#else
             char idtxt[10];
 
             ptr += strlen("mapid")+1;
@@ -546,6 +573,7 @@ int WINAPI doWinMain(HINSTANCE hInstance, LPSTR szCmdLine)
             memcpy(idtxt, ptr, space-ptr);
             idtxt[space-ptr] = '\0';
             mapid = atoi(idtxt);
+#endif
             szCmdLine = space+1;
         }
         else

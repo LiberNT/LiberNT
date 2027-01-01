@@ -367,8 +367,15 @@ HRESULT WINAPI UiaHostProviderFromHwnd(HWND hwnd, IRawElementProviderSimple **pr
     if (provider)
         *provider = NULL;
 
+#ifdef __LIBERNT__
+    if (!hwnd || !provider)
+        return E_INVALIDARG;
+    if (!IsWindow(hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+#else
     if (!IsWindow(hwnd) || !provider)
         return E_INVALIDARG;
+#endif
 
     host_prov = calloc(1, sizeof(*host_prov));
     if (!host_prov)

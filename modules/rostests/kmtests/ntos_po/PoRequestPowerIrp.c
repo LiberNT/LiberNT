@@ -17,6 +17,8 @@ typedef struct _TEST_POWER_DISPATCH
     KIRQL Irql;
     UCHAR Minor;
     DEVICE_POWER_STATE State;
+    POWER_ACTION Action;
+    ULONG SystemContext;
     LONG Order;
 } TEST_POWER_DISPATCH;
 
@@ -49,7 +51,7 @@ TestPowerObserver(
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
-    if (Stack->MinorFunction != IRP_MN_SET_POWER ||
+    if ((Stack->MinorFunction != IRP_MN_SET_POWER && Stack->MinorFunction != IRP_MN_QUERY_POWER) ||
         Stack->Parameters.Power.Type != DevicePowerState)
     {
         return;
@@ -63,6 +65,8 @@ TestPowerObserver(
     TestDispatches[Index].Irp = Irp;
     TestDispatches[Index].Minor = Stack->MinorFunction;
     TestDispatches[Index].State = Stack->Parameters.Power.State.DeviceState;
+    TestDispatches[Index].Action = Stack->Parameters.Power.ShutdownType;
+    TestDispatches[Index].SystemContext = Stack->Parameters.Power.SystemContext;
     TestDispatches[Index].Order = InterlockedIncrement(&TestEvents);
 }
 
@@ -141,6 +145,8 @@ TestCheckDispatch(
     ok_eq_uint(TestDispatches[Index].Irql, PASSIVE_LEVEL);
     ok_eq_uint(TestDispatches[Index].Minor, IRP_MN_SET_POWER);
     ok_eq_uint(TestDispatches[Index].State, PowerDeviceD0);
+    ok_eq_uint(TestDispatches[Index].Action, PowerActionNone);
+    ok_eq_hex(TestDispatches[Index].SystemContext, 0);
 }
 
 static
@@ -194,6 +200,57 @@ TestRequestAt(
     TestCheckDispatch(0, Request->Irp);
     TestCheckCompletion(Request, Pdo);
     return TRUE;
+}
+
+static
+BOOLEAN
+TestRuntimePower(
+    _In_ PDEVICE_OBJECT Pdo,
+    _In_ UCHAR Minor,
+    _In_ DEVICE_POWER_STATE State)
+{
+    TEST_POWER_REQUEST *Request = &TestRequests[0];
+    TEST_POWER_DISPATCH *Dispatch = &TestDispatches[0];
+    POWER_STATE PowerState;
+    NTSTATUS Status;
+
+    TestReset();
+    PowerState.DeviceState = State;
+    Status = PoRequestPowerIrp(Pdo, Minor, PowerState, TestPowerComplete, Request, &Request->Irp);
+    ok_eq_hex(Status, STATUS_PENDING);
+    if (Status != STATUS_PENDING || !TestWait(Request))
+        return FALSE;
+
+    ok_eq_long(TestDispatchCount, 1);
+    ok_eq_pointer(Dispatch->Irp, Request->Irp);
+    ok_eq_uint(Dispatch->Minor, Minor);
+    ok_eq_uint(Dispatch->State, State);
+    ok(Dispatch->Action == PowerActionNone, "Minor %u D%u action %u\n", Minor, State - PowerDeviceD0, Dispatch->Action);
+    ok(Dispatch->SystemContext == 0, "Minor %u D%u context 0x%08lx\n", Minor, State - PowerDeviceD0, Dispatch->SystemContext);
+    ok_eq_long(Request->Completions, 1);
+    ok_eq_uint(Request->CompletionMinor, Minor);
+    ok_eq_uint(Request->CompletionState, State);
+    return TRUE;
+}
+
+static
+BOOLEAN
+TestRuntimeStates(
+    _In_ PDEVICE_OBJECT Pdo)
+{
+    DEVICE_POWER_STATE State;
+
+    for (State = PowerDeviceD0; State <= PowerDeviceD3; ++State)
+    {
+        if (!TestRuntimePower(Pdo, IRP_MN_QUERY_POWER, State))
+            return FALSE;
+    }
+    for (State = PowerDeviceD1; State <= PowerDeviceD3; ++State)
+    {
+        if (!TestRuntimePower(Pdo, IRP_MN_SET_POWER, State))
+            return FALSE;
+    }
+    return TestRuntimePower(Pdo, IRP_MN_SET_POWER, PowerDeviceD0);
 }
 
 static
@@ -269,7 +326,8 @@ TestPoRequestPowerIrpIrql(
     }
     Fdo->Flags |= DO_POWER_PAGABLE;
 
-    TestRequestOrder(Pdo);
+    if (TestRuntimeStates(Pdo))
+        TestRequestOrder(Pdo);
 
 Done:
     KmtPoFxSetPowerObserver(NULL);
