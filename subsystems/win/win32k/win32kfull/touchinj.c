@@ -562,6 +562,8 @@ W32kInjectTouchFrame(
         return ERROR_INVALID_PARAMETER;
     }
 
+    W32kSetCursorSuppressed(TRUE);
+    W32kRefreshScreenPointer(FALSE);
     if (Injection->Source != NULL)
         W32kApplyTouchContacts(Injection, Contacts, Count, NextStates);
     else

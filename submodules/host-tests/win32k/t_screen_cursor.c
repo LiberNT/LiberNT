@@ -109,7 +109,7 @@ static VOID TestOwnerQueue(VOID)
     Second->CursorLevel = -1;
     HOST_CHECK_MSG(W32kUpdateScreenCursor() && W32kGetDrawnCursor() == NULL && Flags(&Cursor) == 0,
                    "a queue that hides the cursor leaves it on the screen");
-    HOST_CHECK(Cursor == BeamCursor.Handle);
+    HOST_CHECK(Cursor == NULL);
     Second->CursorLevel = 0;
     HOST_CHECK(W32kUpdateScreenCursor() && Flags(&Cursor) == CURSOR_SHOWING);
 

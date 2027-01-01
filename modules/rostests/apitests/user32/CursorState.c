@@ -389,6 +389,106 @@ static void Test_OtherDesktop(void)
     ok(CloseDesktop(Request.Desktop), "CloseDesktop failed: %lu\n", GetLastError());
 }
 
+static DWORD WaitInput(UINT Until)
+{
+    MSG Message;
+
+    while (GetMessageW(&Message, NULL, 0, 0) > 0)
+    {
+        DispatchMessageW(&Message);
+        if (Message.message == Until)
+            break;
+    }
+    return Message.message;
+}
+
+static void Mouse(DWORD Flags, LONG X, LONG Y, DWORD Data)
+{
+    INPUT Input = { INPUT_MOUSE };
+
+    Input.mi.dwFlags = Flags;
+    Input.mi.dx = X;
+    Input.mi.dy = Y;
+    Input.mi.mouseData = Data;
+    ok(SendInput(1, &Input, sizeof(Input)) == 1, "SendInput failed: %lu\n", GetLastError());
+}
+
+static void CheckPointer(const char *What, DWORD Flags, BOOL HasCursor)
+{
+    CURSORINFO Info = { sizeof(Info) };
+
+    ok(GetCursorInfo(&Info), "%s: GetCursorInfo failed: %lu\n", What, GetLastError());
+    ok(Info.flags == Flags, "%s: flags %lx, expected %lx\n", What, Info.flags, Flags);
+    ok((Info.hCursor != NULL) == HasCursor, "%s: cursor %p\n", What, Info.hCursor);
+}
+
+static void Tap(void)
+{
+    POINTER_TOUCH_INFO Touch = { 0 };
+
+    Touch.pointerInfo.pointerType = PT_TOUCH;
+    Touch.pointerInfo.ptPixelLocation.x = Touch.pointerInfo.ptPixelLocation.y = 200;
+    Touch.pointerInfo.pointerFlags = POINTER_FLAG_DOWN | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT;
+    ok(InjectTouchInput(1, &Touch), "InjectTouchInput failed: %lu\n", GetLastError());
+    WaitInput(WM_POINTERDOWN);
+    CheckPointer("touched", CURSOR_SUPPRESSED, TRUE);
+    /* A contact that waited too long for this frame was lifted by the system */
+    Touch.pointerInfo.pointerFlags = POINTER_FLAG_UP;
+    ok(InjectTouchInput(1, &Touch) || GetLastError() == ERROR_TIMEOUT, "InjectTouchInput failed: %lu\n", GetLastError());
+    WaitInput(WM_LBUTTONUP);
+    CheckPointer("released", CURSOR_SUPPRESSED, TRUE);
+}
+
+static void Test_Suppression(void)
+{
+    WNDCLASSW Class = { 0 };
+    HWND Window;
+
+    Class.lpfnWndProc = DefWindowProcW;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_CROSS);
+    Class.lpszClassName = L"CursorStateSuppression";
+    ok(RegisterClassW(&Class) != 0, "RegisterClassW failed: %lu\n", GetLastError());
+    Window = CreateWindowExW(WS_EX_TOPMOST, Class.lpszClassName, L"", WS_POPUP | WS_VISIBLE, 100, 100, 300, 300,
+                             NULL, NULL, Class.hInstance, NULL);
+    ok(Window != NULL, "CreateWindowExW failed: %lu\n", GetLastError());
+    SetForegroundWindow(Window);
+    ok(InitializeTouchInjection(1, TOUCH_FEEDBACK_NONE), "InitializeTouchInjection failed: %lu\n", GetLastError());
+
+    SetCursorPos(210, 210);
+    Mouse(MOUSEEVENTF_MOVE, 3, 3, 0);
+    Mouse(MOUSEEVENTF_WHEEL, 0, 0, WHEEL_DELTA);
+    WaitInput(WM_MOUSEWHEEL);
+    CheckPointer("first motion", CURSOR_SHOWING, TRUE);
+    ShowCursor(FALSE);
+    CheckPointer("hidden", 0, FALSE);
+    ShowCursor(TRUE);
+    CheckPointer("shown", CURSOR_SHOWING, TRUE);
+
+    Tap();
+    ShowCursor(FALSE);
+    CheckPointer("hidden after the touch", CURSOR_SUPPRESSED, FALSE);
+    ShowCursor(TRUE);
+    Mouse(MOUSEEVENTF_MOVE, 0, 0, 0);
+    Mouse(MOUSEEVENTF_WHEEL, 0, 0, WHEEL_DELTA);
+    WaitInput(WM_MOUSEWHEEL);
+    CheckPointer("no motion and the wheel", CURSOR_SUPPRESSED, TRUE);
+    Mouse(MOUSEEVENTF_LEFTDOWN, 0, 0, 0);
+    Mouse(MOUSEEVENTF_LEFTUP, 0, 0, 0);
+    WaitInput(WM_LBUTTONUP);
+    CheckPointer("button", CURSOR_SUPPRESSED, TRUE);
+    SetCursorPos(220, 220);
+    WaitInput(WM_MOUSEMOVE);
+    CheckPointer("SetCursorPos", CURSOR_SUPPRESSED, TRUE);
+    Mouse(MOUSEEVENTF_MOVE, 3, 3, 0);
+    Mouse(MOUSEEVENTF_WHEEL, 0, 0, WHEEL_DELTA);
+    WaitInput(WM_MOUSEWHEEL);
+    CheckPointer("motion", CURSOR_SHOWING, TRUE);
+
+    DestroyWindow(Window);
+    UnregisterClassW(Class.lpszClassName, Class.hInstance);
+}
+
 START_TEST(CursorState)
 {
     Test_ThreadCursor();
@@ -396,4 +496,5 @@ START_TEST(CursorState)
     Test_ShowCount();
     Test_CursorInfo();
     Test_OtherDesktop();
+    Test_Suppression();
 }

@@ -77,7 +77,7 @@
 @ stdcall W32kSetPointerQueue(ptr)
 @ stdcall W32kGetPointerQueue()
 @ stdcall W32kSetCursorSuppressed(long)
-@ stdcall W32kMouseInputShowsCursor()
+@ stdcall W32kMouseInputShowsCursor(long)
 @ stdcall W32kLockCursorPosition(ptr)
 @ stdcall W32kEnableMouseForCursorSuppression(long)
 @ stdcall W32kSetSystemCursorShown(long)

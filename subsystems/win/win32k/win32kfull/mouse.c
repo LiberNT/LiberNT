@@ -538,8 +538,8 @@ W32kMouseEvent(
     NoLegacy = W32kDeliverRawInput(RIM_TYPEMOUSE, Device, Raw, sizeof(*Raw), Time);
 
     W32kUpdateLastInputTime(TRUE);
-    /* FIXME: injected mouse input ends the cursor suppression as device input does until measured */
-    W32kMouseInputShowsCursor();
+    W32kMouseInputShowsCursor((Flags & MOUSEEVENTF_MOVE) &&
+                              ((Flags & MOUSEEVENTF_ABSOLUTE) || Mouse->dx != 0 || Mouse->dy != 0));
     W32kRefreshScreenPointer(FALSE);
     /* SwapMouseButton: the physical left button sends the right button messages and the other way round */
     Swapped = W32kGetSystemMetric(SM_SWAPBUTTON) != 0;

@@ -382,15 +382,16 @@ W32kSetCursorSuppressed(
     W32kMousePointing = !Suppressed;
 }
 
-/* Mouse input shows the pointer again: it ends the touch suppression and the vanishing while typing */
+/* Mouse input ends the vanishing while typing; only a motion ends the touch suppression */
 VOID
 NTAPI
-W32kMouseInputShowsCursor(VOID)
+W32kMouseInputShowsCursor(
+    _In_ BOOLEAN Moved)
 {
     ASSERT(W32kIsUserLockedExclusive());
 
     W32kCursorVanished = FALSE;
-    if (!W32kMouseKeepsSuppression)
+    if (Moved && !W32kMouseKeepsSuppression)
         W32kMousePointing = TRUE;
 }
 
@@ -488,9 +489,8 @@ W32kGetCursorState(
         *Flags = CURSOR_SUPPRESSED;
     else
         *Flags = W32kScreenCursorShown ? CURSOR_SHOWING : 0;
-    /* FIXME: a hidden cursor reports the cursor of the queue that owns the pointer until measured */
     /* FIXME: the flags while ShowSystemCursor hides the cursor or typing made it vanish are not measured; they follow the queue */
-    *Cursor = W32kScreenCursor != NULL ? W32kScreenCursor->Handle : NULL;
+    *Cursor = W32kScreenCursorShown ? W32kScreenCursor->Handle : NULL;
     W32kGetCursorPosition(Position);
 }
 
