@@ -457,6 +457,7 @@ typedef struct _DXGKRNL_SUBMIT_DMA_BUFFER
     RECT                        RefreshDstRect;
     BOOLEAN                     RefreshSharedPrimaryOnRetire;
     BOOLEAN                     ProgramSourceScanoutOnRetire;
+    BOOLEAN                     UsesSharedSurface;
     BOOLEAN                     SharedSurfaceRundownHeld;
     ULONG64                     SharedSurfaceGeneration;
     BOOLEAN                     SourceIsSharedPrimary;
@@ -637,6 +638,18 @@ typedef struct _DXGKRNL_POWER_COMPONENT
 /* MPO return info names a failing plane in 4 bits: at most 16 layers. */
 #define DXGKP_MPO_MAX_LAYERS 16
 #define DXGKP_GAMMA_SOURCES 16
+#define DXGKP_SCAN_STATE_SOURCES 16
+
+typedef struct _DXGKP_SOURCE_SCAN_STATE
+{
+    ULONG64 Generation;
+    ULONG Width;
+    ULONG Height;
+    D3DDDIFORMAT Format;
+    D3DDDI_ROTATION Rotation;
+    BOOLEAN HasPath;
+    BOOLEAN PathLost;
+} DXGKP_SOURCE_SCAN_STATE, *PDXGKP_SOURCE_SCAN_STATE;
 
 typedef struct _DXGKP_ACPI_EVENTS
 {
@@ -672,6 +685,14 @@ typedef struct _DXGKRNL_SOURCE_PRIMARY
     D3DDDIFORMAT                Format;
     BOOLEAN                     ScannedOut;
 } DXGKRNL_SOURCE_PRIMARY, *PDXGKRNL_SOURCE_PRIMARY;
+
+/* What the miniport says about its hardware pointer; the sizes are zero without one */
+typedef struct _DXGKRNL_POINTER_CAPS
+{
+    BOOLEAN                     Supported;
+    ULONG                       MaxWidth;
+    ULONG                       MaxHeight;
+} DXGKRNL_POINTER_CAPS, *PDXGKRNL_POINTER_CAPS;
 
 typedef struct _DXGKRNL_SOURCE_POINTER
 {
@@ -1205,6 +1226,7 @@ struct _DXGKRNL_ADAPTER
     EX_RUNDOWN_REF              SharedSurfaceRundown;
     ULONG64                     SharedSurfaceGeneration;
     ULONG                       SharedSurfaceMutationDepth;
+    DXGKP_SOURCE_SCAN_STATE     SourceScanStates[DXGKP_SCAN_STATE_SOURCES];
     volatile LONG               SharedSurfaceAvailable;
 
     /*
@@ -1416,10 +1438,10 @@ struct _DXGKRNL_ADAPTER
      * DxgkDdiQueryAdapterInfo(DXGKQAITYPE_DRIVERCAPS), queried once.
      * All state is written from the display IOCTL dispatch at PASSIVE_LEVEL.
      */
+    KSPIN_LOCK                  PointerCapsLock;        /* guards the next three; never held across a miniport call */
     BOOLEAN                     PointerCapsQueried;
-    BOOLEAN                     PointerHwSupported;
-    ULONG                       PointerMaxWidth;
-    ULONG                       PointerMaxHeight;
+    ULONG                       PointerCapsChanges;     /* counts what DxgkCbNotifyCursorSupportChange reported */
+    DXGKRNL_POINTER_CAPS        PointerCaps;
     /* One pointer per VidPn source, driven by that source's display device */
     DXGKRNL_SOURCE_POINTER      Pointers[DXGKRNL_MAX_SOURCE_PRIMARIES];
 
@@ -1452,6 +1474,7 @@ struct _DXGKRNL_ADAPTER
     /* Evictions whose freed memory is still reachable through old GPU mappings. */
     volatile LONG               StaleMappingRetries;
     volatile LONG               StaleMappingsUntilReset;
+    volatile LONG               HeldPlacements;
     /* The requested reset gives the display back after a debugger stop, so it is no GPU failure */
     volatile LONG               TdrStopScreenReset;
     ULONG                       TdrLastObservedFence;
@@ -1560,6 +1583,7 @@ struct _DXGKRNL_ADAPTER
     FAST_MUTEX                  RetiredBackingLock;
     LIST_ENTRY                  RetiredBackingListHead;
     SIZE_T                      RetiredBackingBytes;
+    SINGLE_LIST_ENTRY           RetiredPageTables;
     KSPIN_LOCK                  DmaBufferCacheLock;
     LIST_ENTRY                  DmaBufferCacheListHead;
     ULONG                       DmaBufferCacheCount;
@@ -2204,6 +2228,8 @@ typedef struct _DXGKVMM_HOST_APERTURE_RUN
 typedef struct _DXGKRNL_GPUVA_PAGE_TABLE
 {
     LIST_ENTRY                  PageTableListEntry;
+    SINGLE_LIST_ENTRY           RetiredListEntry;
+    ULONG                       UnfinishedPagingFenceId;
 
     LIST_ENTRY                  ChangedListEntry;
     BOOLEAN                     Changed;
@@ -2395,7 +2421,7 @@ struct _DXGKRNL_PROCESS
      * submission below it runs at PASSIVE_LEVEL.
      */
     KMUTEX                      PageTableFlushMutex;
-    /* Last page-table packet nobody waited for, under PageTableFlushMutex. */
+    /* Last page-table packet nobody waited for to its end, under PageTableFlushMutex. */
     ULONG                       PageTableFenceId;
     /* Counts the recorded page-table changes, under GpuVaLock. */
     volatile LONG               PageTableUpdateSequence;
@@ -3314,6 +3340,11 @@ NTSTATUS
 DxgkGpuVaCreateProcess(
     _In_  PDXGKRNL_ADAPTER  Adapter,
     _In_  PDXGKRNL_PROCESS  Process);
+
+VOID
+DxgkGpuVaReapRetiredPageTables(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ BOOLEAN Force);
 
 VOID
 DxgkGpuVaDestroyProcess(
@@ -4674,6 +4705,10 @@ DxgkDisplaySaveOutputOrders(
     _Inout_ PDXGKRNL_ADAPTER Adapter);
 
 VOID
+DxgkDisplayRequestDesktopFrame(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
+VOID
 DxgkDisplayRepaintDesktop(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
@@ -4710,8 +4745,13 @@ DxgkPresentScanOutSourcePrimary(
     _In_ ULONG Width,
     _In_ ULONG Height);
 
+ULONG
+DxgkVidPnGetSourceOrientation(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId);
+
 BOOLEAN
-DxgkVidPnGetSourcePrimarySize(
+DxgkVidPnGetSourceDesktopSize(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
     _Out_ PULONG Width,
@@ -4899,6 +4939,15 @@ DxgkPresentBeginStop(
 
 VOID
 DxgkPresentResume(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
+VOID
+DxgkTakeTrackedSurface(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_ PDXGKRNL_SUBMIT_DMA_BUFFER Entry);
+
+VOID
+DxgkPresentSubmissionsOpened(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
 VOID
@@ -5365,6 +5414,10 @@ DxgkPagingWaitForFence(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ ULONG PagingFenceId,
     _In_ ULONG TimeoutMs);
+
+ULONG
+DxgkPagingNewestFinishedFence(
+    _In_ PDXGKRNL_ADAPTER Adapter);
 
 BOOLEAN
 DxgkPagingFenceCompleted(

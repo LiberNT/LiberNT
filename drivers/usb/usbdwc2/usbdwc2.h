@@ -134,6 +134,7 @@ typedef struct _DWC2_EXTENSION
     BOOLEAN Suspended;
     BOOLEAN RootHubIrqEnabled;
     BOOLEAN SofRequested;
+    BOOLEAN InInterruptDpc; /* guarded by Lock */
 } DWC2_EXTENSION, *PDWC2_EXTENSION;
 
 extern USBPORT_REGISTRATION_PACKET Dwc2RegPacket;

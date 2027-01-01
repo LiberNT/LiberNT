@@ -5,123 +5,41 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 #include <stddef.h>
-#include <stdio.h>
-#include <string.h>
+#include "drivers/network/nwifi/power.c"
+#include <hostrt.h>
 
-#define VOID void
-#define NTAPI
-#define _In_
-#define _Out_
-#define _Inout_opt_
-#define _In_opt_
-#define _In_reads_bytes_(x)
-#define FALSE 0
-#define TRUE 1
-#define STATUS_SUCCESS ((NTSTATUS)0)
-#define NDIS_STATUS_SUCCESS ((NDIS_STATUS)0)
-#define NDIS_STATUS_FAILURE ((NDIS_STATUS)0xC0000001)
-#define PASSIVE_LEVEL 0
-#define DISPATCH_LEVEL 2
-#define DPRINT1(...) ((void)0)
-#define UNREFERENCED_PARAMETER(x) ((void)(x))
-#define CONTAINING_RECORD(a, t, f) ((t *)((char *)(a) - offsetof(t, f)))
-#define RtlCompareMemory(a, b, n) (memcmp((a), (b), (n)) == 0 ? (size_t)(n) : (size_t)0)
-#define IsEqualGUID(a, b) (memcmp((a), (b), sizeof(GUID)) == 0)
-#define InterlockedExchange(p, v) __atomic_exchange_n((p), (v), __ATOMIC_SEQ_CST)
-#define InterlockedCompareExchange(p, v, c) \
-    ({ LONG _Expected = (c); __atomic_compare_exchange_n((p), &_Expected, (v), 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); _Expected; })
-#define DOT11_POWER_SAVING_NO_POWER_SAVING 0
-#define DOT11_POWER_SAVING_FAST_PSP 8
-#define DOT11_POWER_SAVING_MAX_PSP 16
-#define DOT11_POWER_SAVING_MAXIMUM_LEVEL 24
-#define OID_DOT11_POWER_MGMT_REQUEST 0x0E01017BU
-#define IEEE80211_ADDR_LEN 6
+#define CHECK HOST_CHECK
 
-typedef unsigned char UCHAR, BOOLEAN;
-typedef unsigned short USHORT;
-typedef unsigned int ULONG, *PULONG;
-typedef int LONG, NTSTATUS, NDIS_STATUS;
-typedef unsigned char KIRQL;
-typedef void *PVOID, *NDIS_HANDLE;
-typedef struct { ULONG Data1; USHORT Data2; USHORT Data3; UCHAR Data4[8]; } GUID;
-typedef const GUID *LPCGUID;
-typedef struct _LIST_ENTRY { struct _LIST_ENTRY *Flink, *Blink; } LIST_ENTRY, *PLIST_ENTRY;
-typedef struct { int Held; } NDIS_SPIN_LOCK, KMUTEX;
-typedef enum { NdisRequestQueryInformation, NdisRequestSetInformation } NDIS_REQUEST_TYPE;
-typedef ULONG NDIS_OID;
-typedef VOID (NTAPI *NDIS_IO_WORKITEM_ROUTINE)(PVOID, NDIS_HANDLE);
-enum { Executive, KernelMode };
-
-static int Failures;
-static int Checks;
-#define CHECK(c) do { Checks++; if (!(c)) { Failures++; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
-#define ASSERT(c) CHECK(c)
-
-#include "nwifi_power_defs.h"
-#include "nwifi_power_msm.h"
-
-typedef struct _NWIFI_BSS_CACHE_ENTRY
-{
-    BOOLEAN Valid;
-    UCHAR Bssid[IEEE80211_ADDR_LEN];
-    USHORT CapabilityInformation;
-    ULONG IeLength;
-    UCHAR Ie[NWIFI_MAX_BSS_IE];
-} NWIFI_BSS_CACHE_ENTRY, *PNWIFI_BSS_CACHE_ENTRY;
-
-struct _NWIFI_ADAPTER;
-
-typedef struct _NWIFI_MSM
-{
-    struct _NWIFI_ADAPTER *Adapter;
-    NDIS_SPIN_LOCK Lock;
-    NWIFI_MSM_STATE State;
-    UCHAR CurrentBssid[IEEE80211_ADDR_LEN];
-    NWIFI_BSS_CACHE_ENTRY BssCache[4];
-    ULONG BssCount;
-    KMUTEX PowerMutex;
-    volatile LONG PowerUpdateQueued;
-    ULONG PowerLevel;
-    BOOLEAN PowerLevelKnown;
-} NWIFI_MSM, *PNWIFI_MSM;
-
-typedef struct _NWIFI_ADAPTER
-{
-    LIST_ENTRY Link;
-    PVOID MsmContext;
-    ULONG Requests;
-    ULONG LastOid;
-    ULONG LastLevel;
-} NWIFI_ADAPTER, *PNWIFI_ADAPTER;
-
-static struct
-{
-    LIST_ENTRY AdapterList;
-    NDIS_SPIN_LOCK AdapterLock;
-    volatile LONG PowerMode;
-    PVOID PowerSettingHandle;
-} gNwifi;
+NWIFI_GLOBALS gNwifi;
 
 /* The work items the code queued and not yet run, and what the fakes are told to answer */
 static struct { NDIS_IO_WORKITEM_ROUTINE Routine; PVOID Context; } Pending[8];
 static ULONG PendingCount, Completed;
 static BOOLEAN QueueRefused;
 static NDIS_STATUS RequestStatus;
-static KIRQL CurrentIrql = PASSIVE_LEVEL;
+static PVOID HeldMutex;
 
-static KIRQL KeGetCurrentIrql(void) { return CurrentIrql; }
-static void NdisAcquireSpinLock(NDIS_SPIN_LOCK *L) { CHECK(L->Held == 0); L->Held = 1; }
-static void NdisReleaseSpinLock(NDIS_SPIN_LOCK *L) { CHECK(L->Held == 1); L->Held = 0; }
-static NTSTATUS KeWaitForSingleObject(KMUTEX *M, int R, int Mode, BOOLEAN A, PVOID T)
+/* What each adapter was asked */
+static NWIFI_ADAPTER Adapter1, Adapter2;
+static struct { ULONG Requests, LastOid, LastLevel; } Asked1, Asked2;
+
+NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPROCESSOR_MODE WaitMode, BOOLEAN Alertable,
+                                     PLARGE_INTEGER Timeout)
 {
-    (void)R; (void)Mode; (void)A; (void)T;
-    CHECK(M->Held == 0);
-    M->Held = 1;
+    CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    CHECK(HeldMutex == NULL && Timeout == NULL);
+    HeldMutex = Object;
     return STATUS_SUCCESS;
 }
-static LONG KeReleaseMutex(KMUTEX *M, BOOLEAN Wait) { (void)Wait; CHECK(M->Held == 1); M->Held = 0; return 0; }
 
-static NDIS_STATUS NwifiDoRequest(PNWIFI_ADAPTER Adapter, NDIS_REQUEST_TYPE Type, NDIS_OID Oid, PVOID Buffer, ULONG Length,
+LONG NTAPI KeReleaseMutex(PRKMUTEX Mutex, BOOLEAN Wait)
+{
+    CHECK(HeldMutex == Mutex);
+    HeldMutex = NULL;
+    return 0;
+}
+
+NDIS_STATUS NwifiDoRequest(PNWIFI_ADAPTER Adapter, NDIS_REQUEST_TYPE Type, NDIS_OID Oid, PVOID Buffer, ULONG Length,
                                   PULONG BytesProcessed)
 {
     PNWIFI_MSM Msm = Adapter->MsmContext;
@@ -129,17 +47,26 @@ static NDIS_STATUS NwifiDoRequest(PNWIFI_ADAPTER Adapter, NDIS_REQUEST_TYPE Type
     CHECK(Type == NdisRequestSetInformation);
     CHECK(Length == sizeof(ULONG));
     CHECK(BytesProcessed == NULL);
-    CHECK(Msm->PowerMutex.Held == 1);
-    CHECK(Msm->Lock.Held == 0);
-    Adapter->Requests++;
-    Adapter->LastOid = Oid;
-    Adapter->LastLevel = *(PULONG)Buffer;
+    CHECK(HeldMutex == &Msm->PowerMutex);
+    CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL && !Msm->Lock.SpinLock);
+    if (Adapter == &Adapter1)
+    {
+        Asked1.Requests++;
+        Asked1.LastOid = Oid;
+        Asked1.LastLevel = *(PULONG)Buffer;
+    }
+    else
+    {
+        CHECK(Adapter == &Adapter2);
+        Asked2.Requests++;
+        Asked2.LastOid = Oid;
+        Asked2.LastLevel = *(PULONG)Buffer;
+    }
     return RequestStatus;
 }
 
-static BOOLEAN NwifiMsmQueueWorkItem(PNWIFI_MSM Msm, NDIS_IO_WORKITEM_ROUTINE Routine, PVOID Context)
+BOOLEAN NwifiMsmQueueWorkItem(PNWIFI_MSM Msm, NDIS_IO_WORKITEM_ROUTINE Routine, PVOID Context)
 {
-    (void)Msm;
     if (QueueRefused)
         return FALSE;
     CHECK(PendingCount < 8);
@@ -149,16 +76,11 @@ static BOOLEAN NwifiMsmQueueWorkItem(PNWIFI_MSM Msm, NDIS_IO_WORKITEM_ROUTINE Ro
     return TRUE;
 }
 
-static VOID NwifiMsmCompleteWorkItem(PNWIFI_MSM Msm, NDIS_HANDLE WorkItem)
+VOID NwifiMsmCompleteWorkItem(PNWIFI_MSM Msm, NDIS_HANDLE WorkItem)
 {
-    (void)Msm;
     CHECK(WorkItem == (NDIS_HANDLE)&Pending);
     Completed++;
 }
-
-static VOID NwifiPowerQueueUpdate(PNWIFI_MSM Msm);
-
-#include "nwifi_power_code.h"
 
 static void RunWorkItems(void)
 {
@@ -169,7 +91,6 @@ static void RunWorkItems(void)
         Pending[Index].Routine(Pending[Index].Context, (NDIS_HANDLE)&Pending);
 }
 
-static NWIFI_ADAPTER Adapter1, Adapter2;
 static NWIFI_MSM Msm1, Msm2;
 static const UCHAR ApBssid[IEEE80211_ADDR_LEN] = {0x02, 0x11, 0x22, 0x33, 0x44, 0x55};
 #define WMM_AC_PARAMETERS 0x03, 0xa4, 0x00, 0x00, 0x27, 0xa4, 0x00, 0x00, 0x42, 0x43, 0x5e, 0x00, 0x62, 0x32, 0x2f, 0x00
@@ -178,12 +99,15 @@ static const UCHAR WmmParameter[] = {221, 24, 0x00, 0x50, 0xF2, 0x02, 0x01, 0x01
 static const UCHAR WmmInfoUapsd[] = {221, 7, 0x00, 0x50, 0xF2, 0x02, 0x00, 0x01, 0x80};
 static const UCHAR OtherVendor[] = {221, 7, 0x00, 0x10, 0x18, 0x02, 0x00, 0x01, 0x80};
 static const UCHAR WmmTruncated[] = {221, 24, 0x00, 0x50, 0xF2, 0x02, 0x01, 0x01, 0x80};
-static const UCHAR WmmShort[] = {221, 6, 0x00, 0x50, 0xF2, 0x02, 0x01, 0x01};
+/* The byte after the element has the bit a longer one would have there */
+static const UCHAR WmmShort[] = {221, 6, 0x00, 0x50, 0xF2, 0x02, 0x01, 0x01, 0x80, 0x00};
 
 static void Reset(void)
 {
     memset(&Adapter1, 0, sizeof(Adapter1));
     memset(&Adapter2, 0, sizeof(Adapter2));
+    memset(&Asked1, 0, sizeof(Asked1));
+    memset(&Asked2, 0, sizeof(Asked2));
     memset(&Msm1, 0, sizeof(Msm1));
     memset(&Msm2, 0, sizeof(Msm2));
     memset(&gNwifi, 0, sizeof(gNwifi));
@@ -302,16 +226,16 @@ static void TestRestart(void)
     RunWorkItems();
     CHECK(Completed == 1);
     CHECK(Msm1.PowerUpdateQueued == 0);
-    CHECK(Adapter1.Requests == 1);
-    CHECK(Adapter1.LastOid == OID_DOT11_POWER_MGMT_REQUEST);
-    CHECK(Adapter1.LastLevel == DOT11_POWER_SAVING_NO_POWER_SAVING);
+    CHECK(Asked1.Requests == 1);
+    CHECK(Asked1.LastOid == OID_DOT11_POWER_MGMT_REQUEST);
+    CHECK(Asked1.LastLevel == DOT11_POWER_SAVING_NO_POWER_SAVING);
     CHECK(Msm1.PowerLevelKnown && Msm1.PowerLevel == DOT11_POWER_SAVING_NO_POWER_SAVING);
 
     NwifiPowerQueueUpdate(&Msm1);
     RunWorkItems();
     CHECK(Completed == 2);
-    CHECK(Adapter1.Requests == 1);
-    CHECK(Msm1.PowerMutex.Held == 0 && Msm1.Lock.Held == 0 && gNwifi.AdapterLock.Held == 0);
+    CHECK(Asked1.Requests == 1);
+    CHECK(!HeldMutex && !Msm1.Lock.SpinLock && !gNwifi.AdapterLock.SpinLock && KeGetCurrentIrql() == PASSIVE_LEVEL);
 }
 
 /* Each change of the setting reaches every adapter once, whatever the number of changes before the update runs */
@@ -327,20 +251,20 @@ static void TestSettingChange(void)
     CHECK(PendingCount == 2);
     CHECK(Pending[0].Context == &Msm1 && Pending[1].Context == &Msm2);
     RunWorkItems();
-    CHECK(Adapter1.Requests == 1 && Adapter1.LastLevel == DOT11_POWER_SAVING_MAXIMUM_LEVEL);
-    CHECK(Adapter2.Requests == 1 && Adapter2.LastLevel == DOT11_POWER_SAVING_MAXIMUM_LEVEL);
+    CHECK(Asked1.Requests == 1 && Asked1.LastLevel == DOT11_POWER_SAVING_MAXIMUM_LEVEL);
+    CHECK(Asked2.Requests == 1 && Asked2.LastLevel == DOT11_POWER_SAVING_MAXIMUM_LEVEL);
 
     CHECK(Notify(NwifiPowerMaximumPerformance) == STATUS_SUCCESS);
     RunWorkItems();
-    CHECK(Adapter1.Requests == 2 && Adapter1.LastLevel == DOT11_POWER_SAVING_NO_POWER_SAVING);
-    CHECK(Adapter2.Requests == 2 && Adapter2.LastLevel == DOT11_POWER_SAVING_NO_POWER_SAVING);
+    CHECK(Asked1.Requests == 2 && Asked1.LastLevel == DOT11_POWER_SAVING_NO_POWER_SAVING);
+    CHECK(Asked2.Requests == 2 && Asked2.LastLevel == DOT11_POWER_SAVING_NO_POWER_SAVING);
 
     /* A value that is none of the four leaves the mode and the adapters alone */
     CHECK(NwifiPowerSettingCallback(&NwifiPowerSavingModeSetting, (PVOID)&NwifiPowerSavingModeValues[1], sizeof(ULONG), NULL) ==
           STATUS_SUCCESS);
     CHECK(gNwifi.PowerMode == NwifiPowerMaximumPerformance);
     CHECK(PendingCount == 0);
-    CHECK(gNwifi.AdapterLock.Held == 0);
+    CHECK(!gNwifi.AdapterLock.SpinLock && KeGetCurrentIrql() == PASSIVE_LEVEL);
 }
 
 /* Medium: maximum saving while not associated, then the level the AP's APSD support allows once the link is up */
@@ -351,33 +275,33 @@ static void TestAssociation(void)
 
     Notify(NwifiPowerMediumSaving);
     RunWorkItems();
-    CHECK(Adapter1.Requests == 1 && Adapter1.LastLevel == DOT11_POWER_SAVING_MAX_PSP);
+    CHECK(Asked1.Requests == 1 && Asked1.LastLevel == DOT11_POWER_SAVING_MAX_PSP);
 
     Associate(&Msm1, 0x0411, WmmParameter, sizeof(WmmParameter));
     NwifiPowerQueueUpdate(&Msm1);
     RunWorkItems();
-    CHECK(Adapter1.Requests == 2 && Adapter1.LastLevel == DOT11_POWER_SAVING_FAST_PSP);
+    CHECK(Asked1.Requests == 2 && Asked1.LastLevel == DOT11_POWER_SAVING_FAST_PSP);
 
     Msm1.State = NwifiMsmIdle;
     NwifiPowerQueueUpdate(&Msm1);
     RunWorkItems();
-    CHECK(Adapter1.Requests == 3 && Adapter1.LastLevel == DOT11_POWER_SAVING_MAX_PSP);
+    CHECK(Asked1.Requests == 3 && Asked1.LastLevel == DOT11_POWER_SAVING_MAX_PSP);
 
     Associate(&Msm1, 0x0411, WmmParameterUapsd, sizeof(WmmParameterUapsd));
     NwifiPowerQueueUpdate(&Msm1);
     RunWorkItems();
-    CHECK(Adapter1.Requests == 3);
+    CHECK(Asked1.Requests == 3);
 
     /* Associating or in the key handshake is not associated yet */
     Associate(&Msm1, 0x0411, WmmParameter, sizeof(WmmParameter));
     Msm1.State = NwifiMsmHandshaking;
     NwifiPowerQueueUpdate(&Msm1);
     RunWorkItems();
-    CHECK(Adapter1.Requests == 3);
+    CHECK(Asked1.Requests == 3);
     Msm1.State = NwifiMsmConnectedOpen;
     NwifiPowerQueueUpdate(&Msm1);
     RunWorkItems();
-    CHECK(Adapter1.Requests == 4 && Adapter1.LastLevel == DOT11_POWER_SAVING_FAST_PSP);
+    CHECK(Asked1.Requests == 4 && Asked1.LastLevel == DOT11_POWER_SAVING_FAST_PSP);
 
     /* An AP missing from the scan cache counts as one without APSD */
     Msm1.BssCount = 1;
@@ -385,7 +309,7 @@ static void TestAssociation(void)
     RunWorkItems();
     Notify(NwifiPowerMediumSaving);
     RunWorkItems();
-    CHECK(Adapter1.Requests == 6 && Adapter1.LastLevel == DOT11_POWER_SAVING_FAST_PSP);
+    CHECK(Asked1.Requests == 6 && Asked1.LastLevel == DOT11_POWER_SAVING_FAST_PSP);
 }
 
 /* A reset of the miniport sends the level again; a refused request is retried on the next update */
@@ -396,22 +320,22 @@ static void TestResetAndFailure(void)
 
     Notify(NwifiPowerMaximumSaving);
     RunWorkItems();
-    CHECK(Adapter1.Requests == 1);
+    CHECK(Asked1.Requests == 1);
     NwifiPowerLevelReset(&Msm1);
     CHECK(!Msm1.PowerLevelKnown);
     RunWorkItems();
-    CHECK(Adapter1.Requests == 2 && Adapter1.LastLevel == DOT11_POWER_SAVING_MAXIMUM_LEVEL);
+    CHECK(Asked1.Requests == 2 && Asked1.LastLevel == DOT11_POWER_SAVING_MAXIMUM_LEVEL);
     CHECK(Msm1.PowerLevelKnown);
 
     RequestStatus = NDIS_STATUS_FAILURE;
     Notify(NwifiPowerLowSaving);
     RunWorkItems();
-    CHECK(Adapter1.Requests == 3 && Adapter1.LastLevel == DOT11_POWER_SAVING_FAST_PSP);
+    CHECK(Asked1.Requests == 3 && Asked1.LastLevel == DOT11_POWER_SAVING_FAST_PSP);
     CHECK(Msm1.PowerLevel == DOT11_POWER_SAVING_MAXIMUM_LEVEL);
     RequestStatus = NDIS_STATUS_SUCCESS;
     NwifiPowerQueueUpdate(&Msm1);
     RunWorkItems();
-    CHECK(Adapter1.Requests == 4 && Adapter1.LastLevel == DOT11_POWER_SAVING_FAST_PSP);
+    CHECK(Asked1.Requests == 4 && Asked1.LastLevel == DOT11_POWER_SAVING_FAST_PSP);
     CHECK(Msm1.PowerLevelKnown && Msm1.PowerLevel == DOT11_POWER_SAVING_FAST_PSP);
 
     /* An update that cannot be queued does not block the next one */
@@ -423,7 +347,7 @@ static void TestResetAndFailure(void)
     NwifiPowerQueueUpdate(&Msm1);
     CHECK(PendingCount == 1);
     RunWorkItems();
-    CHECK(Adapter1.Requests == 5 && Adapter1.LastLevel == DOT11_POWER_SAVING_NO_POWER_SAVING);
+    CHECK(Asked1.Requests == 5 && Asked1.LastLevel == DOT11_POWER_SAVING_NO_POWER_SAVING);
 }
 
 int main(void)
@@ -435,6 +359,5 @@ int main(void)
     TestSettingChange();
     TestAssociation();
     TestResetAndFailure();
-    printf("nwifi.power: %d checks, %d failures\n", Checks, Failures);
-    return Failures != 0;
+    return HOST_CHECK_DONE();
 }

@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT KernelBase
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Version resource
+ * PURPOSE:     Version, system messages and names of code pages
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -10,3 +10,79 @@
 #define REACTOS_STR_INTERNAL_NAME     "kernelbase"
 #define REACTOS_STR_ORIGINAL_FILENAME "kernelbase.dll"
 #include <libernt/version.rc>
+
+#include <errcodes.rc>
+#include <errcodes_bg.rc>
+#include <errcodes_de.rc>
+#include <errcodes_ja.rc>
+#include <errcodes_pl.rc>
+#include <errcodes_ro.rc>
+#include <errcodes_ru.rc>
+#include <errcodes_zh_cn.rc>
+#include <errcodes_zh_tw.rc>
+
+#include <winnt.rh>
+
+#pragma code_page(65001)
+
+#ifdef LANGUAGE_AR_SA
+    #include "lang/ar-SA.rc"
+#endif
+#ifdef LANGUAGE_CS_CZ
+    #include "lang/cs-CZ.rc"
+#endif
+#include "lang/cy-GB.rc"
+#ifdef LANGUAGE_DE_DE
+    #include "lang/de-DE.rc"
+#endif
+#ifdef LANGUAGE_EN_US
+    #include "lang/en-US.rc"
+#endif
+#include "lang/eo-AA.rc"
+#ifdef LANGUAGE_ES_ES
+    #include "lang/es-ES.rc"
+#endif
+#ifdef LANGUAGE_FR_FR
+    #include "lang/fr-FR.rc"
+#endif
+#include "lang/ga-IE.rc"
+#include "lang/he-IL.rc"
+#ifdef LANGUAGE_IT_IT
+    #include "lang/it-IT.rc"
+#endif
+#ifdef LANGUAGE_JA_JP
+    #include "lang/ja-JP.rc"
+#endif
+#include "lang/lt-LT.rc"
+#include "lang/nl-NL.rc"
+#include "lang/no-NO.rc"
+#ifdef LANGUAGE_PL_PL
+    #include "lang/pl-PL.rc"
+#endif
+#include "lang/pt-BR.rc"
+#include "lang/pt-PT.rc"
+#ifdef LANGUAGE_RO_RO
+    #include "lang/ro-RO.rc"
+#endif
+#ifdef LANGUAGE_RU_RU
+    #include "lang/ru-RU.rc"
+#endif
+#include "lang/sk-SK.rc"
+#ifdef LANGUAGE_SQ_AL
+    #include "lang/sq-AL.rc"
+#endif
+#ifdef LANGUAGE_TR_TR
+    #include "lang/tr-TR.rc"
+#endif
+#ifdef LANGUAGE_UK_UA
+    #include "lang/uk-UA.rc"
+#endif
+#ifdef LANGUAGE_ZH_CN
+    #include "lang/zh-CN.rc"
+#endif
+#ifdef LANGUAGE_ZH_HK
+    #include "lang/zh-HK.rc"
+#endif
+#ifdef LANGUAGE_ZH_TW
+    #include "lang/zh-TW.rc"
+#endif

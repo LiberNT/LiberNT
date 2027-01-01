@@ -5,60 +5,51 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#define NTAPI
-#define VOID void
-#define _In_
-#define _Out_
-#define UNREFERENCED_PARAMETER(x) (void)(x)
-#define ASSERT(x) do { if (!(x)) { printf("%s: ASSERT %s failed\n", Scenario, #x); exit(1); } } while (0)
-#define DPRINT1(...)
-#define DPRINT(...)
-#define STATUS_SUCCESS 0
-#define STATUS_INSUFFICIENT_RESOURCES ((NTSTATUS)0xC000009A)
-#define STATUS_DEVICE_CONFIGURATION_ERROR ((NTSTATUS)0xC0000182)
-#define CmResourceTypeInterrupt 2
-#define CmResourceTypeMemory 3
-#define MmNonCached 0
-#define RtlZeroMemory(p, n) memset((p), 0, (n))
-typedef unsigned char UCHAR, *PUCHAR, BOOLEAN;
-typedef unsigned short USHORT;
-typedef unsigned long ULONG, *PULONG;
-typedef long NTSTATUS;
-typedef void *PVOID, *WDFDEVICE;
-typedef union { struct { ULONG LowPart; long HighPart; } u; long long QuadPart; } PHYSICAL_ADDRESS;
+#include "drivers/base/tegragpio/tegragpio.c"
+#include <hostrt.h>
+#include <hostwdf.h>
+
 typedef struct
 {
-    UCHAR Type;
-    union { struct { PHYSICAL_ADDRESS Start; ULONG Length; } Memory; struct { ULONG Vector; } Interrupt; } u;
-} CM_PARTIAL_RESOURCE_DESCRIPTOR, *PCM_PARTIAL_RESOURCE_DESCRIPTOR;
-typedef struct { ULONG Count; CM_PARTIAL_RESOURCE_DESCRIPTOR Descriptors[32]; } RESOURCE_LIST, *WDFCMRESLIST;
+    ULONG Count;
+    CM_PARTIAL_RESOURCE_DESCRIPTOR Descriptors[32];
+} RESOURCE_LIST;
 
 static const char *Scenario;
-static long long MappedStart;
+static LONGLONG MappedStart;
 static ULONG MappedLength;
-static UCHAR Registers[0x1000];
+static ULONG Registers[0x1000 / sizeof(ULONG)];
 
-static ULONG WdfCmResourceListGetCount(WDFCMRESLIST List) { return List->Count; }
-static PCM_PARTIAL_RESOURCE_DESCRIPTOR WdfCmResourceListGetDescriptor(WDFCMRESLIST List, ULONG Index)
+static ULONG NTAPI
+ResourceCount(PWDF_DRIVER_GLOBALS Globals, WDFCMRESLIST List)
 {
-    return Index < List->Count ? &List->Descriptors[Index] : NULL;
+    return ((RESOURCE_LIST *)List)->Count;
 }
-static PVOID MmMapIoSpace(PHYSICAL_ADDRESS Start, ULONG Length, int Cache)
+
+static PCM_PARTIAL_RESOURCE_DESCRIPTOR NTAPI
+ResourceDescriptor(PWDF_DRIVER_GLOBALS Globals, WDFCMRESLIST List, ULONG Index)
 {
-    (void)Cache;
+    RESOURCE_LIST *Resources = (RESOURCE_LIST *)List;
+
+    return Index < Resources->Count ? &Resources->Descriptors[Index] : NULL;
+}
+
+PVOID NTAPI
+MmMapIoSpace(PHYSICAL_ADDRESS Start, SIZE_T Length, MEMORY_CACHING_TYPE Cache)
+{
+    HOST_CHECK(Cache == MmNonCached && Length <= sizeof(Registers));
     MappedStart = Start.QuadPart;
-    MappedLength = Length;
+    MappedLength = (ULONG)Length;
     return Registers;
 }
-static void MmUnmapIoSpace(PVOID Base, ULONG Length) { (void)Base; (void)Length; MappedLength = 0; }
-static void TegraGpioQuiesce(PVOID Context) { (void)Context; }
 
-#include "tegragpio_acpi_resources.h"
+VOID NTAPI
+MmUnmapIoSpace(PVOID Base, SIZE_T Length)
+{
+    MappedLength = 0;
+}
 
-static void AddMemory(RESOURCE_LIST *List, long long Start, ULONG Length)
+static void AddMemory(RESOURCE_LIST *List, LONGLONG Start, ULONG Length)
 {
     PCM_PARTIAL_RESOURCE_DESCRIPTOR Resource = &List->Descriptors[List->Count++];
     Resource->Type = CmResourceTypeMemory;
@@ -73,23 +64,33 @@ static void AddInterrupt(RESOURCE_LIST *List, ULONG Vector)
     Resource->u.Interrupt.Vector = Vector;
 }
 
-static void Expect(const char *Name, NTSTATUS Status, NTSTATUS WantStatus, long long WantStart, ULONG WantLength)
+static NTSTATUS
+Prepare(TEGRAGPIO_CONTEXT *Context, RESOURCE_LIST *List)
 {
-    if (Status != WantStatus || (WantStatus == STATUS_SUCCESS && (MappedStart != WantStart || MappedLength != WantLength)))
-    {
-        printf("FAIL %s: status 0x%lx mapped 0x%llx+0x%lx, expected 0x%lx 0x%llx+0x%lx\n", Name, (ULONG)Status,
-               MappedStart, MappedLength, (ULONG)WantStatus, WantStart, WantLength);
-        exit(1);
-    }
+    MappedStart = 0;
+    MappedLength = 0;
+    return TegraGpioPrepareController(NULL, Context, (WDFCMRESLIST)List, (WDFCMRESLIST)List);
 }
 
-int main(void)
+static void
+Expect(NTSTATUS Status, NTSTATUS WantStatus, LONGLONG WantStart, ULONG WantLength)
+{
+    HOST_CHECK_MSG(Status == WantStatus, "%s: status 0x%x", Scenario, (unsigned)Status);
+    HOST_CHECK_MSG(MappedStart == WantStart && MappedLength == WantLength, "%s: mapped 0x%llx+0x%x", Scenario,
+                   MappedStart, (unsigned)MappedLength);
+}
+
+int
+main(void)
 {
     static const ULONG SurfaceIrq[8] = { 0x40, 0x41, 0x42, 0x43, 0x57, 0x77, 0x79, 0x9D };
     TEGRAGPIO_CONTEXT Context;
     RESOURCE_LIST List;
     NTSTATUS Status;
     ULONG Bank;
+
+    HostWdfSet(WdfCmResourceListGetCount, ResourceCount);
+    HostWdfSet(WdfCmResourceListGetDescriptor, ResourceDescriptor);
 
     /* Surface RT \_SB.GPIO _CRS: per bank Memory32Fixed(base, 0x80), Memory32Fixed(base + 0x80, 0x80), Interrupt */
     Scenario = "Surface RT ACPI windows";
@@ -100,44 +101,35 @@ int main(void)
         AddMemory(&List, 0x6000D080 + Bank * 0x100, 0x80);
         AddInterrupt(&List, SurfaceIrq[Bank]);
     }
-    MappedStart = 0; MappedLength = 0;
-    Status = TegraGpioPrepareController(NULL, &Context, &List, &List);
-    Expect(Scenario, Status, STATUS_SUCCESS, 0x6000D000, 0x800);
+    Status = Prepare(&Context, &List);
+    Expect(Status, STATUS_SUCCESS, 0x6000D000, 0x800);
     for (Bank = 0; Bank < 8; Bank++)
     {
-        if (Context.BankInterrupt[Bank] != Bank * 3 + 2)
-        {
-            printf("FAIL %s: bank %lu interrupt resource %lu, expected %lu\n", Scenario, Bank,
-                   Context.BankInterrupt[Bank], Bank * 3 + 2);
-            return 1;
-        }
+        HOST_CHECK_MSG(Context.BankInterrupt[Bank] == Bank * 3 + 2, "%s: bank %u interrupt resource %u", Scenario,
+                       (unsigned)Bank, (unsigned)Context.BankInterrupt[Bank]);
     }
 
     Scenario = "device tree single window";
     memset(&List, 0, sizeof(List));
     AddMemory(&List, 0x6000D000, 0x1000);
     AddInterrupt(&List, 0x40);
-    MappedStart = 0; MappedLength = 0;
-    Status = TegraGpioPrepareController(NULL, &Context, &List, &List);
-    Expect(Scenario, Status, STATUS_SUCCESS, 0x6000D000, 0x1000);
+    Status = Prepare(&Context, &List);
+    Expect(Status, STATUS_SUCCESS, 0x6000D000, 0x1000);
 
     Scenario = "windows with a gap";
     memset(&List, 0, sizeof(List));
     AddMemory(&List, 0x6000D000, 0x80);
     AddMemory(&List, 0x6000D100, 0x700);
     AddInterrupt(&List, 0x40);
-    MappedStart = 0; MappedLength = 0;
-    Status = TegraGpioPrepareController(NULL, &Context, &List, &List);
-    Expect(Scenario, Status, STATUS_DEVICE_CONFIGURATION_ERROR, 0, 0);
+    Status = Prepare(&Context, &List);
+    Expect(Status, STATUS_DEVICE_CONFIGURATION_ERROR, 0, 0);
 
     Scenario = "too short";
     memset(&List, 0, sizeof(List));
     AddMemory(&List, 0x6000D000, 0x400);
     AddInterrupt(&List, 0x40);
-    MappedStart = 0; MappedLength = 0;
-    Status = TegraGpioPrepareController(NULL, &Context, &List, &List);
-    Expect(Scenario, Status, STATUS_DEVICE_CONFIGURATION_ERROR, 0, 0);
+    Status = Prepare(&Context, &List);
+    Expect(Status, STATUS_DEVICE_CONFIGURATION_ERROR, 0, 0);
 
-    printf("PASS\n");
-    return 0;
+    return HOST_CHECK_DONE();
 }

@@ -28,11 +28,15 @@ typedef struct _MI_VAD_ROOT
     ULONG NodeCount;
     ULONG64 PageCount;
     ULONG64 PeakPageCount;
+    ULONG64 LowEndVpn;
+    ULONG64 LowPageCount;
+    ULONG64 PeakLowPageCount;
     ULONG64 LowestVpn;
     ULONG64 HighestVpn;
 } MI_VAD_ROOT, *PMI_VAD_ROOT;
 
 VOID MiVadRootInitialize(_Out_ PMI_VAD_ROOT Tree, _In_ ULONG64 LowestVpn, _In_ ULONG64 HighestVpn);
+VOID MiVadSetLowEnd(_Inout_ PMI_VAD_ROOT Tree, _In_ ULONG64 LowEndVpn);
 BOOLEAN MiVadInsert(_Inout_ PMI_VAD_ROOT Tree, _Inout_ PMI_VAD_NODE Node);
 VOID MiVadRemove(_Inout_ PMI_VAD_ROOT Tree, _Inout_ PMI_VAD_NODE Node);
 PMI_VAD_NODE MiVadFind(_In_ PMI_VAD_ROOT Tree, _In_ ULONG64 Vpn);

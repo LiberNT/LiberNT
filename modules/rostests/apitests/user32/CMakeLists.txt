@@ -118,6 +118,7 @@ list(APPEND SOURCE
     ForegroundRetake.c
     ForegroundRight.c
     ForegroundStartup.c
+    FrenchLayouts.c
     GetClassInfo.c
     GetDCEx.c
     GetProp.c
@@ -202,6 +203,7 @@ list(APPEND SOURCE
     SnapZones.c
     PointerRect.c
     MinimizedPosition.c
+    ModeChangePicture.c
     ModernUser32.c
     MonitorFromRect.c
     MonitorMany.c

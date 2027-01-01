@@ -31,7 +31,7 @@ typedef struct _IOP_REQUEST
     LARGE_INTEGER OriginalPosition;
 } IOP_REQUEST, *PIOP_REQUEST;
 
-/* TODO: FileIdGlobalTxDirectoryInformation and the FileIdExtd classes are refused until a file system answers them */
+/* TODO: FileIdGlobalTxDirectoryInformation is refused; no file system answers the FileIdExtd classes yet */
 static const UCHAR IopQueryDirectoryLength[FileMaximumInformation] =
 {
     [FileDirectoryInformation] = sizeof(FILE_DIRECTORY_INFORMATION),
@@ -42,7 +42,9 @@ static const UCHAR IopQueryDirectoryLength[FileMaximumInformation] =
     [FileQuotaInformation] = sizeof(FILE_QUOTA_INFORMATION),
     [FileReparsePointInformation] = sizeof(FILE_REPARSE_POINT_INFORMATION),
     [FileIdBothDirectoryInformation] = sizeof(FILE_ID_BOTH_DIR_INFORMATION),
-    [FileIdFullDirectoryInformation] = sizeof(FILE_ID_FULL_DIR_INFORMATION)
+    [FileIdFullDirectoryInformation] = sizeof(FILE_ID_FULL_DIR_INFORMATION),
+    [FileIdExtdDirectoryInformation] = sizeof(FILE_ID_EXTD_DIR_INFORMATION),
+    [FileIdExtdBothDirectoryInformation] = sizeof(FILE_ID_EXTD_BOTH_DIR_INFORMATION)
 };
 
 /* PRIVATE FUNCTIONS **********************************************************/

@@ -4123,7 +4123,7 @@ DxgkpDrainDmaBufferCache(
     }
     if (InterlockedCompareExchange(&Adapter->SubmitDmaRetireActiveWorkers, 0, 0) != 0)
         KeWaitForSingleObject(&Adapter->SubmitDmaRetireDrainedEvent, Executive, KernelMode, FALSE, NULL);
-    DxgkVidMmReapRetiredBackings(Adapter, TRUE);
+    DxgkVidMmReapRetiredBackings(Adapter, Adapter->MiniportDeviceStopped);
 }
 
 NTSTATUS
@@ -4351,6 +4351,7 @@ DxgkpReferenceTrackedLogicalAllocation(
     *OutAllocation = NULL;
     if (Allocation->Adapter != Adapter || !DxgkVidMmDuplicateLogicalReference(Allocation))
         return STATUS_INVALID_HANDLE;
+    InterlockedIncrement(&Allocation->TrackedWorkReferences);
     *OutAllocation = Allocation;
     return STATUS_SUCCESS;
 }
@@ -4387,15 +4388,7 @@ DxgkPrepareTrackedDmaBuffer(
 
     Entry->Adapter = Adapter;
     Entry->ReservationActive = 1;
-    if (Args->HoldSharedSurfaceRundown)
-    {
-        if (!ExAcquireRundownProtection(&Adapter->SharedSurfaceRundown))
-        {
-            DxgkCancelTrackedDmaBuffer(Entry);
-            return STATUS_GRAPHICS_PRESENT_OCCLUDED;
-        }
-        Entry->SharedSurfaceRundownHeld = TRUE;
-    }
+    Entry->UsesSharedSurface = Args->HoldSharedSurfaceRundown;
     Entry->SubmissionFenceId = Args->SubmissionFenceId;
     Entry->NodeOrdinal = Args->NodeOrdinal;
     Entry->EngineOrdinal = Args->EngineOrdinal;
@@ -4675,6 +4668,7 @@ DxgkPrepareTrackedDmaBuffer(
                 DxgkCancelTrackedDmaBuffer(Entry);
                 return Status;
             }
+            InterlockedIncrement(&Entry->AllocationReferenceList[Index]->TrackedWorkReferences);
             Entry->AllocationReferenceCount++;
         }
     }
@@ -5173,6 +5167,46 @@ DxgkpTraceTrackedRefreshSamples(
     }
 }
 
+VOID
+DxgkTakeTrackedSurface(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_ PDXGKRNL_SUBMIT_DMA_BUFFER Entry)
+{
+    const DXGKP_SOURCE_SCAN_STATE *State;
+    BOOLEAN Current;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(Entry->Adapter == Adapter);
+    ASSERT(Entry->UsesSharedSurface);
+    if (Entry->SharedSurfaceRundownHeld || !ExAcquireRundownProtection(&Adapter->SharedSurfaceRundown))
+        return;
+    ASSERT(Entry->SharedSurfaceGeneration <= Adapter->SharedSurfaceGeneration);
+    Current = Entry->SharedSurfaceGeneration == Adapter->SharedSurfaceGeneration;
+    if (!Current && Entry->RefreshVidPnSourceId < RTL_NUMBER_OF(Adapter->SourceScanStates))
+    {
+        State = &Adapter->SourceScanStates[Entry->RefreshVidPnSourceId];
+        Current = !State->PathLost && Entry->SharedSurfaceGeneration >= State->Generation;
+        if (Entry->RefreshSharedPrimaryOnRetire)
+        {
+            Current = Current && Entry->RefreshAllocation != NULL &&
+                      InterlockedCompareExchange(&Entry->RefreshAllocation->Destroying, 0, 0) == 0 &&
+                      Entry->RefreshAllocationHandle == Adapter->SharedPrimaryAllocationHandle &&
+                      Entry->RefreshVidPnSourceId == Adapter->SharedPrimaryVidPnSourceId;
+        }
+        else
+        {
+            Current = Current && !Entry->SourceIsSharedPrimary && !Entry->SourceIsSharedShadow;
+        }
+    }
+    if (!Current)
+    {
+        ExReleaseRundownProtection(&Adapter->SharedSurfaceRundown);
+        return;
+    }
+    Entry->SharedSurfaceGeneration = Adapter->SharedSurfaceGeneration;
+    Entry->SharedSurfaceRundownHeld = TRUE;
+}
+
 static NTSTATUS
 DxgkpProgramTrackedScanout(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -5190,11 +5224,17 @@ DxgkpProgramTrackedScanout(
          !Entry->ProgramSourceScanoutOnRetire) ||
         (Entry->RefreshSharedPrimaryOnRetire &&
          Entry->ProgramSourceScanoutOnRetire) ||
-        !Entry->SharedSurfaceRundownHeld ||
+        !Entry->UsesSharedSurface ||
         Adapter->MiniportContext == NULL ||
         Adapter->MiniportContext->IsDisplayOnlyDriver)
     {
         return STATUS_INVALID_PARAMETER;
+    }
+
+    if (!Entry->SharedSurfaceRundownHeld)
+    {
+        DxgkDisplayRequestDesktopFrame(Adapter);
+        return STATUS_GRAPHICS_PRESENT_OCCLUDED;
     }
 
     SharedPrimaryRefresh =
@@ -5303,6 +5343,11 @@ DxgkpFreeTrackedDmaBufferEntry(
     DxgkSyncObjectReleaseTrackedSignal(Entry->SignalSyncObjectReference, FALSE, Entry->SignalFenceValue);
     Entry->SignalSyncObjectReference = NULL;
 
+    DxgkVidMmTrackedWorkEnded(Entry->Adapter, &Entry->SourceOpenBindingReference, Entry->SourceOpenBindingReference != NULL);
+    DxgkVidMmTrackedWorkEnded(Entry->Adapter, &Entry->DestinationOpenBindingReference, Entry->DestinationOpenBindingReference != NULL);
+    DxgkVidMmTrackedWorkEnded(Entry->Adapter, Entry->PresentBindingReferenceList, Entry->PresentBindingReferenceCount);
+    DxgkVidMmTrackedWorkEnded(Entry->Adapter, Entry->OpenBindingReferenceList, Entry->OpenBindingReferenceCount);
+    DxgkVidMmTrackedWorkEnded(Entry->Adapter, Entry->AllocationReferenceList, Entry->AllocationReferenceCount);
     if (Entry->PresentBindingReferenceList != NULL)
     {
         UINT Index;
@@ -5614,7 +5659,7 @@ DxgkReleaseTrackedDmaBuffers(
     }
     if (InterlockedCompareExchange(&Adapter->SubmitDmaRetireActiveWorkers, 0, 0) != 0)
         KeWaitForSingleObject(&Adapter->SubmitDmaRetireDrainedEvent, Executive, KernelMode, FALSE, NULL);
-    DxgkVidMmReapRetiredBackings(Adapter, TRUE);
+    DxgkVidMmReapRetiredBackings(Adapter, Adapter->MiniportDeviceStopped);
 }
 
 /* ========================================================================
@@ -8761,6 +8806,7 @@ DxgkCbNotifyCursorSupportChange(
     IN_CONST_PDXGKARGCB_NOTIFYCURSORSUPPORTCHANGE Args)
 {
     PDXGKRNL_ADAPTER Adapter;
+    KIRQL OldIrql;
 
     PAGED_CODE();
     DXGKRNL_TRACE("DxgkCbNotifyCursorSupportChange: pointer capabilities invalidated\n");
@@ -8776,7 +8822,10 @@ DxgkCbNotifyCursorSupportChange(
         return STATUS_INVALID_PARAMETER;
     }
 
+    KeAcquireSpinLock(&Adapter->PointerCapsLock, &OldIrql);
+    Adapter->PointerCapsChanges++;
     Adapter->PointerCapsQueried = FALSE;
+    KeReleaseSpinLock(&Adapter->PointerCapsLock, OldIrql);
     ExReleaseRundownProtection(&Adapter->ReverseCallbackRundownRef);
     /* FIXME: win32k is not told to re-query pointer capabilities; the next pointer request re-reads them */
     return STATUS_SUCCESS;
@@ -17186,6 +17235,7 @@ DxgkReleaseLevel3Transition(
     ASSERT(Depth >= 0);
     if (Depth != 0)
         return;
+    DxgkPresentSubmissionsOpened(Adapter);
     Adapter->Level3TransitionOwnerThread = NULL;
     KeMemoryBarrier();
     KeReleaseMutex(&Adapter->Level3TransitionMutex, FALSE);
@@ -19320,6 +19370,7 @@ DxgkpAddDeviceRegistered(
     KeInitializeMutex(&Adapter->SwizzlingRangeLock, 0);
     KeInitializeSpinLock(&Adapter->CommittedMultisampleLock);
     KeInitializeSpinLock(&Adapter->AdvancedColorLock);
+    KeInitializeSpinLock(&Adapter->PointerCapsLock);
     KeInitializeMutex(&Adapter->CddPresentMutex, 0);
     KeInitializeSpinLock(&Adapter->SubmitDmaLock);
     KeInitializeSpinLock(&Adapter->DmaBufferCacheLock);
@@ -19477,9 +19528,23 @@ DxgkpAddDeviceRegistered(
     /* Call DxgkDdiAddDevice to obtain the miniport's device context. */
     Status = MpCtx->InitData.s.DxgkDdiAddDevice(PhysicalDeviceObject,
                                                &Adapter->MiniportDeviceContext);
+    if (NT_SUCCESS(Status) && !MpCtx->UseDodLayout && MpCtx->InitData.s.DxgkDdiLinkDevice != NULL)
+    {
+        LINKED_DEVICE LinkedDevice;
+
+        /* TODO: adapters that report a chain are still started as independent ones */
+        RtlZeroMemory(&LinkedDevice, sizeof(LinkedDevice));
+        Status = MpCtx->InitData.s.DxgkDdiLinkDevice(PhysicalDeviceObject, Adapter->MiniportDeviceContext, &LinkedDevice);
+        if (!NT_SUCCESS(Status))
+        {
+            MiniportDeviceContext = Adapter->MiniportDeviceContext;
+            Adapter->MiniportDeviceContext = NULL;
+            (VOID)DxgkpRemoveMiniportDevice(Adapter, MiniportDeviceContext);
+        }
+    }
     if (!NT_SUCCESS(Status))
     {
-        DXGKRNL_ERR("DxgkpAddDevice: DxgkDdiAddDevice failed 0x%08lX\n",
+        DXGKRNL_ERR("DxgkpAddDevice: DxgkDdiAddDevice or DxgkDdiLinkDevice failed 0x%08lX\n",
                     Status);
         (VOID)DxgkpCollectAdapterDiagnosticInfo(
                   Adapter,

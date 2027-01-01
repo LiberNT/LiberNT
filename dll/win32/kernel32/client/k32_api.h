@@ -1,13 +1,22 @@
+/*
+ * PROJECT:     LiberNT Win32 Base API
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     System headers of the sources that need few of them
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
 
 #pragma once
 
-/* PSDK/NDK Headers */
 #define WIN32_NO_STATUS
+#define NTOS_MODE_USER
+
+#include <stdarg.h>
 #include <windef.h>
 #include <winbase.h>
+#undef WIN32_NO_STATUS
+#include <ntstatus.h>
 
-
-#define NTOS_MODE_USER
+#include <ndk/exfuncs.h>
 #include <ndk/iofuncs.h>
 #include <ndk/kefuncs.h>
 #include <ndk/mmfuncs.h>
@@ -16,9 +25,8 @@
 #include <ndk/rtlfuncs.h>
 #include <ndk/setypes.h>
 #include <ndk/umfuncs.h>
+#include <pseh/pseh2.h>
 
-/* CSRSS Headers */
-#include <win/base.h>
+#include <subsys/win/base.h>
 
-/* Internal Kernel32 Header */
-#include "../include/kernel32.h"
+#include "include/kernel32.h"

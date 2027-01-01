@@ -2322,6 +2322,7 @@ ChpeValidateImportThunk(PVOID ImportBase,
                         BOOLEAN IsOrdinal)
 {
     PLDR_DATA_TABLE_ENTRY LdrEntry;
+    MEMORY_BASIC_INFORMATION MemoryInfo;
     USHORT ExportMachine;
 
     if (!ChpeIsChpeProcess() || !ChpepIsPureAmd64Image(ImportBase))
@@ -2333,6 +2334,12 @@ ChpeValidateImportThunk(PVOID ImportBase,
     ExportMachine = ChpepGetImageMachine(ExportBase);
     if (ChpepIsX64CallableImageMachine(ExportMachine))
         return STATUS_SUCCESS;
+
+    if (NT_SUCCESS(ZwQueryVirtualMemory(NtCurrentProcess(), (PVOID)Function, MemoryBasicInformation, &MemoryInfo, sizeof(MemoryInfo), NULL)) &&
+        !(MemoryInfo.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)))
+    {
+        return STATUS_SUCCESS;
+    }
 
     if (IsOrdinal)
     {
@@ -2982,7 +2989,14 @@ ChpeNotifyMapViewOfSection(PVOID Unk1, PVOID Address, PVOID Unk2,
      * also maps data sections, so do not pass non-image views to FEX. */
     NtHeader = ChpepGetImageNtHeader(Address);
     if (!NtHeader)
+    {
+        if (Address && Size && ChpepIsExecutableProtection(Prot))
+        {
+            ChpeNotifyMemoryProtect(Address, Size, Prot, FALSE, STATUS_SUCCESS);
+            ChpeNotifyMemoryProtect(Address, Size, Prot, TRUE, STATUS_SUCCESS);
+        }
         return STATUS_SUCCESS;
+    }
 
     /* A plain ARM64 image has no x64 ranges for the emulator.  It can still be
      * mapped for inspection, but it must not be registered as ARM64EC code. */

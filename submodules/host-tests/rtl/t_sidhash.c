@@ -5,27 +5,15 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdio.h>
-#include <stdlib.h>
-#include "rtl.h"
-
 #include "sdk/lib/rtl/sidhash.c"
+#include <hostcheck.h>
 
 #define HOLDERS 70
 
-static unsigned Checks, Failures;
-
-#define CHECK(c) do { Checks++; if (!(c)) { Failures++; fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #c); } } while (0)
-
-ULONG NTAPI RtlLengthSid(PSID Sid)
+VOID FASTCALL CHECK_PAGED_CODE_RTL(char *file, int line)
 {
-    return offsetof(SID, SubAuthority) + ((PISID)Sid)->SubAuthorityCount * sizeof(ULONG);
-}
-
-BOOLEAN NTAPI RtlEqualSid(PSID First, PSID Second)
-{
-    if (((PISID)First)->SubAuthorityCount != ((PISID)Second)->SubAuthorityCount) return FALSE;
-    return !memcmp(First, Second, RtlLengthSid(First));
+    (void)file;
+    (void)line;
 }
 
 static PISID Make(UCHAR Count, ULONG First, ULONG Last)
@@ -51,15 +39,14 @@ int main(void)
         Holders[i].Sid = i % 2 ? Make(2, i, 77) : Make(1, 77, 77);
         Holders[i].Attributes = i;
     }
-    CHECK(RtlSidHashInitialize(Holders, HOLDERS, &Hash) == STATUS_SUCCESS);
-    CHECK(RtlSidHashLookup(&Hash, Long) == NULL);
-    CHECK(RtlSidHashLookup(&Hash, Other) == NULL);
-    CHECK(RtlSidHashLookup(&Hash, Holders[4].Sid) == &Holders[0]);
-    for (i = 1; i < HOLDERS; i += 2) CHECK(RtlSidHashLookup(&Hash, Holders[i].Sid) == &Holders[i]);
+    HOST_CHECK(RtlSidHashInitialize(Holders, HOLDERS, &Hash) == STATUS_SUCCESS);
+    HOST_CHECK(RtlSidHashLookup(&Hash, Long) == NULL);
+    HOST_CHECK(RtlSidHashLookup(&Hash, Other) == NULL);
+    HOST_CHECK(RtlSidHashLookup(&Hash, Holders[4].Sid) == &Holders[0]);
+    for (i = 1; i < HOLDERS; i += 2) HOST_CHECK(RtlSidHashLookup(&Hash, Holders[i].Sid) == &Holders[i]);
 
     for (i = 0; i < HOLDERS; i++) free(Holders[i].Sid);
     free(Long);
     free(Other);
-    printf("%u checks, %u failures\n", Checks, Failures);
-    return Failures != 0;
+    return HOST_CHECK_DONE();
 }

@@ -7,11 +7,7 @@
 
 #include "subsystems/win/win32k/user/user32/wine/sysparams.c"
 
-/* The kernel objects of hostrt.h, which user-mode code does not declare */
-typedef struct _KDPC *PRKDPC;
-typedef struct _KTIMER *PKTIMER;
-typedef struct _IRP *PIRP;
-#include <hostrt.h>
+#include <hostcheck.h>
 
 #define CARD 10
 #define SOURCES 4

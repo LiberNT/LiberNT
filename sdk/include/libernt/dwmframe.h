@@ -85,6 +85,8 @@ typedef struct _DWM_CHROME_COPY
 #define DWM_ESCAPE_MIRROR_FRAME    0x44574D09
 /* LONG out: non-zero when screen reads need DWM's copy of the composed desktop. */
 #define CDD_ESCAPE_MIRROR_NEEDED   0x44574D0A
+/* Kernel-only: the compositor has ended, so screen reads go back to what GDI drew. */
+#define CDD_ESCAPE_MIRROR_DROP     0x44574D0B
 typedef struct _DWM_MIRROR_FRAME
 {
     ULONG Width;
@@ -723,6 +725,7 @@ typedef struct _DWM_FRAME_HEADER
     ULONG FlipDirect;         /* out: a window outside this frame is shown on the monitor below without dwm */
     LONG  FlipL, FlipT;       /* out: that monitor, screen px */
     LONG  FlipR, FlipB;
+    ULONG Turns;              /* out: the DMDO_ value of each of Displays, two bits each */
 } DWM_FRAME_HEADER, *PDWM_FRAME_HEADER;
 
 #define DWM_DEFERRED_RETRY_MS 200

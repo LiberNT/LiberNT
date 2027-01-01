@@ -5,27 +5,8 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-
-#include "precomp.h"
-#include <ticonsts.h>
-
-typedef uintptr_t ULONG_PTR;
-typedef LONG *PLONG;
-typedef struct { PVOID Options; LONG OptionsLength; } TDI_CONNECTION_INFORMATION, *PTDI_CONNECTION_INFORMATION;
-typedef struct { size_t cmsg_len; LONG cmsg_level, cmsg_type; } TDI_CMSGHDR;
-typedef PVOID PDATAGRAM_SEND_REQUEST, PADDRESS_FILE, PIO_STACK_LOCATION;
-
-#define MAXUCHAR UINT8_MAX
-#define MINLONG INT32_MIN
-#define MAXLONG INT32_MAX
-#define TYPE_ALIGNMENT(t) _Alignof(t)
-#define TDI_CMSGHDR_ALIGN(n) (((n) + _Alignof(TDI_CMSGHDR) - 1) & ~(_Alignof(TDI_CMSGHDR) - 1))
-#define TDI_CMSG_DATA(h) ((PUCHAR)((h) + 1))
-#define TDI_CMSG_LEN(n) (sizeof(TDI_CMSGHDR) + (n))
-
-#include <udp.h>
-#include "options.h"
-#define STATUS_INVALID_ADDRESS (-7)
+#include "drivers/network/tcpip/ip/datagram/options.c"
+#include <hostrt.h>
 
 PIP_INTERFACE Loopback;
 static IP_INTERFACE Selected, Other;
@@ -42,20 +23,18 @@ NTSTATUS UDPLocatePktInfoInterface(const UDP_SEND_CONTROL *Control, PIP_INTERFAC
 
 PIP_INTERFACE IPLocateUnicastInterface(PIP_ADDRESS Address) { return NULL; }
 PIP_INTERFACE GetMulticastInterface(ULONG Selector) { return NULL; }
-VOID IPDereferenceInterface(PIP_INTERFACE Interface) { ASSERT(Interface == &Selected); }
-VOID NBDereferenceNeighbor(PNEIGHBOR_CACHE_ENTRY N) { ASSERT(N == Paths); Released++; }
+VOID IPDereferenceInterface(PIP_INTERFACE Interface) { HOST_CHECK(Interface == &Selected); }
+VOID NBDereferenceNeighbor(PNEIGHBOR_CACHE_ENTRY N) { HOST_CHECK(N == Paths); Released++; }
 PNEIGHBOR_CACHE_ENTRY RouteGetMulticastRoute(PIP_ADDRESS Address, ULONG Selector) { return NULL; }
 PNEIGHBOR_CACHE_ENTRY RouteGetMulticastRouteOnInterface(PIP_ADDRESS Address, PIP_INTERFACE Interface) { return NULL; }
 
 PNEIGHBOR_CACHE_ENTRY RouteIPv4(PIP_ADDRESS Destination, PIP_INTERFACE Interface, ULONG Flow)
 {
-    ASSERT(Flow == Required);
-    ASSERT(Interface == (Visits ? &Selected : NULL));
-    ASSERT(Visits < 2);
+    HOST_CHECK(Flow == Required);
+    HOST_CHECK(Interface == (Visits ? &Selected : NULL));
+    HOST_CHECK(Visits < 2);
     return &Paths[Visits++];
 }
-
-#include "options.c"
 
 static void CheckRoute(void)
 {
@@ -75,8 +54,8 @@ static void CheckRoute(void)
         Required = 0x12131415 + i;
         Visits = Released = 0;
         Status = UDPRoutePktInfo(&Control, 0, Required, &Destination, FALSE, FALSE, &Local, &Hop);
-        ASSERT(NT_SUCCESS(Status) && Hop == &Paths[i]);
-        ASSERT(Visits == i + 1 && Released == i);
+        HOST_CHECK(NT_SUCCESS(Status) && Hop == &Paths[i]);
+        HOST_CHECK(Visits == i + 1 && Released == i);
     }
 }
 
@@ -88,7 +67,7 @@ static void Check(LONG Type, BOOLEAN V6)
         ULONG_PTR Value;
         TDI_CMSGHDR Short;
     } Data = {0};
-    TDI_CONNECTION_INFORMATION Info = {&Data, sizeof(Data)};
+    TDI_CONNECTION_INFORMATION Info = {.Options = &Data, .OptionsLength = sizeof(Data)};
     UDP_SEND_CONTROL Control;
     NTSTATUS Status;
 
@@ -99,19 +78,19 @@ static void Check(LONG Type, BOOLEAN V6)
     Data.Short.cmsg_type = Type;
     Data.Short.cmsg_len = TDI_CMSG_LEN(0);
     Status = UDPParseSendControl(&Info, FALSE, V6, &Control);
-    ASSERT(Status == STATUS_INVALID_PARAMETER);
-    ASSERT(!Control.DontFragmentSet && !Control.DontFragment);
+    HOST_CHECK(Status == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(!Control.DontFragmentSet && !Control.DontFragment);
     if (Type == WS_IP_HOPLIMIT)
-        ASSERT(!Control.HopLimit && !Control.Ttl);
+        HOST_CHECK(!Control.HopLimit && !Control.Ttl);
     else
-        ASSERT(!Control.Ecn);
+        HOST_CHECK(!Control.Ecn);
     Info.OptionsLength = sizeof(Data) - sizeof(Data.Short);
     Status = UDPParseSendControl(&Info, FALSE, V6, &Control);
-    ASSERT(NT_SUCCESS(Status));
+    HOST_CHECK(NT_SUCCESS(Status));
     if (Type == WS_IP_HOPLIMIT)
-        ASSERT(Control.Ecn == 2);
+        HOST_CHECK(Control.Ecn == 2);
     else
-        ASSERT(Control.HopLimit && Control.Ttl == 2);
+        HOST_CHECK(Control.HopLimit && Control.Ttl == 2);
 }
 
 int main(void)
@@ -123,6 +102,5 @@ int main(void)
         Check(WS_IP_ECN, i);
     }
     CheckRoute();
-    puts("UDP control validation and packet information routing passed");
-    return 0;
+    return HOST_CHECK_DONE();
 }

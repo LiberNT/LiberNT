@@ -523,6 +523,7 @@ RcddEscape(
 
 BOOL RcddPresentComposition(PRCDD_PDEV ppdev, const CDD_PRESENT_SOURCE *Source);
 ULONG RcddStoreScreenMirror(PRCDD_PDEV ppdev, CONST DWM_MIRROR_FRAME *Frame, ULONG Bytes);
+VOID RcddDropScreenMirror(PRCDD_PDEV ppdev);
 BOOL RcddScreenMirrorNeeded(PRCDD_PDEV ppdev);
 
 #endif /* _CDD_PCH_ */

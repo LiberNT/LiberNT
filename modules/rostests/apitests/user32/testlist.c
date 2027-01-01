@@ -120,6 +120,7 @@ extern void func_ForegroundRetake(void);
 extern void func_ForegroundRight(void);
 extern void func_ForegroundStartup(void);
 extern void func_FrameMetrics(void);
+extern void func_FrenchLayouts(void);
 extern void func_GetClassInfo(void);
 extern void func_GetDCEx(void);
 extern void func_GetProp(void);
@@ -207,6 +208,7 @@ extern void func_SnapRestore(void);
 extern void func_SnapZones(void);
 extern void func_PointerRect(void);
 extern void func_MinimizedPosition(void);
+extern void func_ModeChangePicture(void);
 extern void func_ModernUser32(void);
 extern void func_MonitorFromRect(void);
 extern void func_MonitorMany(void);
@@ -446,6 +448,7 @@ const struct test winetest_testlist[] =
     { "ForegroundRight", func_ForegroundRight },
     { "ForegroundStartup", func_ForegroundStartup },
     { "FrameMetrics", func_FrameMetrics },
+    { "FrenchLayouts", func_FrenchLayouts },
     { "GetClassInfo", func_GetClassInfo },
     { "GetDCEx", func_GetDCEx },
     { "GetProp", func_GetProp },
@@ -533,6 +536,7 @@ const struct test winetest_testlist[] =
     { "SnapZones", func_SnapZones },
     { "PointerRect", func_PointerRect },
     { "MinimizedPosition", func_MinimizedPosition },
+    { "ModeChangePicture", func_ModeChangePicture },
     { "ModernUser32", func_ModernUser32 },
     { "MonitorFromRect", func_MonitorFromRect },
     { "MonitorMany", func_MonitorMany },

@@ -53,8 +53,11 @@ typedef struct _TLS_FILE
 
 #define TLS_RVA(Field) (SECTION_RVA + (ULONG)FIELD_OFFSET(TLS_SECTION, Field))
 #ifdef _WIN64
+/* Windows 11 refuses an ARM64 image based below 4 GB */
+#define TLS_IMAGE_BASE 0x180000000ULL
 #define TLS_FIXUP(Field) (USHORT)((IMAGE_REL_BASED_DIR64 << 12) | FIELD_OFFSET(TLS_SECTION, Directory.Field))
 #else
+#define TLS_IMAGE_BASE 0x10000000
 #define TLS_FIXUP(Field) (USHORT)((IMAGE_REL_BASED_HIGHLOW << 12) | FIELD_OFFSET(TLS_SECTION, Directory.Field))
 #endif
 
@@ -69,7 +72,7 @@ WriteTlsModule(
     PIMAGE_NT_HEADERS NtHeaders = (PIMAGE_NT_HEADERS)(DosHeader + 1);
     PIMAGE_SECTION_HEADER Section;
     PTLS_SECTION Tls = &File.Section.Tls;
-    ULONG_PTR ImageBase = 0x10000000;
+    ULONG_PTR ImageBase = TLS_IMAGE_BASE;
     HANDLE FileHandle;
     DWORD Written;
     BOOL Success;
@@ -246,6 +249,80 @@ LateThread(
     return 0;
 }
 
+typedef struct _ENDED_THREAD
+{
+    HANDLE Ended;
+    HANDLE Loaded;
+    PVOID *VectorBefore;
+    PVOID *VectorAfter;
+    PVOID *VectorAfterLoad;
+} ENDED_THREAD;
+
+static
+DWORD WINAPI
+EndedThread(
+    _In_ PVOID Parameter)
+{
+    ENDED_THREAD *State = Parameter;
+
+    State->VectorBefore = NtCurrentTeb()->ThreadLocalStoragePointer;
+    LdrShutdownThread();
+    State->VectorAfter = NtCurrentTeb()->ThreadLocalStoragePointer;
+    NtSetEvent(State->Ended, NULL);
+    NtWaitForSingleObject(State->Loaded, FALSE, NULL);
+    State->VectorAfterLoad = NtCurrentTeb()->ThreadLocalStoragePointer;
+    NtTerminateThread(NtCurrentThread(), 0);
+    return 0;
+}
+
+static
+VOID
+TestLoadBesideEndedThread(
+    _In_ PCWSTR TempPath)
+{
+    WCHAR FileName[MAX_PATH];
+    ENDED_THREAD State = { NULL };
+    HMODULE Module;
+    HANDLE Thread;
+
+    StringCchPrintfW(FileName, _countof(FileName), L"%lstlsvector%lu-ended.dll", TempPath, GetCurrentProcessId());
+    if (!WriteTlsModule(FileName))
+    {
+        ok(FALSE, "Writing %ls failed with %lu\n", FileName, GetLastError());
+        return;
+    }
+
+    State.Ended = CreateEventW(NULL, FALSE, FALSE, NULL);
+    State.Loaded = CreateEventW(NULL, FALSE, FALSE, NULL);
+    Thread = CreateThread(NULL, 0, EndedThread, &State, 0, NULL);
+    ok(State.Ended && State.Loaded && Thread, "No thread: %lu\n", GetLastError());
+    if (State.Ended && State.Loaded && Thread)
+    {
+        WaitForSingleObject(State.Ended, INFINITE);
+        ok(State.VectorBefore != NULL, "The thread had no TLS vector\n");
+        ok(State.VectorAfter == NULL, "The ended thread still has TLS vector %p, was %p\n",
+           State.VectorAfter, State.VectorBefore);
+
+        Module = LoadLibraryW(FileName);
+        ok(Module != NULL, "Loading %ls failed with %lu\n", FileName, GetLastError());
+        ok(HeapValidate(GetProcessHeap(), 0, NULL), "The heap is damaged\n");
+
+        SetEvent(State.Loaded);
+        WaitForSingleObject(Thread, INFINITE);
+        ok(State.VectorAfterLoad == NULL, "The load gave the ended thread TLS vector %p\n", State.VectorAfterLoad);
+        if (Module)
+            FreeLibrary(Module);
+    }
+
+    if (Thread)
+        CloseHandle(Thread);
+    if (State.Loaded)
+        CloseHandle(State.Loaded);
+    if (State.Ended)
+        CloseHandle(State.Ended);
+    DeleteFileW(FileName);
+}
+
 START_TEST(LdrTlsVector)
 {
     WCHAR TempPath[MAX_PATH], FileNames[MODULE_COUNT][MAX_PATH];
@@ -329,6 +406,8 @@ START_TEST(LdrTlsVector)
     CloseHandle(Observer.Thread);
     CloseHandle(Observer.Loaded);
     CloseHandle(Observer.Seen);
+
+    TestLoadBesideEndedThread(TempPath);
 
     while (Loaded--)
     {

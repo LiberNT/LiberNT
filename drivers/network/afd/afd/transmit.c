@@ -66,7 +66,7 @@ AfdDereferenceTransmit(PAFD_TRANSMIT_CONTEXT Context)
     ASSERT(Context->Head == NULL);
     ASSERT(Context->Tail == NULL);
     ASSERT(Context->FileObject == NULL);
-    ExFreePoolWithTag(Context, TAG_AFD_TRANSMIT);
+    ExFreePoolWithTag(Context, AFD_TAG_TRANSMIT);
 }
 
 static
@@ -232,7 +232,7 @@ AfdTransmitFileData(PAFD_TRANSMIT_CONTEXT Context, PULONG_PTR Total)
     ASSERT(Context->FileObject != NULL);
     ASSERT(Context->PacketLength != 0);
 
-    Buffer = ExAllocatePoolWithTag(PagedPool, Context->PacketLength, TAG_AFD_TRANSMIT);
+    Buffer = ExAllocatePoolWithTag(PagedPool, Context->PacketLength, AFD_TAG_TRANSMIT);
     if (!Buffer)
         return STATUS_INSUFFICIENT_RESOURCES;
 
@@ -240,7 +240,7 @@ AfdTransmitFileData(PAFD_TRANSMIT_CONTEXT Context, PULONG_PTR Total)
                                    *IoFileObjectType, KernelMode, &FileHandle);
     if (!NT_SUCCESS(Status))
     {
-        ExFreePoolWithTag(Buffer, TAG_AFD_TRANSMIT);
+        ExFreePoolWithTag(Buffer, AFD_TAG_TRANSMIT);
         return Status;
     }
 
@@ -249,7 +249,7 @@ AfdTransmitFileData(PAFD_TRANSMIT_CONTEXT Context, PULONG_PTR Total)
     if (!NT_SUCCESS(Status))
     {
         ZwClose(FileHandle);
-        ExFreePoolWithTag(Buffer, TAG_AFD_TRANSMIT);
+        ExFreePoolWithTag(Buffer, AFD_TAG_TRANSMIT);
         return Status;
     }
 
@@ -287,7 +287,7 @@ AfdTransmitFileData(PAFD_TRANSMIT_CONTEXT Context, PULONG_PTR Total)
 
     ZwClose(EventHandle);
     ZwClose(FileHandle);
-    ExFreePoolWithTag(Buffer, TAG_AFD_TRANSMIT);
+    ExFreePoolWithTag(Buffer, AFD_TAG_TRANSMIT);
     return Status;
 }
 
@@ -324,12 +324,12 @@ AfdTransmitThread(PVOID Parameter)
 
     if (Context->Head)
     {
-        ExFreePoolWithTag(Context->Head, TAG_AFD_TRANSMIT);
+        ExFreePoolWithTag(Context->Head, AFD_TAG_TRANSMIT);
         Context->Head = NULL;
     }
     if (Context->Tail)
     {
-        ExFreePoolWithTag(Context->Tail, TAG_AFD_TRANSMIT);
+        ExFreePoolWithTag(Context->Tail, AFD_TAG_TRANSMIT);
         Context->Tail = NULL;
     }
     if (Context->FileObject)
@@ -340,9 +340,7 @@ AfdTransmitThread(PVOID Parameter)
 
     AfdStopTransmitCancel(Context);
 
-    Irp->IoStatus.Status = Status;
-    Irp->IoStatus.Information = Total;
-    IoCompleteRequest(Irp, IO_NETWORK_INCREMENT);
+    (void)AfdComplete(Irp, Status, Total);
 
     ObDereferenceObject(SocketObject);
     AfdDereferenceTransmit(Context);
@@ -363,7 +361,7 @@ AfdCaptureTransmitBuffer(PIRP Irp, ULONGLONG Address, ULONG Length, PVOID *Captu
     if ((ULONGLONG)(ULONG_PTR)Address != Address)
         return STATUS_INVALID_PARAMETER;
 
-    Buffer = ExAllocatePoolWithTag(PagedPool, Length, TAG_AFD_TRANSMIT);
+    Buffer = ExAllocatePoolWithTag(PagedPool, Length, AFD_TAG_TRANSMIT);
     if (!Buffer)
         return STATUS_INSUFFICIENT_RESOURCES;
 
@@ -381,7 +379,7 @@ AfdCaptureTransmitBuffer(PIRP Irp, ULONGLONG Address, ULONG Length, PVOID *Captu
 
     if (!NT_SUCCESS(Status))
     {
-        ExFreePoolWithTag(Buffer, TAG_AFD_TRANSMIT);
+        ExFreePoolWithTag(Buffer, AFD_TAG_TRANSMIT);
         return Status;
     }
 
@@ -394,9 +392,9 @@ VOID
 AfdReleaseTransmitCapture(PAFD_TRANSMIT_CONTEXT Context)
 {
     if (Context->Head)
-        ExFreePoolWithTag(Context->Head, TAG_AFD_TRANSMIT);
+        ExFreePoolWithTag(Context->Head, AFD_TAG_TRANSMIT);
     if (Context->Tail)
-        ExFreePoolWithTag(Context->Tail, TAG_AFD_TRANSMIT);
+        ExFreePoolWithTag(Context->Tail, AFD_TAG_TRANSMIT);
     if (Context->FileObject)
         ObDereferenceObject(Context->FileObject);
     Context->Head = NULL;
@@ -405,8 +403,7 @@ AfdReleaseTransmitCapture(PAFD_TRANSMIT_CONTEXT Context)
 }
 
 NTSTATUS
-NTAPI
-AfdTransmitFile(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
+AfdTransmitFile(PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
     PFILE_OBJECT FileObject = IrpSp->FileObject;
     PAFD_FCB FCB = FileObject->FsContext;
@@ -415,44 +412,31 @@ AfdTransmitFile(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
     HANDLE ThreadHandle;
     NTSTATUS Status;
 
-    UNREFERENCED_PARAMETER(DeviceObject);
-
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
 
-    if (!SocketAcquireStateLock(FCB))
-        return LostSocket(Irp);
+    AfdLock(FCB);
 
     if (IrpSp->Parameters.DeviceIoControl.InputBufferLength < sizeof(*Info) || !Info)
-        return UnlockAndMaybeComplete(FCB, STATUS_INVALID_PARAMETER, Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, STATUS_INVALID_PARAMETER, 0);
 
     if (FCB->CleanedUp)
-        return UnlockAndMaybeComplete(FCB, STATUS_FILE_CLOSED, Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, STATUS_FILE_CLOSED, 0);
 
-    if ((FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) || FCB->SharedData.State != SOCKET_STATE_CONNECTED)
-        return UnlockAndMaybeComplete(FCB, STATUS_INVALID_CONNECTION, Irp, 0);
+    if ((FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) || FCB->SharedData.State != AFD_STATE_CONNECTED)
+        return AfdUnlockAndComplete(FCB, Irp, STATUS_INVALID_CONNECTION, 0);
 
     ASSERT(FCB->Mutex.OwnerThread == KeGetCurrentThread());
     if (FCB->SendClosed)
-        return UnlockAndMaybeComplete(FCB, STATUS_INVALID_DEVICE_STATE, Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, STATUS_INVALID_DEVICE_STATE, 0);
 
-    SocketStateUnlock(FCB);
+    AfdUnlock(FCB);
 
     if ((ULONGLONG)(ULONG_PTR)Info->FileHandle != Info->FileHandle)
-    {
-        Irp->IoStatus.Status = STATUS_INVALID_HANDLE;
-        Irp->IoStatus.Information = 0;
-        IoCompleteRequest(Irp, IO_NO_INCREMENT);
-        return STATUS_INVALID_HANDLE;
-    }
+        return AfdComplete(Irp, STATUS_INVALID_HANDLE, 0);
 
-    Context = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*Context), TAG_AFD_TRANSMIT);
+    Context = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*Context), AFD_TAG_TRANSMIT);
     if (!Context)
-    {
-        Irp->IoStatus.Status = STATUS_INSUFFICIENT_RESOURCES;
-        Irp->IoStatus.Information = 0;
-        IoCompleteRequest(Irp, IO_NO_INCREMENT);
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
+        return AfdComplete(Irp, STATUS_INSUFFICIENT_RESOURCES, 0);
 
     KeInitializeSpinLock(&Context->Lock);
     KeInitializeEvent(&Context->SendDone, NotificationEvent, FALSE);
@@ -491,11 +475,8 @@ AfdTransmitFile(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
     if (!NT_SUCCESS(Status))
     {
         AfdReleaseTransmitCapture(Context);
-        ExFreePoolWithTag(Context, TAG_AFD_TRANSMIT);
-        Irp->IoStatus.Status = Status;
-        Irp->IoStatus.Information = 0;
-        IoCompleteRequest(Irp, IO_NO_INCREMENT);
-        return Status;
+        ExFreePoolWithTag(Context, AFD_TAG_TRANSMIT);
+        return AfdComplete(Irp, Status, 0);
     }
 
     ObReferenceObject(FileObject);
@@ -518,9 +499,7 @@ AfdTransmitFile(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
 
     AfdReleaseTransmitCapture(Context);
     AfdStopTransmitCancel(Context);
-    Irp->IoStatus.Status = Status;
-    Irp->IoStatus.Information = 0;
-    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    (void)AfdComplete(Irp, Status, 0);
     ObDereferenceObject(FileObject);
     AfdDereferenceTransmit(Context);
     return STATUS_PENDING;
@@ -547,7 +526,7 @@ AfdReleaseTransmitPackets(PAFD_TRANSMIT_CONTEXT Context)
     {
         if (Context->Elements[i].CapturedBuffer)
         {
-            ExFreePoolWithTag(Context->Elements[i].CapturedBuffer, TAG_AFD_TRANSMIT);
+            ExFreePoolWithTag(Context->Elements[i].CapturedBuffer, AFD_TAG_TRANSMIT);
             Context->Elements[i].CapturedBuffer = NULL;
         }
         if (Context->Elements[i].FileObject)
@@ -556,7 +535,7 @@ AfdReleaseTransmitPackets(PAFD_TRANSMIT_CONTEXT Context)
             Context->Elements[i].FileObject = NULL;
         }
     }
-    ExFreePoolWithTag(Context->Elements, TAG_AFD_TRANSMIT);
+    ExFreePoolWithTag(Context->Elements, AFD_TAG_TRANSMIT);
     Context->Elements = NULL;
 }
 
@@ -576,7 +555,7 @@ AfdTransmitPktFileData(PAFD_TRANSMIT_CONTEXT Context, PAFD_TRANSMIT_PKT_ELEMENT 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     ASSERT(Element->FileObject != NULL);
 
-    Buffer = ExAllocatePoolWithTag(PagedPool, Context->PacketLength, TAG_AFD_TRANSMIT);
+    Buffer = ExAllocatePoolWithTag(PagedPool, Context->PacketLength, AFD_TAG_TRANSMIT);
     if (!Buffer)
         return STATUS_INSUFFICIENT_RESOURCES;
 
@@ -584,7 +563,7 @@ AfdTransmitPktFileData(PAFD_TRANSMIT_CONTEXT Context, PAFD_TRANSMIT_PKT_ELEMENT 
                                    *IoFileObjectType, KernelMode, &FileHandle);
     if (!NT_SUCCESS(Status))
     {
-        ExFreePoolWithTag(Buffer, TAG_AFD_TRANSMIT);
+        ExFreePoolWithTag(Buffer, AFD_TAG_TRANSMIT);
         return Status;
     }
 
@@ -593,7 +572,7 @@ AfdTransmitPktFileData(PAFD_TRANSMIT_CONTEXT Context, PAFD_TRANSMIT_PKT_ELEMENT 
     if (!NT_SUCCESS(Status))
     {
         ZwClose(FileHandle);
-        ExFreePoolWithTag(Buffer, TAG_AFD_TRANSMIT);
+        ExFreePoolWithTag(Buffer, AFD_TAG_TRANSMIT);
         return Status;
     }
 
@@ -631,7 +610,7 @@ AfdTransmitPktFileData(PAFD_TRANSMIT_CONTEXT Context, PAFD_TRANSMIT_PKT_ELEMENT 
 
     ZwClose(EventHandle);
     ZwClose(FileHandle);
-    ExFreePoolWithTag(Buffer, TAG_AFD_TRANSMIT);
+    ExFreePoolWithTag(Buffer, AFD_TAG_TRANSMIT);
     return Status;
 }
 
@@ -724,7 +703,7 @@ AfdTransmitPacketsThread(PVOID Parameter)
     if (Connectionless)
     {
         /* One message assembly buffer reused for every datagram of the request. */
-        Message = ExAllocatePoolWithTag(PagedPool, AFD_TRANSMIT_PACKET_LENGTH, TAG_AFD_TRANSMIT);
+        Message = ExAllocatePoolWithTag(PagedPool, AFD_TRANSMIT_PACKET_LENGTH, AFD_TAG_TRANSMIT);
         if (!Message)
             Status = STATUS_INSUFFICIENT_RESOURCES;
     }
@@ -774,7 +753,7 @@ AfdTransmitPacketsThread(PVOID Parameter)
     }
 
     if (Message)
-        ExFreePoolWithTag(Message, TAG_AFD_TRANSMIT);
+        ExFreePoolWithTag(Message, AFD_TAG_TRANSMIT);
 
     if (NT_SUCCESS(Status) && (Context->Flags & AFD_TF_DISCONNECT))
     {
@@ -788,9 +767,7 @@ AfdTransmitPacketsThread(PVOID Parameter)
 
     AfdStopTransmitCancel(Context);
 
-    Irp->IoStatus.Status = Status;
-    Irp->IoStatus.Information = Total;
-    IoCompleteRequest(Irp, IO_NETWORK_INCREMENT);
+    (void)AfdComplete(Irp, Status, Total);
 
     ObDereferenceObject(SocketObject);
     AfdDereferenceTransmit(Context);
@@ -825,8 +802,7 @@ AfdCapturePacketOffset(PAFD_TRANSMIT_PKT_ELEMENT Element)
 }
 
 NTSTATUS
-NTAPI
-AfdTransmitPackets(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
+AfdTransmitPackets(PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
     PFILE_OBJECT FileObject = IrpSp->FileObject;
     PAFD_FCB FCB = FileObject->FsContext;
@@ -838,60 +814,46 @@ AfdTransmitPackets(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION Irp
     BOOLEAN Connectionless;
     ULONG i;
 
-    UNREFERENCED_PARAMETER(DeviceObject);
-
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
 
-    if (!SocketAcquireStateLock(FCB))
-        return LostSocket(Irp);
+    AfdLock(FCB);
 
     if (IrpSp->Parameters.DeviceIoControl.InputBufferLength < sizeof(*Info) || !Info)
-        return UnlockAndMaybeComplete(FCB, STATUS_INVALID_PARAMETER, Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, STATUS_INVALID_PARAMETER, 0);
 
     if (FCB->CleanedUp)
-        return UnlockAndMaybeComplete(FCB, STATUS_FILE_CLOSED, Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, STATUS_FILE_CLOSED, 0);
 
     Connectionless = (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) != 0;
-    if (!Connectionless && FCB->SharedData.State != SOCKET_STATE_CONNECTED)
-        return UnlockAndMaybeComplete(FCB, STATUS_INVALID_CONNECTION, Irp, 0);
+    if (!Connectionless && FCB->SharedData.State != AFD_STATE_CONNECTED)
+        return AfdUnlockAndComplete(FCB, Irp, STATUS_INVALID_CONNECTION, 0);
 
     if (!Info->ElementCount || Info->ElementCount > AFD_TRANSMIT_MAX_ELEMENTS || !Info->Elements)
-        return UnlockAndMaybeComplete(FCB, STATUS_INVALID_PARAMETER, Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, STATUS_INVALID_PARAMETER, 0);
 
-    SocketStateUnlock(FCB);
+    AfdUnlock(FCB);
 
-    Context = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*Context), TAG_AFD_TRANSMIT);
+    Context = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*Context), AFD_TAG_TRANSMIT);
     if (!Context)
-    {
-        Irp->IoStatus.Status = STATUS_INSUFFICIENT_RESOURCES;
-        Irp->IoStatus.Information = 0;
-        IoCompleteRequest(Irp, IO_NO_INCREMENT);
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
+        return AfdComplete(Irp, STATUS_INSUFFICIENT_RESOURCES, 0);
 
     Context->ElementCount = Info->ElementCount;
     Context->Elements = ExAllocatePoolZero(NonPagedPoolNx, Info->ElementCount * sizeof(*Context->Elements),
-                                           TAG_AFD_TRANSMIT);
+                                           AFD_TAG_TRANSMIT);
     if (!Context->Elements)
     {
-        ExFreePoolWithTag(Context, TAG_AFD_TRANSMIT);
-        Irp->IoStatus.Status = STATUS_INSUFFICIENT_RESOURCES;
-        Irp->IoStatus.Information = 0;
-        IoCompleteRequest(Irp, IO_NO_INCREMENT);
-        return STATUS_INSUFFICIENT_RESOURCES;
+        ExFreePoolWithTag(Context, AFD_TAG_TRANSMIT);
+        return AfdComplete(Irp, STATUS_INSUFFICIENT_RESOURCES, 0);
     }
 
     /* Capture the canonical element array msafd prepared into a kernel copy first:
      * probing alone does not protect the reads below from concurrent unmapping. */
-    UserElements = ExAllocatePoolWithTag(PagedPool, Info->ElementCount * sizeof(*UserElements), TAG_AFD_TRANSMIT);
+    UserElements = ExAllocatePoolWithTag(PagedPool, Info->ElementCount * sizeof(*UserElements), AFD_TAG_TRANSMIT);
     if (!UserElements)
     {
         AfdReleaseTransmitPackets(Context);
-        ExFreePoolWithTag(Context, TAG_AFD_TRANSMIT);
-        Irp->IoStatus.Status = STATUS_INSUFFICIENT_RESOURCES;
-        Irp->IoStatus.Information = 0;
-        IoCompleteRequest(Irp, IO_NO_INCREMENT);
-        return STATUS_INSUFFICIENT_RESOURCES;
+        ExFreePoolWithTag(Context, AFD_TAG_TRANSMIT);
+        return AfdComplete(Irp, STATUS_INSUFFICIENT_RESOURCES, 0);
     }
 
     Status = STATUS_SUCCESS;
@@ -964,16 +926,13 @@ AfdTransmitPackets(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION Irp
         }
     }
 
-    ExFreePoolWithTag(UserElements, TAG_AFD_TRANSMIT);
+    ExFreePoolWithTag(UserElements, AFD_TAG_TRANSMIT);
 
     if (!NT_SUCCESS(Status))
     {
         AfdReleaseTransmitPackets(Context);
-        ExFreePoolWithTag(Context, TAG_AFD_TRANSMIT);
-        Irp->IoStatus.Status = Status;
-        Irp->IoStatus.Information = 0;
-        IoCompleteRequest(Irp, IO_NO_INCREMENT);
-        return Status;
+        ExFreePoolWithTag(Context, AFD_TAG_TRANSMIT);
+        return AfdComplete(Irp, Status, 0);
     }
 
     KeInitializeSpinLock(&Context->Lock);
@@ -1006,9 +965,7 @@ AfdTransmitPackets(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION Irp
 
     AfdReleaseTransmitPackets(Context);
     AfdStopTransmitCancel(Context);
-    Irp->IoStatus.Status = Status;
-    Irp->IoStatus.Information = 0;
-    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    (void)AfdComplete(Irp, Status, 0);
     ObDereferenceObject(FileObject);
     AfdDereferenceTransmit(Context);
     return STATUS_PENDING;

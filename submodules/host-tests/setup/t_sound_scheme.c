@@ -43,7 +43,7 @@ static int IsShipped(const char *Name)
 {
     char Line[256];
 
-    snprintf(Line, sizeof(Line), "add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/%s DESTINATION reactos/media FOR all)", Name);
+    snprintf(Line, sizeof(Line), "add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/%s DESTINATION libernt/media FOR all)", Name);
     return strstr(Shipped, Line) != NULL;
 }
 

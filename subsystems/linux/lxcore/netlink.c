@@ -2900,12 +2900,13 @@ LxNlRecvmsg(
     PLX_IOVEC Vectors;
     ULONG64 Total;
     ULONG Copy, Length, Groups;
-    LONG64 Result;
+    LONG64 Result, Deadline;
 
     Result = LxSocketGatherIov(Header, KernelIov, &Vectors, &Total);
     if (Result != 0)
         return Result;
 
+    Deadline = LxSocketDeadline(Socket->RecvTimeout);
     for (;;)
     {
         KeWaitForSingleObject(&Socket->Lock, Executive, KernelMode, FALSE, NULL);
@@ -2927,17 +2928,7 @@ LxNlRecvmsg(
             LxFree(Vectors);
             return -LX_EAGAIN;
         }
-        if (Socket->RecvTimeout > 0)
-        {
-            LARGE_INTEGER Timeout;
-
-            Timeout.QuadPart = -Socket->RecvTimeout;
-            Result = LxWaitHead(&Socket->Poll, LxNlReady, Socket, &Timeout);
-        }
-        else
-        {
-            Result = LxWaitHead(&Socket->Poll, LxNlReady, Socket, NULL);
-        }
+        Result = LxSocketWaitHead(&Socket->Poll, LxNlReady, Socket, Deadline);
         if (Result != 0)
         {
             LxFree(Vectors);
@@ -3012,7 +3003,7 @@ LxNlSetsockopt(
                     return -LX_EINVAL;
                 Result = LxCopyFromUser(&Timeval, Call->Args[3], sizeof(Timeval));
                 if (Result == 0)
-                    Socket->RecvTimeout = LxSocketTimeout(&Timeval);
+                    Result = LxSocketTimeout(&Timeval, &Socket->RecvTimeout);
                 return Result;
             }
             case LX_SO_SNDTIMEO_OLD:

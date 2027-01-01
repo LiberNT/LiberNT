@@ -22,7 +22,11 @@
 #include <rometadataapi.h>
 
 extern HRESULT IMetaDataTables_create_from_file(const WCHAR *path, IMetaDataTables **iface);
+#ifdef __LIBERNT__
+extern HRESULT IMetaDataTables_create_from_data(const BYTE *data, ULONG data_size, BOOL copy, IMetaDataTables **iface);
+#else
 extern HRESULT IMetaDataTables_create_from_data(const BYTE *data, ULONG data_size, IMetaDataTables **iface);
+#endif
 
 typedef struct assembly assembly_t;
 struct metadata_table_info
@@ -109,7 +113,11 @@ enum table
 #define RID_MAX 0xffffff
 
 extern HRESULT assembly_open_from_file(const WCHAR *path, assembly_t **out);
+#ifdef __LIBERNT__
+extern HRESULT assembly_open_from_data(const BYTE *data, ULONG data_size, BOOL copy, assembly_t **out);
+#else
 extern HRESULT assembly_open_from_data(const BYTE *data, ULONG data_size, assembly_t **out);
+#endif
 extern void assembly_free(assembly_t *assembly);
 extern HRESULT assembly_get_table(const assembly_t *assembly, ULONG table_idx, struct metadata_table_info *info);
 extern HRESULT assembly_get_column(const assembly_t *assembly, ULONG table_idx, ULONG column_idx, struct metadata_column_info *info);

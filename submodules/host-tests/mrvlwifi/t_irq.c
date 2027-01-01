@@ -4,340 +4,166 @@
  * PURPOSE:     Marvell miniport card interrupt: callback, drain before acknowledge, enable and teardown order
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
-#include <stddef.h>
 
-#include "t_pre.h"
+#include "card.h"
 
-#define NTAPI
-#define NT_SUCCESS(s) ((NTSTATUS)(s) >= 0)
-#define DPRINT(...) ((void)0)
-#define DPRINT1(...) ((void)0)
-#define UNREFERENCED_PARAMETER(x) ((void)(x))
-#define STATUS_IO_DEVICE_ERROR ((NTSTATUS)0xC0000185)
-#define NDIS_STATUS_SUCCESS ((NDIS_STATUS)0)
-#define NDIS_STATUS_FAILURE ((NDIS_STATUS)0xC0000001)
-#define NDIS_SEND_COMPLETE_FLAGS_DISPATCH_LEVEL 1
-#define PASSIVE_LEVEL 0
-#define DISPATCH_LEVEL 2
-#define IO_NO_INCREMENT 0
-#define SDBUS_INTTYPE_DEVICE 0
-#define CONTAINING_RECORD(a, t, f) ((t *)((char *)(a) - offsetof(t, f)))
-typedef int NDIS_STATUS;
-typedef long long LONG64;
-typedef unsigned char KIRQL;
-typedef void *NDIS_HANDLE, *PDEVICE_OBJECT;
-typedef VOID (*PSDBUS_CALLBACK_ROUTINE)(PVOID, ULONG);
-enum { Executive, KernelMode };
+static ULONG PendingInDrain;
 
-typedef struct _LIST_ENTRY { struct _LIST_ENTRY *Flink, *Blink; } LIST_ENTRY, *PLIST_ENTRY;
-static void InitializeListHead(PLIST_ENTRY H) { H->Flink = H->Blink = H; }
-static int IsListEmpty(PLIST_ENTRY H) { return H->Flink == H; }
-static void InsertTailList(PLIST_ENTRY H, PLIST_ENTRY E) { E->Blink = H->Blink; E->Flink = H; H->Blink->Flink = E; H->Blink = E; }
-static PLIST_ENTRY RemoveHeadList(PLIST_ENTRY H) { PLIST_ENTRY E = H->Flink; H->Flink = E->Flink; E->Flink->Blink = H; return E; }
-
-typedef struct _NET_BUFFER { struct _NET_BUFFER *Next; } NET_BUFFER, *PNET_BUFFER;
-typedef struct _NET_BUFFER_LIST
+static VOID InterruptInDrain(VOID)
 {
-    struct _NET_BUFFER_LIST *Next;
-    PNET_BUFFER FirstNb;
-    PVOID MiniportReserved[2];
-    NDIS_STATUS Status;
-} NET_BUFFER_LIST, *PNET_BUFFER_LIST;
-#define NET_BUFFER_LIST_NEXT_NBL(n) ((n)->Next)
-#define NET_BUFFER_LIST_FIRST_NB(n) ((n)->FirstNb)
-#define NET_BUFFER_LIST_STATUS(n) ((n)->Status)
-#define NET_BUFFER_NEXT_NB(b) ((b)->Next)
-#define MRVL_NBL_LINK(_Nbl) ((PLIST_ENTRY)&(_Nbl)->MiniportReserved[0])
-
-typedef struct { int Held; } KSPIN_LOCK, KMUTEX;
-typedef struct { int Signaled; } KEVENT;
-
-#include "fwdl.h"
-#include "port.h"
-#include "ps.h"
-#include "mrvlwifi_irq_defs.h"
-
-typedef struct _MRVL_SDIO
-{
-    BOOLEAN InterruptRegistered;
-} MRVL_SDIO, *PMRVL_SDIO;
-
-typedef struct _MRVL_ADAPTER
-{
-    NDIS_HANDLE MiniportAdapterHandle;
-    PDEVICE_OBJECT Pdo;
-    MRVL_SDIO Sdio;
-    KMUTEX CmdLock;
-    KSPIN_LOCK TxLock;
-    LIST_ENTRY TxQueue;
-    KEVENT ServiceWake;
-    volatile LONG CardInterruptPending;
-    LONG Halting;
-    NTSTATUS LastIoStatus;
-    LONG64 TxOkCount;
-    LONG64 TxErrCount;
-    struct { ULONG Buffered; } Reorder;
-    volatile LONG ReorderPending;
-    volatile LONG PsState;
-} MRVL_ADAPTER, *PMRVL_ADAPTER;
-
-/* Every card and bus operation appends one letter, so each test checks the order the driver used. */
-static char Trace[64];
-static ULONG TraceLength;
-static NTSTATUS DrainStatus, RegisterStatus, FunctionStatus, MaskStatus;
-static BOOLEAN FunctionInterrupt;
-static UCHAR HostIntMask;
-static ULONG Acks, Completions;
-static PMRVL_ADAPTER InterruptDuringDrain;
-static PSDBUS_CALLBACK_ROUTINE RegisteredRoutine;
-static PVOID RegisteredContext;
-
-static void Note(char C) { if (TraceLength + 1 < sizeof(Trace)) { Trace[TraceLength++] = C; Trace[TraceLength] = 0; } }
-
-static KIRQL CurrentIrql = PASSIVE_LEVEL;
-static KIRQL KeGetCurrentIrql(void) { return CurrentIrql; }
-static void KeAcquireSpinLock(KSPIN_LOCK *L, KIRQL *Old) { CHECK(L->Held == 0); L->Held = 1; *Old = PASSIVE_LEVEL; }
-static void KeReleaseSpinLock(KSPIN_LOCK *L, KIRQL Old) { (void)Old; CHECK(L->Held == 1); L->Held = 0; }
-static NTSTATUS KeWaitForSingleObject(KMUTEX *M, int R, int Mode, BOOLEAN A, PVOID T)
-{
-    (void)R; (void)Mode; (void)A; (void)T;
-    CHECK(M->Held == 0);
-    M->Held = 1;
-    return STATUS_SUCCESS;
-}
-static LONG KeReleaseMutex(KMUTEX *M, BOOLEAN Wait) { (void)Wait; CHECK(M->Held == 1); M->Held = 0; return 0; }
-static LONG KeSetEvent(KEVENT *E, int Increment, BOOLEAN Wait) { (void)Increment; (void)Wait; E->Signaled = 1; return 0; }
-#define InterlockedExchange(p, v) __atomic_exchange_n((p), (v), __ATOMIC_SEQ_CST)
-#define InterlockedIncrement64(p) __atomic_add_fetch((p), 1, __ATOMIC_SEQ_CST)
-
-static void NdisMSendNetBufferListsComplete(NDIS_HANDLE H, PNET_BUFFER_LIST Nbl, ULONG Flags)
-{
-    (void)H; (void)Nbl; (void)Flags;
-    Completions++;
+    Card.OnRegsRead = NULL;
+    CardInterrupt();
+    PendingInDrain = Adapter.CardInterruptPending;
 }
 
-static VOID MrvlIoWake(PMRVL_ADAPTER A) { KeSetEvent(&A->ServiceWake, IO_NO_INCREMENT, FALSE); }
-static ULONGLONG KeQueryInterruptTime(void) { return 0; }
-static VOID MrvlReorderExpire(PVOID R, ULONGLONG Now) { (void)R; (void)Now; CHECK(0); }
-static VOID MrvlIoReorderUpdated(PMRVL_ADAPTER A) { (void)A; CHECK(0); }
-static VOID MrvlPsInterrupted(PMRVL_ADAPTER A) { (void)A; }
-static BOOLEAN MrvlPsCardAwake(PMRVL_ADAPTER A) { (void)A; return TRUE; }
-static NTSTATUS MrvlPsServiceLocked(PMRVL_ADAPTER A, BOOLEAN SendPending, ULONGLONG Now) { (void)A; (void)SendPending; (void)Now; return STATUS_SUCCESS; }
-static VOID MrvlIoIndicateRx(PMRVL_ADAPTER A) { (void)A; Note('i'); }
-static VOID MrvlIoProcessEvents(PMRVL_ADAPTER A) { (void)A; Note('e'); }
-static NDIS_STATUS MrvlIoSendOne(PMRVL_ADAPTER A, PNET_BUFFER Nb) { (void)A; (void)Nb; Note('s'); return NDIS_STATUS_SUCCESS; }
-static VOID MrvlIoCardInterrupt(PVOID Context, ULONG InterruptType);
-static void Fire(PMRVL_ADAPTER A) { CurrentIrql = DISPATCH_LEVEL; MrvlIoCardInterrupt(A, SDBUS_INTTYPE_DEVICE); CurrentIrql = PASSIVE_LEVEL; }
-static NTSTATUS MrvlIoDrain(PMRVL_ADAPTER A, PBOOLEAN Got)
+static VOID Register(VOID)
 {
-    CHECK(A->CmdLock.Held == 1);
-    *Got = FALSE;
-    Note('d');
-    if (InterruptDuringDrain != NULL)
-    {
-        Fire(InterruptDuringDrain);
-    }
-    return DrainStatus;
+    HOST_CHECK(MrvlChipEnableInterrupts(&Adapter) == STATUS_SUCCESS);
+    CardClearTrace();
 }
 
-static VOID MrvlSdioAcknowledgeInterrupt(PMRVL_SDIO Sdio)
+static VOID OfferFrame(VOID)
 {
-    CHECK(Sdio->InterruptRegistered);
-    Note('a');
-    Acks++;
-}
-static NTSTATUS MrvlSdioEnableInterrupt(PMRVL_SDIO Sdio, PDEVICE_OBJECT Pdo, PSDBUS_CALLBACK_ROUTINE Routine, PVOID Context)
-{
-    (void)Pdo;
-    Note('r');
-    if (!NT_SUCCESS(RegisterStatus))
-        return RegisterStatus;
-    Sdio->InterruptRegistered = TRUE;
-    RegisteredRoutine = Routine;
-    RegisteredContext = Context;
-    return STATUS_SUCCESS;
-}
-static VOID MrvlSdioDisableInterrupt(PMRVL_SDIO Sdio)
-{
-    CHECK(Sdio->InterruptRegistered);
-    Note('u');
-    Sdio->InterruptRegistered = FALSE;
-    RegisteredRoutine = NULL;
-    RegisteredContext = NULL;
-}
-static NTSTATUS MrvlSdioSetFunctionInterrupt(PMRVL_SDIO Sdio, BOOLEAN Enable)
-{
-    CHECK(Sdio->InterruptRegistered);
-    Note(Enable ? 'F' : 'f');
-    if (Enable && !NT_SUCCESS(FunctionStatus))
-        return FunctionStatus;
-    FunctionInterrupt = Enable;
-    return STATUS_SUCCESS;
-}
-static NTSTATUS StubWriteReg(PVOID Context, ULONG Register, UCHAR Value)
-{
-    (void)Context;
-    CHECK(Register == MRVL_REG_HOST_INT_MASK);
-    Note(Value != 0 ? 'M' : 'm');
-    if (!NT_SUCCESS(MaskStatus))
-        return MaskStatus;
-    HostIntMask = Value;
-    return STATUS_SUCCESS;
-}
-static const MRVL_SDIO_OPS MrvlSdioOps = { NULL, StubWriteReg, NULL, NULL };
+    UCHAR Body[64], Packet[96];
+    ULONG Length;
 
-#include "mrvlwifi_irq_io.h"
-#include "mrvlwifi_irq_chip.h"
-
-static MRVL_ADAPTER Adapter;
-
-static void Reset(void)
-{
-    memset(&Adapter, 0, sizeof(Adapter));
-    InitializeListHead(&Adapter.TxQueue);
-    Trace[0] = 0;
-    TraceLength = 0;
-    DrainStatus = RegisterStatus = FunctionStatus = MaskStatus = STATUS_SUCCESS;
-    FunctionInterrupt = FALSE;
-    HostIntMask = 0;
-    Acks = Completions = 0;
-    InterruptDuringDrain = NULL;
-    RegisteredRoutine = NULL;
-    RegisteredContext = NULL;
+    CardAddSubframe(Body, 0, CardStation, CardPeer, 50, 0x77, FALSE);
+    Length = CardMakeData(Packet, 0, Body, sizeof(Body));
+    CardOffer(1, MRVL_SDIO_TYPE_DATA, Packet + MRVL_SDIO_HDR_LEN, Length - MRVL_SDIO_HDR_LEN, Length);
 }
 
 /* The bus calls back at DISPATCH_LEVEL: the callback only records the interrupt and wakes the service thread. */
-static void TestCallback(void)
+static VOID TestCallback(VOID)
 {
-    Reset();
-    Fire(&Adapter);
-    CHECK(Adapter.CardInterruptPending == 1);
-    CHECK(Adapter.ServiceWake.Signaled == 1);
-    CHECK(TraceLength == 0);
+    CardReset();
+    CardInterrupt();
+    HOST_CHECK(Adapter.CardInterruptPending == 1);
+    HOST_CHECK(KeReadStateEvent(&Adapter.ServiceWake) == 1);
+    HOST_CHECK(Card.TraceLength == 0);
 }
 
 /* The service thread reads the card (which clears its interrupt status) before it acknowledges, so the bus unmasks
- * the card interrupt only once the card no longer asserts it for the work just done. */
-static void TestDrainThenAcknowledge(void)
+ * the card interrupt only once the card no longer asserts it for the work just done. Frames go up after that. */
+static VOID TestDrainThenAcknowledge(VOID)
 {
-    Reset();
-    Adapter.Sdio.InterruptRegistered = TRUE;
-    Fire(&Adapter);
+    CardReset();
+    Register();
+    OfferFrame();
+    CardInterrupt();
     MrvlIoServiceOnce(&Adapter);
-    CHECK(strcmp(Trace, "daie") == 0);
-    CHECK(Acks == 1);
-    CHECK(Adapter.CardInterruptPending == 0);
-    CHECK(Adapter.CmdLock.Held == 0);
+    HOST_CHECK_MSG(strcmp(Card.Trace, "dpai") == 0, "%s", Card.Trace);
+    HOST_CHECK(Card.Acks == 1);
+    HOST_CHECK(Card.IndicatedCount == 1);
+    HOST_CHECK(Adapter.CardInterruptPending == 0);
+    HOST_CHECK(KeReadStateMutex(&Adapter.CmdLock) == 1);
+    CardReleaseRx();
 }
 
 /* A wake for a send, with no card interrupt, acknowledges nothing. */
-static void TestNoInterruptNoAcknowledge(void)
+static VOID TestNoInterruptNoAcknowledge(VOID)
 {
-    NET_BUFFER Nb = { NULL };
-    NET_BUFFER_LIST Nbl;
+    CARD_SEND Send;
 
-    Reset();
-    Adapter.Sdio.InterruptRegistered = TRUE;
-    memset(&Nbl, 0, sizeof(Nbl));
-    Nbl.FirstNb = &Nb;
-    InsertTailList(&Adapter.TxQueue, MRVL_NBL_LINK(&Nbl));
+    CardReset();
+    Register();
+    CardInitSend(&Send);
+    MrvlIoQueueSend(&Adapter, &Send.Nbl, 0);
+    HOST_CHECK(KeReadStateEvent(&Adapter.ServiceWake) == 1);
     MrvlIoServiceOnce(&Adapter);
-    CHECK(strcmp(Trace, "dsie") == 0);
-    CHECK(Acks == 0);
-    CHECK(Completions == 1);
+    HOST_CHECK_MSG(strcmp(Card.Trace, "ddwc") == 0, "%s", Card.Trace);
+    HOST_CHECK(Card.Acks == 0);
+    HOST_CHECK(Card.SendsCompleted == 1 && Card.LastSendStatus == NDIS_STATUS_SUCCESS);
+    CardReleaseRx();
 }
 
 /* A failed read of the card still acknowledges: otherwise the bus keeps the card interrupt masked for good. */
-static void TestAcknowledgeAfterFailedDrain(void)
+static VOID TestAcknowledgeAfterFailedDrain(VOID)
 {
-    Reset();
-    Adapter.Sdio.InterruptRegistered = TRUE;
-    DrainStatus = STATUS_IO_DEVICE_ERROR;
-    Fire(&Adapter);
+    CardReset();
+    Register();
+    Card.RegsStatus = STATUS_IO_DEVICE_ERROR;
+    CardInterrupt();
     MrvlIoServiceOnce(&Adapter);
-    CHECK(Acks == 1);
-    CHECK(Trace[0] == 'd');
-    CHECK(Trace[1] == 'a');
-    CHECK(Adapter.LastIoStatus == STATUS_IO_DEVICE_ERROR);
+    HOST_CHECK(Card.Acks == 1);
+    HOST_CHECK_MSG(strcmp(Card.Trace, "da") == 0, "%s", Card.Trace);
+    HOST_CHECK(Adapter.LastIoStatus == STATUS_IO_DEVICE_ERROR);
 }
 
 /* An interrupt that arrives while the card is being read stays pending for the next pass: it is not lost. */
-static void TestInterruptDuringDrain(void)
+static VOID TestInterruptDuringDrain(VOID)
 {
-    Reset();
-    Adapter.Sdio.InterruptRegistered = TRUE;
-    Fire(&Adapter);
-    Adapter.ServiceWake.Signaled = 0;
-    InterruptDuringDrain = &Adapter;
+    CardReset();
+    Register();
+    CardInterrupt();
+    KeClearEvent(&Adapter.ServiceWake);
+    PendingInDrain = 0;
+    Card.OnRegsRead = InterruptInDrain;
     MrvlIoServiceOnce(&Adapter);
-    CHECK(Acks == 1);
-    CHECK(Adapter.CardInterruptPending == 1);
-    CHECK(Adapter.ServiceWake.Signaled == 1);
-    InterruptDuringDrain = NULL;
+    HOST_CHECK(PendingInDrain == 1);
+    HOST_CHECK(Card.Acks == 1);
+    HOST_CHECK(Adapter.CardInterruptPending == 1);
+    HOST_CHECK(KeReadStateEvent(&Adapter.ServiceWake) == 1);
     MrvlIoServiceOnce(&Adapter);
-    CHECK(Acks == 2);
-    CHECK(Adapter.CardInterruptPending == 0);
+    HOST_CHECK(Card.Acks == 2);
+    HOST_CHECK(Adapter.CardInterruptPending == 0);
 }
 
 /* The callback is registered before the card may raise its interrupt, the function interrupt is enabled on the card
  * (SDP_FUNCTION_INT_ENABLE), and the card raises it for upload and download. */
-static void TestEnable(void)
+static VOID TestEnable(VOID)
 {
-    Reset();
-    CHECK(MrvlChipEnableInterrupts(&Adapter) == STATUS_SUCCESS);
-    CHECK(strcmp(Trace, "rFM") == 0);
-    CHECK(FunctionInterrupt);
-    CHECK(HostIntMask == (MRVL_INT_UP_LD | MRVL_INT_DN_LD));
-    CHECK(Adapter.Sdio.InterruptRegistered);
-    CHECK(RegisteredRoutine == MrvlIoCardInterrupt);
-    CHECK(RegisteredContext == &Adapter);
+    CardReset();
+    HOST_CHECK(MrvlChipEnableInterrupts(&Adapter) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(strcmp(Card.Trace, "rFM") == 0, "%s", Card.Trace);
+    HOST_CHECK(Card.FunctionInterrupt);
+    HOST_CHECK(Card.HostIntMask == (MRVL_INT_UP_LD | MRVL_INT_DN_LD));
+    HOST_CHECK(Adapter.Sdio.InterruptRegistered);
+    HOST_CHECK(Card.Callback == MrvlIoCardInterrupt);
+    HOST_CHECK(Card.CallbackContext == &Adapter);
 
     /* The bus refuses the callback: bring-up fails, the card is never unmasked. */
-    Reset();
-    RegisterStatus = STATUS_NOT_SUPPORTED;
-    CHECK(MrvlChipEnableInterrupts(&Adapter) == STATUS_NOT_SUPPORTED);
-    CHECK(strcmp(Trace, "r") == 0);
-    CHECK(HostIntMask == 0);
-    CHECK(!Adapter.Sdio.InterruptRegistered);
+    CardReset();
+    Card.CallbackStatus = STATUS_NOT_SUPPORTED;
+    HOST_CHECK(MrvlChipEnableInterrupts(&Adapter) == STATUS_NOT_SUPPORTED);
+    HOST_CHECK_MSG(strcmp(Card.Trace, "r") == 0, "%s", Card.Trace);
+    HOST_CHECK(Card.HostIntMask == 0);
+    HOST_CHECK(!Adapter.Sdio.InterruptRegistered);
 
     /* The bus cannot enable the function interrupt: the callback is taken back, the card is never unmasked. */
-    Reset();
-    FunctionStatus = STATUS_IO_DEVICE_ERROR;
-    CHECK(MrvlChipEnableInterrupts(&Adapter) == STATUS_IO_DEVICE_ERROR);
-    CHECK(strcmp(Trace, "rFu") == 0);
-    CHECK(HostIntMask == 0);
-    CHECK(!FunctionInterrupt);
-    CHECK(!Adapter.Sdio.InterruptRegistered);
+    CardReset();
+    Card.FunctionStatus = STATUS_IO_DEVICE_ERROR;
+    HOST_CHECK(MrvlChipEnableInterrupts(&Adapter) == STATUS_IO_DEVICE_ERROR);
+    HOST_CHECK_MSG(strcmp(Card.Trace, "rFu") == 0, "%s", Card.Trace);
+    HOST_CHECK(Card.HostIntMask == 0);
+    HOST_CHECK(!Card.FunctionInterrupt);
+    HOST_CHECK(!Adapter.Sdio.InterruptRegistered && Card.Callback == NULL);
 
     /* The card mask write fails: the callback is taken back. */
-    Reset();
-    MaskStatus = STATUS_IO_DEVICE_ERROR;
-    CHECK(MrvlChipEnableInterrupts(&Adapter) == STATUS_IO_DEVICE_ERROR);
-    CHECK(strcmp(Trace, "rFMmfu") == 0);
-    CHECK(!FunctionInterrupt);
-    CHECK(!Adapter.Sdio.InterruptRegistered);
+    CardReset();
+    Card.MaskStatus = STATUS_IO_DEVICE_ERROR;
+    HOST_CHECK(MrvlChipEnableInterrupts(&Adapter) == STATUS_IO_DEVICE_ERROR);
+    HOST_CHECK_MSG(strcmp(Card.Trace, "rFMmfu") == 0, "%s", Card.Trace);
+    HOST_CHECK(!Card.FunctionInterrupt);
+    HOST_CHECK(!Adapter.Sdio.InterruptRegistered && Card.Callback == NULL);
 }
 
-/* Teardown masks the card first, disables the function interrupt, then takes the callback back; a pending interrupt is dropped; a second teardown or
- * one without a callback touches nothing. */
-static void TestDisable(void)
+/* Teardown masks the card first, disables the function interrupt, then takes the callback back; a pending interrupt is
+ * dropped; a second teardown or one without a callback touches nothing. */
+static VOID TestDisable(VOID)
 {
-    Reset();
-    CHECK(MrvlChipEnableInterrupts(&Adapter) == STATUS_SUCCESS);
-    Fire(&Adapter);
-    Trace[0] = 0;
-    TraceLength = 0;
+    CardReset();
+    Register();
+    CardInterrupt();
     MrvlChipDisableInterrupts(&Adapter);
-    CHECK(strcmp(Trace, "mfu") == 0);
-    CHECK(!FunctionInterrupt);
-    CHECK(HostIntMask == 0);
-    CHECK(!Adapter.Sdio.InterruptRegistered);
-    CHECK(Adapter.CardInterruptPending == 0);
+    HOST_CHECK_MSG(strcmp(Card.Trace, "mfu") == 0, "%s", Card.Trace);
+    HOST_CHECK(!Card.FunctionInterrupt);
+    HOST_CHECK(Card.HostIntMask == 0);
+    HOST_CHECK(!Adapter.Sdio.InterruptRegistered);
+    HOST_CHECK(Adapter.CardInterruptPending == 0);
 
-    Trace[0] = 0;
-    TraceLength = 0;
+    CardClearTrace();
     MrvlChipDisableInterrupts(&Adapter);
-    CHECK(TraceLength == 0);
+    HOST_CHECK(Card.TraceLength == 0);
 }
 
 int main(void)
@@ -349,6 +175,5 @@ int main(void)
     TestInterruptDuringDrain();
     TestEnable();
     TestDisable();
-    printf("mrvlwifi.irq: %d checks, %d failures\n", Checks, Failures);
-    return Failures != 0;
+    return HOST_CHECK_DONE();
 }

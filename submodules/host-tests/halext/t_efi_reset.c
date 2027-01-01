@@ -5,30 +5,8 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdio.h>
-#include <stdint.h>
-typedef unsigned char BOOLEAN;
-typedef unsigned long ULONG;
-typedef uintptr_t ULONG_PTR, *PULONG_PTR;
-typedef long LONG;
-typedef void *PVOID;
-typedef void VOID;
-typedef struct { int Unused; } KGUARDED_MUTEX, KSPIN_LOCK;
-#define NTAPI
-#define _In_
-#define _In_reads_(n)
-#define _Out_
-#define TRUE 1
-#define FALSE 0
-#define CHECK(x) do { if (!(x)) { printf("FAIL line %d: %s\n", __LINE__, #x); Failures++; } } while (0)
-#define ASSERT(x) CHECK(x)
-#define DPRINT1(...) ((void)0)
-#define ReadAcquire(p) (*(volatile LONG *)(p))
-#define InterlockedExchange(p, v) __atomic_exchange_n((p), (v), __ATOMIC_SEQ_CST)
-
-static int Failures;
-#include "efi_reset_types.h"
-#include "efi_reset_defines.h"
+#include "hal/arch/common/generic/efi.c"
+#include <hostrt.h>
 
 /* EFI_RESET_TYPE, UEFI 2.10 section 8.5.1 */
 _Static_assert(HALP_EFI_RESET_COLD == 0, "EfiResetCold");
@@ -39,11 +17,7 @@ static PVOID SeenService;
 static ULONG Calls;
 static BOOLEAN Faults;
 
-static BOOLEAN NTAPI HalpArchCallEfiRuntime(PVOID Service, const ULONG_PTR *Arguments, PULONG_PTR Status);
-
-#include "efi_reset_code.h"
-
-static BOOLEAN NTAPI HalpArchCallEfiRuntime(PVOID Service, const ULONG_PTR *Arguments, PULONG_PTR Status)
+BOOLEAN NTAPI HalpArchCallEfiRuntime(PVOID Service, const ULONG_PTR *Arguments, PULONG_PTR Status)
 {
     ULONG Index;
 
@@ -65,37 +39,35 @@ int main(void)
     ULONG_PTR Status;
 
     HalpEfiResetSystem(HALP_EFI_RESET_SHUTDOWN);
-    CHECK(Calls == 0);
+    HOST_CHECK(Calls == 0);
 
     HalpEfiRuntimeServices.ResetSystem = (ULONG_PTR)&ResetService;
     HalpEfiResetSystem(HALP_EFI_RESET_SHUTDOWN);
-    CHECK(Calls == 1);
-    CHECK(SeenService == &ResetService);
-    CHECK(Seen[0] == HALP_EFI_RESET_SHUTDOWN);
-    CHECK(Seen[1] == HALP_EFI_SUCCESS);
-    CHECK(Seen[2] == 0);
-    CHECK(Seen[3] == 0);
+    HOST_CHECK(Calls == 1);
+    HOST_CHECK(SeenService == &ResetService);
+    HOST_CHECK(Seen[0] == HALP_EFI_RESET_SHUTDOWN);
+    HOST_CHECK(Seen[1] == HALP_EFI_SUCCESS);
+    HOST_CHECK(Seen[2] == 0);
+    HOST_CHECK(Seen[3] == 0);
 
     HalpEfiResetSystem(HALP_EFI_RESET_COLD);
-    CHECK(Calls == 2);
-    CHECK(Seen[0] == HALP_EFI_RESET_COLD);
-    CHECK(Seen[1] == HALP_EFI_SUCCESS);
+    HOST_CHECK(Calls == 2);
+    HOST_CHECK(Seen[0] == HALP_EFI_RESET_COLD);
+    HOST_CHECK(Seen[1] == HALP_EFI_SUCCESS);
 
     /* The Surface RT GetTime aborts on the RTC's physical address and turns the other runtime services off */
     Faults = TRUE;
-    CHECK(!HalpEfiCall(&OtherService, Seen, &Status));
-    CHECK(Calls == 3);
-    CHECK(HalpEfiRuntimeFaulted == 1);
-    CHECK(!HalpEfiCall(&OtherService, Seen, &Status));
-    CHECK(Calls == 3);
+    HOST_CHECK(!HalpEfiCall(&OtherService, Seen, &Status));
+    HOST_CHECK(Calls == 3);
+    HOST_CHECK(HalpEfiRuntimeFaulted == 1);
+    HOST_CHECK(!HalpEfiCall(&OtherService, Seen, &Status));
+    HOST_CHECK(Calls == 3);
 
     HalpEfiResetSystem(HALP_EFI_RESET_SHUTDOWN);
-    CHECK(Calls == 4);
-    CHECK(SeenService == &ResetService);
-    CHECK(Seen[0] == HALP_EFI_RESET_SHUTDOWN);
-    CHECK(HalpEfiRuntimeFaulted == 1);
+    HOST_CHECK(Calls == 4);
+    HOST_CHECK(SeenService == &ResetService);
+    HOST_CHECK(Seen[0] == HALP_EFI_RESET_SHUTDOWN);
+    HOST_CHECK(HalpEfiRuntimeFaulted == 1);
 
-    if (!Failures)
-        printf("efi reset: ResetSystem gets the reset type and EFI_SUCCESS, even once runtime services faulted\n");
-    return Failures != 0;
+    return HOST_CHECK_DONE();
 }

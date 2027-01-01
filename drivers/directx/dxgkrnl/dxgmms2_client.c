@@ -423,7 +423,8 @@ NTSTATUS DxgkpMms2QueryVidMmInterface(_In_ DXGMMS2_ADAPTER_HANDLE Mms2Adapter, _
         Buffer.Interface.Start == NULL || Buffer.Interface.Stop == NULL || Buffer.Interface.SetSegment == NULL ||
         Buffer.Interface.ReservePlacement == NULL || Buffer.Interface.ReleasePlacement == NULL ||
         Buffer.Interface.SetPlacementState == NULL || Buffer.Interface.QuerySegmentStatus == NULL ||
-        Buffer.Interface.FindEvictionCandidate == NULL || Buffer.Interface.ReleaseAllPlacements == NULL)
+        Buffer.Interface.FindEvictionCandidate == NULL || Buffer.Interface.ReleaseAllPlacements == NULL ||
+        Buffer.Interface.HoldPlacement == NULL || Buffer.Interface.ReleaseHeldPlacements == NULL)
         return STATUS_REVISION_MISMATCH;
     *VidMmInterface = Buffer.Interface;
     return STATUS_SUCCESS;

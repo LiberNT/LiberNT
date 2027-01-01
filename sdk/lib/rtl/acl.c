@@ -1,472 +1,560 @@
 /*
- * COPYRIGHT:       See COPYING in the top level directory
- * PROJECT:         ReactOS system libraries
- * PURPOSE:         Security manager
- * FILE:            lib/rtl/acl.c
- * PROGRAMER:       David Welch <welch@cwcom.net>
+ * PROJECT:     LiberNT Runtime Library
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Access control lists
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-/* INCLUDES *****************************************************************/
-
 #include <rtl.h>
-#include <../../ntos/include/internal/se.h>
+
 #define NDEBUG
 #include <debug.h>
 
-/* PRIVATE FUNCTIONS **********************************************************/
+#define RTLP_MAX_ACL_SIZE (MAXUSHORT & ~(sizeof(ULONG) - 1))
+#define RTLP_ALLOWED_ACE_FLAGS (VALID_INHERIT_FLAGS | 0x20)
+#define RTLP_AUDIT_ACE_FLAGS (VALID_INHERIT_FLAGS | SUCCESSFUL_ACCESS_ACE_FLAG | FAILED_ACCESS_ACE_FLAG)
+#define RTLP_COMPOUND_IMPERSONATION 1
+#define RTLP_ATTRIBUTE_FQBN 4
+#define RTLP_ATTRIBUTE_VALID_FLAGS 0xFFFF003F
 
-BOOLEAN
-NTAPI
-RtlFirstFreeAce(IN PACL Acl,
-                OUT PACE* FirstFreeAce)
+typedef struct _RTLP_COMPOUND_ACE
 {
-    PACE Current;
-    ULONG_PTR AclEnd;
-    ULONG i;
-    PAGED_CODE_RTL();
+    ACE_HEADER Header;
+    ACCESS_MASK Mask;
+    USHORT CompoundAceType;
+    USHORT Reserved;
+    ULONG SidStart;
+} RTLP_COMPOUND_ACE;
 
-    /* Assume failure */
-    *FirstFreeAce = NULL;
+typedef struct _RTLP_ACE_ATTRIBUTE
+{
+    ULONG Name;
+    USHORT ValueType;
+    USHORT Reserved;
+    ULONG Flags;
+    ULONG ValueCount;
+    ULONG Values[1];
+} RTLP_ACE_ATTRIBUTE;
 
-    /* Get the start and end pointers */
-    Current = (PACE)(Acl + 1);
-    AclEnd = (ULONG_PTR)Acl + Acl->AclSize;
+typedef struct _RTLP_ACE_CONDITION
+{
+    ULONG Signature;
+    ULONG Code;
+} RTLP_ACE_CONDITION;
 
-    /* Loop all the ACEs */
-    for (i = 0; i < Acl->AceCount; i++)
+C_ASSERT(sizeof(ACL) == 8);
+C_ASSERT(FIELD_OFFSET(ACCESS_ALLOWED_ACE, SidStart) == 8);
+C_ASSERT(FIELD_OFFSET(ACCESS_ALLOWED_OBJECT_ACE, ObjectType) == 12);
+C_ASSERT(FIELD_OFFSET(RTLP_COMPOUND_ACE, SidStart) == 12);
+C_ASSERT(FIELD_OFFSET(RTLP_ACE_ATTRIBUTE, Values) == 16);
+
+FORCEINLINE
+PUCHAR
+RtlpAclEnd(
+    _In_ PACL Acl)
+{
+    return (PUCHAR)Acl + Acl->AclSize;
+}
+
+FORCEINLINE
+BOOLEAN
+RtlpKnownAclRevision(
+    _In_ ULONG Revision)
+{
+    return Revision >= MIN_ACL_REVISION && Revision <= MAX_ACL_REVISION;
+}
+
+static
+BOOLEAN
+RtlpSidFits(
+    _In_ PVOID Sid,
+    _In_ PUCHAR End,
+    _In_ ULONG MinimumSize)
+{
+    PUCHAR Start = Sid;
+
+    return End >= Start &&
+           (SIZE_T)(End - Start) >= MinimumSize &&
+           RtlValidSid(Sid) &&
+           (SIZE_T)(End - Start) >= RtlLengthSid(Sid);
+}
+
+static
+BOOLEAN
+RtlpStringEndsInside(
+    _In_ const UCHAR *Base,
+    _In_ ULONG Size,
+    _In_ ULONG Offset)
+{
+    for (; Offset <= Size - sizeof(WCHAR); Offset += sizeof(WCHAR))
     {
-        /* If any is beyond the DACL, bail out, otherwise keep going */
-        if ((ULONG_PTR)Current >= AclEnd) return FALSE;
-        Current = (PACE)((ULONG_PTR)Current + Current->Header.AceSize);
+        if (*(const WCHAR UNALIGNED *)(Base + Offset) == UNICODE_NULL)
+            return TRUE;
     }
+    return FALSE;
+}
 
-    /* If the last spot is empty and still valid, return it */
-    if ((ULONG_PTR)Current <= AclEnd) *FirstFreeAce = Current;
+static
+BOOLEAN
+RtlpValidAttributeValue(
+    _In_ const UCHAR *Base,
+    _In_ ULONG Size,
+    _In_ USHORT Type,
+    _In_ ULONG Offset)
+{
+    ULONG Left, Length;
+
+    if (Offset >= Size)
+        return FALSE;
+    Left = Size - Offset;
+
+    switch (Type)
+    {
+        case CLAIM_SECURITY_ATTRIBUTE_TYPE_INT64:
+        case CLAIM_SECURITY_ATTRIBUTE_TYPE_UINT64:
+            return Left >= sizeof(ULONGLONG);
+
+        case CLAIM_SECURITY_ATTRIBUTE_TYPE_BOOLEAN:
+            return Left >= sizeof(ULONGLONG) && *(const ULONGLONG UNALIGNED *)(Base + Offset) <= 1;
+
+        case CLAIM_SECURITY_ATTRIBUTE_TYPE_STRING:
+            return RtlpStringEndsInside(Base, Size, Offset);
+
+        case CLAIM_SECURITY_ATTRIBUTE_TYPE_SID:
+        case CLAIM_SECURITY_ATTRIBUTE_TYPE_OCTET_STRING:
+            if (Left < sizeof(ULONG))
+                return FALSE;
+            Length = *(const ULONG UNALIGNED *)(Base + Offset);
+            if (Length == 0 && Type == CLAIM_SECURITY_ATTRIBUTE_TYPE_SID)
+                return FALSE;
+            return Length <= Left - sizeof(ULONG);
+
+        default:
+            return FALSE;
+    }
+}
+
+static
+BOOLEAN
+RtlpValidAceAttribute(
+    _In_ const RTLP_ACE_ATTRIBUTE UNALIGNED *Attribute,
+    _In_ ULONG Size)
+{
+    const UCHAR *Base = (const UCHAR *)Attribute;
+    ULONG Index, Count;
+
+    if (Size < sizeof(*Attribute) || Attribute->Reserved != 0 || (Attribute->Flags & ~RTLP_ATTRIBUTE_VALID_FLAGS) != 0)
+        return FALSE;
+
+    Count = Attribute->ValueCount;
+    if (Count == 0 || Count > (Size - FIELD_OFFSET(RTLP_ACE_ATTRIBUTE, Values)) / sizeof(ULONG))
+        return FALSE;
+
+    if (Attribute->Name > Size - 2 * sizeof(WCHAR) || !RtlpStringEndsInside(Base, Size, Attribute->Name))
+        return FALSE;
+
+    for (Index = 0; Index < Count; Index++)
+    {
+        if (!RtlpValidAttributeValue(Base, Size, Attribute->ValueType, Attribute->Values[Index]))
+            return FALSE;
+    }
     return TRUE;
 }
 
-VOID
-NTAPI
-RtlpAddData(IN PVOID AceList,
-            IN ULONG AceListLength,
-            IN PVOID Ace,
-            IN ULONG Offset)
+static
+BOOLEAN
+RtlpValidAce(
+    _In_ PACL Acl,
+    _In_ PACE_HEADER Ace)
 {
-    /* Shift the buffer down */
-    if (Offset > 0)
-    {
-        RtlCopyMemory((PVOID)((ULONG_PTR)Ace + AceListLength),
-                      Ace,
-                      Offset);
-    }
+    PUCHAR End = (PUCHAR)Ace + Ace->AceSize, Data;
+    PSID Sid = &((PACCESS_ALLOWED_ACE)Ace)->SidStart;
+    RTLP_COMPOUND_ACE *Compound;
+    ULONG ObjectFlags;
 
-    /* Copy the new data in */
-    if (AceListLength) RtlCopyMemory(Ace, AceList, AceListLength);
+    if (Ace->AceType > SYSTEM_ACCESS_FILTER_ACE_TYPE)
+        return TRUE;
+    if (Ace->AceSize % sizeof(ULONG) != 0 || Ace->AceSize < sizeof(ACCESS_ALLOWED_ACE))
+        return FALSE;
+
+    switch (Ace->AceType)
+    {
+        case ACCESS_ALLOWED_COMPOUND_ACE_TYPE:
+            Compound = (RTLP_COMPOUND_ACE *)Ace;
+            if (Acl->AclRevision < ACL_REVISION3 || Compound->CompoundAceType != RTLP_COMPOUND_IMPERSONATION ||
+                !RtlpSidFits(&Compound->SidStart, End, FIELD_OFFSET(SID, SubAuthority)))
+            {
+                return FALSE;
+            }
+            return RtlpSidFits((PUCHAR)&Compound->SidStart + RtlLengthSid(&Compound->SidStart), End, sizeof(SID));
+
+        case ACCESS_ALLOWED_OBJECT_ACE_TYPE:
+        case ACCESS_DENIED_OBJECT_ACE_TYPE:
+        case SYSTEM_AUDIT_OBJECT_ACE_TYPE:
+        case SYSTEM_ALARM_OBJECT_ACE_TYPE:
+        case ACCESS_ALLOWED_CALLBACK_OBJECT_ACE_TYPE:
+        case ACCESS_DENIED_CALLBACK_OBJECT_ACE_TYPE:
+        case SYSTEM_AUDIT_CALLBACK_OBJECT_ACE_TYPE:
+        case SYSTEM_ALARM_CALLBACK_OBJECT_ACE_TYPE:
+            if (Acl->AclRevision < ACL_REVISION4)
+                return FALSE;
+            ObjectFlags = ((PACCESS_ALLOWED_OBJECT_ACE)Ace)->Flags;
+            Data = (PUCHAR)&((PACCESS_ALLOWED_OBJECT_ACE)Ace)->ObjectType;
+            if (ObjectFlags & ACE_OBJECT_TYPE_PRESENT)
+                Data += sizeof(GUID);
+            if (ObjectFlags & ACE_INHERITED_OBJECT_TYPE_PRESENT)
+                Data += sizeof(GUID);
+            return RtlpSidFits(Data, End, sizeof(SID));
+
+        case SYSTEM_RESOURCE_ATTRIBUTE_ACE_TYPE:
+            if (!RtlpSidFits(Sid, End, FIELD_OFFSET(SID, SubAuthority)))
+                return FALSE;
+            Data = (PUCHAR)Sid + RtlLengthSid(Sid);
+            return RtlpValidAceAttribute((const RTLP_ACE_ATTRIBUTE UNALIGNED *)Data, (ULONG)(End - Data));
+
+        case SYSTEM_ACCESS_FILTER_ACE_TYPE:
+            if (!RtlpSidFits(Sid, End, FIELD_OFFSET(SID, SubAuthority)))
+                return FALSE;
+            Data = (PUCHAR)Sid + RtlLengthSid(Sid);
+            return (SIZE_T)(End - Data) >= sizeof(RTLP_ACE_CONDITION) &&
+                   ((RTLP_ACE_CONDITION UNALIGNED *)Data)->Signature == 'xtra';
+
+        default:
+            return RtlpSidFits(Sid, End, FIELD_OFFSET(SID, SubAuthority));
+    }
 }
 
-VOID
+BOOLEAN
 NTAPI
-RtlpDeleteData(IN PVOID Ace,
-               IN ULONG AceSize,
-               IN ULONG Offset)
+RtlValidAcl(
+    _In_ PACL Acl)
 {
-    /* Move the data up */
-    if (AceSize < Offset)
+    PACE_HEADER Ace;
+    PUCHAR End;
+    ULONG Index;
+
+    _SEH2_TRY
     {
-        RtlMoveMemory(Ace,
-                      (PVOID)((ULONG_PTR)Ace + AceSize),
-                      Offset - AceSize);
+        if (!RtlpKnownAclRevision(Acl->AclRevision) || Acl->AclSize < sizeof(ACL) || ((ULONG_PTR)Acl & 1) != 0)
+            _SEH2_YIELD(return FALSE);
+
+        End = RtlpAclEnd(Acl);
+        Ace = (PACE_HEADER)(Acl + 1);
+        for (Index = 0; Index < Acl->AceCount; Index++)
+        {
+            if ((SIZE_T)(End - (PUCHAR)Ace) < sizeof(*Ace) ||
+                Ace->AceSize < sizeof(*Ace) ||
+                Ace->AceSize > End - (PUCHAR)Ace ||
+                !RtlpValidAce(Acl, Ace))
+            {
+                _SEH2_YIELD(return FALSE);
+            }
+            Ace = (PACE_HEADER)((PUCHAR)Ace + Ace->AceSize);
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return FALSE);
+    }
+    _SEH2_END;
+
+    return TRUE;
+}
+
+BOOLEAN
+NTAPI
+RtlFirstFreeAce(
+    _In_ PACL Acl,
+    _Out_ PACE *Ace)
+{
+    PUCHAR Current = (PUCHAR)(Acl + 1), End = RtlpAclEnd(Acl);
+    ULONG Index;
+
+    *Ace = NULL;
+    for (Index = 0; Index < Acl->AceCount; Index++)
+    {
+        if (Current >= End)
+            return FALSE;
+        Current += ((PACE_HEADER)Current)->AceSize;
     }
 
-    /* Zero the rest */
-    if ((Offset - AceSize) < Offset)
+    if (Current <= End)
+        *Ace = (PACE)Current;
+    return TRUE;
+}
+
+/* The entry that ends the walk is handed back even when it starts behind the end of the list */
+NTSTATUS
+NTAPI
+RtlGetAce(
+    _In_ PACL Acl,
+    _In_ ULONG AceIndex,
+    _Out_ PVOID *Ace)
+{
+    PUCHAR Current = (PUCHAR)(Acl + 1), End = RtlpAclEnd(Acl);
+
+    if (!RtlpKnownAclRevision(Acl->AclRevision) || AceIndex >= Acl->AceCount)
+        return STATUS_INVALID_PARAMETER;
+
+    while (AceIndex != 0 && Current < End)
     {
-        RtlZeroMemory((PVOID)((ULONG_PTR)Ace + Offset - AceSize), AceSize);
+        Current += ((PACE_HEADER)Current)->AceSize;
+        AceIndex--;
     }
+    *Ace = Current;
+    return Current < End ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
 }
 
 NTSTATUS
 NTAPI
-RtlpAddKnownAce(IN PACL Acl,
-                IN ULONG Revision,
-                IN ULONG Flags,
-                IN ACCESS_MASK AccessMask,
-                IN PSID Sid,
-                IN UCHAR Type)
+RtlCreateAcl(
+    _Out_writes_bytes_(AclSize) PACL Acl,
+    _In_ ULONG AclSize,
+    _In_ ULONG AclRevision)
 {
-    PKNOWN_ACE Ace;
-    ULONG AceSize, InvalidFlags;
+    const ACL Header = { .AclRevision = (UCHAR)AclRevision, .AclSize = (USHORT)ROUND_DOWN(AclSize, sizeof(ULONG)) };
+
     PAGED_CODE_RTL();
-
-    /* Check the validity of the SID */
-    if (!RtlValidSid(Sid)) return STATUS_INVALID_SID;
-
-    /* Check the validity of the revision */
-    if ((Acl->AclRevision > ACL_REVISION4) || (Revision > ACL_REVISION4))
-    {
-        return STATUS_REVISION_MISMATCH;
-    }
-
-    /* Pick the smallest of the revisions */
-    if (Revision < Acl->AclRevision) Revision = Acl->AclRevision;
-
-    /* Validate the flags */
-    if (Type == SYSTEM_AUDIT_ACE_TYPE)
-    {
-        InvalidFlags = Flags & ~(VALID_INHERIT_FLAGS |
-                                 SUCCESSFUL_ACCESS_ACE_FLAG |
-                                 FAILED_ACCESS_ACE_FLAG);
-    }
-    else
-    {
-        InvalidFlags = Flags & ~VALID_INHERIT_FLAGS;
-    }
-
-    /* If flags are invalid, bail out */
-    if (InvalidFlags != 0) return STATUS_INVALID_PARAMETER;
-
-    /* If ACL is invalid, bail out */
-    if (!RtlValidAcl(Acl)) return STATUS_INVALID_ACL;
-
-    /* If there's no free ACE, bail out */
-    if (!RtlFirstFreeAce(Acl, (PACE*)&Ace)) return STATUS_INVALID_ACL;
-
-    /* Calculate the size of the ACE and bail out if it's too small */
-    AceSize = RtlLengthSid(Sid) + sizeof(ACE);
-    if (!(Ace) || ((ULONG_PTR)Ace + AceSize > (ULONG_PTR)Acl + Acl->AclSize))
-    {
-        return STATUS_ALLOTTED_SPACE_EXCEEDED;
-    }
-
-    /* Initialize the header and common fields */
-    Ace->Header.AceFlags = (BYTE)Flags;
-    Ace->Header.AceType = Type;
-    Ace->Header.AceSize = (WORD)AceSize;
-    Ace->Mask = AccessMask;
-
-    /* Copy the SID */
-    RtlCopySid(RtlLengthSid(Sid), &Ace->SidStart, Sid);
-
-    /* Fill out the ACL header and return */
-    Acl->AceCount++;
-    Acl->AclRevision = (BYTE)Revision;
+    if (AclSize < sizeof(Header))
+        return STATUS_BUFFER_TOO_SMALL;
+    if (AclSize > RTLP_MAX_ACL_SIZE || !RtlpKnownAclRevision(AclRevision))
+        return STATUS_INVALID_PARAMETER;
+    *Acl = Header;
     return STATUS_SUCCESS;
 }
 
+static
 NTSTATUS
-NTAPI
-RtlpAddKnownObjectAce(IN PACL Acl,
-                      IN ULONG Revision,
-                      IN ULONG Flags,
-                      IN ACCESS_MASK AccessMask,
-                      IN GUID *ObjectTypeGuid OPTIONAL,
-                      IN GUID *InheritedObjectTypeGuid OPTIONAL,
-                      IN PSID Sid,
-                      IN UCHAR Type)
+RtlpAddAce(
+    _Inout_ PACL Acl,
+    _In_ ULONG Revision,
+    _In_ UCHAR Type,
+    _In_ ULONG Flags,
+    _In_ ULONG ValidFlags,
+    _In_ ACCESS_MASK AccessMask,
+    _In_opt_ const GUID *ObjectType,
+    _In_opt_ const GUID *InheritedObjectType,
+    _In_ PSID Sid)
 {
-    PKNOWN_OBJECT_ACE Ace;
-    ULONG_PTR SidStart;
-    ULONG AceSize, InvalidFlags, AceObjectFlags = 0;
+    BOOLEAN Object = ObjectType != NULL || InheritedObjectType != NULL;
+    PACCESS_ALLOWED_OBJECT_ACE ObjectAce;
+    ULONG Size, SidSize;
+    PACE_HEADER Ace;
+    PUCHAR Data;
+
     PAGED_CODE_RTL();
-
-    /* Check the validity of the SID */
-    if (!RtlValidSid(Sid)) return STATUS_INVALID_SID;
-
-    /* Check the validity of the revision */
-    if ((Acl->AclRevision > ACL_REVISION4) || (Revision != ACL_REVISION4))
-    {
+    if (!RtlValidSid(Sid))
+        return STATUS_INVALID_SID;
+    if (Acl->AclRevision > MAX_ACL_REVISION || Revision > MAX_ACL_REVISION || (Object && Revision < ACL_REVISION4))
         return STATUS_REVISION_MISMATCH;
-    }
+    if (Flags & ~ValidFlags)
+        return STATUS_INVALID_PARAMETER;
+    if (!RtlValidAcl(Acl) || !RtlFirstFreeAce(Acl, (PACE *)&Ace))
+        return STATUS_INVALID_ACL;
 
-    /* Pick the smallest of the revisions */
-    if (Revision < Acl->AclRevision) Revision = Acl->AclRevision;
-
-    /* Validate the flags */
-    if ((Type == SYSTEM_AUDIT_OBJECT_ACE_TYPE) ||
-        (Type == SYSTEM_AUDIT_CALLBACK_OBJECT_ACE_TYPE))
-    {
-        InvalidFlags = Flags & ~(VALID_INHERIT_FLAGS |
-                               SUCCESSFUL_ACCESS_ACE_FLAG | FAILED_ACCESS_ACE_FLAG);
-    }
-    else
-    {
-        InvalidFlags = Flags & ~VALID_INHERIT_FLAGS;
-    }
-
-    /* If flags are invalid, bail out */
-    if (InvalidFlags != 0) return STATUS_INVALID_PARAMETER;
-
-    /* If ACL is invalid, bail out */
-    if (!RtlValidAcl(Acl)) return STATUS_INVALID_ACL;
-
-    /* If there's no free ACE, bail out */
-    if (!RtlFirstFreeAce(Acl, (PACE*)&Ace)) return STATUS_INVALID_ACL;
-
-    /* Calculate the size of the ACE */
-    AceSize = RtlLengthSid(Sid) + sizeof(ACE) + sizeof(ULONG);
-
-    /* Add-in the size of the GUIDs if any and update flags as needed */
-    if (ObjectTypeGuid)
-    {
-        AceObjectFlags |= ACE_OBJECT_TYPE_PRESENT;
-        AceSize += sizeof(GUID);
-    }
-    if (InheritedObjectTypeGuid)
-    {
-        AceObjectFlags |= ACE_INHERITED_OBJECT_TYPE_PRESENT;
-        AceSize += sizeof(GUID);
-    }
-
-    /* Bail out if there's not enough space in the ACL */
-    if (!(Ace) || ((ULONG_PTR)Ace + AceSize > (ULONG_PTR)Acl + Acl->AclSize))
-    {
+    SidSize = RtlLengthSid(Sid);
+    Size = SidSize;
+    Size += Object ? FIELD_OFFSET(ACCESS_ALLOWED_OBJECT_ACE, ObjectType) : FIELD_OFFSET(ACCESS_ALLOWED_ACE, SidStart);
+    Size += ObjectType ? sizeof(GUID) : 0;
+    Size += InheritedObjectType ? sizeof(GUID) : 0;
+    ASSERT(Size % sizeof(ULONG) == 0);
+    if (Ace == NULL || Size > (SIZE_T)(RtlpAclEnd(Acl) - (PUCHAR)Ace))
         return STATUS_ALLOTTED_SPACE_EXCEEDED;
-    }
 
-    /* Initialize the header and common fields */
-    Ace->Header.AceFlags = (BYTE)Flags;
-    Ace->Header.AceType = Type;
-    Ace->Header.AceSize = (WORD)AceSize;
-    Ace->Mask = AccessMask;
-    Ace->Flags = AceObjectFlags;
-
-    /* Copy the GUIDs */
-    SidStart = (ULONG_PTR)&Ace->SidStart;
-    if (ObjectTypeGuid )
+    Ace->AceType = Type;
+    Ace->AceFlags = (UCHAR)Flags;
+    Ace->AceSize = (USHORT)Size;
+    ((PACCESS_ALLOWED_ACE)Ace)->Mask = AccessMask;
+    Data = (PUCHAR)&((PACCESS_ALLOWED_ACE)Ace)->SidStart;
+    if (Object)
     {
-        RtlCopyMemory((PVOID)SidStart, ObjectTypeGuid, sizeof(GUID));
-        SidStart += sizeof(GUID);
+        ObjectAce = (PACCESS_ALLOWED_OBJECT_ACE)Ace;
+        ObjectAce->Flags = (ObjectType ? ACE_OBJECT_TYPE_PRESENT : 0) |
+                           (InheritedObjectType ? ACE_INHERITED_OBJECT_TYPE_PRESENT : 0);
+        Data = (PUCHAR)&ObjectAce->ObjectType;
+        if (ObjectType)
+        {
+            RtlCopyMemory(Data, ObjectType, sizeof(GUID));
+            Data += sizeof(GUID);
+        }
+        if (InheritedObjectType)
+        {
+            RtlCopyMemory(Data, InheritedObjectType, sizeof(GUID));
+            Data += sizeof(GUID);
+        }
     }
-    if (InheritedObjectTypeGuid)
-    {
-        RtlCopyMemory((PVOID)SidStart, InheritedObjectTypeGuid, sizeof(GUID));
-        SidStart += sizeof(GUID);
-    }
+    RtlCopyMemory(Data, Sid, SidSize);
+    ASSERT(Data + SidSize == (PUCHAR)Ace + Size);
 
-    /* Copy the SID */
-    RtlCopySid(RtlLengthSid(Sid), (PSID)SidStart, Sid);
-
-    /* Fill out the ACL header and return */
     Acl->AceCount++;
-    Acl->AclRevision = (BYTE)Revision;
+    Acl->AclRevision = (UCHAR)max(Acl->AclRevision, Revision);
+    ASSERT(RtlpKnownAclRevision(Acl->AclRevision));
     return STATUS_SUCCESS;
 }
 
-/* PUBLIC FUNCTIONS ***********************************************************/
-
-/*
- * @implemented
- */
-NTSTATUS
-NTAPI
-RtlAddAccessAllowedAce(IN OUT PACL Acl,
-                       IN ULONG Revision,
-                       IN ACCESS_MASK AccessMask,
-                       IN PSID Sid)
+static
+ULONG
+RtlpAuditFlags(
+    _In_ BOOLEAN Success,
+    _In_ BOOLEAN Failure)
 {
-    PAGED_CODE_RTL();
-
-    /* Call the worker function */
-    return RtlpAddKnownAce(Acl,
-                           Revision,
-                           0,
-                           AccessMask,
-                           Sid,
-                           ACCESS_ALLOWED_ACE_TYPE);
+    return (Success ? SUCCESSFUL_ACCESS_ACE_FLAG : 0) | (Failure ? FAILED_ACCESS_ACE_FLAG : 0);
 }
 
-/*
- * @implemented
- */
 NTSTATUS
 NTAPI
-RtlAddAccessAllowedAceEx(IN OUT PACL Acl,
-                         IN ULONG Revision,
-                         IN ULONG Flags,
-                         IN ACCESS_MASK AccessMask,
-                         IN PSID Sid)
+RtlAddAccessAllowedAce(
+    _Inout_ PACL Acl,
+    _In_ ULONG Revision,
+    _In_ ACCESS_MASK AccessMask,
+    _In_ PSID Sid)
 {
-    PAGED_CODE_RTL();
-
-    /* Call the worker function */
-    return RtlpAddKnownAce(Acl,
-                           Revision,
-                           Flags,
-                           AccessMask,
-                           Sid,
-                           ACCESS_ALLOWED_ACE_TYPE);
+    return RtlpAddAce(Acl, Revision, ACCESS_ALLOWED_ACE_TYPE, 0, 0, AccessMask, NULL, NULL, Sid);
 }
 
-/*
- * @implemented
- */
 NTSTATUS
 NTAPI
-RtlAddAccessAllowedObjectAce(IN OUT PACL Acl,
-                             IN ULONG Revision,
-                             IN ULONG Flags,
-                             IN ACCESS_MASK AccessMask,
-                             IN GUID *ObjectTypeGuid  OPTIONAL,
-                             IN GUID *InheritedObjectTypeGuid  OPTIONAL,
-                             IN PSID Sid)
+RtlAddAccessAllowedAceEx(
+    _Inout_ PACL Acl,
+    _In_ ULONG Revision,
+    _In_ ULONG Flags,
+    _In_ ACCESS_MASK AccessMask,
+    _In_ PSID Sid)
 {
-    PAGED_CODE_RTL();
-
-    /* Is there no object data? */
-    if (!(ObjectTypeGuid) && !(InheritedObjectTypeGuid))
-    {
-        /* Use the usual routine */
-        return RtlpAddKnownAce(Acl,
-                               Revision,
-                               Flags,
-                               AccessMask,
-                               Sid,
-                               ACCESS_ALLOWED_ACE_TYPE);
-    }
-
-    /* Use the object routine */
-    return RtlpAddKnownObjectAce(Acl,
-                                 Revision,
-                                 Flags,
-                                 AccessMask,
-                                 ObjectTypeGuid,
-                                 InheritedObjectTypeGuid,
-                                 Sid,
-                                 ACCESS_ALLOWED_OBJECT_ACE_TYPE);
+    return RtlpAddAce(Acl, Revision, ACCESS_ALLOWED_ACE_TYPE, Flags, RTLP_ALLOWED_ACE_FLAGS, AccessMask, NULL, NULL, Sid);
 }
 
-/*
- * @implemented
- */
 NTSTATUS
 NTAPI
-RtlAddAccessDeniedAce(IN PACL Acl,
-                      IN ULONG Revision,
-                      IN ACCESS_MASK AccessMask,
-                      IN PSID Sid)
+RtlAddAccessAllowedObjectAce(
+    _Inout_ PACL Acl,
+    _In_ ULONG Revision,
+    _In_ ULONG Flags,
+    _In_ ACCESS_MASK AccessMask,
+    _In_opt_ GUID *ObjectTypeGuid,
+    _In_opt_ GUID *InheritedObjectTypeGuid,
+    _In_ PSID Sid)
 {
-    PAGED_CODE_RTL();
+    if (ObjectTypeGuid == NULL && InheritedObjectTypeGuid == NULL)
+        return RtlAddAccessAllowedAceEx(Acl, Revision, Flags, AccessMask, Sid);
 
-    /* Call the worker function */
-    return RtlpAddKnownAce(Acl,
-                           Revision,
-                           0,
-                           AccessMask,
-                           Sid,
-                           ACCESS_DENIED_ACE_TYPE);
+    return RtlpAddAce(Acl, Revision, ACCESS_ALLOWED_OBJECT_ACE_TYPE, Flags, VALID_INHERIT_FLAGS, AccessMask,
+                      ObjectTypeGuid, InheritedObjectTypeGuid, Sid);
 }
 
-/*
- * @implemented
- */
 NTSTATUS
 NTAPI
-RtlAddAccessDeniedAceEx(IN OUT PACL Acl,
-                        IN ULONG Revision,
-                        IN ULONG Flags,
-                        IN ACCESS_MASK AccessMask,
-                        IN PSID Sid)
+RtlAddAccessDeniedAce(
+    _Inout_ PACL Acl,
+    _In_ ULONG Revision,
+    _In_ ACCESS_MASK AccessMask,
+    _In_ PSID Sid)
 {
-    PAGED_CODE_RTL();
-
-    /* Call the worker function */
-    return RtlpAddKnownAce(Acl,
-                           Revision,
-                           Flags,
-                           AccessMask,
-                           Sid,
-                           ACCESS_DENIED_ACE_TYPE);
+    return RtlpAddAce(Acl, Revision, ACCESS_DENIED_ACE_TYPE, 0, 0, AccessMask, NULL, NULL, Sid);
 }
 
-/*
- * @implemented
- */
 NTSTATUS
 NTAPI
-RtlAddAccessDeniedObjectAce(IN OUT PACL Acl,
-                            IN ULONG Revision,
-                            IN ULONG Flags,
-                            IN ACCESS_MASK AccessMask,
-                            IN GUID *ObjectTypeGuid OPTIONAL,
-                            IN GUID *InheritedObjectTypeGuid OPTIONAL,
-                            IN PSID Sid)
+RtlAddAccessDeniedAceEx(
+    _Inout_ PACL Acl,
+    _In_ ULONG Revision,
+    _In_ ULONG Flags,
+    _In_ ACCESS_MASK AccessMask,
+    _In_ PSID Sid)
 {
-    PAGED_CODE_RTL();
-
-    /* Is there no object data? */
-    if (!(ObjectTypeGuid) && !(InheritedObjectTypeGuid))
-    {
-        /* Use the usual routine */
-        return RtlpAddKnownAce(Acl,
-                               Revision,
-                               Flags,
-                               AccessMask,
-                               Sid,
-                               ACCESS_DENIED_ACE_TYPE);
-    }
-
-    /* There's object data, use the object routine */
-    return RtlpAddKnownObjectAce(Acl,
-                                 Revision,
-                                 Flags,
-                                 AccessMask,
-                                 ObjectTypeGuid,
-                                 InheritedObjectTypeGuid,
-                                 Sid,
-                                 ACCESS_DENIED_OBJECT_ACE_TYPE);
+    return RtlpAddAce(Acl, Revision, ACCESS_DENIED_ACE_TYPE, Flags, VALID_INHERIT_FLAGS, AccessMask, NULL, NULL, Sid);
 }
 
-/*
- * @implemented
- */
 NTSTATUS
 NTAPI
-RtlAddAuditAccessAce(IN PACL Acl,
-                     IN ULONG Revision,
-                     IN ACCESS_MASK AccessMask,
-                     IN PSID Sid,
-                     IN BOOLEAN Success,
-                     IN BOOLEAN Failure)
+RtlAddAccessDeniedObjectAce(
+    _Inout_ PACL Acl,
+    _In_ ULONG Revision,
+    _In_ ULONG Flags,
+    _In_ ACCESS_MASK AccessMask,
+    _In_opt_ GUID *ObjectTypeGuid,
+    _In_opt_ GUID *InheritedObjectTypeGuid,
+    _In_ PSID Sid)
 {
-    ULONG Flags = 0;
-    PAGED_CODE_RTL();
-
-    /* Add flags */
-    if (Success) Flags |= SUCCESSFUL_ACCESS_ACE_FLAG;
-    if (Failure) Flags |= FAILED_ACCESS_ACE_FLAG;
-
-    /* Call the worker routine */
-    return RtlpAddKnownAce(Acl,
-                           Revision,
-                           Flags,
-                           AccessMask,
-                           Sid,
-                           SYSTEM_AUDIT_ACE_TYPE);
+    return RtlpAddAce(Acl, Revision,
+                      ObjectTypeGuid || InheritedObjectTypeGuid ? ACCESS_DENIED_OBJECT_ACE_TYPE : ACCESS_DENIED_ACE_TYPE,
+                      Flags, VALID_INHERIT_FLAGS, AccessMask, ObjectTypeGuid, InheritedObjectTypeGuid, Sid);
 }
 
-/*
- * @implemented
- */
 NTSTATUS
 NTAPI
-RtlAddMandatoryAce(IN OUT PACL Acl,
-                   IN ULONG Revision,
-                   IN ULONG Flags,
-                   IN PSID LabelSid,
-                   IN UCHAR AceType,
-                   IN ACCESS_MASK AccessMask)
+RtlAddAuditAccessAce(
+    _Inout_ PACL Acl,
+    _In_ ULONG Revision,
+    _In_ ACCESS_MASK AccessMask,
+    _In_ PSID Sid,
+    _In_ BOOLEAN Success,
+    _In_ BOOLEAN Failure)
 {
-    SID_IDENTIFIER_AUTHORITY MandatoryAuthority = {SECURITY_MANDATORY_LABEL_AUTHORITY};
+    return RtlAddAuditAccessAceEx(Acl, Revision, 0, AccessMask, Sid, Success, Failure);
+}
+
+NTSTATUS
+NTAPI
+RtlAddAuditAccessAceEx(
+    _Inout_ PACL Acl,
+    _In_ ULONG Revision,
+    _In_ ULONG Flags,
+    _In_ ACCESS_MASK AccessMask,
+    _In_ PSID Sid,
+    _In_ BOOLEAN Success,
+    _In_ BOOLEAN Failure)
+{
+    return RtlpAddAce(Acl, Revision, SYSTEM_AUDIT_ACE_TYPE, Flags | RtlpAuditFlags(Success, Failure), RTLP_AUDIT_ACE_FLAGS,
+                      AccessMask, NULL, NULL, Sid);
+}
+
+NTSTATUS
+NTAPI
+RtlAddAuditAccessObjectAce(
+    _Inout_ PACL Acl,
+    _In_ ULONG Revision,
+    _In_ ULONG Flags,
+    _In_ ACCESS_MASK AccessMask,
+    _In_opt_ GUID *ObjectTypeGuid,
+    _In_opt_ GUID *InheritedObjectTypeGuid,
+    _In_ PSID Sid,
+    _In_ BOOLEAN Success,
+    _In_ BOOLEAN Failure)
+{
+    return RtlpAddAce(Acl, Revision,
+                      ObjectTypeGuid || InheritedObjectTypeGuid ? SYSTEM_AUDIT_OBJECT_ACE_TYPE : SYSTEM_AUDIT_ACE_TYPE,
+                      Flags | RtlpAuditFlags(Success, Failure), RTLP_AUDIT_ACE_FLAGS, AccessMask, ObjectTypeGuid,
+                      InheritedObjectTypeGuid, Sid);
+}
+
+NTSTATUS
+NTAPI
+RtlAddMandatoryAce(
+    _Inout_ PACL Acl,
+    _In_ ULONG Revision,
+    _In_ ULONG Flags,
+    _In_ PSID LabelSid,
+    _In_ UCHAR AceType,
+    _In_ ACCESS_MASK AccessMask)
+{
+    static const SID_IDENTIFIER_AUTHORITY MandatoryAuthority = { SECURITY_MANDATORY_LABEL_AUTHORITY };
+
     PAGED_CODE_RTL();
+    if (Acl == NULL)
+        return STATUS_INVALID_ACL;
+    if (AceType != SYSTEM_MANDATORY_LABEL_ACE_TYPE)
+        return STATUS_INVALID_PARAMETER;
+    if (!RtlValidSid(LabelSid))
+        return STATUS_INVALID_SID;
+    if (!RtlEqualMemory(RtlIdentifierAuthoritySid(LabelSid), &MandatoryAuthority, sizeof(MandatoryAuthority)))
+        return STATUS_INVALID_PARAMETER;
+    if (Acl->AclRevision > MAX_ACL_REVISION || Revision > MAX_ACL_REVISION)
+        return STATUS_REVISION_MISMATCH;
+    if (AccessMask & ~SYSTEM_MANDATORY_LABEL_VALID_MASK)
+        return STATUS_INVALID_PARAMETER;
 
-    if (!Acl) return STATUS_INVALID_ACL;
-    if (AceType != SYSTEM_MANDATORY_LABEL_ACE_TYPE) return STATUS_INVALID_PARAMETER;
-    if (!LabelSid || !RtlValidSid(LabelSid)) return STATUS_INVALID_SID;
-    if (!RtlEqualMemory(RtlIdentifierAuthoritySid(LabelSid), &MandatoryAuthority, sizeof(MandatoryAuthority))) return STATUS_INVALID_PARAMETER;
-    if (Acl->AclRevision > ACL_REVISION4 || Revision > ACL_REVISION4) return STATUS_REVISION_MISMATCH;
-    if (AccessMask & ~SYSTEM_MANDATORY_LABEL_VALID_MASK) return STATUS_INVALID_PARAMETER;
-
-    return RtlpAddKnownAce(Acl, Revision, Flags, AccessMask, LabelSid, AceType);
+    return RtlpAddAce(Acl, Revision, AceType, Flags, VALID_INHERIT_FLAGS, AccessMask, NULL, NULL, LabelSid);
 }
 
 NTSTATUS
@@ -479,610 +567,167 @@ RtlAddProcessTrustLabelAce(
     _In_ UCHAR AceType,
     _In_ ACCESS_MASK AccessMask)
 {
-    SID_IDENTIFIER_AUTHORITY TrustAuthority = {SECURITY_PROCESS_TRUST_AUTHORITY};
+    static const SID_IDENTIFIER_AUTHORITY TrustAuthority = { SECURITY_PROCESS_TRUST_AUTHORITY };
+
     PAGED_CODE_RTL();
-
-    if (!Acl || !RtlValidAcl(Acl)) return STATUS_INVALID_ACL;
-    if (AceType != SYSTEM_PROCESS_TRUST_LABEL_ACE_TYPE) return STATUS_INVALID_PARAMETER;
-    if (!ProcessTrustLabelSid || !RtlValidSid(ProcessTrustLabelSid)) return STATUS_INVALID_SID;
-
-    /* A trust label names a protection type and a signer level, nothing else */
-    if ((*RtlSubAuthorityCountSid(ProcessTrustLabelSid) != 2) ||
+    if (Acl == NULL || !RtlValidAcl(Acl))
+        return STATUS_INVALID_ACL;
+    if (AceType != SYSTEM_PROCESS_TRUST_LABEL_ACE_TYPE)
+        return STATUS_INVALID_PARAMETER;
+    if (!RtlValidSid(ProcessTrustLabelSid))
+        return STATUS_INVALID_SID;
+    if (*RtlSubAuthorityCountSid(ProcessTrustLabelSid) != 2 ||
         !RtlEqualMemory(RtlIdentifierAuthoritySid(ProcessTrustLabelSid), &TrustAuthority, sizeof(TrustAuthority)))
     {
         return STATUS_INVALID_PARAMETER;
     }
-
-    if ((Acl->AclRevision > ACL_REVISION4) || (AceRevision > ACL_REVISION4)) return STATUS_REVISION_MISMATCH;
-    if (AceFlags & ~VALID_INHERIT_FLAGS) return STATUS_INVALID_PARAMETER;
-    if (AccessMask & 0xFF000000) return STATUS_INVALID_PARAMETER;
-
-    return RtlpAddKnownAce(Acl, AceRevision, AceFlags, AccessMask, ProcessTrustLabelSid, AceType);
-}
-
-/*
- * @implemented
- */
-NTSTATUS
-NTAPI
-RtlAddAuditAccessAceEx(IN PACL Acl,
-                       IN ULONG Revision,
-                       IN ULONG Flags,
-                       IN ACCESS_MASK AccessMask,
-                       IN PSID Sid,
-                       IN BOOLEAN Success,
-                       IN BOOLEAN Failure)
-{
-    PAGED_CODE_RTL();
-
-    /* Add flags */
-    if (Success) Flags |= SUCCESSFUL_ACCESS_ACE_FLAG;
-    if (Failure) Flags |= FAILED_ACCESS_ACE_FLAG;
-
-    /* Call the worker routine */
-    return RtlpAddKnownAce(Acl,
-                           Revision,
-                           Flags,
-                           AccessMask,
-                           Sid,
-                           SYSTEM_AUDIT_ACE_TYPE);
-}
-
-/*
- * @implemented
- */
-NTSTATUS
-NTAPI
-RtlAddAuditAccessObjectAce(IN PACL Acl,
-                           IN ULONG Revision,
-                           IN ULONG Flags,
-                           IN ACCESS_MASK AccessMask,
-                           IN GUID *ObjectTypeGuid  OPTIONAL,
-                           IN GUID *InheritedObjectTypeGuid  OPTIONAL,
-                           IN PSID Sid,
-                           IN BOOLEAN Success,
-                           IN BOOLEAN Failure)
-{
-    /* Add flags */
-    if (Success) Flags |= SUCCESSFUL_ACCESS_ACE_FLAG;
-    if (Failure) Flags |= FAILED_ACCESS_ACE_FLAG;
-
-    /* Is there no object data? */
-    if (!(ObjectTypeGuid) && !(InheritedObjectTypeGuid))
-    {
-        /* Call the normal routine */
-        return RtlpAddKnownAce(Acl,
-                               Revision,
-                               Flags,
-                               AccessMask,
-                               Sid,
-                               SYSTEM_AUDIT_ACE_TYPE);
-    }
-
-    /* There's object data, use the object routine */
-    return RtlpAddKnownObjectAce(Acl,
-                                 Revision,
-                                 Flags,
-                                 AccessMask,
-                                 ObjectTypeGuid,
-                                 InheritedObjectTypeGuid,
-                                 Sid,
-                                 SYSTEM_AUDIT_OBJECT_ACE_TYPE);
-}
-
-/*
- * @implemented
- */
-NTSTATUS
-NTAPI
-RtlGetAce(IN PACL Acl,
-          IN ULONG AceIndex,
-          OUT PVOID *Ace)
-{
-    ULONG i;
-    PAGED_CODE_RTL();
-
-    /* Bail out if the revision or the index are invalid */
-    if ((Acl->AclRevision < MIN_ACL_REVISION) ||
-        (Acl->AclRevision > MAX_ACL_REVISION) ||
-        (AceIndex >= Acl->AceCount))
-    {
+    if (AceRevision > MAX_ACL_REVISION)
+        return STATUS_REVISION_MISMATCH;
+    if ((AceFlags & ~VALID_INHERIT_FLAGS) || (AccessMask & 0xFF000000))
         return STATUS_INVALID_PARAMETER;
-    }
 
-    /* Loop through the ACEs */
-    *Ace = (PVOID)((PACE)(Acl + 1));
-    for (i = 0; i < AceIndex; i++)
+    return RtlpAddAce(Acl, AceRevision, AceType, AceFlags, VALID_INHERIT_FLAGS, AccessMask, NULL, NULL, ProcessTrustLabelSid);
+}
+
+static
+ULONG
+RtlpMinimumAceRevision(
+    _In_ UCHAR AceType)
+{
+    if (AceType >= ACCESS_ALLOWED_OBJECT_ACE_TYPE && AceType <= SYSTEM_ALARM_OBJECT_ACE_TYPE)
+        return ACL_REVISION4;
+    return AceType == ACCESS_ALLOWED_COMPOUND_ACE_TYPE ? ACL_REVISION3 : 0;
+}
+
+NTSTATUS
+NTAPI
+RtlAddAce(
+    _Inout_ PACL Acl,
+    _In_ ULONG AceRevision,
+    _In_ ULONG StartingAceIndex,
+    _In_reads_bytes_(AceListLength) PVOID AceList,
+    _In_ ULONG AceListLength)
+{
+    PUCHAR Position, Free;
+    PACE_HEADER Ace;
+    ULONG Offset, Count = 0;
+
+    PAGED_CODE_RTL();
+    if (!RtlValidAcl(Acl) || !RtlFirstFreeAce(Acl, (PACE *)&Free))
+        return STATUS_INVALID_PARAMETER;
+
+    for (Offset = 0; Offset < AceListLength; Offset += Ace->AceSize)
     {
-        /* Bail out if an invalid ACE is ever found */
-        if ((ULONG_PTR)*Ace >= (ULONG_PTR)Acl + Acl->AclSize)
+        Ace = (PACE_HEADER)((PUCHAR)AceList + Offset);
+        if (AceListLength - Offset < sizeof(*Ace) || Ace->AceSize < sizeof(*Ace) || Ace->AceSize > AceListLength - Offset ||
+            AceRevision < RtlpMinimumAceRevision(Ace->AceType))
         {
             return STATUS_INVALID_PARAMETER;
         }
-
-        /* Keep going */
-        *Ace = (PVOID)((PACE)((ULONG_PTR)(*Ace) + ((PACE)(*Ace))->Header.AceSize));
+        Count++;
     }
 
-    /* Check if the last ACE is still valid */
-    if ((ULONG_PTR)*Ace >= (ULONG_PTR)Acl + Acl->AclSize)
-    {
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    /* All good, return */
-    return STATUS_SUCCESS;
-}
-
-/*
- * @implemented
- */
-NTSTATUS
-NTAPI
-RtlAddAce(IN PACL Acl,
-          IN ULONG AclRevision,
-          IN ULONG StartingIndex,
-          IN PVOID AceList,
-          IN ULONG AceListLength)
-{
-    PACE Ace, FreeAce;
-    USHORT NewAceCount;
-    ULONG Index;
-    PAGED_CODE_RTL();
-
-    /* Bail out if the ACL is invalid */
-    if (!RtlValidAcl(Acl)) return STATUS_INVALID_PARAMETER;
-
-    /* Bail out if there's no space */
-    if (!RtlFirstFreeAce(Acl, &FreeAce)) return STATUS_INVALID_PARAMETER;
-
-    /* Loop over all the ACEs, keeping track of new ACEs as we go along */
-    for (Ace = AceList, NewAceCount = 0;
-         Ace < (PACE)((ULONG_PTR)AceList + AceListLength);
-         NewAceCount++)
-    {
-        /* Make sure that the revision of this ACE is valid in this list.
-           The initial check looks strange, but it is what Windows does. */
-        if (Ace->Header.AceType <= ACCESS_MAX_MS_ACE_TYPE)
-        {
-            if (Ace->Header.AceType > ACCESS_MAX_MS_V3_ACE_TYPE)
-            {
-                if (AclRevision < ACL_REVISION4) return STATUS_INVALID_PARAMETER;
-            }
-            else if (Ace->Header.AceType > ACCESS_MAX_MS_V2_ACE_TYPE)
-            {
-                if (AclRevision < ACL_REVISION3) return STATUS_INVALID_PARAMETER;
-            }
-        }
-
-        /* Move to the next ACE */
-        Ace = (PACE)((ULONG_PTR)Ace + Ace->Header.AceSize);
-    }
-
-    /* Bail out if there's no more space for us */
-    if ((ULONG_PTR)Ace > ((ULONG_PTR)AceList + AceListLength))
-    {
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    /* Bail out if there's no free ACE spot, or if we would overflow it */
-    if (!(FreeAce) ||
-        ((ULONG_PTR)FreeAce + AceListLength > (ULONG_PTR)Acl + Acl->AclSize))
-    {
+    if (Free == NULL || AceListLength > (SIZE_T)(RtlpAclEnd(Acl) - Free))
         return STATUS_BUFFER_TOO_SMALL;
-    }
 
-    /* Go down the list until we find our index */
-    Ace = (PACE)(Acl + 1);
-    for (Index = 0; (Index < StartingIndex) && (Index < Acl->AceCount); Index++)
-    {
-        Ace = (PACE)((ULONG_PTR)Ace + Ace->Header.AceSize);
-    }
+    Position = (PUCHAR)(Acl + 1);
+    for (Offset = min(StartingAceIndex, Acl->AceCount); Offset != 0; Offset--)
+        Position += ((PACE_HEADER)Position)->AceSize;
+    ASSERT(Position <= Free);
 
-    /* Found where we want to do, add us to the list */
-    RtlpAddData(AceList,
-                AceListLength,
-                Ace,
-                (ULONG_PTR)FreeAce - (ULONG_PTR)Ace);
-
-    /* Update the header and return */
-    Acl->AceCount += NewAceCount;
-    Acl->AclRevision = (UCHAR)max(Acl->AclRevision, AclRevision);
+    RtlMoveMemory(Position + AceListLength, Position, Free - Position);
+    RtlCopyMemory(Position, AceList, AceListLength);
+    Acl->AceCount += (USHORT)Count;
+    Acl->AclRevision = (UCHAR)max(Acl->AclRevision, AceRevision);
     return STATUS_SUCCESS;
 }
 
-/*
- * @implemented
- */
 NTSTATUS
 NTAPI
-RtlDeleteAce(IN PACL Acl,
-             IN ULONG AceIndex)
+RtlDeleteAce(
+    _Inout_ PACL Acl,
+    _In_ ULONG AceIndex)
 {
-    PACE FreeAce, Ace;
+    PUCHAR Free;
+    PACE_HEADER Ace;
+    ULONG Size;
+    SIZE_T Rest;
+
     PAGED_CODE_RTL();
-
-    /* Bail out if the ACL is invalid */
-    if (!RtlValidAcl(Acl)) return STATUS_INVALID_PARAMETER;
-
-    /* Bail out if there's no space or if we're full */
-    if ((Acl->AceCount <= AceIndex) || !(RtlFirstFreeAce(Acl, &FreeAce)))
-    {
+    if (!RtlValidAcl(Acl) || AceIndex >= Acl->AceCount || !RtlFirstFreeAce(Acl, (PACE *)&Free))
         return STATUS_INVALID_PARAMETER;
-    }
 
-    /* Enumerate until the indexed ACE is reached */
-    Ace = (PACE)(Acl + 1);
-    while (AceIndex--) Ace = (PACE)((ULONG_PTR)Ace + Ace->Header.AceSize);
+    ASSERT(Free != NULL);
+    for (Ace = (PACE_HEADER)(Acl + 1); AceIndex != 0; AceIndex--)
+        Ace = (PACE_HEADER)((PUCHAR)Ace + Ace->AceSize);
 
-    /* Delete this ACE */
-    RtlpDeleteData(Ace,
-                   Ace->Header.AceSize,
-                   (ULONG)((ULONG_PTR)FreeAce - (ULONG_PTR)Ace));
-
-    /* Decrease an ACE and return success */
+    Size = Ace->AceSize;
+    Rest = Free - ((PUCHAR)Ace + Size);
+    RtlMoveMemory(Ace, (PUCHAR)Ace + Size, Rest);
+    RtlZeroMemory((PUCHAR)Ace + Rest, Size);
     Acl->AceCount--;
     return STATUS_SUCCESS;
 }
 
-/*
- * @implemented
- */
 NTSTATUS
 NTAPI
-RtlCreateAcl(IN PACL Acl,
-             IN ULONG AclSize,
-             IN ULONG AclRevision)
+RtlQueryInformationAcl(
+    _In_ PACL Acl,
+    _Out_writes_bytes_(InformationLength) PVOID Information,
+    _In_ ULONG InformationLength,
+    _In_ ACL_INFORMATION_CLASS InformationClass)
 {
+    PACL_SIZE_INFORMATION SizeInformation = Information;
+    PUCHAR Free;
+
     PAGED_CODE_RTL();
-
-    /* Bail out if too small */
-    if (AclSize < sizeof(ACL)) return STATUS_BUFFER_TOO_SMALL;
-
-    /* Bail out if too large or invalid revision */
-    if ((AclRevision < MIN_ACL_REVISION) ||
-        (AclRevision > MAX_ACL_REVISION) ||
-        (AclSize > MAXUSHORT))
-    {
+    if (!RtlpKnownAclRevision(Acl->AclRevision))
         return STATUS_INVALID_PARAMETER;
-    }
 
-    /* Setup the header */
-    Acl->AclSize = (USHORT)ROUND_UP(AclSize, 4);
-    Acl->AclRevision = (UCHAR)AclRevision;
-    Acl->AceCount = 0;
-    Acl->Sbz1 = 0;
-    Acl->Sbz2 = 0;
-    return STATUS_SUCCESS;
-}
-
-/*
- * @implemented
- */
-NTSTATUS
-NTAPI
-RtlQueryInformationAcl(IN PACL Acl,
-                       IN PVOID Information,
-                       IN ULONG InformationLength,
-                       IN ACL_INFORMATION_CLASS InformationClass)
-{
-    PACE Ace;
-    PACL_REVISION_INFORMATION RevisionInfo;
-    PACL_SIZE_INFORMATION SizeInfo;
-    PAGED_CODE_RTL();
-
-    /* Validate the ACL revision */
-    if ((Acl->AclRevision < MIN_ACL_REVISION) ||
-        (Acl->AclRevision > MAX_ACL_REVISION))
-    {
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    /* Check what the caller is querying */
     switch (InformationClass)
     {
-        /* Revision data */
         case AclRevisionInformation:
-
-            /* Bail out if the buffer is too small */
             if (InformationLength < sizeof(ACL_REVISION_INFORMATION))
-            {
-               return STATUS_BUFFER_TOO_SMALL;
-            }
-
-            /* Return the current revision */
-            RevisionInfo = (PACL_REVISION_INFORMATION)Information;
-            RevisionInfo->AclRevision = Acl->AclRevision;
-            break;
-
-        /* Size data */
-        case AclSizeInformation:
-
-            /* Bail out if the buffer is too small */
-            if (InformationLength < sizeof(ACL_SIZE_INFORMATION))
-            {
-               return STATUS_BUFFER_TOO_SMALL;
-            }
-
-            /* Bail out if there's no space in the ACL */
-            if (!RtlFirstFreeAce(Acl, &Ace)) return STATUS_INVALID_PARAMETER;
-
-            /* Read the number of ACEs and check if there was a free ACE */
-            SizeInfo = (PACL_SIZE_INFORMATION)Information;
-            SizeInfo->AceCount = Acl->AceCount;
-            if (Ace)
-            {
-                /* Return how much space there is in the ACL */
-                SizeInfo->AclBytesInUse = (ULONG_PTR)Ace - (ULONG_PTR)Acl;
-                SizeInfo->AclBytesFree = Acl->AclSize - SizeInfo->AclBytesInUse;
-            }
-            else
-            {
-                /* No free ACE, means the whole ACL is full */
-                SizeInfo->AclBytesInUse = Acl->AclSize;
-                SizeInfo->AclBytesFree = 0;
-            }
-            break;
-
-        default:
-            /* Anything else is illegal */
-            return STATUS_INVALID_INFO_CLASS;
-    }
-
-    /* All done */
-    return STATUS_SUCCESS;
-}
-
-/*
- * @implemented
- */
-NTSTATUS
-NTAPI
-RtlSetInformationAcl(IN PACL Acl,
-                     IN PVOID Information,
-                     IN ULONG InformationLength,
-                     IN ACL_INFORMATION_CLASS InformationClass)
-{
-    PACL_REVISION_INFORMATION Info ;
-    PAGED_CODE_RTL();
-
-    /* Validate the ACL revision */
-    if ((Acl->AclRevision < MIN_ACL_REVISION) ||
-        (Acl->AclRevision > MAX_ACL_REVISION))
-    {
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    /* What is the caller trying to set? */
-    switch (InformationClass)
-    {
-        /* This is the only info class */
-        case AclRevisionInformation:
-
-            /* Make sure the buffer is large enough */
-            if (InformationLength < sizeof(ACL_REVISION_INFORMATION))
-            {
                 return STATUS_BUFFER_TOO_SMALL;
-            }
+            ((PACL_REVISION_INFORMATION)Information)->AclRevision = Acl->AclRevision;
+            return STATUS_SUCCESS;
 
-            /* Make sure the new revision is within the acceptable bounds*/
-            Info = (PACL_REVISION_INFORMATION)Information;
-            if (Acl->AclRevision >= Info->AclRevision)
-            {
+        case AclSizeInformation:
+            if (InformationLength < sizeof(ACL_SIZE_INFORMATION))
+                return STATUS_BUFFER_TOO_SMALL;
+            if (!RtlFirstFreeAce(Acl, (PACE *)&Free))
                 return STATUS_INVALID_PARAMETER;
-            }
-
-            /* Set the new revision */
-            Acl->AclRevision = (BYTE)Info->AclRevision;
-            break;
+            SizeInformation->AceCount = Acl->AceCount;
+            SizeInformation->AclBytesInUse = Free ? (ULONG)(Free - (PUCHAR)Acl) : Acl->AclSize;
+            SizeInformation->AclBytesFree = Acl->AclSize - SizeInformation->AclBytesInUse;
+            return STATUS_SUCCESS;
 
         default:
-            /* Anything else is invalid */
             return STATUS_INVALID_INFO_CLASS;
     }
+}
 
-    /* All good */
+NTSTATUS
+NTAPI
+RtlSetInformationAcl(
+    _Inout_ PACL Acl,
+    _In_reads_bytes_(InformationLength) PVOID Information,
+    _In_ ULONG InformationLength,
+    _In_ ACL_INFORMATION_CLASS InformationClass)
+{
+    ULONG Revision;
+
+    PAGED_CODE_RTL();
+    if (!RtlpKnownAclRevision(Acl->AclRevision))
+        return STATUS_INVALID_PARAMETER;
+    if (InformationClass != AclRevisionInformation)
+        return STATUS_INVALID_INFO_CLASS;
+    if (InformationLength < sizeof(ACL_REVISION_INFORMATION))
+        return STATUS_BUFFER_TOO_SMALL;
+
+    Revision = ((PACL_REVISION_INFORMATION)Information)->AclRevision;
+    if (Revision < Acl->AclRevision)
+        return STATUS_INVALID_PARAMETER;
+    Acl->AclRevision = (UCHAR)Revision;
     return STATUS_SUCCESS;
 }
-
-/*
- * @implemented
- */
-BOOLEAN
-NTAPI
-RtlValidAcl(IN PACL Acl)
-{
-    PACE_HEADER Ace;
-    PISID Sid;
-    ULONG i;
-    USHORT RequiredObjectAceSize;
-    PULONG Flags;
-    ULONG GuidSize;
-    PAGED_CODE_RTL();
-
-    _SEH2_TRY
-    {
-        /* First, validate the revision */
-        if ((Acl->AclRevision < MIN_ACL_REVISION) ||
-            (Acl->AclRevision > MAX_ACL_REVISION))
-        {
-            DPRINT1("Invalid ACL revision: %u\n", Acl->AclRevision);
-            _SEH2_YIELD(return FALSE);
-        }
-
-        /* Next, validate that the ACL is USHORT-aligned */
-        if (ROUND_DOWN(Acl->AclSize, sizeof(USHORT)) != Acl->AclSize)
-        {
-            DPRINT1("Misaligned ACL size: %u\n", Acl->AclSize);
-            _SEH2_YIELD(return FALSE);
-        }
-
-        /* And that it's big enough */
-        if (Acl->AclSize < sizeof(ACL))
-        {
-            DPRINT1("Too small ACL size: %u\n", Acl->AclSize);
-            _SEH2_YIELD(return FALSE);
-        }
-
-        /* Loop each ACE */
-        Ace = (PACE_HEADER)((ULONG_PTR)Acl + sizeof(ACL));
-        for (i = 0; i < Acl->AceCount; i++)
-        {
-            /* Validate we have space for this ACE header */
-            if (((ULONG_PTR)Ace + sizeof(ACE_HEADER)) >= ((ULONG_PTR)Acl + Acl->AclSize))
-            {
-                DPRINT1("Invalid ACE size\n");
-                _SEH2_YIELD(return FALSE);
-            }
-
-            /* Validate the length of this ACE */
-            if (ROUND_DOWN(Ace->AceSize, sizeof(USHORT)) != Ace->AceSize)
-            {
-                DPRINT1("Invalid ACE size: %lx\n", Ace->AceSize);
-                _SEH2_YIELD(return FALSE);
-            }
-
-            /* Validate we have space for the entire ACE */
-            if (((ULONG_PTR)Ace + Ace->AceSize) > ((ULONG_PTR)Acl + Acl->AclSize))
-            {
-                DPRINT1("Invalid ACE size %lx %lx\n", Ace->AceSize, Acl->AclSize);
-                _SEH2_YIELD(return FALSE);
-            }
-
-            /* Check what kind of ACE this is */
-            if (Ace->AceType <= ACCESS_MAX_MS_V2_ACE_TYPE)
-            {
-                /* Validate the length of this ACE */
-                if (ROUND_DOWN(Ace->AceSize, sizeof(ULONG)) != Ace->AceSize)
-                {
-                    DPRINT1("Invalid ACE size\n");
-                    _SEH2_YIELD(return FALSE);
-                }
-
-                /* The ACE size should at least have enough for the header */
-                if (Ace->AceSize < sizeof(ACE_HEADER))
-                {
-                    DPRINT1("Invalid ACE size: %lx %lx\n", Ace->AceSize, sizeof(ACE_HEADER));
-                    _SEH2_YIELD(return FALSE);
-                }
-
-                /* Check if the SID revision is valid */
-                Sid = (PISID)&((PKNOWN_ACE)Ace)->SidStart;
-                if (Sid->Revision != SID_REVISION)
-                {
-                    DPRINT1("Invalid SID\n");
-                    _SEH2_YIELD(return FALSE);
-                }
-
-                /* Check if the SID is out of bounds */
-                if (Sid->SubAuthorityCount > SID_MAX_SUB_AUTHORITIES)
-                {
-                    DPRINT1("Invalid SID\n");
-                    _SEH2_YIELD(return FALSE);
-                }
-
-                /* The ACE size should at least have enough for the header and SID */
-                if (Ace->AceSize < (sizeof(ACE_HEADER) + RtlLengthSid(Sid)))
-                {
-                    DPRINT1("Invalid ACE size\n");
-                    _SEH2_YIELD(return FALSE);
-                }
-            }
-            else if (Ace->AceType == ACCESS_ALLOWED_OBJECT_ACE_TYPE ||
-                     Ace->AceType == ACCESS_DENIED_OBJECT_ACE_TYPE ||
-                     Ace->AceType == SYSTEM_AUDIT_OBJECT_ACE_TYPE ||
-                     Ace->AceType == SYSTEM_ALARM_OBJECT_ACE_TYPE)
-            {
-                /* Object ACEs are supported starting with Revision 4 */
-                if (Acl->AclRevision < ACL_REVISION4)
-                {
-                    DPRINT1("Invalid ACL revision for Object ACE: %u\n", Acl->AclRevision);
-                    _SEH2_YIELD(return FALSE);
-                }
-
-                /* Validate the length of this ACE */
-                if (ROUND_DOWN(Ace->AceSize, sizeof(ULONG)) != Ace->AceSize)
-                {
-                    DPRINT1("Misaligned Object ACE size: %lx\n", Ace->AceSize);
-                    _SEH2_YIELD(return FALSE);
-                }
-
-                /* The ACE size should at least have enough space for the known object ACE header */
-                if (Ace->AceSize < sizeof(KNOWN_OBJECT_ACE))
-                {
-                    DPRINT1("Too small Object ACE size to hold KNOWN_OBJECT_ACE header: %lx\n", Ace->AceSize);
-                    _SEH2_YIELD(return FALSE);
-                }
-
-                /* This ACL may have multiple Object ACEs so reset the size counter */
-                GuidSize = 0;
-
-                /* If we have GUIDs include them */
-                Flags = (PULONG)&((PKNOWN_OBJECT_ACE)Ace)->Flags;
-                if (*Flags & ACE_OBJECT_TYPE_PRESENT)
-                {
-                    GuidSize += sizeof(GUID);
-                }
-
-                if (*Flags & ACE_INHERITED_OBJECT_TYPE_PRESENT)
-                {
-                    GuidSize += sizeof(GUID);
-                }
-
-                RequiredObjectAceSize = FIELD_OFFSET(ACCESS_ALLOWED_OBJECT_ACE, ObjectType) +
-                                        GuidSize + FIELD_OFFSET(SID, SubAuthority);
-                if (Ace->AceSize < RequiredObjectAceSize)
-                {
-                    DPRINT1("LiberNT: Object ACE is too small for its GUIDs and SID header\n");
-                    _SEH2_YIELD(return FALSE);
-                }
-
-                /* Check if the SID revision is valid */
-                Sid = (PISID)((ULONG_PTR)&((PKNOWN_OBJECT_ACE)Ace)->SidStart + GuidSize);
-                if (Sid->Revision != SID_REVISION)
-                {
-                    DPRINT1("Object ACE SID has invalid revision: %u\n", Sid->Revision);
-                    _SEH2_YIELD(return FALSE);
-                }
-
-                /* Check if the SID is out of bounds */
-                if (Sid->SubAuthorityCount > SID_MAX_SUB_AUTHORITIES)
-                {
-                    DPRINT1("Object ACE SID's sub-authority count is out of bounds: %u\n", Sid->SubAuthorityCount);
-                    _SEH2_YIELD(return FALSE);
-                }
-
-                /* The ACE size should at least have enough space for the known object ACE header, GUIDs and the SID */
-                RequiredObjectAceSize = (sizeof(KNOWN_OBJECT_ACE) - sizeof(ULONG)) + GuidSize + RtlLengthSid(Sid);
-                if (Ace->AceSize < RequiredObjectAceSize)
-                {
-                    DPRINT1("Too small Object ACE size: AceSize %u RequiredSize %u\n", Ace->AceSize, RequiredObjectAceSize);
-                    _SEH2_YIELD(return FALSE);
-                }
-            }
-            else
-            {
-                /* Unknown ACE, see if it's as big as a header at least */
-                if (Ace->AceSize < sizeof(ACE_HEADER))
-                {
-                    DPRINT1("Unknown ACE\n");
-                    _SEH2_YIELD(return FALSE);
-                }
-            }
-
-            /* Move to the next ace */
-            Ace = (PACE_HEADER)((ULONG_PTR)Ace + Ace->AceSize);
-        }
-    }
-    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-    {
-        /* Something was invalid, fail */
-        _SEH2_YIELD(return FALSE);
-    }
-    _SEH2_END;
-
-    /* The ACL looks ok */
-    return TRUE;
-}
-
-/* EOF */

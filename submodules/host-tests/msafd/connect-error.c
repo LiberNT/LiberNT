@@ -5,30 +5,7 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#define fd_set HostFdSet
-#define select HostSelect
-#define timeval HostTimeval
-#define u_long HostULong
-#include <stdarg.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#undef FD_CLR
-#undef FD_ISSET
-#undef FD_SET
-#undef FD_SETSIZE
-#undef FD_ZERO
-#undef fd_set
-#undef htonl
-#undef htons
-#undef ntohl
-#undef ntohs
-#undef select
-#undef timeval
-#undef u_long
-
-#include "dll/win32/msafd/misc/dllmain.c"
-#include "dll/win32/msafd/misc/error.c"
+#include "submodules/host-tests/msafd/sources.h"
 
 #define CHECK(e) do { Checks++; if (!(e)) { Failures++; printf("line %d: check failed: %s\n", __LINE__, #e); } } while (0)
 #define SOCKET_HANDLE 0x400
@@ -38,16 +15,18 @@ typedef enum { Idle, Connecting, Refused, Unreachable, Connected } STATE;
 
 static unsigned Checks, Failures;
 static STATE Driver;
-static BOOLEAN Held;
+static ULONG Held;
 static VOID (*DuringQuery)(VOID);
 static LPTHREAD_START_ROUTINE Worker;
-static PMSAFD_CONNECT_CONTEXT Work;
+static PVOID Work;
+static PIO_STATUS_BLOCK Pending;
 static ULONG Connects;
 static SOCK_SHARED_INFO Shared;
 static SOCKET_INFORMATION Sock;
+static HELPER_DATA Helper = { .MinWSAddressLength = sizeof(SOCKADDR_IN), .MaxWSAddressLength = sizeof(SOCKADDR_IN) };
 
-VOID WINAPI EnterCriticalSection(LPCRITICAL_SECTION Lock) { CHECK(!Held); Held = TRUE; }
-VOID WINAPI LeaveCriticalSection(LPCRITICAL_SECTION Lock) { CHECK(Held); Held = FALSE; }
+VOID WINAPI EnterCriticalSection(LPCRITICAL_SECTION Lock) { Held++; }
+VOID WINAPI LeaveCriticalSection(LPCRITICAL_SECTION Lock) { CHECK(Held); Held--; }
 
 int __cdecl ros_dbg_log(enum __wine_debug_class Class, struct __wine_debug_channel *Channel, const char *File,
                         const char *Function, int Line, const char *Format, ...)
@@ -59,8 +38,9 @@ HANDLE WINAPI GetProcessHeap(VOID) { return (HANDLE)1; }
 LPVOID WINAPI HeapAlloc(HANDLE Heap, DWORD Flags, SIZE_T Size) { return calloc(1, Size); }
 BOOL WINAPI HeapFree(HANDLE Heap, DWORD Flags, LPVOID Memory) { free(Memory); return TRUE; }
 VOID WINAPI GetSystemTimeAsFileTime(LPFILETIME Time) { memset(Time, 0, sizeof(*Time)); }
-BOOL WINAPI SystemTimeToFileTime(const SYSTEMTIME *System, LPFILETIME Time) { memset(Time, 0, sizeof(*Time)); return TRUE; }
+BOOLEAN NTAPI RtlTimeToSecondsSince1970(PLARGE_INTEGER Time, PULONG Seconds) { *Seconds = 0; return TRUE; }
 NTSTATUS NTAPI NtClose(HANDLE Handle) { return STATUS_SUCCESS; }
+NTSTATUS NTAPI NtResetEvent(HANDLE Handle, PLONG Previous) { return STATUS_SUCCESS; }
 
 NTSTATUS NTAPI NtCreateEvent(PHANDLE Handle, ACCESS_MASK Access, POBJECT_ATTRIBUTES Attributes, EVENT_TYPE Type, BOOLEAN State)
 {
@@ -78,7 +58,7 @@ BOOL WINAPI QueueUserWorkItem(LPTHREAD_START_ROUTINE Function, PVOID Context, UL
 
 DWORD WINAPI WaitForSingleObject(HANDLE Handle, DWORD Milliseconds)
 {
-    CHECK(Handle == EVENT_HANDLE && Work && Work->IoStatusBlock.Status != STATUS_PENDING);
+    CHECK(Handle == EVENT_HANDLE && Pending && Pending->Status != STATUS_PENDING);
     return WAIT_OBJECT_0;
 }
 
@@ -103,6 +83,7 @@ NTSTATUS NTAPI NtDeviceIoControlFile(HANDLE File, HANDLE Event, PIO_APC_ROUTINE 
             return STATUS_CONNECTION_ACTIVE;
         }
         Driver = Connecting;
+        Pending = Iosb;
         Iosb->Status = STATUS_PENDING;
         return STATUS_PENDING;
     }
@@ -119,9 +100,7 @@ NTSTATUS NTAPI NtDeviceIoControlFile(HANDLE File, HANDLE Event, PIO_APC_ROUTINE 
     }
     else
     {
-        Poll->Handles[0].Events = 0;
         Poll->HandleCount = 0;
-        Iosb->Status = STATUS_TIMEOUT;
     }
     DuringQuery = NULL;
     if (During)
@@ -137,11 +116,13 @@ static VOID Reset(VOID)
     memset(&Shared, 0, sizeof(Shared));
     memset(&Sock, 0, sizeof(Sock));
     Shared.State = SocketBound;
+    Shared.AddressFamily = AF_INET;
     Shared.SocketType = SOCK_STREAM;
     Shared.NonBlocking = TRUE;
     Shared.RefCount = 1;
     Sock.Handle = SOCKET_HANDLE;
     Sock.SharedData = &Shared;
+    Sock.HelperData = &Helper;
     Sock.SharedDataHandle = INVALID_HANDLE_VALUE;
     Sock.RefCount = 1;
     SocketListHead = &Sock;
@@ -162,8 +143,8 @@ static VOID Answer(STATE State)
 {
     CHECK(Driver == Connecting);
     Driver = State;
-    Work->IoStatusBlock.Status = State == Connected ? STATUS_SUCCESS
-                               : State == Refused ? STATUS_CONNECTION_REFUSED : STATUS_NETWORK_UNREACHABLE;
+    Pending->Status = State == Connected ? STATUS_SUCCESS
+                    : State == Refused ? STATUS_CONNECTION_REFUSED : STATUS_NETWORK_UNREACHABLE;
 }
 
 static VOID Finish(VOID)

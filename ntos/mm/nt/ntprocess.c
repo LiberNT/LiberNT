@@ -9,6 +9,9 @@
 
 #include <mm/nt/mint.h>
 
+/* A process keeps at least this many pages, measured on Windows 11 */
+#define MI_LOWEST_WORKING_SET_LIMIT 21
+
 SIZE_T MmLargeStackSize = KERNEL_LARGE_STACK_SIZE;
 SIZE_T MmMinimumStackCommitInBytes;
 SIZE_T MmProcessCommit;
@@ -19,7 +22,7 @@ SIZE_T MmHeapDeCommitFreeBlockThreshold = PAGE_SIZE;
 ULONG MmCritsectTimeoutSeconds = 2592000;
 LARGE_INTEGER MmCriticalSectionTimeout;
 
-static ULONG MiRotatingUniprocessorNumber;
+static LONG MiRotatingUniprocessorNumber;
 
 /*
  * Stacks a thread or a stack-expanding callout gives back are kept for the
@@ -469,10 +472,9 @@ MmInitializeProcessAddressSpace(
             goto CloneDone;
         }
 #endif
-        if (AuditName != NULL && ProcessClone->SectionObject != NULL)
+        if (AuditName != NULL && ProcessClone->ImageFilePointer != NULL)
         {
-            Status = SeInitializeProcessAuditName(MmGetFileObjectForSection(ProcessClone->SectionObject),
-                                                  FALSE, AuditName);
+            Status = SeInitializeProcessAuditName(ProcessClone->ImageFilePointer, FALSE, AuditName);
             if (!NT_SUCCESS(Status))
                 goto CloneDone;
         }
@@ -515,7 +517,7 @@ CloneDone:
     KeAttachProcess(&Process->Pcb);
 
     {
-        PFILE_OBJECT FileObject = MmGetFileObjectForSection(Section);
+        PFILE_OBJECT FileObject = Process->ImageFilePointer;
         UNICODE_STRING FileName = FileObject->FileName;
         PWCHAR Source;
         PCHAR Destination = (PCHAR)Process->ImageFileName;
@@ -660,13 +662,38 @@ Done:
     return Status;
 }
 
+/* The processors an image asks for: a mask that names only processors there are, or the next one for an image that cannot run on several */
+static
+KAFFINITY
+MiChooseImageAffinity(
+    _In_ PEPROCESS Process,
+    _In_ KAFFINITY Wanted,
+    _In_ BOOLEAN Uniprocessor)
+{
+    KAFFINITY Active = KeQueryGroupAffinity(KeQueryPrimaryGroupProcess(&Process->Pcb));
+    KAFFINITY Chosen;
+
+    if (!Uniprocessor)
+        return (Wanted & ~Active) == 0 ? Wanted : 0;
+
+    do
+    {
+        Chosen = AFFINITY_MASK((ULONG)InterlockedIncrement(&MiRotatingUniprocessorNumber) % (sizeof(KAFFINITY) * 8));
+    } while ((Chosen & Active) == 0);
+    return Chosen;
+}
+
+/* ImageAffinity: the processors the image asks for, or 0. The caller gives them to the process and writes the mask in the PEB. */
 NTSTATUS
 NTAPI
 MmCreatePeb(
     _In_ PEPROCESS Process,
     _In_ PINITIAL_PEB InitialPeb,
-    _Out_ PPEB *BasePeb)
+    _Out_ PPEB *BasePeb,
+    _Out_ PKAFFINITY ImageAffinity)
 {
+    KAFFINITY WantedAffinity = 0;
+    BOOLEAN Uniprocessor = FALSE;
     PPEB Peb = NULL;
     LARGE_INTEGER SectionOffset;
     SIZE_T ViewSize = 0;
@@ -676,6 +703,7 @@ MmCreatePeb(
 
     SectionOffset.QuadPart = 0;
     *BasePeb = NULL;
+    *ImageAffinity = 0;
 
     KeAttachProcess(&Process->Pcb);
 
@@ -706,7 +734,6 @@ MmCreatePeb(
         Peb->OSPlatformId = VER_PLATFORM_WIN32_NT;
         Peb->OSCSDVersion = (USHORT)CmNtCSDVersion;
         Peb->NumberOfProcessors = KeNumberProcessors;
-        Peb->ActiveProcessAffinityMask = 0;
         Peb->BeingDebugged = (BOOLEAN)(Process->DebugPort != NULL);
         Peb->NtGlobalFlag = NtGlobalFlag;
         Peb->HeapSegmentReserve = MmHeapSegmentReserve;
@@ -726,7 +753,6 @@ MmCreatePeb(
         {
             USHORT Magic = NtHeaders->OptionalHeader.Magic;
             USHORT CsdVersion = 0;
-            ULONG_PTR AffinityMask = 0;
             ULONG Win32VersionValue;
             ULONG ConfigSize;
             PVOID Config = RtlImageDirectoryEntryToData(Peb->ImageBaseAddress, TRUE,
@@ -737,14 +763,14 @@ MmCreatePeb(
             {
                 ProbeForRead(Config, RTL_SIZEOF_THROUGH_FIELD(IMAGE_LOAD_CONFIG_DIRECTORY32, CSDVersion), sizeof(ULONG));
                 CsdVersion = ((PIMAGE_LOAD_CONFIG_DIRECTORY32)Config)->CSDVersion;
-                AffinityMask = ((PIMAGE_LOAD_CONFIG_DIRECTORY32)Config)->ProcessAffinityMask;
+                WantedAffinity = ((PIMAGE_LOAD_CONFIG_DIRECTORY32)Config)->ProcessAffinityMask;
             }
             else if (Config != NULL && Magic != IMAGE_NT_OPTIONAL_HDR32_MAGIC &&
                      ConfigSize >= RTL_SIZEOF_THROUGH_FIELD(IMAGE_LOAD_CONFIG_DIRECTORY64, CSDVersion))
             {
                 ProbeForRead(Config, RTL_SIZEOF_THROUGH_FIELD(IMAGE_LOAD_CONFIG_DIRECTORY64, CSDVersion), sizeof(ULONG));
                 CsdVersion = ((PIMAGE_LOAD_CONFIG_DIRECTORY64)Config)->CSDVersion;
-                AffinityMask = (ULONG_PTR)((PIMAGE_LOAD_CONFIG_DIRECTORY64)Config)->ProcessAffinityMask;
+                WantedAffinity = (KAFFINITY)((PIMAGE_LOAD_CONFIG_DIRECTORY64)Config)->ProcessAffinityMask;
             }
 
             if (Magic == IMAGE_NT_OPTIONAL_HDR32_MAGIC)
@@ -775,14 +801,7 @@ MmCreatePeb(
                     Peb->OSCSDVersion = CsdVersion;
             }
 
-            if (AffinityMask != 0)
-                Peb->ActiveProcessAffinityMask = AffinityMask;
-
-            if (NtHeaders->FileHeader.Characteristics & IMAGE_FILE_UP_SYSTEM_ONLY)
-            {
-                Peb->ActiveProcessAffinityMask = AFFINITY_MASK(MiRotatingUniprocessorNumber);
-                MiRotatingUniprocessorNumber = (MiRotatingUniprocessorNumber + 1) % KeNumberProcessors;
-            }
+            Uniprocessor = (NtHeaders->FileHeader.Characteristics & IMAGE_FILE_UP_SYSTEM_ONLY) != 0;
         }
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
@@ -794,7 +813,10 @@ MmCreatePeb(
     KeDetachProcess();
 
     if (NT_SUCCESS(Status))
+    {
         *BasePeb = Peb;
+        *ImageAffinity = MiChooseImageAffinity(Process, WantedAffinity, Uniprocessor);
+    }
 
     return Status;
 }
@@ -816,6 +838,9 @@ MmCreatePeb32(
 
     *BasePeb = NULL;
     SectionOffset.QuadPart = 0;
+    MiProcessSetLowEnd(MI_PROCESS_OF(Process),
+                       (ImageInformation->ImageCharacteristics & IMAGE_FILE_LARGE_ADDRESS_AWARE) ? 0x100000000ULL :
+                                                                                                  0x80000000ULL);
 
     KeAttachProcess(&Process->Pcb);
 
@@ -852,7 +877,6 @@ MmCreatePeb32(
         Peb->OSPlatformId = VER_PLATFORM_WIN32_NT;
         Peb->OSCSDVersion = (USHORT)CmNtCSDVersion;
         Peb->NumberOfProcessors = KeNumberProcessors;
-        Peb->ActiveProcessAffinityMask = (ULONG)Process->Peb->ActiveProcessAffinityMask;
         Peb->NtGlobalFlag = NtGlobalFlag;
         Peb->HeapSegmentReserve = (ULONG)MmHeapSegmentReserve;
         Peb->HeapSegmentCommit = (ULONG)MmHeapSegmentCommit;
@@ -1050,14 +1074,18 @@ MmSetProcessCriticalMemory(
 
 NTSTATUS
 NTAPI
-MmAdjustWorkingSetSize(
+MmAdjustWorkingSetSizeEx(
     _In_ SIZE_T WorkingSetMinimumInBytes,
     _In_ SIZE_T WorkingSetMaximumInBytes,
     _In_ ULONG SystemCache,
-    _In_ BOOLEAN IncreaseOkay)
+    _In_ BOOLEAN IncreaseOkay,
+    _In_ ULONG HardLimits)
 {
     PEPROCESS Process = PsGetCurrentProcess();
     PMI_PROCESS Native = MI_PROCESS_OF(Process);
+    MMSUPPORT_FLAGS Set = { 0 }, Clear = { 0 };
+    ULONG64 Minimum, Maximum;
+    BOOLEAN MaximumHard;
     NTSTATUS Status;
 
     UNREFERENCED_PARAMETER(IncreaseOkay);
@@ -1071,22 +1099,37 @@ MmAdjustWorkingSetSize(
         return STATUS_SUCCESS;
     }
 
-    if (WorkingSetMinimumInBytes == 0)
-        WorkingSetMinimumInBytes = (SIZE_T)Native->WorkingSetMinimum << PAGE_SHIFT;
-
-    if (WorkingSetMaximumInBytes == 0)
-        WorkingSetMaximumInBytes = (SIZE_T)Native->WorkingSetMaximum << PAGE_SHIFT;
-
-    if (WorkingSetMinimumInBytes > WorkingSetMaximumInBytes)
+    Minimum = WorkingSetMinimumInBytes ? WorkingSetMinimumInBytes >> PAGE_SHIFT : Native->WorkingSetMinimum;
+    Maximum = WorkingSetMaximumInBytes ? WorkingSetMaximumInBytes >> PAGE_SHIFT : Native->WorkingSetMaximum;
+    if (Minimum > Maximum)
         return STATUS_BAD_WORKING_SET_LIMIT;
+    Minimum = max(Minimum, MI_LOWEST_WORKING_SET_LIMIT);
+    Maximum = max(Maximum, MI_LOWEST_WORKING_SET_LIMIT);
 
-    Status = MiProcessSetWorkingSetLimits(Native, BYTES_TO_PAGES(WorkingSetMinimumInBytes),
-                                          BYTES_TO_PAGES(WorkingSetMaximumInBytes),
-                                          (BOOLEAN)Process->Vm.Instance.Flags.MaximumWorkingSetHard);
+    Set.MinimumWorkingSetHard = !!(HardLimits & QUOTA_LIMITS_HARDWS_MIN_ENABLE);
+    Set.MaximumWorkingSetHard = !!(HardLimits & QUOTA_LIMITS_HARDWS_MAX_ENABLE);
+    Clear.MinimumWorkingSetHard = !!(HardLimits & QUOTA_LIMITS_HARDWS_MIN_DISABLE);
+    Clear.MaximumWorkingSetHard = !!(HardLimits & QUOTA_LIMITS_HARDWS_MAX_DISABLE);
+    ASSERT(!(Set.EntireFlags & Clear.EntireFlags));
+    MaximumHard = Set.MaximumWorkingSetHard || (Process->Vm.Instance.Flags.MaximumWorkingSetHard && !Clear.MaximumWorkingSetHard);
+    Status = MiProcessSetWorkingSetLimits(Native, Minimum, Maximum, MaximumHard);
     if (!NT_SUCCESS(Status))
         return STATUS_BAD_WORKING_SET_LIMIT;
 
+    InterlockedOr((PLONG)&Process->Vm.Instance.Flags.EntireFlags, Set.EntireFlags);
+    InterlockedAnd((PLONG)&Process->Vm.Instance.Flags.EntireFlags, ~Clear.EntireFlags);
     Process->Vm.Instance.MinimumWorkingSetSize = (ULONG)Native->WorkingSetMinimum;
     Process->Vm.Instance.MaximumWorkingSetSize = (ULONG)Native->WorkingSetMaximum;
     return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+MmAdjustWorkingSetSize(
+    _In_ SIZE_T WorkingSetMinimumInBytes,
+    _In_ SIZE_T WorkingSetMaximumInBytes,
+    _In_ ULONG SystemCache,
+    _In_ BOOLEAN IncreaseOkay)
+{
+    return MmAdjustWorkingSetSizeEx(WorkingSetMinimumInBytes, WorkingSetMaximumInBytes, SystemCache, IncreaseOkay, 0);
 }

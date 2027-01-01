@@ -343,6 +343,60 @@ BOOL WINAPI SymGetSymbolFile(HANDLE hProcess, PCSTR SymPath, PCSTR ImageFile, DW
 /***********************************************************************
  *           MakeSureDirectoryPathExists (DBGHELP.@)
  */
+#ifdef __LIBERNT__
+static char *find_backslash(char *p)
+{
+    while (*p && *p != '\\') p += IsDBCSLeadByte(*p) && p[1] ? 2 : 1;
+    return p;
+}
+
+BOOL WINAPI MakeSureDirectoryPathExists(PCSTR DirPath)
+{
+    char *path, *p;
+    DWORD attributes;
+    BOOL ret = TRUE;
+
+    if (!DirPath || !*DirPath)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (!(path = HeapAlloc(GetProcessHeap(), 0, strlen(DirPath) + 1)))
+    {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+    strcpy(path, DirPath);
+
+    p = path;
+    if (p[0] == '\\' && p[1] == '\\')
+    {
+        /* skip \\server\share\ and \\?\C:\ */
+        p = find_backslash(p + 2);
+        if (*p) p = find_backslash(p + 1);
+        if (*p) p++;
+    }
+    else if (p[1] == ':')
+    {
+        p += 2;
+        if (*p == '\\') p++;
+    }
+
+    for (p = find_backslash(p); ret && *p; p = find_backslash(p + 1))
+    {
+        *p = 0;
+        attributes = GetFileAttributesA(path);
+        if (attributes == INVALID_FILE_ATTRIBUTES)
+            ret = CreateDirectoryA(path, NULL) || GetLastError() == ERROR_ALREADY_EXISTS;
+        else
+            ret = (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        *p = '\\';
+    }
+
+    HeapFree(GetProcessHeap(), 0, path);
+    return ret;
+}
+#else
 BOOL WINAPI MakeSureDirectoryPathExists(PCSTR DirPath)
 {
     char path[MAX_PATH];
@@ -366,6 +420,7 @@ BOOL WINAPI MakeSureDirectoryPathExists(PCSTR DirPath)
 
     return TRUE;
 }
+#endif
 
 /******************************************************************
  *		SymMatchFileNameW (DBGHELP.@)
@@ -432,6 +487,9 @@ static BOOL do_searchW(PCWSTR file, PWSTR buffer, BOOL recurse,
 
     pos = lstrlenW(buffer);
     if (pos == 0) return FALSE;
+#ifdef __LIBERNT__
+    if (pos + (buffer[pos - 1] != '\\') + ARRAY_SIZE(L"*.*") > MAX_PATH) return FALSE;
+#endif
     if (buffer[pos - 1] != '\\') buffer[pos++] = '\\';
     lstrcpyW(buffer + pos, L"*.*");
     if ((h = FindFirstFileW(buffer, &fd)) == INVALID_HANDLE_VALUE)
@@ -442,6 +500,9 @@ static BOOL do_searchW(PCWSTR file, PWSTR buffer, BOOL recurse,
     do
     {
         if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
+#ifdef __LIBERNT__
+        if (pos + lstrlenW(fd.cFileName) >= MAX_PATH) continue;
+#endif
 
         lstrcpyW(buffer + pos, fd.cFileName);
         if (recurse && (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
@@ -464,6 +525,9 @@ BOOL WINAPI SearchTreeForFileW(PCWSTR root, PCWSTR file, PWSTR buffer)
 {
     TRACE("(%s, %s, %p)\n",
           debugstr_w(root), debugstr_w(file), buffer);
+#ifdef __LIBERNT__
+    if (lstrlenW(root) >= MAX_PATH) return FALSE;
+#endif
     lstrcpyW(buffer, root);
     return do_searchW(file, buffer, TRUE, NULL, NULL);
 }
@@ -478,8 +542,14 @@ BOOL WINAPI SearchTreeForFile(PCSTR root, PCSTR file, PSTR buffer)
     WCHAR       bufferW[MAX_PATH];
     BOOL        ret;
 
+#ifdef __LIBERNT__
+    if (!MultiByteToWideChar(CP_ACP, 0, root, -1, rootW, MAX_PATH) ||
+        !MultiByteToWideChar(CP_ACP, 0, file, -1, fileW, MAX_PATH))
+        return FALSE;
+#else
     MultiByteToWideChar(CP_ACP, 0, root, -1, rootW, MAX_PATH);
     MultiByteToWideChar(CP_ACP, 0, file, -1, fileW, MAX_PATH);
+#endif
     ret = SearchTreeForFileW(rootW, fileW, bufferW);
     if (ret)
         WideCharToMultiByte(CP_ACP, 0, bufferW, -1, buffer, MAX_PATH, NULL, NULL);
@@ -497,6 +567,9 @@ BOOL WINAPI EnumDirTreeW(HANDLE hProcess, PCWSTR root, PCWSTR file,
     TRACE("(%p %s %s %p %p %p)\n",
           hProcess, debugstr_w(root), debugstr_w(file), buffer, cb, user);
 
+#ifdef __LIBERNT__
+    if (lstrlenW(root) >= MAX_PATH) return FALSE;
+#endif
     lstrcpyW(buffer, root);
     return do_searchW(file, buffer, TRUE, cb, user);
 }
@@ -532,8 +605,14 @@ BOOL WINAPI EnumDirTree(HANDLE hProcess, PCSTR root, PCSTR file,
 
     edt.cb = cb;
     edt.user = user;
+#ifdef __LIBERNT__
+    if (!MultiByteToWideChar(CP_ACP, 0, root, -1, rootW, MAX_PATH) ||
+        !MultiByteToWideChar(CP_ACP, 0, file, -1, fileW, MAX_PATH))
+        return FALSE;
+#else
     MultiByteToWideChar(CP_ACP, 0, root, -1, rootW, MAX_PATH);
     MultiByteToWideChar(CP_ACP, 0, file, -1, fileW, MAX_PATH);
+#endif
     if ((ret = EnumDirTreeW(hProcess, rootW, fileW, bufferW, enum_dir_treeWA, &edt)))
         WideCharToMultiByte(CP_ACP, 0, bufferW, -1, buffer, MAX_PATH, NULL, NULL);
     return ret;
@@ -575,6 +654,9 @@ BOOL WINAPI SymFindFileInPathW(HANDLE hProcess, PCWSTR searchPath, PCWSTR full_p
     WCHAR               tmp[MAX_PATH];
     WCHAR*              ptr;
     const WCHAR*        filename;
+#ifdef __LIBERNT__
+    size_t              len;
+#endif
 
     TRACE("(hProcess = %p, searchPath = %s, full_path = %s, id = %p, two = 0x%08lx, three = 0x%08lx, flags = 0x%08lx, buffer = %p, cb = %p, user = %p)\n",
           hProcess, debugstr_w(searchPath), debugstr_w(full_path),
@@ -591,6 +673,13 @@ BOOL WINAPI SymFindFileInPathW(HANDLE hProcess, PCWSTR searchPath, PCWSTR full_p
     while (searchPath)
     {
         ptr = wcschr(searchPath, ';');
+#ifdef __LIBERNT__
+        len = ptr ? ptr - searchPath : wcslen(searchPath);
+        if (len < ARRAY_SIZE(tmp)) memcpy(tmp, searchPath, len * sizeof(WCHAR));
+        else len = 0;
+        tmp[len] = 0;
+        searchPath = ptr ? ptr + 1 : NULL;
+#else
         if (ptr)
         {
             memcpy(tmp, searchPath, (ptr - searchPath) * sizeof(WCHAR));
@@ -602,6 +691,7 @@ BOOL WINAPI SymFindFileInPathW(HANDLE hProcess, PCWSTR searchPath, PCWSTR full_p
             lstrcpyW(tmp, searchPath);
             searchPath = NULL;
         }
+#endif
         if (do_searchW(filename, tmp, FALSE, sffip_cb, &s))
         {
             lstrcpyW(buffer, tmp);
@@ -612,6 +702,21 @@ BOOL WINAPI SymFindFileInPathW(HANDLE hProcess, PCWSTR searchPath, PCWSTR full_p
     return FALSE;
 }
 
+#ifdef __LIBERNT__
+static WCHAR *path_to_wide(PCSTR path)
+{
+    int len = MultiByteToWideChar(CP_ACP, 0, path, -1, NULL, 0);
+    WCHAR *pathW;
+
+    if (!len) return NULL;
+    if ((pathW = HeapAlloc(GetProcessHeap(), 0, len * sizeof(WCHAR))))
+        MultiByteToWideChar(CP_ACP, 0, path, -1, pathW, len);
+    else
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+    return pathW;
+}
+#endif
+
 /******************************************************************
  *		SymFindFileInPath (DBGHELP.@)
  *
@@ -621,8 +726,13 @@ BOOL WINAPI SymFindFileInPath(HANDLE hProcess, PCSTR searchPath, PCSTR full_path
                               PSTR buffer, PFINDFILEINPATHCALLBACK cb,
                               PVOID user)
 {
+#ifdef __LIBERNT__
+    WCHAR                      *searchPathW = NULL;
+    WCHAR                      *full_pathW;
+#else
     WCHAR                       searchPathW[MAX_PATH];
     WCHAR                       full_pathW[MAX_PATH];
+#endif
     WCHAR                       bufferW[MAX_PATH];
     struct enum_dir_treeWA      edt;
     BOOL                        ret;
@@ -633,14 +743,22 @@ BOOL WINAPI SymFindFileInPath(HANDLE hProcess, PCSTR searchPath, PCSTR full_path
      */
     edt.cb = cb;
     edt.user = user;
+#ifdef __LIBERNT__
+    if (searchPath && !(searchPathW = path_to_wide(searchPath))) return FALSE;
+    if (!(full_pathW = path_to_wide(full_path)))
+    {
+        HeapFree(GetProcessHeap(), 0, searchPathW);
+        return FALSE;
+    }
+    ret = SymFindFileInPathW(hProcess, searchPathW, full_pathW, id, two, three, flags,
+                             bufferW, cb ? enum_dir_treeWA : NULL, &edt);
+    HeapFree(GetProcessHeap(), 0, searchPathW);
+    HeapFree(GetProcessHeap(), 0, full_pathW);
+    if (ret)
+#else
     if (searchPath)
         MultiByteToWideChar(CP_ACP, 0, searchPath, -1, searchPathW, MAX_PATH);
     MultiByteToWideChar(CP_ACP, 0, full_path, -1, full_pathW, MAX_PATH);
-#ifdef __LIBERNT__
-    if ((ret =  SymFindFileInPathW(hProcess, searchPath ? searchPathW : NULL, full_pathW,
-                                   id, two, three, flags,
-                                   bufferW, cb ? enum_dir_treeWA : NULL, &edt)))
-#else
     if ((ret =  SymFindFileInPathW(hProcess, searchPath ? searchPathW : NULL, full_pathW,
                                    id, two, three, flags,
                                    bufferW, enum_dir_treeWA, &edt)))
@@ -788,7 +906,11 @@ BOOL path_find_symbol_file(const struct module* module,
     }
 
     /* check module-path */
+#ifdef __LIBERNT__
+    if (module->real_path && file_name(module->real_path) - module->real_path <= ARRAY_SIZE(buffer))
+#else
     if (module->real_path)
+#endif
     {
         file_pathW(module->real_path, buffer);
         if (do_searchW(filename, buffer, FALSE, module_find_cb, &mf)) return TRUE;
