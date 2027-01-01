@@ -406,7 +406,8 @@ public:
     virtual double HostObject(IUnknown *) { return -1; }
     virtual void FrameState(const std::string &, const std::string &) {}
     virtual IUnknown *FrameOwner() { return nullptr; }
-    virtual bool FrameNavigating(IUnknown *, std::string &, bool) { return true; }
+    virtual void FrameAddress(std::string &) {}
+    virtual bool FrameNavigating(IUnknown *, const std::string &, std::string &, bool) { return true; }
     virtual void FrameNavigated(IUnknown *) {}
     virtual void FrameLoaded(IUnknown *, const std::string &) {}
 };
@@ -458,6 +459,17 @@ LONG NextRenderStamp();
 int GetViewScroll(HWND Window);
 void SetViewScroll(HWND Window, int Y);
 bool GetViewContentSize(HWND Window, SIZE *Pixels, int *Dpi);
+
+static const GUID IID_IFrameAddress = { 0x3b0c6a52, 0x9d3e, 0x4c57, { 0x8f, 0x61, 0x2a, 0x7d, 0x10, 0xe4, 0xb9, 0x8c } };
+
+class IFrameAddress : public IUnknown
+{
+public:
+    STDMETHOD(Navigating)(std::string &Url) = 0;
+    STDMETHOD_(void, LoadFires)(bool Done) = 0;
+};
+
+bool IsWebAddress(const std::wstring &Url);
 
 struct NavigateRequest
 {
