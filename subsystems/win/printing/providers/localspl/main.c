@@ -38,7 +38,7 @@ static const PRINTPROVIDOR _PrintProviderFunctions = {
     LocalEnumJobs,                              // fpEnumJobs
     LocalAddPrinter,                            // fpAddPrinter
     LocalDeletePrinter,                         // fpDeletePrinter
-    NULL,                                       // fpSetPrinter
+    LocalSetPrinter,
     LocalGetPrinter,                            // fpGetPrinter
     LocalEnumPrinters,                          // fpEnumPrinters
     LocalAddPrinterDriver,                      // fpAddPrinterDriver

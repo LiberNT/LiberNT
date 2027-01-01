@@ -162,6 +162,7 @@ struct _LOCAL_JOB
     BOOL bInJobLists;
     LONG dwJobHandleCount;                      /** Number of handles opened for this existing Job. */
     LONG dwDeleteRequested;                     /** Nonzero when the printing thread must reclaim this Job. */
+    DWORD dwPrintingThreadActive;               /** Guarded by PrinterListLock. */
     DWORD dwPriority;                           /** Priority of this Job from MIN_PRIORITY to MAX_PRIORITY, default being DEF_PRIORITY */
     SYSTEMTIME stSubmitted;                     /** Time of the submission of this Job */
     PWSTR pwszUserName;                         /** Optional; User that submitted the Job */
@@ -178,6 +179,8 @@ struct _LOCAL_JOB
     DWORD dwStatus;                             /** JOB_STATUS_* flags of the Job */
     PWSTR pwszMachineName;                      /** Name of the machine that submitted the Job (prepended with two backslashes) */
     PDEVMODEW pDevMode;                         /** Associated Device Mode to this Job */
+    PSECURITY_DESCRIPTOR pSecurityDescriptor;
+    DWORD cbSecurityDescriptor;
 };
 
 /**
@@ -185,6 +188,7 @@ struct _LOCAL_JOB
  */
 struct _LOCAL_PRINTER_HANDLE
 {
+    ACCESS_MASK DesiredAccess;
     UINT bStartedDoc : 1;                       /** Whether StartDocPrinter has already been called. */
     UINT bJobHandle : 1;                        /** Whether this handle was opened for an existing print job. */
     HANDLE hSPLFile;                            /** Handle to an opened SPL file for Printer Job handles. */
@@ -296,6 +300,7 @@ DWORD ScheduleSpooledJob(PLOCAL_JOB pJob);
 BOOL WINAPI LocalSetJob(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pJobInfo, DWORD Command);
 PLOCAL_JOB ReadJobShadowFile(PCWSTR pwszFilePath);
 BOOL WriteJobShadowFile(PWSTR pwszFilePath, const PLOCAL_JOB pJob);
+VOID PersistJobShadowFile(PLOCAL_JOB pJob);
 
 // main.c
 extern const WCHAR wszCurrentEnvironment[];
@@ -371,6 +376,7 @@ extern SKIPLIST PrinterList;
 extern CRITICAL_SECTION PrinterListLock;
 BOOL InitializePrinterList(void);
 HANDLE WINAPI LocalAddPrinter(LPWSTR pName, DWORD Level, LPBYTE pPrinter);
+BOOL WINAPI LocalSetPrinter(HANDLE hPrinter, DWORD Level, PBYTE pPrinter, DWORD Command);
 BOOL WINAPI LocalDeletePrinter(HANDLE hPrinter);
 VOID ReferencePrinter(PLOCAL_PRINTER pPrinter);
 VOID ReleasePrinter(PLOCAL_PRINTER pPrinter);

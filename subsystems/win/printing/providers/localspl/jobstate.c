@@ -89,6 +89,25 @@ LntControlJobState(PLOCAL_JOB pJob, DWORD Command)
         hPrintProcessor = pJob->hPrintProcessor;
         if (hPrintProcessor)
             pJob->pPrintProcessor->pfnControlPrintProcessor(hPrintProcessor, JOB_CONTROL_CANCEL);
+
+        /* Windows removes a job that is not printing inside the SetJob
+         * call itself; only a job that has reached the print processor
+         * unwinds asynchronously through the cancellation signalled above.
+         * The active state of the printing thread must not gate this: its
+         * pre-printing wait only observes the deletion request at its
+         * checkpoints and its JOB_STATUS_PRINTING publication is serialized
+         * with this routine through PrinterListLock, so a job without the
+         * printing flag can never proceed to print after being reclaimed
+         * here.  A job that is still spooling keeps deferring to the
+         * reclaim in ScheduleSpooledJob, because its client continues to
+         * write the spool file. JobDeleteRequested also keeps a deleting
+         * printer's pinned jobs visible until the last job handle closes. */
+        if (JobDeleteRequested(pJob) &&
+            !(InterlockedCompareExchange((PLONG)&pJob->dwStatus, 0, 0) &
+              (JOB_STATUS_SPOOLING | JOB_STATUS_PRINTING)))
+        {
+            RemoveJob(pJob);
+        }
     }
     else if (Command == JOB_CONTROL_PAUSE || Command == JOB_CONTROL_RESUME)
     {
@@ -117,6 +136,15 @@ LntControlJobState(PLOCAL_JOB pJob, DWORD Command)
     return TRUE;
 }
 
+/* The caller holds PrinterListLock, which pins the queue and its members. */
+VOID
+LntWakePrinterJobs(PLOCAL_PRINTER Printer)
+{
+    PSKIPLIST_NODE Node;
+    for (Node = Printer->JobList.Head.Next[0]; Node; Node = Node->Next[0])
+        LntSignalJobState(Node->Element);
+}
+
 BOOL
 LntStartJobPrinting(PLOCAL_JOB pJob)
 {
@@ -125,7 +153,8 @@ LntStartJobPrinting(PLOCAL_JOB pJob)
     EnterCriticalSection(&PrinterListLock);
     while (!JobDeleteRequested(pJob))
     {
-        if (!(InterlockedCompareExchange((PLONG)&pJob->dwStatus, 0, 0) & JOB_STATUS_PAUSED))
+        if (!(pJob->pPrinter->dwStatus & PRINTER_STATUS_PAUSED) &&
+            !(InterlockedCompareExchange((PLONG)&pJob->dwStatus, 0, 0) & JOB_STATUS_PAUSED))
         {
             InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_PRINTING);
             LeaveCriticalSection(&PrinterListLock);

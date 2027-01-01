@@ -233,6 +233,24 @@ IppSub_WatchJobEx(HANDLE hPrinter, DWORD dwJobId, DWORD dwTimeoutMs, PDWORD pdwL
     }
 }
 
+static BOOL
+IppSub_WaitJobGone(HANDLE hPrinter, DWORD dwJobId, DWORD dwTimeoutMs)
+{
+    DWORD dwStart = GetTickCount();
+
+    for (;;)
+    {
+        BYTE abJob[2048];
+        DWORD cbNeeded = 0;
+
+        if (!GetJobW(hPrinter, dwJobId, 1, abJob, sizeof(abJob), &cbNeeded))
+            return TRUE;
+        if ((long)(GetTickCount() - dwStart) > (long)dwTimeoutMs)
+            return FALSE;
+        Sleep(100);
+    }
+}
+
 /* Submit the reference PDF as one RAW job in odd-sized chunks. The document
  * name carries the nonce so the host side can correlate the local job with
  * exactly one remote job. Returns the job id for artifact bookkeeping. */
@@ -480,14 +498,15 @@ IppSub_TestFailureSurface(PCWSTR pwszPrinter, PCWSTR pwszPort, PCWSTR pwszFailUr
     ok(IppSub_CountIppTemporaryFiles() == 0,
        "%S ippmon temporary file count %lu\n", pwszLabel, IppSub_CountIppTemporaryFiles());
 
-    /* Issue the cleanup deletion. Only the acceptance of the request is
-     * pinned here: reclaiming a delete-requested job whose printing thread
-     * already exited is cancellation lifetime semantics owned by the
-     * concurrent-jobs slice. Today nothing reclaims such a job, so asserting
-     * removal would pin behavior the implementation does not have yet. */
+    /* The failed job's printing thread has already exited. Deleting it must
+     * still reclaim the job: no asynchronous owner remains that could do it
+     * later. */
     SetLastError(ERROR_SUCCESS);
     ok(SetJobW(hPrinter, dwJobId, 0, NULL, JOB_CONTROL_DELETE),
        "%S deleting the error job failed with %lu\n", pwszLabel, GetLastError());
+    ok(IppSub_WaitJobGone(hPrinter, dwJobId, 5000),
+       "%S delete-requested terminal error job %lu was never reclaimed\n",
+       pwszLabel, dwJobId);
 
     ClosePrinter(hPrinter);
     hPrinter = NULL;

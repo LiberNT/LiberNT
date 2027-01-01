@@ -12,3 +12,4 @@ VOID LntFreeJobWithState(PLOCAL_JOB pJob);
 VOID LntSignalJobState(PLOCAL_JOB pJob);
 BOOL LntControlJobState(PLOCAL_JOB pJob, DWORD Command);
 BOOL LntStartJobPrinting(PLOCAL_JOB pJob);
+VOID LntWakePrinterJobs(PLOCAL_PRINTER Printer);

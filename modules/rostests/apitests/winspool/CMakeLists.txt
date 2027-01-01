@@ -15,6 +15,8 @@ list(APPEND SOURCE
     GetPrinterData.c
     GetPrintProcessorDirectory.c
     IsValidDevmode.c
+    IppJobLifetime.c
+    JobSecurity.c
     IppPortMonitor.c
     IppSubmitDocument.c
     OpenPrinter.c
@@ -30,7 +32,7 @@ list(APPEND SOURCE
 add_executable(winspool_apitest ${SOURCE})
 target_link_libraries(winspool_apitest wine ${PSEH_LIB})
 set_module_type(winspool_apitest win32cui)
-add_importlibs(winspool_apitest winspool gdi32 user32 advapi32 msvcrt kernel32 ntdll)
+add_importlibs(winspool_apitest winspool gdi32 user32 advapi32 netapi32 msvcrt kernel32 ntdll)
 add_rostests_file(TARGET winspool_apitest)
 
 add_executable(prtprobe

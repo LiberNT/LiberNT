@@ -370,8 +370,20 @@ _RpcSeekPrinter( WINSPOOL_PRINTER_HANDLE hPrinter, LARGE_INTEGER liDistanceToMov
 DWORD
 _RpcSetPrinter(WINSPOOL_PRINTER_HANDLE hPrinter, WINSPOOL_PRINTER_CONTAINER* pPrinterContainer, WINSPOOL_DEVMODE_CONTAINER* pDevModeContainer, WINSPOOL_SECURITY_CONTAINER* pSecurityContainer, DWORD Command)
 {
-    UNIMPLEMENTED;
-    return ERROR_INVALID_FUNCTION;
+    DWORD Error;
+
+    if (Command != PRINTER_CONTROL_PAUSE && Command != PRINTER_CONTROL_RESUME)
+        return ERROR_INVALID_FUNCTION;
+    if (!pPrinterContainer || pPrinterContainer->Level != 0)
+        return ERROR_INVALID_LEVEL;
+
+    Error = RpcImpersonateClient(NULL);
+    if (Error != ERROR_SUCCESS)
+        return Error;
+    if (!SetPrinterW(hPrinter, 0, NULL, Command))
+        Error = GetLastError();
+    RpcRevertToSelf();
+    return Error;
 }
 
 DWORD
