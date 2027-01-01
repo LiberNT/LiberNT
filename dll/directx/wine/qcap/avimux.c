@@ -26,6 +26,9 @@ WINE_DEFAULT_DEBUG_CHANNEL(quartz);
 #define AVISUPERINDEX_ENTRIES 2000
 #define AVISTDINDEX_ENTRIES 4000
 #define ALIGN(x) ((x+1)/2*2)
+#ifdef __LIBERNT__
+#define DEFAULT_FRAME_TIME 333333
+#endif
 
 typedef struct {
     struct strmbase_sink pin;
@@ -34,6 +37,9 @@ typedef struct {
     IQualityControl IQualityControl_iface;
 
     REFERENCE_TIME avg_time_per_frame;
+#ifdef __LIBERNT__
+    REFERENCE_TIME frame_time;
+#endif
     REFERENCE_TIME stop;
     int stream_id;
     LONGLONG stream_time;
@@ -282,7 +288,12 @@ static HRESULT flush_queue(AviMux *avimux, AviMuxIn *avimuxin, BOOL closing)
 
             avimux->cur_stream++;
             if(avimux->cur_stream >= avimux->input_pin_no-1) {
+#ifdef __LIBERNT__
+                /* FIXME: a negative interleave shorter than a frame must alternate the streams frame by frame */
+                avimux->cur_time = avimux->interleave < 0 ? MAXLONGLONG : avimux->cur_time + avimux->interleave;
+#else
                 avimux->cur_time += avimux->interleave;
+#endif
                 avimux->cur_stream = 0;
             }
             avimuxin = avimux->in[avimux->cur_stream];
@@ -479,7 +490,13 @@ static HRESULT avi_mux_cleanup_stream(struct strmbase_filter *iface)
             return hr;
 
         /* FIXME: set This->avih.dwMaxBytesPerSec value */
+#ifdef __LIBERNT__
+        This->avih.dwMicroSecPerFrame = This->in[0]->frame_time / 10;
+        if(This->avih.dwMicroSecPerFrame)
+            This->avih.dwTotalFrames = (This->stop-This->start) / 10 / This->avih.dwMicroSecPerFrame;
+#else
         This->avih.dwTotalFrames = (This->stop-This->start) / 10 / This->avih.dwMicroSecPerFrame;
+#endif
         hr = out_write(This, &This->avih, sizeof(This->avih));
         if(FAILED(hr))
             return hr;
@@ -581,6 +598,10 @@ static HRESULT avi_mux_init_stream(struct strmbase_filter *iface)
     This->size = 3*sizeof(RIFFLIST) + sizeof(AVIMAINHEADER) + sizeof(AVIEXTHEADER);
     This->start = -1;
     This->stop = -1;
+#ifdef __LIBERNT__
+    This->cur_stream = 0;
+    This->cur_time = 0;
+#endif
     memset(&This->avih, 0, sizeof(This->avih));
     for(i=0; i<This->input_pin_no; i++) {
         if(!This->in[i]->pin.pin.peer)
@@ -590,8 +611,21 @@ static HRESULT avi_mux_init_stream(struct strmbase_filter *iface)
         This->size += sizeof(RIFFLIST) + sizeof(AVISTREAMHEADER) + sizeof(RIFFCHUNK)
                 + This->in[i]->strf->cb + sizeof(This->in[i]->indx_data);
 
+#ifdef __LIBERNT__
+        This->in[i]->frame_time = This->in[i]->avg_time_per_frame ? This->in[i]->avg_time_per_frame : DEFAULT_FRAME_TIME;
+        This->in[i]->stop = -1;
+        This->in[i]->stream_time = 0;
+        This->in[i]->strh.dwLength = 0;
+        This->in[i]->strh.dwSuggestedBufferSize = 0;
+        memset(This->in[i]->indx_data, 0, sizeof(This->in[i]->indx_data));
+        memset(This->in[i]->ix_data, 0, sizeof(This->in[i]->ix_data));
+        /* TODO: write the exact rate for frame times that stand for 30000/1001, 24, 15 and 15000/1001 frames per second */
+        This->in[i]->strh.dwScale = This->in[i]->frame_time;
+        This->in[i]->strh.dwRate = 10000000;
+#else
         This->in[i]->strh.dwScale = MulDiv(This->in[i]->avg_time_per_frame, This->interleave, 10000000);
         This->in[i]->strh.dwRate = This->interleave;
+#endif
 
         hr = IMemAllocator_Commit(This->in[i]->pin.pAllocator);
         if(FAILED(hr)) {
@@ -639,7 +673,9 @@ static HRESULT avi_mux_init_stream(struct strmbase_filter *iface)
     This->avih.fcc = ckidMAINAVIHEADER;
     This->avih.cb = sizeof(AVIMAINHEADER) - sizeof(RIFFCHUNK);
     /* TODO: Use first video stream */
+#ifndef __LIBERNT__
     This->avih.dwMicroSecPerFrame = This->in[0]->avg_time_per_frame/10;
+#endif
     This->avih.dwPaddingGranularity = 1;
     This->avih.dwFlags = AVIF_TRUSTCKTYPE | AVIF_HASINDEX;
     if (This->in[0]->strf)
@@ -786,11 +822,30 @@ static HRESULT WINAPI ConfigInterleaving_put_Interleaving(IConfigInterleaving *i
 
     TRACE("(%p)->(%p %p)\n", This, prtInterleave, prtPreroll);
 
+#ifdef __LIBERNT__
+    HRESULT hr = S_OK;
+
+    if(!prtInterleave || !prtPreroll)
+        return E_POINTER;
+
+    EnterCriticalSection(&This->filter.filter_cs);
+    if(This->filter.state != State_Stopped)
+        hr = VFW_E_WRONG_STATE;
+    else if(!*prtInterleave)
+        hr = E_INVALIDARG;
+    else {
+        This->interleave = *prtInterleave;
+        This->preroll = *prtPreroll;
+    }
+    LeaveCriticalSection(&This->filter.filter_cs);
+    return hr;
+#else
     if(prtInterleave)
         This->interleave = *prtInterleave;
     if(prtPreroll)
         This->preroll = *prtPreroll;
     return S_OK;
+#endif
 }
 
 static HRESULT WINAPI ConfigInterleaving_get_Interleaving(IConfigInterleaving *iface,
@@ -1460,6 +1515,17 @@ static HRESULT WINAPI AviMuxIn_Receive(struct strmbase_sink *base, IMediaSample 
         avimuxin->strh.dwSuggestedBufferSize = ALIGN(size) + sizeof(RIFFCHUNK);
 
     frames_no = 1;
+#ifdef __LIBERNT__
+    if(avimuxin->stop == -1 && !avimuxin->avg_time_per_frame && stop > start) {
+        avimuxin->frame_time = stop - start;
+        avimuxin->strh.dwScale = avimuxin->frame_time;
+    }
+    if(avimuxin->stop!=-1 && start > avimuxin->stop)
+        frames_no += (start - avimuxin->stop + avimuxin->frame_time / 2) / avimuxin->frame_time;
+    avimuxin->stop = stop;
+
+    while(--frames_no > 0) {
+#else
     if(avimuxin->stop!=-1 && start > avimuxin->stop) {
         frames_no += (double)(start - avimuxin->stop) / 10000000
                 * avimuxin->strh.dwRate / avimuxin->strh.dwScale + 0.5;
@@ -1467,6 +1533,7 @@ static HRESULT WINAPI AviMuxIn_Receive(struct strmbase_sink *base, IMediaSample 
     avimuxin->stop = stop;
 
     while(--frames_no) {
+#endif
         /* TODO: store all control frames in one buffer */
         hr = IMemAllocator_GetBuffer(avimuxin->samples_allocator, &sample, NULL, NULL, 0);
         if(FAILED(hr))
@@ -1520,6 +1587,12 @@ static HRESULT avi_mux_sink_connect(struct strmbase_sink *iface, IPin *peer, con
         ALLOCATOR_PROPERTIES req, act;
         VIDEOINFOHEADER *vih;
         int size;
+#ifdef __LIBERNT__
+        DWORD colors;
+
+        if(pmt->cbFormat < sizeof(VIDEOINFOHEADER))
+            return VFW_E_TYPE_NOT_ACCEPTED;
+#endif
 
         vih = (VIDEOINFOHEADER*)pmt->pbFormat;
         avimuxin->strh.fcc = ckidSTREAMHEADER;
@@ -1541,16 +1614,28 @@ static HRESULT avi_mux_sink_connect(struct strmbase_sink *iface, IPin *peer, con
         if (FAILED(hr))
             return hr;
 
-        size = pmt->cbFormat - FIELD_OFFSET(VIDEOINFOHEADER, bmiHeader);
-        avimuxin->strf = malloc(sizeof(RIFFCHUNK) + ALIGN(FIELD_OFFSET(BITMAPINFO, bmiColors[vih->bmiHeader.biClrUsed])));
 #ifdef __LIBERNT__
+        /* TODO: store the codec data of a format header that is longer than BITMAPINFOHEADER */
+        colors = vih->bmiHeader.biClrUsed;
+        if(!colors && vih->bmiHeader.biBitCount <= 8)
+            colors = 1 << vih->bmiHeader.biBitCount;
+        if(vih->bmiHeader.biCompression == BI_BITFIELDS && colors <= MAXDWORD - 3)
+            colors += 3;
+        colors = min(colors, (pmt->cbFormat - sizeof(VIDEOINFOHEADER)) / sizeof(RGBQUAD));
+        size = FIELD_OFFSET(BITMAPINFO, bmiColors) + colors * sizeof(RGBQUAD);
+        avimuxin->strf = malloc(sizeof(RIFFCHUNK) + size);
         if (!avimuxin->strf)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
-#endif
+        avimuxin->strf->fcc = ckidSTREAMFORMAT;
+        avimuxin->strf->cb = size;
+#else
+        size = pmt->cbFormat - FIELD_OFFSET(VIDEOINFOHEADER, bmiHeader);
+        avimuxin->strf = malloc(sizeof(RIFFCHUNK) + ALIGN(FIELD_OFFSET(BITMAPINFO, bmiColors[vih->bmiHeader.biClrUsed])));
         avimuxin->strf->fcc = ckidSTREAMFORMAT;
         avimuxin->strf->cb = FIELD_OFFSET(BITMAPINFO, bmiColors[vih->bmiHeader.biClrUsed]);
         if(size > avimuxin->strf->cb)
             size = avimuxin->strf->cb;
+#endif
         memcpy(avimuxin->strf->data, &vih->bmiHeader, size);
     }else {
         FIXME("format not supported: %s %s\n", debugstr_guid(&pmt->majortype),

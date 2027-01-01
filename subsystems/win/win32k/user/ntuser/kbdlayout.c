@@ -251,9 +251,10 @@ DumpKbdLayout(
 static BOOL
 UserLoadKbdDll(WCHAR *pwszLayoutPath,
                HANDLE *phModule,
-               PKBDTABLES *pKbdTables)
+               PKBDTABLES *pKbdTables,
+               PKBDNLSTABLES *pKbdNlsTables)
 {
-    PFN_KBDLAYERDESCRIPTOR pfnKbdLayerDescriptor;
+    PFN_KBDLAYERDESCRIPTOR pfnKbdLayerDescriptor, pfnKbdNlsLayerDescriptor;
 
     /* Load keyboard layout DLL */
     TRACE("Loading Keyboard DLL %ws\n", pwszLayoutPath);
@@ -282,6 +283,9 @@ UserLoadKbdDll(WCHAR *pwszLayoutPath,
         EngUnloadImage(*phModule);
         return FALSE;
     }
+
+    pfnKbdNlsLayerDescriptor = EngFindImageProcAddress(*phModule, "KbdNlsLayerDescriptor");
+    *pKbdNlsTables = pfnKbdNlsLayerDescriptor ? pfnKbdNlsLayerDescriptor() : NULL;
 
 #if 0 && DBG
     /* Dump keyboard layout */
@@ -342,7 +346,7 @@ UserLoadKbdFile(PUNICODE_STRING pwszKLID)
     }
 
     /* Load keyboard file now */
-    if (!UserLoadKbdDll(wszLayoutPath, &pkf->hBase, &pkf->pKbdTbl))
+    if (!UserLoadKbdDll(wszLayoutPath, &pkf->hBase, &pkf->pKbdTbl, &pkf->pKbdNlsTbl))
     {
         ERR("Failed to load %ws dll!\n", wszLayoutPath);
         goto cleanup;
@@ -533,6 +537,23 @@ W32kGetDefaultKeyLayout(VOID)
     return gpklFallback;
 }
 
+PKL
+IntGetNewThreadKeyboardLayout(VOID)
+{
+    PKL pKL = gspklBaseLayout;
+
+    if (pKL && ghKLSentToShell)
+    {
+        do
+        {
+            if (pKL->hkl == ghKLSentToShell && !(pKL->dwKL_Flags & KL_UNLOAD))
+                return pKL;
+            pKL = pKL->pklNext;
+        } while (pKL != gspklBaseLayout);
+    }
+    return W32kGetDefaultKeyLayout();
+}
+
 /*
  * co_UserInitFallbackKeyLayout
  *
@@ -708,6 +729,18 @@ static VOID co_IntSetKeyboardLayoutForProcess(PPROCESSINFO ppi, PKL pKL)
     }
 }
 
+static BOOL FASTCALL
+IntIsKeyboardInputThread(_In_ PTHREADINFO pti)
+{
+    PWND pWnd;
+
+    if (!pti->MessageQueue || pti->MessageQueue != gpqForeground)
+        return FALSE;
+
+    pWnd = pti->MessageQueue->spwndFocus ? pti->MessageQueue->spwndFocus : pti->MessageQueue->spwndActive;
+    return !pWnd || pWnd->head.pti == pti;
+}
+
 HKL APIENTRY
 co_UserActivateKeyboardLayout(
     _Inout_ PKL     pKL,
@@ -767,7 +800,7 @@ co_UserActivateKeyboardLayout(
         ClientInfo->hKL = pKL->hkl;
     }
 
-    if (pti->MessageQueue && pti->MessageQueue == gpqForeground && !(pti->TIF_flags & TIF_CSRSSTHREAD))
+    if (IntIsKeyboardInputThread(pti) && !(pti->TIF_flags & TIF_CSRSSTHREAD))
         ghklForeground = pKL->hkl;
 
     /* Send shell message if necessary */
@@ -840,7 +873,7 @@ co_IntSyncForegroundKeyboardLayout(_Inout_ PTHREADINFO pti)
 
     ASSERT(pti == PsGetCurrentThreadWin32Thread());
 
-    if (!ghklForeground || !pti->MessageQueue || pti->MessageQueue != gpqForeground || !pti->KeyboardLayout ||
+    if (!ghklForeground || !IntIsKeyboardInputThread(pti) || !pti->KeyboardLayout ||
         pti->KeyboardLayout->hkl == ghklForeground || gptiSyncingLayout == pti ||
         (pti->TIF_flags & (TIF_CSRSSTHREAD | TIF_SYSTEMTHREAD | TIF_INCLEANUP)))
     {

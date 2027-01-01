@@ -178,12 +178,16 @@ TestOneDisplay(VOID)
     ok_long(SetDisplayConfig(0, NULL, 0, NULL, SDC_APPLY | SDC_TOPOLOGY_INTERNAL), ERROR_SUCCESS);
 }
 
+static ULONG
+CountConnectedTargets(VOID);
+
 static VOID
 TestMove(
     _In_ PDISPLAY_DEVICEW Internal,
     _In_ PDISPLAY_DEVICEW External,
     _In_opt_ HSWDEVICE SwDevice)
 {
+    const INT Externals = SwDevice ? 1 : (INT)CountConnectedTargets() - 1;
     DISPLAY_DEVICEW Device;
     DEVMODEW Before, Mode;
     LONG Result;
@@ -208,7 +212,7 @@ TestMove(
     ok(FindDevice(Internal->DeviceName, FALSE, FALSE, &Device) &&
        !(Device.StateFlags & (DISPLAY_DEVICE_ATTACHED_TO_DESKTOP | DISPLAY_DEVICE_PRIMARY_DEVICE)),
        "%ls has flags 0x%lx\n", Internal->DeviceName, Device.StateFlags);
-    ok_int(GetSystemMetrics(SM_CMONITORS), 1);
+    ok_int(GetSystemMetrics(SM_CMONITORS), Externals);
     ZeroMemory(&Mode, sizeof(Mode));
     Mode.dmSize = sizeof(Mode);
     ok(EnumDisplaySettingsW(External->DeviceName, ENUM_CURRENT_SETTINGS, &Mode) &&
@@ -511,6 +515,7 @@ TestStoredLayout(
 {
     DEVMODEW Off;
     LONG Result;
+    ULONG Attached;
 
     ok_long(SetDisplayConfig(0, NULL, 0, NULL, SDC_APPLY | SDC_TOPOLOGY_INTERNAL), ERROR_SUCCESS);
     Result = ChangeDisplaySettingsExW(NULL, NULL, NULL, 0, NULL);
@@ -518,15 +523,17 @@ TestStoredLayout(
     ok(CountAttached() == 1, "%lu displays are back on a desktop of one\n", CountAttached());
 
     ok_long(SetDisplayConfig(0, NULL, 0, NULL, SDC_APPLY | SDC_TOPOLOGY_EXTEND), ERROR_SUCCESS);
+    Attached = CountAttached();
+    ok(Attached >= 2, "%lu displays extend the desktop\n", Attached);
     ZeroMemory(&Off, sizeof(Off));
     Off.dmSize = sizeof(Off);
     Off.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_POSITION;
     Result = ChangeDisplaySettingsExW(External->DeviceName, &Off, NULL, 0, NULL);
     ok(Result == DISP_CHANGE_SUCCESSFUL, "turning the second display off returned %ld\n", Result);
-    ok(CountAttached() == 1, "%lu displays are left\n", CountAttached());
+    ok(CountAttached() == Attached - 1, "%lu of %lu displays are left\n", CountAttached(), Attached);
     Result = ChangeDisplaySettingsExW(NULL, NULL, NULL, 0, NULL);
     ok(Result == DISP_CHANGE_SUCCESSFUL, "putting the stored displays back returned %ld\n", Result);
-    ok(CountAttached() >= 2, "%lu displays are back on the desktop\n", CountAttached());
+    ok(CountAttached() == Attached, "%lu of %lu displays are back on the desktop\n", CountAttached(), Attached);
 }
 
 static VOID
@@ -539,21 +546,25 @@ TestSpanning(
                                     SDC_TOPOLOGY_EXTERNAL, SDC_TOPOLOGY_EXTEND, SDC_TOPOLOGY_INTERNAL };
     DISPLAY_DEVICEW Device;
     DEVMODEW Mode;
-    ULONG Index;
+    ULONG Index, All = 0, Expected;
     LONG Result;
 
     for (Index = 0; Index < ARRAYSIZE(Order); Index++)
     {
-        const BOOL Both = Order[Index] == SDC_TOPOLOGY_EXTEND || Order[Index] == SDC_TOPOLOGY_CLONE;
-
         ok(SetDisplayConfig(0, NULL, 0, NULL, SDC_VALIDATE | Order[Index]) == ERROR_SUCCESS, "step %lu: topology %#x is refused\n",
            Index, Order[Index]);
         Result = SetDisplayConfig(0, NULL, 0, NULL, SDC_APPLY | Order[Index]);
         ok(Result == ERROR_SUCCESS, "step %lu: topology %#x returned %ld\n", Index, Order[Index], Result);
         if (Result != ERROR_SUCCESS)
             continue;
-        ok(Both ? CountAttached() >= 2 : CountAttached() == 1, "step %lu: topology %#x left %lu displays on the desktop\n",
-           Index, Order[Index], CountAttached());
+        if (All == 0)
+        {
+            All = CountAttached();
+            ok(All >= 2, "%lu displays extend the desktop\n", All);
+        }
+        Expected = Order[Index] == SDC_TOPOLOGY_INTERNAL ? 1 : Order[Index] == SDC_TOPOLOGY_EXTERNAL ? All - 1 : All;
+        ok(CountAttached() == Expected, "step %lu: topology %#x left %lu displays on the desktop, not %lu\n",
+           Index, Order[Index], CountAttached(), Expected);
         ok(FindDevice(NULL, TRUE, FALSE, &Device) &&
            !lstrcmpiW(Device.DeviceName, Order[Index] == SDC_TOPOLOGY_EXTERNAL ? External->DeviceName : Internal->DeviceName),
            "step %lu: topology %#x made %ls the main display\n", Index, Order[Index], Device.DeviceName);
@@ -566,7 +577,7 @@ TestSpanning(
         ok(GetSystemMetrics(SM_CXSCREEN) == (INT)Mode.dmPelsWidth && GetSystemMetrics(SM_CYSCREEN) == (INT)Mode.dmPelsHeight,
            "step %lu: the screen is %dx%d, its mode %lux%lu\n", Index, GetSystemMetrics(SM_CXSCREEN),
            GetSystemMetrics(SM_CYSCREEN), Mode.dmPelsWidth, Mode.dmPelsHeight);
-        ok((Order[Index] == SDC_TOPOLOGY_EXTEND) == (GetSystemMetrics(SM_CXVIRTUALSCREEN) > GetSystemMetrics(SM_CXSCREEN)),
+        ok((Expected > 1 && Order[Index] != SDC_TOPOLOGY_CLONE) == (GetSystemMetrics(SM_CXVIRTUALSCREEN) > GetSystemMetrics(SM_CXSCREEN)),
            "step %lu: topology %#x has a desktop %d wide on a screen %d wide\n", Index, Order[Index],
            GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CXSCREEN));
     }
@@ -660,6 +671,16 @@ START_TEST(DisplayTopology)
         {
             skip("%ls is listed, but only %lu targets are connected\n", External.DeviceName, CountConnectedTargets());
             goto done;
+        }
+        if (CountConnectedTargets() > 2)
+        {
+            /* Any of several external displays can be the main one */
+            ok_long(SetDisplayConfig(0, NULL, 0, NULL, SDC_APPLY | SDC_TOPOLOGY_EXTERNAL), ERROR_SUCCESS);
+            PumpFor(1000);
+            ok(FindDevice(NULL, TRUE, FALSE, &External) && lstrcmpiW(External.DeviceName, Internal.DeviceName),
+               "%ls is the main display of the external ones\n", External.DeviceName);
+            ok_long(SetDisplayConfig(0, NULL, 0, NULL, SDC_APPLY | SDC_TOPOLOGY_INTERNAL), ERROR_SUCCESS);
+            PumpFor(1000);
         }
         TestSpanning(&Internal, &External);
         TestScaledDuplicate(&Internal, &External);

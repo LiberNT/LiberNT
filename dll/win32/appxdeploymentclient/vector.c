@@ -784,6 +784,7 @@ struct iterator_inspectable
 {
     IIterator_IInspectable IIterator_IInspectable_iface;
     const GUID *iid;
+    const WCHAR *name;
     LONG ref;
 
     IVectorView_IInspectable *view;
@@ -848,6 +849,9 @@ static HRESULT WINAPI iterator_inspectable_GetIids( IIterator_IInspectable *ifac
 
 static HRESULT WINAPI iterator_inspectable_GetRuntimeClassName( IIterator_IInspectable *iface, HSTRING *class_name )
 {
+    struct iterator_inspectable *impl = impl_from_IIterator_IInspectable(iface);
+
+    if (impl->name) return WindowsCreateString(impl->name, wcslen(impl->name), class_name);
     FIXME("iface %p, class_name %p stub!\n", iface, class_name);
     return E_NOTIMPL;
 }
@@ -1097,6 +1101,7 @@ static HRESULT WINAPI iterable_view_inspectable_First( IIterable_IInspectable *i
     if (!(iter = calloc(1, sizeof(struct iterator_inspectable)))) return E_OUTOFMEMORY;
     iter->IIterator_IInspectable_iface.lpVtbl = &iterator_inspectable_vtbl;
     iter->iid = impl->iids.iterator;
+    iter->name = impl->iids.iterator_name;
     iter->ref = 1;
 
     IVectorView_IInspectable_AddRef((iter->view = &impl->IVectorView_IInspectable_iface));
@@ -1201,6 +1206,9 @@ static HRESULT WINAPI vector_inspectable_GetIids( IVector_IInspectable *iface, U
 
 static HRESULT WINAPI vector_inspectable_GetRuntimeClassName( IVector_IInspectable *iface, HSTRING *class_name )
 {
+    struct vector_inspectable *impl = impl_from_IVector_IInspectable(iface);
+
+    if (impl->iids.vector_name) return WindowsCreateString(impl->iids.vector_name, wcslen(impl->iids.vector_name), class_name);
     FIXME("iface %p, class_name %p stub!\n", iface, class_name);
     return E_NOTIMPL;
 }

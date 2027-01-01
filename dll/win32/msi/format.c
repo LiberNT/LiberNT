@@ -295,6 +295,11 @@ static WCHAR *deformat_component( struct format *format, struct form_str *str, i
     MSICOMPONENT *comp;
 
 #ifdef __LIBERNT__
+    if (format->package->no_component_paths)
+    {
+        *ret_len = 0;
+        return NULL;
+    }
     if (!(key = format_alloc( format, str->len ))) return NULL;
 #else
     if (!(key = malloc( (str->len + 1) * sizeof(WCHAR) ))) return NULL;

@@ -171,14 +171,14 @@ START_TEST(software_adapter)
         if (FAILED(hr))
             continue;
 
-        if (Index == 0 && !HasHwRender)
+        if (!HasHwRender && (Index == 0 || Outputs))
         {
-            ok(Desc.VendorId == 0x1414 && Desc.DeviceId == 0x8c, "display-only: adapter 0 is \"%ls\" %04x:%04x\n",
-               Desc.Description, Desc.VendorId, Desc.DeviceId);
-            ok(IsBasicRenderDescription(Desc.Description), "display-only: adapter 0 \"%ls\"\n",
-               Desc.Description);
+            ok(Desc.VendorId == 0x1414 && Desc.DeviceId == 0x8c, "display-only: adapter %u is \"%ls\" %04x:%04x\n",
+               Index, Desc.Description, Desc.VendorId, Desc.DeviceId);
+            ok(IsBasicRenderDescription(Desc.Description), "display-only: adapter %u \"%ls\"\n",
+               Index, Desc.Description);
             ok(Desc.Flags == 0,
-               "display-only: adapter 0 has flags %#x, expected 0\n", Desc.Flags);
+               "display-only: adapter %u has flags %#x, expected 0\n", Index, Desc.Flags);
             ok(Desc.SubSysId == 0 && Desc.Revision == 0, "adapter %u: subsystem %#x revision %#x\n",
                Index, Desc.SubSysId, Desc.Revision);
             ok(Desc.DedicatedVideoMemory == 0, "adapter %u: %llu bytes of dedicated video memory\n",
@@ -189,9 +189,9 @@ START_TEST(software_adapter)
                    Desc.AdapterLuid.HighPart != WarpDesc.AdapterLuid.HighPart,
                    "display-only: primary adapter and WARP share LUID %08lx:%08lx\n",
                    Desc.AdapterLuid.HighPart, Desc.AdapterLuid.LowPart);
-            ok(Outputs != 0, "display-only: adapter 0 has no output\n");
+            ok(Outputs != 0, "display-only: adapter %u has no output\n", Index);
         }
-        else if ((Desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) || (Desc.VendorId == 0x1414 && (HasHwRender || Index != 0)))
+        else if ((Desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) || Desc.VendorId == 0x1414)
         {
             ok(Desc.VendorId == 0x1414 && Desc.DeviceId == 0x8c, "adapter %u: %04x:%04x\n",
                Index, Desc.VendorId, Desc.DeviceId);

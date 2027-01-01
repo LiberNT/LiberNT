@@ -1,0 +1,250 @@
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_HEADER "\nІнструмент обслуговування образів розгортання та керування ними\nВерсія: %s\n\n"
+    IDS_ERROR_DECIMAL "\nПомилка: %lu\n\n"
+    IDS_ERROR_HEX "\nПомилка: 0x%08lx\n\n"
+    IDS_LOG_LOCATION "\nФайл журналу DISM знаходиться в %s\n"
+    IDS_UNRECOGNIZED_TOKEN "DISM не розпізнає параметр командного рядка ""%s"".\nДодаткові відомості можна отримати в довідці, запустивши DISM.exe /?.\n"
+    IDS_UNKNOWN_OPTION "Невідомий параметр %s.\nДодаткові відомості можна отримати в довідці, запустивши DISM.exe /?.\n"
+    IDS_MISSING_OPTION "У командному рядку відсутній параметр %s.\nДодаткові відомості наведено в довідці.\n"
+    IDS_OPTIONS_CONFLICT "Параметри %s та %s не можна використовувати одночасно в командному рядку.\nДодаткові відомості наведено в довідці.\n"
+    IDS_OPTION_REQUIRED "У командному рядку відсутній обов’язковий параметр.\nПереконайтеся, що вказано %s або %s.\n"
+    IDS_IMAGE_NOT_FOUND "Указаний образ не існує у вказаному контейнері образів.\nСпочатку перевірте наявні образи в контейнері.\n"
+    IDS_INVALID_ARGUMENTS "Під час обробки команди сталася помилка.\nПереконайтеся, що аргументи командного рядка правильні. Додаткові відомості наведено у файлі журналу.\n"
+    IDS_UNSUPPORTED_COMMAND "Команда /%s недоступна в LiberNT DISM.\n"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_DETAILS "Відомості про образ : %s\n\n"
+    IDS_INDEX "Індекс : %d\n"
+    IDS_NAME "Ім’я : %s\n"
+    IDS_DESCRIPTION "Опис : %s\n"
+    IDS_SIZE "Розмір : %s байт\n"
+    IDS_WIM_BOOTABLE "Завантажувальний WIM : %s\n"
+    IDS_ARCHITECTURE "Архітектура : %s\n"
+    IDS_HAL "Hal : %s\n"
+    IDS_VERSION "Версія : %s\n"
+    IDS_SP_BUILD "Збірка пакета оновлень : %s\n"
+    IDS_SP_LEVEL "Рівень пакета оновлень : %s\n"
+    IDS_EDITION "Випуск : %s\n"
+    IDS_INSTALLATION "Інсталяція : %s\n"
+    IDS_PRODUCT_TYPE "ProductType : %s\n"
+    IDS_PRODUCT_SUITE "ProductSuite : %s\n"
+    IDS_SYSTEM_ROOT "Системний корінь : %s\n"
+    IDS_DIRECTORIES "Каталоги : %s\n"
+    IDS_FILES "Файли : %s\n"
+    IDS_CREATED "Створено : %s\n"
+    IDS_MODIFIED "Змінено : %s\n"
+    IDS_LANGUAGES "Мови :\n"
+    IDS_LANGUAGES_UNDEFINED "Мови : <не визначено>\n"
+    IDS_LANGUAGE "\t%s\n"
+    IDS_LANGUAGE_DEFAULT "\t%s (за замовчуванням)\n"
+    IDS_UNDEFINED "<не визначено>"
+    IDS_YES "Так"
+    IDS_NO "Ні"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_APPLYING "Застосування образу\n"
+    IDS_SAVING "Збереження образу\n"
+    IDS_EXPORTING "Експорт образу\n"
+    IDS_MOUNTED_IMAGES "Підключені образи:\n\n\n"
+    IDS_NO_MOUNTED_IMAGES "Підключені образи не знайдено.\n\n"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_HELP_GENERAL "\nDISM.exe [параметри_dism] {Команда_образів} [<Аргументи_образів>]\n\
+\n\
+ОПИС:\n\
+\n\
+  DISM захоплює, застосовує, експортує, розділяє та перевіряє файли образів\n\
+  Windows (WIM, ESD і SWM).\n\
+\n\
+КОМАНДИ WIM:\n\
+\n\
+  /List-Image             - Показує список файлів і папок образу.\n\
+  /Delete-Image           - Видаляє образ із файлу WIM, що містить кілька\n\
+                            образів.\n\
+  /Export-Image           - Копіює образ до іншого файлу WIM або ESD.\n\
+  /Append-Image           - Захоплює каталог як новий образ наявного\n\
+                            файлу WIM.\n\
+  /Capture-Image          - Захоплює каталог у новий файл WIM.\n\
+  /Get-MountedWimInfo     - Показує список підключених образів WIM.\n\
+  /Get-WimInfo            - Показує образи у файлі WIM.\n\
+  /Cleanup-Wim            - Видаляє ресурси, що залишилися від пошкоджених\n\
+                            точок підключення WIM.\n\
+\n\
+ЗАГАЛЬНІ КОМАНДИ ОБРАЗІВ:\n\
+\n\
+  /Split-Image            - Розділяє файл WIM на розділені файли WIM (SWM)\n\
+                            лише для читання.\n\
+  /Apply-Image            - Застосовує образ до каталогу.\n\
+  /Get-MountedImageInfo   - Показує список підключених образів.\n\
+  /Get-ImageInfo          - Показує образи у файлі WIM, ESD або SWM.\n\
+  /Cleanup-Mountpoints    - Видаляє ресурси, що залишилися від пошкоджених\n\
+                            точок підключення.\n\
+\n\
+ПАРАМЕТРИ DISM:\n\
+\n\
+  /English                - Показує вивід командного рядка англійською мовою.\n\
+  /LogPath                - Установлює шлях до файлу журналу.\n\
+  /Quiet                  - Показує лише повідомлення про помилки.\n\
+\n\
+Щоб отримати довідку щодо команди, укажіть її безпосередньо перед /?.\n\
+\n\
+  Приклади:\n\
+    DISM.exe /Apply-Image /?\n\
+    DISM.exe /Get-ImageInfo /?\n\
+\n"
+    IDS_HELP_GET_IMAGEINFO "\n/Get-ImageInfo /ImageFile:<файл_образу> [/Index:<індекс_образу> | /Name:<ім’я_образу>]\n\
+\n\
+  Показує образи у файлі WIM, ESD або SWM. Із параметром /Index або /Name\n\
+  показує відомості про відповідний образ.\n\
+\n\
+    Приклади:\n\
+      DISM.exe /Get-ImageInfo /ImageFile:C:\\images\\install.wim\n\
+      DISM.exe /Get-ImageInfo /ImageFile:C:\\images\\install.esd /Index:1\n\
+\n"
+    IDS_HELP_GET_WIMINFO "\n/Get-WimInfo /WimFile:<файл_WIM> [/Index:<індекс_образу> | /Name:<ім’я_образу>]\n\
+\n\
+  Показує образи у файлі WIM. Із параметром /Index або /Name показує\n\
+  відомості про відповідний образ.\n\
+\n\
+    Приклади:\n\
+      DISM.exe /Get-WimInfo /WimFile:C:\\images\\install.wim\n\
+      DISM.exe /Get-WimInfo /WimFile:C:\\images\\install.wim /Index:1\n\
+\n"
+    IDS_HELP_LIST_IMAGE "\n/List-Image /ImageFile:<шлях_до_файлу_образу>\n\
+  [/Index:<індекс_образу> | /Name:<ім’я_образу>]\n\
+\n\
+  Показує список файлів і папок в образі.\n\
+  Для файлу з кількома образами потрібно вказати /Index або /Name.\n\
+\n\
+    Приклад:\n\
+      DISM.exe /List-Image /ImageFile:install.wim /Index:1\n\
+\n"
+    IDS_HELP_APPLY_IMAGE "\n/Apply-Image /ImageFile:<шлях_до_файлу_образу> /ApplyDir:<цільовий_каталог>\n\
+  [/Index:<індекс_образу> | /Name:<ім’я_образу>] [/CheckIntegrity] [/Verify]\n\
+  [/NoRpFix] [/SWMFile:<шаблон>] [/Compact] [/WIMBoot] [/EA]\n\
+\n\
+  Застосовує образ до наявного каталогу.\n\
+  Використовуйте /CheckIntegrity, щоб зупинитися, якщо таблиця цілісності WIM не збігається.\n\
+  Використовуйте /Verify для перевірки застосованих даних.\n\
+  Використовуйте /NoRpFix, щоб зберегти точки повторного розбору в початковому вигляді.\n\
+  Використовуйте /SWMFile, щоб указати частини розділеного WIM як шлях і шаблон.\n\
+  Використовуйте /Compact для застосування стиснених файлів.\n\
+  Використовуйте /WIMBoot для застосування образу в режимі WIMBoot.\n\
+  Використовуйте /EA для застосування розширених атрибутів.\n\
+  Для файлу з кількома образами потрібно вказати /Index або /Name.\n\
+\n\
+    Приклади:\n\
+      DISM.exe /Apply-Image /ImageFile:install.wim /Index:1 /ApplyDir:D:\\\n\
+\n\
+      DISM.exe /Apply-Image /ImageFile:install.swm /SWMFile:install*.swm\n\
+        /ApplyDir:D:\\ /Index:1\n\
+\n"
+    IDS_HELP_CAPTURE_IMAGE "\n/Capture-Image /ImageFile:<шлях_до_файлу_образу> /CaptureDir:<вихідний_каталог>\n\
+  /Name:<Ім’я>\n\
+  [/Description:Опис] [/ConfigFile:<wimscript.ini>]\n\
+  [/Compress:{fast|max|none}] [/Bootable] [/CheckIntegrity] [/Verify]\n\
+  [/NoRpFix] [/EA]\n\
+\n\
+  Захоплює каталог разом з усіма підпапками до нового файлу WIM.\n\
+  Використовуйте /ConfigFile, щоб указати файл зі списком шляхів для виключення\n\
+  із захоплення та стиснення.\n\
+  Використовуйте /Compress для вибору стиснення. За замовчуванням: fast.\n\
+  Використовуйте /Bootable, щоб позначити образ як завантажувальний.\n\
+  Використовуйте /CheckIntegrity, щоб зберегти таблицю цілісності у файлі WIM.\n\
+  Використовуйте /Verify для перевірки записаного файлу WIM.\n\
+  Використовуйте /NoRpFix, щоб залишити точки повторного розбору без змін.\n\
+  Використовуйте /EA для захоплення розширених атрибутів.\n\
+\n\
+    Приклад:\n\
+      DISM.exe /Capture-Image /ImageFile:install.wim /CaptureDir:D:\\\n\
+        /Name:Drive-D\n\
+\n"
+    IDS_HELP_APPEND_IMAGE "\n/Append-Image /ImageFile:<шлях_до_файлу_образу> /CaptureDir:<вихідний_каталог>\n\
+  /Name:<Ім’я>\n\
+  [/Description:Опис] [/ConfigFile:<wimscript.ini>]\n\
+  [/Bootable] [/CheckIntegrity] [/Verify] [/NoRpFix] [/EA]\n\
+\n\
+  Захоплює каталог як новий образ наявного файлу WIM.\n\
+  Використовуйте /ConfigFile, щоб указати файл зі списком шляхів для виключення\n\
+  із захоплення та стиснення.\n\
+  Використовуйте /Bootable, щоб позначити образ як завантажувальний.\n\
+  Використовуйте /CheckIntegrity, щоб зберегти таблицю цілісності у файлі WIM.\n\
+  Використовуйте /Verify для перевірки записаного файлу WIM.\n\
+  Використовуйте /NoRpFix, щоб залишити точки повторного розбору без змін.\n\
+  Використовуйте /EA для захоплення розширених атрибутів.\n\
+\n\
+    Приклад:\n\
+      DISM.exe /Append-Image /ImageFile:install.wim /CaptureDir:D:\\\n\
+        /Name:Drive-D\n\
+\n"
+    IDS_HELP_EXPORT_IMAGE "\n/Export-Image /SourceImageFile:<шлях_до_файлу_образу> [/SWMFile:<шаблон>]\n\
+  [/SourceIndex:<індекс_образу> | /SourceName:<ім’я_образу>]\n\
+  /DestinationImageFile:<шлях_до_файлу_образу> [/DestinationName:<Ім’я>]\n\
+  [/Compress:{fast|max|none|recovery}] [/Bootable] [/CheckIntegrity]\n\
+  Для файлу з кількома образами потрібно вказати /SourceIndex або /SourceName.\n\
+\n\
+  Копіює образ до іншого файлу WIM або ESD. Наявний цільовий файл\n\
+  отримує образ як новий.\n\
+  Використовуйте /SWMFile, щоб указати частини розділеного WIM як шлях і шаблон.\n\
+  Використовуйте /Compress для вибору стиснення нового цільового файлу.\n\
+  recovery записує суцільний файл ESD. Без нього призначення використовує\n\
+  стиснення джерела.\n\
+  Використовуйте /Bootable, щоб позначити образ як завантажувальний.\n\
+  Використовуйте /CheckIntegrity, щоб зберегти таблицю цілісності у призначенні.\n\
+\n\
+    Приклад:\n\
+      DISM.exe /Export-Image /SourceImageFile:install.wim /SourceIndex:1\n\
+        /DestinationImageFile:install2.wim\n\
+\n"
+    IDS_HELP_DELETE_IMAGE "\n/Delete-Image /ImageFile:<шлях_до_файлу_образу>\n\
+  {/Index:<індекс_образу> | /Name:<ім’я_образу>} [/CheckIntegrity]\n\
+\n\
+  Видаляє образ із файлу WIM, що містить кілька образів.\n\
+  Використовуйте /CheckIntegrity для перевірки та оновлення таблиці цілісності.\n\
+\n\
+    Приклад:\n\
+      DISM.exe /Delete-Image /ImageFile:install.wim /Index:1\n\
+\n"
+    IDS_HELP_SPLIT_IMAGE "\n/Split-Image\n\
+  /ImageFile:<шлях_до_файлу_образу> /SWMFile:<шлях_до_swm> /FileSize:<розмір_МБ>\n\
+  [/CheckIntegrity]\n\
+\n\
+  Розділяє файл WIM на розділені файли WIM лише для читання.\n\
+  Використовуйте /FileSize, щоб задати найбільший розмір кожної частини в мегабайтах (МБ).\n\
+  Використовуйте /CheckIntegrity, щоб зберегти таблицю цілісності в кожній частині.\n\
+\n\
+    Приклад:\n\
+      DISM.exe /Split-Image /ImageFile:install.wim /SWMFile:split.swm\n\
+        /FileSize:650\n\
+\n"
+    IDS_HELP_GET_MOUNTED "\n/Get-MountedImageInfo\n\
+\n\
+  Показує список підключених образів та їхній стан.\n\
+\n\
+    Приклад:\n\
+      DISM.exe /Get-MountedImageInfo\n\
+\n"
+    IDS_HELP_CLEANUP "\n/Cleanup-Mountpoints\n\
+\n\
+  Видаляє ресурси, що залишилися від пошкоджених точок підключення образів.\n\
+\n\
+    Приклад:\n\
+      DISM.exe /Cleanup-Mountpoints\n\
+\n"
+    IDS_HELP_SERVICING "\n\
+ПАРАМЕТРИ ОБСЛУГОВУВАННЯ WINDOWS (НЕДОСТУПНІ В LIBERNT):\n\
+\n\
+  /Image:<шлях>            - Вибирає автономну інсталяцію Windows.\n\
+  /Online                  - Вибирає запущену інсталяцію Windows.\n\
+  /Cleanup-Image           - Перевіряє або відновлює сховище компонентів Windows.\n\
+\n"
+END

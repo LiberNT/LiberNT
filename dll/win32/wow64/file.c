@@ -863,6 +863,7 @@ NTSTATUS WINAPI wow64_NtSetInformationFile( UINT *args )
     case FileValidDataLengthInformation:   /* FILE_VALID_DATA_LENGTH_INFORMATION */
     case FileDispositionInformation:   /* FILE_DISPOSITION_INFORMATION */
     case FileDispositionInformationEx:   /* FILE_DISPOSITION_INFORMATION_EX */
+    case FileCaseSensitiveInformation:   /* FILE_CASE_SENSITIVE_INFORMATION */
         status = NtSetInformationFile( handle, iosb_32to64( &io, io32 ), ptr, len, class );
         break;
 

@@ -9,7 +9,7 @@ if(NOT ENABLE_DXILCONV)
     return()
 endif()
 
-set(DXILCONV_SOURCE_DIR "${REACTOS_SOURCE_DIR}/submodules/dxc")
+set(DXILCONV_SOURCE_DIR "${LIBERNT_SOURCE_DIR}/submodules/dxc")
 if(NOT EXISTS "${DXILCONV_SOURCE_DIR}/CMakeLists.txt")
     message(STATUS "dxilconv: the dxc feed is not checked out; building without it. "
         "Run scripts/feeds update dxc to build it.")
@@ -34,7 +34,7 @@ endif()
 
 find_program(DXILCONV_GIT_EXECUTABLE NAMES git REQUIRED)
 find_program(DXILCONV_NINJA NAMES ninja REQUIRED)
-find_program(DXILCONV_STRIP NAMES llvm-strip HINTS "${REACTOS_CLANG_LLVM_MINGW_ROOT}/bin" NO_CACHE REQUIRED)
+find_program(DXILCONV_STRIP NAMES llvm-strip HINTS "${LIBERNT_CLANG_LLVM_MINGW_ROOT}/bin" NO_CACHE REQUIRED)
 set(_dxilconv_patch "${CMAKE_CURRENT_LIST_DIR}/dxc-reactos-sdk.patch")
 execute_process(
     COMMAND "${DXILCONV_GIT_EXECUTABLE}" apply --reverse --check "${_dxilconv_patch}"
@@ -54,10 +54,10 @@ if(NOT _dxilconv_patch_applied EQUAL 0)
 endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_dxilconv_patch}")
 
-include("${REACTOS_SOURCE_DIR}/sdk/cmake/nested-build.cmake")
+include("${LIBERNT_SOURCE_DIR}/sdk/cmake/nested-build.cmake")
 include(ExternalProject)
 
-set(DXILCONV_WORK_DIR "${REACTOS_BINARY_DIR}/submodules/dxilconv")
+set(DXILCONV_WORK_DIR "${LIBERNT_BINARY_DIR}/submodules/dxilconv")
 set(DXILCONV_SDK_LIBDIR "${DXILCONV_WORK_DIR}/libernt-sdk-lib")
 set(DXILCONV_HOST_DIR "${DXILCONV_WORK_DIR}/host-build")
 set(DXILCONV_BUILD_DIR "${DXILCONV_WORK_DIR}/build")
@@ -70,7 +70,7 @@ set(_dxilconv_common_args
     -C "${_dxilconv_cache}"
     -DCMAKE_BUILD_TYPE=Release
     -DCMAKE_MAKE_PROGRAM:FILEPATH=${DXILCONV_NINJA}
-    ${REACTOS_NESTED_COMPILER_LAUNCHER}
+    ${LIBERNT_NESTED_COMPILER_LAUNCHER}
     -DENABLE_SPIRV_CODEGEN=OFF
     -DSPIRV_BUILD_TESTS=OFF
     -DHLSL_INCLUDE_TESTS=OFF
@@ -90,8 +90,8 @@ ExternalProject_Add(dxilconv-tablegen
     CMAKE_GENERATOR Ninja
     CMAKE_ARGS
         ${_dxilconv_common_args}
-        -DDIRECTX_HEADER_INCLUDE_DIR:PATH=${REACTOS_SOURCE_DIR}/sdk/include/psdk
-    BUILD_COMMAND ${REACTOS_NESTED_BUILD} <BINARY_DIR> --target llvm-tblgen clang-tblgen
+        -DDIRECTX_HEADER_INCLUDE_DIR:PATH=${LIBERNT_SOURCE_DIR}/sdk/include/psdk
+    BUILD_COMMAND ${LIBERNT_NESTED_BUILD} <BINARY_DIR> --target llvm-tblgen clang-tblgen
     INSTALL_COMMAND ""
     BUILD_BYPRODUCTS "${DXILCONV_HOST_DIR}/bin/llvm-tblgen" "${DXILCONV_HOST_DIR}/bin/clang-tblgen"
     USES_TERMINAL_CONFIGURE TRUE
@@ -117,21 +117,21 @@ ExternalProject_Add(dxilconv-build
     CMAKE_GENERATOR Ninja
     CMAKE_ARGS
         ${_dxilconv_common_args}
-        -DCMAKE_TOOLCHAIN_FILE:FILEPATH=${REACTOS_SOURCE_DIR}/submodules/reactos-sdk.cmake
+        -DCMAKE_TOOLCHAIN_FILE:FILEPATH=${LIBERNT_SOURCE_DIR}/submodules/reactos-sdk.cmake
         -DCMAKE_TRY_COMPILE_TARGET_TYPE:STRING=EXECUTABLE
-        -DREACTOS_CLANG_LLVM_MINGW_ROOT:PATH=${REACTOS_CLANG_LLVM_MINGW_ROOT}
-        -DREACTOS_SDK_ARCH:STRING=${_dxilconv_sdk_arch}
-        -DREACTOS_SDK_TRIPLE:STRING=${_dxilconv_triple}
-        "-DREACTOS_SDK_ARCH_FLAGS:STRING=${_dxilconv_sdk_arch_flags}"
-        -DREACTOS_SDK_SOURCE_DIR:PATH=${REACTOS_SOURCE_DIR}
-        -DREACTOS_SDK_BUILD_DIR:PATH=${REACTOS_BINARY_DIR}
-        -DREACTOS_SDK_LIBDIR:PATH=${DXILCONV_SDK_LIBDIR}
-        -DREACTOS_SDK_CXX_RUNTIME:PATH=${REACTOS_LIBCXX_ROOT}
+        -DLIBERNT_CLANG_LLVM_MINGW_ROOT:PATH=${LIBERNT_CLANG_LLVM_MINGW_ROOT}
+        -DLIBERNT_SDK_ARCH:STRING=${_dxilconv_sdk_arch}
+        -DLIBERNT_SDK_TRIPLE:STRING=${_dxilconv_triple}
+        "-DLIBERNT_SDK_ARCH_FLAGS:STRING=${_dxilconv_sdk_arch_flags}"
+        -DLIBERNT_SDK_SOURCE_DIR:PATH=${LIBERNT_SOURCE_DIR}
+        -DLIBERNT_SDK_BUILD_DIR:PATH=${LIBERNT_BINARY_DIR}
+        -DLIBERNT_SDK_LIBDIR:PATH=${DXILCONV_SDK_LIBDIR}
+        -DLIBERNT_SDK_CXX_RUNTIME:PATH=${LIBERNT_LIBCXX_ROOT}
         -DLLVM_TABLEGEN:FILEPATH=${DXILCONV_HOST_DIR}/bin/llvm-tblgen
         -DCLANG_TABLEGEN:FILEPATH=${DXILCONV_HOST_DIR}/bin/clang-tblgen
-        -DD3D12_INCLUDE_DIR:PATH=${REACTOS_BINARY_DIR}/sdk/include/psdk
-        -DDXGI_INCLUDE_DIR:PATH=${REACTOS_BINARY_DIR}/sdk/include/psdk
-    BUILD_COMMAND ${REACTOS_NESTED_BUILD} <BINARY_DIR> --target dxilconv
+        -DD3D12_INCLUDE_DIR:PATH=${LIBERNT_BINARY_DIR}/sdk/include/psdk
+        -DDXGI_INCLUDE_DIR:PATH=${LIBERNT_BINARY_DIR}/sdk/include/psdk
+    BUILD_COMMAND ${LIBERNT_NESTED_BUILD} <BINARY_DIR> --target dxilconv
     INSTALL_COMMAND ""
     BUILD_BYPRODUCTS "${DXILCONV_BUILD_DLL}"
     USES_TERMINAL_CONFIGURE TRUE
@@ -146,6 +146,6 @@ add_custom_command(
     DEPENDS dxilconv-build "${DXILCONV_BUILD_DLL}"
     VERBATIM)
 add_custom_target(dxilconv DEPENDS "${DXILCONV_DLL}" "${DXILCONV_LICENSE}")
-add_cd_file(FILE "${DXILCONV_DLL}" TARGET dxilconv DESTINATION reactos/system32 FOR all)
+add_cd_file(FILE "${DXILCONV_DLL}" TARGET dxilconv DESTINATION libernt/system32 FOR all)
 set_property(GLOBAL APPEND PROPERTY CI_SYSTEM_FILES "${DXILCONV_DLL}")
-add_cd_file(FILE "${DXILCONV_LICENSE}" TARGET dxilconv DESTINATION reactos/3rdParty FOR all)
+add_cd_file(FILE "${DXILCONV_LICENSE}" TARGET dxilconv DESTINATION libernt/3rdParty FOR all)

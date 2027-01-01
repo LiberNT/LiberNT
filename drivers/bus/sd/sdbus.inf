@@ -105,6 +105,8 @@ HKR, , SilentInstall,  0, 1
 %Intel_BYT_SD.DeviceDesc% = sdbus_Inst, ACPI\80860F14
 %Intel_APL_SD.DeviceDesc% = sdbus_Inst, ACPI\80865ACA
 %Intel_GLK_SD.DeviceDesc% = sdbus_Inst, ACPI\80864B47
+%AMD_EMMC.DeviceDesc% = sdbus_Inst, ACPI\AMDI0040
+%AMD_EMMC.DeviceDesc% = sdbus_Inst, ACPI\AMDI0041
 %Broadcom_BCM2712_SD.DeviceDesc% = sdbus_Inst, ACPI\BRCM5D12
 %Broadcom_BCM2711_EMMC2.DeviceDesc% = sdbus_Inst, ACPI\BRCME88C
 %Broadcom_BCM2835_SDHOST.DeviceDesc% = sdbus_Inst, ACPI\BCM2855
@@ -179,6 +181,7 @@ SD_HOST_ACPI.DeviceDesc = "Standard SD Host Controller (ACPI)"
 Intel_BYT_SD.DeviceDesc = "Intel Bay Trail SD/SDIO Host Controller"
 Intel_APL_SD.DeviceDesc = "Intel Apollo Lake SD Host Controller"
 Intel_GLK_SD.DeviceDesc = "Intel Gemini Lake SD Host Controller"
+AMD_EMMC.DeviceDesc       = "AMD eMMC Host Controller"
 Broadcom_BCM2712_SD.DeviceDesc = "Broadcom BCM2712 SD Host Controller"
 Broadcom_BCM2711_EMMC2.DeviceDesc = "Broadcom BCM2711 eMMC2 Host Controller"
 Broadcom_BCM2835_SDHOST.DeviceDesc = "Broadcom BCM2835 SDHost Controller"

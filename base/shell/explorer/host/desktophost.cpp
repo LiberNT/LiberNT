@@ -21,8 +21,11 @@ WaitAnswering(HANDLE Object, HANDLE Other)
 {
     HANDLE Objects[2] = { Object, Other };
     DWORD Count = Other ? 2 : 1;
-    DWORD Wait;
+    DWORD Index, Wait;
     MSG Msg;
+
+    /* The desktop thread calls the CLSID_ShellWindows object, which lives in this apartment */
+    CoWaitForMultipleHandles(COWAIT_DEFAULT, INFINITE, Count, Objects, &Index);
 
     for (;;)
     {

@@ -329,6 +329,7 @@ extern PCONTEXT KiProcessorContext[MAXIMUM_PROCESSORS];
 #define KI_PRCB_CPU_TYPE_OFFSET 0
 #define KI_PRCB_VENDOR_STRING_OFFSET 0
 #define KI_PRCB_CONTEXT_OFFSET FIELD_OFFSET(KPRCB, Context)
+#define KI_DEBUGGER_DATA_FIELDS .PaeEnabled = FALSE
 #define KiQueryProcessorCycles() 0ULL
 #define KiClockTickSuspended(Prcb) FALSE
 #define KiClockTimerInserted(DueTime) ((VOID)(DueTime))

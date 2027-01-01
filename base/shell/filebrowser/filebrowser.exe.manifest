@@ -6,7 +6,7 @@
     name="LiberNT.FileBrowser"
     type="win32"
 />
-<description>This is ReactOS File Browser</description>
+<description>This is LiberNT File Browser</description>
 <dependency>
     <dependentAssembly>
         <assemblyIdentity

@@ -50,6 +50,8 @@ struct _DXGK_CONTEXT_ORDER_OPERATION
     ULONG RetireSignalCount;
     PDXGKRNL_CONTEXT_SYNC_CAPTURE RetireSignals[DXGK_CONTEXT_ORDER_MAX_RETIRE_SIGNALS];
     DXGK_DEVICE_WORK_ITEM IdleItem;
+    ULONG ChargedBytes;
+    BOOLEAN FixedFence;
     DXGK_CONTEXT_ORDER_MARKER Markers[ANYSIZE_ARRAY];
 };
 
@@ -68,6 +70,45 @@ static NTSTATUS DxgkpContextOrderCaptureInterface(_In_ PDXGKRNL_CONTEXT Context,
     if ((RequireAdmission && InterlockedCompareExchange(&Adapter->Mms2ContextStreamValid, 0, 0) == 0) || Interface->AdapterHandle != Adapter->Mms2Adapter || Interface->QueryContextStream == NULL || Interface->DrainRetirements == NULL)
         return STATUS_DEVICE_NOT_READY;
     return STATUS_SUCCESS;
+}
+
+static BOOLEAN DxgkpContextOrderMayQueue(_In_ PDXGKRNL_CONTEXT Context, _In_ const DXGMMS2_CONTEXT_STREAM_SNAPSHOT_V1 *Snapshot, _In_ DXGK_CONTEXT_ORDER_ROOM Room)
+{
+    const ULONG Queued = Snapshot->QueuedEntryCount + Snapshot->RetiredEntryCount;
+
+    if (Queued >= Snapshot->QueueDepth)
+        return FALSE;
+    /* Held back at admission already; their caller holds the queue of the display source. */
+    if (Room == DxgkContextOrderRoomPresent)
+        return TRUE;
+    if (Room == DxgkContextOrderRoomWork && !Context->VirtualAddressing &&
+        ReadAcquire(&Context->StreamFixedFenceCount) >= VIDSCH_CONTEXT_QUEUE_DEPTH)
+        return FALSE;
+    return Queued < VIDSCH_CONTEXT_QUEUE_DEPTH ||
+           ReadAcquire64(&Context->Device->ProcessRecord->QueuedOrderBytes) < DXGK_PROCESS_MAX_QUEUED_BYTES;
+}
+
+static NTSTATUS DxgkpContextOrderQueryRoom(_In_ PDXGKRNL_CONTEXT Context, _In_ const DXGMMS2_CONTEXT_STREAM_INTERFACE_V1 *Interface, _In_ DXGK_CONTEXT_ORDER_ROOM Room)
+{
+    DXGMMS2_CONTEXT_STREAM_SNAPSHOT_V1 Snapshot;
+    NTSTATUS Status;
+
+    RtlZeroMemory(&Snapshot, sizeof(Snapshot));
+    Snapshot.Size = DXGMMS2_CONTEXT_STREAM_SNAPSHOT_V1_SIZE;
+    Snapshot.Version = DXGMMS2_CONTEXT_STREAM_VERSION_1;
+    Status = Interface->QueryContextStream(Interface->AdapterHandle, Context->Mms2ContextStream, &Snapshot);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    return DxgkpContextOrderMayQueue(Context, &Snapshot, Room) ? STATUS_SUCCESS : STATUS_DEVICE_BUSY;
+}
+
+/* The caller holds the stream lock of a context that the operation is queued on. */
+static VOID DxgkpContextOrderChargeLocked(_Inout_ PDXGK_CONTEXT_ORDER_OPERATION Operation, _In_ PDXGKRNL_CONTEXT Context, _In_ ULONG Bytes)
+{
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    ASSERT(Bytes <= MAXULONG - Operation->ChargedBytes);
+    Operation->ChargedBytes += Bytes;
+    InterlockedExchangeAdd64(&Context->Device->ProcessRecord->QueuedOrderBytes, Bytes);
 }
 
 static PDXGK_CONTEXT_ORDER_OPERATION DxgkpContextOrderAllocateOperation(_In_ ULONG Type, _In_ ULONG MarkerCount, _In_opt_ PVOID Payload, _In_opt_ PDXGK_CONTEXT_ORDER_RETIRE_CALLBACK RetireCallback, _In_opt_ PDXGK_CONTEXT_ORDER_RELEASE_CALLBACK ReleaseCallback)
@@ -134,7 +175,13 @@ VOID DxgkContextOrderKickContext(_Inout_ PDXGKRNL_CONTEXT Context)
 static VOID DxgkpContextOrderPublishMarker(_Inout_ PDXGK_CONTEXT_ORDER_OPERATION Operation, _In_ ULONG MarkerIndex, _Inout_ PDXGKRNL_CONTEXT Context, _In_ ULONGLONG Sequence)
 {
     PDXGK_CONTEXT_ORDER_MARKER Marker = &Operation->Markers[MarkerIndex];
+    ULONG Bytes = FIELD_OFFSET(DXGK_CONTEXT_ORDER_OPERATION, Markers) + Operation->MarkerCount * sizeof(DXGK_CONTEXT_ORDER_MARKER);
     KIRQL OldIrql;
+
+    if (Operation->Type == DXGK_CONTEXT_ORDER_TYPE_WORK)
+        Bytes += sizeof(VIDSCH_DMA_PACKET) + ((PVIDSCH_DMA_PACKET)Operation->Payload)->DriverPrivateDataSize;
+    else if (Operation->Type != DXGK_CONTEXT_ORDER_TYPE_COMPLETION)
+        Bytes += sizeof(DXGKRNL_CONTEXT_SYNC_CAPTURE);
 
     ASSERT(Marker->Context == Context && Marker->Sequence == 0 && Sequence != 0 && IsListEmpty(&Marker->ContextEntry));
     Marker->Sequence = Sequence;
@@ -146,6 +193,10 @@ static VOID DxgkpContextOrderPublishMarker(_Inout_ PDXGK_CONTEXT_ORDER_OPERATION
     if (Operation->Type == DXGK_CONTEXT_ORDER_TYPE_WAIT)
         InterlockedIncrement(&Context->StreamWaitOperationCount);
     InsertTailList(&Context->StreamOperationList, &Marker->ContextEntry);
+    if (MarkerIndex == 0)
+        DxgkpContextOrderChargeLocked(Operation, Context, Bytes);
+    if (Operation->FixedFence)
+        InterlockedIncrement(&Context->StreamFixedFenceCount);
     KeReleaseSpinLock(&Context->StreamLock, OldIrql);
 }
 
@@ -260,6 +311,7 @@ static BOOLEAN DxgkpContextOrderAttachRetireSignal(_In_reads_(ContextCount) PDXG
         DxgkContextSyncAdmitSignalState(Capture);
         for (Index = 0; Index < AttachCount; ++Index)
             Operations[Index]->RetireSignals[Operations[Index]->RetireSignalCount++] = Capture;
+        DxgkpContextOrderChargeLocked(Operations[0], SortedContexts[0], sizeof(*Capture));
     }
     for (Index = ContextCount; Index != 0; --Index)
         KeReleaseSpinLockFromDpcLevel(&SortedContexts[Index - 1]->StreamLock);
@@ -811,13 +863,35 @@ static VOID DxgkpContextOrderSortContexts(_Out_writes_(ContextCount) PDXGKRNL_CO
     }
 }
 
+/* A full stream holds a wait or a signal back until it drains, like a submission. */
+static NTSTATUS
+DxgkpContextOrderHoldUntilRoom(
+    _Inout_ PDXGKRNL_CONTEXT Context)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Context != NULL);
+    ASSERT(Context->Device != NULL);
+    ASSERT(Context->Device->Adapter == NULL || Context->Device->Adapter->KmdTransactionOwnerThread != PsGetCurrentThread());
+    do
+    {
+        Status = DxgkContextOrderWaitForRoom(Context, DxgkContextOrderRoomSync, KeQueryInterruptTime() + (ULONGLONG)VIDSCH_CONTEXT_BACKPRESSURE_MS * 10000ULL);
+        if (Status != STATUS_DEVICE_BUSY)
+            return Status;
+        Status = VidSchPolicySubmitRoomStatus(InterlockedCompareExchange(&Context->Device->ExecutionState, 0, 0) == D3DKMT_DEVICEEXECUTION_ACTIVE,
+                                              InterlockedCompareExchange(&Context->Destroying, 0, 0) != 0,
+                                              PsIsThreadTerminating(PsGetCurrentThread()));
+    } while (Status == STATUS_PENDING);
+    return Status;
+}
+
 NTSTATUS DxgkContextOrderAdmitWait(_Inout_ PDXGKRNL_CONTEXT Context, _In_ DXGK_CONTEXT_SYNC_OPERATION SyncOperation, _In_reads_(ObjectCount) const D3DKMT_HANDLE *ObjectHandles, _In_ ULONG ObjectCount, _In_ UINT64 FenceValue, _In_reads_opt_(ObjectCount) CONST UINT64 *FenceValueArray, _In_ KPROCESSOR_MODE AccessMode)
 {
     PDXGKRNL_CONTEXT_SYNC_CAPTURE Capture;
     PDXGK_CONTEXT_ORDER_OPERATION Operation;
     DXGMMS2_CONTEXT_STREAM_INTERFACE_V1 Interface;
     DXGMMS2_ADMIT_CONTEXT_WAIT_V1 Info;
-    ULONGLONG Deadline = 0;
     ULONGLONG Sequence = 0;
     BOOLEAN QueuedStateClaimed = FALSE;
     NTSTATUS Status;
@@ -875,14 +949,11 @@ NTSTATUS DxgkContextOrderAdmitWait(_Inout_ PDXGKRNL_CONTEXT Context, _In_ DXGK_C
     (VOID)DxgkDeviceWorkCoreActivate(&Operation->IdleItem);
 
 RetryAdmission:
-    Status = Interface.AdmitWait(Interface.AdapterHandle, Context->Mms2ContextStream, &Info, &Sequence);
+    Status = DxgkpContextOrderQueryRoom(Context, &Interface, DxgkContextOrderRoomSync);
+    if (NT_SUCCESS(Status))
+        Status = Interface.AdmitWait(Interface.AdapterHandle, Context->Mms2ContextStream, &Info, &Sequence);
     if (Status == STATUS_DEVICE_BUSY)
     {
-        if (Deadline == 0)
-        {
-            Deadline = KeQueryInterruptTime() +
-                       (ULONGLONG)VIDSCH_CONTEXT_BACKPRESSURE_MS * 10000ULL;
-        }
         if (Context->Device != NULL &&
             Context->Device->Adapter != NULL &&
             Context->Device->Adapter->KmdTransactionOwnerThread ==
@@ -893,7 +964,7 @@ RetryAdmission:
         }
 
         KeReleaseMutex(&Context->StreamAdmissionMutex, FALSE);
-        Status = DxgkContextOrderWaitForRoom(Context, Deadline);
+        Status = DxgkpContextOrderHoldUntilRoom(Context);
         (VOID)KeWaitForSingleObject(&Context->StreamAdmissionMutex,
                                     Executive,
                                     KernelMode,
@@ -1038,6 +1109,12 @@ static NTSTATUS DxgkpContextOrderAdmitSignalOnce(_In_reads_(ContextCount) PDXGKR
     Info.ObjectId = (ULONGLONG)(ULONG_PTR)Operation;
     Info.FenceValue = PayloadValue;
     Info.ClientTag = (ULONGLONG)(ULONG_PTR)Operation;
+    for (ContextIndex = 0; ContextIndex < ContextCount; ++ContextIndex)
+    {
+        Status = DxgkpContextOrderQueryRoom(Contexts[ContextIndex], &Interface, DxgkContextOrderRoomSync);
+        if (!NT_SUCCESS(Status))
+            goto Failure;
+    }
     Status = Interface.AdmitSignal(Interface.AdapterHandle, &Info, &TransactionId);
     if (!NT_SUCCESS(Status))
         goto Failure;
@@ -1061,7 +1138,6 @@ Failure:
 
 NTSTATUS DxgkContextOrderAdmitSignal(_In_reads_(ContextCount) PDXGKRNL_CONTEXT const *Contexts, _In_ ULONG ContextCount, _In_ DXGK_CONTEXT_SYNC_OPERATION SyncOperation, _In_reads_opt_(ObjectCount) const D3DKMT_HANDLE *ObjectHandles, _In_ ULONG ObjectCount, _In_ ULONG SignalFlags, _In_ UINT64 PayloadValue, _In_reads_opt_(ObjectCount) CONST UINT64 *PayloadValueArray, _In_ KPROCESSOR_MODE AccessMode)
 {
-    ULONGLONG Deadline = 0;
     ULONG Index;
     NTSTATUS Status;
 
@@ -1076,11 +1152,9 @@ NTSTATUS DxgkContextOrderAdmitSignal(_In_reads_(ContextCount) PDXGKRNL_CONTEXT c
         if (Contexts[0]->Device->Adapter != NULL &&
             Contexts[0]->Device->Adapter->KmdTransactionOwnerThread == PsGetCurrentThread())
             return Status;
-        if (Deadline == 0)
-            Deadline = KeQueryInterruptTime() + (ULONGLONG)VIDSCH_CONTEXT_BACKPRESSURE_MS * 10000ULL;
         for (Index = 0; Index < ContextCount; ++Index)
         {
-            Status = DxgkContextOrderWaitForRoom(Contexts[Index], Deadline);
+            Status = DxgkpContextOrderHoldUntilRoom(Contexts[Index]);
             if (!NT_SUCCESS(Status))
                 return Status;
         }
@@ -1210,10 +1284,10 @@ VOID DxgkContextOrderScheduleReferenced(_Inout_ PDXGKRNL_CONTEXT Context)
 static NTSTATUS
 DxgkpContextOrderWaitForRoomMeasured(
     _Inout_ PDXGKRNL_CONTEXT Context,
+    _In_ DXGK_CONTEXT_ORDER_ROOM Room,
     _In_ ULONGLONG Deadline)
 {
     DXGMMS2_CONTEXT_STREAM_INTERFACE_V1 Interface;
-    DXGMMS2_CONTEXT_STREAM_SNAPSHOT_V1 Snapshot;
     LARGE_INTEGER Timeout;
     ULONGLONG Now;
     NTSTATUS Status;
@@ -1244,20 +1318,9 @@ DxgkpContextOrderWaitForRoomMeasured(
     if (!NT_SUCCESS(Status))
         goto Cleanup;
 
-    RtlZeroMemory(&Snapshot, sizeof(Snapshot));
-    Snapshot.Size = DXGMMS2_CONTEXT_STREAM_SNAPSHOT_V1_SIZE;
-    Snapshot.Version = DXGMMS2_CONTEXT_STREAM_VERSION_1;
-    Status = Interface.QueryContextStream(Interface.AdapterHandle,
-                                          Context->Mms2ContextStream,
-                                          &Snapshot);
-    if (!NT_SUCCESS(Status))
+    Status = DxgkpContextOrderQueryRoom(Context, &Interface, Room);
+    if (Status != STATUS_DEVICE_BUSY)
         goto Cleanup;
-    if (Snapshot.QueuedEntryCount + Snapshot.RetiredEntryCount <
-        Snapshot.QueueDepth)
-    {
-        Status = STATUS_SUCCESS;
-        goto Cleanup;
-    }
 
     Now = KeQueryInterruptTime();
     if (Now >= Deadline)
@@ -1289,10 +1352,10 @@ Cleanup:
 
 NTSTATUS
 DxgkContextOrderCheckRoom(
-    _Inout_ PDXGKRNL_CONTEXT Context)
+    _Inout_ PDXGKRNL_CONTEXT Context,
+    _In_ DXGK_CONTEXT_ORDER_ROOM Room)
 {
     DXGMMS2_CONTEXT_STREAM_INTERFACE_V1 Interface;
-    DXGMMS2_CONTEXT_STREAM_SNAPSHOT_V1 Snapshot;
     LARGE_INTEGER NoWait;
     NTSTATUS Status;
 
@@ -1323,15 +1386,7 @@ DxgkContextOrderCheckRoom(
     /* This is only a capacity hint, not an admission reservation. Do not
      * drain retirements here: the caller may hold the miniport transaction.
      * The wait path drains them after yielding that transaction. */
-    RtlZeroMemory(&Snapshot, sizeof(Snapshot));
-    Snapshot.Size = DXGMMS2_CONTEXT_STREAM_SNAPSHOT_V1_SIZE;
-    Snapshot.Version = DXGMMS2_CONTEXT_STREAM_VERSION_1;
-    Status = Interface.QueryContextStream(Interface.AdapterHandle,
-                                          Context->Mms2ContextStream,
-                                          &Snapshot);
-    if (NT_SUCCESS(Status) &&
-        Snapshot.QueuedEntryCount + Snapshot.RetiredEntryCount >= Snapshot.QueueDepth)
-        Status = STATUS_DEVICE_BUSY;
+    Status = DxgkpContextOrderQueryRoom(Context, &Interface, Room);
 
 Cleanup:
     KeReleaseMutex(&Context->StreamAdmissionMutex, FALSE);
@@ -1342,15 +1397,61 @@ Cleanup:
 NTSTATUS
 DxgkContextOrderWaitForRoom(
     _Inout_ PDXGKRNL_CONTEXT Context,
+    _In_ DXGK_CONTEXT_ORDER_ROOM Room,
     _In_ ULONGLONG Deadline)
 {
     DPT_SCOPE Trace = DxgPresentTraceProducerBegin(Context, DxgTraceContextRoom);
-    NTSTATUS Status = DxgkpContextOrderWaitForRoomMeasured(Context, Deadline);
+    NTSTATUS Status = DxgkpContextOrderWaitForRoomMeasured(Context, Room, Deadline);
     DxgPresentTraceProducerEnd(Trace, Status);
     return Status;
 }
 
-NTSTATUS DxgkContextOrderAdmitPacket(_Inout_ PDXGKRNL_CONTEXT Context, _Inout_ PVIDSCH_DMA_PACKET Packet)
+/* Yields the KMD transaction until a refused submission is worth another attempt. */
+NTSTATUS
+DxgkContextOrderHoldSubmission(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_ PDXGKRNL_CONTEXT Context,
+    _In_ NTSTATUS SubmitStatus,
+    _Inout_ PBOOLEAN TransactionHeld)
+{
+    LARGE_INTEGER Slice;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(SubmitStatus == STATUS_RETRY || SubmitStatus == STATUS_DEVICE_BUSY);
+    ASSERT(*TransactionHeld);
+    if (SubmitStatus == STATUS_RETRY)
+    {
+        Status = DxgkYieldKmdTransactionForContextRoom(Adapter, Context, DxgkContextOrderRoomWork,
+                                                       KeQueryInterruptTime() + (ULONGLONG)VIDSCH_CONTEXT_BACKPRESSURE_MS * 10000ULL,
+                                                       TransactionHeld);
+        if (!NT_SUCCESS(Status) && Status != STATUS_DEVICE_BUSY)
+            return Status;
+    }
+    else
+    {
+        DxgkContextOrderKickContext(Context);
+        DxgkEndKmdTransaction(Adapter);
+        *TransactionHeld = FALSE;
+        Slice.QuadPart = -(LONGLONG)VIDSCH_CONTEXT_BACKPRESSURE_MS * 10000LL;
+        (VOID)KeWaitForSingleObject(&Adapter->FenceProgressEvent, Executive, KernelMode, FALSE, &Slice);
+        KeClearEvent(&Adapter->FenceProgressEvent);
+    }
+    Status = VidSchPolicySubmitRoomStatus(InterlockedCompareExchange(&Context->Device->ExecutionState, 0, 0) == D3DKMT_DEVICEEXECUTION_ACTIVE,
+                                          InterlockedCompareExchange(&Context->Destroying, 0, 0) != 0,
+                                          PsIsThreadTerminating(PsGetCurrentThread()));
+    if (Status != STATUS_PENDING)
+        return Status;
+    if (!*TransactionHeld)
+    {
+        if (!DxgkBeginKmdTransactionPastMonitorPower(Adapter))
+            return STATUS_DELETE_PENDING;
+        *TransactionHeld = TRUE;
+    }
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS DxgkContextOrderAdmitPacket(_Inout_ PDXGKRNL_CONTEXT Context, _Inout_ PVIDSCH_DMA_PACKET Packet, _In_ DXGK_CONTEXT_ORDER_ROOM Room)
 {
     DXGMMS2_CONTEXT_STREAM_INTERFACE_V1 Interface;
     DXGMMS2_ADMIT_CONTEXT_WORK_V1 Info;
@@ -1365,6 +1466,7 @@ NTSTATUS DxgkContextOrderAdmitPacket(_Inout_ PDXGKRNL_CONTEXT Context, _Inout_ P
     Operation = DxgkpContextOrderAllocateOperation(DXGK_CONTEXT_ORDER_TYPE_WORK, 1, Packet, DxgkpContextOrderWorkRetired, DxgkpContextOrderReleaseWork);
     if (Operation == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
+    Operation->FixedFence = !Context->VirtualAddressing;
     VidSchReferenceContextOrderPacket(Packet);
     {
         LARGE_INTEGER NoWait = {{0}};
@@ -1405,7 +1507,9 @@ NTSTATUS DxgkContextOrderAdmitPacket(_Inout_ PDXGKRNL_CONTEXT Context, _Inout_ P
     Info.ClientTag = (ULONGLONG)(ULONG_PTR)Operation;
 
 RetryAdmission:
-    Status = Interface.AdmitWork(Interface.AdapterHandle, Context->Mms2ContextStream, &Info, &Sequence);
+    Status = DxgkpContextOrderQueryRoom(Context, &Interface, Room);
+    if (NT_SUCCESS(Status))
+        Status = Interface.AdmitWork(Interface.AdapterHandle, Context->Mms2ContextStream, &Info, &Sequence);
     if (Status == STATUS_DEVICE_BUSY)
     {
         /* LifecycleMutex is held here: retirement can submit, so the yielded wait drains instead. */
@@ -1428,10 +1532,12 @@ RetryAdmission:
         if (!NT_SUCCESS(Status))
             goto Failure;
 
-        Status = Interface.AdmitWork(Interface.AdapterHandle,
-                                     Context->Mms2ContextStream,
-                                     &Info,
-                                     &Sequence);
+        Status = DxgkpContextOrderQueryRoom(Context, &Interface, Room);
+        if (NT_SUCCESS(Status))
+            Status = Interface.AdmitWork(Interface.AdapterHandle,
+                                         Context->Mms2ContextStream,
+                                         &Info,
+                                         &Sequence);
         if (Status != STATUS_DEVICE_BUSY)
             goto AdmissionComplete;
         if (KeQueryInterruptTime() >= Deadline)
@@ -1654,6 +1760,12 @@ DxgkContextOrderRetire(
 
                 ASSERT(WaitCount >= 0);
             }
+            if (Operation->FixedFence)
+            {
+                LONG FixedCount = InterlockedDecrement(&Context->StreamFixedFenceCount);
+
+                ASSERT(FixedCount >= 0);
+            }
             break;
         }
     }
@@ -1669,6 +1781,13 @@ DxgkContextOrderRetire(
         DxgPresentTraceContextEnd(Operation->TraceStream, Context->NodeOrdinal,
                                  Operation->Type == DXGK_CONTEXT_ORDER_TYPE_WAIT ? 1 : 2);
     Marker->Context = NULL;
+    if (Marker == &Operation->Markers[0])
+    {
+        LONG64 Before = InterlockedExchangeAdd64(&Context->Device->ProcessRecord->QueuedOrderBytes, -(LONG64)Operation->ChargedBytes);
+
+        ASSERT(Before >= Operation->ChargedBytes);
+        UNREFERENCED_PARAMETER(Before);
+    }
     /* The context reference below keeps the ledger's device. */
     DxgkDeviceWorkCoreComplete(&Operation->IdleItem);
     if (!NT_SUCCESS(Retirement->TerminalStatus) && NT_SUCCESS(Operation->TerminalStatus))

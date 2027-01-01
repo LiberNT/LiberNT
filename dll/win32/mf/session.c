@@ -4069,7 +4069,13 @@ static BOOL transform_node_markin_need_more_input(const struct media_session *se
     return need_more_input;
 }
 
+#ifdef __LIBERNT__
+#include "session_errors.h"
+
+static HRESULT transform_node_read_samples(const struct media_session *session, struct topo_node *node, BOOL *output_error)
+#else
 static HRESULT transform_node_pull_samples(const struct media_session *session, struct topo_node *node)
+#endif
 {
     MFT_OUTPUT_DATA_BUFFER *buffers;
     DWORD status;
@@ -4098,6 +4104,11 @@ static HRESULT transform_node_pull_samples(const struct media_session *session, 
         }
     }
     while (hr == S_OK && transform_node_markin_need_more_input(session, node, buffers));
+
+#ifdef __LIBERNT__
+    if (session_discard_failed_output(node, buffers, hr, output_error))
+        return hr;
+#endif
 
     /* Collect returned samples for all streams. */
     for (i = 0; i < node->u.transform.output_count; ++i)
@@ -4287,7 +4298,11 @@ static HRESULT transform_stream_handle_event(struct media_session *session, stru
     return hr;
 }
 
+#ifdef __LIBERNT__
+static void transform_node_deliver_output(struct media_session *session, struct topo_node *topo_node, BOOL retry)
+#else
 static void transform_node_deliver_samples(struct media_session *session, struct topo_node *topo_node)
+#endif
 {
     BOOL drained = transform_node_is_drained(topo_node);
     struct topo_node *up_node, *down_node;
@@ -4315,8 +4330,14 @@ static void transform_node_deliver_samples(struct media_session *session, struct
                 if (topo_node->u.transform.async)
                     break;
                 /* try getting more samples by calling IMFTransform_ProcessOutput */
+#ifdef __LIBERNT__
+                hr = session_pull_requested_output(session, topo_node, stream, down_node, &retry);
+                if (FAILED(hr))
+                    break;
+#else
                 if (FAILED(hr = transform_node_pull_samples(session, topo_node)))
                     break;
+#endif
                 if (FAILED(hr = transform_stream_pop_event(stream, &event)))
                     break;
             }
@@ -4390,10 +4411,18 @@ static void session_deliver_sample_to_node(struct media_session *session, struct
         case MF_TOPOLOGY_TRANSFORM_NODE:
             if (FAILED(hr = transform_node_push_sample(session, topo_node, input, sample)))
                 WARN("Failed to push or queue sample to transform, hr %#lx\n", hr);
+#ifdef __LIBERNT__
+            if (sample && session_report_transform_error(session, hr))
+                break;
+#endif
             if (!topo_node->u.transform.async)
             {
+#ifdef __LIBERNT__
+                session_pull_and_deliver_samples(session, topo_node);
+#else
                 transform_node_pull_samples(session, topo_node);
                 transform_node_deliver_samples(session, topo_node);
+#endif
             }
             break;
         case MF_TOPOLOGY_TEE_NODE:
@@ -4409,8 +4438,12 @@ static void session_deliver_pending_samples(struct media_session *session, struc
     switch (topo_node->type)
     {
         case MF_TOPOLOGY_TRANSFORM_NODE:
+#ifdef __LIBERNT__
+            session_pull_and_deliver_samples(session, topo_node);
+#else
             transform_node_pull_samples(session, topo_node);
             transform_node_deliver_samples(session, topo_node);
+#endif
             break;
         default:
             FIXME("Unexpected node type %u.\n", topo_node->type);
@@ -4998,8 +5031,12 @@ static HRESULT WINAPI session_events_callback_Invoke(IMFAsyncCallback *iface, IM
 
             if (topo_node)
             {
+#ifdef __LIBERNT__
+                session_pull_and_deliver_samples(session, topo_node);
+#else
                 transform_node_pull_samples(session, topo_node);
                 transform_node_deliver_samples(session, topo_node);
+#endif
             }
             break;
         }

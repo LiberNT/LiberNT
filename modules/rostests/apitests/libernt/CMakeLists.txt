@@ -1,10 +1,10 @@
 
 include_directories(
-    ${REACTOS_SOURCE_DIR}/base/setup/libernt
-    ${REACTOS_SOURCE_DIR}/base/setup/lib
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/zlib
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/drivers
-    ${REACTOS_SOURCE_DIR}/sdk/lib/tzlib)
+    ${LIBERNT_SOURCE_DIR}/base/setup/libernt
+    ${LIBERNT_SOURCE_DIR}/base/setup/lib
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs/zlib
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/drivers
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/tzlib)
 
 list(APPEND SOURCE
     imageroot.c
@@ -13,8 +13,8 @@ list(APPEND SOURCE
     stagedir.c
     timezone.c
     testlist.c
-    ${REACTOS_SOURCE_DIR}/base/setup/libernt/updstage.c
-    ${REACTOS_SOURCE_DIR}/base/setup/libernt/updzip.c)
+    ${LIBERNT_SOURCE_DIR}/base/setup/libernt/updstage.c
+    ${LIBERNT_SOURCE_DIR}/base/setup/libernt/updzip.c)
 
 add_executable(libernt_apitest ${SOURCE})
 set_module_type(libernt_apitest win32cui)

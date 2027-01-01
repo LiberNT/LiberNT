@@ -1672,6 +1672,11 @@ static LRESULT WINMM_PrepareHeader(HWAVE hwave, WAVEHDR *header)
         DWORD size;
         MMRESULT mr;
 
+#ifdef __LIBERNT__
+        size = 0;
+        mr = MMSYSERR_NOERROR;
+        if(header->dwBufferLength)
+#endif
         mr = acmStreamSize(device->acm_handle, header->dwBufferLength, &size,
                 ACM_STREAMSIZEF_SOURCE);
         if(mr != MMSYSERR_NOERROR){
@@ -3207,6 +3212,10 @@ UINT WINAPI waveOutWrite(HWAVEOUT hWaveOut, WAVEHDR *header, UINT uSize)
 
     if(device->stopped)
         WOD_PushData(device);
+#ifdef __LIBERNT__
+    else if(device->playing == header)
+        SetEvent(device->event);
+#endif
 
     mr = WINMM_BeginPlaying(device);
 

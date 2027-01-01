@@ -1,0 +1,123 @@
+/*
+ * PROJECT:     LiberNT Sudoku
+ * LICENSE:     GPL-3.0-only (https://spdx.org/licenses/GPL-3.0-only)
+ * PURPOSE:     Chinese (Simplified) resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+
+IDM_MAIN MENU
+BEGIN
+    POPUP "游戏(&G)"
+    BEGIN
+        MENUITEM "新游戏(&N)\tF2", CMD_NEW
+        POPUP "新难度(&L)"
+        BEGIN
+            MENUITEM "简单(&E)", CMD_NEW_FIRST
+            MENUITEM "中等(&M)", CMD_NEW_FIRST + 1
+            MENUITEM "困难(&H)", CMD_NEW_FIRST + 2
+            MENUITEM "专家(&X)", CMD_NEW_FIRST + 3
+        END
+        MENUITEM "每日谜题(&D)\tCtrl+D", CMD_DAILY
+        MENUITEM SEPARATOR
+        MENUITEM "重新开始本局(&R)", CMD_RESTART
+        MENUITEM "暂停(&P)\tP", CMD_PAUSE
+        MENUITEM SEPARATOR
+        MENUITEM "退出(&X)\tAlt+F4", CMD_EXIT
+    END
+    POPUP "编辑(&E)"
+    BEGIN
+        MENUITEM "撤销(&U)\tCtrl+Z", CMD_UNDO
+        MENUITEM "重做(&R)\tCtrl+Y", CMD_REDO
+        MENUITEM SEPARATOR
+        MENUITEM "擦除(&E)\tDel", CMD_ERASE
+        MENUITEM "笔记(&N)\tN", CMD_NOTES
+        MENUITEM "填入所有笔记(&F)", CMD_FILL_NOTES
+        MENUITEM SEPARATOR
+        MENUITEM "提示(&H)\tH", CMD_HINT
+    END
+    POPUP "视图(&V)"
+    BEGIN
+        MENUITEM "2D 棋盘(&2)", CMD_FLAT
+        MENUITEM "3D 棋盘(&3)", CMD_SOLID
+        MENUITEM "切换 2D 和 3D(&S)\tV", CMD_SWITCH_VIEW
+        MENUITEM "重置 3D 视图(&R)\tHome", CMD_RESET_VIEW
+        MENUITEM SEPARATOR
+        MENUITEM "高亮行、列和宫(&B)", CMD_RELATED
+        MENUITEM "显示错误数字(&W)", CMD_MISTAKES
+    END
+    POPUP "帮助(&H)"
+    BEGIN
+        MENUITEM "玩法说明(&H)\tF1", CMD_HOW
+        MENUITEM "关于数独(&A)", CMD_ABOUT
+    END
+END
+
+IDM_LEVEL MENU
+BEGIN
+    POPUP ""
+    BEGIN
+        MENUITEM "简单(&E)", CMD_NEW_FIRST
+        MENUITEM "中等(&M)", CMD_NEW_FIRST + 1
+        MENUITEM "困难(&H)", CMD_NEW_FIRST + 2
+        MENUITEM "专家(&X)", CMD_NEW_FIRST + 3
+        MENUITEM SEPARATOR
+        MENUITEM "每日谜题(&D)", CMD_DAILY
+    END
+END
+
+STRINGTABLE
+BEGIN
+    IDS_TITLE "数独"
+    IDS_LEVEL_FIRST "简单"
+    IDS_LEVEL_FIRST + 1 "中等"
+    IDS_LEVEL_FIRST + 2 "困难"
+    IDS_LEVEL_FIRST + 3 "专家"
+    IDS_DAILY "每日，%1"
+    IDS_TOOL_FIRST "撤销"
+    IDS_TOOL_FIRST + 1 "重做"
+    IDS_TOOL_FIRST + 2 "擦除"
+    IDS_TOOL_FIRST + 3 "笔记"
+    IDS_TOOL_FIRST + 4 "提示"
+    IDS_KEY_FIRST "Ctrl+Z"
+    IDS_KEY_FIRST + 1 "Ctrl+Y"
+    IDS_KEY_FIRST + 2 "Del"
+    IDS_KEY_FIRST + 3 "N"
+    IDS_KEY_FIRST + 4 "H"
+    IDS_FLAT "2D"
+    IDS_SOLID "3D"
+    IDS_DAILY_TITLE "每日谜题"
+    IDS_BEST "最佳时间"
+    IDS_AVERAGE "平均"
+    IDS_SOLVED "已解决"
+    IDS_FILLED "已填入 %1 / 81"
+    IDS_PAUSED "已暂停"
+    IDS_CONTINUE "点击此处或按 P 继续。"
+    IDS_DONE "已解决，用时 %1"
+    IDS_DONE_BEST "这是你目前 %1 难度的最佳成绩。"
+    IDS_DONE_HELPED "使用了提示，因此不计入最佳时间。"
+    IDS_DONE_PLAIN "你在 %1 难度的最佳时间是 %2。"
+    IDS_NEW_GAME "新游戏"
+    IDS_DAY_OPEN "%1：%2谜题"
+    IDS_DAY_SOLVED "%1：%2谜题，已解决"
+    IDS_HINT_WRONG "这个数字是错误的。"
+    IDS_HINT_BLOCK "这个宫中只有一个数字可以放在这里。再次按 H 填入。"
+    IDS_HINT_ROW "这一行中只有一个数字可以放在这里。再次按 H 填入。"
+    IDS_HINT_COLUMN "这一列中只有一个数字可以放在这里。再次按 H 填入。"
+    IDS_HINT_CELL "行、列和宫共同确定这个单元格只有一个数字。再次按 H 填入。"
+    IDS_HINT_DEDUCED "请先排除这个单元格周围的数对和线。再次按 H 填入。"
+    IDS_HINT_NONE "这个需要更长的推理链。再次按 H 填入。"
+    IDS_LEAVE "离开本局谜题？"
+    IDS_LEAVE_TEXT "你填入的数字将会丢失。"
+    IDS_HOW "玩法说明"
+    IDS_HOW_TEXT "填满网格，使每一行、每一列和每一个宫都包含数字 1 到 9 各一次。\n\n方向键\t\t移动\n1 到 9\t\t填入数字\nShift+1 到 9\t写入笔记\nDel\t\t擦除\nN\t\t开启或关闭笔记\nH\t\t显示提示，再次按下则填入\nV\t\t在 2D 和 3D 之间切换\nP\t\t暂停\n\n在 3D 模式下，拖动棋盘可旋转，使用滚轮可缩放。"
+    IDS_ABOUT "随时来一局新谜题。"
+    IDS_DAY_FIRST "星期一"
+    IDS_DAY_FIRST + 1 "星期二"
+    IDS_DAY_FIRST + 2 "星期三"
+    IDS_DAY_FIRST + 3 "星期四"
+    IDS_DAY_FIRST + 4 "星期五"
+    IDS_DAY_FIRST + 5 "星期六"
+    IDS_DAY_FIRST + 6 "星期日"
+END

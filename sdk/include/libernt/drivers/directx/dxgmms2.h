@@ -204,6 +204,9 @@ typedef struct _DXGMMS2_PROVIDER_INTERFACE_V2
 #define DXGMMS2_CONTEXT_STREAM_DEFAULT_QUEUE_DEPTH     64UL
 #define DXGMMS2_CONTEXT_STREAM_MIN_QUEUE_DEPTH         2UL
 #define DXGMMS2_CONTEXT_STREAM_MAX_QUEUE_DEPTH         1024UL
+#define DXGMMS2_CONTEXT_STREAM_MAX_GROWN_DEPTH         65536UL
+
+#define DXGMMS2_CONTEXT_STREAM_CREATE_GROWABLE         0x00000001UL
 /* D3DKMT signal2 permits 64 additional broadcast contexts in addition to
  * the owning hContext, so an atomic transaction can contain 65 streams. */
 #define DXGMMS2_CONTEXT_STREAM_MAX_BROADCAST_CONTEXTS  65UL
@@ -397,6 +400,7 @@ typedef PVOID DXGMMS2_SCHEDULER_HANDLE;
 #define DXGMMS2_SCHEDULER_MAX_RETIREMENTS             64UL
 
 /* Admission flags mirror the submission kinds the queue must order. */
+/* Paging work takes the place, and the fence, of the first work that waits for a dependency. */
 #define DXGMMS2_SCHEDULER_ADMIT_PAGING                0x00000001UL
 #define DXGMMS2_SCHEDULER_ADMIT_PRESENT               0x00000002UL
 #define DXGMMS2_SCHEDULER_ADMIT_VIRTUAL               0x00000004UL
@@ -408,7 +412,9 @@ typedef PVOID DXGMMS2_SCHEDULER_HANDLE;
  * may retain it; claims and retirement records carry the final identity. */
 #define DXGMMS2_SCHEDULER_ADMIT_UNBOUND_FENCE         0x00000020UL
 #define DXGMMS2_SCHEDULER_ADMIT_NO_TIMEOUT            0x00000040UL
-#define DXGMMS2_SCHEDULER_ADMIT_VALID_MASK            0x0000007FUL
+/* A fixed fence that is not handed out before MarkPacketReady: the submitter still writes it into the commands. */
+#define DXGMMS2_SCHEDULER_ADMIT_HOLD                  0x00000080UL
+#define DXGMMS2_SCHEDULER_ADMIT_VALID_MASK            0x000000FFUL
 
 typedef enum _DXGMMS2_SCHEDULER_ENGINE_STATE
 {
@@ -646,6 +652,10 @@ typedef NTSTATUS (NTAPI *PDXGMMS2_VIDMM_RESERVE)(_In_ DXGMMS2_VIDMM_HANDLE VidMm
  * than overlap an existing placement. */
 typedef NTSTATUS (NTAPI *PDXGMMS2_VIDMM_RESERVE_FIXED)(_In_ DXGMMS2_VIDMM_HANDLE VidMm, _In_ ULONG SegmentIndex, _In_ ULONGLONG Offset, _In_ const DXGMMS2_VIDMM_RESERVE_INFO_V1 *Info);
 typedef NTSTATUS (NTAPI *PDXGMMS2_VIDMM_RELEASE)(_In_ DXGMMS2_VIDMM_HANDLE VidMm, _In_ ULONG SegmentIndex, _In_ ULONGLONG OwnerCookie);
+/* Takes a placement from its owner and keeps the space out of use until
+ * ReleaseHeldPlacements reports the fence, because the GPU may still write it. */
+typedef NTSTATUS (NTAPI *PDXGMMS2_VIDMM_HOLD)(_In_ DXGMMS2_VIDMM_HANDLE VidMm, _In_ ULONG SegmentIndex, _In_ ULONGLONG OwnerCookie, _In_ ULONG FenceId);
+typedef ULONG    (NTAPI *PDXGMMS2_VIDMM_RELEASE_HELD)(_In_ DXGMMS2_VIDMM_HANDLE VidMm, _In_ ULONG FinishedFenceId, _In_ BOOLEAN All);
 typedef NTSTATUS (NTAPI *PDXGMMS2_VIDMM_SET_RANGE_STATE)(_In_ DXGMMS2_VIDMM_HANDLE VidMm, _In_ ULONG SegmentIndex, _In_ ULONGLONG OwnerCookie, _In_ LONG Priority, _In_ ULONG Flags);
 typedef NTSTATUS (NTAPI *PDXGMMS2_VIDMM_QUERY_SEGMENT)(_In_ DXGMMS2_VIDMM_HANDLE VidMm, _In_ ULONG SegmentIndex, _Inout_ DXGMMS2_VIDMM_SEGMENT_STATUS_V1 *Status);
 typedef BOOLEAN  (NTAPI *PDXGMMS2_VIDMM_FIND_VICTIM)(_In_ DXGMMS2_VIDMM_HANDLE VidMm, _In_ ULONG SegmentIndex, _In_ ULONG ExcludeFlags, _Out_ PULONGLONG OutOwnerCookie);
@@ -670,6 +680,8 @@ typedef struct _DXGMMS2_VIDMM_INTERFACE_V1
     PDXGMMS2_VIDMM_RESERVE_FIXED ReserveFixedPlacement;
     PDXGMMS2_VIDMM_FIND_MOVABLE_REGION FindMovableRegion;
     PDXGMMS2_VIDMM_RELOCATE RelocatePlacement;
+    PDXGMMS2_VIDMM_HOLD HoldPlacement;
+    PDXGMMS2_VIDMM_RELEASE_HELD ReleaseHeldPlacements;
 } DXGMMS2_VIDMM_INTERFACE_V1, *PDXGMMS2_VIDMM_INTERFACE_V1;
 
 typedef NTSTATUS (NTAPI *PDXGMMS2_QUERY_VIDMM_INTERFACE)(_In_ DXGMMS2_ADAPTER_HANDLE Adapter, _Inout_ DXGMMS2_VIDMM_INTERFACE_V1 *VidMmInterface);

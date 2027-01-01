@@ -909,7 +909,7 @@ static void CollectAdapter(GpuSnapshot* gpu, D3DKMT_HANDLE hAdapter)
     gpu->present = TRUE;
 }
 
-static BOOL IsSoftwareAdapter(D3DKMT_HANDLE hAdapter)
+static BOOL IsHiddenAdapter(D3DKMT_HANDLE hAdapter)
 {
     D3DKMT_QUERYADAPTERINFO info;
     D3DKMT_ADAPTERTYPE type;
@@ -922,7 +922,7 @@ static BOOL IsSoftwareAdapter(D3DKMT_HANDLE hAdapter)
     info.PrivateDriverDataSize = sizeof(type);
     if (!NT_SUCCESS(pQueryAdapterInfo(&info)))
         return FALSE;
-    return type.SoftwareDevice != 0;
+    return type.SoftwareDevice || (type.DisplaySupported && !type.RenderSupported);
 }
 
 /* ------------------------------------------------------------------ */
@@ -976,7 +976,7 @@ void GpuTick(void)
 {
     D3DKMT_ENUMADAPTERS2 enumeration;
     D3DKMT_ADAPTERINFO adapters[TM_MAX_GPUS];
-    BOOL software[TM_MAX_GPUS];
+    BOOL hidden[TM_MAX_GPUS];
     int listed[TM_MAX_GPUS];
     LUID present[TM_MAX_GPUS];
     BOOL probesQueued = FALSE;
@@ -999,8 +999,8 @@ void GpuTick(void)
     if (enumeration.NumAdapters > TM_MAX_GPUS)
         enumeration.NumAdapters = TM_MAX_GPUS;
     for (i = 0; i < enumeration.NumAdapters; i++)
-        software[i] = IsSoftwareAdapter(adapters[i].hAdapter);
-    listedCount = TmGpuSelect(software, (int)enumeration.NumAdapters, listed);
+        hidden[i] = IsHiddenAdapter(adapters[i].hAdapter);
+    listedCount = TmGpuSelect(hidden, (int)enumeration.NumAdapters, listed);
 
     /*
      * Adapters keep their slot across ticks so their history rings and their

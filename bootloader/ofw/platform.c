@@ -891,6 +891,14 @@ FwFileExists(
 }
 
 BOOLEAN
+FwIsVirtualDisk(
+    _In_ PVOID Firmware)
+{
+    UNREFERENCED_PARAMETER(Firmware);
+    return FALSE;
+}
+
+BOOLEAN
 FwIsUsbVolume(
     _In_ PVOID Device)
 {

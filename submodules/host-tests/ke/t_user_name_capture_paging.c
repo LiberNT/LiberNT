@@ -13,7 +13,6 @@
 const LUID SeCreatePagefilePrivilege = { SE_CREATE_PAGEFILE_PRIVILEGE, 0 };
 static ULONG Creates;
 
-KPROCESSOR_MODE NTAPI ExGetPreviousMode(VOID) { return UserMode; }
 
 BOOLEAN NTAPI SeSinglePrivilegeCheck(LUID PrivilegeValue, KPROCESSOR_MODE PreviousMode)
 {
@@ -52,6 +51,7 @@ int main(void)
     PUCHAR UserBase;
     NTSTATUS Status;
 
+    KeGetCurrentThread()->PreviousMode = UserMode;
     MiPageFileCreationInitialize();
     Size.QuadPart = 0x1000000;
     UserBase = mmap(NULL, 2 * PageSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);

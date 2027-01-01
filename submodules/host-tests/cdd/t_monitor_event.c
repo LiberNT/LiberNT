@@ -11,7 +11,7 @@
 
 static GRAPHICS_DEVICE Device;
 static PDEVOBJ Pdev;
-static MDEVOBJ Mdev;
+static union { MDEVOBJ Mdev; UCHAR Space[sizeof(MDEVOBJ) + sizeof(MDEVDISPLAY)]; } Desktop;
 static SERVERINFO ServerInfo;
 static USER_SESSION Session;
 static VIDEO_MODE_INFORMATION DriverMode;
@@ -19,7 +19,7 @@ static ULONG FailedQueries, ShortAnswers, FailedChanges, FailedLists, Queries, C
 static BOOL NewEvent, Detached;
 static PVOID Cursor = &Cursor;
 
-PMDEVOBJ gpmdev = &Mdev;
+PMDEVOBJ gpmdev = &Desktop.Mdev;
 PSERVERINFO gpsi = &ServerInfo;
 PUSER_SESSION gpDisplaySession = &Session;
 HDC hSystemBM;
@@ -131,7 +131,7 @@ VOID FASTCALL UserForEachSessionDesktop(PUSER_SESSION p, VOID (FASTCALL *Callbac
 BOOL FASTCALL UserSendNotifyMessage(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam) { return TRUE; }
 VOID IntRestorePointerShape(VOID) { }
 VOID IntCompositionOnDisplayChangeBegin(VOID) { }
-VOID IntCompositionOnDisplayChangeEnd(VOID) { }
+VOID IntCompositionOnDisplayChangeEnd(BOOL Changed) { }
 PDESKTOP FASTCALL IntGetActiveDesktop(VOID) { return NULL; }
 PWND FASTCALL UserGetInputDesktopWindow(VOID) { return NULL; }
 BOOL FASTCALL UserIsEnteredExclusive(VOID) { return TRUE; }
@@ -142,12 +142,19 @@ PMONITOR NTAPI UserMonitorFromPoint(POINTL Point, DWORD Flags) { return (PMONITO
 VOID FASTCALL IntUpdateMaximizedWindows(PWND Window) { }
 VOID UserDpiDisplaysChanged(PWND Window) { }
 VOID FASTCALL UserRedrawDesktop(VOID) { }
+BOOL IntCompositionRedrawLostPictures(VOID) { return FALSE; }
 NTSTATUS NTAPI UserUpdateMonitorSize(HDEV hDev) { return STATUS_SUCCESS; }
 VOID NTAPI UserSetPrimaryMonitor(HDEV hDev) { }
 DWORD FASTCALL IntGetCharDimensions(HDC hdc, PTEXTMETRICW Metrics, PDWORD Height) { return 8; }
 VOID EngpAnswerRemovalQueries(VOID) { }
 BOOL EngpIsDisplayAttached(PGRAPHICS_DEVICE p) { return TRUE; }
 BOOL EngpIsKeptOffForSession(PGRAPHICS_DEVICE p) { return TRUE; }
+BOOLEAN gbConsoleSession = TRUE;
+PPDEVOBJ gppdevDetached;
+BOOL EngpGraphicsDeviceRemoved(PGRAPHICS_DEVICE p) { return FALSE; }
+BOOLEAN EngpIsDisconnectedGraphicsDevice(PGRAPHICS_DEVICE p) { return FALSE; }
+VOID NTAPI EngpReleaseDisconnectedGraphicsDevice(VOID) { }
+VOID NTAPI EngpReleaseRemovedGraphicsDevices(VOID) { }
 BOOL EngpDisplayLostMonitor(PGRAPHICS_DEVICE p, PBOOL Removed)
 {
     if (Removed)
@@ -189,9 +196,9 @@ Run(const char *Case, ULONG Failed, ULONG Short, ULONG Refused, BOOL Event, ULON
     Pdev.pdmwDev = Mode;
     Pdev.cPdevRefs = 1;
     Pdev.pGraphicsDevice = &Device;
-    Mdev.cDev = 1;
-    Mdev.ppdevGlobal = &Pdev;
-    Mdev.dev[0].ppdev = &Pdev;
+    Desktop.Mdev.cDev = 1;
+    Desktop.Mdev.ppdevGlobal = &Pdev;
+    Desktop.Mdev.dev[0].ppdev = &Pdev;
     ServerInfo.BitCount = 32;
     wcscpy(Device.szWinDeviceName, L"\\\\.\\DISPLAY1");
     DriverMode.VisScreenWidth = Width;

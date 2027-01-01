@@ -698,6 +698,16 @@ MONTHCAL_GetMonthRange(const MONTHCAL_INFO *infoPtr, DWORD flag, SYSTEMTIME *st)
       {
           MONTHCAL_GetMinDate(infoPtr, &st[0]);
           MONTHCAL_GetMaxDate(infoPtr, &st[1]);
+#ifdef __LIBERNT__
+          st[0].wHour = 0;
+          st[0].wMinute = 0;
+          st[0].wSecond = 0;
+          st[0].wMilliseconds = 0;
+          st[1].wHour = 23;
+          st[1].wMinute = 59;
+          st[1].wSecond = 59;
+          st[1].wMilliseconds = 999;
+#endif
       }
       /* include two partially visible months */
       range = MONTHCAL_GetCalCount(infoPtr) + 2;
@@ -955,17 +965,12 @@ static void MONTHCAL_UpdateTitleHitBoxes(MONTHCAL_INFO *infoPtr, INT calIdx)
 }
 #endif
 
-static void MONTHCAL_PaintWeeknumbers(const MONTHCAL_INFO *infoPtr, HDC hdc, const PAINTSTRUCT *ps, INT calIdx)
+static INT MONTHCAL_GetFirstWeekNumber(const MONTHCAL_INFO *infoPtr, const SYSTEMTIME *date)
 {
-  const SYSTEMTIME *date = &infoPtr->calendars[calIdx].month;
   INT mindays, weeknum, weeknum1, startofprescal;
   INT i, prev_month;
   SYSTEMTIME st;
   WCHAR buf[80];
-  HPEN old_pen;
-  RECT r;
-
-  if (!(infoPtr->dwStyle & MCS_WEEKNUMBERS)) return;
 
   MONTHCAL_GetMinDate(infoPtr, &st);
   startofprescal = st.wDay;
@@ -973,6 +978,81 @@ static void MONTHCAL_PaintWeeknumbers(const MONTHCAL_INFO *infoPtr, HDC hdc, con
 
   prev_month = date->wMonth - 1;
   if(prev_month == 0) prev_month = 12;
+
+  GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_IFIRSTWEEKOFYEAR, buf, ARRAY_SIZE(buf));
+  weeknum = wcstol(buf, NULL, 10);
+  switch (weeknum)
+  {
+    case 1: mindays = 6;
+        break;
+    case 2: mindays = 3;
+        break;
+    case 0: mindays = 0;
+        break;
+    default:
+        WARN("Unknown LOCALE_IFIRSTWEEKOFYEAR value %d, defaulting to 0\n", weeknum);
+        mindays = 0;
+  }
+
+  if (date->wMonth == 1)
+  {
+    /* calculate all those exceptions for January */
+    st.wDay = st.wMonth = 1;
+    weeknum1 = MONTHCAL_CalculateDayOfWeek(&st, FALSE);
+    if ((infoPtr->firstDay - weeknum1 + 7) % 7 > mindays)
+        weeknum = 1;
+    else
+    {
+        weeknum = 0;
+        for(i = 0; i < 11; i++)
+           weeknum += MONTHCAL_MonthLength(i+1, date->wYear - 1);
+
+        weeknum += startofprescal + 7;
+        weeknum /= 7;
+        st.wYear -= 1;
+        weeknum1 = MONTHCAL_CalculateDayOfWeek(&st, FALSE);
+        if ((infoPtr->firstDay - weeknum1 + 7) % 7 > mindays) weeknum++;
+    }
+  }
+  else
+  {
+    weeknum = 0;
+    for(i = 0; i < prev_month - 1; i++)
+        weeknum += MONTHCAL_MonthLength(i+1, date->wYear);
+
+    weeknum += startofprescal + 7;
+    weeknum /= 7;
+    st.wDay = st.wMonth = 1;
+    weeknum1 = MONTHCAL_CalculateDayOfWeek(&st, FALSE);
+    if ((infoPtr->firstDay - weeknum1 + 7) % 7 > mindays) weeknum++;
+  }
+
+  return weeknum;
+}
+
+static INT MONTHCAL_GetGridWeekNumber(const MONTHCAL_INFO *infoPtr, INT calendar, INT row)
+{
+  INT weeknum = MONTHCAL_GetFirstWeekNumber(infoPtr, &infoPtr->calendars[calendar].month);
+
+  if (row == 0 && weeknum > 50)
+      return weeknum;
+  if (weeknum > 50)
+      weeknum = 0;
+  if (row == 5 && weeknum > 47)
+      return 1;
+  return weeknum + row;
+}
+
+static void MONTHCAL_PaintWeeknumbers(const MONTHCAL_INFO *infoPtr, HDC hdc, const PAINTSTRUCT *ps, INT calIdx)
+{
+  const SYSTEMTIME *date = &infoPtr->calendars[calIdx].month;
+  INT weeknum;
+  INT i;
+  WCHAR buf[80];
+  HPEN old_pen;
+  RECT r;
+
+  if (!(infoPtr->dwStyle & MCS_WEEKNUMBERS)) return;
 
   /*
      Rules what week to call the first week of a new year:
@@ -983,53 +1063,7 @@ static void MONTHCAL_PaintWeeknumbers(const MONTHCAL_INFO *infoPtr, HDC hdc, con
      LOCALE_IFIRSTWEEKOFYEAR == 1  (what countries?)
      The first week of the year must contain only days of the new year
   */
-  GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_IFIRSTWEEKOFYEAR, buf, ARRAY_SIZE(buf));
-  weeknum = wcstol(buf, NULL, 10);
-  switch (weeknum)
-  {
-    case 1: mindays = 6;
-	break;
-    case 2: mindays = 3;
-	break;
-    case 0: mindays = 0;
-        break;
-    default:
-        WARN("Unknown LOCALE_IFIRSTWEEKOFYEAR value %d, defaulting to 0\n", weeknum);
-	mindays = 0;
-  }
-
-  if (date->wMonth == 1)
-  {
-    /* calculate all those exceptions for January */
-    st.wDay = st.wMonth = 1;
-    weeknum1 = MONTHCAL_CalculateDayOfWeek(&st, FALSE);
-    if ((infoPtr->firstDay - weeknum1) % 7 > mindays)
-	weeknum = 1;
-    else
-    {
-	weeknum = 0;
-	for(i = 0; i < 11; i++)
-	   weeknum += MONTHCAL_MonthLength(i+1, date->wYear - 1);
-
-	weeknum  += startofprescal + 7;
-	weeknum  /= 7;
-	st.wYear -= 1;
-	weeknum1  = MONTHCAL_CalculateDayOfWeek(&st, FALSE);
-	if ((infoPtr->firstDay - weeknum1) % 7 > mindays) weeknum++;
-    }
-  }
-  else
-  {
-    weeknum = 0;
-    for(i = 0; i < prev_month - 1; i++)
-	weeknum += MONTHCAL_MonthLength(i+1, date->wYear);
-
-    weeknum += startofprescal + 7;
-    weeknum /= 7;
-    st.wDay = st.wMonth = 1;
-    weeknum1 = MONTHCAL_CalculateDayOfWeek(&st, FALSE);
-    if ((infoPtr->firstDay - weeknum1) % 7 > mindays) weeknum++;
-  }
+  weeknum = MONTHCAL_GetFirstWeekNumber(infoPtr, date);
 
   r = infoPtr->calendars[calIdx].weeknums;
 
@@ -1294,6 +1328,10 @@ MONTHCAL_GetMinReqRect(const MONTHCAL_INFO *infoPtr, RECT *rect)
 
   /* minimal rectangle is zero based */
   OffsetRect(rect, -rect->left, -rect->top);
+#ifdef __LIBERNT__
+  rect->right += 8;
+  rect->bottom += 8;
+#endif
 
   TRACE("%s\n", wine_dbgstr_rect(rect));
 
@@ -1452,11 +1490,352 @@ MONTHCAL_SetFirstDayOfWeek(MONTHCAL_INFO *infoPtr, INT day)
   return prev;
 }
 
+
+#ifdef __LIBERNT__
+static INT MONTHCAL_CalculateMaxTodayWidth(const MONTHCAL_INFO *infoPtr)
+{
+  WCHAR today[30], date[20], text[80];
+  HFONT old_font;
+  HDC hdc;
+  SIZE size;
+  INT width = 0;
+
+  if (!LoadStringW(COMCTL32_hModule, IDM_TODAY, today, ARRAY_SIZE(today)))
+    return 0;
+  if (!GetDateFormatW(LOCALE_USER_DEFAULT, DATE_SHORTDATE, &max_allowed_date, NULL,
+          date, ARRAY_SIZE(date)))
+    return 0;
+  wsprintfW(text, L"%s %s", today, date);
+
+  hdc = GetDC(infoPtr->hwndSelf);
+  if (!hdc)
+    return 0;
+#if __WINE_COMCTL32_VERSION == 6
+  {
+    HFONT layout_font = GetStockObject(DEFAULT_GUI_FONT);
+    HFONT bold_layout_font = layout_font;
+    LOGFONTW layout_lf;
+
+    if (GetObjectW(layout_font, sizeof(layout_lf), &layout_lf) == sizeof(layout_lf))
+    {
+      layout_lf.lfWeight = FW_BOLD;
+      bold_layout_font = CreateFontIndirectW(&layout_lf);
+      if (!bold_layout_font)
+        bold_layout_font = layout_font;
+    }
+    old_font = SelectObject(hdc, bold_layout_font);
+    if (GetTextExtentPoint32W(hdc, text, lstrlenW(text), &size))
+      width = size.cx + 8;
+    SelectObject(hdc, old_font);
+    if (bold_layout_font != layout_font)
+      DeleteObject(bold_layout_font);
+  }
+#else
+  old_font = SelectObject(hdc, infoPtr->hBoldFont);
+  if (GetTextExtentPoint32W(hdc, text, lstrlenW(text), &size))
+    width = size.cx + 8;
+  SelectObject(hdc, old_font);
+#endif
+  ReleaseDC(infoPtr->hwndSelf, hdc);
+  return width;
+}
+#endif
+
 static LRESULT
 MONTHCAL_GetMaxTodayWidth(const MONTHCAL_INFO *infoPtr)
 {
   return(infoPtr->todayrect.right - infoPtr->todayrect.left);
 }
+
+#ifdef __LIBERNT__
+static void MONTHCAL_AddDays(const SYSTEMTIME *date, INT days, SYSTEMTIME *result)
+{
+    ULARGE_INTEGER time;
+    FILETIME ft;
+
+    SystemTimeToFileTime(date, &ft);
+    time.LowPart = ft.dwLowDateTime;
+    time.HighPart = ft.dwHighDateTime;
+    time.QuadPart += DAYSTO100NSECS(days);
+    ft.dwLowDateTime = time.LowPart;
+    ft.dwHighDateTime = time.HighPart;
+    FileTimeToSystemTime(&ft, result);
+}
+
+static void MONTHCAL_SetDayStart(SYSTEMTIME *date)
+{
+    date->wHour = 0;
+    date->wMinute = 0;
+    date->wSecond = 0;
+    date->wMilliseconds = 0;
+}
+
+static void MONTHCAL_SetDayEnd(SYSTEMTIME *date)
+{
+    date->wHour = 23;
+    date->wMinute = 59;
+    date->wSecond = 59;
+    date->wMilliseconds = 999;
+}
+
+static BOOL MONTHCAL_IsDateSelected(const MONTHCAL_INFO *infoPtr, const SYSTEMTIME *date)
+{
+    return MONTHCAL_CompareDate(date, &infoPtr->minSel) >= 0 &&
+            MONTHCAL_CompareDate(date, &infoPtr->maxSel) <= 0;
+}
+
+static void MONTHCAL_GetCalendarGridStart(const MONTHCAL_INFO *infoPtr, INT calendar, SYSTEMTIME *date)
+{
+    SYSTEMTIME first = infoPtr->calendars[calendar].month;
+    INT first_day, offset;
+
+    first.wDay = 1;
+    first_day = MONTHCAL_CalculateDayOfWeek(&first, FALSE);
+    offset = (first_day - infoPtr->firstDay + 7) % 7;
+    *date = first;
+    MONTHCAL_AddDays(date, -offset, date);
+}
+
+static void MONTHCAL_GetGridDate(const MONTHCAL_INFO *infoPtr, INT calendar, INT row, INT col,
+        SYSTEMTIME *date)
+{
+    INT index;
+
+    if (row < 0)
+        row = 0;
+    if (col < 0)
+        col = 0;
+    index = row * 7 + col;
+    MONTHCAL_GetCalendarGridStart(infoPtr, calendar, date);
+    MONTHCAL_AddDays(date, index, date);
+}
+
+static void MONTHCAL_GetGridRowRect(const MONTHCAL_INFO *infoPtr, INT calendar, INT row, RECT *rect)
+{
+    const CALENDAR_INFO *cal = &infoPtr->calendars[calendar];
+
+    rect->left = cal->days.left;
+    rect->right = cal->days.right;
+    if (row == -1)
+    {
+        rect->top = cal->wdays.top + 1;
+        rect->bottom = cal->wdays.bottom + 1;
+    }
+    else
+    {
+        rect->top = cal->days.top + row * infoPtr->height_increment;
+        rect->bottom = rect->top + infoPtr->textHeight;
+    }
+}
+
+static void MONTHCAL_GetGridCellRect(const MONTHCAL_INFO *infoPtr, INT calendar, INT row, INT col,
+        RECT *rect)
+{
+    const CALENDAR_INFO *cal = &infoPtr->calendars[calendar];
+
+    if (col < 0)
+    {
+        rect->left = cal->weeknums.left;
+        rect->right = cal->weeknums.right;
+    }
+    else
+    {
+        rect->left = cal->days.left + col * infoPtr->width_increment;
+        rect->right = rect->left + infoPtr->width_increment;
+    }
+    if (row == -1)
+    {
+        rect->top = cal->wdays.top + 1;
+        rect->bottom = cal->wdays.bottom + 1;
+    }
+    else
+    {
+        rect->top = cal->days.top + row * infoPtr->height_increment;
+        rect->bottom = rect->top + infoPtr->textHeight;
+    }
+}
+
+static BOOL MONTHCAL_CopyGridName(MCGRIDINFO *info, const WCHAR *text)
+{
+    if (!(info->dwFlags & MCGIF_NAME) || !text)
+        return TRUE;
+    if (!info->pszName || !info->cchName)
+        return FALSE;
+    lstrcpynW(info->pszName, text, info->cchName);
+    return TRUE;
+}
+
+static void MONTHCAL_GetMonthStartEnd(const SYSTEMTIME *month, SYSTEMTIME *start, SYSTEMTIME *end)
+{
+    *start = *month;
+    start->wDay = 1;
+    MONTHCAL_CalculateDayOfWeek(start, TRUE);
+    MONTHCAL_SetDayStart(start);
+    *end = *start;
+    end->wDay = MONTHCAL_MonthLength(end->wMonth, end->wYear);
+    MONTHCAL_CalculateDayOfWeek(end, TRUE);
+    MONTHCAL_SetDayEnd(end);
+}
+
+static void MONTHCAL_GetCalendarControlRect(const MONTHCAL_INFO *infoPtr, RECT *rect)
+{
+    INT last = MONTHCAL_GetCalCount(infoPtr) - 1;
+
+    rect->left = infoPtr->calendars[0].title.left;
+    rect->top = infoPtr->calendars[0].title.top;
+    rect->right = infoPtr->calendars[last].title.right;
+    rect->bottom = infoPtr->todayrect.bottom;
+}
+
+static BOOL MONTHCAL_GetCalendarGridInfo(MONTHCAL_INFO *infoPtr, MCGRIDINFO *info)
+{
+    SYSTEMTIME start = st_null, end = st_null, first_visible, date;
+    RECT rect = {0, 0, 0, 0};
+    const WCHAR *name = NULL;
+    WCHAR own_name[80];
+    INT calendar_count;
+    BOOL calendar_part;
+
+    if (!info || info->cbSize != sizeof(*info))
+        return FALSE;
+    if ((info->dwFlags & MCGIF_NAME) && (!info->pszName || !info->cchName))
+        return FALSE;
+
+    calendar_count = MONTHCAL_GetCalCount(infoPtr);
+    calendar_part = info->dwPart == MCGIP_CALENDAR || info->dwPart == MCGIP_CALENDARHEADER ||
+            info->dwPart == MCGIP_CALENDARBODY || info->dwPart == MCGIP_CALENDARROW ||
+            info->dwPart == MCGIP_CALENDARCELL;
+    if (calendar_part && (info->iCalendar < 0 || info->iCalendar >= calendar_count))
+        return FALSE;
+
+    own_name[0] = 0;
+    MONTHCAL_GetMinDate(infoPtr, &first_visible);
+    switch (info->dwPart)
+    {
+    case MCGIP_CALENDARCONTROL:
+        MONTHCAL_GetCalendarControlRect(infoPtr, &rect);
+        start = first_visible;
+        MONTHCAL_SetDayStart(&start);
+        MONTHCAL_GetMaxDate(infoPtr, &end);
+        MONTHCAL_SetDayEnd(&end);
+        break;
+
+    case MCGIP_NEXT:
+        rect = infoPtr->titlebtnnext;
+        break;
+
+    case MCGIP_PREV:
+        rect = infoPtr->titlebtnprev;
+        break;
+
+    case MCGIP_FOOTER:
+        if (infoPtr->dwStyle & MCS_NOTODAY)
+            return FALSE;
+        rect = infoPtr->todayrect;
+        start = end = infoPtr->todaysDate;
+        break;
+
+    case MCGIP_CALENDAR:
+    {
+        const CALENDAR_INFO *calendar = &infoPtr->calendars[info->iCalendar];
+
+        rect.left = calendar->title.left;
+        rect.top = calendar->title.top;
+        rect.right = calendar->days.right;
+        rect.bottom = calendar->days.bottom;
+        MONTHCAL_GetMonthStartEnd(&calendar->month, &start, &end);
+        GetDateFormatW(LOCALE_USER_DEFAULT, DATE_LONGDATE | DATE_LTRREADING, &infoPtr->minSel, NULL,
+                own_name, ARRAY_SIZE(own_name));
+        name = own_name;
+        break;
+    }
+
+    case MCGIP_CALENDARHEADER:
+        rect = infoPtr->calendars[info->iCalendar].title;
+        MONTHCAL_GetMonthStartEnd(&infoPtr->calendars[info->iCalendar].month, &start, &end);
+        GetDateFormatW(LOCALE_USER_DEFAULT, DATE_YEARMONTH | DATE_LTRREADING, &start, NULL,
+                own_name, ARRAY_SIZE(own_name));
+        name = own_name;
+        break;
+
+    case MCGIP_CALENDARBODY:
+        rect.left = infoPtr->calendars[info->iCalendar].wdays.left;
+        rect.top = infoPtr->calendars[info->iCalendar].wdays.top;
+        rect.right = infoPtr->calendars[info->iCalendar].days.right;
+        rect.bottom = infoPtr->calendars[info->iCalendar].days.bottom;
+        MONTHCAL_GetMonthStartEnd(&infoPtr->calendars[info->iCalendar].month, &start, &end);
+        break;
+
+    case MCGIP_CALENDARROW:
+        MONTHCAL_GetGridRowRect(infoPtr, info->iCalendar, info->iRow, &rect);
+        if (!info->iRow)
+        {
+            start = infoPtr->calendars[info->iCalendar].month;
+            start.wDay = 1;
+            MONTHCAL_CalculateDayOfWeek(&start, TRUE);
+            end = start;
+            MONTHCAL_AddDays(&end, 6, &end);
+        }
+        else
+        {
+            MONTHCAL_GetGridDate(infoPtr, info->iCalendar, info->iRow, 0, &start);
+            MONTHCAL_GetGridDate(infoPtr, info->iCalendar, info->iRow, 6, &end);
+        }
+        MONTHCAL_SetDayStart(&start);
+        MONTHCAL_SetDayEnd(&end);
+        break;
+
+    case MCGIP_CALENDARCELL:
+        MONTHCAL_GetGridCellRect(infoPtr, info->iCalendar, info->iRow, info->iCol, &rect);
+        if (!info->iRow && info->iCol < 0)
+        {
+            date = infoPtr->calendars[info->iCalendar].month;
+            date.wDay = 1;
+            MONTHCAL_CalculateDayOfWeek(&date, TRUE);
+        }
+        else
+        {
+            MONTHCAL_GetGridDate(infoPtr, info->iCalendar, info->iRow, info->iCol, &date);
+        }
+        start = end = date;
+        MONTHCAL_SetDayStart(&start);
+        MONTHCAL_SetDayEnd(&end);
+        info->bSelected = MONTHCAL_IsDateSelected(infoPtr, &date);
+        if (info->iRow == -1)
+        {
+            if (info->iCol >= 0)
+            {
+                get_localized_dayname(infoPtr, (infoPtr->firstDay + info->iCol + 6) % 7,
+                        own_name, ARRAY_SIZE(own_name));
+                name = own_name;
+            }
+        }
+        else if (info->iCol < 0)
+        {
+            wsprintfW(own_name, L"%d", MONTHCAL_GetGridWeekNumber(infoPtr, info->iCalendar, info->iRow));
+            name = own_name;
+        }
+        else
+        {
+            wsprintfW(own_name, L"\x200e%u", date.wDay);
+            name = own_name;
+        }
+        break;
+
+    default:
+        return FALSE;
+    }
+
+    if (info->dwFlags & MCGIF_DATE)
+    {
+        info->stStart = start;
+        info->stEnd = end;
+    }
+    if (info->dwFlags & MCGIF_RECT)
+        info->rc = rect;
+    return MONTHCAL_CopyGridName(info, name);
+}
+#endif
 
 static LRESULT
 MONTHCAL_SetRange(MONTHCAL_INFO *infoPtr, SHORT limits, SYSTEMTIME *range)
@@ -1771,21 +2150,35 @@ MONTHCAL_SetToday(MONTHCAL_INFO *infoPtr, const SYSTEMTIME *today)
 {
   TRACE("%p\n", today);
 
+#ifdef __LIBERNT__
+  if (today)
+  {
+    MONTHCAL_UpdateToday(infoPtr, today);
+    infoPtr->todaysDate = *today;
+    infoPtr->todaySet = TRUE;
+  }
+  else
+  {
+    SYSTEMTIME current;
+
+    GetLocalTime(&current);
+    MONTHCAL_UpdateToday(infoPtr, &current);
+    infoPtr->todaysDate = current;
+    infoPtr->todaySet = FALSE;
+  }
+#else
   if (today)
   {
     /* remember if date was set successfully */
-#ifdef __LIBERNT__
-    if (MONTHCAL_UpdateToday(infoPtr, today))
-    {
-      infoPtr->todaySet = TRUE;
-      UpdateWindow(infoPtr->hwndSelf);
-    }
-#else
     if (MONTHCAL_UpdateToday(infoPtr, today)) infoPtr->todaySet = TRUE;
-#endif
   }
+#endif
 
+#ifdef __LIBERNT__
+  return 1;
+#else
   return 0;
+#endif
 }
 
 /* returns calendar index containing specified point, or -1 if it's background */
@@ -1832,7 +2225,14 @@ MONTHCAL_HitTest(const MONTHCAL_INFO *infoPtr, MCHITTESTINFO *lpht)
 
   if(!lpht || lpht->cbSize < MCHITTESTINFO_V1_SIZE) return -1;
 
+#ifdef __LIBERNT__
+  htinfo.st = infoPtr->calendars[0].month;
+  htinfo.st.wDay = 1;
+  MONTHCAL_CalculateDayOfWeek(&htinfo.st, TRUE);
+  MONTHCAL_SetDayStart(&htinfo.st);
+#else
   htinfo.st = st_null;
+#endif
   htinfo.uHit = 0;
 
   /* we should preserve passed fields if hit area doesn't need them */
@@ -1851,8 +2251,19 @@ MONTHCAL_HitTest(const MONTHCAL_INFO *infoPtr, MCHITTESTINFO *lpht)
     else
 #ifdef __LIBERNT__
     {
-      htinfo.uHit = MCHT_NOWHERE;
-      GetClientRect(infoPtr->hwndSelf, &htinfo.rc);
+      RECT control_rect;
+
+      MONTHCAL_GetCalendarControlRect(infoPtr, &control_rect);
+      if (PtInRect(&control_rect, lpht->pt))
+      {
+        htinfo.uHit = MCHT_CALENDARCONTROL;
+        htinfo.rc = control_rect;
+      }
+      else
+      {
+        htinfo.uHit = MCHT_NOWHERE;
+        GetClientRect(infoPtr->hwndSelf, &htinfo.rc);
+      }
     }
 #else
       /* outside of calendar area? What's left must be background :-) */
@@ -1906,6 +2317,42 @@ MONTHCAL_HitTest(const MONTHCAL_INFO *infoPtr, MCHITTESTINFO *lpht)
   day = MONTHCAL_GetDayFromPos(infoPtr, lpht->pt, calIdx);
   if (PtInRect(&infoPtr->calendars[calIdx].wdays, lpht->pt))
   {
+#ifdef __LIBERNT__
+    SYSTEMTIME first = *ht_month;
+    INT col, grid_first_day, week_day;
+
+    htinfo.uHit = MCHT_CALENDARDAY;
+    htinfo.iOffset = calIdx;
+
+    /* The weekday names row heads the first visible week: Windows 11 returns
+       the date of that week in the hit column.  The point's vertical position
+       is meaningless here, so compute the column day as of week row zero. */
+    col = (lpht->pt.x - infoPtr->calendars[calIdx].days.left) / infoPtr->width_increment;
+    first.wDay = 1;
+    grid_first_day = (MONTHCAL_CalculateDayOfWeek(&first, FALSE) + 6 - infoPtr->firstDay) % 7;
+    week_day = col - grid_first_day;
+
+    htinfo.st.wYear  = ht_month->wYear;
+    htinfo.st.wMonth = ht_month->wMonth;
+    htinfo.st.wDay   = ht_month->wDay;
+    if (week_day < 1)
+    {
+      MONTHCAL_GetPrevMonth(&htinfo.st);
+      htinfo.st.wDay = MONTHCAL_MonthLength(htinfo.st.wMonth, htinfo.st.wYear) + week_day;
+    }
+    else if (week_day > MONTHCAL_MonthLength(ht_month->wMonth, ht_month->wYear))
+    {
+      MONTHCAL_GetNextMonth(&htinfo.st);
+      htinfo.st.wDay = week_day - MONTHCAL_MonthLength(ht_month->wMonth, ht_month->wYear);
+    }
+    else
+      htinfo.st.wDay = week_day;
+
+    MONTHCAL_GetDayPos(infoPtr, &htinfo.st, &htinfo.iCol, &htinfo.iRow, calIdx);
+    htinfo.rc = infoPtr->calendars[calIdx].wdays;
+    /* always update day of week */
+    MONTHCAL_CalculateDayOfWeek(&htinfo.st, TRUE);
+#else
     htinfo.uHit = MCHT_CALENDARDAY;
     htinfo.iOffset = calIdx;
     htinfo.st.wYear  = ht_month->wYear;
@@ -1914,6 +2361,7 @@ MONTHCAL_HitTest(const MONTHCAL_INFO *infoPtr, MCHITTESTINFO *lpht)
       MONTHCAL_MonthLength(ht_month->wMonth-1, ht_month->wYear) - day : day;
 
     MONTHCAL_GetDayPos(infoPtr, &htinfo.st, &htinfo.iCol, &htinfo.iRow, calIdx);
+#endif
   }
   else if(PtInRect(&infoPtr->calendars[calIdx].weeknums, lpht->pt))
   {
@@ -1924,7 +2372,11 @@ MONTHCAL_HitTest(const MONTHCAL_INFO *infoPtr, MCHITTESTINFO *lpht)
     if (day < 1)
     {
       htinfo.st.wMonth = ht_month->wMonth - 1;
+#ifdef __LIBERNT__
+      htinfo.st.wDay = MONTHCAL_MonthLength(ht_month->wMonth-1, ht_month->wYear) + day;
+#else
       htinfo.st.wDay = MONTHCAL_MonthLength(ht_month->wMonth-1, ht_month->wYear) - day;
+#endif
     }
     else if (day > MONTHCAL_MonthLength(ht_month->wMonth, ht_month->wYear))
     {
@@ -2544,7 +2996,11 @@ static void MONTHCAL_UpdateSize(MONTHCAL_INFO *infoPtr)
   GetClientRect(infoPtr->hwndSelf, &client);
 
   hdc = GetDC(infoPtr->hwndSelf);
+#if defined(__LIBERNT__) && __WINE_COMCTL32_VERSION == 6
+  font = SelectObject(hdc, GetStockObject(DEFAULT_GUI_FONT));
+#else
   font = SelectObject(hdc, infoPtr->hFont);
+#endif
 
   /* get the height and width of each day's text */
   GetTextMetricsW(hdc, &tm);
@@ -2581,23 +3037,41 @@ static void MONTHCAL_UpdateSize(MONTHCAL_INFO *infoPtr)
 
   xdiv = (infoPtr->dwStyle & MCS_WEEKNUMBERS) ? 8 : 7;
 
+#ifdef __LIBERNT__
+  infoPtr->width_increment  = max(day_width, size.cx * 2 + 4) + 3;
+#else
   infoPtr->width_increment  = max(day_width, size.cx * 2 + 4);
+#endif
   infoPtr->height_increment = infoPtr->textHeight;
 
   /* calculate title area */
   title->top    = 0;
+#ifdef __LIBERNT__
+  title->bottom = 2 * infoPtr->textHeight - 1;
+#else
   title->bottom = 3 * infoPtr->height_increment / 2;
+#endif
   title->left   = 0;
   title->right  = infoPtr->width_increment * xdiv;
 
   /* set the dimensions of the next and previous buttons and center */
   /* the month text vertically */
+#ifdef __LIBERNT__
+  prev->top    = next->top    = title->top +
+      (title->bottom - title->top - infoPtr->textHeight - 1) / 2;
+  prev->bottom = next->bottom = prev->top + infoPtr->textHeight + 1;
+  prev->left   = title->left;
+  prev->right  = prev->left + infoPtr->textHeight + 1;
+  next->right  = title->right;
+  next->left   = next->right - infoPtr->textHeight - 1;
+#else
   prev->top    = next->top    = title->top + 4;
   prev->bottom = next->bottom = title->bottom - 4;
   prev->left   = title->left + 4;
   prev->right  = prev->left + (title->bottom - title->top);
   next->right  = title->right - 4;
   next->left   = next->right - (title->bottom - title->top);
+#endif
 
   /* titlemonth->left and right change based upon the current month
      and are recalculated in refresh as the current month may change
@@ -2621,13 +3095,24 @@ static void MONTHCAL_UpdateSize(MONTHCAL_INFO *infoPtr)
   wdays->top    = title->bottom;
   wdays->bottom = wdays->top + infoPtr->height_increment;
 
+#ifdef __LIBERNT__
+  days->top    = weeknumrect->top = wdays->bottom + 1;
+#else
   days->top    = weeknumrect->top = wdays->bottom;
+#endif
   days->bottom = weeknumrect->bottom = days->top + 6 * infoPtr->height_increment;
 
+  todayrect->top    = days->bottom;
+#ifdef __LIBERNT__
+  todayrect->right  = MONTHCAL_CalculateMaxTodayWidth(infoPtr);
+  todayrect->left   = title->left + (title->right - title->left - todayrect->right) / 2;
+  todayrect->right += todayrect->left;
+  todayrect->bottom = days->bottom + infoPtr->height_increment + 2;
+#else
   todayrect->left   = 0;
   todayrect->right  = title->right;
-  todayrect->top    = days->bottom;
   todayrect->bottom = days->bottom + infoPtr->height_increment;
+#endif
 
   /* compute calendar count, update all calendars */
   x = (client.right  + MC_CALENDAR_PADDING) / (title->right - title->left + MC_CALENDAR_PADDING);
@@ -2693,10 +3178,18 @@ static void MONTHCAL_UpdateSize(MONTHCAL_INFO *infoPtr)
   OffsetRect(next, (x-1)*(title->right - title->left + MC_CALENDAR_PADDING) + c_dx, c_dy);
 
   i = infoPtr->dim.cx * infoPtr->dim.cy - infoPtr->dim.cx;
+  todayrect->top    = infoPtr->calendars[i].days.bottom;
+#ifdef __LIBERNT__
+  todayrect->right  = MONTHCAL_CalculateMaxTodayWidth(infoPtr);
+  todayrect->left   = infoPtr->calendars[i].title.left +
+      (infoPtr->calendars[i].title.right - infoPtr->calendars[i].title.left - todayrect->right) / 2;
+  todayrect->right += todayrect->left;
+  todayrect->bottom = infoPtr->calendars[i].days.bottom + infoPtr->height_increment + 2;
+#else
   todayrect->left   = infoPtr->calendars[i].title.left;
   todayrect->right  = infoPtr->calendars[i].title.right;
-  todayrect->top    = infoPtr->calendars[i].days.bottom;
   todayrect->bottom = infoPtr->calendars[i].days.bottom + infoPtr->height_increment;
+#endif
 
   TRACE("dx=%d dy=%d client[%s] title[%s] wdays[%s] days[%s] today[%s]\n",
 	infoPtr->width_increment,infoPtr->height_increment,
@@ -2713,9 +3206,6 @@ static LRESULT MONTHCAL_Size(MONTHCAL_INFO *infoPtr, int Width, int Height)
 
   MONTHCAL_UpdateSize(infoPtr);
   InvalidateRect(infoPtr->hwndSelf, NULL, TRUE);
-#ifdef __LIBERNT__
-  UpdateWindow(infoPtr->hwndSelf);
-#endif
 
   return 0;
 }
@@ -2739,15 +3229,12 @@ static LRESULT MONTHCAL_SetFont(MONTHCAL_INFO *infoPtr, HFONT hFont, BOOL redraw
     lf.lfWeight = FW_BOLD;
     infoPtr->hBoldFont = CreateFontIndirectW(&lf);
 
+#if !defined(__LIBERNT__) || __WINE_COMCTL32_VERSION != 6
     MONTHCAL_UpdateSize(infoPtr);
+#endif
 
-#ifdef __LIBERNT__
-    InvalidateRect(infoPtr->hwndSelf, NULL, TRUE);
-    UpdateWindow(infoPtr->hwndSelf);
-#else
     if (redraw)
         InvalidateRect(infoPtr->hwndSelf, NULL, FALSE);
-#endif
 
     return (LRESULT)hOldFont;
 }
@@ -2852,7 +3339,7 @@ MONTHCAL_Create(HWND hwnd, LPCREATESTRUCTW lpcs)
   infoPtr->isUnicode = TRUE;
 
 #ifdef __LIBERNT__
-  MONTHCAL_SetFont(infoPtr, (HFONT)SendMessageW(infoPtr->hwndNotify, WM_GETFONT, 0, 0), FALSE);
+  MONTHCAL_SetFont(infoPtr, GetStockObject(SYSTEM_FONT), FALSE);
 #endif
 
   /* setup control layout and day state data */
@@ -2999,6 +3486,14 @@ MONTHCAL_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 
   case MCM_GETMAXTODAYWIDTH:
     return MONTHCAL_GetMaxTodayWidth(infoPtr);
+
+#ifdef __LIBERNT__
+  case MCM_GETCALENDARGRIDINFO:
+    return MONTHCAL_GetCalendarGridInfo(infoPtr, (MCGRIDINFO*)lParam);
+
+  case MCM_GETCURRENTVIEW:
+    return MCMV_MONTH;
+#endif
 
   case MCM_SETUNICODEFORMAT:
     return MONTHCAL_SetUnicodeFormat(infoPtr, (BOOL)wParam);

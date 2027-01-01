@@ -57,6 +57,7 @@ KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPROCESSOR_MODE Wai
             AtSlice();
         if (MutexHeld)
             return STATUS_TIMEOUT;
+        Mutex->Header.SignalState--;
         Mutex->OwnerThread = (PKTHREAD)PsGetCurrentThread();
         return STATUS_SUCCESS;
     }

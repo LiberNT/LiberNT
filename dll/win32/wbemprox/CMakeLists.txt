@@ -18,11 +18,24 @@ list(APPEND SOURCE
     sysrestore.c
     table.c
     wbemlocator.c
+    wmiassoc.c
+    wmibaseclass.c
+    wmiclass.c
     wmidcpl.c
     wmievent.c
+    wmieventquery.c
     wmimarshal.c
+    wmimethod.c
     wmiobject.c
     wmipath.c
+    wmiprocess.c
+    wmiprocesslist.c
+    wmiservicelist.c
+    wminet.c
+    wmireference.c
+    wmiregistry.c
+    wmisingleton.c
+    wmistartup.c
     wmistore.c
     wmisvc.c)
 
@@ -49,5 +62,5 @@ set_module_type(wbemprox win32dll)
 target_compile_definitions(wbemprox PRIVATE __WINESRC__)
 target_link_libraries(wbemprox uuid wine ${PSEH_LIB} wine_dll_register wine_dll_canunload oldnames)
 add_importlibs(wbemprox winspool version virtdisk iphlpapi netapi32 setupapi oleaut32 ole32 advapi32 user32 gdi32 ws2_32 rpcrt4 msvcrt kernel32 ntdll)
-add_cd_file(TARGET wbemprox DESTINATION reactos/system32/wbem FOR all)
+add_cd_file(TARGET wbemprox DESTINATION libernt/system32/wbem FOR all)
 set_wine_module(wbemprox)

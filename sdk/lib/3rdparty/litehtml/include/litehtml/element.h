@@ -59,6 +59,7 @@ namespace litehtml
 		pixel_t						h_scroll(pixel_t dx)		const;
 
 		bool						is_root() const;
+		bool						clips_children(draw_flag flag) const;
 		element::ptr				parent() const;
 		void						parent(const element::ptr& par);
 		// returns true for elements inside a table (but outside cells) that don't participate in table rendering
