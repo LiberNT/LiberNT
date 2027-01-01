@@ -408,10 +408,15 @@ int WINAPI GetCalendarInfoA( LCID lcid, CALID id, CALTYPE type, LPSTR data, int 
     WCHAR buffer[256];
 
 #ifdef __LIBERNT__
-    /* Only the function for wide strings has this value */
-    if ((type & 0xffff) == CAL_SABBREVERASTRING)
+    /* These values exist only in the Unicode interface */
+    if ((type & CAL_RETURN_GENITIVE_NAMES) ||
+        (type & 0xffff) == CAL_SMONTHDAY ||
+        (type & 0xffff) == CAL_SABBREVERASTRING ||
+        (type & 0xffff) == CAL_SRELATIVELONGDATE ||
+        (type & 0xffff) == CAL_SENGLISHERANAME ||
+        (type & 0xffff) == CAL_SENGLISHABBREVERANAME)
     {
-        SetLastError( ERROR_INVALID_PARAMETER );
+        SetLastError( ERROR_INVALID_FLAGS );
         return 0;
     }
 #endif

@@ -132,7 +132,8 @@ ParseUnknownLocaleName(
             }
             else
             {
-                if (Locale->Region[0] == UNICODE_NULL && !Singleton && (Length != 1 || Last))
+                if ((Locale->Region[0] == UNICODE_NULL && !Singleton && (Length != 1 || Last)) ||
+                    (Length == 1 && Letters != 1))
                     return FALSE;
                 LowerCase(Out, Length);
             }
