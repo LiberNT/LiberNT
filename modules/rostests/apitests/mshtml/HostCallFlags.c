@@ -217,7 +217,6 @@ static void CheckHostCalls(INT Mode, BOOL Extended)
     IOleObject *Object = NULL;
     IStream *Stream = NULL;
     LARGE_INTEGER Zero = { { 0 } };
-    DWORD Start = GetTickCount();
     CHAR Page[2048];
     MSG Message;
     HRESULT hr;
@@ -251,14 +250,10 @@ static void CheckHostCalls(INT Mode, BOOL Extended)
         IStream_Seek(Stream, Zero, STREAM_SEEK_SET, NULL);
         hr = IPersistStreamInit_Load(Persist, Stream);
         ok(hr == S_OK, "IPersistStreamInit::Load returned %08lx\n", hr);
-        while (!Host.Done && GetTickCount() - Start < 20000)
+        while (!Host.Done && GetMessageW(&Message, NULL, 0, 0) > 0)
         {
-            MsgWaitForMultipleObjectsEx(0, NULL, 500, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-            while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
-            {
-                TranslateMessage(&Message);
-                DispatchMessageW(&Message);
-            }
+            TranslateMessage(&Message);
+            DispatchMessageW(&Message);
         }
         IOleObject_SetClientSite(Object, NULL);
     }
