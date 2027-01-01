@@ -3505,16 +3505,20 @@ DxgkpBuildHotPlugCandidate(
     if (Snapshot->EdidValid)
     {
         NTSTATUS Status = DxgkpAddEdidPreferredModes(VidPn, Snapshot->TargetId, Snapshot->Edid);
+        UINT PinnedSourceMode;
         ULONG Extra;
 
         if (!NT_SUCCESS(Status))
             return Status;
+        /* The first source drives this monitor, so the sizes of the others do not pin it */
+        PinnedSourceMode = VidPn->SourceModeSets[0]->PinnedModeId;
         for (Extra = 0; Extra < Snapshot->ExtraCount; Extra++)
         {
             if (Snapshot->Extra[Extra].EdidValid)
                 (VOID)DxgkpAddEdidPreferredModes(VidPn, Snapshot->Extra[Extra].ChildUid,
                                                  Snapshot->Extra[Extra].Edid);
         }
+        VidPn->SourceModeSets[0]->PinnedModeId = PinnedSourceMode;
     }
     return STATUS_SUCCESS;
 }
@@ -8893,8 +8897,8 @@ DxgkpInitializeDisplayMode(
     Mode->Width = Width;
     Mode->Height = Height;
     Mode->Format = D3DDDIFMT_X8R8G8B8;
-    Mode->IntegerRefreshRate = 60;
-    Mode->RefreshRate.Numerator = 60000;
+    Mode->IntegerRefreshRate = DXGKP_UNSPECIFIED_REFRESH_RATE;
+    Mode->RefreshRate.Numerator = DXGKP_UNSPECIFIED_REFRESH_RATE * 1000;
     Mode->RefreshRate.Denominator = 1000;
     Mode->ScanLineOrdering = D3DDDI_VSSLO_PROGRESSIVE;
     Mode->DisplayOrientation = D3DDDI_ROTATION_IDENTITY;
@@ -8989,7 +8993,8 @@ DxgkVidPnQueryMonitorPreferredMode(
             Signal->VSyncFreq.Denominator != 0)
         {
             PDXGKP_VIDPN_TARGET_MODESET TargetSet = VidPn->TargetModeSets[TargetIndex];
-            ULONG OfferedRate = 0;
+            ULONG OfferedRate = 0, Nearest = 0;
+            BOOLEAN HasUnspecifiedRate = FALSE;
 
             *Width = Signal->ActiveSize.cx;
             *Height = Signal->ActiveSize.cy;
@@ -8999,21 +9004,27 @@ DxgkVidPnQueryMonitorPreferredMode(
             for (Index = 0; TargetSet != NULL && Index < TargetSet->NumModes; Index++)
             {
                 CONST D3DKMDT_VIDEO_SIGNAL_INFO *Offered = &TargetSet->Modes[Index].VideoSignalInfo;
-                ULONG Rate;
+                ULONG Rate, Distance;
 
+                if (!DxgkpIsRefreshRateSpecified(&Offered->VSyncFreq))
+                {
+                    HasUnspecifiedRate = TRUE;
+                    continue;
+                }
                 if (Offered->ActiveSize.cx != Signal->ActiveSize.cx ||
-                    Offered->ActiveSize.cy != Signal->ActiveSize.cy ||
-                    !DxgkpIsRefreshRateSpecified(&Offered->VSyncFreq))
+                    Offered->ActiveSize.cy != Signal->ActiveSize.cy)
                     continue;
                 Rate = Offered->VSyncFreq.Numerator / Offered->VSyncFreq.Denominator;
-                if (Rate == *RefreshRate)
+                Distance = Rate > *RefreshRate ? Rate - *RefreshRate : *RefreshRate - Rate;
+                if (OfferedRate == 0 || Distance < Nearest)
                 {
-                    OfferedRate = 0;
-                    break;
-                }
-                if (OfferedRate == 0)
                     OfferedRate = Rate;
+                    Nearest = Distance;
+                }
             }
+            /* A driver that specifies no rates may list the size in use alone, and specifies none for another size either */
+            if (OfferedRate == 0 && HasUnspecifiedRate)
+                OfferedRate = DXGKP_UNSPECIFIED_REFRESH_RATE;
             if (OfferedRate != 0)
                 *RefreshRate = OfferedRate;
         }
