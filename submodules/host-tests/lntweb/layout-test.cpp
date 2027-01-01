@@ -428,6 +428,27 @@ TestLineBoxes()
 }
 
 static void
+TestTextBoxes()
+{
+    TestContainer Container;
+    litehtml::document::ptr Document = Load(Container, PAGE(
+        "<div id=a style='width:100px'>aaa <b data-lntid=5>bbbb</b> cc dddd</div><div id=b style='padding:3px'>b <i data-lntid=6>x</i></div><div id=c> </div>"));
+    auto Boxes = [&Document](const char *Selector) {
+        std::string Text;
+        for (const auto &Row : lntweb::TextBoxes(Document->root()->select_one(Selector)))
+            Text += Row.After + "@" + std::to_string((int)Row.Box.x) + "," + std::to_string((int)Row.Box.y) + "," +
+                    std::to_string((int)Row.Box.width) + "," + std::to_string((int)Row.Box.height) + ";";
+        return Text;
+    };
+
+    if (Boxes("#a") != "@0,0,40,20;5@0,20,70,20;" || Boxes("#b") != "@3,43,20,20;" || Boxes("#c") != "")
+    {
+        printf("text boxes: %s and %s and %s\n", Boxes("#a").c_str(), Boxes("#b").c_str(), Boxes("#c").c_str());
+        Failures++;
+    }
+}
+
+static void
 Dump(const litehtml::element::ptr &Element, int Depth)
 {
     litehtml::position Box = Element->get_placement();
@@ -2121,6 +2142,7 @@ main(int argc, char **argv)
     TestClearFields();
     TestGenericFaces();
     TestLineBoxes();
+    TestTextBoxes();
     TestWheel();
     TestWheelNesting();
     TestBoxPositions();

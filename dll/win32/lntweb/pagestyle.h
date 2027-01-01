@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <iterator>
 #include <vector>
+#include "scrollboxes.h"
 
 #define LNTWEB_FIELD_BORDER 767676
 #define LNTWEB_FIELD_BACK FFFFFF
@@ -68,6 +69,31 @@ LineBoxes(const litehtml::element::ptr &Element)
 
     if (Item)
         Item->get_rendering_boxes([&Boxes](const litehtml::position &Box) { Boxes.push_back(Box); }, false);
+    return Boxes;
+}
+
+/* The boxes of the texts directly inside an element, one for each line that a text takes */
+inline std::vector<TextBox>
+TextBoxes(const litehtml::element::ptr &Element)
+{
+    std::vector<TextBox> Boxes;
+    std::string After;
+
+    for (const auto &Child : Element->children())
+    {
+        if (const char *Id = Child->get_attr("data-lntid"))
+            After = Id;
+        std::shared_ptr<litehtml::render_item> Item = Child->is_text() ? Child->get_render_item() : nullptr;
+        if (!Item || Item->skip())
+            continue;
+        litehtml::position Place = Child->get_placement();
+        if (Place.width <= (litehtml::pixel_t)0)
+            continue;
+        if (!Boxes.empty() && Boxes.back().After == After && Boxes.back().Box.y == Place.y && Boxes.back().Box.right() <= Place.x)
+            Boxes.back().Box.width = Place.right() - Boxes.back().Box.x;
+        else
+            Boxes.push_back({ After, Place });
+    }
     return Boxes;
 }
 

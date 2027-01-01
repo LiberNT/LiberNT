@@ -1825,6 +1825,36 @@ NativeBox(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
     return Result;
 }
 
+/* The boxes of the texts directly inside an element: [id of the element before the text, x, y, width, height] for each line */
+static JSValue
+NativeTexts(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    Script *Self = Owner(Context);
+    std::vector<TextBox> Texts;
+
+    if (Count >= 1 && Self->Snapshot)
+    {
+        std::string Id = ToString(Context, Arguments[0]);
+        AcquireSRWLockShared(&Self->Snapshot->Lock);
+        auto It = Self->Snapshot->Index.find(Id);
+        if (It != Self->Snapshot->Index.end())
+            Texts = Self->Snapshot->Boxes[It->second].Texts;
+        ReleaseSRWLockShared(&Self->Snapshot->Lock);
+    }
+    JSValue Result = JS_NewArray(Context);
+    uint32_t Next = 0;
+    for (const auto &Text : Texts)
+    {
+        JSValue Row = JS_NewArray(Context);
+        uint32_t Column = 0;
+        JS_SetPropertyUint32(Context, Row, Column++, JS_NewStringLen(Context, Text.After.data(), Text.After.size()));
+        for (double Part : { (double)Text.Box.x, (double)Text.Box.y, (double)Text.Box.width, (double)Text.Box.height })
+            JS_SetPropertyUint32(Context, Row, Column++, JS_NewFloat64(Context, Part));
+        JS_SetPropertyUint32(Context, Result, Next++, Row);
+    }
+    return Result;
+}
+
 static JSValue
 NativeBoxes(JSContext *Context, JSValueConst, int, JSValueConst *)
 {
@@ -2319,6 +2349,7 @@ Script::Install()
         { "layout", NativeLayout, 0 },
         { "box", NativeBox, 1 },
         { "boxes", NativeBoxes, 0 },
+        { "texts", NativeTexts, 1 },
         { "clipboard", NativeClipboard, 2 },
         { "cookie", NativeCookie, 2 },
         { "fileInfo", NativeFileInfo, 1 },

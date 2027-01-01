@@ -342,6 +342,7 @@ struct ElementBox
     double BorderLeft = 0;
     double BorderTop = 0;
     std::vector<litehtml::position> Lines;
+    std::vector<TextBox> Texts;
     ScrollArea Area;
     bool Positioned = false;
     bool Fixed = false;

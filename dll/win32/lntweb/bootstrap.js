@@ -3614,6 +3614,128 @@
             for (const [name, Kind] of [["createTreeWalker", TreeWalker], ["createNodeIterator", NodeIterator]])
                 Object.defineProperty(document, name, { configurable: true, writable: true, value: (...args) => new Kind(MAKE, ...args) });
         };
+        /* Reads back the ends of a range and measures it. The library only keeps the nodes that its own methods need.
+           FIXME: no setStart, setEnd and collapse, and the ends do not follow later changes of the page */
+        const installRange = Range => {
+            const proto = Range.prototype, plain = {}, ends = new WeakMap();
+            const endsOf = range => ends.get(range) || { start: [document, 0], end: [document, 0] };
+            const indexOf = node => [...node.parentNode.childNodes].indexOf(node);
+            const lengthOf = node => node.nodeType === 3 || node.nodeType === 8 ? node.data.length : node.childNodes.length;
+            const pathOf = ([node, offset]) => {
+                const path = [offset];
+                for (; node.parentNode; node = node.parentNode)
+                    path.unshift(indexOf(node));
+                return [node, path];
+            };
+            /* negative, 0 or positive as the first point is before, at or after the second; NaN in different trees */
+            const compare = (one, two) => {
+                const [root, a] = pathOf(one), [otherRoot, b] = pathOf(two);
+                if (root !== otherRoot)
+                    return NaN;
+                for (let k = 0; k < a.length && k < b.length; k++) {
+                    if (a[k] !== b[k])
+                        return a[k] - b[k];
+                }
+                return a.length - b.length;
+            };
+            const beside = (node, after) => {
+                if (!node.parentNode)
+                    throw new g.DOMException("The node has no parent.", "InvalidNodeTypeError");
+                return [node.parentNode, indexOf(node) + after];
+            };
+            /* FIXME: texts without an element between them share their boxes */
+            const textRects = node => {
+                const scroll = N.measure(), box = boxOf(node.parentElement);
+                if (!box)
+                    return [];
+                let before = node.previousSibling;
+                while (before && !(before.nodeType === 1 && lntIds.get(before) !== undefined))
+                    before = before.previousSibling;
+                const after = before ? String(lntIds.get(before)) : "", [left, top] = box[11] ? [0, 0] : scroll;
+                return N.texts(lntIds.get(node.parentElement)).filter(row => row[0] === after)
+                        .map(([, x, y, width, height]) => ({ x: x - left, y: y - top, width, height }));
+            };
+            const rectsOf = range => {
+                const { start, end } = endsOf(range), rects = [];
+                const visit = node => {
+                    const from = compare([node, 0], start), to = compare([node, lengthOf(node)], end);
+                    if (compare([node, lengthOf(node)], start) < 0 || compare([node, 0], end) > 0)
+                        return;
+                    if (node.nodeType === 3) {
+                        if (from >= 0 && to <= 0)
+                            rects.push(...textRects(node));
+                    } else if (node.nodeType === 1 && compare(beside(node, 0), start) >= 0 && compare(beside(node, 1), end) <= 0) {
+                        rects.push(...node.getClientRects());
+                    } else {
+                        node.childNodes.forEach(visit);
+                    }
+                };
+                if (compare(start, end) < 0) {
+                    let root = start[0];
+                    while (!root.contains(end[0]))
+                        root = root.parentNode;
+                    if (root.nodeType === 1 && root === start[0] && root === end[0])
+                        root.childNodes.forEach(visit);
+                    else
+                        visit(root);
+                }
+                return rects.map(rect => g.DOMRect.fromRect(rect));
+            };
+            const setters = {
+                setStartBefore(node) { return { start: beside(node, 0) }; },
+                setStartAfter(node) { return { start: beside(node, 1) }; },
+                setEndBefore(node) { return { end: beside(node, 0) }; },
+                setEndAfter(node) { return { end: beside(node, 1) }; },
+                selectNode(node) { return { start: beside(node, 0), end: beside(node, 1) }; },
+                selectNodeContents(node) { return { start: [node, 0], end: [node, lengthOf(node)] }; },
+            };
+            const put = (name, value) => Object.defineProperty(proto, name, { configurable: true, enumerable: true, writable: true, value });
+            for (const name of ["selectNode", "cloneRange", "createContextualFragment"])
+                plain[name] = proto[name];
+            for (const name of Object.keys(setters)) {
+                const original = proto[name];
+                put(name, { [name](node) {
+                    const change = setters[name](node), next = { ...endsOf(this), ...change };
+                    /* an end that is set beyond the other one, or in another tree, takes the other one along */
+                    if (!(compare(next.start, next.end) <= 0))
+                        next.start = next.end = change.start || change.end;
+                    /* the library cannot end a range before a first child */
+                    if (name !== "setEndBefore" || node.previousSibling)
+                        original.call(this, node);
+                    ends.set(this, next);
+                } }[name]);
+            }
+            put("cloneRange", { cloneRange() {
+                const copy = plain.cloneRange.call(this);
+                ends.set(copy, endsOf(this));
+                return copy;
+            } }.cloneRange);
+            /* the library selects the new fragment, which must not change this range */
+            put("createContextualFragment", { createContextualFragment(html) {
+                return plain.createContextualFragment.call(Object.create(this, { selectNode: { value: plain.selectNode } }), html);
+            } }.createContextualFragment);
+            put("getClientRects", { getClientRects() {
+                const rects = rectsOf(this);
+                Object.defineProperty(rects, "item", { configurable: true, writable: true, value: i => rects[+i || 0] || null });
+                return rects;
+            } }.getClientRects);
+            put("getBoundingClientRect", { getBoundingClientRect() {
+                const rects = rectsOf(this), filled = rects.filter(r => r.width && r.height);
+                if (!filled.length)
+                    return rects[0] || new g.DOMRect();
+                const left = Math.min(...filled.map(r => r.left)), top = Math.min(...filled.map(r => r.top));
+                return new g.DOMRect(left, top, Math.max(...filled.map(r => r.right)) - left, Math.max(...filled.map(r => r.bottom)) - top);
+            } }.getBoundingClientRect);
+            const getters = {
+                startContainer: range => endsOf(range).start[0],
+                startOffset: range => endsOf(range).start[1],
+                endContainer: range => endsOf(range).end[0],
+                endOffset: range => endsOf(range).end[1],
+                collapsed: range => compare(endsOf(range).start, endsOf(range).end) === 0,
+            };
+            for (const name of Object.keys(getters))
+                Object.defineProperty(proto, name, { configurable: true, enumerable: true, get() { return getters[name](this); } });
+        };
         const installInterfaces = define => {
             const classOf = object => Object.getPrototypeOf(object).constructor;
             const parentClass = Kind => Object.getPrototypeOf(Kind.prototype).constructor;
@@ -3631,6 +3753,7 @@
             expose("DOMStringMap", classOf(body.dataset));
             expose("DocumentType", classOf(box.doctype));
             expose("Range", classOf(box.createRange()));
+            installRange(g.Range || window.Range);
             expose("CSSStyleDeclaration", classOf(body.style));
             expose("HTMLSlotElement", classOf(box.querySelector("slot")));
             expose("CustomElementRegistry", classOf(g.customElements));

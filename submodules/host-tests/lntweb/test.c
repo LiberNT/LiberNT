@@ -622,6 +622,20 @@ TestBox(JSContext *Context, const char *Id)
 }
 
 static JSValue
+NativeTexts(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
+{
+    JSValue Global = JS_GetGlobalObject(Context), Texts = JS_GetPropertyStr(Context, Global, "testTexts");
+    const char *Id = Count ? JS_ToCString(Context, Arguments[0]) : NULL;
+    JSValue Found = Id && JS_IsObject(Texts) ? JS_GetPropertyStr(Context, Texts, Id) : JS_UNDEFINED;
+
+    (void)This;
+    JS_FreeCString(Context, Id);
+    JS_FreeValue(Context, Texts);
+    JS_FreeValue(Context, Global);
+    return JS_IsUndefined(Found) ? JS_NewArray(Context) : Found;
+}
+
+static JSValue
 NativeBox(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
 {
     static const char *const Boxes[] =
@@ -909,6 +923,7 @@ Open(JSRuntime **Runtime, const char *Library, size_t LibraryLength, const char 
     JS_SetPropertyStr(Context, Native, "waiting", JS_NewCFunction(Context, NativeWaiting, "waiting", 1));
     JS_SetPropertyStr(Context, Native, "measure", JS_NewCFunction(Context, NativeMeasure, "measure", 0));
     JS_SetPropertyStr(Context, Native, "layout", JS_NewCFunction(Context, NativeLayout, "layout", 0));
+    JS_SetPropertyStr(Context, Native, "texts", JS_NewCFunction(Context, NativeTexts, "texts", 1));
     JS_SetPropertyStr(Context, Native, "box", JS_NewCFunction(Context, NativeBox, "box", 1));
     JS_SetPropertyStr(Context, Native, "hostMethod", JS_NewCFunction(Context, NativeHostMethod, "hostMethod", 1));
     JS_SetPropertyStr(Context, Native, "deleteHook", JS_NewCFunction(Context, NativeDeleteHook, "deleteHook", 2));
@@ -3730,6 +3745,60 @@ TestInterfaceNames(const char *Library, size_t LibraryLength, const char *Bootst
 }
 
 static void
+TestRanges(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    /* The expected values are those of Chromium 159 */
+    static const char Page[] =
+        "<!DOCTYPE html><html><body><div id=l><a id=a><i id=i></i></a><b id=b></b><u id=n></u><s id=s></s></div><p id=t>one<em id=e>two</em>three</p><script>"
+        "var testBoxes = {}, testTexts = {}, $ = id => document.getElementById(id);"
+        "var idOf = id => __lntSerialize().split('\" id=\"' + id + '\"')[0].split('\"').pop();"
+        "var place = (id, x, y, w, h) => { testBoxes[idOf(id)] = [x, y, w, h, 0, 0, false, false, '', 16, '', true, [], w, h, 0, 0, 0, 0, 0, 0]; };"
+        "var l = $('l'), a = $('a'), i = $('i'), b = $('b'), n = $('n'), s = $('s'), t = $('t');"
+        "var show = f => { const r = document.createRange(); try { f(r); } catch (e) { return e.name; } const q = r.getBoundingClientRect();"
+        " return [q.x, q.y, q.width, q.height] + '/' + r.getClientRects().length + '/' + [r.startContainer, r.endContainer].map(c => c.id || c.nodeName)"
+        " + '/' + r.startOffset + ',' + r.endOffset + '/' + r.collapsed; };"
+        "</script></body></html>";
+    static const struct { const char *Code, *Expected; } Cases[] = {
+        { "show(r => 0)", "0,0,0,0/0/#document,#document/0,0/true" },
+        { "show(r => r.selectNodeContents(l))", "10,20,138,30/3/l,l/0,4/false" },
+        { "show(r => { r.selectNodeContents(l); r.setEndBefore(s); })", "10,20,120,30/2/l,l/0,3/false" },
+        { "show(r => r.selectNode(b))", "80,30,50,20/1/l,l/1,2/false" },
+        { "show(r => { r.selectNodeContents(l); r.setStartAfter(a); })", "80,20,68,30/2/l,l/1,4/false" },
+        { "show(r => { r.selectNodeContents(l); r.setEndBefore(a); })", "0,0,0,0/0/l,l/0,0/true" },
+        { "show(r => { r.selectNodeContents(l); r.setStartBefore(b); r.setEndAfter(b); })", "80,30,50,20/1/l,l/1,2/false" },
+        { "show(r => { r.selectNodeContents(b); r.setStartBefore(s); })", "0,0,0,0/0/l,l/3,3/true" },
+        { "show(r => { r.selectNodeContents(s); r.setEndBefore(b); })", "0,0,0,0/0/l,l/1,1/true" },
+        { "show(r => r.selectNode(n))", "0,0,0,0/0/l,l/2,3/false" },
+        { "show(r => { r.setStartBefore(i); r.setEndAfter(b); })", "15,25,115,25/2/a,l/0,2/false" },
+        { "show(r => r.selectNodeContents(t))", "0,100,110,20/3/t,t/0,3/false" },
+        { "show(r => { r.selectNodeContents(t); r.setEndBefore(t.lastChild); })", "0,100,60,20/2/t,t/0,2/false" },
+        { "show(r => r.selectNode(t.lastChild))", "60,100,50,20/1/t,t/2,3/false" },
+        { "show(r => r.selectNodeContents(t.firstChild))", "0,100,30,20/1/#text,#text/0,3/false" },
+        { "show(r => r.selectNode(document.createElement('p')))", "InvalidNodeTypeError" },
+        { "(() => { const r = document.createRange(); r.selectNode(b); const c = r.cloneRange(); r.selectNode(s);"
+          " return [c.getBoundingClientRect().x, r.getBoundingClientRect().x, c.getBoundingClientRect() instanceof DOMRect].join(); })()", "80,140,true" },
+        { "(() => { const r = document.createRange(); r.selectNode(b); const f = r.createContextualFragment('<p>x</p>y');"
+          " return [f.childNodes.length, r.startContainer.id, r.startOffset].join(); })()", "2,l,1" },
+        { "(() => { const r = document.createRange(); r.selectNode(n); r.deleteContents(); return l.innerHTML.includes('<u'); })()", "false" },
+    };
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char *Value;
+    size_t Index;
+
+    LoadPage(Runtime, Context, Page, "http://test/", true);
+    Run(Context, "place('l', 10, 20, 200, 40); place('a', 10, 20, 60, 30); place('i', 15, 25, 90, 10); place('b', 80, 30, 50, 20); place('s', 140, 20, 8, 16);"
+                 "place('t', 0, 100, 640, 20); place('e', 30, 100, 30, 20); testTexts[idOf('t')] = [['', 0, 100, 30, 20], [idOf('e'), 60, 100, 50, 20]];");
+    for (Index = 0; Index < sizeof(Cases) / sizeof(Cases[0]); Index++)
+    {
+        Value = Query(Context, Cases[Index].Code);
+        CHECK(strcmp(Value, Cases[Index].Expected) == 0, "%s gave %s", Cases[Index].Code, Value);
+        free(Value);
+    }
+    Close(Runtime, Context);
+}
+
+static void
 TestDocumentMembers(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
     static const char Page[] =
@@ -4258,6 +4327,7 @@ main(int argc, char **argv)
     TestPageSelectors(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestElementProperties(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestInterfaceNames(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestRanges(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestDocumentMembers(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestBinaryBodies(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestStreams(Library, LibraryLength, Bootstrap, BootstrapLength);

@@ -263,6 +263,7 @@ AddBoxes(const litehtml::element::ptr &Element, bool InFixed, const ScrollAreas 
             Box.BorderTop = Border.top;
             if (Element->css().get_display() == litehtml::display_inline)
                 Box.Lines = LineBoxes(Element);
+            Box.Texts = TextBoxes(Element);
             if (!Box.Lines.empty())
             {
                 double Right = Box.Lines[0].right(), Bottom = Box.Lines[0].bottom();

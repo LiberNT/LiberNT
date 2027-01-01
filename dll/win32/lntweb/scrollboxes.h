@@ -28,6 +28,13 @@
 namespace lntweb
 {
 
+struct TextBox
+{
+    /* the data-lntid of the last element before the text, empty for a text at the start */
+    std::string After;
+    litehtml::position Box;
+};
+
 struct PagePoint
 {
     litehtml::pixel_t X, Y, ClientX, ClientY;
