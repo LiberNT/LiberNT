@@ -1106,6 +1106,9 @@ FreeFontSupport(VOID)
     PFONTSUBST_ENTRY pSubstEntry;
     PFONT_ENTRY pFontEntry;
 
+    if (g_FreeTypeLock == NULL)
+        return;
+
     IntLockFreeType();
 
     // Free font cache list
