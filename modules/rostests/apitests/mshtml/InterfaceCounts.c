@@ -35,7 +35,6 @@ static IHTMLDocument2 *LoadPage(const char *Html)
     LARGE_INTEGER Zero = {{0}};
     BSTR State;
     MSG Message;
-    DWORD Start = GetTickCount();
     BOOL Complete = FALSE;
 
     if (FAILED(CoCreateInstance(&CLSID_HTMLDocument, NULL, CLSCTX_INPROC_SERVER, &IID_IHTMLDocument2, (VOID **)&Document)))
@@ -46,15 +45,15 @@ static IHTMLDocument2 *LoadPage(const char *Html)
         IStream_Write(Stream, Html, (ULONG)strlen(Html), NULL);
         IStream_Seek(Stream, Zero, STREAM_SEEK_SET, NULL);
         IPersistStreamInit_Load(Persist, Stream);
-        while (!Complete && GetTickCount() - Start < 20000)
+        for (;;)
         {
-            while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
-                DispatchMessageW(&Message);
             State = NULL;
             if (SUCCEEDED(IHTMLDocument2_get_readyState(Document, &State)) && State)
                 Complete = !wcscmp(State, L"complete");
             SysFreeString(State);
-            Sleep(5);
+            if (Complete || GetMessageW(&Message, NULL, 0, 0) <= 0)
+                break;
+            DispatchMessageW(&Message);
         }
         IStream_Release(Stream);
     }
