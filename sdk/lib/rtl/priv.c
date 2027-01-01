@@ -198,17 +198,15 @@ NTAPI
 RtlReleasePrivilege(
     _In_ PVOID ReturnedState)
 {
-    PRTLP_PRIVILEGE_STATE State = ReturnedState;
-    NTSTATUS Status;
+    PRTLP_PRIVILEGE_STATE Acquired = ReturnedState;
+    NTSTATUS Status = STATUS_SUCCESS;
 
     PAGED_CODE_RTL();
-    if (State->Flags & RTLP_RESTORE_PRIVILEGES)
-    {
-        Status = ZwAdjustPrivilegesToken(State->Token, FALSE, State->OldPrivileges, 0, NULL, NULL);
-        if (!NT_SUCCESS(Status))
-            RtlRaiseStatus(Status);
-    }
-    RtlpFreePrivilegeState(State);
+    if (Acquired->Flags & RTLP_RESTORE_PRIVILEGES)
+        Status = ZwAdjustPrivilegesToken(Acquired->Token, FALSE, Acquired->OldPrivileges, 0, NULL, NULL);
+    if (!NT_SUCCESS(Status))
+        RtlRaiseStatus(Status);
+    RtlpFreePrivilegeState(Acquired);
 }
 
 NTSTATUS

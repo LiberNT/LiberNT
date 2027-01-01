@@ -803,25 +803,21 @@ RtlpApplyLengthFunction(
     _Inout_ PVOID StringOrStringBuffer,
     _In_ NTSTATUS (NTAPI *LengthFunction)(ULONG, PUNICODE_STRING, PULONG))
 {
+    const BOOLEAN Terminate = Type == sizeof(RTL_UNICODE_STRING_BUFFER);
     PUNICODE_STRING String = StringOrStringBuffer;
-    ULONG Length = 0;
-    NTSTATUS Status;
+    ULONG Characters = 0;
+    NTSTATUS Status = STATUS_INVALID_PARAMETER;
 
-    if (Flags || !String || !LengthFunction ||
-        (Type != sizeof(UNICODE_STRING) && Type != sizeof(RTL_UNICODE_STRING_BUFFER)))
-    {
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    Status = LengthFunction(0, String, &Length);
+    if (!Flags && String && LengthFunction && (Terminate || Type == sizeof(*String)))
+        Status = LengthFunction(0, String, &Characters);
+    if (NT_SUCCESS(Status) && Characters > UNICODE_STRING_MAX_CHARS)
+        Status = STATUS_NAME_TOO_LONG;
     if (!NT_SUCCESS(Status))
         return Status;
-    if (Length > UNICODE_STRING_MAX_CHARS)
-        return STATUS_NAME_TOO_LONG;
 
-    String->Length = (USHORT)(Length * sizeof(WCHAR));
-    if (Type == sizeof(RTL_UNICODE_STRING_BUFFER))
-        String->Buffer[Length] = UNICODE_NULL;
+    if (Terminate)
+        String->Buffer[Characters] = UNICODE_NULL;
+    String->Length = (USHORT)(Characters * sizeof(WCHAR));
     return STATUS_SUCCESS;
 }
 

@@ -200,11 +200,10 @@ PVOID
 NTAPI
 RtlInsertElementGenericTable(PRTL_GENERIC_TABLE Table, PVOID Buffer, CLONG Size, PBOOLEAN Created)
 {
-    PVOID Location;
-    TABLE_SEARCH_RESULT Result;
+    PVOID Place;
+    TABLE_SEARCH_RESULT Found = RtlpFindGenericTableNodeOrParent(Table, Buffer, &Place);
 
-    Result = RtlpFindGenericTableNodeOrParent(Table, Buffer, &Location);
-    return RtlInsertElementGenericTableFull(Table, Buffer, Size, Created, Location, Result);
+    return RtlInsertElementGenericTableFull(Table, Buffer, Size, Created, Place, Found);
 }
 
 BOOLEAN

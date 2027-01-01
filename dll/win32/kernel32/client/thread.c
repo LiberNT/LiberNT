@@ -219,20 +219,12 @@ DECLSPEC_HOTPATCH
 GetThreadPriority(HANDLE hThread)
 {
     THREAD_BASIC_INFORMATION Information;
-    NTSTATUS Status;
 
-    Status = NtQueryInformationThread(hThread, ThreadBasicInformation, &Information, sizeof(Information), NULL);
-    if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
+    if (!BasepStatusResult(NtQueryInformationThread(hThread, ThreadBasicInformation, &Information, sizeof(Information), NULL)))
         return THREAD_PRIORITY_ERROR_RETURN;
-    }
 
-    if (Information.BasePriority == THREAD_BASE_PRIORITY_LOWRT + 1)
-        return THREAD_PRIORITY_TIME_CRITICAL;
-    if (Information.BasePriority == THREAD_BASE_PRIORITY_IDLE - 1)
-        return THREAD_PRIORITY_IDLE;
-    return Information.BasePriority;
+    /* Saturated priorities are kept one step outside the range of the relative ones */
+    return max(THREAD_PRIORITY_IDLE, min(THREAD_PRIORITY_TIME_CRITICAL, Information.BasePriority));
 }
 
 /* What a thread had before it went into the background, kept in TEB.SavedPriorityState */

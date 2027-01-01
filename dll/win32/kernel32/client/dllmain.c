@@ -51,8 +51,12 @@ BaseCreateThreadPoolThread(
     _In_ PVOID Parameter,
     _Out_ PHANDLE ThreadHandle)
 {
-    *ThreadHandle = CreateRemoteThread(NtCurrentProcess(), NULL, 0, Function, Parameter, CREATE_SUSPENDED, NULL);
-    return *ThreadHandle ? STATUS_SUCCESS : NtCurrentTeb()->LastStatusValue;
+    HANDLE Worker = CreateThread(NULL, 0, Function, Parameter, CREATE_SUSPENDED, NULL);
+
+    *ThreadHandle = Worker;
+    if (Worker)
+        return STATUS_SUCCESS;
+    return NtCurrentTeb()->LastStatusValue;
 }
 
 static

@@ -190,14 +190,14 @@ RtlRunOnceExecuteOnce(
     _Outptr_opt_result_maybenull_ PVOID *Context)
 {
     NTSTATUS Status = RtlRunOnceBeginInitialize(RunOnce, 0, Context);
+    BOOLEAN Initialized;
 
-    if (Status != STATUS_PENDING)
-        return Status;
-
-    if (!RtlpCallRunOnceInitFn(InitFn, RunOnce, Parameter, Context))
+    if (Status == STATUS_PENDING)
     {
-        RtlRunOnceComplete(RunOnce, RTL_RUN_ONCE_INIT_FAILED, NULL);
-        return STATUS_UNSUCCESSFUL;
+        Initialized = RtlpCallRunOnceInitFn(InitFn, RunOnce, Parameter, Context) != 0;
+        Status = RtlRunOnceComplete(RunOnce, Initialized ? 0 : RTL_RUN_ONCE_INIT_FAILED, Initialized && Context ? *Context : NULL);
+        if (!Initialized)
+            Status = STATUS_UNSUCCESSFUL;
     }
-    return RtlRunOnceComplete(RunOnce, 0, Context ? *Context : NULL);
+    return Status;
 }

@@ -172,21 +172,13 @@ BOOL
 WINAPI
 SetFileCompletionNotificationModes(HANDLE File, UCHAR Modes)
 {
-    FILE_IO_COMPLETION_NOTIFICATION_INFORMATION Settings;
-    IO_STATUS_BLOCK Result;
-    NTSTATUS Status;
+    FILE_IO_COMPLETION_NOTIFICATION_INFORMATION Settings = { .Flags = Modes };
+    IO_STATUS_BLOCK Io;
 
-    if (!Modes)
-        return TRUE;
     if (Modes & ~(FILE_SKIP_COMPLETION_PORT_ON_SUCCESS | FILE_SKIP_SET_EVENT_ON_HANDLE))
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-
-    Settings.Flags = Modes;
-    Status = NtSetInformationFile(File, &Result, &Settings, sizeof(Settings), FileIoCompletionNotificationInformation);
-    return BasepStatusResult(Status);
+        return BasepFailure(ERROR_INVALID_PARAMETER);
+    return !Modes || BasepStatusResult(NtSetInformationFile(File, &Io, &Settings, sizeof(Settings),
+                                                            FileIoCompletionNotificationInformation));
 }
 
 BOOL
