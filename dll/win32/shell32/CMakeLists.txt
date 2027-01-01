@@ -32,7 +32,7 @@ list(APPEND SOURCE
     dialogs/filetypes.cpp
     dialogs/folder_options.cpp
     dialogs/item_prop.cpp
-    dialogs/linkprop.cpp
+    dialogs/linkpage.cpp
     dialogs/general.cpp
     dialogs/recycler_prop.cpp
     dialogs/view.cpp
@@ -56,7 +56,16 @@ list(APPEND SOURCE
     droptargets/CFSDropTarget.cpp
     droptargets/CRecyclerDropTarget.cpp
     prop.cpp
-    shlexec.cpp
+    execute/arguments.cpp
+    execute/association.cpp
+    execute/commandline.cpp
+    execute/dde.cpp
+    execute/execute.cpp
+    execute/exports.cpp
+    execute/link.cpp
+    execute/menuverbs.cpp
+    execute/process.cpp
+    execute/template.cpp
     shlfileop.cpp
     backgroundicons.cpp
     CDefView.cpp

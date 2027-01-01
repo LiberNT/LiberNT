@@ -51,7 +51,15 @@ list(APPEND SHELL_SOURCE
     CKnownFolderManager.cpp
     CQueryAssociations.cpp
     CShellItem.cpp
-    CShellLink.cpp
+    linkdrop.cpp
+    linkfields.cpp
+    linkfile.cpp
+    linkicon.cpp
+    linkmenu.cpp
+    linkproperties.cpp
+    linkresolve.cpp
+    linkstream.cpp
+    linktarget.cpp
     CStructuredQuery.cpp
     folders/CDesktopFolder.cpp
     folders/CDrivesFolder.cpp

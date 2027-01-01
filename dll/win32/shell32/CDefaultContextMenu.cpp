@@ -4,2329 +4,1679 @@
  * FILE:        dll/win32/shell32/shv_item_new.c
  * PURPOSE:     provides default context menu implementation
  * PROGRAMMERS: Johannes Anderwald (johannes.anderwald@reactos.org)
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "precomp.h"
-#include <compat_undoc.h>
 #include <menuglyphs.h>
 
-WINE_DEFAULT_DEBUG_CHANNEL(dmenu);
+#define OFFERS(Interface) COM_INTERFACE_ENTRY_IID(IID_##Interface, Interface)
 
-// FIXME: 260 is correct, but should this be part of the SDK or just MAX_PATH?
-#define MAX_VERB 260
+WINE_DEFAULT_DEBUG_CHANNEL(contextmenu);
 
-static HRESULT
-SHELL_GetRegCLSID(HKEY hKey, LPCWSTR SubKey, LPCWSTR Value, CLSID &clsid)
+#define VERB_CHARACTERS      260
+#define VERB_TEXT_CHARACTERS 80
+#define DEFAULT_IDS      0x1b
+#define RESERVED_IDS     5 /* The menu keeps the last numbers of its caller to itself */
+#define VIEW_COMMANDS    0x7000 /* A view numbers the commands of the default part from here on */
+#define COMMAND_LINKHERE (FCIDM_SHVIEW_INSERTLINK - VIEW_COMMANDS)
+
+struct DEFAULT_COMMAND
 {
-    WCHAR buf[42];
-    DWORD cb = sizeof(buf);
-    DWORD err = RegGetValueW(hKey, SubKey, Value, RRF_RT_REG_SZ, NULL, buf, &cb);
-    return !err ? CLSIDFromString(buf, &clsid) : HRESULT_FROM_WIN32(err);
-}
-
-static BOOL InsertMenuItemAt(HMENU hMenu, UINT Pos, UINT Flags)
-{
-    MENUITEMINFOW mii;
-    mii.cbSize = FIELD_OFFSET(MENUITEMINFOW, hbmpItem); // USER32 version agnostic
-    mii.fMask = MIIM_TYPE;
-    mii.fType = Flags;
-    return InsertMenuItemW(hMenu, Pos, TRUE, &mii);
-}
-
-static void DCMA_DestroyEntry(DCMENTRY &dcme)
-{
-    if (!dcme.pCM)
-        return;
-    IUnknown_SetSite(dcme.pCM, NULL);
-    dcme.pCM->Release();
-    dcme.pCM = NULL;
-}
-
-void DCMA_Destroy(HDCMA hDCMA)
-{
-    UINT i = 0;
-    for (DCMENTRY *p; (p = DCMA_GetEntry(hDCMA, i)) != NULL; ++i)
-        DCMA_DestroyEntry(*p);
-    DSA_Destroy(hDCMA);
-}
-
-UINT DCMA_InsertMenuItems(
-    _In_ HDCMA hDCMA,
-    _In_ HDCIA hDCIA,
-    _In_opt_ LPCITEMIDLIST pidlFolder,
-    _In_opt_ IDataObject *pDO,
-    _In_opt_ HKEY *pKeys,
-    _In_opt_ UINT nKeys,
-    _In_ QCMINFO *pQCMI,
-    _In_opt_ UINT fCmf,
-    _In_opt_ IUnknown *pUnkSite)
-{
-    UINT idCmdBase = pQCMI->idCmdFirst, idCmdFirst = idCmdBase;
-    UINT nOffset = 0;
-
-    // Insert in reverse order
-    for (int iCls = DCIA_GetCount(hDCIA) - 1; iCls >= 0; --iCls)
-    {
-        REFCLSID clsid = *DCIA_GetEntry(hDCIA, iCls);
-        if (fCmf & CMF_DEFAULTONLY)
-        {
-            WCHAR szKey[MAX_PATH];
-            wcscpy(szKey, L"CLSID\\");
-            StringFromGUID2(clsid, szKey + _countof(L"CLSID\\") - 1, CHARS_IN_GUID);
-            wcscpy(szKey + _countof(L"CLSID\\") - 1 + CHARS_IN_GUID - 1, L"\\shellex\\MayChangeDefaultMenu");
-            if (!RegKeyExists(HKEY_CLASSES_ROOT, szKey))
-                continue;
-        }
-
-        for (UINT iKey = 0; iKey < nKeys; ++iKey)
-        {
-            CComPtr<IShellExtInit> pInit;
-            HRESULT hr = SHExtCoCreateInstance(NULL, &clsid, NULL, IID_PPV_ARG(IShellExtInit, &pInit));
-            if (FAILED(hr))
-                break;
-            if (FAILED(hr = pInit->Initialize(pidlFolder, pDO, pKeys[iKey])))
-                continue;
-
-            IContextMenu *pCM;
-            if (FAILED(hr = pInit->QueryInterface(IID_PPV_ARG(IContextMenu, &pCM))))
-                break;
-            IUnknown_SetSite(pCM, pUnkSite);
-
-            hr = pCM->QueryContextMenu(pQCMI->hmenu, pQCMI->indexMenu + nOffset, idCmdFirst, pQCMI->idCmdLast, fCmf);
-            const UINT nCount = HRESULT_CODE(hr);
-            const UINT idThisFirst = idCmdFirst - idCmdBase;
-            DCMENTRY dcme = { pCM, idThisFirst, idThisFirst + nCount - 1 };
-            if (hr > 0)
-            {
-                idCmdFirst += nCount;
-                if (DSA_AppendItem(hDCMA, &dcme) >= 0)
-                {
-                    if (nOffset == 0 && GetMenuDefaultItem(pQCMI->hmenu, TRUE, 0) == 0)
-                        nOffset++; // Insert new items below the default
-                    break;
-                }
-            }
-            DCMA_DestroyEntry(dcme);
-        }
-    }
-    return idCmdFirst;
-}
-
-HRESULT DCMA_InvokeCommand(HDCMA hDCMA, CMINVOKECOMMANDINFO *pICI)
-{
-    HRESULT hr = S_FALSE;
-    for (UINT i = 0;; ++i)
-    {
-        DCMENTRY *p = DCMA_GetEntry(hDCMA, i);
-        if (!p)
-            return hr;
-
-        UINT id = LOWORD(pICI->lpVerb);
-        if (!IS_INTRESOURCE(pICI->lpVerb))
-        {
-            if (SUCCEEDED(hr = p->pCM->InvokeCommand(pICI)))
-                return hr;
-        }
-        else if (id >= p->idCmdFirst && id <= p->idCmdLast)
-        {
-            CMINVOKECOMMANDINFOEX ici;
-            CopyMemory(&ici, pICI, min(sizeof(ici), pICI->cbSize));
-            ici.cbSize = min(sizeof(ici), pICI->cbSize);
-            ici.lpVerb = MAKEINTRESOURCEA(id - p->idCmdFirst);
-            ici.lpVerbW = (PWSTR)ici.lpVerb;
-            return p->pCM->InvokeCommand((CMINVOKECOMMANDINFO*)&ici);
-        }
-    }
-}
-
-typedef struct _DynamicShellEntry_
-{
-    UINT iIdCmdFirst;
-    UINT NumIds;
-    CLSID ClassID;
-    CComPtr<IContextMenu> pCM;
-} DynamicShellEntry, *PDynamicShellEntry;
-
-typedef struct _StaticShellEntry_
-{
-    CStringW Verb;
-    HKEY hkClass;
-} StaticShellEntry, *PStaticShellEntry;
-
-#define DCM_FCIDM_SHVIEW_OFFSET 0x7000 // Offset from the menu ids in the menu resource to FCIDM_SHVIEW_*
-#define DCM_DFLT_ID_COUNT 0x40
-
-//
-// verbs for InvokeCommandInfo
-//
-static const struct _StaticInvokeCommandMap_
-{
-    LPCSTR szStringVerb;
-    WORD IntVerb;
-    SHORT DfmCmd;
-} g_StaticInvokeCmdMap[] =
-{
-    // Note: Verbs from the registry should not be listed here
-    { CMDSTR_NEWFOLDERA, FCIDM_SHVIEW_NEWFOLDER,  (SHORT)DFM_CMD_NEWFOLDER },
-    { "cut",             FCIDM_SHVIEW_CUT,        /* ? */ },
-    { "copy",            FCIDM_SHVIEW_COPY,       (SHORT)DFM_CMD_COPY },
-    { "paste",           FCIDM_SHVIEW_INSERT,     (SHORT)DFM_CMD_PASTE },
-    { "link",            FCIDM_SHVIEW_CREATELINK, (SHORT)DFM_CMD_LINK },
-    { "delete",          FCIDM_SHVIEW_DELETE,     (SHORT)DFM_CMD_DELETE },
-    { "properties",      FCIDM_SHVIEW_PROPERTIES, (SHORT)DFM_CMD_PROPERTIES },
-    { "rename",          FCIDM_SHVIEW_RENAME,     (SHORT)DFM_CMD_RENAME },
+    PCWSTR Verb;
+    PCSTR NarrowVerb;
+    UINT Id, FolderCommand;
+    SFGAOF Needs;
 };
+
+static const DEFAULT_COMMAND DefaultCommands[] =
+{
+    { L"cut", "cut", IDM_CUT, DFM_CMD_MOVE, SFGAO_CANMOVE },
+    { L"copy", "copy", IDM_COPY, DFM_CMD_COPY, SFGAO_CANCOPY },
+    { L"paste", "paste", IDM_INSERT, DFM_CMD_PASTE, SFGAO_FILESYSTEM },
+    { L"link", "link", IDM_CREATELINK, DFM_CMD_LINK, SFGAO_CANLINK },
+    { L"delete", "delete", IDM_DELETE, DFM_CMD_DELETE, SFGAO_CANDELETE },
+    { L"rename", "rename", IDM_RENAME, DFM_CMD_RENAME, SFGAO_CANRENAME },
+    { L"properties", "properties", IDM_PROPERTIES, DFM_CMD_PROPERTIES, SFGAO_HASPROPSHEET },
+};
+
+/* DFMICS of the documentation, which the headers do not have */
+struct FOLDER_INVOKE_INFO
+{
+    DWORD cbSize;
+    DWORD fMask;
+    LPARAM lParam;
+    UINT idCmdFirst;
+    UINT idDefMax;
+    LPCMINVOKECOMMANDINFO pici;
+    IUnknown *punkSite;
+};
+
+struct HANDLER_CLASS
+{
+    CLSID Class;
+    HKEY Key;
+};
+
+struct MENU_HANDLER
+{
+    CComPtr<IContextMenu> Menu;
+    UINT First, Count;
+};
+
+struct MENU_VERB
+{
+    CStringW Name;
+    HKEY Key;
+};
+
+/* The menu while it is made. Next is the first free offset, and Behind counts the items behind the place for late verbs */
+struct MENU_BUILD
+{
+    HMENU Menu;
+    UINT Index, First, Last, Flags, Next;
+    int Behind;
+};
+
+static const GUID ControlPanelStartupPage = { 0x5399e694, 0x6ce5, 0x4d6c, { 0x8f, 0xce, 0x1d, 0x88, 0x70, 0xfd, 0xcb, 0xa0 } };
 
 PCSTR MapFcidmCmdToVerb(_In_ UINT_PTR CmdId)
 {
-    for (SIZE_T i = 0; i < _countof(g_StaticInvokeCmdMap); ++i)
+    for (UINT i = 0; i < _countof(DefaultCommands); i++)
     {
-        if (g_StaticInvokeCmdMap[i].IntVerb == CmdId && CmdId)
-            return g_StaticInvokeCmdMap[i].szStringVerb;
+        if (DefaultCommands[i].Id + VIEW_COMMANDS == CmdId)
+            return DefaultCommands[i].NarrowVerb;
     }
     return NULL;
 }
 
 UINT MapVerbToDfmCmd(_In_ LPCSTR verba)
 {
-    for (UINT i = 0; i < _countof(g_StaticInvokeCmdMap); ++i)
+    for (UINT i = 0; i < _countof(DefaultCommands); i++)
     {
-        if (!lstrcmpiA(g_StaticInvokeCmdMap[i].szStringVerb, verba))
-            return (int)g_StaticInvokeCmdMap[i].DfmCmd;
+        if (!lstrcmpiA(DefaultCommands[i].NarrowVerb, verba))
+            return DefaultCommands[i].FolderCommand;
     }
     return 0;
 }
 
-static HRESULT
-MapVerbToCmdId(PVOID Verb, BOOL IsUnicode, IContextMenu *pCM, UINT idFirst, UINT idLast)
+static const DEFAULT_COMMAND *FindDefaultCommand(UINT Id)
 {
-    const UINT gcs = IsUnicode ? GCS_VERBW : GCS_VERBA;
-    for (UINT id = idFirst; id <= idLast; ++id)
+    for (UINT i = 0; i < _countof(DefaultCommands); i++)
     {
-        WCHAR buf[MAX_PATH];
-        *buf = UNICODE_NULL;
-        HRESULT hr = pCM->GetCommandString(id, gcs, NULL, (LPSTR)buf, _countof(buf));
-        if (FAILED(hr) || !*buf)
-            continue;
-        else if (IsUnicode && !_wcsicmp((LPWSTR)Verb, buf))
-            return id;
-        else if (!IsUnicode && !lstrcmpiA((LPSTR)Verb, (LPSTR)buf))
-            return id;
+        if (DefaultCommands[i].Id == Id)
+            return &DefaultCommands[i];
     }
-    return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+    return NULL;
 }
 
-static inline bool IsVerbListSeparator(WCHAR Ch)
-{
-    return Ch == L' ' || Ch == L','; // learn.microsoft.com/en-us/windows/win32/shell/context-menu-handlers
-}
-
-static int FindVerbInDefaultVerbList(LPCWSTR List, LPCWSTR Verb)
-{
-    for (UINT index = 0; *List; ++index)
-    {
-        while (IsVerbListSeparator(*List))
-            List++;
-        LPCWSTR Start = List;
-        while (*List && !IsVerbListSeparator(*List))
-            List++;
-        // "List > Start" to verify that the list item is non-empty to avoid the edge case where Verb is "" and the list contains ",,"
-        if (!_wcsnicmp(Verb, Start, List - Start) && List > Start)
-            return index;
-    }
-    return -1;
-}
-
+/* The words of the default value of a shell key, which blanks and commas separate */
 EXTERN_C HRESULT SHELL32_EnumDefaultVerbList(LPCWSTR List, UINT Index, LPWSTR Verb, SIZE_T cchMax)
 {
-    for (UINT i = 0; *List; ++i)
+    for (;;)
     {
-        while (IsVerbListSeparator(*List))
-            List++;
-        LPCWSTR Start = List;
-        while (*List && !IsVerbListSeparator(*List))
-            List++;
-        if (List > Start && i == Index)
-            return StringCchCopyNW(Verb, cchMax, Start, List - Start);
-    }
-    return HRESULT_FROM_WIN32(ERROR_NO_MORE_ITEMS);
-}
+        size_t Length;
 
-static HRESULT GetFriendlyVerb(_In_ PCWSTR pszVerb, _Out_ PWSTR pszBuf, _In_ SIZE_T cchMax)
-{
-    static const struct { PCWSTR pszVerb; WORD iResId; } map[] =
-    {
-        // { L"open", IDS_OPEN_VERB }, These two have already been handled
-        // { L"explore", IDS_EXPLORE_VERB },
-        { L"edit", IDS_EDIT_VERB },
-        { L"print", IDS_PRINT_VERB },
-        { L"runas", IDS_RUNAS_VERB },
-        { L"openas", IDS_OPEN_VERB },
-        { L"find", IDS_FIND_VERB },
-    };
-    for (SIZE_T i = 0; i < _countof(map); ++i)
-    {
-        if (!_wcsicmp(pszVerb, map[i].pszVerb) &&
-            LoadStringW(shell32_hInstance, map[i].iResId, pszBuf, cchMax))
-        {
-            return S_OK;
-        }
-    }
-
-    // Try to make a friendly verb based on the verb subkey
-    if (pszVerb[0] < 127 && !StrChrW(pszVerb, '&') && SUCCEEDED(StringCchCopyW(pszBuf + 1, --cchMax, pszVerb)))
-    {
-        *pszBuf = L'&';
-        return S_OK; // This can be changed to S_FALSE if the caller needs to know we faked it
-    }
-    return E_FAIL;
-}
-
-class CDefaultContextMenu :
-    public CComObjectRootEx<CComMultiThreadModelNoCS>,
-    public IContextMenu3,
-    public IShellExtInit,
-    public IObjectWithSite,
-    public IServiceProvider
-{
-    private:
-        CComPtr<IUnknown> m_site;
-        CComPtr<IShellFolder> m_psf;
-        CComPtr<IContextMenuCB> m_pmcb;
-        LPFNDFMCALLBACK m_pfnmcb;
-        UINT m_cidl;
-        PCUITEMID_CHILD_ARRAY m_apidl;
-        CComPtr<IDataObject> m_pDataObj;
-        HKEY m_aKeys[16]; // This limit is documented for both the old API and for DEFCONTEXTMENU
-        UINT m_cKeys;
-        PIDLIST_ABSOLUTE m_pidlFolder;
-        DWORD m_bGroupPolicyActive;
-        UINT m_iIdQCMFirst; /* The first id passed to us in QueryContextMenu */
-        CAtlList<DynamicShellEntry> m_DynamicEntries;
-        UINT m_iIdSHEFirst; /* first used id */
-        UINT m_iIdSHELast; /* last used id */
-        CAtlList<StaticShellEntry> m_StaticEntries;
-        CSimpleArray<HBITMAP> m_VerbBitmaps;
-        UINT m_iIdSCMFirst; /* first static used id */
-        UINT m_iIdSCMLast; /* last static used id */
-        UINT m_iIdCBFirst; /* first callback used id */
-        UINT m_iIdCBLast;  /* last callback used id */
-        UINT m_iIdDfltFirst; /* first default part id */
-        UINT m_iIdDfltLast; /* last default part id */
-        HWND m_hwnd; /* window passed to callback */
-        WCHAR m_DefVerbs[MAX_PATH];
-
-        HRESULT _DoCallback(UINT uMsg, WPARAM wParam, LPVOID lParam);
-        HRESULT _DoInvokeCommandCallback(LPCMINVOKECOMMANDINFOEX lpcmi, WPARAM CmdId);
-        void AddStaticEntry(const HKEY hkeyClass, const WCHAR *szVerb, UINT uFlags);
-        void AddStaticEntriesForKey(HKEY hKey, UINT uFlags);
-        void TryPickDefault(HMENU hMenu, UINT idCmdFirst, UINT DfltOffset, UINT uFlags);
-        BOOL IsShellExtensionAlreadyLoaded(REFCLSID clsid);
-        HRESULT LoadDynamicContextMenuHandler(HKEY hKey, REFCLSID clsid);
-        BOOL EnumerateDynamicContextHandlerForKey(HKEY hRootKey);
-        UINT AddShellExtensionsToMenu(HMENU hMenu, UINT* pIndexMenu, UINT idCmdFirst, UINT idCmdLast, UINT uFlags);
-        UINT AddStaticContextMenusToMenu(HMENU hMenu, UINT* IndexMenu, UINT iIdCmdFirst, UINT iIdCmdLast, UINT uFlags);
-        HRESULT DoPaste(LPCMINVOKECOMMANDINFOEX lpcmi, BOOL bLink);
-        HRESULT DoCreateLink(LPCMINVOKECOMMANDINFOEX lpcmi);
-        HRESULT DoDelete(LPCMINVOKECOMMANDINFOEX lpcmi);
-        HRESULT DoCopyOrCut(LPCMINVOKECOMMANDINFOEX lpcmi, BOOL bCopy);
-        HRESULT DoRename(LPCMINVOKECOMMANDINFOEX lpcmi);
-        HRESULT DoProperties(LPCMINVOKECOMMANDINFOEX lpcmi);
-        HRESULT DoUndo(LPCMINVOKECOMMANDINFOEX lpcmi);
-        HRESULT DoCreateNewFolder(LPCMINVOKECOMMANDINFOEX lpici);
-        HRESULT InvokeShellExt(LPCMINVOKECOMMANDINFOEX lpcmi);
-        HRESULT InvokeRegVerb(LPCMINVOKECOMMANDINFOEX lpcmi);
-        HRESULT GetSelectionItemArray(IShellItemArray **ppSIA);
-        HRESULT GetStaticCommandState(HKEY hkVerb, PCWSTR pszVerb, EXPCMDSTATE *pState);
-        DWORD BrowserFlagsFromVerb(LPCMINVOKECOMMANDINFOEX lpcmi, PStaticShellEntry pEntry);
-        HRESULT TryToBrowse(LPCMINVOKECOMMANDINFOEX lpcmi, LPCITEMIDLIST pidl, DWORD wFlags);
-        HRESULT InvokePidl(LPCMINVOKECOMMANDINFOEX lpcmi, LPCITEMIDLIST pidl, PStaticShellEntry pEntry);
-        PDynamicShellEntry GetDynamicEntry(UINT idCmd);
-        BOOL MapVerbToCmdId(PVOID Verb, PUINT idCmd, BOOL IsUnicode);
-
-        HRESULT GetNoAssocError()
-        {
-            return HResultFromWin32(ERROR_NO_ASSOCIATION);
-        }
-
-    public:
-        CDefaultContextMenu();
-        ~CDefaultContextMenu();
-        HRESULT WINAPI Initialize(const DEFCONTEXTMENU *pdcm, LPFNDFMCALLBACK lpfn);
-
-        STDMETHOD(Initialize)(PCIDLIST_ABSOLUTE pidlFolder, IDataObject *pdtobj, HKEY hkeyProgID) override;
-
-        // IContextMenu
-        STDMETHOD(QueryContextMenu)(HMENU hMenu, UINT indexMenu, UINT idCmdFirst, UINT idCmdLast, UINT uFlags) override;
-        STDMETHOD(InvokeCommand)(LPCMINVOKECOMMANDINFO lpcmi) override;
-        STDMETHOD(GetCommandString)(UINT_PTR idCommand, UINT uFlags, UINT *lpReserved, LPSTR lpszName, UINT uMaxNameLen) override;
-
-        // IContextMenu2
-        STDMETHOD(HandleMenuMsg)(UINT uMsg, WPARAM wParam, LPARAM lParam) override;
-
-        // IContextMenu3
-        STDMETHOD(HandleMenuMsg2)(UINT uMsg, WPARAM wParam, LPARAM lParam, LRESULT *plResult) override;
-
-        // IObjectWithSite
-        STDMETHOD(SetSite)(IUnknown *pUnkSite) override;
-        STDMETHOD(GetSite)(REFIID riid, void **ppvSite) override;
-
-        // IServiceProvider
-        STDMETHOD(QueryService)(REFGUID svc, REFIID riid, void**ppv) override
-        {
-            return IUnknown_QueryService(m_site, svc, riid, ppv);
-        }
-
-        BEGIN_COM_MAP(CDefaultContextMenu)
-        COM_INTERFACE_ENTRY_IID(IID_IContextMenu, IContextMenu)
-        COM_INTERFACE_ENTRY_IID(IID_IContextMenu2, IContextMenu2)
-        COM_INTERFACE_ENTRY_IID(IID_IContextMenu3, IContextMenu3)
-        COM_INTERFACE_ENTRY_IID(IID_IShellExtInit, IShellExtInit)
-        COM_INTERFACE_ENTRY_IID(IID_IObjectWithSite, IObjectWithSite)
-        COM_INTERFACE_ENTRY_IID(IID_IServiceProvider, IServiceProvider)
-        END_COM_MAP()
-};
-
-CDefaultContextMenu::CDefaultContextMenu() :
-    m_psf(NULL),
-    m_pmcb(NULL),
-    m_pfnmcb(NULL),
-    m_cidl(0),
-    m_apidl(NULL),
-    m_pDataObj(NULL),
-    m_cKeys(0),
-    m_pidlFolder(NULL),
-    m_bGroupPolicyActive(0),
-    m_iIdQCMFirst(0),
-    m_iIdSHEFirst(0),
-    m_iIdSHELast(0),
-    m_iIdSCMFirst(0),
-    m_iIdSCMLast(0),
-    m_iIdCBFirst(0),
-    m_iIdCBLast(0),
-    m_iIdDfltFirst(0),
-    m_iIdDfltLast(0),
-    m_hwnd(NULL)
-{
-    *m_DefVerbs = UNICODE_NULL;
-}
-
-CDefaultContextMenu::~CDefaultContextMenu()
-{
-    for (POSITION it = m_DynamicEntries.GetHeadPosition(); it != NULL;)
-    {
-        const DynamicShellEntry& info = m_DynamicEntries.GetNext(it);
-        IUnknown_SetSite(info.pCM.p, NULL);
-    }
-    m_DynamicEntries.RemoveAll();
-    m_StaticEntries.RemoveAll();
-    for (int i = 0; i < m_VerbBitmaps.GetSize(); i++)
-        DeleteObject(m_VerbBitmaps[i]);
-
-    for (UINT i = 0; i < m_cKeys; i++)
-        RegCloseKey(m_aKeys[i]);
-
-    if (m_pidlFolder)
-        CoTaskMemFree(m_pidlFolder);
-    _ILFreeaPidl(const_cast<PITEMID_CHILD *>(m_apidl), m_cidl);
-}
-
-HRESULT WINAPI CDefaultContextMenu::Initialize(const DEFCONTEXTMENU *pdcm, LPFNDFMCALLBACK lpfn)
-{
-    TRACE("cidl %u\n", pdcm->cidl);
-
-    HRESULT hr = S_OK;
-
-    m_cidl = pdcm->cidl;
-    m_apidl = const_cast<PCUITEMID_CHILD_ARRAY>(_ILCopyaPidl(pdcm->apidl, m_cidl));
-    if (m_cidl && !m_apidl)
-        return E_OUTOFMEMORY;
-    m_psf = pdcm->psf;
-    m_pmcb = pdcm->pcmcb;
-    m_pfnmcb = lpfn;
-    m_hwnd = pdcm->hwnd;
-
-    for (UINT i = 0; i < pdcm->cKeys; ++i)
-    {
-        if (i >= _countof(m_aKeys))
-            hr = E_INVALIDARG;
-        else if ((m_aKeys[i] = SHRegDuplicateHKey(pdcm->aKeys[i])) != NULL)
-            m_cKeys++;
-        else
-            hr = E_OUTOFMEMORY;
-    }
-
-    m_psf->GetUIObjectOf(pdcm->hwnd, m_cidl, m_apidl, IID_NULL_PPV_ARG(IDataObject, &m_pDataObj));
-
-    if (pdcm->pidlFolder)
-    {
-        m_pidlFolder = ILClone(pdcm->pidlFolder);
-    }
-    else
-    {
-        CComPtr<IPersistFolder2> pf = NULL;
-        if (SUCCEEDED(m_psf->QueryInterface(IID_PPV_ARG(IPersistFolder2, &pf))))
-        {
-            if (FAILED(pf->GetCurFolder(&m_pidlFolder)))
-                ERR("GetCurFolder failed\n");
-        }
-        TRACE("pidlFolder %p\n", m_pidlFolder);
-    }
-
-    return hr;
-}
-
-STDMETHODIMP CDefaultContextMenu::Initialize(PCIDLIST_ABSOLUTE pidlFolder, IDataObject *pdtobj, HKEY hkeyProgID)
-{
-    if (pidlFolder)
-    {
-        PIDLIST_ABSOLUTE pidl = ILClone(pidlFolder);
-        if (!pidl)
-            return E_OUTOFMEMORY;
-        if (m_pidlFolder)
-            CoTaskMemFree(m_pidlFolder);
-        m_pidlFolder = pidl;
-    }
-
-    if (pdtobj)
-        m_pDataObj = pdtobj;
-
-    if (hkeyProgID)
-    {
-        if (m_cKeys >= _countof(m_aKeys))
-            return E_INVALIDARG;
-        m_aKeys[m_cKeys] = SHRegDuplicateHKey(hkeyProgID);
-        if (!m_aKeys[m_cKeys])
-            return E_OUTOFMEMORY;
-        m_cKeys++;
-    }
-
-    return S_OK;
-}
-
-HRESULT CDefaultContextMenu::_DoCallback(UINT uMsg, WPARAM wParam, LPVOID lParam)
-{
-    if (m_pmcb)
-    {
-        return m_pmcb->CallBack(m_psf, m_hwnd, m_pDataObj, uMsg, wParam, (LPARAM)lParam);
-    }
-    else if(m_pfnmcb)
-    {
-        return m_pfnmcb(m_psf, m_hwnd, m_pDataObj, uMsg, wParam, (LPARAM)lParam);
-    }
-
-    return E_FAIL;
-}
-
-void CDefaultContextMenu::AddStaticEntry(const HKEY hkeyClass, const WCHAR *szVerb, UINT uFlags)
-{
-    POSITION it = m_StaticEntries.GetHeadPosition();
-    while (it != NULL)
-    {
-        const StaticShellEntry& info = m_StaticEntries.GetNext(it);
-        if (info.Verb.CompareNoCase(szVerb) == 0)
-        {
-            /* entry already exists */
-            return;
-        }
-    }
-
-    TRACE("adding verb %s\n", debugstr_w(szVerb));
-
-    if (!_wcsicmp(szVerb, L"open") && !(uFlags & CMF_NODEFAULT))
-    {
-        /* open verb is always inserted in front */
-        m_StaticEntries.AddHead({ szVerb, hkeyClass });
-    }
-    else
-    {
-        m_StaticEntries.AddTail({ szVerb, hkeyClass });
+        List += wcsspn(List, L" ,");
+        Length = wcscspn(List, L" ,");
+        if (!Length)
+            return HRESULT_FROM_WIN32(ERROR_NO_MORE_ITEMS);
+        if (!Index--)
+            return StringCchCopyNW(Verb, cchMax, List, Length);
+        List += Length;
     }
 }
 
-void CDefaultContextMenu::AddStaticEntriesForKey(HKEY hKey, UINT uFlags)
+static HRESULT ReadClassId(HKEY Key, PCWSTR SubKey, PCWSTR Value, CLSID &Class)
 {
-    WCHAR wszName[VERBKEY_CCHMAX];
-    DWORD cchName, dwIndex = 0;
-    HKEY hShellKey;
+    WCHAR Text[CHARS_IN_GUID + 3];
+    DWORD Size = sizeof(Text);
+    LSTATUS Error = RegGetValueW(Key, SubKey, Value, RRF_RT_REG_SZ, NULL, Text, &Size);
 
-    LRESULT lres = RegOpenKeyExW(hKey, L"shell", 0, KEY_READ, &hShellKey);
-    if (lres != STATUS_SUCCESS)
-        return;
-
-    if (!*m_DefVerbs)
-    {
-        DWORD cb = sizeof(m_DefVerbs);
-        RegGetValueW(hShellKey, NULL, NULL, RRF_RT_REG_SZ, NULL, m_DefVerbs, &cb);
-    }
-
-    while(TRUE)
-    {
-        cchName = _countof(wszName);
-        if (RegEnumKeyExW(hShellKey, dwIndex++, wszName, &cchName, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
-            break;
-
-        AddStaticEntry(hKey, wszName, uFlags);
-    }
-
-    RegCloseKey(hShellKey);
+    return Error ? HRESULT_FROM_WIN32(Error) : CLSIDFromString(Text, &Class);
 }
 
-static
-BOOL
-HasClipboardData()
+/* A menu that is only asked for its default item leaves out the handlers that do not say that they can change it */
+static BOOL CanChangeDefault(REFCLSID Class)
 {
-    BOOL bRet = FALSE;
-    CComPtr<IDataObject> pDataObj;
+    static const WCHAR Prefix[] = L"CLSID\\", Suffix[] = L"\\shellex\\MayChangeDefaultMenu";
+    WCHAR Path[_countof(Prefix) + CHARS_IN_GUID + _countof(Suffix)], Text[CHARS_IN_GUID];
 
-    if (SUCCEEDED(OleGetClipboard(&pDataObj)))
-    {
-        FORMATETC formatetc;
-
-        TRACE("pDataObj=%p\n", pDataObj.p);
-
-        /* Set the FORMATETC structure*/
-        InitFormatEtc(formatetc, RegisterClipboardFormatW(CFSTR_SHELLIDLIST), TYMED_HGLOBAL);
-        bRet = SUCCEEDED(pDataObj->QueryGetData(&formatetc));
-    }
-
-    return bRet;
+    StringFromGUID2(Class, Text, _countof(Text));
+    return SUCCEEDED(StringCchPrintfW(Path, _countof(Path), L"%s%s%s", Prefix, Text, Suffix)) && RegKeyExists(HKEY_CLASSES_ROOT, Path);
 }
 
-BOOL
-CDefaultContextMenu::IsShellExtensionAlreadyLoaded(REFCLSID clsid)
+static BOOL HasDefaultItem(HMENU Menu)
 {
-    POSITION it = m_DynamicEntries.GetHeadPosition();
-    while (it != NULL)
+    return GetMenuDefaultItem(Menu, TRUE, 0) != (UINT)-1;
+}
+
+static void InsertSeparator(HMENU Menu, UINT Index)
+{
+    InsertMenuW(Menu, Index, MF_BYPOSITION | MF_SEPARATOR, 0, NULL);
+}
+
+static BOOL IsSeparator(HMENU Menu, int Index)
+{
+    MENUITEMINFOW Item = { sizeof(Item), MIIM_FTYPE };
+
+    return GetMenuItemInfoW(Menu, Index, TRUE, &Item) && (Item.fType & MFT_SEPARATOR);
+}
+
+static BOOL HasVerb(const CSimpleArray<CStringW> &Verbs, PCWSTR Verb)
+{
+    for (int i = 0; i < Verbs.GetSize(); i++)
     {
-        const DynamicShellEntry& info = m_DynamicEntries.GetNext(it);
-        if (info.ClassID == clsid)
+        if (!Verbs[i].CompareNoCase(Verb))
             return TRUE;
     }
-
     return FALSE;
 }
 
-HRESULT
-CDefaultContextMenu::LoadDynamicContextMenuHandler(HKEY hKey, REFCLSID clsid)
+/* The menus of the drop handlers */
+
+void DCMA_Destroy(HDCMA hDCMA)
 {
+    DCMENTRY *Entry;
+
+    for (int i = 0; (Entry = DCMA_GetEntry(hDCMA, i)) != NULL; i++)
+    {
+        IUnknown_SetSite(Entry->pCM, NULL);
+        Entry->pCM->Release();
+    }
+    DSA_Destroy(hDCMA);
+}
+
+/* The last class comes first, so that the first one gets the top of the menu */
+UINT DCMA_InsertMenuItems(_In_ HDCMA hDCMA, _In_ HDCIA hDCIA, _In_opt_ LPCITEMIDLIST pidlFolder, _In_opt_ IDataObject *pDO,
+                          _In_opt_ HKEY *pKeys, _In_opt_ UINT nKeys, _In_ QCMINFO *pQCMI, _In_opt_ UINT fCmf, _In_opt_ IUnknown *pUnkSite)
+{
+    UINT Next = pQCMI->idCmdFirst, Place = pQCMI->indexMenu;
+
+    for (int i = DCIA_GetCount(hDCIA) - 1; i >= 0; i--)
+    {
+        const CLSID &Class = *DCIA_GetEntry(hDCIA, i);
+        BOOL Added = FALSE;
+
+        if ((fCmf & CMF_DEFAULTONLY) && !CanChangeDefault(Class))
+            continue;
+        for (UINT Key = 0; Key < nKeys && !Added; Key++)
+        {
+            CComPtr<IContextMenu> Menu;
+            DCMENTRY Entry;
+            HRESULT hr;
+
+            if (FAILED(SHELL_InitializeExtension(Class, pidlFolder, pDO, pKeys[Key], IID_PPV_ARG(IContextMenu, &Menu))))
+                continue;
+            IUnknown_SetSite(Menu, pUnkSite);
+            hr = Menu->QueryContextMenu(pQCMI->hmenu, Place, Next, pQCMI->idCmdLast, fCmf);
+            if (SUCCEEDED(hr) && HRESULT_CODE(hr))
+            {
+                Entry.pCM = Menu;
+                Entry.idCmdFirst = Next - pQCMI->idCmdFirst;
+                Entry.idCmdLast = Entry.idCmdFirst + HRESULT_CODE(hr) - 1;
+                Next += HRESULT_CODE(hr);
+                Added = DSA_AppendItem(hDCMA, &Entry) >= 0;
+            }
+            if (Added)
+                Menu.Detach();
+            else
+                IUnknown_SetSite(Menu, NULL);
+        }
+        if (Added && Place == pQCMI->indexMenu && GetMenuDefaultItem(pQCMI->hmenu, TRUE, 0) == 0)
+            Place++;
+    }
+    return Next;
+}
+
+HRESULT DCMA_InvokeCommand(HDCMA List, CMINVOKECOMMANDINFO *Request)
+{
+    const UINT Id = LOWORD(Request->lpVerb);
+    CMINVOKECOMMANDINFOEX Info = {};
+    HRESULT hr = S_FALSE;
+    DCMENTRY *Entry;
+
+    for (int i = 0; (Entry = DCMA_GetEntry(List, i)) != NULL; i++)
+    {
+        if (!IS_INTRESOURCE(Request->lpVerb))
+        {
+            hr = Entry->pCM->InvokeCommand(Request);
+            if (SUCCEEDED(hr))
+                return hr;
+        }
+        else if (Id >= Entry->idCmdFirst && Id <= Entry->idCmdLast)
+        {
+            CopyMemory(&Info, Request, min(sizeof(Info), (size_t)Request->cbSize));
+            Info.cbSize = min(sizeof(Info), (size_t)Request->cbSize);
+            Info.lpVerb = MAKEINTRESOURCEA(Id - Entry->idCmdFirst);
+            Info.lpVerbW = MAKEINTRESOURCEW(Id - Entry->idCmdFirst);
+            return Entry->pCM->InvokeCommand((CMINVOKECOMMANDINFO *)&Info);
+        }
+    }
+    return hr;
+}
+
+/* An item of a folder menu: its text can be a string of this module, and some of these have a glyph */
+BOOL WINAPI _InsertMenuItemW(HMENU hMenu, UINT indexMenu, BOOL fByPosition, UINT wID, UINT fType, LPCWSTR dwTypeData, UINT fState)
+{
+    static const struct { WORD Text; PCWSTR Verb; } Glyphs[] =
+    {
+        { IDS_OPEN, L"open" }, { IDS_CREATELINK, L"link" }, { IDS_CUT, L"cut" }, { IDS_DELETE, L"delete" },
+        { IDS_PROPERTIES, L"properties" }, { IDS_RESTORE, L"undo" }, { IDS_FORMATDRIVE, L"format" },
+        { IDS_EJECT, L"eject" }, { IDS_DISCONNECT, L"disconnect" },
+    };
+    const BOOL FromModule = fType == MFT_STRING && IS_INTRESOURCE(dwTypeData);
+    MENUITEMINFOW Item = { sizeof(Item), MIIM_ID | MIIM_FTYPE };
+    WCHAR Text[100];
+
+    Item.fType = fType;
+    Item.wID = wID;
+    if (fType == MFT_STRING)
+    {
+        if (FromModule && !LoadStringW(shell32_hInstance, LOWORD(dwTypeData), Text, _countof(Text)))
+            return FALSE;
+        Item.fMask |= MIIM_STRING | MIIM_STATE;
+        Item.fState = fState;
+        Item.dwTypeData = FromModule ? Text : const_cast<PWSTR>(dwTypeData);
+    }
+    if (!InsertMenuItemW(hMenu, indexMenu, fByPosition, &Item))
+        return FALSE;
+    for (UINT i = 0; FromModule && i < _countof(Glyphs); i++)
+    {
+        if (Glyphs[i].Text == LOWORD(dwTypeData))
+            ShellFrame::SetMenuVerbGlyph(hMenu, wID, FALSE, Glyphs[i].Verb);
+    }
+    return TRUE;
+}
+
+static BOOL GetDesktopItemClass(PCIDLIST_ABSOLUTE Folder, UINT Count, PCUITEMID_CHILD_ARRAY Items, CLSID &Class)
+{
+    const PIDLDATA *Data;
+
+    if (!Folder || !_ILIsDesktop(Folder) || Count != 1 || !Items || !Items[0] || !_ILIsPidlSimple(Items[0]) ||
+        Items[0]->mkid.cb < FIELD_OFFSET(SHITEMID, abID) + FIELD_OFFSET(PIDLDATA, u.guid.guid) + sizeof(GUID))
+    {
+        return FALSE;
+    }
+    Data = _ILGetDataPointer(Items[0]);
+    if (!Data || (Data->type != PT_SHELLEXT && Data->type != PT_GUID && Data->type != PT_YAGUID))
+        return FALSE;
+    Class = Data->u.guid.guid;
+    return TRUE;
+}
+
+static BOOL IsBuiltInDesktopIcon(REFCLSID Class)
+{
+    return IsEqualCLSID(Class, CLSID_MyComputer) || IsEqualCLSID(Class, CLSID_NetworkPlaces) ||
+           IsEqualCLSID(Class, CLSID_UsersFilesFolder) || IsEqualCLSID(Class, CLSID_ControlPanel) ||
+           IsEqualCLSID(Class, ControlPanelStartupPage) || IsEqualCLSID(Class, CLSID_RecycleBin);
+}
+
+static HRESULT GetViewOfSite(IUnknown *Site, CComPtr<IShellView> &View)
+{
+    CComPtr<IShellBrowser> Browser;
     HRESULT hr;
-    TRACE("LoadDynamicContextMenuHandler entered with This %p hKey %p pclsid %s\n", this, hKey, wine_dbgstr_guid(&clsid));
 
-    if (IsShellExtensionAlreadyLoaded(clsid))
-        return S_OK;
-
-    CComPtr<IContextMenu> pcm;
-    hr = SHCoCreateInstance(NULL, &clsid, NULL, IID_PPV_ARG(IContextMenu, &pcm));
+    if (!Site)
+        return E_FAIL;
+    hr = IUnknown_QueryService(Site, SID_SFolderView, IID_PPV_ARG(IShellView, &View));
     if (FAILED(hr))
+        hr = IUnknown_QueryService(Site, SID_IShellBrowser, IID_PPV_ARG(IShellBrowser, &Browser));
+    if (SUCCEEDED(hr) && !View)
+        hr = Browser ? Browser->QueryActiveShellView(&View) : E_FAIL;
+    return SUCCEEDED(hr) && !View ? E_FAIL : hr;
+}
+
+/* The desktop has a view as well, but nothing there shows another folder */
+static BOOL IsInBrowserWindow(IUnknown *Site)
+{
+    FOLDERSETTINGS Settings;
+    CComPtr<IShellView> View;
+
+    if (!Site)
+        return FALSE;
+    Site->QueryInterface(IID_PPV_ARG(IShellView, &View));
+    if (!View)
+        GetViewOfSite(Site, View);
+    return !View || FAILED(View->GetCurrentInfo(&Settings)) || !(Settings.fFlags & FWF_DESKTOP);
+}
+
+static BOOL ClipboardHasItems()
+{
+    CComPtr<IDataObject> Data;
+    FORMATETC Format;
+
+    if (FAILED(OleGetClipboard(&Data)))
+        return FALSE;
+    InitFormatEtc(Format, RegisterClipboardFormatW(CFSTR_SHELLIDLIST), TYMED_HGLOBAL);
+    return SUCCEEDED(Data->QueryGetData(&Format));
+}
+
+static DWORD KeysOfInvoke(const CMINVOKECOMMANDINFOEX &Info)
+{
+    return (Info.fMask & CMIC_MASK_SHIFT_DOWN ? MK_SHIFT : 0) | (Info.fMask & CMIC_MASK_CONTROL_DOWN ? MK_CONTROL : 0);
+}
+
+/* The verbs of a shell key: the ones of its list first. The result is whether the first one can be the default */
+static BOOL CollectVerbs(HKEY Shell, UINT Flags, CSimpleArray<CStringW> &Verbs)
+{
+    WCHAR List[MAX_PATH] = L"", Name[VERBKEY_CCHMAX];
+    DWORD Size = sizeof(List);
+    HRESULT hr;
+    BOOL Own;
+
+    Own = !RegGetValueW(Shell, NULL, NULL, RRF_RT_REG_SZ, NULL, List, &Size) && *List;
+    if (!Own)
+        StringCchCopyW(List, _countof(List), Flags & CMF_EXPLORE ? L"Explore,open" : L"open");
+    for (UINT i = 0; hr = SHELL32_EnumDefaultVerbList(List, i, Name, _countof(Name)), hr != HRESULT_FROM_WIN32(ERROR_NO_MORE_ITEMS); i++)
     {
-        ERR("SHCoCreateInstance(IContextMenu) failed.clsid %s hr 0x%x\n", wine_dbgstr_guid(&clsid), hr);
-        return hr;
+        if (SUCCEEDED(hr) && RegKeyExists(Shell, Name))
+            Verbs.Add(Name);
+    }
+    const BOOL CanBeDefault = !Own || Verbs.GetSize();
+    /* A name that is too long ends the search */
+    for (UINT i = 0; Size = _countof(Name), !RegEnumKeyExW(Shell, i, Name, &Size, NULL, NULL, NULL, NULL); i++)
+    {
+        if (!HasVerb(Verbs, Name))
+            Verbs.Add(Name);
+    }
+    return CanBeDefault;
+}
+
+/* The name of the key or its value is a class id. CLSIDFromString would also take the name of a class, and "New" is one */
+static BOOL ReadHandlerClass(HKEY Handlers, PCWSTR Name, CLSID &Class)
+{
+    WCHAR Text[CHARS_IN_GUID + 3];
+    DWORD Size = sizeof(Text);
+
+    return SUCCEEDED(IIDFromString(Name, &Class)) ||
+           (!RegGetValueW(Handlers, Name, NULL, RRF_RT_REG_SZ, NULL, Text, &Size) && SUCCEEDED(IIDFromString(Text, &Class)));
+}
+
+static void CollectHandlers(HKEY Key, CSimpleArray<HANDLER_CLASS> &Classes)
+{
+    WCHAR Name[MAX_PATH];
+    CRegKey Handlers;
+    DWORD Size;
+
+    if (Handlers.Open(Key, L"shellex\\ContextMenuHandlers", KEY_READ))
+        return;
+    /* TODO: the policy that only allows approved extensions */
+    for (UINT i = 0; Size = _countof(Name), !RegEnumKeyExW(Handlers, i, Name, &Size, NULL, NULL, NULL, NULL); i++)
+    {
+        HANDLER_CLASS New = { {}, Key };
+        BOOL Known = FALSE;
+
+        if (!ReadHandlerClass(Handlers, Name, New.Class))
+            continue;
+        for (int j = 0; j < Classes.GetSize(); j++)
+            Known |= IsEqualCLSID(Classes[j].Class, New.Class);
+        if (!Known)
+            Classes.Add(New);
+    }
+}
+
+class CStandardContextMenu : public CComObjectRootEx<CComMultiThreadModelNoCS>, public IContextMenu3,
+    public IShellExtInit, public IObjectWithSite, public IServiceProvider
+{
+    CComPtr<IUnknown> m_Site;
+    CComPtr<IShellFolder> m_Folder;
+    CComPtr<IContextMenuCB> m_FolderObject;
+    LPFNDFMCALLBACK m_FolderFunction = NULL;
+    CComPtr<IDataObject> m_Data;
+    CComHeapPtr<ITEMIDLIST_ABSOLUTE> m_FolderList;
+    PITEMID_CHILD *m_Items = NULL;
+    UINT m_Count = 0, m_KeyCount = 0;
+    HKEY m_Keys[16];
+    HWND m_Window = NULL;
+
+    /* What the last menu holds: the offsets go default part, folder, handlers, verbs, top of the folder, end */
+    CSimpleArray<MENU_HANDLER> m_Handlers;
+    CSimpleArray<MENU_VERB> m_Verbs;
+    CSimpleArray<HBITMAP> m_Bitmaps;
+    UINT m_First = 0, m_DefaultEnd = 0, m_FolderEnd = 0, m_VerbFirst = 0, m_TopFirst = 0, m_End = 0;
+
+    void Forget();
+    HRESULT AskFolder(UINT Message, WPARAM wParam, LPARAM lParam);
+    BOOL HasFolderCallback() { return m_FolderObject || m_FolderFunction; }
+    IContextMenu *AsSite() { return static_cast<IContextMenu *>(this); }
+
+    void AddDefaultPart(MENU_BUILD &Build);
+    HRESULT LetFolderAdd(const MENU_BUILD &Build, UINT Message, UINT Index, UINT &End);
+    UINT AddHandlers(MENU_BUILD &Build);
+    void AddVerbs(MENU_BUILD &Build, UINT Top);
+    void AddVerbsOfKey(MENU_BUILD &Build, HKEY Key, UINT &Place);
+    BOOL IsHidden(HKEY Verb, PCWSTR Name, UINT Flags, EXPCMDSTATE &State);
+    BOOL GetVerbText(HKEY Verb, PCWSTR Name, PWSTR Text, UINT Count);
+    HRESULT GetHandledState(HKEY Verb, PCWSTR Name, EXPCMDSTATE &State);
+    void SetVerbPicture(HMENU Menu, UINT Id, HKEY Verb, PCWSTR Name);
+    void PickDefault(const MENU_BUILD &Build);
+    void RemoveDuplicates(const MENU_BUILD &Build, int Behind);
+    static void CleanSeparators(HMENU Menu, UINT Index, int Behind);
+
+    MENU_HANDLER *FindHandler(UINT Offset);
+    HRESULT RunName(CMINVOKECOMMANDINFOEX &Info, PWSTR Name);
+    HRESULT RunNumber(CMINVOKECOMMANDINFOEX &Info, UINT Offset);
+    HRESULT RunFolderCommand(CMINVOKECOMMANDINFOEX &Info, UINT Command);
+    HRESULT RunHandler(CMINVOKECOMMANDINFOEX &Info, MENU_HANDLER &Handler, UINT Command);
+    HRESULT RunDefaultCommand(CMINVOKECOMMANDINFOEX &Info, UINT Id);
+    HRESULT RunVerb(CMINVOKECOMMANDINFOEX &Info, const MENU_VERB &Entry);
+    HRESULT RunVerbObject(CMINVOKECOMMANDINFOEX &Info, const MENU_VERB &Entry, HKEY Verb, BOOL &Done);
+    HRESULT ExecuteVerb(const CMINVOKECOMMANDINFOEX &Info, const MENU_VERB &Entry, PCUITEMID_CHILD Item);
+    DWORD GetBrowseFlags(HKEY Verb);
+    HRESULT BrowseTo(PCUITEMID_CHILD Item, DWORD Flags);
+    HRESULT GetItemArray(CComPtr<IShellItemArray> &Array);
+
+    HRESULT CopyItems(BOOL Cut);
+    HRESULT PasteItems(const CMINVOKECOMMANDINFOEX &Info, BOOL Link);
+    HRESULT LinkItems(const CMINVOKECOMMANDINFOEX &Info);
+    HRESULT DeleteItems(const CMINVOKECOMMANDINFOEX &Info);
+    HRESULT RenameItem();
+    HRESULT CreateFolder(HWND Owner);
+
+public:
+    HRESULT Initialize(const DEFCONTEXTMENU *Definition, LPFNDFMCALLBACK Function);
+    virtual ~CStandardContextMenu();
+
+    STDMETHOD(Initialize)(PCIDLIST_ABSOLUTE pidlFolder, IDataObject *pdtobj, HKEY hkeyProgID) override;
+
+    STDMETHOD(QueryContextMenu)(HMENU Menu, UINT Index, UINT First, UINT Last, UINT Flags) override;
+    STDMETHOD(InvokeCommand)(CMINVOKECOMMANDINFO *Request) override;
+    STDMETHOD(GetCommandString)(UINT_PTR Command, UINT Kind, UINT *Reserved, LPSTR Text, UINT Count) override;
+    STDMETHOD(HandleMenuMsg)(UINT Message, WPARAM First, LPARAM Second) override;
+    STDMETHOD(HandleMenuMsg2)(UINT Message, WPARAM First, LPARAM Second, LRESULT *Result) override;
+
+    STDMETHOD(SetSite)(IUnknown *Site) override;
+    STDMETHOD(GetSite)(REFIID Interface, void **Object) override;
+
+    STDMETHOD(QueryService)(REFGUID Service, REFIID Interface, void **Object) override
+    {
+        return IUnknown_QueryService(m_Site, Service, Interface, Object);
     }
 
-    CComPtr<IShellExtInit> pExtInit;
-    hr = pcm->QueryInterface(IID_PPV_ARG(IShellExtInit, &pExtInit));
-    if (FAILED(hr))
+    BEGIN_COM_MAP(CStandardContextMenu)
+    OFFERS(IContextMenu)
+    OFFERS(IContextMenu2)
+    OFFERS(IContextMenu3)
+    OFFERS(IShellExtInit)
+    OFFERS(IObjectWithSite)
+    OFFERS(IServiceProvider)
+    END_COM_MAP()
+};
+
+CStandardContextMenu::~CStandardContextMenu(void)
+{
+    Forget();
+    for (int i = 0; i < m_Bitmaps.GetSize(); i++)
+        DeleteObject(m_Bitmaps[i]);
+    for (UINT i = 0; i < m_KeyCount; i++)
+        RegCloseKey(m_Keys[i]);
+    _ILFreeaPidl(m_Items, m_Count);
+}
+
+HRESULT CStandardContextMenu::Initialize(const DEFCONTEXTMENU *Definition, LPFNDFMCALLBACK Function)
+{
+    CComPtr<IPersistFolder2> Persist;
+
+    if (!Definition || !Definition->psf || Definition->cKeys > _countof(m_Keys))
+        return E_INVALIDARG;
+    /* TODO: take the keys of punkAssociationInfo when the caller gives none */
+    m_Items = _ILCopyaPidl(Definition->apidl, Definition->cidl);
+    if (Definition->cidl && !m_Items)
+        return E_OUTOFMEMORY;
+    m_Count = Definition->cidl;
+    m_Folder = Definition->psf;
+    m_FolderObject = Definition->pcmcb;
+    m_FolderFunction = Function;
+    m_Window = Definition->hwnd;
+    for (; m_KeyCount < Definition->cKeys; m_KeyCount++)
     {
-        ERR("IContextMenu->QueryInterface(IShellExtInit) failed.clsid %s hr 0x%x\n", wine_dbgstr_guid(&clsid), hr);
-        return hr;
+        m_Keys[m_KeyCount] = SHRegDuplicateHKey(Definition->aKeys[m_KeyCount]);
+        if (!m_Keys[m_KeyCount])
+            return E_OUTOFMEMORY;
     }
 
-    hr = pExtInit->Initialize(m_pDataObj ? NULL : m_pidlFolder, m_pDataObj, hKey);
-    if (FAILED(hr))
-    {
-        WARN("IShellExtInit::Initialize failed.clsid %s hr 0x%x\n", wine_dbgstr_guid(&clsid), hr);
-        return hr;
-    }
-
-    if (m_site)
-        IUnknown_SetSite(pcm, m_site);
-
-    m_DynamicEntries.AddTail({ 0, 0, clsid, pcm });
-
+    /* Without items the handlers get the folder, even if it has an object for none */
+    if (m_Count)
+        m_Folder->GetUIObjectOf(m_Window, m_Count, const_cast<PCUITEMID_CHILD_ARRAY>(m_Items), IID_NULL_PPV_ARG(IDataObject, &m_Data));
+    if (Definition->pidlFolder)
+        m_FolderList.Attach(ILClone(Definition->pidlFolder));
+    else if (SUCCEEDED(m_Folder->QueryInterface(IID_PPV_ARG(IPersistFolder2, &Persist))))
+        Persist->GetCurFolder(&m_FolderList);
     return S_OK;
 }
 
-BOOL
-CDefaultContextMenu::EnumerateDynamicContextHandlerForKey(HKEY hRootKey)
+STDMETHODIMP CStandardContextMenu::Initialize(PCIDLIST_ABSOLUTE pidlFolder, IDataObject *pdtobj, HKEY hkeyProgID)
 {
-    WCHAR wszName[MAX_PATH], wszBuf[MAX_PATH], *pwszClsid;
-    DWORD cchName;
+    if (hkeyProgID)
+    {
+        if (m_KeyCount >= _countof(m_Keys))
+            return E_INVALIDARG;
+        m_Keys[m_KeyCount] = SHRegDuplicateHKey(hkeyProgID);
+        if (!m_Keys[m_KeyCount])
+            return E_OUTOFMEMORY;
+        m_KeyCount++;
+    }
+    if (pidlFolder)
+    {
+        PIDLIST_ABSOLUTE List = ILClone(pidlFolder);
+
+        if (!List)
+            return E_OUTOFMEMORY;
+        m_FolderList.Free();
+        m_FolderList.Attach(List);
+    }
+    if (pdtobj)
+        m_Data = pdtobj;
+    return S_OK;
+}
+
+STDMETHODIMP CStandardContextMenu::SetSite(IUnknown *pUnkSite)
+{
+    m_Site = pUnkSite;
+    return S_OK;
+}
+
+STDMETHODIMP CStandardContextMenu::GetSite(REFIID riid, void **ppvSite)
+{
+    *ppvSite = NULL;
+    return m_Site ? m_Site->QueryInterface(riid, ppvSite) : E_FAIL;
+}
+
+void CStandardContextMenu::Forget()
+{
+    for (int i = 0; i < m_Handlers.GetSize(); i++)
+        IUnknown_SetSite(m_Handlers[i].Menu, NULL);
+    m_Handlers.RemoveAll();
+    m_Verbs.RemoveAll();
+    m_First = m_DefaultEnd = m_FolderEnd = m_VerbFirst = m_TopFirst = m_End = 0;
+}
+
+HRESULT CStandardContextMenu::AskFolder(UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    if (m_FolderObject)
+        return m_FolderObject->CallBack(m_Folder, m_Window, m_Data, Message, wParam, lParam);
+    return m_FolderFunction ? m_FolderFunction(m_Folder, m_Window, m_Data, Message, wParam, lParam) : E_NOTIMPL;
+}
+
+/* Making the menu: each part goes in front of the part before it, so that every one can use the place that the caller gave */
+
+STDMETHODIMP CStandardContextMenu::QueryContextMenu(HMENU hMenu, UINT indexMenu, UINT idCmdFirst, UINT idCmdLast, UINT uFlags)
+{
+    MENU_BUILD Build = { hMenu, indexMenu, idCmdFirst, idCmdLast - min(idCmdLast, RESERVED_IDS), uFlags };
+    const int Before = GetMenuItemCount(hMenu);
+    int Items, Behind;
+    UINT Flags = 0;
     HRESULT hr;
-    HKEY hKey;
 
-    if (RegOpenKeyExW(hRootKey, L"shellex\\ContextMenuHandlers", 0, KEY_READ, &hKey) != ERROR_SUCCESS)
+    if (Before < 0)
+        return E_INVALIDARG;
+    Build.Index = min(indexMenu, (UINT)Before);
+    Behind = Before - (int)Build.Index;
+    Forget();
+    m_First = idCmdFirst;
+    if (AskFolder(DFM_MODIFYQCMFLAGS, uFlags, (LPARAM)&Flags) == S_OK)
+        Build.Flags = Flags;
+
+    InsertSeparator(hMenu, Build.Index);
+    Build.Behind = Behind + 1;
+    if (m_Count && !(Build.Flags & CMF_VERBSONLY))
+        AddDefaultPart(Build);
+    InsertSeparator(hMenu, Build.Index);
+    m_DefaultEnd = m_FolderEnd = Build.Next;
+
+    Items = GetMenuItemCount(hMenu);
+    hr = LetFolderAdd(Build, DFM_MERGECONTEXTMENU, Build.Index, m_FolderEnd);
+    if (GetMenuItemCount(hMenu) != Items)
+        InsertSeparator(hMenu, Build.Index);
+    /* The verbs for the bottom go in front of the late items of the folder */
+    Items = GetMenuItemCount(hMenu);
+    LetFolderAdd(Build, DFM_MERGECONTEXTMENU_BOTTOM, Items - Build.Behind, m_FolderEnd);
+    if (GetMenuItemCount(hMenu) == Items)
+        InsertSeparator(hMenu, Items - Build.Behind);
+    Build.Behind += GetMenuItemCount(hMenu) - Items;
+    m_VerbFirst = Build.Next = m_FolderEnd;
+
+    if (!(Build.Flags & CMF_NOVERBS))
     {
-        TRACE("RegOpenKeyExW failed\n");
-        return FALSE;
+        const UINT Top = AddHandlers(Build);
+
+        m_VerbFirst = Build.Next;
+        if (hr != S_FALSE)
+            AddVerbs(Build, Top);
+    }
+    if (m_Count && !(Build.Flags & CMF_NODEFAULT) && !HasDefaultItem(hMenu))
+        PickDefault(Build);
+    m_TopFirst = m_End = Build.Next;
+    LetFolderAdd(Build, DFM_MERGECONTEXTMENU_TOP, Build.Index, m_End);
+    Build.Next = m_End;
+
+    RemoveDuplicates(Build, Behind);
+    CleanSeparators(hMenu, Build.Index, Behind);
+    if ((Build.Flags & CMF_DEFAULTONLY) && !HasDefaultItem(hMenu))
+        return HRESULT_FROM_WIN32(ERROR_NO_ASSOCIATION);
+    return MAKE_HRESULT(SEVERITY_SUCCESS, 0, m_End);
+}
+
+void CStandardContextMenu::AddDefaultPart(MENU_BUILD &Build)
+{
+    SFGAOF Attributes = 0;
+    HMENU Source, Items;
+    CLSID Class;
+
+    Build.Next = DEFAULT_IDS;
+    for (UINT i = 0; i < _countof(DefaultCommands); i++)
+        Attributes |= DefaultCommands[i].Needs;
+    if (FAILED(m_Folder->GetAttributesOf(m_Count, const_cast<PCUITEMID_CHILD_ARRAY>(m_Items), &Attributes)))
+        return;
+    if (!(Build.Flags & CMF_CANRENAME))
+        Attributes &= ~SFGAO_CANRENAME;
+    if ((Attributes & SFGAO_FILESYSTEM) && !(Build.Flags & CMF_DEFAULTONLY) && !ClipboardHasItems())
+        Attributes &= ~SFGAO_FILESYSTEM;
+    if (GetDesktopItemClass(m_FolderList, m_Count, const_cast<PCUITEMID_CHILD_ARRAY>(m_Items), Class) &&
+        (IsEqualCLSID(Class, CLSID_UsersFilesFolder) || IsEqualCLSID(Class, ControlPanelStartupPage)))
+    {
+        Attributes &= ~SFGAO_HASPROPSHEET;
     }
 
-    DWORD dwIndex = 0;
-    while (TRUE)
+    Source = LoadMenuW(shell32_hInstance, MAKEINTRESOURCEW(MENU_SHV_FILE));
+    Items = GetSubMenu(Source, 0);
+    for (int i = GetMenuItemCount(Items) - 1; i >= 0; i--)
     {
-        cchName = _countof(wszName);
-        if (RegEnumKeyExW(hKey, dwIndex++, wszName, &cchName, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
-            break;
+        MENUITEMINFOW Item = { sizeof(Item), MIIM_ID | MIIM_FTYPE | MIIM_STRING };
+        const DEFAULT_COMMAND *Command;
+        WCHAR Text[100];
 
-        /* Key name or key value is CLSID */
-        CLSID clsid;
-        hr = IIDFromString(wszName, &clsid);
-        if (hr == S_OK)
-            pwszClsid = wszName;
-        else
+        Item.dwTypeData = Text;
+        Item.cch = _countof(Text);
+        if (!GetMenuItemInfoW(Items, i, TRUE, &Item))
+            continue;
+        if (Item.fType & MFT_SEPARATOR)
         {
-            DWORD cchBuf = _countof(wszBuf);
-            if (RegGetValueW(hKey, wszName, NULL, RRF_RT_REG_SZ, NULL, wszBuf, &cchBuf) == ERROR_SUCCESS)
-                hr = IIDFromString(wszBuf, &clsid);
-            pwszClsid = wszBuf;
-        }
-
-        if (FAILED(hr))
-        {
-            ERR("CLSIDFromString failed for clsid %S hr 0x%x\n", pwszClsid, hr);
+            InsertSeparator(Build.Menu, Build.Index);
             continue;
         }
-
-        if (m_bGroupPolicyActive)
+        Command = FindDefaultCommand(Item.wID);
+        Item.wID += Build.First;
+        if (!Command || !(Attributes & Command->Needs) || Item.wID > Build.Last ||
+            !InsertMenuItemW(Build.Menu, Build.Index, TRUE, &Item))
         {
-            if (RegGetValueW(HKEY_LOCAL_MACHINE,
-                             L"Software\\Microsoft\\Windows\\CurrentVersion\\Shell Extensions\\Approved",
-                             pwszClsid,
-                             RRF_RT_REG_SZ,
-                             NULL,
-                             NULL,
-                             NULL) != ERROR_SUCCESS)
-            {
-                ERR("Shell extension %s not approved!\n", pwszClsid);
-                continue;
-            }
-        }
-
-        hr = LoadDynamicContextMenuHandler(hRootKey, clsid);
-        if (FAILED(hr))
-            WARN("Failed to get context menu entires from shell extension! clsid: %S\n", pwszClsid);
-    }
-
-    RegCloseKey(hKey);
-    return TRUE;
-}
-
-UINT
-CDefaultContextMenu::AddShellExtensionsToMenu(HMENU hMenu, UINT* pIndexMenu, UINT idCmdFirst, UINT idCmdLast, UINT uFlags)
-{
-    UINT cIds = 0;
-
-    if (m_DynamicEntries.IsEmpty())
-        return cIds;
-
-    POSITION it = m_DynamicEntries.GetHeadPosition();
-    while (it != NULL)
-    {
-        DynamicShellEntry& info = m_DynamicEntries.GetNext(it);
-
-        HRESULT hr = info.pCM->QueryContextMenu(hMenu, *pIndexMenu, idCmdFirst + cIds, idCmdLast, uFlags);
-        if (SUCCEEDED(hr))
-        {
-            info.iIdCmdFirst = cIds;
-            info.NumIds = HRESULT_CODE(hr);
-            (*pIndexMenu) += info.NumIds;
-            for (UINT i = 0; i < info.NumIds; i++)
-            {
-                WCHAR verb[MAX_VERB] = L"";
-
-                if (SUCCEEDED(info.pCM->GetCommandString(i, GCS_VERBW, NULL, (LPSTR)verb, _countof(verb))) && verb[0])
-                    ShellFrame::SetMenuVerbGlyph(hMenu, idCmdFirst + cIds + i, FALSE, verb);
-            }
-
-            cIds += info.NumIds;
-            if (idCmdFirst + cIds >= idCmdLast)
-                break;
-        }
-        TRACE("pEntry hr %x contextmenu %p cmdfirst %x num ids %x\n", hr, info.pCM.p, info.iIdCmdFirst, info.NumIds);
-    }
-    return cIds;
-}
-
-static const GUID CLSID_ControlPanelStartupPage =
-    {0x5399e694, 0x6ce5, 0x4d6c, {0x8f, 0xce, 0x1d, 0x88, 0x70, 0xfd, 0xcb, 0xa0}};
-
-static BOOL GetDesktopNamespaceClsid(PCIDLIST_ABSOLUTE pidlFolder, UINT cidl,
-                                     PCUITEMID_CHILD_ARRAY apidl, GUID *clsid)
-{
-    if (!pidlFolder || !_ILIsDesktop(pidlFolder) || cidl != 1 || !apidl || !apidl[0] ||
-        apidl[0]->mkid.cb < FIELD_OFFSET(SHITEMID, abID) + FIELD_OFFSET(PIDLDATA, u.guid.guid) + sizeof(GUID) ||
-        !_ILIsPidlSimple(apidl[0]))
-        return FALSE;
-
-    const PIDLDATA *data = _ILGetDataPointer(apidl[0]);
-    if (!data || (data->type != PT_SHELLEXT && data->type != PT_GUID && data->type != PT_YAGUID))
-        return FALSE;
-    *clsid = data->u.guid.guid;
-    return TRUE;
-}
-
-static bool IsBuiltInDesktopNamespaceIcon(REFCLSID clsid)
-{
-    return IsEqualCLSID(clsid, CLSID_MyComputer) || IsEqualCLSID(clsid, CLSID_NetworkPlaces) ||
-           IsEqualCLSID(clsid, CLSID_UsersFilesFolder) || IsEqualCLSID(clsid, CLSID_ControlPanel) ||
-           IsEqualCLSID(clsid, CLSID_ControlPanelStartupPage) || IsEqualCLSID(clsid, CLSID_RecycleBin);
-}
-
-static bool IsDesktopMenuSite(IUnknown *site)
-{
-    CComPtr<IShellView> view;
-    site->QueryInterface(IID_PPV_ARG(IShellView, &view));
-    if (!view)
-        IUnknown_QueryService(site, SID_SFolderView, IID_PPV_ARG(IShellView, &view));
-    if (!view)
-    {
-        CComPtr<IShellBrowser> browser;
-        if (SUCCEEDED(IUnknown_QueryService(site, SID_IShellBrowser, IID_PPV_ARG(IShellBrowser, &browser))) && browser)
-            browser->QueryActiveShellView(&view);
-    }
-
-    FOLDERSETTINGS settings;
-    return view && SUCCEEDED(view->GetCurrentInfo(&settings)) && (settings.fFlags & FWF_DESKTOP);
-}
-
-UINT
-CDefaultContextMenu::AddStaticContextMenusToMenu(
-    HMENU hMenu,
-    UINT* pIndexMenu,
-    UINT iIdCmdFirst,
-    UINT iIdCmdLast,
-    UINT uFlags)
-{
-    UINT ntver = RosGetProcessEffectiveVersion();
-    MENUITEMINFOW mii = { sizeof(mii) };
-    WCHAR wszDispVerb[80]; // The limit on XP. If the friendly string is longer, it falls back to the verb key.
-    UINT fState, idVerbRes = 0;
-    UINT cIds = 0, indexFirst = *pIndexMenu, indexDefault = indexFirst;
-    int iDefVerbIndex = -1;
-    GUID desktopClsid;
-    const bool hideDesktopVerbs = !(uFlags & CMF_OPTIMIZEFORINVOKE) &&
-                                  GetDesktopNamespaceClsid(m_pidlFolder, m_cidl, m_apidl, &desktopClsid) &&
-                                  IsBuiltInDesktopNamespaceIcon(desktopClsid);
-
-    mii.fMask = MIIM_ID | MIIM_TYPE | MIIM_STATE | MIIM_DATA;
-    mii.fType = MFT_STRING;
-
-    POSITION it = m_StaticEntries.GetHeadPosition();
-    bool first = true;
-    while (it != NULL)
-    {
-        StaticShellEntry& info = m_StaticEntries.GetNext(it);
-        if (hideDesktopVerbs && (!info.Verb.CompareNoCase(L"explore") ||
-                                 !info.Verb.CompareNoCase(L"find") ||
-                                 !info.Verb.CompareNoCase(L"search")))
-        {
-            ++cIds;
             continue;
         }
-
-        BOOL forceFirstPos = FALSE;
-        bool hide = false;
-
-        fState = MFS_ENABLED;
-
-        /* set first entry as default */
-        if (first)
-        {
-            fState |= MFS_DEFAULT;
-            first = false;
-        }
-
-        if (info.Verb.CompareNoCase(L"open") == 0)
-        {
-            idVerbRes = IDS_OPEN_VERB;
-            fState |= MFS_DEFAULT; /* override default when open verb is found */
-            forceFirstPos++;
-        }
-        else if (info.Verb.CompareNoCase(L"explore") == 0)
-        {
-            idVerbRes = IDS_EXPLORE_VERB;
-            if (uFlags & CMF_EXPLORE)
-            {
-                fState |= MFS_DEFAULT;
-                forceFirstPos++;
-            }
-        }
-        else if (info.Verb.CompareNoCase(L"opennewwindow") == 0)
-        {
-            idVerbRes = IDS_OPEN_NEW_WINDOW_VERB;
-            hide = !(uFlags & CMF_OPTIMIZEFORINVOKE) && (!m_site || IsDesktopMenuSite(m_site));
-        }
-        else if (info.Verb.CompareNoCase(L"printto") == 0)
-            hide = true;
-        else
-            idVerbRes = 0;
-
-        /* By default use verb for menu item name */
-        mii.dwTypeData = (LPWSTR)info.Verb.GetString();
-
-        WCHAR wszKey[sizeof("shell\\") + MAX_VERB];
-        HRESULT hr = StringCbPrintfW(wszKey, sizeof(wszKey), L"shell\\%s", info.Verb.GetString());
-        if (FAILED_UNEXPECTEDLY(hr))
-            hide = true;
-
-        UINT cmdFlags = 0;
-        WCHAR wszIcon[MAX_PATH + 16] = L"";
-        HKEY hkVerb;
-        if (RegOpenKeyExW(info.hkClass, wszKey, 0, KEY_READ, &hkVerb) == ERROR_SUCCESS)
-        {
-            DWORD cbIcon = sizeof(wszIcon);
-            /* TODO: take the icon and state of an ExplorerCommandHandler verb from IExplorerCommand::GetIcon and GetState */
-            if (RegGetValueW(hkVerb, NULL, L"Icon", RRF_RT_REG_SZ, NULL, wszIcon, &cbIcon) != ERROR_SUCCESS)
-                wszIcon[0] = UNICODE_NULL;
-            if (!(uFlags & CMF_OPTIMIZEFORINVOKE))
-            {
-                DWORD cbVerb = sizeof(wszDispVerb);
-                LONG res = ERROR_SUCCESS;
-
-                if (FAILED(SHELL_GetExplorerCommandTitle(hkVerb, m_pDataObj, m_pidlFolder, wszDispVerb, _countof(wszDispVerb))))
-                {
-                    res = RegLoadMUIStringW(hkVerb, L"MUIVerb", wszDispVerb, cbVerb, NULL, 0, NULL);
-                    if (res || !*wszDispVerb)
-                        res = RegLoadMUIStringW(hkVerb, NULL, wszDispVerb, cbVerb, NULL, 0, NULL);
-                }
-
-                if ((res == ERROR_SUCCESS && *wszDispVerb) ||
-                    (idVerbRes && LoadStringW(shell32_hInstance, idVerbRes, wszDispVerb, _countof(wszDispVerb))) ||
-                    SUCCEEDED(GetFriendlyVerb(info.Verb, wszDispVerb, _countof(wszDispVerb))))
-                {
-                    mii.dwTypeData = wszDispVerb;
-                }
-            }
-        }
-        else
-        {
-            hkVerb = NULL;
-        }
-
-        if (hkVerb)
-        {
-            if (!hide && !(uFlags & CMF_EXTENDEDVERBS))
-                hide = RegValueExists(hkVerb, L"Extended");
-
-            if (!hide)
-                hide = RegValueExists(hkVerb, L"ProgrammaticAccessOnly");
-
-            if (!hide && !(uFlags & CMF_DISABLEDVERBS))
-                hide = RegValueExists(hkVerb, L"LegacyDisable");
-
-            if (DWORD dwRest = (hide ? 0 : RegGetDword(hkVerb, NULL, L"SuppressionPolicy", 0)))
-                hide = SHRestricted((RESTRICTIONS)dwRest);
-
-            if (RegValueExists(hkVerb, L"NeverDefault"))
-                fState &= ~MFS_DEFAULT;
-
-            if (RegValueExists(hkVerb, L"SeparatorBefore"))
-                cmdFlags |= ECF_SEPARATORBEFORE;
-            if (RegValueExists(hkVerb, L"SeparatorAfter"))
-                cmdFlags |= ECF_SEPARATORAFTER;
-
-            EXPCMDSTATE CmdState;
-            if (!hide && SUCCEEDED(GetStaticCommandState(hkVerb, info.Verb, &CmdState)))
-            {
-                if (CmdState & ECS_HIDDEN)
-                    hide = true;
-                if (CmdState & ECS_DISABLED)
-                    fState = (fState & ~MFS_DEFAULT) | MFS_DISABLED;
-                if (CmdState & ECS_CHECKED)
-                    fState |= MFS_CHECKED;
-            }
-
-            RegCloseKey(hkVerb);
-        }
-
-        if (((uFlags & CMF_NODEFAULT) && ntver >= _WIN32_WINNT_VISTA) ||
-            ((uFlags & CMF_DONOTPICKDEFAULT) && ntver >= _WIN32_WINNT_WIN7) ||
-            !m_cidl)
-        {
-            fState &= ~MFS_DEFAULT;
-        }
-
-        if (!hide)
-        {
-            if (cmdFlags & ECF_SEPARATORBEFORE)
-            {
-                if (InsertMenuItemAt(hMenu, *pIndexMenu, MF_SEPARATOR))
-                    (*pIndexMenu)++;
-            }
-
-            UINT pos = *pIndexMenu;
-            int verbIndex = hkVerb ? FindVerbInDefaultVerbList(m_DefVerbs, info.Verb) : -1;
-            if (verbIndex >= 0)
-            {
-                if (verbIndex < iDefVerbIndex || iDefVerbIndex < 0)
-                {
-                    iDefVerbIndex = verbIndex;
-                    fState |= MFS_DEFAULT;
-                    forceFirstPos = TRUE;
-                }
-                else
-                {
-                    fState &= ~MFS_DEFAULT; // We have already set a better default
-                    pos = indexDefault;
-                }
-            }
-            else if (iDefVerbIndex >= 0)
-            {
-                fState &= ~MFS_DEFAULT; // We have already set the default
-                if (forceFirstPos)
-                    pos = indexDefault;
-                forceFirstPos = FALSE;
-            }
-
-            mii.fState = fState;
-            mii.wID = iIdCmdFirst + cIds;
-            if (InsertMenuItemW(hMenu, forceFirstPos ? indexFirst : pos, TRUE, &mii))
-            {
-                (*pIndexMenu)++;
-                if (!ShellFrame::SetMenuVerbGlyph(hMenu, mii.wID, FALSE, info.Verb) && wszIcon[0])
-                {
-                    HICON hIcon = NULL;
-                    int iIcon = PathParseIconLocationW(wszIcon);
-
-                    if (ExtractIconExW(wszIcon, iIcon, NULL, &hIcon, 1) && hIcon)
-                    {
-                        MENUITEMINFOW miiIcon = { sizeof(miiIcon), MIIM_BITMAP };
-
-                        miiIcon.hbmpItem = CreateMenuItemBitmap(hIcon);
-                        DestroyIcon(hIcon);
-                        if (miiIcon.hbmpItem && (!SetMenuItemInfoW(hMenu, mii.wID, FALSE, &miiIcon) ||
-                                                 !m_VerbBitmaps.Add(miiIcon.hbmpItem)))
-                        {
-                            DeleteObject(miiIcon.hbmpItem);
-                        }
-                    }
-                }
-            }
-
-            if (cmdFlags & ECF_SEPARATORAFTER)
-            {
-                if (InsertMenuItemAt(hMenu, *pIndexMenu, MF_SEPARATOR))
-                    (*pIndexMenu)++;
-            }
-
-            if (fState & MFS_DEFAULT)
-                indexDefault = *pIndexMenu; // This is where we want to insert "high priority" verbs
-        }
-        cIds++; // Always increment the id because it acts as the index into m_StaticEntries
-
-        if (mii.wID >= iIdCmdLast)
-            break;
+        ShellFrame::SetMenuVerbGlyph(Build.Menu, Item.wID, FALSE, Command->Verb);
+        /* The late items come before the properties */
+        if (Command->Id == IDM_PROPERTIES)
+            Build.Behind++;
     }
-
-    return cIds;
+    DestroyMenu(Source);
 }
 
-BOOL WINAPI _InsertMenuItemW(
-    HMENU hMenu,
-    UINT indexMenu,
-    BOOL fByPosition,
-    UINT wID,
-    UINT fType,
-    LPCWSTR dwTypeData,
-    UINT fState)
+HRESULT CStandardContextMenu::LetFolderAdd(const MENU_BUILD &Build, UINT Message, UINT Index, UINT &End)
 {
-    MENUITEMINFOW mii;
-    WCHAR wszText[100];
+    QCMINFO Info = { Build.Menu, Index, Build.First + Build.Next, Build.Last, NULL };
+    HRESULT hr;
 
-    ZeroMemory(&mii, sizeof(mii));
-    mii.cbSize = sizeof(mii);
-    if (fType == MFT_SEPARATOR)
-        mii.fMask = MIIM_ID | MIIM_TYPE;
-    else if (fType == MFT_STRING)
-    {
-        mii.fMask = MIIM_ID | MIIM_TYPE | MIIM_STATE;
-        if (IS_INTRESOURCE(dwTypeData))
-        {
-            if (LoadStringW(shell32_hInstance, LOWORD((ULONG_PTR)dwTypeData), wszText, _countof(wszText)))
-                mii.dwTypeData = wszText;
-            else
-            {
-                ERR("failed to load string %p\n", dwTypeData);
-                return FALSE;
-            }
-        }
-        else
-            mii.dwTypeData = (LPWSTR)dwTypeData;
-        mii.fState = fState;
-    }
-
-    mii.wID = wID;
-    mii.fType = fType;
-    if (!InsertMenuItemW(hMenu, indexMenu, fByPosition, &mii))
-        return FALSE;
-    if (fType == MFT_STRING && IS_INTRESOURCE(dwTypeData))
-    {
-        static const struct { WORD Text; LPCWSTR Verb; } Glyphs[] =
-        {
-            { IDS_OPEN, L"open" }, { IDS_CREATELINK, L"link" }, { IDS_CUT, L"cut" }, { IDS_DELETE, L"delete" },
-            { IDS_PROPERTIES, L"properties" }, { IDS_RESTORE, L"undo" }, { IDS_FORMATDRIVE, L"format" },
-            { IDS_EJECT, L"eject" }, { IDS_DISCONNECT, L"disconnect" },
-        };
-
-        for (UINT i = 0; i < _countof(Glyphs); i++)
-        {
-            if (Glyphs[i].Text == LOWORD((ULONG_PTR)dwTypeData))
-                ShellFrame::SetMenuVerbGlyph(hMenu, wID, FALSE, Glyphs[i].Verb);
-        }
-    }
-    return TRUE;
+    if (Info.idCmdFirst > Build.Last)
+        return E_FAIL;
+    hr = AskFolder(Message, Build.Flags, (LPARAM)&Info);
+    if (SUCCEEDED(hr) && Info.idCmdFirst > Build.First + End)
+        End = Info.idCmdFirst - Build.First;
+    return hr;
 }
 
-void
-CDefaultContextMenu::TryPickDefault(HMENU hMenu, UINT idCmdFirst, UINT DfltOffset, UINT uFlags)
+/* The result is the place for the verbs: below the item at the top when that is the default one */
+UINT CStandardContextMenu::AddHandlers(MENU_BUILD &Build)
 {
-    // Are we allowed to pick a default?
-    if ((uFlags & CMF_NODEFAULT) ||
-        ((uFlags & CMF_DONOTPICKDEFAULT) && RosGetProcessEffectiveVersion() >= _WIN32_WINNT_WIN7))
-    {
-        return;
-    }
+    CSimpleArray<HANDLER_CLASS> Classes;
+    UINT Place = Build.Index;
 
-    // Do we already have a default?
-    if ((int)GetMenuDefaultItem(hMenu, MF_BYPOSITION, 0) != -1)
-        return;
-
-    // Does the view want to pick one?
-    INT_PTR forceDfm = 0;
-    if (SUCCEEDED(_DoCallback(DFM_GETDEFSTATICID, 0, &forceDfm)) && forceDfm)
+    for (UINT i = 0; i < m_KeyCount; i++)
+        CollectHandlers(m_Keys[i], Classes);
+    for (int i = Classes.GetSize() - 1; i >= 0 && Build.First + Build.Next <= Build.Last; i--)
     {
-        for (UINT i = 0; i < _countof(g_StaticInvokeCmdMap); ++i)
+        WCHAR Verb[VERB_CHARACTERS];
+        MENU_HANDLER New;
+        HRESULT hr;
+
+        if ((Build.Flags & CMF_DEFAULTONLY) && !CanChangeDefault(Classes[i].Class))
+            continue;
+        hr = SHELL_InitializeExtension(Classes[i].Class, m_Data ? (PCIDLIST_ABSOLUTE)NULL : m_FolderList, m_Data,
+                                       Classes[i].Key, IID_PPV_ARG(IContextMenu, &New.Menu));
+        if (FAILED(hr))
         {
-            UINT menuItemId = g_StaticInvokeCmdMap[i].IntVerb + DfltOffset - DCM_FCIDM_SHVIEW_OFFSET;
-            if (g_StaticInvokeCmdMap[i].DfmCmd == forceDfm &&
-                SetMenuDefaultItem(hMenu, menuItemId, MF_BYCOMMAND))
+            WARN("%s gives no menu: 0x%x\n", wine_dbgstr_guid(&Classes[i].Class), hr);
+            continue;
+        }
+        if (m_Site)
+            IUnknown_SetSite(New.Menu, m_Site);
+        hr = New.Menu->QueryContextMenu(Build.Menu, Place, Build.First + Build.Next, Build.Last, Build.Flags);
+        New.First = Build.Next;
+        New.Count = SUCCEEDED(hr) ? min((UINT)HRESULT_CODE(hr), Build.Last - Build.First - Build.Next + 1) : 0;
+        if (FAILED(hr) || !m_Handlers.Add(New))
+        {
+            IUnknown_SetSite(New.Menu, NULL);
+            continue;
+        }
+        Build.Next += New.Count;
+        for (UINT Id = 0; Id < New.Count; Id++)
+        {
+            *Verb = UNICODE_NULL;
+            if (SUCCEEDED(New.Menu->GetCommandString(Id, GCS_VERBW, NULL, (LPSTR)Verb, _countof(Verb))) && *Verb)
+                ShellFrame::SetMenuVerbGlyph(Build.Menu, Build.First + New.First + Id, FALSE, Verb);
+        }
+        if (Place == Build.Index && GetMenuDefaultItem(Build.Menu, TRUE, 0) == 0)
+            Place++;
+    }
+    return Place;
+}
+
+/* The verbs of a later key go in front until one of them is the default */
+void CStandardContextMenu::AddVerbs(MENU_BUILD &Build, UINT Top)
+{
+    UINT Place = Top;
+
+    for (UINT i = 0; i < m_KeyCount; i++)
+    {
+        if (!HasDefaultItem(Build.Menu))
+            Place = Top;
+        AddVerbsOfKey(Build, m_Keys[i], Place);
+    }
+}
+
+void CStandardContextMenu::AddVerbsOfKey(MENU_BUILD &Build, HKEY Key, UINT &Place)
+{
+    const BOOL OnlyDefault = (Build.Flags & CMF_DEFAULTONLY) != 0;
+    const BOOL OnlyCount = OnlyDefault && HasDefaultItem(Build.Menu);
+    CSimpleArray<CStringW> Names;
+    BOOL CanBeDefault;
+    CRegKey Shell;
+
+    if (Shell.Open(Key, L"shell", KEY_READ))
+        return;
+    CanBeDefault = CollectVerbs(Shell, Build.Flags, Names) && !HasDefaultItem(Build.Menu) &&
+                   !(Build.Flags & (CMF_NODEFAULT | CMF_DONOTPICKDEFAULT));
+    /* FIXME: without items the first verb is the default one as well, but the view does not ask for its own menu without a default */
+    CanBeDefault = CanBeDefault && (m_Count || OnlyDefault);
+
+    for (int i = 0; i < Names.GetSize() && Build.First + Build.Next <= Build.Last; i++)
+    {
+        MENUITEMINFOW Item = { sizeof(Item), MIIM_ID | MIIM_FTYPE | MIIM_STATE | MIIM_STRING };
+        MENU_VERB New = { Names[i], Key };
+        WCHAR Text[VERB_TEXT_CHARACTERS], Position[20];
+        EXPCMDSTATE State = ECS_ENABLED;
+        DWORD Size = sizeof(Position);
+        CRegKey Verb;
+        BOOL Shown, Late;
+        UINT At;
+
+        if (Verb.Open(Shell, Names[i], KEY_READ) ||
+            (!(Build.Flags & CMF_DISABLEDVERBS) && RegValueExists(Verb, L"LegacyDisable")))
+        {
+            continue;
+        }
+        Shown = !OnlyCount && !IsHidden(Verb, Names[i], Build.Flags, State);
+        if (Shown && (RegGetDword(Verb, NULL, L"CommandFlags", 0) & ECF_ISSEPARATOR))
+        {
+            InsertSeparator(Build.Menu, Place++);
+            Shown = FALSE;
+        }
+        if (Shown && !(Build.Flags & CMF_OPTIMIZEFORINVOKE))
+            Shown = GetVerbText(Verb, Names[i], Text, _countof(Text));
+        if (!m_Verbs.Add(New))
+            return;
+        Item.wID = Build.First + Build.Next++;
+        if (!Shown)
+            continue;
+
+        Late = !OnlyDefault && !RegGetValueW(Verb, NULL, L"Position", RRF_RT_REG_SZ, NULL, Position, &Size) &&
+               !_wcsicmp(Position, L"Bottom");
+        At = Late ? GetMenuItemCount(Build.Menu) - Build.Behind : Place;
+        if (RegValueExists(Verb, L"SeparatorBefore"))
+            InsertSeparator(Build.Menu, At++);
+        Item.fState = (State & ECS_DISABLED ? MFS_DISABLED : 0) | (State & ECS_CHECKED ? MFS_CHECKED : 0);
+        Item.dwTypeData = Build.Flags & CMF_OPTIMIZEFORINVOKE ? const_cast<PWSTR>((PCWSTR)Names[i]) : Text;
+        if (InsertMenuItemW(Build.Menu, At, TRUE, &Item))
+        {
+            At++;
+            SetVerbPicture(Build.Menu, Item.wID, Verb, Names[i]);
+            if (CanBeDefault && !(State & ECS_DISABLED) && !RegValueExists(Verb, L"NeverDefault"))
+                SetMenuDefaultItem(Build.Menu, Item.wID, FALSE);
+            CanBeDefault = FALSE;
+        }
+        if (RegValueExists(Verb, L"SeparatorAfter"))
+            InsertSeparator(Build.Menu, At++);
+        if (!Late)
+            Place = At;
+    }
+}
+
+BOOL CStandardContextMenu::IsHidden(HKEY Verb, PCWSTR Name, UINT Flags, EXPCMDSTATE &State)
+{
+    const BOOL ForInvoke = (Flags & CMF_OPTIMIZEFORINVOKE) != 0;
+    DWORD Policy;
+    CLSID Class;
+
+    if (!_wcsicmp(Name, L"printto") || RegValueExists(Verb, L"ProgrammaticAccessOnly") ||
+        (!(Flags & CMF_EXTENDEDVERBS) && RegValueExists(Verb, L"Extended")) ||
+        (RegValueExists(Verb, L"OnlyInBrowserWindow") && !IsInBrowserWindow(m_Site)))
+    {
+        return TRUE;
+    }
+    /* FIXME: the class keys have no OnlyInBrowserWindow for this verb */
+    if (!ForInvoke && !_wcsicmp(Name, L"opennewwindow") && !IsInBrowserWindow(m_Site))
+        return TRUE;
+    if (!ForInvoke && (!_wcsicmp(Name, L"explore") || !_wcsicmp(Name, L"find") || !_wcsicmp(Name, L"search")) &&
+        GetDesktopItemClass(m_FolderList, m_Count, const_cast<PCUITEMID_CHILD_ARRAY>(m_Items), Class) && IsBuiltInDesktopIcon(Class))
+    {
+        return TRUE;
+    }
+    Policy = RegGetDword(Verb, NULL, L"SuppressionPolicy", 0);
+    if (Policy && SHRestricted((RESTRICTIONS)Policy))
+        return TRUE;
+    /* TODO: AppliesTo */
+    /* TODO: take the state of an ExplorerCommandHandler verb from IExplorerCommand::GetState */
+    return SUCCEEDED(GetHandledState(Verb, Name, State)) && (State & ECS_HIDDEN);
+}
+
+HRESULT CStandardContextMenu::GetHandledState(HKEY Verb, PCWSTR Name, EXPCMDSTATE &State)
+{
+    CComPtr<IExplorerCommandState> Handler;
+    CComPtr<IShellItemArray> Items;
+    CComPtr<IPropertyBag> Bag;
+    CLSID Class;
+    HRESULT hr;
+
+    hr = ReadClassId(Verb, NULL, L"CommandStateHandler", Class);
+    if (SUCCEEDED(hr))
+        hr = CoCreateInstance(Class, NULL, CLSCTX_ALL, IID_PPV_ARG(IExplorerCommandState, &Handler));
+    if (FAILED(hr))
+        return hr;
+
+    CScopedSetObjectWithSite Site(Handler, AsSite());
+    SHCreatePropertyBagOnRegKey(Verb, NULL, STGM_READ, IID_PPV_ARG(IPropertyBag, &Bag));
+    IUnknown_InitializeCommand(Handler, Name, Bag);
+    GetItemArray(Items);
+    return Handler->GetState(Items, TRUE, &State);
+}
+
+/* FALSE stands for a verb that cannot be shown because its text is too long */
+BOOL CStandardContextMenu::GetVerbText(HKEY Verb, PCWSTR Name, PWSTR Text, UINT Count)
+{
+    static const struct { PCWSTR Verb; UINT Text; } Known[] =
+    {
+        { L"open", IDS_OPEN_VERB }, { L"explore", IDS_EXPLORE_VERB }, { L"opennewwindow", IDS_OPEN_NEW_WINDOW_VERB },
+        { L"edit", IDS_EDIT_VERB }, { L"print", IDS_PRINT_VERB }, { L"runas", IDS_RUNAS_VERB }, { L"openas", IDS_OPEN_VERB },
+        { L"find", IDS_FIND_VERB },
+    };
+    static const PCWSTR Values[] = { L"MUIVerb", NULL };
+    WCHAR Value[1024];
+
+    if (SUCCEEDED(SHELL_GetExplorerCommandTitle(Verb, m_Data, m_FolderList, Text, Count)))
+        return TRUE;
+    /* TODO: SubCommands and ExtendedSubCommandsKey */
+    for (UINT i = 0; i < _countof(Values); i++)
+    {
+        DWORD Size = sizeof(Value);
+        const LSTATUS Error = RegGetValueW(Verb, NULL, Values[i], RRF_RT_REG_SZ, NULL, Value, &Size);
+
+        if (Error == ERROR_MORE_DATA)
+            return FALSE;
+        if (Error || !*Value)
+            continue;
+        if (*Value != L'@')
+            return SUCCEEDED(StringCchCopyW(Text, Count, Value));
+        if (SUCCEEDED(SHLoadIndirectString(Value, Text, Count, NULL)) && *Text)
+            return TRUE;
+    }
+    for (UINT i = 0; i < _countof(Known); i++)
+    {
+        if (!_wcsicmp(Name, Known[i].Verb) && LoadStringW(shell32_hInstance, Known[i].Text, Text, Count))
+            return TRUE;
+    }
+    return SUCCEEDED(StringCchPrintfW(Text, Count, L"&%s", Name));
+}
+
+void CStandardContextMenu::SetVerbPicture(HMENU Menu, UINT Id, HKEY Verb, PCWSTR Name)
+{
+    MENUITEMINFOW Item = { sizeof(Item), MIIM_BITMAP };
+    WCHAR Path[MAX_PATH + 16];
+    DWORD Size = sizeof(Path);
+    HICON Icon = NULL;
+    int Index;
+
+    if (ShellFrame::SetMenuVerbGlyph(Menu, Id, FALSE, Name))
+        return;
+    /* TODO: take the icon of an ExplorerCommandHandler verb from IExplorerCommand::GetIcon */
+    if (RegGetValueW(Verb, NULL, L"Icon", RRF_RT_REG_SZ, NULL, Path, &Size) || !*Path)
+        return;
+    Index = PathParseIconLocationW(Path);
+    ExtractIconExW(Path, Index, NULL, &Icon, 1);
+    if (!Icon)
+        return;
+    Item.hbmpItem = CreateMenuItemBitmap(Icon);
+    DestroyIcon(Icon);
+    if (Item.hbmpItem && (!SetMenuItemInfoW(Menu, Id, FALSE, &Item) || !m_Bitmaps.Add(Item.hbmpItem)))
+        DeleteObject(Item.hbmpItem);
+}
+
+/* The folder can name a command of the default part. Otherwise the item at the top is the one, if a handler or a class added it */
+void CStandardContextMenu::PickDefault(const MENU_BUILD &Build)
+{
+    MENUITEMINFOW Item = { sizeof(Item), MIIM_ID | MIIM_FTYPE };
+    WPARAM Command = 0;
+
+    if (SUCCEEDED(AskFolder(DFM_GETDEFSTATICID, 0, (LPARAM)&Command)) && Command && m_DefaultEnd)
+    {
+        for (UINT i = 0; i < _countof(DefaultCommands); i++)
+        {
+            if (DefaultCommands[i].FolderCommand == (UINT)Command &&
+                SetMenuDefaultItem(Build.Menu, Build.First + DefaultCommands[i].Id, FALSE))
             {
                 return;
             }
         }
     }
-
-    // Don't want to pick something like cut or delete as the default but
-    // a static or dynamic verb is a good default.
-    if (m_iIdSCMLast > m_iIdSCMFirst || m_iIdSHELast > m_iIdSHEFirst)
-        SetMenuDefaultItem(hMenu, idCmdFirst + m_iIdSCMFirst, MF_BYCOMMAND);
+    if (!(Build.Flags & CMF_DONOTPICKDEFAULT) && GetMenuItemInfoW(Build.Menu, 0, TRUE, &Item) && !(Item.fType & MFT_SEPARATOR) &&
+        Item.wID >= Build.First + m_FolderEnd && Item.wID < Build.First + Build.Next)
+    {
+        SetMenuDefaultItem(Build.Menu, 0, TRUE);
+    }
 }
 
-static BOOL IsDesktopItemWithoutProperties(PCIDLIST_ABSOLUTE pidlFolder, UINT cidl,
-                                           PCUITEMID_CHILD_ARRAY apidl)
+/* The first item of a verb stays, and so does the default item */
+void CStandardContextMenu::RemoveDuplicates(const MENU_BUILD &Build, int Behind)
 {
-    GUID clsid;
-    return GetDesktopNamespaceClsid(pidlFolder, cidl, apidl, &clsid) &&
-           (IsEqualCLSID(clsid, CLSID_UsersFilesFolder) || IsEqualCLSID(clsid, CLSID_ControlPanelStartupPage));
-}
+    CSimpleArray<CStringW> Verbs;
 
-HRESULT
-WINAPI
-CDefaultContextMenu::QueryContextMenu(
-    HMENU hMenu,
-    UINT IndexMenu,
-    UINT idCmdFirst,
-    UINT idCmdLast,
-    UINT uFlags)
-{
-    HRESULT hr;
-    UINT idCmdNext = m_iIdQCMFirst = idCmdFirst;
-    UINT cIds = 0;
-
-    TRACE("BuildShellItemContextMenu entered\n");
-
-    /* Load static verbs and shell extensions from registry */
-    for (UINT i = 0; i < m_cKeys && !(uFlags & CMF_NOVERBS); i++)
+    for (int i = (int)Build.Index; i < GetMenuItemCount(Build.Menu) - Behind; i++)
     {
-        AddStaticEntriesForKey(m_aKeys[i], uFlags);
-        EnumerateDynamicContextHandlerForKey(m_aKeys[i]);
-    }
+        MENUITEMINFOW Item = { sizeof(Item), MIIM_ID | MIIM_FTYPE };
+        WCHAR Verb[VERB_CHARACTERS] = L"";
 
-    /* Add static context menu handlers */
-    cIds = DCM_DFLT_ID_COUNT + AddStaticContextMenusToMenu(hMenu, &IndexMenu, idCmdFirst + DCM_DFLT_ID_COUNT, idCmdLast, uFlags);
-    m_iIdSCMFirst = DCM_DFLT_ID_COUNT; // FIXME: This should be = idCmdFirst?
-    m_iIdSCMLast = cIds;
-    idCmdNext = idCmdFirst + cIds;
-
-    /* Add dynamic context menu handlers */
-    cIds += AddShellExtensionsToMenu(hMenu, &IndexMenu, idCmdNext, idCmdLast, uFlags);
-    m_iIdSHEFirst = m_iIdSCMLast;
-    m_iIdSHELast = cIds;
-    idCmdNext = idCmdFirst + cIds;
-    TRACE("SH_LoadContextMenuHandlers first %x last %x\n", m_iIdSHEFirst, m_iIdSHELast);
-
-    /* Now let the callback add its own items */
-    QCMINFO qcminfo = {hMenu, IndexMenu, idCmdNext, idCmdLast, NULL};
-    if (SUCCEEDED(_DoCallback(DFM_MERGECONTEXTMENU, uFlags, &qcminfo)))
-    {
-        UINT added = qcminfo.idCmdFirst - idCmdNext;
-        cIds += added;
-        IndexMenu += added; // Note: This is incorrect, forgets about separators and causes CORE-18577. We should build the menu in reverse order like Windows...
-        m_iIdCBFirst = m_iIdSHELast;
-        m_iIdCBLast = cIds;
-        idCmdNext = idCmdFirst + cIds;
-    }
-
-    //TODO: DFM_MERGECONTEXTMENU_BOTTOM
-
-    UINT idDefaultOffset = 0;
-    BOOL isBackgroundMenu = !m_cidl;
-    if (!(uFlags & CMF_VERBSONLY) && !isBackgroundMenu)
-    {
-        /* Get the attributes of the items */
-        SFGAOF rfg = SFGAO_BROWSABLE | SFGAO_CANCOPY | SFGAO_CANLINK | SFGAO_CANMOVE | SFGAO_CANDELETE | SFGAO_CANRENAME | SFGAO_HASPROPSHEET | SFGAO_FILESYSTEM | SFGAO_FOLDER;
-        hr = m_psf->GetAttributesOf(m_cidl, m_apidl, &rfg);
-        if (FAILED_UNEXPECTEDLY(hr))
-            return MAKE_HRESULT(SEVERITY_SUCCESS, 0, cIds);
-
-        /* Add the default part of the menu */
-        HMENU hmenuDefault = LoadMenuW(_AtlBaseModule.GetResourceInstance(), MAKEINTRESOURCEW(MENU_SHV_FILE));
-
-        /* Remove uneeded entries */
-        if (!(rfg & SFGAO_CANMOVE))
-            DeleteMenu(hmenuDefault, IDM_CUT, MF_BYCOMMAND);
-        if (!(rfg & SFGAO_CANCOPY))
-            DeleteMenu(hmenuDefault, IDM_COPY, MF_BYCOMMAND);
-        if (!((rfg & SFGAO_FILESYSTEM) && HasClipboardData()))
-            DeleteMenu(hmenuDefault, IDM_INSERT, MF_BYCOMMAND);
-        if (!(rfg & SFGAO_CANLINK))
-            DeleteMenu(hmenuDefault, IDM_CREATELINK, MF_BYCOMMAND);
-        if (!(rfg & SFGAO_CANDELETE))
-            DeleteMenu(hmenuDefault, IDM_DELETE, MF_BYCOMMAND);
-        if (!(rfg & SFGAO_CANRENAME) || !(uFlags & CMF_CANRENAME))
-            DeleteMenu(hmenuDefault, IDM_RENAME, MF_BYCOMMAND);
-        if (!(rfg & SFGAO_HASPROPSHEET) || IsDesktopItemWithoutProperties(m_pidlFolder, m_cidl, m_apidl))
-            DeleteMenu(hmenuDefault, IDM_PROPERTIES, MF_BYCOMMAND);
-
-        idDefaultOffset = idCmdFirst;
-        Shell_MergeMenus(hMenu, GetSubMenu(hmenuDefault, 0), IndexMenu, idCmdFirst, idCmdLast, 0);
-        m_iIdDfltFirst = 0;
-        m_iIdDfltLast = DCM_DFLT_ID_COUNT;
-
-        DestroyMenu(hmenuDefault);
-
-        static const struct { UINT Id; LPCWSTR Verb; } Glyphs[] =
+        if (!GetMenuItemInfoW(Build.Menu, i, TRUE, &Item) || (Item.fType & MFT_SEPARATOR) || Item.wID < Build.First ||
+            Item.wID >= Build.First + Build.Next ||
+            GetCommandString(Item.wID - Build.First, GCS_VERBW, NULL, (LPSTR)Verb, _countof(Verb)) != S_OK || !*Verb)
         {
-            { IDM_CUT, L"cut" }, { IDM_COPY, L"copy" }, { IDM_INSERT, L"paste" }, { IDM_CREATELINK, L"link" },
-            { IDM_DELETE, L"delete" }, { IDM_RENAME, L"rename" }, { IDM_PROPERTIES, L"properties" },
-        };
-
-        for (UINT i = 0; i < _countof(Glyphs); i++)
-            ShellFrame::SetMenuVerbGlyph(hMenu, idCmdFirst + Glyphs[i].Id, FALSE, Glyphs[i].Verb);
-    }
-
-    if (!isBackgroundMenu)
-        TryPickDefault(hMenu, idCmdFirst, idDefaultOffset, uFlags);
-
-    // TODO: DFM_MERGECONTEXTMENU_TOP
-
-    // TODO: Remove duplicate verbs. This will be easier when the static items handling
-    // has been moved to CLSID_ShellFileDefExt so we only have to deal with ShellEx.
-    // This is a Windows XP+ feature. On an unknown file type, Windows 2000 will
-    // display both "Open" (openas from Unknown) and "Open with..." (openas from *).
-
-    return MAKE_HRESULT(SEVERITY_SUCCESS, 0, cIds);
-}
-
-HRESULT CDefaultContextMenu::DoPaste(LPCMINVOKECOMMANDINFOEX lpcmi, BOOL bLink)
-{
-    HRESULT hr = _DoInvokeCommandCallback(lpcmi, DFM_CMD_PASTE);
-    if (hr == S_OK)
-        return hr;
-
-    CComPtr<IDataObject> pda;
-    hr = OleGetClipboard(&pda);
-    if (FAILED_UNEXPECTEDLY(hr))
-        return hr;
-
-    FORMATETC formatetc2;
-    STGMEDIUM medium2;
-    InitFormatEtc(formatetc2, RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT), TYMED_HGLOBAL);
-
-    DWORD dwKey= 0;
-
-    if (SUCCEEDED(pda->GetData(&formatetc2, &medium2)))
-    {
-        DWORD * pdwFlag = (DWORD*)GlobalLock(medium2.hGlobal);
-        if (pdwFlag)
-        {
-            if (GlobalSize(medium2.hGlobal) >= sizeof(*pdwFlag))
-                dwKey = *pdwFlag == DROPEFFECT_COPY ? MK_CONTROL : MK_SHIFT;
-            GlobalUnlock(medium2.hGlobal);
-        }
-        else
-        {
-            ERR("No drop effect obtained\n");
-        }
-        ReleaseStgMedium(&medium2);
-    }
-
-    if (bLink)
-    {
-        dwKey = MK_CONTROL|MK_SHIFT;
-    }
-
-    CComPtr<IDropTarget> pdrop;
-    if (m_cidl)
-        hr = m_psf->GetUIObjectOf(NULL, 1, &m_apidl[0], IID_NULL_PPV_ARG(IDropTarget, &pdrop));
-    else
-        hr = m_psf->CreateViewObject(NULL, IID_PPV_ARG(IDropTarget, &pdrop));
-
-    if (FAILED_UNEXPECTEDLY(hr))
-        return hr;
-
-    if (!bLink && m_site && lpcmi->hwnd && !(lpcmi->fMask & CMIC_MASK_NOASYNC))
-        CFSDropTarget::SimulateClipboardPaste(pdrop, pda, dwKey);
-    else
-        SHSimulateDrop(pdrop, pda, dwKey, NULL, NULL);
-
-    TRACE("CP result %x\n", hr);
-    return S_OK;
-}
-
-static HRESULT CreateDriveShortcutOnDesktop(IShellFolder *folder, PCIDLIST_ABSOLUTE parent,
-                                             PCUITEMID_CHILD drive)
-{
-    WCHAR directory[MAX_PATH], name[MAX_PATH];
-    HRESULT hr = SHGetFolderPathW(NULL, CSIDL_DESKTOPDIRECTORY, NULL, SHGFP_TYPE_CURRENT, directory);
-    if (FAILED(hr))
-        return hr;
-    hr = DisplayNameOfW(folder, drive, SHGDN_NORMAL | SHGDN_INFOLDER, name, _countof(name));
-    if (FAILED(hr))
-        return hr;
-    PWSTR dst = name;
-    for (PCWSTR src = name; *src; ++src)
-    {
-        if (!wcschr(INVALID_FILETITLE_CHARACTERSW, *src))
-            *dst++ = *src;
-    }
-    *dst = UNICODE_NULL;
-    WCHAR shortcut[40];
-    if (!*name || !PathAddBackslashW(directory))
-        return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
-    if (LoadStringW(shell32_hInstance, IDS_LNK_FILE, shortcut, _countof(shortcut)) &&
-        (FAILED(StringCchCatW(name, _countof(name), L" - ")) || FAILED(StringCchCatW(name, _countof(name), shortcut))))
-        return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
-
-    CComHeapPtr<ITEMIDLIST_ABSOLUTE> target;
-    hr = SHILCombine(parent, drive, &target);
-    if (FAILED(hr))
-        return hr;
-    CComPtr<IShellLinkW> link;
-    hr = CoCreateInstance(CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARG(IShellLinkW, &link));
-    if (FAILED(hr))
-        return hr;
-    hr = link->SetIDList(target);
-    if (FAILED(hr))
-        return hr;
-    CComPtr<IPersistStream> persist;
-    hr = link->QueryInterface(IID_PPV_ARG(IPersistStream, &persist));
-    if (FAILED(hr))
-        return hr;
-
-    WCHAR temporary[MAX_PATH];
-    if (!GetTempFileNameW(directory, L"lnk", 0, temporary))
-        return HRESULT_FROM_WIN32(GetLastError());
-    CComPtr<IStream> stream;
-    hr = SHCreateStreamOnFileW(temporary, STGM_WRITE | STGM_SHARE_EXCLUSIVE, &stream);
-    if (SUCCEEDED(hr))
-        hr = persist->Save(stream, FALSE);
-    stream.Release();
-
-    if (SUCCEEDED(hr))
-    {
-        WCHAR path[MAX_PATH];
-        for (UINT suffix = 1; suffix <= 1000; ++suffix)
-        {
-            hr = suffix == 1
-                ? StringCchPrintfW(path, _countof(path), L"%s%s.lnk", directory, name)
-                : StringCchPrintfW(path, _countof(path), L"%s%s (%u).lnk", directory, name, suffix);
-            if (FAILED(hr))
-                break;
-            if (MoveFileW(temporary, path))
-            {
-                SHChangeNotify(SHCNE_CREATE, SHCNF_PATHW, path, NULL);
-                return S_OK;
-            }
-            DWORD error = GetLastError();
-            hr = HRESULT_FROM_WIN32(error);
-            if (error != ERROR_ALREADY_EXISTS && error != ERROR_FILE_EXISTS)
-                break;
-        }
-    }
-    DeleteFileW(temporary);
-    return hr;
-}
-
-HRESULT CDefaultContextMenu::DoCreateLink(LPCMINVOKECOMMANDINFOEX lpcmi)
-{
-    HRESULT hr = _DoInvokeCommandCallback(lpcmi, DFM_CMD_LINK);
-    if (hr == S_OK)
-        return hr;
-
-    if (!m_cidl || !m_pDataObj)
-        return E_FAIL;
-
-    if (m_cidl == 1 && _ILIsMyComputer(m_pidlFolder) &&
-        _ILIsPidlSimple(m_pidlFolder) && _ILIsPidlSimple(m_apidl[0]) && _ILIsDrive(m_apidl[0]))
-    {
-        if (lpcmi->fMask & CMIC_MASK_FLAG_NO_UI)
-            return CreateDriveShortcutOnDesktop(m_psf, m_pidlFolder, m_apidl[0]);
-
-        HWND owner = lpcmi->hwnd ? lpcmi->hwnd : m_hwnd;
-        int choice = ShellMessageBoxW(shell32_hInstance, owner, MAKEINTRESOURCEW(IDS_DRIVE_SHORTCUT_PROMPT),
-                                      MAKEINTRESOURCEW(IDS_DRIVE_SHORTCUT_TITLE), MB_YESNO | MB_ICONQUESTION);
-        if (choice != IDYES)
-            return choice == IDNO ? S_OK : E_FAIL;
-
-        return CreateDriveShortcutOnDesktop(m_psf, m_pidlFolder, m_apidl[0]);
-    }
-
-    CComPtr<IDropTarget> pDT;
-    hr = m_psf->CreateViewObject(NULL, IID_PPV_ARG(IDropTarget, &pDT));
-    if (FAILED_UNEXPECTEDLY(hr))
-        return hr;
-
-    SHSimulateDrop(pDT, m_pDataObj, MK_CONTROL|MK_SHIFT, NULL, NULL);
-
-    return S_OK;
-}
-
-HRESULT CDefaultContextMenu::DoDelete(LPCMINVOKECOMMANDINFOEX lpcmi)
-{
-    if (m_pmcb || m_pfnmcb)
-    {
-        HRESULT hr = _DoInvokeCommandCallback(lpcmi, DFM_CMD_DELETE);
-        if (hr != S_FALSE)
-            return hr;
-    }
-
-    if (!m_cidl || !m_pDataObj)
-        return E_FAIL;
-
-    CComPtr<IDropTarget> pDT;
-    HRESULT hr = CRecyclerDropTarget_CreateInstance(IID_PPV_ARG(IDropTarget, &pDT));
-    if (FAILED_UNEXPECTEDLY(hr))
-        return hr;
-
-    DWORD grfKeyState = (lpcmi->fMask & CMIC_MASK_SHIFT_DOWN) ? MK_SHIFT : 0;
-    SHSimulateDrop(pDT, m_pDataObj, grfKeyState, NULL, NULL);
-
-    return S_OK;
-}
-
-HRESULT CDefaultContextMenu::DoCopyOrCut(LPCMINVOKECOMMANDINFOEX lpcmi, BOOL bCopy)
-{
-    if (!m_cidl || !m_pDataObj)
-        return E_FAIL;
-
-    HRESULT hr = _DoInvokeCommandCallback(lpcmi, bCopy ? DFM_CMD_COPY : DFM_CMD_MOVE);
-    if (hr == S_OK)
-        return hr;
-
-    FORMATETC formatetc;
-    InitFormatEtc(formatetc, RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT), TYMED_HGLOBAL);
-    STGMEDIUM medium = {0};
-    medium.tymed = TYMED_HGLOBAL;
-    medium.hGlobal = GlobalAlloc(GHND, sizeof(DWORD));
-    DWORD* pdwFlag = (DWORD*)GlobalLock(medium.hGlobal);
-    if (pdwFlag)
-        *pdwFlag = bCopy ? DROPEFFECT_COPY : DROPEFFECT_MOVE;
-    GlobalUnlock(medium.hGlobal);
-    m_pDataObj->SetData(&formatetc, &medium, TRUE);
-
-    CComPtr<IShellFolderView> psfv;
-    if (SUCCEEDED(IUnknown_QueryService(m_site, SID_SFolderView, IID_PPV_ARG(IShellFolderView, &psfv))))
-        psfv->SetPoints(m_pDataObj);
-
-    hr = OleSetClipboard(m_pDataObj);
-    if (FAILED_UNEXPECTEDLY(hr))
-        return hr;
-
-    if (psfv)
-        psfv->SetClipboard(!bCopy);
-    return S_OK;
-}
-
-HRESULT CDefaultContextMenu::DoRename(LPCMINVOKECOMMANDINFOEX lpcmi)
-{
-    HRESULT hr;
-
-    hr = _DoInvokeCommandCallback(lpcmi, DFM_CMD_RENAME);
-    if (hr == S_OK)
-        return hr;
-
-    if (!m_site || !m_cidl)
-        return E_FAIL;
-
-    CComPtr<IShellView> lpSV;
-    hr = IUnknown_QueryService(m_site, SID_SFolderView, IID_PPV_ARG(IShellView, &lpSV));
-    if (FAILED(hr))
-    {
-        CComPtr<IShellBrowser> psb;
-        hr = IUnknown_QueryService(m_site, SID_IShellBrowser, IID_PPV_ARG(IShellBrowser, &psb));
-        if (FAILED_UNEXPECTEDLY(hr))
-            return hr;
-
-        hr = psb->QueryActiveShellView(&lpSV);
-        if (FAILED_UNEXPECTEDLY(hr))
-            return hr;
-    }
-
-    SVSIF selFlags = SVSI_DESELECTOTHERS | SVSI_EDIT | SVSI_ENSUREVISIBLE | SVSI_FOCUSED | SVSI_SELECT;
-    hr = lpSV->SelectItem(m_apidl[0], selFlags);
-    if (FAILED_UNEXPECTEDLY(hr))
-        return hr;
-
-    return S_OK;
-}
-
-HRESULT
-CDefaultContextMenu::DoProperties(
-    LPCMINVOKECOMMANDINFOEX lpcmi)
-{
-    HRESULT hr = _DoInvokeCommandCallback(lpcmi, DFM_CMD_PROPERTIES);
-
-    // We are asked to run the default property sheet
-    if (hr == S_FALSE)
-    {
-        return SHELL32_ShowPropertiesDialog(m_pDataObj);
-    }
-
-    return hr;
-}
-
-HRESULT
-CDefaultContextMenu::DoUndo(LPCMINVOKECOMMANDINFOEX lpcmi)
-{
-    ERR("TODO: Undo\n");
-    return E_NOTIMPL;
-}
-
-// This code is taken from CNewMenu and should be shared between the 2 classes
-HRESULT
-CDefaultContextMenu::DoCreateNewFolder(
-    LPCMINVOKECOMMANDINFOEX lpici)
-{
-    WCHAR wszPath[MAX_PATH];
-    WCHAR wszName[MAX_PATH];
-    WCHAR wszNewFolder[25];
-    HRESULT hr;
-
-    /* Get folder path */
-    hr = SHGetPathFromIDListW(m_pidlFolder, wszPath);
-    if (FAILED_UNEXPECTEDLY(hr))
-        return hr;
-
-    if (!LoadStringW(shell32_hInstance, IDS_NEWFOLDER, wszNewFolder, _countof(wszNewFolder)))
-        return E_FAIL;
-
-    /* Create the name of the new directory */
-    if (!PathYetAnotherMakeUniqueName(wszName, wszPath, NULL, wszNewFolder))
-        return E_FAIL;
-
-    /* Create the new directory and show the appropriate dialog in case of error */
-    if (SHCreateDirectory(lpici->hwnd, wszName) != ERROR_SUCCESS)
-        return E_FAIL;
-
-    /* Show and select the new item in the def view */
-    LPITEMIDLIST pidl;
-    PITEMID_CHILD pidlNewItem;
-    CComPtr<IShellView> psv;
-
-    /* Notify the view object about the new item */
-    SHChangeNotify(SHCNE_MKDIR, SHCNF_PATHW | SHCNF_FLUSH, (LPCVOID)wszName, NULL);
-
-    if (!m_site)
-        return S_OK;
-
-    /* Get a pointer to the shell view */
-    hr = IUnknown_QueryService(m_site, SID_SFolderView, IID_PPV_ARG(IShellView, &psv));
-    if (FAILED_UNEXPECTEDLY(hr))
-        return S_OK;
-
-    /* Attempt to get the pidl of the new item */
-    hr = SHILCreateFromPathW(wszName, &pidl, NULL);
-    if (FAILED_UNEXPECTEDLY(hr))
-        return hr;
-
-    pidlNewItem = ILFindLastID(pidl);
-
-    hr = psv->SelectItem(pidlNewItem, SVSI_DESELECTOTHERS | SVSI_EDIT | SVSI_ENSUREVISIBLE |
-                          SVSI_FOCUSED | SVSI_SELECT);
-    if (FAILED_UNEXPECTEDLY(hr))
-        return hr;
-
-    SHFree(pidl);
-
-    return S_OK;
-}
-
-PDynamicShellEntry CDefaultContextMenu::GetDynamicEntry(UINT idCmd)
-{
-    POSITION it = m_DynamicEntries.GetHeadPosition();
-    while (it != NULL)
-    {
-        DynamicShellEntry& info = m_DynamicEntries.GetNext(it);
-
-        if (idCmd >= info.iIdCmdFirst + info.NumIds)
             continue;
-
-        if (idCmd < info.iIdCmdFirst || idCmd > info.iIdCmdFirst + info.NumIds)
-            return NULL;
-
-        return &info;
+        }
+        if (!HasVerb(Verbs, Verb))
+            Verbs.Add(Verb);
+        else if (GetMenuDefaultItem(Build.Menu, TRUE, 0) != (UINT)i && DeleteMenu(Build.Menu, i, MF_BYPOSITION))
+            i--;
     }
-
-    return NULL;
 }
 
-BOOL
-CDefaultContextMenu::MapVerbToCmdId(PVOID Verb, PUINT idCmd, BOOL IsUnicode)
+/* None at the ends of the menu, and never two in a row. The items of the caller stay as they are */
+void CStandardContextMenu::CleanSeparators(HMENU Menu, UINT Index, int Behind)
 {
-    WCHAR UnicodeStr[MAX_VERB];
-    UINT i;
+    int i = GetMenuItemCount(Menu) - Behind;
+    BOOL Wanted = Behind && !IsSeparator(Menu, i);
 
-    /* Loop through all the static verbs looking for a match */
-    for (i = 0; i < _countof(g_StaticInvokeCmdMap); i++)
+    while (--i >= (int)Index)
     {
-        if (IsUnicode)
-        {
-            SHAnsiToUnicode(g_StaticInvokeCmdMap[i].szStringVerb, UnicodeStr, MAX_VERB);
-            if (!_wcsicmp(UnicodeStr, (LPWSTR)Verb))
-            {
-                *idCmd = g_StaticInvokeCmdMap[i].IntVerb;
-                return TRUE;
-            }
-        }
+        if (!IsSeparator(Menu, i))
+            Wanted = TRUE;
+        else if (!Wanted)
+            DeleteMenu(Menu, i, MF_BYPOSITION);
         else
-        {
-            if (!_stricmp(g_StaticInvokeCmdMap[i].szStringVerb, (LPSTR)Verb))
-            {
-                *idCmd = g_StaticInvokeCmdMap[i].IntVerb;
-                return TRUE;
-            }
-        }
+            Wanted = FALSE;
     }
-
-    POSITION it;
-    HRESULT hr = S_OK;
-    // Check the registry verbs
-    if (!IsUnicode)
-        hr = StringCchPrintfW(UnicodeStr, _countof(UnicodeStr), L"%hs", Verb);
-    else
-        hr = StringCchCopyW(UnicodeStr, _countof(UnicodeStr), (PCWSTR)Verb);
-    for (i = 0, it = m_StaticEntries.GetHeadPosition(); it && SUCCEEDED(hr); ++i)
-    {
-        StaticShellEntry& entry = m_StaticEntries.GetNext(it);
-        if (!_wcsicmp(entry.Verb, UnicodeStr))
-        {
-            *idCmd = m_iIdSCMFirst + i;
-            return TRUE;
-        }
-    }
-
-    for (it = m_DynamicEntries.GetHeadPosition(); it != NULL;)
-    {
-        DynamicShellEntry& entry = m_DynamicEntries.GetNext(it);
-        if (!entry.NumIds)
-            continue;
-        HRESULT hr = ::MapVerbToCmdId(Verb, IsUnicode, entry.pCM, 0, entry.NumIds - 1);
-        if (SUCCEEDED(hr))
-        {
-            *idCmd = m_iIdSHEFirst + entry.iIdCmdFirst + hr;
-            return TRUE;
-        }
-    }
-
-    // learn.microsoft.com/en-us/windows/win32/shell/dfm-mapcommandname
-    PWSTR pszVerbW = (PWSTR)Verb;
-    if (!IsUnicode)
-    {
-        SHAnsiToUnicode((PCSTR)Verb, UnicodeStr, _countof(UnicodeStr));
-        pszVerbW = UnicodeStr;
-    }
-    i = -1;
-    if (*pszVerbW && SUCCEEDED(_DoCallback(DFM_MAPCOMMANDNAME, (WPARAM)&i, pszVerbW)) && !HIWORD(i))
-    {
-        *idCmd = m_iIdCBFirst + i;
-        return TRUE;
-    }
-
-    return FALSE; // Note: Even if the verb is "open", we must fail if we can't find a handler
+    if (GetMenuItemCount(Menu) - Behind > (int)Index && IsSeparator(Menu, Index) && (!Index || IsSeparator(Menu, Index - 1)))
+        DeleteMenu(Menu, Index, MF_BYPOSITION);
 }
 
-HRESULT
-CDefaultContextMenu::InvokeShellExt(
-    LPCMINVOKECOMMANDINFOEX lpcmi)
+/* Running a command */
+
+STDMETHODIMP CStandardContextMenu::InvokeCommand(LPCMINVOKECOMMANDINFO lpcmi)
 {
-    TRACE("verb %p first %x last %x\n", lpcmi->lpVerb, m_iIdSHEFirst, m_iIdSHELast);
-
-    UINT idCmd = LOWORD(lpcmi->lpVerb);
-    PDynamicShellEntry pEntry = GetDynamicEntry(idCmd);
-    if (!pEntry)
-        return E_FAIL;
-
-    /* invoke the dynamic context menu */
-    lpcmi->lpVerb = MAKEINTRESOURCEA(idCmd - pEntry->iIdCmdFirst);
-    lpcmi->lpVerbW = MAKEINTRESOURCEW(idCmd - pEntry->iIdCmdFirst);
-    return pEntry->pCM->InvokeCommand((LPCMINVOKECOMMANDINFO)lpcmi);
-}
-
-DWORD
-CDefaultContextMenu::BrowserFlagsFromVerb(LPCMINVOKECOMMANDINFOEX lpcmi, PStaticShellEntry pEntry)
-{
-    CComPtr<IShellBrowser> psb;
-    HWND hwndTree;
-    LPCWSTR FlagsName;
-    WCHAR wszKey[sizeof("shell\\") + MAX_VERB];
-    HRESULT hr;
-
-    if (!m_site)
-        return 0;
-
-    /* Get a pointer to the shell browser */
-    hr = IUnknown_QueryService(m_site, SID_IShellBrowser, IID_PPV_ARG(IShellBrowser, &psb));
-    if (FAILED(hr))
-        return 0;
-
-    /* See if we are in Explore or Browse mode. If the browser's tree is present, we are in Explore mode.*/
-    if (SUCCEEDED(psb->GetControlWindow(FCW_TREE, &hwndTree)) && hwndTree)
-        FlagsName = L"ExplorerFlags";
-    else
-        FlagsName = L"BrowserFlags";
-
-    CComPtr<ICommDlgBrowser> pcdb;
-    if (SUCCEEDED(psb->QueryInterface(IID_PPV_ARG(ICommDlgBrowser, &pcdb))))
-    {
-        if (LOBYTE(GetVersion()) < 6 || FlagsName[0] == 'E')
-            return 0; // Don't browse in-place
-    }
-
-    /* Try to get the flag from the verb */
-    hr = StringCbPrintfW(wszKey, sizeof(wszKey), L"shell\\%s", pEntry->Verb.GetString());
-    if (FAILED_UNEXPECTEDLY(hr))
-        return 0;
-    return RegGetDword(pEntry->hkClass, wszKey, FlagsName, 0);
-}
-
-HRESULT
-CDefaultContextMenu::TryToBrowse(
-    LPCMINVOKECOMMANDINFOEX lpcmi, LPCITEMIDLIST pidlChild, DWORD wFlags)
-{
-    CComPtr<IShellBrowser> psb;
-    HRESULT hr;
-
-    if (!m_site)
-        return E_FAIL;
-
-    /* Get a pointer to the shell browser */
-    hr = IUnknown_QueryService(m_site, SID_IShellBrowser, IID_PPV_ARG(IShellBrowser, &psb));
-    if (FAILED(hr))
-        return hr;
-
-    PIDLIST_ABSOLUTE pidl;
-    hr = SHILCombine(m_pidlFolder, pidlChild, &pidl);
-    if (FAILED_UNEXPECTEDLY(hr))
-        return hr;
-
-    hr = psb->BrowseObject(pidl, wFlags & ~SBSP_RELATIVE);
-    ILFree(pidl);
-    return hr;
-}
-
-HRESULT
-CDefaultContextMenu::InvokePidl(LPCMINVOKECOMMANDINFOEX lpcmi, LPCITEMIDLIST pidl, PStaticShellEntry pEntry)
-{
-    const BOOL unicode = IsUnicode(*lpcmi);
-
-    LPITEMIDLIST pidlFull = ILCombine(m_pidlFolder, pidl);
-    if (pidlFull == NULL)
-    {
-        return E_FAIL;
-    }
-
-    WCHAR wszPath[MAX_PATH];
-    BOOL bHasPath = SHGetPathFromIDListW(pidlFull, wszPath);
-
-    WCHAR wszDir[MAX_PATH];
-
-    SHELLEXECUTEINFOW sei = { sizeof(sei) };
-    sei.fMask = SEE_MASK_CLASSKEY | SEE_MASK_IDLIST | (CmicFlagsToSeeFlags(lpcmi->fMask) & ~SEE_MASK_INVOKEIDLIST);
-    sei.hwnd = lpcmi->hwnd;
-    sei.nShow = lpcmi->nShow;
-    sei.lpVerb = pEntry->Verb;
-    sei.lpIDList = pidlFull;
-    sei.hkeyClass = pEntry->hkClass;
-    sei.dwHotKey = lpcmi->dwHotKey;
-    sei.hIcon = lpcmi->hIcon;
-    CmicPointToSeeMonitor((LPCMINVOKECOMMANDINFO)lpcmi, &sei);
-    sei.lpDirectory = wszDir;
-
-    if (unicode && !StrIsNullOrEmpty(lpcmi->lpDirectoryW))
-    {
-        sei.lpDirectory = lpcmi->lpDirectoryW;
-    }
-    else if (bHasPath)
-    {
-        wcscpy(wszDir, wszPath);
-        if (pidl)
-            PathRemoveFileSpec(wszDir);
-    }
-    else
-    {
-        if (!SHGetPathFromIDListW(m_pidlFolder, wszDir))
-            *wszDir = UNICODE_NULL;
-    }
-
-    if (bHasPath)
-        sei.lpFile = wszPath;
-
-    CComHeapPtr<WCHAR> pszParamsW;
-    if (unicode && !StrIsNullOrEmpty(lpcmi->lpParametersW))
-        sei.lpParameters = lpcmi->lpParametersW;
-    else if (!StrIsNullOrEmpty(lpcmi->lpParameters) && __SHCloneStrAtoW(&pszParamsW, lpcmi->lpParameters))
-        sei.lpParameters = pszParamsW;
-
-    if (!sei.lpClass && (lpcmi->fMask & (CMIC_MASK_HASLINKNAME | CMIC_MASK_HASTITLE)) && unicode)
-        sei.lpClass = lpcmi->lpTitleW; // Forward .lnk path from CShellLink::DoOpen (for consrv STARTF_TITLEISLINKNAME)
-
-    HRESULT hr = S_OK;
-    if (!ShellExecuteExW(&sei))
-    {
-        DWORD dwError = (lpcmi->fMask & CMIC_MASK_FLAG_NO_UI) ? GetLastError() : ERROR_CANCELLED;
-        hr = dwError ? HResultFromWin32(dwError) : E_FAIL;
-    }
-    ILFree(pidlFull);
-    return hr;
-}
-
-HRESULT
-CDefaultContextMenu::GetSelectionItemArray(IShellItemArray **ppSIA)
-{
-    *ppSIA = NULL;
-    if (m_pDataObj)
-        return SHCreateShellItemArrayFromDataObject(m_pDataObj, IID_PPV_ARG(IShellItemArray, ppSIA));
-    if (m_pidlFolder)
-        return SHCreateShellItemArrayFromIDLists(1, (PCIDLIST_ABSOLUTE_ARRAY)&m_pidlFolder, ppSIA);
-    return E_FAIL;
-}
-
-HRESULT
-CDefaultContextMenu::GetStaticCommandState(HKEY hkVerb, PCWSTR pszVerb, EXPCMDSTATE *pState)
-{
-    CComPtr<IExplorerCommandState> pECS;
-    CComPtr<IShellItemArray> pSIA;
-    CComPtr<IPropertyBag> pPB;
-    CLSID clsid;
-
-    HRESULT hr = SHELL_GetRegCLSID(hkVerb, NULL, L"CommandStateHandler", clsid);
-    if (FAILED(hr))
-        return hr;
-    hr = CoCreateInstance(clsid, NULL, CLSCTX_ALL, IID_PPV_ARG(IExplorerCommandState, &pECS));
-    if (FAILED_UNEXPECTEDLY(hr))
-        return hr;
-
-    CScopedSetObjectWithSite site(pECS, static_cast<IContextMenu*>(this));
-    SHCreatePropertyBagOnRegKey(hkVerb, NULL, STGM_READ, IID_PPV_ARG(IPropertyBag, &pPB));
-    IUnknown_InitializeCommand(pECS, pszVerb, pPB);
-    GetSelectionItemArray(&pSIA);
-    return pECS->GetState(pSIA, TRUE, pState);
-}
-
-HRESULT
-CDefaultContextMenu::InvokeRegVerb(
-    LPCMINVOKECOMMANDINFOEX lpcmi)
-{
-    INT iCmd = LOWORD(lpcmi->lpVerb);
-    HRESULT hr, hrItems = S_OK;
-    UINT i;
-
-    POSITION it = m_StaticEntries.FindIndex(iCmd);
-
-    if (it == NULL)
-        return HResultFromWin32(ERROR_NO_ASSOCIATION);
-
-    PStaticShellEntry pEntry = &m_StaticEntries.GetAt(it);
-
-    DWORD wFlags = BrowserFlagsFromVerb(lpcmi, pEntry);
-    if (wFlags && m_cidl == 1 && SUCCEEDED(TryToBrowse(lpcmi, m_apidl[0], wFlags)))
-        return S_OK;
-
-    CRegKey VerbKey;
-    WCHAR VerbKeyPath[sizeof("shell\\") + MAX_VERB];
-    hr = StringCbPrintfW(VerbKeyPath, sizeof(VerbKeyPath), L"shell\\%s", pEntry->Verb.GetString());
-    if (SUCCEEDED(hr) && (m_pDataObj || m_pidlFolder) &&
-        VerbKey.Open(pEntry->hkClass, VerbKeyPath, KEY_READ) == ERROR_SUCCESS)
-    {
-        CLSID clsid;
-
-        DWORD KeyState = 0;
-        if (lpcmi->fMask & CMIC_MASK_SHIFT_DOWN)
-            KeyState |= MK_SHIFT;
-        if (lpcmi->fMask & CMIC_MASK_CONTROL_DOWN)
-            KeyState |= MK_CONTROL;
-
-        POINTL *pPtl = NULL;
-        C_ASSERT(sizeof(POINT) == sizeof(POINTL));
-        if (lpcmi->fMask & CMIC_MASK_PTINVOKE)
-            pPtl = (POINTL*)&lpcmi->ptInvoke;
-
-        CComPtr<IExecuteCommand> pEC;
-        hr = SHELL_GetRegCLSID(VerbKey, L"command", L"DelegateExecute", clsid);
-        if (SUCCEEDED(hr))
-            hr = CoCreateInstance(clsid, NULL, CLSCTX_ALL, IID_PPV_ARG(IExecuteCommand, &pEC));
-        if (SUCCEEDED(hr))
-        {
-            CComPtr<IPropertyBag> pPB;
-            SHCreatePropertyBagOnRegKey(VerbKey, NULL, STGM_READ, IID_PPV_ARG(IPropertyBag, &pPB));
-            if (m_pDataObj)
-                return InvokeIExecuteCommandWithDataObject(pEC, pEntry->Verb.GetString(), pPB, m_pDataObj,
-                                                           lpcmi, static_cast<IContextMenu*>(this));
-            CComPtr<IShellItemArray> pSIA;
-            hr = GetSelectionItemArray(&pSIA);
-            if (FAILED_UNEXPECTEDLY(hr))
-                return hr;
-            return InvokeIExecuteCommand(pEC, pEntry->Verb.GetString(), pPB, pSIA,
-                                         lpcmi, static_cast<IContextMenu*>(this));
-        }
-
-        CComPtr<IExplorerCommand> pCommand;
-        hr = SHELL_GetRegCLSID(VerbKey, NULL, L"ExplorerCommandHandler", clsid);
-        if (SUCCEEDED(hr))
-            hr = CoCreateInstance(clsid, NULL, CLSCTX_ALL, IID_PPV_ARG(IExplorerCommand, &pCommand));
-        if (SUCCEEDED(hr))
-        {
-            CScopedSetObjectWithSite site(pCommand, static_cast<IContextMenu*>(this));
-            CComPtr<IPropertyBag> pPB;
-            CComPtr<IShellItemArray> pSIA;
-            SHCreatePropertyBagOnRegKey(VerbKey, NULL, STGM_READ, IID_PPV_ARG(IPropertyBag, &pPB));
-            IUnknown_InitializeCommand(pCommand, pEntry->Verb.GetString(), pPB);
-            hr = GetSelectionItemArray(&pSIA);
-            if (FAILED_UNEXPECTEDLY(hr))
-                return hr;
-            return pCommand->Invoke(pSIA, NULL);
-        }
-
-        CComPtr<IDropTarget> pDT;
-        hr = m_pDataObj ? SHELL_GetRegCLSID(VerbKey, L"DropTarget", L"CLSID", clsid) : E_FAIL;
-        if (SUCCEEDED(hr))
-            hr = CoCreateInstance(clsid, NULL, CLSCTX_ALL, IID_PPV_ARG(IDropTarget, &pDT));
-        if (SUCCEEDED(hr))
-        {
-            CScopedSetObjectWithSite site(pDT, static_cast<IContextMenu*>(this));
-            CComPtr<IPropertyBag> pPB;
-            SHCreatePropertyBagOnRegKey(VerbKey, NULL, STGM_READ, IID_PPV_ARG(IPropertyBag, &pPB));
-            IUnknown_InitializeCommand(pDT, pEntry->Verb.GetString(), pPB);
-            hr = SHSimulateDrop(pDT, m_pDataObj, KeyState, pPtl, NULL);
-            return hr;
-        }
-    }
-
-    /* Get the browse flags to see if we need to browse */
-    for (i=0; i < m_cidl; i++)
-    {
-        /* Check if we need to browse */
-        if (wFlags)
-        {
-            hr = TryToBrowse(lpcmi, m_apidl[i], wFlags);
-            if (SUCCEEDED(hr))
-            {
-                /* In WinXP if we have browsed, we don't open any more folders.
-                 * In Win7 we browse to the first folder we find and
-                 * open new windows for each of the rest of the folders */
-                UINT ntver = RosGetProcessEffectiveVersion();
-                if (ntver >= _WIN32_WINNT_VISTA)
-                    wFlags = 0; // FIXME: = SBSP_NEWBROWSER | (wFlags & ~SBSP_SAMEBROWSER);
-                else
-                    i = m_cidl;
-
-                continue;
-            }
-        }
-
-        HRESULT hrItem = InvokePidl(lpcmi, m_apidl[i], pEntry);
-        if (FAILED(hrItem) && SUCCEEDED(hrItems))
-            hrItems = hrItem;
-    }
-
-    if (!m_cidl && m_pidlFolder)
-        return InvokePidl(lpcmi, NULL, pEntry);
-
-    return hrItems;
-}
-
-HRESULT
-CDefaultContextMenu::_DoInvokeCommandCallback(
-    LPCMINVOKECOMMANDINFOEX lpcmi, WPARAM CmdId)
-{
-    BOOL Unicode = IsUnicode(*lpcmi);
-    WCHAR lParamBuf[MAX_PATH];
-    LPARAM lParam = 0;
-
-    if (Unicode && lpcmi->lpParametersW)
-        lParam = (LPARAM)lpcmi->lpParametersW;
-    else if (lpcmi->lpParameters)
-        lParam = SHAnsiToUnicode(lpcmi->lpParameters, lParamBuf, _countof(lParamBuf)) ? (LPARAM)lParamBuf : 0;
-
-    HRESULT hr;
-#if 0 // TODO: Try DFM_INVOKECOMMANDEX first.
-    DFMICS dfmics = { sizeof(DFMICS), lpcmi->fMask, lParam, m_iIdSCMFirst?, m_iIdDfltLast?, (LPCMINVOKECOMMANDINFO)lpcmi, m_site };
-    hr = _DoCallback(DFM_INVOKECOMMANDEX, CmdId, &dfmics);
-    if (hr == E_NOTIMPL)
-#endif
-        hr = _DoCallback(DFM_INVOKECOMMAND, CmdId, (void*)lParam);
-    return hr;
-}
-
-HRESULT
-WINAPI
-CDefaultContextMenu::InvokeCommand(
-    LPCMINVOKECOMMANDINFO lpcmi)
-{
-    CMINVOKECOMMANDINFOEX LocalInvokeInfo = {};
-    HRESULT Result;
-    UINT CmdId;
+    CMINVOKECOMMANDINFOEX Info = {};
+    WCHAR Name[VERB_CHARACTERS];
 
     if (!lpcmi || lpcmi->cbSize < sizeof(*lpcmi))
         return E_INVALIDARG;
-
-    /* Take a local copy of the fixed members of the
-       struct as we might need to modify the verb */
-    memcpy(&LocalInvokeInfo, lpcmi, min(sizeof(LocalInvokeInfo), lpcmi->cbSize));
-
-    /* Check if this is a string verb */
-    BOOL UnicodeVerb = IsUnicode(LocalInvokeInfo) && !IS_INTRESOURCE(LocalInvokeInfo.lpVerbW);
-    if (UnicodeVerb || !IS_INTRESOURCE(LocalInvokeInfo.lpVerb))
+    CopyMemory(&Info, lpcmi, min(sizeof(Info), (size_t)lpcmi->cbSize));
+    Info.cbSize = min(sizeof(Info), (size_t)lpcmi->cbSize);
+    if (IsUnicode(Info) && !IS_INTRESOURCE(Info.lpVerbW))
     {
-        /* Get the ID which corresponds to this verb, and update our local copy */
-        if (MapVerbToCmdId(UnicodeVerb ? (LPVOID)LocalInvokeInfo.lpVerbW : (LPVOID)LocalInvokeInfo.lpVerb, &CmdId, UnicodeVerb))
-            LocalInvokeInfo.lpVerb = MAKEINTRESOURCEA(CmdId);
-        else
-            return GetNoAssocError();
+        if (FAILED(StringCchCopyW(Name, _countof(Name), Info.lpVerbW)))
+            return E_INVALIDARG;
     }
-    CmdId = LOWORD(LocalInvokeInfo.lpVerb);
-
-    if (!m_DynamicEntries.IsEmpty() && CmdId >= m_iIdSHEFirst && CmdId < m_iIdSHELast)
-    {
-        LocalInvokeInfo.lpVerb -= m_iIdSHEFirst;
-        Result = InvokeShellExt(&LocalInvokeInfo);
-        return Result;
-    }
-
-    if (!m_StaticEntries.IsEmpty() && CmdId >= m_iIdSCMFirst && CmdId < m_iIdSCMLast)
-    {
-        LocalInvokeInfo.lpVerb -= m_iIdSCMFirst;
-        Result = InvokeRegVerb(&LocalInvokeInfo);
-        // TODO: if (FAILED(Result) && !(lpcmi->fMask & CMIC_MASK_FLAG_NO_UI)) SHELL_ErrorBox(m_pSite, Result);
-        return Result;
-    }
-
-    if (m_iIdCBFirst != m_iIdCBLast && CmdId >= m_iIdCBFirst && CmdId < m_iIdCBLast)
-    {
-        Result = _DoInvokeCommandCallback(&LocalInvokeInfo, CmdId - m_iIdCBFirst);
-        return Result;
-    }
-
-    if (m_iIdDfltFirst != m_iIdDfltLast && CmdId >= m_iIdDfltFirst && CmdId < m_iIdDfltLast)
-    {
-        CmdId -= m_iIdDfltFirst;
-        /* See the definitions of IDM_CUT and co to see how this works */
-        CmdId += DCM_FCIDM_SHVIEW_OFFSET;
-    }
-
-    if (LocalInvokeInfo.cbSize >= sizeof(CMINVOKECOMMANDINFOEX) && (LocalInvokeInfo.fMask & CMIC_MASK_PTINVOKE))
-    {
-        if (m_pDataObj && FAILED_UNEXPECTEDLY(DataObject_SetOffset(m_pDataObj, &LocalInvokeInfo.ptInvoke)))
-        {
-            ERR("Unable to add OFFSET to DataObject!\n");
-        }
-    }
-
-    /* Check if this is a Id */
-    switch (CmdId)
-    {
-    case FCIDM_SHVIEW_INSERT:
-        Result = DoPaste(&LocalInvokeInfo, FALSE);
-        break;
-    case FCIDM_SHVIEW_INSERTLINK:
-        Result = DoPaste(&LocalInvokeInfo, TRUE);
-        break;
-    case FCIDM_SHVIEW_COPY:
-    case FCIDM_SHVIEW_CUT:
-        Result = DoCopyOrCut(&LocalInvokeInfo, CmdId == FCIDM_SHVIEW_COPY);
-        break;
-    case FCIDM_SHVIEW_CREATELINK:
-        Result = DoCreateLink(&LocalInvokeInfo);
-        break;
-    case FCIDM_SHVIEW_DELETE:
-        Result = DoDelete(&LocalInvokeInfo);
-        break;
-    case FCIDM_SHVIEW_RENAME:
-        Result = DoRename(&LocalInvokeInfo);
-        break;
-    case FCIDM_SHVIEW_PROPERTIES:
-        Result = DoProperties(&LocalInvokeInfo);
-        break;
-    case FCIDM_SHVIEW_NEWFOLDER:
-        Result = DoCreateNewFolder(&LocalInvokeInfo);
-        break;
-    case FCIDM_SHVIEW_UNDO:
-        Result = DoUndo(&LocalInvokeInfo);
-        break;
-    default:
-        Result = E_INVALIDARG;
-        ERR("Unhandled Verb %xl\n", LOWORD(LocalInvokeInfo.lpVerb));
-        break;
-    }
-
-    return Result;
+    else if (IS_INTRESOURCE(Info.lpVerb))
+        return RunNumber(Info, LOWORD(Info.lpVerb));
+    else if (!SHAnsiToUnicode(Info.lpVerb, Name, _countof(Name)))
+        return E_INVALIDARG;
+    return RunName(Info, Name);
 }
 
-HRESULT
-WINAPI
-CDefaultContextMenu::GetCommandString(
-    UINT_PTR idCommand,
-    UINT uFlags,
-    UINT* lpReserved,
-    LPSTR lpszName,
-    UINT uMaxNameLen)
+MENU_HANDLER *CStandardContextMenu::FindHandler(UINT Offset)
 {
-    /* We don't handle the help text yet */
-    if (uFlags == GCS_HELPTEXTA ||
-        uFlags == GCS_HELPTEXTW ||
-        HIWORD(idCommand) != 0)
+    for (int i = 0; i < m_Handlers.GetSize(); i++)
     {
+        if (Offset >= m_Handlers[i].First && Offset - m_Handlers[i].First < m_Handlers[i].Count)
+            return &m_Handlers[i];
+    }
+    return NULL;
+}
+
+HRESULT CStandardContextMenu::RunNumber(CMINVOKECOMMANDINFOEX &Info, UINT Offset)
+{
+    MENU_HANDLER *Handler = FindHandler(Offset);
+
+    if (Handler)
+        return RunHandler(Info, *Handler, Offset - Handler->First);
+    if (Offset < m_DefaultEnd)
+        return RunDefaultCommand(Info, Offset);
+    if (Offset < m_FolderEnd)
+        return RunFolderCommand(Info, Offset - m_DefaultEnd);
+    if (Offset >= m_VerbFirst && Offset < m_TopFirst)
+        return RunVerb(Info, m_Verbs[Offset - m_VerbFirst]);
+    if (Offset >= m_TopFirst && Offset < m_End)
+        return RunFolderCommand(Info, Offset - m_TopFirst);
+    /* FIXME: the background menu of a view passes its own numbers on */
+    if (Offset == FCIDM_SHVIEW_NEWFOLDER)
+        return CreateFolder(Info.hwnd);
+    /* TODO: FCIDM_SHVIEW_UNDO */
+    return Offset >= VIEW_COMMANDS ? RunDefaultCommand(Info, Offset - VIEW_COMMANDS) : E_INVALIDARG;
+}
+
+HRESULT CStandardContextMenu::RunName(CMINVOKECOMMANDINFOEX &Info, PWSTR Name)
+{
+    int Command = -1;
+
+    for (UINT i = 0; i < _countof(DefaultCommands); i++)
+    {
+        if (!_wcsicmp(Name, DefaultCommands[i].Verb))
+            return RunDefaultCommand(Info, DefaultCommands[i].Id);
+    }
+    if (*Name && SUCCEEDED(AskFolder(DFM_MAPCOMMANDNAME, (WPARAM)&Command, (LPARAM)Name)) && !HIWORD(Command))
+        return RunFolderCommand(Info, Command);
+    /* FIXME: a handler has to get the name itself, but some of ours take the pointer for a number */
+    for (int i = 0; i < m_Handlers.GetSize(); i++)
+    {
+        MENU_HANDLER &Handler = m_Handlers[i];
+
+        for (UINT Id = 0; Id < Handler.Count; Id++)
+        {
+            CHAR Narrow[VERB_CHARACTERS] = "";
+            WCHAR Verb[VERB_CHARACTERS] = L"";
+
+            if ((FAILED(Handler.Menu->GetCommandString(Id, GCS_VERBW, NULL, (LPSTR)Verb, _countof(Verb))) || !*Verb) &&
+                SUCCEEDED(Handler.Menu->GetCommandString(Id, GCS_VERBA, NULL, Narrow, _countof(Narrow))))
+            {
+                SHAnsiToUnicode(Narrow, Verb, _countof(Verb));
+            }
+            if (*Verb && !_wcsicmp(Verb, Name))
+                return RunHandler(Info, Handler, Id);
+        }
+    }
+    for (int i = 0; i < m_Verbs.GetSize(); i++)
+    {
+        if (!m_Verbs[i].Name.CompareNoCase(Name))
+            return RunVerb(Info, m_Verbs[i]);
+    }
+    if (!_wcsicmp(Name, CMDSTR_NEWFOLDERW))
+        return CreateFolder(Info.hwnd);
+    return m_Handlers.GetSize() || m_Verbs.GetSize() ? HRESULT_FROM_WIN32(ERROR_NO_ASSOCIATION) : E_INVALIDARG;
+}
+
+HRESULT CStandardContextMenu::RunHandler(CMINVOKECOMMANDINFOEX &Info, MENU_HANDLER &Handler, UINT Command)
+{
+    Info.lpVerb = MAKEINTRESOURCEA(Command);
+    Info.lpVerbW = MAKEINTRESOURCEW(Command);
+    return Handler.Menu->InvokeCommand((LPCMINVOKECOMMANDINFO)&Info);
+}
+
+HRESULT CStandardContextMenu::RunFolderCommand(CMINVOKECOMMANDINFOEX &Info, UINT Command)
+{
+    FOLDER_INVOKE_INFO Folder = { sizeof(Folder), Info.fMask, 0, m_First, m_DefaultEnd, (LPCMINVOKECOMMANDINFO)&Info, m_Site };
+    CComHeapPtr<WCHAR> Wide;
+    HRESULT hr;
+
+    if (Command != DFM_CMD_LINK)
+    {
+        if (IsUnicode(Info) && Info.lpParametersW)
+            Folder.lParam = (LPARAM)Info.lpParametersW;
+        else if (Info.lpParameters && __SHCloneStrAtoW(&Wide, Info.lpParameters))
+            Folder.lParam = (LPARAM)(PWSTR)Wide;
+    }
+    hr = AskFolder(DFM_INVOKECOMMANDEX, Command, (LPARAM)&Folder);
+    return hr == E_NOTIMPL ? AskFolder(DFM_INVOKECOMMAND, Command, Folder.lParam) : hr;
+}
+
+/* The folder hears of these commands first, and S_FALSE leaves them to the menu */
+HRESULT CStandardContextMenu::RunDefaultCommand(CMINVOKECOMMANDINFOEX &Info, UINT Id)
+{
+    const DEFAULT_COMMAND *Command = FindDefaultCommand(Id);
+    HRESULT hr;
+
+    if (!Command && Id != COMMAND_LINKHERE)
+        return E_INVALIDARG;
+    if (Info.cbSize >= sizeof(Info) && (Info.fMask & CMIC_MASK_PTINVOKE) && m_Data)
+        DataObject_SetOffset(m_Data, &Info.ptInvoke);
+    if (HasFolderCallback())
+    {
+        hr = RunFolderCommand(Info, Command ? Command->FolderCommand : DFM_CMD_PASTELINK);
+        /* FIXME: a failure has to end the other commands as well, but the folder of the drives fails them all */
+        if (hr == S_OK || (hr != S_FALSE && (Id == IDM_DELETE || Id == IDM_PROPERTIES)))
+            return hr;
+    }
+    switch (Id)
+    {
+        case IDM_CUT:
+        case IDM_COPY:
+            return CopyItems(Id == IDM_CUT);
+        case IDM_INSERT:
+        case COMMAND_LINKHERE:
+            return PasteItems(Info, Id == COMMAND_LINKHERE);
+        case IDM_CREATELINK:
+            return LinkItems(Info);
+        case IDM_DELETE:
+            return DeleteItems(Info);
+        case IDM_RENAME:
+            return RenameItem();
+        default:
+            return SHELL32_ShowPropertiesDialog(m_Data);
+    }
+}
+
+HRESULT CStandardContextMenu::CopyItems(BOOL Cut)
+{
+    CComPtr<IShellFolderView> View;
+    HRESULT hr;
+
+    if (!m_Count || !m_Data)
+        return E_FAIL;
+    DataObj_SetDWORD(m_Data, RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT), Cut ? DROPEFFECT_MOVE : DROPEFFECT_COPY | DROPEFFECT_LINK);
+    if (m_Site && SUCCEEDED(IUnknown_QueryService(m_Site, SID_SFolderView, IID_PPV_ARG(IShellFolderView, &View))))
+        View->SetPoints(m_Data);
+    hr = OleSetClipboard(m_Data);
+    if (SUCCEEDED(hr) && View)
+        View->SetClipboard(Cut);
+    return SUCCEEDED(hr) ? S_OK : hr;
+}
+
+HRESULT CStandardContextMenu::PasteItems(const CMINVOKECOMMANDINFOEX &Info, BOOL Link)
+{
+    CComPtr<IDataObject> Data;
+    CComPtr<IDropTarget> Target;
+    DWORD Effect, Keys = 0;
+    HRESULT hr;
+
+    hr = OleGetClipboard(&Data);
+    if (FAILED(hr))
+        return hr;
+    Effect = DataObj_GetDWORD(Data, RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT), DROPEFFECT_NONE);
+    if (Link || (Effect & (DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK)) == DROPEFFECT_LINK)
+        Keys = MK_CONTROL | MK_SHIFT;
+    else if (Effect & DROPEFFECT_COPY)
+        Keys = MK_CONTROL;
+    else if (Effect & DROPEFFECT_MOVE)
+        Keys = MK_SHIFT;
+
+    if (m_Count)
+        hr = m_Folder->GetUIObjectOf(NULL, 1, const_cast<PCUITEMID_CHILD_ARRAY>(m_Items), IID_NULL_PPV_ARG(IDropTarget, &Target));
+    else
+        hr = m_Folder->CreateViewObject(NULL, IID_PPV_ARG(IDropTarget, &Target));
+    if (FAILED(hr))
+        return hr;
+    if (!Link && m_Site && Info.hwnd && !(Info.fMask & CMIC_MASK_NOASYNC))
+        CFSDropTarget::SimulateClipboardPaste(Target, Data, Keys);
+    else
+        SHSimulateDrop(Target, Data, Keys, NULL, NULL);
+    return S_OK;
+}
+
+static HRESULT SaveLink(PCIDLIST_ABSOLUTE Target, PCWSTR File)
+{
+    CComPtr<IPersistStream> Persist;
+    CComPtr<IShellLinkW> Link;
+    CComPtr<IStream> Stream;
+    HRESULT hr;
+
+    hr = CoCreateInstance(CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARG(IShellLinkW, &Link));
+    if (SUCCEEDED(hr))
+        hr = Link->SetIDList(Target);
+    if (SUCCEEDED(hr))
+        hr = Link->QueryInterface(IID_PPV_ARG(IPersistStream, &Persist));
+    if (SUCCEEDED(hr))
+        hr = SHCreateStreamOnFileW(File, STGM_WRITE | STGM_SHARE_EXCLUSIVE, &Stream);
+    return SUCCEEDED(hr) ? Persist->Save(Stream, FALSE) : hr;
+}
+
+/* The link is complete before it gets its name, which is the first free one */
+static HRESULT CreateDriveLinkOnDesktop(IShellFolder *Folder, PCIDLIST_ABSOLUTE Parent, PCUITEMID_CHILD Drive)
+{
+    WCHAR Directory[MAX_PATH], Name[MAX_PATH], Suffix[40], Temporary[MAX_PATH], Path[MAX_PATH];
+    CComHeapPtr<ITEMIDLIST_ABSOLUTE> Target;
+    PWSTR End = Name;
+    DWORD Error;
+    HRESULT hr;
+
+    hr = SHGetFolderPathW(NULL, CSIDL_DESKTOPDIRECTORY, NULL, SHGFP_TYPE_CURRENT, Directory);
+    if (SUCCEEDED(hr))
+        hr = DisplayNameOfW(Folder, Drive, SHGDN_NORMAL | SHGDN_INFOLDER, Name, _countof(Name));
+    if (SUCCEEDED(hr))
+        hr = SHILCombine(Parent, Drive, &Target);
+    if (FAILED(hr))
+        return hr;
+    for (PCWSTR Next = Name; *Next; Next++)
+    {
+        if (!wcschr(INVALID_FILETITLE_CHARACTERSW, *Next))
+            *End++ = *Next;
+    }
+    *End = UNICODE_NULL;
+    if (!*Name || !PathAddBackslashW(Directory))
+        return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+    if (LoadStringW(shell32_hInstance, IDS_LNK_FILE, Suffix, _countof(Suffix)) &&
+        (FAILED(StringCchCatW(Name, _countof(Name), L" - ")) || FAILED(StringCchCatW(Name, _countof(Name), Suffix))))
+    {
+        return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+    }
+    if (!GetTempFileNameW(Directory, L"lnk", 0, Temporary))
+        return HRESULT_FROM_WIN32(GetLastError());
+
+    hr = SaveLink(Target, Temporary);
+    for (UINT Number = 1; SUCCEEDED(hr) && Number <= 1000; Number++)
+    {
+        hr = StringCchPrintfW(Path, _countof(Path), Number == 1 ? L"%s%s.lnk" : L"%s%s (%u).lnk", Directory, Name, Number);
+        if (FAILED(hr))
+            break;
+        if (MoveFileW(Temporary, Path))
+        {
+            SHChangeNotify(SHCNE_CREATE, SHCNF_PATHW, Path, NULL);
+            return S_OK;
+        }
+        Error = GetLastError();
+        if ((Error != ERROR_ALREADY_EXISTS && Error != ERROR_FILE_EXISTS) || Number == 1000)
+            hr = HRESULT_FROM_WIN32(Error);
+    }
+    DeleteFileW(Temporary);
+    return hr;
+}
+
+HRESULT CStandardContextMenu::LinkItems(const CMINVOKECOMMANDINFOEX &Info)
+{
+    CComPtr<IDropTarget> Target;
+    HRESULT hr;
+    int Answer;
+
+    if (!m_Count || !m_Data)
+        return E_FAIL;
+    /* Nothing can be written next to a drive */
+    if (m_Count == 1 && m_FolderList && _ILIsMyComputer(m_FolderList) && _ILIsPidlSimple(m_FolderList) &&
+        _ILIsPidlSimple(m_Items[0]) && _ILIsDrive(m_Items[0]))
+    {
+        if (!(Info.fMask & CMIC_MASK_FLAG_NO_UI))
+        {
+            Answer = ShellMessageBoxW(shell32_hInstance, Info.hwnd ? Info.hwnd : m_Window, MAKEINTRESOURCEW(IDS_DRIVE_SHORTCUT_PROMPT),
+                                      MAKEINTRESOURCEW(IDS_DRIVE_SHORTCUT_TITLE), MB_YESNO | MB_ICONQUESTION);
+            if (Answer != IDYES)
+                return Answer == IDNO ? S_OK : E_FAIL;
+        }
+        return CreateDriveLinkOnDesktop(m_Folder, m_FolderList, m_Items[0]);
+    }
+    hr = m_Folder->CreateViewObject(NULL, IID_PPV_ARG(IDropTarget, &Target));
+    if (FAILED(hr))
+        return hr;
+    SHSimulateDrop(Target, m_Data, MK_CONTROL | MK_SHIFT, NULL, NULL);
+    return S_OK;
+}
+
+HRESULT CStandardContextMenu::DeleteItems(const CMINVOKECOMMANDINFOEX &Info)
+{
+    CComPtr<IDropTarget> Target;
+    HRESULT hr;
+
+    if (!m_Count || !m_Data)
+        return E_FAIL;
+    hr = CRecyclerDropTarget_CreateInstance(IID_PPV_ARG(IDropTarget, &Target));
+    if (FAILED(hr))
+        return hr;
+    SHSimulateDrop(Target, m_Data, KeysOfInvoke(Info) & MK_SHIFT, NULL, NULL);
+    return S_OK;
+}
+
+HRESULT CStandardContextMenu::RenameItem()
+{
+    CComPtr<IShellView> View;
+    HRESULT hr;
+
+    if (!m_Count)
+        return E_FAIL;
+    hr = GetViewOfSite(m_Site, View);
+    return SUCCEEDED(hr) ? View->SelectItem(m_Items[0], SVSI_DESELECTOTHERS | SVSI_EDIT | SVSI_ENSUREVISIBLE | SVSI_FOCUSED | SVSI_SELECT) : hr;
+}
+
+HRESULT CStandardContextMenu::CreateFolder(HWND Owner)
+{
+    WCHAR Parent[MAX_PATH], Name[80], Path[MAX_PATH];
+    CComHeapPtr<ITEMIDLIST_ABSOLUTE> List;
+    CComPtr<IShellView> View;
+    int Error;
+
+    if (!m_FolderList || !SHGetPathFromIDListW(m_FolderList, Parent) ||
+        !LoadStringW(shell32_hInstance, IDS_NEWFOLDER, Name, _countof(Name)) ||
+        !PathYetAnotherMakeUniqueName(Path, Parent, NULL, Name))
+    {
+        return E_FAIL;
+    }
+    Error = SHCreateDirectory(Owner, Path);
+    if (Error)
+        return HRESULT_FROM_WIN32(Error);
+    SHChangeNotify(SHCNE_MKDIR, SHCNF_PATHW | SHCNF_FLUSH, Path, NULL);
+    if (m_Site && SUCCEEDED(IUnknown_QueryService(m_Site, SID_SFolderView, IID_PPV_ARG(IShellView, &View))) &&
+        SUCCEEDED(SHILCreateFromPathW(Path, &List, NULL)))
+    {
+        View->SelectItem(ILFindLastID(List), SVSI_DESELECTOTHERS | SVSI_EDIT | SVSI_ENSUREVISIBLE | SVSI_FOCUSED | SVSI_SELECT);
+    }
+    return S_OK;
+}
+
+HRESULT CStandardContextMenu::GetItemArray(CComPtr<IShellItemArray> &Array)
+{
+    PCIDLIST_ABSOLUTE Folder = m_FolderList;
+
+    if (m_Data)
+        return SHCreateShellItemArrayFromDataObject(m_Data, IID_PPV_ARG(IShellItemArray, &Array));
+    return Folder ? SHCreateShellItemArrayFromIDLists(1, &Folder, &Array) : E_FAIL;
+}
+
+/* A verb can open its item in the window that shows the menu. The window has other flags while it shows its tree */
+DWORD CStandardContextMenu::GetBrowseFlags(HKEY Verb)
+{
+    CComPtr<ICommDlgBrowser> Dialog;
+    CComPtr<IShellBrowser> Browser;
+    HWND Tree = NULL;
+
+    if (!m_Site || FAILED(IUnknown_QueryService(m_Site, SID_IShellBrowser, IID_PPV_ARG(IShellBrowser, &Browser))))
+        return 0;
+    if (FAILED(Browser->GetControlWindow(FCW_TREE, &Tree)))
+        Tree = NULL;
+    if (Tree && SUCCEEDED(Browser->QueryInterface(IID_PPV_ARG(ICommDlgBrowser, &Dialog))))
+        return 0;
+    return RegGetDword(Verb, NULL, Tree ? L"ExplorerFlags" : L"BrowserFlags", 0);
+}
+
+HRESULT CStandardContextMenu::BrowseTo(PCUITEMID_CHILD Item, DWORD Flags)
+{
+    CComHeapPtr<ITEMIDLIST_ABSOLUTE> List;
+    CComPtr<IShellBrowser> Browser;
+    HRESULT hr;
+
+    hr = IUnknown_QueryService(m_Site, SID_IShellBrowser, IID_PPV_ARG(IShellBrowser, &Browser));
+    if (SUCCEEDED(hr))
+        hr = SHILCombine(m_FolderList, Item, &List);
+    return SUCCEEDED(hr) ? Browser->BrowseObject(List, Flags & ~SBSP_RELATIVE) : hr;
+}
+
+/* The objects that can stand for a command, in the order in which they are asked */
+HRESULT CStandardContextMenu::RunVerbObject(CMINVOKECOMMANDINFOEX &Info, const MENU_VERB &Entry, HKEY Verb, BOOL &Done)
+{
+    POINTL *Point = Info.fMask & CMIC_MASK_PTINVOKE ? (POINTL *)&Info.ptInvoke : NULL;
+    CComPtr<IExplorerCommand> Explorer;
+    CComPtr<IExecuteCommand> Execute;
+    CComPtr<IShellItemArray> Items;
+    CComPtr<IDropTarget> Target;
+    CComPtr<IPropertyBag> Bag;
+    CLSID Class;
+    HRESULT hr;
+
+    C_ASSERT(sizeof(POINT) == sizeof(POINTL));
+    Done = TRUE;
+    SHCreatePropertyBagOnRegKey(Verb, NULL, STGM_READ, IID_PPV_ARG(IPropertyBag, &Bag));
+    if (SUCCEEDED(ReadClassId(Verb, L"command", L"DelegateExecute", Class)) &&
+        SUCCEEDED(CoCreateInstance(Class, NULL, CLSCTX_ALL, IID_PPV_ARG(IExecuteCommand, &Execute))))
+    {
+        if (m_Data)
+            return InvokeIExecuteCommandWithDataObject(Execute, Entry.Name, Bag, m_Data, &Info, AsSite());
+        hr = GetItemArray(Items);
+        return SUCCEEDED(hr) ? InvokeIExecuteCommand(Execute, Entry.Name, Bag, Items, &Info, AsSite()) : hr;
+    }
+    if (SUCCEEDED(ReadClassId(Verb, NULL, L"ExplorerCommandHandler", Class)) &&
+        SUCCEEDED(CoCreateInstance(Class, NULL, CLSCTX_ALL, IID_PPV_ARG(IExplorerCommand, &Explorer))))
+    {
+        CScopedSetObjectWithSite Site(Explorer, AsSite());
+
+        IUnknown_InitializeCommand(Explorer, Entry.Name, Bag);
+        hr = GetItemArray(Items);
+        return SUCCEEDED(hr) ? Explorer->Invoke(Items, NULL) : hr;
+    }
+    if (m_Data && SUCCEEDED(ReadClassId(Verb, L"DropTarget", L"CLSID", Class)) &&
+        SUCCEEDED(CoCreateInstance(Class, NULL, CLSCTX_ALL, IID_PPV_ARG(IDropTarget, &Target))))
+    {
+        CScopedSetObjectWithSite Site(Target, AsSite());
+
+        IUnknown_InitializeCommand(Target, Entry.Name, Bag);
+        hr = SHSimulateDrop(Target, m_Data, KeysOfInvoke(Info), Point, NULL);
+        return SUCCEEDED(hr) ? S_OK : hr;
+    }
+    Done = FALSE;
+    return S_OK;
+}
+
+HRESULT CStandardContextMenu::RunVerb(CMINVOKECOMMANDINFOEX &Info, const MENU_VERB &Entry)
+{
+    HRESULT hr = S_OK, Result;
+    DWORD Browse;
+    CRegKey Verb;
+    BOOL Done;
+
+    if (Verb.Open(Entry.Key, L"shell\\" + Entry.Name, KEY_READ))
+        return HRESULT_FROM_WIN32(ERROR_NO_ASSOCIATION);
+    Browse = m_Count ? GetBrowseFlags(Verb) : 0;
+    if (Browse && m_Count == 1 && SUCCEEDED(BrowseTo(m_Items[0], Browse)))
+        return S_OK;
+    if (m_Data || m_FolderList)
+    {
+        hr = RunVerbObject(Info, Entry, Verb, Done);
+        if (Done)
+            return hr;
+    }
+    if (!m_Count)
+        return m_FolderList ? ExecuteVerb(Info, Entry, NULL) : E_FAIL;
+    /* One folder can use the window, and the others open their own */
+    for (UINT i = 0; i < m_Count; i++)
+    {
+        if (Browse && SUCCEEDED(BrowseTo(m_Items[i], Browse)))
+        {
+            Browse = 0;
+            continue;
+        }
+        Result = ExecuteVerb(Info, Entry, m_Items[i]);
+        if (SUCCEEDED(hr))
+            hr = Result;
+    }
+    return hr;
+}
+
+HRESULT CStandardContextMenu::ExecuteVerb(const CMINVOKECOMMANDINFOEX &Info, const MENU_VERB &Entry, PCUITEMID_CHILD Item)
+{
+    CComHeapPtr<ITEMIDLIST> List(ILCombine(m_FolderList, Item));
+    WCHAR Path[MAX_PATH], Directory[MAX_PATH] = L"";
+    SHELLEXECUTEINFOW Execute = { sizeof(Execute) };
+    const BOOL Wide = IsUnicode(Info);
+    CComHeapPtr<WCHAR> Parameters;
+
+    if (!List)
+        return E_OUTOFMEMORY;
+    Execute.fMask = SEE_MASK_CLASSKEY | SEE_MASK_IDLIST | (CmicFlagsToSeeFlags(Info.fMask) & ~SEE_MASK_INVOKEIDLIST);
+    Execute.hwnd = Info.hwnd;
+    Execute.nShow = Info.nShow;
+    Execute.lpVerb = Entry.Name;
+    Execute.hkeyClass = Entry.Key;
+    Execute.lpIDList = (LPITEMIDLIST)List;
+    Execute.dwHotKey = Info.dwHotKey;
+    Execute.hIcon = Info.hIcon;
+    CmicPointToSeeMonitor((LPCMINVOKECOMMANDINFO)&Info, &Execute);
+
+    if (SHGetPathFromIDListW(List, Path))
+    {
+        Execute.lpFile = Path;
+        StringCchCopyW(Directory, _countof(Directory), Path);
+        if (Item)
+            PathRemoveFileSpecW(Directory);
+    }
+    else if (!SHGetPathFromIDListW(m_FolderList, Directory))
+        *Directory = UNICODE_NULL;
+    Execute.lpDirectory = Wide && !StrIsNullOrEmpty(Info.lpDirectoryW) ? Info.lpDirectoryW : Directory;
+    if (Wide && !StrIsNullOrEmpty(Info.lpParametersW))
+        Execute.lpParameters = Info.lpParametersW;
+    else if (!StrIsNullOrEmpty(Info.lpParameters) && __SHCloneStrAtoW(&Parameters, Info.lpParameters))
+        Execute.lpParameters = Parameters;
+    /* The path of a link goes on to the process that the link starts */
+    if (Wide && (Info.fMask & (CMIC_MASK_HASLINKNAME | CMIC_MASK_HASTITLE)))
+        Execute.lpClass = Info.lpTitleW;
+
+    /* A failure that was already shown comes as ERROR_CANCELLED */
+    return ShellExecuteExW(&Execute) ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+}
+
+/* What a command is called */
+
+STDMETHODIMP CStandardContextMenu::GetCommandString(UINT_PTR idCommand, UINT uFlags, UINT *lpReserved, LPSTR lpszName, UINT uMaxNameLen)
+{
+    const UINT Offset = LOWORD(idCommand), Type = uFlags & ~GCS_UNICODE;
+    const BOOL Wide = (uFlags & GCS_UNICODE) != 0;
+    const DEFAULT_COMMAND *Command = NULL;
+    MENU_HANDLER *Handler;
+    WCHAR Text[VERB_CHARACTERS] = L"";
+
+    if (HIWORD(idCommand))
+        return E_INVALIDARG;
+    Handler = FindHandler(Offset);
+    if (Handler)
+        return Handler->Menu->GetCommandString(Offset - Handler->First, uFlags, lpReserved, lpszName, uMaxNameLen);
+
+    if ((Offset >= m_DefaultEnd && Offset < m_FolderEnd) || (Offset >= m_TopFirst && Offset < m_End))
+    {
+        const UINT Id = Offset - (Offset < m_FolderEnd ? m_DefaultEnd : m_TopFirst);
+
+        switch (Type)
+        {
+            case GCS_VERBA:
+                return AskFolder(Wide ? DFM_GETVERBW : DFM_GETVERBA, MAKEWPARAM(Id, uMaxNameLen), (LPARAM)lpszName);
+            case GCS_HELPTEXTA:
+                return AskFolder(Wide ? DFM_GETHELPTEXTW : DFM_GETHELPTEXT, MAKEWPARAM(Id, uMaxNameLen), (LPARAM)lpszName);
+            case GCS_VALIDATEA:
+                return AskFolder(DFM_VALIDATECMD, Id, 0);
+        }
         return E_NOTIMPL;
     }
 
-    UINT CmdId = LOWORD(idCommand);
-
-    if ((uFlags == GCS_VERBA || uFlags == GCS_VERBW) &&
-        m_iIdCBFirst != m_iIdCBLast && CmdId >= m_iIdCBFirst && CmdId < m_iIdCBLast)
+    if (Offset >= m_VerbFirst && Offset < m_TopFirst)
     {
-        UINT uMsg = (uFlags == GCS_VERBA) ? DFM_GETVERBA : DFM_GETVERBW;
-        WPARAM wParam = MAKEWPARAM(CmdId - m_iIdCBFirst, uMaxNameLen);
-        HRESULT hr = _DoCallback(uMsg, wParam, lpszName);
-        if (hr == S_OK)
+        const MENU_VERB &Entry = m_Verbs[Offset - m_VerbFirst];
+        CRegKey Verb;
+
+        if (Type == GCS_VALIDATEA)
             return S_OK;
+        if (Type == GCS_VERBA)
+            StringCchCopyW(Text, _countof(Text), Entry.Name);
+        else if (Type != GCS_HELPTEXTA || Verb.Open(Entry.Key, L"shell\\" + Entry.Name, KEY_READ) ||
+                 !GetVerbText(Verb, Entry.Name, Text, _countof(Text)))
+        {
+            return E_NOTIMPL;
+        }
+        else
+            SHStripMneumonicW(Text);
     }
-
-    if (!m_DynamicEntries.IsEmpty() && CmdId >= m_iIdSHEFirst && CmdId < m_iIdSHELast)
+    else
     {
-        idCommand -= m_iIdSHEFirst;
-        PDynamicShellEntry pEntry = GetDynamicEntry(idCommand);
-        if (!pEntry)
-            return E_FAIL;
-
-        idCommand -= pEntry->iIdCmdFirst;
-        return pEntry->pCM->GetCommandString(idCommand,
-                                             uFlags,
-                                             lpReserved,
-                                             lpszName,
-                                             uMaxNameLen);
-    }
-
-    if (!m_StaticEntries.IsEmpty() && CmdId >= m_iIdSCMFirst && CmdId < m_iIdSCMLast)
-    {
-        /* Validation just returns S_OK on a match. The id exists. */
-        if (uFlags == GCS_VALIDATEA || uFlags == GCS_VALIDATEW)
-            return S_OK;
-
-        CmdId -= m_iIdSCMFirst;
-
-        POSITION it = m_StaticEntries.FindIndex(CmdId);
-
-        if (it == NULL)
+        if (Offset < m_DefaultEnd)
+            Command = FindDefaultCommand(Offset);
+        else if (Offset >= VIEW_COMMANDS)
+            Command = FindDefaultCommand(Offset - VIEW_COMMANDS);
+        if (!Command && Offset >= m_DefaultEnd)
             return E_INVALIDARG;
-
-        PStaticShellEntry pEntry = &m_StaticEntries.GetAt(it);
-
-        if (uFlags == GCS_VERBW)
-            return StringCchCopyW((LPWSTR)lpszName, uMaxNameLen, pEntry->Verb);
-
-        if (uFlags == GCS_VERBA)
-        {
-            if (SHUnicodeToAnsi(pEntry->Verb, lpszName, uMaxNameLen))
-                return S_OK;
-        }
-
-        return E_INVALIDARG;
+        if (Type == GCS_VALIDATEA)
+            return S_FALSE;
+        if (!Command)
+            return E_FAIL;
+        /* TODO: the help texts of the default part */
+        if (Type != GCS_VERBA)
+            return E_NOTIMPL;
+        StringCchCopyW(Text, _countof(Text), Command->Verb);
     }
-
-    //FIXME: Should we handle callbacks here?
-    if (m_iIdDfltFirst != m_iIdDfltLast && CmdId >= m_iIdDfltFirst && CmdId < m_iIdDfltLast)
-    {
-        CmdId -= m_iIdDfltFirst;
-        /* See the definitions of IDM_CUT and co to see how this works */
-        CmdId += DCM_FCIDM_SHVIEW_OFFSET;
-    }
-
-    /* Loop looking for a matching Id */
-    for (UINT i = 0; i < _countof(g_StaticInvokeCmdMap); i++)
-    {
-        if (g_StaticInvokeCmdMap[i].IntVerb == CmdId)
-        {
-            /* Validation just returns S_OK on a match */
-            if (uFlags == GCS_VALIDATEA || uFlags == GCS_VALIDATEW)
-                return S_OK;
-
-            /* Return a copy of the ANSI verb */
-            if (uFlags == GCS_VERBA)
-                return StringCchCopyA(lpszName, uMaxNameLen, g_StaticInvokeCmdMap[i].szStringVerb);
-
-            /* Convert the ANSI verb to unicode and return that */
-            if (uFlags == GCS_VERBW)
-            {
-                if (SHAnsiToUnicode(g_StaticInvokeCmdMap[i].szStringVerb, (LPWSTR)lpszName, uMaxNameLen))
-                    return S_OK;
-            }
-        }
-    }
-
-    return E_INVALIDARG;
+    if (Wide)
+        return StringCchCopyW((PWSTR)lpszName, uMaxNameLen, Text);
+    return SHUnicodeToAnsi(Text, lpszName, uMaxNameLen) ? S_OK : E_FAIL;
 }
 
-HRESULT
-WINAPI
-CDefaultContextMenu::HandleMenuMsg(
-    UINT uMsg,
-    WPARAM wParam,
-    LPARAM lParam)
+/* The messages of a menu that is shown */
+
+HRESULT SHGetMenuIdFromMenuMsg(UINT Message, LPARAM Item, UINT *Id)
+{
+    switch (Message)
+    {
+        case WM_DRAWITEM:
+            *Id = reinterpret_cast<const DRAWITEMSTRUCT *>(Item)->itemID;
+            return S_OK;
+
+        case WM_MEASUREITEM:
+            *Id = reinterpret_cast<const MEASUREITEMSTRUCT *>(Item)->itemID;
+            return S_OK;
+
+        default:
+            return E_FAIL;
+    }
+}
+
+STDMETHODIMP CStandardContextMenu::HandleMenuMsg(UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
     return HandleMenuMsg2(uMsg, wParam, lParam, NULL);
 }
 
-HRESULT SHGetMenuIdFromMenuMsg(UINT uMsg, LPARAM lParam, UINT *CmdId)
+STDMETHODIMP CStandardContextMenu::HandleMenuMsg2(UINT uMsg, WPARAM wParam, LPARAM lParam, LRESULT *plResult)
 {
-    if (uMsg == WM_DRAWITEM)
-    {
-        DRAWITEMSTRUCT* pDrawStruct = reinterpret_cast<DRAWITEMSTRUCT*>(lParam);
-        *CmdId = pDrawStruct->itemID;
-        return S_OK;
-    }
-    else if (uMsg == WM_MEASUREITEM)
-    {
-        MEASUREITEMSTRUCT* pMeasureStruct = reinterpret_cast<MEASUREITEMSTRUCT*>(lParam);
-        *CmdId = pMeasureStruct->itemID;
-        return S_OK;
-    }
-    return E_FAIL;
-}
+    const UINT FolderFirst = m_First + m_DefaultEnd;
+    MENU_HANDLER *Handler;
+    UINT Id, Offset;
 
-HRESULT
-WINAPI
-CDefaultContextMenu::HandleMenuMsg2(
-    UINT uMsg,
-    WPARAM wParam,
-    LPARAM lParam,
-    LRESULT *plResult)
-{
-    if (!SHELL_IsContextMenuMsg(uMsg))
-        return E_FAIL;
-
-    UINT CmdId;
-    if (uMsg == WM_INITMENUPOPUP)
+    /* A popup belongs to the one who added its first item */
+    if (uMsg == WM_INITMENUPOPUP || uMsg == WM_MENUCHAR)
+        Id = GetMenuItemID(uMsg == WM_MENUCHAR ? (HMENU)lParam : (HMENU)wParam, 0);
+    else if (FAILED(SHGetMenuIdFromMenuMsg(uMsg, lParam, &Id)))
+        return E_NOTIMPL;
+    Offset = Id - m_First;
+    Handler = Id == (UINT)-1 ? NULL : FindHandler(Offset);
+    if (Handler)
+        return SHForwardContextMenuMsg(Handler->Menu, uMsg, wParam, lParam, plResult, TRUE);
+    if (Offset >= m_VerbFirst && Offset < m_TopFirst)
+        return uMsg == WM_INITMENUPOPUP ? E_FAIL : E_NOTIMPL;
+    switch (uMsg)
     {
-        CmdId = GetMenuItemID((HMENU)wParam, 0);
-        if (CmdId == ~0ul)
-            return E_FAIL;
+        case WM_MEASUREITEM:
+            return AskFolder(DFM_WM_MEASUREITEM, FolderFirst, lParam);
+        case WM_DRAWITEM:
+            return AskFolder(DFM_WM_DRAWITEM, FolderFirst, lParam);
+        case WM_INITMENUPOPUP:
+            return AskFolder(DFM_WM_INITMENUPOPUP, wParam, MAKELPARAM(FolderFirst, HIWORD(lParam)));
     }
-    else
-    {
-        HRESULT hr = SHGetMenuIdFromMenuMsg(uMsg, lParam, &CmdId);
-        if (FAILED(hr))
-            return S_FALSE;
-    }
-    CmdId -= m_iIdQCMFirst; // Convert from Win32 id to our base
-
-    if (CmdId >= m_iIdSHEFirst && CmdId < m_iIdSHELast)
-    {
-        if (PDynamicShellEntry pEntry = GetDynamicEntry(CmdId - m_iIdSHEFirst))
-            return SHForwardContextMenuMsg(pEntry->pCM, uMsg, wParam, lParam, plResult, TRUE);
-    }
-    // TODO: _DoCallback(DFM_WM_*, ...)
-    return E_FAIL;
-}
-
-HRESULT
-WINAPI
-CDefaultContextMenu::SetSite(IUnknown *pUnkSite)
-{
-    m_site = pUnkSite;
+    if (plResult)
+        *plResult = 0;
     return S_OK;
 }
 
-HRESULT
-WINAPI
-CDefaultContextMenu::GetSite(REFIID riid, void **ppvSite)
+static HRESULT CreateDefaultMenu(const DEFCONTEXTMENU *Definition, LPFNDFMCALLBACK Function, REFIID Id, void **Object)
 {
-    if (!m_site)
-        return E_FAIL;
-
-    return m_site->QueryInterface(riid, ppvSite);
-}
-
-static
-HRESULT
-CDefaultContextMenu_CreateInstance(const DEFCONTEXTMENU *pdcm, LPFNDFMCALLBACK lpfn, REFIID riid, void **ppv)
-{
-    return ShellObjectCreatorInit<CDefaultContextMenu>(pdcm, lpfn, riid, ppv);
+    return ShellObjectCreatorInit<CStandardContextMenu>(Definition, Function, Id, Object);
 }
 
 /*************************************************************************
- * SHCreateDefaultContextMenu            [SHELL32.325] Vista API
- *
+ * SHCreateDefaultContextMenu            [SHELL32.325]
  */
-
-HRESULT
-WINAPI
-SHCreateDefaultContextMenu(const DEFCONTEXTMENU *pdcm, REFIID riid, void **ppv)
+HRESULT WINAPI SHCreateDefaultContextMenu(const DEFCONTEXTMENU *pdcm, REFIID riid, void **ppv)
 {
-    HRESULT hr;
-
-    if (!ppv)
-        return E_INVALIDARG;
-
-    hr = CDefaultContextMenu_CreateInstance(pdcm, NULL, riid, ppv);
-    if (FAILED_UNEXPECTEDLY(hr))
-        return hr;
-
-    return S_OK;
+    return ppv ? CreateDefaultMenu(pdcm, NULL, riid, ppv) : E_INVALIDARG;
 }
 
 /*************************************************************************
  * CDefFolderMenu_Create2            [SHELL32.701]
- *
  */
-
-HRESULT
-WINAPI
-CDefFolderMenu_Create2(
-    PCIDLIST_ABSOLUTE pidlFolder,
-    HWND hwnd,
-    UINT cidl,
-    PCUITEMID_CHILD_ARRAY apidl,
-    IShellFolder *psf,
-    LPFNDFMCALLBACK lpfn,
-    UINT nKeys,
-    const HKEY *ahkeyClsKeys,
-    IContextMenu **ppcm)
+HRESULT WINAPI CDefFolderMenu_Create2(PCIDLIST_ABSOLUTE pidlFolder, HWND hwnd, UINT cidl, PCUITEMID_CHILD_ARRAY apidl, IShellFolder *psf,
+                                      LPFNDFMCALLBACK lpfn, UINT nKeys, const HKEY *ahkeyClsKeys, IContextMenu **ppcm)
 {
-    DEFCONTEXTMENU dcm;
-    dcm.hwnd = hwnd;
-    dcm.pcmcb = NULL;
-    dcm.pidlFolder = pidlFolder;
-    dcm.psf = psf;
-    dcm.cidl = cidl;
-    dcm.apidl = apidl;
-    dcm.punkAssociationInfo = NULL;
-    dcm.cKeys = nKeys;
-    dcm.aKeys = ahkeyClsKeys;
+    const DEFCONTEXTMENU Definition = { hwnd, NULL, pidlFolder, psf, cidl, apidl, NULL, nKeys, ahkeyClsKeys };
 
-    HRESULT hr = CDefaultContextMenu_CreateInstance(&dcm, lpfn, IID_PPV_ARG(IContextMenu, ppcm));
-    if (FAILED_UNEXPECTEDLY(hr))
-        return hr;
-
-    return S_OK;
+    return CreateDefaultMenu(&Definition, lpfn, IID_PPV_ARG(IContextMenu, ppcm));
 }
