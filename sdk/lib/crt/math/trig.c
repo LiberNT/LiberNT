@@ -13,7 +13,6 @@
 #include <stdint.h>
 
 void __remainder_piby2(double x, double *r, double *rr, int *region);
-void crt_raise_x87_denormal(double x);
 
 #if defined(_MSC_VER) && !defined(sin)
 #pragma function(sin)
@@ -66,7 +65,6 @@ static void TrigRaiseTinyInputFlags(double x, int raise_underflow)
     {
         volatile double input = x;
 
-        crt_raise_x87_denormal(x);
         if (raise_underflow)
         {
             volatile double underflow = input * input;
