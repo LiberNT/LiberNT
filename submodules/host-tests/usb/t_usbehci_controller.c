@@ -531,6 +531,44 @@ static VOID TestWakeUp(VOID)
     HOST_CHECK_MSG((PORT(1) & 0xC5) == 5, "the port of the device that wakes up is %#x", PORT(1));
 }
 
+/* EHCI 1.0, 2.3: the registers of the core power well are lost, the configure flag and the ports are in another well */
+static VOID TestLostCorePower(VOID)
+{
+    static const ULONG Core[] = { OP_INTERRUPT, OP_FRAME, OP_SEGMENT, OP_PERIODIC, OP_ASYNC };
+    TEST_TRANSFER Test;
+    TEST_PIPE Pipe;
+    ULONG i;
+
+    StartController();
+    PowerPorts();
+    Packet->RH_EnableIrq(Extension);
+    HwPlug(1, 3);
+    SetPort(1, (PORT(1) & ~2) | 4);
+    Open(&Pipe, USBPORT_TRANSFER_TYPE_BULK, UsbHighSpeed, TRUE, 512, 0, 0);
+    PrepareTransfer(&Test, TRUE, 0, 0, 1024);
+    HOST_CHECK(SubmitLater(&Pipe, &Test) == MP_STATUS_SUCCESS);
+    HwRun(8);
+
+    Packet->SuspendController(Extension);
+    for (i = 0; i < RTL_NUMBER_OF(Core); i++)
+        HwSetOp(Core[i], 0);
+    HwSetOp(OP_COMMAND, 0x00080000);
+    HwSetOp(OP_STATUS, 0x1000);
+    HOST_CHECK(HwOp(OP_CONFIG) == 1 && (PORT(1) & 0x1085) == 0x1085);
+
+    HOST_CHECK_MSG(Packet->ResumeController(Extension) == MP_STATUS_SUCCESS, "the ports are kept, and the controller is not resumed");
+    IsRunning("core power");
+    HOST_CHECK_MSG(HwOp(OP_COMMAND) & 0x20, "the schedule does not go on, command %#x", HwOp(OP_COMMAND));
+    HOST_CHECK_MSG((PORT(1) & 0xC5) == 5, "the device is not resumed, port %#x", PORT(1));
+    HOST_CHECK(HwOp(OP_INTERRUPT) == (INTERRUPTS | 4));
+
+    Pipe.Hw->Supply = 1024;
+    RunUntilDone(&Pipe, &Test);
+    HOST_CHECK_MSG(Test.Completions == 1 && Test.Status == USBD_STATUS_SUCCESS && Test.Length == 1024 && DataIs(&Test, &Pipe, 0, 1024),
+                   "a transfer from before ends %u times with %#x and %u bytes", Test.Completions, Test.Status, Test.Length);
+    FreeTransfer(&Test);
+}
+
 /* A controller without power forgets everything. The port driver has to know, and starts it again */
 static VOID TestLostPower(VOID)
 {
@@ -689,12 +727,12 @@ static VOID TestTranslator(VOID)
 static VOID (*const Cases[])(VOID) =
 {
     TestStart, TestBadStart, TestHandOver, TestCapabilityLists, TestStop, TestInterrupts, TestFrameNumber, TestSystemError, TestGone,
-    TestSuspend, TestWakeUp, TestLostPower, TestCompanions, TestTakePorts, TestTranslator, TestPacket
+    TestSuspend, TestWakeUp, TestLostCorePower, TestLostPower, TestCompanions, TestTakePorts, TestTranslator, TestPacket
 };
 static const PCSTR Names[] =
 {
     "start", "bad start", "hand-over", "capability lists", "stop", "interrupts", "frame number", "system error", "gone", "suspend",
-    "wake-up", "lost power", "companions", "take ports", "translator", "packet"
+    "wake-up", "lost core power", "lost power", "companions", "take ports", "translator", "packet"
 };
 
 int main(int argc, char **argv)
