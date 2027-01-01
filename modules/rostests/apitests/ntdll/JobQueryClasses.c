@@ -9,13 +9,6 @@
 
 #define UNTOUCHED 0xCC
 
-/* Windows leaves the padding at the end of some structures alone in a 32-bit process */
-#ifdef _WIN64
-#define PADDING 0
-#else
-#define PADDING 4
-#endif
-
 static
 NTSTATUS
 Query(
@@ -36,20 +29,25 @@ TestUnset(HANDLE Job)
 {
     static const struct
     {
-        ULONG Class, Length, Other;
+        ULONG Class, Length, Other, Wow64Padding;
     } Tests[] =
     {
-        { JobObjectNotificationLimitInformation, 48, 56 },
-        { JobObjectLimitViolationInformation, 80, 0 },
-        { JobObjectCpuRateControlInformation, 8, 0 },
-        { JobObjectNetRateControlInformation, 16, 0 },
+        { JobObjectNotificationLimitInformation, 48, 56, 4 },
+        { JobObjectLimitViolationInformation, 80, 0, 0 },
+        { JobObjectCpuRateControlInformation, 8, 0, 0 },
+        { JobObjectNetRateControlInformation, 16, 0, 3 },
     };
     DECLSPEC_ALIGN(8) UCHAR Buffer[128];
-    ULONG i, j, Length, Returned;
+    ULONG i, j, Length, Written, Returned;
+    BOOL Wow64 = FALSE;
     NTSTATUS Status;
 
+    ok(IsWow64Process(GetCurrentProcess(), &Wow64), "IsWow64Process: %lu\n", GetLastError());
     for (i = 0; i < RTL_NUMBER_OF(Tests); i++)
     {
+        Status = NtQueryInformationJobObject(Job, Tests[i].Class, NULL, Tests[i].Length, NULL);
+        ok(Status == STATUS_ACCESS_VIOLATION, "class %lu, no buffer: %08lx\n", Tests[i].Class, Status);
+
         for (Length = Tests[i].Length - 1; Length <= 81; Length++)
         {
             NTSTATUS Expected = (Length == Tests[i].Length || Length == Tests[i].Other) ? STATUS_SUCCESS : STATUS_INFO_LENGTH_MISMATCH;
@@ -58,10 +56,13 @@ TestUnset(HANDLE Job)
             ok(Status == Expected, "class %lu, length %lu: %08lx, expected %08lx\n", Tests[i].Class, Length, Status, Expected);
             if (Status != STATUS_SUCCESS) continue;
             ok(Returned == Length, "class %lu, length %lu: returned %lu\n", Tests[i].Class, Length, Returned);
-            for (j = 0; j < Length - PADDING; j++)
-                ok(Buffer[j] == 0, "class %lu, length %lu: byte %lu is %02x\n", Tests[i].Class, Length, j, Buffer[j]);
-            for (j = Length; j < sizeof(Buffer); j++)
-                ok(Buffer[j] == UNTOUCHED, "class %lu, length %lu: byte %lu is %02x\n", Tests[i].Class, Length, j, Buffer[j]);
+
+            /* A 32-bit process on 64-bit Windows gets the fields without the padding after the last one */
+            Written = Length - (Wow64 ? Tests[i].Wow64Padding : 0);
+            for (j = 0; j < Written; j++)
+                ok(Buffer[j] == 0, "class %lu, length %lu: byte %lu is %02x, expected 0\n", Tests[i].Class, Length, j, Buffer[j]);
+            for (; j < sizeof(Buffer); j++)
+                ok(Buffer[j] == UNTOUCHED, "class %lu, length %lu: byte %lu is %02x, expected no change\n", Tests[i].Class, Length, j, Buffer[j]);
         }
     }
 }

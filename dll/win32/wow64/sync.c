@@ -1328,11 +1328,22 @@ NTSTATUS WINAPI wow64_NtQueryInformationJobObject( UINT *args )
 
 #ifdef __LIBERNT__
     case JobObjectGroupInformation:   /* USHORT[] */
-    case JobObjectNotificationLimitInformation:   /* JOBOBJECT_NOTIFICATION_LIMIT_INFORMATION */
     case JobObjectLimitViolationInformation:   /* JOBOBJECT_LIMIT_VIOLATION_INFORMATION */
     case JobObjectCpuRateControlInformation:   /* JOBOBJECT_CPU_RATE_CONTROL_INFORMATION */
-    case JobObjectNetRateControlInformation:   /* JOBOBJECT_NET_RATE_CONTROL_INFORMATION */
         return NtQueryInformationJobObject( handle, class, ptr, len, retlen );
+
+    case JobObjectNotificationLimitInformation:   /* JOBOBJECT_NOTIFICATION_LIMIT_INFORMATION */
+    case JobObjectNetRateControlInformation:   /* JOBOBJECT_NET_RATE_CONTROL_INFORMATION */
+    {
+        /* Windows copies the fields only, and leaves the padding after the last one alone */
+        ULONG padding = (class == JobObjectNetRateControlInformation) ? 3 : 4;
+        ULONGLONG info[7];
+
+        if (!ptr || len > sizeof(info)) return NtQueryInformationJobObject( handle, class, ptr, len, retlen );
+        status = NtQueryInformationJobObject( handle, class, info, len, retlen );
+        if (!status) memcpy( ptr, info, len - padding );
+        return status;
+    }
 
     case JobObjectGroupInformationEx:   /* GROUP_AFFINITY[] */
     {
