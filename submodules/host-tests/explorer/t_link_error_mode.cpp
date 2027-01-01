@@ -8,7 +8,7 @@
 #include <pthread.h>
 #include <semaphore.h>
 #include "hostshell.h"
-#include "dll/win32/windows.storage/CShellLink.cpp"
+#include "dll/win32/windows.storage/linkresolve.cpp"
 
 static UINT ProcessMode;
 static unsigned int ProcessModeChanges;

@@ -152,11 +152,11 @@ RtlInitializeGenericTableAvl(
     _In_opt_ PVOID TableContext)
 {
     RtlZeroMemory(Table, sizeof(*Table));
-    Table->BalancedRoot.Parent = &Table->BalancedRoot;
-    Table->CompareRoutine = CompareRoutine;
+    Table->TableContext = TableContext;
     Table->AllocateRoutine = AllocateRoutine;
     Table->FreeRoutine = FreeRoutine;
-    Table->TableContext = TableContext;
+    Table->CompareRoutine = CompareRoutine;
+    Table->BalancedRoot.Parent = &Table->BalancedRoot;
 }
 
 ULONG

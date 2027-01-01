@@ -2,7 +2,6 @@
  * PROJECT:     LiberNT KernelBase
  * LICENSE:     See COPYING in the top level directory
  * PURPOSE:     Loading and freeing libraries
- * COPYRIGHT:   Aleksey Bragin <aleksey@reactos.org>
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 

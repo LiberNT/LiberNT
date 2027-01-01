@@ -15,6 +15,7 @@ list(APPEND SOURCE
     pdo.c
     power.c
     registry.c
+    scan.c
     scsi.c
     scsiport.c
     stubs.c)

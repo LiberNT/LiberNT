@@ -1,10 +1,8 @@
 /*
- * COPYRIGHT:       See COPYING in the top level directory
- * PROJECT:         ReactOS system libraries
- * FILE:            dll/win32/kernel32/client/file/mntpoint.c
- * PURPOSE:         File volume mount point functions
- * PROGRAMMER:      Pierre Schweitzer (pierre@reactos.org)
- * COPYRIGHT:       Copyright 2026 LiberNT
+ * PROJECT:     LiberNT Win32 Base API
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Mount points of volumes
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <k32.h>
@@ -105,10 +103,7 @@ BasepCopyVolumeName(
 {
     ASSERT(Link->Length == (BASEP_VOLUME_NAME_SIZE - 2) * sizeof(WCHAR));
     if (Size < BASEP_VOLUME_NAME_SIZE)
-    {
-        SetLastError(ERROR_FILENAME_EXCED_RANGE);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_FILENAME_EXCED_RANGE);
     RtlCopyMemory(VolumeName, Link->Buffer, Link->Length);
     VolumeName[1] = L'\\';
     VolumeName[BASEP_VOLUME_NAME_SIZE - 2] = L'\\';
@@ -134,10 +129,7 @@ BasepVolumeNameOfTarget(
     ULONG i;
 
     if (Device->Length > sizeof(Query.Text))
-    {
-        SetLastError(ERROR_FILENAME_EXCED_RANGE);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_INVALID_PARAMETER);
     RtlCopyMemory(Query.Text, Device->Buffer, Device->Length);
     Query.Point.DeviceNameOffset = (ULONG)((PUCHAR)Query.Text - (PUCHAR)&Query);
     Query.Point.DeviceNameLength = Device->Length;
@@ -213,10 +205,7 @@ BasepVolumeNameOfDirectory(
     Status = BasepReadReparsePoint(Handle, &Data);
     CloseHandle(Handle);
     if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
+        return BasepStatusResult(Status);
 
     SetLastError(ERROR_INVALID_PARAMETER);
     if (Data->ReparseTag == IO_REPARSE_TAG_MOUNT_POINT)
@@ -272,10 +261,7 @@ GetVolumeNameForVolumeMountPointW(
     BOOL Result;
 
     if (!lpszVolumeMountPoint || !lpszVolumeName)
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_INVALID_PARAMETER);
 
     /* The caller can give the same buffer for both names */
     Length = wcslen(lpszVolumeMountPoint);
@@ -307,10 +293,7 @@ GetVolumeNameForVolumeMountPointW(
         return FALSE;
 
     if (cchBufferLength < RTL_NUMBER_OF(VolumeName))
-    {
-        SetLastError(ERROR_FILENAME_EXCED_RANGE);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_FILENAME_EXCED_RANGE);
     RtlCopyMemory(lpszVolumeName, VolumeName, sizeof(VolumeName));
     return TRUE;
 }
@@ -328,10 +311,7 @@ GetVolumeNameForVolumeMountPointA(
     ULONG i;
 
     if (!lpszVolumeName || !cchBufferLength)
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_INVALID_PARAMETER);
     if (!lpszVolumeMountPoint)
     {
         SetLastError(ERROR_INVALID_NAME);
@@ -414,10 +394,7 @@ BasepTellMountManager(
     BOOL Result;
 
     if (!RtlDosPathNameToNtPathName_U(MountPoint, &Source, NULL, NULL))
-    {
-        SetLastError(ERROR_PATH_NOT_FOUND);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_PATH_NOT_FOUND);
     Size = sizeof(*Input) + Source.Length + Target->Length;
     Input = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, Size);
     if (Input && Size <= MAXUSHORT)
@@ -482,10 +459,7 @@ BasepDeleteDriveLetter(
 
     Points = RtlAllocateHeap(RtlGetProcessHeap(), 0, PointsSize);
     if (!Points)
-    {
-        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_NOT_ENOUGH_MEMORY);
     Link[12] = RtlUpcaseUnicodeChar(Letter);
     Input.Point.SymbolicLinkNameOffset = (ULONG)((PUCHAR)Input.Link - (PUCHAR)&Input);
     Input.Point.SymbolicLinkNameLength = sizeof(Link) - sizeof(UNICODE_NULL);
@@ -556,10 +530,7 @@ BasepCreateMountDirectory(
     Status = BasepWriteReparsePoint(Handle, &Reparse.Data);
     CloseHandle(Handle);
     if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
+        return BasepStatusResult(Status);
     if (BasepTellMountManager(IOCTL_MOUNTMGR_VOLUME_MOUNT_POINT_CREATED, Directory, Target))
         return TRUE;
 
@@ -579,10 +550,7 @@ SetVolumeMountPointW(
     UNICODE_STRING Target;
 
     if (!lpszVolumeMountPoint || !lpszVolumeName)
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_INVALID_PARAMETER);
     if (!BasepEndsInBackslash(lpszVolumeMountPoint))
         return FALSE;
     if (BasepIsDriveRoot(lpszVolumeMountPoint))
@@ -603,10 +571,7 @@ SetVolumeMountPointW(
     }
     BasepGetPathDevice(lpszVolumeName, Device);
     if (!BasepVolumeNameOfDevice(Device, TargetBuffer, RTL_NUMBER_OF(TargetBuffer)))
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_INVALID_PARAMETER);
 
     Target.Length -= sizeof(WCHAR);
     Target.Buffer = TargetBuffer;
@@ -648,10 +613,7 @@ DeleteVolumeMountPointW(
     UNICODE_STRING Target;
 
     if (!lpszVolumeMountPoint)
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_INVALID_PARAMETER);
     if (!BasepEndsInBackslash(lpszVolumeMountPoint))
         return FALSE;
     if (BasepIsDriveRoot(lpszVolumeMountPoint))
@@ -788,10 +750,7 @@ BasepAdvanceMountPoint(
                 Status = STATUS_SUCCESS;
         }
         if (!NT_SUCCESS(Status))
-        {
-            BaseSetLastNTError(Status);
-            return FALSE;
-        }
+            return BasepStatusResult(Status);
     }
     return TRUE;
 }
@@ -818,10 +777,7 @@ BasepTakeMountPoint(
 
     Needed = Ansi ? RtlUnicodeStringToAnsiSize(&Find->Current) : Find->Current.MaximumLength / sizeof(WCHAR);
     if (Needed > Size)
-    {
-        SetLastError(ERROR_FILENAME_EXCED_RANGE);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_FILENAME_EXCED_RANGE);
     if (Ansi)
     {
         String.Buffer = Ansi;
@@ -829,10 +785,7 @@ BasepTakeMountPoint(
         String.MaximumLength = (USHORT)min(Size, MAXUSHORT);
         Status = RtlUnicodeStringToAnsiString(&String, &Find->Current, FALSE);
         if (!NT_SUCCESS(Status))
-        {
-            BaseSetLastNTError(Status);
-            return FALSE;
-        }
+            return BasepStatusResult(Status);
     }
     else
     {

@@ -737,7 +737,8 @@ CcidInterruptCompletion(
         DPRINT1("USBCCID: reader hardware error %02x\n", Message[3]);
     if (NT_SUCCESS(Irp->IoStatus.Status))
         Reader->InterruptFailures = 0;
-    else if (Irp->IoStatus.Status != STATUS_CANCELLED && Irp->IoStatus.Status != STATUS_DEVICE_NOT_CONNECTED)
+    else if (Irp->IoStatus.Status != STATUS_CANCELLED && Irp->IoStatus.Status != STATUS_DEVICE_NOT_CONNECTED &&
+             Irp->IoStatus.Status != STATUS_NO_SUCH_DEVICE)
     {
         DPRINT1("USBCCID: interrupt transfer failed %x\n", Irp->IoStatus.Status);
         Reader->InterruptFailures++;

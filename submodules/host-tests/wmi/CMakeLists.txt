@@ -5,3 +5,4 @@
 
 host_c_test(NAME wmi.periodic_capture_lifetime SOURCE t_periodic_capture.c COMPONENT ntoskrnl
     INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/ntos/wmi)
+host_c_test(NAME wmi.etw_control_level SOURCE t_etw_control_level.c COMPONENT ntoskrnl)

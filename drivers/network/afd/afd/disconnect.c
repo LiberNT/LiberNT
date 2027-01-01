@@ -1,0 +1,427 @@
+/*
+ * PROJECT:     LiberNT Ancillary Function Driver
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     End a connection: gracefully behind the data that was accepted, or by giving it up
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include "afd.h"
+#include "connection.h"
+#include "endpoint.h"
+#include "receive.h"
+#include "usermemory.h"
+
+/* How long a peer may take to accept the data that a closed socket still has for it */
+#define AFD_DRAIN_TIMEOUT (-120LL * 10000000)
+
+static IO_COMPLETION_ROUTINE AfdEndSent, AfdAbortSent;
+
+static BOOLEAN
+AfdSendsLeft(PAFD_FCB FCB)
+{
+    return FCB->SendRequest.Irp || !IsListEmpty(&FCB->PendingIrpList[AfdSends]);
+}
+
+static BOOLEAN
+AfdHasUnreadData(PAFD_FCB FCB)
+{
+    return FCB->Recv.Content != FCB->Recv.BytesUsed || FCB->OobLength;
+}
+
+/* A closed socket stays until the peer has its data and the end */
+static VOID
+AfdKeepSocket(PAFD_FCB FCB)
+{
+    if (!FCB->BackgroundDisconnect)
+    {
+        FCB->BackgroundDisconnect = TRUE;
+        ObReferenceObject(FCB->FileObject);
+    }
+}
+
+static VOID
+AfdReleaseSocket(PAFD_FCB FCB)
+{
+    if (FCB->BackgroundDisconnect)
+    {
+        FCB->BackgroundDisconnect = FALSE;
+        ObDereferenceObjectDeferDelete(FCB->FileObject);
+    }
+}
+
+/* The timer has a reference of its own to the socket, which goes to the worker when the time is over */
+static VOID
+AfdDropDeadline(PAFD_FCB FCB)
+{
+    if (KeCancelTimer(&FCB->DisconnectTimer) || KeRemoveQueueDpc(&FCB->DisconnectDpc))
+        ObDereferenceObjectDeferDelete(FCB->FileObject);
+}
+
+static VOID
+AfdSetDeadline(PAFD_FCB FCB, LARGE_INTEGER DueTime)
+{
+    AfdDropDeadline(FCB);
+    ObReferenceObject(FCB->FileObject);
+    KeSetTimer(&FCB->DisconnectTimer, DueTime, &FCB->DisconnectDpc);
+}
+
+static VOID
+AfdFinishEnd(PAFD_FCB FCB, NTSTATUS Status)
+{
+    FCB->DisconnectPending = FALSE;
+    AfdDropDeadline(FCB);
+    AfdEndWaiting(FCB, AfdDisconnects, Status);
+    AfdReleaseSocket(FCB);
+}
+
+/* All data in front of the end is with the transport */
+static NTSTATUS
+AfdSendEnd(PAFD_FCB FCB)
+{
+    NTSTATUS Status;
+
+    ASSERT(FCB->DisconnectPending && !AfdSendsLeft(FCB) && !FCB->DisconnectRequest.Irp);
+
+    if (AfdStreamBroken(FCB))
+    {
+        Status = FCB->PollStatus[FD_CLOSE_BIT];
+    }
+    else
+    {
+        AfdOfferBytes(FCB, TRUE);
+        Status = TdiDisconnect(&FCB->DisconnectRequest.Irp, FCB->Connection.Object, &FCB->DisconnectTimeout,
+                               TDI_DISCONNECT_RELEASE, AfdEndSent, FCB, FCB->ConnectCallInfo, FCB->ConnectReturnInfo);
+    }
+    if (Status != STATUS_PENDING)
+        AfdFinishEnd(FCB, Status);
+    return Status;
+}
+
+static VOID
+AfdSendAbort(PAFD_FCB FCB)
+{
+    PTDI_CONNECTION_INFORMATION Call = NULL, Return = NULL;
+
+    ASSERT(!FCB->DisconnectRequest.Irp);
+
+    /* A connect that is under way has both blocks */
+    if (!FCB->ConnectRequest.Irp)
+    {
+        AfdOfferBytes(FCB, TRUE);
+        Call = FCB->ConnectCallInfo;
+        Return = FCB->ConnectReturnInfo;
+    }
+
+    /* FIXME: without memory for the request the peer learns of it only when the socket is closed */
+    (void)TdiDisconnect(&FCB->DisconnectRequest.Irp, FCB->Connection.Object, &FCB->DisconnectTimeout, TDI_DISCONNECT_ABORT,
+                        AfdAbortSent, FCB, Call, Return);
+    AfdReleaseSocket(FCB);
+}
+
+static NTSTATUS NTAPI
+AfdEndSent(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
+{
+    PAFD_FCB FCB = Context;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    AfdLock(FCB);
+
+    AfdTakeAnswer(&FCB->DisconnectRequest, Irp);
+
+    if (FCB->SharedData.State == AFD_STATE_CLOSED)
+    {
+        AfdTransportAnswered(FCB);
+    }
+    else if (AfdHasAborted(FCB))
+    {
+        AfdSendAbort(FCB);
+    }
+    else
+    {
+        if (NT_SUCCESS(Irp->IoStatus.Status))
+            AfdTakeBytes(FCB, TRUE);
+        AfdFinishEnd(FCB, Irp->IoStatus.Status);
+    }
+    AfdUnlock(FCB);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI
+AfdAbortSent(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
+{
+    PAFD_FCB FCB = Context;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    AfdLock(FCB);
+
+    AfdTakeAnswer(&FCB->DisconnectRequest, Irp);
+    AfdTransportAnswered(FCB);
+    AfdUnlock(FCB);
+    return STATUS_SUCCESS;
+}
+
+static VOID
+AfdReportWritable(PAFD_FCB FCB)
+{
+    FCB->PollState |= AFD_EVENT_SEND;
+    FCB->PollStatus[FD_WRITE_BIT] = STATUS_SUCCESS;
+    AfdReportEvents(FCB);
+}
+
+static VOID
+AfdReportAbort(PAFD_FCB FCB)
+{
+    FCB->LastReceiveStatus = FCB->PollStatus[FD_CLOSE_BIT] = STATUS_CONNECTION_ABORTED;
+    FCB->PollState &= ~(AFD_EVENT_RECEIVE | AFD_EVENT_OOB_RECEIVE);
+    FCB->PollState |= AFD_EVENT_ABORT;
+    AfdReportWritable(FCB);
+}
+
+/* This side gives the connection up. Everything that waits on it ends, and later calls get the reason */
+VOID
+AfdAbortConnection(PAFD_FCB FCB, BOOLEAN TellPeer)
+{
+    FCB->DisconnectFlags = TDI_DISCONNECT_ABORT;
+    FCB->DisconnectPending = FALSE;
+    AfdDropDeadline(FCB);
+    FCB->ReceiveShutdown = FCB->SendClosed = FALSE;
+    FCB->Recv.Content = FCB->Recv.BytesUsed = FCB->OobLength = 0;
+    AfdReportAbort(FCB);
+
+    AfdFailWaiting(FCB, AfdReceives, STATUS_CONNECTION_ABORTED);
+    AfdFailWaiting(FCB, AfdUrgentReceives, STATUS_LOCAL_DISCONNECT);
+    AfdEndWaiting(FCB, AfdSends, STATUS_LOCAL_DISCONNECT);
+    AfdEndWaiting(FCB, AfdDisconnects, STATUS_CANCELLED);
+
+    /* The transport takes one request at a time, the abort follows when it has given the graceful end back */
+    if (FCB->DisconnectRequest.Irp)
+    {
+        if (FCB->CleanedUp)
+            AfdKeepSocket(FCB);
+        IoCancelIrp(FCB->DisconnectRequest.Irp);
+    }
+    else if (TellPeer)
+    {
+        AfdSendAbort(FCB);
+    }
+}
+
+/* For a connection that this side has given up already, or has not got yet */
+VOID
+AfdResetPeer(PAFD_FCB FCB)
+{
+    if (!FCB->DisconnectRequest.Irp)
+        AfdSendAbort(FCB);
+}
+
+/* Called whenever a send has come back and none follows it */
+VOID
+AfdSendsDone(PAFD_FCB FCB)
+{
+    if (FCB->SharedData.State == AFD_STATE_CLOSED)
+        return;
+
+    /* A send that the transport gives back does not say why this side has given up */
+    if (AfdHasAborted(FCB))
+    {
+        AfdReportAbort(FCB);
+        return;
+    }
+    if (AfdSendsLeft(FCB) || !FCB->SendClosed)
+        return;
+
+    AfdReportWritable(FCB);
+    if (FCB->DisconnectPending)
+        (void)AfdSendEnd(FCB);
+}
+
+/* The time that a caller wanted to wait is over, or that of a closed socket */
+static IO_WORKITEM_ROUTINE AfdDrainTimeoutWorker;
+static VOID NTAPI
+AfdDrainTimeoutWorker(PDEVICE_OBJECT DeviceObject, PVOID Context)
+{
+    PAFD_FCB FCB = Context;
+    PFILE_OBJECT FileObject = FCB->FileObject;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    InterlockedExchange(&FCB->DisconnectWorkerActive, 0);
+    AfdLock(FCB);
+
+    /* The timer may have been set anew since */
+    if (FCB->DisconnectPending && KeReadStateTimer(&FCB->DisconnectTimer))
+    {
+        if (FCB->CleanedUp)
+            AfdAbortConnection(FCB, TRUE);
+        else
+            AfdEndWaiting(FCB, AfdDisconnects, STATUS_SUCCESS);
+    }
+    AfdUnlock(FCB);
+    ObDereferenceObjectDeferDelete(FileObject);
+}
+
+VOID NTAPI
+AfdDrainTimeout(PKDPC Dpc, PVOID DeferredContext, PVOID SystemArgument1, PVOID SystemArgument2)
+{
+    PAFD_FCB FCB = DeferredContext;
+
+    UNREFERENCED_PARAMETER(Dpc);
+    UNREFERENCED_PARAMETER(SystemArgument1);
+    UNREFERENCED_PARAMETER(SystemArgument2);
+
+    /* The worker that is queued already will see it */
+    if (InterlockedExchange(&FCB->DisconnectWorkerActive, 1))
+        ObDereferenceObjectDeferDelete(FCB->FileObject);
+    else
+        IoQueueWorkItem(FCB->DisconnectWorkItem, AfdDrainTimeoutWorker, DelayedWorkQueue, FCB);
+}
+
+static VOID
+AfdStopReceiving(PAFD_FCB FCB)
+{
+    if (AfdHasAborted(FCB))
+        return;
+
+    /* The peer must learn that data is lost. If it has the end of this side it has all it can get, and a reset could take that away */
+    if (!AfdStreamBroken(FCB) && !FCB->ReceiveShutdown && AfdHasUnreadData(FCB))
+        AfdAbortConnection(FCB, !FCB->SendClosed || FCB->DisconnectPending);
+    else
+        FCB->ReceiveShutdown = TRUE;
+}
+
+/* The request is given only if its caller wants to wait for the end. It is no longer the caller's own if that is what happens, which
+   is what the return value says */
+static BOOLEAN
+AfdStopSending(PAFD_FCB FCB, PIRP Irp, LARGE_INTEGER Timeout, PNTSTATUS Status)
+{
+    const BOOLEAN First = !FCB->SendClosed;
+    NTSTATUS EndStatus = STATUS_PENDING;
+
+    *Status = STATUS_SUCCESS;
+    if (AfdStreamBroken(FCB) || (!First && !FCB->DisconnectPending))
+        return FALSE;
+
+    if (First)
+    {
+        FCB->SendClosed = TRUE;
+        FCB->DisconnectPending = TRUE;
+        FCB->DisconnectFlags = TDI_DISCONNECT_RELEASE;
+        FCB->DisconnectTimeout = Timeout;
+    }
+    if (Irp)
+    {
+        if (IsListEmpty(&FCB->PendingIrpList[AfdDisconnects]))
+            AfdSetDeadline(FCB, Timeout);
+        *Status = AfdWaitInList(FCB, Irp, AfdDisconnects);
+    }
+    if (First && !AfdSendsLeft(FCB))
+        EndStatus = AfdSendEnd(FCB);
+
+    /* The transport was not asked, so the program can try again */
+    if (EndStatus != STATUS_PENDING)
+    {
+        FCB->SendClosed = FALSE;
+        if (!Irp)
+            *Status = EndStatus;
+    }
+    return Irp != NULL;
+}
+
+static VOID
+AfdShutDownDatagrams(PAFD_FCB FCB, ULONG Type)
+{
+    if (Type & AFD_DISCONNECT_RECV)
+        FCB->ReceiveShutdown = TRUE;
+    if (Type & AFD_DISCONNECT_SEND)
+        FCB->SendClosed = TRUE;
+    if (Type & AFD_DISCONNECT_DATAGRAM)
+        AfdForgetPeer(FCB);
+}
+
+NTSTATUS
+AfdDisconnect(PIRP Irp, PIO_STACK_LOCATION IrpSp)
+{
+    PAFD_FCB FCB = IrpSp->FileObject->FsContext;
+    AFD_DISCONNECT_INFO Request;
+    NTSTATUS Status;
+
+    AfdLock(FCB);
+    if (FCB->CleanedUp)
+        return AfdUnlockAndComplete(FCB, Irp, STATUS_FILE_CLOSED, 0);
+    Status = AfdReadRequest(Irp, IrpSp, &Request, sizeof(Request));
+    if (!NT_SUCCESS(Status))
+        return AfdUnlockAndComplete(FCB, Irp, Status, 0);
+
+    if (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS)
+    {
+        AfdShutDownDatagrams(FCB, Request.DisconnectType);
+    }
+    else if (!AfdStreamConnected(FCB))
+    {
+        Status = STATUS_INVALID_CONNECTION;
+    }
+    else if (Request.DisconnectType & AFD_DISCONNECT_ABORT)
+    {
+        if (!AfdStreamBroken(FCB))
+            AfdAbortConnection(FCB, TRUE);
+    }
+    else
+    {
+        if (Request.DisconnectType & AFD_DISCONNECT_RECV)
+            AfdStopReceiving(FCB);
+        if ((Request.DisconnectType & AFD_DISCONNECT_SEND) &&
+            AfdStopSending(FCB, Request.Timeout.QuadPart ? Irp : NULL, Request.Timeout, &Status))
+        {
+            AfdUnlock(FCB);
+            return Status;
+        }
+    }
+    return AfdUnlockAndComplete(FCB, Irp, Status, 0);
+}
+
+/* The last handle is gone. A program that leaves nothing behind gets a graceful end for its peer even if it has not asked for one */
+VOID
+AfdCloseStream(PAFD_FCB FCB)
+{
+    static const LARGE_INTEGER Now = { { 0 } };
+    LARGE_INTEGER DueTime;
+    BOOLEAN Interrupted;
+    NTSTATUS Status;
+
+    if (AfdStreamBroken(FCB))
+    {
+        AfdDropDeadline(FCB);
+        return;
+    }
+
+    Interrupted = AfdHasUnreadData(FCB) || !IsListEmpty(&FCB->PendingIrpList[AfdReceives]) ||
+                  !IsListEmpty(&FCB->PendingIrpList[AfdUrgentReceives]) || !IsListEmpty(&FCB->PendingIrpList[AfdAcceptsData]) ||
+                  (!FCB->SendClosed && !IsListEmpty(&FCB->PendingIrpList[AfdSends]));
+    AfdCancelWaiting(FCB, AfdAcceptsData);
+
+    /* The peer has the end already, a reset could take away what it has not read yet */
+    if (FCB->SendClosed && !FCB->DisconnectPending)
+    {
+        AfdCancelWaiting(FCB, AfdReceives);
+        AfdCancelWaiting(FCB, AfdUrgentReceives);
+        AfdAbortConnection(FCB, FALSE);
+        return;
+    }
+    if (Interrupted || !AfdKeepWaitingSends(FCB))
+    {
+        AfdAbortConnection(FCB, TRUE);
+        return;
+    }
+
+    FCB->ReceiveShutdown = TRUE;
+    if (!FCB->SendClosed)
+        (void)AfdStopSending(FCB, NULL, Now, &Status);
+    if (FCB->DisconnectPending)
+    {
+        AfdKeepSocket(FCB);
+        DueTime.QuadPart = AFD_DRAIN_TIMEOUT;
+        AfdSetDeadline(FCB, DueTime);
+    }
+}
