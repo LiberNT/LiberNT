@@ -101,29 +101,30 @@ static HRESULT WINAPI folders_QueryInterface(ITaskFolderCollection *iface, REFII
 
 static HRESULT WINAPI folders_GetTypeInfoCount(ITaskFolderCollection *iface, UINT *count)
 {
-    FIXME("%p,%p: stub\n", iface, count);
-    return E_NOTIMPL;
+    TRACE("%p,%p\n", iface, count);
+    *count = 1;
+    return S_OK;
 }
 
 static HRESULT WINAPI folders_GetTypeInfo(ITaskFolderCollection *iface, UINT index, LCID lcid, ITypeInfo **info)
 {
-    FIXME("%p,%u,%lu,%p: stub\n", iface, index, lcid, info);
-    return E_NOTIMPL;
+    TRACE("%p,%u,%lu,%p\n", iface, index, lcid, info);
+    return dispatch_get_typeinfo(&IID_ITaskFolderCollection, index, info);
 }
 
 static HRESULT WINAPI folders_GetIDsOfNames(ITaskFolderCollection *iface, REFIID riid, LPOLESTR *names,
                                                 UINT count, LCID lcid, DISPID *dispid)
 {
-    FIXME("%p,%s,%p,%u,%lu,%p: stub\n", iface, debugstr_guid(riid), names, count, lcid, dispid);
-    return E_NOTIMPL;
+    TRACE("%p,%s,%p,%u,%lu,%p\n", iface, debugstr_guid(riid), names, count, lcid, dispid);
+    return dispatch_get_ids_of_names(&IID_ITaskFolderCollection, names, count, dispid);
 }
 
 static HRESULT WINAPI folders_Invoke(ITaskFolderCollection *iface, DISPID dispid, REFIID riid, LCID lcid, WORD flags,
                                          DISPPARAMS *params, VARIANT *result, EXCEPINFO *excepinfo, UINT *argerr)
 {
-    FIXME("%p,%ld,%s,%04lx,%04x,%p,%p,%p,%p: stub\n", iface, dispid, debugstr_guid(riid), lcid, flags,
+    TRACE("%p,%ld,%s,%04lx,%04x,%p,%p,%p,%p\n", iface, dispid, debugstr_guid(riid), lcid, flags,
           params, result, excepinfo, argerr);
-    return E_NOTIMPL;
+    return dispatch_invoke(&IID_ITaskFolderCollection, (IDispatch *)iface, dispid, riid, flags, params, result, excepinfo, argerr);
 }
 
 static HRESULT WINAPI folders_get_Count(ITaskFolderCollection *iface, LONG *count)
