@@ -255,6 +255,40 @@ static void metadata_block_reader_cleanup(struct metadata_block_reader *block_re
     memset(block_reader, 0, sizeof(*block_reader));
 }
 
+#ifdef __LIBERNT__
+static HRESULT metadata_block_reader_initialize_metadata(struct metadata_block_reader *block_reader)
+{
+    CRITICAL_SECTION *lock = &block_reader->decoder->lock;
+    HRESULT hr = S_OK;
+
+    EnterCriticalSection(lock);
+
+    if (!block_reader->metadata_initialized)
+    {
+        hr = decoder_get_metadata_blocks(block_reader->decoder->decoder, block_reader->frame,
+                &block_reader->metadata_count, &block_reader->metadata_blocks);
+        if (SUCCEEDED(hr))
+        {
+            block_reader->readers = calloc(block_reader->metadata_count, sizeof(*block_reader->readers));
+            if (block_reader->readers)
+            {
+                block_reader->metadata_initialized = TRUE;
+            }
+            else
+            {
+                free(block_reader->metadata_blocks);
+                block_reader->metadata_blocks = NULL;
+                block_reader->metadata_count = 0;
+                hr = E_OUTOFMEMORY;
+            }
+        }
+    }
+
+    LeaveCriticalSection(lock);
+
+    return hr;
+}
+#else
 static HRESULT metadata_block_reader_initialize_metadata(struct metadata_block_reader *block_reader)
 {
     HRESULT hr = S_OK;
@@ -286,6 +320,7 @@ static HRESULT metadata_block_reader_initialize_metadata(struct metadata_block_r
 
     return hr;
 }
+#endif
 
 static HRESULT metadata_block_reader_get_container_format(struct metadata_block_reader *block_reader, GUID *format)
 {

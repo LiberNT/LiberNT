@@ -5,177 +5,140 @@
  * COPYRIGHT:   Copyright 2011 André Hentschel
  *              Copyright 2013 Mislav Blaževic
  *              Copyright 2015-2019 Mark Jansen (mark.jansen@reactos.org)
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #define WIN32_NO_STATUS
-#include "windef.h"
-#include "winbase.h"
-#include "winreg.h"
-#include "strsafe.h"
+#include <windows.h>
+#include <ntndk.h>
+#include <strsafe.h>
 #include "apphelp.h"
-#include <ndk/rtlfuncs.h>
-#include <ndk/cmfuncs.h>
-#include <ndk/obfuncs.h>
-#include <ndk/kdtypes.h>
+#include "layer.h"
+#include "sdbheap.h"
 
+#define GUID_STRING_LENGTH      39
+#define DEBUG_LEVEL_UNKNOWN     0xffffffff
+#define INSTALLED_DATABASES     L"\\Registry\\Machine\\Software\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\InstalledSDB"
 
-ACCESS_MASK Wow64QueryFlag(void);
+BOOL WINAPI BaseDumpAppcompatCache(VOID);
+BOOL WINAPI BaseFlushAppcompatCache(VOID);
 
-const UNICODE_STRING InstalledSDBKeyName = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\Software\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\InstalledSDB");
+ULONG g_ShimDebugLevel = DEBUG_LEVEL_UNKNOWN;
+HMODULE ApphelpLibrary;
 
-/* from dpfilter.h */
-#define DPFLTR_APPCOMPAT_ID 123
-
-#define MAX_GUID_STRING_LEN   RTL_NUMBER_OF("{12345678-1234-1234-0123-456789abcdef}")
-C_ASSERT(MAX_GUID_STRING_LEN == 39); // See psdk/cfgmgr32.h
-
-#ifndef NT_SUCCESS
-#define NT_SUCCESS(StatCode)  ((NTSTATUS)(StatCode) >= 0)
-#endif
-
-ULONG g_ShimDebugLevel = ~0;
-HMODULE g_hInstance;
-
-void ApphelppInitDebugLevel(void)
+static VOID SdbpInitDebugLevel(VOID)
 {
-    static const UNICODE_STRING DebugKey = RTL_CONSTANT_STRING(L"SHIM_DEBUG_LEVEL");
-    UNICODE_STRING DebugValue;
-    NTSTATUS Status;
-    ULONG NewLevel = SHIM_ERR;
-    WCHAR Buffer[40];
+    static const UNICODE_STRING Name = RTL_CONSTANT_STRING(L"SHIM_DEBUG_LEVEL");
+    UNICODE_STRING Value;
+    WCHAR Digits[40];
+    ULONG Level = SHIM_ERR;
 
-    RtlInitEmptyUnicodeString(&DebugValue, Buffer, sizeof(Buffer));
-
-    Status = RtlQueryEnvironmentVariable_U(NULL, &DebugKey, &DebugValue);
-
-    if (NT_SUCCESS(Status))
+    RtlInitEmptyUnicodeString(&Value, Digits, sizeof(Digits));
+    if (NT_SUCCESS(RtlQueryEnvironmentVariable_U(NULL, &Name, &Value)) &&
+        !NT_SUCCESS(RtlUnicodeStringToInteger(&Value, 10, &Level)))
     {
-        if (!NT_SUCCESS(RtlUnicodeStringToInteger(&DebugValue, 10, &NewLevel)))
-            NewLevel = SHIM_ERR;
+        Level = SHIM_ERR;
     }
-    g_ShimDebugLevel = NewLevel;
+    g_ShimDebugLevel = Level;
 }
 
-
-BOOL WINAPI DllMain( HINSTANCE hinst, DWORD reason, LPVOID reserved )
+static PCSTR SdbpGetLevelName(_In_ ULONG Level)
 {
-    switch (reason)
-    {
-    case DLL_PROCESS_ATTACH:
-        g_hInstance = hinst;
-        DisableThreadLibraryCalls(hinst);
-        SdbpHeapInit();
-        break;
-    case DLL_PROCESS_DETACH:
-        SdbpHeapDeinit();
-        break;
-    }
-    return TRUE;
+    static const PCSTR Names[] = { "User", [SHIM_ERR] = "Err ", [SHIM_WARN] = "Warn", [SHIM_INFO] = "Info" };
+
+    return Names[Level < _countof(Names) ? Level : 0];
 }
 
-BOOL WINAPI ApphelpCheckInstallShieldPackage(void* ptr, LPCWSTR path)
+BOOL
+WINAPIV
+ShimDbgPrint(
+    _In_ SHIM_LOG_LEVEL Level,
+    _In_ PCSTR FunctionName,
+    _In_ PCSTR Format,
+    ...)
 {
-    SHIM_WARN("stub: ptr=%p, path='%S'\n", ptr, path);
-    return TRUE;
-}
+    CHAR Text[512];
+    PSTR End = Text;
+    size_t Left = sizeof(Text);
+    va_list Arguments;
 
-
-BOOL WINAPI ApphelpCheckShellObject(REFCLSID ObjectCLSID, BOOL bShimIfNecessary, ULONGLONG *pullFlags)
-{
-    WCHAR GuidString[MAX_GUID_STRING_LEN];
-    if (!ObjectCLSID || !SdbGUIDToString(ObjectCLSID, GuidString, RTL_NUMBER_OF(GuidString)))
-        GuidString[0] = L'\0';
-    SHIM_WARN("stub: ObjectCLSID='%S', bShimIfNecessary=%d, pullFlags=%p)\n", GuidString, bShimIfNecessary, pullFlags);
-
-    if (pullFlags)
-        *pullFlags = 0;
-
-    return TRUE;
-}
-
-/**
- * Outputs diagnostic info.
- *
- * @param [in]  Level           The level to log this message with, choose any of [SHIM_ERR,
- *                              SHIM_WARN, SHIM_INFO].
- * @param [in]  FunctionName    The function this log should be attributed to.
- * @param [in]  Format          The format string.
- * @param   ...                 Variable arguments providing additional information.
- *
- * @return  Success: TRUE Failure: FALSE.
- */
-BOOL WINAPIV ShimDbgPrint(SHIM_LOG_LEVEL Level, PCSTR FunctionName, PCSTR Format, ...)
-{
-    char Buffer[512];
-    va_list ArgList;
-    char* Current = Buffer;
-    const char* LevelStr;
-    size_t Length = sizeof(Buffer);
-
-    if (g_ShimDebugLevel == ~0)
-        ApphelppInitDebugLevel();
-
-    if (Level > g_ShimDebugLevel)
+    if (g_ShimDebugLevel == DEBUG_LEVEL_UNKNOWN)
+        SdbpInitDebugLevel();
+    if ((ULONG)Level > g_ShimDebugLevel)
         return FALSE;
 
-    switch (Level)
-    {
-    case SHIM_ERR:
-        LevelStr = "Err ";
-        Level = DPFLTR_MASK | (1 << DPFLTR_ERROR_LEVEL);
-        break;
-    case SHIM_WARN:
-        LevelStr = "Warn";
-        Level = DPFLTR_MASK | (1 << DPFLTR_WARNING_LEVEL);
-        break;
-    case SHIM_INFO:
-        LevelStr = "Info";
-        Level = DPFLTR_MASK | (1 << DPFLTR_INFO_LEVEL);
-        break;
-    default:
-        LevelStr = "User";
-        Level = DPFLTR_MASK | (1 << DPFLTR_INFO_LEVEL);
-        break;
-    }
-    StringCchPrintfExA(Current, Length, &Current, &Length, STRSAFE_NULL_ON_FAILURE, "[%s][%-20s] ", LevelStr, FunctionName);
-
-    va_start(ArgList, Format);
-    StringCchVPrintfExA(Current, Length, &Current, &Length, STRSAFE_NULL_ON_FAILURE, Format, ArgList);
-    va_end(ArgList);
-
-#if defined(APPCOMPAT_USE_DBGPRINTEX) && APPCOMPAT_USE_DBGPRINTEX
-    return NT_SUCCESS(DbgPrintEx(DPFLTR_APPCOMPAT_ID, Level, "%s", Buffer));
-#else
-    DbgPrint("%s", Buffer);
+    StringCchPrintfExA(End, Left, &End, &Left, STRSAFE_NULL_ON_FAILURE, "[%s][%-20s] ", SdbpGetLevelName(Level), FunctionName);
+    va_start(Arguments, Format);
+    StringCchVPrintfExA(End, Left, NULL, NULL, STRSAFE_NULL_ON_FAILURE, Format, Arguments);
+    va_end(Arguments);
+    DbgPrint("%s", Text);
     return TRUE;
-#endif
 }
 
-
-/**
- * Lookup Shims / Fixes for the specified application
- *
- * @param [in]  FileHandle                  Handle to the file to check.
- * @param [in]  Unk1
- * @param [in]  Unk2
- * @param [in]  ApplicationName             Exe to check
- * @param [in]  Environment                 The environment variables to use, or NULL to use the current environment.
- * @param [in]  Unk3
- * @param [in]  ExeType                     Exe type (MACHINE_TYPE_XXXX)
- * @param [in,out]  Reason                  Input/output flags
- * @param [in]  SdbQueryAppCompatData       The resulting data.
- * @param [in]  SdbQueryAppCompatDataSize   The resulting data size.
- * @param [in]  SxsData                     TODO
- * @param [in]  SxsDataSize                 TODO
- * @param [in]  FusionFlags                 TODO
- * @param [in]  SomeFlag1                   TODO
- * @param [in]  SomeFlag2                   TODO
- *
- * @return  TRUE if the application is allowed to run.
- */
 BOOL
 WINAPI
-ApphelpCheckRunAppEx(
+DllMain(
+    _In_ HINSTANCE Instance,
+    _In_ DWORD Reason,
+    _In_opt_ LPVOID Reserved)
+{
+    UNREFERENCED_PARAMETER(Reserved);
+
+    switch (Reason)
+    {
+        case DLL_PROCESS_ATTACH:
+            ApphelpLibrary = Instance;
+            SdbpCreateHeap();
+            DisableThreadLibraryCalls(Instance);
+            break;
+
+        case DLL_PROCESS_DETACH:
+            SdbpDeleteHeap();
+            break;
+
+        default:
+            break;
+    }
+    return TRUE;
+}
+
+BOOL
+WINAPI
+ApphelpCheckInstallShieldPackage(
+    _In_opt_ void *Unknown,
+    _In_ LPCWSTR Package)
+{
+    /* TODO: look the package up in the database */
+    SHIM_WARN("The package of %S is not looked up\n", Package);
+    return TRUE;
+}
+
+BOOL
+WINAPI
+ApphelpCheckShellObject(
+    _In_ REFCLSID ClassId,
+    _In_ BOOL LoadShims,
+    _Out_opt_ ULONGLONG *Flags)
+{
+    WCHAR Guid[GUID_STRING_LENGTH];
+
+    if (!ClassId || !SdbGUIDToString(ClassId, Guid, _countof(Guid)))
+        Guid[0] = UNICODE_NULL;
+
+    /* TODO: look the object up in the database */
+    SHIM_WARN("The shell object %S is not looked up\n", Guid);
+    if (Flags)
+        *Flags = 0;
+    return TRUE;
+}
+
+static VOID SdbpClearResult(_Out_writes_bytes_opt_(Size) PVOID Result, _In_ SIZE_T Size)
+{
+    if (Result)
+        RtlZeroMemory(Result, Size);
+}
+
+BOOL WINAPI ApphelpCheckRunAppEx(
     _In_ HANDLE FileHandle,
     _In_opt_ PVOID Unk1,
     _In_opt_ PVOID Unk2,
@@ -184,272 +147,225 @@ ApphelpCheckRunAppEx(
     _In_opt_ PVOID Unk3,
     _In_opt_ USHORT ExeType,
     _Inout_opt_ PULONG Reason,
-    _Out_opt_ PVOID* SdbQueryAppCompatData,
+    _Out_opt_ PVOID *SdbQueryAppCompatData,
     _Out_opt_ PULONG SdbQueryAppCompatDataSize,
-    _Out_opt_ PVOID* SxsData,
+    _Out_opt_ PVOID *SxsData,
     _Out_opt_ PULONG SxsDataSize,
     _Out_opt_ PULONG FusionFlags,
     _Out_opt_ PULONG64 SomeFlag1,
     _Out_opt_ PULONG SomeFlag2)
 {
-    SDBQUERYRESULT* result = NULL;
-    HSDB hsdb = NULL;
+    PSDBQUERYRESULT Result = NULL;
+    SDBQUERYRESULT Unwanted;
+    HSDB Databases;
 
-    UNREFERENCED_PARAMETER(Reason);
+    /* TODO: the side by side data, the fusion flags and the reason */
+    SdbpClearResult((PVOID)SxsData, sizeof(*SxsData));
+    SdbpClearResult(SxsDataSize, sizeof(*SxsDataSize));
+    SdbpClearResult(FusionFlags, sizeof(*FusionFlags));
+    SdbpClearResult(SomeFlag1, sizeof(*SomeFlag1));
+    SdbpClearResult(SomeFlag2, sizeof(*SomeFlag2));
 
-    if (SxsData)
-        *SxsData = NULL;
-    if (SxsDataSize)
-        *SxsDataSize = 0;
-    if (FusionFlags)
-        *FusionFlags = 0;
-    if (SomeFlag1)
-        *SomeFlag1 = 0;
-    if (SomeFlag2)
-        *SomeFlag2 = 0;
-
-    *SdbQueryAppCompatData = result = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(SDBQUERYRESULT));
-    if (SdbQueryAppCompatDataSize)
-        *SdbQueryAppCompatDataSize = sizeof(*result);
-
-
-    hsdb = SdbInitDatabase(HID_DOS_PATHS | SDB_DATABASE_MAIN_SHIM, NULL);
-    if (hsdb)
+    if (SdbQueryAppCompatData && SdbQueryAppCompatDataSize)
     {
-        BOOL FoundMatch = SdbGetMatchingExe(hsdb, ApplicationName, NULL, Environment, 0, result);
-
-        if (SomeFlag2 && FoundMatch && FileHandle != INVALID_HANDLE_VALUE)
-            *SomeFlag2 = 1;
-
-        SdbReleaseDatabase(hsdb);
+        *SdbQueryAppCompatDataSize = 0;
+        Result = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Result));
+        if (Result)
+        {
+            *SdbQueryAppCompatData = Result;
+            *SdbQueryAppCompatDataSize = sizeof(*Result);
+        }
+        else
+        {
+            SHIM_ERR("Failed to allocate %Iu bytes\n", sizeof(*Result));
+        }
     }
 
+    Databases = SdbInitDatabase(HID_DOS_PATHS | SDB_DATABASE_MAIN_SHIM, NULL);
+    if (Databases)
+    {
+        BOOL Matched = SdbGetMatchingExe(Databases, ApplicationName, NULL, Environment, 0, Result ? Result : &Unwanted);
 
-    /* We should _ALWAYS_ return TRUE here, unless we want to block an application from starting! */
+        if (SomeFlag2 && Matched && FileHandle != INVALID_HANDLE_VALUE)
+            *SomeFlag2 = 1;
+        SdbReleaseDatabase(Databases);
+    }
     return TRUE;
 }
 
+static BOOL SdbpGetDatabaseKeyName(_In_ const GUID *Guid, _Out_ PUNICODE_STRING Name)
+{
+    WCHAR GuidString[GUID_STRING_LENGTH];
 
-/**
- * @name SdbRegisterDatabaseEx
- * Register an application compatibility database
- *
- * @param pszDatabasePath   The database. Required
- * @param dwDatabaseType    The database type. SDB_DATABASE_*
- * @param pTimeStamp        The timestamp. When this argument is not provided, the system time is used.
- * @return                  TRUE on success, or FALSE on failure.
- */
+    if (!SdbGUIDToString(Guid, GuidString, _countof(GuidString)))
+    {
+        SHIM_ERR("The database identifier has no text form\n");
+        return FALSE;
+    }
+    return NT_SUCCESS(RtlAppendUnicodeToString(Name, INSTALLED_DATABASES L"\\")) &&
+           NT_SUCCESS(RtlAppendUnicodeToString(Name, GuidString));
+}
+
+static NTSTATUS SdbpCreateKey(_In_ PCUNICODE_STRING Name, _Out_ PHANDLE Key)
+{
+    OBJECT_ATTRIBUTES Attributes = RTL_CONSTANT_OBJECT_ATTRIBUTES(Name, OBJ_CASE_INSENSITIVE);
+    NTSTATUS Status = NtCreateKey(Key,
+                                  KEY_QUERY_VALUE | KEY_ENUMERATE_SUB_KEYS | KEY_WRITE | Wow64QueryFlag(),
+                                  &Attributes, 0, NULL, 0, NULL);
+
+    if (!NT_SUCCESS(Status))
+        SHIM_ERR("Unable to create key %wZ: 0x%lx\n", Name, Status);
+    return Status;
+}
+
+static BOOL SdbpSetValue(
+    _In_ HANDLE Key,
+    _In_ PCWSTR Name,
+    _In_ ULONG Type,
+    _In_reads_bytes_(Size) const VOID *Data,
+    _In_ ULONG Size)
+{
+    UNICODE_STRING ValueName;
+    NTSTATUS Status;
+
+    RtlInitUnicodeString(&ValueName, Name);
+    Status = NtSetValueKey(Key, &ValueName, 0, Type, (PVOID)Data, Size);
+    if (!NT_SUCCESS(Status))
+        SHIM_ERR("Unable to write %wZ: 0x%lx\n", &ValueName, Status);
+    return NT_SUCCESS(Status);
+}
+
+static BOOL SdbpWriteRegistration(
+    _In_ HANDLE Key,
+    _In_ PCWSTR Path,
+    _In_ DWORD Type,
+    _In_opt_ PCWSTR Description,
+    _In_opt_ const ULONGLONG *TimeStamp)
+{
+    ULARGE_INTEGER Time;
+
+    if (TimeStamp)
+    {
+        Time.QuadPart = *TimeStamp;
+    }
+    else
+    {
+        FILETIME Now;
+
+        GetSystemTimeAsFileTime(&Now);
+        Time.LowPart = Now.dwLowDateTime;
+        Time.HighPart = Now.dwHighDateTime;
+    }
+
+    return SdbpSetValue(Key, L"DatabasePath", REG_SZ, Path, SdbpStrsize(Path)) &&
+           SdbpSetValue(Key, L"DatabaseInstallTimeStamp", REG_QWORD, &Time.QuadPart, sizeof(Time.QuadPart)) &&
+           SdbpSetValue(Key, L"DatabaseType", REG_DWORD, &Type, sizeof(Type)) &&
+           (!Description || SdbpSetValue(Key, L"DatabaseDescription", REG_SZ, Description, SdbpStrsize(Description)));
+}
+
+static BOOL SdbpRegisterDatabase(_In_ PDB Database, _In_ PCWSTR Path, _In_ DWORD Type, _In_opt_ const ULONGLONG *TimeStamp)
+{
+    static const UNICODE_STRING ParentName = RTL_CONSTANT_STRING(INSTALLED_DATABASES);
+    DB_INFORMATION Information;
+    UNICODE_STRING Name;
+    WCHAR Buffer[MAX_PATH];
+    HANDLE Parent, Key;
+    BOOL Written;
+
+    if (!SdbGetDatabaseInformation(Database, &Information) || !(Information.dwFlags & DB_INFO_FLAGS_VALID_GUID))
+    {
+        SHIM_ERR("%S has no identifier\n", Path);
+        return FALSE;
+    }
+
+    RtlInitEmptyUnicodeString(&Name, Buffer, sizeof(Buffer));
+    if (!SdbpGetDatabaseKeyName(&Information.Id, &Name) || !NT_SUCCESS(SdbpCreateKey(&ParentName, &Parent)))
+        return FALSE;
+    NtClose(Parent);
+
+    if (!NT_SUCCESS(SdbpCreateKey(&Name, &Key)))
+        return FALSE;
+    Written = SdbpWriteRegistration(Key, Path, Type, Information.Description, TimeStamp);
+    NtClose(Key);
+    return Written;
+}
+
 BOOL WINAPI SdbRegisterDatabaseEx(
     _In_ LPCWSTR pszDatabasePath,
     _In_ DWORD dwDatabaseType,
     _In_opt_ const PULONGLONG pTimeStamp)
 {
-    PDB pdb;
-    DB_INFORMATION Information;
-    WCHAR GuidBuffer[MAX_GUID_STRING_LEN];
-    UNICODE_STRING KeyName;
-    ACCESS_MASK KeyAccess;
-    OBJECT_ATTRIBUTES ObjectKey = RTL_INIT_OBJECT_ATTRIBUTES(&KeyName, OBJ_CASE_INSENSITIVE);
+    PDB Database;
+    BOOL Registered;
+
+    /* TODO: expand the environment variables of the path */
+    Database = SdbOpenDatabase(pszDatabasePath, DOS_PATH);
+    if (!Database)
+    {
+        SHIM_ERR("%S is not registered, it cannot be opened\n", pszDatabasePath);
+        return FALSE;
+    }
+    Registered = SdbpRegisterDatabase(Database, pszDatabasePath, dwDatabaseType, pTimeStamp);
+    SdbCloseDatabase(Database);
+    return Registered;
+}
+
+BOOL
+WINAPI
+SdbRegisterDatabase(
+    _In_ LPCWSTR Path,
+    _In_ DWORD DatabaseType)
+{
+    return SdbRegisterDatabaseEx(Path, DatabaseType, NULL);
+}
+
+BOOL
+WINAPI
+SdbUnregisterDatabase(
+    _In_ const GUID *Id)
+{
+    UNICODE_STRING Name;
+    OBJECT_ATTRIBUTES Attributes = RTL_CONSTANT_OBJECT_ATTRIBUTES(&Name, OBJ_CASE_INSENSITIVE);
+    WCHAR Buffer[MAX_PATH];
     NTSTATUS Status;
-    HANDLE InstalledSDBKey;
+    HANDLE Key;
 
-    pdb = SdbOpenDatabase(pszDatabasePath, DOS_PATH);
-    if (!pdb)
+    RtlInitEmptyUnicodeString(&Name, Buffer, sizeof(Buffer));
+    if (!SdbpGetDatabaseKeyName(Id, &Name))
+        return FALSE;
+
+    Status = NtOpenKey(&Key, DELETE | Wow64QueryFlag(), &Attributes);
+    if (!NT_SUCCESS(Status))
     {
-        SHIM_ERR("Unable to open DB %S\n", pszDatabasePath);
+        SHIM_ERR("Unable to open %wZ: 0x%lx\n", &Name, Status);
         return FALSE;
     }
 
-    if (!SdbGetDatabaseInformation(pdb, &Information) ||
-        !(Information.dwFlags & DB_INFO_FLAGS_VALID_GUID))
-    {
-        SHIM_ERR("Unable to retrieve DB info\n");
-        SdbCloseDatabase(pdb);
-        return FALSE;
-    }
-
-    if (!SdbGUIDToString(&Information.Id, GuidBuffer, RTL_NUMBER_OF(GuidBuffer)))
-    {
-        SHIM_ERR("Unable to Convert GUID to string\n");
-        SdbCloseDatabase(pdb);
-        return FALSE;
-    }
-
-    KeyName = InstalledSDBKeyName;
-    KeyAccess = Wow64QueryFlag() | KEY_WRITE | KEY_QUERY_VALUE | KEY_ENUMERATE_SUB_KEYS;
-    Status = NtCreateKey(&InstalledSDBKey, KeyAccess, &ObjectKey, 0, NULL, 0, NULL);
-    if (NT_SUCCESS(Status))
-    {
-        HANDLE DbKey;
-
-        RtlInitUnicodeString(&KeyName, GuidBuffer);
-        ObjectKey.RootDirectory = InstalledSDBKey;
-
-        Status = NtCreateKey(&DbKey, KeyAccess, &ObjectKey, 0, NULL, 0, NULL);
-        if (NT_SUCCESS(Status))
-        {
-            UNICODE_STRING DatabasePathKey = RTL_CONSTANT_STRING(L"DatabasePath");
-            UNICODE_STRING DatabaseInstallTimeStampKey = RTL_CONSTANT_STRING(L"DatabaseInstallTimeStamp");
-            UNICODE_STRING DatabaseTypeKey = RTL_CONSTANT_STRING(L"DatabaseType");
-            UNICODE_STRING DatabaseDescriptionKey = RTL_CONSTANT_STRING(L"DatabaseDescription");
-
-            Status = NtSetValueKey(DbKey, &DatabasePathKey, 0, REG_SZ,
-                                   (PVOID)pszDatabasePath, ((ULONG)wcslen(pszDatabasePath) + 1) * sizeof(WCHAR));
-            if (!NT_SUCCESS(Status))
-                SHIM_ERR("Unable to write %wZ\n", &DatabasePathKey);
-
-            if (NT_SUCCESS(Status))
-            {
-                ULARGE_INTEGER ulTimeStamp;
-                if (pTimeStamp)
-                {
-                    ulTimeStamp.QuadPart = *pTimeStamp;
-                }
-                else
-                {
-                    FILETIME fi;
-                    GetSystemTimeAsFileTime(&fi);
-                    ulTimeStamp.LowPart = fi.dwLowDateTime;
-                    ulTimeStamp.HighPart = fi.dwHighDateTime;
-                }
-                Status = NtSetValueKey(DbKey, &DatabaseInstallTimeStampKey, 0, REG_QWORD,
-                                       &ulTimeStamp.QuadPart, sizeof(ulTimeStamp));
-                if (!NT_SUCCESS(Status))
-                    SHIM_ERR("Unable to write %wZ\n", &DatabaseInstallTimeStampKey);
-            }
-
-            if (NT_SUCCESS(Status))
-            {
-                Status = NtSetValueKey(DbKey, &DatabaseTypeKey, 0, REG_DWORD,
-                                       &dwDatabaseType, sizeof(dwDatabaseType));
-                if (!NT_SUCCESS(Status))
-                    SHIM_ERR("Unable to write %wZ\n", &DatabaseTypeKey);
-            }
-
-            if (NT_SUCCESS(Status) && Information.Description)
-            {
-                Status = NtSetValueKey(DbKey, &DatabaseDescriptionKey, 0, REG_SZ,
-                                       (PVOID)Information.Description, ((ULONG)wcslen(Information.Description) + 1) * sizeof(WCHAR));
-                if (!NT_SUCCESS(Status))
-                    SHIM_ERR("Unable to write %wZ\n", &DatabaseDescriptionKey);
-            }
-
-            NtClose(DbKey);
-
-            if (NT_SUCCESS(Status))
-            {
-                SHIM_INFO("Installed %wS as %wZ\n", pszDatabasePath, &KeyName);
-            }
-        }
-        else
-        {
-            SHIM_ERR("Unable to create key %wZ\n", &KeyName);
-        }
-
-        NtClose(InstalledSDBKey);
-    }
-    else
-    {
-        SHIM_ERR("Unable to create key %wZ\n", &KeyName);
-    }
-
-    SdbCloseDatabase(pdb);
-
+    Status = NtDeleteKey(Key);
+    if (!NT_SUCCESS(Status))
+        SHIM_ERR("Unable to delete %wZ: 0x%lx\n", &Name, Status);
+    NtClose(Key);
     return NT_SUCCESS(Status);
 }
 
-
-/**
- * @name SdbRegisterDatabase
- * Register an application compatibility database
- *
- * @param pszDatabasePath   The database. Required
- * @param dwDatabaseType    The database type. SDB_DATABASE_*
- * @return                  TRUE on success, or FALSE on failure.
- */
-BOOL WINAPI SdbRegisterDatabase(
-    _In_ LPCWSTR pszDatabasePath,
-    _In_ DWORD dwDatabaseType)
+BOOL
+WINAPI
+ShimDumpCache(
+    _In_opt_ HWND Owner,
+    _In_opt_ HINSTANCE Instance,
+    _In_opt_ LPCSTR CommandLine,
+    _In_ int ShowCommand)
 {
-    return SdbRegisterDatabaseEx(pszDatabasePath, dwDatabaseType, NULL);
+    return BaseDumpAppcompatCache() ? TRUE : FALSE;
 }
 
-
-/**
- * @name SdbUnregisterDatabase
- *
- *
- * @param pguidDB
- * @return
- */
-BOOL WINAPI SdbUnregisterDatabase(_In_ const GUID *pguidDB)
+BOOL
+WINAPI
+ShimFlushCache(
+    _In_opt_ HWND Owner,
+    _In_opt_ HINSTANCE Instance,
+    _In_opt_ LPCSTR CommandLine,
+    _In_ int ShowCommand)
 {
-    WCHAR KeyBuffer[MAX_PATH], GuidBuffer[MAX_GUID_STRING_LEN];
-    UNICODE_STRING KeyName;
-    ACCESS_MASK KeyAccess;
-    OBJECT_ATTRIBUTES ObjectKey = RTL_INIT_OBJECT_ATTRIBUTES(&KeyName, OBJ_CASE_INSENSITIVE);
-    NTSTATUS Status;
-    HANDLE DbKey;
-
-    if (!SdbGUIDToString(pguidDB, GuidBuffer, RTL_NUMBER_OF(GuidBuffer)))
-    {
-        SHIM_ERR("Unable to Convert GUID to string\n");
-        return FALSE;
-    }
-
-    RtlInitEmptyUnicodeString(&KeyName, KeyBuffer, sizeof(KeyBuffer));
-    RtlAppendUnicodeStringToString(&KeyName, &InstalledSDBKeyName);
-    RtlAppendUnicodeToString(&KeyName, L"\\");
-    RtlAppendUnicodeToString(&KeyName, GuidBuffer);
-
-    KeyAccess = Wow64QueryFlag() | DELETE;
-    Status = NtCreateKey(&DbKey, KeyAccess, &ObjectKey, 0, NULL, 0, NULL);
-    if (!NT_SUCCESS(Status))
-    {
-        SHIM_ERR("Unable to open %wZ\n", &KeyName);
-        return FALSE;
-    }
-
-    Status = NtDeleteKey(DbKey);
-    if (!NT_SUCCESS(Status))
-        SHIM_ERR("Unable to delete %wZ\n", &KeyName);
-
-    NtClose(DbKey);
-    return NT_SUCCESS(Status);
-}
-
-
-/* kernel32.dll */
-BOOL WINAPI BaseDumpAppcompatCache(VOID);
-BOOL WINAPI BaseFlushAppcompatCache(VOID);
-
-
-/**
- * @name ShimDumpCache
- * Dump contents of the shim cache.
- *
- * @param hwnd          Unused, pass 0
- * @param hInstance     Unused, pass 0
- * @param lpszCmdLine   Unused, pass 0
- * @param nCmdShow      Unused, pass 0
- * @return
- */
-BOOL WINAPI ShimDumpCache(HWND hwnd, HINSTANCE hInstance, LPCSTR lpszCmdLine, int nCmdShow)
-{
-    return BaseDumpAppcompatCache();
-}
-
-/**
-* @name ShimFlushCache
-* Flush the shim cache. Call this after installing a new shim database
-*
-* @param hwnd          Unused, pass 0
-* @param hInstance     Unused, pass 0
-* @param lpszCmdLine   Unused, pass 0
-* @param nCmdShow      Unused, pass 0
-* @return
-*/
-BOOL WINAPI ShimFlushCache(HWND hwnd, HINSTANCE hInstance, LPCSTR lpszCmdLine, int nCmdShow)
-{
-    return BaseFlushAppcompatCache();
+    return BaseFlushAppcompatCache() ? TRUE : FALSE;
 }

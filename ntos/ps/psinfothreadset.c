@@ -496,23 +496,20 @@ NtSetInformationThread(
                                                     sizeof(Pointer));
             if (!NT_SUCCESS(Status)) break;
 
-            /* Bits naming processors the machine lacks are dropped: an all-ones mask means every processor */
-            Pointer &= KeQueryGroupAffinity(KeQueryPrimaryGroupThread(&Thread->Tcb));
-
-            /*
-             * A thread may only be narrowed to processors its process is
-             * already allowed to run on.
-             */
-            if (Pointer == 0 ||
-                (Pointer & ~KeQueryGroupAffinityProcess(&THREAD_TO_PROCESS(Thread)->Pcb,
-                                                        KeQueryPrimaryGroupThread(&Thread->Tcb))) != 0)
+            if (Pointer == 0)
             {
                 Status = STATUS_INVALID_PARAMETER;
                 break;
             }
 
-            KeSetAffinityThread(&Thread->Tcb, (KAFFINITY)Pointer);
-            Status = STATUS_SUCCESS;
+            if (!ExAcquireRundownProtection(&THREAD_TO_PROCESS(Thread)->RundownProtect))
+            {
+                Status = STATUS_PROCESS_IS_TERMINATING;
+                break;
+            }
+
+            if (!KeSetLegacyAffinityThread(&Thread->Tcb, (KAFFINITY)Pointer)) Status = STATUS_INVALID_PARAMETER;
+            ExReleaseRundownProtection(&THREAD_TO_PROCESS(Thread)->RundownProtect);
             break;
 
         case ThreadGroupInformation:
@@ -537,16 +534,19 @@ NtSetInformationThread(
                 break;
             }
 
-            if ((Affinity.Mask & KeQueryGroupAffinity(Affinity.Group)) == 0 ||
-                (Affinity.Mask &
-                 ~KeQueryGroupAffinityProcess(&THREAD_TO_PROCESS(Thread)->Pcb, Affinity.Group)) != 0)
+            if ((Affinity.Mask & ~KeQueryGroupAffinity(Affinity.Group)) != 0)
             {
                 Status = STATUS_INVALID_PARAMETER;
                 break;
             }
 
-            KeSetGroupAffinityThread(&Thread->Tcb, Affinity.Group, Affinity.Mask);
-            Status = STATUS_SUCCESS;
+            /* The job of the process is held to its limits until the thread is placed */
+            PspAcquireJobLimits();
+            if ((Affinity.Mask & ~PspQueryJobGroupAffinity(THREAD_TO_PROCESS(Thread), Affinity.Group)) != 0)
+                Status = STATUS_UNSUCCESSFUL;
+            else
+                KeSetGroupAffinityThread(&Thread->Tcb, Affinity.Group, Affinity.Mask);
+            PspReleaseJobLimits();
             break;
 
         case ThreadIdealProcessor:

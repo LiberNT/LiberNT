@@ -1,13 +1,12 @@
 /*
- * COPYRIGHT:       See COPYING in the top level directory
- * PROJECT:         ReactOS system libraries
- * PURPOSE:         Boot Data implementation
- * FILE:            lib/rtl/bootdata.c
- * PROGRAMMERS:
- * COPYRIGHT:       Copyright 2026 LiberNT
+ * PROJECT:     LiberNT Runtime Library
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     The System Volume Information folder of a volume
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <rtl.h>
+
 #define NDEBUG
 #include <debug.h>
 

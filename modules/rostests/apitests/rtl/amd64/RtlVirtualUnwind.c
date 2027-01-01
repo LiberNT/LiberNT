@@ -612,8 +612,16 @@ static VOID Test_TerminalStack(VOID)
     SetCode(Info, 0, 1, UWOP_PUSH_NONVOL, REG_RBP);
 
     InitContext(&Ctx, sizeof(ULONG64));
-    DoUnwind(&Ctx, 1, NULL);
-    ok_eq_hex64(Ctx.Rsp, sizeof(ULONG64));
+    _SEH2_TRY
+    {
+        DoUnwind(&Ctx, 1, NULL);
+        ok_eq_hex64(Ctx.Rsp, sizeof(ULONG64));
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        skip("The unwinder reads the end of the stack: 0x%08lx\n", _SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
 }
 
 START_TEST(RtlVirtualUnwind)

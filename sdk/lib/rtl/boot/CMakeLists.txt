@@ -5,7 +5,7 @@ add_definitions(
     -D_NTSYSTEM_)
 
 set(NTOS_RTL_SOURCE_DIR "${LIBERNT_SOURCE_DIR}/sdk/lib/rtl")
-include_directories(${NTOS_RTL_SOURCE_DIR})
+include_directories(${NTOS_RTL_SOURCE_DIR} ${NTOS_RTL_SOURCE_DIR}/${ARCH})
 
 if (CMAKE_C_COMPILER_ID STREQUAL "GNU" OR CMAKE_C_COMPILER_ID STREQUAL "Clang")
     # Enable this again. CORE-17637

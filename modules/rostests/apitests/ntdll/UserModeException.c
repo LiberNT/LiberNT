@@ -45,6 +45,7 @@ typedef void (*PFUNC)(void);
 #define FL_INVLS 0x400
 #define FL_NONCANONICAL 0x800
 #define FL_TCGNOP 0x1000
+#define FL_ARM64INV 0x2000
 
 typedef struct _TEST_ENTRY
 {
@@ -151,7 +152,7 @@ TEST_ENTRY TestEntries[] =
     { __LINE__, { 0x0F, 0x23, 0xC3 }, 0, FL_ANY | FL_PRIV }, // MOV YYY, DR
     { __LINE__, { 0x0F, 0x30, 0xC3 }, 0, FL_ANY | FL_PRIV }, // WRMSR
     { __LINE__, { 0x0F, 0x32, 0xC3 }, 0, FL_ANY | FL_PRIV }, // RDMSR
-    { __LINE__, { 0x0F, 0x33, 0xC3 }, 0, FL_ANY | FL_PRIV }, // RDPMC
+    { __LINE__, { 0x0F, 0x33, 0xC3 }, 0, FL_ANY | FL_PRIV | FL_ARM64INV }, // RDPMC
     { __LINE__, { 0x0F, 0x35, 0xC3 }, 0, FL_ANY | FL_PRIV }, // SYSEXIT
     { __LINE__, { 0x0F, 0x78, 0xC8, 0xC3 }, 0, FL_INTEL | FL_HV | FL_ACC }, // VMREAD EAX, ECX
     { __LINE__, { 0x0F, 0x79, 0xC1, 0xC3 }, 0, FL_INTEL | FL_HV | FL_ACC }, // VMWRITE EAX, ECX
@@ -250,7 +251,7 @@ void Test_SingleInstruction(
 #elif defined(_M_AMD64)
     /* Windows 11 ARM64 reports invalid LOCK prefixes as illegal instructions,
      * including LOCK HLT, rather than classifying the privileged opcode. */
-    if (g_IsArm64Host && (Flags & FL_INVLS))
+    if (g_IsArm64Host && (Flags & (FL_INVLS | FL_ARM64INV)))
     {
         ExpectedStatus = STATUS_ILLEGAL_INSTRUCTION;
     }

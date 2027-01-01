@@ -49,6 +49,15 @@ GetCommandLineW(VOID)
 }
 
 DECLSPEC_NORETURN
+static VOID
+BasepRunProcess(
+    _In_ PPROCESS_START_ROUTINE Start)
+{
+    NtSetInformationThread(NtCurrentThread(), ThreadQuerySetWin32StartAddress, &Start, sizeof(Start));
+    ExitThread(Start());
+}
+
+DECLSPEC_NORETURN
 VOID
 WINAPI
 BaseProcessStartup(
@@ -56,8 +65,7 @@ BaseProcessStartup(
 {
     _SEH2_TRY
     {
-        NtSetInformationThread(NtCurrentThread(), ThreadQuerySetWin32StartAddress, &lpStartAddress, sizeof(lpStartAddress));
-        ExitThread(lpStartAddress());
+        BasepRunProcess(lpStartAddress);
     }
     _SEH2_EXCEPT(UnhandledExceptionFilter(_SEH2_GetExceptionInformation()))
     {

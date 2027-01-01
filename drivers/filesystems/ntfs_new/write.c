@@ -4,14 +4,14 @@
  * PURPOSE:     Source file for the ntfs_new write APIs
  * COPYRIGHT:   Copyright 2024 Carl Bialorucki <carl.bialorucki@reactos.org>
  *              Copyright 2024 Justin Miller <justin.miller@reactos.org>
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "ntfspch.h"
 
-/* GLOBALS *****************************************************************/
-
 #define NTFS_CACHED_GROWTH_LIMIT     (64 * 1024 * 1024)
 #define NTFS_WRITE_MAP_PIECE         (16 * 1024 * 1024)
+#define NTFS_WRITE_AT_END            (-1LL)
 
 typedef struct _NTFS_CACHED_GROWTH
 {
@@ -21,7 +21,37 @@ typedef struct _NTFS_CACHED_GROWTH
     BOOLEAN ResidentSizeSet;
 } NTFS_CACHED_GROWTH, *PNTFS_CACHED_GROWTH;
 
-/* FUNCTIONS ****************************************************************/
+typedef struct _NTFS_WRITE_REQUEST
+{
+    PVolumeContextBlock Volume;
+    PFileContextBlock File;
+    PFILE_OBJECT FileObject;
+    PIRP Irp;
+    PUCHAR Buffer;              /* NULL for a locked buffer that is mapped in pieces */
+    LARGE_INTEGER Offset;
+    ULONG Length;
+    BOOLEAN Paging;
+    BOOLEAN Uncached;
+    BOOLEAN WriteThrough;
+    BOOLEAN ViewFlush;
+    BOOLEAN SizesUnchanged;     /* the transfer stayed inside the valid data */
+    BOOLEAN Promoted;           /* the transfer moved resident data to clusters */
+    BOOLEAN PartlyWritten;
+    NTSTATUS PromotionFlush;
+    LONGLONG OldSize;
+    LONGLONG OldAllocation;
+    ULONG UsnReason;
+} NTFS_WRITE_REQUEST, *PNTFS_WRITE_REQUEST;
+
+typedef struct _NTFS_DIRECT_WRITE
+{
+    ULONGLONG OldDataSize;
+    ULONGLONG OldAllocation;
+    BOOLEAN Grown;
+    BOOLEAN Extending;
+    BOOLEAN Mapped;
+    NTFS_DIRECT_IO_MAP Map;
+} NTFS_DIRECT_WRITE, *PNTFS_DIRECT_WRITE;
 
 /* A non-cached write that extends the stream, or a paging write past a size still pending on disk, records its size first so the transfer can run outside the volume lock */
 static
@@ -82,7 +112,7 @@ NtfsUndoDirectGrowthLocked(_In_ PVolumeContextBlock VolCB,
     ASSERT(ExIsResourceAcquiredExclusiveLite(&VolCB->MetadataResource));
     ASSERT(ExIsResourceAcquiredExclusiveLite(NtfsGetMainResource(FileCB)));
 
-    if (FileCB->StreamCB->Deleted || !NT_SUCCESS(NtfsRefreshDirectoryRecord(VolCB, FileCB)))
+    if ((FileCB->StreamCB && FileCB->StreamCB->Deleted) || !NT_SUCCESS(NtfsRefreshDirectoryRecord(VolCB, FileCB)))
         return;
     if (NT_SUCCESS(NtfsFileRecordSetWriteSize(FileCB->FileRec, FileCB->RequestedType, FileCB->RequestedStream, OldDataSize, OldAllocation)))
         InterlockedIncrement(&VolCB->DirGeneration);
@@ -174,95 +204,6 @@ NtfsWritePagingRuns(_In_ PVolumeContextBlock VolCB, _In_ PFileContextBlock FileC
 }
 
 static
-BOOLEAN
-NtfsGrowForCachedWrite(_In_ PVolumeContextBlock VolCB,
-                       _In_ PFileContextBlock FileCB,
-                       _In_ PFILE_OBJECT FileObj,
-                       _In_ LONGLONG EndOffset,
-                       _Out_ PNTFS_CACHED_GROWTH Growth)
-{
-    PFSRTL_ADVANCED_FCB_HEADER Header = NtfsGetCommonFcbHeader(FileCB);
-    LONGLONG Allocation = Header->AllocationSize.QuadPart;
-    PAttribute DataAttribute;
-    LONGLONG Target;
-    NTSTATUS Status;
-    BOOLEAN SizePersisted = FALSE;
-
-    RtlZeroMemory(Growth, sizeof(*Growth));
-    Growth->FileSize = Header->FileSize.QuadPart;
-    Growth->AllocationSize = Allocation;
-
-    if (EndOffset > Allocation)
-    {
-        Target = Allocation + ((Allocation < NTFS_CACHED_GROWTH_LIMIT) ? Allocation : NTFS_CACHED_GROWTH_LIMIT);
-        if (Target < EndOffset)
-            Target = EndOffset;
-
-        NtfsAcquireMetadata(VolCB);
-        Status = NtfsRefreshDirectoryRecord(VolCB, FileCB);
-        if (!NT_SUCCESS(Status))
-        {
-            NtfsReleaseMetadata(VolCB);
-            return FALSE;
-        }
-        DataAttribute = NtfsFileRecordGetAttribute(FileCB->FileRec, FileCB->RequestedType,
-                                                   FileCB->RequestedStream);
-        if (DataAttribute && DataAttribute->IsNonResident && (DataAttribute->Flags & ATTR_COMPRESSION_MASK))
-        {
-            NtfsReleaseMetadata(VolCB);
-            return FALSE;
-        }
-        if (EndOffset <= PAGE_SIZE &&
-            (Allocation == 0 || (DataAttribute && !DataAttribute->IsNonResident)))
-        {
-            if (DataAttribute && !DataAttribute->IsNonResident)
-                Growth->ResidentSize = DataAttribute->Resident.DataLength;
-            Status = NtfsFileRecordSetFileDataSize(FileCB->FileRec, FileCB->RequestedType,
-                                                   FileCB->RequestedStream, EndOffset);
-            SizePersisted = NT_SUCCESS(Status);
-            FileCB->StampedBasicChanges = FileCB->StreamCB->BasicChanges;
-            Growth->ResidentSizeSet = SizePersisted;
-        }
-        else
-        {
-            Status = NtfsFileRecordSetFileAllocationSize(FileCB->FileRec, FileCB->RequestedType,
-                                                         FileCB->RequestedStream, Target);
-        }
-        if (NT_SUCCESS(Status))
-        {
-            DataAttribute = NtfsFileRecordGetAttribute(FileCB->FileRec, FileCB->RequestedType, FileCB->RequestedStream);
-            if (DataAttribute)
-            {
-                Allocation = DataAttribute->IsNonResident
-                    ? (LONGLONG)NtfsAttributeGetPhysicalAllocationSize(DataAttribute)
-                    : DataAttribute->Resident.DataLength;
-            }
-            if (!SizePersisted && Allocation > EndOffset)
-                InterlockedExchange(&FileCB->StreamCB->TrimOnClose, TRUE);
-            InterlockedIncrement(&VolCB->DirGeneration);
-        }
-        NtfsReleaseMetadata(VolCB);
-        if (Allocation < EndOffset)
-            return FALSE;
-        if (SizePersisted)
-            FileCB->WriteTimesStamped = TRUE;
-    }
-
-    ExAcquireResourceExclusiveLite(NtfsGetPagingIoResource(FileCB), TRUE);
-    Header->AllocationSize.QuadPart = Allocation;
-    if (Header->FileSize.QuadPart < EndOffset)
-        Header->FileSize.QuadPart = EndOffset;
-    WriteBooleanRelease(&FileCB->StreamCB->SizePending, !SizePersisted);
-    ExReleaseResourceLite(NtfsGetPagingIoResource(FileCB));
-
-    if (FileObj->PrivateCacheMap != NULL)
-        CcSetFileSizes(FileObj, (PCC_FILE_SIZES)&Header->AllocationSize);
-    InterlockedOr((volatile LONG *)&FileObj->Flags, FO_FILE_SIZE_CHANGED);
-    FileCB->NotifyFilter |= FILE_NOTIFY_CHANGE_SIZE;
-    return TRUE;
-}
-
-static
 VOID
 NtfsUndoCachedGrowth(_In_ PVolumeContextBlock VolCB,
                      _In_ PFileContextBlock FileCB,
@@ -294,7 +235,102 @@ NtfsUndoCachedGrowth(_In_ PVolumeContextBlock VolCB,
     ExReleaseResourceLite(NtfsGetPagingIoResource(FileCB));
 
     if (FileObj->PrivateCacheMap != NULL)
-        CcSetFileSizes(FileObj, (PCC_FILE_SIZES)&Header->AllocationSize);
+        (VOID)NtfsSetCacheSizes(FileObj, Header);
+}
+
+/* FALSE: the cache cannot take the write and the uncached path does it. TRUE with a failure: the file has its old size and the write ends */
+static
+BOOLEAN
+NtfsGrowForCachedWrite(_In_ PVolumeContextBlock VolCB,
+                       _In_ PFileContextBlock FileCB,
+                       _In_ PFILE_OBJECT FileObj,
+                       _In_ LONGLONG EndOffset,
+                       _Out_ PNTFS_CACHED_GROWTH Growth,
+                       _Out_ PNTSTATUS Status)
+{
+    PFSRTL_ADVANCED_FCB_HEADER Header = NtfsGetCommonFcbHeader(FileCB);
+    LONGLONG Allocation = Header->AllocationSize.QuadPart;
+    PAttribute DataAttribute;
+    LONGLONG Target;
+    BOOLEAN SizePersisted = FALSE;
+
+    *Status = STATUS_SUCCESS;
+    RtlZeroMemory(Growth, sizeof(*Growth));
+    Growth->FileSize = Header->FileSize.QuadPart;
+    Growth->AllocationSize = Allocation;
+
+    if (EndOffset > Allocation)
+    {
+        Target = Allocation + ((Allocation < NTFS_CACHED_GROWTH_LIMIT) ? Allocation : NTFS_CACHED_GROWTH_LIMIT);
+        if (Target < EndOffset)
+            Target = EndOffset;
+
+        NtfsAcquireMetadata(VolCB);
+        *Status = NtfsRefreshDirectoryRecord(VolCB, FileCB);
+        if (!NT_SUCCESS(*Status))
+        {
+            NtfsReleaseMetadata(VolCB);
+            return FALSE;
+        }
+        DataAttribute = NtfsFileRecordGetAttribute(FileCB->FileRec, FileCB->RequestedType,
+                                                   FileCB->RequestedStream);
+        if (DataAttribute && DataAttribute->IsNonResident && (DataAttribute->Flags & ATTR_COMPRESSION_MASK))
+        {
+            NtfsReleaseMetadata(VolCB);
+            return FALSE;
+        }
+        if (EndOffset <= PAGE_SIZE &&
+            (Allocation == 0 || (DataAttribute && !DataAttribute->IsNonResident)))
+        {
+            if (DataAttribute && !DataAttribute->IsNonResident)
+                Growth->ResidentSize = DataAttribute->Resident.DataLength;
+            *Status = NtfsFileRecordSetFileDataSize(FileCB->FileRec, FileCB->RequestedType,
+                                                    FileCB->RequestedStream, EndOffset);
+            SizePersisted = NT_SUCCESS(*Status);
+            FileCB->StampedBasicChanges = FileCB->StreamCB->BasicChanges;
+            Growth->ResidentSizeSet = SizePersisted;
+        }
+        else
+        {
+            *Status = NtfsFileRecordSetFileAllocationSize(FileCB->FileRec, FileCB->RequestedType,
+                                                          FileCB->RequestedStream, Target);
+        }
+        if (NT_SUCCESS(*Status))
+        {
+            DataAttribute = NtfsFileRecordGetAttribute(FileCB->FileRec, FileCB->RequestedType, FileCB->RequestedStream);
+            if (DataAttribute)
+            {
+                Allocation = DataAttribute->IsNonResident
+                    ? (LONGLONG)NtfsAttributeGetPhysicalAllocationSize(DataAttribute)
+                    : DataAttribute->Resident.DataLength;
+            }
+            if (!SizePersisted && Allocation > EndOffset)
+                InterlockedExchange(&FileCB->StreamCB->TrimOnClose, TRUE);
+            InterlockedIncrement(&VolCB->DirGeneration);
+        }
+        NtfsReleaseMetadata(VolCB);
+        if (Allocation < EndOffset)
+            return FALSE;
+        if (SizePersisted)
+            FileCB->WriteTimesStamped = TRUE;
+    }
+
+    ExAcquireResourceExclusiveLite(NtfsGetPagingIoResource(FileCB), TRUE);
+    Header->AllocationSize.QuadPart = Allocation;
+    if (Header->FileSize.QuadPart < EndOffset)
+        Header->FileSize.QuadPart = EndOffset;
+    WriteBooleanRelease(&FileCB->StreamCB->SizePending, !SizePersisted);
+    ExReleaseResourceLite(NtfsGetPagingIoResource(FileCB));
+
+    *Status = FileObj->PrivateCacheMap != NULL ? NtfsSetCacheSizes(FileObj, Header) : STATUS_SUCCESS;
+    if (!NT_SUCCESS(*Status))
+    {
+        NtfsUndoCachedGrowth(VolCB, FileCB, FileObj, Growth);
+        return TRUE;
+    }
+    InterlockedOr((volatile LONG *)&FileObj->Flags, FO_FILE_SIZE_CHANGED);
+    FileCB->NotifyFilter |= FILE_NOTIFY_CHANGE_SIZE;
+    return TRUE;
 }
 
 NTSTATUS
@@ -306,7 +342,6 @@ NtfsPersistPendingSize(_In_ PVolumeContextBlock VolCB,
     NTSTATUS Status = STATUS_SUCCESS;
     LONGLONG Allocation = -1;
     LONGLONG FileSize;
-
     BOOLEAN Trim;
 
     if (!FileCB->StreamCB || !FileCB->FileRec ||
@@ -421,6 +456,35 @@ NtfsIsStreamCached(_In_ PFILE_OBJECT FileObject)
 }
 
 static
+VOID
+NtfsStampCachedWrite(_In_ PVolumeContextBlock VolCB,
+                     _In_ PFileContextBlock FileCB)
+{
+    LONG BasicChanges;
+    NTSTATUS Status;
+
+    ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
+    NtfsAcquireMetadata(VolCB);
+    BasicChanges = ReadAcquire(&FileCB->StreamCB->BasicChanges);
+    if (!FileCB->WriteTimesStamped || FileCB->StampedBasicChanges != BasicChanges)
+    {
+        Status = NtfsRefreshDirectoryRecord(VolCB, FileCB);
+        if (NT_SUCCESS(Status))
+            Status = NtfsFileRecordUpdateAutomaticTimestamps(
+                FileCB->FileRec,
+                NTFS_BASIC_INFO_LAST_WRITE_TIME | NTFS_BASIC_INFO_CHANGE_TIME | NTFS_BASIC_INFO_FILE_ATTRIBUTES);
+        if (NT_SUCCESS(Status))
+        {
+            InterlockedIncrement(&VolCB->DirGeneration);
+            FileCB->WriteTimesStamped = TRUE;
+            FileCB->StampedBasicChanges = BasicChanges;
+        }
+    }
+    NtfsReleaseMetadata(VolCB);
+    ExReleaseResourceLite(NtfsGetMainResource(FileCB));
+}
+
+static
 BOOLEAN
 NtfsCachedWrite(_In_ PVolumeContextBlock VolCB,
                 _In_ PFileContextBlock FileCB,
@@ -432,16 +496,13 @@ NtfsCachedWrite(_In_ PVolumeContextBlock VolCB,
                 _Out_ PNTSTATUS Status)
 {
     PFSRTL_ADVANCED_FCB_HEADER Header = NtfsGetCommonFcbHeader(FileCB);
-    BOOLEAN WriteToEof = (BOOLEAN)(ByteOffset->HighPart == -1 && ByteOffset->LowPart == FILE_WRITE_TO_END_OF_FILE);
+    BOOLEAN WriteToEof = ByteOffset->QuadPart == NTFS_WRITE_AT_END;
     LARGE_INTEGER Offset = *ByteOffset;
     LONGLONG EndOffset;
     LONGLONG OldSize;
     NTFS_CACHED_GROWTH Growth;
-    BOOLEAN Handled = FALSE;
     BOOLEAN Extending;
     BOOLEAN Stamp;
-    LONG BasicChanges;
-    NTSTATUS TimestampStatus;
 
     if ((!WriteToEof && ByteOffset->QuadPart < 0) || !CcCanIWrite(FileObj, Length, TRUE, FALSE))
         return FALSE;
@@ -471,77 +532,57 @@ NtfsCachedWrite(_In_ PVolumeContextBlock VolCB,
         ASSERT(ExIsResourceAcquiredExclusiveLite(NtfsGetMainResource(FileCB)));
         if (!FileCB->StreamCB ||
             FileCB->StreamCB->Deleted ||
-            !NtfsGrowForCachedWrite(VolCB, FileCB, FileObj, EndOffset, &Growth))
+            !NtfsGrowForCachedWrite(VolCB, FileCB, FileObj, EndOffset, &Growth, Status))
         {
             ExReleaseResourceLite(NtfsGetMainResource(FileCB));
             KeLeaveCriticalRegion();
             return FALSE;
         }
+        if (!NT_SUCCESS(*Status))
+        {
+            ExReleaseResourceLite(NtfsGetMainResource(FileCB));
+            KeLeaveCriticalRegion();
+            return TRUE;
+        }
     }
 
-    if (EndOffset <= Header->ValidDataLength.QuadPart || Extending)
+    _SEH2_TRY
     {
-        Handled = TRUE;
-        _SEH2_TRY
-        {
-            if (FileObj->PrivateCacheMap == NULL)
-                NtfsInitializeStreamCache(FileCB, FileObj);
-            *Status = CcCopyWrite(FileObj, &Offset, Length, TRUE, Buffer) ? STATUS_SUCCESS
-                                                                           : STATUS_CANT_WAIT;
-        }
-        _SEH2_EXCEPT(FsRtlIsNtstatusExpected(_SEH2_GetExceptionCode()) ?
-                     EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
-        {
-            *Status = _SEH2_GetExceptionCode();
-        }
-        _SEH2_END;
+        if (FileObj->PrivateCacheMap == NULL)
+            NtfsInitializeStreamCache(FileCB, FileObj);
+        *Status = CcCopyWrite(FileObj, &Offset, Length, TRUE, Buffer) ? STATUS_SUCCESS
+                                                                       : STATUS_CANT_WAIT;
+    }
+    _SEH2_EXCEPT(FsRtlIsNtstatusExpected(_SEH2_GetExceptionCode()) ?
+                 EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+    {
+        *Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
 
-        if (!NT_SUCCESS(*Status) && Extending)
-            NtfsUndoCachedGrowth(VolCB, FileCB, FileObj, &Growth);
-        if (NT_SUCCESS(*Status))
-        {
-            if (EndOffset > Header->ValidDataLength.QuadPart)
-                Header->ValidDataLength.QuadPart = EndOffset;
-            InterlockedOr((volatile LONG *)&FileObj->Flags, FO_FILE_MODIFIED);
-            FileCB->NotifyFilter |= FILE_NOTIFY_CHANGE_LAST_WRITE;
-            InterlockedExchange(&FileCB->ArchivePending, TRUE);
-            Irp->IoStatus.Information = Length;
-        }
+    if (!NT_SUCCESS(*Status) && Extending)
+        NtfsUndoCachedGrowth(VolCB, FileCB, FileObj, &Growth);
+    if (NT_SUCCESS(*Status))
+    {
+        if (EndOffset > Header->ValidDataLength.QuadPart)
+            Header->ValidDataLength.QuadPart = EndOffset;
+        InterlockedOr((volatile LONG *)&FileObj->Flags, FO_FILE_MODIFIED);
+        FileCB->NotifyFilter |= FILE_NOTIFY_CHANGE_LAST_WRITE;
+        InterlockedExchange(&FileCB->ArchivePending, TRUE);
+        Irp->IoStatus.Information = Length;
     }
 
-    Stamp = Handled && NT_SUCCESS(*Status) &&
+    Stamp = NT_SUCCESS(*Status) &&
             (!FileCB->WriteTimesStamped || FileCB->StampedBasicChanges != ReadAcquire(&FileCB->StreamCB->BasicChanges));
     ExReleaseResourceLite(NtfsGetMainResource(FileCB));
-
     if (Stamp)
-    {
-        ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
-        NtfsAcquireMetadata(VolCB);
-        BasicChanges = ReadAcquire(&FileCB->StreamCB->BasicChanges);
-        if (!FileCB->WriteTimesStamped || FileCB->StampedBasicChanges != BasicChanges)
-        {
-            TimestampStatus = NtfsRefreshDirectoryRecord(VolCB, FileCB);
-            if (NT_SUCCESS(TimestampStatus))
-                TimestampStatus = NtfsFileRecordUpdateAutomaticTimestamps(
-                    FileCB->FileRec,
-                    NTFS_BASIC_INFO_LAST_WRITE_TIME | NTFS_BASIC_INFO_CHANGE_TIME | NTFS_BASIC_INFO_FILE_ATTRIBUTES);
-            if (NT_SUCCESS(TimestampStatus))
-            {
-                InterlockedIncrement(&VolCB->DirGeneration);
-                FileCB->WriteTimesStamped = TRUE;
-                FileCB->StampedBasicChanges = BasicChanges;
-            }
-        }
-        NtfsReleaseMetadata(VolCB);
-        ExReleaseResourceLite(NtfsGetMainResource(FileCB));
-    }
+        NtfsStampCachedWrite(VolCB, FileCB);
 
     KeLeaveCriticalRegion();
-    if (Handled)
-        *ByteOffset = Offset;
-    if (Handled && NT_SUCCESS(*Status))
+    *ByteOffset = Offset;
+    if (NT_SUCCESS(*Status))
         NtfsUsnPostChange(VolCB, FileCB, NtfsUsnWriteReason(FileCB, Offset.QuadPart, Length, OldSize), NULL);
-    return Handled;
+    return TRUE;
 }
 
 static
@@ -682,26 +723,83 @@ NtfsWriteUnalignedThrough(_In_ PVolumeContextBlock VolCB, _In_ PFileContextBlock
     return Handled;
 }
 
+/* The place on the device of a write to valid data that one extent of an ordinary stream holds */
 static
 BOOLEAN
-NtfsTryDirectWrite(_In_ PVolumeContextBlock VolCB,
-                   _In_ PFileContextBlock FileCB,
-                   _Inout_ PIRP Irp,
-                   _In_ LONGLONG FileOffset,
-                   _In_ ULONG Length,
-                   _Out_ PNTSTATUS Status)
+NtfsDirectWriteFindExtent(_In_ PVolumeContextBlock VolCB,
+                          _In_ PFileContextBlock FileCB,
+                          _In_ ULONGLONG FileOffset,
+                          _In_ ULONG Length,
+                          _In_ ULONGLONG ClusterSize,
+                          _Out_ PULONGLONG DiskOffset)
 {
-    PAttribute Attribute;
-    NtfsRetrievalExtent Extent;
+    ULONGLONG StartingVcn = FileOffset / ClusterSize;
+    ULONGLONG InCluster = FileOffset % ClusterSize;
     ULONGLONG ReturnedStartingVcn;
-    ULONGLONG StartingVcn;
-    ULONGLONG ClusterSize;
     ULONGLONG Available;
+    ULONGLONG Cluster;
+    NtfsRetrievalExtent Extent;
+    PAttribute Attribute;
+    ULONG ExtentCount = 1;
+    NTSTATUS Status;
+
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&VolCB->MetadataResource));
+    *DiskOffset = 0;
+    if (!NT_SUCCESS(NtfsRefreshDirectoryRecord(VolCB, FileCB)))
+        return FALSE;
+
+    Attribute = NtfsFileRecordGetAttribute(FileCB->FileRec, TypeData, FileCB->RequestedStream);
+    if (!Attribute ||
+        !Attribute->IsNonResident ||
+        (Attribute->Flags & (ATTR_COMPRESSION_MASK | ATTR_ENCRYPTED | ATTR_SPARSE)) ||
+        FileOffset + Length > Attribute->NonResident.InitalizedDataSize ||
+        NtfsFileRecordGetAttribute(FileCB->FileRec, TypeReparsePoint, NULL))
+    {
+        return FALSE;
+    }
+
+    Status = NtfsFileRecordQueryRetrievalPointers(FileCB->FileRec,
+                                                  TypeData,
+                                                  FileCB->RequestedStream,
+                                                  StartingVcn,
+                                                  &ReturnedStartingVcn,
+                                                  &Extent,
+                                                  &ExtentCount);
+    if ((!NT_SUCCESS(Status) && Status != STATUS_BUFFER_OVERFLOW) ||
+        ExtentCount != 1 ||
+        ReturnedStartingVcn > StartingVcn ||
+        Extent.NextVcn <= StartingVcn ||
+        Extent.Lcn < 0 ||
+        Extent.NextVcn - StartingVcn > ~(ULONGLONG)0 / ClusterSize)
+    {
+        return FALSE;
+    }
+
+    Available = (Extent.NextVcn - StartingVcn) * ClusterSize;
+    if (Available < InCluster || Available - InCluster < Length)
+        return FALSE;
+    if ((ULONGLONG)Extent.Lcn > ~(ULONGLONG)0 - (StartingVcn - ReturnedStartingVcn))
+        return FALSE;
+    Cluster = (ULONGLONG)Extent.Lcn + (StartingVcn - ReturnedStartingVcn);
+    if (Cluster > (~(ULONGLONG)0 - ClusterSize) / ClusterSize)
+        return FALSE;
+    *DiskOffset = Cluster * ClusterSize + InCluster;
+    return TRUE;
+}
+
+static
+BOOLEAN
+NtfsDirectWriteAligned(_In_ PVolumeContextBlock VolCB,
+                       _In_ PFileContextBlock FileCB,
+                       _Inout_ PIRP Irp,
+                       _In_ LONGLONG FileOffset,
+                       _In_ ULONG Length,
+                       _Out_ PNTSTATUS Status)
+{
+    ULONGLONG ClusterSize;
     ULONGLONG DiskOffset;
-    PVOID Buffer;
-    ULONG ExtentCount;
-    NTSTATUS QueryStatus;
-    NTSTATUS TimestampStatus;
+    PVOID Buffer = Irp->UserBuffer;
+    BOOLEAN Found;
 
     ASSERT(!BooleanFlagOn(Irp->Flags, IRP_PAGING_IO));
     ASSERT(ExIsResourceAcquiredExclusiveLite(NtfsGetMainResource(FileCB)));
@@ -709,7 +807,7 @@ NtfsTryDirectWrite(_In_ PVolumeContextBlock VolCB,
     *Status = STATUS_SUCCESS;
     if (Length == 0 ||
         FileOffset < 0 ||
-        (ULONGLONG)FileOffset > ~(ULONGLONG)0 - Length ||
+        FileOffset > MAXLONGLONG - Length ||
         FileOffset + Length > NtfsGetCommonFcbHeader(FileCB)->ValidDataLength.QuadPart ||
         FileCB->RequestedType != TypeData ||
         !FileCB->FileRec ||
@@ -720,134 +818,58 @@ NtfsTryDirectWrite(_In_ PVolumeContextBlock VolCB,
     }
     if (Irp->MdlAddress)
     {
-        if (Irp->MdlAddress->Next ||
-            MmGetMdlByteCount(Irp->MdlAddress) < Length)
-        {
+        if (Irp->MdlAddress->Next || MmGetMdlByteCount(Irp->MdlAddress) < Length)
             return FALSE;
-        }
         Buffer = MmGetMdlVirtualAddress(Irp->MdlAddress);
     }
-    else
-    {
-        if (Irp->AssociatedIrp.SystemBuffer || !Irp->UserBuffer)
-            return FALSE;
-        Buffer = Irp->UserBuffer;
-    }
-    if (((ULONG_PTR)Buffer & VolCB->StorageDevice->AlignmentRequirement) != 0 ||
-        Length % VolCB->BytesPerSector != 0 ||
-        (ULONGLONG)FileOffset % VolCB->BytesPerSector != 0)
+    else if (Irp->AssociatedIrp.SystemBuffer || !Buffer)
     {
         return FALSE;
     }
-
-    ClusterSize = (ULONGLONG)VolCB->BytesPerSector *
-                  NtfsVolumeGetSectorsPerCluster(VolCB->DiskVolume);
+    if (((ULONG_PTR)Buffer & VolCB->StorageDevice->AlignmentRequirement) != 0 ||
+        Length % VolCB->BytesPerSector != 0 ||
+        FileOffset % VolCB->BytesPerSector != 0)
+    {
+        return FALSE;
+    }
+    ClusterSize = (ULONGLONG)VolCB->BytesPerSector * NtfsVolumeGetSectorsPerCluster(VolCB->DiskVolume);
     if (!ClusterSize)
         return FALSE;
 
     NtfsAcquireMetadata(VolCB);
-    if (!NT_SUCCESS(NtfsRefreshDirectoryRecord(VolCB, FileCB)))
-        goto Fallback;
-
-    Attribute = NtfsFileRecordGetAttribute(FileCB->FileRec,
-                                           TypeData,
-                                           FileCB->RequestedStream);
-    if (!Attribute ||
-        !Attribute->IsNonResident ||
-        (Attribute->Flags & (ATTR_COMPRESSION_MASK | ATTR_ENCRYPTED | ATTR_SPARSE)) ||
-        (ULONGLONG)FileOffset + Length > Attribute->NonResident.InitalizedDataSize ||
-        NtfsFileRecordGetAttribute(FileCB->FileRec, TypeReparsePoint, NULL))
-    {
-        goto Fallback;
-    }
-
-    StartingVcn = (ULONGLONG)FileOffset / ClusterSize;
-    ExtentCount = 1;
-    QueryStatus = NtfsFileRecordQueryRetrievalPointers(FileCB->FileRec,
-                                                       TypeData,
-                                                       FileCB->RequestedStream,
-                                                       StartingVcn,
-                                                       &ReturnedStartingVcn,
-                                                       &Extent,
-                                                       &ExtentCount);
-    if ((!NT_SUCCESS(QueryStatus) && QueryStatus != STATUS_BUFFER_OVERFLOW) ||
-        ExtentCount != 1 ||
-        ReturnedStartingVcn > StartingVcn ||
-        Extent.NextVcn <= StartingVcn ||
-        Extent.Lcn < 0 ||
-        Extent.NextVcn - StartingVcn > ~(ULONGLONG)0 / ClusterSize)
-    {
-        goto Fallback;
-    }
-
-    Available = (Extent.NextVcn - StartingVcn) * ClusterSize;
-    if (Available < (ULONGLONG)FileOffset % ClusterSize ||
-        Available - (ULONGLONG)FileOffset % ClusterSize < Length)
-    {
-        goto Fallback;
-    }
-
-    if ((ULONGLONG)Extent.Lcn > ~(ULONGLONG)0 - (StartingVcn - ReturnedStartingVcn))
-        goto Fallback;
-    DiskOffset = (ULONGLONG)Extent.Lcn + (StartingVcn - ReturnedStartingVcn);
-    if (DiskOffset > (~(ULONGLONG)0 - ClusterSize) / ClusterSize)
-        goto Fallback;
-    DiskOffset = DiskOffset * ClusterSize + (ULONGLONG)FileOffset % ClusterSize;
-
-    if (!NT_SUCCESS(NtfsDiskBeginDirectWriteKm(VolCB->StorageDevice, DiskOffset, Length)))
-        goto Fallback;
+    Found = NtfsDirectWriteFindExtent(VolCB, FileCB, (ULONGLONG)FileOffset, Length, ClusterSize, &DiskOffset) &&
+            NT_SUCCESS(NtfsDiskBeginDirectWriteKm(VolCB->StorageDevice, DiskOffset, Length));
     NtfsReleaseMetadata(VolCB);
-
-    if (!Irp->MdlAddress &&
-        !NT_SUCCESS(NtfsLockTransferBuffer(Irp, Length, IoReadAccess)))
-    {
+    if (!Found || (!Irp->MdlAddress && !NT_SUCCESS(NtfsLockTransferBuffer(Irp, Length, IoReadAccess))))
         return FALSE;
-    }
 
     *Status = NtfsSubmitDirectIo(VolCB, Irp, IRP_MJ_WRITE, DiskOffset, Length);
 
     NtfsAcquireMetadata(VolCB);
     NtfsDiskEndDirectWriteKm(VolCB->StorageDevice, DiskOffset, Length);
     if (NT_SUCCESS(*Status))
+        *Status = NtfsRefreshDirectoryRecord(VolCB, FileCB);
+    if (NT_SUCCESS(*Status))
     {
-        TimestampStatus = NtfsRefreshDirectoryRecord(VolCB, FileCB);
-        if (NT_SUCCESS(TimestampStatus))
-        {
-            TimestampStatus = NtfsFileRecordUpdateAutomaticTimestamps(
-                FileCB->FileRec,
-                NTFS_BASIC_INFO_LAST_WRITE_TIME | NTFS_BASIC_INFO_CHANGE_TIME | NTFS_BASIC_INFO_FILE_ATTRIBUTES);
-        }
-        if (NT_SUCCESS(TimestampStatus) &&
-            (!FileCB->RequestedStream ||
-             (NtfsFileRecordGetHeader(FileCB->FileRec)->Flags & FR_IS_DIRECTORY)))
-        {
-            InterlockedIncrement(&VolCB->DirGeneration);
-        }
-        *Status = TimestampStatus;
+        *Status = NtfsFileRecordUpdateAutomaticTimestamps(
+            FileCB->FileRec,
+            NTFS_BASIC_INFO_LAST_WRITE_TIME | NTFS_BASIC_INFO_CHANGE_TIME | NTFS_BASIC_INFO_FILE_ATTRIBUTES);
+    }
+    if (NT_SUCCESS(*Status) &&
+        (!FileCB->RequestedStream || (NtfsFileRecordGetHeader(FileCB->FileRec)->Flags & FR_IS_DIRECTORY)))
+    {
+        InterlockedIncrement(&VolCB->DirGeneration);
     }
     NtfsReleaseMetadata(VolCB);
     return TRUE;
-
-Fallback:
-    NtfsReleaseMetadata(VolCB);
-    return FALSE;
 }
 
-typedef struct _NTFS_RESIDENT_WRITE
-{
-    PVolumeContextBlock Volume;
-    PFileContextBlock File;
-    ULONGLONG Offset;
-    PUCHAR Buffer;
-    ULONG Length;
-    BOOLEAN WriteThrough;
-} NTFS_RESIDENT_WRITE;
-
-static NTSTATUS
+static
+NTSTATUS
 NtfsTransferResidentWrite(_In_ void *Context, _In_ struct DataRun *Runs,
                           _In_opt_ PUCHAR Prefix, _In_ ULONG PrefixLength)
 {
-    NTFS_RESIDENT_WRITE *Write = Context;
+    PNTFS_WRITE_REQUEST Write = Context;
     PVolumeContextBlock Volume = Write->Volume;
     NTSTATUS Status;
 
@@ -856,7 +878,7 @@ NtfsTransferResidentWrite(_In_ void *Context, _In_ struct DataRun *Runs,
     ASSERT(ExIsResourceAcquiredExclusiveLite(&Volume->MetadataResource));
     NtfsReleaseMetadata(Volume);
     ASSERT(!ExIsResourceAcquiredSharedLite(&Volume->MetadataResource));
-    Status = NtfsWriteReservedRuns(Volume->DiskVolume, Runs, Prefix, PrefixLength, Write->Offset,
+    Status = NtfsWriteReservedRuns(Volume->DiskVolume, Runs, Prefix, PrefixLength, (ULONGLONG)Write->Offset.QuadPart,
                                    Write->Buffer, Write->Length, NtfsWriteDiskRangeKm);
     NtfsAcquireMetadata(Volume);
     if (NT_SUCCESS(Status) && Write->WriteThrough)
@@ -960,568 +982,606 @@ NtfsUpdateStreamCacheInPieces(_In_ PFileContextBlock FileCB, _In_ PFILE_OBJECT F
     return STATUS_SUCCESS;
 }
 
+static
+BOOLEAN
+NtfsWriteMapBuffer(_Inout_ PNTFS_WRITE_REQUEST Write)
+{
+    PIRP Irp = Write->Irp;
+    BOOLEAN InPieces = Irp->MdlAddress && !Irp->AssociatedIrp.SystemBuffer && !Write->Paging &&
+                       Write->Length > NTFS_WRITE_MAP_PIECE;
+
+    Write->Buffer = NULL;
+    if (!InPieces)
+        Write->Buffer = GetBuffer(Irp);
+    return Write->Buffer || InPieces || !Write->Length;
+}
+
+static
+NTSTATUS
+NtfsWriteLockBuffer(_Inout_ PNTFS_WRITE_REQUEST Write)
+{
+    PIRP Irp = Write->Irp;
+    NTSTATUS Status;
+
+    if (Write->Paging || !Write->Length || Irp->AssociatedIrp.SystemBuffer)
+        return STATUS_SUCCESS;
+    if (!Irp->MdlAddress && Irp->RequestorMode == UserMode)
+    {
+        Status = NtfsLockTransferBuffer(Irp, Write->Length, IoReadAccess);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+    if (Irp->MdlAddress &&
+        (!NtfsWriteMapBuffer(Write) || Irp->MdlAddress->Next || MmGetMdlByteCount(Irp->MdlAddress) < Write->Length))
+    {
+        return STATUS_INVALID_USER_BUFFER;
+    }
+    return STATUS_SUCCESS;
+}
+
+/* STATUS_SUCCESS lets the write go on; any other status completes it */
+static
+NTSTATUS
+NtfsWriteCheck(_Inout_ PNTFS_WRITE_REQUEST Write)
+{
+    PFileContextBlock File = Write->File;
+    NTSTATUS Status;
+
+    if (!File->FileRec)
+        return STATUS_INVALID_PARAMETER;
+    if (!Write->Paging && !File->RequestedStream &&
+        (NtfsFileRecordGetHeader(File->FileRec)->Flags & FR_IS_DIRECTORY))
+    {
+        return STATUS_INVALID_DEVICE_REQUEST;
+    }
+    if (!Write->Volume->DiskVolume)
+        return STATUS_INVALID_DEVICE_STATE;
+    if (NtfsVolumeIsReadOnly(Write->Volume->DiskVolume))
+        return STATUS_MEDIA_WRITE_PROTECTED;
+    if (!Write->Paging && !(File->DesiredAccess & (FILE_WRITE_DATA | FILE_APPEND_DATA)))
+        return STATUS_ACCESS_DENIED;
+    if (!NtfsWriteMapBuffer(Write))
+        return STATUS_INVALID_USER_BUFFER;
+
+    /* A handle that may append but not write has every write at the end, whatever offset it names */
+    if (!Write->Paging && !(File->DesiredAccess & FILE_WRITE_DATA))
+        Write->Offset.QuadPart = NTFS_WRITE_AT_END;
+    if (Write->Offset.QuadPart >= 0 && Write->Length > MAXLONGLONG - Write->Offset.QuadPart)
+        return STATUS_INVALID_PARAMETER;
+    if (Write->Paging || !File->StreamCB)
+        return STATUS_SUCCESS;
+
+    Status = FsRtlCheckOplock(&File->StreamCB->Oplock, Write->Irp, NULL, NULL, NULL);
+    ASSERT(Status != STATUS_PENDING);
+    if (Status != STATUS_SUCCESS)
+        return Status;
+    return FsRtlCheckLockForWriteAccess(&File->StreamCB->FileLock, Write->Irp) ? STATUS_SUCCESS
+                                                                               : STATUS_FILE_LOCK_CONFLICT;
+}
+
+static
+BOOLEAN
+NtfsWriteToCache(_Inout_ PNTFS_WRITE_REQUEST Write,
+                 _Out_ PNTSTATUS Status)
+{
+    PFILE_OBJECT FileObject = Write->FileObject;
+
+    if (Write->Paging || Write->Uncached || !Write->Length ||
+        (Write->WriteThrough && !NtfsIsStreamCached(FileObject)) ||
+        Write->File->RequestedType != TypeData ||
+        !FileObject->SectionObjectPointer)
+    {
+        return FALSE;
+    }
+    if (!Write->Buffer)
+        Write->Buffer = GetBuffer(Write->Irp);
+    if (!Write->Buffer ||
+        !NtfsCachedWrite(Write->Volume, Write->File, FileObject, Write->Irp, Write->Buffer, Write->Length,
+                         &Write->Offset, Status))
+    {
+        return FALSE;
+    }
+
+    if (Write->WriteThrough && NT_SUCCESS(*Status))
+        *Status = NtfsFlushFileRange(Write->Volume, Write->File, FileObject, &Write->Offset, Write->Length);
+    if (NT_SUCCESS(*Status) && BooleanFlagOn(FileObject->Flags, FO_SYNCHRONOUS_IO))
+        FileObject->CurrentByteOffset.QuadPart = Write->Offset.QuadPart + Write->Length;
+    return TRUE;
+}
+
+/* The cache gives up what the write covers, and the gap in front of it that is filled on the disk */
+static
+NTSTATUS
+NtfsWriteFlushRange(_In_ PNTFS_WRITE_REQUEST Write)
+{
+    LARGE_INTEGER Start = NtfsGetCommonFcbHeader(Write->File)->ValidDataLength;
+    ULONGLONG Length;
+    IO_STATUS_BLOCK IoStatus;
+    BOOLEAN Range;
+
+    if (Write->Offset.QuadPart < Start.QuadPart)
+        Start = Write->Offset;
+    Length = (ULONGLONG)(Write->Offset.QuadPart - Start.QuadPart) + Write->Length;
+    Range = Start.QuadPart >= 0 && Length <= MAXULONG;
+    CcFlushCache(Write->FileObject->SectionObjectPointer, Range ? &Start : NULL, Range ? (ULONG)Length : 0, &IoStatus);
+    return IoStatus.Status;
+}
+
+/* An aligned transfer to clusters that the stream has already goes to the device without the volume lock, which would
+ * otherwise stop every other caller for the whole round trip. This part needs the lock: it finds the clusters and
+ * records the new size of the stream. */
+static
+NTSTATUS
+NtfsDirectWritePrepare(_In_ PNTFS_WRITE_REQUEST Write,
+                       _Out_ PNTFS_DIRECT_WRITE Direct)
+{
+    PVolumeContextBlock Volume = Write->Volume;
+    PFileContextBlock File = Write->File;
+    PStreamContextBlock Stream = File->StreamCB;
+    ULONGLONG Start = (ULONGLONG)Write->Offset.QuadPart;
+    ULONGLONG End = Start + Write->Length;
+    PAttribute Attribute;
+    NTSTATUS Status;
+
+    Direct->OldDataSize = Direct->OldAllocation = 0;
+    Direct->Grown = Direct->Extending = Direct->Mapped = FALSE;
+
+    NtfsAcquireMetadata(Volume);
+    Status = NtfsRefreshDirectoryRecord(Volume, File);
+    if (NT_SUCCESS(Status) && Stream)
+    {
+        Status = NtfsGrowForDirectWrite(Volume, File, Write->Paging, Start, End,
+                                        &Direct->OldDataSize, &Direct->OldAllocation, &Direct->Grown);
+    }
+    if (NT_SUCCESS(Status))
+    {
+        Status = NtfsMapDirectIo(Volume, File, Write->Irp, Start, Write->Length, IoReadAccess,
+                                 Stream && !Stream->DirectExtending, &Direct->Map, &Direct->Mapped);
+    }
+    if (NT_SUCCESS(Status) && Direct->Mapped && Stream)
+    {
+        Attribute = NtfsFileRecordGetAttribute(File->FileRec, File->RequestedType, File->RequestedStream);
+        ASSERT(Attribute != NULL);
+        ASSERT(Attribute->IsNonResident);
+        Direct->Extending = End > Attribute->NonResident.InitalizedDataSize;
+        if (Direct->Extending)
+        {
+            ASSERT(!Stream->DirectExtending);
+            ASSERT(Start <= Attribute->NonResident.InitalizedDataSize);
+            ASSERT(End <= Attribute->NonResident.DataSize);
+            Stream->DirectExtending = TRUE;
+            KeClearEvent(&Stream->DirectExtendDone);
+        }
+    }
+    if (Direct->Grown && !Write->Paging && (!NT_SUCCESS(Status) || !Direct->Mapped))
+        NtfsUndoDirectGrowthLocked(Volume, File, Direct->OldDataSize, Direct->OldAllocation);
+    NtfsReleaseMetadata(Volume);
+    return Status;
+}
+
+static
+BOOLEAN
+NtfsDirectWrite(_In_ PNTFS_WRITE_REQUEST Write,
+                _Out_ PNTSTATUS Status)
+{
+    PVolumeContextBlock Volume = Write->Volume;
+    PFileContextBlock File = Write->File;
+    PStreamContextBlock Stream = File->StreamCB;
+    BOOLEAN PagesHeld = !Write->Paging && Stream;
+    NTFS_DIRECT_WRITE Direct;
+
+    if (File->RequestedType != TypeData || (!Write->Paging && !Write->Uncached))
+        return FALSE;
+
+    if (PagesHeld)
+        ExAcquireResourceSharedLite(&Stream->PagingIoResource, TRUE);
+    *Status = NtfsDirectWritePrepare(Write, &Direct);
+    if (PagesHeld && !Direct.Extending)
+    {
+        ExReleaseResourceLite(&Stream->PagingIoResource);
+        PagesHeld = FALSE;
+    }
+
+    if (Direct.Mapped && NT_SUCCESS(*Status))
+    {
+        /* The block cache of the library may hold a small write to these blocks, which would land on top of this one */
+        *Status = NtfsFlushDirectIoMap(Volume, &Direct.Map);
+        if (NT_SUCCESS(*Status))
+            *Status = NtfsSubmitDirectIoMap(Volume, Write->Irp, IRP_MJ_WRITE, &Direct.Map);
+        NtfsDropDirectIoMap(Volume, &Direct.Map);
+        if (Direct.Extending)
+        {
+            NtfsAcquireMetadata(Volume);
+            *Status = NtfsEndDirectExtendLocked(Volume, File, Stream,
+                                                (ULONGLONG)Write->Offset.QuadPart + Write->Length, *Status);
+            if (Direct.Grown && !Write->Paging && !NT_SUCCESS(*Status))
+                NtfsUndoDirectGrowthLocked(Volume, File, Direct.OldDataSize, Direct.OldAllocation);
+            NtfsReleaseMetadata(Volume);
+        }
+    }
+    if (PagesHeld)
+        ExReleaseResourceLite(&Stream->PagingIoResource);
+    return Direct.Mapped;
+}
+
+/* The library zeroes the stream from its valid data length up to the write, over a direct extension still in flight */
+static
+VOID
+NtfsWriteAcquireSettledMetadata(_In_ PNTFS_WRITE_REQUEST Write)
+{
+    PStreamContextBlock Stream = Write->File->StreamCB;
+
+    ASSERT(!ExIsResourceAcquiredExclusiveLite(&Write->Volume->MetadataResource));
+    NtfsAcquireMetadata(Write->Volume);
+    while (Stream && Stream->DirectExtending)
+    {
+        NtfsReleaseMetadata(Write->Volume);
+        KeWaitForSingleObject(&Stream->DirectExtendDone, Executive, KernelMode, FALSE, NULL);
+        NtfsAcquireMetadata(Write->Volume);
+    }
+}
+
+/* A parsed directory keeps the sizes of its files, and is not used again after they changed */
+static
+VOID
+NtfsWriteDropDirectories(_In_ PNTFS_WRITE_REQUEST Write)
+{
+    PFileContextBlock File = Write->File;
+
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&Write->Volume->MetadataResource));
+    if ((File->RequestedType == TypeData && !File->RequestedStream) ||
+        (NtfsFileRecordGetHeader(File->FileRec)->Flags & FR_IS_DIRECTORY))
+    {
+        InterlockedIncrement(&Write->Volume->DirGeneration);
+    }
+}
+
+static
+NTSTATUS
+NtfsWritePagesByLibrary(_Inout_ PNTFS_WRITE_REQUEST Write)
+{
+    PVolumeContextBlock Volume = Write->Volume;
+    PFileContextBlock File = Write->File;
+    BOOLEAN Done = FALSE;
+    BOOLEAN Deleted;
+    PUCHAR Copy;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    /* The pages are locked for this transfer already, and the storage stack would lock them once more */
+    Copy = ExAllocatePoolUninitialized(NonPagedPoolNx, Write->Length, TAG_NTFS);
+    if (!Copy)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    RtlCopyMemory(Copy, Write->Buffer, Write->Length);
+
+    NtfsWriteAcquireSettledMetadata(Write);
+    Deleted = File->StreamCB && File->StreamCB->Deleted;
+    if (!Deleted)
+        Status = NtfsRefreshDirectoryRecord(Volume, File);
+    if (!Deleted && NT_SUCCESS(Status) && File->RequestedType == TypeData && File->StreamCB)
+    {
+        Status = NtfsWritePagingRuns(Volume, File, (ULONGLONG)Write->Offset.QuadPart, Copy, Write->Length, &Done);
+    }
+    if (!Deleted && NT_SUCCESS(Status) && !Done)
+    {
+        /* The write that filled the cache set the times; a time set since then stays */
+        (VOID)NtfsFileRecordSetAutomaticTimestampMask(File->FileRec, 0);
+        Status = NtfsFileRecordWriteFileData(File->FileRec, File->RequestedType, File->RequestedStream, Copy,
+                                             &Write->Length, &Write->Offset);
+        (VOID)NtfsFileRecordSetAutomaticTimestampMask(File->FileRec, File->AutomaticTimestampMask);
+        if (NT_SUCCESS(Status) && Write->Length)
+            NtfsWriteDropDirectories(Write);
+    }
+    NtfsReleaseMetadata(Volume);
+    ExFreePoolWithTag(Copy, TAG_NTFS);
+
+    if (NT_SUCCESS(Status))
+        Write->Irp->IoStatus.Information = Write->Length;
+    if (NT_SUCCESS(Status) && !Deleted)
+    {
+        InterlockedOr((volatile LONG *)&Write->FileObject->Flags, FO_FILE_MODIFIED | FO_FILE_SIZE_CHANGED);
+        if (Write->ViewFlush)
+            Write->UsnReason = NtfsUsnWriteReason(File, Write->Offset.QuadPart, Write->Length, Write->OldSize);
+    }
+    return Status;
+}
+
+static
+NTSTATUS
+NtfsWritePages(_Inout_ PNTFS_WRITE_REQUEST Write)
+{
+    PFileContextBlock File = Write->File;
+    LONGLONG FileSize = NtfsGetCommonFcbHeader(File)->FileSize.QuadPart;
+    NTSTATUS Status;
+
+    ASSERT(Write->Offset.QuadPart >= 0);
+    if (File->StreamCB && File->StreamCB->Deleted)
+    {
+        Write->Irp->IoStatus.Information = Write->Length;
+        return STATUS_SUCCESS;
+    }
+
+    /* A paging write never makes the file longer */
+    if (Write->Offset.QuadPart >= FileSize)
+        Write->Length = 0;
+    else if (Write->Length > FileSize - Write->Offset.QuadPart)
+        Write->Length = (ULONG)(FileSize - Write->Offset.QuadPart);
+    if (!Write->Length)
+    {
+        Write->Irp->IoStatus.Information = 0;
+        return STATUS_SUCCESS;
+    }
+
+    if (!NtfsDirectWrite(Write, &Status))
+        return NtfsWritePagesByLibrary(Write);
+    if (NT_SUCCESS(Status))
+    {
+        InterlockedOr((volatile LONG *)&Write->FileObject->Flags, FO_FILE_MODIFIED);
+        if (Write->ViewFlush)
+            Write->UsnReason = NtfsUsnWriteReason(File, Write->Offset.QuadPart, Write->Length, Write->OldSize);
+    }
+    return Status;
+}
+
+static
+NTSTATUS
+NtfsWriteFileByLibrary(_Inout_ PNTFS_WRITE_REQUEST Write)
+{
+    PVolumeContextBlock Volume = Write->Volume;
+    PFileContextBlock File = Write->File;
+    BOOLEAN PagesHeld;
+    NTSTATUS Status;
+
+    /* Resident data that may move to clusters goes there outside the volume lock */
+    PagesHeld = Write->Buffer && File->RequestedType == TypeData && !File->RequestedStream && File->StreamCB &&
+                Write->Offset.QuadPart >= 0 && (ULONGLONG)Write->Offset.QuadPart + Write->Length > PAGE_SIZE &&
+                NtfsClustersCoverCacheBlocksKm((ULONGLONG)Volume->BytesPerSector *
+                                               NtfsVolumeGetSectorsPerCluster(Volume->DiskVolume));
+    if (PagesHeld)
+        ExAcquireResourceExclusiveLite(NtfsGetPagingIoResource(File), TRUE);
+    NtfsWriteAcquireSettledMetadata(Write);
+
+    Status = NtfsRefreshDirectoryRecord(Volume, File);
+    if (NT_SUCCESS(Status) && PagesHeld)
+    {
+        ASSERT(!File->StreamCB->DirectExtending);
+        Status = File->StreamCB->Deleted
+            ? STATUS_FILE_DELETED
+            : NtfsFileRecordWriteResident(File->FileRec, Write->Buffer, Write->Length, (ULONGLONG)Write->Offset.QuadPart,
+                                          NtfsTransferResidentWrite, Write, &Write->Promoted);
+    }
+    if (NT_SUCCESS(Status) && !Write->Promoted)
+    {
+        ASSERT(ExIsResourceAcquiredExclusiveLite(&Volume->MetadataResource));
+        if (Write->Buffer)
+        {
+            Status = NtfsFileRecordWriteFileData(File->FileRec, File->RequestedType, File->RequestedStream,
+                                                 Write->Buffer, &Write->Length, &Write->Offset);
+        }
+        else
+        {
+            Status = NtfsWriteFileDataInPieces(File, Write->Irp->MdlAddress, Write->Offset.QuadPart, &Write->Length,
+                                               &Write->PartlyWritten);
+            Write->PartlyWritten = Write->PartlyWritten && !NT_SUCCESS(Status);
+        }
+    }
+    if (Write->PartlyWritten || (NT_SUCCESS(Status) && Write->Length))
+        NtfsWriteDropDirectories(Write);
+    if (NT_SUCCESS(Status) && Write->Promoted && Write->WriteThrough)
+        Write->PromotionFlush = NtfsFlushWriteThroughRecord(Volume, File, TRUE);
+    NtfsReleaseMetadata(Volume);
+    if (PagesHeld)
+        ExReleaseResourceLite(NtfsGetPagingIoResource(File));
+    return Status;
+}
+
+/* An uncached write that fails after it made the file longer gives the file its old size back */
+static
+NTSTATUS
+NtfsWriteReadSizes(_In_ PNTFS_WRITE_REQUEST Write)
+{
+    PFSRTL_ADVANCED_FCB_HEADER Header = NtfsGetCommonFcbHeader(Write->File);
+    NTSTATUS Status = NtfsRefreshFileSizes(Write->Volume, Write->File, Write->FileObject);
+
+    if ((NT_SUCCESS(Status) && !Write->PartlyWritten) || Header->FileSize.QuadPart <= Write->OldSize)
+        return Status;
+
+    NtfsAcquireMetadata(Write->Volume);
+    NtfsUndoDirectGrowthLocked(Write->Volume, Write->File, (ULONGLONG)Write->OldSize, (ULONGLONG)Write->OldAllocation);
+    NtfsReleaseMetadata(Write->Volume);
+
+    ExAcquireResourceExclusiveLite(NtfsGetPagingIoResource(Write->File), TRUE);
+    Header->FileSize.QuadPart = Write->OldSize;
+    Header->ValidDataLength.QuadPart = min(Header->ValidDataLength.QuadPart, Write->OldSize);
+    ExReleaseResourceLite(NtfsGetPagingIoResource(Write->File));
+    (VOID)NtfsRefreshFileSizes(Write->Volume, Write->File, Write->FileObject);
+    return Status;
+}
+
+static
+NTSTATUS
+NtfsWriteFinish(_Inout_ PNTFS_WRITE_REQUEST Write,
+                _In_ NTSTATUS Status)
+{
+    PFileContextBlock File = Write->File;
+    PFILE_OBJECT FileObject = Write->FileObject;
+    BOOLEAN Data = File->RequestedType == TypeData;
+    ULONG Length = Write->PartlyWritten ? IoGetCurrentIrpStackLocation(Write->Irp)->Parameters.Write.Length : Write->Length;
+    BOOLEAN Purged = TRUE;
+    NTSTATUS CacheStatus = STATUS_SUCCESS;
+
+    if (!NT_SUCCESS(Status) && !Write->PartlyWritten)
+        return Status;
+
+    if (!Write->SizesUnchanged)
+        CacheStatus = NtfsWriteReadSizes(Write);
+    if (Data && Length)
+        Purged = NtfsPurgeStreamCache(File, FileObject, &Write->Offset, Length);
+    if (!Purged && NT_SUCCESS(Status) && NT_SUCCESS(CacheStatus) && Write->WriteThrough && !Write->Uncached)
+    {
+        /* FIXME: a failure here leaves a file that the write made longer with its new size */
+        if (Write->Buffer)
+            NtfsUpdateStreamCache(File, FileObject, &Write->Offset, Write->Buffer, Length);
+        else
+            CacheStatus = NtfsUpdateStreamCacheInPieces(File, FileObject, Write->Offset.QuadPart, Write->Irp->MdlAddress, Length);
+    }
+    InterlockedOr((volatile LONG *)&FileObject->Flags, FO_FILE_MODIFIED | FO_FILE_SIZE_CHANGED);
+    File->NotifyFilter |= FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE;
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Length && File->StreamCB)
+        InterlockedExchange(&File->ArchivePending, TRUE);
+    if (!NT_SUCCESS(CacheStatus))
+        return CacheStatus;
+
+    /* FIXME: other uncached writes smaller than a block stay in the library block cache until a flush or its lazy writer */
+    if (Write->WriteThrough && !Write->SizesUnchanged && Length)
+    {
+        Status = Write->Promoted
+            ? Write->PromotionFlush
+            : NtfsCommitFileRange(Write->Volume, File, (ULONGLONG)Write->Offset.QuadPart, Length);
+    }
+    if (NT_SUCCESS(Status))
+    {
+        if (BooleanFlagOn(FileObject->Flags, FO_SYNCHRONOUS_IO))
+            FileObject->CurrentByteOffset.QuadPart = Write->Offset.QuadPart + Length;
+        Write->Irp->IoStatus.Information = Length;
+        Write->UsnReason = NtfsUsnWriteReason(File, Write->Offset.QuadPart, Length, Write->OldSize);
+    }
+    return Status;
+}
+
+static
+NTSTATUS
+NtfsWriteFile(_Inout_ PNTFS_WRITE_REQUEST Write)
+{
+    PVolumeContextBlock Volume = Write->Volume;
+    PFileContextBlock File = Write->File;
+    ULONG Sector = Volume->BytesPerSector;
+    NTSTATUS Status;
+
+    ASSERT(ExIsResourceAcquiredExclusiveLite(NtfsGetMainResource(File)));
+    if (!Write->Length)
+    {
+        Write->Irp->IoStatus.Information = 0;
+        return STATUS_SUCCESS;
+    }
+    if (NtfsIsStreamCached(Write->FileObject))
+    {
+        Status = NtfsWriteFlushRange(Write);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+
+    if (Write->Buffer && Write->WriteThrough && Write->Offset.QuadPart >= 0 && Sector &&
+        (Write->Offset.QuadPart % Sector || Write->Length % Sector) &&
+        NtfsClustersCoverCacheBlocksKm((ULONGLONG)Sector * NtfsVolumeGetSectorsPerCluster(Volume->DiskVolume)) &&
+        NtfsWriteUnalignedThrough(Volume, File, (ULONGLONG)Write->Offset.QuadPart, Write->Length, Write->Buffer, &Status))
+    {
+        Write->SizesUnchanged = TRUE;
+        if (!NT_SUCCESS(Status))
+            NtfsPurgeStreamCache(File, Write->FileObject, &Write->Offset, Write->Length);
+    }
+    else if (!NtfsDirectWriteAligned(Volume, File, Write->Irp, Write->Offset.QuadPart, Write->Length, &Status) &&
+             !NtfsDirectWrite(Write, &Status))
+    {
+        Status = NtfsWriteFileByLibrary(Write);
+    }
+    return NtfsWriteFinish(Write, Status);
+}
+
+static
+NTSTATUS
+NtfsWriteStream(_Inout_ PNTFS_WRITE_REQUEST Write)
+{
+    PFSRTL_ADVANCED_FCB_HEADER Header = NtfsGetCommonFcbHeader(Write->File);
+    PERESOURCE Resource;
+    NTSTATUS Status;
+
+    if (NtfsWriteToCache(Write, &Status))
+        return Status;
+    Status = NtfsWriteLockBuffer(Write);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    /* The caller of a paging write may hold the main resource. Outside the lazy and modified page writers, and with
+     * the file not held, it flushes a mapped view. */
+    /* FIXME: pages of a mapped view written by the modified page writer post no change journal reason */
+    Write->ViewFlush = Write->Paging && IoGetTopLevelIrp() == NULL && !Write->File->PagingFileOpen &&
+                       !ExIsResourceAcquiredSharedLite(NtfsGetMainResource(Write->File));
+    Resource = Write->Paging ? NtfsGetPagingIoResource(Write->File) : NtfsGetMainResource(Write->File);
+    KeEnterCriticalRegion();
+    if (Write->Paging)
+        ExAcquireResourceSharedLite(Resource, TRUE);
+    else
+        ExAcquireResourceExclusiveLite(Resource, TRUE);
+
+    Write->OldSize = Header->FileSize.QuadPart;
+    Write->OldAllocation = Header->AllocationSize.QuadPart;
+    if (!Write->Paging && Write->Offset.QuadPart == NTFS_WRITE_AT_END)
+        Write->Offset.QuadPart = Write->OldSize;
+    Status = Write->Paging ? NtfsWritePages(Write) : NtfsWriteFile(Write);
+
+    ExReleaseResourceLite(Resource);
+    KeLeaveCriticalRegion();
+    return Status;
+}
+
+static
+NTSTATUS
+NtfsWriteComplete(_Inout_ PIRP Irp,
+                  _In_ NTSTATUS Status)
+{
+    if (!NT_SUCCESS(Status))
+        Irp->IoStatus.Information = 0;
+    Irp->IoStatus.Status = Status;
+    IoCompleteRequest(Irp, IO_DISK_INCREMENT);
+    return Status;
+}
+
 _Function_class_(IRP_MJ_WRITE)
 _Function_class_(DRIVER_DISPATCH)
 NTSTATUS
 NTAPI
-NtfsFsdWrite(_In_ PDEVICE_OBJECT VolumeDeviceObject,
-             _Inout_ PIRP Irp)
+NtfsFsdWrite(
+    _In_ PDEVICE_OBJECT VolumeDevice,
+    _Inout_ PIRP Irp)
 {
-    /* Overview:
-     * Handles write requests.
-     * See: https://learn.microsoft.com/en-us/windows-hardware/drivers/ifs/irp-mj-write
-     */
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    PVolumeContextBlock Volume = VolumeDevice->DeviceExtension;
+    NTFS_WRITE_REQUEST Write = {0};
+    PEX_RUNDOWN_REF Writes;
     NTSTATUS Status;
-    PIO_STACK_LOCATION IrpSp;
-    PUCHAR Buffer;
-    LARGE_INTEGER ByteOffset;
-    ULONG Length;
-    PFileContextBlock FileCB;
-    PFILE_OBJECT FileObj;
-    PVolumeContextBlock VolCB;
-    PNtfsVolume DiskVolume;
-    PNtfsFileRecord FileRec;
-    AttributeType RequestedType;
-    PWSTR RequestedStream;
-    BOOLEAN ResourceAcquired = FALSE;
-    BOOLEAN PagingIo = FALSE;
-    PVOID BounceBuffer = NULL;
-    BOOLEAN PagingRuns = FALSE;
-    BOOLEAN MapInPieces;
-    BOOLEAN PartlyWritten = FALSE;
-    NTSTATUS CacheStatus = STATUS_SUCCESS;
-    BOOLEAN ThroughRuns = FALSE;
-    BOOLEAN PromotionLocked = FALSE, Promoted = FALSE;
-    NTSTATUS PromotionFlushStatus = STATUS_SUCCESS;
-    BOOLEAN WriteThrough;
-    PEX_RUNDOWN_REF WriteRef = NULL;
-    LONGLONG UsnOldSize = 0;
-    ULONG UsnReason = 0;
-    BOOLEAN ViewFlush = FALSE;
 
-    IrpSp = IoGetCurrentIrpStackLocation(Irp);
+    if (!Volume || !Stack->FileObject || !Stack->FileObject->FsContext)
+        return NtfsWriteComplete(Irp, STATUS_INVALID_PARAMETER);
 
-    FileObj = IrpSp->FileObject;
-    if (!FileObj ||
-        !VolumeDeviceObject->DeviceExtension ||
-        !FileObj->FsContext)
-    {
-        Status = STATUS_INVALID_PARAMETER;
-        goto Complete;
-    }
+    Write.Volume = Volume;
+    Write.File = NtfsGetFileContext(Stack->FileObject);
+    Write.FileObject = Stack->FileObject;
+    Write.Irp = Irp;
+    Write.Offset = Stack->Parameters.Write.ByteOffset;
+    Write.Length = Stack->Parameters.Write.Length;
+    Write.Paging = BooleanFlagOn(Irp->Flags, IRP_PAGING_IO);
+    Write.Uncached = BooleanFlagOn(Irp->Flags, IRP_NOCACHE) ||
+                     BooleanFlagOn(Stack->FileObject->Flags, FO_NO_INTERMEDIATE_BUFFERING);
+    Write.WriteThrough = !Write.Paging && (BooleanFlagOn(Stack->FileObject->Flags, FO_WRITE_THROUGH) ||
+                                           BooleanFlagOn(Stack->Flags, SL_WRITE_THROUGH));
 
-    FileCB = NtfsGetFileContext(FileObj);
-    VolCB = (PVolumeContextBlock)VolumeDeviceObject->DeviceExtension;
-    if (FileCB->IsVolumeOpen)
-        return NtfsForwardVolumeIo(VolCB, FileCB, Irp, TRUE);
-
-    if (ReadBooleanAcquire(&VolCB->Dismounted))
-    {
-        Status = STATUS_VOLUME_DISMOUNTED;
-        goto Complete;
-    }
-
-    if (BooleanFlagOn(Irp->Flags, IRP_PAGING_IO) && NtfsPagingFileIo(VolCB, FileCB, Irp, TRUE, &Status))
+    if (Write.File->IsVolumeOpen)
+        return NtfsForwardVolumeIo(Volume, Write.File, Irp, TRUE);
+    if (ReadBooleanAcquire(&Volume->Dismounted))
+        return NtfsWriteComplete(Irp, STATUS_VOLUME_DISMOUNTED);
+    if (Write.Paging && NtfsPagingFileIo(Volume, Write.File, Irp, TRUE, &Status))
         return Status;
 
-    WriteRef = BooleanFlagOn(Irp->Flags, IRP_PAGING_IO) ? &VolCB->PagingWrites : &VolCB->FileWrites;
-    if (!ExAcquireRundownProtection(WriteRef))
-    {
-        WriteRef = NULL;
-        Status = STATUS_VOLUME_DISMOUNTED;
-        goto Complete;
-    }
-
-    FileRec = FileCB->FileRec;
-    if (!FileRec)
-    {
-        Status = STATUS_INVALID_PARAMETER;
-        goto Complete;
-    }
-    if ((NtfsFileRecordGetHeader(FileRec)->Flags & FR_IS_DIRECTORY) &&
-        !FileCB->RequestedStream &&
-        !(Irp->Flags & IRP_PAGING_IO))
-    {
-        Status = STATUS_INVALID_DEVICE_REQUEST;
-        goto Complete;
-    }
-
-    DiskVolume = VolCB->DiskVolume;
-    if (!DiskVolume)
-    {
-        Status = STATUS_INVALID_DEVICE_STATE;
-        goto Complete;
-    }
-
-    if (NtfsVolumeIsReadOnly(DiskVolume))
-    {
-        Status = STATUS_MEDIA_WRITE_PROTECTED;
-        goto Complete;
-    }
-
-    if (!BooleanFlagOn(Irp->Flags, IRP_PAGING_IO) &&
-        !(FileCB->DesiredAccess &
-          (FILE_WRITE_DATA | FILE_APPEND_DATA)))
-    {
-        Status = STATUS_ACCESS_DENIED;
-        goto Complete;
-    }
-
-    Length = IrpSp->Parameters.Write.Length;
-    MapInPieces = Irp->MdlAddress && !Irp->AssociatedIrp.SystemBuffer && Length > NTFS_WRITE_MAP_PIECE &&
-                  !BooleanFlagOn(Irp->Flags, IRP_PAGING_IO);
-    Buffer = MapInPieces ? NULL : (PUCHAR)GetBuffer(Irp);
-    if (Length != 0 && !Buffer && !MapInPieces)
-    {
-        Status = STATUS_INVALID_USER_BUFFER;
-        goto Complete;
-    }
-
-    ByteOffset = IrpSp->Parameters.Write.ByteOffset;
-    RequestedType = FileCB->RequestedType;
-    RequestedStream = FileCB->RequestedStream;
-
-    /* Only a handle granted append access *without* plain write access is
-     * append-only; FILE_GENERIC_WRITE includes FILE_APPEND_DATA, so testing
-     * that bit alone would redirect every ordinary write to end of file. */
-    if (!BooleanFlagOn(Irp->Flags, IRP_PAGING_IO) &&
-        (FileCB->DesiredAccess & FILE_APPEND_DATA) &&
-        !(FileCB->DesiredAccess & FILE_WRITE_DATA))
-    {
-        ByteOffset.HighPart = -1;
-        ByteOffset.LowPart = FILE_WRITE_TO_END_OF_FILE;
-    }
-    if (!BooleanFlagOn(Irp->Flags, IRP_PAGING_IO) && FileCB->StreamCB)
-    {
-        Status = FsRtlCheckOplock(&FileCB->StreamCB->Oplock, Irp, NULL, NULL, NULL);
-        ASSERT(Status != STATUS_PENDING);
-        if (Status != STATUS_SUCCESS)
-            goto Complete;
-    }
-    if (!BooleanFlagOn(Irp->Flags, IRP_PAGING_IO) &&
-        FileCB->StreamCB &&
-        !FsRtlCheckLockForWriteAccess(&FileCB->StreamCB->FileLock, Irp))
-    {
-        Status = STATUS_FILE_LOCK_CONFLICT;
-        goto Complete;
-    }
-
-    WriteThrough = !BooleanFlagOn(Irp->Flags, IRP_PAGING_IO) &&
-                   (BooleanFlagOn(FileObj->Flags, FO_WRITE_THROUGH) || BooleanFlagOn(IrpSp->Flags, SL_WRITE_THROUGH));
-    if (!BooleanFlagOn(Irp->Flags, IRP_PAGING_IO | IRP_NOCACHE) &&
-        (!WriteThrough || NtfsIsStreamCached(FileObj)) && !BooleanFlagOn(FileObj->Flags, FO_NO_INTERMEDIATE_BUFFERING) &&
-        Length != 0 &&
-        RequestedType == TypeData &&
-        FileObj->SectionObjectPointer != NULL &&
-        (Buffer || (Buffer = (PUCHAR)GetBuffer(Irp)) != NULL) &&
-        NtfsCachedWrite(VolCB, FileCB, FileObj, Irp, Buffer, Length, &ByteOffset, &Status))
-    {
-        if (WriteThrough && NT_SUCCESS(Status))
-            Status = NtfsFlushFileRange(VolCB, FileCB, FileObj, &ByteOffset, Length);
-        if (!NT_SUCCESS(Status))
-            Irp->IoStatus.Information = 0;
-        else if (BooleanFlagOn(FileObj->Flags, FO_SYNCHRONOUS_IO))
-            FileObj->CurrentByteOffset.QuadPart = ByteOffset.QuadPart + Length;
-        goto Complete;
-    }
-
-    if (!BooleanFlagOn(Irp->Flags, IRP_PAGING_IO) && Length && !Irp->AssociatedIrp.SystemBuffer)
-    {
-        if (!Irp->MdlAddress && Irp->RequestorMode == UserMode)
-        {
-            Status = NtfsLockTransferBuffer(Irp, Length, IoReadAccess);
-            if (!NT_SUCCESS(Status))
-                goto Complete;
-        }
-        if (Irp->MdlAddress)
-        {
-            MapInPieces = Length > NTFS_WRITE_MAP_PIECE;
-            Buffer = MapInPieces ? NULL : GetBuffer(Irp);
-            if ((!Buffer && !MapInPieces) || Irp->MdlAddress->Next ||
-                MmGetMdlByteCount(Irp->MdlAddress) < Length)
-            {
-                Status = STATUS_INVALID_USER_BUFFER;
-                goto Complete;
-            }
-        }
-    }
-
-    /* Paging I/O is serviced while a caller may already hold MainResource,
-     * so it synchronizes on PagingIoResource instead. */
-    PagingIo = BooleanFlagOn(Irp->Flags, IRP_PAGING_IO);
-    /* A paging write outside the lazy and modified page writers, with the file not held, flushes a mapped view */
-    ViewFlush = PagingIo && IoGetTopLevelIrp() == NULL && !FileCB->PagingFileOpen &&
-                !ExIsResourceAcquiredSharedLite(NtfsGetMainResource(FileCB));
-    /* FIXME: pages of a mapped view written by the modified page writer post no change journal reason */
-    KeEnterCriticalRegion();
-    if (PagingIo)
-        ExAcquireResourceSharedLite(NtfsGetPagingIoResource(FileCB), TRUE);
-    else
-        ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
-    ResourceAcquired = TRUE;
-
-    ASSERT(!PagingIo || ByteOffset.QuadPart >= 0);
-    if (!PagingIo && ByteOffset.HighPart == -1 && ByteOffset.LowPart == FILE_WRITE_TO_END_OF_FILE)
-        ByteOffset.QuadPart = NtfsGetCommonFcbHeader(FileCB)->FileSize.QuadPart;
-    if (!PagingIo)
-        ASSERT(ExIsResourceAcquiredExclusiveLite(NtfsGetMainResource(FileCB)));
-    UsnOldSize = NtfsGetCommonFcbHeader(FileCB)->FileSize.QuadPart;
-
-    if (PagingIo)
-    {
-        LONGLONG FileSize = NtfsGetCommonFcbHeader(FileCB)->FileSize.QuadPart;
-
-        if (FileCB->StreamCB && FileCB->StreamCB->Deleted)
-        {
-            Status = STATUS_SUCCESS;
-            Irp->IoStatus.Information = Length;
-            goto Complete;
-        }
-        if (ByteOffset.QuadPart >= FileSize)
-            Length = 0;
-        else if (ByteOffset.QuadPart + Length > FileSize)
-            Length = (ULONG)(FileSize - ByteOffset.QuadPart);
-    }
-    else if (Length != 0 &&
-             NtfsIsStreamCached(FileObj))
-    {
-        IO_STATUS_BLOCK FlushStatus;
-        LARGE_INTEGER FlushOffset = NtfsGetCommonFcbHeader(FileCB)->ValidDataLength;
-        ULONGLONG FlushLength;
-        BOOLEAN FlushRange;
-
-        /* The gap between the valid data and the write is filled on the disk */
-        if (ByteOffset.QuadPart < FlushOffset.QuadPart)
-            FlushOffset = ByteOffset;
-        FlushLength = (ULONGLONG)(ByteOffset.QuadPart - FlushOffset.QuadPart) + Length;
-        FlushRange = FlushOffset.QuadPart >= 0 && FlushLength <= MAXULONG;
-        CcFlushCache(FileObj->SectionObjectPointer,
-                     FlushRange ? &FlushOffset : NULL,
-                     FlushRange ? (ULONG)FlushLength : 0,
-                     &FlushStatus);
-        if (!NT_SUCCESS(FlushStatus.Status))
-        {
-            Status = FlushStatus.Status;
-            goto Complete;
-        }
-    }
-
-    if (Length == 0)
-    {
-        Status = STATUS_SUCCESS;
-        Irp->IoStatus.Information = 0;
-        goto Complete;
-    }
-
-    if (Buffer && WriteThrough && ByteOffset.QuadPart >= 0 && VolCB->BytesPerSector &&
-        ((ULONGLONG)ByteOffset.QuadPart % VolCB->BytesPerSector || Length % VolCB->BytesPerSector) &&
-        NtfsClustersCoverCacheBlocksKm((ULONGLONG)VolCB->BytesPerSector * NtfsVolumeGetSectorsPerCluster(VolCB->DiskVolume)))
-    {
-        ThroughRuns = NtfsWriteUnalignedThrough(VolCB, FileCB, ByteOffset.QuadPart, Length, Buffer, &Status);
-        if (ThroughRuns)
-        {
-            if (!NT_SUCCESS(Status))
-                NtfsPurgeStreamCache(FileCB, FileObj, &ByteOffset, Length);
-            goto WriteDone;
-        }
-    }
-    if (!PagingIo &&
-        NtfsTryDirectWrite(VolCB, FileCB, Irp, ByteOffset.QuadPart, Length, &Status))
-    {
-        goto WriteDone;
-    }
-
-    /*
-     * An aligned transfer inside the stream's initialised data changes nothing
-     * but the clusters it covers, so it can go to the device on its own once
-     * the mapping is known. Doing that outside the volume metadata lock is
-     * what keeps the rest of the volume usable while a slow device works: the
-     * lock otherwise spans the whole round trip and every other caller waits.
-     */
-    if (RequestedType == TypeData &&
-        (PagingIo ||
-         BooleanFlagOn(Irp->Flags, IRP_NOCACHE) ||
-         BooleanFlagOn(FileObj->Flags, FO_NO_INTERMEDIATE_BUFFERING)))
-    {
-        NTFS_DIRECT_IO_MAP DirectMap;
-        ULONGLONG OldDataSize = 0, OldAllocation = 0;
-        BOOLEAN DirectWrite = FALSE;
-        BOOLEAN Extending = FALSE;
-        BOOLEAN Grown = FALSE;
-        BOOLEAN PagingShared = FALSE;
-        PStreamContextBlock ExtendStream = FileCB->StreamCB;
-
-        if (!PagingIo && ExtendStream != NULL)
-        {
-            ExAcquireResourceSharedLite(&ExtendStream->PagingIoResource, TRUE);
-            PagingShared = TRUE;
-        }
-        NtfsAcquireMetadata(VolCB);
-        Status = NtfsRefreshDirectoryRecord(VolCB, FileCB);
-        if (NT_SUCCESS(Status) && ExtendStream != NULL)
-        {
-            Status = NtfsGrowForDirectWrite(VolCB,
-                                            FileCB,
-                                            PagingIo,
-                                            (ULONGLONG)ByteOffset.QuadPart,
-                                            (ULONGLONG)ByteOffset.QuadPart + Length,
-                                            &OldDataSize,
-                                            &OldAllocation,
-                                            &Grown);
-        }
-        if (NT_SUCCESS(Status))
-        {
-            Status = NtfsMapDirectIo(VolCB,
-                                     FileCB,
-                                     Irp,
-                                     (ULONGLONG)ByteOffset.QuadPart,
-                                     Length,
-                                     IoReadAccess,
-                                     ExtendStream != NULL && !ExtendStream->DirectExtending,
-                                     &DirectMap,
-                                     &DirectWrite);
-        }
-        if (NT_SUCCESS(Status) && DirectWrite && ExtendStream != NULL)
-        {
-            PAttribute Attribute = NtfsFileRecordGetAttribute(FileCB->FileRec,
-                                                              FileCB->RequestedType,
-                                                              FileCB->RequestedStream);
-
-            ASSERT(Attribute != NULL);
-            ASSERT(Attribute->IsNonResident);
-            Extending = (ULONGLONG)ByteOffset.QuadPart + Length > Attribute->NonResident.InitalizedDataSize;
-            if (Extending)
-            {
-                ASSERT(!ExtendStream->DirectExtending);
-                ASSERT((ULONGLONG)ByteOffset.QuadPart <= Attribute->NonResident.InitalizedDataSize);
-                ASSERT((ULONGLONG)ByteOffset.QuadPart + Length <= Attribute->NonResident.DataSize);
-                ExtendStream->DirectExtending = TRUE;
-                KeClearEvent(&ExtendStream->DirectExtendDone);
-            }
-        }
-        if (Grown && !PagingIo && (!NT_SUCCESS(Status) || !DirectWrite))
-        {
-            NtfsUndoDirectGrowthLocked(VolCB, FileCB, OldDataSize, OldAllocation);
-            Grown = FALSE;
-        }
-        NtfsReleaseMetadata(VolCB);
-        if (PagingShared && !Extending)
-        {
-            ExReleaseResourceLite(&ExtendStream->PagingIoResource);
-            PagingShared = FALSE;
-        }
-
-        if (DirectWrite)
-        {
-            if (NT_SUCCESS(Status))
-            {
-                /* A small write to these blocks may still be held in the
-                 * library's block cache, where it would later land on top of
-                 * this one. Commit the overlapping blocks first. */
-                Status = NtfsFlushDirectIoMap(VolCB, &DirectMap);
-                if (NT_SUCCESS(Status))
-                    Status = NtfsSubmitDirectIoMap(VolCB, Irp, IRP_MJ_WRITE, &DirectMap);
-                NtfsDropDirectIoMap(VolCB, &DirectMap);
-            }
-            if (Extending)
-            {
-                NtfsAcquireMetadata(VolCB);
-                Status = NtfsEndDirectExtendLocked(VolCB, FileCB, ExtendStream, (ULONGLONG)ByteOffset.QuadPart + Length, Status);
-                if (Grown && !PagingIo && !NT_SUCCESS(Status))
-                    NtfsUndoDirectGrowthLocked(VolCB, FileCB, OldDataSize, OldAllocation);
-                NtfsReleaseMetadata(VolCB);
-            }
-            if (PagingShared)
-                ExReleaseResourceLite(&ExtendStream->PagingIoResource);
-            if (!PagingIo && NT_SUCCESS(Status))
-                goto WriteDone;
-            if (NT_SUCCESS(Status))
-            {
-                InterlockedOr((volatile LONG *)&FileObj->Flags, FO_FILE_MODIFIED);
-                if (ViewFlush)
-                    UsnReason = NtfsUsnWriteReason(FileCB, ByteOffset.QuadPart, Length, UsnOldSize);
-                if (!PagingIo && BooleanFlagOn(FileObj->Flags, FO_SYNCHRONOUS_IO))
-                    FileObj->CurrentByteOffset.QuadPart = ByteOffset.QuadPart + Length;
-            }
-            else
-            {
-                Irp->IoStatus.Information = 0;
-            }
-            goto Complete;
-        }
-    }
-
-    /*
-     * A paging write hands us the section's own pages. Passing them straight
-     * through means the storage stack probes and locks pages that Mm has
-     * already locked for this transfer, so copy through pool memory instead.
-     */
-    if (PagingIo)
-    {
-        BounceBuffer = ExAllocatePoolUninitialized(NonPagedPoolNx, Length, TAG_NTFS);
-        if (!BounceBuffer)
-        {
-            Status = STATUS_INSUFFICIENT_RESOURCES;
-            goto Complete;
-        }
-        ASSERT(BounceBuffer != Buffer);
-        RtlCopyMemory(BounceBuffer, Buffer, Length);
-        Buffer = BounceBuffer;
-    }
-
-    if (Buffer && !PagingIo && RequestedType == TypeData && !RequestedStream && FileCB->StreamCB &&
-        ByteOffset.QuadPart >= 0 && (ULONGLONG)ByteOffset.QuadPart + Length > PAGE_SIZE &&
-        NtfsClustersCoverCacheBlocksKm((ULONGLONG)VolCB->BytesPerSector * NtfsVolumeGetSectorsPerCluster(DiskVolume)))
-    {
-        ExAcquireResourceExclusiveLite(NtfsGetPagingIoResource(FileCB), TRUE);
-        PromotionLocked = TRUE;
-    }
-    ASSERT(!ExIsResourceAcquiredExclusiveLite(&VolCB->MetadataResource));
-    NtfsAcquireMetadata(VolCB);
-    /* The library zeroes the stream from its valid data length up to the write, over a direct extension still in flight */
-    while (FileCB->StreamCB && FileCB->StreamCB->DirectExtending)
-    {
-        NtfsReleaseMetadata(VolCB);
-        KeWaitForSingleObject(&FileCB->StreamCB->DirectExtendDone, Executive, KernelMode, FALSE, NULL);
-        NtfsAcquireMetadata(VolCB);
-    }
-    if (PagingIo && FileCB->StreamCB && FileCB->StreamCB->Deleted)
-    {
-        NtfsReleaseMetadata(VolCB);
-        if (BounceBuffer)
-            ExFreePoolWithTag(BounceBuffer, TAG_NTFS);
-        Status = STATUS_SUCCESS;
-        Irp->IoStatus.Information = Length;
-        goto Complete;
-    }
-
-    Status = NtfsRefreshDirectoryRecord(VolCB, FileCB);
-    if (NT_SUCCESS(Status) && PagingIo && RequestedType == TypeData && FileCB->StreamCB)
-        Status = NtfsWritePagingRuns(VolCB, FileCB, ByteOffset.QuadPart, Buffer, Length, &PagingRuns);
-    if (NT_SUCCESS(Status) && PromotionLocked)
-    {
-        NTFS_RESIDENT_WRITE Write = {VolCB, FileCB, ByteOffset.QuadPart, Buffer, Length, WriteThrough};
-        ASSERT(!FileCB->StreamCB->DirectExtending);
-        Status = FileCB->StreamCB->Deleted ? STATUS_FILE_DELETED :
-                 NtfsFileRecordWriteResident(FileRec, Buffer, Length, Write.Offset, NtfsTransferResidentWrite, &Write, &Promoted);
-    }
-    if (NT_SUCCESS(Status) && !PagingRuns && !Promoted)
-    {
-        ASSERT(ExIsResourceAcquiredExclusiveLite(&VolCB->MetadataResource));
-        /* The write that filled the cache set the times; a time set since then stays */
-        if (PagingIo)
-            (void)NtfsFileRecordSetAutomaticTimestampMask(FileRec, 0);
-        if (Buffer)
-        {
-            Status = NtfsFileRecordWriteFileData(FileRec,
-                                                 RequestedType,
-                                                 RequestedStream,
-                                                 Buffer,
-                                                 &Length,
-                                                 &ByteOffset);
-        }
-        else
-        {
-            Status = NtfsWriteFileDataInPieces(FileCB, Irp->MdlAddress, ByteOffset.QuadPart, &Length, &PartlyWritten);
-            PartlyWritten = PartlyWritten && !NT_SUCCESS(Status);
-        }
-        if (PagingIo)
-            (void)NtfsFileRecordSetAutomaticTimestampMask(FileRec, FileCB->AutomaticTimestampMask);
-    }
-
-    /* The library updates duplicated $FILE_NAME information through a
-     * separate parent record. Invalidate parsed directory snapshots
-     * before releasing MetadataResource or a later open can reuse the
-     * pre-write sizes from CachedLookupParent. */
-    if ((PartlyWritten || (NT_SUCCESS(Status) && !PagingRuns && Length != 0)) &&
-        ((RequestedType == TypeData && !RequestedStream) ||
-         (NtfsFileRecordGetHeader(FileRec)->Flags & FR_IS_DIRECTORY)))
-        InterlockedIncrement(&VolCB->DirGeneration);
-
-    if (BounceBuffer)
-    {
-        ExFreePoolWithTag(BounceBuffer, TAG_NTFS);
-        BounceBuffer = NULL;
-    }
-    if (Promoted && NT_SUCCESS(Status) && WriteThrough)
-        PromotionFlushStatus = NtfsFlushWriteThroughRecord(VolCB, FileCB, TRUE);
-    NtfsReleaseMetadata(VolCB);
-    if (PromotionLocked)
-        ExReleaseResourceLite(NtfsGetPagingIoResource(FileCB));
-
-WriteDone:
-    if (NT_SUCCESS(Status))
-    {
-        if (!PagingIo && !ThroughRuns)
-            NtfsRefreshFileSizes(VolCB, FileCB, FileObj);
-        if (!PagingIo && Length != 0 && RequestedType == TypeData &&
-            !NtfsPurgeStreamCache(FileCB, FileObj, &ByteOffset, Length) &&
-            WriteThrough &&
-            !BooleanFlagOn(Irp->Flags, IRP_NOCACHE) &&
-            !BooleanFlagOn(FileObj->Flags, FO_NO_INTERMEDIATE_BUFFERING))
-        {
-            if (Buffer)
-                NtfsUpdateStreamCache(FileCB, FileObj, &ByteOffset, Buffer, Length);
-            else
-                CacheStatus = NtfsUpdateStreamCacheInPieces(FileCB, FileObj, ByteOffset.QuadPart, Irp->MdlAddress,
-                                                            Length);
-        }
-        InterlockedOr((volatile LONG *)&FileObj->Flags, FO_FILE_MODIFIED | FO_FILE_SIZE_CHANGED);
-        if (!PagingIo)
-            FileCB->NotifyFilter |= FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE;
-        if (!PagingIo && Length != 0 && FileCB->StreamCB)
-            InterlockedExchange(&FileCB->ArchivePending, TRUE);
-
-        /* FIXME: other uncached writes smaller than a block stay in the library block cache until a flush or its lazy writer */
-        if (WriteThrough && !ThroughRuns && Length != 0)
-        {
-            Status = Promoted ? PromotionFlushStatus :
-                     NtfsCommitFileRange(VolCB, FileCB, (ULONGLONG)ByteOffset.QuadPart, Length);
-        }
-        if (NT_SUCCESS(Status))
-            Status = CacheStatus;
-        if (NT_SUCCESS(Status))
-        {
-            if (!PagingIo && (FileObj->Flags & FO_SYNCHRONOUS_IO))
-                FileObj->CurrentByteOffset.QuadPart = ByteOffset.QuadPart + Length;
-            Irp->IoStatus.Information = Length;
-            if (!PagingIo || ViewFlush)
-                UsnReason = NtfsUsnWriteReason(FileCB, ByteOffset.QuadPart, Length, UsnOldSize);
-        }
-    }
-    else
-    {
-        if (PartlyWritten)
-        {
-            NtfsRefreshFileSizes(VolCB, FileCB, FileObj);
-            if (RequestedType == TypeData)
-                NtfsPurgeStreamCache(FileCB, FileObj, &ByteOffset, IrpSp->Parameters.Write.Length);
-            InterlockedOr((volatile LONG *)&FileObj->Flags, FO_FILE_MODIFIED | FO_FILE_SIZE_CHANGED);
-            FileCB->NotifyFilter |= FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE;
-        }
-        Irp->IoStatus.Information = 0;
-    }
-
-    ExReleaseResourceLite(PagingIo ? NtfsGetPagingIoResource(FileCB)
-                                   : NtfsGetMainResource(FileCB));
-    KeLeaveCriticalRegion();
-    ResourceAcquired = FALSE;
-
-Complete:
-    if (ResourceAcquired)
-    {
-        ExReleaseResourceLite(PagingIo ? NtfsGetPagingIoResource(FileCB)
-                                       : NtfsGetMainResource(FileCB));
-        KeLeaveCriticalRegion();
-    }
-
-    if (!NT_SUCCESS(Status))
-        Irp->IoStatus.Information = 0;
-    if (NT_SUCCESS(Status) && UsnReason)
-        NtfsUsnPostChange(VolCB, FileCB, UsnReason, NULL);
-    if (WriteRef)
-        ExReleaseRundownProtection(WriteRef);
-    Irp->IoStatus.Status = Status;
-    IoCompleteRequest(Irp, IO_DISK_INCREMENT);
-    return Status;
+    Writes = Write.Paging ? &Volume->PagingWrites : &Volume->FileWrites;
+    if (!ExAcquireRundownProtection(Writes))
+        return NtfsWriteComplete(Irp, STATUS_VOLUME_DISMOUNTED);
+    Status = NtfsWriteCheck(&Write);
+    if (Status == STATUS_SUCCESS)
+        Status = NtfsWriteStream(&Write);
+    if (NT_SUCCESS(Status) && Write.UsnReason)
+        NtfsUsnPostChange(Volume, Write.File, Write.UsnReason, NULL);
+    ExReleaseRundownProtection(Writes);
+    return NtfsWriteComplete(Irp, Status);
 }

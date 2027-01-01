@@ -7,6 +7,7 @@ list(APPEND SOURCE
     dochost.c
     events.c
     frame.c
+    framebrowser.c
     ie.c
     ieframe_main.c
     iehtmlwnd.c

@@ -7,6 +7,7 @@ list(APPEND SOURCE
     ShellMount.c
     StorageDependency.c
     VhdMount.c
+    VhdSecurity.c
     UdfMount.c
     VirtDiskApi.c
     testlist.c)
