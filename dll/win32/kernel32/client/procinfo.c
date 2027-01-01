@@ -220,8 +220,8 @@ GetProcessAffinityMask(
     {
         return FALSE;
     }
-    *lpSystemAffinityMask = System.ActiveProcessorsAffinityMask;
     *lpProcessAffinityMask = Process.AffinityMask;
+    *lpSystemAffinityMask = System.ActiveProcessorsAffinityMask;
     return TRUE;
 }
 
@@ -498,8 +498,8 @@ GetProcessShutdownParameters(
 
     if (!BasepCallShutdownParameters(BasepGetProcessShutdownParam, &Message))
         return FALSE;
-    *lpdwFlags = Message.Data.ShutdownParametersRequest.ShutdownFlags;
     *lpdwLevel = Message.Data.ShutdownParametersRequest.ShutdownLevel;
+    *lpdwFlags = Message.Data.ShutdownParametersRequest.ShutdownFlags;
     return TRUE;
 }
 

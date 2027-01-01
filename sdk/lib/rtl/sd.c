@@ -100,11 +100,11 @@ RtlCreateSecurityDescriptor(
     _Out_ PSECURITY_DESCRIPTOR SecurityDescriptor,
     _In_ ULONG Revision)
 {
-    const SECURITY_DESCRIPTOR Empty = { .Revision = SECURITY_DESCRIPTOR_REVISION };
+    static const SECURITY_DESCRIPTOR Empty = { .Revision = SECURITY_DESCRIPTOR_REVISION };
 
     if (Revision == SECURITY_DESCRIPTOR_REVISION)
     {
-        *(PISECURITY_DESCRIPTOR)SecurityDescriptor = Empty;
+        RtlCopyMemory(SecurityDescriptor, &Empty, sizeof(Empty));
         return STATUS_SUCCESS;
     }
     return STATUS_UNKNOWN_REVISION;
@@ -116,11 +116,11 @@ RtlCreateSecurityDescriptorRelative(
     _Out_ PISECURITY_DESCRIPTOR_RELATIVE SecurityDescriptor,
     _In_ ULONG Revision)
 {
-    const SECURITY_DESCRIPTOR_RELATIVE Empty = { .Revision = SECURITY_DESCRIPTOR_REVISION, .Control = SE_SELF_RELATIVE };
+    static const SECURITY_DESCRIPTOR_RELATIVE Empty = { .Revision = SECURITY_DESCRIPTOR_REVISION, .Control = SE_SELF_RELATIVE };
 
     if (Revision == SECURITY_DESCRIPTOR_REVISION)
     {
-        *SecurityDescriptor = Empty;
+        RtlCopyMemory(SecurityDescriptor, &Empty, sizeof(Empty));
         return STATUS_SUCCESS;
     }
     return STATUS_UNKNOWN_REVISION;

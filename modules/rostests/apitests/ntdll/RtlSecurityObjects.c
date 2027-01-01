@@ -319,9 +319,53 @@ TestToken(VOID)
     NtClose(Token);
 }
 
+static
+VOID
+TestObjectType(VOID)
+{
+    static GUID Type = { 0x12345678, 1, 2, { 3, 4, 5, 6, 7, 8, 9, 10 } };
+    NTSTATUS (NTAPI *NewObject)(PSECURITY_DESCRIPTOR, PSECURITY_DESCRIPTOR, PSECURITY_DESCRIPTOR *, GUID *, BOOLEAN, ULONG,
+                                HANDLE, PGENERIC_MAPPING) = (PVOID)Find("RtlNewSecurityObjectEx");
+    PCWSTR ParentText = L"O:SYG:SYD:(OA;CIOI;FR;12345678-0001-0002-0304-05060708090a;;WD)(A;CIOI;FA;;;SY)";
+    PSECURITY_DESCRIPTOR Parent, Result;
+    ACL_SIZE_INFORMATION Sizes;
+    BOOLEAN Present, Defaulted;
+    NTSTATUS Status;
+    HANDLE Token;
+    ULONG Index;
+    PACL Dacl;
+
+    if (!NewObject)
+        return;
+    ok(ConvertStringSecurityDescriptorToSecurityDescriptorW(ParentText, SDDL_REVISION_1, &Parent, NULL), "Error %lu\n",
+       GetLastError());
+    Status = NtOpenProcessToken(NtCurrentProcess(), TOKEN_QUERY, &Token);
+    ok(Status == STATUS_SUCCESS, "Got %lx\n", Status);
+    for (Index = 0; Index < 2; Index++)
+    {
+        Result = NULL;
+        Status = NewObject(Parent, NULL, &Result, Index ? &Type : NULL, FALSE, SEF_DACL_AUTO_INHERIT, Token, &Mapping);
+        ok(Status == STATUS_SUCCESS && Result, "Type %lu: %lx\n", Index, Status);
+        if (!NT_SUCCESS(Status))
+            continue;
+        Dacl = NULL;
+        RtlGetDaclSecurityDescriptor(Result, &Present, &Dacl, &Defaulted);
+        ok(Present && Dacl, "Type %lu: no list\n", Index);
+        if (Dacl)
+        {
+            RtlQueryInformationAcl(Dacl, &Sizes, sizeof(Sizes), AclSizeInformation);
+            ok(Sizes.AceCount == (Index ? 2 : 1), "Type %lu: %lu entries\n", Index, Sizes.AceCount);
+        }
+        RtlDeleteSecurityObject(&Result);
+    }
+    NtClose(Token);
+    LocalFree(Parent);
+}
+
 START_TEST(RtlSecurityObjects)
 {
     TestQuery();
     TestAceData();
     TestToken();
+    TestObjectType();
 }

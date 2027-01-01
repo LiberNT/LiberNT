@@ -151,14 +151,12 @@ RtlInitializeGenericTableAvl(
     _In_opt_ PRTL_AVL_FREE_ROUTINE FreeRoutine,
     _In_opt_ PVOID TableContext)
 {
-    *Table = (RTL_AVL_TABLE)
-    {
-        .BalancedRoot.Parent = &Table->BalancedRoot,
-        .TableContext = TableContext,
-        .AllocateRoutine = AllocateRoutine,
-        .FreeRoutine = FreeRoutine,
-        .CompareRoutine = CompareRoutine,
-    };
+    RtlZeroMemory(Table, sizeof(*Table));
+    Table->TableContext = TableContext;
+    Table->AllocateRoutine = AllocateRoutine;
+    Table->FreeRoutine = FreeRoutine;
+    Table->CompareRoutine = CompareRoutine;
+    Table->BalancedRoot.Parent = &Table->BalancedRoot;
 }
 
 ULONG

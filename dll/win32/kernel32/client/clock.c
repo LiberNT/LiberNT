@@ -266,9 +266,9 @@ GetSystemTimeAdjustment(PDWORD Adjustment, PDWORD Increment, PBOOL Disabled)
 
     if (!BasepStatusResult(NtQuerySystemInformation(SystemTimeAdjustmentInformation, &Info, sizeof(Info), NULL)))
         return FALSE;
-    *Disabled = Info.Enable;
-    *Increment = Info.TimeIncrement;
     *Adjustment = Info.TimeAdjustment;
+    *Increment = Info.TimeIncrement;
+    *Disabled = Info.Enable;
     return TRUE;
 }
 
