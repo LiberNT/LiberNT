@@ -116,6 +116,7 @@ option(HOST_TEST_DXGKRNL "Build native DirectX graphics kernel tests" ON)
 option(HOST_TEST_BOOTLOADER "Build native boot loader tests" ON)
 option(HOST_TEST_APPLEAGX "Build native Apple graphics firmware data tests" ON)
 option(HOST_TEST_RPCRT4 "Build native RPC runtime tests" ON)
+option(HOST_TEST_COMBASE "Build native COM activation tests" ON)
 option(HOST_TEST_SETUP "Build native setup tests" ON)
 option(HOST_TEST_COMCTL32 "Build native common controls tests" ON)
 option(HOST_TEST_SYSTEMSETTINGS_CONTRAST "Build native Settings contrast theme tests" ON)
@@ -326,6 +327,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_RPCRT4)
     add_subdirectory(rpcrt4)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_COMBASE)
+    add_subdirectory(combase)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_SETUP)

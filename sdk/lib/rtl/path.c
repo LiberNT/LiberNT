@@ -513,6 +513,13 @@ RtlpGetFullPathNameString(
     }
     if (Needed + sizeof(UNICODE_NULL) > Size)
     {
+        /* A short rooted path keeps the colon after the initial null. */
+        if (*PathType == RtlPathTypeRooted && PrefixLength == 2 &&
+            Prefix[1] == L':' && Size >= 2 * sizeof(WCHAR))
+        {
+            ASSERT(Locked);
+            Buffer[1] = Prefix[1];
+        }
         Length = Needed + sizeof(UNICODE_NULL);
         goto Exit;
     }

@@ -1,48 +1,17 @@
 /*
  * PROJECT:     LiberNT Runtime Library
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Exception dispatch with registration frames on i386
+ * PURPOSE:     How the shared exception code raises and unwinds on x86
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #pragma once
 
-#define RTLP_EXECUTE_HANDLER_DECLARED
+#define RTLP_FRAME_WALK_COUNTS_SKIPPED_FRAMES
+#define RTLP_RAISE_STATUS_FLAGS EXCEPTION_NONCONTINUABLE
+#define RTLP_EXECUTE_HANDLER_TAKES_ROUTINE
 
 typedef struct _DISPATCHER_CONTEXT
 {
     PEXCEPTION_REGISTRATION_RECORD RegistrationPointer;
 } DISPATCHER_CONTEXT, *PDISPATCHER_CONTEXT;
-
-/* except_asm.s */
-PEXCEPTION_REGISTRATION_RECORD
-NTAPI
-RtlpGetExceptionList(VOID);
-
-VOID
-NTAPI
-RtlpSetExceptionList(
-    _In_ PEXCEPTION_REGISTRATION_RECORD RegistrationFrame);
-
-VOID
-NTAPI
-RtlpCaptureContext(
-    _Out_ PCONTEXT Context);
-
-EXCEPTION_DISPOSITION
-NTAPI
-RtlpExecuteHandlerForException(
-    _Inout_ PEXCEPTION_RECORD ExceptionRecord,
-    _In_ PVOID RegistrationFrame,
-    _Inout_ PCONTEXT Context,
-    _Inout_ PVOID DispatcherContext,
-    _In_ PEXCEPTION_ROUTINE ExceptionHandler);
-
-EXCEPTION_DISPOSITION
-NTAPI
-RtlpExecuteHandlerForUnwind(
-    _Inout_ PEXCEPTION_RECORD ExceptionRecord,
-    _In_ PVOID RegistrationFrame,
-    _Inout_ PCONTEXT Context,
-    _Inout_ PVOID DispatcherContext,
-    _In_ PEXCEPTION_ROUTINE ExceptionHandler);

@@ -442,7 +442,23 @@ RtlpExecuteHandlerForUnwind(
     _Inout_ PCONTEXT ContextRecord,
     _Inout_ PDISPATCHER_CONTEXT DispatcherContext,
     _In_ PEXCEPTION_ROUTINE ExceptionRoutine);
-#elif !defined(RTLP_EXECUTE_HANDLER_DECLARED)
+
+EXCEPTION_DISPOSITION
+NTAPI
+RtlpExceptionHandler(
+    _In_ PEXCEPTION_RECORD ExceptionRecord,
+    _In_ PVOID EstablisherFrame,
+    _Inout_ PCONTEXT ContextRecord,
+    _Inout_ PVOID DispatcherContext);
+
+EXCEPTION_DISPOSITION
+NTAPI
+RtlpUnwindHandler(
+    _In_ PEXCEPTION_RECORD ExceptionRecord,
+    _In_ PVOID EstablisherFrame,
+    _Inout_ PCONTEXT ContextRecord,
+    _Inout_ PVOID DispatcherContext);
+#else
 EXCEPTION_DISPOSITION
 NTAPI
 RtlpExecuteHandlerForUnwind(
