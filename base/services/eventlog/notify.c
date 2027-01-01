@@ -22,12 +22,6 @@ typedef struct _LOGNOTIFICATION
     BOOLEAN Keep;
 } LOGNOTIFICATION, *PLOGNOTIFICATION;
 
-static BOOL
-IsLogFileLocked(const LOGFILE *LogFile)
-{
-    return LogFile->Lock.NumberActive < 0 && LogFile->Lock.OwningThread == UlongToHandle(GetCurrentThreadId());
-}
-
 static NTSTATUS
 CopyClientHandle(ULONG ProcessId, ULONG Handle, PHANDLE Copy)
 {
@@ -119,7 +113,8 @@ LogfSendNotifications(
     PLOGNOTIFICATION Notification;
     PLIST_ENTRY Entry;
 
-    ASSERT(IsLogFileLocked(LogFile));
+    ASSERT(LogFile->Lock.NumberActive < 0);
+    ASSERT(LogFile->Lock.OwningThread == UlongToHandle(GetCurrentThreadId()));
 
     for (Entry = LogFile->Notifications.Flink; Entry != &LogFile->Notifications; Entry = Entry->Flink)
     {
