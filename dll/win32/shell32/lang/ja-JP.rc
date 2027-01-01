@@ -835,10 +835,10 @@ BEGIN
     IDS_SHORTCUT_RUN_MAX "最大化"
 
     /* Shell folder path default values. See also: dll/win32/userenv/lang */
-    IDS_PROGRAMS "スタート メニュー\\プログラム"
+    IDS_PROGRAMS "プログラム"
     IDS_PERSONAL "ドキュメント"
     IDS_FAVORITES "お気に入り"
-    IDS_STARTUP "スタート メニュー\\プログラム\\スタートアップ"
+    IDS_STARTUP "スタートアップ"
     IDS_RECENT "最近使ったドキュメント"
     IDS_SENDTO "送る"
     IDS_STARTMENU "スタート メニュー"
@@ -857,7 +857,7 @@ BEGIN
     IDS_MYPICTURES "マイ ピクチャ"
     IDS_PROGRAM_FILES_COMMON "Program Files\\Common Files"
     IDS_COMMON_DOCUMENTS "共有ドキュメント"
-    IDS_ADMINTOOLS "スタート メニュー\\プログラム\\管理ツール"
+    IDS_ADMINTOOLS "管理ツール"
     IDS_COMMON_MUSIC "共有ドキュメント\\ミュージック"
     IDS_COMMON_PICTURES "共有ドキュメント\\ピクチャ"
     IDS_COMMON_VIDEO "共有ドキュメント\\ビデオ"

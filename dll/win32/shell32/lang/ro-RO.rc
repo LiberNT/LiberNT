@@ -844,10 +844,10 @@ BEGIN
     IDS_SHORTCUT_RUN_MAX "Maximizată"
 
     /* Shell folder path default values. See also: dll/win32/userenv/lang */
-    IDS_PROGRAMS "Meniul Pornire\\Programe"
+    IDS_PROGRAMS "Programe"
     IDS_PERSONAL "Documente"
     IDS_FAVORITES "Favorite"
-    IDS_STARTUP "Meniul Pornire\\Programe\\Autolansate"
+    IDS_STARTUP "Autolansate"
     IDS_RECENT "Recente"
     IDS_SENDTO "Trimitere"
     IDS_STARTMENU "Meniul Pornire"
@@ -866,7 +866,7 @@ BEGIN
     IDS_MYPICTURES "Imagini"
     IDS_PROGRAM_FILES_COMMON "Fișiere de program\\Fișiere comune"
     IDS_COMMON_DOCUMENTS "Documentele mele"
-    IDS_ADMINTOOLS "Meniul Pornire\\Programe\\Administrative"
+    IDS_ADMINTOOLS "Administrative"
     IDS_COMMON_MUSIC "Documentele mele\\Muzică"
     IDS_COMMON_PICTURES "Documentele mele\\Imagini"
     IDS_COMMON_VIDEO "Documentele mele\\Video"

@@ -836,10 +836,10 @@ BEGIN
     IDS_SHORTCUT_RUN_MAX "Maximized"
 
     /* Shell folder path default values. See also: dll/win32/userenv/lang */
-    IDS_PROGRAMS "Ponuka Štart\\Programy"
+    IDS_PROGRAMS "Programy"
     IDS_PERSONAL "Dokumenty"
     IDS_FAVORITES "Obľúbené položky"
-    IDS_STARTUP "Ponuka Štart\\Programy\\Po spustení"
+    IDS_STARTUP "Po spustení"
     IDS_RECENT "Recent"
     IDS_SENDTO "Odoslať do"
     IDS_STARTMENU "Ponuka Štart"
@@ -858,7 +858,7 @@ BEGIN
     IDS_MYPICTURES "Obrázky"
     IDS_PROGRAM_FILES_COMMON "Program Files\\Common Files"
     IDS_COMMON_DOCUMENTS "Documents"
-    IDS_ADMINTOOLS "Ponuka Štart\\Programy\\Nástroje na správu"
+    IDS_ADMINTOOLS "Nástroje na správu"
     IDS_COMMON_MUSIC "Documents\\My Music"
     IDS_COMMON_PICTURES "Documents\\My Pictures"
     IDS_COMMON_VIDEO "Documents\\My Videos"

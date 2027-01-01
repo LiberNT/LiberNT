@@ -836,10 +836,10 @@ BEGIN
     IDS_SHORTCUT_RUN_MAX "Maximized"
 
     /* Shell folder path default values. See also: dll/win32/userenv/lang */
-    IDS_PROGRAMS "Пусков изборник\\Приложения"
+    IDS_PROGRAMS "Приложения"
     IDS_PERSONAL "Документи"
     IDS_FAVORITES "Любимки"
-    IDS_STARTUP "Пусков изборник\\Приложения\\Самопускащи"
+    IDS_STARTUP "Самопускащи"
     IDS_RECENT "Скорошни"
     IDS_SENDTO "Изпращане"
     IDS_STARTMENU "Пусков изборник"
@@ -858,7 +858,7 @@ BEGIN
     IDS_MYPICTURES "Моите изображения" // "Изображенията ми"
     IDS_PROGRAM_FILES_COMMON "Program Files\\Общи файлове"
     IDS_COMMON_DOCUMENTS "Документи"
-    IDS_ADMINTOOLS "Пусков изборник\\Приложения\\Управнически средства"
+    IDS_ADMINTOOLS "Управнически средства"
     IDS_COMMON_MUSIC "Документи\\Музиката ми"
     IDS_COMMON_PICTURES "Документи\\Рисунките ми"
     IDS_COMMON_VIDEO "Документи\\Лентите ми" // "Документите ми\\Видеозаписите ми"

@@ -846,10 +846,10 @@ BEGIN
     IDS_SHORTCUT_RUN_MAX "Ekranı kapla"
 
     /* Shell folder path default values. See also: dll/win32/userenv/lang */
-    IDS_PROGRAMS "Başlat Menüsü\\Programlar"
+    IDS_PROGRAMS "Programlar"
     IDS_PERSONAL "Belgeler"
     IDS_FAVORITES "Yer İmleri"
-    IDS_STARTUP "Başlat Menüsü\\Programlar\\Başlangıç"
+    IDS_STARTUP "Başlangıç"
     IDS_RECENT "En Son"
     IDS_SENDTO "Gönder"
     IDS_STARTMENU "Başlat Menüsü"
@@ -868,7 +868,7 @@ BEGIN
     IDS_MYPICTURES "Resimlerim"
     IDS_PROGRAM_FILES_COMMON "Program Dosyaları\\Ortak Dosyalar"
     IDS_COMMON_DOCUMENTS "Belgeler"
-    IDS_ADMINTOOLS "Başlat Menüsü\\Programlar\\Yönetim Araçları"
+    IDS_ADMINTOOLS "Yönetim Araçları"
     IDS_COMMON_MUSIC "Belgeler\\Müziklerim"
     IDS_COMMON_PICTURES "Belgeler\\Resimlerim"
     IDS_COMMON_VIDEO "Belgeler\\Videolarım"

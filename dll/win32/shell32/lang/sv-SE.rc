@@ -836,10 +836,10 @@ BEGIN
     IDS_SHORTCUT_RUN_MAX "Maximized"
 
     /* Shell folder path default values. See also: dll/win32/userenv/lang */
-    IDS_PROGRAMS "Start-meny\\Program"
+    IDS_PROGRAMS "Program"
     IDS_PERSONAL "Dokument"
     IDS_FAVORITES "Favoriter"
-    IDS_STARTUP "Start-meny\\Program\\Autostart"
+    IDS_STARTUP "Autostart"
     IDS_RECENT "Tidigare"
     IDS_SENDTO "SendTo"
     IDS_STARTMENU "Start-meny"
@@ -858,7 +858,7 @@ BEGIN
     IDS_MYPICTURES "Mina bilder"
     IDS_PROGRAM_FILES_COMMON "Program\\Delade filer"
     IDS_COMMON_DOCUMENTS "Dokument"
-    IDS_ADMINTOOLS "Start-meny\\Program\\Administrativa verktyg"
+    IDS_ADMINTOOLS "Administrativa verktyg"
     IDS_COMMON_MUSIC "Dokument\\Min musik"
     IDS_COMMON_PICTURES "Dokument\\Mina bilder"
     IDS_COMMON_VIDEO "Dokument\\Mina videoklipp"

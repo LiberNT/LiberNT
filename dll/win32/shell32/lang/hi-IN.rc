@@ -838,10 +838,10 @@ BEGIN
     IDS_SHORTCUT_RUN_MAX "Maximized"
 
     /* Shell folder path default values. See also: dll/win32/userenv/lang */
-    IDS_PROGRAMS "प्रारंभ मेनू\\प्रोग्राम"
+    IDS_PROGRAMS "प्रोग्राम"
     IDS_PERSONAL "डॉक्यूमेंट"
     IDS_FAVORITES "पसंदीदा"
-    IDS_STARTUP "प्रारंभ मेनू\\प्रोग्राम\\स्टार्टअप"
+    IDS_STARTUP "स्टार्टअप"
     IDS_RECENT "हाल ही"
     IDS_SENDTO "भेजना"
     IDS_STARTMENU "प्रारंभ मेनू"
@@ -860,7 +860,7 @@ BEGIN
     IDS_MYPICTURES "मेरी तस्वीरें"
     IDS_PROGRAM_FILES_COMMON "प्रोग्राम फाइलें\\आम फाइलें"
     IDS_COMMON_DOCUMENTS "डॉक्यूमेंट"
-    IDS_ADMINTOOLS "प्रारंभ मेनू\\प्रोग्राम\\प्रशासनिक उपकरण"
+    IDS_ADMINTOOLS "प्रशासनिक उपकरण"
     IDS_COMMON_MUSIC "डॉक्यूमेंट\\मेरा संगीत"
     IDS_COMMON_PICTURES "डॉक्यूमेंट\\मेरी तस्वीरें"
     IDS_COMMON_VIDEO "डॉक्यूमेंट\\मेरे वीडियो"
