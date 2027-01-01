@@ -115,6 +115,7 @@ list(APPEND SOURCE
     FontSmoothingSettings.c
     ForegroundConsoleMessageBox.c
     ForegroundHideLaunch.c
+    ForegroundIdle.c
     ForegroundRetake.c
     ForegroundRight.c
     ForegroundStartup.c
