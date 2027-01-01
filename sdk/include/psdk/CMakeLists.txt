@@ -32,7 +32,6 @@ list(APPEND SOURCE
     control.idl
     cor.idl
     cordebug.idl
-    corpub.idl
     corsym.idl
 #   crtrow.idl
     ctffunc.idl
