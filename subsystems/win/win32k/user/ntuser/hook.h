@@ -66,6 +66,7 @@ BOOL FASTCALL IntUnhookWindowsHook(int,HOOKPROC);
 BOOLEAN IntRemoveHook(PVOID Object);
 VOID FASTCALL IntRemoveThreadHooks(PTHREADINFO pti);
 BOOLEAN IntRemoveEvent(PVOID Object);
+VOID IntFreeEvent(PVOID Object);
 
 BOOL FASTCALL UserLoadApiHook(VOID);
 BOOL IntLoadHookModule(int iHookID, HHOOK hHook, BOOL Unload);

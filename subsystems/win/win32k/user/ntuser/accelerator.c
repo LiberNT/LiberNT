@@ -303,7 +303,6 @@ NtUserCreateAcceleratorTable(
 
     if (!NT_SUCCESS(Status))
     {
-        ExFreePoolWithTag(Accel->Table, USERTAG_ACCEL);
         UserDereferenceObject(Accel);
         UserDeleteObject(hAccel, TYPE_ACCELTABLE);
         if (Status == STATUS_DATATYPE_MISALIGNMENT)
@@ -325,16 +324,19 @@ Exit:
     return Ret;
 }
 
-BOOLEAN
-UserDestroyAccelTable(PVOID Object)
+VOID
+UserFreeAccelTable(PVOID Object)
 {
     PACCELERATOR_TABLE Accel = Object;
 
     if (Accel->Table != NULL)
-    {
         ExFreePoolWithTag(Accel->Table, USERTAG_ACCEL);
-        Accel->Table = NULL;
-    }
+}
+
+BOOLEAN
+UserDestroyAccelTable(PVOID Object)
+{
+    PACCELERATOR_TABLE Accel = Object;
 
     UserDeleteObject(UserHMGetHandle(Accel), TYPE_ACCELTABLE);
     return TRUE;
@@ -357,7 +359,11 @@ NtUserDestroyAcceleratorTable(
     UserEnterExclusive();
 
     Accel = UserGetAccelObject(hAccel);
-    if (Accel)
+    if (Accel && Accel->head.ppi != PsGetCurrentProcessWin32Process())
+    {
+        EngSetLastError(ERROR_INVALID_ACCEL_HANDLE);
+    }
+    else if (Accel)
     {
         Ret = UserDestroyAccelTable(Accel);
     }

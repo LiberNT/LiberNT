@@ -14,7 +14,7 @@ DBG_DEFAULT_CHANNEL(UserHook);
 
 typedef struct _HOOKPACK
 {
-  PHOOK pHk;
+  HHOOK hHook;
   LPARAM lParam;
   PVOID pHookStructs;
 } HOOKPACK, *PHOOKPACK;
@@ -39,7 +39,7 @@ IntLoadHookModule(int iHookID, HHOOK hHook, BOOL Unload)
     /* Check if this is the api hook */
     if(iHookID == WH_APIHOOK)
     {
-        if(!Unload && !(ppi->W32PF_flags & W32PF_APIHOOKLOADED))
+        if(!Unload && (gpsi->dwSRVIFlags & SRVINFO_APIHOOK) && !(ppi->W32PF_flags & W32PF_APIHOOKLOADED))
         {
             /* A callback in user mode can trigger UserLoadApiHook to be called and
                as a result IntLoadHookModule will be called recursively.
@@ -257,7 +257,7 @@ co_IntCallLowLevelHook(PHOOK Hook,
     pHP = ExAllocatePoolWithTag(NonPagedPool, sizeof(HOOKPACK), TAG_HOOK);
     if (!pHP) return 0;
 
-    pHP->pHk = Hook;
+    pHP->hHook = UserHMGetHandle(Hook);
     pHP->lParam = lParam;
     pHP->pHookStructs = NULL;
 
@@ -376,8 +376,11 @@ co_CallHook( INT HookId,
     LRESULT Result = 0;
     PHOOK phk;
     PHOOKPACK pHP = (PHOOKPACK)lParam;
+    USER_REFERENCE_ENTRY Ref;
 
-    phk = pHP->pHk;
+    phk = UserGetObjectNoErr(gHandleTable, pHP->hHook, TYPE_HOOK);
+    if (phk && UserObjectInDestroy(pHP->hHook))
+        phk = NULL;
     lParam = pHP->lParam;
 
     switch(HookId)
@@ -392,13 +395,13 @@ co_CallHook( INT HookId,
           break;
     }
 
-    if (!UserObjectInDestroy(UserHMGetHandle(phk)) &&
-        (HookId == WH_KEYBOARD_LL || HookId == WH_MOUSE_LL))
+    if (phk && (HookId == WH_KEYBOARD_LL || HookId == WH_MOUSE_LL))
     {
        Result = co_HOOK_CallLowLevelChain(phk, Code, wParam, lParam);
     }
-    else if (!UserObjectInDestroy(UserHMGetHandle(phk))) //// Fix CORE-10549.
+    else if (phk) //// Fix CORE-10549.
     {
+    UserRefObjectCo(phk, &Ref);
     /* The odds are high for this to be a Global call. */
     Result = co_IntCallHookProc( HookId,
                                  Code,
@@ -409,6 +412,7 @@ co_CallHook( INT HookId,
                                  phk->offPfn,
                                  phk->Ansi,
                                 &phk->ModuleName);
+    UserDerefObjectCo(phk);
     }
     /* The odds so high, no one is waiting for the results. */
     if (pHP->pHookStructs) ExFreePoolWithTag(pHP->pHookStructs, TAG_HOOK);
@@ -1779,15 +1783,12 @@ NtUserSetWindowsHookEx( HINSTANCE Mod,
              goto Cleanup; // Return NULL
           }
 
-          if ( (ptiHook->TIF_flags & (TIF_CSRSSTHREAD|TIF_SYSTEMTHREAD)) &&
-               (HookId == WH_GETMESSAGE ||
-                HookId == WH_CALLWNDPROC ||
-                HookId == WH_CBT ||
-                HookId == WH_HARDWARE ||
-                HookId == WH_DEBUG ||
-                HookId == WH_SHELL ||
-                HookId == WH_FOREGROUNDIDLE ||
-                HookId == WH_CALLWNDPROCRET) )
+          if (!IntUipiCheckChange(ptiHook->ppi, NULL))
+          {
+             goto Cleanup; // Return NULL
+          }
+
+          if (ptiHook->TIF_flags & (TIF_CSRSSTHREAD|TIF_SYSTEMTHREAD))
           {
              EngSetLastError(ERROR_HOOK_TYPE_NOT_ALLOWED);
              goto Cleanup; // Return NULL
@@ -1974,6 +1975,12 @@ NtUserRegisterUserApiHook(
     UNICODE_STRING strDllNameSafe;
     UNICODE_STRING strFuncNameSafe;
     NTSTATUS Status;
+
+    if (!SeSinglePrivilegeCheck(RtlConvertUlongToLuid(SE_TCB_PRIVILEGE), UserMode))
+    {
+        EngSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
 
     /* Probe and capture parameters */
     Status = ProbeAndCaptureUnicodeString(&strDllNameSafe, UserMode, m_dllname1);

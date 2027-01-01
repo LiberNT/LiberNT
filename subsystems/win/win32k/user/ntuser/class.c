@@ -293,11 +293,11 @@ IntDestroyClass(IN OUT PCLS Class)
         UserDereferenceObject(Class->spcur);
     if (Class->spicnSm)
     {
-        UserDereferenceObject(Class->spicnSm);
         /* Destroy the icon if we own it */
         if ((Class->CSF_flags & CSF_CACHEDSMICON)
                 && !(UserObjectInDestroy(UserHMGetHandle(Class->spicnSm))))
             IntDestroyCurIconObject(Class->spicnSm);
+        UserDereferenceObject(Class->spicnSm);
     }
 
     pDesk = Class->rpdeskParent;
@@ -599,6 +599,11 @@ UserGetClassLongPtr(IN PWND Window,
             break;
 
         case GCLP_WNDPROC:
+            if (Window->head.pti->ppi != PsGetCurrentProcessWin32Process())
+            {
+                Ret = (ULONG_PTR)Class->lpfnWndProc;
+                break;
+            }
             Ret = (ULONG_PTR)IntGetClassWndProc(Class, Ansi);
             break;
 
@@ -1912,6 +1917,57 @@ IntGetSetClassLongPtr(PCLS Class, ULONG Index, ULONG_PTR NewValue, ULONG Size)
     return OldValue;
 }
 
+PCURICON_OBJECT
+co_IntCreateClassSmallIcon(
+    _In_ PCURICON_OBJECT Icon)
+{
+    PCURICON_OBJECT SmallIcon;
+    HICON SmallIconHandle = NULL;
+    USER_REFERENCE_ENTRY Ref;
+
+    UserRefObjectCo(Icon, &Ref);
+    if ((Icon->CURSORF_flags & (CURSORF_LRSHARED | CURSORF_FROMRESOURCE)) ==
+        (CURSORF_LRSHARED | CURSORF_FROMRESOURCE))
+    {
+        SmallIconHandle = co_IntCopyImage(
+            UserHMGetHandle(Icon),
+            IMAGE_ICON,
+            UserGetSystemMetrics( SM_CXSMICON ),
+            UserGetSystemMetrics( SM_CYSMICON ),
+            LR_COPYFROMRESOURCE);
+    }
+    if (!SmallIconHandle)
+    {
+        /* Retry without copying from resource */
+        SmallIconHandle = co_IntCopyImage(
+            UserHMGetHandle(Icon),
+            IMAGE_ICON,
+            UserGetSystemMetrics( SM_CXSMICON ),
+            UserGetSystemMetrics( SM_CYSMICON ),
+            0);
+    }
+    UserDerefObjectCo(Icon);
+    if (!SmallIconHandle)
+        return NULL;
+
+    SmallIcon = UserGetCurIconObject(SmallIconHandle);
+    if (SmallIcon && (SmallIcon == Icon || SmallIcon->head.ppi != PsGetCurrentProcessWin32Process()))
+    {
+        UserDereferenceObject(SmallIcon);
+        SmallIcon = NULL;
+    }
+    return SmallIcon;
+}
+
+VOID
+IntReleaseClassSmallIcon(
+    _In_ PCURICON_OBJECT SmallIcon)
+{
+    if (!UserObjectInDestroy(UserHMGetHandle(SmallIcon)))
+        IntDestroyCurIconObject(SmallIcon);
+    UserDereferenceObject(SmallIcon);
+}
+
 ULONG_PTR
 UserSetClassLongPtr(IN PCLS Class,
                     IN INT Index,
@@ -2056,63 +2112,45 @@ UserSetClassLongPtr(IN PCLS Class,
                 }
             }
 
+            if (NewIcon && Class->spicn == NewIcon)
+            {
+                /* It's a nop */
+                Ret = (ULONG_PTR)UserHMGetHandle(NewIcon);
+                UserDereferenceObject(NewIcon);
+                return Ret;
+            }
+
+            if (NewIcon && (!Class->spicnSm || (Class->CSF_flags & CSF_CACHEDSMICON)))
+            {
+                /* Create the new small icon from the new large(?) one */
+                NewSmallIcon = co_IntCreateClassSmallIcon(NewIcon);
+            }
+
+            if (Class->spicnSm && (Class->CSF_flags & CSF_CACHEDSMICON))
+            {
+                /* We will change the small icon */
+                IntReleaseClassSmallIcon(Class->spicnSm);
+                Class->spicnSm = NULL;
+                Class->CSF_flags &= ~CSF_CACHEDSMICON;
+            }
+
+            if (NewSmallIcon && Class->spicnSm)
+            {
+                IntReleaseClassSmallIcon(NewSmallIcon);
+                NewSmallIcon = NULL;
+            }
+            else if (NewSmallIcon)
+            {
+                /* So use it */
+                Class->spicnSm = NewSmallIcon;
+                Class->CSF_flags |= CSF_CACHEDSMICON;
+            }
+
             if (Class->spicn)
             {
                 Ret = (ULONG_PTR)UserHMGetHandle(Class->spicn);
                 UserDereferenceObject(Class->spicn);
             }
-            else
-            {
-                Ret = 0;
-            }
-
-            if (Ret == NewLong)
-            {
-                /* It's a nop */
-                return Ret;
-            }
-
-            if (Ret && (Class->CSF_flags & CSF_CACHEDSMICON))
-            {
-                /* We will change the small icon */
-                UserDereferenceObject(Class->spicnSm);
-                IntDestroyCurIconObject(Class->spicnSm);
-                Class->spicnSm = NULL;
-                Class->CSF_flags &= ~CSF_CACHEDSMICON;
-            }
-
-            if (NewLong && !Class->spicnSm)
-            {
-                /* Create the new small icon from the new large(?) one */
-                HICON SmallIconHandle = NULL;
-                if((NewIcon->CURSORF_flags & (CURSORF_LRSHARED | CURSORF_FROMRESOURCE))
-                        == (CURSORF_LRSHARED | CURSORF_FROMRESOURCE))
-                {
-                    SmallIconHandle = co_IntCopyImage(
-                        (HICON)NewLong,
-                        IMAGE_ICON,
-                        UserGetSystemMetrics( SM_CXSMICON ),
-                        UserGetSystemMetrics( SM_CYSMICON ),
-                        LR_COPYFROMRESOURCE);
-                }
-                if (!SmallIconHandle)
-                {
-                    /* Retry without copying from resource */
-                    SmallIconHandle = co_IntCopyImage(
-                        (HICON)NewLong,
-                        IMAGE_ICON,
-                        UserGetSystemMetrics( SM_CXSMICON ),
-                        UserGetSystemMetrics( SM_CYSMICON ),
-                        0);
-                }
-                if (SmallIconHandle)
-                {
-                    /* So use it */
-                    NewSmallIcon = Class->spicnSm = UserGetCurIconObject(SmallIconHandle);
-                    Class->CSF_flags |= CSF_CACHEDSMICON;
-                }
-            }
-
             Class->spicn = NewIcon;
 
             /* Update the clones */
@@ -2131,6 +2169,13 @@ UserSetClassLongPtr(IN PCLS Class,
                     UserReferenceObject(NewSmallIcon);
                     Class->spicnSm = NewSmallIcon;
                     Class->CSF_flags |= CSF_CACHEDSMICON;
+                }
+                else if (Class->CSF_flags & CSF_CACHEDSMICON)
+                {
+                    if (Class->spicnSm)
+                        UserDereferenceObject(Class->spicnSm);
+                    Class->spicnSm = NULL;
+                    Class->CSF_flags &= ~CSF_CACHEDSMICON;
                 }
                 Class = Class->pclsNext;
             }
@@ -2151,40 +2196,14 @@ UserSetClassLongPtr(IN PCLS Class,
                     return 0;
                 }
             }
-            else
+            else if (Class->spicn)
             {
                 /* Create the new small icon from the large one */
-                HICON SmallIconHandle = NULL;
-                if((Class->spicn->CURSORF_flags & (CURSORF_LRSHARED | CURSORF_FROMRESOURCE))
-                        == (CURSORF_LRSHARED | CURSORF_FROMRESOURCE))
-                {
-                    SmallIconHandle = co_IntCopyImage(
-                        UserHMGetHandle(Class->spicn),
-                        IMAGE_ICON,
-                        UserGetSystemMetrics( SM_CXSMICON ),
-                        UserGetSystemMetrics( SM_CYSMICON ),
-                        LR_COPYFROMRESOURCE);
-                }
-                if (!SmallIconHandle)
-                {
-                    /* Retry without copying from resource */
-                    SmallIconHandle = co_IntCopyImage(
-                        UserHMGetHandle(Class->spicn),
-                        IMAGE_ICON,
-                        UserGetSystemMetrics( SM_CXSMICON ),
-                        UserGetSystemMetrics( SM_CYSMICON ),
-                        0);
-                }
-                if (SmallIconHandle)
-                {
-                    /* So use it */
-                    NewSmallIcon = UserGetCurIconObject(SmallIconHandle);
+                NewSmallIcon = co_IntCreateClassSmallIcon(Class->spicn);
+                if (NewSmallIcon)
                     NewIconFromCache = TRUE;
-                }
                 else
-                {
                     ERR("Failed getting a small icon for the class.\n");
-                }
             }
 
             if (Class->spicnSm)
@@ -2192,7 +2211,8 @@ UserSetClassLongPtr(IN PCLS Class,
                 if (Class->CSF_flags & CSF_CACHEDSMICON)
                 {
                     /* We must destroy the icon if we own it */
-                    IntDestroyCurIconObject(Class->spicnSm);
+                    if (!UserObjectInDestroy(UserHMGetHandle(Class->spicnSm)))
+                        IntDestroyCurIconObject(Class->spicnSm);
                     Ret = 0;
                 }
                 else
@@ -2714,7 +2734,9 @@ IntNtUserSetClassLongPtr(HWND hWnd,
 {
     PPROCESSINFO pi;
     PWND Window;
+    PCLS Class;
     ULONG_PTR Ret = 0;
+    USER_REFERENCE_ENTRY Ref;
 
     UserEnterExclusive();
 
@@ -2728,6 +2750,10 @@ IntNtUserSetClassLongPtr(HWND hWnd,
             EngSetLastError(ERROR_ACCESS_DENIED);
             goto Cleanup;
         }
+
+        UserRefObjectCo(Window, &Ref);
+        Class = Window->pcls->pclsBase;
+        Class->cWndReferenceCount++;
 
         _SEH2_TRY
         {
@@ -2776,7 +2802,7 @@ InvalidParameter:
                 dwNewLong = (ULONG_PTR)&Value;
             }
 
-            Ret = UserSetClassLongPtr(Window->pcls,
+            Ret = UserSetClassLongPtr(Class,
                                       Offset,
                                       dwNewLong,
                                       Ansi,
@@ -2786,7 +2812,7 @@ InvalidParameter:
                case GCLP_HICONSM:
                case GCLP_HICON:
                {
-                  if (Ret && Ret != dwNewLong)
+                  if (Ret && Ret != dwNewLong && !(Window->state2 & WNDS2_INDESTROY))
                      UserPaintCaption(Window, DC_ICON);
                }
             }
@@ -2796,6 +2822,9 @@ InvalidParameter:
             SetLastNtError(_SEH2_GetExceptionCode());
         }
         _SEH2_END;
+
+        IntDereferenceClass(Class, Window->head.pti->pDeskInfo, pi);
+        UserDerefObjectCo(Window);
     }
 
 Cleanup:
@@ -2991,7 +3020,8 @@ NtUserGetClassName (IN HWND hWnd,
                     OUT PUNICODE_STRING ClassName)
 {
     PWND Window;
-    UNICODE_STRING CapturedClassName;
+    UNICODE_STRING CapturedClassName, KernelClassName;
+    WCHAR NameBuffer[RTL_MAXIMUM_ATOM_LENGTH + 1];
     INT iCls, Ret = 0;
     RTL_ATOM Atom = 0;
 
@@ -3012,18 +3042,23 @@ NtUserGetClassName (IN HWND hWnd,
         {
             ProbeForWriteUnicodeString(ClassName);
             CapturedClassName = *ClassName;
-            if (CapturedClassName.Length != 0)
-            {
-                ProbeForRead(CapturedClassName.Buffer,
-                             CapturedClassName.Length,
-                             sizeof(WCHAR));
-            }
+            if (CapturedClassName.Buffer != NULL)
+                ProbeForWrite(CapturedClassName.Buffer, CapturedClassName.MaximumLength, sizeof(WCHAR));
+
+            RtlInitEmptyUnicodeString(&KernelClassName,
+                                      CapturedClassName.Buffer ? NameBuffer : NULL,
+                                      min(CapturedClassName.MaximumLength, sizeof(NameBuffer)));
 
             /* Get the class name */
             Ret = UserGetClassName(Window->pcls,
-                                   &CapturedClassName,
+                                   &KernelClassName,
                                    Atom,
                                    FALSE);
+
+            if (Ret != 0 && CapturedClassName.Buffer != NULL)
+            {
+                RtlCopyMemory(CapturedClassName.Buffer, NameBuffer, (Ret + 1) * sizeof(WCHAR));
+            }
 
             if (Ret != 0)
             {
@@ -3033,6 +3068,7 @@ NtUserGetClassName (IN HWND hWnd,
         }
         _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
         {
+            Ret = 0;
             SetLastNtError(_SEH2_GetExceptionCode());
         }
         _SEH2_END;

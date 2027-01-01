@@ -242,6 +242,10 @@ BOOL WINAPI DECLSPEC_HOTPATCH ConvertSidToStringSidW( PSID sid, WCHAR **pstr )
     if (!print_sid_numeric( sid, NULL, &len ))
         return FALSE;
     wstr = wptr = LocalAlloc( 0, (len + 1) * sizeof(WCHAR) );
+#ifdef __LIBERNT__
+    if (!wstr)
+        return FALSE;
+#endif
     print_sid_numeric( sid, &wptr, NULL );
     *wptr = 0;
 

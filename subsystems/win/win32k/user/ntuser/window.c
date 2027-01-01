@@ -523,11 +523,7 @@ static void IntSendDestroyMsg(HWND hWnd)
    }
 
    /* If the window being destroyed is the current clipboard owner... */
-   if (ti->ppi->prpwinsta != NULL && Window == ti->ppi->prpwinsta->spwndClipOwner)
-   {
-       /* ... make it release the clipboard */
-       UserClipboardRelease(Window);
-   }
+   UserClipboardRelease(Window);
 
    if (ValidateHwndNoErr(hWnd) != Window) goto Cleanup;
 
@@ -729,7 +725,7 @@ LRESULT co_UserFreeWindow(PWND Window,
 
    UserClipboardFreeWindow(Window);
 
-   DestroyTimersForWindow(ThreadData, Window);
+   DestroyTimersForWindow(Window);
 
    /* Unregister hot keys */
    UnregisterWindowHotKeys(Window);
@@ -820,12 +816,6 @@ LRESULT co_UserFreeWindow(PWND Window,
    if (Window->SystemMenu
         && (Menu = UserGetMenuObject(Window->SystemMenu)))
    {
-      PMENU Popup = Menu->cItems && Menu->rgItems ? Menu->rgItems[0].spSubMenu : NULL;
-
-      if (Menu->spwndNotify == Window)
-         Menu->spwndNotify = NULL;
-      if (Popup && Popup->spwndNotify == Window)
-         Popup->spwndNotify = NULL;
       IntDestroyMenuObject(Menu, TRUE);
       Window->SystemMenu = (HMENU)0;
    }
@@ -2314,31 +2304,15 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
 
    if (Class->spicn && !Class->spicnSm)
    {
-       HICON IconSmHandle = NULL;
-       if((Class->spicn->CURSORF_flags & (CURSORF_LRSHARED | CURSORF_FROMRESOURCE))
-               == (CURSORF_LRSHARED | CURSORF_FROMRESOURCE))
-       {
-           IconSmHandle = co_IntCopyImage(
-               UserHMGetHandle(Class->spicn),
-               IMAGE_ICON,
-               UserGetSystemMetrics( SM_CXSMICON ),
-               UserGetSystemMetrics( SM_CYSMICON ),
-               LR_COPYFROMRESOURCE);
-       }
-       if (!IconSmHandle)
-       {
-           /* Retry without copying from resource */
-           IconSmHandle = co_IntCopyImage(
-               UserHMGetHandle(Class->spicn),
-               IMAGE_ICON,
-               UserGetSystemMetrics( SM_CXSMICON ),
-               UserGetSystemMetrics( SM_CYSMICON ),
-               0);
-       }
+       PCURICON_OBJECT SmallIcon = co_IntCreateClassSmallIcon(Class->spicn);
 
-       if (IconSmHandle)
+       if (SmallIcon && Class->spicnSm)
        {
-           Class->spicnSm = UserGetCurIconObject(IconSmHandle);
+           IntReleaseClassSmallIcon(SmallIcon);
+       }
+       else if (SmallIcon)
+       {
+           Class->spicnSm = SmallIcon;
            Class->CSF_flags |= CSF_CACHEDSMICON;
        }
    }
@@ -4491,6 +4465,11 @@ co_IntSetWindowLongPtr(HWND hWnd, DWORD Index, LONG_PTR NewValue, BOOL Ansi, ULO
       return 0;
    }
 
+   if (!IntUipiCheckChange(Window->head.pti->ppi, Window))
+   {
+      return 0;
+   }
+
    UserRefObjectCo(Window, &Ref);
 
    if ((INT)Index >= 0)
@@ -4867,6 +4846,11 @@ NtUserSetWindowWord(HWND hWnd, INT Index, WORD NewValue)
       goto Exit; // Return 0
    }
 
+   if (!IntUipiCheckChange(Window->head.pti->ppi, Window))
+   {
+      goto Exit; // Return 0
+   }
+
    if (Index == GWLP_USERDATA)
    {
       Ret = LOWORD(Window->dwUserData);
@@ -5211,6 +5195,12 @@ NtUserDefSetText(HWND hWnd, PLARGE_STRING WindowText)
    UserEnterExclusive();
 
    if(!(Wnd = UserGetWindowObject(hWnd)))
+   {
+      UserLeave();
+      return FALSE;
+   }
+
+   if (!IntUipiCheckChange(Wnd->head.pti->ppi, Wnd))
    {
       UserLeave();
       return FALSE;

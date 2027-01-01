@@ -1574,6 +1574,26 @@ static inline entry_hash_table* urlcache_get_hash_table(const urlcache_header *p
     return (entry_hash_table*)((LPBYTE)pHeader + dwOffset);
 }
 
+#ifdef __LIBERNT__
+static BOOL urlcache_hash_entry_matches(const urlcache_header *header, const struct hash_entry *hash_entry, const char *url)
+{
+    DWORD flags = hash_entry->key & ((1 << HASHTABLE_FLAG_BITS) - 1), available;
+    const entry_url *url_entry;
+    size_t len = strlen(url) + 1;
+
+    if (flags == HASHTABLE_DEL || flags == HASHTABLE_FREE)
+        return FALSE;
+    if (hash_entry->offset < ENTRY_START_OFFSET || hash_entry->offset > header->size)
+        return FALSE;
+    available = header->size - hash_entry->offset;
+    if (available < sizeof(*url_entry))
+        return FALSE;
+    url_entry = (const entry_url *)((const BYTE *)header + hash_entry->offset);
+    return url_entry->header.signature == URL_SIGNATURE && url_entry->url_off <= available &&
+           len <= available - url_entry->url_off && !memcmp((const BYTE *)url_entry + url_entry->url_off, url, len);
+}
+
+#endif
 static BOOL urlcache_find_hash_entry(const urlcache_header *pHeader, LPCSTR lpszUrl, struct hash_entry **ppHashEntry)
 {
     /* structure of hash table:
@@ -1614,7 +1634,11 @@ static BOOL urlcache_find_hash_entry(const urlcache_header *pHeader, LPCSTR lpsz
         for (i = 0; i < HASHTABLE_BLOCKSIZE; i++)
         {
             struct hash_entry *pHashElement = &pHashEntry->hash_table[offset + i];
+#ifdef __LIBERNT__
+            if (key == pHashElement->key>>HASHTABLE_FLAG_BITS && urlcache_hash_entry_matches(pHeader, pHashElement, lpszUrl))
+#else
             if (key == pHashElement->key>>HASHTABLE_FLAG_BITS)
+#endif
             {
                 /* FIXME: we should make sure that this is the right element
                  * before returning and claiming that it is. We can do this

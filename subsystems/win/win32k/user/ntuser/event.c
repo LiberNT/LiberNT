@@ -129,8 +129,9 @@ IntRemoveEvent(PVOID Object)
    if (pEH)
    {
       TRACE("IntRemoveEvent pEH %p\n", pEH);
+      ASSERT(!UserObjectInDestroy(UserHMGetHandle(pEH)));
+      ASSERT(GlobalEvents->Counts > 0);
       KeEnterCriticalRegion();
-      RemoveEntryList(&pEH->Chain);
       GlobalEvents->Counts--;
       if (!GlobalEvents->Counts) gpsi->dwInstalledEventHooks = 0;
       UserDeleteObject(UserHMGetHandle(pEH), TYPE_WINEVENTHOOK);
@@ -138,6 +139,15 @@ IntRemoveEvent(PVOID Object)
       return TRUE;
    }
    return FALSE;
+}
+
+VOID
+IntFreeEvent(PVOID Object)
+{
+   PEVENTHOOK pEH = Object;
+
+   if (pEH->Chain.Flink)
+      RemoveEntryList(&pEH->Chain);
 }
 
 /* FUNCTIONS *****************************************************************/
@@ -178,11 +188,13 @@ IntNotifyWinEvent(
    LONG  idChild,
    DWORD flags)
 {
-   PEVENTHOOK pEH;
+   PEVENTHOOK pEH, pLastEH;
    PLIST_ENTRY ListEntry;
    PTHREADINFO pti, ptiCurrent;
-   USER_REFERENCE_ENTRY Ref;
-   DWORD idEventThread;
+   PPROCESSINFO ppi;
+   USER_REFERENCE_ENTRY LastRef, Ref;
+   DWORD idEventThread, idEventProcess;
+   HWND hWnd;
 
    TRACE("IntNotifyWinEvent GlobalEvents = %p pWnd %p\n", GlobalEvents, pWnd);
 
@@ -197,33 +209,46 @@ IntNotifyWinEvent(
    else
       pti = ptiCurrent;
 
+   ppi = pti->ppi;
    idEventThread = PtrToUint(pti->pEThread->Cid.UniqueThread);
+   idEventProcess = PtrToUint(pti->pEThread->Cid.UniqueProcess);
+   hWnd = pWnd ? UserHMGetHandle(pWnd) : NULL;
+
+   ListEntry = &GlobalEvents->Events;
+   do
+   {
+     ListEntry = ListEntry->Blink;
+     ASSERT(ListEntry != &GlobalEvents->Events);
+     pLastEH = CONTAINING_RECORD(ListEntry, EVENTHOOK, Chain);
+   }
+   while (UserObjectInDestroy(UserHMGetHandle(pLastEH)));
+   UserRefObjectCo(pLastEH, &LastRef);
 
    ListEntry = GlobalEvents->Events.Flink;
-   ASSERT(ListEntry != &GlobalEvents->Events);
-   while (ListEntry != &GlobalEvents->Events)
+   do
    {
+     ASSERT(ListEntry != &GlobalEvents->Events);
      pEH = CONTAINING_RECORD(ListEntry, EVENTHOOK, Chain);
      ListEntry = ListEntry->Flink;
 
      // Must be inside the event window.
-     if ( Event >= pEH->eventMin && Event <= pEH->eventMax )
+     if ( Event >= pEH->eventMin && Event <= pEH->eventMax && !UserObjectInDestroy(UserHMGetHandle(pEH)) )
      {
      // if all process || all thread || other thread same process
      // if ^skip own thread && ((Pid && CPid == Pid && ^skip own process) || all process)
-        if (!( (pEH->idProcess && pEH->idProcess != PtrToUint(pti->pEThread->Cid.UniqueProcess)) ||
-               (pEH->Flags & WINEVENT_SKIPOWNPROCESS && pEH->head.pti->ppi == pti->ppi) ||
-               (pEH->idThread && pEH->idThread != PtrToUint(pti->pEThread->Cid.UniqueThread)) ||
+        if (!( (pEH->idProcess && pEH->idProcess != idEventProcess) ||
+               (pEH->Flags & WINEVENT_SKIPOWNPROCESS && pEH->head.pti->ppi == ppi) ||
+               (pEH->idThread && pEH->idThread != idEventThread) ||
                (pEH->Flags & WINEVENT_SKIPOWNTHREAD && pEH->head.pti == pti) ||
                 pEH->head.pti->rpdesk != ptiCurrent->rpdesk ) ) // Same as hooks.
         {
            UserRefObjectCo(pEH, &Ref);
            if (pEH->Flags & WINEVENT_INCONTEXT)
            {
-              TRACE("In       Event 0x%x, idObject %d hwnd %p\n", Event, idObject, pWnd ? UserHMGetHandle(pWnd) : NULL);
+              TRACE("In       Event 0x%x, idObject %d hwnd %p\n", Event, idObject, hWnd);
               co_IntCallEventProc( UserHMGetHandle(pEH),
                                    Event,
-                                   pWnd ? UserHMGetHandle(pWnd) : NULL,
+                                   hWnd,
                                    idObject,
                                    idChild,
                                    idEventThread,
@@ -234,18 +259,21 @@ IntNotifyWinEvent(
            }
            else
            {
-              TRACE("Out      Event 0x%x, idObject %d hwnd %p\n", Event, idObject, pWnd ? UserHMGetHandle(pWnd) : NULL);
+              TRACE("Out      Event 0x%x, idObject %d hwnd %p\n", Event, idObject, hWnd);
               IntCallLowLevelEvent( pEH,
                                     Event,
-                                    pWnd ? UserHMGetHandle(pWnd) : NULL,
+                                    hWnd,
                                     idObject,
                                     idChild,
                                     idEventThread);
            }
+           ListEntry = pEH->Chain.Flink;
            UserDerefObjectCo(pEH);
         }
      }
    }
+   while (pEH != pLastEH);
+   UserDerefObjectCo(pLastEH);
 }
 
 VOID
@@ -411,7 +439,7 @@ NtUserUnhookWinEvent(
    UserEnterExclusive();
 
    pEH = (PEVENTHOOK)UserGetObject(gHandleTable, hWinEventHook, TYPE_WINEVENTHOOK);
-   if (pEH && !UserObjectInDestroy(hWinEventHook))
+   if (pEH && !UserObjectInDestroy(hWinEventHook) && pEH->head.pti->ppi == PsGetCurrentProcessWin32Process())
    {
       Ret = IntRemoveEvent(pEH);
    }

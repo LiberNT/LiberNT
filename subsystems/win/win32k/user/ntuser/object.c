@@ -55,6 +55,13 @@ static void FreeThreadObject(
     IntDereferenceThreadInfo(pti);
 }
 
+static void FreeEventObject(
+    _In_ PVOID Object)
+{
+    IntFreeEvent(Object);
+    FreeThreadObject(Object);
+}
+
 _Success_(return!=NULL)
 static PVOID AllocDeskThreadObject(
     _In_ PDESKTOP pDesk,
@@ -78,6 +85,7 @@ static PVOID AllocDeskThreadObject(
 
     ObjHead->pSelf = ObjHead;
     ObjHead->rpdesk = pDesk;
+    ObReferenceObject(pDesk);
     ObjHead->pti = pti;
     IntReferenceThreadInfo(pti);
     *HandleOwner = pti;
@@ -85,6 +93,13 @@ static PVOID AllocDeskThreadObject(
     pti->ppi->UserHandleCount++;
 
     return ObjHead;
+}
+
+VOID UserReleaseObjectDesktop(
+    _In_ PDESKTOP pDesk)
+{
+    if (!(pDesk->dwDTFlags & DF_DESTROYED))
+        ObDereferenceObject(pDesk);
 }
 
 static void FreeDeskThreadObject(
@@ -95,6 +110,7 @@ static void FreeDeskThreadObject(
     PTHREADINFO pti = ObjHead->pti;
 
     DesktopHeapFree(pDesk, Object);
+    UserReleaseObjectDesktop(pDesk);
 
     pti->ppi->UserHandleCount--;
     IntDereferenceThreadInfo(pti);
@@ -124,6 +140,7 @@ static PVOID AllocDeskProcObject(
 
     ObjHead->pSelf = ObjHead;
     ObjHead->rpdesk = pDesk;
+    ObReferenceObject(pDesk);
     ObjHead->hTaskWow = (DWORD_PTR)ppi;
     ppi->UserHandleCount++;
     IntReferenceProcessInfo(ppi);
@@ -143,6 +160,7 @@ static void FreeDeskProcObject(
     IntDereferenceProcessInfo(ppi);
 
     DesktopHeapFree(pDesk, Object);
+    UserReleaseObjectDesktop(pDesk);
 }
 
 _Success_(return!=NULL)
@@ -184,6 +202,13 @@ void FreeProcMarkObject(
         return;
     ppi->UserHandleCount--;
     IntDereferenceProcessInfo(ppi);
+}
+
+static void FreeAccelObject(
+    _In_ PVOID Object)
+{
+    UserFreeAccelTable(Object);
+    FreeProcMarkObject(Object);
 }
 
 _Success_(return!=NULL)
@@ -301,14 +326,14 @@ static const struct
     { AllocDeskThreadObject,    IntRemoveHook,              FreeDeskThreadObject }, /* TYPE_HOOK */
     { AllocSysObjectCB,         /*UserClipDataCleanup*/NULL,FreeSysObjectCB },      /* TYPE_CLIPDATA */
     { AllocDeskProcObject,      DestroyCallProc,            FreeDeskProcObject },   /* TYPE_CALLPROC */
-    { AllocProcMarkObject,      UserDestroyAccelTable,      FreeProcMarkObject },   /* TYPE_ACCELTABLE */
+    { AllocProcMarkObject,      UserDestroyAccelTable,      FreeAccelObject },      /* TYPE_ACCELTABLE */
     { NULL,                     NULL,                       NULL },                 /* TYPE_DDEACCESS */
     { NULL,                     NULL,                       NULL },                 /* TYPE_DDECONV */
     { NULL,                     NULL,                       NULL },                 /* TYPE_DDEXACT */
     { AllocSysObject,           /*UserMonitorCleanup*/NULL, FreeSysObject },        /* TYPE_MONITOR */
     { AllocSysObject,           /*UserKbdLayoutCleanup*/NULL,FreeSysObject },       /* TYPE_KBDLAYOUT */
     { AllocSysObject,           /*UserKbdFileCleanup*/NULL, FreeSysObject },        /* TYPE_KBDFILE */
-    { AllocThreadObject,        IntRemoveEvent,             FreeThreadObject },     /* TYPE_WINEVENTHOOK */
+    { AllocThreadObject,        IntRemoveEvent,             FreeEventObject },      /* TYPE_WINEVENTHOOK */
     { AllocOwnedObject,         UserDestroyTimer,           FreeSysObject },        /* TYPE_TIMER */
     { AllocInputContextObject,  UserDestroyInputContext,    UserFreeInputContext }, /* TYPE_INPUTCONTEXT */
     { NULL,                     NULL,                       NULL },                 /* TYPE_HIDDATA */
@@ -1000,6 +1025,38 @@ UserDestroyObjectsForOwner(PUSER_HANDLE_TABLE Table, PVOID Owner)
     }
 
     return Ret;
+}
+
+VOID
+UserDestroyObjectsForDesktop(PUSER_HANDLE_TABLE Table, PDESKTOP pDesk)
+{
+    PUSER_HANDLE_ENTRY Entry;
+    PDESKTOP pObjectDesk;
+    PIMC Context;
+    INT i;
+
+    for (i = 0; i < Table->nb_handles; i++)
+    {
+        Entry = &Table->handles[i];
+
+        if (Entry->flags & HANDLEENTRY_INDESTROY)
+            continue;
+        if (Entry->type == TYPE_MENU)
+            pObjectDesk = ((PMENU)Entry->ptr)->head.rpdesk;
+        else if (Entry->type == TYPE_INPUTCONTEXT)
+        {
+            Context = Entry->ptr;
+            if (Context == Context->head.pti->spDefaultImc)
+                continue;
+            pObjectDesk = Context->head.rpdesk;
+        }
+        else
+        {
+            continue;
+        }
+        if (pObjectDesk == pDesk)
+            ObjectCallbacks[Entry->type].ObjectDestroy(Entry->ptr);
+    }
 }
 
 /*

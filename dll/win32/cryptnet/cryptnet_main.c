@@ -1816,6 +1816,11 @@ static const CRL_CONTEXT *retrieve_crl_from_dist_points(const CRYPT_URL_ARRAY *a
 
     for (i = 0; i < array->cUrl; ++i)
     {
+#ifdef __LIBERNT__
+        if (!_wcsnicmp(array->rgwszUrl[i], L"file:", 5))
+            continue;
+
+#endif
         if (CryptRetrieveObjectByUrlW(array->rgwszUrl[i], CONTEXT_OID_CRL, retrieve_flags,
                 timeout, (void **)&crl, NULL, NULL, NULL, NULL))
             return crl;

@@ -161,6 +161,7 @@ IntDesktopObjectParse(IN PVOID ParseObject,
     if (!NT_SUCCESS(Status))
         return Status;
     RtlZeroMemory(Desktop, sizeof(DESKTOP));
+    InitializeListHead(&Desktop->ListEntry);
 
     /* Assign the session ID to the desktop */
     Desktop->dwSessionId = PsGetCurrentProcessSessionId(); // gSessionId
@@ -269,6 +270,7 @@ co_IntDestroyDesktopWindow(_Inout_ PWND *WindowLink)
 
     ASSERT(pwnd->head.pti == pti);
     *WindowLink = NULL;
+    ObReferenceObject(pwnd->head.rpdesk);
     co_UserFreeWindow(pwnd, pti->ppi, pti, FALSE);
     UserDereferenceObject(pwnd);
 }
@@ -329,6 +331,7 @@ co_IntDestroyPendingDesktops(_In_ PUSER_SESSION Session)
     while ((pdesk = IntRemoveUnusedDesktop(Session)) != NULL)
     {
         ASSERT(pdesk->pDeskInfo->spwnd == NULL || pdesk->pDeskInfo->spwnd->spwndChild == NULL);
+        UserDestroyObjectsForDesktop(gHandleTable, pdesk);
         co_IntDestroyDesktopWindow(&pdesk->pDeskInfo->spwnd);
         co_IntDestroyDesktopWindow(&pdesk->spwndMessage);
         ObDereferenceObject(pdesk);
@@ -367,8 +370,7 @@ IntReleaseDestroyedDesktopWindow(_Inout_ PWND *WindowLink)
     if (!UserObjectInDestroy(UserHMGetHandle(pwnd)))
         return FALSE;
     *WindowLink = NULL;
-    UserDereferenceObject(pwnd);
-    return TRUE;
+    return UserDereferenceObject(pwnd);
 }
 
 NTSTATUS
@@ -383,12 +385,13 @@ IntDesktopObjectDelete(
     TRACE("Deleting desktop object 0x%p\n", pdesk);
 
     UserEnterExclusive();
+    pdesk->dwDTFlags |= DF_DESTROYED;
     if (pdesk->pDeskInfo)
         WindowsGone = IntReleaseDestroyedDesktopWindow(&pdesk->pDeskInfo->spwnd);
     WindowsGone = IntReleaseDestroyedDesktopWindow(&pdesk->spwndMessage) && WindowsGone;
 
     /* Remove the desktop from the window station's list of associated desktops */
-    if (!(pdesk->dwDTFlags & DF_DYING))
+    if (!(pdesk->dwDTFlags & DF_DYING) && !IsListEmpty(&pdesk->ListEntry))
         RemoveEntryList(&pdesk->ListEntry);
     UserLeave();
 
@@ -398,7 +401,8 @@ IntDesktopObjectDelete(
     else
         ERR("Desktop %p is deleted with its windows; keeping its heap\n", pdesk);
 
-    ObDereferenceObject(pdesk->rpwinstaParent);
+    if (pdesk->rpwinstaParent)
+        ObDereferenceObject(pdesk->rpwinstaParent);
 
     return STATUS_SUCCESS;
 }
@@ -682,6 +686,42 @@ GetSystemVersionString(OUT PWSTR pwszzVersion,
  *    Status code.
  */
 
+static NTSTATUS
+IntSetUserObjectAttributes(
+    _Out_ POBJECT_ATTRIBUTES UserObjectAttributes,
+    _In_ PCUNICODE_STRING Name,
+    _In_ ULONG Attributes,
+    _In_opt_ HANDLE RootDirectory,
+    _In_opt_ PSECURITY_DESCRIPTOR SecurityDescriptor)
+{
+    PUNICODE_STRING UserName = (PUNICODE_STRING)((ULONG_PTR)UserObjectAttributes +
+                                                 ALIGN_UP(sizeof(OBJECT_ATTRIBUTES), sizeof(PVOID)));
+    PWCHAR UserBuffer = (PWCHAR)((ULONG_PTR)UserName + ALIGN_UP(sizeof(UNICODE_STRING), sizeof(PVOID)));
+    UNICODE_STRING LocalName = { Name->Length, Name->Length + sizeof(UNICODE_NULL), UserBuffer };
+    OBJECT_ATTRIBUTES LocalAttributes;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    ASSERT(Name->MaximumLength >= Name->Length + sizeof(UNICODE_NULL));
+    ASSERT(Name->Buffer[Name->Length / sizeof(WCHAR)] == UNICODE_NULL);
+
+    InitializeObjectAttributes(&LocalAttributes, UserName, Attributes, RootDirectory, SecurityDescriptor);
+    _SEH2_TRY
+    {
+        ProbeForWrite(UserObjectAttributes,
+                      (ULONG_PTR)UserBuffer + LocalName.MaximumLength - (ULONG_PTR)UserObjectAttributes,
+                      sizeof(PVOID));
+        RtlCopyMemory(UserBuffer, Name->Buffer, LocalName.MaximumLength);
+        *UserName = LocalName;
+        *UserObjectAttributes = LocalAttributes;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    return Status;
+}
+
 NTSTATUS
 FASTCALL
 IntResolveDesktop(
@@ -693,7 +733,9 @@ IntResolveDesktop(
 {
     NTSTATUS Status;
     HWINSTA hWinSta = NULL, hWinStaDup = NULL;
-    HDESK hDesktop = NULL, hDesktopDup = NULL;
+    HDESK hDesktop = NULL;
+    HWINSTA hInheritedWinSta = NULL;
+    HDESK hInheritedDesktop = NULL;
     PPROCESSINFO ppi;
     HANDLE hProcess = NULL;
     LUID ProcessLuid;
@@ -701,7 +743,7 @@ IntResolveDesktop(
     SIZE_T MemSize;
     PSECURITY_DESCRIPTOR ServiceSD;
     POBJECT_ATTRIBUTES ObjectAttributes = NULL;
-    PUNICODE_STRING ObjectName;
+    UNICODE_STRING ObjectName = { 0 };
     UNICODE_STRING WinStaName, DesktopName;
     const UNICODE_STRING WinSta0Name = RTL_CONSTANT_STRING(L"WinSta0");
     const UNICODE_STRING DefaultDesktopName = RTL_CONSTANT_STRING(L"Default");
@@ -710,6 +752,7 @@ IntResolveDesktop(
     BOOLEAN bUseDefaultWinSta = FALSE;
     BOOLEAN bInteractive = FALSE;
     BOOLEAN bAccessAllowed = FALSE;
+    BOOLEAN bCreateDesktop;
 
     ASSERT(UserIsEnteredExclusive());
 
@@ -876,9 +919,9 @@ IntResolveDesktop(
                                   NULL,
                                   ExWindowStationObjectType,
                                   NULL,
-                                  (PHANDLE)&hWinSta))
+                                  (PHANDLE)&hInheritedWinSta))
         {
-            TRACE("IntResolveDesktop: Inherited window station is: 0x%p\n", hWinSta);
+            TRACE("IntResolveDesktop: Inherited window station is: 0x%p\n", hInheritedWinSta);
         }
     }
 
@@ -897,9 +940,9 @@ IntResolveDesktop(
                                   NULL,
                                   ExDesktopObjectType,
                                   NULL,
-                                  (PHANDLE)&hDesktop))
+                                  (PHANDLE)&hInheritedDesktop))
         {
-            TRACE("IntResolveDesktop: Inherited desktop is: 0x%p\n", hDesktop);
+            TRACE("IntResolveDesktop: Inherited desktop is: 0x%p\n", hInheritedDesktop);
         }
     }
 
@@ -955,26 +998,26 @@ IntResolveDesktop(
         goto Quit;
     }
 
-    ObjectName = (PUNICODE_STRING)((ULONG_PTR)ObjectAttributes +
-                     ALIGN_UP(sizeof(OBJECT_ATTRIBUTES), sizeof(PVOID)));
-
-    RtlInitEmptyUnicodeString(ObjectName,
-                              (PWCHAR)((ULONG_PTR)ObjectName +
-                                  ALIGN_UP(sizeof(UNICODE_STRING), sizeof(PVOID))),
-                              StrSize);
-
+    RtlInitEmptyUnicodeString(&ObjectName, ExAllocatePoolWithTag(PagedPool, StrSize, TAG_STRING), StrSize);
+    if (ObjectName.Buffer == NULL)
+    {
+        Status = STATUS_NO_MEMORY;
+        goto Quit;
+    }
 
     /* If we got an inherited window station handle, duplicate and use it */
-    if (hWinSta)
+    if (hInheritedWinSta)
     {
         ASSERT(bUseDefaultWinSta);
+
+        hWinSta = hInheritedWinSta;
 
         /* Duplicate the handle if it belongs to another process than the current one */
         if (Process != PsGetCurrentProcess())
         {
             ASSERT(hProcess);
             Status = ZwDuplicateObject(hProcess,
-                                       hWinSta,
+                                       hInheritedWinSta,
                                        ZwCurrentProcess(),
                                        (PHANDLE)&hWinStaDup,
                                        0,
@@ -1035,8 +1078,8 @@ IntResolveDesktop(
     }
 
     /* Build a valid window station name */
-    Status = RtlStringCbPrintfW(ObjectName->Buffer,
-                                ObjectName->MaximumLength,
+    Status = RtlStringCbPrintfW(ObjectName.Buffer,
+                                ObjectName.MaximumLength,
                                 L"%wZ\\%wZ",
                                 UserGetWinStaDirName(Process),
                                 &WinStaName);
@@ -1045,18 +1088,18 @@ IntResolveDesktop(
         ERR("Impossible to build a valid window station name, Status 0x%08lx\n", Status);
         goto Quit;
     }
-    ObjectName->Length = (USHORT)(wcslen(ObjectName->Buffer) * sizeof(WCHAR));
+    ObjectName.Length = (USHORT)(wcslen(ObjectName.Buffer) * sizeof(WCHAR));
 
-    TRACE("Parsed initial window station: '%wZ'\n", ObjectName);
+    TRACE("Parsed initial window station: '%wZ'\n", &ObjectName);
 
     /* Try to open the window station */
-    InitializeObjectAttributes(ObjectAttributes,
-                               ObjectName,
-                               OBJ_CASE_INSENSITIVE,
-                               NULL,
-                               NULL);
-    if (bInherit)
-        ObjectAttributes->Attributes |= OBJ_INHERIT;
+    Status = IntSetUserObjectAttributes(ObjectAttributes,
+                                        &ObjectName,
+                                        OBJ_CASE_INSENSITIVE | (bInherit ? OBJ_INHERIT : 0),
+                                        NULL,
+                                        NULL);
+    if (!NT_SUCCESS(Status))
+        goto Quit;
 
     Status = ObOpenObjectByName(ObjectAttributes,
                                 ExWindowStationObjectType,
@@ -1068,9 +1111,9 @@ IntResolveDesktop(
     if (!NT_SUCCESS(Status))
     {
         if (bUseDefaultWinSta)
-            TRACE("Failed to open the window station '%wZ', Status 0x%08lx\n", ObjectName, Status);
+            TRACE("Failed to open the window station '%wZ', Status 0x%08lx\n", &ObjectName, Status);
         else
-            ERR("Failed to open the window station '%wZ', Status 0x%08lx\n", ObjectName, Status);
+            ERR("Failed to open the window station '%wZ', Status 0x%08lx\n", &ObjectName, Status);
     }
     else
     {
@@ -1152,8 +1195,8 @@ IntResolveDesktop(
         if (hWinSta == NULL && !bInteractive)
         {
             /* Build a valid window station name from the LUID */
-            Status = RtlStringCbPrintfW(ObjectName->Buffer,
-                                        ObjectName->MaximumLength,
+            Status = RtlStringCbPrintfW(ObjectName.Buffer,
+                                        ObjectName.MaximumLength,
                                         L"%wZ\\Service-0x%x-%x$",
                                         UserGetWinStaDirName(Process),
                                         ProcessLuid.HighPart,
@@ -1163,7 +1206,7 @@ IntResolveDesktop(
                 ERR("Impossible to build a valid window station name, Status 0x%08lx\n", Status);
                 goto Quit;
             }
-            ObjectName->Length = (USHORT)(wcslen(ObjectName->Buffer) * sizeof(WCHAR));
+            ObjectName.Length = (USHORT)(wcslen(ObjectName.Buffer) * sizeof(WCHAR));
 
             /*
              * Set up a security descriptor for the new service's window station.
@@ -1182,11 +1225,16 @@ IntResolveDesktop(
              * Create or open the non-interactive window station.
              * NOTE: The non-interactive window station handle is never inheritable.
              */
-            InitializeObjectAttributes(ObjectAttributes,
-                                       ObjectName,
-                                       OBJ_CASE_INSENSITIVE | OBJ_OPENIF,
-                                       NULL,
-                                       ServiceSD);
+            Status = IntSetUserObjectAttributes(ObjectAttributes,
+                                                &ObjectName,
+                                                OBJ_CASE_INSENSITIVE | OBJ_OPENIF,
+                                                NULL,
+                                                ServiceSD);
+            if (!NT_SUCCESS(Status))
+            {
+                IntFreeSecurityBuffer(ServiceSD);
+                goto Quit;
+            }
 
             Status = IntCreateWindowStation(&hWinSta,
                                             ObjectAttributes,
@@ -1199,13 +1247,13 @@ IntResolveDesktop(
             {
                 ASSERT(hWinSta == NULL);
                 ERR("Failed to create or open the non-interactive window station '%wZ', Status 0x%08lx\n",
-                    ObjectName, Status);
+                    &ObjectName, Status);
                 IntFreeSecurityBuffer(ServiceSD);
                 goto Quit;
             }
 
-            Status = RtlStringCbCopyNW(ObjectName->Buffer,
-                                       ObjectName->MaximumLength,
+            Status = RtlStringCbCopyNW(ObjectName.Buffer,
+                                       ObjectName.MaximumLength,
                                        DesktopName.Buffer,
                                        DesktopName.Length);
             if (!NT_SUCCESS(Status))
@@ -1214,20 +1262,26 @@ IntResolveDesktop(
                 IntFreeSecurityBuffer(ServiceSD);
                 goto Quit;
             }
-            ObjectName->Length = (USHORT)(wcslen(ObjectName->Buffer) * sizeof(WCHAR));
+            ObjectName.Length = (USHORT)(wcslen(ObjectName.Buffer) * sizeof(WCHAR));
 
             /*
              * NOTE: The non-interactive desktop handle is never inheritable.
              * The desktop carries the same security descriptor as its window
              * station: mandatory label ACEs do not propagate by inheritance.
              */
-            InitializeObjectAttributes(ObjectAttributes,
-                                       ObjectName,
-                                       OBJ_CASE_INSENSITIVE | OBJ_OPENIF,
-                                       hWinSta,
-                                       ServiceSD);
+            bCreateDesktop = RtlEqualUnicodeString(&DesktopName, &DefaultDesktopName, TRUE);
+            Status = IntSetUserObjectAttributes(ObjectAttributes,
+                                                &ObjectName,
+                                                OBJ_CASE_INSENSITIVE | (bCreateDesktop ? OBJ_OPENIF : 0),
+                                                hWinSta,
+                                                ServiceSD);
+            if (!NT_SUCCESS(Status))
+            {
+                IntFreeSecurityBuffer(ServiceSD);
+                goto Quit;
+            }
 
-            if (RtlEqualUnicodeString(&DesktopName, &DefaultDesktopName, TRUE))
+            if (bCreateDesktop)
             {
                 Status = IntCreateDesktop(&hDesktop,
                                           ObjectAttributes,
@@ -1239,7 +1293,6 @@ IntResolveDesktop(
             }
             else
             {
-                ObjectAttributes->Attributes &= ~OBJ_OPENIF;
                 Status = ObOpenObjectByName(ObjectAttributes,
                                             ExDesktopObjectType,
                                             UserMode,
@@ -1254,7 +1307,7 @@ IntResolveDesktop(
             {
                 ASSERT(hDesktop == NULL);
                 ERR("Failed to create or open the desktop '%wZ' on window station 0x%p, Status 0x%08lx\n",
-                    ObjectName, hWinSta, Status);
+                    &ObjectName, hWinSta, Status);
             }
 
             goto Quit;
@@ -1272,16 +1325,18 @@ IntResolveDesktop(
      * If we got an inherited desktop handle, duplicate and use it,
      * otherwise open a new desktop.
      */
-    if (hDesktop != NULL)
+    if (hInheritedDesktop != NULL)
     {
+        hDesktop = hInheritedDesktop;
+
         /* Duplicate the handle if it belongs to another process than the current one */
         if (Process != PsGetCurrentProcess())
         {
             ASSERT(hProcess);
             Status = ZwDuplicateObject(hProcess,
-                                       hDesktop,
+                                       hInheritedDesktop,
                                        ZwCurrentProcess(),
-                                       (PHANDLE)&hDesktopDup,
+                                       (PHANDLE)&hDesktop,
                                        0,
                                        0,
                                        DUPLICATE_SAME_ACCESS);
@@ -1291,17 +1346,13 @@ IntResolveDesktop(
                 /* We will use a default desktop */
                 hDesktop = NULL;
             }
-            else
-            {
-                hDesktop = hDesktopDup;
-            }
         }
     }
 
     if ((hWinSta != NULL) && (hDesktop == NULL))
     {
-        Status = RtlStringCbCopyNW(ObjectName->Buffer,
-                                   ObjectName->MaximumLength,
+        Status = RtlStringCbCopyNW(ObjectName.Buffer,
+                                   ObjectName.MaximumLength,
                                    DesktopName.Buffer,
                                    DesktopName.Length);
         if (!NT_SUCCESS(Status))
@@ -1309,30 +1360,33 @@ IntResolveDesktop(
             ERR("Impossible to build a valid desktop name, Status 0x%08lx\n", Status);
             goto Quit;
         }
-        ObjectName->Length = (USHORT)(wcslen(ObjectName->Buffer) * sizeof(WCHAR));
+        ObjectName.Length = (USHORT)(wcslen(ObjectName.Buffer) * sizeof(WCHAR));
 
-        TRACE("Parsed initial desktop: '%wZ'\n", ObjectName);
+        TRACE("Parsed initial desktop: '%wZ'\n", &ObjectName);
 
         /* Open the desktop object */
-        InitializeObjectAttributes(ObjectAttributes,
-                                   ObjectName,
-                                   OBJ_CASE_INSENSITIVE,
-                                   hWinSta,
-                                   NULL);
-        if (bInherit)
-            ObjectAttributes->Attributes |= OBJ_INHERIT;
+        Status = IntSetUserObjectAttributes(ObjectAttributes,
+                                            &ObjectName,
+                                            OBJ_CASE_INSENSITIVE | (bInherit ? OBJ_INHERIT : 0),
+                                            hWinSta,
+                                            NULL);
+        if (!NT_SUCCESS(Status))
+            goto Quit;
 
         /* Startup connects with the rights allowed by the desktop's DACL. */
         Status = ObOpenObjectByName(ObjectAttributes, ExDesktopObjectType, UserMode, NULL, MAXIMUM_ALLOWED, NULL, (PHANDLE)&hDesktop);
         if (!NT_SUCCESS(Status))
         {
             ERR("Failed to open the desktop '%wZ' on window station 0x%p, Status 0x%08lx\n",
-                ObjectName, hWinSta, Status);
+                &ObjectName, hWinSta, Status);
             goto Quit;
         }
     }
 
 Quit:
+    if (ObjectName.Buffer)
+        ExFreePoolWithTag(ObjectName.Buffer, TAG_STRING);
+
     /* Release the object attributes */
     if (ObjectAttributes)
     {
@@ -1357,15 +1411,17 @@ Quit:
     {
         ERR("IntResolveDesktop(%wZ) failed, Status 0x%08lx\n", DesktopPath, Status);
 
-        if (hDesktopDup)
-            ObCloseHandle(hDesktopDup, UserMode);
-        if (hWinStaDup)
-            ObCloseHandle(hWinStaDup, UserMode);
-
-        if (hDesktop)
+        if (Process != PsGetCurrentProcess())
+        {
+            hInheritedWinSta = NULL;
+            hInheritedDesktop = NULL;
+        }
+        if (hDesktop && hDesktop != hInheritedDesktop)
             ObCloseHandle(hDesktop, UserMode);
-        if (hWinSta)
+        if (hWinSta && hWinSta != hInheritedWinSta)
             ObCloseHandle(hWinSta, UserMode);
+        if (hTempWinSta && hTempWinSta != hWinSta)
+            ObCloseHandle(hTempWinSta, UserMode);
 
         SetLastNtError(Status);
         return Status;
@@ -2175,6 +2231,31 @@ BOOL IntDeRegisterShellHookWindow(HWND hWnd)
         }
     }
 
+    return FALSE;
+}
+
+static BOOL
+IntThreadOwnsHooks(_In_ PTHREADINFO pti)
+{
+    PLIST_ENTRY Chain, Entry;
+    PHOOK Hook;
+    INT i;
+
+    if (pti->fsHooks)
+        return TRUE;
+    if (!pti->rpdesk)
+        return FALSE;
+
+    for (i = 0; i < NB_HOOKS; i++)
+    {
+        Chain = &pti->rpdesk->pDeskInfo->aphkStart[i];
+        for (Entry = Chain->Flink; Entry != Chain; Entry = Entry->Flink)
+        {
+            Hook = CONTAINING_RECORD(Entry, HOOK, Chain);
+            if (Hook->head.pti == pti && !UserObjectInDestroy(UserHMGetHandle(Hook)))
+                return TRUE;
+        }
+    }
     return FALSE;
 }
 
@@ -3105,7 +3186,6 @@ UserInitializeDesktop(PDESKTOP pdesk, PUNICODE_STRING DesktopName, PWINSTATION_O
     /* Link the desktop with the parent window station */
     ObReferenceObject(pwinsta);
     pdesk->rpwinstaParent = pwinsta;
-    InsertHeadList(&pwinsta->DesktopListHead, &pdesk->ListEntry);
 
     /* Create the desktop heap */
     pdesk->hsectionDesktop = NULL;
@@ -3143,6 +3223,7 @@ UserInitializeDesktop(PDESKTOP pdesk, PUNICODE_STRING DesktopName, PWINSTATION_O
     InitializeListHead(&pdesk->ShellHookWindows);
     InitializeListHead(&pdesk->PtiList);
 
+    InsertHeadList(&pwinsta->DesktopListHead, &pdesk->ListEntry);
     return STATUS_SUCCESS;
 }
 
@@ -3297,6 +3378,7 @@ IntCreateDesktop(
     /* Assign the desktop window to the desktop */
     pdesk->DesktopWindow = UserHMGetHandle(pWnd);
     pdesk->pDeskInfo->spwnd = pWnd;
+    ObDereferenceObject(pdesk);
     ASSERT(pWnd->head.pti != NULL);
     IntSetStyle(pWnd, WS_VISIBLE, 0);
 
@@ -3330,6 +3412,7 @@ IntCreateDesktop(
 
     /* Assign the message window to the desktop */
     pdesk->spwndMessage = pWnd;
+    ObDereferenceObject(pdesk);
 
     /* Now...
        if !(WinStaObject->Flags & WSF_NOIO) is (not set) for desktop input output mode (see wiki)
@@ -4153,6 +4236,14 @@ IntSetThreadDesktop(IN HDESK hDesktop,
         if (!NT_SUCCESS(Status))
         {
             ERR("Validation of desktop handle 0x%p failed\n", hDesktop);
+            return FALSE;
+        }
+
+        if (IntThreadOwnsHooks(pti))
+        {
+            ObDereferenceObject(pdesk);
+            WARN("Attempted to change thread desktop although the thread has hooks!\n");
+            EngSetLastError(ERROR_BUSY);
             return FALSE;
         }
 

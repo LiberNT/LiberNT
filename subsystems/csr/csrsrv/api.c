@@ -57,6 +57,7 @@ CsrpRegisterClientThread(PCLIENT_ID ClientId, BOOLEAN Connecting)
     {
         Status = CsrCreateThread(Process, ThreadHandle, ClientId, FALSE);
         if (!NT_SUCCESS(Status)) NtClose(ThreadHandle);
+        if (Status == STATUS_OBJECT_NAME_COLLISION) Status = STATUS_SUCCESS;
     }
 
     CsrUnlockProcess(Process);
@@ -244,17 +245,15 @@ CsrCallServerFromServer(IN PCSR_API_MESSAGE ReceiveMsg,
         ApiId = CSR_API_NUMBER_TO_API_ID(ReceiveMsg->ApiNumber) - ServerDll->ApiBase;
 
         /* Make sure that the ID is within limits, and the entry exists */
-        if ((ApiId >= ServerDll->HighestApiSupported) ||
+        if ((ApiId >= ServerDll->HighestApiSupported - ServerDll->ApiBase) ||
             ((ServerDll->ValidTable) && !(ServerDll->ValidTable[ApiId])))
         {
             /* We are beyond the Maximum API ID, or it doesn't exist */
 #ifdef CSR_DBG
             DPRINT1("API: %d\n", ApiId);
-            DPRINT1("CSRSS: %lx (%s) is invalid ApiTableIndex for %Z or is an "
+            DPRINT1("CSRSS: %lx is invalid ApiTableIndex for %Z or is an "
                     "invalid API to call from the server.\n",
                     ApiId,
-                    ((ServerDll->NameTable) && (ServerDll->NameTable[ApiId])) ?
-                    ServerDll->NameTable[ApiId] : "*** UNKNOWN ***",
                     &ServerDll->Name);
             if (NtCurrentPeb()->BeingDebugged) DbgBreakPoint();
 #endif
@@ -846,7 +845,8 @@ CsrApiRequestThread(IN PVOID Parameter)
                 ReplyPort = CsrApiPort;
                 ReplyMsg->Status = Status;
             }
-            else if (MessageType == LPC_DATAGRAM)
+            else if (MessageType == LPC_DATAGRAM &&
+                     ReceiveMsg.Header.ClientId.UniqueProcess == Teb->ClientId.UniqueProcess)
             {
                 /* This is an API call, get the Server ID */
                 ServerId = CSR_API_NUMBER_TO_SERVER_ID(ReceiveMsg.ApiNumber);
@@ -871,7 +871,7 @@ CsrApiRequestThread(IN PVOID Parameter)
                 ApiId = CSR_API_NUMBER_TO_API_ID(ReceiveMsg.ApiNumber) - ServerDll->ApiBase;
 
                 /* Make sure that the ID is within limits, and the entry exists */
-                if (ApiId >= ServerDll->HighestApiSupported)
+                if (ApiId >= ServerDll->HighestApiSupported - ServerDll->ApiBase)
                 {
                     /* We are beyond the Maximum API ID, or it doesn't exist */
 #ifdef CSR_DBG
@@ -897,6 +897,7 @@ CsrApiRequestThread(IN PVOID Parameter)
 
                 /* Assume success */
                 ReceiveMsg.Status = STATUS_SUCCESS;
+                ReceiveMsg.CsrCaptureData = NULL;
 
                 /* Validation complete, start SEH */
                 _SEH2_TRY
@@ -1081,7 +1082,7 @@ CsrApiRequestThread(IN PVOID Parameter)
         ApiId = CSR_API_NUMBER_TO_API_ID(ReceiveMsg.ApiNumber) - ServerDll->ApiBase;
 
         /* Make sure that the ID is within limits, and the entry exists */
-        if (ApiId >= ServerDll->HighestApiSupported)
+        if (ApiId >= ServerDll->HighestApiSupported - ServerDll->ApiBase)
         {
 #ifdef CSR_DBG
             /* We are beyond the Maximum API ID, or it doesn't exist */

@@ -4358,10 +4358,26 @@ NTSTATUS WINAPI wow64_NtUserMessageCall( UINT *args )
             if (status && result_info) *(LONG *)result_info = result;
             return status;
         }
+
+    case NtUserScrollBarWndProc:
+    case NtUserPopupMenuWndProc:
+    case NtUserDesktopWindowProc:
+    case NtUserCallWindowProc:
+    case NtUserCallWindowProc + 1:
+        {
+            LRESULT result = 0;
+            NTSTATUS status;
+
+            status = message_call_32to64( hwnd, msg, wparam, lparam, result_info ? &result : NULL, type, ansi );
+            if (result_info) *(LONG *)result_info = result;
+            return status;
+        }
 #endif
 
     case NtUserGetDispatchParams:
+#ifndef __LIBERNT__
     case NtUserCallWindowProc:
+#endif
         {
             struct win_proc_params32 *params32 = result_info;
             struct win_proc_params params;

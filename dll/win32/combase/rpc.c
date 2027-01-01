@@ -118,6 +118,9 @@ struct dispatch_params
     IRpcChannelBuffer *chan; /* server channel buffer, if applicable */
     IID                iid; /* ID of interface being called */
     IUnknown          *iface; /* interface being called */
+#ifdef __LIBERNT__
+    IPID               ipid; /* ID of the stub when the RPC runtime is bypassed */
+#endif
     HANDLE             handle; /* handle that will become signaled when call finishes */
     BOOL               bypass_rpcrt; /* bypass RPC runtime? */
     RPC_STATUS         status; /* status (out) */
@@ -1626,6 +1629,7 @@ static HRESULT WINAPI ClientRpcChannelBuffer_GetBuffer(LPRPCCHANNELBUFFER iface,
             message_state->target_tid = apt->tid;
 #ifdef __LIBERNT__
             message_state->target_oxid = apartment_getoxid(apt);
+            message_state->params.ipid = ipid;
 #endif
             /* we assume later on that this being non-NULL is the indicator that
              * means call directly instead of going through RPC runtime */
@@ -2483,11 +2487,24 @@ void rpc_execute_call(struct dispatch_params *params)
     GUID old_causality_id;
     struct tlsdata *tlsdata;
     struct apartment *apt;
+#ifdef __LIBERNT__
+    struct stub_manager *manager = NULL;
+    struct apartment *stub_apt = NULL;
+#endif
 
     if (FAILED(com_get_tlsdata(&tlsdata)))
         return;
 
     apt = com_get_current_apt();
+
+#ifdef __LIBERNT__
+    if (params->bypass_rpcrt && ipid_to_stub_manager(&params->ipid, &stub_apt, &manager) != S_OK)
+    {
+        manager = NULL;
+        params->hr = RPC_E_DISCONNECTED;
+        goto exit;
+    }
+#endif
 
     /* handle ORPCTHIS and server extensions */
 
@@ -2604,6 +2621,13 @@ exit_reset_state:
 
 exit:
     free(message_state);
+#ifdef __LIBERNT__
+    if (manager)
+    {
+        stub_manager_int_release(manager);
+        apartment_release(stub_apt);
+    }
+#endif
     if (params->handle) SetEvent(params->handle);
 }
 
