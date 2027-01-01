@@ -31,11 +31,9 @@ LIST_ENTRY IopDeviceActionRequestList = { &IopDeviceActionRequestList, &IopDevic
 static int Loads, Enumerations, LoadsAtEnumeration = -1, Unanswered, LateCalls, AgainCalls, OtherCalls;
 static ULONG AgainCounts[4];
 static BOOLEAN Overlap, HasTcb;
-static KPROCESSOR_MODE PreviousMode = KernelMode;
 
 const LUID SeTcbPrivilege = { SE_TCB_PRIVILEGE, 0 };
 
-KPROCESSOR_MODE NTAPI KeGetPreviousMode(VOID) { return PreviousMode; }
 BOOLEAN NTAPI SeSinglePrivilegeCheck(LUID Privilege, KPROCESSOR_MODE Mode) { return HasTcb; }
 
 NTSTATUS ZwOpenKey(PHANDLE KeyHandle, ACCESS_MASK DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes)
@@ -241,14 +239,14 @@ int main(void)
 
     if (NtSerializeBoot)
     {
-        PreviousMode = UserMode;
+        KeGetCurrentThread()->PreviousMode = UserMode;
         HOST_CHECK(NtSerializeBoot() == STATUS_PRIVILEGE_NOT_HELD);
         HOST_CHECK(Enumerations == 0 && Unanswered == 0);
         HasTcb = TRUE;
         HOST_CHECK(NtSerializeBoot() == STATUS_SUCCESS);
         HOST_CHECK_MSG(Enumerations != 0 && IopSystemDriversInitialized, "the wait ends before the devices have started");
         HOST_CHECK(NtSerializeBoot() == STATUS_SUCCESS && Unanswered == 0);
-        PreviousMode = KernelMode;
+        KeGetCurrentThread()->PreviousMode = KernelMode;
     }
     HostRunWorkItems();
     HOST_CHECK_MSG(LoadsAtEnumeration == 1, "the devices start before the system start drivers are loaded, or never");

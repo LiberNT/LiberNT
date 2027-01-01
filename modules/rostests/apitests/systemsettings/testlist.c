@@ -6,6 +6,7 @@ extern void func_DefaultAppPage(void);
 extern void func_DefaultFileChoice(void);
 extern void func_BackgroundGallery(void);
 extern void func_BootloaderPage(void);
+extern void func_ChoiceWheel(void);
 extern void func_ContentScrollBar(void);
 extern void func_InputPrompt(void);
 extern void func_InstalledApps(void);
@@ -52,6 +53,7 @@ const struct test winetest_testlist[] =
     { "DefaultFileChoice", func_DefaultFileChoice },
     { "BackgroundGallery", func_BackgroundGallery },
     { "BootloaderPage", func_BootloaderPage },
+    { "ChoiceWheel", func_ChoiceWheel },
     { "ContentScrollBar", func_ContentScrollBar },
     { "InputPrompt", func_InputPrompt },
     { "InstalledApps", func_InstalledApps },

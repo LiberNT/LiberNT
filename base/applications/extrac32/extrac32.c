@@ -100,7 +100,14 @@ static UINT WINAPI ExtCabCallback(PVOID Context, UINT Notification, UINT_PTR Par
 static void extract(LPCWSTR cabfile, LPWSTR destdir)
 {
     if (!SetupIterateCabinetW(cabfile, 0, ExtCabCallback, destdir))
+#ifdef __LIBERNT__
+    {
         WINE_ERR("Could not extract cab file %s\n", wine_dbgstr_w(cabfile));
+        ExitProcess(1);
+    }
+#else
+        WINE_ERR("Could not extract cab file %s\n", wine_dbgstr_w(cabfile));
+#endif
 }
 
 static void copy_file(LPCWSTR source, LPCWSTR destination)

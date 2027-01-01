@@ -2858,7 +2858,9 @@ NtGdiGetPath(
 
     _SEH2_TRY
     {
-        ProbeForWrite(Points, nSize * sizeof(*Points), sizeof(ULONG));
+        if ((SIZE_T)nSize > MAXULONG_PTR / sizeof(*Points))
+            ExRaiseStatus(STATUS_INVALID_PARAMETER);
+        ProbeForWrite(Points, (SIZE_T)nSize * sizeof(*Points), sizeof(ULONG));
         ProbeForWrite(Types, nSize, 1);
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)

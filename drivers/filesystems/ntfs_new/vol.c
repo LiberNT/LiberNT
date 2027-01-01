@@ -308,6 +308,7 @@ NtfsGetAttributeInfo(PNtfsVolume DiskVolume,
                                    | FILE_NAMED_STREAMS
                                    | FILE_SUPPORTS_SPARSE_FILES
                                    | FILE_SUPPORTS_REPARSE_POINTS
+                                   | FILE_SUPPORTS_HARD_LINKS
                                    | FILE_SUPPORTS_EXTENDED_ATTRIBUTES
                                    | FILE_SUPPORTS_POSIX_UNLINK_RENAME
                                    | FILE_SUPPORTS_OPEN_BY_FILE_ID
@@ -633,6 +634,9 @@ NtfsMountVolume(IN PDEVICE_OBJECT TargetDeviceObject,
         ExInitializeFastMutex(&VolCB->StreamBucketMutex[Index]);
     ExInitializeFastMutex(&VolCB->MissingNameMutex);
     ExInitializeFastMutex(&VolCB->OpenLinkMutex);
+    InitializeListHead(&VolCB->IdOpens);
+    for (Index = 0; Index < RTL_NUMBER_OF(VolCB->OpenParents); Index++)
+        InitializeListHead(&VolCB->OpenParents[Index].Active);
     InitializeListHead(&VolCB->MissingNameList);
     for (Index = 0; Index < NTFS_MISSING_NAME_BUCKETS; Index++)
     {

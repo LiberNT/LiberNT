@@ -342,7 +342,7 @@ co_UserProcessHotKeys(WORD wVk, BOOL bIsDown, BOOL bIsRepeat, UINT fModifiers)
         {
             TRACE("UPTM Hot key Id %d Key %u\n", pHotKey->id, wVk );
             UserPostThreadMessage(pHotKey->pti, WM_HOTKEY, pHotKey->id, MAKELONG(fModifiers, wVk));
-            gppiLastInput = pHotKey->pti->ppi;
+            IntSetLastInputProcess(pHotKey->pti->ppi);
             return TRUE; /* Don't send any message */
         }
         else
@@ -380,7 +380,7 @@ co_UserProcessHotKeys(WORD wVk, BOOL bIsDown, BOOL bIsRepeat, UINT fModifiers)
                     TRACE("UPM Hot key Id %d Key %u\n", pHotKey->id, wVk );
                     UserPostMessage(UserHMGetHandle(pWnd), WM_HOTKEY, pHotKey->id, MAKELONG(fModifiers, wVk));
                 }
-                gppiLastInput = pWnd->head.pti->ppi;
+                IntSetLastInputProcess(pWnd->head.pti->ppi);
                 return TRUE; /* Don't send any message */
             }
         }

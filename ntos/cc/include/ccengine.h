@@ -27,6 +27,7 @@ typedef struct _CC_BACKING_OPS
     NTSTATUS (*Prefetch)(_In_ PVOID Context, _In_ ULONG64 Offset, _In_ ULONG Length);
     NTSTATUS (*MakeViewResident)(_In_ PVOID Context, _In_ PVOID Base, _In_ ULONG Length);
     VOID (*PrefaultView)(_In_ PVOID Context, _In_ PVOID Base, _In_ ULONG Length, _In_ BOOLEAN ForWrite);
+    NTSTATUS (*ZeroAbsent)(_In_ PVOID Context, _In_ ULONG64 Offset, _In_ ULONG Length);
 } CC_BACKING_OPS, *PCC_BACKING_OPS;
 
 struct _CC_MAP;
@@ -225,6 +226,7 @@ typedef NTSTATUS (*CC_MOVE_ROUTINE)(_In_opt_ PVOID MoveContext, _In_ PVOID Cache
 
 NTSTATUS CcCopyRange(_Inout_ PCC_MAP Map, _In_ ULONG64 FileOffset, _In_ ULONG64 Length, _In_ BOOLEAN ForWrite,
                      _In_ CC_MOVE_ROUTINE Move, _In_opt_ PVOID MoveContext, _Out_opt_ PULONG64 BytesMoved);
+NTSTATUS CcZeroRange(_Inout_ PCC_MAP Map, _In_ ULONG64 FileOffset, _In_ ULONG64 Length);
 NTSTATUS CcPrefetchRange(_Inout_ PCC_MAP Map, _In_ ULONG64 FileOffset, _In_ ULONG64 Length);
 
 NTSTATUS CcDirtyMark(_Inout_ PCC_MAP Map, _In_ ULONG64 FileOffset, _In_ ULONG Length);

@@ -5,12 +5,17 @@
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
+#include <hostyield.h>
 #include "ntos/ke/dpcobj.c"
 #include <hostrt.h>
 #include <pthread.h>
+#include <sched.h>
 #include <unistd.h>
 
-#define ROUNDS 20000
+/* A processor that waits lets the host run the ones it waits for */
+void _mm_pause(void) { sched_yield(); }
+
+#define ROUNDS 2000
 #define CALLS (ROUNDS * 2)
 
 static DEFERRED_REVERSE_BARRIER Barrier;

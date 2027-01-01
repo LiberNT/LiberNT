@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A software device created under the root is configured from the driver database, a root device is not
+ * PURPOSE:     Which devices are configured from the driver database, and when they are looked up again
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -10,7 +10,7 @@
 
 PDEVICE_NODE IopRootDeviceNode;
 static DRIVER_OBJECT SoftwareDeviceDriver, RootDriver, BusDriver;
-static int Opened;
+static int Opened, DatabaseOpens;
 static PCWSTR InstalledService, ClassGuid;
 static ULONG Flags, Writes, Opens, Closes;
 static NTSTATUS ParametersStatus, NameStatus, FlagsStatus, SetStatus;
@@ -18,6 +18,12 @@ static int Instance, Parameters;
 
 NTSTATUS NTAPI IopOpenRegistryKeyEx(PHANDLE Handle, HANDLE Parent, PUNICODE_STRING Name, ACCESS_MASK Access)
 {
+    if (!Parent)
+    {
+        HOST_CHECK(!_wcsicmp(Name->Buffer, L"\\Registry\\Machine\\System\\DriverDatabase"));
+        ++DatabaseOpens;
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    }
     HOST_CHECK(Parent == &Instance);
     HOST_CHECK(!_wcsicmp(Name->Buffer, L"Device Parameters"));
     HOST_CHECK(Access & KEY_QUERY_VALUE);
@@ -105,7 +111,7 @@ NTSTATUS NTAPI IopCreateDeviceKeyPath(_In_ PCUNICODE_STRING RegistryPath, _In_ U
     return STATUS_OBJECT_NAME_NOT_FOUND;
 }
 
-static int Configure(PDEVICE_NODE Parent, PDRIVER_OBJECT PdoDriver)
+static int Configure(PDEVICE_NODE Parent, PDRIVER_OBJECT PdoDriver, BOOLEAN IdsChanged)
 {
     static DEVICE_NODE Node;
     static DEVICE_OBJECT Pdo;
@@ -115,8 +121,8 @@ static int Configure(PDEVICE_NODE Parent, PDRIVER_OBJECT PdoDriver)
     Node.Parent = Parent;
     Node.PhysicalDeviceObject = &Pdo;
     RtlInitUnicodeString(&Node.InstancePath, L"SWD\\RemoteDisplayEnum\\RdpVdd_RemoteDisplay&SessionId_0001");
-    Opened = 0;
-    HOST_CHECK(!IopConfigureDeviceFromDriverDatabase(&Node));
+    Opened = DatabaseOpens = 0;
+    HOST_CHECK(!IopConfigureDeviceFromDriverDatabase(&Node, IdsChanged, FALSE));
     return Opened;
 }
 
@@ -124,7 +130,7 @@ static void CheckInstalled(PDEVICE_NODE Bus, ULONG Before, ULONG Expected, ULONG
 {
     Flags = Before;
     Opens = Closes = Writes = 0;
-    HOST_CHECK(Configure(Bus, &BusDriver) == 1);
+    HOST_CHECK(Configure(Bus, &BusDriver, FALSE) == 1);
     HOST_CHECK(Opens == Closes);
     HOST_CHECK_MSG(Flags == Expected, "instance flags %lx, expected %lx", (unsigned long)Flags, (unsigned long)Expected);
     HOST_CHECK_MSG(Writes == Changes, "wrote the flags %lu times, expected %lu", (unsigned long)Writes, (unsigned long)Changes);
@@ -167,17 +173,33 @@ static void CheckSerialUpdate(PDEVICE_NODE Bus)
     CheckInstalled(Bus, 0, 0, 0);
 }
 
+static void CheckChangedIds(PDEVICE_NODE Root, PDEVICE_NODE Bus)
+{
+    InstalledService = L"mouhid";
+    Flags = Writes = 0;
+    HOST_CHECK(Configure(Bus, &BusDriver, FALSE) == 1);
+    HOST_CHECK_MSG(DatabaseOpens == 0, "a device with a driver is looked up again although its IDs are the same");
+    HOST_CHECK(Configure(Bus, &BusDriver, TRUE) == 1);
+    HOST_CHECK_MSG(DatabaseOpens == 1, "a device with a driver is not looked up again after its IDs changed");
+    HOST_CHECK(Configure(Root, &SoftwareDeviceDriver, TRUE) == 1);
+    HOST_CHECK_MSG(DatabaseOpens == 1, "a software device with a driver is not looked up again after its IDs changed");
+    HOST_CHECK_MSG(Configure(Root, &RootDriver, TRUE) == 0,
+                   "a device user mode created under the root is looked up in the driver database");
+    HOST_CHECK_MSG(Writes == 0, "the device was changed without a driver database");
+}
+
 int main(void)
 {
     static DEVICE_NODE Root, Bus;
     IopRootDeviceNode = &Root;
     Bus.Parent = &Root;
 
-    HOST_CHECK_MSG(Configure(&Root, &SoftwareDeviceDriver) == 1,
+    HOST_CHECK_MSG(Configure(&Root, &SoftwareDeviceDriver, FALSE) == 1,
                    "a software device created under the root is not looked up in the driver database");
-    HOST_CHECK_MSG(Configure(&Root, &RootDriver) == 0,
+    HOST_CHECK_MSG(Configure(&Root, &RootDriver, FALSE) == 0,
                    "a device user mode created under the root is looked up in the driver database");
-    HOST_CHECK_MSG(Configure(&Bus, &BusDriver) == 1, "a device a bus reported is not looked up in the driver database");
+    HOST_CHECK_MSG(Configure(&Bus, &BusDriver, FALSE) == 1, "a device a bus reported is not looked up in the driver database");
     CheckSerialUpdate(&Bus);
+    CheckChangedIds(&Root, &Bus);
     return HOST_CHECK_DONE();
 }

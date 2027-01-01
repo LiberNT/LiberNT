@@ -42,6 +42,36 @@ typedef struct tagBITMAPNODE
 
 #define PTR_FROM_OFFSET(head, offset)  (PVOID)((PBYTE)(head) + (SIZE_T)(offset))
 
+static BOOL
+Imm32IsRangeInView(
+    _In_ ULONG_PTR dwOffset,
+    _In_ SIZE_T cbData)
+{
+    return dwOffset >= sizeof(IMEMENUINFO) &&
+           dwOffset <= IMEMENUINFO_BUFFER_SIZE &&
+           cbData <= IMEMENUINFO_BUFFER_SIZE - dwOffset;
+}
+
+/* The other process can write to the section at any time, so only a private copy of it is checked and used */
+static PIMEMENUINFO
+Imm32CopyImeMenuView(
+    _In_ const IMEMENUINFO *pView)
+{
+    PIMEMENUINFO pCopy = ImmLocalAlloc(0, IMEMENUINFO_BUFFER_SIZE);
+
+    if (!pCopy)
+        return NULL;
+
+    RtlCopyMemory(pCopy, pView, IMEMENUINFO_BUFFER_SIZE);
+    if (pCopy->dwVersion != 1 || pCopy->dwBufferSize != IMEMENUINFO_BUFFER_SIZE)
+    {
+        ERR("Invalid view: version %lu, size %lu\n", pCopy->dwVersion, pCopy->dwBufferSize);
+        ImmLocalFree(pCopy);
+        return NULL;
+    }
+    return pCopy;
+}
+
 /* Convert ANSI IME menu to Wide */
 static BOOL
 Imm32ImeMenuAnsiToWide(
@@ -316,17 +346,14 @@ Imm32SerializeImeMenu(HIMC hIMC, PIMEMENUINFO pView)
     PBITMAPNODE pNode;
     BOOL ret = FALSE;
 
-    if (pView->dwVersion != 1)
-    {
-        ERR("dwVersion mismatch: 0x%08lX\n", pView->dwVersion);
-        return FALSE;
-    }
+    pView->dwBitmapListOffset = 0;
+    pView->dwEndOffset = 0;
 
     if (pView->dwParentOffset)
     {
         // Convert relative to absolute
         pParent = (PIMEMENUITEMINFOW)((PBYTE)pView + pView->dwParentOffset);
-        if ((PBYTE)pParent < (PBYTE)pView || (PBYTE)pParent >= (PBYTE)pView + pView->dwBufferSize)
+        if (!Imm32IsRangeInView(pView->dwParentOffset, sizeof(IMEMENUITEMINFOW)))
         {
             ERR("Invalid dwParentOffset\n");
             return FALSE;
@@ -342,7 +369,8 @@ Imm32SerializeImeMenu(HIMC hIMC, PIMEMENUINFO pView)
     {
         // Convert relative to absolute
         pItems = (PIMEMENUITEMINFOW)((PBYTE)pView + pView->dwItemsOffset);
-        if ((PBYTE)pItems < (PBYTE)pView || (PBYTE)pItems >= (PBYTE)pView + pView->dwBufferSize)
+        if (pView->dwCount > IMEMENUINFO_BUFFER_SIZE / sizeof(IMEMENUITEMINFOW) ||
+            !Imm32IsRangeInView(pView->dwItemsOffset, pView->dwCount * sizeof(IMEMENUITEMINFOW)))
         {
             ERR("Invalid dwItemsOffset\n");
             return FALSE;
@@ -352,6 +380,7 @@ Imm32SerializeImeMenu(HIMC hIMC, PIMEMENUINFO pView)
     else
     {
         pItems = NULL;
+        pView->dwCount = 0;
     }
 
     // Allocate items buffer
@@ -373,6 +402,8 @@ Imm32SerializeImeMenu(HIMC hIMC, PIMEMENUINFO pView)
 
     dwCount = ImmGetImeMenuItemsW(hIMC, pView->dwFlags, pView->dwType, pParent,
                                   pTempBuf, dwTempBufSize);
+    if (pTempBuf)
+        dwCount = min(dwCount, dwTempBufSize / sizeof(IMEMENUITEMINFOW));
     pView->dwCount = dwCount;
 
     if (dwCount == 0) // No items?
@@ -502,6 +533,87 @@ ConvertBack:
     return ret;
 }
 
+static BOOL
+Imm32IsBitmapInView(
+    _In_ const IMEMENUINFO *pView,
+    _In_ const BITMAPNODE *pNode)
+{
+    const BITMAPINFOHEADER *pBmih = &pNode->bmih;
+    ULONGLONG cbLine, cbBits;
+    SIZE_T cbColors;
+
+    if (pBmih->biSize != sizeof(*pBmih) || pBmih->biPlanes != 1 || pBmih->biWidth <= 0 || pBmih->biHeight == 0 ||
+        pBmih->biHeight == MINLONG || pBmih->biBitCount == 0 || pBmih->biBitCount > 32 || pBmih->biClrUsed > 256 ||
+        (pBmih->biCompression != BI_RGB && pBmih->biCompression != BI_BITFIELDS))
+    {
+        return FALSE;
+    }
+
+    cbColors = (pBmih->biBitCount <= 8 ? (1 << pBmih->biBitCount) : max(3, pBmih->biClrUsed)) * sizeof(RGBQUAD);
+    if (!Imm32IsRangeInView((PBYTE)pNode - (PBYTE)pView, sizeof(BITMAPNODE) + cbColors))
+        return FALSE;
+
+    cbLine = (((ULONGLONG)pBmih->biWidth * pBmih->biBitCount + 31) / 32) * sizeof(DWORD);
+    if (cbLine > IMEMENUINFO_BUFFER_SIZE)
+        return FALSE;
+    cbBits = cbLine * labs(pBmih->biHeight);
+    return cbBits <= IMEMENUINFO_BUFFER_SIZE && Imm32IsRangeInView(pNode->dibBitsPtr, (SIZE_T)cbBits);
+}
+
+static BOOL
+Imm32ConvertBitmapList(
+    _Inout_ PIMEMENUINFO pView)
+{
+    ULONG_PTR dwOffset = pView->dwBitmapListOffset;
+    PULONG_PTR pdwLink = &pView->dwBitmapListOffset;
+    PBITMAPNODE pNode;
+    DWORD cNodes;
+
+    for (cNodes = 0; dwOffset; cNodes++)
+    {
+        if (cNodes >= IMEMENUINFO_BUFFER_SIZE / sizeof(BITMAPNODE) ||
+            (dwOffset % sizeof(DWORD)) != 0 ||
+            !Imm32IsRangeInView(dwOffset, sizeof(BITMAPNODE)))
+        {
+            ERR("Invalid bitmap node\n");
+            return FALSE;
+        }
+
+        pNode = (PBITMAPNODE)((PBYTE)pView + dwOffset);
+        *pdwLink = (ULONG_PTR)pNode;
+        pdwLink = &pNode->dwNext;
+        dwOffset = pNode->dwNext;
+
+        pNode->hbmpCached = NULL;
+        if (pNode->dibBitsPtr)
+        {
+            if (!Imm32IsBitmapInView(pView, pNode))
+            {
+                ERR("Invalid bitmap\n");
+                return FALSE;
+            }
+            pNode->dibBitsPtr += (ULONG_PTR)pView;
+        }
+    }
+
+    return TRUE;
+}
+
+static BOOL
+Imm32IsNodeInList(
+    _In_ const IMEMENUINFO *pView,
+    _In_ const BITMAPNODE *pNode)
+{
+    const BITMAPNODE *pCur;
+
+    for (pCur = (const BITMAPNODE *)pView->dwBitmapListOffset; pCur; pCur = (const BITMAPNODE *)pCur->dwNext)
+    {
+        if (pCur == pNode)
+            return TRUE;
+    }
+    return FALSE;
+}
+
 static DWORD
 Imm32DeserializeImeMenu(
     _In_ PIMEMENUINFO pView,
@@ -524,59 +636,18 @@ Imm32DeserializeImeMenu(
     // SECURITY: Validate dwSize (ReactOS only)
     dwCount = min(dwCount, dwSize / sizeof(IMEMENUITEMINFOW));
 
-    if (pView->dwBitmapListOffset)
-    {
-        PBITMAPNODE pCur = (PBITMAPNODE)(pViewBase + pView->dwBitmapListOffset);
-        pView->dwBitmapListOffset = (ULONG_PTR)pCur;
-
-        while (pCur)
-        {
-            PBITMAPNODE pNextCur;
-
-            pCur->hbmpCached = NULL;
-
-            // dibBitsPtr: relative to absolute
-            if (pCur->dibBitsPtr)
-                pCur->dibBitsPtr = (ULONG_PTR)(pViewBase + pCur->dibBitsPtr);
-
-            // dwNext: relative to absolute
-            if (pCur->dwNext)
-            {
-                pNextCur = (PBITMAPNODE)(pViewBase + pCur->dwNext);
-                if ((PBYTE)pNextCur < pViewBase || 
-                    (PBYTE)pNextCur >= pViewBase + pView->dwBufferSize)
-                {
-                    ERR("Invalid dwNext\n");
-                    return 0;
-                }
-                pCur->dwNext = (ULONG_PTR)pNextCur;
-                pCur = pNextCur;
-            }
-            else
-            {
-                pCur->dwNext = 0;
-                pCur = NULL;
-            }
-        }
-    }
+    if (!Imm32ConvertBitmapList(pView))
+        return 0;
 
     // dwItemsOffset: relative to absolute
     if (pView->dwItemsOffset)
     {
         pItemsBase = (PIMEMENUITEMINFOW)(pViewBase + pView->dwItemsOffset);
-        // Boundary check: base pointer must be inside the view
-        if ((PBYTE)pItemsBase < pViewBase || (PBYTE)pItemsBase >= pViewBase + pView->dwBufferSize)
-            return 0;
-
-        // Boundary check (ReactOS only): ensure the whole items array fits inside the view
-        if (dwCount > 0)
+        // Boundary check: the whole items array must fit inside the view
+        if (dwCount > IMEMENUINFO_BUFFER_SIZE / sizeof(IMEMENUITEMINFOW) ||
+            !Imm32IsRangeInView(pView->dwItemsOffset, dwCount * sizeof(IMEMENUITEMINFOW)))
         {
-            SIZE_T offsetFromBase = (SIZE_T)((PBYTE)pItemsBase - pViewBase);
-            SIZE_T available      = (SIZE_T)pView->dwBufferSize - offsetFromBase;
-            SIZE_T needed         = (SIZE_T)dwCount * sizeof(IMEMENUITEMINFOW);
-
-            if (available < needed)
-                return 0;
+            return 0;
         }
 
         pView->dwItemsOffset = (ULONG_PTR)pItemsBase;
@@ -596,7 +667,7 @@ Imm32DeserializeImeMenu(
         if (pItem->hbmpChecked)
         {
             PBITMAPNODE pN = (PBITMAPNODE)(pViewBase + (ULONG_PTR)pItem->hbmpChecked);
-            if ((PBYTE)pN < pViewBase || (PBYTE)pN >= pViewBase + pView->dwBufferSize)
+            if (!Imm32IsNodeInList(pView, pN))
             {
                 ERR("Invalid hbmpChecked\n");
                 return 0;
@@ -608,7 +679,7 @@ Imm32DeserializeImeMenu(
         if (pItem->hbmpUnchecked)
         {
             PBITMAPNODE pN = (PBITMAPNODE)(pViewBase + (ULONG_PTR)pItem->hbmpUnchecked);
-            if ((PBYTE)pN < pViewBase || (PBYTE)pN >= pViewBase + pView->dwBufferSize)
+            if (!Imm32IsNodeInList(pView, pN))
             {
                 ERR("Invalid hbmpUnchecked\n");
                 return 0;
@@ -620,7 +691,7 @@ Imm32DeserializeImeMenu(
         if (pItem->hbmpItem)
         {
             PBITMAPNODE pN = (PBITMAPNODE)(pViewBase + (ULONG_PTR)pItem->hbmpItem);
-            if ((PBYTE)pN < pViewBase || (PBYTE)pN >= pViewBase + pView->dwBufferSize)
+            if (!Imm32IsNodeInList(pView, pN))
             {
                 ERR("Invalid hbmpItem\n");
                 return 0;
@@ -674,6 +745,7 @@ ImmGetImeMenuItemsInterProcess(
     HWND         hwndIme;
     HANDLE       hMapping = NULL;
     PIMEMENUINFO pView    = NULL;
+    PIMEMENUINFO pCopy;
     DWORD        dwCount  = 0;
 
     // Get IME window
@@ -688,9 +760,14 @@ ImmGetImeMenuItemsInterProcess(
                                   0, IMEMENUINFO_BUFFER_SIZE, IMEMENUINFO_MAPPING_NAME);
     if (!hMapping)
         goto Cleanup;
+    if (GetLastError() == ERROR_ALREADY_EXISTS)
+    {
+        ERR("The mapping already exists\n");
+        goto Cleanup;
+    }
 
     // Map view of file mapping
-    pView = MapViewOfFile(hMapping, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, 0);
+    pView = MapViewOfFile(hMapping, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, IMEMENUINFO_BUFFER_SIZE);
     if (!pView)
         goto Cleanup;
 
@@ -707,7 +784,13 @@ ImmGetImeMenuItemsInterProcess(
         goto Cleanup;
 
     // De-serialize IME menu
-    dwCount = Imm32DeserializeImeMenu(pView, lpImeMenuItems, dwSize);
+    dwCount = 0;
+    pCopy = Imm32CopyImeMenuView(pView);
+    if (pCopy)
+    {
+        dwCount = Imm32DeserializeImeMenu(pCopy, lpImeMenuItems, dwSize);
+        ImmLocalFree(pCopy);
+    }
 
 Cleanup:
     if (pView)
@@ -738,7 +821,7 @@ ImmPutImeMenuItemsIntoMappedFile(_In_ HIMC hIMC)
         return FALSE;
     }
 
-    PIMEMENUINFO pView = MapViewOfFile(hMapping, FILE_MAP_ALL_ACCESS, 0, 0, 0);
+    PIMEMENUINFO pView = MapViewOfFile(hMapping, FILE_MAP_ALL_ACCESS, 0, 0, IMEMENUINFO_BUFFER_SIZE);
     if (!pView)
     {
         ERR("MapViewOfFile failed\n");
@@ -746,7 +829,15 @@ ImmPutImeMenuItemsIntoMappedFile(_In_ HIMC hIMC)
         return FALSE;
     }
 
-    BOOL ret = Imm32SerializeImeMenu(hIMC, pView);
+    BOOL ret = FALSE;
+    PIMEMENUINFO pCopy = Imm32CopyImeMenuView(pView);
+    if (pCopy)
+    {
+        ret = Imm32SerializeImeMenu(hIMC, pCopy);
+        if (ret)
+            RtlCopyMemory(pView, pCopy, IMEMENUINFO_BUFFER_SIZE);
+        ImmLocalFree(pCopy);
+    }
     UnmapViewOfFile(pView);
     CloseHandle(hMapping);
     return ret;
@@ -834,11 +925,11 @@ ImmGetImeMenuItemsAW(
     IMEMENUITEMINFOA ParentA, *pItemA;
     IMEMENUITEMINFOW ParentW, *pItemW;
     PVOID pNewItems = NULL, pNewParent = NULL;
+    DWORD cbNewItems = dwSize;
 
     /* Are text types (ANSI/Wide) different between IME and target? */
     if (bImcIsAnsi != bTargetIsAnsi)
     {
-        DWORD cbTotal;
         if (bTargetIsAnsi)
         {
             /* Convert the parent */
@@ -851,8 +942,8 @@ ImmGetImeMenuItemsAW(
             /* Allocate buffer for new items */
             if (lpImeMenuItems)
             {
-                cbTotal = ((dwSize / sizeof(IMEMENUITEMINFOA)) * sizeof(IMEMENUITEMINFOW));
-                pNewItems = ImmLocalAlloc(0, cbTotal);
+                cbNewItems = ((dwSize / sizeof(IMEMENUITEMINFOA)) * sizeof(IMEMENUITEMINFOW));
+                pNewItems = ImmLocalAlloc(0, cbNewItems);
                 if (!pNewItems)
                 {
                     ERR("!pNewItems\n");
@@ -872,8 +963,8 @@ ImmGetImeMenuItemsAW(
             /* Allocate buffer for new items */
             if (lpImeMenuItems)
             {
-                cbTotal = ((dwSize / sizeof(IMEMENUITEMINFOW)) * sizeof(IMEMENUITEMINFOA));
-                pNewItems = ImmLocalAlloc(0, cbTotal);
+                cbNewItems = ((dwSize / sizeof(IMEMENUITEMINFOW)) * sizeof(IMEMENUITEMINFOA));
+                pNewItems = ImmLocalAlloc(0, cbNewItems);
                 if (!pNewItems)
                 {
                     ERR("!pNewItems\n");
@@ -890,7 +981,7 @@ ImmGetImeMenuItemsAW(
     }
 
     /* Get IME menu items from the IME */
-    ret = pImeDpi->ImeGetImeMenuItems(hIMC, dwFlags, dwType, pNewParent, pNewItems, dwSize);
+    ret = pImeDpi->ImeGetImeMenuItems(hIMC, dwFlags, dwType, pNewParent, pNewItems, cbNewItems);
     if (!ret)
     {
         ERR("ImeGetImeMenuItems failed\n");
@@ -911,7 +1002,7 @@ ImmGetImeMenuItemsAW(
             /* Convert the items */
             pItemW = pNewItems;
             pItemA = lpImeMenuItems;
-            for (iItem = 0; iItem < ret; ++iItem, ++pItemW, ++pItemA)
+            for (iItem = 0; iItem < min(ret, cbNewItems / sizeof(*pItemW)); ++iItem, ++pItemW, ++pItemA)
             {
                 Imm32ImeMenuWideToAnsi(pItemW, pItemA, pImeDpi->uCodePage);
             }
@@ -925,7 +1016,7 @@ ImmGetImeMenuItemsAW(
             /* Convert the items */
             pItemA = pNewItems;
             pItemW = lpImeMenuItems;
-            for (iItem = 0; iItem < dwSize; ++iItem, ++pItemA, ++pItemW)
+            for (iItem = 0; iItem < min(ret, cbNewItems / sizeof(*pItemA)); ++iItem, ++pItemA, ++pItemW)
             {
                 Imm32ImeMenuAnsiToWide(pItemA, pItemW, pImeDpi->uCodePage, TRUE);
             }

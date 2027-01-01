@@ -10,3 +10,5 @@ typedef struct _ACCELERATOR_TABLE
 PACCELERATOR_TABLE FASTCALL UserGetAccelObject(HACCEL);
 BOOLEAN
 UserDestroyAccelTable(PVOID Object);
+VOID
+UserFreeAccelTable(PVOID Object);

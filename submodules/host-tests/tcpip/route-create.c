@@ -5,27 +5,8 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "precomp.h"
-#include "../hostwdk/include/hostcheck.h"
-
-typedef NTSTATUS TDI_STATUS;
-typedef struct
-{
-    ULONG Dest, Index, Metric1, Metric2, Metric3, Metric4, Gw, Type, Proto, Age, Mask, Metric5, Info;
-} IPROUTE_ENTRY, *PIPROUTE_ENTRY;
-
-/* Values from the Windows SDK ntstatus.h and the WDK tdistat.h */
-#define TDI_SUCCESS                   STATUS_SUCCESS
-#define TDI_NO_RESOURCES              STATUS_INSUFFICIENT_RESOURCES
-#define TDI_INVALID_PARAMETER         ((NTSTATUS)0xC000000DL)
-#define TDI_INVALID_REQUEST           ((NTSTATUS)0xC0000010L)
-
-#define TI_DbgPrint(l, x) ((void)0)
-#define DbgPrint(...) ((void)0)
-
-unsigned int HostChecks, HostCheckFailures;
-
-#include "route-control.c"
+#include "drivers/network/tcpip/ip/ipv4/route-control.c"
+#include "ipv4/routes.h"
 
 static TDI_STATUS Add(PIP_INTERFACE Interface, ULONG Dest, ULONG Mask, ULONG Gateway)
 {
@@ -71,11 +52,11 @@ int main(void)
     Status = Add(&Wired, 0x0064A8C0, 0x00FFFFFF, 0x0200A8C0);
     HOST_CHECK(Status == STATUS_INSUFFICIENT_RESOURCES);
 
-    Fail = TRUE;
+    HostPoolFailAfter = 0;
     Status = Add(&Wired, 0x0064A8C0, 0x00FFFFFF, 0x0100A8C0);
     HOST_CHECK(Status == STATUS_INSUFFICIENT_RESOURCES);
     HOST_CHECK(Hops[0].RefCount == 2);
-    Fail = FALSE;
+    HostPoolFailAfter = -1;
     HOST_CHECK(CountFIBs(NULL) == 2);
     RouterShutdown();
     HOST_CHECK(!Allocations && Hops[0].RefCount == 1 && Hops[1].RefCount == 1);

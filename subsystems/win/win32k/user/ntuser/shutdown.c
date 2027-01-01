@@ -57,7 +57,7 @@ IntClientShutdown(IN PWND pWindow,
                 co_IntSendMessage(UserHMGetHandle(WndChild), WM_ENDSESSION, KillTimers, lParams);
                 if (KillTimers)
                 {
-                    DestroyTimersForWindow(WndChild->head.pti, WndChild);
+                    DestroyTimersForWindow(WndChild);
                 }
                 lResult = MCSR_SHUTDOWNFINISHED;
             }
@@ -80,7 +80,7 @@ IntClientShutdown(IN PWND pWindow,
         co_IntSendMessage(UserHMGetHandle(pWindow), WM_ENDSESSION, KillTimers, lParams);
         if (KillTimers)
         {
-            DestroyTimersForWindow(pWindow->head.pti, pWindow);
+            DestroyTimersForWindow(pWindow);
         }
         lResult = MCSR_SHUTDOWNFINISHED;
     }

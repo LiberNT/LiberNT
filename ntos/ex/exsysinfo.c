@@ -503,7 +503,7 @@ NTSTATUS NTAPI ExpQueryProcessInformation(_Out_opt_ PVOID, _In_ ULONG,
 NTSTATUS NTAPI ExpQueryProcessIdInformation(
     _Inout_ PSYSTEM_PROCESS_ID_INFORMATION);
 NTSTATUS NTAPI ExpQuerySessionProcessInformation(
-    _Inout_ PSYSTEM_SESSION_PROCESS_INFORMATION, _Out_ PULONG);
+    _In_ PSYSTEM_SESSION_PROCESS_INFORMATION, _Out_ PULONG);
 NTSTATUS NTAPI ExpQueryHandleInformation(_Out_opt_ PVOID, _In_ ULONG,
     _Out_ PULONG, _In_ BOOLEAN);
 NTSTATUS NTAPI ExpQueryObjectInformation(_Out_opt_ PVOID, _In_ ULONG,
@@ -2293,21 +2293,12 @@ NtSetSystemInformation(
 
             case SystemMemoryListInformation:
             {
-                if (Length != sizeof(ULONG))
-                {
+                if (Length < sizeof(ULONG))
                     Status = STATUS_INFO_LENGTH_MISMATCH;
-                    break;
-                }
-
-                if (!SeSinglePrivilegeCheck(SeProfileSingleProcessPrivilege,
-                                            PreviousMode))
-                {
-                    Status = STATUS_ACCESS_DENIED;
-                    break;
-                }
-
-                /* TODO: the page lists cannot be emptied on request. */
-                Status = STATUS_NOT_IMPLEMENTED;
+                else if (SystemInformation == NULL)
+                    Status = STATUS_ACCESS_VIOLATION;
+                else
+                    Status = MmSetMemoryListInformation(*(PULONG)SystemInformation, PreviousMode);
                 break;
             }
 
@@ -2315,6 +2306,7 @@ NtSetSystemInformation(
             {
                 SECURITY_SUBJECT_CONTEXT Subject;
                 BOOLEAN Administrator;
+                PTOKEN Token;
 
                 if (Length != sizeof(ULONG))
                 {
@@ -2326,7 +2318,8 @@ NtSetSystemInformation(
                 {
                     SeCaptureSubjectContext(&Subject);
                     SeLockSubjectContext(&Subject);
-                    Administrator = SeTokenIsAdmin(SeQuerySubjectContextToken(&Subject));
+                    Token = SepQueryDecidingToken(&Subject);
+                    Administrator = Token != NULL && SeTokenIsAdmin(Token);
                     SeUnlockSubjectContext(&Subject);
                     SeReleaseSubjectContext(&Subject);
                     if (!Administrator)

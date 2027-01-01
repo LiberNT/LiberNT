@@ -1,5 +1,5 @@
 
-include_directories(${REACTOS_SOURCE_DIR}/sdk/lib/defrag)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/lib/defrag)
 
 add_executable(defrag_apitest command.c optimize.c volume.c testlist.c)
 target_compile_definitions(defrag_apitest PRIVATE UNICODE _UNICODE)

@@ -14,7 +14,12 @@ typedef struct _USER_REFERENCE_ENTRY
    PVOID obj;
 } USER_REFERENCE_ENTRY, *PUSER_REFERENCE_ENTRY;
 
+#define USER_PROCESS_HANDLE_QUOTA_DEFAULT 10000
+#define USER_PROCESS_HANDLE_QUOTA_MIN     200
+#define USER_PROCESS_HANDLE_QUOTA_MAX     18000
+
 extern PUSER_HANDLE_TABLE gHandleTable;
+extern ULONG gUserProcessHandleQuota;
 VOID FASTCALL UserReferenceObject(PVOID obj);
 PVOID FASTCALL UserReferenceObjectByHandle(HANDLE handle, HANDLE_TYPE type);
 BOOL FASTCALL UserDereferenceObject(PVOID obj);
@@ -29,7 +34,9 @@ BOOL FASTCALL UserMarkHandleGranted(HANDLE);
 void DbgUserDumpHandleTable();
 PVOID FASTCALL ValidateHandle(HANDLE handle, HANDLE_TYPE type);
 BOOLEAN UserDestroyObjectsForOwner(PUSER_HANDLE_TABLE Table, PVOID Owner);
+VOID UserDestroyObjectsForDesktop(PUSER_HANDLE_TABLE Table, struct _DESKTOP *pDesk);
 BOOL FASTCALL UserMarkObjectDestroy(PVOID);
+VOID UserReleaseObjectDesktop(struct _DESKTOP *pDesk);
 VOID FASTCALL UserSetProcMarkObjectOwner(PVOID Object, PPROCESSINFO ppi);
 VOID FASTCALL UserClearProcMarkObjectOwner(PVOID Object);
 PVOID FASTCALL UserAssignmentLock(PVOID *ppvObj, PVOID pvNew);

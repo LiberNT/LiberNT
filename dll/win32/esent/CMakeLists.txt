@@ -12,4 +12,4 @@ add_library(esent MODULE
 set_module_type(esent win32dll)
 target_link_libraries(esent wine)
 add_importlibs(esent msvcrt kernel32 ntdll)
-add_cd_file(TARGET esent DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET esent DESTINATION libernt/system32 FOR all)

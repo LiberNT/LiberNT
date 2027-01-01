@@ -13,11 +13,11 @@ DwmCanvasMoved(LONG CanvasW, LONG CanvasH, LONG OriginX, LONG OriginY,
     return CanvasW != DesktopW || CanvasH != DesktopH || OriginX != DesktopX || OriginY != DesktopY;
 }
 
-/* Displays that change without moving the canvas: another main display, or a duplicate that joins or leaves */
+/* Displays that change without moving the canvas: another main display, a duplicate that joins or leaves, or one that is turned */
 static __inline BOOL
-DwmOutputsChanged(const WCHAR *LastPrimary, const WCHAR *Primary, int LastMonitors, int Monitors)
+DwmOutputsChanged(const WCHAR *LastPrimary, const WCHAR *Primary, int LastMonitors, int Monitors, ULONG LastTurns, ULONG Turns)
 {
-    return lstrcmpiW(LastPrimary, Primary) != 0 || LastMonitors != Monitors;
+    return lstrcmpiW(LastPrimary, Primary) != 0 || LastMonitors != Monitors || LastTurns != Turns;
 }
 
 /* The canvas starts at the virtual desktop's origin, which is left of or above the primary when a display sits there. */

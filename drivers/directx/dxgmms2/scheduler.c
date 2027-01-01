@@ -38,10 +38,116 @@ Dxgmms2SchedulerReleaseReplayLocked(
         BOOLEAN Released = Dxgmms2TimelineReleaseFence(&Context->Timeline, Generation, Packet->NodeOrdinal, Packet->ReplayFenceId);
 
         ASSERT(Released);
-        if (Released)
-            (VOID)Dxgmms2TimelineReturnFence(&Context->Timeline, Generation, Packet->ReplayFenceId);
+        /* A committed replay slot already advanced the engine's admission watermark. */
         Packet->ReplayFenceId = 0;
     }
+}
+
+static ULONG
+Dxgmms2SchedulerReserveReplayLocked(
+    _Inout_ PDXGMMS2_ADAPTER_CONTEXT Context,
+    _In_ ULONG Generation,
+    _In_ ULONG Node)
+{
+    ULONG Fence = Dxgmms2TimelineAllocateFence(&Context->Timeline, Generation);
+
+    if (Fence && !Dxgmms2TimelineReserveFence(&Context->Timeline, Generation, Node, Fence))
+    {
+        (VOID)Dxgmms2TimelineReturnFence(&Context->Timeline, Generation, Fence);
+        return 0;
+    }
+    return Fence;
+}
+
+static ULONG
+Dxgmms2SchedulerPlanTimeoutLocked(
+    _Inout_ PDXGMMS2_ADAPTER_CONTEXT Context,
+    _Inout_ DXGMMS2_PREEMPTION_STATE *State)
+{
+    ULONG Node = State->NodeOrdinal;
+    PDXGMMS2_SCHED_CORE Core = &Context->SchedulerCore;
+    PDXGMMS2_SCHED_ENGINE Engine = &Core->Engines[Node];
+    DXGMMS2_PREEMPTION_PACKET *Slots = Context->PreemptionSnapshot;
+    ULONG Generation = (ULONG)ReadAcquire(&Context->Timeline.Generation);
+    ULONG Request, Previous, Oldest, Count = 0;
+    BOOLEAN Valid = TRUE;
+    PLIST_ENTRY Entry;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    ASSERT(!KeTestSpinLock(&Context->SchedulerLock));
+    State->RetryTimeout = TRUE;
+    State->FixedFences = FALSE;
+    if (!Core->Started || !Core->AdmissionOpen || Engine->State != Dxgmms2EngineRunning || IsListEmpty(&Engine->RunQueue))
+        return 0;
+    ASSERT(Engine->PendingPacketCount != 0);
+    ASSERT(Engine->PendingPacketCount <= RTL_NUMBER_OF(Context->PreemptionSnapshot));
+    Oldest = CONTAINING_RECORD(Engine->RunQueue.Flink, DXGMMS2_SCHED_PACKET, Entry)->SubmissionFenceId;
+    for (Entry = Engine->RunQueue.Flink; Entry != &Engine->RunQueue; Entry = Entry->Flink)
+    {
+        PDXGMMS2_SCHED_PACKET Packet = CONTAINING_RECORD(Entry, DXGMMS2_SCHED_PACKET, Entry);
+
+        if (Packet->Claimed || Packet->ReplayFenceId || Packet->PriorityTarget ||
+            (Entry == Engine->RunQueue.Flink && !Packet->Dispatched))
+            return 0;
+        if (!(Packet->Flags & DXGMMS2_SCHEDULER_ADMIT_UNBOUND_FENCE) ||
+            (!Packet->Dispatched && Packet->FenceBound) || !NT_SUCCESS(Packet->DeferredStatus))
+        {
+            State->RetryTimeout = FALSE;
+            State->FixedFences = TRUE;
+            return 0;
+        }
+    }
+    State->RetryTimeout = FALSE;
+    Request = Dxgmms2TimelineAllocateFence(&Context->Timeline, Generation);
+    if (!Request)
+        return 0;
+    Previous = Request;
+    while (Valid && Count < Engine->PendingPacketCount)
+    {
+        ULONG Fence = Dxgmms2SchedulerReserveReplayLocked(Context, Generation, Node);
+
+        if (!Fence)
+            break;
+        Slots[Count++].SpareFenceId = Fence;
+        Valid = (LONG)(Fence - Previous) > 0 && (LONG)(Fence - Oldest) > 0 &&
+                (!Engine->LastCompletedFenceId || (LONG)(Fence - Engine->LastCompletedFenceId) > 0);
+        Previous = Fence;
+    }
+    if (Valid && Count == Engine->PendingPacketCount &&
+        NT_SUCCESS(Dxgmms2SchedCoreSetEngineState(Core, Node, Dxgmms2EngineRunning, Dxgmms2EnginePreempting, NULL)))
+    {
+        ULONG Index = 0;
+
+        for (Entry = Engine->RunQueue.Flink; Entry != &Engine->RunQueue; Entry = Entry->Flink)
+        {
+            PDXGMMS2_SCHED_PACKET Packet = CONTAINING_RECORD(Entry, DXGMMS2_SCHED_PACKET, Entry);
+            ULONG Fence = Slots[Index++].SpareFenceId;
+
+            if (Packet->Dispatched)
+                Packet->ReplayFenceId = Fence;
+            else
+            {
+                BOOLEAN Released = Dxgmms2TimelineReleaseFence(&Context->Timeline, Generation, Node, Packet->SubmissionFenceId);
+
+                ASSERT(Released);
+                Packet->SubmissionFenceId = Fence;
+            }
+        }
+        ASSERT(Index == Count);
+        Engine->LastSubmittedFenceId = Previous;
+        Engine->NextFenceId = (LONG)Previous;
+        return Request;
+    }
+    while (Count)
+    {
+        ULONG Fence = Slots[--Count].SpareFenceId;
+        BOOLEAN Released = Dxgmms2TimelineReleaseFence(&Context->Timeline, Generation, Node, Fence);
+
+        ASSERT(Released);
+        (VOID)Dxgmms2TimelineReturnFence(&Context->Timeline, Generation, Fence);
+    }
+    (VOID)Dxgmms2TimelineReturnFence(&Context->Timeline, Generation, Request);
+    return 0;
 }
 
 static ULONG
@@ -64,6 +170,7 @@ Dxgmms2SchedulerPlanPriorityLocked(
     ULONG Request;
 
     ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    ASSERT(!KeTestSpinLock(&Context->SchedulerLock));
     if (Engine->State != Dxgmms2EngineRunning || Engine->PendingPacketCount < 2)
         return 0;
     for (Entry = Engine->RunQueue.Flink; Entry != &Engine->RunQueue; Entry = Entry->Flink)
@@ -74,7 +181,6 @@ Dxgmms2SchedulerPlanPriorityLocked(
         ASSERT(Count <= DXGMMS2_SCHED_MAX_PACKETS);
         Info->PacketCookie = Packet->PacketCookie;
         Info->PriorityClass = ReadClass(Packet->PacketCookie);
-        Info->FixedTargetReady = Packet->PriorityReady && (Packet->Flags & DXGMMS2_SCHEDULER_ADMIT_VIRTUAL) != 0;
         if (Packet->Dispatched)
         {
             if (++Next == 0)
@@ -91,34 +197,52 @@ Dxgmms2SchedulerPlanPriorityLocked(
     {
         PDXGMMS2_SCHED_PACKET Packet = CONTAINING_RECORD(Entry, DXGMMS2_SCHED_PACKET, Entry);
 
+        if (!Packet->Dispatched && Packet->FenceBound)
+            return 0;
         if (Packet->PacketCookie == Target)
             Winner = Packet;
-        else if (!Packet->Dispatched && Packet->FenceBound)
-            return 0;
     }
     ASSERT(Winner != NULL);
+    ASSERT(!Winner->FenceBound);
+    ASSERT(Running != 0);
+    Request = Dxgmms2SchedulerReserveReplayLocked(Context, Generation, Node);
+    if (!Request)
+        return 0;
     for (Index = 0; Index < Running; ++Index)
     {
-        ULONG Fence = Dxgmms2TimelineAllocateFence(&Context->Timeline, Generation);
+        ULONG Fence = Dxgmms2SchedulerReserveReplayLocked(Context, Generation, Node);
 
         if (!Fence)
             break;
-        if (!Dxgmms2TimelineReserveFence(&Context->Timeline, Generation, Node, Fence))
-        {
-            (VOID)Dxgmms2TimelineReturnFence(&Context->Timeline, Generation, Fence);
-            break;
-        }
         Reservations[Reserved++] = Fence;
         Snapshot[Index].SpareFenceId = Fence;
     }
-    if (Reserved == Running && Dxgmms2PriorityPreemptionTarget(Core, Node, State, Snapshot, Count) == Target)
+    if (Reserved == Running && (LONG)(Request - Engine->LastSubmittedFenceId) > 0 &&
+        Dxgmms2PriorityPreemptionTarget(Core, Node, State, Snapshot, Count) == Target &&
+        NT_SUCCESS(Dxgmms2SchedCoreSetEngineState(Core, Node, Dxgmms2EngineRunning, Dxgmms2EnginePreempting, NULL)))
     {
-        Request = Dxgmms2TimelineAllocateFence(&Context->Timeline, Generation);
-        if (Request && NT_SUCCESS(Dxgmms2SchedCoreSetEngineState(Core, Node, Dxgmms2EngineRunning, Dxgmms2EnginePreempting, NULL)))
+        BOOLEAN Released;
+
+        /* The first movable slot becomes the request, followed by the winner and replay slots. */
+        for (Entry = Engine->RunQueue.Blink; Entry != &Engine->RunQueue; Entry = Entry->Blink)
         {
-            Dxgmms2SchedCorePlanReplay(Engine, Winner, Reservations, Running);
-            return Request;
+            PDXGMMS2_SCHED_PACKET Packet = CONTAINING_RECORD(Entry, DXGMMS2_SCHED_PACKET, Entry);
+            ULONG Previous = Packet->SubmissionFenceId;
+
+            if (Packet->Dispatched)
+                break;
+            ASSERT(!Packet->Claimed);
+            ASSERT(!Packet->FenceBound);
+            ASSERT((LONG)(Request - Previous) > 0);
+            Packet->SubmissionFenceId = Request;
+            Request = Previous;
         }
+        Released = Dxgmms2TimelineReleaseFence(&Context->Timeline, Generation, Node, Request);
+        ASSERT(Released);
+        Engine->PriorityReplay = TRUE;
+        Dxgmms2SchedCorePlanReplay(Engine, Winner, Reservations, Running);
+        ASSERT((LONG)(Winner->SubmissionFenceId - Request) > 0);
+        return Request;
     }
     while (Reserved)
     {
@@ -128,24 +252,34 @@ Dxgmms2SchedulerPlanPriorityLocked(
         ASSERT(Released);
         (VOID)Dxgmms2TimelineReturnFence(&Context->Timeline, Generation, Fence);
     }
+    {
+        BOOLEAN Released = Dxgmms2TimelineReleaseFence(&Context->Timeline, Generation, Node, Request);
+
+        ASSERT(Released);
+    }
+    (VOID)Dxgmms2TimelineReturnFence(&Context->Timeline, Generation, Request);
     return 0;
 }
 
 static ULONG NTAPI
 Dxgmms2SchedulerBeginPreemption(
     _In_ DXGMMS2_SCHEDULER_HANDLE Scheduler,
-    _In_ const DXGMMS2_PREEMPTION_STATE *State,
-    _In_ PDXGMMS2_READ_CLASS ReadClass)
+    _Inout_ DXGMMS2_PREEMPTION_STATE *State,
+    _In_opt_ PDXGMMS2_READ_CLASS ReadClass)
 {
     PDXGMMS2_ADAPTER_CONTEXT Context = Dxgmms2SchedulerContext(Scheduler);
     KIRQL OldIrql;
     ULONG Request = 0;
 
-    if (!Context || !State || !ReadClass)
+    if (!Context || !State)
         return 0;
     KeAcquireSpinLock(&Context->SchedulerLock, &OldIrql);
+    /* A watchdog request has no competing context to compare. */
     if (State->NodeOrdinal < Context->SchedulerCore.EngineCount)
-        Request = Dxgmms2SchedulerPlanPriorityLocked(Context, State, ReadClass);
+    {
+        Request = ReadClass ? Dxgmms2SchedulerPlanPriorityLocked(Context, State, ReadClass)
+                            : Dxgmms2SchedulerPlanTimeoutLocked(Context, State);
+    }
     KeReleaseSpinLock(&Context->SchedulerLock, OldIrql);
     return Request;
 }
@@ -635,6 +769,106 @@ Dxgmms2SchedulerFinishPriorityLocked(
 }
 
 static NTSTATUS
+Dxgmms2SchedulerRequeueLocked(
+    _Inout_ PDXGMMS2_ADAPTER_CONTEXT Context,
+    _Inout_ PDXGMMS2_SCHED_ENGINE Engine,
+    _In_ ULONG Node)
+{
+    DXGMMS2_PREEMPTION_PACKET *Slots = Context->PreemptionSnapshot;
+    ULONG Generation = (ULONG)ReadAcquire(&Context->Timeline.Generation);
+    ULONG Count = 0, Index = 0;
+    PLIST_ENTRY Entry;
+    PDXGMMS2_SCHED_PACKET Head;
+    BOOLEAN Planned, Reuse;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    ASSERT(!KeTestSpinLock(&Context->SchedulerLock));
+    ASSERT(Engine->PendingPacketCount <= RTL_NUMBER_OF(Context->PreemptionSnapshot));
+    if (IsListEmpty(&Engine->RunQueue))
+        return STATUS_SUCCESS;
+    Head = CONTAINING_RECORD(Engine->RunQueue.Flink, DXGMMS2_SCHED_PACKET, Entry);
+    Planned = Head->ReplayFenceId != 0;
+    Reuse = Planned;
+    for (Entry = Engine->RunQueue.Flink; Reuse && Entry != &Engine->RunQueue; Entry = Entry->Flink)
+    {
+        PDXGMMS2_SCHED_PACKET Packet = CONTAINING_RECORD(Entry, DXGMMS2_SCHED_PACKET, Entry);
+
+        if (!Packet->Dispatched && Packet->FenceBound)
+            Reuse = FALSE;
+    }
+    if (Planned || Engine->PriorityReplay)
+        Dxgmms2SchedulerFinishPriorityLocked(Context, Engine);
+    if (Engine->PriorityReplay || IsListEmpty(&Engine->RunQueue))
+        return STATUS_SUCCESS;
+    Head = CONTAINING_RECORD(Engine->RunQueue.Flink, DXGMMS2_SCHED_PACKET, Entry);
+    if (!Head->Dispatched && Engine->State != Dxgmms2EngineResetting)
+        return STATUS_SUCCESS;
+
+    for (Entry = Engine->RunQueue.Flink; Entry != &Engine->RunQueue; Entry = Entry->Flink)
+    {
+        PDXGMMS2_SCHED_PACKET Packet = CONTAINING_RECORD(Entry, DXGMMS2_SCHED_PACKET, Entry);
+        ULONG Fence;
+
+        if (Packet->Claimed)
+            break;
+        if ((Packet->Flags & DXGMMS2_SCHEDULER_ADMIT_PAGING) || !NT_SUCCESS(Packet->DeferredStatus))
+            continue;
+        Fence = Reuse ? Packet->SubmissionFenceId : Dxgmms2SchedulerReserveReplayLocked(Context, Generation, Node);
+        if (!Fence)
+            break;
+        ASSERT(Count < Engine->PendingPacketCount);
+        Slots[Count++].SpareFenceId = Fence;
+        if ((Count > 1 && (LONG)(Fence - Slots[Count - 2].SpareFenceId) <= 0) ||
+            (!Reuse && (LONG)(Fence - Engine->LastSubmittedFenceId) <= 0) ||
+            (Engine->LastCompletedFenceId && (LONG)(Fence - Engine->LastCompletedFenceId) <= 0))
+            break;
+    }
+    if (Entry != &Engine->RunQueue)
+    {
+        while (!Reuse && Count)
+        {
+            ULONG Fence = Slots[--Count].SpareFenceId;
+            BOOLEAN Released = Dxgmms2TimelineReleaseFence(&Context->Timeline, Generation, Node, Fence);
+
+            ASSERT(Released);
+            (VOID)Dxgmms2TimelineReturnFence(&Context->Timeline, Generation, Fence);
+        }
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    if (!Count)
+        return STATUS_SUCCESS;
+
+    Dxgmms2SchedCoreOrderReplay(Engine);
+    for (Entry = Engine->RunQueue.Flink; Entry != &Engine->RunQueue; Entry = Entry->Flink)
+    {
+        PDXGMMS2_SCHED_PACKET Packet = CONTAINING_RECORD(Entry, DXGMMS2_SCHED_PACKET, Entry);
+        ULONG Previous = Packet->SubmissionFenceId;
+
+        if ((Packet->Flags & DXGMMS2_SCHEDULER_ADMIT_PAGING) || !NT_SUCCESS(Packet->DeferredStatus))
+            continue;
+        ASSERT(Index < Count);
+        Packet->SubmissionFenceId = Slots[Index++].SpareFenceId;
+        if (!Reuse)
+        {
+            BOOLEAN Released;
+
+            ASSERT((LONG)(Packet->SubmissionFenceId - Previous) > 0);
+            if (Packet->Rebind && Packet->FenceBound && !(Planned && Packet->Dispatched))
+                Packet->Rebind(Packet->PacketCookie, Previous, Packet->SubmissionFenceId, Packet->Dispatched);
+            Released = Dxgmms2TimelineReleaseFence(&Context->Timeline, Generation, Node, Previous);
+            ASSERT(Released);
+        }
+    }
+    ASSERT(Index == Count);
+    if (!Reuse)
+    {
+        Engine->LastSubmittedFenceId = Slots[Count - 1].SpareFenceId;
+        Engine->NextFenceId = (LONG)Engine->LastSubmittedFenceId;
+    }
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
 NTAPI
 Dxgmms2SchedulerResetDispatched(
     _In_ DXGMMS2_SCHEDULER_HANDLE Scheduler,
@@ -659,7 +893,21 @@ Dxgmms2SchedulerResetDispatched(
     if (Capacity && EngineOrdinal < Context->SchedulerCore.EngineCount &&
         (Context->SchedulerCore.Engines[EngineOrdinal].State == Dxgmms2EnginePreempted ||
          Context->SchedulerCore.Engines[EngineOrdinal].State == Dxgmms2EngineResetting))
-        Dxgmms2SchedulerFinishPriorityLocked(Context, &Context->SchedulerCore.Engines[EngineOrdinal]);
+    {
+        PDXGMMS2_SCHED_ENGINE Engine = &Context->SchedulerCore.Engines[EngineOrdinal];
+
+        if (!Engine->ReplayPrepared)
+        {
+            NTSTATUS Status = Dxgmms2SchedulerRequeueLocked(Context, Engine, EngineOrdinal);
+
+            if (!NT_SUCCESS(Status))
+            {
+                KeReleaseSpinLock(&Context->SchedulerLock, OldIrql);
+                return Status;
+            }
+            Engine->ReplayPrepared = TRUE;
+        }
+    }
     Found = Dxgmms2SchedCoreResetDispatched(&Context->SchedulerCore, EngineOrdinal, Packets,
                                             min(Capacity, (ULONG)RTL_NUMBER_OF(Packets)));
     for (Index = 0; Index < Found; ++Index)

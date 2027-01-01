@@ -428,11 +428,11 @@ ExFatSetEndOfFile(
                           FILE_ACTION_MODIFIED);
     }
 
-    if (Result == FR_OK && Fcb->SectionObjectPointers.SharedCacheMap)
+    if (Result == FR_OK)
     {
         CcSetFileSizes(Ccb->FileObject,
                        (PCC_FILE_SIZES)&Fcb->Header.AllocationSize);
-        if (EndOfFile->QuadPart < OldFileSize.QuadPart)
+        if (Fcb->SectionObjectPointers.SharedCacheMap && EndOfFile->QuadPart < OldFileSize.QuadPart)
         {
             CcPurgeCacheSection(&Fcb->SectionObjectPointers,
                                 EndOfFile,

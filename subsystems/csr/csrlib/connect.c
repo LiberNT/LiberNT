@@ -155,7 +155,7 @@ CsrpConnectToServer(
     NtCurrentPeb()->ReadOnlyStaticServerData = ConnectionInfo->SharedStaticServerData;
 
     /* Create the port heap */
-    CsrPortHeap = RtlCreateHeap(0,
+    CsrPortHeap = RtlCreateHeap(HEAP_CLASS_8,
                                 ConnectionInfo->PortViewBase,
                                 CSR_CSRSS_SECTION_SIZE,
                                 PAGE_SIZE,

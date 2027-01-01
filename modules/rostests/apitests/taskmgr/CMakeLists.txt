@@ -17,13 +17,13 @@ add_executable(taskmgr_apitest
     small_screen.c
     testlist.c
     wheel_scroll.c
-    ${REACTOS_SOURCE_DIR}/base/applications/taskmgr/controls.cpp
-    ${REACTOS_SOURCE_DIR}/base/applications/taskmgr/icons.cpp
-    ${REACTOS_SOURCE_DIR}/base/applications/taskmgr/menu.cpp
-    ${REACTOS_SOURCE_DIR}/base/applications/taskmgr/render.cpp
-    ${REACTOS_SOURCE_DIR}/base/applications/taskmgr/theme.cpp)
+    ${LIBERNT_SOURCE_DIR}/base/applications/taskmgr/controls.cpp
+    ${LIBERNT_SOURCE_DIR}/base/applications/taskmgr/icons.cpp
+    ${LIBERNT_SOURCE_DIR}/base/applications/taskmgr/menu.cpp
+    ${LIBERNT_SOURCE_DIR}/base/applications/taskmgr/render.cpp
+    ${LIBERNT_SOURCE_DIR}/base/applications/taskmgr/theme.cpp)
 
-target_include_directories(taskmgr_apitest PRIVATE ${REACTOS_SOURCE_DIR}/base/applications/taskmgr)
+target_include_directories(taskmgr_apitest PRIVATE ${LIBERNT_SOURCE_DIR}/base/applications/taskmgr)
 set_module_type(taskmgr_apitest win32cui)
 target_compile_definitions(taskmgr_apitest PRIVATE UNICODE _UNICODE)
 target_link_libraries(taskmgr_apitest uuid wdmguid dx10guid cpprt)

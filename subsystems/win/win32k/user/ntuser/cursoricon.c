@@ -642,10 +642,7 @@ IntCreateCurIconHandle(BOOLEAN Animated)
         Animated ? sizeof(ACON) : sizeof(CURICON_OBJECT));
 
     if (!CurIcon)
-    {
-        EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
-        return FALSE;
-    }
+        return NULL;
 
     if (Animated)
     {
@@ -946,26 +943,31 @@ NtUserGetIconInfo(
         }
         else
         {
+            BufLen = sizeof(awcModule);
+            Status = RtlQueryAtomInAtomTable(gAtomTable, CurIcon->atomModName, NULL, NULL, awcModule, &BufLen);
+            if (!NT_SUCCESS(Status))
+            {
+                SetLastNtError(Status);
+                goto leave;
+            }
 
-            RtlQueryAtomInAtomTable(gAtomTable, CurIcon->atomModName, NULL, NULL, NULL, &BufLen);
-            /* Get the module name from the atom table */
+            ASSERT(BufLen % sizeof(WCHAR) == 0);
+            ASSERT(BufLen < sizeof(awcModule));
+            ASSERT(awcModule[BufLen / sizeof(WCHAR)] == UNICODE_NULL);
             _SEH2_TRY
             {
                 ProbeForWrite(lpModule, sizeof(UNICODE_STRING), 1);
                 Captured = *lpModule;
-                BufLen += sizeof(WCHAR);
-                if (BufLen > Captured.MaximumLength)
+                if (BufLen + sizeof(WCHAR) > Captured.MaximumLength)
                 {
                     lpModule->Length = 0;
-                    lpModule->MaximumLength = BufLen;
+                    lpModule->MaximumLength = (USHORT)(BufLen + sizeof(WCHAR));
                 }
                 else
                 {
-                    ProbeForWrite(Captured.Buffer, Captured.MaximumLength, 1);
-                    BufLen = min(Captured.MaximumLength, sizeof(awcModule));
-                    if (NT_SUCCESS(RtlQueryAtomInAtomTable(gAtomTable, CurIcon->atomModName, NULL, NULL, awcModule, &BufLen)))
-                        RtlCopyMemory(Captured.Buffer, awcModule, BufLen + sizeof(WCHAR));
-                    lpModule->Length = BufLen;
+                    ProbeForWrite(Captured.Buffer, BufLen + sizeof(WCHAR), 1);
+                    RtlCopyMemory(Captured.Buffer, awcModule, BufLen + sizeof(WCHAR));
+                    lpModule->Length = (USHORT)BufLen;
                 }
             }
             _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
@@ -1295,24 +1297,24 @@ NtUserDestroyCursor(
         goto leave;
     }
 
+    /* Can not destroy global objects */
+    if (CurIcon->head.ppi == NULL)
+    {
+       ERR("Trying to delete global cursor!\n");
+       ret = TRUE;
+       goto leave;
+    }
+
+    /* Maybe we have good reasons not to destroy this object */
+    if (CurIcon->head.ppi != PsGetCurrentProcessWin32Process())
+    {
+        /* No way, you're not touching my cursor */
+        ret = FALSE;
+        goto leave;
+    }
+
     if (!bForce)
     {
-        /* Can not destroy global objects */
-        if (CurIcon->head.ppi == NULL)
-        {
-           ERR("Trying to delete global cursor!\n");
-           ret = TRUE;
-           goto leave;
-        }
-
-        /* Maybe we have good reasons not to destroy this object */
-        if (CurIcon->head.ppi != PsGetCurrentProcessWin32Process())
-        {
-            /* No way, you're not touching my cursor */
-            ret = FALSE;
-            goto leave;
-        }
-
         if (CurIcon->CURSORF_flags & CURSORF_CURRENT)
         {
             WARN("Trying to delete current cursor!\n");

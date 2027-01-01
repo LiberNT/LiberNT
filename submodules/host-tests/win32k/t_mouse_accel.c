@@ -5,32 +5,13 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdio.h>
-#include <stdlib.h>
-#include <stdint.h>
+#include <win32k.h>
+#include "subsystems/win/win32k/user/ntuser/mouse.c"
+#include <hostrt.h>
 
-#define VOID void
-#define FASTCALL
-#define max(a, b) ((a) > (b) ? (a) : (b))
-#define min(a, b) ((a) < (b) ? (a) : (b))
-#define ASSERT(x) do { if (!(x)) { printf("ASSERT %s failed\n", #x); exit(1); } } while (0)
-typedef int32_t LONG, INT;
-typedef int64_t LONGLONG;
-typedef uint32_t ULONG, UINT;
-typedef uint8_t BOOLEAN;
+SPIVALUES gspv;
 
-static struct
-{
-    UINT uiSystemDpi;
-    struct { UINT FirstThreshold, SecondThreshold, Acceleration; } caiMouse;
-    LONGLONG SmoothMouseXCurve[5];
-    LONGLONG SmoothMouseYCurve[5];
-    INT iMouseSpeed;
-} gspv;
-
-static BOOLEAN UserIsEnteredExclusive(void) { return 1; }
-
-#include "mouse_accel_code.h"
+BOOL FASTCALL UserIsEnteredExclusive(VOID) { return TRUE; }
 
 int main(void)
 {

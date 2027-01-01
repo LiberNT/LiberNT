@@ -16,11 +16,11 @@ endif()
 spec2def(user32.dll user32.spec ADD_IMPORTLIB)
 
 include_directories(
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/subsys
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/subsys
     include
-    ${REACTOS_SOURCE_DIR}/sdk/include/wine
-    ${REACTOS_SOURCE_DIR}/subsystems/win/win32k/include
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/libpng)
+    ${LIBERNT_SOURCE_DIR}/sdk/include/wine
+    ${LIBERNT_SOURCE_DIR}/subsystems/win/win32k/include
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs/libpng)
 
 list(APPEND SOURCE
     controls/appswitch.c
@@ -78,8 +78,8 @@ list(APPEND SOURCE
     windows/text.c
     windows/window.c
     windows/winpos.c
-    ${REACTOS_SOURCE_DIR}/subsystems/win/win32k/user/rtl/image.c
-    ${REACTOS_SOURCE_DIR}/subsystems/win/win32k/user/rtl/text.c
+    ${LIBERNT_SOURCE_DIR}/subsystems/win/win32k/user/rtl/image.c
+    ${LIBERNT_SOURCE_DIR}/subsystems/win/win32k/user/rtl/text.c
     ${CMAKE_CURRENT_BINARY_DIR}/user32_stubs.c
     include/user32.h)
 
@@ -115,13 +115,13 @@ set(_user32_curres_args "")
 if(MSVC)
     # rc.exe takes no resource of a predefined type from a file, so the linker gets them compiled
     set(_user32_cursors_res ${CMAKE_CURRENT_BINARY_DIR}/user32_cursors.res)
-    set(_user32_curres_args ${_user32_cursors_res} ${REACTOS_SOURCE_DIR}/sdk/include/psdk/winuser.h)
+    set(_user32_curres_args ${_user32_cursors_res} ${LIBERNT_SOURCE_DIR}/sdk/include/psdk/winuser.h)
 endif()
 add_custom_command(
     OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/user32_cursors.rc ${_user32_cursors_res}
-    COMMAND ${CURRES_PYTHON_EXECUTABLE} ${REACTOS_SOURCE_DIR}/sdk/tools/curres.py ${CMAKE_CURRENT_SOURCE_DIR}/cursors.in ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/user32_cursors.rc
+    COMMAND ${CURRES_PYTHON_EXECUTABLE} ${LIBERNT_SOURCE_DIR}/sdk/tools/curres.py ${CMAKE_CURRENT_SOURCE_DIR}/cursors.in ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/user32_cursors.rc
         ${_user32_curres_args}
-    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/cursors.in ${REACTOS_SOURCE_DIR}/sdk/tools/curres.py ${_user32_cursor_files}
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/cursors.in ${LIBERNT_SOURCE_DIR}/sdk/tools/curres.py ${_user32_cursor_files}
     VERBATIM)
 set_source_files_properties(user32.rc PROPERTIES OBJECT_DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/user32_cursors.rc)
 if(MSVC)
@@ -149,4 +149,4 @@ add_dependencies(user32 asm)
 add_delay_importlibs(user32 usp10 libpng)
 add_importlibs(user32 gdi32 advapi32 kernel32 ntdll)
 add_pch(user32 include/user32.h SOURCE)
-add_cd_file(TARGET user32 DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET user32 DESTINATION libernt/system32 FOR all)

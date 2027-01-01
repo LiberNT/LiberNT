@@ -1129,6 +1129,61 @@ static void check_negative(void)
     check("generic FindAllAsync fixture", 0);
 }
 
+static void check_hresults(struct metadata *files, int count)
+{
+    static const struct { const char *type, *method, *result; } results[] =
+    {
+        {"Windows.Foundation.IAsyncInfo", "get_ErrorCode", "VWindows.Foundation.HResult"},
+        {"Windows.Management.Deployment.IDeploymentResult", "get_ExtendedErrorCode", "VWindows.Foundation.HResult"},
+        {"Windows.Management.Deployment.DeploymentResult", "get_ExtendedErrorCode", "VWindows.Foundation.HResult"},
+        {"Windows.Media.Playback.IMediaPlayerFailedEventArgs", "get_ExtendedErrorCode", "VWindows.Foundation.HResult"},
+        {"Windows.Media.Playback.MediaPlayerFailedEventArgs", "get_ExtendedErrorCode", "VWindows.Foundation.HResult"},
+        {"Windows.Security.Authentication.OnlineId.IOnlineIdSystemTicketResult", "get_ExtendedError", "VWindows.Foundation.HResult"},
+        {"Windows.Security.Authentication.OnlineId.OnlineIdSystemTicketResult", "get_ExtendedError", "VWindows.Foundation.HResult"},
+        {"Windows.Security.Authentication.OnlineId.IOnlineIdServiceTicket", "get_ErrorCode", "i4"},
+        {"Windows.Security.Authentication.OnlineId.OnlineIdServiceTicket", "get_ErrorCode", "i4"},
+        {"Windows.UI.Composition.ICompositionEffectFactory", "get_ExtendedError", "VWindows.Foundation.HResult"},
+        {"Windows.UI.Composition.CompositionEffectFactory", "get_ExtendedError", "VWindows.Foundation.HResult"},
+        {"Windows.UI.Notifications.IToastFailedEventArgs", "get_ErrorCode", "VWindows.Foundation.HResult"},
+        {"Windows.UI.Notifications.ToastFailedEventArgs", "get_ErrorCode", "VWindows.Foundation.HResult"},
+        {"Windows.Web.Http.IHttpGetBufferResult", "get_ExtendedError", "VWindows.Foundation.HResult"},
+        {"Windows.Web.Http.HttpGetBufferResult", "get_ExtendedError", "VWindows.Foundation.HResult"},
+        {"Windows.Web.Http.IHttpGetInputStreamResult", "get_ExtendedError", "VWindows.Foundation.HResult"},
+        {"Windows.Web.Http.HttpGetInputStreamResult", "get_ExtendedError", "VWindows.Foundation.HResult"},
+        {"Windows.Web.Http.IHttpGetStringResult", "get_ExtendedError", "VWindows.Foundation.HResult"},
+        {"Windows.Web.Http.HttpGetStringResult", "get_ExtendedError", "VWindows.Foundation.HResult"},
+        {"Windows.Web.Http.IHttpRequestResult", "get_ExtendedError", "VWindows.Foundation.HResult"},
+        {"Windows.Web.Http.HttpRequestResult", "get_ExtendedError", "VWindows.Foundation.HResult"}
+    };
+    unsigned i;
+    int j;
+
+    for (i = 0; i < sizeof(results) / sizeof(*results); ++i)
+    {
+        struct text value = {0};
+        uint32_t id = 0, method;
+
+        for (j = 0; j < count && !id; ++j)
+        {
+            md = &files[j];
+            id = find_type(results[i].type);
+        }
+        for (method = id ? first_method(id) : 0; id && method < method_end(id); ++method)
+        {
+            struct stream entry = at(row(MethodDef, method), 8), sig;
+
+            if (strcmp(name(&entry), results[i].method) != 0) continue;
+            sig = blob_at(&entry);
+            require(read_uint(&sig, 1) == 0x20 && compressed(&sig) == 0);
+            describe_type(&sig, &value, 0, 0);
+            break;
+        }
+        check(results[i].type, !strcmp(value.data, results[i].result));
+        if (strcmp(value.data, results[i].result) != 0)
+            fprintf(stderr, "%s returns %s, expected %s\n", results[i].method, value.data, results[i].result);
+    }
+}
+
 int main(int argc, char **argv)
 {
     struct metadata input = {0};
@@ -1151,6 +1206,17 @@ int main(int argc, char **argv)
         for (i = 3; i < argc; ++i) load(&files[i - 3], argv[i]);
         resolve(&input, files, argc - 3);
         for (i = 3; i < argc; ++i) free(files[i - 3].bytes);
+        free(files);
+    }
+    else if (argc >= 3 && !strcmp(argv[1], "--hresult"))
+    {
+        struct metadata *files = calloc(argc - 2, sizeof(*files));
+        int i;
+
+        if (!files) return 2;
+        for (i = 2; i < argc; ++i) load(&files[i - 2], argv[i]);
+        check_hresults(files, argc - 2);
+        for (i = 2; i < argc; ++i) free(files[i - 2].bytes);
         free(files);
     }
     else if (argc >= 3 && (!strcmp(argv[1], "--check") || !strcmp(argv[1], "--generated")))

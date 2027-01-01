@@ -33,6 +33,9 @@
 #include "dcom.h"
 #include "combase_private.h"
 
+#ifdef __LIBERNT__
+#include <assert.h>
+#endif
 #include "wine/debug.h"
 #include "wine/exception.h"
 
@@ -132,10 +135,17 @@ struct registered_class
 #ifdef __LIBERNT__
     BOOL suspended;
     BOOL used;
+    BOOL pending;
+    BOOL published;
+    IStream *local_server_stream;
 #endif
 };
 
 static struct list registered_classes = LIST_INIT(registered_classes);
+#ifdef __LIBERNT__
+static BOOL any_class_registered;
+static BOOL server_process_stopped;
+#endif
 
 static CRITICAL_SECTION registered_classes_cs;
 static CRITICAL_SECTION_DEBUG registered_classes_cs_debug =
@@ -183,8 +193,9 @@ IUnknown * com_get_registered_class_object(const struct apartment *apt, REFCLSID
                 !(cur->flags & (REGCLS_MULTIPLEUSE | REGCLS_MULTI_SEPARATE)))
             {
                 cur->used = TRUE;
-                revoke = TRUE;
+                revoke = cur->published;
                 revoke_cookie = cur->rpcss_cookie;
+                cur->published = FALSE;
             }
 #endif
             object = cur->object;
@@ -2043,9 +2054,50 @@ HRESULT WINAPI CoCreateInstanceFromApp(REFCLSID rclsid, IUnknown *outer, DWORD c
             count, results);
 }
 
+#ifdef __LIBERNT__
+static IActivationFilter *activation_filter;
+
+static HRESULT com_filter_class(DWORD clscontext, CLSID *clsid)
+{
+    IActivationFilter *filter = ReadPointerAcquire((void *const volatile *)&activation_filter);
+    struct tlsdata *tlsdata;
+    CLSID replacement;
+    HRESULT hr;
+
+    if (FAILED(hr = com_get_tlsdata(&tlsdata)))
+        return hr;
+    if (tlsdata->in_activation_filter)
+        return CO_E_NOT_SUPPORTED;
+
+    for (;;)
+    {
+        replacement = *clsid;
+        if (!(clscontext & CLSCTX_APPCONTAINER))
+            CoGetTreatAsClass(&replacement, clsid);
+        if (!filter)
+            return S_OK;
+
+        memset(&replacement, 0, sizeof(replacement));
+        tlsdata->in_activation_filter = TRUE;
+        hr = IActivationFilter_HandleActivation(filter, ACTIVATIONTYPE_UNCATEGORIZED, clsid, &replacement);
+        tlsdata->in_activation_filter = FALSE;
+        if (FAILED(hr))
+            return E_ACCESSDENIED;
+        if (IsEqualCLSID(&replacement, &CLSID_NULL) || IsEqualCLSID(&replacement, clsid))
+            return S_OK;
+        *clsid = replacement;
+    }
+}
+
+static HRESULT com_get_class_object(const CLSID *rclsid, DWORD clscontext,
+#else
 static HRESULT com_get_class_object(REFCLSID rclsid, DWORD clscontext,
+#endif
         COSERVERINFO *server_info, REFIID riid, void **obj)
 {
+#ifdef __LIBERNT__
+    CLSID clsid;
+#endif
     struct class_reg_data clsreg = { 0 };
     HRESULT hr = E_UNEXPECTED;
     IUnknown *registered_obj;
@@ -2061,6 +2113,17 @@ static HRESULT com_get_class_object(REFCLSID rclsid, DWORD clscontext,
         ERR("apartment not initialised\n");
         return CO_E_NOTINITIALIZED;
     }
+
+#ifdef __LIBERNT__
+    clsid = *rclsid;
+    if (FAILED(hr = com_filter_class(clscontext, &clsid)))
+    {
+        apartment_release(apt);
+        return hr;
+    }
+    rclsid = &clsid;
+    hr = E_UNEXPECTED;
+#endif
 
     if (server_info)
         FIXME("server_info name %s, authinfo %p\n", debugstr_w(server_info->pwszName), server_info->pAuthInfo);
@@ -2230,8 +2293,10 @@ HRESULT WINAPI DECLSPEC_HOTPATCH CoCreateInstanceEx(REFCLSID rclsid, IUnknown *o
     init_multi_qi(count, results, E_NOINTERFACE);
 
     clsid = *rclsid;
+#ifndef __LIBERNT__
     if (!(cls_context & CLSCTX_APPCONTAINER))
         CoGetTreatAsClass(rclsid, &clsid);
+#endif
 
     if (FAILED(hr = com_get_class_object(&clsid, cls_context, NULL, &IID_IClassFactory, (void **)&factory)))
         return hr;
@@ -2766,6 +2831,18 @@ static struct thread_context
     OXID oxid;
 } *mta_context;
 
+#ifdef __LIBERNT__
+static struct thread_context *neutral_context;
+
+/* The context shared by the threads of the apartment, NULL when each thread has its own */
+static struct thread_context **get_shared_context(const struct apartment *apt)
+{
+    if (apt->neutral)
+        return &neutral_context;
+    return apt->multi_threaded ? &mta_context : NULL;
+}
+#endif
+
 static inline struct thread_context *impl_from_IComThreadingInfo(IComThreadingInfo *iface)
 {
     return CONTAINING_RECORD(iface, struct thread_context, IComThreadingInfo_iface);
@@ -2831,6 +2908,9 @@ static void context_token_release(IObjContext *iface)
             return;
         }
         if (context == mta_context) mta_context = NULL;
+#ifdef __LIBERNT__
+        if (context == neutral_context) neutral_context = NULL;
+#endif
         LeaveCriticalSection(&context_cs);
 
         free(context);
@@ -2993,7 +3073,7 @@ static HRESULT WINAPI thread_context_callback_ContextCallback(IContextCallback *
     }
 
 #ifdef __LIBERNT__
-    if (!apt->multi_threaded && context == mta_context)
+    if ((!apt->multi_threaded || apt->neutral) && context == mta_context)
     {
         IComThreadingInfo *cti = NULL;
         IObjContext *saved_token;
@@ -3197,6 +3277,9 @@ static const IObjContextVtbl thread_object_context_vtbl =
 HRESULT WINAPI CoGetContextToken(ULONG_PTR *token)
 {
     struct tlsdata *tlsdata;
+#ifdef __LIBERNT__
+    struct thread_context **shared;
+#endif
     struct apartment *apt;
     HRESULT hr;
 
@@ -3214,25 +3297,45 @@ HRESULT WINAPI CoGetContextToken(ULONG_PTR *token)
         return CO_E_NOTINITIALIZED;
     }
 
+#ifdef __LIBERNT__
+    shared = get_shared_context(apt);
+#endif
+
     if (tlsdata->context_token)
     {
         struct thread_context *context = impl_from_IObjContext(tlsdata->context_token);
+#ifdef __LIBERNT__
+        if (shared ? context != *shared : (context == mta_context || context == neutral_context))
+#else
         if ((apt->multi_threaded && context != mta_context) ||
             (!apt->multi_threaded && context == mta_context))
+#endif
         {
             context_token_release(tlsdata->context_token);
             tlsdata->context_token = NULL;
         }
     }
 
+#ifdef __LIBERNT__
+    if (!tlsdata->context_token && shared && *shared)
+#else
     if (!tlsdata->context_token && apt->multi_threaded && mta_context)
+#endif
     {
         EnterCriticalSection(&context_cs);
+#ifdef __LIBERNT__
+        if (*shared)
+        {
+            tlsdata->context_token = &(*shared)->IObjContext_iface;
+            InterlockedIncrement(&(*shared)->ref);
+        }
+#else
         if (mta_context)
         {
             tlsdata->context_token = &mta_context->IObjContext_iface;
             InterlockedIncrement(&mta_context->ref);
         }
+#endif
         LeaveCriticalSection(&context_cs);
     }
 
@@ -3254,15 +3357,28 @@ HRESULT WINAPI CoGetContextToken(ULONG_PTR *token)
         context->reported_ref = 0;
         context->oxid = apt->oxid;
 
+#ifdef __LIBERNT__
+        if (shared)
+#else
         if (apt->multi_threaded)
+#endif
         {
             EnterCriticalSection(&context_cs);
+#ifdef __LIBERNT__
+            if (!*shared)
+                *shared = context;
+#else
             if (!mta_context)
                 mta_context = context;
+#endif
             else
             {
                 context_token_release(&context->IObjContext_iface);
+#ifdef __LIBERNT__
+                context = *shared;
+#else
                 context = mta_context;
+#endif
                 InterlockedIncrement(&context->ref);
             }
             LeaveCriticalSection(&context_cs);
@@ -3511,6 +3627,10 @@ HRESULT WINAPI CoGetApartmentType(APTTYPE *type, APTTYPEQUALIFIER *qualifier)
 
     if (!tlsdata->apt)
         *type = APTTYPE_CURRENT;
+#ifdef __LIBERNT__
+    else if (tlsdata->apt->neutral)
+        *type = APTTYPE_NA;
+#endif
     else if (tlsdata->apt->multi_threaded)
         *type = APTTYPE_MTA;
     else if (tlsdata->apt->main)
@@ -3519,6 +3639,10 @@ HRESULT WINAPI CoGetApartmentType(APTTYPE *type, APTTYPEQUALIFIER *qualifier)
         *type = APTTYPE_STA;
 
     *qualifier = APTTYPEQUALIFIER_NONE;
+#ifdef __LIBERNT__
+    if (*type == APTTYPE_NA)
+        *qualifier = APTTYPEQUALIFIER_NA_ON_MTA;
+#endif
 
     if (!tlsdata->apt && (apt = apartment_get_mta()))
     {
@@ -3531,6 +3655,54 @@ HRESULT WINAPI CoGetApartmentType(APTTYPE *type, APTTYPEQUALIFIER *qualifier)
     return tlsdata->apt ? S_OK : CO_E_NOTINITIALIZED;
 }
 
+#ifdef __LIBERNT__
+static void publish_local_server(struct registered_class *entry)
+{
+    HRESULT hr;
+
+    assert(registered_classes_cs.OwningThread == ULongToHandle(GetCurrentThreadId()));
+
+    if (!entry->local_server_stream || entry->published || entry->suspended || entry->used || server_process_stopped)
+        return;
+
+    assert(!entry->pending);
+
+    hr = rpc_register_local_server(&entry->clsid, entry->local_server_stream, entry->flags, &entry->rpcss_cookie);
+    if (FAILED(hr))
+        WARN("Failed to register class %s, hr %#lx.\n", debugstr_guid(&entry->clsid), hr);
+    entry->published = SUCCEEDED(hr);
+}
+
+static void unpublish_local_server(struct registered_class *entry)
+{
+    assert(registered_classes_cs.OwningThread == ULongToHandle(GetCurrentThreadId()));
+
+    if (!entry->published)
+        return;
+
+    assert(entry->local_server_stream);
+    assert(!entry->used);
+    assert(!entry->pending);
+    rpc_revoke_local_server(entry->rpcss_cookie);
+    entry->published = FALSE;
+}
+
+static void suspend_local_servers(void)
+{
+    struct registered_class *cur;
+
+    assert(registered_classes_cs.OwningThread == ULongToHandle(GetCurrentThreadId()));
+
+    LIST_FOR_EACH_ENTRY(cur, &registered_classes, struct registered_class, entry)
+    {
+        if (!(cur->clscontext & CLSCTX_LOCAL_SERVER))
+            continue;
+        cur->suspended = TRUE;
+        unpublish_local_server(cur);
+    }
+}
+
+#endif
 /******************************************************************************
  *        CoRegisterClassObject    (combase.@)
  * BUGS
@@ -3543,6 +3715,10 @@ HRESULT WINAPI CoRegisterClassObject(REFCLSID rclsid, IUnknown *object, DWORD cl
     static LONG next_cookie;
 
     struct registered_class *newclass;
+#ifdef __LIBERNT__
+    struct registered_class *cur;
+    DWORD class_cookie;
+#endif
     IUnknown *found_object;
     struct apartment *apt;
     HRESULT hr = S_OK;
@@ -3603,6 +3779,7 @@ HRESULT WINAPI CoRegisterClassObject(REFCLSID rclsid, IUnknown *object, DWORD cl
     newclass->flags = flags;
 #ifdef __LIBERNT__
     newclass->suspended = !!(flags & REGCLS_SUSPENDED);
+    newclass->pending = newclass->suspended && (clscontext & CLSCTX_LOCAL_SERVER);
 #endif
 
     if (!(newclass->cookie = InterlockedIncrement(&next_cookie)))
@@ -3611,11 +3788,20 @@ HRESULT WINAPI CoRegisterClassObject(REFCLSID rclsid, IUnknown *object, DWORD cl
     newclass->object = object;
     IUnknown_AddRef(newclass->object);
 
+#ifdef __LIBERNT__
+    /* Another thread may revoke the class as soon as it is in the list */
+    *cookie = class_cookie = newclass->cookie;
+#endif
     EnterCriticalSection(&registered_classes_cs);
     list_add_tail(&registered_classes, &newclass->entry);
+#ifdef __LIBERNT__
+    any_class_registered = TRUE;
+#endif
     LeaveCriticalSection(&registered_classes_cs);
 
+#ifndef __LIBERNT__
     *cookie = newclass->cookie;
+#endif
 
     if (clscontext & CLSCTX_LOCAL_SERVER)
     {
@@ -3633,8 +3819,25 @@ HRESULT WINAPI CoRegisterClassObject(REFCLSID rclsid, IUnknown *object, DWORD cl
             surrogate_class_ready();
 
 #endif
+#ifdef __LIBERNT__
+        EnterCriticalSection(&registered_classes_cs);
+        LIST_FOR_EACH_ENTRY(cur, &registered_classes, struct registered_class, entry)
+        {
+            if (cur->cookie != class_cookie)
+                continue;
+            assert(!cur->local_server_stream);
+            cur->local_server_stream = marshal_stream;
+            marshal_stream = NULL;
+            publish_local_server(cur);
+            break;
+        }
+        LeaveCriticalSection(&registered_classes_cs);
+        if (marshal_stream)
+            IStream_Release(marshal_stream);
+#else
         hr = rpc_register_local_server(&newclass->clsid, marshal_stream, flags, &newclass->rpcss_cookie);
         IStream_Release(marshal_stream);
+#endif
     }
 
     apartment_release(apt);
@@ -3646,11 +3849,13 @@ static void com_revoke_class_object(struct registered_class *entry)
     list_remove(&entry->entry);
 
 #ifdef __LIBERNT__
-    if ((entry->clscontext & CLSCTX_LOCAL_SERVER) && !entry->used)
+    unpublish_local_server(entry);
+    if (entry->local_server_stream)
+        IStream_Release(entry->local_server_stream);
 #else
     if (entry->clscontext & CLSCTX_LOCAL_SERVER)
-#endif
         rpc_revoke_local_server(entry->rpcss_cookie);
+#endif
 
     IUnknown_Release(entry->object);
     free(entry);
@@ -3778,10 +3983,8 @@ ULONG WINAPI CoReleaseServerProcess(void)
 #ifdef __LIBERNT__
     if (!refs)
     {
-        struct registered_class *cur;
-
-        LIST_FOR_EACH_ENTRY(cur, &registered_classes, struct registered_class, entry)
-            cur->suspended = TRUE;
+        server_process_stopped = TRUE;
+        suspend_local_servers();
     }
 #else
     /* FIXME: suspend objects */
@@ -3828,7 +4031,11 @@ HRESULT WINAPI CoDisconnectObject(IUnknown *object, DWORD reserved)
     {
         stub_manager_disconnect(manager);
         /* Release stub manager twice, to remove the apartment reference. */
+#ifdef __LIBERNT__
+        stub_manager_release_apartment_ref(manager);
+#else
         stub_manager_int_release(manager);
+#endif
         stub_manager_int_release(manager);
     }
 
@@ -3857,6 +4064,9 @@ HRESULT WINAPI CoLockObjectExternal(IUnknown *object, BOOL lock, BOOL last_unloc
         return CO_E_NOTINITIALIZED;
     }
 
+#ifdef __LIBERNT__
+    apt = apartment_for_object(apt, object);
+#endif
     stubmgr = get_stub_manager_from_object(apt, object, lock);
     if (!stubmgr)
     {
@@ -3952,13 +4162,10 @@ BOOL WINAPI CoIsHandlerConnected(IUnknown *object)
 HRESULT WINAPI CoSuspendClassObjects(void)
 {
 #ifdef __LIBERNT__
-    struct registered_class *cur;
-
     TRACE("\n");
 
     EnterCriticalSection(&registered_classes_cs);
-    LIST_FOR_EACH_ENTRY(cur, &registered_classes, struct registered_class, entry)
-        cur->suspended = TRUE;
+    suspend_local_servers();
     LeaveCriticalSection(&registered_classes_cs);
 #else
     FIXME("\n");
@@ -3974,18 +4181,33 @@ HRESULT WINAPI CoResumeClassObjects(void)
 {
 #ifdef __LIBERNT__
     struct registered_class *cur;
+    BOOL resumed;
 
     TRACE("\n");
 
     EnterCriticalSection(&registered_classes_cs);
+    resumed = !any_class_registered;
     LIST_FOR_EACH_ENTRY(cur, &registered_classes, struct registered_class, entry)
+    {
+        if (!(cur->clscontext & CLSCTX_LOCAL_SERVER))
+            continue;
         cur->suspended = FALSE;
+        /* Windows 11 offers a class to other processes only on the first resume after a suspended registration */
+        if (cur->pending)
+        {
+            cur->pending = FALSE;
+            publish_local_server(cur);
+            resumed = TRUE;
+        }
+    }
     LeaveCriticalSection(&registered_classes_cs);
+
+    return resumed ? S_OK : HRESULT_FROM_WIN32(RPC_X_INVALID_BOUND);
 #else
     FIXME("stub\n");
-#endif
 
     return S_OK;
+#endif
 }
 
 #ifndef __LIBERNT__
@@ -4024,9 +4246,21 @@ BOOL WINAPI CoIsOle1Class(REFCLSID clsid)
  */
 HRESULT WINAPI CoRegisterActivationFilter(IActivationFilter *filter)
 {
+#ifdef __LIBERNT__
+    IActivationFilter *previous;
+
+    TRACE("%p.\n", filter);
+
+    if (!filter)
+        return E_INVALIDARG;
+
+    previous = InterlockedCompareExchangePointer((void **)&activation_filter, filter, NULL);
+    return !previous || previous == filter ? S_OK : CO_E_NOT_SUPPORTED;
+#else
     FIXME("%p stub\n", filter);
 
     return E_NOTIMPL;
+#endif
 }
 
 static void com_cleanup_tlsdata(void)
@@ -4038,7 +4272,14 @@ static void com_cleanup_tlsdata(void)
         return;
 
     if (tlsdata->apt)
+#ifdef __LIBERNT__
+    {
+        apartment_leave(tlsdata->apt, FALSE, tlsdata->hosting);
+        tlsdata->apt = NULL;
+    }
+#else
         apartment_leave(tlsdata->apt, FALSE);
+#endif
     if (tlsdata->implicit_mta_cookie)
         apartment_decrement_mta_usage(tlsdata->implicit_mta_cookie, FALSE);
 

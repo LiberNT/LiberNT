@@ -52,6 +52,17 @@ LdrpBuildArm64EcImportName(PUNICODE_STRING ImportName,
     RedirectedImportName->Buffer[RedirectedImportName->Length / sizeof(WCHAR)] = UNICODE_NULL;
     return STATUS_SUCCESS;
 }
+
+static
+BOOLEAN
+LdrpIsArm64EcBridge(PVOID ImageBase)
+{
+    const UNICODE_STRING BridgeName = RTL_CONSTANT_STRING(L"ntdll_chpe.dll");
+    PLDR_DATA_TABLE_ENTRY LdrEntry;
+
+    return LdrpCheckForLoadedDllHandle(ImageBase, &LdrEntry) &&
+           RtlEqualUnicodeString(&LdrEntry->BaseDllName, &BridgeName, TRUE);
+}
 #endif
 
 typedef struct _LDRP_IAT_PROTECTION_CONTEXT
@@ -1091,7 +1102,8 @@ FailurePath:
 
                     /* Dynamic lookups use a synthetic import-name buffer.
                      * Use the exporting image to select its forwarder's ABI. */
-                    if (NT_SUCCESS(Status) && ChpeShouldRedirectImport(Static ? ImportBase : ExportBase, ChpeCandidateName))
+                    if (NT_SUCCESS(Status) && !LdrpIsArm64EcBridge(ExportBase) &&
+                        ChpeShouldRedirectImport(StaticImporter ? StaticImporter->DllBase : ExportBase, ChpeCandidateName))
                     {
                         Status = LdrpBuildArm64EcImportName(ChpeCandidateName, &ChpeImportName);
                         if (NT_SUCCESS(Status) && RtlDoesFileExists_UStr(&ChpeImportName))

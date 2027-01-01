@@ -73,6 +73,8 @@ NTSTATUS NtfsVolumeQueryInformation(PNtfsVolume DiskVolume, PNtfsVolumeInformati
     MetadataQueries++;
     RtlZeroMemory(Information, sizeof(*Information));
     Information->BytesPerSector = 512;
+    Information->BytesPerFileRecordSegment = 32;
+    Information->MftValidDataLength = 6 * 32;
     return STATUS_SUCCESS;
 }
 
@@ -90,6 +92,9 @@ NTSTATUS NtfsVolumeTrackUse(PNtfsVolume DiskVolume, BOOLEAN Enable)
     Tracked = Enable;
     return NtfsVolumeSettle(DiskVolume);
 }
+
+PNtfsLogFileService NtfsVolumeGetLFS(PNtfsVolume Disk) { return NULL; }
+NTSTATUS NTAPI FsRtlGetSectorSizeInformation(PDEVICE_OBJECT Disk, PFILE_FS_SECTOR_SIZE_INFORMATION Sizes) { return STATUS_NOT_SUPPORTED; }
 
 NTSTATUS NtfsVolumeSetFlags(PNtfsVolume DiskVolume, USHORT Set, USHORT Clear)
 {
@@ -128,7 +133,7 @@ PNtfsMasterFileTable NtfsVolumeGetMft(PNtfsVolume Disk)
 {
     HOST_CHECK(Disk == Volume.DiskVolume && !Volume.VolumeStateMutex.Owner);
     MetadataQueries++;
-    return QueryFailure == STATUS_INVALID_DEVICE_STATE ? NULL : (PNtfsMasterFileTable)Disk;
+    return (PNtfsMasterFileTable)Disk;
 }
 
 NTSTATUS NtfsMasterFileTableReadFileRecord(PNtfsMasterFileTable Mft, ULONGLONG Requested, PULONGLONG Returned,
@@ -136,12 +141,7 @@ NTSTATUS NtfsMasterFileTableReadFileRecord(PNtfsMasterFileTable Mft, ULONGLONG R
 {
     HOST_CHECK(ExIsResourceAcquiredExclusiveLite(&Volume.MetadataResource));
     HOST_CHECK(Mft == (PNtfsMasterFileTable)Volume.DiskVolume && Requested == 5);
-    if (!Buffer)
-    {
-        *Length = 32;
-        return STATUS_BUFFER_TOO_SMALL;
-    }
-    HOST_CHECK(*Length == 32);
+    HOST_CHECK(Buffer && *Length == 32);
     if (!NT_SUCCESS(QueryFailure))
         return QueryFailure;
     RtlFillMemory(Buffer, 32, 0xc3);
@@ -271,6 +271,13 @@ NTSTATUS NtfsDiskFlushVolumeKm(PDEVICE_OBJECT Target)
     return Flushes == FailFlush ? STATUS_IO_DEVICE_ERROR : STATUS_SUCCESS;
 }
 
+NTSTATUS NtfsDiskFlushMediaKm(PDEVICE_OBJECT Target)
+{
+    HOST_CHECK(Target == &Storage && !Volume.VolumeStateMutex.Owner);
+    HOST_CHECK(Volume.Dismounting != Volume.Dismounted);
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS SendFile(PFILE_OBJECT Target, UCHAR Major, ULONG Code, BOOLEAN FailPool)
 {
     PIRP Irp = IoAllocateIrp(1, FALSE);
@@ -352,7 +359,7 @@ static VOID CheckVolumeQuery(PFILE_OBJECT Target, ULONG Code, NTSTATUS Expected)
         if (Code == FSCTL_GET_NTFS_FILE_RECORD)
         {
             Stack->Parameters.FileSystemControl.InputBufferLength = sizeof(Output.Input);
-            if (Expected == STATUS_BUFFER_TOO_SMALL)
+            if (Expected == STATUS_BUFFER_OVERFLOW)
                 Stack->Parameters.FileSystemControl.OutputBufferLength =
                     FIELD_OFFSET(NTFS_FILE_RECORD_OUTPUT_BUFFER, FileRecordBuffer) + 31;
             Output.Input.FileReferenceNumber.QuadPart = 5;
@@ -365,8 +372,8 @@ static VOID CheckVolumeQuery(PFILE_OBJECT Target, ULONG Code, NTSTATUS Expected)
                    "FSCTL %x returned %08x", (unsigned)Code, (unsigned)Status);
     HOST_CHECK(!Volume.VolumeStateMutex.Owner && !ExIsResourceAcquiredSharedLite(&Volume.MetadataResource));
     HOST_CHECK(HostCompletedIrps == Completed + (Nested ? 2 : 1));
-    HOST_CHECK(MetadataQueries == Queries + (Expected != STATUS_VOLUME_DISMOUNTED));
-    if (Expected != STATUS_SUCCESS)
+    HOST_CHECK((MetadataQueries != Queries) == (Expected != STATUS_VOLUME_DISMOUNTED));
+    if (NT_ERROR(Expected))
     {
         HOST_CHECK(!Irp->IoStatus.Information && !memcmp(&Output, &Before, sizeof(Output)));
     }
@@ -385,7 +392,8 @@ static VOID CheckVolumeQuery(PFILE_OBJECT Target, ULONG Code, NTSTATUS Expected)
     }
     else if (Code == FSCTL_GET_NTFS_FILE_RECORD)
     {
-        HOST_CHECK(Irp->IoStatus.Information == FIELD_OFFSET(NTFS_FILE_RECORD_OUTPUT_BUFFER, FileRecordBuffer) + 32);
+        HOST_CHECK(Irp->IoStatus.Information == FIELD_OFFSET(NTFS_FILE_RECORD_OUTPUT_BUFFER, FileRecordBuffer) +
+                                                (Expected == STATUS_BUFFER_OVERFLOW ? 31 : 32));
         HOST_CHECK(Output.Record.FileReferenceNumber.QuadPart == 5 && Output.Record.FileRecordLength == 32);
         HOST_CHECK(Output.Record.FileRecordBuffer[0] == 0xc3);
     }
@@ -417,9 +425,7 @@ static VOID CheckVolumeQueries(PFILE_OBJECT Target, NTSTATUS Expected)
 
 static VOID CheckQueryFailures(VOID)
 {
-    CheckVolumeQuery(&Object, FSCTL_GET_NTFS_FILE_RECORD, STATUS_BUFFER_TOO_SMALL);
-    QueryFailure = STATUS_INVALID_DEVICE_STATE;
-    CheckVolumeQuery(&Object, FSCTL_GET_NTFS_FILE_RECORD, QueryFailure);
+    CheckVolumeQuery(&Object, FSCTL_GET_NTFS_FILE_RECORD, STATUS_BUFFER_OVERFLOW);
     QueryFailure = STATUS_IO_DEVICE_ERROR;
     CheckVolumeQuery(&Object, FSCTL_GET_NTFS_FILE_RECORD, QueryFailure);
     CheckVolumeQuery(&Object, FSCTL_GET_VOLUME_BITMAP, QueryFailure);
@@ -443,6 +449,7 @@ static VOID Mount(VOID)
     Object.FsContext2 = &File;
     File.IsVolumeOpen = TRUE;
     File.DesiredAccess = FILE_READ_DATA | FILE_WRITE_DATA;
+    File.ManageVolumeAccess = TRUE;
     Volume.StorageDevice = &Storage;
     Volume.DiskVolume = (PNtfsVolume)&Volume;
     Volume.OpenHandleCount = 1;
@@ -524,6 +531,7 @@ static VOID CheckShrinkLock(VOID)
     Fresh = &Another;
     Another.FsContext2 = &Next;
     Next.IsVolumeOpen = TRUE;
+    Next.ManageVolumeAccess = TRUE;
     Volume.VolumeHandleCount++;
     Volume.VolumeShareAccess.OpenCount++;
     HOST_CHECK(NtfsAddOpenHandle(&Volume) == STATUS_SUCCESS);
@@ -662,6 +670,7 @@ static VOID CheckUnlock(BOOLEAN CloseOldFirst)
     Fresh = &Another;
     Another.FsContext2 = &Next;
     Next.IsVolumeOpen = TRUE;
+    Next.ManageVolumeAccess = TRUE;
     Volume.VolumeHandleCount++;
     Volume.VolumeShareAccess.OpenCount++;
     HOST_CHECK(NtfsAddOpenHandle(&Volume) == STATUS_SUCCESS);

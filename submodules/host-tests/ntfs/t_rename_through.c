@@ -5,6 +5,7 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#include "drivers/filesystems/ntfs_new/setinfo.c"
 #include "drivers/filesystems/ntfs_new/fileinfo.c"
 #include "drivers/filesystems/ntfs_new/flush.c"
 #include <hostrt.h>
@@ -50,6 +51,18 @@ BOOLEAN NtfsFindTunnelName(PVolumeContextBlock VolCB, ULONGLONG Reference, PUNIC
 {
     RtlZeroMemory(Tunnel, sizeof(*Tunnel));
     return FALSE;
+}
+
+NTSTATUS NtfsGetIdRenamePrefix(PVolumeContextBlock VolCB, PFileContextBlock FileCB, PUNICODE_STRING Prefix)
+{
+    RtlZeroMemory(Prefix, sizeof(*Prefix));
+    return STATUS_SUCCESS;
+}
+
+SIZE_T NtfsCollectOpenByIdBelow(PVolumeContextBlock VolCB, PFileContextBlock FileCB, PCUNICODE_STRING Prefix,
+                                PFileContextBlock *Files, SIZE_T Capacity)
+{
+    return 0;
 }
 
 NTSTATUS NtfsFindOpenLink(PVolumeContextBlock VolCB, PFileContextBlock FileCB, PNTFS_NATIVE_LCB *Link)

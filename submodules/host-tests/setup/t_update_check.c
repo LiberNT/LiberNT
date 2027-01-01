@@ -5,76 +5,45 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdint.h>
-#include <stdio.h>
-#include <string.h>
-#include <wchar.h>
+#include "updagent.h"
 
-typedef int BOOL, HRESULT;
-typedef uint32_t ULONG, DWORD;
-typedef uint64_t ULONGLONG;
-typedef wchar_t WCHAR, *PWSTR;
-typedef char *PSTR;
+static const char Hash[] = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
-#define _Out_
-#define MAX_PATH 260
-#define UPDATE_ID_CHARS 39
-#define ERROR_SUCCESS 0
-#define ERROR_INVALID_DATA 13
-#define ERROR_BUFFER_OVERFLOW 111
-#define FAILED(hr) ((hr) < 0)
-#define ZeroMemory(ptr, size) memset(ptr, 0, size)
-#define HeapFree(heap, flags, ptr) ((void)(ptr))
-#define RegGetValueW(root, key, name, flags, type, data, size) ((void)(size), ERROR_SUCCESS)
-#define StringCchCopyW(...) ((void)0)
-#define StringCchPrintfW(dst, ...) ((void)(dst), ERROR_SUCCESS)
-#define GetTempPathW(length, dst) ((void)(dst), 1)
-#define DownloadFile(...) (++Requests, ERROR_SUCCESS)
-#define ReadSmallFile(...) "response"
-#define DeleteFileW(...) ((void)0)
-#define JsonNumber(json, name) (strcmp(name, "build") == 0 ? 57 : 1)
-#define CopyJsonString(json, name, dst, size) wcscpy(dst, L"test")
-#define JsonString(...) NULL
-#define JsonBoolean(...) Offered
-#define IsSha256(...) 1
-#define IsStageIntact() 1
-#define ReadStagedRequest(tag, entry, previous) ((void)(entry), (void)(previous), *(tag) = 1)
-#define CurrentTime() 0
-#define WriteSetting(name, type, data, size) ((void)(data), ++Writes)
-#define DPRINT1(...) ((void)0)
-
-static ULONG LocalBuild;
-static int Requests, Writes;
-static BOOL Offered;
-
-#include "update_check.h"
-
-static int
+static void
 Check(ULONG Installed, BOOL Published, BOOL Expected)
 {
-    UPDATE_INFO Info = { .Available = 1, .Staged = 1, .TagId = 42 };
+    UPDATE_INFO Info = { .Available = TRUE, .Staged = TRUE, .TagId = 42 };
+    WCHAR Build[32];
     DWORD Error;
 
     LocalBuild = Installed;
-    Offered = Published;
+    StagedTagId = 1;
+    StageExists = TRUE;
     Requests = Writes = 0;
+    RequestedUrl[0] = 0;
+    snprintf(Response, sizeof(Response), "{\"available\": %s, \"tag_id\": 1, \"build\": 57, \"size\": 1, \"tag_name\": \"test\", "
+             "\"url\": \"test\", \"sha256\": \"%s\"}", Published ? "true" : "false", Hash);
     Error = CheckForUpdate(&Info);
-    if (Error == (Installed ? ERROR_SUCCESS : ERROR_INVALID_DATA) &&
-        Info.Available == Expected && Info.Staged == Expected &&
-        Info.TagId == (Installed != 0) && Requests == (Installed != 0) && Writes == (Installed != 0) + 2 * Expected)
-        return 0;
-
-    fprintf(stderr, "installed %u, published %d: error %u, available %d, staged %d, requests %d, writes %d\n",
-            Installed, Published, Error, Info.Available, Info.Staged, Requests, Writes);
-    return 1;
+    HOST_CHECK(Error == (Installed ? ERROR_SUCCESS : ERROR_INVALID_DATA));
+    HOST_CHECK_MSG(Info.Available == Expected, "installed %u, published %d: available %d", (unsigned)Installed, Published, Info.Available);
+    HOST_CHECK_MSG(Info.Staged == Expected, "installed %u, published %d: staged %d", (unsigned)Installed, Published, Info.Staged);
+    HOST_CHECK(Info.TagId == (Installed != 0));
+    HOST_CHECK(Requests == (Installed != 0));
+    HOST_CHECK(Writes == (Installed != 0) + 2 * Expected);
+    if (Installed)
+    {
+        StringCchPrintfW(Build, ARRAYSIZE(Build), L"&build=%lu&", Installed);
+        HOST_CHECK(wcsstr(RequestedUrl, Build) != NULL);
+        HOST_CHECK(Info.Build == 57 && Info.Size == 1 && !wcscmp(Info.TagName, L"test"));
+    }
 }
 
 int main(void)
 {
-    int Failures = Check(0, 1, 0);
-    Failures += Check(56, 1, 1);
-    Failures += Check(57, 1, 0);
-    Failures += Check(58, 1, 0);
-    Failures += Check(56, 0, 0);
-    return Failures != 0;
+    Check(0, TRUE, FALSE);
+    Check(56, TRUE, TRUE);
+    Check(57, TRUE, FALSE);
+    Check(58, TRUE, FALSE);
+    Check(56, FALSE, FALSE);
+    return HOST_CHECK_DONE();
 }

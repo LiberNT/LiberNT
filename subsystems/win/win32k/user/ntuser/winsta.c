@@ -22,6 +22,8 @@ DBG_DEFAULT_CHANNEL(UserWinsta);
 /* Winlogon SAS window */
 HWND hwndSAS = NULL;
 ULONG gulRemoteSessionId = MAXULONG;
+LIST_ENTRY gWindowStationList;
+EX_PUSH_LOCK gWindowStationListLock;
 
 /* Full path to WindowStations directory */
 
@@ -166,6 +168,8 @@ InitWindowStationImpl(VOID)
                                                 WINSTA_EXECUTE,
                                                 WINSTA_ACCESS_ALL};
 
+    InitializeListHead(&gWindowStationList);
+
     /* Set Winsta Object Attributes */
 #ifdef _WIN64
     ExWindowStationObjectType->TypeInfo.DefaultNonPagedPoolCharge = 272;
@@ -247,6 +251,12 @@ IntWinStaObjectDelete(
     TRACE("Deleting window station 0x%p\n", WinSta);
 
     WinSta->Flags |= WSS_DYING;
+
+    KeEnterCriticalRegion();
+    ExfAcquirePushLockExclusive(&gWindowStationListLock);
+    RemoveEntryList(&WinSta->StationListEntry);
+    ExfReleasePushLockExclusive(&gWindowStationListLock);
+    KeLeaveCriticalRegion();
 
     if (Session && WinSta == Session->InputWindowStation)
     {
@@ -907,9 +917,13 @@ IntCreateWindowStation(
                                 (PVOID*)&hWinSta);
     if (NT_SUCCESS(Status))
     {
-        TRACE("IntCreateWindowStation opened window station '%wZ'\n",
-              ObjectAttributes->ObjectName);
+        TRACE("IntCreateWindowStation opened window station 0x%p\n", hWinSta);
         *phWinSta = hWinSta;
+        return Status;
+    }
+    if (Status == STATUS_ACCESS_DENIED)
+    {
+        SetLastNtError(Status);
         return Status;
     }
 
@@ -939,12 +953,14 @@ IntCreateWindowStation(
                             (PVOID*)&WindowStation);
     if (!NT_SUCCESS(Status))
     {
-        ERR("ObCreateObject failed for window station '%wZ', Status 0x%08lx\n",
-            ObjectAttributes->ObjectName, Status);
+        ERR("ObCreateObject failed for the window station, Status 0x%08lx\n", Status);
         SetLastNtError(Status);
         return Status;
     }
     RtlZeroMemory(WindowStation, sizeof(WINSTATION_OBJECT));
+    ExfAcquirePushLockExclusive(&gWindowStationListLock);
+    InsertTailList(&gWindowStationList, &WindowStation->StationListEntry);
+    ExfReleasePushLockExclusive(&gWindowStationListLock);
 
     /* Assign the session ID to the window station */
     WindowStation->dwSessionId = PsGetCurrentProcessSessionId(); // gSessionId
@@ -954,8 +970,7 @@ IntCreateWindowStation(
     Status = RtlCreateAtomTable(37, &WindowStation->AtomTable);
     if (!NT_SUCCESS(Status))
     {
-        ERR("RtlCreateAtomTable failed for window station '%wZ', Status 0x%08lx\n",
-            ObjectAttributes->ObjectName, Status);
+        ERR("RtlCreateAtomTable failed for the window station, Status 0x%08lx\n", Status);
         ObDereferenceObject(WindowStation);
         SetLastNtError(Status);
         return Status;
@@ -988,6 +1003,7 @@ IntCreateWindowStation(
         }
     }
 
+    ObReferenceObject(WindowStation);
     Status = ObInsertObject(WindowStation,
                             NULL,
                             dwDesiredAccess,
@@ -998,15 +1014,24 @@ IntCreateWindowStation(
     {
         ERR("ObInsertObject failed for window station, Status 0x%08lx\n", Status);
         /* WindowStation is dereferenced on ObInsertObject() failure */
+        ObDereferenceObject(WindowStation);
         SetLastNtError(Status);
         return Status;
+    }
+    if (Status != STATUS_SUCCESS)
+    {
+        TRACE("Another window station has this name, Status 0x%08lx\n", Status);
+        ObDereferenceObject(WindowStation);
+        *phWinSta = hWinSta;
+        SetLastNtError(STATUS_SUCCESS);
+        return STATUS_SUCCESS;
     }
 
     if (DefaultSecurity && Session && Session->WinStaDir)
     {
         Status = IntInheritWinstaSecurity(WindowStation, Session->WinStaDir);
         if (!NT_SUCCESS(Status))
-            ERR("Failed to give window station %p its inherited security, Status 0x%08lx\n", ObjectAttributes->ObjectName, Status);
+            ERR("Failed to give window station %p its inherited security, Status 0x%08lx\n", WindowStation, Status);
     }
 
     // FIXME! TODO: Add this new window station to a linked list
@@ -1031,9 +1056,9 @@ IntCreateWindowStation(
         UserEnterCo();
     }
 
-    TRACE("IntCreateWindowStation created window station '%wZ' object 0x%p handle 0x%p\n",
-          ObjectAttributes->ObjectName, WindowStation, hWinSta);
+    TRACE("IntCreateWindowStation created window station object 0x%p handle 0x%p\n", WindowStation, hWinSta);
 
+    ObDereferenceObject(WindowStation);
     *phWinSta = hWinSta;
     SetLastNtError(STATUS_SUCCESS);
     return STATUS_SUCCESS;
@@ -2474,6 +2499,8 @@ BuildDesktopNameList(
     if (!NT_SUCCESS(Status))
         return Status;
 
+    UserEnterShared();
+
     ReturnLength = USER_NAME_LIST_HEADER_SIZE;
     EntryCount = 0;
     for (DesktopEntry = WindowStation->DesktopListHead.Flink;
@@ -2485,6 +2512,7 @@ BuildDesktopNameList(
         NameBytes = DesktopName.Length + sizeof(WCHAR);
         if (ReturnLength > MAXULONG - NameBytes)
         {
+            UserLeave();
             ObDereferenceObject(WindowStation);
             return STATUS_INTEGER_OVERFLOW;
         }
@@ -2495,6 +2523,7 @@ BuildDesktopNameList(
     NameList = ExAllocatePoolWithTag(PagedPool, ReturnLength, TAG_WINSTA);
     if (!NameList)
     {
+        UserLeave();
         ObDereferenceObject(WindowStation);
         return STATUS_NO_MEMORY;
     }
@@ -2512,6 +2541,8 @@ BuildDesktopNameList(
         *Name++ = UNICODE_NULL;
     }
     *Name = UNICODE_NULL;
+
+    UserLeave();
 
     Status = CopyUserNameList(NameList,
                               ReturnLength,

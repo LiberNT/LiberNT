@@ -16,6 +16,9 @@ UserClipboardRelease(PWND pWindow);
 VOID FASTCALL
 UserClipboardFreeWindow(PWND pWindow);
 
+VOID FASTCALL
+UserClipboardEndThread(PTHREADINFO pti);
+
 BOOL NTAPI
 UserOpenClipboard(HWND hWnd);
 

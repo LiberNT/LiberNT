@@ -5,47 +5,17 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <lwip/priv/tcp_priv.h>
-#include "../hostwdk/include/hostcheck.h"
+#include "tcp-core.h"
 
-#include "stream/precomp.h"
-
-
-unsigned int HostChecks, HostCheckFailures;
-const ip_addr_t ip_addr_any = {0};
-struct tcp_pcb *tcp_input_pcb;
-static struct netif Interface;
 static unsigned Sends, Aborts;
 static u8_t Flags;
-
-struct netif *ip4_route(const ip4_addr_t *Address)
-{
-    return &Interface;
-}
-
-struct netif *netif_get_by_index(u8_t Index)
-{
-    return NULL;
-}
-
-void tcp_trigger_input_pcb_close(void)
-{
-    abort();
-}
-
-void tcp_timer_needed(void)
-{
-}
 
 err_t ip4_output_if(struct pbuf *Packet, const ip4_addr_t *Source, const ip4_addr_t *Destination,
                     u8_t Ttl, u8_t Tos, u8_t Protocol, struct netif *Netif)
 {
     struct tcp_hdr *Header = Packet->payload;
 
-    HOST_CHECK(Netif == &Interface);
+    HOST_CHECK(Netif == &Link);
     HOST_CHECK(Protocol == IP_PROTO_TCP);
     HOST_CHECK(TCPH_FLAGS(Header) == Flags);
     Sends++;
@@ -99,7 +69,7 @@ static struct tcp_pcb *BeginHandshake(int Passive, PCONNECTION_ENDPOINT Endpoint
 
 static void CheckHandshake(int Passive, unsigned Rtt, unsigned Attempts, const unsigned *Windows, unsigned Count)
 {
-    CONNECTION_ENDPOINT Endpoint = {Rtt | (Attempts << 16)};
+    CONNECTION_ENDPOINT Endpoint = {.InitialRto = Rtt | (Attempts << 16)};
     struct tcp_pcb *Pcb = BeginHandshake(Passive, &Endpoint);
     unsigned Window, Tick;
 
@@ -141,7 +111,7 @@ Cleanup:
 
 static void CheckStalledListener(int Busy)
 {
-    CONNECTION_ENDPOINT Endpoint = {600 | (4u << 16)};
+    CONNECTION_ENDPOINT Endpoint = {.InitialRto = 600 | (4u << 16)};
     struct tcp_pcb *Pcb = BeginHandshake(1, &Endpoint);
     struct pbuf *Held = NULL;
     unsigned Tick;

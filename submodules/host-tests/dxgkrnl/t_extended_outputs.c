@@ -15,6 +15,9 @@
 #define OUTPUTS 2
 #define CARD_OUTPUTS 3
 
+/* As in wingdi.h */
+enum { DMDO_DEFAULT, DMDO_90, DMDO_180, DMDO_270 };
+
 /* How a driver answers DxgkDdiEnumVidPnCofuncModality for several outputs */
 typedef enum _DRIVER_KIND
 {
@@ -38,6 +41,8 @@ typedef struct _TIMED_OUTPUT
     UINT Rate;
     D3DKMDT_2DREGION Size, Total, Source;
     D3DDDIFORMAT Format;
+    D3DKMDT_VIDPN_PRESENT_PATH_ROTATION Rotation;
+    D3DKMDT_VIDPN_PRESENT_PATH_SCALING Scaling;
 } TIMED_OUTPUT;
 
 /* What a set mode on one source does not get through */
@@ -49,7 +54,7 @@ static BOOLEAN RefusesQueries, FailsAfterListing, ChecksImportance;
 static NTSTATUS QueryFailure;
 static DRIVER_KIND Kind;
 static RASTERS Rasters;
-static BOOLEAN Portrait, TurnsOver, RefusesSmall;
+static BOOLEAN Portrait, TurnsOver, TurnsSideways, RefusesSmall;
 static SET_FAILURE Failure;
 static ULONG ScanOuts, LivePrimaries;
 static D3DKMDT_2DREGION ScannedOut;
@@ -343,7 +348,8 @@ DriverEnumerate(IN_CONST_HANDLE Context, IN_CONST_PDXGKARG_ENUMVIDPNCOFUNCMODALI
         Path->ContentTransformation.ScalingSupport.Identity = Path->ContentTransformation.ScalingSupport.Centered = 1;
         Path->ContentTransformation.ScalingSupport.Stretched = Path->ContentTransformation.ScalingSupport.AspectRatioCenteredMax = 1;
         Path->ContentTransformation.RotationSupport.Identity = !Portrait;
-        Path->ContentTransformation.RotationSupport.Rotate90 = Portrait;
+        Path->ContentTransformation.RotationSupport.Rotate90 = Portrait || TurnsSideways;
+        Path->ContentTransformation.RotationSupport.Rotate270 = TurnsSideways;
         Path->ContentTransformation.RotationSupport.Rotate180 = TurnsOver;
         if (PinnedTarget(v, t) == NULL)
         {
@@ -397,7 +403,10 @@ DriverSetTimings(IN_CONST_HANDLE Context, IN_OUT_PDXGKARG_SETTIMINGSFROMVIDPN Ar
         HOST_CHECK(Source != NULL);
         if (Timing == NULL || Source == NULL)
             return STATUS_UNSUCCESSFUL;
-        HOST_CHECK(v->Paths[i].ContentTransformation.Rotation == (Portrait ? D3DKMDT_VPPR_ROTATE90 : D3DKMDT_VPPR_IDENTITY));
+        HOST_CHECK(TurnsSideways ||
+                   v->Paths[i].ContentTransformation.Rotation == (Portrait ? D3DKMDT_VPPR_ROTATE90 : D3DKMDT_VPPR_IDENTITY));
+        Output->Rotation = v->Paths[i].ContentTransformation.Rotation;
+        Output->Scaling = v->Paths[i].ContentTransformation.Scaling;
         Update[Target - TARGET_BASE] = Args->pSetTimingPathInfo[i].Input.VidPnPathUpdates;
         Args->pSetTimingPathInfo[i].TargetState.ConnectionStatus = LinkAnswer[Target - TARGET_BASE];
         Output->Target = Target;
@@ -841,7 +850,7 @@ CheckRunning(PCSTR Case, D3DKMDT_2DREGION First, UINT FirstRate, D3DKMDT_2DREGIO
     }
     HOST_CHECK_MSG(Adapter.CommittedWidth == First.cx && Adapter.CommittedHeight == First.cy, "%s, driver %d: the desktop is %ux%u", Case, Kind,
                    Adapter.CommittedWidth, Adapter.CommittedHeight);
-    HOST_CHECK(DxgkVidPnGetSourcePrimarySize(&Adapter, 1, &Width, &Height));
+    HOST_CHECK(DxgkVidPnGetSourceDesktopSize(&Adapter, 1, &Width, &Height));
     HOST_CHECK_MSG(Width == Second.cx && Height == Second.cy, "%s, driver %d: the primary is %ux%u", Case, Kind, Width, Height);
     CheckSize(Case, "scanned out primary", ScannedOut, Second.cx, Second.cy);
     HOST_CHECK_MSG(LivePrimaries == 1, "%s, driver %d: %u primaries", Case, Kind, LivePrimaries);
@@ -887,6 +896,164 @@ SetModes(VOID)
         CheckRunning("the mode is set the second time", MonitorSize[1], 60, Small, 60);
         StopOutputs("a mode that fails");
     }
+}
+
+/* A turned output keeps scanning out its source mode; only the desktop on it has the turned size */
+static NTSTATUS
+SetTurnedMode(ULONG Source, D3DKMDT_2DREGION Size, UINT Rate, UINT Orientation)
+{
+    const BOOLEAN Sideways = Orientation == DMDO_90 || Orientation == DMDO_270;
+    VIDEO_MODE_INFORMATION Modes[32];
+    ULONG i, Count = ListModes(Source, Modes, RTL_NUMBER_OF(Modes));
+
+    for (i = 0; i < Count; i++)
+    {
+        if (Modes[i].VisScreenWidth == (Sideways ? Size.cy : Size.cx) && Modes[i].VisScreenHeight == (Sideways ? Size.cx : Size.cy) &&
+            Modes[i].Frequency == Rate && DXGK_DISP_DRIVERSPEC_ORIENTATION(Modes[i].DriverSpecificAttributeFlags) == Orientation)
+        {
+            HOST_CHECK(Modes[i].ScreenStride == Modes[i].VisScreenWidth * 4);
+            HOST_CHECK(Modes[i].VideoMemoryBitmapWidth == Modes[i].VisScreenWidth);
+            HOST_CHECK(Modes[i].VideoMemoryBitmapHeight == Modes[i].VisScreenHeight);
+            return DxgkVidPnSetVideoMode(&Adapter, Source, Modes[i].ModeIndex);
+        }
+    }
+    HOST_CHECK_MSG(FALSE, "driver %d, source %u: no mode of %ux%u at %u Hz turned to %u", Kind, Source, Size.cx, Size.cy, Rate, Orientation);
+    return STATUS_NOT_FOUND;
+}
+
+static VOID
+CheckTurned(PCSTR Case, const D3DKMDT_2DREGION *Size, const UINT *Rate, const UINT *Orientation)
+{
+    VIDEO_MODE_INFORMATION Mode;
+    D3DKMT_CURRENTDISPLAYMODE Current;
+    ULONG i, Count, Width, Height;
+
+    HOST_CHECK_MSG(Timed == OUTPUTS, "%s, driver %d: %u outputs are driven", Case, Kind, Timed);
+    for (i = 0; i < OUTPUTS; i++)
+    {
+        const BOOLEAN Sideways = Orientation[i] == DMDO_90 || Orientation[i] == DMDO_270;
+        const UINT DesktopWidth = Sideways ? Size[i].cy : Size[i].cx, DesktopHeight = Sideways ? Size[i].cx : Size[i].cy;
+        NTSTATUS Status = DxgkVidPnQueryVideoModes(&Adapter, i, &Mode, 1, &Count, TRUE);
+
+        CheckSize(Case, i ? "second source" : "first source", TimedOutput[i].Source, Size[i].cx, Size[i].cy);
+        CheckSize(Case, i ? "second timing" : "first timing", TimedOutput[i].Size, MonitorSize[i ^ 1].cx, MonitorSize[i ^ 1].cy);
+        HOST_CHECK_MSG(TimedOutput[i].Rate == Rate[i], "%s, driver %d: output %u runs at %u Hz", Case, Kind, i, TimedOutput[i].Rate);
+        HOST_CHECK_MSG(TimedOutput[i].Rotation == D3DKMDT_VPPR_IDENTITY + (int)Orientation[i], "%s, driver %d: output %u has the rotation %d, expected %u",
+                       Case, Kind, i, TimedOutput[i].Rotation, D3DKMDT_VPPR_IDENTITY + Orientation[i]);
+        HOST_CHECK_MSG(Status == STATUS_SUCCESS && Count == 1 && Mode.VisScreenWidth == DesktopWidth && Mode.VisScreenHeight == DesktopHeight &&
+                       Mode.Frequency == Rate[i] && DXGK_DISP_DRIVERSPEC_ORIENTATION(Mode.DriverSpecificAttributeFlags) == Orientation[i],
+                       "%s, driver %d: source %u reports 0x%08X, %ux%u at %u Hz, turned to %u", Case, Kind, i, Status, Mode.VisScreenWidth,
+                       Mode.VisScreenHeight, Mode.Frequency, DXGK_DISP_DRIVERSPEC_ORIENTATION(Mode.DriverSpecificAttributeFlags));
+        RtlZeroMemory(&Current, sizeof(Current));
+        Current.VidPnSourceId = i;
+        HOST_CHECK(DxgkVidPnQueryCurrentDisplayMode(&Adapter, &Current) == STATUS_SUCCESS);
+        HOST_CHECK_MSG(Current.DisplayMode.Width == DesktopWidth && Current.DisplayMode.Height == DesktopHeight &&
+                       Current.DisplayMode.DisplayOrientation == D3DDDI_ROTATION_IDENTITY + (int)Orientation[i],
+                       "%s, driver %d: source %u is %ux%u, turned to %d", Case, Kind, i, Current.DisplayMode.Width, Current.DisplayMode.Height,
+                       Current.DisplayMode.DisplayOrientation);
+    }
+    HOST_CHECK_MSG(Adapter.CommittedWidth == Size[0].cx && Adapter.CommittedHeight == Size[0].cy, "%s, driver %d: %ux%u is scanned out", Case, Kind,
+                   Adapter.CommittedWidth, Adapter.CommittedHeight);
+    HOST_CHECK(DxgkVidPnGetSourceDesktopSize(&Adapter, 1, &Width, &Height));
+    HOST_CHECK_MSG(Width == (Orientation[1] % 2 ? Size[1].cy : Size[1].cx) && Height == (Orientation[1] % 2 ? Size[1].cx : Size[1].cy),
+                   "%s, driver %d: the desktop on the second source is %ux%u", Case, Kind, Width, Height);
+    CheckSize(Case, "scanned out primary", ScannedOut, Size[1].cx, Size[1].cy);
+    HOST_CHECK_MSG(LivePrimaries == 1, "%s, driver %d: %u primaries", Case, Kind, LivePrimaries);
+    HOST_CHECK(Adapter.VidPnCommitted);
+}
+
+/* Every size and rate is listed in the four orientations, those on the side with width and height swapped */
+static VOID
+CheckTurnedList(ULONG Source)
+{
+    VIDEO_MODE_INFORMATION Modes[32];
+    ULONG i, j, Turn, Count = ListModes(Source, Modes, RTL_NUMBER_OF(Modes)), Listed[4] = { 0 };
+
+    for (i = 0; i < Count; i++)
+        Listed[DXGK_DISP_DRIVERSPEC_ORIENTATION(Modes[i].DriverSpecificAttributeFlags)]++;
+    HOST_CHECK_MSG(Listed[0] == 6 && Listed[1] == 6 && Listed[2] == 6 && Listed[3] == 6,
+                   "driver %d, source %u lists %u, %u, %u and %u modes in the four orientations", Kind, Source, Listed[0], Listed[1], Listed[2], Listed[3]);
+    for (i = 0; i < Count; i++)
+    {
+        if (DXGK_DISP_DRIVERSPEC_ORIENTATION(Modes[i].DriverSpecificAttributeFlags) != DMDO_DEFAULT)
+            continue;
+        for (Turn = DMDO_90; Turn <= DMDO_270; Turn++)
+        {
+            for (j = 0; j < Count; j++)
+            {
+                if (DXGK_DISP_DRIVERSPEC_ORIENTATION(Modes[j].DriverSpecificAttributeFlags) == Turn && Modes[j].Frequency == Modes[i].Frequency &&
+                    Modes[j].VisScreenWidth == (Turn == DMDO_180 ? Modes[i].VisScreenWidth : Modes[i].VisScreenHeight) &&
+                    Modes[j].VisScreenHeight == (Turn == DMDO_180 ? Modes[i].VisScreenHeight : Modes[i].VisScreenWidth))
+                    break;
+            }
+            HOST_CHECK_MSG(j < Count, "driver %d, source %u: %ux%u at %u Hz is not listed turned to %u", Kind, Source, Modes[i].VisScreenWidth,
+                           Modes[i].VisScreenHeight, Modes[i].Frequency, Turn);
+        }
+    }
+}
+
+static VOID
+TurnOutputs(VOID)
+{
+    static const DRIVER_KIND Drivers[] = { ListsOneOutput, FailsWithPinnedTarget, TimesNextToFirst, PinnedOnly, AnySource };
+    static const SET_FAILURE Failures[] = { DriverRefuses, DriverFails, NoPrimary, NoScanOut, MonitorArrives };
+    static const UINT Turns[] = { DMDO_90, DMDO_180, DMDO_270, DMDO_90, DMDO_270, DMDO_DEFAULT };
+    const D3DKMDT_2DREGION Small = { 640, 480 };
+    ULONG i, Turn, Source;
+    CHAR Case[64];
+    NTSTATUS Status;
+
+    TurnsOver = TurnsSideways = TRUE;
+    for (i = 0; i < RTL_NUMBER_OF(Drivers); i++)
+    {
+        for (Source = 0; Source < OUTPUTS; Source++)
+        {
+            D3DKMDT_2DREGION Size[OUTPUTS] = { MonitorSize[1], MonitorSize[0] };
+            UINT Rate[OUTPUTS] = { 60, 60 }, Orientation[OUTPUTS] = { DMDO_DEFAULT, DMDO_DEFAULT };
+
+            StartOutputs(Drivers[i], 2);
+            for (Turn = 0; Turn < RTL_NUMBER_OF(Turns); Turn++)
+            {
+                CheckTurnedList(Source);
+                Orientation[Source] = Turns[Turn];
+                Status = SetTurnedMode(Source, Size[Source], 60, Turns[Turn]);
+                HOST_CHECK_MSG(Status == STATUS_SUCCESS, "driver %d: source %u is not turned to %u, 0x%08X", Kind, Source, Turns[Turn], Status);
+                snprintf(Case, sizeof(Case), "turn %u of source %u, to %u", Turn, Source, Turns[Turn]);
+                CheckTurned(Case, Size, Rate, Orientation);
+                CheckTurnedList(Source ^ 1);
+                HOST_CHECK(DxgkDisplayCommitVidPn(&Adapter) == STATUS_SUCCESS);
+                CheckTurned("the turned mode is set again", Size, Rate, Orientation);
+            }
+            HOST_CHECK(SetTurnedMode(Source ^ 1, Size[Source ^ 1], 60, DMDO_270) == STATUS_SUCCESS);
+            Orientation[Source ^ 1] = DMDO_270;
+            CheckTurned("the other output is turned", Size, Rate, Orientation);
+            HOST_CHECK(SetTurnedMode(Source, Small, 24, DMDO_90) == STATUS_SUCCESS);
+            Size[Source] = Small;
+            Rate[Source] = 24;
+            Orientation[Source] = DMDO_90;
+            CheckTurned("size, rate and orientation change together", Size, Rate, Orientation);
+            StopOutputs("turned outputs");
+        }
+    }
+    for (i = 0; i < RTL_NUMBER_OF(Failures); i++)
+    {
+        for (Turn = DMDO_DEFAULT; Turn <= DMDO_270; Turn++)
+        {
+            D3DKMDT_2DREGION Size[OUTPUTS] = { MonitorSize[1], MonitorSize[0] };
+            UINT Rate[OUTPUTS] = { 60, 60 }, Orientation[OUTPUTS] = { DMDO_DEFAULT, Turn };
+
+            StartOutputs(AnySource, 2);
+            HOST_CHECK(SetTurnedMode(1, Size[1], 60, Turn == DMDO_180 ? DMDO_90 : DMDO_180) == STATUS_SUCCESS);
+            HOST_CHECK(SetTurnedMode(1, Size[1], 60, Turn) == STATUS_SUCCESS);
+            Failure = Failures[i];
+            Status = SetTurnedMode(1, Small, 24, (Turn + 1) % 4);
+            Failure = SetWorks;
+            HOST_CHECK_MSG(!NT_SUCCESS(Status), "failure %u: 0x%08X", Failures[i], Status);
+            CheckTurned("the turned mode is not set", Size, Rate, Orientation);
+            StopOutputs("a turned mode that fails");
+        }
+    }
+    TurnsOver = TurnsSideways = FALSE;
 }
 
 static VOID
@@ -2188,6 +2355,7 @@ main(void)
     PinFitting();
     ListDisplayModes();
     SetModes();
+    TurnOutputs();
     SetFormats();
     LostLinks();
     KeepOutputs();
@@ -2224,6 +2392,9 @@ main(void)
         PinnedAnswer = STATUS_GRAPHICS_VIDPN_MODALITY_NOT_SUPPORTED;
     }
     Portrait = TRUE;
+    Run("two turned monitors", AnySource, 0, 2, FALSE, TRUE);
+    HOST_CHECK_MSG(TimedOutput[0].Scaling == D3DKMDT_VPPS_IDENTITY && TimedOutput[1].Scaling == D3DKMDT_VPPS_IDENTITY,
+                   "a source as large as its turned output is scaled, %d and %d", TimedOutput[0].Scaling, TimedOutput[1].Scaling);
     Run("two turned monitors of unknown size", ListsOneOutput, 0, 2, FALSE, FALSE);
     Run("two turned monitors of unknown size", PinnedPathOnly, 0, 2, FALSE, FALSE);
     return HOST_CHECK_DONE();

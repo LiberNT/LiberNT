@@ -456,7 +456,7 @@ ClasspCleanupDisableMcn(
     //
 
     while(FsContext->McnDisableCount != 0) {
-        FsContext->McnDisableCount--;
+        InterlockedDecrement((PLONG)&FsContext->McnDisableCount);
         ClassEnableMediaChangeDetection(fdoExtension);
     }
 

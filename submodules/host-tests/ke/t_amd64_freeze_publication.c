@@ -121,7 +121,7 @@ PVOID _InterlockedExchangePointer(PVOID volatile *Target, PVOID Value)
 }
 
 /* A processor that takes the freeze NMI is frozen at once, unless the scenario leaves processor 1 to freeze itself */
-VOID FASTCALL KiIpiSendProcessor(ULONG Number, ULONG IpiRequest)
+VOID FASTCALL (KiIpiSendProcessor)(ULONG Number, ULONG IpiRequest)
 {
     HOST_CHECK(Number == 1 - CurrentCpu && IpiRequest == IPI_FREEZE);
     __atomic_add_fetch(&Requests, 1, __ATOMIC_SEQ_CST);
@@ -174,7 +174,7 @@ int main(void)
 
     for (i = 0; i < 2; i++)
     {
-        Pcr[i].Self = (PKPCR)&Pcr[i];
+        Pcr[i].Self = (PVOID)&Pcr[i];
         Pcr[i].CurrentPrcb = &Pcr[i].Prcb;
         Pcr[i].Prcb.Number = i;
         Pcr[i].Prcb.SetMember = AFFINITY_MASK(i);

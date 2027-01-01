@@ -110,13 +110,35 @@ BOOL IsDefaultValue(HWND hwndLV, int i)
 /*******************************************************************************
  * Local module support methods
  */
+static LPWSTR JoinStrings(LPCWSTR Strings, DWORD dwCount)
+{
+    SIZE_T cchLeft = dwCount / sizeof(WCHAR), cchString, cch = 0;
+    LPWSTR str = HeapAlloc(GetProcessHeap(), 0, (cchLeft + 2) * sizeof(WCHAR));
+
+    if (str == NULL)
+        return NULL;
+
+    while (cchLeft != 0 && *Strings != UNICODE_NULL)
+    {
+        cchString = wcsnlen(Strings, cchLeft);
+        memcpy(&str[cch], Strings, cchString * sizeof(WCHAR));
+        cch += cchString;
+        str[cch++] = L' ';
+        cchString = min(cchString + 1, cchLeft);
+        Strings += cchString;
+        cchLeft -= cchString;
+    }
+    str[cch] = UNICODE_NULL;
+    return str;
+}
+
 static void AddEntryToList(HWND hwndLV, LPWSTR Name, DWORD dwValType, void* ValBuf, DWORD dwCount, int Position, BOOL ValExists)
 {
     PLINE_INFO linfo;
     LVITEMW item;
     int index;
 
-    linfo = (PLINE_INFO)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(LINE_INFO) + dwCount);
+    linfo = (PLINE_INFO)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(LINE_INFO) + dwCount + sizeof(DWORDLONG));
     linfo->dwValType = dwValType;
     linfo->val_len = dwCount;
     if (dwCount > 0)
@@ -175,21 +197,12 @@ static void AddEntryToList(HWND hwndLV, LPWSTR Name, DWORD dwValType, void* ValB
             break;
         case REG_MULTI_SZ:
         {
-            LPWSTR src, str;
+            LPWSTR str;
             if(dwCount >= 2)
             {
-                src = (LPWSTR)ValBuf;
-                str = HeapAlloc(GetProcessHeap(), 0, dwCount + sizeof(WCHAR));
+                str = JoinStrings(ValBuf, dwCount);
                 if(str != NULL)
                 {
-                    *str = L'\0';
-                    /* concatenate all srings */
-                    while(*src != L'\0')
-                    {
-                        wcscat(str, src);
-                        wcscat(str, L" ");
-                        src += wcslen(src) + 1;
-                    }
                     ListView_SetItemText(hwndLV, index, 2, str);
                     HeapFree(GetProcessHeap(), 0, str);
                 }
@@ -708,7 +721,7 @@ BOOL RefreshListView(HWND hwndLV, HKEY hKey, LPCWSTR keyPath, BOOL bSelectNone)
     {
         WCHAR* ValName = HeapAlloc(GetProcessHeap(), 0, ++max_val_name_len * sizeof(WCHAR));
         DWORD dwValNameLen = max_val_name_len;
-        BYTE* ValBuf = HeapAlloc(GetProcessHeap(), 0, max_val_size + sizeof(WCHAR));
+        BYTE* ValBuf = HeapAlloc(GetProcessHeap(), 0, max_val_size + 2 * sizeof(WCHAR));
         DWORD dwValSize = max_val_size;
         DWORD dwIndex = 0L;
         DWORD dwValType;
@@ -719,7 +732,7 @@ BOOL RefreshListView(HWND hwndLV, HKEY hKey, LPCWSTR keyPath, BOOL bSelectNone)
         while (RegEnumValueW(hNewKey, dwIndex, ValName, &dwValNameLen, NULL, &dwValType, ValBuf, &dwValSize) == ERROR_SUCCESS)
         {
             /* Add a terminating 0 character. Usually this is only necessary for strings. */
-            ValBuf[dwValSize] = ValBuf[dwValSize + 1] = 0;
+            memset(&ValBuf[dwValSize], 0, 2 * sizeof(WCHAR));
 
             AddEntryToList(hwndLV, ValName, dwValType, ValBuf, dwValSize, -1, TRUE);
             dwValNameLen = max_val_name_len;

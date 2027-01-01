@@ -553,7 +553,7 @@ IoRegisterPriorityCallback(
 
             IopPriorityCallbacks[i].DriverObject = DriverObject;
             IopPriorityCallbacks[i].Callback = Callback;
-            DriverObject->Flags |= IOP_DRVO_PRIORITY_CALLBACK;
+            InterlockedOr((PLONG)&DriverObject->Flags, IOP_DRVO_PRIORITY_CALLBACK);
             Status = STATUS_SUCCESS;
             break;
         }
@@ -587,7 +587,7 @@ IoUnregisterPriorityCallback(
             break;
         }
 
-        DriverObject->Flags &= ~IOP_DRVO_PRIORITY_CALLBACK;
+        InterlockedAnd((PLONG)&DriverObject->Flags, ~IOP_DRVO_PRIORITY_CALLBACK);
     }
 
     ExReleasePushLockExclusive(&IopPriorityCallbackLock);

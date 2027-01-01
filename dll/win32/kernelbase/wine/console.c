@@ -3296,7 +3296,11 @@ void init_console( void )
     }
 #endif
 
-    if (params->ConsoleHandle == CONSOLE_HANDLE_SHELL)
+    if (params->ConsoleHandle == CONSOLE_HANDLE_DETACHED)
+    {
+        params->ConsoleHandle = NULL;
+    }
+    else if (params->ConsoleHandle == CONSOLE_HANDLE_SHELL)
     {
         HANDLE tty_in = NULL, tty_out = NULL, process = NULL;
         COORD size;

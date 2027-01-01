@@ -498,6 +498,16 @@ MmUseSpecialPool(
 
 NTSTATUS
 NTAPI
+MmAdjustWorkingSetSizeEx(
+    _In_ SIZE_T WorkingSetMinimumInBytes,
+    _In_ SIZE_T WorkingSetMaximumInBytes,
+    _In_ ULONG SystemCache,
+    _In_ BOOLEAN IncreaseOkay,
+    _In_ ULONG HardLimits
+);
+
+NTSTATUS
+NTAPI
 MmAdjustWorkingSetSize(
     _In_ SIZE_T WorkingSetMinimumInBytes,
     _In_ SIZE_T WorkingSetMaximumInBytes,
@@ -526,7 +536,8 @@ NTAPI
 MmCreatePeb(
     _In_ PEPROCESS Process,
     _In_ PINITIAL_PEB InitialPeb,
-    _Out_ PPEB *BasePeb);
+    _Out_ PPEB *BasePeb,
+    _Out_ PKAFFINITY ImageAffinity);
 
 BOOLEAN
 NTAPI
@@ -729,6 +740,10 @@ MmGetSessionIdEx(
 
 ULONG
 NTAPI
+MmGetNewProcessSessionId(VOID);
+
+ULONG
+NTAPI
 MmGetSessionLocaleId(VOID);
 
 BOOLEAN
@@ -794,6 +809,12 @@ MmCopyVirtualMemory(
     _In_ SIZE_T BufferSize,
     _In_ KPROCESSOR_MODE PreviousMode,
     _Out_ PSIZE_T ReturnSize);
+
+NTSTATUS
+NTAPI
+MmSetMemoryListInformation(
+    _In_ ULONG Command,
+    _In_ KPROCESSOR_MODE PreviousMode);
 
 VOID
 NTAPI

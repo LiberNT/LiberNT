@@ -239,19 +239,19 @@ IoSetStartIoAttributes(
 
     if (DeferredStartIo)
     {
-        Extension->StartIoFlags |= DOE_SIO_DEFERRED;
+        InterlockedOr((PLONG)&Extension->StartIoFlags, DOE_SIO_DEFERRED);
     }
     else
     {
-        Extension->StartIoFlags &= ~DOE_SIO_DEFERRED;
+        InterlockedAnd((PLONG)&Extension->StartIoFlags, ~DOE_SIO_DEFERRED);
     }
 
     if (NonCancelable)
     {
-        Extension->StartIoFlags |= DOE_SIO_NO_CANCEL;
+        InterlockedOr((PLONG)&Extension->StartIoFlags, DOE_SIO_NO_CANCEL);
     }
     else
     {
-        Extension->StartIoFlags &= ~DOE_SIO_NO_CANCEL;
+        InterlockedAnd((PLONG)&Extension->StartIoFlags, ~DOE_SIO_NO_CANCEL);
     }
 }
