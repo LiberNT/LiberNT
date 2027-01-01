@@ -983,6 +983,21 @@ static HRESULT WINAPI device_manager_OpenDeviceHandle(IDirect3DDeviceManager9 *i
         hr = DXVA2_E_NOT_INITIALIZED;
     else
     {
+#ifdef __LIBERNT__
+        i = 0;
+        while (i < manager->count && (manager->handles[i].flags & HANDLE_FLAG_OPEN))
+            i++;
+
+        if (dxva_array_reserve((void **)&manager->handles, &manager->capacity, i + 1, sizeof(*manager->handles)))
+        {
+            manager->handles[i].flags = HANDLE_FLAG_OPEN;
+            manager->handles[i].state_block = NULL;
+            manager->count = max(manager->count, i + 1);
+            *hdevice = ULongToHandle(i + 1);
+        }
+        else
+            hr = E_OUTOFMEMORY;
+#else
         for (i = 0; i < manager->count; ++i)
         {
             if (!(manager->handles[i].flags & HANDLE_FLAG_OPEN))
@@ -1003,6 +1018,7 @@ static HRESULT WINAPI device_manager_OpenDeviceHandle(IDirect3DDeviceManager9 *i
         }
         else
             hr = E_OUTOFMEMORY;
+#endif
     }
     LeaveCriticalSection(&manager->cs);
 
@@ -1014,6 +1030,10 @@ static HRESULT device_manager_get_handle_index(struct device_manager *manager, H
     if (!hdevice || hdevice > ULongToHandle(manager->count))
         return E_HANDLE;
     *idx = (ULONG_PTR)hdevice - 1;
+#ifdef __LIBERNT__
+    if (!(manager->handles[*idx].flags & HANDLE_FLAG_OPEN))
+        return E_HANDLE;
+#endif
     return S_OK;
 }
 
@@ -1084,6 +1104,10 @@ static HRESULT WINAPI device_manager_LockDevice(IDirect3DDeviceManager9 *iface, 
     EnterCriticalSection(&manager->cs);
     if (!manager->device)
         hr = DXVA2_E_NOT_INITIALIZED;
+#ifdef __LIBERNT__
+    else if (manager->locking_handle && !block)
+        hr = DXVA2_E_VIDEO_DEVICE_LOCKED;
+#endif
     else if (SUCCEEDED(hr = device_manager_get_handle_index(manager, hdevice, &idx)))
     {
         if (manager->locking_handle && !block)

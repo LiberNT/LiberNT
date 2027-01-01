@@ -1,13 +1,13 @@
 
 if(NOT RDPSERVER_FROM_SOURCE)
-    include(${REACTOS_SOURCE_DIR}/submodules/rdpserver-payload.cmake)
+    include(${LIBERNT_SOURCE_DIR}/submodules/rdpserver-payload.cmake)
     if(NOT RDPSERVER_PAYLOAD_ROOT)
         return()
     endif()
 endif()
 
-add_executable(rdpserver_apitest Avc420.c BitmapUpdate.c BlankPassword.c ClearCodec.c ConsoleMove.c ControllerMode.c ControllerSecret.c EarlyAuthorization.c Experience.c FrameMove.c GfxBatch.c GfxCachePolicy.c GfxCaps.c GfxSolidFill.c GfxStartup.c GfxWindowDrag.c LogonScreenSize.c NativeNla.c OpenH264.c OtherUser.c PasswordMemory.c PipeSquat.c PreAuthSession.c rdpclient.c RemoteDisplayOff.c RemoteLogonType.c SameUser.c ServiceStop.c SessionStart.c StalledHandshake.c TileKey.c TransferFiles.c VideoDetect.c Zgfx.c junction.c ${REACTOS_SOURCE_DIR}/base/services/rdpserver/clearenc.c ${REACTOS_SOURCE_DIR}/base/services/rdpserver/framemove.c ${REACTOS_SOURCE_DIR}/base/services/rdpserver/gfx.c ${REACTOS_SOURCE_DIR}/base/services/rdpserver/experience.c ${REACTOS_SOURCE_DIR}/base/services/rdpserver/videodetect.c ${REACTOS_SOURCE_DIR}/base/services/rdpserver/openh264.c ${REACTOS_SOURCE_DIR}/base/services/rdpserver/secret.c ${REACTOS_SOURCE_DIR}/base/services/rdpserver/tilekey.c ${REACTOS_SOURCE_DIR}/base/services/rdpserver/gfxcaps.c ${REACTOS_SOURCE_DIR}/base/services/rdpserver/transfer.c ${REACTOS_SOURCE_DIR}/base/services/rdpserver/transferfs.c testlist.c)
-target_include_directories(rdpserver_apitest PRIVATE ${REACTOS_SOURCE_DIR}/base/services/rdpserver)
+add_executable(rdpserver_apitest Avc420.c BitmapUpdate.c BlankPassword.c ClearCodec.c ConsoleMove.c ControllerMode.c ControllerSecret.c EarlyAuthorization.c Experience.c FrameMove.c GfxBatch.c GfxCachePolicy.c GfxCaps.c GfxSolidFill.c GfxStartup.c GfxWindowDrag.c LogonScreenSize.c NativeNla.c OpenH264.c OtherUser.c PasswordMemory.c PipeSquat.c PreAuthSession.c rdpclient.c RemoteDisplayOff.c RemoteLogonType.c SameUser.c ServiceStop.c SessionStart.c StalledHandshake.c TileKey.c TransferFiles.c VideoDetect.c Zgfx.c junction.c ${LIBERNT_SOURCE_DIR}/base/services/rdpserver/clearenc.c ${LIBERNT_SOURCE_DIR}/base/services/rdpserver/framemove.c ${LIBERNT_SOURCE_DIR}/base/services/rdpserver/gfx.c ${LIBERNT_SOURCE_DIR}/base/services/rdpserver/experience.c ${LIBERNT_SOURCE_DIR}/base/services/rdpserver/videodetect.c ${LIBERNT_SOURCE_DIR}/base/services/rdpserver/openh264.c ${LIBERNT_SOURCE_DIR}/base/services/rdpserver/secret.c ${LIBERNT_SOURCE_DIR}/base/services/rdpserver/tilekey.c ${LIBERNT_SOURCE_DIR}/base/services/rdpserver/gfxcaps.c ${LIBERNT_SOURCE_DIR}/base/services/rdpserver/transfer.c ${LIBERNT_SOURCE_DIR}/base/services/rdpserver/transferfs.c testlist.c)
+target_include_directories(rdpserver_apitest PRIVATE ${LIBERNT_SOURCE_DIR}/base/services/rdpserver)
 target_compile_definitions(rdpserver_apitest PRIVATE __STDC_NO_THREADS__=1)
 if(NOT MSVC)
     target_compile_options(rdpserver_apitest PRIVATE -std=gnu11)

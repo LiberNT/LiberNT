@@ -2,7 +2,7 @@
 add_definitions(
     -D_NTSYSTEM_
     -DNASSERT
-    -DNTDDI_VERSION=${REACTOS_TARGET_NTDDI})
+    -DNTDDI_VERSION=${LIBERNT_TARGET_NTDDI})
 
 list(APPEND SOURCE
     cmbigvalue.c

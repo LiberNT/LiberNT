@@ -5,10 +5,19 @@
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
-#include "../../../bootloader/bios/disk.c"
+#include <bl.h>
+#include <bios.h>
 
-#include <stdio.h>
-#include <stdlib.h>
+/* The real mode transfer area is in host memory */
+enum { BIOS_REAL_TRANSFER_BASE = BIOS_TRANSFER_BASE };
+static UCHAR BiosHostTransfer[BIOS_TRANSFER_SIZE];
+#undef BIOS_TRANSFER_BASE
+#undef BIOS_TRANSFER_DATA
+#define BIOS_TRANSFER_BASE          ((ULONG_PTR)BiosHostTransfer)
+#define BIOS_TRANSFER_DATA          (BIOS_TRANSFER_BASE + 0x1000)
+
+#include "bootloader/bios/disk.c"
+#include <hostcheck.h>
 
 #define TEST_DRIVE      0x80
 #define TEST_CYLINDERS  40
@@ -16,7 +25,6 @@
 #define TEST_SPT        63
 #define TEST_SECTORS    (TEST_CYLINDERS * TEST_HEADS * TEST_SPT)
 
-UCHAR BiosHostTransfer[BIOS_TRANSFER_SIZE];
 PBIOS_STARTUP_INFO BiosStartup;
 PBIOS_APPLICATION_PARAMETERS BiosParameters;
 
@@ -33,7 +41,7 @@ static UCHAR* TestReal(USHORT Segment, ULONG Offset)
 {
     ULONG Linear = ((ULONG)Segment << 4) + (Offset & 0xFFFF);
 
-    assert(Linear >= BIOS_REAL_TRANSFER_BASE && Linear < BIOS_REAL_TRANSFER_BASE + BIOS_TRANSFER_SIZE);
+    ASSERT(Linear >= BIOS_REAL_TRANSFER_BASE && Linear < BIOS_REAL_TRANSFER_BASE + BIOS_TRANSFER_SIZE);
     return BiosHostTransfer + (Linear - BIOS_REAL_TRANSFER_BASE);
 }
 
@@ -61,7 +69,7 @@ VOID BiosCall(UCHAR Interrupt, PBIOS_REGISTERS Registers)
     UCHAR* Packet;
     UCHAR* Data;
 
-    assert(Interrupt == 0x13);
+    ASSERT(Interrupt == 0x13);
     Registers->Eflags &= ~BIOS_CARRY_FLAG;
 
     if ((Registers->Edx & 0xFF) != TEST_DRIVE)
@@ -102,7 +110,7 @@ VOID BiosCall(UCHAR Interrupt, PBIOS_REGISTERS Registers)
             }
             Block = ((ULONGLONG)Cylinder * TEST_HEADS + Head) * TEST_SPT + Sector - 1;
             Data = TestReal(Registers->Es, Registers->Ebx);
-            assert(Data + Count * BIOS_SECTOR <= BiosHostTransfer + BIOS_TRANSFER_SIZE);
+            ASSERT(Data + Count * BIOS_SECTOR <= BiosHostTransfer + BIOS_TRANSFER_SIZE);
             if (Function == 0x02)
                 memcpy(Data, TestDisk + Block * BIOS_SECTOR, Count * BIOS_SECTOR);
             else
@@ -170,13 +178,6 @@ PVOID FsReadFile(PDK_DEVICE Device, PCWSTR Path, PULONG Size)
     UNREFERENCED_PARAMETER(Path);
     *Size = 0;
     return NULL;
-}
-
-int _wcsicmp(const WCHAR* First, const WCHAR* Second)
-{
-    UNREFERENCED_PARAMETER(First);
-    UNREFERENCED_PARAMETER(Second);
-    return 1;
 }
 
 VOID FwFreePages(PVOID Memory, SIZE_T Size)

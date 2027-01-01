@@ -5,55 +5,62 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#undef NDEBUG
-#include <cassert>
-
-using INT = int;
-using BOOL = int;
-using BYTE = unsigned char;
-using VOID = void;
-enum { FALSE, TRUE };
-enum { PCV_DAYS, PCV_MONTHS, PCV_YEARS };
-enum { PCH_NONE, PCH_CELL };
-struct SYSTEMTIME { int wYear, wMonth, wDay; };
-struct PCCELL { int Year, Month, Day; BOOL Enabled; };
-
-struct CPlasmaClockWnd
-{
-    SYSTEMTIME m_Now, m_Selected;
-    INT m_Year, m_Month, m_View, m_HotKind, m_HotIndex;
-    PCCELL m_Cells[3];
-    int Redraws;
-    void Redraw() { ++Redraws; }
-
-#include "plasma_cells.h"
-};
+#include "traywndhost.h"
+#include "base/shell/explorer/plasmaclock.cpp"
+#include "base/shell/explorer/trayclock.cpp"
+#include <hostcheck.h>
 
 static SYSTEMTIME Now;
-static CPlasmaClockWnd *g_pPlasmaClock;
 static BOOL Visible;
-static BOOL PlasmaClock_IsOpen() { return g_pPlasmaClock && Visible; }
-static void GetLocalTime(SYSTEMTIME *Time) { *Time = Now; }
+static UINT Redraws;
 
-#include "plasma_update.h"
-
-struct CTrayClockWnd
+HBITMAP ShellComposePlasmaDialog(HLNTSTYLE, INT, INT, UINT, DWORD, PFN_SHELL_PLASMA_CONTENT, PVOID)
 {
-    SYSTEMTIME LocalTime;
-    void UpdateWnd() {}
-    void Update();
-};
+    Redraws++;
+    return NULL;
+}
 
-#include "tray_update.h"
+UINT TrayNotifications_GetUnread(VOID) { return 0; }
+
+extern "C"
+{
+VOID WINAPI GetLocalTime(LPSYSTEMTIME Time) { *Time = Now; }
+int WINAPI GetTimeFormatW(LCID, DWORD, const SYSTEMTIME *, LPCWSTR, LPWSTR, int) { return 0; }
+int WINAPI GetDateFormatW(LCID, DWORD, const SYSTEMTIME *, LPCWSTR, LPWSTR, int) { return 0; }
+BOOL WINAPI IsWindow(HWND) { return TRUE; }
+BOOL WINAPI IsWindowVisible(HWND Window) { return Window == (HWND)2 && Visible; }
+HDC WINAPI GetDC(HWND) { return NULL; }
+BOOL WINAPI GetClientRect(HWND, LPRECT) { return FALSE; }
+HWND WINAPI GetParent(HWND) { return NULL; }
+BOOL WINAPI IsThemeActive(void) { return FALSE; }
+BOOL WINAPI InvalidateRect(HWND, const RECT *, BOOL) { return TRUE; }
+LRESULT WINAPI SendMessageW(HWND, UINT, WPARAM, LPARAM) { return 0; }
+}
+
+static void Tick(CTrayClockWnd &Clock, WORD Year, WORD Month, WORD Day)
+{
+    Now.wYear = Year;
+    Now.wMonth = Month;
+    Now.wDay = Day;
+    Clock.Update();
+}
 
 int main()
 {
-    CTrayClockWnd Clock = {};
-    CPlasmaClockWnd Calendar = {};
-    Now = {2026, 12, 31};
-    Clock.Update();
+    /* Never destroyed: their windows are not real */
+    CTrayClockWnd &Clock = *new CComObject<CTrayClockWnd>;
+    CPlasmaClockWnd &Calendar = *new CPlasmaClockWnd;
+
+    Clock.m_hWnd = (HWND)1;
+    Tick(Clock, 2026, 12, 31);
+    HOST_CHECK(Clock.LocalTime.wYear == 2026 && Clock.LocalTime.wDay == 31);
+
+    Calendar.m_hWnd = (HWND)2;
+    Calendar.m_Style = (HLNTSTYLE)1;
+    Calendar.m_Engine = (const SHELL_THEME_ENGINE *)1;
     Calendar.m_Now = Now;
-    Calendar.m_Selected = {2026, 12, 30};
+    Calendar.m_Selected = Now;
+    Calendar.m_Selected.wDay = 30;
     Calendar.m_Year = 2026;
     Calendar.m_Month = 12;
     Calendar.m_Cells[0] = {2026, 12, 30, TRUE};
@@ -62,33 +69,28 @@ int main()
     g_pPlasmaClock = &Calendar;
     Visible = TRUE;
     Clock.Update();
-    assert(Calendar.Redraws == 0 && Calendar.CellHighlight(1) == 255);
+    HOST_CHECK(Redraws == 0 && Calendar.CellHighlight(1) == 255);
 
-    Now = {2027, 1, 1};
+    Tick(Clock, 2027, 1, 1);
+    HOST_CHECK(Calendar.CellHighlight(1) == 0);
+    HOST_CHECK(Calendar.CellHighlight(2) == 255);
+    HOST_CHECK(Calendar.CellHighlight(0) == 153);
+    HOST_CHECK(Calendar.m_View == PCV_DAYS && Calendar.m_Year == 2026 && Calendar.m_Month == 12);
     Clock.Update();
-    assert(Calendar.CellHighlight(1) == 0);
-    assert(Calendar.CellHighlight(2) == 255);
-    assert(Calendar.CellHighlight(0) == 153);
-    assert(Calendar.m_View == PCV_DAYS && Calendar.m_Year == 2026 && Calendar.m_Month == 12);
-    Clock.Update();
-    assert(Calendar.Redraws == 1);
+    HOST_CHECK(Redraws == 1);
 
     Calendar.m_View = PCV_MONTHS;
-    Now = {2026, 2, 28};
-    Clock.Update();
-    assert(Calendar.m_View == PCV_MONTHS && Calendar.CellHighlight(1) == 255);
-    Now = {2026, 3, 28};
-    Clock.Update();
-    assert(Calendar.CellHighlight(2) == 255 && Calendar.CellHighlight(11) == 153);
+    Tick(Clock, 2026, 2, 28);
+    HOST_CHECK(Calendar.m_View == PCV_MONTHS && Calendar.CellHighlight(1) == 255);
+    Tick(Clock, 2026, 3, 28);
+    HOST_CHECK(Calendar.CellHighlight(2) == 255 && Calendar.CellHighlight(11) == 153);
 
     Calendar.m_View = PCV_YEARS;
-    Now = {2025, 3, 28};
-    Clock.Update();
-    assert(Calendar.m_View == PCV_YEARS && Calendar.CellHighlight(6) == 255);
-    assert(Calendar.CellHighlight(7) == 153 && Calendar.Redraws == 4);
+    Tick(Clock, 2025, 3, 28);
+    HOST_CHECK(Calendar.m_View == PCV_YEARS && Calendar.CellHighlight(6) == 255);
+    HOST_CHECK(Calendar.CellHighlight(7) == 153 && Redraws == 4);
     Visible = FALSE;
-    Now = {2025, 3, 29};
-    Clock.Update();
-    assert(Calendar.Redraws == 4);
-    return 0;
+    Tick(Clock, 2025, 3, 29);
+    HOST_CHECK(Redraws == 4 && Calendar.m_Now.wDay == 28);
+    return HOST_CHECK_DONE();
 }

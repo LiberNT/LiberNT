@@ -1605,10 +1605,12 @@ GopherGetAttributeW(
 #define HTTP_QUERY_FLAG_SYSTEMTIME              0x40000000
 #define HTTP_QUERY_FLAG_NUMBER                  0x20000000
 #define HTTP_QUERY_FLAG_COALESCE                0x10000000
+#define HTTP_QUERY_FLAG_NUMBER64                0x08000000
 #define HTTP_QUERY_MODIFIER_FLAGS_MASK          (HTTP_QUERY_FLAG_REQUEST_HEADERS \
                                                 | HTTP_QUERY_FLAG_SYSTEMTIME        \
                                                 | HTTP_QUERY_FLAG_NUMBER            \
                                                 | HTTP_QUERY_FLAG_COALESCE          \
+                                                | HTTP_QUERY_FLAG_NUMBER64          \
                                                 )
 #define HTTP_QUERY_HEADER_MASK                  (~HTTP_QUERY_MODIFIER_FLAGS_MASK)
 
@@ -2699,9 +2701,6 @@ DetectAutoProxyUrl(
 #endif
 #ifndef HTTP_QUERY_FLAG_COALESCE_WITH_COMMA
 #define HTTP_QUERY_FLAG_COALESCE_WITH_COMMA 0x04000000
-#endif
-#ifndef HTTP_QUERY_FLAG_NUMBER64
-#define HTTP_QUERY_FLAG_NUMBER64 0x08000000
 #endif
 #ifndef HTTP_QUERY_HTTP2_SETTINGS
 #define HTTP_QUERY_HTTP2_SETTINGS 90

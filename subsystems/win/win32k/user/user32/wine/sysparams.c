@@ -360,25 +360,51 @@ DisplayConfigPixelFormat(
     }
 }
 
+static SIZE
+DisplayConfigUnrotatedSize(
+    const DEVMODEW *Mode)
+{
+    const BOOL Sideways = (Mode->dmFields & DM_DISPLAYORIENTATION) &&
+                          (Mode->dmDisplayOrientation == DMDO_90 || Mode->dmDisplayOrientation == DMDO_270);
+    SIZE Size;
+
+    Size.cx = Sideways ? Mode->dmPelsHeight : Mode->dmPelsWidth;
+    Size.cy = Sideways ? Mode->dmPelsWidth : Mode->dmPelsHeight;
+    return Size;
+}
+
 static void
 DisplayConfigFillSignal(
     const DEVMODEW *Mode,
     DISPLAYCONFIG_VIDEO_SIGNAL_INFO *Signal)
 {
     UINT32 Refresh = Mode->dmDisplayFrequency > 1 ? Mode->dmDisplayFrequency : 60;
+    SIZE Size = DisplayConfigUnrotatedSize(Mode);
 
     memset(Signal, 0, sizeof(*Signal));
-    Signal->activeSize.cx = Mode->dmPelsWidth;
-    Signal->activeSize.cy = Mode->dmPelsHeight;
+    Signal->activeSize.cx = Size.cx;
+    Signal->activeSize.cy = Size.cy;
     Signal->totalSize = Signal->activeSize;
     Signal->pixelRate = (UINT64)Mode->dmPelsWidth * Mode->dmPelsHeight * Refresh;
-    Signal->hSyncFreq.Numerator = Mode->dmPelsHeight * Refresh;
+    Signal->hSyncFreq.Numerator = Signal->activeSize.cy * Refresh;
     Signal->hSyncFreq.Denominator = 1;
     Signal->vSyncFreq.Numerator = Refresh;
     Signal->vSyncFreq.Denominator = 1;
     Signal->videoStandard = 0; /* D3DKMDT_VSS_OTHER */
     Signal->scanLineOrdering = (Mode->dmDisplayFlags & DM_INTERLACED) ?
         DISPLAYCONFIG_SCANLINE_ORDERING_INTERLACED : DISPLAYCONFIG_SCANLINE_ORDERING_PROGRESSIVE;
+}
+
+static DISPLAYCONFIG_ROTATION
+DisplayConfigRotation(
+    const DEVMODEW *Mode)
+{
+    C_ASSERT(DISPLAYCONFIG_ROTATION_ROTATE90 - DISPLAYCONFIG_ROTATION_IDENTITY == DMDO_90);
+    C_ASSERT(DISPLAYCONFIG_ROTATION_ROTATE180 - DISPLAYCONFIG_ROTATION_IDENTITY == DMDO_180);
+    C_ASSERT(DISPLAYCONFIG_ROTATION_ROTATE270 - DISPLAYCONFIG_ROTATION_IDENTITY == DMDO_270);
+    if (!(Mode->dmFields & DM_DISPLAYORIENTATION) || Mode->dmDisplayOrientation > DMDO_270)
+        return DISPLAYCONFIG_ROTATION_IDENTITY;
+    return (DISPLAYCONFIG_ROTATION)(DISPLAYCONFIG_ROTATION_IDENTITY + Mode->dmDisplayOrientation);
 }
 
 LONG
@@ -492,7 +518,7 @@ QueryDisplayConfig(
             Path->targetInfo.modeInfoIdx = Index * ModesPerPath + 1;
         }
         Path->targetInfo.outputTechnology = Local->OutputTechnology;
-        Path->targetInfo.rotation = DISPLAYCONFIG_ROTATION_IDENTITY;
+        Path->targetInfo.rotation = DisplayConfigRotation(&Local->Mode);
         Path->targetInfo.scaling = DISPLAYCONFIG_SCALING_IDENTITY;
         Path->targetInfo.refreshRate.Numerator = Refresh;
         Path->targetInfo.refreshRate.Denominator = 1;
@@ -508,8 +534,8 @@ QueryDisplayConfig(
         SourceMode->infoType = DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE;
         SourceMode->id = Local->SourceId;
         SourceMode->adapterId = Local->AdapterId;
-        SourceMode->sourceMode.width = Local->Mode.dmPelsWidth;
-        SourceMode->sourceMode.height = Local->Mode.dmPelsHeight;
+        SourceMode->sourceMode.width = DisplayConfigUnrotatedSize(&Local->Mode).cx;
+        SourceMode->sourceMode.height = DisplayConfigUnrotatedSize(&Local->Mode).cy;
         SourceMode->sourceMode.pixelFormat = DisplayConfigPixelFormat(Local->Mode.dmBitsPerPel);
         SourceMode->sourceMode.position.x = Local->Mode.dmPosition.x;
         SourceMode->sourceMode.position.y = Local->Mode.dmPosition.y;
@@ -861,8 +887,8 @@ DisplayConfigAnswerDeviceInfo(
             }
             if (!Local->Active)
                 return ERROR_NOT_SUPPORTED;
-            Preferred->width = Local->Mode.dmPelsWidth;
-            Preferred->height = Local->Mode.dmPelsHeight;
+            Preferred->width = DisplayConfigUnrotatedSize(&Local->Mode).cx;
+            Preferred->height = DisplayConfigUnrotatedSize(&Local->Mode).cy;
             DisplayConfigFillSignal(&Local->Mode, &Preferred->targetMode.targetVideoSignalInfo);
             return ERROR_SUCCESS;
         }
@@ -1037,6 +1063,7 @@ static LONG
 DisplayConfigApplySource(
     const DISPLAYCONFIG_LOCAL_PATH *Local,
     const DISPLAYCONFIG_SOURCE_MODE *Source,
+    DISPLAYCONFIG_ROTATION Rotation,
     DWORD ChangeFlags)
 {
     DEVMODEW Mode;
@@ -1059,6 +1086,16 @@ DisplayConfigApplySource(
     }
     if (Mode.dmBitsPerPel)
         Mode.dmFields |= DM_BITSPERPEL;
+    if (Rotation >= DISPLAYCONFIG_ROTATION_IDENTITY && Rotation <= DISPLAYCONFIG_ROTATION_ROTATE270)
+    {
+        Mode.dmFields |= DM_DISPLAYORIENTATION;
+        Mode.dmDisplayOrientation = Rotation - DISPLAYCONFIG_ROTATION_IDENTITY;
+        if (Mode.dmDisplayOrientation == DMDO_90 || Mode.dmDisplayOrientation == DMDO_270)
+        {
+            Mode.dmPelsWidth = Source->height;
+            Mode.dmPelsHeight = Source->width;
+        }
+    }
 
     Change = ChangeDisplaySettingsExW(Local->GdiDeviceName, &Mode, NULL, ChangeFlags, NULL);
     if (Change == DISP_CHANGE_SUCCESSFUL || Change == DISP_CHANGE_RESTART)
@@ -1091,6 +1128,7 @@ DisplayConfigApplyAll(
     int Count,
     const DISPLAYCONFIG_LOCAL_PATH **Chosen,
     const DISPLAYCONFIG_MODE_INFO **Sources,
+    const DISPLAYCONFIG_PATH_INFO *Supplied,
     UINT32 path_info_count,
     DWORD ChangeFlags,
     BOOL bDetach)
@@ -1106,7 +1144,7 @@ DisplayConfigApplyAll(
         {
             if (Sources[Index] == NULL || Chosen[Index]->Active != (Pass != 0))
                 continue;
-            Result = DisplayConfigApplySource(Chosen[Index], &Sources[Index]->sourceMode, ChangeFlags);
+            Result = DisplayConfigApplySource(Chosen[Index], &Sources[Index]->sourceMode, Supplied[Index].targetInfo.rotation, ChangeFlags);
             if (Result != ERROR_SUCCESS)
                 return Result;
         }
@@ -1277,10 +1315,10 @@ LONG WINAPI SetDisplayConfig(UINT32 path_info_count, DISPLAYCONFIG_PATH_INFO *pa
         if (bJoinsWithoutMode)
             Result = NtUserSetDisplayConfig(path_info_count, Supplied, mode_info_count, mode_info, flags);
         else
-            Result = DisplayConfigApplyAll(Paths, Count, Chosen, Sources, path_info_count, ChangeFlags, TRUE);
+            Result = DisplayConfigApplyAll(Paths, Count, Chosen, Sources, Supplied, path_info_count, ChangeFlags, TRUE);
         goto Done;
     }
-    Result = DisplayConfigApplyAll(Paths, Count, Chosen, Sources, path_info_count, CDS_TEST, FALSE);
+    Result = DisplayConfigApplyAll(Paths, Count, Chosen, Sources, Supplied, path_info_count, CDS_TEST, FALSE);
     if (Result != ERROR_SUCCESS)
         goto Done;
     Saved = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, max(Count, 1) * sizeof(*Saved));

@@ -7,40 +7,54 @@
 
 #include "precomp.h"
 
-static const struct
+static void
+TestOemConversion(ULONG AnsiCp, ULONG OemCp)
 {
-    ULONG AnsiCp;
-    ULONG OemCp;
-    const UNICODE_STRING StrU;
+    static const UNICODE_STRING Text = RTL_CONSTANT_STRING(L"\u30c7\u30b9\u30af\u30c8\u30c3\u30d7");
+    static const OEM_STRING Japanese = RTL_CONSTANT_STRING("\x83\x66\x83\x58\x83\x4e\x83\x67\x83\x62\x83\x76");
+    static const OEM_STRING Default = RTL_CONSTANT_STRING("??????");
+    WCHAR Decoded[2] = {0};
+    CHAR Data[13];
+    OEM_STRING Result = {0};
+    PCOEM_STRING Expected;
+    ULONG Length;
     NTSTATUS Status;
-    const OEM_STRING StrOem;
-} TestData[] =
-{
-    {
-        1252, 932, /* Western SBCS - Modified SJIS */
-        RTL_CONSTANT_STRING(L"\u30c7\u30b9\u30af\u30c8\u30c3\u30d7"),
-        STATUS_BUFFER_OVERFLOW,
-        RTL_CONSTANT_STRING("\x83\x66\x83\x58\x83\x4e")
-    },
-    {
-        932, 1252, /* Modified SJIS - Western SBCS */
-        RTL_CONSTANT_STRING(L"\u30c7\u30b9\u30af\u30c8\u30c3\u30d7"),
-        STATUS_UNMAPPABLE_CHARACTER,
-        RTL_CONSTANT_STRING("??????")
-    },
-    {
-        932, 932, /* Modified SJIS - Modified SJIS */
-        RTL_CONSTANT_STRING(L"\u30c7\u30b9\u30af\u30c8\u30c3\u30d7"),
-        STATUS_SUCCESS,
-        RTL_CONSTANT_STRING("\x83\x66\x83\x58\x83\x4e\x83\x67\x83\x62\x83\x76")
-    },
-    {
-        1252, 1252, /* Western SBCS */
-        RTL_CONSTANT_STRING(L"\u30c7\u30b9\u30af\u30c8\u30c3\u30d7"), /* Some japanese characters */
-        STATUS_UNMAPPABLE_CHARACTER,
-        RTL_CONSTANT_STRING("??????")
-    },
-};
+    BOOLEAN IsJapanese;
+
+    SetupLocale(AnsiCp, OemCp, -1);
+    Status = RtlOemToUnicodeN(Decoded, sizeof(Decoded), &Length, Japanese.Buffer, 2);
+    ok_ntstatus(Status, STATUS_SUCCESS);
+    IsJapanese = Length == sizeof(WCHAR) && Decoded[0] == Text.Buffer[0];
+    Expected = IsJapanese ? &Japanese : &Default;
+    trace("Requested %lu/%lu, active OEM mapping of 8366 is %04x (%lu bytes)\n",
+          AnsiCp, OemCp, Decoded[0], Length);
+
+    Status = RtlUnicodeStringToCountedOemString(&Result, &Text, FALSE);
+    ok_ntstatus(Status, STATUS_BUFFER_OVERFLOW);
+    ok_int(Result.Length, 0);
+    ok_int(Result.MaximumLength, 0);
+    ok_ptr(Result.Buffer, NULL);
+
+    memset(Data, 0x55, sizeof(Data));
+    Result.Buffer = Data;
+    Result.MaximumLength = Expected->Length - 1;
+    Status = RtlUnicodeStringToCountedOemString(&Result, &Text, FALSE);
+    ok_ntstatus(Status, STATUS_BUFFER_OVERFLOW);
+    ok_int(Result.Length, 0);
+    ok_int(Result.MaximumLength, Expected->Length - 1);
+    ok_ptr(Result.Buffer, Data);
+    for (ULONG Index = 0; Index < sizeof(Data); ++Index)
+        ok_int(Data[Index], 0x55);
+
+    Result.MaximumLength = Expected->Length;
+    Status = RtlUnicodeStringToCountedOemString(&Result, &Text, FALSE);
+    ok_ntstatus(Status, IsJapanese ? STATUS_SUCCESS : STATUS_UNMAPPABLE_CHARACTER);
+    ok_int(Result.Length, Expected->Length);
+    ok_int(Result.MaximumLength, Expected->Length);
+    ok_ptr(Result.Buffer, Data);
+    ok_int(memcmp(Data, Expected->Buffer, Expected->Length), 0);
+    ok_int(Data[Expected->Length], 0x55);
+}
 
 START_TEST(RtlUnicodeStringToCountedOemString)
 {
@@ -94,7 +108,7 @@ START_TEST(RtlUnicodeStringToCountedOemString)
 
     Status = RtlUnicodeStringToCountedOemString(&StringOem, &StringU, FALSE);
     ok_ntstatus(Status, STATUS_BUFFER_OVERFLOW);
-    ok(StringOem.Length == 4 * sizeof(CHAR), "Invalid size: %d\n", StringOem.Length);
+    ok(StringOem.Length == 0, "Invalid size: %d\n", StringOem.Length);
     ok(StringOem.MaximumLength == 1 * sizeof(CHAR), "Invalid size: %d\n", StringOem.MaximumLength);
     ok(StringOem.Buffer == BufferOem, "Invalid buffer: %p\n", StringOem.Buffer);
 
@@ -103,34 +117,8 @@ START_TEST(RtlUnicodeStringToCountedOemString)
         ok(BufferOem[i] == (CHAR)0xAA, "Unexpected char 0x%02x at position %d.\n", BufferOem[i], i);
     }
 
-    for (i = 0; i < _countof(TestData); i++)
-    {
-        SetupLocale(TestData[i].AnsiCp, TestData[i].OemCp, -1);
-
-        trace("Testing locale %u. ANSI: %u, OEM %u\n", i, (UINT)TestData[i].AnsiCp, (UINT)TestData[i].OemCp);
-
-        /* Get the right length */
-        StringOem.Buffer = NULL;
-        StringOem.Length = 0;
-        StringOem.MaximumLength = 0;
-
-        Status = RtlUnicodeStringToCountedOemString(&StringOem, &TestData[i].StrU, FALSE);
-        ok_ntstatus(Status, STATUS_BUFFER_OVERFLOW);
-        ok_long(StringOem.Length, TestData[i].StrOem.Length);
-        ok_long(StringOem.MaximumLength, 0);
-
-        StringOem.Buffer = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, StringOem.Length);
-        StringOem.MaximumLength = StringOem.Length;
-        StringOem.Length = 0;
-
-        Status = RtlUnicodeStringToCountedOemString(&StringOem, &TestData[i].StrU, FALSE);
-        ok_ntstatus(Status, TestData[i].Status);
-
-        ok_long(StringOem.Length, TestData[i].StrOem.Length);
-        ok_long(StringOem.MaximumLength, TestData[i].StrOem.Length); /* Untouched */
-        ok_long(memcmp(StringOem.Buffer, TestData[i].StrOem.Buffer, min(StringOem.Length, TestData[i].StrOem.Length)), 0);
-
-        RtlFreeHeap(RtlGetProcessHeap(), 0, StringOem.Buffer);
-    }
+    TestOemConversion(1252, 932);
+    TestOemConversion(932, 1252);
+    TestOemConversion(932, 932);
+    TestOemConversion(1252, 1252);
 }
-

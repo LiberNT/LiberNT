@@ -1188,15 +1188,10 @@ CmpParseKeyEx(
 
     Final = CmpPostCallbacks(&Call, Status);
 
-    /* A filter has made the call end otherwise than the registry did */
+    /* A filter that turns success into a failure releases the key itself */
     if (!NT_SUCCESS(Final) || Final == STATUS_REPARSE)
     {
-        if (*Object != NULL && Final != Status)
-        {
-            ObDereferenceObject(*Object);
-            *Object = NULL;
-        }
-
+        *Object = NULL;
         return Final;
     }
 

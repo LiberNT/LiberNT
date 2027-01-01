@@ -7,6 +7,7 @@
 
 #include "precomp.h"
 #include <strsafe.h>
+#include <ndk/iofuncs.h>
 
 /* A folder to test in instead of the temporary one, and the same folder by another name, such as another client's */
 #define FOLDER_ENV L"APITEST_MAPPED_FOLDER"
@@ -378,6 +379,157 @@ TestSize(_In_ BOOL Unmapped, _In_ DWORD MappedBytes)
     CloseHandle(File);
 }
 
+static NTSTATUS
+Replace(_In_ ULONG Disposition, _Out_ PULONG_PTR Information)
+{
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK IoStatus = { { 0 } };
+    UNICODE_STRING Path;
+    HANDLE File;
+    NTSTATUS Status;
+
+    *Information = 0;
+    if (!RtlDosPathNameToNtPathName_U(Name, &Path, NULL, NULL))
+        return STATUS_OBJECT_PATH_INVALID;
+    InitializeObjectAttributes(&Attributes, &Path, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = NtCreateFile(&File, GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE, &Attributes, &IoStatus, NULL, FILE_ATTRIBUTE_NORMAL,
+                          ANY_SHARE, Disposition, FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
+    RtlFreeUnicodeString(&Path);
+    if (NT_SUCCESS(Status))
+    {
+        *Information = IoStatus.Information;
+        CloseHandle(File);
+    }
+    return Status;
+}
+
+static const struct
+{
+    ULONG Disposition;
+    ULONG Information;
+} Replacements[] =
+{
+    { FILE_SUPERSEDE, FILE_SUPERSEDED },
+    { FILE_OVERWRITE, FILE_OVERWRITTEN },
+    { FILE_OVERWRITE_IF, FILE_OVERWRITTEN },
+};
+
+static VOID
+TestReplace(_In_ ULONG Index, _In_ BOOL Unmapped)
+{
+    ULONG Disposition = Replacements[Index].Disposition;
+    HANDLE File = NewFile(0), Mapping;
+    ULONG_PTR Information;
+    NTSTATUS Status;
+    PCHAR View;
+
+    Mapping = CreateFileMappingW(File, NULL, PAGE_READONLY, 0, 0, NULL);
+    ok(Mapping != NULL, "CreateFileMappingW failed: %lu\n", GetLastError());
+    View = MapViewOfFile(Mapping, FILE_MAP_READ, 0, 0, 0);
+    ok(View != NULL && View[5] == 'a', "MapViewOfFile failed: %lu\n", GetLastError());
+    if (Unmapped)
+        UnmapViewOfFile(View);
+    else
+        CloseHandle(Mapping);
+
+    Status = Replace(Disposition, &Information);
+    ok(Status == STATUS_USER_MAPPED_FILE, "disposition %lu, view %d: status %lx\n", Disposition, !Unmapped, Status);
+    ok(GetFileSize(File, NULL) == FILE_BYTES, "disposition %lu, view %d: the file has %lu bytes\n", Disposition, !Unmapped,
+       GetFileSize(File, NULL));
+    Holds(Name, FILE_BYTES - 1, 'a', "not replaced");
+
+    if (Unmapped)
+        CloseHandle(Mapping);
+    else
+        UnmapViewOfFile(View);
+    Status = Replace(Disposition, &Information);
+    ok(Status == STATUS_SUCCESS, "disposition %lu, not mapped any more: status %lx\n", Disposition, Status);
+    ok(Information == Replacements[Index].Information, "disposition %lu gave %Iu\n", Disposition, (size_t)Information);
+    ok(GetFileSize(File, NULL) == 0, "disposition %lu: the file has %lu bytes\n", Disposition, GetFileSize(File, NULL));
+    Put(File, 0, 100, 'n');
+    Holds(Name, 99, 'n', "replaced");
+    CloseHandle(File);
+}
+
+static volatile LONG StopMapping;
+
+static DWORD WINAPI
+MapAndUnmap(_In_ PVOID Context)
+{
+    volatile CHAR *View;
+    HANDLE Mapping;
+
+    while (!StopMapping)
+    {
+        Mapping = CreateFileMappingW(Context, NULL, PAGE_READONLY, 0, 0, NULL);
+        View = Mapping ? MapViewOfFile(Mapping, FILE_MAP_READ, 0, 0, 0) : NULL;
+        if (View)
+        {
+            (void)View[0];
+            UnmapViewOfFile((PVOID)View);
+        }
+        if (Mapping)
+            CloseHandle(Mapping);
+    }
+    return 0;
+}
+
+/* The view of the other thread comes and goes: the file is replaced or cut as a whole, or stays as it is */
+static VOID
+TestPassingViews(VOID)
+{
+    HANDLE File = NewFile(0), Thread;
+    ULONG i, Refused = 0, Torn = 0, Other = 0;
+    ULONG_PTR Information;
+    NTSTATUS Status;
+    DWORD Size;
+
+    StopMapping = FALSE;
+    Thread = CreateThread(NULL, 0, MapAndUnmap, File, 0, NULL);
+    ok(Thread != NULL, "CreateThread failed: %lu\n", GetLastError());
+    for (i = 0; i < 1000 && Thread; i++)
+    {
+        BOOL CutFile = i % 4 == 3;
+        BOOL Done;
+
+        Put(File, 0, FILE_BYTES, 'a' + i % 26);
+        if (CutFile)
+        {
+            SetFilePointer(File, 100, NULL, FILE_BEGIN);
+            Done = SetEndOfFile(File);
+            if (!Done && GetLastError() != ERROR_USER_MAPPED_FILE)
+                Other++;
+        }
+        else
+        {
+            Status = Replace(Replacements[i % 4].Disposition, &Information);
+            Done = NT_SUCCESS(Status);
+            if (!Done && Status != STATUS_USER_MAPPED_FILE)
+                Other++;
+        }
+        Refused += !Done;
+        Size = GetFileSize(File, NULL);
+        if (Size != (Done ? (CutFile ? 100 : 0) : FILE_BYTES))
+            Torn++;
+        if (Size)
+        {
+            SetFilePointer(File, Size - 1, NULL, FILE_BEGIN);
+            if (!ReadFile(File, Buffer, 1, &Size, NULL) || Size != 1 || Buffer[0] != (CHAR)('a' + i % 26))
+                Torn++;
+        }
+    }
+    StopMapping = TRUE;
+    if (Thread)
+    {
+        WaitForSingleObject(Thread, INFINITE);
+        CloseHandle(Thread);
+    }
+    trace("%lu of %lu changes refused\n", Refused, i);
+    ok(Torn == 0, "%lu changes left a file of a wrong size or with wrong data\n", Torn);
+    ok(Other == 0, "%lu changes failed for another reason\n", Other);
+    CloseHandle(File);
+}
+
 static VOID
 TestCancelledDelete(VOID)
 {
@@ -440,6 +592,12 @@ START_TEST(MappedFileCoherency)
     TestSize(FALSE, 0);
     TestSize(TRUE, 0);
     TestSize(FALSE, 0x2000);
+    for (i = 0; i < _countof(Replacements); i++)
+    {
+        TestReplace(i, FALSE);
+        TestReplace(i, TRUE);
+    }
+    TestPassingViews();
     TestCancelledDelete();
     ok(DeleteFileW(Name), "DeleteFileW failed: %lu\n", GetLastError());
     VirtualFree(Buffer, 0, MEM_RELEASE);

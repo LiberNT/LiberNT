@@ -149,9 +149,254 @@ HANDLE WINAPI FindExecutableImage(PCSTR FileName, PCSTR SymbolPath, PSTR ImageFi
     return FindExecutableImageEx(FileName, SymbolPath, ImageFilePath, NULL, NULL);
 }
 
+#ifdef __LIBERNT__
+static BOOL symgetsym_validate_pdb(PCWSTR candidate, const SYMSRV_INDEX_INFOW *want)
+{
+    SYMSRV_INDEX_INFOW info;
+
+    memset(&info, 0, sizeof(info));
+    info.sizeofstruct = sizeof(info);
+    if (!SymSrvGetFileIndexInfoW(candidate, &info, 0)) return FALSE;
+    /* NB10 records carry sig+age, RSDS records carry guid+age */
+    if (want->sig)
+        return info.sig == want->sig && info.age == want->age;
+    return !memcmp(&info.guid, &want->guid, sizeof(GUID)) && info.age == want->age;
+}
+
+static BOOL symgetsym_try_candidate(PCWSTR candidate, const SYMSRV_INDEX_INFOW *want,
+                                    BOOL validate, PWSTR found, size_t cch)
+{
+    DWORD attributes = GetFileAttributesW(candidate);
+
+    if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY))
+        return FALSE;
+    if (validate && !symgetsym_validate_pdb(candidate, want)) return FALSE;
+    if (wcslen(candidate) + 1 > cch) return FALSE;
+    wcscpy(found, candidate);
+    return TRUE;
+}
+
+static BOOL symgetsym_search_dir(PCWSTR dir, size_t len, PCWSTR filename,
+                                 const SYMSRV_INDEX_INFOW *want, BOOL validate,
+                                 PWSTR found, size_t cch)
+{
+    WCHAR candidate[MAX_PATH];
+
+    if (!len || len + 1 + wcslen(filename) + 1 > ARRAY_SIZE(candidate)) return FALSE;
+    memcpy(candidate, dir, len * sizeof(WCHAR));
+    candidate[len] = L'\0';
+    if (candidate[len - 1] != L'\\' && len + 1 + wcslen(filename) + 1 <= ARRAY_SIZE(candidate))
+        wcscat(candidate, L"\\");
+    wcscat(candidate, filename);
+    return symgetsym_try_candidate(candidate, want, validate, found, cch);
+}
+
+/******************************************************************
+ *		SymGetSymbolFileW (DBGHELP.@)
+ *
+ */
+BOOL WINAPI SymGetSymbolFileW(HANDLE hProcess, PCWSTR SymPath, PCWSTR ImageFile, DWORD Type,
+                              PWSTR SymbolFile, size_t cSymbolFile, PWSTR DbgFile, size_t cDbgFile)
+{
+    struct process *pcs;
+    SYMSRV_INDEX_INFOW info;
+    WCHAR found[MAX_PATH];
+    const WCHAR *searchPath, *filename;
+    BOOL validate, located = FALSE;
+
+    TRACE("(%p %s %s %lu %p %Iu %p %Iu)\n", hProcess, debugstr_w(SymPath),
+          debugstr_w(ImageFile), Type, SymbolFile, cSymbolFile, DbgFile, cDbgFile);
+
+    if (!ImageFile || !ImageFile[0] || Type == sfMpd)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (Type != sfImage && Type != sfPdb && Type != sfDbg)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    pcs = process_find_by_handle(hProcess);
+    if (!SymPath || !SymPath[0])
+    {
+        /* with no usable process handle there is no stored search path, and the
+         * documentation requires an explicit SymPath in that case */
+        if (!pcs)
+        {
+            SetLastError(ERROR_INVALID_PARAMETER);
+            return FALSE;
+        }
+        searchPath = pcs->search_path;
+    }
+    else searchPath = SymPath;
+
+    if (Type == sfImage)
+    {
+        /* there is no debug record to consult: the image base name is
+         * searched in the effective symbol path only */
+        filename = ImageFile;
+        validate = FALSE;
+    }
+    else
+    {
+        memset(&info, 0, sizeof(info));
+        info.sizeofstruct = sizeof(info);
+        if (!SymSrvGetFileIndexInfoW(ImageFile, &info, 0))
+            return FALSE; /* last error set by SymSrvGetFileIndexInfoW */
+
+        filename = (Type == sfPdb) ? info.pdbfile : info.dbgfile;
+        if (!filename[0])
+        {
+            SetLastError(ERROR_FILE_NOT_FOUND);
+            return FALSE;
+        }
+        validate = (Type == sfPdb);
+
+        /* the debug record often carries the full original build path: try it as-is */
+        located = symgetsym_try_candidate(filename, &info, validate, found, ARRAY_SIZE(found));
+    }
+
+    /* each element of the effective symbol path, with the bare file name */
+    while (!located && searchPath)
+    {
+        const WCHAR *end = wcschr(searchPath, L';');
+        size_t len = end ? (size_t)(end - searchPath) : wcslen(searchPath);
+
+        if (len)
+            located = symgetsym_search_dir(searchPath, len, file_name(filename), &info,
+                                           validate, found, ARRAY_SIZE(found));
+        searchPath = end ? end + 1 : NULL;
+    }
+
+    if (!located)
+    {
+        SetLastError(ERROR_FILE_NOT_FOUND);
+        return FALSE;
+    }
+    if (SymbolFile && cSymbolFile)
+    {
+        if (wcslen(found) < cSymbolFile)
+            wcscpy(SymbolFile, found);
+        else
+            SymbolFile[0] = 0;
+    }
+    return TRUE;
+}
+
+/******************************************************************
+ *		SymGetSymbolFile (DBGHELP.@)
+ *
+ */
+BOOL WINAPI SymGetSymbolFile(HANDLE hProcess, PCSTR SymPath, PCSTR ImageFile, DWORD Type,
+                             PSTR SymbolFile, size_t cSymbolFile, PSTR DbgFile, size_t cDbgFile)
+{
+    WCHAR imageFileW[MAX_PATH], symbolFileW[MAX_PATH], dbgFileW[MAX_PATH];
+    WCHAR *symPathW = NULL;
+    BOOL ret;
+
+    if (!ImageFile || !MultiByteToWideChar(CP_ACP, 0, ImageFile, -1, imageFileW, ARRAY_SIZE(imageFileW)))
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (SymPath)
+    {
+        int len = MultiByteToWideChar(CP_ACP, 0, SymPath, -1, NULL, 0);
+
+        if (!len) return FALSE;
+        symPathW = HeapAlloc(GetProcessHeap(), 0, len * sizeof(WCHAR));
+        if (!symPathW)
+        {
+            SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+            return FALSE;
+        }
+        if (!MultiByteToWideChar(CP_ACP, 0, SymPath, -1, symPathW, len))
+        {
+            HeapFree(GetProcessHeap(), 0, symPathW);
+            return FALSE;
+        }
+    }
+    symbolFileW[0] = dbgFileW[0] = L'\0';
+    ret = SymGetSymbolFileW(hProcess, symPathW, imageFileW, Type,
+                            symbolFileW, ARRAY_SIZE(symbolFileW), dbgFileW, ARRAY_SIZE(dbgFileW));
+    if (symPathW) HeapFree(GetProcessHeap(), 0, symPathW);
+    if (ret)
+    {
+        if (SymbolFile && cSymbolFile)
+        {
+            int size = WideCharToMultiByte(CP_ACP, 0, symbolFileW, -1, NULL, 0, NULL, NULL);
+
+            if (!size || (size_t)size > cSymbolFile)
+                SymbolFile[0] = 0;
+            else
+                WideCharToMultiByte(CP_ACP, 0, symbolFileW, -1, SymbolFile, size, NULL, NULL);
+        }
+        if (DbgFile && cDbgFile)
+            WideCharToMultiByte(CP_ACP, 0, dbgFileW, -1, DbgFile, cDbgFile, NULL, NULL);
+    }
+    return ret;
+}
+#endif /* __LIBERNT__ */
+
 /***********************************************************************
  *           MakeSureDirectoryPathExists (DBGHELP.@)
  */
+#ifdef __LIBERNT__
+static char *find_backslash(char *p)
+{
+    while (*p && *p != '\\') p += IsDBCSLeadByte(*p) && p[1] ? 2 : 1;
+    return p;
+}
+
+BOOL WINAPI MakeSureDirectoryPathExists(PCSTR DirPath)
+{
+    char *path, *p;
+    DWORD attributes;
+    BOOL ret = TRUE;
+
+    if (!DirPath || !*DirPath)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (!(path = HeapAlloc(GetProcessHeap(), 0, strlen(DirPath) + 1)))
+    {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+    strcpy(path, DirPath);
+
+    p = path;
+    if (p[0] == '\\' && p[1] == '\\')
+    {
+        /* skip \\server\share\ and \\?\C:\ */
+        p = find_backslash(p + 2);
+        if (*p) p = find_backslash(p + 1);
+        if (*p) p++;
+    }
+    else if (p[1] == ':')
+    {
+        p += 2;
+        if (*p == '\\') p++;
+    }
+
+    for (p = find_backslash(p); ret && *p; p = find_backslash(p + 1))
+    {
+        *p = 0;
+        attributes = GetFileAttributesA(path);
+        if (attributes == INVALID_FILE_ATTRIBUTES)
+            ret = CreateDirectoryA(path, NULL) || GetLastError() == ERROR_ALREADY_EXISTS;
+        else
+            ret = (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        *p = '\\';
+    }
+
+    HeapFree(GetProcessHeap(), 0, path);
+    return ret;
+}
+#else
 BOOL WINAPI MakeSureDirectoryPathExists(PCSTR DirPath)
 {
     char path[MAX_PATH];
@@ -175,6 +420,7 @@ BOOL WINAPI MakeSureDirectoryPathExists(PCSTR DirPath)
 
     return TRUE;
 }
+#endif
 
 /******************************************************************
  *		SymMatchFileNameW (DBGHELP.@)
@@ -241,6 +487,9 @@ static BOOL do_searchW(PCWSTR file, PWSTR buffer, BOOL recurse,
 
     pos = lstrlenW(buffer);
     if (pos == 0) return FALSE;
+#ifdef __LIBERNT__
+    if (pos + (buffer[pos - 1] != '\\') + ARRAY_SIZE(L"*.*") > MAX_PATH) return FALSE;
+#endif
     if (buffer[pos - 1] != '\\') buffer[pos++] = '\\';
     lstrcpyW(buffer + pos, L"*.*");
     if ((h = FindFirstFileW(buffer, &fd)) == INVALID_HANDLE_VALUE)
@@ -251,6 +500,9 @@ static BOOL do_searchW(PCWSTR file, PWSTR buffer, BOOL recurse,
     do
     {
         if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
+#ifdef __LIBERNT__
+        if (pos + lstrlenW(fd.cFileName) >= MAX_PATH) continue;
+#endif
 
         lstrcpyW(buffer + pos, fd.cFileName);
         if (recurse && (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
@@ -273,6 +525,9 @@ BOOL WINAPI SearchTreeForFileW(PCWSTR root, PCWSTR file, PWSTR buffer)
 {
     TRACE("(%s, %s, %p)\n",
           debugstr_w(root), debugstr_w(file), buffer);
+#ifdef __LIBERNT__
+    if (lstrlenW(root) >= MAX_PATH) return FALSE;
+#endif
     lstrcpyW(buffer, root);
     return do_searchW(file, buffer, TRUE, NULL, NULL);
 }
@@ -287,8 +542,14 @@ BOOL WINAPI SearchTreeForFile(PCSTR root, PCSTR file, PSTR buffer)
     WCHAR       bufferW[MAX_PATH];
     BOOL        ret;
 
+#ifdef __LIBERNT__
+    if (!MultiByteToWideChar(CP_ACP, 0, root, -1, rootW, MAX_PATH) ||
+        !MultiByteToWideChar(CP_ACP, 0, file, -1, fileW, MAX_PATH))
+        return FALSE;
+#else
     MultiByteToWideChar(CP_ACP, 0, root, -1, rootW, MAX_PATH);
     MultiByteToWideChar(CP_ACP, 0, file, -1, fileW, MAX_PATH);
+#endif
     ret = SearchTreeForFileW(rootW, fileW, bufferW);
     if (ret)
         WideCharToMultiByte(CP_ACP, 0, bufferW, -1, buffer, MAX_PATH, NULL, NULL);
@@ -306,6 +567,9 @@ BOOL WINAPI EnumDirTreeW(HANDLE hProcess, PCWSTR root, PCWSTR file,
     TRACE("(%p %s %s %p %p %p)\n",
           hProcess, debugstr_w(root), debugstr_w(file), buffer, cb, user);
 
+#ifdef __LIBERNT__
+    if (lstrlenW(root) >= MAX_PATH) return FALSE;
+#endif
     lstrcpyW(buffer, root);
     return do_searchW(file, buffer, TRUE, cb, user);
 }
@@ -341,8 +605,14 @@ BOOL WINAPI EnumDirTree(HANDLE hProcess, PCSTR root, PCSTR file,
 
     edt.cb = cb;
     edt.user = user;
+#ifdef __LIBERNT__
+    if (!MultiByteToWideChar(CP_ACP, 0, root, -1, rootW, MAX_PATH) ||
+        !MultiByteToWideChar(CP_ACP, 0, file, -1, fileW, MAX_PATH))
+        return FALSE;
+#else
     MultiByteToWideChar(CP_ACP, 0, root, -1, rootW, MAX_PATH);
     MultiByteToWideChar(CP_ACP, 0, file, -1, fileW, MAX_PATH);
+#endif
     if ((ret = EnumDirTreeW(hProcess, rootW, fileW, bufferW, enum_dir_treeWA, &edt)))
         WideCharToMultiByte(CP_ACP, 0, bufferW, -1, buffer, MAX_PATH, NULL, NULL);
     return ret;
@@ -384,6 +654,9 @@ BOOL WINAPI SymFindFileInPathW(HANDLE hProcess, PCWSTR searchPath, PCWSTR full_p
     WCHAR               tmp[MAX_PATH];
     WCHAR*              ptr;
     const WCHAR*        filename;
+#ifdef __LIBERNT__
+    size_t              len;
+#endif
 
     TRACE("(hProcess = %p, searchPath = %s, full_path = %s, id = %p, two = 0x%08lx, three = 0x%08lx, flags = 0x%08lx, buffer = %p, cb = %p, user = %p)\n",
           hProcess, debugstr_w(searchPath), debugstr_w(full_path),
@@ -400,6 +673,13 @@ BOOL WINAPI SymFindFileInPathW(HANDLE hProcess, PCWSTR searchPath, PCWSTR full_p
     while (searchPath)
     {
         ptr = wcschr(searchPath, ';');
+#ifdef __LIBERNT__
+        len = ptr ? ptr - searchPath : wcslen(searchPath);
+        if (len < ARRAY_SIZE(tmp)) memcpy(tmp, searchPath, len * sizeof(WCHAR));
+        else len = 0;
+        tmp[len] = 0;
+        searchPath = ptr ? ptr + 1 : NULL;
+#else
         if (ptr)
         {
             memcpy(tmp, searchPath, (ptr - searchPath) * sizeof(WCHAR));
@@ -411,6 +691,7 @@ BOOL WINAPI SymFindFileInPathW(HANDLE hProcess, PCWSTR searchPath, PCWSTR full_p
             lstrcpyW(tmp, searchPath);
             searchPath = NULL;
         }
+#endif
         if (do_searchW(filename, tmp, FALSE, sffip_cb, &s))
         {
             lstrcpyW(buffer, tmp);
@@ -421,6 +702,21 @@ BOOL WINAPI SymFindFileInPathW(HANDLE hProcess, PCWSTR searchPath, PCWSTR full_p
     return FALSE;
 }
 
+#ifdef __LIBERNT__
+static WCHAR *path_to_wide(PCSTR path)
+{
+    int len = MultiByteToWideChar(CP_ACP, 0, path, -1, NULL, 0);
+    WCHAR *pathW;
+
+    if (!len) return NULL;
+    if ((pathW = HeapAlloc(GetProcessHeap(), 0, len * sizeof(WCHAR))))
+        MultiByteToWideChar(CP_ACP, 0, path, -1, pathW, len);
+    else
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+    return pathW;
+}
+#endif
+
 /******************************************************************
  *		SymFindFileInPath (DBGHELP.@)
  *
@@ -430,8 +726,13 @@ BOOL WINAPI SymFindFileInPath(HANDLE hProcess, PCSTR searchPath, PCSTR full_path
                               PSTR buffer, PFINDFILEINPATHCALLBACK cb,
                               PVOID user)
 {
+#ifdef __LIBERNT__
+    WCHAR                      *searchPathW = NULL;
+    WCHAR                      *full_pathW;
+#else
     WCHAR                       searchPathW[MAX_PATH];
     WCHAR                       full_pathW[MAX_PATH];
+#endif
     WCHAR                       bufferW[MAX_PATH];
     struct enum_dir_treeWA      edt;
     BOOL                        ret;
@@ -442,14 +743,22 @@ BOOL WINAPI SymFindFileInPath(HANDLE hProcess, PCSTR searchPath, PCSTR full_path
      */
     edt.cb = cb;
     edt.user = user;
+#ifdef __LIBERNT__
+    if (searchPath && !(searchPathW = path_to_wide(searchPath))) return FALSE;
+    if (!(full_pathW = path_to_wide(full_path)))
+    {
+        HeapFree(GetProcessHeap(), 0, searchPathW);
+        return FALSE;
+    }
+    ret = SymFindFileInPathW(hProcess, searchPathW, full_pathW, id, two, three, flags,
+                             bufferW, cb ? enum_dir_treeWA : NULL, &edt);
+    HeapFree(GetProcessHeap(), 0, searchPathW);
+    HeapFree(GetProcessHeap(), 0, full_pathW);
+    if (ret)
+#else
     if (searchPath)
         MultiByteToWideChar(CP_ACP, 0, searchPath, -1, searchPathW, MAX_PATH);
     MultiByteToWideChar(CP_ACP, 0, full_path, -1, full_pathW, MAX_PATH);
-#ifdef __LIBERNT__
-    if ((ret =  SymFindFileInPathW(hProcess, searchPath ? searchPathW : NULL, full_pathW,
-                                   id, two, three, flags,
-                                   bufferW, cb ? enum_dir_treeWA : NULL, &edt)))
-#else
     if ((ret =  SymFindFileInPathW(hProcess, searchPath ? searchPathW : NULL, full_pathW,
                                    id, two, three, flags,
                                    bufferW, enum_dir_treeWA, &edt)))
@@ -597,7 +906,11 @@ BOOL path_find_symbol_file(const struct module* module,
     }
 
     /* check module-path */
+#ifdef __LIBERNT__
+    if (module->real_path && file_name(module->real_path) - module->real_path <= ARRAY_SIZE(buffer))
+#else
     if (module->real_path)
+#endif
     {
         file_pathW(module->real_path, buffer);
         if (do_searchW(filename, buffer, FALSE, module_find_cb, &mf)) return TRUE;

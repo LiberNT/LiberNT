@@ -1081,6 +1081,9 @@ struct RTFTable
 /* Parser stack size */
 
 # define        maxStack      32
+#ifdef __LIBERNT__
+# define        maxDestDepth  64
+#endif
 
 struct _RTF_Info;
 typedef struct _RTF_Info RTF_Info;
@@ -1165,7 +1168,14 @@ struct _RTF_Info {
     DWORD    dwMaxCPOutputCount;
     char     *cpOutputBuffer;
 
+#ifdef __LIBERNT__
+    RTFState        *stack;
+    int              stackSize;
+    BOOL             ended;
+    int              destDepth;
+#else
     RTFState         stack[maxStack];
+#endif
     int              stackTop;
     BOOL             styleChanged;
 

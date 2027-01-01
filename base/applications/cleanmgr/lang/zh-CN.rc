@@ -1,0 +1,92 @@
+/*
+ * PROJECT:     LiberNT Disk Cleanup
+ * LICENSE:     GPL-3.0-only (https://spdx.org/licenses/GPL-3.0-only)
+ * PURPOSE:     Chinese (Simplified) resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+
+IDD_DRIVES DIALOGEX 0, 0, 204, 82
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE
+CAPTION "磁盘清理 : 驱动器选择"
+FONT 9, "宋体"
+BEGIN
+    LTEXT           "选择要清理的驱动器。", IDC_STATIC, 14, 8, 176, 8
+    LTEXT           "驱动器(&D):", IDC_STATIC, 14, 21, 49, 8
+    COMBOBOX        IDC_DRIVES, 13, 32, 174, 120, CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP
+    DEFPUSHBUTTON   "确定", IDOK, 45, 55, 50, 14
+    PUSHBUTTON      "退出(&X)", IDCANCEL, 108, 55, 50, 14
+END
+
+IDD_SCAN DIALOGEX 0, 0, 223, 70
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "磁盘清理"
+FONT 9, "宋体"
+BEGIN
+    ICON            IDI_CLEANMGR, IDC_STATIC, 7, 7, 21, 20
+    LTEXT           "", IDC_SCAN_TEXT, 33, 7, 183, 24
+    LTEXT           "正在计算...", IDC_STATIC, 7, 37, 102, 8
+    CONTROL         "", IDC_SCAN_PROGRESS, PROGRESS_CLASSW, 0, 7, 48, 151, 8
+    LTEXT           "正在扫描:", IDC_STATIC, 7, 59, 37, 8
+    LTEXT           "", IDC_SCAN_HANDLER, 46, 59, 170, 8, SS_NOPREFIX | SS_ENDELLIPSIS
+    DEFPUSHBUTTON   "取消", IDCANCEL, 166, 43, 50, 14
+END
+
+IDD_CLEAN DIALOGEX 0, 0, 223, 70
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "磁盘清理"
+FONT 9, "宋体"
+BEGIN
+    ICON            IDI_CLEANMGR, IDC_STATIC, 7, 7, 21, 20
+    LTEXT           "“磁盘清理”实用程序正在清理机器上不需要的文件。", IDC_STATIC, 34, 7, 182, 17
+    LTEXT           "", IDC_CLEAN_TEXT, 7, 38, 152, 8, SS_NOPREFIX | SS_ENDELLIPSIS
+    CONTROL         "", IDC_CLEAN_PROGRESS, PROGRESS_CLASSW, 0, 7, 48, 151, 8
+    LTEXT           "正在清理:", IDC_STATIC, 7, 59, 37, 8
+    LTEXT           "", IDC_CLEAN_HANDLER, 46, 59, 170, 8, SS_NOPREFIX | SS_ENDELLIPSIS
+    DEFPUSHBUTTON   "取消", IDCANCEL, 166, 43, 50, 14
+END
+
+IDD_PAGE DIALOGEX 0, 0, 235, 217
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "磁盘清理"
+FONT 9, "宋体"
+BEGIN
+    ICON            "", IDC_PAGE_ICON, 7, 0, 21, 20
+    LTEXT           "", IDC_INTRO, 35, 7, 193, 21, SS_NOPREFIX
+    LTEXT           "要删除的文件(&F):", IDC_FILES_LABEL, 7, 31, 221, 10
+    CONTROL         "", IDC_LIST, WC_LISTVIEWW, LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOCOLUMNHEADER | WS_VSCROLL | WS_TABSTOP, 7, 43, 221, 57, WS_EX_CLIENTEDGE
+    LTEXT           "可获得的磁盘空间总量:", IDC_GAIN_LABEL, 7, 105, 148, 10
+    RTEXT           "", IDC_GAIN, 148, 105, 75, 9
+    GROUPBOX        "描述", IDC_STATIC, 7, 117, 221, 94
+    LTEXT           "", IDC_DESCRIPTION, 13, 129, 207, 60, SS_NOPREFIX
+    PUSHBUTTON      "清理系统文件(&S)", IDC_SYSTEM_FILES, 14, 190, 92, 14
+    PUSHBUTTON      "查看文件(&V)", IDC_DETAILS, 161, 190, 60, 14
+END
+
+IDD_MORE DIALOGEX 0, 0, 235, 217
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "更多选项"
+FONT 9, "宋体"
+BEGIN
+    GROUPBOX        "程序和功能", IDC_STATIC, 7, 7, 221, 62
+    ICON            IDI_CLEANMGR, IDC_PROGRAMS_ICON, 13, 22, 21, 20
+    LTEXT           "可以删除不用的程序以释放磁盘空间。", IDC_STATIC, 44, 22, 179, 25
+    PUSHBUTTON      "清理(&C)...", IDC_PROGRAMS, 166, 48, 55, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_TITLE           "磁盘清理"
+    IDS_USAGE_TITLE     "用法"
+    IDS_USAGE           "cleanmgr [/D drive | /SAGESET:n | /SAGERUN:n | /TUNEUP:n | /LOWDISK | /VERYLOWDISK | /SETUP | /AUTOCLEAN]"
+    IDS_BAD_DRIVE       "磁盘清理无法清理驱动器 %1。\n请确保驱动器中有磁盘。\n按“确定”选择其他驱动器。"
+    IDS_SCAN            "“磁盘清理”正在计算可以在 %1 上释放多少空间。这可能需要几分钟时间。"
+    IDS_CLEAN           "正在清理驱动器 %1。"
+    IDS_TITLE_DRIVE     "%1 的磁盘清理"
+    IDS_TITLE_SETTINGS  "磁盘清理设置"
+    IDS_INTRO           "您可以使用磁盘清理在 %2 上释放多达 %1 的磁盘空间。"
+    IDS_INTRO_SETTINGS  "请勾选您希望在计划运行期间由磁盘清理自动清理的项目。"
+    IDS_CONFIRM         "确实要永久删除这些文件吗？"
+    IDS_DELETE          "删除文件"
+END

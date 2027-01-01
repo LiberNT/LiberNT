@@ -309,7 +309,7 @@ static BOOL wined3d_caps_gl_ctx_create_attribs(struct wined3d_caps_gl_ctx *caps_
     return TRUE;
 }
 
-#if defined(__LIBERNT__) && defined(REACTOS_WINE_WDDM)
+#if defined(__LIBERNT__) && defined(LIBERNT_WINE_WDDM)
 void wined3d_gl_use_software_icd(HWND window)
 {
     BOOL (WINAPI *use_software_icd)(HWND);
@@ -339,7 +339,7 @@ static BOOL wined3d_caps_gl_ctx_create(struct wined3d_adapter_gl *adapter_gl, st
         ERR("Failed to create a window.\n");
         goto fail;
     }
-#if defined(__LIBERNT__) && defined(REACTOS_WINE_WDDM)
+#if defined(__LIBERNT__) && defined(LIBERNT_WINE_WDDM)
     if (wined3d_creation_flags & WINED3D_SOFTWARE_RASTERIZER)
         wined3d_gl_use_software_icd(ctx->wnd);
 #endif
@@ -5436,7 +5436,7 @@ static BOOL wined3d_adapter_gl_init(struct wined3d_adapter_gl *adapter_gl,
     }
     TRACE("Reporting (fake) driver version 0x%08x-0x%08x.\n",
             driver_info->version_high, driver_info->version_low);
-#if defined(__LIBERNT__) && defined(REACTOS_WINE_WDDM)
+#if defined(__LIBERNT__) && defined(LIBERNT_WINE_WDDM)
     adapter_gl->a.software_rasterizer = (wined3d_creation_flags & WINED3D_SOFTWARE_RASTERIZER)
             && driver_info->vendor == HW_VENDOR_MICROSOFT && driver_info->device == CARD_MICROSOFT_BASIC_RENDER;
 #endif

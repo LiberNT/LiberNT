@@ -1,5 +1,5 @@
 
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/libmpg123)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs/libmpg123)
 spec2def(mp3dmod.dll mp3dmod.spec)
 
 add_library(mp3dmod MODULE
@@ -13,5 +13,5 @@ target_compile_definitions(mp3dmod PRIVATE MPG123_NO_LARGENAME)
 target_link_libraries(mp3dmod libmpg123 mfuuid dmoguids wmcodecdspuuid uuid wine wine_dll_canunload wine_dll_register oldnames)
 add_importlibs(mp3dmod mfplat msdmo ole32 kernelbase msvcrt kernel32 ntdll)
 add_dependencies(mp3dmod wineheaders dxsdk)
-add_cd_file(TARGET mp3dmod DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET mp3dmod DESTINATION libernt/system32 FOR all)
 set_wine_module_FIXME(mp3dmod) # CORE-5743: No CONST_VTABLE

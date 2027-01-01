@@ -7,9 +7,10 @@
 
 #pragma once
 
-#include "precomp.h"
-#include "bsops.h"
-#include "orders.h"
+#include <hostcrt.h>
+#include "base/applications/mstsc/precomp.h"
+#include "base/applications/mstsc/bsops.h"
+#include "base/applications/mstsc/orders.h"
 
 #define CHECK(condition) check(!!(condition), __FILE__, __LINE__, #condition)
 

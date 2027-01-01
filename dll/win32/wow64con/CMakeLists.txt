@@ -9,4 +9,4 @@ list(APPEND SOURCE
 add_library(wow64con MODULE ${SOURCE})
 set_module_type(wow64con win32dll)
 add_importlibs(wow64con msvcrt kernel32 ntdll)
-add_cd_file(TARGET wow64con DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET wow64con DESTINATION libernt/system32 FOR all)

@@ -322,6 +322,13 @@ typedef struct tagLISTVIEW_INFO
   LVTILEVIEWINFO tileView;
 #endif
 
+#if defined(__LIBERNT__) && __WINE_COMCTL32_VERSION == 6
+  BOOL emptyMarkupAsked;
+  BOOL emptyMarkupAsking;
+  LPWSTR emptyMarkup;
+  DWORD emptyMarkupFlags;
+#endif
+
   /* edit item */
   HWND hwndEdit;
   WNDPROC EditWndProc;
@@ -473,6 +480,9 @@ typedef struct tagLISTVIEW_INFO
 #define DEFAULT_LABEL_WIDTH 40
 /* maximum select rectangle width for empty text item in LV_VIEW_DETAILS */
 #define MAX_EMPTYTEXT_SELECT_WIDTH 80
+#if defined(__LIBERNT__) && __WINE_COMCTL32_VERSION == 6
+#define LVM_RESETEMPTYTEXT (LVM_FIRST + 84)
+#endif
 
 /* default column width for items in list display mode */
 #define DEFAULT_COLUMN_WIDTH 128
@@ -6327,22 +6337,47 @@ static BOOL LISTVIEW_RefreshList(LISTVIEW_INFO *infoPtr, ITERATOR *i, HDC hdc, D
  * NoneX
  */
 #if defined(__LIBERNT__) && __WINE_COMCTL32_VERSION == 6
+static BOOL LISTVIEW_AskEmptyMarkup(LISTVIEW_INFO *infoPtr)
+{
+    HWND hwnd = infoPtr->hwndSelf;
+    NMLVEMPTYMARKUP markup;
+    BOOL answered;
+
+    ZeroMemory(&markup, sizeof(markup));
+    infoPtr->emptyMarkupAsked = TRUE;
+    infoPtr->emptyMarkupAsking = TRUE;
+    answered = notify_hdr(infoPtr, LVN_GETEMPTYMARKUP, &markup.hdr) != 0;
+    if ((LISTVIEW_INFO *)GetWindowLongPtrW(hwnd, 0) != infoPtr)
+        return FALSE;
+    infoPtr->emptyMarkupAsking = FALSE;
+    markup.szMarkup[ARRAY_SIZE(markup.szMarkup) - 1] = 0;
+    if (answered && markup.szMarkup[0])
+    {
+        Str_SetPtrW(&infoPtr->emptyMarkup, markup.szMarkup);
+        infoPtr->emptyMarkupFlags = markup.dwFlags;
+    }
+    return TRUE;
+}
+
+static BOOL LISTVIEW_ResetEmptyText(LISTVIEW_INFO *infoPtr)
+{
+    Str_SetPtrW(&infoPtr->emptyMarkup, NULL);
+    infoPtr->emptyMarkupAsked = infoPtr->emptyMarkupAsking;
+    if (!infoPtr->nItemCount)
+        LISTVIEW_InvalidateList(infoPtr);
+    return TRUE;
+}
+
 static void LISTVIEW_DrawEmptyMarkup(const LISTVIEW_INFO *infoPtr, HDC hdc)
 {
-    NMLVEMPTYMARKUP markup;
     RECT rc = infoPtr->rcList;
     UINT format = DT_WORDBREAK | DT_NOPREFIX | DT_EDITCONTROL;
 
-    ZeroMemory(&markup, sizeof(markup));
-    /* FIXME: Windows asks once and keeps the markup; this asks on every paint */
-    if (!notify_hdr(infoPtr, LVN_GETEMPTYMARKUP, &markup.hdr))
-        return;
-    markup.szMarkup[ARRAY_SIZE(markup.szMarkup) - 1] = 0;
-    if (!markup.szMarkup[0])
+    if (!infoPtr->emptyMarkup)
         return;
     /* FIXME: links in the markup are drawn as plain text */
     InflateRect(&rc, -infoPtr->ntmHeight / 2, 0);
-    if (markup.dwFlags & EMF_CENTERED)
+    if (infoPtr->emptyMarkupFlags & EMF_CENTERED)
     {
         rc.top += max(0, (rc.bottom - rc.top - infoPtr->ntmHeight) / 2);
         format |= DT_CENTER;
@@ -6351,7 +6386,7 @@ static void LISTVIEW_DrawEmptyMarkup(const LISTVIEW_INFO *infoPtr, HDC hdc)
         rc.top += infoPtr->ntmHeight;
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, infoPtr->clrText == CLR_DEFAULT ? comctl32_color.clrWindowText : infoPtr->clrText);
-    DrawTextW(hdc, markup.szMarkup, -1, &rc, format);
+    DrawTextW(hdc, infoPtr->emptyMarkup, -1, &rc, format);
 }
 #endif
 
@@ -6433,6 +6468,8 @@ static void LISTVIEW_Refresh(LISTVIEW_INFO *infoPtr, HDC hdc, const RECT *prcEra
 #if defined(__LIBERNT__) && __WINE_COMCTL32_VERSION == 6
     if(infoPtr->nItemCount == 0)
     {
+        if (!infoPtr->emptyMarkupAsked && !LISTVIEW_AskEmptyMarkup(infoPtr))
+            goto cleanup;
         LISTVIEW_DrawEmptyMarkup(infoPtr, hdc);
         goto enddraw;
     }
@@ -12592,6 +12629,10 @@ static LRESULT LISTVIEW_NCDestroy(LISTVIEW_INFO *infoPtr)
   DPA_Destroy(infoPtr->hdpaColumns);
   ranges_destroy(infoPtr->selectionRanges);
 
+#if defined(__LIBERNT__) && __WINE_COMCTL32_VERSION == 6
+  Str_SetPtrW(&infoPtr->emptyMarkup, NULL);
+#endif
+
   /* destroy image lists */
   if (!(infoPtr->dwStyle & LVS_SHAREIMAGELISTS))
   {
@@ -14916,6 +14957,11 @@ LISTVIEW_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
   /* case LVM_REMOVEGROUP: */
 #endif
 
+#if defined(__LIBERNT__) && __WINE_COMCTL32_VERSION == 6
+  case LVM_RESETEMPTYTEXT:
+    return LISTVIEW_ResetEmptyText(infoPtr);
+
+#endif
   case LVM_SCROLL:
     return LISTVIEW_Scroll(infoPtr, (INT)wParam, (INT)lParam);
 

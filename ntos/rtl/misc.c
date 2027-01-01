@@ -118,43 +118,6 @@ RtlIsServicePackVersionInstalled(
     return ((Version >> 8) & 0xFF) <= ((CmNtCSDVersion >> 8) & 0xFF);
 }
 
-NTSTATUS
-__cdecl
-RtlInitializeSidEx(
-    _Out_writes_bytes_(SECURITY_SID_SIZE(SubAuthorityCount)) PSID Sid,
-    _In_ PSID_IDENTIFIER_AUTHORITY IdentifierAuthority,
-    _In_ UCHAR SubAuthorityCount,
-    ...)
-{
-    NTSTATUS Status;
-    ULONG Index;
-    va_list Arguments;
-
-    if (SubAuthorityCount > SID_MAX_SUB_AUTHORITIES)
-        return STATUS_INVALID_PARAMETER;
-
-    Status = RtlInitializeSid(Sid, IdentifierAuthority, SubAuthorityCount);
-    if (!NT_SUCCESS(Status))
-        return Status;
-
-    /* The published ABI uses UCHAR as the final named parameter. Clang warns
-     * about its default promotion even though the Windows ABI va-list builtin
-     * handles the promoted register or stack slot. */
-#ifdef __clang__
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wvarargs"
-#endif
-    va_start(Arguments, SubAuthorityCount);
-#ifdef __clang__
-#pragma clang diagnostic pop
-#endif
-    for (Index = 0; Index < SubAuthorityCount; ++Index)
-        *RtlSubAuthoritySid(Sid, Index) = va_arg(Arguments, ULONG);
-    va_end(Arguments);
-
-    return STATUS_SUCCESS;
-}
-
 /* An app container counts only for a caller that asks for its kind */
 NTSTATUS
 NTAPI

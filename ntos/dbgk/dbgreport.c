@@ -91,11 +91,19 @@ DbgkpSendApiMessage(
 
     ApiMsg->ReturnedStatus = STATUS_PENDING;
 
+#ifdef _M_ARM64
+    KeGetCurrentThread()->ChpeDebugReport = TRUE;
+#endif
+
     Status = DbgkpQueueMessage(PsGetCurrentProcess(),
                                PsGetCurrentThread(),
                                ApiMsg,
                                0,
                                NULL);
+
+#ifdef _M_ARM64
+    KeGetCurrentThread()->ChpeDebugReport = FALSE;
+#endif
 
     if (Suspended) DbgkpResumeProcess();
 

@@ -8,43 +8,50 @@
  */
 
 #include <ntdll.h>
+#include <hosttsan.h>
+
+static PEB HostPeb;
+#undef NtCurrentPeb
+#define NtCurrentPeb() (&HostPeb)
+
+#include "dll/ntdll/ldr/ldrcfg.c"
+#include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #c); abort(); } } while (0)
 
-typedef struct { ULONG_PTR Offset, Flags; } CFG_TARGET_INFO;
-NTSTATUS NTAPI RtlSetCfgTargetValidity(PVOID Base, SIZE_T Size, ULONG Count, CFG_TARGET_INFO *Targets);
+typedef LDRP_GUARD_TARGET_INFO CFG_TARGET_INFO;
 
-PEB HostPeb;
+static pthread_rwlock_t HostLock = PTHREAD_RWLOCK_INITIALIZER;
 static atomic_uint HostLockAcquisitions;
 static atomic_uint HostAllocations;
 static atomic_bool HostFailAllocation;
 
-VOID RtlAcquireSRWLockExclusive(RTL_SRWLOCK *Lock)
+VOID NTAPI RtlAcquireSRWLockExclusive(PRTL_SRWLOCK Lock)
 {
     atomic_fetch_add(&HostLockAcquisitions, 1);
-    CHECK(pthread_rwlock_wrlock(Lock) == 0);
+    CHECK(pthread_rwlock_wrlock(&HostLock) == 0);
 }
 
-VOID RtlReleaseSRWLockExclusive(RTL_SRWLOCK *Lock)
+VOID NTAPI RtlReleaseSRWLockExclusive(PRTL_SRWLOCK Lock)
 {
-    CHECK(pthread_rwlock_unlock(Lock) == 0);
+    CHECK(pthread_rwlock_unlock(&HostLock) == 0);
 }
 
-VOID RtlAcquireSRWLockShared(RTL_SRWLOCK *Lock)
+VOID NTAPI RtlAcquireSRWLockShared(PRTL_SRWLOCK Lock)
 {
     atomic_fetch_add(&HostLockAcquisitions, 1);
-    CHECK(pthread_rwlock_rdlock(Lock) == 0);
+    CHECK(pthread_rwlock_rdlock(&HostLock) == 0);
 }
 
-VOID RtlReleaseSRWLockShared(RTL_SRWLOCK *Lock)
+VOID NTAPI RtlReleaseSRWLockShared(PRTL_SRWLOCK Lock)
 {
-    CHECK(pthread_rwlock_unlock(Lock) == 0);
+    CHECK(pthread_rwlock_unlock(&HostLock) == 0);
 }
 
-PVOID RtlAllocateHeap(PVOID Heap, ULONG Flags, SIZE_T Size)
+PVOID NTAPI RtlAllocateHeap(PVOID Heap, ULONG Flags, SIZE_T Size)
 {
     PVOID Allocation;
     (void)Heap;
@@ -57,7 +64,7 @@ PVOID RtlAllocateHeap(PVOID Heap, ULONG Flags, SIZE_T Size)
     return Allocation;
 }
 
-BOOLEAN RtlFreeHeap(PVOID Heap, ULONG Flags, PVOID Address)
+LOGICAL NTAPI RtlFreeHeap(PVOID Heap, ULONG Flags, PVOID Address)
 {
     (void)Heap;
     CHECK(Flags == 0 && Address != NULL);
@@ -66,9 +73,11 @@ BOOLEAN RtlFreeHeap(PVOID Heap, ULONG Flags, PVOID Address)
     return TRUE;
 }
 
-NTSTATUS NtQueryVirtualMemory(PVOID Process, PVOID Address, ULONG Class,
-                             MEMORY_BASIC_INFORMATION *Info, SIZE_T Size, SIZE_T *Returned)
+NTSTATUS NTAPI NtQueryVirtualMemory(HANDLE Process, PVOID Address, MEMORY_INFORMATION_CLASS Class, PVOID Information,
+                                    SIZE_T Size, PSIZE_T Returned)
 {
+    PMEMORY_BASIC_INFORMATION Info = Information;
+
     (void)Returned;
     CHECK(Process == NtCurrentProcess() && Class == MemoryBasicInformation && Size == sizeof(*Info));
     if ((ULONG_PTR)Address == 0x1000)

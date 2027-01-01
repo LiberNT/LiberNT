@@ -5,11 +5,9 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdio.h>
-#include <unistd.h>
-
-#include "../../../sdk/lib/defrag/engine.c"
 #include "volume.h"
+#include "sdk/lib/defrag/engine.c"
+#include <hostcheck.h>
 
 static int Failures;
 
@@ -493,8 +491,8 @@ main(int Count, char **Arguments)
     TestVolume(Path, 8, 85);
     if (Descriptor >= 0)
     {
-        close(Descriptor);
-        unlink(Image);
+        fclose(fdopen(Descriptor, "r"));
+        remove(Image);
     }
     printf("%d failures\n", Failures);
     return Failures != 0;

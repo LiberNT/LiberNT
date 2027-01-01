@@ -54,7 +54,7 @@ void _mm_pause(void)
     Play(Current == Holder ? Waiter : Holder);
 }
 
-VOID FASTCALL KiIpiSendProcessor(ULONG Number, ULONG IpiRequest)
+VOID FASTCALL (KiIpiSendProcessor)(ULONG Number, ULONG IpiRequest)
 {
     HOST_CHECK(IpiRequest == IPI_FREEZE);
     if (Number == Late)

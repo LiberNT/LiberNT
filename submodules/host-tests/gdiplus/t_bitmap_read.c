@@ -4,89 +4,111 @@
  * PURPOSE:     Check HBITMAP header queries, pixel copies and cleanup in GDI+
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
-#include <stdio.h>
+
+/* The library maps these to min and max, which the C library headers cannot declare */
+#undef fmin
+#undef fmax
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include "dll/win32/gdiplus/image.c"
+#include <hostwine.h>
 
-typedef struct
-{
-    unsigned biSize;
-    int biWidth, biHeight;
-    unsigned short biPlanes, biBitCount;
-    unsigned biCompression, biSizeImage;
-} BITMAPINFOHEADER;
+#define SCREEN_DC ((HDC)(ULONG_PTR)0x1234)
+#define PICTURE ((HBITMAP)(ULONG_PTR)0x5678)
 
-typedef struct { BITMAPINFOHEADER bmiHeader; } BITMAPINFO;
-
-enum { Ok, GenericError, OutOfMemory, Win32Error };
 enum { Success, NoDC, NoHeader, ShortRead };
-enum { DIB_RGB_COLORS = 0 };
-static int mode, queries, copies, deletes, unlocks, failures;
-static int dc, pixel;
+static int Mode, Queries, Copies, Contexts;
 
-#define CHECK(test) do { if (!(test)) { fprintf(stderr, "case %d: %s\n", mode, #test); failures++; } } while (0)
-
-static void *CreateCompatibleDC(void *source)
+int WINAPI GetObjectA(HANDLE Object, int Size, LPVOID Data)
 {
-    CHECK(!source);
-    return mode == NoDC ? NULL : &dc;
+    BITMAP *Bitmap = Data;
+
+    HOST_CHECK(Object == PICTURE && Size == sizeof(*Bitmap));
+    memset(Bitmap, 0, sizeof(*Bitmap));
+    Bitmap->bmWidth = 256;
+    Bitmap->bmHeight = 171;
+    Bitmap->bmBitsPixel = 32;
+    return Size;
 }
 
-static int GetDIBits(void *context, void *bitmap, int first, int count,
-                     void *bits, BITMAPINFO *info, int usage)
+HDC WINAPI CreateCompatibleDC(HDC Source)
 {
-    BITMAPINFOHEADER *header = &info->bmiHeader;
+    HOST_CHECK(!Source);
+    if (Mode == NoDC)
+        return NULL;
+    Contexts++;
+    return SCREEN_DC;
+}
 
-    CHECK(context == &dc && bitmap && !first && usage == DIB_RGB_COLORS);
-    if (!bits)
+HDC WINAPI GetDC(HWND Window) { return (HDC)(ULONG_PTR)0x4321; }
+int WINAPI ReleaseDC(HWND Window, HDC Context) { return 1; }
+int WINAPI GetDeviceCaps(HDC Context, int Index) { return 96; }
+
+BOOLEAN WINAPI TryAcquireSRWLockExclusive(PSRWLOCK Lock)
+{
+    if (Lock->Ptr)
+        return FALSE;
+    Lock->Ptr = Lock;
+    return TRUE;
+}
+
+VOID WINAPI ReleaseSRWLockExclusive(PSRWLOCK Lock)
+{
+    HOST_CHECK(Lock->Ptr == Lock);
+    Lock->Ptr = NULL;
+}
+
+BOOL WINAPI DeleteDC(HDC Context)
+{
+    HOST_CHECK(Context == SCREEN_DC);
+    Contexts--;
+    return TRUE;
+}
+
+int WINAPI GetDIBits(HDC Context, HBITMAP Bitmap, UINT First, UINT Count, LPVOID Bits, LPBITMAPINFO Info, UINT Usage)
+{
+    BITMAPINFOHEADER *Header = &Info->bmiHeader;
+
+    HOST_CHECK(Context == SCREEN_DC && Bitmap == PICTURE && !First && Usage == DIB_RGB_COLORS);
+    if (!Bits)
     {
-        queries++;
-        CHECK(!count && header->biSize == sizeof(*header) && !header->biBitCount);
-        CHECK(!header->biWidth && !header->biHeight && !header->biCompression);
-        if (mode == NoHeader)
+        Queries++;
+        HOST_CHECK(!Count && Header->biSize == sizeof(*Header) && !Header->biBitCount);
+        HOST_CHECK(!Header->biWidth && !Header->biHeight && !Header->biCompression);
+        if (Mode == NoHeader)
             return 0;
-        header->biWidth = 256;
-        header->biHeight = 171;
-        header->biBitCount = 32;
+        Header->biWidth = 256;
+        Header->biHeight = 171;
+        Header->biBitCount = 32;
         return 1;
     }
-    copies++;
-    CHECK(mode != NoHeader && bits == &pixel && count == 171 && header->biHeight == -171);
-    return mode == ShortRead ? count - 1 : count;
-}
-
-static void DeleteDC(void *context)
-{
-    CHECK(context == &dc);
-    deletes++;
-}
-
-static void GdipBitmapUnlockBits(void *image, void *data)
-{
-    CHECK(image && data);
-    unlocks++;
-}
-
-static void convert(void)
-{
-    /* Simulate storage reused from a previous bitmap. */
-    BITMAPINFO storage = { { 0, 64, 32, 1, 24, 3, 0 } };
-    BITMAPINFO *pbmi = &storage;
-    void *hdc, *hbm = &dc, **bitmap = &hbm;
-    struct { void *Scan0; } lockeddata = { &pixel };
-    int src_height, retval = Ok;
-
-    queries = copies = deletes = unlocks = 0;
-#include "bitmap_read.h"
-    CHECK((retval == Ok) == (mode == Success));
-    CHECK(queries == (mode != NoDC));
-    CHECK(copies == (mode == Success || mode == ShortRead));
-    CHECK(deletes == (mode != NoDC) && unlocks == 1);
+    Copies++;
+    HOST_CHECK(Mode != NoHeader && Count == 171 && Header->biHeight == -171);
+    memset(Bits, 0x5A, 256 * 171 * 4);
+    return Mode == ShortRead ? Count - 1 : Count;
 }
 
 int main(void)
 {
-    for (mode = Success; mode <= ShortRead; mode++)
-        convert();
-    return failures != 0;
+    for (Mode = Success; Mode <= ShortRead; Mode++)
+    {
+        GpBitmap *Bitmap = NULL;
+        GpStatus Status;
+
+        Queries = Copies = 0;
+        Status = GdipCreateBitmapFromHBITMAP(PICTURE, NULL, &Bitmap);
+        HOST_CHECK_MSG(Status == (Mode == Success ? Ok : GenericError), "case %d: status %d", Mode, Status);
+        HOST_CHECK_MSG(!Bitmap == (Mode != Success), "case %d", Mode);
+        HOST_CHECK_MSG(Queries == (Mode != NoDC), "case %d", Mode);
+        HOST_CHECK_MSG(Copies == (Mode == Success || Mode == ShortRead), "case %d", Mode);
+        HOST_CHECK_MSG(!Contexts, "case %d: %d contexts left", Mode, Contexts);
+        if (Bitmap)
+        {
+            HOST_CHECK(!Bitmap->lockmode && !Bitmap->image.lock.Ptr);
+            HOST_CHECK(Bitmap->bits[0] == 0x5A && Bitmap->bits[256 * 171 * 4 - 1] == 0x5A);
+            GdipDisposeImage(&Bitmap->image);
+        }
+    }
+    return HOST_CHECK_DONE();
 }

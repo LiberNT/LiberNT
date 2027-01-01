@@ -13,4 +13,4 @@ add_library(serial MODULE
 
 set_module_type(serial kernelmodedriver)
 add_importlibs(serial ntoskrnl hal)
-add_cd_file(TARGET serial DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET serial DESTINATION libernt/system32/drivers FOR all)

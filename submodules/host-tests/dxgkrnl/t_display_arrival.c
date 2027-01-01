@@ -75,6 +75,7 @@ NTSTATUS NTAPI ZwClose(HANDLE Key) { return STATUS_SUCCESS; }
 NTSTATUS NTAPI ZwSetValueKey(HANDLE Key, PUNICODE_STRING Name, ULONG TitleIndex, ULONG Type, PVOID Data, ULONG Size) { return STATUS_SUCCESS; }
 NTSTATUS NTAPI RtlWriteRegistryValue(ULONG RelativeTo, PCWSTR Path, PCWSTR Name, ULONG Type, PVOID Data, ULONG Size) { return STATUS_SUCCESS; }
 BOOLEAN DxgkPnpHasConnectedMonitor(PDXGKRNL_ADAPTER Target) { return TRUE; }
+ULONG DxgkVidPnGetSourceOrientation(PDXGKRNL_ADAPTER Target, D3DDDI_VIDEO_PRESENT_SOURCE_ID Source) { return 0; }
 NTSTATUS DxgkVidPnQueueHotPlugRebuild(PDXGKRNL_ADAPTER Target) { return STATUS_SUCCESS; }
 BOOLEAN DxgkVidPnHasHotPlugWork(PDXGKRNL_ADAPTER Target) { return FALSE; }
 VOID DxgkpSharedPowerEnableInterface(PDXGKRNL_ADAPTER Target) { }

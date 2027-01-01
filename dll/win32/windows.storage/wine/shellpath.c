@@ -5816,7 +5816,7 @@ static LONG PathProcessCommandA (
 	return strlen(lpszPath);
 }
 
-#ifndef __LIBERNT__ // See ../shlexec.cpp
+#ifndef __LIBERNT__ // See dll/win32/shell32/execute/commandline.cpp
 /*************************************************************************
 *	PathProcessCommandW
 */
