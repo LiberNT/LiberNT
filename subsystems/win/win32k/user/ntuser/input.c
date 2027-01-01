@@ -1180,6 +1180,7 @@ RawInputThreadMain(VOID)
                         UserLeave();
                         UserEnterExclusive();
                         ProcessTimers(TRUE);
+                        UserAccessRunTimers();
                     }
                     UserLeave();
                     SyncDisplay = TRUE;
