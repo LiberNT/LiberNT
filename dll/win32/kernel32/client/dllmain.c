@@ -1,11 +1,8 @@
 /*
- * COPYRIGHT:       See COPYING in the top level directory
- * PROJECT:         ReactOS system libraries
- * FILE:            dll/win32/kernel32/client/dllmain.c
- * PURPOSE:         Initialization
- * PROGRAMMERS:     Ariadne (ariadne@xs4all.nl)
- *                  Aleksey Bragin (aleksey@reactos.org)
- * COPYRIGHT:       Copyright 2026 LiberNT
+ * PROJECT:     LiberNT Win32 Base API
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Start and end of kernel32 in a process
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <k32.h>
@@ -54,8 +51,12 @@ BaseCreateThreadPoolThread(
     _In_ PVOID Parameter,
     _Out_ PHANDLE ThreadHandle)
 {
-    *ThreadHandle = CreateRemoteThread(NtCurrentProcess(), NULL, 0, Function, Parameter, CREATE_SUSPENDED, NULL);
-    return *ThreadHandle ? STATUS_SUCCESS : NtCurrentTeb()->LastStatusValue;
+    HANDLE Worker = CreateThread(NULL, 0, Function, Parameter, CREATE_SUSPENDED, NULL);
+
+    *ThreadHandle = Worker;
+    if (Worker)
+        return STATUS_SUCCESS;
+    return NtCurrentTeb()->LastStatusValue;
 }
 
 static
@@ -105,8 +106,8 @@ BasepInitializeProcess(
 
     kernel32_handle = Module;
     LdrDisableThreadCalloutsForDll(Module);
-    RtlSetThreadPoolStartFunc(BaseCreateThreadPoolThread, BaseExitThreadPoolThread);
     LdrSetDllManifestProber(BasepProbeForDllManifest);
+    RtlSetThreadPoolStartFunc(BaseCreateThreadPoolThread, BaseExitThreadPoolThread);
     RtlSetUnhandledExceptionFilter((PRTLP_UNHANDLED_EXCEPTION_FILTER)UnhandledExceptionFilter);
 
     Status = BasepConnectToServer(ObjectDirectory, RTL_NUMBER_OF(ObjectDirectory));
@@ -144,7 +145,7 @@ DllMain(
             Initialized = BasepInitializeProcess(hinstDLL) != FALSE;
             return Initialized;
 
-        case DLL_PROCESS_DETACH:
+            case DLL_PROCESS_DETACH:
             if (Initialized)
                 ConDllInitialize(fdwReason, NULL);
             break;

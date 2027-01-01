@@ -357,7 +357,13 @@ static	DWORD	wodPrepare(WAVEMAPDATA* wom, LPWAVEHDR lpWaveHdrSrc, DWORD dwParam2
     if (!wom->hAcmStream)
 	return waveOutPrepareHeader(wom->u.out.hInnerWave, lpWaveHdrSrc, dwParam2);
 
+#ifdef __LIBERNT__
+    size = 0;
+    if (lpWaveHdrSrc->dwBufferLength &&
+        acmStreamSize(wom->hAcmStream, lpWaveHdrSrc->dwBufferLength, &size, ACM_STREAMSIZEF_SOURCE) != MMSYSERR_NOERROR) {
+#else
     if (acmStreamSize(wom->hAcmStream, lpWaveHdrSrc->dwBufferLength, &size, ACM_STREAMSIZEF_SOURCE) != MMSYSERR_NOERROR) {
+#endif
         WARN("acmStreamSize failed\n");
 	return MMSYSERR_ERROR;
     }
@@ -911,8 +917,15 @@ static	DWORD	widPrepare(WAVEMAPDATA* wim, LPWAVEHDR lpWaveHdrDst, DWORD dwParam2
     if (!wim->hAcmStream) {
 	return waveInPrepareHeader(wim->u.in.hInnerWave, lpWaveHdrDst, dwParam2);
     }
+#ifdef __LIBERNT__
+    size = 0;
+    if (lpWaveHdrDst->dwBufferLength &&
+        acmStreamSize(wim->hAcmStream, lpWaveHdrDst->dwBufferLength, &size,
+		      ACM_STREAMSIZEF_DESTINATION) != MMSYSERR_NOERROR) {
+#else
     if (acmStreamSize(wim->hAcmStream, lpWaveHdrDst->dwBufferLength, &size,
 		      ACM_STREAMSIZEF_DESTINATION) != MMSYSERR_NOERROR) {
+#endif
         WARN("acmStreamSize failed\n");
 	return MMSYSERR_ERROR;
     }

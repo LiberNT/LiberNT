@@ -5,8 +5,7 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "hal/halx86/generic/dma.c"
-#include <hostrt.h>
+#include "../hal/dmastubs.h"
 
 #define HIGH_PAGE 0x200000
 #define LOW_PAGE 0x2000
@@ -23,35 +22,13 @@ typedef struct _SPAN
     ULONG Bytes;
 } SPAN;
 
-static __declspec(align(4096)) UCHAR MapBuffers[0x100000];
-static ULONG MapBuffersUsed;
 static __declspec(align(4096)) UCHAR Data[4 * PAGE_SIZE];
 static BUFFER Header, Empty, Payload;
 static DEVICE_OBJECT Device;
-static ADAPTER_OBJECT Adapter;
+static PDMA_ADAPTER Adapter;
 static SPAN Expected[3];
 static ULONG ExpectedCount, Calls;
 static BOOLEAN Bounced;
-
-PVOID NTAPI
-MmAllocateContiguousMemorySpecifyCache(SIZE_T Bytes, PHYSICAL_ADDRESS Low, PHYSICAL_ADDRESS High, PHYSICAL_ADDRESS Boundary,
-                                       MEMORY_CACHING_TYPE CacheType)
-{
-    PVOID Block = MapBuffers + MapBuffersUsed;
-
-    MapBuffersUsed += (ULONG)Bytes;
-    HOST_CHECK(MapBuffersUsed <= sizeof(MapBuffers));
-    return Block;
-}
-
-PHYSICAL_ADDRESS NTAPI
-MmGetPhysicalAddress(PVOID Address)
-{
-    PHYSICAL_ADDRESS Physical;
-
-    Physical.QuadPart = 0x1000000 + ((PUCHAR)Address - MapBuffers);
-    return Physical;
-}
 
 static VOID
 Describe(PBUFFER Buffer, PBUFFER Next, PUCHAR Va, ULONG Bytes, PFN_NUMBER First, PFN_NUMBER Second)
@@ -82,10 +59,10 @@ CheckList(PDEVICE_OBJECT DeviceObject, PIRP Irp, PSCATTER_GATHER_LIST List, PVOI
             continue;
         }
         HOST_CHECK(BYTE_OFFSET(Address) == BYTE_OFFSET(Expected[i].Address));
-        HOST_CHECK(Address - 0x1000000 < sizeof(MapBuffers));
-        memset(MapBuffers + (Address - 0x1000000), 0xA0 + i, Expected[i].Bytes);
+        HOST_CHECK(PhysicalByte(Address) && PhysicalByte(Address + Expected[i].Bytes - 1));
+        memset(PhysicalByte(Address), 0xA0 + i, Expected[i].Bytes);
     }
-    HalPutScatterGatherList(&Adapter, List, FALSE);
+    HalPutScatterGatherList((PADAPTER_OBJECT)Adapter, List, FALSE);
 }
 
 static NTSTATUS
@@ -95,9 +72,10 @@ Map(PUCHAR Va, ULONG Length)
     NTSTATUS Status;
 
     Calls = 0;
-    Status = HalBuildScatterGatherList(&Adapter, &Device, &Header.Mdl, Va, Length, CheckList, &Calls, FALSE, NULL, 0);
+    Status = HalBuildScatterGatherList((PADAPTER_OBJECT)Adapter, &Device, &Header.Mdl, Va, Length, CheckList, &Calls, FALSE,
+                                       NULL, 0);
     HOST_CHECK(Calls == (Status == STATUS_SUCCESS));
-    HOST_CHECK(HostPoolAllocations - HostPoolFrees == Memory && !Adapter.ChannelWaitQueue.Busy);
+    HOST_CHECK(HostPoolAllocations - HostPoolFrees == Memory && ChannelIsFree(Adapter));
     return Status;
 }
 
@@ -119,19 +97,14 @@ Filled(PUCHAR Buffer, UCHAR Value, ULONG Bytes)
 
 int main(void)
 {
-    PADAPTER_OBJECT Master;
     PUCHAR Head = Data + 2 * PAGE_SIZE;
+    PMAP_REGISTER_POOL Pool;
 
-    KeInitializeEvent(&HalpDmaLock, SynchronizationEvent, TRUE);
-    Master = HalpDmaAllocateMasterAdapter(TRUE);
-    Adapter.MasterAdapter = Master;
-    Adapter.MasterDevice = Adapter.Dma32BitAddresses = TRUE;
-    Adapter.MapRegistersPerChannel = 16;
-    KeInitializeDeviceQueue(&Adapter.ChannelWaitQueue);
+    InitializeDma();
     HostIrql = DISPATCH_LEVEL;
 
     /* A device that takes scattered pages gets the pages themselves */
-    Adapter.ScatterGather = TRUE;
+    Adapter = GetAdapter(MasterDescription(32, TRUE, 15 * PAGE_SIZE), NULL);
     Describe(&Header, &Payload, Head, 4, LOW_PAGE, 0);
     Describe(&Payload, NULL, Data, 153, LOW_PAGE + 7, 0);
     Expect(0, LOW_PAGE, 0, 4);
@@ -139,8 +112,9 @@ int main(void)
     HOST_CHECK(Map(Head, 157) == STATUS_SUCCESS);
 
     /* A device that cannot reach them gets map registers, one for each buffer */
-    Adapter.ScatterGather = FALSE;
-    Adapter.NeedsMapRegisters = Bounced = TRUE;
+    Adapter = GetAdapter(MasterDescription(32, FALSE, 15 * PAGE_SIZE), NULL);
+    Pool = ((PADAPTER_OBJECT)Adapter)->Pool;
+    Bounced = TRUE;
     Describe(&Header, &Payload, Head, 4, HIGH_PAGE, 0);
     Describe(&Payload, NULL, Data, 153, HIGH_PAGE + 7, 0);
     Expect(0, HIGH_PAGE, 0, 4);
@@ -148,11 +122,11 @@ int main(void)
     HOST_CHECK(Map(Head, 157) == STATUS_SUCCESS);
     HOST_CHECK(Filled(Head, 0xA0, 4) && Filled(Head + 4, 0, PAGE_SIZE - 4));
     HOST_CHECK(Filled(Data, 0xA1, 153) && Filled(Data + 153, 0, PAGE_SIZE - 153));
-    HOST_CHECK(RtlNumberOfSetBits(Master->MapRegisters) == Master->MapRegisters->SizeOfBitMap - Master->NumberOfMapRegisters);
+    HOST_CHECK(RtlNumberOfClearBits(&Pool->RegistersInUse) == Pool->RegisterCount);
 
     /* An empty buffer is passed over, and a buffer whose pages are apart gives two elements */
-    Adapter.ScatterGather = TRUE;
-    Adapter.NeedsMapRegisters = Bounced = FALSE;
+    Adapter = GetAdapter(MasterDescription(32, TRUE, 15 * PAGE_SIZE), NULL);
+    Bounced = FALSE;
     Describe(&Header, &Empty, Head, 4, LOW_PAGE, 0);
     Describe(&Empty, &Payload, NULL, 0, 0, 0);
     Describe(&Payload, NULL, Data + PAGE_SIZE - 2, 153, LOW_PAGE + 7, LOW_PAGE + 3);

@@ -6,990 +6,371 @@
  * PROGRAMMER:       Art Yerkes (ayerkes@speakeasy.net)
  * UPDATE HISTORY:
  * 20040708 Created
+ * COPYRIGHT:        Copyright 2026 LiberNT
  */
 
 #include "afd.h"
-#include "connection.h"
+#include "endpoint.h"
+#include "receive.h"
+#include "send.h"
+#include "usermemory.h"
 #include <ws2ipdef.h>
 #define IPHLPAPI_DLL_LINKAGE
 #include <netioapi.h>
 
-NTSTATUS
-NTAPI
-AfdGetConnectOptions(PDEVICE_OBJECT DeviceObject, PIRP Irp,
-                     PIO_STACK_LOCATION IrpSp)
-{
-    PFILE_OBJECT FileObject = IrpSp->FileObject;
-    PAFD_FCB FCB = FileObject->FsContext;
-    UINT BufferSize = IrpSp->Parameters.DeviceIoControl.OutputBufferLength;
-    NTSTATUS Status;
+/* Addresses of both IP families look the same to the transport and to the routes behind the family */
+C_ASSERT(sizeof(TDI_ADDRESS_IP) == sizeof(SOCKADDR_IN) - sizeof(ADDRESS_FAMILY));
+C_ASSERT(sizeof(TDI_ADDRESS_IP6) == sizeof(SOCKADDR_IN6) - sizeof(ADDRESS_FAMILY));
+C_ASSERT(FIELD_OFFSET(TDI_ADDRESS_IP6, sin6_scope_id) == FIELD_OFFSET(SOCKADDR_IN6, sin6_scope_id) - sizeof(ADDRESS_FAMILY));
 
-    UNREFERENCED_PARAMETER(DeviceObject);
+static IO_COMPLETION_ROUTINE AfdConnectDone;
 
-    if (!SocketAcquireStateLock(FCB)) return LostSocket(Irp);
-
-    if (FCB->ConnectOptionsSize == 0)
-    {
-        AFD_DbgPrint(MIN_TRACE,("Invalid parameter\n"));
-        return UnlockAndMaybeComplete(FCB, STATUS_INVALID_PARAMETER, Irp, 0);
-    }
-
-    ASSERT(FCB->ConnectOptions);
-
-    if (FCB->FilledConnectOptions < BufferSize) BufferSize = FCB->FilledConnectOptions;
-
-    Status = AfdCopyToUserBuffer(Irp, FCB->ConnectOptions, BufferSize);
-
-    return UnlockAndMaybeComplete(FCB, Status, Irp, NT_SUCCESS(Status) ? BufferSize : 0);
-}
-
-NTSTATUS
-NTAPI
-AfdSetConnectOptions(PDEVICE_OBJECT DeviceObject, PIRP Irp,
-                     PIO_STACK_LOCATION IrpSp)
-{
-    PFILE_OBJECT FileObject = IrpSp->FileObject;
-    PAFD_FCB FCB = FileObject->FsContext;
-    PVOID ConnectOptions = LockRequest(Irp, IrpSp, FALSE, NULL);
-    UINT ConnectOptionsSize = IrpSp->Parameters.DeviceIoControl.InputBufferLength;
-
-    UNREFERENCED_PARAMETER(DeviceObject);
-
-    if (!SocketAcquireStateLock(FCB)) return LostSocket(Irp);
-
-    if (!ConnectOptions)
-        return UnlockAndMaybeComplete(FCB, STATUS_NO_MEMORY, Irp, 0);
-
-    if (FCB->ConnectOptions)
-    {
-        ExFreePoolWithTag(FCB->ConnectOptions, TAG_AFD_CONNECT_OPTIONS);
-        FCB->ConnectOptions = NULL;
-        FCB->ConnectOptionsSize = 0;
-        FCB->FilledConnectOptions = 0;
-    }
-
-    FCB->ConnectOptions = ExAllocatePoolWithTag(PagedPool,
-                                                ConnectOptionsSize,
-                                                TAG_AFD_CONNECT_OPTIONS);
-
-    if (!FCB->ConnectOptions)
-        return UnlockAndMaybeComplete(FCB, STATUS_NO_MEMORY, Irp, 0);
-
-    RtlCopyMemory(FCB->ConnectOptions,
-                  ConnectOptions,
-                  ConnectOptionsSize);
-
-    FCB->ConnectOptionsSize = ConnectOptionsSize;
-
-    return UnlockAndMaybeComplete(FCB, STATUS_SUCCESS, Irp, 0);
-}
-
-NTSTATUS
-NTAPI
-AfdSetConnectOptionsSize(PDEVICE_OBJECT DeviceObject, PIRP Irp,
-                         PIO_STACK_LOCATION IrpSp)
-{
-    PFILE_OBJECT FileObject = IrpSp->FileObject;
-    PAFD_FCB FCB = FileObject->FsContext;
-    PUINT ConnectOptionsSize = LockRequest(Irp, IrpSp, FALSE, NULL);
-    UINT BufferSize = IrpSp->Parameters.DeviceIoControl.InputBufferLength;
-
-    UNREFERENCED_PARAMETER(DeviceObject);
-
-    if (!SocketAcquireStateLock(FCB)) return LostSocket(Irp);
-
-    if (!ConnectOptionsSize)
-        return UnlockAndMaybeComplete(FCB, STATUS_NO_MEMORY, Irp, 0);
-
-    if (BufferSize < sizeof(UINT))
-    {
-        AFD_DbgPrint(MIN_TRACE,("Buffer too small\n"));
-        return UnlockAndMaybeComplete(FCB, STATUS_BUFFER_TOO_SMALL, Irp, 0);
-    }
-
-    if (FCB->ConnectOptions)
-    {
-        ExFreePoolWithTag(FCB->ConnectOptions, TAG_AFD_CONNECT_OPTIONS);
-        FCB->ConnectOptionsSize = 0;
-        FCB->FilledConnectOptions = 0;
-    }
-
-    FCB->ConnectOptions = ExAllocatePoolWithTag(PagedPool,
-                                                *ConnectOptionsSize,
-                                                TAG_AFD_CONNECT_OPTIONS);
-
-    if (!FCB->ConnectOptions) return UnlockAndMaybeComplete(FCB, STATUS_NO_MEMORY, Irp, 0);
-
-    FCB->ConnectOptionsSize = *ConnectOptionsSize;
-
-    return UnlockAndMaybeComplete(FCB, STATUS_SUCCESS, Irp, 0);
-}
-
-NTSTATUS
-NTAPI
-AfdGetConnectData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
-                  PIO_STACK_LOCATION IrpSp)
-{
-    PFILE_OBJECT FileObject = IrpSp->FileObject;
-    PAFD_FCB FCB = FileObject->FsContext;
-    UINT BufferSize = IrpSp->Parameters.DeviceIoControl.OutputBufferLength;
-    NTSTATUS Status;
-
-    UNREFERENCED_PARAMETER(DeviceObject);
-
-    if (!SocketAcquireStateLock(FCB)) return LostSocket(Irp);
-
-    if (FCB->ConnectDataSize == 0)
-    {
-        AFD_DbgPrint(MIN_TRACE,("Invalid parameter\n"));
-        return UnlockAndMaybeComplete(FCB, STATUS_INVALID_PARAMETER, Irp, 0);
-    }
-
-    ASSERT(FCB->ConnectData);
-
-    if (FCB->FilledConnectData < BufferSize) BufferSize = FCB->FilledConnectData;
-
-    Status = AfdCopyToUserBuffer(Irp, FCB->ConnectData, BufferSize);
-
-    return UnlockAndMaybeComplete(FCB, Status, Irp, NT_SUCCESS(Status) ? BufferSize : 0);
-}
-
-NTSTATUS
-NTAPI
-AfdSetConnectData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
-                  PIO_STACK_LOCATION IrpSp)
-{
-    PFILE_OBJECT FileObject = IrpSp->FileObject;
-    PAFD_FCB FCB = FileObject->FsContext;
-    PVOID ConnectData = LockRequest(Irp, IrpSp, FALSE, NULL);
-    UINT ConnectDataSize = IrpSp->Parameters.DeviceIoControl.InputBufferLength;
-
-    UNREFERENCED_PARAMETER(DeviceObject);
-
-    if (!SocketAcquireStateLock(FCB)) return LostSocket(Irp);
-
-    if (!ConnectData)
-        return UnlockAndMaybeComplete(FCB, STATUS_NO_MEMORY, Irp, 0);
-
-    if (FCB->ConnectData)
-    {
-        ExFreePoolWithTag(FCB->ConnectData, TAG_AFD_CONNECT_DATA);
-        FCB->ConnectData = NULL;
-        FCB->ConnectDataSize = 0;
-        FCB->FilledConnectData = 0;
-    }
-
-    FCB->ConnectData = ExAllocatePoolWithTag(PagedPool,
-                                             ConnectDataSize,
-                                             TAG_AFD_CONNECT_DATA);
-
-    if (!FCB->ConnectData) return UnlockAndMaybeComplete(FCB, STATUS_NO_MEMORY, Irp, 0);
-
-    RtlCopyMemory(FCB->ConnectData,
-                  ConnectData,
-                  ConnectDataSize);
-
-    FCB->ConnectDataSize = ConnectDataSize;
-
-    return UnlockAndMaybeComplete(FCB, STATUS_SUCCESS, Irp, 0);
-}
-
-NTSTATUS
-NTAPI
-AfdSetConnectDataSize(PDEVICE_OBJECT DeviceObject, PIRP Irp,
-                      PIO_STACK_LOCATION IrpSp)
-{
-    PFILE_OBJECT FileObject = IrpSp->FileObject;
-    PAFD_FCB FCB = FileObject->FsContext;
-    PUINT ConnectDataSize = LockRequest(Irp, IrpSp, FALSE, NULL);
-    UINT BufferSize = IrpSp->Parameters.DeviceIoControl.InputBufferLength;
-
-    UNREFERENCED_PARAMETER(DeviceObject);
-
-    if (!SocketAcquireStateLock(FCB)) return LostSocket(Irp);
-
-    if (!ConnectDataSize)
-        return UnlockAndMaybeComplete(FCB, STATUS_NO_MEMORY, Irp, 0);
-
-    if (BufferSize < sizeof(UINT))
-    {
-        AFD_DbgPrint(MIN_TRACE,("Buffer too small\n"));
-        return UnlockAndMaybeComplete(FCB, STATUS_BUFFER_TOO_SMALL, Irp, 0);
-    }
-
-    if (FCB->ConnectData)
-    {
-        ExFreePoolWithTag(FCB->ConnectData, TAG_AFD_CONNECT_DATA);
-        FCB->ConnectDataSize = 0;
-        FCB->FilledConnectData = 0;
-    }
-
-    FCB->ConnectData = ExAllocatePoolWithTag(PagedPool,
-                                             *ConnectDataSize,
-                                             TAG_AFD_CONNECT_DATA);
-
-    if (!FCB->ConnectData) return UnlockAndMaybeComplete(FCB, STATUS_NO_MEMORY, Irp, 0);
-
-    FCB->ConnectDataSize = *ConnectDataSize;
-
-    return UnlockAndMaybeComplete(FCB, STATUS_SUCCESS, Irp, 0);
-}
-
-
-static
-BOOLEAN
-AfdIsUnspecifiedIpAddress(
-    _In_ PTRANSPORT_ADDRESS Address)
-{
-    static const USHORT Zero[8];
-    PTDI_ADDRESS_IP Ip;
-    PTDI_ADDRESS_IP6 Ip6;
-
-    if (Address->TAAddressCount != 0 &&
-        Address->Address[0].AddressType == TDI_ADDRESS_TYPE_IP6 &&
-        Address->Address[0].AddressLength >= sizeof(TDI_ADDRESS_IP6))
-    {
-        Ip6 = (PTDI_ADDRESS_IP6)Address->Address[0].Address;
-        return Ip6->sin6_port == 0 && RtlCompareMemory(Ip6->sin6_addr, Zero, sizeof(Zero)) == sizeof(Zero);
-    }
-
-    if (Address->TAAddressCount == 0 ||
-        Address->Address[0].AddressType != TDI_ADDRESS_TYPE_IP ||
-        Address->Address[0].AddressLength < sizeof(TDI_ADDRESS_IP))
-    {
-        return FALSE;
-    }
-
-    Ip = (PTDI_ADDRESS_IP)Address->Address[0].Address;
-    return Ip->in_addr == 0 && Ip->sin_port == 0;
-}
-
-static
 VOID
-AfdRouteSourceAddress(
-    _In_ PAFD_FCB FCB,
-    _In_ PTRANSPORT_ADDRESS Address)
+AfdForgetPeer(PAFD_FCB FCB)
 {
-    PTDI_ADDRESS_IP Ip;
-    PTDI_ADDRESS_IP6 Ip6;
-    SOCKADDR_INET Destination, Source;
-    MIB_IPFORWARD_ROW2 Route;
-
-    if (Address->TAAddressCount == 0)
-        return;
-
-    RtlZeroMemory(&Destination, sizeof(Destination));
-    if (Address->Address[0].AddressType == TDI_ADDRESS_TYPE_IP6 &&
-        Address->Address[0].AddressLength >= sizeof(TDI_ADDRESS_IP6))
-    {
-        Ip6 = (PTDI_ADDRESS_IP6)Address->Address[0].Address;
-        Destination.Ipv6.sin6_family = AF_INET6;
-        Destination.Ipv6.sin6_port = Ip6->sin6_port;
-        RtlCopyMemory(&Destination.Ipv6.sin6_addr, Ip6->sin6_addr, sizeof(Ip6->sin6_addr));
-        Destination.Ipv6.sin6_scope_id = Ip6->sin6_scope_id;
-        if (!NT_SUCCESS(GetBestRoute2(NULL, 0, NULL, &Destination, 0, &Route, &Source)) ||
-            Source.si_family != AF_INET6)
-        {
-            return;
-        }
-        RtlCopyMemory(FCB->ConnectedSource6, &Source.Ipv6.sin6_addr, sizeof(FCB->ConnectedSource6));
-        FCB->ConnectedSourceScope = Source.Ipv6.sin6_scope_id;
-        return;
-    }
-
-    if (Address->Address[0].AddressType != TDI_ADDRESS_TYPE_IP ||
-        Address->Address[0].AddressLength < sizeof(TDI_ADDRESS_IP))
-    {
-        return;
-    }
-
-    Ip = (PTDI_ADDRESS_IP)Address->Address[0].Address;
-    Destination.Ipv4.sin_family = AF_INET;
-    Destination.Ipv4.sin_port = Ip->sin_port;
-    Destination.Ipv4.sin_addr.s_addr = Ip->in_addr;
-    if (!NT_SUCCESS(GetBestRoute2(NULL, 0, NULL, &Destination, 0, &Route, &Source)) ||
-        Source.si_family != AF_INET)
-    {
-        return;
-    }
-    FCB->ConnectedSourceAddress = Source.Ipv4.sin_addr.s_addr;
+    AfdFreeIfSet(FCB->RemoteAddress, AFD_TAG_TRANSPORT_ADDRESS);
+    FCB->RemoteAddress = NULL;
+    FCB->ConnectedSourceAddress = FCB->ConnectedSourceScope = 0;
+    RtlZeroMemory(FCB->ConnectedSource6, sizeof(FCB->ConnectedSource6));
 }
 
 NTSTATUS
-WarmSocketForConnection(PAFD_FCB FCB) {
-    NTSTATUS Status;
-
-    if( !FCB->TdiDeviceName.Length || !FCB->TdiDeviceName.Buffer ) {
-        AFD_DbgPrint(MIN_TRACE,("Null Device\n"));
-        return STATUS_NO_SUCH_DEVICE;
-    }
-
-    Status = TdiOpenConnectionEndpointFile(&FCB->TdiDeviceName,
-                                           &FCB->Connection.Handle,
-                                           &FCB->Connection.Object );
-
-    if( NT_SUCCESS(Status) ) {
-        Status = TdiAssociateAddressFile( FCB->AddressFile.Handle,
-                                          FCB->Connection.Object );
-    }
-
-    if (NT_SUCCESS(Status) && FCB->QosDscp != QOS_MARK_UNMARKED && !NT_SUCCESS(AfdApplyQosMarking(FCB)))
-        AFD_DbgPrint(MIN_TRACE,("QoS marking of the new connection failed\n"));
-
-    return Status;
-}
-
-NTSTATUS
-MakeSocketIntoConnection(PAFD_FCB FCB) {
-    NTSTATUS Status;
-
-    ASSERT(!FCB->Recv.Window);
-    ASSERT(!FCB->Send.Window);
-
-    if (!FCB->Recv.Size)
-    {
-        Status = TdiQueryMaxDatagramLength(FCB->Connection.Object,
-                                           &FCB->Recv.Size);
-        if (!NT_SUCCESS(Status))
-            return Status;
-    }
-
-    if (!FCB->Send.Size)
-    {
-        Status = TdiQueryMaxDatagramLength(FCB->Connection.Object,
-                                           &FCB->Send.Size);
-        if (!NT_SUCCESS(Status))
-            return Status;
-    }
-
-    /* Allocate the receive area and start receiving */
-    if (!FCB->Recv.Window)
-    {
-        /* Leave room to grow after a small pre-connect SO_RCVBUF. */
-        UINT Capacity = max(FCB->Recv.Size, AfdReceiveWindowSize);
-
-        FCB->Recv.Window = AfdAllocateWindow(Capacity);
-
-        if( !FCB->Recv.Window ) return STATUS_NO_MEMORY;
-        FCB->ReceiveWindowAllocationSize = Capacity;
-    }
-
-    if (!FCB->Send.Window)
-    {
-        FCB->Send.Window = AfdAllocateWindow(FCB->Send.Size * 2);
-
-        if( !FCB->Send.Window ) return STATUS_NO_MEMORY;
-    }
-
-    Status = TdiReceiveEx(&FCB->ReceiveIrp.InFlightRequest,
-                          FCB->Connection.Object,
-                          TDI_RECEIVE_NORMAL,
-                          FCB->Recv.Window,
-                          FCB->Recv.Size,
-                          ReceiveComplete,
-                          FCB,
-                          AfdWindowResident(FCB->Recv.Window));
-
-   if( Status == STATUS_PENDING ) Status = STATUS_SUCCESS;
-   if( !NT_SUCCESS(Status) ) return Status;
-
-   FCB->SharedData.State = SOCKET_STATE_CONNECTED;
-   FCB->SharedData.ConnectTime = 0; // Not used
-
-   FCB->PollState |= AFD_EVENT_CONNECT | AFD_EVENT_SEND;
-   FCB->PollStatus[FD_CONNECT_BIT] = STATUS_SUCCESS;
-   FCB->PollStatus[FD_WRITE_BIT] = STATUS_SUCCESS;
-   PollReeval( FCB->DeviceExt, FCB->FileObject );
-
-   return Status;
-}
-
-static IO_COMPLETION_ROUTINE StreamSocketConnectSendComplete;
-
-static
-NTSTATUS
-NTAPI
-StreamSocketConnectSendComplete(
-    PDEVICE_OBJECT DeviceObject,
-    PIRP Irp,
-    PVOID Context)
+AfdSetPeer(PAFD_FCB FCB, PTRANSPORT_ADDRESS Address)
 {
-    PAFD_FCB FCB = (PAFD_FCB)Context;
-    PLIST_ENTRY NextIrpEntry;
-    PIRP NextIrp;
+    PTDI_CONNECTION_INFORMATION Call = NULL, Return = NULL;
+    PTRANSPORT_ADDRESS Copy = TaCopyTransportAddress(Address);
+    NTSTATUS Status = Copy ? TdiBuildConnectionInfo(&Call, Address) : STATUS_INSUFFICIENT_RESOURCES;
 
-    if (!SocketAcquireStateLock(FCB))
-        return STATUS_FILE_CLOSED;
-
-    ASSERT(FCB->SendIrp.InFlightRequest == Irp);
-    FCB->SendIrp.InFlightRequest = NULL;
-    AfdApplySendWindow(FCB);
-
-    while (!IsListEmpty(&FCB->PendingIrpList[FUNCTION_CONNECTEX]))
+    if (NT_SUCCESS(Status))
+        Status = TdiBuildConnectionInfo(&Return, Address);
+    if (!NT_SUCCESS(Status))
     {
-        NextIrpEntry = RemoveHeadList(&FCB->PendingIrpList[FUNCTION_CONNECTEX]);
-        NextIrp = CONTAINING_RECORD(NextIrpEntry, IRP, Tail.Overlay.ListEntry);
-
-        AFD_DbgPrint(MID_TRACE,("Completing connectex %p\n", NextIrp));
-        NextIrp->IoStatus.Status = Irp->IoStatus.Status;
-        NextIrp->IoStatus.Information = Irp->IoStatus.Information;
-        if (NextIrp->MdlAddress)
-            UnlockRequest(NextIrp, IoGetCurrentIrpStackLocation(NextIrp));
-        (void)IoSetCancelRoutine(NextIrp, NULL);
-        IoCompleteRequest(NextIrp, IO_NETWORK_INCREMENT);
+        AfdFreeIfSet(Copy, AFD_TAG_TRANSPORT_ADDRESS);
+        AfdFreeIfSet(Call, TAG_AFD_TDI_CONNECTION_INFORMATION);
+        return Status;
     }
 
-    if (FCB->OnConnectSendBuffer)
-    {
-        ExFreePoolWithTag(FCB->OnConnectSendBuffer, TAG_AFD_SUPER_CONNECT_BUFFER);
-        FCB->OnConnectSendBuffer = NULL;
-        FCB->OnConnectSendBufferSize = 0;
-    }
-    
-    if (FCB->TdiRundownEvent) AfdSignalTdiRundown(FCB);
-    SocketStateUnlock(FCB);
-    
+    AfdForgetPeer(FCB);
+    AfdFreeIfSet(FCB->ConnectCallInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
+    AfdFreeIfSet(FCB->ConnectReturnInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
+    FCB->RemoteAddress = Copy;
+    FCB->ConnectCallInfo = Call;
+    FCB->ConnectReturnInfo = Return;
     return STATUS_SUCCESS;
 }
 
-static IO_COMPLETION_ROUTINE StreamSocketConnectComplete;
-static
+/* The connection of an attempt that has failed is still there, its transport could not be asked to close it while it answered */
 NTSTATUS
-NTAPI
-StreamSocketConnectComplete(PDEVICE_OBJECT DeviceObject, PIRP Irp,
-                            PVOID Context) {
-    NTSTATUS Status = Irp->IoStatus.Status;
-    PAFD_FCB FCB = (PAFD_FCB)Context;
-    PLIST_ENTRY NextIrpEntry;
-    PIRP NextIrp;
-    BOOLEAN ConnectFailed;
-
-    AFD_DbgPrint(MID_TRACE,("Called: FCB %p, FO %p\n",
-                            Context, FCB->FileObject));
-
-    /* I was wrong about this before as we can have pending writes to a not
-     * yet connected socket */
-    if( !SocketAcquireStateLock( FCB ) )
-        return STATUS_FILE_CLOSED;
-
-    AFD_DbgPrint(MID_TRACE,("Irp->IoStatus.Status = %x\n",
-                            Irp->IoStatus.Status));
-
-    ASSERT(FCB->ConnectIrp.InFlightRequest == Irp);
-    FCB->ConnectIrp.InFlightRequest = NULL;
-
-    if( FCB->SharedData.State == SOCKET_STATE_CLOSED ) {
-        /* Cleanup our IRP queue because the FCB is being destroyed */
-        while( !IsListEmpty( &FCB->PendingIrpList[FUNCTION_CONNECT] ) ) {
-               NextIrpEntry = RemoveHeadList(&FCB->PendingIrpList[FUNCTION_CONNECT]);
-               NextIrp = CONTAINING_RECORD(NextIrpEntry, IRP, Tail.Overlay.ListEntry);
-               NextIrp->IoStatus.Status = STATUS_FILE_CLOSED;
-               NextIrp->IoStatus.Information = 0;
-               if( NextIrp->MdlAddress ) UnlockRequest( NextIrp, IoGetCurrentIrpStackLocation( NextIrp ) );
-               (void)IoSetCancelRoutine(NextIrp, NULL);
-               IoCompleteRequest( NextIrp, IO_NETWORK_INCREMENT );
-        }
-        while (!IsListEmpty(&FCB->PendingIrpList[FUNCTION_CONNECTEX]))
-        {
-               NextIrpEntry = RemoveHeadList(&FCB->PendingIrpList[FUNCTION_CONNECTEX]);
-               NextIrp = CONTAINING_RECORD(NextIrpEntry, IRP, Tail.Overlay.ListEntry);
-               NextIrp->IoStatus.Status = STATUS_FILE_CLOSED;
-               NextIrp->IoStatus.Information = Irp->IoStatus.Information;
-               if (NextIrp->MdlAddress)
-                   UnlockRequest(NextIrp, IoGetCurrentIrpStackLocation(NextIrp));
-               (void)IoSetCancelRoutine(NextIrp, NULL);
-               IoCompleteRequest(NextIrp, IO_NETWORK_INCREMENT);
-        }
-        if (FCB->TdiRundownEvent) AfdSignalTdiRundown(FCB);
-        SocketStateUnlock( FCB );
-        return STATUS_FILE_CLOSED;
-    }
-
-    if( NT_SUCCESS(Status) ) {
-        Status = MakeSocketIntoConnection( FCB );
-    }
-
-    ConnectFailed = !NT_SUCCESS(Status);
-
-    if( ConnectFailed ) {
-        FCB->PollState |= AFD_EVENT_CONNECT_FAIL;
-        FCB->PollStatus[FD_CONNECT_BIT] = Status;
-        AFD_DbgPrint(MID_TRACE,("Going to bound state\n"));
-        FCB->SharedData.State = SOCKET_STATE_BOUND;
-    } else {
-        FCB->FilledConnectData = MIN(FCB->ConnectReturnInfo->UserDataLength, FCB->ConnectDataSize);
-        if (FCB->FilledConnectData)
-        {
-            RtlCopyMemory(FCB->ConnectData,
-                          FCB->ConnectReturnInfo->UserData,
-                          FCB->FilledConnectData);
-        }
-
-        FCB->FilledConnectOptions = MIN(FCB->ConnectReturnInfo->OptionsLength, FCB->ConnectOptionsSize);
-        if (FCB->FilledConnectOptions)
-        {
-            RtlCopyMemory(FCB->ConnectOptions,
-                          FCB->ConnectReturnInfo->Options,
-                          FCB->FilledConnectOptions);
-        }
-    }
-
-    /* Complete connect only after the socket state and poll state are final. */
-    while( !IsListEmpty( &FCB->PendingIrpList[FUNCTION_CONNECT] ) ) {
-        NextIrpEntry = RemoveHeadList(&FCB->PendingIrpList[FUNCTION_CONNECT]);
-        NextIrp = CONTAINING_RECORD(NextIrpEntry, IRP, Tail.Overlay.ListEntry);
-        AFD_DbgPrint(MID_TRACE,("Completing connect %p\n", NextIrp));
-        NextIrp->IoStatus.Status = Status;
-        NextIrp->IoStatus.Information = NT_SUCCESS(Status) ? ((ULONG_PTR)FCB->Connection.Handle) : 0;
-        if( NextIrp->MdlAddress ) UnlockRequest( NextIrp, IoGetCurrentIrpStackLocation( NextIrp ) );
-        (void)IoSetCancelRoutine(NextIrp, NULL);
-        IoCompleteRequest( NextIrp, IO_NETWORK_INCREMENT );
-    }
-
-    if( ConnectFailed )
-        PollReeval( FCB->DeviceExt, FCB->FileObject );
-
-    if( NT_SUCCESS(Status) ) {
-        if( !IsListEmpty( &FCB->PendingIrpList[FUNCTION_SEND] ) ) {
-            NextIrpEntry = RemoveHeadList(&FCB->PendingIrpList[FUNCTION_SEND]);
-            NextIrp = CONTAINING_RECORD(NextIrpEntry, IRP,
-                                        Tail.Overlay.ListEntry);
-            AFD_DbgPrint(MID_TRACE,("Launching send request %p\n", NextIrp));
-            Status = AfdConnectedSocketWriteData
-                ( DeviceObject,
-                  NextIrp,
-                  IoGetCurrentIrpStackLocation( NextIrp ),
-                  FALSE );
-        }
-
-        if( Status == STATUS_PENDING )
-            Status = STATUS_SUCCESS;
-
-        if (FCB->OnConnectSendBuffer)
-        {
-            PFILE_OBJECT object = FCB->Connection.Object;
-            PVOID sendBuffer = FCB->OnConnectSendBuffer;
-            UINT sendBufferLength = FCB->OnConnectSendBufferSize;
-            Status = TdiSend(&FCB->SendIrp.InFlightRequest,
-                             object,
-                             AFD_OVERLAPPED,
-                             sendBuffer,
-                             sendBufferLength,
-                             StreamSocketConnectSendComplete,
-                             FCB);
-
-            if (FCB->TdiRundownEvent) AfdSignalTdiRundown(FCB);
-            SocketStateUnlock(FCB);
-            return Status == STATUS_PENDING ? STATUS_SUCCESS : Status;
-        }
-    }
-
-    while (!IsListEmpty(&FCB->PendingIrpList[FUNCTION_CONNECTEX]))
-    {
-        NextIrpEntry = RemoveHeadList(&FCB->PendingIrpList[FUNCTION_CONNECTEX]);
-        NextIrp = CONTAINING_RECORD(NextIrpEntry, IRP, Tail.Overlay.ListEntry);
-
-        AFD_DbgPrint(MID_TRACE,("Completing connectex %p\n", NextIrp));
-        NextIrp->IoStatus.Status = Status;
-        NextIrp->IoStatus.Information = 0;
-        if (NextIrp->MdlAddress)
-            UnlockRequest(NextIrp, IoGetCurrentIrpStackLocation(NextIrp));
-        (void)IoSetCancelRoutine(NextIrp, NULL);
-        IoCompleteRequest(NextIrp, IO_NETWORK_INCREMENT);
-    }
-    if (FCB->TdiRundownEvent) AfdSignalTdiRundown(FCB);
-    SocketStateUnlock( FCB );
-
-    AFD_DbgPrint(MID_TRACE,("Returning %x\n", Status));
-
-    return Status;
-}
-
-static
-NTSTATUS
-StreamSocketStartConnect(PAFD_FCB FCB, PIRP Irp, UINT Function)
+AfdOpenConnection(PAFD_FCB FCB)
 {
-    PLIST_ENTRY Entry;
     NTSTATUS Status;
 
-    ASSERT(FCB->SharedData.State == SOCKET_STATE_CONNECTING);
-    ASSERT(FCB->ConnectIrp.InFlightRequest == NULL);
-
-    Status = QueueUserModeIrp(FCB, Irp, Function);
-    if (Status != STATUS_PENDING)
+    AfdCloseConnection(&FCB->Connection);
+    Status = TdiOpenConnectionEndpointFile(&FCB->TdiDeviceName, &FCB->Connection.Handle, &FCB->Connection.Object);
+    if (NT_SUCCESS(Status))
+        Status = TdiAssociateAddressFile(FCB->AddressFile.Handle, FCB->Connection.Object);
+    if (!NT_SUCCESS(Status))
     {
-        FCB->SharedData.State = SOCKET_STATE_BOUND;
+        AfdCloseConnection(&FCB->Connection);
         return Status;
     }
 
-    Status = TdiConnect(&FCB->ConnectIrp.InFlightRequest,
-                        FCB->Connection.Object,
-                        FCB->ConnectCallInfo,
-                        FCB->ConnectReturnInfo,
-                        StreamSocketConnectComplete,
-                        FCB);
-    if (Status == STATUS_PENDING)
-        return STATUS_PENDING;
+    /* Without the mark its packets are sent like all others */
+    if (FCB->QosDscp != QOS_MARK_UNMARKED)
+        (void)AfdApplyQosMarking(FCB);
+    return STATUS_SUCCESS;
+}
 
-    for (Entry = FCB->PendingIrpList[Function].Flink;
-         Entry != &FCB->PendingIrpList[Function];
-         Entry = Entry->Flink)
+/* The receive window leaves room to grow after a program has set a small one */
+NTSTATUS
+AfdStartStream(PAFD_FCB FCB)
+{
+    const ULONG Capacity = max(FCB->Recv.Size, AfdReceiveWindowSize);
+
+    ASSERT(!FCB->Recv.Window && !FCB->Send.Window);
+    FCB->Recv.Window = AfdAllocateWindow(Capacity);
+    FCB->Send.Window = AfdAllocateWindow(FCB->Send.Size * 2);
+    if (!FCB->Recv.Window || !FCB->Send.Window)
     {
-        if (Entry != &Irp->Tail.Overlay.ListEntry)
-            continue;
-
-        /* TdiConnect failed before calling the transport, so StreamSocketConnectComplete did not run */
-        ASSERT(!NT_SUCCESS(Status));
-        ASSERT(FCB->ConnectIrp.InFlightRequest == NULL);
-        RemoveEntryList(Entry);
-        FCB->SharedData.State = SOCKET_STATE_BOUND;
-        Irp->IoStatus.Status = Status;
-        Irp->IoStatus.Information = 0;
-        if (Irp->MdlAddress) UnlockRequest(Irp, IoGetCurrentIrpStackLocation(Irp));
-        (void)IoSetCancelRoutine(Irp, NULL);
-        IoCompleteRequest(Irp, IO_NETWORK_INCREMENT);
-        break;
+        if (FCB->Recv.Window)
+            AfdFreeWindow(FCB->Recv.Window);
+        if (FCB->Send.Window)
+            AfdFreeWindow(FCB->Send.Window);
+        FCB->Recv.Window = FCB->Send.Window = NULL;
+        return STATUS_INSUFFICIENT_RESOURCES;
     }
 
+    FCB->ReceiveWindowAllocationSize = Capacity;
+    FCB->SharedData.State = AFD_STATE_CONNECTED;
+    FCB->PollState |= AFD_EVENT_CONNECT | AFD_EVENT_SEND;
+    FCB->PollStatus[FD_CONNECT_BIT] = FCB->PollStatus[FD_WRITE_BIT] = STATUS_SUCCESS;
+    AfdAdvanceStream(FCB);
+    AfdReportEvents(FCB);
+    return STATUS_SUCCESS;
+}
+
+/* A socket that was bound to no address of its own is found under the one that leads to the peer */
+static VOID
+AfdFindSource(PAFD_FCB FCB, const TA_ADDRESS *Peer)
+{
+    SOCKADDR_INET Destination = { { 0 } }, Source;
+    MIB_IPFORWARD_ROW2 Route;
+
+    if (Peer->AddressType != TDI_ADDRESS_TYPE_IP && Peer->AddressType != TDI_ADDRESS_TYPE_IP6)
+        return;
+    Destination.si_family = Peer->AddressType;
+    RtlCopyMemory((PUCHAR)&Destination + sizeof(ADDRESS_FAMILY), Peer->Address,
+                  min(Peer->AddressLength, sizeof(Destination) - sizeof(ADDRESS_FAMILY)));
+    if (!NT_SUCCESS(GetBestRoute2(NULL, 0, NULL, &Destination, 0, &Route, &Source)) || Source.si_family != Peer->AddressType)
+        return;
+
+    if (Source.si_family == AF_INET)
+    {
+        FCB->ConnectedSourceAddress = Source.Ipv4.sin_addr.s_addr;
+        return;
+    }
+    RtlCopyMemory(FCB->ConnectedSource6, &Source.Ipv6.sin6_addr, sizeof(FCB->ConnectedSource6));
+    FCB->ConnectedSourceScope = Source.Ipv6.sin6_scope_id;
+}
+
+static BOOLEAN
+AfdIsNobody(const TA_ADDRESS *Address)
+{
+    static const USHORT Zero[8];
+    const TDI_ADDRESS_IP6 *Ip6 = (const TDI_ADDRESS_IP6 *)Address->Address;
+    const TDI_ADDRESS_IP *Ip = (const TDI_ADDRESS_IP *)Address->Address;
+
+    if (Address->AddressType == TDI_ADDRESS_TYPE_IP)
+        return Address->AddressLength >= sizeof(*Ip) && !Ip->sin_port && !Ip->in_addr;
+    if (Address->AddressType == TDI_ADDRESS_TYPE_IP6)
+        return Address->AddressLength >= sizeof(*Ip6) && !Ip6->sin6_port && RtlEqualMemory(Ip6->sin6_addr, Zero, sizeof(Zero));
+    return Address->AddressType == AF_UNSPEC;
+}
+
+static BOOLEAN
+AfdFitsItsType(PTRANSPORT_ADDRESS Address)
+{
+    return TaLengthOfTransportAddress(Address) <= TaLengthOfTransportAddressByType(Address->Address[0].AddressType);
+}
+
+static NTSTATUS
+AfdNamePeer(PAFD_FCB FCB, PTRANSPORT_ADDRESS Address)
+{
+    PTRANSPORT_ADDRESS Copy;
+
+    if (FCB->SharedData.State != AFD_STATE_BOUND)
+        return STATUS_INVALID_PARAMETER;
+    if (AfdIsNobody(&Address->Address[0]))
+    {
+        AfdForgetPeer(FCB);
+        return STATUS_SUCCESS;
+    }
+    if (!AfdFitsItsType(Address))
+        return STATUS_INVALID_PARAMETER;
+    Copy = TaCopyTransportAddress(Address);
+    if (!Copy)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    AfdForgetPeer(FCB);
+    FCB->RemoteAddress = Copy;
+    AfdFindSource(FCB, &Copy->Address[0]);
+    return STATUS_SUCCESS;
+}
+
+static BOOLEAN
+AfdBringsData(PIO_STACK_LOCATION IrpSp)
+{
+    return IrpSp->Parameters.DeviceIoControl.IoControlCode == IOCTL_AFD_SUPER_CONNECT;
+}
+
+/* The library tells a program from the first two errors what has become of its earlier connect */
+static NTSTATUS
+AfdMayConnect(PAFD_FCB FCB, BOOLEAN WithData)
+{
+    if (FCB->SharedData.State == AFD_STATE_CONNECTED)
+        return STATUS_CONNECTION_ACTIVE;
+    if (FCB->SharedData.State == AFD_STATE_CONNECTING && !WithData)
+        return STATUS_ADDRESS_ALREADY_ASSOCIATED;
+    if (FCB->SharedData.State != AFD_STATE_BOUND || FCB->SuperAcceptIrp || FCB->DisconnectRequest.Irp)
+        return STATUS_INVALID_PARAMETER;
+    return STATUS_SUCCESS;
+}
+
+/* The request waits in its list until the transport has answered, also when it is cancelled. That way there is only one attempt at a
+   time, and the program knows the state of the socket when its request ends */
+static VOID
+AfdEndConnect(PAFD_FCB FCB, NTSTATUS Status)
+{
+    PIRP Irp = CONTAINING_RECORD(RemoveHeadList(&FCB->PendingIrpList[AfdConnects]), IRP, Tail.Overlay.ListEntry);
+    const BOOLEAN Answered = NT_SUCCESS(Status);
+    KIRQL OldIrql;
+
+    ASSERT(IsListEmpty(&FCB->PendingIrpList[AfdConnects]) && !FCB->ConnectRequest.Irp);
+
+    /* A cancel routine that has begun to run has read what it needs of the request when it gives the lock back */
+    IoAcquireCancelSpinLock(&OldIrql);
+    (void)IoSetCancelRoutine(Irp, NULL);
+    IoReleaseCancelSpinLock(OldIrql);
+
+    if (FCB->SharedData.State == AFD_STATE_CLOSED)
+    {
+        AfdEndRequest(Irp, STATUS_FILE_CLOSED);
+        return;
+    }
+    AfdTakeBytes(FCB, FALSE);
+    if (Answered)
+        Status = AfdStartStream(FCB);
+    if (NT_SUCCESS(Status))
+    {
+        if (AfdBringsData(IoGetCurrentIrpStackLocation(Irp)))
+            AfdSendWithConnect(FCB, Irp);
+        else
+            AfdEndRequest(Irp, STATUS_SUCCESS);
+        return;
+    }
+
+    if (Answered)
+        AfdResetPeer(FCB);
+    else if (Irp->Cancel)
+        Status = STATUS_CANCELLED;
+    AfdForgetPeer(FCB);
+    FCB->SharedData.State = AFD_STATE_BOUND;
+    FCB->PollState |= AFD_EVENT_CONNECT_FAIL;
+    FCB->PollStatus[FD_CONNECT_BIT] = Status;
+    AfdReportEvents(FCB);
+    AfdEndRequest(Irp, Status);
+}
+
+/* The request may have the last reference to the socket */
+static NTSTATUS NTAPI
+AfdConnectDone(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
+{
+    PAFD_FCB FCB = Context;
+    PFILE_OBJECT FileObject = FCB->FileObject;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    AfdLock(FCB);
+
+    ASSERT(FCB->ConnectRequest.Irp == Irp);
+    ObReferenceObject(FileObject);
+    FCB->ConnectRequest.Irp = NULL;
+    AfdEndConnect(FCB, Irp->IoStatus.Status);
+    AfdTransportAnswered(FCB);
+    AfdUnlock(FCB);
+    ObDereferenceObjectDeferDelete(FileObject);
+    return STATUS_SUCCESS;
+}
+
+/* FALSE if the transport does not try any more. One that does not look at the cancel flag gives up when the connection is reset */
+BOOLEAN
+AfdStopConnecting(PAFD_FCB FCB)
+{
+    if (!FCB->ConnectRequest.Irp)
+        return FALSE;
+    IoCancelIrp(FCB->ConnectRequest.Irp);
+    if (FCB->ConnectRequest.Irp)
+        AfdResetPeer(FCB);
+    return TRUE;
+}
+
+static NTSTATUS
+AfdStartConnect(PAFD_FCB FCB, PIRP Irp)
+{
+    NTSTATUS Status = AfdWaitInList(FCB, Irp, AfdConnects);
+
+    if (Status != STATUS_PENDING)
+    {
+        AfdForgetPeer(FCB);
+        return Status;
+    }
+
+    FCB->SharedData.State = AFD_STATE_CONNECTING;
+    FCB->PollState &= ~(AFD_EVENT_CONNECT | AFD_EVENT_CONNECT_FAIL);
+    FCB->EventSelectDisabled &= ~(AFD_EVENT_CONNECT | AFD_EVENT_CONNECT_FAIL);
+    FCB->PollStatus[FD_CONNECT_BIT] = STATUS_SUCCESS;
+    AfdOfferBytes(FCB, FALSE);
+    Status = TdiConnect(&FCB->ConnectRequest.Irp, FCB->Connection.Object, FCB->ConnectCallInfo, FCB->ConnectReturnInfo,
+                        AfdConnectDone, FCB);
+
+    /* The transport was not asked */
+    if (FCB->SharedData.State == AFD_STATE_CONNECTING && !FCB->ConnectRequest.Irp)
+        AfdEndConnect(FCB, Status);
     return STATUS_PENDING;
 }
 
-/* Return the socket object for ths request only if it is a connected or
-   stream type. */
-NTSTATUS
-NTAPI
-AfdStreamSocketConnect(PDEVICE_OBJECT DeviceObject, PIRP Irp,
-                       PIO_STACK_LOCATION IrpSp) {
-    NTSTATUS Status = STATUS_INVALID_PARAMETER;
-    PFILE_OBJECT FileObject = IrpSp->FileObject;
-    PAFD_FCB FCB = FileObject->FsContext;
-    PAFD_CONNECT_INFO ConnectReq;
-    AFD_DbgPrint(MID_TRACE,("Called on %p\n", FCB));
-
-    UNREFERENCED_PARAMETER(DeviceObject);
-
-    if( !SocketAcquireStateLock( FCB ) ) return LostSocket( Irp );
-    if( FCB->SuperAcceptIrp )
-        return UnlockAndMaybeComplete( FCB, STATUS_INVALID_PARAMETER, Irp, 0 );
-    if( !(ConnectReq = LockRequest( Irp, IrpSp, FALSE, NULL )) )
-        return UnlockAndMaybeComplete( FCB, STATUS_NO_MEMORY, Irp,
-                                       0 );
-
-    if (IrpSp->Parameters.DeviceIoControl.InputBufferLength < FIELD_OFFSET(AFD_CONNECT_INFO, RemoteAddress) ||
-        !TaIsValidTransportAddress(&ConnectReq->RemoteAddress,
-                                   IrpSp->Parameters.DeviceIoControl.InputBufferLength -
-                                   FIELD_OFFSET(AFD_CONNECT_INFO, RemoteAddress)))
-    {
-        return UnlockAndMaybeComplete( FCB, STATUS_INVALID_PARAMETER, Irp, 0 );
-    }
-
-    AFD_DbgPrint(MID_TRACE,("Connect request:\n"));
-#if 0
-    OskitDumpBuffer
-        ( (PCHAR)ConnectReq,
-          IrpSp->Parameters.DeviceIoControl.InputBufferLength );
-#endif
-
-   if( FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS )
-   {
-        if (FCB->RemoteAddress)
-        {
-            ExFreePoolWithTag(FCB->RemoteAddress, TAG_AFD_TRANSPORT_ADDRESS);
-            FCB->RemoteAddress = NULL;
-        }
-        FCB->ConnectedSourceAddress = 0;
-        RtlZeroMemory(FCB->ConnectedSource6, sizeof(FCB->ConnectedSource6));
-        FCB->ConnectedSourceScope = 0;
-
-        /* A zero-filled or AF_UNSPEC address dissolves a datagram association */
-        if (AfdIsUnspecifiedIpAddress(&ConnectReq->RemoteAddress) ||
-            (ConnectReq->RemoteAddress.TAAddressCount != 0 &&
-             ConnectReq->RemoteAddress.Address[0].AddressType == AF_UNSPEC))
-            return UnlockAndMaybeComplete( FCB, STATUS_SUCCESS, Irp, 0 );
-
-        FCB->RemoteAddress =
-            TaCopyTransportAddress( &ConnectReq->RemoteAddress );
-
-        if( !FCB->RemoteAddress )
-        {
-            Status = STATUS_NO_MEMORY;
-        }
-        else
-        {
-            AfdRouteSourceAddress(FCB, FCB->RemoteAddress);
-            Status = STATUS_SUCCESS;
-        }
-
-        return UnlockAndMaybeComplete( FCB, Status, Irp, 0 );
-   }
-
-    switch(FCB->SharedData.State)
-    {
-    case SOCKET_STATE_CONNECTED:
-        Status = STATUS_CONNECTION_ACTIVE;
-        break;
-
-    case SOCKET_STATE_CONNECTING:
-        Status = STATUS_ADDRESS_ALREADY_ASSOCIATED;
-        break;
-
-    case SOCKET_STATE_CREATED:
-        if (FCB->LocalAddress)
-        {
-            ExFreePoolWithTag(FCB->LocalAddress, TAG_AFD_TRANSPORT_ADDRESS);
-        }
-
-        FCB->LocalAddress =
-            TaBuildNullTransportAddress( ConnectReq->RemoteAddress.Address[0].AddressType );
-
-        if( FCB->LocalAddress ) {
-            Status = WarmSocketForBind( FCB, AFD_SHARE_WILDCARD );
-
-            if( NT_SUCCESS(Status) )
-                FCB->SharedData.State = SOCKET_STATE_BOUND;
-            else
-                return UnlockAndMaybeComplete( FCB, Status, Irp, 0 );
-        } else
-            return UnlockAndMaybeComplete
-                ( FCB, STATUS_NO_MEMORY, Irp, 0 );
-
-    /* Drop through to SOCKET_STATE_BOUND */
-
-    case SOCKET_STATE_BOUND:
-        if (FCB->RemoteAddress)
-        {
-            ExFreePoolWithTag(FCB->RemoteAddress, TAG_AFD_TRANSPORT_ADDRESS);
-        }
-
-        FCB->RemoteAddress =
-            TaCopyTransportAddress( &ConnectReq->RemoteAddress );
-
-        if( !FCB->RemoteAddress ) {
-            Status = STATUS_NO_MEMORY;
-            break;
-        }
-
-        Status = WarmSocketForConnection( FCB );
-
-        if( !NT_SUCCESS(Status) )
-            break;
-
-        if (FCB->ConnectReturnInfo)
-        {
-            ExFreePoolWithTag(FCB->ConnectReturnInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
-        }
-
-        Status = TdiBuildConnectionInfo
-            ( &FCB->ConnectReturnInfo,
-              &ConnectReq->RemoteAddress );
-
-        if( NT_SUCCESS(Status) )
-        {
-            if (FCB->ConnectCallInfo)
-            {
-                ExFreePoolWithTag(FCB->ConnectCallInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
-            }
-
-            Status = TdiBuildConnectionInfo(&FCB->ConnectCallInfo,
-                                              &ConnectReq->RemoteAddress);
-        }
-        else break;
-
-
-        if( NT_SUCCESS(Status) ) {
-            FCB->ConnectCallInfo->UserData = FCB->ConnectData;
-            FCB->ConnectCallInfo->UserDataLength = FCB->ConnectDataSize;
-            FCB->ConnectCallInfo->Options = FCB->ConnectOptions;
-            FCB->ConnectCallInfo->OptionsLength = FCB->ConnectOptionsSize;
-
-            FCB->PollState &= ~(AFD_EVENT_CONNECT | AFD_EVENT_CONNECT_FAIL);
-            FCB->EventSelectDisabled &= ~(AFD_EVENT_CONNECT | AFD_EVENT_CONNECT_FAIL);
-            FCB->PollStatus[FD_CONNECT_BIT] = STATUS_SUCCESS;
-            FCB->SharedData.State = SOCKET_STATE_CONNECTING;
-
-            AFD_DbgPrint(MID_TRACE,("Queueing IRP %p\n", Irp));
-            Status = StreamSocketStartConnect(FCB, Irp, FUNCTION_CONNECT);
-
-            SocketStateUnlock(FCB);
-
-            return Status;
-        }
-        break;
-
-    default:
-        AFD_DbgPrint(MIN_TRACE,("Inappropriate socket state %u for connect\n",
-                                FCB->SharedData.State));
-        break;
-    }
-
-    return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
-}
-
-/* Return the socket object for ths request only if it is a connected or stream type. */
-NTSTATUS
-NTAPI
-AfdStreamSocketSuperConnect(
-    PDEVICE_OBJECT DeviceObject,
-    PIRP Irp,
-    PIO_STACK_LOCATION IrpSp)
+static NTSTATUS
+AfdPrepareConnect(PAFD_FCB FCB, PIRP Irp, PTRANSPORT_ADDRESS Address, BOOLEAN WithData)
 {
-    NTSTATUS Status = STATUS_INVALID_PARAMETER;
-    PFILE_OBJECT FileObject = IrpSp->FileObject;
-    PAFD_FCB FCB = FileObject->FsContext;
-    PAFD_SUPER_CONNECT_INFO ConnectReq;
-    KPROCESSOR_MODE LockMode;
-    UINT BufferSize = IrpSp->Parameters.DeviceIoControl.OutputBufferLength;
-    AFD_DbgPrint(MID_TRACE,("Called on %p\n", FCB));
+    PAFD_OUTGOING Data = NULL;
+    NTSTATUS Status = AfdMayConnect(FCB, WithData);
 
-    UNREFERENCED_PARAMETER(DeviceObject);
-
-    if (!SocketAcquireStateLock(FCB))
-        return LostSocket(Irp);
-
-    ConnectReq = LockRequest(Irp, IrpSp, FALSE, &LockMode);
-    if (!ConnectReq)
-        return UnlockAndMaybeComplete(FCB, STATUS_NO_MEMORY, Irp, 0);
-
-    if (IrpSp->Parameters.DeviceIoControl.InputBufferLength < FIELD_OFFSET(AFD_SUPER_CONNECT_INFO, RemoteAddress) ||
-        !TaIsValidTransportAddress(&ConnectReq->RemoteAddress,
-                                   IrpSp->Parameters.DeviceIoControl.InputBufferLength -
-                                   FIELD_OFFSET(AFD_SUPER_CONNECT_INFO, RemoteAddress)))
-    {
-        return UnlockAndMaybeComplete(FCB, STATUS_INVALID_PARAMETER, Irp, 0);
-    }
-
-    AFD_DbgPrint(MID_TRACE,("Connect request:\n"));
-#if DBG
-    OskitDumpBuffer((PCHAR)ConnectReq,
-                    IrpSp->Parameters.DeviceIoControl.InputBufferLength);
-#endif
-
-    if (AfdStreamConnected(FCB))
-        return UnlockAndMaybeComplete(FCB, STATUS_CONNECTION_ACTIVE, Irp, 0);
-
-    if (FCB->OnConnectSendBuffer)
-    {
-        ExFreePoolWithTag(FCB->OnConnectSendBuffer, TAG_AFD_SUPER_CONNECT_BUFFER);
-        FCB->OnConnectSendBuffer = NULL;
-        FCB->OnConnectSendBufferSize = 0;
-    }
-
-    if (Irp->UserBuffer)
-    {
-         FCB->OnConnectSendBufferSize = BufferSize;
-         FCB->OnConnectSendBuffer = ExAllocatePoolWithTag(PagedPool,
-                                                        BufferSize,
-                                                        TAG_AFD_SUPER_CONNECT_BUFFER);
-
-         if (!FCB->OnConnectSendBuffer)
-             return UnlockAndMaybeComplete(FCB, STATUS_NO_MEMORY, Irp, 0);
-
-         Status = STATUS_SUCCESS;
-         _SEH2_TRY
-         {
-             RtlCopyMemory(FCB->OnConnectSendBuffer, Irp->UserBuffer, BufferSize);
-         }
-         _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-         {
-             Status = _SEH2_GetExceptionCode();
-         }
-         _SEH2_END;
-
-         if (!NT_SUCCESS(Status))
-         {
-             ExFreePoolWithTag(FCB->OnConnectSendBuffer, TAG_AFD_SUPER_CONNECT_BUFFER);
-             FCB->OnConnectSendBuffer = NULL;
-             FCB->OnConnectSendBufferSize = 0;
-             return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
-         }
-    }
-
-    if (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS)
-    {
-        AFD_DbgPrint(MIN_TRACE,("Cannot call IOCTL_CONNECTEX on connectionless socket\n",
-                                 FCB->SharedData.State));
-         if (FCB->RemoteAddress)
-         {
-             ExFreePoolWithTag(FCB->RemoteAddress, TAG_AFD_TRANSPORT_ADDRESS);
-         }
-
-         FCB->RemoteAddress =
-             TaCopyTransportAddress(&ConnectReq->RemoteAddress);
-
-         if(!FCB->RemoteAddress)
-             Status = STATUS_NO_MEMORY;
-         else
-             Status = STATUS_SUCCESS;
-
-         return UnlockAndMaybeComplete( FCB, Status, Irp, 0 );
-    }
-
-    switch (FCB->SharedData.State)
-    {
-    case SOCKET_STATE_CONNECTING:
-        return LeaveIrpUntilLater( FCB, Irp, FUNCTION_CONNECTEX );
-
-    case SOCKET_STATE_BOUND:
-        if (FCB->RemoteAddress)
-        {
-            ExFreePoolWithTag(FCB->RemoteAddress, TAG_AFD_TRANSPORT_ADDRESS);
-        }
-
-        FCB->RemoteAddress =
-            TaCopyTransportAddress(&ConnectReq->RemoteAddress);
-        if (!FCB->RemoteAddress)
-        {
-            Status = STATUS_NO_MEMORY;
-            break;
-        }
-
-        Status = WarmSocketForConnection(FCB);
-        if (!NT_SUCCESS(Status))
-            break;
-
-        if (FCB->ConnectReturnInfo)
-        {
-            ExFreePoolWithTag(FCB->ConnectReturnInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
-        }
-
-        Status = TdiBuildConnectionInfo(&FCB->ConnectReturnInfo,
-                                        &ConnectReq->RemoteAddress);
-        if (!NT_SUCCESS(Status))
-            break;
-
-        if (FCB->ConnectCallInfo)
-        {
-            ExFreePoolWithTag(FCB->ConnectCallInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
-        }
-
-        Status = TdiBuildConnectionInfo(&FCB->ConnectCallInfo,
-                                        &ConnectReq->RemoteAddress);
-
-
-        if (!NT_SUCCESS(Status))
-            break;
-
-        FCB->ConnectCallInfo->UserData = FCB->ConnectData ?  FCB->ConnectData : FCB->OnConnectSendBuffer;
-        FCB->ConnectCallInfo->UserDataLength = FCB->ConnectData ?  FCB->ConnectDataSize : FCB->OnConnectSendBufferSize;
-        FCB->ConnectCallInfo->Options = FCB->ConnectOptions;
-        FCB->ConnectCallInfo->OptionsLength = FCB->ConnectOptionsSize;
-        FCB->PollState &= ~(AFD_EVENT_CONNECT | AFD_EVENT_CONNECT_FAIL);
-        FCB->EventSelectDisabled &= ~(AFD_EVENT_CONNECT | AFD_EVENT_CONNECT_FAIL);
-        FCB->PollStatus[FD_CONNECT_BIT] = STATUS_SUCCESS;
-        FCB->SharedData.State = SOCKET_STATE_CONNECTING;
-
-        AFD_DbgPrint(MID_TRACE,("Queueing IRP %p\n", Irp));
-        Status = StreamSocketStartConnect(FCB, Irp, FUNCTION_CONNECTEX);
-
-        SocketStateUnlock(FCB);
-
+    if (NT_SUCCESS(Status) && !AfdFitsItsType(Address))
+        Status = STATUS_INVALID_PARAMETER;
+    if (!NT_SUCCESS(Status))
         return Status;
 
-    default:
-        AFD_DbgPrint(MIN_TRACE,("Inappropriate socket state %u for connect\n",
-                                FCB->SharedData.State));
-        break;
+    Status = AfdSetPeer(FCB, Address);
+    if (NT_SUCCESS(Status) && WithData)
+        Status = AfdCaptureBuffer(Irp, Irp->UserBuffer,
+                                  Irp->UserBuffer ? IoGetCurrentIrpStackLocation(Irp)->Parameters.DeviceIoControl.OutputBufferLength : 0,
+                                  &Data);
+    if (NT_SUCCESS(Status))
+    {
+        Status = AfdOpenConnection(FCB);
+        if (!NT_SUCCESS(Status) && Data)
+            AfdReleaseSend(Irp);
     }
+    if (!NT_SUCCESS(Status))
+        AfdForgetPeer(FCB);
+    return Status;
+}
 
-    return UnlockAndMaybeComplete( FCB, Status, Irp, 0 );
+static NTSTATUS
+AfdReadAddress(PIRP Irp, PIO_STACK_LOCATION IrpSp, PVOID *Request, PTRANSPORT_ADDRESS *Address)
+{
+    const ULONG Offset = AfdBringsData(IrpSp) ? FIELD_OFFSET(AFD_SUPER_CONNECT_INFO, RemoteAddress)
+                                              : FIELD_OFFSET(AFD_CONNECT_INFO, RemoteAddress);
+    const ULONG Length = IrpSp->Parameters.DeviceIoControl.InputBufferLength;
+    NTSTATUS Status = AfdReadInput(Irp, IrpSp, AFD_TAG_TRANSPORT_ADDRESS, Request);
+
+    if (!NT_SUCCESS(Status))
+        return Status;
+    *Address = (PTRANSPORT_ADDRESS)((PUCHAR)*Request + Offset);
+    if (Length >= Offset && TaIsValidTransportAddress(*Address, Length - Offset) && (*Address)->TAAddressCount == 1)
+        return STATUS_SUCCESS;
+    ExFreePoolWithTag(*Request, AFD_TAG_TRANSPORT_ADDRESS);
+    return STATUS_INVALID_PARAMETER;
+}
+
+NTSTATUS
+AfdConnect(PIRP Irp, PIO_STACK_LOCATION IrpSp)
+{
+    PAFD_FCB FCB = IrpSp->FileObject->FsContext;
+    const BOOLEAN WithData = AfdBringsData(IrpSp);
+    PTRANSPORT_ADDRESS Address;
+    BOOLEAN Datagrams;
+    NTSTATUS Status;
+    PVOID Request;
+
+    AfdLock(FCB);
+
+    Datagrams = (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) != 0;
+    Status = AfdReadAddress(Irp, IrpSp, &Request, &Address);
+    if (!NT_SUCCESS(Status))
+        return AfdUnlockAndComplete(FCB, Irp, Status, 0);
+
+    /* The library binds a socket before it connects it, a driver need not */
+    if (!WithData && Irp->RequestorMode == KernelMode && FCB->SharedData.State == AFD_STATE_CREATED && !FCB->SuperAcceptIrp)
+        Status = AfdBindToAny(FCB, Address->Address[0].AddressType);
+    if (NT_SUCCESS(Status) && !Datagrams)
+        Status = AfdPrepareConnect(FCB, Irp, Address, WithData);
+    else if (NT_SUCCESS(Status))
+        Status = WithData ? STATUS_INVALID_PARAMETER : AfdNamePeer(FCB, Address);
+    ExFreePoolWithTag(Request, AFD_TAG_TRANSPORT_ADDRESS);
+    if (!NT_SUCCESS(Status) || Datagrams)
+        return AfdUnlockAndComplete(FCB, Irp, Status, 0);
+
+    Status = AfdStartConnect(FCB, Irp);
+    AfdUnlock(FCB);
+    return Status;
 }

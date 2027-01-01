@@ -52,7 +52,10 @@ static PVOID Allocate(POOL_TYPE Pool, SIZE_T Bytes, ULONG Tag)
 #define CONTAINING_RECORD(p,t,m) ((t *)Visit((p), FIELD_OFFSET(t, m), #m))
 #define ExAllocatePoolWithTag Allocate
 #include "drivers/filesystems/ntfs_new/openindex.c"
-#include "drivers/filesystems/ntfs_new/create.c"
+#include "drivers/filesystems/ntfs_new/createlookup.c"
+#include "drivers/filesystems/ntfs_new/createname.c"
+#include "drivers/filesystems/ntfs_new/openlink.c"
+#include "drivers/filesystems/ntfs_new/streamcontext.c"
 #include "drivers/filesystems/ntfs_new/fileinfo.c"
 #undef ExAllocatePoolWithTag
 #include "drivers/filesystems/ntfs_new/ntfsinit.c"

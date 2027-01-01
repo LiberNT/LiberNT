@@ -343,6 +343,52 @@ CmpAcceptBoot(VOID)
     return CmpSaveBootControlSet((USHORT)Current);
 }
 
+/* A handle to the old control set shows the new one from here on, those to the keys in it show that they are gone */
+static
+VOID
+CmpMoveOpenControlSet(
+    _In_ PHHIVE Hive,
+    _In_ HCELL_INDEX OldCell,
+    _In_ HCELL_INDEX NewCell)
+{
+    PCM_KEY_CONTROL_BLOCK Found = NULL;
+    PCM_KEY_CONTROL_BLOCK Kcb;
+    PCM_KEY_HASH Hash;
+    PCM_KEY_NODE Node;
+    ULONG i;
+
+    for (i = 0; i < CmpHashTableSize && Found == NULL; i++)
+    {
+        for (Hash = CmpCacheTable[i].Entry; Hash != NULL; Hash = Hash->NextHash)
+        {
+            Kcb = CONTAINING_RECORD(Hash, CM_KEY_CONTROL_BLOCK, KeyHash);
+
+            if (Kcb->KeyHive == Hive && Kcb->KeyCell == OldCell && !Kcb->Delete)
+            {
+                Found = Kcb;
+                break;
+            }
+        }
+    }
+
+    if (Found == NULL) return;
+
+    CmpEnumerateOpenSubKeys(Found, TRUE, TRUE);
+
+    Found->KeyCell = NewCell;
+    CmpCleanUpSubKeyInfo(Found);
+    CmpCleanUpKcbValueCache(Found);
+
+    Node = (PCM_KEY_NODE)HvGetCell(Hive, NewCell);
+
+    if (Node != NULL)
+    {
+        CmpAssignSecurityToKcb(Found, Node->Security, TRUE);
+        CmpUpdateKcbFromNode(Found, Node);
+        HvReleaseCell(Hive, NewCell);
+    }
+}
+
 /*
  * Said once the boot is far enough along to be trusted. The control set the
  * system came up on is copied whole, so that a later boot that goes wrong has
@@ -362,6 +408,7 @@ CmpSaveBootControlSet(
     PCM_KEY_NODE RootNode;
     HCELL_INDEX Source;
     HCELL_INDEX Clone;
+    HCELL_INDEX Old;
     HCELL_INDEX Root;
     ULONG LastKnownGood;
     HANDLE KeyHandle;
@@ -413,7 +460,14 @@ CmpSaveBootControlSet(
     }
 
     CmpLockHiveFlusherExclusive(SystemHive);
-    Status = CmpCloneKeyTree(Hive, Source, Root, &TargetName, &Clone);
+    Status = CmpCloneKeyTree(Hive, Source, Root, &TargetName, &Clone, &Old);
+
+    if (Old != HCELL_NIL)
+    {
+        CmpMoveOpenControlSet(Hive, Old, Clone);
+        CmpDiscardCopiedTree(Hive, Old);
+    }
+
     CmpUnlockHiveFlusher(SystemHive);
 
     if (SystemHive->RootKcb != NULL)

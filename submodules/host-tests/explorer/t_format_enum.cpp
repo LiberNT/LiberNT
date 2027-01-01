@@ -16,7 +16,7 @@ static BOOL FailAllocation;
 
 extern "C"
 {
-LPVOID WINAPI SHAlloc(SIZE_T Size)
+LPVOID WINAPI CoTaskMemAlloc(SIZE_T Size)
 {
     if (FailAllocation)
         return NULL;
@@ -24,7 +24,7 @@ LPVOID WINAPI SHAlloc(SIZE_T Size)
     return malloc(Size);
 }
 
-void WINAPI SHFree(LPVOID Memory)
+void WINAPI CoTaskMemFree(LPVOID Memory)
 {
     if (Memory)
         Blocks--;
@@ -40,17 +40,17 @@ int main()
 
     Formats[0].cfFormat = 1;
     Formats[1].cfFormat = 2;
-    HOST_CHECK(IEnumFORMATETC_Constructor(2, Formats, &First) == S_OK);
+    HOST_CHECK(SHCreateStdEnumFmtEtc(2, Formats, &First) == S_OK);
     HOST_CHECK(Blocks == 1);
 
     FailAllocation = TRUE;
-    HOST_CHECK(IEnumFORMATETC_Constructor(2, Formats, &Second) == E_OUTOFMEMORY);
+    HOST_CHECK(SHCreateStdEnumFmtEtc(2, Formats, &Second) == E_OUTOFMEMORY);
     HOST_CHECK(First->Clone(&Second) == E_OUTOFMEMORY);
     FailAllocation = FALSE;
     HOST_CHECK(Blocks == 1);
 
     Formats[0].cfFormat = 3;
-    HOST_CHECK(IEnumFORMATETC_Constructor(2, Formats, &Second) == S_OK);
+    HOST_CHECK(SHCreateStdEnumFmtEtc(2, Formats, &Second) == S_OK);
     HOST_CHECK(Blocks == 2);
     HOST_CHECK(Second->Next(1, Output, NULL) == S_OK && Output[0].cfFormat == 3);
     HOST_CHECK(Second->Release() == 0);

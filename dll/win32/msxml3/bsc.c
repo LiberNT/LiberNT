@@ -107,6 +107,8 @@ HRESULT check_uri_origin(IUri *origin, IUri *uri)
     case URL_SCHEME_FTP:
     case URL_SCHEME_FILE:
         return compare_uri_property(origin, uri, Uri_PROPERTY_HOST);
+    case URL_SCHEME_RES:
+        return S_OK;
     default:
         return compare_uri_storage(origin, uri);
     }

@@ -18,6 +18,7 @@
 #include "wmirepo.h"
 
 #define WMI_PROPAGATED_FLAVOR (WBEM_FLAVOR_FLAG_PROPAGATE_TO_INSTANCE | WBEM_FLAVOR_FLAG_PROPAGATE_TO_DERIVED_CLASS)
+#define WMI_DERIVED_FLAVOR WBEM_FLAVOR_FLAG_PROPAGATE_TO_DERIVED_CLASS
 #define WMI_FIXED_FLAVOR (WMI_PROPAGATED_FLAVOR | WBEM_FLAVOR_NOT_OVERRIDABLE)
 
 static const struct
@@ -43,6 +44,64 @@ static const struct
     { L"Win32_USBHub", L"SubclassCode" },
     { L"Win32_USBHub", L"USBVersion" },
     { L"Win32_WinSAT", L"TimeTaken" }
+};
+
+/* Inherited properties that a class defines once more, and the flavor of the qualifier that says so */
+static const struct
+{
+    const WCHAR *Class;
+    const WCHAR *Property;
+    const WCHAR *Overridden;
+    LONG Flavor;
+} WmiOverrides[] =
+{
+    { L"Win32_BaseBoard", L"Tag", L"Tag", WMI_DERIVED_FLAVOR },
+    { L"Win32_Battery", L"DeviceID", L"DeviceId", WMI_DERIVED_FLAVOR },
+    { L"Win32_BIOS", L"Version", L"Version", WMI_DERIVED_FLAVOR },
+    { L"Win32_CacheMemory", L"DeviceID", L"DeviceId", WMI_DERIVED_FLAVOR },
+    { L"Win32_CDROMDrive", L"DeviceID", L"DeviceId", WMI_DERIVED_FLAVOR },
+    { L"Win32_DependentService", L"Antecedent", L"Antecedent", WMI_DERIVED_FLAVOR },
+    { L"Win32_DependentService", L"Dependent", L"Dependent", WMI_DERIVED_FLAVOR },
+    { L"Win32_DesktopMonitor", L"DeviceID", L"DeviceId", WMI_DERIVED_FLAVOR },
+    { L"Win32_DiskDrive", L"DeviceID", L"DeviceId", WMI_DERIVED_FLAVOR },
+    { L"Win32_DiskDriveToDiskPartition", L"Antecedent", L"Antecedent", WMI_DERIVED_FLAVOR },
+    { L"Win32_DiskDriveToDiskPartition", L"Dependent", L"Dependent", WMI_DERIVED_FLAVOR },
+    { L"Win32_DiskPartition", L"DeviceID", L"DeviceId", WMI_DERIVED_FLAVOR },
+    { L"Win32_Environment", L"Name", L"Name", WMI_DERIVED_FLAVOR },
+    { L"Win32_Fan", L"DeviceID", L"DeviceId", WMI_DERIVED_FLAVOR },
+    { L"Win32_Keyboard", L"DeviceID", L"DeviceId", 0 },
+    { L"Win32_LogicalDisk", L"DeviceID", L"DeviceId", WMI_DERIVED_FLAVOR },
+    { L"Win32_LogicalDiskToPartition", L"Antecedent", L"Antecedent", WMI_DERIVED_FLAVOR },
+    { L"Win32_LogicalDiskToPartition", L"Dependent", L"Dependent", WMI_DERIVED_FLAVOR },
+    { L"Win32_NetworkAdapter", L"DeviceID", L"DeviceId", WMI_DERIVED_FLAVOR },
+    { L"Win32_NetworkAdapterSetting", L"Element", L"Element", WMI_DERIVED_FLAVOR },
+    { L"Win32_NetworkAdapterSetting", L"Setting", L"Setting", WMI_DERIVED_FLAVOR },
+    { L"Win32_OperatingSystem", L"Version", L"Version", WMI_DERIVED_FLAVOR },
+    { L"Win32_PageFileUsage", L"Name", L"Name", WMI_DERIVED_FLAVOR },
+    { L"Win32_PhysicalMedia", L"SerialNumber", L"SerialNumber", WMI_DERIVED_FLAVOR },
+    { L"Win32_PhysicalMedia", L"Tag", L"Tag", WMI_DERIVED_FLAVOR },
+    { L"Win32_PhysicalMemory", L"Tag", L"Tag", WMI_DERIVED_FLAVOR },
+    { L"Win32_PhysicalMemoryArray", L"Tag", L"Tag", WMI_DERIVED_FLAVOR },
+    { L"Win32_PnPEntity", L"DeviceID", L"DeviceId", WMI_DERIVED_FLAVOR },
+    { L"Win32_PointingDevice", L"DeviceID", L"DeviceId", WMI_DERIVED_FLAVOR },
+    { L"Win32_Process", L"KernelModeTime", L"KernelModeTime", 0 },
+    { L"Win32_Process", L"Priority", L"Priority", WMI_DERIVED_FLAVOR },
+    { L"Win32_Process", L"UserModeTime", L"UserModeTime", 0 },
+    { L"Win32_Processor", L"DeviceID", L"DeviceId", WMI_DERIVED_FLAVOR },
+    { L"Win32_SCSIController", L"DeviceID", L"DeviceId", WMI_DERIVED_FLAVOR },
+    { L"Win32_SerialPort", L"DeviceID", L"DeviceId", WMI_DERIVED_FLAVOR },
+    { L"Win32_SoundDevice", L"DeviceID", L"DeviceId", 0 },
+    { L"Win32_SystemEnclosure", L"Tag", L"Tag", WMI_DERIVED_FLAVOR },
+    { L"Win32_USBController", L"DeviceID", L"DeviceId", WMI_DERIVED_FLAVOR },
+    { L"Win32_USBControllerDevice", L"Antecedent", L"Antecedent", WMI_DERIVED_FLAVOR },
+    { L"Win32_USBControllerDevice", L"Dependent", L"Dependent", WMI_DERIVED_FLAVOR },
+    { L"Win32_USBHub", L"DeviceID", L"DeviceID", WMI_DERIVED_FLAVOR },
+    { L"Win32_USBHub", L"Name", L"Name", WMI_DERIVED_FLAVOR },
+    { L"Win32_UserAccount", L"Domain", L"Domain", WMI_DERIVED_FLAVOR },
+    { L"Win32_UserAccount", L"Name", L"Name", WMI_DERIVED_FLAVOR },
+    { L"Win32_VideoController", L"CurrentRefreshRate", L"CurrentRefreshRate", WMI_DERIVED_FLAVOR },
+    { L"Win32_VideoController", L"DeviceID", L"DeviceId", WMI_DERIVED_FLAVOR },
+    { L"Win32_Volume", L"DeviceID", L"DeviceId", WMI_DERIVED_FLAVOR }
 };
 
 static HRESULT
@@ -283,9 +342,33 @@ WmiHasQualifier(IWbemQualifierSet *Qualifiers, const WCHAR *Name)
 }
 
 static HRESULT
+WmiPutOverride(const WCHAR *Class, const WCHAR *Property, IWbemQualifierSet *Qualifiers, BOOL *Overrides)
+{
+    VARIANT Value;
+    HRESULT hr;
+    UINT i;
+
+    *Overrides = FALSE;
+    for (i = 0; i < ARRAY_SIZE(WmiOverrides); i++)
+    {
+        if (_wcsicmp(WmiOverrides[i].Class, Class) || _wcsicmp(WmiOverrides[i].Property, Property))
+            continue;
+        *Overrides = TRUE;
+        V_VT(&Value) = VT_BSTR;
+        if (!(V_BSTR(&Value) = SysAllocString(WmiOverrides[i].Overridden)))
+            return WBEM_E_OUT_OF_MEMORY;
+        hr = IWbemQualifierSet_Put(Qualifiers, L"Override", &Value, WmiOverrides[i].Flavor);
+        VariantClear(&Value);
+        return hr;
+    }
+    return S_OK;
+}
+
+static HRESULT
 WmiAddProperty(const WCHAR *Class, const struct column *Column, IWbemClassObject *Object)
 {
     IWbemQualifierSet *Qualifiers;
+    BOOL Overrides;
     HRESULT hr;
 
     hr = IWbemClassObject_Put(Object, Column->name, 0, NULL, Column->type & COL_TYPE_MASK);
@@ -294,12 +377,15 @@ WmiAddProperty(const WCHAR *Class, const struct column *Column, IWbemClassObject
     hr = IWbemClassObject_GetPropertyQualifierSet(Object, Column->name, &Qualifiers);
     if (FAILED(hr))
         return hr;
-    if ((Column->type & COL_FLAG_KEY) && !WmiHasQualifier(Qualifiers, L"key"))
+    hr = WmiPutOverride(Class, Column->name, Qualifiers, &Overrides);
+    if (SUCCEEDED(hr) && (Column->type & COL_FLAG_KEY) && !WmiHasQualifier(Qualifiers, L"key"))
         hr = WmiPutTrue(Qualifiers, L"key", WMI_FIXED_FLAVOR);
     /* TODO: the write qualifier, once providers store changed instances */
     if (SUCCEEDED(hr) && WmiIsMarkedReadable(Class, Column->name))
         hr = WmiPutTrue(Qualifiers, L"read", WMI_PROPAGATED_FLAVOR);
     IWbemQualifierSet_Release(Qualifiers);
+    if (SUCCEEDED(hr) && !Overrides)
+        WmiObjectInheritQualifiers(Object, Column->name);
     return hr;
 }
 

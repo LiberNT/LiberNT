@@ -4,1002 +4,590 @@
  * FILE:        dll/win32/ws2_32/src/getxbyxx.c
  * PURPOSE:     Get X by Y Functions for Name Resolution.
  * PROGRAMMER:  Alex Ionescu (alex@relsoft.net)
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
-
-/* INCLUDES ******************************************************************/
 
 #include <ws2_32.h>
 
-#define NDEBUG
-#include <debug.h>
+#define CLUSTER_NAME       "_CLUSTER_NETWORK_NAME_"
+#define LOCAL_NAME_LENGTH  256
+#define ADDRESS_LENGTH     64
+#define PORT_DIGITS        5
 
-/* DATA **********************************************************************/
-
-AFPROTOCOLS afp[2] = {{AF_INET, IPPROTO_UDP}, {AF_INET, IPPROTO_TCP}};
-
-/* FUNCTIONS *****************************************************************/
-
-VOID
-WSAAPI
-FixList(PCHAR **List,
-        ULONG_PTR Base)
+/* A query set, followed by all it points to. The answers rarely need more than the space in here */
+typedef struct _LOOKUP
 {
-    /* Make sure it's valid */
-    if (*List)
+    LPWSAQUERYSETA Set;
+    union
     {
-        PCHAR *Addr;
+        WSAQUERYSETA Set;
+        CHAR Space[RNR_BUFFER_SIZE];
+    } Local;
+} LOOKUP, *PLOOKUP;
 
-        /* Get the right base */
-        Addr = *List = (PCHAR*)(((ULONG_PTR)*List + Base));
+static AFPROTOCOLS Protocols[] = { { AF_INET, IPPROTO_UDP }, { AF_INET, IPPROTO_TCP } };
 
-        /* Loop the pointers */
-        while (*Addr)
+static VOID
+EndLookup(PLOOKUP Lookup)
+{
+    if (Lookup->Set != &Lookup->Local.Set)
+        HeapFree(WsSockHeap, 0, Lookup->Set);
+
+    Lookup->Set = &Lookup->Local.Set;
+}
+
+static INT
+GetNextSet(BOOL Unicode, HANDLE Handle, LPDWORD Size, LPWSAQUERYSETA Set)
+{
+    if (Unicode)
+        return WSALookupServiceNextW(Handle, 0, Size, (LPWSAQUERYSETW)Set);
+
+    return WSALookupServiceNextA(Handle, 0, Size, Set);
+}
+
+/* Sets the last error on failure. The caller ends the lookup in any case */
+static BOOL
+FindFirst(PLOOKUP Lookup, LPCGUID Class, PVOID Name, BOOL Unicode)
+{
+    BOOL IsHostName = IsEqualGUID(Class, &HostnameGuid), Found;
+    /* The name service has no blob for the name of this computer and fails when asked for one */
+    DWORD Flags = IsHostName ? LUP_RETURN_NAME : LUP_RETURN_NAME | LUP_RETURN_BLOB;
+    DWORD Size = sizeof(Lookup->Local), Needed = Size, Error = ERROR_SUCCESS;
+    LPWSAQUERYSETA Set = &Lookup->Local.Set;
+    HANDLE Handle;
+    INT Result;
+
+    Lookup->Set = Set;
+    ZeroMemory(Set, sizeof(*Set));
+    Set->dwSize = sizeof(*Set);
+    Set->lpszServiceInstanceName = Name;
+    Set->lpServiceClassId = (LPGUID)Class;
+    Set->dwNameSpace = NS_ALL;
+    Set->dwNumberOfProtocols = RTL_NUMBER_OF(Protocols);
+    Set->lpafpProtocols = Protocols;
+
+    if (Unicode)
+        Result = WSALookupServiceBeginW((LPWSAQUERYSETW)Set, Flags, &Handle);
+    else
+        Result = WSALookupServiceBeginA(Set, Flags, &Handle);
+
+    if (Result != ERROR_SUCCESS)
+        return FALSE;
+
+    while (!(Found = GetNextSet(Unicode, Handle, &Needed, Lookup->Set) == ERROR_SUCCESS))
+    {
+        Error = GetLastError();
+        if (Error != WSAEFAULT || Needed <= Size)
+            break;
+
+        EndLookup(Lookup);
+        Size = Needed;
+        Set = HeapAlloc(WsSockHeap, 0, Size);
+        if (!Set)
         {
-            /* Rebase them too */
-            *Addr = (PCHAR)(((ULONG_PTR)*Addr + Base));
-            Addr++;
-        }
-    }
-}
-
-VOID
-WSAAPI
-UnpackServEnt(PSERVENT Servent)
-{
-    ULONG_PTR ServentPtr = (ULONG_PTR)Servent;
-
-    /* Convert all the List Offsets to Pointers */
-    FixList(&Servent->s_aliases, ServentPtr);
-
-    /* Convert the Name and Protocol Offsets to Pointers */
-    Servent->s_name = (PCHAR)(Servent->s_name + ServentPtr);
-    Servent->s_proto = (PCHAR)(Servent->s_proto + ServentPtr);
-}
-
-VOID
-WSAAPI
-UnpackHostEnt(PHOSTENT Hostent)
-{
-    ULONG_PTR HostentPtr = (ULONG_PTR)Hostent;
-
-    /* Convert the Name Offset to a Pointer */
-    if (Hostent->h_name) Hostent->h_name = (PCHAR)(Hostent->h_name + HostentPtr);
-
-    /* Convert all the List Offsets to Pointers */
-    FixList(&Hostent->h_aliases, HostentPtr);
-    FixList(&Hostent->h_addr_list, HostentPtr);
-}
-
-VOID
-WSAAPI
-Local_Ip4AddresstoString(IN PCHAR AddressBuffer,
-                         IN PCHAR Address)
-{
-    /* Convert the address into IPv4 format */
-    sprintf(AddressBuffer, "%u.%u.%u.%u",
-            ((unsigned)Address[0] & 0xff),
-            ((unsigned)Address[1] & 0xff),
-            ((unsigned)Address[2] & 0xff),
-            ((unsigned)Address[3] & 0xff));
-}
-
-VOID
-WSAAPI
-Local_Ip6AddresstoString(IN PCHAR AddressBuffer,
-                         IN PCHAR Address)
-{
-    DWORD i;
-
-    /* Convert the address into IPv6 format */
-    for (i = 0; i < 8; i++)
-    {
-        sprintf(AddressBuffer, "%x:",
-                ((unsigned)Address[0] & 0xff));
-    }
-}
-
-LPBLOB
-WSAAPI
-getxyDataEnt(IN OUT PCHAR *Results,
-             IN DWORD Length,
-             IN LPSTR Name,
-             IN LPCGUID Type,
-             IN LPSTR *NewName)
-{
-    PWSAQUERYSETA WsaQuery = (PWSAQUERYSETA)*Results;
-    INT ErrorCode;
-    DWORD NewLength = Length;
-    HANDLE RnRHandle;
-    LPBLOB Blob = NULL;
-    PVOID NewResults = NULL;
-    DWORD dwControlFlags = LUP_RETURN_NAME;
-
-    /* Assume empty return name */
-    if (NewName) *NewName = NULL;
-
-    /* Set up the Winsock Service Query */
-    RtlZeroMemory(WsaQuery, sizeof(*WsaQuery));
-    WsaQuery->dwSize = sizeof(*WsaQuery);
-    WsaQuery->lpszServiceInstanceName = Name;
-    WsaQuery->lpServiceClassId = (LPGUID)Type;
-    WsaQuery->dwNameSpace = NS_ALL;
-    WsaQuery->dwNumberOfProtocols = sizeof(afp)/sizeof(afp[0]);
-    WsaQuery->lpafpProtocols = afp;
-
-    if (!IsEqualGUID(Type, &HostnameGuid))
-        dwControlFlags |= LUP_RETURN_BLOB;
-
-    /* Send the Query Request to find a Service */
-    ErrorCode = WSALookupServiceBeginA(WsaQuery,
-                                       dwControlFlags,
-                                       &RnRHandle);
-
-    if (ErrorCode == ERROR_SUCCESS)
-    {
-        while (TRUE)
-        {
-            /* Service was found, send the real query */
-            ErrorCode = WSALookupServiceNextA(RnRHandle,
-                                              0,
-                                              &NewLength,
-                                              WsaQuery);
-
-            /* Return the information requested */
-            if (ErrorCode == ERROR_SUCCESS)
-            {
-                /* Get the Blob and check if we have one */
-                Blob = WsaQuery->lpBlob;
-                if (Blob)
-                {
-                    /* Did they want the name back? */
-                    if (NewName) *NewName = WsaQuery->lpszServiceInstanceName;
-                }
-                else
-                {
-                    /* Check if this was a Hostname lookup */
-                    if (IsEqualGUID(Type, &HostnameGuid))
-                    {
-                        /* Return the name anyways */
-                        if (NewName) *NewName = WsaQuery->lpszServiceInstanceName;
-                    }
-                    else
-                    {
-                        /* We don't have a blob, sorry */
-                        ErrorCode = WSANO_DATA;
-                    }
-                }
-            }
-            else
-            {
-                /* WSALookupServiceEnd will set its own error, so save ours */
-                ErrorCode = GetLastError();
-
-                /* Check if we failed because of missing buffer space */
-                if ((ErrorCode == WSAEFAULT) && (Length > RNR_BUFFER_SIZE))
-                {
-                    /* Allocate a new buffer */
-                    NewResults = HeapAlloc(WsSockHeap, 0, Length);
-                    if (NewResults)
-                    {
-                        /* Tell the caller his new buffer */
-                        *Results = NewResults;
-
-                        /* Update the WSA Query's location */
-                        WsaQuery = (PWSAQUERYSETA)NewResults;
-
-                        /* Loop again */
-                        continue;
-                    }
-                    else
-                    {
-                        /* No memory to allocate the new buffer */
-                        ErrorCode = WSA_NOT_ENOUGH_MEMORY;
-                    }
-                }
-            }
-
-            /* Finish the Query Request */
-            WSALookupServiceEnd(RnRHandle);
-
-            /* Now set the Last Error */
-            if (ErrorCode != ERROR_SUCCESS) SetLastError(ErrorCode);
-
-            /* Leave the loop */
+            Error = WSA_NOT_ENOUGH_MEMORY;
             break;
         }
+
+        Lookup->Set = Set;
     }
 
-    /* Return the blob */
-    return Blob;
+    if (Found && !IsHostName && !Lookup->Set->lpBlob)
+    {
+        Error = WSANO_DATA;
+        Found = FALSE;
+    }
+
+    WSALookupServiceEnd(Handle);
+    if (!Found)
+        SetLastError(Error);
+
+    return Found;
 }
 
-/*
- * @implemented
- */
-PHOSTENT
-WSAAPI
-gethostbyname(IN const char FAR * name)
+/* In a blob all pointers count from its start */
+static VOID
+FixList(PCHAR **List, ULONG_PTR Base)
 {
-    PHOSTENT Hostent;
-    LPBLOB Blob;
-    INT ErrorCode;
-    CHAR ResultsBuffer[RNR_BUFFER_SIZE];
-    PCHAR Results = ResultsBuffer;
-    CHAR szLocalName[MAX_HOSTNAME_LEN];
-    PCHAR pszName;
-    PWSPROCESS Process;
-    PWSTHREAD Thread;
-    DPRINT("gethostbyname: %s\n", name);
+    PCHAR *Entry;
 
-    /* Enter prolog */
-    if ((ErrorCode = WsApiProlog(&Process, &Thread)) != ERROR_SUCCESS)
+    if (!*List)
+        return;
+
+    *List = (PCHAR *)((ULONG_PTR)*List + Base);
+    for (Entry = *List; *Entry; Entry++)
+        *Entry = (PCHAR)((ULONG_PTR)*Entry + Base);
+}
+
+static PHOSTENT
+FindHost(PWSTHREAD Caller, LPCGUID Class, PCHAR Name, DWORD NotFoundError)
+{
+    PHOSTENT Host = NULL;
+    LOOKUP Lookup;
+
+    if (FindFirst(&Lookup, Class, Name, FALSE))
     {
-        /* Leave now */
-        SetLastError(ErrorCode);
-        return NULL;
-    }
-
-    /* Check if no name was given */
-    if (!name || !*name)
-    {
-        /* This means we should do a local lookup first */
-        if (gethostname(szLocalName, MAX_HOSTNAME_LEN) != NO_ERROR) return(NULL);
-        pszName = szLocalName;
-    }
-    else
-    {
-        /* Use the name tha twas given to us */
-        pszName = (PCHAR)name;
-    }
-
-    /* Get the Hostname in a Blob Structure */
-    Blob = getxyDataEnt(&Results,
-                        RNR_BUFFER_SIZE,
-                        pszName,
-                        &HostAddrByNameGuid,
-                        0);
-
-    /* Check if we didn't get a blob, or if we got an empty name */
-    if (!(Blob) && (!(name) || !(*name)))
-    {
-        /* Try a new query */
-        Blob = getxyDataEnt(&Results,
-                            RNR_BUFFER_SIZE,
-                            NULL,
-                            &HostAddrByNameGuid,
-                            0);
-    }
-
-    /* Check if we got a blob */
-    if (Blob)
-    {
-        /* Copy the blob to our buffer and convert it */
-        Hostent = WsThreadBlobToHostent(Thread, Blob);
-
-        /* Unpack the hostent */
-        if (Hostent) UnpackHostEnt(Hostent);
-    }
-    else
-    {
-        /* We failed, so zero it out */
-        Hostent = NULL;
-
-        /* Normalize the error message */
-        if (GetLastError() == WSASERVICE_NOT_FOUND)
+        Host = WsThreadBlobToHostent(Caller, Lookup.Set->lpBlob);
+        if (Host)
         {
-            SetLastError(WSAHOST_NOT_FOUND);
+            if (Host->h_name)
+                Host->h_name = (PCHAR)((ULONG_PTR)Host->h_name + (ULONG_PTR)Host);
+
+            FixList(&Host->h_aliases, (ULONG_PTR)Host);
+            FixList(&Host->h_addr_list, (ULONG_PTR)Host);
         }
     }
-
-    /* Check if we received a newly allocated buffer; free it. */
-    if (Results != ResultsBuffer) HeapFree(WsSockHeap, 0, Results);
-
-    /* Notify RAS Auto-dial helper */
-    if (Hostent) WSNoteSuccessfulHostentLookup(name, *Hostent->h_addr);
-
-    /* Return the hostent */
-    return Hostent;
-}
-
-/*
- * @implemented
- */
-PHOSTENT
-WSAAPI
-gethostbyaddr(IN const char FAR * addr,
-              IN int len,
-              IN int type)
-{
-    CHAR AddressBuffer[100];
-    PHOSTENT Hostent;
-    LPBLOB Blob;
-    CHAR ResultsBuffer[RNR_BUFFER_SIZE];
-    PCHAR Results = ResultsBuffer;
-    PWSPROCESS Process;
-    PWSTHREAD Thread;
-    INT ErrorCode;
-    DPRINT("gethostbyaddr: %s\n", addr);
-
-    /* Enter prolog */
-    if ((ErrorCode = WsApiProlog(&Process, &Thread)) != ERROR_SUCCESS)
+    else if (GetLastError() == WSASERVICE_NOT_FOUND)
     {
-        /* Leave now */
-        SetLastError(ErrorCode);
-        return NULL;
+        SetLastError(NotFoundError);
     }
 
-    /* Check for valid address pointer */
-    if (!addr)
+    EndLookup(&Lookup);
+    return Host;
+}
+
+static PSERVENT
+FindService(PWSTHREAD Caller, PCHAR Name)
+{
+    PSERVENT Service = NULL;
+    LOOKUP Lookup;
+
+    if (FindFirst(&Lookup, &IANAGuid, Name, FALSE))
     {
-        /* Fail */
+        Service = WsThreadBlobToServent(Caller, Lookup.Set->lpBlob);
+        if (Service)
+        {
+            Service->s_name = (PCHAR)((ULONG_PTR)Service->s_name + (ULONG_PTR)Service);
+            Service->s_proto = (PCHAR)((ULONG_PTR)Service->s_proto + (ULONG_PTR)Service);
+            FixList(&Service->s_aliases, (ULONG_PTR)Service);
+        }
+    }
+    else if (GetLastError() == WSATYPE_NOT_FOUND)
+    {
+        SetLastError(WSANO_DATA);
+    }
+
+    EndLookup(&Lookup);
+    return Service;
+}
+
+static BOOL
+EnterCall(PWSTHREAD *Caller)
+{
+    PWSPROCESS Process;
+    INT Error = WsApiProlog(&Process, Caller);
+
+    if (Error == ERROR_SUCCESS)
+        return TRUE;
+
+    SetLastError(Error);
+    return FALSE;
+}
+
+PHOSTENT
+WSAAPI
+gethostbyname(IN const char FAR *name)
+{
+    CHAR LocalName[LOCAL_NAME_LENGTH];
+    PWSTHREAD Caller;
+    PHOSTENT Host;
+    ULONG Address;
+
+    if (!EnterCall(&Caller))
+        return NULL;
+
+    if (name && *name)
+    {
+        Host = FindHost(Caller, &HostAddrByNameGuid, (PCHAR)name, WSAHOST_NOT_FOUND);
+    }
+    else
+    {
+        if (gethostname(LocalName, sizeof(LocalName)) != ERROR_SUCCESS)
+            return NULL;
+
+        Host = FindHost(Caller, &HostAddrByNameGuid, LocalName, WSAHOST_NOT_FOUND);
+        if (!Host)
+            Host = FindHost(Caller, &HostAddrByNameGuid, NULL, WSAHOST_NOT_FOUND);
+    }
+
+    /* Tell the dialer which address was found */
+    if (Host && Host->h_addr_list && Host->h_addr_list[0])
+    {
+        CopyMemory(&Address, Host->h_addr_list[0], sizeof(Address));
+        WSNoteSuccessfulHostentLookup(name, Address);
+    }
+
+    return Host;
+}
+
+/* Every type but AF_INET6 is taken for IPv4, and only for AF_INET6 the length counts */
+PHOSTENT
+WSAAPI
+gethostbyaddr(IN const char FAR *addr, IN int len, IN int type)
+{
+    CHAR Text[ADDRESS_LENGTH];
+    IN6_ADDR Address6;
+    IN_ADDR Address4;
+    PWSTHREAD Caller;
+
+    if (!EnterCall(&Caller))
+        return NULL;
+
+    if (!addr || (type == AF_INET6 && len != sizeof(Address6)))
+    {
         SetLastError(WSAEINVAL);
         return NULL;
     }
 
-    /* Check which type it is */
-    if (type == AF_INET)
+    if (type == AF_INET6)
     {
-        /* Use IPV4 Address to String */
-        Local_Ip4AddresstoString(AddressBuffer, (PCHAR)addr);
-    }
-    else if (type == AF_INET6)
-    {
-        /* Use IPV6 Address to String */
-        Local_Ip6AddresstoString(AddressBuffer, (PCHAR)addr);
+        CopyMemory(&Address6, addr, sizeof(Address6));
+        RtlIpv6AddressToStringA(&Address6, Text);
     }
     else
     {
-        /* Invalid address type; fail */
+        CopyMemory(&Address4, addr, sizeof(Address4));
+        RtlIpv4AddressToStringA(&Address4, Text);
+    }
+
+    return FindHost(Caller, &AddressGuid, Text, WSANO_DATA);
+}
+
+INT
+WSAAPI
+gethostname(OUT char FAR *name, IN INT namelen)
+{
+    DWORD Error = ERROR_SUCCESS, Length;
+    PWSTHREAD Caller;
+    LOOKUP Lookup;
+
+    if (!EnterCall(&Caller))
+        return SOCKET_ERROR;
+
+    if (namelen < 1 || !name)
+    {
+        SetLastError(WSAEFAULT);
+        return SOCKET_ERROR;
+    }
+
+    /* A service of a cluster gets the name of the cluster */
+    Length = GetEnvironmentVariableA(CLUSTER_NAME, name, namelen);
+    if (Length)
+    {
+        if (Length >= (DWORD)namelen)
+            Error = WSAEFAULT;
+    }
+    else
+    {
+        if (FindFirst(&Lookup, &HostnameGuid, NULL, FALSE) && Lookup.Set->lpszServiceInstanceName)
+        {
+            if (strlen(Lookup.Set->lpszServiceInstanceName) < (SIZE_T)namelen)
+                strcpy(name, Lookup.Set->lpszServiceInstanceName);
+            else
+                Error = WSAEFAULT;
+        }
+        else
+        {
+            Length = namelen;
+            if (!GetComputerNameExA(ComputerNameNetBIOS, name, &Length))
+                Error = Length >= (DWORD)namelen ? WSAEFAULT : WSAENETDOWN;
+        }
+
+        EndLookup(&Lookup);
+    }
+
+    if (Error == ERROR_SUCCESS)
+        return ERROR_SUCCESS;
+
+    SetLastError(Error);
+    return SOCKET_ERROR;
+}
+
+INT
+WSAAPI
+GetHostNameW(OUT PWSTR name, IN INT namelen)
+{
+    DWORD Error = ERROR_SUCCESS, Length;
+    PWSTHREAD Caller;
+    LOOKUP Lookup;
+    PCWSTR Found;
+
+    if (!EnterCall(&Caller))
+        return SOCKET_ERROR;
+
+    if (namelen < 1 || !name)
+    {
+        SetLastError(WSAEFAULT);
+        return SOCKET_ERROR;
+    }
+
+    Length = GetEnvironmentVariableW(L"" CLUSTER_NAME, name, namelen);
+    if (Length)
+    {
+        if (Length >= (DWORD)namelen)
+            Error = WSAEFAULT;
+    }
+    else
+    {
+        if (FindFirst(&Lookup, &HostnameGuid, NULL, TRUE) && Lookup.Set->lpszServiceInstanceName)
+        {
+            Found = ((LPWSAQUERYSETW)Lookup.Set)->lpszServiceInstanceName;
+            if (wcslen(Found) < (SIZE_T)namelen)
+                wcscpy(name, Found);
+            else
+                Error = WSAEFAULT;
+        }
+        else
+        {
+            Length = namelen;
+            if (!GetComputerNameExW(ComputerNameNetBIOS, name, &Length))
+                Error = Length >= (DWORD)namelen ? WSAEFAULT : WSAENETDOWN;
+        }
+
+        EndLookup(&Lookup);
+    }
+
+    if (Error == ERROR_SUCCESS)
+        return ERROR_SUCCESS;
+
+    SetLastError(Error);
+    return SOCKET_ERROR;
+}
+
+/* The name service takes "name/protocol" and "port/protocol", with nothing behind the slash for any protocol */
+PSERVENT
+WSAAPI
+getservbyport(IN int port, IN const char FAR *proto)
+{
+    PWSTHREAD Caller;
+    PSERVENT Service;
+    PCHAR Name;
+
+    if (!EnterCall(&Caller))
+        return NULL;
+
+    if (!proto)
+        proto = "";
+
+    Name = HeapAlloc(WsSockHeap, 0, PORT_DIGITS + strlen(proto) + sizeof("/"));
+    if (!Name)
+    {
+        SetLastError(WSA_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+
+    sprintf(Name, "%u/%s", ntohs((USHORT)port), proto);
+    Service = FindService(Caller, Name);
+    HeapFree(WsSockHeap, 0, Name);
+    return Service;
+}
+
+PSERVENT
+WSAAPI
+getservbyname(IN const char FAR *name, IN const char FAR *proto)
+{
+    PWSTHREAD Caller;
+    PSERVENT Service;
+    PCHAR Name;
+
+    if (!EnterCall(&Caller))
+        return NULL;
+
+    if (!name)
+    {
         SetLastError(WSAEINVAL);
         return NULL;
     }
 
-    /* Get the Hostname in a Blob Structure */
-    Blob = getxyDataEnt(&Results,
-                        RNR_BUFFER_SIZE,
-                        AddressBuffer,
-                        &AddressGuid,
-                        0);
+    if (!proto)
+        proto = "";
 
-    /* Check if we got a blob */
-    if (Blob)
+    Name = HeapAlloc(WsSockHeap, 0, strlen(name) + strlen(proto) + sizeof("/"));
+    if (!Name)
     {
-        /* Copy the blob to our buffer and convert it */
-        Hostent = WsThreadBlobToHostent(Thread, Blob);
-
-        /* Unpack the hostent */
-        if (Hostent) UnpackHostEnt(Hostent);
-    }
-    else
-    {
-        /* We failed, so zero it out */
-        Hostent = NULL;
-
-        /* Normalize the error message */
-        if (GetLastError() == WSASERVICE_NOT_FOUND)
-        {
-            SetLastError(WSAHOST_NOT_FOUND);
-        }
-    }
-
-    /* Check if we received a newly allocated buffer; free it. */
-    if (Results != ResultsBuffer) HeapFree(WsSockHeap, 0, Results);
-
-    /* Return the hostent */
-    return Hostent;
-}
-
-/*
- * @implemented
- */
-INT
-WSAAPI
-gethostname(OUT char FAR * name,
-            IN INT namelen)
-{
-    PCHAR Name = NULL;
-    CHAR ResultsBuffer[RNR_BUFFER_SIZE];
-    PCHAR Results = ResultsBuffer;
-    DPRINT("gethostname: %p\n", name);
-
-    if (!name || namelen < 1)
-    {
-        SetLastError(WSAEFAULT);
-        return SOCKET_ERROR;
-    }
-    /* Get the Hostname in a String */
-    /* getxyDataEnt does not return blob for HostnameGuid */
-    getxyDataEnt(&Results, RNR_BUFFER_SIZE, NULL, &HostnameGuid, &Name);
-    if (Name)
-    {
-        if (strlen(Name) >= (SIZE_T)namelen)
-        {
-            if (Results != ResultsBuffer) HeapFree(WsSockHeap, 0, Results);
-            SetLastError(WSAEFAULT);
-            return SOCKET_ERROR;
-        }
-
-        /* Copy it */
-        strcpy(name, Name);
-    }
-
-    /* Check if we received a newly allocated buffer; free it. */
-    if (Results != ResultsBuffer) HeapFree(WsSockHeap, 0, Results);
-
-    /* Return success */
-    return ERROR_SUCCESS;
-}
-
-/*
- * @implemented
- */
-INT
-WSAAPI
-GetHostNameW(OUT PWSTR name,
-             IN INT namelen)
-{
-    CHAR HostName[256];
-    INT Length;
-
-    if (!name || namelen < 1)
-    {
-        SetLastError(WSAEFAULT);
-        return SOCKET_ERROR;
-    }
-
-    HostName[0] = ANSI_NULL;
-    if (gethostname(HostName, sizeof(HostName)) != ERROR_SUCCESS)
-        return SOCKET_ERROR;
-
-    HostName[sizeof(HostName) - 1] = ANSI_NULL;
-    Length = MultiByteToWideChar(CP_ACP, 0, HostName, -1, NULL, 0);
-    if (Length == 0 || Length > namelen)
-    {
-        SetLastError(WSAEFAULT);
-        return SOCKET_ERROR;
-    }
-
-    MultiByteToWideChar(CP_ACP, 0, HostName, -1, name, namelen);
-    return ERROR_SUCCESS;
-}
-
-/*
- * @implemented
- */
-PSERVENT
-WSAAPI
-getservbyport(IN int port,
-              IN const char FAR * proto)
-{
-    PSERVENT Servent;
-    LPBLOB Blob;
-    CHAR ResultsBuffer[RNR_BUFFER_SIZE];
-    PCHAR Results = ResultsBuffer;
-    PCHAR PortName;
-    PWSPROCESS Process;
-    PWSTHREAD Thread;
-    INT ErrorCode;
-    DPRINT("getservbyport: %s\n", proto);
-
-    /* Enter prolog */
-    if ((ErrorCode = WsApiProlog(&Process, &Thread)) != ERROR_SUCCESS)
-    {
-        /* Leave now */
-        SetLastError(ErrorCode);
-        return NULL;
-    }
-
-    /* No protocol specified */
-    if (!proto) proto = "";
-
-    /* Allocate memory for the port name */
-    PortName = HeapAlloc(WsSockHeap, 0, strlen(proto) + 1 + 1 + 5);
-    if (!PortName)
-    {
-        /* Fail */
         SetLastError(WSA_NOT_ENOUGH_MEMORY);
         return NULL;
     }
 
-    /* Put it into the right syntax */
-    sprintf(PortName, "%d/%s", (ntohs(port) & 0xffff), proto);
-
-    /* Get the Service in a Blob */
-    Blob = getxyDataEnt(&Results, RNR_BUFFER_SIZE, PortName, &IANAGuid, 0);
-
-    /* Free the string we sent */
-    HeapFree(WsSockHeap, 0, PortName);
-
-    /* Check if we got a blob */
-    if (Blob)
-    {
-        /* Copy the blob to our buffer and convert it */
-        Servent = WsThreadBlobToServent(Thread, Blob);
-
-        /* Unpack the hostent */
-        if (Servent) UnpackServEnt(Servent);
-    }
-    else
-    {
-        /* We failed, so zero it out */
-        Servent = 0;
-    }
-
-    /* Check if we received a newly allocated buffer; free it. */
-    if (Results != ResultsBuffer) HeapFree(WsSockHeap, 0, Results);
-
-    /* Return the hostent */
-    return Servent;
+    sprintf(Name, "%s/%s", name, proto);
+    Service = FindService(Caller, Name);
+    HeapFree(WsSockHeap, 0, Name);
+    return Service;
 }
 
-/*
- * @implemented
- */
-PSERVENT
-WSAAPI
-getservbyname(IN const char FAR * name,
-              IN const char FAR * proto)
+static BOOL
+EnterAsyncCall(VOID)
 {
-    PSERVENT Servent;
-    LPBLOB Blob;
-    CHAR ResultsBuffer[RNR_BUFFER_SIZE];
-    PCHAR Results = ResultsBuffer;
-    PCHAR PortName;
-    PWSPROCESS Process;
-    PWSTHREAD Thread;
-    INT ErrorCode;
-    DPRINT("getservbyname: %s\n", name);
+    PWSTHREAD Caller;
 
-    /* Enter prolog */
-    if ((ErrorCode = WsApiProlog(&Process, &Thread)) != ERROR_SUCCESS)
-    {
-        /* Leave now */
-        SetLastError(ErrorCode);
-        return NULL;
-    }
+    if (!EnterCall(&Caller))
+        return FALSE;
 
-    /* No protocol specified */
-    if (!proto) proto = "";
+    if (WsAsyncCheckAndInitThread())
+        return TRUE;
 
-    /* Allocate buffer for it */
-    PortName = HeapAlloc(WsSockHeap, 0, strlen(proto) + 1 + strlen(name) + 1);
-    if (!PortName)
-    {
-        /* Fail */
-        SetLastError(WSA_NOT_ENOUGH_MEMORY);
-        return NULL;
-    }
-
-    /* Put it into the right syntax */
-    sprintf(PortName, "%s/%s", name, proto);
-
-    /* Get the Service in a Blob */
-    Blob = getxyDataEnt(&Results, RNR_BUFFER_SIZE, PortName, &IANAGuid, 0);
-
-    /* Free the string we sent */
-    HeapFree(WsSockHeap, 0, PortName);
-
-    /* Check if we got a blob */
-    if (Blob)
-    {
-        /* Copy the blob to our buffer and convert it */
-        Servent = WsThreadBlobToServent(Thread, Blob);
-
-        /* Unpack the hostent */
-        if (Servent) UnpackServEnt(Servent);
-    }
-    else
-    {
-        /* We failed, so zero it out */
-        Servent = 0;
-    }
-
-    /* Check if we received a newly allocated buffer; free it. */
-    if (Results != ResultsBuffer) HeapFree(WsSockHeap, 0, Results);
-
-    /* Return the hostent */
-    return Servent;
+    SetLastError(WSAENOBUFS);
+    return FALSE;
 }
 
-/*
- * @implemented
- */
+/* The caller may reuse the name or address after the call, so the request takes a copy, which follows the block */
+static PWSASYNCBLOCK
+CreateRequest(WSASYNCOPS Operation, LPCVOID What, SIZE_T Length)
+{
+    PWSASYNCBLOCK Block = WsAsyncAllocateBlock(Length);
+
+    if (!Block)
+    {
+        SetLastError(WSAENOBUFS);
+        return NULL;
+    }
+
+    Block->Operation = Operation;
+    if (Length)
+        CopyMemory(Block + 1, What, Length);
+
+    return Block;
+}
+
+/* The block belongs to the thread as soon as it is queued */
+static HANDLE
+QueueRequest(PWSASYNCBLOCK Block)
+{
+    HANDLE Task = Block->TaskHandle;
+
+    WsAsyncQueueRequest(Block);
+    return Task;
+}
+
+static HANDLE
+QueueHostRequest(PWSASYNCBLOCK Block, HWND Window, UINT Message, INT Length, INT Type, PVOID Buffer, INT BufferLength)
+{
+    if (!Block)
+        return NULL;
+
+    Block->GetHost.hWnd = Window;
+    Block->GetHost.wMsg = Message;
+    Block->GetHost.ByWhat = (PCHAR)(Block + 1);
+    Block->GetHost.Length = Length;
+    Block->GetHost.Type = Type;
+    Block->GetHost.Buffer = Buffer;
+    Block->GetHost.BufferLength = BufferLength;
+    return QueueRequest(Block);
+}
+
+static HANDLE
+QueueProtocolRequest(PWSASYNCBLOCK Block, HWND Window, UINT Message, PVOID What, PVOID Buffer, INT BufferLength)
+{
+    if (!Block)
+        return NULL;
+
+    Block->GetProto.hWnd = Window;
+    Block->GetProto.wMsg = Message;
+    Block->GetProto.ByWhat = What;
+    Block->GetProto.Buffer = Buffer;
+    Block->GetProto.BufferLength = BufferLength;
+    return QueueRequest(Block);
+}
+
+/* The protocol is not copied: the caller keeps it until the answer comes */
+static HANDLE
+QueueServiceRequest(PWSASYNCBLOCK Block, HWND Window, UINT Message, PVOID What, LPCSTR Protocol, PVOID Buffer, INT BufferLength)
+{
+    if (!Block)
+        return NULL;
+
+    Block->GetServ.hWnd = Window;
+    Block->GetServ.wMsg = Message;
+    Block->GetServ.ByWhat = What;
+    Block->GetServ.Protocol = (PCHAR)Protocol;
+    Block->GetServ.Buffer = Buffer;
+    Block->GetServ.BufferLength = BufferLength;
+    return QueueRequest(Block);
+}
+
 HANDLE
 WSAAPI
-WSAAsyncGetHostByAddr(IN HWND hWnd,
-                      IN UINT wMsg,
-                      IN CONST CHAR FAR *Address,
-                      IN INT Length,
-                      IN INT Type,
-                      OUT CHAR FAR *Buffer,
+WSAAsyncGetHostByAddr(IN HWND hWnd, IN UINT wMsg, IN CONST CHAR FAR *Address, IN INT Length, IN INT Type, OUT CHAR FAR *Buffer,
                       IN INT BufferLength)
 {
-    HANDLE TaskHandle;
-    PWSPROCESS Process;
-    PWSTHREAD Thread;
-    PVOID AddressCopy;
-    PWSASYNCBLOCK AsyncBlock;
-    INT ErrorCode;
-    DPRINT("WSAAsyncGetHostByAddr: %lx, %lx, %s\n", hWnd, wMsg, Address);
-
-    /* Enter prolog */
-    if ((ErrorCode = WsApiProlog(&Process, &Thread)) != ERROR_SUCCESS)
-    {
-        /* Leave now */
-        SetLastError(ErrorCode);
+    if (!EnterAsyncCall())
         return NULL;
-    }
 
-    /* Initialize the Async Thread */
-    if (!WsAsyncCheckAndInitThread())
-    {
-        /* Fail */
-        SetLastError(WSAENOBUFS);
-        return NULL;
-    }
-
-    /* Allocate an async block */
-    if (!(AsyncBlock = WsAsyncAllocateBlock(Length)))
-    {
-        /* Fail */
-        SetLastError(WSAENOBUFS);
-        return NULL;
-    }
-
-    /* Make a copy of the address */
-    AddressCopy = AsyncBlock + 1;
-    RtlMoveMemory(AddressCopy, Address, Length);
-
-    /* Initialize the Async Block */
-    AsyncBlock->Operation = WsAsyncGetHostByAddr;
-    AsyncBlock->GetHost.hWnd = hWnd;
-    AsyncBlock->GetHost.wMsg = wMsg;
-    AsyncBlock->GetHost.ByWhat = AddressCopy;
-    AsyncBlock->GetHost.Length = Length;
-    AsyncBlock->GetHost.Type = Type;
-    AsyncBlock->GetHost.Buffer = Buffer;
-    AsyncBlock->GetHost.BufferLength = BufferLength;
-
-    /* Save the task handle and queue the request */
-    TaskHandle = AsyncBlock->TaskHandle;
-    WsAsyncQueueRequest(AsyncBlock);
-
-    /* Return the task handle */
-    return TaskHandle;
+    return QueueHostRequest(CreateRequest(WsAsyncGetHostByAddr, Address, Length), hWnd, wMsg, Length, Type, Buffer, BufferLength);
 }
 
-/*
- * @implemented
- */
 HANDLE
 WSAAPI
-WSAAsyncGetHostByName(IN HWND hWnd,
-                      IN UINT wMsg,
-                      IN CONST CHAR FAR *Name,
-                      OUT CHAR FAR *Buffer,
+WSAAsyncGetHostByName(IN HWND hWnd, IN UINT wMsg, IN CONST CHAR FAR *Name, OUT CHAR FAR *Buffer, IN INT BufferLength)
+{
+    if (!EnterAsyncCall())
+        return NULL;
+
+    return QueueHostRequest(CreateRequest(WsAsyncGetHostByName, Name, strlen(Name) + 1), hWnd, wMsg, 0, 0, Buffer, BufferLength);
+}
+
+HANDLE
+WSAAPI
+WSAAsyncGetProtoByName(IN HWND hWnd, IN UINT wMsg, IN CONST CHAR FAR *Name, OUT CHAR FAR *Buffer, IN INT BufferLength)
+{
+    PWSASYNCBLOCK Block;
+
+    if (!EnterAsyncCall())
+        return NULL;
+
+    Block = CreateRequest(WsAsyncGetProtoByName, Name, strlen(Name) + 1);
+    return QueueProtocolRequest(Block, hWnd, wMsg, Block ? Block + 1 : NULL, Buffer, BufferLength);
+}
+
+HANDLE
+WSAAPI
+WSAAsyncGetProtoByNumber(IN HWND hWnd, IN UINT wMsg, IN INT Number, OUT CHAR FAR *Buffer, IN INT BufferLength)
+{
+    if (!EnterAsyncCall())
+        return NULL;
+
+    return QueueProtocolRequest(CreateRequest(WsAsyncGetProtoByNumber, NULL, 0), hWnd, wMsg, UlongToPtr(Number), Buffer, BufferLength);
+}
+
+HANDLE
+WSAAPI
+WSAAsyncGetServByName(IN HWND hWnd, IN UINT wMsg, IN CONST CHAR FAR *Name, IN CONST CHAR FAR *Protocol, OUT CHAR FAR *Buffer,
                       IN INT BufferLength)
 {
-    HANDLE TaskHandle;
-    PWSPROCESS Process;
-    PWSTHREAD Thread;
-    PWSASYNCBLOCK AsyncBlock;
-    INT ErrorCode;
-    PVOID NameCopy;
-    DPRINT("WSAAsyncGetProtoByNumber: %lx, %lx, %s\n", hWnd, wMsg, Name);
+    PWSASYNCBLOCK Block;
 
-    /* Enter prolog */
-    if ((ErrorCode = WsApiProlog(&Process, &Thread)) != ERROR_SUCCESS)
-    {
-        /* Leave now */
-        SetLastError(ErrorCode);
+    if (!EnterAsyncCall())
         return NULL;
-    }
 
-    /* Initialize the Async Thread */
-    if (!WsAsyncCheckAndInitThread())
-    {
-        /* Fail */
-        SetLastError(WSAENOBUFS);
-        return NULL;
-    }
-
-    /* Allocate an async block */
-    if (!(AsyncBlock = WsAsyncAllocateBlock(strlen(Name) + sizeof(CHAR))))
-    {
-        /* Fail */
-        SetLastError(WSAENOBUFS);
-        return NULL;
-    }
-
-    /* Make a copy of the address */
-    NameCopy = AsyncBlock + 1;
-    strcpy(NameCopy, Name);
-
-    /* Initialize the Async Block */
-    AsyncBlock->Operation = WsAsyncGetHostByName;
-    AsyncBlock->GetHost.hWnd = hWnd;
-    AsyncBlock->GetHost.wMsg = wMsg;
-    AsyncBlock->GetHost.ByWhat = NameCopy;
-    AsyncBlock->GetHost.Buffer = Buffer;
-    AsyncBlock->GetHost.BufferLength = BufferLength;
-
-    /* Save the task handle and queue the request */
-    TaskHandle = AsyncBlock->TaskHandle;
-    WsAsyncQueueRequest(AsyncBlock);
-
-    /* Return the task handle */
-    return TaskHandle;
+    Block = CreateRequest(WsAsyncGetServByName, Name, strlen(Name) + 1);
+    return QueueServiceRequest(Block, hWnd, wMsg, Block ? Block + 1 : NULL, Protocol, Buffer, BufferLength);
 }
 
-/*
- * @implemented
- */
 HANDLE
 WSAAPI
-WSAAsyncGetProtoByName(IN HWND hWnd,
-                       IN UINT wMsg,
-                       IN CONST CHAR FAR *Name,
-                       OUT CHAR FAR *Buffer,
-                       IN INT BufferLength)
+WSAAsyncGetServByPort(IN HWND hWnd, IN UINT wMsg, IN INT Port, IN CONST CHAR FAR *Protocol, OUT CHAR FAR *Buffer, IN INT BufferLength)
 {
-    HANDLE TaskHandle;
-    PWSPROCESS Process;
-    PWSTHREAD Thread;
-    PWSASYNCBLOCK AsyncBlock;
-    INT ErrorCode;
-    PVOID NameCopy;
-    DPRINT("WSAAsyncGetProtoByName: %lx, %lx, %s\n", hWnd, wMsg, Name);
-
-    /* Enter prolog */
-    if ((ErrorCode = WsApiProlog(&Process, &Thread)) != ERROR_SUCCESS)
-    {
-        /* Leave now */
-        SetLastError(ErrorCode);
+    if (!EnterAsyncCall())
         return NULL;
-    }
 
-    /* Initialize the Async Thread */
-    if (!WsAsyncCheckAndInitThread())
-    {
-        /* Fail */
-        SetLastError(WSAENOBUFS);
-        return NULL;
-    }
-
-    /* Allocate an async block */
-    if (!(AsyncBlock = WsAsyncAllocateBlock(strlen(Name) + sizeof(CHAR))))
-    {
-        /* Fail */
-        SetLastError(WSAENOBUFS);
-        return NULL;
-    }
-
-    /* Make a copy of the address */
-    NameCopy = AsyncBlock + 1;
-    strcpy(NameCopy, Name);
-
-    /* Initialize the Async Block */
-    AsyncBlock->Operation = WsAsyncGetProtoByName;
-    AsyncBlock->GetProto.hWnd = hWnd;
-    AsyncBlock->GetProto.wMsg = wMsg;
-    AsyncBlock->GetProto.ByWhat = NameCopy;
-    AsyncBlock->GetProto.Buffer = Buffer;
-    AsyncBlock->GetProto.BufferLength = BufferLength;
-
-    /* Save the task handle and queue the request */
-    TaskHandle = AsyncBlock->TaskHandle;
-    WsAsyncQueueRequest(AsyncBlock);
-
-    /* Return the task handle */
-    return TaskHandle;
+    return QueueServiceRequest(CreateRequest(WsAsyncGetServByPort, NULL, 0), hWnd, wMsg, UlongToPtr(Port), Protocol, Buffer,
+                               BufferLength);
 }
 
-/*
- * @implemented
- */
-HANDLE
-WSAAPI
-WSAAsyncGetProtoByNumber(IN HWND hWnd,
-                         IN UINT wMsg,
-                         IN INT Number,
-                         OUT CHAR FAR* Buffer,
-                         IN INT BufferLength)
-{
-    HANDLE TaskHandle;
-    PWSPROCESS Process;
-    PWSTHREAD Thread;
-    PWSASYNCBLOCK AsyncBlock;
-    INT ErrorCode;
-    DPRINT("WSAAsyncGetProtoByNumber: %lx, %lx, %lx\n", hWnd, wMsg, Number);
-
-    /* Enter prolog */
-    if ((ErrorCode = WsApiProlog(&Process, &Thread)) != ERROR_SUCCESS)
-    {
-        /* Leave now */
-        SetLastError(ErrorCode);
-        return NULL;
-    }
-
-    /* Initialize the Async Thread */
-    if (!WsAsyncCheckAndInitThread())
-    {
-        /* Fail */
-        SetLastError(WSAENOBUFS);
-        return NULL;
-    }
-
-    /* Allocate an async block */
-    if (!(AsyncBlock = WsAsyncAllocateBlock(0)))
-    {
-        /* Fail */
-        SetLastError(WSAENOBUFS);
-        return NULL;
-    }
-
-    /* Initialize the Async Block */
-    AsyncBlock->Operation = WsAsyncGetProtoByNumber;
-    AsyncBlock->GetProto.hWnd = hWnd;
-    AsyncBlock->GetProto.wMsg = wMsg;
-    AsyncBlock->GetProto.ByWhat = UlongToPtr(Number);
-    AsyncBlock->GetProto.Buffer = Buffer;
-    AsyncBlock->GetProto.BufferLength = BufferLength;
-
-    /* Save the task handle and queue the request */
-    TaskHandle = AsyncBlock->TaskHandle;
-    WsAsyncQueueRequest(AsyncBlock);
-
-    /* Return the task handle */
-    return TaskHandle;
-}
-
-/*
- * @implemented
- */
-HANDLE
-WSAAPI
-WSAAsyncGetServByName(IN HWND hWnd,
-                      IN UINT wMsg,
-                      IN CONST CHAR FAR *Name,
-                      IN CONST CHAR FAR *Protocol,
-                      OUT CHAR FAR *Buffer,
-                      IN INT BufferLength)
-{
-    HANDLE TaskHandle;
-    PWSPROCESS Process;
-    PWSTHREAD Thread;
-    PWSASYNCBLOCK AsyncBlock;
-    INT ErrorCode;
-    PVOID NameCopy;
-    DPRINT("WSAAsyncGetProtoByNumber: %lx, %lx, %s\n", hWnd, wMsg, Name);
-
-    /* Enter prolog */
-    if ((ErrorCode = WsApiProlog(&Process, &Thread)) != ERROR_SUCCESS)
-    {
-        /* Leave now */
-        SetLastError(ErrorCode);
-        return NULL;
-    }
-
-    /* Initialize the Async Thread */
-    if (!WsAsyncCheckAndInitThread())
-    {
-        /* Fail */
-        SetLastError(WSAENOBUFS);
-        return NULL;
-    }
-
-    /* Allocate an async block */
-    if (!(AsyncBlock = WsAsyncAllocateBlock(strlen(Name) + sizeof(CHAR))))
-    {
-        /* Fail */
-        SetLastError(WSAENOBUFS);
-        return NULL;
-    }
-
-    /* Make a copy of the address */
-    NameCopy = AsyncBlock + 1;
-    strcpy(NameCopy, Name);
-
-    /* Initialize the Async Block */
-    AsyncBlock->Operation = WsAsyncGetProtoByName;
-    AsyncBlock->GetServ.hWnd = hWnd;
-    AsyncBlock->GetServ.wMsg = wMsg;
-    AsyncBlock->GetServ.ByWhat = NameCopy;
-    AsyncBlock->GetServ.Protocol = (PCHAR)Protocol;
-    AsyncBlock->GetServ.Buffer = Buffer;
-    AsyncBlock->GetServ.BufferLength = BufferLength;
-
-    /* Save the task handle and queue the request */
-    TaskHandle = AsyncBlock->TaskHandle;
-    WsAsyncQueueRequest(AsyncBlock);
-
-    /* Return the task handle */
-    return TaskHandle;
-}
-
-/*
- * @implemented
- */
-HANDLE
-WSAAPI
-WSAAsyncGetServByPort(IN HWND hWnd,
-                      IN UINT wMsg,
-                      IN INT Port,
-                      IN CONST CHAR FAR *Protocol,
-                      OUT CHAR FAR *Buffer,
-                      IN INT BufferLength)
-{
-    HANDLE TaskHandle;
-    PWSPROCESS Process;
-    PWSTHREAD Thread;
-    PWSASYNCBLOCK AsyncBlock;
-    INT ErrorCode;
-    DPRINT("WSAAsyncGetProtoByNumber: %lx, %lx, %lx\n", hWnd, wMsg, Port);
-
-    /* Enter prolog */
-    if ((ErrorCode = WsApiProlog(&Process, &Thread)) != ERROR_SUCCESS)
-    {
-        /* Leave now */
-        SetLastError(ErrorCode);
-        return NULL;
-    }
-
-    /* Initialize the Async Thread */
-    if (!WsAsyncCheckAndInitThread())
-    {
-        /* Fail */
-        SetLastError(WSAENOBUFS);
-        return NULL;
-    }
-
-    /* Allocate an async block */
-    if (!(AsyncBlock = WsAsyncAllocateBlock(0)))
-    {
-        /* Fail */
-        SetLastError(WSAENOBUFS);
-        return NULL;
-    }
-
-    /* Initialize the Async Block */
-    AsyncBlock->Operation = WsAsyncGetServByPort;
-    AsyncBlock->GetServ.hWnd = hWnd;
-    AsyncBlock->GetServ.wMsg = wMsg;
-    AsyncBlock->GetServ.ByWhat = UlongToPtr(Port);
-    AsyncBlock->GetServ.Protocol = (PCHAR)Protocol;
-    AsyncBlock->GetServ.Buffer = Buffer;
-    AsyncBlock->GetServ.BufferLength = BufferLength;
-
-    /* Save the task handle and queue the request */
-    TaskHandle = AsyncBlock->TaskHandle;
-    WsAsyncQueueRequest(AsyncBlock);
-
-    /* Return the task handle */
-    return TaskHandle;
-}
-
-/*
- * @implemented
- */
 INT
 WSAAPI
 WSACancelAsyncRequest(IN HANDLE hAsyncTaskHandle)
 {
-    PWSPROCESS Process;
-    PWSTHREAD Thread;
-    INT ErrorCode;
-    DPRINT("WSACancelAsyncRequest: %lx\n", hAsyncTaskHandle);
+    PWSTHREAD Caller;
+    INT Error;
 
-    /* Enter prolog */
-    if ((ErrorCode = WsApiProlog(&Process, &Thread)) == ERROR_SUCCESS)
-    {
-        /* Call the Async code */
-        ErrorCode = WsAsyncCancelRequest(hAsyncTaskHandle);
+    if (!EnterCall(&Caller))
+        return SOCKET_ERROR;
 
-        /* Return */
-        if (ErrorCode == ERROR_SUCCESS) return ERROR_SUCCESS;
-    }
+    Error = WsAsyncCancelRequest(hAsyncTaskHandle);
+    if (Error == ERROR_SUCCESS)
+        return ERROR_SUCCESS;
 
-    /* Fail */
-    SetLastError(ErrorCode);
+    SetLastError(Error);
     return SOCKET_ERROR;
 }

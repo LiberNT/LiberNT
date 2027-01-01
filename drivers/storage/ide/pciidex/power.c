@@ -1,77 +1,41 @@
 /*
- * PROJECT:     PCI IDE bus driver extension
- * LICENSE:     See COPYING in the top level directory
- * PURPOSE:     Power support functions
+ * PROJECT:     LiberNT ATA Bus Driver
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Power requests
  * COPYRIGHT:   Copyright 2023 Dmitry Borisov <di.sean@protonmail.com>
+ *              Copyright 2026 LiberNT
  */
 
-#include "pciidex.h"
+#include "channels.h"
 
-static
-NTSTATUS
-PciIdeXPdoDispatchPower(
-    _In_ PPDO_DEVICE_EXTENSION PdoExtension,
-    _In_ PIRP Irp)
-{
-    NTSTATUS Status;
-    PIO_STACK_LOCATION IoStack;
-
-    UNREFERENCED_PARAMETER(PdoExtension);
-
-    IoStack = IoGetCurrentIrpStackLocation(Irp);
-    switch (IoStack->MinorFunction)
-    {
-        case IRP_MN_SET_POWER:
-        case IRP_MN_QUERY_POWER:
-            Status = STATUS_SUCCESS;
-            Irp->IoStatus.Status = Status;
-            break;
-
-        default:
-            Status = Irp->IoStatus.Status;
-            break;
-    }
-
-    PoStartNextPowerIrp(Irp);
-    IoCompleteRequest(Irp, IO_NO_INCREMENT);
-    return Status;
-}
-
-static
-NTSTATUS
-PciIdeXFdoDispatchPower(
-    _In_ PFDO_DEVICE_EXTENSION FdoExtension,
-    _In_ PIRP Irp)
-{
-    PoStartNextPowerIrp(Irp);
-    IoSkipCurrentIrpStackLocation(Irp);
-    return PoCallDriver(FdoExtension->Common.LowerDeviceObject, Irp);
-}
-
+/* The driver has nothing to do for them: the PCI bus switches the controller, and a channel has no power of its own */
 NTSTATUS
 NTAPI
 PciIdeXDispatchPower(
     _In_ PDEVICE_OBJECT DeviceObject,
     _Inout_ PIRP Irp)
 {
-    PCOMMON_DEVICE_EXTENSION CommonExt = DeviceObject->DeviceExtension;
-    NTSTATUS Status;
+    PCOMMON_DEVICE_EXTENSION Device = DeviceObject->DeviceExtension;
+    UCHAR Request = IoGetCurrentIrpStackLocation(Irp)->MinorFunction;
+    NTSTATUS Status = IoAcquireRemoveLock(&Device->Users, Irp);
 
-    Status = IoAcquireRemoveLock(&CommonExt->RemoveLock, Irp);
+    PoStartNextPowerIrp(Irp);
+
     if (!NT_SUCCESS(Status))
-    {
-        Irp->IoStatus.Status = Status;
-        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return PciIdeXCompleteIrp(Irp, Status);
 
-        return Status;
+    if (IS_FDO(Device))
+    {
+        IoSkipCurrentIrpStackLocation(Irp);
+        Status = PoCallDriver(Device->LowerDeviceObject, Irp);
+    }
+    else
+    {
+        BOOLEAN IsKnown = Request == IRP_MN_QUERY_POWER || Request == IRP_MN_SET_POWER;
+
+        Status = PciIdeXCompleteIrp(Irp, IsKnown ? STATUS_SUCCESS : Irp->IoStatus.Status);
     }
 
-    if (IS_FDO(CommonExt))
-        Status = PciIdeXFdoDispatchPower((PVOID)CommonExt, Irp);
-    else
-        Status = PciIdeXPdoDispatchPower((PVOID)CommonExt, Irp);
-
-    IoReleaseRemoveLock(&CommonExt->RemoveLock, Irp);
-
+    IoReleaseRemoveLock(&Device->Users, Irp);
     return Status;
 }

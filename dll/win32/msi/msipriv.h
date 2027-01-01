@@ -938,6 +938,7 @@ extern UINT MSI_SetInstallLevel( MSIPACKAGE *package, int iInstallLevel );
 #define WINE_OPENPACKAGEFLAGS_RECACHE 0x80000000
 #ifdef __LIBERNT__
 #define REACTOS_OPENPACKAGEFLAGS_INSTALL 0x40000000
+#define MSI_OPENPACKAGEFLAGS_WRITABLE 0x20000000
 #endif
 extern MSIPACKAGE *MSI_CreatePackage( MSIDATABASE * );
 extern UINT MSI_OpenPackageW( LPCWSTR szPackage, DWORD dwOptions, MSIPACKAGE **pPackage );

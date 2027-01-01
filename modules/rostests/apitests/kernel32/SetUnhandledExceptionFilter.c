@@ -118,6 +118,17 @@ BOOL IsQemuTcg(VOID)
     return !memcmp(&Regs[1], "TCGTCGTCGTCG", 12);
 }
 
+static
+BOOL IsEmulatedOnArm64(VOID)
+{
+    BOOL (WINAPI *QueryMachines)(HANDLE, PUSHORT, PUSHORT);
+    USHORT ProcessMachine, NativeMachine;
+
+    QueryMachines = (PVOID)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "IsWow64Process2");
+    return QueryMachines && QueryMachines(GetCurrentProcess(), &ProcessMachine, &NativeMachine) &&
+           NativeMachine == IMAGE_FILE_MACHINE_ARM64;
+}
+
 #if defined(__clang__) || defined(__GNUC__)
 __attribute__((__target__("sse")))
 #endif
@@ -160,6 +171,13 @@ VOID TestSSEExceptions(VOID)
     if (IsQemuTcg())
     {
         skip("QEMU TCG does not raise SIMD floating-point exceptions\n");
+        SetUnhandledExceptionFilter(NULL);
+        return;
+    }
+
+    if (IsEmulatedOnArm64())
+    {
+        skip("The x86 emulation on ARM64 does not raise SIMD floating-point exceptions\n");
         SetUnhandledExceptionFilter(NULL);
         return;
     }

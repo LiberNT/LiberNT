@@ -6,6 +6,8 @@ add_definitions(
     -D_NTDLLBUILD_
     -DNTDDI_VERSION=${LIBERNT_TARGET_NTDDI})
 
+include_directories(${ARCH})
+
 if(WOW64_I386_RUNTIME)
     set_property(SOURCE processorinfo.c APPEND PROPERTY COMPILE_DEFINITIONS WOW64_I386_RUNTIME)
 endif()
@@ -108,7 +110,6 @@ list(APPEND SOURCE
     sid.c
     sidhash.c
     boundary.c
-    slist.c
     shortname.c
     splay.c
     sxsmanifest.c
@@ -139,7 +140,8 @@ if(ARCH STREQUAL "i386")
     list(APPEND SOURCE
         callers.c
         i386/context.c
-        i386/except.c)
+        i386/except.c
+        slist.c)
 elseif(ARCH STREQUAL "amd64")
     list(APPEND ASM_SOURCE
         amd64/context_asm.S
@@ -152,6 +154,7 @@ elseif(ARCH STREQUAL "amd64")
         amd64/context.c
         amd64/except.c
         amd64/framewalk.c
+        amd64/slist.c
         amd64/unwind.c
         unwind2.c)
 
@@ -167,10 +170,12 @@ elseif(ARCH STREQUAL "arm")
         arm/except_asm.S)
     list(APPEND SOURCE
         arm/context.c
+        callers.c
         arm/except.c
-        arm/unwind.c)
+        arm/unwind.c
+        slist.c
+        slistops.c)
 elseif(ARCH STREQUAL "arm64")
-    list(REMOVE_ITEM SOURCE slist.c)
     list(APPEND ASM_SOURCE
         arm64/context_asm.S
         arm64/debug_asm.S
@@ -182,13 +187,13 @@ elseif(ARCH STREQUAL "arm64")
     list(APPEND SOURCE
         bitset64.c
         arm64/context.c
+        callers.c
         arm64/except.c
         arm64/slist.c
         arm64/unwind.c
         functiontables.c
         unwind2.c)
 elseif(ARCH STREQUAL "riscv64")
-    list(REMOVE_ITEM SOURCE slist.c)
     list(APPEND ASM_SOURCE
         riscv64/context_asm.S
         riscv64/restore_asm.S
@@ -206,7 +211,9 @@ elseif(ARCH STREQUAL "ppc")
         ppc/context_asm.S)
     list(APPEND SOURCE
         ppc/except.c
-        ppc/unwind.c)
+        ppc/unwind.c
+        slist.c
+        slistops.c)
 endif()
 
 if(ARCH STREQUAL "arm64")

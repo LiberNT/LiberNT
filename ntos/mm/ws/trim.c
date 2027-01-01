@@ -769,16 +769,23 @@ MiWriteModifiedFilePages(
 
     for (Attempts = 0; Attempts < Listed && Attempts < MaximumPages; Attempts++)
     {
-        ULONG Frame = MiPfnTakeModified(&System->Pfn, TRUE);
+        ULONG Frame;
         NTSTATUS Status;
 
+        /* Others wait for the end of the write with the locks of the file held */
+        MI_BLOCK_SUSPEND();
+        Frame = MiPfnTakeModified(&System->Pfn, TRUE);
         if (Frame == MI_FRAME_INVALID)
+        {
+            MI_ALLOW_SUSPEND();
             break;
+        }
 
         MI_ASSERT(MiPfnTracked(&System->Pfn, Frame));
         MI_ASSERT(MI_PFN_FLAGS(&System->Pfn.Pfn[Frame]) & MI_PFN_FLAG_IN_FLIGHT);
         MI_ASSERT(MI_PFN_FLAGS(&System->Pfn.Pfn[Frame]) & MI_PFN_FLAG_PROTOTYPE);
         Status = MiWritePrototypePage(System, Frame);
+        MI_ALLOW_SUSPEND();
 
         /* The page of a busy file went back to the modified list. */
         if (Status == STATUS_CANT_WAIT)
@@ -890,5 +897,8 @@ MiWriteModifiedPages(
 {
     ULONG Written = MiWriteModifiedFilePages(System, MaximumPages);
 
-    return Written + MiWriteModifiedPageFilePages(System, MaximumPages - Written);
+    MI_BLOCK_SUSPEND();
+    Written += MiWriteModifiedPageFilePages(System, MaximumPages - Written);
+    MI_ALLOW_SUSPEND();
+    return Written;
 }

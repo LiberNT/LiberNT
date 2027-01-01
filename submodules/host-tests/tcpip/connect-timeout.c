@@ -8,7 +8,7 @@
 #include "drivers/network/tcpip/ip/stream/error.c"
 #include <hostrt.h>
 
-static unsigned RecvEvents, Flushes;
+static unsigned RecvEvents, Flushes, Discards;
 static NTSTATUS Results[3];
 
 VOID StreamFlush(PLIST_ENTRY Queue, NTSTATUS Status)
@@ -17,6 +17,12 @@ VOID StreamFlush(PLIST_ENTRY Queue, NTSTATUS Status)
     Results[Flushes++] = Status;
     while (!IsListEmpty(Queue))
         RemoveHeadList(Queue);
+}
+
+VOID StreamClearInput(PCONNECTION_ENDPOINT Connection)
+{
+    HOST_CHECK(ExIsResourceAcquiredExclusiveLite(&Connection->Resource) && !RecvEvents);
+    Discards++;
 }
 
 VOID TCPRecvEventHandler(PVOID Context)
@@ -43,13 +49,15 @@ static void Run(int Connecting, err_t Error, NTSTATUS Expected, NTSTATUS Expecte
     InitializeListHead(&Connection.ShutdownRequest);
     if (Connecting)
         InsertTailList(&Connection.ConnectRequest, &Pending);
-    RecvEvents = Flushes = 0;
+    RecvEvents = Flushes = Discards = 0;
     TCPFinEventHandler(&Connection, Error);
     HOST_CHECK(Connection.SocketContext == NULL);
     HOST_CHECK(Connection.ReceiveShutdown);
     HOST_CHECK(Connection.SendShutdown);
     HOST_CHECK(Connection.ReceiveShutdownStatus == ExpectedReceive);
     HOST_CHECK(RecvEvents == 1);
+    /* Nobody gets data any more that came in front of a reset */
+    HOST_CHECK(Discards == (Error == ERR_RST));
     HOST_CHECK(Flushes == 3);
     HOST_CHECK(IsListEmpty(&Connection.ConnectRequest));
     if (Connecting)
