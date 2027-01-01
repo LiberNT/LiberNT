@@ -6,6 +6,7 @@
  */
 
 #include <rtl.h>
+
 #define NDEBUG
 #include <debug.h>
 
@@ -99,12 +100,14 @@ RtlCreateSecurityDescriptor(
     _Out_ PSECURITY_DESCRIPTOR SecurityDescriptor,
     _In_ ULONG Revision)
 {
-    if (Revision != SECURITY_DESCRIPTOR_REVISION)
-        return STATUS_UNKNOWN_REVISION;
+    static const SECURITY_DESCRIPTOR Empty = { .Revision = SECURITY_DESCRIPTOR_REVISION };
 
-    RtlZeroMemory(SecurityDescriptor, sizeof(SECURITY_DESCRIPTOR));
-    ((PISECURITY_DESCRIPTOR)SecurityDescriptor)->Revision = SECURITY_DESCRIPTOR_REVISION;
-    return STATUS_SUCCESS;
+    if (Revision == SECURITY_DESCRIPTOR_REVISION)
+    {
+        RtlCopyMemory(SecurityDescriptor, &Empty, sizeof(Empty));
+        return STATUS_SUCCESS;
+    }
+    return STATUS_UNKNOWN_REVISION;
 }
 
 NTSTATUS
@@ -113,13 +116,14 @@ RtlCreateSecurityDescriptorRelative(
     _Out_ PISECURITY_DESCRIPTOR_RELATIVE SecurityDescriptor,
     _In_ ULONG Revision)
 {
-    if (Revision != SECURITY_DESCRIPTOR_REVISION)
-        return STATUS_UNKNOWN_REVISION;
+    static const SECURITY_DESCRIPTOR_RELATIVE Empty = { .Revision = SECURITY_DESCRIPTOR_REVISION, .Control = SE_SELF_RELATIVE };
 
-    RtlZeroMemory(SecurityDescriptor, sizeof(*SecurityDescriptor));
-    SecurityDescriptor->Revision = SECURITY_DESCRIPTOR_REVISION;
-    SecurityDescriptor->Control = SE_SELF_RELATIVE;
-    return STATUS_SUCCESS;
+    if (Revision == SECURITY_DESCRIPTOR_REVISION)
+    {
+        RtlCopyMemory(SecurityDescriptor, &Empty, sizeof(Empty));
+        return STATUS_SUCCESS;
+    }
+    return STATUS_UNKNOWN_REVISION;
 }
 
 ULONG
@@ -387,14 +391,10 @@ RtlGetSecurityDescriptorRMControl(
     _Out_ PUCHAR RMControl)
 {
     PISECURITY_DESCRIPTOR Source = SecurityDescriptor;
+    BOOLEAN Valid = (Source->Control & SE_RM_CONTROL_VALID) != 0;
 
-    if (!(Source->Control & SE_RM_CONTROL_VALID))
-    {
-        *RMControl = 0;
-        return FALSE;
-    }
-    *RMControl = Source->Sbz1;
-    return TRUE;
+    *RMControl = Valid ? Source->Sbz1 : 0;
+    return Valid;
 }
 
 VOID

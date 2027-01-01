@@ -6,6 +6,7 @@
  */
 
 #include <sys/mman.h>
+#include <unistd.h>
 
 #include "drivers/storage/mountmgr/device.c"
 #include <hostrt.h>
@@ -14,7 +15,7 @@
 #define SMALL_LEN 128
 #define SMALL_SYM 8
 #define SMALL_DEV 64
-#define GUARD_SIZE 4096
+#define GUARD_SIZE ((SIZE_T)sysconf(_SC_PAGESIZE))
 
 static const WCHAR SymPayload[] = L"\\??\\MmcpHostZ:";
 static const WCHAR DevPayload[] = L"\\Device\\MmcpHostNonexistent";

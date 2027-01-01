@@ -28,6 +28,7 @@ list(APPEND SOURCE
 
 list(APPEND PCH_SKIP_SOURCE
     assoc.c
+    perceived.c
     policy.cpp
     propbag.cpp
     querysrc.cpp

@@ -954,7 +954,7 @@ BOOL UXTHEME_IsDarkModeClass(LPCWSTR App, LPCWSTR ClassName)
     return FALSE;
 }
 
-static LPCWSTR UXTHEME_DarkModeAppName(LPCWSTR AppName)
+LPCWSTR UXTHEME_DarkModeAppName(LPCWSTR AppName)
 {
     static const WCHAR DarkModePrefix[] = L"DarkMode_";
     const SIZE_T PrefixLength = ARRAY_SIZE(DarkModePrefix) - 1;
@@ -1678,6 +1678,13 @@ HRESULT WINAPI EnumThemes(LPCWSTR pszThemePath, EnumThemeProc callback,
     if(!pszThemePath || !callback)
         return E_POINTER;
 
+#ifdef __LIBERNT__
+    pathLen = lstrlenW(pszThemePath);
+    if (pathLen && pszThemePath[pathLen - 1] != '\\')
+        pathLen++;
+    if (pathLen > ARRAY_SIZE(szDir) - ARRAY_SIZE(L"*.*"))
+        return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
+#endif
     lstrcpyW(szDir, pszThemePath);
     pathLen = lstrlenW (szDir);
     if ((pathLen > 0) && (pathLen < MAX_PATH-1) && (szDir[pathLen - 1] != '\\'))
@@ -1697,7 +1704,14 @@ HRESULT WINAPI EnumThemes(LPCWSTR pszThemePath, EnumThemeProc callback,
                && !(wfd.cFileName[0] == '.' && ((wfd.cFileName[1] == '.' && wfd.cFileName[2] == 0) || wfd.cFileName[1] == 0))) {
                 DWORD attributes;
 
+#ifdef __LIBERNT__
+                int len = _snwprintf(szPath, ARRAY_SIZE(szPath), L"%s%s\\%s.msstyles", szDir, wfd.cFileName, wfd.cFileName);
+
+                if (len < 0 || len >= ARRAY_SIZE(szPath))
+                    continue;
+#else
                 wsprintfW(szPath, L"%s%s\\%s.msstyles", szDir, wfd.cFileName, wfd.cFileName);
+#endif
                 attributes = GetFileAttributesW(szPath);
                 if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY))
                     continue;
@@ -1765,6 +1779,13 @@ HRESULT WINAPI EnumThemeColors(LPWSTR pszThemeFileName, LPWSTR pszSizeName,
     }
     if(!dwColorNum && *tmp) {
         TRACE("%s\n", debugstr_w(tmp));
+#ifdef __LIBERNT__
+        if (lstrlenW(tmp) >= ARRAY_SIZE(pszColorNames->szName))
+        {
+            MSSTYLES_CloseThemeFile(pt);
+            return HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
+        }
+#endif
         lstrcpyW(pszColorNames->szName, tmp);
         if (!LoadStringW(pt->hTheme, resourceId, pszColorNames->szDisplayName,
             ARRAY_SIZE(pszColorNames->szDisplayName)))
@@ -1824,6 +1845,13 @@ HRESULT WINAPI EnumThemeSizes(LPWSTR pszThemeFileName, LPWSTR pszColorName,
     }
     if(!dwSizeNum && *tmp) {
         TRACE("%s\n", debugstr_w(tmp));
+#ifdef __LIBERNT__
+        if (lstrlenW(tmp) >= ARRAY_SIZE(pszSizeNames->szName))
+        {
+            MSSTYLES_CloseThemeFile(pt);
+            return HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
+        }
+#endif
         lstrcpyW(pszSizeNames->szName, tmp);
         if (!LoadStringW(pt->hTheme, resourceId, pszSizeNames->szDisplayName,
             ARRAY_SIZE(pszSizeNames->szDisplayName)))

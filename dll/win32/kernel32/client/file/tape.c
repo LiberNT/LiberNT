@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Win32 Base API
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Tape drive requests
+ * PURPOSE:     Requests to tape drives
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -144,19 +144,17 @@ DWORD
 WINAPI
 SetTapeParameters(HANDLE hDevice, DWORD dwOperation, LPVOID lpTapeInformation)
 {
-    switch (dwOperation)
+    static const struct
     {
-        case SET_TAPE_MEDIA_INFORMATION:
-            return BasepTapeRequest(hDevice, IOCTL_TAPE_SET_MEDIA_PARAMS, lpTapeInformation, sizeof(TAPE_SET_MEDIA_PARAMETERS),
-                                    NULL, 0);
+        ULONG Code;
+        ULONG Size;
+    } Requests[] =
+    {
+        [SET_TAPE_MEDIA_INFORMATION] = { IOCTL_TAPE_SET_MEDIA_PARAMS, sizeof(TAPE_SET_MEDIA_PARAMETERS) },
+        [SET_TAPE_DRIVE_INFORMATION] = { IOCTL_TAPE_SET_DRIVE_PARAMS, sizeof(TAPE_SET_DRIVE_PARAMETERS) },
+    };
 
-        case SET_TAPE_DRIVE_INFORMATION:
-            return BasepTapeRequest(hDevice, IOCTL_TAPE_SET_DRIVE_PARAMS, lpTapeInformation, sizeof(TAPE_SET_DRIVE_PARAMETERS),
-                                    NULL, 0);
-
-        default:
-            return ERROR_INVALID_FUNCTION;
-    }
+    if (dwOperation >= RTL_NUMBER_OF(Requests))
+        return ERROR_INVALID_FUNCTION;
+    return BasepTapeRequest(hDevice, Requests[dwOperation].Code, lpTapeInformation, Requests[dwOperation].Size, NULL, 0);
 }
-
-/* EOF */

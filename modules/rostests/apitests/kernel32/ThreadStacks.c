@@ -52,6 +52,7 @@ CheckStack(HANDLE Thread, SIZE_T Reserve, SIZE_T Commit, const char *What, SIZE_
     PUCHAR Address, Base, Guard = NULL;
     SIZE_T Committed = 0, Guarded = 0, GuardSize, PageSize;
     SYSTEM_INFO Info;
+    BOOL Wow64;
     PTEB Teb;
     NTSTATUS Status;
 
@@ -90,7 +91,12 @@ CheckStack(HANDLE Thread, SIZE_T Reserve, SIZE_T Commit, const char *What, SIZE_
        What, (size_t)First, (size_t)Second, (size_t)Committed, (size_t)Commit);
 
     /* The guard is there only where the whole of it fits below the committed part */
-    GuardSize = 3 * PageSize;
+    if (sizeof(PVOID) == sizeof(ULONG64))
+        GuardSize = 3 * PageSize;
+    else if (IsWow64Process(GetCurrentProcess(), &Wow64) && Wow64)
+        GuardSize = 2 * PageSize;
+    else
+        GuardSize = PageSize;
     if (Reserve - Commit < GuardSize)
         GuardSize = 0;
     ok(Guarded == GuardSize, "%s %Ix/%Ix: guard %Ix, expected %Ix\n",
@@ -125,6 +131,7 @@ START_TEST(ThreadStacks)
     HANDLE Thread;
     NTSTATUS Status;
     PVOID Stack;
+    BOOL Wow64;
     ULONG i;
 
     for (i = 0; i < ARRAYSIZE(Sizes); i++)
@@ -164,14 +171,19 @@ START_TEST(ThreadStacks)
         ok(VirtualQuery(Stack, &Memory, sizeof(Memory)) && Memory.State == MEM_FREE, "state %lx\n", Memory.State);
     }
 
-    /* A thread ended on a fiber takes the stack of that fiber with it */
-    InFiber = CreateEventW(NULL, FALSE, FALSE, NULL);
-    Thread = CreateThread(NULL, 0, FiberThread, InFiber, 0, NULL);
-    ok(Thread != NULL, "error %lu\n", GetLastError());
-    WaitForSingleObject(InFiber, INFINITE);
-    EndThread(Thread);
-    ok(FiberStack && VirtualQuery(FiberStack, &Memory, sizeof(Memory)) && Memory.State == MEM_FREE, "state %lx\n", Memory.State);
-    CloseHandle(InFiber);
+    /* A thread ended on a fiber takes the stack of that fiber with it. Windows 11 often keeps the stack in a
+     * 32-bit process on a 64-bit system. */
+    if (!IsWow64Process(GetCurrentProcess(), &Wow64) || !Wow64)
+    {
+        InFiber = CreateEventW(NULL, FALSE, FALSE, NULL);
+        Thread = CreateThread(NULL, 0, FiberThread, InFiber, 0, NULL);
+        ok(Thread != NULL, "error %lu\n", GetLastError());
+        WaitForSingleObject(InFiber, INFINITE);
+        EndThread(Thread);
+        ok(FiberStack && VirtualQuery(FiberStack, &Memory, sizeof(Memory)) && Memory.State == MEM_FREE,
+           "state %lx\n", Memory.State);
+        CloseHandle(InFiber);
+    }
 
     /* Ending a thread that already ended succeeds and keeps the exit code */
     Thread = CreateThread(NULL, 0, NothingThread, NULL, 0, NULL);

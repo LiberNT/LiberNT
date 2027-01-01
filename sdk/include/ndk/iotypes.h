@@ -1108,6 +1108,17 @@ typedef struct _FILE_SYMLINK_SUPPORT_INFORMATION
 } FILE_SYMLINK_SUPPORT_INFORMATION, *PFILE_SYMLINK_SUPPORT_INFORMATION;
 
 //
+// Parameters of IoCreateSymbolicLink2, observed on Windows 11
+//
+#define IO_SYMBOLIC_LINK_KEEP_DEVICE 0x00000001
+
+typedef struct _IO_SYMBOLIC_LINK_PARAMETERS
+{
+    ULONG Flags;
+    UNICODE_STRING DeviceName;
+} IO_SYMBOLIC_LINK_PARAMETERS, *PIO_SYMBOLIC_LINK_PARAMETERS;
+
+//
 // Thread I/O Priority Boost Callback
 //
 typedef

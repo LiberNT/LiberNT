@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Win32 Base API
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Firmware tables and firmware variables
+ * PURPOSE:     Firmware tables, firmware variables and firmware type
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -149,10 +149,7 @@ GetPhysicallyInstalledSystemMemory(PULONGLONG TotalMemoryInKilobytes)
     PUCHAR Buffer;
 
     if (!TotalMemoryInKilobytes)
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_INVALID_PARAMETER);
 
     Size = GetSystemFirmwareTable('RSMB', 0, NULL, 0);
     if (!Size)
@@ -199,17 +196,11 @@ BasepFirmwareName(PCWSTR Name, PCWSTR Guid, PUNICODE_STRING NameString, LPGUID V
     NTSTATUS Status;
 
     if (!Name || !Guid)
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_INVALID_PARAMETER);
     RtlInitUnicodeString(&GuidString, Guid);
     Status = RtlGUIDFromString(&GuidString, Vendor);
     if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
+        return BasepStatusResult(Status);
     RtlInitUnicodeString(NameString, Name);
     return TRUE;
 }
@@ -219,20 +210,16 @@ DWORD
 WINAPI
 GetFirmwareEnvironmentVariableExW(LPCWSTR lpName, LPCWSTR lpGuid, PVOID pBuffer, DWORD nSize, PDWORD pdwAttribubutes)
 {
-    UNICODE_STRING Name;
     ULONG Length = nSize;
-    NTSTATUS Status;
+    UNICODE_STRING Name;
     GUID Vendor;
 
-    if (!BasepFirmwareName(lpName, lpGuid, &Name, &Vendor))
-        return 0;
-    Status = NtQuerySystemEnvironmentValueEx(&Name, &Vendor, pBuffer, &Length, pdwAttribubutes);
-    if (!NT_SUCCESS(Status))
+    if (BasepFirmwareName(lpName, lpGuid, &Name, &Vendor) &&
+        BasepStatusResult(NtQuerySystemEnvironmentValueEx(&Name, &Vendor, pBuffer, &Length, pdwAttribubutes)))
     {
-        BaseSetLastNTError(Status);
-        return 0;
+        return Length;
     }
-    return Length;
+    return 0;
 }
 
 DWORD
@@ -253,12 +240,7 @@ SetFirmwareEnvironmentVariableExW(LPCWSTR lpName, LPCWSTR lpGuid, PVOID pValue, 
     if (!BasepFirmwareName(lpName, lpGuid, &Name, &Vendor))
         return FALSE;
     Status = NtSetSystemEnvironmentValueEx(&Name, &Vendor, pValue, nSize, dwAttributes);
-    if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
-    return TRUE;
+    return BasepStatusResult(Status);
 }
 
 BOOL
@@ -277,10 +259,7 @@ BasepFirmwareNamesToUnicode(LPCSTR Name, LPCSTR Guid, PUNICODE_STRING NameW, PUN
     NTSTATUS Status;
 
     if (!Name || !Guid)
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_INVALID_PARAMETER);
     if (!RtlCreateUnicodeStringFromAsciiz(NameW, Name))
     {
         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
@@ -290,8 +269,7 @@ BasepFirmwareNamesToUnicode(LPCSTR Name, LPCSTR Guid, PUNICODE_STRING NameW, PUN
     if (!NT_SUCCESS(Status))
     {
         RtlFreeUnicodeString(NameW);
-        BaseSetLastNTError(Status);
-        return FALSE;
+        return BasepStatusResult(Status);
     }
     return TRUE;
 }
@@ -352,16 +330,10 @@ GetFirmwareType(PFIRMWARE_TYPE FirmwareType)
     NTSTATUS Status;
 
     if (!FirmwareType)
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_INVALID_PARAMETER);
     Status = NtQuerySystemInformation(SystemBootEnvironmentInformation, &Environment, sizeof(Environment), NULL);
     if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
+        return BasepStatusResult(Status);
     *FirmwareType = Environment.FirmwareType;
     return TRUE;
 }

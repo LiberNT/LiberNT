@@ -5,25 +5,30 @@
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
+#include "sdk/lib/rtl/rtl_native.h"
+#include <hosttsan.h>
+
+static __thread TEB ThreadTeb;
+static PEB Peb;
+static PTEB HostCurrentTeb(VOID);
+#undef NtCurrentTeb
+#define NtCurrentTeb() HostCurrentTeb()
+
+#include "sdk/lib/rtl/srw.c"
+#include "sdk/lib/rtl/criticalsection.c"
+#include <hostcheck.h>
 #include <pthread.h>
 #include <sched.h>
 #include <time.h>
 #include <unistd.h>
-#include "critsec/rtl.h"
 
 #define CS_MAX_THREADS 16
 #define CS_KEYS 8
-
-static unsigned long Checks, Failures;
-
-#define CHECK(c) do { __atomic_fetch_add(&Checks, 1, __ATOMIC_RELAXED); if (!(c)) { __atomic_fetch_add(&Failures, 1, __ATOMIC_RELAXED); fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #c); } } while (0)
+#define CS_MAX_THREAD_IDS 64
 
 BOOLEAN LdrpShutdownInProgress;
 HANDLE LdrpShutdownThreadId;
-extern BOOLEAN RtlpTimeoutDisable;
 
-static __thread HOST_TEB ThreadTeb;
-static HOST_PEB Peb;
 static volatile LONG NextThreadId;
 
 typedef struct _KEYED_SLOT
@@ -40,7 +45,7 @@ static pthread_cond_t KeyedCond = PTHREAD_COND_INITIALIZER;
 static KEYED_SLOT KeyedSlots[CS_KEYS];
 static unsigned long KeyedWaits, KeyedReleases;
 
-HOST_TEB *NtCurrentTeb(void)
+static PTEB HostCurrentTeb(VOID)
 {
     if (ThreadTeb.ClientId.UniqueThread == NULL)
     {
@@ -49,14 +54,54 @@ HOST_TEB *NtCurrentTeb(void)
         ThreadTeb.ClientId.UniqueProcess = (HANDLE)(ULONG_PTR)4;
         ThreadTeb.ClientId.UniqueThread = (HANDLE)(ULONG_PTR)(Id * 4);
         ThreadTeb.RealClientId = ThreadTeb.ClientId;
+        ThreadTeb.ProcessEnvironmentBlock = &Peb;
     }
     return &ThreadTeb;
 }
 
-HOST_PEB *NtCurrentPeb(void)
+/* The lock around the debug information waits for alerts */
+static struct { pthread_mutex_t Mutex; pthread_cond_t Cond; int Alerted; } Alerts[CS_MAX_THREAD_IDS];
+
+static ULONG AlertIndex(HANDLE ThreadId)
 {
-    return &Peb;
+    ULONG_PTR Index = (ULONG_PTR)ThreadId / 4;
+
+    if (Index >= CS_MAX_THREAD_IDS)
+        abort();
+    return (ULONG)Index;
 }
+
+NTSTATUS NTAPI NtWaitForAlertByThreadId(PVOID Address, PLARGE_INTEGER Timeout)
+{
+    ULONG Index = AlertIndex(NtCurrentTeb()->ClientId.UniqueThread);
+
+    HOST_CHECK(Timeout == NULL);
+    pthread_mutex_lock(&Alerts[Index].Mutex);
+    while (!Alerts[Index].Alerted)
+        pthread_cond_wait(&Alerts[Index].Cond, &Alerts[Index].Mutex);
+    Alerts[Index].Alerted = 0;
+    pthread_mutex_unlock(&Alerts[Index].Mutex);
+    return STATUS_ALERTED;
+}
+
+NTSTATUS NTAPI NtAlertThreadByThreadId(HANDLE ThreadId)
+{
+    ULONG Index = AlertIndex(ThreadId);
+
+    pthread_mutex_lock(&Alerts[Index].Mutex);
+    Alerts[Index].Alerted = 1;
+    pthread_cond_signal(&Alerts[Index].Cond);
+    pthread_mutex_unlock(&Alerts[Index].Mutex);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI NtDelayExecution(BOOLEAN Alertable, PLARGE_INTEGER Interval)
+{
+    sched_yield();
+    return STATUS_SUCCESS;
+}
+
+BOOLEAN RtlpWaitCouldDeadlock(VOID) { return FALSE; }
 
 static KEYED_SLOT *KeyedSlot(PVOID Key)
 {
@@ -78,13 +123,13 @@ static KEYED_SLOT *KeyedSlot(PVOID Key)
     abort();
 }
 
-NTSTATUS NtWaitForKeyedEvent(HANDLE Handle, PVOID Key, BOOLEAN Alertable, PLARGE_INTEGER Timeout)
+NTSTATUS NTAPI NtWaitForKeyedEvent(HANDLE Handle, PVOID Key, BOOLEAN Alertable, PLARGE_INTEGER Timeout)
 {
     KEYED_SLOT *Slot;
 
     (void)Handle;
     (void)Alertable;
-    CHECK(Timeout == NULL);
+    HOST_CHECK(Timeout == NULL);
     pthread_mutex_lock(&KeyedMutex);
     KeyedWaits++;
     Slot = KeyedSlot(Key);
@@ -105,7 +150,7 @@ NTSTATUS NtWaitForKeyedEvent(HANDLE Handle, PVOID Key, BOOLEAN Alertable, PLARGE
     return STATUS_SUCCESS;
 }
 
-NTSTATUS NtReleaseKeyedEvent(HANDLE Handle, PVOID Key, BOOLEAN Alertable, PLARGE_INTEGER Timeout)
+NTSTATUS NTAPI NtReleaseKeyedEvent(HANDLE Handle, PVOID Key, BOOLEAN Alertable, PLARGE_INTEGER Timeout)
 {
     KEYED_SLOT *Slot;
     unsigned long Ticket;
@@ -131,7 +176,7 @@ NTSTATUS NtReleaseKeyedEvent(HANDLE Handle, PVOID Key, BOOLEAN Alertable, PLARGE
     return STATUS_SUCCESS;
 }
 
-NTSTATUS NtWaitForSingleObject(HANDLE Handle, BOOLEAN Alertable, PLARGE_INTEGER Timeout)
+NTSTATUS NTAPI NtWaitForSingleObject(HANDLE Handle, BOOLEAN Alertable, PLARGE_INTEGER Timeout)
 {
     (void)Handle;
     (void)Alertable;
@@ -139,46 +184,46 @@ NTSTATUS NtWaitForSingleObject(HANDLE Handle, BOOLEAN Alertable, PLARGE_INTEGER 
     abort();
 }
 
-NTSTATUS NtSetEvent(HANDLE Event, PLONG PreviousState)
+NTSTATUS NTAPI NtSetEvent(HANDLE Event, PLONG PreviousState)
 {
     (void)Event;
     (void)PreviousState;
     abort();
 }
 
-NTSTATUS NtClose(HANDLE Handle)
+NTSTATUS NTAPI NtClose(HANDLE Handle)
 {
     (void)Handle;
     return STATUS_SUCCESS;
 }
 
-NTSTATUS NtTerminateProcess(HANDLE Process, NTSTATUS ExitStatus)
+NTSTATUS NTAPI NtTerminateProcess(HANDLE Process, NTSTATUS ExitStatus)
 {
     (void)Process;
     fprintf(stderr, "NtTerminateProcess 0x%x\n", (unsigned)ExitStatus);
     abort();
 }
 
-void RtlRaiseException(PEXCEPTION_RECORD ExceptionRecord)
+VOID NTAPI RtlRaiseException(PEXCEPTION_RECORD ExceptionRecord)
 {
     fprintf(stderr, "RtlRaiseException 0x%x\n", (unsigned)ExceptionRecord->ExceptionCode);
     abort();
 }
 
-void RtlRaiseStatus(NTSTATUS Status)
+VOID NTAPI RtlRaiseStatus(NTSTATUS Status)
 {
     fprintf(stderr, "RtlRaiseStatus 0x%x\n", (unsigned)Status);
     abort();
 }
 
-PVOID RtlAllocateHeap(PVOID Heap, ULONG Flags, SIZE_T Size)
+PVOID NTAPI RtlAllocateHeap(PVOID Heap, ULONG Flags, SIZE_T Size)
 {
     (void)Heap;
     (void)Flags;
     return malloc(Size);
 }
 
-BOOLEAN RtlFreeHeap(PVOID Heap, ULONG Flags, PVOID Pointer)
+LOGICAL NTAPI RtlFreeHeap(PVOID Heap, ULONG Flags, PVOID Pointer)
 {
     (void)Heap;
     (void)Flags;
@@ -214,11 +259,11 @@ typedef struct __attribute__((aligned(128))) _CS_WORKER
 
 static void Section(CS_SHARED *Shared)
 {
-    CHECK(__atomic_fetch_add(&Shared->Inside, 1, __ATOMIC_SEQ_CST) == 0);
-    CHECK(Shared->Lock.OwningThread == NtCurrentTeb()->ClientId.UniqueThread);
+    HOST_CHECK(__atomic_fetch_add(&Shared->Inside, 1, __ATOMIC_SEQ_CST) == 0);
+    HOST_CHECK(Shared->Lock.OwningThread == NtCurrentTeb()->ClientId.UniqueThread);
     Shared->A = Shared->A + 1;
     Shared->B = Shared->B + 1;
-    CHECK(Shared->A == Shared->B);
+    HOST_CHECK(Shared->A == Shared->B);
     __atomic_fetch_sub(&Shared->Inside, 1, __ATOMIC_SEQ_CST);
 }
 
@@ -237,7 +282,7 @@ static void *Worker(void *Argument)
         {
             case RoleEnter:
                 RtlEnterCriticalSection(&Shared->Lock);
-                CHECK(RtlGetCriticalSectionRecursionCount(&Shared->Lock) == 1);
+                HOST_CHECK(RtlGetCriticalSectionRecursionCount(&Shared->Lock) == 1);
                 Section(Shared);
                 RtlLeaveCriticalSection(&Shared->Lock);
                 break;
@@ -245,9 +290,9 @@ static void *Worker(void *Argument)
                 RtlEnterCriticalSection(&Shared->Lock);
                 Section(Shared);
                 RtlEnterCriticalSection(&Shared->Lock);
-                CHECK(RtlGetCriticalSectionRecursionCount(&Shared->Lock) == 2);
-                CHECK(RtlTryEnterCriticalSection(&Shared->Lock));
-                CHECK(RtlGetCriticalSectionRecursionCount(&Shared->Lock) == 3);
+                HOST_CHECK(RtlGetCriticalSectionRecursionCount(&Shared->Lock) == 2);
+                HOST_CHECK(RtlTryEnterCriticalSection(&Shared->Lock));
+                HOST_CHECK(RtlGetCriticalSectionRecursionCount(&Shared->Lock) == 3);
                 RtlLeaveCriticalSection(&Shared->Lock);
                 Section(Shared);
                 RtlLeaveCriticalSection(&Shared->Lock);
@@ -284,7 +329,7 @@ static void RunMix(const char *Name, const int *Roles, int Count, LONG SpinCount
     int i;
 
     memset(&Shared, 0, sizeof(Shared));
-    CHECK(RtlInitializeCriticalSection(&Shared.Lock) == STATUS_SUCCESS);
+    HOST_CHECK(RtlInitializeCriticalSection(&Shared.Lock) == STATUS_SUCCESS);
     if (SpinCount >= 0)
         RtlSetCriticalSectionSpinCount(&Shared.Lock, (ULONG)SpinCount);
     for (i = 0; i < Count; i++)
@@ -300,26 +345,26 @@ static void RunMix(const char *Name, const int *Roles, int Count, LONG SpinCount
     {
         pthread_join(Threads[i], NULL);
         Total += Workers[i].Ops;
-        CHECK(Workers[i].Ops != 0 || Roles[i] == RoleTry);
-        CHECK(Workers[i].OwnedAtExit == 0);
+        HOST_CHECK(Workers[i].Ops != 0 || Roles[i] == RoleTry);
+        HOST_CHECK(Workers[i].OwnedAtExit == 0);
     }
 
-    CHECK(Shared.Inside == 0);
-    CHECK(Shared.A == Shared.B);
-    CHECK(Shared.Lock.LockCount == -1);
-    CHECK(Shared.Lock.RecursionCount == 0);
-    CHECK(Shared.Lock.OwningThread == NULL);
-    CHECK(RtlTryEnterCriticalSection(&Shared.Lock));
+    HOST_CHECK(Shared.Inside == 0);
+    HOST_CHECK(Shared.A == Shared.B);
+    HOST_CHECK(Shared.Lock.LockCount == -1);
+    HOST_CHECK(Shared.Lock.RecursionCount == 0);
+    HOST_CHECK(Shared.Lock.OwningThread == NULL);
+    HOST_CHECK(RtlTryEnterCriticalSection(&Shared.Lock));
     RtlLeaveCriticalSection(&Shared.Lock);
-    CHECK(Shared.Lock.LockCount == -1);
-    CHECK(RtlDeleteCriticalSection(&Shared.Lock) == STATUS_SUCCESS);
+    HOST_CHECK(Shared.Lock.LockCount == -1);
+    HOST_CHECK(RtlDeleteCriticalSection(&Shared.Lock) == STATUS_SUCCESS);
     pthread_mutex_lock(&KeyedMutex);
     for (i = 0; i < CS_KEYS; i++)
     {
         if (KeyedSlots[i].Key == &Shared.Lock)
         {
-            CHECK(KeyedSlots[i].Waiting == 0 && KeyedSlots[i].Granted == 0);
-            CHECK(KeyedSlots[i].Offered == KeyedSlots[i].Taken);
+            HOST_CHECK(KeyedSlots[i].Waiting == 0 && KeyedSlots[i].Granted == 0);
+            HOST_CHECK(KeyedSlots[i].Offered == KeyedSlots[i].Taken);
             memset(&KeyedSlots[i], 0, sizeof(KeyedSlots[i]));
         }
     }
@@ -332,25 +377,25 @@ static void TestSingleThread(void)
 {
     RTL_CRITICAL_SECTION Lock;
 
-    CHECK(RtlInitializeCriticalSectionEx(&Lock, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO) == STATUS_SUCCESS);
-    CHECK(Lock.DebugInfo != NULL && Lock.DebugInfo != LongToPtr(-1));
-    CHECK(Lock.LockCount == -1);
-    CHECK(RtlEnterCriticalSection(&Lock) == STATUS_SUCCESS);
-    CHECK(Lock.LockCount == -2 && Lock.RecursionCount == 1);
-    CHECK(Lock.OwningThread == NtCurrentTeb()->ClientId.UniqueThread);
-    CHECK(NtCurrentTeb()->CountOfOwnedCriticalSections == 0);
-    CHECK(RtlEnterCriticalSection(&Lock) == STATUS_SUCCESS);
-    CHECK(Lock.LockCount == -2 && Lock.RecursionCount == 2);
-    CHECK(RtlLeaveCriticalSection(&Lock) == STATUS_SUCCESS);
-    CHECK(Lock.LockCount == -2 && Lock.RecursionCount == 1);
-    CHECK(RtlLeaveCriticalSection(&Lock) == STATUS_SUCCESS);
-    CHECK(Lock.LockCount == -1 && Lock.RecursionCount == 0 && Lock.OwningThread == NULL);
-    CHECK(NtCurrentTeb()->CountOfOwnedCriticalSections == 0);
-    CHECK(RtlTryEnterCriticalSection(&Lock));
-    CHECK(Lock.LockCount == -2);
-    CHECK(RtlLeaveCriticalSection(&Lock) == STATUS_SUCCESS);
-    CHECK(Lock.LockCount == -1);
-    CHECK(RtlDeleteCriticalSection(&Lock) == STATUS_SUCCESS);
+    HOST_CHECK(RtlInitializeCriticalSectionEx(&Lock, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO) == STATUS_SUCCESS);
+    HOST_CHECK(Lock.DebugInfo != NULL && Lock.DebugInfo != LongToPtr(-1));
+    HOST_CHECK(Lock.LockCount == -1);
+    HOST_CHECK(RtlEnterCriticalSection(&Lock) == STATUS_SUCCESS);
+    HOST_CHECK(Lock.LockCount == -2 && Lock.RecursionCount == 1);
+    HOST_CHECK(Lock.OwningThread == NtCurrentTeb()->ClientId.UniqueThread);
+    HOST_CHECK(NtCurrentTeb()->CountOfOwnedCriticalSections == 0);
+    HOST_CHECK(RtlEnterCriticalSection(&Lock) == STATUS_SUCCESS);
+    HOST_CHECK(Lock.LockCount == -2 && Lock.RecursionCount == 2);
+    HOST_CHECK(RtlLeaveCriticalSection(&Lock) == STATUS_SUCCESS);
+    HOST_CHECK(Lock.LockCount == -2 && Lock.RecursionCount == 1);
+    HOST_CHECK(RtlLeaveCriticalSection(&Lock) == STATUS_SUCCESS);
+    HOST_CHECK(Lock.LockCount == -1 && Lock.RecursionCount == 0 && Lock.OwningThread == NULL);
+    HOST_CHECK(NtCurrentTeb()->CountOfOwnedCriticalSections == 0);
+    HOST_CHECK(RtlTryEnterCriticalSection(&Lock));
+    HOST_CHECK(Lock.LockCount == -2);
+    HOST_CHECK(RtlLeaveCriticalSection(&Lock) == STATUS_SUCCESS);
+    HOST_CHECK(Lock.LockCount == -1);
+    HOST_CHECK(RtlDeleteCriticalSection(&Lock) == STATUS_SUCCESS);
 }
 
 int main(int argc, char **argv)
@@ -366,6 +411,12 @@ int main(int argc, char **argv)
     Peb.NumberOfProcessors = (ULONG)sysconf(_SC_NPROCESSORS_ONLN);
     Peb.OSMajorVersion = 10;
     RtlpTimeoutDisable = TRUE;
+    SharedUserData->CyclesPerYield = 64;
+    for (ULONG Index = 0; Index < CS_MAX_THREAD_IDS; Index++)
+    {
+        pthread_mutex_init(&Alerts[Index].Mutex, NULL);
+        pthread_cond_init(&Alerts[Index].Cond, NULL);
+    }
     NtCurrentTeb();
 
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -379,6 +430,5 @@ int main(int argc, char **argv)
     RunMix("bench 1", Bench1, 1, -1, Seconds);
     RunMix("bench 4", Bench4, 4, -1, Seconds);
 
-    printf("critsec: %lu checks, %lu failures\n", Checks, Failures);
-    return Failures != 0;
+    return HOST_CHECK_DONE();
 }

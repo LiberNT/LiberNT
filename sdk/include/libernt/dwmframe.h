@@ -725,6 +725,7 @@ typedef struct _DWM_FRAME_HEADER
     ULONG FlipDirect;         /* out: a window outside this frame is shown on the monitor below without dwm */
     LONG  FlipL, FlipT;       /* out: that monitor, screen px */
     LONG  FlipR, FlipB;
+    ULONG Turns;              /* out: the DMDO_ value of each of Displays, two bits each */
 } DWM_FRAME_HEADER, *PDWM_FRAME_HEADER;
 
 #define DWM_DEFERRED_RETRY_MS 200

@@ -5,16 +5,15 @@
 
 add_executable(v3d42_ct1_test v3d42-ct1-test.c)
 add_test(NAME dxgkrnl.v3d42_ct1 COMMAND v3d42_ct1_test)
-add_executable(v3d42_phase_test v3d42-phase-test.c)
-add_test(NAME dxgkrnl.v3d42_phase COMMAND v3d42_phase_test)
+host_c_test(NAME dxgkrnl.v3d42_phase SOURCE v3d42-phase-test.c COMPONENT softgpu)
 add_executable(v3d42_tfu_test v3d42-tfu-test.c)
 add_test(NAME dxgkrnl.v3d42_tfu COMMAND v3d42_tfu_test)
-add_executable(v3d42_scanout_test v3d42-scanout-test.c)
-add_test(NAME dxgkrnl.v3d42_scanout COMMAND v3d42_scanout_test)
-add_executable(v3d42_vidpn_test v3d42-vidpn-test.c)
-add_test(NAME dxgkrnl.v3d42_vidpn COMMAND v3d42_vidpn_test)
+host_c_test(NAME dxgkrnl.v3d42_scanout SOURCE v3d42-scanout-test.c COMPONENT softgpu)
+host_c_test(NAME dxgkrnl.v3d42_vidpn SOURCE v3d42-vidpn-test.c COMPONENT softgpu)
 host_c_test(NAME dxgkrnl.extended_outputs SOURCE t_extended_outputs.c COMPONENT dxgkrnl)
-host_c_test(NAME dxgkrnl.many_source_modes SOURCE t_many_source_modes.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.turned_desktop SOURCE t_turned_desktop.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.many_source_modes SOURCE t_many_source_modes.c COMPONENT dxgkrnl
+            SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/display_core.c)
 host_c_test(NAME dxgkrnl.off_desktop_mode SOURCE t_off_desktop_mode.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.child_status SOURCE t_child_status.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.children_at_start SOURCE t_children_at_start.c COMPONENT dxgkrnl)
@@ -34,6 +33,8 @@ host_c_test(NAME dxgkrnl.flip_source_size SOURCE t_flip_source_size.c COMPONENT 
 host_c_test(NAME dxgkrnl.detached_ownership SOURCE t_detached_ownership.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.redirection_placement SOURCE t_redirection_placement.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.surface_size SOURCE t_surface_size.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.rpi5vc4_panel_turn SOURCE t_rpi5vc4_panel_turn.c COMPONENT softgpu
+            INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/drivers/directx/rpi5vc4)
 host_c_test(NAME dxgkrnl.rpi5vc4_surface_size SOURCE t_rpi5vc4_surface_size.c COMPONENT softgpu
             INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/drivers/directx/rpi5vc4)
 host_c_test(NAME dxgkrnl.window_blt_open SOURCE t_window_blt_open.c COMPONENT dxgkrnl)
@@ -180,3 +181,4 @@ host_c_test(NAME dxgkrnl.resident_placement SOURCE t_resident_placement.c COMPON
 host_c_test(NAME dxgkrnl.primary_reuse SOURCE t_primary_reuse.c COMPONENT dxgkrnl
             SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/present_queue_core.c)
 host_c_test(NAME dxgkrnl.hdgfx_flip SOURCE t_hdgfx_flip.c COMPONENT hdgfx)
+host_c_test(NAME dxgkrnl.pointer_caps_two_displays SOURCE t_pointer_caps_two_displays.c COMPONENT dxgkrnl DEFINES _GNU_SOURCE)

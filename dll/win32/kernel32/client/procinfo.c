@@ -91,21 +91,11 @@ OpenProcess(
     BOOL bInheritHandle,
     DWORD dwProcessId)
 {
-    OBJECT_ATTRIBUTES Attributes;
-    CLIENT_ID ClientId;
-    NTSTATUS Status;
+    CLIENT_ID Target = { .UniqueProcess = UlongToHandle(dwProcessId) };
+    OBJECT_ATTRIBUTES Attributes = { .Length = sizeof(Attributes), .Attributes = bInheritHandle ? OBJ_INHERIT : 0 };
     HANDLE Process;
 
-    ClientId.UniqueProcess = UlongToHandle(dwProcessId);
-    ClientId.UniqueThread = NULL;
-    InitializeObjectAttributes(&Attributes, NULL, bInheritHandle ? OBJ_INHERIT : 0, NULL, NULL);
-    Status = NtOpenProcess(&Process, dwDesiredAccess, &Attributes, &ClientId);
-    if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return NULL;
-    }
-    return Process;
+    return BasepStatusResult(NtOpenProcess(&Process, dwDesiredAccess, &Attributes, &Target)) ? Process : NULL;
 }
 
 BOOL
@@ -222,19 +212,15 @@ GetProcessAffinityMask(
     PDWORD_PTR lpProcessAffinityMask,
     PDWORD_PTR lpSystemAffinityMask)
 {
-    PROCESS_BASIC_INFORMATION Information;
+    PROCESS_BASIC_INFORMATION Process;
     SYSTEM_BASIC_INFORMATION System;
-    NTSTATUS Status;
 
-    if (!BasepQueryProcess(hProcess, ProcessBasicInformation, &Information, sizeof(Information)))
-        return FALSE;
-    Status = NtQuerySystemInformation(SystemBasicInformation, &System, sizeof(System), NULL);
-    if (!NT_SUCCESS(Status))
+    if (!BasepQueryProcess(hProcess, ProcessBasicInformation, &Process, sizeof(Process)) ||
+        !BasepStatusResult(NtQuerySystemInformation(SystemBasicInformation, &System, sizeof(System), NULL)))
     {
-        BaseSetLastNTError(Status);
         return FALSE;
     }
-    *lpProcessAffinityMask = Information.AffinityMask;
+    *lpProcessAffinityMask = Process.AffinityMask;
     *lpSystemAffinityMask = System.ActiveProcessorsAffinityMask;
     return TRUE;
 }
@@ -492,6 +478,16 @@ SetPriorityClass(
     return Result;
 }
 
+static BOOL
+BasepCallShutdownParameters(
+    _In_ ULONG Api,
+    _Inout_ PBASE_API_MESSAGE Message)
+{
+    CsrClientCallServer((PCSR_API_MESSAGE)Message, NULL, CSR_CREATE_API_NUMBER(BASESRV_SERVERDLL_INDEX, Api),
+                        sizeof(Message->Data.ShutdownParametersRequest));
+    return BasepStatusResult(Message->Status);
+}
+
 BOOL
 WINAPI
 GetProcessShutdownParameters(
@@ -499,17 +495,11 @@ GetProcessShutdownParameters(
     LPDWORD lpdwFlags)
 {
     BASE_API_MESSAGE Message;
-    PBASE_GETSET_PROCESS_SHUTDOWN_PARAMS Request = &Message.Data.ShutdownParametersRequest;
 
-    CsrClientCallServer((PCSR_API_MESSAGE)&Message, NULL,
-                        CSR_CREATE_API_NUMBER(BASESRV_SERVERDLL_INDEX, BasepGetProcessShutdownParam), sizeof(*Request));
-    if (!NT_SUCCESS(Message.Status))
-    {
-        BaseSetLastNTError(Message.Status);
+    if (!BasepCallShutdownParameters(BasepGetProcessShutdownParam, &Message))
         return FALSE;
-    }
-    *lpdwLevel = Request->ShutdownLevel;
-    *lpdwFlags = Request->ShutdownFlags;
+    *lpdwLevel = Message.Data.ShutdownParametersRequest.ShutdownLevel;
+    *lpdwFlags = Message.Data.ShutdownParametersRequest.ShutdownFlags;
     return TRUE;
 }
 
@@ -520,23 +510,12 @@ SetProcessShutdownParameters(
     DWORD dwFlags)
 {
     BASE_API_MESSAGE Message;
-    PBASE_GETSET_PROCESS_SHUTDOWN_PARAMS Request = &Message.Data.ShutdownParametersRequest;
 
     if (dwFlags & ~SHUTDOWN_NORETRY)
-    {
-        SetLastError(ERROR_SYSTEM_SHUTDOWN);
-        return FALSE;
-    }
-    Request->ShutdownLevel = dwLevel;
-    Request->ShutdownFlags = dwFlags;
-    CsrClientCallServer((PCSR_API_MESSAGE)&Message, NULL,
-                        CSR_CREATE_API_NUMBER(BASESRV_SERVERDLL_INDEX, BasepSetProcessShutdownParam), sizeof(*Request));
-    if (!NT_SUCCESS(Message.Status))
-    {
-        BaseSetLastNTError(Message.Status);
-        return FALSE;
-    }
-    return TRUE;
+        return BasepFailure(ERROR_SYSTEM_SHUTDOWN);
+    Message.Data.ShutdownParametersRequest.ShutdownFlags = dwFlags;
+    Message.Data.ShutdownParametersRequest.ShutdownLevel = dwLevel;
+    return BasepCallShutdownParameters(BasepSetProcessShutdownParam, &Message);
 }
 
 static BOOL

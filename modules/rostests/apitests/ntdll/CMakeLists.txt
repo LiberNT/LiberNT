@@ -82,8 +82,14 @@ list(APPEND SOURCE
     DbgCommandString.c
     DpcBehaviorRegistry.c
     DebugRegisters.c
+    ImpersonationPrivilege.c
+    CreatorSacl.c
+    JobAffinity.c
+    JobLimits.c
+    TraceControl.c
     KernelDebuggerSwitch.c
     ExFatRename.c
+    CutCachedFile.c
     ExFatOverwrite.c
     FileStatInformation.c
     arm64_chpe.c
@@ -95,6 +101,8 @@ list(APPEND SOURCE
     LdrBoundImports.c
     LdrEnumResources.c
     LdrFindResource_U.c
+    LdrResources.c
+    LongObjectNames.c
     LdrForwarderPath.c
     LdrInitOrder.c
     LdrGetProcedureAddress.c
@@ -103,9 +111,15 @@ list(APPEND SOURCE
     LdrLoadDll.c
     LdrLoadILonlyEntryPoint.c
     LdrLoadILonlyLegacyStamp.c
+    LdrArguments.c
+    LdrLoadedModules.c
+    LdrLongNames.c
+    LdrOptionValues.c
     LdrModuleLockFileOpen.c
     LdrQueryProcessModuleInformation.c
+    LdrTlsSlots.c
     LdrTlsVector.c
+    LoaderLockTerminatedThread.c
     ResourceFile.c
     Breakpoint.c
     BusyProcessorInterrupts.c
@@ -352,9 +366,15 @@ list(APPEND SOURCE
     RtlIpv6StringToAddressEx.c
     RtlNetworkAddress.c
     RtlRunOnce.c
+    RtlRandom.c
+    RtlResource.c
+    RtlStatusErrors.c
+    RtlChecksum.c
+    RtlCompression.c
     RtlSecurityObjects.c
     RtlSystemVolumeFolder.c
     RtlRXact.c
+    RtlPathNames.c
     RtlPrivileges.c
     RtlSecurityDescriptor.c
     RtlAcl.c
@@ -419,6 +439,7 @@ list(APPEND SOURCE
     WorkingSetWatch.c
     WorkingSetWatchRecords.c
     StackOverflow.c
+    SuspendedPageWriter.c
     StackProbe.c
     UserStackGuard.c
     SystemInfo.c
@@ -438,6 +459,7 @@ list(APPEND SOURCE
 if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64")
     list(APPEND SOURCE
         NtContinue.c
+        RtlInitializeContext.c
         UserModeException.c)
 endif()
 
@@ -448,7 +470,7 @@ if(ARCH STREQUAL "i386")
         i386/NtCreateThread.S
     )
 elseif(ARCH STREQUAL "amd64")
-    list(APPEND SOURCE ExceptionXState.c LdrScp.c NullGsSelector.c RtlLookupFunctionEntryIndirect.c RtlRestoreContextConsolidate.c RtlVirtualUnwindFragment.c RtlVirtualUnwindTailJump.c SyscallDirectCall.c SyscallStub.c x87Exception.c)
+    list(APPEND SOURCE ExceptionXState.c LdrScp.c NullGsSelector.c RtlLookupFunctionEntryIndirect.c RtlRestoreContextConsolidate.c RtlVirtualUnwindEpilog.c RtlVirtualUnwindFragment.c RtlVirtualUnwindTailJump.c SyscallDirectCall.c SyscallStub.c x87Exception.c)
     add_asm_files(ntdll_apitest_asm
         ../crt/amd64/setjmp_helper.s
         amd64/ExceptionXState.S

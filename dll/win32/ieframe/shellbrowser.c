@@ -657,6 +657,56 @@ static ULONG WINAPI DocObjectService_Release(
     return IShellBrowser_Release(&This->IShellBrowser_iface);
 }
 
+#ifdef __LIBERNT__
+static BOOL is_top_window(IHTMLWindow2 *window)
+{
+    IHTMLWindow2 *top = NULL;
+    BOOL ret;
+
+    if(FAILED(IHTMLWindow2_get_top(window, &top)) || !top)
+        return TRUE;
+
+    ret = is_same_object((IUnknown*)top, (IUnknown*)window);
+    IHTMLWindow2_Release(top);
+    return ret;
+}
+
+static void fire_frame_event(ShellBrowser *This, IHTMLWindow2 *window, DISPID id, READYSTATE state)
+{
+    IHTMLPrivateWindow *priv_window;
+    VARIANTARG params[2];
+    DISPPARAMS dp = {params, NULL, 2, 0};
+    IWebBrowser2 *browser;
+    VARIANT url_var;
+    HRESULT hres;
+
+    if(FAILED(IHTMLWindow2_QueryInterface(window, &IID_IHTMLPrivateWindow, (void**)&priv_window)))
+        return;
+
+    V_VT(&url_var) = VT_BSTR;
+    hres = IHTMLPrivateWindow_GetAddressBarUrl(priv_window, &V_BSTR(&url_var));
+    IHTMLPrivateWindow_Release(priv_window);
+    if(FAILED(hres))
+        return;
+
+    browser = get_frame_browser(This, window, state);
+    if(browser) {
+        V_VT(params) = (VT_BYREF|VT_VARIANT);
+        V_VARIANTREF(params) = &url_var;
+        V_VT(params+1) = VT_DISPATCH;
+        V_DISPATCH(params+1) = (IDispatch*)browser;
+
+        /* Keep reference to This. It may be released in event handler. */
+        IShellBrowser_AddRef(&This->IShellBrowser_iface);
+        call_sink(This->doc_host->cps.wbe2, id, &dp);
+        IShellBrowser_Release(&This->IShellBrowser_iface);
+        IWebBrowser2_Release(browser);
+    }
+
+    SysFreeString(V_BSTR(&url_var));
+}
+#endif
+
 static HRESULT WINAPI DocObjectService_FireBeforeNavigate2(
         IDocObjectService* iface,
         IDispatch *pDispatch,
@@ -677,10 +727,22 @@ static HRESULT WINAPI DocObjectService_FireBeforeNavigate2(
     SAFEARRAY *post_data;
     WCHAR file_path[MAX_PATH];
     DWORD file_path_len = ARRAY_SIZE(file_path);
+#ifdef __LIBERNT__
+    IWebBrowser2 *frame_browser = NULL;
+    IHTMLWindow2 *window;
+#endif
 
     TRACE("%p %p %s %lx %s %p %ld %s %d %p\n", This, pDispatch, debugstr_w(lpszUrl),
             dwFlags, debugstr_w(lpszFrameName), pPostData, cbPostData,
             debugstr_w(lpszHeaders), fPlayNavSound, pfCancel);
+
+#ifdef __LIBERNT__
+    if(pDispatch && SUCCEEDED(IDispatch_QueryInterface(pDispatch, &IID_IHTMLWindow2, (void**)&window))) {
+        if(!is_top_window(window))
+            frame_browser = get_frame_browser(This, window, READYSTATE_UNINITIALIZED);
+        IHTMLWindow2_Release(window);
+    }
+#endif
 
     if(cbPostData) {
         post_data = SafeArrayCreateVector(VT_UI1, 0, cbPostData);
@@ -731,6 +793,10 @@ static HRESULT WINAPI DocObjectService_FireBeforeNavigate2(
 
     V_VT(params+6) = (VT_DISPATCH);
     V_DISPATCH(params+6) = (IDispatch*)This->doc_host->wb;
+#ifdef __LIBERNT__
+    if(frame_browser)
+        V_DISPATCH(params+6) = (IDispatch*)frame_browser;
+#endif
 
     /* Keep reference to This. It may be released in event handler. */
     IShellBrowser_AddRef(&This->IShellBrowser_iface);
@@ -745,33 +811,14 @@ static HRESULT WINAPI DocObjectService_FireBeforeNavigate2(
     SysFreeString(V_BSTR(&var_headers));
     SysFreeString(V_BSTR(&var_frame_name));
     SafeArrayDestroy(post_data);
+#ifdef __LIBERNT__
+    if(frame_browser)
+        IWebBrowser2_Release(frame_browser);
+#endif
 
     *pfCancel = !!cancel;
     return S_OK;
 }
-
-#ifdef __LIBERNT__
-static BOOL is_top_window(IHTMLWindow2 *window)
-{
-    IUnknown *top_unk, *window_unk;
-    IHTMLWindow2 *top = NULL;
-    BOOL ret = TRUE;
-
-    if(FAILED(IHTMLWindow2_get_top(window, &top)) || !top)
-        return TRUE;
-
-    if(SUCCEEDED(IHTMLWindow2_QueryInterface(top, &IID_IUnknown, (void**)&top_unk))) {
-        if(SUCCEEDED(IHTMLWindow2_QueryInterface(window, &IID_IUnknown, (void**)&window_unk))) {
-            ret = top_unk == window_unk;
-            IUnknown_Release(window_unk);
-        }
-        IUnknown_Release(top_unk);
-    }
-
-    IHTMLWindow2_Release(top);
-    return ret;
-}
-#endif
 
 static HRESULT WINAPI DocObjectService_FireNavigateComplete2(
         IDocObjectService* iface,
@@ -791,9 +838,13 @@ static HRESULT WINAPI DocObjectService_FireNavigateComplete2(
     TRACE("%p %p %lx\n", This, pHTMLWindow2, dwFlags);
 
 #ifdef __LIBERNT__
-    /* TODO: a frame's navigation fires its events on the frame's own browser object */
-    if(!is_top_window(pHTMLWindow2))
+    if(!is_top_window(pHTMLWindow2)) {
+        fire_frame_event(This, pHTMLWindow2, DISPID_NAVIGATECOMPLETE2, READYSTATE_LOADING);
         return S_OK;
+    }
+    release_frame_browsers(This, FALSE);
+    free(This->doc_host->left_url);
+    This->doc_host->left_url = NULL;
 #endif
 
     update_navigation_commands(This->doc_host);
@@ -878,9 +929,10 @@ static HRESULT WINAPI DocObjectService_FireDocumentComplete(
     TRACE("%p %p %lx\n", This, pHTMLWindow, dwFlags);
 
 #ifdef __LIBERNT__
-    /* TODO: a frame's navigation fires its events on the frame's own browser object */
-    if(!is_top_window(pHTMLWindow))
+    if(!is_top_window(pHTMLWindow)) {
+        fire_frame_event(This, pHTMLWindow, DISPID_DOCUMENTCOMPLETE, READYSTATE_COMPLETE);
         return S_OK;
+    }
 #endif
 
     hres = IHTMLWindow2_QueryInterface(pHTMLWindow, &IID_IHTMLPrivateWindow, (void**)&priv_window);
@@ -1002,6 +1054,9 @@ HRESULT create_browser_service(DocHost *doc_host, ShellBrowser **ret)
 
     sb->ref = 1;
     sb->doc_host = doc_host;
+#ifdef __LIBERNT__
+    list_init(&sb->frames);
+#endif
 
     *ret = sb;
     return S_OK;
@@ -1009,6 +1064,9 @@ HRESULT create_browser_service(DocHost *doc_host, ShellBrowser **ret)
 
 void detach_browser_service(ShellBrowser *sb)
 {
+#ifdef __LIBERNT__
+    release_frame_browsers(sb, TRUE);
+#endif
     sb->doc_host = NULL;
     IShellBrowser_Release(&sb->IShellBrowser_iface);
 }

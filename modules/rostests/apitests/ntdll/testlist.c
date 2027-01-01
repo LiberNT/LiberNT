@@ -48,6 +48,7 @@ extern void func_DebugRegisters(void);
 extern void func_DllLoadNotification(void);
 extern void func_DpcBehaviorRegistry(void);
 extern void func_ExFatRename(void);
+extern void func_CutCachedFile(void);
 extern void func_ExFatOverwrite(void);
 extern void func_FileStatInformation(void);
 extern void func_arm64_chpe(void);
@@ -56,10 +57,17 @@ extern void func_wow64_startup(void);
 extern void func_wow64_native_process(void);
 extern void func_KnownDlls(void);
 extern void func_FilterManagerErrors(void);
+extern void func_ImpersonationPrivilege(void);
+extern void func_CreatorSacl(void);
+extern void func_JobAffinity(void);
+extern void func_JobLimits(void);
+extern void func_TraceControl(void);
 extern void func_LdrBaseAddressIndex(void);
 extern void func_LdrBoundImports(void);
 extern void func_LdrEnumResources(void);
 extern void func_LdrFindResource_U(void);
+extern void func_LdrResources(void);
+extern void func_LongObjectNames(void);
 extern void func_LdrForwarderPath(void);
 extern void func_LdrInitOrder(void);
 extern void func_LdrGetProcedureAddress(void);
@@ -68,13 +76,19 @@ extern void func_LdrImageFileOptions(void);
 extern void func_LdrLoadDll(void);
 extern void func_LdrLoadILonlyEntryPoint(void);
 extern void func_LdrLoadILonlyLegacyStamp(void);
+extern void func_LdrArguments(void);
+extern void func_LdrLoadedModules(void);
+extern void func_LdrLongNames(void);
 extern void func_LdrModuleLockFileOpen(void);
 extern void func_LdrModuleEntry(void);
+extern void func_LdrOptionValues(void);
 extern void func_LdrQueryProcessModuleInformation(void);
+extern void func_LdrTlsSlots(void);
 extern void func_load_notifications(void);
 extern void func_LegacyDisplayDrivers(void);
 extern void func_LoadAppHive(void);
 extern void func_LoadKeyTarget(void);
+extern void func_LoaderLockTerminatedThread(void);
 extern void func_memmove(void);
 extern void func_memset(void);
 extern void func_Breakpoint(void);
@@ -113,6 +127,7 @@ extern void func_NullGsSelector(void);
 extern void func_RtlAceHelpers(void);
 extern void func_RtlRestoreContextConsolidate(void);
 extern void func_RtlLookupFunctionEntryIndirect(void);
+extern void func_RtlVirtualUnwindEpilog(void);
 extern void func_RtlVirtualUnwindFragment(void);
 extern void func_RtlVirtualUnwindTailJump(void);
 extern void func_SyscallDirectCall(void);
@@ -385,6 +400,7 @@ extern void func_NtWaitForObjects(void);
 extern void func_SatisfiedWait(void);
 extern void func_SharedUserData(void);
 extern void func_StackOverflow(void);
+extern void func_SuspendedPageWriter(void);
 extern void func_SystemProcessAccess(void);
 extern void func_SystemProcessCounters(void);
 extern void func_SystemProcessProtection(void);
@@ -409,6 +425,7 @@ extern void func_WorkingSetWatchRecords(void);
 extern void func_ViewCommitCharge(void);
 extern void func_Wow64ProcessParameters(void);
 #if defined(_M_IX86) || defined(_M_AMD64)
+extern void func_RtlInitializeContext(void);
 extern void func_UserModeException(void);
 #endif
 
@@ -428,10 +445,16 @@ extern void func_RtlIpv6StringToAddressEx(void);
 extern void func_RtlIpv4StringToAddressEx(void);
 extern void func_RtlEthernetAddress(void);
 extern void func_RtlRunOnce(void);
+extern void func_RtlRandom(void);
+extern void func_RtlResource(void);
+extern void func_RtlStatusErrors(void);
+extern void func_RtlChecksum(void);
+extern void func_RtlCompression(void);
 extern void func_TpActivationContext(void);
 extern void func_RtlSecurityObjects(void);
 extern void func_RtlSystemVolumeFolder(void);
 extern void func_RtlRXact(void);
+extern void func_RtlPathNames(void);
 extern void func_RtlPrivileges(void);
 extern void func_RtlSecurityDescriptor(void);
 extern void func_RtlAcl(void);
@@ -506,16 +529,24 @@ const struct test winetest_testlist[] =
     { "DllLoadNotification",            func_DllLoadNotification },
     { "DpcBehaviorRegistry",            func_DpcBehaviorRegistry },
     { "ExFatRename",                    func_ExFatRename },
+    { "CutCachedFile",                  func_CutCachedFile },
     { "ExFatOverwrite",                 func_ExFatOverwrite },
     { "FileStatInformation",            func_FileStatInformation },
     { "arm64_chpe",                     func_arm64_chpe },
     { "arm64ec_stack_probe",             func_arm64ec_stack_probe },
     { "KnownDlls",                      func_KnownDlls },
     { "FilterManagerErrors",            func_FilterManagerErrors },
+    { "ImpersonationPrivilege",         func_ImpersonationPrivilege },
+    { "CreatorSacl",                    func_CreatorSacl },
+    { "JobAffinity",                    func_JobAffinity },
+    { "JobLimits",                      func_JobLimits },
+    { "TraceControl",                   func_TraceControl },
     { "LdrBaseAddressIndex",            func_LdrBaseAddressIndex },
     { "LdrBoundImports",                func_LdrBoundImports },
     { "LdrEnumResources",               func_LdrEnumResources },
     { "LdrFindResource_U",              func_LdrFindResource_U },
+    { "LdrResources",                   func_LdrResources },
+    { "LongObjectNames",                func_LongObjectNames },
     { "LdrForwarderPath",               func_LdrForwarderPath },
     { "LdrInitOrder",                   func_LdrInitOrder },
     { "LdrGetProcedureAddress",         func_LdrGetProcedureAddress },
@@ -524,13 +555,19 @@ const struct test winetest_testlist[] =
     { "LdrLoadDll",                     func_LdrLoadDll },
     { "LdrLoadILonlyEntryPoint",         func_LdrLoadILonlyEntryPoint },
     { "LdrLoadILonlyLegacyStamp",        func_LdrLoadILonlyLegacyStamp },
+    { "LdrArguments",                   func_LdrArguments },
+    { "LdrLoadedModules",               func_LdrLoadedModules },
+    { "LdrLongNames",                   func_LdrLongNames },
     { "LdrModuleLockFileOpen",          func_LdrModuleLockFileOpen },
     { "LdrModuleEntry",                 func_LdrModuleEntry },
+    { "LdrOptionValues",                func_LdrOptionValues },
     { "LdrQueryProcessModuleInformation", func_LdrQueryProcessModuleInformation },
+    { "LdrTlsSlots",                    func_LdrTlsSlots },
     { "load_notifications",             func_load_notifications },
     { "LegacyDisplayDrivers",           func_LegacyDisplayDrivers },
     { "LoadAppHive",                    func_LoadAppHive },
     { "LoadKeyTarget",                  func_LoadKeyTarget },
+    { "LoaderLockTerminatedThread",     func_LoaderLockTerminatedThread },
     { "memmove",                        func_memmove },
     { "memset",                         func_memset },
     { "ApiSetMap",                      func_ApiSetMap },
@@ -570,6 +607,7 @@ const struct test winetest_testlist[] =
     { "RtlAceHelpers", func_RtlAceHelpers },
     { "RtlRestoreContextConsolidate",   func_RtlRestoreContextConsolidate },
     { "RtlLookupFunctionEntryIndirect", func_RtlLookupFunctionEntryIndirect },
+    { "RtlVirtualUnwindEpilog",         func_RtlVirtualUnwindEpilog },
     { "RtlVirtualUnwindFragment",       func_RtlVirtualUnwindFragment },
     { "RtlVirtualUnwindTailJump",       func_RtlVirtualUnwindTailJump },
     { "SyscallDirectCall",              func_SyscallDirectCall },
@@ -840,6 +878,7 @@ const struct test winetest_testlist[] =
     { "SatisfiedWait",                  func_SatisfiedWait },
     { "SharedUserData",                 func_SharedUserData },
     { "StackOverflow",                  func_StackOverflow },
+    { "SuspendedPageWriter",            func_SuspendedPageWriter },
     { "SystemProcessAccess",            func_SystemProcessAccess },
     { "SystemProcessCounters",          func_SystemProcessCounters },
     { "SystemProcessProtection",        func_SystemProcessProtection },
@@ -863,6 +902,7 @@ const struct test winetest_testlist[] =
     { "ViewCommitCharge",               func_ViewCommitCharge },
     { "Wow64ProcessParameters",         func_Wow64ProcessParameters },
 #if defined(_M_IX86) || defined(_M_AMD64)
+    { "RtlInitializeContext",           func_RtlInitializeContext },
     { "UserModeException",              func_UserModeException },
 #endif
 #ifdef _M_IX86
@@ -889,10 +929,16 @@ const struct test winetest_testlist[] =
     { "RtlIpv4StringToAddressEx", func_RtlIpv4StringToAddressEx },
     { "RtlEthernetAddress", func_RtlEthernetAddress },
     { "RtlRunOnce", func_RtlRunOnce },
+    { "RtlRandom", func_RtlRandom },
+    { "RtlResource", func_RtlResource },
+    { "RtlStatusErrors", func_RtlStatusErrors },
+    { "RtlChecksum", func_RtlChecksum },
+    { "RtlCompression", func_RtlCompression },
     { "TpActivationContext", func_TpActivationContext },
     { "RtlSecurityObjects", func_RtlSecurityObjects },
     { "RtlSystemVolumeFolder", func_RtlSystemVolumeFolder },
     { "RtlRXact", func_RtlRXact },
+    { "RtlPathNames",                                  func_RtlPathNames },
     { "RtlPrivileges", func_RtlPrivileges },
     { "RtlSecurityDescriptor", func_RtlSecurityDescriptor },
     { "RtlAcl", func_RtlAcl },

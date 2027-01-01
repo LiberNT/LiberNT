@@ -6,6 +6,8 @@ add_definitions(
     -D_NTDLLBUILD_
     -DNTDDI_VERSION=${LIBERNT_TARGET_NTDDI})
 
+include_directories(${ARCH})
+
 if(WOW64_I386_RUNTIME)
     set_property(SOURCE processorinfo.c APPEND PROPERTY COMPILE_DEFINITIONS WOW64_I386_RUNTIME)
 endif()
@@ -57,8 +59,8 @@ list(APPEND SOURCE
     bootstatus.c
     calendar.c
     resourcelength.c
-    compress.c
-    crc32.c
+    compression.c
+    checksum.c
     criticalsection.c
     dbgbuffer.c
     activeframe.c
@@ -66,7 +68,7 @@ list(APPEND SOURCE
     debugservice.c
     runencode.c
     processenv.c
-    error.c
+    statuserror.c
     raiseexception.c
     unhandledfilter.c
     findmessage.c
@@ -93,13 +95,13 @@ list(APPEND SOURCE
     prefixtable.c
     priv.c
     processorinfo.c
-    random.c
+    randomnumber.c
     rangeset.c
     rbtree.c
     regquery.c
     registrykeys.c
-    res.c
-    resource.c
+    imageresource.c
+    resourcelock.c
     rxact.c
     sd.c
     sectoken.c
@@ -108,11 +110,11 @@ list(APPEND SOURCE
     sid.c
     sidhash.c
     boundary.c
-    slist.c
     shortname.c
     splay.c
     sxsmanifest.c
     sysvol.c
+    xpress.c
     zoneinfo.c
     tracedatabase.c
     codepages.c
@@ -131,32 +133,35 @@ list(APPEND SOURCE
 
 if(ARCH STREQUAL "i386")
     list(APPEND ASM_SOURCE
+        i386/context_asm.S
         i386/debug_asm.S
-        i386/except_asm.s
-        i386/interlck.S
-        i386/res_asm.s)
+        i386/resource_asm.S
+        i386/slist_asm.S)
     list(APPEND SOURCE
+        callers.c
+        i386/context.c
         i386/except.c
-        i386/thread.c)
+        slist.c)
 elseif(ARCH STREQUAL "amd64")
     list(APPEND ASM_SOURCE
+        amd64/context_asm.S
         amd64/debug_asm.S
-        amd64/except_asm.S
-        amd64/slist.S
-        amd64/unwind-asm.s)
+        amd64/slist_asm.S)
     list(APPEND SOURCE
         bitset64.c
+        callers.c
         functiontables.c
+        amd64/context.c
         amd64/except.c
+        amd64/framewalk.c
+        amd64/slist.c
         amd64/unwind.c
-        amd64/stubs.c
         unwind2.c)
 
-    # RtlWalkFrameChain protects arbitrary stack reads with native SEH. Clang
-    # must model asynchronous faults so those loads remain inside the scope.
+    # A stack walk reads memory that can fault at any load, not only in calls
     if(CMAKE_C_COMPILER_ID STREQUAL "Clang" AND NOT USE_DUMMY_PSEH)
-        set_property(SOURCE amd64/unwind.c PROPERTY SKIP_PRECOMPILE_HEADERS ON)
-        set_property(SOURCE amd64/unwind.c APPEND PROPERTY COMPILE_OPTIONS -Xclang -fasync-exceptions)
+        set_property(SOURCE amd64/framewalk.c PROPERTY SKIP_PRECOMPILE_HEADERS ON)
+        set_property(SOURCE amd64/framewalk.c APPEND PROPERTY COMPILE_OPTIONS -Xclang -fasync-exceptions)
     endif()
 elseif(ARCH STREQUAL "arm")
     list(APPEND ASM_SOURCE
@@ -165,10 +170,12 @@ elseif(ARCH STREQUAL "arm")
         arm/except_asm.S)
     list(APPEND SOURCE
         arm/context.c
+        callers.c
         arm/except.c
-        arm/unwind.c)
+        arm/unwind.c
+        slist.c
+        slistops.c)
 elseif(ARCH STREQUAL "arm64")
-    list(REMOVE_ITEM SOURCE slist.c)
     list(APPEND ASM_SOURCE
         arm64/context_asm.S
         arm64/debug_asm.S
@@ -180,13 +187,13 @@ elseif(ARCH STREQUAL "arm64")
     list(APPEND SOURCE
         bitset64.c
         arm64/context.c
+        callers.c
         arm64/except.c
         arm64/slist.c
         arm64/unwind.c
         functiontables.c
         unwind2.c)
 elseif(ARCH STREQUAL "riscv64")
-    list(REMOVE_ITEM SOURCE slist.c)
     list(APPEND ASM_SOURCE
         riscv64/context_asm.S
         riscv64/restore_asm.S
@@ -204,7 +211,9 @@ elseif(ARCH STREQUAL "ppc")
         ppc/context_asm.S)
     list(APPEND SOURCE
         ppc/except.c
-        ppc/unwind.c)
+        ppc/unwind.c
+        slist.c
+        slistops.c)
 endif()
 
 if(ARCH STREQUAL "arm64")

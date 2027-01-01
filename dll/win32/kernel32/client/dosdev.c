@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Win32 Base API
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     DOS device names
+ * PURPOSE:     Names of DOS devices
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -308,10 +308,7 @@ DefineDosDeviceW(DWORD dwFlags, LPCWSTR lpDeviceName, LPCWSTR lpTargetPath)
     NTSTATUS Status;
 
     if (!BasepAreDefineFlagsValid(dwFlags, lpDeviceName, lpTargetPath))
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_INVALID_PARAMETER);
     if (!lpDeviceName)
         return TRUE;
 
@@ -334,10 +331,7 @@ DefineDosDeviceW(DWORD dwFlags, LPCWSTR lpDeviceName, LPCWSTR lpTargetPath)
         Status = BasepDefineDevice(dwFlags, &Device, &Target);
     if (FreeTarget)
         RtlFreeHeap(RtlGetProcessHeap(), 0, Target.Buffer);
-    if (NT_SUCCESS(Status))
-        return TRUE;
-    BaseSetLastNTError(Status);
-    return FALSE;
+    return BasepStatusResult(Status);
 }
 
 BOOL
@@ -355,5 +349,3 @@ DefineDosDeviceA(DWORD dwFlags, LPCSTR lpDeviceName, LPCSTR lpTargetPath)
     RtlFreeUnicodeString(&Device);
     return Result;
 }
-
-/* EOF */

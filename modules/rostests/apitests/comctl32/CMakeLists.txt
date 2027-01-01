@@ -7,6 +7,7 @@ list(APPEND SOURCE
     ButtonClickPoint.c
     ButtonIdealFont.c
     ButtonImeContext.c
+    ButtonThemeHandle.c
     ClassModule.c
     ComboCloseSelect.c
     ControlBackground.c
@@ -22,6 +23,7 @@ list(APPEND SOURCE
     ListViewArrangeScroll.c
     ListViewFirstPaint.c
     ListViewFocusCues.c
+    MonthCalGridInfo.c
     StatusBarHeight.c
     ListViewGroupCells.c
     ListViewGroups.c
@@ -44,9 +46,11 @@ list(APPEND SOURCE
     PropSheetTitle.c
     PropSheetWizardInit.c
     RebarColors.c
+    RebarRowHeight.c
     RtlReading.c
     ScrollBarControl.c
     TabControlKeys.c
+    TabItemExtra.c
     StatusBarResize.c
     SysLinkIdealSize.c
     TaskDialogFont.c

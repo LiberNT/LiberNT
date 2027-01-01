@@ -282,7 +282,7 @@ SECURITY_STATUS keystore_delete(const WCHAR *name, BOOL machine)
 
 SECURITY_STATUS keystore_enum(BOOL machine, void **state, NCryptKeyName **key_name)
 {
-    struct keystore_enum_state *enum_state = *state;
+    struct keystore_enum_state *enum_state;
     const struct keystore_header *header;
     const WCHAR *name, *algorithm;
     const BYTE *protected_data;
@@ -296,6 +296,7 @@ SECURITY_STATUS keystore_enum(BOOL machine, void **state, NCryptKeyName **key_na
     if (!key_name || !state)
         return NTE_INVALID_PARAMETER;
     *key_name = NULL;
+    enum_state = *state;
     if (enum_state && enum_state->magic != KEYSTORE_MAGIC)
         return NTE_INVALID_PARAMETER;
     if (!enum_state)

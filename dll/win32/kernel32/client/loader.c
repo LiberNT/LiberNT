@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Win32 Base API
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     LoadModule and the module entry points kept for old programs
+ * PURPOSE:     Loading of a program for 16-bit callers
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -157,5 +157,3 @@ BaseProcessInitPostImport(VOID)
 {
     return STATUS_SUCCESS;
 }
-
-/* EOF */

@@ -15951,14 +15951,6 @@ static bool instr_requires_unrolling(struct hlsl_ctx *ctx, struct hlsl_ir_node *
 
     switch (instr->type)
     {
-        case HLSL_IR_LOAD:
-            *required |= variable_requires_unrolling(&hlsl_ir_load(instr)->src);
-            break;
-
-        case HLSL_IR_STORE:
-            *required |= variable_requires_unrolling(&hlsl_ir_store(instr)->lhs);
-            break;
-
         case HLSL_IR_RESOURCE_LOAD:
         {
             const struct hlsl_ir_resource_load *load = hlsl_ir_resource_load(instr);
@@ -15980,6 +15972,47 @@ static bool instr_requires_unrolling(struct hlsl_ctx *ctx, struct hlsl_ir_node *
 
         default:
             break;
+    }
+
+    return false;
+}
+
+static bool block_requires_unrolling_for_variables(const struct hlsl_block *block)
+{
+    const struct hlsl_ir_switch_case *c;
+    const struct hlsl_ir_node *instr;
+
+    LIST_FOR_EACH_ENTRY(instr, &block->instrs, struct hlsl_ir_node, entry)
+    {
+        switch (instr->type)
+        {
+            case HLSL_IR_LOAD:
+                if (variable_requires_unrolling(&hlsl_ir_load(instr)->src))
+                    return true;
+                break;
+
+            case HLSL_IR_STORE:
+                if (variable_requires_unrolling(&hlsl_ir_store(instr)->lhs))
+                    return true;
+                break;
+
+            case HLSL_IR_IF:
+                if (block_requires_unrolling_for_variables(&hlsl_ir_if(instr)->then_block)
+                        || block_requires_unrolling_for_variables(&hlsl_ir_if(instr)->else_block))
+                    return true;
+                break;
+
+            case HLSL_IR_SWITCH:
+                LIST_FOR_EACH_ENTRY(c, &hlsl_ir_switch(instr)->cases, struct hlsl_ir_switch_case, entry)
+                {
+                    if (block_requires_unrolling_for_variables(&c->body))
+                        return true;
+                }
+                break;
+
+            default:
+                break;
+        }
     }
 
     return false;
@@ -16118,11 +16151,12 @@ static bool find_unresolved_jump(struct hlsl_ctx *ctx, struct hlsl_ir_node *inst
 
 /* The native compiler keeps a loop without an attribute when one of its
  * iterations is expensive, unless something in it works only unrolled. */
-static bool loop_may_be_kept(struct hlsl_ctx *ctx, struct hlsl_ir_loop *loop)
+static bool loop_may_be_kept(struct hlsl_ctx *ctx, struct hlsl_ir_loop *loop, bool *variables)
 {
     bool required = false, derivatives = false;
     unsigned int jump_count = 0;
 
+    *variables = false;
     if (loop->unroll_type != HLSL_LOOP_UNROLL || ctx->avoid_flow_control || hlsl_version_lt(ctx, 4, 0))
         return false;
 
@@ -16130,6 +16164,9 @@ static bool loop_may_be_kept(struct hlsl_ctx *ctx, struct hlsl_ir_loop *loop)
     hlsl_transform_ir(ctx, instr_requires_unrolling, &loop->iter, &required);
     hlsl_transform_ir(ctx, instr_uses_derivatives, &loop->body, &derivatives);
     hlsl_transform_ir(ctx, find_unresolved_jump, &loop->body, &jump_count);
+
+    *variables = block_requires_unrolling_for_variables(&loop->body)
+            || block_requires_unrolling_for_variables(&loop->iter);
 
     /* The loop condition is a jump as well. */
     return !required && !(derivatives && jump_count > 1);
@@ -16154,7 +16191,7 @@ static bool loop_unrolling_unroll_loop(struct hlsl_ctx *ctx, struct hlsl_block *
     unsigned int max_iterations, i, index;
     struct copy_propagation_state state;
     struct hlsl_ir_if *target_if;
-    bool may_keep, expensive;
+    bool may_keep, variables, expensive;
 
     hlsl_block_init(&draft);
     hlsl_block_init(&tmp_dst);
@@ -16170,8 +16207,8 @@ static bool loop_unrolling_unroll_loop(struct hlsl_ctx *ctx, struct hlsl_block *
 
     max_iterations = loop_unrolling_get_max_iterations(ctx, loop, unroll_limit);
     copy_propagation_state_init(&state, ctx);
-    may_keep = loop_may_be_kept(ctx, loop);
-    expensive = loop->has_nested_loop;
+    may_keep = loop_may_be_kept(ctx, loop, &variables);
+    expensive = loop->has_nested_loop && !variables;
 
     state.stop = &loop->node;
     index_instructions(block, 2);
@@ -16234,12 +16271,19 @@ static bool loop_unrolling_unroll_loop(struct hlsl_ctx *ctx, struct hlsl_block *
             loop_unrolling_simplify(ctx, &target_if->then_block, &state, &index);
         }
 
+        if (may_keep && variables && block_requires_unrolling_for_variables(&target_if->then_block))
+        {
+            if (i)
+                goto fail;
+            expensive = true;
+        }
+
         if (loop_unrolling_check_val(&state, broken))
             break;
 
         if (may_keep)
         {
-            if (!expensive)
+            if (!expensive && !variables)
                 hlsl_transform_ir(ctx, instr_is_expensive_to_unroll, &target_if->then_block, &expensive);
             if (expensive && i)
                 goto fail;
@@ -16316,8 +16360,16 @@ static bool unroll_loops(struct hlsl_ctx *ctx, struct hlsl_ir_node *node, void *
         unroll_limit = c->value.u[0].u;
     }
 
+#ifdef __LIBERNT__
+    if (!loop_unrolling_unroll_loop(ctx, program, loop, unroll_limit, false))
+    {
+        loop->unroll_type = HLSL_LOOP_FORCE_LOOP;
+        return false;
+    }
+#else
     if (!loop_unrolling_unroll_loop(ctx, program, loop, unroll_limit, false))
         loop->unroll_type = HLSL_LOOP_FORCE_LOOP;
+#endif
 
     return true;
 }

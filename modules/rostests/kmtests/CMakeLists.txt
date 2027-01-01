@@ -471,6 +471,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_mm/ZwMapViewOfSection.c
     ntos_ob/ObCallbacks.c
     ntos_ob/ObTagged.c
+    ntos_ob/ObDriveLink.c
     ntos_ob/ObHandle.c
     ntos_ob/ObOpenByPointer.c
     ntos_ob/ObQuery.c
@@ -574,6 +575,8 @@ list(APPEND KMTEST_DRV_SOURCE
     rtl/RtlIsValidOemCharacter.c
     rtl/RtlModern.c
     rtl/RtlTokenMembership.c
+    rtl/RtlChunksKM.c
+    rtl/RtlImageResourcesKM.c
     rtl/RtlRandomKM.c
     rtl/RtlRangeList.c
     rtl/RtlCmResource.c
@@ -931,6 +934,7 @@ list(APPEND KMTEST_SOURCE
     tcpip/TcpIp_user.c
     netio/wskdatagram/wskdatagram_user.c
     netio/wskname/wskname_user.c
+    wfp/wfp_context/wfp_context_user.c
     wfp/wfp_listen/wfp_listen_user.c
     wfp/wfp_state/wfp_state_user.c
     wfp/wfp_tcp/wfp_tcp_user.c

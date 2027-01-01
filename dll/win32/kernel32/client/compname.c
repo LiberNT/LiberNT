@@ -1,12 +1,11 @@
 /*
  * PROJECT:     LiberNT Win32 Base API
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Names of the computer and its alternate names
+ * PURPOSE:     Names of the computer
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <k32.h>
-#include <windns.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -111,16 +110,6 @@ BasepWriteNameValue(
     return Status;
 }
 
-static BOOL
-BasepNameResult(
-    _In_ NTSTATUS Status)
-{
-    if (NT_SUCCESS(Status))
-        return TRUE;
-    BaseSetLastNTError(Status);
-    return FALSE;
-}
-
 /* Runs a wide name function for an ANSI caller */
 static BOOL
 BasepGetAnsiName(
@@ -141,10 +130,7 @@ BasepGetAnsiName(
         return FALSE;
     Name = RtlAllocateHeap(RtlGetProcessHeap(), 0, (Length + 1) * sizeof(WCHAR));
     if (!Name)
-    {
-        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_NOT_ENOUGH_MEMORY);
     if (Get(Context, Name, &Length))
     {
         Error = GetLastError();
@@ -184,8 +170,7 @@ BasepReturnName(
         if (ClearSmallBuffer && *Size)
             Buffer[0] = UNICODE_NULL;
         *Size = Needed;
-        SetLastError(ERROR_MORE_DATA);
-        return FALSE;
+        return BasepFailure(ERROR_MORE_DATA);
     }
     RtlCopyMemory(Buffer, Name, Length * sizeof(WCHAR));
     Buffer[Length] = UNICODE_NULL;
@@ -263,7 +248,7 @@ BasepGetFullName(
     if (!NT_SUCCESS(Status))
     {
         *Size = 0;
-        return BasepNameResult(Status);
+        return BasepStatusResult(Status);
     }
 
     /* The host and its dot are left in a buffer that has no room for the domain */
@@ -282,7 +267,7 @@ BasepGetFullName(
     if (!NT_SUCCESS(Status))
     {
         *Size = 0;
-        return BasepNameResult(Status);
+        return BasepStatusResult(Status);
     }
 
     /* The dot of an empty domain is dropped but still counts in the size asked for */
@@ -316,10 +301,7 @@ GetComputerNameExW(COMPUTER_NAME_FORMAT NameType, LPWSTR lpBuffer, LPDWORD nSize
     BOOL Result;
 
     if ((ULONG)NameType >= ComputerNameMax || !nSize || (*nSize && !lpBuffer))
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_INVALID_PARAMETER);
 
     if (Format == ComputerNameDnsFullyQualified)
     {
@@ -333,7 +315,7 @@ GetComputerNameExW(COMPUTER_NAME_FORMAT NameType, LPWSTR lpBuffer, LPDWORD nSize
     {
         Status = BasepReadName(Format, &Cluster, &Name, &Length);
         if (!NT_SUCCESS(Status))
-            return BasepNameResult(Status);
+            return BasepStatusResult(Status);
     }
 
     Result = BasepReturnName(Name, Length, Length + 1, TRUE, lpBuffer, nSize);
@@ -352,10 +334,7 @@ WINAPI
 GetComputerNameExA(COMPUTER_NAME_FORMAT NameType, LPSTR lpBuffer, LPDWORD nSize)
 {
     if ((ULONG)NameType >= ComputerNameMax || !nSize || (*nSize && !lpBuffer))
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_INVALID_PARAMETER);
     return BasepGetAnsiName(BasepGetNameOfFormat, NameType, lpBuffer, nSize, ERROR_MORE_DATA);
 }
 
@@ -370,13 +349,10 @@ GetComputerNameW(LPWSTR lpBuffer, LPDWORD lpnSize)
     BOOL Result;
 
     if (!lpnSize || (*lpnSize && !lpBuffer))
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_INVALID_PARAMETER);
     Status = BasepReadName(ComputerNameNetBIOS, &Cluster, &Name, &Length);
     if (!NT_SUCCESS(Status))
-        return BasepNameResult(Status);
+        return BasepStatusResult(Status);
 
     /* Only the name of a cluster node clears a buffer that is too small */
     Result = BasepReturnName(Name, Length, Length + 1, Cluster, lpBuffer, lpnSize);
@@ -386,15 +362,20 @@ GetComputerNameW(LPWSTR lpBuffer, LPDWORD lpnSize)
     return Result;
 }
 
+static BOOL
+BasepGetNetBiosName(ULONG_PTR Context, PWSTR Buffer, PDWORD Size)
+{
+    UNREFERENCED_PARAMETER(Context);
+    return GetComputerNameW(Buffer, Size);
+}
+
 BOOL
 WINAPI
 GetComputerNameA(LPSTR lpBuffer, LPDWORD lpnSize)
 {
-    if (GetComputerNameExA(ComputerNameNetBIOS, lpBuffer, lpnSize))
-        return TRUE;
-    if (GetLastError() == ERROR_MORE_DATA)
-        SetLastError(ERROR_BUFFER_OVERFLOW);
-    return FALSE;
+    if (!lpnSize)
+        return BasepFailure(ERROR_INVALID_PARAMETER);
+    return BasepGetAnsiName(BasepGetNetBiosName, 0, lpBuffer, lpnSize, ERROR_BUFFER_OVERFLOW);
 }
 
 BOOL
@@ -408,10 +389,7 @@ DnsHostnameToComputerNameW(LPCWSTR lpHostname, LPWSTR lpComputerName, LPDWORD nS
     BOOLEAN Lossy;
 
     if (!lpHostname || !nSize)
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_INVALID_PARAMETER);
 
     Length = (ULONG)min(wcscspn(lpHostname, L"."), MAX_COMPUTERNAME_LENGTH);
     RtlCopyMemory(Name, lpHostname, Length * sizeof(WCHAR));
@@ -437,8 +415,7 @@ DnsHostnameToComputerNameW(LPCWSTR lpHostname, LPWSTR lpComputerName, LPDWORD nS
     if (*nSize <= Length)
     {
         *nSize = Length;
-        SetLastError(ERROR_MORE_DATA);
-        return FALSE;
+        return BasepFailure(ERROR_MORE_DATA);
     }
     RtlCopyMemory(lpComputerName, Name, (Length + 1) * sizeof(WCHAR));
     *nSize = Length;
@@ -456,15 +433,9 @@ DnsHostnameToComputerNameA(LPCSTR lpHostname, LPSTR lpComputerName, LPDWORD nSiz
     BOOL Result;
 
     if (!lpHostname || !nSize)
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_INVALID_PARAMETER);
     if (!RtlCreateUnicodeStringFromAsciiz(&Hostname, lpHostname))
-    {
-        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_NOT_ENOUGH_MEMORY);
     Result = DnsHostnameToComputerNameW(Hostname.Buffer, Name, &Length);
     RtlFreeUnicodeString(&Hostname);
     if (!Result)
@@ -478,8 +449,7 @@ DnsHostnameToComputerNameA(LPCSTR lpHostname, LPSTR lpComputerName, LPDWORD nSiz
             *nSize = Length - 1;
         else if (*nSize)
             lpComputerName[0] = (CHAR)Name[0];
-        SetLastError(ERROR_MORE_DATA);
-        return FALSE;
+        return BasepFailure(ERROR_MORE_DATA);
     }
     RtlInitEmptyAnsiString(&Narrow, lpComputerName, (USHORT)min(*nSize, MAXUSHORT));
     RtlUnicodeStringToAnsiString(&Narrow, &Computer, FALSE);
@@ -859,14 +829,11 @@ SetComputerNameExW(COMPUTER_NAME_FORMAT NameType, LPCWSTR lpBuffer)
             Valid = !*lpBuffer || BasepIsDnsName(lpBuffer, DnsNameDomain);
     }
     if (!Valid)
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_INVALID_PARAMETER);
 
     if (NameType == ComputerNamePhysicalNetBIOS)
     {
-        return BasepNameResult(BasepWriteNameValue(&BasepPendingNameKey, &BasepComputerNameValue, REG_SZ,
+        return BasepStatusResult(BasepWriteNameValue(&BasepPendingNameKey, &BasepComputerNameValue, REG_SZ,
                                                    lpBuffer, (ULONG)wcslen(lpBuffer) + 1));
     }
 
@@ -884,7 +851,7 @@ SetComputerNameExW(COMPUTER_NAME_FORMAT NameType, LPCWSTR lpBuffer)
     }
     if (NT_SUCCESS(Status))
         SetLastError(ERROR_SUCCESS);
-    return BasepNameResult(Status);
+    return BasepStatusResult(Status);
 }
 
 BOOL
@@ -895,10 +862,7 @@ SetComputerNameExA(COMPUTER_NAME_FORMAT NameType, LPCSTR lpBuffer)
     BOOL Result;
 
     if (!RtlCreateUnicodeStringFromAsciiz(&Name, lpBuffer ? lpBuffer : ""))
-    {
-        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_NOT_ENOUGH_MEMORY);
     Result = SetComputerNameExW(NameType, Name.Buffer);
     RtlFreeUnicodeString(&Name);
     return Result;
@@ -1001,5 +965,3 @@ SetLocalPrimaryComputerNameA(LPCSTR lpAltDnsFQHostname, ULONG ulFlags)
 {
     return BasepChangeNameA(SetLocalPrimaryComputerNameW, lpAltDnsFQHostname, ulFlags);
 }
-
-/* EOF */

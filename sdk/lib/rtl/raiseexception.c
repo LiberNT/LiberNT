@@ -10,7 +10,11 @@
 #define NDEBUG
 #include <debug.h>
 
-#define MAXIMUM_SKIPPED_FRAMES 0xFE
+#define MAXIMUM_SKIPPED_FRAMES (sizeof(PVOID) == sizeof(ULONG64) ? 0xFE : 0xFF)
+
+#ifndef RTLP_RAISE_STATUS_FLAGS
+#define RTLP_RAISE_STATUS_FLAGS (EXCEPTION_NONCONTINUABLE | EXCEPTION_SOFTWARE_ORIGINATE)
+#endif
 
 #ifndef RTLP_RAISE_STATUS_ADDRESS
 #define RTLP_RAISE_STATUS_ADDRESS(Context) _ReturnAddress()
@@ -83,7 +87,7 @@ RtlRaiseStatus(
 
     RtlZeroMemory(&ExceptionRecord, sizeof(ExceptionRecord));
     ExceptionRecord.ExceptionCode = Status;
-    ExceptionRecord.ExceptionFlags = EXCEPTION_NONCONTINUABLE | EXCEPTION_SOFTWARE_ORIGINATE;
+    ExceptionRecord.ExceptionFlags = RTLP_RAISE_STATUS_FLAGS;
     ExceptionRecord.ExceptionAddress = RTLP_RAISE_STATUS_ADDRESS(&Context);
     RtlpGiveUpRaise(RtlpDispatchRaisedException(&ExceptionRecord, &Context));
 }

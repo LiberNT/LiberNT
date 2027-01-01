@@ -662,10 +662,7 @@ BasepReadSnapshot(
 
     Status = NtMapViewOfSection(Snapshot, NtCurrentProcess(), (PVOID *)&Header, 0, 0, NULL, &ViewSize, ViewUnmap, 0, PAGE_READWRITE);
     if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
+        return BasepStatusResult(Status);
 
     if (First)
         Header->Lists[Type].Current = 0;
@@ -905,10 +902,7 @@ BasepReadHeapBlock(
     }
     Status = BasepOpenTarget(ProcessId, &Target);
     if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
+        return BasepStatusResult(Status);
 
     /* TODO: the blocks of another process need a walk that runs inside it */
     if (Target.Current && BasepIsProcessHeap(&Target, Heap) && RtlLockHeap((PVOID)Heap))

@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Win32 Base API
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Closing, duplicating and marking object handles
+ * PURPOSE:     Handles of kernel objects
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -33,22 +33,12 @@ TranslateStdHandle(HANDLE hHandle)
     }
 }
 
-static BOOL
-BasepHandleResult(
-    _In_ NTSTATUS Status)
-{
-    if (NT_SUCCESS(Status))
-        return TRUE;
-    BaseSetLastNTError(Status);
-    return FALSE;
-}
-
 BOOL
 WINAPI
 DECLSPEC_HOTPATCH
 CloseHandle(HANDLE hObject)
 {
-    return BasepHandleResult(NtClose(TranslateStdHandle(hObject)));
+    return BasepStatusResult(NtClose(TranslateStdHandle(hObject)));
 }
 
 BOOL
@@ -57,7 +47,7 @@ DECLSPEC_HOTPATCH
 DuplicateHandle(HANDLE hSourceProcessHandle, HANDLE hSourceHandle, HANDLE hTargetProcessHandle, LPHANDLE lpTargetHandle,
                 DWORD dwDesiredAccess, BOOL bInheritHandle, DWORD dwOptions)
 {
-    return BasepHandleResult(NtDuplicateObject(hSourceProcessHandle, TranslateStdHandle(hSourceHandle), hTargetProcessHandle,
+    return BasepStatusResult(NtDuplicateObject(hSourceProcessHandle, TranslateStdHandle(hSourceHandle), hTargetProcessHandle,
                                                lpTargetHandle, dwDesiredAccess, bInheritHandle ? OBJ_INHERIT : 0, dwOptions));
 }
 
@@ -75,7 +65,7 @@ GetHandleInformation(HANDLE hObject, LPDWORD lpdwFlags)
         *lpdwFlags = (Information.Inherit ? HANDLE_FLAG_INHERIT : 0) |
                      (Information.ProtectFromClose ? HANDLE_FLAG_PROTECT_FROM_CLOSE : 0);
     }
-    return BasepHandleResult(Status);
+    return BasepStatusResult(Status);
 }
 
 BOOL
@@ -96,7 +86,7 @@ SetHandleInformation(HANDLE hObject, DWORD dwMask, DWORD dwFlags)
             Information.ProtectFromClose = (dwFlags & HANDLE_FLAG_PROTECT_FROM_CLOSE) != 0;
         Status = NtSetInformationObject(Handle, ObjectHandleFlagInformation, &Information, sizeof(Information));
     }
-    return BasepHandleResult(Status);
+    return BasepStatusResult(Status);
 }
 
 UINT
@@ -121,8 +111,7 @@ SetHandleContext(HANDLE hObject, DWORD dwContext)
 {
     UNREFERENCED_PARAMETER(hObject);
     UNREFERENCED_PARAMETER(dwContext);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return FALSE;
+    return BasepFailure(ERROR_CALL_NOT_IMPLEMENTED);
 }
 
 HANDLE
@@ -132,5 +121,3 @@ CreateSocketHandle(VOID)
     SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
     return INVALID_HANDLE_VALUE;
 }
-
-/* EOF */

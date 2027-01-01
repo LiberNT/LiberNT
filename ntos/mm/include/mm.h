@@ -862,6 +862,7 @@ VOID MiTlbBatchAdd(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 VirtualAddress,
 VOID MiTlbBatchAddClone(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 VirtualAddress, _In_ ULONG Frame,
                         _Inout_ struct _MI_CLONE_PAGE *Page);
 BOOLEAN MiSegmentDereferenceAndClose(_Inout_ PMI_SEGMENT Segment);
+VOID MiSegmentDereferenceAndCut(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset);
 VOID MiSegmentCloseWhenUnused(_Inout_ PMI_SEGMENT Segment);
 ULONG MiSegmentPurgeUnused(_Inout_ PMI_SYSTEM System, _In_ ULONG MaximumCount);
 ULONG MiSegmentTrimUnused(_Inout_ PMI_SYSTEM System);
@@ -873,6 +874,7 @@ BOOLEAN MiSegmentPurge(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ UL
 BOOLEAN MiSegmentPurgeUnmodified(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length);
 BOOLEAN MiSegmentPurgeTruncation(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length);
 VOID MiSegmentZeroPageTail(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset);
+BOOLEAN MiSegmentCut(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ BOOLEAN Discard);
 BOOLEAN MiSegmentHoldsFrames(_Inout_ PMI_SEGMENT Segment);
 BOOLEAN MiSegmentIsResident(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length);
 NTSTATUS MiSegmentMakeResident(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length);
@@ -882,6 +884,7 @@ NTSTATUS MiSegmentFaultInEx(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Page, _In_
                             _Out_opt_ PBOOLEAN InPage, _Inout_opt_ PMI_FAULT_TRACE Trace);
 NTSTATUS MiSegmentMakeResidentBeyond(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length,
                                      _In_ ULONG64 ValidDataLength);
+NTSTATUS MiSegmentZeroAbsent(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length);
 NTSTATUS MiSegmentPrefetch(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length);
 NTSTATUS MiPrefetchVirtualRange(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 Base, _In_ ULONG64 Size);
 VOID MiSegmentDrainReads(_Inout_ PMI_SEGMENT Segment, _Inout_ PMI_ASYNC_DRAIN Drain);

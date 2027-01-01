@@ -389,9 +389,6 @@ LdrpFreeUnicodeString(PUNICODE_STRING String);
 VOID NTAPI
 LdrpRecordUnloadEvent(_In_ PLDR_DATA_TABLE_ENTRY LdrEntry);
 
-VOID NTAPI
-LdrpGetShimEngineInterface(VOID);
-
 VOID
 NTAPI
 LdrpLoadShimEngine(IN PWSTR ImageName,
@@ -810,13 +807,22 @@ BOOLEAN
 RtlpArchQueryPerformanceFrequency(
     _Out_ PLARGE_INTEGER Frequency);
 
+#define RTLP_MAX_RESOURCE_LANGUAGES 20
+
+ULONG
+RtlpAddResourceLanguage(
+    _Inout_updates_(RTLP_MAX_RESOURCE_LANGUAGES) PUSHORT Languages,
+    _In_ ULONG Count,
+    _In_ USHORT Language);
+
 NTSTATUS
 LdrpFindModuleResourceEntry(
-    PVOID BaseAddress,
-    LDR_RESOURCE_INFO *Info,
-    ULONG Level,
-    PVOID *Entry,
-    BOOLEAN WantDirectory);
+    _In_ PVOID BaseAddress,
+    _In_ PLDR_RESOURCE_INFO Info,
+    _In_ ULONG Level,
+    _Out_ PVOID *Resource,
+    _In_ BOOLEAN WantDirectory,
+    _Out_opt_ PULONG Language);
 
 NTSTATUS
 NTAPI

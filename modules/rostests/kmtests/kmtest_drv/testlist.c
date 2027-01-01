@@ -563,6 +563,8 @@ KMT_TESTFUNC Test_RtlImageKM;
 KMT_TESTFUNC Test_CrtSecureKM;
 KMT_TESTFUNC Test_CrtSecureKMNarrow;
 KMT_TESTFUNC Test_RtlQueryRegistryKM;
+KMT_TESTFUNC Test_RtlChunksKM;
+KMT_TESTFUNC Test_RtlImageResourcesKM;
 KMT_TESTFUNC Test_RtlRandomKM;
 KMT_TESTFUNC Test_ZwSystemInfoKM;
 KMT_TESTFUNC Test_KePulseWaiter;
@@ -625,6 +627,7 @@ KMT_TESTFUNC Test_ObHandle;
 KMT_TESTFUNC Test_ObQuery;
 KMT_TESTFUNC Test_ObReference;
 KMT_TESTFUNC Test_ObSecurity;
+KMT_TESTFUNC Test_ObDriveLink;
 KMT_TESTFUNC Test_ObSymbolicLink;
 KMT_TESTFUNC Test_ObType;
 KMT_TESTFUNC Test_ObTypeClean;
@@ -1334,6 +1337,7 @@ const KMT_TEST TestList[] =
     { "ObOpenByPointer",                    Test_ObOpenByPointer },
     { "ObQuery",                            Test_ObQuery },
     { "ObReference",                        Test_ObReference },
+    { "ObDriveLink",                        Test_ObDriveLink },
     { "ObSdCache",                          Test_ObSdCache },
     { "ObSecurity",                         Test_ObSecurity },
     { "ObSecurityDescKM",                   Test_ObSecurityDescKM },
@@ -1447,6 +1451,8 @@ const KMT_TEST TestList[] =
     { "CrtSecureKM",                        Test_CrtSecureKM },
     { "CrtSecureKMNarrow",                  Test_CrtSecureKMNarrow },
     { "RtlQueryRegistryKM",                 Test_RtlQueryRegistryKM },
+    { "RtlChunksKM",                        Test_RtlChunksKM },
+    { "RtlImageResourcesKM",                Test_RtlImageResourcesKM },
     { "RtlRandomKM",                        Test_RtlRandomKM },
     { "ZwDuplicateKM",                      Test_ZwDuplicateKM },
     { "ZwFileKM",                           Test_ZwFileKM },

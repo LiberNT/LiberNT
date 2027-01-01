@@ -9,6 +9,8 @@
 
 #include <pseh/pseh2.h>
 
+#define RESERVED_CODE_BIT 0x10000000
+
 static EXCEPTION_RECORD Record;
 
 static LONG
@@ -31,7 +33,11 @@ Raise(DWORD Code, DWORD Flags, DWORD Count, const ULONG_PTR *Arguments)
     {
     }
     _SEH2_END;
-    ok_hex(Record.ExceptionCode, Code);
+    /* Windows 11 on ARM64 clears the bit in a 32-bit process, x64 has not been measured */
+    if (sizeof(PVOID) == sizeof(ULONG))
+        ok_hex(Record.ExceptionCode & ~RESERVED_CODE_BIT, Code & ~RESERVED_CODE_BIT);
+    else
+        ok_hex(Record.ExceptionCode, Code);
     ok(Record.ExceptionRecord == NULL, "record %p\n", Record.ExceptionRecord);
 }
 

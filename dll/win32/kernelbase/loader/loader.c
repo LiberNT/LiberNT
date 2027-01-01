@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT KernelBase
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Loading, finding and freeing modules
+ * LICENSE:     See COPYING in the top level directory
+ * PURPOSE:     Loading and freeing libraries
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 

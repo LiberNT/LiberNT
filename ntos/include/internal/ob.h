@@ -599,6 +599,11 @@ NTAPI
 ObpDeleteSymbolicLinkName(
     _In_ POBJECT_SYMBOLIC_LINK SymbolicLink);
 
+VOID
+NTAPI
+ObpKeepDriveObject(
+    _In_ POBJECT_SYMBOLIC_LINK SymbolicLink);
+
 NTSTATUS
 NTAPI
 ObpParseSymbolicLink(

@@ -1,12 +1,12 @@
 /*
  * PROJECT:     LiberNT Runtime Library
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Registry transactions that survive a crash
+ * PURPOSE:     Transactions of registry changes
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <rtl.h>
-#include <ndk/cmfuncs.h>
+
 #define NDEBUG
 #include <debug.h>
 

@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Win32 Base API
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Starting and ending threads, their priority, processor, stack and language
+ * PURPOSE:     Creation, end and properties of threads
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -28,14 +28,14 @@ BasepNotifyCsrOfThread(
                                sizeof(Message.Data.CreateThreadRequest));
 }
 
-/* Hooking code on x86 expects the Windows hot-patch entry here */
+DECLSPEC_NORETURN
 VOID
 FASTCALL
 DECLSPEC_HOTPATCH
 BaseThreadInitThunk(
     _In_ DWORD Unknown,
     _In_ LPTHREAD_START_ROUTINE lpStartAddress,
-    _In_ LPVOID lpParameter)
+    _In_opt_ LPVOID lpParameter)
 {
     UNREFERENCED_PARAMETER(Unknown);
 
@@ -50,7 +50,7 @@ VOID
 WINAPI
 BaseThreadStartup(
     _In_ LPTHREAD_START_ROUTINE lpStartAddress,
-    _In_ LPVOID lpParameter)
+    _In_opt_ LPVOID lpParameter)
 {
     _SEH2_TRY
     {
@@ -219,20 +219,12 @@ DECLSPEC_HOTPATCH
 GetThreadPriority(HANDLE hThread)
 {
     THREAD_BASIC_INFORMATION Information;
-    NTSTATUS Status;
 
-    Status = NtQueryInformationThread(hThread, ThreadBasicInformation, &Information, sizeof(Information), NULL);
-    if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
+    if (!BasepStatusResult(NtQueryInformationThread(hThread, ThreadBasicInformation, &Information, sizeof(Information), NULL)))
         return THREAD_PRIORITY_ERROR_RETURN;
-    }
 
-    if (Information.BasePriority == THREAD_BASE_PRIORITY_LOWRT + 1)
-        return THREAD_PRIORITY_TIME_CRITICAL;
-    if (Information.BasePriority == THREAD_BASE_PRIORITY_IDLE - 1)
-        return THREAD_PRIORITY_IDLE;
-    return Information.BasePriority;
+    /* Saturated priorities are kept one step outside the range of the relative ones */
+    return max(THREAD_PRIORITY_IDLE, min(THREAD_PRIORITY_TIME_CRITICAL, Information.BasePriority));
 }
 
 /* What a thread had before it went into the background, kept in TEB.SavedPriorityState */
@@ -284,15 +276,9 @@ BasepSetThreadBackgroundMode(
 
     Status = NtQueryInformationThread(Thread, ThreadBasicInformation, &Information, sizeof(Information), NULL);
     if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
+        return BasepStatusResult(Status);
     if (Information.ClientId.UniqueThread != Teb->ClientId.UniqueThread)
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_INVALID_PARAMETER);
     if (Begin == Saved.InBackground)
     {
         SetLastError(Begin ? ERROR_THREAD_MODE_ALREADY_BACKGROUND : ERROR_THREAD_MODE_NOT_BACKGROUND);
@@ -322,10 +308,7 @@ BasepSetThreadBackgroundMode(
         Status = BasepSetThreadPriorities(Thread, ThreadBasePriority, Saved.BasePriority, Saved.IoPriority, Saved.PagePriority);
     }
     if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
+        return BasepStatusResult(Status);
     Teb->SavedPriorityState = New.State;
     return TRUE;
 }
@@ -347,10 +330,7 @@ SetThreadPriority(HANDLE hThread, int nPriority)
         Priority = THREAD_BASE_PRIORITY_IDLE - 1;
 
     Status = NtSetInformationThread(hThread, ThreadBasePriority, &Priority, sizeof(Priority));
-    if (NT_SUCCESS(Status))
-        return TRUE;
-    BaseSetLastNTError(Status);
-    return FALSE;
+    return BasepStatusResult(Status);
 }
 
 DWORD_PTR
@@ -380,10 +360,7 @@ SetThreadIdealProcessorEx(HANDLE hThread, PPROCESSOR_NUMBER lpIdealProcessor, PP
     /* This information class returns the previous processor in the same buffer */
     Status = NtSetInformationThread(hThread, ThreadIdealProcessorEx, &Processor, sizeof(Processor));
     if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
+        return BasepStatusResult(Status);
     if (lpPreviousIdealProcessor)
         *lpPreviousIdealProcessor = Processor;
     return TRUE;
@@ -406,10 +383,7 @@ SetThreadStackGuarantee(PULONG StackSizeInBytes)
     Minimum = sizeof(PVOID) == sizeof(ULONG64) ? 2 * PAGE_SIZE : PAGE_SIZE;
     if (Requested > MAXULONG - (PAGE_SIZE - 1) ||
         ROUND_TO_PAGES(Requested) >= (ULONG_PTR)Teb->NtTib.StackBase - (ULONG_PTR)Teb->DeallocationStack)
-    {
-        BaseSetLastNTError(STATUS_INVALID_PARAMETER);
-        return FALSE;
-    }
+        return BasepStatusResult(STATUS_INVALID_PARAMETER);
     Requested = max(ROUND_TO_PAGES(Requested), Minimum);
     if (Requested <= Current)
         return TRUE;
@@ -418,17 +392,11 @@ SetThreadStackGuarantee(PULONG StackSizeInBytes)
     Size = (SIZE_T)Requested + PAGE_SIZE;
     Room = (ULONG_PTR)Teb->NtTib.StackLimit - (ULONG_PTR)Teb->DeallocationStack;
     if (Size >= Room)
-    {
-        BaseSetLastNTError(STATUS_INVALID_PARAMETER);
-        return FALSE;
-    }
+        return BasepStatusResult(STATUS_INVALID_PARAMETER);
     Base = (PVOID)((ULONG_PTR)Teb->NtTib.StackLimit - Size);
     Status = NtAllocateVirtualMemory(NtCurrentProcess(), &Base, 0, &Size, MEM_COMMIT, PAGE_READWRITE | PAGE_GUARD);
     if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
+        return BasepStatusResult(Status);
 
     ASSERT(Base >= Teb->DeallocationStack);
     Teb->GuaranteedStackBytes = Requested;
@@ -522,8 +490,7 @@ QueueUserAPC(PAPCFUNC pfnAPC, HANDLE hThread, ULONG_PTR dwData)
         return TRUE;
     if (Context)
         RtlReleaseActivationContext(Context);
-    BaseSetLastNTError(Status);
-    return FALSE;
+    return BasepStatusResult(Status);
 }
 
 BOOL
@@ -546,12 +513,7 @@ GetThreadSelectorEntry(HANDLE hThread, DWORD dwSelector, LPLDT_ENTRY lpSelectorE
 
     Status = NtQueryInformationThread(hThread, ThreadDescriptorTableEntry, &Table, sizeof(Table), NULL);
     if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
+        return BasepStatusResult(Status);
     *lpSelectorEntry = Table.Descriptor;
     return TRUE;
 }
-
-/* EOF */

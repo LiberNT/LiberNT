@@ -5,156 +5,141 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "../hostwdk/include/hostcheck.h"
+#include "drivers/filesystems/ntfs_new/ntfsinit.c"
+#include "drivers/filesystems/ntfs_new/pnp.c"
+#include <hostrt.h>
 
-unsigned int HostChecks, HostCheckFailures;
-#define _Function_class_(x)
-#define _In_
-#define _Inout_
-#define NTAPI
-#define NT_SUCCESS(s) ((s) >= 0)
-#define ASSERT(c) do { if (!(c)) abort(); } while (0)
-#define IO_NO_INCREMENT 0
-typedef int NTSTATUS;
+static DEVICE_OBJECT Control, A, B, Starting, Removed;
+static PDEVICE_OBJECT Devices[] = { &Control, &A, &Starting, &Removed, &B };
+static VolumeContextBlock First, Second;
+static FILE_OBJECT Stream;
+static ULONG GrowingCalls, Enumerations, GlobalFlushes, Order;
+static BOOLEAN FailAllocation, Grow, EmptyList, SpinHeld, Waited, RemovedAfterWait;
+static NTSTATUS WriteStatus, DiskStatus, EnumerationError;
+static enum { DuringNothing, DuringFlush, DuringRetry, DuringMedia } RemoveDuring;
 
-#include <stdint.h>
-#define VOID void
-#define FALSE 0
-#define MAXULONG UINT32_MAX
-#define ReadBooleanAcquire(p) (*(p))
-#define ReadULongAcquire(p) (*(p))
-#define FlagOn(v, f) ((v) & (f))
-#define ExAllocatePoolWithTag(pool, bytes, tag) Allocate(bytes)
-#define ExFreePoolWithTag(p, tag) Free(p)
-typedef uint32_t ULONG;
-typedef void *PVOID;
-enum { STATUS_SUCCESS, STATUS_BUFFER_TOO_SMALL = -1, STATUS_INSUFFICIENT_RESOURCES = -2,
-       WriteError = -3, DiskError = -4, STATUS_DEVICE_BUSY = -5, STATUS_VOLUME_DISMOUNTED = -6 };
-#define DO_DEVICE_INITIALIZING 0x00000080u
-typedef struct { ULONG Flags; } Vpb;
-typedef struct { void *DeviceExtension; ULONG Flags; int Refs; Vpb *Vpb; } Device, *PDEVICE_OBJECT;
-typedef struct { int FileWrites, ShutdownFlushes, Dismounted, DeviceRemoved; Device *StorageDevice; } Volume, *PVolumeContextBlock;
-typedef struct { struct { NTSTATUS Status; ULONG Information; } IoStatus; } Request, *PIRP;
-static Device Control, A, B, Starting, Removed;
-static Device *Devices[] = { &Control, &A, &Starting, &Removed, &B };
-static Device *NtfsDiskFileSystemDeviceObject = &Control;
-static void *NtfsDriverObject;
-static int Allocations, FailAllocation, Grow, GrowingCalls, Enumerations, GlobalFlushes, Completed;
-static NTSTATUS WriteStatus, DiskStatus;
-static int RemoveDuring, EmptyList, EnumerationError;
-static int CriticalDepth, MutexHeld, SpinHeld;
-enum { DuringFlush = 1, DuringRetry, DuringMedia };
-static unsigned Order;
+VOID FASTCALL ExfAcquirePushLockExclusive(PEX_PUSH_LOCK Lock) { HOST_CHECK(Lock == &First.MetadataGate); }
+VOID FASTCALL ExfReleasePushLockExclusive(PEX_PUSH_LOCK Lock) { HOST_CHECK(Lock == &First.MetadataGate); }
+VOID NTAPI IoAcquireVpbSpinLock(PKIRQL Irql) { HOST_CHECK(!SpinHeld); SpinHeld = TRUE; *Irql = KeGetCurrentIrql(); }
+VOID NTAPI IoReleaseVpbSpinLock(KIRQL Irql) { HOST_CHECK(SpinHeld && Irql == KeGetCurrentIrql()); SpinHeld = FALSE; }
 
-static void *Allocate(ULONG Size)
+/* As the kernel does: the list and the count, one reference for each device in the list */
+NTSTATUS NTAPI IoEnumerateDeviceObjectList(PDRIVER_OBJECT Driver, PDEVICE_OBJECT *List, ULONG Bytes, PULONG Count)
 {
-    if (FailAllocation)
-        return NULL;
-    void *Buffer = malloc(Size);
-    if (Buffer)
-        ++Allocations;
-    return Buffer;
-}
-static void Free(void *P) { --Allocations; free(P); }
-static NTSTATUS IoEnumerateDeviceObjectList(void *Driver, Device **List, ULONG Bytes, ULONG *Count)
-{
-    ULONG Capacity = List ? Bytes / sizeof(*List) : 0;
-    ++Enumerations;
+    ULONG Index, Capacity = List ? Bytes / sizeof(*List) : 0;
+
+    HOST_CHECK(Driver == NtfsDriverObject && (List != NULL || Bytes == 0));
+    Enumerations++;
     if (EnumerationError && List)
         return EnumerationError;
     if (EmptyList)
         *Count = 0;
     else if (GrowingCalls)
     {
-        --GrowingCalls;
+        GrowingCalls--;
         *Count = Capacity + 1;
     }
     else
         *Count = Grow && !Bytes ? 4 : 5;
     if (!List)
         return *Count ? STATUS_BUFFER_TOO_SMALL : STATUS_SUCCESS;
-    for (ULONG i = 0; i < Capacity && i < *Count; ++i)
+    for (Index = 0; Index < Capacity && Index < *Count; Index++)
     {
-        List[i] = i < 5 ? Devices[i] : &Starting;
-        ++List[i]->Refs;
+        List[Index] = Index < 5 ? Devices[Index] : &Starting;
+        List[Index]->ReferenceCount++;
     }
     return *Count > Capacity ? STATUS_BUFFER_TOO_SMALL : STATUS_SUCCESS;
 }
-static void ObDereferenceObject(Device *D) { ASSERT(D->Refs > 0); --D->Refs; }
-static int ExAcquireRundownProtection(int *R) { if (*R < 0) return 0; ++*R; return 1; }
-static void ExReleaseRundownProtection(int *R) { --*R; }
-static NTSTATUS NtfsDiskFlushKm(void) { ++GlobalFlushes; return STATUS_SUCCESS; }
-static NTSTATUS NtfsFlushVolume(Volume *V, int Purge)
+
+LONG_PTR FASTCALL ObfDereferenceObject(PVOID Object)
 {
-    Order = Order * 10 + (V->StorageDevice == &A ? 1 : 3);
-    if (V->StorageDevice == &A && RemoveDuring == DuringFlush)
-        V->DeviceRemoved = V->Dismounted = 1;
-    return V->StorageDevice == &A ? WriteStatus : STATUS_SUCCESS;
+    PDEVICE_OBJECT Device = Object;
+
+    HOST_CHECK(Device->ReferenceCount > 0);
+    return --Device->ReferenceCount;
 }
-static NTSTATUS NtfsDiskFlushVolumeKm(Device *D)
+
+static VOID Remove(ULONG Moment)
 {
-    Volume *V = D->DeviceExtension;
-    if (D == &A && RemoveDuring == DuringRetry)
-        V->DeviceRemoved = V->Dismounted = 1;
-    Order = Order * 10 + (D == &A ? 5 : 6);
+    if (RemoveDuring == Moment)
+        First.DeviceRemoved = First.Dismounted = TRUE;
+}
+
+NTSTATUS NtfsDiskFlushKm(VOID) { GlobalFlushes++; return STATUS_SUCCESS; }
+
+NTSTATUS NtfsFlushVolume(PVolumeContextBlock VolCB, BOOLEAN Purge)
+{
+    HOST_CHECK(!Purge && KeAreApcsDisabled());
+    HOST_CHECK(VolCB->FileWrites.Count == 2 && VolCB->ShutdownFlushes.Count == 2);
+    Order = Order * 10 + (VolCB == &First ? 1 : 3);
+    if (VolCB == &Second)
+        return STATUS_SUCCESS;
+    Remove(DuringFlush);
+    return WriteStatus;
+}
+
+NTSTATUS NtfsDiskFlushVolumeKm(PDEVICE_OBJECT Device)
+{
+    if (Device == &A)
+        Remove(DuringRetry);
+    Order = Order * 10 + (Device == &A ? 5 : 6);
     return STATUS_SUCCESS;
 }
-static NTSTATUS NtfsDiskFlushMediaKm(Device *D)
+
+NTSTATUS NtfsDiskFlushMediaKm(PDEVICE_OBJECT Device)
 {
-    Volume *V = D->DeviceExtension;
-    ASSERT(V->FileWrites && V->ShutdownFlushes);
-    if (D == &A && RemoveDuring == DuringMedia)
-        V->DeviceRemoved = V->Dismounted = 1;
-    Order = Order * 10 + (D == &A ? 2 : 4);
+    PVolumeContextBlock VolCB = Device->DeviceExtension;
+
+    HOST_CHECK(VolCB->FileWrites.Count == 2 && VolCB->ShutdownFlushes.Count == 2);
+    if (Device == &A)
+        Remove(DuringMedia);
+    Order = Order * 10 + (Device == &A ? 2 : 4);
     return DiskStatus;
 }
-static void IoCompleteRequest(PIRP Irp, int Boost) { ++Completed; }
 
-#define KeEnterCriticalRegion() (++CriticalDepth)
-#define KeLeaveCriticalRegion() (--CriticalDepth)
-#include "shutdown.h"
-
-typedef int KIRQL;
-#define TRUE 1
-#define VPB_MOUNTED 0x0001u
-#define VPB_PERSISTENT 0x0004u
-#define VPB_DIRECT_WRITES_ALLOWED 0x0020u
-#define WriteBooleanRelease(p, v) (*(p) = (v))
-#define ExAcquireFastMutex(m) do { ASSERT(!MutexHeld); MutexHeld = 1; } while (0)
-#define ExReleaseFastMutex(m) do { ASSERT(MutexHeld && !SpinHeld); MutexHeld = 0; } while (0)
-#define NtfsAcquireMetadata(v)
-#define NtfsReleaseMetadata(v)
-#define IoAcquireVpbSpinLock(p) do { ASSERT(!SpinHeld); SpinHeld = 1; *(p) = 0; } while (0)
-#define IoReleaseVpbSpinLock(i) do { ASSERT(SpinHeld); SpinHeld = 0; (void)(i); } while (0)
-static int Waited, RemovedAfterWait;
-static void ExWaitForRundownProtectionRelease(int *R)
+VOID FASTCALL ExWaitForRundownProtectionRelease(PEX_RUNDOWN_REF RunRef)
 {
-    Volume *V = A.DeviceExtension;
-    HOST_CHECK(!MutexHeld && !SpinHeld);
-    HOST_CHECK(V->DeviceRemoved && V->Dismounted);
+    HOST_CHECK(!First.VolumeStateMutex.Owner && !SpinHeld);
+    HOST_CHECK(First.DeviceRemoved && First.Dismounted);
     HOST_CHECK(!(A.Vpb->Flags & (VPB_MOUNTED | VPB_DIRECT_WRITES_ALLOWED)));
-    Waited = V->Dismounted && R == &V->ShutdownFlushes && *R == 1;
-    *R = -1;
+    HOST_CHECK(RunRef == &First.ShutdownFlushes && RunRef->Count == 2);
+    Waited = TRUE;
+    RunRef->Count = 1;
 }
-static void NtfsUsnDismountVolume(Volume *V) { RemovedAfterWait = Waited; }
 
-#include "shutdown_pnp.h"
+VOID NtfsUsnDismountVolume(PVolumeContextBlock VolCB) { HOST_CHECK(VolCB == &First); RemovedAfterWait = Waited; }
 
-static void Check(Device *D, NTSTATUS Expected, unsigned Events)
+static VOID Check(PDEVICE_OBJECT Device, NTSTATUS Expected, ULONG Events)
 {
-    Request RequestIrp = {{0, 123}};
-    Order = Completed = 0;
-    NTSTATUS Status = NtfsFsdShutdown(D, &RequestIrp);
-    HOST_CHECK(Status == Expected && RequestIrp.IoStatus.Status == Expected);
-    HOST_CHECK(Completed == 1 && RequestIrp.IoStatus.Information == 0);
+    PIRP Irp = HostAllocateIrp(1);
+    LONG Allocated = HostPoolAllocations - HostPoolFrees;
+    ULONG Completed = HostCompletedIrps, Index;
+    NTSTATUS Status;
+
+    Order = 0;
+    Irp->IoStatus.Information = 123;
+    HostPoolFailAfter = FailAllocation ? 0 : -1;
+    Status = NtfsFsdShutdown(Device, Irp);
+    HostPoolFailAfter = -1;
+    HOST_CHECK_MSG(Status == Expected, "expected 0x%08x, got 0x%08x", Expected, Status);
+    HOST_CHECK(Irp->IoStatus.Status == Status && Irp->IoStatus.Information == 0);
+    HOST_CHECK(HostCompletedIrps == Completed + 1 && !KeAreApcsDisabled());
     HOST_CHECK_MSG(Order == Events, "expected order %u, got %u", Events, Order);
-    HOST_CHECK(CriticalDepth == 0);
-    HOST_CHECK(!Allocations && !Control.Refs && !A.Refs && !B.Refs && !Starting.Refs && !Removed.Refs);
+    HOST_CHECK(HostPoolAllocations - HostPoolFrees == Allocated);
+    for (Index = 0; Index < RTL_NUMBER_OF(Devices); Index++)
+        HOST_CHECK(Devices[Index]->ReferenceCount == 0);
+    IoFreeIrp(Irp);
 }
 
 int main(void)
 {
-    static Volume First, Second, Gone;
+    static VolumeContextBlock Gone;
+    static VPB Vpb = { .Flags = VPB_MOUNTED | VPB_DIRECT_WRITES_ALLOWED | VPB_PERSISTENT };
+
+    NtfsDiskFileSystemDeviceObject = &Control;
+    ExInitializeResourceLite(&First.MetadataResource);
+    ExInitializeFastMutex(&First.VolumeStateMutex);
+    First.StreamFileObject = Second.StreamFileObject = &Stream;
     A.DeviceExtension = &First;
     B.DeviceExtension = &Second;
     First.StorageDevice = &A;
@@ -167,30 +152,31 @@ int main(void)
     Check(&Control, STATUS_SUCCESS, 0);
     HOST_CHECK(!GlobalFlushes);
     EmptyList = 0;
-    EnumerationError = DiskError;
-    Check(&Control, DiskError, 0);
+    EnumerationError = STATUS_IO_DEVICE_ERROR;
+    Check(&Control, STATUS_IO_DEVICE_ERROR, 0);
     HOST_CHECK(GlobalFlushes == 1);
     EnumerationError = GlobalFlushes = 0;
     Grow = 1;
     Check(&Control, STATUS_SUCCESS, 1234);
-    DiskStatus = DiskError;
-    Check(&Control, DiskError, 1234);
-    WriteStatus = WriteError;
-    Check(&Control, WriteError, 15234);
+    DiskStatus = STATUS_IO_DEVICE_ERROR;
+    Check(&Control, STATUS_IO_DEVICE_ERROR, 1234);
+    WriteStatus = STATUS_DISK_FULL;
+    Check(&Control, STATUS_DISK_FULL, 15234);
     WriteStatus = DiskStatus = STATUS_SUCCESS;
-    First.ShutdownFlushes = -1;
+    First.ShutdownFlushes.Count = 1;
     Check(&Control, STATUS_SUCCESS, 34);
-    HOST_CHECK(First.ShutdownFlushes == -1 && !Second.ShutdownFlushes && !Gone.ShutdownFlushes);
-    First.ShutdownFlushes = 0;
-    First.FileWrites = -1;
+    HOST_CHECK(First.ShutdownFlushes.Count == 1 && !Second.ShutdownFlushes.Count && !Gone.ShutdownFlushes.Count);
+    First.ShutdownFlushes.Count = 0;
+    First.FileWrites.Count = 1;
     Check(&Control, STATUS_DEVICE_BUSY, 34);
-    HOST_CHECK(First.FileWrites == -1 && !Second.FileWrites && !Gone.FileWrites);
-    FailAllocation = 1;
+    HOST_CHECK(First.FileWrites.Count == 1 && !Second.FileWrites.Count && !Gone.FileWrites.Count);
+    FailAllocation = TRUE;
     GlobalFlushes = 0;
     Check(&Control, STATUS_INSUFFICIENT_RESOURCES, 0);
     HOST_CHECK(GlobalFlushes == 1);
-    FailAllocation = GlobalFlushes = Enumerations = 0;
-    First.FileWrites = 0;
+    FailAllocation = FALSE;
+    GlobalFlushes = Enumerations = 0;
+    First.FileWrites.Count = 0;
     GrowingCalls = 7;
     Check(&Control, STATUS_SUCCESS, 1234);
     HOST_CHECK(Enumerations == 8 && !GlobalFlushes);
@@ -202,35 +188,34 @@ int main(void)
     Grow = 0;
     WriteStatus = STATUS_VOLUME_DISMOUNTED;
     Check(&Control, STATUS_VOLUME_DISMOUNTED, 134);
-    HOST_CHECK(!First.FileWrites && !First.ShutdownFlushes);
+    HOST_CHECK(!First.FileWrites.Count && !First.ShutdownFlushes.Count);
     WriteStatus = STATUS_SUCCESS;
     RemoveDuring = DuringFlush;
     Check(&Control, STATUS_VOLUME_DISMOUNTED, 134);
-    HOST_CHECK(!First.FileWrites && !First.ShutdownFlushes);
+    HOST_CHECK(!First.FileWrites.Count && !First.ShutdownFlushes.Count);
     First.DeviceRemoved = First.Dismounted = 0;
-    WriteStatus = WriteError;
-    Check(&Control, WriteError, 134);
+    WriteStatus = STATUS_DISK_FULL;
+    Check(&Control, STATUS_DISK_FULL, 134);
     First.DeviceRemoved = First.Dismounted = 0;
     RemoveDuring = DuringRetry;
-    Check(&Control, WriteError, 1534);
+    Check(&Control, STATUS_DISK_FULL, 1534);
     First.DeviceRemoved = First.Dismounted = 0;
     WriteStatus = STATUS_SUCCESS;
     RemoveDuring = DuringMedia;
     Check(&Control, STATUS_VOLUME_DISMOUNTED, 1234);
-    HOST_CHECK(!First.FileWrites && !First.ShutdownFlushes);
+    HOST_CHECK(!First.FileWrites.Count && !First.ShutdownFlushes.Count);
     First.DeviceRemoved = First.Dismounted = 0;
-    DiskStatus = DiskError;
-    Check(&Control, DiskError, 1234);
+    DiskStatus = STATUS_IO_DEVICE_ERROR;
+    Check(&Control, STATUS_IO_DEVICE_ERROR, 1234);
     DiskStatus = STATUS_SUCCESS;
     RemoveDuring = 0;
     Check(&Control, STATUS_SUCCESS, 34);
     First.DeviceRemoved = First.Dismounted = 0;
-    static Vpb V = { VPB_MOUNTED | VPB_DIRECT_WRITES_ALLOWED | VPB_PERSISTENT };
-    A.Vpb = &V;
-    First.ShutdownFlushes = 1;
+    A.Vpb = &Vpb;
+    First.ShutdownFlushes.Count = 2;
     NtfsMarkVolumeRemoved(&A, &First);
     HOST_CHECK(Waited && RemovedAfterWait);
     HOST_CHECK(First.DeviceRemoved && First.Dismounted);
-    HOST_CHECK(V.Flags == VPB_PERSISTENT);
+    HOST_CHECK(Vpb.Flags == VPB_PERSISTENT);
     return HOST_CHECK_DONE();
 }

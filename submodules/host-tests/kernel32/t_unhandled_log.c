@@ -20,7 +20,7 @@ static struct
     UCHAR Code[0x1000];
 } Image;
 
-static char Text[2048];
+static char Text[MAX_FRAMES * 64];
 static UCHAR Block[SYMZ_MAX_BLOCK_SIZE + SYMZ_DECODER_WORK_SIZE];
 static BOOLEAN HasSymbols, HasLines, NoBlock;
 static ULONG Blocks, Hidden, Endless, Frame;
@@ -28,7 +28,7 @@ static PEB Peb;
 static TEB Teb = {.ProcessEnvironmentBlock = &Peb};
 static RTL_USER_PROCESS_PARAMETERS Parameters;
 
-ULONG64 __readgsqword(ULONG Offset) { return *(ULONG64 *)((PUCHAR)&Teb + Offset); }
+VOID HostUseProcessorBlock(PVOID Block);
 
 static void Say(PCUNICODE_STRING Name)
 {
@@ -171,6 +171,7 @@ int main(void)
     char Expected[1024];
 
     Teb.NtTib.Self = &Teb.NtTib;
+    HostUseProcessorBlock(&Teb);
     Peb.ProcessParameters = &Parameters;
     RtlInitUnicodeString(&Parameters.ImagePathName, Program);
     Image.Headers.FileHeader.NumberOfSections = 1;

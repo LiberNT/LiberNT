@@ -4,304 +4,111 @@
  * FILE:        dll/win32/ws2_32/src/recv.c
  * PURPOSE:     Socket Receive Support
  * PROGRAMMER:  Alex Ionescu (alex@relsoft.net)
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-/* INCLUDES ******************************************************************/
+#include "sockcall.h"
 
-#include <ws2_32.h>
-
-#define NDEBUG
-#include <debug.h>
-
-/* FUNCTIONS *****************************************************************/
-
-/*
- * @implemented
- */
 INT
 WSAAPI
-recv(IN SOCKET s,
-     OUT CHAR FAR* buf,
-     IN INT len,
-     IN INT flags)
+WSARecv(
+    _In_ SOCKET s,
+    _In_reads_(dwBufferCount) LPWSABUF lpBuffers,
+    _In_ DWORD dwBufferCount,
+    _Out_opt_ LPDWORD lpNumberOfBytesRecvd,
+    _Inout_ LPDWORD lpFlags,
+    _Inout_opt_ LPWSAOVERLAPPED lpOverlapped,
+    _In_opt_ LPWSAOVERLAPPED_COMPLETION_ROUTINE lpCompletionRoutine)
 {
-    PWSSOCKET Socket;
-    INT Status;
-    INT ErrorCode;
-    LPWSATHREADID ThreadId;
-    WSABUF Buffers;
-    DWORD BytesReceived;
-    DPRINT("recv: %lx, %lx, %lx, %p\n", s, flags, len, buf);
+    INT Error, Result = SOCKET_ERROR;
+    WSATHREADID *ThreadId;
+    PWSSOCKET Socket = WsSockBeginOverlappedCall(s, &ThreadId, &Error);
 
-    /* Check for WSAStartup */
-    if ((ErrorCode = WsQuickPrologTid(&ThreadId)) == ERROR_SUCCESS)
-    {
-        /* Get the Socket Context */
-        if ((Socket = WsSockGetSocket(s)))
-        {
-            /* Setup the buffers */
-            Buffers.buf = buf;
-            Buffers.len = len;
+    if (Socket)
+        Result = Socket->Provider->Service.lpWSPRecv(s, lpBuffers, dwBufferCount, lpNumberOfBytesRecvd, lpFlags, lpOverlapped,
+                                                     lpCompletionRoutine, ThreadId, &Error);
+    return WsSockEndCall(Socket, Result != NO_ERROR, Error);
+}
 
-            /* Make the call */
-            Status = Socket->Provider->Service.lpWSPRecv(s,
-                                                         &Buffers,
-                                                         1,
-                                                         &BytesReceived,
-                                                         (LPDWORD)&flags,
-                                                         NULL,
-                                                         NULL,
-                                                         ThreadId,
-                                                         &ErrorCode);
-            /* Deference the Socket Context */
-            WsSockDereference(Socket);
+INT
+WSAAPI
+WSARecvFrom(
+    _In_ SOCKET s,
+    _In_reads_(dwBufferCount) LPWSABUF lpBuffers,
+    _In_ DWORD dwBufferCount,
+    _Out_opt_ LPDWORD lpNumberOfBytesRecvd,
+    _Inout_ LPDWORD lpFlags,
+    _Out_writes_bytes_to_opt_(*lpFromlen, *lpFromlen) struct sockaddr *lpFrom,
+    _Inout_opt_ LPINT lpFromlen,
+    _Inout_opt_ LPWSAOVERLAPPED lpOverlapped,
+    _In_opt_ LPWSAOVERLAPPED_COMPLETION_ROUTINE lpCompletionRoutine)
+{
+    INT Error, Result = SOCKET_ERROR;
+    WSATHREADID *ThreadId;
+    PWSSOCKET Socket = WsSockBeginOverlappedCall(s, &ThreadId, &Error);
 
-            /* Return Provider Value */
-            if (Status == ERROR_SUCCESS)
-            {
-                /* Handle OOB */
-                if (!(flags & MSG_PARTIAL)) return BytesReceived;
-                ErrorCode = WSAEMSGSIZE;
-            }
+    if (Socket)
+        Result = Socket->Provider->Service.lpWSPRecvFrom(s, lpBuffers, dwBufferCount, lpNumberOfBytesRecvd, lpFlags, lpFrom,
+                                                         lpFromlen, lpOverlapped, lpCompletionRoutine, ThreadId, &Error);
+    return WsSockEndCall(Socket, Result != NO_ERROR, Error);
+}
 
-            /* If everything seemed fine, then the WSP call failed itself */
-            if (ErrorCode == NO_ERROR) ErrorCode = WSASYSCALLFAILURE;
-        }
-        else
-        {
-            /* No Socket Context Found */
-            ErrorCode = WSAENOTSOCK;
-        }
-    }
-
-    /* Return with an Error */
-    SetLastError(ErrorCode);
+/* The caller does not get the flags back, so a message with more to come is an error */
+static INT
+ReturnReceived(
+    _In_ INT Result,
+    _In_ DWORD Flags,
+    _In_ DWORD Received)
+{
+    if (Result == NO_ERROR && !(Flags & MSG_PARTIAL))
+        return (INT)Received;
+    if (Result == NO_ERROR)
+        SetLastError(WSAEMSGSIZE);
     return SOCKET_ERROR;
 }
 
-/*
- * @implemented
- */
 INT
 WSAAPI
-recvfrom(IN SOCKET s,
-         OUT CHAR FAR* buf,
-         IN INT len,
-         IN INT flags,
-         OUT LPSOCKADDR from,
-         IN OUT INT FAR* fromlen)
+recv(
+    _In_ SOCKET s,
+    _Out_writes_bytes_to_(len, return) CHAR *buf,
+    _In_ INT len,
+    _In_ INT flags)
 {
-    PWSSOCKET Socket;
-    INT Status;
-    INT ErrorCode;
-    LPWSATHREADID ThreadId;
-    WSABUF Buffers;
-    DWORD BytesReceived;
-    DPRINT("recvfrom: %lx, %lx, %lx, %p\n", s, flags, len, buf);
+    WSABUF Buffer = { len, buf };
+    DWORD Received = 0, Flags = flags;
+    INT Result = WSARecv(s, &Buffer, 1, &Received, &Flags, NULL, NULL);
 
-    /* Check for WSAStartup */
-    if ((ErrorCode = WsQuickPrologTid(&ThreadId)) == ERROR_SUCCESS)
-    {
-        /* Get the Socket Context */
-        if ((Socket = WsSockGetSocket(s)))
-        {
-            /* Setup the buffers */
-            Buffers.buf = buf;
-            Buffers.len = len;
-
-            /* Make the call */
-            Status = Socket->Provider->Service.lpWSPRecvFrom(s,
-                                                             &Buffers,
-                                                             1,
-                                                             &BytesReceived,
-                                                             (LPDWORD)&flags,
-                                                             from,
-                                                             fromlen,
-                                                             NULL,
-                                                             NULL,
-                                                             ThreadId,
-                                                             &ErrorCode);
-            /* Deference the Socket Context */
-            WsSockDereference(Socket);
-
-            /* Return Provider Value */
-            if (Status == ERROR_SUCCESS)
-            {
-                /* Handle OOB */
-                if (!(flags & MSG_PARTIAL)) return BytesReceived;
-                ErrorCode = WSAEMSGSIZE;
-            }
-
-            /* If everything seemed fine, then the WSP call failed itself */
-            if (ErrorCode == NO_ERROR) ErrorCode = WSASYSCALLFAILURE;
-        }
-        else
-        {
-            /* No Socket Context Found */
-            ErrorCode = WSAENOTSOCK;
-        }
-    }
-
-    /* Return with an Error */
-    SetLastError(ErrorCode);
-    return SOCKET_ERROR;
+    return ReturnReceived(Result, Flags, Received);
 }
 
-/*
- * @implemented
- */
 INT
 WSAAPI
-WSARecv(IN SOCKET s,
-        IN OUT LPWSABUF lpBuffers,
-        IN DWORD dwBufferCount,
-        OUT LPDWORD lpNumberOfBytesRecvd,
-        IN OUT LPDWORD lpFlags,
-        IN LPWSAOVERLAPPED lpOverlapped,
-        IN LPWSAOVERLAPPED_COMPLETION_ROUTINE lpCompletionRoutine)
+recvfrom(
+    _In_ SOCKET s,
+    _Out_writes_bytes_to_(len, return) CHAR *buf,
+    _In_ INT len,
+    _In_ INT flags,
+    _Out_writes_bytes_to_opt_(*fromlen, *fromlen) struct sockaddr *from,
+    _Inout_opt_ INT *fromlen)
 {
-    PWSSOCKET Socket;
-    INT Status;
-    INT ErrorCode;
-    LPWSATHREADID ThreadId;
-    DPRINT("WSARecv: %lx, %lx, %lx, %p\n", s, lpFlags, dwBufferCount, lpBuffers);
+    WSABUF Buffer = { len, buf };
+    DWORD Received = 0, Flags = flags;
+    INT Result = WSARecvFrom(s, &Buffer, 1, &Received, &Flags, from, fromlen, NULL, NULL);
 
-    /* Check for WSAStartup */
-    if ((ErrorCode = WsQuickPrologTid(&ThreadId)) == ERROR_SUCCESS)
-    {
-        /* Get the Socket Context */
-        if ((Socket = WsSockGetSocket(s)))
-        {
-            /* Make the call */
-            Status = Socket->Provider->Service.lpWSPRecv(s,
-                                                         lpBuffers,
-                                                         dwBufferCount,
-                                                         lpNumberOfBytesRecvd,
-                                                         lpFlags,
-                                                         lpOverlapped,
-                                                         lpCompletionRoutine,
-                                                         ThreadId,
-                                                         &ErrorCode);
-            /* Deference the Socket Context */
-            WsSockDereference(Socket);
-
-            /* Return Provider Value */
-            if (Status == ERROR_SUCCESS) return Status;
-
-            /* If everything seemed fine, then the WSP call failed itself */
-            if (ErrorCode == NO_ERROR) ErrorCode = WSASYSCALLFAILURE;
-        }
-        else
-        {
-            /* No Socket Context Found */
-            ErrorCode = WSAENOTSOCK;
-        }
-    }
-
-    /* Return with an Error */
-    SetLastError(ErrorCode);
-    return SOCKET_ERROR;
+    return ReturnReceived(Result, Flags, Received);
 }
 
-/*
- * @implemented
- */
 INT
 WSAAPI
-WSARecvDisconnect(IN SOCKET s,
-                  OUT LPWSABUF lpInboundDisconnectData)
+WSARecvDisconnect(
+    _In_ SOCKET s,
+    _Out_opt_ LPWSABUF lpInboundDisconnectData)
 {
-    PWSPROCESS Process;
-    PWSTHREAD Thread;
-    PWSSOCKET Socket;
-    INT ErrorCode;
-    INT Status;
-    DPRINT("WSARecvDisconnect: %lx %p\n", s, lpInboundDisconnectData);
+    INT Error, Result = SOCKET_ERROR;
+    PWSSOCKET Socket = WsSockBeginCall(s, &Error);
 
-    /* Enter prolog */
-    if ((ErrorCode = WsApiProlog(&Process, &Thread)) == ERROR_SUCCESS)
-    {
-        /* Get the Socket Context */
-        if ((Socket = WsSockGetSocket(s)))
-        {
-            /* Make the call */
-            Status = Socket->Provider->Service.lpWSPRecvDisconnect(s,
-                                                                   lpInboundDisconnectData,
-                                                                   &ErrorCode);
-            /* Deference the Socket Context */
-            WsSockDereference(Socket);
-
-            /* Return Provider Value */
-            if (Status == ERROR_SUCCESS) return ERROR_SUCCESS;
-        }
-        else
-        {
-            /* No Socket Context Found */
-            ErrorCode = WSAENOTSOCK;
-        }
-    }
-
-    /* Return with an Error */
-    SetLastError(ErrorCode);
-    return SOCKET_ERROR;
-}
-
-/*
- * @implemented
- */
-INT
-WSAAPI
-WSARecvFrom(IN SOCKET s,
-            IN OUT LPWSABUF lpBuffers,
-            IN DWORD dwBufferCount,
-            OUT LPDWORD lpNumberOfBytesRecvd,
-            IN OUT LPDWORD lpFlags,
-            OUT LPSOCKADDR lpFrom,
-            IN OUT LPINT lpFromlen,
-            IN LPWSAOVERLAPPED lpOverlapped,
-            IN LPWSAOVERLAPPED_COMPLETION_ROUTINE lpCompletionRoutine)
-{
-    PWSSOCKET Socket;
-    INT Status;
-    INT ErrorCode;
-    LPWSATHREADID ThreadId;
-    DPRINT("WSARecvFrom: %lx, %lx, %lx, %p\n", s, lpFlags, dwBufferCount, lpBuffers);
-
-    /* Check for WSAStartup */
-    if ((ErrorCode = WsQuickPrologTid(&ThreadId)) == ERROR_SUCCESS)
-    {
-        /* Get the Socket Context */
-        if ((Socket = WsSockGetSocket(s)))
-        {
-            /* Make the call */
-            Status = Socket->Provider->Service.lpWSPRecvFrom(s,
-                                                             lpBuffers,
-                                                             dwBufferCount,
-                                                             lpNumberOfBytesRecvd,
-                                                             lpFlags,
-                                                             lpFrom,
-                                                             lpFromlen,
-                                                             lpOverlapped,
-                                                             lpCompletionRoutine,
-                                                             ThreadId,
-                                                             &ErrorCode);
-            /* Deference the Socket Context */
-            WsSockDereference(Socket);
-
-            /* Return Provider Value */
-            if (Status == ERROR_SUCCESS) return Status;
-
-            /* If everything seemed fine, then the WSP call failed itself */
-            if (ErrorCode == NO_ERROR) ErrorCode = WSASYSCALLFAILURE;
-        }
-        else
-        {
-            /* No Socket Context Found */
-            ErrorCode = WSAENOTSOCK;
-        }
-    }
-
-    /* Return with an Error */
-    SetLastError(ErrorCode);
-    return SOCKET_ERROR;
+    if (Socket)
+        Result = Socket->Provider->Service.lpWSPRecvDisconnect(s, lpInboundDisconnectData, &Error);
+    return WsSockEndCall(Socket, Result != NO_ERROR, Error);
 }

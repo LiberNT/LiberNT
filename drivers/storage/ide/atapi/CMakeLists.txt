@@ -4,18 +4,31 @@ include_directories(
 
 list(APPEND SOURCE
     atapi.c
+    atairp.h
     atapi.h
+    ataqueue.h
+    channame.c
+    channel.c
+    channel.h
     debug.h
     dev_config.c
     dev_error.c
     dev_identify.c
     dev_power.c
     dev_timings.c
+    devid.c
+    device.h
+    devlist.c
+    devobject.c
+    devpnp.c
+    devqueue.c
     enum.c
     fdo.c
     ioctl.c
-    pdo.c
+    portqueue.c
     portstate.c
+    reqcomplete.c
+    reqsend.c
     satl.c
     scsi.c
     scsiex.h

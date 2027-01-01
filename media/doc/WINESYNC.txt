@@ -503,6 +503,7 @@ dll/ntdll/rtl/resourcesearch.c      # Based on Wine-11.14 (dlls/ntdll/resource.c
 sdk/lib/rtl/actctx.c                # Synced to Wine-11.14
 sdk/lib/rtl/findmessage.c           # Based on Wine-11.14 (dlls/ntdll/resource.c)
 sdk/lib/rtl/formatmessage.c         # Based on Wine-11.14 (dlls/ntdll/rtlstr.c)
+sdk/lib/rtl/imageresource.c         # Based on Wine-11.14 (dlls/ntdll/resource.c)
 sdk/lib/rtl/netaddr.c               # Synced to Wine-11.14 (dlls/ntdll/rtlstr.c)
 sdk/lib/rtl/threadpool.c            # Synced to Wine-11.14
 
@@ -537,6 +538,7 @@ iphlpapi -
   modules/rostests/winetests/iphlpapi # Synced to Wine-11.14
 
 kernel32 -
+  dll/win32/kernel32/client/arm64/fiber.c        # ARM64EC context switch adapted from Wine
   dll/win32/kernel32/client/CompareObjectHandles.c # Adapted from Wine
   dll/win32/kernel32/client/cputime.c            # Adapted from Wine
   dll/win32/kernel32/client/DepPolicy.c          # Adapted from Wine

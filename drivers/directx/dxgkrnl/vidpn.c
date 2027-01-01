@@ -37,6 +37,7 @@
 #include "vidmm.h"
 #include "vidpn.h"
 #include "display_core.h"
+#include <libernt/displayrotate.h>
 #include "present.h"
 #include "pnp.h"
 #include "hotplug_work_core.h"
@@ -7305,6 +7306,7 @@ DxgkpEnsureSharedShadowSurfaceLocked(
     UINT ResourcePrivateDataSize = 0;
     PVOID ShadowVa = NULL;
     BOOLEAN StartTimer = FALSE;
+    BOOLEAN DesktopTurned, DrawnIntoShadow;
     NTSTATUS Status;
 
     ASSERT(Adapter != NULL);
@@ -7313,9 +7315,13 @@ DxgkpEnsureSharedShadowSurfaceLocked(
     if (Adapter == NULL)
         return STATUS_INVALID_PARAMETER;
 
+    /* GDI draws a turned desktop into memory of its own, and the present turns it into the shadow surface */
+    DesktopTurned = DxgkVidPnGetSourceOrientation(Adapter, VidPnSourceId) != 0;
+    DrawnIntoShadow = !Adapter->MiniportContext->IsDisplayOnlyDriver && !Adapter->ShadowFbPoolOwned && Adapter->ShadowFb != NULL;
     if (Adapter->SharedShadowAllocationHandle != NULL &&
         Adapter->SharedShadowWidth == Adapter->CommittedWidth &&
-        Adapter->SharedShadowHeight == Adapter->CommittedHeight)
+        Adapter->SharedShadowHeight == Adapter->CommittedHeight &&
+        !(DesktopTurned && DrawnIntoShadow))
     {
         return DxgkpRestoreSharedShadowResidencyLocked(Adapter);
     }
@@ -7470,7 +7476,7 @@ DxgkpEnsureSharedShadowSurfaceLocked(
      * present timer can copy CDD's draws to the display via
      * DxgkDdiPresentDisplayOnly.
      */
-    if (ShadowVa != NULL)
+    if (ShadowVa != NULL && !DesktopTurned && !Adapter->ShadowFbPoolOwned)
     {
         Adapter->ShadowFb = ShadowVa;
         Adapter->ShadowFbPitch = SurfaceData.Pitch;
@@ -7805,7 +7811,7 @@ DxgkpEnsureSharedPrimarySizeLocked(
     Adapter->SharedPrimaryHeight = SurfaceData.Height;
     Adapter->SharedPrimaryFormat = SurfaceData.Format;
     Adapter->SharedPrimaryIsGopBacked = FALSE;
-    if (CpuVa != NULL)
+    if (CpuVa != NULL && !Adapter->ShadowFbPoolOwned)
     {
         Adapter->ShadowFb = CpuVa;
         Adapter->ShadowFbPitch = SurfaceData.Width * 4;
@@ -8411,15 +8417,43 @@ DxgkpSyncSourcePrimariesLocked(
     }
 }
 
-/* A further source is live once it scans out a primary of its own; that primary's size is the source's mode */
+/* The DMDO_ value of the path that shows the source */
+ULONG
+DxgkVidPnGetSourceOrientation(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId)
+{
+    PDXGKP_VIDPN VidPn;
+    ULONG Orientation = 0;
+    SIZE_T Index;
+
+    ASSERT(Adapter != NULL);
+    ASSERT(KeGetCurrentIrql() < DISPATCH_LEVEL);
+    (VOID)KeWaitForSingleObject(&Adapter->VidPnMutex, Executive, KernelMode, FALSE, NULL);
+    VidPn = (PDXGKP_VIDPN)Adapter->VidPn;
+    for (Index = 0; VidPn != NULL && VidPn->Signature == DXGKP_VIDPN_SIGNATURE && Index < VidPn->NumPaths; ++Index)
+    {
+        if (VidPn->Paths[Index].VidPnSourceId == VidPnSourceId)
+        {
+            Orientation = DxgkVidPnCoreOrientation(VidPn->Paths[Index].ContentTransformation.Rotation);
+            break;
+        }
+    }
+    KeReleaseMutex(&Adapter->VidPnMutex, FALSE);
+    ASSERT(Orientation <= DISPLAY_TURN_MASK);
+    return Orientation;
+}
+
+/* A further source is live once it scans out a primary of its own; the size is that of the desktop shown there */
 BOOLEAN
-DxgkVidPnGetSourcePrimarySize(
+DxgkVidPnGetSourceDesktopSize(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
     _Out_ PULONG Width,
     _Out_ PULONG Height)
 {
     PDXGKRNL_SOURCE_PRIMARY Primary;
+    ULONG ScanoutWidth;
     BOOLEAN Live = FALSE;
 
     PAGED_CODE();
@@ -8443,6 +8477,12 @@ DxgkVidPnGetSourcePrimarySize(
     {
         /* The desktop source of an adapter that does not host the desktop is live in its committed source mode */
         Live = DxgkpVidPnPinnedSourceSize(Adapter, VidPnSourceId, Width, Height);
+    }
+    if (Live && DisplayTurnSwapsSize(DxgkVidPnGetSourceOrientation(Adapter, VidPnSourceId)))
+    {
+        ScanoutWidth = *Width;
+        *Width = *Height;
+        *Height = ScanoutWidth;
     }
     KeReleaseMutex(&Adapter->SharedPrimaryMutex, FALSE);
     return Live;
@@ -8983,6 +9023,25 @@ DxgkVidPnQueryMonitorPreferredMode(
     return *Width != 0;
 }
 
+/* Makes the unrotated mode of a source the desktop mode of its path */
+static VOID
+DxgkpTurnDisplayMode(
+    _Inout_ D3DKMT_DISPLAYMODE *Mode,
+    _In_ D3DKMDT_VIDPN_PRESENT_PATH_ROTATION Rotation)
+{
+    ULONG Orientation = DxgkVidPnCoreOrientation(Rotation);
+    UINT Width = Mode->Width;
+
+    C_ASSERT(D3DDDI_ROTATION_270 == D3DDDI_ROTATION_IDENTITY + 3);
+    ASSERT(Mode->DisplayOrientation == D3DDDI_ROTATION_IDENTITY);
+    if (DisplayTurnSwapsSize(Orientation))
+    {
+        Mode->Width = Mode->Height;
+        Mode->Height = Width;
+    }
+    Mode->DisplayOrientation = (D3DDDI_ROTATION)(D3DDDI_ROTATION_IDENTITY + Orientation);
+}
+
 NTSTATUS
 DxgkVidPnQueryCurrentDisplayMode(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -9086,21 +9145,7 @@ DxgkVidPnQueryCurrentDisplayMode(
         Mode.ScanLineOrdering = TargetMode->VideoSignalInfo.ScanLineOrdering;
     }
 
-    switch (Path != NULL ? Path->ContentTransformation.Rotation : D3DKMDT_VPPR_IDENTITY)
-    {
-        case D3DKMDT_VPPR_ROTATE90:
-            Mode.DisplayOrientation = D3DDDI_ROTATION_90;
-            break;
-        case D3DKMDT_VPPR_ROTATE180:
-            Mode.DisplayOrientation = D3DDDI_ROTATION_180;
-            break;
-        case D3DKMDT_VPPR_ROTATE270:
-            Mode.DisplayOrientation = D3DDDI_ROTATION_270;
-            break;
-        default:
-            Mode.DisplayOrientation = D3DDDI_ROTATION_IDENTITY;
-            break;
-    }
+    DxgkpTurnDisplayMode(&Mode, Path != NULL ? Path->ContentTransformation.Rotation : D3DKMDT_VPPR_IDENTITY);
 
     CurrentMode->DisplayMode = Mode;
     Status = STATUS_SUCCESS;
@@ -9116,7 +9161,7 @@ typedef struct _DXGKP_DISPLAY_MODE_ENTRY
     D3DKMDT_VIDEO_SIGNAL_INFO Target;
     D3DKMT_DISPLAYMODE Mode;
     D3DKMDT_VIDPN_PRESENT_PATH_ROTATION Rotation;
-    BOOLEAN Rotate180;
+    D3DKMDT_VIDPN_PRESENT_PATH_ROTATION_SUPPORT RotationSupport;
 } DXGKP_DISPLAY_MODE_ENTRY;
 
 /* The top two VIDEO_MODE bits belong to the caller, not the mode index. */
@@ -9447,13 +9492,14 @@ DxgkpAppendDisplayMode(
     DXGKP_DISPLAY_MODE_ENTRY *Entries;
     ULONG Index, Capacity;
 
-    ASSERT(Rotation == D3DKMDT_VPPR_IDENTITY || Rotation == D3DKMDT_VPPR_ROTATE180);
+    ASSERT(Rotation >= D3DKMDT_VPPR_IDENTITY);
+    ASSERT(Rotation <= D3DKMDT_VPPR_ROTATE270);
     if (Source->Type != D3DKMDT_RMT_GRAPHICS ||
         Source->Format.Graphics.PrimSurfSize.cx == 0 ||
         Source->Format.Graphics.PrimSurfSize.cy == 0)
         return STATUS_SUCCESS;
     DxgkpDisplayModeFromVidPnModes(&Mode, Source, Target);
-    Mode.DisplayOrientation = Rotation == D3DKMDT_VPPR_ROTATE180 ? D3DDDI_ROTATION_180 : D3DDDI_ROTATION_IDENTITY;
+    DxgkpTurnDisplayMode(&Mode, Rotation);
     for (Index = 0; Index < Cache->Count; ++Index)
     {
         if (DxgkpDisplayModesEqual(&Cache->Entries[Index].Mode, &Mode))
@@ -9480,7 +9526,7 @@ DxgkpAppendDisplayMode(
     Cache->Entries[Cache->Count].Source = *Source;
     Cache->Entries[Cache->Count].Target = *Target;
     Cache->Entries[Cache->Count].Rotation = Rotation;
-    Cache->Entries[Cache->Count].Rotate180 = FALSE;
+    RtlZeroMemory(&Cache->Entries[Cache->Count].RotationSupport, sizeof(Cache->Entries[Cache->Count].RotationSupport));
     Cache->Entries[Cache->Count++].Mode = Mode;
     return STATUS_SUCCESS;
 }
@@ -9693,8 +9739,8 @@ DxgkpEnsureDisplayModeCacheLocked(
     if (PinnedSource != NULL && PinnedTarget != NULL)
     {
         Status = DxgkpAppendDisplayMode(Cache, PinnedSource, &PinnedTarget->VideoSignalInfo,
-                                        Current->Paths[PathIndex].ContentTransformation.Rotation == D3DKMDT_VPPR_ROTATE180 ?
-                                            D3DKMDT_VPPR_ROTATE180 : D3DKMDT_VPPR_IDENTITY);
+                                        (D3DKMDT_VIDPN_PRESENT_PATH_ROTATION)(D3DKMDT_VPPR_IDENTITY +
+                                            DxgkVidPnCoreOrientation(Current->Paths[PathIndex].ContentTransformation.Rotation)));
         if (!NT_SUCCESS(Status))
             goto Cleanup;
     }
@@ -9734,7 +9780,7 @@ DxgkpEnsureDisplayModeCacheLocked(
         if (OffDesktop)
             DxgkpPinOffDesktopPath(&Candidate->Paths[0]);
         for (EntryIndex = 0; EntryIndex < Cache->Count; ++EntryIndex)
-            Cache->Entries[EntryIndex].Rotate180 = RotationSupport.Rotate180 != 0;
+            Cache->Entries[EntryIndex].RotationSupport = RotationSupport;
         Sources = Candidate->SourceModeSets[SourceId];
         SourceCount = Sources->NumModes;
         if (SourceCount != 0)
@@ -9778,7 +9824,7 @@ DxgkpEnsureDisplayModeCacheLocked(
             {
                 if (RtlEqualMemory(&Cache->Entries[EntryIndex].Source.Format.Graphics,
                                    &SourceModes[SourceIndex].Format.Graphics, sizeof(SourceModes[SourceIndex].Format.Graphics)))
-                    Cache->Entries[EntryIndex].Rotate180 = Candidate->Paths[0].ContentTransformation.RotationSupport.Rotate180 != 0;
+                    Cache->Entries[EntryIndex].RotationSupport = Candidate->Paths[0].ContentTransformation.RotationSupport;
             }
         }
     }
@@ -9794,22 +9840,27 @@ DxgkpEnsureDisplayModeCacheLocked(
         RtlZeroMemory(&Candidate->Paths[0].ContentTransformation.RotationSupport,
                       sizeof(Candidate->Paths[0].ContentTransformation.RotationSupport));
         ASSERT(Cache->Count == 1);
-        Cache->Entries[0].Rotate180 = NT_SUCCESS(DxgkpEnumerateDisplayModeCandidate(Adapter, Candidate, FALSE)) &&
-                                      Candidate->Paths[0].ContentTransformation.RotationSupport.Rotate180 != 0;
+        if (NT_SUCCESS(DxgkpEnumerateDisplayModeCandidate(Adapter, Candidate, FALSE)))
+            Cache->Entries[0].RotationSupport = Candidate->Paths[0].ContentTransformation.RotationSupport;
     }
-    /* TODO: 90 and 270 degree modes, whose source mode swaps the target size */
     for (SourceIndex = 0, SourceCount = Cache->Count; SourceIndex < SourceCount; ++SourceIndex)
     {
         DXGKP_DISPLAY_MODE_ENTRY Listed = Cache->Entries[SourceIndex];
+        ULONG Orientation;
 
-        if (!Listed.Rotate180)
-            continue;
-        ASSERT(Listed.Rotation == D3DKMDT_VPPR_IDENTITY || Listed.Rotation == D3DKMDT_VPPR_ROTATE180);
-        Status = DxgkpAppendDisplayMode(Cache, &Listed.Source, &Listed.Target,
-                                        Listed.Rotation == D3DKMDT_VPPR_ROTATE180 ? D3DKMDT_VPPR_IDENTITY :
-                                                                                     D3DKMDT_VPPR_ROTATE180);
-        if (!NT_SUCCESS(Status))
-            goto Cleanup;
+        for (Orientation = 0; Orientation <= DISPLAY_TURN_MASK; ++Orientation)
+        {
+            D3DKMDT_VIDPN_PRESENT_PATH_ROTATION Rotation = (D3DKMDT_VIDPN_PRESENT_PATH_ROTATION)(D3DKMDT_VPPR_IDENTITY + Orientation);
+
+            if (!DxgkVidPnCoreRotationSupported(Listed.RotationSupport, Rotation))
+                continue;
+            EntryIndex = Cache->Count;
+            Status = DxgkpAppendDisplayMode(Cache, &Listed.Source, &Listed.Target, Rotation);
+            if (!NT_SUCCESS(Status))
+                goto Cleanup;
+            if (Cache->Count != EntryIndex)
+                Cache->Entries[EntryIndex].RotationSupport = Listed.RotationSupport;
+        }
     }
 PublishCache:
     if (Cache->Count == 0)
@@ -9876,8 +9927,7 @@ DxgkpVideoModeFromDisplayMode(
     VideoMode->VideoMemoryBitmapWidth = Entry->Mode.Width;
     VideoMode->VideoMemoryBitmapHeight = Entry->Mode.Height;
     VideoMode->DriverSpecificAttributeFlags = DXGK_DISP_DRIVERSPEC_SYSMEM_FB;
-    if (Entry->Rotation == D3DKMDT_VPPR_ROTATE180)
-        VideoMode->DriverSpecificAttributeFlags |= DXGK_DISP_DRIVERSPEC_ORIENTATION_180;
+    VideoMode->DriverSpecificAttributeFlags |= DxgkVidPnCoreOrientation(Entry->Rotation) << DXGK_DISP_DRIVERSPEC_ORIENTATION_SHIFT;
 }
 
 static BOOLEAN
@@ -9903,6 +9953,7 @@ DxgkpDisplayModeGdiAlias(
 
         if (Other == Index || !DxgkpDisplayModeSupportsGdi(&Cache->Entries[Other]) ||
             Candidate->Width != Mode->Width || Candidate->Height != Mode->Height ||
+            Candidate->DisplayOrientation != Mode->DisplayOrientation ||
             Candidate->ScanLineOrdering != Mode->ScanLineOrdering)
             continue;
         if (Candidate->IntegerRefreshRate == Rounded)
@@ -10159,7 +10210,7 @@ DxgkVidPnSetVideoMode(
     D3DKMDT_VIDEO_SIGNAL_INFO OldTarget;
     D3DKMT_CURRENTDISPLAYMODE CurrentMode;
     DXGKP_DISPLAY_COMMIT_RESULT Result, RollbackResult;
-    ULONG Index, TargetIndex, OldWidth, OldHeight, NewWidth, NewHeight;
+    ULONG Index, TargetIndex, OldWidth, OldHeight, NewWidth, NewHeight, SourceWidth, SourceHeight;
     SIZE_T PathIndex;
     BOOLEAN Transaction = FALSE, Mutation = FALSE, RecoveryRequired = FALSE;
     BOOLEAN DesktopSource, SwitchPrimary = FALSE, RotationOnly = FALSE;
@@ -10199,6 +10250,12 @@ DxgkVidPnSetVideoMode(
     {
         D3DKMT_DISPLAYMODE Rotated = CurrentMode.DisplayMode;
 
+        if (DisplayTurnSwapsSize(Rotated.DisplayOrientation - D3DDDI_ROTATION_IDENTITY) !=
+            DisplayTurnSwapsSize(Entry->Mode.DisplayOrientation - D3DDDI_ROTATION_IDENTITY))
+        {
+            Rotated.Width = CurrentMode.DisplayMode.Height;
+            Rotated.Height = CurrentMode.DisplayMode.Width;
+        }
         Rotated.DisplayOrientation = Entry->Mode.DisplayOrientation;
         RotationOnly = DxgkpDisplayModesEqual(&Rotated, &Entry->Mode);
     }
@@ -10244,8 +10301,12 @@ DxgkVidPnSetVideoMode(
     OldTarget = *Timing;
     TargetIndex = DxgkVidPnTargetIndexFromId(Current, Cache->TargetId);
     ASSERT(TargetIndex != MAXULONG);
-    NewWidth = DesktopSource ? Entry->Mode.Width : OldWidth;
-    NewHeight = DesktopSource ? Entry->Mode.Height : OldHeight;
+    SourceWidth = (ULONG)Entry->Source.Format.Graphics.PrimSurfSize.cx;
+    SourceHeight = (ULONG)Entry->Source.Format.Graphics.PrimSurfSize.cy;
+    ASSERT(SourceWidth != 0);
+    ASSERT(SourceHeight != 0);
+    NewWidth = DesktopSource ? SourceWidth : OldWidth;
+    NewHeight = DesktopSource ? SourceHeight : OldHeight;
     Status = DxgkVidPnClone((D3DKMDT_HVIDPN)Current, (D3DKMDT_HVIDPN *)&Candidate);
     if (!NT_SUCCESS(Status))
         goto Cleanup;
@@ -10259,6 +10320,7 @@ DxgkVidPnSetVideoMode(
     Candidate->KeptTiming[PathIndex] = Entry->Target;
     Candidate->KeepsMode[PathIndex] = TRUE;
     Candidate->Paths[PathIndex].ContentTransformation.Rotation = Entry->Rotation;
+    Candidate->Paths[PathIndex].ContentTransformation.RotationSupport = Entry->RotationSupport;
     Sources = Candidate->SourceModeSets[Cache->SourceId];
     Sources->Modes[0] = Entry->Source;
     Sources->NumModes = 1;
@@ -10274,12 +10336,12 @@ DxgkVidPnSetVideoMode(
         Status = STATUS_RETRY;
         goto Cleanup;
     }
-    SwitchPrimary = DesktopSource && (Entry->Mode.Width != OldWidth || Entry->Mode.Height != OldHeight) &&
+    SwitchPrimary = DesktopSource && (SourceWidth != OldWidth || SourceHeight != OldHeight) &&
                     DxgkpDisplayCommitSwitchesPrimary(Adapter);
     if (SwitchPrimary)
     {
         DxgkpExchangeSharedPrimaryLocked(Adapter, &ParkedPrimary);
-        Status = DxgkpEnsureSharedPrimarySizeLocked(Adapter, Cache->SourceId, Entry->Mode.Width, Entry->Mode.Height, TRUE);
+        Status = DxgkpEnsureSharedPrimarySizeLocked(Adapter, Cache->SourceId, SourceWidth, SourceHeight, TRUE);
         if (!NT_SUCCESS(Status))
         {
             DxgkpExchangeSharedPrimaryLocked(Adapter, &ParkedPrimary);
@@ -10296,7 +10358,7 @@ DxgkVidPnSetVideoMode(
         if (Timing == NULL || !DxgkpSignalInfoEqual(Timing, &Entry->Target))
             Status = STATUS_GRAPHICS_VIDPN_MODALITY_NOT_SUPPORTED;
         else if (DxgkpSourceUsesSourcePrimary(Adapter, Cache->SourceId))
-            Status = DxgkpEnsureSourcePrimaryLocked(Adapter, Cache->SourceId, Entry->Mode.Width, Entry->Mode.Height,
+            Status = DxgkpEnsureSourcePrimaryLocked(Adapter, Cache->SourceId, SourceWidth, SourceHeight,
                                                     DxgkVidPnCoreDesktopSurfaceFormat(Entry->Mode.Format));
     }
     if (NT_SUCCESS(Status) && SwitchPrimary)

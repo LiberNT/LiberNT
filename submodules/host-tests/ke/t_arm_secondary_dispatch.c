@@ -4,97 +4,108 @@
  * PURPOSE:     ARMv7 KeDispatchSecondaryInterrupt reaches passive-level interrupts on HAL secondary vectors
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
-#include <stdio.h>
-#define NTAPI
-#define VOID void
-#define _In_
-#define _In_opt_
-#define _Out_opt_
-#define TRUE 1
-#define FALSE 0
-#define PASSIVE_LEVEL 0
-#define DISPATCH_LEVEL 2
-#define UNREFERENCED_PARAMETER(P) ((void)(P))
-#define CHECK(x) do { if (!(x)) { printf("FAIL line %d: %s\n", __LINE__, #x); Failures++; } } while (0)
-#define ASSERT(x) do { if (!(x)) { printf("ASSERT(%s) at line %d\n", #x, __LINE__); Failures++; } } while (0)
-typedef unsigned char BOOLEAN, KIRQL, *PBOOLEAN;
-typedef unsigned long ULONG, ULONG_PTR;
-typedef void *PVOID;
-typedef struct { int Unused; } KINTERRUPT, *PKINTERRUPT, *PKTRAP_FRAME;
-#define max(a, b) ((a) > (b) ? (a) : (b))
-static ULONG HalpArm64ExternalIntIdLimit(void) { return 0; }
-#include "arm_secondary_vectors.h"
-#include "arm_secondary_hal.h"
-#define SECONDARY_BASE HalpSecondaryArchVectorBase()
 
-static int Failures;
-static BOOLEAN KiArmSecondaryInterruptServices;
-static KIRQL CurrentIrql;
-static KINTERRUPT Connected;
-static ULONG PassiveVector, PassiveCalls, ServiceVector, ServiceCalls;
-static BOOLEAN PassiveLevel;
+#include <hostasmsource.h>
+#include "ntos/hal/armcommon/halarm64.c"
+#include "ntos/ke/passint.c"
+#include "ntos/ke/arm/interrupt.c"
+#include <hostasmsourceend.h>
+#include <hostrt.h>
 
-static KIRQL KeGetCurrentIrql(void) { return CurrentIrql; }
-static KIRQL KfRaiseIrql(KIRQL Irql) { KIRQL Old = CurrentIrql; CurrentIrql = Irql; return Old; }
-static void KfLowerIrql(KIRQL Irql) { CurrentIrql = Irql; }
+#define DEVICE_IRQL 5
 
-static BOOLEAN KiDispatchPassiveInterrupt(ULONG Vector, PBOOLEAN IsLevel)
+volatile LONG EtwpKernelLoggerId;
+
+static ULONG PassiveCalls, ServiceCalls, LinesOn, LinesOff;
+
+BOOLEAN NTAPI KeInsertQueueDpc(PRKDPC Dpc, PVOID Argument1, PVOID Argument2)
 {
+    PKI_PASSIVE_INTERRUPT Passive = CONTAINING_RECORD(Dpc, KI_PASSIVE_INTERRUPT, Dpc);
+
+    HOST_CHECK(Argument1 == NULL && Argument2 == NULL && Passive->Pending == 1);
     PassiveCalls++;
-    if (Vector != PassiveVector)
-        return FALSE;
-    if (IsLevel)
-        *IsLevel = PassiveLevel;
+    return TRUE;
+}
+KAFFINITY NTAPI KeSetSystemAffinityThreadEx(KAFFINITY Affinity) { HOST_CHECK(Affinity == 1); return 0; }
+VOID NTAPI KeRevertToUserAffinityThreadEx(KAFFINITY Affinity) { HOST_CHECK(Affinity == 0); }
+
+/* The interrupt controller and the lines behind it */
+const HAL_ARM64_INTERRUPT_CONTROLLER *HalpArm64InterruptController;
+BOOLEAN HalpSecondaryIsIntId(ULONG IntId) { return IntId >= HalpSecondaryArchVectorBase(); }
+BOOLEAN HalpSecondaryEnable(ULONG IntId, KINTERRUPT_MODE Mode) { (void)IntId; (void)Mode; LinesOn++; return TRUE; }
+VOID HalpSecondaryDisable(ULONG IntId) { (void)IntId; LinesOff++; }
+VOID HalpGicEnableInterrupt(ULONG IntId) { HOST_CHECK(IntId == 0x40); LinesOn++; }
+VOID HalpGicDisableInterrupt(ULONG IntId) { HOST_CHECK(IntId == 0x40); LinesOff++; }
+VOID HalpGicSetInterruptPriority(ULONG IntId, ULONG Priority) { (void)Priority; HOST_CHECK(IntId == 0x40); }
+VOID HalpArm64ProgramGicTrigger(ULONG IntId, BOOLEAN EdgeTriggered) { HOST_CHECK(IntId == 0x40 && !EdgeTriggered); }
+VOID HalpGicRouteSpi(ULONG IntId, KAFFINITY Affinity) { HOST_CHECK(IntId == 0x40 && Affinity == 1); }
+
+static BOOLEAN NTAPI Routine(PKINTERRUPT Interrupt, PVOID Context)
+{
+    HOST_CHECK(Context == &ServiceCalls && Interrupt->Vector == 0x40);
+    HOST_CHECK(KeGetCurrentIrql() == DEVICE_IRQL);
+    ServiceCalls++;
     return TRUE;
 }
 
-static PKINTERRUPT KiArmInterruptHead(ULONG Vector)
+static VOID Prepare(PKINTERRUPT Interrupt, ULONG Vector, KIRQL Irql, KINTERRUPT_MODE Mode)
 {
-    ASSERT(Vector < KI_ARM_INTERRUPT_VECTORS);
-    return Vector == 0x40 ? &Connected : NULL;
-}
+    static KSPIN_LOCK Lock;
 
-static void KiArmServiceInterruptVector(ULONG Vector, PKTRAP_FRAME TrapFrame)
-{
-    (void)TrapFrame;
-    ServiceVector = Vector;
-    ServiceCalls++;
+    Interrupt->ServiceRoutine = Routine;
+    Interrupt->ServiceContext = &ServiceCalls;
+    Interrupt->ActualLock = &Lock;
+    Interrupt->Vector = Vector;
+    Interrupt->Irql = Interrupt->SynchronizeIrql = Irql;
+    Interrupt->Mode = Mode;
 }
-
-#include "arm_secondary_dispatch.h"
 
 int main(void)
 {
-    KiArmSecondaryInterruptServices = TRUE;
-    CHECK(SECONDARY_BASE >= KI_ARM_INTERRUPT_VECTORS);
+    static const HAL_ARM64_INTERRUPT_CONTROLLER Largest = { .IntIdLimit = HAL_ARM64_CONTROLLER_INTID_MAX };
+    static KINTERRUPT Device, Passive;
+    ULONG Base = HalpSecondaryArchVectorBase();
+    ULONG Allocations = HostPoolAllocations;
 
-    PassiveVector = SECONDARY_BASE + 3;
-    PassiveLevel = TRUE;
-    CHECK(!KeDispatchSecondaryInterrupt(PassiveVector, 0, NULL));
-    CHECK(PassiveCalls == 1);
-    CHECK(ServiceCalls == 0);
+    HOST_CHECK(Base >= KI_ARM_INTERRUPT_VECTORS);
+    HalpArm64InterruptController = &Largest;
+    HOST_CHECK(HalpSecondaryArchVectorBase() == HAL_ARM64_CONTROLLER_INTID_MAX);
+    HalpArm64InterruptController = NULL;
+    Prepare(&Device, 0x40, DEVICE_IRQL, LevelSensitive);
+    Prepare(&Passive, Base + 3, PASSIVE_LEVEL, LevelSensitive);
+    HOST_CHECK(KeConnectInterrupt(&Device));
+    HOST_CHECK(KeConnectInterrupt(&Passive));
+    HOST_CHECK(LinesOn == 2);
 
-    PassiveLevel = FALSE;
-    CHECK(KeDispatchSecondaryInterrupt(PassiveVector, 0, NULL));
-    CHECK(PassiveCalls == 2);
-    CHECK(ServiceCalls == 0);
+    HOST_CHECK(!KeDispatchSecondaryInterrupt(Base + 3, 0, NULL));
+    HOST_CHECK(!KeDispatchSecondaryInterrupt(0x40, 0, NULL));
+    HOST_CHECK(PassiveCalls == 0 && ServiceCalls == 0);
+    HOST_CHECK(NT_SUCCESS(KeInitializeSecondaryInterruptServices()));
 
-    CHECK(!KeDispatchSecondaryInterrupt(SECONDARY_BASE + 4, 0, NULL));
-    CHECK(ServiceCalls == 0);
+    HOST_CHECK(!KeDispatchSecondaryInterrupt(Base + 3, 0, NULL));
+    HOST_CHECK(PassiveCalls == 1 && ServiceCalls == 0);
+    Passive.Mode = Latched;
+    HOST_CHECK(KeDispatchSecondaryInterrupt(Base + 3, 0, NULL));
+    HOST_CHECK(PassiveCalls == 2 && ServiceCalls == 0);
 
-    CHECK(KeDispatchSecondaryInterrupt(0x40, 0, NULL));
-    CHECK(ServiceCalls == 1 && ServiceVector == 0x40);
-    CHECK(CurrentIrql == PASSIVE_LEVEL);
+    HOST_CHECK(!KeDispatchSecondaryInterrupt(Base + 4, 0, NULL));
+    HOST_CHECK(PassiveCalls == 2 && ServiceCalls == 0);
 
-    CHECK(!KeDispatchSecondaryInterrupt(0x41, 0, NULL));
-    CHECK(ServiceCalls == 1);
+    HostIrql = DEVICE_IRQL;
+    HOST_CHECK(KeDispatchSecondaryInterrupt(0x40, 0, NULL));
+    HOST_CHECK(ServiceCalls == 1);
+    HOST_CHECK(KeGetCurrentIrql() == DEVICE_IRQL);
+    HostIrql = PASSIVE_LEVEL;
+    HOST_CHECK(!KeDispatchSecondaryInterrupt(0x41, 0, NULL));
+    HOST_CHECK(ServiceCalls == 1);
 
-    KiArmSecondaryInterruptServices = FALSE;
-    PassiveCalls = 0;
-    CHECK(!KeDispatchSecondaryInterrupt(PassiveVector, 0, NULL));
-    CHECK(PassiveCalls == 0);
-
-    if (!Failures)
-        printf("arm secondary dispatch: passive interrupts on secondary vectors are dispatched\n");
-    return Failures != 0;
+    HOST_CHECK(KeDisconnectInterrupt(&Passive));
+    HOST_CHECK(KeDisconnectInterrupt(&Device));
+    HOST_CHECK(LinesOff == 2 && !Passive.Connected && !Device.Connected);
+    HOST_CHECK(!KeDispatchSecondaryInterrupt(Base + 3, 0, NULL));
+    HOST_CHECK(!KeDispatchSecondaryInterrupt(0x40, 0, NULL));
+    HOST_CHECK(PassiveCalls == 2 && ServiceCalls == 1);
+    /* The table of the processor stays, as the source says */
+    HOST_CHECK(HostPoolAllocations - Allocations == HostPoolFrees + 1);
+    return HOST_CHECK_DONE();
 }

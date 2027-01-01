@@ -2,12 +2,7 @@
  * PROJECT:     LiberNT Win32 Base API
  * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
  * PURPOSE:     Win8+ process, timer and overlapped helpers
- * COPYRIGHT:   Adapted from Wine dlls/kernelbase/process.c, dlls/kernelbase/sync.c and dlls/kernelbase/file.c
- *              Copyright 1996, 1998 Alexandre Julliard
- *              Copyright 1998 Alexandre Julliard
- *              Copyright 1993 John Burton
- *              Copyright 1996, 2004 Alexandre Julliard
- *              Copyright 2008 Jeff Zaroyko
+ * COPYRIGHT:   Adapted from corresponding Wine kernelbase implementations
  */
 
 #include "k32_api.h"

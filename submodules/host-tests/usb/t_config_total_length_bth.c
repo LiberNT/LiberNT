@@ -322,6 +322,7 @@ static void FailedPoll(void)
     {
         ULONG BeforeStop = Polls;
         ULONG BeforeResume;
+        ULONG i;
 
         StopInReset = TRUE;
         FinishPoll(Reader, STATUS_UNSUCCESSFUL, 0);
@@ -333,12 +334,18 @@ static void FailedPoll(void)
         HOST_CHECK(Poll != NULL);
         HOST_CHECK(Polls == BeforeResume + 1);
         HOST_CHECK(!KeReadStateEvent(&Reader->InterruptStopped));
-        Polls = 0;
-        FinishPoll(Reader, STATUS_DEVICE_NOT_CONNECTED, 0);
-        HOST_CHECK_MSG(Resets == 2, "a reader that is gone gets a request to reset its pipe");
-        HOST_CHECK(!Polls && !Poll && KeReadStateEvent(&Reader->InterruptStopped));
-        CcidPauseReader(Reader);
-        CcidResumeReader(Reader);
+        /* The second one also comes while the USB controller sleeps, so the reader has to go on afterwards */
+        for (i = 0; i < 2; i++)
+        {
+            Resets = Polls = 0;
+            FinishPoll(Reader, i ? STATUS_NO_SUCH_DEVICE : STATUS_DEVICE_NOT_CONNECTED, 0);
+            HOST_CHECK_MSG(!Resets, "a reader that is gone gets a request to reset its pipe");
+            HOST_CHECK(!Polls && !Poll && KeReadStateEvent(&Reader->InterruptStopped));
+            CcidPauseReader(Reader);
+            Polls = 0;
+            CcidResumeReader(Reader);
+            HOST_CHECK(Polls == 1 && Poll && !KeReadStateEvent(&Reader->InterruptStopped));
+        }
         Resets = Polls = 0;
         ResetStatus = STATUS_UNSUCCESSFUL;
         FinishPoll(Reader, STATUS_UNSUCCESSFUL, 0);
