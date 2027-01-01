@@ -425,8 +425,10 @@ extern void func_WorkingSetWatchRecords(void);
 extern void func_ViewCommitCharge(void);
 extern void func_Wow64ProcessParameters(void);
 #if defined(_M_IX86) || defined(_M_AMD64)
+extern void func_ReadThreadRegisters(void);
 extern void func_RtlInitializeContext(void);
 extern void func_UserModeException(void);
+extern void func_WriteThreadRegisters(void);
 #endif
 
 extern void func_ProcessPoolQuota(void);
@@ -902,8 +904,10 @@ const struct test winetest_testlist[] =
     { "ViewCommitCharge",               func_ViewCommitCharge },
     { "Wow64ProcessParameters",         func_Wow64ProcessParameters },
 #if defined(_M_IX86) || defined(_M_AMD64)
+    { "ReadThreadRegisters",            func_ReadThreadRegisters },
     { "RtlInitializeContext",           func_RtlInitializeContext },
     { "UserModeException",              func_UserModeException },
+    { "WriteThreadRegisters",           func_WriteThreadRegisters },
 #endif
 #ifdef _M_IX86
     { "RtlUnwind",                      func_RtlUnwind },

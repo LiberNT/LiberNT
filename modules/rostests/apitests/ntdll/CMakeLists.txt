@@ -460,6 +460,7 @@ if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64")
     list(APPEND SOURCE
         NtContinue.c
         RtlInitializeContext.c
+        ThreadRegisters.c
         UserModeException.c)
 endif()
 
@@ -468,6 +469,7 @@ if(ARCH STREQUAL "i386")
         ../crt/i386/setjmp_helper.s
         i386/NtContinue.S
         i386/NtCreateThread.S
+        i386/ThreadRegisters.S
     )
 elseif(ARCH STREQUAL "amd64")
     list(APPEND SOURCE ExceptionXState.c LdrScp.c NullGsSelector.c RtlLookupFunctionEntryIndirect.c RtlRestoreContextConsolidate.c RtlVirtualUnwindEpilog.c RtlVirtualUnwindFragment.c RtlVirtualUnwindTailJump.c SyscallDirectCall.c SyscallStub.c x87Exception.c)
@@ -479,6 +481,7 @@ elseif(ARCH STREQUAL "amd64")
         amd64/NtCreateThread.S
         amd64/DirectCall.S
         amd64/NullGsSelector.S
+        amd64/ThreadRegisters.S
         amd64/x87Exception.S
     )
 elseif(ARCH STREQUAL "arm64")
