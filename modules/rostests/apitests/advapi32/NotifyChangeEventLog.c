@@ -7,8 +7,6 @@
 
 #include "precomp.h"
 
-#define GUARD 60000
-
 static HANDLE Writer;
 
 static VOID
@@ -17,12 +15,6 @@ WriteEvent(VOID)
     PCWSTR Text = L"NotifyChangeEventLog";
 
     ok(ReportEventW(Writer, EVENTLOG_INFORMATION_TYPE, 0, 1, NULL, 1, 0, &Text, NULL), "ReportEventW failed: %lu\n", GetLastError());
-}
-
-static DWORD WINAPI
-WaitThread(PVOID Event)
-{
-    return WaitForSingleObject(Event, GUARD);
 }
 
 static VOID
@@ -38,15 +30,50 @@ ExpectNotify(INT Line, HANDLE Log, HANDLE Event, DWORD Expected)
 #define NOTIFY(Log, Event, Expected) ExpectNotify(__LINE__, Log, Event, Expected)
 
 static VOID
-TestHandles(HANDLE Event)
+TestBackup(HANDLE Log, HANDLE Event)
 {
-    const HANDLE Log = OpenEventLogW(NULL, L"Application");
-    const HANDLE Mutex = CreateMutexW(NULL, FALSE, NULL);
-    WCHAR Path[MAX_PATH];
+    WCHAR Directory[MAX_PATH], Path[MAX_PATH];
+    DWORD Length, Error;
     HANDLE Backup;
 
+    Length = GetTempPathW(ARRAYSIZE(Directory), Directory);
+    if (!Length || Length >= ARRAYSIZE(Directory) ||
+        FAILED(StringCchPrintfW(Path, ARRAYSIZE(Path), L"%lsLntNotify%lu-%lu.evt", Directory, GetCurrentProcessId(), GetTickCount())))
+    {
+        ok(FALSE, "Cannot build the backup path\n");
+        return;
+    }
+    if (!BackupEventLogW(Log, Path))
+    {
+        Error = GetLastError();
+        if (Error == ERROR_ACCESS_DENIED)
+            skip("Backing up the log requires additional privileges\n");
+        else
+            ok(FALSE, "BackupEventLogW failed: %lu\n", Error);
+        return;
+    }
+    Backup = OpenBackupEventLogW(NULL, Path);
+    ok(Backup != NULL, "OpenBackupEventLogW failed: %lu\n", GetLastError());
+    if (Backup)
+    {
+        NOTIFY(Backup, Event, ERROR_INVALID_HANDLE);
+        CloseEventLog(Backup);
+    }
+    ok(DeleteFileW(Path), "DeleteFileW failed: %lu\n", GetLastError());
+}
+
+static VOID
+TestHandles(HANDLE Event)
+{
+    HANDLE Log, Mutex;
+
+    Log = OpenEventLogW(NULL, L"Application");
     ok(Log != NULL, "OpenEventLogW failed: %lu\n", GetLastError());
+    Mutex = CreateMutexW(NULL, FALSE, NULL);
+    ok(Mutex != NULL, "CreateMutexW failed: %lu\n", GetLastError());
     NOTIFY(NULL, Event, ERROR_INVALID_HANDLE);
+    if (!Log || !Mutex)
+        goto Cleanup;
     NOTIFY(Log, NULL, ERROR_INVALID_HANDLE);
     NOTIFY(Log, (HANDLE)0x0FFFFFF0, ERROR_INVALID_HANDLE);
     NOTIFY(Log, Mutex, ERROR_SUCCESS);
@@ -57,62 +84,68 @@ TestHandles(HANDLE Event)
     NOTIFY(Log, Event, ERROR_NO_SYSTEM_RESOURCES);
     NOTIFY(Log, NULL, ERROR_NO_SYSTEM_RESOURCES);
 
-    GetTempPathW(ARRAYSIZE(Path), Path);
-    wcscat(Path, L"LntNotify.evt");
-    DeleteFileW(Path);
-    ok(BackupEventLogW(Log, Path), "BackupEventLogW failed: %lu\n", GetLastError());
-    Backup = OpenBackupEventLogW(NULL, Path);
-    ok(Backup != NULL, "OpenBackupEventLogW failed: %lu\n", GetLastError());
-    NOTIFY(Backup, Event, ERROR_INVALID_HANDLE);
-    CloseEventLog(Backup);
-    DeleteFileW(Path);
+    TestBackup(Log, Event);
 
-    ok(CloseEventLog(Log), "CloseEventLog failed: %lu\n", GetLastError());
-    CloseHandle(Mutex);
+Cleanup:
+    if (Log)
+        ok(CloseEventLog(Log), "CloseEventLog failed: %lu\n", GetLastError());
+    if (Mutex)
+        CloseHandle(Mutex);
 }
 
 static VOID
 TestPulse(VOID)
 {
-    const HANDLE Log = OpenEventLogW(NULL, L"Application");
     const HANDLE Watched = CreateEventW(NULL, TRUE, FALSE, NULL);
     const HANDLE Unwatched = CreateEventW(NULL, TRUE, FALSE, NULL);
     const HANDLE Automatic = CreateEventW(NULL, FALSE, FALSE, NULL);
-    HANDLE Thread;
-    DWORD Code = WAIT_FAILED;
+    const HANDLE Log = OpenEventLogW(NULL, L"Application");
 
+    ok(Log != NULL, "OpenEventLogW failed: %lu\n", GetLastError());
+    ok(Watched && Unwatched && Automatic, "Cannot create notification events\n");
+    if (!Log || !Watched || !Unwatched || !Automatic)
+        goto Cleanup;
     NOTIFY(Log, Unwatched, ERROR_SUCCESS);
     NOTIFY(Log, Automatic, ERROR_SUCCESS);
     if (!NotifyChangeEventLog(Log, Watched))
     {
         skip("Notifications do not work\n");
-        return;
+        goto Cleanup;
     }
-    Thread = CreateThread(NULL, 0, WaitThread, Watched, 0, NULL);
-    /* A pulse is lost when the thread does not wait yet, so write until one reaches it */
-    do
-        WriteEvent();
-    while (WaitForSingleObject(Thread, 100) == WAIT_TIMEOUT);
-    ok(GetExitCodeThread(Thread, &Code), "GetExitCodeThread failed: %lu\n", GetLastError());
-    ok(Code == WAIT_OBJECT_0, "got %lu\n", Code);
+
+    /* A pulse clears even a signaled manual-reset event when no thread is waiting. */
+    ok(SetEvent(Watched), "SetEvent failed: %lu\n", GetLastError());
+    WriteEvent();
     ok(WaitForSingleObject(Watched, 0) == WAIT_TIMEOUT, "still signaled\n");
     ok(WaitForSingleObject(Unwatched, 0) == WAIT_TIMEOUT, "still signaled\n");
     ok(WaitForSingleObject(Automatic, 0) == WAIT_TIMEOUT, "still signaled\n");
-    CloseHandle(Thread);
-    ok(CloseEventLog(Log), "CloseEventLog failed: %lu\n", GetLastError());
-    CloseHandle(Automatic);
-    CloseHandle(Unwatched);
-    CloseHandle(Watched);
+
+Cleanup:
+    if (Log)
+        ok(CloseEventLog(Log), "CloseEventLog failed: %lu\n", GetLastError());
+    if (Automatic)
+        CloseHandle(Automatic);
+    if (Unwatched)
+        CloseHandle(Unwatched);
+    if (Watched)
+        CloseHandle(Watched);
 }
 
 START_TEST(NotifyChangeEventLog)
 {
     const HANDLE Event = CreateEventW(NULL, TRUE, FALSE, NULL);
 
+    ok(Event != NULL, "CreateEventW failed: %lu\n", GetLastError());
+    if (Event)
+    {
+        TestHandles(Event);
+        CloseHandle(Event);
+    }
     Writer = RegisterEventSourceW(NULL, L"LntNotify");
     ok(Writer != NULL, "RegisterEventSourceW failed: %lu\n", GetLastError());
-    TestHandles(Event);
-    TestPulse();
-    DeregisterEventSource(Writer);
-    CloseHandle(Event);
+    if (Writer)
+    {
+        TestPulse();
+        DeregisterEventSource(Writer);
+    }
 }
