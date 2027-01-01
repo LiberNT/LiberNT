@@ -558,7 +558,7 @@ SIZE CShellMenuBand::FullSize() const
 
         if (!IsVertical() && Count > 1 && m_Panes[i]->Source() != m_System)
             continue;
-        Full.cx = max(Full.cx, Pane.cx);
+        Full.cx = Larger(Full.cx, Pane.cx);
         Full.cy += Pane.cy + i;
     }
     if (!IsVertical() && Count == 1)
@@ -600,7 +600,7 @@ STDMETHODIMP CShellMenuBand::OnPosRectChangeDB(RECT *Room)
 
     if (m_System)
         Need = PaneOfSource(m_System)->Size().cy + (!IsVertical() && !m_Folder ? BAR_EDGES : 0);
-    Used = min(Need, Height);
+    Used = Smaller(Need, Height);
     if (m_System)
         PaneOfSource(m_System)->Place(0, IsUpper ? 0 : Room->bottom - Need, Room->right, Used);
     if (m_Folder)

@@ -260,7 +260,7 @@ private:
 
     INT GetPositionAfter(ULONG Count)
     {
-        return m_Position + static_cast<INT>(min(Count, static_cast<ULONG>(m_Items.GetSize() - m_Position)));
+        return m_Position + static_cast<INT>(Smaller(Count, static_cast<ULONG>(m_Items.GetSize() - m_Position)));
     }
 
     BOOL IsWanted(const MERGED_ENTRY *Entry) const

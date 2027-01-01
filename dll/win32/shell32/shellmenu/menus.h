@@ -29,6 +29,19 @@
 #include <undocshell.h>
 #include "../shresdef.h"
 
+/* The C++ library of some compilers takes the macros min and max away */
+template <typename T>
+inline T Smaller(T First, T Second)
+{
+    return First < Second ? First : Second;
+}
+
+template <typename T>
+inline T Larger(T First, T Second)
+{
+    return First > Second ? First : Second;
+}
+
 /* A menu is a band with the entries, in a site, in the window that pops up */
 
 /* Runs a command of an item, or the default one without a name. The command can ask the site for services */

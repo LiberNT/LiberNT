@@ -232,7 +232,7 @@ void CMenuPopupBar::ArrangeClient()
     if (!Window)
         return;
     GetClientRect(m_Window, &Inside);
-    SetWindowPos(Window, NULL, Left, 0, max(Inside.right - Left, 0), Inside.bottom, SWP_NOZORDER | SWP_NOACTIVATE);
+    SetWindowPos(Window, NULL, Left, 0, Larger(Inside.right - Left, 0L), Inside.bottom, SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 STDMETHODIMP CMenuPopupBar::SetIconSize(DWORD Size)
@@ -312,19 +312,19 @@ void CMenuPopupBar::PlaceBeside(const RECT &Screen, LONG Border, SIZE Size, RECT
 {
     const BOOL FitsLeft = m_Area.left - Size.cx >= Screen.left, FitsRight = m_Area.right + Size.cx <= Screen.right;
     const LONG Middle = (m_Area.left + m_Area.right) / 2 - Screen.left;
-    LONG Top = max(m_Area.top - Border, Screen.top);
+    LONG Top = Larger(m_Area.top - Border, Screen.top);
 
     if (!FitsLeft && !FitsRight)
         m_Side = Middle <= Size.cx / 2 ? SideRight : SideLeft;
     else if (m_Side == SideLeft ? !FitsLeft : !FitsRight)
         m_Side = m_Side == SideLeft ? SideRight : SideLeft;
-    Place->left = max(m_Side == SideLeft ? m_Area.left - Size.cx - 1 : m_Area.right - Border, Screen.left);
+    Place->left = Larger(m_Side == SideLeft ? m_Area.left - Size.cx - 1 : m_Area.right - Border, Screen.left);
 
     if (Top + Size.cy >= Screen.bottom)
     {
         Top = m_Area.bottom + Border - Size.cy;
         if (Top < Screen.top)
-            Top = max(Screen.bottom - 1 - Size.cy, Screen.top);
+            Top = Larger(Screen.bottom - 1 - Size.cy, Screen.top);
         else if (Top + Size.cy > Screen.bottom)
             Top = Screen.bottom - 2 - Size.cy;
     }
@@ -343,14 +343,14 @@ void CMenuPopupBar::PlaceAboveOrBelow(const RECT &Screen, LONG Border, SIZE Size
     {
         if (Above != Below)
             m_Side = Above > Below ? SideTop : SideBottom;
-        Size.cy = max(m_Side == SideTop ? Above : Below, 2) - 2;
+        Size.cy = Larger(m_Side == SideTop ? Above : Below, 2L) - 2;
     }
     else if (Size.cy > (m_Side == SideTop ? Above : Below))
     {
         m_Side = m_Side == SideTop ? SideBottom : SideTop;
     }
 
-    Left = max(min(Left, Screen.right - 1 - Size.cx), Screen.left);
+    Left = Larger(Smaller(Left, Screen.right - 1 - Size.cx), Screen.left);
     Place->left = Left;
     Place->right = Left + Size.cx;
     Place->top = m_Side == SideTop ? m_Area.top - Size.cy : m_Area.bottom;
@@ -369,8 +369,8 @@ RECT CMenuPopupBar::FindPlace(SIZE Size)
         AdjustWindowRectEx(&Frame, GetWindowLongW(m_Window, GWL_STYLE), FALSE, GetWindowLongW(m_Window, GWL_EXSTYLE));
     GetMonitorInfoW(MonitorFromPoint(Point, MONITOR_DEFAULTTONEAREST), &Monitor);
     Border = -Frame.left;
-    Size.cx = min(Frame.right - Frame.left, Monitor.rcMonitor.right - Monitor.rcMonitor.left);
-    Size.cy = min(Frame.bottom - Frame.top, Monitor.rcMonitor.bottom - Monitor.rcMonitor.top);
+    Size.cx = Smaller(Frame.right - Frame.left, Monitor.rcMonitor.right - Monitor.rcMonitor.left);
+    Size.cy = Smaller(Frame.bottom - Frame.top, Monitor.rcMonitor.bottom - Monitor.rcMonitor.top);
 
     switch (m_Side)
     {
