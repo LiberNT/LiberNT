@@ -60,7 +60,7 @@ NTSTATUS NtfsFileRecordSetWriteSize(PNtfsFileRecord Record, AttributeType Type, 
     return STATUS_SUCCESS;
 }
 NTSTATUS NtfsFileRecordSetAutomaticTimestampMask(PNtfsFileRecord Record, UINT32 Mask) { return STATUS_SUCCESS; }
-VOID NtfsRefreshFileSizes(PVolumeContextBlock V, PFileContextBlock F, PFILE_OBJECT Target) { Refreshes++; }
+NTSTATUS NtfsRefreshFileSizes(PVolumeContextBlock V, PFileContextBlock F, PFILE_OBJECT Target) { Refreshes++; return STATUS_SUCCESS; }
 NTSTATUS NTAPI FsRtlCheckOplock(POPLOCK Oplock, PIRP Irp, PVOID Context,
                                POPLOCK_WAIT_COMPLETE_ROUTINE Complete, POPLOCK_FS_PREPOST_IRP PrePost)
 {

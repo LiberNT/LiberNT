@@ -1194,6 +1194,18 @@ KiArm64ClearTrapActive(VOID)
     }
 }
 
+static __inline VOID
+KiArm64LinkServiceFrame(
+    _Inout_ PKTHREAD Thread,
+    _Inout_ PKTRAP_FRAME TrapFrame)
+{
+    TrapFrame->TrapFrame = (ULONG64)(ULONG_PTR)Thread->TrapFrame;
+    Thread->TrapFrame = TrapFrame;
+
+    if (!(TrapFrame->Spsr & ARM64_PSTATE_IRQ_MASK))
+        _enable();
+}
+
 BOOLEAN
 KiArm64HandleSystemService(
     _Inout_ PARM64_EARLY_SYNC_CONTEXT Context)
@@ -1209,8 +1221,7 @@ KiArm64HandleSystemService(
 
     Thread = KeGetCurrentThread();
     KiArm64SavePreviousModeForTrap(Thread, TrapFrame);
-    TrapFrame->TrapFrame = (ULONG64)(ULONG_PTR)Thread->TrapFrame;
-    Thread->TrapFrame = TrapFrame;
+    KiArm64LinkServiceFrame(Thread, TrapFrame);
 
     /* Native ARM64 veneers carry the service number in the SVC immediate. */
     Instruction = (ULONG)(Context->State.ExceptionSyndrome & 0xFFFF);
@@ -1240,6 +1251,7 @@ KiArm64HandleSystemService(
     {
         KiArm64DeliverPendingUserApc(ExceptionFrame, TrapFrame, TRUE);
     }
+    _disable();
     Thread->TrapFrame = KiGetLinkedTrapFrame(TrapFrame);
 
     Context->TrapFramePointer = TrapFrame;
@@ -1753,6 +1765,7 @@ KiArm64DeliverServiceUserApc(
 
     ExceptionFrame = KiArm64FillServiceContext(TrapFrame, ServiceContext, Registers, Vectors);
     KiArm64DeliverPendingUserApc(ExceptionFrame, TrapFrame, TRUE);
+    _disable();
     Thread->TrapFrame = KiGetLinkedTrapFrame(TrapFrame);
     KiTrapReturn(TrapFrame, ExceptionFrame);
     UNREACHABLE;
@@ -1781,8 +1794,7 @@ KiArm64UserServiceDispatch(
 
     TrapFrame->SavedIrql = (UCHAR)KeGetCurrentIrql();
     KiArm64SavePreviousModeForTrap(Thread, TrapFrame);
-    TrapFrame->TrapFrame = (ULONG64)(ULONG_PTR)Thread->TrapFrame;
-    Thread->TrapFrame = TrapFrame;
+    KiArm64LinkServiceFrame(Thread, TrapFrame);
 
     return KiSystemService(Thread, TrapFrame, KiArm64UserServiceInstruction(TrapFrame));
 }

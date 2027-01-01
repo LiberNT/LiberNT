@@ -284,7 +284,7 @@ FltpPumpMessages(
             {
                 FltpCompleteIrp(Irp, Status, 0);
             }
-            return;
+            continue;
         }
 
         Message = CONTAINING_RECORD(Port->MessageList.Flink, FLTP_MESSAGE, Link);
@@ -998,6 +998,11 @@ FltpPortGetMessage(
         return STATUS_INVALID_PARAMETER;
     }
 
+    if (Port->Disconnected)
+    {
+        return STATUS_PORT_DISCONNECTED;
+    }
+
     Mdl = IoAllocateMdl(Irp->UserBuffer, OutputLength, FALSE, TRUE, Irp);
     if (Mdl == NULL)
     {
@@ -1022,6 +1027,7 @@ FltpPortGetMessage(
         return Status;
     }
 
+    IoMarkIrpPending(Irp);
     Status = IoCsqInsertIrpEx(&Port->Csq, Irp, NULL, NULL);
     if (!NT_SUCCESS(Status))
     {

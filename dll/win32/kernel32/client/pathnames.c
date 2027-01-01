@@ -62,22 +62,11 @@ WINAPI
 SetCurrentDirectoryW(LPCWSTR lpPathName)
 {
     UNICODE_STRING Directory;
-    NTSTATUS Status;
 
     if (!lpPathName)
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-    Status = RtlInitUnicodeStringEx(&Directory, lpPathName);
-    if (NT_SUCCESS(Status))
-        Status = RtlSetCurrentDirectory_U(&Directory);
-    if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
-    return TRUE;
+        return BasepFailure(ERROR_INVALID_PARAMETER);
+    return BasepStatusResult(RtlInitUnicodeStringEx(&Directory, lpPathName)) &&
+           BasepStatusResult(RtlSetCurrentDirectory_U(&Directory));
 }
 
 BOOL

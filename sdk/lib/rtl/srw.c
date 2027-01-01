@@ -458,7 +458,8 @@ RtlpSrwReleaseContended(
 
 VOID
 NTAPI
-RtlInitializeSRWLock(OUT PRTL_SRWLOCK SRWLock)
+RtlInitializeSRWLock(
+    _Out_ PRTL_SRWLOCK SRWLock)
 {
     SRWLock->Ptr = NULL;
 }
@@ -694,7 +695,8 @@ RtlpSrwReleaseExclusiveSlow(
 
 VOID
 NTAPI
-RtlAcquireSRWLockShared(IN OUT PRTL_SRWLOCK SRWLock)
+RtlAcquireSRWLockShared(
+    _Inout_ PRTL_SRWLOCK SRWLock)
 {
     LONG_PTR Value = RtlpSrwCompareExchange(SRWLock, RTL_SRWLOCK_SHARED_ONE | RTL_SRWLOCK_SHARED | RTL_SRWLOCK_OWNED, 0);
     PRTLP_SRWLOCK_BACKOFF Slot;
@@ -723,7 +725,8 @@ RtlAcquireSRWLockShared(IN OUT PRTL_SRWLOCK SRWLock)
 
 VOID
 NTAPI
-RtlReleaseSRWLockShared(IN OUT PRTL_SRWLOCK SRWLock)
+RtlReleaseSRWLockShared(
+    _Inout_ PRTL_SRWLOCK SRWLock)
 {
     LONG_PTR Value = RtlpSrwCompareExchange(SRWLock, 0, RTL_SRWLOCK_SHARED_ONE | RTL_SRWLOCK_SHARED | RTL_SRWLOCK_OWNED);
     BOOLEAN Raced = FALSE;
@@ -748,7 +751,8 @@ RtlReleaseSRWLockShared(IN OUT PRTL_SRWLOCK SRWLock)
 
 VOID
 NTAPI
-RtlAcquireSRWLockExclusive(IN OUT PRTL_SRWLOCK SRWLock)
+RtlAcquireSRWLockExclusive(
+    _Inout_ PRTL_SRWLOCK SRWLock)
 {
     if ((RtlpSrwRead(SRWLock) & RTL_SRWLOCK_OWNED) ||
         (RtlpSrwOr(SRWLock, RTL_SRWLOCK_OWNED) & RTL_SRWLOCK_OWNED))
@@ -759,7 +763,8 @@ RtlAcquireSRWLockExclusive(IN OUT PRTL_SRWLOCK SRWLock)
 
 VOID
 NTAPI
-RtlReleaseSRWLockExclusive(IN OUT PRTL_SRWLOCK SRWLock)
+RtlReleaseSRWLockExclusive(
+    _Inout_ PRTL_SRWLOCK SRWLock)
 {
     LONG_PTR Value = (LONG_PTR)InterlockedExchangePointer(&SRWLock->Ptr, NULL);
 
@@ -769,7 +774,8 @@ RtlReleaseSRWLockExclusive(IN OUT PRTL_SRWLOCK SRWLock)
 
 BOOLEAN
 NTAPI
-RtlTryAcquireSRWLockShared(PRTL_SRWLOCK SRWLock)
+RtlTryAcquireSRWLockShared(
+    _Inout_ PRTL_SRWLOCK SRWLock)
 {
     LONG_PTR Value, NewValue;
 
@@ -790,7 +796,8 @@ RtlTryAcquireSRWLockShared(PRTL_SRWLOCK SRWLock)
 
 BOOLEAN
 NTAPI
-RtlTryAcquireSRWLockExclusive(PRTL_SRWLOCK SRWLock)
+RtlTryAcquireSRWLockExclusive(
+    _Inout_ PRTL_SRWLOCK SRWLock)
 {
     LONG_PTR Value;
 

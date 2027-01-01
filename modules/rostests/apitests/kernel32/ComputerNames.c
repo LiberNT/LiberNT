@@ -492,8 +492,39 @@ TestAlternateNames(void)
     RestoreValues();
 }
 
+static void
+TestAnsiNetbiosName(void)
+{
+    WCHAR Wide[MAX_COMPUTERNAME_LENGTH + 1];
+    CHAR Name[64];
+    DWORD Length = RTL_NUMBER_OF(Wide), Size, i;
+
+    ok(GetComputerNameW(Wide, &Length), "error %lu\n", GetLastError());
+    Size = 1;
+    EXPECT(GetComputerNameA(NULL, &Size), FALSE, ERROR_BUFFER_OVERFLOW);
+    ok(Size == Length + 1, "size %lu\n", Size);
+    for (i = 0; i < Length + 3; i++)
+    {
+        Size = i;
+        memset(Name, 0x55, sizeof(Name));
+        if (i <= Length)
+        {
+            EXPECT(GetComputerNameA(i ? Name : NULL, &Size), FALSE, ERROR_BUFFER_OVERFLOW);
+            ok(Size == Length + 1, "%lu: size %lu\n", i, Size);
+            ok(Name[0] == 0x55, "%lu: wrote %x\n", i, Name[0]);
+        }
+        else
+        {
+            SetLastError(KEPT);
+            ok(GetComputerNameA(Name, &Size), "%lu: error %lu\n", i, GetLastError());
+            ok(Size == Length && strlen(Name) == Length && Name[0] == (CHAR)Wide[0], "%lu: size %lu, '%s'\n", i, Size, Name);
+        }
+    }
+}
+
 START_TEST(ComputerNames)
 {
+    TestAnsiNetbiosName();
     if (!SaveValues())
     {
         skip("The computer names cannot be changed\n");

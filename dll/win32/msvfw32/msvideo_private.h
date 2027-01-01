@@ -40,7 +40,11 @@ typedef struct tagWINE_HIC {
     DWORD		x3;		/* 22: */
 					/* 26: */
     HIC                 hic;
+#ifdef __LIBERNT__
+    DWORD_PTR           driverId;
+#else
     DWORD               driverId;
+#endif
     struct tagWINE_HIC* next;
 } WINE_HIC;
 

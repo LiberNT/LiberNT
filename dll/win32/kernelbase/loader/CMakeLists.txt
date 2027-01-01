@@ -7,7 +7,9 @@ else()
     set(LOADER_ALIAS alias.c)
 endif()
 
-if(NOT ARCH STREQUAL "amd64")
+if(ARCH STREQUAL "amd64")
+    add_asm_files(LOADER_RAISE amd64/raise.S)
+else()
     set(LOADER_RAISE raise.c)
 endif()
 

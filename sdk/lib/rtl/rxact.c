@@ -1,13 +1,12 @@
 /*
- * PROJECT:     ReactOS Runtime Library (RTL)
- * LICENSE:     MIT (https://spdx.org/licenses/MIT)
- * PURPOSE:     Registry Transaction API
- * COPYRIGHT:   Copyright 2014 Timo Kreuzer <timo.kreuzer@reactos.org>
+ * PROJECT:     LiberNT Runtime Library
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Transactions of registry changes
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <rtl.h>
-#include <ndk/cmfuncs.h>
+
 #define NDEBUG
 #include <debug.h>
 

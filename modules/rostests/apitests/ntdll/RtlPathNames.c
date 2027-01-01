@@ -494,6 +494,17 @@ CheckLongNames(VOID)
         { L"\\\\?\\", 32000, STATUS_SUCCESS, STATUS_SUCCESS },
         { L"\\\\?\\", 32767, STATUS_NAME_TOO_LONG, STATUS_NAME_TOO_LONG },
     };
+    static const struct { PCWSTR Prefix; ULONG Chars; NTSTATUS Status; NTSTATUS LongStatus; } Directories[] =
+    {
+        { L"S:\\", 258, STATUS_OBJECT_PATH_NOT_FOUND, STATUS_OBJECT_PATH_NOT_FOUND },
+        { L"S:\\", 259, STATUS_OBJECT_PATH_NOT_FOUND, STATUS_OBJECT_PATH_NOT_FOUND },
+        { L"S:\\", 260, STATUS_NAME_TOO_LONG, STATUS_OBJECT_PATH_NOT_FOUND },
+        { L"S:\\", 32000, STATUS_NAME_TOO_LONG, STATUS_OBJECT_PATH_NOT_FOUND },
+        { L"S:\\", 32764, STATUS_NAME_TOO_LONG, STATUS_NAME_TOO_LONG },
+        { L"S:\\", 32765, STATUS_NAME_TOO_LONG, STATUS_INTEGER_OVERFLOW },
+        { L"\\\\?\\", 32765, STATUS_NAME_TOO_LONG, STATUS_INTEGER_OVERFLOW },
+        { L"S:\\", 32766, STATUS_NAME_TOO_LONG, STATUS_INTEGER_OVERFLOW },
+    };
     const BOOLEAN OldAware = NtCurrentPeb()->IsLongPathAwareProcess;
     UNICODE_STRING Directory;
     PWSTR Name;
@@ -525,13 +536,22 @@ CheckLongNames(VOID)
     }
     NtCurrentPeb()->IsLongPathAwareProcess = OldAware;
 
-    wcscpy(Name, Path(L"S:\\"));
-    for (k = 3; k < 300; k++)
-        Name[k] = L'a';
-    Name[k] = UNICODE_NULL;
-    RtlInitUnicodeString(&Directory, Name);
-    Status = RtlSetCurrentDirectory_U(&Directory);
-    ok(Status == STATUS_NAME_TOO_LONG, "Status 0x%lx\n", Status);
+    for (Aware = 0; Aware < 2; Aware++)
+    {
+        NtCurrentPeb()->IsLongPathAwareProcess = Aware;
+        for (i = 0; i < RTL_NUMBER_OF(Directories); i++)
+        {
+            wcscpy(Name, Path(Directories[i].Prefix));
+            for (k = (ULONG)wcslen(Name); k < Directories[i].Chars; k++)
+                Name[k] = k % 100 == 99 ? L'\\' : L'a';
+            Name[k] = UNICODE_NULL;
+            RtlInitUnicodeString(&Directory, Name);
+            Status = RtlSetCurrentDirectory_U(&Directory);
+            ok(Status == (Aware ? Directories[i].LongStatus : Directories[i].Status), "%S, %lu, aware %lu: 0x%lx\n",
+               Directories[i].Prefix, Directories[i].Chars, Aware, Status);
+        }
+    }
+    NtCurrentPeb()->IsLongPathAwareProcess = OldAware;
     RtlFreeHeap(RtlGetProcessHeap(), 0, Name);
 }
 

@@ -40,12 +40,11 @@ DbgCommandString(
     _In_z_ PCCH Name,
     _In_z_ PCCH Command)
 {
-    STRING NameString;
-    STRING CommandString;
+    STRING Texts[2];
 
-    RtlInitString(&NameString, Name);
-    RtlInitString(&CommandString, Command);
-    DebugService2(&NameString, &CommandString, BREAKPOINT_COMMAND_STRING);
+    RtlInitString(&Texts[0], Name);
+    RtlInitString(&Texts[1], Command);
+    DebugService2(&Texts[0], &Texts[1], BREAKPOINT_COMMAND_STRING);
 }
 
 static

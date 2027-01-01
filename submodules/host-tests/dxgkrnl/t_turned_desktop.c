@@ -206,8 +206,8 @@ TestPointer(VOID)
     VIDEO_POINTER_ATTRIBUTES Shape = { 0 };
     ULONG Code;
 
-    Adapter.PointerCapsQueried = Adapter.PointerHwSupported = TRUE;
-    Adapter.PointerMaxWidth = Adapter.PointerMaxHeight = 64;
+    Adapter.PointerCapsQueried = Adapter.PointerCaps.Supported = TRUE;
+    Adapter.PointerCaps.MaxWidth = Adapter.PointerCaps.MaxHeight = 64;
     Miniport.InitData.dod.DxgkDdiSetPointerPosition = DriverPointer;
     for (Turn = 0; Turn < 4; Turn++)
     {

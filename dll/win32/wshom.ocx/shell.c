@@ -1231,8 +1231,17 @@ static HRESULT WINAPI WshShortcut_Invoke(IWshShortcut *iface, DISPID dispIdMembe
 static HRESULT WINAPI WshShortcut_get_FullName(IWshShortcut *iface, BSTR *name)
 {
     WshShortcut *This = impl_from_IWshShortcut(iface);
+#ifdef __LIBERNT__
+    TRACE("(%p)->(%p)\n", This, name);
+
+    if (!name)
+        return E_POINTER;
+    *name = SysAllocString(This->path_link);
+    return *name ? S_OK : E_OUTOFMEMORY;
+#else
     FIXME("(%p)->(%p): stub\n", This, name);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI WshShortcut_get_Arguments(IWshShortcut *iface, BSTR *Arguments)
@@ -1469,6 +1478,26 @@ static const IWshShortcutVtbl WshShortcutVtbl = {
     WshShortcut_Save
 };
 
+#ifdef __LIBERNT__
+static HRESULT get_full_path(const WCHAR *path, WCHAR **full)
+{
+    DWORD size = GetFullPathNameW(path, 0, NULL, NULL), length;
+
+    *full = NULL;
+    if (!size)
+        return E_INVALIDARG;
+    *full = malloc(size * sizeof(**full));
+    if (!*full)
+        return E_OUTOFMEMORY;
+    length = GetFullPathNameW(path, size, *full, NULL);
+    if (length && length < size)
+        return S_OK;
+    free(*full);
+    *full = NULL;
+    return E_FAIL;
+}
+#endif
+
 static HRESULT WshShortcut_Create(const WCHAR *path, IDispatch **shortcut)
 {
     WshShortcut *object;
@@ -1490,6 +1519,16 @@ static HRESULT WshShortcut_Create(const WCHAR *path, IDispatch **shortcut)
         return hr;
     }
 
+#ifdef __LIBERNT__
+    /* The link object only takes full names, and the script may change the directory before it saves */
+    hr = get_full_path(path, &object->path_link);
+    if (FAILED(hr))
+    {
+        IShellLinkW_Release(object->link);
+        free(object);
+        return hr;
+    }
+#else
     object->path_link = wcsdup(path);
     if (!object->path_link)
     {
@@ -1497,13 +1536,14 @@ static HRESULT WshShortcut_Create(const WCHAR *path, IDispatch **shortcut)
         free(object);
         return E_OUTOFMEMORY;
     }
+#endif
 
     init_classinfo(&IID_IWshShortcut, (IUnknown *)&object->IWshShortcut_iface, &object->classinfo);
     *shortcut = (IDispatch *)&object->IWshShortcut_iface;
 
     if (SUCCEEDED(hr = IShellLinkW_QueryInterface(object->link, &IID_IPersistFile, (void **)&pf)))
     {
-        IPersistFile_Load(pf, path, 0);
+        IPersistFile_Load(pf, object->path_link, 0);
         IPersistFile_Release(pf);
     }
 

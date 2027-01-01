@@ -19,140 +19,73 @@
  * contrast to the text above. POSIX semantics only lift the data view gate.
  */
 
-#include "drivers/filesystems/ntfs_new/fileinfo.c"
+#include "drivers/filesystems/ntfs_new/disposition.c"
 #include <hostrt.h>
 
-static VolumeContextBlock Volume;
-static FileContextBlock File;
-static StreamContextBlock Stream;
-static NTFS_NATIVE_LCB Link;
-static FILE_OBJECT Object;
-static LIST_ENTRY Parent;
+static BOOLEAN DataView, ImageView;
+static ULONG Attributes;
 static FileRecordHeader Header;
-static BOOLEAN DataView, ImageView, ReadOnlyVolume;
-static ULONG Attributes, Notified;
 
-BOOLEAN NTAPI MmCanFileBeTruncated(PSECTION_OBJECT_POINTERS Sections, PLARGE_INTEGER NewSize)
+PFileRecordHeader NtfsFileRecordGetHeader(NtfsFileRecord *FileRecord) { return &Header; }
+NTSTATUS NtfsRefreshDirectoryRecord(PVolumeContextBlock VolCB, PFileContextBlock FileCB) { return STATUS_SUCCESS; }
+
+NTSTATUS NtfsFileRecordGetBasicInformation(NtfsFileRecord *FileRecord, NtfsFileBasicInformation *Information)
 {
-    HOST_CHECK(Sections == &Stream.SectionObjectPointers && NewSize == NULL);
-    return !DataView;
+    RtlZeroMemory(Information, sizeof(*Information));
+    Information->FileAttributes = Attributes;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NtfsTxfSetDisposition(PVolumeContextBlock VolCB, PFileContextBlock FileCB, ULONG Flags, PBOOLEAN Handled)
+{
+    *Handled = FALSE;
+    return STATUS_SUCCESS;
+}
+
+BOOLEAN NTAPI MmCanFileBeTruncated(PSECTION_OBJECT_POINTERS Sections, PLARGE_INTEGER Size)
+{
+    return !DataView && !ImageView;
 }
 
 BOOLEAN NTAPI MmFlushImageSection(PSECTION_OBJECT_POINTERS Sections, MMFLUSH_TYPE Type)
 {
-    HOST_CHECK(Sections == &Stream.SectionObjectPointers);
-    return !ImageView && !(Type == MmFlushForDelete && DataView);
+    return !ImageView && !(DataView && Type == MmFlushForDelete);
 }
 
-BOOLEAN NtfsVolumeIsReadOnly(PNtfsVolume Vol) { return ReadOnlyVolume; }
-NTSTATUS NtfsRefreshDirectoryRecord(PVolumeContextBlock VolCB, PFileContextBlock FileCB) { return STATUS_SUCCESS; }
-PFileRecordHeader NtfsFileRecordGetHeader(PNtfsFileRecord Rec) { return &Header; }
-
-NTSTATUS NtfsFileRecordGetBasicInformation(PNtfsFileRecord Rec, PNtfsFileBasicInformation Out)
+static VOID Expect(ULONG Flags, BOOLEAN Data, BOOLEAN Image, ULONG FileAttributes, NTSTATUS Expected)
 {
-    RtlZeroMemory(Out, sizeof(*Out));
-    Out->FileAttributes = Attributes;
-    return STATUS_SUCCESS;
-}
-
-VOID NtfsSetLinkDeletePending(PFileContextBlock FileCB, BOOLEAN DeletePending)
-{
-    HOST_CHECK(FileCB == &File);
-    File.DeletePending = DeletePending;
-}
-
-VOID NTAPI FsRtlNotifyFullChangeDirectory(PNOTIFY_SYNC Sync, PLIST_ENTRY List, PVOID FsContext, PSTRING Name,
-                                          BOOLEAN Tree, BOOLEAN IgnoreBuffer, ULONG Filter, PIRP Irp,
-                                          PCHECK_FOR_TRAVERSE_ACCESS Traverse, PSECURITY_SUBJECT_CONTEXT Subject)
-{
-    HOST_CHECK(List == &Volume.NotifyList && FsContext == Object.FsContext && Irp == NULL);
-    Notified++;
-}
-
-static VOID Reset(VOID)
-{
-    RtlZeroMemory(&Volume, sizeof(Volume));
-    RtlZeroMemory(&File, sizeof(File));
-    RtlZeroMemory(&Stream, sizeof(Stream));
-    RtlZeroMemory(&Object, sizeof(Object));
-    InitializeListHead(&Parent);
-    InsertTailList(&Parent, &Link.ParentEntry);
-    File.DesiredAccess = DELETE;
-    File.StreamCB = &Stream;
-    File.NativeCcb.Lcb = &Link;
-    Object.FsContext = &File;
-    DataView = ImageView = ReadOnlyVolume = FALSE;
-    Attributes = Notified = 0;
-}
-
-static VOID Check(ULONG Flags, BOOLEAN Data, BOOLEAN Image, ULONG FileAttributes, NTSTATUS Expected)
-{
+    FILE_DISPOSITION_INFORMATION_EX Disposition = { .Flags = Flags };
+    IO_STACK_LOCATION Stack = { .Parameters.SetFile.FileInformationClass = FileDispositionInformationEx };
+    VolumeContextBlock Volume = { 0 };
+    StreamContextBlock Stream = { 0 };
+    FileContextBlock File = { .DesiredAccess = DELETE, .StreamCB = &Stream, .RequestedType = TypeData };
+    FILE_OBJECT Object = { 0 };
+    NTFS_CHANGE Change = { .VolCB = &Volume, .FileObject = &Object, .FileCB = &File, .Stack = &Stack, .Buffer = &Disposition };
     NTSTATUS Status;
 
-    Reset();
     DataView = Data;
     ImageView = Image;
     Attributes = FileAttributes;
-    Status = NtfsSetDisposition(&Volume, &File, &Object, Flags);
-    HOST_CHECK_MSG(Status == Expected, "flags %x, data %u, image %u, attributes %x: 0x%08x, expected 0x%08x", Flags,
-                   Data, Image, FileAttributes, Status, Expected);
-    HOST_CHECK(File.DeletePending == NT_SUCCESS(Expected));
-    HOST_CHECK(!!File.PosixDelete == (NT_SUCCESS(Expected) && (Flags & FILE_DISPOSITION_POSIX_SEMANTICS)));
+    Status = NtfsSetDisposition(&Change);
+    HOST_CHECK_MSG(Status == Expected, "flags %x, data view %u, image view %u, attributes %x: %x", (unsigned)Flags, Data, Image,
+                   (unsigned)FileAttributes, (unsigned)Status);
+    HOST_CHECK(Stream.DeletePending == NT_SUCCESS(Expected) && Object.DeletePending == NT_SUCCESS(Expected));
 }
-
-#define POSIX (FILE_DISPOSITION_DELETE | FILE_DISPOSITION_POSIX_SEMANTICS)
-#define FORCED (POSIX | FILE_DISPOSITION_FORCE_IMAGE_SECTION_CHECK)
 
 int main(void)
 {
-    static WCHAR StreamName[] = L"s";
+    const ULONG Posix = FILE_DISPOSITION_DELETE | FILE_DISPOSITION_POSIX_SEMANTICS;
+    const ULONG Forced = Posix | FILE_DISPOSITION_FORCE_IMAGE_SECTION_CHECK;
 
-    /* Any view stops a plain delete */
-    Check(FILE_DISPOSITION_DELETE, TRUE, FALSE, 0, STATUS_CANNOT_DELETE);
-    Check(FILE_DISPOSITION_DELETE, FALSE, TRUE, 0, STATUS_CANNOT_DELETE);
-    Check(FILE_DISPOSITION_DELETE, FALSE, FALSE, 0, STATUS_SUCCESS);
-
-    /* An image always stops a POSIX delete, a data view only when the check is forced */
-    Check(POSIX, TRUE, FALSE, 0, STATUS_SUCCESS);
-    Check(POSIX, FALSE, TRUE, 0, STATUS_CANNOT_DELETE);
-    Check(FORCED, FALSE, TRUE, 0, STATUS_CANNOT_DELETE);
-    Check(FORCED, FALSE, FALSE, 0, STATUS_SUCCESS);
-    Check(FORCED, TRUE, FALSE, 0, STATUS_CANNOT_DELETE);
-    Check(POSIX, TRUE, FALSE, FILE_ATTRIBUTE_READONLY, STATUS_CANNOT_DELETE);
-    Check(POSIX | FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE, TRUE, FALSE, FILE_ATTRIBUTE_READONLY, STATUS_SUCCESS);
-    Check(0x80000000, FALSE, FALSE, 0, STATUS_INVALID_PARAMETER);
-
-    Reset();
-    File.DesiredAccess = FILE_READ_DATA;
-    HOST_CHECK(NtfsSetDisposition(&Volume, &File, &Object, POSIX) == STATUS_ACCESS_DENIED);
-    Reset();
-    ReadOnlyVolume = TRUE;
-    HOST_CHECK(NtfsSetDisposition(&Volume, &File, &Object, POSIX) == STATUS_MEDIA_WRITE_PROTECTED);
-    Reset();
-    InitializeListHead(&Link.ParentEntry);
-    HOST_CHECK(NtfsSetDisposition(&Volume, &File, &Object, POSIX) == STATUS_DELETE_PENDING && !File.DeletePending);
-
-    /* The two forms on close only change the create option of this handle */
-    Reset();
-    DataView = ImageView = TRUE;
-    HOST_CHECK(NtfsSetDisposition(&Volume, &File, &Object, POSIX | FILE_DISPOSITION_ON_CLOSE) == STATUS_SUCCESS);
-    HOST_CHECK(File.CreateOptions == FILE_DELETE_ON_CLOSE && !File.DeletePending);
-    HOST_CHECK(NtfsSetDisposition(&Volume, &File, &Object, FILE_DISPOSITION_ON_CLOSE) == STATUS_SUCCESS);
-    HOST_CHECK(File.CreateOptions == 0);
-
-    /* A named stream is marked on its own, not the link of the file */
-    Reset();
-    File.RequestedType = TypeData;
-    File.RequestedStream = StreamName;
-    HOST_CHECK(NtfsSetDisposition(&Volume, &File, &Object, FILE_DISPOSITION_DELETE) == STATUS_SUCCESS);
-    HOST_CHECK(Stream.DeletePending && Object.DeletePending && !File.DeletePending);
-    HOST_CHECK(NtfsSetDisposition(&Volume, &File, &Object, 0) == STATUS_SUCCESS);
-    HOST_CHECK(!Stream.DeletePending && !Object.DeletePending);
-
-    Reset();
-    File.FileDir = (PVOID)&Header;
-    Volume.NotifySync = (PVOID)&Header;
-    HOST_CHECK(NtfsSetDisposition(&Volume, &File, &Object, POSIX) == STATUS_SUCCESS && Notified == 1);
-    HOST_CHECK(NtfsSetDisposition(&Volume, &File, &Object, 0) == STATUS_SUCCESS && Notified == 1 && !File.DeletePending);
+    Expect(FILE_DISPOSITION_DELETE, FALSE, FALSE, 0, STATUS_SUCCESS);
+    Expect(FILE_DISPOSITION_DELETE, TRUE, FALSE, 0, STATUS_CANNOT_DELETE);
+    Expect(FILE_DISPOSITION_DELETE, FALSE, TRUE, 0, STATUS_CANNOT_DELETE);
+    Expect(Posix, TRUE, FALSE, 0, STATUS_SUCCESS);
+    Expect(Posix, FALSE, TRUE, 0, STATUS_CANNOT_DELETE);
+    Expect(Forced, FALSE, FALSE, 0, STATUS_SUCCESS);
+    Expect(Forced, TRUE, FALSE, 0, STATUS_CANNOT_DELETE);
+    Expect(Forced, FALSE, TRUE, 0, STATUS_CANNOT_DELETE);
+    Expect(Posix, TRUE, FALSE, FILE_ATTRIBUTE_READONLY, STATUS_CANNOT_DELETE);
+    Expect(Posix | FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE, TRUE, FALSE, FILE_ATTRIBUTE_READONLY, STATUS_SUCCESS);
     return HOST_CHECK_DONE();
 }

@@ -30,6 +30,7 @@
 #define FILE_ATTRIBUTE_NORMAL 0x80u
 #define FILE_ATTRIBUTE_REPARSE_POINT 0x400u
 #define FILE_ATTRIBUTE_SPARSE_FILE 0x200u
+#define FILE_ATTRIBUTE_COMPRESSED 0x800u
 #define FILE_OPEN_BY_FILE_ID 0x2000u
 #define FILE_OPEN_FOR_BACKUP_INTENT 0x4000u
 #define FILE_WRITE_DATA 0x2u
@@ -118,6 +119,8 @@
 #define STATUS_OPERATION_NOT_SUPPORTED_IN_TRANSACTION ((NTSTATUS)0xC019005A)
 #define EXCEPTION_EXECUTE_HANDLER 1
 #define ASSERT(x) ((void)0)
+#define PAGED_CODE() ((void)0)
+#define NT_ERROR(Status) ((ULONG)(Status) >> 30 == 3)
 #define NT_ASSERT(x) ((void)0)
 #define DPRINT1(...) ((void)0)
 #define BooleanFlagOn(F, SF) ((F) & (SF))
@@ -201,6 +204,7 @@ struct SECURITY_SUBJECT_CONTEXT { int Unused; };
 using PSECURITY_SUBJECT_CONTEXT = SECURITY_SUBJECT_CONTEXT*;
 using PPRIVILEGE_SET = void*;
 using PSECURITY_DESCRIPTOR = void*;
+using SECURITY_INFORMATION = ULONG;
 using KPROCESSOR_MODE = int;
 using LOCK_OPERATION = int;
 using HANDLE = void*;
@@ -277,6 +281,17 @@ struct FILE_STANDARD_INFORMATION
     BOOLEAN Directory;
 };
 using PFILE_STANDARD_INFORMATION = FILE_STANDARD_INFORMATION*;
+struct FILE_STANDARD_INFORMATION_EX
+{
+    LARGE_INTEGER AllocationSize;
+    LARGE_INTEGER EndOfFile;
+    ULONG NumberOfLinks;
+    BOOLEAN DeletePending;
+    BOOLEAN Directory;
+    BOOLEAN AlternateStream;
+    BOOLEAN MetadataAttribute;
+};
+using PFILE_STANDARD_INFORMATION_EX = FILE_STANDARD_INFORMATION_EX*;
 struct FILE_INTERNAL_INFORMATION { LARGE_INTEGER IndexNumber; };
 using PFILE_INTERNAL_INFORMATION = FILE_INTERNAL_INFORMATION*;
 struct FILE_EA_INFORMATION { ULONG EaSize; };
@@ -339,6 +354,7 @@ struct FILE_STAT_INFORMATION
     ULONG NumberOfLinks;
     ACCESS_MASK EffectiveAccess;
 };
+using PFILE_STAT_INFORMATION = FILE_STAT_INFORMATION*;
 struct FILE_STAT_LX_INFORMATION : FILE_STAT_INFORMATION
 {
     ULONG LxFlags;
@@ -582,13 +598,6 @@ extern "C" ULONGLONG NtfsFileRecordGetReference(PNtfsFileRecord) { return 0x1000
 extern "C" ULONG NtfsFileRecordGetNumber(PNtfsFileRecord) { return 1; }
 #endif
 
-static NTSTATUS FsRtlCheckOplock(...) { return STATUS_SUCCESS; }
-static void FsRtlNotifyFullChangeDirectory(...) {}
-static BOOLEAN MmCanFileBeTruncated(SECTION_OBJECT_POINTERS*, PLARGE_INTEGER) { return TRUE; }
-static void CcFlushCache(SECTION_OBJECT_POINTERS*, PLARGE_INTEGER, ULONG, PIO_STATUS_BLOCK IoStatus) { IoStatus->Status = STATUS_SUCCESS; IoStatus->Information = 0; }
-static NTSTATUS NtfsPersistPendingSize(PVolumeContextBlock, PFileContextBlock, BOOLEAN) { return STATUS_SUCCESS; }
-static NTSTATUS NtfsApplyPendingArchive(PVolumeContextBlock, PFileContextBlock) { return STATUS_SUCCESS; }
-static LONG InterlockedExchange(volatile LONG *Target, LONG Value) { LONG Old = *Target; *Target = Value; return Old; }
 static int _wcsicmp(PCWSTR A, PCWSTR B)
 {
     while (*A && *B && (*A == *B || (*A >= L'a' && *A <= L'z' && *A - L'a' + L'A' == *B) || (*B >= L'a' && *B <= L'z' && *B - L'a' + L'A' == *A)))
@@ -598,18 +607,9 @@ static int _wcsicmp(PCWSTR A, PCWSTR B)
     }
     return (int)*A - (int)*B;
 }
-static NTSTATUS _SEH2_GetExceptionCode() { return STATUS_SUCCESS; }
-static BOOLEAN FsRtlIsNameInExpression(PUNICODE_STRING, PUNICODE_STRING, BOOLEAN, void*) { return TRUE; }
-static void FsRtlNotifyFullReportChange(void*, void*, void*, ULONG, ULONG, void*, void*, ULONG, void*) {}
-static void InterlockedOr(volatile LONG *Target, LONG Value) { *Target |= Value; }
-static void SeCaptureSubjectContext(PSECURITY_SUBJECT_CONTEXT) {}
-static void SeReleaseSubjectContext(PSECURITY_SUBJECT_CONTEXT) {}
-static void SeFreePrivileges(void*) {}
-static BOOLEAN MmFlushImageSection(SECTION_OBJECT_POINTERS*, MMFLUSH_TYPE) { return TRUE; }
-static BOOLEAN CcIsFileCached(PFILE_OBJECT) { return TRUE; }
-static void CcSetFileSizes(PFILE_OBJECT, PCC_FILE_SIZES) {}
-static BOOLEAN CcPurgeCacheSection(SECTION_OBJECT_POINTERS*, PLARGE_INTEGER, ULONG, BOOLEAN) { return TRUE; }
-#include "../fileinfo.c"
+static size_t wcslen(PCWSTR Text) { size_t Length = 0; while (Text[Length]) ++Length; return Length; }
+static BOOLEAN BitScanReverse(PULONG Index, ULONG Mask) { if (Mask) *Index = 31 - __builtin_clz(Mask); return Mask != 0; }
+#include "../queryinfo.c"
 
 static void Check(bool Condition, const char *Message)
 {
@@ -647,10 +647,11 @@ static NTSTATUS QueryStandard(VolumeContextBlock& Volume,
     return Status;
 }
 
+#ifndef NTFS_ROLLBACK_DRIVER
 /*
  * Stream enumeration boundary tests (MS-FSA 2.1.5.10 FileStreamInformation
  * pseudocode; MS-FSCC 2.4.49 FILE_STREAM_INFORMATION alignment rules):
- * GetFileStreamInformation must never write outside the caller-declared
+ * NtfsQueryStreams must never write outside the caller-declared
  * output length, the placement check must precede the write, entries must
  * be 8-byte aligned with no padding after the last one, and the chain, the
  * stride and the reported byte count must agree. Phase A walks a size matrix
@@ -882,6 +883,7 @@ static int RunStreamEnumerationTests(VolumeContextBlock& Volume, FILE_OBJECT& Ob
     TestStreamCount = 0;
     return StreamFailures;
 }
+#endif
 
 #ifdef NTFS_ROLLBACK_DRIVER
 #define DBG_UNREFERENCED_PARAMETER(x) ((void)(x))
