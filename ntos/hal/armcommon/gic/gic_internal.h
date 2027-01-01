@@ -1564,6 +1564,10 @@ VOID
 HalpGicDisableInterrupt(
     _In_ ULONG IntId);
 
+BOOLEAN
+HalpGicIsVirtualTimer(
+    _In_ ULONG IntId);
+
 VOID
 HalpGicSetInterruptPriority(
     _In_ ULONG IntId,

@@ -66,6 +66,25 @@ static BOOLEAN Take(ULONG IntId)
     return HalBeginSystemInterrupt(CLOCK_LEVEL, IntId, &OldIrql);
 }
 
+/* Only the virtual timer is disabled again when it arrives while it is already deferred */
+static ULONG DisabledAgain(ULONG IntId)
+{
+    volatile ULONG *Disable = HalpMmio(HalpGicrSgiBase(0), GICR_ICENABLER0);
+    ULONG Written;
+
+    HOST_CHECK(HalEnableSystemInterrupt(IntId, CLOCK_LEVEL, LevelSensitive));
+    HostIrql = CLOCK_LEVEL;
+    *Disable = 0;
+    HOST_CHECK(!Take(IntId) && *Disable == 1u << IntId);
+    *Disable = 0;
+    HOST_CHECK(!Take(IntId));
+    Written = *Disable;
+    HostIrql = PASSIVE_LEVEL;
+    HalSetGicPriorityMask(PASSIVE_LEVEL);
+    HalDisableSystemInterrupt(IntId, CLOCK_LEVEL);
+    return Written;
+}
+
 int main(void)
 {
     HalpGicUseSysRegs = TRUE;
@@ -111,10 +130,16 @@ int main(void)
     HalDisableSystemInterrupt(PHYSICAL_TIMER, CLOCK_LEVEL);
     HOST_CHECK(TimerAccesses == 0);
 
+    HOST_CHECK(DisabledAgain(VIRTUAL_TIMER) == 1u << VIRTUAL_TIMER);
+    HOST_CHECK(DisabledAgain(PHYSICAL_TIMER) == 0);
+    HOST_CHECK(DisabledAgain(25) == 0);
+    TimerAccesses = 0;
+
     /* INTID 27 is another device on a processor without the generic timer */
     HasGenericTimer = FALSE;
     HOST_CHECK(HalEnableSystemInterrupt(VIRTUAL_TIMER, CLOCK_LEVEL, LevelSensitive));
     HalDisableSystemInterrupt(VIRTUAL_TIMER, CLOCK_LEVEL);
+    HOST_CHECK(DisabledAgain(VIRTUAL_TIMER) == 0);
     HOST_CHECK(TimerAccesses == 0);
 
     return HOST_CHECK_DONE();
