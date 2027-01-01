@@ -413,7 +413,6 @@ Confirm(HWND Window, PCWSTR Caption, const PROCESS_INFORMATION *Info)
     return Confirmation && PostMessageW(Confirmation, TDM_CLICK_BUTTON, IDOK, 0);
 }
 
-/* Returns after the command that Settings started has ended */
 static void
 PressUninstall(HWND Window, PCWSTR Caption, const PROCESS_INFORMATION *Info)
 {
