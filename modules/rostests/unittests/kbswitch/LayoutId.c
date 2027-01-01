@@ -18,44 +18,82 @@ static void CheckLayoutId(ULONG_PTR Value, const SPECIAL_ID *pSpecialIds, INT cS
        (ULONG)Value, szKLID, pszExpected);
 }
 
+static BOOL
+AddLanguageEntry(HKEY hRoot, PCWSTR pszLanguage, PCWSTR pszEntry, DWORD dwType)
+{
+    static const DWORD s_dwOne = 1;
+    WCHAR szKey[MAX_PATH];
+    LSTATUS lError;
+    HKEY hKey;
+
+    StringCchPrintfW(szKey, _countof(szKey), L"Control Panel\\International\\User Profile\\%s", pszLanguage);
+    lError = RegCreateKeyExW(hRoot, szKey, 0, NULL, 0, KEY_SET_VALUE, NULL, &hKey, NULL);
+    ok(lError == ERROR_SUCCESS, "Creating '%ls' failed: %ld\n", szKey, lError);
+    if (lError != ERROR_SUCCESS)
+        return FALSE;
+    if (pszEntry)
+    {
+        if (dwType == REG_DWORD)
+            lError = RegSetValueExW(hKey, pszEntry, 0, dwType, (const BYTE *)&s_dwOne, sizeof(s_dwOne));
+        else
+            lError = RegSetValueExW(hKey, pszEntry, 0, dwType, (const BYTE *)L"1", 2 * sizeof(WCHAR));
+        ok(lError == ERROR_SUCCESS, "Writing '%ls' failed: %ld\n", pszEntry, lError);
+    }
+    RegCloseKey(hKey);
+    return lError == ERROR_SUCCESS;
+}
+
 static VOID
 TestShownLayouts(VOID)
 {
-    static const WCHAR s_szRoot[] = L"Software\\LiberNTLayoutTest";
+#define TEST_PROFILE L"{03B5835F-F03C-411B-9CE2-AA23E1171E36}{A76C93D9-5523-4E90-AAFA-4DB112F9AC76}"
     static const struct
     {
         PCWSTR pszLanguage;
         PCWSTR pszEntry;
-    } s_Entries[] =
+        DWORD dwType;
+        PCWSTR pszLayout;
+        BOOL bShown;
+    } s_Tests[] =
     {
-        { L"ja", L"0411:{03B5835F-F03C-411B-9CE2-AA23E1171E36}{A76C93D9-5523-4E90-AAFA-4DB112F9AC76}" },
-        { L"de-DE", L"0407:00010407" },
-        { L"fr-FR", NULL },
+        { L"ja", L"0411:" TEST_PROFILE, REG_DWORD, L"0411:00000411", FALSE },
+        { L"ja", L"0411:" TEST_PROFILE, REG_DWORD, L"0409:00000409", TRUE },
+        { L"ja", L"0411:" TEST_PROFILE, REG_SZ, L"0411:00000411", TRUE },
+        { L"ja", L"0411:{03B5835F-F03C-411B-9CE2-AA23E1171E36}", REG_DWORD, L"0411:00000411", TRUE },
+        { L"de-DE", L"0407:00010407", REG_DWORD, L"0407:00000407", FALSE },
+        { L"de-DE", L"0407:00010407", REG_DWORD, L"0407:00010407", TRUE },
+        { L"en-US", L"0409:notes", REG_SZ, L"0409:00000409", TRUE },
+        { L"en-US", L"0409:notes", REG_DWORD, L"0409:00000409", TRUE },
+        { L"en-US", L"0409:", REG_DWORD, L"0409:00000409", TRUE },
+        { L"fr-FR", NULL, REG_NONE, L"040c:0000040c", TRUE },
     };
-    WCHAR szKey[MAX_PATH];
-    DWORD dwOne = 1;
-    HKEY hRoot, hKey;
+    WCHAR szRoot[MAX_PATH];
+    DWORD dwDisposition;
+    LSTATUS lError;
+    HKEY hRoot;
     UINT i;
 
-    RegDeleteTreeW(HKEY_CURRENT_USER, s_szRoot);
-    ok_long(RegCreateKeyExW(HKEY_CURRENT_USER, s_szRoot, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &hRoot, NULL), 0);
-    ok_int(IsLayoutShownToUser(hRoot, L"0411:00000411"), TRUE);
-    for (i = 0; i < _countof(s_Entries); ++i)
+    for (i = 0; i < _countof(s_Tests); ++i)
     {
-        StringCchPrintfW(szKey, _countof(szKey), L"Control Panel\\International\\User Profile\\%s",
-                         s_Entries[i].pszLanguage);
-        ok_long(RegCreateKeyExW(hRoot, szKey, 0, NULL, 0, KEY_SET_VALUE, NULL, &hKey, NULL), 0);
-        if (s_Entries[i].pszEntry)
-            RegSetValueExW(hKey, s_Entries[i].pszEntry, 0, REG_DWORD, (const BYTE *)&dwOne, sizeof(dwOne));
-        RegCloseKey(hKey);
+        StringCchPrintfW(szRoot, _countof(szRoot), L"Software\\LiberNTLayoutTest-%lu-%u", GetCurrentProcessId(), i);
+        lError = RegCreateKeyExW(HKEY_CURRENT_USER, szRoot, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &hRoot, &dwDisposition);
+        ok(lError == ERROR_SUCCESS, "Creating '%ls' failed: %ld\n", szRoot, lError);
+        if (lError != ERROR_SUCCESS)
+            continue;
+        ok_long(dwDisposition, REG_CREATED_NEW_KEY);
+        ok_int(IsLayoutShownToUser(hRoot, s_Tests[i].pszLayout), TRUE);
+        if (AddLanguageEntry(hRoot, s_Tests[i].pszLanguage, s_Tests[i].pszEntry, s_Tests[i].dwType))
+        {
+            BOOL bShown = IsLayoutShownToUser(hRoot, s_Tests[i].pszLayout);
+
+            ok(bShown == s_Tests[i].bShown, "'%ls' with the entry '%ls' of type %lu: %d, expected %d\n",
+               s_Tests[i].pszLayout, s_Tests[i].pszEntry ? s_Tests[i].pszEntry : L"(none)", s_Tests[i].dwType,
+               bShown, s_Tests[i].bShown);
+        }
+        RegCloseKey(hRoot);
+        ok_long(RegDeleteTreeW(HKEY_CURRENT_USER, szRoot), ERROR_SUCCESS);
     }
-    ok_int(IsLayoutShownToUser(hRoot, L"0411:00000411"), FALSE);
-    ok_int(IsLayoutShownToUser(hRoot, L"0407:00000407"), FALSE);
-    ok_int(IsLayoutShownToUser(hRoot, L"0407:00010407"), TRUE);
-    ok_int(IsLayoutShownToUser(hRoot, L"0409:00000409"), TRUE);
-    ok_int(IsLayoutShownToUser(hRoot, L"040c:0000040c"), TRUE);
-    RegCloseKey(hRoot);
-    RegDeleteTreeW(HKEY_CURRENT_USER, s_szRoot);
+#undef TEST_PROFILE
 }
 
 START_TEST(LayoutId)
