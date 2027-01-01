@@ -71,18 +71,27 @@ static VOID ReleaseHeldRelations(VOID)
     CloseHandle(Control);
 }
 
+static BOOL ReadQueries(PDWORD First, PDWORD Second)
+{
+    *First = ReadValue(L"Child0Queries");
+    *Second = ReadValue(L"Child1Queries");
+    ok(*First != MAXDWORD, "No count of the queries of child 0\n");
+    ok(*Second != MAXDWORD, "No count of the queries of child 1\n");
+    return *First != MAXDWORD && *Second != MAXDWORD;
+}
+
 /* CM_Reenumerate_DevNode documents that it enumerates the devices of the device and of all of its children */
 static VOID CheckRescan(DEVINST Device, PCWSTR Name, BOOL AsksFirst, BOOL AsksSecond)
 {
-    DWORD First = ReadValue(L"Child0Queries"), Second = ReadValue(L"Child1Queries");
-    DWORD FirstNow, SecondNow;
+    DWORD First, Second, FirstNow, SecondNow;
     CONFIGRET Cr;
+    BOOL Counted;
 
-    ok(First != MAXDWORD && Second != MAXDWORD, "No bus relations queries recorded before the rescan of %ls\n", Name);
+    Counted = ReadQueries(&First, &Second);
     Cr = CM_Reenumerate_DevNode(Device, CM_REENUMERATE_SYNCHRONOUS);
     ok_eq_ulong(Cr, CR_SUCCESS);
-    FirstNow = ReadValue(L"Child0Queries");
-    SecondNow = ReadValue(L"Child1Queries");
+    if (!ReadQueries(&FirstNow, &SecondNow) || !Counted)
+        return;
     trace("Rescan of %ls: child 0 %lu -> %lu, child 1 %lu -> %lu\n", Name, First, FirstNow, Second, SecondNow);
     ok((FirstNow > First) == AsksFirst, "Rescan of %ls: child 0 asked %lu times\n", Name, FirstNow - First);
     ok((SecondNow > Second) == AsksSecond, "Rescan of %ls: child 1 asked %lu times\n", Name, SecondNow - Second);
@@ -129,11 +138,12 @@ static VOID CheckSoftwareDevice(VOID)
 
     for (Round = 0; Round < 5; Round++)
     {
-        DWORD First = ReadValue(L"Child0Queries"), Second = ReadValue(L"Child1Queries");
+        DWORD First, Second, FirstNow, SecondNow;
+        BOOL Counted = ReadQueries(&First, &Second);
 
         if (!CreateSoftwareDevice(Created))
             break;
-        if (ReadValue(L"Child0Queries") == First && ReadValue(L"Child1Queries") == Second)
+        if (ReadQueries(&FirstNow, &SecondNow) && Counted && FirstNow == First && SecondNow == Second)
             Quiet++;
     }
     trace("%lu of %lu software devices were created without asking the children\n", Quiet, Round);
