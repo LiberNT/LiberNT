@@ -15,6 +15,7 @@ extern void func_DocumentNodeIfaces(void);
 extern void func_IframeMessages(void);
 extern void func_IframeLocation(void);
 extern void func_DetachedDocument(void);
+extern void func_FrameLoadOrder(void);
 extern void func_FrameObjects(void);
 extern void func_FrameOrigin(void);
 extern void func_FrameOriginVBScript(void);
@@ -97,6 +98,7 @@ extern void func_HTMLDocumentInterfaces(void);
 extern void func_HTMLDocumentReentry(void);
 extern void func_WebBrowserEmbed(void);
 extern void func_StorageEvent(void);
+extern void func_StylesheetRelation(void);
 extern void func_TextareaInForm(void);
 extern void func_XMLHttpRequestSync(void);
 
@@ -116,6 +118,7 @@ const struct test winetest_testlist[] =
     { "IframeMessages", func_IframeMessages },
     { "IframeLocation", func_IframeLocation },
     { "DetachedDocument", func_DetachedDocument },
+    { "FrameLoadOrder", func_FrameLoadOrder },
     { "FrameObjects", func_FrameObjects },
     { "FrameOrigin", func_FrameOrigin },
     { "FrameOriginVBScript", func_FrameOriginVBScript },
@@ -198,6 +201,7 @@ const struct test winetest_testlist[] =
     { "HTMLDocumentReentry", func_HTMLDocumentReentry },
     { "WebBrowserEmbed", func_WebBrowserEmbed },
     { "StorageEvent", func_StorageEvent },
+    { "StylesheetRelation", func_StylesheetRelation },
     { "TextareaInForm", func_TextareaInForm },
     { "XMLHttpRequestSync", func_XMLHttpRequestSync },
     { 0, 0 }

@@ -30,6 +30,7 @@ extern void func_CopyMoveToDialog(void);
 extern void func_CopyMoveToMenu(void);
 extern void func_DriveDesktopShortcut(void);
 extern void func_DesktopThisPCFind(void);
+extern void func_ClassRegistryLimits(void);
 extern void func_CommandLineToArgvW(void);
 extern void func_CommandTemplate(void);
 extern void func_ControlPanelItem(void);
@@ -64,6 +65,7 @@ extern void func_DragDropAlt(void);
 extern void func_DriveOptimizeAvailability(void);
 extern void func_ExplorerCommandVerb(void);
 extern void func_ExtractIconEx(void);
+extern void func_FileSystemFolder(void);
 extern void func_FileTypeName(void);
 extern void func_FindExecutable(void);
 extern void func_FolderItemsEnum(void);
@@ -123,6 +125,7 @@ extern void func_SHChangeNotifyBroker(void);
 extern void func_SHChangeNotifyReject(void);
 extern void func_SHChangeNotifyShortPath(void);
 extern void func_SHChangeNotifyWatch(void);
+extern void func_SHCoCreateInstance(void);
 extern void func_SHCreateDataObject(void);
 extern void func_SHCreateFileDataObject(void);
 extern void func_SHCreateFileExtractIconW(void);
@@ -239,6 +242,7 @@ const struct test winetest_testlist[] =
     { "CopyMoveToMenu", func_CopyMoveToMenu },
     { "DriveDesktopShortcut", func_DriveDesktopShortcut },
     { "DesktopThisPCFind", func_DesktopThisPCFind },
+    { "ClassRegistryLimits", func_ClassRegistryLimits },
     { "CommandLineToArgvW", func_CommandLineToArgvW },
     { "CommandTemplate", func_CommandTemplate },
     { "ControlPanelItem", func_ControlPanelItem },
@@ -273,6 +277,7 @@ const struct test winetest_testlist[] =
     { "DriveOptimizeAvailability", func_DriveOptimizeAvailability },
     { "ExplorerCommandVerb", func_ExplorerCommandVerb },
     { "ExtractIconEx", func_ExtractIconEx },
+    { "FileSystemFolder", func_FileSystemFolder },
     { "FileTypeName", func_FileTypeName },
     { "FindExecutable", func_FindExecutable },
     { "FolderItemsEnum", func_FolderItemsEnum },
@@ -332,6 +337,7 @@ const struct test winetest_testlist[] =
     { "SHChangeNotifyReject", func_SHChangeNotifyReject },
     { "SHChangeNotifyShortPath", func_SHChangeNotifyShortPath },
     { "SHChangeNotifyWatch", func_SHChangeNotifyWatch },
+    { "SHCoCreateInstance", func_SHCoCreateInstance },
     { "SHCreateDataObject", func_SHCreateDataObject },
     { "SHCreateFileDataObject", func_SHCreateFileDataObject },
     { "SHCreateFileExtractIconW", func_SHCreateFileExtractIconW },

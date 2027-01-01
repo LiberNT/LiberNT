@@ -9,10 +9,11 @@
 
 /* Names that the sources taken from Wine use */
 #define ARRAY_SIZE(Array) RTL_NUMBER_OF(Array)
+#define _lread(File, Buffer, Size) _hread((HFILE)(File), Buffer, Size)
+
 #define HeapAlloc RtlAllocateHeap
 #define HeapReAlloc RtlReAllocateHeap
 #define HeapFree RtlFreeHeap
-#define _lread(File, Buffer, Size) _hread((HFILE)(File), Buffer, Size)
 
 #define DEBUG_CHANNEL(Name) C_ASSERT(sizeof(#Name) > 1)
 #define TRACE DPRINT
@@ -62,8 +63,8 @@ typedef struct _BASE_PROC_THREAD_ATTRIBUTE_LIST
 typedef DWORD (WINAPI *PPROCESS_START_ROUTINE)(VOID);
 typedef DWORD (WINAPI *WaitForInputIdleType)(HANDLE Process, DWORD Milliseconds);
 
-extern BOOLEAN BaseRunningInServerProcess;
 extern PBASE_STATIC_SERVER_DATA BaseStaticServerData;
+extern BOOLEAN BaseRunningInServerProcess;
 extern UNICODE_STRING BaseWindowsDirectory, BaseWindowsSystemDirectory;
 extern LIST_ENTRY BasepAppCertDllsList;
 extern RTL_CRITICAL_SECTION gcsAppCert;
@@ -75,6 +76,26 @@ DWORD
 WINAPI
 BaseSetLastNTError(
     _In_ NTSTATUS Status);
+
+/* The result of a function that reports a failure with FALSE and the last error */
+FORCEINLINE
+BOOL
+BasepStatusResult(
+    _In_ NTSTATUS Status)
+{
+    if (!NT_SUCCESS(Status))
+        BaseSetLastNTError(Status);
+    return NT_SUCCESS(Status);
+}
+
+FORCEINLINE
+BOOL
+BasepFailure(
+    _In_ DWORD Error)
+{
+    SetLastError(Error);
+    return FALSE;
+}
 
 BOOLEAN
 WINAPI
@@ -133,8 +154,7 @@ ConDllInitialize(
 DECLSPEC_NORETURN
 VOID
 WINAPI
-BaseProcessStartup(
-    _In_ PPROCESS_START_ROUTINE lpStartAddress);
+BaseThreadStartupThunk(VOID);
 
 VOID
 BasepInheritDllDirectory(VOID);
@@ -236,14 +256,14 @@ FASTCALL
 BaseThreadInitThunk(
     _In_ DWORD Unknown,
     _In_ LPTHREAD_START_ROUTINE lpStartAddress,
-    _In_ LPVOID lpParameter);
+    _In_opt_ LPVOID lpParameter);
 
 DECLSPEC_NORETURN
 VOID
 WINAPI
 BaseThreadStartup(
     _In_ LPTHREAD_START_ROUTINE lpStartAddress,
-    _In_ LPVOID lpParameter);
+    _In_opt_ LPVOID lpParameter);
 
 DECLSPEC_NORETURN
 VOID
@@ -345,7 +365,7 @@ BasepWriteNativeMemory(
 
 /* Volumes */
 BOOL
-IsThisARootDirectory(
+    IsThisARootDirectory(
     _In_opt_ HANDLE VolumeHandle,
     _In_opt_ PUNICODE_STRING NtPathName);
 

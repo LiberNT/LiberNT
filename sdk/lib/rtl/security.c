@@ -1,10 +1,8 @@
 /*
- * COPYRIGHT:         See COPYING in the top level directory
- * PROJECT:           ReactOS system libraries
- * FILE:              lib/rtl/security.c
- * PURPOSE:           Security related functions and Security Objects
- * PROGRAMMER:        Eric Kohl
- * COPYRIGHT:         Copyright 2026 LiberNT
+ * PROJECT:     LiberNT Runtime Library
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Security descriptors of new and changed objects
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <rtl.h>
@@ -271,14 +269,15 @@ RtlpSecuritySetAcl(PACL Current, PACL Modification,
 
 NTSTATUS
 NTAPI
-RtlpSetSecurityObject(IN PVOID Object OPTIONAL,
-                      IN SECURITY_INFORMATION SecurityInformation,
-                      IN PSECURITY_DESCRIPTOR ModificationDescriptor,
-                      IN OUT PSECURITY_DESCRIPTOR *ObjectsSecurityDescriptor,
-                      IN ULONG AutoInheritFlags,
-                      IN ULONG PoolType,
-                      IN PGENERIC_MAPPING GenericMapping,
-                      IN HANDLE Token OPTIONAL)
+RtlpSetSecurityObject(
+    _In_opt_ PVOID Object,
+    _In_ SECURITY_INFORMATION SecurityInformation,
+    _In_ PSECURITY_DESCRIPTOR ModificationDescriptor,
+    _Inout_ PSECURITY_DESCRIPTOR *ObjectsSecurityDescriptor,
+    _In_ ULONG AutoInheritFlags,
+    _In_ ULONG PoolType,
+    _In_ PGENERIC_MAPPING GenericMapping,
+    _In_opt_ HANDLE Token)
 {
     SECURITY_DESCRIPTOR Current, Modification, Descriptor;
     PSECURITY_DESCRIPTOR Result = NULL;
@@ -431,7 +430,7 @@ RtlpSecurityNewAcl(PACL Parent, PACL Creator, PACL DefaultAcl,
     {
         Status = RtlpSecurityTransformAcl(Parent, TRUE, Auto, FALSE, -1, Container,
                                           Types, TypeCount, Owner, Group, Mapping, &ParentAcl);
-        if (!NT_SUCCESS(Status)) return Status;
+        if (!NT_SUCCESS(Status)) goto Done;
         if (!ParentAcl->AceCount)
         {
             RtlFreeHeap(RtlGetProcessHeap(), 0, ParentAcl);

@@ -210,6 +210,16 @@ option(HOST_TEST_KEYBOARD "Build native keyboard layout tests" ON)
 option(HOST_TEST_SHELLLINK "Build native shell link tests" ON)
 option(HOST_TEST_WSHOM "Build native script host object tests" ON)
 option(HOST_TEST_SHELLEXECUTE "Build native tests of the start of programs" ON)
+option(HOST_TEST_KERNELBASE "Build native kernelbase tests" ON)
+option(HOST_TEST_WINDOWS_STORAGE "Build native file system folder tests" ON)
+option(HOST_TEST_DESK "Build native display control panel tests" ON)
+option(HOST_TEST_HAL "Build native HAL DMA tests" ON)
+option(HOST_TEST_AFUNIX "Build native local stream transport tests" ON)
+option(HOST_TEST_WS2_32 "Build native Windows Sockets library tests" ON)
+option(HOST_TEST_AFD "Build native socket driver tests" ON)
+option(HOST_TEST_SYSSETUP "Build native system setup tests" ON)
+option(HOST_TEST_INTL "Build native regional settings panel tests" ON)
+option(HOST_TEST_PS "Build native process manager tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_EVENTLOG)
     add_subdirectory(eventlog)
@@ -947,4 +957,44 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_SHELLEXECUTE)
     add_subdirectory(shellexecute)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_KERNELBASE)
+    add_subdirectory(kernelbase)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_WINDOWS_STORAGE)
+    add_subdirectory(windows.storage)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_DESK)
+    add_subdirectory(desk)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_HAL)
+    add_subdirectory(hal)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_AFUNIX)
+    add_subdirectory(afunix)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_WS2_32)
+    add_subdirectory(ws2_32)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_AFD)
+    add_subdirectory(afd)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_SYSSETUP)
+    add_subdirectory(syssetup)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_INTL)
+    add_subdirectory(intl)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_PS)
+    add_subdirectory(ps)
 endif()

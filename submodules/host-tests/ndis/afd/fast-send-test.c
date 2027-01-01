@@ -5,10 +5,15 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "drivers/network/afd/afd/main.c"
-#include "drivers/network/afd/afd/write.c"
-#include "drivers/network/afd/afd/lock.c"
+#include "drivers/network/afd/afd/dispatch.c"
+#include "drivers/network/afd/afd/sendstream.c"
+#include "drivers/network/afd/afd/sendrequest.c"
+#include "drivers/network/afd/afd/requests.c"
+#include "drivers/network/afd/afd/rcvqueue.c"
+#include "drivers/network/afd/afd/disconnect.c"
 #include "drivers/network/afd/afd/sendwindow.c"
+#include "drivers/network/afd/afd/userbuffers.c"
+#include "drivers/network/afd/afd/usermemory.c"
 #include <hostrt.h>
 
 static DRIVER_OBJECT Transport;
@@ -19,9 +24,11 @@ static ULONG WireBytes, Polls, Sent;
 static BOOLEAN Fail;
 
 KPROCESSOR_MODE NTAPI (ExGetPreviousMode)(VOID) { return UserMode; }
+VOID NTAPI ProbeForRead(const VOID *Address, SIZE_T Length, ULONG Alignment) { }
+VOID AfdTransportAnswered(PAFD_FCB FCB) { }
 BOOLEAN NTAPI IoIs32bitProcess(PIRP Irp) { return FALSE; }
 PDEVICE_OBJECT NTAPI IoGetRelatedDeviceObject(PFILE_OBJECT FileObject) { return &Device; }
-VOID PollReeval(PAFD_DEVICE_EXTENSION DeviceExt, PFILE_OBJECT FileObject) { Polls++; }
+VOID AfdReportEvents(PAFD_FCB FCB) { Polls++; }
 
 /* The transport holds what it accepts until the test completes it, and completes at once what it refuses */
 static NTSTATUS NTAPI
@@ -86,9 +93,9 @@ int main(void)
     Device.DriverObject = &Transport;
     Device.StackSize = 1;
     KeInitializeMutex(&Fcb.Mutex, 0);
-    for (i = 0; i < MAX_FUNCTIONS; i++)
+    for (i = 0; i < AfdListCount; i++)
         InitializeListHead(&Fcb.PendingIrpList[i]);
-    Fcb.SharedData.State = SOCKET_STATE_CONNECTED;
+    Fcb.SharedData.State = AFD_STATE_CONNECTED;
     Fcb.RemoteAddress = (PTRANSPORT_ADDRESS)&Remote;
     HOST_CHECK(AfdSetSendWindowSize(&Fcb, 8) == STATUS_SUCCESS && Fcb.Send.Size == 8);
 
@@ -109,15 +116,15 @@ int main(void)
     CompleteSend();
     HOST_CHECK(Sent == 2 && WireBytes == 4 && !memcmp(Wire, "efgh", 4) && Fcb.Send.BytesUsed == 4);
     CompleteSend();
-    HOST_CHECK(Sent == 2 && !Fcb.SendIrp.InFlightRequest && !Fcb.Send.BytesUsed);
+    HOST_CHECK(Sent == 2 && !Fcb.SendRequest.Irp && !Fcb.Send.BytesUsed);
 
     REJECT(Fcb.SendClosed, TRUE);
     REJECT(Fcb.CleanedUp, TRUE);
-    InsertTailList(&Fcb.PendingIrpList[FUNCTION_SEND], &Queued);
+    InsertTailList(&Fcb.PendingIrpList[AfdSends], &Queued);
     HOST_CHECK(!Write(&Fcb, &Request, &Iosb));
     RemoveEntryList(&Queued);
+    Fcb.PollStatus[FD_CLOSE_BIT] = STATUS_CONNECTION_RESET;
     REJECT(Fcb.PollState, AFD_EVENT_ABORT);
-    REJECT(Fcb.PollState, AFD_EVENT_CLOSE);
     REJECT(Fcb.Flags, AFD_ENDPOINT_CONNECTIONLESS);
     REJECT(Request.TdiFlags, 0x20);
     REJECT(Request.AfdFlags, AFD_OVERLAPPED);
@@ -131,7 +138,7 @@ int main(void)
 
     Fail = TRUE;
     HOST_CHECK(Write(&Fcb, &Request, &Iosb));
-    HOST_CHECK(Sent == 3 && !Fcb.Send.BytesUsed && !Fcb.SendIrp.InFlightRequest);
+    HOST_CHECK(Sent == 3 && !Fcb.Send.BytesUsed && !Fcb.SendRequest.Irp);
     HOST_CHECK(Iosb.Status == STATUS_CONNECTION_RESET && Iosb.Information == 0);
     HOST_CHECK((Fcb.PollState & AFD_EVENT_ABORT) && Fcb.PollStatus[FD_CLOSE_BIT] == STATUS_CONNECTION_RESET);
     AfdFreeWindow(Fcb.Send.Window);

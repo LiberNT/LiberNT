@@ -22,6 +22,7 @@ list(APPEND SOURCE
     CheckEscapes.cpp
     CIDLData.cpp
     CMyComputer.cpp
+    ClassRegistryLimits.cpp
     CommandLineToArgvW.cpp
     ControlPanelItem.cpp
     CopyMoveToMenu.cpp
@@ -43,6 +44,7 @@ list(APPEND SOURCE
     DriveRemovedNotify.cpp
     ExplorerCommandVerb.cpp
     ExtractIconEx.cpp
+    FileSystemFolder.cpp
     FileTypeName.cpp
     FindExecutable.cpp
     FolderItemsEnum.c
@@ -91,6 +93,7 @@ list(APPEND SOURCE
     SHChangeNotify.cpp
     SHChangeNotifyLocalized.cpp
     SHChangeNotifyWatch.cpp
+    SHCoCreateInstance.cpp
     SHCreateDataObject.cpp
     SHCreateFileDataObject.cpp
     SHCreateFileExtractIconW.cpp

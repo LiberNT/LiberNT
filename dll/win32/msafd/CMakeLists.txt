@@ -5,13 +5,28 @@ include_directories(
 spec2def(msafd.dll msafd.spec)
 
 list(APPEND SOURCE
+    misc/accept.c
+    misc/address.c
+    misc/bind.c
     misc/bindcheck.c
+    misc/connect.c
     misc/error.c
-    misc/dllmain.c
     misc/event.c
+    misc/extension.c
     misc/helpers.c
-    misc/sndrcv.c
-    misc/stubs.c
+    misc/ioctl.c
+    misc/name.c
+    misc/notify.c
+    misc/option.c
+    misc/optional.c
+    misc/overlapped.c
+    misc/receive.c
+    misc/request.c
+    misc/select.c
+    misc/send.c
+    misc/socket.c
+    misc/startup.c
+    misc/transmit.c
     msafd.h)
 
 add_library(msafd MODULE
@@ -20,7 +35,8 @@ add_library(msafd MODULE
     ${CMAKE_CURRENT_BINARY_DIR}/msafd.def)
 
 set_module_type(msafd win32dll UNICODE)
-target_link_libraries(msafd wine)
+target_link_libraries(msafd wine ${PSEH_LIB})
 add_importlibs(msafd advapi32 ws2_32 msvcrt kernel32 ntdll)
+add_delay_importlibs(msafd user32)
 add_pch(msafd msafd.h SOURCE)
 add_cd_file(TARGET msafd DESTINATION libernt/system32 FOR all)

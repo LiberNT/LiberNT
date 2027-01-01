@@ -1063,9 +1063,10 @@
         g.setTimeout(() => fireWindow("hashchange", { oldURL: old, newURL: now }), 0);
     };
     let mediaHolds = () => true;
-    const mayGo = url => /^https?:/i.test(url) || /^about:blank$/i.test(url) || (/^file:/i.test(url) && /^(file|about):/i.test(pageUrl.href));
+    const mayGo = url => !/^(file|res|its|ms-its|mk|mhtml|local|javascript|vbscript):/i.test(url) || (/^file:/i.test(url) && /^(file|about):/i.test(pageUrl.href));
+    const ownAddress = href => /^[a-z][\w+.-]+:/i.test(href) && !/^(https?|ftp|file|about|res|javascript|vbscript):/i.test(href);
     const go = (href, method = "GET", body = null, type = null) => {
-        const target = resolve(href);
+        const target = ownAddress(String(href)) ? String(href).replace(/ /g, "%20") : resolve(href);
         if (!target || !mayGo(target))
             return;
         if (method === "GET" && target.includes("#") && sameDocument(target)) {
@@ -5891,12 +5892,14 @@
         fire(document, "DOMContentLoaded");
         const base = document.querySelector("base[href]");
         for (const link of [...document.querySelectorAll("link[href]")]) {
-            if (/(^|\s)stylesheet(\s|$)/i.test(link.getAttribute("rel") || ""))
+            if (linksStyles(link))
                 N.stylesheet(link.getAttribute("href"), base ? base.getAttribute("href") : "");
         }
         g.__lntLoadFrames(() => (g.__lntWhenScriptsLoaded || (fn => fn()))(() => {
+            N.state("loadfires");
             setReadyState("complete");
             try { fireWindow("load"); firePageTransition("pageshow"); } catch (e) { N.report("load: " + e); }
+            N.state("loadfired");
         }));
     };
 
@@ -7760,8 +7763,12 @@
         } catch (e) {}
         return false;
     };
+    const linksStyles = el => {
+        const rel = String(rawAttribute(el, "rel") || "").toLowerCase(), words = rel.split(/[\t\n\f\r ]+/);
+        return documentMode(g.document) < 8 ? rel === "stylesheet" : words.includes("stylesheet") && !words.includes("alternate");
+    };
     const loadStylesheet = el => {
-        if (!/(^|\s)stylesheet(\s|$)/i.test(el.getAttribute("rel") || ""))
+        if (!linksStyles(el))
             return;
         const href = el.getAttribute("href");
         const url = href ? absoluteUrl(href) : "";
@@ -8501,6 +8508,7 @@
     const frameElements = new Map();
     const frameStates = new WeakMap();
     const frameFired = new WeakMap();
+    const frameLoads = new WeakSet();
     const framing = new WeakSet();
     /* frames whose address was set while the host made or moved them: they move once it is done */
     const frameMoves = new WeakSet();
@@ -8513,19 +8521,23 @@
         const el = frameElements.get(id);
         if (!el)
             return;
-        frameStates.set(el, state);
-        if (state === "complete" && framesLoaded)
+        const loaded = state === "loaded";
+        if (loaded) {
+            frameLoads.delete(el);
+        } else {
+            frameStates.set(el, state);
+            frameLoads.add(el);
+        }
+        if (loaded && framesLoaded)
             addTimer(() => g.__lntFramesLoaded(), 0, [], false);
         if (framing.has(el) || frameFired.get(el) === state)
             return;
         frameFired.set(el, state);
-        fire(el, "readystatechange");
-        if (state === "complete")
-            fire(el, "load");
+        fire(el, loaded ? "load" : "readystatechange");
     };
     const frameReadyState = el => frameStates.get(el) || "complete";
     g.__lntFramesLoaded = () => {
-        if (!framesLoaded || imagesPending > 0 || frameList().some(el => frameWindows.has(el) && frameStates.has(el) && frameStates.get(el) !== "complete"))
+        if (!framesLoaded || imagesPending > 0 || frameList().some(el => frameWindows.has(el) && frameStates.has(el) && (frameStates.get(el) !== "complete" || frameLoads.has(el))))
             return;
         const done = framesLoaded;
         framesLoaded = null;
@@ -8554,7 +8566,7 @@
         frameStates.set(el, "loading");
         frameFired.delete(el);
         framing.add(el);
-        N.frame(lntIds.get(el), (src && resolve(src)) || "about:blank", true);
+        N.frame(lntIds.get(el), (src && resolve(src)) || "about:blank", true, el.getAttribute("name") || "");
         framing.delete(el);
         followFrame(el);
     };
@@ -12126,7 +12138,7 @@
     };
     const activeSheets = d => [...d.querySelectorAll("style,link")].filter(el => {
         const media = rawAttribute(el, "media");
-        return (el.localName === "style" || /(^|\s)stylesheet(\s|$)/i.test(rawAttribute(el, "rel") || "")) && el.disabled !== true && (!media || mediaHolds(media));
+        return (el.localName === "style" || linksStyles(el)) && el.disabled !== true && (!media || mediaHolds(media));
     });
     /* [object CSSStyleSheet], measured on Windows 11 on 2026-12-13 */
     const sheetTag = Object.create(Object.prototype);
@@ -13131,6 +13143,8 @@
             if (!lntIds.has(el)) lntIds.set(el, String(nextId++));
             rendered.set(lntIds.get(el), el);
             rawSet(el, "data-lntid", lntIds.get(el));
+            if (el.localName === "link" && /stylesheet/i.test(rawGet(el, "rel") || ""))
+                stateAttr(el, "rel", linksStyles(el) ? "stylesheet" : "alternate");
             if (el.localName === "input") {
                 const type = (rawGet(el, "type") || "text").toLowerCase();
                 if (type === "checkbox" || type === "radio")
