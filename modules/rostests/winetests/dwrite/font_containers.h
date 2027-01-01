@@ -1,5 +1,6 @@
 /*
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 static const BYTE container_fixture_woff[] = {
