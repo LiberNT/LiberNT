@@ -870,6 +870,10 @@ W32kCompositionPlacementChanged(
                        Window->WindowRect.top - OldWindow->top);
         W32kOffsetRect(&Window->Redirection->Held.ClientRect, Window->WindowRect.left - OldWindow->left,
                        Window->WindowRect.top - OldWindow->top);
+        W32kOffsetRect(&Window->Redirection->Held.NextWindow, Window->WindowRect.left - OldWindow->left,
+                       Window->WindowRect.top - OldWindow->top);
+        W32kOffsetRect(&Window->Redirection->Held.NextClient, Window->WindowRect.left - OldWindow->left,
+                       Window->WindowRect.top - OldWindow->top);
     }
     W32kLockDamage(State);
     W32kAddDamageLocked(State, NULL, FALSE);

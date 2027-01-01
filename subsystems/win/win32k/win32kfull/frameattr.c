@@ -88,6 +88,20 @@ W32kTitleStamp(
     return Hash | 1u;
 }
 
+/* WS_EX_WINDOWEDGE and WS_BORDER name an edge, which a window that is all client area does not have */
+static
+BOOLEAN
+W32kHasFrameEdge(
+    _In_ PW32K_WINDOW Window)
+{
+    ASSERT(W32kIsUserLocked());
+
+    if ((Window->Style & WS_CAPTION) == WS_CAPTION || (Window->Style & WS_THICKFRAME))
+        return TRUE;
+    return ((Window->ExStyle & WS_EX_WINDOWEDGE) || (Window->Style & WS_BORDER)) &&
+           !RtlEqualMemory(&Window->ClientRect, &Window->WindowRect, sizeof(RECT));
+}
+
 static
 VOID
 W32kFillFrameLayerFlags(
@@ -100,7 +114,7 @@ W32kFillFrameLayerFlags(
         Out->LayerFlags |= DWM_WINDOW_PREMULTIPLIED_ALPHA;
     }
     if (!(Window->Style & (WS_MINIMIZE | WS_MAXIMIZE)) &&
-        ((Window->ExStyle & WS_EX_WINDOWEDGE) || Window->Fnid == (W32K_FNID_BUILTIN | W32kProcMenu)))
+        (((Window->ExStyle & WS_EX_WINDOWEDGE) && W32kHasFrameEdge(Window)) || Window->Fnid == (W32K_FNID_BUILTIN | W32kProcMenu)))
     {
         Out->LayerFlags |= DWM_WINDOW_NC_SHADOW;
     }
@@ -200,7 +214,7 @@ W32kFillFrameChrome(
     BOOLEAN Drawn = !(Style & WS_MINIMIZE) &&
                     W32kFrameProperty(Window, DWM_PROP_NC_RENDERING_POLICY) != DWM_NC_RENDERING_DISABLED;
     BOOLEAN HasCaption = Drawn && (Style & WS_CAPTION) == WS_CAPTION;
-    BOOLEAN HasFrame = Drawn && (HasCaption || (ExStyle & WS_EX_WINDOWEDGE) || (Style & WS_BORDER));
+    BOOLEAN HasFrame = Drawn && W32kHasFrameEdge(Window);
     BOOLEAN ClassicFrame = !W32kIsThemeActive() && !(Style & WS_CHILD) && (HasCaption || (HasFrame && NoRedirection));
     ULONG Chrome = 0;
     RECT Inside;

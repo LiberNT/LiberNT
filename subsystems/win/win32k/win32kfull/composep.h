@@ -19,6 +19,8 @@
 #define W32K_HOLD_RETRY_MS 4
 /* How long the screen waits for a window that has not finished painting */
 #define W32K_HELD_PICTURE_TIME 10000000LL
+/* How long a WM_PAINT that drew nothing waits for a program that draws from another thread */
+#define W32K_LATE_CONTENT_TIME 1000000LL
 #define W32K_FIRST_DRAW_MS 100
 #define W32K_MAX_CHILD_FRAMES (DWM_MAX_WINDOWS - DWM_MAX_TOP_LEVEL_WINDOWS)
 
@@ -137,6 +139,15 @@ typedef struct _W32K_HELD_PICTURE
     RECT WindowRect;
     RECT ClientRect;
     ULONGLONG Since;
+    /* The window while it has the new bitmap */
+    RECT NextWindow;
+    RECT NextClient;
+    /* The client area in the new bitmap, and whether anything was drawn there since; under the damage lock */
+    RECTL Content;
+    BOOLEAN ContentDrawn;
+    /* Whether and when a WM_PAINT for the new size ended */
+    BOOLEAN Painted;
+    ULONGLONG PaintedAt;
 } W32K_HELD_PICTURE, *PW32K_HELD_PICTURE;
 
 struct _W32K_REDIRECTION

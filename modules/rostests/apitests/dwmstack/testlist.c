@@ -83,6 +83,7 @@ extern void func_mode_switch(void);
 extern void func_monitor_power(void);
 extern void func_open_transition(void);
 extern void func_maximized_bounds(void);
+extern void func_frameless_outline(void);
 extern void func_own_caption_bounds(void);
 extern void func_prop_damage(void);
 extern void func_pointer_image(void);
@@ -175,6 +176,7 @@ const struct test winetest_testlist[] =
     { "monitor_power", func_monitor_power },
     { "open_transition", func_open_transition },
     { "maximized_bounds", func_maximized_bounds },
+    { "frameless_outline", func_frameless_outline },
     { "own_caption_bounds", func_own_caption_bounds },
     { "prop_damage", func_prop_damage },
     { "pointer_image", func_pointer_image },

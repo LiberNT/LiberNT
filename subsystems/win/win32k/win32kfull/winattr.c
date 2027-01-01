@@ -298,7 +298,7 @@ NtUserSetLayeredWindowAttributes(
     Window->LayeredFlags = Flags;
     Window->LayeredPixelAlpha = FALSE;
     Window->Flags |= W32K_WINDOW_LAYERED_INFO;
-    if (Window->Flags & W32K_WINDOW_LAYERED_DRAWN)
+    if (!WasLayered || (Window->Flags & W32K_WINDOW_LAYERED_DRAWN))
     {
         Window->Flags &= ~W32K_WINDOW_LAYERED_DRAWN;
         W32kInvalidateDces();

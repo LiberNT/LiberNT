@@ -115,6 +115,19 @@ W32kClipWindowRegion(
     return Result;
 }
 
+/* Such a child shows nothing, so the windows beneath it draw as if it was not there */
+BOOLEAN
+W32kIsLayeredWithoutPicture(
+    _In_ PW32K_WINDOW Window)
+{
+    ASSERT(W32kIsUserLocked());
+
+    if (!(Window->ExStyle & WS_EX_LAYERED) || Window->Parent == NULL || W32kIsDesktop(Window->Parent))
+        return FALSE;
+    return (Window->ExStyle & WS_EX_NOREDIRECTIONBITMAP) ||
+           !(Window->Flags & (W32K_WINDOW_LAYERED_INFO | W32K_WINDOW_LAYERED_DRAWN));
+}
+
 static
 BOOLEAN
 W32kClipChildWindows(
@@ -130,7 +143,7 @@ W32kClipChildWindows(
         Child = CONTAINING_RECORD(Entry, W32K_WINDOW, SiblingLink);
         if (Child == Last)
             break;
-        if (!(Child->Style & WS_VISIBLE) || (Child->ExStyle & WS_EX_TRANSPARENT))
+        if (!(Child->Style & WS_VISIBLE) || (Child->ExStyle & WS_EX_TRANSPARENT) || W32kIsLayeredWithoutPicture(Child))
             continue;
         if (Child->WindowRegion != NULL)
         {
@@ -165,7 +178,7 @@ W32kComputeVisibleRegion(
     if (Flags & DCX_PARENTCLIP)
         Flags &= ~DCX_CLIPSIBLINGS;
     W32kRgnSetRect(Region, 0, 0, 0, 0);
-    if (!W32kIsDceWindowVisible(Window))
+    if (!W32kIsDceWindowVisible(Window) || W32kIsLayeredWithoutPicture(Window))
         return TRUE;
     /* FIXME: until the first SwitchDesktop every desktop draws; which desktop Windows shows then is not measured */
     if (W32kGetInputDesktop() != NULL && Window->Desktop != W32kGetInputDesktop())

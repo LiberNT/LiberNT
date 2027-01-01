@@ -462,6 +462,45 @@ static VOID TestVisibleRegions(VOID)
     NtUserReleaseDC(Window);
 }
 
+static BOOLEAN ParentDraws(ULONG ExStyle, ULONG Flags, BOOLEAN *Sibling)
+{
+    BOOLEAN Result;
+    HDC Dc;
+
+    ChildA.ExStyle = ExStyle;
+    ChildA.Flags = Flags;
+    W32kEnterUserExclusive();
+    W32kInvalidateDces();
+    W32kLeaveUser();
+    Dc = NtUserGetDC(W32kWindowHandle(&Top1));
+    Result = VisContains(Dc, 150, 150);
+    NtUserReleaseDC(Dc);
+    Dc = NtUserGetDCEx(W32kWindowHandle(&ChildB), NULL, DCX_CACHE | DCX_CLIPSIBLINGS);
+    *Sibling = VisContains(Dc, 210, 210);
+    NtUserReleaseDC(Dc);
+    return Result;
+}
+
+static VOID TestLayeredChildClip(VOID)
+{
+    const ULONG Layered = WS_EX_LAYERED, Bare = WS_EX_LAYERED | WS_EX_NOREDIRECTIONBITMAP;
+    ULONG ExStyle = ChildA.ExStyle, Flags = ChildA.Flags;
+    BOOLEAN Sibling;
+    HDC Dc;
+
+    HOST_CHECK(!ParentDraws(0, 0, &Sibling) && !Sibling);
+    HOST_CHECK(!ParentDraws(WS_EX_NOREDIRECTIONBITMAP, 0, &Sibling) && !Sibling);
+    HOST_CHECK(ParentDraws(WS_EX_TRANSPARENT, 0, &Sibling) && Sibling);
+    HOST_CHECK_MSG(ParentDraws(Layered, 0, &Sibling) && Sibling, "a layered child without a picture hides what is beneath");
+    HOST_CHECK_MSG(ParentDraws(Bare, 0, &Sibling) && Sibling, "a layered child without a bitmap hides what is beneath");
+    HOST_CHECK_MSG(ParentDraws(Bare, W32K_WINDOW_LAYERED_INFO, &Sibling) && Sibling,
+                   "the attributes of a layered child without a bitmap hide what is beneath");
+    Dc = NtUserGetDC(W32kWindowHandle(&ChildA));
+    HOST_CHECK_MSG(!VisContains(Dc, 150, 150), "a layered child without a bitmap draws into its parent");
+    NtUserReleaseDC(Dc);
+    HOST_CHECK(!ParentDraws(ExStyle, Flags, &Sibling) && !Sibling);
+}
+
 static VOID TestDeleteAndTeardown(VOID)
 {
     HDC Cache, Own, Class, Plain, Held;
@@ -536,6 +575,7 @@ int main(void)
     TestOwnAndClassDc();
     TestClipRegions();
     TestVisibleRegions();
+    TestLayeredChildClip();
     TestDeleteAndTeardown();
     return HOST_CHECK_DONE();
 }

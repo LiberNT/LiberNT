@@ -35,6 +35,12 @@ W32kIsPointInWindow(
         return FALSE;
     if ((Window->ExStyle & (WS_EX_LAYERED | WS_EX_TRANSPARENT)) == (WS_EX_LAYERED | WS_EX_TRANSPARENT))
         return FALSE;
+    /* A layered child takes the mouse once it has attributes or a picture */
+    if ((Window->ExStyle & WS_EX_LAYERED) && (Window->Style & (WS_POPUP | WS_CHILD)) == WS_CHILD &&
+        !(Window->Flags & (W32K_WINDOW_LAYERED_INFO | W32K_WINDOW_LAYERED_DRAWN)))
+    {
+        return FALSE;
+    }
     if (!W32kHitPointInRect(&Window->WindowRect, Point))
         return FALSE;
     if (Window->WindowRegion != NULL &&

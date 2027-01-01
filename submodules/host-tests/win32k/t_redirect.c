@@ -396,6 +396,78 @@ static PULONG Pixel(PW32K_SURFACE Surface, LONG X, LONG Y)
     return (PULONG)((PUCHAR)Surface->SurfObj.pvBits + (SIZE_T)Y * (ULONG)Surface->SurfObj.lDelta) + X;
 }
 
+static VOID DrawInto(PW32K_REDIRECTION Redirection, LONG Left, LONG Top, LONG Right, LONG Bottom)
+{
+    RECTL Drawn = { Left, Top, Right, Bottom };
+
+    W32kCompositionSurfaceDrawn(&W32kRedirectionSurface(Redirection)->SurfObj, &Drawn);
+}
+
+/* A browser answers WM_PAINT at once and another thread draws the new content later */
+static VOID TestLateContent(PW32K_REDIRECTION Redirection)
+{
+    ULONGLONG Since;
+    PVOID Finished;
+
+    Redirection->Shown = TRUE;
+    Redirection->UpdateId = 7;
+    Redirection->ShownRect = Top.WindowRect;
+    TreeAwaitsPaint = TRUE;
+    SetWindowRect(&Top, 8, 18, 90, 60);
+    Top.ClientRect.left += 4;
+    Top.ClientRect.right -= 4;
+    Top.ClientRect.bottom -= 4;
+    HOST_CHECK(W32kCreateOrGetRedirectionBitmap(&Top) == Redirection && Redirection->Held.Section != NULL);
+    Since = Redirection->Held.Since;
+    TreeAwaitsPaint = FALSE;
+    W32kCompositionPaintOpened(&Top);
+    W32kCompositionPaintClosed(&Top);
+    HOST_CHECK_MSG(W32kRefreshHeldPicture(Redirection, Since), "a WM_PAINT that drew nothing ends the held picture");
+    DrawInto(Redirection, 0, 0, 4, 42);
+    HOST_CHECK_MSG(W32kRefreshHeldPicture(Redirection, Since), "the border of the window ends the held picture");
+
+    TreeAwaitsPaint = TRUE;
+    SetWindowRect(&Top, 6, 16, 90, 60);
+    HOST_CHECK(W32kCreateOrGetRedirectionBitmap(&Top) == Redirection);
+    TreeAwaitsPaint = FALSE;
+    HOST_CHECK_MSG(Redirection->Held.Section != NULL && Redirection->Held.Since == Since,
+                   "the next size drops the picture that waits for the content");
+    W32kCompositionPaintOpened(&Top);
+    W32kCompositionPaintClosed(&Top);
+    HOST_CHECK(W32kRefreshHeldPicture(Redirection, Since));
+    DrawInto(Redirection, 0, 0, 84, 44);
+    Finished = Redirection->Section;
+    TreeAwaitsPaint = TRUE;
+    SetWindowRect(&Top, 5, 15, 90, 60);
+    HOST_CHECK(W32kCreateOrGetRedirectionBitmap(&Top) == Redirection);
+    HOST_CHECK_MSG(Redirection->Held.Section == Finished && Redirection->Held.Width == 84 && Redirection->Held.Height == 44,
+                   "the next size drops a finished picture that no frame showed yet");
+    HOST_CHECK(Redirection->Held.WindowRect.left == 6 && Redirection->Held.WindowRect.top == 16 &&
+               Redirection->Held.WindowRect.right == 90 && Redirection->Held.WindowRect.bottom == 60);
+    HOST_CHECK(W32kRefreshHeldPicture(Redirection, Redirection->Held.Since));
+    TreeAwaitsPaint = FALSE;
+    W32kCompositionPaintOpened(&Top);
+    W32kCompositionPaintClosed(&Top);
+    DrawInto(Redirection, 0, 0, 85, 45);
+    HOST_CHECK_MSG(!W32kRefreshHeldPicture(Redirection, Redirection->Held.Since) && Redirection->Held.Section == NULL,
+                   "the new content does not end the held picture");
+
+    Redirection->ShownRect = Top.WindowRect;
+    TreeAwaitsPaint = TRUE;
+    SetWindowRect(&Top, 4, 14, 90, 60);
+    HOST_CHECK(W32kCreateOrGetRedirectionBitmap(&Top) == Redirection && Redirection->Held.Section != NULL);
+    TreeAwaitsPaint = FALSE;
+    W32kCompositionPaintOpened(&Top);
+    W32kCompositionPaintClosed(&Top);
+    HOST_CHECK_MSG(!W32kRefreshHeldPicture(Redirection, Redirection->Held.Since + W32K_HELD_PICTURE_TIME / 2),
+                   "a window that has nothing new to draw keeps its old picture for long");
+
+    Redirection->ShownRect = Top.WindowRect;
+    SetWindowRect(&Top, 2, 12, 90, 60);
+    HOST_CHECK(W32kCreateOrGetRedirectionBitmap(&Top) == Redirection && Redirection->Held.Section != NULL);
+    HOST_CHECK_MSG(!W32kRefreshHeldPicture(Redirection, Redirection->Held.Since), "a window without a WM_PAINT waits for content");
+}
+
 static VOID TestTopLevel(VOID)
 {
     HOST_CHECK(W32kRedirectionTopLevel(&Child) == &Top);
@@ -533,6 +605,7 @@ static VOID TestLifetime(VOID)
     TreeAwaitsPaint = FALSE;
     W32kCompositionPaintOpened(&Top);
     HOST_CHECK_MSG(W32kRefreshHeldPicture(Redirection, Redirection->Held.Since), "the held picture ends inside of the WM_PAINT");
+    DrawInto(Redirection, 0, 0, 80, 40);
     W32kCompositionPaintClosed(&Top);
     W32kCompositionPaintClosed(&Top);
     HOST_CHECK(Redirection->OpenPaints == 0);
@@ -550,6 +623,12 @@ static VOID TestLifetime(VOID)
     SetWindowRect(&Top, 10, 20, 90, 60);
     HOST_CHECK(W32kCreateOrGetRedirectionBitmap(&Top) == Redirection && Redirection->Held.Section == NULL);
     HOST_CHECK(*Pixel(W32kRedirectionSurface(Redirection), 0, 0) == 0x11223344);
+
+    TestLateContent(Redirection);
+    Redirection->Shown = FALSE;
+    Redirection->UpdateId = 0;
+    SetWindowRect(&Top, 10, 20, 90, 60);
+    HOST_CHECK(W32kCreateOrGetRedirectionBitmap(&Top) == Redirection && Redirection->Held.Section == NULL);
 
     ResetCalls();
     SetWindowRect(&Top, 10, 20, 10, 60);

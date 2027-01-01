@@ -510,6 +510,69 @@ W32kAwaitsPaint(
     return Redirection->OpenPaints != 0 || W32kTreeAwaitsPaint(Redirection->Window);
 }
 
+/* Whether a WM_PAINT for the size of the bitmap ended without drawing the content, which may still come */
+static
+BOOLEAN
+W32kAwaitsLateContent(
+    _In_ PW32K_REDIRECTION Redirection,
+    _In_ ULONGLONG Now)
+{
+    PW32K_HELD_PICTURE Held = &Redirection->Held;
+    PW32K_COMPOSE_SESSION State = W32kComposeState();
+    BOOLEAN Drawn;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Held->Section != NULL);
+
+    if (!Held->Painted || (LONGLONG)(Now - Held->PaintedAt) >= W32K_LATE_CONTENT_TIME)
+        return FALSE;
+    W32kLockDamage(State);
+    Drawn = Held->ContentDrawn;
+    W32kUnlockDamage(State);
+    return !Drawn;
+}
+
+/* The next size is already invalid here, so a finished WM_PAINT counts and not the update region */
+static
+BOOLEAN
+W32kHasFinishedSize(
+    _In_ PW32K_REDIRECTION Redirection,
+    _In_ ULONGLONG Now)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Redirection->Held.Section != NULL);
+
+    if (Redirection->OpenPaints != 0)
+        return FALSE;
+    if (!Redirection->Held.Painted)
+        return !W32kTreeAwaitsPaint(Redirection->Window);
+    return !W32kAwaitsLateContent(Redirection, Now);
+}
+
+static
+VOID
+W32kExpectContent(
+    _Inout_ PW32K_REDIRECTION Redirection)
+{
+    PW32K_HELD_PICTURE Held = &Redirection->Held;
+    PW32K_COMPOSE_SESSION State = W32kComposeState();
+    PW32K_WINDOW Window = Redirection->Window;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Held->Section != NULL);
+
+    Held->Painted = FALSE;
+    Held->NextWindow = Window->WindowRect;
+    Held->NextClient = Window->ClientRect;
+    W32kLockDamage(State);
+    Held->Content.left = Window->ClientRect.left - Window->WindowRect.left;
+    Held->Content.top = Window->ClientRect.top - Window->WindowRect.top;
+    Held->Content.right = Window->ClientRect.right - Window->WindowRect.left;
+    Held->Content.bottom = Window->ClientRect.bottom - Window->WindowRect.top;
+    Held->ContentDrawn = FALSE;
+    W32kUnlockDamage(State);
+}
+
 /* Returns whether the frame still shows the picture from before the window got its size */
 BOOLEAN
 W32kRefreshHeldPicture(
@@ -525,7 +588,8 @@ W32kRefreshHeldPicture(
     ASSERT(!Redirection->Child);
     /* A window can get its bitmap after the frame took its time */
     if ((LONGLONG)(Now - Held->Since) < W32K_HELD_PICTURE_TIME && (Redirection->Window->Style & WS_VISIBLE) &&
-        !(Redirection->Window->Style & WS_MINIMIZE) && !W32kHasDxContent(Redirection) && W32kAwaitsPaint(Redirection))
+        !(Redirection->Window->Style & WS_MINIMIZE) && !W32kHasDxContent(Redirection) &&
+        (W32kAwaitsPaint(Redirection) || W32kAwaitsLateContent(Redirection, Now)))
     {
         return TRUE;
     }
@@ -541,6 +605,8 @@ W32kHoldPicture(
 {
     PW32K_HELD_PICTURE Held = &Redirection->Held;
     PW32K_WINDOW Window = Redirection->Window;
+    RECT Place = Redirection->ShownRect;
+    RECT Client = Redirection->ShownClient;
 
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
@@ -548,10 +614,15 @@ W32kHoldPicture(
 
     if (Held->Section != NULL)
     {
-        if (W32kAwaitsPaint(Redirection))
+        if (!W32kHasFinishedSize(Redirection, KeQueryInterruptTime()))
+        {
+            W32kExpectContent(Redirection);
             return FALSE;
+        }
+        /* The window finished this size, although no frame showed it yet: it takes the place of the older picture */
+        Place = Held->NextWindow;
+        Client = Held->NextClient;
         W32kReleaseHeldPicture(Redirection);
-        return FALSE;
     }
     if (!W32kIsCompositorAttached() || Redirection->Child || !Redirection->Shown || Redirection->UpdateId == 0 ||
         !(Window->Style & WS_VISIBLE) || (Window->Style & WS_MINIMIZE) || (Window->ExStyle & WS_EX_LAYERED) ||
@@ -560,8 +631,7 @@ W32kHoldPicture(
     {
         return FALSE;
     }
-    if (Redirection->ShownRect.right - Redirection->ShownRect.left != Redirection->Width ||
-        Redirection->ShownRect.bottom - Redirection->ShownRect.top != Redirection->Height)
+    if (Place.right - Place.left != Redirection->Width || Place.bottom - Place.top != Redirection->Height)
     {
         return FALSE;
     }
@@ -574,9 +644,10 @@ W32kHoldPicture(
     Held->PreviousUpdateId = Redirection->PreviousUpdateId;
     Held->PublishedDirty = Redirection->PublishedDirty;
     Held->Dirty = Redirection->Dirty;
-    Held->WindowRect = Redirection->ShownRect;
-    Held->ClientRect = Redirection->ShownClient;
+    Held->WindowRect = Place;
+    Held->ClientRect = Client;
     Held->Since = KeQueryInterruptTime();
+    W32kExpectContent(Redirection);
     return TRUE;
 }
 
@@ -615,6 +686,11 @@ W32kCompositionPaintClosed(
         return;
     if (--Redirection->OpenPaints != 0)
         return;
+    if (Redirection->Held.Section != NULL)
+    {
+        Redirection->Held.Painted = TRUE;
+        Redirection->Held.PaintedAt = KeQueryInterruptTime();
+    }
     W32kLockDamage(State);
     W32kAddDamageLocked(State, NULL, FALSE);
     W32kUnlockDamage(State);
@@ -1053,6 +1129,12 @@ W32kCompositionSurfaceDrawn(
         Rect.right = min(Drawn->right, Redirection->Width);
         Rect.bottom = min(Drawn->bottom, Redirection->Height);
         W32kUnionRectl(&Redirection->Dirty, &Rect);
+        if (Redirection->Held.Section != NULL &&
+            max(Rect.left, Redirection->Held.Content.left) < min(Rect.right, Redirection->Held.Content.right) &&
+            max(Rect.top, Redirection->Held.Content.top) < min(Rect.bottom, Redirection->Held.Content.bottom))
+        {
+            Redirection->Held.ContentDrawn = TRUE;
+        }
         W32kAddDamageLocked(State, NULL, FALSE);
     }
     else if (Primary && State->Compositor != NULL && State->Compositor != PsGetCurrentProcess())

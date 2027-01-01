@@ -539,7 +539,7 @@ W32kCoveredByChildren(
     for (Entry = TopLevel->Children.Flink; Entry != &TopLevel->Children; Entry = Entry->Flink)
     {
         Window = CONTAINING_RECORD(Entry, W32K_WINDOW, SiblingLink);
-        if (!(Window->Style & WS_VISIBLE) || (Window->ExStyle & WS_EX_TRANSPARENT))
+        if (!(Window->Style & WS_VISIBLE) || (Window->ExStyle & WS_EX_TRANSPARENT) || W32kIsLayeredWithoutPicture(Window))
             continue;
         if (!W32kGetWindowScreenRegion(Window, &Region))
             return FALSE;

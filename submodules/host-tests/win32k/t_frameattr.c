@@ -593,6 +593,30 @@ static VOID TestCaptionButtons(VOID)
                    "an extended frame loses its caption buttons");
 }
 
+/* WS_EX_WINDOWEDGE alone is no frame: a dialog that gave its whole area to the client has no edge to draw */
+static VOID TestEdgeWithoutFrame(VOID)
+{
+    DWM_WIN Out;
+
+    Reset();
+    Popup.Style = WS_POPUP | WS_SYSMENU | WS_VISIBLE;
+    Popup.ExStyle = WS_EX_WINDOWEDGE | WS_EX_DLGMODALFRAME | WS_EX_NOREDIRECTIONBITMAP;
+    Popup.ClientRect = Popup.WindowRect;
+    Out = Fill(&Popup);
+    HOST_CHECK_MSG(!(Out.ChromeFlags & DWM_CHROME_HAS_BORDER), "a window without a frame has an outline");
+    HOST_CHECK_MSG(!(Out.LayerFlags & DWM_WINDOW_NC_SHADOW), "a window without a frame has the shadow of one");
+    HOST_CHECK(Out.FrameBorderX == 0 && Out.FrameBorderY == 0);
+    Popup.Style |= WS_THICKFRAME;
+    Out = Fill(&Popup);
+    HOST_CHECK_MSG(Out.ChromeFlags & DWM_CHROME_HAS_BORDER, "a resizable window that fills its frame loses its outline");
+    HOST_CHECK(Out.LayerFlags & DWM_WINDOW_NC_SHADOW);
+    Popup.Style &= ~WS_THICKFRAME;
+    SetRect4(&Popup.ClientRect, 13, 13, 107, 57);
+    Out = Fill(&Popup);
+    HOST_CHECK_MSG(Out.ChromeFlags & DWM_CHROME_HAS_BORDER, "a dialog frame loses its outline");
+    HOST_CHECK(Out.LayerFlags & DWM_WINDOW_NC_SHADOW);
+}
+
 static VOID TestClassic(VOID)
 {
     const ULONG Classic = DWM_CHROME_CLASSIC | DWM_CHROME_SYSMENU | DWM_CHROME_HAS_CAPTION | DWM_CHROME_DWM_CAPTION |
@@ -655,6 +679,7 @@ int main(void)
     TestBackdrop();
     TestExtension();
     TestCaptionButtons();
+    TestEdgeWithoutFrame();
     TestClassic();
     return HOST_CHECK_DONE();
 }

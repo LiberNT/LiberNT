@@ -383,9 +383,24 @@ share: the USER handle table, object references and the thread lock chain.
   thread calls `DwmFlush`, or it is drawn with `UpdateLayeredWindow`. Between
   `BeginPaint` and `EndPaint` the picture from before stays. A resized window
   keeps the bitmap, size and generation the screen shows (`Held` of the
-  composition entry) until its tree has painted. The window's bitmap is fitted
-  to its rectangle while the frame is built, so a frame never names a window
-  larger than its bitmap.
+  composition entry) until its tree has painted. A `WM_PAINT` that drew nothing
+  into the client area belongs to a program that draws from another thread, so
+  the picture stays until that drawing comes, for at most
+  `W32K_LATE_CONTENT_TIME`. When the next size comes, a size the window has
+  finished becomes the held picture even if no frame showed it, so a fast drag
+  shows every size the program could finish. The window's bitmap is fitted to
+  its rectangle while the frame is built, so a frame never names a window larger
+  than its bitmap.
+- A frame, its outline and its shadow need an edge: a caption, `WS_THICKFRAME`,
+  or `WS_EX_WINDOWEDGE` or `WS_BORDER` with a client area smaller than the
+  window (`W32kHasFrameEdge`).
+- A layered child without attributes and without a picture, or with
+  `WS_EX_NOREDIRECTIONBITMAP`, shows nothing (`W32kIsLayeredWithoutPicture`).
+  It cuts nothing out of its parent and its siblings, and the region of its own
+  DC is empty. One without attributes and picture is not hit by the mouse
+  either. Gap: a layered child with a picture is drawn into the bitmap of its
+  top-level window instead of being blended over it, so it still clips what is
+  beneath and what it covered does not come back.
 - A frame keeps a reference on the section of every bitmap it names until the
   next frame is taken, so the compositor can open them although the window was
   resized or closed since.

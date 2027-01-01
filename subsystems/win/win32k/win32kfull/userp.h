@@ -1042,6 +1042,7 @@ VOID W32kInflate(_Inout_ PRECT Rect, _In_ LONG X, _In_ LONG Y);
 LONG W32kWindowBorderWidth(_In_ PW32K_WINDOW Window, _In_ ULONG Style, _In_ ULONG ExStyle);
 VOID W32kInitializeDces(VOID);
 VOID W32kInvalidateDces(VOID);
+BOOLEAN W32kIsLayeredWithoutPicture(_In_ PW32K_WINDOW Window);
 VOID W32kGetTitleBarInfo(_In_ PW32K_WINDOW Window, _Out_ PTITLEBARINFOEX Info);
 VOID W32kFreeWindowDces(_Inout_ PW32K_WINDOW Window);
 BOOLEAN W32kCreateWindowDce(_Inout_ PW32K_WINDOW Window);

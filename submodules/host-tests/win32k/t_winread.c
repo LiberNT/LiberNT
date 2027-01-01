@@ -210,6 +210,8 @@ BOOLEAN W32kIsComposedTopLevel(PW32K_WINDOW TopLevel)
     return Composed;
 }
 
+BOOLEAN W32kIsLayeredWithoutPicture(PW32K_WINDOW Target) { HOST_CHECK(Target != NULL); return FALSE; }
+
 BOOLEAN W32kIsWindowShown(PW32K_WINDOW Target)
 {
     HOST_CHECK(Target == &Window);
