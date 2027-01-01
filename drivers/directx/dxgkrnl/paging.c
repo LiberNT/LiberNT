@@ -746,6 +746,7 @@ DxgkPagingExecuteBatch(
             {
                 DXGKARG_BUILDPAGINGBUFFER BuildArgs;
                 ULONG PreviousMultipassOffset = MultipassOffset;
+                ULONG PreviousPrivateDataUsed = DmaBuffer->PrivateDataUsed;
                 PUCHAR PreviousCursor = Cursor;
                 NTSTATUS BuildStatus = STATUS_UNSUCCESSFUL;
 
@@ -814,6 +815,8 @@ DxgkPagingExecuteBatch(
                 if (Cursor == PreviousCursor &&
                     MultipassOffset == PreviousMultipassOffset)
                 {
+                    ASSERT(DmaBuffer->PrivateDataUsed >= PreviousPrivateDataUsed);
+                    DmaBuffer->PrivateDataUsed = PreviousPrivateDataUsed;
                     BufferFull = TRUE;
                     break;
                 }
@@ -839,6 +842,7 @@ DxgkPagingExecuteBatch(
             ULONG SignalPass;
             BOOLEAN Complete = FALSE;
             PUCHAR SignalStartCursor = Cursor;
+            ULONG SignalStartPrivateDataUsed = DmaBuffer->PrivateDataUsed;
 
             Status =
                 DxgkPagingCoreBeginMonitoredSignal(
@@ -908,7 +912,9 @@ DxgkPagingExecuteBatch(
                     SignalOffset == PreviousSignalOffset)
                 {
                     /* The signal is written whole in the next buffer. */
+                    ASSERT(DmaBuffer->PrivateDataUsed >= SignalStartPrivateDataUsed);
                     Cursor = SignalStartCursor;
+                    DmaBuffer->PrivateDataUsed = SignalStartPrivateDataUsed;
                     BufferFull = TRUE;
                     break;
                 }
