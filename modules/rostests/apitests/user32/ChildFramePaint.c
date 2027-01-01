@@ -8,7 +8,7 @@
 #include "precomp.h"
 
 static HWND Parent, Child;
-static BOOL ChildIgnoresPaint;
+static BOOL ChildIgnoresPaint, ChildValidates;
 static UINT ChildFrames, ChildErases, ChildPaints;
 static WPARAM FrameRegion;
 static RECT FrameBox;
@@ -35,6 +35,8 @@ FrameProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
         else if (message == WM_PAINT)
         {
             ChildPaints++;
+            if (ChildValidates)
+                ValidateRect(hwnd, NULL);
             if (ChildIgnoresPaint)
                 return 0;
         }
@@ -158,6 +160,162 @@ Test_IgnoredPaint(void)
     Close();
 }
 
+/* A window ignores WM_PAINT. An area in the border alone counts only with RDW_FRAME, painting the frame or erasing
+ * drops what is invalid outside the client area, and an area that the client area has left stays invalid otherwise.
+ */
+static void
+Test_InvalidFrame(void)
+{
+    static const UINT Flags[] =
+    {
+        RDW_INVALIDATE, RDW_INVALIDATE | RDW_ERASE, RDW_INVALIDATE | RDW_FRAME, RDW_INVALIDATE | RDW_FRAME | RDW_ERASE,
+        RDW_INVALIDATE | RDW_NOFRAME, RDW_INVALIDATE | RDW_NOFRAME | RDW_ERASE,
+    };
+    static const RECT Areas[] = { { -1, -1, 39, 0 }, { -1, -1, 39, 5 }, { 0, 20, 38, 28 }, { 0, 5, 38, 28 } };
+    const RECT Place = { 10, 10, 50, 40 };
+    RECT Start, End;
+    BOOL Frame, Client, Erase, Dirty, Stays, Kept;
+    HRGN Region;
+    MSG msg;
+    UINT i, k, m, n;
+
+    for (i = 0; i < _countof(Flags); i++)
+    for (m = 0; m < _countof(Areas); m++)
+    for (n = 0; n < 4; n++)
+    {
+        Open(&Place, 0);
+        ShowWindow(Parent, SW_SHOWNA);
+        Dispatch();
+        RedrawWindow(Child, NULL, NULL, RDW_VALIDATE | RDW_NOFRAME | RDW_NOERASE);
+
+        ChildIgnoresPaint = TRUE;
+        Reset();
+        Region = CreateRectRgnIndirect(&Areas[m]);
+        RedrawWindow(Child, n & 1 ? NULL : &Areas[m], n & 1 ? Region : NULL, Flags[i]);
+        if (n & 2)
+            SetWindowPos(Child, NULL, 0, 0, 40, 22, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW);
+        SetRectEmpty(&Start);
+        SetRectEmpty(&End);
+        GetUpdateRect(Child, &Start, FALSE);
+        for (k = 0; k < 10 && PeekMessageW(&msg, NULL, WM_PAINT, WM_PAINT, PM_REMOVE); k++)
+            DispatchMessageW(&msg);
+        Kept = GetUpdateRect(Child, &End, FALSE);
+        Frame = (Flags[i] & RDW_FRAME) != 0;
+        Erase = (Flags[i] & RDW_ERASE) != 0;
+        Client = m != 0 && !(m == 2 && (n & 2));
+        Dirty = m != 0 || Frame;
+        Stays = Client || (Dirty && !Frame && !Erase);
+        ok(Kept == Stays, "%u %u %u: kept %d %s\n", i, m, n, Kept, wine_dbgstr_rect(&End));
+        ok((!IsRectEmpty(&Start)) == Client, "%u %u %u: started with %s\n", i, m, n, wine_dbgstr_rect(&Start));
+        ok(EqualRect(&Start, &End), "%u %u %u: %s became %s\n", i, m, n, wine_dbgstr_rect(&Start), wine_dbgstr_rect(&End));
+        ok(ChildPaints == (Stays ? 10 : Dirty), "%u %u %u: %u paints\n", i, m, n, ChildPaints);
+        ok(ChildFrames == Frame, "%u %u %u: %u frame paints\n", i, m, n, ChildFrames);
+        ok(ChildErases == (Dirty && Erase), "%u %u %u: %u erases\n", i, m, n, ChildErases);
+        ChildIgnoresPaint = FALSE;
+        Dispatch();
+        DeleteObject(Region);
+        Close();
+    }
+}
+
+/* The border part of an area counts for a top-level window, and for a child window only with RDW_FRAME */
+static void
+Test_BorderArea(void)
+{
+    static const UINT Flags[] = { RDW_INVALIDATE, RDW_INVALIDATE | RDW_ERASE, RDW_INVALIDATE | RDW_FRAME };
+    static const RECT Areas[] = { { -1, -1, 39, 0 }, { 0, 28, 3, 29 }, { 0, -1, 5, 3 } };
+    static const DWORD Styles[] = { WS_CHILD | WS_BORDER, WS_POPUP | WS_BORDER };
+    BOOL Client, Dirty;
+    RECT Rect, Expected;
+    POINT Origin;
+    UINT i, k, m;
+
+    Parent = CreateWindowW(L"ChildFramePaint", NULL, WS_POPUP | WS_VISIBLE, 50, 50, 300, 300, NULL, NULL, NULL, NULL);
+    ok(Parent != NULL, "No parent: %lu\n", GetLastError());
+    for (i = 0; i < _countof(Styles); i++)
+    for (k = 0; k < _countof(Flags); k++)
+    for (m = 0; m < _countof(Areas); m++)
+    {
+        Child = CreateWindowW(L"ChildFramePaint", NULL, Styles[i] | WS_VISIBLE, 10, 10, 40, 30, i == 0 ? Parent : NULL, NULL, NULL, NULL);
+        ok(Child != NULL, "No window: %lu\n", GetLastError());
+        Dispatch();
+        RedrawWindow(Child, NULL, NULL, RDW_VALIDATE | RDW_NOFRAME | RDW_NOERASE);
+        RedrawWindow(Child, &Areas[m], NULL, Flags[k]);
+
+        Client = m == 2;
+        Dirty = Client || i == 1 || (Flags[k] & RDW_FRAME);
+        SetRectEmpty(&Expected);
+        if (Client)
+            SetRect(&Expected, 0, 0, 5, 3);
+        Origin.x = Origin.y = 0;
+        ClientToScreen(Child, &Origin);
+        if (i == 1 && !Client)
+            OffsetRect(&Expected, -Origin.x, -Origin.y);
+        SetRectEmpty(&Rect);
+        ok(GetUpdateRect(Child, &Rect, FALSE) == Dirty, "%u %u %u: dirty is not %d\n", i, k, m, Dirty);
+        ok(EqualRect(&Rect, &Expected), "%u %u %u: %s, expected %s\n", i, k, m, wine_dbgstr_rect(&Rect), wine_dbgstr_rect(&Expected));
+        DestroyWindow(Child);
+        Child = NULL;
+        Dispatch();
+    }
+    DestroyWindow(Parent);
+    Dispatch();
+}
+
+/* A window validates itself in WM_PAINT: a frame that is due is painted then or never, unless the message was only sent */
+static void
+Test_ValidatedFrame(void)
+{
+    static const DWORD Styles[] = { WS_CHILD | WS_BORDER, WS_CHILD, WS_POPUP | WS_BORDER, WS_POPUP };
+    const RECT Area = { 0, 0, 5, 5 };
+    BOOL Border, Sent;
+    MSG msg;
+    UINT i, k, m;
+
+    Parent = CreateWindowW(L"ChildFramePaint", NULL, WS_POPUP | WS_VISIBLE, 50, 50, 300, 300, NULL, NULL, NULL, NULL);
+    ok(Parent != NULL, "No parent: %lu\n", GetLastError());
+    for (i = 0; i < _countof(Styles); i++)
+    for (k = 0; k < 3; k++)
+    for (m = 0; m < 2; m++)
+    {
+        Child = CreateWindowW(L"ChildFramePaint", NULL, Styles[i] | WS_VISIBLE, 10, 10, 40, 30, (Styles[i] & WS_CHILD) ? Parent : NULL, NULL, NULL, NULL);
+        ok(Child != NULL, "No window: %lu\n", GetLastError());
+        Dispatch();
+        RedrawWindow(Child, NULL, NULL, RDW_VALIDATE | RDW_NOFRAME | RDW_NOERASE);
+        ChildIgnoresPaint = TRUE;
+        Border = (Styles[i] & WS_BORDER) != 0;
+        Sent = k == 0;
+
+        Reset();
+        RedrawWindow(Child, NULL, NULL, RDW_INVALIDATE | RDW_FRAME | (m ? RDW_ERASE : 0));
+        ChildValidates = TRUE;
+        if (Sent)
+            SendMessageW(Child, WM_PAINT, 0, 0);
+        else if (k == 1)
+            UpdateWindow(Child);
+        else if (PeekMessageW(&msg, Child, WM_PAINT, WM_PAINT, PM_REMOVE))
+            DispatchMessageW(&msg);
+        ChildValidates = FALSE;
+        ok(ChildPaints == 1, "%u %u %u: %u paints\n", i, k, m, ChildPaints);
+        ok(ChildFrames == (!Sent && Border), "%u %u %u: %u frame paints\n", i, k, m, ChildFrames);
+        ok(ChildErases == (!Sent && Border && m), "%u %u %u: %u erases\n", i, k, m, ChildErases);
+
+        Reset();
+        InvalidateRect(Child, &Area, FALSE);
+        if (PeekMessageW(&msg, Child, WM_PAINT, WM_PAINT, PM_REMOVE))
+            DispatchMessageW(&msg);
+        ok(ChildPaints == 1, "%u %u %u: then %u paints\n", i, k, m, ChildPaints);
+        ok(ChildFrames == Sent, "%u %u %u: then %u frame paints\n", i, k, m, ChildFrames);
+        ok(ChildErases == (Sent && Border && m), "%u %u %u: then %u erases\n", i, k, m, ChildErases);
+        ChildIgnoresPaint = FALSE;
+        DestroyWindow(Child);
+        Child = NULL;
+        Dispatch();
+    }
+    DestroyWindow(Parent);
+    Dispatch();
+}
+
 START_TEST(ChildFramePaint)
 {
     WNDCLASSW Class = { 0 };
@@ -170,5 +328,8 @@ START_TEST(ChildFramePaint)
 
     Test_ClippedChild();
     Test_IgnoredPaint();
+    Test_InvalidFrame();
+    Test_BorderArea();
+    Test_ValidatedFrame();
     UnregisterClassW(L"ChildFramePaint", GetModuleHandleW(NULL));
 }

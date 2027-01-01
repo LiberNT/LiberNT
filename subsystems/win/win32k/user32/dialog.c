@@ -1205,6 +1205,36 @@ static HWND DIALOG_IdToHwnd( HWND hwnd, INT id, BOOL recurse )
     return ret;
 }
 
+static BOOL DIALOG_IsTabControl( HWND hwnd )
+{
+    WCHAR name[32];
+
+    return IsWindowVisible( hwnd ) && IsWindowEnabled( hwnd ) &&
+           GetClassNameW( hwnd, name, ARRAY_SIZE(name) ) && !wcsicmp( name, L"SysTabControl32" );
+}
+
+/***********************************************************************
+ *           DIALOG_FindTabControl
+ *
+ * The tab control that a window is a page of: the window itself, or the nearest one beside it or one of its parents.
+ */
+static HWND DIALOG_FindTabControl( HWND hwnd )
+{
+    HWND child;
+
+    while (hwnd)
+    {
+        if (DIALOG_IsTabControl( hwnd )) return hwnd;
+
+        for (child = GetWindow( hwnd, GW_CHILD ); child; child = GetWindow( child, GW_HWNDNEXT ))
+            if (DIALOG_IsTabControl( child )) return child;
+
+        if (!(GetWindowLongW( hwnd, GWL_STYLE ) & WS_CHILD)) break;
+        hwnd = GetParent( hwnd );
+    }
+    return 0;
+}
+
 /***********************************************************************
  *		IsDialogMessageW (USER32.@)
  */
@@ -1323,6 +1353,20 @@ BOOL WINAPI IsDialogMessageW( HWND hwndDlg, LPMSG msg )
                 else
                     SendMessageW( hwndDlg, WM_NEXTDLGCTL, (WPARAM)hwndNext, 1 );
                 return TRUE;
+            }
+            break;
+
+        case VK_PRIOR:
+        case VK_NEXT:
+            if ((NtUserGetKeyState( VK_CONTROL ) & 0x8000) && !(NtUserGetKeyState( VK_SHIFT ) & 0x8000))
+            {
+                HWND hwndTab = DIALOG_FindTabControl( msg->hwnd );
+
+                if (hwndTab)
+                {
+                    SendMessageW( hwndTab, WM_KEYDOWN, msg->wParam, msg->lParam );
+                    return TRUE;
+                }
             }
             break;
 

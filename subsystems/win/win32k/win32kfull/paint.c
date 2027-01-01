@@ -421,13 +421,15 @@ W32kRedrawWindowLocked(
     W32K_RGN Crop;
     W32K_RGN ChildRegion;
     RECT ChildRect;
+    BOOLEAN TopLevel;
 
     ASSERT(W32kIsUserLockedExclusive());
 
     if (Flags & RDW_INVALIDATE)
     {
-        /* A region may lie outside the client area, also without RDW_FRAME */
-        if (!W32kCropRegionToWindow(Window, Region, (Flags & RDW_FRAME) != 0 || Region != NULL, &Crop))
+        /* A region may lie in the border of a top-level window, and of a child window only with RDW_FRAME */
+        TopLevel = Window->Parent == NULL || W32kIsDesktopWindow(Window->Parent);
+        if (!W32kCropRegionToWindow(Window, Region, (Flags & RDW_FRAME) || (TopLevel && Region != NULL), &Crop))
             return;
         if (!W32kAddUpdateRegion(Window, &Crop))
             return;
@@ -713,8 +715,12 @@ W32kGetUpdateRegion(
     }
     else
     {
-        if (*Flags & W32K_UPDATE_NONCLIENT)
+        /* After an ignored WM_PAINT what is invalid outside the client area stays, unless the frame was to be painted */
+        if ((*Flags & W32K_UPDATE_NONCLIENT) &&
+            (!(Requested & W32K_UPDATE_DISPATCHED) || (Found->PaintFlags & W32K_PAINT_NONCLIENT)))
+        {
             W32kValidateNonClient(Found);
+        }
         if (*Flags & W32K_UPDATE_ERASE)
         {
             Found->PaintFlags &= ~(W32K_PAINT_ERASE | W32K_PAINT_DELAYED_ERASE);
@@ -1473,6 +1479,12 @@ W32kPaintAfterDispatch(
 
     if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
         return;
+    /* A frame that waits to be painted is forgotten once the window has validated all of itself */
+    if (!W32kHasUpdate(Window))
+    {
+        Window->PaintFlags &= ~W32K_PAINT_NONCLIENT;
+        return;
+    }
     if (!W32kSendNcPaint(Window, NULL, &Flags, &Client))
         return;
     if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
@@ -2234,6 +2246,11 @@ NtUserGetUpdateRect(
             W32kDpiConvertClientRect(Window, &Rect, Dpi, TRUE);
         if (W32kGetWindowDce(Window, TRUE) != NULL)
             W32kUpdateRectToLogical(Window, &Rect);
+    }
+    else if (W32kHasUpdate(Window) && Window->Parent != NULL && W32kIsDesktopWindow(Window->Parent))
+    {
+        /* Only the frame is invalid: a top-level window gets an empty rectangle at the origin of the screen */
+        W32kOffsetRect(&Rect, -Window->ClientRect.left, -Window->ClientRect.top);
     }
     else
         RtlZeroMemory(&Rect, sizeof(Rect));

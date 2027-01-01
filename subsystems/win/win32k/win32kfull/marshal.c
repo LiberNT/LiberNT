@@ -1202,7 +1202,7 @@ BOOLEAN
 W32kIsDrawItemSendable(
     _In_ LPARAM LParam)
 {
-    HDC Dc = NULL;
+    HDC Dc;
 
     PAGED_CODE();
 
@@ -1213,7 +1213,8 @@ W32kIsDrawItemSendable(
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
-        Dc = NULL;
+        /* The capture of the message fails for the same data and refuses it */
+        _SEH2_YIELD(return TRUE);
     }
     _SEH2_END;
     return W32kIsDc(Dc);

@@ -966,6 +966,32 @@ W32kTouchDibRows(
     return Readable;
 }
 
+static
+BOOLEAN
+W32kIsTopDownRle(
+    _In_ const BITMAPINFO *User,
+    _In_ UINT MaxInfo)
+{
+    BITMAPINFOHEADER Header;
+
+    PAGED_CODE();
+
+    if (User == NULL || MaxInfo < sizeof(Header))
+        return FALSE;
+    _SEH2_TRY
+    {
+        ProbeForRead(User, sizeof(Header), 1);
+        Header = *(const BITMAPINFOHEADER *)User;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return FALSE);
+    }
+    _SEH2_END;
+    return Header.biSize >= sizeof(Header) && Header.biHeight < 0 &&
+           (Header.biCompression == BI_RLE4 || Header.biCompression == BI_RLE8);
+}
+
 INT
 APIENTRY
 NtGdiSetDIBitsToDeviceInternal(
@@ -1022,7 +1048,9 @@ NtGdiSetDIBitsToDeviceInternal(
     if (!W32kCaptureDibInfo(&Dib.Info, pbmi, iUsage, cjMaxInfo,
                             W32K_DIB_ALLOW_COMPRESSION | W32K_DIB_ANY_HEIGHT | W32K_DIB_ANY_RLE_SIZE))
     {
-        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        /* Any other bad header leaves the last error alone */
+        if (W32kIsTopDownRle(pbmi, cjMaxInfo))
+            W32kSetLastError(ERROR_INVALID_PARAMETER);
         return 0;
     }
     Compressed = Header->biCompression == BI_RLE4 || Header->biCompression == BI_RLE8;

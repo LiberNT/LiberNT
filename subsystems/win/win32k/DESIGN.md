@@ -587,7 +587,11 @@ share: the USER handle table, object references and the thread lock chain.
   paint clears it. A new window style alone does not make the frame dirty.
   `WM_NCPAINT` has 1 instead of a region when the region covers all that the
   parents show of the window. A window that ignored its `WM_PAINT` gets its frame
-  and erase at once, also while its parent still waits for its own paint.
+  and erase at once, also while its parent still waits for its own paint. A
+  window that validated itself in `WM_PAINT` is asked no more for its frame.
+- The border part of an invalid region counts for a top-level window, and for a
+  child window only with `RDW_FRAME`. What lies outside the client area goes when
+  the frame is painted or the window erased, and otherwise stays until a paint.
 - `NtUserSetWindowState` and `NtUserClearWindowState` change style bits without a
   message. The controls use them for `WS_TABSTOP`, which `NtUserAlterWindowStyle`
   leaves alone.
