@@ -653,6 +653,10 @@ typedef struct tagMSIFILE
     INT Sequence;
     msi_file_state state;
     LPWSTR  TargetPath;
+#ifdef __LIBERNT__
+    WCHAR *removed_path;
+    HANDLE removed_handle;
+#endif
     BOOL IsCompressed;
     MSIFILEHASHINFO hash;
     UINT disk_id;

@@ -187,6 +187,10 @@ static void free_package_structures( MSIPACKAGE *package )
         free( file->Version );
         free( file->Language );
         if (msi_is_global_assembly( file->Component )) DeleteFileW( file->TargetPath );
+#ifdef __LIBERNT__
+        if (file->removed_handle) CloseHandle( file->removed_handle );
+        free( file->removed_path );
+#endif
         free( file->TargetPath );
         free( file );
     }

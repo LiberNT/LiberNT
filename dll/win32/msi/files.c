@@ -549,6 +549,19 @@ static void schedule_install_files(MSIPACKAGE *package)
 #ifdef __LIBERNT__
         const WCHAR *file_mode = len && is_redist_component( comp, windows, len ) ? L"o" : rules;
 
+        if (package->need_rollback && file->removed_path)
+        {
+            /* A queued name must stay reserved until restart. Copy instead of
+             * renaming it back. Never overwrite a replacement at the old path. */
+            BOOL restored = file->removed_handle ?
+                    msi_copy_file( package, file->removed_path, file->TargetPath, TRUE ) :
+                    msi_move_file( package, file->removed_path, file->TargetPath, 0 );
+            if (!restored)
+                WARN("could not restore %s from %s (%lu)\n", debugstr_w(file->TargetPath),
+                     debugstr_w(file->removed_path), GetLastError());
+            file->state = msifs_skipped;
+            continue;
+        }
         file->state = calculate_install_state( package, file, file_mode );
 #else
         file->state = calculate_install_state( package, file );
@@ -748,6 +761,9 @@ UINT ACTION_InstallFiles(MSIPACKAGE *package)
     {
         BOOL is_global_assembly = msi_is_global_assembly( file->Component );
 
+#ifdef __LIBERNT__
+        if (package->need_rollback && file->removed_path) continue;
+#endif
         file_update_ui( package, file, L"InstallFiles" );
 
         rc = msi_load_media_info( package, file->Sequence, mi );
@@ -1699,40 +1715,66 @@ static void remove_folder( MSIFOLDER *folder )
 }
 
 #ifdef __LIBERNT__
-static BOOL remove_loaded_file( MSIPACKAGE *package, const WCHAR *path, DWORD error )
+static UINT remove_loaded_file( MSIPACKAGE *package, MSIFILE *file, DWORD error )
 {
+    const WCHAR *path = file->TargetPath;
     WCHAR dir[MAX_PATH], temp[MAX_PATH];
     DWORD attrs;
     HANDLE handle;
 
-    if (error != ERROR_ACCESS_DENIED && error != ERROR_USER_MAPPED_FILE) return FALSE;
-    if (lstrlenW( path ) >= MAX_PATH) return FALSE;
+    if (error != ERROR_ACCESS_DENIED && error != ERROR_USER_MAPPED_FILE) return ERROR_FUNCTION_NOT_CALLED;
+    if (file->removed_path || lstrlenW( path ) >= MAX_PATH) return ERROR_FUNCTION_NOT_CALLED;
     attrs = msi_get_file_attributes( package, path );
     if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)))
-        return FALSE;
+        return ERROR_FUNCTION_NOT_CALLED;
 
     handle = msi_create_file( package, path, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                               OPEN_EXISTING, 0 );
-    if (handle == INVALID_HANDLE_VALUE) return FALSE;
+    if (handle == INVALID_HANDLE_VALUE) return ERROR_FUNCTION_NOT_CALLED;
     CloseHandle( handle );
 
     /* A later installation may reuse the original name before the next boot. */
     lstrcpyW( dir, path );
-    if (!PathRemoveFileSpecW( dir ) || !msi_get_temp_file_name( package, dir, L"msi", temp )) return FALSE;
+    if (!PathRemoveFileSpecW( dir ) || !msi_get_temp_file_name( package, dir, L"msi", temp )) return ERROR_FUNCTION_NOT_CALLED;
+    if (!(file->removed_path = wcsdup( temp )))
+    {
+        msi_delete_file( package, temp );
+        return ERROR_OUTOFMEMORY;
+    }
     if (!msi_move_file( package, path, temp, MOVEFILE_REPLACE_EXISTING ))
     {
         msi_delete_file( package, temp );
-        return FALSE;
+        goto skipped;
     }
-    if (msi_delete_file( package, temp )) return TRUE;
-    if (msi_move_file( package, temp, NULL, MOVEFILE_DELAY_UNTIL_REBOOT ))
+    if (msi_delete_file( package, temp ))
     {
-        package->need_reboot_at_end = 1;
-        return TRUE;
+        free( file->removed_path );
+        file->removed_path = NULL;
+        return ERROR_SUCCESS;
+    }
+
+    /* Keep the image available for rollback without depending on source media.
+     * Do not let another writer replace it while the transaction is open. */
+    handle = msi_create_file( package, temp, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING, 0 );
+    if (handle != INVALID_HANDLE_VALUE)
+    {
+        if (msi_move_file( package, temp, NULL, MOVEFILE_DELAY_UNTIL_REBOOT ))
+        {
+            file->removed_handle = handle;
+            package->need_reboot_at_end = 1;
+            return ERROR_SUCCESS;
+        }
+        CloseHandle( handle );
     }
     if (!msi_move_file( package, temp, path, 0 ))
+    {
         WARN("failed to restore %s from %s (%lu)\n", debugstr_w(path), debugstr_w(temp), GetLastError());
-    return FALSE;
+        return ERROR_INSTALL_FAILURE;
+    }
+skipped:
+    free( file->removed_path );
+    file->removed_path = NULL;
+    return ERROR_FUNCTION_NOT_CALLED;
 }
 #endif
 
@@ -1806,8 +1848,11 @@ UINT ACTION_RemoveFiles( MSIPACKAGE *package )
             DWORD error = GetLastError();
 #ifdef __LIBERNT__
             if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND &&
-                !remove_loaded_file( package, file->TargetPath, error ))
+                (r = remove_loaded_file( package, file, error )) != ERROR_SUCCESS)
             {
+                /* Stopping a rollback script would skip its remaining cleanup. */
+                if (r != ERROR_FUNCTION_NOT_CALLED && !package->need_rollback)
+                    return r;
                 WARN("failed to delete %s (%lu)\n", debugstr_w(file->TargetPath), error);
                 continue;
             }

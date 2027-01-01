@@ -43,6 +43,11 @@ static const PCWSTR Tables[] =
     L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('InstallInitialize', 500)",
     L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('ProcessComponents', 550)",
     L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('RemoveFiles', 580)",
+    L"CREATE TABLE `CustomAction` (`Action` CHAR(72) NOT NULL, `Type` SHORT NOT NULL, `Source` CHAR(72), "
+        L"`Target` CHAR(255) PRIMARY KEY `Action`)",
+    L"INSERT INTO `CustomAction` (`Action`, `Type`, `Target`) VALUES ('AbortRemoval', 19, 'Rollback requested')",
+    L"INSERT INTO `InstallExecuteSequence` (`Action`, `Condition`, `Sequence`) VALUES ('InstallExecute', 'ABORTREMOVAL', 585)",
+    L"INSERT INTO `InstallExecuteSequence` (`Action`, `Condition`, `Sequence`) VALUES ('AbortRemoval', 'ABORTREMOVAL', 590)",
     L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('InstallFiles', 600)",
     L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('RegisterProduct', 650)",
     L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('PublishFeatures', 655)",
@@ -114,7 +119,7 @@ static BOOL CreatePackage(PCWSTR template)
     return res;
 }
 
-enum use_mode { Unused, HeldOpen, LoadedImage };
+enum use_mode { Unused, HeldOpen, LoadedImage, RollbackImage };
 
 static void TestRemove(PCWSTR directory, PCWSTR source, enum use_mode mode)
 {
@@ -131,7 +136,7 @@ static void TestRemove(PCWSTR directory, PCWSTR source, enum use_mode mode)
         return;
 
     ok(GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES, "Installed file missing\n");
-    if (mode == LoadedImage)
+    if (mode == LoadedImage || mode == RollbackImage)
     {
         module = LoadLibraryExW(path, NULL, DONT_RESOLVE_DLL_REFERENCES);
         ok(module != NULL, "Load failed %lu\n", GetLastError());
@@ -143,6 +148,26 @@ static void TestRemove(PCWSTR directory, PCWSTR source, enum use_mode mode)
     }
 
     StringCbCatW(args, sizeof(args), L" REMOVE=ALL");
+    if (mode == RollbackImage)
+    {
+        WCHAR abort_args[MAX_PATH + 100];
+        WIN32_FILE_ATTRIBUTE_DATA before, after;
+
+        if (module && GetFileAttributesExW(path, GetFileExInfoStandard, &before) && DeleteFileW(source))
+        {
+            StringCbPrintfW(abort_args, sizeof(abort_args), L"%ls ABORTREMOVAL=1", args);
+            r = MsiInstallProductW(Package, abort_args);
+            ok(r == ERROR_INSTALL_FAILURE, "Aborted removal returned %u\n", r);
+            ok(GetFileAttributesExW(path, GetFileExInfoStandard, &after) &&
+               after.nFileSizeLow == before.nFileSizeLow, "Rollback lost the installed image\n");
+            ok(MsiQueryProductStateW(PRODUCT_CODE) == INSTALLSTATE_DEFAULT, "Rollback lost registration\n");
+        }
+        else
+            ok(FALSE, "Cannot prepare source-free rollback, error %lu\n", GetLastError());
+        if (module)
+            FreeLibrary(module);
+        goto cleanup;
+    }
     r = MsiInstallProductW(Package, args);
     /* LiberNT leaves a share-locked file in place and returns success.
      * Windows 11 can also request a restart for that file. */
@@ -186,6 +211,7 @@ static void TestRemove(PCWSTR directory, PCWSTR source, enum use_mode mode)
                 ok(GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES, "Replacement disappeared after unload\n");
         }
     }
+cleanup:
     if (MsiQueryProductStateW(PRODUCT_CODE) != INSTALLSTATE_UNKNOWN)
         MsiInstallProductW(Package, args);
     ok(MsiQueryProductStateW(PRODUCT_CODE) == INSTALLSTATE_UNKNOWN, "Product still registered\n");
@@ -219,6 +245,7 @@ START_TEST(removeinuse)
         TestRemove(target, source, Unused);
         TestRemove(target, source, HeldOpen);
         TestRemove(target, source, LoadedImage);
+        TestRemove(target, source, RollbackImage);
         MsiSetInternalUI(ui, NULL);
     }
     else
