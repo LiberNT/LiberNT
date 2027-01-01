@@ -22,6 +22,10 @@ static HANDLE ConnectPortHandle = NULL;
 static HANDLE MessagePortHandle = NULL;
 extern BOOL onLiveCD;
 
+/* Writing to a failing disk reports one more I/O error to this port: wait this long before the next attempt */
+#define WRITE_RETRY_DELAY 1000
+static ULONGLONG WriteRetryTime = 0;
+
 /* FUNCTIONS ****************************************************************/
 
 NTSTATUS WINAPI PortThreadRoutine(PVOID Param)
@@ -257,6 +261,9 @@ NTSTATUS ProcessPortMessage(VOID)
                 continue;
             }
 
+            if (GetTickCount64() < WriteRetryTime)
+                continue;
+
             dwComputerNameLength = ARRAYSIZE(szComputerName);
             if (!GetComputerNameW(szComputerName, &dwComputerNameLength))
                 szComputerName[0] = L'\0';
@@ -321,6 +328,8 @@ NTSTATUS ProcessPortMessage(VOID)
                 {
                     DPRINT1("ERROR writing to event log `%S' (Status 0x%08lx)\n",
                             SystemLog->LogName, Status);
+                    if (Status != STATUS_LOG_FILE_FULL)
+                        WriteRetryTime = GetTickCount64() + WRITE_RETRY_DELAY;
                 }
             }
             else
