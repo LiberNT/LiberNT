@@ -105,7 +105,6 @@ static void Lowio_writeBody(void)
     }
     DeleteFileA(Path);
 
-    /* Fault rows carried forward from the December transfer branch. */
     DeleteFileA(Path);
     Fd = _open(Path, _O_BINARY | _O_CREAT | _O_TRUNC | _O_RDWR, _S_IREAD | _S_IWRITE);
     ok(Fd >= 0, "fault open failed\n");
@@ -122,8 +121,6 @@ static void Lowio_writeBody(void)
            "null buffer write failed\n");
         ok(_close(Fd) == 0, "fault close failed\n");
 
-        /* Closed-descriptor row carried forward from the December
-         * transfer branch. */
         ResetState();
         Result = _write(Fd, "x", 1);
         ok(Result == -1 && errno == EBADF && DosError() == 0 && InvalidParameters == 1,

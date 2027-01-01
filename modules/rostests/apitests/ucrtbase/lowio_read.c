@@ -106,7 +106,6 @@ static void Lowio_readBody(void)
     }
     DeleteFileA(Path);
 
-    /* Fault rows carried forward from the December transfer branch. */
     CreateInput(Path);
     Fd = _open(Path, _O_RDONLY | _O_BINARY, _S_IREAD | _S_IWRITE);
     ok(Fd >= 0, "fault open failed\n");
@@ -127,9 +126,6 @@ static void Lowio_readBody(void)
         ok(Result == -1 && errno == EINVAL && DosError() == 0 && InvalidParameters == 1,
            "oversize read failed\n");
 
-        /* End-of-file rows carried forward from the December transfer
-         * branch: a read at the end returns zero, leaves the buffer
-         * untouched, and sets the eof state. */
         ok(_lseek(Fd, 0, SEEK_END) >= 0, "end seek failed\n");
         memset(Buffer, 0xcc, sizeof(Buffer));
         ResetState();
@@ -140,7 +136,6 @@ static void Lowio_readBody(void)
         ok(_eof(Fd) != 0 && errno == 7 && DosError() == 8, "eof after end read failed\n");
         ok(_close(Fd) == 0, "fault close failed\n");
 
-        /* Closed and out-of-range descriptor rows. */
         ResetState();
         Result = _read(Fd, Buffer, 1);
         ok(Result == -1 && errno == EBADF && DosError() == 0 && InvalidParameters == 1,

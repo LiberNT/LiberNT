@@ -33,8 +33,6 @@ START_TEST(lowio_pipe_text)
         _close(Fds[0]);
         return;
     }
-    /* Close the writer before the dependent read so a regressed write
-     * reports instead of blocking. */
     Result = _close(Fds[1]);
     ok(Result == 0, "text write close failed\n");
     if (Result != 0)
