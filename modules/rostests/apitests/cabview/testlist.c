@@ -8,11 +8,13 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_ExtractPaths(void);
 extern void func_LongCabinetName(void);
 extern void func_SplitCabinet(void);
 
 const struct test winetest_testlist[] =
 {
+    { "ExtractPaths", func_ExtractPaths },
     { "LongCabinetName", func_LongCabinetName },
     { "SplitCabinet", func_SplitCabinet },
     { 0, 0 }
