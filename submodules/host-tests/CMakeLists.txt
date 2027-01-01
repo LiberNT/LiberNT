@@ -203,6 +203,7 @@ option(HOST_TEST_HHCTRL "Build native HTML Help viewer tests" ON)
 option(HOST_TEST_AMSTREAM "Build native multimedia stream library tests" ON)
 option(HOST_TEST_QUARTZ "Build native DirectShow filter tests" ON)
 option(HOST_TEST_QCAP "Build native DirectShow capture library tests" ON)
+option(HOST_TEST_ROMETADATA "Build native metadata library tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_EVENTLOG)
     add_subdirectory(eventlog)
@@ -908,4 +909,8 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_QCAP)
     add_subdirectory(qcap)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_ROMETADATA)
+    add_subdirectory(rometadata)
 endif()
