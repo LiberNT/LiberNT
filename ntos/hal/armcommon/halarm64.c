@@ -2475,6 +2475,7 @@ HalpArm64DeferInterrupt(
     {
         if (HalpArm64DeferredIntId[Cpu][Slot] == (IntId + 1))
         {
+            HalpGicDisableInterrupt(IntId);
             HalpArm64UnlockInterruptState(Daif);
             return EdgeTriggered;
         }
