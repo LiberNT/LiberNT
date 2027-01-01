@@ -1800,17 +1800,13 @@ static HRESULT CreateDefaultMenu(const DEFCONTEXTMENU *Definition, LPFNDFMCALLBA
     return ShellObjectCreatorInit<CStandardContextMenu>(Definition, Function, Id, Object);
 }
 
-/*************************************************************************
- * SHCreateDefaultContextMenu            [SHELL32.325]
- */
+/* Ordinal 325 */
 HRESULT WINAPI SHCreateDefaultContextMenu(const DEFCONTEXTMENU *pdcm, REFIID riid, void **ppv)
 {
     return ppv ? CreateDefaultMenu(pdcm, NULL, riid, ppv) : E_INVALIDARG;
 }
 
-/*************************************************************************
- * CDefFolderMenu_Create2            [SHELL32.701]
- */
+/* Ordinal 701 */
 HRESULT WINAPI CDefFolderMenu_Create2(PCIDLIST_ABSOLUTE pidlFolder, HWND hwnd, UINT cidl, PCUITEMID_CHILD_ARRAY apidl, IShellFolder *psf,
                                       LPFNDFMCALLBACK lpfn, UINT nKeys, const HKEY *ahkeyClsKeys, IContextMenu **ppcm)
 {

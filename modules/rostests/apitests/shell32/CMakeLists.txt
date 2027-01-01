@@ -58,6 +58,14 @@ list(APPEND SOURCE
     LockServer.cpp
     MenuBandKey.cpp
     MenuBandRules.cpp
+    MenuBandSite.cpp
+    MenuInput.cpp
+    MenuMouse.cpp
+    MenuPopupBar.cpp
+    MergedFolder.cpp
+    MenuBandLook.cpp
+    MenuBandMenus.cpp
+    MenuBandSystem.cpp
     Int64ToString.cpp
     FolderViewClosing.cpp
     FolderViewDuplicateItems.cpp
