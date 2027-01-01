@@ -1446,13 +1446,16 @@ co_MsqSendMessage(PTHREADINFO ptirec,
              case EM_SETPASSWORDCHAR:
              case WM_GETTEXT:
                 // Look for edit controls setup for passwords.
-                if ( gpsi->atomSysClass[ICLS_EDIT] == pWnd->pcls->atomClassName && // Use atomNVClassName.
+                if ( gpsi->atomSysClass[ICLS_EDIT] == pWnd->pcls->atomNVClassName &&
                      pWnd->style & ES_PASSWORD )
                 {
                    if (uResult) *uResult = -1;
                    ERR("Running across the border without a passport!\n");
                    EngSetLastError(ERROR_ACCESS_DENIED);
-                   return STATUS_UNSUCCESSFUL;
+                   /* STATUS_ACCESS_DENIED converts to ERROR_ACCESS_DENIED in the
+                      SetLastNtError path of the caller, matching Windows 11;
+                      STATUS_UNSUCCESSFUL would surface as ERROR_GEN_FAILURE. */
+                   return STATUS_ACCESS_DENIED;
                 }
                 break;
              case WM_NOTIFY:

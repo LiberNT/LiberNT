@@ -143,6 +143,7 @@ extern void func_GetPointerDevices(void);
 extern void func_GetSetWindowInt(void);
 extern void func_GetPropRace(void);
 extern void func_GetSystemMetrics(void);
+extern void func_PasswordEditProtection(void);
 extern void func_GetTitleBarInfo(void);
 extern void func_GetTitleBarInfoEx(void);
 extern void func_GetUserObjectInformation(void);
@@ -471,6 +472,7 @@ const struct test winetest_testlist[] =
     { "GetSetWindowInt", func_GetSetWindowInt },
     { "GetPropRace", func_GetPropRace },
     { "GetSystemMetrics", func_GetSystemMetrics },
+    { "PasswordEditProtection", func_PasswordEditProtection },
     { "GetTitleBarInfo", func_GetTitleBarInfo },
     { "GetTitleBarInfoEx", func_GetTitleBarInfoEx },
     { "GetUserObjectInformation", func_GetUserObjectInformation },
