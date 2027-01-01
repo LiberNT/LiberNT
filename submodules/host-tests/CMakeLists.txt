@@ -217,6 +217,7 @@ option(HOST_TEST_HAL "Build native HAL DMA tests" ON)
 option(HOST_TEST_AFUNIX "Build native local stream transport tests" ON)
 option(HOST_TEST_WS2_32 "Build native Windows Sockets library tests" ON)
 option(HOST_TEST_AFD "Build native socket driver tests" ON)
+option(HOST_TEST_SYSSETUP "Build native system setup tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_EVENTLOG)
     add_subdirectory(eventlog)
@@ -982,4 +983,8 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_AFD)
     add_subdirectory(afd)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_SYSSETUP)
+    add_subdirectory(syssetup)
 endif()
