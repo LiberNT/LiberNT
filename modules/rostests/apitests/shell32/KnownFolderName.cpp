@@ -32,7 +32,7 @@ static void test_known_folder(REFKNOWNFOLDERID id, PCSTR what, BOOL sameItemName
 
     module[0] = 0;
     hr = SHGetLocalizedName(path, module, ARRAYSIZE(module), &resource);
-    if (denied && hr == E_FAIL)
+    if (denied && hr == E_FAIL && IsEqualGUID(id, FOLDERID_Favorites))
     {
         skip("%s: the system does not trust this folder\n", what);
         CoTaskMemFree(path);
@@ -50,6 +50,7 @@ static void test_known_folder(REFKNOWNFOLDERID id, PCSTR what, BOOL sameItemName
     StringCchPrintfW(indirect, ARRAYSIZE(indirect), L"@%ls,-%d", module, resource);
     hr = SHLoadIndirectString(indirect, expected, ARRAYSIZE(expected), NULL);
     ok(hr == S_OK && expected[0], "%s: SHLoadIndirectString('%ls') hr 0x%lx\n", what, indirect, hr);
+    ok(!wcspbrk(expected, L"\\/"), "%s: '%ls' is not the name of one folder\n", what, expected);
 
     hr = SHCreateItemFromParsingName(path, NULL, IID_IShellItem, (void **)&item);
     ok(hr == S_OK, "%s: SHCreateItemFromParsingName hr 0x%lx\n", what, hr);
