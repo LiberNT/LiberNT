@@ -4,3 +4,4 @@
 # COPYRIGHT:   Copyright 2026 Michael Burch <me@michaelburch.net>
 
 host_c_test(NAME iomgr.irp_lookaside SOURCE t_irp_lookaside.c COMPONENT ntoskrnl)
+host_c_test(NAME iomgr.csq SOURCE t_csq.c COMPONENT ntoskrnl)
