@@ -4,3 +4,4 @@
 # COPYRIGHT:   Copyright 2026 LiberNT
 
 host_c_test(NAME lsasrv.logon_context SOURCE t_logon_context.c COMPONENT lsasrv)
+host_c_test(NAME lsasrv.private_data SOURCE t_private_data.c COMPONENT lsasrv)
