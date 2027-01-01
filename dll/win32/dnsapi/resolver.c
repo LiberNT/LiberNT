@@ -1016,6 +1016,45 @@ ResolverFindServer(PRESOLVER_CONFIG Config, const SOCKADDR_INET *From)
 }
 
 static
+VOID
+ResolverMarkAnswered(PRESOLVER_CONFIG Config, LONG Server)
+{
+    ULONG i;
+
+    for (i = 0; i < Config->ServerCount; i++)
+    {
+        if (ResolverSameAddress(&Config->Servers[i].Address, &Config->Servers[Server].Address))
+            Config->Servers[i].Answered = TRUE;
+    }
+}
+
+static
+VOID
+ResolverMarkFailed(PRESOLVER_CONFIG Config, LONG Server)
+{
+    ULONG i;
+
+    for (i = 0; i < Config->ServerCount; i++)
+    {
+        if (ResolverSameAddress(&Config->Servers[i].Address, &Config->Servers[Server].Address))
+            Config->Servers[i].Failed = TRUE;
+    }
+}
+
+static
+VOID
+ResolverMarkNegative(PRESOLVER_CONFIG Config, LONG Server)
+{
+    ULONG i;
+
+    for (i = 0; i < Config->ServerCount; i++)
+    {
+        if (ResolverSameAddress(&Config->Servers[i].Address, &Config->Servers[Server].Address))
+            Config->Adapters[Config->Servers[i].Adapter].Negative = TRUE;
+    }
+}
+
+static
 BOOL
 ResolverAllNegative(PRESOLVER_CONFIG Config)
 {
@@ -1118,7 +1157,7 @@ ResolverQueryName(PRESOLVER_CONFIG Config, PCWSTR Name, WORD Type, DWORD Options
                 ResolverParseReply(Packet, Received, Id, Name, Type, &Reply);
                 if (Reply.Final && !Config->Servers[Server].Answered)
                 {
-                    Config->Servers[Server].Answered = TRUE;
+                    ResolverMarkAnswered(Config, Server);
                     ResolverSetPriority(&Config->Servers[Server].Address, TRUE);
                 }
                 if (Reply.Final && (Packet[2] & 0x02))
@@ -1141,7 +1180,7 @@ ResolverQueryName(PRESOLVER_CONFIG Config, PCWSTR Name, WORD Type, DWORD Options
                 {
                     if (Negative == ERROR_SUCCESS)
                         Negative = Reply.Status;
-                    Config->Adapters[Config->Servers[Server].Adapter].Negative = TRUE;
+                    ResolverMarkNegative(Config, Server);
                     if (ResolverAllNegative(Config))
                     {
                         closesocket(Sockets[0]);
@@ -1158,7 +1197,7 @@ ResolverQueryName(PRESOLVER_CONFIG Config, PCWSTR Name, WORD Type, DWORD Options
                 {
                     /* TODO: an error answer changes the server's priority on Windows; here it only moves this query on */
                     Failure = Reply.Status;
-                    Config->Servers[Server].Failed = TRUE;
+                    ResolverMarkFailed(Config, Server);
                     if (!ResolverFailOver(Config, Sockets, Query, QueryLength))
                     {
                         closesocket(Sockets[0]);

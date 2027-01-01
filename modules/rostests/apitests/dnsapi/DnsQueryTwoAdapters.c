@@ -20,6 +20,7 @@
 #define FIXTURE_QUERY_LIMIT 512
 #define FIXTURE_NO_SERVER 0xffffffffUL
 #define FIXTURE_RCODE_NOERROR 0
+#define FIXTURE_RCODE_SERVFAIL 2
 #define FIXTURE_RCODE_NXDOMAIN 3
 
 typedef enum _FIXTURE_EVENT_TYPE
@@ -500,6 +501,68 @@ TestOutstandingAdapterKeepsWait(VOID)
 
 static
 VOID
+TestSharedServerReplyCountsForBothAdapters(VOID)
+{
+    static const struct
+    {
+        ULONG Rcode;
+        DNS_STATUS Status;
+    } Tests[] =
+    {
+        { FIXTURE_RCODE_NXDOMAIN, DNS_ERROR_RCODE_NAME_ERROR },
+        { FIXTURE_RCODE_SERVFAIL, DNS_ERROR_RCODE_SERVER_FAILURE },
+    };
+    ULONG i;
+
+    for (i = 0; i < ARRAYSIZE(Tests); i++)
+    {
+        RESOLVER_CONFIG Config;
+        PDNS_RECORDW Records = NULL;
+        DNS_STATUS Status;
+
+        FixtureReset();
+        FixtureConfig(&Config);
+        Config.Servers[1].Address = Config.Servers[0].Address;
+        FixtureAddResponse(0, 1, 10, Tests[i].Rcode);
+        Status = ResolverQueryName(&Config, L"shared.invalid", DNS_TYPE_A, DNS_QUERY_BYPASS_CACHE, &Records);
+
+        ok(Status == Tests[i].Status, "shared server, rcode %lu: returned %ld, expected %ld\n",
+           Tests[i].Rcode, Status, Tests[i].Status);
+        ok(Records == NULL, "shared server, rcode %lu: returned records\n", Tests[i].Rcode);
+        ok(FixtureNow == 10, "shared server, rcode %lu: took %lu ms, expected 10\n", Tests[i].Rcode, FixtureNow);
+        ok(FixtureSendCounts[0] == 1, "shared server, rcode %lu: %lu queries, expected 1\n",
+           Tests[i].Rcode, FixtureSendCounts[0]);
+    }
+}
+
+static
+VOID
+TestSharedServerKeepsPriority(VOID)
+{
+    RESOLVER_CONFIG Config;
+    PDNS_RECORDW Records = NULL;
+    DNS_STATUS Status;
+
+    FixtureReset();
+    FixtureConfig(&Config);
+    Config.AdapterCount = 3;
+    Config.ServerCount = 3;
+    Config.Adapters[2].Metric = 30;
+    Config.Adapters[2].FirstServer = 2;
+    Config.Adapters[2].ServerCount = 1;
+    Config.Servers[2] = Config.Servers[1];
+    Config.Servers[2].Adapter = 2;
+    Config.Servers[1].Address = Config.Servers[0].Address;
+    FixtureAddResponse(0, 2, 10, FIXTURE_RCODE_NXDOMAIN);
+    Status = ResolverQueryName(&Config, L"shared.invalid", DNS_TYPE_A, DNS_QUERY_BYPASS_CACHE, &Records);
+
+    ok(Status == DNS_ERROR_RCODE_NAME_ERROR, "shared and silent servers: returned %ld\n", Status);
+    ok(ResolverFindPriority(&Config.Servers[0].Address) < 0, "the server that replied lost its priority\n");
+    ok(ResolverFindPriority(&Config.Servers[2].Address) >= 0, "the silent server kept its priority\n");
+}
+
+static
+VOID
 TestLiveDualAdapterZone(VOID)
 {
     static const char *const Prefixes[] = {"ok", "missing", "first", "second"};
@@ -535,5 +598,7 @@ START_TEST(DnsQueryTwoAdapters)
 {
     TestNegativeStartsNextRoundBeforeWaiting();
     TestOutstandingAdapterKeepsWait();
+    TestSharedServerReplyCountsForBothAdapters();
+    TestSharedServerKeepsPriority();
     TestLiveDualAdapterZone();
 }
