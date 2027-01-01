@@ -15,6 +15,7 @@
 #include <ndk/ketypes.h>
 #include <ndk/psfuncs.h>
 #include <libernt/dwmframe.h>
+#include "../../../../base/system/dwm/settings.h"
 
 typedef HRESULT (WINAPI *PFN_DWM_FLUSH)(VOID);
 typedef HRESULT (WINAPI *PFN_DWM_IS_COMPOSITION_ENABLED)(BOOL *);
@@ -227,6 +228,11 @@ START_TEST(prop_damage)
     if (!IsCompositionEnabled || !g_DamageFlush || FAILED(IsCompositionEnabled(&Enabled)) || !Enabled)
     {
         skip("Desktop composition is off\n");
+        return;
+    }
+    if (FindWindowW(DWM_SETTINGS_CLASS, NULL) == NULL)
+    {
+        skip("the LiberNT compositor is not running\n");
         return;
     }
     Pid = DamageFindCompositor();

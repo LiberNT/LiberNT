@@ -10,7 +10,7 @@ file(GLOB CC_SOURCES engine/*.c api/*.c backing/*.c)
 add_library(cc_neutral STATIC ${CC_SOURCES})
 
 target_include_directories(cc_neutral PRIVATE
-    ${REACTOS_SOURCE_DIR}/ntos
+    ${LIBERNT_SOURCE_DIR}/ntos
     ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
 add_dependencies(cc_neutral bugcodes xdk)

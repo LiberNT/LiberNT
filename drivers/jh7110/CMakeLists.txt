@@ -5,7 +5,7 @@
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 #
 
-math(EXPR _JH7110_NT_NUM "${REACTOS_TARGET_NT} + 0")
+math(EXPR _JH7110_NT_NUM "${LIBERNT_TARGET_NT} + 0")
 add_subdirectory(jh7110dc)
 if(_JH7110_NT_NUM GREATER_EQUAL 1536)
     add_subdirectory(jh7110gmac)

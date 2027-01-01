@@ -35,8 +35,10 @@ VOID DxgkPresentTeardown(PDXGKRNL_ADAPTER Adapter) { }
 VOID DxgkReleaseKmdFeatureInterface(PDXGKRNL_ADAPTER Adapter) { }
 VOID DxgkSyncObjectReleaseTrackedSignal(PVOID Reference, BOOLEAN Completed, UINT64 FenceValue) { }
 NTSTATUS DxgkVidMmPrepareForStop(PDXGKRNL_ADAPTER Adapter) { return STATUS_SUCCESS; }
-VOID DxgkVidMmReapRetiredBackings(PDXGKRNL_ADAPTER Adapter, BOOLEAN Force) { }
+static UINT EarlyReaps;
+VOID DxgkVidMmReapRetiredBackings(PDXGKRNL_ADAPTER Adapter, BOOLEAN Force) { EarlyReaps += Force && !Adapter->MiniportDeviceStopped; }
 VOID DxgkVidMmTeardownAdapter(PDXGKRNL_ADAPTER Adapter) { }
+VOID DxgkVidMmTrackedWorkEnded(PDXGKRNL_ADAPTER Adapter, PDXGKVMM_ALLOCATION *Allocations, UINT Count) { HOST_CHECK(Count == 0); }
 VOID DxgkVidPnDestroyDisplayModeCache(PDXGKRNL_ADAPTER Adapter) { }
 VOID DxgkVidPnForgetOffDesktopModes(PDXGKRNL_ADAPTER Adapter, D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId) { }
 VOID DxgkVidPnPublishVsyncTargetMap(PDXGKRNL_ADAPTER Adapter, D3DKMDT_HVIDPN hVidPn) { }
@@ -130,7 +132,7 @@ static VOID StartWithDma(BOOLEAN Dma, BOOLEAN CanReset)
     BusDriver.MajorFunction[IRP_MJ_POWER] = PendingBusDispatch;
     Resets = FreedBuffers = BuffersFreedAtBus = ResetsAtBus = 0;
     ResetStatus = StopStatus = STATUS_SUCCESS;
-    Removals = BuffersFreedAtRemove = 0;
+    Removals = BuffersFreedAtRemove = EarlyReaps = 0;
     PendAtBus = FALSE;
     if (!Dma)
         return;
@@ -167,6 +169,7 @@ static VOID TestKeptMemory(const char *Name, BOOLEAN CanReset)
     DxgkAdapterRemove(Adapter);
     HOST_CHECK_MSG(Removals == 1 && !BuffersFreedAtRemove, "%s: %u removals, %u buffers freed before", Name, (unsigned)Removals,
                    (unsigned)BuffersFreedAtRemove);
+    HOST_CHECK_MSG(!EarlyReaps, "%s: memory that a running GPU may write was freed %u times", Name, (unsigned)EarlyReaps);
     HOST_CHECK_MSG(FreedBuffers == 1 && IsListEmpty(&Adapter->SubmitDmaListHead), "%s: removal freed %u buffers", Name,
                    (unsigned)FreedBuffers);
 }

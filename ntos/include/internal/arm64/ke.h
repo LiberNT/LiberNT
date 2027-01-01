@@ -217,6 +217,11 @@ KiArm64LastChanceKernelDebugger(
     _Inout_ PCONTEXT Context);
 #define KiArchLastChanceKernelDebugger(ExceptionRecord, Context) KiArm64LastChanceKernelDebugger(ExceptionRecord, Context)
 
+BOOLEAN
+KiArm64IsEntryPopFault(
+    _In_opt_ PKTRAP_FRAME TrapFrame);
+#define KiArchIsEntryPopFault(TrapFrame) KiArm64IsEntryPopFault(TrapFrame)
+
 VOID
 KiArm64PrepareUserBreakpoint(
     _Inout_ PEXCEPTION_RECORD ExceptionRecord,
@@ -1209,6 +1214,28 @@ KiArm64GetUserTrapFrame(
 #define KeGetTrapFrame(Thread) KiArm64GetUserTrapFrame(Thread)
 
 BOOLEAN
+NTAPI
+KiChpeDeferSuspension(
+    _Inout_ PKTHREAD Thread);
+
+BOOLEAN
+NTAPI
+KiChpeDeferContextApc(
+    _Inout_ PKTHREAD Thread,
+    _Inout_ PKAPC Apc);
+
+BOOLEAN
+NTAPI
+KiChpeCancelContextApc(
+    _Inout_ PKTHREAD Thread,
+    _Inout_ PKAPC Apc);
+
+VOID
+NTAPI
+KiChpeReleaseDeferredApcs(
+    _Inout_ PKTHREAD Thread);
+
+BOOLEAN
 KiArm64GetServiceNonvolatiles(
     _In_ PKTRAP_FRAME TrapFrame,
     _Inout_ PCONTEXT Context);
@@ -1280,7 +1307,8 @@ KiLeaveServiceException(
     _In_ PKTHREAD Thread,
     _In_ PKTRAP_FRAME TrapFrame)
 {
-    Thread->TrapFrame = KiGetLinkedTrapFrame(TrapFrame);
+    UNREFERENCED_PARAMETER(Thread);
+    UNREFERENCED_PARAMETER(TrapFrame);
 }
 
 /* Debug CPU features banner */
@@ -1384,6 +1412,7 @@ KiClearDpcThreadState(
 #define KI_PRCB_CPU_TYPE_OFFSET 0
 #define KI_PRCB_VENDOR_STRING_OFFSET 0
 #define KI_PRCB_CONTEXT_OFFSET FIELD_OFFSET(KPRCB, Context)
+#define KI_DEBUGGER_DATA_FIELDS .PaeEnabled = FALSE
 #define KiQueryProcessorCycles() KiArm64QueryProcessorCycles()
 #define KiClockTickSuspended(Prcb) (!KiArm64ClockTimerState(Prcb)->ClockActive)
 #define KiClockTimerInserted(DueTime) KiArm64ClockTimerInserted(DueTime)

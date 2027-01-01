@@ -1190,33 +1190,9 @@ CreateTargetBootStatusData(
     _In_ PTARGET_SETTINGS Settings)
 {
     WCHAR Path[MAX_PATH];
-    RTL_BSD_DATA InitialBsd;
-    HANDLE hFile;
-    DWORD Written;
-    BOOL Success;
 
-    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\bootstat.dat", Settings->SystemRoot);
-    hFile = CreateFileW(Path,
-                        GENERIC_READ | GENERIC_WRITE,
-                        0,
-                        NULL,
-                        CREATE_NEW,
-                        FILE_ATTRIBUTE_SYSTEM,
-                        NULL);
-    if (hFile == INVALID_HANDLE_VALUE)
-        return GetLastError();
-
-    ZeroMemory(&InitialBsd, sizeof(InitialBsd));
-    InitialBsd.Version = sizeof(InitialBsd);
-    InitialBsd.ProductType = NtProductWinNt;
-    InitialBsd.AabEnabled = 1;
-    InitialBsd.AabTimeout = 30;
-    InitialBsd.LastBootSucceeded = TRUE;
-
-    Success = WriteFile(hFile, &InitialBsd, sizeof(InitialBsd), &Written, NULL);
-    CloseHandle(hFile);
-
-    return Success ? ERROR_SUCCESS : GetLastError();
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"\\??\\%s\\bootstat.dat", Settings->SystemRoot);
+    return RtlNtStatusToDosError(RtlCreateBootStatusDataFile(Path));
 }
 
 static DWORD

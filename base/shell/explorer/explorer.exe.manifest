@@ -6,7 +6,7 @@
     name="LiberNT.Explorer"
     type="win32"
 />
-<description>This is ReactOS Explorer</description>
+<description>This is LiberNT Explorer</description>
 <dependency>
     <dependentAssembly>
         <assemblyIdentity

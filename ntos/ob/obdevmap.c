@@ -24,7 +24,11 @@ ObpReferenceDeviceMapBy(
     _In_ PDEVICE_MAP DeviceMap,
     _In_ LONG Count)
 {
-    InterlockedExchangeAdd((PLONG)&DeviceMap->ReferenceCount, Count);
+    LONG_PTR Was = InterlockedExchangeAddSizeT(&DeviceMap->ReferenceCount, Count);
+
+    ASSERT(Was > 0);
+    ASSERT(Was + Count > 0);
+    DBG_UNREFERENCED_LOCAL_VARIABLE(Was);
 }
 
 static
@@ -157,6 +161,7 @@ ObpAttachMapToDirectory(
     if (GlobalDirectory != NULL && GlobalDirectory != Directory)
     {
         Chosen->GlobalDosDevicesDirectory = GlobalDirectory;
+        Chosen->GlobalDeviceMap = ObSystemDeviceMap;
         Permanent = TRUE;
     }
 
@@ -577,23 +582,27 @@ ObfDereferenceDeviceMap(
     _In_ PDEVICE_MAP DeviceMap)
 {
     POBJECT_DIRECTORY Directory;
-    LONG Seen = *(volatile LONG *)&DeviceMap->ReferenceCount;
-    LONG Was;
+    LONG_PTR Seen = *(volatile LONG_PTR *)&DeviceMap->ReferenceCount;
+    LONG_PTR Was;
+    PVOID DriveObject;
+    ULONG Index;
 
     /* Anything but the last reference is given back without the lock, so a map
      * can only ever reach zero with the lock held */
     while (Seen > 1)
     {
-        Was = InterlockedCompareExchange((PLONG)&DeviceMap->ReferenceCount,
-                                         Seen - 1,
-                                         Seen);
+        Was = InterlockedCompareExchangeSizeT(&DeviceMap->ReferenceCount,
+                                              Seen - 1,
+                                              Seen);
         if (Was == Seen) return;
         Seen = Was;
     }
 
     KeAcquireGuardedMutex(&ObpDeviceMapLock);
 
-    if (InterlockedDecrement((PLONG)&DeviceMap->ReferenceCount) != 0)
+    Was = InterlockedDecrementSizeT(&DeviceMap->ReferenceCount);
+    ASSERT(Was >= 0);
+    if (Was != 0)
     {
         KeReleaseGuardedMutex(&ObpDeviceMapLock);
         return;
@@ -603,6 +612,12 @@ ObfDereferenceDeviceMap(
     Directory->DeviceMap = NULL;
 
     KeReleaseGuardedMutex(&ObpDeviceMapLock);
+
+    for (Index = 0; Index < RTL_NUMBER_OF(DeviceMap->DriveObject); Index++)
+    {
+        DriveObject = ObFastReplaceObject(&DeviceMap->DriveObject[Index], NULL);
+        if (DriveObject != NULL) ObDereferenceObject(DriveObject);
+    }
 
     /* The directory was kept alive for the map's sake and can go with it */
     ObMakeTemporaryObject(Directory);

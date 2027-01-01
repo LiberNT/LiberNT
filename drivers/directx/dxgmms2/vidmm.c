@@ -143,6 +143,45 @@ Dxgmms2VidMmReleasePlacement(
 
 static NTSTATUS
 NTAPI
+Dxgmms2VidMmHoldPlacement(
+    _In_ DXGMMS2_VIDMM_HANDLE VidMm,
+    _In_ ULONG SegmentIndex,
+    _In_ ULONGLONG OwnerCookie,
+    _In_ ULONG FenceId)
+{
+    PDXGMMS2_ADAPTER_CONTEXT Context = Dxgmms2VidMmContext(VidMm);
+    KIRQL OldIrql;
+    NTSTATUS Status;
+
+    if (Context == NULL)
+        return STATUS_INVALID_HANDLE;
+    KeAcquireSpinLock(&Context->VidMmLock, &OldIrql);
+    Status = Dxgmms2VidMmCoreHold(&Context->VidMmCore, SegmentIndex, OwnerCookie, FenceId);
+    KeReleaseSpinLock(&Context->VidMmLock, OldIrql);
+    return Status;
+}
+
+static ULONG
+NTAPI
+Dxgmms2VidMmReleaseHeldPlacements(
+    _In_ DXGMMS2_VIDMM_HANDLE VidMm,
+    _In_ ULONG FinishedFenceId,
+    _In_ BOOLEAN All)
+{
+    PDXGMMS2_ADAPTER_CONTEXT Context = Dxgmms2VidMmContext(VidMm);
+    KIRQL OldIrql;
+    ULONG Count;
+
+    if (Context == NULL)
+        return 0;
+    KeAcquireSpinLock(&Context->VidMmLock, &OldIrql);
+    Count = Dxgmms2VidMmCoreReleaseHeld(&Context->VidMmCore, FinishedFenceId, All);
+    KeReleaseSpinLock(&Context->VidMmLock, OldIrql);
+    return Count;
+}
+
+static NTSTATUS
+NTAPI
 Dxgmms2VidMmSetPlacementState(
     _In_ DXGMMS2_VIDMM_HANDLE VidMm,
     _In_ ULONG SegmentIndex,
@@ -310,6 +349,8 @@ Dxgmms2QueryVidMmInterface(
     VidMmInterface->ReserveFixedPlacement = Dxgmms2VidMmReserveFixedPlacement;
     VidMmInterface->FindMovableRegion = Dxgmms2VidMmFindMovableRegion;
     VidMmInterface->RelocatePlacement = Dxgmms2VidMmRelocatePlacement;
+    VidMmInterface->HoldPlacement = Dxgmms2VidMmHoldPlacement;
+    VidMmInterface->ReleaseHeldPlacements = Dxgmms2VidMmReleaseHeldPlacements;
 
     Dxgmms2DereferenceAdapterContext(Context);
     return STATUS_SUCCESS;

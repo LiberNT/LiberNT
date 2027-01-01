@@ -9,7 +9,7 @@
 #   2. dxgkrnl   — imports dxgmms2; owns the internal resolver device
 #   3. softgpu   — resolves DxgkInitialize through the static displib wrapper
 
-include(${REACTOS_SOURCE_DIR}/sdk/lib/drivers/softgpu/softgpu.cmake)
+include(${LIBERNT_SOURCE_DIR}/sdk/lib/drivers/softgpu/softgpu.cmake)
 spec2def(BasicDisplay.sys ${SOFTGPU_ENGINE_SPEC} ADD_IMPORTLIB)
 
 add_library(softgpu MODULE
@@ -22,7 +22,7 @@ set_target_properties(softgpu PROPERTIES OUTPUT_NAME "BasicDisplay")
 set_module_type(softgpu kernelmodedriver)
 target_link_libraries(softgpu softgpu_engine displib)
 add_importlibs(softgpu ntoskrnl hal)
-add_cd_file(TARGET softgpu DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET softgpu DESTINATION libernt/system32/drivers FOR all)
 add_driver_inf(softgpu basicdisplay.inf)
 
 spec2def(BasicRender.sys ${SOFTGPU_ENGINE_SPEC})
@@ -37,4 +37,4 @@ set_target_properties(basicrender PROPERTIES OUTPUT_NAME "BasicRender")
 set_module_type(basicrender kernelmodedriver)
 target_link_libraries(basicrender softgpu_engine displib)
 add_importlibs(basicrender ntoskrnl hal)
-add_cd_file(TARGET basicrender DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET basicrender DESTINATION libernt/system32/drivers FOR all)

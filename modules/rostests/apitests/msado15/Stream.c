@@ -292,49 +292,111 @@ TestType(IDispatch *Stream)
     Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
 }
 
-static void
-OpenWith(IDispatch *Stream, VARTYPE Source, LONG Mode, LONG Options, HRESULT Expected)
+static HRESULT
+OpenWith(IDispatch *Stream, VARIANT Source, LONG Mode, LONG Options, HRESULT Expected)
 {
     VARIANT Args[3] = {0};
 
-    V_VT(&Args[2]) = Source;
-    if (Source == VT_ERROR)
-        V_ERROR(&Args[2]) = DISP_E_PARAMNOTFOUND;
-    else if (Source == VT_BSTR)
-    {
-        V_BSTR(&Args[2]) = SysAllocString(L"");
-        ok(V_BSTR(&Args[2]) != NULL, "Allocating an empty source failed\n");
-        if (!V_BSTR(&Args[2]))
-            return;
-    }
+    Args[2] = Source;
     V_VT(&Args[1]) = VT_I4;
     V_I4(&Args[1]) = Mode;
     V_VT(&Args[0]) = VT_I4;
     V_I4(&Args[0]) = Options;
-    Invoke(Stream, L"Open", DISPATCH_METHOD, Args, ARRAY_SIZE(Args), NULL, Expected);
-    VariantClear(&Args[2]);
+    return Invoke(Stream, L"Open", DISPATCH_METHOD, Args, ARRAY_SIZE(Args), NULL, Expected);
 }
 
 static void
 TestOpen(IDispatch *Stream)
 {
+    VARIANT Source = {0};
+
+    V_VT(&Source) = VT_ERROR;
+    V_ERROR(&Source) = DISP_E_PARAMNOTFOUND;
     SetLong(Stream, L"Mode", 2);
-    OpenWith(Stream, VT_ERROR, 1, -1, ADO_E_INVALID_ARGUMENT);
-    OpenWith(Stream, VT_ERROR, 4096, -1, ADO_E_INVALID_ARGUMENT);
-    OpenWith(Stream, VT_ERROR, 0, 0, ADO_E_INVALID_ARGUMENT);
-    OpenWith(Stream, VT_ERROR, 0, 1, ADO_E_INVALID_ARGUMENT);
-    OpenWith(Stream, VT_ERROR, 0, 4, ADO_E_INVALID_ARGUMENT);
-    OpenWith(Stream, VT_EMPTY, 0, -1, ADO_E_INVALID_ARGUMENT);
-    OpenWith(Stream, VT_NULL, 0, -1, ADO_E_INVALID_ARGUMENT);
-    OpenWith(Stream, VT_BSTR, 0, -1, ADO_E_INVALID_ARGUMENT);
+    OpenWith(Stream, Source, 1, -1, ADO_E_INVALID_ARGUMENT);
+    OpenWith(Stream, Source, 4096, -1, ADO_E_INVALID_ARGUMENT);
+    OpenWith(Stream, Source, 0, 0, ADO_E_INVALID_ARGUMENT);
+    OpenWith(Stream, Source, 0, 1, ADO_E_INVALID_ARGUMENT);
+    OpenWith(Stream, Source, 0, 4, ADO_E_INVALID_ARGUMENT);
+    V_VT(&Source) = VT_EMPTY;
+    OpenWith(Stream, Source, 0, -1, ADO_E_INVALID_ARGUMENT);
+    V_VT(&Source) = VT_NULL;
+    OpenWith(Stream, Source, 0, -1, ADO_E_INVALID_ARGUMENT);
+    V_VT(&Source) = VT_BSTR;
+    V_BSTR(&Source) = SysAllocString(L"");
+    ok(V_BSTR(&Source) != NULL, "Allocating an empty source failed\n");
+    if (V_BSTR(&Source))
+        OpenWith(Stream, Source, 0, -1, ADO_E_INVALID_ARGUMENT);
+    VariantClear(&Source);
     CheckLong(Stream, L"State", 0);
     CheckLong(Stream, L"Mode", 2);
-    OpenWith(Stream, VT_ERROR, 0, -1, S_OK);
+    V_VT(&Source) = VT_ERROR;
+    V_ERROR(&Source) = DISP_E_PARAMNOTFOUND;
+    OpenWith(Stream, Source, 0, -1, S_OK);
     CheckLong(Stream, L"State", 1);
     CheckLong(Stream, L"Mode", 2);
     Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, ADO_E_OBJECT_OPEN);
     Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
     SetLong(Stream, L"Mode", 0);
+}
+
+static void
+CheckOpenSource(IDispatch *Stream, VARIANT Source, HRESULT Expected)
+{
+    HRESULT hr = OpenWith(Stream, Source, 0, -1, Expected);
+
+    CheckLong(Stream, L"State", SUCCEEDED(Expected) ? 1 : 0);
+    if (SUCCEEDED(hr))
+        Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+}
+
+static void
+TestOpenSource(IDispatch *Stream)
+{
+    VARIANT Source = {0}, Reference = {0};
+    LONG Number = 7;
+    SCODE Error = E_FAIL;
+
+    V_VT(&Source) = VT_I4;
+    V_I4(&Source) = Number;
+    CheckOpenSource(Stream, Source, ADO_E_INVALID_ARGUMENT);
+    V_VT(&Reference) = VT_VARIANT | VT_BYREF;
+    V_VARIANTREF(&Reference) = &Source;
+    CheckOpenSource(Stream, Reference, ADO_E_INVALID_ARGUMENT);
+    V_VT(&Reference) = VT_I4 | VT_BYREF;
+    V_I4REF(&Reference) = &Number;
+    CheckOpenSource(Stream, Reference, ADO_E_INVALID_ARGUMENT);
+    V_VT(&Source) = VT_R8;
+    V_R8(&Source) = 2.5;
+    CheckOpenSource(Stream, Source, ADO_E_INVALID_ARGUMENT);
+    V_VT(&Source) = VT_BOOL;
+    V_BOOL(&Source) = VARIANT_TRUE;
+    CheckOpenSource(Stream, Source, ADO_E_INVALID_ARGUMENT);
+
+    V_VT(&Source) = VT_ARRAY | VT_UI1;
+    V_ARRAY(&Source) = SafeArrayCreateVector(VT_UI1, 0, 2);
+    ok(V_ARRAY(&Source) != NULL, "Allocating a byte array source failed\n");
+    if (V_ARRAY(&Source))
+        CheckOpenSource(Stream, Source, ADO_E_INVALID_ARGUMENT);
+    VariantClear(&Source);
+
+    V_VT(&Source) = VT_DISPATCH;
+    V_DISPATCH(&Source) = NULL;
+    CheckOpenSource(Stream, Source, ADO_E_INVALID_ARGUMENT);
+    V_VT(&Source) = VT_UNKNOWN;
+    V_UNKNOWN(&Source) = NULL;
+    CheckOpenSource(Stream, Source, ADO_E_INVALID_ARGUMENT);
+    V_VT(&Source) = VT_ERROR;
+    V_ERROR(&Source) = Error;
+    OpenWith(Stream, Source, 0, 1, ADO_E_INVALID_ARGUMENT);
+    CheckLong(Stream, L"State", 0);
+    CheckOpenSource(Stream, Source, S_OK);
+    V_VT(&Reference) = VT_VARIANT | VT_BYREF;
+    V_VARIANTREF(&Reference) = &Source;
+    CheckOpenSource(Stream, Reference, S_OK);
+    V_VT(&Reference) = VT_ERROR | VT_BYREF;
+    V_ERRORREF(&Reference) = &Error;
+    CheckOpenSource(Stream, Reference, ADO_E_INVALID_ARGUMENT);
 }
 
 static void
@@ -723,6 +785,62 @@ TestSaveText(IDispatch *Stream)
 }
 
 static void
+TestUtf8IncompleteTail(IDispatch *Stream)
+{
+    static const struct
+    {
+        BYTE Bytes[8];
+        LONG Size;
+        PCWSTR Text;
+    } Cases[] =
+    {
+        {{0xef, 0xbb, 0xbf, 'A', 0xc2}, 5, L"A"},
+        {{0xef, 0xbb, 0xbf, 'A', 0xe2, 0x82}, 6, L"A"},
+        {{0xef, 0xbb, 0xbf, 'A', 0xf0, 0x9f, 0x98}, 7, L"A"},
+        {{0xef, 0xbb, 0xbf, 0xe2, 0x82}, 5, L"\xfffd"},
+        {{0xef, 0xbb, 0xbf, 'A', 0xe2, 0x82, 0xac}, 7, L"A\x20ac"},
+        {{0xef, 0xbb, 0xbf, 'A', 0xf0, 0x9f, 0x98, 0x83}, 8, L"A\xd83d\xde03"},
+    };
+    WCHAR Path[MAX_PATH];
+    UINT i;
+
+    if (!MakeTempFile(Path))
+        return;
+    SetLong(Stream, L"Type", 2);
+    SetCharset(Stream, L"UTF-8", S_OK);
+    SetLong(Stream, L"LineSeparator", -1);
+    for (i = 0; i < ARRAY_SIZE(Cases); ++i)
+    {
+        winetest_push_context("UTF-8 tail case %u", i);
+        SetLong(Stream, L"Type", 2);
+        Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        WriteFixture(Path, Cases[i].Bytes, Cases[i].Size);
+        FileOperation(Stream, L"LoadFromFile", Path, 0, S_OK);
+        CheckLong(Stream, L"Size", Cases[i].Size);
+        CheckText(Stream, -1, Cases[i].Text, S_OK);
+        CheckLong(Stream, L"Position", Cases[i].Size);
+        SetLong(Stream, L"Position", 0);
+        CheckText(Stream, -2, Cases[i].Text, S_OK);
+        CheckLong(Stream, L"Position", Cases[i].Size);
+        if (i == 1)
+        {
+            SetLong(Stream, L"Position", 0);
+            CheckText(Stream, 1, L"A", S_OK);
+            CheckText(Stream, 1, NULL, E_INVALIDARG);
+            CheckLong(Stream, L"Position", Cases[i].Size);
+        }
+        SetLong(Stream, L"Position", 0);
+        SetLong(Stream, L"Type", 1);
+        CheckStreamBytes(Stream, Cases[i].Bytes, Cases[i].Size);
+        Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        winetest_pop_context();
+    }
+    SetLong(Stream, L"Type", 2);
+    SetCharset(Stream, L"Unicode", S_OK);
+    DeleteFileW(Path);
+}
+
+static void
 TestLoadText(IDispatch *Stream)
 {
     static const BYTE Unicode[] = {0xff, 0xfe, 'F', 0, '\r', 0, '\n', 0, 0xe9, 0};
@@ -789,6 +907,79 @@ CopyTo(IDispatch *Source, IDispatch *Target, LONG Count, HRESULT Expected)
     V_VT(&Args[1]) = VT_DISPATCH;
     V_DISPATCH(&Args[1]) = Target;
     Invoke(Source, L"CopyTo", DISPATCH_METHOD, Args, ARRAY_SIZE(Args), NULL, Expected);
+}
+
+static void
+TestLocalTextPosition(IDispatch *Stream)
+{
+    static const struct
+    {
+        PCWSTR Charset;
+        LONG Size;
+    } Cases[] = {{L"Unicode", 10}, {L"UTF-8", 8}, {L"Windows-1252", 4}};
+    static const WCHAR SampleText[] = L"A\x00e9" L"BC";
+    UINT Index;
+
+    SetLong(Stream, L"Type", 2);
+    for (Index = 0; Index < ARRAY_SIZE(Cases); ++Index)
+    {
+        SetCharset(Stream, Cases[Index].Charset, S_OK);
+        Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        WriteText(Stream, SampleText, 0, S_OK);
+        CheckLong(Stream, L"Size", Cases[Index].Size);
+        SetLong(Stream, L"Position", 1);
+        PutLong(Stream, L"Position", Cases[Index].Size + 1, E_INVALIDARG);
+        CheckLong(Stream, L"Position", 1);
+        CheckLong(Stream, L"Size", Cases[Index].Size);
+        SetLong(Stream, L"Position", Cases[Index].Size);
+        CheckLong(Stream, L"Position", Cases[Index].Size);
+        SetLong(Stream, L"Position", 0);
+        CheckText(Stream, -1, SampleText, S_OK);
+        Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    }
+    SetCharset(Stream, L"Unicode", S_OK);
+}
+
+static void
+TestCopyToSelf(IDispatch *Stream)
+{
+    static const LONG Counts[] = {0, 1, -1};
+    static const WCHAR SampleText[] = L"A\x00e9" L"BC";
+    UINT Index;
+
+    SetLong(Stream, L"Type", 1);
+    CopyTo(Stream, Stream, 1, S_OK);
+    Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    WriteBytes(Stream, Sample, sizeof(Sample));
+    SetLong(Stream, L"Position", 1);
+    CopyTo(Stream, Stream, -2, S_OK);
+    CheckLong(Stream, L"Position", 1);
+    for (Index = 0; Index < ARRAY_SIZE(Counts); ++Index)
+    {
+        SetLong(Stream, L"Position", 1);
+        CopyTo(Stream, Stream, Counts[Index], S_OK);
+        CheckLong(Stream, L"Position", 1);
+        CheckLong(Stream, L"Size", sizeof(Sample));
+    }
+    SetLong(Stream, L"Position", 0);
+    CheckStreamBytes(Stream, Sample, sizeof(Sample));
+    Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+
+    SetLong(Stream, L"Type", 2);
+    SetCharset(Stream, L"UTF-8", S_OK);
+    Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    WriteText(Stream, SampleText, 0, S_OK);
+    for (Index = 0; Index < ARRAY_SIZE(Counts); ++Index)
+    {
+        SetLong(Stream, L"Position", 0);
+        CopyTo(Stream, Stream, Counts[Index], S_OK);
+        CheckLong(Stream, L"Position", 0);
+        CheckLong(Stream, L"Size", 8);
+    }
+    SetLong(Stream, L"Position", 0);
+    CheckText(Stream, -1, SampleText, S_OK);
+    Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    SetCharset(Stream, L"Unicode", S_OK);
 }
 
 static void
@@ -983,6 +1174,7 @@ START_TEST(Stream)
         TestType(Stream);
         TestMode(Stream);
         TestOpen(Stream);
+        TestOpenSource(Stream);
         TestBinaryAccess(Stream);
         TestLineSeparator(Stream);
         TestCharset(Stream);
@@ -991,8 +1183,11 @@ START_TEST(Stream)
         TestSkipLine(Stream);
         TestNarrowText(Stream);
         TestSaveText(Stream);
+        TestUtf8IncompleteTail(Stream);
         TestLoadText(Stream);
         TestCopyText(Stream);
+        TestLocalTextPosition(Stream);
+        TestCopyToSelf(Stream);
         IDispatch_Release(Stream);
     }
     CoUninitialize();

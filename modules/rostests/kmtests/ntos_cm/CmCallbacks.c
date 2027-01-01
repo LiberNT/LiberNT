@@ -434,6 +434,195 @@ TestPostOverride(VOID)
     DeleteKey(&OtherKeyName);
 }
 
+typedef struct _RELEASE_CONTEXT
+{
+    LARGE_INTEGER Cookie;
+    NTSTATUS Answer;
+    NTSTATUS ReturnStatus;
+    ULONG Count;
+    ULONG Failed;
+    PVOID Objects[2];
+    PVOID LastObject;
+    NTSTATUS LastStatus;
+    NTSTATUS LastReturnStatus;
+    BOOLEAN Answers;
+} RELEASE_CONTEXT, *PRELEASE_CONTEXT;
+
+static
+NTSTATUS
+NTAPI
+ReleaseCallback(
+    _In_ PVOID CallbackContext,
+    _In_opt_ PVOID Argument1,
+    _In_opt_ PVOID Argument2)
+{
+    PRELEASE_CONTEXT Ctx = CallbackContext;
+    REG_NOTIFY_CLASS NotifyClass = (REG_NOTIFY_CLASS)(ULONG_PTR)Argument1;
+    PREG_POST_OPERATION_INFORMATION PostInfo = Argument2;
+    PREG_CREATE_KEY_INFORMATION_V1 CreateInfo;
+    PREG_SET_VALUE_KEY_INFORMATION SetValueInfo;
+
+    if (NotifyClass == RegNtCallbackObjectContextCleanup || PsGetCurrentThread() != TestThread)
+        return STATUS_SUCCESS;
+
+    if (NotifyClass == RegNtPostSetValueKey)
+    {
+        SetValueInfo = PostInfo->PreInformation;
+        if (!RtlEqualUnicodeString(SetValueInfo->ValueName, &ValueName, TRUE))
+            return STATUS_SUCCESS;
+        Ctx->Count++;
+        Ctx->LastStatus = PostInfo->Status;
+        Ctx->LastReturnStatus = PostInfo->ReturnStatus;
+        if (Ctx->Answers) PostInfo->ReturnStatus = Ctx->ReturnStatus;
+        return Ctx->Answer;
+    }
+
+    if (NotifyClass != RegNtPostCreateKeyEx && NotifyClass != RegNtPostOpenKeyEx)
+        return STATUS_SUCCESS;
+
+    CreateInfo = PostInfo->PreInformation;
+    if (CreateInfo->RootObject != RootObject || !RtlEqualUnicodeString(CreateInfo->CompleteName, &KeyName, TRUE))
+        return STATUS_SUCCESS;
+
+    Ctx->Count++;
+    Ctx->LastStatus = PostInfo->Status;
+    Ctx->LastReturnStatus = PostInfo->ReturnStatus;
+    Ctx->LastObject = PostInfo->Object;
+    if (!Ctx->Answers || !NT_SUCCESS(PostInfo->Status))
+        return STATUS_SUCCESS;
+
+    ok(PostInfo->Object != NULL, "No key object\n");
+    ok_eq_pointer(*CreateInfo->ResultObject, PostInfo->Object);
+    if (PostInfo->Object == NULL || Ctx->Failed == RTL_NUMBER_OF(Ctx->Objects))
+        return STATUS_SUCCESS;
+
+    /* Two references of the test's own keep the key alive, so that the test can tell who released it */
+    ObReferenceObject(PostInfo->Object);
+    ObReferenceObject(PostInfo->Object);
+    Ctx->Objects[Ctx->Failed++] = PostInfo->Object;
+    PostInfo->ReturnStatus = Ctx->ReturnStatus;
+    return Ctx->Answer;
+}
+
+static
+VOID
+TestPostFailure(VOID)
+{
+    static const struct
+    {
+        BOOLEAN Create;
+        BOOLEAN Exists;
+        NTSTATUS Answer;
+        NTSTATUS ReturnStatus;
+        ULONG Failed;
+        LONG References;
+    } Tests[] =
+    {
+        /* A callback that turns success into a failure owns the key from then on */
+        { FALSE, TRUE,  STATUS_CALLBACK_BYPASS, STATUS_ACCESS_DENIED,         1, 2 },
+        { FALSE, TRUE,  STATUS_CALLBACK_BYPASS, STATUS_OBJECT_NAME_NOT_FOUND, 1, 2 },
+        { TRUE,  TRUE,  STATUS_CALLBACK_BYPASS, STATUS_ACCESS_DENIED,         2, 2 },
+        { TRUE,  FALSE, STATUS_CALLBACK_BYPASS, STATUS_ACCESS_DENIED,         1, 2 },
+        { FALSE, TRUE,  STATUS_SUCCESS,         STATUS_ACCESS_DENIED,         1, 2 },
+        { TRUE,  FALSE, STATUS_ACCESS_DENIED,   STATUS_SHARING_VIOLATION,     1, 2 },
+        /* The value a callback returns after the call does not decide the outcome */
+        { FALSE, TRUE,  STATUS_ACCESS_DENIED,   STATUS_SUCCESS,               1, 1 },
+        { TRUE,  FALSE, STATUS_ACCESS_DENIED,   STATUS_SUCCESS,               1, 1 },
+    };
+    static const NTSTATUS Answers[] = { STATUS_SUCCESS, STATUS_ACCESS_DENIED, STATUS_CALLBACK_BYPASS };
+    static const NTSTATUS ReturnStatuses[] = { STATUS_SUCCESS, STATUS_SHARING_VIOLATION };
+    UNICODE_STRING LowAltitude = RTL_CONSTANT_STRING(L"370020");
+    UNICODE_STRING HighAltitude = RTL_CONSTANT_STRING(L"380020");
+    RELEASE_CONTEXT Low, High;
+    LONG_PTR References;
+    NTSTATUS Status;
+    HANDLE Key;
+    ULONG Data = 1, i, j;
+
+    for (i = 0; i < RTL_NUMBER_OF(Tests); i++)
+    {
+        DeleteKey(&KeyName);
+        if (Tests[i].Exists)
+        {
+            Status = OpenRelative(RootObject, &KeyName, TRUE, &Key);
+            ok_eq_hex(Status, STATUS_SUCCESS);
+            if (NT_SUCCESS(Status)) ZwClose(Key);
+        }
+
+        RtlZeroMemory(&Low, sizeof(Low));
+        RtlZeroMemory(&High, sizeof(High));
+        Low.Answer = Tests[i].Answer;
+        Low.ReturnStatus = Tests[i].ReturnStatus;
+        Low.Answers = TRUE;
+
+        Status = CmRegisterCallbackEx(ReleaseCallback, &LowAltitude, KmtDriverObject, &Low, &Low.Cookie, NULL);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        if (!NT_SUCCESS(Status)) break;
+        Status = CmRegisterCallbackEx(ReleaseCallback, &HighAltitude, KmtDriverObject, &High, &High.Cookie, NULL);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        if (!NT_SUCCESS(Status))
+        {
+            CmUnRegisterCallback(Low.Cookie);
+            break;
+        }
+
+        Key = NULL;
+        Status = OpenRelative(RootObject, &KeyName, Tests[i].Create, &Key);
+        ok(Status == Tests[i].ReturnStatus, "%lu: Status = %lx\n", i, Status);
+        if (NT_SUCCESS(Status)) ZwClose(Key);
+
+        CmUnRegisterCallback(Low.Cookie);
+        CmUnRegisterCallback(High.Cookie);
+
+        ok(Low.Count == (Tests[i].Create ? 2UL : 1UL), "%lu: Count = %lu\n", i, Low.Count);
+        ok(Low.Failed == Tests[i].Failed, "%lu: Failed = %lu\n", i, Low.Failed);
+        ok(High.Count == Low.Count, "%lu: Count = %lu, %lu\n", i, High.Count, Low.Count);
+        ok(High.LastStatus == (Tests[i].Answer == STATUS_CALLBACK_BYPASS ? Tests[i].ReturnStatus : STATUS_SUCCESS),
+           "%lu: Status = %lx\n", i, High.LastStatus);
+        ok(High.LastReturnStatus == Tests[i].ReturnStatus, "%lu: ReturnStatus = %lx\n", i, High.LastReturnStatus);
+        ok(High.LastObject == Low.LastObject, "%lu: Object = %p, %p\n", i, High.LastObject, Low.LastObject);
+
+        for (j = 0; j < Low.Failed; j++)
+        {
+            References = ObDereferenceObject(Low.Objects[j]);
+            ok(References == Tests[i].References, "%lu: References = %ld\n", i, (LONG)References);
+            while (References > 0) References = ObDereferenceObject(Low.Objects[j]);
+        }
+    }
+
+    for (i = 0; i < RTL_NUMBER_OF(Answers) * RTL_NUMBER_OF(ReturnStatuses); i++)
+    {
+        NTSTATUS Answer = Answers[i / RTL_NUMBER_OF(ReturnStatuses)];
+        NTSTATUS ReturnStatus = ReturnStatuses[i % RTL_NUMBER_OF(ReturnStatuses)];
+
+        RtlZeroMemory(&Low, sizeof(Low));
+        RtlZeroMemory(&High, sizeof(High));
+        Low.Answer = Answer;
+        Low.ReturnStatus = ReturnStatus;
+        Low.Answers = TRUE;
+        Status = CmRegisterCallbackEx(ReleaseCallback, &LowAltitude, KmtDriverObject, &Low, &Low.Cookie, NULL);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        if (!NT_SUCCESS(Status)) break;
+        Status = CmRegisterCallbackEx(ReleaseCallback, &HighAltitude, KmtDriverObject, &High, &High.Cookie, NULL);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+
+        Status = ZwSetValueKey(RootKey, &ValueName, 0, REG_DWORD, &Data, sizeof(Data));
+        ok(Status == ReturnStatus, "%lx, %lx: Status = %lx\n", Answer, ReturnStatus, Status);
+
+        CmUnRegisterCallback(Low.Cookie);
+        if (High.Cookie.QuadPart != 0) CmUnRegisterCallback(High.Cookie);
+
+        ok_eq_ulong(Low.Count, 1UL);
+        ok_eq_ulong(High.Count, 1UL);
+        ok(High.LastStatus == (Answer == STATUS_CALLBACK_BYPASS ? ReturnStatus : STATUS_SUCCESS),
+           "%lx, %lx: Status = %lx\n", Answer, ReturnStatus, High.LastStatus);
+        ok(High.LastReturnStatus == ReturnStatus, "%lx, %lx: ReturnStatus = %lx\n", Answer, ReturnStatus, High.LastReturnStatus);
+    }
+    ZwDeleteValueKey(RootKey, &ValueName);
+
+    DeleteKey(&KeyName);
+}
+
 static
 VOID
 TestContexts(VOID)
@@ -968,6 +1157,7 @@ START_TEST(CmCallbacks)
         TestRegistration();
         TestBlockAndBypass();
         TestPostOverride();
+        TestPostFailure();
         TestContexts();
         TestAltitudes();
         TestCreateInformation();

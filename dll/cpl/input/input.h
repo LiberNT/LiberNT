@@ -93,6 +93,9 @@ VOID GetSystemLibraryPath(LPWSTR pszPath, INT cchPath, LPCWSTR pszFileName);
 #define LOTP_INPUTPROCESSOR             1
 #define LOTP_KEYBOARDLAYOUT             2
 
+#define LOT_DEFAULT                     0x00000001
+#define LOT_DISABLED                    0x00000002
+
 #define ILOT_UNINSTALL                  0x00000001
 #define ILOT_DEFPROFILE                 0x00000002
 #define ILOT_NOAPPLYTOCURRENTSESSION    0x00000020

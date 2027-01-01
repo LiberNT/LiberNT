@@ -9,7 +9,7 @@ include_directories($<TARGET_FILE_DIR:load_notifications>)
 include_directories($<TARGET_FILE_DIR:empty_dll>)
 include_directories($<TARGET_FILE_DIR:ldrfwd_a>)
 include_directories($<TARGET_FILE_DIR:ldrinit_a>)
-include_directories(${REACTOS_SOURCE_DIR}/ntos/include)
+include_directories(${LIBERNT_SOURCE_DIR}/ntos/include)
 spec2def(ntdll_apitest.exe ntdll_apitest.spec)
 
 list(APPEND SOURCE_CRT_TESTS
@@ -50,6 +50,7 @@ add_dependencies(ntdll_crt_test_lib psdk)
 set(ALPC_SOURCE
     AlpcCompletionList.c
     AlpcMessageAttribute.c
+    NtAlpcCallback.c
     NtAlpcConnectMatrix.c
     NtAlpcImpersonateConnection.c
     NtAlpcInformation.c
@@ -81,17 +82,27 @@ list(APPEND SOURCE
     DbgCommandString.c
     DpcBehaviorRegistry.c
     DebugRegisters.c
+    ImpersonationPrivilege.c
+    CreatorSacl.c
+    JobAffinity.c
+    JobLimits.c
+    TraceControl.c
+    KernelDebuggerSwitch.c
     ExFatRename.c
+    CutCachedFile.c
     ExFatOverwrite.c
     FileStatInformation.c
     arm64_chpe.c
     wow64_startup.c
     wow64_native_process.c
     KnownDlls.c
+    FilterManagerErrors.c
     LdrBaseAddressIndex.c
     LdrBoundImports.c
     LdrEnumResources.c
     LdrFindResource_U.c
+    LdrResources.c
+    LongObjectNames.c
     LdrForwarderPath.c
     LdrInitOrder.c
     LdrGetProcedureAddress.c
@@ -100,11 +111,19 @@ list(APPEND SOURCE
     LdrLoadDll.c
     LdrLoadILonlyEntryPoint.c
     LdrLoadILonlyLegacyStamp.c
+    LdrArguments.c
+    LdrLoadedModules.c
+    LdrLongNames.c
+    LdrOptionValues.c
+    LdrModuleLockFileOpen.c
     LdrQueryProcessModuleInformation.c
+    LdrTlsSlots.c
     LdrTlsVector.c
+    LoaderLockTerminatedThread.c
     ResourceFile.c
     Breakpoint.c
     BusyProcessorInterrupts.c
+    DriverLoadSignature.c
     ExceptionLoaderList.c
     ExceptionTrapFlag.c
     FastFail.c
@@ -124,6 +143,7 @@ list(APPEND SOURCE
     NtAcceptConnectPort.c
     NtAccessCheck.c
     NtAccessCheckByType.c
+    AccessCheckAuditByHandle.c
     NtAccessCheckByTypeResultList.c
     NtAdjustGroupsToken.c
     NtAdjustPrivilegesToken.c
@@ -140,6 +160,7 @@ list(APPEND SOURCE
     NtCreateKey.c
     NtCreateKeyCached.c
     NtCreateNamedPipeFile.c
+    NtCreateProcessEx.c
     NtCreateProfile.c
     NtCreateSection.c
     NtCreateSection_CachedRead.c
@@ -150,6 +171,7 @@ list(APPEND SOURCE
     NtDuplicateObject.c
     NtDuplicateToken.c
     NtFilterToken.c
+    NtFilterTokenLua.c
     NtFlushInstructionCache.c
     NtFreeVirtualMemory.c
     NtGetContextThread.c
@@ -164,7 +186,7 @@ list(APPEND SOURCE
     NtKeHandoff.c
     NtKeyedEvent.c
     ChildDeviceMap.c
-    ${REACTOS_SOURCE_DIR}/dll/win32/syssetup/childproc.c
+    ${LIBERNT_SOURCE_DIR}/dll/win32/syssetup/childproc.c
     NtProcessDeviceMap.c
     NtQueryDirectoryObject.c
     QueryDirectoryBufferProtect.c
@@ -188,6 +210,7 @@ list(APPEND SOURCE
     NtQueryDirectoryFile.c
     InformationClassWin11.c
     NtQueryInformationProcess.c
+    NtRaiseHardErrorMode.c
     NtQueryInformationThread.c
     QueryInformationBufferProtect.c
     NtQueryInformationToken.c
@@ -226,6 +249,15 @@ list(APPEND SOURCE
     NtSetInformationProcess.c
     NtSetInformationThread.c
     NtSetInformationToken.c
+    NtSetInformationTokenTcb.c
+    LinkedToken.c
+    BnoIsolation.c
+    LowBoxCapabilities.c
+    LowBoxHandles.c
+    TokenDynamicSpace.c
+    TokenLongSids.c
+    TokenPrivileges.c
+    TokenSidHash.c
     NtSetValueKey.c
     NtSetTimerEx.c
     NtSetVolumeInformationFile.c
@@ -236,6 +268,7 @@ list(APPEND SOURCE
     NtWnfState.c
     NtWriteFile.c
     NtWriteFileNonCached.c
+    NtWriteFileNonCachedLarge.c
     NtWriteVirtualMemory.c
     NtdllDefWindowProc.c
     PsAttributeProbe.c
@@ -244,9 +277,11 @@ list(APPEND SOURCE
     RtlAceHelpers.c
     RtlAllocateHeap.c
     RtlCreateTagHeap.c
+    RtlAvlTable.c
     RtlBitmap.c
     RtlBarrier.c
     RtlSList.c
+    RtlSListHeader.c
     RtlComputePrivatizedDllName_U.c
     RtlConditionVariable.c
     RtlCopyMappedMemory.c
@@ -260,6 +295,7 @@ list(APPEND SOURCE
     RtlIsDosDeviceName_U.c
     ProcessPoolQuota.c
     ProcessUserModeIopl.c
+    ProcessVirtualSize.c
     MemoryImageInformation.c
     PartialImageMap.c
     ObjectQuotaLimit.c
@@ -275,8 +311,10 @@ list(APPEND SOURCE
     RtlDoesFileExists.c
     RtlDosApplyFileIsolationRedirection_Ustr.c
     RtlDosPathNameToNtPathName_U.c
+    RtlDosPathNameToNtPathName_U_PebLock.c
     RtlDosSearchPath_U.c
     RtlDosSearchPath_Ustr.c
+    RtlExecutableHeap.c
     RtlExitUserProcess.c
     RtlFirstFreeAce.c
     RtlGenerate8dot3Name.c
@@ -295,6 +333,7 @@ list(APPEND SOURCE
     RtlHeapApis.c
     RtlGetProductInfo.c
     RtlGetThreadErrorMode.c
+    RtlSetSearchPathMode.c
     RtlPlaceholderCompatibilityMode.c
     RtlGetUnloadEventTrace.c
     RtlTryAcquirePebLock.c
@@ -303,23 +342,74 @@ list(APPEND SOURCE
     RtlHeapFreeCoalesce.c
     RtlImageDirectoryEntryToData.c
     RtlImageRvaToVa.c
+    RtlIntegerMath.c
     RtlIsNameInExpression.c
     RtlIsNameLegalDOS8Dot3.c
     RtlLocale.c
+    RtlLocaleNames.c
     RtlLocateExtendedFeature.c
     RtlMemoryStream.c
     PfxPrefixTable.c
+    RtlApplicationVerifierStop.c
+    RtlSmallHelpers.c
     RtlAddressInSectionTable.c
     RtlAddMandatoryAce.c
+    RtlAtomNames.c
     RtlCompareAltitudes.c
+    RtlCountedText.c
     RtlCopyMemoryNonTemporal.c
+    RtlMemoryOperations.c
     RtlEnumerateGenericTableLikeADirectory.c
+    RtlSplayLinks.c
+    RtlOrderedTable.c
+    RtlUtfConversion.c
+    RtlIpv6StringToAddressEx.c
+    RtlNetworkAddress.c
+    RtlRunOnce.c
+    RtlRandom.c
+    RtlResource.c
+    RtlStatusErrors.c
+    RtlChecksum.c
+    RtlCompression.c
+    RtlSecurityObjects.c
+    RtlSystemVolumeFolder.c
+    RtlRXact.c
+    RtlPathNames.c
+    RtlPrivileges.c
+    RtlSecurityDescriptor.c
+    RtlAcl.c
+    RtlSid.c
+    RtlImportTableHash.c
+    RtlFileIsolation.c
+    RtlHeapBlocks.c
+    RtlCodePageTables.c
+    RtlBootStatus.c
+    RtlFormatMessage.c
+    DebugPrintState.c
+    RtlCreateUserProcess.c
+    RtlEncodePointer.c
+    RtlProcessParameters.c
+    RtlRemoteCall.c
+    ThreadPoolExit.c
+    TpActivationContext.c
+    UserStackLayout.c
+    RtlImageHeaders.c
+    LdrVerifyImageMatchesChecksum.c
+    RtlFunctionTables.c
+    RtlRaiseException.c
+    RtlVectoredHandlers.c
+    RtlCriticalSectionState.c
+    RtlWorkItems.c
+    RtlUnloadEvents.c
+    RtlTraceDatabase.c
+    RtlRegistryKeys.c
     RtlMemIoResource.c
     RtlMultipleAllocateHeap.c
     RtlNtPathNameToDosPathName.c
     RtlPortableOperatingSystem.c
     RtlpApplyLengthFunction.c
     RtlpEnsureBufferSize.c
+    RtlEnvironmentBlock.c
     RtlQueryEnvironmentVariable.c
     RtlQueryRegistryValues.c
     RtlQueryEnvironmentVariable_U.c
@@ -344,10 +434,17 @@ list(APPEND SOURCE
     SatisfiedWait.c
     ScanfSecure.c
     SharedUserData.c
+    ThreadStackReserve.c
+    UserAddressLayout.c
     WorkingSetWatch.c
+    WorkingSetWatchRecords.c
     StackOverflow.c
+    SuspendedPageWriter.c
     StackProbe.c
+    UserStackGuard.c
     SystemInfo.c
+    SystemProcessAccess.c
+    SystemProcessCounters.c
     SystemProcessProtection.c
     SystemProcessExtension.c
     SystemProcessNames.c
@@ -362,6 +459,7 @@ list(APPEND SOURCE
 if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64")
     list(APPEND SOURCE
         NtContinue.c
+        RtlInitializeContext.c
         UserModeException.c)
 endif()
 
@@ -372,12 +470,14 @@ if(ARCH STREQUAL "i386")
         i386/NtCreateThread.S
     )
 elseif(ARCH STREQUAL "amd64")
-    list(APPEND SOURCE LdrScp.c NullGsSelector.c RtlLookupFunctionEntryIndirect.c RtlRestoreContextConsolidate.c RtlVirtualUnwindFragment.c RtlVirtualUnwindTailJump.c SyscallStub.c x87Exception.c)
+    list(APPEND SOURCE ExceptionXState.c LdrScp.c NullGsSelector.c RtlLookupFunctionEntryIndirect.c RtlRestoreContextConsolidate.c RtlVirtualUnwindEpilog.c RtlVirtualUnwindFragment.c RtlVirtualUnwindTailJump.c SyscallDirectCall.c SyscallStub.c x87Exception.c)
     add_asm_files(ntdll_apitest_asm
         ../crt/amd64/setjmp_helper.s
+        amd64/ExceptionXState.S
         amd64/LdrScp.S
         amd64/NtContinue.S
         amd64/NtCreateThread.S
+        amd64/DirectCall.S
         amd64/NullGsSelector.S
         amd64/x87Exception.S
     )
@@ -412,7 +512,7 @@ set_target_properties(ntdll_apitest
 
 target_link_libraries(ntdll_apitest ntdll_crt_test_lib rtl_test_lib wine uuid ${PSEH_LIB})
 set_module_type(ntdll_apitest win32cui)
-add_importlibs(ntdll_apitest msvcrt advapi32 kernel32 ntdll)
+add_importlibs(ntdll_apitest netapi32 msvcrt advapi32 kernel32 ntdll)
 add_pch(ntdll_apitest precomp.h "${PCH_SKIP_SOURCE}")
 add_dependencies(ntdll_apitest load_notifications empty_dll ldrfwd_a ldrfwd_b ldrfwd_c ldrinit_a ldrinit_x ldrinit_b ldrinit_c ldrinit_exe)
 

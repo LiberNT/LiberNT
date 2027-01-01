@@ -495,6 +495,12 @@ DwmFrameFillColor(const DWM_WIN *Window, COLORREF *Color)
     {
         return FALSE;
     }
+    if ((Window->ChromeFlags & DWM_CHROME_OPAQUE_PAINT) == 0)
+    {
+        *Color = (Window->LayerFlags & DWM_WINDOW_DARK) == 0 ? RGB(255, 255, 255) :
+                 (Window->LayerFlags & DWM_WINDOW_ACTIVE) != 0 ? RGB(0, 0, 0) : RGB(43, 43, 43);
+        return TRUE;
+    }
     *Color = GetSysColor((Window->LayerFlags & DWM_WINDOW_ACTIVE) != 0 ? COLOR_ACTIVECAPTION : COLOR_INACTIVECAPTION);
     return TRUE;
 }

@@ -1,0 +1,17 @@
+/*
+ * PROJECT:     LiberNT Security Shell Extension
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Ukrainian (Ukraine) strings
+ */
+
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_FULL_CONTROL "Повний доступ"
+    IDS_MODIFY "Змінення"
+    IDS_READ_EXECUTE "Читання та виконання"
+    IDS_LIST_FOLDER "Перегляд вмісту папки"
+    IDS_READ "Читання"
+    IDS_WRITE "Запис"
+END

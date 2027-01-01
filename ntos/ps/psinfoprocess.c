@@ -354,6 +354,8 @@ PspQueryImageFileName(
     Name = Process->SeAuditProcessCreationInfo.ImageFileName;
     if (Name == NULL || Name->Name.Buffer == NULL)
     {
+        if (Win32Form)
+            return STATUS_UNSUCCESSFUL;
         RtlInitEmptyUnicodeString(&Empty, NULL, 0);
         return PspReturnString(&Empty, Buffer, Length, ReturnLength);
     }
@@ -705,13 +707,14 @@ static
 BOOLEAN
 NTAPI
 PspCountHandle(
-    _In_ PHANDLE_TABLE_ENTRY HandleTableEntry,
+    _In_ PHANDLE_TABLE HandleTable,
+    _Inout_ PHANDLE_TABLE_ENTRY HandleTableEntry,
     _In_ HANDLE Handle,
-    _In_ PVOID Context)
+    _In_opt_ PVOID Context)
 {
     PPSP_HANDLE_WALK Walk = Context;
 
-    UNREFERENCED_PARAMETER(HandleTableEntry);
+    ExUnlockHandleTableEntry(HandleTable, HandleTableEntry);
 
     if (Walk->Count < Walk->Room) Walk->Handles[Walk->Count] = Handle;
 
@@ -861,7 +864,10 @@ NtQueryInformationProcess(
         ProcessInformationClass == ProcessImageFileNameWin32 ||
         ProcessInformationClass == ProcessSessionInformation ||
         ProcessInformationClass == ProcessPriorityClass ||
+        ProcessInformationClass == ProcessPriorityBoost ||
+        ProcessInformationClass == ProcessQuotaLimits ||
         ProcessInformationClass == ProcessIoCounters ||
+        ProcessInformationClass == ProcessHandleCount ||
         ProcessInformationClass == ProcessVmCounters ||
         ProcessInformationClass == ProcessAffinityUpdateMode ||
         ProcessInformationClass == ProcessDefaultCpuSetsInformation ||
@@ -992,8 +998,8 @@ NtQueryInformationProcess(
             MmUpdateProcessCounters(Process);
             RtlZeroMemory(&Counters, sizeof(Counters));
 
-            Counters.CountersEx.PeakVirtualSize = Process->PeakVirtualSize;
-            Counters.CountersEx.VirtualSize = Process->VirtualSize;
+            MmQueryProcessVirtualSize(Process, &Counters.CountersEx.VirtualSize,
+                                      &Counters.CountersEx.PeakVirtualSize);
             Counters.CountersEx.PageFaultCount =
                 Process->Vm.Instance.PageFaultCount;
             Counters.CountersEx.PeakWorkingSetSize =

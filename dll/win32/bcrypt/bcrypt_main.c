@@ -32,6 +32,10 @@
 #include "ncrypt.h"
 
 #include "symcrypt.h"
+#ifdef __LIBERNT__
+#include "rsaencrypt.h"
+#include "rsalegacy.h"
+#endif
 #include "wine/debug.h"
 #ifdef __LIBERNT__
 #include "wine/list.h"
@@ -2276,7 +2280,11 @@ static NTSTATUS decrypt_symmetric( struct key *key, const UCHAR *input, ULONG in
     return STATUS_NOT_SUPPORTED;
 }
 
+#ifdef __LIBERNT__
+const SYMCRYPT_HASH *get_hash_from_str( const WCHAR *str )
+#else
 static const SYMCRYPT_HASH *get_hash_from_str( const WCHAR *str )
+#endif
 {
     if (!str) return NULL;
     if (!wcscmp( str, BCRYPT_MD5_ALGORITHM ))    return SymCryptMd5Algorithm;
@@ -2287,6 +2295,7 @@ static const SYMCRYPT_HASH *get_hash_from_str( const WCHAR *str )
 
     FIXME( "unhandled algorithm %s\n", debugstr_w(str) );
     return NULL;
+#ifndef __LIBERNT__
 }
 
 static NTSTATUS decrypt_rsa( const struct key *key, const UCHAR *input, ULONG input_len, const void *padding,
@@ -2336,6 +2345,7 @@ static NTSTATUS decrypt_rsa( const struct key *key, const UCHAR *input, ULONG in
     }
 
     return STATUS_SUCCESS;
+#endif
 }
 
 NTSTATUS WINAPI BCryptDecrypt( BCRYPT_KEY_HANDLE handle, UCHAR *input, ULONG input_len, void *padding, UCHAR *iv,
@@ -2364,7 +2374,13 @@ NTSTATUS WINAPI BCryptDecrypt( BCRYPT_KEY_HANDLE handle, UCHAR *input, ULONG inp
         if (key->alg_id != ALG_ID_RSA) return STATUS_NOT_SUPPORTED;
         if (!(key->flags & KEY_FLAG_FINALIZED)) return STATUS_INVALID_HANDLE;
 
+#ifdef __LIBERNT__
+        const RSA_REQUEST request = { key->a.rsa.handle, len_from_bitlen( key->a.bitlen ), input, input_len, output,
+                                      output_len, padding, flags };
+        status = RsaDecryptData( &request, ret_len );
+#else
         status = decrypt_rsa( key, input, input_len, padding, output, output_len, ret_len, flags );
+#endif
     }
     return status;
 }
@@ -2458,7 +2474,8 @@ static NTSTATUS import_key( const struct algorithm *alg, const struct key *decry
         if (!decrypt_key || input_len < 8) return STATUS_INVALID_PARAMETER;
 
         len = input_len - 8;
-        if (len < BLOCK_LENGTH_AES || len & (BLOCK_LENGTH_AES - 1)) return STATUS_INVALID_PARAMETER;
+        if (len < BLOCK_LENGTH_AES || len > sizeof(output) || len & (BLOCK_LENGTH_AES - 1))
+            return STATUS_INVALID_PARAMETER;
 
         if ((status = unwrap_aes( decrypt_key->s.secret, decrypt_key->s.secret_len, input, len, output )))
             return status;
@@ -2640,6 +2657,7 @@ static NTSTATUS encrypt_symmetric( struct key *key, const UCHAR *input, ULONG in
     return STATUS_NOT_SUPPORTED;
 }
 
+#ifndef __LIBERNT__
 static NTSTATUS encrypt_rsa( const struct key *key, const UCHAR *input, ULONG input_len, const void *padding,
                              UCHAR *output, ULONG output_len, ULONG *ret_len, ULONG flags )
 {
@@ -2700,6 +2718,7 @@ static NTSTATUS encrypt_rsa( const struct key *key, const UCHAR *input, ULONG in
     return STATUS_SUCCESS;
 }
 
+#endif
 NTSTATUS WINAPI BCryptEncrypt( BCRYPT_KEY_HANDLE handle, UCHAR *input, ULONG input_len, void *padding, UCHAR *iv,
                                ULONG iv_len, UCHAR *output, ULONG output_len, ULONG *ret_len, ULONG flags )
 {
@@ -2726,7 +2745,13 @@ NTSTATUS WINAPI BCryptEncrypt( BCRYPT_KEY_HANDLE handle, UCHAR *input, ULONG inp
         if (key->alg_id != ALG_ID_RSA) return STATUS_NOT_SUPPORTED;
         if (!(key->flags & KEY_FLAG_FINALIZED)) return STATUS_INVALID_HANDLE;
 
+#ifdef __LIBERNT__
+        const RSA_REQUEST request = { key->a.rsa.handle, len_from_bitlen( key->a.bitlen ), input, input_len, output,
+                                      output_len, padding, flags };
+        status = RsaEncryptData( &request, ret_len );
+#else
         status = encrypt_rsa( key, input, input_len, padding, output, output_len, ret_len, flags );
+#endif
     }
     return status;
 }
@@ -2944,6 +2969,15 @@ static DWORD get_ecc_magic( enum alg_id alg, BOOL private )
     }
 }
 
+static SYMCRYPT_NUMBER_FORMAT get_ecc_number_format( enum ecc_curve_id curve_id )
+{
+#ifdef __LIBERNT__
+    /* Curve25519 uses little-endian numbers on Windows. */
+    if (curve_id == ECC_CURVE_25519) return SYMCRYPT_NUMBER_FORMAT_LSB_FIRST;
+#endif
+    return SYMCRYPT_NUMBER_FORMAT_MSB_FIRST;
+}
+
 static NTSTATUS export_ecc_key( const struct key *key, UCHAR *output, ULONG output_len, ULONG flags, ULONG *ret_len )
 {
     BCRYPT_ECCKEY_BLOB *blob = (BCRYPT_ECCKEY_BLOB *)output;
@@ -2972,7 +3006,8 @@ static NTSTATUS export_ecc_key( const struct key *key, UCHAR *output, ULONG outp
     blob->dwMagic = get_ecc_magic( key->alg_id, flags & KEY_EXPORT_FLAG_PRIVATE );
     blob->cbKey   = key_size;
 
-    if (SymCryptEckeyGetValue( key->a.ecc.handle, priv, priv_size, pub, pub_size, SYMCRYPT_NUMBER_FORMAT_MSB_FIRST,
+    if (SymCryptEckeyGetValue( key->a.ecc.handle, priv, priv_size, pub, pub_size,
+                               get_ecc_number_format( key->a.ecc.curve_id ),
                                SYMCRYPT_ECPOINT_FORMAT_XY, 0 )) return STATUS_INTERNAL_ERROR;
     *ret_len = size;
     return STATUS_SUCCESS;
@@ -3115,7 +3150,11 @@ static NTSTATUS export_dh_key( const struct key *key, UCHAR *output, ULONG outpu
 }
 
 static NTSTATUS export_asymmetric_key( const struct key *key, const WCHAR *type, UCHAR *output, ULONG output_len,
+#ifdef __LIBERNT__
+                                       ULONG flags, ULONG *ret_len )
+#else
                                        ULONG *ret_len )
+#endif
 {
     if (!(key->flags & KEY_FLAG_FINALIZED)) return STATUS_INVALID_HANDLE;
 
@@ -3155,6 +3194,16 @@ static NTSTATUS export_asymmetric_key( const struct key *key, const WCHAR *type,
     {
         return export_rsa_key( key, output, output_len, 0, ret_len );
     }
+#ifdef __LIBERNT__
+    else if (!wcscmp( type, LEGACY_RSAPUBLIC_BLOB ) || !wcscmp( type, LEGACY_RSAPRIVATE_BLOB ))
+    {
+        BOOL private = !wcscmp( type, LEGACY_RSAPRIVATE_BLOB );
+
+        if (!key_is_rsa( key )) return STATUS_NOT_SUPPORTED;
+        if (flags || (private && !(key->flags & KEY_FLAG_PRIVATE))) return STATUS_INVALID_PARAMETER;
+        return RsaExportLegacyKey( key->a.rsa.handle, private, output, output_len, ret_len );
+    }
+#endif
     else if (!wcscmp( type, LEGACY_DSA_V2_PRIVATE_BLOB ))
     {
         return export_legacy_dsa_key( key, output, output_len, KEY_EXPORT_FLAG_PRIVATE, ret_len );
@@ -3181,7 +3230,11 @@ NTSTATUS WINAPI BCryptExportKey( BCRYPT_KEY_HANDLE export_key_handle, BCRYPT_KEY
     if (encrypt_key_handle && !(encrypt_key = get_key_object( encrypt_key_handle ))) return STATUS_INVALID_HANDLE;
 
     if (is_symmetric_key( key )) return export_symmetric_key( key, encrypt_key, type, output, output_len, size );
+#ifdef __LIBERNT__
+    return export_asymmetric_key( key, type, output, output_len, flags, size );
+#else
     return export_asymmetric_key( key, type, output, output_len, size );
+#endif
 }
 
 static NTSTATUS alloc_rsa_key( struct key *key, ULONG bitlen )
@@ -3317,14 +3370,11 @@ static NTSTATUS import_legacy_rsa_key( enum alg_id alg, const UCHAR *input, ULON
     return STATUS_SUCCESS;
 }
 
-static enum ecc_curve_id get_ecc_blob_curve( enum alg_id alg, const BCRYPT_ECCKEY_BLOB *blob, ULONG *size,
-                                             ULONG *flags )
+static enum ecc_curve_id get_ecc_blob_curve( enum alg_id alg, const BCRYPT_ECCKEY_BLOB *blob, ULONG *flags )
 {
     enum ecc_curve_id curve_id = 0;
 
     *flags = 0;
-    *size = blob->cbKey;
-
     switch (alg)
     {
     case ALG_ID_ECDH:
@@ -3336,21 +3386,18 @@ static enum ecc_curve_id get_ecc_blob_curve( enum alg_id alg, const BCRYPT_ECCKE
         if (blob->dwMagic == BCRYPT_ECDH_PRIVATE_P256_MAGIC) *flags = KEY_FLAG_PRIVATE;
         else if (blob->dwMagic != BCRYPT_ECDH_PUBLIC_P256_MAGIC) return STATUS_INVALID_PARAMETER;
         curve_id = ECC_CURVE_P256R1;
-        *size = 32;
         break;
 
     case ALG_ID_ECDH_P384:
         if (blob->dwMagic == BCRYPT_ECDH_PRIVATE_P384_MAGIC) *flags = KEY_FLAG_PRIVATE;
         else if (blob->dwMagic != BCRYPT_ECDH_PUBLIC_P384_MAGIC) return STATUS_INVALID_PARAMETER;
         curve_id = ECC_CURVE_P384R1;
-        *size = 48;
         break;
 
     case ALG_ID_ECDH_P521:
         if (blob->dwMagic == BCRYPT_ECDH_PRIVATE_P521_MAGIC) *flags = KEY_FLAG_PRIVATE;
         else if (blob->dwMagic != BCRYPT_ECDH_PUBLIC_P521_MAGIC) return STATUS_INVALID_PARAMETER;
         curve_id = ECC_CURVE_P521R1;
-        *size = 66;
         break;
 
     case ALG_ID_ECDSA:
@@ -3362,21 +3409,18 @@ static enum ecc_curve_id get_ecc_blob_curve( enum alg_id alg, const BCRYPT_ECCKE
         if (blob->dwMagic == BCRYPT_ECDSA_PRIVATE_P256_MAGIC) *flags = KEY_FLAG_PRIVATE;
         else if (blob->dwMagic != BCRYPT_ECDSA_PUBLIC_P256_MAGIC) return STATUS_INVALID_PARAMETER;
         curve_id = ECC_CURVE_P256R1;
-        *size = 32;
         break;
 
     case ALG_ID_ECDSA_P384:
         if (blob->dwMagic == BCRYPT_ECDSA_PRIVATE_P384_MAGIC) *flags = KEY_FLAG_PRIVATE;
         else if (blob->dwMagic != BCRYPT_ECDSA_PUBLIC_P384_MAGIC) return STATUS_INVALID_PARAMETER;
         curve_id = ECC_CURVE_P384R1;
-        *size = 48;
         break;
 
     case ALG_ID_ECDSA_P521:
         if (blob->dwMagic == BCRYPT_ECDSA_PRIVATE_P521_MAGIC) *flags = KEY_FLAG_PRIVATE;
         else if (blob->dwMagic != BCRYPT_ECDSA_PUBLIC_P521_MAGIC) return STATUS_INVALID_PARAMETER;
         curve_id = ECC_CURVE_P521R1;
-        *size = 66;
         break;
 
     default:
@@ -3583,19 +3627,35 @@ static NTSTATUS alloc_ecc_key( struct key *key, enum ecc_curve_id curve_id )
     return STATUS_SUCCESS;
 }
 
+static ULONG curve_size( enum ecc_curve_id curve_id )
+{
+    switch (curve_id)
+    {
+    case ECC_CURVE_25519:           return 255;
+    case ECC_CURVE_BRAINPOOLP256R1:
+    case ECC_CURVE_P256R1:          return 256;
+    case ECC_CURVE_BRAINPOOLP384R1:
+    case ECC_CURVE_P384R1:          return 384;
+    case ECC_CURVE_P521R1:          return 521;
+    default:
+        FIXME( "unsupported curve %u\n", curve_id );
+        return 0;
+    }
+}
+
 static NTSTATUS import_ecc_key( enum alg_id alg, enum ecc_curve_id curve, const UCHAR *input, ULONG input_len,
                                 struct key **ret_key )
 {
     const BCRYPT_ECCKEY_BLOB *blob = (const BCRYPT_ECCKEY_BLOB *)input;
     UINT32 pub_size, priv_size = 0, set_flags = get_ecc_import_flags( alg );
-    ULONG size, key_size, key_flags = 0;
+    ULONG size, key_flags = 0, key_size = len_from_bitlen( curve_size(curve) );
     const UCHAR *pub = (UCHAR *)(blob + 1), *priv = NULL;
     enum ecc_curve_id blob_curve;
     NTSTATUS status;
     struct key *key = NULL;
 
     if (input_len < sizeof(*blob)) return STATUS_INVALID_PARAMETER;
-    if (!(blob_curve = get_ecc_blob_curve( alg, blob, &key_size, &key_flags ))) blob_curve = curve;
+    if (!(blob_curve = get_ecc_blob_curve( alg, blob, &key_flags ))) blob_curve = curve;
     if (blob_curve != curve) return STATUS_INVALID_PARAMETER;
 
     size = sizeof(*blob) + blob->cbKey * 2;
@@ -3615,7 +3675,8 @@ static NTSTATUS import_ecc_key( enum alg_id alg, enum ecc_curve_id curve, const 
     pub_size = SymCryptEckeySizeofPublicKey( key->a.ecc.handle, SYMCRYPT_ECPOINT_FORMAT_XY );
     if (key_flags & KEY_FLAG_PRIVATE) priv_size = SymCryptEckeySizeofPrivateKey( key->a.ecc.handle );
 
-    if (SymCryptEckeySetValue( priv, priv_size, pub, pub_size, SYMCRYPT_NUMBER_FORMAT_MSB_FIRST,
+    if (SymCryptEckeySetValue( priv, priv_size, pub, pub_size,
+                               get_ecc_number_format( curve ),
                                SYMCRYPT_ECPOINT_FORMAT_XY, set_flags, key->a.ecc.handle ))
     {
         destroy_key( key );
@@ -3913,22 +3974,6 @@ NTSTATUS WINAPI BCryptImportKeyPair( BCRYPT_ALG_HANDLE handle, BCRYPT_KEY_HANDLE
 
     TRACE( "returning handle %p\n", *ret_handle );
     return STATUS_SUCCESS;
-}
-
-static ULONG curve_size( enum ecc_curve_id curve_id )
-{
-    switch (curve_id)
-    {
-    case ECC_CURVE_25519:           return 255;
-    case ECC_CURVE_BRAINPOOLP256R1:
-    case ECC_CURVE_P256R1:          return 256;
-    case ECC_CURVE_BRAINPOOLP384R1:
-    case ECC_CURVE_P384R1:          return 384;
-    case ECC_CURVE_P521R1:          return 521;
-    default:
-        FIXME( "unsupported curve %u\n", curve_id );
-        return 0;
-    }
 }
 
 static NTSTATUS generate_key_pair( const struct algorithm *alg, ULONG bitlen, ULONG flags, struct key **ret_key )
@@ -4525,8 +4570,8 @@ NTSTATUS WINAPI BCryptSecretAgreement( BCRYPT_KEY_HANDLE privkey_handle, BCRYPT_
     case ALG_ID_ECDH_P384:
     case ALG_ID_ECDH_P521:
         if (SymCryptEcDhSecretAgreement( privkey->a.ecc.handle, pubkey->a.ecc.handle,
-                                         SYMCRYPT_NUMBER_FORMAT_MSB_FIRST, 0, secret->derived_key,
-                                         secret->derived_key_len ))
+                                         get_ecc_number_format( privkey->a.ecc.curve_id ),
+                                         0, secret->derived_key, secret->derived_key_len ))
         {
             destroy_secret( secret );
             return STATUS_INTERNAL_ERROR;

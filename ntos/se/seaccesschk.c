@@ -175,8 +175,7 @@ SepEvaluateCondition(
     PUCHAR Cursor = (PUCHAR)Sid;
     PUCHAR Nested;
     ULONG64 Values[2];
-    ULONG64 High;
-    ULONG64 Low;
+    ULONG64 Held[2];
     ULONG Length;
     ULONG Index;
     WCHAR Character;
@@ -243,13 +242,9 @@ SepEvaluateCondition(
         if (*Cursor++ != 0) return SepConditionUnknown;
     }
 
-    if (Context->Token->ProcUnique.LowPart == 0 && Context->Token->ProcUnique.HighPart == 0)
-        return SepConditionFalse;
+    if (!SepQueryProcUnique(Context->Token, Held)) return SepConditionFalse;
 
-    High = (ULONG)Context->Token->ProcUnique.HighPart;
-    Low = Context->Token->ProcUnique.LowPart;
-
-    if ((Values[0] == High && Values[1] == Low) || (Values[0] == Low && Values[1] == High))
+    if ((Values[0] == Held[0] && Values[1] == Held[1]) || (Values[0] == Held[1] && Values[1] == Held[0]))
         return SepConditionTrue;
 
     return SepConditionFalse;
@@ -478,7 +473,7 @@ SepMandatoryDeniedRights(
     if (Token == NULL) return 0;
 
     /* A package's token worn by a thread is held to the integrity of the process wearing it */
-    if (Token->TokenType == TokenImpersonation && Token->LowBoxInfo != NULL &&
+    if (Token->TokenType == TokenImpersonation && Token->Package != NULL &&
         Context->PrimaryToken != NULL)
     {
         Token = Context->PrimaryToken;
@@ -533,9 +528,18 @@ SepCheckList(
 {
     BOOLEAN Restricted = (Context->Token != NULL &&
                           Context->Token->RestrictedSidCount != 0);
-    BOOLEAN LowBox = (Context->Token != NULL && Context->Token->LowBoxInfo != NULL);
+    BOOLEAN LowBox = (Context->Token != NULL && Context->Token->Package != NULL);
     ACCESS_MASK MandatoryDenied = SepMandatoryDeniedRights(Context);
+    ACCESS_MASK RestrictedMask = MAXULONG;
     ULONG Entry;
+
+    if (Restricted && (Context->Token->TokenFlags & TOKEN_WRITE_RESTRICTED))
+    {
+        PGENERIC_MAPPING Mapping = Context->GenericMapping;
+
+        RestrictedMask = (Mapping->GenericWrite & ~(Mapping->GenericRead | Mapping->GenericExecute)) |
+                         DELETE | WRITE_DAC | WRITE_OWNER;
+    }
 
     for (Entry = 0; Entry < Entries; Entry++)
     {
@@ -555,13 +559,14 @@ SepCheckList(
         Status = SepCheckEntry(Context, Entry, Desired, AlreadyGranted & ~MandatoryDenied,
                                &Granted);
 
-        if (Restricted && NT_SUCCESS(Status))
+        if (Restricted && NT_SUCCESS(Status) && (Desired & (RestrictedMask | MAXIMUM_ALLOWED)))
         {
             ACCESS_MASK Second = 0;
             NTSTATUS Status2;
 
             Context->SidSet = SEP_SID_SET_RESTRICTED;
-            Status2 = SepCheckEntry(Context, Entry, Desired, AlreadyGranted & ~MandatoryDenied,
+            Status2 = SepCheckEntry(Context, Entry, Desired & (RestrictedMask | MAXIMUM_ALLOWED),
+                                    (AlreadyGranted & ~MandatoryDenied) | (Granted & ~RestrictedMask),
                                     &Second);
 
             if (!NT_SUCCESS(Status2)) Status = Status2;

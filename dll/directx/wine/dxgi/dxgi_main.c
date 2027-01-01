@@ -31,7 +31,7 @@ static HRESULT (WINAPI * volatile dcomp_create_device3_import)(IUnknown *, REFII
         = DCompositionCreateDevice3;
 #endif
 
-#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
 static CRITICAL_SECTION dxgi_cs;
 static CRITICAL_SECTION_DEBUG dxgi_cs_debug =
 {
@@ -114,7 +114,7 @@ HRESULT WINAPI CreateDXGIFactory(REFIID iid, void **factory)
     return dxgi_factory_create(iid, factory, FALSE, DXGI_FACTORY_LEGACY);
 }
 
-#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
 HRESULT WINAPI DXGID3D10CreateDevice(HMODULE d3d10core, IDXGIFactory *factory, IDXGIAdapter *adapter,
         unsigned int flags, const D3D_FEATURE_LEVEL *feature_levels, unsigned int level_count, void **device)
 {

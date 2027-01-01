@@ -1,0 +1,6 @@
+spec2def(kernel32_appcert.dll appcertdll.spec)
+add_library(kernel32_appcert MODULE appcertdll.c ${CMAKE_CURRENT_BINARY_DIR}/kernel32_appcert.def)
+set_module_type(kernel32_appcert win32dll ENTRYPOINT DllMain 12)
+add_importlibs(kernel32_appcert kernel32 ntdll)
+add_dependencies(kernel32_appcert psdk)
+add_rostests_file(TARGET kernel32_appcert)

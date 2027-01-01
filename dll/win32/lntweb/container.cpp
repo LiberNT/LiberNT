@@ -143,20 +143,18 @@ Container::Resolve(const std::string &Reference, const std::string &Base) const
     return ResolveUrl(Reference, Base.empty() ? m_BaseUrl : Base);
 }
 
-static std::wstring
-FileDirectory(const std::string &Url)
+static bool
+IsDriveFile(const std::string &Url)
 {
     WCHAR Path[MAX_PATH];
     DWORD Length = ARRAYSIZE(Path);
 
-    if (_strnicmp(Url.c_str(), "file:", 5) != 0 || PathCreateFromUrlW(Utf8ToWide(Url).c_str(), Path, &Length, 0) != S_OK ||
-        PathGetDriveNumberW(Path) < 0 || Path[2] != L'\\' || !PathRemoveFileSpecW(Path))
-        return {};
-    return Path;
+    return !_strnicmp(Url.c_str(), "file:", 5) && PathCreateFromUrlW(Utf8ToWide(Url).c_str(), Path, &Length, 0) == S_OK &&
+           PathGetDriveNumberW(Path) >= 0 && Path[2] == L'\\';
 }
 
 Resources::Resources(const LNTWEB_HOST &Host, const std::string &DocumentUrl)
-    : m_Host(Host), m_FileDirectory(FileDirectory(DocumentUrl))
+    : m_Host(Host), m_FromDrive(IsDriveFile(DocumentUrl))
 {
 }
 
@@ -357,8 +355,7 @@ Resources::Fetch(const std::string &Url, std::string &Data)
     if (!m_Host.Fetch || Url.find(':') == std::string::npos ||
         Url.compare(0, 6, "about:") == 0 || Url.compare(0, 5, "data:") == 0 || Url.compare(0, 11, "javascript:") == 0)
         return false;
-    if (!_strnicmp(Url.c_str(), "file:", 5) &&
-        (m_FileDirectory.empty() || CompareStringOrdinal(m_FileDirectory.c_str(), -1, FileDirectory(Url).c_str(), -1, TRUE) != CSTR_EQUAL))
+    if (!_strnicmp(Url.c_str(), "file:", 5) && (!m_FromDrive || !IsDriveFile(Url)))
         return false;
     AcquireSRWLockShared(&m_Lock);
     auto Cached = m_Data.find(Url);

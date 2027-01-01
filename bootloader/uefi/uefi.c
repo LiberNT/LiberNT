@@ -26,6 +26,8 @@ static EFI_GUID FwDevicePathGuid = EFI_DEVICE_PATH_PROTOCOL_GUID;
 static EFI_GUID FwUsbIoGuid = EFI_USB_IO_PROTOCOL_GUID;
 static EFI_GUID FwPciIoGuid = EFI_PCI_IO_PROTOCOL_GUID;
 static EFI_GUID FwVolumeLabelGuid = EFI_FILE_SYSTEM_VOLUME_LABEL_ID;
+/* Ventoy names the disk it makes of an image file with this vendor path */
+static const EFI_GUID FwVentoyDiskGuid = {0x37b87ac6, 0xc180, 0x4583, {0xa7, 0x05, 0x41, 0x4d, 0xa8, 0xf7, 0x7e, 0xd2}};
 static ULONGLONG FwUsableMemoryEnd = MAXULONGLONG;
 
 PVOID
@@ -280,6 +282,46 @@ FwFindVolumeDisk(
         }
 
         Count++;
+    }
+
+    return FALSE;
+}
+
+BOOLEAN
+FwIsVirtualDisk(
+    _In_ PVOID Firmware)
+{
+    EFI_BOOT_SERVICES* BootServices = GlobalSystemTable->BootServices;
+    EFI_DEVICE_PATH_PROTOCOL* Node;
+    EFI_BLOCK_IO_PROTOCOL* BlockIo;
+    DK_DEVICE Disk;
+    UINTN i;
+
+    ASSERT(Firmware != NULL);
+    ASSERT(!BootServicesExitedFlag);
+
+    if (!FwGetDisk(0, &Disk))
+        return FALSE;
+
+    for (i = 0; i < FwDiskHandleCount; i++)
+    {
+        if (EFI_ERROR(BootServices->HandleProtocol(FwDiskHandles[i], &FwBlockIoGuid, (VOID**)&BlockIo)) ||
+            BlockIo != Firmware ||
+            EFI_ERROR(BootServices->HandleProtocol(FwDiskHandles[i], &FwDevicePathGuid, (VOID**)&Node)))
+        {
+            continue;
+        }
+
+        for (; !IsDevicePathEnd(Node); Node = NextDevicePathNode(Node))
+        {
+            if (DevicePathType(Node) == HARDWARE_DEVICE_PATH &&
+                DevicePathSubType(Node) == HW_VENDOR_DP &&
+                DevicePathNodeLength(Node) >= sizeof(VENDOR_DEVICE_PATH) &&
+                RtlEqualMemory(&((VENDOR_DEVICE_PATH*)Node)->Guid, &FwVentoyDiskGuid, sizeof(FwVentoyDiskGuid)))
+            {
+                return TRUE;
+            }
+        }
     }
 
     return FALSE;

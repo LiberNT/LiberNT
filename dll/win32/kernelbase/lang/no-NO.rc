@@ -1,0 +1,29 @@
+/*
+ * PROJECT:     LiberNT KernelBase
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Names of language groups, no-NO
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_NORWEGIAN, SUBLANG_NORWEGIAN_BOKMAL
+
+STRINGTABLE
+BEGIN
+    1 "Vest-Europa og USA"
+    2 "Sentral-Europa"
+    3 "Baltisk"
+    4 "Gresk"
+    5 "Kyrillisk"
+    6 "Tyrkisk"
+    7 "Japansk"
+    8 "Koreansk"
+    9 "Kinesisk (tradisjonell)"
+    10 "Kinesisk (forenklet)"
+    11 "Thailandsk"
+    12 "Hebraisk"
+    13 "Arabisk"
+    14 "Vietnamesisk"
+    15 "Indisk"
+    16 "Georgisk"
+    17 "Armensk"
+END

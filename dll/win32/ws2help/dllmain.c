@@ -1,170 +1,99 @@
 /*
- * COPYRIGHT:   See COPYING in the top level directory
- * PROJECT:     ReactOS WinSock 2 DLL
- * FILE:        dll/win32/ws2help/dllmain.c
- * PURPOSE:     WinSock 2 DLL header
+ * PROJECT:     LiberNT Windows Sockets Helper
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     What the helper sets up when it is loaded and gives back when it is unloaded
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
-
-/* INCLUDES ******************************************************************/
 
 #include "precomp.h"
 
-/* DATA **********************************************************************/
+#define MOST_BUCKETS         256
+#define MOST_CLIENT_BUCKETS  32
+#define LEAST_SERVER_BUCKETS 32
+#define LEAST_CLIENT_BUCKETS 8
+#define DEFAULT_SPIN_COUNT   2000
+#define MOST_SPIN_COUNT      8000
 
 HANDLE GlobalHeap;
-BOOL Ws2helpInitialized = FALSE;
-CRITICAL_SECTION StartupSynchronization;
-HINSTANCE LibraryHdl;
+BOOL Ws2helpInitialized;
+static CRITICAL_SECTION StartupLock;
 
-/* FUNCTIONS *****************************************************************/
-
-VOID
-WINAPI
-NewCtxInit(VOID)
+static void
+ReadSetting(HKEY Key, LPCSTR Name, PDWORD Value)
 {
-    NT_PRODUCT_TYPE ProductType = NtProductWinNt;
-    SYSTEM_INFO SystemInfo;
-    DWORD NumHandleBuckets;
-    HKEY KeyHandle;
-    DWORD RegSize = sizeof(DWORD);
-    DWORD RegType;
-    DWORD Mask;
+    DWORD Setting, Size = sizeof(Setting);
 
-    /* Try to figure out if this is a workstation or server install */
-    RtlGetNtProductType(&ProductType);
+    if (RegQueryValueExA(Key, Name, NULL, NULL, (LPBYTE)&Setting, &Size) == ERROR_SUCCESS)
+        *Value = Setting;
+}
 
-    /* Get the system info */
-    GetSystemInfo(&SystemInfo);
+/* The table of handles has a power of two of buckets, the highest one that the setting contains */
+/* Each setting has a default, so this does not fail */
+static BOOL
+ReadSettings(void)
+{
+    NT_PRODUCT_TYPE Product;
+    SYSTEM_INFO System;
+    DWORD Setting, Buckets, Least, Most, SpinCount;
+    BOOL Client;
+    HKEY Key;
 
-    /* If this is an MP machine, set the default spinlock */
-    if (SystemInfo.dwNumberOfProcessors > 1) gdwSpinCount = 2000;
+    Client = !RtlGetNtProductType(&Product) || Product == NtProductWinNt;
+    Least = Client ? LEAST_CLIENT_BUCKETS : LEAST_SERVER_BUCKETS;
+    Most = Client ? MOST_CLIENT_BUCKETS : MOST_BUCKETS;
+    Setting = Least;
 
-    /* Figure how many "Handle Buckets" we'll use. Start with the default */
-    NumHandleBuckets = ProductType == NtProductWinNt ? 8 : 32;
+    GetSystemInfo(&System);
+    SpinCount = System.dwNumberOfProcessors > 1 ? DEFAULT_SPIN_COUNT : 0;
 
-    /* Open the registry settings */
-    if (RegOpenKeyEx(HKEY_LOCAL_MACHINE,
-                     "System\\CurrentControlSet\\Services\\Winsock2\\Parameters",
-                     0,
-                     KEY_QUERY_VALUE,
-                     &KeyHandle) == ERROR_SUCCESS)
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "System\\CurrentControlSet\\Services\\Winsock2\\Parameters", 0,
+                      KEY_QUERY_VALUE, &Key) == ERROR_SUCCESS)
     {
-        /* Query the key */
-        RegQueryValueEx(KeyHandle,
-                        "Ws2_32NumHandleBuckets",
-                        0,
-                        &RegType,
-                        (LPBYTE)&NumHandleBuckets,
-                        &RegSize);
+        ReadSetting(Key, "Ws2_32NumHandleBuckets", &Setting);
+        if (System.dwNumberOfProcessors > 1)
+            ReadSetting(Key, "Ws2_32SpinCount", &SpinCount);
 
-        /* Are we on MP? */
-        if (SystemInfo.dwNumberOfProcessors > 1)
-        {
-            /* Also check for a custom spinlock setting */
-            RegQueryValueEx(KeyHandle,
-                            "Ws2_32SpinCount",
-                            0,
-                            &RegType,
-                            (LPBYTE)&gdwSpinCount,
-                            &RegSize);
-        }
-
-        /* Close the key, we're done */
-        RegCloseKey(KeyHandle);
+        RegCloseKey(Key);
     }
 
-    /* Now get the bucket count and normalize it to be log2 and within 256 */
-    for (Mask = 256; !(Mask & NumHandleBuckets); Mask >>= 1);
-    NumHandleBuckets = Mask;
+    Buckets = MOST_BUCKETS;
+    while (Buckets && !(Buckets & Setting))
+        Buckets >>= 1;
 
-    /* Normalize it again, to be within OS parameters */
-    if (ProductType == NtProductWinNt)
-    {
-        /* Is it within norms for non-server editions? */
-        if (NumHandleBuckets > 32) NumHandleBuckets = 32;
-        else if (NumHandleBuckets < 8) NumHandleBuckets = 8;
-    }
-    else
-    {
-        /* Is it within norms for server editions? */
-        if (NumHandleBuckets > 256) NumHandleBuckets = 256;
-        else if (NumHandleBuckets < 32) NumHandleBuckets = 32;
-    }
-
-    /* Normalize the spincount */
-    if (gdwSpinCount > 8000) gdwSpinCount = 8000;
-
-    /* Set the final mask */
-    gHandleToIndexMask = NumHandleBuckets -1;
+    gHandleToIndexMask = min(max(Buckets, Least), Most) - 1;
+    gdwSpinCount = min(SpinCount, MOST_SPIN_COUNT);
+    return TRUE;
 }
 
 DWORD
 WINAPI
 Ws2helpInitialize(VOID)
 {
-    /* Enter the startup CS */
-    EnterCriticalSection(&StartupSynchronization);
-
-    /* Check again for init */
+    EnterCriticalSection(&StartupLock);
     if (!Ws2helpInitialized)
     {
-        /* Initialize us */
-        NewCtxInit();
-        Ws2helpInitialized = TRUE;
+        Ws2helpInitialized = ReadSettings();
     }
 
-    /* Leave the CS and return */
-    LeaveCriticalSection(&StartupSynchronization);
+    LeaveCriticalSection(&StartupLock);
     return ERROR_SUCCESS;
 }
 
+/* The entry point of ws2_32 calls this when it is loaded and unloaded, not at the end of the process */
 BOOL
 APIENTRY
-Ws2HelpDllMain(
-    HANDLE hModule,
-    DWORD  dwReason,
-    LPVOID lpReserved)
+Ws2HelpDllMain(HANDLE Module, DWORD Reason, LPVOID Reserved)
 {
-    switch (dwReason)
+    HANDLE Heap = GetProcessHeap();
+
+    if (Reason == DLL_PROCESS_ATTACH)
     {
-        case DLL_PROCESS_ATTACH:
-
-            /* Save our handle */
-            LibraryHdl = hModule;
-
-            /* Improve Performance */
-            DisableThreadLibraryCalls(hModule);
-
-            /* Initialize startup CS */
-            InitializeCriticalSection(&StartupSynchronization);
-
-            /* Get Global Heap */
-            GlobalHeap = GetProcessHeap();
-        	break;
-
-        case DLL_THREAD_ATTACH:
-	    case DLL_THREAD_DETACH:
-            break;
-
-	    case DLL_PROCESS_DETACH:
-
-            /* Make sure we loaded */
-            if (!LibraryHdl) break;
-
-            /* Check if we are cleaning up */
-            if (lpReserved)
-            {
-                /* Free the security descriptor */
-                if (pSDPipe) HeapFree(GlobalHeap, 0, pSDPipe);
-
-                /* Close the event */
-                if (ghWriterEvent) CloseHandle(ghWriterEvent);
-
-                /* Delete the startup CS */
-                DeleteCriticalSection(&StartupSynchronization);
-                Ws2helpInitialized = FALSE;
-            }
-			break;
+        InitializeCriticalSection(&StartupLock);
+        GlobalHeap = Heap;
+    }
+    else if (Reason == DLL_PROCESS_DETACH)
+    {
+        DeleteCriticalSection(&StartupLock);
     }
 
     return TRUE;

@@ -694,15 +694,14 @@ Test_SetDIBitsToDevice_Origin(void)
         FLOAT eDx;
         INT x, y;
         UINT cChanged;
-        BOOL bTodo;
     } tests[] =
     {
         { 1, 0, 1, 1, 4 },
         { 1, 0, INT_MAX, 0, 0 },
         { 1, 0, INT_MIN, 0, 0 },
         { 1, 0, INT_MAX - 1, INT_MAX - 1, 0 },
-        { 1e9f, 0, 1000, 1000, 4, TRUE },
-        { 1e9f, 0, -1000, -1000, 4, TRUE },
+        { 1e9f, 0, 1000, 1000, 4 },
+        { 1e9f, 0, -1000, -1000, 4 },
         { 1, 3e9f, 0, 0, 0 },
         { 1, -3e9f, 0, 0, 0 },
     };
@@ -751,7 +750,6 @@ Test_SetDIBitsToDevice_Origin(void)
 
         ok(ret == 2, "%u: SetDIBitsToDevice returned %d\n", i, ret);
         ok(dwError == 0xdeadc0de, "%u: last error is %lu\n", i, dwError);
-        todo_ros_if(tests[i].bTodo)
         ok(cChanged == tests[i].cChanged, "%u: %u pixels were drawn\n", i, cChanged);
     }
 

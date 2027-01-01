@@ -5,87 +5,14 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <acpi.h>
-#include <accommon.h>
+#include "drivers/bus/acpi/gpioevent.c"
+#include <hostrt.h>
 #include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include "gpio_events_aml.h"
 #include "hostosl.h"
 
-static unsigned Checks, Failures;
 static const char *Scenario;
-#define CHECK(e, ...) do { Checks++; if (!(e)) { Failures++; printf("%s:%d: [%s] check failed: %s: ", __FILE__, __LINE__, Scenario, #e); printf(__VA_ARGS__); putchar('\n'); } } while (0)
-
-#define NTAPI
-#define VOID void
-#define _In_
-#define _Inout_
-#define _Out_
-#define ANSI_NULL '\0'
-#define UNREFERENCED_PARAMETER(x) (void)(x)
-#undef ASSERT
-#define ASSERT(x) do { if (!(x)) { printf("[%s] ASSERT %s failed\n", Scenario, #x); exit(1); } } while (0)
-#define DPRINT1(...) do { } while (0)
-#define NT_SUCCESS(s) ((NTSTATUS)(s) >= 0)
-#define STATUS_SUCCESS ((NTSTATUS)0)
-#define STATUS_INSUFFICIENT_RESOURCES ((NTSTATUS)0xC000009A)
-#define PASSIVE_LEVEL 0
-#define NonPagedPool 0
-#define ANYSIZE_ARRAY 1
-#define FIELD_OFFSET(T, F) offsetof(T, F)
-#define RtlZeroMemory(P, L) memset((P), 0, (L))
-#define CONNECT_FULLY_SPECIFIED 1
-#define CM_RESOURCE_CONNECTION_CLASS_GPIO 0x01
-#define CM_RESOURCE_CONNECTION_TYPE_GPIO_IO 0x02
-#define RH_SECONDARY_INTERRUPT_CONNECTION_ID(Gsiv) (0x8000000100000000ULL | (ULONGLONG)(ULONG)(Gsiv))
-typedef int32_t NTSTATUS;
-typedef uint32_t ULONG;
-typedef uint16_t USHORT;
-typedef uint8_t UCHAR, KIRQL, *PKIRQL;
-typedef char CHAR;
-typedef BOOLEAN *PBOOLEAN;
-typedef unsigned long long ULONGLONG;
-typedef uintptr_t KAFFINITY, *PKAFFINITY;
-typedef void *PVOID;
-typedef enum { Internal } INTERFACE_TYPE;
-typedef enum { LevelSensitive, Latched } KINTERRUPT_MODE;
-typedef struct { int Unused; } DEVICE_OBJECT, *PDEVICE_OBJECT;
-typedef struct { int Vector; } KINTERRUPT, *PKINTERRUPT;
-typedef BOOLEAN (NTAPI *PKSERVICE_ROUTINE)(PKINTERRUPT, PVOID);
-typedef struct
-{
-    ULONG Version;
-    struct
-    {
-        PDEVICE_OBJECT PhysicalDeviceObject;
-        PKINTERRUPT *InterruptObject;
-        PKSERVICE_ROUTINE ServiceRoutine;
-        PVOID ServiceContext;
-        PVOID SpinLock;
-        KIRQL SynchronizeIrql;
-        BOOLEAN FloatingSave;
-        BOOLEAN ShareVector;
-        ULONG Vector;
-        KIRQL Irql;
-        KINTERRUPT_MODE InterruptMode;
-        KAFFINITY ProcessorEnableMask;
-        USHORT Group;
-    } FullySpecified;
-} IO_CONNECT_INTERRUPT_PARAMETERS, *PIO_CONNECT_INTERRUPT_PARAMETERS;
-typedef struct
-{
-    ULONG Version;
-    union { PVOID Generic; PKINTERRUPT InterruptObject; } ConnectionContext;
-} IO_DISCONNECT_INTERRUPT_PARAMETERS, *PIO_DISCONNECT_INTERRUPT_PARAMETERS;
-typedef struct { PDEVICE_OBJECT Self; } COMMON_DEVICE_DATA;
-typedef struct { COMMON_DEVICE_DATA Common; ACPI_HANDLE AcpiHandle; PVOID GpioEvents; } PDO_DEVICE_DATA, *PPDO_DEVICE_DATA;
-
-static KIRQL KeIrql;
-static int Allocations, Frees;
-static KIRQL KeGetCurrentIrql(void) { return KeIrql; }
-static PVOID ExAllocatePoolZero(int Type, size_t Size, ULONG Tag) { (void)Type; (void)Tag; Allocations++; return calloc(1, Size); }
-static void ExFreePoolWithTag(PVOID P, ULONG Tag) { (void)Tag; Frees++; free(P); }
+#define CHECK(e, Format, ...) HOST_CHECK_MSG(e, "[%s] " Format, Scenario, ##__VA_ARGS__)
 
 /* Secondary GSIVs come from the HAL; the controller's driver resolves each one through the resource hub */
 #define MAX_RECORDS 32
@@ -95,9 +22,8 @@ static struct { PPDO_DEVICE_DATA DeviceData; USHORT Pin; UINT8 Triggering, Polar
                 UCHAR Class, Type; } Registrations[MAX_RECORDS];
 static int RegistrationCount;
 
-NTSTATUS BuspAllocateSecondaryGsiv(PDEVICE_OBJECT Controller, ULONG *Gsiv)
+NTSTATUS BuspAllocateSecondaryGsiv(PDEVICE_OBJECT Controller, PULONG Gsiv)
 {
-    (void)Controller;
     *Gsiv = 0;
     if (FailGsivAllocation != 0 && ++GsivAllocations == FailGsivAllocation)
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -110,9 +36,9 @@ NTSTATUS BuspAllocateSecondaryGsiv(PDEVICE_OBJECT Controller, ULONG *Gsiv)
 NTSTATUS BuspRegisterConnectionResource(PPDO_DEVICE_DATA DeviceData, ACPI_RESOURCE *Resource, ULONGLONG ConnectionId,
                                         UCHAR ConnectionClass, UCHAR ConnectionType)
 {
-    ASSERT(RegistrationCount < MAX_RECORDS);
-    ASSERT(Resource->Type == ACPI_RESOURCE_TYPE_GPIO);
-    ASSERT(Resource->Data.Gpio.PinTableLength == 1);
+    HOST_CHECK(RegistrationCount < MAX_RECORDS);
+    HOST_CHECK(Resource->Type == ACPI_RESOURCE_TYPE_GPIO);
+    HOST_CHECK(Resource->Data.Gpio.PinTableLength == 1);
     Registrations[RegistrationCount].DeviceData = DeviceData;
     Registrations[RegistrationCount].Pin = Resource->Data.Gpio.PinTable[0];
     Registrations[RegistrationCount].Triggering = Resource->Data.Gpio.Triggering;
@@ -128,39 +54,39 @@ NTSTATUS BuspRegisterConnectionResource(PPDO_DEVICE_DATA DeviceData, ACPI_RESOUR
 #define VECTOR_OF(Gsiv) ((Gsiv) + 0x500)
 #define DIRQL 7
 #define AFFINITY 0xF
-static ULONG HalGetInterruptVector(INTERFACE_TYPE Type, ULONG Bus, ULONG Level, ULONG Vector, PKIRQL Irql, PKAFFINITY Affinity)
+ULONG NTAPI HalGetInterruptVector(INTERFACE_TYPE Type, ULONG Bus, ULONG Level, ULONG Vector, PKIRQL Irql, PKAFFINITY Affinity)
 {
-    ASSERT(Type == Internal && Bus == 0 && Level == Vector);
+    HOST_CHECK(Type == Internal && Bus == 0 && Level == Vector);
     *Irql = DIRQL;
     *Affinity = AFFINITY;
     return VECTOR_OF(Level);
 }
 
-static KINTERRUPT InterruptObjects[MAX_RECORDS];
+static UCHAR InterruptObjects[MAX_RECORDS];
 static struct { IO_CONNECT_INTERRUPT_PARAMETERS Parameters; PKINTERRUPT Interrupt; BOOLEAN Connected; } Connections[MAX_RECORDS];
 static int ConnectionCount, Disconnections, FailConnection;
 
-static NTSTATUS IoConnectInterruptEx(PIO_CONNECT_INTERRUPT_PARAMETERS Parameters)
+NTSTATUS NTAPI IoConnectInterruptEx(PIO_CONNECT_INTERRUPT_PARAMETERS Parameters)
 {
     int Index = ConnectionCount++;
 
-    ASSERT(Index < MAX_RECORDS);
-    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    HOST_CHECK(Index < MAX_RECORDS);
+    HOST_CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL);
     Connections[Index].Parameters = *Parameters;
     if (FailConnection == ConnectionCount)
         return STATUS_INSUFFICIENT_RESOURCES;
-    Connections[Index].Interrupt = &InterruptObjects[Index];
+    Connections[Index].Interrupt = (PKINTERRUPT)&InterruptObjects[Index];
     Connections[Index].Connected = TRUE;
-    *Parameters->FullySpecified.InterruptObject = &InterruptObjects[Index];
+    *Parameters->FullySpecified.InterruptObject = (PKINTERRUPT)&InterruptObjects[Index];
     return STATUS_SUCCESS;
 }
 
-static void IoDisconnectInterruptEx(PIO_DISCONNECT_INTERRUPT_PARAMETERS Parameters)
+VOID NTAPI IoDisconnectInterruptEx(PIO_DISCONNECT_INTERRUPT_PARAMETERS Parameters)
 {
     int Index;
 
-    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
-    ASSERT(Parameters->Version == CONNECT_FULLY_SPECIFIED);
+    HOST_CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    HOST_CHECK(Parameters->Version == CONNECT_FULLY_SPECIFIED);
     for (Index = 0; Index < ConnectionCount; Index++)
     {
         if (Connections[Index].Connected && Connections[Index].Interrupt == Parameters->ConnectionContext.InterruptObject)
@@ -170,10 +96,8 @@ static void IoDisconnectInterruptEx(PIO_DISCONNECT_INTERRUPT_PARAMETERS Paramete
             return;
         }
     }
-    ASSERT(!"disconnecting an interrupt that is not connected");
+    HOST_CHECK(!"disconnecting an interrupt that is not connected");
 }
-
-#include "gpio_events_code.h"
 
 /* \_SB.LID gets the notifications _E59 sends */
 static int LidNotifications;
@@ -297,7 +221,7 @@ static void CheckCounters(UINT64 E59, UINT64 L23, UINT64 E10, UINT64 Evt, UINT64
 int main(void)
 {
     static DEVICE_OBJECT GpioPdo, Gpi2Pdo, Gpi3Pdo;
-    PDO_DEVICE_DATA Gpio = { { &GpioPdo } }, Gpi2 = { { &Gpi2Pdo } }, Gpi3 = { { &Gpi3Pdo } };
+    PDO_DEVICE_DATA Gpio = { .Common.Self = &GpioPdo }, Gpi2 = { .Common.Self = &Gpi2Pdo }, Gpi3 = { .Common.Self = &Gpi3Pdo };
     ULONG FirstGsiv[0x2000] = { 0 };
     static const USHORT Pins[] = { 0x59, 0x23, 0x10, 0x77, 0x1234 };
     ACPI_HANDLE Lid;
@@ -316,8 +240,8 @@ int main(void)
     CHECK(AcpiGetHandle(NULL, "\\_SB.GPI3", &Gpi3.AcpiHandle) == AE_OK, "no \\_SB.GPI3");
     CHECK(AcpiGetHandle(NULL, "\\_SB.LID", &Lid) == AE_OK, "no \\_SB.LID");
     CHECK(AcpiInstallNotifyHandler(Lid, ACPI_DEVICE_NOTIFY, LidNotify, NULL) == AE_OK, "LID notify handler");
-    if (Failures != 0)
-        return 1;
+    if (HostCheckFailures != 0)
+        return HOST_CHECK_DONE();
 
     Scenario = "connect";
     ResetRecords();
@@ -383,7 +307,7 @@ int main(void)
     CHECK(Disconnections == 10, "%d disconnections after the restart, expected 10", Disconnections);
     AcpiGpioEventsFree(&Gpio);
     CHECK(Gpio.GpioEvents == NULL, "events not freed");
-    CHECK(Allocations == Frees, "%d allocations, %d frees", Allocations, Frees);
+    CHECK(HostPoolAllocations == HostPoolFrees, "%u allocations, %u frees", HostPoolAllocations, HostPoolFrees);
 
     Scenario = "no method";
     ResetRecords();
@@ -393,7 +317,7 @@ int main(void)
           RegistrationCount, GsivAllocations);
     AcpiGpioEventsDisconnect(&Gpi2);
     AcpiGpioEventsFree(&Gpi2);
-    CHECK(Allocations == Frees, "%d allocations, %d frees", Allocations, Frees);
+    CHECK(HostPoolAllocations == HostPoolFrees, "%u allocations, %u frees", HostPoolAllocations, HostPoolFrees);
 
     Scenario = "no _AEI";
     ResetRecords();
@@ -402,7 +326,7 @@ int main(void)
           "controller without _AEI: %d connections", ConnectionCount);
     AcpiGpioEventsDisconnect(&Gpi3);
     AcpiGpioEventsFree(&Gpi3);
-    CHECK(Allocations == Frees, "%d allocations, %d frees", Allocations, Frees);
+    CHECK(HostPoolAllocations == HostPoolFrees, "%u allocations, %u frees", HostPoolAllocations, HostPoolFrees);
 
     Scenario = "connect failure";
     ResetRecords();
@@ -429,9 +353,8 @@ int main(void)
     AcpiGpioEventsDisconnect(&Gpio);
     CHECK(Disconnections == 4, "%d disconnections", Disconnections);
     AcpiGpioEventsFree(&Gpio);
-    CHECK(Allocations == Frees, "%d allocations, %d frees", Allocations, Frees);
+    CHECK(HostPoolAllocations == HostPoolFrees, "%u allocations, %u frees", HostPoolAllocations, HostPoolFrees);
 
     CHECK(AcpiTerminate() == AE_OK, "terminate");
-    printf("%u checks, %u failures\n", Checks, Failures);
-    return Failures != 0;
+    return HOST_CHECK_DONE();
 }

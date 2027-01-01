@@ -582,6 +582,21 @@ static int GSUB_apply_feature_all_lookups(const void *header, LoadedFeature *fea
 {
     int i;
     int out_index = GSUB_E_NOGLYPH;
+#ifdef __LIBERNT__
+    int found, repeat;
+
+    TRACE("%i lookups\n", feature->lookup_count);
+    for (repeat = 0; repeat < 64; repeat++)
+    {
+        found = GSUB_E_NOGLYPH;
+        for (i = 0; i < feature->lookup_count && found == GSUB_E_NOGLYPH; i++)
+            found = OpenType_apply_GSUB_lookup(header, feature->lookups[i], glyphs, glyph_index, write_dir, glyph_count);
+        if (found == GSUB_E_NOGLYPH)
+            break;
+        out_index = found;
+    }
+    return out_index;
+#else
 
     TRACE("%i lookups\n", feature->lookup_count);
     for (i = 0; i < feature->lookup_count; i++)
@@ -600,6 +615,7 @@ static int GSUB_apply_feature_all_lookups(const void *header, LoadedFeature *fea
             out_index = out2;
     }
     return out_index;
+#endif
 }
 
 static OPENTYPE_TAG get_opentype_script(HDC hdc, const SCRIPT_ANALYSIS *psa,
@@ -751,14 +767,27 @@ int SHAPE_does_GSUB_feature_apply_to_chars(HDC hdc, SCRIPT_ANALYSIS *psa, Script
         const WCHAR *chars, int write_dir, int count, const char *feature)
 {
     WORD *glyphs;
+#ifdef __LIBERNT__
+    GLYPH_RUN run = { count, 2 * count, 0, FALSE, 2 * count };
+#else
     INT glyph_count = count;
+#endif
     INT rc;
 
     glyphs = calloc(count, 2 * sizeof(*glyphs));
+#ifdef __LIBERNT__
+    if (!glyphs) return 0;
+#endif
     NtGdiGetGlyphIndicesW(hdc, chars, count, glyphs, 0);
+#ifdef __LIBERNT__
+    rc = apply_GSUB_feature_to_glyph(hdc, psa, psc, glyphs, 0, write_dir, &run.count, feature);
+    if (rc > GSUB_E_NOGLYPH)
+        rc = count - run.count;
+#else
     rc = apply_GSUB_feature_to_glyph(hdc, psa, psc, glyphs, 0, write_dir, &glyph_count, feature);
     if (rc > GSUB_E_NOGLYPH)
         rc = count - glyph_count;
+#endif
     else
         rc = 0;
 
@@ -1214,7 +1243,11 @@ static HRESULT ContextualShape_Arabic(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS
 
         if (!shaped)
         {
+#ifdef __LIBERNT__
+            if (context_shape[char_index] == Xn && glyph_index >= 0 && glyph_index < *pcGlyphs)
+#else
             if (context_shape[char_index] == Xn)
+#endif
             {
                 WORD newGlyph = pwOutGlyphs[glyph_index];
                 if (pwcChars[char_index] >= FIRST_ARABIC_CHAR && pwcChars[char_index] <= LAST_ARABIC_CHAR)
@@ -1942,7 +1975,11 @@ static void SecondReorder_Blwf_follows_matra(const WCHAR *chars, const IndicSyll
 
         g_offset = (loc - s->blwf) - 1;
 
+#ifdef __LIBERNT__
+        if (loc != s->blwf && g->blwf + g_offset <= g->end)
+#else
         if (loc != s->blwf)
+#endif
         {
             WORD blwf = glyphs[g->blwf];
             TRACE("Doing reorder of Below-base to %i (glyph offset %i)\n",loc,g_offset);
@@ -2061,6 +2098,21 @@ static inline void shift_syllable_glyph_indices(IndicSyllable *glyph_index, INT 
     if (shift == 0)
         return;
 
+#ifdef __LIBERNT__
+    if (shift < 0)
+    {
+        INT *indices[] = { &glyph_index->start, &glyph_index->base, &glyph_index->end, &glyph_index->ralf, &glyph_index->blwf, &glyph_index->pref };
+        int i;
+
+        for (i = 0; i < _countof(indices); i++)
+        {
+            if (*indices[i] > index)
+                *indices[i] = max(*indices[i] + shift, index);
+        }
+        return;
+    }
+
+#endif
     if (glyph_index->start > index)
         glyph_index->start += shift;
     if (glyph_index->base > index)
@@ -2182,6 +2234,11 @@ static void Apply_Indic_PostBase(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa
             ralf = -1;
         }
 
+#ifdef __LIBERNT__
+        if (index + glyph_index->base + g_offset < 0 || index + glyph_index->base + g_offset + 1 >= *pcGlyphs)
+            break;
+
+#endif
         if (!modern)
         {
             WORD g = pwOutGlyphs[index+glyph_index->base+g_offset];
@@ -2283,7 +2340,11 @@ static void ShapeIndicSyllables(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa,
             Apply_Indic_BasicForm(hdc, psc, psa, pwChars, cChars, &syllables[c], pwOutGlyphs, pcGlyphs, pwLogClust, lexical, &glyph_indices, cjct);
         }
 
+#ifdef __LIBERNT__
+        if (second_reorder && glyph_indices.end < *pcGlyphs)
+#else
         if (second_reorder)
+#endif
             second_reorder(pwChars, &syllables[c], pwOutGlyphs, &glyph_indices, lexical);
 
         overall_shift += glyph_indices.end - old_end;
@@ -2391,6 +2452,13 @@ static HRESULT ContextualShape_Sinhala(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSI
 
     /* Step 1:  Decompose multi part vowels */
     DecomposeVowels(hdc, input,  &cCount, Sinhala_vowels, pwLogClust, cChars);
+#ifdef __LIBERNT__
+    if (cCount > cMaxGlyphs)
+    {
+        free(input);
+        return E_OUTOFMEMORY;
+    }
+#endif
 
     TRACE("New double vowel expanded string %s (%i)\n",debugstr_wn(input,cCount),cCount);
 
@@ -2529,6 +2597,13 @@ static HRESULT ContextualShape_Bengali(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSI
     /* Step 1: Decompose Vowels and Compose Consonants */
     DecomposeVowels(hdc, input,  &cCount, Bengali_vowels, pwLogClust, cChars);
     ComposeConsonants(hdc, input, &cCount, Bengali_consonants, pwLogClust);
+#ifdef __LIBERNT__
+    if (cCount > cMaxGlyphs)
+    {
+        free(input);
+        return E_OUTOFMEMORY;
+    }
+#endif
     TRACE("New composed string %s (%i)\n",debugstr_wn(input,cCount),cCount);
 
     /* Step 2: Reorder within Syllables */
@@ -2543,10 +2618,21 @@ static HRESULT ContextualShape_Bengali(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSI
         if (cCount == 0 || input[cCount] == 0x0020) /* space */
         {
             int index = cCount;
+#ifdef __LIBERNT__
+            GLYPH_RUN run = { 1, 1, 0, FALSE, 1 };
+#else
             int gCount = 1;
+#endif
             if (index > 0) index++;
 
+#ifdef __LIBERNT__
+            if (index < *pcGlyphs)
+                apply_GSUB_feature_to_glyph(hdc, psa, psc, &pwOutGlyphs[index], 0, 1, &run.count, "init");
+            if (run.failed)
+                CONTAINING_RECORD(pcGlyphs, GLYPH_RUN, count)->failed = TRUE;
+#else
             apply_GSUB_feature_to_glyph(hdc, psa, psc, &pwOutGlyphs[index], 0, 1, &gCount, "init");
+#endif
         }
     }
 
@@ -2709,6 +2795,13 @@ static HRESULT ContextualShape_Oriya(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS 
     /* Step 1: Decompose Vowels and Compose Consonants */
     DecomposeVowels(hdc, input,  &cCount, Oriya_vowels, pwLogClust, cChars);
     ComposeConsonants(hdc, input, &cCount, Oriya_consonants, pwLogClust);
+#ifdef __LIBERNT__
+    if (cCount > cMaxGlyphs)
+    {
+        free(input);
+        return E_OUTOFMEMORY;
+    }
+#endif
     TRACE("New composed string %s (%i)\n",debugstr_wn(input,cCount),cCount);
 
     /* Step 2: Reorder within Syllables */
@@ -2766,6 +2859,13 @@ static HRESULT ContextualShape_Tamil(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS 
     /* Step 1: Decompose Vowels and Compose Consonants */
     DecomposeVowels(hdc, input,  &cCount, Tamil_vowels, pwLogClust, cChars);
     ComposeConsonants(hdc, input, &cCount, Tamil_consonants, pwLogClust);
+#ifdef __LIBERNT__
+    if (cCount > cMaxGlyphs)
+    {
+        free(input);
+        return E_OUTOFMEMORY;
+    }
+#endif
     TRACE("New composed string %s (%i)\n",debugstr_wn(input,cCount),cCount);
 
     /* Step 2: Reorder within Syllables */
@@ -2822,6 +2922,13 @@ static HRESULT ContextualShape_Telugu(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS
 
     /* Step 1: Decompose Vowels */
     DecomposeVowels(hdc, input,  &cCount, Telugu_vowels, pwLogClust, cChars);
+#ifdef __LIBERNT__
+    if (cCount > cMaxGlyphs)
+    {
+        free(input);
+        return E_OUTOFMEMORY;
+    }
+#endif
     TRACE("New composed string %s (%i)\n",debugstr_wn(input,cCount),cCount);
 
     /* Step 2: Reorder within Syllables */
@@ -2881,6 +2988,13 @@ static HRESULT ContextualShape_Kannada(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSI
 
     /* Step 1: Decompose Vowels */
     DecomposeVowels(hdc, input,  &cCount, Kannada_vowels, pwLogClust, cChars);
+#ifdef __LIBERNT__
+    if (cCount > cMaxGlyphs)
+    {
+        free(input);
+        return E_OUTOFMEMORY;
+    }
+#endif
     TRACE("New composed string %s (%i)\n",debugstr_wn(input,cCount),cCount);
 
     /* Step 2: Reorder within Syllables */
@@ -2933,6 +3047,13 @@ static HRESULT ContextualShape_Malayalam(HDC hdc, ScriptCache *psc, SCRIPT_ANALY
 
     /* Step 1: Decompose Vowels */
     DecomposeVowels(hdc, input,  &cCount, Malayalam_vowels, pwLogClust, cChars);
+#ifdef __LIBERNT__
+    if (cCount > cMaxGlyphs)
+    {
+        free(input);
+        return E_OUTOFMEMORY;
+    }
+#endif
     TRACE("New composed string %s (%i)\n",debugstr_wn(input,cCount),cCount);
 
     /* Step 2: Reorder within Syllables */

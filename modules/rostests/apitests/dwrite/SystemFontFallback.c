@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Tests that the system font fallback maps Japanese text
+ * PURPOSE:     Tests that the system font fallback maps Japanese text and punctuation
  * COPYRIGHT:   Copyright 2026 mikuta0407 <mikuta0407@mikuta0407.net>
  */
 
@@ -167,6 +167,42 @@ static void TestMapCharacters(IDWriteFontFallback *pFallback, const WCHAR *pszTe
     }
 }
 
+static void TestPunctuation(IDWriteFontFallback *pFallback)
+{
+    static const struct
+    {
+        WCHAR First, Last;
+    } Ranges[] = { { 0x2000, 0x200A }, { 0x2010, 0x2027 }, { 0x2030, 0x205E } };
+    WCHAR szText[2] = L"";
+    UINT32 i, ch;
+
+    for (i = 0; i < _countof(Ranges); i++)
+    {
+        for (ch = Ranges[i].First; ch <= Ranges[i].Last; ch++)
+        {
+            TEXT_SOURCE source = { { &SourceVtbl }, szText, 1, L"en-US" };
+            IDWriteFont *pFont = NULL;
+            UINT32 cchMapped = 0;
+            BOOL fExists = FALSE;
+            FLOAT scale = 0.0f;
+            HRESULT hr;
+
+            szText[0] = (WCHAR)ch;
+            hr = IDWriteFontFallback_MapCharacters(pFallback, &source.IDWriteTextAnalysisSource_iface, 0, 1, NULL,
+                                                   NULL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+                                                   DWRITE_FONT_STRETCH_NORMAL, &cchMapped, &pFont, &scale);
+            ok(hr == S_OK, "U+%04X: MapCharacters returned 0x%lx\n", ch, hr);
+            ok(cchMapped == 1, "U+%04X: mapped %u characters\n", ch, cchMapped);
+            ok(pFont != NULL, "U+%04X: no font\n", ch);
+            if (!pFont)
+                continue;
+            hr = IDWriteFont_HasCharacter(pFont, ch, &fExists);
+            ok(hr == S_OK && fExists, "U+%04X: the font lacks it\n", ch);
+            IDWriteFont_Release(pFont);
+        }
+    }
+}
+
 START_TEST(SystemFontFallback)
 {
     static const WCHAR szJapanese[] = L"\x65e5\x672c\x8a9e\x306e\x30c6\x30ad\x30b9\x30c8";
@@ -185,6 +221,7 @@ START_TEST(SystemFontFallback)
     {
         TestMapCharacters(pFallback, szJapanese, L"ja-JP");
         TestMapCharacters(pFallback, szJapanese, L"en-US");
+        TestPunctuation(pFallback);
         IDWriteFontFallback_Release(pFallback);
     }
     IDWriteFactory2_Release(pFactory);

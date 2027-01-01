@@ -28,14 +28,14 @@ list(APPEND SOURCE
     reg.h
     phyreg.h)
 
-include_directories(${REACTOS_SOURCE_DIR}/sdk/lib/drivers/rsna_supplicant)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/lib/drivers/rsna_supplicant)
 
 add_library(rtw8852bs MODULE ${SOURCE} rtw8852bs.rc)
 set_module_type(rtw8852bs kernelmodedriver)
 target_link_libraries(rtw8852bs sdbuslib rsna_supplicant)
 add_importlibs(rtw8852bs ndis ntoskrnl hal)
-add_cd_file(TARGET rtw8852bs DESTINATION reactos/system32/drivers NO_CAB FOR all)
+add_cd_file(TARGET rtw8852bs DESTINATION libernt/system32/drivers NO_CAB FOR all)
 add_driver_inf(rtw8852bs netrtw8852bs.inf)
 
-add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/fw/rtw8852b_fw-2.bin DESTINATION reactos/system32/drivers/realtek NO_CAB FOR all)
-add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/fw/LICENCE.rtlwifi_firmware.txt DESTINATION reactos/3rdParty NO_CAB FOR all)
+add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/fw/rtw8852b_fw-2.bin DESTINATION libernt/system32/drivers/realtek NO_CAB FOR all)
+add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/fw/LICENCE.rtlwifi_firmware.txt DESTINATION libernt/3rdParty NO_CAB FOR all)

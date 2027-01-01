@@ -7,6 +7,8 @@
 
 #pragma once
 
+#include "native12_display.h"
+
 class Native12DescriptorHeap;
 class Native12PipelineState;
 
@@ -33,8 +35,28 @@ struct Native12CreationLayout
     const DXGI_FORMAT *castable_formats;
 };
 
+struct Native12Driver
+{
+    LUID luid = {};
+    D3DKMT_HANDLE km_adapter = 0;
+    LUID render_luid = {};
+    HMODULE umd = NULL;
+    D3D12DDI_ADAPTERFUNCS_0109 adapter_functions = {};
+    D3D12DDI_HADAPTER driver_adapter = {};
+    bool adapter_open = false;
+    D3D_FEATURE_LEVEL feature_level = D3D_FEATURE_LEVEL_11_0;
+    UINT ddi_build = NATIVE12_DDI_BUILD;
+    SIZE_T device_size = 0;
+
+    HRESULT Open(IDXGIAdapter *selected_adapter, D3D_FEATURE_LEVEL minimum_level, BOOL *driver_found);
+    void CloseAdapter();
+    void Close();
+    HRESULT QueryCaps(D3D12DDICAPS_TYPE, void *, void *, UINT);
+};
+
 class Native12Device final : public ID3D12Device14, public ID3D12DeviceRemovedExtendedData2,
-        public ID3D12DeviceConfiguration1, public ID3D12VideoDevice3, public Native12Allocation
+        public ID3D12DeviceConfiguration1, public ID3D12VideoDevice3, public Native12Allocation,
+        public Native12Driver
 {
 public:
     LONG references = 1;
@@ -49,12 +71,8 @@ public:
     DXGI_FORMAT GetDsvFormat(SIZE_T descriptor);
     class Native12CommandQueue *queues = NULL;
     IDXGIAdapter *adapter = NULL;
-    LUID luid = {};
-    D3DKMT_HANDLE km_adapter = 0;
-    LUID render_luid = {};
     D3DKMT_HANDLE km_device = 0;
     HANDLE runtime_device = NULL;
-    HMODULE umd = NULL;
     HMODULE runtime = NULL;
     HRESULT (WINAPI *destroy_callbacks)(HANDLE) = NULL;
     HRESULT (WINAPI *release_resource)(HANDLE, HANDLE) = NULL;
@@ -62,12 +80,7 @@ public:
     HRESULT (WINAPI *get_resource_handles)(HANDLE, HANDLE, D3DKMT_HANDLE *, D3DKMT_HANDLE *) = NULL;
     HRESULT (WINAPI *adopt_resource)(HANDLE, HANDLE, D3DKMT_HANDLE, D3DKMT_HANDLE, D3DKMT_HANDLE) = NULL;
     HRESULT (WINAPI *open_sync_from_nt_handle)(HANDLE, HANDLE, D3DKMT_HANDLE *, PVOID *, D3DGPU_VIRTUAL_ADDRESS *) = NULL;
-    ROS_UMD_ADAPTER_CALLBACKS adapter_callbacks = {};
-    D3D12DDI_ADAPTERFUNCS_0109 adapter_functions = {};
-    D3D12DDI_HADAPTER driver_adapter = {};
-    bool adapter_open = false;
     D3D12DDI_HDEVICE driver_device = {};
-    void *driver_device_storage = NULL;
     bool driver_created = false;
     D3DDDI_DEVICECALLBACKS kernel_callbacks = {};
     D3DDDI_DEVICECALLBACKS driver_callbacks = {};
@@ -81,8 +94,6 @@ public:
     HRESULT FillListTables(SIZE_T list_table_size);
     const NATIVE12_LIST_FUNCS *FindListTable(HANDLE table);
     D3DDDICB_CREATEPAGINGQUEUE paging_queue = {};
-    D3D_FEATURE_LEVEL feature_level = D3D_FEATURE_LEVEL_11_0;
-    UINT ddi_build = NATIVE12_DDI_BUILD;
     D3D12DDI_D3D12_OPTIONS_DATA_0089 options = {};
     UINT shader_cache_disabled_kinds = 0;
     D3D12DDI_OPTIONS_DATA_0090 relaxed_casting = {};
@@ -170,12 +181,13 @@ public:
     HRESULT DredPageFault(D3D12_DRED_PAGE_FAULT_OUTPUT2 *output);
     UINT configuration_flags = 0;
     LONG64 resource_sequence = 0;
+    NATIVE12_DISPLAY_LIST display_requests = {};
     LONG64 list_sequence = 0;
     Native12PrivateData private_data;
 
+    explicit Native12Device(const Native12Driver &opened);
     ~Native12Device();
-    HRESULT Initialize(IDXGIAdapter *, D3D_FEATURE_LEVEL, BOOL *driver_found);
-    HRESULT QueryCaps(D3D12DDICAPS_TYPE, void *, void *, UINT);
+    HRESULT Initialize(IDXGIAdapter *selected_adapter);
     HRESULT GetFormatSupport(D3D12_FEATURE_DATA_FORMAT_SUPPORT *caps, UINT video);
     void FillFormatSupport(struct d3d12_runtime_formats *formats);
     HRESULT ValidateCreationLayout(const D3D12_RESOURCE_DESC *desc, D3D12_BARRIER_LAYOUT layout, UINT32 castable_count,
@@ -380,7 +392,7 @@ public:
 };
 
 Native12Device *Native12QueueDevice(HANDLE queue);
-void Native12QueueAddContext(HANDLE queue, HANDLE context);
+void Native12QueueAddContext(HANDLE queue, HANDLE context, UINT node);
 void Native12QueueRemoveContext(HANDLE queue, HANDLE context);
 void Native12SetCommandListErrorObject(HANDLE list, HRESULT hr);
 void Native12SetCommandListTableObject(HANDLE list, HANDLE table);

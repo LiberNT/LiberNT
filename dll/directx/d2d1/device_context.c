@@ -190,6 +190,8 @@ static ULONG STDMETHODCALLTYPE d2d_device_context_inner_Release(IUnknown *iface)
         d2d_device_context_state_out(context);
         if (context->d3d_state)
             ID3DDeviceContextState_Release(context->d3d_state);
+        if (context->target.type == D2D_TARGET_COMMAND_LIST && context->target.command_list->context == context)
+            context->target.command_list->context = NULL;
         if (context->target.object)
             IUnknown_Release(context->target.object);
         ID3D11Device1_Release(context->d3d_device);
@@ -332,6 +334,10 @@ static HRESULT STDMETHODCALLTYPE d2d_device_context_CreateSharedBitmap(ID2D1Devi
         if (IsEqualIID(iid, &IID_IDXGISurface) || IsEqualIID(iid, &IID_IDXGISurface1)
                 || IsEqualIID(iid, &IID_IDXGISurface2))
             bitmap_desc.bitmapOptions = d2d_get_bitmap_options_for_surface(data);
+#ifdef __LIBERNT__
+        else if (IsEqualIID(iid, &IID_ID2D1Bitmap))
+            bitmap_desc.bitmapOptions = unsafe_impl_from_ID2D1Bitmap(data)->options;
+#endif
         else
             bitmap_desc.bitmapOptions = D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW;
         bitmap_desc.colorContext = NULL;
@@ -1020,8 +1026,13 @@ static HRESULT STDMETHODCALLTYPE d2d_device_context_EndDraw(ID2D1DeviceContext6 
     context->drawing = FALSE;
     if (context->target.type == D2D_TARGET_COMMAND_LIST)
     {
-        FIXME("Unimplemented for command list target.\n");
-        return E_NOTIMPL;
+        if (tag1)
+            *tag1 = context->error.tag1;
+        if (tag2)
+            *tag2 = context->error.tag2;
+        hr = context->error.code;
+        memset(&context->error, 0, sizeof(context->error));
+        return hr;
     }
 
     if (context->layer_stack.count)
@@ -1497,6 +1508,8 @@ static void d2d_device_context_reset_target(struct d2d_device_context *context)
 
     if (FAILED(hr = d2d_device_context_render_compositor(context)))
         d2d_device_context_set_error(context, hr);
+    if (context->target.type == D2D_TARGET_COMMAND_LIST && context->target.command_list->context == context)
+        context->target.command_list->context = NULL;
     IUnknown_Release(context->target.object);
     memset(&context->target, 0, sizeof(context->target));
 
@@ -1551,6 +1564,7 @@ static void STDMETHODCALLTYPE d2d_device_context_SetTarget(ID2D1DeviceContext6 *
         context->target.command_list = command_list_impl;
         context->target.object = target;
         context->target.type = D2D_TARGET_COMMAND_LIST;
+        command_list_impl->context = context;
         if (context->drawing)
             d2d_command_list_begin_draw(command_list_impl, context);
     }

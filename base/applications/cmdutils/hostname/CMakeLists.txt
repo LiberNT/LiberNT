@@ -6,4 +6,4 @@
 add_executable(hostname hostname.c hostname.rc)
 set_module_type(hostname win32cui UNICODE)
 add_importlibs(hostname ws2_32 msvcrt kernel32 user32)
-add_cd_file(TARGET hostname DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET hostname DESTINATION libernt/system32 FOR all)

@@ -82,7 +82,20 @@ USBSTOR_QueueAddIrp(
     }
 
     KeAcquireSpinLockAtDpcLevel(&FDODeviceExtension->IrpListLock);
-    Queued = FDODeviceExtension->IrpPendingCount != 0 ||
+    if (((PPDO_DEVICE_EXTENSION)IoStack->DeviceObject->DeviceExtension)->Removed)
+    {
+        KeReleaseSpinLockFromDpcLevel(&FDODeviceExtension->IrpListLock);
+        IoReleaseCancelSpinLock(OldLevel);
+        Request->SrbStatus = SRB_STATUS_NO_DEVICE;
+        Request->DataTransferLength = 0;
+        Irp->IoStatus.Status = STATUS_DEVICE_NOT_CONNECTED;
+        Irp->IoStatus.Information = 0;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return TRUE;
+    }
+    Queued = Request->Function != SRB_FUNCTION_EXECUTE_SCSI ||
+             FDODeviceExtension->DownIrp || FDODeviceExtension->Suspended || FDODeviceExtension->Removing ||
+             FDODeviceExtension->IrpPendingCount != 0 ||
              (FDODeviceExtension->Flags & (USBSTOR_FDO_FLAGS_IRP_LIST_FREEZE |
                                            USBSTOR_FDO_FLAGS_DEVICE_RESETTING |
                                            USBSTOR_FDO_FLAGS_RESET_REQUIRED |
@@ -162,7 +175,7 @@ USBSTOR_QueueTerminateRequest(
 
     // Set the event if nothing else is pending
     if (FDODeviceExtension->IrpPendingCount == 0 &&
-        FDODeviceExtension->ActiveSrb == NULL)
+        FDODeviceExtension->ActiveSrb == NULL && !(FDODeviceExtension->Flags & USBSTOR_FDO_FLAGS_DEVICE_RESETTING))
     {
         KeSetEvent(&FDODeviceExtension->NoPendingRequests, IO_NO_INCREMENT, FALSE);
     }
@@ -189,6 +202,8 @@ USBSTOR_QueueEndReset(
     ASSERT(FDODeviceExtension->Flags & USBSTOR_FDO_FLAGS_DEVICE_RESETTING);
     ASSERT(!(FDODeviceExtension->Flags & USBSTOR_FDO_FLAGS_DEVICE_GONE));
     FDODeviceExtension->Flags &= ~USBSTOR_FDO_FLAGS_DEVICE_RESETTING;
+    if (!FDODeviceExtension->IrpPendingCount)
+        KeSetEvent(&FDODeviceExtension->NoPendingRequests, IO_NO_INCREMENT, FALSE);
     if (NT_SUCCESS(Status))
     {
         FDODeviceExtension->Flags &= ~USBSTOR_FDO_FLAGS_RESET_REQUIRED;
@@ -235,67 +250,126 @@ USBSTOR_QueueEndReset(
 }
 
 VOID
-USBSTOR_QueueNextRequest(
+USBSTOR_SetAvailability(PFDO_DEVICE_EXTENSION Fdo, BOOLEAN Failed, BOOLEAN Removing)
+{
+    KIRQL Old;
+
+    KeAcquireSpinLock(&Fdo->IrpListLock, &Old);
+    if (Removing)
+        Fdo->Removing = TRUE;
+    Fdo->PowerFailed = Failed;
+    Fdo->Suspended = Failed;
+    KeReleaseSpinLock(&Fdo->IrpListLock, Old);
+    USBSTOR_QueueNextRequest(Fdo->FunctionalDeviceObject);
+}
+
+VOID
+USBSTOR_FailQueued(PFDO_DEVICE_EXTENSION Fdo, PPDO_DEVICE_EXTENSION Child)
+{
+    LIST_ENTRY Failed;
+    PLIST_ENTRY Link, Next;
+    KIRQL Old;
+
+    InitializeListHead(&Failed);
+    IoAcquireCancelSpinLock(&Old);
+    KeAcquireSpinLockAtDpcLevel(&Fdo->IrpListLock);
+    if (Child)
+        Child->Removed = TRUE;
+    if (Child || Fdo->Removing || Fdo->PowerFailed || (Fdo->Flags & USBSTOR_FDO_FLAGS_DEVICE_GONE))
+    {
+        for (Link = Fdo->IrpListHead.Flink; Link != &Fdo->IrpListHead; Link = Next)
+        {
+            PIRP Irp = CONTAINING_RECORD(Link, IRP, Tail.Overlay.ListEntry);
+            Next = Link->Flink;
+            if (Child && IoGetCurrentIrpStackLocation(Irp)->DeviceObject->DeviceExtension != Child)
+                continue;
+            IoSetCancelRoutine(Irp, NULL);
+            RemoveEntryList(Link);
+            InsertTailList(&Failed, Link);
+            ASSERT(Fdo->IrpPendingCount != 0);
+            Fdo->IrpPendingCount--;
+        }
+        if (!Fdo->IrpPendingCount && !(Fdo->Flags & USBSTOR_FDO_FLAGS_DEVICE_RESETTING))
+            KeSetEvent(&Fdo->NoPendingRequests, IO_NO_INCREMENT, FALSE);
+    }
+    KeReleaseSpinLockFromDpcLevel(&Fdo->IrpListLock);
+    IoReleaseCancelSpinLock(Old);
+    while (!IsListEmpty(&Failed))
+    {
+        PIRP Irp = CONTAINING_RECORD(RemoveHeadList(&Failed), IRP, Tail.Overlay.ListEntry);
+        PSCSI_REQUEST_BLOCK Srb = IoGetCurrentIrpStackLocation(Irp)->Parameters.Scsi.Srb;
+
+        Srb->SrbStatus = SRB_STATUS_NO_DEVICE;
+        Srb->InternalStatus = STATUS_DEVICE_NOT_CONNECTED;
+        Srb->DataTransferLength = 0;
+        Irp->IoStatus.Status = STATUS_DEVICE_NOT_CONNECTED;
+        Irp->IoStatus.Information = 0;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    }
+}
+
+static BOOLEAN
+USBSTOR_Bypass(PSCSI_REQUEST_BLOCK Srb)
+{
+    if (Srb->Function != SRB_FUNCTION_EXECUTE_SCSI)
+        return FALSE;
+    return (Srb->SrbFlags & (SRB_FLAGS_BYPASS_LOCKED_QUEUE | SRB_FLAGS_BYPASS_FROZEN_QUEUE)) ||
+           Srb->Cdb[0] == SCSIOP_START_STOP_UNIT || Srb->Cdb[0] == SCSIOP_SYNCHRONIZE_CACHE;
+}
+
+static PLIST_ENTRY
+USBSTOR_ReadyEntry(PFDO_DEVICE_EXTENSION Fdo)
+{
+    PLIST_ENTRY Link;
+
+    if (Fdo->Suspended || Fdo->Removing || (Fdo->Flags & USBSTOR_FDO_FLAGS_DEVICE_GONE))
+        return NULL;
+    for (Link = Fdo->IrpListHead.Flink; Link != &Fdo->IrpListHead; Link = Link->Flink)
+    {
+        PIRP Irp = CONTAINING_RECORD(Link, IRP, Tail.Overlay.ListEntry);
+
+        if ((!Fdo->DownIrp && !(Fdo->Flags & USBSTOR_FDO_FLAGS_IRP_LIST_FREEZE)) ||
+            USBSTOR_Bypass(IoGetCurrentIrpStackLocation(Irp)->Parameters.Scsi.Srb))
+            return Link;
+    }
+    return NULL;
+}
+
+static PIRP
+USBSTOR_StartNext(
     IN PDEVICE_OBJECT DeviceObject)
 {
     PFDO_DEVICE_EXTENSION FDODeviceExtension = DeviceObject->DeviceExtension;
-    LIST_ENTRY FailedIrps;
     PIRP Irp;
     PSCSI_REQUEST_BLOCK Request;
     PLIST_ENTRY Entry;
     KIRQL OldLevel;
 
     ASSERT(FDODeviceExtension->Common.IsFDO);
-    InitializeListHead(&FailedIrps);
     IoAcquireCancelSpinLock(&OldLevel);
     KeAcquireSpinLockAtDpcLevel(&FDODeviceExtension->IrpListLock);
-
-    if (FDODeviceExtension->ActiveSrb != NULL ||
-        (FDODeviceExtension->Flags & (USBSTOR_FDO_FLAGS_IRP_LIST_FREEZE |
-                                      USBSTOR_FDO_FLAGS_DEVICE_RESETTING)) != 0 ||
-        IsListEmpty(&FDODeviceExtension->IrpListHead))
+    Entry = USBSTOR_ReadyEntry(FDODeviceExtension);
+    if (FDODeviceExtension->ActiveSrb || (FDODeviceExtension->Flags & USBSTOR_FDO_FLAGS_DEVICE_RESETTING) || !Entry)
     {
+        BOOLEAN Fail = FDODeviceExtension->Removing || FDODeviceExtension->PowerFailed ||
+                       (FDODeviceExtension->Flags & USBSTOR_FDO_FLAGS_DEVICE_GONE);
+        BOOLEAN Stopped = !FDODeviceExtension->Suspended;
+
+        Irp = NULL;
+        if (!FDODeviceExtension->ActiveSrb && !(FDODeviceExtension->Flags & USBSTOR_FDO_FLAGS_DEVICE_RESETTING))
+        {
+            Irp = FDODeviceExtension->DownIrp;
+            FDODeviceExtension->DownIrp = NULL;
+            if (Irp)
+                FDODeviceExtension->Suspended = TRUE;
+        }
         KeReleaseSpinLockFromDpcLevel(&FDODeviceExtension->IrpListLock);
         IoReleaseCancelSpinLock(OldLevel);
-        return;
-    }
-
-    /*
-     * Recovery on a disconnected device only produces another request the hub
-     * answers the same way, and each round frees the queue for the next one.
-     * Fail what is waiting instead and leave the device alone until PnP
-     * reports the removal.
-     */
-    if (FDODeviceExtension->Flags & USBSTOR_FDO_FLAGS_DEVICE_GONE)
-    {
-        while (!IsListEmpty(&FDODeviceExtension->IrpListHead))
-        {
-            Entry = RemoveHeadList(&FDODeviceExtension->IrpListHead);
-            Irp = CONTAINING_RECORD(Entry, IRP, Tail.Overlay.ListEntry);
-            IoSetCancelRoutine(Irp, NULL);
-            InsertTailList(&FailedIrps, Entry);
-            ASSERT(FDODeviceExtension->IrpPendingCount != 0);
-            FDODeviceExtension->IrpPendingCount--;
-        }
-        if (FDODeviceExtension->IrpPendingCount == 0)
-            KeSetEvent(&FDODeviceExtension->NoPendingRequests, IO_NO_INCREMENT, FALSE);
-        KeReleaseSpinLockFromDpcLevel(&FDODeviceExtension->IrpListLock);
-        IoReleaseCancelSpinLock(OldLevel);
-
-        while (!IsListEmpty(&FailedIrps))
-        {
-            Entry = RemoveHeadList(&FailedIrps);
-            Irp = CONTAINING_RECORD(Entry, IRP, Tail.Overlay.ListEntry);
-            Request = IoGetCurrentIrpStackLocation(Irp)->Parameters.Scsi.Srb;
-            ASSERT(Request != NULL);
-            Request->SrbStatus = SRB_STATUS_NO_DEVICE;
-            Request->InternalStatus = STATUS_DEVICE_NOT_CONNECTED;
-            Request->DataTransferLength = 0;
-            Irp->IoStatus.Status = STATUS_DEVICE_NOT_CONNECTED;
-            Irp->IoStatus.Information = 0;
-            IoCompleteRequest(Irp, IO_NO_INCREMENT);
-        }
-        return;
+        if (Fail)
+            USBSTOR_FailQueued(FDODeviceExtension, NULL);
+        if (Irp)
+            USBSTOR_ForwardDevicePower(FDODeviceExtension, Irp, Stopped);
+        return NULL;
     }
 
     if (FDODeviceExtension->Flags & USBSTOR_FDO_FLAGS_RESET_REQUIRED)
@@ -304,19 +378,42 @@ USBSTOR_QueueNextRequest(
         KeReleaseSpinLockFromDpcLevel(&FDODeviceExtension->IrpListLock);
         IoReleaseCancelSpinLock(OldLevel);
         USBSTOR_QueueResetDevice(FDODeviceExtension);
-        return;
+        return NULL;
     }
 
-    Entry = RemoveHeadList(&FDODeviceExtension->IrpListHead);
+    RemoveEntryList(Entry);
     Irp = CONTAINING_RECORD(Entry, IRP, Tail.Overlay.ListEntry);
     Request = IoGetCurrentIrpStackLocation(Irp)->Parameters.Scsi.Srb;
     ASSERT(Request);
     IoSetCancelRoutine(Irp, NULL);
+    if (Request->Function != SRB_FUNCTION_EXECUTE_SCSI)
+    {
+        ASSERT(FDODeviceExtension->IrpPendingCount);
+        if (!--FDODeviceExtension->IrpPendingCount)
+            KeSetEvent(&FDODeviceExtension->NoPendingRequests, IO_NO_INCREMENT, FALSE);
+        KeReleaseSpinLockFromDpcLevel(&FDODeviceExtension->IrpListLock);
+        IoReleaseCancelSpinLock(OldLevel);
+        Request->SrbStatus = SRB_STATUS_SUCCESS;
+        Irp->IoStatus.Status = STATUS_SUCCESS;
+        Irp->IoStatus.Information = 0;
+        return Irp;
+    }
     FDODeviceExtension->ActiveSrb = Request;
     KeReleaseSpinLockFromDpcLevel(&FDODeviceExtension->IrpListLock);
     IoReleaseCancelSpinLock(OldLevel);
 
     IoStartPacket(DeviceObject, Irp, &Request->QueueSortKey, NULL);
+    return NULL;
+}
+
+VOID
+USBSTOR_QueueNextRequest(
+    IN PDEVICE_OBJECT DeviceObject)
+{
+    PIRP Irp;
+
+    while ((Irp = USBSTOR_StartNext(DeviceObject)) != NULL)
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
 }
 
 VOID

@@ -1,8 +1,14 @@
 
 list(APPEND SOURCE
-    debug.c
+    companion.c
+    endpoint.c
+    interrupt.c
+    miniport.c
+    power.c
+    queue.c
     roothub.c
-    usbehci.c
+    schedule.c
+    start.c
     usbehci.h)
 
 add_library(usbehci MODULE
@@ -13,4 +19,4 @@ add_library(usbehci MODULE
 set_module_type(usbehci kernelmodedriver)
 add_importlibs(usbehci usbport usbd hal ntoskrnl)
 add_pch(usbehci usbehci.h SOURCE)
-add_cd_file(TARGET usbehci DESTINATION reactos/system32/drivers NO_CAB FOR all)
+add_cd_file(TARGET usbehci DESTINATION libernt/system32/drivers NO_CAB FOR all)

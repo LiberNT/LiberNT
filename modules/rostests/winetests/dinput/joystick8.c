@@ -354,6 +354,9 @@ static void check_dinput_devices( DWORD version, DIDEVICEINSTANCEW *devinst )
 
     if (version >= 0x800)
     {
+        DIPROPGUIDANDPATH path = {{sizeof(path), sizeof(DIPROPHEADER), 0, DIPH_DEVICE}};
+        GUID guid = GUID_NULL;
+
         hr = DirectInput8Create( instance, version, &IID_IDirectInput8W, (void **)&di8, NULL );
         ok( hr == DI_OK, "DirectInput8Create returned %#lx\n", hr );
 
@@ -421,6 +424,21 @@ static void check_dinput_devices( DWORD version, DIDEVICEINSTANCEW *devinst )
         hr = IDirectInputDevice8_GetProperty( device, DIPROP_VIDPID, &prop_dword.diph );
         ok( hr == DI_OK, "GetProperty DIPROP_VIDPID returned %#lx\n", hr );
         ok( prop_dword.dwData == EXPECT_VIDPID, "got %#lx expected %#lx\n", prop_dword.dwData, EXPECT_VIDPID );
+
+        hr = IDirectInputDevice8_GetProperty( device, DIPROP_GUIDANDPATH, &path.diph );
+        ok( hr == DI_OK, "GetProperty DIPROP_GUIDANDPATH returned %#lx\n", hr );
+        CharUpperW( path.wszPath );
+        hr = IDirectInput8_FindDevice( di8, &GUID_DEVINTERFACE_HID, path.wszPath, &guid );
+        ok( hr == DIERR_DEVICENOTREG, "FindDevice by interface returned %#lx\n", hr );
+        ok( IsEqualGUID( &guid, &GUID_NULL ), "got guid %s\n", debugstr_guid( &guid ) );
+        hr = IDirectInput8_FindDevice( di8, &path.guidClass, path.wszPath, &guid );
+        ok( hr == DI_OK, "FindDevice by class returned %#lx\n", hr );
+        ok( IsEqualGUID( &guid, &devinst->guidInstance ), "got guid %s\n", debugstr_guid( &guid ) );
+        guid = devinst->guidInstance;
+        path.wszPath[0] = '?';
+        hr = IDirectInput8_FindDevice( di8, &path.guidClass, path.wszPath, &guid );
+        ok( hr == DIERR_DEVICENOTREG, "FindDevice with wrong path returned %#lx\n", hr );
+        ok( IsEqualGUID( &guid, &devinst->guidInstance ), "got guid %s\n", debugstr_guid( &guid ) );
 
         ref = IDirectInputDevice8_Release( device );
         ok( ref == 0, "Release returned %ld\n", ref );

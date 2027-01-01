@@ -34,6 +34,9 @@ static const UNKNOWN_LOCALE Locales[] =
     { L"und", L"und", L"", L"und", L"und", NULL, L"ZZZ", L"und", L"Latn;", L"0409", L"\xa4", L"XDR", 244, 1, 1252, FALSE },
     { L"i_foo", L"i-foo", L"", L"und", L"und", NULL, L"ZZZ", L"i-foo", L"Latn;", L"0409", L"\xa4", L"XDR", 244, 1, 1252, FALSE },
     { L"x_Foo", L"x-Foo", L"", L"und", L"und", NULL, L"ZZZ", L"x-Foo", L"Latn;", L"0409", L"\xa4", L"XDR", 244, 1, 1252, FALSE },
+    { L"x-non", L"x-non", L"", L"und", L"und", NULL, L"ZZZ", L"x-non", L"Latn;", L"0409", L"\xa4", L"XDR", 244, 1, 1252, FALSE },
+    { L"x-none-x", L"x-none-x", L"", L"und", L"und", NULL, L"ZZZ", L"x-none-x", L"Latn;", L"0409", L"\xa4", L"XDR", 244, 1, 1252, FALSE },
+    { L"i-none", L"i-none", L"", L"und", L"und", NULL, L"ZZZ", L"i-none", L"Latn;", L"0409", L"\xa4", L"XDR", 244, 1, 1252, FALSE },
     { L"xx-GB", L"xx-GB", L"xx", L"xx", L"xx", L"GB", L"ZZZ", L"xx", L"Latn;", L"0409", L"\xa3", L"GBP", 242, 44, 1252, FALSE },
     { L"xx-US", L"xx-US", L"xx", L"xx", L"xx", L"US", L"ZZZ", L"xx", L"Latn;", L"0409", L"$", L"USD", 244, 1, 1252, FALSE },
     { L"xx-IL", L"xx-IL", L"xx", L"xx", L"xx", L"IL", L"ZZZ", L"xx", L"Latn;", L"0409", L"\x20aa", L"ILS", 117, 972, 1252, FALSE },
@@ -183,7 +186,7 @@ static const SYSTEMTIME FormatTime = { 2026, 12, 1, 21, 13, 5, 9, 0 };
 
 static const PCWSTR Malformed[] =
 {
-    L"1-foo", L"xxxx", L"xx-yyy-YY", L"xx-YY-ABCDEFGHI", L"xx-YY-x-", L"xx-Latn-foo", L"xx-Latn-abcde", L"xx-1ab",
+    L"x-none", L"X-NONE", L"x_none", L"1-foo", L"xxxx", L"xx-yyy-YY", L"xx-YY-ABCDEFGHI", L"xx-YY-x-", L"xx-Latn-foo", L"xx-Latn-abcde", L"xx-1ab",
     L"xx-12", L"xx-12a", L"xx-1abc", L"xx-Y1", L"xx-Lat1", L"zh-min-nan", L"i-", L"i", L"i-abcdefghi", L"x-", L"xx-",
     L"xx--YY", L"-xx", L"_xx", L"xx_", L"xx_YYYY_ZZ", L"xx_qq", L"xx_QQ", L"root", L"C", L"POSIX", L"english", L"en_US.UTF-8", L"en-US@x",
     L"xx\\YY", L"xx/YY", L"xx*", L"xx-\x5d0\x5d0",

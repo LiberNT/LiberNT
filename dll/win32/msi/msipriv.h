@@ -499,6 +499,7 @@ typedef struct tagMSIPACKAGE
     unsigned char property_table_held : 1;
     unsigned char install_validated : 1;
     unsigned char short_file_names : 1;
+    unsigned char no_component_paths : 1;
 #endif
 } MSIPACKAGE;
 
@@ -614,6 +615,9 @@ typedef struct tagMSIFOLDER
     LPWSTR SourceShortPath;
     LPWSTR ResolvedTarget;
     LPWSTR ResolvedSource;
+#ifdef __LIBERNT__
+    WCHAR *InstalledTarget;
+#endif
     enum folder_state State;
     BOOL persistent;
 } MSIFOLDER;
@@ -934,6 +938,7 @@ extern UINT MSI_SetInstallLevel( MSIPACKAGE *package, int iInstallLevel );
 #define WINE_OPENPACKAGEFLAGS_RECACHE 0x80000000
 #ifdef __LIBERNT__
 #define REACTOS_OPENPACKAGEFLAGS_INSTALL 0x40000000
+#define MSI_OPENPACKAGEFLAGS_WRITABLE 0x20000000
 #endif
 extern MSIPACKAGE *MSI_CreatePackage( MSIDATABASE * );
 extern UINT MSI_OpenPackageW( LPCWSTR szPackage, DWORD dwOptions, MSIPACKAGE **pPackage );
