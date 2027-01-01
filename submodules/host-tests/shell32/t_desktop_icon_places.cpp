@@ -5,34 +5,17 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <malloc.h>
-#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
-#include <wctype.h>
 #include <vector>
-#define _tcslen wcslen
-#define realloc TestRealloc
+#ifdef __linux__
+#include <malloc.h>
+#endif
+#include <hostatl.h>
 extern "C" void *TestRealloc(void *Data, size_t Size);
-#define _memicmp(First, Second, Size) memcmp(First, Second, Size)
-#define __MINGW_ATTRIB_UNUSED __attribute__((unused))
+#define realloc TestRealloc
+#include "dll/win32/shell32/shelldesktop/CDesktopBrowser.cpp"
 #include <hostcheck.h>
-#define COBJMACROS
-#define WIN32_NO_STATUS
-#include <windef.h>
-#include <winbase.h>
-#include <winreg.h>
-#include <wingdi.h>
-#include <winuser.h>
-#include <shlwapi.h>
-#include <shlobj.h>
-#include <commctrl.h>
-#include <regstr.h>
-#include <atlbase.h>
-#include <atlcom.h>
-#include <atlsimpcoll.h>
-#undef ATLASSERT
-#define ATLASSERT(Condition) HOST_CHECK(Condition)
 
 #define VIEW ((HWND)2)
 #define LIST ((HWND)3)
@@ -74,10 +57,27 @@ extern "C" void *TestRealloc(void *Data, size_t Size)
 }
 #define realloc TestRealloc
 
-struct CView
+struct CView : IShellView
 {
-    HRESULT SaveViewState() { ViewSaves++; return S_OK; }
+    STDMETHOD(QueryInterface)(REFIID, void **) override { return E_NOINTERFACE; }
+    STDMETHOD_(ULONG, AddRef)() override { return 1; }
+    STDMETHOD_(ULONG, Release)() override { return 1; }
+    STDMETHOD(GetWindow)(HWND *) override { return E_NOTIMPL; }
+    STDMETHOD(ContextSensitiveHelp)(BOOL) override { return E_NOTIMPL; }
+    STDMETHOD(TranslateAccelerator)(MSG *) override { return E_NOTIMPL; }
+    STDMETHOD(EnableModeless)(BOOL) override { return E_NOTIMPL; }
+    STDMETHOD(UIActivate)(UINT) override { return E_NOTIMPL; }
+    STDMETHOD(Refresh)() override { return E_NOTIMPL; }
+    STDMETHOD(CreateViewWindow)(IShellView *, LPCFOLDERSETTINGS, IShellBrowser *, RECT *, HWND *) override { return E_NOTIMPL; }
+    STDMETHOD(DestroyViewWindow)() override { return S_OK; }
+    STDMETHOD(GetCurrentInfo)(LPFOLDERSETTINGS) override { return E_NOTIMPL; }
+    STDMETHOD(AddPropertySheetPages)(DWORD, LPFNSVADDPROPSHEETPAGE, LPARAM) override { return E_NOTIMPL; }
+    STDMETHOD(SaveViewState)() override { ViewSaves++; return S_OK; }
+    STDMETHOD(SelectItem)(PCUITEMID_CHILD, SVSIF) override { return E_NOTIMPL; }
+    STDMETHOD(GetItemObject)(UINT, REFIID, void **) override { return E_NOTIMPL; }
 };
+
+static CView DesktopView;
 
 static RECT Desktop(void)
 {
@@ -301,47 +301,23 @@ DWORD WINAPI SHSetValueW(HKEY Key, LPCWSTR, LPCWSTR, DWORD Type, LPCVOID Data, D
     OtherType = FALSE;
     return ERROR_SUCCESS;
 }
+WINBASEAPI LPVOID WINAPI VirtualAlloc(LPVOID, SIZE_T Size, DWORD, DWORD) { return calloc(1, Size); }
+WINBASEAPI BOOL WINAPI VirtualFree(LPVOID Data, SIZE_T, DWORD) { free(Data); return TRUE; }
+WINBASEAPI DWORD WINAPI GetLogicalDrives(void) { return 0; }
+WINUSERAPI BOOL WINAPI RedrawWindow(HWND, const RECT *, HRGN, UINT) { return TRUE; }
+WINUSERAPI BOOL WINAPI DestroyWindow(HWND) { return TRUE; }
+DWORD WINAPI SHRestricted(RESTRICTIONS) { return 0; }
 LPVOID WINAPI CoTaskMemAlloc(SIZE_T Size) { return Fails() ? NULL : malloc(Size); }
 void WINAPI CoTaskMemFree(LPVOID Data) { free(Data); }
 }
 
-#include "desktop_icon_types.h"
-
-class CDesktopBrowser
+struct CTestBrowser : CDesktopBrowser
 {
-public:
-    HWND m_hWnd = (HWND)1, m_hWndShellView = VIEW, m_hWndRaised = NULL;
-    BOOL m_bRaised = FALSE;
-    CView *m_ShellView;
-    CView m_View;
-    DESKTOP_WORK_AREAS m_WorkAreas = {};
-    CSimpleArray<DESKTOP_ICON_LAYOUT *> m_IconLayouts;
-    BOOL m_bIconLayoutsLoaded = FALSE, m_bIconLayoutsLate = FALSE;
-    DESKTOP_ICON_LAYOUT *m_pUnmoved = NULL;
-
-    CDesktopBrowser() { m_ShellView = &m_View; }
-    ~CDesktopBrowser()
-    {
-        for (INT i = 0; i < m_IconLayouts.GetSize(); i++)
-            delete m_IconLayouts[i];
-        delete m_pUnmoved;
-    }
-    BOOL RedrawWindow(LPCRECT, HRGN, UINT) { return TRUE; }
-    HRESULT _Resize();
-    DESKTOP_ICON_LAYOUT *_FindIconLayout(const DESKTOP_WORK_AREAS *pMonitors);
-    DESKTOP_ICON_LAYOUT *_NewIconLayout(HWND hwndListView);
-    void _SaveIconLayout(HWND hwndListView);
-    void _StoreIconLayouts();
-    void _LoadIconLayouts();
-    void _ForgetMovedIcons(HWND hwndListView);
-    void _NoteIconPlaces(HWND hwndListView);
-    void _MoveIcons(HWND hwndListView, const DESKTOP_WORK_AREAS *pNew, BOOL bLate);
-    LRESULT OnDisplayChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
-    LRESULT OnSaveState(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
+    CTestBrowser() { m_hWnd = (HWND)1; m_hWndShellView = VIEW; m_ShellView = &DesktopView; }
+    STDMETHOD(QueryInterface)(REFIID, void **) override { return E_NOINTERFACE; }
+    STDMETHOD_(ULONG, AddRef)() override { return 1; }
+    STDMETHOD_(ULONG, Release)() override { return 1; }
 };
-
-#define SHRestricted(Policy) 0
-#include "desktop_icon_places.h"
 
 static const MONITOR First = { L"\\\\.\\DISPLAY1", { 0, 0, 1920, 1040 } };
 static const MONITOR Second = { L"\\\\.\\DISPLAY2", { 1920, 0, 3200, 1024 } };
@@ -350,14 +326,14 @@ static const MONITOR SecondMain = { L"\\\\.\\DISPLAY2", { 0, 0, 1280, 1024 } };
 static const MONITOR FirstLeft = { L"\\\\.\\DISPLAY1", { -1920, 0, 0, 1040 } };
 static const MONITOR SecondLeft = { L"\\\\.\\DISPLAY2", { -1280, 0, 0, 1024 } };
 
-static CDesktopBrowser *Browser;
+static CTestBrowser *Browser;
 
 static void Start(void)
 {
     const RECT Whole = Desktop();
 
     View = { Whole.right - Whole.left, Whole.bottom - Whole.top };
-    Browser = new CDesktopBrowser;
+    Browser = new CTestBrowser;
     Browser->_Resize();
 }
 

@@ -100,6 +100,8 @@ typedef struct _DXGKRNL_SHARED_SURFACE_SNAPSHOT
     BOOLEAN                         ShadowFbPoolOwned;
     ULONG                           CommittedWidth;
     ULONG                           CommittedHeight;
+    ULONG                           Orientation;    /* DMDO_ value of the desktop's path */
+    SIZEL                           DesktopSize;    /* the committed size as GDI sees it */
     PVOID                           PostDisplayVirtualAddress;
     SIZE_T                          PostDisplayMappingSize;
     ULONG                           PostDisplayPitch;

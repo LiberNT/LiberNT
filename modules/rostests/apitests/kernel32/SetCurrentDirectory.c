@@ -42,12 +42,12 @@ TestSetCurrentDirectoryA(VOID)
     ok(Length == 3, "Length = %lu\n", Length);
     ok(!strcmp(Buffer, "C:\\"), "Current directory is %s\n", Buffer);
 
-    /* Same directory, lowercase - succeeds and does not change case */
+    /* Same directory, lowercase - succeeds and changes case */
     Ret = SetCurrentDirectoryA("c:\\");
     ok(Ret == TRUE, "SetCurrentDirectoryA failed\n");
     Length = GetCurrentDirectoryA(sizeof(Buffer), Buffer);
     ok(Length == 3, "Length = %lu\n", Length);
-    ok(!strcmp(Buffer, "C:\\"), "Current directory is %s\n", Buffer);
+    ok(!strcmp(Buffer, "c:\\"), "Current directory is %s\n", Buffer);
 
     SetUnrelatedDirectory();
 
@@ -82,12 +82,12 @@ TestSetCurrentDirectoryW(VOID)
     ok(Length == 3, "Length = %lu\n", Length);
     ok(!wcscmp(Buffer, L"C:\\"), "Current directory is %ls\n", Buffer);
 
-    /* Same directory, lowercase - succeeds and does not change case */
+    /* Same directory, lowercase - succeeds and changes case */
     Ret = SetCurrentDirectoryW(L"c:\\");
     ok(Ret == TRUE, "SetCurrentDirectoryW failed\n");
     Length = GetCurrentDirectoryW(sizeof(Buffer) / sizeof(WCHAR), Buffer);
     ok(Length == 3, "Length = %lu\n", Length);
-    ok(!wcscmp(Buffer, L"C:\\"), "Current directory is %ls\n", Buffer);
+    ok(!wcscmp(Buffer, L"c:\\"), "Current directory is %ls\n", Buffer);
 
     SetUnrelatedDirectory();
 

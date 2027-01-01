@@ -116,6 +116,7 @@ option(HOST_TEST_DXGKRNL "Build native DirectX graphics kernel tests" ON)
 option(HOST_TEST_BOOTLOADER "Build native boot loader tests" ON)
 option(HOST_TEST_APPLEAGX "Build native Apple graphics firmware data tests" ON)
 option(HOST_TEST_RPCRT4 "Build native RPC runtime tests" ON)
+option(HOST_TEST_COMBASE "Build native COM activation tests" ON)
 option(HOST_TEST_SETUP "Build native setup tests" ON)
 option(HOST_TEST_COMCTL32 "Build native common controls tests" ON)
 option(HOST_TEST_SYSTEMSETTINGS_CONTRAST "Build native Settings contrast theme tests" ON)
@@ -328,6 +329,10 @@ if(BUILD_TESTING AND HOST_TEST_RPCRT4)
     add_subdirectory(rpcrt4)
 endif()
 
+if(BUILD_TESTING AND HOST_TEST_COMBASE)
+    add_subdirectory(combase)
+endif()
+
 if(BUILD_TESTING AND HOST_TEST_SETUP)
     add_subdirectory(setup)
 endif()
@@ -514,16 +519,12 @@ if(BUILD_TESTING AND HOST_TEST_BTRFS)
     add_subdirectory(btrfs)
 endif()
 
-if(BUILD_TESTING AND CMAKE_HOST_WIN32)
-    add_subdirectory(oleaut32/icon-rows)
-endif()
-
 if(BUILD_TESTING AND HOST_TEST_RDBSS)
     add_subdirectory(rdbss)
 endif()
 
-if(BUILD_TESTING AND CMAKE_HOST_WIN32)
-    add_subdirectory(oleaut32/icon-cache)
+if(BUILD_TESTING)
+    add_subdirectory(oleaut32)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_MSADO15)
@@ -547,7 +548,6 @@ if(BUILD_TESTING AND HOST_TEST_SYSTEMSETTINGS)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_TASKMGR_USERS)
-    add_subdirectory(taskmgr/session)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_MSGINA)
@@ -648,6 +648,7 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_POWERSHELL)
     add_subdirectory(powershell)
+    add_subdirectory(qmgr)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_WSHTCPIP)

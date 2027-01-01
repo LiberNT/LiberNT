@@ -5,17 +5,22 @@
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
-#include <kmt_test.h>
+#include "ntos/fsrtl/unicodename.c"
+#include "ntos/fsrtl/ansiname.c"
+#include <hostrt.h>
 
-unsigned HostTestsRun;
-unsigned HostTestsFailed;
-BOOLEAN KmtIsCheckedBuild = FALSE;
+/* What kmt_test.h gives to a test */
+#define _KMTEST_TEST_H_
+#define START_TEST(Name) VOID Test_##Name(VOID)
+#define ok(e, ...) HOST_CHECK_MSG(e, __VA_ARGS__)
+#define skip(e, ...) (!(e))
+#define GetNTVersion() _WIN32_WINNT_WIN10
+static BOOLEAN KmtIsCheckedBuild = FALSE;
 
-#include "FsRtlExpression.c"
+#include "modules/rostests/kmtests/ntos_fsrtl/FsRtlExpression.c"
 
 int main(void)
 {
     Test_FsRtlExpression();
-    printf("FsRtlExpression: %u tests executed, %u failures\n", HostTestsRun, HostTestsFailed);
-    return HostTestsFailed != 0;
+    return HOST_CHECK_DONE();
 }

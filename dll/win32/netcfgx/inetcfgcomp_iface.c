@@ -80,7 +80,7 @@ INetCfgComponentBindings_fnSupportsBindingInterface(
     LPCWSTR pszwInterfaceName)
 {
     INetCfgComponentImpl *pComponent;
-    PWSTR pszRange, pszStart, pszEnd;
+    PWSTR pszRange;
 
     pComponent = impl_from_INetCfgComponentBindings(iface);
 
@@ -93,28 +93,7 @@ INetCfgComponentBindings_fnSupportsBindingInterface(
     pszRange = (dwFlags & NCF_UPPER) ? pComponent->pItem->pszUpperRange : pComponent->pItem->pszLowerRange;
     TRACE("Range: %S\n", pszRange);
 
-    pszStart = pszRange;
-    for (;;)
-    {
-        pszEnd = wcschr(pszStart, L',');
-        if (pszEnd == NULL)
-        {
-            TRACE("%S -- %S\n", pszStart, pszwInterfaceName);
-            return (_wcsicmp(pszStart, pszwInterfaceName)) ? S_FALSE : S_OK;
-        }
-        else
-        {
-            *pszEnd = UNICODE_NULL;
-            TRACE("%S -- %S\n", pszStart, pszwInterfaceName);
-            if (_wcsicmp(pszStart, pszwInterfaceName) == 0)
-                return S_OK;
-
-            *pszEnd = L',';
-            pszStart = pszEnd + 1;
-        }
-    }
-
-    return S_FALSE;
+    return IsInterfaceInRange(pszRange, pszwInterfaceName) ? S_OK : S_FALSE;
 }
 
 HRESULT
@@ -170,7 +149,9 @@ INetCfgComponentBindings_fnEnumBindingPaths(
     DWORD dwFlags,
     IEnumNetCfgBindingPath **ppIEnum)
 {
-    return IEnumNetCfgBindingPath_Constructor(NULL, &IID_IEnumNetCfgBindingPath, (LPVOID *)ppIEnum, dwFlags);
+    INetCfgComponentImpl *This = impl_from_INetCfgComponentBindings(iface);
+
+    return IEnumNetCfgBindingPath_Constructor(NULL, &IID_IEnumNetCfgBindingPath, (LPVOID *)ppIEnum, dwFlags, This->pItem, This->pNCfg);
 }
 
 HRESULT

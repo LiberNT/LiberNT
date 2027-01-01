@@ -692,6 +692,166 @@ static HRESULT create_surrogate_server(REFCLSID rclsid, HANDLE *process)
     return S_OK;
 }
 
+#ifdef __LIBERNT__
+/* A client that waits for the class of a starting server can take the only registration of a single-use one.
+ * It sets the event then, and the client that started the server starts another one. */
+struct server_launch
+{
+    HANDLE mutex;
+    HANDLE taken;
+    BOOL launcher;
+    CLSID clsid;
+    struct tlsdata *tlsdata;
+    struct server_launch *outer;
+};
+
+static HRESULT open_server_launch(REFCLSID rclsid, struct server_launch *launch)
+{
+    WCHAR name[ARRAY_SIZE(L"Local\\ComServerLaunch") + CHARS_IN_GUID];
+    HRESULT hr;
+
+    if (FAILED(hr = com_get_tlsdata(&launch->tlsdata)))
+        return hr;
+    launch->launcher = FALSE;
+    launch->clsid = *rclsid;
+    launch->outer = NULL;
+    /* Another user context may have created them, so ask for no more rights than needed */
+    wcscpy(name, L"Local\\ComServerLaunch");
+    StringFromGUID2(rclsid, name + wcslen(name), CHARS_IN_GUID);
+    if (!(launch->mutex = CreateMutexExW(NULL, name, 0, SYNCHRONIZE | MUTEX_MODIFY_STATE)))
+        WARN("No launch mutex for %s, error %lu\n", debugstr_guid(rclsid), GetLastError());
+    wcscpy(name, L"Local\\ComServerTaken");
+    StringFromGUID2(rclsid, name + wcslen(name), CHARS_IN_GUID);
+    if (!(launch->taken = CreateEventExW(NULL, name, 0, SYNCHRONIZE | EVENT_MODIFY_STATE)))
+        WARN("No event for %s, error %lu\n", debugstr_guid(rclsid), GetLastError());
+    return S_OK;
+}
+
+static void close_server_launch(struct server_launch *launch)
+{
+    if (launch->launcher)
+    {
+        assert(launch->tlsdata->launches == launch);
+        launch->tlsdata->launches = launch->outer;
+    }
+    if (launch->launcher && launch->mutex) ReleaseMutex(launch->mutex);
+    if (launch->mutex) CloseHandle(launch->mutex);
+    if (launch->taken) CloseHandle(launch->taken);
+}
+
+static BOOL server_was_taken(const struct server_launch *launch)
+{
+    assert(launch->launcher);
+    return launch->taken && WaitForSingleObject(launch->taken, 0) == WAIT_OBJECT_0;
+}
+
+static BOOL become_launcher(struct server_launch *launch)
+{
+    const struct server_launch *cur;
+    DWORD ret;
+
+    assert(!launch->launcher);
+    /* The wait of a launch runs window procedures, and the mutex does not stop its own thread */
+    for (cur = launch->tlsdata->launches; cur; cur = cur->outer)
+    {
+        assert(cur->launcher);
+        if (IsEqualCLSID(&cur->clsid, &launch->clsid)) return FALSE;
+    }
+    if (launch->mutex)
+    {
+        ret = WaitForSingleObject(launch->mutex, 0);
+        if (ret != WAIT_OBJECT_0 && ret != WAIT_ABANDONED) return FALSE;
+    }
+    launch->outer = launch->tlsdata->launches;
+    launch->tlsdata->launches = launch;
+    launch->launcher = TRUE;
+    return TRUE;
+}
+
+static HRESULT start_server(REFCLSID rclsid, HANDLE *process)
+{
+    HRESULT hr = create_local_service(rclsid);
+
+    assert(!*process);
+    if (!hr || !is_local_service_missing(hr)) return hr;
+    if (!(hr = create_server(rclsid, process))) return hr;
+    return create_surrogate_server(rclsid, process);
+}
+
+static HRESULT get_local_server(REFCLSID rclsid, struct server_launch *launch, PMInterfacePointer *objref)
+{
+    DWORD index, start_ticks = GetTickCount();
+    HANDLE process = NULL, event;
+    BOOL start = FALSE, started = FALSE;
+    HRESULT hr;
+
+    assert(!launch->launcher);
+
+    if (!(event = CreateEventW(NULL, TRUE, FALSE, NULL)))
+        return HRESULT_FROM_WIN32(GetLastError());
+
+    while (FAILED(hr = rpcss_get_class_object(rclsid, objref)))
+    {
+        if (!started && !launch->launcher && become_launcher(launch))
+        {
+            start = TRUE;
+            if (launch->taken) ResetEvent(launch->taken);
+        }
+        else if (launch->launcher && server_was_taken(launch))
+            start = TRUE;
+        /* The launcher may be blocked, or wait below this call on the same thread */
+        else if (!started && GetTickCount() - start_ticks >= 30000)
+            start = TRUE;
+
+        if (start)
+        {
+            start = FALSE;
+            /* The class may have come since the last look, from the previous launcher too */
+            if (SUCCEEDED(hr = rpcss_get_class_object(rclsid, objref)))
+                break;
+            started = TRUE;
+            if (process) CloseHandle(process);
+            process = NULL;
+            if ((hr = start_server(rclsid, &process)))
+                break;
+            start_ticks = GetTickCount();
+        }
+
+        if (GetTickCount() - start_ticks >= 30000)
+        {
+            hr = E_NOINTERFACE;
+            break;
+        }
+
+        /* A process that lives longer than this may have left the class to another one */
+        if (process && GetTickCount() - start_ticks >= 1000)
+        {
+            CloseHandle(process);
+            process = NULL;
+        }
+
+        if (SUCCEEDED(CoWaitForMultipleHandles(0, 10, 1, process ? &process : &event, &index)) && process && !index)
+        {
+            if (SUCCEEDED(hr = rpcss_get_class_object(rclsid, objref)))
+                break;
+            if (launch->launcher && server_was_taken(launch))
+            {
+                start = TRUE;
+                continue;
+            }
+            WARN("Server for %s failed to start.\n", debugstr_guid(rclsid));
+            hr = E_NOINTERFACE;
+            break;
+        }
+    }
+
+    if (SUCCEEDED(hr) && !launch->launcher && launch->taken) SetEvent(launch->taken);
+    if (process) CloseHandle(process);
+    CloseHandle(event);
+    return hr;
+}
+
+#endif
 HRESULT rpc_get_local_class_object(REFCLSID rclsid, REFIID riid, void **obj)
 {
     PMInterfacePointer objref = NULL;
@@ -699,13 +859,28 @@ HRESULT rpc_get_local_class_object(REFCLSID rclsid, REFIID riid, void **obj)
     IStream *stream = NULL;
     ULARGE_INTEGER newpos;
     LARGE_INTEGER seekto;
+#ifdef __LIBERNT__
+    struct server_launch launch;
+#else
     int tries = 0;
+#endif
     ULONG length;
     HRESULT hr;
+#ifndef __LIBERNT__
     static const int MAXTRIES = 30; /* 30 seconds */
+#endif
 
     TRACE("clsid %s, riid %s\n", debugstr_guid(rclsid), debugstr_guid(riid));
 
+#ifdef __LIBERNT__
+    if (FAILED(hr = open_server_launch(rclsid, &launch)))
+        return hr;
+    hr = get_local_server(rclsid, &launch, &objref);
+    close_server_launch(&launch);
+    if (FAILED(hr))
+        return hr;
+    assert(objref);
+#else
     while (tries++ < MAXTRIES)
     {
         DWORD index, start_ticks;
@@ -716,34 +891,11 @@ HRESULT rpc_get_local_class_object(REFCLSID rclsid, REFIID riid, void **obj)
 
         if (tries == 1)
         {
-#ifdef __LIBERNT__
-            if ((hr = create_local_service(rclsid)) && !is_local_service_missing(hr))
-                return hr;
-            if (hr && (hr = create_server(rclsid, &process)) &&
-#else
             if ((hr = create_local_service(rclsid)) && (hr = create_server(rclsid, &process)) &&
-#endif
                 (hr = create_surrogate_server(rclsid, &process)) )
                 return hr;
         }
 
-#ifdef __LIBERNT__
-        /* Ask again as soon as the server may have registered instead of after a whole second */
-        wait_handle = process ? process : CreateEventW(NULL, TRUE, FALSE, NULL);
-        start_ticks = GetTickCount();
-        do
-        {
-            if (SUCCEEDED(CoWaitForMultipleHandles(0, 10, (wait_handle != 0), &wait_handle, &index)) && process && !index)
-            {
-                WARN("Server for %s failed to start.\n", debugstr_guid(rclsid));
-                CloseHandle(process);
-                return E_NOINTERFACE;
-            }
-        } while (GetTickCount() - start_ticks < 1000 && FAILED(hr = rpcss_get_class_object(rclsid, &objref)));
-
-        if (wait_handle) CloseHandle(wait_handle);
-        if (objref) break;
-#else
         /* Wait for one second, even if messages arrive. */
         wait_handle = process ? process : CreateEventW(NULL, TRUE, FALSE, NULL);
         start_ticks = GetTickCount();
@@ -758,11 +910,11 @@ HRESULT rpc_get_local_class_object(REFCLSID rclsid, REFIID riid, void **obj)
         } while (GetTickCount() - start_ticks < 1000);
 
         if (wait_handle) CloseHandle(wait_handle);
-#endif
     }
 
     if (!objref || tries >= MAXTRIES)
         return E_NOINTERFACE;
+#endif
 
     if (SUCCEEDED(hr = CreateStreamOnHGlobal(0, TRUE, &stream)))
         hr = IStream_Write(stream, objref->abData, objref->ulCntData, &length);
@@ -1586,6 +1738,10 @@ static inline HRESULT ClientRpcChannelBuffer_IsCorrectApartment(ClientRpcChannel
 {
     if (!apt)
         return S_FALSE;
+#ifdef __LIBERNT__
+    if (!This->oxid)
+        return S_OK;
+#endif
     if (This->oxid != apartment_getoxid(apt))
         return S_FALSE;
     return S_OK;
@@ -1961,7 +2117,11 @@ HRESULT rpc_create_clientchannel(const OXID *oxid, const IPID *ipid,
     This->imp_level = RPC_C_IMP_LEVEL_DEFAULT;
     memset(This->bindings, 0, sizeof(This->bindings));
 #endif
+#ifdef __LIBERNT__
+    This->oxid = apt ? apartment_getoxid(apt) : 0;
+#else
     This->oxid = apartment_getoxid(apt);
+#endif
     This->server_pid = oxid_info->dwPid;
     This->event = NULL;
     This->iid = *iid;

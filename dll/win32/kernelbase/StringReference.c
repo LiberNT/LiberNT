@@ -10,6 +10,17 @@
 #include <winnls.h>
 #include <winerror.h>
 #include <winuser.h>
+#include <shlwapi.h>
+
+/* Names of our own for the flags that Windows 11 takes, and what they were seen to do */
+#define STRING_REFERENCE_FILE_ONLY      0x01    /* no package resource */
+#define STRING_REFERENCE_PACKAGE_ONLY   0x02    /* no file */
+#define STRING_REFERENCE_NO_SEARCH      0x04    /* the file name has to be a full path */
+#define STRING_REFERENCE_VALID_FLAGS    0x1f
+
+BOOL
+HasLocaleData(
+    _In_ PCWSTR Name);
 
 static
 BOOL
@@ -42,21 +53,62 @@ ParseStringReference(
         return FALSE;
     memcpy(Path, Source + 1, Length * sizeof(WCHAR));
     Path[Length] = UNICODE_NULL;
+    PathUnquoteSpacesW(Path);
     *Id = Value;
+    return TRUE;
+}
+
+typedef struct _LANGUAGE_SEARCH
+{
+    LANGID Wanted;
+    LANGID Found;
+    ULONG Rank;
+    BOOL Any;
+} LANGUAGE_SEARCH, *PLANGUAGE_SEARCH;
+
+/* The strings of a language: those of its region, then those without a region, then those without a language */
+static
+BOOL
+CALLBACK
+SearchLanguage(
+    _In_opt_ HMODULE Module,
+    _In_ PCWSTR Type,
+    _In_ PCWSTR Name,
+    _In_ WORD Language,
+    _In_ LONG_PTR Parameter)
+{
+    PLANGUAGE_SEARCH Search = (PLANGUAGE_SEARCH)Parameter;
+    ULONG Rank;
+
+    UNREFERENCED_PARAMETER(Module);
+    UNREFERENCED_PARAMETER(Type);
+    UNREFERENCED_PARAMETER(Name);
+
+    Search->Any = TRUE;
+    if (Language == Search->Wanted)
+        Rank = 3;
+    else if (Language == MAKELANGID(PRIMARYLANGID(Search->Wanted), SUBLANG_NEUTRAL))
+        Rank = 2;
+    else
+        Rank = Language == LANG_NEUTRAL ? 1 : 0;
+    if (Rank > Search->Rank)
+    {
+        Search->Rank = Rank;
+        Search->Found = Language;
+    }
     return TRUE;
 }
 
 static
 BOOL
-ValidLanguageList(
-    _In_ PCWSTR Language)
+CALLBACK
+SearchTable(
+    _In_opt_ HMODULE Module,
+    _In_ PCWSTR Type,
+    _In_ PWSTR Name,
+    _In_ LONG_PTR Parameter)
 {
-    for (; *Language; Language += wcslen(Language) + 1)
-    {
-        if (!IsValidLocaleName(Language))
-            return FALSE;
-    }
-    return TRUE;
+    return EnumResourceLanguagesW(Module, Type, Name, SearchLanguage, Parameter);
 }
 
 static
@@ -68,29 +120,51 @@ FindStringResource(
     _Out_ PCWSTR *String,
     _Out_ ULONG *Length)
 {
-    HRSRC Resource = NULL;
+    PCWSTR Table = MAKEINTRESOURCEW((Id >> 4) + 1);
+    LANGUAGE_SEARCH Search = { 0 }, FileSearch = { 0 };
+    LCID Locale = LOCALE_CUSTOM_UNSPECIFIED;
+    HRSRC Resource;
     HGLOBAL Memory;
     const WCHAR *Entry;
+    DWORD Error;
     UINT Index;
 
     *String = NULL;
     *Length = 0;
-    if (Language && *Language)
-    {
-        LCID Lcid = LocaleNameToLCID(Language, 0);
 
-        if (Lcid)
-            Resource = FindResourceExW(Module, (LPCWSTR)RT_STRING, MAKEINTRESOURCEW((Id >> 4) + 1),
-                                       LANGIDFROMLCID(Lcid));
+    if (Language)
+    {
+        Locale = LocaleNameToLCID(Language, LOCALE_ALLOW_NEUTRAL_NAMES);
+        Search.Wanted = Locale == LOCALE_CUSTOM_UNSPECIFIED ? GetUserDefaultLangID() : LANGIDFROMLCID(Locale);
+        EnumResourceLanguagesW(Module, (PCWSTR)RT_STRING, Table, SearchLanguage, (LONG_PTR)&Search);
     }
-    if (!Resource)
-        Resource = FindResourceW(Module, MAKEINTRESOURCEW((Id >> 4) + 1), (LPCWSTR)RT_STRING);
+    if (Search.Rank)
+        Resource = FindResourceExW(Module, (PCWSTR)RT_STRING, Table, Search.Found);
+    else
+    {
+        /* A locale without an identifier has no strings of its own to miss */
+        Resource = FindResourceW(Module, Table, (PCWSTR)RT_STRING);
+        Error = Resource ? ERROR_RESOURCE_LANG_NOT_FOUND : GetLastError();
+        if (Locale != LOCALE_CUSTOM_UNSPECIFIED)
+        {
+            if (Error != ERROR_RESOURCE_TYPE_NOT_FOUND && FindResourceW(Module, MAKEINTRESOURCEW(1), L"MUI"))
+            {
+                FileSearch.Wanted = Search.Wanted;
+                EnumResourceNamesW(Module, (PCWSTR)RT_STRING, SearchTable, (LONG_PTR)&FileSearch);
+                if (Search.Any || !FileSearch.Rank)
+                    Error = ERROR_MUI_FILE_NOT_FOUND;
+            }
+            return Error;
+        }
+        if (!Resource)
+            return Error;
+    }
     if (!Resource || !(Memory = LoadResource(Module, Resource)) || !(Entry = LockResource(Memory)))
-        return ERROR_RESOURCE_NAME_NOT_FOUND;
+        return GetLastError();
     for (Index = 0; Index < (Id & 0xf); Index++)
         Entry += *Entry + 1;
     if (!*Entry)
-        return ERROR_RESOURCE_NAME_NOT_FOUND;
+        return ERROR_NOT_FOUND;
     *String = Entry + 1;
     *Length = *Entry;
     return ERROR_SUCCESS;
@@ -114,21 +188,19 @@ LoadStringByReference(
     UINT Id;
     DWORD Error;
 
-    UNREFERENCED_PARAMETER(Flags);
-
-    if (!SourceString || (!Buffer && cchBuffer))
+    /* TODO: STRING_REFERENCE_PACKAGE_ONLY, package resources are not loaded and give ERROR_INVALID_DATA */
+    if (!SourceString || (!Buffer && cchBuffer) || (Flags & ~STRING_REFERENCE_VALID_FLAGS) ||
+        (Flags & (STRING_REFERENCE_FILE_ONLY | STRING_REFERENCE_PACKAGE_ONLY)) ==
+            (STRING_REFERENCE_FILE_ONLY | STRING_REFERENCE_PACKAGE_ONLY) ||
+        (Language && !HasLocaleData(Language)))
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    if (!ParseStringReference(SourceString, Path, RTL_NUMBER_OF(Path), &Id))
+    if ((Flags & STRING_REFERENCE_PACKAGE_ONLY) ||
+        !ParseStringReference(SourceString, Path, RTL_NUMBER_OF(Path), &Id))
     {
         SetLastError(ERROR_INVALID_DATA);
-        return FALSE;
-    }
-    if (Language && !ValidLanguageList(Language))
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
     Length = ExpandEnvironmentStringsW(Path, Expanded, RTL_NUMBER_OF(Expanded));
@@ -137,9 +209,14 @@ LoadStringByReference(
         SetLastError(ERROR_INVALID_DATA);
         return FALSE;
     }
-    if (Directory && *Directory && Expanded[0] != L'\\' && Expanded[0] != L'/' &&
+    if ((Directory || (Flags & STRING_REFERENCE_NO_SEARCH)) && Expanded[0] != L'\\' && Expanded[0] != L'/' &&
         !(Expanded[0] && Expanded[1] == L':'))
     {
+        if (!Directory)
+        {
+            SetLastError(ERROR_FILE_NOT_FOUND);
+            return FALSE;
+        }
         Length = (ULONG)wcslen(Directory);
         if (Length + 1 + wcslen(Expanded) >= RTL_NUMBER_OF(Full))
         {
@@ -147,7 +224,7 @@ LoadStringByReference(
             return FALSE;
         }
         wcscpy(Full, Directory);
-        if (Length && Full[Length - 1] != L'\\')
+        if (!Length || Full[Length - 1] != L'\\')
             wcscat(Full, L"\\");
         wcscat(Full, Expanded);
         File = Full;

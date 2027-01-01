@@ -5,33 +5,12 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdio.h>
-#include <string.h>
-#include <limits.h>
-#include <windef.h>
-#include <winbase.h>
-#include <winuser.h>
-#include <wincon.h>
-
-#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
-
-#include "win32_input_limit.h"
-#include "win32_input.h"
-
-static unsigned Checks, Failures;
-
-#define CHECK(Condition, ...) \
-    do \
-    { \
-        Checks++; \
-        if (!(Condition)) \
-        { \
-            Failures++; \
-            printf("%s:%d: ", __FILE__, __LINE__); \
-            printf(__VA_ARGS__); \
-            printf("\n"); \
-        } \
-    } while (0)
+#define main conhost_main
+#define wmain conhost_wmain
+#include "base/system/conhost/conhost.c"
+#undef main
+#undef wmain
+#include <hostcheck.h>
 
 static size_t Widen(const char *Text, WCHAR *Buffer, size_t Size)
 {
@@ -62,17 +41,17 @@ static void CheckRecord(const char *Text, unsigned Length, WORD Vk, WORD Scan, W
     unsigned Result = Parse(Text, &Record, &Partial);
     const KEY_EVENT_RECORD *Key = &Record.Event.KeyEvent;
 
-    CHECK(Result == Length, "%s: consumed %u, expected %u", Text + 1, Result, Length);
-    CHECK(Partial == FALSE, "%s: reported as partial", Text + 1);
+    HOST_CHECK_MSG(Result == Length, "%s: consumed %u, expected %u", Text + 1, Result, Length);
+    HOST_CHECK_MSG(Partial == FALSE, "%s: reported as partial", Text + 1);
     if (Result != Length)
         return;
-    CHECK(Record.EventType == KEY_EVENT, "%s: event type %u", Text + 1, Record.EventType);
-    CHECK(Key->wVirtualKeyCode == Vk, "%s: virtual key %u", Text + 1, Key->wVirtualKeyCode);
-    CHECK(Key->wVirtualScanCode == Scan, "%s: scan code %u", Text + 1, Key->wVirtualScanCode);
-    CHECK(Key->uChar.UnicodeChar == Char, "%s: character %u", Text + 1, Key->uChar.UnicodeChar);
-    CHECK(Key->bKeyDown == Down, "%s: key down %d", Text + 1, Key->bKeyDown);
-    CHECK(Key->dwControlKeyState == State, "%s: control state %lu", Text + 1, (unsigned long)Key->dwControlKeyState);
-    CHECK(Key->wRepeatCount == Repeat, "%s: repeat %u", Text + 1, Key->wRepeatCount);
+    HOST_CHECK_MSG(Record.EventType == KEY_EVENT, "%s: event type %u", Text + 1, Record.EventType);
+    HOST_CHECK_MSG(Key->wVirtualKeyCode == Vk, "%s: virtual key %u", Text + 1, Key->wVirtualKeyCode);
+    HOST_CHECK_MSG(Key->wVirtualScanCode == Scan, "%s: scan code %u", Text + 1, Key->wVirtualScanCode);
+    HOST_CHECK_MSG(Key->uChar.UnicodeChar == Char, "%s: character %u", Text + 1, Key->uChar.UnicodeChar);
+    HOST_CHECK_MSG(Key->bKeyDown == Down, "%s: key down %d", Text + 1, Key->bKeyDown);
+    HOST_CHECK_MSG(Key->dwControlKeyState == State, "%s: control state %lu", Text + 1, (unsigned long)Key->dwControlKeyState);
+    HOST_CHECK_MSG(Key->wRepeatCount == Repeat, "%s: repeat %u", Text + 1, Key->wRepeatCount);
 }
 
 static void CheckRejected(const char *Text, BOOL Partial)
@@ -81,8 +60,8 @@ static void CheckRejected(const char *Text, BOOL Partial)
     BOOL Reported;
     unsigned Result = Parse(Text, &Record, &Reported);
 
-    CHECK(Result == 0, "%s: accepted with length %u", Text + 1, Result);
-    CHECK(Reported == Partial, "%s: partial %d, expected %d", Text + 1, Reported, Partial);
+    HOST_CHECK_MSG(Result == 0, "%s: accepted with length %u", Text + 1, Result);
+    HOST_CHECK_MSG(Reported == Partial, "%s: partial %d, expected %d", Text + 1, Reported, Partial);
 }
 
 static void TestRecords(void)
@@ -144,9 +123,9 @@ static void TestSplit(void)
 
             Widen(Text, Buffer, Split);
             Result = parse_win32_input(Buffer, Split, &Record, &Partial);
-            CHECK(Result == 0 && Partial == TRUE, "%s cut after %zu characters: %u, partial %d", Text + 1, Split, Result,
+            HOST_CHECK_MSG(Result == 0 && Partial == TRUE, "%s cut after %zu characters: %u, partial %d", Text + 1, Split, Result,
                   Partial);
-            CHECK(Split < WIN32_INPUT_MAX_LENGTH, "%s is longer than the held prefix", Text + 1);
+            HOST_CHECK_MSG(Split < WIN32_INPUT_MAX_LENGTH, "%s is longer than the held prefix", Text + 1);
         }
     }
 }
@@ -162,14 +141,14 @@ static void TestLength(void)
     Text[1] = '[';
     Text[WIN32_INPUT_MAX_LENGTH - 1] = '_';
     Text[WIN32_INPUT_MAX_LENGTH] = 0;
-    CHECK(Parse(Text, &Record, &Partial) == WIN32_INPUT_MAX_LENGTH, "the longest record was refused");
+    HOST_CHECK_MSG(Parse(Text, &Record, &Partial) == WIN32_INPUT_MAX_LENGTH, "the longest record was refused");
     Text[WIN32_INPUT_MAX_LENGTH - 1] = 0;
-    CHECK(Parse(Text, &Record, &Partial) == 0 && Partial == TRUE, "a prefix of the longest record was not held");
+    HOST_CHECK_MSG(Parse(Text, &Record, &Partial) == 0 && Partial == TRUE, "a prefix of the longest record was not held");
     Text[WIN32_INPUT_MAX_LENGTH - 1] = '0';
-    CHECK(Parse(Text, &Record, &Partial) == 0 && Partial == FALSE, "a prefix as long as the limit was held");
+    HOST_CHECK_MSG(Parse(Text, &Record, &Partial) == 0 && Partial == FALSE, "a prefix as long as the limit was held");
     Text[WIN32_INPUT_MAX_LENGTH] = '_';
     Text[WIN32_INPUT_MAX_LENGTH + 1] = 0;
-    CHECK(Parse(Text, &Record, &Partial) == 0 && Partial == FALSE, "a record longer than the limit was accepted");
+    HOST_CHECK_MSG(Parse(Text, &Record, &Partial) == 0 && Partial == FALSE, "a record longer than the limit was accepted");
 }
 
 int main(void)
@@ -178,6 +157,5 @@ int main(void)
     TestRejected();
     TestSplit();
     TestLength();
-    printf("%u checks, %u failures\n", Checks, Failures);
-    return Failures != 0;
+    return HOST_CHECK_DONE();
 }
