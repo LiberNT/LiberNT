@@ -1220,6 +1220,7 @@ SepKernelAnswerForm(
         case TokenPrivateNameSpace:
         case TokenIsLessPrivilegedAppContainer:
         case TokenIsAppSilo:
+        case TokenLearningMode:
             return SepKernelAnswerUlong;
 
         default:
@@ -1255,10 +1256,10 @@ SeQueryInformationToken(
     if (Form == SepKernelAnswerRefused)
         return STATUS_INVALID_INFO_CLASS;
 
-    /* The system call does not answer this one */
-    if (TokenInformationClass == TokenIsLessPrivilegedAppContainer)
+    /* The system call does not answer these */
+    if (TokenInformationClass == TokenIsLessPrivilegedAppContainer || TokenInformationClass == TokenLearningMode)
     {
-        /* TODO: an app container token's less privileged marker is not kept, so every token answers no */
+        /* TODO: an app container token's less privileged and learning mode markers are not kept, so every token answers no */
         *(PULONG)TokenInformation = 0;
         return STATUS_SUCCESS;
     }
