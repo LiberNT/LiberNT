@@ -50,20 +50,20 @@ Check(HWND Parent, INT Size)
         return;
 
     Result = SendMessageW(Tab, TCM_SETITEMEXTRA, Size, 0);
-    ok(Result == TRUE, "%d bytes: TCM_SETITEMEXTRA returned %Id\n", Size, Result);
+    ok(Result == TRUE, "%d bytes: TCM_SETITEMEXTRA returned %Id\n", Size, (ptrdiff_t)Result);
     Result = SendMessageW(Tab, TCM_INSERTITEMW, 0, (LPARAM)Item);
-    ok(Result == 0, "%d bytes: TCM_INSERTITEMW returned %Id\n", Size, Result);
+    ok(Result == 0, "%d bytes: TCM_INSERTITEMW returned %Id\n", Size, (ptrdiff_t)Result);
 
     Drawn = 0;
     ItemData = 0x55555555;
     RedrawWindow(Tab, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
     ok(Drawn != 0, "%d bytes: the tab was not drawn\n", Size);
-    ok(!memcmp(&ItemData, Expected, sizeof(ItemData)), "%d bytes: the owner got %#Ix\n", Size, ItemData);
+    ok(!memcmp(&ItemData, Expected, sizeof(ItemData)), "%d bytes: the owner got %#Ix\n", Size, (size_t)ItemData);
 
     Read.lParam = -1;
     Result = SendMessageW(Tab, TCM_GETITEMW, 0, (LPARAM)&Read);
-    ok(Result == TRUE, "%d bytes: TCM_GETITEMW returned %Id\n", Size, Result);
-    ok(!memcmp(&Read.lParam, Extra, sizeof(Read.lParam)), "%d bytes: TCM_GETITEMW gave %#Ix\n", Size, Read.lParam);
+    ok(Result == TRUE, "%d bytes: TCM_GETITEMW returned %Id\n", Size, (ptrdiff_t)Result);
+    ok(!memcmp(&Read.lParam, Extra, sizeof(Read.lParam)), "%d bytes: TCM_GETITEMW gave %#Ix\n", Size, (size_t)Read.lParam);
     DestroyWindow(Tab);
 }
 
