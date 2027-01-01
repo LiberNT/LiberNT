@@ -555,7 +555,9 @@ int wmain(int argc, WCHAR *argv[])
 
     if (FileSystem == NULL)
     {
-        if (wcscmp(fileSystem, L"RAW") != 0)
+        if (wcscmp(fileSystem, L"FAT32") == 0 && totalNumberOfBytes.QuadPart < FAT32_MIN_DEFAULT_VOLUME_SIZE)
+            FileSystem = L"NTFS";
+        else if (wcscmp(fileSystem, L"RAW") != 0)
             FileSystem = fileSystem;
         else if (driveType == DRIVE_FIXED)
             FileSystem = L"NTFS";

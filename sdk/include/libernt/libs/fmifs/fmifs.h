@@ -48,6 +48,9 @@ typedef struct _DEVICE_INFORMATION
 #define DEVICE_HOTPLUG 0x40
 #define DEVICE_MEMORYSTICK 0x41
 
+/* Windows 11 formats a smaller FAT32 volume as NTFS when no file system is named */
+#define FAT32_MIN_DEFAULT_VOLUME_SIZE (64 * 1024 * 1024)
+
 /* media flags */
 typedef enum
 {

@@ -20,6 +20,7 @@
 #define MAX_COMMANDS 64
 #define TOOL_TIMEOUT 60000
 #define SMALL_VOLUME (73719 * 512)
+#define DEFAULT_FAT32_VOLUME (64 * 1024 * 1024)
 
 typedef VOID (NTAPI *PFORMATEX)(PWCHAR, FMIFS_MEDIA_FLAG, PWCHAR, PWCHAR, BOOLEAN, ULONG, PFMIFSCALLBACK);
 typedef NTSTATUS (NTAPI *PNTDEVICEIOCONTROLFILE)(HANDLE, HANDLE, PIO_APC_ROUTINE, PVOID, PIO_STATUS_BLOCK, ULONG,
@@ -559,6 +560,7 @@ DiskpartSetsPartitionType(
     _In_ WCHAR Letter,
     _In_ BOOL NameFileSystem,
     _In_ PCWSTR FileSystem,
+    _In_ PCWSTR Result,
     _In_ BYTE Expected)
 {
     WCHAR Device[] = L"\\\\.\\?:";
@@ -611,7 +613,7 @@ DiskpartSetsPartitionType(
     swprintf(Arguments, ARRAYSIZE(Arguments), L" /s \"%ls\"", Script);
     Ret = TRUE;
     if (StartTool(What, L"diskpart.exe", Arguments, GetStdHandle(STD_INPUT_HANDLE), &Diskpart))
-        Ret = FinishTool(Letter, What, Diskpart, &Before, FileSystem, Expected);
+        Ret = FinishTool(Letter, What, Diskpart, &Before, Result, Expected);
     DeleteFileW(Script);
     return Ret;
 }
@@ -620,6 +622,7 @@ static BOOL
 FormatComSetsPartitionType(
     _In_ WCHAR Letter,
     _In_ PCWSTR FileSystem,
+    _In_ PCWSTR Result,
     _In_ BYTE Expected)
 {
     static const CHAR Answers[] = "LNTFMTNTFS\r\nY\r\n";
@@ -653,7 +656,7 @@ FormatComSetsPartitionType(
     swprintf(Arguments, ARRAYSIZE(Arguments), L" %c: /Q /X /Y /V:%ls", Letter, FORMAT_LABEL);
     Ret = TRUE;
     if (StartTool(What, L"format.com", Arguments, Read, &Format))
-        Ret = FinishTool(Letter, What, Format, &Before, FileSystem, Expected);
+        Ret = FinishTool(Letter, What, Format, &Before, Result, Expected);
     CloseHandle(Read);
     CloseHandle(Write);
     return Ret;
@@ -702,6 +705,9 @@ START_TEST(FormatEx)
     ULONG_PTR Original;
     WCHAR Device[] = L"\\\\.\\?:";
     PARTITION_INFORMATION_EX Info;
+    PCWSTR Default = L"FAT32";
+    BYTE DefaultType = PARTITION_FAT32_XINT13;
+    BOOL HaveInfo;
     WCHAR Letter;
 
     Letter = GetScratchVolume();
@@ -722,12 +728,18 @@ START_TEST(FormatEx)
         return;
 
     Device[4] = Letter;
-    if (GetPartitionInfo(Device, L"Scratch volume", &Info) && Info.PartitionLength.QuadPart < SMALL_VOLUME)
+    HaveInfo = GetPartitionInfo(Device, L"Scratch volume", &Info);
+    if (HaveInfo && Info.PartitionLength.QuadPart < SMALL_VOLUME)
     {
         FormatSetsPartitionType(Letter, L"FAT", PARTITION_XINT13);
         SmallVolumeRefusesFat32(Letter);
         FreeLibrary(Module);
         return;
+    }
+    if (HaveInfo && Info.PartitionLength.QuadPart < DEFAULT_FAT32_VOLUME)
+    {
+        Default = L"NTFS";
+        DefaultType = PARTITION_IFS;
     }
 
     FormatHeld(Letter, HoldVolumeData);
@@ -739,16 +751,17 @@ START_TEST(FormatEx)
     FormatHeld(Letter, HoldFile);
     FormatSetsPartitionType(Letter, L"NTFS", PARTITION_IFS);
     TimeoutEndsDiskpart();
-    if (!DiskpartSetsPartitionType(Letter, TRUE, L"FAT32", PARTITION_FAT32_XINT13) ||
-        !DiskpartSetsPartitionType(Letter, FALSE, L"FAT32", PARTITION_FAT32_XINT13) ||
-        !FormatComSetsPartitionType(Letter, L"FAT32", PARTITION_FAT32_XINT13) ||
-        !DiskpartSetsPartitionType(Letter, TRUE, L"NTFS", PARTITION_IFS))
+    if (!DiskpartSetsPartitionType(Letter, TRUE, L"FAT32", L"FAT32", PARTITION_FAT32_XINT13) ||
+        !DiskpartSetsPartitionType(Letter, FALSE, L"FAT32", Default, DefaultType) ||
+        !DiskpartSetsPartitionType(Letter, TRUE, L"FAT32", L"FAT32", PARTITION_FAT32_XINT13) ||
+        !FormatComSetsPartitionType(Letter, L"FAT32", Default, DefaultType) ||
+        !DiskpartSetsPartitionType(Letter, TRUE, L"NTFS", L"NTFS", PARTITION_IFS))
     {
         return;
     }
-    if (EraseFileSystem(Letter) && !DiskpartSetsPartitionType(Letter, FALSE, L"NTFS", PARTITION_IFS))
+    if (EraseFileSystem(Letter) && !DiskpartSetsPartitionType(Letter, FALSE, L"NTFS", L"NTFS", PARTITION_IFS))
         return;
-    if (EraseFileSystem(Letter) && !FormatComSetsPartitionType(Letter, L"NTFS", PARTITION_IFS))
+    if (EraseFileSystem(Letter) && !FormatComSetsPartitionType(Letter, L"NTFS", L"NTFS", PARTITION_IFS))
         return;
 
     /* Windows sends the disk requests from ifsutil.dll */

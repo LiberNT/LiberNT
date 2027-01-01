@@ -50,7 +50,9 @@ GetDefaultFileSystem(
 {
     if (VolumeEntry->pszFilesystem == NULL ||
         VolumeEntry->pszFilesystem[0] == UNICODE_NULL ||
-        _wcsicmp(VolumeEntry->pszFilesystem, L"RAW") == 0)
+        _wcsicmp(VolumeEntry->pszFilesystem, L"RAW") == 0 ||
+        (_wcsicmp(VolumeEntry->pszFilesystem, L"FAT32") == 0 &&
+         VolumeEntry->Size.QuadPart < FAT32_MIN_DEFAULT_VOLUME_SIZE))
     {
         return L"NTFS";
     }
