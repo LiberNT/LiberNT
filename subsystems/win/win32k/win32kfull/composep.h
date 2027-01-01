@@ -189,6 +189,7 @@ typedef struct _W32K_PRESENT_GATE
 {
     LONG References;
     KEVENT Event;
+    struct _W32K_PRESENT_GATE *Next;
 } W32K_PRESENT_GATE, *PW32K_PRESENT_GATE;
 
 typedef struct _W32K_GPU_OUTPUT_OWNER

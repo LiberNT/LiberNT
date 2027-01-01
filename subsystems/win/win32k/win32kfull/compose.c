@@ -156,10 +156,36 @@ VOID
 W32kOpenPresentGate(
     _In_opt_ PW32K_PRESENT_GATE Gate)
 {
-    if (Gate == NULL)
-        return;
-    KeSetEvent(&Gate->Event, IO_NO_INCREMENT, FALSE);
-    W32kDereferencePresentGate(Gate);
+    PW32K_PRESENT_GATE Next;
+
+    for (; Gate != NULL; Gate = Next)
+    {
+        Next = Gate->Next;
+        KeSetEvent(&Gate->Event, IO_NO_INCREMENT, FALSE);
+        W32kDereferencePresentGate(Gate);
+    }
+}
+
+/* The compositor takes the next frame. One it took before and never presented is lost: this one shows what that had, and
+ * who waits for the lost one waits for this. TRUE when a frame was lost */
+static
+BOOLEAN
+W32kPullPresentGateLocked(
+    _Inout_ PW32K_COMPOSE_SESSION State)
+{
+    BOOLEAN Lost = State->FramePulled || State->ContentTaken;
+    PW32K_PRESENT_GATE *Slot = &State->PulledGate;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(State->PulledGate == NULL || State->FramePulled);
+
+    while (*Slot != NULL)
+        Slot = &(*Slot)->Next;
+    *Slot = State->Gate;
+    State->Gate = NULL;
+    State->FramePulled = TRUE;
+    State->ContentTaken = FALSE;
+    return Lost;
 }
 
 /* The screen shows the frame the compositor took last */
@@ -1081,7 +1107,6 @@ W32kBuildFrame(
     _Out_writes_(DWM_MAX_SHAPE_RECTS) PRECTL ShapeRects)
 {
     PW32K_WINDOW Stack[DWM_MAX_TOP_LEVEL_WINDOWS];
-    PW32K_PRESENT_GATE PulledGate;
     PW32K_REDIRECTION Redirection;
     PW32K_WINDOW DesktopWindow;
     PW32K_WINDOW Direct;
@@ -1195,13 +1220,9 @@ W32kBuildFrame(
     State->FullDamage = FALSE;
     State->Damaged = FALSE;
     RtlZeroMemory(&State->Damage, sizeof(State->Damage));
-    PulledGate = State->PulledGate;
-    State->PulledGate = State->Gate;
-    State->Gate = NULL;
-    State->FramePulled = TRUE;
-    State->ContentTaken = FALSE;
+    if (W32kPullPresentGateLocked(State))
+        Full = TRUE;
     W32kUnlockDamage(State);
-    W32kOpenPresentGate(PulledGate);
 
     if (State->FrameScreen.cx != Screen.cx || State->FrameScreen.cy != Screen.cy)
     {

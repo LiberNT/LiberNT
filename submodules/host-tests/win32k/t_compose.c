@@ -797,7 +797,7 @@ static INT DwmEscape(ULONG Routine, ULONG_PTR Param)
     return W32kDwmEscape((INT)sizeof(Call), (const char *)&Call);
 }
 
-static NTSTATUS Pull(VOID)
+static NTSTATUS PullUnpresented(VOID)
 {
     PEPROCESS Saved = CurrentProcess;
     NTSTATUS Status;
@@ -812,6 +812,20 @@ static NTSTATUS Pull(VOID)
     Status = DwmEscape(W32kDwmGetFrame, (ULONG_PTR)&Frame);
     CurrentProcess = Saved;
     return Status;
+}
+
+/* The compositor presents a frame before it takes the next one */
+static NTSTATUS Pull(VOID)
+{
+    PEPROCESS Saved = CurrentProcess;
+
+    if (W32kComposeState()->FramePulled && W32kComposeState()->Compositor == (PEPROCESS)&DwmProcessObject)
+    {
+        CurrentProcess = (PEPROCESS)&DwmProcessObject;
+        HOST_CHECK(DwmEscape(W32kDwmPresented, DWM_PRESENTED_FRAME) == STATUS_SUCCESS);
+        CurrentProcess = Saved;
+    }
+    return PullUnpresented();
 }
 
 static PDWM_WIN Win(ULONG Index)
@@ -1725,6 +1739,46 @@ static VOID PresentContentWhileWaiting(PVOID Object)
     HOST_CHECK(Pull() == STATUS_SUCCESS && !Frame.Header.Dirty);
 }
 
+/* The compositor lost the frame it took, and takes another one that has nothing new to draw */
+static VOID LoseWhileWaiting(PVOID Object)
+{
+    PDISPATCHER_HEADER Header = Object;
+
+    HOST_CHECK(Header->SignalState == 0);
+    HOST_CHECK(PullUnpresented() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Header->SignalState == 0, "a frame that was never presented releases DwmFlush");
+    HOST_CHECK_MSG(Frame.Header.Dirty && Frame.Header.FullDamage, "the next frame does not draw what the lost one had");
+    HOST_CHECK(W32kComposeState()->FramePulled);
+    CurrentProcess = (PEPROCESS)&DwmProcessObject;
+    HOST_CHECK(DwmEscape(W32kDwmPresented, DWM_PRESENTED_FRAME) == STATUS_SUCCESS);
+    CurrentProcess = (PEPROCESS)&AppProcessObject;
+    HOST_CHECK(Header->SignalState != 0);
+    HOST_CHECK(PullUnpresented() == STATUS_SUCCESS && !Frame.Header.Dirty);
+}
+
+static PDISPATCHER_HEADER FirstWaiter;
+
+static VOID LoseWhileTwoWait(PVOID Object)
+{
+    PDISPATCHER_HEADER Header = Object;
+
+    HOST_CHECK(Header != FirstWaiter);
+    HOST_CHECK(PullUnpresented() == STATUS_SUCCESS && Frame.Header.Dirty && Frame.Header.FullDamage);
+    HOST_CHECK_MSG(FirstWaiter->SignalState == 0 && Header->SignalState == 0, "a lost frame releases one of two waiters");
+    CurrentProcess = (PEPROCESS)&DwmProcessObject;
+    HOST_CHECK(DwmEscape(W32kDwmPresented, DWM_PRESENTED_FRAME) == STATUS_SUCCESS);
+    CurrentProcess = (PEPROCESS)&AppProcessObject;
+    HOST_CHECK_MSG(FirstWaiter->SignalState != 0 && Header->SignalState != 0, "one of two waiters is left behind");
+}
+
+static VOID DrawWhileWaiting(PVOID Object)
+{
+    FirstWaiter = Object;
+    SetDirty(&RA, 0, 0, 1, 1);
+    WaitHook = LoseWhileTwoWait;
+    HOST_CHECK(DwmEscape(W32kDwmFlush, 0) == STATUS_SUCCESS);
+}
+
 static VOID ExitWhileWaiting(PVOID Object)
 {
     (VOID)Object;
@@ -1807,6 +1861,31 @@ static VOID TestFlushAndExit(VOID)
     HOST_CHECK(DwmEscape(W32kDwmFlush, 0) == STATUS_NOT_FOUND && WaitCalls == 0);
     HOST_CHECK(State->Gate == NULL && State->PulledGate == NULL);
     HOST_CHECK(HostPoolAllocations - HostPoolFrees == Outstanding);
+
+    SetDirty(&RA, 0, 0, 1, 1);
+    WaitCalls = 0;
+    HOST_CHECK(Pull() == STATUS_SUCCESS && Frame.Header.Dirty != 0 && State->FramePulled);
+    WaitHook = LoseWhileWaiting;
+    HOST_CHECK(DwmEscape(W32kDwmFlush, 0) == STATUS_SUCCESS && WaitCalls == 1);
+    HOST_CHECK(State->Gate == NULL && State->PulledGate == NULL);
+    HOST_CHECK(HostPoolAllocations - HostPoolFrees == Outstanding);
+
+    HOST_CHECK(Pull() == STATUS_SUCCESS && !Frame.Header.Dirty);
+    W32kEnterUserExclusive();
+    State->ContentTaken = TRUE;
+    W32kLeaveUser();
+    HOST_CHECK(PullUnpresented() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Frame.Header.Dirty && Frame.Header.FullDamage, "the next frame does not draw the lost commit");
+    WaitHook = PresentTakenWhileWaiting;
+    HOST_CHECK(DwmEscape(W32kDwmFlush, 0) == STATUS_SUCCESS);
+
+    SetDirty(&RA, 0, 0, 1, 1);
+    WaitCalls = 0;
+    HOST_CHECK(Pull() == STATUS_SUCCESS && Frame.Header.Dirty != 0);
+    WaitHook = DrawWhileWaiting;
+    HOST_CHECK(DwmEscape(W32kDwmFlush, 0) == STATUS_SUCCESS && WaitCalls == 2);
+    HOST_CHECK(State->Gate == NULL && State->PulledGate == NULL);
+    HOST_CHECK_MSG(HostPoolAllocations - HostPoolFrees == Outstanding, "the gates of a lost frame leak");
     WaitHook = PresentWhileWaiting;
 
     CurrentProcess = (PEPROCESS)&DwmProcessObject;

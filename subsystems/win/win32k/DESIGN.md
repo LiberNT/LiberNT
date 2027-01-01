@@ -299,6 +299,9 @@ share: the USER handle table, object references and the thread lock chain.
   taken already; it returns at once when nothing waits to be shown or the
   screen is not composed. The compositor's exit detaches it and repaints
   the desktop on the primary surface.
+- A frame the compositor took and never presented is lost, as after a change of
+  the display mode. The next frame is then drawn in full, and who waited in
+  `DwmFlush` for the lost one waits for this.
 - Producers publish the client surfaces of their windows through the same
   escape (`win32kfull/dxpub.c`): a GPU texture shared by its global handle
   (`PUBLISH`, from the D3D and DXGI swap chains), or a linear surface they
