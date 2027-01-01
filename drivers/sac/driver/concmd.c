@@ -4,638 +4,282 @@
  * FILE:        drivers/sac/driver/concmd.c
  * PURPOSE:     Driver for the Server Administration Console (SAC) for EMS
  * PROGRAMMERS: ReactOS Portable Systems Group
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
-
-/* INCLUDES *******************************************************************/
 
 #include "sacdrv.h"
 
 #include <ndk/exfuncs.h>
+#include <ntstrsafe.h>
 
-/* GLOBALS ********************************************************************/
+#define POWER_COMMAND_DELAY (60 * 10000000LL)
 
-PVOID GlobalBuffer;
-ULONG GlobalBufferSize;
-
-/* FUNCTIONS ******************************************************************/
-
-NTSTATUS
-DoChannelListCommand(
-    VOID
-    )
+typedef struct _TASK_LIST
 {
-    return STATUS_NOT_IMPLEMENTED;
+    SYSTEM_BASIC_INFORMATION Basic;
+    SYSTEM_TIMEOFDAY_INFORMATION Time;
+    SYSTEM_FILECACHE_INFORMATION Cache;
+    SYSTEM_PERFORMANCE_INFORMATION Performance;
+    PSYSTEM_PAGEFILE_INFORMATION PageFiles;
+    PSYSTEM_PROCESS_INFORMATION Processes;
+} TASK_LIST, *PTASK_LIST;
+
+static
+VOID
+ShowFailure(
+    _In_ ULONG MessageIndex,
+    _In_ NTSTATUS Status)
+{
+    PCWSTR Format = GetMessage(SAC_FAIL_PROMPT);
+    WCHAR Text[64];
+
+    SacPutSimpleMessage(MessageIndex);
+    if (!Format)
+        return;
+
+    RtlStringCbPrintfW(Text, sizeof(Text), Format, Status);
+    SacPutString(Text);
 }
 
-NTSTATUS
-DoChannelCloseByNameCommand(
-    IN PCHAR Count
-    )
-{
-    return STATUS_NOT_IMPLEMENTED;
-}
-
-NTSTATUS
-DoChannelCloseByIndexCommand(
-    IN ULONG ChannelIndex
-    )
-{
-    return STATUS_NOT_IMPLEMENTED;
-}
-
-NTSTATUS
-DoChannelSwitchByNameCommand(
-    IN PCHAR Count
-    )
-{
-    return STATUS_NOT_IMPLEMENTED;
-}
-
-NTSTATUS
-DoChannelSwitchByIndexCommand(
-    IN ULONG ChannelIndex
-    )
-{
-    return STATUS_NOT_IMPLEMENTED;
-}
-
-typedef struct _SAC_SYSTEM_INFORMATION
-{
-    SYSTEM_BASIC_INFORMATION BasicInfo;
-    SYSTEM_TIMEOFDAY_INFORMATION TimeInfo;
-    SYSTEM_FILECACHE_INFORMATION CacheInfo;
-    SYSTEM_PERFORMANCE_INFORMATION PerfInfo;
-    ULONG RemainingSize;
-    ULONG ProcessDataOffset;
-    // SYSTEM_PAGEFILE_INFORMATION PageFileInfo;
-    // SYSTEM_PROCESS_INFORMATION ProcessInfo;
-} SAC_SYSTEM_INFORMATION, *PSAC_SYSTEM_INFORMATION;
-
-NTSTATUS
+VOID
 NTAPI
-GetTListInfo(IN PSAC_SYSTEM_INFORMATION SacInfo,
-             IN ULONG InputSize,
-             OUT PULONG TotalSize)
+DoRebootCommand(
+    _In_ BOOLEAN Reboot)
 {
+    LARGE_INTEGER Uptime, Delay;
     NTSTATUS Status;
-    ULONG BufferLength, ReturnLength, RemainingSize;
-    PSYSTEM_PAGEFILE_INFORMATION PageFileInfo;
-    PSYSTEM_PROCESS_INFORMATION ProcessInfo;
-    ULONG_PTR P;
-    SAC_DBG(SAC_DBG_ENTRY_EXIT, "Entering.\n");
 
-    /* Assume failure */
-    *TotalSize = 0;
+    /* TODO: count the delay from the end of the boot, once a Phase1InitComplete callback reports it */
+    KeQueryTickCount(&Uptime);
+    Uptime.QuadPart *= KeQueryTimeIncrement();
 
-    /* Bail out if the buffer is way too small */
-    if (InputSize < 4)
+    if (Uptime.QuadPart < POWER_COMMAND_DELAY)
     {
-        SAC_DBG(SAC_DBG_ENTRY_EXIT, "Exiting, no memory.\n");
-        return STATUS_NO_MEMORY;
+        ConMgrSimpleEventMessage(Reboot ? SAC_RESTART_PROMPT : SAC_SHUTDOWN_PROMPT, TRUE);
+
+        Delay.QuadPart = Uptime.QuadPart - POWER_COMMAND_DELAY;
+        KeDelayExecutionThread(KernelMode, FALSE, &Delay);
     }
 
-    /* Make sure it's at least big enough to hold the static structure */
-    BufferLength = InputSize - sizeof(SAC_SYSTEM_INFORMATION);
-    if (InputSize < sizeof(SAC_SYSTEM_INFORMATION))
-    {
-        SAC_DBG(SAC_DBG_ENTRY_EXIT, "Exiting, no memory (2).\n");
-        return STATUS_NO_MEMORY;
-    }
-
-    /* Query the time */
-    Status = ZwQuerySystemInformation(SystemTimeOfDayInformation,
-                                      &SacInfo->TimeInfo,
-                                      sizeof(SacInfo->TimeInfo),
-                                      NULL);
-    if (!NT_SUCCESS(Status))
-    {
-        SAC_DBG(SAC_DBG_ENTRY_EXIT, "Exiting, error.\n");
-        return Status;
-    }
-
-    /* Query basic information */
-    Status = ZwQuerySystemInformation(SystemBasicInformation,
-                                      &SacInfo->BasicInfo,
-                                      sizeof(SacInfo->BasicInfo),
-                                      NULL);
-    if (!NT_SUCCESS(Status))
-    {
-        SAC_DBG(SAC_DBG_ENTRY_EXIT, "Exiting, error (2).\n");
-        return Status;
-    }
-
-    /* Now query the pagefile information, which comes right after */
-    P = (ULONG_PTR)(SacInfo + 1);
-    PageFileInfo = (PSYSTEM_PAGEFILE_INFORMATION)P;
-    Status = ZwQuerySystemInformation(SystemPageFileInformation,
-                                      PageFileInfo,
-                                      BufferLength,
-                                      &ReturnLength);
-    if (!NT_SUCCESS(Status) || !(ReturnLength))
-    {
-        /* We failed -- is it because our buffer was too small? */
-        if (BufferLength < ReturnLength)
-        {
-            /* Bail out */
-            SAC_DBG(SAC_DBG_ENTRY_EXIT, "Exiting, no memory(5).\n");
-            return STATUS_NO_MEMORY;
-        }
-
-        /* Some other reason, assume the buffer is now full */
-        SacInfo->RemainingSize = 0;
-    }
-    else
-    {
-        /* This is the leftover data */
-        SacInfo->RemainingSize = InputSize - BufferLength;
-
-        /* This much has now been consumed, and where we are now */
-        BufferLength -= ReturnLength;
-        P += ReturnLength;
-
-        /* Are we out of memory? */
-        if ((LONG)BufferLength < 0)
-        {
-            /* Bail out */
-            SAC_DBG(SAC_DBG_ENTRY_EXIT, "Exiting, no memory(3).\n");
-            return STATUS_NO_MEMORY;
-        }
-
-        /* All good, loop the pagefile data now */
-        while (TRUE)
-        {
-            /* Is the pagefile name too big to fit? */
-            if (PageFileInfo->PageFileName.Length > (LONG)BufferLength)
-            {
-                /* Bail out */
-                SAC_DBG(SAC_DBG_ENTRY_EXIT, "Exiting, error(3).\n");
-                return STATUS_INFO_LENGTH_MISMATCH;
-            }
-
-            /* Copy the name into our own buffer */
-            RtlCopyMemory((PVOID)P,
-                          PageFileInfo->PageFileName.Buffer,
-                          PageFileInfo->PageFileName.Length);
-            PageFileInfo->PageFileName.Buffer = (PWCHAR)P;
-
-            /* Update buffer lengths and offset */
-            BufferLength -= PageFileInfo->PageFileName.Length;
-            P += PageFileInfo->PageFileName.Length;
-
-            /* Are we out of memory? */
-            if ((LONG)BufferLength < 0)
-            {
-                /* Bail out */
-                SAC_DBG(SAC_DBG_ENTRY_EXIT, "Exiting, no memory(4).\n");
-                return STATUS_NO_MEMORY;
-            }
-
-            /* If this was the only pagefile, break out */
-            if (!PageFileInfo->NextEntryOffset) break;
-
-            /* Otherwise, move to the next one */
-            PageFileInfo = (PVOID)((ULONG_PTR)PageFileInfo +
-                                    PageFileInfo->NextEntryOffset);
-        }
-    }
-
-    /* Next, query the file cache information */
-    Status = ZwQuerySystemInformation(SystemFileCacheInformation,
-                                      &SacInfo->CacheInfo,
-                                      sizeof(SacInfo->CacheInfo),
-                                      NULL);
-    if (!NT_SUCCESS(Status))
-    {
-        SAC_DBG(SAC_DBG_ENTRY_EXIT, "Exiting, error (4).\n");
-        return Status;
-    }
-
-    /* And then the performance information */
-    Status = ZwQuerySystemInformation(SystemPerformanceInformation,
-                                      &SacInfo->PerfInfo,
-                                      sizeof(SacInfo->PerfInfo),
-                                      NULL);
-    if (!NT_SUCCESS(Status))
-    {
-        SAC_DBG(SAC_DBG_ENTRY_EXIT, "Exiting, error(5).\n");
-        return Status;
-    }
-
-    /* Finally, align the buffer to query process and thread information */
-    P = ALIGN_UP(P, SYSTEM_PROCESS_INFORMATION);
-    RemainingSize = (ULONG_PTR)SacInfo + InputSize - P;
-
-    /* Are we out of memory? */
-    if ((LONG)RemainingSize < 0)
-    {
-        /* Bail out */
-        SAC_DBG(SAC_DBG_ENTRY_EXIT, "Exiting, no memory (6).\n");
-        return STATUS_NO_MEMORY;
-    }
-
-    /* Now query the processes and threads */
-    ProcessInfo = (PSYSTEM_PROCESS_INFORMATION)P;
-    Status = ZwQuerySystemInformation(SystemProcessInformation,
-                                      ProcessInfo,
-                                      RemainingSize,
-                                      &ReturnLength);
-    if (!NT_SUCCESS(Status))
-    {
-        SAC_DBG(SAC_DBG_ENTRY_EXIT, "Exiting, error(6).\n");
-        return Status;
-    }
-
-    /* The first process name will be right after this buffer */
-    P += ReturnLength;
-
-    /* The caller should look for process info over here */
-    SacInfo->ProcessDataOffset = InputSize - RemainingSize;
-
-    /* This is how much buffer data we have left -- are we out? */
-    BufferLength = RemainingSize - ReturnLength;
-    if ((LONG)BufferLength < 0)
-    {
-        /* Bail out */
-        SAC_DBG(SAC_DBG_ENTRY_EXIT, "Exiting, no memory(7).\n");
-        return STATUS_NO_MEMORY;
-    }
-
-    /* All good and ready to parse the process and thread list */
-    while (TRUE)
-    {
-        /* Does the process have a name? */
-        if (ProcessInfo->ImageName.Buffer)
-        {
-            /* Is the process name too big to fit? */
-            if ((LONG)BufferLength < ProcessInfo->ImageName.Length)
-            {
-                /* Bail out */
-                SAC_DBG(SAC_DBG_ENTRY_EXIT, "Exiting, error(7).\n");
-                return STATUS_INFO_LENGTH_MISMATCH;
-            }
-
-            /* Copy the name into our own buffer */
-            RtlCopyMemory((PVOID)P,
-                          ProcessInfo->ImageName.Buffer,
-                          ProcessInfo->ImageName.Length);
-            ProcessInfo->ImageName.Buffer = (PWCHAR)P;
-
-            /* Update buffer lengths and offset */
-            BufferLength -= ProcessInfo->ImageName.Length;
-            P += ProcessInfo->ImageName.Length;
-
-            /* Are we out of memory? */
-            if ((LONG)BufferLength < 0)
-            {
-                /* Bail out */
-                SAC_DBG(SAC_DBG_ENTRY_EXIT, "Exiting, no memory(8).\n");
-                return STATUS_NO_MEMORY;
-            }
-        }
-
-        /* If this was the only process, break out */
-        if (!ProcessInfo->NextEntryOffset) break;
-
-        /* Otherwise, move to the next one */
-        ProcessInfo = (PVOID)((ULONG_PTR)ProcessInfo +
-                               ProcessInfo->NextEntryOffset);
-    }
-
-    /* All done! */
-    SAC_DBG(SAC_DBG_ENTRY_EXIT, "Exiting.\n");
-    *TotalSize = InputSize - BufferLength;
-    return STATUS_SUCCESS;
-}
-
-VOID
-NTAPI
-PrintTListInfo(IN PSAC_SYSTEM_INFORMATION SacInfo)
-{
-    SAC_DBG(SAC_DBG_ENTRY_EXIT, "Testing: %d %d %I64d\n",
-            SacInfo->BasicInfo.NumberOfPhysicalPages,
-            SacInfo->PerfInfo.AvailablePages,
-            SacInfo->TimeInfo.BootTime);
-}
-
-VOID
-NTAPI
-PutMore(OUT PBOOLEAN ScreenFull)
-{
-    *ScreenFull = FALSE;
-}
-
-BOOLEAN
-RetrieveIpAddressFromString(
-    IN PWCHAR IpString,
-    OUT PULONG IpAddress
-    )
-{
-    return FALSE;
-}
-
-NTSTATUS
-CallQueryIPIOCTL(
-    IN HANDLE DriverHandle,
-    IN PVOID DriverObject,
-    IN HANDLE WaitEvent,
-    IN PIO_STATUS_BLOCK IoStatusBlock,
-    IN PVOID InputBuffer,
-    IN ULONG InputBufferLength,
-    IN PVOID OutputBuffer,
-    IN ULONG OutputBufferLength,
-    IN BOOLEAN PrintMessage,
-    OUT PBOOLEAN MessagePrinted
-    )
-{
-    return STATUS_NOT_IMPLEMENTED;
-}
-
-VOID
-NTAPI
-DoRebootCommand(IN BOOLEAN Reboot)
-{
-    LARGE_INTEGER Timeout, TickCount;
-    NTSTATUS Status;
-    KEVENT Event;
-    SAC_DBG(SAC_DBG_ENTRY_EXIT, "SAC DoRebootCommand: Entering.\n");
-
-    /* Get the current time now, and setup a timeout in 1 second */
-    KeQueryTickCount(&TickCount);
-    Timeout.QuadPart = TickCount.QuadPart / (10000000 / KeQueryTimeIncrement());
-
-    /* Check if the timeout is small enough */
-    if (Timeout.QuadPart < 60 )
-    {
-        /* Show the prompt */
-        ConMgrSimpleEventMessage(Reboot ?
-                                 SAC_RESTART_PROMPT : SAC_SHUTDOWN_PROMPT,
-                                 TRUE);
-
-        /* Do the wait */
-        KeInitializeEvent(&Event, SynchronizationEvent, 0);
-        Timeout.QuadPart = -10000000 * (60 - Timeout.LowPart);
-        KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, &Timeout);
-    }
-
-    /* Do a shutdown or a reboot, based on the request */
     Status = NtShutdownSystem(Reboot ? ShutdownReboot : ShutdownPowerOff);
-
-    /* Check if anyone in the command channel already allocated this */
-    if (!GlobalBuffer)
-    {
-        /* Allocate it */
-        GlobalBuffer = SacAllocatePool(PAGE_SIZE, GLOBAL_BLOCK_TAG);
-        if (!GlobalBuffer)
-        {
-            /* We need the global buffer, bail out without it*/
-            SacPutSimpleMessage(SAC_OUT_OF_MEMORY_PROMPT);
-            SAC_DBG(SAC_DBG_ENTRY_EXIT, "SAC DoRebootCommand: Exiting (1).\n");
-            return;
-        }
-
-        /* Set the size of the buffer */
-        GlobalBufferSize = PAGE_SIZE;
-    }
-
-    /* We came back from a reboot, this doesn't make sense, tell the user */
-    SacPutSimpleMessage(Reboot ? SAC_RESTART_FAIL_PROMPT : SAC_SHUTDOWN_FAIL_PROMPT);
-    _swprintf(GlobalBuffer, GetMessage(SAC_FAIL_PROMPT), Status);
-    SacPutString(GlobalBuffer);
-    SAC_DBG(SAC_DBG_ENTRY_EXIT, "SAC DoRebootCommand: Exiting.\n");
+    ShowFailure(Reboot ? SAC_RESTART_FAIL_PROMPT : SAC_SHUTDOWN_FAIL_PROMPT, Status);
 }
 
 VOID
 NTAPI
 DoFullInfoCommand(VOID)
 {
-    /* Flip the flag */
     GlobalDoThreads = !GlobalDoThreads;
-
-    /* Print out the new state */
-    SacPutSimpleMessage(GlobalDoThreads ? 8 : 7);
+    SacPutSimpleMessage(GlobalDoThreads ? SACDRV_7 : SACDRV_8);
 }
 
 VOID
 NTAPI
 DoPagingCommand(VOID)
 {
-    /* Flip the flag */
     GlobalPagingNeeded = !GlobalPagingNeeded;
-
-    /* Print out the new state */
-    SacPutSimpleMessage(GlobalPagingNeeded ? 10 : 9);
-}
-
-VOID
-NTAPI
-DoSetTimeCommand(IN PCHAR InputTime)
-{
-    SAC_DBG(SAC_DBG_ENTRY_EXIT, "Entering\n");
-}
-
-VOID
-NTAPI
-DoKillCommand(IN PCHAR KillString)
-{
-    SAC_DBG(SAC_DBG_ENTRY_EXIT, "Entering\n");
-}
-
-VOID
-NTAPI
-DoLowerPriorityCommand(IN PCHAR PrioString)
-{
-    SAC_DBG(SAC_DBG_ENTRY_EXIT, "Entering\n");
-}
-
-VOID
-NTAPI
-DoRaisePriorityCommand(IN PCHAR PrioString)
-{
-    SAC_DBG(SAC_DBG_ENTRY_EXIT, "Entering\n");
-}
-
-VOID
-NTAPI
-DoLimitMemoryCommand(IN PCHAR LimitString)
-{
-    SAC_DBG(SAC_DBG_ENTRY_EXIT, "Entering\n");
+    SacPutSimpleMessage(GlobalPagingNeeded ? SACDRV_9 : SACDRV_10);
 }
 
 VOID
 NTAPI
 DoCrashCommand(VOID)
 {
-    SAC_DBG(SAC_DBG_ENTRY_EXIT, "SAC DoCrashCommand: Entering.\n");
-
-    /* Crash the machine */
     KeBugCheckEx(MANUALLY_INITIATED_CRASH, 0, 0, 0, 0);
-    __debugbreak();
-}
-
-VOID
-NTAPI
-DoMachineInformationCommand(VOID)
-{
-    SAC_DBG(SAC_DBG_ENTRY_EXIT, "Entering\n");
-}
-
-VOID
-NTAPI
-DoChannelCommand(IN PCHAR ChannelString)
-{
-    SAC_DBG(SAC_DBG_ENTRY_EXIT, "Entering\n");
-}
-
-VOID
-NTAPI
-DoCmdCommand(IN PCHAR InputString)
-{
-    SAC_DBG(SAC_DBG_ENTRY_EXIT, "Entering\n");
-}
-
-VOID
-NTAPI
-DoLockCommand(VOID)
-{
-    SAC_DBG(SAC_DBG_ENTRY_EXIT, "Entering\n");
-}
-
-FORCEINLINE
-BOOLEAN
-PrintHelpMessage(IN ULONG MessageId,
-                 IN OUT PULONG Count)
-{
-    BOOLEAN ScreenFull;
-    ULONG NewCount;
-
-    /* Get the amount of lines this message will take */
-    NewCount = GetMessageLineCount(MessageId);
-    if ((NewCount + *Count) > SAC_VTUTF8_ROW_HEIGHT)
-    {
-        /* We are going to overflow the screen, wait for input */
-        PutMore(&ScreenFull);
-        if (ScreenFull) return FALSE;
-        *Count = 0;
-    }
-
-    /* Print out the message and update the amount of lines printed */
-    SacPutSimpleMessage(MessageId);
-    *Count += NewCount;
-    return TRUE;
 }
 
 VOID
 NTAPI
 DoHelpCommand(VOID)
 {
-    ULONG Count = 0;
+    static const UCHAR Messages[] =
+    {
+        SACDRV_112, SACDRV_119, SACDRV_12, SACDRV_13, SACDRV_14, SACDRV_15, SACDRV_16,
+        SACDRV_31, SACDRV_18, SACDRV_19, SACDRV_32, SACDRV_20, SACDRV_21, SACDRV_22,
+        SACDRV_23, SACDRV_24, SACDRV_25, SACDRV_27, SACDRV_28, SACDRV_29
+    };
+    ULONG i;
 
-    /* Print out all the help messages */
-    if (!PrintHelpMessage(112, &Count)) return;
-    if (!PrintHelpMessage(12, &Count)) return;
-    if (!PrintHelpMessage(13, &Count)) return;
-    if (!PrintHelpMessage(14, &Count)) return;
-    if (!PrintHelpMessage(15, &Count)) return;
-    if (!PrintHelpMessage(16, &Count)) return;
-    if (!PrintHelpMessage(31, &Count)) return;
-    if (!PrintHelpMessage(18, &Count)) return;
-    if (!PrintHelpMessage(19, &Count)) return;
-    if (!PrintHelpMessage(32, &Count)) return;
-    if (!PrintHelpMessage(20, &Count)) return;
-    if (!PrintHelpMessage(21, &Count)) return;
-    if (!PrintHelpMessage(22, &Count)) return;
-    if (!PrintHelpMessage(23, &Count)) return;
-    if (!PrintHelpMessage(24, &Count)) return;
-    if (!PrintHelpMessage(25, &Count)) return;
-    if (!PrintHelpMessage(27, &Count)) return;
-    if (!PrintHelpMessage(28, &Count)) return;
-    if (!PrintHelpMessage(29, &Count)) return;
+    /* TODO: with paging on, wait for a key after each full screen */
+    for (i = 0; i < RTL_NUMBER_OF(Messages); i++)
+        SacPutSimpleMessage(Messages[i]);
 }
 
-VOID
-NTAPI
-DoGetNetInfo(IN BOOLEAN DoPrint)
+static
+NTSTATUS
+QueryList(
+    _In_ SYSTEM_INFORMATION_CLASS Class,
+    _Outptr_result_maybenull_ PVOID *List)
 {
-    SAC_DBG(SAC_DBG_ENTRY_EXIT, "Entering\n");
+    ULONG Size = PAGE_SIZE, Needed = 0;
+    NTSTATUS Status;
+    PVOID Buffer;
+
+    *List = NULL;
+
+    while (TRUE)
+    {
+        Buffer = SacAllocatePool(Size, GLOBAL_BLOCK_TAG);
+        if (!Buffer)
+            return STATUS_NO_MEMORY;
+
+        Status = ZwQuerySystemInformation(Class, Buffer, Size, &Needed);
+        if (NT_SUCCESS(Status) && Needed)
+        {
+            *List = Buffer;
+            return Status;
+        }
+
+        SacFreePool(Buffer);
+        if (Status != STATUS_INFO_LENGTH_MISMATCH)
+            return Status;
+
+        Size = max(Size, Needed) + PAGE_SIZE;
+    }
 }
 
+static
 VOID
-NTAPI
-DoSetIpAddressCommand(IN PCHAR IpString)
+FreeTaskList(
+    _In_ PTASK_LIST List)
 {
-    SAC_DBG(SAC_DBG_ENTRY_EXIT, "Entering\n");
+    if (List->Processes)
+        SacFreePool(List->Processes);
+
+    if (List->PageFiles)
+        SacFreePool(List->PageFiles);
+
+    SacFreePool(List);
+}
+
+static
+NTSTATUS
+QueryTaskList(
+    _Out_ PTASK_LIST List)
+{
+    NTSTATUS Status;
+
+    RtlZeroMemory(List, sizeof(*List));
+
+    Status = ZwQuerySystemInformation(SystemTimeOfDayInformation, &List->Time, sizeof(List->Time), NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Status = ZwQuerySystemInformation(SystemBasicInformation, &List->Basic, sizeof(List->Basic), NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Status = ZwQuerySystemInformation(SystemFileCacheInformation, &List->Cache, sizeof(List->Cache), NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Status = ZwQuerySystemInformation(SystemPerformanceInformation, &List->Performance, sizeof(List->Performance), NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    /* The list is shown without the page files when they cannot be read */
+    Status = QueryList(SystemPageFileInformation, (PVOID *)&List->PageFiles);
+    if (Status == STATUS_NO_MEMORY)
+        return Status;
+
+    return QueryList(SystemProcessInformation, (PVOID *)&List->Processes);
 }
 
 VOID
 NTAPI
 DoTlistCommand(VOID)
 {
-    NTSTATUS Status;
-    PVOID NewGlobalBuffer;
-    ULONG Size;
-    SAC_DBG(SAC_DBG_ENTRY_EXIT, "SAC DoTlistCommand: Entering.\n");
+    NTSTATUS Status = STATUS_NO_MEMORY;
+    PTASK_LIST List;
 
-    /* Check if a global buffer already exists */
-    if (!GlobalBuffer)
+    List = SacAllocatePool(sizeof(*List), GLOBAL_BLOCK_TAG);
+    if (List)
     {
-        /* It doesn't, allocate one */
-        GlobalBuffer = SacAllocatePool(4096, GLOBAL_BLOCK_TAG);
-        if (GlobalBuffer)
-        {
-            /* Remember its current size */
-            GlobalBufferSize = 4096;
-        }
-        else
-        {
-            /* Out of memory, bail out */
-            SacPutSimpleMessage(11);
-            SAC_DBG(SAC_DBG_ENTRY_EXIT, "SAC DoTlistCommand: Exiting.\n");
-            return;
-        }
+        Status = QueryTaskList(List);
+        /* TODO: show memory, page files and processes, and with GlobalDoThreads the threads too */
+        FreeTaskList(List);
     }
 
-    /* Loop as long as the buffer is too small */
-    while (TRUE)
-    {
-        /* Get the process list */
-        Status = GetTListInfo(GlobalBuffer, GlobalBufferSize, &Size);
-        if ((Status != STATUS_NO_MEMORY) &&
-            (Status != STATUS_INFO_LENGTH_MISMATCH))
-        {
-            /* It fits! Bail out */
-            break;
-        }
+    if (Status == STATUS_NO_MEMORY)
+        SacPutSimpleMessage(SAC_OUT_OF_MEMORY_PROMPT);
+    else if (!NT_SUCCESS(Status))
+        ShowFailure(SACDRV_68, Status);
+}
 
-        /* We need a new bigger buffer */
-        NewGlobalBuffer = SacAllocatePool(GlobalBufferSize + 4096,
-                                          GLOBAL_BLOCK_TAG);
-        if (!NewGlobalBuffer)
-        {
-            /* Out of memory, bail out */
-            SacPutSimpleMessage(11);
-            SAC_DBG(SAC_DBG_ENTRY_EXIT, "SAC DoTlistCommand: Exiting.\n");
-            return;
-        }
+VOID
+NTAPI
+DoSetTimeCommand(
+    _In_ PCHAR InputTime)
+{
+    /* TODO: show the time, or set it when one is given */
+}
 
-        /* Free the old one, update state */
-        SacFreePool(GlobalBuffer);
-        GlobalBufferSize += 4096;
-        GlobalBuffer = NewGlobalBuffer;
-    }
+VOID
+NTAPI
+DoKillCommand(
+    _In_ PCHAR KillString)
+{
+    /* TODO: end the process with the given id */
+}
 
-    /* Did we get here because we have the whole list? */
-    if (!NT_SUCCESS(Status))
-    {
-        /* Nope, print out a failure message */
-        SacPutSimpleMessage(68);
-        _swprintf(GlobalBuffer, GetMessage(48), Status);
-        SacPutString(GlobalBuffer);
-    }
-    else
-    {
-        /* Yep, print out the list */
-        PrintTListInfo(GlobalBuffer);
-    }
+VOID
+NTAPI
+DoLowerPriorityCommand(
+    _In_ PCHAR PrioString)
+{
+    /* TODO: give the process the lowest priority */
+}
 
-    SAC_DBG(SAC_DBG_ENTRY_EXIT, "SAC DoTlistCommand: Exiting.\n");
+VOID
+NTAPI
+DoRaisePriorityCommand(
+    _In_ PCHAR PrioString)
+{
+    /* TODO: raise the priority of the process by one */
+}
+
+VOID
+NTAPI
+DoLimitMemoryCommand(
+    _In_ PCHAR LimitString)
+{
+    /* TODO: limit the memory of the process */
+}
+
+VOID
+NTAPI
+DoMachineInformationCommand(VOID)
+{
+    /* TODO: show the description of the machine */
+}
+
+VOID
+NTAPI
+DoChannelCommand(
+    _In_ PCHAR ChannelString)
+{
+    /* TODO: list, show and close channels */
+}
+
+VOID
+NTAPI
+DoCmdCommand(
+    _In_ PCHAR InputString)
+{
+    /* TODO: ask the command console service for a new channel */
+}
+
+VOID
+NTAPI
+DoLockCommand(VOID)
+{
+    /* TODO: lock the command console channels */
+}
+
+VOID
+NTAPI
+DoSetIpAddressCommand(
+    _In_ PCHAR IpString)
+{
+    /* TODO: list the addresses of the network interfaces, or set one */
 }

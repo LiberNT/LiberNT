@@ -6,6 +6,7 @@
 #include <ntddvol.h>
 #include <ntdddisk.h>
 #include <wdmguid.h>
+#include <ndk/iofuncs.h>
 #include <ndk/psfuncs.h>
 #include <ntdddisk.h>
 #include <section_attribs.h>

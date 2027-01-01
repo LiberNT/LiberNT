@@ -125,7 +125,7 @@ Choose the setup CD or a preinstalled disk image for your architecture on the [L
 > [!NOTE]
 > These are Clang Debug builds, made by GitHub Actions from the `master` branch.
 
-If the download ends in `.zip`, extract it once. On Windows, right-click the ZIP and choose **Extract All**. On Linux with `unzip` installed, run `unzip "name-of-your-download.zip"` using the actual filename. Use the resulting image file in the steps below.
+If the download ends in `.zip`, extract it once with any ZIP tool: on Windows, right-click the ZIP and choose **Extract All** (7-Zip and WinRAR work too), on macOS double-click it, and on Linux with `unzip` installed run `unzip "name-of-your-download.zip"` using the actual filename. Extract only the archive: the `.iso` or `.img` it holds is the file to use, and an `.iso` must not be unpacked further because it is a disc image. Use the resulting file in the steps below.
 
 ### Step 2: Boot It
 

@@ -43,24 +43,39 @@ LdrpFileMatchesChecksum(
     return (ULONG)Sum + Length == *Field;
 }
 
+/* Neither the table nor a name of an untrusted file may lead out of the view */
 static
-VOID
+NTSTATUS
 LdrpReportImports(
     _In_ PVOID View,
+    _In_ SIZE_T ViewSize,
     _In_ PIMAGE_NT_HEADERS NtHeaders,
     _In_ PLDR_CALLBACK Callback,
     _In_opt_ PVOID CallbackContext)
 {
+    const ULONG_PTR End = (ULONG_PTR)View + ViewSize;
     PIMAGE_SECTION_HEADER Section = NULL;
     PIMAGE_IMPORT_DESCRIPTOR Import;
     ULONG Size;
+    PSTR Name;
 
     Import = RtlImageDirectoryEntryToData(View, FALSE, IMAGE_DIRECTORY_ENTRY_IMPORT, &Size);
     if (Import == NULL)
-        return;
+        return STATUS_SUCCESS;
 
-    for (; Import->Name != 0; Import++)
-        Callback(CallbackContext, RtlImageRvaToVa(NtHeaders, View, Import->Name, &Section));
+    for (; (ULONG_PTR)(Import + 1) <= End; Import++)
+    {
+        if (Import->Name == 0)
+            return STATUS_SUCCESS;
+
+        Name = RtlImageRvaToVa(NtHeaders, View, Import->Name, &Section);
+        if ((ULONG_PTR)Name < (ULONG_PTR)View || (ULONG_PTR)Name >= End)
+            return STATUS_IMAGE_CHECKSUM_MISMATCH;
+
+        Callback(CallbackContext, Name);
+    }
+
+    return STATUS_IMAGE_CHECKSUM_MISMATCH;
 }
 
 /* A set low bit of the handle asks for no check, only for the imports and characteristics */
@@ -109,7 +124,7 @@ LdrVerifyImageMatchesChecksum(
             {
                 Characteristics = NtHeaders->FileHeader.Characteristics;
                 if (Callback != NULL)
-                    LdrpReportImports(View, NtHeaders, Callback, CallbackContext);
+                    Status = LdrpReportImports(View, ViewSize, NtHeaders, Callback, CallbackContext);
             }
         }
         _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)

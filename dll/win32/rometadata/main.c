@@ -28,6 +28,11 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(rometadata);
 
+#ifdef __LIBERNT__
+#define OPEN_COPY_MEMORY    0x02
+#define OPEN_TAKE_OWNERSHIP 0x20
+#endif
+
 struct metadata_dispenser
 {
     IMetaDataDispenserEx IMetaDataDispenserEx_iface;
@@ -95,7 +100,13 @@ static HRESULT WINAPI MetaDataDispenser_OpenScope(IMetaDataDispenserEx *iface, c
 
     FIXME("%p %s %lx %s %p semi-stub!\n", iface, debugstr_w(scope), open_flags, debugstr_guid(riid), obj);
 
+#ifdef __LIBERNT__
+    if (!obj) return E_INVALIDARG;
     *obj = NULL;
+    if (!scope || !scope[0]) return E_INVALIDARG;
+#else
+    *obj = NULL;
+#endif
     hr = IMetaDataTables_create_from_file(scope, &tables);
     if (FAILED(hr))
         return hr;
@@ -114,8 +125,16 @@ static HRESULT WINAPI MetaDataDispenser_OpenScopeOnMemory(IMetaDataDispenserEx *
 
     FIXME("%p %p %lu %lx %s %p semi-stub!\n", iface, data, data_size, open_flags, debugstr_guid(riid), obj);
 
+#ifdef __LIBERNT__
+    if (!obj) return E_INVALIDARG;
+    *obj = NULL;
+    if (open_flags & OPEN_TAKE_OWNERSHIP) return E_INVALIDARG;
+    hr = IMetaDataTables_create_from_data(data, data_size, !!(open_flags & OPEN_COPY_MEMORY), &tables);
+    if (FAILED(hr)) return hr;
+#else
     *obj = NULL;
     if (FAILED((hr = IMetaDataTables_create_from_data(data, data_size, &tables)))) return hr;
+#endif
     hr = IMetaDataTables_QueryInterface(tables, riid, (void **)obj);
     IMetaDataTables_Release(tables);
     return hr;

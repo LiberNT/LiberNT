@@ -6,7 +6,7 @@
  */
 
 #include "drivers/storage/ide/atapi/satl.c"
-#include "drivers/storage/ide/atapi/scsi.c"
+#include "drivers/storage/ide/atapi/reqcomplete.c"
 #include <hostrt.h>
 
 #define ATA_STATUS_SENSE_LENGTH \

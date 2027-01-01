@@ -53,6 +53,13 @@ IoAssignDriveLetters(
 
 NTSTATUS
 NTAPI
+IoCreateSymbolicLink2(
+    _In_ PUNICODE_STRING SymbolicLinkName,
+    _In_ PIO_SYMBOLIC_LINK_PARAMETERS Parameters
+);
+
+NTSTATUS
+NTAPI
 IoSynchronousInvalidateDeviceRelations(
     _In_ PDEVICE_OBJECT DeviceObject,
     _In_ DEVICE_RELATION_TYPE Type

@@ -2035,10 +2035,13 @@ ChpeNtGetContextThread(HANDLE ThreadHandle, PCONTEXT ContextRecord)
     NTSTATUS Status;
 
     RtlZeroMemory(&ArmContext, sizeof(ArmContext));
-    ArmContext.ContextFlags = ChpepContextFlagsX64ToArm64(ContextRecord->ContextFlags);
+    ArmContext.ContextFlags = ChpepContextFlagsX64ToArm64(ContextRecord->ContextFlags) | (ContextRecord->ContextFlags & CONTEXT_EXCEPTION_REQUEST);
     Status = NtGetContextThread(ThreadHandle, (PCONTEXT)&ArmContext);
     if (NT_SUCCESS(Status))
+    {
         ChpepContextArm64ToX64((PARM64EC_NT_CONTEXT)ContextRecord, &ArmContext);
+        ContextRecord->ContextFlags |= ArmContext.ContextFlags & (CONTEXT_EXCEPTION_ACTIVE | CONTEXT_SERVICE_ACTIVE | CONTEXT_EXCEPTION_REQUEST | CONTEXT_EXCEPTION_REPORTING);
+    }
     return Status;
 }
 
@@ -2824,6 +2827,35 @@ ChpeRtlVirtualUnwind(ULONG HandlerType, ULONG_PTR ImageBase, ULONG_PTR ControlPc
     ContextRecord->ContextFlags = ContextFlags | (ArmContext.ContextFlags & CONTEXT_UNWOUND_TO_CALL);
     return Handler;
 }
+
+NTSTATUS NTAPI
+ChpeRtlVirtualUnwind2(ULONG HandlerType, ULONG_PTR ImageBase, ULONG_PTR ControlPc, PRUNTIME_FUNCTION FunctionEntry, PCONTEXT ContextRecord, PBOOLEAN MachineFrameUnwound, PVOID *HandlerData, PULONG_PTR EstablisherFrame, PKNONVOLATILE_CONTEXT_POINTERS ContextPointers, PULONG_PTR LowLimit, PULONG_PTR HighLimit, PEXCEPTION_ROUTINE *HandlerRoutine, ULONG UnwindFlags)
+{
+    PEXCEPTION_ROUTINE Handler;
+    PVOID LocalHandlerData = NULL;
+    ULONG_PTR LocalEstablisherFrame = 0;
+
+    if (FunctionEntry == NULL || ContextRecord == NULL || UnwindFlags != 0)
+        return STATUS_INVALID_PARAMETER;
+
+    Handler = ChpeRtlVirtualUnwind(HandlerType, ImageBase, ControlPc, FunctionEntry, ContextRecord, &LocalHandlerData, &LocalEstablisherFrame, ContextPointers);
+
+    if (MachineFrameUnwound != NULL)
+        *MachineFrameUnwound = FALSE;
+    if (HandlerData != NULL && Handler != NULL)
+        *HandlerData = LocalHandlerData;
+    if (EstablisherFrame != NULL)
+        *EstablisherFrame = LocalEstablisherFrame;
+    if (LowLimit != NULL)
+        *LowLimit = (ULONG_PTR)NtCurrentTeb()->NtTib.StackLimit;
+    if (HighLimit != NULL)
+        *HighLimit = (ULONG_PTR)NtCurrentTeb()->NtTib.StackBase;
+    if (HandlerRoutine != NULL)
+        *HandlerRoutine = Handler;
+
+    return STATUS_SUCCESS;
+}
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeRtlVirtualUnwind2), __typeof__(&RtlVirtualUnwind2)), "RtlVirtualUnwind2 bridge signature mismatch");
 
 VOID NTAPI
 ChpeRtlUnwindEx(PVOID TargetFrame, PVOID TargetIp, PEXCEPTION_RECORD ExceptionRecord, PVOID ReturnValue, PCONTEXT ContextRecord, PUNWIND_HISTORY_TABLE HistoryTable)

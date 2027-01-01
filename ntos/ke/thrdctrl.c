@@ -579,6 +579,11 @@ KiSuspendThread(
     UNREFERENCED_PARAMETER(SystemArgument1);
     UNREFERENCED_PARAMETER(SystemArgument2);
 
+#ifdef _M_ARM64
+    if (KiChpeDeferSuspension(KeGetCurrentThread()))
+        return;
+#endif
+
     KeWaitForSingleObject(&KeGetCurrentThread()->SuspendEvent,
                           Suspended,
                           KernelMode,
@@ -1359,7 +1364,11 @@ KeQueryActualGroupAffinityThread(
     }
 }
 
-/* Windows documents the group a thread is confined to this way as becoming its primary group */
+/*
+ * Windows documents the group a thread is confined to this way as becoming its
+ * primary group. No processors stand for those of the process, and processors
+ * the process does not have open their whole group to it.
+ */
 VOID
 NTAPI
 KeSetGroupAffinityThread(
@@ -1367,20 +1376,38 @@ KeSetGroupAffinityThread(
     _In_ USHORT Group,
     _In_ KAFFINITY Affinity)
 {
+    PKPROCESS Process = Thread->Process;
+    KAFFINITY *ProcessAffinity = KiProcessAffinity(Process);
+    KLOCK_QUEUE_HANDLE ProcessLock;
     KI_PROCESSOR_SET NewAffinity;
-    KIRQL OldIrql;
 
     ASSERT_THREAD(Thread);
 
     KiClearProcessorSet(NewAffinity);
     KiAssignGroupOfProcessorSet(NewAffinity, Group, Affinity);
 
-    OldIrql = KiEnterDispatcher();
+    /* The process keeps its processors until the thread is placed on them */
+    KiAcquireProcessLockRaiseToSynch(Process, &ProcessLock);
+
+    if (Affinity == 0)
+    {
+        Group = KiProcessPrimaryGroup(Process);
+        KiCopyProcessorSet(NewAffinity, ProcessAffinity);
+    }
+    else if (!KiIsProcessorSubset(NewAffinity, ProcessAffinity))
+    {
+        KiAssignGroupOfProcessorSet(ProcessAffinity,
+                                    Group,
+                                    KiQueryGroupOfProcessorSet(ProcessAffinity, Group) | KeQueryGroupAffinity(Group));
+    }
+
     KiAcquireThreadLock(Thread);
     KiSetThreadPrimaryGroup(Thread, Group);
     KiSetUserAffinityThread(Thread, NewAffinity);
     KiReleaseThreadLock(Thread);
-    KiExitDispatcher(OldIrql);
+
+    KiReleaseProcessLockFromSynchLevel(&ProcessLock);
+    KiExitDispatcher(ProcessLock.OldIrql);
 }
 
 VOID
@@ -1442,6 +1469,41 @@ KeSetAffinityThread(
     KiExitDispatcher(OldIrql);
 
     return OldAffinity;
+}
+
+/*
+ * Confines a thread to processors of its primary group that its process has.
+ * Processors the machine lacks do not count. Answers whether the mask was one
+ * the process allows; it is looked at and set while the process keeps its own.
+ */
+BOOLEAN
+NTAPI
+KeSetLegacyAffinityThread(
+    _Inout_ PKTHREAD Thread,
+    _In_ KAFFINITY Affinity)
+{
+    PKPROCESS Process = Thread->Process;
+    KLOCK_QUEUE_HANDLE ProcessLock;
+    KI_PROCESSOR_SET NewAffinity;
+    BOOLEAN Allowed;
+
+    ASSERT_THREAD(Thread);
+
+    KiAcquireProcessLockRaiseToSynch(Process, &ProcessLock);
+    KiAcquireThreadLock(Thread);
+
+    KiClearProcessorSet(NewAffinity);
+    KiAssignGroupOfProcessorSet(NewAffinity, KiThreadPrimaryGroup(Thread), Affinity);
+    Allowed = KiAndProcessorSets(NewAffinity, NewAffinity, KeActiveProcessors.Bitmap) &&
+              KiIsProcessorSubset(NewAffinity, KiProcessAffinity(Process));
+    if (Allowed)
+        KiSetUserAffinityThread(Thread, NewAffinity);
+
+    KiReleaseThreadLock(Thread);
+    KiReleaseProcessLockFromSynchLevel(&ProcessLock);
+    KiExitDispatcher(ProcessLock.OldIrql);
+
+    return Allowed;
 }
 
 /*

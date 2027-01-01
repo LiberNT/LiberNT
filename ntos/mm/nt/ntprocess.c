@@ -22,7 +22,7 @@ SIZE_T MmHeapDeCommitFreeBlockThreshold = PAGE_SIZE;
 ULONG MmCritsectTimeoutSeconds = 2592000;
 LARGE_INTEGER MmCriticalSectionTimeout;
 
-static ULONG MiRotatingUniprocessorNumber;
+static LONG MiRotatingUniprocessorNumber;
 
 /*
  * Stacks a thread or a stack-expanding callout gives back are kept for the
@@ -662,13 +662,38 @@ Done:
     return Status;
 }
 
+/* The processors an image asks for: a mask that names only processors there are, or the next one for an image that cannot run on several */
+static
+KAFFINITY
+MiChooseImageAffinity(
+    _In_ PEPROCESS Process,
+    _In_ KAFFINITY Wanted,
+    _In_ BOOLEAN Uniprocessor)
+{
+    KAFFINITY Active = KeQueryGroupAffinity(KeQueryPrimaryGroupProcess(&Process->Pcb));
+    KAFFINITY Chosen;
+
+    if (!Uniprocessor)
+        return (Wanted & ~Active) == 0 ? Wanted : 0;
+
+    do
+    {
+        Chosen = AFFINITY_MASK((ULONG)InterlockedIncrement(&MiRotatingUniprocessorNumber) % (sizeof(KAFFINITY) * 8));
+    } while ((Chosen & Active) == 0);
+    return Chosen;
+}
+
+/* ImageAffinity: the processors the image asks for, or 0. The caller gives them to the process and writes the mask in the PEB. */
 NTSTATUS
 NTAPI
 MmCreatePeb(
     _In_ PEPROCESS Process,
     _In_ PINITIAL_PEB InitialPeb,
-    _Out_ PPEB *BasePeb)
+    _Out_ PPEB *BasePeb,
+    _Out_ PKAFFINITY ImageAffinity)
 {
+    KAFFINITY WantedAffinity = 0;
+    BOOLEAN Uniprocessor = FALSE;
     PPEB Peb = NULL;
     LARGE_INTEGER SectionOffset;
     SIZE_T ViewSize = 0;
@@ -678,6 +703,7 @@ MmCreatePeb(
 
     SectionOffset.QuadPart = 0;
     *BasePeb = NULL;
+    *ImageAffinity = 0;
 
     KeAttachProcess(&Process->Pcb);
 
@@ -708,7 +734,6 @@ MmCreatePeb(
         Peb->OSPlatformId = VER_PLATFORM_WIN32_NT;
         Peb->OSCSDVersion = (USHORT)CmNtCSDVersion;
         Peb->NumberOfProcessors = KeNumberProcessors;
-        Peb->ActiveProcessAffinityMask = 0;
         Peb->BeingDebugged = (BOOLEAN)(Process->DebugPort != NULL);
         Peb->NtGlobalFlag = NtGlobalFlag;
         Peb->HeapSegmentReserve = MmHeapSegmentReserve;
@@ -728,7 +753,6 @@ MmCreatePeb(
         {
             USHORT Magic = NtHeaders->OptionalHeader.Magic;
             USHORT CsdVersion = 0;
-            ULONG_PTR AffinityMask = 0;
             ULONG Win32VersionValue;
             ULONG ConfigSize;
             PVOID Config = RtlImageDirectoryEntryToData(Peb->ImageBaseAddress, TRUE,
@@ -739,14 +763,14 @@ MmCreatePeb(
             {
                 ProbeForRead(Config, RTL_SIZEOF_THROUGH_FIELD(IMAGE_LOAD_CONFIG_DIRECTORY32, CSDVersion), sizeof(ULONG));
                 CsdVersion = ((PIMAGE_LOAD_CONFIG_DIRECTORY32)Config)->CSDVersion;
-                AffinityMask = ((PIMAGE_LOAD_CONFIG_DIRECTORY32)Config)->ProcessAffinityMask;
+                WantedAffinity = ((PIMAGE_LOAD_CONFIG_DIRECTORY32)Config)->ProcessAffinityMask;
             }
             else if (Config != NULL && Magic != IMAGE_NT_OPTIONAL_HDR32_MAGIC &&
                      ConfigSize >= RTL_SIZEOF_THROUGH_FIELD(IMAGE_LOAD_CONFIG_DIRECTORY64, CSDVersion))
             {
                 ProbeForRead(Config, RTL_SIZEOF_THROUGH_FIELD(IMAGE_LOAD_CONFIG_DIRECTORY64, CSDVersion), sizeof(ULONG));
                 CsdVersion = ((PIMAGE_LOAD_CONFIG_DIRECTORY64)Config)->CSDVersion;
-                AffinityMask = (ULONG_PTR)((PIMAGE_LOAD_CONFIG_DIRECTORY64)Config)->ProcessAffinityMask;
+                WantedAffinity = (KAFFINITY)((PIMAGE_LOAD_CONFIG_DIRECTORY64)Config)->ProcessAffinityMask;
             }
 
             if (Magic == IMAGE_NT_OPTIONAL_HDR32_MAGIC)
@@ -777,14 +801,7 @@ MmCreatePeb(
                     Peb->OSCSDVersion = CsdVersion;
             }
 
-            if (AffinityMask != 0)
-                Peb->ActiveProcessAffinityMask = AffinityMask;
-
-            if (NtHeaders->FileHeader.Characteristics & IMAGE_FILE_UP_SYSTEM_ONLY)
-            {
-                Peb->ActiveProcessAffinityMask = AFFINITY_MASK(MiRotatingUniprocessorNumber);
-                MiRotatingUniprocessorNumber = (MiRotatingUniprocessorNumber + 1) % KeNumberProcessors;
-            }
+            Uniprocessor = (NtHeaders->FileHeader.Characteristics & IMAGE_FILE_UP_SYSTEM_ONLY) != 0;
         }
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
@@ -796,7 +813,10 @@ MmCreatePeb(
     KeDetachProcess();
 
     if (NT_SUCCESS(Status))
+    {
         *BasePeb = Peb;
+        *ImageAffinity = MiChooseImageAffinity(Process, WantedAffinity, Uniprocessor);
+    }
 
     return Status;
 }
@@ -818,6 +838,9 @@ MmCreatePeb32(
 
     *BasePeb = NULL;
     SectionOffset.QuadPart = 0;
+    MiProcessSetLowEnd(MI_PROCESS_OF(Process),
+                       (ImageInformation->ImageCharacteristics & IMAGE_FILE_LARGE_ADDRESS_AWARE) ? 0x100000000ULL :
+                                                                                                  0x80000000ULL);
 
     KeAttachProcess(&Process->Pcb);
 
@@ -854,7 +877,6 @@ MmCreatePeb32(
         Peb->OSPlatformId = VER_PLATFORM_WIN32_NT;
         Peb->OSCSDVersion = (USHORT)CmNtCSDVersion;
         Peb->NumberOfProcessors = KeNumberProcessors;
-        Peb->ActiveProcessAffinityMask = (ULONG)Process->Peb->ActiveProcessAffinityMask;
         Peb->NtGlobalFlag = NtGlobalFlag;
         Peb->HeapSegmentReserve = (ULONG)MmHeapSegmentReserve;
         Peb->HeapSegmentCommit = (ULONG)MmHeapSegmentCommit;

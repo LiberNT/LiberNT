@@ -7,6 +7,7 @@ list(APPEND SOURCE
     arrangeacc.c
     scrollmotion.c
     scrollpage.c
+    tempclean.c
     page_sound.cpp
     page_devices.cpp
     page_network.cpp

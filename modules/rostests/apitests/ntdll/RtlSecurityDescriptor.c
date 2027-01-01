@@ -395,6 +395,21 @@ TestValid(VOID)
     ok(!RtlValidSecurityDescriptor(&Absolute), "A list at 8 is valid\n");
 }
 
+static
+VOID
+TestCreate(VOID)
+{
+    SECURITY_DESCRIPTOR Descriptor, Empty;
+    NTSTATUS Status;
+
+    RtlZeroMemory(&Empty, sizeof(Empty));
+    Empty.Revision = SECURITY_DESCRIPTOR_REVISION;
+    RtlFillMemory(&Descriptor, sizeof(Descriptor), 0xCC);
+    Status = RtlCreateSecurityDescriptor(&Descriptor, SECURITY_DESCRIPTOR_REVISION);
+    ok(Status == STATUS_SUCCESS, "Got %lx\n", Status);
+    ok(!memcmp(&Descriptor, &Empty, sizeof(Descriptor)), "The descriptor is not clear\n");
+}
+
 START_TEST(RtlSecurityDescriptor)
 {
     RtlCreateAcl((PACL)Sacl, SACL_BYTES, ACL_REVISION);
@@ -403,6 +418,7 @@ START_TEST(RtlSecurityDescriptor)
     RtlAddAccessAllowedAce((PACL)Dacl, ACL_REVISION, 1, &Group);
     RtlAddAccessAllowedAce((PACL)Dacl, ACL_REVISION, 2, &Group);
 
+    TestCreate();
     TestControl();
     TestConversions();
     TestValid();

@@ -18,16 +18,13 @@ BasepInitializeFiberContext(
     _In_opt_ PVOID Parameter)
 {
     PCONTEXT Context = &Fiber->FiberContext;
-    PULONG Stack = (PULONG)((ULONG_PTR)Fiber->StackBase & ~(ULONG_PTR)15) - 4;
 
-    /* SwitchToFiber returns through the top of the stack and keeps MXCSR in Dr6 */
-    Stack[0] = (ULONG)BaseFiberStartup;
-    Context->Esp = (ULONG)Stack;
+    /* SwitchToFiber keeps MXCSR in Dr6. A function starts 4 bytes below a 16-byte boundary. */
+    Context->Esp = ((ULONG_PTR)Fiber->StackBase & ~(ULONG_PTR)15) - 20;
     Context->Eip = (ULONG)BaseFiberStartup;
     Context->Eax = (ULONG)Start;
     Context->Ebx = (ULONG)Parameter;
     Context->Dr6 = INITIAL_MXCSR;
     Context->FloatSave.ControlWord = INITIAL_FPCSR;
     Context->FloatSave.TagWord = 0xFFFF;
-    Context->ContextFlags = CONTEXT_FULL | CONTEXT_FLOATING_POINT;
 }

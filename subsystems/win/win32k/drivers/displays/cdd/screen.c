@@ -8,7 +8,9 @@
 #include "cdd.h"
 #include <libernt/drivers/directx/dxgkdispbridge.h>
 
+C_ASSERT(DXGK_DISP_DRIVERSPEC_ORIENTATION(DXGK_DISP_DRIVERSPEC_ORIENTATION_90) == DMDO_90);
 C_ASSERT(DXGK_DISP_DRIVERSPEC_ORIENTATION(DXGK_DISP_DRIVERSPEC_ORIENTATION_180) == DMDO_180);
+C_ASSERT(DXGK_DISP_DRIVERSPEC_ORIENTATION(DXGK_DISP_DRIVERSPEC_ORIENTATION_270) == DMDO_270);
 
 static ULONG
 RcddModeOrientation(
@@ -354,7 +356,9 @@ RcddInitScreenInfo(
       }
    }
 
-   RcddInitHardwarePointer(ppdev);
+   /* A turned display refuses the shape for the hardware pointer, so the compositor or GDI has to draw it */
+   if (ppdev->Orientation == DMDO_DEFAULT)
+      RcddInitHardwarePointer(ppdev);
    if (ppdev->HwPointerSupported)
       pDevInfo->flGraphicsCaps |= GCAPS_ASYNCMOVE;
 

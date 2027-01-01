@@ -23,6 +23,7 @@ extern void func_HandleFunctions(void);
 extern void func_InformationClasses(void);
 extern void func_IsDeveloperModeEnabled(void);
 extern void func_MapViewOfFile3(void);
+extern void func_MapViewOfFileExecute(void);
 extern void func_ModuleFunctions(void);
 extern void func_NameErrors(void);
 extern void func_NlsEnumerations(void);
@@ -260,6 +261,7 @@ extern void func_SecurityBaseApis(void);
 extern void func_SignaturePolicyCatalog(void);
 extern void func_SignaturePolicyNested(void);
 extern void func_SystemImageCatalog(void);
+extern void func_SystemTimeAdjustment(void);
 extern void func_SystemTimeChangeTimers(void);
 extern void func_InvalidFatDateTime(void);
 extern void func_TzSpecificLocalTimeEx(void);
@@ -676,6 +678,7 @@ const struct test winetest_testlist[] =
     { "SignaturePolicyCatalog",         func_SignaturePolicyCatalog },
     { "SignaturePolicyNested",         func_SignaturePolicyNested },
     { "SystemImageCatalog",            func_SystemImageCatalog },
+    { "SystemTimeAdjustment",        func_SystemTimeAdjustment },
     { "SystemTimeChangeTimers",      func_SystemTimeChangeTimers },
     { "InvalidFatDateTime",           func_InvalidFatDateTime },
     { "TzSpecificLocalTimeEx",       func_TzSpecificLocalTimeEx },
@@ -837,6 +840,7 @@ const struct test winetest_testlist[] =
     { "WriteFileSeekBack",           func_WriteFileSeekBack },
     { "XState",                      func_XState },
     { "MapViewOfFile3", func_MapViewOfFile3 },
+    { "MapViewOfFileExecute", func_MapViewOfFileExecute },
     { "TokenExports", func_TokenExports },
     { "CheckForReadOnlyResource", func_CheckForReadOnlyResource },
     { "CreateProcessParameters",     func_CreateProcessParameters },

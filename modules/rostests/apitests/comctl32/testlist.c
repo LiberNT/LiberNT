@@ -24,6 +24,7 @@ extern void func_ListViewEmptyMarkup(void);
 extern void func_ListViewArrangeScroll(void);
 extern void func_ListViewFirstPaint(void);
 extern void func_ListViewFocusCues(void);
+extern void func_MonthCalGridInfo(void);
 extern void func_StatusBarHeight(void);
 extern void func_ListViewGroupCells(void);
 extern void func_ListViewGroups(void);
@@ -51,9 +52,11 @@ extern void func_PropSheetRecalc(void);
 extern void func_PropSheetTitle(void);
 extern void func_PropSheetWizardInit(void);
 extern void func_RebarColors(void);
+extern void func_RebarRowHeight(void);
 extern void func_RtlReading(void);
 extern void func_ScrollBarControl(void);
 extern void func_TabControlKeys(void);
+extern void func_TabItemExtra(void);
 extern void func_StatusBarResize(void);
 extern void func_SysLinkIdealSize(void);
 extern void func_ButtonIdealFont(void);
@@ -99,6 +102,7 @@ const struct test winetest_testlist[] =
     { "ListViewArrangeScroll", func_ListViewArrangeScroll },
     { "ListViewFirstPaint", func_ListViewFirstPaint },
     { "ListViewFocusCues", func_ListViewFocusCues },
+    { "MonthCalGridInfo", func_MonthCalGridInfo },
     { "StatusBarHeight", func_StatusBarHeight },
     { "ListViewGroupCells", func_ListViewGroupCells },
     { "ListViewGroups", func_ListViewGroups },
@@ -126,9 +130,11 @@ const struct test winetest_testlist[] =
     { "PropSheetTitle", func_PropSheetTitle },
     { "PropSheetWizardInit", func_PropSheetWizardInit },
     { "RebarColors", func_RebarColors },
+    { "RebarRowHeight", func_RebarRowHeight },
     { "RtlReading", func_RtlReading },
     { "ScrollBarControl", func_ScrollBarControl },
     { "TabControlKeys", func_TabControlKeys },
+    { "TabItemExtra", func_TabItemExtra },
     { "StatusBarResize", func_StatusBarResize },
     { "SysLinkIdealSize", func_SysLinkIdealSize },
     { "ButtonIdealFont", func_ButtonIdealFont },

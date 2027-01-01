@@ -350,6 +350,10 @@ PspExitThread(
 
     PspRunLegoRoutine(&Thread->Tcb);
 
+#ifdef _M_ARM64
+    KiChpeReleaseDeferredApcs(&Thread->Tcb);
+#endif
+
     KeDisableThreadApcQueueing(&Thread->Tcb);
 
     ASSERT(Thread->Tcb.CombinedApcDisable == 0);

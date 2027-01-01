@@ -79,8 +79,9 @@ RtlNewSecurityObjectEx(
     _In_opt_ HANDLE Token,
     _In_ PGENERIC_MAPPING GenericMapping)
 {
-    return RtlpNewSecurityObject(ParentDescriptor, CreatorDescriptor, NewDescriptor, ObjectType ? &ObjectType : NULL,
-                                 ObjectType ? 1 : 0, IsDirectoryObject, AutoInheritFlags, Token, GenericMapping);
+    return RtlNewSecurityObjectWithMultipleInheritance(ParentDescriptor, CreatorDescriptor, NewDescriptor,
+                                                       ObjectType ? &ObjectType : NULL, ObjectType != NULL, IsDirectoryObject,
+                                                       AutoInheritFlags, Token, GenericMapping);
 }
 
 NTSTATUS
@@ -396,21 +397,20 @@ RtlCreateUserSecurityObject(
     _In_ PGENERIC_MAPPING GenericMapping,
     _Outptr_ PSECURITY_DESCRIPTOR *NewDescriptor)
 {
-    PSECURITY_DESCRIPTOR Descriptor;
-    HANDLE Token;
-    NTSTATUS Status;
+    PSECURITY_DESCRIPTOR Creator;
+    HANDLE Token = NULL;
+    NTSTATUS Status = RtlCreateAndSetSD(AceData, AceCount, OwnerSid, GroupSid, &Creator);
 
-    Status = RtlCreateAndSetSD(AceData, AceCount, OwnerSid, GroupSid, &Descriptor);
-    if (!NT_SUCCESS(Status))
-        return Status;
-
-    Status = ZwOpenProcessToken(NtCurrentProcess(), TOKEN_QUERY, &Token);
     if (NT_SUCCESS(Status))
     {
-        Status = RtlNewSecurityObject(NULL, Descriptor, NewDescriptor, IsDirectoryObject, Token, GenericMapping);
-        ZwClose(Token);
+        Status = ZwOpenProcessToken(NtCurrentProcess(), TOKEN_QUERY, &Token);
+        if (NT_SUCCESS(Status))
+        {
+            Status = RtlNewSecurityObject(NULL, Creator, NewDescriptor, IsDirectoryObject, Token, GenericMapping);
+            ZwClose(Token);
+        }
+        RtlpFreeMemory(Creator, TAG_SECURITY);
     }
-    RtlpFreeMemory(Descriptor, TAG_SECURITY);
     return Status;
 }
 
@@ -428,22 +428,20 @@ RtlNewInstanceSecurityObject(
     _In_ HANDLE Token,
     _In_ PGENERIC_MAPPING GenericMapping)
 {
+    BOOLEAN Changed = ParentDescriptorChanged || CreatorDescriptorChanged;
     TOKEN_STATISTICS Statistics;
     ULONG Length;
-    NTSTATUS Status;
+    NTSTATUS Status = ZwQueryInformationToken(Token, TokenStatistics, &Statistics, sizeof(Statistics), &Length);
 
-    Status = ZwQueryInformationToken(Token, TokenStatistics, &Statistics, sizeof(Statistics), &Length);
     if (!NT_SUCCESS(Status))
         return Status;
 
+    /* The caller may pass one variable for both identifiers */
     *NewClientTokenModifiedId = Statistics.ModifiedId;
-    if (!ParentDescriptorChanged && !CreatorDescriptorChanged &&
-        RtlEqualLuid(NewClientTokenModifiedId, OldClientTokenModifiedId))
-    {
-        *NewDescriptor = NULL;
-        return STATUS_SUCCESS;
-    }
-    return RtlNewSecurityObject(ParentDescriptor, CreatorDescriptor, NewDescriptor, IsDirectoryObject, Token, GenericMapping);
+    if (Changed || !RtlEqualLuid(OldClientTokenModifiedId, &Statistics.ModifiedId))
+        return RtlNewSecurityObject(ParentDescriptor, CreatorDescriptor, NewDescriptor, IsDirectoryObject, Token, GenericMapping);
+    *NewDescriptor = NULL;
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS

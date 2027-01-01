@@ -1173,6 +1173,53 @@ ProcCfgBitmap(void)
 
 static
 void
+ProcLowVirtualSize(PMI_PROCESS Process, ULONG64 Limit)
+{
+    const ULONG64 Half = MI_ALLOCATION_GRANULARITY;
+    ULONG64 Base = Limit - Half, Bytes = 2 * Half;
+    ULONG64 Low, Total, Size, Peak;
+
+    if (Limit + Half - 1 > Process->Space.HighestVa)
+        return;
+
+    MiProcessSetLowEnd(Process, Limit);
+    MiProcessQueryLowVirtualSize(Process, &Low, &Peak);
+    MiProcessQueryVirtualSize(Process, &Total, &Peak);
+    CHECK(NT_SUCCESS(MiAllocateVirtualMemory(&Process->Space, &Base, &Bytes, MI_MEM_RESERVE | MI_MEM_RESERVE_PLACEHOLDER,
+                                             MI_PROT_NOACCESS)));
+    MiProcessQueryVirtualSize(Process, &Size, &Peak);
+    CHECK(Size == Total + 2 * Half);
+    MiProcessQueryLowVirtualSize(Process, &Size, &Peak);
+    CHECK(Size == Low + Half && Peak == Size);
+
+    MiProcessSetLowEnd(Process, Limit);
+    MiProcessQueryLowVirtualSize(Process, &Size, &Peak);
+    CHECK(Size == Low + Half && Peak == Size);
+
+    Bytes = Half;
+    CHECK(NT_SUCCESS(MiFreeVirtualMemory(&Process->Space, &Base, &Bytes, MI_MEM_RELEASE | MI_MEM_PRESERVE_PLACEHOLDER)));
+    MiProcessQueryVirtualSize(Process, &Size, &Peak);
+    CHECK(Size == Total + 2 * Half);
+    MiProcessQueryLowVirtualSize(Process, &Size, &Peak);
+    CHECK(Size == Low + Half && Peak == Size);
+
+    Base = Limit;
+    Bytes = 0;
+    CHECK(NT_SUCCESS(MiFreeVirtualMemory(&Process->Space, &Base, &Bytes, MI_MEM_RELEASE)));
+    MiProcessQueryLowVirtualSize(Process, &Size, &Peak);
+    CHECK(Size == Low + Half && Peak == Size);
+
+    Base = Limit - Half;
+    Bytes = 0;
+    CHECK(NT_SUCCESS(MiFreeVirtualMemory(&Process->Space, &Base, &Bytes, MI_MEM_RELEASE)));
+    MiProcessQueryLowVirtualSize(Process, &Size, &Peak);
+    CHECK(Size == Low && Peak == Low + Half);
+    MiProcessQueryVirtualSize(Process, &Size, &Peak);
+    CHECK(Size == Total);
+}
+
+static
+void
 ProcVirtualSize(void)
 {
     static TEST_WORLD World;
@@ -1221,6 +1268,9 @@ ProcVirtualSize(void)
     CHECK(NT_SUCCESS(MiUnmapView(&Process.Space, Base)));
     MiProcessQueryVirtualSize(&Process, &Bytes, &Base);
     CHECK(Bytes == Size - Range && Base == Peak);
+
+    ProcLowVirtualSize(&Process, 0x80000000ULL);
+    ProcLowVirtualSize(&Process, 0x100000000ULL);
 
     MiProcessDelete(&Manager, &Process);
     CHECK(MiSegmentDereferenceAndClose(Segment));

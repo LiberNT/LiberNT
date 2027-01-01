@@ -24,5 +24,4 @@ BasepInitializeFiberContext(
     Context->MxCsr = INITIAL_MXCSR;
     Context->FltSave.ControlWord = INITIAL_FPCSR;
     Context->FltSave.MxCsr = INITIAL_MXCSR;
-    Context->ContextFlags = CONTEXT_FULL;
 }

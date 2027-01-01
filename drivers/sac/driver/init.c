@@ -4,90 +4,75 @@
  * FILE:        drivers/sac/driver/init.c
  * PURPOSE:     Driver for the Server Administration Console (SAC) for EMS
  * PROGRAMMERS: ReactOS Portable Systems Group
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-/* INCLUDES *******************************************************************/
-
 #include "sacdrv.h"
+#include "terminal.h"
 
-/* FUNCTIONS ******************************************************************/
+static
+BOOLEAN
+IsConsoleAvailable(VOID)
+{
+    HEADLESS_RSP_QUERY_INFO Information;
+    SIZE_T InfoSize = sizeof(Information);
+    NTSTATUS Status;
+
+    Status = HeadlessDispatch(HeadlessCmdQueryInformation, NULL, 0, &Information, &InfoSize);
+    if (!NT_SUCCESS(Status) || (Information.PortType == HeadlessUndefinedPortType))
+        return FALSE;
+
+    return (Information.PortType != HeadlessSerialPort) || Information.Serial.TerminalAttached;
+}
+
+static
+PDRIVER_DISPATCH
+RoutineOfRequest(
+    _In_ ULONG MajorFunction)
+{
+    switch (MajorFunction)
+    {
+        case IRP_MJ_SHUTDOWN:
+            return DispatchShutdownControl;
+
+        case IRP_MJ_DEVICE_CONTROL:
+            return DispatchDeviceControl;
+
+        default:
+            return Dispatch;
+    }
+}
 
 NTSTATUS
 NTAPI
-DriverEntry(IN PDRIVER_OBJECT DriverObject,
-            IN PUNICODE_STRING RegistryPath)
+DriverEntry(
+    _In_ PDRIVER_OBJECT Driver,
+    _In_ PUNICODE_STRING RegistryPath)
 {
-    HEADLESS_RSP_QUERY_INFO HeadlessInformation;
-    SIZE_T InfoSize = sizeof(HeadlessInformation);
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Device\\SAC");
+    PDEVICE_OBJECT Console;
+    ULONG MajorFunction;
     NTSTATUS Status;
-    UNICODE_STRING DriverName;
-    PDEVICE_OBJECT DeviceObject;
-    PSAC_DEVICE_EXTENSION DeviceExtension;
-    PAGED_CODE();
-    SAC_DBG(SAC_DBG_ENTRY_EXIT, "Entering.\n");
 
-    /* Check if EMS is enabled in the kernel */
-    Status = HeadlessDispatch(HeadlessCmdQueryInformation,
-                              NULL,
-                              0,
-                              &HeadlessInformation,
-                              &InfoSize);
-    if (NT_SUCCESS(Status) &&
-        (HeadlessInformation.PortType != HeadlessUndefinedPortType) &&
-        ((HeadlessInformation.PortType != HeadlessSerialPort) ||
-         (HeadlessInformation.Serial.TerminalAttached)))
-    {
-        /* It is, so create the device */
-        RtlInitUnicodeString(&DriverName, L"\\Device\\SAC");
-        Status = IoCreateDevice(DriverObject,
-                                sizeof(SAC_DEVICE_EXTENSION),
-                                &DriverName,
-                                FILE_DEVICE_UNKNOWN,
-                                FILE_DEVICE_SECURE_OPEN,
-                                FALSE,
-                                &DeviceObject);
-        if (NT_SUCCESS(Status))
-        {
-            /* Setup the device extension */
-            DeviceExtension = DeviceObject->DeviceExtension;
-            DeviceExtension->Initialized = FALSE;
+    if (!IsConsoleAvailable())
+        return STATUS_PLUGPLAY_NO_DEVICE;
 
-            /* Initialize the driver object */
-            RtlFillMemoryUlong(DriverObject->MajorFunction,
-                               RTL_NUMBER_OF(DriverObject->MajorFunction),
-                               (ULONG_PTR)Dispatch);
-            DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] = DispatchDeviceControl;
-            DriverObject->MajorFunction[IRP_MJ_SHUTDOWN] = DispatchShutdownControl;
-            DriverObject->FastIoDispatch = NULL;
-            DriverObject->DriverUnload = UnloadHandler;
-
-            /* Initialize driver data */
-            if (InitializeGlobalData(RegistryPath, DriverObject))
-            {
-                /* Initialize device data */
-                if (InitializeDeviceData(DeviceObject))
-                {
-                    /* We're all good, register a shutdown notification */
-                    IoRegisterShutdownNotification(DeviceObject);
-                    return Status;
-                }
-            }
-
-            /* One of the initializations failed, bail out */
-            Status = STATUS_INSUFFICIENT_RESOURCES;
-        }
-        else
-        {
-            /* Print a debug statement if enabled */
-            SAC_DBG(SAC_DBG_INIT, "unable to create device object: %X\n", Status);
-        }
-
-        /* Free any data we may have allocated and exit with failure */
-        FreeGlobalData();
-        SAC_DBG(SAC_DBG_ENTRY_EXIT, "Exiting with status 0x%x\n", Status);
+    Status = IoCreateDevice(Driver, sizeof(SAC_DEVICE_EXTENSION), &Name, FILE_DEVICE_UNKNOWN,
+                            FILE_DEVICE_SECURE_OPEN, FALSE, &Console);
+    if (!NT_SUCCESS(Status))
         return Status;
+
+    Driver->DriverUnload = UnloadHandler;
+    for (MajorFunction = 0; MajorFunction <= IRP_MJ_MAXIMUM_FUNCTION; MajorFunction++)
+        Driver->MajorFunction[MajorFunction] = RoutineOfRequest(MajorFunction);
+
+    if (!InitializeGlobalData(RegistryPath, Driver) || !InitializeDeviceData(Console))
+    {
+        DeleteGlobalData();
+        IoDeleteDevice(Console);
+        return STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    /* EMS is not enabled */
-    return STATUS_PORT_DISCONNECTED;
+    IoRegisterShutdownNotification(Console);
+    return STATUS_SUCCESS;
 }
