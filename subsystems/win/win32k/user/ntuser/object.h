@@ -14,7 +14,12 @@ typedef struct _USER_REFERENCE_ENTRY
    PVOID obj;
 } USER_REFERENCE_ENTRY, *PUSER_REFERENCE_ENTRY;
 
+#define USER_PROCESS_HANDLE_QUOTA_DEFAULT 10000
+#define USER_PROCESS_HANDLE_QUOTA_MIN     200
+#define USER_PROCESS_HANDLE_QUOTA_MAX     18000
+
 extern PUSER_HANDLE_TABLE gHandleTable;
+extern ULONG gUserProcessHandleQuota;
 VOID FASTCALL UserReferenceObject(PVOID obj);
 PVOID FASTCALL UserReferenceObjectByHandle(HANDLE handle, HANDLE_TYPE type);
 BOOL FASTCALL UserDereferenceObject(PVOID obj);

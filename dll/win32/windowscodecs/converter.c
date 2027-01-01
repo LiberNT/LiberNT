@@ -3394,6 +3394,38 @@ static HRESULT WINAPI FormatConverter_CopyPalette(IWICFormatConverter *iface,
     return IWICPalette_InitializeFromPalette(palette, This->palette);
 }
 
+#ifdef __LIBERNT__
+static UINT converter_format_bpp(enum pixelformat format)
+{
+    switch (format)
+    {
+    case format_16bppGrayHalf:
+        return 16;
+    case format_32bppCMYK:
+        return 32;
+    case format_48bppRGBHalf:
+        return 48;
+    default:
+        return generic_format_bpp(format);
+    }
+}
+
+static HRESULT check_conversion_size(enum pixelformat src, enum pixelformat dst, const WICRect *rect,
+    UINT stride, UINT size)
+{
+    ULONGLONG row;
+
+    if (src == dst) return S_OK;
+    if (rect->Width < 0 || rect->Height < 0) return E_INVALIDARG;
+    row = ((ULONGLONG)converter_format_bpp(dst) * rect->Width + 7) / 8;
+    if (stride < row) return E_INVALIDARG;
+    if (!rect->Width || !rect->Height) return S_FALSE;
+    if (!pixel_buffer_fits(converter_format_bpp(dst), rect, stride, size)) return WINCODEC_ERR_INSUFFICIENTBUFFER;
+    row = ((ULONGLONG)max(converter_format_bpp(src), 32) * rect->Width + 7) / 8;
+    return row > UINT_MAX / rect->Height ? WINCODEC_ERR_VALUEOVERFLOW : S_OK;
+}
+
+#endif
 static HRESULT WINAPI FormatConverter_CopyPixels(IWICFormatConverter *iface,
     const WICRect *prc, UINT cbStride, UINT cbBufferSize, BYTE *pbBuffer)
 {
@@ -3419,6 +3451,8 @@ static HRESULT WINAPI FormatConverter_CopyPixels(IWICFormatConverter *iface,
 #ifdef __LIBERNT__
         if (This->generic)
             return copypixels_generic(This, prc, cbStride, cbBufferSize, pbBuffer);
+        hr = check_conversion_size(This->src_format->format, This->dst_format->format, prc, cbStride, cbBufferSize);
+        if (hr != S_OK) return hr == S_FALSE ? S_OK : hr;
 #endif
         return This->dst_format->copy_function(This, prc, cbStride, cbBufferSize,
             pbBuffer, This->src_format->format);

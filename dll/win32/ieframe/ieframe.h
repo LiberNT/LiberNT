@@ -95,7 +95,14 @@ typedef struct {
     LONG ref;
 
     DocHost *doc_host;
+#ifdef __LIBERNT__
+    struct list frames;
+#endif
 }  ShellBrowser;
+
+#ifdef __LIBERNT__
+typedef struct FrameBrowser FrameBrowser;
+#endif
 
 typedef struct {
     IHTMLWindow2 IHTMLWindow2_iface;
@@ -158,6 +165,9 @@ struct DocHost {
     struct list task_queue;
 
     LPOLESTR url;
+#ifdef __LIBERNT__
+    LPOLESTR left_url;
+#endif
 
     VARIANT_BOOL silent;
     VARIANT_BOOL offline;
@@ -311,6 +321,11 @@ BOOL HlinkFrame_QI(HlinkFrame*,REFIID,void**);
 
 HRESULT create_browser_service(DocHost*,ShellBrowser**);
 void detach_browser_service(ShellBrowser*);
+#ifdef __LIBERNT__
+BOOL is_same_object(IUnknown*,IUnknown*);
+IWebBrowser2 *get_frame_browser(ShellBrowser*,IHTMLWindow2*,READYSTATE);
+void release_frame_browsers(ShellBrowser*,BOOL);
+#endif
 HRESULT create_shell_ui_helper(IShellUIHelper2**);
 
 void ConnectionPointContainer_Init(ConnectionPointContainer*,IUnknown*);

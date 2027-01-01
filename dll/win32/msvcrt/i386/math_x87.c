@@ -5,6 +5,7 @@
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
+#include <windows.h>
 #include <errno.h>
 #include <float.h>
 #include <math.h>
@@ -31,6 +32,18 @@ double __cdecl _hypot(double x, double y)
         /* FIXME: msvcrt.dll gives 1.0 as both operands of the matherr record, not the caller's */
         return __acrt_report_math_error(_OVERFLOW, "_hypot", x, y, Result, ERANGE);
     }
+
+    return Result;
+}
+
+double __cdecl msvcrt_bessel_max_zero(double Result, int SecondKind)
+{
+    USHORT ProcessMachine, NativeMachine;
+
+    /* Windows 11 x86 on AMD64 gives positive J and negative Y zeros at DBL_MAX. */
+    if (IsWow64Process2(GetCurrentProcess(), &ProcessMachine, &NativeMachine) &&
+        NativeMachine == IMAGE_FILE_MACHINE_AMD64)
+        return SecondKind ? -0.0 : 0.0;
 
     return Result;
 }

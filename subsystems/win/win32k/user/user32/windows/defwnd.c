@@ -99,10 +99,16 @@ UserGetSysColorTable(
     SetLastError(ERROR_INVALID_PARAMETER);
     return FALSE;
   }
-  Previous = (BOOL)NtUserCallOneParam(!!Defaults, ONEPARAM_ROUTINE_ROS_USEDEFAULTSYSCOLORS);
+  if (Defaults)
+  {
+    for (i = 0; i < cElements; i++)
+      lpaRgbValues[i] = (COLORREF)NtUserCallOneParam(i, ONEPARAM_ROUTINE_ROS_GETDEFAULTSYSCOLOR);
+    return TRUE;
+  }
+  Previous = (BOOL)NtUserCallOneParam(FALSE, ONEPARAM_ROUTINE_ROS_USEDEFAULTSYSCOLORS);
   for (i = 0; i < cElements; i++)
     lpaRgbValues[i] = (COLORREF)NtUserCallOneParam(i, ONEPARAM_ROUTINE_ROS_GETSYSCOLOR);
-  if (Previous != !!Defaults)
+  if (Previous)
     NtUserCallOneParam(Previous, ONEPARAM_ROUTINE_ROS_USEDEFAULTSYSCOLORS);
   return TRUE;
 }
@@ -158,17 +164,21 @@ DefWndHandleWindowPosChanging(HWND hWnd, WINDOWPOS *Position)
 static LRESULT
 DefWndHandleWindowPosChanged(HWND hWnd, const WINDOWPOS *Position)
 {
-    RECT Rect;
+    RECT Rect, ParentRect;
     LONG Style;
+    HWND Parent;
 
     if (!Position || !GetClientRect(hWnd, &Rect))
         return 0;
 
     Style = GetWindowLongW(hWnd, GWL_STYLE);
-    MapWindowPoints(hWnd,
-                    (Style & WS_CHILD) ? GetParent(hWnd) : NULL,
-                    (LPPOINT)&Rect,
-                    2);
+    MapWindowPoints(hWnd, NULL, (LPPOINT)&Rect, 2);
+    Parent = (Style & WS_CHILD) ? GetAncestor(hWnd, GA_PARENT) : NULL;
+    if (Parent && GetClientRect(Parent, &ParentRect))
+    {
+        MapWindowPoints(Parent, NULL, (LPPOINT)&ParentRect, 2);
+        OffsetRect(&Rect, -ParentRect.left, -ParentRect.top);
+    }
 
     if (!(Position->flags & SWP_NOCLIENTMOVE))
         SendMessageW(hWnd, WM_MOVE, 0, MAKELONG(Rect.left, Rect.top));

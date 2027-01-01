@@ -14,4 +14,4 @@ add_library(elscore MODULE
 
 set_module_type(elscore win32dll)
 add_importlibs(elscore msvcrt kernel32 ntdll)
-add_cd_file(TARGET elscore DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET elscore DESTINATION libernt/system32 FOR all)

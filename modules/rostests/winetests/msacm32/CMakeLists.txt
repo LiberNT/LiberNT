@@ -1,5 +1,5 @@
 
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/wine)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/wine)
 
 add_executable(msacm32_winetest msacm.c testlist.c)
 set_module_type(msacm32_winetest win32cui)

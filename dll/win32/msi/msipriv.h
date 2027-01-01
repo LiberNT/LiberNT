@@ -435,6 +435,11 @@ typedef struct tagMSIPACKAGE
     UINT   LastActionResult;
     UINT   action_progress_increment;
     HANDLE log_file;
+#if defined(__LIBERNT__) || defined(__REACTOS__)
+    DWORD log_mode;
+    BOOL log_flush;
+    BOOL log_explicit;
+#endif
 
     struct list classes;
     struct list extensions;
@@ -494,6 +499,7 @@ typedef struct tagMSIPACKAGE
     unsigned char property_table_held : 1;
     unsigned char install_validated : 1;
     unsigned char short_file_names : 1;
+    unsigned char no_component_paths : 1;
 #endif
 } MSIPACKAGE;
 
@@ -609,6 +615,9 @@ typedef struct tagMSIFOLDER
     LPWSTR SourceShortPath;
     LPWSTR ResolvedTarget;
     LPWSTR ResolvedSource;
+#ifdef __LIBERNT__
+    WCHAR *InstalledTarget;
+#endif
     enum folder_state State;
     BOOL persistent;
 } MSIFOLDER;
@@ -929,6 +938,7 @@ extern UINT MSI_SetInstallLevel( MSIPACKAGE *package, int iInstallLevel );
 #define WINE_OPENPACKAGEFLAGS_RECACHE 0x80000000
 #ifdef __LIBERNT__
 #define REACTOS_OPENPACKAGEFLAGS_INSTALL 0x40000000
+#define MSI_OPENPACKAGEFLAGS_WRITABLE 0x20000000
 #endif
 extern MSIPACKAGE *MSI_CreatePackage( MSIDATABASE * );
 extern UINT MSI_OpenPackageW( LPCWSTR szPackage, DWORD dwOptions, MSIPACKAGE **pPackage );
@@ -1048,6 +1058,10 @@ extern DWORD gUIFilterRecord;
 extern LPVOID gUIContext;
 extern LPVOID gUIContextRecord;
 extern WCHAR *gszLogFile;
+#if defined(__LIBERNT__) || defined(__REACTOS__)
+extern UINT msi_get_log_settings( WCHAR **path, DWORD *mode, DWORD *attributes );
+extern void msi_start_install_log( MSIPACKAGE *package );
+#endif
 extern HINSTANCE msi_hInstance;
 
 /* action related functions */

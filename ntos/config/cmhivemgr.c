@@ -751,6 +751,7 @@ CmpFlushHiveToDisk(
     _In_ PCMHIVE Hive,
     _In_ BOOLEAN Force)
 {
+    BOOLEAN HardErrors;
     BOOLEAN Written;
 
     if (CmpNoWrite) return STATUS_SUCCESS;
@@ -771,7 +772,10 @@ CmpFlushHiveToDisk(
     }
     /* FIXME: a flush that rewrites the primary file still holds writers off for its whole disk I/O */
     CmpBeginStarveWriters();
+    /* The registry lock is held: a failed write must not wait for somebody to answer it */
+    HardErrors = IoSetThreadHardErrorMode(FALSE);
     Written = Force ? HvReconcileHive(&Hive->Hive) : HvSyncHive(&Hive->Hive);
+    IoSetThreadHardErrorMode(HardErrors);
     CmpEndStarveWriters();
     if (!Written && !Hive->DiskFileBad)
     {
@@ -802,6 +806,7 @@ CmpLazyFlushHive(
     _In_ PCMHIVE Hive)
 {
     HV_LOG_FLUSH Flush;
+    BOOLEAN HardErrors;
     BOOLEAN Written;
 
     ASSERT(CmpTestRegistryLock());
@@ -827,7 +832,9 @@ CmpLazyFlushHive(
     ASSERT(!CmpFlushOnLockRelease);
     CmpUnlockRegistry();
 
+    HardErrors = IoSetThreadHardErrorMode(FALSE);
     Written = HvWriteLogFlush(&Hive->Hive, &Flush);
+    IoSetThreadHardErrorMode(HardErrors);
     HvFinishLogFlush(&Hive->Hive, &Flush, Written);
     if (!Written)
     {

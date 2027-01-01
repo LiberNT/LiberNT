@@ -78,6 +78,7 @@ extern void func__mbsset(void);
 extern void func__mbscat(void);
 extern void func__mbscpy(void);
 extern void func__mbsnbicoll(void);
+extern void func__stricoll(void);
 extern void func__mbscmp(void);
 extern void func__mbccpy(void);
 extern void func__ismbcalpha(void);
@@ -176,6 +177,7 @@ extern void func_fabs(void);
 extern void func_floor(void);
 extern void func_fmod(void);
 extern void func_fpcontrol(void);
+extern void func_fpcontrol_native(void);
 extern void func_frexp(void);
 extern void func_log(void);
 extern void func_log10(void);
@@ -217,8 +219,10 @@ extern void func_Msvcr120Errno(void);
 extern void func_ieee(void);
 extern void func_popen(void);
 extern void func_ProcessHeap(void);
+extern void func_AlignedSize(void);
 extern void func_splitpath(void);
 extern void func_StartupHostCheck(void);
+extern void func_TimeZoneNames(void);
 
 extern void func_legacy_exports(void);
 const struct test winetest_testlist[] =
@@ -299,6 +303,7 @@ const struct test winetest_testlist[] =
     { "_mbscat", func__mbscat },
     { "_mbscpy", func__mbscpy },
     { "_mbsnbicoll", func__mbsnbicoll },
+    { "_stricoll", func__stricoll },
     { "_mbscmp", func__mbscmp },
     { "_mbccpy", func__mbccpy },
     { "_ismbcalpha", func__ismbcalpha },
@@ -421,6 +426,7 @@ const struct test winetest_testlist[] =
     { "libm_sse2_precise", func_libm_sse2_precise },
 #elif defined(_M_AMD64)
     { "fpcontrol", func_fpcontrol },  // x86 / arm need fixing
+    { "fpcontrol_native", func_fpcontrol_native },
 #elif defined(_M_ARM)
     { "__rt_div", func___rt_div },
     { "__fto64", func___fto64 },
@@ -434,8 +440,10 @@ const struct test winetest_testlist[] =
     { "ieee", func_ieee },
     { "popen", func_popen },
     { "ProcessHeap", func_ProcessHeap },
+    { "AlignedSize", func_AlignedSize },
     { "splitpath", func_splitpath },
     { "StartupHostCheck", func_StartupHostCheck },
+    { "TimeZoneNames", func_TimeZoneNames },
     { "_mbstrnlen", func__mbstrnlen },
     { "_mbsstr_l", func__mbsstr_l },
     { "_mbsset_s", func__mbsset_s },

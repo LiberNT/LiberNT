@@ -327,13 +327,12 @@ DxgkPostDisplayCoreFirmwareRequest(
     ASSERT(Args->pPrivateDriverData != NULL);
 }
 
-/* A monitor's desktop starts at its preferred timing; the POST size stands in only for a monitor without one. */
+/* A monitor's source mode starts at its preferred timing, however its path is rotated; the POST size stands in only for a monitor without one. */
 FORCEINLINE
 VOID
 DxgkPostDisplayCoreDesktopSourceSize(
     _In_ UINT MonitorWidth,
     _In_ UINT MonitorHeight,
-    _In_ BOOLEAN Rotated,
     _In_ UINT PostWidth,
     _In_ UINT PostHeight,
     _Out_ PUINT Width,
@@ -345,8 +344,8 @@ DxgkPostDisplayCoreDesktopSourceSize(
         *Height = PostHeight;
         return;
     }
-    *Width = Rotated ? MonitorHeight : MonitorWidth;
-    *Height = Rotated ? MonitorWidth : MonitorHeight;
+    *Width = MonitorWidth;
+    *Height = MonitorHeight;
     ASSERT(*Width != 0);
     ASSERT(*Height != 0);
 }

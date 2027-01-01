@@ -298,6 +298,46 @@ DxgkpAcDcPowerSourceCallback(
     return STATUS_SUCCESS;
 }
 
+static VOID
+NTAPI
+DxgkpDisplayPowerDone(
+    _In_ PDEVICE_OBJECT Monitor,
+    _In_ UCHAR MinorFunction,
+    _In_ POWER_STATE State,
+    _In_opt_ PVOID Context,
+    _In_ PIO_STATUS_BLOCK IoStatus)
+{
+    PDXGKRNL_ADAPTER Adapter = Context;
+    LONG Off;
+
+    UNREFERENCED_PARAMETER(MinorFunction);
+    UNREFERENCED_PARAMETER(IoStatus);
+    ASSERT(Adapter != NULL);
+
+    Off = InterlockedCompareExchange(&Adapter->ConsoleDisplayOff, 0, 0);
+    if ((State.DeviceState == PowerDeviceD3) != (Off != FALSE))
+        DxgkpChildFollowDisplayState(Adapter, Monitor);
+    ExReleaseRundownProtection(&Adapter->RemoveRundownRef);
+}
+
+/* Requests to a monitor device before and after its driver attached run side by side, so the last one done checks the state again */
+VOID
+DxgkpChildFollowDisplayState(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDEVICE_OBJECT Monitor)
+{
+    POWER_STATE State;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(Monitor != NULL);
+
+    if (!ExAcquireRundownProtection(&Adapter->RemoveRundownRef))
+        return;
+    State.DeviceState = InterlockedCompareExchange(&Adapter->ConsoleDisplayOff, 0, 0) ? PowerDeviceD3 : PowerDeviceD0;
+    if (PoRequestPowerIrp(Monitor, IRP_MN_SET_POWER, State, DxgkpDisplayPowerDone, Adapter, NULL) != STATUS_PENDING)
+        ExReleaseRundownProtection(&Adapter->RemoveRundownRef);
+}
+
 static NTSTATUS
 NTAPI
 DxgkpConsoleDisplayCallback(
@@ -308,7 +348,6 @@ DxgkpConsoleDisplayCallback(
 {
     PDXGKRNL_ADAPTER Adapter = (PDXGKRNL_ADAPTER)Context;
     PDEVICE_OBJECT Monitors[16];
-    POWER_STATE State;
     PLIST_ENTRY Entry;
     KIRQL OldIrql;
     ULONG Count = 0;
@@ -319,7 +358,7 @@ DxgkpConsoleDisplayCallback(
     if (Adapter == NULL || Value == NULL || ValueLength != sizeof(ULONG))
         return STATUS_SUCCESS;
 
-    State.DeviceState = (*(PULONG)Value == PowerMonitorOff) ? PowerDeviceD3 : PowerDeviceD0;
+    InterlockedExchange(&Adapter->ConsoleDisplayOff, *(PULONG)Value == PowerMonitorOff);
 
     KeAcquireSpinLock(&Adapter->ChildListLock, &OldIrql);
     for (Entry = Adapter->ChildListHead.Flink;
@@ -339,7 +378,7 @@ DxgkpConsoleDisplayCallback(
 
     for (i = 0; i < Count; i++)
     {
-        PoRequestPowerIrp(Monitors[i], IRP_MN_SET_POWER, State, NULL, NULL, NULL);
+        DxgkpChildFollowDisplayState(Adapter, Monitors[i]);
         ObDereferenceObject(Monitors[i]);
     }
 
@@ -450,8 +489,8 @@ DxgkAcpiEventsStart(
     InitializeListHead(&Events->Queue);
 
     /* Everything a callback touches must exist before the first one can
-     * run -- the power manager calls back with the current value from inside
-     * the registration itself. */
+     * run -- the power manager may call back with the current value before
+     * the registration returns. */
     Events->WorkItem = IoAllocateWorkItem(Adapter->FunctionalDeviceObject);
     if (Events->WorkItem == NULL)
     {
@@ -566,6 +605,7 @@ DxgkAcpiEventsStop(
     {
         PoUnregisterPowerSettingCallback(Adapter->DisplayPowerSettingHandle);
         Adapter->DisplayPowerSettingHandle = NULL;
+        InterlockedExchange(&Adapter->ConsoleDisplayOff, FALSE);
     }
 
     if (!Events->Subscribed)

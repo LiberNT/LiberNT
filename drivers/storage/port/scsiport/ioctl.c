@@ -379,8 +379,12 @@ PdoHandleQueryProperty(
             {
                 // buffer too small
                 PSTORAGE_DESCRIPTOR_HEADER DescriptorHeader = Irp->AssociatedIrp.SystemBuffer;
-                ASSERT(ioStack->Parameters.DeviceIoControl.OutputBufferLength >=
-                       sizeof(STORAGE_DESCRIPTOR_HEADER));
+                if (ioStack->Parameters.DeviceIoControl.OutputBufferLength <
+                    sizeof(STORAGE_DESCRIPTOR_HEADER))
+                {
+                    status = STATUS_BUFFER_TOO_SMALL;
+                    goto completeIrp;
+                }
 
                 // return required size
                 DescriptorHeader->Version = TotalLength;
@@ -394,6 +398,7 @@ PdoHandleQueryProperty(
             // initialize the device descriptor
             PSTORAGE_DEVICE_DESCRIPTOR deviceDescriptor = Irp->AssociatedIrp.SystemBuffer;
 
+            RtlZeroMemory(deviceDescriptor, TotalLength);
             deviceDescriptor->Version = sizeof(STORAGE_DEVICE_DESCRIPTOR);
             deviceDescriptor->Size = TotalLength;
             deviceDescriptor->DeviceType = inquiryData->DeviceType;
@@ -561,8 +566,12 @@ FdoHandleQueryProperty(
     {
         // buffer too small
         PSTORAGE_DESCRIPTOR_HEADER DescriptorHeader = Irp->AssociatedIrp.SystemBuffer;
-        ASSERT(ioStack->Parameters.DeviceIoControl.OutputBufferLength
-               >= sizeof(STORAGE_DESCRIPTOR_HEADER));
+        if (ioStack->Parameters.DeviceIoControl.OutputBufferLength
+            < sizeof(STORAGE_DESCRIPTOR_HEADER))
+        {
+            status = STATUS_BUFFER_TOO_SMALL;
+            goto completeIrp;
+        }
 
         // return required size
         DescriptorHeader->Version = sizeof(STORAGE_ADAPTER_DESCRIPTOR_WIN8);
@@ -645,7 +654,7 @@ ScsiPortDeviceControl(
     {
         case IOCTL_REACTOS_STORAGE_GET_DUMP_INTERFACE:
         {
-            if (comExt->IsFDO)
+            if (comExt->IsFDO || Irp->RequestorMode != KernelMode)
             {
                 status = STATUS_INVALID_DEVICE_REQUEST;
                 break;
@@ -719,6 +728,12 @@ ScsiPortDeviceControl(
                 return IoCallDriver(comExt->LowerDevice, Irp);
             }
 
+            if (Irp->RequestorMode != KernelMode)
+            {
+                status = STATUS_ACCESS_DENIED;
+                break;
+            }
+
             PDUMP_POINTERS dumpPointers = Irp->AssociatedIrp.SystemBuffer;
             if (!VerifyIrpOutBufferSize(Irp, sizeof(*dumpPointers)))
             {
@@ -726,6 +741,7 @@ ScsiPortDeviceControl(
                 break;
             }
 
+            RtlZeroMemory(dumpPointers, sizeof(*dumpPointers));
             dumpPointers->DeviceObject = DeviceObject;
             /* More data.. ? */
 

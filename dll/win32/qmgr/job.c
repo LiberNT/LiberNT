@@ -36,6 +36,9 @@ BOOL transitionJobState(BackgroundCopyJobImpl *job, BG_JOB_STATE from, BG_JOB_ST
     {
         job->state = to;
         ret = TRUE;
+#ifdef __LIBERNT__
+        notify_job_state(job, to);
+#endif
     }
     LeaveCriticalSection(&globalMgr.cs);
     return ret;
@@ -387,6 +390,10 @@ static HRESULT WINAPI BackgroundCopyJob_AddFileSet(IBackgroundCopyJob4 *iface, U
     }
 
     LeaveCriticalSection(&job->cs);
+#ifdef __LIBERNT__
+    if (hr == S_OK)
+        notify_job(job, BG_NOTIFY_JOB_MODIFICATION);
+#endif
 
     return hr;
 }
@@ -448,6 +455,10 @@ static HRESULT WINAPI BackgroundCopyJob_Resume(IBackgroundCopyJob4 *iface)
         SetEvent(globalMgr.jobEvent);
     }
     LeaveCriticalSection(&globalMgr.cs);
+#ifdef __LIBERNT__
+    if (hr == S_OK)
+        notify_job(job, BG_NOTIFY_JOB_MODIFICATION);
+#endif
 
     return hr;
 }
@@ -481,12 +492,22 @@ static HRESULT WINAPI BackgroundCopyJob_Cancel(IBackgroundCopyJob4 *iface)
 
         LIST_FOR_EACH_ENTRY(file, &job->files, BackgroundCopyFileImpl, entryFromJob)
         {
+#ifdef __LIBERNT__
+            if (file->tempFileName[0] && !DeleteFileW(file->tempFileName) &&
+                GetLastError() != ERROR_FILE_NOT_FOUND)
+#else
             if (file->tempFileName[0] && !DeleteFileW(file->tempFileName))
+#endif
             {
                 WARN("Couldn't delete %s (%lu)\n", debugstr_w(file->tempFileName), GetLastError());
                 hr = BG_S_UNABLE_TO_DELETE_FILES;
             }
+#ifdef __LIBERNT__
+            if (file->info.LocalName && !DeleteFileW(file->info.LocalName) &&
+                GetLastError() != ERROR_FILE_NOT_FOUND)
+#else
             if (file->info.LocalName && !DeleteFileW(file->info.LocalName))
+#endif
             {
                 WARN("Couldn't delete %s (%lu)\n", debugstr_w(file->info.LocalName), GetLastError());
                 hr = BG_S_UNABLE_TO_DELETE_FILES;
@@ -496,6 +517,10 @@ static HRESULT WINAPI BackgroundCopyJob_Cancel(IBackgroundCopyJob4 *iface)
     }
 
     LeaveCriticalSection(&job->cs);
+#ifdef __LIBERNT__
+    if (SUCCEEDED(hr))
+        notify_job(job, BG_NOTIFY_JOB_MODIFICATION);
+#endif
     return hr;
 }
 
@@ -537,6 +562,10 @@ static HRESULT WINAPI BackgroundCopyJob_Complete(IBackgroundCopyJob4 *iface)
 
     job->state = BG_JOB_STATE_ACKNOWLEDGED;
     LeaveCriticalSection(&job->cs);
+#ifdef __LIBERNT__
+    if (SUCCEEDED(hr))
+        notify_job(job, BG_NOTIFY_JOB_MODIFICATION);
+#endif
 
     return hr;
 }
@@ -662,6 +691,10 @@ static HRESULT WINAPI BackgroundCopyJob_SetDescription(IBackgroundCopyJob4 *ifac
     }
 
     LeaveCriticalSection(&job->cs);
+#ifdef __LIBERNT__
+    if (hr == S_OK)
+        notify_job(job, BG_NOTIFY_JOB_MODIFICATION);
+#endif
 
     return hr;
 }
@@ -692,6 +725,8 @@ static HRESULT WINAPI BackgroundCopyJob_SetPriority(IBackgroundCopyJob4 *iface, 
     else
         job->priority = priority;
     LeaveCriticalSection(&job->cs);
+    if (hr == S_OK)
+        notify_job(job, BG_NOTIFY_JOB_MODIFICATION);
 
     return hr;
 }
@@ -764,6 +799,22 @@ static HRESULT WINAPI BackgroundCopyJob_SetNotifyInterface(IBackgroundCopyJob4 *
 
     if (is_job_done(job)) return BG_E_INVALID_STATE;
 
+#ifdef __LIBERNT__
+    {
+        IBackgroundCopyCallback2 *new_callback = NULL;
+        BOOL is_callback2 = FALSE;
+
+        if (callback)
+        {
+            hr = IUnknown_QueryInterface(callback, &IID_IBackgroundCopyCallback2, (void **)&new_callback);
+            if (SUCCEEDED(hr))
+                is_callback2 = TRUE;
+            else
+                hr = IUnknown_QueryInterface(callback, &IID_IBackgroundCopyCallback, (void **)&new_callback);
+        }
+        set_job_callback(job, SUCCEEDED(hr) ? new_callback : NULL, is_callback2);
+    }
+#else
     if (job->callback)
     {
         IBackgroundCopyCallback2_Release(job->callback);
@@ -779,6 +830,7 @@ static HRESULT WINAPI BackgroundCopyJob_SetNotifyInterface(IBackgroundCopyJob4 *
         else
             job->callback2 = TRUE;
     }
+#endif
 
     return hr;
 }
@@ -808,6 +860,7 @@ static HRESULT WINAPI BackgroundCopyJob_SetMinimumRetryDelay(IBackgroundCopyJob4
     EnterCriticalSection(&globalMgr.cs);
     job->retry_delay = (delay < BG_MIN_RETRY_DELAY) ? BG_MIN_RETRY_DELAY : delay;
     LeaveCriticalSection(&globalMgr.cs);
+    notify_job(job, BG_NOTIFY_JOB_MODIFICATION);
     return S_OK;
 }
 
@@ -832,6 +885,7 @@ static HRESULT WINAPI BackgroundCopyJob_SetNoProgressTimeout(IBackgroundCopyJob4
     job->no_progress_timeout = timeout;
     LeaveCriticalSection(&globalMgr.cs);
     SetEvent(globalMgr.jobEvent);
+    notify_job(job, BG_NOTIFY_JOB_MODIFICATION);
     return S_OK;
 }
 
@@ -943,6 +997,8 @@ static HRESULT WINAPI BackgroundCopyJob_SetProxySettings(IBackgroundCopyJob4 *if
 
     free(list);
     free(bypass);
+    if (hr == S_OK)
+        notify_job(job, BG_NOTIFY_JOB_MODIFICATION);
     return hr;
 }
 
@@ -1464,6 +1520,7 @@ HRESULT BackgroundCopyJobConstructor(LPCWSTR displayName, BG_JOB_TYPE type, GUID
     This->proxy_list = NULL;
     This->proxy_bypass_list = NULL;
     This->priority = BG_JOB_PRIORITY_NORMAL;
+    This->pending_events = 0;
 #endif
 
     *job = This;
@@ -1491,12 +1548,14 @@ void processJob(BackgroundCopyJobImpl *job)
         if (done)
         {
             transitionJobState(job, BG_JOB_STATE_QUEUED, BG_JOB_STATE_TRANSFERRED);
+#ifndef __LIBERNT__
             if (job->callback && (job->notify_flags & BG_NOTIFY_JOB_TRANSFERRED))
             {
                 TRACE("Calling JobTransferred -->\n");
                 IBackgroundCopyCallback2_JobTransferred(job->callback, (IBackgroundCopyJob*)&job->IBackgroundCopyJob4_iface);
                 TRACE("Called JobTransferred <--\n");
             }
+#endif
             return;
         }
 

@@ -5657,7 +5657,7 @@ HDC wined3d_device_gl_get_backup_dc(struct wined3d_device_gl *device_gl)
             return NULL;
         }
 
-#if defined(__LIBERNT__) && defined(REACTOS_WINE_WDDM)
+#if defined(__LIBERNT__) && defined(LIBERNT_WINE_WDDM)
         if (device_gl->d.adapter->software_rasterizer)
             wined3d_gl_use_software_icd(device_gl->backup_wnd);
 #endif

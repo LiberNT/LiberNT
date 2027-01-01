@@ -50,6 +50,7 @@ typedef struct _LOADER_PARAMETER_BLOCK_HOST *PLOADER_PARAMETER_BLOCK;
 #define STATUS_SUCCESS                   0
 #define STATUS_PENDING                   ((NTSTATUS)0x00000103)
 #define STATUS_CANT_WAIT                 ((NTSTATUS)0xC00000D8)
+#define STATUS_RETRY                     ((NTSTATUS)0xC000022D)
 #define STATUS_INVALID_IMAGE_FORMAT      ((NTSTATUS)0xC000007B)
 #define STATUS_NOT_SUPPORTED             ((NTSTATUS)0xC00000BB)
 #define STATUS_GUARD_PAGE_VIOLATION      ((NTSTATUS)0x80000001)
@@ -157,6 +158,11 @@ extern _Thread_local KIRQL MiHostIrql;
 extern _Thread_local ULONG MiHostReadClusterSize;
 
 typedef VOID (*MI_HOST_DPC_ROUTINE)(PVOID Context);
+typedef VOID (*MI_HOST_PAUSE_HOOK)(PVOID Context);
+
+extern _Thread_local MI_HOST_PAUSE_HOOK MiHostPauseHook;
+extern _Thread_local PVOID MiHostPauseHookContext;
+extern _Thread_local LONG MiHostSuspendBlocks;
 
 KIRQL MiHostRaiseIrql(KIRQL NewIrql);
 VOID MiHostLowerIrql(KIRQL NewIrql);
@@ -165,6 +171,8 @@ VOID MiHostQueueDpc(MI_HOST_DPC_ROUTINE Routine, PVOID Context);
 #define MI_CACHE_ALIGNED                __attribute__((aligned(64)))
 #define MI_CURRENT_CPU()                MiHostCpu
 #define MI_CAN_WAIT()                   (MiHostIrql <= 1)
+#define MI_BLOCK_SUSPEND()              ((void)++MiHostSuspendBlocks)
+#define MI_ALLOW_SUSPEND()              do { MI_ASSERT(MiHostSuspendBlocks > 0); --MiHostSuspendBlocks; } while (0)
 #define MI_RAISE_TO_DISPATCH(i)         (*(i) = MiHostRaiseIrql(2))
 #define MI_RESTORE_IRQL(i)              MiHostLowerIrql(i)
 #define MI_SPIN_INIT(l)                 ((l)->Held = 0)
@@ -225,7 +233,14 @@ static inline __attribute__((no_sanitize("thread"))) ULONG64 MiHostPeek(const vo
 #define MI_PEEK(v)                      MiHostPeek(&(v), sizeof(v))
 #define MI_ATOMIC_READ_POINTER(v)        __atomic_load_n((v), __ATOMIC_SEQ_CST)
 #define MI_ATOMIC_WRITE_POINTER(v, n)    __atomic_store_n((v), (n), __ATOMIC_SEQ_CST)
-#define MI_PAUSE()                      sched_yield()
+static inline void MiHostPause(void)
+{
+    if (MiHostPauseHook != NULL)
+        MiHostPauseHook(MiHostPauseHookContext);
+    else
+        sched_yield();
+}
+#define MI_PAUSE()                      MiHostPause()
 PVOID MiHostWindowPointer(PVOID Window, ULONG Slot);
 ULONG64 MiHostWindowSlot(PVOID Window, PVOID Mapping);
 VOID MiHostWindowRelease(PVOID Window, ULONG Slot);
@@ -236,6 +251,8 @@ VOID MiHostWindowRelease(PVOID Window, ULONG Slot);
 #define ASSERT(e)                       MI_ASSERT(e)
 #define MI_FAULT_READ_AHEAD()           MiHostReadClusterSize
 #define MI_COUNT_EVENT(f, n)            ((VOID)(n))
+#define MiKmSegmentFile(s)             ((s)->FileContext)
+#define MiKmPagingFile(p)              ((p)->Context)
 
 static inline void MiHostAcquireShared(PMI_RWLOCK Lock)
 {

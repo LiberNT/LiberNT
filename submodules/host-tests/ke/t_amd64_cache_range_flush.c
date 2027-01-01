@@ -5,6 +5,11 @@
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
+/* amd64/intrin_i.h includes clang's immintrin.h, which defines _mm_clflushopt as a static inline function.
+   Reached after the include below, the host intrinsics stub's rename macro has already rewritten that
+   definition into the replacement this test defines further down, and the two collide. Read first, the
+   definition keeps its real name */
+#include <immintrin.h>
 #include "ntos/ke/amd64/cpu.c"
 #include <hostrt.h>
 #include <sys/mman.h>
@@ -66,7 +71,9 @@ VOID __wbinvd(VOID) { Wbinvd++; }
 
 static VOID ProcessorFlush(void const *Address)
 {
+#if defined(__x86_64__)
     __asm__ __volatile__(".byte 0x66; clflush %0" : "+m"(*(volatile char *)Address));
+#endif
 }
 
 void _mm_clflushopt(void const *Address)
@@ -86,7 +93,8 @@ static BOOLEAN UnorderedFault(PVOID Address)
     return mprotect(Page, PAGE_SIZE, PROT_READ | PROT_WRITE) == 0;
 }
 
-/* Emulated x86 such as Rosetta runs cache flushes without the read access check, so they never fault there */
+/* Emulated x86 such as Rosetta runs cache flushes without the read access check, so they never fault there, and a host
+   of another architecture has none */
 static BOOLEAN ProbeFault(PVOID Address)
 {
     if (((ULONG_PTR)Address & ~((ULONG_PTR)PAGE_SIZE - 1)) != (ULONG_PTR)Probe)

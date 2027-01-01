@@ -536,7 +536,7 @@ PnpSwCreateDevice(
     Device->Parent = ParentNode->PhysicalDeviceObject;
     Device->PhysicalDeviceObject = Pdo;
 
-    Pdo->Flags &= ~DO_DEVICE_INITIALIZING;
+    InterlockedAnd((PLONG)&Pdo->Flags, ~DO_DEVICE_INITIALIZING);
 
     InsertTailList(&PnpSwDeviceList, &Device->ListEntry);
 
@@ -1204,4 +1204,16 @@ PnpSwDeviceParentRemoved(
         Entry = RemoveHeadList(&Removed);
         PnpSwDeleteDevice(CONTAINING_RECORD(Entry, PNP_SW_DEVICE, ListEntry));
     }
+}
+
+/* A device this bus reported, which SwDeviceCreate places under the root */
+BOOLEAN
+PnpSwIsDevice(
+    _In_ PDEVICE_OBJECT DeviceObject)
+{
+    PAGED_CODE();
+
+    ASSERT(DeviceObject != NULL);
+
+    return PnpSwDriverObject != NULL && DeviceObject->DriverObject == PnpSwDriverObject;
 }

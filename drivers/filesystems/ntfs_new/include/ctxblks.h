@@ -36,15 +36,20 @@ typedef struct _VolumeContextBlock
     ULONGLONG MetadataMoveGeneration;
     EX_RUNDOWN_REF FileWrites;
     EX_RUNDOWN_REF PagingWrites;
+    EX_RUNDOWN_REF ShutdownFlushes;
     FAST_MUTEX VolumeStateMutex;
     SHARE_ACCESS VolumeShareAccess;
     LONG OpenHandleCount;
     LONG VolumeHandleCount;
+    LONG UnlockedVolumeHandleCount;
     PFILE_OBJECT VolumeLockOwner;
+    PVPB DismountVpb;
     PFILE_OBJECT ShrinkOwner;
     ULONGLONG ShrinkVolumeSectors;
     BOOLEAN Dismounting;
     BOOLEAN Dismounted;
+    BOOLEAN DeviceRemoved;
+    BOOLEAN VolumeLockPending;
     /* Each stripe guards the hash buckets of its index modulo the stripe count and the streams in them */
     FAST_MUTEX StreamBucketMutex[NTFS_STREAM_BUCKET_LOCKS];
     NPAGED_LOOKASIDE_LIST StreamLookaside;
@@ -52,10 +57,21 @@ typedef struct _VolumeContextBlock
     LIST_ENTRY LinkHash[256];
     /* Open links change under the exclusive metadata lock, or under the shared one while this is held */
     FAST_MUTEX OpenLinkMutex;
-    /* Opens registered without a link, such as opens by file id */
-    volatile LONG LinklessOpenCount;
+    LIST_ENTRY IdOpens;
+    struct
+    {
+        LIST_ENTRY Active;
+        ULONGLONG Reference;
+        ULONGLONG Parent;
+    } OpenParents[256];
     PNOTIFY_SYNC NotifySync;
     LIST_ENTRY NotifyList;
+    FAST_MUTEX UsnMutex;
+    struct _NTFS_USN_JOURNAL* UsnJournal;
+    ULONGLONG UsnLastJournalId;
+    IO_CSQ UsnWaitQueue;
+    KSPIN_LOCK UsnWaitLock;
+    LIST_ENTRY UsnWaiters;
     TUNNEL Tunnel;
     ULONG BytesPerSector;
 
@@ -187,6 +203,11 @@ NtfsFlushVolume(_In_ PVolumeContextBlock VolCB,
 VOID
 NtfsReleaseDismountedVolume(_In_ PDEVICE_OBJECT VolumeDeviceObject);
 
+NTSTATUS
+NtfsLockOrUnlockVolume(_In_ PDEVICE_OBJECT VolumeDeviceObject,
+                       _In_ PIO_STACK_LOCATION IrpSp,
+                       _In_ BOOLEAN Lock);
+
 PNtfsCachedRecord
 NtfsAcquireCachedRecord(_In_ PVolumeContextBlock VolCB,
                         _In_reads_(Length) PCWSTR Name,
@@ -209,14 +230,16 @@ NtfsEvictCachedRecord(_In_ PVolumeContextBlock VolCB,
                       _In_ BOOLEAN RecordAlreadyFreed);
 
 VOID
-NtfsEvictCachedRecordsUnder(_In_ PVolumeContextBlock VolCB,
-                            _In_reads_(Length) PCWSTR Directory,
-                            _In_ USHORT Length);
+NtfsEvictAllCachedRecords(_In_ PVolumeContextBlock VolCB);
 
 PWCHAR
 NtfsCopyCachedRecordName(_In_ PVolumeContextBlock VolCB,
                          _In_ ULONGLONG FileReference,
                          _Out_ PUSHORT Length);
+
+VOID
+NtfsEvictCachedRecordsOfFile(_In_ PVolumeContextBlock VolCB,
+                             _In_ ULONGLONG FileReference);
 
 typedef struct _NTFS_NATIVE_SCB
 {
@@ -276,6 +299,7 @@ typedef struct _NTFS_LCB_ENTRY
 {
     NTFS_NATIVE_LCB Lcb;
     LIST_ENTRY HashEntry;
+    struct _NTFS_OPEN_PARENT *OpenParent;
 } NTFS_LCB_ENTRY, *PNTFS_LCB_ENTRY;
 
 /* A link whose name was removed while handles stay open is in no parent or hash list. */
@@ -329,6 +353,7 @@ typedef struct _SCB
     LONG TrimOnClose;
     BOOLEAN Deleted;
     BOOLEAN DeletePending;
+    BOOLEAN FinalizingDelete;
     BOOLEAN Unlinked;
     BOOLEAN PagingFile;
     LONG UncleanCount;
@@ -418,6 +443,7 @@ typedef struct _FCB
     BOOLEAN ManageVolumeAccess;
     BOOLEAN RestoreAccess;
     BOOLEAN DismountedVolume;
+    BOOLEAN VolumeUnlocked;
     ULONG CreateOptions;
     ACCESS_MASK DesiredAccess;
     ACCESS_MASK MaximumAccess;
@@ -511,6 +537,52 @@ NtfsGetFileContext(_In_opt_ PFILE_OBJECT FileObject)
 }
 
 FORCEINLINE
+NTSTATUS
+NtfsVolumeHandleStatus(_In_ PVolumeContextBlock VolCB,
+                       _In_ PFILE_OBJECT FileObject,
+                       _In_ NTSTATUS LockedStatus,
+                       _In_ BOOLEAN Modify)
+{
+    PFileContextBlock FileCB = NtfsGetFileContext(FileObject);
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    ASSERT(VolCB != NULL);
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    ASSERT(!NT_SUCCESS(LockedStatus));
+    if (!FileCB)
+        return STATUS_INVALID_PARAMETER;
+    ExAcquireFastMutex(&VolCB->VolumeStateMutex);
+    if (Modify && FileCB->CleanupComplete)
+        Status = STATUS_FILE_CLOSED;
+    else if (VolCB->Dismounted || FileCB->DismountedVolume || FileCB->VolumeUnlocked ||
+             (Modify && VolCB->Dismounting))
+        Status = STATUS_VOLUME_DISMOUNTED;
+    else if (VolCB->VolumeLockOwner == FileObject && !VolCB->VolumeLockPending)
+        Status = LockedStatus;
+    ExReleaseFastMutex(&VolCB->VolumeStateMutex);
+    return Status;
+}
+
+FORCEINLINE
+NTSTATUS
+NtfsIsVolumeMounted(_In_ PDEVICE_OBJECT VolumeDeviceObject,
+                    _In_ PIO_STACK_LOCATION IrpSp)
+{
+    PVolumeContextBlock VolCB = (PVolumeContextBlock)VolumeDeviceObject->DeviceExtension;
+
+    return NtfsVolumeHandleStatus(VolCB, IrpSp->FileObject, STATUS_VOLUME_DISMOUNTED, FALSE);
+}
+
+FORCEINLINE
+NTSTATUS
+NtfsVolumeChangeStatus(_In_ PVolumeContextBlock VolCB,
+                       _In_ PFILE_OBJECT FileObject)
+{
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&VolCB->MetadataResource));
+    return NtfsVolumeHandleStatus(VolCB, FileObject, STATUS_VOLUME_DISMOUNTED, TRUE);
+}
+
+FORCEINLINE
 PFSRTL_ADVANCED_FCB_HEADER
 NtfsGetCommonFcbHeader(_In_ PFileContextBlock FileCB)
 {
@@ -555,6 +627,12 @@ NTSTATUS
 NtfsReadRecordSecurityDescriptor(
     _In_ PNtfsFileRecord File,
     _Outptr_ PSECURITY_DESCRIPTOR *Descriptor);
+
+NTSTATUS
+NtfsSetInternalFileSecurity(_In_ PVolumeContextBlock VolCB,
+                            _In_ HANDLE FileHandle,
+                            _In_ SECURITY_INFORMATION SecurityInformation,
+                            _In_ PSECURITY_DESCRIPTOR SecurityDescriptor);
 
 BOOLEAN
 NtfsSplitParentName(
@@ -664,6 +742,12 @@ NtfsCleanupFailedCreate(_In_ PVolumeContextBlock VolCB,
                         _In_ PFILE_OBJECT FileObject);
 
 VOID
+NtfsFinalizePendingDelete(_In_ PVolumeContextBlock VolCB,
+                          _In_ PFileContextBlock FileCB,
+                          _In_ PFILE_OBJECT FileObject,
+                          _In_ BOOLEAN DeleteLink);
+
+VOID
 NtfsRemoveOpenLink(_In_ PVolumeContextBlock VolCB,
                    _In_ PFileContextBlock FileCB);
 
@@ -757,12 +841,19 @@ NTSTATUS
 NtfsQueryLxMetadata(_In_ PFileContextBlock FileCB,
                     _Inout_ PFILE_STAT_LX_INFORMATION Stat);
 
+FORCEINLINE
+BOOLEAN
+NtfsVolumeDismountStarted(_In_ PVolumeContextBlock VolCB)
+{
+    return ReadBooleanAcquire(&VolCB->Dismounting) || ReadBooleanAcquire(&VolCB->Dismounted);
+}
+
 /* A new handle and a volume lock each publish their own side with a full barrier before reading the other's. */
 FORCEINLINE
 NTSTATUS
 NtfsQueryVolumeOpenState(_In_ PVolumeContextBlock VolCB)
 {
-    if (ReadBooleanAcquire(&VolCB->Dismounting) || ReadBooleanAcquire(&VolCB->Dismounted))
+    if (NtfsVolumeDismountStarted(VolCB))
         return STATUS_VOLUME_DISMOUNTED;
     if (ReadPointerAcquire((PVOID volatile *)&VolCB->VolumeLockOwner) != NULL)
         return STATUS_ACCESS_DENIED;
@@ -830,6 +921,7 @@ NtfsDropVolumeLock(_In_ PVolumeContextBlock VolCB)
     PVOID Previous;
 
     ASSERT(VolCB->VolumeStateMutex.Owner == KeGetCurrentThread());
+    VolCB->VolumeLockPending = FALSE;
     Previous = InterlockedExchangePointer((PVOID volatile *)&VolCB->VolumeLockOwner, NULL);
 
     ASSERT(Previous != NULL);
@@ -1040,3 +1132,14 @@ NtfsTxfNextDirectoryEntry(_In_ PVolumeContextBlock VolCB,
                           _Out_writes_bytes_(*Length) PVOID Buffer,
                           _Inout_ PULONG Length,
                           _Out_ PULONG EntrySize);
+
+/* A cached write may use up the allocation of a stream. Each write to a compressed one needs new clusters, so what is
+ * reserved behind its end is not for the cache. */
+FORCEINLINE
+LONGLONG
+NtfsGetCachedAllocation(_In_ PAttribute Attribute)
+{
+    ASSERT(Attribute->IsNonResident);
+    return (LONGLONG)((Attribute->Flags & ATTR_COMPRESSION_MASK) ? Attribute->NonResident.DataSize
+                                                                 : NtfsAttributeGetPhysicalAllocationSize(Attribute));
+}

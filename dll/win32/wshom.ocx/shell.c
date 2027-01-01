@@ -217,6 +217,9 @@ static HRESULT WINAPI WshExec_get_Status(IWshExec *iface, WshExecStatus *status)
     if (!GetExitCodeProcess(This->info.hProcess, &code))
         return HRESULT_FROM_WIN32(GetLastError());
 
+#ifdef __LIBERNT__
+    *status = code == STILL_ACTIVE ? WshRunning : WshFinished;
+#else
     switch (code)
     {
     case 0:
@@ -228,6 +231,7 @@ static HRESULT WINAPI WshExec_get_Status(IWshExec *iface, WshExecStatus *status)
     default:
         *status = WshFailed;
     }
+#endif
 
     return S_OK;
 }
@@ -284,10 +288,25 @@ static HRESULT WINAPI WshExec_get_ProcessID(IWshExec *iface, int *pid)
 static HRESULT WINAPI WshExec_get_ExitCode(IWshExec *iface, int *code)
 {
     WshExecImpl *This = impl_from_IWshExec(iface);
+#ifdef __LIBERNT__
+    DWORD exit_code;
+
+    TRACE("(%p)->(%p)\n", This, code);
+
+    if (!code)
+        return E_INVALIDARG;
+
+    if (!GetExitCodeProcess(This->info.hProcess, &exit_code))
+        return HRESULT_FROM_WIN32(GetLastError());
+
+    *code = exit_code == STILL_ACTIVE ? 0 : (int)exit_code;
+    return S_OK;
+#else
 
     FIXME("(%p)->(%p): stub\n", This, code);
 
     return E_NOTIMPL;
+#endif
 }
 
 static BOOL CALLBACK enum_thread_wnd_proc(HWND hwnd, LPARAM lParam)
@@ -422,7 +441,11 @@ static HRESULT WshExec_create(BSTR command, IWshExec **ret)
 
     if (SUCCEEDED(hr))
     {
+#ifdef __LIBERNT__
+        if (!CreateProcessW(NULL, command, NULL, NULL, TRUE, 0, NULL, NULL, &si, &object->info))
+#else
         if (!CreateProcessW(NULL, command, NULL, NULL, FALSE, 0, NULL, NULL, &si, &object->info))
+#endif
             hr = HRESULT_FROM_WIN32(GetLastError());
     }
 
@@ -1208,8 +1231,17 @@ static HRESULT WINAPI WshShortcut_Invoke(IWshShortcut *iface, DISPID dispIdMembe
 static HRESULT WINAPI WshShortcut_get_FullName(IWshShortcut *iface, BSTR *name)
 {
     WshShortcut *This = impl_from_IWshShortcut(iface);
+#ifdef __LIBERNT__
+    TRACE("(%p)->(%p)\n", This, name);
+
+    if (!name)
+        return E_POINTER;
+    *name = SysAllocString(This->path_link);
+    return *name ? S_OK : E_OUTOFMEMORY;
+#else
     FIXME("(%p)->(%p): stub\n", This, name);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI WshShortcut_get_Arguments(IWshShortcut *iface, BSTR *Arguments)
@@ -1446,6 +1478,26 @@ static const IWshShortcutVtbl WshShortcutVtbl = {
     WshShortcut_Save
 };
 
+#ifdef __LIBERNT__
+static HRESULT get_full_path(const WCHAR *path, WCHAR **full)
+{
+    DWORD size = GetFullPathNameW(path, 0, NULL, NULL), length;
+
+    *full = NULL;
+    if (!size)
+        return E_INVALIDARG;
+    *full = malloc(size * sizeof(**full));
+    if (!*full)
+        return E_OUTOFMEMORY;
+    length = GetFullPathNameW(path, size, *full, NULL);
+    if (length && length < size)
+        return S_OK;
+    free(*full);
+    *full = NULL;
+    return E_FAIL;
+}
+#endif
+
 static HRESULT WshShortcut_Create(const WCHAR *path, IDispatch **shortcut)
 {
     WshShortcut *object;
@@ -1467,6 +1519,16 @@ static HRESULT WshShortcut_Create(const WCHAR *path, IDispatch **shortcut)
         return hr;
     }
 
+#ifdef __LIBERNT__
+    /* The link object only takes full names, and the script may change the directory before it saves */
+    hr = get_full_path(path, &object->path_link);
+    if (FAILED(hr))
+    {
+        IShellLinkW_Release(object->link);
+        free(object);
+        return hr;
+    }
+#else
     object->path_link = wcsdup(path);
     if (!object->path_link)
     {
@@ -1474,13 +1536,14 @@ static HRESULT WshShortcut_Create(const WCHAR *path, IDispatch **shortcut)
         free(object);
         return E_OUTOFMEMORY;
     }
+#endif
 
     init_classinfo(&IID_IWshShortcut, (IUnknown *)&object->IWshShortcut_iface, &object->classinfo);
     *shortcut = (IDispatch *)&object->IWshShortcut_iface;
 
     if (SUCCEEDED(hr = IShellLinkW_QueryInterface(object->link, &IID_IPersistFile, (void **)&pf)))
     {
-        IPersistFile_Load(pf, path, 0);
+        IPersistFile_Load(pf, object->path_link, 0);
         IPersistFile_Release(pf);
     }
 
@@ -1839,6 +1902,20 @@ static HRESULT split_reg_path(const WCHAR *path, WCHAR **subkey, WCHAR **value)
         *value = NULL;
     }
     else {
+#ifdef __LIBERNT__
+        WCHAR *last = wcsrchr(*subkey, '\\');
+        unsigned int len = last > *subkey ? last - *subkey - 1 : 0;
+        WCHAR *ret;
+
+        ret = malloc((len + 1)*sizeof(WCHAR));
+        if (!ret)
+            return E_OUTOFMEMORY;
+
+        memcpy(ret, *subkey + 1, len*sizeof(WCHAR));
+        ret[len] = 0;
+        *subkey = ret;
+        *value = last + 1;
+#else
         *value = wcsrchr(*subkey, '\\');
         if (*value - *subkey > 1) {
             unsigned int len = *value - *subkey - 1;
@@ -1853,6 +1930,7 @@ static HRESULT split_reg_path(const WCHAR *path, WCHAR **subkey, WCHAR **value)
             *subkey = ret;
         }
         (*value)++;
+#endif
     }
 
     return S_OK;
@@ -2080,8 +2158,57 @@ fail:
 
 static HRESULT WINAPI WshShell3_RegDelete(IWshShell3 *iface, BSTR Name)
 {
+#ifdef __LIBERNT__
+    const WCHAR *path, *value = NULL;
+    WCHAR *subkey = NULL;
+    size_t len;
+    HKEY root;
+    LONG ret;
+
+    TRACE("(%s)\n", debugstr_w(Name));
+
+    if (!Name)
+        return E_POINTER;
+
+    root = get_root_key(Name);
+    if (!root)
+        return HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
+
+    path = wcschr(Name, '\\');
+    if (!path)
+        return HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
+    path++;
+
+    len = lstrlenW(path);
+    if (Name[lstrlenW(Name) - 1] == '\\')
+    {
+        if (len)
+            len--;
+    }
+    else
+    {
+        value = wcsrchr(path, '\\');
+        len = value ? value - path : 0;
+        value = value ? value + 1 : path;
+    }
+
+    subkey = malloc((len + 1) * sizeof(WCHAR));
+    if (!subkey)
+        return E_OUTOFMEMORY;
+    memcpy(subkey, path, len * sizeof(WCHAR));
+    subkey[len] = 0;
+
+    if (value)
+        ret = RegDeleteKeyValueW(root, len ? subkey : NULL, value);
+    else
+        ret = RegDeleteKeyW(root, subkey);
+
+    free(subkey);
+    return HRESULT_FROM_WIN32(ret);
+#else
     FIXME("(%s): stub\n", debugstr_w(Name));
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI WshShell3_LogEvent(IWshShell3 *iface, VARIANT *Type, BSTR Message, BSTR Target, VARIANT_BOOL *out_Success)

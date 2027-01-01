@@ -28,15 +28,15 @@ START_TEST(MessageWaitingIndicator)
 
     SetLastError(0xdeadbeef);
     ok_int(pSetMessageWaitingIndicator(Indicator, 1), FALSE);
-    ok_long(GetLastError(), ERROR_CALL_NOT_IMPLEMENTED);
+    ok_long(GetLastError(), ERROR_INVALID_FUNCTION);
 
     SetLastError(0xdeadbeef);
     ok_int(pSetMessageWaitingIndicator(Indicator, 0), FALSE);
-    ok_long(GetLastError(), ERROR_CALL_NOT_IMPLEMENTED);
+    ok_long(GetLastError(), ERROR_INVALID_FUNCTION);
 
     SetLastError(0xdeadbeef);
     ok_int(pSetMessageWaitingIndicator(NULL, 3), FALSE);
-    ok_long(GetLastError(), ERROR_CALL_NOT_IMPLEMENTED);
+    ok_long(GetLastError(), ERROR_INVALID_FUNCTION);
 
     if (Indicator != INVALID_HANDLE_VALUE)
         CloseHandle(Indicator);

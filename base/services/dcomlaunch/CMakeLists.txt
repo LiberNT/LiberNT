@@ -1,6 +1,6 @@
 spec2def(dcomlaunch.dll dcomlaunch.spec ADD_IMPORTLIB)
 
-add_rpc_files(server ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/comlaunch.idl)
+add_rpc_files(server ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/comlaunch.idl)
 
 add_library(dcomlaunch MODULE
     dcomlaunch.c
@@ -12,4 +12,4 @@ add_library(dcomlaunch MODULE
 
 set_module_type(dcomlaunch win32dll UNICODE)
 add_importlibs(dcomlaunch ole32 advapi32 rpcrt4 msvcrt kernel32 ntdll)
-add_cd_file(TARGET dcomlaunch DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET dcomlaunch DESTINATION libernt/system32 FOR all)

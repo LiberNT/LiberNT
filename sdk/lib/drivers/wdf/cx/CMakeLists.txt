@@ -8,10 +8,10 @@ function(add_wdfcx_stub _target _source)
     add_dependencies(${_target} bugcodes xdk)
     target_compile_definitions(${_target} PRIVATE WDF_DEVICE_NO_WDMSEC_H)
     target_include_directories(${_target} PRIVATE
-        ${REACTOS_SOURCE_DIR}/sdk/lib/drivers/wdf
-        ${REACTOS_SOURCE_DIR}/sdk/lib/drivers/wdf/shared/inc/private/common
-        ${REACTOS_SOURCE_DIR}/sdk/lib/drivers/wdf/kmdf/inc/private
-        ${REACTOS_SOURCE_DIR}/sdk/include/wdf/kmdf/1.17)
+        ${LIBERNT_SOURCE_DIR}/sdk/lib/drivers/wdf
+        ${LIBERNT_SOURCE_DIR}/sdk/lib/drivers/wdf/shared/inc/private/common
+        ${LIBERNT_SOURCE_DIR}/sdk/lib/drivers/wdf/kmdf/inc/private
+        ${LIBERNT_SOURCE_DIR}/sdk/include/wdf/kmdf/1.17)
 endfunction()
 
 add_wdfcx_stub(msgpioclxstub gpioclxstub.c)
@@ -34,12 +34,12 @@ function(add_wdfcx_library _target _source)
     add_library(${_target} MODULE ${_source})
     set_module_type(${_target} kmdfdriver KMDF_VERSION 1.33)
     target_include_directories(${_target} PRIVATE
-        ${REACTOS_SOURCE_DIR}/sdk/lib/drivers/wdf
-        ${REACTOS_SOURCE_DIR}/sdk/lib/drivers/wdf/shared/inc/private/common
-        ${REACTOS_SOURCE_DIR}/sdk/lib/drivers/wdf/kmdf/inc/private)
+        ${LIBERNT_SOURCE_DIR}/sdk/lib/drivers/wdf
+        ${LIBERNT_SOURCE_DIR}/sdk/lib/drivers/wdf/shared/inc/private/common
+        ${LIBERNT_SOURCE_DIR}/sdk/lib/drivers/wdf/kmdf/inc/private)
     target_link_libraries(${_target} libcntpr ${PSEH_LIB})
     add_importlibs(${_target} ntoskrnl hal)
-    add_cd_file(TARGET ${_target} DESTINATION reactos/system32/drivers FOR all)
+    add_cd_file(TARGET ${_target} DESTINATION libernt/system32/drivers FOR all)
 endfunction()
 
 add_wdfcx_library(msgpioclx gpioclx.c)
@@ -49,16 +49,16 @@ add_wdfcx_library(mshwnclx hwnclx.c)
 add_wdfcx_library(ucmcx ucmcx.c)
 add_wdfcx_library(windowstrustedrt treeclx.c)
 add_wdfcx_library(ucmtcpcicx ucmtcpcicx.c)
-target_include_directories(ucmtcpcicx PRIVATE ${REACTOS_SOURCE_DIR}/sdk/include/ddk/UcmTcpci/1.0)
+target_include_directories(ucmtcpcicx PRIVATE ${LIBERNT_SOURCE_DIR}/sdk/include/ddk/UcmTcpci/1.0)
 target_compile_definitions(ucmtcpcicx PRIVATE static_assert=_Static_assert)
 add_wdfcx_library(ucmucsicx ucmucsicx.c)
-target_include_directories(ucmucsicx PRIVATE ${REACTOS_SOURCE_DIR}/sdk/include/ddk/UcmUcsi/1.0)
+target_include_directories(ucmucsicx PRIVATE ${LIBERNT_SOURCE_DIR}/sdk/include/ddk/UcmUcsi/1.0)
 target_compile_definitions(ucmucsicx PRIVATE static_assert=_Static_assert)
 if(MSVC)
     set_property(TARGET ucmucsicx PROPERTY C_STANDARD 11)
 endif()
 add_wdfcx_library(ufx01000 ufx01000.c)
-target_include_directories(ufx01000 PRIVATE ${REACTOS_SOURCE_DIR}/sdk/include/ddk/ufx/1.1)
+target_include_directories(ufx01000 PRIVATE ${LIBERNT_SOURCE_DIR}/sdk/include/ddk/ufx/1.1)
 target_link_libraries(ufx01000 aux_klib)
 
 add_registry_inf(wdfcx_reg.inf)

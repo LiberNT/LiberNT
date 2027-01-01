@@ -93,6 +93,7 @@ static PCWSTR *TargetStrings(PCREDENTIAL_TARGET_INFORMATIONW Info, PCWSTR *Strin
 }
 
 NTSTATUS
+NTAPI
 CredMarshalTargetInfo(
     _In_ PCREDENTIAL_TARGET_INFORMATIONW InTargetInfo,
     _Outptr_result_bytebuffer_(*BufferSize) PUSHORT *Buffer,
@@ -141,6 +142,7 @@ CredMarshalTargetInfo(
 }
 
 NTSTATUS
+NTAPI
 CredUnmarshalTargetInfo(
     _In_reads_bytes_(BufferSize) PUSHORT Buffer,
     _In_ ULONG BufferSize,

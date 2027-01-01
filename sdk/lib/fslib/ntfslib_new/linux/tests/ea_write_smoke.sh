@@ -38,6 +38,11 @@ dd if=/dev/zero bs=520 count=1 status=none |
 # add ARCHIVE while changing only the automatic change timestamp.
 "$driver" --set-basic "$image" /file.bin \
     - - - "$timestamp" 0x1
+basic=$("$driver" --basic "$image" /file.bin)
+set -- $basic
+test "$#" -eq 5
+test "$4" = "$timestamp"
+test "$5" = 0x00000001
 cluster_size=$("$driver" --probe "$image" |
     awk '/^cluster size:/ { print $3 }')
 
@@ -53,7 +58,7 @@ basic=$("$driver" --basic "$image" /file.bin)
 set -- $basic
 test "$#" -eq 5
 test "$4" -gt "$timestamp"
-test "$5" = 0x00000001
+test "$5" = 0x00000021
 
 # Fill the base record with independently written NTFS-3G streams. Stop as
 # soon as the native attribute list appears so the EA case stays compact.

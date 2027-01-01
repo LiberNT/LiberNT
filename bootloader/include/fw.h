@@ -76,6 +76,10 @@ FwFileExists(
     _In_ PCWSTR Path);
 
 BOOLEAN
+FwIsVirtualDisk(
+    _In_ PVOID Firmware);
+
+BOOLEAN
 FwIsUsbVolume(
     _In_ PVOID Device);
 
@@ -242,6 +246,9 @@ FwDebugAnnounce(
 BOOLEAN
 FwArchDebugPutChar(
     _In_ UCHAR Character);
+
+BOOLEAN
+FwArchHasDirectSerial(VOID);
 
 BOOLEAN
 FwArchMemoryUsable(
