@@ -95,26 +95,29 @@ static HDC dc_attr_handle( DC_ATTR *dc_attr )
 
 static BOOL emfdc_record( struct emf *emf, EMR *emr )
 {
-    DWORD len, size;
+    DWORD len;
+    SIZE_T size;
     ENHMETAHEADER *emh;
 
     TRACE( "record %ld, size %ld\n", emr->iType, emr->nSize );
 
     assert( !(emr->nSize & 3) );
 
-    emf->emh->nBytes += emr->nSize;
-    emf->emh->nRecords++;
+    if (emr->nSize > MAXDWORD - emf->emh->nBytes || emf->emh->nRecords == MAXDWORD) return FALSE;
 
     size = HeapSize( GetProcessHeap(), 0, emf->emh );
-    len = emf->emh->nBytes;
+    if (size == (SIZE_T)-1) return FALSE;
+    len = emf->emh->nBytes + emr->nSize;
     if (len > size)
     {
-        size += (size / 2) + emr->nSize;
+        size = size / 2 > MAXDWORD - len ? len : len + size / 2;
         emh = HeapReAlloc( GetProcessHeap(), 0, emf->emh, size );
         if (!emh) return FALSE;
         emf->emh = emh;
     }
-    memcpy( (char *)emf->emh + emf->emh->nBytes - emr->nSize, emr, emr->nSize );
+    memcpy( (char *)emf->emh + emf->emh->nBytes, emr, emr->nSize );
+    emf->emh->nBytes = len;
+    emf->emh->nRecords++;
     return TRUE;
 }
 
@@ -170,7 +173,7 @@ static UINT get_bitmap_info( HDC *hdc, HBITMAP *bitmap, BITMAPINFO *info )
     }
     else
     {
-        unsigned char dib_info_buffer[FIELD_OFFSET(BITMAPINFO, bmiColors[256])];
+        unsigned char dib_info_buffer[FIELD_OFFSET( BITMAPINFO, bmiColors ) + 256 * sizeof(RGBQUAD)];
         BITMAPINFO *dib_info = (BITMAPINFO *)dib_info_buffer;
         BITMAP bmp = dib.dsBm;
         HPALETTE palette;
@@ -220,6 +223,7 @@ static UINT get_bitmap_info( HDC *hdc, HBITMAP *bitmap, BITMAPINFO *info )
         *bitmap = blit_bitmap;
     }
 
+    info->bmiHeader.biClrImportant = 0;
     bpp = info->bmiHeader.biBitCount;
     if (bpp <= 8)
         return sizeof(BITMAPINFOHEADER) + (1 << bpp) * sizeof(RGBQUAD);
@@ -392,10 +396,14 @@ static UINT emfdc_add_handle( struct emf *emf, HGDIOBJ obj )
 
     if (index == emf->handles_size)
     {
+        HGDIOBJ *handles;
+
+        if (emf->handles_size > UINT_MAX / sizeof(*handles) - HANDLE_LIST_INC) return 0;
+        handles = HeapReAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, emf->handles,
+                               (emf->handles_size + HANDLE_LIST_INC) * sizeof(*handles) );
+        if (!handles) return 0;
+        emf->handles = handles;
         emf->handles_size += HANDLE_LIST_INC;
-        emf->handles = HeapReAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY,
-                                    emf->handles,
-                                    emf->handles_size * sizeof(emf->handles[0]) );
     }
     emf->handles[index] = obj;
 
@@ -404,6 +412,16 @@ static UINT emfdc_add_handle( struct emf *emf, HGDIOBJ obj )
         emf->emh->nHandles++;
 
     return index + 1; /* index 0 is reserved for the hmf, so we increment everything by 1 */
+}
+
+/* records the creation of an object, and drops its handle when that fails */
+static UINT emfdc_record_object( struct emf *emf, EMR *emr, UINT index )
+{
+    if (!index) return 0;
+    if (emfdc_record( emf, emr )) return index;
+    emf->handles[index - 1] = 0;
+    emf->cur_handles--;
+    return 0;
 }
 
 static UINT emfdc_find_object( struct emf *emf, HGDIOBJ obj )
@@ -489,15 +507,14 @@ static DWORD emfdc_create_brush( struct emf *emf, HBRUSH brush )
             emr.lb.lbColor = logbrush.lbColor;
             emr.lb.lbHatch = logbrush.lbHatch;
 
-            if(!emfdc_record( emf, &emr.emr ))
-                index = 0;
+            index = emfdc_record_object( emf, &emr.emr, index );
         }
       break;
     case BS_PATTERN:
     case BS_DIBPATTERN:
         {
             EMRCREATEDIBPATTERNBRUSHPT *emr;
-            char buffer[FIELD_OFFSET( BITMAPINFO, bmiColors[256] )];
+            char buffer[FIELD_OFFSET( BITMAPINFO, bmiColors ) + 256 * sizeof(RGBQUAD)];
             BITMAPINFO *info = (BITMAPINFO *)buffer;
             DWORD info_size;
             UINT usage;
@@ -545,7 +562,7 @@ static DWORD emfdc_create_brush( struct emf *emf, HBRUSH brush )
             memcpy( (BYTE *)emr + emr->offBmi, info, emr->cbBmi );
             NtGdiIcmBrushInfo( 0, brush, NULL, (char *)emr + emr->offBits, NULL, NULL, NULL, 0 );
 
-            if (!emfdc_record( emf, &emr->emr )) index = 0;
+            index = emfdc_record_object( emf, &emr->emr, index );
             HeapFree( GetProcessHeap(), 0, emr );
         }
         break;
@@ -622,7 +639,7 @@ static BOOL emfdc_create_font( struct emf *emf, HFONT font )
     emr.elfw.elfPanose.bMidline         = PAN_NO_FIT;
     emr.elfw.elfPanose.bXHeight         = PAN_NO_FIT;
 
-    return emfdc_record( emf, &emr.emr ) ? index : 0;
+    return emfdc_record_object( emf, &emr.emr, index );
 }
 
 static BOOL emfdc_select_font( DC_ATTR *dc_attr, HFONT font )
@@ -706,8 +723,8 @@ static DWORD emfdc_ext_create_pen( struct emf *emf, HPEN pen )
 
     emr->emr.iType = EMR_EXTCREATEPEN;
     emr->emr.nSize = emr_size;
-    emr->ihPen = ret = emfdc_add_handle( emf, pen );
-    ret = emfdc_record( emf, &emr->emr ) ? ret : 0;
+    emr->ihPen = emfdc_add_handle( emf, pen );
+    ret = emfdc_record_object( emf, &emr->emr, emr->ihPen );
 
 out:
     free( emr );
@@ -726,7 +743,7 @@ static DWORD emfdc_create_pen( struct emf *emf, HPEN hPen )
     emr.emr.iType = EMR_CREATEPEN;
     emr.emr.nSize = sizeof(emr);
     emr.ihPen = index = emfdc_add_handle( emf, hPen );
-    return emfdc_record( emf, &emr.emr ) ? index : 0;
+    return emfdc_record_object( emf, &emr.emr, index );
 }
 
 static BOOL emfdc_select_pen( DC_ATTR *dc_attr, HPEN pen )
@@ -764,7 +781,7 @@ static BOOL emfdc_select_pen( DC_ATTR *dc_attr, HPEN pen )
 
 static DWORD emfdc_create_palette( struct emf *emf, HPALETTE hPal )
 {
-    BYTE data[offsetof( EMRCREATEPALETTE, lgpl.palPalEntry[256] )];
+    BYTE data[offsetof( EMRCREATEPALETTE, lgpl.palPalEntry ) + 256 * sizeof(PALETTEENTRY)];
     EMRCREATEPALETTE *hdr = (EMRCREATEPALETTE *)data;
     WORD i;
 
@@ -778,16 +795,14 @@ static DWORD emfdc_create_palette( struct emf *emf, HPALETTE hPal )
     for (i = 0; i < hdr->lgpl.palNumEntries; i++)
     {
         hdr->lgpl.palPalEntry[i].peFlags = 0;
-        emfdc_add_palette_entry( emf, hdr->lgpl.palPalEntry + i );
+        if (!emfdc_add_palette_entry( emf, hdr->lgpl.palPalEntry + i )) return 0;
     }
 
     hdr->emr.iType = EMR_CREATEPALETTE;
     hdr->emr.nSize = offsetof( EMRCREATEPALETTE, lgpl.palPalEntry[hdr->lgpl.palNumEntries] );
     hdr->ihPal = emfdc_add_handle( emf, hPal );
 
-    if (!emfdc_record( emf, &hdr->emr ))
-        hdr->ihPal = 0;
-    return hdr->ihPal;
+    return emfdc_record_object( emf, &hdr->emr, hdr->ihPal );
 }
 
 BOOL EMFDC_SelectPalette( DC_ATTR *dc_attr, HPALETTE palette )
@@ -1662,15 +1677,32 @@ BOOL EMFDC_AlphaBlend( DC_ATTR *dc_attr, INT x_dst, INT y_dst, INT width_dst, IN
 BOOL EMFDC_PatBlt( DC_ATTR *dc_attr, INT left, INT top, INT width, INT height, DWORD rop )
 {
     struct emf *emf = get_dc_emf( dc_attr );
+    RECTL *bounds = &dc_attr->emf_bounds;
+    LONGLONG right = (LONGLONG)left + width, bottom = (LONGLONG)top + height;
+    POINT points[2];
     EMRBITBLT emr;
     BOOL ret;
 
+    if (right < INT_MIN || right > INT_MAX || bottom < INT_MIN || bottom > INT_MAX) return FALSE;
+    points[0].x = left;
+    points[0].y = top;
+    points[1].x = right;
+    points[1].y = bottom;
+    if (!LPtoDP( dc_attr_handle( dc_attr ), points, 2 )) return FALSE;
+
     emr.emr.iType = EMR_BITBLT;
     emr.emr.nSize = sizeof(emr);
-    emr.rclBounds.left = left;
-    emr.rclBounds.top = top;
-    emr.rclBounds.right = left + width - 1;
-    emr.rclBounds.bottom = top + height - 1;
+    if (points[0].x == points[1].x || points[0].y == points[1].y)
+    {
+        emr.rclBounds = empty_bounds;
+    }
+    else
+    {
+        emr.rclBounds.left = min( points[0].x, points[1].x );
+        emr.rclBounds.top = min( points[0].y, points[1].y );
+        emr.rclBounds.right = max( points[0].x, points[1].x ) - 1;
+        emr.rclBounds.bottom = max( points[0].y, points[1].y ) - 1;
+    }
     emr.xDest = left;
     emr.yDest = top;
     emr.cxDest = width;
@@ -1692,7 +1724,16 @@ BOOL EMFDC_PatBlt( DC_ATTR *dc_attr, INT left, INT top, INT width, INT height, D
     emr.cbBitsSrc = 0;
 
     ret = emfdc_record( emf, &emr.emr );
-    if (ret) emfdc_update_bounds( emf, &emr.rclBounds );
+    if (!ret || emr.rclBounds.left > emr.rclBounds.right) return ret;
+    if (bounds->left > bounds->right)
+    {
+        *bounds = emr.rclBounds;
+        return ret;
+    }
+    bounds->left   = min( bounds->left,   emr.rclBounds.left );
+    bounds->top    = min( bounds->top,    emr.rclBounds.top );
+    bounds->right  = max( bounds->right,  emr.rclBounds.right );
+    bounds->bottom = max( bounds->bottom, emr.rclBounds.bottom );
     return ret;
 }
 
@@ -1732,7 +1773,7 @@ BOOL EMFDC_MaskBlt( DC_ATTR *dc_attr, INT x_dst, INT y_dst, INT width_dst, INT h
                     HDC hdc_src, INT x_src, INT y_src, HBITMAP mask,
                     INT x_mask, INT y_mask, DWORD rop )
 {
-    unsigned char mask_info_buffer[FIELD_OFFSET(BITMAPINFO, bmiColors[256])];
+    unsigned char mask_info_buffer[FIELD_OFFSET( BITMAPINFO, bmiColors ) + 256 * sizeof(RGBQUAD)];
     BITMAPINFO *mask_bits_info = (BITMAPINFO *)mask_info_buffer;
     struct emf *emf = get_dc_emf( dc_attr );
     BITMAPINFO mask_info = {{ sizeof( mask_info.bmiHeader ) }};
@@ -1827,7 +1868,7 @@ err:
 BOOL EMFDC_PlgBlt( DC_ATTR *dc_attr, const POINT *points, HDC hdc_src, INT x_src, INT y_src,
                    INT width, INT height, HBITMAP mask, INT x_mask, INT y_mask )
 {
-    unsigned char mask_info_buffer[FIELD_OFFSET(BITMAPINFO, bmiColors[256])];
+    unsigned char mask_info_buffer[FIELD_OFFSET( BITMAPINFO, bmiColors ) + 256 * sizeof(RGBQUAD)];
     BITMAPINFO *mask_bits_info = (BITMAPINFO *)mask_info_buffer;
     struct emf *emf = get_dc_emf( dc_attr );
     BITMAPINFO mask_info = {{ sizeof( mask_info.bmiHeader ) }};
@@ -2819,7 +2860,7 @@ HENHMETAFILE WINAPI CloseEnhMetaFile( HDC hdc )
     HENHMETAFILE hmf;
     struct emf *emf;
     DC_ATTR *dc_attr;
-    HANDLE mapping = 0;
+    HANDLE mapping = 0, kept = NULL;
 
     TRACE("(%p)\n", hdc );
 
@@ -2850,10 +2891,12 @@ HENHMETAFILE WINAPI CloseEnhMetaFile( HDC hdc )
         emf->emh = MapViewOfFile( mapping, FILE_MAP_READ, 0, 0, 0 );
         TRACE( "view = %p\n", emf->emh );
         CloseHandle( mapping );
-        CloseHandle( emf->file );
+        kept = MF_ReopenForReading( emf->file );
     }
 
     hmf = EMF_Create_HENHMETAFILE( emf->emh, emf->emh->nBytes, emf->file != 0 );
+    if (kept && hmf) EMF_KeepFile( hmf, kept );
+    else if (kept) CloseHandle( kept );
     emf->file = 0;
     emf->emh = NULL;  /* So it won't be deleted */
     DeleteDC( hdc );

@@ -109,10 +109,12 @@ W32kRawInputReceiver(
         *NoLegacy = (Registration->dwFlags & RIDEV_EXMODEMASK) == RIDEV_NOLEGACY;
         return Target;
     }
-    if ((Registration->dwFlags & RIDEV_INPUTSINK) ||
-        ((Registration->dwFlags & RIDEV_EXINPUTSINK) && !ForegroundRegistered))
-        return W32kValidateWindow(Registration->hwndTarget);
-    return NULL;
+    if (!(Registration->dwFlags & RIDEV_INPUTSINK) &&
+        (!(Registration->dwFlags & RIDEV_EXINPUTSINK) || ForegroundRegistered))
+        return NULL;
+    /* A window of a desktop that is not shown gets no input in the background */
+    Target = W32kValidateWindow(Registration->hwndTarget);
+    return (Target != NULL && Target->Desktop == W32kGetInputDesktop()) ? Target : NULL;
 }
 
 static
@@ -234,6 +236,34 @@ W32kDeliverRawInputUsage(
         W32kPostRawInput(Target, Type, Device, Code, Data, Size, Time);
     }
     return NoLegacy;
+}
+
+/* Whether RIDEV_NOLEGACY takes the keyboard messages, for a key that no raw input tells of */
+BOOLEAN
+W32kLegacyKeysSuppressed(VOID)
+{
+    PW32K_INPUT_QUEUE ForegroundInput;
+    PW32K_FULL_PROCESS FullProcess;
+    PW32K_PROCESS Foreground;
+    BOOLEAN ForegroundRegistered;
+    BOOLEAN Suppress;
+    PLIST_ENTRY Link;
+    WPARAM Code;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (IsListEmpty(&W32kRawInputProcesses))
+        return FALSE;
+    Foreground = W32kForegroundProcess(&ForegroundInput);
+    ForegroundRegistered = W32kForegroundRegistered(Foreground, W32K_RAW_USAGE_PAGE_GENERIC, W32K_RAW_USAGE_KEYBOARD);
+    for (Link = W32kRawInputProcesses.Flink; Link != &W32kRawInputProcesses; Link = Link->Flink)
+    {
+        FullProcess = CONTAINING_RECORD(Link, W32K_FULL_PROCESS, RawInputLink);
+        if (W32kRawInputReceiver(FullProcess, W32K_RAW_USAGE_PAGE_GENERIC, W32K_RAW_USAGE_KEYBOARD, Foreground,
+                                 ForegroundInput, ForegroundRegistered, &Code, &Suppress) != NULL && Suppress)
+            return TRUE;
+    }
+    return FALSE;
 }
 
 BOOLEAN
@@ -407,6 +437,8 @@ DWORD
 W32kCheckRegistration(
     _In_ const RAWINPUTDEVICE *Device)
 {
+    PW32K_WINDOW Target;
+
     ASSERT(W32kIsUserLocked());
 
     if (Device->dwFlags & ~W32K_RIDEV_VALID)
@@ -415,8 +447,13 @@ W32kCheckRegistration(
         return (Device->hwndTarget != NULL) ? ERROR_INVALID_PARAMETER : ERROR_SUCCESS;
     if ((Device->dwFlags & (RIDEV_INPUTSINK | RIDEV_EXINPUTSINK)) && Device->hwndTarget == NULL)
         return ERROR_INVALID_PARAMETER;
-    if (Device->hwndTarget != NULL && W32kValidateWindow(Device->hwndTarget) == NULL)
+    /* The desktop window has no thread that could take the input */
+    Target = W32kValidateWindow(Device->hwndTarget);
+    if (Device->hwndTarget != NULL &&
+        (Target == NULL || Target->Thread == NULL || Target->Thread->Process != W32kGetCurrentProcess()))
+    {
         return ERROR_INVALID_PARAMETER;
+    }
     /* FIXME: the last error of the combinations the RAWINPUTDEVICE documentation forbids stands in until measured */
     if ((Device->dwFlags & RIDEV_EXMODEMASK) == RIDEV_PAGEONLY && Device->usUsage != 0)
         return ERROR_INVALID_PARAMETER;
@@ -431,7 +468,6 @@ W32kCheckRegistration(
     {
         return ERROR_INVALID_PARAMETER;
     }
-    /* TODO: a target window of another process */
     return ERROR_SUCCESS;
 }
 
@@ -556,6 +592,11 @@ NtUserGetRegisteredRawInputDevices(
     if (!NT_SUCCESS(Status))
     {
         W32kSetLastNtError(Status);
+        return (UINT)-1;
+    }
+    if (Devices != NULL && Capacity == 0)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
         return (UINT)-1;
     }
 
@@ -773,9 +814,11 @@ NtUserGetRawInputBuffer(
     NTSTATUS Status = STATUS_SUCCESS;
     PUCHAR Copy = NULL;
     UINT Capacity = 0;
-    UINT First = 0;
+    UINT Usable;
     UINT Offset = 0;
     UINT Count = 0;
+    UINT Wanted = 0;
+    UINT Result = 0;
 
     PAGED_CODE();
 
@@ -813,13 +856,12 @@ NtUserGetRawInputBuffer(
     W32Thread = W32kGetCurrentThread();
     Queue = (W32Thread != NULL) ? W32kThreadQueue(W32Thread) : NULL;
     Entry = (Queue != NULL) ? W32kNextRawInputMessage(Queue, NULL) : NULL;
-    if (Entry != NULL)
-        First = ((PW32K_RAW_INPUT)Entry->RawInput)->Head.dwSize;
+    Usable = Capacity & ~(UINT)(sizeof(ULONG_PTR) - 1);
     while (Data != NULL && Entry != NULL)
     {
         RawInput = Entry->RawInput;
         ASSERT(RawInput->Head.dwSize >= sizeof(RAWINPUTHEADER));
-        if (Copy == NULL || Offset > Capacity || Capacity - Offset < RawInput->Head.dwSize)
+        if (Copy == NULL || Offset > Usable || Usable - Offset < RawInput->Head.dwSize)
             break;
         RtlCopyMemory(Copy + Offset, &RawInput->Head, sizeof(RAWINPUTHEADER));
         RtlCopyMemory(Copy + Offset + FIELD_OFFSET(RAWINPUT, data), &RawInput->Data,
@@ -832,20 +874,36 @@ NtUserGetRawInputBuffer(
     }
     if (Count != 0)
         W32kClearQueueBits(Queue, QS_RAWINPUT & ~W32kInputMessageBits(Queue));
+    if (Entry != NULL)
+        Wanted = ((PW32K_RAW_INPUT)Entry->RawInput)->Head.dwSize;
+    else if (Count != 0)
+        Wanted = sizeof(RAWINPUT);
     W32kLeaveUser();
+
+    /* A buffer without room for one more input is too small, even when it took all that was there */
+    if (Data == NULL || Wanted == 0)
+    {
+        Capacity = (Data == NULL) ? Wanted : 0;
+    }
+    else if (Capacity <= Wanted)
+    {
+        Capacity = Wanted;
+        Result = (UINT)-1;
+    }
+    else
+    {
+        Result = Count;
+    }
 
     _SEH2_TRY
     {
-        if (Data == NULL || (Count == 0 && First != 0))
+        if (Count != 0)
         {
-            ProbeForWrite(Size, sizeof(*Size), sizeof(ULONG));
-            *Size = First;
+            ProbeForWrite(Data, min(Offset, Usable), sizeof(ULONG));
+            RtlCopyMemory(Data, Copy, min(Offset, Usable));
         }
-        else if (Count != 0)
-        {
-            ProbeForWrite(Data, min(Offset, Capacity), sizeof(ULONG));
-            RtlCopyMemory(Data, Copy, min(Offset, Capacity));
-        }
+        ProbeForWrite(Size, sizeof(*Size), sizeof(ULONG));
+        *Size = Capacity;
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
@@ -860,12 +918,9 @@ NtUserGetRawInputBuffer(
         W32kSetLastNtError(Status);
         return (UINT)-1;
     }
-    if (Data != NULL && Count == 0 && First != 0)
-    {
+    if (Result == (UINT)-1)
         W32kSetLastError(ERROR_INSUFFICIENT_BUFFER);
-        return (UINT)-1;
-    }
-    return Count;
+    return Result;
 }
 
 VOID
@@ -890,8 +945,8 @@ W32kNotifyRawDevice(
         if (Registration == NULL || !(Registration->dwFlags & RIDEV_DEVNOTIFY))
             continue;
         Target = W32kValidateWindow(Registration->hwndTarget);
-        if (Target != NULL && W32kThreadQueue(Target->Thread) != NULL)
-            W32kPostMessage(W32kThreadQueue(Target->Thread), W32kWindowHandle(Target), WM_INPUT_DEVICE_CHANGE, Change,
+        if (Target != NULL && W32kWindowQueue(Target) != NULL)
+            W32kPostMessage(W32kWindowQueue(Target), W32kWindowHandle(Target), WM_INPUT_DEVICE_CHANGE, Change,
                             (LPARAM)Device);
     }
 }

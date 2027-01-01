@@ -123,6 +123,9 @@ DxgkEngDispatchNtGdiDdDDI(
         case 221: return (ULONG_PTR)D3DKMTOpenSynchronizationObject((PVOID)Argument0);
         case 227: return (ULONG_PTR)D3DKMTPollDisplayChildren((PVOID)Argument0);
         case 228: return (ULONG_PTR)D3DKMTPresent((PVOID)Argument0);
+        case 229: return (ULONG_PTR)D3DKMTPresentMultiPlaneOverlay((PVOID)Argument0);
+        case 230: return (ULONG_PTR)D3DKMTPresentMultiPlaneOverlay2((PVOID)Argument0);
+        case 231: return (ULONG_PTR)D3DKMTPresentMultiPlaneOverlay3((PVOID)Argument0);
         case 232: return (ULONG_PTR)D3DKMTPresentRedirected((PVOID)Argument0);
         case 233: return (ULONG_PTR)D3DKMTQueryAdapterInfo((PVOID)Argument0);
         case 234: return (ULONG_PTR)D3DKMTQueryAllocationResidency((PVOID)Argument0);
@@ -196,7 +199,7 @@ DxgkEngDispatchNtGdiDdDDI(
         case 275: return (ULONG_PTR)D3DKMTShareObjects((UINT)Argument0, (CONST D3DKMT_HANDLE *)Argument1, (POBJECT_ATTRIBUTES)Argument2, (DWORD)Argument3, (HANDLE *)Argument4);
 
         default:
-            /* TODO: OutputDuplPresent PresentMultiPlaneOverlay PresentMultiPlaneOverlay2 PresentMultiPlaneOverlay3 */
+            /* TODO: OutputDuplPresent */
             DPRINT1("DxgkEngDispatchNtGdiDdDDI: operation %lu is not implemented\n", NativeOrdinal);
             return (ULONG_PTR)STATUS_NOT_IMPLEMENTED;
     }
@@ -225,14 +228,18 @@ NTAPI
 DxgkEngQueryWindowPresentState(
     _In_ ULONG_PTR WindowHandle)
 {
-    UNREFERENCED_PARAMETER(WindowHandle);
-    return STATUS_INVALID_HANDLE;
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL)
+        return STATUS_INVALID_DEVICE_STATE;
+    return W32kGetWindowPresentState((HWND)WindowHandle);
 }
 
 VOID
 NTAPI
 DxgkEngRefreshComposition(VOID)
 {
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL)
+        return;
+    W32kRefreshComposition();
 }
 
 NTSTATUS

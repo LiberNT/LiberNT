@@ -6,6 +6,9 @@
  */
 
 #include "userp.h"
+#include "dpivirt.h"
+
+#define W32K_POPUP_VALID_FLAGS 0x0001FDFF
 
 typedef struct _W32K_POPUP_AXIS
 {
@@ -18,6 +21,16 @@ typedef struct _W32K_POPUP_AXIS
     BOOLEAN EndAligned;
     BOOLEAN Centered;
 } W32K_POPUP_AXIS, *PW32K_POPUP_AXIS;
+
+/* Window coordinates wrap around */
+FORCEINLINE
+LONG
+W32kMovePopup(
+    _In_ LONG Start,
+    _In_ LONG Distance)
+{
+    return (LONG)((ULONG)Start + (ULONG)Distance);
+}
 
 static
 LONG
@@ -37,7 +50,7 @@ W32kPopupAxisFits(
     _In_ const W32K_POPUP_AXIS *Axis,
     _In_ LONG Start)
 {
-    return Start >= Axis->Min && Start + Axis->Length <= Axis->Max;
+    return Start >= Axis->Min && W32kMovePopup(Start, Axis->Length) <= Axis->Max;
 }
 
 static
@@ -49,12 +62,12 @@ W32kFitPopupAxis(
 
     if (!Axis->Centered && !W32kPopupAxisFits(Axis, Start))
     {
-        if (!Axis->EndAligned && Start + Axis->Length > Axis->Max && Axis->Anchor - Axis->Length >= Axis->Min)
+        if (!Axis->EndAligned && W32kMovePopup(Start, Axis->Length) > Axis->Max && Axis->Anchor - Axis->Length >= Axis->Min)
             Start = Axis->Anchor - Axis->Length;
-        else if (Axis->EndAligned && Start < Axis->Min && Axis->Anchor + Axis->Length <= Axis->Max)
+        else if (Axis->EndAligned && Start < Axis->Min && W32kMovePopup(Axis->Anchor, Axis->Length) <= Axis->Max)
             Start = Axis->Anchor;
     }
-    if (Start + Axis->Length > Axis->Max)
+    if (W32kMovePopup(Start, Axis->Length) > Axis->Max)
         Start = Axis->Max - Axis->Length;
     if (Start < Axis->Min)
         Start = Axis->Min;
@@ -96,8 +109,8 @@ W32kPopupOverlaps(
     _In_ const W32K_POPUP_AXIS *Horizontal,
     _In_ const W32K_POPUP_AXIS *Vertical)
 {
-    return X < Horizontal->ExcludeEnd && X + Horizontal->Length > Horizontal->ExcludeStart &&
-           Y < Vertical->ExcludeEnd && Y + Vertical->Length > Vertical->ExcludeStart;
+    return X < Horizontal->ExcludeEnd && W32kMovePopup(X, Horizontal->Length) > Horizontal->ExcludeStart &&
+           Y < Vertical->ExcludeEnd && W32kMovePopup(Y, Vertical->Length) > Vertical->ExcludeStart;
 }
 
 VOID
@@ -134,15 +147,15 @@ W32kCalculatePopupPosition(
     Horizontal.Length = Size->cx;
     Horizontal.Min = Bounds->left;
     Horizontal.Max = Bounds->right;
-    Horizontal.EndAligned = (Flags & TPM_RIGHTALIGN) != 0;
-    Horizontal.Centered = !Horizontal.EndAligned && (Flags & TPM_CENTERALIGN) != 0;
+    Horizontal.Centered = (Flags & TPM_CENTERALIGN) != 0;
+    Horizontal.EndAligned = !Horizontal.Centered && (Flags & TPM_RIGHTALIGN) != 0;
     RtlZeroMemory(&Vertical, sizeof(Vertical));
     Vertical.Anchor = Anchor->y;
     Vertical.Length = Size->cy;
     Vertical.Min = Bounds->top;
     Vertical.Max = Bounds->bottom;
-    Vertical.EndAligned = (Flags & TPM_BOTTOMALIGN) != 0;
-    Vertical.Centered = !Vertical.EndAligned && (Flags & TPM_VCENTERALIGN) != 0;
+    Vertical.Centered = (Flags & TPM_VCENTERALIGN) != 0;
+    Vertical.EndAligned = !Vertical.Centered && (Flags & TPM_BOTTOMALIGN) != 0;
 
     X = W32kFitPopupAxis(&Horizontal);
     Y = W32kFitPopupAxis(&Vertical);
@@ -169,8 +182,8 @@ W32kCalculatePopupPosition(
 
     Position->left = X;
     Position->top = Y;
-    Position->right = X + Size->cx;
-    Position->bottom = Y + Size->cy;
+    Position->right = W32kMovePopup(X, Size->cx);
+    Position->bottom = W32kMovePopup(Y, Size->cy);
 }
 
 BOOL
@@ -184,9 +197,23 @@ NtUserCalculatePopupWindowPosition(
 {
     POINT Anchor;
     SIZE Size;
+    ULONG Dpi;
     RECT Exclude, Position;
 
     PAGED_CODE();
+
+    if (Flags & ~W32K_POPUP_VALID_FLAGS)
+    {
+        W32kSetLastError(ERROR_INVALID_FLAGS);
+        return FALSE;
+    }
+    if (UserPosition == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (UserAnchor == NULL || UserSize == NULL)
+        return FALSE;
 
     _SEH2_TRY
     {
@@ -207,8 +234,27 @@ NtUserCalculatePopupWindowPosition(
     }
     _SEH2_END;
 
+    if (Size.cx < 0 || Size.cy < 0)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (Flags & TPM_LAYOUTRTL)
+        Flags ^= TPM_RIGHTALIGN;
+
     W32kEnterUserShared();
+    Dpi = W32kCallerVirtualDpi();
+    if (Dpi != 0)
+    {
+        W32kDpiPointToPhysical(&Anchor, Dpi);
+        Size.cx = W32kDpiToPhysical(Size.cx, Dpi);
+        Size.cy = W32kDpiToPhysical(Size.cy, Dpi);
+        if (UserExclude != NULL)
+            W32kDpiRectToPhysical(&Exclude, Dpi);
+    }
     W32kCalculatePopupPosition(&Anchor, &Size, Flags, UserExclude != NULL ? &Exclude : NULL, &Position);
+    if (Dpi != 0)
+        W32kDpiRectToLogical(&Position, Dpi);
     W32kLeaveUser();
 
     _SEH2_TRY

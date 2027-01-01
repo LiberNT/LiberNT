@@ -5,7 +5,7 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "gdip.h"
+#include "draw.h"
 #include "dibinfo.h"
 
 static const LOGBRUSH W32kStockBrushes[] =
@@ -123,7 +123,8 @@ W32kCleanupBitmap(
 
     PAGED_CODE();
     ASSERT(Bitmap->Surface.BitmapCleanup == W32kCleanupBitmap);
-    ASSERT(Bitmap->SelectCount == 0);
+    ASSERT(Bitmap->Surface.Header.Selections == 0);
+    ASSERT(Bitmap->SelectedDc == NULL);
 
     if (Bitmap->Surface.OwnedBits != NULL)
     {
@@ -380,6 +381,7 @@ typedef struct _W32K_SYSTEM_OBJECT_SESSION
 {
     PW32K_GDI_BRUSH W32kSystemBrushes[W32K_SYSTEM_COLOR_COUNT];
     PW32K_GDI_PEN W32kSystemPens[W32K_SYSTEM_COLOR_COUNT];
+    PW32K_GDI_BRUSH W32kLightBrushes[W32K_SYSTEM_COLOR_COUNT];
     HBRUSH W32kGrayBrush;
 } W32K_SYSTEM_OBJECT_SESSION;
 
@@ -388,6 +390,7 @@ W32K_DEFINE_SESSION_PART(W32kSystemObjectSession, W32K_SYSTEM_OBJECT_SESSION, NU
 #define W32kSystemObjectSessionOf() W32K_FULL_SESSION(W32kSystemObjectSession, W32K_SYSTEM_OBJECT_SESSION)
 #define W32kSystemBrushes (W32kSystemObjectSessionOf()->W32kSystemBrushes)
 #define W32kSystemPens (W32kSystemObjectSessionOf()->W32kSystemPens)
+#define W32kLightBrushes (W32kSystemObjectSessionOf()->W32kLightBrushes)
 #define W32kGrayBrush (W32kSystemObjectSessionOf()->W32kGrayBrush)
 
 static
@@ -440,6 +443,7 @@ NTSTATUS
 W32kCreateSystemColorObjects(VOID)
 {
     HBRUSH Brushes[W32K_SYSTEM_COLOR_COUNT];
+    HBRUSH LightBrushes[W32K_SYSTEM_COLOR_COUNT];
     HPEN Pens[W32K_SYSTEM_COLOR_COUNT];
     HANDLE Handle;
     ULONG Index;
@@ -458,6 +462,14 @@ W32kCreateSystemColorObjects(VOID)
         W32kSystemBrushes[Index]->Style = BS_SOLID;
         Brushes[Index] = (HBRUSH)Handle;
 
+        ASSERT(W32kLightBrushes[Index] == NULL);
+        W32kLightBrushes[Index] = W32kCreateGdiObject(W32kGdiTypeBrush, sizeof(W32K_GDI_BRUSH),
+                                                      W32K_GDI_CREATE_PUBLIC | W32K_GDI_CREATE_SYSTEM, &Handle);
+        if (W32kLightBrushes[Index] == NULL)
+            return STATUS_NO_MEMORY;
+        W32kLightBrushes[Index]->Style = BS_SOLID;
+        LightBrushes[Index] = (HBRUSH)Handle;
+
         W32kSystemPens[Index] = W32kCreateGdiObject(W32kGdiTypePen, sizeof(W32K_GDI_PEN),
                                                     W32K_GDI_CREATE_PUBLIC | W32K_GDI_CREATE_SYSTEM, &Handle);
         if (W32kSystemPens[Index] == NULL)
@@ -472,7 +484,7 @@ W32kCreateSystemColorObjects(VOID)
     if (!NT_SUCCESS(Status))
         return Status;
 
-    W32kSetSystemColorObjects(Brushes, Pens, W32K_SYSTEM_COLOR_COUNT);
+    W32kSetSystemColorObjects(Brushes, Pens, LightBrushes, W32K_SYSTEM_COLOR_COUNT);
     return STATUS_SUCCESS;
 }
 
@@ -480,6 +492,7 @@ VOID
 NTAPI
 W32kUpdateSystemColorObjects(
     _In_reads_(Count) const COLORREF *Colors,
+    _In_reads_(Count) const COLORREF *LightColors,
     _In_ ULONG Count)
 {
     ULONG Index;
@@ -494,6 +507,8 @@ W32kUpdateSystemColorObjects(
             WriteULongNoFence(&W32kSystemBrushes[Index]->Color, Colors[Index]);
         if (W32kSystemPens[Index] != NULL)
             WriteULongNoFence(&W32kSystemPens[Index]->Brush.lbColor, Colors[Index]);
+        if (W32kLightBrushes[Index] != NULL)
+            WriteULongNoFence(&W32kLightBrushes[Index]->Color, LightColors[Index]);
     }
 }
 
@@ -526,7 +541,8 @@ W32kReferenceClassBrush(
         return NULL;
     if (Background <= W32K_SYSTEM_COLOR_COUNT)
     {
-        System = W32kSystemBrushes[Background - 1];
+        System = W32kUsesLightColor((ULONG)(Background - 1)) ? W32kLightBrushes[Background - 1]
+                                                             : W32kSystemBrushes[Background - 1];
         return System != NULL ? W32kReferenceBrush((HBRUSH)System->Header.Handle) : NULL;
     }
     return W32kReferenceBrush((HBRUSH)Background);
@@ -552,8 +568,18 @@ W32kReferenceFont(
     return Object != NULL ? CONTAINING_RECORD(Object, W32K_GDI_FONT, Header) : NULL;
 }
 
+/* The picture of a window or of a display: a bitmap whose bits belong to the engine */
+static
+BOOLEAN
+W32kIsPicture(
+    _In_ const W32K_BITMAP *Bitmap)
+{
+    return Bitmap->Surface.Display || Bitmap->Surface.WindowProcessId != NULL;
+}
+
+/* A bitmap or the picture of a window or display, for functions that do not touch its bits */
 PW32K_BITMAP
-W32kReferenceBitmap(
+W32kReferenceBitmapInfo(
     _In_opt_ HBITMAP Handle)
 {
     PW32K_GDI_OBJECT Object = W32kReferenceGdiHandle(Handle, W32kGdiTypeBitmap);
@@ -562,13 +588,62 @@ W32kReferenceBitmap(
     if (Object == NULL)
         return NULL;
     Bitmap = CONTAINING_RECORD(Object, W32K_BITMAP, Surface.Header);
-    if (Bitmap->Surface.BitmapCleanup == NULL)
+    if (Bitmap->Surface.BitmapCleanup == W32kCleanupBitmap || W32kIsPicture(Bitmap))
+        return Bitmap;
+    W32kDereferenceGdiObject(Object);
+    return NULL;
+}
+
+/* Only a bitmap a program or the window manager created */
+PW32K_BITMAP
+W32kReferenceBitmap(
+    _In_opt_ HBITMAP Handle)
+{
+    PW32K_BITMAP Bitmap = W32kReferenceBitmapInfo(Handle);
+
+    if (Bitmap == NULL)
+        return NULL;
+    if (Bitmap->Surface.BitmapCleanup != W32kCleanupBitmap)
     {
-        W32kDereferenceGdiObject(Object);
+        W32kDereferenceGdiObject(Bitmap);
         return NULL;
     }
-    ASSERT(Bitmap->Surface.BitmapCleanup == W32kCleanupBitmap);
+    ASSERT(!W32kIsPicture(Bitmap));
     return Bitmap;
+}
+
+/*
+ * The same for functions that read or write the bits. A display, and to another process a window that is protected from
+ * capture, shows an empty bitmap of its size.
+ */
+PW32K_BITMAP
+W32kReferenceBitmapBits(
+    _In_opt_ HBITMAP Handle)
+{
+    PW32K_BITMAP Bitmap = W32kReferenceBitmapInfo(Handle);
+    PW32K_BITMAP Empty;
+    HBITMAP EmptyHandle;
+
+    PAGED_CODE();
+    if (Bitmap == NULL || Bitmap->Surface.BitmapCleanup == W32kCleanupBitmap)
+        return Bitmap;
+    ASSERT(W32kIsPicture(Bitmap));
+    if (!Bitmap->Surface.Display &&
+        (!ReadAcquire(&Bitmap->Surface.Protected) || Bitmap->Surface.WindowProcessId == PsGetCurrentProcessId()))
+    {
+        ASSERT(Bitmap->Surface.SurfObj.pvScan0 != NULL);
+        return Bitmap;
+    }
+
+    /* FIXME: what a program writes into the bitmap of a display is lost */
+    Empty = NULL;
+    if (Bitmap->Info.bmWidth > 0 && Bitmap->Info.bmHeight > 0)
+        Empty = W32kCreateBitmapObject(Bitmap->Info.bmWidth, Bitmap->Info.bmHeight, Bitmap->Info.bmBitsPixel,
+                                       W32K_GDI_CREATE_PUBLIC, &EmptyHandle);
+    W32kDereferenceGdiObject(Bitmap);
+    if (Empty != NULL && !W32kDeleteGdiHandle(EmptyHandle, W32kGdiTypeBitmap))
+        ASSERT(FALSE);
+    return Empty;
 }
 
 static
@@ -639,8 +714,13 @@ PW32K_BITMAP
 W32kCopyBitmap(
     _In_ PW32K_BITMAP Source)
 {
+    SURFOBJ *From = &Source->Surface.SurfObj, *To;
+    PW32K_PALETTE Palette;
     PW32K_BITMAP Copy;
     HBITMAP Handle;
+    ULONG Length;
+    W32K_DRAW Draw;
+    LONG Row;
 
     PAGED_CODE();
 
@@ -648,8 +728,29 @@ W32kCopyBitmap(
                                   W32K_GDI_CREATE_PUBLIC, &Handle);
     if (Copy == NULL)
         return NULL;
-    ASSERT(Copy->Surface.SurfObj.cjBits == Source->Surface.SurfObj.cjBits);
-    RtlCopyMemory(Copy->Surface.SurfObj.pvBits, Source->Surface.SurfObj.pvBits, Copy->Surface.SurfObj.cjBits);
+    To = &Copy->Surface.SurfObj;
+    ASSERT(To->iBitmapFormat == From->iBitmapFormat);
+    ASSERT(To->sizlBitmap.cy == From->sizlBitmap.cy);
+    Length = (ULONG)min(abs(To->lDelta), abs(From->lDelta));
+    for (Row = 0; Row < To->sizlBitmap.cy; Row++)
+    {
+        RtlCopyMemory((PUCHAR)To->pvScan0 + (LONG_PTR)Row * To->lDelta,
+                      (const UCHAR *)From->pvScan0 + (LONG_PTR)Row * From->lDelta, Length);
+    }
+    /* Only a monochrome DDB has no colors of its own */
+    W32kDrawBeginBitmap(Source, &Draw);
+    if (!W32kDrawIsMonoDdb(&Draw))
+    {
+        Palette = Draw.Palette;
+        Copy->Palette = EngCreatePalette(Palette->Mode, Palette->Count, Palette->Entries, Palette->Red, Palette->Green,
+                                         Palette->Blue);
+        if (Copy->Palette == NULL)
+        {
+            W32kDereferenceGdiObject(Copy);
+            Copy = NULL;
+        }
+    }
+    W32kDrawEnd(&Draw);
     if (!W32kDeleteGdiHandle(Handle, W32kGdiTypeBitmap))
         ASSERT(FALSE);
     return Copy;
@@ -667,7 +768,7 @@ NtGdiCreatePatternBrushInternal(
 
     UNREFERENCED_PARAMETER(Is8x8);
 
-    Bitmap = W32kReferenceBitmap(BitmapHandle);
+    Bitmap = W32kReferenceBitmapBits(BitmapHandle);
     if (Bitmap == NULL)
         return NULL;
     Pattern = W32kCopyBitmap(Bitmap);
@@ -1070,14 +1171,9 @@ NtGdiCreateBitmap(
     ULONG Stride, Row, Ddb;
     PUCHAR Target;
 
-    if (Width > 0x7FFFFFF)
-    {
-        W32kSetLastError(ERROR_INVALID_PARAMETER);
+    if (Height < 0 && Bits != NULL)
         return NULL;
-    }
-    if (Width == 0 || Height == 0)
-        return NULL;
-    if (Width < 0 || Height < 0)
+    if (Width <= 0 || Width > 0x7FFFFFF || Height <= 0)
     {
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
@@ -1106,6 +1202,10 @@ NtGdiCreateBitmap(
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
     }
+
+    /* The rows of a surface are aligned to 32 bits; together with the object they stay below 2 GB */
+    if ((((ULONGLONG)Width * BitsPerPixel + 31) / 32 * sizeof(ULONG)) * (ULONG)Height > MAXLONG - sizeof(*Bitmap))
+        return NULL;
 
     Bitmap = W32kCreateBitmapObject(Width, Height, BitsPerPixel, 0, &Handle);
     if (Bitmap == NULL)
@@ -1201,7 +1301,6 @@ W32kGetObject(
     switch (W32K_GDI_HANDLE_TYPE(Handle))
     {
         case W32kGdiTypeDc:
-        case W32kGdiTypeMemoryDc:
         case W32kGdiTypeRegion:
         case W32kGdiTypeEnhMetaDc:
         case W32kGdiTypeMetafile:
@@ -1294,7 +1393,7 @@ W32kGetObject(
             Result = Size;
             break;
         case W32kGdiTypeBitmap:
-            Bitmap = W32kReferenceBitmap(Handle);
+            Bitmap = W32kReferenceBitmapInfo(Handle);
             if (Bitmap == NULL)
                 return 0;
             Local.Section.dsBm = Bitmap->Info;
@@ -1438,7 +1537,6 @@ NtGdiUnrealizeObject(
         case W32kGdiTypeEnhMetaDc:
         case W32kGdiTypeMetafile:
         case W32kGdiTypePen:
-        case W32kGdiTypeMemoryDc:
         case W32kGdiTypeEnhMetafile:
         case W32kGdiTypeExtPen:
         case W32kGdiTypeMetaDc:

@@ -26,6 +26,8 @@
 #include "dde.h"
 #include "wine/debug.h"
 #include "wine/exception.h"
+#include <w32kshared.h>
+#include "ownwindow.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(msg);
 
@@ -387,7 +389,7 @@ NTSTATUS post_dde_message( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, DW
                 (msg == WM_DDE_POKE   && params.size < FIELD_OFFSET(DDEPOKE, Value)))
                 return STATUS_INVALID_PARAMETER;
         }
-        else if (msg != WM_DDE_DATA) return STATUS_INVALID_PARAMETER;
+        else if (msg != WM_DDE_DATA && msg != WM_DDE_POKE) return STATUS_INVALID_PARAMETER;
 
         lp = uiHi;
         if (uiLo)
@@ -461,7 +463,7 @@ BOOL unpack_dde_message( HWND hwnd, UINT message, WPARAM *wparam, LPARAM *lparam
     case WM_DDE_ADVISE:
     case WM_DDE_DATA:
     case WM_DDE_POKE:
-	if (!size && message != WM_DDE_DATA) return FALSE;
+	if (!size && message != WM_DDE_DATA && message != WM_DDE_POKE) return FALSE;
 	uiHi = *lparam;
         if (size)
         {
@@ -582,6 +584,9 @@ LRESULT WINAPI SendMessageW( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam )
     struct win_proc_params params;
     LRESULT retval;
 
+    if (W32kClientOwnWindowParams( hwnd, msg, wparam, lparam, FALSE, WMCHAR_MAP_SENDMESSAGE, &params ))
+        return dispatch_send_message( &params, wparam, lparam );
+
     params.hwnd = 0;
     retval = NtUserMessageCall( hwnd, msg, wparam, lparam, &params, NtUserSendMessage, FALSE );
     if (params.hwnd) retval = dispatch_send_message( &params, wparam, lparam );
@@ -596,6 +601,9 @@ LRESULT WINAPI SendMessageA( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam )
 {
     struct win_proc_params params;
     LRESULT retval;
+
+    if (W32kClientOwnWindowParams( hwnd, msg, wparam, lparam, TRUE, WMCHAR_MAP_SENDMESSAGE, &params ))
+        return dispatch_send_message( &params, wparam, lparam );
 
     if (msg == WM_CHAR && !WIN_IsCurrentThread( hwnd ))
     {
@@ -672,7 +680,8 @@ BOOL WINAPI InSendMessage(void)
  */
 DWORD WINAPI InSendMessageEx( LPVOID reserved )
 {
-    return NtUserGetThreadInfo()->receive_flags;
+    if (!NtUserGetThreadInfo()->receive_flags) return 0;
+    return NtUserGetThreadState( UserThreadStateInSendMessage );
 }
 
 
@@ -772,6 +781,25 @@ BOOL WINAPI IsDialogMessageA( HWND hwndDlg, LPMSG pmsg )
 
 
 /***********************************************************************
+ *		TranslateMessageEx (USER32.@)
+ */
+BOOL WINAPI TranslateMessageEx( const MSG *msg, UINT flags )
+{
+    switch (msg->message)
+    {
+    case WM_KEYDOWN:
+    case WM_KEYUP:
+    case WM_SYSKEYDOWN:
+    case WM_SYSKEYUP:
+        return NtUserTranslateMessage( msg, flags );
+    default:
+        if (msg->message & 0xfffe0000) SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+}
+
+
+/***********************************************************************
  *		TranslateMessage (USER32.@)
  *
  * Implementation of TranslateMessage.
@@ -789,7 +817,7 @@ BOOL WINAPI IsDialogMessageA( HWND hwndDlg, LPMSG pmsg )
  */
 BOOL WINAPI TranslateMessage( const MSG *msg )
 {
-    return NtUserTranslateMessage( msg, 0 );
+    return TranslateMessageEx( msg, 0 );
 }
 
 
@@ -798,7 +826,9 @@ static LRESULT dispatch_message( const MSG *msg, BOOL ansi )
     struct win_proc_params params;
     LRESULT retval = 0;
 
-    if (!NtUserMessageCall( msg->hwnd, msg->message, msg->wParam, msg->lParam,
+    if (!W32kClientOwnWindowParams( msg->hwnd, msg->message, msg->wParam, msg->lParam, ansi,
+                                    WMCHAR_MAP_DISPATCHMESSAGE, &params ) &&
+        !NtUserMessageCall( msg->hwnd, msg->message, msg->wParam, msg->lParam,
                             &params, NtUserGetDispatchParams, ansi )) return 0;
 
     SPY_EnterMessage( SPY_DISPATCHMESSAGE, msg->hwnd, msg->message, msg->wParam, msg->lParam );
@@ -810,8 +840,29 @@ static LRESULT dispatch_message( const MSG *msg, BOOL ansi )
 
 LONG timerproc_exceptions;
 
+/* a timer procedure the kernel calls, for NtUserDispatchMessage and its own message loops */
+LRESULT dispatch_timer_proc_params( struct win_proc_params *params )
+{
+    DPI_AWARENESS_CONTEXT context = GetThreadDpiAwarenessContext();
+    LRESULT retval = 0;
+
+    if (InterlockedCompareExchange( &timerproc_exceptions, 0, 0 )) return dispatch_win_proc_params( params );
+    __TRY
+    {
+        retval = dispatch_win_proc_params( params );
+    }
+    __EXCEPT_ALL
+    {
+        SetThreadDpiAwarenessContext( context );
+        retval = 0;
+    }
+    __ENDTRY
+    return retval;
+}
+
 static LRESULT call_timer_proc( const MSG *msg, BOOL ansi )
 {
+    DPI_AWARENESS_CONTEXT context = GetThreadDpiAwarenessContext();
     LRESULT retval = 0;
 
     if (!NtUserValidateTimerCallback( msg->lParam )) return 0;
@@ -830,6 +881,7 @@ static LRESULT call_timer_proc( const MSG *msg, BOOL ansi )
     }
     __EXCEPT_ALL
     {
+        SetThreadDpiAwarenessContext( context );
         retval = 0;
     }
     __ENDTRY
@@ -881,11 +933,8 @@ LRESULT WINAPI DECLSPEC_HOTPATCH DispatchMessageA( const MSG* msg )
 LRESULT WINAPI DECLSPEC_HOTPATCH DispatchMessageW( const MSG* msg )
 {
       /* Process timer messages */
-    if ((msg->message == WM_TIMER) || (msg->message == WM_SYSTIMER))
-    {
-        if (msg->lParam)
-            return call_timer_proc( msg, FALSE );
-    }
+    if (msg->lParam && msg->message == WM_TIMER)
+        return call_timer_proc( msg, FALSE );
 
     /* whenever possible, avoid using NtUserDispatchMessage to make the call unwindable */
     if (msg->message != WM_SYSTIMER && msg->message != WM_PAINT)
@@ -1225,8 +1274,13 @@ UINT_PTR WINAPI SetSystemTimer( HWND hwnd, UINT_PTR id, UINT timeout, TIMERPROC 
  */
 BOOL WINAPI IsGUIThread( BOOL convert )
 {
-    FIXME( "%u: stub\n", convert );
-    return TRUE;
+    if (NtCurrentTeb()->Win32ThreadInfo) return TRUE;
+    if (!convert) return FALSE;
+
+    NtUserGetThreadState( 0 );
+    if (NtCurrentTeb()->Win32ThreadInfo) return TRUE;
+    SetLastError( ERROR_NOT_ENOUGH_MEMORY );
+    return FALSE;
 }
 
 

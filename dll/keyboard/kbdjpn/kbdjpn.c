@@ -11,6 +11,7 @@
 #include <stdarg.h>
 #include <windef.h>
 #include <winuser.h>
+#include <ime.h>
 #include <ndk/kbd.h>
 
 #ifdef _M_IA64
@@ -48,7 +49,7 @@ ROSDATA USHORT scancode_to_vk[] = {
   VK_LCONTROL,
   'A',          'S',          'D',          'F',
   'G',          'H',          'J',          'K',
-  'L',          VK_OEM_PLUS,  VK_OEM_1,     VK_KANJI | KBDSPECIAL,
+  'L',          VK_OEM_PLUS,  VK_OEM_1,     VK_DBE_SBCSCHAR | KBDSPECIAL,
   VK_LSHIFT,    VK_OEM_6,
   /* - 2c - */
   /* Third letters row */
@@ -389,5 +390,57 @@ ROSDATA KBDTABLES keyboard_layout_table = {
 
 PKBDTABLES WINAPI KbdLayerDescriptor() {
   return &keyboard_layout_table;
+}
+
+#define NLS_BASE      { KBDNLS_SEND_BASE_VK, 0 }
+#define NLS_NONE      { KBDNLS_NULL, 0 }
+#define NLS_VK(vk)    { KBDNLS_SEND_PARAM_VK, vk }
+#define NLS_ALPHANUM  { KBDNLS_ALPHANUM, 0 }
+#define NLS_HIRAGANA  { KBDNLS_HIRAGANA, 0 }
+#define NLS_KATAKANA  { KBDNLS_KATAKANA, 0 }
+#define NLS_WIDTH     { KBDNLS_SBCSDBCS, 0 }
+#define NLS_ROMAN     { KBDNLS_ROMAN, 0 }
+#define NLS_CODE      { KBDNLS_CODEINPUT, 0 }
+#define NLS_KANA      { KBDNLS_KANALOCK, 0 }
+
+/* Columns: none, Shift, Ctrl, Shift+Ctrl, Alt, Shift+Alt, Ctrl+Alt, Shift+Ctrl+Alt */
+ROSDATA VK_F vk_to_function[] = {
+  {
+    VK_DBE_SBCSCHAR, KBDNLS_TYPE_NORMAL, KBDNLS_INDEX_NORMAL, 0,
+    { NLS_WIDTH, NLS_WIDTH, NLS_WIDTH, NLS_WIDTH, NLS_VK(VK_KANJI), NLS_WIDTH,
+      NLS_VK(VK_DBE_ENTERIMECONFIGMODE), NLS_VK(VK_DBE_ENTERIMECONFIGMODE) },
+    { NLS_NONE }
+  },
+  {
+    VK_DBE_ALPHANUMERIC, KBDNLS_TYPE_TOGGLE, KBDNLS_INDEX_NORMAL, 1 << KBDSHIFT,
+    { NLS_ALPHANUM, NLS_VK(VK_CAPITAL), NLS_ALPHANUM, NLS_ALPHANUM, NLS_ALPHANUM, NLS_ALPHANUM,
+      NLS_CODE, NLS_CODE },
+    { NLS_VK(VK_CAPITAL), NLS_VK(VK_CAPITAL), NLS_VK(VK_CAPITAL), NLS_VK(VK_CAPITAL),
+      NLS_VK(VK_CAPITAL), NLS_VK(VK_CAPITAL), NLS_VK(VK_CAPITAL), NLS_VK(VK_CAPITAL) }
+  },
+  {
+    VK_DBE_HIRAGANA, KBDNLS_TYPE_TOGGLE, KBDNLS_INDEX_NORMAL, 1 << (KBDSHIFT | KBDCTRL),
+    { NLS_HIRAGANA, NLS_KATAKANA, NLS_HIRAGANA, NLS_KANA, NLS_ROMAN, NLS_ROMAN, NLS_ROMAN, NLS_NONE },
+    { NLS_KANA, NLS_KANA, NLS_KANA, NLS_KANA, NLS_KANA, NLS_KANA, NLS_KANA, NLS_KANA }
+  },
+  {
+    VK_NONCONVERT, KBDNLS_TYPE_NORMAL, KBDNLS_INDEX_NORMAL, 0,
+    { NLS_BASE, NLS_BASE, NLS_BASE, NLS_BASE, NLS_BASE, NLS_BASE,
+      NLS_VK(VK_DBE_ENTERWORDREGISTERMODE), NLS_VK(VK_DBE_ENTERWORDREGISTERMODE) },
+    { NLS_NONE }
+  },
+};
+
+ROSDATA KBDNLSTABLES keyboard_nls_table = {
+  0,
+  0,
+  RTL_NUMBER_OF(vk_to_function),
+  vk_to_function,
+  0,
+  NULL
+};
+
+PKBDNLSTABLES WINAPI KbdNlsLayerDescriptor() {
+  return &keyboard_nls_table;
 }
 

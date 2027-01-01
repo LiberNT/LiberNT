@@ -47,7 +47,6 @@ ExpectedKind(
         case TokenIsRestricted:
         case TokenSingletonAttributes:
         case TokenChildProcessFlags:
-        case TokenLearningMode:
             return SeQueryRefused;
 
         case TokenHasRestrictions:
@@ -64,6 +63,7 @@ ExpectedKind(
         case TokenPrivateNameSpace:
         case TokenIsLessPrivilegedAppContainer:
         case TokenIsAppSilo:
+        case TokenLearningMode:
             return SeQueryUlong;
 
         default:
@@ -172,7 +172,7 @@ START_TEST(SeQueryTokenClasses)
             ok((Out.Slot >> 32) == (SE_QUERY_SENTINEL >> 32), "class %lu: answer 0x%I64x is wider than a ULONG\n",
                Class, Out.Slot);
 
-        if (Class == TokenIsLessPrivilegedAppContainer)
+        if (Class == TokenIsLessPrivilegedAppContainer || Class == TokenLearningMode)
         {
             ok((ULONG)Out.Slot == 0, "class %lu: a token outside any app container answered 0x%lx\n", Class,
                (ULONG)Out.Slot);

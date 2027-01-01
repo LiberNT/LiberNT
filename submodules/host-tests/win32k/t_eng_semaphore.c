@@ -8,8 +8,6 @@
 #include "subsystems/win/win32k/win32kbase/eng/engmem.c"
 #include <hostrt.h>
 
-#define PRCB_CURRENT_THREAD 0x188
-
 static KTHREAD Threads[2];
 static LONG CriticalRegions[2];
 
@@ -23,7 +21,7 @@ static ULONG CurrentIndex(VOID)
 
 static VOID RunAs(ULONG Index)
 {
-    __writegsqword(PRCB_CURRENT_THREAD, (ULONG64)(ULONG_PTR)&Threads[Index]);
+    KeGetCurrentPrcb()->CurrentThread = &Threads[Index];
 }
 
 VOID KeEnterCriticalRegion(VOID)

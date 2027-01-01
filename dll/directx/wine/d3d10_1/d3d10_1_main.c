@@ -27,7 +27,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(d3d10);
 
 HRESULT WINAPI D3D10CoreCreateDevice(IDXGIFactory *factory, IDXGIAdapter *adapter,
         unsigned int flags, D3D_FEATURE_LEVEL feature_level, ID3D10Device **device);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT WINAPI RosD3D10CoreCreateDevice(IDXGIAdapter *adapter, unsigned int flags, D3D_FEATURE_LEVEL feature_level,
         ID3D10Device **device);
 #endif
@@ -89,7 +89,7 @@ static HRESULT d3d10_create_device1(IDXGIAdapter *adapter, D3D10_DRIVER_TYPE dri
     if (!hw_level || sdk_version != D3D10_1_SDK_VERSION)
         return E_INVALIDARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (flags & D3D10_CREATE_DEVICE_DEBUG)
     {
         WARN("The Direct3D 10 SDK layers are not installed.\n");
@@ -153,7 +153,7 @@ static HRESULT d3d10_create_device1(IDXGIAdapter *adapter, D3D10_DRIVER_TYPE dri
             }
 
             case D3D10_DRIVER_TYPE_NULL:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             {
                 HRESULT (WINAPI *create_null_adapter)(REFIID iid, void **adapter);
 
@@ -210,7 +210,7 @@ static HRESULT d3d10_create_device1(IDXGIAdapter *adapter, D3D10_DRIVER_TYPE dri
             }
 
             default:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 WARN("Invalid driver type %#x.\n", driver_type);
                 IDXGIFactory_Release(factory);
                 return E_INVALIDARG;
@@ -222,7 +222,7 @@ static HRESULT d3d10_create_device1(IDXGIAdapter *adapter, D3D10_DRIVER_TYPE dri
         }
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     hr = RosD3D10CoreCreateDevice(adapter, flags, d3d_feature_level_from_d3d10_1(hw_level), (ID3D10Device **)device);
 #else
     hr = D3D10CoreCreateDevice(factory, adapter, flags,

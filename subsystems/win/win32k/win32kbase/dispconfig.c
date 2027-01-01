@@ -22,6 +22,7 @@
  */
 
 #include "eng/engp.h"
+#include <libernt/displayrotate.h>
 #include <d3dkmthk.h>
 #include "dxgk/wddm_bridge.h"
 
@@ -82,6 +83,7 @@ VOID
 W32kFreeDisplayConfig(
     _In_ _Frees_ptr_ PW32K_DISPLAY_CONFIG Config)
 {
+    W32kReleaseDisplayPaths(Config->Paths, Config->Count);
     ExFreePoolWithTag(Config, W32K_TAG_DISPLAY_CONFIG);
 }
 
@@ -89,10 +91,12 @@ W32kFreeDisplayConfig(
 static
 LONG
 W32kCaptureDisplayConfig(
+    _In_ BOOLEAN All,
     _Outptr_result_maybenull_ PW32K_DISPLAY_CONFIG *Result)
 {
     PW32K_DISPLAY_CONFIG Config;
     PW32K_DISPLAY_PATH Path;
+    RXGK_TARGET_INFO_PACKET Target;
     BOOLEAN OnInputDesktop;
     ULONG Index;
     NTSTATUS Status;
@@ -109,20 +113,32 @@ W32kCaptureDisplayConfig(
     Config = ExAllocatePoolWithTag(PagedPool, sizeof(*Config), W32K_TAG_DISPLAY_CONFIG);
     if (Config == NULL)
         return ERROR_GEN_FAILURE;
-    Config->Count = W32kQueryDisplayPaths(Config->Paths, RTL_NUMBER_OF(Config->Paths));
+    Config->Count = W32kQueryDisplayPaths(All, Config->Paths, RTL_NUMBER_OF(Config->Paths));
     ASSERT(Config->Count <= RTL_NUMBER_OF(Config->Paths));
     for (Index = 0; Index < Config->Count; Index++)
     {
         Path = &Config->Paths[Index];
         ASSERT(Path->Pdev != NULL);
-        Status = WddmBridgeQueryDisplaySource(Path->Device, &Path->AdapterLuid, &Path->SourceId);
+        Status = WddmBridgeQueryDisplayTarget(Path->Device, &Path->AdapterLuid, &Path->SourceId, &Target);
         if (!NT_SUCCESS(Status))
         {
             W32kFreeDisplayConfig(Config);
             return ERROR_NOT_SUPPORTED;
         }
-        /* FIXME: the target is the VidPn target the graphics kernel's topology joins to the source; the source id stands for it */
-        Path->TargetId = Path->SourceId;
+        if (Target.Size == 0)
+        {
+            /* FIXME: an adapter without a committed topology gives its source id for the target */
+            Path->TargetId = Path->SourceId;
+            Path->OutputTechnology = (ULONG)DISPLAYCONFIG_OUTPUT_TECHNOLOGY_OTHER;
+            continue;
+        }
+        Path->TargetId = Target.VidPnTargetId;
+        Path->OutputTechnology = Target.OutputTechnology;
+        Path->ConnectorInstance = Target.ConnectorInstance;
+        Path->Connected = (Target.Flags & RXGK_TARGET_INFO_CONNECTED) != 0;
+        Path->HasEdid = Path->Connected && (Target.Flags & RXGK_TARGET_INFO_EDID) != 0;
+        C_ASSERT(sizeof(Path->Edid) == sizeof(Target.Edid));
+        RtlCopyMemory(Path->Edid, Target.Edid, sizeof(Path->Edid));
     }
     *Result = Config;
     return ERROR_SUCCESS;
@@ -209,6 +225,20 @@ W32kModeRotation(
     return DISPLAYCONFIG_ROTATION_IDENTITY;
 }
 
+/* The source surface and the signal of a turned display keep the size it has unturned */
+static
+SIZEL
+W32kUnturnedModeSize(
+    _In_ const DEVMODEW *Mode)
+{
+    const SIZEL Desktop = { (LONG)Mode->dmPelsWidth, (LONG)Mode->dmPelsHeight };
+    SIZEL Size = Desktop;
+
+    if (Mode->dmFields & DM_DISPLAYORIENTATION)
+        DisplayTurnSize(Mode->dmDisplayOrientation & DISPLAY_TURN_MASK, &Desktop, &Size);
+    return Size;
+}
+
 static
 DISPLAYCONFIG_SCANLINE_ORDERING
 W32kModeScanLineOrdering(
@@ -239,20 +269,21 @@ W32kSetSignalInfo(
     _In_ BOOLEAN TotalSize)
 {
     ULONG Frequency = Mode->dmDisplayFrequency;
+    SIZEL Size = W32kUnturnedModeSize(Mode);
 
     RtlZeroMemory(Signal, sizeof(*Signal));
     /* FIXME: the blanking of the timing is not known; the active size stands for the total size */
-    Signal->pixelRate = (UINT64)Frequency * Mode->dmPelsWidth * Mode->dmPelsHeight;
-    Signal->hSyncFreq.Numerator = Frequency * Mode->dmPelsWidth;
+    Signal->pixelRate = (UINT64)Frequency * Size.cx * Size.cy;
+    Signal->hSyncFreq.Numerator = Frequency * Size.cy;
     Signal->hSyncFreq.Denominator = 1;
     Signal->vSyncFreq.Numerator = Frequency;
     Signal->vSyncFreq.Denominator = 1;
-    Signal->activeSize.cx = Mode->dmPelsWidth;
-    Signal->activeSize.cy = Mode->dmPelsHeight;
+    Signal->activeSize.cx = Size.cx;
+    Signal->activeSize.cy = Size.cy;
     if (TotalSize)
     {
-        Signal->totalSize.cx = Mode->dmPelsWidth;
-        Signal->totalSize.cy = Mode->dmPelsHeight;
+        Signal->totalSize.cx = Size.cx;
+        Signal->totalSize.cy = Size.cy;
     }
     Signal->videoStandard = D3DKMDT_VSS_OTHER;
     Signal->scanLineOrdering = W32kModeScanLineOrdering(Mode);
@@ -264,12 +295,15 @@ W32kSetSourceMode(
     _Out_ DISPLAYCONFIG_MODE_INFO *Info,
     _In_ const W32K_DISPLAY_PATH *Path)
 {
+    SIZEL Size;
+
     RtlZeroMemory(Info, sizeof(*Info));
     Info->infoType = DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE;
     Info->adapterId = Path->AdapterLuid;
     Info->id = Path->SourceId;
-    Info->sourceMode.width = Path->Mode.dmPelsWidth;
-    Info->sourceMode.height = Path->Mode.dmPelsHeight;
+    Size = W32kUnturnedModeSize(&Path->Mode);
+    Info->sourceMode.width = Size.cx;
+    Info->sourceMode.height = Size.cy;
     Info->sourceMode.pixelFormat = W32kModePixelFormat(Path->Mode.dmBitsPerPel);
     Info->sourceMode.position = Path->Mode.dmPosition;
 }
@@ -296,15 +330,16 @@ W32kSetDesktopMode(
     _In_ const W32K_DISPLAY_PATH *Path)
 {
     DISPLAYCONFIG_DESKTOP_IMAGE_INFO *Desktop = &Info->desktopImageInfo;
+    SIZEL Size = W32kUnturnedModeSize(&Path->Mode);
 
     RtlZeroMemory(Info, sizeof(*Info));
     Info->infoType = DISPLAYCONFIG_MODE_INFO_TYPE_DESKTOP_IMAGE;
     Info->adapterId = Path->AdapterLuid;
     Info->id = Path->TargetId;
-    Desktop->PathSourceSize.x = (LONG)Path->Mode.dmPelsWidth;
-    Desktop->PathSourceSize.y = (LONG)Path->Mode.dmPelsHeight;
-    Desktop->DesktopImageRegion.right = (LONG)Path->Mode.dmPelsWidth;
-    Desktop->DesktopImageRegion.bottom = (LONG)Path->Mode.dmPelsHeight;
+    Desktop->PathSourceSize.x = Size.cx;
+    Desktop->PathSourceSize.y = Size.cy;
+    Desktop->DesktopImageRegion.right = Size.cx;
+    Desktop->DesktopImageRegion.bottom = Size.cy;
     Desktop->DesktopImageClip = Desktop->DesktopImageRegion;
 }
 
@@ -341,8 +376,7 @@ W32kSetPathInfo(
         Info->sourceInfo.modeInfoIdx = SourceMode;
         Info->targetInfo.modeInfoIdx = TargetMode;
     }
-    /* FIXME: the output technology of the target is not taken from the graphics kernel */
-    Info->targetInfo.outputTechnology = DISPLAYCONFIG_OUTPUT_TECHNOLOGY_OTHER;
+    Info->targetInfo.outputTechnology = (DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY)Path->OutputTechnology;
     Info->targetInfo.rotation = W32kModeRotation(&Path->Mode);
     Info->targetInfo.scaling = DISPLAYCONFIG_SCALING_IDENTITY;
     Info->targetInfo.refreshRate.Numerator = Path->Mode.dmDisplayFrequency;
@@ -383,7 +417,7 @@ NtUserGetDisplayConfigBufferSizes(
     if (!W32kValidQueryFlags(Flags))
         return ERROR_INVALID_PARAMETER;
 
-    Error = W32kCaptureDisplayConfig(&Config);
+    Error = W32kCaptureDisplayConfig(FALSE, &Config);
     if (Error != ERROR_SUCCESS)
         return Error;
     /* FIXME: QDC_ALL_PATHS and QDC_DATABASE_CURRENT size the active paths only */
@@ -450,7 +484,7 @@ NtUserQueryDisplayConfig(
     if ((Retrieve == QDC_DATABASE_CURRENT) != (UserTopology != NULL))
         return ERROR_INVALID_PARAMETER;
 
-    Error = W32kCaptureDisplayConfig(&Config);
+    Error = W32kCaptureDisplayConfig(FALSE, &Config);
     if (Error != ERROR_SUCCESS)
         return Error;
     Query = ExAllocatePoolWithTag(PagedPool, sizeof(*Query), W32K_TAG_DISPLAY_CONFIG);
@@ -652,6 +686,62 @@ W32kAdapterDevicePath(
     return STATUS_SUCCESS;
 }
 
+/* The display product name of a base EDID block: descriptor 0xFC, up to 13 characters ended by a line feed */
+static
+BOOLEAN
+W32kReadEdidName(
+    _In_reads_(128) const UCHAR *Edid,
+    _Out_writes_(Count) PWCHAR Name,
+    _In_ ULONG Count)
+{
+    const UCHAR *Descriptor;
+    ULONG Index, Length;
+
+    ASSERT(Count > 13);
+
+    Name[0] = UNICODE_NULL;
+    for (Index = 0; Index < 4; Index++)
+    {
+        Descriptor = &Edid[54 + Index * 18];
+        if (Descriptor[0] != 0 || Descriptor[1] != 0 || Descriptor[3] != 0xFC)
+            continue;
+        for (Length = 0; Length < 13 && Descriptor[5 + Length] != 0 && Descriptor[5 + Length] != '\n'; Length++)
+            Name[Length] = Descriptor[5 + Length];
+        while (Length > 0 && Name[Length - 1] == L' ')
+            Length--;
+        Name[Length] = UNICODE_NULL;
+        return Length != 0;
+    }
+    return FALSE;
+}
+
+static
+VOID
+W32kDescribeDisplayTarget(
+    _In_ const W32K_DISPLAY_PATH *Path,
+    _Inout_ DISPLAYCONFIG_TARGET_DEVICE_NAME *Name)
+{
+    PAGED_CODE();
+
+    Name->outputTechnology = (DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY)Path->OutputTechnology;
+    Name->connectorInstance = Path->ConnectorInstance;
+    if (!Path->Connected)
+        Name->flags.friendlyNameForced = 1;
+    if (Path->HasEdid)
+    {
+        ASSERT(Path->Connected);
+        Name->edidManufactureId = (UINT16)(Path->Edid[8] | (Path->Edid[9] << 8));
+        Name->edidProductCodeId = (UINT16)(Path->Edid[10] | (Path->Edid[11] << 8));
+        Name->flags.edidIdsValid = 1;
+        if (W32kReadEdidName(Path->Edid, Name->monitorFriendlyDeviceName,
+                             RTL_NUMBER_OF(Name->monitorFriendlyDeviceName)))
+        {
+            Name->flags.friendlyNameFromEdid = 1;
+        }
+    }
+    W32kMonitorInterfaceName(Path->Pdev, 0, Name->monitorDevicePath, RTL_NUMBER_OF(Name->monitorDevicePath));
+}
+
 static
 NTSTATUS
 W32kGetDisplayDeviceInfo(
@@ -663,6 +753,9 @@ W32kGetDisplayDeviceInfo(
     NTSTATUS Status;
     LUID Adapter = Packet->Header.adapterId;
     ULONG Id = Packet->Header.id;
+    LONG Smallest;
+    LONG Current;
+    LONG Largest;
 
     PAGED_CODE();
 
@@ -680,10 +773,8 @@ W32kGetDisplayDeviceInfo(
         case DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME:
             Path = W32kFindDisplayTarget(Config, &Adapter, Id);
             if (Path == NULL)
-                return STATUS_UNSUCCESSFUL;
-            /* FIXME: the friendly name and the manufacturer and product codes of the monitor's EDID are not read */
-            Packet->TargetName.outputTechnology = DISPLAYCONFIG_OUTPUT_TECHNOLOGY_OTHER;
-            /* TODO: the monitor's device interface path */
+                return W32kFindDisplayAdapter(Config, &Adapter) != NULL ? STATUS_INVALID_PARAMETER : STATUS_UNSUCCESSFUL;
+            W32kDescribeDisplayTarget(Path, &Packet->TargetName);
             return STATUS_SUCCESS;
 
         case DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_PREFERRED_MODE:
@@ -692,8 +783,8 @@ W32kGetDisplayDeviceInfo(
                 return STATUS_UNSUCCESSFUL;
             if (!W32kPreferredDisplayMode(Path->Pdev, &Mode))
                 return STATUS_UNSUCCESSFUL;
-            Packet->PreferredMode.width = Mode.dmPelsWidth;
-            Packet->PreferredMode.height = Mode.dmPelsHeight;
+            Packet->PreferredMode.width = W32kUnturnedModeSize(&Mode).cx;
+            Packet->PreferredMode.height = W32kUnturnedModeSize(&Mode).cy;
             W32kSetSignalInfo(&Packet->PreferredMode.targetMode.targetVideoSignalInfo, &Mode, TRUE);
             return STATUS_SUCCESS;
 
@@ -705,9 +796,10 @@ W32kGetDisplayDeviceInfo(
                                          RTL_NUMBER_OF(Packet->AdapterName.adapterDevicePath));
 
         case DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_BASE_TYPE:
-            if (W32kFindDisplayTarget(Config, &Adapter, Id) == NULL)
-                return STATUS_UNSUCCESSFUL;
-            Packet->BaseType.baseOutputTechnology = DISPLAYCONFIG_OUTPUT_TECHNOLOGY_OTHER;
+            Path = W32kFindDisplayTarget(Config, &Adapter, Id);
+            if (Path == NULL)
+                return W32kFindDisplayAdapter(Config, &Adapter) != NULL ? STATUS_INVALID_PARAMETER : STATUS_UNSUCCESSFUL;
+            Packet->BaseType.baseOutputTechnology = (DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY)Path->OutputTechnology;
             return STATUS_SUCCESS;
 
         case DISPLAYCONFIG_DEVICE_INFO_GET_SUPPORT_VIRTUAL_RESOLUTION:
@@ -738,12 +830,12 @@ W32kGetDisplayDeviceInfo(
             return STATUS_SUCCESS;
 
         case DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_DPI_SCALE:
-            if (W32kFindDisplaySource(Config, &Adapter, Id) == NULL)
-                return STATUS_UNSUCCESSFUL;
-            /* FIXME: every display keeps the system DPI, so no scale step is offered around the recommended one */
-            Packet->GetDpiScale.minRelativeScaleStep = 0;
-            Packet->GetDpiScale.curRelativeScaleStep = 0;
-            Packet->GetDpiScale.maxRelativeScaleStep = 0;
+            Path = W32kFindDisplaySource(Config, &Adapter, Id);
+            if (Path == NULL || !W32kGetDisplayScale(Path->Pdev, &Smallest, &Current, &Largest))
+                return STATUS_INVALID_PARAMETER;
+            Packet->GetDpiScale.minRelativeScaleStep = Smallest;
+            Packet->GetDpiScale.curRelativeScaleStep = Current;
+            Packet->GetDpiScale.maxRelativeScaleStep = Largest;
             return STATUS_SUCCESS;
 
         default:
@@ -769,9 +861,10 @@ NtUserDisplayConfigGetDeviceInfo(
     if (!NT_SUCCESS(Status))
         return Status;
     ASSERT(Size >= sizeof(Packet.Header));
-    Error = W32kCaptureDisplayConfig(&Config);
+    Error = W32kCaptureDisplayConfig(FALSE, &Config);
     if (Error != ERROR_SUCCESS)
         return (Error == ERROR_ACCESS_DENIED) ? STATUS_ACCESS_DENIED : STATUS_NOT_SUPPORTED;
+    RtlZeroMemory((PUCHAR)&Packet + sizeof(Packet.Header), sizeof(Packet) - sizeof(Packet.Header));
     Status = W32kGetDisplayDeviceInfo(Config, &Packet);
     W32kFreeDisplayConfig(Config);
     if (!NT_SUCCESS(Status))
@@ -798,7 +891,7 @@ NtUserDisplayConfigSetDeviceInfo(
 {
     PW32K_DISPLAY_CONFIG Config;
     W32K_DISPLAY_PACKET Packet;
-    BOOLEAN Found;
+    PW32K_DISPLAY_PATH Path;
     ULONG Size;
     LONG Error;
     NTSTATUS Status;
@@ -809,22 +902,25 @@ NtUserDisplayConfigSetDeviceInfo(
     if (!NT_SUCCESS(Status))
         return Status;
     ASSERT(Size >= sizeof(Packet.Header));
-    Error = W32kCaptureDisplayConfig(&Config);
+    Error = W32kCaptureDisplayConfig(FALSE, &Config);
     if (Error != ERROR_SUCCESS)
         return (Error == ERROR_ACCESS_DENIED) ? STATUS_ACCESS_DENIED : STATUS_NOT_SUPPORTED;
     if ((LONG)Packet.Header.type == DISPLAYCONFIG_DEVICE_INFO_SET_SOURCE_DPI_SCALE)
-        Found = W32kFindDisplaySource(Config, &Packet.Header.adapterId, Packet.Header.id) != NULL;
-    else
-        Found = W32kFindDisplayTarget(Config, &Packet.Header.adapterId, Packet.Header.id) != NULL;
+    {
+        Path = W32kFindDisplaySource(Config, &Packet.Header.adapterId, Packet.Header.id);
+        Status = STATUS_INVALID_PARAMETER;
+        if (Path != NULL)
+            Status = W32kSetDisplayScale(Path->Pdev, Path->Device, Packet.SetDpiScale.relativeScaleStep);
+        W32kFreeDisplayConfig(Config);
+        return Status;
+    }
+    Path = W32kFindDisplayTarget(Config, &Packet.Header.adapterId, Packet.Header.id);
     W32kFreeDisplayConfig(Config);
-    if (!Found)
+    if (Path == NULL)
         return STATUS_UNSUCCESSFUL;
 
     switch ((LONG)Packet.Header.type)
     {
-        case DISPLAYCONFIG_DEVICE_INFO_SET_SOURCE_DPI_SCALE:
-            return Packet.SetDpiScale.relativeScaleStep == 0 ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
-
         case DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE:
             return Packet.ColorState.value == 0 ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
 
@@ -914,7 +1010,9 @@ W32kCaptureSuppliedPath(
     Path = W32kFindDisplaySource(Config, &Info->sourceInfo.adapterId, Info->sourceInfo.id);
     if (Path == NULL)
         return ERROR_INVALID_PARAMETER;
-    if (!W32kEqualLuid(&Info->targetInfo.adapterId, &Path->AdapterLuid) || Info->targetInfo.id != Path->TargetId)
+    /* The driver chooses the target of a display that is off */
+    if (!W32kEqualLuid(&Info->targetInfo.adapterId, &Path->AdapterLuid) ||
+        (Info->targetInfo.id != Path->TargetId && !Path->Detached))
     {
         /* FIXME: only the source-to-target path of each display is set; clone paths and other targets are refused */
         return ERROR_BAD_CONFIGURATION;
@@ -964,7 +1062,7 @@ W32kCaptureSuppliedPath(
         !W32kEqualLuid(&Source.adapterId, &Path->AdapterLuid))
         return ERROR_INVALID_PARAMETER;
     if (TargetIndex != DISPLAYCONFIG_PATH_MODE_IDX_INVALID &&
-        (Target.infoType != DISPLAYCONFIG_MODE_INFO_TYPE_TARGET || Target.id != Path->TargetId ||
+        (Target.infoType != DISPLAYCONFIG_MODE_INFO_TYPE_TARGET || (Target.id != Path->TargetId && !Path->Detached) ||
          !W32kEqualLuid(&Target.adapterId, &Path->AdapterLuid)))
         return ERROR_INVALID_PARAMETER;
 
@@ -986,6 +1084,11 @@ W32kCaptureSuppliedPath(
     {
         Mode->dmFields |= DM_DISPLAYORIENTATION;
         Mode->dmDisplayOrientation = Info->targetInfo.rotation - DISPLAYCONFIG_ROTATION_IDENTITY;
+        if (DisplayTurnSwapsSize(Mode->dmDisplayOrientation))
+        {
+            Mode->dmPelsWidth = Source.sourceMode.height;
+            Mode->dmPelsHeight = Source.sourceMode.width;
+        }
     }
     if (TargetIndex != DISPLAYCONFIG_PATH_MODE_IDX_INVALID &&
         Target.targetMode.targetVideoSignalInfo.vSyncFreq.Denominator != 0)
@@ -1011,6 +1114,7 @@ W32kCaptureSuppliedConfig(
 {
     DISPLAYCONFIG_PATH_INFO Info;
     NTSTATUS Status = STATUS_SUCCESS;
+    ULONG Active = 0;
     LONG Error;
     ULONG Index;
 
@@ -1055,11 +1159,10 @@ W32kCaptureSuppliedConfig(
             return Error;
     }
     for (Index = 0; Index < Config->Count; Index++)
-    {
-        /* FIXME: a display left out of the active paths is not detached */
-        if (!Request->Active[Index])
-            return ERROR_BAD_CONFIGURATION;
-    }
+        Active += Request->Active[Index] ? 1 : 0;
+    /* FIXME: a topology of some of the displays is not looked up in the database */
+    if (Active == 0 || ((Flags & SDC_TOPOLOGY_SUPPLIED) && Active != Config->Count))
+        return ERROR_BAD_CONFIGURATION;
     return ERROR_SUCCESS;
 }
 
@@ -1070,23 +1173,24 @@ W32kSetSuppliedConfig(
     _In_ PW32K_DISPLAY_REQUEST Request,
     _In_ DWORD ChangeFlags)
 {
-    UNICODE_STRING Name;
-    LONG Error;
+    W32K_DISPLAY_CHOICE Choices[W32K_MAX_MONITORS];
+    ULONG Count = 0;
     ULONG Index;
 
     PAGED_CODE();
 
     for (Index = 0; Index < Config->Count; Index++)
     {
-        ASSERT(Request->Active[Index]);
-        RtlInitUnicodeString(&Name, Config->Paths[Index].Device);
-        Error = W32kDisplayChangeError(W32kChangeDisplayMode(&Name,
-                                                             Request->Given[Index] ? &Request->Modes[Index] : &Config->Paths[Index].Mode,
-                                                             ChangeFlags));
-        if (Error != ERROR_SUCCESS)
-            return Error;
+        if (!Request->Active[Index])
+            continue;
+        Choices[Count].Device = Config->Paths[Index].Device;
+        if (Request->Given[Index])
+            Choices[Count].Mode = &Request->Modes[Index];
+        else
+            Choices[Count].Mode = Config->Paths[Index].Detached ? NULL : &Config->Paths[Index].Mode;
+        Count++;
     }
-    return ERROR_SUCCESS;
+    return W32kDisplayChangeError(W32kChangeDisplaySet(Choices, Count, ChangeFlags));
 }
 
 LONG
@@ -1101,6 +1205,7 @@ NtUserSetDisplayConfig(
     PW32K_DISPLAY_CONFIG Config;
     PW32K_DISPLAY_REQUEST Request;
     UNICODE_STRING Empty = { 0 };
+    BOOLEAN Stored = TRUE;
     UINT32 Topology;
     LONG Error;
 
@@ -1116,7 +1221,7 @@ NtUserSetDisplayConfig(
     if ((Topology & SDC_TOPOLOGY_SUPPLIED) && (PathCount == 0 || UserPaths == NULL || ModeCount != 0 || UserModes != NULL))
         return ERROR_INVALID_PARAMETER;
 
-    Error = W32kCaptureDisplayConfig(&Config);
+    Error = W32kCaptureDisplayConfig((Flags & SDC_USE_SUPPLIED_DISPLAY_CONFIG) != 0, &Config);
     if (Error != ERROR_SUCCESS)
         return Error;
     Request = ExAllocatePoolWithTag(PagedPool, sizeof(*Request), W32K_TAG_DISPLAY_CONFIG);
@@ -1143,13 +1248,14 @@ NtUserSetDisplayConfig(
         {
             Error = W32kCaptureSuppliedConfig(Config, PathCount, UserPaths, 0, NULL, Flags, Request);
         }
-        else if (Config->Count > 1 && !(Topology & SDC_TOPOLOGY_EXTEND))
+        else if (Topology != 0 && (Topology & (Topology - 1)) == 0)
         {
-            /* FIXME: the clone, internal and external topologies of several displays are not set */
-            Error = ERROR_BAD_CONFIGURATION;
+            /* TODO: SDC_SAVE_TO_DATABASE */
+            Error = W32kSetDisplayTopology(Topology, (Flags & SDC_APPLY) != 0, (Flags & SDC_NO_OPTIMIZATION) != 0);
+            Stored = FALSE;
         }
-        /* FIXME: the database of a topology is the registry mode of each display */
-        if (Error == ERROR_SUCCESS && (Flags & SDC_APPLY))
+        /* FIXME: of several topologies the one the database holds is taken to be the current one */
+        if (Error == ERROR_SUCCESS && (Flags & SDC_APPLY) && Stored)
             Error = W32kDisplayChangeError(W32kChangeDisplayMode(&Empty, NULL, (Flags & SDC_NO_OPTIMIZATION) ? CDS_RESET : 0));
     }
 

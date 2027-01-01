@@ -25,10 +25,10 @@
 #include "imm.h"
 #include "immdev.h"
 #include "rimext.h"
+#include "lightcolors.h"
 #include "wine/debug.h"
 
 
-WINE_DEFAULT_DEBUG_CHANNEL(graphics);
 
 void WINAPI RegisterWaitForInputIdle(void *);
 BOOL WINAPI ImmProcessKey(HWND, HKL, UINT, LPARAM, DWORD);
@@ -96,8 +96,10 @@ static NTSTATUS WINAPI User32ImmTranslateMessage( void *args, ULONG size )
 static NTSTATUS WINAPI User32LoadImage( void *args, ULONG size )
 {
     const struct load_image_params *params = args;
+    DPI_AWARENESS_CONTEXT context = SetThreadDpiAwarenessContext( DPI_AWARENESS_CONTEXT_SYSTEM_AWARE );
     HANDLE ret = LoadImageW( params->hinst, params->name, params->type,
                              params->dx, params->dy, params->flags );
+    SetThreadDpiAwarenessContext( context );
     if (!ret) return STATUS_NO_MEMORY;
     return NtCallbackReturn( &ret, sizeof(ret), STATUS_SUCCESS );
 }
@@ -208,24 +210,39 @@ static NTSTATUS WINAPI User32LoadWallpaper( void *args, ULONG size )
     return NtCallbackReturn( &ret, sizeof(ret), STATUS_SUCCESS );
 }
 
+/* The pointer size of the user, 32 to 256 at 96 DPI, or 0 for the default size */
+static int get_cursor_base_size(void)
+{
+    DWORD value, size = sizeof(value);
+
+    if (RegGetValueW( HKEY_CURRENT_USER, L"Control Panel\\Cursors", L"CursorBaseSize", RRF_RT_REG_DWORD,
+                      NULL, &value, &size )) return 0;
+    if (value < 32 || value > 256) return 0;
+    return MulDiv( value, GetSystemMetrics( SM_CXCURSOR ), 32 );
+}
+
 static NTSTATUS WINAPI User32LoadCursorFile( void *args, ULONG size )
 {
     const struct load_cursor_file_params *params = args;
     WCHAR path[MAX_PATH], source[MAX_PATH];
+    DPI_AWARENESS_CONTEXT context;
     HCURSOR ret = 0;
     DWORD len;
+    int cursor_size;
 
     if (size < sizeof(*params)) return STATUS_INVALID_PARAMETER;
     memcpy( source, params->path, sizeof(source) );
     source[MAX_PATH - 1] = 0;
-    /* TODO: the CursorBaseSize of the scheme sizes the cursors */
+    context = SetThreadDpiAwarenessContext( DPI_AWARENESS_CONTEXT_SYSTEM_AWARE );
+    cursor_size = get_cursor_base_size();
     if (source[0])
     {
         len = ExpandEnvironmentStringsW( source, path, ARRAY_SIZE(path) );
         if (len && len <= ARRAY_SIZE(path))
-            ret = LoadImageW( 0, path, IMAGE_CURSOR, 0, 0, LR_LOADFROMFILE | LR_DEFAULTSIZE );
+            ret = LoadImageW( 0, path, IMAGE_CURSOR, cursor_size, cursor_size, LR_LOADFROMFILE | LR_DEFAULTSIZE );
     }
-    if (!ret) ret = LoadImageW( 0, MAKEINTRESOURCEW( params->id ), IMAGE_CURSOR, 0, 0, LR_DEFAULTSIZE );
+    if (!ret) ret = LoadImageW( 0, MAKEINTRESOURCEW( params->id ), IMAGE_CURSOR, cursor_size, cursor_size, LR_DEFAULTSIZE );
+    SetThreadDpiAwarenessContext( context );
     if (!ret) return STATUS_NO_MEMORY;
     return NtCallbackReturn( &ret, sizeof(ret), STATUS_SUCCESS );
 }
@@ -259,6 +276,37 @@ static NTSTATUS WINAPI User32RimDeviceChange( void *args, ULONG size )
     return NtCallbackReturn( &ret, sizeof(ret), STATUS_SUCCESS );
 }
 
+static NTSTATUS WINAPI User32LanguageCodePage( void *args, ULONG size )
+{
+    const struct language_code_page_params *params = args;
+    DWORD ret;
+
+    if (size < sizeof(*params)) return STATUS_INVALID_PARAMETER;
+    if (!GetLocaleInfoW( params->language, LOCALE_IDEFAULTANSICODEPAGE | LOCALE_RETURN_NUMBER,
+                         (WCHAR *)&ret, sizeof(ret) / sizeof(WCHAR) ))
+        return STATUS_NOT_FOUND;
+    return NtCallbackReturn( &ret, sizeof(ret), STATUS_SUCCESS );
+}
+
+static NTSTATUS WINAPI User32DelegateProc( void *args, ULONG size )
+{
+    const struct delegate_proc_params *params = args;
+    INT (CALLBACK *callback)( MSG *, void * );
+    MSG msg;
+    INT ret;
+
+    if (size < sizeof(*params)) return STATUS_INVALID_PARAMETER;
+    msg.hwnd = (HWND)(ULONG_PTR)params->hwnd;
+    msg.message = params->message;
+    msg.wParam = params->wparam;
+    msg.lParam = params->lparam;
+    msg.time = params->time;
+    msg.pt = params->pt;
+    callback = (void *)(ULONG_PTR)params->callback;
+    ret = callback( &msg, (void *)(ULONG_PTR)params->context );
+    return NtCallbackReturn( &ret, sizeof(ret), STATUS_SUCCESS );
+}
+
 static KERNEL_CALLBACK_PROC kernel_callback_table[NtUserCallCount] =
 {
 #define USER32_CALLBACK_ENTRY(name) User32##name,
@@ -277,6 +325,7 @@ static BOOL process_attach(void)
 
     winproc_init();
     SYSPARAMS_Init();
+    LightColorsProcessAttach();
     return TRUE;
 }
 
@@ -325,45 +374,6 @@ BOOL WINAPI DllMain( HINSTANCE inst, DWORD reason, LPVOID reserved )
     return ret;
 }
 
-
-/***********************************************************************
- *		ExitWindowsEx (USER32.@)
- */
-BOOL WINAPI ExitWindowsEx( UINT flags, DWORD reason )
-{
-    /* FIXME: runs wineboot, which LiberNT does not ship; the request belongs to the user server of csrss */
-    WCHAR app[MAX_PATH];
-    WCHAR cmdline[MAX_PATH + 64];
-    PROCESS_INFORMATION pi;
-    STARTUPINFOW si;
-    void *redir;
-
-    GetSystemDirectoryW( app, MAX_PATH - ARRAY_SIZE( L"\\wineboot.exe" ));
-    lstrcatW( app, L"\\wineboot.exe" );
-    lstrcpyW( cmdline, app );
-
-    if (flags & EWX_FORCE) lstrcatW( cmdline, L" --kill" );
-    else
-    {
-        lstrcatW( cmdline, L" --end-session" );
-        if (flags & EWX_FORCEIFHUNG) lstrcatW( cmdline, L" --force" );
-    }
-    if (!(flags & EWX_REBOOT)) lstrcatW( cmdline, L" --shutdown" );
-
-    memset( &si, 0, sizeof si );
-    si.cb = sizeof si;
-    Wow64DisableWow64FsRedirection( &redir );
-    if (!CreateProcessW( app, cmdline, NULL, NULL, FALSE, DETACHED_PROCESS, NULL, NULL, &si, &pi ))
-    {
-        Wow64RevertWow64FsRedirection( redir );
-        ERR( "Failed to run %s\n", debugstr_w(cmdline) );
-        return FALSE;
-    }
-    Wow64RevertWow64FsRedirection( redir );
-    CloseHandle( pi.hProcess );
-    CloseHandle( pi.hThread );
-    return TRUE;
-}
 
 /***********************************************************************
  *		LockWorkStation (USER32.@)

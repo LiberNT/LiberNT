@@ -10,16 +10,24 @@ extern void func_EmptyDocument(void);
 extern void func_ScriptMembers(void);
 extern void func_ComputedStyleInfo(void);
 extern void func_SvgTagName(void);
+extern void func_AttributeNameCase(void);
 extern void func_AttributeNode(void);
 extern void func_DocumentNodeIfaces(void);
 extern void func_IframeMessages(void);
 extern void func_IframeLocation(void);
 extern void func_DetachedDocument(void);
+extern void func_FrameLoadOrder(void);
 extern void func_FrameObjects(void);
 extern void func_FrameOrigin(void);
+extern void func_FrameOriginVBScript(void);
+extern void func_FrameScriptAddress(void);
 extern void func_FrameWindowReads(void);
+extern void func_InterfaceCounts(void);
 extern void func_NestedScriptTurn(void);
+extern void func_ListenerMethods(void);
 extern void func_PageResources(void);
+extern void func_PageStructure(void);
+extern void func_ScriptTypes(void);
 extern void func_ScriptTimeLimit(void);
 extern void func_WindowMembers(void);
 extern void func_DocumentAggregation(void);
@@ -38,6 +46,11 @@ extern void func_DocumentOleObject(void);
 extern void func_DocumentRefresh(void);
 extern void func_DocumentSave(void);
 extern void func_DocumentView(void);
+extern void func_DocumentModeRules(void);
+extern void func_DocumentModeLiteral(void);
+extern void func_DocumentPartialLoad(void);
+extern void func_FieldCover(void);
+extern void func_HostCallDownload(void);
 extern void func_DocumentPersistMoniker(void);
 extern void func_DocumentScriptState(void);
 extern void func_DocumentInitNewEvents(void);
@@ -52,10 +65,23 @@ extern void func_DocumentExternal(void);
 extern void func_DocumentFactoryNavigate(void);
 extern void func_DocumentHandlers(void);
 extern void func_DocumentIndirectEval(void);
+extern void func_DocumentFileFolders(void);
+extern void func_DocumentFileStyle(void);
+extern void func_DocumentResourceScript(void);
+extern void func_DocumentDeferredScript(void);
+extern void func_DocumentEncodedResource(void);
+extern void func_DocumentPageOverflow(void);
 extern void func_DocumentImageLoad(void);
 extern void func_DocumentLoad(void);
 extern void func_DocumentMembers(void);
 extern void func_DocumentScript(void);
+extern void func_DocumentSelectorAlias(void);
+extern void func_DocumentUrlObject(void);
+extern void func_DocumentTokenList(void);
+extern void func_DocumentAnimationSelector(void);
+extern void func_DocumentChildRemoval(void);
+extern void func_DocumentParserBody(void);
+extern void func_DocumentReadySource(void);
 extern void func_DocumentScriptError(void);
 extern void func_DocumentBodyColor(void);
 extern void func_DocumentScrollRender(void);
@@ -66,6 +92,7 @@ extern void func_DocumentTimers(void);
 extern void func_DocumentWindowExtras(void);
 extern void func_DocumentXmlMime(void);
 extern void func_DocumentWrite(void);
+extern void func_HostCallFlags(void);
 extern void func_HTMLAttributeCollection(void);
 extern void func_HTMLStyleSheetImports(void);
 extern void func_HTMLTableElement(void);
@@ -78,6 +105,7 @@ extern void func_HTMLDocumentInterfaces(void);
 extern void func_HTMLDocumentReentry(void);
 extern void func_WebBrowserEmbed(void);
 extern void func_StorageEvent(void);
+extern void func_StylesheetRelation(void);
 extern void func_TextareaInForm(void);
 extern void func_XMLHttpRequestSync(void);
 
@@ -92,16 +120,24 @@ const struct test winetest_testlist[] =
     { "ScriptMembers", func_ScriptMembers },
     { "ComputedStyleInfo", func_ComputedStyleInfo },
     { "SvgTagName", func_SvgTagName },
+    { "AttributeNameCase", func_AttributeNameCase },
     { "AttributeNode", func_AttributeNode },
     { "DocumentNodeIfaces", func_DocumentNodeIfaces },
     { "IframeMessages", func_IframeMessages },
     { "IframeLocation", func_IframeLocation },
     { "DetachedDocument", func_DetachedDocument },
+    { "FrameLoadOrder", func_FrameLoadOrder },
     { "FrameObjects", func_FrameObjects },
     { "FrameOrigin", func_FrameOrigin },
+    { "FrameOriginVBScript", func_FrameOriginVBScript },
+    { "FrameScriptAddress", func_FrameScriptAddress },
     { "FrameWindowReads", func_FrameWindowReads },
+    { "InterfaceCounts", func_InterfaceCounts },
     { "NestedScriptTurn", func_NestedScriptTurn },
+    { "ListenerMethods", func_ListenerMethods },
     { "PageResources", func_PageResources },
+    { "PageStructure", func_PageStructure },
+    { "ScriptTypes", func_ScriptTypes },
     { "ScriptTimeLimit", func_ScriptTimeLimit },
     { "WindowMembers", func_WindowMembers },
     { "DocumentAggregation", func_DocumentAggregation },
@@ -120,6 +156,11 @@ const struct test winetest_testlist[] =
     { "DocumentRefresh", func_DocumentRefresh },
     { "DocumentSave", func_DocumentSave },
     { "DocumentView", func_DocumentView },
+    { "DocumentModeRules", func_DocumentModeRules },
+    { "DocumentModeLiteral", func_DocumentModeLiteral },
+    { "DocumentPartialLoad", func_DocumentPartialLoad },
+    { "FieldCover", func_FieldCover },
+    { "HostCallDownload", func_HostCallDownload },
     { "DocumentPersistMoniker", func_DocumentPersistMoniker },
     { "DocumentScriptState", func_DocumentScriptState },
     { "DocumentInitNewEvents", func_DocumentInitNewEvents },
@@ -134,10 +175,23 @@ const struct test winetest_testlist[] =
     { "DocumentFactoryNavigate", func_DocumentFactoryNavigate },
     { "DocumentHandlers", func_DocumentHandlers },
     { "DocumentIndirectEval", func_DocumentIndirectEval },
+    { "DocumentFileFolders", func_DocumentFileFolders },
+    { "DocumentFileStyle", func_DocumentFileStyle },
+    { "DocumentResourceScript", func_DocumentResourceScript },
+    { "DocumentDeferredScript", func_DocumentDeferredScript },
+    { "DocumentEncodedResource", func_DocumentEncodedResource },
+    { "DocumentPageOverflow", func_DocumentPageOverflow },
     { "DocumentImageLoad", func_DocumentImageLoad },
     { "DocumentLoad", func_DocumentLoad },
     { "DocumentMembers", func_DocumentMembers },
     { "DocumentScript", func_DocumentScript },
+    { "DocumentSelectorAlias", func_DocumentSelectorAlias },
+    { "DocumentUrlObject", func_DocumentUrlObject },
+    { "DocumentTokenList", func_DocumentTokenList },
+    { "DocumentAnimationSelector", func_DocumentAnimationSelector },
+    { "DocumentChildRemoval", func_DocumentChildRemoval },
+    { "DocumentParserBody", func_DocumentParserBody },
+    { "DocumentReadySource", func_DocumentReadySource },
     { "DocumentScriptError", func_DocumentScriptError },
     { "DocumentBodyColor", func_DocumentBodyColor },
     { "DocumentScrollRender", func_DocumentScrollRender },
@@ -148,6 +202,7 @@ const struct test winetest_testlist[] =
     { "DocumentWindowExtras", func_DocumentWindowExtras },
     { "DocumentXmlMime", func_DocumentXmlMime },
     { "DocumentWrite", func_DocumentWrite },
+    { "HostCallFlags", func_HostCallFlags },
     { "HTMLAttributeCollection", func_HTMLAttributeCollection },
     { "HTMLStyleSheetImports", func_HTMLStyleSheetImports },
     { "HTMLTableElement", func_HTMLTableElement },
@@ -160,6 +215,7 @@ const struct test winetest_testlist[] =
     { "HTMLDocumentReentry", func_HTMLDocumentReentry },
     { "WebBrowserEmbed", func_WebBrowserEmbed },
     { "StorageEvent", func_StorageEvent },
+    { "StylesheetRelation", func_StylesheetRelation },
     { "TextareaInForm", func_TextareaInForm },
     { "XMLHttpRequestSync", func_XMLHttpRequestSync },
     { 0, 0 }

@@ -90,6 +90,9 @@ VOID NTAPI KiRestoreProcessorState(PKTRAP_FRAME TrapFrame, PKEXCEPTION_FRAME Exc
     HOST_CHECK_MSG(FALSE, "a processor restored its state");
 }
 
+VOID NTAPI KiSaveProcessorControlState(PKPROCESSOR_STATE ProcessorState) { (void)ProcessorState; }
+VOID NTAPI KiRestoreProcessorControlState(PKPROCESSOR_STATE ProcessorState) { (void)ProcessorState; }
+
 /* No MWAIT here: frozen processors spin */
 VOID __cpuidex(int CpuInfo[4], int Function, int SubFunction)
 {
@@ -105,7 +108,7 @@ VOID _disable(VOID)
     HOST_CHECK_MSG(FALSE, "a deferred freeze went past its checks");
 }
 
-VOID FASTCALL KiIpiSendProcessor(ULONG Number, ULONG IpiRequest)
+VOID FASTCALL (KiIpiSendProcessor)(ULONG Number, ULONG IpiRequest)
 {
     HOST_CHECK_MSG((Number == 1 || (Mode == 12 && Number == 2)) && IpiRequest == IPI_FREEZE, "IPI %u to processor %u", IpiRequest, Number);
     HOST_CHECK_MSG(!(Signalled & AFFINITY_MASK(Number)), "processor %u signalled twice", Number);

@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 Ahmed ARIF
 
-# Kernel-owned catalog of the system DLLs produced by this build. No runtime
+# Kernel-owned catalog of the system DLLs and drivers produced by this build. No runtime
 # pathname is a trust decision, and changes to a DLL regenerate the catalog.
 find_program(CI_PYTHON_EXECUTABLE NAMES python3 python REQUIRED NO_CMAKE_FIND_ROOT_PATH)
 get_property(_ci_targets GLOBAL PROPERTY CI_SYSTEM_TARGETS)
+get_property(_ci_drivers GLOBAL PROPERTY CI_SYSTEM_DRIVERS)
+list(APPEND _ci_targets ${_ci_drivers})
 list(REMOVE_DUPLICATES _ci_targets)
 list(SORT _ci_targets)
 set(_ci_files "")
@@ -20,36 +22,36 @@ list(REMOVE_DUPLICATES _ci_files)
 foreach(_ci_file IN LISTS _ci_files)
     string(APPEND _ci_inputs "${_ci_file}\n")
 endforeach()
-file(GENERATE OUTPUT "${REACTOS_BINARY_DIR}/sdk/lib/ci/catalog-$<CONFIG>.txt" CONTENT "${_ci_inputs}")
+file(GENERATE OUTPUT "${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog-$<CONFIG>.txt" CONTENT "${_ci_inputs}")
 get_property(_ci_optional_files GLOBAL PROPERTY CI_SYSTEM_OPTIONAL_FILES)
 set(_ci_optional_inputs "")
 foreach(_ci_file IN LISTS _ci_optional_files)
     string(APPEND _ci_optional_inputs "${_ci_file}\n")
 endforeach()
-file(GENERATE OUTPUT "${REACTOS_BINARY_DIR}/sdk/lib/ci/catalog-optional-$<CONFIG>.txt" CONTENT "${_ci_optional_inputs}")
+file(GENERATE OUTPUT "${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog-optional-$<CONFIG>.txt" CONTENT "${_ci_optional_inputs}")
 add_custom_command(
-    OUTPUT "${REACTOS_BINARY_DIR}/sdk/lib/ci/catalog-optional.always"
-    BYPRODUCTS "${REACTOS_BINARY_DIR}/sdk/lib/ci/catalog-optional.stamp"
+    OUTPUT "${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog-optional.always"
+    BYPRODUCTS "${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog-optional.stamp"
     COMMAND ${CMAKE_COMMAND} -DMODE=stamp
-        -DOPTIONAL=${REACTOS_BINARY_DIR}/sdk/lib/ci/catalog-optional-$<CONFIG>.txt
-        -DOUTPUT=${REACTOS_BINARY_DIR}/sdk/lib/ci/catalog-optional.stamp
-        -P ${REACTOS_SOURCE_DIR}/sdk/cmake/optional_files.cmake
+        -DOPTIONAL=${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog-optional-$<CONFIG>.txt
+        -DOUTPUT=${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog-optional.stamp
+        -P ${LIBERNT_SOURCE_DIR}/sdk/cmake/optional_files.cmake
     VERBATIM)
-set_source_files_properties("${REACTOS_BINARY_DIR}/sdk/lib/ci/catalog-optional.always" PROPERTIES SYMBOLIC TRUE)
+set_source_files_properties("${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog-optional.always" PROPERTIES SYMBOLIC TRUE)
 add_custom_command(
-    OUTPUT "${REACTOS_BINARY_DIR}/sdk/lib/ci/catalog.h"
-    COMMAND "${CI_PYTHON_EXECUTABLE}" "${REACTOS_SOURCE_DIR}/sdk/lib/ci/catalog.py"
-        "${REACTOS_BINARY_DIR}/sdk/lib/ci/catalog-$<CONFIG>.txt"
-        "${REACTOS_BINARY_DIR}/sdk/lib/ci/catalog.h"
-        "${REACTOS_BINARY_DIR}/sdk/lib/ci/catalog-optional-$<CONFIG>.txt"
-    DEPENDS ${_ci_files} "${REACTOS_BINARY_DIR}/sdk/lib/ci/catalog-$<CONFIG>.txt" "${REACTOS_SOURCE_DIR}/sdk/lib/ci/catalog.py"
-        "${REACTOS_BINARY_DIR}/sdk/lib/ci/catalog-optional.stamp"
+    OUTPUT "${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog.h"
+    COMMAND "${CI_PYTHON_EXECUTABLE}" "${LIBERNT_SOURCE_DIR}/sdk/lib/ci/catalog.py"
+        "${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog-$<CONFIG>.txt"
+        "${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog.h"
+        "${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog-optional-$<CONFIG>.txt"
+    DEPENDS ${_ci_files} "${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog-$<CONFIG>.txt" "${LIBERNT_SOURCE_DIR}/sdk/lib/ci/catalog.py"
+        "${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog-optional.stamp"
     COMMENT "Cataloging system images for code integrity"
     VERBATIM)
-add_custom_target(ci_catalog DEPENDS "${REACTOS_BINARY_DIR}/sdk/lib/ci/catalog.h" "${REACTOS_BINARY_DIR}/sdk/lib/ci/catalog-optional.always")
+add_custom_target(ci_catalog DEPENDS "${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog.h" "${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog-optional.always")
 foreach(_ci_kernel ntoskrnl nvs_neutral)
     if(TARGET ${_ci_kernel})
         add_dependencies(${_ci_kernel} ci_catalog)
-        target_include_directories(${_ci_kernel} PRIVATE "${REACTOS_BINARY_DIR}/sdk/lib/ci")
+        target_include_directories(${_ci_kernel} PRIVATE "${LIBERNT_BINARY_DIR}/sdk/lib/ci")
     endif()
 endforeach()

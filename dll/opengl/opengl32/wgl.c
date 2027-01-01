@@ -34,19 +34,16 @@
 
 #include "unixlib.h"
 #include "private.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "liberntgl.h"
 void __cdecl qsort_s( void *base, size_t count, size_t size, int (__cdecl *compare)( void *, const void *, const void * ), void *context );
 #endif
 
-#include "wine/glu.h"
 #include "wine/debug.h"
 #include "wine/opengl_driver.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(opengl);
 WINE_DECLARE_DEBUG_CHANNEL(fps);
-
-static const MAT2 identity = { {0,1},{0,0},{0,0},{0,1} };
 
 #define WINE_GL_RESERVED_FORMATS_HDC      2
 #define WINE_GL_RESERVED_FORMATS_PTR      3
@@ -140,7 +137,7 @@ INT WINAPI wglChoosePixelFormat(HDC hdc, const PIXELFORMATDESCRIPTOR* ppfd)
     count = wglDescribePixelFormat( hdc, 0, 0, NULL );
     if (!count) return 0;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     is_memdc = liberntgl_is_memdc( hdc );
 #else
     if (!NtGdiGetDCDword( hdc, NtGdiIsMemDC, &is_memdc )) is_memdc = 0;
@@ -164,6 +161,11 @@ INT WINAPI wglChoosePixelFormat(HDC hdc, const PIXELFORMATDESCRIPTOR* ppfd)
             TRACE( "pixel type mismatch for iPixelFormat=%d\n", i );
             continue;
         }
+
+#ifdef __LIBERNT__
+        /* A format of the installed driver that fits wins over the software formats behind it */
+        if (best_format && !(best.dwFlags & PFD_GENERIC_FORMAT) && (format.dwFlags & PFD_GENERIC_FORMAT)) continue;
+#endif
 
         if ((ppfd->dwFlags & PFD_DRAW_TO_BITMAP) && !(format.dwFlags & PFD_DRAW_TO_BITMAP))
         {
@@ -347,7 +349,7 @@ static struct wgl_pixel_format *get_pixel_formats( HDC hdc, UINT *num_formats,
     DWORD is_memdc;
 
     *num_formats = *num_onscreen_formats = 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!GetObjectType( hdc ))
     {
         SetLastError( ERROR_INVALID_HANDLE );
@@ -758,7 +760,7 @@ BOOL WINAPI wglChoosePixelFormatARB( HDC hdc, const int *attribs_int, const FLOA
     TRACE( "hdc %p, attribs_int %p, attribs_float %p, max_formats %u, formats %p, num_formats %p\n",
            hdc, attribs_int, attribs_float, max_formats, formats, num_formats );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     is_memdc = liberntgl_is_memdc( hdc );
 #else
     if (!NtGdiGetDCDword( hdc, NtGdiIsMemDC, &is_memdc )) is_memdc = 0;
@@ -978,7 +980,12 @@ BOOL WINAPI DECLSPEC_HOTPATCH wglSwapBuffers( HDC hdc )
     struct wglSwapBuffers_params args = { .teb = NtCurrentTeb(), .hdc = hdc };
     NTSTATUS status;
 
-    if ((status = UNIX_CALL( wglSwapBuffers, &args ))) WARN( "wglSwapBuffers returned %#lx\n", status );
+    if ((status = UNIX_CALL( wglSwapBuffers, &args )))
+    {
+        WARN( "wglSwapBuffers returned %#lx\n", status );
+        if (GetObjectType( hdc ) == OBJ_MEMDC) return TRUE;
+        SetLastError( ERROR_INVALID_HANDLE );
+    }
     else if (TRACE_ON(fps))
     {
         static long prev_time, start_time;
@@ -1052,7 +1059,7 @@ PROC WINAPI wglGetProcAddress( LPCSTR name )
 
     proc = extension_procs[(UINT_PTR)args.ret];
     TRACE( "returning %s -> %p\n", name, proc );
-    return proc;
+    return (PROC)proc;
 }
 
 /***********************************************************************
@@ -1088,490 +1095,6 @@ PROC WINAPI wglGetDefaultProcAddress( LPCSTR name )
     return NULL;
 }
 
-/***********************************************************************
- *		wglSwapLayerBuffers (OPENGL32.@)
- */
-BOOL WINAPI DECLSPEC_HOTPATCH wglSwapLayerBuffers(HDC hdc, UINT fuPlanes)
-{
-  TRACE("(%p, %08x)\n", hdc, fuPlanes);
-
-  if (fuPlanes & WGL_SWAP_MAIN_PLANE) {
-    if (!wglSwapBuffers( hdc )) return FALSE;
-    fuPlanes &= ~WGL_SWAP_MAIN_PLANE;
-  }
-
-  if (fuPlanes) {
-    WARN("Following layers unhandled: %08x\n", fuPlanes);
-  }
-
-  return TRUE;
-}
-
-/***********************************************************************
- *		wglUseFontBitmaps_common
- */
-static BOOL wglUseFontBitmaps_common( HDC hdc, DWORD first, DWORD count, DWORD listBase, BOOL unicode )
-{
-     GLYPHMETRICS gm;
-     unsigned int glyph, size = 0;
-     void *bitmap = NULL, *gl_bitmap = NULL;
-     int org_alignment;
-     BOOL ret = TRUE;
-
-     glGetIntegerv( GL_UNPACK_ALIGNMENT, &org_alignment );
-     glPixelStorei( GL_UNPACK_ALIGNMENT, 4 );
-
-     for (glyph = first; glyph < first + count; glyph++) {
-         unsigned int needed_size, height, width, width_int;
-
-         if (unicode)
-             needed_size = GetGlyphOutlineW(hdc, glyph, GGO_BITMAP, &gm, 0, NULL, &identity);
-         else
-             needed_size = GetGlyphOutlineA(hdc, glyph, GGO_BITMAP, &gm, 0, NULL, &identity);
-
-         TRACE("Glyph: %3d / List: %ld size %d\n", glyph, listBase, needed_size);
-         if (needed_size == GDI_ERROR) {
-             ret = FALSE;
-             break;
-         }
-
-         if (needed_size > size) {
-             size = needed_size;
-             free( bitmap );
-             free( gl_bitmap );
-             bitmap = calloc( 1, size );
-             gl_bitmap = calloc( 1, size );
-         }
-         if (needed_size != 0) {
-             if (unicode)
-                 ret = (GetGlyphOutlineW(hdc, glyph, GGO_BITMAP, &gm,
-                                         size, bitmap, &identity) != GDI_ERROR);
-             else
-                 ret = (GetGlyphOutlineA(hdc, glyph, GGO_BITMAP, &gm,
-                                         size, bitmap, &identity) != GDI_ERROR);
-             if (!ret) break;
-         }
-
-         if (TRACE_ON(opengl))
-         {
-             unsigned int bitmask;
-             unsigned char *bitmap_ = bitmap;
-
-             TRACE("  - bbox: %d x %d\n", gm.gmBlackBoxX, gm.gmBlackBoxY);
-             TRACE("  - origin: (%ld, %ld)\n", gm.gmptGlyphOrigin.x, gm.gmptGlyphOrigin.y);
-             TRACE("  - increment: %d - %d\n", gm.gmCellIncX, gm.gmCellIncY);
-             if (needed_size != 0) {
-                 TRACE("  - bitmap:\n");
-                 for (height = 0; height < gm.gmBlackBoxY; height++) {
-                     TRACE("      ");
-                     for (width = 0, bitmask = 0x80; width < gm.gmBlackBoxX; width++, bitmask >>= 1) {
-                         if (bitmask == 0) {
-                             bitmap_ += 1;
-                             bitmask = 0x80;
-                         }
-                         if (*bitmap_ & bitmask)
-                             TRACE("*");
-                         else
-                             TRACE(" ");
-                     }
-                     bitmap_ += (4 - ((UINT_PTR)bitmap_ & 0x03));
-                     TRACE("\n");
-                 }
-             }
-         }
-
-         /* In OpenGL, the bitmap is drawn from the bottom to the top... So we need to invert the
-         * glyph for it to be drawn properly.
-         */
-         if (needed_size != 0) {
-             width_int = (gm.gmBlackBoxX + 31) / 32;
-             for (height = 0; height < gm.gmBlackBoxY; height++) {
-                 for (width = 0; width < width_int; width++) {
-                     ((int *) gl_bitmap)[(gm.gmBlackBoxY - height - 1) * width_int + width] =
-                     ((int *) bitmap)[height * width_int + width];
-                 }
-             }
-         }
-
-         glNewList( listBase++, GL_COMPILE );
-         if (needed_size != 0) {
-             glBitmap( gm.gmBlackBoxX, gm.gmBlackBoxY, 0 - gm.gmptGlyphOrigin.x,
-                       (int)gm.gmBlackBoxY - gm.gmptGlyphOrigin.y, gm.gmCellIncX, gm.gmCellIncY, gl_bitmap );
-         } else {
-             /* This is the case of 'empty' glyphs like the space character */
-             glBitmap( 0, 0, 0, 0, gm.gmCellIncX, gm.gmCellIncY, NULL );
-         }
-         glEndList();
-     }
-
-     glPixelStorei( GL_UNPACK_ALIGNMENT, org_alignment );
-     free( bitmap );
-     free( gl_bitmap );
-     return ret;
-}
-
-/***********************************************************************
- *		wglUseFontBitmapsA (OPENGL32.@)
- */
-BOOL WINAPI wglUseFontBitmapsA(HDC hdc, DWORD first, DWORD count, DWORD listBase)
-{
-    return wglUseFontBitmaps_common( hdc, first, count, listBase, FALSE );
-}
-
-/***********************************************************************
- *		wglUseFontBitmapsW (OPENGL32.@)
- */
-BOOL WINAPI wglUseFontBitmapsW(HDC hdc, DWORD first, DWORD count, DWORD listBase)
-{
-    return wglUseFontBitmaps_common( hdc, first, count, listBase, TRUE );
-}
-
-static void fixed_to_double(POINTFX fixed, UINT em_size, GLdouble vertex[3])
-{
-    vertex[0] = (fixed.x.value + (GLdouble)fixed.x.fract / (1 << 16)) / em_size;
-    vertex[1] = (fixed.y.value + (GLdouble)fixed.y.fract / (1 << 16)) / em_size;
-    vertex[2] = 0.0;
-}
-
-typedef struct _bezier_vector {
-    GLdouble x;
-    GLdouble y;
-} bezier_vector;
-
-static BOOL bezier_fits_deviation(const bezier_vector *p, FLOAT max_deviation)
-{
-    bezier_vector deviation;
-    bezier_vector vertex;
-    bezier_vector base;
-    double base_length;
-    double dot;
-
-    max_deviation *= max_deviation;
-
-    vertex.x = (p[0].x + p[1].x*2 + p[2].x)/4 - p[0].x;
-    vertex.y = (p[0].y + p[1].y*2 + p[2].y)/4 - p[0].y;
-
-    base.x = p[2].x - p[0].x;
-    base.y = p[2].y - p[0].y;
-
-    base_length = base.x * base.x + base.y * base.y;
-    if (base_length <= max_deviation)
-    {
-        base.x = 0.0;
-        base.y = 0.0;
-    }
-    else
-    {
-        base_length = sqrt(base_length);
-        base.x /= base_length;
-        base.y /= base_length;
-
-        dot = base.x*vertex.x + base.y*vertex.y;
-        dot = min(max(dot, 0.0), base_length);
-        base.x *= dot;
-        base.y *= dot;
-    }
-
-    deviation.x = vertex.x-base.x;
-    deviation.y = vertex.y-base.y;
-
-    return deviation.x*deviation.x + deviation.y*deviation.y <= max_deviation;
-}
-
-static int bezier_approximate(const bezier_vector *p, bezier_vector *points, FLOAT deviation)
-{
-    bezier_vector first_curve[3];
-    bezier_vector second_curve[3];
-    bezier_vector vertex;
-    int total_vertices;
-
-    if (bezier_fits_deviation(p, deviation))
-    {
-        if(points)
-            *points = p[2];
-        return 1;
-    }
-
-    vertex.x = (p[0].x + p[1].x*2 + p[2].x)/4;
-    vertex.y = (p[0].y + p[1].y*2 + p[2].y)/4;
-
-    first_curve[0] = p[0];
-    first_curve[1].x = (p[0].x + p[1].x)/2;
-    first_curve[1].y = (p[0].y + p[1].y)/2;
-    first_curve[2] = vertex;
-
-    second_curve[0] = vertex;
-    second_curve[1].x = (p[2].x + p[1].x)/2;
-    second_curve[1].y = (p[2].y + p[1].y)/2;
-    second_curve[2] = p[2];
-
-    total_vertices = bezier_approximate(first_curve, points, deviation);
-    if(points)
-        points += total_vertices;
-    total_vertices += bezier_approximate(second_curve, points, deviation);
-    return total_vertices;
-}
-
-/***********************************************************************
- *		wglUseFontOutlines_common
- */
-static BOOL wglUseFontOutlines_common(HDC hdc,
-                                      DWORD first,
-                                      DWORD count,
-                                      DWORD listBase,
-                                      FLOAT deviation,
-                                      FLOAT extrusion,
-                                      int format,
-                                      LPGLYPHMETRICSFLOAT lpgmf,
-                                      BOOL unicode)
-{
-    UINT glyph;
-    GLUtesselator *tess = NULL;
-    LOGFONTW lf;
-    HFONT old_font, unscaled_font;
-    UINT em_size = 1024;
-    RECT rc;
-
-    TRACE("(%p, %ld, %ld, %ld, %f, %f, %d, %p, %s)\n", hdc, first, count,
-          listBase, deviation, extrusion, format, lpgmf, unicode ? "W" : "A");
-
-    if(deviation <= 0.0)
-        deviation = 1.0/em_size;
-
-    if(format == WGL_FONT_POLYGONS)
-    {
-        tess = gluNewTess();
-        if(!tess)
-        {
-            ERR("glu32 is required for this function but isn't available\n");
-            return FALSE;
-        }
-        gluTessCallback( tess, GLU_TESS_VERTEX, (void *)glVertex3dv );
-        gluTessCallback( tess, GLU_TESS_BEGIN, (void *)glBegin );
-        gluTessCallback( tess, GLU_TESS_END, glEnd );
-    }
-
-    GetObjectW(GetCurrentObject(hdc, OBJ_FONT), sizeof(lf), &lf);
-    rc.left = rc.right = rc.bottom = 0;
-    rc.top = em_size;
-    DPtoLP(hdc, (POINT*)&rc, 2);
-    lf.lfHeight = -abs(rc.top - rc.bottom);
-    lf.lfOrientation = lf.lfEscapement = 0;
-    unscaled_font = CreateFontIndirectW(&lf);
-    old_font = SelectObject(hdc, unscaled_font);
-
-    for (glyph = first; glyph < first + count; glyph++)
-    {
-        DWORD needed;
-        GLYPHMETRICS gm;
-        BYTE *buf;
-        TTPOLYGONHEADER *pph;
-        TTPOLYCURVE *ppc;
-        GLdouble *vertices = NULL;
-        int vertex_total = -1;
-
-        if(unicode)
-            needed = GetGlyphOutlineW(hdc, glyph, GGO_NATIVE, &gm, 0, NULL, &identity);
-        else
-            needed = GetGlyphOutlineA(hdc, glyph, GGO_NATIVE, &gm, 0, NULL, &identity);
-
-        if(needed == GDI_ERROR)
-            goto error;
-
-        buf = malloc( needed );
-
-        if(unicode)
-            GetGlyphOutlineW(hdc, glyph, GGO_NATIVE, &gm, needed, buf, &identity);
-        else
-            GetGlyphOutlineA(hdc, glyph, GGO_NATIVE, &gm, needed, buf, &identity);
-
-        TRACE("glyph %d\n", glyph);
-
-        if(lpgmf)
-        {
-            lpgmf->gmfBlackBoxX = (float)gm.gmBlackBoxX / em_size;
-            lpgmf->gmfBlackBoxY = (float)gm.gmBlackBoxY / em_size;
-            lpgmf->gmfptGlyphOrigin.x = (float)gm.gmptGlyphOrigin.x / em_size;
-            lpgmf->gmfptGlyphOrigin.y = (float)gm.gmptGlyphOrigin.y / em_size;
-            lpgmf->gmfCellIncX = (float)gm.gmCellIncX / em_size;
-            lpgmf->gmfCellIncY = (float)gm.gmCellIncY / em_size;
-
-            TRACE("%fx%f at %f,%f inc %f,%f\n", lpgmf->gmfBlackBoxX, lpgmf->gmfBlackBoxY,
-                  lpgmf->gmfptGlyphOrigin.x, lpgmf->gmfptGlyphOrigin.y, lpgmf->gmfCellIncX, lpgmf->gmfCellIncY);
-            lpgmf++;
-        }
-
-        glNewList( listBase++, GL_COMPILE );
-        glFrontFace( GL_CCW );
-        if(format == WGL_FONT_POLYGONS)
-        {
-            glNormal3d( 0.0, 0.0, 1.0 );
-            gluTessNormal(tess, 0, 0, 1);
-            gluTessBeginPolygon(tess, NULL);
-        }
-
-        while(!vertices)
-        {
-            if (vertex_total != -1) vertices = malloc( vertex_total * 3 * sizeof(GLdouble) );
-            vertex_total = 0;
-
-            pph = (TTPOLYGONHEADER*)buf;
-            while((BYTE*)pph < buf + needed)
-            {
-                GLdouble previous[3];
-                fixed_to_double(pph->pfxStart, em_size, previous);
-
-                if(vertices)
-                    TRACE("\tstart %d, %d\n", pph->pfxStart.x.value, pph->pfxStart.y.value);
-
-                if (format == WGL_FONT_POLYGONS) gluTessBeginContour( tess );
-                else glBegin( GL_LINE_LOOP );
-
-                if(vertices)
-                {
-                    fixed_to_double(pph->pfxStart, em_size, vertices);
-                    if (format == WGL_FONT_POLYGONS) gluTessVertex( tess, vertices, vertices );
-                    else glVertex3d( vertices[0], vertices[1], vertices[2] );
-                    vertices += 3;
-                }
-                vertex_total++;
-
-                ppc = (TTPOLYCURVE*)((char*)pph + sizeof(*pph));
-                while((char*)ppc < (char*)pph + pph->cb)
-                {
-                    int i, j;
-                    int num;
-
-                    switch(ppc->wType) {
-                    case TT_PRIM_LINE:
-                        for(i = 0; i < ppc->cpfx; i++)
-                        {
-                            if(vertices)
-                            {
-                                TRACE("\t\tline to %d, %d\n",
-                                      ppc->apfx[i].x.value, ppc->apfx[i].y.value);
-                                fixed_to_double(ppc->apfx[i], em_size, vertices);
-                                if (format == WGL_FONT_POLYGONS) gluTessVertex( tess, vertices, vertices );
-                                else glVertex3d( vertices[0], vertices[1], vertices[2] );
-                                vertices += 3;
-                            }
-                            fixed_to_double(ppc->apfx[i], em_size, previous);
-                            vertex_total++;
-                        }
-                        break;
-
-                    case TT_PRIM_QSPLINE:
-                        for(i = 0; i < ppc->cpfx-1; i++)
-                        {
-                            bezier_vector curve[3];
-                            bezier_vector *points;
-                            GLdouble curve_vertex[3];
-
-                            if(vertices)
-                                TRACE("\t\tcurve  %d,%d %d,%d\n",
-                                      ppc->apfx[i].x.value,     ppc->apfx[i].y.value,
-                                      ppc->apfx[i + 1].x.value, ppc->apfx[i + 1].y.value);
-
-                            curve[0].x = previous[0];
-                            curve[0].y = previous[1];
-                            fixed_to_double(ppc->apfx[i], em_size, curve_vertex);
-                            curve[1].x = curve_vertex[0];
-                            curve[1].y = curve_vertex[1];
-                            fixed_to_double(ppc->apfx[i + 1], em_size, curve_vertex);
-                            curve[2].x = curve_vertex[0];
-                            curve[2].y = curve_vertex[1];
-                            if(i < ppc->cpfx-2)
-                            {
-                                curve[2].x = (curve[1].x + curve[2].x)/2;
-                                curve[2].y = (curve[1].y + curve[2].y)/2;
-                            }
-                            num = bezier_approximate(curve, NULL, deviation);
-                            points = malloc( num * sizeof(bezier_vector) );
-                            num = bezier_approximate(curve, points, deviation);
-                            vertex_total += num;
-                            if(vertices)
-                            {
-                                for(j=0; j<num; j++)
-                                {
-                                    TRACE("\t\t\tvertex at %f,%f\n", points[j].x, points[j].y);
-                                    vertices[0] = points[j].x;
-                                    vertices[1] = points[j].y;
-                                    vertices[2] = 0.0;
-                                    if (format == WGL_FONT_POLYGONS) gluTessVertex( tess, vertices, vertices );
-                                    else glVertex3d( vertices[0], vertices[1], vertices[2] );
-                                    vertices += 3;
-                                }
-                            }
-                            free( points );
-                            previous[0] = curve[2].x;
-                            previous[1] = curve[2].y;
-                        }
-                        break;
-                    default:
-                        ERR("\t\tcurve type = %d\n", ppc->wType);
-                        if (format == WGL_FONT_POLYGONS) gluTessEndContour( tess );
-                        else glEnd();
-                        goto error_in_list;
-                    }
-
-                    ppc = (TTPOLYCURVE*)((char*)ppc + sizeof(*ppc) +
-                                         (ppc->cpfx - 1) * sizeof(POINTFX));
-                }
-                if (format == WGL_FONT_POLYGONS) gluTessEndContour( tess );
-                else glEnd();
-                pph = (TTPOLYGONHEADER*)((char*)pph + pph->cb);
-            }
-        }
-
-error_in_list:
-        if (format == WGL_FONT_POLYGONS) gluTessEndPolygon( tess );
-        glTranslated( (GLdouble)gm.gmCellIncX / em_size, (GLdouble)gm.gmCellIncY / em_size, 0.0 );
-        glEndList();
-        free( buf );
-        free( vertices );
-    }
-
- error:
-    DeleteObject(SelectObject(hdc, old_font));
-    if(format == WGL_FONT_POLYGONS)
-        gluDeleteTess(tess);
-    return TRUE;
-
-}
-
-/***********************************************************************
- *		wglUseFontOutlinesA (OPENGL32.@)
- */
-BOOL WINAPI wglUseFontOutlinesA(HDC hdc,
-				DWORD first,
-				DWORD count,
-				DWORD listBase,
-				FLOAT deviation,
-				FLOAT extrusion,
-				int format,
-				LPGLYPHMETRICSFLOAT lpgmf)
-{
-    return wglUseFontOutlines_common(hdc, first, count, listBase, deviation, extrusion, format, lpgmf, FALSE);
-}
-
-/***********************************************************************
- *		wglUseFontOutlinesW (OPENGL32.@)
- */
-BOOL WINAPI wglUseFontOutlinesW(HDC hdc,
-				DWORD first,
-				DWORD count,
-				DWORD listBase,
-				FLOAT deviation,
-				FLOAT extrusion,
-				int format,
-				LPGLYPHMETRICSFLOAT lpgmf)
-{
-    return wglUseFontOutlines_common(hdc, first, count, listBase, deviation, extrusion, format, lpgmf, TRUE);
-}
-
-/***********************************************************************
- *              glDebugEntry (OPENGL32.@)
- */
 GLint WINAPI glDebugEntry( GLint unknown1, GLint unknown2 )
 {
     return 0;
@@ -1762,7 +1285,7 @@ BOOL WINAPI DllMain( HINSTANCE hinst, DWORD reason, LPVOID reserved )
     case DLL_PROCESS_DETACH:
         if (reserved) break;
         UNIX_CALL( process_detach, NULL );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         liberntgl_process_detach();
 #endif
 #ifndef _WIN64

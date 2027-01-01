@@ -93,6 +93,11 @@ extern void SCROLL_TrackScrollBar( HWND hwnd, INT scrollbar, POINT pt );
 
 /* combo box */
 
+/* undocuser.h has them too, but it spells WM_SYSTIMER differently from ntuser.h */
+#define WM_CBLOSTTEXTFOCUS      0x0167
+#define LBCB_STARTTRACK         0x01ae
+#define LBCB_ENDTRACK           0x01af
+
 #define ID_CB_LISTBOX           1000
 #define ID_CB_EDIT              1001
 
@@ -144,13 +149,29 @@ typedef struct tagDIALOGINFO
     UINT      yBaseUnit;
     INT_PTR   idResult;    /* EndDialog() result / default pushbutton ID */
     UINT      flags;       /* EndDialog() called for this dialog */
+    UINT      dpi_behavior; /* DIALOG_DPI_CHANGE_BEHAVIORS */
 } DIALOGINFO;
 
 #define DF_END  0x0001
+#define DF_WAITING 0x0002
 
 extern DIALOGINFO *DIALOG_get_info( HWND hwnd, BOOL create );
 extern INT_PTR DIALOG_DoDialogBox( HWND hwnd, HWND owner );
 
 HRGN set_control_clipping( HDC hdc, const RECT *rect );
+
+static inline LRESULT get_ui_state( HWND hwnd )
+{
+    return DefWindowProcW( hwnd, WM_QUERYUISTATE, 0, 0 );
+}
+
+static inline LRESULT update_ui_state( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, BOOL unicode )
+{
+    LRESULT ret, old = get_ui_state( hwnd );
+
+    ret = unicode ? DefWindowProcW( hwnd, msg, wparam, lparam ) : DefWindowProcA( hwnd, msg, wparam, lparam );
+    if (get_ui_state( hwnd ) != old) NtUserInvalidateRect( hwnd, NULL, TRUE );
+    return ret;
+}
 
 #endif  /* __WINE_CONTROLS_H */

@@ -27,7 +27,7 @@
 #include "user_private.h"
 #include "dbt.h"
 #include "wine/debug.h"
-#include "wine/plugplay.h"
+#include "cfgmgr32.h"
 #include <w32kshared.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(win);
@@ -48,7 +48,7 @@ static BOOL get_layout_value( HKEY root, const WCHAR *path, const WCHAR *name, W
     return TRUE;
 }
 
-static HANDLE open_keyboard_layout_file( const WCHAR *klid, DWORD *offset, DWORD *layout_id )
+static HANDLE open_keyboard_layout_file( const WCHAR *klid, DWORD *offset, DWORD *nls_offset, DWORD *layout_id )
 {
     WCHAR key[MAX_PATH], file[MAX_PATH], path[MAX_PATH], value[16];
     kbd_layer_descriptor_func descriptor;
@@ -57,7 +57,7 @@ static HANDLE open_keyboard_layout_file( const WCHAR *klid, DWORD *offset, DWORD
     HANDLE handle;
     UINT length;
 
-    *offset = 0;
+    *offset = *nls_offset = 0;
     *layout_id = 0;
     swprintf( key, ARRAY_SIZE(key), L"System\\CurrentControlSet\\Control\\Keyboard Layouts\\%s", klid );
     if (!get_layout_value( HKEY_LOCAL_MACHINE, key, L"Layout File", file, ARRAY_SIZE(file) )) return NULL;
@@ -74,6 +74,9 @@ static HANDLE open_keyboard_layout_file( const WCHAR *klid, DWORD *offset, DWORD
     descriptor = (kbd_layer_descriptor_func)GetProcAddress( module, "KbdLayerDescriptor" );
     tables = descriptor ? descriptor() : NULL;
     if (tables && tables > (BYTE *)module) *offset = (DWORD)(tables - (BYTE *)module);
+    descriptor = (kbd_layer_descriptor_func)GetProcAddress( module, "KbdNlsLayerDescriptor" );
+    tables = descriptor ? descriptor() : NULL;
+    if (tables && tables > (BYTE *)module) *nls_offset = (DWORD)(tables - (BYTE *)module);
     FreeLibrary( module );
     if (!*offset) return NULL;
 
@@ -85,7 +88,7 @@ static HKL load_keyboard_layout( HKL unload, const WCHAR *name, UINT flags )
 {
     WCHAR klid[KL_NAMELENGTH], substitute[KL_NAMELENGTH];
     UNICODE_STRING klid_str;
-    DWORD id, offset, layout_id;
+    DWORD id, offset, nls_offset, layout_id;
     HANDLE file;
     HKL layout;
     WORD lang;
@@ -98,14 +101,15 @@ static HKL load_keyboard_layout( HKL unload, const WCHAR *name, UINT flags )
         lstrcpyW( klid, substitute );
 
     id = wcstoul( klid, NULL, 16 );
-    lang = LOWORD( id );
-    file = open_keyboard_layout_file( klid, &offset, &layout_id );
-    if ((HIWORD( id ) & 0xf000) == 0xe000) layout = UlongToHandle( id );
-    else if (HIWORD( id ) && layout_id) layout = UlongToHandle( MAKELONG( lang, 0xf000 | (layout_id & 0xfff) ) );
-    else layout = UlongToHandle( MAKELONG( lang, lang ) );
+    lang = LOWORD( wcstoul( name, NULL, 16 ));
+    file = open_keyboard_layout_file( klid, &offset, &nls_offset, &layout_id );
+    if ((HIWORD( id ) & 0xf000) == 0xe000) layout = LongToHandle( id );
+    else if (HIWORD( id ) && layout_id) layout = LongToHandle( MAKELONG( lang, 0xf000 | (layout_id & 0xfff) ) );
+    else layout = LongToHandle( MAKELONG( lang, LOWORD( id )) );
 
     RtlInitUnicodeString( &klid_str, klid );
-    layout = NtUserLoadKeyboardLayoutEx( file, offset, NULL, unload, &klid_str, HandleToUlong( layout ), flags );
+    layout = (NtUserLoadKeyboardLayoutEx)( file, offset, nls_offset, NULL, unload, &klid_str,
+                                           HandleToUlong( layout ), flags );
     if (file) CloseHandle( file );
     return layout;
 }
@@ -310,9 +314,19 @@ BOOL WINAPI GetKeyboardLayoutNameA(LPSTR pszKLID)
 {
     WCHAR buf[KL_NAMELENGTH];
 
-    if (NtUserGetKeyboardLayoutName( buf ))
+    if (GetKeyboardLayoutNameW( buf ))
         return WideCharToMultiByte( CP_ACP, 0, buf, -1, pszKLID, KL_NAMELENGTH, NULL, NULL ) != 0;
     return FALSE;
+}
+
+/****************************************************************************
+ *		GetKeyboardLayoutNameW (USER32.@)
+ */
+BOOL WINAPI GetKeyboardLayoutNameW(LPWSTR pwszKLID)
+{
+    UNICODE_STRING name = { 0, KL_NAMELENGTH * sizeof(WCHAR), pwszKLID };
+
+    return NtUserGetKeyboardLayoutName( &name );
 }
 
 /****************************************************************************
@@ -416,76 +430,6 @@ BOOL WINAPI UnloadKeyboardLayout( HKL layout )
 }
 
 
-static DWORD CALLBACK devnotify_window_callbackW(HANDLE handle, DWORD flags, DEV_BROADCAST_HDR *header)
-{
-    SendMessageTimeoutW(handle, WM_DEVICECHANGE, flags, (LPARAM)header, SMTO_ABORTIFHUNG, 2000, NULL);
-    return 0;
-}
-
-static DWORD CALLBACK devnotify_window_callbackA(HANDLE handle, DWORD flags, DEV_BROADCAST_HDR *header)
-{
-    if (flags & 0x8000)
-    {
-        switch (header->dbch_devicetype)
-        {
-        case DBT_DEVTYP_DEVICEINTERFACE:
-        {
-            const DEV_BROADCAST_DEVICEINTERFACE_W *ifaceW = (const DEV_BROADCAST_DEVICEINTERFACE_W *)header;
-            size_t lenW = wcslen( ifaceW->dbcc_name );
-            DEV_BROADCAST_DEVICEINTERFACE_A *ifaceA;
-            DWORD lenA;
-
-            if (!(ifaceA = malloc( offsetof(DEV_BROADCAST_DEVICEINTERFACE_A, dbcc_name[lenW * 3 + 1]) )))
-                return 0;
-            lenA = WideCharToMultiByte( CP_ACP, 0, ifaceW->dbcc_name, lenW + 1,
-                                        ifaceA->dbcc_name, lenW * 3 + 1, NULL, NULL );
-
-            ifaceA->dbcc_size = offsetof(DEV_BROADCAST_DEVICEINTERFACE_A, dbcc_name[lenA + 1]);
-            ifaceA->dbcc_devicetype = ifaceW->dbcc_devicetype;
-            ifaceA->dbcc_reserved = ifaceW->dbcc_reserved;
-            ifaceA->dbcc_classguid = ifaceW->dbcc_classguid;
-            SendMessageTimeoutA( handle, WM_DEVICECHANGE, flags, (LPARAM)ifaceA, SMTO_ABORTIFHUNG, 2000, NULL );
-            free( ifaceA );
-            return 0;
-        }
-
-        case DBT_DEVTYP_HANDLE:
-        {
-            const DEV_BROADCAST_HANDLE *handleW = (const DEV_BROADCAST_HANDLE *)header;
-            UINT sizeW = handleW->dbch_size - offsetof(DEV_BROADCAST_HANDLE, dbch_data[0]), len, offset;
-            DEV_BROADCAST_HANDLE *handleA;
-
-            if (!(handleA = malloc( offsetof(DEV_BROADCAST_HANDLE, dbch_data[sizeW * 3 + 1]) ))) return 0;
-            memcpy( handleA, handleW, offsetof(DEV_BROADCAST_HANDLE, dbch_data[0]) );
-            offset = min( sizeW, handleW->dbch_nameoffset );
-
-            memcpy( handleA->dbch_data, handleW->dbch_data, offset );
-            len = WideCharToMultiByte( CP_ACP, 0, (WCHAR *)(handleW->dbch_data + offset), (sizeW - offset) / sizeof(WCHAR),
-                                       (char *)handleA->dbch_data + offset, sizeW * 3 + 1 - offset, NULL, NULL );
-            handleA->dbch_size = offsetof(DEV_BROADCAST_HANDLE, dbch_data[offset + len + 1]);
-
-            SendMessageTimeoutA( handle, WM_DEVICECHANGE, flags, (LPARAM)handleA, SMTO_ABORTIFHUNG, 2000, NULL );
-            free( handleA );
-            return 0;
-        }
-
-        case DBT_DEVTYP_OEM:
-            break;
-        default:
-            FIXME( "unimplemented W to A mapping for %#lx\n", header->dbch_devicetype );
-        }
-    }
-
-    SendMessageTimeoutA( handle, WM_DEVICECHANGE, flags, (LPARAM)header, SMTO_ABORTIFHUNG, 2000, NULL );
-    return 0;
-}
-
-static DWORD CALLBACK devnotify_service_callback(HANDLE handle, DWORD flags, DEV_BROADCAST_HDR *header)
-{
-    FIXME("Support for service handles is not yet implemented!\n");
-    return 0;
-}
-
 /***********************************************************************
  *		RegisterDeviceNotificationA (USER32.@)
  *
@@ -496,57 +440,44 @@ HDEVNOTIFY WINAPI RegisterDeviceNotificationA( HANDLE handle, void *filter, DWOR
     return RegisterDeviceNotificationW( handle, filter, flags );
 }
 
+CONFIGRET WINAPI CMP_RegisterNotification( HANDLE recipient, void *filter, ULONG flags, HDEVNOTIFY *notify );
+CONFIGRET WINAPI CMP_UnregisterNotification( HDEVNOTIFY notify );
+
+static DWORD device_notify_error( CONFIGRET ret )
+{
+    switch (ret)
+    {
+    case CR_OUT_OF_MEMORY:   return ERROR_NOT_ENOUGH_MEMORY;
+    case CR_INVALID_POINTER:
+    case CR_INVALID_FLAG:    return ERROR_INVALID_PARAMETER;
+    case CR_INVALID_DATA:    return ERROR_INVALID_DATA;
+    default:                 return ERROR_SERVICE_SPECIFIC_ERROR;
+    }
+}
+
 /***********************************************************************
  *		RegisterDeviceNotificationW (USER32.@)
+ *
+ * cfgmgr32 sends the events to the window, for each receiving thread on its own.
  */
 HDEVNOTIFY WINAPI RegisterDeviceNotificationW( HANDLE handle, void *filter, DWORD flags )
 {
-    DEV_BROADCAST_HDR *header = filter;
-    device_notify_callback callback;
+    HDEVNOTIFY notify = NULL;
+    CONFIGRET ret;
 
     TRACE("handle %p, filter %p, flags %#lx\n", handle, filter, flags);
-
-    if (flags & ~(DEVICE_NOTIFY_SERVICE_HANDLE | DEVICE_NOTIFY_ALL_INTERFACE_CLASSES))
-    {
-        SetLastError( ERROR_INVALID_PARAMETER );
-        return NULL;
-    }
 
     if (!(flags & DEVICE_NOTIFY_SERVICE_HANDLE) && !IsWindow( handle ))
     {
         SetLastError( ERROR_INVALID_PARAMETER );
         return NULL;
     }
-
-    if (flags & DEVICE_NOTIFY_SERVICE_HANDLE)
-        callback = devnotify_service_callback;
-    else if (IsWindowUnicode( handle ))
-        callback = devnotify_window_callbackW;
-    else
-        callback = devnotify_window_callbackA;
-
-    if (!header)
+    if ((ret = CMP_RegisterNotification( handle, filter, flags, &notify )))
     {
-        DEV_BROADCAST_HDR dummy = {0};
-        return I_ScRegisterDeviceNotification( handle, &dummy, callback );
+        SetLastError( device_notify_error( ret ) );
+        return NULL;
     }
-    if (header->dbch_devicetype == DBT_DEVTYP_DEVICEINTERFACE)
-    {
-        DEV_BROADCAST_DEVICEINTERFACE_W iface = *(DEV_BROADCAST_DEVICEINTERFACE_W *)header;
-
-        if (flags & DEVICE_NOTIFY_ALL_INTERFACE_CLASSES)
-            iface.dbcc_size = offsetof( DEV_BROADCAST_DEVICEINTERFACE_W, dbcc_classguid );
-        else
-            iface.dbcc_size = offsetof( DEV_BROADCAST_DEVICEINTERFACE_W, dbcc_name );
-
-        return I_ScRegisterDeviceNotification( handle, (DEV_BROADCAST_HDR *)&iface, callback );
-    }
-    if (header->dbch_devicetype == DBT_DEVTYP_HANDLE)
-        return I_ScRegisterDeviceNotification( handle, header, callback );
-
-    FIXME( "type %#lx not implemented\n", header->dbch_devicetype );
-    SetLastError( ERROR_INVALID_DATA );
-    return NULL;
+    return notify;
 }
 
 /***********************************************************************
@@ -554,9 +485,12 @@ HDEVNOTIFY WINAPI RegisterDeviceNotificationW( HANDLE handle, void *filter, DWOR
  */
 BOOL WINAPI UnregisterDeviceNotification( HDEVNOTIFY handle )
 {
+    CONFIGRET ret = CMP_UnregisterNotification( handle );
+
     TRACE("%p\n", handle);
 
-    return I_ScUnregisterDeviceNotification( handle );
+    if (ret) SetLastError( device_notify_error( ret ) );
+    return !ret;
 }
 
 /***********************************************************************
@@ -676,6 +610,11 @@ BOOL WINAPI GetPointerPenInfo( UINT32 id, POINTER_PEN_INFO *info )
 
     TRACE( "id %u, info %p\n", id, info );
 
+    if (!info)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
     return NtUserGetPointerInfoList( id, PT_PEN, 0, 0, sizeof(*info), &count, &count, info );
 }
 
@@ -685,6 +624,11 @@ BOOL WINAPI GetPointerTouchInfo( UINT32 id, POINTER_TOUCH_INFO *info )
 
     TRACE( "id %u, info %p\n", id, info );
 
+    if (!info)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
     return NtUserGetPointerInfoList( id, PT_TOUCH, 0, 0, sizeof(*info), &count, &count, info );
 }
 
@@ -799,5 +743,10 @@ HSYNTHETICPOINTERDEVICE WINAPI CreateSyntheticPointerDevice(POINTER_INPUT_TYPE t
 {
     SYNTHETIC_DEVICE_CREATION_PARAMS params = { type, max_count, mode };
 
-    return NtUserCreateSyntheticPointerDevice2( &params );
+    return NtUserCreateSyntheticPointerDevice2( &params, NULL );
+}
+
+HSYNTHETICPOINTERDEVICE WINAPI CreateSyntheticPointerDevice2( SYNTHETIC_DEVICE_CREATION_PARAMS *params )
+{
+    return NtUserCreateSyntheticPointerDevice2( params, NULL );
 }

@@ -121,6 +121,19 @@ W32kXformViewportHeight(
     return Attr->ViewportExtent.cy < 0 ? -(LONG)Rounded : (LONG)Rounded;
 }
 
+/* A mirrored DC counts from its last column, whose place is a whole logical unit */
+LONGLONG
+W32kXformMirrorOrigin(
+    _In_ const W32K_DC_ATTR *Attr)
+{
+    LONG Last = Attr->VisRect.right - Attr->VisRect.left - 1;
+
+    ASSERT(Attr->Layout & LAYOUT_RTL);
+    if (Attr->ViewportExtent.cx == 0)
+        return Last;
+    return (LONGLONG)Last * Attr->WindowExtent.cx / Attr->ViewportExtent.cx;
+}
+
 VOID
 W32kXformPageToDevice(
     _In_ const W32K_DC_ATTR *Attr,
@@ -140,10 +153,10 @@ W32kXformPageToDevice(
     Xform->eDx = (FLOAT)((double)Attr->ViewportOrigin.x - scaleX * (double)Attr->WindowOrigin.x);
     Xform->eDy = (FLOAT)((double)Attr->ViewportOrigin.y - scaleY * (double)Attr->WindowOrigin.y);
     if (Attr->Layout & LAYOUT_RTL)
-        Xform->eDx = (FLOAT)(Attr->VisRect.right - Attr->VisRect.left - 1 - Xform->eDx);
+        Xform->eDx = (FLOAT)(-(double)Attr->ViewportOrigin.x -
+                             scaleX * (double)(W32kXformMirrorOrigin(Attr) + Attr->WindowOrigin.x));
 }
 
-static
 LONGLONG
 W32kXformFloor(
     _In_ double Value)

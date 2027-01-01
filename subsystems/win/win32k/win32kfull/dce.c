@@ -6,11 +6,12 @@
  */
 
 #include "gdi/gdip.h"
+#include "dpivirt.h"
 
 #define W32K_TAG_DCE 'oK3W'
 
 #define W32K_DCX_CLIP_FLAGS (DCX_PARENTCLIP | DCX_CLIPSIBLINGS | DCX_CLIPCHILDREN | DCX_WINDOW)
-#define W32K_DCX_USER_FLAGS (W32K_DCX_CLIP_FLAGS | DCX_NORESETATTRS)
+#define W32K_DCX_USER_FLAGS (W32K_DCX_CLIP_FLAGS | DCX_NORESETATTRS | DCX_LOCKWINDOWUPDATE)
 #define W32K_DCX_REGION_FLAGS (DCX_INTERSECTRGN | DCX_EXCLUDERGN)
 
 struct _W32K_DCE
@@ -25,6 +26,7 @@ struct _W32K_DCE
     HRGN ClipHandle;
     ULONG Flags;
     BOOLEAN InUse;
+    BOOLEAN Own;
 };
 
 typedef struct _W32K_DCE_SESSION
@@ -73,8 +75,7 @@ W32kIsDceWindowVisible(
     return TRUE;
 }
 
-static
-BOOLEAN
+VOID
 W32kClientAreaRect(
     _In_ PW32K_WINDOW Window,
     _Out_ PRECT Rect)
@@ -87,7 +88,6 @@ W32kClientAreaRect(
         Rect->right = Rect->left;
     if (Rect->bottom < Rect->top)
         Rect->bottom = Rect->top;
-    return TRUE;
 }
 
 static
@@ -199,7 +199,12 @@ W32kComputeVisibleRegion(
     {
         Parent = Current->Parent;
         if (Redirected && W32kIsDesktop(Parent))
+        {
+            /* Only UpdateLayeredWindow changes the picture it gave the window */
+            if ((Current->Flags & W32K_WINDOW_LAYERED_DRAWN) && !W32kIsWindowPrinting(Current))
+                W32kRgnSetRect(Region, 0, 0, 0, 0);
             break;
+        }
         if ((ClipSiblings || W32kIsDesktop(Parent)) && !W32kClipChildWindows(Parent, Current, Region))
             return FALSE;
         if (W32kIsDesktop(Parent))
@@ -263,6 +268,68 @@ W32kDceRedirection(
     return Surface;
 }
 
+/* The system DPI when the DC draws into the part of the picture that is kept at 96 DPI: everything but the frame of the
+ * top-level window */
+static
+ULONG
+W32kFrameVirtualDpi(
+    _In_ PW32K_WINDOW Window)
+{
+    PW32K_WINDOW TopLevel = W32kRedirectionTopLevel(Window);
+
+    if (TopLevel == NULL || (Window == TopLevel && !(TopLevel->Flags & W32K_WINDOW_LAYERED_DRAWN)))
+        return 0;
+    return W32kWindowVirtualDpi(TopLevel);
+}
+
+static
+ULONG
+W32kDceVirtualDpi(
+    _In_ PW32K_DCE Dce)
+{
+    PW32K_WINDOW TopLevel = W32kRedirectionTopLevel(Dce->Window);
+
+    ASSERT(TopLevel != NULL);
+    return (Dce->Flags & DCX_WINDOW) ? W32kFrameVirtualDpi(Dce->Window) : W32kWindowVirtualDpi(TopLevel);
+}
+
+/* From screen pixels to the picture of the window; the offset gives the logical screen position back */
+static
+VOID
+W32kMapDceToContent(
+    _In_ PW32K_WINDOW TopLevel,
+    _In_ ULONG Dpi,
+    _Inout_ PW32K_RGN Region,
+    _Inout_ PRECT Device,
+    _Out_ PPOINT ScreenOffset)
+{
+    POINT Physical;
+    POINT Offset;
+    RECT Area;
+    SIZE Size;
+
+    W32kDpiContentArea(TopLevel, &TopLevel->WindowRect, &TopLevel->ClientRect, &Area, &Size);
+    Physical.x = Area.left;
+    Physical.y = Area.top;
+    Offset.x = Area.left - TopLevel->WindowRect.left;
+    Offset.y = Area.top - TopLevel->WindowRect.top;
+    ScreenOffset->x = W32kDpiToLogical(Area.left, Dpi) - Offset.x;
+    ScreenOffset->y = W32kDpiToLogical(Area.top, Dpi) - Offset.y;
+
+    W32kRgnOffset(Region, -Physical.x, -Physical.y);
+    if (!W32kDpiConvertRegion(Region, Physical, Dpi, TRUE))
+        W32kRgnSetRect(Region, 0, 0, 0, 0);
+    W32kRgnOffset(Region, Offset.x, Offset.y);
+    Area.left = Offset.x;
+    Area.top = Offset.y;
+    Area.right = Offset.x + max(Size.cx, 0);
+    Area.bottom = Offset.y + max(Size.cy, 0);
+    if (!W32kRgnCombineRect(Region, Region, &Area, RGN_AND))
+        W32kRgnSetRect(Region, 0, 0, 0, 0);
+    W32kDpiRectToLogical(Device, Dpi);
+    W32kOffsetRect(Device, -ScreenOffset->x, -ScreenOffset->y);
+}
+
 static
 VOID
 W32kUpdateDceVisibleRegion(
@@ -274,6 +341,7 @@ W32kUpdateDceVisibleRegion(
     RECT Device;
     POINT Origin;
     BOOLEAN Valid;
+    ULONG Dpi;
 
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
@@ -298,12 +366,21 @@ W32kUpdateDceVisibleRegion(
     if (!Valid)
         W32kRgnSetRect(&Region, 0, 0, 0, 0);
     W32kDceDeviceRect(Dce, &Device);
-    if (Surface != NULL)
+    if (Surface == NULL)
+    {
+        Origin.x = 0;
+        Origin.y = 0;
+    }
+    else if ((Dpi = W32kDceVirtualDpi(Dce)) != 0)
+    {
+        W32kMapDceToContent(W32kRedirectionTopLevel(Dce->Window), Dpi, &Region, &Device, &Origin);
+    }
+    else
     {
         W32kRgnOffset(&Region, -Origin.x, -Origin.y);
         W32kOffsetRect(&Device, -Origin.x, -Origin.y);
     }
-    W32kRedirectDc(Dce->Dc, Surface, &Region, &Device);
+    W32kRedirectDc(Dce->Dc, Surface, &Region, &Device, Origin);
     W32kRgnFree(&Region);
 }
 
@@ -340,6 +417,7 @@ VOID
 W32kReleaseRedirectedDces(
     _In_ PW32K_SURFACE Surface)
 {
+    static const POINT Unmoved = { 0, 0 };
     PLIST_ENTRY Entry;
     PW32K_DCE Dce;
     RECT Device;
@@ -356,7 +434,7 @@ W32kReleaseRedirectedDces(
             W32kDceDeviceRect(Dce, &Device);
         else
             RtlZeroMemory(&Device, sizeof(Device));
-        W32kRedirectDc(Dce->Dc, NULL, NULL, &Device);
+        W32kRedirectDc(Dce->Dc, NULL, NULL, &Device, Unmoved);
     }
 }
 
@@ -409,7 +487,7 @@ W32kAllocateDce(
     Dce = ExAllocatePoolZero(PagedPool, sizeof(*Dce), W32K_TAG_DCE);
     if (Dce == NULL)
         return NULL;
-    Dce->Dc = W32kCreateDc(W32kDcDisplay, W32kGetPrimaryPdev(), TRUE, &Dce->Handle);
+    Dce->Dc = W32kCreatePrimaryDc(W32kDcDisplay, TRUE, &Dce->Handle);
     if (Dce->Dc == NULL)
     {
         ExFreePoolWithTag(Dce, W32K_TAG_DCE);
@@ -484,9 +562,9 @@ W32kReleaseDce(
     return TRUE;
 }
 
-static
-PW32K_DCE
-W32kGetWindowDce(
+/* CS_OWNDC gives a window a DC of its own when it is created; with CS_CLASSDC the first window makes the DC of its class */
+BOOLEAN
+W32kCreateWindowDce(
     _Inout_ PW32K_WINDOW Window)
 {
     PW32K_CLASS Class = Window->Class;
@@ -494,48 +572,53 @@ W32kGetWindowDce(
 
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Window->Dce == NULL);
 
-    if (Window->Dce != NULL)
-        return Window->Dce;
-    if (W32kIsDesktop(Window) || Window->Thread == NULL ||
-        PsGetThreadProcess(Window->Thread->Thread) != PsGetCurrentProcess() || Class == NULL)
-        return NULL;
-
-    if (Class->Style & CS_CLASSDC)
+    if (Class == NULL || Window->Thread == NULL || W32kIsDesktop(Window) || !(Class->Style & (CS_OWNDC | CS_CLASSDC)) ||
+        (!(Class->Style & CS_OWNDC) && Class->Dce != NULL))
     {
-        if (Class->Dce == NULL)
-        {
-            Dce = W32kAllocateDce(0);
-            if (Dce == NULL || !W32kSetDcOwner(Dce->Dc, TRUE))
-            {
-                if (Dce != NULL)
-                    W32kDestroyDce(Dce);
-                return NULL;
-            }
-            Dce->Class = Class;
-            Class->Dce = Dce;
-        }
-        Window->Dce = Class->Dce;
-        return Window->Dce;
+        return TRUE;
+    }
+    Dce = W32kAllocateDce(0);
+    if (Dce == NULL)
+        return FALSE;
+    if (!W32kSetDcOwner(Dce->Dc, TRUE))
+    {
+        W32kDestroyDce(Dce);
+        return FALSE;
     }
     if (Class->Style & CS_OWNDC)
     {
-        Dce = W32kAllocateDce(0);
-        if (Dce == NULL || !W32kSetDcOwner(Dce->Dc, TRUE))
-        {
-            if (Dce != NULL)
-                W32kDestroyDce(Dce);
-            return NULL;
-        }
+        Dce->Own = TRUE;
+        Dce->Window = Window;
         if (Window->Style & WS_CLIPCHILDREN)
             Dce->Flags |= DCX_CLIPCHILDREN;
         if (Window->Style & WS_CLIPSIBLINGS)
             Dce->Flags |= DCX_CLIPSIBLINGS;
-        Dce->Window = Window;
-        Window->Dce = Dce;
-        return Dce;
     }
-    return NULL;
+    if ((Class->Style & CS_CLASSDC) && Class->Dce == NULL)
+    {
+        Dce->Class = Class;
+        Class->Dce = Dce;
+    }
+    Window->Dce = Dce;
+    return TRUE;
+}
+
+/* The DC of the window that the class style names, or without DCX_USESTYLE the one made for this window; NULL when there is none */
+PW32K_DCE
+W32kGetWindowDce(
+    _In_ PW32K_WINDOW Window,
+    _In_ BOOLEAN UseStyle)
+{
+    PW32K_CLASS Class = Window->Class;
+    PW32K_DCE Dce = Window->Dce;
+
+    ASSERT(W32kIsUserLocked());
+
+    if (!UseStyle || (Dce != NULL && Dce->Own))
+        return Dce;
+    return Class != NULL && !(Class->Style & CS_OWNDC) ? Class->Dce : NULL;
 }
 
 static
@@ -568,8 +651,13 @@ W32kFixupDcFlags(
 {
     PW32K_WINDOW Parent = Window->Parent;
 
-    if (Flags & (DCX_WINDOW | DCX_PARENTCLIP))
+    if ((Flags & DCX_PARENTCLIP) || W32kIsDesktop(Window) || Window->Thread == NULL ||
+        PsGetThreadProcess(Window->Thread->Thread) != PsGetCurrentProcess() ||
+        ((Flags & W32K_DCX_USESTYLE) &&
+         ((Flags & DCX_WINDOW) || Window->Class == NULL || !(Window->Class->Style & (CS_OWNDC | CS_CLASSDC)))))
+    {
         Flags |= DCX_CACHE;
+    }
 
     if (Flags & W32K_DCX_USESTYLE)
     {
@@ -633,22 +721,21 @@ W32kSetDceClip(
     return TRUE;
 }
 
+static
 HDC
-W32kGetDcEx(
+W32kOpenWindowDc(
     _In_ PW32K_WINDOW Window,
     _In_opt_ HRGN ClipRegion,
     _In_ ULONG Flags)
 {
-    PW32K_DCE Dce = NULL;
+    PW32K_DCE Dce;
 
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
 
     Flags = W32kFixupDcFlags(Window, Flags);
 
-    if (!(Flags & DCX_CACHE))
-        Dce = W32kGetWindowDce(Window);
-    if (Dce == NULL)
+    if (Flags & DCX_CACHE)
     {
         Dce = W32kGetCacheDce();
         if (Dce == NULL)
@@ -667,6 +754,12 @@ W32kGetDcEx(
     }
     else
     {
+        Dce = W32kGetWindowDce(Window, (Flags & W32K_DCX_USESTYLE) != 0);
+        if (Dce == NULL)
+        {
+            W32kSetLastError(ERROR_INVALID_PARAMETER);
+            return NULL;
+        }
         Flags |= DCX_NORESETATTRS;
         if (Dce->Window != Window)
         {
@@ -691,6 +784,21 @@ W32kGetDcEx(
     return Dce->Handle;
 }
 
+/* The window manager draws every frame in the pixels of the display, also where the picture is kept at 96 DPI */
+HDC
+W32kGetDcEx(
+    _In_ PW32K_WINDOW Window,
+    _In_opt_ HRGN ClipRegion,
+    _In_ ULONG Flags)
+{
+    HDC Handle = W32kOpenWindowDc(Window, ClipRegion, Flags);
+    ULONG Dpi;
+
+    if (Handle != NULL && (Flags & DCX_WINDOW) && (Dpi = W32kFrameVirtualDpi(Window)) != 0)
+        W32kScaleDc(Handle, Dpi, W32K_DEFAULT_DPI);
+    return Handle;
+}
+
 VOID
 W32kFreeWindowDces(
     _Inout_ PW32K_WINDOW Window)
@@ -706,6 +814,10 @@ W32kFreeWindowDces(
     {
         ASSERT(Dce->Window == Window);
         W32kDestroyDce(Dce);
+    }
+    else if (Dce != NULL)
+    {
+        Dce->Own = FALSE;
     }
 
     for (Entry = W32kDces.Flink; Entry != &W32kDces; Entry = Next)
@@ -788,13 +900,11 @@ W32kDeleteDce(
     {
         Result = W32kDeleteGdiHandle(Handle, W32kGdiTypeDc);
     }
-    else if (!(Dce->Flags & DCX_CACHE))
-    {
-        Result = TRUE;
-    }
     else
     {
-        W32kDestroyDce(Dce);
+        /* The DC goes back to the cache, which keeps its handle */
+        if ((Dce->Flags & DCX_CACHE) && Dce->InUse)
+            W32kReleaseCacheDce(Dce);
         Result = TRUE;
     }
     W32kLeaveUser();
@@ -816,6 +926,33 @@ W32kDcWindow(
     return W32kGetDesktopWindow(W32Thread->Desktop);
 }
 
+/* The DC keeps the converted region in place of the one of the program */
+static
+HRGN
+W32kPhysicalClipRegion(
+    _In_ HRGN Handle,
+    _In_ ULONG Dpi)
+{
+    static const POINT Origin = { 0, 0 };
+    HRGN Result = NULL;
+    W32K_RGN Region;
+
+    if (!W32kCaptureRegion(Handle, &Region))
+        return Handle;
+    if (W32kDpiConvertRegion(&Region, Origin, Dpi, FALSE))
+        Result = NtGdiCreateRectRgn(0, 0, 0, 0);
+    if (Result != NULL && !W32kStoreRegion(Result, &Region))
+    {
+        NtGdiDeleteObjectApp(Result);
+        Result = NULL;
+    }
+    W32kRgnFree(&Region);
+    if (Result == NULL)
+        return Handle;
+    NtGdiDeleteObjectApp(Handle);
+    return Result;
+}
+
 HDC
 NTAPI
 NtUserGetDCEx(
@@ -824,7 +961,9 @@ NtUserGetDCEx(
     _In_ ULONG Flags)
 {
     PW32K_WINDOW Window;
+    HRGN Region = (HRGN)ClipRegion;
     HDC Result;
+    ULONG Dpi;
 
     PAGED_CODE();
 
@@ -836,7 +975,21 @@ NtUserGetDCEx(
         W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return NULL;
     }
-    Result = W32kGetDcEx(Window, (HRGN)ClipRegion, Flags);
+    Dpi = W32kCallerVirtualDpi();
+    if (Dpi != 0 && Region != NULL && (Flags & W32K_DCX_REGION_FLAGS))
+        Region = W32kPhysicalClipRegion(Region, Dpi);
+    Result = W32kOpenWindowDc(Window, Region, Flags);
+    /* The program draws the frame of its window in logical pixels too */
+    Dpi = W32kWindowVirtualDpi(Window);
+    if (!(Flags & DCX_WINDOW) || Window != W32kRedirectionTopLevel(Window) ||
+        (Window->Flags & W32K_WINDOW_LAYERED_DRAWN))
+    {
+        Dpi = 0;
+    }
+    if (Result != NULL)
+        W32kSetDcFrameDpi(Result, Dpi);
+    if (Result != NULL && Dpi != 0)
+        W32kScaleDc(Result, W32K_DEFAULT_DPI, Dpi);
     W32kLeaveUser();
     return Result;
 }
@@ -901,6 +1054,44 @@ W32kGetWindowVisibleRegion(
     return FALSE;
 }
 
+/* The client pixels of a window that the windows above it in its top-level window leave visible */
+BOOLEAN
+W32kGetWindowFrameRegion(
+    _In_ PW32K_WINDOW Window,
+    _Out_ PW32K_RGN Region)
+{
+    ULONG Flags = DCX_LOCKWINDOWUPDATE;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLocked());
+
+    if (Window->Style & WS_CLIPCHILDREN)
+        Flags |= DCX_CLIPCHILDREN;
+    if (Window->Style & WS_CLIPSIBLINGS)
+        Flags |= DCX_CLIPSIBLINGS;
+    W32kRgnInitialize(Region);
+    if (W32kComputeVisibleRegion(Window, Flags, TRUE, Region))
+        return TRUE;
+    W32kRgnFree(Region);
+    return FALSE;
+}
+
+/* The part of the window that is on the screen: what the windows above it cover is left out */
+BOOLEAN
+W32kGetWindowScreenRegion(
+    _In_ PW32K_WINDOW Window,
+    _Out_ PW32K_RGN Region)
+{
+    PAGED_CODE();
+    ASSERT(W32kIsUserLocked());
+
+    W32kRgnInitialize(Region);
+    if (W32kComputeVisibleRegion(Window, DCX_WINDOW | DCX_CLIPSIBLINGS, FALSE, Region))
+        return TRUE;
+    W32kRgnFree(Region);
+    return FALSE;
+}
+
 INT
 NTAPI
 NtUserReleaseDC(
@@ -916,26 +1107,47 @@ NtUserReleaseDC(
     return Result;
 }
 
+/* The window of a DC; Whole: the DC covers the window with its frame */
+PW32K_WINDOW
+W32kWindowOfDc(
+    _In_ HDC Handle,
+    _Out_ PBOOLEAN Whole)
+{
+    PW32K_WINDOW Window = NULL;
+    PW32K_DCE Dce;
+    PW32K_DC Dc;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLocked());
+
+    *Whole = FALSE;
+    Dc = W32kReferenceDc(Handle);
+    if (Dc == NULL)
+        return NULL;
+    Dce = Dc->Dce;
+    if (Dce != NULL && W32kIsDceActive(Dce))
+    {
+        Window = Dce->Window;
+        *Whole = (Dce->Flags & DCX_WINDOW) != 0;
+    }
+    W32kDereferenceGdiObject(Dc);
+    return Window;
+}
+
 HWND
 NTAPI
 NtUserWindowFromDC(
     _In_ HDC Handle)
 {
-    PW32K_DCE Dce;
-    PW32K_DC Dc;
-    HWND Result = NULL;
+    PW32K_WINDOW Window;
+    HWND Result;
+    BOOLEAN Whole;
 
     PAGED_CODE();
 
     W32kEnterUserShared();
-    Dc = W32kReferenceDc(Handle);
-    if (Dc != NULL)
-    {
-        Dce = Dc->Dce;
-        if (Dce != NULL && W32kIsDceActive(Dce))
-            Result = W32kWindowHandle(Dce->Window);
-        W32kDereferenceGdiObject(Dc);
-    }
+    Window = W32kWindowOfDc(Handle, &Whole);
+    Result = Window != NULL ? W32kWindowHandle(Window) : NULL;
     W32kLeaveUser();
     return Result;
 }

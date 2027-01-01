@@ -8,11 +8,11 @@
 
 #pragma once
 
-#define PSP_MAX_CREATE_THREAD_NOTIFY            8
+#define PSP_MAX_CREATE_THREAD_NOTIFY            64
 
-#define PSP_MAX_LOAD_IMAGE_NOTIFY               8
+#define PSP_MAX_LOAD_IMAGE_NOTIFY               64
 
-#define PSP_MAX_CREATE_PROCESS_NOTIFY           8
+#define PSP_MAX_CREATE_PROCESS_NOTIFY           64
 
 #define PSP_JOB_SCHEDULING_CLASS_DEFAULT        5
 
@@ -56,6 +56,7 @@ typedef struct _GET_SET_CTX_CONTEXT
     KAPC Apc;
     KEVENT Event;
     KPROCESSOR_MODE Mode;
+    BOOLEAN Immediate;
     NTSTATUS Status;
     PVOID XState;
     CONTEXT Context;
@@ -140,6 +141,11 @@ extern BOOLEAN PspReaping;
 
 extern PEPROCESS PsIdleProcess;
 
+VOID
+NTAPI
+PspMoveSystemCreateTime(
+    _In_ LONGLONG Difference);
+
 extern LIST_ENTRY PsActiveProcessHead;
 
 extern EX_PUSH_LOCK PspActiveProcessLock;
@@ -200,7 +206,9 @@ extern BOOLEAN PsImageNotifyEnabled;
 
 #define PSP_SIDE_CHANNEL_ISOLATION_POLICY 14
 
-#define PSP_EXTENDED_POLICY_COUNT 16
+#define PSP_REDIRECTION_TRUST_POLICY 16
+
+#define PSP_EXTENDED_POLICY_COUNT 17
 
 #define PSP_PROCESS_POWER_THROTTLING_VALID_FLAGS 0x7
 
@@ -449,7 +457,8 @@ NTAPI
 PsWatchWorkingSet(
     _In_ PEPROCESS Process,
     _In_ PVOID FaultingPc,
-    _In_ PVOID FaultingVa);
+    _In_ PVOID FaultingVa,
+    _In_ BOOLEAN SoftFault);
 
 VOID
 NTAPI
@@ -614,6 +623,14 @@ NTAPI
 PsChangeQuantumTable(
     _In_ BOOLEAN Immediate,
     _In_ ULONG PrioritySeparation);
+
+NTSTATUS
+PspReserveUserStack(
+    _In_ PEPROCESS Process,
+    _In_ HANDLE ProcessHandle,
+    _In_ ULONG_PTR ZeroBits,
+    _Inout_ PVOID *Base,
+    _Inout_ PSIZE_T Size);
 
 NTSTATUS
 PspAllocateUserStack(
@@ -809,6 +826,8 @@ typedef struct _PSP_PROCESS_SOURCE
 } PSP_PROCESS_SOURCE;
 typedef const PSP_PROCESS_SOURCE *PCPSP_PROCESS_SOURCE;
 
+struct _PSP_CREATE_ATTRIBUTES;
+
 NTSTATUS
 NTAPI
 PspCreateThread(
@@ -825,7 +844,8 @@ PspCreateThread(
     _In_opt_ PKSTART_ROUTINE StartRoutine,
     _In_opt_ PVOID StartContext,
     _In_opt_ PVOID Win32StartAddress,
-    _In_opt_ PCPSP_PROCESS_SOURCE ProcessSource);
+    _In_opt_ PCPSP_PROCESS_SOURCE ProcessSource,
+    _In_opt_ const struct _PSP_CREATE_ATTRIBUTES *Attributes);
 
 VOID
 NTAPI

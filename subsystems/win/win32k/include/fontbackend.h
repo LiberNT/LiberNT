@@ -44,6 +44,7 @@ struct gdi_font
     struct list            entry;
     struct list            unused_entry;
     DWORD                  refcount;
+    BOOL                   stale;    /* the loaded fonts changed after this one was realized */
     DWORD                  gm_size;
     struct glyph_metrics **gm;
     OUTLINETEXTMETRICW     otm;
@@ -51,6 +52,7 @@ struct gdi_font
     int                    kern_count;
     /* the following members can be accessed without locking, they are never modified after creation */
     void                  *private;  /* font backend private data */
+    struct _W32K_GLYPH_CACHE *glyph_cache;
     struct list            child_fonts;
     DWORD                  handle;
     DWORD                  cache_num;
@@ -101,6 +103,7 @@ struct gdi_font
 #define ADDFONT_ADD_RESOURCE  0x08  /* added through AddFontResource */
 #define ADDFONT_VERTICAL_FONT 0x10
 #define ADDFONT_EXTERNAL_FOUND 0x20
+#define ADDFONT_NOT_ENUM      0x40
 #define ADDFONT_AA_FLAGS(flags) ((flags) << 16)
 
 struct font_backend_funcs
@@ -148,15 +151,15 @@ struct opentype_name
 extern BOOL opentype_get_ttc_sfnt_v1( const void *data, size_t size, DWORD index, DWORD *count,
                                       const struct ttc_sfnt_v1 **ttc_sfnt_v1 );
 extern BOOL opentype_get_tt_name_v0( const void *data, size_t size, const struct ttc_sfnt_v1 *ttc_sfnt_v1,
-                                     const struct tt_name_v0 **tt_name_v0 );
+                                     const struct tt_name_v0 **tt_name_v0, UINT32 *name_size );
 
 typedef BOOL ( *opentype_enum_names_cb )( LANGID langid, struct opentype_name *name, void *user );
 extern BOOL opentype_enum_family_names( const struct tt_name_v0 *tt_name_v0,
-                                        opentype_enum_names_cb callback, void *user );
+                                        size_t size, opentype_enum_names_cb callback, void *user );
 extern BOOL opentype_enum_style_names( const struct tt_name_v0 *tt_name_v0,
-                                       opentype_enum_names_cb callback, void *user );
+                                       size_t size, opentype_enum_names_cb callback, void *user );
 extern BOOL opentype_enum_full_names( const struct tt_name_v0 *tt_name_v0,
-                                      opentype_enum_names_cb callback, void *user );
+                                      size_t size, opentype_enum_names_cb callback, void *user );
 
 extern BOOL opentype_get_properties( const void *data, size_t size, const struct ttc_sfnt_v1 *ttc_sfnt_v1,
                                      DWORD *version, FONTSIGNATURE *fs, DWORD *ntm_flags, UINT *weight );

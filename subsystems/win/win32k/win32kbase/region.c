@@ -1099,14 +1099,24 @@ NtGdiCombineRgn(
 
     PAGED_CODE();
 
+    if (Mode < RGN_AND || Mode > RGN_COPY)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return ERROR;
+    }
     Dst = W32kReferenceRegion(Destination);
     if (Dst == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_HANDLE);
         return ERROR;
+    }
     A = W32kReferenceRegion(Source1);
     if (A != NULL && Mode != RGN_COPY)
         B = W32kReferenceRegion(Source2);
+    if (A == NULL || (Mode != RGN_COPY && B == NULL))
+        W32kSetLastError(ERROR_INVALID_HANDLE);
 
-    if (A != NULL && (Mode == RGN_COPY || (B != NULL && Mode >= RGN_AND && Mode <= RGN_DIFF)))
+    if (A != NULL && (Mode == RGN_COPY || B != NULL))
     {
         W32kLockRegions();
         if (W32kRgnCombine(&Dst->Rgn, &A->Rgn, B != NULL ? &B->Rgn : &A->Rgn, Mode))
@@ -1208,7 +1218,10 @@ NtGdiPtInRegion(
 
     Region = W32kReferenceRegion(Handle);
     if (Region == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_HANDLE);
         return FALSE;
+    }
     W32kLockRegions();
     Result = W32kRgnPtIn(&Region->Rgn, X, Y);
     W32kUnlockRegions();
@@ -1297,7 +1310,10 @@ NtGdiGetRegionData(
 
     Region = W32kReferenceRegion(Handle);
     if (Region == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_HANDLE);
         return 0;
+    }
 
     W32kLockRegions();
     RectBytes = Region->Rgn.Count * sizeof(RECT);
@@ -1477,10 +1493,7 @@ NtGdiExtCreateRegion(
     PAGED_CODE();
 
     if (Data == NULL || Count < sizeof(RGNDATAHEADER))
-    {
-        W32kSetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
-    }
 
     _SEH2_TRY
     {
@@ -1550,61 +1563,201 @@ NtGdiExtCreateRegion(
 
 #define W32K_MAX_ELLIPSE 0x7FFF
 
-static
-ULONGLONG
-W32kSquareRoot(
-    _In_ ULONGLONG Value)
+/* One corner arc, walked in steps that keep the chords close to it: value, first difference and the second differences at both ends of the step, in 1/4096 pixel */
+typedef struct _W32K_ARC_AXIS
 {
-    ULONGLONG Root = 0;
-    ULONGLONG Bit = 1ULL << 62;
+    LONGLONG Value;
+    LONGLONG Step;
+    LONGLONG Bend;
+    LONGLONG NextBend;
+} W32K_ARC_AXIS, *PW32K_ARC_AXIS;
 
-    while (Bit > Value)
-        Bit >>= 2;
-    while (Bit != 0)
-    {
-        if (Value >= Root + Bit)
-        {
-            Value -= Root + Bit;
-            Root = (Root >> 1) + Bit;
-        }
-        else
-        {
-            Root >>= 1;
-        }
-        Bit >>= 2;
-    }
-    return Root;
+#define W32K_ARC_PIXEL 4096
+#define W32K_ARC_BEND (4 * W32K_ARC_PIXEL)
+/* The corner starts a quarter pixel outside of the box, and its arc is a Bezier curve with this handle, in 1/65536 */
+#define W32K_ARC_OUTSET (W32K_ARC_PIXEL / 4)
+#define W32K_ARC_HANDLE 36831
+
+static
+VOID
+W32kArcInit(
+    _Out_ PW32K_ARC_AXIS Axis,
+    _In_ LONGLONG P0,
+    _In_ LONGLONG P1,
+    _In_ LONGLONG P2,
+    _In_ LONGLONG P3,
+    _In_ LONGLONG Outset)
+{
+    Axis->Value = P0 - Outset;
+    Axis->Step = P3 - P0;
+    Axis->Bend = 6 * (P0 - 2 * P1 + P2);
+    Axis->NextBend = 6 * (P1 - 2 * P2 + P3);
 }
 
-/* The rows of an axis-aligned ellipse of Width by Height pixels: Inset[Row] is how far row Row starts in from the box */
+static
+BOOLEAN
+W32kArcIsBent(
+    _In_ const W32K_ARC_AXIS *Axis)
+{
+    return Axis->Bend > W32K_ARC_BEND || Axis->Bend < -W32K_ARC_BEND || Axis->NextBend > W32K_ARC_BEND ||
+           Axis->NextBend < -W32K_ARC_BEND;
+}
+
+static
+VOID
+W32kArcHalve(
+    _Inout_ PW32K_ARC_AXIS Axis)
+{
+    Axis->NextBend = (Axis->Bend + Axis->NextBend) / 8;
+    Axis->Bend /= 4;
+    Axis->Step = (Axis->Step - Axis->NextBend) / 2;
+}
+
+static
+VOID
+W32kArcDouble(
+    _Inout_ PW32K_ARC_AXIS Axis)
+{
+    Axis->Step = 2 * Axis->Step + Axis->NextBend;
+    Axis->NextBend = 4 * (2 * Axis->NextBend - Axis->Bend);
+    Axis->Bend *= 4;
+}
+
+static
+VOID
+W32kArcAdvance(
+    _Inout_ PW32K_ARC_AXIS Axis)
+{
+    LONGLONG Bend = Axis->NextBend;
+
+    Axis->Value += Axis->Step;
+    Axis->Step += Bend;
+    Axis->NextBend = 2 * Bend - Axis->Bend;
+    Axis->Bend = Bend;
+}
+
+/* Walks one corner arc: Inset[Row] is the first whole pixel that row Row has inside of it */
+static
+VOID
+W32kArcInsets(
+    _In_ W32K_ARC_AXIS X,
+    _In_ W32K_ARC_AXIS Y,
+    _In_ LONG Rows,
+    _Out_writes_(Rows) PLONG Inset)
+{
+    LONGLONG Left;
+    LONGLONG Top;
+    LONGLONG Edge;
+    W32K_ARC_AXIS WideX;
+    W32K_ARC_AXIS WideY;
+    ULONG Steps = 1;
+    LONG Row = 0;
+
+    while (Steps != 0 && Row < Rows)
+    {
+        if (W32kArcIsBent(&X) || W32kArcIsBent(&Y))
+        {
+            ASSERT(Steps < 0x80000000);
+            W32kArcHalve(&X);
+            W32kArcHalve(&Y);
+            Steps *= 2;
+            continue;
+        }
+        while (!(Steps & 1))
+        {
+            WideX = X;
+            WideY = Y;
+            W32kArcDouble(&WideX);
+            W32kArcDouble(&WideY);
+            if (W32kArcIsBent(&WideX) || W32kArcIsBent(&WideY))
+                break;
+            X = WideX;
+            Y = WideY;
+            Steps /= 2;
+        }
+        Left = X.Value;
+        Top = Y.Value;
+        W32kArcAdvance(&X);
+        W32kArcAdvance(&Y);
+        Steps--;
+        for (; Row < Rows && (LONGLONG)Row * W32K_ARC_PIXEL < Y.Value; Row++)
+        {
+            ASSERT(Y.Value > Top);
+            Edge = Left + (X.Value - Left) * ((LONGLONG)Row * W32K_ARC_PIXEL - Top) / (Y.Value - Top);
+            Inset[Row] = Edge > 0 ? (LONG)((Edge + W32K_ARC_PIXEL - 1) / W32K_ARC_PIXEL) : 0;
+        }
+    }
+    for (; Row < Rows; Row++)
+        Inset[Row] = 0;
+}
+
+/* The rows of the upper left corner of an ellipse of Width by Height pixels: Inset[Row] is how far row Row starts in
+ * from the box. FIXME: uneven corners and round ones of 12, 24, 31, 35 and 38 pixels can have rows that differ from Windows by a pixel */
 static
 VOID
 W32kEllipseInsets(
     _In_ LONG Width,
     _In_ LONG Height,
-    _Out_writes_(Height / 2 + 1) PLONG Inset)
+    _In_ LONG Rows,
+    _Out_writes_(Rows) PLONG Inset)
 {
-    ULONGLONG A2 = (ULONGLONG)Width * Width;
-    ULONGLONG B2 = (ULONGLONG)Height * Height;
-    ULONGLONG Dy;
-    ULONGLONG Dx;
-    LONG Row;
+    LONGLONG RadiusX = (LONGLONG)Width * (W32K_ARC_PIXEL / 2) - W32K_ARC_PIXEL / 8;
+    LONGLONG RadiusY = (LONGLONG)Height * (W32K_ARC_PIXEL / 2) - W32K_ARC_PIXEL / 8;
+    W32K_ARC_AXIS X, Y;
 
     ASSERT(Width > 0 && Width <= W32K_MAX_ELLIPSE);
     ASSERT(Height > 0 && Height <= W32K_MAX_ELLIPSE);
+    W32kArcInit(&X, RadiusX, RadiusX - RadiusX * W32K_ARC_HANDLE / 65536, 0, 0, W32K_ARC_OUTSET);
+    W32kArcInit(&Y, 0, 0, RadiusY - RadiusY * W32K_ARC_HANDLE / 65536, RadiusY, W32K_ARC_OUTSET);
+    W32kArcInsets(X, Y, Rows, Inset);
+}
 
-    for (Row = 0; Row <= Height / 2; Row++)
+/* The disc a round pen of Width device pixels leaves around a point: the pixels whose centers its outline encloses.
+ * FIXME: discs of 6, 29 and 37 pixels have a row that differs from Windows by a pixel */
+#define W32K_PEN_DISC_HANDLE 35940
+#define W32K_PEN_DISC_INSET (3 * W32K_ARC_PIXEL / 64)
+#define W32K_PEN_DISC_SHIFT (W32K_ARC_PIXEL / 32)
+
+BOOLEAN
+NTAPI
+W32kRgnSetPenDisc(
+    _Inout_ PW32K_RGN Rgn,
+    _In_ LONG Width)
+{
+    W32K_ARC_AXIS X, Y;
+    LONGLONG Radius, Handle, Outset;
+    LONG Half = (Width - 1) / 2, Row;
+    PLONG Insets;
+    PRECT Rects;
+    BOOLEAN Result;
+
+    ASSERT(Width > 1);
+    ASSERT(Width <= W32K_MAX_ELLIPSE);
+    Rects = ExAllocatePoolZero(PagedPool, (2 * (SIZE_T)Half + 1) * sizeof(RECT) + ((SIZE_T)Half + 1) * sizeof(LONG),
+                               W32K_TAG_REGION);
+    if (Rects == NULL)
+        return FALSE;
+    Insets = (PLONG)&Rects[2 * Half + 1];
+    Radius = (LONGLONG)Width * (W32K_ARC_PIXEL / 2) - W32K_PEN_DISC_INSET;
+    Handle = Radius - Radius * W32K_PEN_DISC_HANDLE / 65536;
+    Outset = Radius - (LONGLONG)Half * W32K_ARC_PIXEL;
+    W32kArcInit(&X, Radius, Handle, 0, 0, Outset);
+    W32kArcInit(&Y, 0, 0, Handle, Radius, Outset - W32K_PEN_DISC_SHIFT);
+    W32kArcInsets(X, Y, Half + 1, Insets);
+    for (Row = 0; Row <= 2 * Half; Row++)
     {
-        /* Doubled offsets from the centre: a pixel centre is covered when (Dx / Width)^2 + (Dy / Height)^2 <= 1 */
-        Dy = (ULONGLONG)(Height - 2 * Row - 1 >= 0 ? Height - 2 * Row - 1 : 2 * Row + 1 - Height);
-        if (Dy * Dy >= B2)
-        {
-            Inset[Row] = Width / 2;
-            continue;
-        }
-        Dx = W32kSquareRoot(A2 * (B2 - Dy * Dy) / B2);
-        Inset[Row] = Dx >= (ULONGLONG)Width ? 0 : (LONG)(((ULONGLONG)Width - Dx) / 2);
+        LONG Inset = Insets[min(Row, 2 * Half - Row)];
+
+        ASSERT(Inset >= 0);
+        ASSERT(Inset <= Half);
+        Rects[Row].left = Inset - Half;
+        Rects[Row].right = Half + 1 - Inset;
+        Rects[Row].top = Row - Half;
+        Rects[Row].bottom = Row - Half + 1;
     }
+    Result = W32kRgnSetRects(Rgn, Rects, 2 * (ULONG)Half + 1);
+    ExFreePoolWithTag(Rects, W32K_TAG_REGION);
+    return Result;
 }
 
 static
@@ -1638,15 +1791,18 @@ W32kCreateRoundRegion(
         Top = Bottom;
         Bottom = Swap;
     }
-    if (EllipseWidth > Right - Left)
-        EllipseWidth = Right - Left;
-    if (EllipseHeight > Bottom - Top)
-        EllipseHeight = Bottom - Top;
+    /* The last row and column of the box are not part of the region; an empty box has one before its start */
+    Right--;
+    Bottom--;
     if (EllipseWidth < 0)
         EllipseWidth = -EllipseWidth;
     if (EllipseHeight < 0)
         EllipseHeight = -EllipseHeight;
-    if (EllipseWidth < 2 || EllipseHeight < 2)
+    if (EllipseWidth > Right - Left)
+        EllipseWidth = Right - Left;
+    if (EllipseHeight > Bottom - Top)
+        EllipseHeight = Bottom - Top;
+    if (EllipseWidth < 1 || EllipseHeight < 1 || Right <= Left || Bottom <= Top)
         return W32kCreateRectRegionHandle(Left, Top, Right, Bottom);
     if (EllipseWidth > W32K_MAX_ELLIPSE || EllipseHeight > W32K_MAX_ELLIPSE)
     {
@@ -1655,22 +1811,21 @@ W32kCreateRoundRegion(
         return NULL;
     }
 
-    /* FIXME: the corner pixels follow a centre-sampled ellipse, not yet checked pixel for pixel against Windows */
     Insets = ExAllocatePoolZero(PagedPool, (EllipseHeight / 2 + 1) * sizeof(LONG), W32K_TAG_REGION);
     if (Insets == NULL)
     {
         W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
     }
-    W32kEllipseInsets(EllipseWidth, EllipseHeight, Insets);
+    W32kEllipseInsets(EllipseWidth, EllipseHeight, EllipseHeight / 2 + 1, Insets);
 
     RtlZeroMemory(&Builder, sizeof(Builder));
     Rows = Bottom - Top;
     for (Row = 0; Row < Rows && !Builder.Failed; Row++)
     {
-        if (Row < EllipseHeight / 2)
+        if (Row <= EllipseHeight / 2 && Row <= Rows - 1 - Row)
             Inset = Insets[Row];
-        else if (Rows - 1 - Row < EllipseHeight / 2)
+        else if (Rows - 1 - Row <= EllipseHeight / 2)
             Inset = Insets[Rows - 1 - Row];
         else
             Inset = 0;
@@ -1742,6 +1897,8 @@ NtGdiDeleteObjectApp(
 
     PAGED_CODE();
 
+    /* A GDI handle has 32 significant bits */
+    Object = (HANDLE)(ULONG_PTR)(ULONG)(ULONG_PTR)Object;
     if ((ULONG_PTR)Object & W32K_GDI_HANDLE_STOCK)
         return TRUE;
     Type = W32K_GDI_HANDLE_TYPE(Object);

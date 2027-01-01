@@ -676,6 +676,7 @@ static void CheckIso(HDC hDC, const char *Name)
     PFN_NTGDITRANSFORMPOINTS pNtGdiTransformPoints;
     PFN_GETTRANSFORM pGetTransform;
     const ISO_STEP *Step = NULL;
+    ISO_STEP Fitted;
     POINT pt, Kernel, Fix;
     XFORM xform;
     SIZE siz;
@@ -693,9 +694,24 @@ static void CheckIso(HDC hDC, const char *Name)
     pGetTransform = (PFN_GETTRANSFORM)GetProcAddress(GetModuleHandleW(L"gdi32.dll"), "GetTransform");
     ok_int(GetViewportExtEx(hDC, &siz), 1);
     if (!lstrcmpA(Name, "A1 wnd 1x200"))
-        ok(siz.cx == 4 && siz.cy == -GetDeviceCaps(hDC, VERTRES), "%s: ext (%ld, %ld)\n", Name, siz.cx, siz.cy);
-    else
-        ok(siz.cx == Step->Ext.cx && siz.cy == Step->Ext.cy, "%s: ext (%ld, %ld)\n", Name, siz.cx, siz.cy);
+    {
+        /* The extent is fitted to the height of the screen */
+        FLOAT Scale;
+
+        Fitted = *Step;
+        Fitted.Ext.cy = -GetDeviceCaps(hDC, VERTRES);
+        Fitted.Ext.cx = (-Fitted.Ext.cy + 100) / 200;
+        Scale = (FLOAT)Fitted.Ext.cx;
+        Fitted.M11 = *(DWORD *)&Scale;
+        Scale = Fitted.Ext.cy / 200.0f;
+        Fitted.M22 = *(DWORD *)&Scale;
+        Fitted.Device.x = 100 * Fitted.Ext.cx;
+        Fitted.Device.y = MulDiv(150, Fitted.Ext.cy, 200);
+        Fitted.Fix.x = 16 * Fitted.Device.x;
+        Fitted.Fix.y = MulDiv(16 * 150, Fitted.Ext.cy, 200);
+        Step = &Fitted;
+    }
+    ok(siz.cx == Step->Ext.cx && siz.cy == Step->Ext.cy, "%s: ext (%ld, %ld)\n", Name, siz.cx, siz.cy);
     if (pGetTransform != NULL)
     {
         ZeroMemory(&xform, sizeof(xform));

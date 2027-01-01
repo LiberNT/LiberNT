@@ -262,6 +262,80 @@ W32kUnmapDesktopViews(
     }
 }
 
+/* The views keep their desktop, so a closed one goes only once no process maps it any more */
+VOID
+W32kUnmapViewsOfDesktop(
+    _In_ PW32K_DESKTOP Desktop)
+{
+    PW32K_DESKTOP_VIEW View;
+    PW32K_PROCESS W32Process;
+    PEPROCESS Process;
+    PLIST_ENTRY Entry;
+
+    PAGED_CODE();
+    ASSERT(Desktop->Closed);
+    ASSERT(Desktop->FullState == NULL);
+
+    do
+    {
+        View = NULL;
+        Process = NULL;
+        W32kEnterUserExclusive();
+        for (W32Process = W32kNextSessionProcess(NULL); W32Process != NULL && View == NULL;
+             W32Process = W32kNextSessionProcess(W32Process))
+        {
+            for (Entry = W32Process->DesktopViews.Flink; Entry != &W32Process->DesktopViews; Entry = Entry->Flink)
+            {
+                if (CONTAINING_RECORD(Entry, W32K_DESKTOP_VIEW, Link)->Desktop != Desktop)
+                    continue;
+                View = CONTAINING_RECORD(Entry, W32K_DESKTOP_VIEW, Link);
+                Process = W32Process->Process;
+                ObReferenceObject(Process);
+                RemoveEntryList(&View->Link);
+                break;
+            }
+        }
+        W32kLeaveUser();
+        if (View == NULL)
+            break;
+
+        ASSERT(Process != NULL);
+        if (NT_SUCCESS(PsAcquireProcessExitSynchronization(Process)))
+        {
+            MmUnmapViewOfSection(Process, View->ClientBase);
+            PsReleaseProcessExitSynchronization(Process);
+        }
+        ObDereferenceObject(Process);
+        ObDereferenceObject(View->Desktop);
+        ExFreePoolWithTag(View, W32K_TAG_DESKTOP_VIEW);
+    } while (TRUE);
+}
+
+/* In the address space of the thread's process */
+VOID
+W32kPublishThreadFlags(
+    _In_ PW32K_THREAD W32Thread)
+{
+    PTEB Teb = PsGetThreadTeb(W32Thread->Thread);
+    ULONG Flags;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Teb == NULL)
+        return;
+    Flags = W32kHasJobRestrictions(W32Thread->Process->Process) ? W32K_CLIENT_JOB_RESTRICTED : 0;
+    _SEH2_TRY
+    {
+        ((PW32K_CLIENT_HEADER)Teb->Win32ClientInfo)->ThreadFlags = Flags;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        NOTHING;
+    }
+    _SEH2_END;
+}
+
 VOID
 W32kPublishClientInfo(
     _In_ PW32K_THREAD W32Thread)
@@ -299,4 +373,5 @@ W32kPublishClientInfo(
         NOTHING;
     }
     _SEH2_END;
+    W32kPublishThreadFlags(W32Thread);
 }

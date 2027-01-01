@@ -160,7 +160,10 @@ W32kThreadIntegrity(
     return W32kQueryProcessIntegrity(W32Thread->Process->Process);
 }
 
-/* A message from a process of lower integrity than the window's reaches it only through the process or window filter */
+/*
+ * A message from a process of lower integrity than the window's reaches it only through the process or window filter,
+ * and a password field keeps its text from every other process.
+ */
 BOOLEAN
 W32kMessageFilterAllows(
     _In_opt_ PW32K_THREAD Sender,
@@ -174,6 +177,9 @@ W32kMessageFilterAllows(
 
     if (Sender == NULL || Window->Thread == NULL || Sender->Process == Window->Thread->Process)
         return TRUE;
+    if ((Message == WM_GETTEXT || Message == EM_GETLINE || Message == EM_SETPASSWORDCHAR) &&
+        W32kGuardsPassword(Window, Sender->Process))
+        return FALSE;
     Receiver = W32kFullProcess(Window->Thread->Process);
     if (Receiver == NULL || W32kThreadIntegrity(Sender) >= Receiver->IntegrityLevel)
         return TRUE;

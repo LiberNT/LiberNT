@@ -175,6 +175,8 @@ NtGdiDdDDIDestroyDCFromMemory(
 {
     D3DKMT_DESTROYDCFROMMEMORY Desc;
     NTSTATUS Status = STATUS_SUCCESS;
+    BOOLEAN Memory;
+    PW32K_DC Dc;
 
     if (UserDesc == NULL)
         return STATUS_INVALID_PARAMETER;
@@ -190,10 +192,16 @@ NtGdiDdDDIDestroyDCFromMemory(
     _SEH2_END;
     if (!NT_SUCCESS(Status))
         return Status;
-    if (W32K_GDI_HANDLE_TYPE(Desc.hDc) != W32kGdiTypeMemoryDc ||
-        W32K_GDI_HANDLE_TYPE(Desc.hBitmap) != W32kGdiTypeBitmap)
+    if (W32K_GDI_HANDLE_TYPE(Desc.hBitmap) != W32kGdiTypeBitmap)
         return STATUS_INVALID_PARAMETER;
-    NtGdiDeleteObjectApp(Desc.hBitmap);
-    NtGdiDeleteObjectApp(Desc.hDc);
-    return STATUS_SUCCESS;
+    Dc = W32kReferenceDc(Desc.hDc);
+    if (Dc == NULL)
+        return STATUS_INVALID_PARAMETER;
+    Memory = (Dc->Kind == W32kDcMemory);
+    W32kDereferenceGdiObject(Dc);
+    if (!Memory)
+        return STATUS_INVALID_PARAMETER;
+    if (!NtGdiDeleteObjectApp(Desc.hBitmap))
+        return STATUS_INVALID_PARAMETER;
+    return NtGdiDeleteObjectApp(Desc.hDc) ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
 }

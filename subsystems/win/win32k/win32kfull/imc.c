@@ -21,10 +21,18 @@
  */
 
 #include "userp.h"
+#include "placement.h"
 
-/* Wine's NtUserInputContextClientPtr and NtUserInputContextThreadId, which imm32 passes */
-#define W32K_INPUT_CONTEXT_CLIENT_PTR 0
+/* What NtUserQueryInputContext tells: InputContextInfoClass, and the data of imm32 for the process it belongs to */
+#define W32K_INPUT_CONTEXT_PROCESS_ID 0
 #define W32K_INPUT_CONTEXT_THREAD_ID 1
+#define W32K_INPUT_CONTEXT_IME_WINDOW 2
+#define W32K_INPUT_CONTEXT_DEFAULT 3
+#define W32K_INPUT_CONTEXT_CLIENT_PTR 0x10000
+
+/* What NtUserUpdateInputContext sets */
+#define W32K_INPUT_CONTEXT_SET_CLIENT_PTR 0
+#define W32K_INPUT_CONTEXT_SET_IME_WINDOW 1
 
 /* IACE_CHILDREN, IACE_DEFAULT and IACE_IGNORENOCONTEXT of imm.h */
 #define W32K_IACE_CHILDREN 0x0001
@@ -94,10 +102,7 @@ W32kCreateInputContextLocked(
 
     Context = W32kCreateUserObject(W32kUserInputContext, sizeof(*Context), W32Thread, &Handle);
     if (Context == NULL)
-    {
-        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
-    }
     Context->Thread = W32Thread;
     Context->ClientPtr = ClientPtr;
     InsertTailList(&Queue->InputContexts, &Context->Link);
@@ -147,7 +152,7 @@ W32kCurrentClientInfo(VOID)
     return (PW32K_THREAD_INFO)Teb->Win32ClientInfo;
 }
 
-/* The default input context of the current thread, shared with imm32 through the client info */
+/* The default input context of the current thread, shared with imm32 through the client info; a thread gets one try for it */
 HANDLE
 W32kDefaultInputContext(
     _In_ PW32K_THREAD W32Thread)
@@ -162,8 +167,9 @@ W32kDefaultInputContext(
 
     if (Queue == NULL)
         return NULL;
-    if (Queue->DefaultInputContext != NULL)
+    if (Queue->DefaultInputContext != NULL || Queue->DefaultInputContextTried)
         return Queue->DefaultInputContext;
+    Queue->DefaultInputContextTried = TRUE;
 
     if (Info != NULL)
     {
@@ -216,6 +222,11 @@ NtUserCreateInputContext(
     if (W32Thread == NULL)
     {
         W32kSetLastError(ERROR_ACCESS_DENIED);
+        return NULL;
+    }
+    if (ClientPtr == 0)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
     }
     W32kEnterUserExclusive();
@@ -273,11 +284,19 @@ NtUserUpdateInputContext(
     }
     switch (Attribute)
     {
-        case W32K_INPUT_CONTEXT_CLIENT_PTR:
+        case W32K_INPUT_CONTEXT_SET_CLIENT_PTR:
+            if (Context->ClientPtr != 0)
+            {
+                W32kSetLastError(ERROR_ALREADY_INITIALIZED);
+                Result = FALSE;
+                break;
+            }
             Context->ClientPtr = Value;
             break;
+        case W32K_INPUT_CONTEXT_SET_IME_WINDOW:
+            /* TODO: the IME window in use, which nothing reads yet */
+            break;
         default:
-            /* TODO: the other input context attributes, such as the IME window in use */
             Result = FALSE;
             break;
     }
@@ -292,6 +311,7 @@ NtUserQueryInputContext(
     _In_ UINT Attribute)
 {
     PW32K_INPUT_CONTEXT Context;
+    PW32K_QUEUE Queue;
     ULONG_PTR Result = 0;
 
     PAGED_CODE();
@@ -308,8 +328,18 @@ NtUserQueryInputContext(
             case W32K_INPUT_CONTEXT_THREAD_ID:
                 Result = HandleToULong(PsGetThreadId(Context->Thread->Thread));
                 break;
+            case W32K_INPUT_CONTEXT_PROCESS_ID:
+                Result = HandleToULong(PsGetThreadProcessId(Context->Thread->Thread));
+                break;
+            case W32K_INPUT_CONTEXT_IME_WINDOW:
+                Result = (ULONG_PTR)W32kDefaultImeWindow(Context->Thread);
+                break;
+            case W32K_INPUT_CONTEXT_DEFAULT:
+                Queue = W32kThreadQueue(Context->Thread);
+                Result = Queue != NULL ? (ULONG_PTR)Queue->DefaultInputContext : 0;
+                break;
             default:
-                /* TODO: the other input context attributes */
+                W32kSetLastError(ERROR_INVALID_PARAMETER);
                 break;
         }
     }
@@ -372,8 +402,6 @@ NtUserAssociateInputContext(
 
     if (W32Thread == NULL)
         return W32K_AICR_FAILED;
-    if (Flags != 0 && Flags != W32K_IACE_IGNORENOCONTEXT && Flags != W32K_IACE_DEFAULT && Flags != W32K_IACE_CHILDREN)
-        return W32K_AICR_FAILED;
 
     W32kEnterUserExclusive();
     if (!NT_SUCCESS(W32kEnsureThreadState(W32Thread)))
@@ -382,7 +410,7 @@ NtUserAssociateInputContext(
         return W32K_AICR_FAILED;
     }
     Queue = W32kThreadQueue(W32Thread);
-    if (Flags == W32K_IACE_DEFAULT)
+    if (Flags & W32K_IACE_DEFAULT)
     {
         Handle = W32kDefaultInputContext(W32Thread);
         if (Handle == NULL)
@@ -410,21 +438,14 @@ NtUserAssociateInputContext(
         return W32K_AICR_FAILED;
     }
 
-    if (Flags == W32K_IACE_CHILDREN)
+    for (Child = Window; Child != NULL; Child = (Flags & W32K_IACE_CHILDREN) ? W32kNextDescendant(Window, Child) : NULL)
     {
-        /* Only the descendants take the context; those of other threads keep theirs */
-        for (Child = W32kNextDescendant(Window, Window); Child != NULL; Child = W32kNextDescendant(Window, Child))
-        {
-            ASSERT(Child != Window);
-            if (Child->Thread != W32Thread)
-                continue;
-            if (W32kAssociateWindowContext(Child, Handle, Queue))
-                Result = W32K_AICR_FOCUS_CHANGED;
-        }
-    }
-    else if (Flags != W32K_IACE_IGNORENOCONTEXT || Window->InputContext != NULL)
-    {
-        if (W32kAssociateWindowContext(Window, Handle, Queue))
+        /* The descendants of other threads keep their context */
+        if (Child != Window && Child->Thread != W32Thread)
+            continue;
+        if ((Flags & W32K_IACE_IGNORENOCONTEXT) && Child->InputContext == NULL)
+            continue;
+        if (W32kAssociateWindowContext(Child, Handle, Queue))
             Result = W32K_AICR_FOCUS_CHANGED;
     }
     W32kLeaveUser();
@@ -468,6 +489,7 @@ NtUserBuildHimcList(
     PLIST_ENTRY ThreadEntry;
     HANDLE *Buffer = NULL;
     UINT Size = 0;
+    BOOLEAN Found = (ThreadId == (UINT)-1);
     NTSTATUS Status = STATUS_SUCCESS;
 
     PAGED_CODE();
@@ -479,6 +501,16 @@ NtUserBuildHimcList(
     if (Count > MAXULONG / sizeof(HANDLE))
         return STATUS_INVALID_PARAMETER;
 
+    /* Every GUI thread has a default input context, a thread that has not used windows yet included */
+    if (W32kThreadQueue(W32Thread) == NULL)
+    {
+        W32kEnterUserExclusive();
+        Status = W32kEnsureThreadState(W32Thread);
+        W32kLeaveUser();
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+
     if (ThreadId == 0)
         ThreadId = HandleToULong(PsGetCurrentThreadId());
     if (Count != 0)
@@ -489,14 +521,23 @@ NtUserBuildHimcList(
     }
 
     W32kEnterUserShared();
-    for (ThreadEntry = W32Thread->Process->Threads.Flink; ThreadEntry != &W32Thread->Process->Threads;
-         ThreadEntry = ThreadEntry->Flink)
+    /* The newest thread comes first */
+    for (ThreadEntry = W32Thread->Process->Threads.Blink; ThreadEntry != &W32Thread->Process->Threads;
+         ThreadEntry = ThreadEntry->Blink)
     {
         Other = CONTAINING_RECORD(ThreadEntry, W32K_THREAD, ProcessLink);
-        if (ThreadId == (UINT)-1 || HandleToULong(PsGetThreadId(Other->Thread)) == ThreadId)
-            W32kListThreadInputContexts(Other, Buffer, Count, &Size);
+        if (ThreadId != (UINT)-1 && HandleToULong(PsGetThreadId(Other->Thread)) != ThreadId)
+            continue;
+        Found = TRUE;
+        W32kListThreadInputContexts(Other, Buffer, Count, &Size);
     }
     W32kLeaveUser();
+    if (!Found)
+    {
+        if (Buffer != NULL)
+            ExFreePoolWithTag(Buffer, W32K_TAG_FULL);
+        return STATUS_INVALID_PARAMETER;
+    }
 
     _SEH2_TRY
     {
@@ -660,6 +701,28 @@ W32kDefaultImeWindow(
     return (Queue != NULL) ? Queue->ImeWindow : NULL;
 }
 
+/* The default IME window belongs to the top-level window with the focus and stays above it */
+static
+VOID
+W32kOwnImeWindow(
+    _Inout_ PW32K_WINDOW ImeWindow,
+    _In_ PW32K_WINDOW Owner)
+{
+    PW32K_WINDOW Current;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (ImeWindow->Thread != W32kGetCurrentThread() || Owner->Parent == NULL || Owner->Parent != ImeWindow->Parent)
+        return;
+    for (Current = Owner; Current != NULL; Current = Current->Owner)
+    {
+        if (Current == ImeWindow)
+            return;
+    }
+    W32kSetWindowOwner(ImeWindow, Owner);
+    W32kBringImeWindows(Owner);
+}
+
 /* Tell imm32 in the default IME window of the window's thread that the window gains or loses the focus */
 VOID
 W32kSendImeInternal(
@@ -674,8 +737,30 @@ W32kSendImeInternal(
     ImeWindow = W32kValidateWindow(W32kDefaultImeWindow(Window->Thread));
     if (ImeWindow == NULL || ImeWindow == Window)
         return;
+    if (Code == W32K_IME_INTERNAL_ACTIVATE)
+        W32kOwnImeWindow(ImeWindow, W32kRootWindow(Window));
     W32kThreadLock(ImeWindow, &Lock);
     W32kSendMessage(ImeWindow, W32K_WM_IME_INTERNAL, Code, (LPARAM)HandleToULong(W32kWindowHandle(Window)), FALSE);
+    W32kThreadUnlock(&Lock);
+}
+
+/* The composition window belongs to the focus window and follows it and its ancestors */
+VOID
+W32kImeFollowsPlacement(
+    _In_ PW32K_WINDOW Window)
+{
+    PW32K_INPUT_QUEUE Input = W32kWindowInput(Window);
+    PW32K_WINDOW Focus = (Input != NULL) ? (PW32K_WINDOW)Input->Focus : NULL;
+    W32K_THREAD_LOCK Lock;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Focus == NULL || !W32kWindowAlive(Focus) || Focus->Thread != W32kGetCurrentThread())
+        return;
+    if (Input->MoveSize != NULL || (Focus != Window && !W32kIsChildOf(Focus, Window)))
+        return;
+    W32kThreadLock(Focus, &Lock);
+    W32kSendImeInternal(Focus, W32K_IME_INTERNAL_UPDATE_UI);
     W32kThreadUnlock(&Lock);
 }
 

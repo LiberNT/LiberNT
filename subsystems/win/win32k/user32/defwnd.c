@@ -22,6 +22,14 @@
 #include "user_private.h"
 #include "controls.h"
 #include "wine/debug.h"
+#include "wine/exception.h"
+#include <w32kshared.h>
+#include <w32kdefproc.h>
+
+/* Not in the SDK: the client area stayed in place, kept its size, and the window changed its state */
+#define SWP_NOCLIENTSIZE  0x0800
+#define SWP_NOCLIENTMOVE  0x1000
+#define SWP_STATECHANGED  0x8000
 
 WINE_DEFAULT_DEBUG_CHANNEL(win);
 
@@ -79,6 +87,51 @@ static void default_ime_compositionA( HWND hwnd, WPARAM wparam, LPARAM lparam )
     HeapFree( GetProcessHeap(), 0, buf );
 }
 
+/* The size and move messages are sent from here, so that nested position changes take one callback a level */
+static void default_window_pos_changed( HWND hwnd, const WINDOWPOS *winpos )
+{
+    HWND parent = NtUserGetAncestor( hwnd, GA_PARENT );
+    RECT client, frame;
+    UINT flags;
+    DWORD style;
+
+    if (!winpos) return;
+    __TRY
+    {
+        flags = winpos->flags;
+    }
+    __EXCEPT_PAGE_FAULT
+    {
+        return;
+    }
+    __ENDTRY
+
+    if (!(flags & SWP_NOCLIENTMOVE))
+    {
+        SetRectEmpty( &frame );
+        GetClientRect( hwnd, &client );
+        MapWindowPoints( hwnd, 0, (POINT *)&client, 2 );
+        if (parent)
+        {
+            GetClientRect( parent, &frame );
+            MapWindowPoints( parent, 0, (POINT *)&frame, 2 );
+        }
+        SendMessageW( hwnd, WM_MOVE, 0, MAKELONG( client.left - frame.left, client.top - frame.top ) );
+    }
+    if ((flags & SWP_NOCLIENTSIZE) && !(flags & SWP_STATECHANGED)) return;
+    if (!GetClientRect( hwnd, &client )) return;
+    style = GetWindowLongW( hwnd, GWL_STYLE );
+    SendMessageW( hwnd, WM_SIZE,
+                  style & WS_MINIMIZE ? SIZE_MINIMIZED : style & WS_MAXIMIZE ? SIZE_MAXIMIZED : SIZE_RESTORED,
+                  MAKELONG( client.right - client.left, client.bottom - client.top ) );
+}
+
+
+static BOOL is_system_key_message( UINT msg )
+{
+    return msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP || msg == WM_KEYDOWN || msg == WM_KEYUP;
+}
+
 /***********************************************************************
  *              DefWindowProcA (USER32.@)
  *
@@ -91,9 +144,18 @@ LRESULT WINAPI RealDefWindowProcA( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
 
     if (!(full_handle = WIN_IsCurrentProcess( hwnd )))
     {
-        if (!IsWindow( hwnd )) return 0;
-        ERR( "called for other process window %p\n", hwnd );
-        return 0;
+        if (!IsWindow( hwnd ))
+        {
+            SetLastError( ERROR_INVALID_WINDOW_HANDLE );
+            return 0;
+        }
+        /* The system keys act on the windows of the caller, whatever window got them */
+        if (!is_system_key_message( msg ))
+        {
+            ERR( "called for other process window %p\n", hwnd );
+            return 0;
+        }
+        full_handle = hwnd;
     }
     hwnd = full_handle;
 
@@ -105,17 +167,21 @@ LRESULT WINAPI RealDefWindowProcA( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
         result = NC_HandleSysCommand( hwnd, wParam, lParam );
         break;
 
+    case WM_WINDOWPOSCHANGED:
+        default_window_pos_changed( hwnd, (const WINDOWPOS *)lParam );
+        break;
+
     case WM_IME_CHAR:
         if (HIBYTE(wParam)) PostMessageA( hwnd, WM_CHAR, HIBYTE(wParam), lParam );
         PostMessageA( hwnd, WM_CHAR, LOBYTE(wParam), lParam );
         break;
 
     case WM_IME_KEYDOWN:
-        result = PostMessageA( hwnd, WM_KEYDOWN, wParam, lParam );
+        PostMessageA( hwnd, WM_KEYDOWN, wParam, lParam );
         break;
 
     case WM_IME_KEYUP:
-        result = PostMessageA( hwnd, WM_KEYUP, wParam, lParam );
+        PostMessageA( hwnd, WM_KEYUP, wParam, lParam );
         break;
 
     case WM_IME_COMPOSITION:
@@ -128,6 +194,7 @@ LRESULT WINAPI RealDefWindowProcA( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
     }
 
     default:
+        if (!W32kDefWindowProcActs( msg )) break;
         result = NtUserMessageCall( hwnd, msg, wParam, lParam, 0, NtUserDefWindowProc, TRUE );
         break;
     }
@@ -157,9 +224,18 @@ LRESULT WINAPI RealDefWindowProcW(
 
     if (!(full_handle = WIN_IsCurrentProcess( hwnd )))
     {
-        if (!IsWindow( hwnd )) return 0;
-        ERR( "called for other process window %p\n", hwnd );
-        return 0;
+        if (!IsWindow( hwnd ))
+        {
+            SetLastError( ERROR_INVALID_WINDOW_HANDLE );
+            return 0;
+        }
+        /* The system keys act on the windows of the caller, whatever window got them */
+        if (!is_system_key_message( msg ))
+        {
+            ERR( "called for other process window %p\n", hwnd );
+            return 0;
+        }
+        full_handle = hwnd;
     }
     hwnd = full_handle;
     SPY_EnterMessage( SPY_DEFWNDPROC, hwnd, msg, wParam, lParam );
@@ -170,16 +246,20 @@ LRESULT WINAPI RealDefWindowProcW(
         result = NC_HandleSysCommand( hwnd, wParam, lParam );
         break;
 
+    case WM_WINDOWPOSCHANGED:
+        default_window_pos_changed( hwnd, (const WINDOWPOS *)lParam );
+        break;
+
     case WM_IME_CHAR:
         PostMessageW( hwnd, WM_CHAR, wParam, lParam );
         break;
 
     case WM_IME_KEYDOWN:
-        result = PostMessageW( hwnd, WM_KEYDOWN, wParam, lParam );
+        PostMessageW( hwnd, WM_KEYDOWN, wParam, lParam );
         break;
 
     case WM_IME_KEYUP:
-        result = PostMessageW( hwnd, WM_KEYUP, wParam, lParam );
+        PostMessageW( hwnd, WM_KEYUP, wParam, lParam );
         break;
 
     case WM_IME_COMPOSITION:
@@ -192,6 +272,7 @@ LRESULT WINAPI RealDefWindowProcW(
     }
 
     default:
+        if (!W32kDefWindowProcActs( msg )) break;
         result = NtUserMessageCall( hwnd, msg, wParam, lParam, 0, NtUserDefWindowProc, FALSE );
         break;
     }

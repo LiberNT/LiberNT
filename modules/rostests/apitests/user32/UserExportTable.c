@@ -45,9 +45,9 @@ START_TEST(UserExportTable)
         "RIMRegisterForInputEx", "RIMRemoveInputObserver", "RIMSetExtendedDeviceProperty", "RIMUnregisterForInput",
         "RIMUpdateInputObserverRegistration", "ReasonCodeNeedsBugID", "ReasonCodeNeedsComment",
         "RecordShutdownReason", "RegisterBSDRWindow", "RegisterDManipHook", "RegisterErrorReportingDialog",
-        "RegisterFrostWindow", "RegisterGhostWindow", "RegisterMessagePumpHook", "RegisterPrecisionTouchpadThread",
+        "RegisterFrostWindow", "RegisterGhostWindow", "RegisterMessagePumpHook",
         "RegisterSessionPort", "RemoveInjectionDevice", "RemoveThreadTSFEventAwareness", "RemoveVisualIdentifier",
-        "ReportInertia", "ReportPointerDeviceInertia", "ResolveDesktopForWOW", "SetDesktopColorTransform",
+        "ReportInertia", "ResolveDesktopForWOW", "SetDesktopColorTransform",
         "SetFeatureReportResponse", "SetForegroundRedirectionForActivationObject",
         "SetFullscreenMagnifierOffsetsDWMUpdated", "SetMagnificationDesktopColorEffect",
         "SetMagnificationDesktopMagnification", "SetMagnificationDesktopMagnifierOffsetsDWMUpdated",
@@ -55,7 +55,7 @@ START_TEST(UserExportTable)
         "SetPointerDeviceInputSpace", "SetThreadCursorCreationScaling", "SetThreadInputBlocked", "SetWindowBand",
         "SetWindowCompositionTransition", "SetWindowRgnEx", "SetWindowsHookExAW", "SignalRedirectionStartComplete",
         "SoftModalMessageBox", "SwitchDesktopWithFade", "TranslateMessageEx", "UnregisterMessagePumpHook",
-        "UnregisterSessionPort", "UpdateDefaultDesktopThumbnail", "UpdateWindowInputSinkHints",
+        "UnregisterSessionPort", "UpdateDefaultDesktopThumbnail",
         "UserLpkPSMTextOut", "UserLpkTabbedTextOut", "VRipOutput", "VTagOutput", "WaitForRedirectionStartComplete",
         "_UserTestTokenForInteractive", "gSharedInfo", "gapfnScSendMessage"
     };
@@ -146,7 +146,6 @@ START_TEST(UserExportTable)
         { 2653, "GetPointerProprietaryId" },
         { 2656, "EnableMouseInPointerForWindow" },
         { 2657, "SetProcessMousewheelRoutingMode" },
-        { 2658, "SetDesktopVisualInputSink" },
         { 2661, "SetDpiForWindow" },
         { 2669, "InitThreadCoreMessagingIocp2" },
         { 2670, "DrainThreadCoreMessagingCompletions2" },

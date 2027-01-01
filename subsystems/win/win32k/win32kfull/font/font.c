@@ -21,6 +21,8 @@
  */
 
 #include "fontp.h"
+#include "glyphcache.h"
+#include "w32kumfd.h"
 
 typedef struct _W32K_FONT_KEY_SESSION
 {
@@ -57,6 +59,8 @@ struct gdi_font_face
     WCHAR        *file;
     void         *data_ptr;
     SIZE_T        data_size;
+    BOOL          file_queried;          /* writetime and data_size of the file are known */
+    FILETIME      writetime;
     UINT          face_index;
     FONTSIGNATURE fs;
     UINT          ntmFlags;
@@ -197,19 +201,6 @@ static inline int facename_compare( const WCHAR *str1, const WCHAR *str2, SIZE_T
 
   /* Device -> World size conversion */
 
-/* Performs a device to world transformation on the specified width (which
- * is in integer format).
- */
-static inline INT INTERNAL_XDSTOWS(DC *dc, INT width)
-{
-    double floatWidth;
-
-    /* Perform operation with floating point */
-    floatWidth = (double)width * dc->xformVport2World.eM11;
-    /* Round to integers */
-    return GDI_ROUND(floatWidth);
-}
-
 /* Performs a device to world transformation on the specified size (which
  * is in integer format).
  */
@@ -223,16 +214,31 @@ static inline INT INTERNAL_YDSTOWS(DC *dc, INT height)
     return GDI_ROUND(floatHeight);
 }
 
-/* scale width and height but don't mirror them */
-
-static inline INT width_to_LP( DC *dc, INT width )
+static double axis_length( double x, double y )
 {
-    return GDI_ROUND( (double)width * fabs( dc->xformVport2World.eM11 ));
+    if (y == 0) return fabs( x );
+    if (x == 0) return fabs( y );
+    return sqrt( x * x + y * y );
 }
 
-static inline INT height_to_LP( DC *dc, INT height )
+/* scale width and height along the turned text but don't mirror them */
+
+static INT width_to_LP( DC *dc, INT width )
 {
-    return GDI_ROUND( (double)height * fabs( dc->xformVport2World.eM22 ));
+    const XFORM *xform = &dc->xformWorld2Vport;
+
+    if (xform->eM12 == 0 || !dc->vport2WorldValid)
+        return GDI_ROUND( (double)width * fabs( dc->xformVport2World.eM11 ));
+    return GDI_ROUND( (double)width / axis_length( xform->eM11, xform->eM12 ));
+}
+
+static INT height_to_LP( DC *dc, INT height )
+{
+    const XFORM *xform = &dc->xformWorld2Vport;
+
+    if (xform->eM21 == 0 || !dc->vport2WorldValid)
+        return GDI_ROUND( (double)height * fabs( dc->xformVport2World.eM22 ));
+    return GDI_ROUND( (double)height / axis_length( xform->eM21, xform->eM22 ));
 }
 
 static inline INT INTERNAL_YWSTODS(DC *dc, INT height)
@@ -335,13 +341,15 @@ static WCHAR *get_nt_path( const WCHAR *path )
 
     if (path[0] && path[1] == ':')
     {
-        ret = malloc( (wcslen(path) + 1 + ARRAY_SIZE(nt_prefixW)) * sizeof(WCHAR) );
+        ret = W32kFontAlloc((wcslen(path) + 1 + ARRAY_SIZE(nt_prefixW)) * sizeof(WCHAR), FALSE);
+        if (!ret) return NULL;
         memcpy( ret, nt_prefixW, sizeof(nt_prefixW) );
         wcscpy( ret + ARRAY_SIZE(nt_prefixW), path );
     }
     else
     {
-        ret = wcsdup( path );
+        ret = W32kFontWcsdup(path);
+        if (!ret) return NULL;
         if (ret[0] == '\\') ret[1] = '?';
     }
     return ret;
@@ -574,6 +582,18 @@ static const WCHAR *get_gdi_font_subst( const WCHAR *from_name, int from_charset
     return NULL;
 }
 
+/* Every charset finds a substitute that is given for one alone */
+static const WCHAR *get_enum_font_subst( const WCHAR *from_name, int charset )
+{
+    const WCHAR *name = get_gdi_font_subst( from_name, charset, NULL );
+    struct gdi_font_subst *subst;
+
+    if (name || charset != DEFAULT_CHARSET) return name;
+    LIST_FOR_EACH_ENTRY( subst, &font_subst_list, struct gdi_font_subst, entry )
+        if (!facename_compare( subst->names, from_name, -1 )) return get_subst_to_name( subst );
+    return NULL;
+}
+
 static BOOL add_gdi_font_subst( const WCHAR *from_name, int from_charset, const WCHAR *to_name, int to_charset )
 {
     struct gdi_font_subst *subst;
@@ -581,7 +601,7 @@ static BOOL add_gdi_font_subst( const WCHAR *from_name, int from_charset, const 
 
     if (get_gdi_font_subst( from_name, from_charset, NULL )) return FALSE;  /* already exists */
 
-    if (!(subst = malloc( offsetof( struct gdi_font_subst, names[len] ) )))
+    if (!(subst = W32kFontAlloc(offsetof(struct gdi_font_subst, names[len]), FALSE)))
         return FALSE;
     lstrcpyW( subst->names, from_name );
     lstrcpyW( get_subst_to_name(subst), to_name );
@@ -589,6 +609,21 @@ static BOOL add_gdi_font_subst( const WCHAR *from_name, int from_charset, const 
     subst->to_charset = to_charset;
     list_add_tail( &font_subst_list, &subst->entry );
     return TRUE;
+}
+
+static void remove_gdi_font_subst( const WCHAR *from_name, const WCHAR *to_name )
+{
+    struct gdi_font_subst *subst;
+
+    LIST_FOR_EACH_ENTRY( subst, &font_subst_list, struct gdi_font_subst, entry )
+    {
+        if (facename_compare( subst->names, from_name, -1 ) || subst->from_charset != -1 || subst->to_charset != -1 ||
+            facename_compare( get_subst_to_name( subst ), to_name, -1 ))
+            continue;
+        list_remove( &subst->entry );
+        W32kFontFree(subst);
+        return;
+    }
 }
 
 static void load_gdi_font_subst(void)
@@ -702,20 +737,23 @@ static int face_is_in_full_name_tree( const struct gdi_font_face *face )
 
 static struct gdi_font_family *create_family( const WCHAR *name, const WCHAR *second_name )
 {
-    struct gdi_font_family *family = malloc( sizeof(*family) );
+    struct gdi_font_family *family = W32kFontAlloc(sizeof(*family), FALSE);
 
+    if (!family) return NULL;
     family->refcount = 1;
     lstrcpynW( family->family_name, name, LF_FACESIZE );
     if (second_name && second_name[0] && wcsicmp( name, second_name ))
     {
         lstrcpynW( family->second_name, second_name, LF_FACESIZE );
-        add_gdi_font_subst( second_name, -1, name, -1 );
+        if (wine_rb_put( &family_second_name_tree, family->second_name, &family->second_name_entry ))
+            family->second_name[0] = 0;
+        else
+            add_gdi_font_subst( family->second_name, -1, family->family_name, -1 );
     }
     else family->second_name[0] = 0;
     list_init( &family->faces );
     family->replacement = NULL;
     wine_rb_put( &family_name_tree, family->family_name, &family->name_entry );
-    if (family->second_name[0]) wine_rb_put( &family_second_name_tree, family->second_name, &family->second_name_entry );
     return family;
 }
 
@@ -724,9 +762,13 @@ static void release_family( struct gdi_font_family *family )
     if (--family->refcount) return;
     assert( list_empty( &family->faces ));
     wine_rb_remove( &family_name_tree, &family->name_entry );
-    if (family->second_name[0]) wine_rb_remove( &family_second_name_tree, &family->second_name_entry );
+    if (family->second_name[0])
+    {
+        wine_rb_remove( &family_second_name_tree, &family->second_name_entry );
+        remove_gdi_font_subst( family->second_name, family->family_name );
+    }
     if (family->replacement) release_family( family->replacement );
-    free( family );
+    W32kFontFree(family);
 }
 
 static struct gdi_font_family *find_family_from_name( const WCHAR *name )
@@ -860,12 +902,14 @@ static void release_face( struct gdi_font_face *face )
         release_family( face->family );
     }
     if (face_is_in_full_name_tree( face )) wine_rb_remove( &face_full_name_tree, &face->full_name_entry );
-    free( face->file );
-    free( face->style_name );
-    free( face->full_name );
-    free( face->cached_enum_data );
-    free( face );
+    W32kFontFree(face->file);
+    W32kFontFree(face->style_name);
+    W32kFontFree(face->full_name);
+    W32kFontFree(face->cached_enum_data);
+    W32kFontFree(face);
 }
+
+static void forget_realized_fonts(void);
 
 static int remove_font( const WCHAR *file, DWORD flags )
 {
@@ -880,7 +924,7 @@ static int remove_font( const WCHAR *file, DWORD flags )
         LIST_FOR_EACH_ENTRY_SAFE( face, face_next, &family->faces, struct gdi_font_face, entry )
         {
             if (!face->file) continue;
-            if (LOWORD(face->flags) != LOWORD(flags)) continue;
+            if (LOWORD(face->flags & ~ADDFONT_NOT_ENUM) != LOWORD(flags)) continue;
             if (!wcsicmp( face->file, file ))
             {
                 TRACE( "removing matching face %s refcount %d\n", debugstr_w(face->file), face->refcount );
@@ -890,6 +934,7 @@ static int remove_font( const WCHAR *file, DWORD flags )
 	}
         release_family( family );
     }
+    if (count) forget_realized_fonts();
     W32kFontUnlock( &font_lock );
     return count;
 }
@@ -980,13 +1025,19 @@ static struct gdi_font_face *create_face( struct gdi_font_family *family, const 
                                           const WCHAR *fullname, const WCHAR *file,
                                           void *data_ptr, SIZE_T data_size, UINT index, FONTSIGNATURE fs,
                                           DWORD ntmflags, DWORD weight, DWORD version, DWORD flags,
-                                          const struct bitmap_font_size *size )
+                                          const struct bitmap_font_size *size, BOOLEAN *failed )
 {
-    struct gdi_font_face *face = calloc( 1, sizeof(*face) );
+    struct gdi_font_face *face = W32kFontAlloc(sizeof(*face), TRUE);
 
+    *failed = FALSE;
+    if (!face)
+    {
+        *failed = TRUE;
+        return NULL;
+    }
     face->refcount   = 1;
-    face->style_name = wcsdup( style );
-    face->full_name  = wcsdup( fullname );
+    face->style_name = W32kFontWcsdup(style);
+    face->full_name  = W32kFontWcsdup(fullname);
     face->face_index = index;
     face->fs         = fs;
     face->ntmFlags   = ntmflags;
@@ -996,6 +1047,12 @@ static struct gdi_font_face *create_face( struct gdi_font_family *family, const 
     face->data_ptr   = data_ptr;
     face->data_size  = data_size;
     if (file) face->file = get_nt_path( file );
+    if (!face->style_name || !face->full_name || (file && !face->file))
+    {
+        *failed = TRUE;
+        release_face( face );
+        return NULL;
+    }
     if (size) face->size = *size;
     else face->scalable = TRUE;
     if (insert_face_in_family_list( face, family )) return face;
@@ -1011,18 +1068,19 @@ int add_gdi_face( const WCHAR *family_name, const WCHAR *second_name,
 {
     struct gdi_font_face *face;
     struct gdi_font_family *family;
+    BOOLEAN failed;
     int ret = 0;
 
     if ((family = find_family_from_name( family_name ))) family->refcount++;
     else if (!(family = create_family( family_name, second_name ))) return ret;
 
     if ((face = create_face( family, style, fullname, file, data_ptr, data_size,
-                             index, fs, ntmflags, weight, version, flags, size )))
+                             index, fs, ntmflags, weight, version, flags, size, &failed )))
     {
         release_face( face );
     }
     release_family( family );
-    ret++;
+    if (!failed) ret++;
 
     if (fs.fsCsb[0] & FS_DBCS_MASK)
     {
@@ -1049,12 +1107,12 @@ int add_gdi_face( const WCHAR *family_name, const WCHAR *second_name,
         else if (!(family = create_family( vert_family, vert_second ))) return ret;
 
         if ((face = create_face( family, style, fullname, file, data_ptr, data_size,
-                                 index, fs, ntmflags, weight, version, flags | ADDFONT_VERTICAL_FONT, size )))
+                                 index, fs, ntmflags, weight, version, flags | ADDFONT_VERTICAL_FONT, size, &failed )))
         {
             release_face( face );
         }
         release_family( family );
-        ret++;
+        if (!failed) ret++;
     }
     return ret;
 }
@@ -1154,7 +1212,7 @@ static struct gdi_font_link *add_gdi_font_link( const WCHAR *name )
     struct gdi_font_link *link = find_gdi_font_link( name );
 
     if (link) return link;
-    if ((link = malloc( sizeof(*link) )))
+    if ((link = W32kFontAlloc(sizeof(*link), FALSE)))
     {
         lstrcpynW( link->name, name, LF_FACESIZE );
         memset( &link->fs, 0, sizeof(link->fs) );
@@ -1168,7 +1226,8 @@ static void add_gdi_font_link_entry( struct gdi_font_link *link, const WCHAR *fa
 {
     struct gdi_font_link_entry *entry;
 
-    entry = malloc( sizeof(*entry) );
+    entry = W32kFontAlloc(sizeof(*entry), FALSE);
+    if (!entry) return;
     lstrcpynW( entry->family_name, family_name, LF_FACESIZE );
     entry->fs = fs;
     link->fs.fsCsb[0] |= fs.fsCsb[0];
@@ -1394,6 +1453,11 @@ static BOOL is_memory_face( const struct gdi_font_face *face )
     return !face->file && face->data_ptr;
 }
 
+static BOOL is_enumerated_face( const struct gdi_font_face *face )
+{
+    return !is_memory_face( face ) && !(face->flags & ADDFONT_NOT_ENUM);
+}
+
 static BOOL can_select_face( const struct gdi_font_face *face, FONTSIGNATURE fs, BOOL can_use_bitmap )
 {
     struct gdi_font_link *font_link;
@@ -1486,6 +1550,17 @@ found:
     return face;
 }
 
+/* Among the faces that match a request equally well the mapper picks the one of the ANSI_VAR_FONT stock font */
+/* FIXME: a request with a height is not weighed against the sizes of that face */
+static BOOL default_face_matches( const LOGFONTW *lf )
+{
+    BYTE family = lf->lfPitchAndFamily & 0xf0;
+
+    return lf->lfCharSet != OEM_CHARSET && !lf->lfHeight && !lf->lfWidth && !lf->lfItalic && lf->lfWeight <= 550 &&
+           !(lf->lfPitchAndFamily & FIXED_PITCH) && (family == FF_DONTCARE || family == FF_SWISS) &&
+           lf->lfOutPrecision != OUT_TT_ONLY_PRECIS;
+}
+
 static struct gdi_font_face *find_any_face( const LOGFONTW *lf, FONTSIGNATURE fs,
                                             BOOL can_use_bitmap, BOOL want_vertical )
 {
@@ -1493,6 +1568,10 @@ static struct gdi_font_face *find_any_face( const LOGFONTW *lf, FONTSIGNATURE fs
     struct gdi_font_face *face;
     WCHAR name[LF_FACESIZE + 1];
     int i = 0;
+
+    if (can_use_bitmap && !want_vertical && default_face_matches( lf ) &&
+        (family = find_family_from_name( L"MS Sans Serif" )) &&
+        (face = find_best_matching_face( family, lf, fs, TRUE ))) return face;
 
     /* first try the family fallbacks */
     while (enum_fallbacks( lf->lfPitchAndFamily, i++, name ))
@@ -1520,6 +1599,21 @@ static struct gdi_font_face *find_any_face( const LOGFONTW *lf, FONTSIGNATURE fs
         if ((face = find_best_matching_face( family, lf, fs, can_use_bitmap ))) return face;
     }
     return NULL;
+}
+
+/* An unknown face with neither family nor weight gets the face of ANSI_VAR_FONT if that has its height */
+static struct gdi_font_face *find_default_bitmap_face( const LOGFONTW *lf, FONTSIGNATURE fs )
+{
+    static const WCHAR ms_sans_serifW[] = {'M','S',' ','S','a','n','s',' ','S','e','r','i','f',0};
+    struct gdi_font_family *family;
+    struct gdi_font_face *face;
+    LONG height;
+
+    if (!lf->lfFaceName[0] || lf->lfPitchAndFamily || lf->lfWeight != FW_DONTCARE || !lf->lfHeight) return NULL;
+    if (!(family = find_family_from_name( ms_sans_serifW ))) return NULL;
+    if (!(face = find_best_matching_face( family, lf, fs, TRUE )) || face->scalable) return NULL;
+    height = lf->lfHeight > 0 ? face->size.height : (LONG)face->size.internal_leading - (LONG)face->size.height;
+    return lf->lfHeight == height ? face : NULL;
 }
 
 static struct gdi_font_face *find_matching_face( const LOGFONTW *lf, CHARSETINFO *csi, BOOL can_use_bitmap,
@@ -1564,6 +1658,7 @@ static struct gdi_font_face *find_matching_face( const LOGFONTW *lf, CHARSETINFO
         }
     }
 
+    if (can_use_bitmap && !want_vertical && (face = find_default_bitmap_face( lf, csi->fs ))) return face;
     if ((face = find_any_face( lf, csi->fs, can_use_bitmap, want_vertical ))) return face;
     if (csi->fs.fsCsb[0])
     {
@@ -1662,11 +1757,28 @@ static void free_font_handle( DWORD handle )
     }
 }
 
-static struct gdi_font *alloc_gdi_font( const WCHAR *file, void *data_ptr, SIZE_T data_size )
+static BOOL get_font_file_info( const WCHAR *file, FILETIME *writetime, SIZE_T *size )
+{
+    FILE_NETWORK_OPEN_INFORMATION info;
+    UNICODE_STRING nt_name;
+    OBJECT_ATTRIBUTES attr;
+
+    RtlInitUnicodeString( &nt_name, file );
+    InitializeObjectAttributes( &attr, &nt_name, OBJ_CASE_INSENSITIVE, NULL, NULL );
+    if (!NT_SUCCESS(NtQueryFullAttributesFile( &attr, &info ))) return FALSE;
+    writetime->dwLowDateTime  = info.LastWriteTime.LowPart;
+    writetime->dwHighDateTime = info.LastWriteTime.HighPart;
+    *size = info.EndOfFile.QuadPart;
+    return TRUE;
+}
+
+static struct gdi_font *alloc_gdi_font( const WCHAR *file, void *data_ptr, SIZE_T data_size,
+                                        struct gdi_font_face *face )
 {
     UINT len = file ? lstrlenW(file) : 0;
-    struct gdi_font *font = calloc( 1, offsetof( struct gdi_font, file[len + 1] ));
+    struct gdi_font *font = W32kFontAlloc(offsetof(struct gdi_font, file[len + 1]), TRUE);
 
+    if (!font) return NULL;
     font->refcount = 1;
     font->matrix.eM11 = font->matrix.eM22 = 1.0;
     font->scale_y = 1;
@@ -1675,27 +1787,23 @@ static struct gdi_font *alloc_gdi_font( const WCHAR *file, void *data_ptr, SIZE_
 
     if (file)
     {
-        FILE_NETWORK_OPEN_INFORMATION info;
-        UNICODE_STRING nt_name;
-        OBJECT_ATTRIBUTES attr;
+        BOOL known;
 
-        nt_name.Buffer = (WCHAR *)file;
-        nt_name.Length = nt_name.MaximumLength = len * sizeof(WCHAR);
-
-        attr.Length = sizeof(attr);
-        attr.RootDirectory = 0;
-        attr.Attributes = OBJ_CASE_INSENSITIVE;
-        attr.ObjectName = &nt_name;
-        attr.SecurityDescriptor = NULL;
-        attr.SecurityQualityOfService = NULL;
-
-        if (!NtQueryFullAttributesFile( &attr, &info ))
+        /* A face keeps what its file said: every size of it, and every font linked to it, asks again */
+        ASSERT( !face || ExIsResourceAcquiredExclusiveLite( &font_lock ));
+        if (face && face->file_queried)
         {
-            font->writetime.dwLowDateTime  = info.LastWriteTime.LowPart;
-            font->writetime.dwHighDateTime = info.LastWriteTime.HighPart;
-            font->data_size = info.EndOfFile.QuadPart;
-            memcpy( font->file, file, len * sizeof(WCHAR) );
+            font->writetime = face->writetime;
+            font->data_size = face->data_size;
+            known = TRUE;
         }
+        else if ((known = get_font_file_info( file, &font->writetime, &font->data_size )) && face)
+        {
+            face->writetime = font->writetime;
+            face->data_size = font->data_size;
+            face->file_queried = TRUE;
+        }
+        if (known) memcpy( font->file, file, len * sizeof(WCHAR) );
     }
     else
     {
@@ -1704,6 +1812,11 @@ static struct gdi_font *alloc_gdi_font( const WCHAR *file, void *data_ptr, SIZE_
     }
 
     font->handle = alloc_font_handle( font );
+    if (!font->handle)
+    {
+        W32kFontFree(font);
+        return NULL;
+    }
     return font;
 }
 
@@ -1719,15 +1832,15 @@ static void free_gdi_font( struct gdi_font *font )
         list_remove( &child->entry );
         free_gdi_font( child );
     }
-    for (i = 0; i < font->gm_size; i++) free( font->gm[i] );
-    free( font->otm.otmpFamilyName );
-    free( font->otm.otmpStyleName );
-    free( font->otm.otmpFaceName );
-    free( font->otm.otmpFullName );
-    free( font->gm );
-    free( font->kern_pairs );
-    free( font->gsub_table );
-    free( font );
+    for (i = 0; i < font->gm_size; i++) W32kFontFree(font->gm[i]);
+    W32kFontFree(font->otm.otmpFamilyName);
+    W32kFontFree(font->otm.otmpStyleName);
+    W32kFontFree(font->otm.otmpFaceName);
+    W32kFontFree(font->otm.otmpFullName);
+    W32kFontFree(font->gm);
+    W32kFontFree(font->kern_pairs);
+    W32kFontFree(font->gsub_table);
+    W32kFontFree(font);
 }
 
 static inline const WCHAR *get_gdi_font_name( struct gdi_font *font )
@@ -1735,12 +1848,12 @@ static inline const WCHAR *get_gdi_font_name( struct gdi_font *font )
     return font->use_logfont_name ? font->lf.lfFaceName : (WCHAR *)font->otm.otmpFamilyName;
 }
 
-static struct gdi_font *create_gdi_font( const struct gdi_font_face *face, const WCHAR *family_name,
+static struct gdi_font *create_gdi_font( struct gdi_font_face *face, const WCHAR *family_name,
                                          const LOGFONTW *lf )
 {
     struct gdi_font *font;
 
-    if (!(font = alloc_gdi_font( face->file, face->data_ptr, face->data_size ))) return NULL;
+    if (!(font = alloc_gdi_font( face->file, face->data_ptr, face->data_size, face ))) return NULL;
     font->fs = face->fs;
     font->lf = *lf;
     font->fake_italic = (lf->lfItalic && !(face->ntmFlags & NTM_ITALIC));
@@ -1750,9 +1863,14 @@ static struct gdi_font *create_gdi_font( const struct gdi_font_face *face, const
     font->ntmFlags = face->ntmFlags;
     font->aa_flags = HIWORD( face->flags );
     if (!family_name) family_name = face->family->family_name;
-    font->otm.otmpFamilyName = (char *)wcsdup( family_name );
-    font->otm.otmpStyleName = (char *)wcsdup( face->style_name );
-    font->otm.otmpFaceName = (char *)wcsdup( face->full_name );
+    font->otm.otmpFamilyName = (char *)W32kFontWcsdup(family_name);
+    font->otm.otmpStyleName = (char *)W32kFontWcsdup(face->style_name);
+    font->otm.otmpFaceName = (char *)W32kFontWcsdup(face->full_name);
+    if (!font->otm.otmpFamilyName || !font->otm.otmpStyleName || !font->otm.otmpFaceName)
+    {
+        free_gdi_font(font);
+        return NULL;
+    }
     return font;
 }
 
@@ -1795,14 +1913,14 @@ static void set_gdi_font_glyph_metrics( struct gdi_font *font, UINT index,
     {
         struct glyph_metrics **ptr;
 
-        if (!(ptr = realloc( font->gm, (block + 1) * sizeof(*ptr) ))) return;
+        if (!(ptr = W32kFontRealloc(font->gm, (block + 1) * sizeof(*ptr)))) return;
         memset( ptr + font->gm_size, 0, (block + 1 - font->gm_size) * sizeof(*ptr) );
         font->gm_size = block + 1;
         font->gm = ptr;
     }
     if (!font->gm[block])
     {
-        font->gm[block] = calloc( sizeof(**font->gm), GM_BLOCK_SIZE );
+        font->gm[block] = W32kFontAlloc(sizeof(**font->gm) * GM_BLOCK_SIZE, TRUE);
         if (!font->gm[block]) return;
     }
     font->gm[block][entry].gm   = *gm;
@@ -1900,8 +2018,13 @@ static void *get_GSUB_vert_feature( struct gdi_font *font )
 
     if (length == GDI_ERROR) return NULL;
 
-    header = malloc( length );
-    font_funcs->get_font_data( font, MS_GSUB_TAG, 0, header, length );
+    header = W32kFontAlloc(length, FALSE);
+    if (!header) return NULL;
+    if (font_funcs->get_font_data( font, MS_GSUB_TAG, 0, header, length ) != length)
+    {
+        W32kFontFree(header);
+        return NULL;
+    }
     TRACE( "Loaded GSUB table of %i bytes\n", length );
 
     /* gdi doesn't use ScriptList and LangSys for vertical writing feature */
@@ -1920,7 +2043,7 @@ static void *get_GSUB_vert_feature( struct gdi_font *font )
     }
     TRACE("vrt2/vert feature not found\n");
 
-    free( header );
+    W32kFontFree(header);
     return NULL;
 }
 
@@ -2112,12 +2235,12 @@ W32K_DEFINE_SESSION_PART(W32kFontCacheSession, W32K_FONT_CACHE_SESSION, W32kInit
 #define gdi_font_list (W32kFontCacheSessionOf()->gdi_font_list)
 #define unused_gdi_font_list (W32kFontCacheSessionOf()->unused_gdi_font_list)
 #define unused_font_count (W32kFontCacheSessionOf()->unused_font_count)
-#define UNUSED_CACHE_SIZE 10
+#define UNUSED_CACHE_SIZE 32
 
 static BOOL fontcmp( const struct gdi_font *font, DWORD hash, const LOGFONTW *lf,
                      const FMAT2 *matrix, BOOL can_use_bitmap )
 {
-    if (font->hash != hash) return TRUE;
+    if (font->stale || font->hash != hash) return TRUE;
     if (memcmp( &font->matrix, matrix, sizeof(*matrix))) return TRUE;
     if (memcmp( &font->lf, lf, offsetof(LOGFONTW, lfFaceName))) return TRUE;
     if (!font->can_use_bitmap != !can_use_bitmap) return TRUE;
@@ -2202,6 +2325,25 @@ void release_gdi_font( struct gdi_font *font )
         else unused_font_count++;
     }
     W32kFontUnlock( &font_lock );
+}
+
+/* A later selection maps again: the loaded fonts changed. A font still selected into a DC stays realized */
+static void forget_realized_fonts(void)
+{
+    struct gdi_font *font, *next;
+
+    ASSERT( ExIsResourceAcquiredExclusiveLite( &font_lock ));
+
+    LIST_FOR_EACH_ENTRY_SAFE( font, next, &gdi_font_list, struct gdi_font, entry )
+    {
+        font->stale = TRUE;
+        if (font->refcount) continue;
+        list_remove( &font->entry );
+        list_remove( &font->unused_entry );
+        ASSERT( unused_font_count > 0 );
+        unused_font_count--;
+        free_gdi_font( font );
+    }
 }
 
 static void update_codepage( UINT screen_dpi )
@@ -2339,9 +2481,9 @@ static BOOL get_face_enum_data( struct gdi_font_face *face, ENUMLOGFONTEXW *elf,
         UINT cell_height;
 
 #define TM font->otm.otmTextMetrics
-#define SCALE_NTM(value) (muldiv( ntm->ntmTm.tmHeight, (value), TM.tmHeight ))
-        cell_height = TM.tmHeight / ( -lf.lfHeight / font->otm.otmEMSquare );
-        ntm->ntmTm.tmHeight = muldiv( ntm_ppem, cell_height, font->otm.otmEMSquare );
+#define SCALE_NTM(value) (muldiv( ntm->ntmTm.tmHeight, (value), max( TM.tmHeight, 1 ) ))
+        cell_height = TM.tmHeight / max( -lf.lfHeight / (LONG)max( font->otm.otmEMSquare, 1 ), 1 );
+        ntm->ntmTm.tmHeight = muldiv( ntm_ppem, cell_height, max( font->otm.otmEMSquare, 1 ) );
         ntm->ntmTm.tmAscent = SCALE_NTM( TM.tmAscent );
         ntm->ntmTm.tmDescent = ntm->ntmTm.tmHeight - ntm->ntmTm.tmAscent;
         ntm->ntmTm.tmInternalLeading = SCALE_NTM( TM.tmInternalLeading );
@@ -2417,10 +2559,10 @@ static BOOL enum_face_charsets( const struct gdi_font_family *family, struct gdi
     {
         struct gdi_font_enum_data *data;
 
-        if (!(data = calloc( 1, sizeof(*data) )) ||
+        if (!(data = W32kFontAlloc(sizeof(*data), TRUE)) ||
             !get_face_enum_data( face, &data->elf, &data->ntm ))
         {
-            free( data );
+            W32kFontFree(data);
             return TRUE;
         }
         face->cached_enum_data = data;
@@ -2485,13 +2627,16 @@ static BOOL font_EnumFonts( PHYSDEV dev, LOGFONTW *lf, font_enum_proc proc, LPAR
 
     if (lf && lf->lfFaceName[0])
     {
-        const WCHAR *face_name = get_gdi_font_subst( lf->lfFaceName, charset, NULL );
+        const WCHAR *face_name = get_enum_font_subst( lf->lfFaceName, charset );
         const WCHAR *orig_name = NULL;
 
         TRACE( "facename = %s charset %d\n", debugstr_w(lf->lfFaceName), charset );
         if (face_name)
         {
-            orig_name = lf->lfFaceName;
+            /* The other name of a font finds it under its first name */
+            family = find_family_from_any_name( lf->lfFaceName );
+            if (!family || facename_compare( family->family_name, face_name, LF_FACESIZE - 1 ))
+                orig_name = lf->lfFaceName;
             TRACE( "substituting %s -> %s\n", debugstr_w(lf->lfFaceName), debugstr_w(face_name) );
         }
         else face_name = lf->lfFaceName;
@@ -2501,7 +2646,7 @@ static BOOL font_EnumFonts( PHYSDEV dev, LOGFONTW *lf, font_enum_proc proc, LPAR
             if (!family_matches(family, face_name)) continue;
             LIST_FOR_EACH_ENTRY( face, get_family_face_list(family), struct gdi_font_face, entry )
             {
-                if (is_memory_face( face )) continue;
+                if (!is_enumerated_face( face )) continue;
                 if (!face_matches( family->family_name, face, face_name )) continue;
                 if (!enum_face_charsets( family, face, enum_charsets, count, proc, lparam, orig_name ))
                     return FALSE; /* enum_face_charsets() unlocked font_lock */
@@ -2514,7 +2659,7 @@ static BOOL font_EnumFonts( PHYSDEV dev, LOGFONTW *lf, font_enum_proc proc, LPAR
         WINE_RB_FOR_EACH_ENTRY( family, &family_name_tree, struct gdi_font_family, name_entry )
         {
             LIST_FOR_EACH_ENTRY( face, get_family_face_list(family), struct gdi_font_face, entry )
-                if (!is_memory_face( face )) break;
+                if (is_enumerated_face( face )) break;
             if (&face->entry == get_family_face_list(family)) continue;
             if (!enum_face_charsets( family, face, enum_charsets, count, proc, lparam, NULL ))
                 return FALSE; /* enum_face_charsets() unlocked font_lock */
@@ -2673,7 +2818,12 @@ static DWORD get_glyph_outline( struct gdi_font *font, UINT glyph, UINT format,
         goto done;
 
     ret = font_funcs->get_glyph_outline( font, index, format, &gm, &abc, buflen, buf, mat, tategaki );
-    if (ret == GDI_ERROR) return ret;
+    if (ret == GDI_ERROR)
+    {
+        if (gm_ret) memset( gm_ret, 0, sizeof(*gm_ret) );
+        if (abc_ret) memset( abc_ret, 0, sizeof(*abc_ret) );
+        return ret;
+    }
 
     if (format == GGO_METRICS && !mat)
         set_gdi_font_glyph_metrics( font, index, &gm, &abc );
@@ -2682,6 +2832,66 @@ done:
     if (gm_ret) *gm_ret = gm;
     if (abc_ret) *abc_ret = abc;
     return ret;
+}
+
+
+static UINT char_at( const WCHAR *chars, UINT first, UINT i )
+{
+    return chars ? chars[i] : first + i;
+}
+
+/* Whether the glyph of a character is known, and with it whether its metrics are; a linked font has neither */
+static BOOL find_char_metrics( struct gdi_font *font, UINT ch, GLYPHMETRICS *gm, ABC *abc, BOOL *found )
+{
+    UINT index = ch;
+    BOOL result;
+
+    *found = FALSE;
+    if (!W32kGlyphCacheFindIndex( font, &index, TRUE, &result )) return FALSE;
+    if (!result || !index) return TRUE;
+    *found = get_gdi_font_glyph_metrics( font, index, gm, abc );
+    return *found;
+}
+
+static void load_char_metrics( struct gdi_font *font, const WCHAR *chars, UINT first, UINT count )
+{
+    W32K_UMFD_CHAR asked[W32K_UMFD_MAX_CHARS];
+    GLYPHMETRICS gm;
+    ABC abc;
+    BOOL found;
+    UINT i, j, ch, asking = 0;
+
+    for (i = 0; i < count && asking < ARRAY_SIZE(asked); i++)
+    {
+        ch = char_at( chars, first, i );
+        if (find_char_metrics( font, ch, &gm, &abc, &found )) continue;
+        for (j = 0; j < asking; j++) if (asked[j].Code == ch) break;
+        if (j < asking) continue;
+        memset( &asked[asking], 0, sizeof(asked[asking]) );
+        asked[asking++].Code = ch;
+    }
+    if (!asking || !W32kUmfdGetCharMetricsOf( font, asked, asking )) return;
+    for (i = 0; i < asking; i++)
+        if (asked[i].HasMetrics)
+            set_gdi_font_glyph_metrics( font, asked[i].Glyph, &asked[i].Metrics, &asked[i].Abc );
+}
+
+static BOOL get_char_abc( struct gdi_font *font, const WCHAR *chars, UINT first, UINT i, UINT count, ABC *abc )
+{
+    UINT ch = char_at( chars, first, i );
+    GLYPHMETRICS gm;
+    BOOL found;
+
+    if (*get_gdi_font_name( font ) != '@')
+    {
+        if (!find_char_metrics( font, ch, &gm, abc, &found ))
+        {
+            load_char_metrics( font, chars ? chars + i : NULL, ch, count - i );
+            find_char_metrics( font, ch, &gm, abc, &found );
+        }
+        if (found) return TRUE;
+    }
+    return get_glyph_outline( font, ch, GGO_METRICS, NULL, abc, 0, NULL, NULL ) != GDI_ERROR;
 }
 
 
@@ -2707,7 +2917,7 @@ static BOOL font_FontIsLinked( PHYSDEV dev )
 static BOOL font_GetCharABCWidths( PHYSDEV dev, UINT first, UINT count, WCHAR *chars, ABC *buffer )
 {
     struct font_physdev *physdev = get_font_dev( dev );
-    UINT c, i;
+    UINT i;
 
     if (!physdev->font)
     {
@@ -2719,10 +2929,7 @@ static BOOL font_GetCharABCWidths( PHYSDEV dev, UINT first, UINT count, WCHAR *c
 
     W32kFontLock( &font_lock );
     for (i = 0; i < count; i++)
-    {
-        c = chars ? chars[i] : first + i;
-        get_glyph_outline( physdev->font, c, GGO_METRICS, NULL, &buffer[i], 0, NULL, NULL );
-    }
+        get_char_abc( physdev->font, chars, first, i, count, &buffer[i] );
     W32kFontUnlock( &font_lock );
     return TRUE;
 }
@@ -2759,7 +2966,7 @@ static BOOL font_GetCharABCWidthsI( PHYSDEV dev, UINT first, UINT count, WORD *g
 static BOOL font_GetCharWidth( PHYSDEV dev, UINT first, UINT count, const WCHAR *chars, INT *buffer )
 {
     struct font_physdev *physdev = get_font_dev( dev );
-    UINT c, i;
+    UINT i;
     ABC abc;
 
     if (!physdev->font)
@@ -2773,8 +2980,7 @@ static BOOL font_GetCharWidth( PHYSDEV dev, UINT first, UINT count, const WCHAR 
     W32kFontLock( &font_lock );
     for (i = 0; i < count; i++)
     {
-        c = chars ? chars[i] : i + first;
-        if (get_glyph_outline( physdev->font, c, GGO_METRICS, NULL, &abc, 0, NULL, NULL ) == GDI_ERROR)
+        if (!get_char_abc( physdev->font, chars, first, i, count, &abc ))
             buffer[i] = 0;
         else
             buffer[i] = abc.abcA + abc.abcB + abc.abcC;
@@ -2996,13 +3202,13 @@ static void scale_outline_font_metrics( const struct gdi_font *font, OUTLINETEXT
     if (font->aveWidth)
     {
         scale_x = (double)font->aveWidth;
-        scale_x /= (double)font->otm.otmTextMetrics.tmAveCharWidth;
+        scale_x /= (double)max( font->otm.otmTextMetrics.tmAveCharWidth, 1 );
     }
     else
         scale_x = font->scale_y;
 
-    scale_x *= fabs(font->matrix.eM11);
-    scale_y = font->scale_y * fabs(font->matrix.eM22);
+    scale_x *= axis_length( font->matrix.eM11, font->matrix.eM12 );
+    scale_y = font->scale_y * axis_length( font->matrix.eM21, font->matrix.eM22 );
 
 /* Windows scales these values as signed integers even if they are unsigned */
 #define SCALE_X(x) (x) = GDI_ROUND((int)(x) * (scale_x))
@@ -3133,7 +3339,7 @@ static BOOL font_GetTextExtentExPoint( PHYSDEV dev, const WCHAR *str, INT count,
     W32kFontLock( &font_lock );
     for (i = pos = 0; i < count; i++)
     {
-        get_glyph_outline( physdev->font, str[i], GGO_METRICS, NULL, &abc, 0, NULL, NULL );
+        get_char_abc( physdev->font, str, 0, i, count, &abc );
         pos += abc.abcA + abc.abcB + abc.abcC;
         dxs[i] = pos;
     }
@@ -3202,7 +3408,7 @@ static void scale_font_metrics( struct gdi_font *font, TEXTMETRICW *tm )
     double scale_x, scale_y;
 
     /* Make sure that the font has sane width/height ratio */
-    if (font->aveWidth && (font->aveWidth + tm->tmHeight - 1) / tm->tmHeight > 100)
+    if (font->aveWidth && (tm->tmHeight <= 0 || (font->aveWidth + tm->tmHeight - 1) / tm->tmHeight > 100))
     {
         WARN( "Ignoring too large font->aveWidth %d\n", font->aveWidth );
         font->aveWidth = 0;
@@ -3211,13 +3417,13 @@ static void scale_font_metrics( struct gdi_font *font, TEXTMETRICW *tm )
     if (font->aveWidth)
     {
         scale_x = (double)font->aveWidth;
-        scale_x /= (double)font->otm.otmTextMetrics.tmAveCharWidth;
+        scale_x /= (double)max( font->otm.otmTextMetrics.tmAveCharWidth, 1 );
     }
     else
         scale_x = font->scale_y;
 
-    scale_x *= fabs(font->matrix.eM11);
-    scale_y = font->scale_y * fabs(font->matrix.eM22);
+    scale_x *= axis_length( font->matrix.eM11, font->matrix.eM12 );
+    scale_y = font->scale_y * axis_length( font->matrix.eM21, font->matrix.eM22 );
 
 #define SCALE_X(x) (x) = GDI_ROUND((x) * scale_x)
 #define SCALE_Y(y) (y) = GDI_ROUND((y) * scale_y)
@@ -3355,6 +3561,7 @@ static struct gdi_font *select_font( LOGFONTW *lf, FMAT2 dcmat, BOOL can_use_bit
     height = lf->lfHeight;
 
     font = create_gdi_font( face, orig_name, lf );
+    if (!font) return NULL;
     font->use_logfont_name = substituted;
     font->matrix = dcmat;
     font->can_use_bitmap = can_use_bitmap;
@@ -3552,18 +3759,45 @@ static BOOL get_key_value( HKEY key, const char *name, DWORD *value )
     return !!count;
 }
 
-VOID NTAPI W32kFontSmoothingChanged( ULONG smoothing, ULONG type, ULONG orientation )
+/* ClearType mixes colors in light, with the contrast in thousandths as the gamma */
+static void set_font_contrast( ULONG contrast )
+{
+    DWORD i;
+
+    if (contrast < 1000 || contrast > 2200) contrast = 1400;
+    if (W32kFontGammaRamp.gamma == contrast) return;
+    for (i = 0; i < 256; i++)
+    {
+        W32kFontGammaRamp.encode[i] = pow( i / 255., 1000. / contrast ) * 255. + .5;
+        W32kFontGammaRamp.decode[i] = pow( i / 255., contrast / 1000. ) * 255. + .5;
+    }
+    W32kFontGammaRamp.gamma = contrast;
+}
+
+const UCHAR *W32kFontLinearRamp(VOID)
+{
+    ASSERT( W32kFontGammaRamp.gamma != 0 );
+    return W32kFontGammaRamp.decode;
+}
+
+const UCHAR *W32kFontGammaCurve(VOID)
+{
+    ASSERT( W32kFontGammaRamp.gamma != 0 );
+    return W32kFontGammaRamp.encode;
+}
+
+VOID NTAPI W32kFontSmoothingChanged( ULONG smoothing, ULONG type, ULONG orientation, ULONG contrast )
 {
     UINT subpixel = orientation == FE_FONTSMOOTHINGORIENTATIONBGR ? WINE_GGO_HBGR_BITMAP : WINE_GGO_HRGB_BITMAP;
 
     PAGED_CODE();
 
-    /* TODO: apply SPI_SETFONTSMOOTHINGCONTRAST to the gamma ramp */
     W32kFontLock( &font_lock );
+    set_font_contrast( contrast );
     subpixel_orientation = subpixel;
     if (!smoothing)
         font_smoothing = GGO_BITMAP;
-    else if (type == FE_FONTSMOOTHINGCLEARTYPE)
+    else if (type & FE_FONTSMOOTHINGCLEARTYPE)
         font_smoothing = subpixel;
     else
         font_smoothing = GGO_GRAY4_BITMAP;
@@ -3575,7 +3809,7 @@ static UINT init_font_options(void)
     char value_buffer[offsetof(KEY_VALUE_PARTIAL_INFORMATION, Data) + 20 * sizeof(WCHAR)];
     KEY_VALUE_PARTIAL_INFORMATION *info = (void *)value_buffer;
     HKEY key;
-    DWORD i, val, gamma = 1400;
+    DWORD val, gamma = 1400;
     UINT dpi = 0;
 
     if (query_reg_ascii_value( wine_fonts_key, "AntialiasFakeBoldOrItalic",
@@ -3585,18 +3819,7 @@ static UINT init_font_options(void)
         antialias_fakes = (wcschr( valsW, *(const WCHAR *)info->Data ) != NULL);
     }
 
-    /* Calibrating the difference between the registry value and the Wine gamma value.
-       This looks roughly similar to Windows Native with the same registry value.
-       MS GDI seems to be rasterizing the outline at a different rate than FreeType. */
-    gamma = 1000 * gamma / 1400;
-    if (gamma != 1000)
-    {
-        for (i = 0; i < 256; i++)
-        {
-            W32kFontGammaRamp.encode[i] = pow( i / 255., 1000. / gamma ) * 255. + .5;
-            W32kFontGammaRamp.decode[i] = pow( i / 255., gamma / 1000. ) * 255. + .5;
-        }
-    }
+    if (!W32kFontGammaRamp.gamma) set_font_contrast( gamma );
 
     if (!dpi && (key = reg_open_key( NULL, fonts_config_keyW, sizeof(fonts_config_keyW) )))
     {
@@ -3605,11 +3828,23 @@ static UINT init_font_options(void)
     }
     if (!dpi) dpi = 96;
 
-    W32kFontGammaRamp.gamma = gamma;
     TRACE( "gamma %d screen dpi %u\n", W32kFontGammaRamp.gamma, dpi );
     return dpi;
 }
 
+
+/* Adds the justification of the breaks up to and including character i; a break never gets narrower than nothing */
+static void add_break_extra( const DC *dc, INT *dx, int i, INT natural, BOOL is_break, UINT *total )
+{
+    LONGLONG width;
+
+    if (is_break)
+    {
+        width = (LONGLONG)dx[i] - natural;
+        *total += (UINT)(INT)max( dc->breakExtra, -max( width, 0 ) * W32K_BREAK_UNITS );
+    }
+    dx[i] = (INT)((UINT)dx[i] * W32K_BREAK_UNITS + *total + W32K_BREAK_UNITS / 2) >> W32K_BREAK_SHIFT;
+}
 
 /* compute positions for text rendering, in device coords */
 static BOOL get_char_positions( DC *dc, const WCHAR *str, INT count, INT *dx, SIZE *size )
@@ -3626,22 +3861,15 @@ static BOOL get_char_positions( DC *dc, const WCHAR *str, INT count, INT *dx, SI
     dev = GET_DC_PHYSDEV( dc, pGetTextExtentExPoint );
     if (!dev->funcs->pGetTextExtentExPoint( dev, str, count, dx )) return FALSE;
 
-    if (dc->breakExtra || dc->breakRem)
+    if (dc->breakExtra)
     {
-        int i, space = 0, rem = dc->breakRem;
+        INT i, before = 0, next;
+        UINT total = 0;
 
-        for (i = 0; i < count; i++)
+        for (i = 0; i < count; i++, before = next)
         {
-            if (str[i] == tm.tmBreakChar)
-            {
-                space += dc->breakExtra;
-                if (rem > 0)
-                {
-                    space++;
-                    rem--;
-                }
-            }
-            dx[i] += space;
+            next = dx[i];
+            add_break_extra( dc, dx, i, before, str[i] == tm.tmBreakChar, &total );
         }
     }
     size->cx = dx[count - 1];
@@ -3664,26 +3892,19 @@ static BOOL get_char_positions_indices( DC *dc, const WORD *indices, INT count, 
     dev = GET_DC_PHYSDEV( dc, pGetTextExtentExPointI );
     if (!dev->funcs->pGetTextExtentExPointI( dev, indices, count, dx )) return FALSE;
 
-    if (dc->breakExtra || dc->breakRem)
+    if (dc->breakExtra)
     {
         WORD space_index;
-        int i, space = 0, rem = dc->breakRem;
+        INT i, before = 0, next;
+        UINT total = 0;
 
         dev = GET_DC_PHYSDEV( dc, pGetGlyphIndices );
         dev->funcs->pGetGlyphIndices( dev, &tm.tmBreakChar, 1, &space_index, 0 );
 
-        for (i = 0; i < count; i++)
+        for (i = 0; i < count; i++, before = next)
         {
-            if (indices[i] == space_index)
-            {
-                space += dc->breakExtra;
-                if (rem > 0)
-                {
-                    space++;
-                    rem--;
-                }
-            }
-            dx[i] += space;
+            next = dx[i];
+            add_break_extra( dc, dx, i, before, indices[i] == space_index, &total );
         }
     }
     size->cx = dx[count - 1];
@@ -3897,23 +4118,24 @@ BOOL GreEnumFonts( HDC hdc, ULONG type, ULONG win32_compat, ULONG face_name_len,
  */
 BOOL GreSetTextJustification( HDC hdc, INT extra, INT breaks )
 {
+    LONG window, viewport;
+    LONGLONG scaled, units = 0;
     DC *dc;
 
     if (!(dc = get_dc_ptr( hdc ))) return FALSE;
 
-    extra = abs( (extra * dc->attr->vport_ext.cx + dc->attr->wnd_ext.cx / 2) /
-                 dc->attr->wnd_ext.cx );
-    if (!extra) breaks = 0;
-    if (breaks)
+    /* The program can write the attributes at any time */
+    window = ReadNoFence( (volatile LONG *)&dc->attr->wnd_ext.cx );
+    viewport = ReadNoFence( (volatile LONG *)&dc->attr->vport_ext.cx );
+    if (window)
     {
-        dc->breakExtra = extra / breaks;
-        dc->breakRem   = extra - (breaks * dc->breakExtra);
+        window = (window == MINLONG) ? MAXLONG : abs( window );
+        scaled = (LONGLONG)extra * ((viewport == MINLONG) ? MAXLONG : abs( viewport ));
+        /* The units wrap at 32 bits, so a justification of this size leaves nothing */
+        if (scaled / window > -W32K_BREAK_LIMIT && scaled / window < W32K_BREAK_LIMIT)
+            units = scaled / window * W32K_BREAK_UNITS + scaled % window * W32K_BREAK_UNITS / window;
     }
-    else
-    {
-        dc->breakExtra = 0;
-        dc->breakRem   = 0;
-    }
+    dc->breakExtra = breaks ? (INT)((LONGLONG)(INT)units / breaks) : 0;
 
     release_dc_ptr( dc );
     return TRUE;
@@ -3960,7 +4182,7 @@ BOOL GreGetTextExtentExW( HDC hdc, const WCHAR *str, INT count, INT max_ext,
     if (!dxs)
     {
         pos = buffer;
-        if (count > 256 && !(pos = malloc( count * sizeof(*pos) )))
+        if (count > 256 && !(pos = W32kFontAlloc(count * sizeof(*pos), FALSE)))
         {
             release_dc_ptr( dc );
             return FALSE;
@@ -3978,7 +4200,7 @@ BOOL GreGetTextExtentExW( HDC hdc, const WCHAR *str, INT count, INT max_ext,
         {
             for (i = 0; i < count; i++)
             {
-                unsigned int dx = abs( INTERNAL_XDSTOWS( dc, pos[i] )) +
+                unsigned int dx = width_to_LP( dc, pos[i] ) +
                     (i + 1) * dc->attr->char_extra;
                 if (nfit && dx > (unsigned int)max_ext) break;
 		if (dxs) dxs[i] = dx;
@@ -3986,11 +4208,11 @@ BOOL GreGetTextExtentExW( HDC hdc, const WCHAR *str, INT count, INT max_ext,
             if (nfit) *nfit = i;
         }
 
-        size->cx = abs( INTERNAL_XDSTOWS( dc, size->cx )) + count * dc->attr->char_extra;
-        size->cy = abs( INTERNAL_YDSTOWS( dc, size->cy ));
+        size->cx = width_to_LP( dc, size->cx ) + count * dc->attr->char_extra;
+        size->cy = height_to_LP( dc, size->cy );
     }
 
-    if (pos != buffer && pos != dxs) free( pos );
+    if (pos != buffer && pos != dxs) W32kFontFree(pos);
     release_dc_ptr( dc );
 
     TRACE("(%p, %s, %d) returning %dx%d\n", hdc, debugstr_wn(str,count),
@@ -4073,8 +4295,15 @@ UINT GreGetOutlineTextMetricsInternalW( HDC hdc, UINT cbData,
 
     if (lpOTM && ret > cbData)
     {
-        output = malloc( ret );
-        ret = dev->funcs->pGetOutlineTextMetrics( dev, ret, output );
+        output = W32kFontAlloc(ret, FALSE);
+        if (!output)
+            ret = 0;
+        else
+        {
+            ret = dev->funcs->pGetOutlineTextMetrics( dev, ret, output );
+            if (!ret)
+                W32kFontFree(output);
+        }
     }
 
     if (lpOTM && ret)
@@ -4117,7 +4346,7 @@ UINT GreGetOutlineTextMetricsInternalW( HDC hdc, UINT cbData,
         if(output != lpOTM)
         {
             memcpy(lpOTM, output, cbData);
-            free( output );
+            W32kFontFree(output);
             ret = cbData;
         }
     }
@@ -4141,21 +4370,21 @@ BOOL GreGetCharWidthW( HDC hdc, UINT first, UINT last, WCHAR *chars,
         ABC *abc;
         unsigned int i;
 
-        if (!(abc = malloc( count * sizeof(ABC) )))
+        if (!(abc = W32kFontAlloc(count * sizeof(ABC), FALSE)))
             return FALSE;
 
         if (!GreGetCharABCWidthsW( hdc, first, last, chars,
                                      NTGDI_GETCHARABCWIDTHS_INT | NTGDI_GETCHARABCWIDTHS_INDICES,
                                      abc ))
         {
-            free( abc );
+            W32kFontFree(abc);
             return FALSE;
         }
 
         for (i = 0; i < count; i++)
             ((INT *)buf)[i] = abc[i].abcA + abc[i].abcB + abc[i].abcC;
 
-        free( abc );
+        W32kFontFree(abc);
         return TRUE;
     }
 
@@ -4197,6 +4426,111 @@ static inline int get_line_width( DC *dc, int metric_size )
     if (width == 0) width = 1;
     if (metric_size < 0) width = -width;
     return width;
+}
+
+static double vector_length( double x, double y )
+{
+    return sqrt( x * x + y * y );
+}
+
+/* a line that runs 270 or 90 degrees from the orientation of its glyphs is a column of them, down or up */
+static BOOL is_text_column( const DC *dc, const LOGFONTW *lf, BOOL *up )
+{
+    LONG angle = (lf->lfEscapement % 3600 - lf->lfOrientation % 3600) % 3600;
+
+    if (angle < 0) angle += 3600;
+    *up = angle == 900;
+    return dc->attr->graphics_mode == GM_ADVANCED && (angle == 2700 || angle == 900);
+}
+
+/* Every glyph of a column is centred across the line and starts a sixteenth of the ascent past the pen, with its
+ * top on the way down and its baseline on the way up. The pen moves on by the height of the glyph above the
+ * baseline and an eighth of the ascent. deltas gets the way in device units from each glyph to the next one,
+ * start the place of the first one. */
+/* TODO: character and break extra */
+static BOOL layout_text_column( DC *dc, const LOGFONTW *logfont, const TEXTMETRICW *tm, const WCHAR *str,
+                                UINT count, UINT flags, UINT align, BOOL up, POINT *deltas, POINT *start,
+                                POINT *total )
+{
+    FMAT2 scale = { 1.0, 0.0, 0.0, 1.0 };
+    const double esc = logfont->lfEscapement * M_PI / 1800, orient = logfont->lfOrientation * M_PI / 1800;
+    const double esc_x = cos( esc ), esc_y = -sin( esc ), orient_x = cos( orient ), orient_y = -sin( orient );
+    const double gap = tm->tmAscent / 16.0;
+    double sum = 0, shift = 0, offset, height, middle;
+    LOGFONTW lf = *logfont;
+    struct gdi_font *font;
+    GLYPHMETRICS gm;
+    POINT *points;
+    INT pen = 0;
+    UINT i;
+
+    ASSERT( count != 0 );
+    ASSERT( tm->tmAscent >= 0 );
+
+    points = W32kFontAlloc( (count + 2) * sizeof(*points), FALSE );
+    if (!points) return FALSE;
+
+    scale.eM11 = vector_length( dc->xformWorld2Vport.eM11 * orient_x + dc->xformWorld2Vport.eM21 * orient_y,
+                                dc->xformWorld2Vport.eM12 * orient_x + dc->xformWorld2Vport.eM22 * orient_y );
+    scale.eM22 = vector_length( dc->xformWorld2Vport.eM11 * orient_y - dc->xformWorld2Vport.eM21 * orient_x,
+                                dc->xformWorld2Vport.eM12 * orient_y - dc->xformWorld2Vport.eM22 * orient_x );
+    if (scale.eM11 == 0 || scale.eM22 == 0)
+    {
+        W32kFontFree( points );
+        return FALSE;
+    }
+
+    lf.lfEscapement = lf.lfOrientation = 0;
+    lf.lfWidth = abs( lf.lfWidth );
+    W32kFontLock( &font_lock );
+    font = select_font( &lf, scale, FALSE );
+    for (i = 0; font && i < count; i++)
+    {
+        if (get_glyph_outline( font, str[i], GGO_METRICS | ((flags & ETO_GLYPH_INDEX) ? GGO_GLYPH_INDEX : 0),
+                               &gm, NULL, 0, NULL, NULL ) == GDI_ERROR)
+            memset( &gm, 0, sizeof(gm) );
+        height = gm.gmptGlyphOrigin.y / scale.eM22;
+        middle = gm.gmCellIncX / scale.eM11 / 2;
+        offset = pen + gap + (up ? 0 : height);
+        points[i].x = GDI_ROUND( offset * esc_x - middle * orient_x );
+        points[i].y = GDI_ROUND( offset * esc_y - middle * orient_y );
+        sum += height + 2 * gap;
+        pen = GDI_ROUND( sum );
+    }
+    W32kFontUnlock( &font_lock );
+    if (!font)
+    {
+        W32kFontFree( points );
+        return FALSE;
+    }
+    release_gdi_font( font );
+
+    points[count].x = GDI_ROUND( pen * esc_x );
+    points[count].y = GDI_ROUND( pen * esc_y );
+    points[count + 1].x = points[count + 1].y = 0;
+    switch (align & (TA_TOP | TA_BOTTOM | TA_BASELINE))
+    {
+    case TA_TOP: shift = tm->tmAscent; break;
+    case TA_BOTTOM: shift = -tm->tmDescent; break;
+    }
+    for (i = 0; i < count; i++)
+    {
+        points[i].x += GDI_ROUND( -shift * orient_y );
+        points[i].y += GDI_ROUND( shift * orient_x );
+    }
+
+    lp_to_dp( dc, points, count + 2 );
+    total->x = points[count].x - points[count + 1].x;
+    total->y = points[count].y - points[count + 1].y;
+    start->x = points[0].x - points[count + 1].x;
+    start->y = points[0].y - points[count + 1].y;
+    for (i = 0; i < count; i++)
+    {
+        deltas[i].x = points[i + 1].x - points[i].x;
+        deltas[i].y = points[i + 1].y - points[i].y;
+    }
+    W32kFontFree( points );
+    return TRUE;
 }
 
 /***********************************************************************
@@ -4242,16 +4576,20 @@ BOOL GreExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *lprect,
     INT char_extra;
     SIZE sz;
     RECT rc;
-    POINT *deltas = NULL, width = {0, 0};
+    POINT to_top[3];
+    POINT *deltas = NULL, width = {0, 0}, column_start = {0, 0};
+    BOOL column = FALSE, up, no_path;
     DC * dc = get_dc_ptr( hdc );
-    INT breakRem;
     static int quietfixme = 0;
 
     if (!dc) return FALSE;
-    if (count > INT_MAX) return FALSE;
+    if (count > INT_MAX)
+    {
+        release_dc_ptr( dc );
+        return FALSE;
+    }
 
     align = dc->attr->text_align;
-    breakRem = dc->breakRem;
     layout = dc->attr->layout;
 
     if (quietfixme == 0 && flags & (ETO_NUMERICSLOCAL | ETO_NUMERICSLATIN))
@@ -4285,6 +4623,9 @@ BOOL GreExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *lprect,
 
     if(!(tm.tmPitchAndFamily & TMPF_VECTOR)) /* Non-scalable fonts shouldn't be rotated */
         lf.lfEscapement = 0;
+
+    /* A bitmap font leaves nothing in a path, the box and the lines of its text included */
+    no_path = dc->Dc->PathOpen && !(tm.tmPitchAndFamily & TMPF_VECTOR);
 
     if ((dc->attr->graphics_mode == GM_COMPATIBLE) &&
         (dc->vport2WorldValid && dc->xformWorld2Vport.eM11 * dc->xformWorld2Vport.eM22 < 0))
@@ -4329,12 +4670,25 @@ BOOL GreExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *lprect,
     if (char_extra && lpDx && W32kDcGetDeviceCaps( dc->Dc, TECHNOLOGY ) == DT_RASPRINTER)
         char_extra = 0; /* Printer drivers don't add char_extra if lpDx is supplied */
 
-    if(char_extra || dc->breakExtra || breakRem || lpDx || lf.lfEscapement != 0)
+    if (!lpDx && (tm.tmPitchAndFamily & TMPF_VECTOR) && is_text_column( dc, &lf, &up ))
+    {
+        deltas = W32kFontAlloc( count * sizeof(*deltas), FALSE );
+        if (!deltas || !layout_text_column( dc, &lf, &tm, str, count, flags, align, up, deltas, &column_start,
+                                              &width ))
+        {
+            W32kFontFree( deltas );
+            release_dc_ptr( dc );
+            return FALSE;
+        }
+        column = TRUE;
+        flags |= ETO_PDY;
+    }
+    else if(char_extra || dc->breakExtra || lpDx || lf.lfEscapement != 0)
     {
         UINT i;
         POINT total = {0, 0}, desired[2];
 
-        deltas = malloc( count * sizeof(*deltas) );
+        deltas = W32kFontAlloc(count * sizeof(*deltas), FALSE);
         if (!deltas)
         {
             release_dc_ptr( dc );
@@ -4361,11 +4715,11 @@ BOOL GreExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *lprect,
         }
         else
         {
-            INT *dx = malloc( count * sizeof(*dx) );
+            INT *dx = W32kFontAlloc(count * sizeof(*dx), FALSE);
 
             if (!dx)
             {
-                free( deltas );
+                W32kFontFree(deltas);
                 release_dc_ptr( dc );
                 return FALSE;
             }
@@ -4378,7 +4732,7 @@ BOOL GreExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *lprect,
                 deltas[i].x = dx[i] - dx[i - 1];
                 deltas[i].y = 0;
             }
-            free( dx );
+            W32kFontFree(dx);
         }
 
         for(i = 0; i < count; i++)
@@ -4432,6 +4786,12 @@ BOOL GreExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *lprect,
         width = desired[1];
     }
 
+    to_top[0].x = to_top[0].y = 0;
+    to_top[1].x = GDI_ROUND( tm.tmAscent * sinEsc );
+    to_top[1].y = GDI_ROUND( tm.tmAscent * cosEsc );
+    to_top[2].x = GDI_ROUND( tm.tmDescent * sinEsc );
+    to_top[2].y = GDI_ROUND( tm.tmDescent * cosEsc );
+    lp_to_dp( dc, to_top, 3 );
     tm.tmAscent = abs(INTERNAL_YWSTODS(dc, tm.tmAscent));
     tm.tmDescent = abs(INTERNAL_YWSTODS(dc, tm.tmDescent));
     switch( align & (TA_LEFT | TA_RIGHT | TA_CENTER) )
@@ -4464,7 +4824,28 @@ BOOL GreExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *lprect,
         break;
     }
 
-    switch( align & (TA_TOP | TA_BOTTOM | TA_BASELINE) )
+    if (column)
+    {
+        x += column_start.x;
+        y += column_start.y;
+    }
+    else if (dc->attr->graphics_mode == GM_ADVANCED)
+    {
+        /* the axes turn and mirror the text together with its place */
+        switch( align & (TA_TOP | TA_BOTTOM | TA_BASELINE) )
+        {
+        case TA_TOP:
+            x += to_top[1].x - to_top[0].x;
+            y += to_top[1].y - to_top[0].y;
+            break;
+
+        case TA_BOTTOM:
+            x -= to_top[2].x - to_top[0].x;
+            y -= to_top[2].y - to_top[0].y;
+            break;
+        }
+    }
+    else switch( align & (TA_TOP | TA_BOTTOM | TA_BASELINE) )
     {
     case TA_TOP:
         y += tm.tmAscent * cosEsc;
@@ -4493,9 +4874,20 @@ BOOL GreExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *lprect,
                 text_box.right = x + width.x;
                 text_box.top = y - tm.tmAscent;
                 text_box.bottom = y + tm.tmDescent;
+                if (dc->attr->graphics_mode == GM_ADVANCED && !column)
+                {
+                    POINT up = { to_top[0].x - to_top[1].x, to_top[0].y - to_top[1].y };
+                    POINT down = { to_top[2].x - to_top[0].x, to_top[2].y - to_top[0].y };
+
+                    /* FIXME: the box of text at an angle that is not a multiple of 90 degrees is filled upright */
+                    text_box.left = x + min( up.x, down.x ) + min( width.x, 0 );
+                    text_box.right = x + max( up.x, down.x ) + max( width.x, 0 );
+                    text_box.top = y + min( up.y, down.y ) + min( width.y, 0 );
+                    text_box.bottom = y + max( up.y, down.y ) + max( width.y, 0 );
+                }
 
                 if (flags & ETO_CLIPPED) intersect_rect( &text_box, &text_box, &rc );
-                if (!IsRectEmpty( &text_box ))
+                if (!IsRectEmpty( &text_box ) && !no_path)
                     W32kFontTextBackground( dc, &text_box );
             }
         }
@@ -4504,7 +4896,7 @@ BOOL GreExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *lprect,
     ret = W32kFontTextGlyphs( dc, x, y, (flags & ~ETO_OPAQUE), &rc, str, count, (INT*)deltas );
 
 done:
-    free( deltas );
+    W32kFontFree(deltas);
 
     if (ret && (lf.lfUnderline || lf.lfStrikeOut))
     {
@@ -4514,7 +4906,7 @@ done:
         OUTLINETEXTMETRICW* otm = NULL;
         POINT pts[5];
 
-        if (size) otm = malloc( size );
+        if (size) otm = W32kFontAlloc(size, FALSE);
         if(!otm)
         {
             underlinePos = 0;
@@ -4531,11 +4923,11 @@ done:
             strikeoutPos = abs( INTERNAL_YWSTODS( dc, otm->otmsStrikeoutPosition ));
             if (otm->otmsStrikeoutPosition < 0) strikeoutPos = -strikeoutPos;
             strikeoutWidth = get_line_width( dc, otm->otmsStrikeoutSize );
-            free( otm );
+            W32kFontFree(otm);
         }
 
 
-        if (lf.lfUnderline)
+        if (lf.lfUnderline && !no_path)
         {
             pts[0].x = x - (underlinePos + underlineWidth / 2) * sinEsc;
             pts[0].y = y - (underlinePos + underlineWidth / 2) * cosEsc;
@@ -4550,7 +4942,7 @@ done:
             W32kFontTextLine( dc, pts, 4 );
         }
 
-        if (lf.lfStrikeOut)
+        if (lf.lfStrikeOut && !no_path)
         {
             pts[0].x = x - (strikeoutPos + strikeoutWidth / 2) * sinEsc;
             pts[0].y = y - (strikeoutPos + strikeoutWidth / 2) * cosEsc;
@@ -4728,13 +5120,25 @@ DWORD GreGetFontData( HDC hdc, DWORD table, DWORD offset, void *buffer, DWORD le
     return ret;
 }
 
+/* The number of glyphs of the selected font: 'maxp' of an outline font, one per character of a bitmap font */
+DWORD GreGetFontGlyphCount( HDC hdc )
+{
+    TEXTMETRICW tm;
+    BYTE count[2];
+
+    if (GreGetFontData( hdc, MS_MAKE_TAG('m','a','x','p'), 4, count, sizeof(count) ) == sizeof(count))
+        return (count[0] << 8) | count[1];
+    if (!GreGetTextMetricsW( hdc, &tm, 0 ) || tm.tmLastChar < tm.tmFirstChar) return GDI_ERROR;
+    return tm.tmLastChar - tm.tmFirstChar + 1;
+}
+
 /*************************************************************************
  *           NtGdiGetGlyphIndicesW    (win32u.@)
  */
 DWORD GreGetGlyphIndicesW( HDC hdc, const WCHAR *str, INT count,
                                     WORD *indices, DWORD flags )
 {
-    DC *dc = get_dc_ptr(hdc);
+    DC *dc = get_dc_ptr_quiet(hdc);
     PHYSDEV dev;
     DWORD ret;
 
@@ -4763,14 +5167,14 @@ static int add_system_font_resource( const WCHAR *file, DWORD flags )
     /* try in %WINDIR%/fonts, needed for Fotobuch Designer */
     get_fonts_win_dir_path( file, path );
     W32kFontLock( &font_lock );
-    ret = font_funcs->add_font( path, flags );
+    if ((ret = font_funcs->add_font( path, flags ))) forget_realized_fonts();
     W32kFontUnlock( &font_lock );
     /* try in datadir/fonts (or builddir/fonts), needed for Magic the Gathering Online */
     if (!ret)
     {
         get_fonts_data_dir_path( file, path );
         W32kFontLock( &font_lock );
-        ret = font_funcs->add_font( path, flags );
+        if ((ret = font_funcs->add_font( path, flags ))) forget_realized_fonts();
         W32kFontUnlock( &font_lock );
     }
     return ret;
@@ -4799,8 +5203,9 @@ static int add_font_resource( LPCWSTR file, DWORD flags )
         DWORD addfont_flags = ADDFONT_ALLOW_BITMAP | ADDFONT_ADD_RESOURCE;
 
         if (!(flags & FR_PRIVATE)) addfont_flags |= ADDFONT_ADD_TO_CACHE;
+        if (flags & FR_NOT_ENUM) addfont_flags |= ADDFONT_NOT_ENUM;
         W32kFontLock( &font_lock );
-        ret = font_funcs->add_font( file, addfont_flags );
+        if ((ret = font_funcs->add_font( file, addfont_flags ))) forget_realized_fonts();
         W32kFontUnlock( &font_lock );
     }
     else if (!wcschr( file, '\\' ))
@@ -4907,7 +5312,7 @@ static void load_file_system_fonts(void)
 
     /* Windows directory */
     get_fonts_win_dir_path( NULL, path );
-    load_directory_fonts( path, 0 );
+    load_directory_fonts( path, ADDFONT_ALLOW_BITMAP );
 
     /* Wine data directory */
     get_fonts_data_dir_path( NULL, path );
@@ -4924,7 +5329,7 @@ static void load_file_system_fonts(void)
             if (next && next - ptr < 2) continue;
             dir = get_nt_path( ptr );
             load_directory_fonts( dir, ADDFONT_EXTERNAL_FONT );
-            free( dir );
+            W32kFontFree(dir);
         }
     }
 }
@@ -4976,7 +5381,70 @@ static void load_registry_fonts(void)
             add_font_resource( path, ADDFONT_ALLOW_BITMAP );
         else if (dlen >= 5 && !wcsicmp( path + dlen - 4, dot_fonW ))
             add_system_font_resource( path, ADDFONT_ALLOW_BITMAP );
-        free( path );
+        W32kFontFree(path);
+    }
+    NtClose( hkey );
+}
+
+static struct gdi_font_face *find_face_of_file( const WCHAR *file, UINT index )
+{
+    struct gdi_font_family *family;
+    struct gdi_font_face *face;
+
+    WINE_RB_FOR_EACH_ENTRY( family, &family_name_tree, struct gdi_font_family, name_entry )
+    {
+        LIST_FOR_EACH_ENTRY( face, &family->faces, struct gdi_font_face, entry )
+        {
+            if (face->face_index == index && face->file && !wcsicmp( face->file, file )) return face;
+        }
+    }
+    return NULL;
+}
+
+/* DirectWrite and the font folder take the installed fonts from this list */
+/* TODO: list the bitmap fonts with their sizes */
+static void store_registry_fonts(void)
+{
+    char value_buffer[offsetof(KEY_VALUE_PARTIAL_INFORMATION, Data) + MAX_PATH * sizeof(WCHAR)];
+    WCHAR dir[MAX_PATH], value[LF_FULLFACESIZE * 2];
+    struct gdi_font_family *family;
+    struct gdi_font_face *face, *next;
+    const WCHAR *file;
+    size_t dir_len, len;
+    UINT index;
+    HKEY hkey;
+
+    hkey = reg_create_key( NULL, fonts_winnt_config_keyW, sizeof(fonts_winnt_config_keyW), 0, NULL );
+    if (!hkey) return;
+
+    get_fonts_win_dir_path( NULL, dir );
+    dir_len = lstrlenW( dir );
+    WINE_RB_FOR_EACH_ENTRY( family, &family_name_tree, struct gdi_font_family, name_entry )
+    {
+        LIST_FOR_EACH_ENTRY( face, &family->faces, struct gdi_font_face, entry )
+        {
+            if (!face->scalable || face->face_index || !face->file) continue;
+            if (_wcsnicmp( face->file, dir, dir_len )) continue;
+            file = face->file + dir_len;
+
+            len = lstrlenW( face->full_name );
+            if (len + ARRAY_SIZE(true_type_suffixW) > ARRAY_SIZE(value)) continue;
+            memcpy( value, face->full_name, (len + 1) * sizeof(WCHAR) );
+            for (index = 1; (next = find_face_of_file( face->file, index )); index++)
+            {
+                size_t next_len = lstrlenW( next->full_name );
+
+                if (len + 3 + next_len + ARRAY_SIZE(true_type_suffixW) > ARRAY_SIZE(value)) break;
+                memcpy( value + len, L" & ", 3 * sizeof(WCHAR) );
+                memcpy( value + len + 3, next->full_name, (next_len + 1) * sizeof(WCHAR) );
+                len += 3 + next_len;
+            }
+            ASSERT( len + ARRAY_SIZE(true_type_suffixW) <= ARRAY_SIZE(value) );
+            memcpy( value + len, true_type_suffixW, sizeof(true_type_suffixW) );
+
+            if (!query_reg_value( hkey, value, (KEY_VALUE_PARTIAL_INFORMATION *)value_buffer, sizeof(value_buffer) ))
+                set_reg_value( hkey, value, REG_SZ, file, (lstrlenW( file ) + 1) * sizeof(WCHAR) );
+        }
     }
     NtClose( hkey );
 }
@@ -4989,6 +5457,7 @@ UINT font_init(void)
     load_system_bitmap_fonts();
     load_file_system_fonts();
     load_registry_fonts();
+    store_registry_fonts();
     reorder_font_list();
     load_gdi_font_subst();
     load_system_links();
@@ -5062,7 +5531,7 @@ ULONG GreMakeFontDir( DWORD embed, BYTE *buffer, UINT size, const WCHAR *path, U
     if (!font_funcs) return 0;
 
     W32kFontLock( &font_lock );
-    font = alloc_gdi_font( path, NULL, 0 );
+    font = alloc_gdi_font( path, NULL, 0, NULL );
     if (font)
     {
         font->lf.lfHeight = 100;
@@ -5125,6 +5594,11 @@ INT GreAddFontResourceW( const WCHAR *str, ULONG size, ULONG files, DWORD flags,
     return ret;
 }
 
+void GrePublicFontsChanged(void)
+{
+    InterlockedIncrement( &public_font_cookie );
+}
+
 UINT GreGetPublicFontTableChangeCookie(void)
 {
     return (UINT)ReadAcquire( &public_font_cookie );
@@ -5149,6 +5623,7 @@ HANDLE GreAddFontMemResourceEx( void *ptr, DWORD size, void *dv, ULONG dv_size, 
     if (!font_funcs) return NULL;
     W32kFontLock( &font_lock );
     num_fonts = W32kUmfdAddMemoryFont( ptr, size, ADDFONT_ALLOW_BITMAP | ADDFONT_ADD_RESOURCE, &memory_id );
+    if (num_fonts) forget_realized_fonts();
     W32kFontUnlock( &font_lock );
     if (!num_fonts) return NULL;
     *count = num_fonts;
@@ -5172,20 +5647,25 @@ static int remove_memory_font_faces( ULONG memory_id )
         }
         release_family( family );
     }
+    if (count) forget_realized_fonts();
     return count;
 }
 
 BOOL GreRemoveFontMemResourceEx( HANDLE handle )
 {
     ULONG memory_id = (ULONG)(ULONG_PTR)handle;
-    int count = 0;
+    BOOL owned;
 
     if (!font_funcs || !memory_id || (ULONG_PTR)handle != memory_id) return FALSE;
     W32kFontLock( &font_lock );
-    if (W32kMemoryFontOwned( memory_id ) && (count = remove_memory_font_faces( memory_id )))
+    if ((owned = W32kMemoryFontOwned( memory_id )))
+    {
+        /* None is left of a font whose faces were all loaded already */
+        remove_memory_font_faces( memory_id );
         W32kUmfdRemoveMemoryFont( memory_id );
+    }
     W32kFontUnlock( &font_lock );
-    return count != 0;
+    return owned;
 }
 
 void GreRemoveProcessMemoryFonts( HANDLE process_id )
@@ -5327,7 +5807,7 @@ BOOL GreGetFontFileData( DWORD instance_id, DWORD file_index, UINT64 *offset,
 BOOL GreGetFontFileInfo( DWORD instance_id, DWORD file_index, struct font_fileinfo *info,
                                   SIZE_T size, SIZE_T *needed )
 {
-    SIZE_T required_size = 0;
+    SIZE_T i, required_size = 0;
     struct gdi_font *font;
     BOOL ret = FALSE;
 
@@ -5335,13 +5815,16 @@ BOOL GreGetFontFileInfo( DWORD instance_id, DWORD file_index, struct font_filein
 
     if ((font = get_font_from_handle( instance_id )))
     {
-        required_size = sizeof(*info) + lstrlenW( font->file ) * sizeof(WCHAR);
+        const WCHAR *path = font->file;
+
+        if (!wcsncmp( path, nt_prefixW, ARRAY_SIZE(nt_prefixW) )) path += ARRAY_SIZE(nt_prefixW);
+        required_size = sizeof(*info) + lstrlenW( path ) * sizeof(WCHAR);
         if (required_size <= size)
         {
             info->writetime = font->writetime;
             info->size.QuadPart = font->data_size;
-            /* FIXME: the path is the NT path the font was loaded from; Windows reports the upper-case DOS path */
-            lstrcpyW( info->path, font->file );
+            for (i = 0; path[i]; i++) info->path[i] = RtlUpcaseUnicodeChar( path[i] );
+            info->path[i] = 0;
             ret = TRUE;
         }
         else RtlSetLastWin32Error( ERROR_INSUFFICIENT_BUFFER );
@@ -5375,3 +5858,95 @@ BOOL GreGetCharWidthInfo( HDC hdc, struct char_width_info *info )
     return ret;
 }
 
+
+/* GetFontResourceInfo: what the faces of one font file are */
+static BOOL font_resource_info( const WCHAR *file, UINT type, UINT size, void *buffer, UINT *needed )
+{
+    struct gdi_font_family *family;
+    struct gdi_font_face *face, *first;
+    ENUMLOGFONTEXW elf;
+    NEWTEXTMETRICEXW ntm;
+    UINT index, vertical, count = 0, used = 0, length;
+    WCHAR *text = buffer;
+    LOGFONTW *fonts = buffer;
+    BOOL found;
+
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&font_lock));
+    for (index = 0, found = TRUE; found; index++)
+    {
+        found = FALSE;
+        for (vertical = 0; vertical < 2; vertical++)
+        {
+            first = NULL;
+            WINE_RB_FOR_EACH_ENTRY( family, &family_name_tree, struct gdi_font_family, name_entry )
+            {
+                LIST_FOR_EACH_ENTRY( face, &family->faces, struct gdi_font_face, entry )
+                {
+                    if (!face->file || face->face_index != index || wcsicmp( face->file, file )) continue;
+                    if (!!(face->flags & ADDFONT_VERTICAL_FONT) == !!vertical) first = face;
+                }
+            }
+            if (!first) continue;
+            found = TRUE;
+            if (type == 1 && !vertical)
+            {
+                if (used)
+                {
+                    if (size >= (used + 4) * sizeof(WCHAR)) memcpy( text + used, L" & ", 3 * sizeof(WCHAR) );
+                    used += 3;
+                }
+                length = lstrlenW( first->full_name );
+                if (size >= (used + length) * sizeof(WCHAR)) memcpy( text + used, first->full_name, length * sizeof(WCHAR) );
+                used += length;
+            }
+            else if (type == 2)
+            {
+                memset( &elf, 0, sizeof(elf) );
+                memset( &ntm, 0, sizeof(ntm) );
+                if (size >= (count + 1) * sizeof(*fonts))
+                {
+                    if (!get_face_enum_data( first, &elf, &ntm )) return FALSE;
+                    lstrcpynW( elf.elfLogFont.lfFaceName, first->family->family_name, LF_FACESIZE );
+                    fonts[count] = elf.elfLogFont;
+                }
+            }
+            count++;
+        }
+    }
+    if (!count) return FALSE;
+
+    switch (type)
+    {
+    case 0:
+        *needed = sizeof(DWORD);
+        if (size >= sizeof(DWORD)) *(DWORD *)buffer = count;
+        return TRUE;
+    case 1:
+        *needed = (used + 2) * sizeof(WCHAR);
+        if (size >= *needed) text[used] = text[used + 1] = 0;
+        return TRUE;
+    default:
+        ASSERT(type == 2);
+        *needed = count * sizeof(*fonts);
+        return TRUE;
+    }
+}
+
+BOOL GreGetFontResourceInfo( const WCHAR *file, UINT type, UINT size, void *buffer, UINT *needed )
+{
+    BOOL ret, loaded = FALSE;
+
+    if (!font_funcs) return FALSE;
+    W32kFontLock( &font_lock );
+    if (!(ret = font_resource_info( file, type, size, buffer, needed )))
+    {
+        loaded = font_funcs->add_font( file, ADDFONT_ALLOW_BITMAP | ADDFONT_ADD_RESOURCE ) > 0;
+        if (loaded)
+        {
+            ret = font_resource_info( file, type, size, buffer, needed );
+            remove_font( file, ADDFONT_ALLOW_BITMAP | ADDFONT_ADD_RESOURCE );
+        }
+    }
+    W32kFontUnlock( &font_lock );
+    return ret;
+}

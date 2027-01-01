@@ -552,6 +552,26 @@ ThemeDefWindowProcA(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
     return ThemeDefWindowProc(hWnd, Msg, wParam, lParam, g_user32ApiHook.DefWindowProcA);
 }
 
+/* The compositor draws no frame outside its round corners: what the window's own frame left there would stay */
+static VOID
+ThemeClearOwnFrame(HWND hWnd)
+{
+    WINDOWINFO wi = { sizeof(wi) };
+    RECT Client;
+    HDC hdc;
+
+    if (!GetWindowInfo(hWnd, &wi) || !(wi.dwStyle & WS_VISIBLE) || (wi.dwExStyle & WS_EX_NOREDIRECTIONBITMAP))
+        return;
+    hdc = GetWindowDC(hWnd);
+    if (!hdc)
+        return;
+    Client = wi.rcClient;
+    ThemeScreenRectToWindow(&wi, &Client);
+    ExcludeClipRect(hdc, Client.left, Client.top, Client.right, Client.bottom);
+    PatBlt(hdc, 0, 0, wi.rcWindow.right - wi.rcWindow.left, wi.rcWindow.bottom - wi.rcWindow.top, BLACKNESS);
+    ReleaseDC(hWnd, hdc);
+}
+
 static VOID
 ThemeDwmUpdateThemedFrame(HWND hWnd)
 {
@@ -559,7 +579,11 @@ ThemeDwmUpdateThemedFrame(HWND hWnd)
         return;
 
     if (UXTHEME_IsAppThemed() && GetNCCaptionTheme(hWnd, GetWindowLongW(hWnd, GWL_STYLE)))
-        SetPropW(hWnd, DWM_PROP_THEMED_FRAME, (HANDLE)1);
+    {
+        if (GetPropW(hWnd, DWM_PROP_THEMED_FRAME) == NULL && SetPropW(hWnd, DWM_PROP_THEMED_FRAME, (HANDLE)1) &&
+            UXTHEME_IsDwmComposing())
+            ThemeClearOwnFrame(hWnd);
+    }
     else
         RemovePropW(hWnd, DWM_PROP_THEMED_FRAME);
 }

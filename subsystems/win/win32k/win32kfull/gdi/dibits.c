@@ -704,25 +704,31 @@ NtGdiGetDIBitsInternal(
 
     UNREFERENCED_PARAMETER(cjMaxBits);
     UNREFERENCED_PARAMETER(cjMaxInfo);
-    Dc = W32kLockDc(hdc);
-    if (Dc == NULL)
-    {
-        W32kSetLastError(ERROR_INVALID_PARAMETER);
-        return 0;
-    }
-    Palette = Dc->Palette;
-    ASSERT(Palette != NULL);
-    InterlockedIncrement(&Palette->Header.References);
     DisplayBitsPixel = 0;
-    if (W32kDcGetDeviceCaps(Dc, TECHNOLOGY) == DT_RASDISPLAY)
-        DisplayBitsPixel = (ULONG)W32kDcGetDeviceCaps(Dc, BITSPIXEL);
-    W32kUnlockDc(Dc);
+    Dc = W32kLockDcQuiet(hdc);
+    if (Dc != NULL)
+    {
+        Palette = Dc->Palette;
+        ASSERT(Palette != NULL);
+        InterlockedIncrement(&Palette->Header.References);
+        if (W32kDcGetDeviceCaps(Dc, TECHNOLOGY) == DT_RASDISPLAY)
+            DisplayBitsPixel = (ULONG)W32kDcGetDeviceCaps(Dc, BITSPIXEL);
+        W32kUnlockDc(Dc);
+    }
+    else
+    {
+        if (iUsage != DIB_RGB_COLORS)
+            return 0;
+        Palette = W32kReferenceStock(DEFAULT_PALETTE);
+        if (Palette == NULL)
+            return 0;
+    }
 
     Result = 0;
     if (W32kCaptureUserHeader(pbmi, &Header, &UserSize) && iUsage <= DIB_PAL_COLORS &&
         !(pBits != NULL && (Header.biCompression == BI_JPEG || Header.biCompression == BI_PNG)))
     {
-        Bitmap = W32kReferenceBitmap(hbm);
+        Bitmap = W32kReferenceBitmapBits(hbm);
         if (Bitmap != NULL)
         {
             Result = W32kGetDIBits(Bitmap, Palette, iStartScan, cScans, pBits, pbmi, UserSize, &Header, iUsage,
@@ -791,7 +797,8 @@ W32kDecodeRle(
     ASSERT(BitCount == 4 || BitCount == 8);
     ASSERT(Width > 0 && Height > 0);
     ASSERT((ULONGLONG)Stride * (ULONG)Height <= OutputSize);
-    UNREFERENCED_PARAMETER(OutputSize);
+    if ((ULONGLONG)Stride * (ULONG)Height > OutputSize)
+        return FALSE;
     RtlZeroMemory(Output, OutputSize);
     if (InputSize < 2)
         return TRUE;
@@ -803,7 +810,7 @@ W32kDecodeRle(
         Index += 2;
         if (Count != 0)
         {
-            if (X + Count > Width)
+            if (Count > Width - X)
                 Count = (UCHAR)(Width - X);
             if (Count != 0)
             {
@@ -846,9 +853,7 @@ W32kDecodeRle(
             }
             if (Index >= InputSize - 1)
                 return TRUE;
-            X += Input[Index];
-            if (X > Width)
-                X = Width;
+            X += min(Input[Index], Width - X);
             Left = Right = X;
             Y -= Input[Index + 1];
             if (Y < 0)
@@ -862,7 +867,7 @@ W32kDecodeRle(
             return TRUE;
         Source = Input + Index;
         Skip = (Skip + 1) & ~1UL;
-        if (X + Count > Width)
+        if (Count > Width - X)
             Count = (UCHAR)(Width - X);
         if (Count != 0)
         {
@@ -1067,10 +1072,9 @@ W32kSetDIBitsToBitmap(
         return 0;
 
     W32kDrawBeginBitmap(Bitmap, &Draw);
-    W32kEngInitXlate(&Xlate, Dib.Palette, Draw.Palette);
+    W32kDrawInitDibXlate(&Draw, Dib.Palette, &Xlate);
     if (W32kDrawIsMonoDdb(&Draw) && Header->biBitCount == 1)
         W32kMonoSourceXlate(&Dib.Info.Info, &Xlate);
-    /* FIXME: a monochrome DDB target of a source deeper than 1 bpp takes the nearest of black and white */
     TargetRect.left = DstVis.left;
     TargetRect.top = DstVis.top;
     TargetRect.right = DstVis.right;
@@ -1141,7 +1145,7 @@ W32kCreateDibFormatBitmap(
         return NULL;
     if ((Init & CBM_INIT) && Bits == NULL)
         return NULL;
-    if (!W32kCaptureDibInfo(&Info, User, ColorUse, MaxInfo, Flags & W32K_DIB_INDEX_TABLE))
+    if (!W32kCaptureDibInfo(&Info, User, ColorUse, MaxInfo, Flags & (W32K_DIB_INDEX_TABLE | W32K_DIB_ANY_PLANES)))
         return NULL;
     if (ColorUse == DIB_PAL_COLORS && Info.Info.bmiHeader.biBitCount <= 8)
     {
@@ -1332,7 +1336,7 @@ NtGdiCreateDIBitmapInternal(
         return NULL;
     cy = cy < 0 ? -cy : cy;
     if (fInit & CBM_CREATDIB)
-        return W32kCreateDibFormatBitmap(hdc, cx, cy, fInit, pjInit, pbmi, iUsage, cjMaxInitInfo, 0);
+        return W32kCreateDibFormatBitmap(hdc, cx, cy, fInit, pjInit, pbmi, iUsage, cjMaxInitInfo, W32K_DIB_ANY_PLANES);
     if (hdc == NULL)
     {
         Handle = NtGdiCreateBitmap(cx, cy, 1, 1, NULL);
@@ -1347,6 +1351,8 @@ NtGdiCreateDIBitmapInternal(
         }
         W32kUnlockDc(Dc);
         Handle = NtGdiCreateCompatibleBitmap(hdc, cx, cy);
+        if (Handle == NULL)
+            W32kSetLastError(ERROR_INVALID_PARAMETER);
     }
     if (Handle == NULL || !(fInit & CBM_INIT) || pjInit == NULL)
         return Handle;
@@ -1368,7 +1374,7 @@ NtGdiSetBitmapDimension(
     _In_ INT cy,
     _Out_opt_ LPSIZE psizOut)
 {
-    PW32K_BITMAP Bitmap = W32kReferenceBitmap(hbm);
+    PW32K_BITMAP Bitmap = W32kReferenceBitmapInfo(hbm);
     SIZE Previous;
     BOOL Result = TRUE;
 
@@ -1388,7 +1394,7 @@ NtGdiGetBitmapDimension(
     _In_ HBITMAP hbm,
     _Out_ LPSIZE psize)
 {
-    PW32K_BITMAP Bitmap = W32kReferenceBitmap(hbm);
+    PW32K_BITMAP Bitmap = W32kReferenceBitmapInfo(hbm);
     SIZE Dimension;
 
     if (Bitmap == NULL)
@@ -1419,6 +1425,7 @@ NtGdiIcmBrushInfo(
     PW32K_BITMAP Pattern;
     SURFOBJ *Surface;
     ULONG InfoSize, Stride, Image, Row, Rows, Length;
+    DWORD Usage = DIB_RGB_COLORS;
     BOOL Result = TRUE;
 
     UNREFERENCED_PARAMETER(hdc);
@@ -1441,9 +1448,25 @@ NtGdiIcmBrushInfo(
     W32kDrawBeginBitmap(Pattern, &Draw);
     W32kBitmapDibInfo(Pattern, Draw.Palette, &Info.Info);
     W32kDrawEnd(&Draw);
+    /* A brush is described from its last scan line on, and by its palette indices when it was made of those */
+    Info.Info.bmiHeader.biHeight = Pattern->Info.bmHeight;
     InfoSize = sizeof(BITMAPINFOHEADER);
     if (Info.Info.bmiHeader.biCompression == BI_BITFIELDS)
+    {
         InfoSize += 3 * sizeof(DWORD);
+    }
+    else if (Brush->Flags & W32K_BRUSH_PAL_INDICES)
+    {
+        Usage = DIB_PAL_INDICES;
+    }
+    else if (Brush->PaletteIndices != NULL)
+    {
+        ASSERT(Brush->PaletteIndexCount <= 256);
+        Usage = DIB_PAL_COLORS;
+        Info.Info.bmiHeader.biClrUsed = Brush->PaletteIndexCount;
+        RtlCopyMemory(Info.Info.bmiColors, Brush->PaletteIndices, Brush->PaletteIndexCount * sizeof(USHORT));
+        InfoSize += Brush->PaletteIndexCount * sizeof(USHORT);
+    }
     else if (Info.Info.bmiHeader.biBitCount <= 8)
         InfoSize += Info.Info.bmiHeader.biClrUsed * sizeof(RGBQUAD);
     ASSERT(InfoSize <= sizeof(Info));
@@ -1465,7 +1488,8 @@ NtGdiIcmBrushInfo(
         }
         if (Result && pbmiDIB != NULL)
         {
-            ProbeForWrite(pbmiDIB, InfoSize, sizeof(ULONG));
+            /* The header of a metafile record starts at any word */
+            ProbeForWrite(pbmiDIB, InfoSize, sizeof(USHORT));
             RtlCopyMemory(pbmiDIB, &Info.Info, InfoSize);
         }
         if (Result && pvBits != NULL && Image != 0)
@@ -1474,14 +1498,14 @@ NtGdiIcmBrushInfo(
             Length = min(Stride, (ULONG)abs(Surface->lDelta));
             for (Row = 0; Row < Rows; Row++)
             {
-                RtlCopyMemory((PUCHAR)pvBits + (SIZE_T)Row * Stride,
+                RtlCopyMemory((PUCHAR)pvBits + (SIZE_T)(Rows - 1 - Row) * Stride,
                               (const UCHAR *)Surface->pvScan0 + (LONG_PTR)Row * Surface->lDelta, Length);
             }
         }
         if (Result && piUsage != NULL)
         {
             ProbeForWrite(piUsage, sizeof(*piUsage), sizeof(DWORD));
-            *piUsage = DIB_RGB_COLORS;
+            *piUsage = Usage;
         }
         if (Result && pbAlreadyTran != NULL)
         {

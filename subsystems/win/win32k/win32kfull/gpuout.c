@@ -90,9 +90,11 @@ W32kUnregisterGpuOutput(
     if (!Compositor)
         return STATUS_ACCESS_DENIED;
 
+    W32kFlipSetOutput(State, (ULONG)(Output - State->Outputs), NULL);
     Output->Window = 0;
     Output->Width = 0;
     Output->Height = 0;
+    Output->Turn = DMDO_DEFAULT;
     return W32kReleaseGpuOutputOwner(State, Output);
 }
 
@@ -106,6 +108,7 @@ W32kRegisterGpuOutput(
     W32K_GPU_OUTPUT_OWNER Owner;
     NTSTATUS Status = STATUS_SUCCESS;
     BOOLEAN Live = FALSE;
+    ULONG Turn;
 
     PAGED_CODE();
     ASSERT(State->OutputLockOwner == KeGetCurrentThread());
@@ -117,6 +120,7 @@ W32kRegisterGpuOutput(
         Status = STATUS_ACCESS_DENIED;
     else if (Output->Window != 0)
         Live = Output->Owner.ProcessId == PsGetCurrentProcessId() && W32kIsCompositorWindow(State, Output->Window);
+    Turn = W32kGetDisplayTurnLocked(Request->Device);
     W32kLeaveUser();
     if (!NT_SUCCESS(Status))
         return Status;
@@ -124,7 +128,7 @@ W32kRegisterGpuOutput(
     if (Live)
     {
         if (Output->Window == (ULONG_PTR)Request->Window && Output->Width == Request->Width &&
-            Output->Height == Request->Height)
+            Output->Height == Request->Height && Output->Turn == Turn)
         {
             return STATUS_SUCCESS;
         }
@@ -132,9 +136,11 @@ W32kRegisterGpuOutput(
     }
 
     /* FIXME: the source of an output whose window was destroyed stays claimed until the compositor registers that output again or exits */
+    W32kFlipSetOutput(State, (ULONG)(Output - State->Outputs), NULL);
     Output->Window = 0;
     Output->Width = 0;
     Output->Height = 0;
+    Output->Turn = DMDO_DEFAULT;
     Status = W32kReleaseGpuOutputOwner(State, Output);
     if (!NT_SUCCESS(Status))
         return Status;
@@ -157,6 +163,8 @@ W32kRegisterGpuOutput(
     Output->Window = Owner.Window;
     Output->Width = Request->Width;
     Output->Height = Request->Height;
+    Output->Turn = Turn;
+    W32kFlipSetOutput(State, (ULONG)(Output - State->Outputs), Output);
     return STATUS_SUCCESS;
 }
 
@@ -177,9 +185,11 @@ W32kReleaseGpuOutputs(
         ASSERT(Output->Window == 0 || Output->Owner.Generation != 0);
         if (Output->Owner.Generation == 0 || Output->Owner.ProcessId != ProcessId)
             continue;
+        W32kFlipSetOutput(State, Index, NULL);
         Output->Window = 0;
         Output->Width = 0;
         Output->Height = 0;
+        Output->Turn = DMDO_DEFAULT;
         /* FIXME: a source the graphics kernel refuses to release stays claimed until the compositor exits */
         (VOID)W32kReleaseGpuOutputOwner(State, Output);
     }
@@ -234,4 +244,46 @@ W32kDwmSetGpuOutputRequest(
     ASSERT(Output->Window == 0 || Output->Owner.Generation != 0);
     W32kUnlockGpuOutputs(State);
     return Status;
+}
+
+BOOLEAN
+NTAPI
+W32kGpuOutputPresent(
+    _Inout_ HWND *Window,
+    _In_ const RECT *Source,
+    _In_ const RECT *Destination,
+    _Out_ PULONG VidPnSourceId)
+{
+    PW32K_COMPOSE_SESSION State = W32kComposeState();
+    const W32K_GPU_OUTPUT *Output;
+    PW32K_WINDOW Target;
+    ULONG Index;
+
+    ASSERT(W32kIsUserLocked());
+
+    *VidPnSourceId = 0;
+    if (State->Compositor != PsGetCurrentProcess())
+        return FALSE;
+    for (Index = 0; Index < DWM_MAX_GPU_OUTPUTS; Index++)
+    {
+        Output = &State->Flip.Outputs[Index];
+        if (*Window == NULL || Output->Window == (ULONG_PTR)*Window)
+            break;
+    }
+    if (Index == DWM_MAX_GPU_OUTPUTS || Output->Window == 0)
+        return FALSE;
+    Target = W32kValidateWindow((HWND)Output->Window);
+    if (Target == NULL)
+        return FALSE;
+    ASSERT(Output->Width != 0);
+    ASSERT(Output->Height != 0);
+    if (Source->left != 0 || Source->top != 0 || Source->right != (LONG)Output->Width || Source->bottom != (LONG)Output->Height ||
+        Destination->left != Target->WindowRect.left || Destination->top != Target->WindowRect.top ||
+        Destination->right - Destination->left != (LONG)Output->Width || Destination->bottom - Destination->top != (LONG)Output->Height)
+    {
+        return FALSE;
+    }
+    *Window = (HWND)Output->Window;
+    *VidPnSourceId = Output->Owner.VidPnSourceId;
+    return TRUE;
 }

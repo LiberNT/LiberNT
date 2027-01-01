@@ -54,10 +54,10 @@ BOOLEAN NTAPI W32kIsUserLockedExclusive(VOID) { return LockDepth > 0; }
 VOID NTAPI W32kSetLastError(ULONG Error) { (VOID)Error; }
 VOID NTAPI W32kSetLastNtError(NTSTATUS Status) { (VOID)Status; }
 
-PW32K_WINDOW W32kValidateWindow(HWND Handle)
+PVOID NTAPI W32kValidateUserHandle(HANDLE Handle, W32K_USER_TYPE Type)
 {
-    HOST_CHECK(LockDepth == 1);
-    return Handle == (HWND)Window.Header.Handle ? &Window : NULL;
+    HOST_CHECK(LockDepth == 1 && Type == W32kUserWindow);
+    return Handle == Window.Header.Handle ? &Window : NULL;
 }
 
 PVOID NTAPI W32kWindowStationAtomTable(PW32K_WINSTA Station)

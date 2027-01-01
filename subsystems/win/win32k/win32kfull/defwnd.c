@@ -6,6 +6,10 @@
  */
 
 #include "userp.h"
+#include "gdi/gdip.h"
+#include "arrange.h"
+#include "dpivirt.h"
+#include <w32kdefproc.h>
 
 #define W32K_MAX_TEXT_CHARS 0x7FFF
 
@@ -132,12 +136,15 @@ W32kDefSetText(
     _Inout_ PW32K_WINDOW Window,
     _In_opt_ LPCVOID Source,
     _In_ BOOLEAN Ansi,
-    _In_ BOOLEAN Kernel)
+    _In_ BOOLEAN Kernel,
+    _In_ BOOLEAN Quiet)
 {
     W32K_THREAD_LOCK Lock;
     UNICODE_STRING Text;
     BOOLEAN Done;
 
+    if (Source != NULL && IS_INTRESOURCE(Source))
+        return FALSE;
     if (!NT_SUCCESS(W32kCaptureText(Source, Ansi, Kernel, &Text)))
         return FALSE;
     Done = W32kSetWindowText(Window, Text.Buffer != NULL ? &Text : NULL);
@@ -145,7 +152,9 @@ W32kDefSetText(
     if (!Done)
         return FALSE;
     W32kThreadLock(Window, &Lock);
-    if (W32kIsTaskWindow(Window))
+    if (!Quiet)
+        W32kNotifyWinEvent(EVENT_OBJECT_NAMECHANGE, Window, OBJID_WINDOW, CHILDID_SELF);
+    if (W32kWindowAlive(Window) && W32kIsTaskWindow(Window))
         W32kShellNotifyWindow(Window, HSHELL_REDRAW, FALSE, FALSE);
     /* A window with a caption has it drawn again with the new text */
     if (W32kWindowAlive(Window) && (Window->Style & (WS_CAPTION | WS_VISIBLE)) == (WS_CAPTION | WS_VISIBLE))
@@ -244,7 +253,7 @@ W32kDefNcCreate(
     if (!NT_SUCCESS(Status))
         return FALSE;
 
-    if (Name != NULL && !W32kDefSetText(Window, Name, Ansi, Kernel))
+    if (Name != NULL && !W32kDefSetText(Window, Name, Ansi, Kernel, TRUE))
         return FALSE;
     if ((Style & (WS_HSCROLL | WS_VSCROLL)) && W32kWindowAlive(Window))
         W32kInitWindowScrollBars(Window);
@@ -259,8 +268,12 @@ W32kDefNcCalcSize(
     _In_ LPARAM LParam,
     _In_ BOOLEAN Kernel)
 {
+    const NCCALCSIZE_PARAMS *Params = (const NCCALCSIZE_PARAMS *)LParam;
     PRECT Target = (PRECT)LParam;
     NTSTATUS Status = STATUS_SUCCESS;
+    const WINDOWPOS *Pos;
+    UCHAR Parts;
+    UINT PosFlags = 0;
     RECT Rect;
 
     if (LParam == 0)
@@ -270,6 +283,18 @@ W32kDefNcCalcSize(
         if (!Kernel)
             ProbeForWrite(Target, sizeof(RECT), sizeof(ULONG));
         Rect = *Target;
+        if (WParam)
+        {
+            if (!Kernel)
+                ProbeForRead(Params, sizeof(*Params), sizeof(ULONG));
+            Pos = Params->lppos;
+            if (Pos != NULL)
+            {
+                if (!Kernel)
+                    ProbeForRead(Pos, sizeof(*Pos), sizeof(ULONG));
+                PosFlags = Pos->flags;
+            }
+        }
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
@@ -279,7 +304,8 @@ W32kDefNcCalcSize(
     if (!NT_SUCCESS(Status))
         return 0;
 
-    W32kNcCalcClientRect(Window, WParam != 0, &Rect);
+    Parts = W32kNcCalcClientRect(Window, &Rect);
+    ASSERT((Parts & ~W32K_FRAME_PARTS) == 0);
 
     _SEH2_TRY
     {
@@ -292,6 +318,17 @@ W32kDefNcCalcSize(
         NOTHING;
     }
     _SEH2_END;
+
+    if ((Window->FrameParts & W32K_FRAME_REPORTED) &&
+        (Parts != (Window->FrameParts & W32K_FRAME_PARTS) ||
+         (Window->Parent != NULL && (Window->Parent->Flags & W32K_WINDOW_DESKTOP) &&
+          (PosFlags & (W32K_SWP_STATECHANGED | SWP_NOCOPYBITS)) == (W32K_SWP_STATECHANGED | SWP_NOCOPYBITS))))
+    {
+        Window->FrameParts = W32K_FRAME_REPORTED | Parts;
+        W32kNotifyWinEvent(EVENT_OBJECT_REORDER, Window, OBJID_WINDOW, CHILDID_SELF);
+        return 0;
+    }
+    Window->FrameParts = (Window->FrameParts & W32K_FRAME_REPORTED) | Parts;
     return 0;
 }
 
@@ -321,7 +358,7 @@ W32kDefWindowPosChanged(
         return 0;
 
     Client = Window->ClientRect;
-    W32kScreenToParentRect(Window, &Client);
+    W32kOffsetFromParent(Window, &Client);
 
     if (!(Flags & W32K_SWP_NOCLIENTMOVE))
     {
@@ -331,11 +368,10 @@ W32kDefWindowPosChanged(
     }
     if (!(Flags & W32K_SWP_NOCLIENTSIZE) || (Flags & W32K_SWP_STATECHANGED))
     {
-        if (Window->Style & WS_MINIMIZE)
-            W32kSendMessage(Window, WM_SIZE, SIZE_MINIMIZED, 0, FALSE);
-        else
-            W32kSendMessage(Window, WM_SIZE, (Window->Style & WS_MAXIMIZE) ? SIZE_MAXIMIZED : SIZE_RESTORED,
-                            MAKELONG(Client.right - Client.left, Client.bottom - Client.top), FALSE);
+        W32kSendMessage(Window, WM_SIZE,
+                        (Window->Style & WS_MINIMIZE) ? SIZE_MINIMIZED :
+                        (Window->Style & WS_MAXIMIZE) ? SIZE_MAXIMIZED : SIZE_RESTORED,
+                        MAKELONG(Client.right - Client.left, Client.bottom - Client.top), FALSE);
     }
     return 0;
 }
@@ -357,7 +393,7 @@ W32kDefShiftDown(VOID)
     PW32K_THREAD W32Thread = W32kGetCurrentThread();
     PW32K_QUEUE Queue = (W32Thread != NULL) ? W32kThreadQueue(W32Thread) : NULL;
 
-    return Queue != NULL && Queue->Input != NULL && (W32kGetKeyState(Queue->Input, VK_SHIFT) & 0x8000) != 0;
+    return Queue != NULL && Queue->Input != NULL && (W32kReadKeyState(Queue->Input, VK_SHIFT) & 0x8000) != 0;
 }
 
 static
@@ -372,7 +408,7 @@ W32kDefTrackSystemMenu(
 
     Menu = W32kGetSystemMenu(Window, FALSE);
     if (Menu != NULL && W32kWindowAlive(Window))
-        W32kTrackPopupMenu(Menu, TPM_LEFTBUTTON | TPM_RIGHTBUTTON, X, Y, Handle, NULL);
+        W32kTrackPopupMenu(Menu, TPM_LEFTBUTTON | TPM_RIGHTBUTTON | TPM_SYSTEM_MENU, X, Y, Handle, NULL);
 }
 
 static
@@ -475,8 +511,8 @@ W32kDefDrawMovingFrame(
     W32kScreenToParentRect(Window, &Rect);
     if (ThickFrame)
     {
-        Width = W32kGetSystemMetric(SM_CXFRAME);
-        Height = W32kGetSystemMetric(SM_CYFRAME);
+        Width = W32kWindowMetric(Window, SM_CXFRAME);
+        Height = W32kWindowMetric(Window, SM_CYFRAME);
         Previous = NtGdiSelectBrush(Dc, (HBRUSH)W32kKStockObject(GRAY_BRUSH));
         NtGdiPatBlt(Dc, Rect.left, Rect.top, Rect.right - Rect.left - Width, Height, PATINVERT);
         NtGdiPatBlt(Dc, Rect.left, Rect.top + Height, Width, Rect.bottom - Rect.top - Height, PATINVERT);
@@ -514,15 +550,15 @@ W32kDefStartSizeMove(
     {
         /* The pointer goes to the middle of the caption */
         Rect = WindowRect;
-        Rect.top += W32kGetSystemMetric(SM_CYBORDER);
+        Rect.top += W32kWindowMetric(Window, SM_CYBORDER);
         if (Style & WS_SYSMENU)
-            Rect.left += W32kGetSystemMetric(SM_CXSIZE) + 1;
+            Rect.left += W32kWindowMetric(Window, SM_CXSIZE) + 1;
         if (Style & WS_MINIMIZEBOX)
-            Rect.right -= W32kGetSystemMetric(SM_CXSIZE) + 1;
+            Rect.right -= W32kWindowMetric(Window, SM_CXSIZE) + 1;
         if (Style & WS_MAXIMIZEBOX)
-            Rect.right -= W32kGetSystemMetric(SM_CXSIZE) + 1;
+            Rect.right -= W32kWindowMetric(Window, SM_CXSIZE) + 1;
         Point.x = (Rect.right + Rect.left) / 2;
-        Point.y = Rect.top + W32kGetSystemMetric(SM_CYSIZE) / 2;
+        Point.y = Rect.top + W32kWindowMetric(Window, SM_CYSIZE) / 2;
         HitTest = HTCAPTION;
     }
     else
@@ -554,21 +590,21 @@ W32kDefStartSizeMove(
                         case VK_UP:
                             HitTest = HTTOP;
                             Point.x = (WindowRect.left + WindowRect.right) / 2;
-                            Point.y = WindowRect.top + W32kGetSystemMetric(SM_CYFRAME) / 2;
+                            Point.y = WindowRect.top + W32kWindowMetric(Window, SM_CYFRAME) / 2;
                             break;
                         case VK_DOWN:
                             HitTest = HTBOTTOM;
                             Point.x = (WindowRect.left + WindowRect.right) / 2;
-                            Point.y = WindowRect.bottom - W32kGetSystemMetric(SM_CYFRAME) / 2;
+                            Point.y = WindowRect.bottom - W32kWindowMetric(Window, SM_CYFRAME) / 2;
                             break;
                         case VK_LEFT:
                             HitTest = HTLEFT;
-                            Point.x = WindowRect.left + W32kGetSystemMetric(SM_CXFRAME) / 2;
+                            Point.x = WindowRect.left + W32kWindowMetric(Window, SM_CXFRAME) / 2;
                             Point.y = (WindowRect.top + WindowRect.bottom) / 2;
                             break;
                         case VK_RIGHT:
                             HitTest = HTRIGHT;
-                            Point.x = WindowRect.right - W32kGetSystemMetric(SM_CXFRAME) / 2;
+                            Point.x = WindowRect.right - W32kWindowMetric(Window, SM_CXFRAME) / 2;
                             Point.y = (WindowRect.top + WindowRect.bottom) / 2;
                             break;
                         case VK_RETURN:
@@ -593,6 +629,15 @@ W32kDefStartSizeMove(
     return W32kWindowAlive(Window) ? HitTest : 0;
 }
 
+/* The largest track size may be any LONG */
+static
+LONG
+W32kDefTrackLimit(
+    _In_ LONGLONG Limit)
+{
+    return (LONG)max(min(Limit, (LONGLONG)MAXLONG), -(LONGLONG)MAXLONG);
+}
+
 static
 VOID
 W32kDefClampSizeMove(
@@ -604,23 +649,23 @@ W32kDefClampSizeMove(
 {
     if (W32kDefOnLeftBorder(HitTest))
     {
-        Mouse->left = max(Mouse->left, Sizing->right - MinMax->ptMaxTrackSize.x + Capture.x - Sizing->left);
+        Mouse->left = max(Mouse->left, W32kDefTrackLimit((LONGLONG)Sizing->right - MinMax->ptMaxTrackSize.x + Capture.x - Sizing->left));
         Mouse->right = min(Mouse->right, Sizing->right - MinMax->ptMinTrackSize.x + Capture.x - Sizing->left);
     }
     else if (W32kDefOnRightBorder(HitTest))
     {
         Mouse->left = max(Mouse->left, Sizing->left + MinMax->ptMinTrackSize.x + Capture.x - Sizing->right);
-        Mouse->right = min(Mouse->right, Sizing->left + MinMax->ptMaxTrackSize.x + Capture.x - Sizing->right);
+        Mouse->right = min(Mouse->right, W32kDefTrackLimit((LONGLONG)Sizing->left + MinMax->ptMaxTrackSize.x + Capture.x - Sizing->right));
     }
     if (W32kDefOnTopBorder(HitTest))
     {
-        Mouse->top = max(Mouse->top, Sizing->bottom - MinMax->ptMaxTrackSize.y + Capture.y - Sizing->top);
+        Mouse->top = max(Mouse->top, W32kDefTrackLimit((LONGLONG)Sizing->bottom - MinMax->ptMaxTrackSize.y + Capture.y - Sizing->top));
         Mouse->bottom = min(Mouse->bottom, Sizing->bottom - MinMax->ptMinTrackSize.y + Capture.y - Sizing->top);
     }
     else if (W32kDefOnBottomBorder(HitTest))
     {
         Mouse->top = max(Mouse->top, Sizing->top + MinMax->ptMinTrackSize.y + Capture.y - Sizing->bottom);
-        Mouse->bottom = min(Mouse->bottom, Sizing->top + MinMax->ptMaxTrackSize.y + Capture.y - Sizing->bottom);
+        Mouse->bottom = min(Mouse->bottom, W32kDefTrackLimit((LONGLONG)Sizing->top + MinMax->ptMaxTrackSize.y + Capture.y - Sizing->bottom));
     }
 }
 
@@ -640,7 +685,33 @@ W32kDefSetSizeMovePos(
 
 static
 VOID
-W32kDefSizeMove(
+W32kDefDropInZone(
+    _Inout_ PW32K_WINDOW Window,
+    _In_ ULONG Zone,
+    _In_ const RECT *Area,
+    _In_ const MINMAXINFO *MinMax,
+    _In_ const RECT *Normal)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Zone != 0);
+
+    if (Zone != W32K_ARRANGE_TOP)
+    {
+        W32kArrangeWindow(Window, Zone, Area, &MinMax->ptMinTrackSize, Normal);
+        return;
+    }
+    W32kForgetArrangement(Window);
+    W32kShowWindow(Window, SW_MAXIMIZE);
+    if (W32kWindowAlive(Window) && (Window->Style & WS_MAXIMIZE))
+    {
+        Window->NormalRect = *Normal;
+        W32kUpdateWindowView(Window);
+    }
+}
+
+static
+VOID
+W32kDefSizeMoveLocked(
     _Inout_ PW32K_WINDOW Window,
     _In_ WPARAM WParam)
 {
@@ -662,6 +733,14 @@ W32kDefSizeMove(
     RECT Rect;
     RECT Monitor;
     RECT Work;
+    RECT Normal;
+    RECT Area;
+    ULONG Zone = 0;
+    BOOLEAN Arranges = FALSE;
+    ULONG Held;
+    BOOLEAN Loosened;
+    LONG Pull;
+    POINT Start;
     POINT Capture;
     POINT Point;
     MINMAXINFO MinMax;
@@ -677,7 +756,12 @@ W32kDefSizeMove(
 
     if (W32Thread == NULL || Input == NULL || W32kWindowInput(Window) != Input)
         return;
-    if ((Style & WS_MAXIMIZE) || !W32kIsWindowShown(Window))
+    /* The window that has the capture gets the button release, even if it is this one */
+    if (Input->Capture != NULL)
+        return;
+    if (!W32kIsWindowShown(Window))
+        return;
+    if ((Style & WS_MAXIMIZE) && (Command != SC_MOVE || HitTest != HTCAPTION || (Style & WS_CHILD)))
         return;
 
     ThickFrame = (Style & WS_THICKFRAME) && (Style & (WS_DLGFRAME | WS_BORDER)) != WS_DLGFRAME;
@@ -722,6 +806,10 @@ W32kDefSizeMove(
         return;
     }
     W32kGetWindowParentRect(Window, &Original);
+    Normal = ((Style & WS_MAXIMIZE) || W32kIsWindowArranged(Window)) ? Window->NormalRect : Original;
+    Held = W32kIsWindowArranged(Window) ? Window->Arrangement : 0;
+    Arranges = Command == SC_MOVE && HitTest == HTCAPTION && !(Style & WS_MINIMIZE) &&
+               W32kMayArrange(Window, SPI_GETDOCKMOVING);
     Sizing = Window->WindowRect;
     if ((Style & WS_CHILD) && Window->Parent != NULL)
     {
@@ -736,6 +824,7 @@ W32kDefSizeMove(
         W32kGetVirtualScreenLocked(&Mouse);
     }
     W32kDefClampSizeMove(HitTest, &MinMax, &Sizing, Capture, &Mouse);
+    Start = Capture;
 
     if (!DragFull)
         Dc = W32kGetDcEx(Parent, NULL, DCX_CACHE);
@@ -754,7 +843,14 @@ W32kDefSizeMove(
 
         /* A button release, Return or Escape ends the loop */
         if (Message.message == WM_LBUTTONUP)
+        {
+            if (Arranges && Moved)
+                Zone = W32kArrangeZoneAt(Message.pt, &Area);
+            else if (Moved && Command == SC_SIZE && W32kDefOnTopBorder(HitTest) && W32kMayArrange(Window, SPI_GETSNAPSIZING) &&
+                     (W32kArrangeZoneAt(Message.pt, &Area) & W32K_ARRANGE_TOP) && Message.pt.y < Area.top + W32K_ARRANGE_TOP_ZONE)
+                Zone = W32K_ARRANGE_TALL;
             break;
+        }
         if (Message.message == WM_KEYDOWN && (Message.wParam == VK_RETURN || Message.wParam == VK_ESCAPE))
         {
             Escaped = Message.wParam == VK_ESCAPE;
@@ -765,7 +861,7 @@ W32kDefSizeMove(
         {
             W32kDefDispatchTrackMessage(&Message);
             /* The window procedure may have eaten the button release */
-            if (W32kWindowAlive(Window) && !(W32kGetKeyState(Input, VK_LBUTTON) & 0x8000))
+            if (W32kWindowAlive(Window) && !(W32kReadKeyState(Input, VK_LBUTTON) & 0x8000))
             {
                 Position = W32kThreadQueue(W32Thread)->MessagePos;
                 Point.x = (SHORT)LOWORD(Position);
@@ -815,6 +911,30 @@ W32kDefSizeMove(
         Dy = Point.y - Capture.y;
         if (Dx == 0 && Dy == 0)
             continue;
+        Pull = Point.y - Start.y;
+        if ((Window->Style & WS_MAXIMIZE) ||
+            (Command == SC_MOVE && Message.message == WM_MOUSEMOVE && W32kIsWindowArranged(Window) &&
+             max(Pull, -Pull) >= W32K_ARRANGE_PULL * (LONG)W32kGetMonitorDpiLocked(NULL) / USER_DEFAULT_SCREEN_DPI))
+        {
+            if (Message.message == WM_KEYDOWN ||
+                (max(Dx, -Dx) < W32kWindowMetric(Window, SM_CXDRAG) && max(Dy, -Dy) < W32kWindowMetric(Window, SM_CYDRAG)))
+                continue;
+            Loosened = !(Window->Style & WS_MAXIMIZE);
+            W32kRestoreDraggedWindow(Window, Capture, Point);
+            if (!W32kWindowAlive(Window))
+                break;
+            Sizing = Window->WindowRect;
+            Capture = Point;
+            Moved = TRUE;
+            /* FIXME: whether a maximized window gets WM_MOVING here as well is not measured */
+            if (!Loosened)
+                continue;
+            W32kSendMessage(Window, WM_MOVING, 0, (LPARAM)&Sizing, TRUE);
+            if (!W32kWindowAlive(Window))
+                break;
+            W32kDefSetSizeMovePos(Window, &Sizing, HitTest);
+            continue;
+        }
         if (!Moved)
         {
             Moved = TRUE;
@@ -829,6 +949,8 @@ W32kDefSizeMove(
 
         if (Dc != NULL)
             W32kDefDrawMovingFrame(Dc, Window, &Sizing, ThickFrame);
+        if (Command == SC_MOVE && W32kIsWindowArranged(Window))
+            Dy = 0;
         if (HitTest == HTCAPTION || HitTest == HTBORDER)
             W32kOffsetRect(&Sizing, Dx, Dy);
         if (W32kDefOnLeftBorder(HitTest))
@@ -878,6 +1000,8 @@ W32kDefSizeMove(
         W32kCallHooks(WH_CBT, HCBT_MOVESIZE, (WPARAM)W32kWindowHandle(Window), (LPARAM)&Rect, &Rect, sizeof(Rect),
                       NULL, 0) != 0)
         Moved = FALSE;
+    if (Zone != 0 && Moved && W32kWindowAlive(Window) && !(Window->Style & (WS_MINIMIZE | WS_MAXIMIZE)))
+        W32kDefDropInZone(Window, Zone, &Area, &MinMax, &Normal);
     if (W32kWindowAlive(Window))
         W32kSendMessage(Window, WM_EXITSIZEMOVE, 0, 0, FALSE);
     if (W32kWindowAlive(Window))
@@ -885,11 +1009,24 @@ W32kDefSizeMove(
 
     if (Moved && W32kWindowAlive(Window))
     {
+        W32kForgetDepartedWindow(Window);
         /* Escape puts a window dragged in full back where it was */
         if (!Escaped)
         {
             if (!DragFull)
                 W32kDefSetSizeMovePos(Window, &Sizing, HitTest);
+        }
+        else if (Style & WS_MAXIMIZE)
+        {
+            W32kShowWindow(Window, SW_MAXIMIZE);
+        }
+        else if (DragFull && Held != 0 && Window->Arrangement == 0 && !(Window->Style & (WS_MINIMIZE | WS_MAXIMIZE)))
+        {
+            Window->NormalRect = Normal;
+            Window->Arrangement = (UCHAR)Held;
+            W32kUpdateWindowView(Window);
+            W32kSetWindowPos(Window, HWND_TOP, Original.left, Original.top, Original.right - Original.left,
+                             Original.bottom - Original.top, 0);
         }
         else if (DragFull)
         {
@@ -905,7 +1042,27 @@ W32kDefSizeMove(
 
 static
 VOID
-W32kDefTrackCaptionButton(
+W32kDefSizeMove(
+    _Inout_ PW32K_WINDOW Window,
+    _In_ WPARAM WParam)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_INPUT_QUEUE Input = (W32Thread != NULL) ? W32kThreadInput(W32Thread) : NULL;
+    W32K_POOL_LOCK InputLock;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Input == NULL)
+        return;
+    /* AttachThreadInput during a callback takes the thread to another queue */
+    W32kLockInputQueue(Input, &InputLock);
+    W32kDefSizeMoveLocked(Window, WParam);
+    W32kUnlockInputQueue(&InputLock);
+}
+
+static
+VOID
+W32kDefTrackCaptionButtonLocked(
     _Inout_ PW32K_WINDOW Window,
     _In_ UINT HitTest,
     _In_ LPARAM LParam)
@@ -1000,8 +1157,29 @@ W32kDefTrackCaptionButton(
 }
 
 static
+VOID
+W32kDefTrackCaptionButton(
+    _Inout_ PW32K_WINDOW Window,
+    _In_ UINT HitTest,
+    _In_ LPARAM LParam)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_INPUT_QUEUE Input = (W32Thread != NULL) ? W32kThreadInput(W32Thread) : NULL;
+    W32K_POOL_LOCK InputLock;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Input == NULL)
+        return;
+    /* AttachThreadInput during a callback takes the thread to another queue */
+    W32kLockInputQueue(Input, &InputLock);
+    W32kDefTrackCaptionButtonLocked(Window, HitTest, LParam);
+    W32kUnlockInputQueue(&InputLock);
+}
+
+static
 LRESULT
-W32kDefNcRButtonDown(
+W32kDefNcRButtonDownLocked(
     _Inout_ PW32K_WINDOW Window,
     _In_ WPARAM WParam,
     _In_ LPARAM LParam)
@@ -1045,6 +1223,29 @@ W32kDefNcRButtonDown(
 
 static
 LRESULT
+W32kDefNcRButtonDown(
+    _Inout_ PW32K_WINDOW Window,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_INPUT_QUEUE Input = (W32Thread != NULL) ? W32kThreadInput(W32Thread) : NULL;
+    W32K_POOL_LOCK InputLock;
+    LRESULT Result;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Input == NULL)
+        return 0;
+    /* AttachThreadInput during a callback takes the thread to another queue */
+    W32kLockInputQueue(Input, &InputLock);
+    Result = W32kDefNcRButtonDownLocked(Window, WParam, LParam);
+    W32kUnlockInputQueue(&InputLock);
+    return Result;
+}
+
+static
+LRESULT
 W32kDefNcButtonDblClick(
     _Inout_ PW32K_WINDOW Window,
     _In_ WPARAM WParam,
@@ -1069,12 +1270,21 @@ W32kDefNcButtonDblClick(
                                 LParam, FALSE);
             break;
 
+        case HTTOP:
+        case HTBOTTOM:
+            W32kToggleTallWindow(Window);
+            break;
+
         case HTSYSMENU:
             SystemMenu = W32kGetSystemMenu(Window, FALSE);
             State = W32kGetMenuState(SystemMenu, SC_CLOSE, MF_BYCOMMAND);
             if (State == ~0u || (State & (MF_DISABLED | MF_GRAYED)) || !W32kWindowAlive(Window))
                 break;
             W32kSendMessage(Window, WM_SYSCOMMAND, SC_CLOSE, LParam, FALSE);
+            break;
+
+        case HTMENU:
+            W32kSendMessage(Window, WM_SYSCOMMAND, SC_MOUSEMENU + HTMENU, LParam, FALSE);
             break;
 
         case HTHSCROLL:
@@ -1119,6 +1329,8 @@ W32kDefSetCursor(
             W32kThreadUnlock(&Lock);
             if (Result != 0)
                 return TRUE;
+            if (!W32kWindowAlive(Window))
+                return FALSE;
         }
     }
     Input = W32kDefCurrentInput();
@@ -1308,7 +1520,8 @@ W32kDefSysCommand(
         case SC_MAXIMIZE:
             if (Window->Style & WS_MINIMIZE)
                 W32kShowOwnedPopupsLocked(Window->Desktop, Window, TRUE);
-            if (W32kWindowAlive(Window))
+            /* A maximized window stays as it is, hidden too */
+            if (W32kWindowAlive(Window) && (Window->Style & (WS_MAXIMIZE | WS_MINIMIZE)) != WS_MAXIMIZE)
                 W32kShowWindow(Window, SW_MAXIMIZE);
             break;
 
@@ -1358,8 +1571,19 @@ W32kDefSysCommand(
             W32kShellNotify(Window, HSHELL_TASKMAN, 0, 0, 0, FALSE);
             break;
 
+        case SC_MONITORPOWER:
+            if (LParam == 2)
+                W32kRequestConsoleDisplayState(PowerMonitorOff);
+            else if (LParam == -1)
+                W32kRequestConsoleDisplayState(PowerMonitorOn);
+            break;
+
+        case SC_SCREENSAVE:
+            (VOID)W32kNotifyLogonProcess(W32K_LN_START_SCREENSAVE, 0);
+            break;
+
         default:
-            /* SC_SCREENSAVE and the commands of the application go back to user32 */
+            /* The commands of the application go back to user32 */
             Result = 1;
             break;
     }
@@ -1414,7 +1638,7 @@ W32kDefNcLButtonDown(
             break;
 
         case HTMENU:
-            W32kSendMessage(Window, WM_SYSCOMMAND, SC_MOUSEMENU, LParam, FALSE);
+            W32kSendMessage(Window, WM_SYSCOMMAND, SC_MOUSEMENU + HTMENU, LParam, FALSE);
             break;
 
         case HTHSCROLL:
@@ -1524,6 +1748,83 @@ W32kDefInputLangChange(
         W32kFreeSnapshot(Children, &ChildrenLock);
 }
 
+static
+VOID
+W32kDefSendUiState(
+    _In_ PW32K_WINDOW Window,
+    _In_ UINT Message,
+    _In_ UINT Action,
+    _In_ UINT States)
+{
+    W32K_THREAD_LOCK Lock;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    W32kThreadLock(Window, &Lock);
+    W32kSendMessage(Window, Message, MAKEWPARAM(Action, States), 0, FALSE);
+    W32kThreadUnlock(&Lock);
+}
+
+/* WM_CHANGEUISTATE climbs to the top-level window, which hands WM_UPDATEUISTATE down to every window below it */
+static
+VOID
+W32kDefUiState(
+    _Inout_ PW32K_WINDOW Window,
+    _In_ BOOLEAN Update,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam)
+{
+    UINT Action = LOWORD(WParam);
+    UINT States = HIWORD(WParam);
+    W32K_POOL_LOCK ChildrenLock;
+    HWND *Children = NULL;
+    PW32K_WINDOW Child;
+    UINT Next;
+    ULONG Count;
+    ULONG Index;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (LParam != 0 || (States & ~(UISF_HIDEFOCUS | UISF_HIDEACCEL | UISF_ACTIVE)) != 0 ||
+        W32kGetSystemParameterLocked(SPI_GETKEYBOARDCUES) != 0)
+    {
+        return;
+    }
+    if (Action == UIS_INITIALIZE)
+    {
+        Action = W32kLastInputWasMouse() ? UIS_SET : UIS_CLEAR;
+        States = UISF_HIDEFOCUS | UISF_HIDEACCEL;
+    }
+    if (Action == UIS_SET)
+        Next = Window->UiState | States;
+    else if (Action == UIS_CLEAR)
+        Next = Window->UiState & ~States;
+    else
+        return;
+
+    if (!Update)
+    {
+        if (Next == Window->UiState)
+            return;
+        if ((Window->Style & (WS_CHILD | WS_POPUP)) == WS_CHILD && Window->Parent != NULL)
+            W32kDefSendUiState(Window->Parent, WM_CHANGEUISTATE, Action, States);
+        else
+            W32kDefSendUiState(Window, WM_UPDATEUISTATE, Action, States);
+        return;
+    }
+
+    Window->UiState = (UCHAR)Next;
+    Count = W32kSnapshotChildren(Window, &Children, &ChildrenLock);
+    for (Index = 0; Index < Count && W32kWindowAlive(Window); Index++)
+    {
+        Child = W32kValidateWindow(Children[Index]);
+        if (W32kWindowAlive(Child) && Child->Parent == Window)
+            W32kDefSendUiState(Child, WM_UPDATEUISTATE, Action, States);
+    }
+    if (Children != NULL)
+        W32kFreeSnapshot(Children, &ChildrenLock);
+}
+
 /* The client part of WM_PRINT, drawn through the window's own messages; each shown child prints clipped to its window rectangle */
 static
 VOID
@@ -1564,7 +1865,7 @@ W32kDefPrintClient(
             continue;
         Rect = Child->WindowRect;
         W32kScreenToClientRect(Window, &Rect);
-        HadClip = NtGdiGetRandomRgn(Dc, Saved, 1);
+        HadClip = NtGdiGetRandomRgn(Dc, Saved, W32K_RANDOM_RGN_MIRROR_RTL | 1);
         NtGdiIntersectClipRect(Dc, Rect.left, Rect.top, Rect.right, Rect.bottom);
         if (!W32kKSetViewportOrg(Dc, 0, 0, &Origin))
             break;
@@ -1623,7 +1924,7 @@ W32kDefPrint(
     Client.top = Window->ClientRect.top - Window->WindowRect.top;
     Client.right = Window->ClientRect.right - Window->WindowRect.left;
     Client.bottom = Window->ClientRect.bottom - Window->WindowRect.top;
-    HadClip = NtGdiGetRandomRgn(Dc, Saved, 1);
+    HadClip = NtGdiGetRandomRgn(Dc, Saved, W32K_RANDOM_RGN_MIRROR_RTL | 1);
     NtGdiIntersectClipRect(Dc, Client.left, Client.top, Client.right, Client.bottom);
     if (W32kKSetViewportOrg(Dc, 0, 0, &Origin))
     {
@@ -1714,6 +2015,66 @@ W32kDefSetRedraw(
     W32kInvalidateDces();
 }
 
+static
+LRESULT
+W32kDefGetTitleBarInfo(
+    _In_ PW32K_WINDOW Window,
+    _Inout_opt_ PTITLEBARINFOEX UserInfo,
+    _In_ BOOLEAN KernelLParam)
+{
+    TITLEBARINFOEX Info;
+    NTSTATUS Status = STATUS_SUCCESS;
+    DWORD Size = 0;
+
+    if (UserInfo == NULL)
+        return FALSE;
+    W32kGetTitleBarInfo(Window, &Info);
+    _SEH2_TRY
+    {
+        if (!KernelLParam)
+            ProbeForWrite(UserInfo, sizeof(*UserInfo), 1);
+        Size = UserInfo->cbSize;
+        if (Size == sizeof(Info))
+            *UserInfo = Info;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return FALSE;
+    }
+    if (Size != sizeof(Info))
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static
+VOID
+W32kSendWindowHelp(
+    _Inout_ PW32K_WINDOW Window)
+{
+    HELPINFO Help;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    RtlZeroMemory(&Help, sizeof(Help));
+    Help.cbSize = sizeof(Help);
+    Help.iContextType = HELPINFO_WINDOW;
+    if ((Window->Style & (WS_POPUP | WS_CHILD)) == WS_CHILD)
+        Help.iCtrlId = (INT)Window->Id;
+    Help.hItemHandle = W32kWindowHandle(Window);
+    Help.dwContextId = Window->ContextHelpId;
+    W32kGetCursorPosition(&Help.MousePos);
+    W32kSendMessage(Window, WM_HELP, 0, (LPARAM)&Help, TRUE);
+}
+
 LRESULT
 W32kDefWindowProc(
     _Inout_ PW32K_WINDOW Window,
@@ -1732,7 +2093,7 @@ W32kDefWindowProc(
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
 
-    if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
+    if ((Window->Flags & W32K_WINDOW_KERNEL_DESTROYED) || !W32kDefWindowProcActs(Message))
         return 0;
 
     switch (Message)
@@ -1757,6 +2118,17 @@ W32kDefWindowProc(
 
         case WM_NCMOUSELEAVE:
             W32kScrollNcMouseLeave(Window);
+            return 0;
+
+        case WM_NCPOINTERDOWN:
+        case WM_NCPOINTERUPDATE:
+        case WM_NCPOINTERUP:
+        case WM_POINTERDOWN:
+        case WM_POINTERUPDATE:
+        case WM_POINTERUP:
+        case WM_POINTERWHEEL:
+        case WM_POINTERHWHEEL:
+            W32kDefPointerMessage(Window, Message, WParam);
             return 0;
 
         case WM_SETICON:
@@ -1789,10 +2161,11 @@ W32kDefWindowProc(
             return W32kDefGetText(Window, WParam, (PVOID)LParam, Ansi, KernelLParam);
 
         case WM_SETTEXT:
-            if (!W32kDefSetText(Window, (LPCVOID)LParam, Ansi, KernelLParam))
-                return FALSE;
-            W32kNotifyWinEvent(EVENT_OBJECT_NAMECHANGE, Window, OBJID_WINDOW, CHILDID_SELF);
-            return TRUE;
+            return W32kDefSetText(Window, (LPCVOID)LParam, Ansi, KernelLParam, WParam == W32K_SETTEXT_QUIET);
+
+        case WM_NCDESTROY:
+            W32kSetWindowText(Window, NULL);
+            return 0;
 
         case WM_CLOSE:
             W32kDestroyWindow(Window);
@@ -1811,14 +2184,14 @@ W32kDefWindowProc(
             if (Window->Style & WS_CHILD)
             {
                 if (Window->Parent != NULL)
-                    W32kSendMessage(Window->Parent, Message, WParam, LParam, FALSE);
+                    W32kSendMessage(Window->Parent, Message, (WPARAM)W32kWindowHandle(Window), LParam, FALSE);
                 return 0;
             }
             Point.x = (SHORT)LOWORD(LParam);
             Point.y = (SHORT)HIWORD(LParam);
             HitTest = W32kDefNcHitTest(Window, Point);
-            /* A right click on the caption shows the system menu */
-            if (HitTest == HTCAPTION || HitTest == HTSYSMENU)
+            /* A right click on the caption or on its minimize button shows the system menu */
+            if (HitTest == HTCAPTION || HitTest == HTSYSMENU || HitTest == HTMINBUTTON)
                 W32kDefTrackSystemMenu(Window, Point.x, Point.y);
             return 0;
 
@@ -1864,9 +2237,9 @@ W32kDefWindowProc(
                 State->F10Key = FALSE;
                 if (WParam == VK_F4)
                 {
-                    Root = W32kRootWindow(Window);
-                    if ((Root->Class == NULL || !(Root->Class->Style & CS_NOCLOSE)) && Root->Thread != NULL &&
-                        W32kThreadQueue(Root->Thread) != NULL)
+                    Root = (PW32K_WINDOW)W32kThreadInput(W32kGetCurrentThread())->Active;
+                    if (Root != NULL && (Root->Class == NULL || !(Root->Class->Style & CS_NOCLOSE)) &&
+                        Root->Thread != NULL && W32kThreadQueue(Root->Thread) != NULL)
                     {
                         W32kPostMessage(W32kThreadQueue(Root->Thread), W32kWindowHandle(Root), WM_SYSCOMMAND, SC_CLOSE, 0);
                     }
@@ -1949,19 +2322,27 @@ W32kDefWindowProc(
         case WM_ERASEBKGND:
         case WM_ICONERASEBKGND:
         {
+            W32K_THREAD_LOCK WindowLock;
             RECT Client;
+            LRESULT Filled = 0;
 
             if (Window->Class == NULL || Window->Class->Background == 0)
                 return 0;
-            if (Window->Class->Style & CS_PARENTDC)
+            Client.left = 0;
+            Client.top = 0;
+            Client.right = Window->ClientRect.right - Window->ClientRect.left;
+            Client.bottom = Window->ClientRect.bottom - Window->ClientRect.top;
+            W32kThreadLock(Window, &WindowLock);
+            W32kLeaveUser();
+            W32kMergeFramesUnder((HDC)WParam, &Client);
+            W32kEnterUserExclusive();
+            if (W32kWindowAlive(Window) && Window->Class != NULL && Window->Class->Background != 0)
             {
-                Client.left = 0;
-                Client.top = 0;
-                Client.right = Window->ClientRect.right - Window->ClientRect.left;
-                Client.bottom = Window->ClientRect.bottom - Window->ClientRect.top;
-                return W32kFillDcBackground((HDC)WParam, &Client, Window->Class->Background);
+                Filled = W32kFillDcBackground((HDC)WParam, (Window->Class->Style & CS_PARENTDC) ? &Client : NULL,
+                                              Window->Class->Background);
             }
-            return W32kFillDcBackground((HDC)WParam, NULL, Window->Class->Background);
+            W32kThreadUnlock(&WindowLock);
+            return Filled;
         }
 
         case WM_PAINT:
@@ -2033,6 +2414,10 @@ W32kDefWindowProc(
                 return W32kDefSendTo(Window->Parent, Message, WParam, LParam, FALSE);
             return 0;
 
+        case W32K_WM_KEYF1:
+            W32kSendWindowHelp(Window);
+            return 0;
+
         case WM_HELP:
             W32kDefSendTo(W32kDefGetParent(Window), WM_HELP, WParam, LParam, KernelLParam);
             return 0;
@@ -2071,6 +2456,14 @@ W32kDefWindowProc(
             W32kDefInputLangChange(Window, WParam, LParam);
             return 0;
 
+        case WM_CHANGEUISTATE:
+        case WM_UPDATEUISTATE:
+            W32kDefUiState(Window, Message == WM_UPDATEUISTATE, WParam, LParam);
+            return 0;
+
+        case WM_QUERYUISTATE:
+            return Window->UiState;
+
         case WM_CTLCOLORMSGBOX:
         case WM_CTLCOLOREDIT:
         case WM_CTLCOLORLISTBOX:
@@ -2080,14 +2473,14 @@ W32kDefWindowProc(
         case WM_CTLCOLORSTATIC:
             return (LRESULT)W32kDefControlColor((HDC)WParam, Message - WM_CTLCOLORMSGBOX);
 
-        case WM_NCDESTROY:
-        case WM_DESTROY:
-        case WM_CREATE:
-        case WM_GETMINMAXINFO:
-        case WM_STYLECHANGING:
-        case WM_STYLECHANGED:
+        case W32K_WM_CTLCOLOR:
+            return (LRESULT)W32kDefControlColor((HDC)WParam, min(HIWORD(LParam), CTLCOLOR_STATIC));
+
+        case WM_GETTITLEBARINFOEX:
+            return W32kDefGetTitleBarInfo(Window, (PTITLEBARINFOEX)LParam, KernelLParam);
+
         default:
-            /* TODO: keyboard and mouse defaults, the system menu, icons and IME messages */
+            ASSERT(FALSE);
             return 0;
     }
 }

@@ -26,6 +26,8 @@
 #include "dbt.h"
 #include "wine/asm.h"
 #include "wine/debug.h"
+#include <w32kshared.h>
+#include "ownwindow.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(msg);
 WINE_DECLARE_DEBUG_CHANNEL(relay);
@@ -41,7 +43,33 @@ static inline void free_buffer( void *static_buffer, void *buffer )
     if (buffer != static_buffer) HeapFree( GetProcessHeap(), 0, buffer );
 }
 
-#ifdef __i386__
+#if defined(__i386__) && defined(_MSC_VER) && !defined(__clang__)
+static __declspec(naked) LRESULT WINPROC_wrapper( WNDPROC proc, HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam )
+{
+    __asm
+    {
+        push ebp
+        mov ebp, esp
+        push edi
+        push esi
+        push ebx
+        xor edi, edi
+        sub esp, 12
+        push [ebp+24]
+        push [ebp+20]
+        push [ebp+16]
+        push [ebp+12]
+        mov eax, [ebp+8]
+        call eax
+        lea esp, [ebp-12]
+        pop ebx
+        pop esi
+        pop edi
+        leave
+        ret
+    }
+}
+#elif defined(__i386__)
 /* Some window procedures modify registers they shouldn't, or are not
  * properly declared stdcall; so we need a small assembly wrapper to
  * call them. */
@@ -79,6 +107,9 @@ __ASM_GLOBAL_FUNC( WINPROC_wrapper,
                    __ASM_CFI(".cfi_def_cfa %esp,4\n\t")
                    __ASM_CFI(".cfi_same_value %ebp\n\t")
                    "ret" )
+#elif defined(_M_AMD64) && !defined(_M_ARM64EC)
+extern LRESULT CALL_EXTERN_WNDPROC( WNDPROC proc, HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam );
+#define WINPROC_wrapper CALL_EXTERN_WNDPROC
 #else
 static inline LRESULT WINPROC_wrapper( WNDPROC proc, HWND hwnd, UINT msg,
                                        WPARAM wParam, LPARAM lParam )
@@ -168,6 +199,24 @@ static inline BOOL WINPROC_TestLBForStr( HWND hwnd, UINT msg )
 }
 
 
+/* messages whose text or structure cannot be converted when it is missing */
+static BOOL has_no_data( UINT msg )
+{
+    switch (msg)
+    {
+    case WM_NCCREATE:
+    case WM_CREATE:
+    case WM_MDICREATE:
+    case WM_GETTEXT:
+    case WM_ASKCBFORMATNAME:
+    case EM_GETLINE:
+        return TRUE;
+    default:
+        return FALSE;
+    }
+}
+
+
 /**********************************************************************
  *	     WINPROC_CallProcAtoW
  *
@@ -179,6 +228,8 @@ LRESULT WINPROC_CallProcAtoW( winproc_callback_t callback, HWND hwnd, UINT msg, 
     LRESULT ret = 0;
 
     TRACE( "(hwnd=%p,msg=%s,wp=%08Ix,lp=%08Ix)\n", hwnd, SPY_GetMsgName(msg, hwnd), wParam, lParam );
+
+    if (!lParam && has_no_data( msg )) return callback( hwnd, msg, wParam, lParam, result, arg );
 
     switch(msg)
     {
@@ -439,6 +490,8 @@ static LRESULT WINPROC_CallProcWtoA( winproc_callback_t callback, HWND hwnd, UIN
     LRESULT ret = 0;
 
     TRACE( "(hwnd=%p,msg=%s,wp=%08Ix,lp=%08Ix)\n", hwnd, SPY_GetMsgName(msg, hwnd), wParam, lParam );
+
+    if (!lParam && has_no_data( msg )) return callback( hwnd, msg, wParam, lParam, result, arg );
 
     switch(msg)
     {
@@ -837,7 +890,8 @@ NTSTATUS WINAPI User32CallWinProc( void *args, ULONG size )
                         buffer, params->ansi );
     }
 
-    result = deliver_win_proc_params( params );
+    if (params->mapping == WMCHAR_MAP_TIMERPROC) result = dispatch_timer_proc_params( params );
+    else result = deliver_win_proc_params( params );
 
     if (packed_size)
     {
@@ -884,7 +938,8 @@ LRESULT WINAPI DECLSPEC_HOTPATCH CallWindowProcA( WNDPROC func, HWND hwnd, UINT 
     struct win_proc_params params;
 
     params.func = func;
-    if (!NtUserMessageCall( hwnd, msg, wParam, lParam, &params, NtUserCallWindowProc, TRUE ))
+    if (!W32kClientCallProcParams( hwnd, msg, wParam, lParam, TRUE, &params ) &&
+        !NtUserMessageCall( hwnd, msg, wParam, lParam, &params, NtUserCallWindowProc, TRUE ))
         return 0;
     return dispatch_win_proc_params( &params );
 }
@@ -900,7 +955,8 @@ LRESULT WINAPI CallWindowProcW( WNDPROC func, HWND hwnd, UINT msg, WPARAM wParam
     struct win_proc_params params;
 
     params.func = func;
-    if (!NtUserMessageCall( hwnd, msg, wParam, lParam, &params, NtUserCallWindowProc, FALSE ))
+    if (!W32kClientCallProcParams( hwnd, msg, wParam, lParam, FALSE, &params ) &&
+        !NtUserMessageCall( hwnd, msg, wParam, lParam, &params, NtUserCallWindowProc, FALSE ))
         return 0;
     return dispatch_win_proc_params( &params );
 }
@@ -1135,22 +1191,69 @@ struct wow_handlers16 wow_handlers =
 #define GhostWndProcA DefWindowProcA
 #define GhostWndProcW DefWindowProcW
 
-static const struct ntuser_client_procs_table client_procs =
+NTSYSAPI LRESULT WINAPI NtdllDefWindowProc_A( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam );
+NTSYSAPI LRESULT WINAPI NtdllDefWindowProc_W( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam );
+NTSYSAPI LRESULT WINAPI NtdllDialogWndProc_A( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam );
+NTSYSAPI LRESULT WINAPI NtdllDialogWndProc_W( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam );
+
+static struct
 {
+    struct ntuser_client_procs_table table;
+    ntuser_client_func_ptr defwnd_A, defwnd_W, dialog_A, dialog_W; /* what the ntdll exports call */
+} client_procs =
+{
+    {
 #define USER_FUNC(name,proc) .A[proc] = { name##A }, .W[proc] = { name##W },
-    ALL_NTUSER_CLIENT_PROCS
+        ALL_NTUSER_CLIENT_PROCS
 #undef USER_FUNC
+    },
+    { DefWindowProcA }, { DefWindowProcW }, { DialogWndProcA }, { DialogWndProcW }
 };
+
+C_ASSERT( FIELD_OFFSET( __typeof__(client_procs), defwnd_A ) == sizeof(struct ntuser_client_procs_table) );
+
+static const ntuser_client_func_ptr *client_procs_A, *client_procs_W;
+
+/* the procedures behind params->func, as the kernel resolves them; it alone knows the handles of converted procedures */
+BOOL resolve_window_proc( struct win_proc_params *params )
+{
+    ULONG_PTR func = (ULONG_PTR)params->func;
+    unsigned int i;
+
+    if (!client_procs_A || !client_procs_W) return FALSE;
+    if (func >> 16 == W32K_WINPROC_HANDLE)
+    {
+        if ((i = func & 0xffff) >= NTUSER_NB_PROCS) return FALSE;
+        params->procA = client_procs_A[i][0];
+        params->procW = client_procs_W[i][0];
+    }
+    else
+    {
+        params->procA = params->func;
+        params->procW = params->func;
+    }
+    return TRUE;
+}
 
 void winproc_init(void)
 {
     const ntuser_client_func_ptr *ptr_A, *ptr_W, *ptr_workers;
 
-    RtlInitializeNtUserPfn( client_procs.A, sizeof(client_procs.A),
-                            client_procs.W, sizeof(client_procs.W),
-                            client_procs.workers, sizeof(client_procs.workers) );
+    /* the exports of user32 forward to ntdll, so the published procedures are those of ntdll */
+    client_procs.table.A[NTUSER_WNDPROC_DEFWND][0] = NtdllDefWindowProc_A;
+    client_procs.table.W[NTUSER_WNDPROC_DEFWND][0] = NtdllDefWindowProc_W;
+    client_procs.table.A[NTUSER_WNDPROC_DIALOG][0] = NtdllDialogWndProc_A;
+    client_procs.table.W[NTUSER_WNDPROC_DIALOG][0] = NtdllDialogWndProc_W;
+    RtlInitializeNtUserPfn( client_procs.table.A, sizeof(client_procs.table.A),
+                            client_procs.table.W, sizeof(client_procs.table.W),
+                            client_procs.table.workers,
+                            sizeof(client_procs) - FIELD_OFFSET( struct ntuser_client_procs_table, workers ) );
     RtlRetrieveNtUserPfn( (const void **)&ptr_A, (const void **)&ptr_W, (const void **)&ptr_workers );
-    NtUserInitializeClientPfnArrays( ptr_A, ptr_W, ptr_workers, user32_module );
+    if (!NtUserInitializeClientPfnArrays( ptr_A, ptr_W, ptr_workers, user32_module ))
+    {
+        client_procs_W = ptr_W;
+        client_procs_A = ptr_A;
+    }
 #ifndef _WIN64
     fixup_forwards();
 #endif

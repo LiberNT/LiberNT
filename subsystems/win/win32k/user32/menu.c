@@ -285,6 +285,13 @@ INT WINAPI GetMenuStringA( HMENU menu, UINT item, char *str, INT count, UINT fla
 
     TRACE( "menu=%p item=%04x ptr=%p len=%d flags=%04x\n", menu, item, str, count, flags );
 
+    if (str && count) str[0] = 0;
+    if (!IsMenu( menu ))
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return 0;
+    }
+
     info.cbSize = sizeof(info);
     info.fMask = MIIM_STRING;
     info.dwTypeData = str;
@@ -306,6 +313,13 @@ INT WINAPI GetMenuStringW( HMENU menu, UINT item, WCHAR *str, INT count, UINT fl
     int ret;
 
     TRACE( "menu=%p item=%04x ptr=%p len=%d flags=%04x\n", menu, item, str, count, flags );
+
+    if (str && count) str[0] = 0;
+    if (!IsMenu( menu ))
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return 0;
+    }
 
     info.cbSize = sizeof(info);
     info.fMask = MIIM_STRING;

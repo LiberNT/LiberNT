@@ -1,5 +1,5 @@
 
-set(W32KSVC_LIST ${REACTOS_SOURCE_DIR}/subsystems/win/win32k/include/w32ksvc.h)
+set(W32KSVC_LIST ${LIBERNT_SOURCE_DIR}/subsystems/win/win32k/include/w32ksvc.h)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${W32KSVC_LIST})
 file(STRINGS ${W32KSVC_LIST} W32KSVC_LINES REGEX "^[ \t]*W32KSVC\\(")
 set(W32U_SPEC "")
@@ -35,7 +35,7 @@ add_library(win32u MODULE
 set_target_properties(win32u PROPERTIES LINKER_LANGUAGE "C")
 set_module_type(win32u module)
 add_dependencies(win32u psdk asm)
-add_cd_file(TARGET win32u DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET win32u DESTINATION libernt/system32 FOR all)
 
 if(STACK_PROTECTOR)
     target_compile_options(win32u PRIVATE -fno-stack-protector)

@@ -7,6 +7,7 @@
 #include "dxgkrnl_private.h"
 #include "handles.h"
 #include "dxgmms2_client.h"
+#include "../dxgmms2/preemption_interface.h"
 
 #define DXGKP_MMS2_CANARY 0x324D4D5343414E59ULL
 
@@ -198,6 +199,25 @@ NTSTATUS DxgkpMms2QueryContextStreamInterface(_In_ DXGMMS2_ADAPTER_HANDLE Mms2Ad
         return STATUS_REVISION_MISMATCH;
     *ContextStreamInterface = Buffer.Interface;
     return STATUS_SUCCESS;
+}
+
+PDXGMMS2_BEGIN_PREEMPTION
+DxgkpMms2QueryPreemption(_In_ DXGMMS2_ADAPTER_HANDLE Adapter)
+{
+    DXGMMS2_PRIORITY_INTERFACE Interface = {0};
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    if (!Adapter || !DxgkpMms2AcquireProviderCall())
+        return NULL;
+    Interface.Scheduler.Size = sizeof(Interface);
+    Interface.Scheduler.Version = DXGMMS2_SCHEDULER_VERSION_1;
+    Status = DxgkpMms2Provider.QuerySchedulerInterface(Adapter, &Interface.Scheduler);
+    DxgkpMms2ReleaseProviderCall();
+    if (!NT_SUCCESS(Status) || Interface.Scheduler.Size != sizeof(Interface) ||
+        Interface.Scheduler.Version != DXGMMS2_SCHEDULER_VERSION_1)
+        return NULL;
+    return Interface.BeginPreemption;
 }
 
 NTSTATUS DxgkpMms2QuerySchedulerInterface(_In_ DXGMMS2_ADAPTER_HANDLE Mms2Adapter, _Out_ DXGMMS2_SCHEDULER_INTERFACE_V1 *SchedulerInterface)
@@ -403,7 +423,8 @@ NTSTATUS DxgkpMms2QueryVidMmInterface(_In_ DXGMMS2_ADAPTER_HANDLE Mms2Adapter, _
         Buffer.Interface.Start == NULL || Buffer.Interface.Stop == NULL || Buffer.Interface.SetSegment == NULL ||
         Buffer.Interface.ReservePlacement == NULL || Buffer.Interface.ReleasePlacement == NULL ||
         Buffer.Interface.SetPlacementState == NULL || Buffer.Interface.QuerySegmentStatus == NULL ||
-        Buffer.Interface.FindEvictionCandidate == NULL || Buffer.Interface.ReleaseAllPlacements == NULL)
+        Buffer.Interface.FindEvictionCandidate == NULL || Buffer.Interface.ReleaseAllPlacements == NULL ||
+        Buffer.Interface.HoldPlacement == NULL || Buffer.Interface.ReleaseHeldPlacements == NULL)
         return STATUS_REVISION_MISMATCH;
     *VidMmInterface = Buffer.Interface;
     return STATUS_SUCCESS;

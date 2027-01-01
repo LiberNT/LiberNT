@@ -18,6 +18,8 @@
 
 #include "wine/debug.h"
 #include <w32kshared.h>
+#include <w32kframe.h>
+#include <libernt/lntspi.h>
 #include "w32kclientp.h"
 
 /* LastSystemRITEventTickCount of KUSER_SHARED_DATA (offset 0x2e4 in ntddk.h), which win32k sets on each input event */
@@ -123,11 +125,19 @@ W32kClientSystemMetric(
     INT Index)
 {
     const W32K_USER_SYSTEM_INFO *System = W32kClientSystemInfo();
+    const LONG *Metrics;
 
     if (System == NULL)
         return 0;
+    Metrics = W32kClientVirtualDpi() != 0 ? System->LogicalMetrics : System->Metrics;
+    if ((Index == SM_CXFRAME || Index == SM_CYFRAME || Index == SM_CXPADDEDBORDER) &&
+        NtCurrentTeb()->Peb->ImageSubSystemMajorVersion < 6)
+    {
+        return Index == SM_CXPADDEDBORDER ? 0 : ReadNoFence(&Metrics[Index]) +
+                                                    ReadNoFence(&Metrics[SM_CXPADDEDBORDER]);
+    }
     if (Index >= 0 && Index < W32K_SYSTEM_METRIC_COUNT)
-        return *(volatile const LONG *)&System->Metrics[Index];
+        return ReadNoFence(&Metrics[Index]);
     switch (Index)
     {
     case SM_REMOTESESSION:
@@ -155,49 +165,68 @@ W32kClientSystemMetricForDpi(
 {
     const W32K_USER_SYSTEM_INFO *System = W32kClientSystemInfo();
     UINT SystemDpi = System != NULL && System->SystemDpi != 0 ? System->SystemDpi : USER_DEFAULT_SCREEN_DPI;
-    INT Value = W32kClientSystemMetric(Index);
 
-    if (Dpi == 0 || Dpi == SystemDpi)
-        return Value;
-    switch (Index)
+    /* The padded border of an old image is folded into its frame for the system DPI only */
+    if (Index >= 0 && Index < W32K_SYSTEM_METRIC_COUNT && System != NULL)
     {
-    case SM_CXICON:
-    case SM_CYICON:
-        return MulDiv(32, Dpi, USER_DEFAULT_SCREEN_DPI);
-    case SM_CXCURSOR:
-    case SM_CYCURSOR:
-        Value = MulDiv(32, Dpi, USER_DEFAULT_SCREEN_DPI);
-        return Value >= 64 ? 64 : Value >= 48 ? 48 : 32;
-    case SM_CXSMICON:
-    case SM_CYSMICON:
-        return MulDiv(16, Dpi, USER_DEFAULT_SCREEN_DPI) & ~1;
-    case SM_CXVSCROLL:
-    case SM_CYHSCROLL:
-    case SM_CYCAPTION:
-    case SM_CYVTHUMB:
-    case SM_CXHTHUMB:
-    case SM_CYVSCROLL:
-    case SM_CXHSCROLL:
-    case SM_CYMENU:
-    case SM_CXSIZE:
-    case SM_CYSIZE:
-    case SM_CXFRAME:
-    case SM_CYFRAME:
-    case SM_CXICONSPACING:
-    case SM_CYICONSPACING:
-    case SM_CYSMCAPTION:
-    case SM_CXSMSIZE:
-    case SM_CYSMSIZE:
-    case SM_CXMENUSIZE:
-    case SM_CYMENUSIZE:
-    case SM_CXMENUCHECK:
-    case SM_CYMENUCHECK:
-    case SM_CXPADDEDBORDER:
-        /* FIXME: the kernel derives these from the metrics at the given DPI; this scales the system DPI value */
-        return MulDiv(Value, Dpi, SystemDpi);
-    default:
-        return Value;
+        if (W32kClientVirtualDpi() == 0 && Dpi == SystemDpi)
+            return ReadNoFence(&System->Metrics[Index]);
+        if (W32kClientVirtualDpi() != 0 && Dpi == USER_DEFAULT_SCREEN_DPI)
+            return ReadNoFence(&System->LogicalMetrics[Index]);
     }
+    return NtUserScaleSystemMetricForDPIWithoutCache(Index, Dpi);
+}
+
+static
+BOOL
+W32kClientAdjustWindowRect(
+    RECT *Rect,
+    const struct adjust_window_rect_params *Params)
+{
+    LONG Border, Frame, Padding;
+
+    if (Rect == NULL)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    Frame = W32kClientSystemMetricForDpi(SM_CXFRAME, Params->dpi);
+    Padding = W32kClientSystemMetricForDpi(SM_CXPADDEDBORDER, Params->dpi);
+    /* An old image knows no padded border: its sizing frame includes it, and a caption alone gets none */
+    if (NtCurrentTeb()->Peb->ImageSubSystemMajorVersion < 6)
+    {
+        Frame += Padding;
+        Padding = 0;
+    }
+    Border = W32kFrameBorderWidth(Params->style & ~WS_MINIMIZE, Params->ex_style,
+                                  W32kClientSystemMetricForDpi(SM_CXDLGFRAME, Params->dpi), Frame, Padding);
+    if (Params->ex_style & WS_EX_CLIENTEDGE)
+        Border += W32kClientSystemMetricForDpi(SM_CXEDGE, Params->dpi);
+    Rect->left -= Border;
+    Rect->top -= Border;
+    Rect->right += Border;
+    Rect->bottom += Border;
+    if ((Params->style & WS_CAPTION) == WS_CAPTION)
+        Rect->top -= W32kClientSystemMetricForDpi((Params->ex_style & WS_EX_TOOLWINDOW) ? SM_CYSMCAPTION : SM_CYCAPTION,
+                                                  Params->dpi);
+    if (Params->menu)
+        Rect->top -= W32kClientSystemMetricForDpi(SM_CYMENU, Params->dpi);
+    return TRUE;
+}
+
+/* What the kernel keeps in W32K_PROCESS_LIGHT_COLORS, for the colors read without a call */
+static LONG W32kClientLightColors;
+
+BOOL
+W32kClientUseLightColors(
+    BOOL Light)
+{
+    LNTSWITCH Switch = { sizeof(Switch), Light };
+
+    if (!NtUserSystemParametersInfo(SPI_SETLNTUSESLIGHTCOLORS, 0, &Switch, 0))
+        return FALSE;
+    WriteNoFence(&W32kClientLightColors, Light != FALSE);
+    return TRUE;
 }
 
 static
@@ -210,6 +239,14 @@ W32kClientSystemColor(
 
     if (System == NULL || Index >= W32K_SYSTEM_COLOR_COUNT)
         return 0;
+    if (ReadNoFence(&W32kClientLightColors) && ReadNoFence(&System->ThemeActive) &&
+        !(W32K_FRAME_COLORS & (1u << Index)))
+    {
+        if (Code == NtUserCallOneParam_GetSysColor)
+            return *(volatile const ULONG *)&System->LightColors[Index];
+        if (Code == NtUserCallOneParam_GetSysColorBrush && *(volatile const ULONG64 *)&System->LightColorBrushes[Index] != 0)
+            return (ULONG_PTR)*(volatile const ULONG64 *)&System->LightColorBrushes[Index];
+    }
     switch (Code)
     {
     case NtUserCallOneParam_GetSysColor:
@@ -228,6 +265,7 @@ W32kClientScreenRect(
     BOOL Virtual)
 {
     const W32K_USER_SYSTEM_INFO *System = W32kClientSystemInfo();
+    ULONG VirtualDpi = W32kClientVirtualDpi();
 
     if (Rect == NULL)
         return FALSE;
@@ -236,8 +274,9 @@ W32kClientScreenRect(
         SetRectEmpty(Rect);
         return FALSE;
     }
-    /* FIXME: the rectangle in the coordinates of the thread's DPI awareness */
     *Rect = Virtual ? System->VirtualScreen : System->PrimaryMonitor;
+    if (VirtualDpi != 0)
+        W32kDpiRectToLogical(Rect, VirtualDpi);
     return TRUE;
 }
 
@@ -333,6 +372,7 @@ W32kClientMonitors(
     return Count;
 }
 
+/* The rectangle is one of the screen's own pixels */
 ULONG
 W32kClientMonitorFromRect(
     const RECT *Rect,
@@ -344,9 +384,24 @@ W32kClientMonitorFromRect(
 
     if (Rect == NULL)
         return 0;
-    /* FIXME: the rectangle in the coordinates of the thread's DPI awareness */
     Index = W32kPickMonitor(Views, Count, Rect, Flags);
     return Index == W32K_NO_MONITOR ? 0 : Views[Index].Handle;
+}
+
+static
+ULONG
+W32kClientMonitorFromThreadRect(
+    const RECT *Rect,
+    DWORD Flags)
+{
+    ULONG VirtualDpi = W32kClientVirtualDpi();
+    RECT Physical;
+
+    if (Rect == NULL || VirtualDpi == 0)
+        return W32kClientMonitorFromRect(Rect, Flags);
+    Physical = *Rect;
+    W32kDpiRectToPhysical(&Physical, VirtualDpi);
+    return W32kClientMonitorFromRect(&Physical, Flags);
 }
 
 static
@@ -357,6 +412,7 @@ W32kClientGetMonitorInfo(
 {
     W32K_MONITOR_VIEW Views[W32K_MAX_MONITORS];
     ULONG Count = W32kClientMonitors(Views);
+    ULONG VirtualDpi = W32kClientVirtualDpi();
     ULONG Index;
 
     if (Info == NULL || (Info->cbSize != sizeof(MONITORINFOEXW) && Info->cbSize != sizeof(MONITORINFO)))
@@ -365,10 +421,14 @@ W32kClientGetMonitorInfo(
     {
         if (Handle == 0 || Views[Index].Handle != Handle)
             continue;
-        /* FIXME: the rectangles in the coordinates of the thread's DPI awareness */
         Info->rcMonitor = Views[Index].Monitor;
         if (!IntersectRect(&Info->rcWork, &Views[Index].Work, &Views[Index].Monitor))
             SetRectEmpty(&Info->rcWork);
+        if (VirtualDpi != 0)
+        {
+            W32kDpiRectToLogical(&Info->rcMonitor, VirtualDpi);
+            W32kDpiRectToLogical(&Info->rcWork, VirtualDpi);
+        }
         Info->dwFlags = (Views[Index].Flags & W32K_MONITOR_PRIMARY) ? MONITORINFOF_PRIMARY : 0;
         if (Info->cbSize == sizeof(MONITORINFOEXW))
         {
@@ -397,14 +457,17 @@ NtUserCallTwoParam(
     case NtUserCallTwoParam_GetMonitorInfo:
         return W32kClientGetMonitorInfo((ULONG)Argument1, (MONITORINFO *)Argument2);
     case NtUserCallTwoParam_MonitorFromRect:
-        return W32kClientMonitorFromRect((const RECT *)Argument1, (DWORD)Argument2);
+        return W32kClientMonitorFromThreadRect((const RECT *)Argument1, (DWORD)Argument2);
     case NtUserCallTwoParam_GetDialogProc:
+        if ((Argument1 >> 16) != W32K_WINPROC_HANDLE)
+            return Argument1;
+        return NtUserGetCPD(NULL, W32K_CPD_RESOLVE | (Argument2 ? W32K_CPD_ANSI : 0), Argument1);
     case NtUserAllocWinProc:
-        /* FIXME: dialog procedures are kept as set, without the thunks that call them in the other character set */
-        return Argument1;
+        return NtUserGetCPD(NULL, W32K_CPD_ALLOCATE | (Argument2 ? W32K_CPD_ANSI : 0), Argument1);
     case NtUserCallTwoParam_GetMenuInfo:
         return W32kClientGetMenuInfo(UlongToHandle(Argument1), (MENUINFO *)Argument2);
     case NtUserCallTwoParam_AdjustWindowRect:
+        return W32kClientAdjustWindowRect((RECT *)Argument1, (const struct adjust_window_rect_params *)Argument2);
     case NtUserCallTwoParam_SetIconParam:
     case NtUserCallTwoParam_SetIMECompositionRect:
         /* TODO: answer from the session's shared window state, or through the Windows 11 service that does the same */
@@ -452,6 +515,49 @@ NtUserCallHwnd(
     }
 }
 
+static
+BOOL
+W32kClientMirrorRgn(
+    HWND Window,
+    HRGN Region)
+{
+    RGNDATA *Data;
+    HRGN Mirrored = NULL;
+    RECT *Rects;
+    RECT Bounds;
+    DWORD Size;
+    DWORD Index;
+    LONG Left;
+    BOOL Result = FALSE;
+
+    if (!GetWindowRect(Window, &Bounds))
+        return FALSE;
+    Size = NtGdiGetRegionData(Region, 0, NULL);
+    if (Size == 0)
+        return FALSE;
+    Data = HeapAlloc(GetProcessHeap(), 0, Size);
+    if (Data == NULL)
+        return FALSE;
+    if (NtGdiGetRegionData(Region, Size, Data) != 0)
+    {
+        Rects = (RECT *)Data->Buffer;
+        for (Index = 0; Index < Data->rdh.nCount; Index++)
+        {
+            Left = Rects[Index].left;
+            Rects[Index].left = Bounds.right - Bounds.left - Rects[Index].right;
+            Rects[Index].right = Bounds.right - Bounds.left - Left;
+        }
+        Mirrored = NtGdiExtCreateRegion(NULL, Size, Data);
+    }
+    if (Mirrored != NULL)
+    {
+        Result = NtGdiCombineRgn(Region, Mirrored, NULL, RGN_COPY) != ERROR;
+        NtGdiDeleteObjectApp(Mirrored);
+    }
+    HeapFree(GetProcessHeap(), 0, Data);
+    return Result;
+}
+
 ULONG_PTR
 WINAPI
 NtUserCallHwndParam(
@@ -490,12 +596,16 @@ NtUserCallHwndParam(
     case NtUserCallHwndParam_GetWinMonitorDpi:
     case NtUserCallHwndParam_IsChild:
     case NtUserCallHwndParam_MapWindowPoints:
-    case NtUserCallHwndParam_MirrorRgn:
     case NtUserCallHwndParam_ScreenToClient:
     case NtUserCallHwndParam_SendHardwareInput:
+        /* TODO: answer from the session's shared window state, or through the Windows 11 service that does the same */
+        return 0;
+    case NtUserCallHwndParam_MirrorRgn:
+        return W32kClientMirrorRgn(Window, UlongToHandle((ULONG)Parameter));
     case NtUserCallHwndParam_SetDialogInfo:
         return NtUserSetDialogPointer(Window, (void *)Parameter);
     case NtUserCallHwndParam_SetMDIClientInfo:
+        return W32kClientSetMdiInfo(Window, Parameter);
     case NtUserCallHwndParam_SetRawWindowPos:
         /* TODO: answer from the session's shared window state, or through the Windows 11 service that does the same */
         return 0;

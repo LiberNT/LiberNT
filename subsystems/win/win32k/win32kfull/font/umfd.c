@@ -6,8 +6,10 @@
  */
 
 #include "fontp.h"
+#include "glyphcache.h"
 
 #define W32K_UMFD_TAG 'dfmU'
+#define W32K_UMFD_GLYPH_ROOM 0xC000U
 
 typedef struct _W32K_UMFD_PENDING
 {
@@ -100,12 +102,13 @@ W32kUmfdCall(
     Pending = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*Pending), W32K_UMFD_TAG);
     if (Pending == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
-    Pending->Reply = ExAllocatePoolZero(PagedPool, sizeof(W32K_UMFD_REPLY) + DataRoom, W32K_UMFD_TAG);
+    Pending->Reply = ExAllocatePoolUninitialized(PagedPool, sizeof(W32K_UMFD_REPLY) + DataRoom, W32K_UMFD_TAG);
     if (Pending->Reply == NULL)
     {
         ExFreePoolWithTag(Pending, W32K_UMFD_TAG);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
+    RtlZeroMemory(Pending->Reply, sizeof(*Pending->Reply));
     KeInitializeEvent(&Pending->Done, NotificationEvent, FALSE);
     Pending->Request = Request;
     Pending->DataRoom = DataRoom;
@@ -384,7 +387,7 @@ W32kUmfdApplyName(
     W32kUmfdCopyName(Current, *Slot);
     if (wcscmp(Current, Value) == 0)
         return;
-    free(*Slot);
+    W32kFontFree(*Slot);
     *Slot = Value[0] != 0 ? (char *)W32kFontWcsdup(Value) : NULL;
 }
 
@@ -435,15 +438,19 @@ W32kUmfdApplyFont(
 
 static
 PW32K_UMFD_REQUEST
-W32kUmfdNewRequest(
+W32kUmfdNewSizedRequest(
     _In_ W32K_UMFD_CODE Code,
-    _In_opt_ struct gdi_font *Font)
+    _In_opt_ struct gdi_font *Font,
+    _In_ ULONG DataSize)
 {
-    PW32K_UMFD_REQUEST Request = ExAllocatePoolZero(PagedPool, sizeof(*Request), W32K_UMFD_TAG);
+    PW32K_UMFD_REQUEST Request;
 
+    ASSERT(DataSize <= W32K_UMFD_MAX_DATA);
+    Request = ExAllocatePoolZero(PagedPool, sizeof(*Request) + DataSize, W32K_UMFD_TAG);
     if (Request == NULL)
         return NULL;
     Request->Code = Code;
+    Request->DataSize = DataSize;
     if (Font != NULL)
     {
         Request->HasFont = TRUE;
@@ -460,19 +467,11 @@ W32kUmfdNewRequest(
 
 static
 PW32K_UMFD_REQUEST
-W32kUmfdNewDataRequest(
+W32kUmfdNewRequest(
     _In_ W32K_UMFD_CODE Code,
-    _In_ ULONG DataSize)
+    _In_opt_ struct gdi_font *Font)
 {
-    PW32K_UMFD_REQUEST Request;
-
-    ASSERT(DataSize <= W32K_UMFD_MAX_DATA);
-    Request = ExAllocatePoolZero(PagedPool, sizeof(*Request) + DataSize, W32K_UMFD_TAG);
-    if (Request == NULL)
-        return NULL;
-    Request->Code = Code;
-    Request->DataSize = DataSize;
-    return Request;
+    return W32kUmfdNewSizedRequest(Code, Font, 0);
 }
 
 static
@@ -681,7 +680,7 @@ W32kUmfdAddMemoryFont(
     Font = ExAllocatePoolZero(PagedPool, sizeof(*Font), W32K_UMFD_TAG);
     if (Font == NULL)
         return 0;
-    Request = W32kUmfdNewDataRequest(W32kUmfdAddMemFont, (ULONG)Size);
+    Request = W32kUmfdNewSizedRequest(W32kUmfdAddMemFont, NULL, (ULONG)Size);
     if (Request == NULL)
     {
         ExFreePoolWithTag(Font, W32K_UMFD_TAG);
@@ -791,28 +790,81 @@ static UINT umfd_get_font_data(struct gdi_font *font, UINT table, UINT offset, v
 
 static UINT umfd_get_aa_flags(struct gdi_font *font, UINT aa_flags, BOOL antialias_fakes)
 {
-    PW32K_UMFD_REQUEST Request = W32kUmfdNewRequest(W32kUmfdGetAaFlags, font);
+    PW32K_UMFD_REQUEST Request;
     PW32K_UMFD_REPLY Reply;
     UINT Result = aa_flags;
 
+    if (W32kGlyphCacheFindSmoothing(font, aa_flags, antialias_fakes, &Result))
+        return Result;
+    Request = W32kUmfdNewRequest(W32kUmfdGetAaFlags, font);
     if (Request == NULL)
         return aa_flags;
     Request->Arg[0] = aa_flags;
     Request->Arg[1] = antialias_fakes;
     Reply = W32kUmfdFontCall(Request, font, 0, FALSE);
     if (Reply != NULL)
+    {
         Result = Reply->Result;
+        W32kGlyphCacheAddSmoothing(font, aa_flags, antialias_fakes, Result);
+    }
     W32kUmfdFreeReply(Reply);
     W32kUmfdFreeRequest(Request);
     return Result;
 }
 
+/* Asks for the glyphs and the widths of several characters at once; those the host does not answer stay unanswered */
+BOOLEAN
+W32kUmfdGetCharMetricsOf(
+    _Inout_ struct gdi_font *Font,
+    _Inout_updates_(Count) PW32K_UMFD_CHAR Chars,
+    _In_ ULONG Count)
+{
+    PW32K_UMFD_REQUEST Request;
+    PW32K_UMFD_REPLY Reply;
+    ULONG Size = Count * sizeof(*Chars);
+    ULONG Index;
+    BOOLEAN Answered;
+
+    ASSERT(Count != 0);
+    ASSERT(Count <= W32K_UMFD_MAX_CHARS);
+    Request = W32kUmfdNewSizedRequest(W32kUmfdGetCharMetrics, Font, Size);
+    if (Request == NULL)
+        return FALSE;
+    Request->Arg[0] = Count;
+    RtlCopyMemory(W32K_UMFD_REQUEST_DATA(Request), Chars, Size);
+    Reply = W32kUmfdFontCall(Request, Font, Size, TRUE);
+    Answered = Reply != NULL && Reply->Result == Count && Reply->DataSize == Size;
+    if (Answered)
+    {
+        for (Index = 0; Index < Count; Index++)
+        {
+            PW32K_UMFD_CHAR Char = &((PW32K_UMFD_CHAR)W32K_UMFD_REPLY_DATA(Reply))[Index];
+
+            if (Char->Code != Chars[Index].Code)
+            {
+                Answered = FALSE;
+                break;
+            }
+            W32kGlyphCacheAddIndex(Font, Char->Code, TRUE, Char->Found, Char->Glyph);
+        }
+    }
+    if (Answered)
+        RtlCopyMemory(Chars, W32K_UMFD_REPLY_DATA(Reply), Size);
+    W32kUmfdFreeReply(Reply);
+    W32kUmfdFreeRequest(Request);
+    return Answered;
+}
+
 static BOOL umfd_get_glyph_index(struct gdi_font *font, UINT *glyph, BOOL use_encoding)
 {
-    PW32K_UMFD_REQUEST Request = W32kUmfdNewRequest(W32kUmfdGetGlyphIndex, font);
+    PW32K_UMFD_REQUEST Request;
     PW32K_UMFD_REPLY Reply;
+    UINT Code = *glyph;
     BOOL Result = FALSE;
 
+    if (W32kGlyphCacheFindIndex(font, glyph, use_encoding, &Result))
+        return Result;
+    Request = W32kUmfdNewRequest(W32kUmfdGetGlyphIndex, font);
     if (Request == NULL)
         return FALSE;
     Request->Arg[0] = *glyph;
@@ -822,6 +874,7 @@ static BOOL umfd_get_glyph_index(struct gdi_font *font, UINT *glyph, BOOL use_en
     {
         Result = Reply->Result;
         *glyph = Reply->Arg[0];
+        W32kGlyphCacheAddIndex(font, Code, use_encoding, Result, *glyph);
     }
     W32kUmfdFreeReply(Reply);
     W32kUmfdFreeRequest(Request);
@@ -847,24 +900,38 @@ static UINT umfd_get_default_glyph(struct gdi_font *font)
 static UINT umfd_get_glyph_outline(struct gdi_font *font, UINT glyph, UINT format, GLYPHMETRICS *gm, ABC *abc,
                                    UINT buflen, void *buf, const MAT2 *mat, BOOL tategaki)
 {
-    PW32K_UMFD_REQUEST Request = W32kUmfdNewRequest(W32kUmfdGetGlyphOutline, font);
+    const W32K_GLYPH_KEY Key = { glyph, format, tategaki != FALSE };
+    BOOLEAN Cached = mat == NULL && W32kGlyphCacheTakesFormat(format);
+    PW32K_UMFD_REQUEST Request;
     PW32K_UMFD_REPLY Reply;
     UINT Room = buf != NULL ? min(buflen, W32K_UMFD_MAX_DATA) : 0;
+    UINT AskedRoom = Cached ? max(Room, W32K_UMFD_GLYPH_ROOM) : Room;
     UINT Result = GDI_ERROR;
 
+    if (Cached && W32kGlyphCacheFind(font, &Key, gm, abc, Room, buf, &Result))
+        return Result;
+    Request = W32kUmfdNewRequest(W32kUmfdGetGlyphOutline, font);
     if (Request == NULL)
         return GDI_ERROR;
     Request->Arg[0] = glyph;
     Request->Arg[1] = format;
-    Request->Arg[2] = Room;
+    Request->Arg[2] = AskedRoom;
     Request->Arg[3] = tategaki;
-    Request->Arg[4] = buf != NULL;
+    Request->Arg[4] = AskedRoom != 0;
     if (mat != NULL)
     {
         Request->HasTransform = TRUE;
         Request->Transform = *mat;
     }
-    Reply = W32kUmfdFontCall(Request, font, Room, TRUE);
+    Reply = W32kUmfdFontCall(Request, font, AskedRoom, TRUE);
+    if (Reply != NULL && Reply->Result == GDI_ERROR && Cached)
+    {
+        /* An empty glyph and one that does not fit both fail; asked without a buffer the host tells its size */
+        W32kUmfdFreeReply(Reply);
+        Request->Arg[2] = 0;
+        Request->Arg[4] = FALSE;
+        Reply = W32kUmfdFontCall(Request, font, 0, TRUE);
+    }
     if (Reply != NULL)
     {
         Result = Reply->Result;
@@ -872,7 +939,11 @@ static UINT umfd_get_glyph_outline(struct gdi_font *font, UINT glyph, UINT forma
             *gm = Reply->GlyphMetrics;
         if (abc != NULL)
             *abc = Reply->Abc;
-        if (buf != NULL && Reply->DataSize != 0)
+        if (Cached && Result != GDI_ERROR && Result == Reply->DataSize)
+            W32kGlyphCacheAdd(font, &Key, &Reply->GlyphMetrics, &Reply->Abc, Result, W32K_UMFD_REPLY_DATA(Reply));
+        if (Room != 0 && (Reply->DataSize > Room || (Cached && Reply->DataSize == 0)))
+            Result = GDI_ERROR;
+        else if (Room != 0 && Reply->DataSize != 0)
             RtlCopyMemory(buf, W32K_UMFD_REPLY_DATA(Reply), Reply->DataSize);
     }
     W32kUmfdFreeReply(Reply);
@@ -977,7 +1048,7 @@ static UINT umfd_get_kerning_pairs(struct gdi_font *font, KERNINGPAIR **pairs)
         Room = Count * sizeof(KERNINGPAIR);
         Request->Arg[0] = Count;
         Reply = Room <= W32K_UMFD_MAX_DATA ? W32kUmfdFontCall(Request, font, Room, FALSE) : NULL;
-        if (Reply != NULL && Reply->Result == Count && Reply->DataSize == Room && (*pairs = malloc(Room)) != NULL)
+        if (Reply != NULL && Reply->Result == Count && Reply->DataSize == Room && (*pairs = W32kFontAlloc(Room, FALSE)) != NULL)
             RtlCopyMemory(*pairs, W32K_UMFD_REPLY_DATA(Reply), Room);
         else
             Count = 0;
@@ -993,6 +1064,7 @@ static void umfd_destroy_font(struct gdi_font *font)
     PW32K_UMFD_REPLY Reply;
 
     ASSERT(font->private != NULL);
+    W32kGlyphCacheFree(font);
     if (Request == NULL)
         return;
     Request->HasFont = FALSE;

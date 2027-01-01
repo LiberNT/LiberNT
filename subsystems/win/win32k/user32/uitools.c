@@ -30,6 +30,10 @@
 #include "controls.h"
 #include "wine/debug.h"
 
+/* the arrows of a menu that scrolls; not in the SDK headers */
+#define DFCS_MENUARROWUP 0x0008
+#define DFCS_MENUARROWDOWN 0x0010
+
 WINE_DEFAULT_DEBUG_CHANNEL(graphics);
 
 /* These tables are used in:
@@ -372,12 +376,20 @@ static BOOL UITOOLS95_DrawDiagEdge(HDC hdc, LPRECT rc,
     }
 
     /* Adjust rectangle if asked */
-    if(uFlags & BF_ADJUST)
+    if(retval && (uFlags & BF_ADJUST))
     {
-        if(uFlags & BF_LEFT)   rc->left   += add;
-        if(uFlags & BF_RIGHT)  rc->right  -= add;
-        if(uFlags & BF_TOP)    rc->top    += add;
-        if(uFlags & BF_BOTTOM) rc->bottom -= add;
+        for (; add > 0 && Width > 0 && Height > 0; add--)
+        {
+            int dx = max( 1, Width / Height );
+            int dy = max( 1, Height / Width );
+
+            if (uFlags & BF_TOP) rc->left += dx;
+            else rc->right -= dx;
+            if (uFlags & BF_RIGHT) rc->top += dy;
+            else rc->bottom -= dy;
+            Width -= dx;
+            Height -= dy;
+        }
     }
 
     /* Cleanup */
@@ -590,12 +602,32 @@ static BOOL UITOOLS95_DrawRectEdge(HDC hdc, LPRECT rc,
 }
 
 
+static BOOL is_dc( HDC hdc )
+{
+    switch (GetObjectType( hdc ))
+    {
+    case OBJ_DC:
+    case OBJ_MEMDC:
+    case OBJ_METADC:
+    case OBJ_ENHMETADC:
+        return TRUE;
+    default:
+        return FALSE;
+    }
+}
+
 /**********************************************************************
  *          DrawEdge   (USER32.@)
  */
 BOOL WINAPI DrawEdge( HDC hdc, LPRECT rc, UINT edge, UINT flags )
 {
     TRACE("%p %s %04x %04x\n", hdc, wine_dbgstr_rect(rc), edge, flags );
+
+    if (!is_dc( hdc ))
+    {
+        SetLastError( ERROR_INVALID_HANDLE );
+        return FALSE;
+    }
 
     if(flags & BF_DIAGONAL)
       return UITOOLS95_DrawDiagEdge(hdc, rc, edge, flags);
@@ -767,113 +799,67 @@ static BOOL UITOOLS95_DFC_ButtonCheck(HDC dc, LPRECT r, UINT uFlags)
 }
 
 
-/************************************************************************
- *	UITOOLS_DFC_ButtonRadio
- *
- * Draw a radio/radioimage/radiomask button coming from DrawFrameControl()
- *
- * Does a pretty good job in emulating MS behavior. Some quirks are
- * however there because MS uses a TrueType font (Marlett) to draw
- * the buttons.
- */
-static BOOL UITOOLS95_DFC_ButtonRadio(HDC dc, LPRECT r, UINT uFlags)
+/* The radio button is a circle of an even diameter near the center of the square; its rings are one twelfth of the square wide */
+static BOOL draw_frame_radio( HDC dc, const RECT *rect, UINT flags )
 {
-    RECT myr;
-    int i;
-    int SmallDiam = UITOOLS_MakeSquareRect(r, &myr);
-    int BorderShrink = SmallDiam / 16;
-    HPEN hpsave;
-    HBRUSH hbsave;
-    int xc, yc;
+    enum { none = -1, light_edge, dark_edge, light_inner, dark_inner, center, dot, colors };
+    HBRUSH brushes[colors];
+    int size, diameter, ring, bullet, left, top, x, y;
+    UINT type = flags & 0xff;
+    RECT square = *rect;
 
-    if(BorderShrink < 1) BorderShrink = 1;
+    if (type == DFCS_BUTTONRADIOIMAGE) FillRect( dc, rect, GetStockObject( BLACK_BRUSH ));
+    else if (type == DFCS_BUTTONRADIOMASK) FillRect( dc, rect, GetStockObject( WHITE_BRUSH ));
 
-    if((uFlags & 0xff) == DFCS_BUTTONRADIOIMAGE)
-        FillRect(dc, r, GetStockObject(BLACK_BRUSH));
-    else if((uFlags & 0xff) == DFCS_BUTTONRADIOMASK)
-        FillRect(dc, r, GetStockObject(WHITE_BRUSH));
+    size = UITOOLS_MakeSquareRect( &square, &square );
+    if (size <= 0) return TRUE;
+    diameter = max( 2 * ((3 * size + 6) / 7), 2 );
+    ring = max( diameter / 11, 1 );
+    bullet = 2 * ((3 * diameter + 4) / 14);
+    left = square.left + (size - diameter + 1) / 2;
+    top = square.top + (size - diameter) / 2;
 
-    xc = myr.left + SmallDiam - SmallDiam/2;
-    yc = myr.top  + SmallDiam - SmallDiam/2;
-
-    /* Define bounding box */
-    i = 14*SmallDiam/16;
-    SetRect(&myr, xc - i + i / 2, yc - i + i / 2, xc + i / 2, yc + i / 2);
-
-    if((uFlags & 0xff) == DFCS_BUTTONRADIOMASK)
+    if (type == DFCS_BUTTONRADIOMASK)
     {
-        hbsave = SelectObject(dc, GetStockObject(BLACK_BRUSH));
-        Ellipse(dc, myr.left, myr.top, myr.right, myr.bottom);
-        SelectObject(dc, hbsave);
+        for (x = 0; x < colors; x++) brushes[x] = GetStockObject( BLACK_BRUSH );
     }
     else
     {
-        if(uFlags & (DFCS_FLAT|DFCS_MONO))
-        {
-            hpsave = SelectObject(dc, SYSCOLOR_GetPen(COLOR_WINDOWFRAME));
-            hbsave = SelectObject(dc, GetSysColorBrush(COLOR_WINDOWFRAME));
-            Ellipse(dc, myr.left, myr.top, myr.right, myr.bottom);
-            SelectObject(dc, hbsave);
-            SelectObject(dc, hpsave);
-        }
-        else
-        {
-            hpsave = SelectObject(dc, SYSCOLOR_GetPen(COLOR_BTNHIGHLIGHT));
-            hbsave = SelectObject(dc, GetSysColorBrush(COLOR_BTNHIGHLIGHT));
-            Pie(dc, myr.left, myr.top, myr.right+1, myr.bottom+1, myr.left-1, myr.bottom, myr.right+1, myr.top);
+        BOOL mono = (flags & (DFCS_FLAT | DFCS_MONO)) != 0;
 
-            SelectObject(dc, SYSCOLOR_GetPen(COLOR_BTNSHADOW));
-            SelectObject(dc, GetSysColorBrush(COLOR_BTNSHADOW));
-            Pie(dc, myr.left, myr.top, myr.right+1, myr.bottom+1, myr.right+1, myr.top, myr.left-1, myr.bottom);
-
-            InflateRect(&myr, -BorderShrink, -BorderShrink);
-            SelectObject(dc, SYSCOLOR_GetPen(COLOR_3DLIGHT));
-            SelectObject(dc, GetSysColorBrush(COLOR_3DLIGHT));
-            Pie(dc, myr.left, myr.top, myr.right+1, myr.bottom+1, myr.left-1, myr.bottom, myr.right+1, myr.top);
-
-            SelectObject(dc, SYSCOLOR_GetPen(COLOR_3DDKSHADOW));
-            SelectObject(dc, GetSysColorBrush(COLOR_3DDKSHADOW));
-            Pie(dc, myr.left, myr.top, myr.right+1, myr.bottom+1, myr.right+1, myr.top, myr.left-1, myr.bottom);
-            SelectObject(dc, hbsave);
-            SelectObject(dc, hpsave);
-        }
-
-        i = 10*SmallDiam/16;
-        SetRect(&myr, xc - i + i / 2, yc - i + i / 2, xc + i / 2, yc + i / 2);
-        i= !(uFlags & (DFCS_INACTIVE|DFCS_PUSHED)) ? COLOR_WINDOW : COLOR_BTNFACE;
-        hpsave = SelectObject(dc, SYSCOLOR_GetPen(i));
-        hbsave = SelectObject(dc, GetSysColorBrush(i));
-        Ellipse(dc, myr.left, myr.top, myr.right, myr.bottom);
-        SelectObject(dc, hbsave);
-        SelectObject(dc, hpsave);
+        brushes[light_edge] = GetSysColorBrush( mono ? COLOR_WINDOWFRAME : COLOR_BTNHIGHLIGHT );
+        brushes[dark_edge] = GetSysColorBrush( mono ? COLOR_WINDOWFRAME : COLOR_BTNSHADOW );
+        brushes[light_inner] = GetSysColorBrush( mono ? COLOR_WINDOWFRAME : COLOR_3DLIGHT );
+        brushes[dark_inner] = GetSysColorBrush( mono ? COLOR_WINDOWFRAME : COLOR_3DDKSHADOW );
+        brushes[center] = GetSysColorBrush( (flags & (DFCS_INACTIVE | DFCS_PUSHED)) ? COLOR_BTNFACE : COLOR_WINDOW );
+        brushes[dot] = GetSysColorBrush( (flags & DFCS_INACTIVE) ? COLOR_BTNSHADOW : COLOR_WINDOWTEXT );
     }
 
-    if(uFlags & DFCS_CHECKED)
+    for (y = 0; y < diameter; y++)
     {
-        i = 6*SmallDiam/16;
-        i = i < 1 ? 1 : i;
-        SetRect(&myr, xc - i + i / 2, yc - i + i / 2, xc + i / 2, yc + i / 2);
+        int dy = 2 * y + 1 - diameter, start = 0, last = none;
 
-        i = uFlags & DFCS_INACTIVE ? COLOR_BTNSHADOW : COLOR_WINDOWTEXT;
-        hbsave = SelectObject(dc, GetSysColorBrush(i));
-        hpsave = SelectObject(dc, SYSCOLOR_GetPen(i));
-        Ellipse(dc, myr.left, myr.top, myr.right, myr.bottom);
-        SelectObject(dc, hpsave);
-        SelectObject(dc, hbsave);
+        for (x = 0; x <= diameter; x++)
+        {
+            int dx = 2 * x + 1 - diameter, distance = dx * dx + dy * dy, color = none;
+            BOOL dark = dx + dy < 0 || (dx + dy == 0 && dx > 0);
+
+            if (x == diameter || distance > diameter * diameter) color = none;
+            else if ((flags & DFCS_CHECKED) && distance <= bullet * bullet) color = dot;
+            else if (distance <= (diameter - 4 * ring) * (diameter - 4 * ring)) color = center;
+            else if (distance <= (diameter - 2 * ring) * (diameter - 2 * ring)) color = dark ? dark_inner : light_inner;
+            else color = dark ? dark_edge : light_edge;
+
+            if (color == last) continue;
+            if (last != none)
+            {
+                RECT run = { left + start, top + y, left + x, top + y + 1 };
+                FillRect( dc, &run, brushes[last] );
+            }
+            start = x;
+            last = color;
+        }
     }
-
-    /* FIXME: M$ has a polygon in the center at relative points: */
-    /* 0.476, 0.476 (times SmallDiam, SmallDiam) */
-    /* 0.476, 0.525 */
-    /* 0.500, 0.500 */
-    /* 0.500, 0.499 */
-    /* when the button is unchecked. The reason for it is unknown. The */
-    /* color is COLOR_BTNHIGHLIGHT, although the polygon gets painted at */
-    /* least 3 times (it looks like a clip-region when you see it happen). */
-    /* I do not really see a reason why this should be implemented. If you */
-    /* have a good reason, let me know. Maybe this is a quirk in the Marlett */
-    /* font. */
-
     return TRUE;
 }
 
@@ -894,7 +880,7 @@ static BOOL UITOOLS95_DrawFrameButton(HDC hdc, LPRECT rc, UINT uState)
     case DFCS_BUTTONRADIOIMAGE:
     case DFCS_BUTTONRADIOMASK:
     case DFCS_BUTTONRADIO:
-        return UITOOLS95_DFC_ButtonRadio(hdc, rc, uState);
+        return draw_frame_radio( hdc, rc, uState );
 
     default:
         WARN("Invalid button state=0x%04x\n", uState);
@@ -964,6 +950,20 @@ static BOOL UITOOLS95_DrawFrameCaption(HDC dc, LPRECT r, UINT uFlags)
 }
 
 
+/* A line of the size grip; the grip of the lower left corner is the mirror image of the one of the lower right corner */
+static void UITOOLS95_DrawGripLine(HDC dc, const RECT *r, const POINT *line, BOOL mirror)
+{
+    POINT points[4];
+    int i;
+
+    for (i = 0; i < 4; i++)
+    {
+        points[i] = line[i];
+        if (mirror) points[i].x = r->left + r->right - 1 - points[i].x;
+    }
+    Polygon(dc, points, 4);
+}
+
 /************************************************************************
  *      UITOOLS_DrawFrameScroll
  *
@@ -1023,6 +1023,7 @@ static BOOL UITOOLS95_DrawFrameScroll(HDC dc, LPRECT r, UINT uFlags)
         break;
 
     case DFCS_SCROLLSIZEGRIP:
+    case DFCS_SCROLLSIZEGRIPRIGHT:
         /* This one breaks the flow... */
         UITOOLS95_DrawRectEdge(dc, r, EDGE_BUMP, BF_MIDDLE | ((uFlags&(DFCS_MONO|DFCS_FLAT)) ? BF_MONO : 0), 1);
         hpsave = SelectObject(dc, GetStockObject(NULL_PEN));
@@ -1051,14 +1052,14 @@ static BOOL UITOOLS95_DrawFrameScroll(HDC dc, LPRECT r, UINT uFlags)
         Line[2].x = Line[3].x + d46;
         SelectObject(dc, hb);
         SelectObject(dc, hp);
-        Polygon(dc, Line, 4);
+        UITOOLS95_DrawGripLine(dc, r, Line, (uFlags & 0xff) == DFCS_SCROLLSIZEGRIPRIGHT);
 
         Line[1].y++; Line[2].x++;
         Line[0].y = Line[1].y + d93;
         Line[3].x = Line[2].x + d93;
         SelectObject(dc, hb2);
         SelectObject(dc, hp2);
-        Polygon(dc, Line, 4);
+        UITOOLS95_DrawGripLine(dc, r, Line, (uFlags & 0xff) == DFCS_SCROLLSIZEGRIPRIGHT);
 
         i = 398*SmallDiam/750;
         Line[0].y = r->bottom - i - 1;
@@ -1067,14 +1068,14 @@ static BOOL UITOOLS95_DrawFrameScroll(HDC dc, LPRECT r, UINT uFlags)
         Line[2].x = Line[3].x + d46;
         SelectObject(dc, hb);
         SelectObject(dc, hp);
-        Polygon(dc, Line, 4);
+        UITOOLS95_DrawGripLine(dc, r, Line, (uFlags & 0xff) == DFCS_SCROLLSIZEGRIPRIGHT);
 
         Line[1].y++; Line[2].x++;
         Line[0].y = Line[1].y + d93;
         Line[3].x = Line[2].x + d93;
         SelectObject(dc, hb2);
         SelectObject(dc, hp2);
-        Polygon(dc, Line, 4);
+        UITOOLS95_DrawGripLine(dc, r, Line, (uFlags & 0xff) == DFCS_SCROLLSIZEGRIPRIGHT);
 
         i = 210*SmallDiam/750;
         Line[0].y = r->bottom - i - 1;
@@ -1083,14 +1084,14 @@ static BOOL UITOOLS95_DrawFrameScroll(HDC dc, LPRECT r, UINT uFlags)
         Line[2].x = Line[3].x + d46;
         SelectObject(dc, hb);
         SelectObject(dc, hp);
-        Polygon(dc, Line, 4);
+        UITOOLS95_DrawGripLine(dc, r, Line, (uFlags & 0xff) == DFCS_SCROLLSIZEGRIPRIGHT);
 
         Line[1].y++; Line[2].x++;
         Line[0].y = Line[1].y + d93;
         Line[3].x = Line[2].x + d93;
         SelectObject(dc, hb2);
         SelectObject(dc, hp2);
-        Polygon(dc, Line, 4);
+        UITOOLS95_DrawGripLine(dc, r, Line, (uFlags & 0xff) == DFCS_SCROLLSIZEGRIPRIGHT);
 
         SelectObject(dc, hpsave);
         SelectObject(dc, hbsave);
@@ -1165,12 +1166,35 @@ static BOOL UITOOLS95_DrawFrameMenu(HDC dc, LPRECT r, UINT uFlags)
     switch(uFlags & 0xff)
     {
     case DFCS_MENUARROW:
+    case DFCS_MENUARROWRIGHT:
+    case DFCS_MENUARROWUP:
+    case DFCS_MENUARROWDOWN:
         i = 187*SmallDiam/750;
-        Points[2].x = myr.left + 468*SmallDiam/750;
-        Points[2].y = myr.top  + 352*SmallDiam/750+1;
-        Points[0].y = Points[2].y - i;
-        Points[1].y = Points[2].y + i;
-        Points[0].x = Points[1].x = Points[2].x - i;
+        /* the tip lies this far along the arrow's direction, its axis this far across it */
+        xc = 468*SmallDiam/750;
+        yc = 352*SmallDiam/750+1;
+        Points[0].x = Points[1].x = xc - i;
+        Points[0].y = yc - i;
+        Points[1].y = yc + i;
+        Points[2].x = xc;
+        Points[2].y = yc;
+        for (i = 0; i < 3; i++)
+        {
+            int along = Points[i].x, across = Points[i].y;
+
+            if ((uFlags & 0xff) == DFCS_MENUARROWRIGHT || (uFlags & 0xff) == DFCS_MENUARROWUP)
+                along = SmallDiam - 1 - along;
+            if ((uFlags & 0xff) == DFCS_MENUARROWUP || (uFlags & 0xff) == DFCS_MENUARROWDOWN)
+            {
+                Points[i].x = myr.left + across;
+                Points[i].y = myr.top + along;
+            }
+            else
+            {
+                Points[i].x = myr.left + along;
+                Points[i].y = myr.top + across;
+            }
+        }
         Polygon(dc, Points, 3);
         break;
 
@@ -1399,7 +1423,7 @@ BOOL WINAPI SubtractRect( LPRECT dest, const RECT *src1, const RECT *src2 )
     if (!dest) return FALSE;
     if (IsRectEmpty( src1 ))
     {
-        SetRectEmpty( dest );
+        *dest = *src1;
         return FALSE;
     }
     if (IntersectRect( &tmp, src1, src2 ))
@@ -1438,6 +1462,11 @@ INT WINAPI FillRect( HDC hdc, const RECT *rect, HBRUSH hbrush )
 
     if (hbrush <= (HBRUSH) (COLOR_MAX + 1)) hbrush = GetSysColorBrush( HandleToULong(hbrush) - 1 );
 
+    if (!is_dc( hdc ))
+    {
+        SetLastError( ERROR_INVALID_HANDLE );
+        return 0;
+    }
     prev_brush = SelectObject( hdc, hbrush );
     PatBlt( hdc, rect->left, rect->top,
               rect->right - rect->left, rect->bottom - rect->top, PATCOPY );
@@ -1489,6 +1518,8 @@ BOOL WINAPI DrawFocusRect( HDC hdc, const RECT* rc )
     INT oldDrawMode, oldBkMode;
     LOGBRUSH lb;
 
+    /* GetCurrentObject keeps the last error and fails for a metafile DC */
+    if (!GetCurrentObject(hdc, OBJ_BRUSH)) return FALSE;
     hOldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
     lb.lbStyle = BS_SOLID;
     lb.lbColor = 0;

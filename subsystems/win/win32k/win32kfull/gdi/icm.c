@@ -109,7 +109,7 @@ NtGdiGetColorSpaceforBitmap(
 {
     PW32K_BITMAP Bitmap;
 
-    Bitmap = W32kReferenceBitmap(Handle);
+    Bitmap = W32kReferenceBitmapInfo(Handle);
     if (Bitmap == NULL)
         return 0;
     /* TODO: the colour space a BITMAPV4HEADER or BITMAPV5HEADER gives a DIB; until then no bitmap has one */

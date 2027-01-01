@@ -957,16 +957,39 @@ IopReadDeviceNodeProperty(
         return IopReturnInstancePath(DeviceNode, Size, Data, RequiredSize, Type);
     }
 
-    if (IopIsSamePropertyKey(PropertyKey, &DEVPKEY_Device_DevNodeStatus) ||
+    if (IopIsSamePropertyKey(PropertyKey, &DEVPKEY_Device_ProblemStatus))
+    {
+        KeAcquireSpinLock(&IopDeviceTreeLock, &OldIrql);
+        Status = DeviceNode->ProblemStatus;
+        ASSERT(Status == STATUS_SUCCESS || (DeviceNode->Flags & DNF_HAS_PROBLEM));
+        KeReleaseSpinLock(&IopDeviceTreeLock, OldIrql);
+
+        if (Status == STATUS_SUCCESS) return STATUS_OBJECT_NAME_NOT_FOUND;
+        return IopReturnPropertyData(DEVPROP_TYPE_NTSTATUS, &Status, sizeof(Status), Size, Data, RequiredSize, Type);
+    }
+
+    if (IopIsSamePropertyKey(PropertyKey, &DEVPKEY_Device_Reported))
+    {
+        KeAcquireSpinLock(&IopDeviceTreeLock, &OldIrql);
+        Flag = (DeviceNode != IopRootDeviceNode && (DeviceNode->Flags & DNF_MADEUP)) ? DEVPROP_TRUE : DEVPROP_FALSE;
+        KeReleaseSpinLock(&IopDeviceTreeLock, OldIrql);
+
+        if (!Flag) return STATUS_OBJECT_NAME_NOT_FOUND;
+        return IopReturnPropertyData(DEVPROP_TYPE_BOOLEAN, &Flag, sizeof(Flag), Size, Data, RequiredSize, Type);
+    }
+
+    if (IopIsSamePropertyKey(PropertyKey, &DEVPKEY_Device_IsRebootRequired) ||
+        IopIsSamePropertyKey(PropertyKey, &DEVPKEY_Device_DevNodeStatus) ||
         IopIsSamePropertyKey(PropertyKey, &DEVPKEY_Device_ProblemCode) ||
         IopIsSamePropertyKey(PropertyKey, &DEVPKEY_Device_HasProblem))
     {
         PiQueryDevNodeStatus(DeviceNode, &DeviceStatus, &Problem);
 
-        if (IopIsSamePropertyKey(PropertyKey, &DEVPKEY_Device_HasProblem))
+        if (IopIsSamePropertyKey(PropertyKey, &DEVPKEY_Device_HasProblem) ||
+            IopIsSamePropertyKey(PropertyKey, &DEVPKEY_Device_IsRebootRequired))
         {
-            Flag = (DeviceStatus & DN_HAS_PROBLEM) ? DEVPROP_TRUE
-                                                   : DEVPROP_FALSE;
+            ULONG Bit = IopIsSamePropertyKey(PropertyKey, &DEVPKEY_Device_HasProblem) ? DN_HAS_PROBLEM : DN_NEED_RESTART;
+            Flag = (DeviceStatus & Bit) ? DEVPROP_TRUE : DEVPROP_FALSE;
 
             return IopReturnPropertyData(DEVPROP_TYPE_BOOLEAN,
                                          &Flag,
@@ -1009,6 +1032,12 @@ IopReadDeviceNodeProperty(
     if (IopIsSamePropertyKey(PropertyKey, &DEVPKEY_Device_Numa_Node))
     {
         Value = DeviceNode->NumaNodeIndex;
+        /* Zero is also the unassigned default. Only report node zero from an explicit property. */
+        if (!Value)
+        {
+            *Answered = FALSE;
+            return STATUS_OBJECT_NAME_NOT_FOUND;
+        }
 
         return IopReturnPropertyData(DEVPROP_TYPE_UINT32,
                                      &Value,

@@ -73,17 +73,17 @@ KdpHostUnresolved(VOID)
 #endif
 }
 
-#ifdef REMOTE_ASSISTANCE
-/* The debugger moved to another adapter; the answer to a new lookup shows that this one reaches the host */
+/* The adapter may be on another network now; the answer to a new lookup shows that it reaches the host */
 static
 VOID
 KdpStartNetwork(VOID)
 {
     KdIpInitialize();
+#ifdef REMOTE_ASSISTANCE
     if (KdNetOptions.HostName[0])
         KdNetOptions.HostIp = 0;
-}
 #endif
+}
 
 static
 BOOLEAN
@@ -579,6 +579,28 @@ KdpTerminalQueryKey(
     return Length;
 }
 
+/* The kernel holds the debugger port around both */
+static
+VOID
+NTAPI
+KdpTerminalSave(VOID)
+{
+    if (KdNetReady)
+        KdNicSave();
+}
+
+static
+VOID
+NTAPI
+KdpTerminalRestore(VOID)
+{
+    if (!KdNetReady)
+        return;
+
+    KdNicRestore();
+    KdpStartNetwork();
+}
+
 static
 VOID
 NTAPI
@@ -603,6 +625,8 @@ KdQueryTerminalInterface(
     Interface->QueryStatus = KdpTerminalQueryStatus;
     Interface->QueryKey = KdpTerminalQueryKey;
     Interface->SetHost = KdpTerminalSetHost;
+    Interface->Save = KdpTerminalSave;
+    Interface->Restore = KdpTerminalRestore;
     return STATUS_SUCCESS;
 }
 
@@ -652,6 +676,7 @@ KdSave(
 {
     UNREFERENCED_PARAMETER(SleepTransition);
 
+    KdpTerminalSave();
     return STATUS_SUCCESS;
 }
 
@@ -662,5 +687,6 @@ KdRestore(
 {
     UNREFERENCED_PARAMETER(SleepTransition);
 
+    KdpTerminalRestore();
     return STATUS_SUCCESS;
 }

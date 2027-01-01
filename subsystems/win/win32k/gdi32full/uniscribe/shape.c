@@ -23,12 +23,18 @@
 
 #include "windef.h"
 #include "winbase.h"
+#ifdef __LIBERNT__
+#include "wine/ntgdi.h"
+#else
 #include "ntgdi.h"
+#endif
 #include "winerror.h"
 #include "winuser.h"
 #include "winnls.h"
 #include "usp10.h"
+#ifndef __LIBERNT__
 #include "winternl.h"
+#endif
 
 #include "usp10_internal.h"
 
@@ -63,9 +69,33 @@ static HRESULT ContextualShape_Malayalam(HDC hdc, ScriptCache *psc, SCRIPT_ANALY
 static HRESULT ContextualShape_Khmer(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust);
 static HRESULT ContextualShape_Mongolian(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust);
 
+#ifdef __LIBERNT__
+typedef HRESULT (*ShapeCharGlyphPropProc)( HDC , ScriptCache*, SCRIPT_ANALYSIS*, const WCHAR*, const INT, const WORD*, const INT, WORD*, SCRIPT_CHARPROP*, SCRIPT_GLYPHPROP*);
+#else
 typedef VOID (*ShapeCharGlyphPropProc)( HDC , ScriptCache*, SCRIPT_ANALYSIS*, const WCHAR*, const INT, const WORD*, const INT, WORD*, SCRIPT_CHARPROP*, SCRIPT_GLYPHPROP*);
+#endif
 
 static void ShapeCharGlyphProp_Default( ScriptCache* psc, SCRIPT_ANALYSIS* psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD* pwLogClust, SCRIPT_CHARPROP* pCharProp, SCRIPT_GLYPHPROP* pGlyphProp);
+#ifdef __LIBERNT__
+static HRESULT ShapeCharGlyphProp_Control( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP* pCharProp, SCRIPT_GLYPHPROP *pGlyphProp );
+static HRESULT ShapeCharGlyphProp_Latin( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP* pCharProp, SCRIPT_GLYPHPROP *pGlyphProp );
+static HRESULT ShapeCharGlyphProp_Arabic( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP* pCharProp, SCRIPT_GLYPHPROP *pGlyphProp );
+static HRESULT ShapeCharGlyphProp_Hebrew( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP* pCharProp, SCRIPT_GLYPHPROP *pGlyphProp );
+static HRESULT ShapeCharGlyphProp_Thai( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp );
+static HRESULT ShapeCharGlyphProp_None( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp );
+static HRESULT ShapeCharGlyphProp_Tibet( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp );
+static HRESULT ShapeCharGlyphProp_Sinhala( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp );
+static HRESULT ShapeCharGlyphProp_Devanagari( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp );
+static HRESULT ShapeCharGlyphProp_Bengali( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp );
+static HRESULT ShapeCharGlyphProp_Gurmukhi( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp );
+static HRESULT ShapeCharGlyphProp_Gujarati( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp );
+static HRESULT ShapeCharGlyphProp_Oriya( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp );
+static HRESULT ShapeCharGlyphProp_Tamil( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp );
+static HRESULT ShapeCharGlyphProp_Telugu( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp );
+static HRESULT ShapeCharGlyphProp_Kannada( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp );
+static HRESULT ShapeCharGlyphProp_Malayalam( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp );
+static HRESULT ShapeCharGlyphProp_Khmer( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp );
+#else
 static void ShapeCharGlyphProp_Control( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP* pCharProp, SCRIPT_GLYPHPROP *pGlyphProp );
 static void ShapeCharGlyphProp_Latin( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP* pCharProp, SCRIPT_GLYPHPROP *pGlyphProp );
 static void ShapeCharGlyphProp_Arabic( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP* pCharProp, SCRIPT_GLYPHPROP *pGlyphProp );
@@ -84,6 +114,7 @@ static void ShapeCharGlyphProp_Telugu( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSI
 static void ShapeCharGlyphProp_Kannada( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp );
 static void ShapeCharGlyphProp_Malayalam( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp );
 static void ShapeCharGlyphProp_Khmer( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp );
+#endif
 
 extern const unsigned short indic_syllabic_table[];
 extern const unsigned short wine_shaping_table[];
@@ -551,6 +582,21 @@ static int GSUB_apply_feature_all_lookups(const void *header, LoadedFeature *fea
 {
     int i;
     int out_index = GSUB_E_NOGLYPH;
+#ifdef __LIBERNT__
+    int found, repeat;
+
+    TRACE("%i lookups\n", feature->lookup_count);
+    for (repeat = 0; repeat < 64; repeat++)
+    {
+        found = GSUB_E_NOGLYPH;
+        for (i = 0; i < feature->lookup_count && found == GSUB_E_NOGLYPH; i++)
+            found = OpenType_apply_GSUB_lookup(header, feature->lookups[i], glyphs, glyph_index, write_dir, glyph_count);
+        if (found == GSUB_E_NOGLYPH)
+            break;
+        out_index = found;
+    }
+    return out_index;
+#else
 
     TRACE("%i lookups\n", feature->lookup_count);
     for (i = 0; i < feature->lookup_count; i++)
@@ -569,6 +615,7 @@ static int GSUB_apply_feature_all_lookups(const void *header, LoadedFeature *fea
             out_index = out2;
     }
     return out_index;
+#endif
 }
 
 static OPENTYPE_TAG get_opentype_script(HDC hdc, const SCRIPT_ANALYSIS *psa,
@@ -707,26 +754,40 @@ static VOID *load_gdef_table(HDC hdc)
 
 static VOID load_ot_tables(HDC hdc, ScriptCache *psc)
 {
-    if (!psc->GSUB_Table)
-        psc->GSUB_Table = load_gsub_table(hdc);
-    if (!psc->GPOS_Table)
-        psc->GPOS_Table = load_gpos_table(hdc);
-    if (!psc->GDEF_Table)
-        psc->GDEF_Table = load_gdef_table(hdc);
+    /* A font's tables do not change, so a table it lacks is not asked for again. */
+    if (psc->ot_tables_loaded || !hdc)
+        return;
+    psc->GSUB_Table = load_gsub_table(hdc);
+    psc->GPOS_Table = load_gpos_table(hdc);
+    psc->GDEF_Table = load_gdef_table(hdc);
+    psc->ot_tables_loaded = TRUE;
 }
 
 int SHAPE_does_GSUB_feature_apply_to_chars(HDC hdc, SCRIPT_ANALYSIS *psa, ScriptCache *psc,
         const WCHAR *chars, int write_dir, int count, const char *feature)
 {
     WORD *glyphs;
+#ifdef __LIBERNT__
+    GLYPH_RUN run = { count, 2 * count, 0, FALSE, 2 * count };
+#else
     INT glyph_count = count;
+#endif
     INT rc;
 
     glyphs = calloc(count, 2 * sizeof(*glyphs));
+#ifdef __LIBERNT__
+    if (!glyphs) return 0;
+#endif
     NtGdiGetGlyphIndicesW(hdc, chars, count, glyphs, 0);
+#ifdef __LIBERNT__
+    rc = apply_GSUB_feature_to_glyph(hdc, psa, psc, glyphs, 0, write_dir, &run.count, feature);
+    if (rc > GSUB_E_NOGLYPH)
+        rc = count - run.count;
+#else
     rc = apply_GSUB_feature_to_glyph(hdc, psa, psc, glyphs, 0, write_dir, &glyph_count, feature);
     if (rc > GSUB_E_NOGLYPH)
         rc = count - glyph_count;
+#endif
     else
         rc = 0;
 
@@ -918,6 +979,9 @@ static HRESULT mark_invalid_combinations(HDC hdc, const WCHAR* pwcChars, INT cCh
     HRESULT hr = S_OK;
 
     context_type = malloc(cChars);
+#ifdef __LIBERNT__
+    if (!context_type) return E_OUTOFMEMORY;
+#endif
 
     /* Mark invalid combinations */
     for (i = 0; i < cChars; i++)
@@ -946,8 +1010,16 @@ static HRESULT ContextualShape_Control(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSI
     {
         switch (pwcChars[i])
         {
+#ifdef __LIBERNT__
+            case 0x000D:
+                if (!pwOutGlyphs[i])
+                    pwOutGlyphs[i] = psc->sfp.wgBlank;
+                break;
+            case 0x000A:
+#else
             case 0x000A:
             case 0x000D:
+#endif
                 pwOutGlyphs[i] = psc->sfp.wgBlank;
                 break;
             default:
@@ -1092,7 +1164,22 @@ static HRESULT ContextualShape_Arabic(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS
     load_ot_tables(hdc, psc);
 
     context_type = malloc(cChars);
+#ifdef __LIBERNT__
+    if (!context_type) return E_OUTOFMEMORY;
+    if ((SIZE_T)cChars > ~(SIZE_T)0 / sizeof(*context_shape))
+    {
+        free(context_type);
+        return E_OUTOFMEMORY;
+    }
+#endif
     context_shape = malloc(cChars * sizeof(*context_shape));
+#ifdef __LIBERNT__
+    if (!context_shape)
+    {
+        free(context_type);
+        return E_OUTOFMEMORY;
+    }
+#endif
 
     for (i = 0; i < cChars; i++)
         context_type[i] = get_table_entry_16( wine_shaping_table, pwcChars[i] );
@@ -1164,7 +1251,11 @@ static HRESULT ContextualShape_Arabic(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS
 
         if (!shaped)
         {
+#ifdef __LIBERNT__
+            if (context_shape[char_index] == Xn && glyph_index >= 0 && glyph_index < *pcGlyphs)
+#else
             if (context_shape[char_index] == Xn)
+#endif
             {
                 WORD newGlyph = pwOutGlyphs[glyph_index];
                 if (pwcChars[char_index] >= FIRST_ARABIC_CHAR && pwcChars[char_index] <= LAST_ARABIC_CHAR)
@@ -1351,7 +1442,22 @@ static HRESULT ContextualShape_Syriac(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS
         return E_INVALIDARG;
 
     context_type = malloc(cChars);
+#ifdef __LIBERNT__
+    if (!context_type) return E_OUTOFMEMORY;
+    if ((SIZE_T)cChars > ~(SIZE_T)0 / sizeof(*context_shape))
+    {
+        free(context_type);
+        return E_OUTOFMEMORY;
+    }
+#endif
     context_shape = malloc(cChars * sizeof(*context_shape));
+#ifdef __LIBERNT__
+    if (!context_shape)
+    {
+        free(context_type);
+        return E_OUTOFMEMORY;
+    }
+#endif
 
     for (i = 0; i < cChars; i++)
         context_type[i] = get_table_entry_16( wine_shaping_table, pwcChars[i] );
@@ -1512,7 +1618,13 @@ static HRESULT ContextualShape_Phags_pa(HDC hdc, ScriptCache *psc, SCRIPT_ANALYS
     if (!psc->GSUB_Table)
         return E_INVALIDARG;
 
+#ifdef __LIBERNT__
+    if ((SIZE_T)cChars > ~(SIZE_T)0 / sizeof(*context_shape)) return E_OUTOFMEMORY;
+#endif
     context_shape = malloc(cChars * sizeof(*context_shape));
+#ifdef __LIBERNT__
+    if (!context_shape) return E_OUTOFMEMORY;
+#endif
 
     for (i = 0; i < cChars; i++)
     {
@@ -1871,7 +1983,11 @@ static void SecondReorder_Blwf_follows_matra(const WCHAR *chars, const IndicSyll
 
         g_offset = (loc - s->blwf) - 1;
 
+#ifdef __LIBERNT__
+        if (loc != s->blwf && g->blwf + g_offset <= g->end)
+#else
         if (loc != s->blwf)
+#endif
         {
             WORD blwf = glyphs[g->blwf];
             TRACE("Doing reorder of Below-base to %i (glyph offset %i)\n",loc,g_offset);
@@ -1990,6 +2106,21 @@ static inline void shift_syllable_glyph_indices(IndicSyllable *glyph_index, INT 
     if (shift == 0)
         return;
 
+#ifdef __LIBERNT__
+    if (shift < 0)
+    {
+        INT *indices[] = { &glyph_index->start, &glyph_index->base, &glyph_index->end, &glyph_index->ralf, &glyph_index->blwf, &glyph_index->pref };
+        int i;
+
+        for (i = 0; i < _countof(indices); i++)
+        {
+            if (*indices[i] > index)
+                *indices[i] = max(*indices[i] + shift, index);
+        }
+        return;
+    }
+
+#endif
     if (glyph_index->start > index)
         glyph_index->start += shift;
     if (glyph_index->base > index)
@@ -2111,6 +2242,11 @@ static void Apply_Indic_PostBase(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa
             ralf = -1;
         }
 
+#ifdef __LIBERNT__
+        if (index + glyph_index->base + g_offset < 0 || index + glyph_index->base + g_offset + 1 >= *pcGlyphs)
+            break;
+
+#endif
         if (!modern)
         {
             WORD g = pwOutGlyphs[index+glyph_index->base+g_offset];
@@ -2212,7 +2348,11 @@ static void ShapeIndicSyllables(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa,
             Apply_Indic_BasicForm(hdc, psc, psa, pwChars, cChars, &syllables[c], pwOutGlyphs, pcGlyphs, pwLogClust, lexical, &glyph_indices, cjct);
         }
 
+#ifdef __LIBERNT__
+        if (second_reorder && glyph_indices.end < *pcGlyphs)
+#else
         if (second_reorder)
+#endif
             second_reorder(pwChars, &syllables[c], pwOutGlyphs, &glyph_indices, lexical);
 
         overall_shift += glyph_indices.end - old_end;
@@ -2308,12 +2448,25 @@ static HRESULT ContextualShape_Sinhala(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSI
         return E_INVALIDARG;
     }
 
+#ifdef __LIBERNT__
+    if ((SIZE_T)cChars > ~(SIZE_T)0 / (3 * sizeof(*input))) return E_OUTOFMEMORY;
+    input = malloc(cChars * (3 * sizeof(*input)));
+    if (!input) return E_OUTOFMEMORY;
+#else
     input = malloc(3 * cChars * sizeof(*input));
+#endif
 
     memcpy(input, pwcChars, cChars * sizeof(WCHAR));
 
     /* Step 1:  Decompose multi part vowels */
     DecomposeVowels(hdc, input,  &cCount, Sinhala_vowels, pwLogClust, cChars);
+#ifdef __LIBERNT__
+    if (cCount > cMaxGlyphs)
+    {
+        free(input);
+        return E_OUTOFMEMORY;
+    }
+#endif
 
     TRACE("New double vowel expanded string %s (%i)\n",debugstr_wn(input,cCount),cCount);
 
@@ -2377,7 +2530,13 @@ static HRESULT ContextualShape_Devanagari(HDC hdc, ScriptCache *psc, SCRIPT_ANAL
         return E_INVALIDARG;
     }
 
+#ifdef __LIBERNT__
+    if ((SIZE_T)cChars > ~(SIZE_T)0 / (sizeof(*input))) return E_OUTOFMEMORY;
+    input = malloc(cChars * (sizeof(*input)));
+    if (!input) return E_OUTOFMEMORY;
+#else
     input = malloc(cChars * sizeof(*input));
+#endif
     memcpy(input, pwcChars, cChars * sizeof(WCHAR));
 
     /* Step 1: Compose Consonant and Nukta */
@@ -2434,12 +2593,25 @@ static HRESULT ContextualShape_Bengali(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSI
         return E_INVALIDARG;
     }
 
+#ifdef __LIBERNT__
+    if ((SIZE_T)cChars > ~(SIZE_T)0 / (2 * sizeof(*input))) return E_OUTOFMEMORY;
+    input = malloc(cChars * (2 * sizeof(*input)));
+    if (!input) return E_OUTOFMEMORY;
+#else
     input = malloc(2 * cChars * sizeof(*input));
+#endif
     memcpy(input, pwcChars, cChars * sizeof(WCHAR));
 
     /* Step 1: Decompose Vowels and Compose Consonants */
     DecomposeVowels(hdc, input,  &cCount, Bengali_vowels, pwLogClust, cChars);
     ComposeConsonants(hdc, input, &cCount, Bengali_consonants, pwLogClust);
+#ifdef __LIBERNT__
+    if (cCount > cMaxGlyphs)
+    {
+        free(input);
+        return E_OUTOFMEMORY;
+    }
+#endif
     TRACE("New composed string %s (%i)\n",debugstr_wn(input,cCount),cCount);
 
     /* Step 2: Reorder within Syllables */
@@ -2454,10 +2626,21 @@ static HRESULT ContextualShape_Bengali(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSI
         if (cCount == 0 || input[cCount] == 0x0020) /* space */
         {
             int index = cCount;
+#ifdef __LIBERNT__
+            GLYPH_RUN run = { 1, 1, 0, FALSE, 1 };
+#else
             int gCount = 1;
+#endif
             if (index > 0) index++;
 
+#ifdef __LIBERNT__
+            if (index < *pcGlyphs)
+                apply_GSUB_feature_to_glyph(hdc, psa, psc, &pwOutGlyphs[index], 0, 1, &run.count, "init");
+            if (run.failed)
+                CONTAINING_RECORD(pcGlyphs, GLYPH_RUN, count)->failed = TRUE;
+#else
             apply_GSUB_feature_to_glyph(hdc, psa, psc, &pwOutGlyphs[index], 0, 1, &gCount, "init");
+#endif
         }
     }
 
@@ -2499,7 +2682,13 @@ static HRESULT ContextualShape_Gurmukhi(HDC hdc, ScriptCache *psc, SCRIPT_ANALYS
         return E_INVALIDARG;
     }
 
+#ifdef __LIBERNT__
+    if ((SIZE_T)cChars > ~(SIZE_T)0 / (sizeof(*input))) return E_OUTOFMEMORY;
+    input = malloc(cChars * (sizeof(*input)));
+    if (!input) return E_OUTOFMEMORY;
+#else
     input = malloc(cChars * sizeof(*input));
+#endif
     memcpy(input, pwcChars, cChars * sizeof(WCHAR));
 
     /* Step 1: Compose Consonants */
@@ -2544,7 +2733,13 @@ static HRESULT ContextualShape_Gujarati(HDC hdc, ScriptCache *psc, SCRIPT_ANALYS
         return E_INVALIDARG;
     }
 
+#ifdef __LIBERNT__
+    if ((SIZE_T)cChars > ~(SIZE_T)0 / (sizeof(*input))) return E_OUTOFMEMORY;
+    input = malloc(cChars * (sizeof(*input)));
+    if (!input) return E_OUTOFMEMORY;
+#else
     input = malloc(cChars * sizeof(*input));
+#endif
     memcpy(input, pwcChars, cChars * sizeof(WCHAR));
 
     /* Step 1: Reorder within Syllables */
@@ -2596,12 +2791,25 @@ static HRESULT ContextualShape_Oriya(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS 
         return E_INVALIDARG;
     }
 
+#ifdef __LIBERNT__
+    if ((SIZE_T)cChars > ~(SIZE_T)0 / (2 * sizeof(*input))) return E_OUTOFMEMORY;
+    input = malloc(cChars * (2 * sizeof(*input)));
+    if (!input) return E_OUTOFMEMORY;
+#else
     input = malloc(2 * cChars * sizeof(*input));
+#endif
     memcpy(input, pwcChars, cChars * sizeof(WCHAR));
 
     /* Step 1: Decompose Vowels and Compose Consonants */
     DecomposeVowels(hdc, input,  &cCount, Oriya_vowels, pwLogClust, cChars);
     ComposeConsonants(hdc, input, &cCount, Oriya_consonants, pwLogClust);
+#ifdef __LIBERNT__
+    if (cCount > cMaxGlyphs)
+    {
+        free(input);
+        return E_OUTOFMEMORY;
+    }
+#endif
     TRACE("New composed string %s (%i)\n",debugstr_wn(input,cCount),cCount);
 
     /* Step 2: Reorder within Syllables */
@@ -2647,12 +2855,25 @@ static HRESULT ContextualShape_Tamil(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS 
         return E_INVALIDARG;
     }
 
+#ifdef __LIBERNT__
+    if ((SIZE_T)cChars > ~(SIZE_T)0 / (2 * sizeof(*input))) return E_OUTOFMEMORY;
+    input = malloc(cChars * (2 * sizeof(*input)));
+    if (!input) return E_OUTOFMEMORY;
+#else
     input = malloc(2 * cChars * sizeof(*input));
+#endif
     memcpy(input, pwcChars, cChars * sizeof(WCHAR));
 
     /* Step 1: Decompose Vowels and Compose Consonants */
     DecomposeVowels(hdc, input,  &cCount, Tamil_vowels, pwLogClust, cChars);
     ComposeConsonants(hdc, input, &cCount, Tamil_consonants, pwLogClust);
+#ifdef __LIBERNT__
+    if (cCount > cMaxGlyphs)
+    {
+        free(input);
+        return E_OUTOFMEMORY;
+    }
+#endif
     TRACE("New composed string %s (%i)\n",debugstr_wn(input,cCount),cCount);
 
     /* Step 2: Reorder within Syllables */
@@ -2698,11 +2919,24 @@ static HRESULT ContextualShape_Telugu(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS
         return E_INVALIDARG;
     }
 
+#ifdef __LIBERNT__
+    if ((SIZE_T)cChars > ~(SIZE_T)0 / (2 * sizeof(*input))) return E_OUTOFMEMORY;
+    input = malloc(cChars * (2 * sizeof(*input)));
+    if (!input) return E_OUTOFMEMORY;
+#else
     input = malloc(2 * cChars * sizeof(*input));
+#endif
     memcpy(input, pwcChars, cChars * sizeof(WCHAR));
 
     /* Step 1: Decompose Vowels */
     DecomposeVowels(hdc, input,  &cCount, Telugu_vowels, pwLogClust, cChars);
+#ifdef __LIBERNT__
+    if (cCount > cMaxGlyphs)
+    {
+        free(input);
+        return E_OUTOFMEMORY;
+    }
+#endif
     TRACE("New composed string %s (%i)\n",debugstr_wn(input,cCount),cCount);
 
     /* Step 2: Reorder within Syllables */
@@ -2751,11 +2985,24 @@ static HRESULT ContextualShape_Kannada(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSI
         return E_INVALIDARG;
     }
 
+#ifdef __LIBERNT__
+    if ((SIZE_T)cChars > ~(SIZE_T)0 / (3 * sizeof(*input))) return E_OUTOFMEMORY;
+    input = malloc(cChars * (3 * sizeof(*input)));
+    if (!input) return E_OUTOFMEMORY;
+#else
     input = malloc(3 * cChars * sizeof(*input));
+#endif
     memcpy(input, pwcChars, cChars * sizeof(WCHAR));
 
     /* Step 1: Decompose Vowels */
     DecomposeVowels(hdc, input,  &cCount, Kannada_vowels, pwLogClust, cChars);
+#ifdef __LIBERNT__
+    if (cCount > cMaxGlyphs)
+    {
+        free(input);
+        return E_OUTOFMEMORY;
+    }
+#endif
     TRACE("New composed string %s (%i)\n",debugstr_wn(input,cCount),cCount);
 
     /* Step 2: Reorder within Syllables */
@@ -2797,11 +3044,24 @@ static HRESULT ContextualShape_Malayalam(HDC hdc, ScriptCache *psc, SCRIPT_ANALY
         return E_INVALIDARG;
     }
 
+#ifdef __LIBERNT__
+    if ((SIZE_T)cChars > ~(SIZE_T)0 / (2 * sizeof(*input))) return E_OUTOFMEMORY;
+    input = malloc(cChars * (2 * sizeof(*input)));
+    if (!input) return E_OUTOFMEMORY;
+#else
     input = malloc(2 * cChars * sizeof(*input));
+#endif
     memcpy(input, pwcChars, cChars * sizeof(WCHAR));
 
     /* Step 1: Decompose Vowels */
     DecomposeVowels(hdc, input,  &cCount, Malayalam_vowels, pwLogClust, cChars);
+#ifdef __LIBERNT__
+    if (cCount > cMaxGlyphs)
+    {
+        free(input);
+        return E_OUTOFMEMORY;
+    }
+#endif
     TRACE("New composed string %s (%i)\n",debugstr_wn(input,cCount),cCount);
 
     /* Step 2: Reorder within Syllables */
@@ -2836,7 +3096,13 @@ static HRESULT ContextualShape_Khmer(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS 
         return E_INVALIDARG;
     }
 
+#ifdef __LIBERNT__
+    if ((SIZE_T)cChars > ~(SIZE_T)0 / (sizeof(*input))) return E_OUTOFMEMORY;
+    input = malloc(cChars * (sizeof(*input)));
+    if (!input) return E_OUTOFMEMORY;
+#else
     input = malloc(cChars * sizeof(*input));
+#endif
     memcpy(input, pwcChars, cChars * sizeof(WCHAR));
 
     /* Step 1: Reorder within Syllables */
@@ -2880,7 +3146,13 @@ static HRESULT ContextualShape_Mongolian(HDC hdc, ScriptCache *psc, SCRIPT_ANALY
     if (!psc->GSUB_Table)
         return E_INVALIDARG;
 
+#ifdef __LIBERNT__
+    if ((SIZE_T)cChars > ~(SIZE_T)0 / sizeof(*context_shape)) return E_OUTOFMEMORY;
+#endif
     context_shape = malloc(cChars * sizeof(*context_shape));
+#ifdef __LIBERNT__
+    if (!context_shape) return E_OUTOFMEMORY;
+#endif
 
     for (i = 0; i < cChars; i++)
     {
@@ -2935,23 +3207,43 @@ static void ShapeCharGlyphProp_Default( ScriptCache* psc, SCRIPT_ANALYSIS* psa, 
 
     for (i = 0; i < cGlyphs; i++)
     {
+#ifdef __LIBERNT__
+        int char_index;
+#else
         int char_index[20];
+#endif
         int char_count = 0;
 
+#ifdef __LIBERNT__
+        k = char_index = USP10_FindGlyphInLogClust(pwLogClust, cChars, i);
+#else
         k = USP10_FindGlyphInLogClust(pwLogClust, cChars, i);
+#endif
         if (k>=0)
         {
             for (; k < cChars && pwLogClust[k] == i; k++)
+#ifdef __LIBERNT__
+                char_count++;
+#else
                 char_index[char_count++] = k;
+#endif
         }
 
         if (char_count == 0)
             continue;
 
+#ifdef __LIBERNT__
+        if (char_count ==1 && pwcChars[char_index] == 0x0020)  /* space */
+#else
         if (char_count ==1 && pwcChars[char_index[0]] == 0x0020)  /* space */
+#endif
         {
             pGlyphProp[i].sva.uJustification = SCRIPT_JUSTIFY_BLANK;
+#ifdef __LIBERNT__
+            pCharProp[char_index].fCanGlyphAlone = 1;
+#else
             pCharProp[char_index[0]].fCanGlyphAlone = 1;
+#endif
         }
         else
             pGlyphProp[i].sva.uJustification = SCRIPT_JUSTIFY_CHARACTER;
@@ -2961,7 +3253,11 @@ static void ShapeCharGlyphProp_Default( ScriptCache* psc, SCRIPT_ANALYSIS* psa, 
     UpdateClustersFromGlyphProp(cGlyphs, cChars, pwLogClust, pGlyphProp);
 }
 
+#ifdef __LIBERNT__
+static HRESULT ShapeCharGlyphProp_Latin( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp )
+#else
 static void ShapeCharGlyphProp_Latin( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp )
+#endif
 {
     int i;
 
@@ -2970,9 +3266,16 @@ static void ShapeCharGlyphProp_Latin( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS
     for (i = 0; i < cGlyphs; i++)
         if (pGlyphProp[i].sva.fZeroWidth)
             pGlyphProp[i].sva.uJustification = SCRIPT_JUSTIFY_NONE;
+#ifdef __LIBERNT__
+    return S_OK;
+#endif
 }
 
+#ifdef __LIBERNT__
+static HRESULT ShapeCharGlyphProp_Control( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp )
+#else
 static void ShapeCharGlyphProp_Control( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp )
+#endif
 {
     int i;
     for (i = 0; i < cGlyphs; i++)
@@ -2981,14 +3284,25 @@ static void ShapeCharGlyphProp_Control( HDC hdc, ScriptCache *psc, SCRIPT_ANALYS
         pGlyphProp[i].sva.fDiacritic = 0;
         pGlyphProp[i].sva.uJustification = SCRIPT_JUSTIFY_BLANK;
 
+#ifdef __LIBERNT__
+        pGlyphProp[i].sva.fZeroWidth = pwGlyphs[i] == psc->sfp.wgBlank && pwGlyphs[i] != psc->sfp.wgDefault;
+#else
         if (pwGlyphs[i] == psc->sfp.wgDefault)
             pGlyphProp[i].sva.fZeroWidth = 0;
         else
             pGlyphProp[i].sva.fZeroWidth = 1;
+#endif
     }
+#ifdef __LIBERNT__
+    return S_OK;
+#endif
 }
 
+#ifdef __LIBERNT__
+static HRESULT ShapeCharGlyphProp_Arabic( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp )
+#else
 static void ShapeCharGlyphProp_Arabic( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp )
+#endif
 {
     int i,k;
     int initGlyph, finaGlyph;
@@ -2996,6 +3310,9 @@ static void ShapeCharGlyphProp_Arabic( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSI
     BYTE *spaces;
 
     spaces = calloc(cGlyphs, sizeof(*spaces));
+#ifdef __LIBERNT__
+    if (!spaces) return E_OUTOFMEMORY;
+#endif
 
     if (psa->fLogicalOrder && psa->fRTL)
     {
@@ -3024,15 +3341,29 @@ static void ShapeCharGlyphProp_Arabic( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSI
 
     for (i = 0; i < cGlyphs; i++)
     {
+#ifdef __LIBERNT__
+        int char_index;
+#else
         int char_index[20];
+#endif
         int char_count = 0;
         BOOL isInit, isFinal;
 
+#ifdef __LIBERNT__
+        k = char_index = USP10_FindGlyphInLogClust(pwLogClust, cChars, i);
+#else
         k = USP10_FindGlyphInLogClust(pwLogClust, cChars, i);
+#endif
         if (k>=0)
         {
             for (; k < cChars && pwLogClust[k] == i; k++)
+#ifdef __LIBERNT__
+            {
+                char_count++;
+            }
+#else
                 char_index[char_count++] = k;
+#endif
         }
 
         isInit = (i == initGlyph || (i+dirR > 0 && i+dirR < cGlyphs && spaces[i+dirR]));
@@ -3043,14 +3374,30 @@ static void ShapeCharGlyphProp_Arabic( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSI
 
         if (char_count == 1)
         {
+#ifdef __LIBERNT__
+            if (pwcChars[char_index] == 0x0020)  /* space */
+#else
             if (pwcChars[char_index[0]] == 0x0020)  /* space */
+#endif
             {
                 pGlyphProp[i].sva.uJustification = SCRIPT_JUSTIFY_ARABIC_BLANK;
+#ifdef __LIBERNT__
+                pCharProp[char_index].fCanGlyphAlone = 1;
+#else
                 pCharProp[char_index[0]].fCanGlyphAlone = 1;
+#endif
             }
+#ifdef __LIBERNT__
+            else if (pwcChars[char_index] == 0x0640)  /* kashida */
+#else
             else if (pwcChars[char_index[0]] == 0x0640)  /* kashida */
+#endif
                 pGlyphProp[i].sva.uJustification = SCRIPT_JUSTIFY_ARABIC_KASHIDA;
+#ifdef __LIBERNT__
+            else if (pwcChars[char_index] == 0x0633)  /* SEEN */
+#else
             else if (pwcChars[char_index[0]] == 0x0633)  /* SEEN */
+#endif
             {
                 if (!isInit && !isFinal)
                     pGlyphProp[i].sva.uJustification = SCRIPT_JUSTIFY_ARABIC_SEEN_M;
@@ -3061,13 +3408,29 @@ static void ShapeCharGlyphProp_Arabic( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSI
             }
             else if (!isInit)
             {
+#ifdef __LIBERNT__
+                if (pwcChars[char_index] == 0x0628 ) /* BA */
+#else
                 if (pwcChars[char_index[0]] == 0x0628 ) /* BA */
+#endif
                     pGlyphProp[i].sva.uJustification = SCRIPT_JUSTIFY_ARABIC_BA;
+#ifdef __LIBERNT__
+                else if (pwcChars[char_index] == 0x0631 ) /* RA */
+#else
                 else if (pwcChars[char_index[0]] == 0x0631 ) /* RA */
+#endif
                     pGlyphProp[i].sva.uJustification = SCRIPT_JUSTIFY_ARABIC_RA;
+#ifdef __LIBERNT__
+                else if (pwcChars[char_index] == 0x0647 ) /* HA */
+#else
                 else if (pwcChars[char_index[0]] == 0x0647 ) /* HA */
+#endif
                     pGlyphProp[i].sva.uJustification = SCRIPT_JUSTIFY_ARABIC_HA;
+#ifdef __LIBERNT__
+                else if ((pwcChars[char_index] == 0x0627 || pwcChars[char_index] == 0x0625 || pwcChars[char_index] == 0x0623 || pwcChars[char_index] == 0x0622) ) /* alef-like */
+#else
                 else if ((pwcChars[char_index[0]] == 0x0627 || pwcChars[char_index[0]] == 0x0625 || pwcChars[char_index[0]] == 0x0623 || pwcChars[char_index[0]] == 0x0622) ) /* alef-like */
+#endif
                     pGlyphProp[i].sva.uJustification = SCRIPT_JUSTIFY_ARABIC_ALEF;
                 else
                     pGlyphProp[i].sva.uJustification = SCRIPT_JUSTIFY_NONE;
@@ -3079,7 +3442,11 @@ static void ShapeCharGlyphProp_Arabic( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSI
         }
         else if (char_count == 2)
         {
+#ifdef __LIBERNT__
+            if ((pwcChars[char_index] == 0x0628 && pwcChars[char_index + 1]== 0x0631) ||  (pwcChars[char_index] == 0x0631 && pwcChars[char_index + 1]== 0x0628)) /* BA+RA */
+#else
             if ((pwcChars[char_index[0]] == 0x0628 && pwcChars[char_index[1]]== 0x0631) ||  (pwcChars[char_index[0]] == 0x0631 && pwcChars[char_index[1]]== 0x0628)) /* BA+RA */
+#endif
                 pGlyphProp[i].sva.uJustification = SCRIPT_JUSTIFY_ARABIC_BARA;
             else if (!isInit)
                 pGlyphProp[i].sva.uJustification = SCRIPT_JUSTIFY_ARABIC_NORMAL;
@@ -3095,22 +3462,41 @@ static void ShapeCharGlyphProp_Arabic( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSI
     OpenType_GDEF_UpdateGlyphProps(psc, pwGlyphs, cGlyphs, pwLogClust, cChars, pGlyphProp);
     UpdateClustersFromGlyphProp(cGlyphs, cChars, pwLogClust, pGlyphProp);
     free(spaces);
+#ifdef __LIBERNT__
+    return S_OK;
+#endif
 }
 
+#ifdef __LIBERNT__
+static HRESULT ShapeCharGlyphProp_Hebrew( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp )
+#else
 static void ShapeCharGlyphProp_Hebrew( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp )
+#endif
 {
     int i,k;
 
     for (i = 0; i < cGlyphs; i++)
     {
+#ifdef __LIBERNT__
+        int char_index;
+#else
         int char_index[20];
+#endif
         int char_count = 0;
 
+#ifdef __LIBERNT__
+        k = char_index = USP10_FindGlyphInLogClust(pwLogClust, cChars, i);
+#else
         k = USP10_FindGlyphInLogClust(pwLogClust, cChars, i);
+#endif
         if (k>=0)
         {
             for (; k < cChars && pwLogClust[k] == i; k++)
+#ifdef __LIBERNT__
+                char_count++;
+#else
                 char_index[char_count++] = k;
+#endif
         }
 
         if (char_count == 0)
@@ -3118,16 +3504,28 @@ static void ShapeCharGlyphProp_Hebrew( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSI
         else
         {
             pGlyphProp[i].sva.uJustification = SCRIPT_JUSTIFY_CHARACTER;
+#ifdef __LIBERNT__
+            if (char_count ==1 && pwcChars[char_index] == 0x0020)  /* space */
+                pCharProp[char_index].fCanGlyphAlone = 1;
+#else
             if (char_count ==1 && pwcChars[char_index[0]] == 0x0020)  /* space */
                 pCharProp[char_index[0]].fCanGlyphAlone = 1;
+#endif
         }
     }
 
     OpenType_GDEF_UpdateGlyphProps(psc, pwGlyphs, cGlyphs, pwLogClust, cChars, pGlyphProp);
     UpdateClustersFromGlyphProp(cGlyphs, cChars, pwLogClust, pGlyphProp);
+#ifdef __LIBERNT__
+    return S_OK;
+#endif
 }
 
+#ifdef __LIBERNT__
+static HRESULT ShapeCharGlyphProp_Thai( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp )
+#else
 static void ShapeCharGlyphProp_Thai( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp )
+#endif
 {
     int i;
     int finaGlyph;
@@ -3149,14 +3547,26 @@ static void ShapeCharGlyphProp_Thai( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS 
     for (i = 0; i < cGlyphs; i++)
     {
         int k;
+#ifdef __LIBERNT__
+        int char_index;
+#else
         int char_index[20];
+#endif
         int char_count = 0;
 
+#ifdef __LIBERNT__
+        k = char_index = USP10_FindGlyphInLogClust(pwLogClust, cChars, i);
+#else
         k = USP10_FindGlyphInLogClust(pwLogClust, cChars, i);
+#endif
         if (k>=0)
         {
             for (; k < cChars && pwLogClust[k] == i; k++)
+#ifdef __LIBERNT__
+                char_count++;
+#else
                 char_index[char_count++] = k;
+#endif
         }
 
         if (i == finaGlyph)
@@ -3167,11 +3577,20 @@ static void ShapeCharGlyphProp_Thai( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS 
         if (char_count == 0)
             continue;
 
+#ifdef __LIBERNT__
+        if (char_count ==1 && pwcChars[char_index] == 0x0020)  /* space */
+            pCharProp[char_index].fCanGlyphAlone = 1;
+#else
         if (char_count ==1 && pwcChars[char_index[0]] == 0x0020)  /* space */
             pCharProp[char_index[0]].fCanGlyphAlone = 1;
+#endif
 
         /* handle Thai SARA AM (U+0E33) differently than GDEF */
+#ifdef __LIBERNT__
+        if (char_count == 1 && pwcChars[char_index] == 0x0e33)
+#else
         if (char_count == 1 && pwcChars[char_index[0]] == 0x0e33)
+#endif
             pGlyphProp[i].sva.fClusterStart = 0;
     }
 
@@ -3183,62 +3602,116 @@ static void ShapeCharGlyphProp_Thai( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS 
         if (!pGlyphProp[i].sva.fClusterStart)
             pGlyphProp[i-dirL].sva.uJustification = SCRIPT_JUSTIFY_NONE;
     }
+#ifdef __LIBERNT__
+    return S_OK;
+#endif
 }
 
+#ifdef __LIBERNT__
+static HRESULT ShapeCharGlyphProp_None( HDC hdc, ScriptCache* psc, SCRIPT_ANALYSIS* psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD* pwLogClust, SCRIPT_CHARPROP* pCharProp, SCRIPT_GLYPHPROP* pGlyphProp)
+#else
 static void ShapeCharGlyphProp_None( HDC hdc, ScriptCache* psc, SCRIPT_ANALYSIS* psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD* pwLogClust, SCRIPT_CHARPROP* pCharProp, SCRIPT_GLYPHPROP* pGlyphProp)
+#endif
 {
     int i,k;
 
     for (i = 0; i < cGlyphs; i++)
     {
+#ifdef __LIBERNT__
+        int char_index;
+#else
         int char_index[20];
+#endif
         int char_count = 0;
 
+#ifdef __LIBERNT__
+        k = char_index = USP10_FindGlyphInLogClust(pwLogClust, cChars, i);
+#else
         k = USP10_FindGlyphInLogClust(pwLogClust, cChars, i);
+#endif
         if (k>=0)
         {
             for (; k < cChars && pwLogClust[k] == i; k++)
+#ifdef __LIBERNT__
+                char_count++;
+#else
                 char_index[char_count++] = k;
+#endif
         }
 
         if (char_count == 0)
             continue;
 
+#ifdef __LIBERNT__
+        if (char_count ==1 && pwcChars[char_index] == 0x0020)  /* space */
+#else
         if (char_count ==1 && pwcChars[char_index[0]] == 0x0020)  /* space */
+#endif
         {
             pGlyphProp[i].sva.uJustification = SCRIPT_JUSTIFY_CHARACTER;
+#ifdef __LIBERNT__
+            pCharProp[char_index].fCanGlyphAlone = 1;
+#else
             pCharProp[char_index[0]].fCanGlyphAlone = 1;
+#endif
         }
         else
             pGlyphProp[i].sva.uJustification = SCRIPT_JUSTIFY_NONE;
     }
     OpenType_GDEF_UpdateGlyphProps(psc, pwGlyphs, cGlyphs, pwLogClust, cChars, pGlyphProp);
     UpdateClustersFromGlyphProp(cGlyphs, cChars, pwLogClust, pGlyphProp);
+#ifdef __LIBERNT__
+    return S_OK;
+#endif
 }
 
+#ifdef __LIBERNT__
+static HRESULT ShapeCharGlyphProp_Tibet( HDC hdc, ScriptCache* psc, SCRIPT_ANALYSIS* psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD* pwLogClust, SCRIPT_CHARPROP* pCharProp, SCRIPT_GLYPHPROP* pGlyphProp)
+#else
 static void ShapeCharGlyphProp_Tibet( HDC hdc, ScriptCache* psc, SCRIPT_ANALYSIS* psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD* pwLogClust, SCRIPT_CHARPROP* pCharProp, SCRIPT_GLYPHPROP* pGlyphProp)
+#endif
 {
     int i,k;
 
     for (i = 0; i < cGlyphs; i++)
     {
+#ifdef __LIBERNT__
+        int char_index;
+#else
         int char_index[20];
+#endif
         int char_count = 0;
 
+#ifdef __LIBERNT__
+        k = char_index = USP10_FindGlyphInLogClust(pwLogClust, cChars, i);
+#else
         k = USP10_FindGlyphInLogClust(pwLogClust, cChars, i);
+#endif
         if (k>=0)
         {
             for (; k < cChars && pwLogClust[k] == i; k++)
+#ifdef __LIBERNT__
+                char_count++;
+#else
                 char_index[char_count++] = k;
+#endif
         }
 
         if (char_count == 0)
             continue;
 
+#ifdef __LIBERNT__
+        if (char_count ==1 && pwcChars[char_index] == 0x0020)  /* space */
+#else
         if (char_count ==1 && pwcChars[char_index[0]] == 0x0020)  /* space */
+#endif
         {
             pGlyphProp[i].sva.uJustification = SCRIPT_JUSTIFY_BLANK;
+#ifdef __LIBERNT__
+            pCharProp[char_index].fCanGlyphAlone = 1;
+#else
             pCharProp[char_index[0]].fCanGlyphAlone = 1;
+#endif
         }
         else
             pGlyphProp[i].sva.uJustification = SCRIPT_JUSTIFY_NONE;
@@ -3255,6 +3728,9 @@ static void ShapeCharGlyphProp_Tibet( HDC hdc, ScriptCache* psc, SCRIPT_ANALYSIS
             pGlyphProp[i].sva.fZeroWidth = 0;
         }
     }
+#ifdef __LIBERNT__
+    return S_OK;
+#endif
 }
 
 static void ShapeCharGlyphProp_BaseIndic( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp, lexical_function lexical, BOOL use_syllables, BOOL override_gsub)
@@ -3264,14 +3740,26 @@ static void ShapeCharGlyphProp_BaseIndic( HDC hdc, ScriptCache *psc, SCRIPT_ANAL
     OpenType_GDEF_UpdateGlyphProps(psc, pwGlyphs, cGlyphs, pwLogClust, cChars, pGlyphProp);
     for (i = 0; i < cGlyphs; i++)
     {
+#ifdef __LIBERNT__
+        int char_index;
+#else
         int char_index[20];
+#endif
         int char_count = 0;
 
+#ifdef __LIBERNT__
+        k = char_index = USP10_FindGlyphInLogClust(pwLogClust, cChars, i);
+#else
         k = USP10_FindGlyphInLogClust(pwLogClust, cChars, i);
+#endif
         if (k>=0)
         {
             for (; k < cChars && pwLogClust[k] == i; k++)
+#ifdef __LIBERNT__
+                char_count++;
+#else
                 char_index[char_count++] = k;
+#endif
         }
 
         if (override_gsub)
@@ -3287,17 +3775,29 @@ static void ShapeCharGlyphProp_BaseIndic( HDC hdc, ScriptCache *psc, SCRIPT_ANAL
             continue;
         }
 
+#ifdef __LIBERNT__
+        if (char_count ==1 && pwcChars[char_index] == 0x0020)  /* space */
+#else
         if (char_count ==1 && pwcChars[char_index[0]] == 0x0020)  /* space */
+#endif
         {
             pGlyphProp[i].sva.uJustification = SCRIPT_JUSTIFY_BLANK;
+#ifdef __LIBERNT__
+            pCharProp[char_index].fCanGlyphAlone = 1;
+#else
             pCharProp[char_index[0]].fCanGlyphAlone = 1;
+#endif
         }
         else
             pGlyphProp[i].sva.uJustification = SCRIPT_JUSTIFY_NONE;
 
         pGlyphProp[i].sva.fClusterStart = 0;
         for (k = 0; k < char_count && !pGlyphProp[i].sva.fClusterStart; k++)
+#ifdef __LIBERNT__
+            switch (lexical(pwcChars[char_index + k]))
+#else
             switch (lexical(pwcChars[char_index[k]]))
+#endif
             {
                 case lex_Matra_pre:
                 case lex_Matra_post:
@@ -3309,7 +3809,12 @@ static void ShapeCharGlyphProp_BaseIndic( HDC hdc, ScriptCache *psc, SCRIPT_ANAL
                 case lex_ZWJ:
                 case lex_ZWNJ:
                     /* check for dangling joiners */
+#ifdef __LIBERNT__
+                    if ((char_index + k > 0 && pwcChars[char_index + k-1] == 0x0020) ||
+                        (char_index + k+1 < cChars && pwcChars[char_index + k+1] == 0x0020))
+#else
                     if (pwcChars[char_index[k]-1] == 0x0020 || pwcChars[char_index[k]+1] == 0x0020)
+#endif
                         pGlyphProp[i].sva.fClusterStart = 1;
                     else
                         k = char_count;
@@ -3348,69 +3853,157 @@ static void ShapeCharGlyphProp_BaseIndic( HDC hdc, ScriptCache *psc, SCRIPT_ANAL
     UpdateClustersFromGlyphProp(cGlyphs, cChars, pwLogClust, pGlyphProp);
 }
 
+#ifdef __LIBERNT__
+static HRESULT ShapeCharGlyphProp_Sinhala( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp )
+#else
 static void ShapeCharGlyphProp_Sinhala( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp )
+#endif
 {
     ShapeCharGlyphProp_BaseIndic(hdc, psc, psa, pwcChars, cChars, pwGlyphs, cGlyphs, pwLogClust, pCharProp, pGlyphProp, sinhala_lex, FALSE, FALSE);
+#ifdef __LIBERNT__
+    return S_OK;
+#endif
 }
 
+#ifdef __LIBERNT__
+static HRESULT ShapeCharGlyphProp_Devanagari( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp )
+#else
 static void ShapeCharGlyphProp_Devanagari( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp )
+#endif
 {
     ShapeCharGlyphProp_BaseIndic(hdc, psc, psa, pwcChars, cChars, pwGlyphs, cGlyphs, pwLogClust, pCharProp, pGlyphProp, devanagari_lex, TRUE, TRUE);
+#ifdef __LIBERNT__
+    return S_OK;
+#endif
 }
 
+#ifdef __LIBERNT__
+static HRESULT ShapeCharGlyphProp_Bengali( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp )
+#else
 static void ShapeCharGlyphProp_Bengali( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp )
+#endif
 {
     ShapeCharGlyphProp_BaseIndic(hdc, psc, psa, pwcChars, cChars, pwGlyphs, cGlyphs, pwLogClust, pCharProp, pGlyphProp, bengali_lex, TRUE, TRUE);
+#ifdef __LIBERNT__
+    return S_OK;
+#endif
 }
 
+#ifdef __LIBERNT__
+static HRESULT ShapeCharGlyphProp_Gurmukhi( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp )
+#else
 static void ShapeCharGlyphProp_Gurmukhi( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp )
+#endif
 {
     ShapeCharGlyphProp_BaseIndic(hdc, psc, psa, pwcChars, cChars, pwGlyphs, cGlyphs, pwLogClust, pCharProp, pGlyphProp, gurmukhi_lex, TRUE, TRUE);
+#ifdef __LIBERNT__
+    return S_OK;
+#endif
 }
 
+#ifdef __LIBERNT__
+static HRESULT ShapeCharGlyphProp_Gujarati( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp )
+#else
 static void ShapeCharGlyphProp_Gujarati( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp )
+#endif
 {
     ShapeCharGlyphProp_BaseIndic(hdc, psc, psa, pwcChars, cChars, pwGlyphs, cGlyphs, pwLogClust, pCharProp, pGlyphProp, gujarati_lex, TRUE, TRUE);
+#ifdef __LIBERNT__
+    return S_OK;
+#endif
 }
 
+#ifdef __LIBERNT__
+static HRESULT ShapeCharGlyphProp_Oriya( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp )
+#else
 static void ShapeCharGlyphProp_Oriya( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp )
+#endif
 {
     ShapeCharGlyphProp_BaseIndic(hdc, psc, psa, pwcChars, cChars, pwGlyphs, cGlyphs, pwLogClust, pCharProp, pGlyphProp, oriya_lex, TRUE, TRUE);
+#ifdef __LIBERNT__
+    return S_OK;
+#endif
 }
 
+#ifdef __LIBERNT__
+static HRESULT ShapeCharGlyphProp_Tamil( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp )
+#else
 static void ShapeCharGlyphProp_Tamil( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp )
+#endif
 {
     ShapeCharGlyphProp_BaseIndic(hdc, psc, psa, pwcChars, cChars, pwGlyphs, cGlyphs, pwLogClust, pCharProp, pGlyphProp, tamil_lex, TRUE, TRUE);
+#ifdef __LIBERNT__
+    return S_OK;
+#endif
 }
 
+#ifdef __LIBERNT__
+static HRESULT ShapeCharGlyphProp_Telugu( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp )
+#else
 static void ShapeCharGlyphProp_Telugu( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp )
+#endif
 {
     ShapeCharGlyphProp_BaseIndic(hdc, psc, psa, pwcChars, cChars, pwGlyphs, cGlyphs, pwLogClust, pCharProp, pGlyphProp, telugu_lex, TRUE, TRUE);
+#ifdef __LIBERNT__
+    return S_OK;
+#endif
 }
 
+#ifdef __LIBERNT__
+static HRESULT ShapeCharGlyphProp_Kannada( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp )
+#else
 static void ShapeCharGlyphProp_Kannada( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp )
+#endif
 {
     ShapeCharGlyphProp_BaseIndic(hdc, psc, psa, pwcChars, cChars, pwGlyphs, cGlyphs, pwLogClust, pCharProp, pGlyphProp, kannada_lex, TRUE, TRUE);
+#ifdef __LIBERNT__
+    return S_OK;
+#endif
 }
 
+#ifdef __LIBERNT__
+static HRESULT ShapeCharGlyphProp_Malayalam( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp )
+#else
 static void ShapeCharGlyphProp_Malayalam( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp )
+#endif
 {
     ShapeCharGlyphProp_BaseIndic(hdc, psc, psa, pwcChars, cChars, pwGlyphs, cGlyphs, pwLogClust, pCharProp, pGlyphProp, malayalam_lex, TRUE, TRUE);
+#ifdef __LIBERNT__
+    return S_OK;
+#endif
 }
 
+#ifdef __LIBERNT__
+static HRESULT ShapeCharGlyphProp_Khmer( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp )
+#else
 static void ShapeCharGlyphProp_Khmer( HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp )
+#endif
 {
     ShapeCharGlyphProp_BaseIndic(hdc, psc, psa, pwcChars, cChars, pwGlyphs, cGlyphs, pwLogClust, pCharProp, pGlyphProp, khmer_lex, TRUE, TRUE);
+#ifdef __LIBERNT__
+    return S_OK;
+#endif
 }
 
+#ifdef __LIBERNT__
+HRESULT SHAPE_CharGlyphProp(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp)
+#else
 void SHAPE_CharGlyphProp(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR* pwcChars, const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust, SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp)
+#endif
 {
     load_ot_tables(hdc, psc);
 
     if (ShapingData[psa->eScript].charGlyphPropProc)
+#ifdef __LIBERNT__
+        return ShapingData[psa->eScript].charGlyphPropProc(hdc, psc, psa, pwcChars, cChars, pwGlyphs, cGlyphs, pwLogClust, pCharProp, pGlyphProp);
+#else
         ShapingData[psa->eScript].charGlyphPropProc(hdc, psc, psa, pwcChars, cChars, pwGlyphs, cGlyphs, pwLogClust, pCharProp, pGlyphProp);
+#endif
     else
         ShapeCharGlyphProp_Default(psc, psa, pwcChars, cChars, pwGlyphs, cGlyphs, pwLogClust, pCharProp, pGlyphProp);
+#ifdef __LIBERNT__
+    return S_OK;
+#endif
 }
 
 HRESULT SHAPE_ContextualShaping(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust)
@@ -3516,9 +4109,27 @@ HRESULT SHAPE_GetFontScriptTags( HDC hdc, ScriptCache *psc,
         searching = scriptInformation[psa->eScript].scriptTag;
 
     hr = OpenType_GetFontScriptTags(psc, searching, cMaxTags, pScriptTags, pcTags);
+    if (hr == USP_E_SCRIPT_NOT_IN_FONT && !*pcTags)
+        hr = S_OK;
     if (FAILED(hr))
         *pcTags = 0;
     return hr;
+}
+
+static BOOL script_in_font(ScriptCache *psc, OPENTYPE_TAG script)
+{
+    OPENTYPE_TAG found;
+    int count;
+
+    return OpenType_GetFontScriptTags(psc, script, 1, &found, &count) != USP_E_SCRIPT_NOT_IN_FONT;
+}
+
+static HRESULT get_absent_script_tags(const SCRIPT_ANALYSIS *psa, OPENTYPE_TAG script, int *pcTags)
+{
+    if (psa && scriptInformation[psa->eScript].scriptTag && scriptInformation[psa->eScript].scriptTag != script)
+        return E_INVALIDARG;
+    *pcTags = 0;
+    return S_OK;
 }
 
 HRESULT SHAPE_GetFontLanguageTags( HDC hdc, ScriptCache *psc,
@@ -3531,6 +4142,9 @@ HRESULT SHAPE_GetFontLanguageTags( HDC hdc, ScriptCache *psc,
     BOOL fellback = FALSE;
 
     load_ot_tables(hdc, psc);
+
+    if (!script_in_font(psc, tagScript))
+        return get_absent_script_tags(psa, tagScript, pcTags);
 
     if (psa && psc->userLang != 0)
         searching = psc->userLang;
@@ -3559,6 +4173,9 @@ HRESULT SHAPE_GetFontFeatureTags( HDC hdc, ScriptCache *psc,
 
     load_ot_tables(hdc, psc);
 
+    if (!script_in_font(psc, tagScript))
+        return get_absent_script_tags(psa, tagScript, pcTags);
+
     if (psa && scriptInformation[psa->eScript].scriptTag)
     {
         FIXME("Filtering not implemented\n");
@@ -3571,3 +4188,38 @@ HRESULT SHAPE_GetFontFeatureTags( HDC hdc, ScriptCache *psc,
         *pcTags = 0;
     return hr;
 }
+
+#ifdef __LIBERNT__
+static LoadedFeature *load_single_glyph_feature(ScriptCache *psc, OPENTYPE_TAG script, OPENTYPE_TAG language,
+        OPENTYPE_TAG tag, char table_type)
+{
+    LoadedFeature *feature = NULL;
+    OPENTYPE_TAG found;
+    int count;
+
+    if (!language || FAILED(OpenType_GetFontLanguageTags(psc, script, language, 1, &found, &count)))
+        language = MS_MAKE_TAG('d','f','l','t');
+    OpenType_GetFontFeatureTags(psc, script, language, FALSE, tag, table_type, 1, &found, &count, &feature);
+    return feature;
+}
+
+void SHAPE_SubstituteSingleGlyph(HDC hdc, ScriptCache *psc, OPENTYPE_TAG script, OPENTYPE_TAG language,
+        OPENTYPE_TAG tag, LONG param, WORD *glyph)
+{
+    LoadedFeature *feature;
+
+    load_ot_tables(hdc, psc);
+    if (psc->GSUB_Table && (feature = load_single_glyph_feature(psc, script, language, tag, FEATURE_GSUB_TABLE)))
+        OpenType_GSUB_SubstituteSingleGlyph(psc->GSUB_Table, feature, param, glyph);
+}
+
+void SHAPE_PositionSingleGlyph(HDC hdc, ScriptCache *psc, OPENTYPE_TAG script, OPENTYPE_TAG language,
+        OPENTYPE_TAG tag, WORD glyph, int *advance, GOFFSET *goffset)
+{
+    LoadedFeature *feature;
+
+    load_ot_tables(hdc, psc);
+    if (psc->GPOS_Table && psc->otm && (feature = load_single_glyph_feature(psc, script, language, tag, FEATURE_GPOS_TABLE)))
+        OpenType_GPOS_PositionSingleGlyph(psc, feature, glyph, advance, goffset);
+}
+#endif

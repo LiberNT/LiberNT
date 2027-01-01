@@ -274,7 +274,7 @@ RestoreDefaultVisualStyle()
     if (IsThemeActive() || !GetWindowsDirectoryW(Windows, _countof(Windows)))
         return;
     SetSystemVisualStyle((std::wstring(Windows) + L"\\Resources\\Themes\\Aero\\aero.msstyles").c_str(),
-                         L"Normal Color", L"Normal Size", 0);
+                         L"NormalColor", L"NormalSize", 0);
 }
 
 static void

@@ -367,20 +367,18 @@ NtUserGetProcessUIContextInformation(
     return FALSE;
 }
 
-/* FIXME: the x64 argument table holds no count for this service: the window and the setting stand in, and the setting is only checked */
+/* FIXME: the meaning of the arguments is not known: the window is checked */
 BOOL
 APIENTRY
 NtUserDwmWindowNotificationsEnabled(
-    _In_ HWND Handle,
-    _In_ BOOL Enable)
+    _In_ HWND Handle)
 {
     PAGED_CODE();
 
-    UNREFERENCED_PARAMETER(Enable);
     return W32kSystemWindowCheck(Handle);
 }
 
-/* FIXME: the x64 argument table holds no count for this service: GetProp's window and name stand in */
+/* FIXME: the meaning of the arguments is not known: GetProp's window and name stand in */
 HANDLE
 APIENTRY
 NtUserGetProp2(
@@ -389,10 +387,10 @@ NtUserGetProp2(
 {
     PAGED_CODE();
 
-    return NtUserGetProp(Handle, Name);
+    return W32kGetWindowProperty(Handle, Name);
 }
 
-/* FIXME: the x64 argument table holds no count for this service: SetProp's window, name and data stand in */
+/* FIXME: the meaning of the arguments is not known: SetProp's window, name and data stand in */
 BOOL
 APIENTRY
 NtUserSetProp2(
@@ -405,7 +403,7 @@ NtUserSetProp2(
     return NtUserSetProp(Handle, Name, Data);
 }
 
-/* FIXME: the x64 argument table holds no count for this service: the window and whether it is raised stand in; it moves to the top or the bottom without activation */
+/* FIXME: the meaning of the arguments is not known: the window and whether it is raised stand in; it moves to the top or the bottom without activation */
 BOOL
 APIENTRY
 NtUserRaiseLowerShellWindow(
@@ -419,22 +417,24 @@ NtUserRaiseLowerShellWindow(
 }
 
 /* TODO: power throttling of a process the shell names; nothing is throttled */
-/* FIXME: the x64 argument table holds no count for this service: the process and the setting stand in */
+/* FIXME: the meaning of the arguments is not known: the process and the setting stand in */
 BOOL
 APIENTRY
 NtUserSetAdditionalPowerThrottlingProcess(
     _In_opt_ HANDLE Process,
-    _In_ BOOL Throttle)
+    _In_ ULONG Throttle,
+    _In_opt_ PVOID Reserved)
 {
     PAGED_CODE();
 
     UNREFERENCED_PARAMETER(Process);
     UNREFERENCED_PARAMETER(Throttle);
+    UNREFERENCED_PARAMETER(Reserved);
     return W32kSystemCallerTrusted();
 }
 
 /* TODO: the scheduling boost of the process the shell brings to the foreground; nothing is boosted */
-/* FIXME: the x64 argument table holds no count for this service: the process and the setting stand in */
+/* FIXME: the meaning of the arguments is not known: the process and the setting stand in */
 BOOL
 APIENTRY
 NtUserShellForegroundBoostProcess(
@@ -449,12 +449,13 @@ NtUserShellForegroundBoostProcess(
 }
 
 /* TODO: windows the compositor reports as covered are not treated as hidden; the report is accepted */
-/* FIXME: the x64 argument table holds no count for this service: the states and their count stand in */
+/* FIXME: the meaning of the arguments is not known: the states and their count stand in */
 BOOL
 APIENTRY
 NtUserSetCoveredWindowStates(
     _In_opt_ PVOID States,
-    _In_ ULONG Count)
+    _In_ ULONG Count,
+    _In_opt_ PVOID Reserved)
 {
     BOOLEAN Compositor;
 
@@ -462,6 +463,7 @@ NtUserSetCoveredWindowStates(
 
     UNREFERENCED_PARAMETER(States);
     UNREFERENCED_PARAMETER(Count);
+    UNREFERENCED_PARAMETER(Reserved);
     W32kEnterUserShared();
     Compositor = W32kIsCompositorCaller();
     W32kLeaveUser();
@@ -474,19 +476,21 @@ NtUserSetCoveredWindowStates(
 }
 
 /* TODO: capabilities of window stations and desktops; none is granted */
-/* FIXME: the x64 argument table holds no count for this service: the object, the capability and the setting stand in */
+/* FIXME: the meaning of the arguments is not known: the object, the capability and the setting stand in */
 BOOL
 APIENTRY
 NtUserSetUserObjectCapability(
     _In_ HANDLE Object,
     _In_ DWORD Capability,
-    _In_ BOOL Enable)
+    _In_ ULONG Enable,
+    _In_opt_ PVOID Reserved)
 {
     PAGED_CODE();
 
     UNREFERENCED_PARAMETER(Object);
     UNREFERENCED_PARAMETER(Capability);
     UNREFERENCED_PARAMETER(Enable);
+    UNREFERENCED_PARAMETER(Reserved);
     if (!W32kSystemCallerTrusted())
         return FALSE;
     W32kSetLastError(ERROR_INVALID_FUNCTION);
@@ -494,17 +498,19 @@ NtUserSetUserObjectCapability(
 }
 
 /* TODO: the messages a window may receive from less trusted processes; the window is checked and nothing is changed */
-/* FIXME: the x64 argument table holds no count for this service: the window, the message and the capability stand in */
+/* FIXME: the meaning of the arguments is not known: the window, the message and the capability stand in */
 BOOL
 APIENTRY
 NtUserSetWindowMessageCapability(
     _In_ HWND Handle,
     _In_ UINT Message,
-    _In_ DWORD Capability)
+    _In_ DWORD Capability,
+    _In_opt_ PVOID Reserved)
 {
     PAGED_CODE();
 
     UNREFERENCED_PARAMETER(Message);
     UNREFERENCED_PARAMETER(Capability);
+    UNREFERENCED_PARAMETER(Reserved);
     return W32kSystemWindowCheck(Handle);
 }

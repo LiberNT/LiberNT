@@ -29,6 +29,7 @@ typedef struct _W32K_HOTKEY
 typedef struct _W32K_HOTKEY_SESSION
 {
     LIST_ENTRY W32kHotKeys;
+    BOOLEAN W32kModifiersArmed;
 } W32K_HOTKEY_SESSION;
 
 static
@@ -46,6 +47,7 @@ W32K_DEFINE_SESSION_PART(W32kHotKeySession, W32K_HOTKEY_SESSION, W32kInitializeH
 
 #define W32kHotKeySessionOf() W32K_FULL_SESSION(W32kHotKeySession, W32K_HOTKEY_SESSION)
 #define W32kHotKeys (W32kHotKeySessionOf()->W32kHotKeys)
+#define W32kModifiersArmed (W32kHotKeySessionOf()->W32kModifiersArmed)
 
 static
 VOID
@@ -141,6 +143,11 @@ W32kRegisterHotKeyLocked(
 
     if (!W32kResolveHotKeyWindow(Handle, W32Thread, &Window))
         return FALSE;
+    if (W32kIsSystemHotKey(Modifiers, VirtualKey))
+    {
+        W32kSetLastError(ERROR_HOTKEY_ALREADY_REGISTERED);
+        return FALSE;
+    }
 
     for (Entry = W32kHotKeys.Flink; Entry != &W32kHotKeys; Entry = Entry->Flink)
     {
@@ -192,6 +199,11 @@ NtUserRegisterHotKey(
     W32Thread = W32kGetCurrentThread();
     if (W32Thread == NULL)
         return FALSE;
+    if (Modifiers & ~(MOD_ALT | MOD_CONTROL | MOD_SHIFT | MOD_WIN | MOD_NOREPEAT))
+    {
+        W32kSetLastError(ERROR_INVALID_FLAGS);
+        return FALSE;
+    }
 
     W32kEnterUserExclusive();
     Result = W32kRegisterHotKeyLocked(W32Thread, Window, Id, Modifiers, VirtualKey);
@@ -323,9 +335,10 @@ W32kGetWindowHotKeyLocked(
 
 static
 BOOLEAN
-W32kReportHotKey(
+W32kReportHotKeyAs(
     _In_ PW32K_HOTKEY HotKey,
-    _In_ UINT Modifiers)
+    _In_ UINT Modifiers,
+    _In_ UINT VirtualKey)
 {
     PW32K_QUEUE Queue;
     HWND Handle;
@@ -345,10 +358,19 @@ W32kReportHotKey(
         return W32kPostMessage(Queue, Handle, WM_SYSCOMMAND, SC_HOTKEY, (LPARAM)Handle);
     }
     if (!W32kPostMessage(Queue, Handle, WM_HOTKEY, (WPARAM)HotKey->Id,
-                         MAKELPARAM(Modifiers, HotKey->VirtualKey)))
+                         MAKELPARAM(Modifiers, VirtualKey)))
         return FALSE;
     W32kWakeQueue(Queue, QS_HOTKEY);
     return TRUE;
+}
+
+static
+BOOLEAN
+W32kReportHotKey(
+    _In_ PW32K_HOTKEY HotKey,
+    _In_ UINT Modifiers)
+{
+    return W32kReportHotKeyAs(HotKey, Modifiers, HotKey->VirtualKey);
 }
 
 /* The logon process takes the secure attention sequence and its WM_LOGONNOTIFY requests on the window of its Ctrl+Alt+Del hot key */
@@ -375,6 +397,35 @@ W32kFindLogonNotifyWindow(VOID)
 }
 
 /* A key press that matches a hot key goes to the hot key and not to the focus window */
+/* A hot key of modifiers alone fires when the first of them goes up with no other key in between */
+VOID
+W32kModifierHotKeyLocked(
+    _In_ UCHAR VirtualKey,
+    _In_ UINT Modifiers,
+    _In_ UINT Remaining,
+    _In_ BOOLEAN Up)
+{
+    PW32K_HOTKEY HotKey;
+    PLIST_ENTRY Entry;
+    BOOLEAN Armed = W32kModifiersArmed;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT((Modifiers & ~W32K_HOTKEY_MODIFIERS) == 0);
+    ASSERT((Remaining & ~W32K_HOTKEY_MODIFIERS) == 0);
+
+    W32kModifiersArmed = !Up && Remaining != Modifiers;
+    if (!Up || !Armed || Remaining == Modifiers)
+        return;
+    for (Entry = W32kHotKeys.Flink; Entry != &W32kHotKeys; Entry = Entry->Flink)
+    {
+        HotKey = CONTAINING_RECORD(Entry, W32K_HOTKEY, Link);
+        if (HotKey->VirtualKey != 0 || HotKey->WindowHotKey || (HotKey->Modifiers & W32K_HOTKEY_MODIFIERS) != Modifiers)
+            continue;
+        W32kReportHotKeyAs(HotKey, Remaining, VirtualKey);
+        return;
+    }
+}
+
 BOOLEAN
 W32kDispatchHotKeyLocked(
     _In_ UCHAR VirtualKey,
@@ -386,6 +437,12 @@ W32kDispatchHotKeyLocked(
 
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT((Modifiers & ~W32K_HOTKEY_MODIFIERS) == 0);
+
+    if (W32kIsSystemHotKey(Modifiers, VirtualKey))
+    {
+        W32kSystemHotKeyPressed(Modifiers);
+        return TRUE;
+    }
 
     /* FIXME: RegisterHotKey keys are matched before window hot keys of the same press */
     for (Entry = W32kHotKeys.Flink; Entry != &W32kHotKeys; Entry = Entry->Flink)

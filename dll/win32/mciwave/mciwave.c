@@ -60,6 +60,9 @@ typedef struct {
     LONG			dwEventCount;	/* for synchronization */
     MMCKINFO                   	ckMainRIFF;     /* main RIFF chunk */
     MMCKINFO                   	ckWaveData;     /* data chunk */
+#ifdef __LIBERNT__
+    BOOL			fNoSound;	/* the format of the opened file has no block size */
+#endif
 } WINE_MCIWAVE;
 
 /* ===================================================================
@@ -340,16 +343,36 @@ static	DWORD WAVE_mciReadFmt(WINE_MCIWAVE* wmw, const MMCKINFO* pckMainRIFF)
 	free(pwfx);
 	return MCIERR_INVALID_FILE;
     }
+#ifdef __LIBERNT__
+    if (!pwfx->nBlockAlign) {
+	free(pwfx);
+	mmioClose(wmw->hFile, 0);
+	wmw->hFile = 0;
+	wmw->fNoSound = TRUE;
+	return 0;
+    }
+#endif
     wmw->lpWaveFormat = pwfx;
 
     mmioAscend(wmw->hFile, &mmckInfo, 0);
     wmw->ckWaveData.ckid = mmioFOURCC('d', 'a', 't', 'a');
     if (mmioDescend(wmw->hFile, &wmw->ckWaveData, pckMainRIFF, MMIO_FINDCHUNK) != 0) {
 	TRACE("can't find data chunk\n");
+#ifdef __LIBERNT__
+	free(pwfx);
+	wmw->lpWaveFormat = &wmw->wfxRef;
+#endif
 	return MCIERR_INVALID_FILE;
     }
     TRACE("Chunk Found ckid=%.4s fccType=%.4s cksize=%08lX\n",
 	  (LPSTR)&wmw->ckWaveData.ckid, (LPSTR)&wmw->ckWaveData.fccType, wmw->ckWaveData.cksize);
+#ifdef __LIBERNT__
+    if (pwfx->wFormatTag == WAVE_FORMAT_PCM && !(WORD)(pwfx->nChannels * pwfx->wBitsPerSample / 8)) {
+	free(pwfx);
+	wmw->lpWaveFormat = &wmw->wfxRef;
+	return MCIERR_WAVE_OUTPUTSUNSUITABLE;
+    }
+#endif
     return 0;
 }
 
@@ -590,6 +613,9 @@ static LRESULT WAVE_mciOpen(MCIDEVICEID wDevID, DWORD dwFlags, LPMCI_WAVE_OPEN_P
     wmw->lpFileName = NULL; /* will be set by WAVE_mciOpenFile */
     wmw->fTmpFile = FALSE;
     wmw->hCallback = NULL;
+#ifdef __LIBERNT__
+    wmw->fNoSound = FALSE;
+#endif
     WAVE_mciDefaultFmt(wmw);
 
     TRACE("wDevID=%04X (lpParams->wDeviceID=%08X)\n", wDevID, lpOpenParms->wDeviceID);
@@ -910,7 +936,7 @@ static DWORD WAVE_mciPlay(MCIDEVICEID wDevID, DWORD_PTR dwFlags, DWORD_PTR pmt, 
     /* make it so that 3 buffers per second are needed */
     bufsize = WAVE_ALIGN_ON_BLOCK(wmw, wmw->lpWaveFormat->nAvgBytesPerSec / 3);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     waveHdr = malloc(2 * (sizeof(WAVEHDR) + (SIZE_T)bufsize));
     if (!waveHdr) {
 	dwRet = MCIERR_OUT_OF_MEMORY;
@@ -1161,7 +1187,7 @@ static DWORD WAVE_mciRecord(MCIDEVICEID wDevID, DWORD_PTR dwFlags, DWORD_PTR pmt
 
     if (dwRet != MMSYSERR_NOERROR) {
 	TRACE("Can't open low level audio device %ld\n", dwRet);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	if (dwRet == MMSYSERR_BADDEVICEID || dwRet == MMSYSERR_NODRIVER || dwRet == WAVERR_BADFORMAT)
 	    dwRet = (wmw->wInput == (WORD)WAVE_MAPPER) ? MCIERR_WAVE_INPUTSUNSUITABLE : MCIERR_WAVE_SETINPUTUNSUITABLE;
 	else
@@ -1176,7 +1202,7 @@ static DWORD WAVE_mciRecord(MCIDEVICEID wDevID, DWORD_PTR dwFlags, DWORD_PTR pmt
     /* make it so that 3 buffers per second are needed */
     bufsize = WAVE_ALIGN_ON_BLOCK(wmw, wmw->lpWaveFormat->nAvgBytesPerSec / 3);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     waveHdr = malloc(2 * (sizeof(WAVEHDR) + (SIZE_T)bufsize));
     if (!waveHdr) {
 	dwRet = MCIERR_OUT_OF_MEMORY;
@@ -1471,7 +1497,7 @@ static DWORD WAVE_mciSet(MCIDEVICEID wDevID, DWORD dwFlags, LPMCI_WAVE_SET_PARMS
 	    WAVE_mciStop(wDevID, MCI_WAIT, NULL);
 	wmw->wOutput = WAVE_MAPPER;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ((dwFlags & (MCI_WAVE_SET_FORMATTAG | MCI_WAVE_SET_AVGBYTESPERSEC | MCI_WAVE_SET_BITSPERSAMPLE |
                     MCI_WAVE_SET_BLOCKALIGN | MCI_WAVE_SET_CHANNELS | MCI_WAVE_SET_SAMPLESPERSEC)) &&
         wmw->lpWaveFormat == &wmw->wfxRef)
@@ -1664,7 +1690,7 @@ static DWORD WAVE_mciStatus(MCIDEVICEID wDevID, DWORD dwFlags, LPMCI_STATUS_PARM
 	case MCI_STATUS_LENGTH:
 	    if (!wmw->hFile) {
 		lpParms->dwReturn = 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 		if (wmw->lpFileName && !wmw->lpFileName[0])
 		    break;
 #endif
@@ -1693,7 +1719,7 @@ static DWORD WAVE_mciStatus(MCIDEVICEID wDevID, DWORD dwFlags, LPMCI_STATUS_PARM
             TRACE("MCI_STATUS_NUMBER_OF_TRACKS => %Iu\n", lpParms->dwReturn);
 	    break;
 	case MCI_STATUS_POSITION:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	    if ((dwFlags & MCI_TRACK) && lpParms->dwTrack != 1)
 		return MCIERR_OUTOFRANGE;
 #endif
@@ -1873,9 +1899,10 @@ static DWORD WAVE_mciInfo(MCIDEVICEID wDevID, DWORD dwFlags, LPMCI_INFO_PARMSW l
     } else {
 	switch (dwFlags & ~(MCI_WAIT|MCI_NOTIFY)) {
         case MCI_INFO_PRODUCT: str = L"Wine's audio player"; break;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	case MCI_INFO_FILE:
-	    if (!wmw->lpFileName || !wmw->lpFileName[0]) ret = MCIERR_NONAPPLICABLE_FUNCTION;
+	    if (wmw->fNoSound) ret = MCIERR_UNSUPPORTED_FUNCTION;
+	    else if (!wmw->lpFileName || !wmw->lpFileName[0]) ret = MCIERR_NONAPPLICABLE_FUNCTION;
 	    str = wmw->lpFileName;
 	    break;
 #else
@@ -1900,6 +1927,32 @@ static DWORD WAVE_mciInfo(MCIDEVICEID wDevID, DWORD dwFlags, LPMCI_INFO_PARMSW l
     return ret;
 }
 
+#ifdef __LIBERNT__
+static BOOL WAVE_mciIsWithoutSound(MCIDEVICEID wDevID, UINT wMsg)
+{
+    WINE_MCIWAVE*	wmw = (WINE_MCIWAVE*)mciGetDriverData(wDevID);
+
+    switch (wMsg) {
+    case MCI_PLAY:
+    case MCI_SEEK:
+    case MCI_STOP:
+    case MCI_PAUSE:
+    case MCI_SET:
+    case MCI_RECORD:
+    case MCI_SAVE:
+    case MCI_STATUS:
+    case MCI_CUE:
+    case MCI_COPY:
+    case MCI_PASTE:
+    case MCI_RESUME:
+    case MCI_DELETE:
+	return wmw && wmw->fNoSound;
+    default:
+	return FALSE;
+    }
+}
+#endif
+
 /**************************************************************************
  * 				DriverProc (MCIWAVE.@)
  */
@@ -1923,6 +1976,9 @@ LRESULT CALLBACK MCIWAVE_DriverProc(DWORD_PTR dwDevID, HDRVR hDriv, UINT wMsg,
     }
 
     if (dwDevID == 0xFFFFFFFF) return MCIERR_UNSUPPORTED_FUNCTION;
+#ifdef __LIBERNT__
+    if (WAVE_mciIsWithoutSound(dwDevID, wMsg)) return MCIERR_UNSUPPORTED_FUNCTION;
+#endif
 
     switch (wMsg) {
     case MCI_OPEN_DRIVER:	return WAVE_mciOpen      (dwDevID, dwParam1, (LPMCI_WAVE_OPEN_PARMSW)  dwParam2);

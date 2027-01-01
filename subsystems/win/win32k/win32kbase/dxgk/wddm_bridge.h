@@ -8,9 +8,11 @@
 #pragma once
 
 #include <libernt/rddm/rxgkinterface.h>
+#include <libernt/rddm/rxgktarget.h>
 
 /* Bridge lifecycle */
 NTSTATUS WddmBridgeInit(VOID);
+NTSTATUS WddmBridgeRegisterSession(VOID);
 VOID     WddmBridgeCleanup(VOID);
 NTSTATUS WddmBridgeGetStatus(VOID);
 NTSTATUS WddmBridgeRequireReady(VOID);
@@ -30,6 +32,9 @@ NTSTATUS WddmHandOverStartSession(_Inout_ PVOID *CsrDxgProcess);
 ULONG    WddmBridgeGetInterfaceVersion(VOID);
 NTSTATUS WddmBridgeGetInterface(_Out_ PWIN32K_DXGKRNL_INTERFACE Interface);
 
+NTSTATUS WddmBridgeOpenDisplay(_Inout_ D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME *Open);
+NTSTATUS WddmBridgeQueryDisplayTarget(_In_ PCWSTR DeviceName, _Out_ LUID *AdapterLuid, _Out_ ULONG *VidPnSourceId, _Out_opt_ RXGK_TARGET_INFO_PACKET *Target);
+
 typedef struct _WDDM_BRIDGE_TRUSTED_BUFFER
 {
     LIST_ENTRY Link;
@@ -43,6 +48,11 @@ VOID WddmBridgeDistrustKernelBuffer(_Inout_ PWDDM_BRIDGE_TRUSTED_BUFFER Trusted)
 NTSTATUS WddmBridgeOpenSharedBundle(_Inout_ D3DKMT_OPENRESOURCEFROMNTHANDLE *Open);
 BOOLEAN  WddmBridgeCheckExclusiveOwnership(VOID);
 BOOLEAN NTAPI W32kGetWindowDisplayName(_In_ HWND Window, _Out_writes_(Count) PWCHAR Device, _In_ ULONG Count);
+NTSTATUS NTAPI W32kGetDcDisplayName(_In_ HDC Dc, _Out_writes_(Count) PWCHAR Device, _In_ ULONG Count);
+NTSTATUS NTAPI W32kGetWindowPresentState(_In_ HWND Window);
+VOID NTAPI W32kRefreshComposition(VOID);
+BOOLEAN NTAPI W32kIsCompositorOutputPresent(_Inout_ HWND *Window, _In_ const RECT *Source, _In_ const RECT *Destination, _Out_ PULONG VidPnSourceId);
+BOOLEAN NTAPI W32kNoteSharedPrimaryLock(_In_ LUID AdapterLuid, _In_ UINT VidPnSourceId, _In_ BOOLEAN Record);
 
 ULONG_PTR
 NTAPI
@@ -84,9 +94,9 @@ WddmBridgeValidateSharedResourceOwner(
     _In_ ULONG GlobalShare);
 
 NTSTATUS
-WddmBridgeQueryPrimarySource(
-    _Out_ LUID *AdapterLuid,
-    _Out_ ULONG *VidPnSourceId);
+WddmBridgeResolveSharedResourceNtHandle(
+    _In_ HANDLE NtHandle,
+    _Out_ PULONG GlobalShare);
 
 NTSTATUS
 WddmBridgeQueryDisplaySource(
@@ -128,6 +138,7 @@ W32kSetCompositorSourceOwner(
     _In_ BOOLEAN Claim);
 
 NTSTATUS
+APIENTRY
 D3dkmtBridgeOpenResourceEntries2(
     _Inout_ D3DKMT_OPENRESOURCE *pData);
 

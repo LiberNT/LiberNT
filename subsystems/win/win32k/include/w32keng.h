@@ -34,9 +34,38 @@ typedef struct _W32K_SURFACE
     PVOID Redirection;
     HANDLE PrinterDc;
     W32K_SHARED_BITMAP SharedBitmap;
+    HANDLE WindowProcessId;
+    LONG Protected;
+    BOOLEAN Display;
 } W32K_SURFACE, *PW32K_SURFACE;
 
 #define W32K_SURFACE_OF(pso) CONTAINING_RECORD((pso), W32K_SURFACE, SurfObj)
+
+typedef struct _W32K_BITMAP_DIB
+{
+    BOOLEAN Present;
+    BOOLEAN External;
+    HANDLE Section;
+    ULONG Offset;
+    PVOID View;
+    PVOID Bits;
+    SIZE_T Size;
+    HANDLE Secure;
+    PEPROCESS Process;
+    BITMAPINFOHEADER Header;
+    DWORD Bitfields[3];
+} W32K_BITMAP_DIB, *PW32K_BITMAP_DIB;
+
+/* Every surface with a handle has this layout: its handle is a bitmap handle to a program */
+typedef struct _W32K_BITMAP
+{
+    W32K_SURFACE Surface;
+    BITMAP Info;
+    SIZE Dimension;
+    HDC SelectedDc;
+    HPALETTE Palette;
+    W32K_BITMAP_DIB Dib;
+} W32K_BITMAP, *PW32K_BITMAP;
 
 typedef struct _W32K_PALETTE
 {
@@ -54,6 +83,9 @@ typedef struct _W32K_PALETTE
 
 #define W32K_PALETTE_MAX_ENTRIES 0x10000UL
 #define W32K_PALETTE_LOGICAL 0x00000001UL
+/* The black and white of a monochrome bitmap, which has no color table of its own */
+#define W32K_PALETTE_MONO_DDB 0x00000002UL
+#define W32K_PALETTE_SOLID_COLOR 0x00000004UL
 
 #define W32K_PALETTE_OF(ppalo) CONTAINING_RECORD((ppalo), W32K_PALETTE, PalObj)
 
@@ -165,6 +197,7 @@ typedef struct _W32K_STRING
     STROBJ StrObj;
     GLYPHPOS *Glyphs;
     ULONG Next;
+    PW32K_PALETTE Palette;
 } W32K_STRING, *PW32K_STRING;
 
 #define W32K_STRING_OF(pstro) CONTAINING_RECORD((pstro), W32K_STRING, StrObj)
@@ -217,9 +250,30 @@ typedef struct _W32K_PDEV
     W32K_POINTER Pointer;
     ULONG ModeGeneration;
     BOOLEAN Enabled;
+    BOOLEAN Watched;
+    /* A display that joined without a monitor has none to lose */
+    BOOLEAN HadMonitor;
 } W32K_PDEV;
 
 #define W32K_PDEV_FUNCTION(Pdev, Index) ((Pdev)->Driver->Functions[(Index)])
+
+/* The device whose driver has to do a blit: the one of the target, or of the source when only that one is a device's */
+FORCEINLINE
+PW32K_PDEV
+W32kEngBlitDevice(
+    _In_ SURFOBJ *Target,
+    _In_opt_ SURFOBJ *Source,
+    _In_ FLONG Hook)
+{
+    PW32K_SURFACE Surface = W32K_SURFACE_OF(Target);
+
+    if ((Surface->Hooks & Hook) && Surface->Pdev != NULL)
+        return Surface->Pdev;
+    if (Source == NULL)
+        return NULL;
+    Surface = W32K_SURFACE_OF(Source);
+    return (Surface->Hooks & Hook) ? Surface->Pdev : NULL;
+}
 
 W32KBASEAPI ULONG NTAPI W32kEngBitsPerPixel(_In_ ULONG Format);
 W32KBASEAPI HBITMAP NTAPI W32kEngCreateOwnedBitmap(_In_ SIZEL Size, _In_ ULONG Format, _In_ FLONG Flags);
@@ -241,10 +295,13 @@ W32KBASEAPI HPALETTE NTAPI W32kEngCreatePalette(_In_ ULONG Mode, _In_ ULONG Coun
 W32KBASEAPI PW32K_PALETTE NTAPI W32kEngReferencePalette(_In_opt_ HPALETTE Palette);
 W32KBASEAPI ULONG NTAPI W32kEngBrushColor(_In_opt_ BRUSHOBJ *Brush, _In_opt_ const POINTL *Origin, _In_ LONG X, _In_ LONG Y);
 W32KBASEAPI BOOLEAN NTAPI W32kEngBrushTransparent(_In_opt_ BRUSHOBJ *Brush, _In_opt_ const POINTL *Origin, _In_ LONG X, _In_ LONG Y);
+/* Valid while the user lock or the mode change lock is held; whoever keeps it longer takes a reference */
 W32KBASEAPI PW32K_PDEV NTAPI W32kGetPrimaryPdev(VOID);
+W32KBASEAPI VOID NTAPI W32kReferencePdev(_Inout_ PW32K_PDEV Pdev);
+W32KBASEAPI VOID NTAPI W32kDereferencePdev(_Inout_ PW32K_PDEV Pdev);
 W32KBASEAPI VOID NTAPI W32kAcquireDynamicModeChangeLockShared(VOID);
 W32KBASEAPI VOID NTAPI W32kReleaseDynamicModeChangeLockShared(VOID);
-W32KBASEAPI PW32K_PDEV NTAPI W32kGetDisplayPdev(_In_opt_ PCUNICODE_STRING Name);
+W32KBASEAPI PW32K_PDEV NTAPI W32kReferenceDisplayPdev(_In_opt_ PCUNICODE_STRING Name, _Out_opt_ PBOOLEAN FollowsPrimary);
 W32KBASEAPI VOID NTAPI W32kEngFlushSurface(_In_ SURFOBJ *Surface, _In_opt_ RECTL *Bounds);
 W32KBASEAPI BOOL NTAPI W32kEngSurfaceBitBlt(_Inout_ SURFOBJ *Target, _In_opt_ SURFOBJ *Source, _In_opt_ SURFOBJ *Mask, _In_opt_ CLIPOBJ *Clip, _In_opt_ XLATEOBJ *Xlate, _In_ RECTL *TargetRect, _In_opt_ POINTL *SourcePoint, _In_opt_ POINTL *MaskPoint, _In_opt_ BRUSHOBJ *Brush, _In_opt_ POINTL *BrushOrigin, _In_ ROP4 Rop4);
 W32KBASEAPI ULONG NTAPI W32kEngRop2ToRop3(_In_ ULONG Rop2);

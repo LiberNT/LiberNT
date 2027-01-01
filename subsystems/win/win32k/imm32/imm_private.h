@@ -30,13 +30,19 @@
 
 #include "imm.h"
 #include "immdev.h"
+#include "winternl.h"
+#include "libernt/imm32_undoc.h"
 #include "ntuser.h"
 #include "objbase.h"
 
 #include "wine/debug.h"
 #include "wine/list.h"
 
+#define IPHK_PROCESSBYIME 0x0002
+
 extern HMODULE imm32_module;
+
+extern BOOL GetImeInfo( HKL hkl, IMEINFOEX *info );
 
 /* MSIME messages */
 extern UINT WM_MSIME_SERVICE;
@@ -47,7 +53,10 @@ extern UINT WM_MSIME_RECONVERT;
 extern UINT WM_MSIME_QUERYPOSITION;
 extern UINT WM_MSIME_DOCUMENTFEED;
 
-static const char *debugstr_wm_ime( UINT msg )
+void ime_update_composition( HIMC himc, BOOL completed );
+INPUTCONTEXT *ime_leaving_context( HIMC himc );
+
+static inline const char *debugstr_wm_ime( UINT msg )
 {
     switch (msg)
     {

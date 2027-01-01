@@ -42,14 +42,17 @@
 #include "user_private.h"
 #include "controls.h"
 #include "wine/debug.h"
+#include "ownwindow.h"
+
+/* The window state of NtUserSetWindowState that stands for WS_TABSTOP */
+#define W32K_WINDOW_STATE_TABSTOP 0x0E01
 
 WINE_DEFAULT_DEBUG_CHANNEL(button);
 
-/* GetWindowLong offsets for window extra information */
-#define STATE_GWL_OFFSET  0
-#define HFONT_GWL_OFFSET  (sizeof(LONG))
-#define HIMAGE_GWL_OFFSET (HFONT_GWL_OFFSET+sizeof(HFONT))
-#define NB_EXTRA_BYTES    (HIMAGE_GWL_OFFSET+sizeof(HANDLE))
+/* What the window keeps for the control */
+#define STATE_DATA_INDEX  0
+#define HFONT_DATA_INDEX  1
+#define HIMAGE_DATA_INDEX 2
 
 /* undocumented flags */
 #define BUTTON_NSTATES         0x0F
@@ -112,22 +115,22 @@ static const pfPaint btnPaintFunc[MAX_BTN_TYPE] =
 
 static inline LONG get_button_state( HWND hwnd )
 {
-    return GetWindowLongW( hwnd, STATE_GWL_OFFSET );
+    return (LONG)W32kClientGetControlData( hwnd, STATE_DATA_INDEX );
 }
 
 static inline void set_button_state( HWND hwnd, LONG state )
 {
-    SetWindowLongW( hwnd, STATE_GWL_OFFSET, state );
+    W32kClientSetControlData( hwnd, STATE_DATA_INDEX, (ULONG)state );
 }
 
 static inline HFONT get_button_font( HWND hwnd )
 {
-    return (HFONT)GetWindowLongPtrW( hwnd, HFONT_GWL_OFFSET );
+    return (HFONT)W32kClientGetControlData( hwnd, HFONT_DATA_INDEX );
 }
 
 static inline void set_button_font( HWND hwnd, HFONT font )
 {
-    SetWindowLongPtrW( hwnd, HFONT_GWL_OFFSET, (LONG_PTR)font );
+    W32kClientSetControlData( hwnd, HFONT_DATA_INDEX, (LONG_PTR)font );
 }
 
 static inline UINT get_button_type( LONG window_style )
@@ -186,6 +189,9 @@ LRESULT ButtonWndProc_common(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam,
         case BS_GROUPBOX:        return DLGC_STATIC;
         default:                 return DLGC_BUTTON;
         }
+
+    case WM_UPDATEUISTATE:
+        return update_ui_state( hWnd, uMsg, wParam, lParam, unicode );
 
     case WM_ENABLE:
         paint_button( hWnd, btn_type, ODA_DRAWENTIRE );
@@ -255,7 +261,9 @@ LRESULT ButtonWndProc_common(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam,
         NtUserSetCapture( hWnd );
         set_button_state( hWnd, get_button_state( hWnd ) | BUTTON_BTNPRESSED );
         NtUserSetFocus( hWnd );
-        SendMessageW( hWnd, BM_SETSTATE, TRUE, 0 );
+        /* The button is pushed only when the point is on it, as on Windows 11 */
+        GetClientRect( hWnd, &rect );
+        SendMessageW( hWnd, BM_SETSTATE, PtInRect( &rect, pt ), 0 );
         break;
 
     case WM_KEYUP:
@@ -273,8 +281,8 @@ LRESULT ButtonWndProc_common(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam,
             break;
         }
         SendMessageW( hWnd, BM_SETSTATE, FALSE, 0 );
-        GetClientRect( hWnd, &rect );
-	if (uMsg == WM_KEYUP || PtInRect( &rect, pt ))
+        /* A button that is still pushed is clicked wherever the mouse button goes up */
+	if (uMsg == WM_KEYUP || uMsg == WM_LBUTTONUP)
         {
             state = get_button_state( hWnd );
             switch(btn_type)
@@ -322,11 +330,32 @@ LRESULT ButtonWndProc_common(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam,
     case WM_SETTEXT:
     {
         /* Clear an old text here as Windows does */
+        HDC hdc = NULL;
+        RECT client, rc;
+
         if (IsWindowVisible(hWnd))
         {
-            HDC hdc = NtUserGetDC(hWnd);
+            hdc = NtUserGetDC(hWnd);
+            GetClientRect(hWnd, &client);
+            rc = client;
+            /* FIXME: check other BS_* handlers */
+            if (btn_type == BS_GROUPBOX)
+                InflateRect(&rc, -7, 1); /* GB_Paint does this */
+            BUTTON_CalcLabelRect(hWnd, hdc, &rc);
+            /* Clip by client rect bounds */
+            if (rc.right > client.right) rc.right = client.right;
+            if (rc.bottom > client.bottom) rc.bottom = client.bottom;
+        }
+
+        if (btn_type != BS_GROUPBOX)
+        {
+            if (unicode) DefWindowProcW( hWnd, WM_SETTEXT, wParam, lParam );
+            else DefWindowProcA( hWnd, WM_SETTEXT, wParam, lParam );
+        }
+
+        if (hdc)
+        {
             HBRUSH hbrush;
-            RECT client, rc;
             HWND parent = GetParent(hWnd);
             UINT message = (btn_type == BS_PUSHBUTTON ||
                             btn_type == BS_DEFPUSHBUTTON ||
@@ -340,32 +369,41 @@ LRESULT ButtonWndProc_common(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam,
             if (!hbrush) /* did the app forget to call DefWindowProc ? */
                 hbrush = (HBRUSH)DefWindowProcW(parent, message,
                                                 (WPARAM)hdc, (LPARAM)hWnd);
-
-            GetClientRect(hWnd, &client);
-            rc = client;
-            /* FIXME: check other BS_* handlers */
-            if (btn_type == BS_GROUPBOX)
-                InflateRect(&rc, -7, 1); /* GB_Paint does this */
-            BUTTON_CalcLabelRect(hWnd, hdc, &rc);
-            /* Clip by client rect bounds */
-            if (rc.right > client.right) rc.right = client.right;
-            if (rc.bottom > client.bottom) rc.bottom = client.bottom;
             FillRect(hdc, &rc, hbrush);
             NtUserReleaseDC( hWnd, hdc );
         }
+        /* A group box clears its old label before it takes the new text, and the place of the new one after it */
+        if (btn_type == BS_GROUPBOX)
+        {
+            if (unicode) DefWindowProcW( hWnd, WM_SETTEXT, wParam, lParam );
+            else DefWindowProcA( hWnd, WM_SETTEXT, wParam, lParam );
+            if (IsWindowVisible(hWnd))
+            {
+                HWND parent = GetParent(hWnd);
+                HBRUSH hbrush;
 
-        if (unicode) DefWindowProcW( hWnd, WM_SETTEXT, wParam, lParam );
-        else DefWindowProcA( hWnd, WM_SETTEXT, wParam, lParam );
-        if (btn_type == BS_GROUPBOX) /* Yes, only for BS_GROUPBOX */
-            NtUserInvalidateRect( hWnd, NULL, TRUE );
-        else
-            paint_button( hWnd, btn_type, ODA_DRAWENTIRE );
+                if (!parent) parent = hWnd;
+                hdc = NtUserGetDC(hWnd);
+                GetClientRect(hWnd, &client);
+                rc = client;
+                InflateRect(&rc, -7, 1);
+                BUTTON_CalcLabelRect(hWnd, hdc, &rc);
+                if (rc.right > client.right) rc.right = client.right;
+                if (rc.bottom > client.bottom) rc.bottom = client.bottom;
+                hbrush = (HBRUSH)SendMessageW(parent, WM_CTLCOLORSTATIC, (WPARAM)hdc, (LPARAM)hWnd);
+                if (!hbrush)
+                    hbrush = (HBRUSH)DefWindowProcW(parent, WM_CTLCOLORSTATIC, (WPARAM)hdc, (LPARAM)hWnd);
+                FillRect(hdc, &rc, hbrush);
+                NtUserReleaseDC(hWnd, hdc);
+            }
+        }
+        paint_button( hWnd, btn_type, ODA_DRAWENTIRE );
         return 1; /* success. FIXME: check text length */
     }
 
     case WM_SETFONT:
         set_button_font( hWnd, (HFONT)wParam );
-        if (lParam) NtUserInvalidateRect(hWnd, NULL, TRUE);
+        if (lParam) NtUserInvalidateRect(hWnd, NULL, btn_type != BS_OWNERDRAW);
         break;
 
     case WM_GETFONT:
@@ -433,12 +471,12 @@ LRESULT ButtonWndProc_common(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam,
         default:
             return 0;
         }
-        oldHbitmap = (HBITMAP)SetWindowLongPtrW( hWnd, HIMAGE_GWL_OFFSET, lParam );
+        oldHbitmap = (HBITMAP)W32kClientSetControlData( hWnd, HIMAGE_DATA_INDEX, lParam );
 	NtUserInvalidateRect( hWnd, NULL, FALSE );
 	return (LRESULT)oldHbitmap;
 
     case BM_GETIMAGE:
-        return GetWindowLongPtrW( hWnd, HIMAGE_GWL_OFFSET );
+        return W32kClientGetControlData( hWnd, HIMAGE_DATA_INDEX );
 
     case BM_GETCHECK:
         return get_button_state( hWnd ) & 3;
@@ -448,8 +486,8 @@ LRESULT ButtonWndProc_common(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam,
         state = get_button_state( hWnd );
         if ((btn_type == BS_RADIOBUTTON) || (btn_type == BS_AUTORADIOBUTTON))
         {
-            if (wParam) NtUserAlterWindowStyle( hWnd, WS_TABSTOP, WS_TABSTOP );
-            else NtUserAlterWindowStyle( hWnd, WS_TABSTOP, 0 );
+            if (wParam) NtUserSetWindowState( hWnd, W32K_WINDOW_STATE_TABSTOP );
+            else NtUserClearWindowState( hWnd, W32K_WINDOW_STATE_TABSTOP );
         }
         if ((state & 3) != wParam)
         {
@@ -577,7 +615,7 @@ static UINT BUTTON_CalcLabelRect(HWND hwnd, HDC hdc, RECT *rc)
       }
 
       case BS_ICON:
-         if (!GetIconInfo((HICON)GetWindowLongPtrW( hwnd, HIMAGE_GWL_OFFSET ), &iconInfo))
+         if (!GetIconInfo((HICON)W32kClientGetControlData( hwnd, HIMAGE_DATA_INDEX ), &iconInfo))
             goto empty_rect;
 
          GetObjectW (iconInfo.hbmColor, sizeof(BITMAP), &bm);
@@ -590,7 +628,7 @@ static UINT BUTTON_CalcLabelRect(HWND hwnd, HDC hdc, RECT *rc)
          break;
 
       case BS_BITMAP:
-         if (!GetObjectW( (HANDLE)GetWindowLongPtrW( hwnd, HIMAGE_GWL_OFFSET ), sizeof(BITMAP), &bm))
+         if (!GetObjectW( (HANDLE)W32kClientGetControlData( hwnd, HIMAGE_DATA_INDEX ), sizeof(BITMAP), &bm))
             goto empty_rect;
 
          r.right  = r.left + bm.bmWidth;
@@ -688,16 +726,17 @@ static void BUTTON_DrawLabel(HWND hwnd, HDC hdc, UINT dtFlags, const RECT *rc)
          if (!(text = get_button_text( hwnd ))) return;
          lp = (LPARAM)text;
          wp = dtFlags;
+         if (get_ui_state( hwnd ) & UISF_HIDEACCEL) wp |= DT_HIDEPREFIX;
          break;
 
       case BS_ICON:
          flags |= DST_ICON;
-         lp = GetWindowLongPtrW( hwnd, HIMAGE_GWL_OFFSET );
+         lp = W32kClientGetControlData( hwnd, HIMAGE_DATA_INDEX );
          break;
 
       case BS_BITMAP:
          flags |= DST_BITMAP;
-         lp = GetWindowLongPtrW( hwnd, HIMAGE_GWL_OFFSET );
+         lp = W32kClientGetControlData( hwnd, HIMAGE_DATA_INDEX );
          break;
 
       default:
@@ -726,6 +765,9 @@ static void PB_Paint( HWND hwnd, HDC hDC, UINT action )
     BOOL pushedState = (state & BST_PUSHED);
     HWND parent;
     HRGN hrgn;
+    UINT dpi = GetDpiForWindow( hwnd );
+    INT borderX = GetSystemMetricsForDpi( SM_CXBORDER, dpi );
+    INT borderY = GetSystemMetricsForDpi( SM_CYBORDER, dpi );
 
     GetClientRect( hwnd, &rc );
 
@@ -744,8 +786,16 @@ static void PB_Paint( HWND hwnd, HDC hDC, UINT action )
     if (get_button_type(style) == BS_DEFPUSHBUTTON)
     {
         if (action != ODA_FOCUS)
-            Rectangle(hDC, rc.left, rc.top, rc.right, rc.bottom);
-	InflateRect( &rc, -1, -1 );
+        {
+            HBRUSH frame = SelectObject( hDC, GetSysColorBrush( COLOR_WINDOWFRAME ));
+
+            PatBlt( hDC, rc.left, rc.top, rc.right - rc.left, borderY, PATCOPY );
+            PatBlt( hDC, rc.left, rc.bottom - borderY, rc.right - rc.left, borderY, PATCOPY );
+            PatBlt( hDC, rc.left, rc.top, borderX, rc.bottom - rc.top, PATCOPY );
+            PatBlt( hDC, rc.right - borderX, rc.top, borderX, rc.bottom - rc.top, PATCOPY );
+            SelectObject( hDC, frame );
+        }
+        InflateRect( &rc, -borderX, -borderY );
     }
 
     /* completely skip the drawing if only focus has changed */
@@ -776,7 +826,7 @@ static void PB_Paint( HWND hwnd, HDC hDC, UINT action )
        goto cleanup;
 
     if (pushedState)
-       OffsetRect(&r, 1, 1);
+       OffsetRect( &r, borderX, borderY );
 
     oldTxtColor = SetTextColor( hDC, GetSysColor(COLOR_BTNTEXT) );
 
@@ -785,9 +835,9 @@ static void PB_Paint( HWND hwnd, HDC hDC, UINT action )
     SetTextColor( hDC, oldTxtColor );
 
 draw_focus:
-    if (action == ODA_FOCUS || (state & BST_FOCUS))
+    if ((action == ODA_FOCUS || (state & BST_FOCUS)) && !(get_ui_state( hwnd ) & UISF_HIDEFOCUS))
     {
-        InflateRect( &rc, -2, -2 );
+        InflateRect( &rc, -2 * borderX, -2 * borderY );
         DrawFocusRect( hDC, &rc );
     }
 
@@ -813,6 +863,8 @@ static void CB_Paint( HWND hwnd, HDC hDC, UINT action )
     LONG state = get_button_state( hwnd );
     LONG style = GetWindowLongW( hwnd, GWL_STYLE );
     LONG ex_style = GetWindowLongW( hwnd, GWL_EXSTYLE );
+    UINT dpi = GetDpiForWindow( hwnd );
+    INT borderX = GetSystemMetricsForDpi( SM_CXBORDER, dpi );
     HWND parent;
     HRGN hrgn;
 
@@ -825,8 +877,8 @@ static void CB_Paint( HWND hwnd, HDC hDC, UINT action )
     GetClientRect(hwnd, &client);
     rbox = rtext = client;
 
-    checkBoxWidth  = 12 * GetDpiForWindow( hwnd ) / 96 + 1;
-    checkBoxHeight = 12 * GetDpiForWindow( hwnd ) / 96 + 1;
+    checkBoxWidth  = MulDiv( 12, dpi, USER_DEFAULT_SCREEN_DPI ) + borderX;
+    checkBoxHeight = MulDiv( 12, dpi, USER_DEFAULT_SCREEN_DPI ) + GetSystemMetricsForDpi( SM_CYBORDER, dpi );
 
     if ((hFont = get_button_font( hwnd ))) SelectObject( hDC, hFont );
     GetCharWidthW( hDC, '0', '0', &text_offset );
@@ -921,11 +973,11 @@ static void CB_Paint( HWND hwnd, HDC hDC, UINT action )
 	BUTTON_DrawLabel(hwnd, hDC, dtFlags, &rtext);
 
     /* ... and focus */
-    if (action == ODA_FOCUS || (state & BST_FOCUS))
+    if ((action == ODA_FOCUS || (state & BST_FOCUS)) && !(get_ui_state( hwnd ) & UISF_HIDEFOCUS))
     {
-	rtext.left--;
-	rtext.right++;
-	IntersectRect(&rtext, &rtext, &client);
+        rtext.left -= borderX;
+        rtext.right += borderX;
+        IntersectRect( &rtext, &rtext, &client );
 	DrawFocusRect( hDC, &rtext );
     }
     SelectClipRgn( hDC, hrgn );
@@ -1032,7 +1084,7 @@ static void UB_Paint( HWND hwnd, HDC hDC, UINT action )
 					(WPARAM)hDC, (LPARAM)hwnd);
 
     FillRect( hDC, &rc, hBrush );
-    if (action == ODA_FOCUS || (state & BST_FOCUS))
+    if ((action == ODA_FOCUS || (state & BST_FOCUS)) && !(get_ui_state( hwnd ) & UISF_HIDEFOCUS))
         DrawFocusRect( hDC, &rc );
 
     switch (action)
@@ -1072,6 +1124,8 @@ static void OB_Paint( HWND hwnd, HDC hDC, UINT action )
     dis.itemState  = ((state & BST_FOCUS) ? ODS_FOCUS : 0) |
                      ((state & BST_PUSHED) ? ODS_SELECTED : 0) |
                      (IsWindowEnabled(hwnd) ? 0: ODS_DISABLED);
+    if (get_ui_state( hwnd ) & UISF_HIDEFOCUS) dis.itemState |= ODS_NOFOCUSRECT;
+    if (get_ui_state( hwnd ) & UISF_HIDEACCEL) dis.itemState |= ODS_NOACCEL;
     dis.hwndItem   = hwnd;
     dis.hDC        = hDC;
     dis.itemData   = 0;

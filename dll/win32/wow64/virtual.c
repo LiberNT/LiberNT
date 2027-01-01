@@ -105,7 +105,7 @@ static NTSTATUS mem_extended_parameters_32to64( MEM_EXTENDED_PARAMETER **ret_par
         case MemExtendedParameterAttributeFlags:
         case MemExtendedParameterNumaNode:
         case MemExtendedParameterImageMachine:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             params[i].ULong64 = params32[i].ULong64;
 #else
             params[i].ULong = params32[i].ULong;
@@ -136,7 +136,7 @@ static NTSTATUS mem_extended_parameters_32to64( MEM_EXTENDED_PARAMETER **ret_par
         params[i].Pointer = req;
         *count = i + 1;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     *ret_params = *count ? params : NULL;
 #else
     *ret_params = params;
@@ -439,8 +439,19 @@ NTSTATUS WINAPI wow64_NtLockVirtualMemory( UINT *args )
 static void notify_map_view_of_section( HANDLE handle, void *addr, SIZE_T size, ULONG alloc,
                                         ULONG protect, NTSTATUS *ret_status )
 {
+    MEMORY_BASIC_INFORMATION memory;
     SECTION_IMAGE_INFORMATION info;
     NTSTATUS status;
+
+    if ((protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) &&
+        pBTCpuNotifyMemoryProtect &&
+        !NtQueryVirtualMemory( GetCurrentProcess(), addr, MemoryBasicInformation, &memory, sizeof(memory), NULL ) &&
+        memory.Type == MEM_MAPPED)
+    {
+        pBTCpuNotifyMemoryProtect( addr, size, protect, FALSE, 0 );
+        pBTCpuNotifyMemoryProtect( addr, size, protect, TRUE, 0 );
+        return;
+    }
 
     if (!NtCurrentTeb()->Tib.ArbitraryUserPointer) return;
     if (NtQuerySection( handle, SectionImageInformation, &info, sizeof(info), NULL )) return;
@@ -686,7 +697,7 @@ NTSTATUS WINAPI wow64_NtQueryVirtualMemory( UINT *args )
         break;
     }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     case MemoryWineLoadUnixLibWow64:
     case MemoryWineLoadUnixLibByNameWow64:
         return STATUS_INVALID_INFO_CLASS;
@@ -708,7 +719,7 @@ NTSTATUS WINAPI wow64_NtQueryVirtualMemory( UINT *args )
 #endif
 
     default:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         FIXME( "wow64_NtQueryVirtualMemory: unsupported class %u\n", class );
 #else
         FIXME( "unsupported class %u\n", class );

@@ -237,15 +237,50 @@ W32kPublishDialogBaseUnits(VOID)
 
     PAGED_CODE();
 
-    Dc = W32kCreateDc(W32kDcMemory, W32kGetPrimaryPdev(), TRUE, &Handle);
+    Dc = W32kCreatePrimaryDc(W32kDcMemory, TRUE, &Handle);
     if (Dc == NULL)
         return;
     W32kDereferenceGdiObject(Dc);
     Width = W32kGetCharDimensions(Handle, &Height);
     if (Width > 0 && Width <= MAXUSHORT && Height > 0 && Height <= MAXUSHORT)
         W32kSetDialogBaseUnits(MAKELONG(Width, Height));
-    if (!W32kDeleteGdiHandle(Handle, W32kGdiTypeMemoryDc))
+    if (!W32kDeleteGdiHandle(Handle, W32kGdiTypeDc))
         ASSERT(FALSE);
+}
+
+BOOLEAN
+NTAPI
+W32kMeasureFont(
+    _In_ const LOGFONTW *Font,
+    _Out_ PLONG Height,
+    _Out_ PLONG AverageWidth)
+{
+    PW32K_DC Dc;
+    HFONT Created, Previous;
+    HDC Handle;
+
+    PAGED_CODE();
+
+    *Height = *AverageWidth = 0;
+    Dc = W32kCreatePrimaryDc(W32kDcMemory, TRUE, &Handle);
+    if (Dc == NULL)
+        return FALSE;
+    W32kDereferenceGdiObject(Dc);
+    Created = W32kKCreateFont(Font);
+    if (Created != NULL)
+    {
+        Previous = W32kKSelectFont(Handle, Created);
+        if (Previous != NULL)
+        {
+            *AverageWidth = W32kGetCharDimensions(Handle, Height);
+            W32kKSelectFont(Handle, Previous);
+        }
+        if (!W32kDeleteGdiHandle(Created, W32kGdiTypeFont))
+            ASSERT(FALSE);
+    }
+    if (!W32kDeleteGdiHandle(Handle, W32kGdiTypeDc))
+        ASSERT(FALSE);
+    return *Height > 0 && *AverageWidth > 0;
 }
 
 BOOL
@@ -342,6 +377,66 @@ W32kKCreateMonoBitmap(
     }
     W32kDereferenceGdiObject(Bitmap);
     return Handle;
+}
+
+/* A 32-bit DIB section holds premultiplied alpha; a device-dependent bitmap of that depth does not */
+BOOLEAN
+W32kKIsAlphaBitmap(
+    _In_ HBITMAP Handle)
+{
+    PW32K_BITMAP Bitmap = W32kReferenceBitmap(Handle);
+    BOOLEAN Result;
+
+    if (Bitmap == NULL)
+        return FALSE;
+    Result = Bitmap->Dib.Present && Bitmap->Info.bmBitsPixel == 32;
+    W32kDereferenceGdiObject(Bitmap);
+    return Result;
+}
+
+BOOL
+W32kKDrawAlphaPixels(
+    _In_ HDC Dc,
+    _In_ LONG X,
+    _In_ LONG Y,
+    _In_ LONG Width,
+    _In_ LONG Height,
+    _In_reads_(Width * Height) const ULONG *Pixels)
+{
+    static const BLENDFUNCTION Blend = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+    PW32K_BITMAP Bitmap;
+    HGDIOBJ Previous;
+    HBITMAP Handle;
+    BOOL Result = FALSE;
+    PUCHAR Target;
+    HDC Memory;
+    LONG Row;
+
+    ASSERT(Width > 0);
+    ASSERT(Height > 0);
+
+    Bitmap = W32kCreateBitmapObject(Width, Height, 32, 0, &Handle);
+    if (Bitmap == NULL)
+        return FALSE;
+    ASSERT(Bitmap->Surface.SurfObj.lDelta >= (LONG)(Width * sizeof(ULONG)));
+    Target = Bitmap->Surface.SurfObj.pvScan0;
+    for (Row = 0; Row < Height; Row++)
+        RtlCopyMemory(Target + (SIZE_T)Row * Bitmap->Surface.SurfObj.lDelta, Pixels + (SIZE_T)Row * Width, Width * sizeof(ULONG));
+    W32kDereferenceGdiObject(Bitmap);
+
+    Memory = NtGdiCreateCompatibleDC(Dc);
+    if (Memory != NULL)
+    {
+        Previous = NtGdiSelectBitmap(Memory, Handle);
+        if (Previous != NULL)
+        {
+            Result = NtGdiAlphaBlend(Dc, X, Y, Width, Height, Memory, 0, 0, Width, Height, Blend, NULL);
+            NtGdiSelectBitmap(Memory, Previous);
+        }
+        NtGdiDeleteObjectApp(Memory);
+    }
+    NtGdiDeleteObjectApp(Handle);
+    return Result;
 }
 
 BOOL

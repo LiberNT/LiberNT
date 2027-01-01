@@ -171,6 +171,7 @@ W32kGdiProcessExit(
         return;
     ASSERT(!GdiProcess->Exited);
     GreRemoveProcessMemoryFonts(PsGetProcessId(W32Process->Process));
+    W32kRemoveProcessType1Fonts(PsGetProcessId(W32Process->Process));
     GdiProcess->Exited = TRUE;
     W32kReleaseGdiProcess(GdiProcess);
 }
@@ -335,6 +336,46 @@ W32kValidColorAdjustment(
 }
 
 static
+BOOLEAN
+W32kIsDefaultBitmap(
+    _In_ const W32K_BITMAP *Bitmap)
+{
+    return W32K_GDI_HANDLE_INDEX(Bitmap->Surface.Header.Handle) == W32K_GDI_FIRST_STOCK_HANDLE + W32K_DEFAULT_BITMAP;
+}
+
+/* A bitmap other than the default one belongs to one DC, through its current and its saved selections */
+static
+VOID
+W32kUnselectBitmap(
+    _In_ PW32K_BITMAP Bitmap,
+    _In_ HANDLE DcHandle)
+{
+    InterlockedIncrement(&Bitmap->Surface.Header.References);
+    W32kUnselectGdiObject(Bitmap);
+    if (!W32kIsDefaultBitmap(Bitmap) && ReadAcquire(&Bitmap->Surface.Header.Selections) == 0)
+        InterlockedCompareExchangePointer((PVOID *)&Bitmap->SelectedDc, NULL, DcHandle);
+    W32kDereferenceGdiObject(Bitmap);
+}
+
+static
+VOID
+W32kFreeSave(
+    _In_ PW32K_DC_SAVE Save,
+    _In_ HANDLE DcHandle)
+{
+    W32kUnselectGdiObject(Save->Brush);
+    W32kUnselectGdiObject(Save->Pen);
+    W32kUnselectGdiObject(Save->Font);
+    W32kUnselectGdiObject(Save->Palette);
+    if (Save->Bitmap != NULL)
+        W32kUnselectBitmap(Save->Bitmap, DcHandle);
+    W32kRgnFree(&Save->Clip);
+    W32kRgnFree(&Save->Meta);
+    W32kFreeGdiPath(Save->Path);
+    ExFreePoolWithTag(Save, W32K_TAG_GDIFULL);
+}
+
+static
 VOID
 W32kReleasePrinterPdev(
     _In_opt_ PW32K_PRINTER_PDEV Printer)
@@ -361,23 +402,13 @@ W32kCleanupDc(
 {
     PW32K_DC Dc = CONTAINING_RECORD(Object, W32K_DC, Header);
     PW32K_DC_SAVE Save;
-    LONG Selections;
 
     PAGED_CODE();
 
     while (!IsListEmpty(&Dc->Saves))
     {
         Save = CONTAINING_RECORD(RemoveHeadList(&Dc->Saves), W32K_DC_SAVE, Link);
-        W32kDereferenceGdiObject(Save->Brush);
-        W32kDereferenceGdiObject(Save->Pen);
-        W32kDereferenceGdiObject(Save->Font);
-        W32kDereferenceGdiObject(Save->Palette);
-        if (Save->Bitmap != NULL)
-            W32kDereferenceGdiObject(Save->Bitmap);
-        W32kRgnFree(&Save->Clip);
-        W32kRgnFree(&Save->Meta);
-        W32kFreeGdiPath(Save->Path);
-        ExFreePoolWithTag(Save, W32K_TAG_GDIFULL);
+        W32kFreeSave(Save, Dc->Header.Handle);
     }
     W32kFreeGdiPath(Dc->Path);
     Dc->Path = NULL;
@@ -402,27 +433,29 @@ W32kCleanupDc(
     }
     if (Dc->Bitmap != NULL)
     {
-        InterlockedCompareExchangePointer((PVOID *)&Dc->Bitmap->SelectedDc, NULL, Dc->Header.Handle);
-        Selections = InterlockedDecrement(&Dc->Bitmap->SelectCount);
-        ASSERT(Selections >= 0);
-        W32kDereferenceGdiObject(Dc->Bitmap);
+        W32kUnselectBitmap(Dc->Bitmap, Dc->Header.Handle);
     }
     if (Dc->Brush != NULL)
-        W32kDereferenceGdiObject(Dc->Brush);
+        W32kUnselectGdiObject(Dc->Brush);
     if (Dc->Pen != NULL)
-        W32kDereferenceGdiObject(Dc->Pen);
+        W32kUnselectGdiObject(Dc->Pen);
     W32kFontReleaseDc(Dc);
     if (Dc->Font != NULL)
-        W32kDereferenceGdiObject(Dc->Font);
+        W32kUnselectGdiObject(Dc->Font);
     if (Dc->ColorSpace != NULL)
         W32kDereferenceGdiObject(Dc->ColorSpace);
     if (Dc->Palette != NULL)
-        W32kDereferenceGdiObject(Dc->Palette);
+        W32kUnselectGdiObject(Dc->Palette);
     W32kRgnFree(&Dc->Vis);
     W32kRgnFree(&Dc->Clip);
     W32kRgnFree(&Dc->Meta);
     W32kRgnFree(&Dc->Rao);
 
+    if (Dc->Pdev != NULL)
+    {
+        W32kDereferencePdev(Dc->Pdev);
+        Dc->Pdev = NULL;
+    }
     if (Dc->AttrOwner != NULL)
     {
         if (!Dc->AttrOwner->Exited)
@@ -448,18 +481,45 @@ W32kDcResetVisible(
         Surface = &Dc->Surface->SurfObj;
         W32kRgnSetRect(&Dc->Vis, 0, 0, Surface->sizlBitmap.cx, Surface->sizlBitmap.cy);
     }
+    if (Dc->OffScreen)
+        W32kRgnSetRect(&Dc->Vis, 0, 0, 0, 0);
     Dc->Origin.x = 0;
     Dc->Origin.y = 0;
     Dc->RaoDirty = TRUE;
 }
 
-/* A DC of a display whose mode changed draws on the new primary, its visible region cut to it */
+/* A display DC reaches the screen only while the desktop it was created on is the input desktop */
+static
+VOID
+W32kDcFollowDesktop(
+    _Inout_ PW32K_DC Dc)
+{
+    BOOLEAN OffScreen;
+
+    ASSERT(Dc->Lock != 0);
+
+    if (Dc->Desktop == NULL)
+        return;
+    ASSERT(Dc->Kind == W32kDcDisplay);
+    ASSERT(Dc->Dce == NULL);
+    OffScreen = !W32kIsInputDesktop(Dc->Desktop);
+    if (Dc->OffScreen == OffScreen)
+        return;
+    Dc->OffScreen = OffScreen;
+    W32kDcResetVisible(Dc);
+}
+
+/* A DC of a display whose mode changed, or of the main display when that is another one, draws on the new primary surface.
+   A DC without a window covers all of it; the region of a window's DC is cut to it until the window manager sets the new
+   one. The DC of a display that left the desktop draws nowhere */
 static
 VOID
 W32kDcFollowMode(
     _Inout_ PW32K_DC Dc)
 {
     PW32K_PDEV Pdev = Dc->Pdev;
+    PW32K_PDEV Previous = NULL;
+    W32K_DC_ATTR Attr;
     W32K_RGN Cut;
     SURFOBJ *Surface;
     RECT Bounds;
@@ -467,18 +527,41 @@ W32kDcFollowMode(
     ASSERT(Pdev != NULL);
     ASSERT(Dc->Flags & W32K_DC_MODE_LOCKED);
 
-    if (Dc->ModeGeneration == Pdev->ModeGeneration)
+    if ((Dc->Flags & W32K_DC_FOLLOWS_PRIMARY) && Pdev != W32kGetPrimaryPdev())
+    {
+        Previous = Pdev;
+        Pdev = W32kGetPrimaryPdev();
+        ASSERT(Pdev != NULL);
+        W32kReferencePdev(Pdev);
+        Dc->Pdev = Pdev;
+        W32kDereferencePdev(Previous);
+    }
+    if (Previous == NULL && Dc->ModeGeneration == Pdev->ModeGeneration)
         return;
     Dc->ModeGeneration = Pdev->ModeGeneration;
     if (Dc->Kind != W32kDcDisplay || Dc->Redirection != NULL)
         return;
-    ASSERT(Pdev->PrimarySurface != NULL);
+    ASSERT(Pdev->Enabled == (Pdev->PrimarySurface != NULL));
     Dc->Surface = Pdev->PrimarySurface;
+    if (Dc->Surface == NULL)
+    {
+        W32kRgnSetRect(&Dc->Vis, 0, 0, 0, 0);
+        Dc->RaoDirty = TRUE;
+        return;
+    }
     Surface = &Dc->Surface->SurfObj;
     Bounds.left = 0;
     Bounds.top = 0;
     Bounds.right = Surface->sizlBitmap.cx;
     Bounds.bottom = Surface->sizlBitmap.cy;
+    if (Dc->Dce == NULL)
+    {
+        W32kDcResetVisible(Dc);
+        W32kDcReadAttr(Dc, &Attr);
+        Attr.VisRect = Bounds;
+        W32kDcWriteAttr(Dc, &Attr);
+        return;
+    }
     W32kRgnInitialize(&Cut);
     if (!W32kRgnCombineRect(&Cut, &Dc->Vis, &Bounds, RGN_AND) || !W32kRgnCopy(&Dc->Vis, &Cut))
         W32kRgnSetRect(&Dc->Vis, 0, 0, 0, 0);
@@ -508,6 +591,7 @@ W32kCreateDcOfType(
     _In_ W32K_DC_KIND Kind,
     _In_ W32K_GDI_TYPE Type,
     _In_opt_ PW32K_PDEV Pdev,
+    _In_ ULONG Flags,
     _In_ BOOLEAN Public,
     _Out_ HDC *Handle)
 {
@@ -516,9 +600,9 @@ W32kCreateDcOfType(
     W32K_DC_ATTR Attr;
     PW32K_DC Dc;
     HANDLE Object;
-    LONG Selections;
 
     PAGED_CODE();
+    ASSERT((Flags & ~W32K_DC_FOLLOWS_PRIMARY) == 0);
 
     *Handle = NULL;
     if (!Public)
@@ -531,10 +615,9 @@ W32kCreateDcOfType(
             return NULL;
     }
 
-    ASSERT(Type == W32kGdiTypeDc || Type == W32kGdiTypeMemoryDc || Type == W32kGdiTypeEnhMetaDc);
-    ASSERT((Type == W32kGdiTypeMemoryDc) == (Kind == W32kDcMemory));
+    ASSERT(Type == W32kGdiTypeDc || Type == W32kGdiTypeEnhMetaDc);
     ASSERT(Type != W32kGdiTypeEnhMetaDc || Kind == W32kDcInfo);
-    Dc = W32kCreateGdiObject(Type, sizeof(*Dc), Public ? W32K_GDI_CREATE_PUBLIC : 0, &Object);
+    Dc = W32kCreateGdiObject(Type, sizeof(*Dc), (Public ? W32K_GDI_CREATE_PUBLIC : 0) | (Kind == W32kDcMemory ? W32K_GDI_CREATE_MEMORY_DC : 0), &Object);
     if (Dc == NULL)
     {
         if (UserAttr != NULL)
@@ -544,6 +627,9 @@ W32kCreateDcOfType(
 
     Dc->Lock = 0;
     Dc->Kind = Kind;
+    Dc->Flags = Flags;
+    if (Pdev != NULL)
+        W32kReferencePdev(Pdev);
     Dc->Pdev = Pdev;
     InitializeListHead(&Dc->Saves);
     W32kResetDcBounds(&Dc->Bounds);
@@ -555,6 +641,10 @@ W32kCreateDcOfType(
     Dc->Pen = W32kReferenceStock(BLACK_PEN);
     Dc->Font = W32kReferenceStock(SYSTEM_FONT);
     Dc->Palette = W32kReferenceStock(DEFAULT_PALETTE);
+    W32kSelectGdiObject(Dc->Brush);
+    W32kSelectGdiObject(Dc->Pen);
+    W32kSelectGdiObject(Dc->Font);
+    W32kSelectGdiObject(Dc->Palette);
     W32kXformIdentity(&Dc->World);
     if (Pdev != NULL)
     {
@@ -564,8 +654,7 @@ W32kCreateDcOfType(
     if (Kind == W32kDcMemory)
     {
         Dc->Bitmap = W32kReferenceStock(W32K_DEFAULT_BITMAP);
-        Selections = InterlockedIncrement(&Dc->Bitmap->SelectCount);
-        ASSERT(Selections > 0);
+        W32kSelectGdiObject(Dc->Bitmap);
         Dc->Surface = &Dc->Bitmap->Surface;
     }
     else if (Kind == W32kDcDisplay && Pdev != NULL)
@@ -601,10 +690,28 @@ PW32K_DC
 W32kCreateDc(
     _In_ W32K_DC_KIND Kind,
     _In_opt_ PW32K_PDEV Pdev,
+    _In_ ULONG Flags,
     _In_ BOOLEAN Public,
     _Out_ HDC *Handle)
 {
-    return W32kCreateDcOfType(Kind, Kind == W32kDcMemory ? W32kGdiTypeMemoryDc : W32kGdiTypeDc, Pdev, Public, Handle);
+    return W32kCreateDcOfType(Kind, W32kGdiTypeDc, Pdev, Flags, Public, Handle);
+}
+
+PW32K_DC
+W32kCreatePrimaryDc(
+    _In_ W32K_DC_KIND Kind,
+    _In_ BOOLEAN Public,
+    _Out_ HDC *Handle)
+{
+    PW32K_PDEV Pdev = W32kReferenceDisplayPdev(NULL, NULL);
+    PW32K_DC Dc;
+
+    PAGED_CODE();
+
+    Dc = W32kCreateDc(Kind, Pdev, W32K_DC_FOLLOWS_PRIMARY, Public, Handle);
+    if (Pdev != NULL)
+        W32kDereferencePdev(Pdev);
+    return Dc;
 }
 
 PW32K_DC
@@ -614,7 +721,7 @@ W32kReferenceDc(
     PW32K_GDI_OBJECT Object;
     ULONG Type = W32K_GDI_HANDLE_TYPE(Handle);
 
-    if (Type != W32kGdiTypeDc && Type != W32kGdiTypeMemoryDc && Type != W32kGdiTypeEnhMetaDc)
+    if (Type != W32kGdiTypeDc && Type != W32kGdiTypeEnhMetaDc)
         return NULL;
     Object = W32kReferenceGdiHandle(Handle, (W32K_GDI_TYPE)Type);
     return Object != NULL ? CONTAINING_RECORD(Object, W32K_DC, Header) : NULL;
@@ -651,6 +758,7 @@ W32kLockDcQuiet(
         return NULL;
     }
     W32kDcEnterMode(Dc);
+    W32kDcFollowDesktop(Dc);
     return Dc;
 }
 
@@ -666,18 +774,39 @@ W32kLockDc(
 }
 
 BOOLEAN
-W32kIsScreenDc(
-    _In_opt_ HDC Handle)
+W32kIsDisplayDc(
+    _In_opt_ HDC Handle,
+    _Out_ PBOOLEAN Screen)
 {
     PW32K_DC Dc = W32kLockDcQuiet(Handle);
-    BOOLEAN Screen;
+    BOOLEAN Display;
+
+    *Screen = FALSE;
+    if (Dc == NULL)
+        return FALSE;
+    Display = Dc->Kind == W32kDcDisplay;
+    /* After a display change the DC holds the old primary surface until it is next locked to draw */
+    *Screen = Display && Dc->Pdev != NULL && Dc->Surface != NULL && Dc->Redirection == NULL;
+    W32kUnlockDc(Dc);
+    return Display;
+}
+
+BOOLEAN
+W32kDcPointToSurface(
+    _In_ HDC Handle,
+    _Inout_ PPOINT Point)
+{
+    PW32K_DC Dc = W32kLockDcQuiet(Handle);
+    W32K_DC_ATTR Attr;
 
     if (Dc == NULL)
         return FALSE;
-    Screen = Dc->Kind == W32kDcDisplay && Dc->Pdev != NULL && Dc->Surface != NULL &&
-             Dc->Surface == Dc->Pdev->PrimarySurface;
+    W32kDcReadAttr(Dc, &Attr);
+    W32kDcLogicalToDevice(&Attr, &Dc->World, Point, 1);
+    Point->x += Dc->Origin.x;
+    Point->y += Dc->Origin.y;
     W32kUnlockDc(Dc);
-    return Screen;
+    return TRUE;
 }
 
 static
@@ -837,7 +966,8 @@ W32kRedirectDc(
     _Inout_ PW32K_DC Dc,
     _In_opt_ PW32K_SURFACE Surface,
     _In_opt_ const W32K_RGN *Vis,
-    _In_ const RECT *Device)
+    _In_ const RECT *Device,
+    _In_ POINT ScreenOffset)
 {
     PW32K_SURFACE Referenced = NULL;
     PW32K_SURFACE Previous;
@@ -873,6 +1003,7 @@ W32kRedirectDc(
         }
     }
     W32kSetDcVisibleRegionLocked(Dc, Vis, Device);
+    Dc->ScreenOffset = ScreenOffset;
     ExReleasePushLockExclusiveEx(&Dc->Lock, 0);
     KeLeaveCriticalRegion();
     InterlockedIncrement(&W32kVisRgnUniqueness);
@@ -1101,6 +1232,20 @@ W32kDcLogicalToDeviceFix(
     W32kXformPointsFix(&Full, Points, Count);
 }
 
+static
+LONG
+W32kDcMirroredToLogical(
+    _In_ const W32K_DC_ATTR *Attr,
+    _In_ LONG X)
+{
+    double Scale = (double)Attr->WindowExtent.cx / (double)Attr->ViewportExtent.cx;
+    double Origin = (double)(W32kXformMirrorOrigin(Attr) + Attr->WindowOrigin.x) - Scale * Attr->ViewportOrigin.x;
+    double Part = -Scale * X;
+
+    /* The distance and the origin are rounded one after the other */
+    return (LONG)(W32kXformFloor(Origin + 0.5) + (Part < 0 ? -(LONGLONG)(0.5 - Part) : (LONGLONG)(Part + 0.5)));
+}
+
 BOOLEAN
 W32kDcDeviceToLogical(
     _In_ const W32K_DC_ATTR *Attr,
@@ -1112,7 +1257,7 @@ W32kDcDeviceToLogical(
     ULONG Index;
     LONG Height;
 
-    if (!W32kXformIsIdentity(World) || (Attr->Layout & LAYOUT_RTL))
+    if (!W32kXformIsIdentity(World))
     {
         W32kXformPageToDevice(Attr, &Page);
         W32kXformCombine(&Full, World, &Page);
@@ -1126,7 +1271,9 @@ W32kDcDeviceToLogical(
         return FALSE;
     for (Index = 0; Index < Count; Index++)
     {
-        Points[Index].x = W32kScale(Points[Index].x - Attr->ViewportOrigin.x, Attr->WindowExtent.cx,
+        Points[Index].x = (Attr->Layout & LAYOUT_RTL) ?
+                          W32kDcMirroredToLogical(Attr, Points[Index].x) :
+                          W32kScale(Points[Index].x - Attr->ViewportOrigin.x, Attr->WindowExtent.cx,
                                     Attr->ViewportExtent.cx) + Attr->WindowOrigin.x;
         Points[Index].y = W32kScale(Points[Index].y - Attr->ViewportOrigin.y, Attr->WindowExtent.cy,
                                     Height) + Attr->WindowOrigin.y;
@@ -1200,25 +1347,34 @@ NtGdiCreateCompatibleDC(
     PW32K_PDEV Pdev = NULL;
     PW32K_PRINTER_PDEV Printer = NULL;
     PW32K_DC Source, Dc;
+    W32K_DC_ATTR Attr;
+    ULONG Follows = 0;
+    DWORD Layout = 0;
     HDC Result;
 
     if (Handle != NULL)
     {
-        Source = W32kReferenceDc(Handle);
+        Source = W32kLockDcQuiet(Handle);
         if (Source == NULL)
             return NULL;
         Pdev = Source->Pdev;
         Printer = Source->Printer;
         if (Printer != NULL)
             InterlockedIncrement(&Printer->References);
-        W32kDereferenceGdiObject(Source);
+        if (Pdev != NULL)
+            W32kReferencePdev(Pdev);
+        Follows = Source->Flags & W32K_DC_FOLLOWS_PRIMARY;
+        W32kDcReadAttr(Source, &Attr);
+        Layout = Attr.Layout;
+        W32kUnlockDc(Source);
+        Dc = W32kCreateDc(W32kDcMemory, Pdev, Follows, FALSE, &Result);
+        if (Pdev != NULL)
+            W32kDereferencePdev(Pdev);
     }
     else
     {
-        Pdev = W32kGetPrimaryPdev();
+        Dc = W32kCreatePrimaryDc(W32kDcMemory, FALSE, &Result);
     }
-
-    Dc = W32kCreateDc(W32kDcMemory, Pdev, FALSE, &Result);
     if (Dc == NULL)
     {
         W32kReleasePrinterPdev(Printer);
@@ -1226,6 +1382,8 @@ NtGdiCreateCompatibleDC(
         return NULL;
     }
     Dc->Printer = Printer;
+    if (Layout & LAYOUT_RTL)
+        W32kSetDcLayout(Dc, Layout);
     W32kDereferenceGdiObject(Dc);
     return Result;
 }
@@ -1289,7 +1447,7 @@ W32kOpenPrinterDc(
         return NULL;
 
     Dc = W32kCreateDc(Type == W32K_OPEN_DC_PRINTER ? W32kDcPrinter : W32kDcInfo,
-                     NULL, FALSE, &Handle);
+                     NULL, 0, FALSE, &Handle);
     if (Dc == NULL)
     {
         W32kReleasePrinterPdev(Printer);
@@ -1488,6 +1646,7 @@ NtGdiOpenDCW(
     WCHAR Buffer[CCHDEVICENAME];
     UNICODE_STRING Local, Name;
     W32K_DC_KIND Kind;
+    BOOLEAN Follows;
     PW32K_PDEV Pdev;
     PW32K_DC Dc;
     HDC Result;
@@ -1547,7 +1706,7 @@ NtGdiOpenDCW(
     }
 
     /* FIXME: the DISPLAY DC covers the primary display, not the whole virtual screen */
-    Pdev = W32kGetDisplayPdev(Device != NULL ? &Name : NULL);
+    Pdev = W32kReferenceDisplayPdev(Device != NULL ? &Name : NULL, &Follows);
     if (Pdev == NULL)
     {
         W32kSetLastError(ERROR_INVALID_PARAMETER);
@@ -1559,12 +1718,15 @@ NtGdiOpenDCW(
         Kind = W32kDcMemory;
     else
         Kind = W32kDcInfo;
-    Dc = W32kCreateDc(Kind, Pdev, FALSE, &Result);
+    Dc = W32kCreateDc(Kind, Pdev, Follows ? W32K_DC_FOLLOWS_PRIMARY : 0, FALSE, &Result);
+    W32kDereferencePdev(Pdev);
     if (Dc == NULL)
     {
         W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
     }
+    if (Kind == W32kDcDisplay && W32kGetCurrentThread() != NULL)
+        Dc->Desktop = W32kGetCurrentThread()->Desktop;
     W32kDereferenceGdiObject(Dc);
     return Result;
 }
@@ -1578,6 +1740,7 @@ NtGdiCreateMetafileDC(
     PW32K_PDEV Pdev;
     PW32K_PRINTER_PDEV Printer = NULL;
     const GDIINFO *Info;
+    BOOLEAN Follows = TRUE;
     RECT Device;
     PW32K_DC Dc;
     HDC Result;
@@ -1592,21 +1755,26 @@ NtGdiCreateMetafileDC(
         Printer = Dc->Printer;
         if (Printer != NULL)
             InterlockedIncrement(&Printer->References);
+        if (Pdev != NULL)
+            W32kReferencePdev(Pdev);
+        Follows = (Dc->Flags & W32K_DC_FOLLOWS_PRIMARY) != 0;
         W32kUnlockDc(Dc);
     }
     else
     {
-        Pdev = W32kGetDisplayPdev(NULL);
+        Pdev = W32kReferenceDisplayPdev(NULL, NULL);
     }
     if (Pdev == NULL && Printer == NULL)
     {
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
     }
-    Dc = W32kCreateDcOfType(W32kDcInfo, W32kGdiTypeEnhMetaDc, Pdev, FALSE, &Result);
+    Dc = W32kCreateDcOfType(W32kDcInfo, W32kGdiTypeEnhMetaDc, Pdev, Follows ? W32K_DC_FOLLOWS_PRIMARY : 0, FALSE, &Result);
     if (Dc == NULL)
     {
         W32kReleasePrinterPdev(Printer);
+        if (Pdev != NULL)
+            W32kDereferencePdev(Pdev);
         W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
     }
@@ -1616,6 +1784,8 @@ NtGdiCreateMetafileDC(
     Device.top = 0;
     Device.right = (LONG)min(Info->ulHorzRes, (ULONG)MAXLONG);
     Device.bottom = (LONG)min(Info->ulVertRes, (ULONG)MAXLONG);
+    if (Pdev != NULL)
+        W32kDereferencePdev(Pdev);
     W32kRgnInitialize(&Visible);
     W32kRgnSetRect(&Visible, Device.left, Device.top, Device.right, Device.bottom);
     W32kSetDcVisibleRegion(Dc, &Visible, &Device);
@@ -1680,17 +1850,18 @@ NtGdiSelectBrush(
     Brush = W32kReferenceBrush(BrushHandle);
     if (Brush == NULL)
         return NULL;
-    Dc = W32kLockDc(Handle);
+    Dc = W32kLockDcQuiet(Handle);
     if (Dc == NULL)
     {
         W32kDereferenceGdiObject(Brush);
         return NULL;
     }
     Previous = Dc->Brush;
+    W32kSelectGdiObject(Brush);
     Dc->Brush = Brush;
     Result = W32kStockAwareHandle(&Previous->Header);
     W32kUnlockDc(Dc);
-    W32kDereferenceGdiObject(Previous);
+    W32kUnselectGdiObject(Previous);
     return Result;
 }
 
@@ -1707,17 +1878,18 @@ NtGdiSelectPen(
     Pen = W32kReferencePen(PenHandle);
     if (Pen == NULL)
         return NULL;
-    Dc = W32kLockDc(Handle);
+    Dc = W32kLockDcQuiet(Handle);
     if (Dc == NULL)
     {
         W32kDereferenceGdiObject(Pen);
         return NULL;
     }
     Previous = Dc->Pen;
+    W32kSelectGdiObject(Pen);
     Dc->Pen = Pen;
     Result = W32kStockAwareHandle(&Previous->Header);
     W32kUnlockDc(Dc);
-    W32kDereferenceGdiObject(Previous);
+    W32kUnselectGdiObject(Previous);
     return Result;
 }
 
@@ -1734,27 +1906,20 @@ NtGdiSelectFont(
     Font = W32kReferenceFont(FontHandle);
     if (Font == NULL)
         return NULL;
-    Dc = W32kLockDc(Handle);
+    Dc = W32kLockDcQuiet(Handle);
     if (Dc == NULL)
     {
         W32kDereferenceGdiObject(Font);
         return NULL;
     }
     Previous = Dc->Font;
+    W32kSelectGdiObject(Font);
     W32kSetDcFont(Dc, Font);
     Result = W32kStockAwareHandle(&Previous->Header);
     W32kUnlockDc(Dc);
-    W32kDereferenceGdiObject(Previous);
+    W32kUnselectGdiObject(Previous);
     GreSelectFont(Handle, FontHandle);
     return Result;
-}
-
-static
-BOOLEAN
-W32kIsDefaultBitmap(
-    _In_ const W32K_BITMAP *Bitmap)
-{
-    return W32K_GDI_HANDLE_INDEX(Bitmap->Surface.Header.Handle) == W32K_GDI_FIRST_STOCK_HANDLE + W32K_DEFAULT_BITMAP;
 }
 
 /* Selects a bitmap into a locked memory DC; the DC takes the caller's reference and the caller drops the one of *Previous */
@@ -1768,7 +1933,6 @@ W32kSelectBitmapLocked(
     W32K_DC_ATTR Attr;
     PW32K_BITMAP Replaced;
     ULONG DeviceBits;
-    LONG Selections;
     PVOID Selected;
 
     ASSERT(Dc->Kind == W32kDcMemory);
@@ -1785,20 +1949,13 @@ W32kSelectBitmapLocked(
     {
         return FALSE;
     }
-    if (W32kIsDefaultBitmap(Bitmap))
+    if (!W32kIsDefaultBitmap(Bitmap))
     {
-        Selections = InterlockedIncrement(&Bitmap->SelectCount);
-        ASSERT(Selections > 0);
+        Selected = InterlockedCompareExchangePointer((PVOID *)&Bitmap->SelectedDc, Dc->Header.Handle, NULL);
+        if (Selected != NULL && Selected != Dc->Header.Handle)
+            return FALSE;
     }
-    else if (InterlockedCompareExchange(&Bitmap->SelectCount, 1, 0) != 0)
-    {
-        return FALSE;
-    }
-    else
-    {
-        Selected = InterlockedExchangePointer((PVOID *)&Bitmap->SelectedDc, Dc->Header.Handle);
-        ASSERT(Selected == NULL);
-    }
+    W32kSelectGdiObject(Bitmap);
 
     Replaced = Dc->Bitmap;
     Dc->Bitmap = Bitmap;
@@ -1807,9 +1964,6 @@ W32kSelectBitmapLocked(
     W32kDcReadAttr(Dc, &Attr);
     Attr.VisRect = Dc->Vis.Extents;
     W32kDcWriteAttr(Dc, &Attr);
-    InterlockedCompareExchangePointer((PVOID *)&Replaced->SelectedDc, NULL, Dc->Header.Handle);
-    Selections = InterlockedDecrement(&Replaced->SelectCount);
-    ASSERT(Selections >= 0);
     *Previous = Replaced;
     return TRUE;
 }
@@ -1827,7 +1981,7 @@ NtGdiSelectBitmap(
     Bitmap = W32kReferenceBitmap(BitmapHandle);
     if (Bitmap == NULL)
         return NULL;
-    Dc = W32kLockDc(Handle);
+    Dc = W32kLockDcQuiet(Handle);
     if (Dc == NULL)
     {
         W32kDereferenceGdiObject(Bitmap);
@@ -1859,8 +2013,8 @@ NtGdiSelectBitmap(
         Dc->HasClip = FALSE;
     }
     Result = W32kStockAwareHandle(&Previous->Surface.Header);
+    W32kUnselectBitmap(Previous, Dc->Header.Handle);
     W32kUnlockDc(Dc);
-    W32kDereferenceGdiObject(Previous);
     return Result;
 }
 
@@ -2028,7 +2182,10 @@ NtGdiGetDCPoint(
             Value = Attr.CurrentPosition;
             break;
         case 2:
-            Value = Dc->Origin;
+            Value.x = Dc->Origin.x + Dc->ScreenOffset.x;
+            Value.y = Dc->Origin.y + Dc->ScreenOffset.y;
+            if (Dc->FrameDpi != 0)
+                W32kDpiPointToLogical(&Value, Dc->FrameDpi);
             break;
         case 3:
             Value.x = Attr.ViewportExtent.cx;
@@ -2615,16 +2772,23 @@ NtGdiSaveDC(
     Save->HasMeta = Dc->HasMeta;
     Save->Brush = Dc->Brush;
     InterlockedIncrement(&Dc->Brush->Header.References);
+    W32kSelectGdiObject(Dc->Brush);
     Save->Pen = Dc->Pen;
     InterlockedIncrement(&Dc->Pen->Header.References);
+    W32kSelectGdiObject(Dc->Pen);
     Save->Font = Dc->Font;
     InterlockedIncrement(&Dc->Font->Header.References);
+    W32kSelectGdiObject(Dc->Font);
     Save->Palette = Dc->Palette;
     InterlockedIncrement(&Dc->Palette->Header.References);
+    W32kSelectGdiObject(Dc->Palette);
     Save->World = Dc->World;
     Save->Bitmap = Dc->Bitmap;
     if (Save->Bitmap != NULL)
+    {
         InterlockedIncrement(&Save->Bitmap->Surface.Header.References);
+        W32kSelectGdiObject(Save->Bitmap);
+    }
     InsertHeadList(&Dc->Saves, &Save->Link);
     Dc->SaveCount++;
     Level = (INT)Dc->SaveCount;
@@ -2632,23 +2796,6 @@ NtGdiSaveDC(
     W32kDcWriteAttr(Dc, &Attr);
     W32kUnlockDc(Dc);
     return Level;
-}
-
-static
-VOID
-W32kFreeSave(
-    _In_ PW32K_DC_SAVE Save)
-{
-    W32kDereferenceGdiObject(Save->Brush);
-    W32kDereferenceGdiObject(Save->Pen);
-    W32kDereferenceGdiObject(Save->Font);
-    W32kDereferenceGdiObject(Save->Palette);
-    if (Save->Bitmap != NULL)
-        W32kDereferenceGdiObject(Save->Bitmap);
-    W32kRgnFree(&Save->Clip);
-    W32kRgnFree(&Save->Meta);
-    W32kFreeGdiPath(Save->Path);
-    ExFreePoolWithTag(Save, W32K_TAG_GDIFULL);
 }
 
 static
@@ -2678,6 +2825,10 @@ W32kResetDcState(
     ASSERT(Font != NULL);
     ASSERT(Palette != NULL);
 
+    W32kSelectGdiObject(Brush);
+    W32kSelectGdiObject(Pen);
+    W32kSelectGdiObject(Font);
+    W32kSelectGdiObject(Palette);
     InitializeListHead(&Saves);
     KeEnterCriticalRegion();
     ExAcquirePushLockExclusiveEx(&Dc->Lock, 0);
@@ -2750,14 +2901,14 @@ W32kResetDcState(
     KeLeaveCriticalRegion();
 
     W32kFreeGdiPath(OldPath);
-    W32kDereferenceGdiObject(OldBrush);
-    W32kDereferenceGdiObject(OldPen);
-    W32kDereferenceGdiObject(OldFont);
-    W32kDereferenceGdiObject(OldPalette);
+    W32kUnselectGdiObject(OldBrush);
+    W32kUnselectGdiObject(OldPen);
+    W32kUnselectGdiObject(OldFont);
+    W32kUnselectGdiObject(OldPalette);
     if (OldColorSpace != NULL)
         W32kDereferenceGdiObject(OldColorSpace);
     while (!IsListEmpty(&Saves))
-        W32kFreeSave(CONTAINING_RECORD(RemoveHeadList(&Saves), W32K_DC_SAVE, Link));
+        W32kFreeSave(CONTAINING_RECORD(RemoveHeadList(&Saves), W32K_DC_SAVE, Link), Dc->Header.Handle);
     if (OldSurface != NULL)
         W32kDereferenceGdiObject(OldSurface);
     W32kReleasePrinterPdev(OldPrinter);
@@ -2771,6 +2922,40 @@ W32kResetDc(
     W32kResetDcState(Dc, FALSE);
 }
 
+/* Gives a DC the coordinates and the clip region of a new one; the caller saved the DC */
+BOOLEAN
+W32kResetDcSpace(
+    _In_ HDC Handle)
+{
+    W32K_DC_ATTR Attr, Reset;
+    PW32K_DC Dc;
+
+    PAGED_CODE();
+
+    Dc = W32kLockDc(Handle);
+    if (Dc == NULL)
+        return FALSE;
+    ASSERT(!IsListEmpty(&Dc->Saves));
+    W32kDcReadAttr(Dc, &Attr);
+    W32kDefaultDcAttr(&Reset, Handle);
+    Attr.GraphicsMode = Reset.GraphicsMode;
+    Attr.Layout = Reset.Layout;
+    Attr.MapMode = Reset.MapMode;
+    Attr.WindowOrigin = Reset.WindowOrigin;
+    Attr.WindowExtent = Reset.WindowExtent;
+    Attr.ViewportOrigin = Reset.ViewportOrigin;
+    Attr.ViewportExtent = Reset.ViewportExtent;
+    W32kDcWriteAttr(Dc, &Attr);
+    W32kXformIdentity(&Dc->World);
+    Dc->HasClip = FALSE;
+    Dc->HasMeta = FALSE;
+    W32kRgnSetRect(&Dc->Clip, 0, 0, 0, 0);
+    W32kRgnSetRect(&Dc->Meta, 0, 0, 0, 0);
+    Dc->RaoDirty = TRUE;
+    W32kUnlockDc(Dc);
+    return TRUE;
+}
+
 BOOL
 APIENTRY
 NtGdiRestoreDC(
@@ -2780,8 +2965,7 @@ NtGdiRestoreDC(
     PW32K_DC_SAVE Save;
     W32K_DC_ATTR Attr;
     PVOID Previous;
-    PW32K_BITMAP Bitmap = NULL;
-    PW32K_BITMAP Replaced = NULL;
+    PW32K_BITMAP Replaced;
     PW32K_DC Dc;
 
     Dc = W32kLockDc(Handle);
@@ -2792,6 +2976,7 @@ NtGdiRestoreDC(
     if (Level <= 0 || (ULONG)Level > Dc->SaveCount)
     {
         W32kUnlockDc(Dc);
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
 
@@ -2799,7 +2984,7 @@ NtGdiRestoreDC(
     {
         Save = CONTAINING_RECORD(RemoveHeadList(&Dc->Saves), W32K_DC_SAVE, Link);
         Dc->SaveCount--;
-        W32kFreeSave(Save);
+        W32kFreeSave(Save, Dc->Header.Handle);
     }
     ASSERT(!IsListEmpty(&Dc->Saves));
     Save = CONTAINING_RECORD(RemoveHeadList(&Dc->Saves), W32K_DC_SAVE, Link);
@@ -2822,12 +3007,13 @@ NtGdiRestoreDC(
     Dc->Palette = Save->Palette;
     Save->Palette = Previous;
     Dc->World = Save->World;
-    /* The saved bitmap comes back only while its handle lives and no other DC selected it, as a reselection by handle would */
     if (Dc->Kind == W32kDcMemory && Save->Bitmap != NULL && Save->Bitmap != Dc->Bitmap)
     {
-        Bitmap = W32kReferenceBitmap(Save->Bitmap->Surface.Header.Handle);
-        if (Bitmap == Save->Bitmap && W32kSelectBitmapLocked(Dc, Bitmap, &Replaced))
-            Bitmap = NULL;
+        InterlockedIncrement(&Save->Bitmap->Surface.Header.References);
+        if (W32kSelectBitmapLocked(Dc, Save->Bitmap, &Replaced))
+            W32kUnselectBitmap(Replaced, Dc->Header.Handle);
+        else
+            W32kDereferenceGdiObject(Save->Bitmap);
     }
 
     W32kRgnFree(&Dc->Clip);
@@ -2843,13 +3029,8 @@ NtGdiRestoreDC(
     Save->Path = Previous;
     Dc->PathOpen = Save->PathOpen;
     Dc->RaoDirty = TRUE;
+    W32kFreeSave(Save, Dc->Header.Handle);
     W32kUnlockDc(Dc);
-
-    if (Bitmap != NULL)
-        W32kDereferenceGdiObject(Bitmap);
-    if (Replaced != NULL)
-        W32kDereferenceGdiObject(Replaced);
-    W32kFreeSave(Save);
     return TRUE;
 }
 
@@ -2893,6 +3074,9 @@ W32kSelectClip(
     if (Mode < RGN_MIN || Mode > RGN_MAX)
         return ERROR;
 
+    /* Without a clip region an intersection takes the whole new one, also outside the surface */
+    if (!Dc->HasClip && Mode == RGN_AND)
+        Mode = RGN_COPY;
     if (!Dc->HasClip && Mode != RGN_COPY)
     {
         W32kRgnInitialize(&Device);
@@ -2951,11 +3135,19 @@ NtGdiExtSelectClipRgn(
     _In_ INT Mode)
 {
     PW32K_REGION Region = NULL;
+    W32K_DC_ATTR Attr;
     W32K_RGN Copy;
     PW32K_DC Dc;
     INT Result;
 
     W32kRgnInitialize(&Copy);
+    Dc = W32kReferenceDc(Handle);
+    if (Dc == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_HANDLE);
+        return ERROR;
+    }
+    W32kDereferenceGdiObject(Dc);
     if (RegionHandle != NULL)
     {
         Region = W32kReferenceRegion(RegionHandle);
@@ -2976,7 +3168,6 @@ NtGdiExtSelectClipRgn(
     }
     else if (Mode != RGN_COPY)
     {
-        W32kSetLastError(ERROR_INVALID_PARAMETER);
         return ERROR;
     }
 
@@ -2986,6 +3177,9 @@ NtGdiExtSelectClipRgn(
         W32kRgnFree(&Copy);
         return ERROR;
     }
+    W32kDcReadAttr(Dc, &Attr);
+    if (Region != NULL && (Attr.Layout & LAYOUT_RTL))
+        W32kRgnMirror(&Copy, Attr.VisRect.right - Attr.VisRect.left);
     Result = W32kSelectClip(Dc, Region != NULL ? &Copy : NULL, Mode);
     W32kUnlockDc(Dc);
     W32kRgnFree(&Copy);
@@ -3175,6 +3369,50 @@ W32kGetDcEnumClip(
     return TRUE;
 }
 
+BOOLEAN
+W32kIsDc(
+    _In_opt_ HDC Handle)
+{
+    PW32K_DC Dc = W32kReferenceDc(Handle);
+
+    PAGED_CODE();
+
+    if (Dc == NULL)
+        return FALSE;
+    W32kDereferenceGdiObject(Dc);
+    return TRUE;
+}
+
+/* The caller dereferences the PDEV of a success */
+NTSTATUS
+NTAPI
+W32kDcPdev(
+    _In_ HDC Handle,
+    _Outptr_ PVOID *Pdev)
+{
+    PW32K_DC Dc = W32kReferenceDc(Handle);
+    W32K_DC_KIND Kind;
+
+    PAGED_CODE();
+
+    *Pdev = NULL;
+    if (Dc == NULL)
+        return STATUS_INVALID_PARAMETER;
+    Kind = Dc->Kind;
+    if (Kind == W32kDcDisplay)
+    {
+        KeEnterCriticalRegion();
+        ExAcquirePushLockExclusiveEx(&Dc->Lock, 0);
+        if (Dc->Pdev != NULL)
+            W32kReferencePdev(Dc->Pdev);
+        *Pdev = Dc->Pdev;
+        ExReleasePushLockExclusiveEx(&Dc->Lock, 0);
+        KeLeaveCriticalRegion();
+    }
+    W32kDereferenceGdiObject(Dc);
+    return *Pdev != NULL ? STATUS_SUCCESS : STATUS_INVALID_HANDLE;
+}
+
 INT
 APIENTRY
 NtGdiGetRandomRgn(
@@ -3195,11 +3433,7 @@ NtGdiGetRandomRgn(
     W32kRgnInitialize(&Source);
     Dc = W32kLockDc(Handle);
     if (Dc == NULL)
-    {
-        if (W32K_GDI_HANDLE_TYPE(Handle) == W32kGdiTypeDc)
-            W32kSetLastError(ERROR_INVALID_PARAMETER);
         return -1;
-    }
     W32kDcReadAttr(Dc, &Attr);
     switch (Code)
     {
@@ -3221,6 +3455,8 @@ NtGdiGetRandomRgn(
             break;
         case SYSRGN:
             Present = W32kRgnCopy(&Source, &Dc->Vis);
+            if (Present)
+                W32kRgnOffset(&Source, Dc->ScreenOffset.x, Dc->ScreenOffset.y);
             break;
         default:
             Present = FALSE;
@@ -3230,6 +3466,10 @@ NtGdiGetRandomRgn(
     if (!Present)
     {
         W32kRgnFree(&Source);
+        Region = W32kReferenceRegion(RegionHandle);
+        if (Region == NULL)
+            return -1;
+        W32kDereferenceGdiObject(Region);
         return 0;
     }
     if (Mirror && (Attr.Layout & LAYOUT_RTL))
@@ -3417,6 +3657,51 @@ W32kDcGetDeviceCaps(
     return Result;
 }
 
+VOID
+W32kSetDcFrameDpi(
+    _In_ HDC Handle,
+    _In_ ULONG Dpi)
+{
+    PW32K_DC Dc = W32kLockDc(Handle);
+
+    PAGED_CODE();
+
+    if (Dc == NULL)
+        return;
+    Dc->FrameDpi = Dpi;
+    W32kUnlockDc(Dc);
+}
+
+/* Adds a scale to a DC in the units of its surface */
+BOOLEAN
+W32kScaleDc(
+    _In_ HDC Handle,
+    _In_ ULONG FromDpi,
+    _In_ ULONG ToDpi)
+{
+    W32K_DC_ATTR Attr;
+    PW32K_DC Dc;
+    BOOLEAN Read;
+
+    PAGED_CODE();
+    ASSERT(FromDpi != 0 && FromDpi <= MAXLONG);
+    ASSERT(ToDpi != 0 && ToDpi <= MAXLONG);
+
+    Dc = W32kLockDc(Handle);
+    if (Dc == NULL)
+        return FALSE;
+    Read = W32kDcReadAttr(Dc, &Attr) && Attr.MapMode == MM_TEXT;
+    if (Read)
+    {
+        Attr.MapMode = MM_ANISOTROPIC;
+        Attr.WindowExtent.cx = Attr.WindowExtent.cy = (LONG)FromDpi;
+        Attr.ViewportExtent.cx = Attr.ViewportExtent.cy = (LONG)ToDpi;
+        W32kDcWriteAttr(Dc, &Attr);
+    }
+    W32kUnlockDc(Dc);
+    return Read;
+}
+
 INT
 APIENTRY
 NtGdiGetDeviceCaps(
@@ -3425,16 +3710,23 @@ NtGdiGetDeviceCaps(
 {
     PW32K_DC Dc;
     BOOLEAN Unaware = FALSE;
+    ULONG VirtualDpi;
     INT Result;
 
-    if (Index == LOGPIXELSX || Index == LOGPIXELSY)
+    if (Index == LOGPIXELSX || Index == LOGPIXELSY || Index == HORZRES || Index == VERTRES)
         Unaware = W32kCurrentThreadDpiUnaware();
     Dc = W32kLockDc(Handle);
     if (Dc == NULL)
         return 0;
     Result = W32kDcGetDeviceCaps(Dc, Index);
     if (Unaware && W32kDcGetDeviceCaps(Dc, TECHNOLOGY) == DT_RASDISPLAY)
-        Result = USER_DEFAULT_SCREEN_DPI;
+    {
+        /* DESKTOPHORZRES and DESKTOPVERTRES tell every program the pixels of the display */
+        if (Index == LOGPIXELSX || Index == LOGPIXELSY)
+            Result = USER_DEFAULT_SCREEN_DPI;
+        else if ((VirtualDpi = W32kGetVirtualDpi()) != 0)
+            Result = W32kDpiToLogical(Result, VirtualDpi);
+    }
     W32kUnlockDc(Dc);
     return Result;
 }
@@ -3446,7 +3738,6 @@ W32kInitializeDcs(VOID)
 
     W32kDcAttrLock = 0;
     W32kRegisterGdiCleanup(W32kGdiTypeDc, W32kCleanupDc);
-    W32kRegisterGdiCleanup(W32kGdiTypeMemoryDc, W32kCleanupDc);
     W32kRegisterGdiCleanup(W32kGdiTypeEnhMetaDc, W32kCleanupDc);
     return STATUS_SUCCESS;
 }
@@ -3464,8 +3755,8 @@ NtGdiGetDeviceWidth(
         return 0;
     W32kDcReadAttr(Dc, &Attr);
     W32kUnlockDc(Dc);
-    ASSERT(Attr.VisRect.right >= Attr.VisRect.left);
-    return Attr.VisRect.right - Attr.VisRect.left;
+    /* The program can write the rectangle */
+    return (Attr.VisRect.right > Attr.VisRect.left) ? (INT)((ULONG)Attr.VisRect.right - (ULONG)Attr.VisRect.left) : 0;
 }
 
 INT

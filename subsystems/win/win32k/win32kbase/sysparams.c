@@ -8,12 +8,29 @@
 #include "w32kbasep.h"
 #include <ntstrsafe.h>
 #include <ntddkbd.h>
+#include <ndk/inbvfuncs.h>
 #include <libernt/lntspi.h>
 
+/* More pairs than this only repeat colors */
+#define W32K_MAX_COLOR_CHANGES 0x10000
+#define W32K_MIN_BORDER 1
+#define W32K_MAX_BORDER 50
+#define W32K_MIN_MOUSE_SPEED 1
+#define W32K_MAX_MOUSE_SPEED 20
+#define W32K_SPI_GETCURSORSIZE 0x2028
 #define W32K_TAG_SPI 'yK3W'
 #define W32K_SPI_VALUE_BUFFER 1024
 #define W32K_MAX_LOW_LEVEL_HOOK_TIMEOUT 1000
 #define W32K_DEFAULT_DPI 96
+#define W32K_MAX_SYSTEM_DPI 480
+#define W32K_FIRMWARE_TABLE_SMBIOS 'RSMB'
+#define W32K_SMBIOS_HEADER 8
+#define W32K_SMBIOS_MAX_SIZE (1024 * 1024)
+#define W32K_SMBIOS_CHASSIS 3
+#define W32K_SMBIOS_CHASSIS_TYPE 5
+#define W32K_SMBIOS_END 127
+#define W32K_MIN_SCALED_WIDTH 1280
+#define W32K_MIN_SCALED_HEIGHT 1000
 
 typedef enum _W32K_SPI_KEY
 {
@@ -34,6 +51,7 @@ typedef enum _W32K_SPI_KEY
     W32kSpiKeyTimeOut,
     W32kSpiKeySoundSentry,
     W32kSpiKeyHighContrast,
+    W32kSpiKeyLayoutToggle,
     W32kSpiKeyCount
 } W32K_SPI_KEY;
 
@@ -56,6 +74,7 @@ static const PCWSTR W32kSpiKeyNames[W32kSpiKeyCount] =
     L"Control Panel\\Accessibility\\TimeOut",
     L"Control Panel\\Accessibility\\SoundSentry",
     L"Control Panel\\Accessibility\\HighContrast",
+    L"Keyboard Layout\\Toggle",
 };
 
 typedef enum _W32K_SPI_KIND
@@ -251,6 +270,19 @@ static const COLORREF W32kDefaultColors[W32K_SYSTEM_COLOR_COUNT] =
     RGB(212, 208, 200)
 };
 
+static const COLORREF W32kDefaultLightColors[W32K_SYSTEM_COLOR_COUNT] =
+{
+    RGB(200, 200, 200), RGB(0, 0, 0), RGB(153, 180, 209), RGB(191, 205, 219), RGB(240, 240, 240),
+    RGB(255, 255, 255), RGB(100, 100, 100), RGB(0, 0, 0), RGB(0, 0, 0), RGB(0, 0, 0),
+    RGB(180, 180, 180), RGB(244, 247, 252), RGB(171, 171, 171), RGB(0, 120, 215), RGB(255, 255, 255),
+    RGB(240, 240, 240), RGB(160, 160, 160), RGB(109, 109, 109), RGB(0, 0, 0), RGB(0, 0, 0),
+    RGB(255, 255, 255), RGB(105, 105, 105), RGB(227, 227, 227), RGB(0, 0, 0), RGB(255, 255, 225),
+    RGB(0, 0, 0), RGB(0, 102, 204), RGB(185, 209, 234), RGB(215, 228, 242), RGB(0, 120, 215),
+    RGB(240, 240, 240)
+};
+
+C_ASSERT(LNT_SYSTEM_COLORS == W32K_SYSTEM_COLOR_COUNT);
+
 static const PCWSTR W32kColorNames[W32K_SYSTEM_COLOR_COUNT] =
 {
     L"Scrollbar", L"Background", L"ActiveTitle", L"InactiveTitle", L"Menu", L"Window", L"WindowFrame",
@@ -260,16 +292,32 @@ static const PCWSTR W32kColorNames[W32K_SYSTEM_COLOR_COUNT] =
     L"HotTrackingColor", L"GradientActiveTitle", L"GradientInactiveTitle", L"MenuHilight", L"MenuBar"
 };
 
+#define W32K_MOUSE_CURVE_POINTS 5
+
+/* The gain of the pointer over the speed of the mouse, with the state that carries over from one move to the next */
+typedef struct _W32K_MOUSE_CURVES
+{
+    LONGLONG Speed[W32K_MOUSE_CURVE_POINTS];
+    LONGLONG Gain[W32K_MOUSE_CURVE_POINTS];
+    ULONG Segment;
+    LONGLONG RemainderX;
+    LONGLONG RemainderY;
+} W32K_MOUSE_CURVES, *PW32K_MOUSE_CURVES;
+
 typedef struct _W32K_SYSPARAMS
 {
     BOOLEAN Loaded;
     LONG Values[RTL_NUMBER_OF(W32kSpiValues)];
     UCHAR UserPreferences[8];
     LOGFONTW Fonts[W32kSpiFontCount];
+    /* The DPI each font height was set for */
+    ULONG FontDpi[W32kSpiFontCount];
     WCHAR Wallpaper[MAX_PATH];
     LONG WallpaperStyle;
     LONG TileWallpaper;
     LONG LowLevelHooksTimeout;
+    LONG LanguageHotkey;
+    LONG LayoutHotkey;
     WCHAR Pattern[MAX_PATH];
     COLORREF Colors[W32K_SYSTEM_COLOR_COUNT];
     ULONG StickyKeys;
@@ -281,6 +329,7 @@ typedef struct _W32K_SYSPARAMS
     ULONG SoundSentry;
     ULONG HighContrast;
     ULONG FilterKeysWait;
+    W32K_MOUSE_CURVES MouseCurves;
     ULONG FilterKeysDelay;
     ULONG FilterKeysRepeat;
     ULONG FilterKeysBounce;
@@ -291,12 +340,30 @@ typedef struct _W32K_SYSPARAMS
     LONG MinAnimate;
 } W32K_SYSPARAMS, *PW32K_SYSPARAMS;
 
+#define W32K_FONT_SIZE_COUNT 16
+
+typedef struct _W32K_FONT_SIZE
+{
+    LOGFONTW Font;
+    LONG Height;
+    LONG Width;
+} W32K_FONT_SIZE, *PW32K_FONT_SIZE;
+
 typedef struct _W32K_SYSPARAM_SESSION
 {
     W32K_SYSPARAMS W32kSysParams;
+    ULONG_PTR W32kFontSizeLock;
+    W32K_FONT_SIZE W32kFontSizes[W32K_FONT_SIZE_COUNT];
+    ULONG W32kNextFontSize;
     HBRUSH W32kColorBrushes[W32K_SYSTEM_COLOR_COUNT];
     HPEN W32kColorPens[W32K_SYSTEM_COLOR_COUNT];
-} W32K_SYSPARAM_SESSION;
+    COLORREF W32kLightColors[W32K_SYSTEM_COLOR_COUNT];
+    HBRUSH W32kLightColorBrushes[W32K_SYSTEM_COLOR_COUNT];
+    BOOLEAN W32kLightColorsSet;
+    BOOLEAN W32kThemeActive;
+    ULONG W32kSystemDpi;
+    ULONG W32kVirtualDpi;
+} W32K_SYSPARAM_SESSION, *PW32K_SYSPARAM_SESSION;
 
 W32K_DEFINE_SESSION_PART(W32kSysParamSession, W32K_SYSPARAM_SESSION, NULL);
 
@@ -304,12 +371,50 @@ W32K_DEFINE_SESSION_PART(W32kSysParamSession, W32K_SYSPARAM_SESSION, NULL);
 #define W32kSysParams (W32kSysParamSessionOf()->W32kSysParams)
 #define W32kColorBrushes (W32kSysParamSessionOf()->W32kColorBrushes)
 #define W32kColorPens (W32kSysParamSessionOf()->W32kColorPens)
+#define W32kLightColors (W32kSysParamSessionOf()->W32kLightColors)
+#define W32kLightColorBrushes (W32kSysParamSessionOf()->W32kLightColorBrushes)
+#define W32kLightColorsSet (W32kSysParamSessionOf()->W32kLightColorsSet)
+#define W32kThemeActive (W32kSysParamSessionOf()->W32kThemeActive)
+
+/* The system DPI is chosen when the display of the session starts and stays the same until it ends */
+#define W32kSystemDpi (W32kSysParamSessionOf()->W32kSystemDpi)
 
 ULONG
 W32kGetSystemDpi(VOID)
 {
-    /* TODO: the LogPixels value of the display configuration; 100% scaling is assumed */
-    return W32K_DEFAULT_DPI;
+    ULONG Dpi = W32kSystemDpi;
+
+    ASSERT(Dpi == 0 || (Dpi >= W32K_DEFAULT_DPI && Dpi <= W32K_MAX_SYSTEM_DPI));
+    return Dpi != 0 ? Dpi : W32K_DEFAULT_DPI;
+}
+
+/* The windows of DPI unaware threads are scaled by the compositor, so only while there is one */
+VOID
+NTAPI
+W32kSetDpiVirtualization(
+    _In_ BOOLEAN Enable)
+{
+    PW32K_USER_SYSTEM_INFO System = W32kGetSharedSystemInfo();
+    ULONG Dpi = W32kGetSystemDpi();
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (!Enable || Dpi == W32K_DEFAULT_DPI)
+        Dpi = 0;
+    W32kSysParamSessionOf()->W32kVirtualDpi = Dpi;
+    if (System != NULL)
+        WriteULongNoFence(&System->VirtualDpi, Dpi);
+}
+
+ULONG
+NTAPI
+W32kGetVirtualDpi(VOID)
+{
+    ULONG Dpi = ReadULongNoFence(&W32kSysParamSessionOf()->W32kVirtualDpi);
+
+    ASSERT(Dpi == 0 || (Dpi > W32K_DEFAULT_DPI && Dpi <= W32K_MAX_SYSTEM_DPI));
+    return Dpi;
 }
 
 UINT
@@ -318,7 +423,8 @@ W32kGetDoubleClickTime(VOID)
 {
     ASSERT(W32kIsUserLocked());
 
-    return (UINT)W32kSysParams.Values[W32kSpiDoubleClickTime];
+    /* A stored time of 0 stands for the default */
+    return W32kSysParams.Values[W32kSpiDoubleClickTime] != 0 ? (UINT)W32kSysParams.Values[W32kSpiDoubleClickTime] : 500;
 }
 
 UINT
@@ -354,18 +460,50 @@ NtUserGetDoubleClickTime(VOID)
     return Time;
 }
 
+/* Images older than Windows Vista see the padded border folded into the sizing frame */
+static
+BOOLEAN
+W32kIsLegacyImage(VOID)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+
+    return W32Thread != NULL && (ReadULongNoFence(&W32Thread->Process->Flags) & W32K_PROCESS_LEGACY_IMAGE);
+}
+
+static
 LONG
-NTAPI
-W32kGetSystemMetric(
-    _In_ INT Index)
+W32kReadSystemMetric(
+    _In_ INT Index,
+    _In_ BOOLEAN Logical)
 {
     PW32K_USER_SYSTEM_INFO System;
+    const LONG *Metrics;
 
     ASSERT(W32kIsUserLocked());
     System = W32kGetSharedSystemInfo();
     if (System == NULL || Index < 0 || Index >= W32K_SYSTEM_METRIC_COUNT)
         return 0;
-    return System->Metrics[Index];
+    Metrics = Logical ? System->LogicalMetrics : System->Metrics;
+    if ((Index == SM_CXFRAME || Index == SM_CYFRAME || Index == SM_CXPADDEDBORDER) && W32kIsLegacyImage())
+        return (Index == SM_CXPADDEDBORDER) ? 0 : Metrics[Index] + Metrics[SM_CXPADDEDBORDER];
+    return Metrics[Index];
+}
+
+LONG
+NTAPI
+W32kGetSystemMetric(
+    _In_ INT Index)
+{
+    return W32kReadSystemMetric(Index, FALSE);
+}
+
+/* What a DPI unaware program sees */
+LONG
+NTAPI
+W32kGetLogicalSystemMetric(
+    _In_ INT Index)
+{
+    return W32kReadSystemMetric(Index, TRUE);
 }
 
 static
@@ -432,6 +570,97 @@ W32kOpenUserRoot(
         Status = ZwOpenKey(Root, Access, &Attributes);
     }
     return Status;
+}
+
+static
+NTSTATUS
+W32kOpenMonitorScaleKey(
+    _In_ HANDLE Root,
+    _In_ PCWSTR Monitor,
+    _In_ BOOLEAN Create,
+    _Out_ PHANDLE Handle)
+{
+    static UNICODE_STRING Settings = RTL_CONSTANT_STRING(L"Control Panel\\Desktop\\PerMonitorSettings");
+    OBJECT_ATTRIBUTES Attributes;
+    UNICODE_STRING Name;
+    HANDLE Parent;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    *Handle = NULL;
+    InitializeObjectAttributes(&Attributes, &Settings, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, Root, NULL);
+    if (Create)
+        Status = ZwCreateKey(&Parent, KEY_CREATE_SUB_KEY, &Attributes, 0, NULL, REG_OPTION_NON_VOLATILE, NULL);
+    else
+        Status = ZwOpenKey(&Parent, KEY_ENUMERATE_SUB_KEYS, &Attributes);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    RtlInitUnicodeString(&Name, Monitor);
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, Parent, NULL);
+    if (Create)
+        Status = ZwCreateKey(Handle, KEY_SET_VALUE, &Attributes, 0, NULL, REG_OPTION_NON_VOLATILE, NULL);
+    else
+        Status = ZwOpenKey(Handle, KEY_QUERY_VALUE, &Attributes);
+    ZwClose(Parent);
+    return Status;
+}
+
+LONG
+W32kLoadMonitorScale(
+    _In_ BOOLEAN DefaultUser,
+    _In_ PCWSTR Monitor)
+{
+    static UNICODE_STRING ValueName = RTL_CONSTANT_STRING(L"DpiValue");
+    struct
+    {
+        KEY_VALUE_PARTIAL_INFORMATION Info;
+        UCHAR Data[sizeof(LONG)];
+    } Value;
+    HANDLE Root;
+    HANDLE Key;
+    ULONG Length;
+    LONG Step = 0;
+
+    PAGED_CODE();
+
+    if (!NT_SUCCESS(W32kOpenUserRoot(DefaultUser, KEY_READ, &Root)))
+        return 0;
+    if (NT_SUCCESS(W32kOpenMonitorScaleKey(Root, Monitor, FALSE, &Key)))
+    {
+        if (NT_SUCCESS(ZwQueryValueKey(Key, &ValueName, KeyValuePartialInformation, &Value, sizeof(Value), &Length)) &&
+            Value.Info.Type == REG_DWORD && Value.Info.DataLength == sizeof(LONG))
+        {
+            RtlCopyMemory(&Step, Value.Info.Data, sizeof(Step));
+        }
+        ZwClose(Key);
+    }
+    ZwClose(Root);
+    return Step;
+}
+
+BOOLEAN
+W32kSaveMonitorScale(
+    _In_ PCWSTR Monitor,
+    _In_ LONG Step)
+{
+    static UNICODE_STRING ValueName = RTL_CONSTANT_STRING(L"DpiValue");
+    HANDLE Root;
+    HANDLE Key;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Status = W32kOpenUserRoot(FALSE, KEY_CREATE_SUB_KEY, &Root);
+    if (!NT_SUCCESS(Status))
+        return FALSE;
+    Status = W32kOpenMonitorScaleKey(Root, Monitor, TRUE, &Key);
+    ZwClose(Root);
+    if (!NT_SUCCESS(Status))
+        return FALSE;
+    Status = ZwSetValueKey(Key, &ValueName, 0, REG_DWORD, &Step, sizeof(Step));
+    ZwClose(Key);
+    return NT_SUCCESS(Status);
 }
 
 static
@@ -534,6 +763,188 @@ W32kQueryNumber(
     return FALSE;
 }
 
+/* The chassis types of the SMBIOS specification that have a built-in screen close to the user */
+static
+BOOLEAN
+W32kIsPortableChassis(
+    _In_ UCHAR Type)
+{
+    switch (Type)
+    {
+        case 0x08: /* Portable */
+        case 0x09: /* Laptop */
+        case 0x0A: /* Notebook */
+        case 0x0B: /* Hand held */
+        case 0x0E: /* Sub notebook */
+        case 0x1E: /* Tablet */
+        case 0x1F: /* Convertible */
+        case 0x20: /* Detachable */
+            return TRUE;
+        default:
+            return FALSE;
+    }
+}
+
+/* The first chassis of the raw SMBIOS structures: each is a formatted area followed by strings that end with two NULs */
+static
+BOOLEAN
+W32kFindPortableChassis(
+    _In_reads_bytes_(Length) const UCHAR *Table,
+    _In_ ULONG Length)
+{
+    ULONG Offset = 0;
+    ULONG Size;
+
+    while (Length - Offset >= 4)
+    {
+        Size = Table[Offset + 1];
+        if (Size < 4 || Size > Length - Offset || Table[Offset] == W32K_SMBIOS_END)
+            return FALSE;
+        if (Table[Offset] == W32K_SMBIOS_CHASSIS)
+            return Size > W32K_SMBIOS_CHASSIS_TYPE && W32kIsPortableChassis(Table[Offset + W32K_SMBIOS_CHASSIS_TYPE] & 0x7F);
+        Offset += Size;
+        while (Length - Offset >= 2 && (Table[Offset] != 0 || Table[Offset + 1] != 0))
+            Offset++;
+        if (Length - Offset < 2)
+            return FALSE;
+        Offset += 2;
+        ASSERT(Offset <= Length);
+    }
+    return FALSE;
+}
+
+static
+BOOLEAN
+W32kIsPortableComputer(VOID)
+{
+    SYSTEM_FIRMWARE_TABLE_INFORMATION Query;
+    PSYSTEM_FIRMWARE_TABLE_INFORMATION Info;
+    ULONG Header = FIELD_OFFSET(SYSTEM_FIRMWARE_TABLE_INFORMATION, TableBuffer);
+    ULONG Length = 0;
+    BOOLEAN Portable = FALSE;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    RtlZeroMemory(&Query, sizeof(Query));
+    Query.ProviderSignature = W32K_FIRMWARE_TABLE_SMBIOS;
+    Query.Action = SystemFirmwareTable_Get;
+    Status = ZwQuerySystemInformation(SystemFirmwareTableInformation, &Query, sizeof(Query), &Length);
+    if (Status != STATUS_BUFFER_TOO_SMALL || Length <= Header + W32K_SMBIOS_HEADER || Length > W32K_SMBIOS_MAX_SIZE)
+        return FALSE;
+    Info = ExAllocatePoolZero(PagedPool, Length, W32K_TAG_SPI);
+    if (Info == NULL)
+        return FALSE;
+    Info->ProviderSignature = W32K_FIRMWARE_TABLE_SMBIOS;
+    Info->Action = SystemFirmwareTable_Get;
+    Status = ZwQuerySystemInformation(SystemFirmwareTableInformation, Info, Length, NULL);
+    if (NT_SUCCESS(Status) && Info->TableBufferLength > W32K_SMBIOS_HEADER && Info->TableBufferLength <= Length - Header)
+    {
+        Portable = W32kFindPortableChassis(Info->TableBuffer + W32K_SMBIOS_HEADER,
+                                           Info->TableBufferLength - W32K_SMBIOS_HEADER);
+    }
+    ExFreePoolWithTag(Info, W32K_TAG_SPI);
+    return Portable;
+}
+
+/* The built-in screen of a portable computer gets the largest scale that leaves it 1280 by 1000 scaled pixels */
+static
+ULONG
+W32kRecommendedDpi(
+    _In_ ULONG Width,
+    _In_ ULONG Height)
+{
+    static const ULONG Dpis[] = { 96, 120, 144, 168, 192, 216, 240, 288, 336, 384, 432, 480 };
+    ULONG Index = 0;
+
+    while (Index + 1 < RTL_NUMBER_OF(Dpis) &&
+           (ULONGLONG)Width * W32K_DEFAULT_DPI / Dpis[Index + 1] >= W32K_MIN_SCALED_WIDTH &&
+           (ULONGLONG)Height * W32K_DEFAULT_DPI / Dpis[Index + 1] >= W32K_MIN_SCALED_HEIGHT)
+        Index++;
+    return Dpis[Index];
+}
+
+/* USERProcessHandleQuota: how many user objects a process may own */
+ULONG
+W32kReadUserObjectQuota(
+    _In_ ULONG Default,
+    _In_ ULONG Minimum,
+    _In_ ULONG Maximum)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Windows");
+    OBJECT_ATTRIBUTES Attributes;
+    LONG Quota = (LONG)Default;
+    PVOID Buffer;
+    HANDLE Key;
+
+    PAGED_CODE();
+    ASSERT(Minimum <= Default);
+    ASSERT(Default <= Maximum);
+    ASSERT(Maximum <= MAXLONG);
+
+    Buffer = ExAllocatePoolZero(PagedPool, W32K_SPI_VALUE_BUFFER, W32K_TAG_SPI);
+    if (Buffer == NULL)
+        return Default;
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    if (NT_SUCCESS(ZwOpenKey(&Key, KEY_READ, &Attributes)))
+    {
+        if (!W32kQueryNumber(Key, L"USERProcessHandleQuota", Buffer, &Quota) || Quota < (LONG)Minimum || Quota > (LONG)Maximum)
+            Quota = (LONG)Default;
+        ZwClose(Key);
+    }
+    ExFreePoolWithTag(Buffer, W32K_TAG_SPI);
+    return (ULONG)Quota;
+}
+
+VOID
+W32kLoadSystemDpi(VOID)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\FontDPI");
+    OBJECT_ATTRIBUTES Attributes;
+    ULONG Width = 0;
+    ULONG Height = 0;
+    PVOID Buffer;
+    HANDLE Key;
+    LONG Dpi = W32K_DEFAULT_DPI;
+
+    PAGED_CODE();
+
+    Buffer = ExAllocatePoolZero(PagedPool, W32K_SPI_VALUE_BUFFER, W32K_TAG_SPI);
+    if (Buffer != NULL)
+    {
+        InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+        if (NT_SUCCESS(ZwOpenKey(&Key, KEY_READ, &Attributes)))
+        {
+            if (!W32kQueryNumber(Key, L"LogPixels", Buffer, &Dpi) || Dpi < W32K_DEFAULT_DPI || Dpi > W32K_MAX_SYSTEM_DPI)
+                Dpi = W32K_DEFAULT_DPI;
+            ZwClose(Key);
+        }
+        ExFreePoolWithTag(Buffer, W32K_TAG_SPI);
+    }
+    if (Dpi == W32K_DEFAULT_DPI && InbvQueryBootScreen(NULL, 0, &Width, &Height) == STATUS_BUFFER_TOO_SMALL &&
+        W32kIsPortableComputer())
+    {
+        Dpi = W32kRecommendedDpi(Width, Height);
+    }
+    ASSERT(Dpi >= W32K_DEFAULT_DPI);
+    ASSERT(Dpi <= W32K_MAX_SYSTEM_DPI);
+    W32kSystemDpi = Dpi;
+}
+
+static
+VOID
+W32kLoadLayoutToggle(
+    _In_opt_ HANDLE Key,
+    _In_ PVOID Buffer)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (!W32kQueryNumber(Key, L"Language Hotkey", Buffer, &W32kSysParams.LanguageHotkey))
+        W32kSysParams.LanguageHotkey = W32K_TOGGLE_LEFT_ALT;
+    if (!W32kQueryNumber(Key, L"Layout Hotkey", Buffer, &W32kSysParams.LayoutHotkey))
+        W32kSysParams.LayoutHotkey = W32K_TOGGLE_CONTROL;
+}
+
 static
 VOID
 W32kLoadValue(
@@ -594,6 +1005,7 @@ W32kLoadFont(
 
     PAGED_CODE();
 
+    W32kSysParams.FontDpi[Font] = W32K_DEFAULT_DPI;
     Info = W32kQueryValue(Key, W32kSpiFontNames[Font], Buffer);
     if (Info == NULL || Info->Type != REG_BINARY || Info->DataLength != sizeof(LOGFONTW))
     {
@@ -688,8 +1100,23 @@ W32kSpiPixels(
     _In_ W32K_SPI_INDEX Index,
     _In_ ULONG Dpi)
 {
+    LONG Raw = W32kSysParams.Values[Index];
+
     ASSERT(W32kSpiValues[Index].Kind == W32kSpiTwips);
-    return W32kTwipsToPixels(W32kSysParams.Values[Index], Dpi);
+    /* Only the system DPI gets the exact size, the others scale the whole pixels of 96 DPI */
+    if (Dpi == W32kGetSystemDpi())
+        return W32kTwipsToPixels(Raw, Dpi);
+    return W32kMapToDpi(W32kTwipsToPixels(Raw, W32K_DEFAULT_DPI), Dpi);
+}
+
+static
+LONG
+W32kFontHeight(
+    _In_ W32K_SPI_FONT Font,
+    _In_ ULONG Dpi)
+{
+    ASSERT(W32kSysParams.FontDpi[Font] != 0);
+    return W32kMulDiv(W32kSysParams.Fonts[Font].lfHeight, (LONG)Dpi, (LONG)W32kSysParams.FontDpi[Font]);
 }
 
 static
@@ -699,14 +1126,71 @@ W32kFontTextSize(
     _Out_ PLONG Height,
     _Out_ PLONG AverageWidth)
 {
+    PW32K_SYSPARAM_SESSION Session = W32kSysParamSessionOf();
     LONG Em = Font->lfHeight < 0 ? -Font->lfHeight : Font->lfHeight;
+    PW32K_FONT_SIZE Size;
+    BOOLEAN Found = FALSE;
+    ULONG Index;
 
-    /* FIXME: the text metrics come from the font engine; this scales the em height by the Segoe UI cell ratio */
+    PAGED_CODE();
+
+    KeEnterCriticalRegion();
+    ExAcquirePushLockShared(&Session->W32kFontSizeLock);
+    for (Index = 0; Index < W32K_FONT_SIZE_COUNT && !Found; Index++)
+    {
+        Size = &Session->W32kFontSizes[Index];
+        if (Size->Width > 0 && RtlEqualMemory(&Size->Font, Font, sizeof(*Font)))
+        {
+            *Height = Size->Height;
+            *AverageWidth = Size->Width;
+            Found = TRUE;
+        }
+    }
+    ExReleasePushLockShared(&Session->W32kFontSizeLock);
+    KeLeaveCriticalRegion();
+    if (Found)
+        return;
+
+    if (W32kFullCallbacks.MeasureFont != NULL && W32kFullCallbacks.MeasureFont(Font, Height, AverageWidth))
+    {
+        ASSERT(*Height > 0);
+        ASSERT(*AverageWidth > 0);
+        KeEnterCriticalRegion();
+        ExAcquirePushLockExclusive(&Session->W32kFontSizeLock);
+        Size = &Session->W32kFontSizes[Session->W32kNextFontSize];
+        Session->W32kNextFontSize = (Session->W32kNextFontSize + 1) % W32K_FONT_SIZE_COUNT;
+        Size->Font = *Font;
+        Size->Height = *Height;
+        Size->Width = *AverageWidth;
+        ExReleasePushLockExclusive(&Session->W32kFontSizeLock);
+        KeLeaveCriticalRegion();
+        return;
+    }
+
+    /* Before the font engine runs, the em height is scaled by the Segoe UI cell ratio */
     if (Font->lfHeight < 0)
         *Height = W32kMulDiv(Em, 4, 3);
     else
         *Height = Em;
     *AverageWidth = Em != 0 ? W32kMulDiv(Em, 7, 12) : 10;
+}
+
+/* The classic theme has no padded border */
+static
+LONG
+W32kPaddedBorderWidth(
+    _In_ ULONG Dpi)
+{
+    return ReadBooleanNoFence(&W32kThemeActive) ? W32kSpiPixels(W32kSpiPaddedBorderWidth, Dpi) : 0;
+}
+
+/* The width of a caption button follows the caption height; the stored width only counts for SM_CXMIN */
+static
+LONG
+W32kCaptionButtonWidth(
+    _In_ LONG CaptionHeight)
+{
+    return max(W32kMulDiv(CaptionHeight, 28, 17), 8);
 }
 
 static
@@ -722,10 +1206,9 @@ W32kGetNonClientMetrics(
 
     RtlZeroMemory(Metrics, sizeof(*Metrics));
     Metrics->cbSize = sizeof(*Metrics);
-    Metrics->iBorderWidth = W32kSpiPixels(W32kSpiBorder, Dpi);
+    Metrics->iBorderWidth = W32kMapToDpi(W32kSpiPixels(W32kSpiBorder, W32K_DEFAULT_DPI), Dpi);
     Metrics->iScrollWidth = W32kSpiPixels(W32kSpiScrollWidth, Dpi);
     Metrics->iScrollHeight = W32kSpiPixels(W32kSpiScrollHeight, Dpi);
-    Metrics->iCaptionWidth = W32kSpiPixels(W32kSpiCaptionWidth, Dpi);
     Metrics->iCaptionHeight = W32kSpiPixels(W32kSpiCaptionHeight, Dpi);
     Metrics->lfCaptionFont = W32kSysParams.Fonts[W32kSpiFontCaption];
     Metrics->iSmCaptionWidth = W32kSpiPixels(W32kSpiSmCaptionWidth, Dpi);
@@ -736,8 +1219,7 @@ W32kGetNonClientMetrics(
     Metrics->lfMenuFont = W32kSysParams.Fonts[W32kSpiFontMenu];
     Metrics->lfStatusFont = W32kSysParams.Fonts[W32kSpiFontStatus];
     Metrics->lfMessageFont = W32kSysParams.Fonts[W32kSpiFontMessage];
-    /* TODO: the padded border Windows reports to images built for subsystem versions before 6.0 */
-    Metrics->iPaddedBorderWidth = W32kSpiPixels(W32kSpiPaddedBorderWidth, Dpi);
+    Metrics->iPaddedBorderWidth = W32kPaddedBorderWidth(Dpi);
 
     for (Font = W32kSpiFontCaption; Font <= W32kSpiFontMessage; Font++)
     {
@@ -745,11 +1227,11 @@ W32kGetNonClientMetrics(
                             Font == W32kSpiFontSmCaption ? &Metrics->lfSmCaptionFont :
                             Font == W32kSpiFontMenu ? &Metrics->lfMenuFont :
                             Font == W32kSpiFontStatus ? &Metrics->lfStatusFont : &Metrics->lfMessageFont;
-        LogFont->lfHeight = W32kMapToDpi(LogFont->lfHeight, Dpi);
+        LogFont->lfHeight = W32kFontHeight((W32K_SPI_FONT)Font, Dpi);
     }
 
     Metrics->iBorderWidth = max(Metrics->iBorderWidth, 1);
-    Metrics->iCaptionWidth = max(Metrics->iCaptionWidth, 8);
+    Metrics->iCaptionWidth = W32kCaptionButtonWidth(Metrics->iCaptionHeight);
     Metrics->iScrollWidth = max(Metrics->iScrollWidth, 8);
     Metrics->iScrollHeight = max(Metrics->iScrollHeight, 8);
     W32kFontTextSize(&Metrics->lfMenuFont, &Height, &Width);
@@ -758,6 +1240,17 @@ W32kGetNonClientMetrics(
     Metrics->iCaptionHeight = max(Metrics->iCaptionHeight, 2 + Height);
     W32kFontTextSize(&Metrics->lfSmCaptionFont, &Height, &Width);
     Metrics->iSmCaptionHeight = max(Metrics->iSmCaptionHeight, 2 + Height);
+}
+
+/* The cursor comes in three sizes only */
+static
+LONG
+W32kCursorSizeForDpi(
+    _In_ ULONG Dpi)
+{
+    LONG Size = W32kMapToDpi(32, Dpi);
+
+    return Size >= 96 ? 96 : Size >= 64 ? 64 : Size >= 48 ? 48 : 32;
 }
 
 static
@@ -772,30 +1265,34 @@ W32kComputeMetrics(
 {
     NONCLIENTMETRICSW Nc;
     LONG Height, Width;
-    LONG Frame, Border;
+    LONG Frame, Border, Padded, Sizing, Line;
 
     PAGED_CODE();
 
     RtlZeroMemory(Metrics, W32K_SYSTEM_METRIC_COUNT * sizeof(LONG));
     W32kGetNonClientMetrics(&Nc, Dpi);
+    /* The lines of a frame get thicker with the DPI only without a theme */
+    Line = ReadBooleanNoFence(&W32kThemeActive) ? 1 : max(W32kMapToDpi(1, Dpi), 1);
     Border = max(W32kSpiPixels(W32kSpiBorder, Dpi), 1);
-    Frame = 3 + Border;
+    Frame = 3 * Line + Border;
+    Padded = W32kPaddedBorderWidth(Dpi);
+    Sizing = Frame + Padded;
 
     Metrics[SM_CXSCREEN] = Primary->right - Primary->left;
     Metrics[SM_CYSCREEN] = Primary->bottom - Primary->top;
     Metrics[SM_CXVSCROLL] = max(W32kSpiPixels(W32kSpiScrollWidth, Dpi), 8);
     Metrics[SM_CYHSCROLL] = Metrics[SM_CXVSCROLL];
     Metrics[SM_CYCAPTION] = Nc.iCaptionHeight + 1;
-    Metrics[SM_CXBORDER] = 1;
-    Metrics[SM_CYBORDER] = 1;
-    Metrics[SM_CXDLGFRAME] = 3;
-    Metrics[SM_CYDLGFRAME] = 3;
+    Metrics[SM_CXBORDER] = Line;
+    Metrics[SM_CYBORDER] = Line;
+    Metrics[SM_CXDLGFRAME] = 3 * Line;
+    Metrics[SM_CYDLGFRAME] = 3 * Line;
     Metrics[SM_CYVTHUMB] = max(W32kSpiPixels(W32kSpiScrollHeight, Dpi), 8);
     Metrics[SM_CXHTHUMB] = Metrics[SM_CYVTHUMB];
-    Metrics[SM_CXICON] = 32;
-    Metrics[SM_CYICON] = 32;
-    Metrics[SM_CXCURSOR] = 32;
-    Metrics[SM_CYCURSOR] = 32;
+    Metrics[SM_CXICON] = W32kMapToDpi(32, Dpi);
+    Metrics[SM_CYICON] = Metrics[SM_CXICON];
+    Metrics[SM_CXCURSOR] = W32kCursorSizeForDpi(Dpi);
+    Metrics[SM_CYCURSOR] = Metrics[SM_CXCURSOR];
     Metrics[SM_CYMENU] = Nc.iMenuHeight + 1;
     Metrics[SM_CXFRAME] = Frame;
     Metrics[SM_CYFRAME] = Frame;
@@ -806,9 +1303,10 @@ W32kComputeMetrics(
     Metrics[SM_DEBUG] = 0;
     Metrics[SM_SWAPBUTTON] = W32kSysParams.Values[W32kSpiMouseButtonSwap];
     W32kFontTextSize(&Nc.lfCaptionFont, &Height, &Width);
-    Metrics[SM_CXMIN] = 3 * Nc.iCaptionWidth + Nc.iCaptionHeight + 4 * Width + 2 * Frame + 4;
-    Metrics[SM_CYMIN] = Metrics[SM_CYCAPTION] + 2 * Frame;
-    Metrics[SM_CXSIZE] = max(W32kSpiPixels(W32kSpiCaptionWidth, Dpi), 8);
+    Metrics[SM_CXMIN] = 3 * max(W32kSpiPixels(W32kSpiCaptionWidth, Dpi), 8) + Nc.iCaptionHeight + 4 * Width +
+                         2 * Sizing + 4;
+    Metrics[SM_CYMIN] = Metrics[SM_CYCAPTION] + 2 * Sizing;
+    Metrics[SM_CXSIZE] = Nc.iCaptionWidth;
     Metrics[SM_CYSIZE] = Nc.iCaptionHeight;
     Metrics[SM_CXMINTRACK] = Metrics[SM_CXMIN];
     Metrics[SM_CYMINTRACK] = Metrics[SM_CYMIN];
@@ -822,24 +1320,24 @@ W32kComputeMetrics(
     Metrics[SM_DBCSENABLED] = NLS_MB_CODE_PAGE_TAG ? TRUE : FALSE;
     Metrics[SM_CMOUSEBUTTONS] = 3;
     Metrics[SM_SECURE] = 0;
-    Metrics[SM_CXEDGE] = 2;
-    Metrics[SM_CYEDGE] = 2;
+    Metrics[SM_CXEDGE] = 2 * Line;
+    Metrics[SM_CYEDGE] = 2 * Line;
     Metrics[SM_CXMINIMIZED] = W32kSysParams.Values[W32kSpiMinWidth] + 6;
     Metrics[SM_CYMINIMIZED] = Nc.iCaptionHeight + 6;
     Metrics[SM_CXMINSPACING] = Metrics[SM_CXMINIMIZED] + W32kSysParams.Values[W32kSpiMinHorzGap];
     Metrics[SM_CYMINSPACING] = Metrics[SM_CYMINIMIZED] + W32kSysParams.Values[W32kSpiMinVertGap];
-    Metrics[SM_CXSMICON] = 16;
-    Metrics[SM_CYSMICON] = 16;
+    Metrics[SM_CXSMICON] = W32kMapToDpi(16, Dpi);
+    Metrics[SM_CYSMICON] = Metrics[SM_CXSMICON];
     Metrics[SM_CYSMCAPTION] = Nc.iSmCaptionHeight + 1;
     Metrics[SM_CXSMSIZE] = W32kSpiPixels(W32kSpiSmCaptionWidth, Dpi);
     Metrics[SM_CYSMSIZE] = Nc.iSmCaptionHeight;
     Metrics[SM_CXMENUSIZE] = W32kSpiPixels(W32kSpiMenuWidth, Dpi);
     Metrics[SM_CYMENUSIZE] = Nc.iMenuHeight;
     Metrics[SM_ARRANGE] = W32kSysParams.Values[W32kSpiMinArrange];
-    Metrics[SM_CXMAXTRACK] = Metrics[SM_CXSCREEN] + 4 + 2 * Frame;
-    Metrics[SM_CYMAXTRACK] = Metrics[SM_CYSCREEN] + 4 + 2 * Frame;
-    Metrics[SM_CXMAXIMIZED] = Metrics[SM_CXSCREEN] + 2 * Frame;
-    Metrics[SM_CYMAXIMIZED] = Metrics[SM_CYSCREEN] + 2 * Metrics[SM_CYCAPTION];
+    Metrics[SM_CXMAXTRACK] = Virtual->right - Virtual->left + 4 + 2 * Sizing;
+    Metrics[SM_CYMAXTRACK] = Virtual->bottom - Virtual->top + 4 + 2 * Sizing;
+    Metrics[SM_CXMAXIMIZED] = Work->right - Work->left + 2 * Sizing;
+    Metrics[SM_CYMAXIMIZED] = Work->bottom - Work->top + 2 * Sizing;
     Metrics[SM_CXFULLSCREEN] = Work->right - Work->left;
     Metrics[SM_CYFULLSCREEN] = Work->bottom - Work->top - Metrics[SM_CYCAPTION];
     Metrics[SM_NETWORK] = 3;
@@ -868,11 +1366,10 @@ W32kComputeMetrics(
     Metrics[SM_STARTER] = 0;
     Metrics[SM_SERVERR2] = 0;
     Metrics[SM_MOUSEHORIZONTALWHEELPRESENT] = 0;
-    Metrics[SM_CXPADDEDBORDER] = W32kSpiPixels(W32kSpiPaddedBorderWidth, Dpi);
+    Metrics[SM_CXPADDEDBORDER] = Padded;
     Metrics[SM_DIGITIZER] = 0;
     Metrics[SM_MAXIMUMTOUCHES] = 0;
     Metrics[SM_CMETRICS] = SM_CMETRICS;
-    /* FIXME: the fixed-size metrics (icons, cursors, edges, frames, menu checks) are not scaled for other DPIs */
 }
 
 /* A metric computed for one DPI from the current settings and displays; nothing is cached */
@@ -888,13 +1385,37 @@ W32kGetSystemMetricForDpi(
     PAGED_CODE();
     ASSERT(W32kIsUserLocked());
 
+    if (Dpi == 0)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
     if (Index < 0 || Index >= W32K_SYSTEM_METRIC_COUNT)
         return 0;
     if (!W32kSysParams.Loaded)
         return W32kGetSystemMetric(Index);
-    /* FIXME: what Windows scales to for a DPI of 0 is not measured; the system DPI stands in */
-    if (Dpi == 0)
-        Dpi = W32kGetSystemDpi();
+    switch (Index)
+    {
+        /* The same for every DPI, as the caller sees them */
+        case SM_CXSCREEN:
+        case SM_CYSCREEN:
+        case SM_CXFULLSCREEN:
+        case SM_CYFULLSCREEN:
+        case SM_CXMINIMIZED:
+        case SM_CYMINIMIZED:
+        case SM_CXMINSPACING:
+        case SM_CYMINSPACING:
+        case SM_CXMAXTRACK:
+        case SM_CYMAXTRACK:
+        case SM_CXMAXIMIZED:
+        case SM_CYMAXIMIZED:
+        case SM_XVIRTUALSCREEN:
+        case SM_YVIRTUALSCREEN:
+        case SM_CXVIRTUALSCREEN:
+        case SM_CYVIRTUALSCREEN:
+            return W32kReadSystemMetric(Index, W32kFullCallbacks.CallerVirtualDpi != NULL &&
+                                               W32kFullCallbacks.CallerVirtualDpi() != 0);
+    }
     W32kGetPrimaryMonitorLocked(&Primary, &Work);
     W32kGetVirtualScreenLocked(&Virtual);
     W32kComputeMetrics(Metrics, &Primary, &Work, &Virtual, W32kGetMonitorCountLocked(), Dpi);
@@ -908,6 +1429,7 @@ W32kPublishSystemInfoLocked(VOID)
     PW32K_USER_SYSTEM_INFO System = W32kGetSharedSystemInfo();
     LONG Metrics[W32K_SYSTEM_METRIC_COUNT];
     RECT Primary, Work, Virtual;
+    ULONG SystemDpi = W32kGetSystemDpi();
     ULONG Index;
 
     PAGED_CODE();
@@ -919,17 +1441,35 @@ W32kPublishSystemInfoLocked(VOID)
 
     W32kGetPrimaryMonitorLocked(&Primary, &Work);
     W32kGetVirtualScreenLocked(&Virtual);
-    W32kComputeMetrics(Metrics, &Primary, &Work, &Virtual, W32kGetMonitorCountLocked(), W32K_DEFAULT_DPI);
+    W32kComputeMetrics(Metrics, &Primary, &Work, &Virtual, W32kGetMonitorCountLocked(), SystemDpi);
 
     for (Index = 0; Index < W32K_SYSTEM_METRIC_COUNT; Index++)
         WriteNoFence(&System->Metrics[Index], Metrics[Index]);
+    if (SystemDpi != W32K_DEFAULT_DPI)
+    {
+        W32kDpiRectToLogical(&Primary, SystemDpi);
+        W32kDpiRectToLogical(&Work, SystemDpi);
+        W32kDpiRectToLogical(&Virtual, SystemDpi);
+        W32kComputeMetrics(Metrics, &Primary, &Work, &Virtual, W32kGetMonitorCountLocked(), W32K_DEFAULT_DPI);
+        /* Minimized windows are not scaled */
+        Metrics[SM_CXMINIMIZED] = System->Metrics[SM_CXMINIMIZED];
+        Metrics[SM_CYMINIMIZED] = System->Metrics[SM_CYMINIMIZED];
+        Metrics[SM_CXMINSPACING] = System->Metrics[SM_CXMINSPACING];
+        Metrics[SM_CYMINSPACING] = System->Metrics[SM_CYMINSPACING];
+    }
+    for (Index = 0; Index < W32K_SYSTEM_METRIC_COUNT; Index++)
+        WriteNoFence(&System->LogicalMetrics[Index], Metrics[Index]);
     for (Index = 0; Index < W32K_SYSTEM_COLOR_COUNT; Index++)
     {
         WriteULongNoFence(&System->Colors[Index], W32kSysParams.Colors[Index]);
         WriteULong64NoFence(&System->ColorBrushes[Index], (ULONG64)(ULONG_PTR)W32kColorBrushes[Index]);
         WriteULong64NoFence(&System->ColorPens[Index], (ULONG64)(ULONG_PTR)W32kColorPens[Index]);
+        WriteULongNoFence(&System->LightColors[Index], W32kLightColors[Index]);
+        WriteULong64NoFence(&System->LightColorBrushes[Index], (ULONG64)(ULONG_PTR)W32kLightColorBrushes[Index]);
     }
-    WriteULongNoFence(&System->SystemDpi, W32kGetSystemDpi());
+    WriteNoFence(&System->ThemeActive, W32kThemeActive);
+    WriteULongNoFence(&System->SystemDpi, SystemDpi);
+    WriteULongNoFence(&System->VirtualDpi, W32kGetVirtualDpi());
     W32kPublishMonitorsLocked(System);
     WriteNoFence(&System->CaretBlinkingEnabled, 1);
     MemoryBarrier();
@@ -977,6 +1517,32 @@ W32kReloadWallpaperStyleLocked(
             W32kLoadWallpaperStyle(Key, Buffer);
             ZwClose(Key);
         }
+        ZwClose(Root);
+    }
+    ExFreePoolWithTag(Buffer, W32K_TAG_SPI);
+}
+
+/* SPI_SETLANGTOGGLE: the hot keys of the input languages are read from the registry again */
+static
+VOID
+W32kReloadLayoutToggleLocked(VOID)
+{
+    HANDLE Root, Key;
+    PVOID Buffer;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Buffer = ExAllocatePoolZero(PagedPool, W32K_SPI_VALUE_BUFFER, W32K_TAG_SPI);
+    if (Buffer == NULL)
+        return;
+    if (NT_SUCCESS(W32kOpenUserRoot(FALSE, KEY_READ, &Root)))
+    {
+        if (!NT_SUCCESS(W32kOpenSpiKey(Root, W32kSpiKeyLayoutToggle, FALSE, &Key)))
+            Key = NULL;
+        W32kLoadLayoutToggle(Key, Buffer);
+        if (Key != NULL)
+            ZwClose(Key);
         ZwClose(Root);
     }
     ExFreePoolWithTag(Buffer, W32K_TAG_SPI);
@@ -1032,6 +1598,81 @@ W32kQueryCursorScheme(
     ExFreePoolWithTag(Buffer, W32K_TAG_SPI);
 }
 
+/* The hot keys below Control Panel\Input Method\Hot Keys; each subkey is named after the hexadecimal identifier */
+ULONG
+NTAPI
+W32kQueryImeHotKeys(
+    _In_ BOOLEAN DefaultUser,
+    _In_ ULONG Count,
+    _Out_writes_to_(Count, return) PW32K_IME_HOTKEY_SETTING Settings)
+{
+    static UNICODE_STRING HotKeysName = RTL_CONSTANT_STRING(L"Control Panel\\Input Method\\Hot Keys");
+    static const PCWSTR ValueNames[] = { L"Key Modifiers", L"Virtual Key", L"Target IME" };
+    PKEY_BASIC_INFORMATION Basic;
+    PKEY_VALUE_PARTIAL_INFORMATION Info;
+    OBJECT_ATTRIBUTES Attributes;
+    UNICODE_STRING Name;
+    ULONG Values[RTL_NUMBER_OF(ValueNames)];
+    HANDLE Root, Key, SubKey;
+    ULONG Found = 0, Index, Length, Value;
+    PVOID Buffer;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Settings != NULL);
+
+    Buffer = ExAllocatePoolZero(PagedPool, W32K_SPI_VALUE_BUFFER, W32K_TAG_SPI);
+    if (Buffer == NULL)
+        return 0;
+    Status = W32kOpenUserRoot(DefaultUser, KEY_READ, &Root);
+    if (NT_SUCCESS(Status))
+    {
+        InitializeObjectAttributes(&Attributes, &HotKeysName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, Root, NULL);
+        Status = ZwOpenKey(&Key, KEY_ENUMERATE_SUB_KEYS, &Attributes);
+        ZwClose(Root);
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Buffer, W32K_TAG_SPI);
+        return 0;
+    }
+    Basic = Buffer;
+    for (Index = 0; Found < Count; Index++)
+    {
+        Status = ZwEnumerateKey(Key, Index, KeyBasicInformation, Basic, W32K_SPI_VALUE_BUFFER, &Length);
+        if (Status == STATUS_BUFFER_OVERFLOW || Status == STATUS_BUFFER_TOO_SMALL)
+            continue;
+        if (!NT_SUCCESS(Status))
+            break;
+        ASSERT(FIELD_OFFSET(KEY_BASIC_INFORMATION, Name) + Basic->NameLength <= W32K_SPI_VALUE_BUFFER);
+        Name.Buffer = Basic->Name;
+        Name.Length = Name.MaximumLength = (USHORT)Basic->NameLength;
+        if (!NT_SUCCESS(RtlUnicodeStringToInteger(&Name, 16, &Settings[Found].Id)))
+            continue;
+        InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, Key, NULL);
+        if (!NT_SUCCESS(ZwOpenKey(&SubKey, KEY_QUERY_VALUE, &Attributes)))
+            continue;
+        for (Value = 0; Value < RTL_NUMBER_OF(ValueNames); Value++)
+        {
+            Info = W32kQueryValue(SubKey, ValueNames[Value], Buffer);
+            if (Info == NULL || Info->Type != REG_BINARY || Info->DataLength != sizeof(ULONG))
+                break;
+            Values[Value] = *(UNALIGNED ULONG *)Info->Data;
+        }
+        ZwClose(SubKey);
+        if (Value != RTL_NUMBER_OF(ValueNames))
+            continue;
+        Settings[Found].Modifiers = Values[0];
+        Settings[Found].VirtualKey = Values[1];
+        Settings[Found].Layout = (HKL)(LONG_PTR)(LONG)Values[2];
+        Found++;
+    }
+    ZwClose(Key);
+    ExFreePoolWithTag(Buffer, W32K_TAG_SPI);
+    ASSERT(Found <= Count);
+    return Found;
+}
+
 static
 VOID
 W32kNotifyCursorSchemeLocked(
@@ -1069,7 +1710,7 @@ static
 VOID
 W32kNotifyFontSmoothingLocked(VOID)
 {
-    ULONG Smoothing, Type, Orientation;
+    ULONG Smoothing, Type, Orientation, Contrast;
 
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
@@ -1080,12 +1721,15 @@ W32kNotifyFontSmoothingLocked(VOID)
     Smoothing = W32kFindValue(SPI_GETFONTSMOOTHING, FALSE);
     Type = W32kFindValue(SPI_GETFONTSMOOTHINGTYPE, FALSE);
     Orientation = W32kFindValue(SPI_GETFONTSMOOTHINGORIENTATION, FALSE);
+    Contrast = W32kFindValue(SPI_GETFONTSMOOTHINGCONTRAST, FALSE);
     ASSERT(Smoothing != MAXULONG);
     ASSERT(Type != MAXULONG);
     ASSERT(Orientation != MAXULONG);
+    ASSERT(Contrast != MAXULONG);
     W32kFullCallbacks.FontSmoothingChanged((ULONG)W32kSysParams.Values[Smoothing],
                                            (ULONG)W32kSysParams.Values[Type],
-                                           (ULONG)W32kSysParams.Values[Orientation]);
+                                           (ULONG)W32kSysParams.Values[Orientation],
+                                           (ULONG)W32kSysParams.Values[Contrast]);
 }
 
 /* InitialKeyboardIndicators of Control Panel\Keyboard: the lock key lights the user's session starts with */
@@ -1107,6 +1751,120 @@ W32kLoadKeyboardIndicators(
     /* FIXME: the low bits are read as the KEYBOARD_*_LOCK_ON lights; only 2, Num Lock, is the same in every reading */
     W32kSetKeyboardIndicators((USHORT)((ULONG)Initial & (KEYBOARD_CAPS_LOCK_ON | KEYBOARD_NUM_LOCK_ON |
                                                          KEYBOARD_SCROLL_LOCK_ON)));
+}
+
+static
+VOID
+W32kLoadMouseCurves(
+    _In_opt_ HANDLE Key,
+    _Out_writes_bytes_opt_(W32K_SPI_VALUE_BUFFER) PVOID Buffer)
+{
+    static const LONGLONG DefaultSpeed[W32K_MOUSE_CURVE_POINTS] = { 0, 0x6E15, 0x14000, 0x3DC29, 0x280000 };
+    static const LONGLONG DefaultGain[W32K_MOUSE_CURVE_POINTS] = { 0, 0x111FD, 0x42400, 0x12FC00, 0x1BBC000 };
+    PW32K_MOUSE_CURVES Curves = &W32kSysParams.MouseCurves;
+    PKEY_VALUE_PARTIAL_INFORMATION Info;
+    BOOLEAN Loaded = FALSE;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    RtlZeroMemory(Curves, sizeof(*Curves));
+    if (Buffer != NULL)
+    {
+        Info = W32kQueryValue(Key, L"SmoothMouseXCurve", Buffer);
+        if (Info != NULL && Info->Type == REG_BINARY && Info->DataLength == sizeof(Curves->Speed))
+        {
+            RtlCopyMemory(Curves->Speed, Info->Data, sizeof(Curves->Speed));
+            Info = W32kQueryValue(Key, L"SmoothMouseYCurve", Buffer);
+            if (Info != NULL && Info->Type == REG_BINARY && Info->DataLength == sizeof(Curves->Gain))
+            {
+                RtlCopyMemory(Curves->Gain, Info->Data, sizeof(Curves->Gain));
+                Loaded = TRUE;
+            }
+        }
+    }
+    if (!Loaded)
+    {
+        RtlCopyMemory(Curves->Speed, DefaultSpeed, sizeof(DefaultSpeed));
+        RtlCopyMemory(Curves->Gain, DefaultGain, sizeof(DefaultGain));
+    }
+}
+
+static
+LONG
+W32kApplyMouseGain(
+    _In_ LONG Delta,
+    _In_ LONGLONG Gain,
+    _Inout_ PLONGLONG Remainder)
+{
+    LONGLONG Value = (LONGLONG)Delta * Gain + *Remainder;
+    LONGLONG Whole = Value / 0x10000;
+
+    *Remainder = Value - Whole * 0x10000;
+    ASSERT(*Remainder > -0x10000);
+    ASSERT(*Remainder < 0x10000);
+    return (LONG)Whole;
+}
+
+/* Enhanced pointer precision: a relative move is scaled along the curves, all numbers in 16.16 */
+VOID
+NTAPI
+W32kAccelerateMouseMove(
+    _Inout_ PLONG DeltaX,
+    _Inout_ PLONG DeltaY)
+{
+    PW32K_MOUSE_CURVES Curves = &W32kSysParams.MouseCurves;
+    LONGLONG Points[W32K_MOUSE_CURVE_POINTS], Gains[W32K_MOUSE_CURVE_POINTS];
+    LONGLONG Slope[W32K_MOUSE_CURVE_POINTS - 1], Intercept[W32K_MOUSE_CURVE_POINTS - 1];
+    LONGLONG X, Y, Speed, Run, Gain, DpiScale, SensitivityScale;
+    LONG Sensitivity;
+    ULONG Index, Segment;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    /* TODO: scale by the mouse sensitivity when acceleration is off */
+    if (W32kSysParams.Values[W32kSpiMouseAcceleration] == 0)
+        return;
+
+    X = (*DeltaX < 0 ? -(LONGLONG)*DeltaX : (LONGLONG)*DeltaX) * 0x10000;
+    Y = (*DeltaY < 0 ? -(LONGLONG)*DeltaY : (LONGLONG)*DeltaY) * 0x10000;
+    Speed = max(X, Y) + min(X, Y) / 2;
+    if (Speed == 0)
+        return;
+
+    /* FIXME: the DPI of the monitor under the pointer is not used, only the system DPI */
+    DpiScale = ((LONGLONG)max(W32kGetSystemDpi(), 96) * 0x10000) / 120;
+    Sensitivity = (LONG)W32kGetSystemParameterLocked(SPI_GETMOUSESPEED);
+    if (Sensitivity < W32K_MIN_MOUSE_SPEED || Sensitivity > W32K_MAX_MOUSE_SPEED)
+        Sensitivity = 10;
+    SensitivityScale = ((LONGLONG)Sensitivity * 0x10000) / 10;
+
+    for (Index = 0; Index < W32K_MOUSE_CURVE_POINTS; Index++)
+    {
+        Points[Index] = Curves->Speed[Index] * 7 / 2;
+        Gains[Index] = (DpiScale * Curves->Gain[Index] / 0x10000) * SensitivityScale / 0x10000;
+    }
+    for (Index = 0; Index < W32K_MOUSE_CURVE_POINTS - 1; Index++)
+    {
+        Run = Points[Index + 1] - Points[Index];
+        Slope[Index] = Run != 0 ? (Gains[Index + 1] - Gains[Index]) * 0x10000 / Run : 0;
+        Intercept[Index] = Run != 0 ? Gains[Index] - Slope[Index] * Points[Index] / 0x10000 : 0;
+    }
+
+    for (Index = 0; Index < W32K_MOUSE_CURVE_POINTS - 1 && Speed > Points[Index]; Index++)
+        NOTHING;
+    Segment = Index != 0 ? Index - 1 : 0;
+    ASSERT(Segment < W32K_MOUSE_CURVE_POINTS - 1);
+    ASSERT(Curves->Segment < W32K_MOUSE_CURVE_POINTS - 1);
+
+    Gain = Intercept[Segment] * 0x10000 / Speed + Slope[Segment];
+    /* A mouse that speeds up into a later segment gets the average of both gains once */
+    if (Curves->Segment < Segment)
+        Gain = (Gain + Intercept[Curves->Segment] * 0x10000 / Speed + Slope[Curves->Segment]) / 2;
+    Curves->Segment = Segment;
+
+    *DeltaX = W32kApplyMouseGain(*DeltaX, Gain, &Curves->RemainderX);
+    *DeltaY = W32kApplyMouseGain(*DeltaY, Gain, &Curves->RemainderY);
 }
 
 static
@@ -1159,18 +1917,22 @@ W32kLoadSystemParametersLocked(
         Info = W32kQueryValue(Keys[W32kSpiKeyDesktop], L"UserPreferencesMask", Buffer);
         if (Info != NULL && Info->Type == REG_BINARY)
         {
-            RtlZeroMemory(W32kSysParams.UserPreferences, sizeof(W32kSysParams.UserPreferences));
+            /* A shorter value leaves the later preferences at their defaults */
             RtlCopyMemory(W32kSysParams.UserPreferences, Info->Data,
                           min(Info->DataLength, (ULONG)sizeof(W32kSysParams.UserPreferences)));
         }
     }
 
+    W32kLoadMouseCurves(Keys[W32kSpiKeyMouse], Buffer);
     for (Index = 0; Index < W32kSpiFontCount; Index++)
     {
         if (Buffer != NULL)
             W32kLoadFont((W32K_SPI_FONT)Index, Keys[W32kSpiKeyMetrics], Buffer);
         else
+        {
             W32kDefaultFont((W32K_SPI_FONT)Index, &W32kSysParams.Fonts[Index]);
+            W32kSysParams.FontDpi[Index] = W32K_DEFAULT_DPI;
+        }
     }
 
     W32kSysParams.Wallpaper[0] = UNICODE_NULL;
@@ -1184,6 +1946,7 @@ W32kLoadSystemParametersLocked(
         if (!W32kQueryNumber(Keys[W32kSpiKeyDesktop], L"LowLevelHooksTimeout", Buffer, &W32kSysParams.LowLevelHooksTimeout))
             W32kSysParams.LowLevelHooksTimeout = W32K_MAX_LOW_LEVEL_HOOK_TIMEOUT;
         W32kLoadKeyboardIndicators(Keys[W32kSpiKeyKeyboard], Buffer);
+        W32kLoadLayoutToggle(Keys[W32kSpiKeyLayoutToggle], Buffer);
         /* FIXME: the animation an absent MinAnimate gives is not measured; it is on as in the default visual effects */
         if (!W32kQueryNumber(Keys[W32kSpiKeyMetrics], L"MinAnimate", Buffer, &W32kSysParams.MinAnimate))
             W32kSysParams.MinAnimate = 1;
@@ -1194,6 +1957,8 @@ W32kLoadSystemParametersLocked(
         W32kSysParams.WallpaperStyle = 0;
         W32kSysParams.TileWallpaper = 0;
         W32kSysParams.LowLevelHooksTimeout = W32K_MAX_LOW_LEVEL_HOOK_TIMEOUT;
+        W32kSysParams.LanguageHotkey = W32K_TOGGLE_LEFT_ALT;
+        W32kSysParams.LayoutHotkey = W32K_TOGGLE_CONTROL;
         RtlCopyMemory(W32kSysParams.Colors, W32kDefaultColors, sizeof(W32kSysParams.Colors));
     }
 
@@ -1227,10 +1992,15 @@ W32kLoadSystemParametersLocked(
     if (Buffer != NULL)
         ExFreePoolWithTag(Buffer, W32K_TAG_SPI);
 
+    if (!W32kLightColorsSet)
+    {
+        RtlCopyMemory(W32kLightColors, W32kDefaultLightColors, sizeof(W32kLightColors));
+        W32kLightColorsSet = TRUE;
+    }
     W32kSysParams.Loaded = TRUE;
     W32kPublishSystemInfoLocked();
     if (W32kFullCallbacks.SysColorsChanged != NULL)
-        W32kFullCallbacks.SysColorsChanged(W32kSysParams.Colors, W32K_SYSTEM_COLOR_COUNT);
+        W32kFullCallbacks.SysColorsChanged(W32kSysParams.Colors, W32kLightColors, W32K_SYSTEM_COLOR_COUNT);
     W32kNotifyFontSmoothingLocked();
 }
 
@@ -1243,6 +2013,18 @@ W32kEnsureSystemParametersLocked(VOID)
 
     if (!W32kSysParams.Loaded)
         W32kLoadSystemParametersLocked(TRUE);
+}
+
+ULONG
+NTAPI
+W32kGetLayoutToggleKey(
+    _In_ BOOLEAN Language)
+{
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    W32kEnsureSystemParametersLocked();
+    return (ULONG)(Language ? W32kSysParams.LanguageHotkey : W32kSysParams.LayoutHotkey);
 }
 
 /* The time a low-level hook has to answer: LowLevelHooksTimeout, which Windows 10 1709 and later cap at 1000 ms */
@@ -1368,11 +2150,30 @@ W32kSetValue(
     return TRUE;
 }
 
+/* A metric is kept in twips, so that every DPI gets it at its size */
+static
+BOOLEAN
+W32kSetPixels(
+    _In_ W32K_SPI_INDEX Index,
+    _In_ LONG Pixels,
+    _In_ ULONG Dpi,
+    _In_ UINT Flags)
+{
+    PAGED_CODE();
+    ASSERT(W32kSpiValues[Index].Kind == W32kSpiTwips);
+    ASSERT(Dpi != 0);
+
+    if (Pixels > 0)
+        Pixels = -W32kMulDiv(Pixels, 1440, (LONG)Dpi);
+    return W32kSetValue(Index, Pixels, Flags);
+}
+
 static
 BOOLEAN
 W32kSetFont(
     _In_ W32K_SPI_FONT Font,
     _In_ const LOGFONTW *LogFont,
+    _In_ ULONG Dpi,
     _In_ UINT Flags)
 {
     LOGFONTW Copy = *LogFont;
@@ -1384,12 +2185,16 @@ W32kSetFont(
         Length++;
     if (Length < LF_FACESIZE)
         RtlZeroMemory(&Copy.lfFaceName[Length], (LF_FACESIZE - Length) * sizeof(WCHAR));
-    if ((Flags & SPIF_UPDATEINIFILE) &&
-        !W32kSaveValue(W32kSpiKeyMetrics, W32kSpiFontNames[Font], REG_BINARY, &Copy, sizeof(Copy)))
+    if (Flags & SPIF_UPDATEINIFILE)
     {
-        return FALSE;
+        /* FIXME: the profile holds the height for the DPI in AppliedDPI */
+        Copy.lfHeight = W32kMulDiv(LogFont->lfHeight, W32K_DEFAULT_DPI, (LONG)Dpi);
+        if (!W32kSaveValue(W32kSpiKeyMetrics, W32kSpiFontNames[Font], REG_BINARY, &Copy, sizeof(Copy)))
+            return FALSE;
+        Copy.lfHeight = LogFont->lfHeight;
     }
     W32kSysParams.Fonts[Font] = Copy;
+    W32kSysParams.FontDpi[Font] = Dpi;
     return TRUE;
 }
 
@@ -1452,6 +2257,7 @@ static
 BOOLEAN
 W32kGetValueAsUlong(
     _In_ ULONG Index,
+    _In_ ULONG Dpi,
     _Out_ PULONG Value)
 {
     const W32K_SPI_VALUE *Entry = &W32kSpiValues[Index];
@@ -1459,9 +2265,11 @@ W32kGetValueAsUlong(
     if (Entry->Kind == W32kSpiPref)
         *Value = (W32kSysParams.UserPreferences[Entry->PrefOffset] & Entry->PrefMask) != 0;
     else if (Entry->Kind == W32kSpiTwips)
-        *Value = (ULONG)W32kSpiPixels((W32K_SPI_INDEX)Index, W32K_DEFAULT_DPI);
+        *Value = (ULONG)W32kSpiPixels((W32K_SPI_INDEX)Index, Dpi);
     else
         *Value = (ULONG)W32kSysParams.Values[Index];
+    if (Index == W32kSpiBorder)
+        *Value = max(*Value, W32K_MIN_BORDER);
     return TRUE;
 }
 
@@ -1489,11 +2297,29 @@ typedef union _W32K_SPI_BUFFER
         HIGHCONTRASTW HighContrast;
         WCHAR Scheme[MAX_PATH];
     } HighContrastSet;
-    SERIALKEYSW SerialKeys;
     AUDIODESCRIPTION AudioDescription;
     HKL Layout;
     WCHAR Path[MAX_PATH];
 } W32K_SPI_BUFFER, *PW32K_SPI_BUFFER;
+
+/* Numbers the SDK never gave to a setting */
+static
+BOOLEAN
+W32kSpiIsReserved(
+    _In_ UINT Action)
+{
+    return Action == 0x0000 || Action == 0x0009 || Action == 0x0012 || Action == 0x0013 || Action == 0x004E ||
+           Action == 0x00A4;
+}
+
+/* The DPI the caller is scaled from, 0 for one that sees display pixels */
+static
+ULONG
+W32kSpiVirtualDpi(VOID)
+{
+    ASSERT(W32kIsUserLocked());
+    return W32kFullCallbacks.CallerVirtualDpi != NULL ? W32kFullCallbacks.CallerVirtualDpi() : 0;
+}
 
 static
 BOOLEAN
@@ -1507,6 +2333,7 @@ W32kSystemParametersLocked(
     _In_ ULONG Dpi,
     _Out_ PULONG OutSize)
 {
+    ULONG VirtualDpi = W32kSpiVirtualDpi();
     ULONG Index;
     LONG Value;
 
@@ -1518,6 +2345,10 @@ W32kSystemParametersLocked(
 
     switch (Action)
     {
+        case SPI_SETLANGTOGGLE:
+            W32kReloadLayoutToggleLocked();
+            return TRUE;
+
         case SPI_GETNONCLIENTMETRICS:
         {
             UINT Size = Buffer->NonClient.cbSize;
@@ -1530,6 +2361,11 @@ W32kSystemParametersLocked(
             }
             W32kGetNonClientMetrics(&Buffer->NonClient, Dpi);
             Buffer->NonClient.cbSize = Size;
+            if (W32kIsLegacyImage())
+            {
+                Buffer->NonClient.iBorderWidth += Buffer->NonClient.iPaddedBorderWidth;
+                Buffer->NonClient.iPaddedBorderWidth = 0;
+            }
             *OutSize = Size;
             return TRUE;
         }
@@ -1537,6 +2373,7 @@ W32kSystemParametersLocked(
         case SPI_SETNONCLIENTMETRICS:
         {
             const NONCLIENTMETRICSW *Nc = &Buffer->NonClient;
+            LONG Border, Padded;
 
             if (!HasBuffer || (Nc->cbSize != sizeof(NONCLIENTMETRICSW) &&
                                Nc->cbSize != FIELD_OFFSET(NONCLIENTMETRICSW, iPaddedBorderWidth)))
@@ -1544,25 +2381,34 @@ W32kSystemParametersLocked(
                 W32kSetLastError(ERROR_INVALID_PARAMETER);
                 return FALSE;
             }
-            if (Nc->cbSize == sizeof(NONCLIENTMETRICSW) &&
-                !W32kSetValue(W32kSpiPaddedBorderWidth, Nc->iPaddedBorderWidth, Flags))
+            Border = max(Nc->iBorderWidth, W32K_MIN_BORDER);
+            Padded = (Nc->cbSize == sizeof(NONCLIENTMETRICSW)) ? Nc->iPaddedBorderWidth : 0;
+            if (W32kIsLegacyImage())
             {
-                return FALSE;
+                Border = (LONG)((ULONG)Border + (ULONG)Padded);
+                Padded = 0;
             }
-            return W32kSetValue(W32kSpiBorder, Nc->iBorderWidth, Flags) &&
-                   W32kSetValue(W32kSpiScrollWidth, Nc->iScrollWidth, Flags) &&
-                   W32kSetValue(W32kSpiScrollHeight, Nc->iScrollHeight, Flags) &&
-                   W32kSetValue(W32kSpiCaptionWidth, Nc->iCaptionWidth, Flags) &&
-                   W32kSetValue(W32kSpiCaptionHeight, Nc->iCaptionHeight, Flags) &&
-                   W32kSetValue(W32kSpiSmCaptionWidth, Nc->iSmCaptionWidth, Flags) &&
-                   W32kSetValue(W32kSpiSmCaptionHeight, Nc->iSmCaptionHeight, Flags) &&
-                   W32kSetValue(W32kSpiMenuWidth, Nc->iMenuWidth, Flags) &&
-                   W32kSetValue(W32kSpiMenuHeight, Nc->iMenuHeight, Flags) &&
-                   W32kSetFont(W32kSpiFontMenu, &Nc->lfMenuFont, Flags) &&
-                   W32kSetFont(W32kSpiFontCaption, &Nc->lfCaptionFont, Flags) &&
-                   W32kSetFont(W32kSpiFontSmCaption, &Nc->lfSmCaptionFont, Flags) &&
-                   W32kSetFont(W32kSpiFontStatus, &Nc->lfStatusFont, Flags) &&
-                   W32kSetFont(W32kSpiFontMessage, &Nc->lfMessageFont, Flags);
+            else if (Nc->cbSize != sizeof(NONCLIENTMETRICSW))
+            {
+                /* The short structure has both in one width */
+                Padded = min(max(W32kPaddedBorderWidth(Dpi), 0), Border - W32K_MIN_BORDER);
+                Border -= Padded;
+            }
+            return W32kSetPixels(W32kSpiPaddedBorderWidth, Padded, Dpi, Flags) &&
+                   W32kSetPixels(W32kSpiBorder, Border, Dpi, Flags) &&
+                   W32kSetPixels(W32kSpiScrollWidth, Nc->iScrollWidth, Dpi, Flags) &&
+                   W32kSetPixels(W32kSpiScrollHeight, Nc->iScrollHeight, Dpi, Flags) &&
+                   W32kSetPixels(W32kSpiCaptionWidth, Nc->iCaptionWidth, Dpi, Flags) &&
+                   W32kSetPixels(W32kSpiCaptionHeight, Nc->iCaptionHeight, Dpi, Flags) &&
+                   W32kSetPixels(W32kSpiSmCaptionWidth, Nc->iSmCaptionWidth, Dpi, Flags) &&
+                   W32kSetPixels(W32kSpiSmCaptionHeight, Nc->iSmCaptionHeight, Dpi, Flags) &&
+                   W32kSetPixels(W32kSpiMenuWidth, Nc->iMenuWidth, Dpi, Flags) &&
+                   W32kSetPixels(W32kSpiMenuHeight, Nc->iMenuHeight, Dpi, Flags) &&
+                   W32kSetFont(W32kSpiFontMenu, &Nc->lfMenuFont, Dpi, Flags) &&
+                   W32kSetFont(W32kSpiFontCaption, &Nc->lfCaptionFont, Dpi, Flags) &&
+                   W32kSetFont(W32kSpiFontSmCaption, &Nc->lfSmCaptionFont, Dpi, Flags) &&
+                   W32kSetFont(W32kSpiFontStatus, &Nc->lfStatusFont, Dpi, Flags) &&
+                   W32kSetFont(W32kSpiFontMessage, &Nc->lfMessageFont, Dpi, Flags);
         }
 
         case SPI_GETICONMETRICS:
@@ -1575,7 +2421,7 @@ W32kSystemParametersLocked(
             Buffer->Icon.iVertSpacing = W32kSpiPixels(W32kSpiIconVerticalSpacing, Dpi);
             Buffer->Icon.iTitleWrap = W32kSysParams.Values[W32kSpiIconTitleWrap];
             Buffer->Icon.lfFont = W32kSysParams.Fonts[W32kSpiFontIconTitle];
-            Buffer->Icon.lfFont.lfHeight = W32kMapToDpi(Buffer->Icon.lfFont.lfHeight, Dpi);
+            Buffer->Icon.lfFont.lfHeight = W32kFontHeight(W32kSpiFontIconTitle, Dpi);
             *OutSize = sizeof(ICONMETRICSW);
             return TRUE;
 
@@ -1585,23 +2431,30 @@ W32kSystemParametersLocked(
                 W32kSetLastError(ERROR_INVALID_PARAMETER);
                 return FALSE;
             }
-            return W32kSetValue(W32kSpiIconVerticalSpacing, max(32, Buffer->Icon.iVertSpacing), Flags) &&
-                   W32kSetValue(W32kSpiIconHorizontalSpacing, max(32, Buffer->Icon.iHorzSpacing), Flags) &&
+            return W32kSetPixels(W32kSpiIconVerticalSpacing, max(32, Buffer->Icon.iVertSpacing), Dpi, Flags) &&
+                   W32kSetPixels(W32kSpiIconHorizontalSpacing, max(32, Buffer->Icon.iHorzSpacing), Dpi, Flags) &&
                    W32kSetValue(W32kSpiIconTitleWrap, Buffer->Icon.iTitleWrap, Flags) &&
-                   W32kSetFont(W32kSpiFontIconTitle, &Buffer->Icon.lfFont, Flags);
+                   W32kSetFont(W32kSpiFontIconTitle, &Buffer->Icon.lfFont, Dpi, Flags);
+
+        case W32K_SPI_GETCURSORSIZE:
+            if (!HasBuffer)
+                return FALSE;
+            Buffer->Value = (ULONG)W32kGetSystemMetric(SM_CXCURSOR);
+            *OutSize = sizeof(ULONG);
+            return TRUE;
 
         case SPI_GETICONTITLELOGFONT:
             if (!HasBuffer)
                 return FALSE;
             Buffer->Font = W32kSysParams.Fonts[W32kSpiFontIconTitle];
-            Buffer->Font.lfHeight = W32kMapToDpi(Buffer->Font.lfHeight, Dpi);
+            Buffer->Font.lfHeight = W32kFontHeight(W32kSpiFontIconTitle, Dpi);
             *OutSize = sizeof(LOGFONTW);
             return TRUE;
 
         case SPI_SETICONTITLELOGFONT:
             if (!HasBuffer)
                 return FALSE;
-            return W32kSetFont(W32kSpiFontIconTitle, &Buffer->Font, Flags);
+            return W32kSetFont(W32kSpiFontIconTitle, &Buffer->Font, Dpi, Flags);
 
         case SPI_GETMINIMIZEDMETRICS:
             if (!HasBuffer || Buffer->Minimized.cbSize != sizeof(MINIMIZEDMETRICS))
@@ -1652,7 +2505,7 @@ W32kSystemParametersLocked(
                 *OutSize = sizeof(ULONG);
                 return TRUE;
             }
-            return W32kSetValue(Index, max((LONG)Param, 32), Flags);
+            return W32kSetPixels((W32K_SPI_INDEX)Index, max((LONG)Param, 32), Dpi, Flags);
 
         case SPI_GETWORKAREA:
         {
@@ -1661,20 +2514,26 @@ W32kSystemParametersLocked(
             if (!HasBuffer)
                 return FALSE;
             W32kGetPrimaryMonitorLocked(&Monitor, &Buffer->Rect);
+            if (VirtualDpi != 0)
+                W32kDpiRectToLogical(&Buffer->Rect, VirtualDpi);
             *OutSize = sizeof(RECT);
             return TRUE;
         }
 
         case SPI_SETWORKAREA:
             if (!HasBuffer)
+            {
+                W32kSetLastError(ERROR_NOACCESS);
                 return FALSE;
+            }
+            if (VirtualDpi != 0)
+                W32kDpiRectToPhysical(&Buffer->Rect, VirtualDpi);
             return W32kSetMonitorWorkAreaLocked(&Buffer->Rect);
 
         case SPI_GETDESKWALLPAPER:
-            if (!HasBuffer)
+            if (!HasBuffer || Param == 0)
                 return FALSE;
-            RtlStringCchCopyW(Buffer->Path, min(Param, (UINT)MAX_PATH) != 0 ? min(Param, (UINT)MAX_PATH) : 1,
-                              W32kSysParams.Wallpaper);
+            RtlStringCchCopyW(Buffer->Path, min(Param, (UINT)MAX_PATH), W32kSysParams.Wallpaper);
             *OutSize = min(Param, (UINT)MAX_PATH) * sizeof(WCHAR);
             return TRUE;
 
@@ -1800,13 +2659,6 @@ W32kSystemParametersLocked(
             W32kSysParams.AccessTimeoutWait = Buffer->AccessTimeout.iTimeOutMSec;
             return TRUE;
 
-        case SPI_GETSERIALKEYS:
-            if (!HasBuffer || Buffer->SerialKeys.cbSize != sizeof(SERIALKEYSW))
-                return FALSE;
-            RtlZeroMemory(&Buffer->SerialKeys.dwFlags, sizeof(SERIALKEYSW) - sizeof(UINT));
-            *OutSize = sizeof(SERIALKEYSW);
-            return TRUE;
-
         case SPI_GETSOUNDSENTRY:
             if (!HasBuffer || Buffer->SoundSentry.cbSize != sizeof(SOUNDSENTRYW))
                 return FALSE;
@@ -1883,22 +2735,16 @@ W32kSystemParametersLocked(
             return TRUE;
 
         case SPI_GETAUDIODESCRIPTION:
-            if (!HasBuffer || Buffer->AudioDescription.cbSize != sizeof(AUDIODESCRIPTION) ||
-                Param != sizeof(AUDIODESCRIPTION))
-            {
+            if (!HasBuffer || Buffer->AudioDescription.cbSize != sizeof(AUDIODESCRIPTION))
                 return FALSE;
-            }
             Buffer->AudioDescription.Enabled = W32kSysParams.Values[W32kSpiAudioDescriptionOn];
             Buffer->AudioDescription.Locale = (LCID)W32kSysParams.Values[W32kSpiAudioDescriptionLocale];
             *OutSize = sizeof(AUDIODESCRIPTION);
             return TRUE;
 
         case SPI_SETAUDIODESCRIPTION:
-            if (!HasBuffer || Buffer->AudioDescription.cbSize != sizeof(AUDIODESCRIPTION) ||
-                Param != sizeof(AUDIODESCRIPTION))
-            {
+            if (!HasBuffer || Buffer->AudioDescription.cbSize != sizeof(AUDIODESCRIPTION))
                 return FALSE;
-            }
             return W32kSetValue(W32kSpiAudioDescriptionOn, Buffer->AudioDescription.Enabled, Flags) &&
                    W32kSetValue(W32kSpiAudioDescriptionLocale, (LONG)Buffer->AudioDescription.Locale, Flags);
 
@@ -1921,7 +2767,7 @@ W32kSystemParametersLocked(
     {
         if (!HasBuffer)
             return FALSE;
-        W32kGetValueAsUlong(Index, &Buffer->Value);
+        W32kGetValueAsUlong(Index, Dpi, &Buffer->Value);
         *OutSize = sizeof(ULONG);
         return TRUE;
     }
@@ -1930,11 +2776,30 @@ W32kSystemParametersLocked(
     if (Index != MAXULONG)
     {
         Value = W32kSpiSetsFromPointer(Index) ? (LONG)PointerValue : (LONG)Param;
+        if ((Action == SPI_SETFONTSMOOTHINGTYPE &&
+             (ULONG)Value > (FE_FONTSMOOTHINGSTANDARD | FE_FONTSMOOTHINGCLEARTYPE)) ||
+            (Action == SPI_SETFONTSMOOTHINGORIENTATION && (ULONG)Value > FE_FONTSMOOTHINGORIENTATIONRGB))
+        {
+            W32kSetLastError(ERROR_INVALID_PARAMETER);
+            return FALSE;
+        }
+        if (Action == SPI_SETMOUSESPEED && (Value < W32K_MIN_MOUSE_SPEED || Value > W32K_MAX_MOUSE_SPEED))
+        {
+            W32kSetLastError(ERROR_INVALID_PARAMETER);
+            return FALSE;
+        }
+        /* The registry holds 2 for smoothing that is on */
+        if (Action == SPI_SETFONTSMOOTHING)
+            Value = (Value != 0) ? 2 : 0;
+        if (Action == SPI_SETBORDER)
+            Value = min(max(Value, W32K_MIN_BORDER), W32K_MAX_BORDER);
+        if (W32kSpiValues[Index].Kind == W32kSpiTwips)
+            return W32kSetPixels((W32K_SPI_INDEX)Index, Value, Dpi, Flags);
         return W32kSetValue(Index, Value, Flags);
     }
 
     /* TODO: the remaining actions, among them the pen, touch and gesture settings and the hung application and shutdown timeouts */
-    W32kSetLastError(ERROR_INVALID_SPI_VALUE);
+    W32kSetLastError(W32kSpiIsReserved(Action) ? ERROR_INVALID_SPI_VALUE : ERROR_INVALID_PARAMETER);
     return FALSE;
 }
 
@@ -1984,8 +2849,6 @@ W32kSpiInputSize(
         case SPI_GETACCESSTIMEOUT:
         case SPI_SETACCESSTIMEOUT:
             return sizeof(ACCESSTIMEOUT);
-        case SPI_GETSERIALKEYS:
-            return sizeof(SERIALKEYSW);
         case SPI_GETSOUNDSENTRY:
         case SPI_SETSOUNDSENTRY:
             return sizeof(SOUNDSENTRYW);
@@ -2023,10 +2886,6 @@ W32kSpiSetsFromPointer(
     switch (Entry->Set)
     {
         case SPI_SETMOUSESPEED:
-        case SPI_SETWINARRANGING:
-        case SPI_SETSNAPSIZING:
-        case SPI_SETDOCKMOVING:
-        case SPI_SETDRAGFROMMAXIMIZE:
             return TRUE;
         default:
             return FALSE;
@@ -2047,6 +2906,7 @@ W32kSpiChangesSetting(
         case SPI_ICONHORIZONTALSPACING:
         case SPI_ICONVERTICALSPACING:
             return UserBuffer == NULL;
+        case SPI_SETLANGTOGGLE:
         case SPI_SETACCESSTIMEOUT:
         case SPI_SETANIMATION:
         case SPI_SETAUDIODESCRIPTION:
@@ -2098,7 +2958,6 @@ W32kSpiReadsBuffer(
         case SPI_GETMOUSEKEYS:
         case SPI_GETSTICKYKEYS:
         case SPI_GETACCESSTIMEOUT:
-        case SPI_GETSERIALKEYS:
         case SPI_GETSOUNDSENTRY:
         case SPI_GETHIGHCONTRAST:
         case SPI_GETANIMATION:
@@ -2144,6 +3003,9 @@ W32kPrivateSpiSize(
     *Set = FALSE;
     switch (Action)
     {
+        case SPI_LNTREGISTERPOWERNOTIFY:
+        case SPI_LNTUNREGISTERPOWERNOTIFY:
+            return sizeof(LNTPOWERNOTIFY);
         case SPI_SETLNTMENUMETRICS:
             *Set = TRUE;
             return sizeof(LNTMENUMETRICS);
@@ -2169,12 +3031,98 @@ W32kPrivateSpiSize(
             return sizeof(LNTMENUARROW);
         case SPI_GETLNTMENUARROW:
             return sizeof(LNTMENUARROW);
+        case SPI_SETLNTTHEMEACTIVE:
+        case SPI_SETLNTUSESLIGHTCOLORS:
+            *Set = TRUE;
+            return sizeof(LNTSWITCH);
+        case SPI_GETLNTTHEMEACTIVE:
+        case SPI_GETLNTUSESLIGHTCOLORS:
+            return sizeof(LNTSWITCH);
+        case SPI_SETLNTLIGHTCOLORS:
+            *Set = TRUE;
+            return sizeof(LNTSYSTEMCOLORS);
+        case SPI_GETLNTLIGHTCOLORS:
+        case SPI_GETLNTSYSTEMCOLORS:
+            return sizeof(LNTSYSTEMCOLORS);
         default:
             return 0;
     }
 }
 
-/* The LiberNT range carries what the theme engine publishes; win32kfull keeps and checks it */
+static
+BOOLEAN
+W32kColorSystemParameter(
+    _In_ UINT Action,
+    _Inout_ PVOID Buffer)
+{
+    PW32K_PROCESS W32Process = W32kGetCurrentProcess();
+    PLNTSYSTEMCOLORS Table = Buffer;
+    PLNTSWITCH Switch = Buffer;
+    ULONG Index;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    W32kEnsureSystemParametersLocked();
+    switch (Action)
+    {
+        case SPI_GETLNTTHEMEACTIVE:
+            Switch->cbSize = sizeof(*Switch);
+            Switch->fOn = W32kThemeActive;
+            return TRUE;
+
+        case SPI_SETLNTTHEMEACTIVE:
+            if (Switch->cbSize != sizeof(*Switch))
+                return FALSE;
+            WriteBooleanNoFence(&W32kThemeActive, Switch->fOn != FALSE);
+            W32kPublishSystemInfoLocked();
+            return TRUE;
+
+        case SPI_GETLNTUSESLIGHTCOLORS:
+            Switch->cbSize = sizeof(*Switch);
+            Switch->fOn = W32Process != NULL && (W32Process->Flags & W32K_PROCESS_LIGHT_COLORS);
+            return TRUE;
+
+        case SPI_SETLNTUSESLIGHTCOLORS:
+            if (Switch->cbSize != sizeof(*Switch) || W32Process == NULL)
+                return FALSE;
+            if (Switch->fOn)
+                W32Process->Flags |= W32K_PROCESS_LIGHT_COLORS;
+            else
+                W32Process->Flags &= ~W32K_PROCESS_LIGHT_COLORS;
+            return TRUE;
+
+        case SPI_GETLNTLIGHTCOLORS:
+        case SPI_GETLNTSYSTEMCOLORS:
+            Table->cbSize = sizeof(*Table);
+            Table->uMask = (1u << W32K_SYSTEM_COLOR_COUNT) - 1;
+            for (Index = 0; Index < W32K_SYSTEM_COLOR_COUNT; Index++)
+            {
+                Table->crColors[Index] = Action == SPI_GETLNTSYSTEMCOLORS || (W32K_FRAME_COLORS & (1u << Index)) ?
+                                         W32kSysParams.Colors[Index] : W32kLightColors[Index];
+            }
+            return TRUE;
+
+        case SPI_SETLNTLIGHTCOLORS:
+            if (Table->cbSize != sizeof(*Table) || (Table->uMask >> W32K_SYSTEM_COLOR_COUNT) != 0)
+                return FALSE;
+            for (Index = 0; Index < W32K_SYSTEM_COLOR_COUNT; Index++)
+            {
+                if (Table->uMask & (1u << Index))
+                    W32kLightColors[Index] = Table->crColors[Index] & 0x00FFFFFF;
+            }
+            W32kPublishSystemInfoLocked();
+            if (W32kFullCallbacks.SysColorsChanged != NULL)
+                W32kFullCallbacks.SysColorsChanged(W32kSysParams.Colors, W32kLightColors, W32K_SYSTEM_COLOR_COUNT);
+            return TRUE;
+
+        default:
+            ASSERT(FALSE);
+            return FALSE;
+    }
+}
+
+/* The LiberNT range carries what the theme engine publishes; win32kfull keeps and checks all but the colors */
 static
 BOOL
 W32kPrivateSystemParametersInfo(
@@ -2182,6 +3130,7 @@ W32kPrivateSystemParametersInfo(
     _Inout_opt_ PVOID UserBuffer)
 {
     KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
+    BOOLEAN Colors = Action >= SPI_GETLNTTHEMEACTIVE && Action <= SPI_SETLNTUSESLIGHTCOLORS;
     BOOLEAN Result = FALSE;
     BOOLEAN Set;
     PVOID Buffer;
@@ -2190,7 +3139,7 @@ W32kPrivateSystemParametersInfo(
     PAGED_CODE();
 
     Size = W32kPrivateSpiSize(Action, &Set);
-    if (Size == 0 || W32kFullCallbacks.PrivateSystemParameter == NULL)
+    if (Size == 0 || (!Colors && W32kFullCallbacks.PrivateSystemParameter == NULL))
     {
         W32kSetLastError(ERROR_INVALID_SPI_VALUE);
         return FALSE;
@@ -2200,7 +3149,7 @@ W32kPrivateSystemParametersInfo(
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    if (Set && W32kIsJobRestricted(JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS))
+    if (Set && Action != SPI_SETLNTUSESLIGHTCOLORS && W32kIsJobRestricted(JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS))
     {
         /* FIXME: the last error of a call the job restricts stands in until measured */
         W32kSetLastError(ERROR_ACCESS_DENIED);
@@ -2215,7 +3164,7 @@ W32kPrivateSystemParametersInfo(
 
     _SEH2_TRY
     {
-        if (Set)
+        if (Set || Action == SPI_LNTREGISTERPOWERNOTIFY || Action == SPI_LNTUNREGISTERPOWERNOTIFY)
         {
             if (PreviousMode != KernelMode)
                 ProbeForRead(UserBuffer, Size, sizeof(UINT));
@@ -2232,7 +3181,10 @@ W32kPrivateSystemParametersInfo(
     if (Result)
     {
         W32kEnterUserExclusive();
-        Result = W32kFullCallbacks.PrivateSystemParameter(Action, Buffer, Size);
+        Result = Colors ? W32kColorSystemParameter(Action, Buffer)
+                        : W32kFullCallbacks.PrivateSystemParameter(Action, Buffer, Size);
+        if (Colors && !Result)
+            W32kSetLastError(ERROR_INVALID_PARAMETER);
         W32kLeaveUser();
     }
 
@@ -2256,6 +3208,66 @@ W32kPrivateSystemParametersInfo(
     return Result;
 }
 
+/* The accessibility settings take a zero size or the size of their structure, the animation setting only the size */
+static
+BOOLEAN
+W32kSpiAcceptsSize(
+    _In_ UINT Action,
+    _In_ UINT Param)
+{
+    switch (Action)
+    {
+        case SPI_GETFILTERKEYS:
+        case SPI_SETFILTERKEYS:
+        case SPI_GETTOGGLEKEYS:
+        case SPI_SETTOGGLEKEYS:
+        case SPI_GETMOUSEKEYS:
+        case SPI_SETMOUSEKEYS:
+        case SPI_GETSTICKYKEYS:
+        case SPI_SETSTICKYKEYS:
+        case SPI_GETACCESSTIMEOUT:
+        case SPI_SETACCESSTIMEOUT:
+        case SPI_GETSOUNDSENTRY:
+        case SPI_SETSOUNDSENTRY:
+        case SPI_GETAUDIODESCRIPTION:
+        case SPI_SETAUDIODESCRIPTION:
+            return Param == 0 || Param == W32kSpiInputSize(Action, Param);
+        case SPI_GETANIMATION:
+            return Param == sizeof(ANIMATIONINFO);
+        default:
+            return TRUE;
+    }
+}
+
+/* A setting is read with the read access of the window station and changed only in an interactive one */
+static
+BOOLEAN
+W32kSpiCheckWindowStation(
+    _In_ BOOLEAN Changes)
+{
+    ULONG Error = ERROR_SUCCESS;
+    PW32K_PROCESS W32Process;
+
+    PAGED_CODE();
+
+    W32kEnterUserShared();
+    W32Process = W32kGetCurrentProcess();
+    if (Changes && W32Process != NULL && !(W32Process->Flags & W32K_PROCESS_CSRSS) &&
+        W32Process->WindowStation != NULL && !(W32Process->WindowStation->Flags & W32K_WINSTA_INTERACTIVE))
+    {
+        Error = ERROR_REQUIRES_INTERACTIVE_WINDOWSTATION;
+    }
+    else if (!W32kHasWindowStationAccess(Changes ? WINSTA_WRITEATTRIBUTES : WINSTA_READATTRIBUTES))
+    {
+        Error = ERROR_ACCESS_DENIED;
+    }
+    W32kLeaveUser();
+
+    if (Error != ERROR_SUCCESS)
+        W32kSetLastError(Error);
+    return Error == ERROR_SUCCESS;
+}
+
 BOOL
 NTAPI
 W32kSystemParametersInfo(
@@ -2272,15 +3284,22 @@ W32kSystemParametersInfo(
     ULONG InputSize, OutSize = 0;
     ULONG Count = 0;
     ULONG Index;
+    INT Caption, Menu, Border;
     BOOLEAN Broadcast;
+    BOOLEAN Reframe;
     BOOLEAN HasBuffer;
-    BOOLEAN Refit;
     BOOLEAN Result;
 
     PAGED_CODE();
 
     if (Action >= SPI_LNT_FIRST && Action <= SPI_LNT_LAST)
         return W32kPrivateSystemParametersInfo(Action, UserBuffer);
+    /* The mouse speed is set with the access that reads the attributes */
+    if (PreviousMode != KernelMode &&
+        !W32kSpiCheckWindowStation(Action != SPI_SETMOUSESPEED && W32kSpiChangesSetting(Action, UserBuffer)))
+        return FALSE;
+    if (!W32kSpiAcceptsSize(Action, Param))
+        return FALSE;
     if (W32kSpiChangesSetting(Action, UserBuffer) && W32kIsJobRestricted(JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS))
     {
         /* FIXME: the last error of a call the job restricts stands in until measured */
@@ -2335,20 +3354,21 @@ W32kSystemParametersInfo(
 
     W32kEnterUserExclusive();
     W32kEnsureSystemParametersLocked();
+    Caption = W32kGetSystemMetric(SM_CYCAPTION);
+    Menu = W32kGetSystemMetric(SM_CYMENU);
+    Border = W32kGetSystemMetric(SM_CXSIZEFRAME) + W32kGetSystemMetric(SM_CXPADDEDBORDER);
     Result = W32kSystemParametersLocked(Action, Param, Buffer, HasBuffer, (ULONG_PTR)UserBuffer, Flags, Dpi, &OutSize);
     if (Result && OutSize == 0)
     {
         W32kPublishSystemInfoLocked();
-        Refit = Action == SPI_SETWORKAREA && W32kFullCallbacks.WorkAreaChanged != NULL;
         /* SPIF_SENDCHANGE broadcasts WM_SETTINGCHANGE after the user profile is updated */
-        Broadcast = (Flags & (SPIF_UPDATEINIFILE | SPIF_SENDCHANGE)) == (SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) &&
+        Broadcast = (Flags & SPIF_SENDCHANGE) != 0 &&
                     W32kFullCallbacks.SettingChanged != NULL;
-        if (Refit || Broadcast)
+        Reframe = Action == SPI_SETNONCLIENTMETRICS && W32kFullCallbacks.FrameMetricsChanged != NULL;
+        if (Broadcast || Reframe)
             Count = W32kSnapshotDisplayDesktopsLocked(&Desktops, &Fallback);
-        for (Index = 0; Refit && Index < Count; Index++)
-            W32kFullCallbacks.WorkAreaChanged(Desktops[Index]);
         if (Action == SPI_SETFONTSMOOTHING || Action == SPI_SETFONTSMOOTHINGTYPE ||
-            Action == SPI_SETFONTSMOOTHINGORIENTATION)
+            Action == SPI_SETFONTSMOOTHINGORIENTATION || Action == SPI_SETFONTSMOOTHINGCONTRAST)
         {
             W32kNotifyFontSmoothingLocked();
         }
@@ -2359,6 +3379,11 @@ W32kSystemParametersInfo(
         }
         if (Action == SPI_SETCURSORS)
             W32kNotifyCursorSchemeLocked(FALSE);
+        Caption = W32kGetSystemMetric(SM_CYCAPTION) - Caption;
+        Menu = W32kGetSystemMetric(SM_CYMENU) - Menu;
+        Border = W32kGetSystemMetric(SM_CXSIZEFRAME) + W32kGetSystemMetric(SM_CXPADDEDBORDER) - Border;
+        for (Index = 0; Reframe && Index < Count; Index++)
+            W32kFullCallbacks.FrameMetricsChanged(Desktops[Index], Caption, Menu, Border);
         for (Index = 0; Broadcast && Index < Count; Index++)
             W32kFullCallbacks.SettingChanged(Desktops[Index], Action, W32kSpiArea(Action));
     }
@@ -2395,8 +3420,14 @@ NtUserSystemParametersInfo(
     _Inout_opt_ PVOID Buffer,
     _In_ UINT Flags)
 {
+    ULONG Dpi;
+
     PAGED_CODE();
-    return W32kSystemParametersInfo(Action, Param, Buffer, Flags, W32K_DEFAULT_DPI);
+
+    W32kEnterUserShared();
+    Dpi = W32kSpiVirtualDpi() != 0 ? W32K_DEFAULT_DPI : W32kGetSystemDpi();
+    W32kLeaveUser();
+    return W32kSystemParametersInfo(Action, Param, Buffer, Flags, Dpi);
 }
 
 VOID
@@ -2406,10 +3437,13 @@ W32kReloadSystemParameters(
 {
     PAGED_CODE();
 
+    W32kLoadMonitorScales(DefaultUser);
     W32kEnterUserExclusive();
     W32kLoadSystemParametersLocked(DefaultUser);
     W32kNotifyWallpaperLocked(FALSE, 0);
     W32kNotifyCursorSchemeLocked(DefaultUser);
+    if (W32kFullCallbacks.ImeHotKeysChanged != NULL)
+        W32kFullCallbacks.ImeHotKeysChanged(DefaultUser);
     W32kLeaveUser();
 }
 
@@ -2418,6 +3452,7 @@ NTAPI
 W32kSetSystemColorObjects(
     _In_reads_(Count) const HBRUSH *Brushes,
     _In_reads_(Count) const HPEN *Pens,
+    _In_reads_(Count) const HBRUSH *LightBrushes,
     _In_ ULONG Count)
 {
     ULONG Index;
@@ -2430,11 +3465,12 @@ W32kSetSystemColorObjects(
     {
         W32kColorBrushes[Index] = Brushes[Index];
         W32kColorPens[Index] = Pens[Index];
+        W32kLightColorBrushes[Index] = LightBrushes[Index];
     }
     W32kEnsureSystemParametersLocked();
     W32kPublishSystemInfoLocked();
     if (W32kFullCallbacks.SysColorsChanged != NULL)
-        W32kFullCallbacks.SysColorsChanged(W32kSysParams.Colors, W32K_SYSTEM_COLOR_COUNT);
+        W32kFullCallbacks.SysColorsChanged(W32kSysParams.Colors, W32kLightColors, W32K_SYSTEM_COLOR_COUNT);
     W32kLeaveUser();
 }
 
@@ -2455,6 +3491,23 @@ W32kSetDialogBaseUnits(
 
 VOID
 NTAPI
+W32kPublishWindowProcHook(
+    _In_ BOOLEAN Added)
+{
+    PW32K_USER_SYSTEM_INFO System = W32kGetSharedSystemInfo();
+    LONG Count;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(System != NULL);
+
+    Count = Added ? InterlockedIncrement(&System->WindowProcHooks) : InterlockedDecrement(&System->WindowProcHooks);
+    ASSERT(Count >= (Added ? 1 : 0));
+    DBG_UNREFERENCED_LOCAL_VARIABLE(Count);
+}
+
+VOID
+NTAPI
 W32kGetNonClientMetricsLocked(
     _Out_ PNONCLIENTMETRICSW Metrics,
     _In_ ULONG Dpi)
@@ -2463,7 +3516,7 @@ W32kGetNonClientMetricsLocked(
     ASSERT(W32kIsUserLockedExclusive());
 
     W32kEnsureSystemParametersLocked();
-    W32kGetNonClientMetrics(Metrics, Dpi != 0 ? Dpi : W32K_DEFAULT_DPI);
+    W32kGetNonClientMetrics(Metrics, Dpi != 0 ? Dpi : W32kGetSystemDpi());
 }
 
 ULONG
@@ -2478,11 +3531,34 @@ W32kGetSystemParameterLocked(
     ASSERT(W32kIsUserLockedExclusive());
 
     W32kEnsureSystemParametersLocked();
+    if (Action == SPI_GETANIMATION)
+        return W32kSysParams.MinAnimate != 0;
     Index = W32kFindValue(Action, FALSE);
     if (Index == MAXULONG)
         return 0;
-    W32kGetValueAsUlong(Index, &Value);
+    W32kGetValueAsUlong(Index, W32kGetSystemDpi(), &Value);
     return Value;
+}
+
+BOOLEAN
+NTAPI
+W32kIsThemeActive(VOID)
+{
+    return ReadBooleanNoFence(&W32kThemeActive);
+}
+
+/* A program that knows nothing of the dark mode keeps the light colors while a visual style is on */
+BOOLEAN
+NTAPI
+W32kUsesLightColor(
+    _In_ ULONG Index)
+{
+    PW32K_PROCESS W32Process = W32kGetCurrentProcess();
+
+    if (Index >= W32K_SYSTEM_COLOR_COUNT || (W32K_FRAME_COLORS & (1u << Index)))
+        return FALSE;
+    return W32kIsThemeActive() && W32Process != NULL &&
+           (ReadULongNoFence(&W32Process->Flags) & W32K_PROCESS_LIGHT_COLORS);
 }
 
 COLORREF
@@ -2494,7 +3570,7 @@ W32kGetSysColor(
 
     if (Index < 0 || Index >= W32K_SYSTEM_COLOR_COUNT)
         return 0;
-    return W32kSysParams.Colors[Index];
+    return W32kUsesLightColor(Index) ? W32kLightColors[Index] : W32kSysParams.Colors[Index];
 }
 
 HBRUSH
@@ -2506,6 +3582,8 @@ W32kGetSysColorBrush(
 
     if (Index < 0 || Index >= W32K_SYSTEM_COLOR_COUNT)
         return NULL;
+    if (W32kUsesLightColor(Index) && W32kLightColorBrushes[Index] != NULL)
+        return W32kLightColorBrushes[Index];
     return W32kColorBrushes[Index];
 }
 
@@ -2529,8 +3607,9 @@ NtUserSetSysColors(
     _In_reads_(Count) const COLORREF *Colors,
     _In_ ULONG_PTR Argument4)
 {
-    INT Captured[W32K_SYSTEM_COLOR_COUNT];
-    COLORREF Values[W32K_SYSTEM_COLOR_COUNT];
+    PINT Captured;
+    COLORREF *Values;
+    SIZE_T Bytes;
     PW32K_DESKTOP *Desktops = NULL;
     PW32K_DESKTOP Fallback = NULL;
     ULONG DesktopCount = 0;
@@ -2541,24 +3620,36 @@ NtUserSetSysColors(
     /* FIXME: the fourth argument is not measured and is ignored */
     UNREFERENCED_PARAMETER(Argument4);
 
-    if (Count <= 0 || Count > W32K_SYSTEM_COLOR_COUNT)
+    if (Count == 0)
+        return TRUE;
+    if (Count < 0 || Count > W32K_MAX_COLOR_CHANGES)
     {
-        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return FALSE;
     }
+    Bytes = Count * sizeof(INT);
+    C_ASSERT(sizeof(INT) == sizeof(COLORREF));
+    Captured = ExAllocatePoolWithTag(PagedPool, 2 * Bytes, W32K_TAG_SPI);
+    if (Captured == NULL)
+    {
+        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+    Values = (COLORREF *)(Captured + Count);
 
     _SEH2_TRY
     {
         if (ExGetPreviousMode() != KernelMode)
         {
-            ProbeForRead(Indices, Count * sizeof(INT), sizeof(INT));
-            ProbeForRead(Colors, Count * sizeof(COLORREF), sizeof(COLORREF));
+            ProbeForRead(Indices, Bytes, sizeof(INT));
+            ProbeForRead(Colors, Bytes, sizeof(COLORREF));
         }
-        RtlCopyMemory(Captured, Indices, Count * sizeof(INT));
-        RtlCopyMemory(Values, Colors, Count * sizeof(COLORREF));
+        RtlCopyMemory(Captured, Indices, Bytes);
+        RtlCopyMemory(Values, Colors, Bytes);
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
+        ExFreePoolWithTag(Captured, W32K_TAG_SPI);
         W32kSetLastError(ERROR_NOACCESS);
         _SEH2_YIELD(return FALSE);
     }
@@ -2571,9 +3662,10 @@ NtUserSetSysColors(
         if (Captured[Index] >= 0 && Captured[Index] < W32K_SYSTEM_COLOR_COUNT)
             W32kSysParams.Colors[Captured[Index]] = Values[Index] & 0x00FFFFFF;
     }
+    ExFreePoolWithTag(Captured, W32K_TAG_SPI);
     W32kPublishSystemInfoLocked();
     if (W32kFullCallbacks.SysColorsChanged != NULL)
-        W32kFullCallbacks.SysColorsChanged(W32kSysParams.Colors, W32K_SYSTEM_COLOR_COUNT);
+        W32kFullCallbacks.SysColorsChanged(W32kSysParams.Colors, W32kLightColors, W32K_SYSTEM_COLOR_COUNT);
     if (W32kFullCallbacks.SysColorsSet != NULL && W32kGetCurrentThread() != NULL)
     {
         DesktopCount = W32kSnapshotDisplayDesktopsLocked(&Desktops, &Fallback);

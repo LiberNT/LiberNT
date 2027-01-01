@@ -68,7 +68,7 @@ START_TEST(RtlStrongEnumerationHashTable)
         }
         Index = (ULONG)(Entry - &Entries[0]);
         ++Seen[Index];
-        ok(Entry->Signature == Index + 1, "Entry %lu has signature %Iu\n", Index, Entry->Signature);
+        ok(Entry->Signature == Index + 1, "Entry %lu has signature %Iu\n", Index, (size_t)Entry->Signature);
         if (Returned > 2 * ENTRY_COUNT)
             break;
     }

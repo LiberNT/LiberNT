@@ -50,6 +50,14 @@ W32kIsLowLevelHook(
 
 static
 BOOLEAN
+W32kIsWindowProcHook(
+    _In_ INT Id)
+{
+    return Id == WH_CALLWNDPROC || Id == WH_CALLWNDPROCRET;
+}
+
+static
+BOOLEAN
 W32kIsGlobalOnlyHook(
     _In_ INT Id)
 {
@@ -85,6 +93,28 @@ W32kInitializeHooks(VOID)
     W32kRegisterUserCleanup(W32kUserHook, W32kHookCleanup);
 }
 
+/* A 32-bit process cannot load the module of a 64-bit hook, nor the other way round */
+static
+BOOLEAN
+W32kIsOtherBitnessHook(
+    _In_ PW32K_HOOK Hook,
+    _In_ PW32K_THREAD W32Thread)
+{
+    if (Hook->Module.Length == 0 || Hook->Thread->Process == W32Thread->Process)
+        return FALSE;
+    return (PsGetProcessWow64Process(PsGetThreadProcess(Hook->Thread->Thread)) == NULL) !=
+           (PsGetProcessWow64Process(PsGetThreadProcess(W32Thread->Thread)) == NULL);
+}
+
+static
+BOOLEAN
+W32kRunsOnHookThread(
+    _In_ PW32K_HOOK Hook,
+    _In_ PW32K_THREAD W32Thread)
+{
+    return W32kIsLowLevelHook(Hook->Id) || W32kIsOtherBitnessHook(Hook, W32Thread);
+}
+
 static
 BOOLEAN
 W32kHookApplies(
@@ -95,6 +125,8 @@ W32kHookApplies(
     if (Hook->Unhooked || Hook->Global != Global)
         return FALSE;
     if (Hook->Id == WH_KEYBOARD_LL && W32kRawKeyboardReceiver(Hook->Thread->Process))
+        return FALSE;
+    if (Hook->Id != WH_KEYBOARD && Hook->Id != WH_MOUSE && W32kIsOtherBitnessHook(Hook, W32Thread))
         return FALSE;
     if (Global)
         return Hook->Desktop == W32Thread->Desktop &&
@@ -174,6 +206,8 @@ W32kRemoveHookFromChain(
     ASSERT(Hook->Calls == 0);
 
     RemoveEntryList(&Hook->Link);
+    if (W32kIsWindowProcHook(Hook->Id))
+        W32kPublishWindowProcHook(FALSE);
     if (Hook->Destroyed)
         InitializeListHead(&Hook->Link);
     else
@@ -261,6 +295,8 @@ W32kCallHookHere(
     W32K_POOL_LOCK ParamsLock;
     W32K_POOL_LOCK HookLock;
     PW32K_HOOK Previous;
+    const VOID *PreviousData;
+    ULONG PreviousSize;
     BOOLEAN Remote = (Hook->Thread->Process != W32Thread->Process) && Hook->Module.Length != 0;
     SIZE_T ModuleChars = Remote ? Hook->Module.Length / sizeof(WCHAR) : 0;
     SIZE_T Offset = FIELD_OFFSET(W32K_HOOK_PARAMS, Module[ModuleChars + 1]);
@@ -288,7 +324,7 @@ W32kCallHookHere(
     Params->Id = Hook->Id;
     Params->Code = Code;
     Params->WParam = WParam;
-    Params->LParam = LParam;
+    Params->LParam = Data != NULL ? 0 : LParam;
     Params->PrevUnicode = DataUnicode;
     Params->NextUnicode = !Hook->Ansi;
     if (Remote)
@@ -300,12 +336,18 @@ W32kCallHookHere(
     W32kReferenceUserObject(Hook);
     Hook->Calls++;
     Previous = Queue->CurrentHook;
+    PreviousData = Queue->CurrentHookData;
+    PreviousSize = Queue->CurrentHookSize;
     Queue->CurrentHook = Hook;
+    Queue->CurrentHookData = Data;
+    Queue->CurrentHookSize = Data != NULL ? Size : 0;
     W32kPushPoolLock(Params, W32K_TAG_HOOK, &ParamsLock);
     W32kPushReleaseLock(Hook, W32kReleaseHookCall, &HookLock);
     Status = W32kCallClient(W32kCallbackWindowsHook, Params, (ULONG)Total, &Output, &OutputLength);
     ASSERT(W32kThreadQueue(W32Thread) == Queue);
     Queue->CurrentHook = Previous;
+    Queue->CurrentHookData = PreviousData;
+    Queue->CurrentHookSize = PreviousSize;
     W32kPopAndFreePoolLock(&HookLock);
     W32kPopAndFreePoolLock(&ParamsLock);
 
@@ -410,7 +452,7 @@ W32kCallHook(
         Result = 0;
     }
 
-    if (!W32kIsLowLevelHook(Hook->Id) || Hook->Thread == W32Thread)
+    if (!W32kRunsOnHookThread(Hook, W32Thread) || Hook->Thread == W32Thread)
     {
         Status = W32kEnsureThreadState(W32Thread);
         if (!NT_SUCCESS(Status))
@@ -418,17 +460,18 @@ W32kCallHook(
         return W32kCallHookHere(Hook, Code, WParam, LParam, Data, Size, DataUnicode, Reply, ReplySize);
     }
 
-    ASSERT(Data != NULL);
+    ASSERT(Data != NULL || !W32kIsLowLevelHook(Hook->Id));
     Status = W32kEnsureThreadState(W32Thread);
     if (!NT_SUCCESS(Status) || Owner == NULL || Owner->Exiting)
         return W32kCallNextHook(Hook, Code, WParam, LParam, Data, Size, DataUnicode, NULL, 0);
     W32kThreadLock(Hook, &HookLock);
-    Status = W32kSendHookRequest(Owner, Hook, Code, WParam, Data, Size, W32kGetLowLevelHooksTimeout(), &Result);
+    Status = W32kSendHookRequest(Owner, Hook, Code, WParam, LParam, Data, Size, W32kGetLowLevelHooksTimeout(), &Result);
     if (Status == STATUS_TIMEOUT && !Hook->Unhooked)
     {
         /* A low-level hook that does not answer in time is removed and the event goes to the next hook */
         Result = W32kCallNextHook(Hook, Code, WParam, LParam, Data, Size, DataUnicode, NULL, 0);
-        W32kUnhook(Hook);
+        if (W32kIsLowLevelHook(Hook->Id))
+            W32kUnhook(Hook);
     }
     else if (!NT_SUCCESS(Status))
     {
@@ -443,18 +486,21 @@ W32kRunHookRequest(
     _In_ PVOID Object,
     _In_ INT Code,
     _In_ WPARAM WParam,
-    _In_reads_bytes_(Size) PVOID Data,
+    _In_ LPARAM LParam,
+    _In_reads_bytes_opt_(Size) PVOID Data,
     _In_ ULONG Size)
 {
     PW32K_HOOK Hook = Object;
 
     ASSERT(W32kIsUserLockedExclusive());
-    ASSERT(W32kIsLowLevelHook(Hook->Id));
+    ASSERT(W32kIsLowLevelHook(Hook->Id) || Hook->Id == WH_KEYBOARD || Hook->Id == WH_MOUSE);
     ASSERT(Hook->Thread == W32kGetCurrentThread());
 
+    if (Data != NULL)
+        LParam = (LPARAM)Data;
     if (Hook->Unhooked)
-        return W32kCallNextHook(Hook, Code, WParam, (LPARAM)Data, Data, Size, TRUE, NULL, 0);
-    return W32kCallHookHere(Hook, Code, WParam, (LPARAM)Data, Data, Size, TRUE, NULL, 0);
+        return W32kCallNextHook(Hook, Code, WParam, LParam, Data, Size, TRUE, NULL, 0);
+    return W32kCallHookHere(Hook, Code, WParam, LParam, Data, Size, TRUE, NULL, 0);
 }
 
 VOID
@@ -510,14 +556,12 @@ W32kCallWndProcHooks(
     _In_ UINT Message,
     _In_ WPARAM WParam,
     _In_ LPARAM LParam,
-    _In_ BOOLEAN KernelLParam,
+    _In_ SIZE_T Packed,
     _In_ BOOLEAN OtherThread,
     _In_ LRESULT Result)
 {
     SIZE_T Header = (Id == WH_CALLWNDPROC) ? sizeof(CWPSTRUCT) : sizeof(CWPRETSTRUCT);
     SIZE_T Offset = Header;
-    SIZE_T Packed = 0;
-    SIZE_T ReplySize;
     CWPRETSTRUCT *Ret;
     CWPSTRUCT *Cwp;
     PUCHAR Buffer;
@@ -530,12 +574,8 @@ W32kCallWndProcHooks(
 
     if (!W32kIsHooked(Id))
         return;
-    if (KernelLParam && LParam != 0)
-    {
-        Packed = W32kPackedSize(Message, WParam, LParam, &ReplySize);
-        if (Packed != 0)
-            Offset = ALIGN_UP_BY(Header, 16);
-    }
+    if (Packed != 0)
+        Offset = ALIGN_UP_BY(Header, 16);
     if (Offset + Packed > MAXULONG)
         return;
     Buffer = ExAllocatePoolZero(PagedPool, Offset + Packed, W32K_TAG_HOOK);
@@ -544,7 +584,7 @@ W32kCallWndProcHooks(
     if (Id == WH_CALLWNDPROC)
     {
         Cwp = (CWPSTRUCT *)Buffer;
-        Cwp->lParam = LParam;
+        Cwp->lParam = Packed != 0 ? 0 : LParam;
         Cwp->wParam = WParam;
         Cwp->message = Message;
         Cwp->hwnd = W32kWindowHandle(Window);
@@ -553,12 +593,13 @@ W32kCallWndProcHooks(
     {
         Ret = (CWPRETSTRUCT *)Buffer;
         Ret->lResult = Result;
-        Ret->lParam = LParam;
+        Ret->lParam = Packed != 0 ? 0 : LParam;
         Ret->wParam = WParam;
         Ret->message = Message;
         Ret->hwnd = W32kWindowHandle(Window);
     }
-    if (Packed != 0)
+    /* The text of a list comes to the sender only, a hook finds none after the call either */
+    if (Packed != 0 && (Id == WH_CALLWNDPROC || (Message != CB_GETLBTEXT && Message != LB_GETTEXT)))
         W32kPack(Buffer + Offset, Packed, Message, WParam, LParam);
     if (Packed != 0 && Message == WM_COPYDATA &&
         !NT_SUCCESS(W32kPlaceCopyData((COPYDATASTRUCT *)(Buffer + Offset), (const COPYDATASTRUCT *)LParam, &Placed, &PlacedLock)))
@@ -665,8 +706,10 @@ W32kCaptureHookModule(
         return Status;
     if (Captured.Length == 0)
         return STATUS_SUCCESS;
-    if ((Captured.Length & 1) != 0 || Captured.Length > MAX_PATH * sizeof(WCHAR))
+    if ((Captured.Length & 1) != 0 || Captured.Length > Captured.MaximumLength)
         return STATUS_INVALID_PARAMETER;
+    if (Captured.Length > MAX_PATH * sizeof(WCHAR))
+        return STATUS_DLL_NOT_FOUND;
 
     Module->Buffer = ExAllocatePoolWithTag(PagedPool, Captured.Length, W32K_TAG_HOOK);
     if (Module->Buffer == NULL)
@@ -704,6 +747,11 @@ W32kResolveHookTarget(
     if (!PsIsThreadTerminating(Thread))
         *Target = PsGetThreadWin32Thread(Thread);
     ObDereferenceObject(Thread);
+    if (*Target != NULL && ((*Target)->Process->Flags & W32K_PROCESS_CSRSS) &&
+        (*Target)->Process != W32kGetCurrentProcess())
+    {
+        return ERROR_ACCESS_DENIED;
+    }
     return (*Target != NULL) ? ERROR_SUCCESS : ERROR_INVALID_PARAMETER;
 }
 
@@ -784,7 +832,6 @@ NtUserSetWindowsHookEx(
         W32kLeaveUser();
         if (Module.Buffer != NULL)
             ExFreePoolWithTag(Module.Buffer, W32K_TAG_HOOK);
-        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
     }
     Hook->Id = Id;
@@ -797,6 +844,8 @@ NtUserSetWindowsHookEx(
     Hook->Target = Target;
     Hook->Desktop = (Target == NULL) ? W32Thread->Desktop : NULL;
     InsertHeadList(W32K_HOOK_LIST(Id), &Hook->Link);
+    if (W32kIsWindowProcHook(Id))
+        W32kPublishWindowProcHook(TRUE);
     W32kLeaveUser();
     return (HHOOK)Handle;
 }
@@ -1003,6 +1052,66 @@ W32kCaptureLowLevelHookData(
     return STATUS_SUCCESS;
 }
 
+/*
+ * The message and the data a window procedure hook of the calling thread passes on, as a copy for the next hook. The hook
+ * got the data in one piece, so it comes back in one piece; NULL when the hook passes on something else.
+ */
+static
+PVOID
+W32kCaptureNextWndProcData(
+    _In_ PW32K_QUEUE Queue,
+    _In_ LPARAM LParam)
+{
+    SIZE_T Header = Queue->CurrentHook->Id == WH_CALLWNDPROC ? sizeof(CWPSTRUCT) : sizeof(CWPRETSTRUCT);
+    SIZE_T Offset = ALIGN_UP_BY(Header, 16);
+    const CWPSTRUCT *Given;
+    CWPSTRUCT *Passed;
+    PUCHAR Buffer;
+    LPARAM Data;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Queue->CurrentHook->Id == WH_CALLWNDPROC || Queue->CurrentHook->Id == WH_CALLWNDPROCRET);
+    C_ASSERT(FIELD_OFFSET(CWPRETSTRUCT, lParam) == sizeof(LRESULT) + FIELD_OFFSET(CWPSTRUCT, lParam));
+    C_ASSERT(FIELD_OFFSET(CWPRETSTRUCT, message) == sizeof(LRESULT) + FIELD_OFFSET(CWPSTRUCT, message));
+
+    /* TODO: a 32-bit or an ANSI hook passes its own form of the data on without another copy */
+    if (Queue->CurrentHookData == NULL || Queue->CurrentHookSize <= Offset || Queue->CurrentHook->Ansi ||
+        PsGetCurrentProcessWow64Process() != NULL)
+        return NULL;
+    Buffer = ExAllocatePoolWithTag(PagedPool, Queue->CurrentHookSize, W32K_TAG_HOOK);
+    if (Buffer == NULL)
+        return NULL;
+    Given = (const CWPSTRUCT *)((const UCHAR *)Queue->CurrentHookData + Header - sizeof(CWPSTRUCT));
+    Passed = (CWPSTRUCT *)(Buffer + Header - sizeof(CWPSTRUCT));
+    RtlZeroMemory(Buffer, Offset);
+    _SEH2_TRY
+    {
+        ProbeForRead((PVOID)LParam, Header, sizeof(UCHAR));
+        RtlCopyMemory(Buffer, (PVOID)LParam, Header);
+        if (Passed->message != Given->message || Passed->lParam == 0)
+        {
+            Status = STATUS_NOT_FOUND;
+            _SEH2_LEAVE;
+        }
+        Data = Passed->lParam;
+        if (Passed->message == EM_GETSEL || Passed->message == SBM_GETRANGE || Passed->message == CB_GETEDITSEL)
+            Data -= sizeof(DWORD);
+        ProbeForRead((PVOID)Data, Queue->CurrentHookSize - Offset, sizeof(UCHAR));
+        RtlCopyMemory(Buffer + Offset, (PVOID)Data, Queue->CurrentHookSize - Offset);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (NT_SUCCESS(Status))
+        return Buffer;
+    ExFreePoolWithTag(Buffer, W32K_TAG_HOOK);
+    return NULL;
+}
+
 LRESULT
 APIENTRY
 NtUserCallNextHookEx(
@@ -1019,6 +1128,8 @@ NtUserCallNextHookEx(
         KBDLLHOOKSTRUCT Keyboard;
         MSLLHOOKSTRUCT Mouse;
     } Data;
+    W32K_POOL_LOCK NextLock;
+    PVOID NextData = NULL;
     ULONG Size = 0;
     NTSTATUS Status = STATUS_SUCCESS;
     LRESULT Result;
@@ -1042,7 +1153,16 @@ NtUserCallNextHookEx(
     RtlZeroMemory(&Data, sizeof(Data));
     if (Size != 0)
         Status = W32kCaptureLowLevelHookData(Current->Id, LParam, &Data.Keyboard, &Data.Mouse);
-    if (!NT_SUCCESS(Status))
+    if (Current->Id == WH_CALLWNDPROC || Current->Id == WH_CALLWNDPROCRET)
+        NextData = W32kCaptureNextWndProcData(Queue, LParam);
+    if (NextData != NULL)
+    {
+        Size = Queue->CurrentHookSize;
+        W32kPushPoolLock(NextData, W32K_TAG_HOOK, &NextLock);
+        Result = W32kCallNextHook(Current, Code, WParam, (LPARAM)NextData, NextData, Size, TRUE, NULL, 0);
+        W32kPopAndFreePoolLock(&NextLock);
+    }
+    else if (!NT_SUCCESS(Status))
         Result = 0;
     else
         Result = W32kCallNextHook(Current, Code, WParam, LParam, (Size != 0) ? &Data : NULL, Size, !Current->Ansi, NULL, 0);

@@ -117,6 +117,19 @@ W32kPointerShapeFlags(
     return Flags;
 }
 
+static
+BOOLEAN
+W32kDisplayDrawsPointer(VOID)
+{
+    PW32K_PDEV Pdev = W32kGetPrimaryPdev();
+    LONG Draws = 0;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    return Pdev != NULL && W32kCallDriverEscape(Pdev, NULL, CDD_ESCAPE_HW_POINTER, 0, NULL, sizeof(Draws), &Draws) > 0 &&
+           Draws != 0;
+}
+
 /* The driver draws the shape when it accepts it; a declined shape is drawn by the engine */
 static
 BOOLEAN
@@ -135,6 +148,7 @@ W32kGiveDeviceShape(
     W32K_XLATE Xlate;
     POINT Position;
     RECTL Exclude;
+    PW32K_PDEV Previous = NULL;
     BOOLEAN Alpha;
     BOOLEAN Current;
     ULONG Result = SPS_ERROR;
@@ -196,7 +210,12 @@ W32kGiveDeviceShape(
                 EngMovePointer(Screen, -1, -1, NULL);
             State->EngineDraws = FALSE;
         }
-        State->Pdev = Pdev;
+        if (State->Pdev != Pdev)
+        {
+            W32kReferencePdev(Pdev);
+            Previous = State->Pdev;
+            State->Pdev = Pdev;
+        }
         State->ModeGeneration = Pdev->ModeGeneration;
         State->DeviceShape = (Result != SPS_ERROR);
         if (TargetPalette != NULL)
@@ -207,6 +226,8 @@ W32kGiveDeviceShape(
     EngReleaseSemaphore(Pdev->Lock);
     W32kReleaseDynamicModeChangeLockShared();
 
+    if (Previous != NULL)
+        W32kDereferencePdev(Previous);
     if (Color != NULL)
         W32kDereferenceGdiObject(Color);
     W32kDereferenceGdiObject(Mask);
@@ -230,12 +251,14 @@ W32kShowPointerStep(
 
     KeCancelTimer(&State->StepTimer);
     State->StepDue = 0;
-    Valid = State->Cursor != NULL && W32kGetCursorImage(State->Cursor, State->Step, &Image, &Delay, &Steps);
+    Valid = State->Cursor != NULL && !W32kBootScreenShown() &&
+            W32kGetCursorImage(State->Cursor, State->Step, &Image, &Delay, &Steps);
     State->Steps = Valid ? Steps : 0;
     ASSERT(!Valid || State->Step < max(Steps, 1));
     if (State->Composed)
     {
         ASSERT(!State->DeviceShape);
+        W32kFlipPointerChanged(W32kComposeState());
         W32kWakeCompositorForPointer();
     }
     else if (!Valid || !W32kGiveDeviceShape(State, &Image))
@@ -299,13 +322,19 @@ W32kScreenPointerMoved(
 
     if (DisplayChanged)
     {
+        /* The compositor drew the pointer for the display before this one: it says so again if it still has to */
+        if (State->Composed && !State->Software && W32kDisplayDrawsPointer())
+            State->Composed = FALSE;
         W32kRefreshScreenPointer(TRUE);
         return;
     }
     if (State->Composed)
     {
         if (State->Cursor != NULL)
+        {
+            W32kFlipPointerChanged(W32kComposeState());
             W32kWakeCompositorForPointer();
+        }
         return;
     }
     if (!State->DeviceShape)
@@ -375,6 +404,14 @@ W32kSetPointerComposed(
     W32kShowPointerStep(State);
 }
 
+BOOLEAN
+W32kIsPointerComposed(VOID)
+{
+    ASSERT(W32kIsUserLocked());
+
+    return W32kScreenPointerState()->Composed;
+}
+
 VOID
 W32kGetComposedPointer(
     _Out_ PHANDLE Cursor,
@@ -424,13 +461,21 @@ W32kAnnounceSoftwarePointer(VOID)
 /* FIXME: the shape is not measured: the compositor gets the cursor it draws, as its frames name it */
 HCURSOR
 APIENTRY
-NtUserGetDwmCursorShape(VOID)
+NtUserGetDwmCursorShape(
+    _In_opt_ PVOID Reserved1,
+    _In_opt_ PVOID Reserved2,
+    _In_opt_ PVOID Reserved3,
+    _In_opt_ PVOID Reserved4)
 {
     PW32K_SCREEN_POINTER_SESSION State;
     HCURSOR Cursor = NULL;
     BOOLEAN Compositor;
 
     PAGED_CODE();
+    UNREFERENCED_PARAMETER(Reserved1);
+    UNREFERENCED_PARAMETER(Reserved2);
+    UNREFERENCED_PARAMETER(Reserved3);
+    UNREFERENCED_PARAMETER(Reserved4);
 
     W32kEnterUserShared();
     Compositor = W32kComposeState()->Compositor == PsGetCurrentProcess();

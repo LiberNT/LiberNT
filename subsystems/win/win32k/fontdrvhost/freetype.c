@@ -31,6 +31,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <assert.h>
+#include <math.h>
 
 #ifdef __APPLE__
 #include <CoreText/CoreText.h>
@@ -80,6 +81,7 @@ static DWORD FT_SimpleVersion;
 
 
 #define MAKE_FUNCPTR(f) static typeof(f) * p##f = NULL
+MAKE_FUNCPTR(FT_DivFix);
 MAKE_FUNCPTR(FT_Done_Face);
 MAKE_FUNCPTR(FT_Get_Char_Index);
 MAKE_FUNCPTR(FT_Get_First_Char);
@@ -104,12 +106,16 @@ MAKE_FUNCPTR(FT_MulFix);
 MAKE_FUNCPTR(FT_New_Face);
 MAKE_FUNCPTR(FT_New_Memory_Face);
 MAKE_FUNCPTR(FT_Outline_Embolden);
+MAKE_FUNCPTR(FT_Outline_Copy);
+MAKE_FUNCPTR(FT_Outline_Done);
 MAKE_FUNCPTR(FT_Outline_Get_Bitmap);
+MAKE_FUNCPTR(FT_Outline_New);
 MAKE_FUNCPTR(FT_Outline_Get_CBox);
 MAKE_FUNCPTR(FT_Outline_Transform);
 MAKE_FUNCPTR(FT_Outline_Translate);
 MAKE_FUNCPTR(FT_Property_Set);
 MAKE_FUNCPTR(FT_Render_Glyph);
+MAKE_FUNCPTR(FT_Request_Size);
 MAKE_FUNCPTR(FT_Set_Charmap);
 MAKE_FUNCPTR(FT_Set_Pixel_Sizes);
 MAKE_FUNCPTR(FT_Vector_Length);
@@ -197,6 +203,7 @@ struct font_private_data
 {
     FT_Face ft_face;
     struct font_mapping *mapping;
+    FT_Fixed cell_scale;  /* pixels per font unit of a font asked for by cell height, 0 when the ppem is a whole number */
 };
 
 static inline FT_Face get_ft_face( struct gdi_font *font )
@@ -492,7 +499,7 @@ static WCHAR *copy_name_table_string( const FT_SfntName *name )
     case TT_PLATFORM_APPLE_UNICODE:
     case TT_PLATFORM_MICROSOFT:
         ret = malloc( name->string_len + sizeof(WCHAR) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!ret) return NULL;
 #endif
         for (i = 0; i < name->string_len / 2; i++)
@@ -502,7 +509,7 @@ static WCHAR *copy_name_table_string( const FT_SfntName *name )
     case TT_PLATFORM_MACINTOSH:
         if (!(cp = get_mac_code_page( name ))) return NULL;
         ret = malloc( (name->string_len + 1) * sizeof(WCHAR) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!ret) return NULL;
 #endif
         i = win32u_mbtowc( cp, ret, name->string_len, (char *)name->string, name->string_len );
@@ -551,7 +558,7 @@ static WCHAR *ft_face_get_family_name( FT_Face ft_face, LANGID langid )
     if ((family_name = get_face_name( ft_face, TT_NAME_ID_FONT_FAMILY, langid )))
         return family_name;
 
-    return towstr( ft_face->family_name );
+    return towstr( ft_face->family_name ? ft_face->family_name : "" );
 }
 
 static WCHAR *ft_face_get_style_name( FT_Face ft_face, LANGID langid )
@@ -561,7 +568,7 @@ static WCHAR *ft_face_get_style_name( FT_Face ft_face, LANGID langid )
     if ((style_name = get_face_name( ft_face, TT_NAME_ID_FONT_SUBFAMILY, langid )))
         return style_name;
 
-    return towstr( ft_face->style_name );
+    return towstr( ft_face->style_name ? ft_face->style_name : "" );
 }
 
 static WCHAR *ft_face_get_full_name( FT_Face ft_face, LANGID langid )
@@ -883,6 +890,8 @@ struct unix_face
     struct bitmap_font_size size;
 };
 
+static void unix_face_destroy( struct unix_face *This );
+
 static struct unix_face *unix_face_create( const char *unix_name, void *data_ptr, UINT data_size,
                                            UINT face_index, UINT flags )
 {
@@ -891,6 +900,7 @@ static struct unix_face *unix_face_create( const char *unix_name, void *data_ptr
     const struct ttc_sfnt_v1 *ttc_sfnt_v1;
     const struct tt_name_v0 *tt_name_v0;
     struct unix_face *This;
+    UINT32 name_size;
     DWORD face_count;
     int length;
 
@@ -914,7 +924,7 @@ static struct unix_face *unix_face_create( const char *unix_name, void *data_ptr
     if (!(This = calloc( 1, sizeof(*This) ))) goto done;
 
     if (opentype_get_ttc_sfnt_v1( data_ptr, data_size, face_index, &face_count, &ttc_sfnt_v1 ) &&
-        opentype_get_tt_name_v0( data_ptr, data_size, ttc_sfnt_v1, &tt_name_v0 ) &&
+        opentype_get_tt_name_v0( data_ptr, data_size, ttc_sfnt_v1, &tt_name_v0, &name_size ) &&
         opentype_get_properties( data_ptr, data_size, ttc_sfnt_v1, &This->font_version,
                                  &This->fs, &This->ntm_flags, &This->weight ))
     {
@@ -928,18 +938,18 @@ static struct unix_face *unix_face_create( const char *unix_name, void *data_ptr
 
         memset( &family_names, 0, sizeof(family_names) );
         family_names.primary_langid = primary_langid;
-        opentype_enum_family_names( tt_name_v0, search_family_names_callback, &family_names );
+        opentype_enum_family_names( tt_name_v0, name_size, search_family_names_callback, &family_names );
         This->family_name = decode_opentype_name( &family_names.family_name );
         This->second_name = decode_opentype_name( &family_names.second_name );
 
         memset( &style_name, 0, sizeof(style_name) );
         style_name.primary_langid = primary_langid;
-        opentype_enum_style_names( tt_name_v0, search_face_name_callback, &style_name );
+        opentype_enum_style_names( tt_name_v0, name_size, search_face_name_callback, &style_name );
         This->style_name = decode_opentype_name( &style_name.face_name );
 
         memset( &full_name, 0, sizeof(full_name) );
         full_name.primary_langid = primary_langid;
-        opentype_enum_full_names( tt_name_v0, search_face_name_callback, &full_name );
+        opentype_enum_full_names( tt_name_v0, name_size, search_face_name_callback, &full_name );
         This->full_name = decode_opentype_name( &full_name.face_name );
 
         TRACE( "parsed font names family_name %s, second_name %s, primary_seen %d, english_seen %d, "
@@ -951,7 +961,12 @@ static struct unix_face *unix_face_create( const char *unix_name, void *data_ptr
         if (!This->full_name && This->family_name && This->style_name)
         {
             length = lstrlenW( This->family_name ) + lstrlenW( space_w ) + lstrlenW( This->style_name ) + 1;
-            This->full_name = malloc( length * sizeof(WCHAR) );
+            if (!(This->full_name = malloc( length * sizeof(WCHAR) )))
+            {
+                unix_face_destroy( This );
+                This = NULL;
+                goto done;
+            }
             lstrcpyW( This->full_name, This->family_name );
             lstrcatW( This->full_name, space_w );
             lstrcatW( This->full_name, This->style_name );
@@ -970,11 +985,11 @@ static struct unix_face *unix_face_create( const char *unix_name, void *data_ptr
         This->second_name = ft_face_get_family_name( This->ft_face, MAKELANGID(LANG_ENGLISH, SUBLANG_DEFAULT) );
 
         /* try to find another secondary name, preferring the lowest langids */
-        if (!wcsicmp( This->family_name, This->second_name ))
+        if (This->family_name && This->second_name && !wcsicmp( This->family_name, This->second_name ))
         {
             free( This->second_name );
             This->second_name = ft_face_get_family_name( This->ft_face, MAKELANGID(LANG_NEUTRAL, SUBLANG_NEUTRAL) );
-            if (!wcsicmp( This->family_name, This->second_name ))
+            if (This->second_name && !wcsicmp( This->family_name, This->second_name ))
             {
                 free( This->second_name );
                 This->second_name = NULL;
@@ -1016,6 +1031,7 @@ static void unix_face_destroy( struct unix_face *This )
 static int add_unix_face( const char *unix_name, const WCHAR *file, void *data_ptr, SIZE_T data_size,
                           DWORD face_index, DWORD flags, DWORD *num_faces )
 {
+    static const WCHAR empty_w[] = {0};
     struct unix_face *unix_face;
     int ret;
 
@@ -1023,6 +1039,12 @@ static int add_unix_face( const char *unix_name, const WCHAR *file, void *data_p
 
     if (!(unix_face = unix_face_create( unix_name, data_ptr, data_size, face_index, flags )))
         return 0;
+
+    if (!unix_face->family_name)
+    {
+        unix_face_destroy( unix_face );
+        return 0;
+    }
 
     if (unix_face->family_name[0] == '.') /* Ignore fonts with names beginning with a dot */
     {
@@ -1033,7 +1055,9 @@ static int add_unix_face( const char *unix_name, const WCHAR *file, void *data_p
 
     if (!HIWORD( flags )) flags |= ADDFONT_AA_FLAGS( default_aa_flags );
 
-    ret = add_gdi_face( unix_face->family_name, unix_face->second_name, unix_face->style_name, unix_face->full_name,
+    ret = add_gdi_face( unix_face->family_name, unix_face->second_name,
+                        unix_face->style_name ? unix_face->style_name : empty_w,
+                        unix_face->full_name ? unix_face->full_name : empty_w,
                         file, data_ptr, data_size, face_index, unix_face->fs, unix_face->ntm_flags, unix_face->weight,
                         unix_face->font_version, flags, unix_face->scalable ? NULL : &unix_face->size );
 
@@ -1449,10 +1473,20 @@ static void load_mac_fonts(void)
 #endif
 
 
+/* 16.16 pixels per font unit */
+static FT_Fixed get_em_scale( struct gdi_font *font )
+{
+    struct font_private_data *data = font->private;
+
+    if (data->cell_scale) return data->cell_scale;
+    return pFT_MulDiv( font->ppem, 1 << 16, data->ft_face->units_per_EM );
+}
+
 static BOOL init_freetype(void)
 {
 #define LOAD_FUNCPTR(f) p##f = f;
 
+    LOAD_FUNCPTR(FT_DivFix)
     LOAD_FUNCPTR(FT_Done_Face)
     LOAD_FUNCPTR(FT_Get_Char_Index)
     LOAD_FUNCPTR(FT_Get_First_Char)
@@ -1475,12 +1509,16 @@ static BOOL init_freetype(void)
     LOAD_FUNCPTR(FT_New_Face)
     LOAD_FUNCPTR(FT_New_Memory_Face)
     LOAD_FUNCPTR(FT_Outline_Embolden)
+    LOAD_FUNCPTR(FT_Outline_Copy)
+    LOAD_FUNCPTR(FT_Outline_Done)
     LOAD_FUNCPTR(FT_Outline_Get_Bitmap)
+    LOAD_FUNCPTR(FT_Outline_New)
     LOAD_FUNCPTR(FT_Outline_Get_CBox)
     LOAD_FUNCPTR(FT_Outline_Transform)
     LOAD_FUNCPTR(FT_Outline_Translate)
     LOAD_FUNCPTR(FT_Property_Set)
     LOAD_FUNCPTR(FT_Render_Glyph)
+    LOAD_FUNCPTR(FT_Request_Size)
     LOAD_FUNCPTR(FT_Set_Charmap)
     LOAD_FUNCPTR(FT_Set_Pixel_Sizes)
     LOAD_FUNCPTR(FT_Vector_Length)
@@ -1534,25 +1572,42 @@ static inline USHORT get_fixed_windescent(USHORT windescent)
     return abs((SHORT)windescent);
 }
 
-static int calc_ppem_for_height(FT_Face ft_face, int height)
+static int get_cell_units( FT_Face ft_face )
 {
-    TT_OS2 *pOS2;
-    TT_HoriHeader *pHori;
+    TT_OS2 *pOS2 = pFT_Get_Sfnt_Table( ft_face, ft_sfnt_os2 );
+    TT_HoriHeader *pHori = pFT_Get_Sfnt_Table( ft_face, ft_sfnt_hhea );
+    int units = 0;
 
-    int ppem;
+    if (pOS2) units = pOS2->usWinAscent + get_fixed_windescent( pOS2->usWinDescent );
+    if (!units && pHori) units = pHori->Ascender - pHori->Descender;
+    return units;
+}
+
+/* The height the font is made for: no height asks for a 16 pixel em, one pixel and too large heights for two */
+static int get_real_height( FT_Face ft_face, const LOGFONTW *lf )
+{
     const int MAX_PPEM = (1 << 16) - 1;
+    int height = lf->lfHeight, units;
 
-    pOS2 = pFT_Get_Sfnt_Table(ft_face, ft_sfnt_os2);
-    pHori = pFT_Get_Sfnt_Table(ft_face, ft_sfnt_hhea);
+    if (!height) height = lf->lfWidth ? abs( lf->lfWidth ) : -16;
+    if (height < -MAX_PPEM) height = -1;
+    if (height > 0 && (units = get_cell_units( ft_face )) > 0 &&
+        pFT_MulDiv( ft_face->units_per_EM, height, units ) > MAX_PPEM) height = -1;
+    if (height == 1 || height == -1) height *= 2;
+    return height;
+}
 
-    if(height == 0) height = 16;
+static int calc_ppem_for_height(FT_Face ft_face, int height, FT_Fixed *cell_scale)
+{
+    int ppem, units;
+
+    *cell_scale = 0;
 
     /* Calc. height of EM square:
      *
      * For +ve lfHeight we have
-     * lfHeight = (winAscent + winDescent) * ppem / units_per_em
-     * Re-arranging gives:
-     * ppem = units_per_em * lfheight / (winAscent + winDescent)
+     * scale = lfHeight / (winAscent + winDescent)
+     * ppem = units_per_em * scale, and the ascent and the descent are rounded through the same scale
      *
      * For -ve lfHeight we have
      * |lfHeight| = ppem
@@ -1561,31 +1616,13 @@ static int calc_ppem_for_height(FT_Face ft_face, int height)
      *
      */
 
-    if(height > 0) {
-        USHORT windescent = get_fixed_windescent(pOS2->usWinDescent);
-        int units;
-
-        if(pOS2->usWinAscent + windescent == 0)
-            units = pHori->Ascender - pHori->Descender;
-        else
-            units = pOS2->usWinAscent + windescent;
-        ppem = pFT_MulDiv(ft_face->units_per_EM, height, units);
-
-        /* If rounding ends up getting a font exceeding height, choose a smaller ppem */
-        if(ppem > 1 && pFT_MulDiv(units, ppem, ft_face->units_per_EM) > height)
-            --ppem;
-
-        if(ppem > MAX_PPEM) {
-            WARN("Ignoring too large height %d, ppem %d\n", height, ppem);
-            ppem = 1;
-        }
+    if (height > 0)
+    {
+        if ((units = get_cell_units( ft_face )) <= 0) return max( height, 1 );
+        *cell_scale = pFT_DivFix( height, units );
+        ppem = max( pFT_MulFix( ft_face->units_per_EM, *cell_scale ), 1 );
     }
-    else if(height >= -MAX_PPEM)
-        ppem = -height;
-    else {
-        WARN("Ignoring too large height %d\n", height);
-        ppem = 1;
-    }
+    else ppem = -height;
 
     return ppem;
 }
@@ -2016,6 +2053,7 @@ static DWORD get_ttc_offset( FT_Face ft_face, UINT face_index )
 static BOOL freetype_load_font( struct gdi_font *font )
 {
     struct font_private_data *data;
+    FT_Size_RequestRec req = { 0 };
     INT width = 0, height;
     FT_Face ft_face;
     void *data_ptr;
@@ -2063,8 +2101,15 @@ static BOOL freetype_load_font( struct gdi_font *font )
     if (font->scalable)
     {
         /* load the VDMX table if we have one */
-        font->ppem = load_VDMX( font, font->lf.lfHeight );
-        if (font->ppem == 0) font->ppem = calc_ppem_for_height( ft_face, font->lf.lfHeight );
+        height = get_real_height( ft_face, &font->lf );
+        font->ppem = load_VDMX( font, height );
+        if (font->ppem == 0) font->ppem = calc_ppem_for_height( ft_face, height, &data->cell_scale );
+        if (data->cell_scale)
+        {
+            req.type = FT_SIZE_REQUEST_TYPE_NOMINAL;
+            req.height = max( pFT_MulDiv( (FT_Long)height << 6, ft_face->units_per_EM, get_cell_units( ft_face )), 64 );
+            req.height = min( req.height, (FT_Long)0xffff << 6 );
+        }
         TRACE( "height %d => ppem %d\n", font->lf.lfHeight, font->ppem );
         height = font->ppem;
         font->ttc_item_offset = get_ttc_offset( ft_face, font->face_index );
@@ -2080,7 +2125,8 @@ static BOOL freetype_load_font( struct gdi_font *font )
         font->ppem = height;
     }
 
-    pFT_Set_Pixel_Sizes( ft_face, width, height );
+    if (req.height) pFT_Request_Size( ft_face, &req );
+    else pFT_Set_Pixel_Sizes( ft_face, width, height );
     pick_charmap( ft_face, font->charset );
     return TRUE;
 }
@@ -2157,6 +2203,7 @@ static BOOL freetype_get_glyph_index( struct gdi_font *font, UINT *glyph, BOOL u
 {
     FT_Face ft_face = get_ft_face( font );
 
+    if (!ft_face->charmap) return FALSE;
     if (!use_encoding ^ (ft_face->charmap->encoding == FT_ENCODING_NONE)) return FALSE;
 
     if (ft_face->charmap->encoding == FT_ENCODING_MS_SYMBOL)
@@ -2382,7 +2429,7 @@ static FT_Vector get_advance_metric( struct gdi_font *font, FT_Pos base_advance,
     if (freetype_set_outline_text_metrics(incoming_font) &&
         !(incoming_font->otm.otmTextMetrics.tmPitchAndFamily & TMPF_FIXED_PITCH)) {
         UINT avg_advance;
-        em_scale = pFT_MulDiv(incoming_font->ppem, 1 << 16, get_ft_face(incoming_font)->units_per_EM);
+        em_scale = get_em_scale( incoming_font );
         avg_advance = pFT_MulFix(incoming_font->ntmAvgWidth, em_scale);
         fixed_pitch_full = (avg_advance > 0 &&
                             (base_advance + 63) >> 6 ==
@@ -2547,6 +2594,77 @@ static void compute_metrics( struct gdi_font *font, FT_BBox bbox, const FT_Glyph
 
 static const BYTE masks[8] = {0x80, 0x40, 0x20, 0x10, 0x08, 0x04, 0x02, 0x01};
 
+static inline BOOL is_mono_pixel_set( const FT_Bitmap *bitmap, INT x, INT y )
+{
+    return (bitmap->buffer[y * bitmap->pitch + (x >> 3)] & (0x80 >> (x & 7))) != 0;
+}
+
+static BOOL scan_mono_ink( const FT_Bitmap *bitmap, RECT *ink )
+{
+    INT x, y;
+
+    ink->left = bitmap->width;
+    ink->top = bitmap->rows;
+    ink->right = ink->bottom = 0;
+    for (y = 0; y < bitmap->rows; y++)
+    {
+        for (x = 0; x < bitmap->width; x++)
+        {
+            if (!is_mono_pixel_set( bitmap, x, y )) continue;
+            ink->left = min( ink->left, x );
+            ink->top = min( ink->top, y );
+            ink->right = max( ink->right, x + 1 );
+            ink->bottom = max( ink->bottom, y + 1 );
+        }
+    }
+    return ink->right > ink->left;
+}
+
+/* The box of a glyph without gray levels holds the pixels that turn black and nothing around them */
+static FT_BBox get_mono_ink_box( FT_GlyphSlot glyph, FT_BBox bbox, BOOL fake_bold, const FT_Matrix *matrices )
+{
+    FT_Bitmap bitmap = { 0 };
+    FT_Outline outline;
+    FT_BBox ret = bbox;
+    RECT ink;
+
+    if (glyph->format == FT_GLYPH_FORMAT_BITMAP)
+    {
+        if (glyph->bitmap.pixel_mode != FT_PIXEL_MODE_MONO || !scan_mono_ink( &glyph->bitmap, &ink )) return bbox;
+        ret.xMin = (glyph->bitmap_left + ink.left) * 64;
+        ret.xMax = (glyph->bitmap_left + ink.right + (fake_bold ? 1 : 0)) * 64;
+        ret.yMax = (glyph->bitmap_top - ink.top) * 64;
+        ret.yMin = (glyph->bitmap_top - ink.bottom) * 64;
+        return ret;
+    }
+    if (glyph->format != FT_GLYPH_FORMAT_OUTLINE || bbox.xMax <= bbox.xMin || bbox.yMax <= bbox.yMin) return bbox;
+
+    bitmap.width = (bbox.xMax - bbox.xMin) >> 6;
+    bitmap.rows = (bbox.yMax - bbox.yMin) >> 6;
+    bitmap.pitch = ((bitmap.width + 31) >> 5) << 2;
+    bitmap.num_grays = 2;
+    bitmap.pixel_mode = FT_PIXEL_MODE_MONO;
+    if (!(bitmap.buffer = calloc( bitmap.rows, bitmap.pitch ))) return bbox;
+
+    if (!pFT_Outline_New( library, glyph->outline.n_points, glyph->outline.n_contours, &outline ))
+    {
+        pFT_Outline_Copy( &glyph->outline, &outline );
+        if (matrices) pFT_Outline_Transform( &outline, &matrices[matrix_vert] );
+        pFT_Outline_Translate( &outline, -bbox.xMin, -bbox.yMin );
+        pFT_Outline_Get_Bitmap( library, &outline, &bitmap );
+        pFT_Outline_Done( library, &outline );
+        if (scan_mono_ink( &bitmap, &ink ))
+        {
+            ret.xMin = bbox.xMin + ink.left * 64;
+            ret.xMax = bbox.xMin + ink.right * 64;
+            ret.yMax = bbox.yMax - ink.top * 64;
+            ret.yMin = bbox.yMax - ink.bottom * 64;
+        }
+    }
+    free( bitmap.buffer );
+    return ret;
+}
+
 static DWORD get_mono_glyph_bitmap( FT_GlyphSlot glyph, FT_BBox bbox,
                                     BOOL fake_bold, const FT_Matrix *matrices,
                                     DWORD buflen, BYTE *buf )
@@ -2556,8 +2674,7 @@ static DWORD get_mono_glyph_bitmap( FT_GlyphSlot glyph, FT_BBox bbox,
     DWORD pitch  = ((width + 31) >> 5) << 2;
     DWORD needed = pitch * height;
     FT_Bitmap ft_bitmap;
-    BYTE *src, *dst;
-    INT w, h, x;
+    INT x, y, src_x, src_y, left, top;
 
     if (!buf || !buflen) return needed;
     if (!needed) return GDI_ERROR;  /* empty glyph */
@@ -2566,26 +2683,22 @@ static DWORD get_mono_glyph_bitmap( FT_GlyphSlot glyph, FT_BBox bbox,
     switch (glyph->format)
     {
     case FT_GLYPH_FORMAT_BITMAP:
-        src = glyph->bitmap.buffer;
-        dst = buf;
-        w = min( pitch, (glyph->bitmap.width + 7) >> 3 );
-        h = min( height, glyph->bitmap.rows );
-        while (h--)
+        if (glyph->bitmap.pixel_mode != FT_PIXEL_MODE_MONO) return GDI_ERROR;
+        memset( buf, 0, buflen );
+        left = (bbox.xMin >> 6) - glyph->bitmap_left;
+        top = glyph->bitmap_top - (bbox.yMax >> 6);
+        for (y = 0; y < height; y++)
         {
-            if (!fake_bold)
-                memcpy( dst, src, w );
-            else
+            src_y = y + top;
+            if (src_y < 0 || src_y >= glyph->bitmap.rows) continue;
+            for (x = 0; x < width; x++)
             {
-                dst[0] = 0;
-                for (x = 0; x < w; x++)
-                {
-                    dst[x] = (dst[x] & 0x80) | (src[x] >> 1) | src[x];
-                    if (x + 1 < pitch)
-                        dst[x + 1] = (src[x] & 0x01) << 7;
-                }
+                src_x = x + left;
+                if ((src_x >= 0 && src_x < glyph->bitmap.width && is_mono_pixel_set( &glyph->bitmap, src_x, src_y )) ||
+                    (fake_bold && src_x >= 1 && src_x - 1 < glyph->bitmap.width &&
+                     is_mono_pixel_set( &glyph->bitmap, src_x - 1, src_y )))
+                    buf[y * pitch + (x >> 3)] |= 0x80 >> (x & 7);
             }
-            src += glyph->bitmap.pitch;
-            dst += pitch;
         }
         break;
 
@@ -2611,6 +2724,98 @@ static DWORD get_mono_glyph_bitmap( FT_GlyphSlot glyph, FT_BBox bbox,
     }
 
     return needed;
+}
+
+#define MAX_SAMPLED_SIZE 0x7fff
+
+/* Draws the outline in black and white with columns * rows samples for each pixel of the bitmap.
+ * The caller frees the bits; NULL when the bitmap is too large to be sampled. */
+static BYTE *sample_outline( FT_Outline *outline, const FT_BBox *bbox, DWORD width, DWORD height,
+                             UINT columns, UINT rows, DWORD *stride )
+{
+    FT_Matrix scale = { columns << 16, 0, 0, rows << 16 };
+    FT_Bitmap samples;
+    BYTE *bits;
+
+    if (width > MAX_SAMPLED_SIZE / columns || height > MAX_SAMPLED_SIZE / rows) return NULL;
+    *stride = (width * columns + 7) / 8;
+    if (!(bits = calloc( height * rows, *stride ))) return NULL;
+
+    memset( &samples, 0, sizeof(samples) );
+    samples.width = width * columns;
+    samples.rows = height * rows;
+    samples.pitch = *stride;
+    samples.pixel_mode = FT_PIXEL_MODE_MONO;
+    samples.buffer = bits;
+
+    pFT_Outline_Translate( outline, -bbox->xMin, -bbox->yMin );
+    pFT_Outline_Transform( outline, &scale );
+    outline->flags |= FT_OUTLINE_IGNORE_DROPOUTS;
+    pFT_Outline_Get_Bitmap( library, outline, &samples );
+    return bits;
+}
+
+static inline UINT is_sample_set( const BYTE *bits, DWORD stride, DWORD x, DWORD y )
+{
+    return (bits[y * stride + x / 8] >> (7 - x % 8)) & 1;
+}
+
+/* The gray level of a pixel is the number of its samples inside the outline */
+static BOOL get_sampled_gray_bitmap( FT_Outline *outline, const FT_BBox *bbox, DWORD width, DWORD height,
+                                     DWORD pitch, UINT max_level, BYTE *buf )
+{
+    UINT size = max_level == 4 ? 2 : max_level == 16 ? 4 : 8, i, j, level;
+    DWORD x, y, stride;
+    BYTE *bits;
+
+    if (size * size != max_level) return FALSE;
+    if (!(bits = sample_outline( outline, bbox, width, height, size, size, &stride ))) return FALSE;
+    for (y = 0; y < height; y++)
+        for (x = 0; x < width; x++)
+        {
+            for (level = i = 0; i < size; i++)
+                for (j = 0; j < size; j++)
+                    level += is_sample_set( bits, stride, x * size + i, y * size + j );
+            buf[y * pitch + x] = level;
+        }
+    free( bits );
+    return TRUE;
+}
+
+/* A pixel has six samples along its three colors and five across them, where the middle ones count more.
+ * Each color takes the samples of one whole pixel around it, and its coverage has seven levels. */
+static BOOL get_sampled_subpixel_bitmap( FT_Outline *outline, const FT_BBox *bbox, UINT format,
+                                         DWORD width, DWORD height, DWORD *buf )
+{
+    static const BYTE weights[5] = { 1, 2, 3, 2, 1 }, coverage[7] = { 0, 43, 85, 128, 170, 213, 255 };
+    BOOL across = format == WINE_GGO_HRGB_BITMAP || format == WINE_GGO_HBGR_BITMAP;
+    BOOL rgb = format == WINE_GGO_HRGB_BITMAP || format == WINE_GGO_VRGB_BITMAP;
+    UINT columns = across ? 6 : 5, rows = across ? 5 : 6;
+    int limit = across ? width * columns : height * rows, first, i, j, color;
+    DWORD x, y, stride, pixel;
+    UINT sum;
+    BYTE *bits;
+
+    if (!(bits = sample_outline( outline, bbox, width, height, columns, rows, &stride ))) return FALSE;
+    for (y = 0; y < height; y++)
+        for (x = 0; x < width; x++)
+        {
+            for (pixel = color = 0; color < 3; color++)
+            {
+                first = (across ? x : y) * 6 + color * 2 - 2;
+                for (sum = i = 0; i < 6; i++)
+                {
+                    if (first + i < 0 || first + i >= limit) continue;
+                    for (j = 0; j < 5; j++)
+                        sum += weights[j] * (across ? is_sample_set( bits, stride, first + i, y * 5 + j )
+                                                    : is_sample_set( bits, stride, x * 5 + j, first + i ));
+                }
+                pixel |= (DWORD)coverage[(2 * sum + 9) / 18] << (rgb ? 16 - color * 8 : color * 8);
+            }
+            buf[y * width + x] = pixel;
+        }
+    free( bits );
+    return TRUE;
 }
 
 static DWORD get_antialias_glyph_bitmap( FT_GlyphSlot glyph, FT_BBox bbox, UINT format,
@@ -2664,9 +2869,9 @@ static DWORD get_antialias_glyph_bitmap( FT_GlyphSlot glyph, FT_BBox bbox, UINT 
 
         if (matrices)
             pFT_Outline_Transform( &glyph->outline, &matrices[matrix_vert] );
-        pFT_Outline_Translate( &glyph->outline, -bbox.xMin, -bbox.yMin );
-
         memset( buf, 0, buflen );
+        if (get_sampled_gray_bitmap( &glyph->outline, &bbox, width, height, pitch, max_level, buf )) break;
+        pFT_Outline_Translate( &glyph->outline, -bbox.xMin, -bbox.yMin );
         pFT_Outline_Get_Bitmap( library, &glyph->outline, &ft_bitmap );
 
         if (max_level != 255)
@@ -2772,6 +2977,7 @@ static DWORD get_subpixel_glyph_bitmap( FT_GlyphSlot glyph, FT_BBox bbox, UINT f
 
         if (matrices)
             pFT_Outline_Transform( &glyph->outline, &matrices[matrix_vert] );
+        if (get_sampled_subpixel_bitmap( &glyph->outline, &bbox, format, width, height, (DWORD *)buf )) break;
 
         pFT_Render_Glyph( glyph, render_mode );
 
@@ -3035,7 +3241,8 @@ static unsigned int get_bezier_glyph_outline(FT_Outline *outline, unsigned int b
 
 static FT_Int get_load_flags( UINT format )
 {
-    FT_Int load_flags = FT_LOAD_IGNORE_GLOBAL_ADVANCE_WIDTH;
+    /* Only the instructions of the font itself move its points */
+    FT_Int load_flags = FT_LOAD_IGNORE_GLOBAL_ADVANCE_WIDTH | FT_LOAD_NO_AUTOHINT;
 
     if (format & GGO_UNHINTED)
         return load_flags | FT_LOAD_NO_HINTING;
@@ -3064,6 +3271,92 @@ static FT_Int get_load_flags( UINT format )
     return load_flags;
 }
 
+#define HEAD_FLAG_POINT_SIZE_INSTRUCTIONS 0x0004
+#define HEAD_FLAG_ADVANCE_INSTRUCTIONS 0x0010
+
+#define HDMX_HEADER_SIZE 8
+#define HDMX_RECORD_HEADER_SIZE 2
+
+static BOOL read_hdmx( FT_Face face, ULONGLONG offset, FT_ULong table_len, BYTE *buf, FT_ULong len )
+{
+    FT_ULong read = len;
+
+    return offset + len <= table_len &&
+           !pFT_Load_Sfnt_Table( face, FT_MAKE_TAG('h','d','m','x'), (FT_Long)offset, buf, &read );
+}
+
+static BOOL get_hdmx_advance( FT_Face face, UINT glyph, FT_Pos *advance )
+{
+    BYTE header[HDMX_HEADER_SIZE], value;
+    FT_ULong table_len = 0;
+    UINT record_size, count, i;
+    ULONGLONG offset = HDMX_HEADER_SIZE;
+
+    if (!FT_IS_SFNT( face ) || face->size->metrics.x_ppem != face->size->metrics.y_ppem) return FALSE;
+    if (pFT_Load_Sfnt_Table( face, FT_MAKE_TAG('h','d','m','x'), 0, NULL, &table_len )) return FALSE;
+    if (!read_hdmx( face, 0, table_len, header, sizeof(header) )) return FALSE;
+
+    count = (header[2] << 8) | header[3];
+    record_size = ((UINT)header[4] << 24) | (header[5] << 16) | (header[6] << 8) | header[7];
+    if (record_size < HDMX_RECORD_HEADER_SIZE || glyph >= record_size - HDMX_RECORD_HEADER_SIZE) return FALSE;
+
+    for (i = 0; i < count; i++, offset += record_size)
+    {
+        if (!read_hdmx( face, offset, table_len, &value, sizeof(value) )) return FALSE;
+        if (value != face->size->metrics.x_ppem) continue;
+        if (!read_hdmx( face, offset + HDMX_RECORD_HEADER_SIZE + glyph, table_len, &value, sizeof(value) ))
+            return FALSE;
+        *advance = (FT_Pos)value << 6;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+/* the width the font itself gives for this size; replaces the glyph in the slot of the face */
+static BOOL get_device_advance( FT_Face face, UINT glyph, FT_Pos *advance )
+{
+    INT i;
+
+    if (!FT_IS_SCALABLE( face )) return FALSE;
+
+    for (i = 0; i < face->num_fixed_sizes; i++)
+    {
+        if (face->available_sizes[i].x_ppem != (FT_Pos)face->size->metrics.x_ppem << 6 ||
+            face->available_sizes[i].y_ppem != (FT_Pos)face->size->metrics.y_ppem << 6)
+            continue;
+        if (!pFT_Load_Glyph( face, glyph, FT_LOAD_NO_HINTING | FT_LOAD_NO_AUTOHINT ) &&
+            face->glyph->format == FT_GLYPH_FORMAT_BITMAP)
+        {
+            *advance = face->glyph->metrics.horiAdvance;
+            return TRUE;
+        }
+        break;
+    }
+    return get_hdmx_advance( face, glyph, advance );
+}
+
+/* the design width of the loaded glyph at this size, rounded as the flags of the head table ask */
+static FT_Pos get_scaled_advance( FT_Face face )
+{
+    const FT_Size_Metrics *size = &face->size->metrics;
+    TT_Header *head = FT_IS_SFNT( face ) ? pFT_Get_Sfnt_Table( face, ft_sfnt_head ) : NULL;
+    FT_Fixed scale;
+    FT_Long advance;
+
+    if (!head || !head->Units_Per_EM || size->x_scale <= 0)
+        return ((face->glyph->linearHoriAdvance + 0x8000) >> 16) << 6;
+
+    advance = pFT_MulDiv( face->glyph->linearHoriAdvance, 64, size->x_scale );
+    if (head->Flags & (HEAD_FLAG_POINT_SIZE_INSTRUCTIONS | HEAD_FLAG_ADVANCE_INSTRUCTIONS))
+        return (pFT_MulFix( advance, size->x_scale ) + 32) & -64;
+
+    if (size->x_scale == pFT_MulDiv( (FT_Long)size->x_ppem << 6, 0x10000, head->Units_Per_EM ))
+        scale = pFT_MulDiv( size->x_ppem, 0x10000, head->Units_Per_EM );
+    else
+        scale = (size->x_scale + 32) >> 6;
+    return pFT_MulFix( advance, scale ) << 6;
+}
+
 /*************************************************************
  * freetype_get_glyph_outline
  */
@@ -3078,7 +3371,8 @@ static UINT freetype_get_glyph_outline( struct gdi_font *font, UINT glyph, UINT 
     FT_BBox bbox;
     FT_Int load_flags = get_load_flags(format);
     FT_Matrix transform_matrices[3], *matrices = NULL;
-    BOOL vertical_metrics;
+    BOOL vertical_metrics, device_advance = FALSE;
+    FT_Pos advance = 0;
 
     TRACE("%p, %04x, %08x, %p, %08x, %p, %p\n", font, glyph, format, lpgm, buflen, buf, lpmat);
 
@@ -3092,10 +3386,12 @@ static UINT freetype_get_glyph_outline( struct gdi_font *font, UINT glyph, UINT 
 
     vertical_metrics = (tategaki && FT_HAS_VERTICAL(ft_face));
 
-    if (matrices || format != GGO_BITMAP) load_flags |= FT_LOAD_NO_BITMAP;
+    if (matrices || (format != GGO_BITMAP && format != GGO_METRICS)) load_flags |= FT_LOAD_NO_BITMAP;
     if (vertical_metrics) load_flags |= FT_LOAD_VERTICAL_LAYOUT;
 
-    err = pFT_Load_Glyph(ft_face, glyph, load_flags & FT_LOAD_NO_HINTING ? load_flags : load_flags | FT_LOAD_PEDANTIC);
+    if (!matrices && !vertical_metrics) device_advance = get_device_advance( ft_face, glyph, &advance );
+
+    err = pFT_Load_Glyph(ft_face, glyph, load_flags);
     if (err && !(load_flags & FT_LOAD_NO_HINTING))
     {
         WARN("Failed to load glyph %#x, retrying without hinting. Error %#x.\n", glyph, err);
@@ -3109,6 +3405,8 @@ static UINT freetype_get_glyph_outline( struct gdi_font *font, UINT glyph, UINT 
     }
 
     metrics = ft_face->glyph->metrics;
+    if (!matrices && !vertical_metrics && FT_IS_SCALABLE( ft_face ))
+        metrics.horiAdvance = device_advance ? advance : get_scaled_advance( ft_face );
     if(font->fake_bold) {
         if (!get_bold_glyph_outline(ft_face->glyph, font->ppem, &metrics) && metrics.width)
             metrics.width += 1 << 6;
@@ -3131,6 +3429,27 @@ static UINT freetype_get_glyph_outline( struct gdi_font *font, UINT glyph, UINT 
 
     bbox = get_transformed_bbox( &metrics, matrices );
     compute_metrics( font, bbox, &metrics, tategaki, vertical_metrics, matrices, lpgm, abc );
+    if (format == GGO_METRICS || format == GGO_BITMAP)
+    {
+        FT_BBox ink = get_mono_ink_box( ft_face->glyph, bbox, font->fake_bold, matrices );
+
+        /* A turned glyph of a vertical face keeps the origin of its full box */
+        if (!tategaki || !matrices)
+        {
+            lpgm->gmptGlyphOrigin.x = ink.xMin >> 6;
+            lpgm->gmptGlyphOrigin.y = ink.yMax >> 6;
+        }
+        lpgm->gmBlackBoxX = max( (ink.xMax - ink.xMin) >> 6, 1 );
+        lpgm->gmBlackBoxY = max( (ink.yMax - ink.yMin) >> 6, 1 );
+        if (!matrices || (!tategaki && matrices[matrix_vert].xx > 0 && !matrices[matrix_vert].xy && !matrices[matrix_vert].yx))
+        {
+            /* The widths of an upright glyph measure the same pixels as its black box */
+            abc->abcC += abc->abcA + (INT)abc->abcB - (ink.xMin >> 6) - (INT)lpgm->gmBlackBoxX;
+            abc->abcA = ink.xMin >> 6;
+            abc->abcB = lpgm->gmBlackBoxX;
+        }
+        bbox = ink;
+    }
 
     switch (format)
     {
@@ -3199,6 +3518,79 @@ static UINT freetype_get_glyph_outline( struct gdi_font *font, UINT glyph, UINT 
         FIXME("Unsupported format %d\n", format);
 	return GDI_ERROR;
     }
+}
+
+static USHORT get_cmap_word( const BYTE *cmap, FT_ULong size, FT_ULong offset )
+{
+    assert( offset + 2 <= size );
+    return (cmap[offset] << 8) | cmap[offset + 1];
+}
+
+/* the range of a Microsoft subtable of format 0 or 4 spans its segments, codes mapped to glyph 0 included */
+static BOOL get_cmap_subtable_range( const BYTE *cmap, FT_ULong size, WCHAR *first, WCHAR *last )
+{
+    FT_ULong count, i, record, sub_offset, format, segments, start, end, offset = 0;
+    BOOL found = FALSE;
+
+    if (size < 4) return FALSE;
+    count = get_cmap_word( cmap, size, 2 );
+    if (4 + count * 8 > size) return FALSE;
+    for (i = 0; i < count; i++)
+    {
+        record = 4 + i * 8;
+        if (get_cmap_word( cmap, size, record ) != 3) continue;
+        sub_offset = ((FT_ULong)get_cmap_word( cmap, size, record + 4 ) << 16) | get_cmap_word( cmap, size, record + 6 );
+        if (get_cmap_word( cmap, size, record + 2 ) == 1)
+        {
+            offset = sub_offset;
+            break;
+        }
+        if (!get_cmap_word( cmap, size, record + 2 ) && !offset) offset = sub_offset;
+    }
+    if (!offset || offset > size - 2) return FALSE;
+
+    format = get_cmap_word( cmap, size, offset );
+    if (!format)
+    {
+        if (size - offset < 6 + 256) return FALSE;
+        for (i = 0; i < 256; i++)
+        {
+            if (!cmap[offset + 6 + i]) continue;
+            if (!found) *first = i;
+            *last = i;
+            found = TRUE;
+        }
+    }
+    else if (format == 4)
+    {
+        if (size - offset < 14) return FALSE;
+        segments = get_cmap_word( cmap, size, offset + 6 ) & ~1u;
+        if (size - offset < 16 + 2 * segments) return FALSE;
+        for (i = 0; i < segments; i += 2)
+        {
+            end = get_cmap_word( cmap, size, offset + 14 + i );
+            start = get_cmap_word( cmap, size, offset + 16 + segments + i );
+            if (start > 0xfffe) break;
+            if (!found) *first = start;
+            *last = min( end, 0xfffe );
+            found = TRUE;
+        }
+    }
+    return found;
+}
+
+static BOOL get_cmap_range( FT_Face face, WCHAR *first, WCHAR *last )
+{
+    FT_ULong size = 0;
+    BYTE *cmap;
+    BOOL ret;
+
+    if (pFT_Load_Sfnt_Table( face, FT_MAKE_TAG('c','m','a','p'), 0, NULL, &size ) || size < 4) return FALSE;
+    if (!(cmap = malloc( size ))) return FALSE;
+    ret = !pFT_Load_Sfnt_Table( face, FT_MAKE_TAG('c','m','a','p'), 0, cmap, &size ) &&
+          get_cmap_subtable_range( cmap, size, first, last );
+    free( cmap );
+    return ret;
 }
 
 /*************************************************************
@@ -3282,6 +3674,40 @@ static BOOL face_has_symbol_charmap(FT_Face ft_face)
 /*************************************************************
  * freetype_set_outline_text_metrics
  */
+/* The ascent and descent of text that does not run along the x axis of the device. They cover the box around all glyphs
+ * when the text is slanted and the ascent and descent of the font when it is upright, 1/64 em more on both sides. */
+static BOOL get_turned_extents( const struct gdi_font *font, FT_Face ft_face, INT win_ascent, INT win_descent,
+                                FT_Fixed em_scale, LONG *ascent, LONG *descent )
+{
+    static const double slack = 1.0 / 64;
+    const double angle = font->lf.lfOrientation * 3.14159265358979323846 / 1800;
+    const double up_x = -sin( angle ) * font->matrix.eM11 - cos( angle ) * font->matrix.eM21;
+    const double up_y = sin( angle ) * font->matrix.eM12 + cos( angle ) * font->matrix.eM22;
+    const double zoom = sqrt( up_x * up_x + up_y * up_y );
+    double scale, top, bottom, margin;
+
+    assert( font->scalable );
+    if (zoom == 0 || fabs( up_x ) < zoom / 10000) return FALSE;
+
+    scale = zoom * em_scale / 0x10000;
+    margin = ft_face->units_per_EM * scale / 64;
+    if (fabs( up_y ) < zoom / 10000)
+    {
+        top = win_ascent * scale;
+        bottom = win_descent * scale;
+    }
+    else
+    {
+        top = ft_face->bbox.yMax * scale;
+        bottom = -ft_face->bbox.yMin * scale;
+    }
+    top = ceil( top + margin - slack );
+    bottom = ceil( bottom + margin - slack );
+    *ascent = floor( top / zoom + 0.5 );
+    *descent = floor( (top + bottom) / zoom + 0.5 ) - *ascent;
+    return TRUE;
+}
+
 static BOOL freetype_set_outline_text_metrics( struct gdi_font *font )
 {
     FT_Face ft_face = get_ft_face( font );
@@ -3289,9 +3715,11 @@ static BOOL freetype_set_outline_text_metrics( struct gdi_font *font )
     TT_OS2 *pOS2;
     TT_HoriHeader *pHori;
     TT_Postscript *pPost;
+    TT_Header *pHead;
     FT_Fixed em_scale;
     INT ascent, descent;
     USHORT windescent;
+    BOOL dbcs;
 
     TRACE("font=%p\n", font);
 
@@ -3311,7 +3739,7 @@ static BOOL freetype_set_outline_text_metrics( struct gdi_font *font )
                                   lstrlenW( (WCHAR *)font->otm.otmpFaceName ) + 1 +
                                   lstrlenW( (WCHAR *)font->otm.otmpFullName ) + 1) * sizeof(WCHAR);
 
-    em_scale = (FT_Fixed)pFT_MulDiv(font->ppem, 1 << 16, ft_face->units_per_EM);
+    em_scale = get_em_scale( font );
 
     pOS2 = pFT_Get_Sfnt_Table(ft_face, ft_sfnt_os2);
     if(!pOS2) {
@@ -3326,6 +3754,7 @@ static BOOL freetype_set_outline_text_metrics( struct gdi_font *font )
     }
 
     pPost = pFT_Get_Sfnt_Table(ft_face, ft_sfnt_post); /* we can live with this failing */
+    pHead = pFT_Get_Sfnt_Table(ft_face, ft_sfnt_head);
 
     TRACE("OS/2 winA = %u winD = %u typoA = %d typoD = %d typoLG = %d avgW %d FT_Face a = %d, d = %d, h = %d: HORZ a = %d, d = %d lg = %d maxY = %ld minY = %ld\n",
 	  pOS2->usWinAscent, pOS2->usWinDescent,
@@ -3353,14 +3782,16 @@ static BOOL freetype_set_outline_text_metrics( struct gdi_font *font )
 #define SCALE_X(x) (pFT_MulFix(x, em_scale))
 #define SCALE_Y(y) (pFT_MulFix(y, em_scale))
 
-    if(font->yMax) {
+    if (get_turned_extents( font, ft_face, ascent, descent, em_scale, &TM.tmAscent, &TM.tmDescent ))
+        TM.tmInternalLeading = TM.tmAscent + TM.tmDescent - SCALE_Y(ft_face->units_per_EM);
+    else if(font->yMax) {
 	TM.tmAscent = font->yMax;
 	TM.tmDescent = -font->yMin;
 	TM.tmInternalLeading = (TM.tmAscent + TM.tmDescent) - ft_face->size->metrics.y_ppem;
     } else {
 	TM.tmAscent = SCALE_Y(ascent);
 	TM.tmDescent = SCALE_Y(descent);
-	TM.tmInternalLeading = SCALE_Y(ascent + descent - ft_face->units_per_EM);
+	TM.tmInternalLeading = TM.tmAscent + TM.tmDescent - SCALE_Y(ft_face->units_per_EM);
     }
 
     TM.tmHeight = TM.tmAscent + TM.tmDescent;
@@ -3407,8 +3838,11 @@ static BOOL freetype_set_outline_text_metrics( struct gdi_font *font )
     }
     else
     {
-        TM.tmFirstChar = pOS2->usFirstCharIndex; /* Should be the first char in the cmap */
-        TM.tmLastChar = pOS2->usLastCharIndex;   /* Should be min(cmap_last, os2_last) */
+        if (!get_cmap_range( ft_face, &TM.tmFirstChar, &TM.tmLastChar ))
+        {
+            TM.tmFirstChar = pOS2->usFirstCharIndex;
+            TM.tmLastChar = pOS2->usLastCharIndex;
+        }
 
         if(pOS2->usFirstCharIndex <= 1)
             TM.tmBreakChar = pOS2->usFirstCharIndex + 2;
@@ -3421,6 +3855,10 @@ static BOOL freetype_set_outline_text_metrics( struct gdi_font *font )
     TM.tmItalic = font->fake_italic ? 255 : ((ft_face->style_flags & FT_STYLE_FLAG_ITALIC) ? 255 : 0);
     TM.tmUnderlined = font->lf.lfUnderline ? 255 : 0;
     TM.tmStruckOut = font->lf.lfStrikeOut ? 255 : 0;
+
+    /* A font with a double-byte code page is not of a fixed-pitch family by its panose alone */
+    dbcs = pOS2->version >= 1 && pOS2->version != 0xFFFFU &&
+           (pOS2->ulCodePageRange1 & (FS_JISJAPAN | FS_CHINESESIMP | FS_WANSUNG | FS_CHINESETRAD | FS_JOHAB));
 
     /* Yes TPMF_FIXED_PITCH is correct; braindead api */
     if(!FT_IS_FIXED_WIDTH(ft_face) &&
@@ -3446,8 +3884,8 @@ static BOOL freetype_set_outline_text_metrics( struct gdi_font *font )
     case PAN_FAMILY_PICTORIAL: /* symbol fonts get treated as if they were text */
                                /* which is clearly not what the panose spec says. */
     default:
-        if(TM.tmPitchAndFamily == 0 || /* fixed */
-           pOS2->panose[PAN_PROPORTION_INDEX] == PAN_PROP_MONOSPACED)
+        if(FT_IS_FIXED_WIDTH(ft_face) ||
+           (!dbcs && pOS2->panose[PAN_PROPORTION_INDEX] == PAN_PROP_MONOSPACED))
 	    TM.tmPitchAndFamily = FF_MODERN;
         else
         {
@@ -3511,8 +3949,8 @@ static BOOL freetype_set_outline_text_metrics( struct gdi_font *font )
     font->otm.otmAscent = SCALE_Y(pOS2->sTypoAscender);
     font->otm.otmDescent = SCALE_Y(pOS2->sTypoDescender);
     font->otm.otmLineGap = SCALE_Y(pOS2->sTypoLineGap);
-    font->otm.otmsCapEmHeight = SCALE_Y(pOS2->sCapHeight);
-    font->otm.otmsXHeight = SCALE_Y(pOS2->sxHeight);
+    font->otm.otmsCapEmHeight = SCALE_Y(ft_face->units_per_EM / 2);
+    font->otm.otmsXHeight = SCALE_Y(ft_face->units_per_EM / 4);
     font->otm.otmrcFontBox.left = SCALE_X(ft_face->bbox.xMin);
     font->otm.otmrcFontBox.right = SCALE_X(ft_face->bbox.xMax);
     font->otm.otmrcFontBox.top = SCALE_Y(ft_face->bbox.yMax);
@@ -3520,7 +3958,7 @@ static BOOL freetype_set_outline_text_metrics( struct gdi_font *font )
     font->otm.otmMacAscent = TM.tmAscent;
     font->otm.otmMacDescent = -TM.tmDescent;
     font->otm.otmMacLineGap = SCALE_Y(pHori->Line_Gap);
-    font->otm.otmusMinimumPPEM = 0; /* TT Header */
+    font->otm.otmusMinimumPPEM = pHead ? pHead->Lowest_Rec_PPEM : 0;
     font->otm.otmptSubscriptSize.x = SCALE_X(pOS2->ySubscriptXSize);
     font->otm.otmptSubscriptSize.y = SCALE_Y(pOS2->ySubscriptYSize);
     font->otm.otmptSubscriptOffset.x = SCALE_X(pOS2->ySubscriptXOffset);
@@ -3556,9 +3994,17 @@ static BOOL freetype_get_char_width_info( struct gdi_font *font, struct char_wid
 
     if ((pHori = pFT_Get_Sfnt_Table(ft_face, ft_sfnt_hhea)))
     {
-        FT_Fixed em_scale = pFT_MulDiv(font->ppem, 1 << 16, ft_face->units_per_EM);
-        info->lsb = (SHORT)pFT_MulFix(pHori->min_Left_Side_Bearing,  em_scale);
-        info->rsb = (SHORT)pFT_MulFix(pHori->min_Right_Side_Bearing, em_scale);
+        FT_Fixed em_scale = get_em_scale( font );
+        FT_Pos lsb = pHori->min_Left_Side_Bearing, rsb = pHori->min_Right_Side_Bearing;
+
+        if (font->fake_italic)
+        {
+            /* FIXME: the slant is measured between 0.3388 and 0.3411, not known exactly */
+            lsb -= pFT_MulFix( labs( pHori->Descender ), 0x5700 );
+            rsb -= pFT_MulFix( labs( pHori->Ascender ), 0x5700 );
+        }
+        info->lsb = (SHORT)pFT_MulFix( lsb, em_scale );
+        info->rsb = (SHORT)pFT_MulFix( rsb, em_scale );
         return TRUE;
     }
     return FALSE;
@@ -3577,6 +4023,7 @@ static UINT freetype_get_unicode_ranges( struct gdi_font *font, GLYPHSET *gs )
     FT_Face ft_face = get_ft_face( font );
     UINT num_ranges = 0;
 
+    if (!ft_face->charmap) return 0;
     if (ft_face->charmap->encoding == FT_ENCODING_UNICODE)
     {
         FT_UInt glyph_code;
@@ -3679,7 +4126,7 @@ struct TT_kern_pair
 
 static DWORD parse_format0_kern_subtable(struct gdi_font *font,
                                          const struct TT_format0_kern_subtable *tt_f0_ks,
-                                         const USHORT *glyph_to_char,
+                                         size_t size, const USHORT *glyph_to_char,
                                          KERNINGPAIR *kern_pair, DWORD cPairs)
 {
     FT_Face ft_face = get_ft_face( font );
@@ -3688,7 +4135,9 @@ static DWORD parse_format0_kern_subtable(struct gdi_font *font,
 
     TRACE("font height %d, units_per_EM %d\n", font->ppem, ft_face->units_per_EM);
 
+    if (size < sizeof(*tt_f0_ks) || !ft_face->units_per_EM) return 0;
     nPairs = GET_BE_WORD(tt_f0_ks->nPairs);
+    nPairs = min(nPairs, (size - sizeof(*tt_f0_ks)) / sizeof(*tt_kern_pair));
 
     TRACE("nPairs %u, searchRange %u, entrySelector %u, rangeShift %u\n",
            nPairs, GET_BE_WORD(tt_f0_ks->searchRange),
@@ -3743,7 +4192,7 @@ static UINT freetype_get_kerning_pairs( struct gdi_font *font, KERNINGPAIR **pai
 
     length = freetype_get_font_data(font, MS_KERN_TAG, 0, NULL, 0);
 
-    if (length == GDI_ERROR)
+    if (length == GDI_ERROR || length < sizeof(*tt_kern_table))
     {
         TRACE("no kerning data in the font\n");
         return 0;
@@ -3762,7 +4211,7 @@ static UINT freetype_get_kerning_pairs( struct gdi_font *font, KERNINGPAIR **pai
         return 0;
     }
 
-    if (ft_face->charmap->encoding == FT_ENCODING_UNICODE)
+    if (ft_face->charmap && ft_face->charmap->encoding == FT_ENCODING_UNICODE)
     {
         FT_UInt glyph_code;
         FT_ULong char_code;
@@ -3789,7 +4238,7 @@ static UINT freetype_get_kerning_pairs( struct gdi_font *font, KERNINGPAIR **pai
     }
     else
     {
-        DWORD encoding = RtlUlongByteSwap(ft_face->charmap->encoding);
+        DWORD encoding = ft_face->charmap ? RtlUlongByteSwap(ft_face->charmap->encoding) : 0;
         ULONG n;
 
         FIXME("encoding %s not supported\n", debugstr_fourcc(encoding));
@@ -3807,7 +4256,9 @@ static UINT freetype_get_kerning_pairs( struct gdi_font *font, KERNINGPAIR **pai
     for (i = 0; i < nTables; i++)
     {
         struct TT_kern_subtable tt_kern_subtable_copy;
+        size_t left = length - ((const char *)tt_kern_subtable - (const char *)buf);
 
+        if (left < sizeof(*tt_kern_subtable)) break;
         tt_kern_subtable_copy.version = GET_BE_WORD(tt_kern_subtable->version);
         tt_kern_subtable_copy.length = GET_BE_WORD(tt_kern_subtable->length);
         tt_kern_subtable_copy.coverage.word = GET_BE_WORD(tt_kern_subtable->coverage.word);
@@ -3822,19 +4273,24 @@ static UINT freetype_get_kerning_pairs( struct gdi_font *font, KERNINGPAIR **pai
         if (tt_kern_subtable_copy.coverage.bits.format == 0)
         {
             DWORD new_chunk, old_total = count;
+            KERNINGPAIR *grown;
 
             new_chunk = parse_format0_kern_subtable(font, (const struct TT_format0_kern_subtable *)(tt_kern_subtable + 1),
-                                                    glyph_to_char, NULL, 0);
-            count += new_chunk;
-
-            *pairs = realloc( *pairs, count * sizeof(**pairs));
+                                                    left - sizeof(*tt_kern_subtable), glyph_to_char, NULL, 0);
+            if (new_chunk)
+            {
+                if (!(grown = realloc( *pairs, (count + new_chunk) * sizeof(**pairs) ))) break;
+                *pairs = grown;
+                count += new_chunk;
+            }
 
             parse_format0_kern_subtable(font, (const struct TT_format0_kern_subtable *)(tt_kern_subtable + 1),
-                        glyph_to_char, *pairs + old_total, new_chunk);
+                        left - sizeof(*tt_kern_subtable), glyph_to_char, *pairs + old_total, new_chunk);
         }
         else
             TRACE("skipping kerning table format %u\n", tt_kern_subtable_copy.coverage.bits.format);
 
+        if (tt_kern_subtable_copy.length < sizeof(*tt_kern_subtable) || tt_kern_subtable_copy.length > left) break;
         tt_kern_subtable = (const struct TT_kern_subtable *)((const char *)tt_kern_subtable + tt_kern_subtable_copy.length);
     }
 

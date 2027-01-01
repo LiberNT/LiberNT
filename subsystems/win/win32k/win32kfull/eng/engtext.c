@@ -79,26 +79,52 @@ W32kFillRect(
     EngBitBlt(Surface, NULL, NULL, Clip, NULL, &Target, NULL, NULL, Brush, BrushOrigin, (ROP4)((Rop3 << 8) | Rop3));
 }
 
+/* The weight of the lighter of the text and background colors, by the sixteenths of the pixel it has */
+static const UCHAR W32kLightWeight[17] =
+{
+    0, 77, 104, 124, 140, 154, 167, 178, 189, 199, 208, 217, 225, 233, 240, 248, 255
+};
+
 static
 ULONG
 W32kMixColor(
-    _In_ ULONG Format,
     _In_ ULONG Foreground,
     _In_ ULONG Background,
     _In_ ULONG Coverage)
 {
     ULONG Result = 0, Shift;
 
-    if (Format != BMF_32BPP && Format != BMF_24BPP)
-        return Coverage >= 8 ? Foreground : Background;
-
+    ASSERT(Coverage != 0 && Coverage <= 15);
     for (Shift = 0; Shift < 24; Shift += 8)
     {
         ULONG Fore = (Foreground >> Shift) & 0xFF, Back = (Background >> Shift) & 0xFF;
+        ULONG Weight = W32kLightWeight[(Fore > Back) ? Coverage + 1 : 15 - Coverage];
 
-        Result |= ((Fore * Coverage + Back * (15 - Coverage) + 7) / 15) << Shift;
+        Result |= ((max(Fore, Back) * Weight + min(Fore, Back) * (255 - Weight) + 127) / 255) << Shift;
     }
     return Result | (Background & 0xFF000000);
+}
+
+/* The channels of a pixel are mixed at eight bits, whatever width the surface has them in */
+static
+ULONG
+W32kMixPixel(
+    _In_ SURFOBJ *Surface,
+    _In_opt_ PW32K_PALETTE Palette,
+    _In_ ULONG Foreground,
+    _In_ ULONG Background,
+    _In_ ULONG Coverage)
+{
+    if (Palette != NULL && Palette->Mode == PAL_BITFIELDS &&
+        (Surface->iBitmapFormat == BMF_16BPP || Surface->iBitmapFormat == BMF_32BPP))
+    {
+        return W32kEngPaletteFromRgb(Palette, W32kMixColor(W32kEngPaletteToRgb(Palette, Foreground) & 0x00FFFFFF,
+                                                           W32kEngPaletteToRgb(Palette, Background) & 0x00FFFFFF,
+                                                           Coverage));
+    }
+    if (Surface->iBitmapFormat != BMF_32BPP && Surface->iBitmapFormat != BMF_24BPP)
+        return Coverage >= 8 ? Foreground : Background;
+    return W32kMixColor(Foreground, Background, Coverage);
 }
 
 static
@@ -107,7 +133,6 @@ W32kDrawGlyph(
     _In_ SURFOBJ *Surface,
     _In_opt_ CLIPOBJ *Clip,
     _In_ const GLYPHPOS *Position,
-    _In_ BOOLEAN Gray,
     _In_ ULONG Color,
     _In_ ULONG Rop2)
 {
@@ -119,7 +144,7 @@ W32kDrawGlyph(
     Bits = Position->pgdf->pgb;
     Width = Bits->sizlBitmap.cx;
     Height = Bits->sizlBitmap.cy;
-    Stride = Gray ? (Width + 1) / 2 : (Width + 7) / 8;
+    Stride = (Width + 7) / 8;
 
     for (Y = 0; Y < Height; Y++)
     {
@@ -130,23 +155,95 @@ W32kDrawGlyph(
             LONG TargetX = Position->ptl.x + Bits->ptlOrigin.x + X;
             LONG TargetY = Position->ptl.y + Bits->ptlOrigin.y + Y;
 
-            if (Gray)
-            {
-                ULONG Coverage = (X & 1) ? (Row[X / 2] & 0x0F) : (Row[X / 2] >> 4);
-
-                if (Coverage == 0 || TargetX < 0 || TargetY < 0 || TargetX >= Surface->sizlBitmap.cx ||
-                    TargetY >= Surface->sizlBitmap.cy || !W32kEngClipContains(Clip, TargetX, TargetY))
-                    continue;
-                W32kEngPutPixel(Surface, TargetX, TargetY,
-                                W32kMixColor(Surface->iBitmapFormat, Color,
-                                             W32kEngGetPixel(Surface, TargetX, TargetY), Coverage));
-            }
-            else if (Row[X / 8] & (0x80 >> (X & 7)))
-            {
+            if (Row[X / 8] & (0x80 >> (X & 7)))
                 W32kPlotRop2(Surface, Clip, TargetX, TargetY, Color, Rop2);
-            }
         }
     }
+}
+
+static
+VOID
+W32kMergeGrayGlyph(
+    _Inout_ PUCHAR Coverage,
+    _In_ const RECTL *Box,
+    _In_ const GLYPHPOS *Position)
+{
+    LONG Width, Height, Left, Top, X, Y;
+    SIZE_T Pitch = (SIZE_T)(Box->right - Box->left);
+    GLYPHBITS *Bits;
+
+    if (Position->pgdf == NULL || Position->pgdf->pgb == NULL)
+        return;
+    Bits = Position->pgdf->pgb;
+    Width = Bits->sizlBitmap.cx;
+    Height = Bits->sizlBitmap.cy;
+    Left = Position->ptl.x + Bits->ptlOrigin.x;
+    Top = Position->ptl.y + Bits->ptlOrigin.y;
+    for (Y = max(0, Box->top - Top); Y < Height && Top + Y < Box->bottom; Y++)
+    {
+        const BYTE *Row = Bits->aj + (SIZE_T)Y * (SIZE_T)((Width + 1) / 2);
+        PUCHAR Target = Coverage + (SIZE_T)(Top + Y - Box->top) * Pitch;
+
+        for (X = max(0, Box->left - Left); X < Width && Left + X < Box->right; X++)
+            Target[Left + X - Box->left] |= (X & 1) ? (Row[X / 2] & 0x0F) : (Row[X / 2] >> 4);
+    }
+}
+
+/* The gray glyphs of a string are put together first and mixed with the surface once, their coverage ORed where
+ * they overlap */
+static
+BOOLEAN
+W32kDrawGrayGlyphs(
+    _In_ SURFOBJ *Surface,
+    _In_opt_ CLIPOBJ *Clip,
+    _In_ STROBJ *StrObj,
+    _In_ ULONG Color)
+{
+    RECTL Box = StrObj->rclBkGround;
+    PGLYPHPOS Glyphs;
+    PUCHAR Coverage, Pixel;
+    ULONG Count, Index;
+    BOOLEAN More;
+    LONG X, Y;
+
+    Box.left = max(Box.left, 0);
+    Box.top = max(Box.top, 0);
+    Box.right = min(Box.right, Surface->sizlBitmap.cx);
+    Box.bottom = min(Box.bottom, Surface->sizlBitmap.cy);
+    if (Clip != NULL)
+    {
+        Box.left = max(Box.left, Clip->rclBounds.left);
+        Box.top = max(Box.top, Clip->rclBounds.top);
+        Box.right = min(Box.right, Clip->rclBounds.right);
+        Box.bottom = min(Box.bottom, Clip->rclBounds.bottom);
+    }
+    if (Box.left >= Box.right || Box.top >= Box.bottom)
+        return TRUE;
+
+    Coverage = ExAllocatePoolZero(PagedPool, (SIZE_T)(Box.right - Box.left) * (SIZE_T)(Box.bottom - Box.top),
+                                  W32K_TAG_DRAW);
+    if (Coverage == NULL)
+        return FALSE;
+    STROBJ_vEnumStart(StrObj);
+    do
+    {
+        More = STROBJ_bEnum(StrObj, &Count, &Glyphs) == TRUE;
+        for (Index = 0; Index < Count; Index++)
+            W32kMergeGrayGlyph(Coverage, &Box, &Glyphs[Index]);
+    } while (More);
+
+    Pixel = Coverage;
+    for (Y = Box.top; Y < Box.bottom; Y++)
+    {
+        for (X = Box.left; X < Box.right; X++, Pixel++)
+        {
+            if (*Pixel != 0 && W32kEngClipContains(Clip, X, Y))
+                W32kEngPutPixel(Surface, X, Y, W32kMixPixel(Surface, W32K_STRING_OF(StrObj)->Palette, Color,
+                                                            W32kEngGetPixel(Surface, X, Y), *Pixel));
+        }
+    }
+    ExFreePoolWithTag(Coverage, W32K_TAG_DRAW);
+    return TRUE;
 }
 
 ENGAPI
@@ -166,7 +263,7 @@ EngTextOut(
 {
     PGLYPHPOS Glyphs;
     ULONG Count, Index, Color;
-    BOOLEAN More, Gray;
+    BOOLEAN More;
 
     if (Surface == NULL || StrObj == NULL || Surface->pvScan0 == NULL ||
         W32kEngBitsPerPixel(Surface->iBitmapFormat) == 0)
@@ -175,16 +272,23 @@ EngTextOut(
     if (Opaque != NULL && OpaqueBrush != NULL)
         W32kFillRect(Surface, Clip, OpaqueBrush, BrushOrigin, Opaque, R2_COPYPEN);
 
-    Gray = Font != NULL && (Font->flFontType & FO_GRAY16) != 0;
     /* FIXME: ClearType glyphs (FO_CLEARTYPE_X) are drawn from their coverage like FO_GRAY16 ones */
     Color = W32kEngBrushColor(Foreground, NULL, 0, 0);
-    STROBJ_vEnumStart(StrObj);
-    do
+    if (Font != NULL && (Font->flFontType & FO_GRAY16) != 0)
     {
-        More = STROBJ_bEnum(StrObj, &Count, &Glyphs) == TRUE;
-        for (Index = 0; Index < Count; Index++)
-            W32kDrawGlyph(Surface, Clip, &Glyphs[Index], Gray, Color, Mix & 0xFF);
-    } while (More);
+        if (!W32kDrawGrayGlyphs(Surface, Clip, StrObj, Color))
+            return FALSE;
+    }
+    else
+    {
+        STROBJ_vEnumStart(StrObj);
+        do
+        {
+            More = STROBJ_bEnum(StrObj, &Count, &Glyphs) == TRUE;
+            for (Index = 0; Index < Count; Index++)
+                W32kDrawGlyph(Surface, Clip, &Glyphs[Index], Color, Mix & 0xFF);
+        } while (More);
+    }
 
     if (Extra != NULL && Foreground != NULL)
     {

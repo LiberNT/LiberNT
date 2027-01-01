@@ -20,7 +20,22 @@
 #pragma makedep testdll
 #endif
 
+/* immdev.h declares these with other parameter types */
+#define ImeConversionList ImeConversionList_declared
+#define ImeEnumRegisterWord ImeEnumRegisterWord_declared
+#define ImeGetImeMenuItems ImeGetImeMenuItems_declared
+#define ImeGetRegisterWordStyle ImeGetRegisterWordStyle_declared
+#define ImeInquire ImeInquire_declared
+#define ImeRegisterWord ImeRegisterWord_declared
+#define ImeUnregisterWord ImeUnregisterWord_declared
 #include "ime_test.h"
+#undef ImeConversionList
+#undef ImeEnumRegisterWord
+#undef ImeGetImeMenuItems
+#undef ImeGetRegisterWordStyle
+#undef ImeInquire
+#undef ImeRegisterWord
+#undef ImeUnregisterWord
 
 struct ime_functions ime_functions = {0};
 

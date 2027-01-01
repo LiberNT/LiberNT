@@ -86,20 +86,14 @@ W32kCallerClipboard(
 
 static
 PW32K_CLIPBOARD
-W32kProcessClipboard(VOID)
+W32kWindowStationClipboard(
+    _In_ PW32K_WINSTA WindowStation)
 {
-    PW32K_PROCESS W32Process = W32kGetCurrentProcess();
+    PVOID *Slot = W32kWindowStationFullState(WindowStation);
     PW32K_CLIPBOARD Clipboard;
-    PVOID *Slot;
 
     ASSERT(W32kIsUserLockedExclusive());
 
-    if (W32Process == NULL || W32Process->WindowStation == NULL || !W32kHasWindowStationAccess(WINSTA_ACCESSCLIPBOARD))
-    {
-        W32kSetLastError(ERROR_ACCESS_DENIED);
-        return NULL;
-    }
-    Slot = W32kWindowStationFullState(W32Process->WindowStation);
     if (*Slot != NULL)
         return *Slot;
     Clipboard = ExAllocatePoolZero(PagedPool, sizeof(*Clipboard), W32K_TAG_CLIPBOARD);
@@ -111,6 +105,22 @@ W32kProcessClipboard(VOID)
     InitializeListHead(&Clipboard->Formats);
     *Slot = Clipboard;
     return Clipboard;
+}
+
+static
+PW32K_CLIPBOARD
+W32kProcessClipboard(VOID)
+{
+    PW32K_PROCESS W32Process = W32kGetCurrentProcess();
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (W32Process == NULL || W32Process->WindowStation == NULL || !W32kHasWindowStationAccess(WINSTA_ACCESSCLIPBOARD))
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return NULL;
+    }
+    return W32kWindowStationClipboard(W32Process->WindowStation);
 }
 
 static
@@ -265,8 +275,8 @@ W32kNotifyListeners(
     for (Index = 0; Index < Clipboard->ListenCount; Index++)
     {
         Window = W32kValidateWindow(Clipboard->Listeners[Index]);
-        if (Window != NULL && W32kThreadQueue(Window->Thread) != NULL)
-            W32kPostMessage(W32kThreadQueue(Window->Thread), Clipboard->Listeners[Index], WM_CLIPBOARDUPDATE, 0, 0);
+        if (Window != NULL && W32kWindowQueue(Window) != NULL)
+            W32kPostMessage(W32kWindowQueue(Window), Clipboard->Listeners[Index], WM_CLIPBOARDUPDATE, 0, 0);
     }
     return Clipboard->Viewer;
 }
@@ -339,15 +349,54 @@ W32kRemoveListener(
 }
 
 static
+BOOLEAN
+W32kHandlesDrawClipboard(
+    _In_ PW32K_QUEUE Queue,
+    _In_ HWND Viewer)
+{
+    PW32K_SENT_MESSAGE Sent;
+    PLIST_ENTRY Entry;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Queue->DrawingViewer == Viewer)
+        return TRUE;
+    for (Entry = Queue->Receiving.Flink; Entry != &Queue->Receiving; Entry = Entry->Flink)
+    {
+        Sent = CONTAINING_RECORD(Entry, W32K_SENT_MESSAGE, Link);
+        if (Sent->Message == WM_DRAWCLIPBOARD && Sent->Window == Viewer)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+/* A viewer that changes the clipboard while it handles WM_DRAWCLIPBOARD does not get the message again */
+static
 VOID
 W32kNotifyViewer(
     _In_opt_ HWND Viewer,
     _In_opt_ HWND Owner)
 {
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_QUEUE Queue = (W32Thread != NULL) ? W32kThreadQueue(W32Thread) : NULL;
+    HWND Outer;
+
     ASSERT(W32kIsUserLockedExclusive());
 
-    if (Viewer != NULL)
+    if (Viewer == NULL)
+        return;
+    if (Queue == NULL)
+    {
         W32kSendNotifyMessage(Viewer, WM_DRAWCLIPBOARD, (WPARAM)Owner, 0);
+        return;
+    }
+    if (W32kHandlesDrawClipboard(Queue, Viewer))
+        return;
+    Outer = Queue->DrawingViewer;
+    Queue->DrawingViewer = Viewer;
+    W32kSendNotifyMessage(Viewer, WM_DRAWCLIPBOARD, (WPARAM)Owner, 0);
+    ASSERT(Queue->DrawingViewer == Viewer);
+    Queue->DrawingViewer = Outer;
 }
 
 static
@@ -689,6 +738,8 @@ NtUserEmptyClipboard(VOID)
     PW32K_FULL_PROCESS FullProcess;
     PW32K_CLIPBOARD Clipboard;
     LIST_ENTRY FreeList;
+    BOOLEAN Delivered;
+    HWND Owner;
 
     PAGED_CODE();
 
@@ -707,9 +758,15 @@ NtUserEmptyClipboard(VOID)
         W32kLeaveUser();
         return FALSE;
     }
-    if (Clipboard->Owner != NULL)
-        W32kSendMessageTimeout(Clipboard->Owner, WM_DESTROYCLIPBOARD, 0, 0, SMTO_ABORTIFHUNG,
-                               W32K_CLIP_DESTROY_TIMEOUT, NULL);
+    Owner = Clipboard->Owner;
+    if (Owner != NULL)
+    {
+        W32kSendMessageTimeout(Owner, WM_DESTROYCLIPBOARD, 0, 0, SMTO_ABORTIFHUNG, W32K_CLIP_DESTROY_TIMEOUT,
+                               &Delivered);
+        /* An owner that did not answer in time still learns of its loss once it reads its messages */
+        if (!Delivered && W32kValidateWindow(Owner) != NULL)
+            W32kSendNotifyMessage(Owner, WM_DESTROYCLIPBOARD, 0, 0);
+    }
     FullProcess = W32kClipboardProcess();
     if (FullProcess == NULL || !W32kClipboardOpenedByCaller(Clipboard))
     {
@@ -1169,6 +1226,48 @@ NtUserRemoveClipboardFormatListener(
     if (!Removed)
         W32kSetLastError(ERROR_INVALID_PARAMETER);
     return Removed;
+}
+
+/* PrintScreen replaces the content of the clipboard of the input desktop; a program that has it open keeps it */
+VOID
+W32kSetClipboardPicture(
+    _In_ __drv_aliasesMem PVOID Picture,
+    _In_ SIZE_T Size)
+{
+    PW32K_DESKTOP Desktop = W32kGetInputDesktop();
+    PW32K_CLIPBOARD Clipboard = NULL;
+    PW32K_CLIP_FORMAT Format;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Size > sizeof(BITMAP));
+
+    if (Desktop != NULL)
+        Clipboard = W32kWindowStationClipboard(Desktop->WindowStation);
+    if (Clipboard == NULL || Clipboard->OpenThread != NULL)
+    {
+        ExFreePoolWithTag(Picture, W32K_TAG_CLIPBOARD);
+        return;
+    }
+    if (Clipboard->Owner != NULL)
+        W32kSendNotifyMessage(Clipboard->Owner, WM_DESTROYCLIPBOARD, 0, 0);
+    ASSERT(Clipboard->OpenThread == NULL);
+    W32kFreeClipboardFormats(Clipboard);
+    Clipboard->Owner = NULL;
+    Clipboard->Rendering = 0;
+    Clipboard->OpenSeqno = Clipboard->Seqno++;
+    Format = W32kAddFormat(Clipboard, CF_BITMAP);
+    if (Format != NULL)
+    {
+        Format->Seqno = Clipboard->Seqno++;
+        Format->Data = Picture;
+        Format->Size = Size;
+    }
+    else
+    {
+        ExFreePoolWithTag(Picture, W32K_TAG_CLIPBOARD);
+    }
+    W32kNotifyViewer(W32kCloseClipboardState(Clipboard), NULL);
 }
 
 VOID

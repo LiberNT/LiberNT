@@ -322,7 +322,7 @@ KeSetProcess(
     else
     {
         Thread = KeGetCurrentThread();
-        Thread->WaitNext = TRUE;
+        KiSetThreadMiscFlag(Thread, KTHREAD_WAIT_NEXT_BIT);
         Thread->WaitIrql = OldIrql;
     }
 
@@ -857,6 +857,26 @@ static PVOID volatile KiCompactServiceTables[KI_COMPACT_SERVICE_TABLES];
 
 VOID
 NTAPI
+KiRecordCompactServiceTable(
+    _In_ PVOID Table)
+{
+    PVOID Recorded;
+    ULONG i;
+
+    ASSERT(Table != NULL);
+
+    for (i = 0; i < KI_COMPACT_SERVICE_TABLES; i++)
+    {
+        Recorded = InterlockedCompareExchangePointer((PVOID volatile *)&KiCompactServiceTables[i], Table, NULL);
+        if (Recorded == NULL || Recorded == Table)
+            return;
+    }
+
+    ASSERT(FALSE);
+}
+
+VOID
+NTAPI
 KeCompactServiceTable(
     _In_ PVOID ImageBase,
     _Inout_updates_(Limit) PULONG Table,
@@ -865,7 +885,6 @@ KeCompactServiceTable(
 {
     ULONG TableRva;
     ULONG i;
-    PVOID Recorded;
 
     ASSERT(ImageBase != NULL);
     ASSERT(Table != NULL);
@@ -881,14 +900,7 @@ KeCompactServiceTable(
         Table[i] = ((Table[i] - TableRva) << 4) | ((ULONG)Arguments[i] / sizeof(ULONG));
     }
 
-    for (i = 0; i < KI_COMPACT_SERVICE_TABLES; i++)
-    {
-        Recorded = InterlockedCompareExchangePointer((PVOID volatile *)&KiCompactServiceTables[i], Table, NULL);
-        if (Recorded == NULL || Recorded == Table)
-            return;
-    }
-
-    ASSERT(FALSE);
+    KiRecordCompactServiceTable(Table);
 }
 
 BOOLEAN

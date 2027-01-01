@@ -1,6 +1,8 @@
 
 #pragma once
 
+#include <gdihandle.h>
+
 extern HBITMAP ghbmp1, ghbmp1_InvCol, ghbmp1_RB, ghbmp4, ghbmp8, ghbmp16, ghbmp24, ghbmp32;
 extern HBITMAP ghbmpDIB1, ghbmpDIB1_InvCol, ghbmpDIB1_RB, ghbmpDIB4, ghbmpDIB8, ghbmpDIB16, ghbmpDIB24, ghbmpDIB32;
 extern HDC ghdcDIB1, ghdcDIB1_InvCol, ghdcDIB1_RB, ghdcDIB4, ghdcDIB8, ghdcDIB16, ghdcDIB24, ghdcDIB32;
@@ -24,7 +26,7 @@ extern MYPAL gpal;
 
 BOOL GdiToolsInit(void);
 
-PENTRY
+PGDI_TABLE_CELL
 GdiQueryTable(
     VOID);
 
@@ -35,7 +37,7 @@ GdiIsHandleValid(
 BOOL
 GdiIsHandleValidEx(
     _In_ HGDIOBJ hobj,
-    _In_ GDILOOBJTYPE ObjectType);
+    _In_ ULONG ObjectType);
 
 PVOID
 GdiGetHandleUserData(

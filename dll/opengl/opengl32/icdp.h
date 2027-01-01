@@ -73,6 +73,8 @@ struct icd_dc
 };
 
 struct icd_dc *icd_get_dc( HDC hdc );
+struct icd_driver *icd_dc_driver( const struct icd_dc *dc );
+BOOL icd_is_software( const struct opengl_funcs *funcs );
 struct icd_driver *icd_get_driver( HDC hdc, LUID *adapter_luid, BOOL *adapter_luid_valid );
 BOOL icd_query_wddm_icd( HDC hdc, WCHAR dll_name[MAX_PATH], ULONG *version, ULONG *flags, LUID *adapter_luid );
 NTSTATUS icd_open_adapter_from_window_monitor( HDC hdc, D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME *open );

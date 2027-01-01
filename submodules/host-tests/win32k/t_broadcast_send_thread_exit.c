@@ -7,6 +7,7 @@
 
 #include "subsystems/win/win32k/win32kfull/message.c"
 #include <hostrt.h>
+#include "unscaled.h"
 #include <setjmp.h>
 
 static LONG LockDepth;
@@ -34,12 +35,13 @@ BOOLEAN NTAPI W32kIsUserLockedExclusive(VOID) { return LockDepth > 0; }
 PW32K_THREAD NTAPI W32kGetCurrentThread(VOID) { return &Thread; }
 PW32K_WINDOW W32kGetDesktopWindow(PW32K_DESKTOP Target) { HOST_CHECK(Target == &Desktop); return &DesktopWindow; }
 PW32K_WINDOW W32kValidateWindow(HWND Handle) { return Handle == WINDOW_HANDLE ? &Window : NULL; }
+PVOID NTAPI PsGetCurrentThreadTeb(VOID) { return NULL; }
 BOOLEAN W32kIsHooked(INT Id) { (VOID)Id; return FALSE; }
 
-VOID W32kCallWndProcHooks(INT Id, PW32K_WINDOW Target, UINT Message, WPARAM WParam, LPARAM LParam, BOOLEAN KernelLParam,
+VOID W32kCallWndProcHooks(INT Id, PW32K_WINDOW Target, UINT Message, WPARAM WParam, LPARAM LParam, SIZE_T Packed,
                           BOOLEAN OtherThread, LRESULT Result)
 {
-    (VOID)Id; (VOID)Target; (VOID)Message; (VOID)WParam; (VOID)LParam; (VOID)KernelLParam; (VOID)OtherThread; (VOID)Result;
+    (VOID)Id; (VOID)Target; (VOID)Message; (VOID)WParam; (VOID)LParam; (VOID)Packed; (VOID)OtherThread; (VOID)Result;
 }
 
 VOID NTAPI W32kReferenceUserObject(PVOID Object)

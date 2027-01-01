@@ -25,6 +25,7 @@
  */
 
 #include "gdi/gdip.h"
+#include "dpivirt.h"
 
 #define W32K_TAG_CURSOR 'rC3W'
 
@@ -68,6 +69,13 @@ typedef struct _W32K_CURSOR_DATA
     DWORD *FrameSeq;
     DWORD *FrameRates;
 } W32K_CURSOR_DATA, *PW32K_CURSOR_DATA;
+
+typedef struct _W32K_CURSOR_QUERY
+{
+    BOOL Icon;
+    LONG Width;
+    LONG Height;
+} W32K_CURSOR_QUERY, *PW32K_CURSOR_QUERY;
 
 typedef struct _W32K_ICON_CACHE_SESSION
 {
@@ -241,6 +249,20 @@ W32kAdoptSystemCursor(
             W32kDisownUserObject(Frame);
     }
     return TRUE;
+}
+
+/* LoadImage does not find the image any more */
+VOID
+W32kForgetSharedImage(
+    _Inout_ PW32K_CURSOR Cursor)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Cursor->Shared);
+
+    if (!Cursor->Cached)
+        return;
+    RemoveEntryList(&Cursor->CacheLink);
+    Cursor->Cached = FALSE;
 }
 
 BOOL
@@ -777,7 +799,7 @@ NtUserGetRequiredCursorSizes(
 
     W32kEnterUserShared();
     /* TODO: the CursorBaseSize of the cursor scheme, and one size for each DPI once the displays have their own */
-    Size = (UINT)W32kGetSystemMetric(SM_CXCURSOR) * W32kGetMonitorDpiLocked(NULL) / USER_DEFAULT_SCREEN_DPI;
+    Size = (UINT)W32kGetSystemMetric(SM_CXCURSOR);
     W32kLeaveUser();
     _SEH2_TRY
     {
@@ -804,6 +826,35 @@ NtUserGetRequiredCursorSizes(
     return TRUE;
 }
 
+static
+BOOLEAN
+W32kIsSameResource(
+    _In_opt_ PCWSTR First,
+    _In_opt_ PCWSTR Second)
+{
+    if (IS_INTRESOURCE(First) || IS_INTRESOURCE(Second))
+        return First == Second;
+    return _wcsicmp(First, Second) == 0;
+}
+
+/* A system image matches whatever its size */
+static
+BOOLEAN
+W32kIsCursorOfSize(
+    _In_ PW32K_CURSOR Cursor,
+    _In_ const W32K_CURSOR_QUERY *Query)
+{
+    PW32K_CURSOR Frame;
+
+    ASSERT(W32kIsUserLocked());
+
+    if (Cursor->Header.Owner == NULL)
+        return TRUE;
+    Frame = W32kCursorFrame(Cursor, 0);
+    return Frame != NULL && (Query->Width == 0 || Frame->Frame.Width == Query->Width) &&
+           (Query->Height == 0 || Frame->Frame.Height == Query->Height);
+}
+
 HICON
 APIENTRY
 NtUserFindExistingCursorIcon(
@@ -811,28 +862,58 @@ NtUserFindExistingCursorIcon(
     _In_opt_ PUNICODE_STRING ResName,
     _In_opt_ PVOID Desc)
 {
-    UNICODE_STRING Name;
+    W32K_CURSOR_QUERY Query;
+    UNICODE_STRING Name = {0}, ResCopy = {0};
+    NTSTATUS Status = STATUS_SUCCESS;
     PLIST_ENTRY Entry;
     PW32K_CURSOR Cursor;
+    PWSTR Resource = NULL;
     HICON Result = NULL;
 
-    UNREFERENCED_PARAMETER(ResName);
-    /* FIXME: Wine passes the resource handle as the third argument; Windows passes its cursor data */
+    _SEH2_TRY
+    {
+        ProbeForRead(Desc, sizeof(Query), sizeof(ULONG));
+        Query = *(volatile W32K_CURSOR_QUERY *)Desc;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return NULL;
+    }
     if (Module == NULL || !W32kCaptureName(Module, FALSE, &Name, NULL) || Name.Buffer == NULL)
         return NULL;
+    if (!W32kCaptureName(ResName, TRUE, &ResCopy, &Resource))
+    {
+        ExFreePoolWithTag(Name.Buffer, W32K_TAG_CURSOR);
+        return NULL;
+    }
 
     W32kEnterUserShared();
     for (Entry = W32kIconCache.Flink; Entry != &W32kIconCache; Entry = Entry->Flink)
     {
         Cursor = CONTAINING_RECORD(Entry, W32K_CURSOR, CacheLink);
         ASSERT(Cursor->Cached);
-        if (Cursor->Rsrc != (HANDLE)Desc || !RtlEqualUnicodeString(&Cursor->Module, &Name, TRUE))
+        if (Cursor->Header.Owner != NULL && Cursor->Header.Owner != W32kGetCurrentProcess())
             continue;
+        if (!Cursor->IsIcon != !Query.Icon || !W32kIsSameResource(Cursor->ResName, Resource) ||
+            !RtlEqualUnicodeString(&Cursor->Module, &Name, TRUE) || !W32kIsCursorOfSize(Cursor, &Query))
+        {
+            continue;
+        }
         Result = (HICON)Cursor->Header.Handle;
         break;
     }
     W32kLeaveUser();
     ExFreePoolWithTag(Name.Buffer, W32K_TAG_CURSOR);
+    if (ResCopy.Buffer != NULL)
+        ExFreePoolWithTag(ResCopy.Buffer, W32K_TAG_CURSOR);
+    if (Result == NULL)
+        W32kSetLastError(ERROR_INVALID_CURSOR_HANDLE);
     return Result;
 }
 
@@ -876,6 +957,36 @@ NtUserDestroyCursor(
     return !InUse;
 }
 
+/* The shared images of the system have the size of the display; an unaware program is shown them at 96 DPI */
+static
+BOOLEAN
+W32kIsCallerScaledCursor(
+    _In_ PW32K_CURSOR Cursor)
+{
+    return Cursor->Shared && Cursor->Header.Owner == NULL && W32kCallerVirtualDpi() != 0;
+}
+
+static
+VOID
+W32kCallerCursorSize(
+    _In_ PW32K_CURSOR Cursor,
+    _Inout_ PLONG Width,
+    _Inout_ PLONG Height)
+{
+    ULONG Dpi = W32kCallerVirtualDpi();
+
+    ASSERT(Dpi != 0);
+
+    if (!Cursor->IsIcon && *Width == W32kGetSystemMetric(SM_CXCURSOR) && *Height == W32kGetSystemMetric(SM_CYCURSOR))
+    {
+        *Width = W32kGetSystemMetricForDpi(SM_CXCURSOR, W32K_DEFAULT_DPI);
+        *Height = W32kGetSystemMetricForDpi(SM_CYCURSOR, W32K_DEFAULT_DPI);
+        return;
+    }
+    *Width = max(W32kDpiToLogical(*Width, Dpi), 1);
+    *Height = max(W32kDpiToLogical(*Height, Dpi), 1);
+}
+
 BOOL
 APIENTRY
 NtUserGetIconSize(
@@ -898,7 +1009,10 @@ NtUserGetIconSize(
         return FALSE;
     }
     FrameWidth = (LONG)Frame->Frame.Width;
-    FrameHeight = (LONG)Frame->Frame.Height * 2;
+    FrameHeight = (LONG)Frame->Frame.Height;
+    if (W32kIsCallerScaledCursor(Cursor))
+        W32kCallerCursorSize(Cursor, &FrameWidth, &FrameHeight);
+    FrameHeight *= 2;
     W32kLeaveUser();
     _SEH2_TRY
     {
@@ -946,7 +1060,7 @@ NtUserGetCursorFrameInfo(
             }
             else if (IconSteps == 1)
             {
-                Steps = ~0UL;
+                Steps = 1;
                 Rate = Cursor->Delay;
             }
             else
@@ -975,15 +1089,53 @@ NtUserGetCursorFrameInfo(
     return Result;
 }
 
+/* Nearest pixels, in the format of the bitmap */
+static
+VOID
+W32kShrinkBitmapRow(
+    _Out_ PUCHAR Target,
+    _In_ const UCHAR *Source,
+    _In_ LONG TargetWidth,
+    _In_ LONG SourceWidth,
+    _In_ ULONG BitsPerPixel)
+{
+    ULONG Bytes = BitsPerPixel / 8;
+    ULONG Mask = (1UL << (BitsPerPixel & 7)) - 1;
+    ULONG Shift;
+    ULONG Value;
+    ULONG Bit;
+    LONG From;
+    LONG X;
+
+    for (X = 0; X < TargetWidth; X++)
+    {
+        From = (LONG)((LONGLONG)X * SourceWidth / TargetWidth);
+        ASSERT(From >= 0 && From < SourceWidth);
+        if (Bytes != 0)
+        {
+            RtlCopyMemory(Target + (SIZE_T)X * Bytes, Source + (SIZE_T)From * Bytes, Bytes);
+            continue;
+        }
+        Bit = (ULONG)From * BitsPerPixel;
+        Shift = 8 - BitsPerPixel - (Bit & 7);
+        Value = ((ULONG)Source[Bit / 8] >> Shift) & Mask;
+        Bit = (ULONG)X * BitsPerPixel;
+        Shift = 8 - BitsPerPixel - (Bit & 7);
+        Target[Bit / 8] = (UCHAR)((Target[Bit / 8] & ~(Mask << Shift)) | (Value << Shift));
+    }
+}
+
 static
 HBITMAP
 W32kCopyBitmapForCaller(
-    _In_opt_ HBITMAP Handle)
+    _In_opt_ HBITMAP Handle,
+    _In_ const SIZE *Original,
+    _In_ const SIZE *Scaled)
 {
     PW32K_BITMAP Bitmap, Copy;
     HBITMAP CopyHandle;
     SURFOBJ *Source, *Target;
-    ULONG Row, RowBytes;
+    LONG Width, Height, Row, From;
 
     if (Handle == NULL)
         return NULL;
@@ -995,17 +1147,26 @@ W32kCopyBitmapForCaller(
         W32kDereferenceGdiObject(Bitmap);
         return NULL;
     }
-    Copy = W32kCreateBitmapObject(Bitmap->Info.bmWidth, Bitmap->Info.bmHeight, Bitmap->Info.bmBitsPixel, 0,
-                                  &CopyHandle);
+    Width = Bitmap->Info.bmWidth;
+    Height = Bitmap->Info.bmHeight;
+    /* The mask of an image without colors is twice as high */
+    if (Scaled->cx != Original->cx || Scaled->cy != Original->cy)
+    {
+        Width = max(W32kDpiMulDiv(Width, Scaled->cx, Original->cx), 1);
+        Height = max(W32kDpiMulDiv(Height, Scaled->cy, Original->cy), 1);
+    }
+    Copy = W32kCreateBitmapObject(Width, Height, Bitmap->Info.bmBitsPixel, 0, &CopyHandle);
     if (Copy != NULL)
     {
         Source = &Bitmap->Surface.SurfObj;
         Target = &Copy->Surface.SurfObj;
-        RowBytes = ((ULONG)Target->sizlBitmap.cx * Bitmap->Info.bmBitsPixel + 7) / 8;
-        for (Row = 0; Row < (ULONG)Target->sizlBitmap.cy; Row++)
+        for (Row = 0; Row < Height; Row++)
         {
-            RtlCopyMemory((PUCHAR)Target->pvScan0 + (LONG_PTR)Row * Target->lDelta,
-                          (PUCHAR)Source->pvScan0 + (LONG_PTR)Row * Source->lDelta, RowBytes);
+            From = (LONG)((LONGLONG)Row * Bitmap->Info.bmHeight / Height);
+            ASSERT(From >= 0 && From < Bitmap->Info.bmHeight);
+            W32kShrinkBitmapRow((PUCHAR)Target->pvScan0 + (LONG_PTR)Row * Target->lDelta,
+                                (const UCHAR *)Source->pvScan0 + (LONG_PTR)From * Source->lDelta, Width,
+                                Bitmap->Info.bmWidth, Bitmap->Info.bmBitsPixel);
         }
         W32kDereferenceGdiObject(Copy);
     }
@@ -1025,6 +1186,8 @@ NtUserGetIconInfo(
 {
     PW32K_CURSOR Cursor, Frame;
     ICONINFO Local;
+    SIZE Original;
+    SIZE Scaled;
     UNICODE_STRING UserName;
     PWSTR Resource = NULL;
     UNICODE_STRING ModuleCopy = {0};
@@ -1049,8 +1212,16 @@ NtUserGetIconInfo(
     Local.xHotspot = (DWORD)Frame->Frame.Hotspot.x;
     Local.yHotspot = (DWORD)Frame->Frame.Hotspot.y;
     HasColor = Frame->Frame.Color != NULL;
-    Local.hbmColor = W32kCopyBitmapForCaller(Frame->Frame.Color);
-    Local.hbmMask = W32kCopyBitmapForCaller(Frame->Frame.Mask);
+    Original.cx = Scaled.cx = (LONG)Frame->Frame.Width;
+    Original.cy = Scaled.cy = (LONG)Frame->Frame.Height;
+    if (W32kIsCallerScaledCursor(Cursor))
+    {
+        W32kCallerCursorSize(Cursor, &Scaled.cx, &Scaled.cy);
+        Local.xHotspot = (DWORD)W32kDpiMulDiv(Frame->Frame.Hotspot.x, Scaled.cx, Original.cx);
+        Local.yHotspot = (DWORD)W32kDpiMulDiv(Frame->Frame.Hotspot.y, Scaled.cy, Original.cy);
+    }
+    Local.hbmColor = W32kCopyBitmapForCaller(Frame->Frame.Color, &Original, &Scaled);
+    Local.hbmMask = W32kCopyBitmapForCaller(Frame->Frame.Mask, &Original, &Scaled);
     if (Cursor->Module.Length != 0)
     {
         ModuleCopy.Buffer = ExAllocatePoolWithTag(PagedPool, Cursor->Module.Length, W32K_TAG_CURSOR);
@@ -1212,12 +1383,31 @@ NtUserDrawIconEx(
     _In_ ULONG_PTR Argument10,
     _In_ ULONG_PTR Argument11)
 {
+    PW32K_CURSOR Cursor;
+    PW32K_CURSOR Frame;
+    SIZE Size;
     BOOL Result;
 
     /* FIXME: the tenth and eleventh arguments are not measured and are ignored */
     UNREFERENCED_PARAMETER(Argument10);
     UNREFERENCED_PARAMETER(Argument11);
+    W32kMergeFramesUnder(Dc, NULL);
     W32kEnterUserShared();
+    /* The default size is the one the program sees */
+    Cursor = (Width == 0 || Height == 0) && W32kCallerVirtualDpi() != 0 ? W32kValidateCursor(Handle) : NULL;
+    if (Cursor != NULL && (Flags & DI_DEFAULTSIZE))
+    {
+        Width = Width != 0 ? Width : W32kGetSystemMetricForDpi(SM_CXICON, W32K_DEFAULT_DPI);
+        Height = Height != 0 ? Height : W32kGetSystemMetricForDpi(SM_CYICON, W32K_DEFAULT_DPI);
+    }
+    else if (Cursor != NULL && W32kIsCallerScaledCursor(Cursor) && (Frame = W32kCursorFrame(Cursor, Step)) != NULL)
+    {
+        Size.cx = (LONG)Frame->Frame.Width;
+        Size.cy = (LONG)Frame->Frame.Height;
+        W32kCallerCursorSize(Cursor, &Size.cx, &Size.cy);
+        Width = Width != 0 ? Width : Size.cx;
+        Height = Height != 0 ? Height : Size.cy;
+    }
     Result = W32kDrawIcon(Dc, X, Y, Handle, Width, Height, Step, Brush, Flags);
     W32kLeaveUser();
     return Result;

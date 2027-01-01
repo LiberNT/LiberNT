@@ -6,18 +6,23 @@
  */
 
 #include "userp.h"
+#include "arrange.h"
+#include <kbd.h>
+#include <ime.h>
 
 #define W32K_KEY_EXTENDED 0x01000000
 #define W32K_KEY_CONTEXT 0x20000000
 #define W32K_KEY_PREVIOUS 0x40000000
 #define W32K_KEY_TRANSITION 0x80000000
 
-/* Set once Alt combined with another key into a system key: releasing Alt is then a plain key-up */
+/* Set once Alt combined with another key into a system key: releasing Alt is then a plain key-up, until Alt is pressed
+ * without Ctrl again */
 typedef struct _W32K_KEYBOARD_SESSION
 {
     BOOLEAN W32kAltCombination;
     PW32K_THREAD W32kInputBlocker;
     UCHAR W32kSasModifiers;
+    UCHAR W32kPhysicalModifiers;
 } W32K_KEYBOARD_SESSION;
 
 W32K_DEFINE_SESSION_PART(W32kKeyboardSession, W32K_KEYBOARD_SESSION, NULL);
@@ -26,6 +31,7 @@ W32K_DEFINE_SESSION_PART(W32kKeyboardSession, W32K_KEYBOARD_SESSION, NULL);
 #define W32kAltCombination (W32kKeyboardSessionOf()->W32kAltCombination)
 #define W32kInputBlocker (W32kKeyboardSessionOf()->W32kInputBlocker)
 #define W32kSasModifiers (W32kKeyboardSessionOf()->W32kSasModifiers)
+#define W32kPhysicalModifiers (W32kKeyboardSessionOf()->W32kPhysicalModifiers)
 
 /* The physical Ctrl and Alt keys, by their scan code set 1 codes: tracked apart from the key state, which a blocked input leaves untouched */
 #define W32K_SAS_LCONTROL 0x01
@@ -131,7 +137,8 @@ W32kPostInputMessage(
     ASSERT(Input != NULL);
     ASSERT(Queue != NULL);
     ASSERT(Queue->Input == Input);
-    ASSERT(WakeBit == QS_KEY || WakeBit == QS_MOUSEMOVE || WakeBit == QS_MOUSEBUTTON || WakeBit == QS_RAWINPUT);
+    ASSERT(WakeBit == QS_KEY || WakeBit == QS_MOUSEMOVE || WakeBit == QS_MOUSEBUTTON || WakeBit == QS_RAWINPUT ||
+           WakeBit == QS_POINTER);
 
     if (Queue->Exiting)
         return NULL;
@@ -153,12 +160,54 @@ W32kPostInputMessage(
     Entry->Translated = (WakeBit == QS_KEY || WakeBit == QS_RAWINPUT);
     if (Source != NULL)
         Entry->Source = *Source;
-    if (WakeBit == QS_KEY || WakeBit == QS_MOUSEBUTTON)
+    if ((WakeBit == QS_KEY && Message != WM_KEYUP && Message != WM_SYSKEYUP) ||
+        (WakeBit == QS_MOUSEBUTTON && Message != WM_MOUSEWHEEL && Message != WM_MOUSEHWHEEL))
         W32kForegroundInputEvent(Window->Thread,
                                  (Message == WM_KEYDOWN || Message == WM_SYSKEYDOWN) && WParam == VK_MENU);
     InsertTailList(&Input->Messages, &Entry->Link);
     W32kWakeQueue(Queue, WakeBit);
     return Entry;
+}
+
+/* A key goes to the window that has the focus when it is read; without a focus window it is a system key of the active one */
+VOID
+W32kRetargetKeys(
+    _In_ PW32K_INPUT_QUEUE Input)
+{
+    PW32K_WINDOW Target = (PW32K_WINDOW)(Input->Focus != NULL ? Input->Focus : Input->Active);
+    PW32K_INPUT_MESSAGE Entry;
+    PW32K_QUEUE Previous;
+    PLIST_ENTRY Link;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Target == NULL || W32kThreadQueue(Target->Thread) == NULL || W32kThreadQueue(Target->Thread)->Exiting)
+        return;
+    for (Link = Input->Messages.Flink; Link != &Input->Messages; Link = Link->Flink)
+    {
+        Entry = CONTAINING_RECORD(Link, W32K_INPUT_MESSAGE, Link);
+        if (Entry->WakeBit != QS_KEY || Entry->Busy || Entry->Dead)
+            continue;
+        if (Input->Focus == NULL && !Entry->WithoutFocus && Entry->Message.message < WM_SYSKEYDOWN)
+        {
+            Entry->Message.message += WM_SYSKEYDOWN - WM_KEYDOWN;
+            Entry->WithoutFocus = TRUE;
+        }
+        else if (Input->Focus != NULL && Entry->WithoutFocus)
+        {
+            ASSERT(Entry->Message.message >= WM_SYSKEYDOWN);
+            Entry->Message.message -= WM_SYSKEYDOWN - WM_KEYDOWN;
+            Entry->WithoutFocus = FALSE;
+        }
+        Entry->Message.hwnd = W32kWindowHandle(Target);
+        if (Entry->Thread == Target->Thread)
+            continue;
+        Previous = W32kThreadQueue(Entry->Thread);
+        Entry->Thread = Target->Thread;
+        if (Previous != NULL)
+            W32kRefreshQueueBits(Previous);
+        W32kWakeQueue(W32kThreadQueue(Target->Thread), QS_KEY);
+    }
 }
 
 static
@@ -178,7 +227,6 @@ W32kHotKeyModifiers(VOID)
     return Modifiers;
 }
 
-static
 PW32K_WINDOW
 W32kKeyTarget(
     _Out_ PBOOLEAN System)
@@ -198,14 +246,38 @@ W32kKeyTarget(
     return Target;
 }
 
+/* The Alt and Ctrl keys as they were pressed: a key that a low-level hook swallows is missing from the key state */
+static
+VOID
+W32kTrackModifier(
+    _In_ UCHAR Vk,
+    _In_ BOOLEAN Up,
+    _In_ BOOLEAN Extended)
+{
+    UCHAR Bit;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Vk == VK_MENU)
+        Bit = Extended ? W32K_SAS_RALT : W32K_SAS_LALT;
+    else if (Vk == VK_CONTROL)
+        Bit = Extended ? W32K_SAS_RCONTROL : W32K_SAS_LCONTROL;
+    else
+        return;
+    if (Up)
+        W32kPhysicalModifiers &= ~Bit;
+    else
+        W32kPhysicalModifiers |= Bit;
+}
+
 static
 UINT
 W32kLowLevelKeyMessage(
     _In_ UCHAR Vk,
     _In_ BOOLEAN Up)
 {
-    BOOLEAN AltDown = (Vk == VK_MENU) ? !Up : W32kIsAsyncKeyDown(VK_MENU);
-    BOOLEAN ControlDown = (Vk == VK_CONTROL) ? !Up : W32kIsAsyncKeyDown(VK_CONTROL);
+    BOOLEAN AltDown = (Vk == VK_MENU) ? !Up : (W32kPhysicalModifiers & W32K_SAS_ALT) != 0;
+    BOOLEAN ControlDown = (Vk == VK_CONTROL) ? !Up : (W32kPhysicalModifiers & W32K_SAS_CONTROL) != 0;
 
     if (AltDown && !ControlDown)
         return Up ? WM_SYSKEYUP : WM_SYSKEYDOWN;
@@ -217,24 +289,24 @@ BOOLEAN
 W32kKeyboardHookBlocks(
     _In_ const KEYBDINPUT *Key,
     _In_ UCHAR Vk,
+    _In_ USHORT Scan,
     _In_ BOOLEAN Up,
     _In_ BOOLEAN Extended,
     _In_ BOOLEAN Injected,
     _In_ DWORD Time,
     _In_ UINT Message)
 {
-    BOOLEAN AltDown = (Vk == VK_MENU) ? !Up : W32kIsAsyncKeyDown(VK_MENU);
     KBDLLHOOKSTRUCT Info;
 
     ASSERT(W32kIsUserLockedExclusive());
 
     Info.vkCode = Vk;
-    Info.scanCode = Key->wScan;
+    Info.scanCode = Scan;
     /* TODO: LLKHF_LOWER_IL_INJECTED for input from a process of a lower integrity level */
     Info.flags = Injected ? LLKHF_INJECTED : 0;
     if (Extended)
         Info.flags |= LLKHF_EXTENDED;
-    if (AltDown)
+    if (Message == WM_SYSKEYDOWN || Message == WM_SYSKEYUP)
         Info.flags |= LLKHF_ALTDOWN;
     if (Up)
         Info.flags |= LLKHF_UP;
@@ -270,77 +342,96 @@ W32kRawKeyEvent(
     return W32kDeliverRawInput(RIM_TYPEKEYBOARD, Device, &Raw, sizeof(Raw), Time);
 }
 
+static
 VOID
-W32kKeyEvent(
+W32kSendKey(
     _In_ const KEYBDINPUT *Key,
     _In_opt_ HANDLE Device,
-    _In_ USHORT RawFlags)
+    _In_ USHORT RawFlags,
+    _In_ UCHAR Vk,
+    _In_ UCHAR Side,
+    _In_ BOOLEAN Up,
+    _In_ BOOLEAN ModeEnds)
 {
+    PW32K_INPUT_MESSAGE Entry;
     PW32K_WINDOW Target;
-    BOOLEAN Up = (Key->dwFlags & KEYEVENTF_KEYUP) != 0;
     BOOLEAN Extended = (Key->dwFlags & KEYEVENTF_EXTENDEDKEY) != 0;
     BOOLEAN Unicode = (Key->dwFlags & KEYEVENTF_UNICODE) != 0;
+    BOOLEAN IsPacket = Unicode && Vk == VK_PACKET;
+    BOOLEAN Right = Extended || Side == VK_RSHIFT;
     DWORD Time = Key->time ? Key->time : W32kGetTickCount();
-    BOOLEAN System;
+    BOOLEAN WithoutFocus;
+    BOOLEAN System = FALSE;
     BOOLEAN Previous = FALSE;
     BOOLEAN AltDown;
     BOOLEAN ControlDown;
     BOOLEAN NoLegacy = FALSE;
     INPUT_MESSAGE_SOURCE Source;
-    WCHAR Packet = 0;
-    USHORT Scan = Key->wScan;
-    UCHAR Specific = 0;
-    UCHAR Vk;
+    /* A packet carries its character in the scan code, all of it only when no virtual key comes along */
+    USHORT Scan = (Unicode && Key->wVk == 0) ? Key->wScan : (Key->wScan & 0xff);
+    UCHAR Specific = W32kSpecificKey(Vk, Right);
+    UCHAR HookVk;
     LPARAM LParam;
+    UINT Modifiers;
     UINT Message;
     POINT Point;
 
     ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Vk != 0);
+    ASSERT(Up || !ModeEnds);
+    ASSERT(Side == 0 || Specific != 0);
 
-    /* TODO: the hard error message box lifts a BlockInput block too */
-    if (Device != NULL && (Key->dwFlags & KEYEVENTF_SCANCODE) && W32kTrackSecureAttention(Key))
-        W32kInputBlocker = NULL;
-    if (W32kInputBlocked(Device == NULL))
+    W32kTrackModifier(Vk, Up, Extended);
+    Message = W32kLowLevelKeyMessage(Vk, Up);
+    HookVk = (Side != 0) ? Side : (Vk == VK_SHIFT) ? VK_LSHIFT : (Specific != 0) ? Specific : Vk;
+    if (W32kKeyboardHookBlocks(Key, HookVk, Scan, Up, Extended || Side == VK_RSHIFT, Device == NULL, Time, Message))
         return;
-    Target = W32kKeyTarget(&System);
-
     if (Unicode)
+        NoLegacy = W32kLegacyKeysSuppressed();
+    else
+        NoLegacy = W32kRawKeyEvent(Key, Device, RawFlags, Vk, Up, Extended, Time, Message);
+    Previous = W32kIsAsyncKeyDown(Vk);
+    if (IsPacket)
     {
-        Vk = VK_PACKET;
-        Packet = Key->wScan;
-        Scan = 0;
+        W32kUpdateAsyncKeyState(Vk, 0, !Up);
     }
     else
     {
-        if (Key->dwFlags & KEYEVENTF_SCANCODE)
-            Vk = W32kGenericKey(W32kVkFromScan((Target != NULL) ? Target->Thread : NULL, Scan, Extended));
-        else
-            Vk = W32kGenericKey((UCHAR)Key->wVk);
-        if (Vk == 0)
-            return;
-        Specific = W32kSpecificKey(Vk, Scan, Extended);
-    }
-    Message = W32kLowLevelKeyMessage(Vk, Up);
-    if (W32kKeyboardHookBlocks(Key, Vk, Up, Extended, Device == NULL, Time, Message))
-        return;
-    /* TODO: raw input for the Unicode packets */
-    if (!Unicode)
-        NoLegacy = W32kRawKeyEvent(Key, Device, RawFlags, Vk, Up, Extended, Time, Message);
-    if (!Unicode)
-    {
-        Previous = W32kIsAsyncKeyDown(Vk);
+        Modifiers = W32kHotKeyModifiers();
         W32kUpdateAsyncKeyState(Vk, Specific, !Up);
+        if (Up != !Previous)
+            W32kModifierHotKeyLocked(Vk, Modifiers, W32kHotKeyModifiers(), Up);
+        if (ModeEnds)
+            W32kEndKeyMode(NULL, Vk);
         W32kTooltipDismissKey(Vk, Up, Previous);
+        W32kTrackLayoutToggle(Vk, Up);
     }
-    W32kUpdateLastInputTime();
+    W32kUpdateLastInputTime(FALSE);
     /* TODO: RIDEV_NOHOTKEYS of the foreground application's raw input registration */
-    if (!Unicode && !Up && W32kDispatchHotKeyLocked(Vk, W32kHotKeyModifiers(), Previous))
+    if (!IsPacket && !Up && W32kDispatchHotKeyLocked(Vk, W32kHotKeyModifiers(), Previous))
+    {
+        if (Vk != VK_MENU && W32kIsAsyncKeyDown(VK_MENU))
+            W32kAltCombination = TRUE;
         return;
+    }
+    if (!IsPacket && !Up && W32kArrangeKey(Vk, W32kHotKeyModifiers()))
+        return;
+    if (!Up && Vk == VK_SNAPSHOT)
+    {
+        if (!Previous)
+            W32kSnapshotKeyPressed(W32kIsAsyncKeyDown(VK_MENU) && !W32kIsAsyncKeyDown(VK_CONTROL));
+        return;
+    }
     if (NoLegacy)
         return;
+    if (!IsPacket && W32kTaskSwitchKey(Vk, Up))
+    {
+        W32kAltCombination = TRUE;
+        return;
+    }
     /* TODO: the secure attention sequence sees the event first */
 
-    Target = W32kKeyTarget(&System);
+    Target = W32kKeyTarget(&WithoutFocus);
 
     AltDown = W32kIsAsyncKeyDown(VK_MENU);
     ControlDown = W32kIsAsyncKeyDown(VK_CONTROL);
@@ -351,28 +442,27 @@ W32kKeyEvent(
     if (Vk == VK_MENU)
     {
         if (!Up)
-            System = System || !ControlDown;
+            System = !ControlDown;
         else
-            System = System || !W32kAltCombination;
-        W32kAltCombination = FALSE;
+            System = !W32kAltCombination;
+        if (!Up && System)
+            W32kAltCombination = FALSE;
     }
-    else if (Vk == VK_F10)
+    else
     {
-        System = TRUE;
-    }
-    else if (AltDown && !ControlDown)
-    {
-        System = TRUE;
-        if (!Up)
+        System = Vk == VK_F10 || (AltDown && !ControlDown);
+        if (AltDown && System)
             W32kAltCombination = TRUE;
     }
 
+    WithoutFocus = WithoutFocus && !System;
+    System = System || WithoutFocus;
     if (Up)
         Message = System ? WM_SYSKEYUP : WM_KEYUP;
     else
         Message = System ? WM_SYSKEYDOWN : WM_KEYDOWN;
-    LParam = 1 | ((LPARAM)(Scan & 0xff) << 16);
-    if (Extended)
+    LParam = 1 | (IsPacket ? 0 : (LPARAM)(Scan & 0xff) << 16);
+    if (Extended && Vk != VK_SHIFT)
         LParam |= W32K_KEY_EXTENDED;
     if (AltDown)
         LParam |= W32K_KEY_CONTEXT;
@@ -383,8 +473,135 @@ W32kKeyEvent(
     Source.deviceType = IMDT_KEYBOARD;
     Source.originId = (Device != NULL) ? IMO_HARDWARE : IMO_INJECTED;
     W32kGetCursorPosition(&Point);
-    W32kPostInputMessage(Target, Message, Vk, (LPARAM)(ULONG)LParam, Time, Point, Key->dwExtraInfo, Packet, QS_KEY,
-                         &Source);
+    Entry = W32kPostInputMessage(Target, Message, Vk, (LPARAM)(ULONG)LParam, Time, Point, Key->dwExtraInfo,
+                                 IsPacket ? Scan : 0, QS_KEY, &Source);
+    if (Entry != NULL)
+    {
+        Entry->SpecificKey = Specific;
+        W32kGetKeyChange(Vk, Specific, &Entry->KeyChange);
+        Entry->Silent = Up && Specific != 0 && W32kIsAsyncKeyDown(Vk);
+        Entry->ModeEnds = ModeEnds;
+        Entry->WithoutFocus = WithoutFocus;
+    }
+}
+
+/* The two keys of a mode pair: the one that is on goes up and the other one down; its release does nothing */
+static
+VOID
+W32kToggleKeyMode(
+    _In_ const KEYBDINPUT *Key,
+    _In_opt_ HANDLE Device,
+    _In_ USHORT RawFlags,
+    _In_ UCHAR On,
+    _In_ UCHAR Off)
+{
+    BOOLEAN IsOn = W32kIsAsyncKeyLocked(On) && !W32kIsAsyncKeyLocked(Off);
+
+    if (Key->dwFlags & KEYEVENTF_KEYUP)
+        return;
+    W32kSendKey(Key, Device, RawFlags, IsOn ? On : Off, 0, TRUE, TRUE);
+    W32kSendKey(Key, Device, RawFlags, IsOn ? Off : On, 0, FALSE, FALSE);
+}
+
+static
+VOID
+W32kSelectKeyMode(
+    _In_ const KEYBDINPUT *Key,
+    _In_opt_ HANDLE Device,
+    _In_ USHORT RawFlags,
+    _In_ UCHAR Vk)
+{
+    UCHAR Old = VK_DBE_ALPHANUMERIC;
+
+    if (Key->dwFlags & KEYEVENTF_KEYUP)
+        return;
+    if (!W32kIsAsyncKeyLocked(Vk))
+    {
+        if (!W32kIsAsyncKeyLocked(VK_DBE_ALPHANUMERIC))
+        {
+            if (W32kIsAsyncKeyLocked(VK_DBE_HIRAGANA))
+                Old = VK_DBE_HIRAGANA;
+            else if (W32kIsAsyncKeyLocked(VK_DBE_KATAKANA))
+                Old = VK_DBE_KATAKANA;
+        }
+        W32kSendKey(Key, Device, RawFlags, Old, 0, TRUE, TRUE);
+    }
+    W32kSendKey(Key, Device, RawFlags, Vk, 0, FALSE, FALSE);
+}
+
+VOID
+W32kKeyEvent(
+    _In_ const KEYBDINPUT *Key,
+    _In_opt_ HANDLE Device,
+    _In_ USHORT RawFlags)
+{
+    PW32K_WINDOW Target;
+    PW32K_THREAD Thread;
+    BOOLEAN Up = (Key->dwFlags & KEYEVENTF_KEYUP) != 0;
+    BOOLEAN Extended = (Key->dwFlags & KEYEVENTF_EXTENDEDKEY) != 0;
+    BOOLEAN System;
+    UCHAR Param;
+    UCHAR Sent;
+    UCHAR Vk;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    /* TODO: the hard error message box lifts a BlockInput block too */
+    if (Device != NULL && (Key->dwFlags & KEYEVENTF_SCANCODE) && W32kTrackSecureAttention(Key))
+        W32kInputBlocker = NULL;
+    if (W32kInputBlocked(Device == NULL))
+        return;
+    W32kNoteInputSender(Device == NULL ? PsGetCurrentProcess() : NULL);
+    if ((Key->dwFlags & KEYEVENTF_UNICODE) && (Key->wVk == 0 || Key->wVk == VK_PACKET))
+    {
+        W32kSendKey(Key, Device, RawFlags, VK_PACKET, 0, Up, FALSE);
+        return;
+    }
+
+    Target = W32kKeyTarget(&System);
+    Thread = (Target != NULL) ? Target->Thread : NULL;
+    if (Key->dwFlags & KEYEVENTF_SCANCODE)
+        Sent = W32kVkFromScan(Thread, Key->wScan, Extended);
+    else
+        Sent = (UCHAR)Key->wVk;
+    Vk = W32kGenericKey(Sent);
+    if (Vk == 0)
+        return;
+
+    switch (W32kNlsKeyFunction(Thread, Vk, !Up, &Param))
+    {
+        case KBDNLS_NULL:
+        case KBDNLS_NOEVENT:
+            return;
+        case KBDNLS_SEND_PARAM_VK:
+            Vk = Param;
+            break;
+        case KBDNLS_KANALOCK:
+            Vk = VK_KANA;
+            break;
+        case KBDNLS_ALPHANUM:
+            W32kSelectKeyMode(Key, Device, RawFlags, VK_DBE_ALPHANUMERIC);
+            return;
+        case KBDNLS_HIRAGANA:
+            W32kSelectKeyMode(Key, Device, RawFlags, VK_DBE_HIRAGANA);
+            return;
+        case KBDNLS_KATAKANA:
+            W32kSelectKeyMode(Key, Device, RawFlags, VK_DBE_KATAKANA);
+            return;
+        case KBDNLS_SBCSDBCS:
+            W32kToggleKeyMode(Key, Device, RawFlags, VK_DBE_DBCSCHAR, VK_DBE_SBCSCHAR);
+            return;
+        case KBDNLS_ROMAN:
+            W32kToggleKeyMode(Key, Device, RawFlags, VK_DBE_ROMAN, VK_DBE_NOROMAN);
+            return;
+        case KBDNLS_CODEINPUT:
+            W32kToggleKeyMode(Key, Device, RawFlags, VK_DBE_CODEINPUT, VK_DBE_NOCODEINPUT);
+            return;
+        default:
+            break;
+    }
+    if (Vk != 0)
+        W32kSendKey(Key, Device, RawFlags, Vk, (Vk == W32kGenericKey(Sent) && Vk != Sent) ? Sent : 0, Up, FALSE);
 }
 
 ULONG
@@ -414,6 +631,21 @@ W32kHasInputMessages(
     return W32kInputMessageBits(Queue) != 0;
 }
 
+/* A key message tells whether the thread that takes it had the key down before */
+VOID
+W32kMarkPreviousKeyState(
+    _In_ PW32K_INPUT_QUEUE Input,
+    _Inout_ PMSG Message)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Message->wParam < RTL_NUMBER_OF(Input->KeyState));
+
+    if (Input->KeyState[Message->wParam] & W32K_KEY_DOWN)
+        Message->lParam |= W32K_KEY_PREVIOUS;
+    else
+        Message->lParam &= ~(LPARAM)W32K_KEY_PREVIOUS;
+}
+
 VOID
 W32kFreeInputMessage(
     _Inout_ PW32K_INPUT_MESSAGE Entry)
@@ -421,6 +653,13 @@ W32kFreeInputMessage(
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(!Entry->Busy);
 
+    if (Entry->Viewers != 0)
+    {
+        Entry->Dead = TRUE;
+        return;
+    }
+    if (Entry->Delegated == W32kInputDelegated)
+        W32kForgetDelegatedMessage(Entry);
     RemoveEntryList(&Entry->Link);
     W32kReleaseRawInput(Entry->RawInput);
     ExFreePoolWithTag(Entry, W32K_TAG_INPUT_MESSAGE);
@@ -572,7 +811,8 @@ W32kTranslateKeyMessage(
 
     if (Message->wParam == VK_PACKET)
     {
-        W32kPostMessage(Target, Message->hwnd, System ? WM_SYSCHAR : WM_CHAR, Queue->PacketChar, Message->lParam);
+        if (Queue->PacketChar != UNICODE_NULL)
+            W32kPostMessage(Target, Message->hwnd, System ? WM_SYSCHAR : WM_CHAR, Queue->PacketChar, Message->lParam);
         return TRUE;
     }
     Count = W32kToUnicode(W32Thread, (UINT)Message->wParam, (UINT)((Message->lParam >> 16) & 0xff),
@@ -740,6 +980,26 @@ NtUserInjectMouseInput(
     return W32kInjectInputArray(Inputs, Count, FALSE);
 }
 
+/* The state follows the messages the threads read. Without a waiting one it follows the keyboard. */
+SHORT
+W32kReadKeyState(
+    _Inout_ PW32K_INPUT_QUEUE Input,
+    _In_ UCHAR Vk)
+{
+    PLIST_ENTRY Entry;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    for (Entry = Input->Messages.Flink; Entry != &Input->Messages; Entry = Entry->Flink)
+    {
+        if (CONTAINING_RECORD(Entry, W32K_INPUT_MESSAGE, Link)->WakeBit & (QS_KEY | QS_MOUSEBUTTON))
+            break;
+    }
+    if (Entry == &Input->Messages)
+        W32kSyncKeyState(Input);
+    return W32kGetKeyState(Input, Vk);
+}
+
 SHORT
 APIENTRY
 NtUserGetKeyState(
@@ -758,7 +1018,7 @@ NtUserGetKeyState(
     {
         Queue = W32kThreadQueue(W32Thread);
         ASSERT(Queue != NULL);
-        State = W32kGetKeyState(Queue->Input, (UCHAR)Vk);
+        State = W32kReadKeyState(Queue->Input, (UCHAR)Vk);
     }
     W32kLeaveUser();
     return State;
@@ -798,7 +1058,10 @@ NtUserGetAsyncKeyState(
     PAGED_CODE();
 
     if (Vk < 0 || Vk > 0xff)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
         return 0;
+    }
     W32kEnterUserExclusive();
     W32Thread = W32kGetCurrentThread();
     /* A thread whose desktop is not the input desktop reads no key */
@@ -887,7 +1150,7 @@ NtUserSetKeyboardState(
     {
         Queue = W32kThreadQueue(W32Thread);
         ASSERT(Queue != NULL);
-        RtlCopyMemory(Queue->Input->KeyState, State, sizeof(State));
+        W32kSetKeyStates(Queue->Input, State);
     }
     W32kLeaveUser();
     return NT_SUCCESS(Status);
@@ -896,9 +1159,10 @@ NtUserSetKeyboardState(
 BOOL
 APIENTRY
 NtUserGetKeyboardLayoutName(
-    _Out_writes_(KL_NAMELENGTH) LPWSTR UserName)
+    _Inout_ PUNICODE_STRING UserName)
 {
     PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    UNICODE_STRING Local;
     WCHAR Name[KL_NAMELENGTH];
     NTSTATUS Status = STATUS_SUCCESS;
     BOOLEAN Found;
@@ -917,8 +1181,12 @@ NtUserGetKeyboardLayoutName(
     }
     _SEH2_TRY
     {
-        ProbeForWrite(UserName, sizeof(Name), sizeof(WCHAR));
-        RtlCopyMemory(UserName, Name, sizeof(Name));
+        ProbeForRead(UserName, sizeof(Local), sizeof(ULONG));
+        Local = *UserName;
+        if (Local.MaximumLength < sizeof(Name))
+            _SEH2_YIELD(return FALSE);
+        ProbeForWrite(Local.Buffer, sizeof(Name), sizeof(WCHAR));
+        RtlCopyMemory(Local.Buffer, Name, sizeof(Name));
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {

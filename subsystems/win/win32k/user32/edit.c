@@ -32,6 +32,7 @@
 #include "controls.h"
 #include "usp10.h"
 #include "wine/debug.h"
+#include "ownwindow.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(edit);
 WINE_DECLARE_DEBUG_CHANNEL(combo);
@@ -139,6 +140,11 @@ typedef struct
 #define SWAP_UINT32(x,y) do { UINT temp = (UINT)(x); (x) = (UINT)(y); (y) = temp; } while(0)
 #define ORDER_UINT(x,y) do { if ((UINT)(y) < (UINT)(x)) SWAP_UINT32((x),(y)); } while(0)
 
+static inline BOOL edit_is_alive(HWND hwnd, const EDITSTATE *es)
+{
+	return IsWindow(hwnd) && (const EDITSTATE *)W32kClientGetControlData( hwnd, 0 ) == es;
+}
+
 static inline BOOL notify_parent(const EDITSTATE *es, INT code)
 {
     HWND hwnd = es->hwndSelf;
@@ -148,6 +154,7 @@ static inline BOOL notify_parent(const EDITSTATE *es, INT code)
 }
 
 static LRESULT EDIT_EM_PosFromChar(EDITSTATE *es, INT index, BOOL after_wrap);
+static INT EDIT_GetTextLeft(EDITSTATE *es);
 
 /*********************************************************************
  *
@@ -364,6 +371,21 @@ static inline void EDIT_InvalidateUniscribeData(EDITSTATE *es)
 	}
 }
 
+static inline DWORD EDIT_GetReadingFlag(const EDITSTATE *es)
+{
+	return (GetWindowLongW(es->hwndSelf, GWL_EXSTYLE) & WS_EX_RTLREADING) ? SSA_RTL : 0;
+}
+
+/* The caret stands at the end of the character before it */
+static INT EDIT_GetCaretEdge(SCRIPT_STRING_ANALYSIS ssa, INT index)
+{
+	INT x = 0;
+
+	if (ssa)
+		ScriptStringCPtoX(ssa, index ? index - 1 : 0, index != 0, &x);
+	return x;
+}
+
 static SCRIPT_STRING_ANALYSIS EDIT_UpdateUniscribeData_linedef(EDITSTATE *es, HDC dc, LINEDEF *line_def)
 {
 	if (!line_def)
@@ -390,12 +412,12 @@ static SCRIPT_STRING_ANALYSIS EDIT_UpdateUniscribeData_linedef(EDITSTATE *es, HD
 		if (es->style & ES_PASSWORD)
 			hr = ScriptStringAnalyse(udc, &es->password_char, line_def->net_length,
                                                   (1.5*line_def->net_length+16), -1,
-                                                  SSA_LINK|SSA_FALLBACK|SSA_GLYPHS|SSA_TAB|SSA_PASSWORD, -1,
+                                                  EDIT_GetReadingFlag(es)|SSA_LINK|SSA_FALLBACK|SSA_GLYPHS|SSA_TAB|SSA_PASSWORD, -1,
                                                   NULL, NULL, NULL, &tabdef, NULL, &line_def->ssa);
 		else
 			hr = ScriptStringAnalyse(udc, &es->text[index], line_def->net_length,
                                                   (1.5*line_def->net_length+16), -1,
-                                                  SSA_LINK|SSA_FALLBACK|SSA_GLYPHS|SSA_TAB, -1,
+                                                  EDIT_GetReadingFlag(es)|SSA_LINK|SSA_FALLBACK|SSA_GLYPHS|SSA_TAB, -1,
                                                   NULL, NULL, NULL, &tabdef, NULL, &line_def->ssa);
 
 		if (FAILED(hr))
@@ -431,9 +453,9 @@ static SCRIPT_STRING_ANALYSIS EDIT_UpdateUniscribeData(EDITSTATE *es, HDC dc, IN
 				old_font = SelectObject(udc, es->font);
 
 			if (es->style & ES_PASSWORD)
-				ScriptStringAnalyse(udc, &es->password_char, length, (1.5*length+16), -1, SSA_LINK|SSA_FALLBACK|SSA_GLYPHS|SSA_PASSWORD, -1, NULL, NULL, NULL, NULL, NULL, &es->ssa);
+				ScriptStringAnalyse(udc, &es->password_char, length, (1.5*length+16), -1, EDIT_GetReadingFlag(es)|SSA_LINK|SSA_FALLBACK|SSA_GLYPHS|SSA_PASSWORD, -1, NULL, NULL, NULL, NULL, NULL, &es->ssa);
 			else
-				ScriptStringAnalyse(udc, es->text, length, (1.5*length+16), -1, SSA_LINK|SSA_FALLBACK|SSA_GLYPHS, -1, NULL, NULL, NULL, NULL, NULL, &es->ssa);
+				ScriptStringAnalyse(udc, es->text, length, (1.5*length+16), -1, EDIT_GetReadingFlag(es)|SSA_LINK|SSA_FALLBACK|SSA_GLYPHS, -1, NULL, NULL, NULL, NULL, NULL, &es->ssa);
 
 			if (es->font)
 				SelectObject(udc, old_font);
@@ -824,6 +846,7 @@ static void EDIT_CalcLineWidth_SL(EDITSTATE *es)
 static INT EDIT_CharFromPos(EDITSTATE *es, INT x, INT y, LPBOOL after_wrap)
 {
 	INT index;
+	BOOL rtl = EDIT_GetReadingFlag(es) != 0;
 
 	if (es->style & ES_MULTILINE) {
 		int trailing;
@@ -844,13 +867,13 @@ static INT EDIT_CharFromPos(EDITSTATE *es, INT x, INT y, LPBOOL after_wrap)
 			x -= ((es->format_rect.right - es->format_rect.left) - line_def->width) / 2;
 		if (x >= line_def->width) {
 			if (after_wrap)
-				*after_wrap = (line_def->ending == END_WRAP);
-			return line_index + line_def->net_length;
+				*after_wrap = !rtl && (line_def->ending == END_WRAP);
+			return line_index + (rtl ? 0 : line_def->net_length);
 		}
 		if (x <= 0 || !line_def->ssa) {
 			if (after_wrap)
-				*after_wrap = FALSE;
-			return line_index;
+				*after_wrap = rtl && (line_def->ending == END_WRAP);
+			return line_index + (rtl ? line_def->net_length : 0);
 		}
 
 		ScriptStringXtoCP(line_def->ssa, x , &index, &trailing);
@@ -860,70 +883,22 @@ static INT EDIT_CharFromPos(EDITSTATE *es, INT x, INT y, LPBOOL after_wrap)
 			*after_wrap = ((index == line_index + line_def->net_length) &&
 							(line_def->ending == END_WRAP));
 	} else {
-		INT xoff = 0;
 		INT trailing;
 		if (after_wrap)
 			*after_wrap = FALSE;
-		x -= es->format_rect.left;
-		if (!x)
-			return es->x_offset;
-
-		if (!es->x_offset)
-		{
-			INT indent = (es->format_rect.right - es->format_rect.left) - es->text_width;
-			if (es->style & ES_RIGHT)
-				x -= indent;
-			else if (es->style & ES_CENTER)
-				x -= indent / 2;
-		}
 
 		EDIT_UpdateUniscribeData(es, NULL, 0);
-		if (es->x_offset)
-		{
-			if (es->ssa)
-			{
-				if (es->x_offset>= get_text_length(es))
-				{
-					const SIZE *size;
-					size = ScriptString_pSize(es->ssa);
-					xoff = size->cx;
-				}
-				ScriptStringCPtoX(es->ssa, es->x_offset, FALSE, &xoff);
-			}
-			else
-				xoff = 0;
-		}
-		if (x < 0)
-		{
-			if (x + xoff > 0 || !es->ssa)
-			{
-				ScriptStringXtoCP(es->ssa, x+xoff, &index, &trailing);
-				if (trailing) index++;
-			}
-			else
-				index = 0;
-		}
+		x -= es->format_rect.left + EDIT_GetTextLeft(es);
+		if (!es->ssa)
+			index = 0;
+		else if (x < 0)
+			index = rtl ? get_text_length(es) : 0;
+		else if (x > ScriptString_pSize(es->ssa)->cx)
+			index = rtl ? 0 : get_text_length(es);
 		else
 		{
-			if (x)
-			{
-				const SIZE *size = NULL;
-				if (es->ssa)
-					size = ScriptString_pSize(es->ssa);
-				if (!size)
-					index = 0;
-				else if (x > size->cx)
-					index = get_text_length(es);
-				else if (es->ssa)
-				{
-					ScriptStringXtoCP(es->ssa, x+xoff, &index, &trailing);
-					if (trailing) index++;
-				}
-				else
-					index = 0;
-			}
-			else
-				index = es->x_offset;
+			ScriptStringXtoCP(es->ssa, x, &index, &trailing);
+			if (trailing) index++;
 		}
 	}
 	return index;
@@ -1045,6 +1020,58 @@ static INT EDIT_EM_LineLength(EDITSTATE *es, INT index)
 }
 
 
+/* The width of the characters of a single line control that are scrolled out at the left */
+static INT EDIT_GetScrollWidth(EDITSTATE *es)
+{
+	INT len = get_text_length(es);
+	INT xoff = 0;
+	INT i;
+	INT *widths;
+	UINT *order;
+
+	if (!es->ssa || !es->x_offset)
+		return 0;
+	if (es->x_offset >= len)
+		return ScriptString_pSize(es->ssa)->cx + es->char_width * (es->x_offset - len);
+	if (!EDIT_GetReadingFlag(es) && ScriptIsComplex(es->text, len, SIC_COMPLEX) != S_OK)
+	{
+		ScriptStringCPtoX(es->ssa, es->x_offset, FALSE, &xoff);
+		return xoff;
+	}
+
+	widths = HeapAlloc(GetProcessHeap(), 0, len * sizeof(*widths));
+	order = HeapAlloc(GetProcessHeap(), 0, len * sizeof(*order));
+	if (widths && order &&
+	    ScriptStringGetLogicalWidths(es->ssa, widths) == S_OK &&
+	    ScriptStringGetOrder(es->ssa, order) == S_OK)
+	{
+		for (i = 0; i < len; i++)
+			if (order[i] < (UINT)es->x_offset)
+				xoff += widths[i];
+	}
+	HeapFree(GetProcessHeap(), 0, widths);
+	HeapFree(GetProcessHeap(), 0, order);
+	return xoff;
+}
+
+/* The left side of the text of a single line control in its format rectangle */
+static INT EDIT_GetTextLeft(EDITSTATE *es)
+{
+	INT w = es->format_rect.right - es->format_rect.left;
+
+	if (!es->x_offset)
+	{
+		if (w <= es->text_width)
+			return 0;
+		if (es->style & ES_RIGHT)
+			return w - es->text_width;
+		return (es->style & ES_CENTER) ? (w - es->text_width) / 2 : 0;
+	}
+	/* a text that is scrolled to its end fills the control */
+	return max(-EDIT_GetScrollWidth(es), min(0, w - es->text_width));
+}
+
+
 /*********************************************************************
  *
  *	EM_POSFROMCHAR
@@ -1088,74 +1115,15 @@ static LRESULT EDIT_EM_PosFromChar(EDITSTATE *es, INT index, BOOL after_wrap)
 
 		lw = line_def->width;
 		w = es->format_rect.right - es->format_rect.left;
-		if (line_def->ssa)
-			ScriptStringCPtoX(line_def->ssa, (index - 1) - li, TRUE, &x);
-		x -= es->x_offset;
+		x = EDIT_GetCaretEdge(line_def->ssa, index - li) - es->x_offset;
 
 		if (es->style & ES_RIGHT)
 			x = w - (lw - x);
 		else if (es->style & ES_CENTER)
 			x += (w - lw) / 2;
 	} else {
-		INT xoff = 0;
-		INT xi = 0;
 		EDIT_UpdateUniscribeData(es, NULL, 0);
-		if (es->x_offset)
-		{
-			if (es->ssa)
-			{
-				if (es->x_offset >= get_text_length(es))
-				{
-					int leftover = es->x_offset - get_text_length(es);
-					if (es->ssa)
-					{
-						const SIZE *size;
-						size = ScriptString_pSize(es->ssa);
-						xoff = size->cx;
-					}
-					else
-						xoff = 0;
-					xoff += es->char_width * leftover;
-				}
-				else
-					ScriptStringCPtoX(es->ssa, es->x_offset, FALSE, &xoff);
-			}
-			else
-				xoff = 0;
-		}
-		if (index)
-		{
-			if (index >= get_text_length(es))
-			{
-				if (es->ssa)
-				{
-					const SIZE *size;
-					size = ScriptString_pSize(es->ssa);
-					xi = size->cx;
-				}
-				else
-					xi = 0;
-			}
-			else if (es->ssa)
-				ScriptStringCPtoX(es->ssa, index, FALSE, &xi);
-			else
-				xi = 0;
-		}
-		x = xi - xoff;
-
-		if (index >= es->x_offset) {
-			if (!es->x_offset && (es->style & (ES_RIGHT | ES_CENTER)))
-			{
-				w = es->format_rect.right - es->format_rect.left;
-				if (w > es->text_width)
-				{
-					if (es->style & ES_RIGHT)
-						x += w - es->text_width;
-					else if (es->style & ES_CENTER)
-						x += (w - es->text_width) / 2;
-				}
-			}
-		}
+		x = EDIT_GetTextLeft(es) + EDIT_GetCaretEdge(es->ssa, index);
 		y = 0;
 	}
 	x += es->format_rect.left;
@@ -1176,6 +1144,7 @@ static void EDIT_GetLineRect(EDITSTATE *es, INT line, INT scol, INT ecol, LPRECT
 {
 	SCRIPT_STRING_ANALYSIS ssa;
 	INT line_index = 0;
+	INT line_length = get_text_length(es);
 	INT pt1, pt2, pt3;
 
 	if (es->style & ES_MULTILINE)
@@ -1201,6 +1170,7 @@ static void EDIT_GetLineRect(EDITSTATE *es, INT line, INT scol, INT ecol, LPRECT
 			}
 		}
 		ssa = line_def->ssa;
+		line_length = line_def->net_length;
 	}
 	else
 	{
@@ -1210,6 +1180,12 @@ static void EDIT_GetLineRect(EDITSTATE *es, INT line, INT scol, INT ecol, LPRECT
 	}
 
 	rc->bottom = rc->top + es->line_height;
+	if (EDIT_GetReadingFlag(es) || ScriptIsComplex(es->text + line_index, line_length, SIC_COMPLEX) == S_OK)
+	{
+		rc->left = es->format_rect.left;
+		rc->right = es->format_rect.right;
+		return;
+	}
 	pt1 = (scol == 0) ? es->format_rect.left : (short)LOWORD(EDIT_EM_PosFromChar(es, line_index + scol, TRUE));
 	pt2 = (ecol == -1) ? es->format_rect.right : (short)LOWORD(EDIT_EM_PosFromChar(es, line_index + ecol, TRUE));
 	if (ssa)
@@ -1634,7 +1610,7 @@ static void EDIT_UpdateScrollInfo(EDITSTATE *es)
 	si.nPos		= es->y_offset;
 	TRACE("SB_VERT, nMin=%d, nMax=%d, nPage=%d, nPos=%d\n",
 		si.nMin, si.nMax, si.nPage, si.nPos);
-	NtUserSetScrollInfo(es->hwndSelf, SB_VERT, &si, TRUE);
+	SetScrollInfo(es->hwndSelf, SB_VERT, &si, TRUE);
     }
 
     if ((es->style & WS_HSCROLL) && !(es->flags & EF_HSCROLL_TRACK))
@@ -1648,7 +1624,7 @@ static void EDIT_UpdateScrollInfo(EDITSTATE *es)
 	si.nPos		= es->x_offset;
 	TRACE("SB_HORZ, nMin=%d, nMax=%d, nPage=%d, nPos=%d\n",
 		si.nMin, si.nMax, si.nPage, si.nPos);
-	NtUserSetScrollInfo(es->hwndSelf, SB_HORZ, &si, TRUE);
+	SetScrollInfo(es->hwndSelf, SB_HORZ, &si, TRUE);
     }
 }
 
@@ -1787,11 +1763,17 @@ static void EDIT_UpdateImmCompositionWindow(EDITSTATE *es, UINT x, UINT y)
 {
     COMPOSITIONFORM form =
     {
-        .dwStyle = CFS_RECT,
+        .dwStyle = CFS_POINT,
         .ptCurrentPos = {.x = x, .y = y},
-        .rcArea = es->format_rect,
     };
     HIMC himc = ImmGetContext(es->hwndSelf);
+
+    if (!himc) return;
+    if (es->style & ES_MULTILINE)
+    {
+        form.dwStyle = CFS_RECT;
+        form.rcArea = es->format_rect;
+    }
     ImmSetCompositionWindow(himc, &form);
     ImmReleaseContext(es->hwndSelf, himc);
 }
@@ -1870,12 +1852,11 @@ static void EDIT_EM_ScrollCaret(EDITSTATE *es)
 			EDIT_UpdateText(es, NULL, TRUE);
 		} else if (x > es->format_rect.right) {
 			INT x_last;
-			INT len = get_text_length(es);
 			goal = es->format_rect.right - format_width / HSCROLL_FRACTION;
 			do {
 				es->x_offset++;
 				x = (short)LOWORD(EDIT_EM_PosFromChar(es, es->selection_end, FALSE));
-				x_last = (short)LOWORD(EDIT_EM_PosFromChar(es, len, FALSE));
+				x_last = es->format_rect.left + EDIT_GetTextLeft(es) + es->text_width;
 			} while ((x > goal) && (x_last > es->format_rect.right));
 			/* FIXME: use ScrollWindow() somehow to improve performance */
 			EDIT_UpdateText(es, NULL, TRUE);
@@ -1883,6 +1864,21 @@ static void EDIT_EM_ScrollCaret(EDITSTATE *es)
 	}
 
 	EDIT_SetCaretPos(es, es->selection_end, es->flags & EF_AFTER_WRAP);
+}
+
+
+/* A single line control shows the left end of a new text, or the right end where it reads from right to left */
+static void EDIT_ShowNewText(EDITSTATE *es)
+{
+	INT width = es->format_rect.right - es->format_rect.left;
+	INT len = get_text_length(es);
+
+	EDIT_UpdateUniscribeData(es, NULL, 0);
+	while (EDIT_GetReadingFlag(es) && es->x_offset < len && EDIT_GetTextLeft(es) + es->text_width > width)
+		es->x_offset++;
+	EDIT_UpdateText(es, NULL, TRUE);
+	if (es->flags & EF_FOCUSED)
+		EDIT_SetCaretPos(es, es->selection_end, es->flags & EF_AFTER_WRAP);
 }
 
 
@@ -2241,6 +2237,8 @@ static void EDIT_PaintLine(EDITSTATE *es, HDC dc, INT line, BOOL rev)
 		}
 		x += es->format_rect.left;
 	}
+	else
+		x = es->format_rect.left + EDIT_GetTextLeft(es);
 
 	if (rev)
 	{
@@ -2365,8 +2363,10 @@ static void EDIT_SetRectNP(EDITSTATE *es, const RECT *rc)
 		}
 	}
 	else if (es->style & WS_BORDER) {
-		bw = GetSystemMetrics(SM_CXBORDER) + 1;
-		bh = GetSystemMetrics(SM_CYBORDER) + 1;
+		UINT dpi = GetDpiForWindow(es->hwndSelf);
+
+		bw = 2 * GetSystemMetricsForDpi(SM_CXBORDER, dpi);
+		bh = 2 * GetSystemMetricsForDpi(SM_CYBORDER, dpi);
                 InflateRect(&es->format_rect, -bw, 0);
                 if (es->format_rect.bottom - es->format_rect.top >= es->line_height + 2 * bh)
                     InflateRect(&es->format_rect, 0, -bh);
@@ -2971,6 +2971,8 @@ static BOOL EDIT_EM_SetPasswordChar(EDITSTATE *es, WCHAR c)
 {
 	LONG style;
 
+	if (es->style & ES_MULTILINE)
+		return TRUE;
 	if (es->password_char == c)
 		return TRUE;
 
@@ -3469,6 +3471,9 @@ static LRESULT EDIT_WM_KeyDown(EDITSTATE *es, INT key)
 	shift = NtUserGetKeyState(VK_SHIFT) & 0x8000;
 	control = NtUserGetKeyState(VK_CONTROL) & 0x8000;
 
+	if (EDIT_GetReadingFlag(es) && (key == VK_LEFT || key == VK_RIGHT))
+		key = key == VK_LEFT ? VK_RIGHT : VK_LEFT;
+
 	switch (key) {
 	case VK_F4:
 	case VK_UP:
@@ -3588,9 +3593,13 @@ static LRESULT EDIT_WM_KillFocus(EDITSTATE *es)
 	NtUserDestroyCaret();
 	if(!(es->style & ES_NOHIDESEL))
 		EDIT_InvalidateText(es, es->selection_start, es->selection_end);
-	if (!notify_parent(es, EN_KILLFOCUS)) return 0;
 	/* throw away left over scroll when we lose focus */
 	es->wheelDeltaRemainder = 0;
+	/* The edit control of a combo box tells it with a message of its own */
+	if (es->hwndListBox)
+		SendMessageW(GetParent(es->hwndSelf), WM_CBLOSTTEXTFOCUS, 0, 0);
+	else
+		notify_parent(es, EN_KILLFOCUS);
 	return 0;
 }
 
@@ -3631,15 +3640,28 @@ static LRESULT EDIT_WM_LButtonDblClk(EDITSTATE *es)
  */
 static LRESULT EDIT_WM_LButtonDown(EDITSTATE *es, DWORD keys, INT x, INT y)
 {
+	HWND hwnd = es->hwndSelf;
+	BOOL hide_caret;
 	INT e;
 	BOOL after_wrap;
 
-	NtUserSetCapture(es->hwndSelf);
+	if (!(es->style & ES_MULTILINE) && !(es->flags & EF_FOCUSED))
+	{
+		NtUserSetFocus(hwnd);
+		if (!edit_is_alive(hwnd, es)) return 0;
+	}
+	NtUserSetCapture(hwnd);
+	if (!edit_is_alive(hwnd, es)) return 0;
 	es->bCaptureState = TRUE;
+	hide_caret = !(es->style & ES_MULTILINE) && (es->flags & EF_FOCUSED) && NtUserHideCaret(hwnd);
 	EDIT_ConfinePoint(es, &x, &y);
 	e = EDIT_CharFromPos(es, x, y, &after_wrap);
 	EDIT_EM_SetSel(es, (keys & MK_SHIFT) ? es->selection_start : e, e, after_wrap);
+	if (!edit_is_alive(hwnd, es)) return 0;
 	EDIT_EM_ScrollCaret(es);
+	if (!edit_is_alive(hwnd, es)) return 0;
+	if (hide_caret && (es->flags & EF_FOCUSED))
+		NtUserShowCaret(hwnd);
 
 	if (!(es->flags & EF_FOCUSED))
             NtUserSetFocus(es->hwndSelf);
@@ -3655,8 +3677,17 @@ static LRESULT EDIT_WM_LButtonDown(EDITSTATE *es, DWORD keys, INT x, INT y)
  */
 static LRESULT EDIT_WM_LButtonUp(EDITSTATE *es)
 {
-	if (es->bCaptureState) {
-		if (GetCapture() == es->hwndSelf) NtUserReleaseCapture();
+	HWND hwnd = es->hwndSelf;
+
+	if (es->bCaptureState && GetCapture() == hwnd)
+	{
+		BOOL hide_caret = !(es->style & ES_MULTILINE) && (es->flags & EF_FOCUSED) && NtUserHideCaret(hwnd);
+
+		if (!edit_is_alive(hwnd, es)) return 0;
+		NtUserReleaseCapture();
+		if (!edit_is_alive(hwnd, es)) return 0;
+		if (hide_caret && (es->flags & EF_FOCUSED)) NtUserShowCaret(hwnd);
+		if (!edit_is_alive(hwnd, es)) return 0;
 	}
 	es->bCaptureState = FALSE;
 	return 0;
@@ -3734,8 +3765,10 @@ static void EDIT_WM_Paint(EDITSTATE *es, HDC hdc)
 	IntersectClipRect(dc, rcClient.left, rcClient.top, rcClient.right, rcClient.bottom);
 	
 	if(es->style & WS_BORDER) {
-		bw = GetSystemMetrics(SM_CXBORDER);
-		bh = GetSystemMetrics(SM_CYBORDER);
+		UINT dpi = GetDpiForWindow(es->hwndSelf);
+
+		bw = GetSystemMetricsForDpi(SM_CXBORDER, dpi);
+		bh = GetSystemMetricsForDpi(SM_CYBORDER, dpi);
 		rc = rcClient;
 		if(es->style & ES_MULTILINE) {
 			if(es->style & WS_HSCROLL) rc.bottom+=bh;
@@ -3746,8 +3779,8 @@ static void EDIT_WM_Paint(EDITSTATE *es, HDC hdc)
 		old_brush = SelectObject(dc, GetSysColorBrush(COLOR_WINDOWFRAME));
 		PatBlt(dc, rc.left, rc.top, rc.right - rc.left, bh, PATCOPY);
 		PatBlt(dc, rc.left, rc.top, bw, rc.bottom - rc.top, PATCOPY);
-		PatBlt(dc, rc.left, rc.bottom - 1, rc.right - rc.left, -bw, PATCOPY);
-		PatBlt(dc, rc.right - 1, rc.top, -bw, rc.bottom - rc.top, PATCOPY);
+		PatBlt(dc, rc.left, rc.bottom - bh, rc.right - rc.left, bh, PATCOPY);
+		PatBlt(dc, rc.right - bw, rc.top, bw, rc.bottom - rc.top, PATCOPY);
 		SelectObject(dc, old_brush);
 		
 		/* Keep the border clean */
@@ -3794,31 +3827,56 @@ static void EDIT_WM_Paint(EDITSTATE *es, HDC hdc)
 }
 
 
+static void EDIT_UpdateImmCompositionFont(EDITSTATE *es)
+{
+    LOGFONTW composition_font;
+    HIMC himc = ImmGetContext(es->hwndSelf);
+    HFONT font = es->font ? es->font : GetStockObject( DEFAULT_GUI_FONT );
+
+    if (!himc) return;
+    GetObjectW( font, sizeof(LOGFONTW), &composition_font );
+    ImmSetCompositionFontW(himc, &composition_font);
+    ImmReleaseContext(es->hwndSelf, himc);
+}
+
 /*********************************************************************
  *
  *	WM_SETFOCUS
  *
  */
+static INT get_caret_width(void)
+{
+	DWORD width = 1;
+
+	SystemParametersInfoW( SPI_GETCARETWIDTH, 0, &width, 0 );
+	return width;
+}
+
 static void EDIT_WM_SetFocus(EDITSTATE *es)
 {
 	es->flags |= EF_FOCUSED;
+	EDIT_UpdateImmCompositionFont(es);
 
         if (!(es->style & ES_NOHIDESEL))
             EDIT_InvalidateText(es, es->selection_start, es->selection_end);
 
+        if (es->hwndListBox && (!notify_parent(es, EN_SETFOCUS) || !(es->flags & EF_FOCUSED)))
+            return;
+
         /* single line edit updates itself */
-        if (IsWindowVisible(es->hwndSelf) && !(es->style & ES_MULTILINE))
+        if (!es->hwndListBox && IsWindowVisible(es->hwndSelf) && !(es->style & ES_MULTILINE))
         {
             HDC hdc = NtUserGetDC(es->hwndSelf);
             EDIT_WM_Paint(es, hdc);
             NtUserReleaseDC( es->hwndSelf, hdc );
         }
 
-        NtUserCreateCaret( es->hwndSelf, 0, 1, es->line_height );
+        NtUserCreateCaret( es->hwndSelf, 0, get_caret_width(), es->line_height );
 	EDIT_SetCaretPos(es, es->selection_end,
 			 es->flags & EF_AFTER_WRAP);
         NtUserShowCaret( es->hwndSelf );
-	notify_parent(es, EN_SETFOCUS);
+	if (!es->hwndListBox)
+		notify_parent(es, EN_SETFOCUS);
 }
 
 static DWORD get_font_margins(HDC hdc, const TEXTMETRICW *tm, BOOL unicode)
@@ -3849,15 +3907,6 @@ static DWORD get_font_margins(HDC hdc, const TEXTMETRICW *tm, BOOL unicode)
 		if (-abc[i].abcC > left ) left  = -abc[i].abcC;
 	}
 	return MAKELONG(left, right);
-}
-
-static void EDIT_UpdateImmCompositionFont(EDITSTATE *es)
-{
-    LOGFONTW composition_font;
-    HIMC himc = ImmGetContext(es->hwndSelf);
-    GetObjectW(es->font, sizeof(LOGFONTW), &composition_font);
-    ImmSetCompositionFontW(himc, &composition_font);
-    ImmReleaseContext(es->hwndSelf, himc);
 }
 
 /*********************************************************************
@@ -3906,13 +3955,15 @@ static void EDIT_WM_SetFont(EDITSTATE *es, HFONT font, BOOL redraw)
 		EDIT_UpdateText(es, NULL, TRUE);
 	if (es->flags & EF_FOCUSED) {
 		NtUserDestroyCaret();
-		NtUserCreateCaret( es->hwndSelf, 0, 1, es->line_height );
+		NtUserCreateCaret( es->hwndSelf, 0, get_caret_width(), es->line_height );
 		EDIT_SetCaretPos(es, es->selection_end,
 				 es->flags & EF_AFTER_WRAP);
 		NtUserShowCaret( es->hwndSelf );
 	}
 
-	EDIT_UpdateImmCompositionFont(es);
+	/* The input context takes the font of the control that has the focus only */
+	if (es->flags & EF_FOCUSED)
+		EDIT_UpdateImmCompositionFont(es);
 }
 
 
@@ -3972,7 +4023,10 @@ static void EDIT_WM_SetText(EDITSTATE *es, LPCWSTR text, BOOL unicode)
         if (!notify_parent(es, EN_UPDATE)) return;
         if (!notify_parent(es, EN_CHANGE)) return;
     }
-    EDIT_EM_ScrollCaret(es);
+    if (!(es->style & ES_MULTILINE))
+        EDIT_ShowNewText(es);
+    else
+        EDIT_EM_ScrollCaret(es);
     EDIT_UpdateScrollInfo(es);    
     EDIT_InvalidateUniscribeData(es);
 }
@@ -4025,7 +4079,7 @@ static LRESULT  EDIT_WM_StyleChanged ( EDITSTATE *es, WPARAM which, const STYLES
                  * has been created.
                  */
                 style_change_mask = ES_UPPERCASE | ES_LOWERCASE |
-                                    ES_NUMBER;
+                                    ES_NUMBER | ES_CENTER | ES_RIGHT;
                 if (es->style & ES_MULTILINE)
                         style_change_mask |= ES_WANTRETURN;
 
@@ -4043,7 +4097,7 @@ static LRESULT  EDIT_WM_StyleChanged ( EDITSTATE *es, WPARAM which, const STYLES
 
                 es->style = (es->style & ~style_change_mask) | new_style;
         } else if (GWL_EXSTYLE == which) {
-                ; /* FIXME - what is needed here */
+                EDIT_InvalidateUniscribeData(es);
         } else {
                 WARN ("Invalid style change %Id\n",which);
         }
@@ -4386,13 +4440,15 @@ static LRESULT EDIT_WM_NCCreate(HWND hwnd, LPCREATESTRUCTW lpcs, BOOL unicode)
 {
 	EDITSTATE *es;
 	UINT alloc_size;
+	DWORD ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE);
+	BOOL mirrored = (ex_style & WS_EX_LAYOUTRTL) != 0;
 
 	TRACE("Creating %s edit control, style = %08lx\n",
 		unicode ? "Unicode" : "ANSI", lpcs->style);
 
 	if (!(es = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*es))))
 		return FALSE;
-        SetWindowLongPtrW( hwnd, 0, (LONG_PTR)es );
+        W32kClientSetControlData( hwnd, 0, (LONG_PTR)es );
 
        /*
         *      Note: since the EDITSTATE has not been fully initialized yet,
@@ -4413,7 +4469,16 @@ static LRESULT EDIT_WM_NCCreate(HWND hwnd, LPCREATESTRUCTW lpcs, BOOL unicode)
 	   es->hwndListBox = GetDlgItem(es->hwndParent, ID_CB_LISTBOX);
 
         /* FIXME: should we handle changes to WS_EX_RIGHT style after creation? */
-        if (lpcs->dwExStyle & WS_EX_RIGHT) es->style |= ES_RIGHT;
+        if (mirrored)
+        {
+                /* The control reads from right to left instead of being mirrored */
+                ex_style = (ex_style & ~WS_EX_LAYOUTRTL) ^ (WS_EX_RIGHT | WS_EX_RTLREADING | WS_EX_LEFTSCROLLBAR);
+                if (!(es->style & ES_CENTER))
+                        es->style ^= ES_RIGHT;
+                SetWindowLongW(hwnd, GWL_EXSTYLE, ex_style);
+                SetWindowLongW(hwnd, GWL_STYLE, es->style);
+        }
+        if ((ex_style & WS_EX_RIGHT) && !(es->style & ES_CENTER)) es->style |= ES_RIGHT;
 
         /* Number overrides lowercase overrides uppercase (at least it
          * does in Win95).  However I'll bet that ES_NUMBER would be
@@ -4481,7 +4546,7 @@ static LRESULT EDIT_WM_NCCreate(HWND hwnd, LPCREATESTRUCTW lpcs, BOOL unicode)
 	return TRUE;
 
 cleanup:
-	SetWindowLongPtrW(es->hwndSelf, 0, 0);
+	W32kClientSetControlData( es->hwndSelf, 0, 0 );
 	EDIT_InvalidateUniscribeData(es);
 	HeapFree(GetProcessHeap(), 0, es->first_line_def);
 	HeapFree(GetProcessHeap(), 0, es->undo_text);
@@ -4524,6 +4589,10 @@ static LRESULT EDIT_WM_Create(EDITSTATE *es, LPCWSTR name)
             * update caret
             */
 	   es->selection_start = es->selection_end = 0;
+           /* A single-line control tells its parent of the text it is created with, as Windows 11 does */
+           if (!(es->style & ES_MULTILINE) &&
+               (!notify_parent(es, EN_UPDATE) || !notify_parent(es, EN_CHANGE)))
+               return -1;
            /* Adobe Photoshop does NOT like this. and MSDN says that EN_CHANGE
             * Messages are only to be sent when the USER does something to
             * change the contents. So I am removing this EN_CHANGE
@@ -4567,7 +4636,7 @@ static LRESULT EDIT_WM_NCDestroy(EDITSTATE *es)
 		pc = pp;
 	}
 
-	SetWindowLongPtrW( es->hwndSelf, 0, 0 );
+	W32kClientSetControlData( es->hwndSelf, 0, 0 );
 	HeapFree(GetProcessHeap(), 0, es->undo_text);
 	HeapFree(GetProcessHeap(), 0, es);
 
@@ -4592,7 +4661,7 @@ static inline LRESULT DefWindowProcT(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
  */
 LRESULT EditWndProc_common( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, BOOL unicode )
 {
-	EDITSTATE *es = (EDITSTATE *)GetWindowLongPtrW( hwnd, 0 );
+	EDITSTATE *es = (EDITSTATE *)W32kClientGetControlData( hwnd, 0 );
 	LRESULT result = 0;
 	POINT pt;
 
@@ -4611,10 +4680,18 @@ LRESULT EditWndProc_common( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, B
 		break;
 
 	case EM_SETSEL:
+	{
+		BOOL hide_caret = (es->flags & EF_FOCUSED) && NtUserHideCaret(hwnd);
+
 		EDIT_EM_SetSel(es, wParam, lParam, FALSE);
+		if (!edit_is_alive(hwnd, es)) return 1;
 		EDIT_EM_ScrollCaret(es);
+		if (!edit_is_alive(hwnd, es)) return 1;
+		if (hide_caret && (es->flags & EF_FOCUSED))
+			NtUserShowCaret(hwnd);
 		result = 1;
 		break;
+	}
 
 	case EM_GETRECT:
 		if (lParam)
@@ -4847,11 +4924,15 @@ LRESULT EditWndProc_common( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, B
 
 	case WM_NCCREATE:
 		result = EDIT_WM_NCCreate(hwnd, (LPCREATESTRUCTW)lParam, unicode);
+		/* The window keeps the title it was created with, whatever text the control holds later */
+		if (result)
+			result = DefWindowProcT(hwnd, msg, wParam, lParam, unicode);
 		break;
 
 	case WM_NCDESTROY:
-		result = EDIT_WM_NCDestroy(es);
+		EDIT_WM_NCDestroy(es);
 		es = NULL;
+		result = DefWindowProcT(hwnd, msg, wParam, lParam, unicode);
 		break;
 
 	case WM_GETDLGCODE:
@@ -5055,6 +5136,7 @@ LRESULT EditWndProc_common( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, B
 
 	case WM_SIZE:
 		EDIT_WM_Size(es, (UINT)wParam);
+		result = 1;
 		break;
 
         case WM_STYLECHANGED:
@@ -5070,8 +5152,19 @@ LRESULT EditWndProc_common( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, B
 		break;
 
 	case WM_VSCROLL:
-		result = EDIT_WM_VScroll(es, LOWORD(wParam), (short)HIWORD(wParam));
+	{
+		SCROLLINFO si;
+		INT pos = (short)HIWORD(wParam);
+
+		/* The message carries 16 bits of the position only */
+		si.cbSize = sizeof(si);
+		si.fMask = SIF_TRACKPOS;
+		if ((LOWORD(wParam) == SB_THUMBTRACK || LOWORD(wParam) == SB_THUMBPOSITION) &&
+		    GetScrollInfo(hwnd, SB_VERT, &si) && LOWORD(si.nTrackPos) == HIWORD(wParam))
+			pos = si.nTrackPos;
+		result = EDIT_WM_VScroll(es, LOWORD(wParam), pos);
 		break;
+	}
 
         case WM_CAPTURECHANGED:
             es->bCaptureState = FALSE;
@@ -5080,7 +5173,7 @@ LRESULT EditWndProc_common( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, B
         case WM_MOUSEWHEEL:
                 {
                     int wheelDelta;
-                    INT pulScrollLines = 3;
+                    UINT pulScrollLines = 3;
                     SystemParametersInfoW(SPI_GETWHEELSCROLLLINES,0, &pulScrollLines, 0);
 
                     if (wParam & (MK_SHIFT | MK_CONTROL)) {
@@ -5097,9 +5190,10 @@ LRESULT EditWndProc_common( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, B
                     if (es->wheelDeltaRemainder && pulScrollLines)
                     {
                         int cLineScroll;
-                        pulScrollLines = min(es->line_count, pulScrollLines);
-                        cLineScroll = pulScrollLines * es->wheelDeltaRemainder / WHEEL_DELTA;
-                        es->wheelDeltaRemainder -= WHEEL_DELTA * cLineScroll / pulScrollLines;
+                        INT lines = min((UINT)es->line_count, pulScrollLines);
+
+                        cLineScroll = lines * es->wheelDeltaRemainder / WHEEL_DELTA;
+                        es->wheelDeltaRemainder -= WHEEL_DELTA * cLineScroll / lines;
                         result = EDIT_EM_LineScroll(es, 0, -cLineScroll);
                     }
                 }
@@ -5111,12 +5205,15 @@ LRESULT EditWndProc_common( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, B
 		NtUserGetCaretPos(&pt);
 		EDIT_UpdateImmCompositionWindow(es, pt.x, pt.y);
 		EDIT_UpdateImmCompositionFont(es);
-		break;
+		return DefWindowProcW(hwnd, msg, wParam, lParam);
 
 	case WM_IME_COMPOSITION:
 		EDIT_EM_ReplaceSel(es, TRUE, NULL, 0, TRUE, TRUE);
 		if ((lParam & GCS_RESULTSTR) && (es->ime_status & EIMES_GETCOMPSTRATONCE))
+		{
 			EDIT_ImeComposition(hwnd, lParam, es);
+			return 0;
+		}
 		return DefWindowProcW(hwnd, msg, wParam, lParam);
 
 	case WM_IME_SELECT:
@@ -5151,7 +5248,7 @@ LRESULT EditWndProc_common( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, B
 		break;
 	}
 
-        if (IsWindow(hwnd) && es && msg != EM_GETHANDLE)
+        if (es && msg != EM_GETHANDLE && edit_is_alive(hwnd, es))
             EDIT_UnlockBuffer(es, FALSE);
 
         TRACE("hwnd=%p msg=%x (%s) -- 0x%08Ix\n", hwnd, msg, SPY_GetMsgName(msg, hwnd), result);

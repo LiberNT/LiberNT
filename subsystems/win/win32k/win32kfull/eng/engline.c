@@ -87,9 +87,10 @@ W32kDrawLine(
     LONGLONG Dx = (LONGLONG)X2 - X1, Dy = (LONGLONG)Y2 - Y1;
     LONGLONG Ax = Dx < 0 ? -Dx : Dx, Ay = Dy < 0 ? -Dy : Dy;
     LONG Sx = Dx < 0 ? -1 : 1, Sy = Dy < 0 ? -1 : 1;
-    LONGLONG Error, Steps, Step;
+    LONGLONG Error, Steps, Step, Major, Minor;
     LONG X = X1, Y = Y1;
     ULONG Advance = 0;
+    BOOLEAN Steep, Biased;
 
     if (Surface == NULL || Surface->pvScan0 == NULL || W32kEngBitsPerPixel(Surface->iBitmapFormat) == 0)
         return FALSE;
@@ -98,25 +99,26 @@ W32kDrawLine(
     Steps = max(Ax, Ay);
     if (Style != NULL)
         Advance = W32kEngLineStyleAdvance(Style, Ax, Ay);
-    Error = (Ax > Ay ? Ax : -Ay) / 2;
+    Major = max(Ax, Ay);
+    Minor = min(Ax, Ay);
+    Steep = Ax <= Ay;
+    /* A pixel exactly between two rows or columns goes on in half of the directions: up and down to the left, up to
+     * the right when the line is flat */
+    Biased = Dy > 0 ? (Dx <= 0 && Steep) : (Dx < 0 || !Steep);
+    Error = 2 * Minor - Major;
     for (Step = 0; Step < Steps; Step++)
     {
-        LONGLONG Previous = Error;
+        BOOLEAN Aside = Biased ? Error >= 0 : Error > 0;
 
         if ((Style == NULL || W32kLineStyleOn(Style)) && !W32kEngBrushTransparent(Brush, BrushOrigin, X, Y))
             W32kPlotRop2(Surface, Clip, X, Y, W32kEngBrushColor(Brush, BrushOrigin, X, Y), Rop2);
         if (Style != NULL)
             Style->Position += Advance;
-        if (Previous > -Ax)
-        {
-            Error -= Ay;
+        if (!Steep || Aside)
             X += Sx;
-        }
-        if (Previous < Ay)
-        {
-            Error += Ax;
+        if (Steep || Aside)
             Y += Sy;
-        }
+        Error += 2 * Minor - (Aside ? 2 * Major : 0);
     }
     Surface->iUniq++;
     return TRUE;
@@ -343,6 +345,38 @@ W32kFixToPixel(
     return (Fix + W32K_FIX_ONE / 2) >> 4;
 }
 
+/* The middle of a pixel has whole coordinates: this is the first one at or after the position */
+static
+LONG
+W32kFixToFirstPixel(
+    _In_ LONGLONG Fix)
+{
+    return (LONG)((Fix + W32K_FIX_ONE - 1) >> 4);
+}
+
+/* The first pixel of a row that does not lie left of the edge */
+static
+LONG
+W32kEdgeCrossing(
+    _In_ const W32K_EDGE *Edge,
+    _In_ LONG Row)
+{
+    BOOLEAN Down = Edge->Y2 > Edge->Y1;
+    LONGLONG Left = Down ? Edge->X1 : Edge->X2, Right = Down ? Edge->X2 : Edge->X1;
+    LONGLONG Top = Down ? Edge->Y1 : Edge->Y2, Bottom = Down ? Edge->Y2 : Edge->Y1;
+    ULONGLONG Height = (ULONGLONG)(Bottom - Top), Depth = (ULONGLONG)(Row - Top);
+    ULONGLONG Width = (ULONGLONG)(Right > Left ? Right - Left : Left - Right);
+    ULONGLONG Part, Distance;
+
+    ASSERT(Top < Bottom);
+    ASSERT(Row >= Top && Row < Bottom);
+    Part = Depth * (Width % Height);
+    Distance = Depth * (Width / Height) + Part / Height;
+    if (Right < Left)
+        return W32kFixToFirstPixel(Left - (LONGLONG)Distance);
+    return W32kFixToFirstPixel(Left + (LONGLONG)Distance + (Part % Height != 0));
+}
+
 typedef struct _W32K_CROSSING
 {
     LONG X;
@@ -391,8 +425,8 @@ W32kFillFlatPath(
         Top = min(Top, min(Flat->Edges[Index].Y1, Flat->Edges[Index].Y2));
         Bottom = max(Bottom, max(Flat->Edges[Index].Y1, Flat->Edges[Index].Y2));
     }
-    Top = max(W32kFixToPixel(Top), 0);
-    Bottom = min(W32kFixToPixel(Bottom), Surface->sizlBitmap.cy);
+    Top = max(W32kFixToFirstPixel(Top), 0);
+    Bottom = min(W32kFixToFirstPixel(Bottom), Surface->sizlBitmap.cy);
 
     Crossings = ExAllocatePoolWithTag(PagedPool, Flat->Count * sizeof(W32K_CROSSING), W32K_TAG_DRAW);
     if (Crossings == NULL)
@@ -401,7 +435,7 @@ W32kFillFlatPath(
     Rop3 = W32kEngRop2ToRop3(Mix & 0xFF);
     for (Y = Top; Y < Bottom; Y++)
     {
-        LONG Center = Y * W32K_FIX_ONE + W32K_FIX_ONE / 2;
+        LONG Center = Y * W32K_FIX_ONE;
         LONG Depth = 0;
 
         Count = 0;
@@ -414,9 +448,7 @@ W32kFillFlatPath(
                 continue;
             if ((Center >= min(Y1, Y2)) && (Center < max(Y1, Y2)))
             {
-                LONGLONG X = Edge->X1 + ((LONGLONG)(Center - Y1) * (Edge->X2 - Edge->X1)) / (Y2 - Y1);
-
-                Crossings[Count].X = (LONG)X;
+                Crossings[Count].X = W32kEdgeCrossing(Edge, Center);
                 Crossings[Count].Winding = Y2 > Y1 ? 1 : -1;
                 Count++;
             }
@@ -433,8 +465,8 @@ W32kFillFlatPath(
             if (!Inside)
                 continue;
 
-            Span.left = max((Crossings[Index].X + W32K_FIX_ONE / 2 - 1) >> 4, 0);
-            Span.right = min((Crossings[Index + 1].X + W32K_FIX_ONE / 2 - 1) >> 4, Surface->sizlBitmap.cx);
+            Span.left = max(Crossings[Index].X, 0);
+            Span.right = min(Crossings[Index + 1].X, Surface->sizlBitmap.cx);
             Span.top = Y;
             Span.bottom = Y + 1;
             if (Span.left < Span.right)

@@ -20,6 +20,10 @@ W32K_FULL_CALLBACKS W32kFullCallbacks;
 static LONG LockDepth;
 static BOOLEAN SystemThread;
 static W32K_PDEV Pdevs[3];
+static LONG FileReferences;
+
+LONG_PTR FASTCALL ObfReferenceObject(PVOID Object) { (VOID)Object; return ++FileReferences; }
+LONG_PTR FASTCALL ObfDereferenceObject(PVOID Object) { (VOID)Object; return --FileReferences; }
 static ULONG CreatedObjects;
 static HANDLE CreatedHandles[W32K_MAX_MONITORS];
 static W32K_ENUM_MONITOR_PARAMS Calls[MAX_CALLS];
@@ -31,6 +35,11 @@ static W32K_USER_SYSTEM_INFO Shared;
 static POINT DcOrigin;
 static RECT DcClip;
 static BOOLEAN DcValid;
+static LONG TopologyDepth;
+static LONG PdevReferences;
+static ULONG DestroyedObjects;
+static PW32K_PDEV Primary = &Pdevs[0];
+static FILE_OBJECT DeviceFile;
 
 VOID NTAPI W32kEnterUserExclusive(VOID) { LockDepth++; }
 VOID NTAPI W32kEnterUserShared(VOID) { LockDepth++; }
@@ -42,12 +51,74 @@ VOID NTAPI W32kLeaveUser(VOID)
 BOOLEAN NTAPI W32kIsUserLockedExclusive(VOID) { return LockDepth > 0; }
 BOOLEAN NTAPI W32kIsUserLocked(VOID) { return LockDepth > 0; }
 VOID NTAPI W32kSetLastNtError(NTSTATUS Status) { LastNtError = Status; }
+VOID W32kLockTopology(VOID)
+{
+    HOST_CHECK_MSG(LockDepth == 0 && TopologyDepth == 0, "the topology lock is taken out of order");
+    TopologyDepth++;
+}
+VOID W32kUnlockTopology(VOID)
+{
+    HOST_CHECK(TopologyDepth == 1);
+    TopologyDepth--;
+}
+BOOLEAN W32kIsTopologyLocked(VOID) { return TopologyDepth > 0; }
+VOID NTAPI W32kReferencePdev(PW32K_PDEV Pdev)
+{
+    (VOID)Pdev;
+    PdevReferences++;
+}
+VOID NTAPI W32kDereferencePdev(PW32K_PDEV Pdev)
+{
+    (VOID)Pdev;
+    HOST_CHECK(PdevReferences > 0);
+    PdevReferences--;
+}
+PW32K_PDEV NTAPI W32kGetPrimaryPdev(VOID)
+{
+    HOST_CHECK(LockDepth > 0);
+    return Primary;
+}
+VOID W32kSetPrimaryPdevLocked(PW32K_PDEV Pdev)
+{
+    HOST_CHECK(LockDepth > 0);
+    Primary = Pdev;
+}
+VOID NTAPI W32kDestroyUserObject(PVOID Object)
+{
+    HOST_CHECK(LockDepth > 0);
+    DestroyedObjects++;
+    free(Object);
+}
 BOOLEAN PsIsSystemThread(PETHREAD Thread)
 {
     (VOID)Thread;
     return SystemThread;
 }
 KPROCESSOR_MODE NTAPI ExGetPreviousMode(VOID) { return KernelMode; }
+ULONG W32kGetSystemDpi(VOID) { return USER_DEFAULT_SCREEN_DPI; }
+VOID W32kPublishSystemInfo(VOID) { }
+NTSTATUS NTAPI IoGetDeviceInterfaces(CONST GUID *Class, PDEVICE_OBJECT Device, ULONG Flags, PWSTR *List)
+{
+    (VOID)Class;
+    (VOID)Device;
+    (VOID)Flags;
+    *List = NULL;
+    return STATUS_NOT_FOUND;
+}
+NTSTATUS WddmBridgeQueryDisplayTarget(PCWSTR Device, LUID *Adapter, ULONG *Source, RXGK_TARGET_INFO_PACKET *Target)
+{
+    (VOID)Device;
+    (VOID)Adapter;
+    (VOID)Source;
+    (VOID)Target;
+    return STATUS_NOT_FOUND;
+}
+LONG W32kLoadMonitorScale(BOOLEAN DefaultUser, PCWSTR Monitor)
+{
+    (VOID)DefaultUser;
+    HOST_CHECK(Monitor[0] != UNICODE_NULL);
+    return 0;
+}
 
 ULONG W32kQueryDisplayPdevs(PW32K_PDEV *Out, ULONG Count)
 {
@@ -108,6 +179,7 @@ static BOOLEAN RectIs(const RECT *Rect, LONG Left, LONG Top, LONG Right, LONG Bo
 
 static VOID SetupPdevs(VOID)
 {
+    Pdevs[0].DeviceFile = Pdevs[1].DeviceFile = Pdevs[2].DeviceFile = &DeviceFile;
     Pdevs[0].DeviceNumber = 0;
     Pdevs[0].GdiInfo.ulHorzRes = 1440;
     Pdevs[0].GdiInfo.ulVertRes = 900;
@@ -201,6 +273,136 @@ static VOID TestWorkArea(VOID)
         HOST_CHECK(Shared.Monitors[Index].Handle == 0 && Shared.Monitors[Index].Flags == 0);
 }
 
+/* The caller of a change learns what the monitors were, and only when they changed */
+static VOID TestReplace(VOID)
+{
+    static const RECTL Same[] = { { 0, 0, 1440, 900 }, { -1024, 0, 0, 768 }, { 1440, 0, 2240, 600 } };
+    static const RECTL Left[] = { { 0, 0, 1024, 768 }, { 1024, 0, 1824, 600 } };
+    PW32K_PDEV All[] = { &Pdevs[0], &Pdevs[1], &Pdevs[2] };
+    PW32K_PDEV Others[] = { &Pdevs[1], &Pdevs[2] };
+    W32K_MONITOR_VIEW Views[3];
+    PW32K_OLD_MONITORS Old = (PW32K_OLD_MONITORS)&Views;
+    ULONG Handle;
+    RECT Rect;
+
+    memcpy(Views, W32kMonitorViews, sizeof(Views));
+    Handle = W32kMonitorViews[1].Handle;
+    W32kLockTopology();
+    HOST_CHECK(NT_SUCCESS(W32kReplaceMonitors(All, Same, 3, &Old)));
+    HOST_CHECK_MSG(Old == NULL, "the same monitors are reported as a change");
+    HOST_CHECK(DestroyedObjects == 0 && Primary == &Pdevs[0]);
+
+    HOST_CHECK(NT_SUCCESS(W32kReplaceMonitors(Others, Left, 2, &Old)));
+    HOST_CHECK_MSG(Old != NULL, "a display that left is not reported");
+    if (Old != NULL)
+    {
+        HOST_CHECK(Old->Count == 3 && Old->Unplugged == 0);
+        HOST_CHECK_MSG(memcmp(Old->Views, Views, sizeof(Views)) == 0, "the old monitors are not the ones before the change");
+        ExFreePoolWithTag(Old, W32K_TAG_DISPLAY_CHANGE);
+    }
+    HOST_CHECK(W32kMonitorCount == 2 && DestroyedObjects == 1 && Primary == &Pdevs[1]);
+    HOST_CHECK_MSG(W32kMonitorViews[0].Handle == Handle, "a display that stays gets another monitor");
+    HOST_CHECK(W32kMonitorViews[0].Flags == W32K_MONITOR_PRIMARY && W32kMonitorViews[1].Flags == 0);
+    HOST_CHECK_MSG(RectIs(&W32kMonitorViews[0].Work, 0, 0, 1024, 700), "the work area does not move with its monitor");
+    W32kUnlockTopology();
+
+    W32kEnterUserShared();
+    HOST_CHECK(W32kFindDisplayRectLocked(L"\\\\.\\DISPLAY2", &Rect) && RectIs(&Rect, 0, 0, 1024, 768));
+    HOST_CHECK(W32kFindDisplayRectLocked(L"\\\\.\\DISPLAY3", &Rect) && RectIs(&Rect, 1024, 0, 1824, 600));
+    HOST_CHECK_MSG(!W32kFindDisplayRectLocked(L"\\\\.\\DISPLAY1", &Rect), "a display that left still has a rectangle");
+    W32kLeaveUser();
+}
+
+static W32K_DRIVER Driver;
+
+/* A display of 640x480, 800x600 and their turned sizes, and one that has 1024x768 only turned */
+static ULONG Listed;
+static const struct { ULONG Width, Height, Turn; } TurnedModes[] =
+{
+    { 640, 480, DMDO_DEFAULT }, { 800, 600, DMDO_DEFAULT }, { 480, 640, DMDO_90 }, { 600, 800, DMDO_90 },
+    { 640, 480, DMDO_180 }, { 800, 600, DMDO_180 }, { 480, 640, DMDO_270 }, { 600, 800, DMDO_270 }, { 768, 1024, DMDO_90 },
+};
+
+static DWORD APIENTRY GetTurnedModes(HANDLE Driver, DWORD Size, DEVMODEW *Modes)
+{
+    ULONG Index;
+
+    if (Modes == NULL)
+        return sizeof(TurnedModes) / sizeof(TurnedModes[0]) * sizeof(*Modes);
+    HOST_CHECK(Size == RTL_NUMBER_OF(TurnedModes) * sizeof(*Modes));
+    memset(Modes, 0, Size);
+    for (Index = 0; Index < RTL_NUMBER_OF(TurnedModes); Index++)
+    {
+        Modes[Index].dmSize = sizeof(*Modes);
+        Modes[Index].dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_DISPLAYFREQUENCY | DM_DISPLAYORIENTATION | DM_DISPLAYFLAGS;
+        Modes[Index].dmPelsWidth = TurnedModes[Index].Width;
+        Modes[Index].dmPelsHeight = TurnedModes[Index].Height;
+        Modes[Index].dmBitsPerPel = 32;
+        Modes[Index].dmDisplayFrequency = 60;
+        Modes[Index].dmDisplayOrientation = TurnedModes[Index].Turn;
+    }
+    Listed++;
+    return Size;
+}
+
+static BOOLEAN AskMode(ULONG Turn, ULONG Width, ULONG Height, DWORD Fields, ULONG AskedTurn, PDEVMODEW Full)
+{
+    W32K_DISPLAY_SNAPSHOT Snapshot;
+    DEVMODEW Asked;
+
+    memset(&Snapshot, 0, sizeof(Snapshot));
+    memset(&Asked, 0, sizeof(Asked));
+    Snapshot.Pdev = &Pdevs[1];
+    Snapshot.Monitor.right = Turn % 2 ? 480 : 640;
+    Snapshot.Monitor.bottom = Turn % 2 ? 640 : 480;
+    Pdevs[1].DevMode.dmFields |= DM_DISPLAYORIENTATION;
+    Pdevs[1].DevMode.dmDisplayOrientation = Turn;
+    Asked.dmSize = sizeof(Asked);
+    Asked.dmFields = Fields;
+    Asked.dmPelsWidth = Width;
+    Asked.dmPelsHeight = Height;
+    Asked.dmDisplayFrequency = 60;
+    Asked.dmDisplayOrientation = AskedTurn;
+    return W32kFullDisplayMode(&Snapshot, &Asked, Full);
+}
+
+/* A size without an orientation stays in the current one when it has the size, and takes another one otherwise */
+static VOID TestTurnedMode(VOID)
+{
+    const DWORD Size = DM_PELSWIDTH | DM_PELSHEIGHT;
+    DEVMODEW Full;
+    ULONG Turn, Turns, Expected;
+
+    Pdevs[1].GdiInfo.cBitsPixel = 32;
+    Pdevs[1].GdiInfo.cPlanes = 1;
+    Pdevs[1].GdiInfo.ulVRefresh = 60;
+    Driver.Functions[INDEX_DrvGetModes] = (PFN)GetTurnedModes;
+    Pdevs[1].Driver = &Driver;
+    for (Turn = DMDO_DEFAULT; Turn <= DMDO_270; Turn++)
+    {
+        HOST_CHECK(AskMode(Turn, Turn % 2 ? 600 : 800, Turn % 2 ? 800 : 600, Size, 0, &Full));
+        HOST_CHECK_MSG(Full.dmDisplayOrientation == Turn, "a size of orientation %u gives %u", (unsigned)Turn,
+                       (unsigned)Full.dmDisplayOrientation);
+        Expected = Turn % 2 ? DMDO_DEFAULT : DMDO_90;
+        HOST_CHECK_MSG(AskMode(Turn, Turn % 2 ? 800 : 600, Turn % 2 ? 600 : 800, Size, 0, &Full) && Full.dmDisplayOrientation == Expected,
+                       "a turned size at orientation %u gives %u", (unsigned)Turn, (unsigned)Full.dmDisplayOrientation);
+        HOST_CHECK(AskMode(Turn, 768, 1024, Size, 0, &Full) && Full.dmDisplayOrientation == DMDO_90);
+        HOST_CHECK_MSG(!AskMode(Turn, 768, 1024, Size | DM_DISPLAYORIENTATION, DMDO_270, &Full), "a named orientation is not kept");
+        HOST_CHECK(!AskMode(Turn, 1024, 768, Size, 0, &Full));
+        HOST_CHECK(AskMode(Turn, 0, 0, DM_DISPLAYFREQUENCY, 0, &Full));
+        HOST_CHECK_MSG(Full.dmDisplayOrientation == Turn && Full.dmPelsWidth == (Turn % 2 ? 480u : 640u),
+                       "a refresh rate at orientation %u gives %u", (unsigned)Turn, (unsigned)Full.dmDisplayOrientation);
+
+        W32kEnterUserShared();
+        HOST_CHECK(W32kGetDisplayTurnsLocked(&Turns) == 3 && Turns == Turn << 2);
+        HOST_CHECK(W32kGetDisplayTurnLocked(L"\\\\.\\DISPLAY2") == Turn);
+        HOST_CHECK(W32kGetDisplayTurnLocked(L"\\\\.\\DISPLAY1") == DMDO_DEFAULT);
+        HOST_CHECK(W32kGetDisplayTurnLocked(L"\\\\.\\DISPLAY9") == DMDO_DEFAULT);
+        W32kLeaveUser();
+    }
+    HOST_CHECK(Listed != 0);
+}
+
 static BOOL Enumerate(HDC Dc, const RECT *Rect)
 {
     BOOL Result;
@@ -261,10 +463,50 @@ static VOID TestEnumerate(VOID)
     SystemThread = TRUE;
     HOST_CHECK(!Enumerate(NULL, NULL) && CallCount == 0);
     SystemThread = FALSE;
+}
 
+static VOID TestMovePoint(VOID)
+{
+    static const RECT Bounds[] = { { 0, 0, 800, 600 }, { 800, 200, 1800, 900 }, { -500, -400, 0, -100 } };
+    static const POINT Points[][2] =
+    {
+        { { 5, 5 }, { 5, 5 } }, { { 1799, 899 }, { 1799, 899 } }, { { 900, 100 }, { 900, 200 } }, { { 810, 20 }, { 799, 20 } },
+        { { 700, 800 }, { 800, 800 } }, { { -10, 50 }, { 0, 50 } }, { { -300, -50 }, { -300, -101 } }, { { 5000, 5000 }, { 1799, 899 } },
+        { { -32768, -32768 }, { -500, -400 } },
+    };
+    W32K_MONITOR_VIEW Saved[RTL_NUMBER_OF(Bounds)];
+    ULONG SavedCount = W32kMonitorCount, Index;
+    POINT Point;
+
+    RtlCopyMemory(Saved, W32kMonitorViews, sizeof(Saved));
+    for (Index = 0; Index < RTL_NUMBER_OF(Bounds); Index++)
+        W32kMonitorViews[Index].Monitor = W32kMonitorViews[Index].Work = Bounds[Index];
+    W32kMonitorCount = RTL_NUMBER_OF(Bounds);
+    LockDepth++;
+    for (Index = 0; Index < RTL_NUMBER_OF(Points); Index++)
+    {
+        Point = Points[Index][0];
+        W32kMovePointToMonitorLocked(&Point);
+        HOST_CHECK_MSG(Point.x == Points[Index][1].x && Point.y == Points[Index][1].y, "point %u goes to %ld,%ld",
+                       (unsigned)Index, (long)Point.x, (long)Point.y);
+    }
+    W32kMonitorCount = 0;
+    Point.x = Point.y = 7;
+    W32kMovePointToMonitorLocked(&Point);
+    HOST_CHECK(Point.x == 7 && Point.y == 7);
+    LockDepth--;
+    W32kMonitorCount = SavedCount;
+    RtlCopyMemory(W32kMonitorViews, Saved, sizeof(Saved));
+}
+
+static VOID TestNoMonitors(VOID)
+{
     W32kMonitorCount = 0;
     HOST_CHECK_MSG(!Enumerate(NULL, NULL) && CallCount == 0, "an enumeration with no monitor succeeds");
 }
+
+VOID NTAPI W32kAcquireDynamicModeChangeLockShared(VOID) { }
+VOID NTAPI W32kReleaseDynamicModeChangeLockShared(VOID) { }
 
 int main(void)
 {
@@ -274,5 +516,11 @@ int main(void)
     TestPick();
     TestWorkArea();
     TestEnumerate();
+    TestTurnedMode();
+    TestReplace();
+    TestMovePoint();
+    TestNoMonitors();
+    HOST_CHECK_MSG(PdevReferences == 0, "%ld references to a display are left", (long)PdevReferences);
+    HOST_CHECK(FileReferences == 0);
     return HOST_CHECK_DONE();
 }

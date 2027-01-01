@@ -53,6 +53,7 @@ PW32K_PROCESS NTAPI W32kGetCurrentProcess(VOID) { return &CsrW32Process; }
 PEPROCESS NTAPI PsGetCurrentProcess(VOID) { return (PEPROCESS)CsrProcess; }
 ULONG NTAPI PsGetCurrentProcessSessionId(VOID) { return 0; }
 NTSTATUS WddmBridgeInit(VOID) { return STATUS_UNSUCCESSFUL; }
+VOID W32kSetPowerRequestEvent(PKEVENT Event) { W32kSession.PowerRequestEvent = Event; }
 
 typedef struct _HOST_SID
 {

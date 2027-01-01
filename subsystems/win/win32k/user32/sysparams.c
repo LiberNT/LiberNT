@@ -22,6 +22,8 @@
 #define WIN32_NO_STATUS
 #include "user_private.h"
 #include "controls.h"
+#include <w32kshared.h>
+#include "../w32kclient/w32kclientp.h"
 #include "wine/asm.h"
 #include "wine/debug.h"
 
@@ -165,6 +167,7 @@ void SYSPARAMS_Init(void)
     DWORD option;
 
     system_dpi = NtUserGetSystemDpiForProcess( NULL );
+    W32kClientProcessDpiChanged();
 
     if (!LdrQueryImageFileExecutionOptions( &NtCurrentTeb()->Peb->ProcessParameters->ImagePathName,
                                             L"dpiAwareness", REG_DWORD, &option, sizeof(option), NULL ))
@@ -286,7 +289,8 @@ BOOL WINAPI RealSystemParametersInfoA( UINT uiAction, UINT uiParam,
         if (lpnmA && (lpnmA->cbSize == sizeof(NONCLIENTMETRICSA) ||
                       lpnmA->cbSize == FIELD_OFFSET(NONCLIENTMETRICSA, iPaddedBorderWidth)))
         {
-            tmp.cbSize = sizeof(NONCLIENTMETRICSW);
+            tmp.cbSize = (lpnmA->cbSize == sizeof(NONCLIENTMETRICSA)) ? sizeof(NONCLIENTMETRICSW)
+                                                                      : FIELD_OFFSET(NONCLIENTMETRICSW, iPaddedBorderWidth);
             SYSPARAMS_NonClientMetrics32ATo32W( lpnmA, &tmp );
             ret = RealSystemParametersInfoW( uiAction, uiParam, &tmp, fuWinIni );
         }
@@ -501,8 +505,85 @@ LONG WINAPI ChangeDisplaySettingsExW( LPCWSTR devname, LPDEVMODEW devmode, HWND 
 }
 
 
+/* The fields of a mode that a structure of this size holds; the position and the orientation are always reported */
+static DWORD get_devmode_fields( DWORD fields, WORD size, BOOL ansi )
+{
+#define FIELD_FITS(field) (size >= (ansi ? RTL_SIZEOF_THROUGH_FIELD(DEVMODEA, field) : RTL_SIZEOF_THROUGH_FIELD(DEVMODEW, field)))
+    if (!FIELD_FITS(dmDisplayFixedOutput)) fields &= ~DM_DISPLAYFIXEDOUTPUT;
+    if (!FIELD_FITS(dmBitsPerPel)) fields &= ~DM_BITSPERPEL;
+    if (!FIELD_FITS(dmPelsWidth)) fields &= ~DM_PELSWIDTH;
+    if (!FIELD_FITS(dmPelsHeight)) fields &= ~DM_PELSHEIGHT;
+    if (!FIELD_FITS(dmDisplayFlags)) fields &= ~DM_DISPLAYFLAGS;
+    if (!FIELD_FITS(dmDisplayFrequency)) fields &= ~DM_DISPLAYFREQUENCY;
+#undef FIELD_FITS
+    return fields;
+}
+
+static BOOL enum_display_settings( const WCHAR *device, DWORD mode, DEVMODEW *info, DWORD flags )
+{
+    UNICODE_STRING str;
+
+    memset( info, 0, sizeof(*info) );
+    info->dmSize = sizeof(*info);
+    RtlInitUnicodeString( &str, device );
+    return !NtUserEnumDisplaySettings( device ? &str : NULL, mode, info, flags );
+}
+
+static BOOL enum_display_settings_W( const WCHAR *device, DWORD mode, DEVMODEW *dev_mode, DWORD flags, WORD size )
+{
+    DEVMODEW info;
+
+    if (!enum_display_settings( device, mode, &info, flags )) return FALSE;
+    size = min( size, FIELD_OFFSET( DEVMODEW, dmICMMethod ));
+    info.dmSize = size;
+    info.dmFields = get_devmode_fields( info.dmFields, size, FALSE );
+    /* A size that ends inside dmFields still gets all of it */
+    if (size > FIELD_OFFSET( DEVMODEW, dmFields ) && size < RTL_SIZEOF_THROUGH_FIELD( DEVMODEW, dmFields ))
+        size = RTL_SIZEOF_THROUGH_FIELD( DEVMODEW, dmFields );
+    memcpy( dev_mode, &info, size );
+    return TRUE;
+}
+
+static BOOL enum_display_settings_A( const char *device, DWORD mode, DEVMODEA *dev_mode, DWORD flags, WORD size )
+{
+    UNICODE_STRING name = { 0 };
+    DEVMODEW info;
+    DEVMODEA infoA;
+    BOOL ret;
+
+    if (device && !RtlCreateUnicodeStringFromAsciiz( &name, device )) return FALSE;
+    ret = enum_display_settings( device ? name.Buffer : NULL, mode, &info, flags );
+    RtlFreeUnicodeString( &name );
+    if (!ret) return FALSE;
+
+    size = min( size, FIELD_OFFSET( DEVMODEA, dmICMMethod ));
+    memset( &infoA, 0, sizeof(infoA) );
+    WideCharToMultiByte( CP_ACP, 0, info.dmDeviceName, -1, (LPSTR)infoA.dmDeviceName, CCHDEVICENAME, NULL, NULL );
+    infoA.dmSpecVersion        = info.dmSpecVersion;
+    infoA.dmDriverVersion      = info.dmDriverVersion;
+    infoA.dmSize               = size;
+    infoA.dmFields             = get_devmode_fields( info.dmFields, size, TRUE );
+    infoA.dmPosition.x         = info.dmPosition.x;
+    infoA.dmPosition.y         = info.dmPosition.y;
+    infoA.dmDisplayOrientation = info.dmDisplayOrientation;
+    infoA.dmDisplayFixedOutput = info.dmDisplayFixedOutput;
+    infoA.dmBitsPerPel         = info.dmBitsPerPel;
+    infoA.dmPelsWidth          = info.dmPelsWidth;
+    infoA.dmPelsHeight         = info.dmPelsHeight;
+    infoA.dmDisplayFlags       = info.dmDisplayFlags;
+    infoA.dmDisplayFrequency   = info.dmDisplayFrequency;
+    /* A size that ends inside dmFields still gets all of it */
+    if (size > FIELD_OFFSET( DEVMODEA, dmFields ) && size < RTL_SIZEOF_THROUGH_FIELD( DEVMODEA, dmFields ))
+        size = RTL_SIZEOF_THROUGH_FIELD( DEVMODEA, dmFields );
+    memcpy( dev_mode, &infoA, size );
+    return TRUE;
+}
+
+
 /***********************************************************************
  *		EnumDisplaySettingsW (USER32.@)
+ *
+ * The size of the structure is not looked at; the Ex functions keep to it.
  *
  * RETURNS
  *	TRUE if nth setting exists found (described in the LPDEVMODEW struct)
@@ -510,7 +591,7 @@ LONG WINAPI ChangeDisplaySettingsExW( LPCWSTR devname, LPDEVMODEW devmode, HWND 
  */
 BOOL WINAPI EnumDisplaySettingsW( LPCWSTR name, DWORD n, LPDEVMODEW devmode )
 {
-    return EnumDisplaySettingsExW(name, n, devmode, 0);
+    return devmode && enum_display_settings_W( name, n, devmode, 0, sizeof(*devmode) );
 }
 
 
@@ -519,7 +600,7 @@ BOOL WINAPI EnumDisplaySettingsW( LPCWSTR name, DWORD n, LPDEVMODEW devmode )
  */
 BOOL WINAPI EnumDisplaySettingsA(LPCSTR name,DWORD n,LPDEVMODEA devmode)
 {
-    return EnumDisplaySettingsExA(name, n, devmode, 0);
+    return devmode && enum_display_settings_A( name, n, devmode, 0, sizeof(*devmode) );
 }
 
 
@@ -529,38 +610,7 @@ BOOL WINAPI EnumDisplaySettingsA(LPCSTR name,DWORD n,LPDEVMODEA devmode)
 BOOL WINAPI EnumDisplaySettingsExA(LPCSTR lpszDeviceName, DWORD iModeNum,
                                    LPDEVMODEA lpDevMode, DWORD dwFlags)
 {
-    DEVMODEW devmodeW;
-    BOOL ret;
-    UNICODE_STRING nameW;
-
-    if (lpszDeviceName) RtlCreateUnicodeStringFromAsciiz(&nameW, lpszDeviceName);
-    else nameW.Buffer = NULL;
-
-    memset(&devmodeW, 0, sizeof(devmodeW));
-    devmodeW.dmSize = sizeof(devmodeW);
-    ret = EnumDisplaySettingsExW(nameW.Buffer,iModeNum,&devmodeW,dwFlags);
-    if (ret)
-    {
-        lpDevMode->dmSize = FIELD_OFFSET(DEVMODEA, dmICMMethod);
-        lpDevMode->dmSpecVersion = devmodeW.dmSpecVersion;
-        lpDevMode->dmDriverVersion = devmodeW.dmDriverVersion;
-        WideCharToMultiByte(CP_ACP, 0, devmodeW.dmDeviceName, -1,
-                            (LPSTR)lpDevMode->dmDeviceName, CCHDEVICENAME, NULL, NULL);
-        lpDevMode->dmDriverExtra      = 0; /* FIXME */
-        lpDevMode->dmBitsPerPel       = devmodeW.dmBitsPerPel;
-        lpDevMode->dmPelsHeight       = devmodeW.dmPelsHeight;
-        lpDevMode->dmPelsWidth        = devmodeW.dmPelsWidth;
-        lpDevMode->dmDisplayFlags  = devmodeW.dmDisplayFlags;
-        lpDevMode->dmDisplayFrequency = devmodeW.dmDisplayFrequency;
-        lpDevMode->dmFields           = devmodeW.dmFields;
-
-        lpDevMode->dmPosition.x = devmodeW.dmPosition.x;
-        lpDevMode->dmPosition.y = devmodeW.dmPosition.y;
-        lpDevMode->dmDisplayOrientation = devmodeW.dmDisplayOrientation;
-        lpDevMode->dmDisplayFixedOutput = devmodeW.dmDisplayFixedOutput;
-    }
-    if (lpszDeviceName) RtlFreeUnicodeString(&nameW);
-    return ret;
+    return lpDevMode && enum_display_settings_A( lpszDeviceName, iModeNum, lpDevMode, dwFlags, lpDevMode->dmSize );
 }
 
 
@@ -570,9 +620,7 @@ BOOL WINAPI EnumDisplaySettingsExA(LPCSTR lpszDeviceName, DWORD iModeNum,
 BOOL WINAPI EnumDisplaySettingsExW( const WCHAR *device, DWORD mode,
                                     DEVMODEW *dev_mode, DWORD flags )
 {
-    UNICODE_STRING str;
-    RtlInitUnicodeString( &str, device );
-    return NtUserEnumDisplaySettings( &str, mode, dev_mode, flags );
+    return dev_mode && enum_display_settings_W( device, mode, dev_mode, flags, dev_mode->dmSize );
 }
 
 static UINT get_ntuser_dpi_context( DPI_AWARENESS_CONTEXT context )
@@ -604,7 +652,8 @@ static BOOL is_valid_dpi_awareness_context( UINT context, UINT dpi )
         if (NTUSER_DPI_CONTEXT_GET_FLAGS( context ) & ~NTUSER_DPI_CONTEXT_FLAG_VALID_MASK) return FALSE;
         if (NTUSER_DPI_CONTEXT_GET_FLAGS( context ) & NTUSER_DPI_CONTEXT_FLAG_GDISCALED) return FALSE;
         if (NTUSER_DPI_CONTEXT_GET_VERSION( context ) != 1) return FALSE;
-        if (dpi && NTUSER_DPI_CONTEXT_GET_DPI( context ) != dpi) return FALSE;
+        if (dpi && NTUSER_DPI_CONTEXT_GET_DPI( context ) % 24) return FALSE;
+        if (dpi && (NTUSER_DPI_CONTEXT_GET_DPI( context ) < 96 || NTUSER_DPI_CONTEXT_GET_DPI( context ) > 480)) return FALSE;
         return TRUE;
 
     case DPI_AWARENESS_PER_MONITOR_AWARE:
@@ -630,7 +679,7 @@ UINT set_thread_dpi_awareness_context( UINT context )
         return 0;
     }
 
-    if (!(prev = info->dpi_context)) prev = NtUserGetProcessDpiAwarenessContext( GetCurrentProcess() ) | NTUSER_DPI_CONTEXT_FLAG_PROCESS;
+    if (!(prev = info->dpi_context)) prev = W32kClientProcessDpiContext() | NTUSER_DPI_CONTEXT_FLAG_PROCESS;
     if (NTUSER_DPI_CONTEXT_GET_FLAGS( context ) & NTUSER_DPI_CONTEXT_FLAG_PROCESS) info->dpi_context = 0;
     else info->dpi_context = context;
 
@@ -643,7 +692,10 @@ UINT set_thread_dpi_awareness_context( UINT context )
 BOOL WINAPI SetProcessDpiAwarenessContext( DPI_AWARENESS_CONTEXT context )
 {
     UINT value = get_ntuser_dpi_context( context );
-    return NtUserSetProcessDpiAwarenessContext( value, 0 );
+    BOOL ret = NtUserSetProcessDpiAwarenessContext( value, 0 );
+
+    W32kClientProcessDpiChanged();
+    return ret;
 }
 
 /**********************************************************************
@@ -691,7 +743,7 @@ BOOL WINAPI AreDpiAwarenessContextsEqual( DPI_AWARENESS_CONTEXT ctx1, DPI_AWAREN
 DPI_AWARENESS WINAPI GetAwarenessFromDpiAwarenessContext( DPI_AWARENESS_CONTEXT context )
 {
     UINT value = get_ntuser_dpi_context( context );
-    if (!is_valid_dpi_awareness_context( value, 0 )) return DPI_AWARENESS_INVALID;
+    if (!is_valid_dpi_awareness_context( value, system_dpi )) return DPI_AWARENESS_INVALID;
     return NTUSER_DPI_CONTEXT_GET_AWARENESS( value );
 }
 
@@ -710,7 +762,29 @@ UINT WINAPI GetDpiFromDpiAwarenessContext( DPI_AWARENESS_CONTEXT handle )
 BOOL WINAPI IsValidDpiAwarenessContext( DPI_AWARENESS_CONTEXT context )
 {
     UINT value = get_ntuser_dpi_context( context );
-    return is_valid_dpi_awareness_context( value, 0 );
+    return is_valid_dpi_awareness_context( value, system_dpi );
+}
+
+/***********************************************************************
+ *              TransformPoint   (USER32.2557)
+ */
+BOOL WINAPI TransformPoint( POINT *point, DPI_AWARENESS_CONTEXT to, DPI_AWARENESS_CONTEXT from )
+{
+    UINT to_dpi, from_dpi;
+
+    if (!IsValidDpiAwarenessContext( from ) || !IsValidDpiAwarenessContext( to ))
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    to_dpi = GetAwarenessFromDpiAwarenessContext( to ) == DPI_AWARENESS_UNAWARE ? USER_DEFAULT_SCREEN_DPI : system_dpi;
+    from_dpi = GetAwarenessFromDpiAwarenessContext( from ) == DPI_AWARENESS_UNAWARE ? USER_DEFAULT_SCREEN_DPI : system_dpi;
+    if (point && to_dpi != from_dpi)
+    {
+        point->x = MulDiv( point->x, to_dpi, from_dpi );
+        point->y = MulDiv( point->y, to_dpi, from_dpi );
+    }
+    return TRUE;
 }
 
 /***********************************************************************
@@ -720,6 +794,7 @@ BOOL WINAPI SetProcessDPIAware(void)
 {
     TRACE("\n");
     NtUserSetProcessDpiAwarenessContext( NTUSER_DPI_SYSTEM_AWARE, 0 );
+    W32kClientProcessDpiChanged();
     return TRUE;
 }
 
@@ -748,7 +823,7 @@ DPI_AWARENESS_CONTEXT WINAPI GetThreadDpiAwarenessContext(void)
     struct ntuser_thread_info *info = NtUserGetThreadInfo();
 
     if (info->dpi_context) return ULongToHandle( info->dpi_context );
-    return ULongToHandle( NtUserGetProcessDpiAwarenessContext( GetCurrentProcess() ) );
+    return ULongToHandle( W32kClientProcessDpiContext() );
 }
 
 /**********************************************************************
@@ -764,8 +839,7 @@ DPI_AWARENESS_CONTEXT WINAPI SetThreadDpiAwarenessContext( DPI_AWARENESS_CONTEXT
  */
 DPI_HOSTING_BEHAVIOR WINAPI GetThreadDpiHostingBehavior( void )
 {
-    FIXME("(): stub\n");
-    return DPI_HOSTING_BEHAVIOR_DEFAULT;
+    return (DPI_HOSTING_BEHAVIOR)NtUserGetThreadInfo()->dpi_hosting;
 }
 
 /**********************************************************************
@@ -773,8 +847,16 @@ DPI_HOSTING_BEHAVIOR WINAPI GetThreadDpiHostingBehavior( void )
  */
 DPI_HOSTING_BEHAVIOR WINAPI SetThreadDpiHostingBehavior( DPI_HOSTING_BEHAVIOR value )
 {
-    FIXME("(%d): stub\n", value);
-    return DPI_HOSTING_BEHAVIOR_DEFAULT;
+    struct ntuser_thread_info *info = NtUserGetThreadInfo();
+    DPI_HOSTING_BEHAVIOR prev = (DPI_HOSTING_BEHAVIOR)info->dpi_hosting;
+
+    if (value != DPI_HOSTING_BEHAVIOR_DEFAULT && value != DPI_HOSTING_BEHAVIOR_MIXED)
+    {
+        RtlSetLastWin32Error( ERROR_INVALID_PARAMETER );
+        return DPI_HOSTING_BEHAVIOR_INVALID;
+    }
+    info->dpi_hosting = (WORD)value;
+    return prev;
 }
 
 /***********************************************************************
@@ -836,7 +918,26 @@ BOOL WINAPI GetMonitorInfoW( HMONITOR monitor, LPMONITORINFO info )
     return NtUserGetMonitorInfo( monitor, info );
 }
 
-#ifdef __i386__
+#if defined(__i386__) && defined(_MSC_VER) && !defined(__clang__)
+static __declspec(naked) BOOL enum_mon_callback_wrapper( void *proc, HMONITOR monitor, HDC hdc, RECT *rect, LPARAM lparam )
+{
+    __asm
+    {
+        push ebp
+        mov ebp, esp
+        sub esp, 8
+        push [ebp+24]
+        mov ecx, [ebp+20]
+        push ecx
+        push [ebp+16]
+        push [ebp+12]
+        mov eax, [ebp+8]
+        call eax
+        leave
+        ret
+    }
+}
+#elif defined(__i386__)
 /* Some apps pass a non-stdcall callback to EnumDisplayMonitors,
  * so we need a small assembly wrapper to call it.
  */

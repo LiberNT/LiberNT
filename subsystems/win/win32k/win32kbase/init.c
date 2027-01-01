@@ -27,6 +27,7 @@ W32K_DECLARE_SESSION_PART(W32kPdevSession);
 W32K_DECLARE_SESSION_PART(W32kDriverSession);
 W32K_DECLARE_SESSION_PART(W32kJobSession);
 W32K_DECLARE_SESSION_PART(W32kMonitorSession);
+W32K_DECLARE_SESSION_PART(W32kDisplayLayoutSession);
 W32K_DECLARE_SESSION_PART(W32kPhysicalMonitorSession);
 W32K_DECLARE_SESSION_PART(W32kDesktopIdSession);
 W32K_DECLARE_SESSION_PART(W32kLayoutSession);
@@ -43,6 +44,7 @@ static const PCW32K_SESSION_PART W32kBaseSessionParts[] =
     &W32kDriverSessionPart,
     &W32kJobSessionPart,
     &W32kMonitorSessionPart,
+    &W32kDisplayLayoutSessionPart,
     &W32kPhysicalMonitorSessionPart,
     &W32kDesktopIdSessionPart,
     &W32kLayoutSessionPart,
@@ -151,9 +153,56 @@ W32kGetInputDesktop(VOID)
     return W32kSession.InputDesktop;
 }
 
+/* Without the user lock the answer may be old by the time it is used */
+BOOLEAN
+NTAPI
+W32kIsInputDesktop(
+    _In_ PVOID Desktop)
+{
+    PVOID Input = ReadPointerNoFence((PVOID volatile *)&W32kSession.InputDesktop);
+
+    return Input == NULL || Input == Desktop;
+}
+
+/* Programs know these atoms by number: each takes the next free one of a new table, from 0xC001 on */
+static const PCWSTR W32kFixedGlobalAtoms[] =
+{
+    L"StdExit", L"StdNewDocument", L"StdOpenDocument", L"StdEditDocument", L"StdNewfromTemplate", L"StdCloseDocument",
+    L"StdShowItem", L"StdDoVerbItem", L"System", L"OLEsystem", L"StdDocumentName", L"Protocols", L"Topics", L"Formats",
+    L"Status", L"EditEnvItems", L"True", L"False", L"Change", L"Save", L"Close", L"MSDraw", L"CC32SubclassInfo"
+};
+
 NTSTATUS
 NTAPI
-W32kBaseInitialize(VOID)
+W32kAddFixedAtoms(
+    _Inout_ PVOID Table,
+    _In_reads_(Count) const PCWSTR *Names,
+    _In_ ULONG Count)
+{
+    ULONG Index;
+    RTL_ATOM Atom;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Table != NULL);
+
+    for (Index = 0; Index < Count; Index++)
+    {
+        Status = RtlAddAtomToAtomTable(Table, (PWSTR)Names[Index], &Atom);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        ASSERT(Atom == 0xC001 + Index);
+        Status = RtlPinAtomInAtomTable(Table, Atom);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+W32kBaseInitialize(
+    _In_ PDRIVER_OBJECT DriverObject)
 {
     PW32K_SESSION_STATE State;
     PVOID Area;
@@ -181,6 +230,18 @@ W32kBaseInitialize(VOID)
         return Status;
     ExInitializeFastMutex(&W32kSession.PowerRequestLock);
     InitializeListHead(&W32kSession.PowerRequests);
+    InitializeListHead(&W32kSession.Desktops);
+    W32kSession.DisplayState = PowerMonitorOn;
+    Status = RtlCreateAtomTable(0, (PRTL_ATOM_TABLE *)&W32kSession.AtomTable);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = W32kAddFixedAtoms(W32kSession.AtomTable, W32kFixedGlobalAtoms, RTL_NUMBER_OF(W32kFixedGlobalAtoms));
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Status = W32kInitializeDisplayDevices(DriverObject);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
     Status = W32kInitializeUserHandles();
     if (!NT_SUCCESS(Status))

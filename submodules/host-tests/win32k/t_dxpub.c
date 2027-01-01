@@ -7,11 +7,14 @@
 
 #include "subsystems/win/win32k/win32kfull/dxpub.c"
 #include <hostrt.h>
+#include "unscaled.h"
 #include <stdlib.h>
 #include <string.h>
+#include "flipcalls.h"
 
 #define MAX_REFS 8
 #define SURFACE_SLOT 7
+#define CHILD_SLOT 8
 #define SHARE 0x40000010u
 #define EVENT_A ((ULONGLONG)0x10)
 #define EVENT_B ((ULONGLONG)0x14)
@@ -41,15 +44,22 @@ static W32K_PROCESS AppProcess, DwmProcess, OtherProcess;
 static W32K_THREAD AppThread, DwmThread, OtherThread;
 static W32K_WINDOW DesktopWindow, Top, Child, Foreign, DwmWindow;
 static PW32K_WINDOW AllWindows[] = { &DesktopWindow, &Top, &Child, &Foreign, &DwmWindow };
-static W32K_REDIRECTION RTop;
+static W32K_REDIRECTION RTop, RChild;
 static ULONG NextGeneration = 40;
 static ULONG EntryCalls;
+static BOOLEAN ChildEntriesFull;
+static ULONG AckSlot = SURFACE_SLOT;
 static ULONG OwnerCalls;
 static NTSTATUS OwnerStatus;
 static LUID OwnerLuid;
 static ULONG OwnerShare;
 static BOOLEAN OwnerUnderUserLock;
 static BOOLEAN EventUnderUserLock;
+static PW32K_THREAD CurrentThread;
+static BOOLEAN LowerIntegrity;
+static ULONG ResolveCalls;
+static NTSTATUS ResolveStatus;
+static BOOLEAN ResolveUnderUserLock;
 
 static PREF FindRef(PVOID Object)
 {
@@ -180,10 +190,16 @@ BOOLEAN W32kIsComposedTopLevel(PW32K_WINDOW TopLevel)
            TopLevel->Thread->Process->Process != State.Compositor;
 }
 
+BOOLEAN W32kIsComposableTopLevel(PW32K_WINDOW TopLevel)
+{
+    return !(TopLevel->Flags & W32K_WINDOW_KERNEL_DESTROYED) &&
+           (State.Compositor == NULL || TopLevel->Thread->Process->Process != State.Compositor);
+}
+
 PW32K_REDIRECTION W32kGetCompositionEntry(PW32K_WINDOW TopLevel)
 {
     HOST_CHECK(LockDepth == 1);
-    HOST_CHECK_MSG(TopLevel == &Top && W32kIsComposedTopLevel(TopLevel), "an entry is made for a window not composed");
+    HOST_CHECK_MSG(TopLevel == &Top && W32kIsComposableTopLevel(TopLevel), "an entry is made for a window not composed");
     EntryCalls++;
     if (Top.Redirection == NULL)
     {
@@ -195,6 +211,33 @@ PW32K_REDIRECTION W32kGetCompositionEntry(PW32K_WINDOW TopLevel)
         Top.Redirection = &RTop;
     }
     return Top.Redirection;
+}
+
+PW32K_REDIRECTION W32kGetChildFrameEntry(PW32K_WINDOW Window, PW32K_WINDOW TopLevel)
+{
+    HOST_CHECK(LockDepth == 1);
+    HOST_CHECK(Window == &Child && TopLevel == &Top);
+    if (Child.Redirection == NULL && !ChildEntriesFull)
+    {
+        RtlZeroMemory(&RChild, sizeof(RChild));
+        RChild.Window = &Child;
+        RChild.SurfaceId = CHILD_SLOT;
+        RChild.Child = TRUE;
+        InsertTailList(&State.Redirections, &RChild.Link);
+        State.Surfaces[CHILD_SLOT] = &RChild;
+        Child.Redirection = &RChild;
+    }
+    return Child.Redirection;
+}
+
+VOID W32kDeleteRedirection(PW32K_COMPOSE_SESSION Session, PW32K_REDIRECTION Redirection)
+{
+    HOST_CHECK(Session == &State && LockDepth == 1);
+    HOST_CHECK_MSG(Redirection == &RChild, "the entry of a top-level window is deleted with its frame");
+    W32kFreeDxSurface(Session, Redirection);
+    RemoveEntryList(&Redirection->Link);
+    State.Surfaces[Redirection->SurfaceId] = NULL;
+    Child.Redirection = NULL;
 }
 
 ULONG W32kNextRedirectionGeneration(PW32K_COMPOSE_SESSION Session)
@@ -210,6 +253,45 @@ NTSTATUS NTAPI W32kValidateDxShareOwner(const LUID *AdapterLuid, ULONG GlobalSha
     OwnerShare = GlobalShare;
     OwnerUnderUserLock = LockDepth != 0;
     return OwnerStatus;
+}
+
+NTSTATUS NTAPI W32kResolveDxShare(HANDLE Handle, PULONG GlobalShare)
+{
+    ResolveCalls++;
+    ResolveUnderUserLock |= LockDepth != 0;
+    *GlobalShare = 0;
+    if (!NT_SUCCESS(ResolveStatus))
+        return ResolveStatus;
+    HOST_CHECK(Handle == (HANDLE)0x24);
+    *GlobalShare = SHARE;
+    return STATUS_SUCCESS;
+}
+
+BOOLEAN W32kIsMinimizing(const W32K_REDIRECTION *Redirection) { (VOID)Redirection; return FALSE; }
+PW32K_THREAD NTAPI W32kGetCurrentThread(VOID) { return CurrentThread; }
+
+BOOLEAN W32kIsLowerIntegrity(PW32K_THREAD W32Thread, PW32K_THREAD Other)
+{
+    HOST_CHECK(W32Thread == CurrentThread && Other != CurrentThread);
+    return LowerIntegrity;
+}
+
+static HANDLE Mark;
+static ULONG Marks;
+
+HANDLE W32kGetPropertyByName(PW32K_WINDOW Window, PCWSTR Name)
+{
+    HOST_CHECK(Window == &Top && Name[0] == L'L' && LockDepth == 1);
+    return Mark;
+}
+
+BOOLEAN W32kSetPropertyByName(PW32K_WINDOW Window, PCWSTR Name, HANDLE Data)
+{
+    HOST_CHECK(Window == &Top && Name[0] == L'L' && LockDepth == 1);
+    HOST_CHECK_MSG(Data != Mark, "the mark is written again");
+    Marks++;
+    Mark = Data;
+    return TRUE;
 }
 
 static VOID SetRect4(PRECT Rect, LONG Left, LONG TopEdge, LONG Right, LONG Bottom)
@@ -254,7 +336,7 @@ static DWM_DX_SURFACE_EXCHANGE Ack(ULONG Action, ULONG Generation, ULONGLONG Upd
     RtlZeroMemory(&Request, sizeof(Request));
     Request.StructSize = sizeof(Request);
     Request.Action = Action;
-    Request.SurfaceId = SURFACE_SLOT;
+    Request.SurfaceId = AckSlot;
     Request.Generation = Generation;
     Request.UpdateId = UpdateId;
     return Request;
@@ -265,6 +347,8 @@ static NTSTATUS Exchange(PEPROCESS Process, PDWM_DX_SURFACE_EXCHANGE Request)
     NTSTATUS Status;
 
     CurrentProcess = Process;
+    CurrentThread = Process == (PEPROCESS)&AppProcessObject ? &AppThread :
+                    Process == (PEPROCESS)&OtherProcessObject ? &OtherThread : &DwmThread;
     Status = W32kDwmDxSurfaceRequest(Request);
     HOST_CHECK_MSG(LockDepth == 0 && DamageLocks == 0, "an exchange returns with a lock held");
     return Status;
@@ -290,6 +374,17 @@ static VOID Fill(PDWM_WIN Out)
     Out->cy = Top.WindowRect.bottom - Top.WindowRect.top;
     LockDepth++;
     W32kFillFrameDx(&State, &RTop, Out);
+    LockDepth--;
+}
+
+static VOID FillChild(PDWM_WIN Out)
+{
+    RtlZeroMemory(Out, sizeof(*Out));
+    Out->SurfaceId = CHILD_SLOT;
+    Out->cx = Top.WindowRect.right - Top.WindowRect.left;
+    Out->cy = Top.WindowRect.bottom - Top.WindowRect.top;
+    LockDepth++;
+    W32kFillFrameDx(&State, &RChild, Out);
     LockDepth--;
 }
 
@@ -335,8 +430,12 @@ static VOID TestShape(VOID)
     Request = Gpu(&Top, 284, 161, 0, EVENT_A);
     Request.Action = 0;
     HOST_CHECK(AppExchange(&Request) == STATUS_INVALID_PARAMETER);
-    Request.Action = 13;
+    Request.Action = 18;
     HOST_CHECK(AppExchange(&Request) == STATUS_INVALID_PARAMETER);
+    Request.Action = DWM_DX_SURFACE_NOMINATE;
+    HOST_CHECK(AppExchange(&Request) == STATUS_INVALID_PARAMETER);
+    Request.Action = DWM_DX_SURFACE_FLIP_STATS;
+    HOST_CHECK(AppExchange(&Request) == STATUS_SUCCESS);
     Request.Action = DWM_DX_SURFACE_ISSUE_GDI;
     HOST_CHECK(AppExchange(&Request) == STATUS_NOT_SUPPORTED);
     Request.Action = DWM_DX_SURFACE_CANCEL_GDI;
@@ -377,7 +476,7 @@ static VOID TestValidation(VOID)
     CheckRefused(&Request, STATUS_INVALID_PARAMETER, "a texture with a pitch");
     Request = Gpu(&Top, 0, 161, 0, EVENT_A);
     CheckRefused(&Request, STATUS_INVALID_PARAMETER, "an empty texture");
-    Request = Gpu(&Top, 284, 161, 0x20, EVENT_A);
+    Request = Gpu(&Top, 284, 161, 0x100, EVENT_A);
     CheckRefused(&Request, STATUS_INVALID_PARAMETER, "an unknown flag");
     Request = Gpu(&Top, 284, 161, DWM_DX_PUBLISH_SCANOUT, EVENT_A);
     CheckRefused(&Request, STATUS_INVALID_PARAMETER, "a scanout frame that is not retained");
@@ -407,6 +506,45 @@ static VOID TestValidation(VOID)
     Request.LayerOffsetX = W32K_DX_LAYER_COORDINATE_LIMIT + 1;
     CheckRefused(&Request, STATUS_INVALID_PARAMETER, "a layer offset over the limit");
 
+    Request = Gpu(&Top, 284, 161, DWM_DX_PUBLISH_FLIP, EVENT_A);
+    CheckRefused(&Request, STATUS_INVALID_PARAMETER, "a flip frame that is not retained");
+    Request = Gpu(&Top, 284, 161, DWM_DX_PUBLISH_FLIP | DWM_DX_PUBLISH_RETAINED | DWM_DX_PUBLISH_LAYER, EVENT_A);
+    CheckRefused(&Request, STATUS_INVALID_PARAMETER, "a flip frame that is a layer");
+    Request = Gpu(&Top, 284, 161, 0, EVENT_A);
+    Request.Rotation = DWM_DX_ROTATION_270 + 1;
+    CheckRefused(&Request, STATUS_INVALID_PARAMETER, "an unknown rotation");
+    Request = Gpu(&Top, 284, 161, DWM_DX_PUBLISH_RETAINED | DWM_DX_PUBLISH_SCANOUT, EVENT_A);
+    Request.Rotation = DWM_DX_ROTATION_270;
+    CheckRefused(&Request, STATUS_INVALID_PARAMETER, "a rotated scanout frame");
+    Request = Gpu(&Top, 284, 161, DWM_DX_PUBLISH_LAYER | DWM_DX_PUBLISH_UNSCALED, EVENT_A);
+    CheckRefused(&Request, STATUS_INVALID_PARAMETER, "a layer that keeps its texel size");
+    Request = Gpu(&Top, 284, 161, 0, EVENT_A);
+    Request.ColorSpace = 1;
+    CheckRefused(&Request, STATUS_INVALID_PARAMETER, "a linear color space for an 8-bit format");
+    Request = Gpu(&Top, 284, 161, 0, EVENT_A);
+    Request.Dirty.Count = DWM_MAX_DX_DIRTY_RECTS + 1;
+    CheckRefused(&Request, STATUS_INVALID_PARAMETER, "too many changed rectangles");
+    Request.Dirty.Count = 1;
+    CheckRefused(&Request, STATUS_INVALID_PARAMETER, "an empty changed rectangle");
+    Request.Dirty.Rects[0].right = 285;
+    Request.Dirty.Rects[0].bottom = 10;
+    CheckRefused(&Request, STATUS_INVALID_PARAMETER, "a changed rectangle outside the texture");
+    Request.Dirty.Rects[0].right = 10;
+    Request.Dirty.Rects[0].left = -1;
+    CheckRefused(&Request, STATUS_INVALID_PARAMETER, "a changed rectangle left of the texture");
+
+    ResolveStatus = STATUS_INVALID_HANDLE;
+    Request = Gpu(&Top, 284, 161, DWM_DX_PUBLISH_NT_HANDLE, EVENT_A);
+    Request.GlobalShare = 0;
+    CheckRefused(&Request, STATUS_INVALID_PARAMETER, "no NT handle");
+    HOST_CHECK(ResolveCalls == 0);
+    Request.GlobalShare = 0x24;
+    CheckRefused(&Request, STATUS_INVALID_HANDLE, "a bad NT handle");
+    Request.Action = DWM_DX_SURFACE_REGISTER;
+    CheckRefused(&Request, STATUS_INVALID_PARAMETER, "a linear surface with an NT handle");
+    HOST_CHECK(ResolveCalls == 1);
+    ResolveStatus = STATUS_SUCCESS;
+
     OwnerStatus = STATUS_ACCESS_DENIED;
     Request = Gpu(&Top, 284, 161, 0, EVENT_A);
     CheckRefused(&Request, STATUS_ACCESS_DENIED, "a share owned by another process");
@@ -425,8 +563,16 @@ static VOID TestValidation(VOID)
     CheckRefused(&Request, STATUS_INVALID_HANDLE, "no window");
     Request.Window = 0x7777;
     CheckRefused(&Request, STATUS_ACCESS_DENIED, "a window that does not exist");
+    Foreign.Thread->Desktop = (PW32K_DESKTOP)&OtherProcessObject;
     Request = Gpu(&Foreign, 284, 161, 0, EVENT_A);
-    CheckRefused(&Request, STATUS_ACCESS_DENIED, "a window of another process");
+    CheckRefused(&Request, STATUS_ACCESS_DENIED, "a window of another desktop");
+    Foreign.Thread->Desktop = AppThread.Desktop;
+    LowerIntegrity = TRUE;
+    Request = Gpu(&Foreign, 284, 161, DWM_DX_PUBLISH_FLIP | DWM_DX_PUBLISH_RETAINED, EVENT_A);
+    CheckRefused(&Request, STATUS_ACCESS_DENIED, "a flip frame for a window of higher integrity");
+    LowerIntegrity = FALSE;
+    Request.Action = DWM_DX_SURFACE_PLACE;
+    CheckRefused(&Request, STATUS_ACCESS_DENIED, "a surface placed in a window of another process");
     Request = Gpu(&DesktopWindow, 284, 161, 0, EVENT_A);
     CheckRefused(&Request, STATUS_NOT_FOUND, "the desktop window");
     Request = Gpu(&DwmWindow, 284, 161, 0, EVENT_A);
@@ -444,20 +590,22 @@ static VOID TestRetained(VOID)
     ULONG Generation;
     DWM_WIN Out;
 
+    AckSlot = CHILD_SLOT;
     KeSetEvent(&EventA, IO_NO_INCREMENT, FALSE);
     Wakes = 0;
     Request = Gpu(&Child, 400, 200, DWM_DX_PUBLISH_RETAINED, EVENT_A);
     HOST_CHECK(AppExchange(&Request) == STATUS_SUCCESS);
-    HOST_CHECK_MSG(Top.Redirection == &RTop && EntryCalls == 1, "a child's publication does not go to its top-level window");
-    HOST_CHECK(Request.SurfaceId == SURFACE_SLOT && Request.Generation == 41 && Request.UpdateId == 1);
+    HOST_CHECK_MSG(Child.Redirection == &RChild && Top.Redirection == NULL && EntryCalls == 0,
+                   "a child's publication goes to its top-level window");
+    HOST_CHECK(Request.SurfaceId == CHILD_SLOT && Request.Generation == 41 && Request.UpdateId == 1);
     Generation = Request.Generation;
     HOST_CHECK_MSG(EventA.Header.SignalState == 0, "a published frame's ready event stays set");
     HOST_CHECK_MSG(References(&EventA) == 2, "the ready event is held by %ld references", (long)References(&EventA));
-    HOST_CHECK(State.PublicationCount == 1 && RTop.Dx.Publication != NULL);
-    HOST_CHECK(RTop.Dx.IssuedUpdateId == 1 && RTop.Dx.PublishedUpdateId == 1 && RTop.Dx.ConsumedUpdateId == 0);
-    HOST_CHECK_MSG(Wakes == 1 && RTop.WholeDamaged, "a publication does not wake the compositor");
+    HOST_CHECK(State.PublicationCount == 1 && RChild.Dx.Publication != NULL);
+    HOST_CHECK(RChild.Dx.IssuedUpdateId == 1 && RChild.Dx.PublishedUpdateId == 1 && RChild.Dx.ConsumedUpdateId == 0);
+    HOST_CHECK_MSG(Wakes == 1 && RChild.LayerDamaged && !RChild.WholeDamaged, "a publication does not wake the compositor");
 
-    Fill(&Out);
+    FillChild(&Out);
     HOST_CHECK(Out.DxGlobalShare == SHARE && Out.DxGeneration == Generation && Out.DxUpdateId == 1);
     HOST_CHECK(Out.DxAdapterLuid.LowPart == 0x11 && Out.DxFormat == DWM_DX_FORMAT_B8G8R8A8_UNORM && Out.DxPitch == 0);
     HOST_CHECK_MSG(Out.DxClientX == 20 && Out.DxClientY == 50, "the child client is placed at %ld,%ld", (long)Out.DxClientX,
@@ -468,7 +616,7 @@ static VOID TestRetained(VOID)
                    (unsigned long)Out.DxDrawHeight);
     HOST_CHECK(Out.DxSourceX == 0 && Out.DxSourceWidth == 400 && Out.DxSourceHeight == 200);
     HOST_CHECK(Out.LayerFlags == DWM_WINDOW_DX_RETAINED);
-    HOST_CHECK(RTop.Dx.Publication->Delivered);
+    HOST_CHECK(RChild.Dx.Publication->Delivered);
 
     Second = Gpu(&Child, 400, 200, DWM_DX_PUBLISH_RETAINED, EVENT_B);
     HOST_CHECK_MSG(AppExchange(&Second) == STATUS_SUCCESS, "a retained frame does not supersede the shown one");
@@ -486,15 +634,15 @@ static VOID TestRetained(VOID)
     HOST_CHECK_MSG(EventB.Header.SignalState != 0 && References(&EventB) == 0 && State.PublicationCount == 1,
                    "a frame no compositor saw is kept when a newer one arrives");
 
-    Fill(&Out);
+    FillChild(&Out);
     HOST_CHECK(Out.DxUpdateId == 3);
     HOST_CHECK(DwmExchange(DWM_DX_SURFACE_CONSUMED, Generation, 3) == STATUS_SUCCESS);
-    HOST_CHECK_MSG(RTop.Dx.ConsumedUpdateId == 3 && EventA.Header.SignalState == 0 && State.PublicationCount == 1,
+    HOST_CHECK_MSG(RChild.Dx.ConsumedUpdateId == 3 && EventA.Header.SignalState == 0 && State.PublicationCount == 1,
                    "acknowledging a retained frame releases it");
     HOST_CHECK(DwmExchange(DWM_DX_SURFACE_IDLE, Generation, 3) == STATUS_SUCCESS);
-    HOST_CHECK_MSG(RTop.Dx.Publication->Idle && EventA.Header.SignalState == 0, "an idle shown frame is released");
-    Fill(&Out);
-    HOST_CHECK_MSG(!RTop.Dx.Publication->Idle, "a frame reported again stays idle");
+    HOST_CHECK_MSG(RChild.Dx.Publication->Idle && EventA.Header.SignalState == 0, "an idle shown frame is released");
+    FillChild(&Out);
+    HOST_CHECK_MSG(!RChild.Dx.Publication->Idle, "a frame reported again stays idle");
 
     Request.Action = DWM_DX_SURFACE_UNREGISTER;
     Request.Generation = Generation;
@@ -506,13 +654,64 @@ static VOID TestRetained(VOID)
     HOST_CHECK(AppExchange(&Request) == STATUS_SUCCESS);
     HOST_CHECK_MSG(EventA.Header.SignalState == 0 && References(&EventA) == 1 && State.PublicationCount == 1,
                    "unregistering releases a frame the compositor still reads");
-    HOST_CHECK(RTop.Dx.GlobalShare == 0 && RTop.Dx.Publication == NULL && RTop.Dx.ReadyEvent == NULL);
+    HOST_CHECK(RChild.Dx.GlobalShare == 0 && RChild.Dx.Publication == NULL && RChild.Dx.ReadyEvent == NULL);
+    HOST_CHECK_MSG(Child.Redirection == NULL, "a child without a frame keeps its entry");
     HOST_CHECK(Wakes == 1);
     HOST_CHECK(CONTAINING_RECORD(State.Publications.Flink, W32K_DX_PUBLICATION, Link)->Retired);
     HOST_CHECK(AppExchange(&Request) == STATUS_NOT_FOUND);
     HOST_CHECK(DwmExchange(DWM_DX_SURFACE_RELEASE, Generation, 3) == STATUS_SUCCESS);
     HOST_CHECK(EventA.Header.SignalState != 0 && References(&EventA) == 0 && State.PublicationCount == 0);
     HOST_CHECK(HostPoolAllocations - HostPoolFrees == Outstanding);
+    AckSlot = SURFACE_SLOT;
+}
+
+/* The display controller can read a scanout surface after the compositor's GPU is done with it */
+static VOID TestRetiredScanout(VOID)
+{
+    const ULONG Scanout = DWM_DX_PUBLISH_RETAINED | DWM_DX_PUBLISH_SCANOUT;
+    DWM_DX_SURFACE_EXCHANGE Request;
+    ULONG Outstanding = HostPoolAllocations - HostPoolFrees;
+    ULONG Index;
+    DWM_WIN Out;
+
+    AckSlot = CHILD_SLOT;
+    for (Index = 0; Index < 5; Index++)
+    {
+        BOOLEAN Displayed = Index != 1 && Index != 4;
+
+        Request = Gpu(&Child, 400, 200, Index != 1 ? Scanout : DWM_DX_PUBLISH_RETAINED, EVENT_A);
+        HOST_CHECK(AppExchange(&Request) == STATUS_SUCCESS);
+        FillChild(&Out);
+        HOST_CHECK(RChild.Dx.Publication != NULL && RChild.Dx.Publication->Scanout == (Index != 1));
+        if (Index == 4)
+        {
+            HOST_CHECK(DwmExchange(DWM_DX_SURFACE_IDLE, Request.Generation, Request.UpdateId) == STATUS_SUCCESS);
+            HOST_CHECK_MSG(EventA.Header.SignalState == 0, "the newest frame is released while its window shows it");
+        }
+        LockDepth = 1;
+        W32kFreeDxSurface(&State, &RChild);
+        HOST_CHECK(EventA.Header.SignalState == 0 && State.PublicationCount == 1);
+        W32kDrainDxPublications(&State, TRUE);
+        LockDepth = 0;
+        HOST_CHECK_MSG((EventA.Header.SignalState == 0) == Displayed,
+                       Displayed ? "a surface on the display is released with its window" :
+                                    "a surface only the compositor read is kept after its window");
+        if (Index == 0)
+            HOST_CHECK(DwmExchange(DWM_DX_SURFACE_IDLE, Request.Generation, Request.UpdateId) == STATUS_SUCCESS);
+        else if (Index == 2)
+            HOST_CHECK(DwmExchange(DWM_DX_SURFACE_RELEASE, Request.Generation, Request.UpdateId) == STATUS_SUCCESS);
+        else if (Index == 3)
+        {
+            LockDepth = 1;
+            W32kDrainDxPublications(&State, FALSE);
+            LockDepth = 0;
+        }
+        else
+            HOST_CHECK(DwmExchange(DWM_DX_SURFACE_IDLE, Request.Generation, Request.UpdateId) == STATUS_NOT_FOUND);
+        HOST_CHECK(EventA.Header.SignalState != 0 && References(&EventA) == 0 && State.PublicationCount == 0);
+    }
+    HOST_CHECK(HostPoolAllocations - HostPoolFrees == Outstanding);
+    AckSlot = SURFACE_SLOT;
 }
 
 static VOID TestCopied(VOID)
@@ -550,18 +749,74 @@ static VOID TestCopied(VOID)
     HOST_CHECK(HostPoolAllocations - HostPoolFrees == Outstanding);
 }
 
+static VOID TestDirect(VOID)
+{
+    DWM_DX_SURFACE_EXCHANGE Request;
+    DWM_DX_SURFACE_EXCHANGE Direct;
+    ULONGLONG UpdateId;
+    DWM_WIN Out;
+
+    State.FrameSeen = FALSE;
+    Marks = 0;
+    Request = Gpu(&Top, 284, 161, 0, EVENT_A);
+    HOST_CHECK(AppExchange(&Request) == STATUS_SUCCESS);
+    UpdateId = Request.UpdateId;
+    HOST_CHECK_MSG(State.FrameSeen, "a frame that GDI may draw over is not noted");
+    Direct = Gpu(&Top, 284, 161, 0, 0);
+    Direct.Action = DWM_DX_SURFACE_DIRECT;
+    HOST_CHECK_MSG(AppExchange(&Direct) == STATUS_NOT_SUPPORTED, "a frame nobody drew over is presented with GDI");
+    Fill(&Out);
+    HOST_CHECK(Out.DxUpdateId == UpdateId);
+
+    LockDepth++;
+    RTop.Dx.MergedUpdateId = UpdateId;
+    W32kSetDirectPresents(&RTop, 3);
+    LockDepth--;
+    HOST_CHECK(Marks == 1 && Mark != NULL);
+    Fill(&Out);
+    HOST_CHECK_MSG(Out.DxUpdateId == 0, "a merged frame is still a layer of its own");
+    HOST_CHECK_MSG(DwmExchange(DWM_DX_SURFACE_CONSUMED, Request.Generation, UpdateId) == STATUS_SUCCESS,
+                   "the compositor cannot give back a frame that was merged while it had it");
+    HOST_CHECK(AppExchange(&Direct) == STATUS_SUCCESS && RTop.Dx.DirectPresents == 2);
+    HOST_CHECK(RTop.Dx.DirectWriter == KeGetCurrentThread());
+    HOST_CHECK(AppExchange(&Direct) == STATUS_SUCCESS && RTop.Dx.DirectPresents == 1);
+    HOST_CHECK_MSG(AppExchange(&Direct) == STATUS_NOT_SUPPORTED && RTop.Dx.DirectPresents == 0 && Mark == NULL,
+                   "the last present that GDI draws leaves the mark");
+
+    LockDepth++;
+    W32kSetDirectPresents(&RTop, 8);
+    LockDepth--;
+    Top.DisplayAffinity = WDA_MONITOR;
+    HOST_CHECK_MSG(AppExchange(&Direct) == STATUS_NOT_SUPPORTED && Mark == NULL, "a protected window is drawn with GDI");
+    Top.DisplayAffinity = WDA_NONE;
+
+    LockDepth++;
+    W32kSetDirectPresents(&RTop, 8);
+    W32kForgetMergedFrames(&State, &Foreign);
+    HOST_CHECK_MSG(RTop.Dx.MergedUpdateId != 0, "a frame of another window is forgotten");
+    W32kForgetMergedFrames(&State, &Top);
+    LockDepth--;
+    HOST_CHECK(RTop.Dx.MergedUpdateId == 0 && RTop.Dx.DirectPresents == 0 && RTop.Dx.DirectLinger == 0 && Mark == NULL);
+    Fill(&Out);
+    HOST_CHECK_MSG(Out.DxUpdateId == UpdateId, "a frame is lost with the bitmap it was merged into");
+    LockDepth++;
+    W32kFreeDxSurface(&State, &RTop);
+    LockDepth--;
+}
+
 static VOID TestSourceGone(VOID)
 {
     DWM_DX_SURFACE_EXCHANGE Request;
     DWM_WIN Out;
 
+    AckSlot = CHILD_SLOT;
     Request = Gpu(&Child, 200, 100, DWM_DX_PUBLISH_RETAINED | DWM_DX_PUBLISH_LAYER, EVENT_A);
     Request.LayerOffsetX = 4;
     Request.LayerOffsetY = 6;
     Request.LayerClip.right = 50;
     Request.LayerClip.bottom = 40;
     HOST_CHECK(AppExchange(&Request) == STATUS_SUCCESS);
-    Fill(&Out);
+    FillChild(&Out);
     HOST_CHECK(Out.DxClientX == 24 && Out.DxClientY == 56 && Out.DxDrawWidth == 200 && Out.DxDrawHeight == 100);
     HOST_CHECK_MSG(RectIs(&Out.DxClip, 20, 50, 70, 90), "a layer is clipped to %ld,%ld,%ld,%ld", (long)Out.DxClip.left,
                    (long)Out.DxClip.top, (long)Out.DxClip.right, (long)Out.DxClip.bottom);
@@ -570,14 +825,16 @@ static VOID TestSourceGone(VOID)
     Request.Flags = DWM_DX_PUBLISH_LAYER;
     Request.LayerOffsetX = -2;
     HOST_CHECK(AppExchange(&Request) == STATUS_SUCCESS);
-    Fill(&Out);
+    FillChild(&Out);
     HOST_CHECK(Out.DxClientX == 18);
     Request.Flags = DWM_DX_PUBLISH_LAYER | DWM_DX_PUBLISH_RETAINED;
     HOST_CHECK(AppExchange(&Request) == STATUS_INVALID_PARAMETER);
 
     Child.Flags |= W32K_WINDOW_KERNEL_DESTROYED;
-    Fill(&Out);
-    HOST_CHECK_MSG(Out.DxGlobalShare == 0 && RTop.Dx.GlobalShare == 0, "a destroyed child's frame stays in its top-level window");
+    LockDepth++;
+    W32kDeleteRedirection(&State, &RChild);
+    LockDepth--;
+    HOST_CHECK_MSG(RChild.Dx.GlobalShare == 0, "a destroyed child keeps its frame");
     HOST_CHECK_MSG(State.PublicationCount == 1 && References(&EventA) == 1, "a frame the compositor read is released at once");
     Child.Flags &= ~W32K_WINDOW_KERNEL_DESTROYED;
     LockDepth++;
@@ -585,6 +842,54 @@ static VOID TestSourceGone(VOID)
     LockDepth--;
     HOST_CHECK_MSG(State.PublicationCount == 0 && References(&EventA) == 0 && EventA.Header.SignalState != 0,
                    "the next frame keeps a retired frame");
+    AckSlot = SURFACE_SLOT;
+}
+
+static VOID TestChildEntry(VOID)
+{
+    DWM_DX_SURFACE_EXCHANGE Request = Gpu(&Child, 200, 100, DWM_DX_PUBLISH_RETAINED, EVENT_A);
+    DWM_WIN Out;
+
+    AckSlot = CHILD_SLOT;
+    Request.Action = DWM_DX_SURFACE_RESERVE;
+    HOST_CHECK_MSG(AppExchange(&Request) == STATUS_SUCCESS && Child.Redirection == &RChild && RChild.Dx.GlobalShare == 0,
+                   "a surface for a child is not reserved");
+    LockDepth++;
+    W32kDeleteRedirection(&State, &RChild);
+    LockDepth--;
+
+    ChildEntriesFull = TRUE;
+    HOST_CHECK_MSG(AppExchange(&Request) == STATUS_INSUFFICIENT_RESOURCES, "a child gets a surface when none is left");
+    Request.Action = DWM_DX_SURFACE_PUBLISH;
+    HOST_CHECK(AppExchange(&Request) == STATUS_INSUFFICIENT_RESOURCES);
+    HOST_CHECK(References(&EventA) == 0 && Child.Redirection == NULL);
+    ChildEntriesFull = FALSE;
+
+    State.PublicationCount = W32K_DX_MAX_PUBLICATIONS;
+    HOST_CHECK(AppExchange(&Request) == STATUS_INSUFFICIENT_RESOURCES);
+    HOST_CHECK_MSG(Child.Redirection == NULL, "a refused first frame leaves an entry behind");
+    State.PublicationCount = 0;
+
+    HOST_CHECK(AppExchange(&Request) == STATUS_SUCCESS);
+    FillChild(&Out);
+    HOST_CHECK(RectIs(&Out.DxClip, 20, 50, 220, 150));
+    SetRect4(&Top.ClientRect, 150, 160, 300, 220);
+    FillChild(&Out);
+    HOST_CHECK_MSG(RectIs(&Out.DxClip, 50, 60, 200, 120), "a child frame reaches out of its parent's client: %ld,%ld,%ld,%ld",
+                   (long)Out.DxClip.left, (long)Out.DxClip.top, (long)Out.DxClip.right, (long)Out.DxClip.bottom);
+    SetRect4(&Top.ClientRect, 108, 131, 392, 292);
+    Child.Style &= ~WS_VISIBLE;
+    FillChild(&Out);
+    HOST_CHECK_MSG(Out.DxClip.left >= Out.DxClip.right || Out.DxClip.top >= Out.DxClip.bottom, "a hidden child shows its frame");
+    HOST_CHECK(Out.DxUpdateId != 0);
+    Child.Style |= WS_VISIBLE;
+
+    LockDepth++;
+    W32kDeleteRedirection(&State, &RChild);
+    W32kDrainDxPublications(&State, FALSE);
+    LockDepth--;
+    HOST_CHECK(References(&EventA) == 0);
+    AckSlot = SURFACE_SLOT;
 }
 
 static VOID TestLinear(VOID)
@@ -661,6 +966,180 @@ static VOID TestLinear(VOID)
     HOST_CHECK(References(&EventA) == 0 && EventA.Header.SignalState != 0 && RTop.Dx.GlobalShare == 0);
 }
 
+static BOOLEAN DirtyIs(const DWM_WIN *Out, ULONGLONG Previous, ULONG Count)
+{
+    return Out->DxPreviousUpdateId == Previous && Out->DxDirty.Count == Count;
+}
+
+static VOID TestFlip(VOID)
+{
+    const ULONG Flags = DWM_DX_PUBLISH_RETAINED | DWM_DX_PUBLISH_FLIP;
+    DWM_DX_SURFACE_EXCHANGE Request;
+    ULONGLONG First, Second, Third;
+    DWM_WIN Out;
+
+    Request = Gpu(&Top, 284, 161, Flags | DWM_DX_PUBLISH_UNSCALED | DWM_DX_PUBLISH_NT_HANDLE, EVENT_A);
+    Request.GlobalShare = 0x24;
+    Request.Rotation = DWM_DX_ROTATION_270;
+    Request.ColorSpace = 12;
+    ResolveCalls = 0;
+    HOST_CHECK(AppExchange(&Request) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(ResolveCalls == 1 && !ResolveUnderUserLock, "an NT handle is resolved under the user lock");
+    HOST_CHECK_MSG(Request.GlobalShare == 0x24 && (Request.Flags & DWM_DX_PUBLISH_NT_HANDLE),
+                   "a producer learns the global share of its NT handle");
+    HOST_CHECK(OwnerShare == SHARE);
+    Fill(&Out);
+    HOST_CHECK(Out.DxGlobalShare == SHARE && Out.DxRotation == DWM_DX_ROTATION_270 && Out.DxColorSpace == 12);
+    HOST_CHECK(Out.LayerFlags == (DWM_WINDOW_DX_RETAINED | DWM_WINDOW_DX_FLIP | DWM_WINDOW_DX_UNSCALED));
+    HOST_CHECK(DirtyIs(&Out, 0, 0));
+    Unpublish();
+
+    Request = Gpu(&Top, 284, 161, Flags, EVENT_A);
+    HOST_CHECK(AppExchange(&Request) == STATUS_SUCCESS);
+    First = Request.UpdateId;
+    Fill(&Out);
+    HOST_CHECK_MSG(DirtyIs(&Out, 0, 0), "a first frame says what changed");
+    HOST_CHECK(DwmExchange(DWM_DX_SURFACE_CONSUMED, Request.Generation, First) == STATUS_SUCCESS);
+
+    Request = Gpu(&Top, 284, 161, Flags, EVENT_B);
+    Request.GlobalShare = SHARE + 0x40;
+    Request.UpdateId = First;
+    Request.Dirty.Count = 1;
+    Request.Dirty.Rects[0].right = 10;
+    Request.Dirty.Rects[0].bottom = 10;
+    HOST_CHECK(AppExchange(&Request) == STATUS_SUCCESS);
+    Second = Request.UpdateId;
+    Fill(&Out);
+    HOST_CHECK_MSG(DirtyIs(&Out, First, 1) && RectIs(&Out.DxDirty.Rects[0], 0, 0, 10, 10),
+                   "a changed rectangle does not reach the compositor");
+
+    /* The compositor did not acknowledge the second frame, so the third reports the changes of both */
+    Request = Gpu(&Top, 284, 161, Flags, EVENT_A);
+    Request.UpdateId = Second;
+    Request.Dirty.Count = 1;
+    Request.Dirty.Rects[0].left = 200;
+    Request.Dirty.Rects[0].top = 100;
+    Request.Dirty.Rects[0].right = 210;
+    Request.Dirty.Rects[0].bottom = 110;
+    HOST_CHECK(AppExchange(&Request) == STATUS_SUCCESS);
+    Third = Request.UpdateId;
+    Fill(&Out);
+    HOST_CHECK_MSG(DirtyIs(&Out, First, 2), "a frame that was not acknowledged loses its changes");
+    HOST_CHECK(DwmExchange(DWM_DX_SURFACE_CONSUMED, Request.Generation, Third) == STATUS_SUCCESS);
+    Fill(&Out);
+    HOST_CHECK_MSG(DirtyIs(&Out, Third, 0), "an acknowledged frame keeps its changes");
+
+    /* Another publication came between, so the changes are not relative to the shown frame */
+    Request = Gpu(&Top, 284, 161, Flags, EVENT_B);
+    Request.UpdateId = Second;
+    Request.Dirty.Count = 1;
+    Request.Dirty.Rects[0].right = 10;
+    Request.Dirty.Rects[0].bottom = 10;
+    HOST_CHECK(AppExchange(&Request) == STATUS_SUCCESS);
+    Fill(&Out);
+    HOST_CHECK_MSG(DirtyIs(&Out, 0, 0), "changes against an older frame are taken as exact");
+    HOST_CHECK(DwmExchange(DWM_DX_SURFACE_CONSUMED, Request.Generation, Request.UpdateId) == STATUS_SUCCESS);
+
+    /* A stretched frame refreshes the whole layer */
+    First = Request.UpdateId;
+    Request = Gpu(&Top, 284, 161, Flags, EVENT_A);
+    Request.UpdateId = First;
+    Request.Dirty.Count = 1;
+    Request.Dirty.Rects[0].right = 10;
+    Request.Dirty.Rects[0].bottom = 10;
+    HOST_CHECK(AppExchange(&Request) == STATUS_SUCCESS);
+    Top.ClientRect.right += 8;
+    Fill(&Out);
+    HOST_CHECK_MSG(DirtyIs(&Out, 0, 0), "the changes of a stretched frame are not mapped");
+    Top.ClientRect.right -= 8;
+    Unpublish();
+}
+
+/* The compositor ends and the next one starts */
+static VOID TestCompositorRestart(VOID)
+{
+    const ULONG Flip = DWM_DX_PUBLISH_RETAINED | DWM_DX_PUBLISH_FLIP;
+    PEPROCESS Compositor = State.Compositor;
+    DWM_DX_SURFACE_EXCHANGE Request, Held;
+    ULONG Outstanding;
+    BOOLEAN Kept;
+    DWM_WIN Out;
+
+    KeSetEvent(&EventA, IO_NO_INCREMENT, FALSE);
+    KeSetEvent(&EventB, IO_NO_INCREMENT, FALSE);
+    Outstanding = HostPoolAllocations - HostPoolFrees;
+
+    /* A frame that was not presented with a flip model is drawn again by the program */
+    Request = Gpu(&Top, 284, 161, DWM_DX_PUBLISH_RETAINED, EVENT_A);
+    HOST_CHECK(AppExchange(&Request) == STATUS_SUCCESS);
+    Fill(&Out);
+    State.Compositor = NULL;
+    LockDepth++;
+    Kept = W32kParkDxSurface(&State, &RTop);
+    W32kDrainDxPublications(&State, FALSE);
+    LockDepth--;
+    HOST_CHECK_MSG(!Kept && State.PublicationCount == 0 && References(&EventA) == 0, "a frame that is not a flip frame is kept");
+    HOST_CHECK(HostPoolAllocations - HostPoolFrees == Outstanding);
+    State.Compositor = Compositor;
+    KeSetEvent(&EventA, IO_NO_INCREMENT, FALSE);
+
+    /* The compositor held an older frame and the last one of a flip chain */
+    Held = Gpu(&Top, 284, 161, Flip, EVENT_A);
+    HOST_CHECK(AppExchange(&Held) == STATUS_SUCCESS);
+    Fill(&Out);
+    Request = Gpu(&Top, 284, 161, Flip, EVENT_B);
+    Request.GlobalShare = SHARE + 0x40;
+    HOST_CHECK(AppExchange(&Request) == STATUS_SUCCESS);
+    Fill(&Out);
+    HOST_CHECK(DwmExchange(DWM_DX_SURFACE_CONSUMED, Request.Generation, Request.UpdateId) == STATUS_SUCCESS);
+    State.Compositor = NULL;
+    LockDepth++;
+    Kept = W32kParkDxSurface(&State, &RTop);
+    W32kDrainDxPublications(&State, FALSE);
+    LockDepth--;
+    HOST_CHECK_MSG(Kept && RTop.Dx.Publication != NULL && State.PublicationCount == 1, "the last flip frame ends with the compositor");
+    HOST_CHECK_MSG(References(&EventA) == 0 && EventA.Header.SignalState != 0, "a frame the ended compositor held is never released");
+
+    /* Flip frames go on without a compositor, others do not */
+    Held = Gpu(&Top, 284, 161, DWM_DX_PUBLISH_RETAINED, EVENT_A);
+    HOST_CHECK_MSG(AppExchange(&Held) == STATUS_DEVICE_NOT_READY, "a frame nobody can show is taken");
+    Held = Gpu(&Top, 284, 161, Flip, EVENT_A);
+    HOST_CHECK_MSG(AppExchange(&Held) == STATUS_SUCCESS, "a flip frame is refused without a compositor");
+    HOST_CHECK_MSG(State.PublicationCount == 1 && References(&EventB) == 0 && EventB.Header.SignalState != 0,
+                   "a frame no compositor read is not released by the next one (%lu held)", (unsigned long)State.PublicationCount);
+
+    State.Compositor = Compositor;
+    Fill(&Out);
+    HOST_CHECK_MSG(Out.DxGlobalShare == SHARE && Out.DxUpdateId == Held.UpdateId && DirtyIs(&Out, 0, 0),
+                   "the next compositor does not get the last frame as a whole");
+    HOST_CHECK(DwmExchange(DWM_DX_SURFACE_CONSUMED, Held.Generation, Held.UpdateId) == STATUS_SUCCESS);
+    Unpublish();
+    HOST_CHECK(State.PublicationCount == 0 && HostPoolAllocations - HostPoolFrees == Outstanding);
+}
+
+static VOID TestOtherProcess(VOID)
+{
+    DWM_DX_SURFACE_EXCHANGE Request;
+    ULONG Generation;
+
+    OtherThread.Desktop = AppThread.Desktop;
+    Request = Gpu(&Top, 284, 161, DWM_DX_PUBLISH_RETAINED | DWM_DX_PUBLISH_FLIP, EVENT_A);
+    HOST_CHECK_MSG(Exchange((PEPROCESS)&OtherProcessObject, &Request) == STATUS_SUCCESS,
+                   "a process cannot present to a window of another process");
+    Generation = Request.Generation;
+    Request.Action = DWM_DX_SURFACE_UNREGISTER;
+    HOST_CHECK_MSG(Exchange((PEPROCESS)&OtherProcessObject, &Request) == STATUS_SUCCESS && RTop.Dx.GlobalShare == 0,
+                   "a process cannot take its frame off a window of another process");
+
+    Request = Gpu(&Top, 284, 161, DWM_DX_PUBLISH_RETAINED | DWM_DX_PUBLISH_FLIP, EVENT_A);
+    HOST_CHECK(AppExchange(&Request) == STATUS_SUCCESS);
+    HOST_CHECK(Request.Generation != Generation);
+    Request.Action = DWM_DX_SURFACE_UNREGISTER;
+    HOST_CHECK_MSG(Exchange((PEPROCESS)&OtherProcessObject, &Request) == STATUS_ACCESS_DENIED && RTop.Dx.GlobalShare != 0,
+                   "a process takes a frame of the window's owner off");
+    Unpublish();
+}
+
 int main(void)
 {
     InitializeListHead(&State.Redirections);
@@ -688,6 +1167,7 @@ int main(void)
     Child.Header.Handle = (HANDLE)0x1004;
     Child.Parent = &Top;
     Child.Thread = &AppThread;
+    Child.Style = WS_CHILD | WS_VISIBLE;
     SetRect4(&Child.ClientRect, 120, 150, 320, 250);
     Child.WindowRect = Child.ClientRect;
     Foreign.Header.Handle = (HANDLE)0x1006;
@@ -707,7 +1187,13 @@ int main(void)
     OwnerCalls = 0;
     TestLinear();
     Unpublish();
+    TestFlip();
+    TestCompositorRestart();
+    TestOtherProcess();
     HOST_CHECK(State.PublicationCount == 0 && References(&EventA) == 0 && References(&EventB) == 0);
     HOST_CHECK(LockDepth == 0 && DamageLocks == 0);
+    TestRetiredScanout();
+    TestChildEntry();
+    TestDirect();
     return HOST_CHECK_DONE();
 }

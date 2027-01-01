@@ -7,6 +7,7 @@
 
 #include "subsystems/win/win32k/win32kfull/menu.c"
 #include <hostrt.h>
+#include "unscaled.h"
 #include "session.h"
 #include <setjmp.h>
 
@@ -47,13 +48,6 @@ HGDIOBJ W32kKStockObject(INT Index) { (VOID)Index; return NULL; }
 HFONT W32kKCreateSessionFont(const LOGFONTW *Logical) { (VOID)Logical; return (HFONT)(ULONG_PTR)0x10070; }
 VOID NTAPI W32kGetNonClientMetricsLocked(struct tagNONCLIENTMETRICSW *Metrics, ULONG Dpi) { (VOID)Dpi; RtlZeroMemory(Metrics, sizeof(*Metrics)); }
 
-LONG W32kGetCharDimensions(HDC Dc, PLONG Height)
-{
-    HOST_CHECK(Dc == TEST_DC);
-    if (Height != NULL)
-        *Height = 16;
-    return 8;
-}
 
 PVOID NTAPI W32kValidateUserHandle(HANDLE Handle, W32K_USER_TYPE Type)
 {
@@ -128,8 +122,11 @@ static VOID Setup(VOID)
 
 static VOID TestReturningMeasure(VOID)
 {
+    UINT Height;
+
     W32kEnterUserExclusive();
-    HOST_CHECK(W32kMenuBarHeight(&Window, 200, 0, 0) == 20);
+    Height = W32kMenuBarHeight(&Window, 200, 0, 0);
+    HOST_CHECK_MSG(Height == 21, "the menu bar is %u high", Height);
     W32kLeaveUser();
     HOST_CHECK(Measures == 1);
     HOST_CHECK(TextFrees == 1);
@@ -167,6 +164,15 @@ static VOID TestThreadDeathInMeasure(VOID)
     HOST_CHECK_MSG(MenuReferences == 0, "a thread that dies measuring a menu item keeps %ld menu references", (long)MenuReferences);
     HOST_CHECK(WindowReferences == 0);
     HOST_CHECK_MSG(TextFrees == 1, "a thread that dies measuring a menu item leaks the copy of its text");
+}
+
+BOOL W32kKGetTextExtent(HDC Dc, PCWSTR String, INT Count, PSIZE Size)
+{
+    UNREFERENCED_PARAMETER(Dc);
+    UNREFERENCED_PARAMETER(String);
+    Size->cx = Count * 8;
+    Size->cy = 16;
+    return TRUE;
 }
 
 int main(void)

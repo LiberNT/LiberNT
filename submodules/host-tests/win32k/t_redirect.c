@@ -11,11 +11,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MAX_FAKES 8
+HANDLE NTAPI PsGetThreadProcessId(PETHREAD Thread) { (VOID)Thread; return (HANDLE)(ULONG_PTR)0x40; }
+
+#define MAX_FAKES 32
 
 typedef struct _FAKE_SECTION
 {
     LONG References;
+    BOOLEAN Inserted;
     SIZE_T Size;
 } FAKE_SECTION, *PFAKE_SECTION;
 
@@ -36,6 +39,9 @@ typedef struct _FAKE_SURFACE
 static W32K_COMPOSE_SESSION ComposeState;
 static FAKE_SECTION Sections[MAX_FAKES];
 static ULONG SectionCount;
+static ULONG OpenHandles;
+static int SectionTypeObject;
+POBJECT_TYPE MmSectionObjectType = (POBJECT_TYPE)&SectionTypeObject;
 static FAKE_VIEW Views[MAX_FAKES];
 static ULONG ViewCount;
 static FAKE_SURFACE Surfaces[MAX_FAKES];
@@ -53,8 +59,13 @@ static PW32K_WINDOW ChangedTopLevel;
 static ULONG ReleasedCalls;
 static PW32K_SURFACE ReleasedSurface;
 static BOOLEAN ReleasedWhileLive;
+static ULONG MergeForgets;
 static ULONG DxFrees;
 static ULONG AttributeFrees;
+static ULONG DxParks;
+static BOOLEAN FlipFrame;
+static ULONG PictureDrops;
+static BOOLEAN ChildEntriesFull;
 
 static int AppProcessObject, DwmProcessObject;
 static PEPROCESS CurrentProcess;
@@ -125,31 +136,106 @@ VOID W32kFreeDxSurface(PW32K_COMPOSE_SESSION State, PW32K_REDIRECTION Redirectio
     DxFrees++;
 }
 
+BOOLEAN W32kParkDxSurface(PW32K_COMPOSE_SESSION State, PW32K_REDIRECTION Redirection)
+{
+    HOST_CHECK(State == &ComposeState);
+    HOST_CHECK(State->Surfaces[Redirection->SurfaceId] == Redirection);
+    DxParks++;
+    return FlipFrame;
+}
+
+BOOLEAN W32kIsCompositorAttached(VOID) { return ComposeState.Compositor != NULL; }
+
+BOOLEAN W32kMayAddChildFrame(PW32K_COMPOSE_SESSION State, PW32K_WINDOW TopLevel)
+{
+    HOST_CHECK(State == &ComposeState && TopLevel == &Top);
+    return !ChildEntriesFull;
+}
+
+VOID W32kForgetMergedFrames(PW32K_COMPOSE_SESSION State, PW32K_WINDOW Window)
+{
+    HOST_CHECK(State == &ComposeState && Window->Redirection->Surface != NULL);
+    MergeForgets++;
+}
+
+VOID W32kDropPicture(PW32K_COMPOSE_SESSION State, PW32K_WINDOW Window)
+{
+    UNREFERENCED_PARAMETER(State);
+    HOST_CHECK(Window != NULL);
+    PictureDrops++;
+}
+
+static BOOLEAN TreeAwaitsPaint;
+PW32K_REDIRECTION W32kNextChildFrame(PW32K_WINDOW TopLevel, PW32K_REDIRECTION Previous) { (VOID)TopLevel; (VOID)Previous; return NULL; }
+BOOLEAN W32kHasDxContent(PW32K_REDIRECTION Redirection) { (VOID)Redirection; return FALSE; }
+BOOLEAN W32kTreeAwaitsPaint(PW32K_WINDOW Window) { HOST_CHECK(Window != NULL); return TreeAwaitsPaint; }
+BOOLEAN W32kIsMinimizing(const W32K_REDIRECTION *Redirection) { (VOID)Redirection; return FALSE; }
+VOID W32kEndMotion(PW32K_COMPOSE_SESSION State, PW32K_REDIRECTION Redirection) { (VOID)State; (VOID)Redirection; }
+
 VOID W32kFreeDwmAttributes(PW32K_REDIRECTION Redirection)
 {
     HOST_CHECK(W32kIsUserLockedExclusive());
     HOST_CHECK_MSG(ComposeState.Surfaces[Redirection->SurfaceId] == Redirection,
                    "the window attributes of an entry are released after it left its slot");
-    HOST_CHECK_MSG(DxFrees == AttributeFrees + 1, "the window attributes are released before the client surfaces");
+    HOST_CHECK_MSG(Redirection->Child || Redirection->Dx.GlobalShare != 0 || DxFrees + DxParks > AttributeFrees, "the window attributes are released before the client surfaces");
     AttributeFrees++;
+}
+
+static VOID AddSection(PLARGE_INTEGER MaximumSize, ULONG SectionPageProtection, ULONG AllocationAttributes, BOOLEAN Inserted)
+{
+    PFAKE_SECTION Section;
+
+    HOST_CHECK(SectionPageProtection == PAGE_READWRITE);
+    HOST_CHECK(AllocationAttributes == SEC_COMMIT);
+    HOST_CHECK(SectionCount < MAX_FAKES);
+    Section = &Sections[SectionCount++];
+    Section->References = 1;
+    Section->Inserted = Inserted;
+    Section->Size = (SIZE_T)MaximumSize->QuadPart;
 }
 
 NTSTATUS NTAPI MmCreateSection(PVOID *SectionObject, ACCESS_MASK DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes,
                                PLARGE_INTEGER MaximumSize, ULONG SectionPageProtection, ULONG AllocationAttributes,
                                HANDLE FileHandle, PFILE_OBJECT File)
 {
-    PFAKE_SECTION Section;
-
     (VOID)DesiredAccess;
     HOST_CHECK(ObjectAttributes == NULL);
-    HOST_CHECK(SectionPageProtection == PAGE_READWRITE);
-    HOST_CHECK(AllocationAttributes == SEC_COMMIT);
     HOST_CHECK_MSG(FileHandle == NULL && File == NULL, "a redirection bitmap is backed by the paging file");
-    HOST_CHECK(SectionCount < MAX_FAKES);
-    Section = &Sections[SectionCount++];
-    Section->References = 1;
-    Section->Size = (SIZE_T)MaximumSize->QuadPart;
-    *SectionObject = Section;
+    AddSection(MaximumSize, SectionPageProtection, AllocationAttributes, FALSE);
+    *SectionObject = &Sections[SectionCount - 1];
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI ZwCreateSection(PHANDLE SectionHandle, ACCESS_MASK DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes,
+                               PLARGE_INTEGER MaximumSize, ULONG SectionPageProtection, ULONG AllocationAttributes,
+                               HANDLE FileHandle)
+{
+    (VOID)DesiredAccess;
+    HOST_CHECK_MSG(ObjectAttributes != NULL && (ObjectAttributes->Attributes & OBJ_KERNEL_HANDLE), "the drawing process gets a handle to the section");
+    HOST_CHECK_MSG(FileHandle == NULL, "a redirection bitmap is backed by the paging file");
+    AddSection(MaximumSize, SectionPageProtection, AllocationAttributes, TRUE);
+    *SectionHandle = (HANDLE)&Sections[SectionCount - 1];
+    OpenHandles++;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI ObReferenceObjectByHandle(HANDLE Handle, ACCESS_MASK DesiredAccess, POBJECT_TYPE ObjectType,
+                                         KPROCESSOR_MODE AccessMode, PVOID *Object,
+                                         POBJECT_HANDLE_INFORMATION HandleInformation)
+{
+    (VOID)DesiredAccess;
+    HOST_CHECK(ObjectType == MmSectionObjectType);
+    HOST_CHECK(AccessMode == KernelMode && HandleInformation == NULL);
+    ((PFAKE_SECTION)Handle)->References++;
+    *Object = (PVOID)Handle;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI ZwClose(HANDLE Handle)
+{
+    HOST_CHECK_MSG(OpenHandles == 1, "a section handle is closed that is not open");
+    OpenHandles--;
+    ObfDereferenceObject((PVOID)Handle);
     return STATUS_SUCCESS;
 }
 
@@ -287,6 +373,7 @@ static VOID ResetCalls(VOID)
     ReleasedSurface = NULL;
     ReleasedWhileLive = FALSE;
     DxFrees = 0;
+    DxParks = 0;
     AttributeFrees = 0;
 }
 
@@ -341,8 +428,8 @@ static VOID TestLifetime(VOID)
     PW32K_REDIRECTION Again;
     PW32K_SURFACE Surface;
     PW32K_SURFACE Resized;
-    PVOID FirstSection;
-    PVOID SecondSection;
+    PVOID Shown;
+    ULONG Count;
     RECTL Drawn;
     ULONG Frees;
 
@@ -358,6 +445,8 @@ static VOID TestLifetime(VOID)
     HOST_CHECK_MSG(Redirection->Stride == 400, "stride %lu", (unsigned long)Redirection->Stride);
     HOST_CHECK(Surface->SurfObj.sizlBitmap.cx == 100 && Surface->SurfObj.sizlBitmap.cy == 50);
     HOST_CHECK(Sections[0].Size == 100 * 50 * 4);
+    HOST_CHECK_MSG(Sections[0].Inserted, "the compositor cannot open the section of a redirection bitmap: it is not in the object manager");
+    HOST_CHECK_MSG(Sections[0].References == 1 && OpenHandles == 0, "a new section keeps the handle it was created with");
     HOST_CHECK(Redirection->SurfaceId == 0 && ComposeState.Surfaces[0] == Redirection);
     HOST_CHECK_MSG(Redirection->Generation == 1, "a first backing has generation %lu", (unsigned long)Redirection->Generation);
     HOST_CHECK(ComposeState.Redirections.Flink == &Redirection->Link);
@@ -396,7 +485,6 @@ static VOID TestLifetime(VOID)
 
     *Pixel(Surface, 0, 0) = 0x11223344;
     *Pixel(Surface, 99, 49) = 0x55667788;
-    FirstSection = Redirection->Section;
     ResetCalls();
     SetWindowRect(&Top, 10, 20, 130, 80);
     Again = W32kCreateOrGetRedirectionBitmap(&Top);
@@ -406,9 +494,8 @@ static VOID TestLifetime(VOID)
     HOST_CHECK(Redirection->Width == 120 && Redirection->Height == 60 && Redirection->Stride == 480);
     HOST_CHECK_MSG(Redirection->Generation == 2, "a resize keeps generation %lu", (unsigned long)Redirection->Generation);
     HOST_CHECK(Redirection->SurfaceId == 0 && ComposeState.Surfaces[0] == Redirection);
-    HOST_CHECK_MSG(Redirection->RetiredSection == FirstSection && Redirection->RetiredGeneration == 1,
-                   "the old section is not kept for a compositor still reading it");
-    HOST_CHECK(Sections[0].References == 1);
+    HOST_CHECK_MSG(Redirection->Held.Section == NULL && Sections[0].References == 0,
+                   "a window that was never on the screen keeps its old bitmap");
     HOST_CHECK_MSG(*Pixel(Resized, 0, 0) == 0x11223344 && *Pixel(Resized, 99, 49) == 0x55667788,
                    "a resize loses the kept pixels");
     HOST_CHECK_MSG(RectEquals(&Redirection->Dirty, 0, 0, 120, 60), "a resized backing is not dirty as a whole");
@@ -421,12 +508,47 @@ static VOID TestLifetime(VOID)
     HOST_CHECK(Views[1].Mapped);
 
     ResetCalls();
-    SecondSection = Redirection->Section;
     SetWindowRect(&Top, 10, 20, 90, 60);
     Again = W32kCreateOrGetRedirectionBitmap(&Top);
     HOST_CHECK(Again == Redirection && Redirection->Generation == 3);
-    HOST_CHECK_MSG(Sections[0].References == 0, "the section retired two sizes ago is kept");
-    HOST_CHECK(Redirection->RetiredSection == SecondSection && Redirection->RetiredGeneration == 2);
+    HOST_CHECK(Sections[1].References == 0);
+
+    /* The screen keeps the picture of the old size until the window has painted the new one */
+    Shown = Redirection->Section;
+    Redirection->Shown = TRUE;
+    Redirection->UpdateId = 7;
+    Redirection->ShownRect = Top.WindowRect;
+    Top.Style |= WS_VISIBLE;
+    TreeAwaitsPaint = TRUE;
+    SetWindowRect(&Top, 10, 20, 210, 120);
+    HOST_CHECK(W32kCreateOrGetRedirectionBitmap(&Top) == Redirection && Redirection->Generation == 4);
+    HOST_CHECK_MSG(Redirection->Held.Section == Shown && Redirection->Held.Generation == 3 && Redirection->Held.UpdateId == 7 &&
+                   Redirection->Held.Width == 80 && Redirection->Held.Height == 40, "a resize drops the picture on the screen");
+    SetWindowRect(&Top, 10, 20, 90, 60);
+    HOST_CHECK(W32kCreateOrGetRedirectionBitmap(&Top) == Redirection && Redirection->Generation == 5);
+    HOST_CHECK_MSG(Redirection->Held.Section == Shown && Redirection->Held.Generation == 3,
+                   "a second size replaces the picture on the screen");
+    HOST_CHECK(W32kRefreshHeldPicture(Redirection, Redirection->Held.Since));
+    HOST_CHECK_MSG(W32kRefreshHeldPicture(Redirection, Redirection->Held.Since - 1), "a picture held after the frame began is dropped");
+    TreeAwaitsPaint = FALSE;
+    W32kCompositionPaintOpened(&Top);
+    HOST_CHECK_MSG(W32kRefreshHeldPicture(Redirection, Redirection->Held.Since), "the held picture ends inside of the WM_PAINT");
+    W32kCompositionPaintClosed(&Top);
+    W32kCompositionPaintClosed(&Top);
+    HOST_CHECK(Redirection->OpenPaints == 0);
+    HOST_CHECK(!W32kRefreshHeldPicture(Redirection, Redirection->Held.Since));
+    HOST_CHECK_MSG(Redirection->Held.Section == NULL && Sections[2].References == 0, "a painted window keeps its old picture");
+    TreeAwaitsPaint = TRUE;
+    Redirection->Width = 80;
+    SetWindowRect(&Top, 10, 20, 210, 120);
+    HOST_CHECK(W32kCreateOrGetRedirectionBitmap(&Top) == Redirection && Redirection->Held.Section != NULL);
+    HOST_CHECK_MSG(!W32kRefreshHeldPicture(Redirection, Redirection->Held.Since + W32K_HELD_PICTURE_TIME),
+                   "a window that never paints keeps its old picture for good");
+    TreeAwaitsPaint = FALSE;
+    Redirection->Shown = FALSE;
+    Redirection->UpdateId = 0;
+    SetWindowRect(&Top, 10, 20, 90, 60);
+    HOST_CHECK(W32kCreateOrGetRedirectionBitmap(&Top) == Redirection && Redirection->Held.Section == NULL);
     HOST_CHECK(*Pixel(W32kRedirectionSurface(Redirection), 0, 0) == 0x11223344);
 
     ResetCalls();
@@ -442,21 +564,26 @@ static VOID TestLifetime(VOID)
     HOST_CHECK_MSG(W32kCreateOrGetRedirectionBitmap(&Top) == Redirection, "a WS_EX_NOREDIRECTIONBITMAP window loses its composition entry");
     HOST_CHECK(Top.Redirection == Redirection && ComposeState.Surfaces[0] == Redirection);
     HOST_CHECK_MSG(W32kRedirectionSurface(Redirection) == NULL && Redirection->Section == NULL &&
-                   Redirection->RetiredSection == NULL && Redirection->Generation == 0 && Redirection->Stride == 0,
+                   Redirection->Held.Section == NULL && Redirection->Generation == 0 && Redirection->Stride == 0,
                    "a WS_EX_NOREDIRECTIONBITMAP window keeps its bitmap");
     HOST_CHECK(ReleasedCalls == 1 && ReleasedSurface == Surface && ReleasedWhileLive);
     HOST_CHECK(CONTAINING_RECORD(Surface, FAKE_SURFACE, Surface)->Freed);
-    HOST_CHECK_MSG(Sections[1].References == 0 && Sections[2].References == 0, "a dropped bitmap keeps its sections");
-    HOST_CHECK(!Views[1].Mapped && !Views[2].Mapped);
+    HOST_CHECK_MSG(Sections[SectionCount - 2].References == 0 && Sections[SectionCount - 1].References == 0, "a dropped bitmap keeps its sections");
+    HOST_CHECK(!Views[SectionCount - 2].Mapped && !Views[SectionCount - 1].Mapped);
     HOST_CHECK(HostPoolFrees == Frees);
     HOST_CHECK_MSG(RectDamageCalls == 0, "a backing never shown damages the screen");
     HOST_CHECK_MSG(DxFrees == 0, "dropping the bitmap releases the client surfaces");
-    HOST_CHECK(W32kCreateOrGetRedirectionBitmap(&Top) == Redirection && SectionCount == 3);
+    Count = SectionCount;
+    HOST_CHECK(W32kCreateOrGetRedirectionBitmap(&Top) == Redirection && SectionCount == Count);
 
     ResetCalls();
     ComposeState.Compositor = NULL;
     HOST_CHECK(W32kCreateOrGetRedirectionBitmap(&Top) == NULL);
+    HOST_CHECK_MSG(Top.Redirection == Redirection, "a paint without a compositor drops what waits for the next one");
     ComposeState.Compositor = (PEPROCESS)&DwmProcessObject;
+    Top.Flags |= W32K_WINDOW_KERNEL_DESTROYED;
+    HOST_CHECK(W32kCreateOrGetRedirectionBitmap(&Top) == NULL);
+    Top.Flags &= ~W32K_WINDOW_KERNEL_DESTROYED;
     HOST_CHECK_MSG(Top.Redirection == NULL && ComposeState.Surfaces[0] == NULL, "a window no longer composed keeps its entry");
     HOST_CHECK(IsListEmpty(&ComposeState.Redirections));
     HOST_CHECK(HostPoolFrees == Frees + 1);
@@ -490,6 +617,165 @@ static VOID TestShownDelete(VOID)
     W32kCleanupWindowRedirection(&Top);
     HOST_CHECK(Top.Redirection == NULL);
     Top.Flags &= ~W32K_WINDOW_KERNEL_DESTROYED;
+}
+
+static VOID TestPark(VOID)
+{
+    PW32K_REDIRECTION Redirection;
+    PW32K_SURFACE Surface;
+    ULONG Generation;
+    ULONG Frees = HostPoolFrees;
+
+    /* What a window drew itself is drawn again */
+    SetWindowRect(&Top, 10, 20, 110, 70);
+    Redirection = W32kCreateOrGetRedirectionBitmap(&Top);
+    HOST_CHECK(Redirection != NULL);
+    if (Redirection == NULL)
+        return;
+    ComposeState.Compositor = NULL;
+    ResetCalls();
+    W32kParkRedirection(&ComposeState, Redirection);
+    HOST_CHECK(DxParks == 1 && AttributeFrees == 1);
+    HOST_CHECK_MSG(Top.Redirection == NULL && HostPoolFrees == Frees + 1, "an ordinary window keeps its bitmap");
+    HOST_CHECK_MSG(W32kCreateOrGetRedirectionBitmap(&Top) == NULL && Top.Redirection == NULL,
+                   "a window gets a bitmap without a compositor");
+
+    /* The picture of UpdateLayeredWindow waits for the next compositor */
+    Top.Flags |= W32K_WINDOW_LAYERED_DRAWN;
+    Surface = W32kReferenceLayerSurface(&Top);
+    HOST_CHECK_MSG(Surface != NULL && Top.Redirection != NULL, "a layered window has no place for a picture without a compositor");
+    if (Surface == NULL)
+        return;
+    W32kDereferenceGdiObject(Surface);
+    *Pixel(Surface, 3, 4) = 0x80112233;
+    ComposeState.Compositor = (PEPROCESS)&DwmProcessObject;
+    W32kAdoptRedirections(&ComposeState);
+    Redirection = Top.Redirection;
+    HOST_CHECK(Redirection != NULL && W32kRedirectionSurface(Redirection) == Surface);
+    if (Redirection == NULL)
+        return;
+    Redirection->Shown = TRUE;
+    Redirection->Revealed = TRUE;
+    Redirection->UpdateId = 7;
+    Redirection->FrameSequence = 9;
+    Redirection->WholeDamaged = FALSE;
+    RtlZeroMemory(&Redirection->Dirty, sizeof(Redirection->Dirty));
+    Generation = Redirection->Generation;
+    ComposeState.Compositor = NULL;
+    ResetCalls();
+    W32kParkRedirection(&ComposeState, Redirection);
+    HOST_CHECK_MSG(Top.Redirection == Redirection && W32kRedirectionSurface(Redirection) == Surface &&
+                   *Pixel(Surface, 3, 4) == 0x80112233, "the picture of a layered window ends with the compositor");
+    HOST_CHECK_MSG(ReleasedCalls == 1 && ReleasedSurface == Surface && ReleasedWhileLive,
+                   "DCs keep drawing into a bitmap nobody shows");
+    HOST_CHECK_MSG(Redirection->Generation > Generation, "the next compositor takes the kept bitmap for one it knows");
+    HOST_CHECK(Redirection->UpdateId == 0 && Redirection->FrameSequence == 0 && !Redirection->Shown && !Redirection->Revealed);
+    HOST_CHECK_MSG(RectEquals(&Redirection->Dirty, 0, 0, 100, 50) && Redirection->WholeDamaged,
+                   "the next compositor does not read the whole kept picture");
+    HOST_CHECK(AttributeFrees == 1 && DamageLocks == 0);
+    ComposeState.Compositor = (PEPROCESS)&DwmProcessObject;
+    W32kAdoptRedirections(&ComposeState);
+    HOST_CHECK_MSG(Top.Redirection == Redirection && *Pixel(W32kRedirectionSurface(Redirection), 3, 4) == 0x80112233,
+                   "the next compositor does not get the kept picture");
+
+    /* Without a compositor nothing hides a protected picture from other programs */
+    Top.DisplayAffinity = WDA_EXCLUDEFROMCAPTURE;
+    ComposeState.Compositor = NULL;
+    W32kParkRedirection(&ComposeState, Redirection);
+    HOST_CHECK_MSG(Top.Redirection == NULL, "a protected picture is kept without a compositor");
+    HOST_CHECK_MSG(W32kReferenceLayerSurface(&Top) == NULL && Top.Redirection == NULL,
+                   "a protected picture is stored without a compositor");
+    Top.DisplayAffinity = WDA_NONE;
+    Top.Flags &= ~W32K_WINDOW_LAYERED_DRAWN;
+
+    /* The last flip frame stays, the bitmap beside it goes */
+    ComposeState.Compositor = (PEPROCESS)&DwmProcessObject;
+    Redirection = W32kCreateOrGetRedirectionBitmap(&Top);
+    HOST_CHECK(Redirection != NULL);
+    if (Redirection == NULL)
+        return;
+    ComposeState.Compositor = NULL;
+    FlipFrame = TRUE;
+    PictureDrops = 0;
+    W32kParkRedirection(&ComposeState, Redirection);
+    FlipFrame = FALSE;
+    HOST_CHECK_MSG(Top.Redirection == Redirection && ComposeState.Surfaces[Redirection->SurfaceId] == Redirection,
+                   "the last flip frame goes with the compositor");
+    HOST_CHECK(W32kRedirectionSurface(Redirection) == NULL && Redirection->Section == NULL && PictureDrops != 0);
+    HOST_CHECK_MSG(!W32kIsComposedTopLevel(&Top) && W32kIsComposableTopLevel(&Top), "a window is composed without a compositor");
+    ComposeState.Compositor = (PEPROCESS)&DwmProcessObject;
+    W32kAdoptRedirections(&ComposeState);
+    HOST_CHECK_MSG(Top.Redirection == Redirection && W32kRedirectionSurface(Redirection) != NULL,
+                   "a window with a kept frame has no bitmap to draw into");
+    Top.Flags |= W32K_WINDOW_KERNEL_DESTROYED;
+    W32kCleanupWindowRedirection(&Top);
+    Top.Flags &= ~W32K_WINDOW_KERNEL_DESTROYED;
+    HOST_CHECK(Top.Redirection == NULL && IsListEmpty(&ComposeState.Redirections));
+}
+
+static VOID TestParentChange(VOID)
+{
+    PW32K_REDIRECTION Redirection;
+    ULONG SurfaceId;
+
+    ResetCalls();
+    SetWindowRect(&Top, 10, 20, 110, 70);
+    SetWindowRect(&Child, 20, 30, 60, 50);
+    Child.Parent = &DesktopWindow;
+    Redirection = W32kCreateOrGetRedirectionBitmap(&Child);
+    HOST_CHECK(Redirection != NULL && !Redirection->Child && Redirection->Surface != NULL);
+    if (Redirection == NULL)
+        return;
+    SurfaceId = Redirection->SurfaceId;
+    Redirection->Dx.GlobalShare = 0x40;
+    Redirection->Shown = TRUE;
+    Redirection->ShownRect = Child.WindowRect;
+
+    Child.Parent = &Top;
+    ResetCalls();
+    W32kUpdateRedirectionParent(&ComposeState, Redirection);
+    HOST_CHECK_MSG(Child.Redirection == Redirection && Redirection->SurfaceId == SurfaceId && DxFrees == 0,
+                   "a window that becomes a child loses its frame");
+    HOST_CHECK_MSG(Redirection->Child && Redirection->Surface == NULL && Redirection->Generation == 0,
+                   "a window that becomes a child keeps its bitmap");
+    HOST_CHECK(RectDamageCalls == 1 && RectEquals(&DamageRect, 20, 30, 60, 50) && !Redirection->Shown);
+    HOST_CHECK(W32kGetChildFrameEntry(&Child, &Top) == Redirection);
+    ResetCalls();
+    W32kUpdateRedirectionParent(&ComposeState, Redirection);
+    HOST_CHECK(DamageCalls == 0 && Child.Redirection == Redirection);
+
+    Child.Parent = &DesktopWindow;
+    HOST_CHECK_MSG(W32kCreateOrGetRedirectionBitmap(&Child) == Redirection && !Redirection->Child &&
+                   Redirection->Surface != NULL && DxFrees == 0,
+                   "a child that becomes a top-level window loses its frame");
+
+    Child.Parent = &Top;
+    ChildEntriesFull = TRUE;
+    W32kUpdateRedirectionParent(&ComposeState, Redirection);
+    HOST_CHECK_MSG(Child.Redirection == NULL && DxFrees == 1, "a frame stays without a free surface for a child");
+    HOST_CHECK(W32kGetChildFrameEntry(&Child, &Top) == NULL);
+    ChildEntriesFull = FALSE;
+
+    Child.Parent = &DesktopWindow;
+    Redirection = W32kCreateOrGetRedirectionBitmap(&Child);
+    HOST_CHECK(Redirection != NULL);
+    Child.Parent = &Top;
+    if (Redirection != NULL)
+        W32kUpdateRedirectionParent(&ComposeState, Redirection);
+    HOST_CHECK_MSG(Child.Redirection == NULL, "a child without a frame keeps an entry");
+
+    Redirection = W32kGetChildFrameEntry(&Child, &Top);
+    HOST_CHECK(Redirection != NULL && Redirection->Child && Redirection->Window == &Child);
+    ComposeState.Compositor = NULL;
+    if (Redirection != NULL)
+        W32kUpdateRedirectionParent(&ComposeState, Redirection);
+    HOST_CHECK_MSG(Child.Redirection == Redirection, "a child frame does not wait for the next compositor");
+    ComposeState.Compositor = (PEPROCESS)&DwmProcessObject;
+    Top.Flags |= W32K_WINDOW_KERNEL_DESTROYED;
+    if (Child.Redirection != NULL)
+        W32kUpdateRedirectionParent(&ComposeState, Redirection);
+    Top.Flags &= ~W32K_WINDOW_KERNEL_DESTROYED;
+    HOST_CHECK(Child.Redirection == NULL && IsListEmpty(&ComposeState.Redirections));
 }
 
 static VOID TestPrimaryDraw(VOID)
@@ -566,6 +852,8 @@ int main(void)
     TestTopLevel();
     TestLifetime();
     TestShownDelete();
+    TestPark();
+    TestParentChange();
     TestPrimaryDraw();
     LockDepth = 0;
     return HOST_CHECK_DONE();

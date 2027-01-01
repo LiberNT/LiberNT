@@ -24872,7 +24872,11 @@ static BOOL WINAPI wglSwapIntervalEXT( int interval )
     struct wglSwapIntervalEXT_params args = { .teb = NtCurrentTeb(), .interval = interval };
     NTSTATUS status;
     TRACE( "interval %d\n", interval );
-    if ((status = UNIX_CALL( wglSwapIntervalEXT, &args ))) WARN( "wglSwapIntervalEXT returned %#lx\n", status );
+    if ((status = UNIX_CALL( wglSwapIntervalEXT, &args )))
+    {
+        WARN( "wglSwapIntervalEXT returned %#lx\n", status );
+        SetLastError( ERROR_DC_NOT_FOUND );
+    }
     return args.ret;
 }
 

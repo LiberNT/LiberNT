@@ -8,6 +8,9 @@
 #include "fontp.h"
 
 #define W32K_FONT_PATH_CHARS 0x8000
+#define W32K_FONT_INFO_MAX 0x100000
+#define W32K_TEXT_OPTIONS (ETO_OPAQUE | ETO_CLIPPED | ETO_GLYPH_INDEX | ETO_RTLREADING | ETO_NUMERICSLOCAL | \
+                           ETO_NUMERICSLATIN | ETO_IGNORELANGUAGE | ETO_PDY)
 
 static
 PVOID
@@ -206,11 +209,13 @@ W32kFontWidthRange(
     _In_ UINT First,
     _In_ UINT Last,
     _In_opt_ const WCHAR *Chars,
+    _In_ BOOL Indices,
     _In_ SIZE_T Element,
     _Out_ UINT *Count,
     _Out_ SIZE_T *Bytes)
 {
-    if (Chars != NULL)
+    /* A range of glyphs is given by its first glyph and its length, a range of characters by its first and last one */
+    if (Chars != NULL || Indices)
         *Count = Last;
     else if (Last < First || Last - First == MAXUINT)
         return FALSE;
@@ -236,7 +241,7 @@ NtGdiGetCharWidthW(
     BOOL Result;
 
     C_ASSERT(sizeof(INT) == sizeof(FLOAT));
-    if (Buffer == NULL || !W32kFontWidthRange(First, Last, Chars, sizeof(INT), &Count, &Bytes))
+    if (Buffer == NULL || !W32kFontWidthRange(First, Last, Chars, (Flags & NTGDI_GETCHARWIDTH_INDICES) != 0, sizeof(INT), &Count, &Bytes))
         return FALSE;
     if (Chars != NULL)
     {
@@ -275,7 +280,7 @@ NtGdiGetCharABCWidthsW(
     BOOL Result;
 
     C_ASSERT(sizeof(ABC) == sizeof(ABCFLOAT));
-    if (Buffer == NULL || !W32kFontWidthRange(First, Last, Chars, sizeof(ABC), &Count, &Bytes))
+    if (Buffer == NULL || !W32kFontWidthRange(First, Last, Chars, (Flags & NTGDI_GETCHARABCWIDTHS_INDICES) != 0, sizeof(ABC), &Count, &Bytes))
         return FALSE;
     if (Chars != NULL)
     {
@@ -310,10 +315,10 @@ NtGdiGetGlyphIndicesW(
     WORD *CapturedIndices;
     DWORD Result;
 
-    if (Count < 0 || String == NULL || Indices == NULL)
+    if (Count == 0 && String == NULL && Indices == NULL)
+        return GreGetFontGlyphCount(Handle);
+    if (Count <= 0 || String == NULL || Indices == NULL)
         return GDI_ERROR;
-    if (Count == 0)
-        return GreGetGlyphIndicesW(Handle, NULL, 0, NULL, Flags);
     Captured = W32kFontCaptureIn(String, (SIZE_T)Count * sizeof(WCHAR), sizeof(WCHAR));
     if (Captured == NULL)
         return GDI_ERROR;
@@ -381,6 +386,19 @@ NtGdiGetFontData(
     return Result;
 }
 
+static
+BOOLEAN
+W32kFontIsDc(
+    _In_ HDC Handle)
+{
+    PW32K_DC Dc = W32kReferenceDc(Handle);
+
+    if (Dc == NULL)
+        return FALSE;
+    W32kDereferenceGdiObject(Dc);
+    return TRUE;
+}
+
 DWORD
 APIENTRY
 NtGdiGetKerningPairs(
@@ -392,8 +410,15 @@ NtGdiGetKerningPairs(
     SIZE_T Bytes;
     DWORD Result;
 
-    if (Pairs == NULL || Count == 0)
+    if (!W32kFontIsDc(Handle))
+        return 0;
+    if (Pairs == NULL)
         return GreGetKerningPairs(Handle, 0, NULL);
+    if (Count == 0)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
     if (!W32kFontArraySize(Count, sizeof(KERNINGPAIR), &Bytes))
         return 0;
     Captured = W32kFontAlloc(Bytes, TRUE);
@@ -420,9 +445,14 @@ NtGdiGetGlyphOutline(
 {
     GLYPHMETRICS CapturedMetrics;
     MAT2 CapturedTransform;
+    TEXTMETRICW Text;
     PVOID Captured = NULL;
     DWORD Result;
 
+    /* The glyphs of a bitmap font have no outline */
+    if (Metrics == NULL ||
+        (GreGetTextMetricsW(Handle, &Text, 0) && !(Text.tmPitchAndFamily & (TMPF_VECTOR | TMPF_TRUETYPE))))
+        return GDI_ERROR;
     if (Transform != NULL)
     {
         _SEH2_TRY
@@ -509,6 +539,8 @@ NtGdiGetFontUnicodeRanges(
     DWORD Needed;
     DWORD Result;
 
+    if (!W32kFontIsDc(Handle))
+        return 0;
     Needed = GreGetFontUnicodeRanges(Handle, NULL);
     if (GlyphSet == NULL || Needed < sizeof(GLYPHSET))
         return Needed;
@@ -639,8 +671,11 @@ W32kFontCapturePaths(
         Captured = NULL;
     }
     _SEH2_END;
-    if (Captured != NULL)
-        Captured[Size] = 0;
+    if (Captured != NULL && Captured[Size - 1] != 0)
+    {
+        W32kFontFree(Captured);
+        Captured = NULL;
+    }
     return Captured;
 }
 
@@ -661,6 +696,14 @@ NtGdiAddFontResourceW(
     Captured = W32kFontCapturePaths(Paths, Size);
     if (Captured == NULL)
         return 0;
+    if (Files == 2)
+    {
+        Result = W32kAddType1Font(Captured, Size, Flags);
+        if (Result != 0 && !(Flags & FR_PRIVATE))
+            GrePublicFontsChanged();
+        W32kFontFree(Captured);
+        return Result;
+    }
     W32kFontEnsureLoaded();
     /* TODO: the DESIGNVECTOR of multiple master fonts */
     Result = GreAddFontResourceW(Captured, Size, Files, Flags, ThreadId, NULL);
@@ -685,6 +728,14 @@ NtGdiRemoveFontResourceW(
     Captured = W32kFontCapturePaths(Paths, Size);
     if (Captured == NULL)
         return FALSE;
+    if (Files == 2)
+    {
+        Result = W32kRemoveType1Font(Captured, Size, Flags);
+        if (Result && !(Flags & FR_PRIVATE))
+            GrePublicFontsChanged();
+        W32kFontFree(Captured);
+        return Result;
+    }
     W32kFontEnsureLoaded();
     Result = GreRemoveFontResourceW(Captured, Size, Files, Flags, ThreadId, NULL);
     W32kFontFree(Captured);
@@ -803,7 +854,6 @@ NtGdiAddFontMemResourceEx(
     if (!NT_SUCCESS(Status))
     {
         GreRemoveFontMemResourceEx(Result);
-        W32kSetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
     }
     return Result;
@@ -899,8 +949,10 @@ NtGdiExtEscape(
         return W32kUmfdEscape(InputSize, Input, OutputSize, Output);
     if (Escape == W32K_DWM_ESCAPE && Handle == NULL && Driver == NULL && OutputSize == 0)
         return W32kDwmEscape(InputSize, Input);
-    /* TODO: driver escapes through the display driver (DxgkDdiEscape) and printer drivers */
-    return 0;
+    /* TODO: the escapes of printer drivers and of a device named by the caller */
+    if (Driver != NULL)
+        return -1;
+    return W32kDisplayEscape(Handle, Escape, InputSize, Input, OutputSize, Output);
 }
 
 static
@@ -918,9 +970,21 @@ W32kExtTextOutCaptured(
 {
     WCHAR *Captured = NULL;
     INT *CapturedDx = NULL;
+    PW32K_DC Dc;
     SIZE_T DxBytes;
     BOOL Result;
 
+    if (Flags & ~W32K_TEXT_OPTIONS)
+        return FALSE;
+    if ((Flags & ETO_PDY) && Dx == NULL && Count != 0)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    Dc = W32kReferenceDc(Handle);
+    if (Dc == NULL)
+        return FALSE;
+    W32kDereferenceGdiObject(Dc);
     if (Count > INT_MAX || !W32kFontArraySize(Count, (Flags & ETO_PDY) ? 2 * sizeof(INT) : sizeof(INT), &DxBytes))
         return FALSE;
     if (Count != 0)
@@ -932,7 +996,7 @@ W32kExtTextOutCaptured(
             return FALSE;
         if (Dx != NULL)
         {
-            CapturedDx = W32kFontCaptureIn(Dx, DxBytes, sizeof(INT));
+            CapturedDx = W32kFontCaptureIn(Dx, DxBytes, 1);
             if (CapturedDx == NULL)
             {
                 W32kFontFree(Captured);
@@ -940,6 +1004,7 @@ W32kExtTextOutCaptured(
             }
         }
     }
+    W32kMergeFramesUnder(Handle, NULL);
     Result = GreExtTextOutW(Handle, X, Y, Flags, CapturedRect, Captured, Count, CapturedDx, CodePage);
     W32kFontFree(CapturedDx);
     W32kFontFree(Captured);
@@ -1632,16 +1697,71 @@ NtGdiGetFontResourceInfoInternalW(
     _Out_writes_bytes_(Size) LPVOID Buffer,
     _In_ DWORD Type)
 {
-    /* TODO: the font resource information of font files that are not loaded */
-    UNREFERENCED_PARAMETER(Files);
-    UNREFERENCED_PARAMETER(Chars);
-    UNREFERENCED_PARAMETER(FileCount);
-    UNREFERENCED_PARAMETER(Size);
-    UNREFERENCED_PARAMETER(Written);
-    UNREFERENCED_PARAMETER(Buffer);
-    UNREFERENCED_PARAMETER(Type);
-    W32kSetLastError(ERROR_NOT_SUPPORTED);
-    return FALSE;
+    PVOID Captured = NULL;
+    WCHAR *Path;
+    UINT Needed = 0;
+    BOOL Result = FALSE;
+
+    if (FileCount != 1 || Type > 5 || Size > W32K_FONT_INFO_MAX)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (Size != 0 && Buffer == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    Path = W32kFontCapturePaths(Files, Chars);
+    if (Path == NULL)
+        return FALSE;
+    if (Size != 0)
+    {
+        Captured = W32kFontAlloc(Size, TRUE);
+        if (Captured == NULL)
+        {
+            W32kFontFree(Path);
+            W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+            return FALSE;
+        }
+    }
+    W32kFontEnsureLoaded();
+    if (Type <= 2)
+    {
+        Result = GreGetFontResourceInfo(Path, Type, Size, Captured, &Needed);
+    }
+    else if (GreGetFontResourceInfo(Path, 0, 0, NULL, &Needed))
+    {
+        Result = TRUE;
+        if (Type == 4)
+        {
+            PCWSTR Name = Path;
+
+            if (wcsncmp(Name, L"\\??\\", 4) == 0)
+                Name += 4;
+            Needed = (UINT)((wcslen(Name) + 1) * sizeof(WCHAR));
+            if (Size >= Needed)
+                RtlCopyMemory(Captured, Name, Needed);
+        }
+        else
+        {
+            Needed = sizeof(ULONG);
+            if (Size >= Needed)
+                *(PULONG)Captured = Type == 3;
+        }
+    }
+    if (Result && Size != 0 && Size < Needed)
+    {
+        W32kSetLastError(ERROR_INSUFFICIENT_BUFFER);
+        Result = FALSE;
+    }
+    if (Result && Size != 0)
+        Result = W32kFontCopyOut(Buffer, Captured, Needed, sizeof(UCHAR));
+    if (Result)
+        Result = W32kFontCopyOut(Written, &Needed, sizeof(Needed), sizeof(ULONG));
+    W32kFontFree(Captured);
+    W32kFontFree(Path);
+    return Result;
 }
 
 BOOL

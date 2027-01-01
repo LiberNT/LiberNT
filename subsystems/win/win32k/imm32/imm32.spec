@@ -1,3 +1,19 @@
+1 stdcall ImmCallImeConsoleIME(long long long long ptr)
+2 stdcall ImmIMPGetIMEA(long ptr)
+3 stdcall ImmIMPGetIMEW(long ptr)
+4 stdcall ImmIMPQueryIMEA(ptr)
+5 stdcall ImmIMPQueryIMEW(ptr)
+6 stdcall ImmIMPSetIMEA(long ptr)
+7 stdcall ImmIMPSetIMEW(long ptr)
+8 stdcall ImmPutImeMenuItemsIntoMappedFile(long)
+9 stdcall ImmRegisterClient(ptr long)
+10 stdcall ImmSendIMEMessageExA(long long)
+11 stdcall ImmSendIMEMessageExW(long long)
+12 stdcall ImmSetActiveContextConsoleIME(long long)
+13 stdcall ImmSystemHandler(long long long)
+14 stdcall ImmWINNLSEnableIME(long long)
+15 stdcall ImmWINNLSGetEnableStatus(long)
+16 stdcall ImmWINNLSGetIMEHotkey(long)
 @ stdcall ImmAssociateContext(long long)
 @ stdcall ImmAssociateContextEx(long long long)
 @ stdcall ImmConfigureIMEA(long long long ptr)
@@ -71,7 +87,7 @@
 @ stdcall ImmSetCompositionStringW(long long ptr long ptr long)
 @ stdcall ImmSetCompositionWindow(long ptr)
 @ stdcall ImmSetConversionStatus(long long long)
-@ stdcall ImmSetHotKey(long long long ptr)
+@ stdcall ImmSetHotKey(long long long ptr) user32.CliImmSetHotKey
 @ stdcall ImmSetOpenStatus(long long)
 @ stdcall ImmSetStatusWindowPos(long ptr)
 @ stdcall ImmShowSoftKeyboard(long long)
@@ -80,58 +96,43 @@
 @ stdcall ImmUnlockIMCC(long)
 @ stdcall ImmUnregisterWordA(long str long str)
 @ stdcall ImmUnregisterWordW(long wstr long wstr)
-@ stub CtfImmAppCompatEnableIMEonProtectedCode
-@ stub CtfImmCoUninitialize
-@ stub CtfImmDispatchDefImeMessage
-@ stub CtfImmEnterCoInitCountSkipMode
-@ stub CtfImmGenerateMessage
-@ stub CtfImmGetCompatibleKeyboardLayout
-@ stub CtfImmGetGuidAtom
-@ stub CtfImmGetIMEFileName
-@ stub CtfImmGetTMAEFlags
+@ stdcall CtfImmAppCompatEnableIMEonProtectedCode()
+@ stdcall CtfImmCoUninitialize()
+@ stdcall CtfImmDispatchDefImeMessage(long long long long)
+@ stdcall CtfImmEnterCoInitCountSkipMode()
+@ stdcall CtfImmGenerateMessage(long long)
+@ stdcall CtfImmGetCompatibleKeyboardLayout(long)
+@ stdcall CtfImmGetGlobalIMEStatus(ptr ptr)
+@ stdcall CtfImmGetGuidAtom(long long ptr)
+@ stdcall CtfImmGetIMEFileName(ptr long)
+@ stdcall CtfImmGetTMAEFlags()
 @ stdcall CtfImmHideToolbarWnd()
 @ stdcall CtfImmIsCiceroEnabled()
 @ stdcall CtfImmIsCiceroStartedInThread()
-@ stub CtfImmIsGuidMapEnable
-@ stub CtfImmIsTextFrameServiceDisabled
-@ stub CtfImmLastEnabledWndDestroy
-@ stub CtfImmLeaveCoInitCountSkipMode
-@ stub CtfImmNotify
-@ stdcall CtfImmRestoreToolbarWnd(long)
-@ stub CtfImmSetAppCompatFlags
-@ stub CtfImmSetCiceroStartInThread
-@ stub CtfImmSetDefaultRemoteKeyboardLayout
-@ stub CtfImmTIMActivate
-@ stub GetKeyboardLayoutCP
+@ stdcall CtfImmIsComStartedInThread()
+@ stdcall CtfImmIsGuidMapEnable(long)
+@ stdcall CtfImmIsTextFrameServiceDisabled()
+@ stdcall CtfImmLastEnabledWndDestroy(long)
+@ stdcall CtfImmLeaveCoInitCountSkipMode()
+@ stdcall CtfImmNotify(long long long)
+@ stdcall CtfImmRestoreToolbarWnd(long) RestoreToolbarWnd
+@ stdcall CtfImmSetAppCompatFlags(long)
+@ stdcall CtfImmSetCiceroStartInThread(long)
+@ stdcall CtfImmSetDefaultRemoteKeyboardLayout(long long)
+@ stdcall CtfImmTIMActivate(long long) TextInputActivate
+@ stdcall GetKeyboardLayoutCP(long)
 @ stdcall ImmActivateLayout(long)
 @ stdcall ImmDisableIme(long) NtUserDisableThreadIme
 @ stdcall ImmFreeLayout(long)
-@ stdcall ImmGetCompositionString(long long ptr long) ImmGetCompositionStringA
-@ stub ImmGetImeInfoEx
-@ stub ImmIMPGetIMEA
-@ stub ImmIMPGetIMEW
-@ stub ImmIMPQueryIMEA
-@ stub ImmIMPQueryIMEW
-@ stub ImmIMPSetIMEA
-@ stub ImmIMPSetIMEW
+@ stdcall ImmGetAppCompatFlags(long)
+@ stdcall ImmGetImeInfoEx(ptr long ptr)
 @ stdcall ImmLoadIME(long)
-@ stub ImmLoadLayout
-@ stub ImmLockClientImc
-@ stub ImmLockImeDpi
-@ stub ImmPenAuxInput
+@ stdcall ImmLoadLayout(long ptr)
+@ stdcall ImmLockClientImc(long)
+@ stdcall ImmLockImeDpi(long)
 @ stdcall ImmProcessKey(long long long long long)
-@ stub ImmPutImeMenuItemsIntoMappedFile
-@ stub ImmRegisterClient
-@ stub ImmSendIMEMessageExA
-@ stub ImmSendIMEMessageExW
-@ stub ImmSendMessageToActiveDefImeWndW
 @ stdcall ImmSetActiveContext(long long long)
-@ stub ImmSetActiveContextConsoleIME
-@ stub ImmSystemHandler
 @ stdcall ImmTranslateMessage(long long long long)
-@ stub ImmUnlockClientImc
-@ stub ImmUnlockImeDpi
-@ stub ImmWINNLSEnableIME
-@ stub ImmWINNLSGetEnableStatus
-@ stub ImmWINNLSGetIMEHotkey
+@ stdcall ImmUnlockClientImc(ptr)
+@ stdcall ImmUnlockImeDpi(ptr)
 @ stdcall -private __wine_ime_wnd_proc(long long long long long)

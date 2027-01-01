@@ -12,8 +12,12 @@ SyscallId = 0
 /* The WoW64 layer writes the address of the 32-to-64-bit transition here when it maps the image */
 .data
 PUBLIC _Wow64Transition
+#ifdef _USE_ML
+_Wow64Transition DWORD 0
+#else
 _Wow64Transition:
     .long 0
+#endif
 
 .code
 Wow64SystemServiceCall:

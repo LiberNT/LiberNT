@@ -7,6 +7,7 @@
 
 #include "subsystems/win/win32k/win32kfull/window.c"
 #include <hostrt.h>
+#include "unscaled.h"
 #include <setjmp.h>
 
 static LONG LockDepth;

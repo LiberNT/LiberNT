@@ -46,7 +46,7 @@
 #define IOCTL_CONDRV_GET_PROCESS_LIST      CTL_CODE(FILE_DEVICE_CONSOLE, 23, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_CONDRV_READ_CONSOLE_CONTROL  CTL_CODE(FILE_DEVICE_CONSOLE, 24, METHOD_BUFFERED, FILE_READ_ACCESS)
 #define IOCTL_CONDRV_GET_INPUT_COUNT       CTL_CODE(FILE_DEVICE_CONSOLE, 25, METHOD_BUFFERED, FILE_READ_ACCESS)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define IOCTL_CONDRV_ADD_ALIAS             CTL_CODE(FILE_DEVICE_CONSOLE, 26, METHOD_BUFFERED, FILE_WRITE_ACCESS)
 #define IOCTL_CONDRV_GET_ALIAS             CTL_CODE(FILE_DEVICE_CONSOLE, 27, METHOD_BUFFERED, FILE_READ_ACCESS)
 #define IOCTL_CONDRV_GET_ALIASES           CTL_CODE(FILE_DEVICE_CONSOLE, 28, METHOD_BUFFERED, FILE_READ_ACCESS)
@@ -77,7 +77,7 @@
 /* ioctls used for communication between driver and host */
 #define IOCTL_CONDRV_INIT_OUTPUT           CTL_CODE(FILE_DEVICE_CONSOLE, 90, METHOD_BUFFERED, 0)
 #define IOCTL_CONDRV_CLOSE_OUTPUT          CTL_CODE(FILE_DEVICE_CONSOLE, 91, METHOD_BUFFERED, 0)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define IOCTL_CONDRV_PROCESS_ATTACHED      CTL_CODE(FILE_DEVICE_CONSOLE, 92, METHOD_BUFFERED, 0)
 #endif
 
@@ -179,7 +179,7 @@ struct condrv_title_params
     WCHAR buffer[1];
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* IOCTL_CONDRV_ADD_ALIAS and IOCTL_CONDRV_GET_ALIAS params */
 struct condrv_alias_params
 {
@@ -236,9 +236,10 @@ struct condrv_ctrl_event
 };
 
 /* Wine specific values for console inheritance (params->ConsoleHandle) */
-#define CONSOLE_HANDLE_ALLOC            LongToHandle(-1)
-#define CONSOLE_HANDLE_ALLOC_NO_WINDOW  LongToHandle(-2)
-#define CONSOLE_HANDLE_SHELL            LongToHandle(-3)
-#define CONSOLE_HANDLE_SHELL_NO_WINDOW  LongToHandle(-4)
+#define CONSOLE_HANDLE_DETACHED         LongToHandle(-1)
+#define CONSOLE_HANDLE_ALLOC            LongToHandle(-2)
+#define CONSOLE_HANDLE_ALLOC_NO_WINDOW  LongToHandle(-3)
+#define CONSOLE_HANDLE_SHELL            LongToHandle(-4)
+#define CONSOLE_HANDLE_SHELL_NO_WINDOW  LongToHandle(-5)
 
 #endif /* _INC_CONDRV */

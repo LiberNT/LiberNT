@@ -7,6 +7,7 @@
 
 #define OEMRESOURCE
 #include "userp.h"
+#include "dpivirt.h"
 #include <ntstrsafe.h>
 
 static const USHORT W32kSystemCursorIds[] = {
@@ -52,6 +53,61 @@ W32kSystemWindowIcon(VOID)
     return (HICON)Icon->Handle;
 }
 
+static
+PVOID
+W32kLoadSystemImage(
+    _In_ const WCHAR *Name,
+    _In_ UINT Type)
+{
+    W32K_LOAD_IMAGE_PARAMS Params;
+    PVOID Output;
+    HANDLE Handle;
+    ULONG OutputLength;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    RtlZeroMemory(&Params, sizeof(Params));
+    Params.Name = Name;
+    Params.Type = Type;
+    Params.Flags = LR_DEFAULTSIZE | LR_SHARED;
+    Status = W32kCallClient(W32kCallbackLoadImage, &Params, sizeof(Params), &Output, &OutputLength);
+    ASSERT(W32kIsUserLockedExclusive());
+    if (!NT_SUCCESS(Status) || Output == NULL || OutputLength < sizeof(HANDLE))
+        return NULL;
+    _SEH2_TRY
+    {
+        ProbeForRead(Output, sizeof(HANDLE), sizeof(UCHAR));
+        Handle = *(volatile HANDLE *)Output;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Handle = NULL;
+    }
+    _SEH2_END;
+    return W32kValidateUserHandle(Handle, W32kUserCursor);
+}
+
+/* The session owns one icon of each kind, which every process gets for every size it asks for */
+static
+VOID
+W32kLoadSharedSystemIcons(VOID)
+{
+    PVOID Icon;
+    ULONG_PTR Index;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    for (Index = (ULONG_PTR)IDI_APPLICATION; Index <= (ULONG_PTR)IDI_SHIELD; Index++)
+    {
+        Icon = W32kLoadSystemImage((const WCHAR *)Index, IMAGE_ICON);
+        if (Icon != NULL)
+            W32kAdoptSystemCursor(Icon);
+    }
+}
+
 VOID
 W32kLoadSystemIcons(VOID)
 {
@@ -74,16 +130,16 @@ W32kLoadSystemIcons(VOID)
     ASSERT(Icon->Owner == NULL);
     W32kReferenceUserObject(Icon);
     Session->WindowIcon = Icon;
+    /* The small icon belongs to the captions alone */
+    W32kForgetSharedImage((struct _W32K_CURSOR *)Icon);
+    W32kLoadSharedSystemIcons();
 }
 
 VOID
 W32kLoadSystemCursors(VOID)
 {
-    W32K_LOAD_IMAGE_PARAMS Params;
-    PVOID Cursor, Output;
-    HANDLE Handle;
-    ULONG Index, OutputLength;
-    NTSTATUS Status;
+    PVOID Cursor;
+    ULONG Index;
 
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
@@ -93,25 +149,7 @@ W32kLoadSystemCursors(VOID)
     {
         if (W32kGetSystemCursor((W32K_SYSTEM_CURSOR)Index) != NULL)
             continue;
-        RtlZeroMemory(&Params, sizeof(Params));
-        Params.Name = (const WCHAR *)(ULONG_PTR)W32kSystemCursorIds[Index];
-        Params.Type = IMAGE_CURSOR;
-        Params.Flags = LR_DEFAULTSIZE | LR_SHARED;
-        Status = W32kCallClient(W32kCallbackLoadImage, &Params, sizeof(Params), &Output, &OutputLength);
-        ASSERT(W32kIsUserLockedExclusive());
-        if (!NT_SUCCESS(Status) || Output == NULL || OutputLength < sizeof(HANDLE))
-            continue;
-        _SEH2_TRY
-        {
-            ProbeForRead(Output, sizeof(HANDLE), sizeof(UCHAR));
-            Handle = *(volatile HANDLE *)Output;
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            Handle = NULL;
-        }
-        _SEH2_END;
-        Cursor = W32kValidateUserHandle(Handle, W32kUserCursor);
+        Cursor = W32kLoadSystemImage((const WCHAR *)(ULONG_PTR)W32kSystemCursorIds[Index], IMAGE_CURSOR);
         if (Cursor == NULL || W32kGetSystemCursor((W32K_SYSTEM_CURSOR)Index) != NULL)
             continue;
         if (W32kAdoptSystemCursor(Cursor))
@@ -364,6 +402,20 @@ NtUserGetCursor(VOID)
     return Result;
 }
 
+/* An input queue counts what each of its threads added, and a thread takes its share along when it leaves */
+LONG
+W32kAddCursorLevel(
+    _Inout_ PW32K_QUEUE Queue,
+    _In_ LONG Change)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Queue->Input != NULL);
+
+    Queue->CursorLevel += Change;
+    Queue->Input->CursorLevel += Change;
+    return Queue->Input->CursorLevel;
+}
+
 INT
 APIENTRY
 NtUserShowCursor(
@@ -376,8 +428,7 @@ NtUserShowCursor(
     Input = W32kEnterInputQueue(&W32Thread);
     if (Input == NULL)
         return 0;
-    Input->CursorLevel += Show ? 1 : -1;
-    Result = Input->CursorLevel;
+    Result = W32kAddCursorLevel(W32kThreadQueue(W32Thread), Show ? 1 : -1);
     if (W32kGetPointerQueue() == Input)
         W32kRefreshScreenPointer(FALSE);
     W32kLeaveUser();
@@ -393,13 +444,19 @@ W32kReadCursorState(
 {
     PW32K_THREAD W32Thread = W32kGetCurrentThread();
     BOOLEAN Result;
+    ULONG Dpi;
 
     if (W32Thread == NULL)
         return FALSE;
     W32kEnterUserShared();
-    Result = W32Thread->Desktop != NULL && W32Thread->Desktop == W32kGetInputDesktop();
+    Result = W32kHasWindowStationAccess(WINSTA_READATTRIBUTES) && W32Thread->Desktop != NULL && W32Thread->Desktop == W32kGetInputDesktop();
     if (Result)
+    {
         W32kGetCursorState(Flags, Cursor, Position);
+        Dpi = W32kCallerVirtualDpi();
+        if (Dpi != 0)
+            W32kDpiPointToLogical(Position, Dpi);
+    }
     W32kLeaveUser();
     if (!Result)
         W32kSetLastError(ERROR_ACCESS_DENIED);
@@ -459,7 +516,6 @@ NtUserGetCursorPos(
     POINT Position;
     HANDLE Cursor;
     ULONG Flags;
-    BOOLEAN Allowed;
 
     /* FIXME: the values of Mode are not measured; the position is always the one the cursor state keeps */
     UNREFERENCED_PARAMETER(Mode);
@@ -473,15 +529,7 @@ NtUserGetCursorPos(
         _SEH2_YIELD(return FALSE);
     }
     _SEH2_END;
-    W32kEnterUserShared();
-    Allowed = W32kHasWindowStationAccess(WINSTA_READATTRIBUTES) && W32kIsOnInputDesktop();
-    W32kLeaveUser();
-    if (!Allowed)
-    {
-        /* FIXME: the last error of a refused caller stands in until measured */
-        W32kSetLastError(ERROR_ACCESS_DENIED);
-        return FALSE;
-    }
+    /* FIXME: the last error of a refused caller stands in until measured */
     if (!W32kReadCursorState(&Flags, &Cursor, &Position))
         return FALSE;
     _SEH2_TRY

@@ -149,6 +149,10 @@ struct font_dc_attr
     POINT cur_pos;
 };
 
+#define W32K_BREAK_SHIFT 4
+#define W32K_BREAK_UNITS (1 << W32K_BREAK_SHIFT)
+#define W32K_BREAK_LIMIT (1LL << (32 - W32K_BREAK_SHIFT))
+
 typedef struct font_dc
 {
     HDC hSelf;
@@ -160,8 +164,8 @@ typedef struct font_dc
     XFORM xformWorld2Vport;
     XFORM xformVport2World;
     BOOL vport2WorldValid;
+    /* The justification of one break in W32K_BREAK_UNITS of a pixel */
     INT breakExtra;
-    INT breakRem;
     UINT aa_flags;
     const struct font_gamma_ramp *font_gamma_ramp;
     struct gdi_physdev null_dev;
@@ -177,6 +181,7 @@ static inline DC *get_physdev_dc(PHYSDEV dev)
 }
 
 DC *get_dc_ptr(HDC hdc);
+DC *get_dc_ptr_quiet(HDC hdc);
 void release_dc_ptr(DC *dc);
 BOOL dp_to_lp(DC *dc, POINT *points, INT count);
 void lp_to_dp(DC *dc, POINT *points, INT count);
@@ -190,7 +195,9 @@ VOID W32kFontFinishDc(DC *Dc);
 VOID W32kFontInitCodePages(VOID);
 NTSTATUS W32kFontNlsInitialize(VOID);
 NTSTATUS W32kFontInitialize(VOID);
-VOID NTAPI W32kFontSmoothingChanged(_In_ ULONG Smoothing, _In_ ULONG Type, _In_ ULONG Orientation);
+VOID NTAPI W32kFontSmoothingChanged(_In_ ULONG Smoothing, _In_ ULONG Type, _In_ ULONG Orientation, _In_ ULONG Contrast);
+const UCHAR *W32kFontLinearRamp(VOID);
+const UCHAR *W32kFontGammaCurve(VOID);
 VOID W32kFontEnsureLoaded(VOID);
 
 static inline INT muldiv(INT a, INT b, INT c)
@@ -226,13 +233,6 @@ VOID W32kFontFree(PVOID Block);
 WCHAR *W32kFontWcsdup(const WCHAR *String);
 const char *W32kFontDebugW(const WCHAR *String, int Length);
 const char *W32kFontDebugA(const char *String, int Length);
-
-#define malloc(s) W32kFontAlloc((s), FALSE)
-#define calloc(n, s) W32kFontAlloc((SIZE_T)(n) * (SIZE_T)(s), TRUE)
-#define realloc(p, s) W32kFontRealloc((p), (s))
-#define free(p) W32kFontFree(p)
-#define wcsdup(s) W32kFontWcsdup(s)
-#define strdupW(s) W32kFontWcsdup(s)
 
 #define lstrlenW(s) ((INT)wcslen(s))
 #define lstrcpyW(d, s) wcscpy((d), (s))
@@ -340,6 +340,9 @@ BOOLEAN W32kUmfdIsHostRegistered(VOID);
 VOID W32kUmfdThreadExit(_In_ PETHREAD Thread);
 INT W32kUmfdAddMemoryFont(_In_reads_bytes_(Size) const VOID *Data, _In_ SIZE_T Size, _In_ UINT Flags,
                           _Out_ PULONG MemoryId);
+struct _W32K_UMFD_CHAR;
+BOOLEAN W32kUmfdGetCharMetricsOf(_Inout_ struct gdi_font *Font,
+                                 _Inout_updates_(Count) struct _W32K_UMFD_CHAR *Chars, _In_ ULONG Count);
 VOID W32kUmfdRemoveMemoryFont(_In_ ULONG MemoryId);
 BOOLEAN W32kMemoryFontOwned(_In_ ULONG MemoryId);
 ULONG W32kProcessMemoryFont(_In_ HANDLE ProcessId);
@@ -349,6 +352,9 @@ VOID W32kFontHostRegistered(VOID);
 
 UINT GreGetTextCharsetInfo(HDC hdc, FONTSIGNATURE *fs, DWORD flags);
 UINT GreGetPublicFontTableChangeCookie(void);
+void GrePublicFontsChanged(void);
+BOOLEAN W32kAddType1Font(_In_reads_(Size) const WCHAR *Paths, _In_ ULONG Size, _In_ DWORD Flags);
+BOOLEAN W32kRemoveType1Font(_In_reads_(Size) const WCHAR *Paths, _In_ ULONG Size, _In_ DWORD Flags);
 BOOL GreAnyLinkedFonts(void);
 HGDIOBJ GreSelectFont(HDC hdc, HGDIOBJ handle);
 BOOL GreEnumFonts(HDC hdc, ULONG type, ULONG win32_compat, ULONG face_name_len, const WCHAR *face_name,
@@ -371,6 +377,7 @@ DWORD GreGetGlyphOutline(HDC hdc, UINT ch, UINT format, GLYPHMETRICS *metrics, D
                          const MAT2 *mat2, BOOL ignore_rotation);
 DWORD GreGetKerningPairs(HDC hdc, DWORD count, KERNINGPAIR *kern_pair);
 DWORD GreGetFontData(HDC hdc, DWORD table, DWORD offset, void *buffer, DWORD length);
+DWORD GreGetFontGlyphCount(HDC hdc);
 DWORD GreGetGlyphIndicesW(HDC hdc, const WCHAR *str, INT count, WORD *indices, DWORD flags);
 ULONG GreMakeFontDir(DWORD embed, BYTE *buffer, UINT size, const WCHAR *path, UINT len);
 INT GreAddFontResourceW(const WCHAR *str, ULONG size, ULONG files, DWORD flags, DWORD tid, void *dv);
@@ -385,6 +392,7 @@ BOOL GreGetFontFileData(DWORD instance_id, DWORD file_index, UINT64 *offset, voi
 BOOL GreGetFontFileInfo(DWORD instance_id, DWORD file_index, struct font_fileinfo *info, SIZE_T size,
                         SIZE_T *needed);
 BOOL GreGetCharWidthInfo(HDC hdc, struct char_width_info *info);
+BOOL GreGetFontResourceInfo(const WCHAR *file, UINT type, UINT size, void *buffer, UINT *needed);
 UINT font_init(void);
 void release_gdi_font(struct gdi_font *font);
 ERESOURCE *W32kFontLockOf(VOID);

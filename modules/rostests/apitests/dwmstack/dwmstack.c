@@ -242,8 +242,9 @@ static const DWM_NAMED_EXPORT DwmApiNamedExports[] =
     {208, "DwmpDxPublishWindowSurface"},
     {209, "DwmpDxGetWindowGpuSurface"},
     {210, "DwmpDxPublishWindowGpuSurface"},
-    {211, "DwmpDxPublishWindowPixels"},
-    {212, "DwmpDxRetireWindowPixels"},
+    {211, "DwmpDxBeginDirectPresent"},
+    {212, "DwmpDxPublishWindowPixels"},
+    {213, "DwmpDxRetireWindowPixels"},
 };
 
 static const char * const DwmApiOrdinalNames[] =
@@ -359,12 +360,13 @@ static const char * const DwmApiOrdinalNames[] =
     "DwmpDxPublishWindowSurface",
     "DwmpDxGetWindowGpuSurface",
     "DwmpDxPublishWindowGpuSurface",
+    "DwmpDxBeginDirectPresent",
     "DwmpDxPublishWindowPixels",
     "DwmpDxRetireWindowPixels",
 };
 
 /* Windows' ordinals 100-207, then the LiberNT DwmpDx extensions from 208. */
-C_ASSERT(sizeof(DwmApiOrdinalNames) / sizeof(DwmApiOrdinalNames[0]) == 113);
+C_ASSERT(sizeof(DwmApiOrdinalNames) / sizeof(DwmApiOrdinalNames[0]) == 114);
 
 static const WORD DwmApiFormerStubOrdinals[] =
 {
@@ -1118,7 +1120,7 @@ TestDwmApiExports(HMODULE DwmApi)
                     ok_hex(ReadColor, Custom);
 
                     Result = SetWindowAttribute(Window, Attr, &None, sizeof(None));
-                    if (Attr == DWMWA_BORDER_COLOR)
+                    if (Attr != DWMWA_TEXT_COLOR)
                     {
                         ok_hex(Result, S_OK);
                         Result = GetWindowAttribute(Window, Attr, &ReadColor, sizeof(ReadColor));

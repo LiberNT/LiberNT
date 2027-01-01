@@ -49,14 +49,38 @@ W32K_DEFINE_SESSION_PART(W32kImeHotKeySession, W32K_IME_HOTKEY_SESSION, W32kInit
 #define W32kImeHotKeys (W32kImeHotKeySessionOf()->W32kImeHotKeys)
 #define W32kImeShowStatus (W32kImeHotKeySessionOf()->W32kImeShowStatus)
 
+/* The language whose keyboard layouts a hot key works with, LANG_NEUTRAL for all of them */
 static
-BOOLEAN
-W32kIsImeHotKeyId(
+LANGID
+W32kImeHotKeyLanguage(
     _In_ DWORD Id)
 {
-    return (Id >= 0x10 && Id <= 0x8F) ||
-           (Id >= IME_HOTKEY_DSWITCH_FIRST && Id <= IME_HOTKEY_DSWITCH_LAST) ||
-           (Id >= IME_HOTKEY_PRIVATE_FIRST && Id <= IME_HOTKEY_PRIVATE_LAST);
+    if (Id >= 0x10 && Id <= 0x2F)
+        return MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED);
+    if (Id >= 0x30 && Id <= 0x4F)
+        return MAKELANGID(LANG_JAPANESE, SUBLANG_DEFAULT);
+    if (Id >= 0x50 && Id <= 0x6F)
+        return MAKELANGID(LANG_KOREAN, SUBLANG_DEFAULT);
+    if (Id >= 0x70 && Id <= 0x8F)
+        return MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL);
+    return LANG_NEUTRAL;
+}
+
+/* A hot key with ALT, CTRL or SHIFT names the sides that count, and only a direct switch names a layout */
+static
+BOOLEAN
+W32kIsValidImeHotKey(
+    _In_ DWORD Id,
+    _In_ UINT Modifiers,
+    _In_opt_ HKL Layout)
+{
+    BOOLEAN Switch = Id >= IME_HOTKEY_DSWITCH_FIRST && Id <= IME_HOTKEY_DSWITCH_LAST;
+
+    if (Modifiers & ~W32K_IME_HOTKEY_MODIFIERS)
+        return FALSE;
+    if ((Modifiers & (MOD_ALT | MOD_CONTROL | MOD_SHIFT)) && !(Modifiers & (MOD_LEFT | MOD_RIGHT)))
+        return FALSE;
+    return Switch == (Layout != NULL);
 }
 
 static
@@ -88,14 +112,18 @@ W32kFindImeHotKeyByKey(
     PW32K_IME_HOTKEY HotKey;
     PLIST_ENTRY Link;
     UINT Mask = MOD_ALT | MOD_CONTROL | MOD_SHIFT | MOD_ON_KEYUP;
+    LANGID Language = W32kImeHotKeyLanguage(ExceptId);
+    LANGID Other;
 
     ASSERT(W32kIsUserLocked());
 
     for (Link = W32kImeHotKeys.Flink; Link != &W32kImeHotKeys; Link = Link->Flink)
     {
         HotKey = CONTAINING_RECORD(Link, W32K_IME_HOTKEY, Link);
+        Other = W32kImeHotKeyLanguage(HotKey->Id);
         if (HotKey->Id != ExceptId && HotKey->VirtualKey == VirtualKey &&
-            (HotKey->Modifiers & Mask) == (Modifiers & Mask))
+            (HotKey->Modifiers & Mask) == (Modifiers & Mask) &&
+            (Language == LANG_NEUTRAL || Other == LANG_NEUTRAL || Language == Other))
         {
             return HotKey;
         }
@@ -127,7 +155,6 @@ NtUserGetImeHotKey(
         FoundLayout = HotKey->Layout;
     }
     W32kLeaveUser();
-    /* FIXME: the last error of an unset hotkey stands in until measured */
     if (HotKey == NULL)
     {
         W32kSetLastError(ERROR_HOTKEY_NOT_REGISTERED);
@@ -190,6 +217,35 @@ W32kSetImeHotKeyLocked(
     return TRUE;
 }
 
+#define W32K_MAX_USER_IME_HOTKEYS 64
+
+/* The user's settings take the place of every hot key set before */
+VOID
+NTAPI
+W32kImeHotKeysChanged(
+    _In_ BOOLEAN DefaultUser)
+{
+    PW32K_IME_HOTKEY_SETTING Settings;
+    ULONG Count, Index;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Settings = ExAllocatePoolZero(PagedPool, W32K_MAX_USER_IME_HOTKEYS * sizeof(*Settings), W32K_TAG_IME_HOTKEY);
+    if (Settings == NULL)
+        return;
+    while (!IsListEmpty(&W32kImeHotKeys))
+        ExFreePoolWithTag(CONTAINING_RECORD(RemoveHeadList(&W32kImeHotKeys), W32K_IME_HOTKEY, Link), W32K_TAG_IME_HOTKEY);
+    Count = W32kQueryImeHotKeys(DefaultUser, W32K_MAX_USER_IME_HOTKEYS, Settings);
+    ASSERT(Count <= W32K_MAX_USER_IME_HOTKEYS);
+    for (Index = 0; Index < Count; Index++)
+    {
+        if (W32kIsValidImeHotKey(Settings[Index].Id, Settings[Index].Modifiers, Settings[Index].Layout))
+            (VOID)W32kSetImeHotKeyLocked(Settings[Index].Id, Settings[Index].Modifiers, Settings[Index].VirtualKey, Settings[Index].Layout);
+    }
+    ExFreePoolWithTag(Settings, W32K_TAG_IME_HOTKEY);
+}
+
 BOOL
 NTAPI
 NtUserSetImeHotKey(
@@ -204,15 +260,8 @@ NtUserSetImeHotKey(
 
     PAGED_CODE();
 
-    /* FIXME: the last errors of a refused hotkey stand in until measured */
-    if (!W32kIsImeHotKeyId(Id) || (Action != W32K_IME_HOTKEY_ADD && Action != W32K_IME_HOTKEY_REMOVE))
-    {
-        W32kSetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-    if (Action == W32K_IME_HOTKEY_ADD &&
-        ((Modifiers & ~W32K_IME_HOTKEY_MODIFIERS) || VirtualKey == 0 || VirtualKey > 0xFF ||
-         ((Id < IME_HOTKEY_DSWITCH_FIRST || Id > IME_HOTKEY_DSWITCH_LAST) && Layout != NULL)))
+    if ((Action != W32K_IME_HOTKEY_ADD && Action != W32K_IME_HOTKEY_REMOVE) ||
+        (Action == W32K_IME_HOTKEY_ADD && !W32kIsValidImeHotKey(Id, Modifiers, Layout)))
     {
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
@@ -228,7 +277,7 @@ NtUserSetImeHotKey(
         HotKey = W32kFindImeHotKeyById(Id);
         if (HotKey == NULL)
         {
-            W32kSetLastError(ERROR_HOTKEY_NOT_REGISTERED);
+            W32kSetLastError(ERROR_FILE_NOT_FOUND);
         }
         else
         {

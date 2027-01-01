@@ -163,7 +163,7 @@
 // Company and Trademarks
 //
 #define VER_COMPANYNAME_STR                 \
-    "ReactOS Project"
+    "LiberNT Project"
 #define VER_PRODUCTNAME_STR                 \
     "LiberNT Operating System"
 #define VER_LEGALTRADEMARKS_STR             \

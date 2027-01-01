@@ -97,7 +97,7 @@ static NTSTATUS Load(ULONG Flags, BOOLEAN AlreadyLoaded, BOOLEAN InSession, PVOI
     IsLoaded = AlreadyLoaded;
     Process.ProcessInSession = InSession;
     Thread.Tcb.ApcState.Process = &Process.Pcb;
-    __writegsqword(0x188, (ULONG64)(ULONG_PTR)&Thread.Tcb);
+    KeGetCurrentPrcb()->CurrentThread = &Thread.Tcb;
     Locks = 0;
     Sections = Closes = 0;
     SectionAccess = 0;

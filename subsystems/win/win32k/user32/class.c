@@ -35,6 +35,17 @@ static inline const char *debugstr_us( const UNICODE_STRING *us )
     return debugstr_wn( us->Buffer, us->Length / sizeof(WCHAR) );
 }
 
+/* the name all versions of a class share */
+UNICODE_STRING get_class_base_name( const UNICODE_STRING *name, const UNICODE_STRING *version )
+{
+    UNICODE_STRING base = *name;
+
+    base.Buffer += version->Length / sizeof(WCHAR);
+    base.Length -= version->Length;
+    base.MaximumLength -= version->Length;
+    return base;
+}
+
 /***********************************************************************
  *           is_comctl32_class
  */
@@ -82,7 +93,6 @@ static BOOL is_builtin_class( const WCHAR *name )
     {
         L"IME",
         L"MDIClient",
-        L"Scrollbar",
     };
 
     int min = 0, max = ARRAY_SIZE( classesW ) - 1;
@@ -335,15 +345,16 @@ ATOM WINAPI RegisterClassExA( const WNDCLASSEXA* wc )
 {
     struct client_menu_name menu_name;
     WCHAR nameW[MAX_ATOM_LEN + 1];
-    UNICODE_STRING name = RTL_CONSTANT_STRING(nameW), version;
+    UNICODE_STRING name = RTL_CONSTANT_STRING(nameW), version, base;
     ATOM atom;
 
     init_class_name_ansi( &name, wc->lpszClassName );
     get_class_version( &name, &version, FALSE );
+    base = get_class_base_name( &name, &version );
 
     if (!alloc_menu_nameA( &menu_name, wc->lpszMenuName )) return 0;
 
-    atom = NtUserRegisterClassExWOW( (WNDCLASSEXW *)wc, &name, &version, &menu_name, 0, 1, NULL );
+    atom = NtUserRegisterClassExWOW( (WNDCLASSEXW *)wc, &base, &name, &menu_name, 0, 1, NULL );
     if (!atom) free_menu_name( &menu_name );
     return atom;
 }
@@ -356,15 +367,16 @@ ATOM WINAPI RegisterClassExW( const WNDCLASSEXW* wc )
 {
     struct client_menu_name menu_name;
     WCHAR nameW[MAX_ATOM_LEN + 1];
-    UNICODE_STRING name = RTL_CONSTANT_STRING(nameW), version;
+    UNICODE_STRING name = RTL_CONSTANT_STRING(nameW), version, base;
     ATOM atom;
 
     init_class_name( &name, wc->lpszClassName );
     get_class_version( &name, &version, FALSE );
+    base = get_class_base_name( &name, &version );
 
     if (!alloc_menu_nameW( &menu_name, wc->lpszMenuName )) return 0;
 
-    atom = NtUserRegisterClassExWOW( wc, &name, &version, &menu_name, 0, 0, NULL );
+    atom = NtUserRegisterClassExWOW( wc, &base, &name, &menu_name, 0, 0, NULL );
     if (!atom) free_menu_name( &menu_name );
     return atom;
 }
@@ -484,7 +496,18 @@ INT WINAPI GetClassNameW( HWND hwnd, LPWSTR buffer, INT count )
  */
 UINT WINAPI RealGetWindowClassA( HWND hwnd, LPSTR buffer, UINT count )
 {
-    return GetClassNameA( hwnd, buffer, count );
+    WCHAR tmpbuf[MAX_ATOM_LEN + 1];
+    DWORD len;
+
+    if (!count)
+    {
+        SetLastError( ERROR_INSUFFICIENT_BUFFER );
+        return 0;
+    }
+    if (!RealGetWindowClassW( hwnd, tmpbuf, ARRAY_SIZE( tmpbuf ))) return 0;
+    RtlUnicodeToMultiByteN( buffer, count - 1, &len, tmpbuf, lstrlenW(tmpbuf) * sizeof(WCHAR) );
+    buffer[len] = 0;
+    return len;
 }
 
 
@@ -493,7 +516,8 @@ UINT WINAPI RealGetWindowClassA( HWND hwnd, LPSTR buffer, UINT count )
  */
 UINT WINAPI RealGetWindowClassW( HWND hwnd, LPWSTR buffer, UINT count )
 {
-    return GetClassNameW( hwnd, buffer, count );
+    UNICODE_STRING name = { .Buffer = buffer, .MaximumLength = min( count, MAX_ATOM_LEN + 1 ) * sizeof(WCHAR) };
+    return NtUserGetClassName( hwnd, TRUE, &name );
 }
 
 

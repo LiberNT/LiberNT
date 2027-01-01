@@ -30,8 +30,8 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(ddeml);
 
-const char WDML_szServerConvClassA[] = "WineDdeServerConvA";
-const WCHAR WDML_szServerConvClassW[] = L"WineDdeServerConvW";
+const char WDML_szServerConvClassA[] = "DDEMLAnsiServer";
+const WCHAR WDML_szServerConvClassW[] = L"DDEMLUnicodeServer";
 
 static LRESULT CALLBACK WDML_ServerNameProc(HWND, UINT, WPARAM, LPARAM);
 static LRESULT CALLBACK WDML_ServerConvProc(HWND, UINT, WPARAM, LPARAM);
@@ -220,12 +220,12 @@ HDDEDATA WINAPI DdeNameService(DWORD idInst, HSZ hsz1, HSZ hsz2, UINT afCmd)
 	wndclass.hCursor       = 0;
 	wndclass.hbrBackground = 0;
 	wndclass.lpszMenuName  = NULL;
-	wndclass.lpszClassName = L"WineDdeServerName";
+	wndclass.lpszClassName = L"DDEMLMom";
 	wndclass.hIconSm       = 0;
 
 	RegisterClassExW(&wndclass);
 
-	hwndServer = CreateWindowW(L"WineDdeServerName", NULL, WS_POPUP, 0, 0, 0, 0, 0, 0, 0, 0);
+	hwndServer = CreateWindowW(L"DDEMLMom", NULL, WS_POPUP, 0, 0, 0, 0, 0, 0, 0, 0);
 	SetWindowLongPtrW(hwndServer, GWL_WDML_INSTANCE, (ULONG_PTR)pInstance);
 	SetWindowLongPtrW(hwndServer, GWL_WDML_SERVER, (ULONG_PTR)pServer);
 	TRACE("Created nameServer=%p for instance=%08lx\n", hwndServer, idInst);
@@ -554,7 +554,7 @@ static	WDML_QUEUE_STATE WDML_ServerHandleRequest(WDML_CONV* pConv, WDML_XACT* pX
 
     default:
         {
-	    HGLOBAL	hMem = WDML_DataHandle2Global(hDdeData, TRUE, FALSE, FALSE, FALSE);
+	    HGLOBAL	hMem = WDML_DataHandle2Global(hDdeData, TRUE, TRUE, FALSE, FALSE);
 	    if (!PostMessageW(pConv->hwndClient, WM_DDE_DATA, (WPARAM)pConv->hwndServer,
 			      ReuseDDElParam(pXAct->lParam, WM_DDE_REQUEST, WM_DDE_DATA,
 					     (UINT_PTR)hMem, (UINT_PTR)pXAct->atom)))
@@ -568,7 +568,8 @@ static	WDML_QUEUE_STATE WDML_ServerHandleRequest(WDML_CONV* pConv, WDML_XACT* pX
 	break;
     }
 
-    WDML_PostAck(pConv, WDML_SERVER_SIDE, 0, FALSE, fAck, pXAct->atom, pXAct->lParam, WM_DDE_REQUEST);
+    if (!fAck)
+        WDML_PostAck(pConv, WDML_SERVER_SIDE, 0, FALSE, fAck, pXAct->atom, pXAct->lParam, WM_DDE_REQUEST);
 
     WDML_DecHSZ(pConv->instance, pXAct->hszItem);
 
@@ -747,11 +748,8 @@ static	WDML_XACT* WDML_ServerQueueExecute(WDML_CONV* pConv, LPARAM lParam)
 
 static BOOL data_looks_unicode( const WCHAR *data, DWORD size )
 {
-    DWORD i;
-
     if (size % sizeof(WCHAR)) return FALSE;
-    for (i = 0; i < size / sizeof(WCHAR); i++) if (data[i] > 255) return FALSE;
-    return TRUE;
+    return !size || data[0] <= 255;
 }
 
 /* convert data to Unicode, unless it looks like it's already Unicode */
@@ -793,6 +791,31 @@ static HDDEDATA map_W_to_A( DWORD instance, void *ptr, DWORD size )
     return ret;
 }
 
+/* An ANSI client sends its Unicode text through the ANSI code page */
+static HDDEDATA map_W_through_A( DWORD instance, void *ptr, DWORD size )
+{
+    HDDEDATA ret;
+    DWORD len_a, len_w;
+    const WCHAR *end;
+    char *ansi;
+
+    if (!data_looks_unicode( ptr, size ))
+        return map_A_to_W( instance, ptr, size );
+
+    size /= sizeof(WCHAR);
+    if ((end = wmemchr( ptr, 0, size ))) size = end + 1 - (const WCHAR *)ptr;
+    len_a = WideCharToMultiByte( CP_ACP, 0, ptr, size, NULL, 0, NULL, NULL );
+    ansi = malloc( len_a );
+    if (!ansi) return 0;
+    WideCharToMultiByte( CP_ACP, 0, ptr, size, ansi, len_a, NULL, NULL );
+    len_w = MultiByteToWideChar( CP_ACP, 0, ansi, len_a, NULL, 0 );
+    ret = DdeCreateDataHandle( instance, NULL, len_w * sizeof(WCHAR), 0, 0, CF_TEXT, 0 );
+    if (ret)
+        MultiByteToWideChar( CP_ACP, 0, ansi, len_a, (WCHAR *)DdeAccessData( ret, NULL ), len_w );
+    free( ansi );
+    return ret;
+}
+
  /******************************************************************
  *		WDML_ServerHandleExecute
  *
@@ -810,7 +833,9 @@ static	WDML_QUEUE_STATE WDML_ServerHandleExecute(WDML_CONV* pConv, WDML_XACT* pX
 
 	if (ptr)
 	{
-            if (pConv->instance->unicode)  /* Unicode server, try to map A->W */
+            if (pConv->instance->unicode && !IsWindowUnicode( pConv->hwndClient ))
+                hDdeData = map_W_through_A( pConv->instance->instanceID, ptr, size );
+            else if (pConv->instance->unicode)  /* Unicode server, try to map A->W */
                 hDdeData = map_A_to_W( pConv->instance->instanceID, ptr, size );
             else if (!IsWindowUnicode( pConv->hwndClient )) /* ANSI server and client, try to map W->A */
                 hDdeData = map_W_to_A( pConv->instance->instanceID, ptr, size );
@@ -880,7 +905,9 @@ static	WDML_QUEUE_STATE WDML_ServerHandlePoke(WDML_CONV* pConv, WDML_XACT* pXAct
     pDdePoke = GlobalLock(pXAct->hMem);
     if (!pDdePoke)
     {
-	return WDML_QS_ERROR;
+	WDML_PostAck(pConv, WDML_SERVER_SIDE, 0, FALSE, FALSE, pXAct->atom, pXAct->lParam, WM_DDE_POKE);
+	WDML_DecHSZ(pConv->instance, pXAct->hszItem);
+	return WDML_QS_HANDLED;
     }
 
     if (!(pConv->instance->CBFflags & CBF_FAIL_POKES))

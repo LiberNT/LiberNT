@@ -47,40 +47,39 @@ W32kCallClient(
     return Status;
 }
 
-BOOLEAN
+/* A procedure called by its address gets the message as it is; only a window or a handle says which character set it wants */
+VOID
 W32kResolveProc(
     _In_ ULONG_PTR Func,
     _Out_ PULONG_PTR ProcA,
-    _Out_ PULONG_PTR ProcW)
+    _Out_ PULONG_PTR ProcW,
+    _Inout_ PBOOLEAN Ansi)
 {
     PW32K_PROCESS W32Process = W32kGetCurrentProcess();
     PW32K_FULL_PROCESS FullProcess = (W32Process != NULL) ? W32kFullProcess(W32Process) : NULL;
+    const W32K_PROC_ENTRY *Entry;
     ULONG Index;
 
     *ProcA = Func;
     *ProcW = Func;
     if (FullProcess == NULL || !FullProcess->Pfns.Initialized)
-        return FALSE;
+        return;
 
     if ((Func >> 16) == W32K_WINPROC_HANDLE && (Func & 0xFFFF) < W32kProcCount)
     {
         Index = (ULONG)(Func & 0xFFFF);
         *ProcA = FullProcess->Pfns.ProcsA[Index];
         *ProcW = FullProcess->Pfns.ProcsW[Index];
-        return TRUE;
+        return;
     }
 
-    for (Index = 0; Index < W32kProcCount; Index++)
+    Entry = W32kFindClientProc(FullProcess, Func);
+    if (Entry != NULL)
     {
-        if (Func == FullProcess->Pfns.ProcsA[Index] || Func == FullProcess->Pfns.ProcsW[Index])
-        {
-            *ProcA = FullProcess->Pfns.ProcsA[Index];
-            *ProcW = FullProcess->Pfns.ProcsW[Index];
-            return TRUE;
-        }
+        *ProcA = Entry->Proc;
+        *ProcW = Entry->Proc;
+        *Ansi = Entry->Ansi;
     }
-    /* TODO: CallProc handles, once GetWindowLongPtr hands them out for a procedure of the other character set */
-    return FALSE;
 }
 
 VOID
@@ -93,7 +92,7 @@ W32kInitWinProcParams(
     _In_ BOOLEAN Ansi,
     _In_ ULONG Mapping)
 {
-    BOOLEAN Both;
+    BOOLEAN AnsiProc = !(Window->Flags & W32K_WINDOW_UNICODE);
 
     ASSERT(W32kIsUserLocked());
 
@@ -108,8 +107,8 @@ W32kInitWinProcParams(
     Params->Mapping = Mapping;
     Params->DpiContext = W32kWindowDpiContext(Window);
 
-    Both = W32kResolveProc(Params->Func, &Params->ProcA, &Params->ProcW);
-    Params->AnsiDst = Both ? Ansi : !(Window->Flags & W32K_WINDOW_UNICODE);
+    W32kResolveProc(Params->Func, &Params->ProcA, &Params->ProcW, &AnsiProc);
+    Params->AnsiDst = AnsiProc;
 }
 
 static
@@ -157,6 +156,11 @@ W32kPackedSize(
                 return 0;
             Size = ((const DEV_BROADCAST_HDR *)LParam)->dbch_size;
             break;
+        case WM_POWERBROADCAST:
+            if (WParam != PBT_POWERSETTINGCHANGE)
+                return 0;
+            Size = FIELD_OFFSET(POWERBROADCAST_SETTING, Data) + ((const POWERBROADCAST_SETTING *)LParam)->DataLength;
+            break;
         case WM_DELETEITEM:
             Size = sizeof(DELETEITEMSTRUCT);
             break;
@@ -186,8 +190,8 @@ W32kPackedSize(
             break;
         case CB_GETLBTEXT:
         case LB_GETTEXT:
-            Size = ((const W32K_MESSAGE_DATA *)LParam)->Size;
-            break;
+            *ReplySize = ((const W32K_MESSAGE_DATA *)LParam)->Size;
+            return max(*ReplySize, W32K_MIN_STRING_BUFFER);
         case WM_NCCALCSIZE:
             Size = WParam ? sizeof(NCCALCSIZE_PARAMS) + sizeof(WINDOWPOS) : sizeof(RECT);
             break;
@@ -202,8 +206,13 @@ W32kPackedSize(
         case WM_STYLECHANGED:
             Size = sizeof(STYLESTRUCT);
             break;
+        case WM_GETDPISCALEDSIZE:
+            Size = sizeof(SIZE);
+            break;
         case WM_SIZING:
         case WM_MOVING:
+        case W32K_WM_KLUDGEMINRECT:
+        case WM_DPICHANGED:
         case EM_GETRECT:
         case EM_SETRECT:
         case EM_SETRECTNP:
@@ -236,6 +245,9 @@ W32kPackedSize(
             break;
         case SBM_GETSCROLLBARINFO:
             Size = sizeof(SCROLLBARINFO);
+            break;
+        case WM_GETTITLEBARINFOEX:
+            Size = sizeof(TITLEBARINFOEX);
             break;
         case CB_GETCOMBOBOXINFO:
             Size = sizeof(COMBOBOXINFO);
@@ -322,7 +334,7 @@ W32kPack(
             return;
         case CB_GETLBTEXT:
         case LB_GETTEXT:
-            RtlCopyMemory(Buffer, ((const W32K_MESSAGE_DATA *)LParam)->Data, Size);
+            RtlCopyMemory(Buffer, ((const W32K_MESSAGE_DATA *)LParam)->Data, min(Size, ((const W32K_MESSAGE_DATA *)LParam)->Size));
             return;
         case WM_NCCREATE:
         case WM_CREATE:
@@ -429,9 +441,15 @@ W32kCopyPackedResult(
         case WM_STYLECHANGING:
             Copy = sizeof(STYLESTRUCT);
             break;
+        case WM_GETDPISCALEDSIZE:
+            Copy = sizeof(SIZE);
+            break;
         case WM_SIZING:
         case WM_MOVING:
+        case W32K_WM_KLUDGEMINRECT:
         case EM_GETRECT:
+        case EM_SETRECT:
+        case EM_SETRECTNP:
         case LB_GETITEMRECT:
         case CB_GETDROPPEDCONTROLRECT:
             Copy = sizeof(RECT);
@@ -468,11 +486,15 @@ W32kCopyPackedResult(
         case W32K_WM_DRAGMOVE:
             Copy = sizeof(DROPSTRUCT);
             break;
+        case SBM_SETSCROLLINFO:
         case SBM_GETSCROLLINFO:
             Copy = sizeof(SCROLLINFO);
             break;
         case SBM_GETSCROLLBARINFO:
             Copy = sizeof(SCROLLBARINFO);
+            break;
+        case WM_GETTITLEBARINFOEX:
+            Copy = sizeof(TITLEBARINFOEX);
             break;
         case CB_GETCOMBOBOXINFO:
             Copy = sizeof(COMBOBOXINFO);
@@ -486,7 +508,7 @@ W32kCopyPackedResult(
                 if (((const WCHAR *)Buffer)[Index] == UNICODE_NULL)
                     break;
             }
-            if (Result == 0)
+            if (Result == 0 && Message == WM_GETTEXT)
                 Index = 0;
             RtlCopyMemory((PVOID)LParam, Buffer, Index * sizeof(WCHAR));
             ((PWCHAR)LParam)[Index] = UNICODE_NULL;
@@ -556,7 +578,8 @@ W32kCallWindowProc(
     if (Buffer == NULL)
         return 0;
 
-    W32kInitWinProcParams((PW32K_WIN_PROC_PARAMS)Buffer, Window, Message, WParam, LParam, Ansi, Mapping);
+    /* The client finds packed data behind the block, and hears no kernel address */
+    W32kInitWinProcParams((PW32K_WIN_PROC_PARAMS)Buffer, Window, Message, WParam, Packed != 0 ? 0 : LParam, Ansi, Mapping);
     if (Packed != 0)
         W32kPack(Buffer + Offset, Packed, Message, WParam, LParam);
     if (Packed != 0 && Message == WM_COPYDATA)
@@ -601,9 +624,9 @@ W32kCallWindowProc(
     return Result;
 }
 
-/* Calls a procedure of the client that belongs to no window, with no message data to marshal */
+/* Calls a timer procedure of the client, with no message data to marshal; user32 ends one that raises an exception */
 LRESULT
-W32kCallClientProc(
+W32kCallTimerProc(
     _In_ ULONG_PTR Proc,
     _In_opt_ HWND Handle,
     _In_ UINT Message,
@@ -615,6 +638,7 @@ W32kCallClientProc(
     PVOID Output;
     ULONG OutputLength;
     LRESULT Result = 0;
+    BOOLEAN Ansi = FALSE;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -633,9 +657,10 @@ W32kCallClientProc(
     Params.Message = Message;
     Params.WParam = WParam;
     Params.LParam = LParam;
-    Params.Mapping = W32K_WMCHAR_MAP_CALLWINDOWPROC;
+    Params.Mapping = W32K_WMCHAR_MAP_TIMERPROC;
     Params.DpiContext = W32kWindowDpiContext(Handle != NULL ? W32kValidateWindow(Handle) : NULL);
-    W32kResolveProc(Params.Func, &Params.ProcA, &Params.ProcW);
+    W32kResolveProc(Params.Func, &Params.ProcA, &Params.ProcW, &Ansi);
+    Params.AnsiDst = Ansi;
 
     Queue->RecursionCount++;
     Status = W32kCallClient(W32kCallbackWinProc, &Params, sizeof(Params), &Output, &OutputLength);
@@ -664,6 +689,10 @@ W32kKernelLParamSize(
 {
     switch (Message)
     {
+        case WM_POWERBROADCAST:
+            if (WParam != PBT_POWERSETTINGCHANGE)
+                return 0;
+            return FIELD_OFFSET(POWERBROADCAST_SETTING, Data) + ((const POWERBROADCAST_SETTING *)LParam)->DataLength;
         case WM_SETTINGCHANGE:
             return W32kStringBytes((PCWSTR)LParam);
         case WM_NCCALCSIZE:
@@ -678,7 +707,11 @@ W32kKernelLParamSize(
             return sizeof(STYLESTRUCT);
         case WM_SIZING:
         case WM_MOVING:
+        case W32K_WM_KLUDGEMINRECT:
+        case WM_DPICHANGED:
             return sizeof(RECT);
+        case WM_GETDPISCALEDSIZE:
+            return sizeof(SIZE);
         case WM_MEASUREITEM:
             return sizeof(MEASUREITEMSTRUCT);
         case WM_DRAWITEM:
@@ -698,6 +731,8 @@ W32kKernelLParamSize(
             return sizeof(SCROLLINFO);
         case SBM_GETSCROLLBARINFO:
             return sizeof(SCROLLBARINFO);
+        case WM_GETTITLEBARINFOEX:
+            return sizeof(TITLEBARINFOEX);
         case CB_GETCOMBOBOXINFO:
             return sizeof(COMBOBOXINFO);
         default:

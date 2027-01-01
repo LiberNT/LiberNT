@@ -71,9 +71,8 @@ BOOLEAN
 SoftGpuVidPnRotationSupported(
     _In_ D3DKMDT_VIDPN_PRESENT_PATH_ROTATION Rotation)
 {
-    /* TODO: 90 and 270 degree rotation, whose source mode swaps the target size */
-    return Rotation == D3DKMDT_VPPR_IDENTITY ||
-           Rotation == D3DKMDT_VPPR_ROTATE180;
+    /* The primary arrives turned: the driver itself never turns the picture */
+    return SoftGpuVidPnRotationIsPinned(Rotation);
 }
 
 FORCEINLINE

@@ -64,6 +64,7 @@ typedef struct
 {
     ENHMETAHEADER        *emh;
     BOOL                  on_disk;   /* true if metafile is on disk */
+    HANDLE                file;      /* open for reading while a metafile recorded to disk exists */
 } ENHMETAFILEOBJ;
 
 static const struct emr_name {
@@ -292,12 +293,25 @@ HENHMETAFILE EMF_Create_HENHMETAFILE(ENHMETAHEADER *emh, DWORD filesize, BOOL on
 
     metaObj->emh = emh;
     metaObj->on_disk = on_disk;
+    metaObj->file = NULL;
 
     if ((hmf = NtGdiCreateClientObj( NTGDI_OBJ_ENHMETAFILE )))
         set_gdi_client_ptr( hmf, metaObj );
     else
         HeapFree( GetProcessHeap(), 0, metaObj );
     return hmf;
+}
+
+void EMF_KeepFile( HENHMETAFILE hmf, HANDLE file )
+{
+    ENHMETAFILEOBJ *metafile;
+
+    EnterCriticalSection( &enhmetafile_cs );
+    if ((metafile = get_gdi_client_ptr( hmf, NTGDI_OBJ_ENHMETAFILE )))
+        metafile->file = file;
+    else
+        CloseHandle( file );
+    LeaveCriticalSection( &enhmetafile_cs );
 }
 
 /****************************************************************************
@@ -320,6 +334,7 @@ static BOOL EMF_Delete_HENHMETAFILE( HENHMETAFILE hmf )
         UnmapViewOfFile( metafile->emh );
     else
         HeapFree( GetProcessHeap(), 0, metafile->emh );
+    if (metafile->file) CloseHandle( metafile->file );
     HeapFree( GetProcessHeap(), 0, metafile );
     LeaveCriticalSection( &enhmetafile_cs );
     return TRUE;
@@ -1626,7 +1641,7 @@ BOOL WINAPI PlayEnhMetaFileRecord(
 	HRGN hRgn = 0;
 
         if (mr->nSize >= sizeof(*lpRgn) + sizeof(RGNDATAHEADER))
-            hRgn = ExtCreateRegion( &info->init_transform, 0, (const RGNDATA *)lpRgn->RgnData );
+            hRgn = ExtCreateRegion( &info->init_transform, lpRgn->cbRgnData, (const RGNDATA *)lpRgn->RgnData );
 
 	ExtSelectClipRgn(hdc, hRgn, (INT)(lpRgn->iMode));
 	/* ExtSelectClipRgn created a copy of the region */

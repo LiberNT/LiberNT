@@ -524,6 +524,31 @@ static void serve_font_request(const W32K_UMFD_REQUEST *request, PW32K_UMFD_REPL
             reply->Arg[0] = glyph;
             break;
         }
+        case W32kUmfdGetCharMetrics:
+        {
+            PW32K_UMFD_CHAR chars = (PW32K_UMFD_CHAR)data;
+            UINT count = request->Arg[0], glyph, i;
+
+            if (count > W32K_UMFD_MAX_CHARS || request->DataSize != count * sizeof(*chars))
+                break;
+            memcpy(chars, W32K_UMFD_REQUEST_DATA(request), request->DataSize);
+            for (i = 0; i < count; i++)
+            {
+                glyph = chars[i].Code;
+                chars[i].Found = font_funcs->get_glyph_index(font, &glyph, TRUE) != FALSE;
+                chars[i].Glyph = glyph;
+                memset(&metrics, 0, sizeof(metrics));
+                memset(&abc, 0, sizeof(abc));
+                chars[i].HasMetrics = chars[i].Found && glyph != 0 &&
+                                      font_funcs->get_glyph_outline(font, glyph, GGO_METRICS, &metrics, &abc, 0, NULL,
+                                                                    NULL, FALSE) != GDI_ERROR;
+                chars[i].Metrics = metrics;
+                chars[i].Abc = abc;
+            }
+            reply->Result = count;
+            reply->DataSize = request->DataSize;
+            break;
+        }
         case W32kUmfdGetDefaultGlyph:
             reply->Result = font_funcs->get_default_glyph(font);
             break;

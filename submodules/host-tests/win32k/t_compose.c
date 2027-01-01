@@ -5,11 +5,17 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#include "subsystems/win/win32k/win32kfull/gdi/gdip.h"
+#undef KeQueryInterruptTime
+#define KeQueryInterruptTime() Clock
+static unsigned long long Clock = 1;
 #include "subsystems/win/win32k/win32kfull/compose.c"
 #include <hostrt.h>
+#include "unscaled.h"
 #include "session.h"
 #include <stdlib.h>
 #include <string.h>
+#include "flipcalls.h"
 
 #define MAX_REFS 16
 #define MAX_EVENTS 4
@@ -47,6 +53,8 @@ static ULONG EventCount;
 static ULONG ClosedHandles;
 static HANDLE LastClosed;
 
+static BOOLEAN AwaitsPaint;
+static ULONG BitmapCalls;
 static LONG LockDepth;
 static BOOLEAN Exclusive;
 static LONG CriticalDepth;
@@ -62,13 +70,21 @@ static W32K_SURFACE Primary;
 static W32K_REDIRECTION RA, RB;
 static int SectionA, SectionB, RetiredB;
 
+static BOOLEAN ComposedFrame;
+static W32K_SURFACE UndrawnSurface;
+
 static PEPROCESS SetCompositorProcess;
 static ULONG SetCompositorCalls;
+static ULONG ScreenCopyDrops;
 static ULONG InvalidateCalls;
 static ULONG RedrawCalls;
-static PW32K_WINDOW RedrawWindow;
+static PW32K_WINDOW RedrawnWindow;
 static ULONG RedrawFlags;
 static ULONG DeleteCalls;
+static ULONG AdoptCalls;
+static ULONG Snapshots;
+static ULONG ChangePosts;
+static W32K_QUEUE AppQueue;
 static ULONG WaitCalls;
 static PWAIT_HOOK WaitHook;
 static PVOID DCompParam;
@@ -300,7 +316,7 @@ NTSTATUS KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPROCESSOR
 {
     PDISPATCHER_HEADER Header = Object;
 
-    HOST_CHECK(WaitReason == UserRequest);
+    HOST_CHECK(WaitReason == WrUserRequest);
     HOST_CHECK_MSG(WaitMode == UserMode, "a DwmFlush wait cannot be interrupted by its thread's termination");
     HOST_CHECK(!Alertable && Timeout == NULL);
     HOST_CHECK_MSG(LockDepth == 0, "DwmFlush waits holding the user lock");
@@ -318,6 +334,14 @@ VOID NTAPI W32kSetCompositor(PEPROCESS Process)
     HOST_CHECK(W32kIsUserLockedExclusive());
     SetCompositorCalls++;
     SetCompositorProcess = Process;
+}
+
+VOID W32kDropScreenCopy(VOID)
+{
+    HOST_CHECK(W32kIsUserLockedExclusive());
+    HOST_CHECK_MSG(W32kComposeState()->Compositor == NULL, "the compositor can still send a copy of the screen");
+    HOST_CHECK_MSG(RedrawCalls == 0, "the desktop is painted before the display driver leaves the copy");
+    ScreenCopyDrops++;
 }
 
 VOID W32kInvalidateDces(VOID)
@@ -338,7 +362,7 @@ VOID W32kRedrawWindow(PW32K_WINDOW Window, const W32K_RGN *Region, ULONG Flags)
     HOST_CHECK(W32kIsUserLockedExclusive());
     HOST_CHECK(Region == NULL);
     RedrawCalls++;
-    RedrawWindow = Window;
+    RedrawnWindow = Window;
     RedrawFlags = Flags;
 }
 
@@ -349,8 +373,17 @@ VOID NTAPI W32kReleaseDynamicModeChangeLockShared(VOID)
     HOST_CHECK(ModeLockDepth > 0);
     ModeLockDepth--;
 }
-BOOLEAN NTAPI W32kDCompositionHasPending(VOID) { return FALSE; }
+static BOOLEAN CommitPending;
+static PW32K_WINDOW ChangedWindow;
+VOID W32kCompositionWindowChanged(PW32K_WINDOW Window) { ChangedWindow = Window; }
+BOOLEAN NTAPI W32kDCompositionHasPending(VOID) { return CommitPending; }
 ULONG NTAPI W32kDCompositionQueryWindowTargets(HWND TopLevel) { (VOID)TopLevel; return 0; }
+ULONG NTAPI W32kGetDisplayTurnsLocked(PULONG Turns)
+{
+    *Turns = DMDO_90 << 2;
+    return 2;
+}
+
 VOID NTAPI W32kGetCursorPosition(PPOINT Position)
 {
     Position->x = 5;
@@ -366,12 +399,46 @@ NTSTATUS NTAPI W32kDCompositionCall(PVOID Request)
 
 PW32K_WINDOW W32kRedirectionTopLevel(PW32K_WINDOW Window)
 {
-    return Window->Parent == &DesktopWindow ? Window : NULL;
+    while (Window->Parent != NULL && Window->Parent != &DesktopWindow)
+        Window = Window->Parent;
+    return Window->Parent != NULL ? Window : NULL;
 }
 
 BOOLEAN W32kIsComposedTopLevel(PW32K_WINDOW TopLevel)
 {
     return W32kComposeState()->Compositor != NULL && !(TopLevel->Flags & W32K_WINDOW_KERNEL_DESTROYED);
+}
+
+VOID W32kUpdateRedirectionParent(PW32K_COMPOSE_SESSION State, PW32K_REDIRECTION Redirection)
+{
+    PW32K_WINDOW TopLevel = W32kRedirectionTopLevel(Redirection->Window);
+
+    if (TopLevel == NULL || !W32kIsComposedTopLevel(TopLevel))
+        W32kDeleteRedirection(State, Redirection);
+    else
+        HOST_CHECK(Redirection->Child == (TopLevel != Redirection->Window));
+}
+
+BOOLEAN W32kGetWindowFrameRegion(PW32K_WINDOW Window, PW32K_RGN Region)
+{
+    PW32K_WINDOW Above;
+
+    W32kRgnInitialize(Region);
+    W32kRgnSetRect(Region, Window->ClientRect.left, Window->ClientRect.top, Window->ClientRect.right,
+                   Window->ClientRect.bottom);
+    if (Window->SiblingLink.Blink != &Window->Parent->Children)
+    {
+        Above = CONTAINING_RECORD(Window->SiblingLink.Blink, W32K_WINDOW, SiblingLink);
+        HOST_CHECK(W32kRgnCombineRect(Region, Region, &Above->WindowRect, RGN_DIFF));
+    }
+    return TRUE;
+}
+
+HWND NTAPI W32kDCompositionNextTargetWindow(HWND TopLevel, PULONG BindingId)
+{
+    (VOID)TopLevel;
+    (VOID)BindingId;
+    return NULL;
 }
 
 BOOLEAN W32kIsRedirectedTopLevel(PW32K_WINDOW TopLevel)
@@ -401,7 +468,7 @@ static PROP *FindProp(PW32K_WINDOW Window, PCWSTR Name)
     return NULL;
 }
 
-static VOID SetProp(PW32K_WINDOW Window, PCWSTR Name, ULONG_PTR Value)
+static VOID SetWindowProp(PW32K_WINDOW Window, PCWSTR Name, ULONG_PTR Value)
 {
     PROP *Prop = FindProp(Window, Name);
     ULONG Index;
@@ -473,13 +540,17 @@ VOID W32kFillFrameDx(PW32K_COMPOSE_SESSION State, PW32K_REDIRECTION Redirection,
 {
     HOST_CHECK(W32kIsUserLockedExclusive());
     HOST_CHECK(State == W32kComposeState());
-    HOST_CHECK_MSG(Out->SurfaceId == Redirection->SurfaceId && Out->WindowHandle != 0,
+    HOST_CHECK_MSG(Out->SurfaceId == Redirection->SurfaceId && (Out->WindowHandle != 0) == !Redirection->Child,
                    "the client surface fields are filled before the window's own");
     DxFills++;
     if (W32kHasDxContent(Redirection))
     {
         Out->DxGlobalShare = Redirection->Dx.GlobalShare;
         Out->DxUpdateId = Redirection->Dx.PublishedUpdateId;
+        Out->DxClip.left = Redirection->Window->ClientRect.left - Out->x;
+        Out->DxClip.top = Redirection->Window->ClientRect.top - Out->y;
+        Out->DxClip.right = Redirection->Window->ClientRect.right - Out->x;
+        Out->DxClip.bottom = Redirection->Window->ClientRect.bottom - Out->y;
     }
 }
 
@@ -539,6 +610,12 @@ VOID W32kFillFrameRead(PW32K_COMPOSE_SESSION State, PDWM_FRAME_HEADER Frame)
     Frame->ChromeWindow = 0x1234;
 }
 
+VOID W32kPictureFrameBuilt(PW32K_COMPOSE_SESSION State, BOOLEAN Dirty)
+{
+    UNREFERENCED_PARAMETER(State);
+    UNREFERENCED_PARAMETER(Dirty);
+}
+
 VOID W32kFailWindowReads(PW32K_COMPOSE_SESSION State)
 {
     HOST_CHECK(State == W32kComposeState() && W32kIsUserLockedExclusive());
@@ -546,13 +623,26 @@ VOID W32kFailWindowReads(PW32K_COMPOSE_SESSION State)
     ReadFails++;
 }
 
-VOID W32kTakeScreenReadInput(PW32K_COMPOSE_SESSION State, BOOLEAN Mirror, ULONG Served)
+VOID W32kTakeScreenReadInput(PW32K_COMPOSE_SESSION State, ULONG MirrorFlags, ULONG Served)
 {
     HOST_CHECK(State == W32kComposeState() && W32kIsUserLockedExclusive());
     HOST_CHECK_MSG(State->Compositor == PsGetCurrentProcess(), "another process reports the screen mirror");
     ScreenInputs++;
-    ScreenInputMirror = Mirror;
+    ScreenInputMirror = MirrorFlags == DWM_MIRROR_POSSIBLE;
     ScreenInputServed = Served;
+}
+
+VOID W32kSetCopyLeavesOut(PW32K_COMPOSE_SESSION State, BOOLEAN Excluded)
+{
+    HOST_CHECK(State == W32kComposeState() && W32kIsUserLockedExclusive());
+    HOST_CHECK_MSG(ScreenFills < ScreenInputs, "the excluded windows are counted after the screen read is asked");
+    HOST_CHECK(!Excluded);
+}
+
+BOOLEAN W32kAnnounceSoftwarePointer(VOID)
+{
+    HOST_CHECK(W32kIsUserLockedExclusive());
+    return FALSE;
 }
 
 VOID W32kFillFrameScreenRead(PW32K_COMPOSE_SESSION State, PDWM_FRAME_HEADER Frame)
@@ -637,7 +727,67 @@ VOID W32kDeleteRedirection(PW32K_COMPOSE_SESSION State, PW32K_REDIRECTION Redire
     DeleteCalls++;
 }
 
-static INT Escape(ULONG Routine, ULONG_PTR Param)
+VOID W32kParkRedirection(PW32K_COMPOSE_SESSION State, PW32K_REDIRECTION Redirection)
+{
+    W32kDeleteRedirection(State, Redirection);
+}
+
+VOID W32kAdoptRedirections(PW32K_COMPOSE_SESSION State)
+{
+    HOST_CHECK(W32kIsUserLockedExclusive());
+    HOST_CHECK(State == W32kComposeState());
+    HOST_CHECK_MSG(State->Compositor != NULL, "kept pictures are taken up without a compositor");
+    HOST_CHECK_MSG(ChangePosts == 0, "the windows hear of the compositor before their pictures are back");
+    AdoptCalls++;
+}
+
+ULONG W32kSnapshotTopLevel(PW32K_DESKTOP Object, HWND **Handles, PW32K_POOL_LOCK Lock)
+{
+    static HWND List[3];
+
+    HOST_CHECK(W32kIsUserLockedExclusive() && Object == &Desktop);
+    (VOID)Lock;
+    List[0] = A.Header.Handle;
+    List[1] = (HWND)(ULONG_PTR)0x1770;
+    List[2] = B.Header.Handle;
+    *Handles = List;
+    Snapshots++;
+    return 3;
+}
+
+VOID W32kFreeSnapshot(HWND *Handles, PW32K_POOL_LOCK Lock)
+{
+    HOST_CHECK(Handles != NULL && Snapshots == 1);
+    (VOID)Lock;
+    Snapshots--;
+}
+
+PW32K_QUEUE W32kWindowQueue(PW32K_WINDOW Window)
+{
+    HOST_CHECK(Window == &A || Window == &B);
+    return &AppQueue;
+}
+
+BOOLEAN W32kPostMessage(PW32K_QUEUE Queue, HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
+{
+    HOST_CHECK(W32kIsUserLockedExclusive() && Queue == &AppQueue);
+    HOST_CHECK(Window == A.Header.Handle || Window == B.Header.Handle);
+    HOST_CHECK(Message == WM_DWMCOMPOSITIONCHANGED && WParam == 0 && LParam == 0);
+    ChangePosts++;
+    return TRUE;
+}
+
+VOID W32kClockFrameStarted(PW32K_COMPOSE_SESSION State, PW32K_PDEV Pdev)
+{
+    HOST_CHECK(W32kIsUserLockedExclusive() && State == W32kComposeState() && Pdev != NULL);
+}
+
+VOID W32kClockFramePresented(PW32K_COMPOSE_SESSION State)
+{
+    HOST_CHECK(State == W32kComposeState());
+}
+
+static INT DwmEscape(ULONG Routine, ULONG_PTR Param)
 {
     W32K_DWM_CALL Call;
 
@@ -647,7 +797,7 @@ static INT Escape(ULONG Routine, ULONG_PTR Param)
     return W32kDwmEscape((INT)sizeof(Call), (const char *)&Call);
 }
 
-static NTSTATUS Pull(VOID)
+static NTSTATUS PullUnpresented(VOID)
 {
     PEPROCESS Saved = CurrentProcess;
     NTSTATUS Status;
@@ -659,9 +809,23 @@ static NTSTATUS Pull(VOID)
     Frame.Header.ScreenReadServed = PullServed;
     Frame.Header.PointerComposed = PullPointer;
     CurrentProcess = (PEPROCESS)&DwmProcessObject;
-    Status = Escape(W32kDwmGetFrame, (ULONG_PTR)&Frame);
+    Status = DwmEscape(W32kDwmGetFrame, (ULONG_PTR)&Frame);
     CurrentProcess = Saved;
     return Status;
+}
+
+/* The compositor presents a frame before it takes the next one */
+static NTSTATUS Pull(VOID)
+{
+    PEPROCESS Saved = CurrentProcess;
+
+    if (W32kComposeState()->FramePulled && W32kComposeState()->Compositor == (PEPROCESS)&DwmProcessObject)
+    {
+        CurrentProcess = (PEPROCESS)&DwmProcessObject;
+        HOST_CHECK(DwmEscape(W32kDwmPresented, DWM_PRESENTED_FRAME) == STATUS_SUCCESS);
+        CurrentProcess = Saved;
+    }
+    return PullUnpresented();
 }
 
 static PDWM_WIN Win(ULONG Index)
@@ -729,24 +893,24 @@ static VOID TestEscapeShape(VOID)
     Call.Reserved = 1;
     HOST_CHECK_MSG(W32kDwmEscape((INT)sizeof(Call), (const char *)&Call) == STATUS_INVALID_PARAMETER,
                    "a request with its reserved field set is taken");
-    HOST_CHECK(Escape(0, 0) == STATUS_INVALID_PARAMETER);
-    HOST_CHECK(Escape(W32kDwmRoutineMax, 0) == STATUS_INVALID_PARAMETER);
-    HOST_CHECK(Escape(W32kDwmDxSurface, 0x5678) == STATUS_PENDING);
+    HOST_CHECK(DwmEscape(0, 0) == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(DwmEscape(W32kDwmRoutineMax, 0) == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(DwmEscape(W32kDwmDxSurface, 0x5678) == STATUS_PENDING);
     HOST_CHECK(DxParam == (PVOID)0x5678);
     HOST_CHECK_MSG(!DxUnderUserLock, "the client surface exchange is entered under the user lock");
-    HOST_CHECK(Escape(W32kDwmSetBlur, 0x9ABC) == STATUS_PENDING);
+    HOST_CHECK(DwmEscape(W32kDwmSetBlur, 0x9ABC) == STATUS_PENDING);
     HOST_CHECK(BlurParam == (PVOID)0x9ABC);
     HOST_CHECK_MSG(!BlurUnderUserLock, "the blur exchange is entered under the user lock");
-    HOST_CHECK(Escape(W32kDwmSetGpuOutput, 0xDEF0) == STATUS_PENDING);
+    HOST_CHECK(DwmEscape(W32kDwmSetGpuOutput, 0xDEF0) == STATUS_PENDING);
     HOST_CHECK(OutputParam == (PVOID)0xDEF0);
     HOST_CHECK_MSG(!OutputUnderUserLock, "the output exchange is entered under the user lock");
-    HOST_CHECK(Escape(W32kDwmChrome, 0x7654) == STATUS_PENDING);
+    HOST_CHECK(DwmEscape(W32kDwmChrome, 0x7654) == STATUS_PENDING);
     HOST_CHECK(ChromeParam == (PVOID)0x7654);
     HOST_CHECK_MSG(!ChromeUnderUserLock, "the window read answer is entered under the user lock");
-    HOST_CHECK(Escape(W32kDwmDComposition, 0x1234) == STATUS_SUCCESS);
+    HOST_CHECK(DwmEscape(W32kDwmDComposition, 0x1234) == STATUS_SUCCESS);
     HOST_CHECK(DCompParam == (PVOID)0x1234);
     HOST_CHECK_MSG(!DCompUnderUserLock, "the DirectComposition exchange runs under the user lock");
-    HOST_CHECK(Escape(W32kDwmIsEnabled, 0) == 0);
+    HOST_CHECK(DwmEscape(W32kDwmIsEnabled, 0) == 0);
     HOST_CHECK_MSG(Pull() == STATUS_ACCESS_DENIED, "a frame is served without a compositor");
 }
 
@@ -758,36 +922,39 @@ static VOID TestAttach(VOID)
     CurrentProcess = (PEPROCESS)&AppProcessObject;
     RtlZeroMemory(&Request, sizeof(Request));
     Request.Attach = 2;
-    HOST_CHECK(Escape(W32kDwmAttach, (ULONG_PTR)&Request) == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(DwmEscape(W32kDwmAttach, (ULONG_PTR)&Request) == STATUS_INVALID_PARAMETER);
     HOST_CHECK_MSG(OutputReleases == 0, "a malformed attach releases the caller's outputs");
     Request.Attach = 1;
-    HOST_CHECK_MSG(Escape(W32kDwmAttach, (ULONG_PTR)&Request) == STATUS_ACCESS_DENIED,
+    HOST_CHECK_MSG(DwmEscape(W32kDwmAttach, (ULONG_PTR)&Request) == STATUS_ACCESS_DENIED,
                    "a dwm.exe outside the system directory attaches");
     HOST_CHECK(State->Compositor == NULL && EventCount == 0 && SetCompositorCalls == 0);
 
     CurrentProcess = (PEPROCESS)&DwmProcessObject;
     DwmIsWow64 = TRUE;
-    HOST_CHECK_MSG(Escape(W32kDwmAttach, (ULONG_PTR)&Request) == STATUS_ACCESS_DENIED, "a 32-bit compositor attaches");
+    HOST_CHECK_MSG(DwmEscape(W32kDwmAttach, (ULONG_PTR)&Request) == STATUS_ACCESS_DENIED, "a 32-bit compositor attaches");
     HOST_CHECK(State->Compositor == NULL && EventCount == 0 && SetCompositorCalls == 0);
+    HOST_CHECK_MSG(ChangePosts == 0 && AdoptCalls == 0, "a refused compositor is announced");
     DwmIsWow64 = FALSE;
 
     RtlZeroMemory(&Request, sizeof(Request));
     Request.Attach = 1;
     Request.hVblank = (HANDLE)0x99;
-    HOST_CHECK(Escape(W32kDwmAttach, (ULONG_PTR)&Request) == STATUS_SUCCESS);
+    HOST_CHECK(DwmEscape(W32kDwmAttach, (ULONG_PTR)&Request) == STATUS_SUCCESS);
     HOST_CHECK(State->Compositor == (PEPROCESS)&DwmProcessObject);
     HOST_CHECK(References(&DwmProcessObject) == 1);
     HOST_CHECK(EventCount == 1 && Request.hWake == (HANDLE)0x40 && State->Wake == &Events[0]);
     HOST_CHECK_MSG(References(&Events[0]) == 2, "the wake event is held by %ld references", (long)References(&Events[0]));
     HOST_CHECK(Request.hVblank == NULL);
     HOST_CHECK(SetCompositorCalls == 1 && SetCompositorProcess == (PEPROCESS)&DwmProcessObject);
+    HOST_CHECK_MSG(AdoptCalls == 1, "the pictures kept for the compositor are not taken up");
+    HOST_CHECK_MSG(ChangePosts == 2 && Snapshots == 0, "%lu of 2 windows hear that composition started", (unsigned long)ChangePosts);
     HOST_CHECK_MSG(State->FullDamage && State->Damaged, "the first frame of a compositor is not a full frame");
     HOST_CHECK_MSG(Events[0].Header.SignalState != 0, "the compositor is not woken for its first frame");
     HOST_CHECK(InvalidateCalls == 1);
-    HOST_CHECK_MSG(RedrawCalls == 1 && RedrawWindow == &DesktopWindow &&
+    HOST_CHECK_MSG(RedrawCalls == 1 && RedrawnWindow == &DesktopWindow &&
                        RedrawFlags == (RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN),
                    "the desktop is not repainted into redirection bitmaps");
-    HOST_CHECK(Escape(W32kDwmIsEnabled, 0) == 1);
+    HOST_CHECK(DwmEscape(W32kDwmIsEnabled, 0) == 1);
     HOST_CHECK(LockDepth == 0 && CriticalDepth == 0);
     HOST_CHECK_MSG(OutputReleases == 3 && !OutputReleaseUnderUserLock,
                    "an attach does not release the caller's outputs outside the user lock");
@@ -795,8 +962,9 @@ static VOID TestAttach(VOID)
     CurrentProcess = (PEPROCESS)&OtherProcessObject;
     RtlZeroMemory(&Request, sizeof(Request));
     Request.Attach = 1;
-    HOST_CHECK_MSG(Escape(W32kDwmAttach, (ULONG_PTR)&Request) == STATUS_ACCESS_DENIED, "a second compositor attaches");
+    HOST_CHECK_MSG(DwmEscape(W32kDwmAttach, (ULONG_PTR)&Request) == STATUS_ACCESS_DENIED, "a second compositor attaches");
     HOST_CHECK(State->Compositor == (PEPROCESS)&DwmProcessObject && SetCompositorCalls == 1);
+    HOST_CHECK_MSG(ChangePosts == 2 && AdoptCalls == 1, "a refused second compositor is announced");
     HOST_CHECK(EventCount == 2 && ClosedHandles == 1 && LastClosed == (HANDLE)0x44);
     HOST_CHECK_MSG(References(&Events[1]) == 0, "the refused compositor's wake event leaks");
     HOST_CHECK(References(&OtherProcessObject) == 0);
@@ -821,19 +989,80 @@ static VOID TestAttach(VOID)
     PullMirror = 0;
     PullServed = 0;
     PullPointer = 0;
-    HOST_CHECK(Escape(W32kDwmGetFrame, (ULONG_PTR)&Frame) == STATUS_ACCESS_DENIED);
+    HOST_CHECK(DwmEscape(W32kDwmGetFrame, (ULONG_PTR)&Frame) == STATUS_ACCESS_DENIED);
     HOST_CHECK_MSG(ScreenInputs == 1, "another process's frame request reports the screen mirror");
     HOST_CHECK_MSG(PointerReports == 1 && PointerComposed, "another process's frame request reports the pointer");
     CurrentProcess = (PEPROCESS)&DwmProcessObject;
     Frame.Header.Magic = 0;
-    HOST_CHECK(Escape(W32kDwmGetFrame, (ULONG_PTR)&Frame) == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(DwmEscape(W32kDwmGetFrame, (ULONG_PTR)&Frame) == STATUS_INVALID_PARAMETER);
     Frame.Header.Magic = DWM_FRAME_MAGIC;
     Frame.Header.BufBytes = DWM_FRAME_BYTES - 1;
-    HOST_CHECK(Escape(W32kDwmGetFrame, (ULONG_PTR)&Frame) == STATUS_BUFFER_TOO_SMALL);
+    HOST_CHECK(DwmEscape(W32kDwmGetFrame, (ULONG_PTR)&Frame) == STATUS_BUFFER_TOO_SMALL);
     State->FullDamage = TRUE;
     State->FrameCount = 0;
     RtlZeroMemory(&State->FrameScreen, sizeof(State->FrameScreen));
     CurrentProcess = (PEPROCESS)&AppProcessObject;
+}
+
+static VOID TestChildFrames(VOID)
+{
+    static W32K_WINDOW Low, High;
+    static W32K_REDIRECTION RLow, RHigh;
+
+    Low.Header.Handle = (HANDLE)0x1010;
+    High.Header.Handle = (HANDLE)0x1012;
+    Low.Parent = High.Parent = &A;
+    Low.Style = High.Style = WS_CHILD | WS_VISIBLE;
+    InitializeListHead(&Low.Children);
+    InitializeListHead(&High.Children);
+    InsertHeadList(&A.Children, &Low.SiblingLink);
+    InsertHeadList(&A.Children, &High.SiblingLink);
+    SetRect4(&Low.WindowRect, 140, 140, 180, 180);
+    Low.ClientRect = Low.WindowRect;
+    SetRect4(&High.WindowRect, 160, 140, 200, 180);
+    High.ClientRect = High.WindowRect;
+    AddRedirection(&RLow, &Low, 20, 0, NULL);
+    AddRedirection(&RHigh, &High, 21, 0, NULL);
+    RLow.Child = RHigh.Child = TRUE;
+    RLow.Dx.GlobalShare = 0x50;
+    RHigh.Dx.GlobalShare = 0x51;
+    RLow.Dx.PublishedUpdateId = RHigh.Dx.PublishedUpdateId = 1;
+
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Frame.Header.Count == 3 && Win(0)->SurfaceId == 3 && Win(1)->SurfaceId == 20 && Win(2)->SurfaceId == 21,
+                   "the frames of two children are not listed after their window");
+    HOST_CHECK((Win(0)->LayerFlags & DWM_WINDOW_HAS_CHILD_LAYERS) && !(Win(1)->LayerFlags & DWM_WINDOW_LAST_CHILD_LAYER) &&
+               (Win(2)->LayerFlags & DWM_WINDOW_LAST_CHILD_LAYER) && Win(2)->WindowHandle == Win(0)->WindowHandle);
+    HOST_CHECK(Win(1)->Damaged && Win(2)->Damaged);
+
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(!Frame.Header.Dirty && !Win(1)->Damaged, "unchanged child frames are dirty");
+    RHigh.WholeDamaged = TRUE;
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(DamageIs(160, 140, 200, 180) && Win(2)->Damaged && !Win(1)->Damaged,
+                   "a frame of one child damages %ld,%ld,%ld,%ld", (long)Frame.Header.DmgL, (long)Frame.Header.DmgT,
+                   (long)Frame.Header.DmgR, (long)Frame.Header.DmgB);
+
+    SetRect4(&Low.WindowRect, 130, 140, 170, 180);
+    Low.ClientRect = Low.WindowRect;
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(DamageIs(130, 140, 180, 180), "a moved child damages %ld,%ld,%ld,%ld", (long)Frame.Header.DmgL,
+                   (long)Frame.Header.DmgT, (long)Frame.Header.DmgR, (long)Frame.Header.DmgB);
+    Low.Style |= WS_CLIPSIBLINGS;
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG((Win(1)->LayerFlags & DWM_WINDOW_DX_CLIPPED) && Win(1)->DxShownCount == 1 && Win(1)->Damaged &&
+                   DamageIs(130, 140, 170, 180),
+                   "a child frame that gets covered is not drawn again");
+
+    LockDepth++;
+    W32kDeleteRedirection(W32kComposeState(), &RLow);
+    W32kDeleteRedirection(W32kComposeState(), &RHigh);
+    LockDepth--;
+    DeleteCalls = 0;
+    RemoveEntryList(&Low.SiblingLink);
+    RemoveEntryList(&High.SiblingLink);
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK(Frame.Header.Count == 1 && !(Win(0)->LayerFlags & DWM_WINDOW_HAS_CHILD_LAYERS));
 }
 
 static VOID TestFrames(VOID)
@@ -848,6 +1077,7 @@ static VOID TestFrames(VOID)
     HOST_CHECK(Frame.Header.Magic == DWM_FRAME_MAGIC && Frame.Header.BufBytes == DWM_FRAME_BYTES);
     HOST_CHECK(Frame.Header.WinArrayBase == DWM_WINARRAY_BASE);
     HOST_CHECK(Frame.Header.ScreenW == 640 && Frame.Header.ScreenH == 480);
+    HOST_CHECK_MSG(Frame.Header.Displays == 2 && Frame.Header.Turns == DMDO_90 << 2, "the frame does not say how the displays are turned");
     HOST_CHECK(Frame.Header.PointerX == 5 && Frame.Header.PointerY == 6);
     HOST_CHECK_MSG(Frame.Header.Count == 1, "a backing never drawn is published (%lu windows)", (unsigned long)Frame.Header.Count);
     HOST_CHECK(Frame.Header.FullDamage && Frame.Header.Dirty && DamageIs(0, 0, 640, 480));
@@ -903,10 +1133,18 @@ static VOID TestFrames(VOID)
     B.LayeredAlpha = 128;
     B.LayeredKey = RGB(1, 2, 3);
     HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Frame.Header.Count == 1, "a layered window without a picture is in the frame");
+    B.LayeredKeepsPicture = TRUE;
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Frame.Header.Count == 2, "a window that became layered on the screen left the frame");
+    B.LayeredKeepsPicture = FALSE;
+    B.Flags |= W32K_WINDOW_LAYERED_INFO;
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
     HOST_CHECK(Win(1)->SurfaceId == 5);
     HOST_CHECK(Win(1)->Alpha == 128 && Win(1)->LayerFlags == (DWM_LWA_ALPHA | DWM_LWA_COLORKEY));
     HOST_CHECK_MSG(Win(1)->ColorKey == 0x010203, "color key %08lx", (unsigned long)Win(1)->ColorKey);
     B.ExStyle &= ~WS_EX_LAYERED;
+    B.Flags &= ~W32K_WINDOW_LAYERED_INFO;
 
     B.Thread = &DwmThread;
     HOST_CHECK(Pull() == STATUS_SUCCESS);
@@ -990,6 +1228,229 @@ static VOID TestFrames(VOID)
     HOST_CHECK(Frame.Header.Count == 1 && Win(0)->SurfaceId == 3);
     B.Flags &= ~W32K_WINDOW_KERNEL_DESTROYED;
     B.ExStyle &= ~WS_EX_NOREDIRECTIONBITMAP;
+    DeleteCalls = 0;
+    TestChildFrames();
+}
+
+VOID W32kDiscardScreenCopy(PW32K_COMPOSE_SESSION State)
+{
+    HOST_CHECK(W32kIsUserLockedExclusive());
+    State->MirrorCurrent = FALSE;
+}
+
+BOOLEAN W32kIsMinimizing(const W32K_REDIRECTION *Redirection) { (VOID)Redirection; return FALSE; }
+VOID W32kEndPassedMinimize(PW32K_COMPOSE_SESSION State, PW32K_REDIRECTION Redirection, ULONGLONG Now) { (VOID)State; (VOID)Redirection; (VOID)Now; }
+BOOLEAN W32kFillFrameMotion(PW32K_COMPOSE_SESSION State, PW32K_REDIRECTION Redirection, ULONGLONG Now, PDWM_WIN Out, PRECTL Damage)
+{
+    (VOID)State; (VOID)Redirection; (VOID)Now; (VOID)Out; (VOID)Damage;
+    return FALSE;
+}
+VOID W32kMotionPlacementChanged(PW32K_COMPOSE_SESSION State, PW32K_REDIRECTION Redirection, const RECT *OldWindow,
+                                const RECT *OldClient, BOOLEAN WasShown)
+{
+    (VOID)State; (VOID)Redirection; (VOID)OldWindow; (VOID)OldClient; (VOID)WasShown;
+}
+VOID W32kMotionPlace(const W32K_REDIRECTION *Redirection, PRECT WindowRect, PRECT ClientRect)
+{
+    *WindowRect = Redirection->Window->WindowRect;
+    *ClientRect = Redirection->Window->ClientRect;
+}
+static PW32K_THREAD FlushThread;
+PW32K_THREAD NTAPI W32kGetCurrentThread(VOID) { return FlushThread; }
+BOOLEAN W32kIsComposableTopLevel(PW32K_WINDOW TopLevel) { return TopLevel != NULL; }
+BOOLEAN W32kAwaitsPaint(const W32K_REDIRECTION *Redirection)
+{
+    HOST_CHECK(W32kIsUserLockedExclusive() && Redirection != NULL);
+    return AwaitsPaint;
+}
+BOOLEAN W32kRefreshHeldPicture(PW32K_REDIRECTION Redirection, ULONGLONG Now) { (VOID)Now; return Redirection->Held.Section != NULL; }
+PW32K_REDIRECTION W32kEnsureRedirectionBitmap(PW32K_WINDOW TopLevel)
+{
+    HOST_CHECK(W32kIsUserLockedExclusive());
+    BitmapCalls++;
+    TopLevel->Redirection->Width = TopLevel->WindowRect.right - TopLevel->WindowRect.left;
+    TopLevel->Redirection->Height = TopLevel->WindowRect.bottom - TopLevel->WindowRect.top;
+    return TopLevel->Redirection;
+}
+
+BOOLEAN W32kHasComposedFrame(PW32K_WINDOW Window)
+{
+    HOST_CHECK(W32kIsUserLocked() && Window != NULL);
+    return ComposedFrame;
+}
+
+/* A program that shows a window and then draws nothing */
+static VOID TestUndrawn(VOID)
+{
+    AddRedirection(&RB, &B, 5, 9, &SectionB);
+    RB.Surface = &UndrawnSurface;
+
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Frame.Header.Count == 1 && Frame.Header.IdleRetryMs == 0, "an undrawn window without a frame is waited for");
+
+    ComposedFrame = TRUE;
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Frame.Header.Count == 1 && Frame.Header.IdleRetryMs == W32K_HOLD_RETRY_MS, "an undrawn window is not waited for");
+    Clock += W32K_FIRST_DRAW_MS * 10000ULL - 1;
+    HOST_CHECK(Pull() == STATUS_SUCCESS && Frame.Header.Count == 1);
+    Clock++;
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Frame.Header.Count == 2 && Frame.Header.IdleRetryMs == 0, "an undrawn window never appears");
+    HOST_CHECK(Win(1)->SurfaceId == 5 && Win(1)->BaseUpdateId != 0 && Win(1)->Damaged);
+    HOST_CHECK(Win(1)->BaseDirtyRect.right == RB.Width && Win(1)->BaseDirtyRect.bottom == RB.Height);
+    HOST_CHECK(Pull() == STATUS_SUCCESS && Frame.Header.Count == 2 && !Frame.Header.Dirty);
+
+    RB.UpdateId = 0;
+    RB.UndrawnSince = 0;
+    HOST_CHECK(Pull() == STATUS_SUCCESS && Frame.Header.Count == 1);
+    SetDirty(&RB, 1, 2, 3, 4);
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Frame.Header.Count == 2 && Win(1)->BaseDirtyRect.left == 1 && Win(1)->BaseDirtyRect.bottom == 4,
+                   "the first drawing does not show the window");
+
+    RB.UpdateId = 0;
+    RB.UndrawnSince = 0;
+    RB.Revealed = TRUE;
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Frame.Header.Count == 2, "a window whose frame a program reads is waited for");
+
+    RB.UpdateId = 0;
+    RB.Revealed = FALSE;
+    B.ExStyle |= WS_EX_LAYERED;
+    Clock += W32K_FIRST_DRAW_MS * 10000ULL;
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Frame.Header.Count == 1, "a layered window appears before it has a picture");
+    B.ExStyle &= ~WS_EX_LAYERED;
+
+    ComposedFrame = FALSE;
+    RemoveEntryList(&RB.Link);
+    W32kComposeState()->Surfaces[5] = NULL;
+    B.Redirection = NULL;
+    HOST_CHECK(Pull() == STATUS_SUCCESS && Frame.Header.Count == 1);
+}
+
+PW32K_WINDOW W32kValidateWindow(HWND Handle)
+{
+    return Handle == A.Header.Handle ? &A : Handle == B.Header.Handle ? &B : NULL;
+}
+
+/* What a program draws through DirectComposition changes the screen without damage to a window */
+/* A window whose child windows have not painted, one between BeginPaint and EndPaint, and one without its new bitmap */
+static VOID TestUnfinished(VOID)
+{
+    ULONGLONG Shown;
+
+    AddRedirection(&RB, &B, 5, 9, &SectionB);
+    RB.Surface = &UndrawnSurface;
+    RB.UpdateId = 0;
+    RB.UndrawnSince = 0;
+    RB.Revealed = FALSE;
+
+    AwaitsPaint = TRUE;
+    SetDirty(&RB, 0, 0, 10, 10);
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Frame.Header.Count == 1 && Frame.Header.IdleRetryMs == W32K_HOLD_RETRY_MS,
+                   "a window comes to the screen before its child windows have painted");
+    AwaitsPaint = FALSE;
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Frame.Header.Count == 2 && Win(1)->BaseDirtyRect.right == 10, "a painted window does not appear");
+
+    AwaitsPaint = TRUE;
+    RB.UpdateId = 0;
+    RB.UndrawnSince = 0;
+    SetDirty(&RB, 0, 0, 10, 10);
+    HOST_CHECK(Pull() == STATUS_SUCCESS && Frame.Header.Count == 1);
+    Clock += W32K_HELD_PICTURE_TIME - 1;
+    HOST_CHECK(Pull() == STATUS_SUCCESS && Frame.Header.Count == 1);
+    Clock++;
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Frame.Header.Count == 2, "a window whose child never paints stays away from the screen");
+
+    RB.UpdateId = 0;
+    RB.UndrawnSince = 0;
+    RB.Revealed = TRUE;
+    SetDirty(&RB, 0, 0, 10, 10);
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Frame.Header.Count == 2, "a window a program reads is waited for");
+    RB.Revealed = FALSE;
+    AwaitsPaint = FALSE;
+
+    /* Only the thread that waits for the screen has its drawn windows shown early */
+    AwaitsPaint = TRUE;
+    RB.UpdateId = 0;
+    RB.UndrawnSince = 0;
+    SetDirty(&RB, 0, 0, 10, 10);
+    FlushThread = &DwmThread;
+    W32kRevealThreadWindows();
+    HOST_CHECK_MSG(!RB.Revealed, "a flush shows a window of another thread");
+    FlushThread = &AppThread;
+    W32kRevealThreadWindows();
+    HOST_CHECK(RB.Revealed && Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Frame.Header.Count == 2, "a program that waits for the screen does not see what it drew");
+    RB.Revealed = FALSE;
+    RB.UpdateId = 0;
+    RtlZeroMemory(&RB.Dirty, sizeof(RB.Dirty));
+    W32kRevealThreadWindows();
+    HOST_CHECK_MSG(!RB.Revealed, "a flush shows a window nothing was drawn in");
+    SetDirty(&RB, 0, 0, 10, 10);
+    AwaitsPaint = FALSE;
+    HOST_CHECK(Pull() == STATUS_SUCCESS && Frame.Header.Count == 2);
+    FlushThread = NULL;
+
+    Shown = RB.UpdateId;
+    RB.OpenPaints = 1;
+    RB.PaintSince = Clock;
+    SetDirty(&RB, 0, 0, 20, 20);
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Win(1)->BaseUpdateId == Shown && RB.Dirty.right == 20 && Frame.Header.IdleRetryMs == W32K_HOLD_RETRY_MS,
+                   "half of a WM_PAINT comes to the screen");
+    RB.OpenPaints = 0;
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Win(1)->BaseUpdateId > Shown && Win(1)->BaseDirtyRect.right == 20, "a finished WM_PAINT does not come to the screen");
+    Shown = RB.UpdateId;
+    RB.OpenPaints = 1;
+    RB.PaintSince = Clock;
+    SetDirty(&RB, 0, 0, 20, 20);
+    Clock += W32K_HELD_PICTURE_TIME;
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Win(1)->BaseUpdateId > Shown, "a WM_PAINT that never ends stops the window");
+    RB.OpenPaints = 0;
+
+    BitmapCalls = 0;
+    HOST_CHECK(Pull() == STATUS_SUCCESS && BitmapCalls == 0);
+    B.WindowRect.right += 40;
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(BitmapCalls == 1 && Win(1)->cx == (LONG)Win(1)->BaseWidth,
+                   "a frame has a window of %ld pixels with a bitmap of %lu", (long)Win(1)->cx, (unsigned long)Win(1)->BaseWidth);
+    B.WindowRect.right -= 40;
+    HOST_CHECK(Pull() == STATUS_SUCCESS && BitmapCalls == 2);
+
+    RemoveEntryList(&RB.Link);
+    W32kComposeState()->Surfaces[5] = NULL;
+    B.Redirection = NULL;
+    HOST_CHECK(Pull() == STATUS_SUCCESS && Frame.Header.Count == 1);
+}
+
+static VOID TestCompositionContent(VOID)
+{
+    HOST_CHECK(Pull() == STATUS_SUCCESS && !Frame.Header.Dirty);
+    CommitPending = TRUE;
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Frame.Header.Dirty && Frame.Header.DCompPending, "a frame with a waiting commit counts as unchanged");
+    CommitPending = FALSE;
+    HOST_CHECK(Pull() == STATUS_SUCCESS && !Frame.Header.Dirty);
+
+    W32kEnterUserExclusive();
+    W32kCompositionTargetChanged(NULL);
+    W32kLeaveUser();
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Frame.Header.FullDamage, "the area of a target that went is not drawn again");
+    W32kEnterUserExclusive();
+    W32kCompositionTargetChanged(A.Header.Handle);
+    W32kLeaveUser();
+    HOST_CHECK_MSG(ChangedWindow == &A, "a new target does not draw its window");
+    ChangedWindow = NULL;
+    HOST_CHECK(Pull() == STATUS_SUCCESS && !Frame.Header.Dirty);
 }
 
 static VOID TestOpenSurface(VOID)
@@ -997,8 +1458,13 @@ static VOID TestOpenSurface(VOID)
     DWM_OPEN_SURFACE Request;
 
     AddRedirection(&RB, &B, 5, 9, &SectionB);
-    RB.RetiredSection = &RetiredB;
-    RB.RetiredGeneration = 8;
+    W32kEnterUserExclusive();
+    W32kReleaseFrameSections(W32kComposeState());
+    W32kLeaveUser();
+    W32kComposeState()->FrameCount = 1;
+    W32kComposeState()->FrameSurfaces[0] = 5;
+    W32kComposeState()->FrameGenerations[0] = 8;
+    W32kComposeState()->FrameSections[0] = &RetiredB;
     FindRef(&SectionA)->References = 1;
     FindRef(&SectionB)->References = 1;
     FindRef(&RetiredB)->References = 1;
@@ -1007,7 +1473,7 @@ static VOID TestOpenSurface(VOID)
     RtlZeroMemory(&Request, sizeof(Request));
     Request.SurfaceId = 3;
     Request.Generation = 7;
-    HOST_CHECK(Escape(W32kDwmOpenSurface, (ULONG_PTR)&Request) == STATUS_SUCCESS);
+    HOST_CHECK(DwmEscape(W32kDwmOpenSurface, (ULONG_PTR)&Request) == STATUS_SUCCESS);
     HOST_CHECK(Request.hSection == (HANDLE)&SectionA && OpenedObject == &SectionA);
     HOST_CHECK_MSG(OpenedAccess == SECTION_MAP_READ && OpenedMode == UserMode && OpenedType == MmSectionObjectType,
                    "the compositor gets more than read access to a window's pixels");
@@ -1016,25 +1482,25 @@ static VOID TestOpenSurface(VOID)
     Request.SurfaceId = 5;
     Request.Generation = 8;
     Request.hSection = NULL;
-    HOST_CHECK_MSG(Escape(W32kDwmOpenSurface, (ULONG_PTR)&Request) == STATUS_SUCCESS && Request.hSection == (HANDLE)&RetiredB,
-                   "the bitmap of the previous size cannot be opened");
+    HOST_CHECK_MSG(DwmEscape(W32kDwmOpenSurface, (ULONG_PTR)&Request) == STATUS_SUCCESS && Request.hSection == (HANDLE)&RetiredB,
+                   "the bitmap of the last frame cannot be opened");
     Request.Generation = 9;
-    HOST_CHECK(Escape(W32kDwmOpenSurface, (ULONG_PTR)&Request) == STATUS_SUCCESS && Request.hSection == (HANDLE)&SectionB);
+    HOST_CHECK(DwmEscape(W32kDwmOpenSurface, (ULONG_PTR)&Request) == STATUS_SUCCESS && Request.hSection == (HANDLE)&SectionB);
     Request.Generation = 6;
-    HOST_CHECK(Escape(W32kDwmOpenSurface, (ULONG_PTR)&Request) == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(DwmEscape(W32kDwmOpenSurface, (ULONG_PTR)&Request) == STATUS_INVALID_PARAMETER);
     Request.Generation = 0;
-    HOST_CHECK(Escape(W32kDwmOpenSurface, (ULONG_PTR)&Request) == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(DwmEscape(W32kDwmOpenSurface, (ULONG_PTR)&Request) == STATUS_INVALID_PARAMETER);
     Request.SurfaceId = DWM_MAX_SURFACES;
     Request.Generation = 9;
-    HOST_CHECK(Escape(W32kDwmOpenSurface, (ULONG_PTR)&Request) == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(DwmEscape(W32kDwmOpenSurface, (ULONG_PTR)&Request) == STATUS_INVALID_PARAMETER);
     Request.SurfaceId = 4;
-    HOST_CHECK(Escape(W32kDwmOpenSurface, (ULONG_PTR)&Request) == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(DwmEscape(W32kDwmOpenSurface, (ULONG_PTR)&Request) == STATUS_INVALID_PARAMETER);
     HOST_CHECK(References(&SectionB) == 1 && References(&RetiredB) == 1);
 
     CurrentProcess = (PEPROCESS)&AppProcessObject;
     Request.SurfaceId = 3;
     Request.Generation = 7;
-    HOST_CHECK_MSG(Escape(W32kDwmOpenSurface, (ULONG_PTR)&Request) == STATUS_ACCESS_DENIED,
+    HOST_CHECK_MSG(DwmEscape(W32kDwmOpenSurface, (ULONG_PTR)&Request) == STATUS_ACCESS_DENIED,
                    "another process opens a window's pixels");
     HOST_CHECK(LockDepth == 0);
 }
@@ -1078,8 +1544,8 @@ static VOID TestClosed(VOID)
     Hide(&A);
     HOST_CHECK_MSG(State->ClosedCount == 0 && !State->Damaged, "a window closes with a transition the theme does not set");
 
-    SetProp(&DesktopWindow, DWM_PROP_CLOSE_TRANSITION, Close);
-    SetProp(&DesktopWindow, DWM_PROP_CLOSE_TRANSITION_CURVE, 3);
+    SetWindowProp(&DesktopWindow, DWM_PROP_CLOSE_TRANSITION, Close);
+    SetWindowProp(&DesktopWindow, DWM_PROP_CLOSE_TRANSITION_CURVE, 3);
     Hide(&A);
     HOST_CHECK_MSG(State->ClosedCount == 1 && State->Damaged && !State->FullDamage, "a closing window does not wake the compositor");
     HOST_CHECK(Pull() == STATUS_SUCCESS);
@@ -1092,11 +1558,11 @@ static VOID TestClosed(VOID)
     HOST_CHECK(Pull() == STATUS_SUCCESS);
     HOST_CHECK_MSG(Frame.Header.ClosedCount == 0, "a closed window is delivered twice");
 
-    SetProp(&DesktopWindow, DWM_PROP_ANIMATION_SCALE, 50);
+    SetWindowProp(&DesktopWindow, DWM_PROP_ANIMATION_SCALE, 50);
     Hide(&A);
     HOST_CHECK_MSG(State->ClosedCount == 1 && State->Closed[0].Transition == DWM_OPEN_TRANSITION_PACK(900, 100),
                    "the close transition does not follow the animation speed");
-    SetProp(&DesktopWindow, DWM_PROP_ANIMATION_SCALE, 0);
+    SetWindowProp(&DesktopWindow, DWM_PROP_ANIMATION_SCALE, 0);
     HOST_CHECK(Pull() == STATUS_SUCCESS && Frame.Header.ClosedCount == 1);
 
     for (Index = 0; Index < ARRAYSIZE(Styles); Index++)
@@ -1110,10 +1576,10 @@ static VOID TestClosed(VOID)
     A.Style = WS_VISIBLE | WS_CAPTION;
     A.ExStyle = 0;
 
-    SetProp(&A, DWM_PROP_TRANSITIONS_DISABLED, TRUE);
+    SetWindowProp(&A, DWM_PROP_TRANSITIONS_DISABLED, TRUE);
     Hide(&A);
     HOST_CHECK_MSG(State->ClosedCount == 0, "a window with its transitions disabled plays the close transition");
-    SetProp(&A, DWM_PROP_TRANSITIONS_DISABLED, FALSE);
+    SetWindowProp(&A, DWM_PROP_TRANSITIONS_DISABLED, FALSE);
     Animations = 0;
     Hide(&A);
     HOST_CHECK_MSG(State->ClosedCount == 0, "a window plays the close transition with animations off");
@@ -1136,11 +1602,11 @@ static VOID TestClosed(VOID)
     State->Compositor = Compositor;
     for (Index = 0; Index < ARRAYSIZE(Invalid); Index++)
     {
-        SetProp(&DesktopWindow, DWM_PROP_CLOSE_TRANSITION, Invalid[Index]);
+        SetWindowProp(&DesktopWindow, DWM_PROP_CLOSE_TRANSITION, Invalid[Index]);
         Hide(&A);
         HOST_CHECK_MSG(State->ClosedCount == 0, "the close transition %#lx is played", (unsigned long)Invalid[Index]);
     }
-    SetProp(&DesktopWindow, DWM_PROP_CLOSE_TRANSITION, Close);
+    SetWindowProp(&DesktopWindow, DWM_PROP_CLOSE_TRANSITION, Close);
 
     for (Index = 0; Index <= DWM_MAX_CLOSED_WINDOWS; Index++)
         Hide(&A);
@@ -1157,7 +1623,7 @@ static VOID TestDesktopSettings(VOID)
 
     HOST_CHECK(Pull() == STATUS_SUCCESS);
     TickNow = 100000;
-    SetProp(&DesktopWindow, DWM_PROP_COMPOSITION_HOLD, TickNow | 1);
+    SetWindowProp(&DesktopWindow, DWM_PROP_COMPOSITION_HOLD, TickNow | 1);
     SetDirty(&RA, 0, 0, 5, 5);
     HOST_CHECK(Pull() == STATUS_SUCCESS);
     HOST_CHECK_MSG(Frame.Header.Held == 1 && Frame.Header.IdleRetryMs != 0, "a held composition is presented");
@@ -1168,30 +1634,30 @@ static VOID TestDesktopSettings(VOID)
     HOST_CHECK_MSG(RA.Dirty.right > RA.Dirty.left, "a held frame takes the drawing it does not present");
     CurrentProcess = (PEPROCESS)&AppProcessObject;
     WaitCalls = 0;
-    HOST_CHECK(Escape(W32kDwmFlush, 0) == STATUS_SUCCESS);
+    HOST_CHECK(DwmEscape(W32kDwmFlush, 0) == STATUS_SUCCESS);
     HOST_CHECK_MSG(WaitCalls == 0 && State->Gate == NULL, "DwmFlush waits on a held composition");
 
-    SetProp(&DesktopWindow, DWM_PROP_COMPOSITION_HOLD, (TickNow + 1) | 1);
+    SetWindowProp(&DesktopWindow, DWM_PROP_COMPOSITION_HOLD, (TickNow + 1) | 1);
     HOST_CHECK(Pull() == STATUS_SUCCESS);
     HOST_CHECK_MSG(Frame.Header.Held == 1, "a hold started on a clock one tick ahead is not held");
     TickNow = ((100000 + 1) | 1) + DWM_COMPOSITION_HOLD_MS;
     HOST_CHECK(Pull() == STATUS_SUCCESS);
     HOST_CHECK_MSG(Frame.Header.Held == 0 && Frame.Header.Count != 0, "an expired hold keeps the composition held");
     HOST_CHECK(RA.Dirty.right <= RA.Dirty.left);
-    SetProp(&DesktopWindow, DWM_PROP_COMPOSITION_HOLD, 0);
-    SetProp(&DesktopWindow, DWM_PROP_SHELL_HOLD, TickNow | 1);
+    SetWindowProp(&DesktopWindow, DWM_PROP_COMPOSITION_HOLD, 0);
+    SetWindowProp(&DesktopWindow, DWM_PROP_SHELL_HOLD, TickNow | 1);
     HOST_CHECK(Pull() == STATUS_SUCCESS);
     HOST_CHECK_MSG(Frame.Header.Held == 1, "the taskbar's hold is not held");
-    SetProp(&DesktopWindow, DWM_PROP_SHELL_HOLD, 0);
+    SetWindowProp(&DesktopWindow, DWM_PROP_SHELL_HOLD, 0);
     HOST_CHECK(Pull() == STATUS_SUCCESS && Frame.Header.Held == 0);
 
-    SetProp(&DesktopWindow, DWM_PROP_GLASS_CLIP, 1);
-    SetProp(&DesktopWindow, DWM_PROP_CLOSE_TRANSITION_PROGRESS, 500);
+    SetWindowProp(&DesktopWindow, DWM_PROP_GLASS_CLIP, 1);
+    SetWindowProp(&DesktopWindow, DWM_PROP_CLOSE_TRANSITION_PROGRESS, 500);
     HOST_CHECK(Pull() == STATUS_SUCCESS);
     HOST_CHECK_MSG(Frame.Header.GlassClip == 1, "the glass clip of the theme is not in the frame");
     HOST_CHECK_MSG(Frame.Header.CloseProgress == 500, "the close transition progress is not in the frame");
-    SetProp(&DesktopWindow, DWM_PROP_GLASS_CLIP, 0);
-    SetProp(&DesktopWindow, DWM_PROP_CLOSE_TRANSITION_PROGRESS, 0);
+    SetWindowProp(&DesktopWindow, DWM_PROP_GLASS_CLIP, 0);
+    SetWindowProp(&DesktopWindow, DWM_PROP_CLOSE_TRANSITION_PROGRESS, 0);
     HOST_CHECK(Pull() == STATUS_SUCCESS && Frame.Header.GlassClip == 0 && Frame.Header.CloseProgress == 0);
 
     W32kEnterUserExclusive();
@@ -1225,6 +1691,17 @@ static VOID TestDesktopSettings(VOID)
     HOST_CHECK(LockDepth == 0);
 }
 
+static VOID PresentTakenWhileWaiting(PVOID Object)
+{
+    PDISPATCHER_HEADER Header = Object;
+
+    HOST_CHECK(Header->SignalState == 0);
+    CurrentProcess = (PEPROCESS)&DwmProcessObject;
+    HOST_CHECK(DwmEscape(W32kDwmPresented, DWM_PRESENTED_FRAME) == STATUS_SUCCESS);
+    CurrentProcess = (PEPROCESS)&AppProcessObject;
+    HOST_CHECK(Header->SignalState != 0);
+}
+
 static VOID PresentWhileWaiting(PVOID Object)
 {
     PDISPATCHER_HEADER Header = Object;
@@ -1233,9 +1710,73 @@ static VOID PresentWhileWaiting(PVOID Object)
     HOST_CHECK_MSG(Header->SignalState == 0, "the frame pull releases DwmFlush before the frame is presented");
     HOST_CHECK(W32kComposeState()->PulledGate != NULL && W32kComposeState()->Gate == NULL);
     CurrentProcess = (PEPROCESS)&DwmProcessObject;
-    HOST_CHECK(Escape(W32kDwmPresented, 2) == STATUS_INVALID_PARAMETER);
-    HOST_CHECK(Escape(W32kDwmPresented, DWM_PRESENTED_FRAME) == STATUS_SUCCESS);
+    HOST_CHECK(DwmEscape(W32kDwmPresented, 2) == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(DwmEscape(W32kDwmPresented, DWM_PRESENTED_FRAME) == STATUS_SUCCESS);
     CurrentProcess = (PEPROCESS)&AppProcessObject;
+}
+
+static VOID PresentCommitWhileWaiting(PVOID Object)
+{
+    PDISPATCHER_HEADER Header = Object;
+
+    HOST_CHECK(Pull() == STATUS_SUCCESS && Frame.Header.DCompPending);
+    CommitPending = FALSE;
+    HOST_CHECK_MSG(Header->SignalState == 0, "the frame pull releases DwmFlush before the commit is presented");
+    CurrentProcess = (PEPROCESS)&DwmProcessObject;
+    HOST_CHECK(DwmEscape(W32kDwmPresented, DWM_PRESENTED_FRAME) == STATUS_SUCCESS);
+    CurrentProcess = (PEPROCESS)&AppProcessObject;
+}
+
+static VOID PresentContentWhileWaiting(PVOID Object)
+{
+    PDISPATCHER_HEADER Header = Object;
+
+    HOST_CHECK(Header->SignalState == 0);
+    CurrentProcess = (PEPROCESS)&DwmProcessObject;
+    HOST_CHECK(DwmEscape(W32kDwmPresented, DWM_PRESENTED_FRAME) == STATUS_SUCCESS);
+    CurrentProcess = (PEPROCESS)&AppProcessObject;
+    HOST_CHECK(!W32kComposeState()->ContentTaken);
+    HOST_CHECK(Pull() == STATUS_SUCCESS && !Frame.Header.Dirty);
+}
+
+/* The compositor lost the frame it took, and takes another one that has nothing new to draw */
+static VOID LoseWhileWaiting(PVOID Object)
+{
+    PDISPATCHER_HEADER Header = Object;
+
+    HOST_CHECK(Header->SignalState == 0);
+    HOST_CHECK(PullUnpresented() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Header->SignalState == 0, "a frame that was never presented releases DwmFlush");
+    HOST_CHECK_MSG(Frame.Header.Dirty && Frame.Header.FullDamage, "the next frame does not draw what the lost one had");
+    HOST_CHECK(W32kComposeState()->FramePulled);
+    CurrentProcess = (PEPROCESS)&DwmProcessObject;
+    HOST_CHECK(DwmEscape(W32kDwmPresented, DWM_PRESENTED_FRAME) == STATUS_SUCCESS);
+    CurrentProcess = (PEPROCESS)&AppProcessObject;
+    HOST_CHECK(Header->SignalState != 0);
+    HOST_CHECK(PullUnpresented() == STATUS_SUCCESS && !Frame.Header.Dirty);
+}
+
+static PDISPATCHER_HEADER FirstWaiter;
+
+static VOID LoseWhileTwoWait(PVOID Object)
+{
+    PDISPATCHER_HEADER Header = Object;
+
+    HOST_CHECK(Header != FirstWaiter);
+    HOST_CHECK(PullUnpresented() == STATUS_SUCCESS && Frame.Header.Dirty && Frame.Header.FullDamage);
+    HOST_CHECK_MSG(FirstWaiter->SignalState == 0 && Header->SignalState == 0, "a lost frame releases one of two waiters");
+    CurrentProcess = (PEPROCESS)&DwmProcessObject;
+    HOST_CHECK(DwmEscape(W32kDwmPresented, DWM_PRESENTED_FRAME) == STATUS_SUCCESS);
+    CurrentProcess = (PEPROCESS)&AppProcessObject;
+    HOST_CHECK_MSG(FirstWaiter->SignalState != 0 && Header->SignalState != 0, "one of two waiters is left behind");
+}
+
+static VOID DrawWhileWaiting(PVOID Object)
+{
+    FirstWaiter = Object;
+    SetDirty(&RA, 0, 0, 1, 1);
+    WaitHook = LoseWhileTwoWait;
+    HOST_CHECK(DwmEscape(W32kDwmFlush, 0) == STATUS_SUCCESS);
 }
 
 static VOID ExitWhileWaiting(PVOID Object)
@@ -1256,21 +1797,109 @@ static VOID TestFlushAndExit(VOID)
     CurrentProcess = (PEPROCESS)&AppProcessObject;
     HOST_CHECK(Pull() == STATUS_SUCCESS);
     WaitCalls = 0;
-    HOST_CHECK(Escape(W32kDwmFlush, 0) == STATUS_SUCCESS);
+    CurrentProcess = (PEPROCESS)&DwmProcessObject;
+    HOST_CHECK(DwmEscape(W32kDwmPresented, DWM_PRESENTED_FRAME) == STATUS_SUCCESS);
+    CurrentProcess = (PEPROCESS)&AppProcessObject;
+    HOST_CHECK(DwmEscape(W32kDwmFlush, 0) == STATUS_NOT_FOUND);
     HOST_CHECK_MSG(WaitCalls == 0, "DwmFlush waits with nothing drawn");
 
     SetDirty(&RA, 0, 0, 1, 1);
     CurrentProcess = (PEPROCESS)&DwmProcessObject;
-    HOST_CHECK(Escape(W32kDwmFlush, 0) == STATUS_SUCCESS);
+    HOST_CHECK(DwmEscape(W32kDwmFlush, 0) == STATUS_SUCCESS);
     HOST_CHECK_MSG(WaitCalls == 0, "the compositor waits on its own frame");
 
     CurrentProcess = (PEPROCESS)&AppProcessObject;
     Outstanding = HostPoolAllocations - HostPoolFrees;
     WaitHook = PresentWhileWaiting;
-    HOST_CHECK(Escape(W32kDwmFlush, 0) == STATUS_SUCCESS);
+    HOST_CHECK(DwmEscape(W32kDwmFlush, 0) == STATUS_SUCCESS);
     HOST_CHECK_MSG(WaitCalls == 1, "DwmFlush returns before the frame that takes its drawing is presented");
     HOST_CHECK(State->Gate == NULL && State->PulledGate == NULL);
     HOST_CHECK_MSG(HostPoolAllocations - HostPoolFrees == Outstanding, "the present gate leaks");
+
+    WaitCalls = 0;
+    W32kEnterUserExclusive();
+    W32kCompositionDesktopChanged();
+    W32kLeaveUser();
+    HOST_CHECK(DwmEscape(W32kDwmFlush, 0) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(WaitCalls == 1, "DwmFlush returns before a change without drawing is presented");
+
+    SetDirty(&RA, 0, 0, 1, 1);
+    WaitCalls = 0;
+    CurrentProcess = (PEPROCESS)&OtherProcessObject;
+    HOST_CHECK(DwmEscape(W32kDwmFlush, 0) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(WaitCalls == 1, "DwmFlush returns before the drawing of another process is presented");
+    CurrentProcess = (PEPROCESS)&AppProcessObject;
+
+    SetDirty(&RA, 0, 0, 1, 1);
+    WaitCalls = 0;
+    HOST_CHECK(Pull() == STATUS_SUCCESS && Frame.Header.Dirty != 0 && State->FramePulled);
+    WaitHook = PresentTakenWhileWaiting;
+    HOST_CHECK(DwmEscape(W32kDwmFlush, 0) == STATUS_SUCCESS);
+    WaitHook = PresentWhileWaiting;
+    HOST_CHECK_MSG(WaitCalls == 1, "DwmFlush returns while the compositor still draws the last frame");
+    HOST_CHECK(!State->FramePulled && State->PulledGate == NULL);
+    HOST_CHECK(HostPoolAllocations - HostPoolFrees == Outstanding);
+
+    CommitPending = TRUE;
+    WaitCalls = 0;
+    WaitHook = PresentCommitWhileWaiting;
+    HOST_CHECK(DwmEscape(W32kDwmFlush, 0) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(WaitCalls == 1, "DwmFlush returns before a queued commit is presented");
+    CommitPending = FALSE;
+    HOST_CHECK(State->Gate == NULL && State->PulledGate == NULL);
+    HOST_CHECK(HostPoolAllocations - HostPoolFrees == Outstanding);
+
+    HOST_CHECK(Pull() == STATUS_SUCCESS && !Frame.Header.Dirty && !State->FramePulled);
+    W32kEnterUserExclusive();
+    State->ContentTaken = TRUE;
+    W32kLeaveUser();
+    WaitCalls = 0;
+    WaitHook = PresentContentWhileWaiting;
+    HOST_CHECK(DwmEscape(W32kDwmFlush, 0) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(WaitCalls == 1, "DwmFlush returns before a commit the compositor took into an unchanged frame is presented");
+    WaitCalls = 0;
+    HOST_CHECK(DwmEscape(W32kDwmFlush, 0) == STATUS_NOT_FOUND && WaitCalls == 0);
+    HOST_CHECK(State->Gate == NULL && State->PulledGate == NULL);
+    HOST_CHECK(HostPoolAllocations - HostPoolFrees == Outstanding);
+
+    SetDirty(&RA, 0, 0, 1, 1);
+    WaitCalls = 0;
+    HOST_CHECK(Pull() == STATUS_SUCCESS && Frame.Header.Dirty != 0 && State->FramePulled);
+    WaitHook = LoseWhileWaiting;
+    HOST_CHECK(DwmEscape(W32kDwmFlush, 0) == STATUS_SUCCESS && WaitCalls == 1);
+    HOST_CHECK(State->Gate == NULL && State->PulledGate == NULL);
+    HOST_CHECK(HostPoolAllocations - HostPoolFrees == Outstanding);
+
+    HOST_CHECK(Pull() == STATUS_SUCCESS && !Frame.Header.Dirty);
+    W32kEnterUserExclusive();
+    State->ContentTaken = TRUE;
+    W32kLeaveUser();
+    HOST_CHECK(PullUnpresented() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Frame.Header.Dirty && Frame.Header.FullDamage, "the next frame does not draw the lost commit");
+    WaitHook = PresentTakenWhileWaiting;
+    HOST_CHECK(DwmEscape(W32kDwmFlush, 0) == STATUS_SUCCESS);
+
+    SetDirty(&RA, 0, 0, 1, 1);
+    WaitCalls = 0;
+    HOST_CHECK(Pull() == STATUS_SUCCESS && Frame.Header.Dirty != 0);
+    WaitHook = DrawWhileWaiting;
+    HOST_CHECK(DwmEscape(W32kDwmFlush, 0) == STATUS_SUCCESS && WaitCalls == 2);
+    HOST_CHECK(State->Gate == NULL && State->PulledGate == NULL);
+    HOST_CHECK_MSG(HostPoolAllocations - HostPoolFrees == Outstanding, "the gates of a lost frame leak");
+    WaitHook = PresentWhileWaiting;
+
+    CurrentProcess = (PEPROCESS)&DwmProcessObject;
+    HOST_CHECK(DwmEscape(W32kDwmPresented, DWM_PRESENTED_OCCLUDED) == STATUS_SUCCESS);
+    CurrentProcess = (PEPROCESS)&AppProcessObject;
+    SetDirty(&RA, 0, 0, 1, 1);
+    WaitCalls = 0;
+    HOST_CHECK(DwmEscape(W32kDwmFlush, 0) == STATUS_NOT_FOUND && WaitCalls == 0);
+    W32kEnterUserExclusive();
+    W32kCompositionDisplayChanged();
+    W32kLeaveUser();
+    HOST_CHECK(DwmEscape(W32kDwmFlush, 0) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(WaitCalls == 1, "DwmFlush does not wait for the changed display because the one before was occluded");
+    HOST_CHECK(State->Gate == NULL && State->PulledGate == NULL);
 
     SetDirty(&RA, 0, 0, 1, 1);
     WaitCalls = 0;
@@ -1278,39 +1907,43 @@ static VOID TestFlushAndExit(VOID)
     DrainCalls = 0;
     RetiredDrains = 0;
     SetCompositorCalls = 0;
+    ScreenCopyDrops = 0;
     InvalidateCalls = 0;
     RedrawCalls = 0;
     ReadFails = 0;
     ScreenFails = 0;
+    ChangePosts = 0;
     PointerComposed = TRUE;
     PointerOffs = 0;
     Hide(&A);
     HOST_CHECK(State->ClosedCount == 1);
     WaitHook = ExitWhileWaiting;
-    HOST_CHECK(Escape(W32kDwmFlush, 0) == STATUS_SUCCESS);
+    HOST_CHECK(DwmEscape(W32kDwmFlush, 0) == STATUS_SUCCESS);
     WaitHook = NULL;
     HOST_CHECK(WaitCalls == 1);
     HOST_CHECK(State->Compositor == NULL && State->Wake == NULL && State->Gate == NULL && State->PulledGate == NULL);
     HOST_CHECK_MSG(DeleteCalls == 2 && IsListEmpty(&State->Redirections), "the compositor's exit keeps %lu backings",
                    (unsigned long)(2 - DeleteCalls));
+    HOST_CHECK_MSG(ChangePosts == 2 && Snapshots == 0, "%lu of 2 windows hear that composition stopped", (unsigned long)ChangePosts);
     HOST_CHECK_MSG(DrainCalls == 1 && RetiredDrains == 0, "the compositor's exit keeps the client frames it held");
     HOST_CHECK_MSG(ReadFails == 1, "the compositor's exit leaves the window reads waiting");
     HOST_CHECK_MSG(ScreenFails == 1, "the compositor's exit leaves the screen reads waiting");
     HOST_CHECK_MSG(PointerOffs == 1 && !PointerComposed, "the compositor's exit leaves the screen without a pointer");
     HOST_CHECK_MSG(State->ClosedCount == 0, "the compositor's exit keeps the closed windows for the next one");
     HOST_CHECK(SetCompositorCalls == 1 && SetCompositorProcess == NULL);
-    HOST_CHECK_MSG(InvalidateCalls == 1 && RedrawCalls == 1 && RedrawWindow == &DesktopWindow,
+    HOST_CHECK_MSG(ScreenCopyDrops == 1, "programs keep reading the exited compositor's copy of the screen");
+    HOST_CHECK_MSG(InvalidateCalls == 1 && RedrawCalls == 1 && RedrawnWindow == &DesktopWindow,
                    "the desktop is not repainted on the primary surface");
     HOST_CHECK_MSG(References(&DwmProcessObject) == 0, "the exited compositor stays referenced");
     HOST_CHECK_MSG(References(&Events[0]) == 1, "the wake event is not released (%ld references)", (long)References(&Events[0]));
     HOST_CHECK(HostPoolAllocations - HostPoolFrees == Outstanding);
 
-    HOST_CHECK(Escape(W32kDwmIsEnabled, 0) == 0);
+    HOST_CHECK(DwmEscape(W32kDwmIsEnabled, 0) == 0);
     HOST_CHECK(Pull() == STATUS_ACCESS_DENIED);
     SetDirty(&RA, 0, 0, 1, 1);
-    HOST_CHECK(Escape(W32kDwmFlush, 0) == STATUS_SUCCESS && WaitCalls == 1);
+    HOST_CHECK(DwmEscape(W32kDwmFlush, 0) == STATUS_DEVICE_NOT_READY && WaitCalls == 1);
     CurrentProcess = (PEPROCESS)&DwmProcessObject;
-    HOST_CHECK(Escape(W32kDwmPresented, DWM_PRESENTED_FRAME) == STATUS_ACCESS_DENIED);
+    HOST_CHECK(DwmEscape(W32kDwmPresented, DWM_PRESENTED_FRAME) == STATUS_ACCESS_DENIED);
     HOST_CHECK(LockDepth == 0 && CriticalDepth == 0);
 }
 
@@ -1328,6 +1961,8 @@ int main(void)
 
     DesktopWindow.Flags = W32K_WINDOW_DESKTOP;
     InitializeListHead(&DesktopWindow.Children);
+    InitializeListHead(&A.Children);
+    InitializeListHead(&B.Children);
     A.Header.Handle = (HANDLE)0x1002;
     A.Parent = &DesktopWindow;
     A.Thread = &AppThread;
@@ -1351,6 +1986,9 @@ int main(void)
     TestEscapeShape();
     TestAttach();
     TestFrames();
+    TestUndrawn();
+    TestUnfinished();
+    TestCompositionContent();
     TestOpenSurface();
     TestClosed();
     TestDesktopSettings();

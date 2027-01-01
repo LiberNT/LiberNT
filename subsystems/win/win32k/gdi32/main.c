@@ -5,8 +5,29 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#include <ntstatus.h>
+#define WIN32_NO_STATUS
 #include <windef.h>
 #include <winbase.h>
+#include <ndk/ntndk.h>
+
+#define GDI_BATCH_LIMIT 20
+#define GDI_HANDLE_COUNT 0x10000
+#define EDIT_CONTROL_ENTRIES 14
+
+DWORD GdiBatchLimit = GDI_BATCH_LIMIT;
+DWORD LpkpEditControlSize = EDIT_CONTROL_ENTRIES;
+DWORD gMaxGdiHandleCount = GDI_HANDLE_COUNT;
+DWORD gW32PID;
+DWORD g_systemCallFilterId;
+ULONG_PTR gCookie;
+PVOID fpClosePrinter;
+PVOID ghICM;
+PVOID pGdiDevCaps;
+PVOID pGdiSharedHandleTable;
+PVOID pGdiSharedMemory;
+
+BOOL APIENTRY NtGdiInit(VOID);
 
 BOOL
 WINAPI
@@ -18,7 +39,15 @@ DllMain(
     UNREFERENCED_PARAMETER(Reserved);
 
     if (Reason == DLL_PROCESS_ATTACH)
+    {
         DisableThreadLibraryCalls(Instance);
+        gW32PID = GetCurrentProcessId();
+        /* The first win32k service call maps the table into the process */
+        if (!NtGdiInit())
+            return FALSE;
+        pGdiSharedHandleTable = NtCurrentTeb()->ProcessEnvironmentBlock->GdiSharedHandleTable;
+        pGdiSharedMemory = pGdiSharedHandleTable;
+    }
 
     return TRUE;
 }

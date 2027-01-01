@@ -892,7 +892,7 @@ extern "C" {
 #endif
 #define GWLP_USERDATA (-21)
 
-#ifndef __REACTOS__ // NEVER USE THESE!
+#ifndef __LIBERNT__ // NEVER USE THESE!
 #define DWL_MSGRESULT 0
 #define DWL_DLGPROC 4
 #define DWL_USER 8
@@ -1208,6 +1208,7 @@ extern "C" {
 #define OIC_BANG 32515
 #define OIC_NOTE 32516
 #define OIC_WINLOGO 32517
+#define OIC_SHIELD 32518
 #define OIC_WARNING OIC_BANG
 #define OIC_ERROR OIC_HAND
 #define OIC_INFORMATION OIC_NOTE
@@ -1531,7 +1532,7 @@ extern "C" {
     #define SPI_GETSCREENSAVESECURE 0x0076
     #define SPI_SETSCREENSAVESECURE 0x0077
 #endif
-#if(_WIN32_WINNT >= 0x0601) || defined(__REACTOS__)
+#if(_WIN32_WINNT >= 0x0601) || defined(__LIBERNT__)
     #define SPI_GETWINARRANGING     0x0082
     #define SPI_SETWINARRANGING     0x0083
     #define SPI_GETDRAGFROMMAXIMIZE 0x008C

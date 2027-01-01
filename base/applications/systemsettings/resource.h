@@ -8,6 +8,7 @@
 #pragma once
 
 #define IDI_SYSTEMSETTINGS             1
+#define IDI_EASEOFACCESS               2
 
 #define IDS_APP_TITLE                  100
 #define IDS_FIND_SETTING               101
@@ -724,6 +725,10 @@
 #define IDS_MOUSE_KEYS_NUMLOCK         727
 #define IDS_MOUSE_KEYS_MODIFIERS       728
 #define IDS_MOUSE_KEYS_SPEED           729
+#define IDS_SHOW_SOUNDS                1066
+#define IDS_SHOW_SOUNDS_DESC           1067
+#define IDS_ACCESS_TIMEOUT             1068
+#define IDS_ACCESS_TIMEOUT_MS          1069
 #define IDS_CONTRAST_THEMES            730
 #define IDS_CONTRAST_THEMES_DESC       731
 #define IDS_CONTRAST_KEYWORDS          732
@@ -880,6 +885,12 @@
 #define IDS_TASKBAR_APPS_MAIN_WINDOW   1017
 #define IDS_TASKBAR_APPS_WINDOW        1018
 #define IDS_DISCONNECT_DISPLAY         1019
+#define IDS_PREFERRED_LANGUAGES        1070
+#define IDS_ADD_LANGUAGE               1071
+#define IDS_ADD_LANGUAGE_DESC          1072
+#define IDS_PAGE_LANGUAGE_OPTIONS      1073
+#define IDS_REMOVE_LANGUAGE            1074
+#define IDS_REMOVE_LANGUAGE_DESC       1075
 
 #define IDS_NETWORK_SERVICES           1024
 #define IDS_VPN_UNAVAILABLE            1025

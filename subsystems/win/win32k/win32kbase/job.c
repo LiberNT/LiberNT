@@ -27,6 +27,7 @@ typedef struct _W32K_JOB
 typedef struct _W32K_JOB_SESSION
 {
     LIST_ENTRY W32kJobs;
+    LIST_ENTRY W32kProcesses;
     ULONG_PTR W32kJobLock;
     volatile LONG W32kJobCount;
 } W32K_JOB_SESSION;
@@ -40,12 +41,14 @@ W32kInitializeJobSession(
     W32K_JOB_SESSION *Session = Part;
 
     InitializeListHead(&Session->W32kJobs);
+    InitializeListHead(&Session->W32kProcesses);
 }
 
 W32K_DEFINE_SESSION_PART(W32kJobSession, W32K_JOB_SESSION, W32kInitializeJobSession);
 
 #define W32kJobSessionOf() W32K_BASE_SESSION(W32kJobSession, W32K_JOB_SESSION)
 #define W32kJobs (W32kJobSessionOf()->W32kJobs)
+#define W32kProcesses (W32kJobSessionOf()->W32kProcesses)
 #define W32kJobLock (W32kJobSessionOf()->W32kJobLock)
 #define W32kJobCount (W32kJobSessionOf()->W32kJobCount)
 
@@ -154,11 +157,94 @@ W32kSetJobRestrictions(
     return Status;
 }
 
+VOID
+W32kLinkSessionProcess(
+    _Inout_ PW32K_PROCESS W32Process)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(W32Process->SessionLink.Flink == NULL);
+
+    InsertTailList(&W32kProcesses, &W32Process->SessionLink);
+}
+
+PW32K_PROCESS
+W32kNextSessionProcess(
+    _In_opt_ PW32K_PROCESS W32Process)
+{
+    PLIST_ENTRY Entry = W32Process != NULL ? W32Process->SessionLink.Flink : W32kProcesses.Flink;
+
+    ASSERT(W32kIsUserLocked());
+
+    return Entry != &W32kProcesses ? CONTAINING_RECORD(Entry, W32K_PROCESS, SessionLink) : NULL;
+}
+
+BOOLEAN
+W32kHasJobRestrictions(
+    _In_ PEPROCESS Process)
+{
+    PW32K_JOB W32Job;
+    PEJOB Job;
+    BOOLEAN Restricted;
+
+    PAGED_CODE();
+    ASSERT(Process != NULL);
+
+    if (ReadAcquire(&W32kJobCount) == 0)
+        return FALSE;
+    Job = PsGetProcessJob(Process);
+    if (Job == NULL)
+        return FALSE;
+
+    KeEnterCriticalRegion();
+    ExAcquirePushLockShared(&W32kJobLock);
+    W32Job = W32kFindJobLocked(Job);
+    Restricted = W32Job != NULL && W32Job->Restrictions != 0;
+    ExReleasePushLockShared(&W32kJobLock);
+    KeLeaveCriticalRegion();
+    return Restricted;
+}
+
+/* user32 reads in its thread flags whether it has to ask before it uses a handle */
+static
+VOID
+W32kPublishJobProcesses(
+    _In_ PEJOB Job)
+{
+    PW32K_PROCESS W32Process;
+    PLIST_ENTRY Entry, ThreadEntry;
+    KAPC_STATE ApcState;
+    BOOLEAN Attached;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    for (Entry = W32kProcesses.Flink; Entry != &W32kProcesses; Entry = Entry->Flink)
+    {
+        W32Process = CONTAINING_RECORD(Entry, W32K_PROCESS, SessionLink);
+        if (PsGetProcessJob(W32Process->Process) != Job || IsListEmpty(&W32Process->Threads))
+            continue;
+
+        Attached = W32Process->Process != PsGetCurrentProcess();
+        if (Attached)
+            KeStackAttachProcess(&W32Process->Process->Pcb, &ApcState);
+        for (ThreadEntry = W32Process->Threads.Flink; ThreadEntry != &W32Process->Threads;
+             ThreadEntry = ThreadEntry->Flink)
+        {
+            W32kPublishThreadFlags(CONTAINING_RECORD(ThreadEntry, W32K_THREAD, ProcessLink));
+        }
+        if (Attached)
+            KeUnstackDetachProcess(&ApcState);
+    }
+    W32kLeaveUser();
+}
+
 NTSTATUS
 NTAPI
 W32kJobCallout(
     _In_ PW32_JOB_CALLOUT Parameters)
 {
+    NTSTATUS Status;
+
     PAGED_CODE();
     ASSERT(Parameters != NULL);
     ASSERT(Parameters->Job != NULL);
@@ -166,10 +252,13 @@ W32kJobCallout(
     switch (Parameters->Event)
     {
         case W32_JOB_SET_UI_RESTRICTIONS:
-            return W32kSetJobRestrictions(Parameters->Job, (ULONG)(ULONG_PTR)Parameters->Data);
+            Status = W32kSetJobRestrictions(Parameters->Job, (ULONG)(ULONG_PTR)Parameters->Data);
+            if (NT_SUCCESS(Status))
+                W32kPublishJobProcesses(Parameters->Job);
+            return Status;
 
         case W32_JOB_ADD_PROCESS:
-            /* The restrictions of a process are read from its job each time it uses a handle */
+            W32kPublishJobProcesses(Parameters->Job);
             return STATUS_SUCCESS;
 
         case W32_JOB_TERMINATE:
@@ -210,11 +299,13 @@ W32kIsJobRestricted(
     return Restricted;
 }
 
+/* Secure is the question user32 asks for a handle it reads itself: any restriction then calls for a grant */
 /* FIXME: an object with no owner stays usable by every process of a job that restricts handles until measured */
 BOOLEAN
 W32kIsUserObjectAccessible(
     _In_ HANDLE Handle,
-    _In_opt_ PEPROCESS OwnerProcess)
+    _In_opt_ PEPROCESS OwnerProcess,
+    _In_ BOOLEAN Secure)
 {
     PW32K_JOB W32Job;
     PEJOB Job;
@@ -238,7 +329,7 @@ W32kIsUserObjectAccessible(
 
     W32Job = W32kFindJobLocked(Job);
     Accessible = W32Job == NULL ||
-                 (W32Job->Restrictions & JOB_OBJECT_UILIMIT_HANDLES) == 0 ||
+                 (!Secure && (W32Job->Restrictions & JOB_OBJECT_UILIMIT_HANDLES) == 0) ||
                  W32kFindJobGrantLocked(W32Job, Handle) != W32K_JOB_NO_GRANT;
 
     ExReleasePushLockShared(&W32kJobLock);
@@ -268,7 +359,7 @@ W32kGrantJobUserHandle(
     ExAcquirePushLockExclusive(&W32kJobLock);
 
     W32Job = W32kFindJobLocked(Job);
-    if (W32Job == NULL || (W32Job->Restrictions & JOB_OBJECT_UILIMIT_HANDLES) == 0)
+    if (W32Job == NULL)
     {
         Status = STATUS_INVALID_PARAMETER;
     }

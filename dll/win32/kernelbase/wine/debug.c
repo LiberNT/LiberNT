@@ -18,7 +18,7 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
 #include "ntstatus.h"
 #define WIN32_NO_STATUS
@@ -70,7 +70,7 @@ void WINAPI DECLSPEC_HOTPATCH RaiseFailFastException( EXCEPTION_RECORD *record, 
     for (;;) NtRaiseException( record, context, FALSE );
 }
 
-#else /* __REACTOS__ */
+#else /* __LIBERNT__ */
 
 #include <stdio.h>
 #include <string.h>
@@ -1939,4 +1939,4 @@ cleanup:
     HeapFree( GetProcessHeap(), 0, dynamic_buffer );
     return set_ntstatus( status );
 }
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */

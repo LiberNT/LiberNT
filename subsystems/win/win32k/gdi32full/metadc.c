@@ -102,7 +102,7 @@ static BOOL metadc_param1( HDC hdc, short func, short param )
 
 static BOOL metadc_param2( HDC hdc, short func, short param1, short param2 )
 {
-    char buffer[FIELD_OFFSET(METARECORD, rdParm[2])];
+    char buffer[FIELD_OFFSET(METARECORD, rdParm) + 2 * sizeof(WORD)];
     METARECORD *mr = (METARECORD *)&buffer;
 
     mr->rdSize = sizeof(buffer) / sizeof(WORD);
@@ -115,7 +115,7 @@ static BOOL metadc_param2( HDC hdc, short func, short param1, short param2 )
 static BOOL metadc_param4( HDC hdc, short func, short param1, short param2,
                            short param3, short param4 )
 {
-    char buffer[FIELD_OFFSET(METARECORD, rdParm[4])];
+    char buffer[FIELD_OFFSET(METARECORD, rdParm) + 4 * sizeof(WORD)];
     METARECORD *mr = (METARECORD *)&buffer;
 
     mr->rdSize = sizeof(buffer) / sizeof(WORD);
@@ -130,7 +130,7 @@ static BOOL metadc_param4( HDC hdc, short func, short param1, short param2,
 static BOOL metadc_param5( HDC hdc, short func, short param1, short param2,
                            short param3, short param4, short param5 )
 {
-    char buffer[FIELD_OFFSET(METARECORD, rdParm[5])];
+    char buffer[FIELD_OFFSET(METARECORD, rdParm) + 5 * sizeof(WORD)];
     METARECORD *mr = (METARECORD *)&buffer;
 
     mr->rdSize = sizeof(buffer) / sizeof(WORD);
@@ -147,7 +147,7 @@ static BOOL metadc_param6( HDC hdc, short func, short param1, short param2,
                            short param3, short param4, short param5,
                            short param6 )
 {
-    char buffer[FIELD_OFFSET(METARECORD, rdParm[6])];
+    char buffer[FIELD_OFFSET(METARECORD, rdParm) + 6 * sizeof(WORD)];
     METARECORD *mr = (METARECORD *)&buffer;
 
     mr->rdSize = sizeof(buffer) / sizeof(WORD);
@@ -165,7 +165,7 @@ static BOOL metadc_param8( HDC hdc, short func, short param1, short param2,
                            short param3, short param4, short param5,
                            short param6, short param7, short param8)
 {
-    char buffer[FIELD_OFFSET(METARECORD, rdParm[8])];
+    char buffer[FIELD_OFFSET(METARECORD, rdParm) + 8 * sizeof(WORD)];
     METARECORD *mr = (METARECORD *)&buffer;
 
     mr->rdSize = sizeof(buffer) / sizeof(WORD);
@@ -306,11 +306,6 @@ BOOL METADC_SetTextCharacterExtra( HDC hdc, INT extra )
     return metadc_param1( hdc, META_SETTEXTCHAREXTRA, extra );
 }
 
-BOOL METADC_SetMapperFlags( HDC hdc, DWORD flags )
-{
-    return metadc_param2( hdc, META_SETMAPPERFLAGS, HIWORD(flags), LOWORD(flags) );
-}
-
 BOOL METADC_MoveTo( HDC hdc, INT x, INT y )
 {
     return metadc_param2( hdc, META_MOVETO, x, y );
@@ -428,15 +423,37 @@ BOOL METADC_PolyPolygon( HDC hdc, const POINT *pt, const INT *counts, UINT polyg
     METARECORD *mr;
     unsigned int i,j;
     POINTS *pts;
+#ifdef __LIBERNT__
+    UINT totalpoint16 = 0;
+    WORD * pointcounts;
+
+    if (polygons > 0x10000000) return FALSE;
+    for (i = 0; i < polygons; i++)
+    {
+        if (counts[i] < 0 || (UINT)counts[i] > 0x10000000 - totalpoint16) return FALSE;
+        totalpoint16 += counts[i];
+    }
+#else
     INT16 totalpoint16 = 0;
     INT16 * pointcounts;
 
     for (i = 0; i < polygons; i++)
          totalpoint16 += counts[i];
+#endif
 
     /* allocate space for all points */
     pts=HeapAlloc( GetProcessHeap(), 0, sizeof(POINTS) * totalpoint16 );
+#ifdef __LIBERNT__
+    pointcounts = HeapAlloc( GetProcessHeap(), 0, sizeof(*pointcounts) * polygons );
+    if (!pts || !pointcounts)
+    {
+        HeapFree( GetProcessHeap(), 0, pts );
+        HeapFree( GetProcessHeap(), 0, pointcounts );
+        return FALSE;
+    }
+#else
     pointcounts = HeapAlloc( GetProcessHeap(), 0, sizeof(INT16) * totalpoint16 );
+#endif
 
     /* copy point counts */
     for (i = 0; i < polygons; i++)
@@ -542,7 +559,7 @@ static INT16 metadc_create_brush( struct metadc *metadc, HBRUSH brush )
     case BS_PATTERN:
     case BS_DIBPATTERN:
         {
-            char buffer[FIELD_OFFSET( BITMAPINFO, bmiColors[256] )];
+            char buffer[FIELD_OFFSET( BITMAPINFO, bmiColors ) + 256 * sizeof(RGBQUAD)];
             BITMAPINFO *dst_info, *src_info = (BITMAPINFO *)buffer;
             DWORD info_size;
             UINT usage;
@@ -1001,6 +1018,7 @@ static void METADC_DeleteObject( HDC hdc, HGDIOBJ obj )
     METARECORD mr;
     INT16 index;
 
+    if (!metadc) return;
     if ((index = metadc_find_object( metadc, obj )) < 0) return;
     if (obj == metadc->pen || obj == metadc->brush || obj == metadc->font)
     {
@@ -1034,6 +1052,7 @@ static HBRUSH METADC_SelectBrush( HDC hdc, HBRUSH hbrush )
     INT16 index;
     HBRUSH ret;
 
+    if (!metadc) return 0;
     index = metadc_find_object( metadc, hbrush );
     if( index < 0 )
     {
@@ -1089,6 +1108,7 @@ static HFONT METADC_SelectFont( HDC hdc, HFONT hfont )
     INT16 index;
     HFONT ret;
 
+    if (!metadc) return 0;
     index = metadc_find_object( metadc, hfont );
     if (index < 0)
     {
@@ -1107,7 +1127,7 @@ static HFONT METADC_SelectFont( HDC hdc, HFONT hfont )
 
 static UINT16 metadc_create_pen( struct metadc *metadc, HPEN pen, LOGPEN16 *logpen )
 {
-    char buffer[FIELD_OFFSET(METARECORD, rdParm[sizeof(*logpen) / sizeof(WORD)])];
+    char buffer[FIELD_OFFSET(METARECORD, rdParm) + sizeof(*logpen)];
     METARECORD *mr = (METARECORD *)&buffer;
 
     mr->rdSize = sizeof(buffer) / sizeof(WORD);
@@ -1124,6 +1144,7 @@ static HPEN METADC_SelectPen( HDC hdc, HPEN hpen )
     INT16 index;
     HPEN ret;
 
+    if (!metadc) return 0;
     index = metadc_find_object( metadc, hpen );
     if (index < 0)
     {
@@ -1242,6 +1263,9 @@ HGDIOBJ METADC_SelectObject( HDC hdc, HGDIOBJ obj )
     case NTGDI_OBJ_PEN:
     case NTGDI_OBJ_EXTPEN:
         return METADC_SelectPen( hdc, obj );
+    case NTGDI_OBJ_BITMAP:
+        SetLastError( ERROR_INVALID_HANDLE );
+        return 0;
     default:
         SetLastError( ERROR_INVALID_FUNCTION );
         return 0;
@@ -1256,6 +1280,7 @@ BOOL METADC_ExtEscape( HDC hdc, INT escape, INT input_size, const void *input,
     BOOL ret;
 
     if (output_size) return FALSE;  /* escapes that require output cannot work in metafiles */
+    if (escape == QUERYESCSUPPORT) return FALSE;
 
     len = sizeof(*mr) + sizeof(WORD) + ((input_size + 1) & ~1);
     if (!(mr = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, len ))) return FALSE;
@@ -1296,16 +1321,6 @@ static void metadc_free( struct metadc *metadc )
             GDI_hdc_not_using_object( metadc->handles[index], metadc->hdc );
     HeapFree( GetProcessHeap(), 0, metadc->handles );
     HeapFree( GetProcessHeap(), 0, metadc );
-}
-
-BOOL METADC_DeleteDC( HDC hdc )
-{
-    struct metadc *metadc;
-
-    if (!(metadc = get_metadc_ptr( hdc ))) return FALSE;
-    if (!NtGdiDeleteClientObj( hdc )) return FALSE;
-    metadc_free( metadc );
-    return TRUE;
 }
 
 /**********************************************************************
@@ -1405,6 +1420,7 @@ HMETAFILE WINAPI CloseMetaFile( HDC hdc )
 {
     struct metadc *metadc;
     DWORD bytes_written;
+    HANDLE kept = NULL;
     HMETAFILE hmf;
 
     TRACE( "(%p)\n", hdc );
@@ -1424,9 +1440,17 @@ HMETAFILE WINAPI CloseMetaFile( HDC hdc )
         return FALSE;
     }
 
+    if (metadc->hFile)
+    {
+        kept = MF_ReopenForReading( metadc->hFile );
+        metadc->hFile = 0;
+    }
+
     /* Now allocate a global handle for the metafile */
     hmf = MF_Create_HMETAFILE( metadc->mh );
     if (hmf) metadc->mh = NULL;  /* So it won't be deleted */
+    if (kept && hmf) MF_KeepFile( hmf, kept );
+    else if (kept) CloseHandle( kept );
     metadc_free( metadc );
     return hmf;
 }

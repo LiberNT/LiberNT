@@ -34,6 +34,9 @@ BOOL delete_gdi_client_obj( HGDIOBJ obj );
 #define NtGdiDeleteClientObj(obj) delete_gdi_client_obj(obj)
 void *get_gdi_client_ptr( HGDIOBJ handle, DWORD type );
 DC_ATTR *get_dc_attr( HDC hdc );
+DC_ATTR *get_dc_attr_param( HDC hdc );
+DC_ATTR *get_dc_attr_handle( HDC hdc );
+DC_ATTR *get_dc_attr_quiet( HDC hdc );
 HGDIOBJ get_full_gdi_handle( HGDIOBJ handle );
 void GDI_hdc_using_object( HGDIOBJ obj, HDC hdc, void (*delete)( HDC hdc, HGDIOBJ handle ));
 void GDI_hdc_not_using_object( HGDIOBJ obj, HDC hdc );
@@ -84,7 +87,6 @@ BOOL METADC_BitBlt( HDC hdc_dst, INT x_dst, INT y_dst, INT width, INT height,
                     HDC hdc_src, INT x_src, INT y_src, DWORD rop );
 BOOL METADC_Chord( HDC hdc, INT left, INT top, INT right, INT bottom, INT xstart,
                    INT ystart, INT xend, INT yend );
-BOOL METADC_DeleteDC( HDC hdc );
 BOOL METADC_Ellipse( HDC hdc, INT left, INT top, INT right, INT bottom );
 BOOL METADC_ExcludeClipRect( HDC hdc, INT left, INT top, INT right, INT bottom );
 BOOL METADC_ExtEscape( HDC hdc, INT escape, INT input_size, const void *input,
@@ -128,7 +130,6 @@ INT  METADC_SetDIBitsToDevice( HDC hdc, INT x_dest, INT y_dest, DWORD width, DWO
 BOOL METADC_SetLayout( HDC hdc, DWORD layout );
 BOOL METADC_SetTextCharacterExtra( HDC hdc, INT extra );
 BOOL METADC_SetMapMode( HDC hdc, INT mode );
-BOOL METADC_SetMapperFlags( HDC hdc, DWORD flags );
 BOOL METADC_SetPixel( HDC hdc, INT x, INT y, COLORREF color );
 BOOL METADC_SetPolyFillMode( HDC hdc, INT mode );
 BOOL METADC_SetRelAbs( HDC hdc, INT mode );
@@ -150,6 +151,8 @@ INT  METADC_StretchDIBits( HDC hdc, INT x_dst, INT y_dst, INT width_dst, INT hei
                            DWORD rop );
 
 HMETAFILE MF_Create_HMETAFILE( METAHEADER *mh );
+void MF_KeepFile( HMETAFILE hmf, HANDLE file );
+HANDLE MF_ReopenForReading( HANDLE file );
 
 /* enhanced metafiles */
 
@@ -274,6 +277,7 @@ BOOL EMFDC_TransparentBlt( DC_ATTR *dc_attr, int x_dst, int y_dst, int width_dst
 BOOL EMFDC_WidenPath( DC_ATTR *dc_attr );
 
 HENHMETAFILE EMF_Create_HENHMETAFILE( ENHMETAHEADER *emh, DWORD filesize, BOOL on_disk );
+void EMF_KeepFile( HENHMETAFILE hmf, HANDLE file );
 
 BOOL spool_start_doc( DC_ATTR *dc_attr, HANDLE hspool, const DOCINFOW *doc_info );
 int spool_start_page( DC_ATTR *dc_attr, HANDLE hspool );
@@ -302,5 +306,14 @@ static inline int get_dib_info_size( const BITMAPINFO *info, UINT coloruse )
 }
 
 extern HMODULE gdi32_module;
+
+HFONT WINAPI GdiSelectFontUnrecorded( HDC hdc, HFONT font );
+
+BOOL LangPackExtTextOut( DC_ATTR *Attr, HDC Dc, INT x, INT y, UINT Flags, const RECT *Rect, const WCHAR *Text,
+                         UINT Count, const INT *Dx, BOOL *Result );
+BOOL LangPackGetTextExtent( HDC Dc, const WCHAR *Text, INT Count, INT MaxExtent, INT *Fit, INT *Dx, SIZE *Size,
+                            BOOL *Result );
+BOOL LangPackGetCharacterPlacement( HDC Dc, const WCHAR *Text, INT Count, INT MaxExtent, GCP_RESULTSW *Results,
+                                    DWORD Flags, DWORD *Result );
 
 #endif /* __WINE_GDI_PRIVATE_H */

@@ -6,6 +6,7 @@
  */
 
 #include "userp.h"
+#include "dpivirt.h"
 
 static
 BOOLEAN
@@ -23,9 +24,11 @@ W32kIsPointInWindow(
 {
     ASSERT(W32kIsUserLocked());
 
-    if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
+    if (Window->Flags & (W32K_WINDOW_KERNEL_DESTROYED | W32K_WINDOW_CLOAKED))
         return FALSE;
     if (!(Window->Style & WS_VISIBLE))
+        return FALSE;
+    if (W32kIsCompositorOwned(Window))
         return FALSE;
     /* A disabled child is skipped, a disabled top-level window is hit */
     if ((Window->Style & (WS_POPUP | WS_CHILD | WS_DISABLED)) == (WS_CHILD | WS_DISABLED))
@@ -37,7 +40,7 @@ W32kIsPointInWindow(
     if (Window->WindowRegion != NULL &&
         !W32kRgnPtIn(Window->WindowRegion, Point.x - Window->WindowRect.left, Point.y - Window->WindowRect.top))
         return FALSE;
-    return TRUE;
+    return !W32kIsLayerTransparentAt(Window, Point);
 }
 
 static
@@ -230,9 +233,9 @@ W32kCurrentDesktopWindow(VOID)
     return W32kGetDesktopWindow(W32Thread->Desktop);
 }
 
+static
 HWND
-NTAPI
-NtUserWindowFromPoint(
+W32kWindowFromPointService(
     _In_ LONG X,
     _In_ LONG Y)
 {
@@ -240,6 +243,7 @@ NtUserWindowFromPoint(
     POINT Point;
     HWND Result = NULL;
     LONG HitTest;
+    ULONG Dpi;
 
     PAGED_CODE();
 
@@ -247,11 +251,25 @@ NtUserWindowFromPoint(
     Point.y = Y;
     W32kEnterUserExclusive();
     Desktop = W32kCurrentDesktopWindow();
-    /* TODO: map the point from the DPI awareness of the calling thread */
-    if (Desktop != NULL)
+    Dpi = W32kCallerVirtualDpi();
+    if (Dpi != 0)
+        W32kDpiPointToPhysical(&Point, Dpi);
+    if (Desktop != NULL && Point.x >= Desktop->WindowRect.left && Point.x < Desktop->WindowRect.right &&
+        Point.y >= Desktop->WindowRect.top && Point.y < Desktop->WindowRect.bottom)
+    {
         Result = W32kWindowFromPointLocked(Desktop, Point, &HitTest, TRUE);
+    }
     W32kLeaveUser();
     return Result;
+}
+
+HWND
+NTAPI
+NtUserWindowFromPoint(
+    _In_ LONG X,
+    _In_ LONG Y)
+{
+    return W32kWindowFromPointService(X, Y);
 }
 
 HWND
@@ -260,8 +278,7 @@ NtUserWindowFromPhysicalPoint(
     _In_ LONG X,
     _In_ LONG Y)
 {
-    /* TODO: map the physical point into the calling thread's DPI awareness, as WindowFromPoint does not either */
-    return NtUserWindowFromPoint(X, Y);
+    return W32kWindowFromPointService(X, Y);
 }
 
 static
@@ -316,11 +333,10 @@ W32kChildWindowFromPointLocked(
             continue;
         if ((Flags & CWP_SKIPTRANSPARENT) && (Child->ExStyle & WS_EX_TRANSPARENT))
             continue;
-        /* RealChildWindowFromPoint looks behind the transparent inside of a group box */
+        /* RealChildWindowFromPoint looks behind the inside of a group box, and names the last one when nothing is there */
         if (Real && W32kIsGroupBox(Child))
         {
-            if (Behind == NULL)
-                Behind = Child;
+            Behind = Child;
             continue;
         }
         return W32kWindowHandle(Child);
@@ -339,6 +355,7 @@ NtUserChildWindowFromPointEx(
     PW32K_WINDOW Parent;
     POINT Point;
     HWND Result = NULL;
+    ULONG Dpi;
 
     PAGED_CODE();
 
@@ -347,9 +364,16 @@ NtUserChildWindowFromPointEx(
     W32kEnterUserShared();
     Parent = W32kValidateWindow(ParentHandle);
     if (Parent == NULL)
+    {
         W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+    }
     else
+    {
+        Dpi = W32kCallerVirtualDpi();
+        if (Dpi != 0)
+            W32kDpiConvertClientPoint(Parent, &Point, Dpi, FALSE);
         Result = W32kChildWindowFromPointLocked(Parent, Point, Flags, FALSE);
+    }
     W32kLeaveUser();
     return Result;
 }
@@ -364,6 +388,7 @@ NtUserRealChildWindowFromPoint(
     PW32K_WINDOW Parent;
     POINT Point;
     HWND Result = NULL;
+    ULONG Dpi;
 
     PAGED_CODE();
 
@@ -372,9 +397,16 @@ NtUserRealChildWindowFromPoint(
     W32kEnterUserShared();
     Parent = W32kValidateWindow(ParentHandle);
     if (Parent == NULL)
+    {
         W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+    }
     else
-        Result = W32kChildWindowFromPointLocked(Parent, Point, CWP_SKIPINVISIBLE | CWP_SKIPTRANSPARENT, TRUE);
+    {
+        Dpi = W32kCallerVirtualDpi();
+        if (Dpi != 0)
+            W32kDpiConvertClientPoint(Parent, &Point, Dpi, FALSE);
+        Result = W32kChildWindowFromPointLocked(Parent, Point, CWP_SKIPINVISIBLE, TRUE);
+    }
     W32kLeaveUser();
     return Result;
 }

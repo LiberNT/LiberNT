@@ -61,9 +61,10 @@ VOID NTAPI W32kDereferenceUserObject(PVOID Object)
 }
 
 NTSTATUS
-W32kSendHookRequest(PW32K_QUEUE Receiver, PVOID Hook, INT Code, WPARAM WParam, PVOID Data, ULONG Size, ULONG Timeout, LRESULT *Result)
+W32kSendHookRequest(PW32K_QUEUE Receiver, PVOID Hook, INT Code, WPARAM WParam, LPARAM LParam, PVOID Data, ULONG Size,
+                    ULONG Timeout, LRESULT *Result)
 {
-    (VOID)Code; (VOID)WParam; (VOID)Data; (VOID)Size; (VOID)Timeout;
+    (VOID)Code; (VOID)WParam; (VOID)LParam; (VOID)Data; (VOID)Size; (VOID)Timeout;
     HOST_CHECK(Receiver == &OtherQueue && Hook == &RemoteHook);
     Requests++;
     *Result = 0;

@@ -30,12 +30,17 @@ typedef struct _W32K_KBD_LAYOUT
     PUCHAR Image;
     SIZE_T ImageSize;
     PKBDTABLES Tables;
+    PKBDNLSTABLES NlsTables;
+    ULONG NlsAlternate[256 / 32];
 } W32K_KBD_LAYOUT;
 
 typedef struct _W32K_LAYOUT_SESSION
 {
     LIST_ENTRY W32kLayouts;
     PW32K_KBD_LAYOUT W32kDefaultLayout;
+    HKL W32kForegroundLayout;
+    HKL W32kNewThreadLayout;
+    PW32K_THREAD W32kLayoutSyncThread;
 } W32K_LAYOUT_SESSION;
 
 static
@@ -54,6 +59,9 @@ W32K_DEFINE_SESSION_PART(W32kLayoutSession, W32K_LAYOUT_SESSION, W32kInitializeL
 #define W32kLayoutSessionOf() W32K_BASE_SESSION(W32kLayoutSession, W32K_LAYOUT_SESSION)
 #define W32kLayouts (W32kLayoutSessionOf()->W32kLayouts)
 #define W32kDefaultLayout (W32kLayoutSessionOf()->W32kDefaultLayout)
+#define W32kForegroundLayout (W32kLayoutSessionOf()->W32kForegroundLayout)
+#define W32kNewThreadLayout (W32kLayoutSessionOf()->W32kNewThreadLayout)
+#define W32kLayoutSyncThread (W32kLayoutSessionOf()->W32kLayoutSyncThread)
 
 static
 BOOLEAN
@@ -128,6 +136,22 @@ W32kKbdScanTable(
             return TRUE;
     }
     return FALSE;
+}
+
+static
+BOOLEAN
+W32kKbdValidateNls(
+    _In_ PW32K_KBD_LAYOUT Layout)
+{
+    PKBDNLSTABLES Tables = Layout->NlsTables;
+
+    if (!W32kKbdRange(Layout, Tables, sizeof(*Tables)))
+        return FALSE;
+    if (Tables->NumOfVkToF == 0)
+        return TRUE;
+    return Tables->NumOfVkToF <= 256 &&
+           ((ULONG_PTR)Tables->pVkToF & (TYPE_ALIGNMENT(VK_F) - 1)) == 0 &&
+           W32kKbdRange(Layout, Tables->pVkToF, Tables->NumOfVkToF * sizeof(VK_F));
 }
 
 static
@@ -348,7 +372,8 @@ W32kMapLayoutImage(
     _Inout_ PW32K_KBD_LAYOUT Layout,
     _In_reads_bytes_(FileSize) PUCHAR File,
     _In_ ULONG FileSize,
-    _In_ ULONG TableOffset)
+    _In_ ULONG TableOffset,
+    _In_ ULONG NlsTableOffset)
 {
     PIMAGE_SECTION_HEADER Section;
     PIMAGE_NT_HEADERS Nt;
@@ -399,6 +424,15 @@ W32kMapLayoutImage(
     Layout->Tables = (PKBDTABLES)(Layout->Image + TableOffset);
     if (!W32kKbdValidate(Layout))
         return STATUS_INVALID_IMAGE_FORMAT;
+    if (NlsTableOffset != 0)
+    {
+        if ((NlsTableOffset & (sizeof(PVOID) - 1)) != 0 || NlsTableOffset > Layout->ImageSize ||
+            sizeof(KBDNLSTABLES) > Layout->ImageSize - NlsTableOffset)
+            return STATUS_INVALID_IMAGE_FORMAT;
+        Layout->NlsTables = (PKBDNLSTABLES)(Layout->Image + NlsTableOffset);
+        if (!W32kKbdValidateNls(Layout))
+            return STATUS_INVALID_IMAGE_FORMAT;
+    }
     return STATUS_SUCCESS;
 }
 
@@ -461,6 +495,16 @@ W32kThreadLayout(
     if (W32Thread != NULL && W32Thread->KeyboardLayout != NULL && W32Thread->KeyboardLayout->Loaded)
         return W32Thread->KeyboardLayout;
     return W32kDefaultLayout;
+}
+
+HKL
+NTAPI
+W32kThreadLayoutHandle(
+    _In_ PW32K_THREAD W32Thread)
+{
+    PW32K_KBD_LAYOUT Layout = W32kThreadLayout(W32Thread);
+
+    return Layout != NULL ? Layout->Handle : NULL;
 }
 
 /* The layout a thread gets before it selects one: the system default input language */
@@ -575,6 +619,47 @@ W32kReleaseThreadLayout(
     ASSERT(W32kIsUserLockedExclusive());
 
     W32kSetThreadLayout(W32Thread, NULL);
+    if (W32kLayoutSyncThread == W32Thread)
+        W32kLayoutSyncThread = NULL;
+}
+
+/* The thread that owns the keyboard input selected this layout: the input language follows the user to other threads */
+VOID
+NTAPI
+W32kSetForegroundLayout(
+    _In_ HKL Layout)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    W32kForegroundLayout = Layout;
+}
+
+/* A thread of the program in the foreground selected this layout, with the keyboard input or without it */
+VOID
+NTAPI
+W32kSetNewThreadLayout(
+    _In_ HKL Layout)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    W32kNewThreadLayout = Layout;
+}
+
+/* A new thread starts with the input language the program in the foreground selected last */
+VOID
+W32kStartThreadLayout(
+    _Inout_ PW32K_THREAD W32Thread)
+{
+    PW32K_KBD_LAYOUT Layout;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(W32Thread->KeyboardLayout == NULL);
+
+    Layout = W32kNewThreadLayout != NULL ? W32kFindLayout(W32kNewThreadLayout) : NULL;
+    if (Layout == NULL && W32kForegroundLayout != NULL)
+        Layout = W32kFindLayout(W32kForegroundLayout);
+    if (Layout != NULL)
+        W32kSetThreadLayout(W32Thread, Layout);
 }
 
 static
@@ -913,6 +998,58 @@ W32kVkFromScan(
     return (UCHAR)Flagged;
 }
 
+/* What the layout makes of a key with the modifiers held; a key that switched to its other column keeps it until it is released */
+UCHAR
+NTAPI
+W32kNlsKeyFunction(
+    _In_opt_ PW32K_THREAD W32Thread,
+    _In_ UCHAR Vk,
+    _In_ BOOLEAN Down,
+    _Out_ PUCHAR Param)
+{
+    PW32K_KBD_LAYOUT Layout;
+    const VK_FPARAM *Function;
+    const VK_F *Entry = NULL;
+    ULONG Modifiers = 0;
+    ULONG Mask = 1UL << (Vk % 32);
+    PULONG Alternate;
+    ULONG Index;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    *Param = 0;
+    Layout = W32kThreadLayout(W32Thread);
+    if (Layout == NULL || Layout->NlsTables == NULL)
+        return KBDNLS_SEND_BASE_VK;
+    for (Index = 0; Index < Layout->NlsTables->NumOfVkToF; Index++)
+    {
+        if (Layout->NlsTables->pVkToF[Index].Vk == Vk)
+        {
+            Entry = &Layout->NlsTables->pVkToF[Index];
+            break;
+        }
+    }
+    if (Entry == NULL)
+        return KBDNLS_SEND_BASE_VK;
+
+    if (W32kIsAsyncKeyDown(VK_SHIFT))
+        Modifiers |= KBDSHIFT;
+    if (W32kIsAsyncKeyDown(VK_CONTROL))
+        Modifiers |= KBDCTRL;
+    if (W32kIsAsyncKeyDown(VK_MENU))
+        Modifiers |= KBDALT;
+    C_ASSERT((KBDSHIFT | KBDCTRL | KBDALT) < RTL_NUMBER_OF(Entry->NLSFEProc));
+
+    Alternate = &Layout->NlsAlternate[Vk / 32];
+    if (Down && Entry->NLSFEProcType == KBDNLS_TYPE_TOGGLE && (Entry->NLSFEProcSwitch & (1 << Modifiers)))
+        *Alternate |= Mask;
+    Function = (*Alternate & Mask) ? &Entry->NLSFEProcAlt[Modifiers] : &Entry->NLSFEProc[Modifiers];
+    if (!Down)
+        *Alternate &= ~Mask;
+    *Param = (UCHAR)Function->NLSFEProcParam;
+    return Function->NLSFEProcIndex;
+}
+
 static
 UCHAR
 W32kGenericVk(
@@ -941,9 +1078,18 @@ W32kVkToScan(
     _In_ UCHAR Vk,
     _In_ BOOLEAN Prefix)
 {
+    /* The number pad codes stand for the navigation keys they share a key with */
+    static const UCHAR NumPadKeys[] =
+    {
+        VK_INSERT, VK_END, VK_DOWN, VK_NEXT, VK_LEFT, VK_CLEAR, VK_RIGHT, VK_HOME, VK_UP, VK_PRIOR
+    };
     const VSC_VK *Table;
     UINT Code;
 
+    if (Vk >= VK_NUMPAD0 && Vk <= VK_NUMPAD9)
+        Vk = NumPadKeys[Vk - VK_NUMPAD0];
+    else if (Vk == VK_DECIMAL)
+        Vk = VK_DELETE;
     switch (Vk)
     {
         case VK_SHIFT:
@@ -1293,6 +1439,34 @@ NtUserGetKeyNameText(
     return (INT)Length;
 }
 
+/* The system default moves to the layout that takes the place of this one, or to the first that is left */
+static
+VOID
+W32kUnloadLayout(
+    _Inout_ PW32K_KBD_LAYOUT Layout,
+    _Inout_opt_ PW32K_KBD_LAYOUT Successor)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Layout->Loaded);
+    ASSERT(Successor != Layout);
+
+    /* TODO: threads using an unloaded layout move to another loaded layout */
+    RemoveEntryList(&Layout->Link);
+    Layout->Loaded = FALSE;
+    if (W32kForegroundLayout == Layout->Handle)
+        W32kForegroundLayout = NULL;
+    if (W32kDefaultLayout == Layout)
+    {
+        if (Successor == NULL && !IsListEmpty(&W32kLayouts))
+            Successor = CONTAINING_RECORD(W32kLayouts.Flink, W32K_KBD_LAYOUT, Link);
+        W32kDefaultLayout = Successor;
+        if (Successor != NULL)
+            W32kReferenceLayout(Successor);
+        W32kDereferenceLayout(Layout);
+    }
+    W32kDereferenceLayout(Layout);
+}
+
 HKL
 APIENTRY
 NtUserLoadKeyboardLayoutEx(
@@ -1309,6 +1483,7 @@ NtUserLoadKeyboardLayoutEx(
     WCHAR Name[KL_NAMELENGTH] = { 0 };
     PW32K_KBD_LAYOUT Layout;
     PW32K_KBD_LAYOUT Existing;
+    PW32K_KBD_LAYOUT Replaced;
     PW32K_THREAD W32Thread;
     PUCHAR Data = NULL;
     ULONG Size = 0;
@@ -1316,14 +1491,12 @@ NtUserLoadKeyboardLayoutEx(
     BOOLEAN Loaded = FALSE;
     BOOLEAN Activated = FALSE;
     HKL Result;
+    ULONG i;
 
     PAGED_CODE();
     /* FIXME: the position of the second table offset among the arguments is not measured */
-    /* TODO: the NLS table at NlsTableOffset */
-    UNREFERENCED_PARAMETER(NlsTableOffset);
     UNREFERENCED_PARAMETER(TableMulti);
-    /* TODO: replacing the layout named by Unload, and KLF_REPLACELANG */
-    UNREFERENCED_PARAMETER(Unload);
+    /* TODO: KLF_REPLACELANG */
 
     _SEH2_TRY
     {
@@ -1334,7 +1507,8 @@ NtUserLoadKeyboardLayoutEx(
         else
         {
             ProbeForRead(Captured.Buffer, Captured.Length, sizeof(WCHAR));
-            RtlCopyMemory(Name, Captured.Buffer, Captured.Length);
+            for (i = 0; i < KL_NAMELENGTH - 1; i++)
+                Name[i] = RtlUpcaseUnicodeChar(Captured.Buffer[i]);
         }
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
@@ -1352,7 +1526,7 @@ NtUserLoadKeyboardLayoutEx(
         return NULL;
 
     W32kEnterUserShared();
-    Existing = W32kFindLayout(UlongToHandle(Handle));
+    Existing = W32kFindLayout(LongToHandle((LONG)Handle));
     W32kLeaveUser();
     if (Existing == NULL)
     {
@@ -1371,7 +1545,7 @@ NtUserLoadKeyboardLayoutEx(
         if (Layout == NULL)
             Status = STATUS_NO_MEMORY;
         else
-            Status = W32kMapLayoutImage(Layout, Data, Size, TableOffset);
+            Status = W32kMapLayoutImage(Layout, Data, Size, TableOffset, NlsTableOffset);
         ExFreePoolWithTag(Data, W32K_TAG_KBD_FILE);
         if (!NT_SUCCESS(Status))
         {
@@ -1385,12 +1559,12 @@ NtUserLoadKeyboardLayoutEx(
             return NULL;
         }
         Layout->References = 1;
-        Layout->Handle = UlongToHandle(Handle);
+        Layout->Handle = LongToHandle((LONG)Handle);
         RtlCopyMemory(Layout->Name, Name, sizeof(Name));
     }
 
     W32kEnterUserExclusive();
-    Existing = W32kFindLayout(UlongToHandle(Handle));
+    Existing = W32kFindLayout(LongToHandle((LONG)Handle));
     if (Existing == NULL && Layout != NULL)
     {
         Layout->Loaded = TRUE;
@@ -1402,6 +1576,13 @@ NtUserLoadKeyboardLayoutEx(
     if (Existing != NULL)
     {
         W32kReferenceLayout(Existing);
+        Replaced = (Unload != NULL) ? W32kFindLayout(Unload) : NULL;
+        if (Replaced != NULL && Replaced != Existing)
+        {
+            RemoveEntryList(&Existing->Link);
+            InsertTailList(&Replaced->Link, &Existing->Link);
+            W32kUnloadLayout(Replaced, Existing);
+        }
         if (W32kDefaultLayout == NULL)
         {
             W32kReferenceLayout(Existing);
@@ -1518,6 +1699,69 @@ NtUserActivateKeyboardLayout(
     return Previous;
 }
 
+/* The layout after or before the thread's one in the list the user selected, NULL when no other one matches */
+HKL
+NTAPI
+W32kNextLayoutLocked(
+    _In_ PW32K_THREAD W32Thread,
+    _In_ BOOLEAN Forward,
+    _In_ W32K_LAYOUT_FILTER Filter)
+{
+    PW32K_KBD_LAYOUT Current = W32kThreadLayout(W32Thread);
+    PW32K_KBD_LAYOUT Layout;
+    PLIST_ENTRY Entry;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLocked());
+
+    if (Current == NULL)
+        return NULL;
+    ASSERT(Current->Loaded);
+    for (Entry = Forward ? Current->Link.Flink : Current->Link.Blink; Entry != &Current->Link;
+         Entry = Forward ? Entry->Flink : Entry->Blink)
+    {
+        if (Entry == &W32kLayouts)
+            continue;
+        Layout = CONTAINING_RECORD(Entry, W32K_KBD_LAYOUT, Link);
+        ASSERT(Layout->Loaded);
+        if (Filter == W32kLayoutAny ||
+            (Filter == W32kLayoutSameLanguage) == (LOWORD(Layout->Handle) == LOWORD(Current->Handle)))
+        {
+            return Layout->Handle;
+        }
+    }
+    return NULL;
+}
+
+/* The caller owns the keyboard input. The activation sends messages and can leave the user lock */
+VOID
+NTAPI
+W32kSyncForegroundLayout(
+    _In_ PW32K_THREAD W32Thread)
+{
+    PW32K_THREAD Previous;
+    PW32K_KBD_LAYOUT Current;
+    PW32K_KBD_LAYOUT Layout;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(W32Thread == W32kGetCurrentThread());
+
+    if (W32kForegroundLayout == NULL || W32kLayoutSyncThread == W32Thread)
+        return;
+    Current = W32kThreadLayout(W32Thread);
+    if (Current != NULL && Current->Handle == W32kForegroundLayout)
+        return;
+    Layout = W32kFindLayout(W32kForegroundLayout);
+    if (Layout == NULL)
+        return;
+    Previous = W32kLayoutSyncThread;
+    W32kLayoutSyncThread = W32Thread;
+    W32kActivateKeyboardLayoutLocked(W32Thread, Layout->Handle, 0);
+    if (W32kLayoutSyncThread == W32Thread)
+        W32kLayoutSyncThread = Previous;
+}
+
 BOOL
 APIENTRY
 NtUserUnloadKeyboardLayout(
@@ -1537,18 +1781,7 @@ NtUserUnloadKeyboardLayout(
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    /* TODO: threads using an unloaded layout move to another loaded layout */
-    RemoveEntryList(&Layout->Link);
-    Layout->Loaded = FALSE;
-    if (W32kDefaultLayout == Layout)
-    {
-        W32kDefaultLayout = IsListEmpty(&W32kLayouts) ? NULL :
-                            CONTAINING_RECORD(W32kLayouts.Flink, W32K_KBD_LAYOUT, Link);
-        if (W32kDefaultLayout != NULL)
-            W32kReferenceLayout(W32kDefaultLayout);
-        W32kDereferenceLayout(Layout);
-    }
-    W32kDereferenceLayout(Layout);
+    W32kUnloadLayout(Layout, NULL);
     W32kLeaveUser();
     return TRUE;
 }

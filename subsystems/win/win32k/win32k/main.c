@@ -128,7 +128,7 @@ W32kStartSession(
     }
 
     /* FIXME: a session whose window manager fails to start keeps the state it allocated */
-    Status = W32kBaseInitialize();
+    Status = W32kBaseInitialize(DriverObject);
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("win32k: the base driver failed to start: 0x%08lx\n", Status);

@@ -198,6 +198,14 @@ VOID
 NTAPI
 PopInitShutdownList(VOID);
 
+BOOLEAN
+NTAPI
+PopBeginSleep(VOID);
+
+VOID
+NTAPI
+PopEndSleep(VOID);
+
 VOID
 NTAPI
 PopReadShutdownPolicy(VOID);
@@ -281,17 +289,31 @@ BOOLEAN
 NTAPI
 PopLockConsoleOnWake(VOID);
 
+VOID
+PopTellSessions(
+    _In_ ULONG Event,
+    _In_ ULONG_PTR Code,
+    _In_ ULONG_PTR Argument);
+
+BOOLEAN
+PopTellConsoleSession(
+    _In_ ULONG Event,
+    _In_ ULONG_PTR Code,
+    _In_ ULONG_PTR Argument);
+
 NTSTATUS
 PopSendQuerySystemPowerState(
     PDEVICE_OBJECT DeviceObject,
     SYSTEM_POWER_STATE SystemState,
-    POWER_ACTION PowerAction);
+    POWER_ACTION PowerAction,
+    ULONG SystemContext);
 
 NTSTATUS
 PopSendSetSystemPowerState(
     PDEVICE_OBJECT DeviceObject,
     SYSTEM_POWER_STATE SystemState,
-    POWER_ACTION PowerAction);
+    POWER_ACTION PowerAction,
+    ULONG SystemContext);
 
 NTSTATUS
 NTAPI
@@ -322,6 +344,14 @@ PopInitializeVolumes(VOID);
 VOID
 NTAPI
 PopInitializeSleepSupport(VOID);
+
+VOID
+NTAPI
+PopInitializeWakeAlarm(VOID);
+
+BOOLEAN
+NTAPI
+PopWakeTimerSupported(VOID);
 
 NTSTATUS
 NTAPI
@@ -354,7 +384,13 @@ PopInitializeStandby(VOID);
 
 VOID
 NTAPI
-PopNoteDisplayActivity(VOID);
+PopNoteDisplayActivity(
+    _In_ EXECUTION_STATE Reason);
+
+VOID
+NTAPI
+PopNoteDisplayCallback(
+    _In_opt_ PVOID Callback);
 
 VOID
 NTAPI
@@ -460,3 +496,7 @@ PopSetSessionDisplayState(
     _In_ KPROCESSOR_MODE PreviousMode,
     _In_reads_bytes_opt_(InputBufferLength) PVOID InputBuffer,
     _In_ ULONG InputBufferLength);
+
+VOID
+NTAPI
+PopWaitForSettingCalls(VOID);

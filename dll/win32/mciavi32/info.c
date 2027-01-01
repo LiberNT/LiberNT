@@ -33,7 +33,11 @@ static DWORD MCIAVI_ConvertFrameToTimeFormat(WINE_MCIAVI* wma, DWORD val, LPDWOR
 
     switch (wma->dwMciTimeFormat) {
     case MCI_FORMAT_MILLISECONDS:
+#ifdef __LIBERNT__
+        ret = ((ULONGLONG)val * wma->mah.dwMicroSecPerFrame + (wma->mah.dwMicroSecPerFrame > 1000 ? 999 : 0)) / 1000;
+#else
         ret = (val * wma->mah.dwMicroSecPerFrame) / 1000;
+#endif
 	break;
     case MCI_FORMAT_FRAMES:
 	ret = val;
@@ -55,7 +59,15 @@ DWORD 	MCIAVI_ConvertTimeFormatToFrame(WINE_MCIAVI* wma, DWORD val)
 
     switch (wma->dwMciTimeFormat) {
     case MCI_FORMAT_MILLISECONDS:
+#ifdef __LIBERNT__
+	if (!wma->mah.dwMicroSecPerFrame)
+	    ret = 0x80000000;
+	else
+	    ret = ((ULONGLONG)val * 1000 + (wma->mah.dwMicroSecPerFrame <= 1000 ? wma->mah.dwMicroSecPerFrame - 1 : 0)) /
+		  wma->mah.dwMicroSecPerFrame;
+#else
 	ret = (val * 1000) / wma->mah.dwMicroSecPerFrame;
+#endif
 	break;
     case MCI_FORMAT_FRAMES:
 	ret = val;
@@ -364,7 +376,7 @@ DWORD	MCIAVI_mciStatus(UINT wDevID, DWORD dwFlags, LPMCI_DGV_STATUS_PARMSW lpPar
 
     if (lpParms == NULL)	return MCIERR_NULL_PARAMETER_BLOCK;
     if (wma == NULL)		return MCIERR_INVALID_DEVICE_ID;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!(dwFlags & MCI_STATUS_ITEM))	return wma->hFile ? MCIERR_MISSING_PARAMETER : MCIERR_UNSUPPORTED_FUNCTION;
 #else
     if (!(dwFlags & MCI_STATUS_ITEM))	return MCIERR_MISSING_PARAMETER;

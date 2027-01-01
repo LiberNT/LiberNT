@@ -105,16 +105,23 @@ ULONG_PTR NTAPI Win32uRetiredService12(ULONG_PTR A1, ULONG_PTR A2, ULONG_PTR A3,
     return 0;
 }
 
-/* FIXME: the x86 argument count is not measured */
-PVOID NTAPI ABI_Get_apfnClientWorkerNtDll(VOID)
+PVOID NTAPI ABI_Get_ForegroundWindow(ULONG_PTR A1)
 {
+    UNREFERENCED_PARAMETER(A1);
+    /* TODO: the shared foreground window field this accessor returns */
+    return NULL;
+}
+
+PVOID NTAPI ABI_Get_apfnClientWorkerNtDll(ULONG_PTR A1)
+{
+    UNREFERENCED_PARAMETER(A1);
     /* TODO: the client worker table these accessors return */
     return NULL;
 }
 
-/* FIXME: the x86 argument count is not measured */
-ULONG_PTR NTAPI ABI_Get_currentMonitorTopologyId(VOID)
+ULONG_PTR NTAPI ABI_Get_currentMonitorTopologyId(ULONG_PTR A1)
 {
+    UNREFERENCED_PARAMETER(A1);
     /* TODO: the monitor topology identifier this accessor returns */
     return 0;
 }

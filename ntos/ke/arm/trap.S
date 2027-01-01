@@ -308,14 +308,17 @@ KiArmSecondaryTrampoline:
     bx r5
 
 /*
- * KiArmSecondarySpinEntry: entry from a firmware spin loop that passes the core
- * number in r0 (MPIDR.Aff0) with the MMU off. The core's startup block address
- * comes from KiArmSpinStartupBlocks, reached relative to this code.
+ * KiArmSecondarySpinEntry: entry with the MMU off from firmware that passes no
+ * defined register (a spin loop, the ACPI parking protocol). The core's startup
+ * block address comes from its MPIDR.Aff0 slot of KiArmSpinStartupBlocks,
+ * reached relative to this code.
  */
     .global KiArmSecondarySpinEntry
     .thumb_func
 KiArmSecondarySpinEntry:
     cpsid if
+    mrc p15, 0, r0, c0, c0, 5
+    and r0, r0, #KI_ARM_SPIN_SLOT_MASK
     adr r1, 2f
     ldr r2, [r1]
     add r1, r1, r2

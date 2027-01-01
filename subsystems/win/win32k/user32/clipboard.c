@@ -532,7 +532,7 @@ UINT WINAPI RegisterClipboardFormatW( LPCWSTR name )
     TRACE( "%s\n", debugstr_w(name) );
 
     RtlInitUnicodeString( &str, name );
-    return NtUserRegisterWindowMessage( &str );
+    return NtUserRegisterWindowMessage( name ? &str : NULL );
 }
 
 

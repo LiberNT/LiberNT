@@ -18,6 +18,7 @@ static jmp_buf ThreadDeath;
 
 static W32K_THREAD Thread;
 static W32K_WINDOW Window;
+static W32K_WINDOW Carrier;
 
 #define WINDOW_HANDLE ((HWND)(ULONG_PTR)0x10020)
 
@@ -30,6 +31,14 @@ VOID NTAPI W32kLeaveUser(VOID)
 BOOLEAN NTAPI W32kIsUserLocked(VOID) { return LockDepth > 0; }
 BOOLEAN NTAPI W32kIsUserLockedExclusive(VOID) { return LockDepth > 0; }
 PW32K_THREAD NTAPI W32kGetCurrentThread(VOID) { return &Thread; }
+static BOOLEAN TransparentPoint;
+
+BOOLEAN W32kIsLayerTransparentAt(PW32K_WINDOW Target, POINT Point)
+{
+    HOST_CHECK(LockDepth > 0 && (Target == &Window || Target == &Carrier) && Point.x == 30 && Point.y == 40);
+    return TransparentPoint;
+}
+
 BOOLEAN W32kWindowAlive(PW32K_WINDOW Target) { return Target == &Window; }
 PW32K_WINDOW W32kValidateWindow(HWND Handle) { return Handle == WINDOW_HANDLE ? &Window : NULL; }
 
@@ -81,6 +90,44 @@ static VOID TestReturningHitTest(VOID)
     HOST_CHECK(References == 0);
 }
 
+BOOLEAN W32kIsCompositorOwned(PW32K_WINDOW Target)
+{
+    HOST_CHECK(LockDepth > 0);
+    return Target == &Carrier;
+}
+
+/* The full-screen output window of the compositor lies over everything and takes no input */
+static VOID TestCompositorWindow(VOID)
+{
+    POINT Point = { 30, 40 };
+
+    Carrier = Window;
+    W32kEnterUserExclusive();
+    HOST_CHECK(W32kIsPointInWindow(&Window, Point));
+    HOST_CHECK_MSG(!W32kIsPointInWindow(&Carrier, Point), "the output window of the compositor takes the mouse");
+    W32kLeaveUser();
+}
+
+static VOID TestTransparentPoint(VOID)
+{
+    POINT Point = { 30, 40 };
+    LONG HitTest;
+
+    HitTests = 0;
+    TransparentPoint = TRUE;
+    W32kEnterUserExclusive();
+    HOST_CHECK_MSG(W32kWindowFromPointLocked(&Window, Point, &HitTest, TRUE) != WINDOW_HANDLE && HitTests == 0,
+                   "a transparent pixel of a layered window takes the mouse");
+    TransparentPoint = FALSE;
+    Window.Flags |= W32K_WINDOW_CLOAKED;
+    HOST_CHECK_MSG(W32kWindowFromPointLocked(&Window, Point, &HitTest, TRUE) != WINDOW_HANDLE && HitTests == 0,
+                   "a cloaked window takes the mouse");
+    Window.Flags &= ~W32K_WINDOW_CLOAKED;
+    W32kLeaveUser();
+    HitTests = 0;
+    ListFrees = 0;
+}
+
 /* The pad keeps the frames of the dead call below the stack the cleanup runs on, as a dead kernel stack stays */
 static DECLSPEC_NOINLINE VOID HitTestBelowPad(VOID)
 {
@@ -125,6 +172,8 @@ int main(void)
     InitializeListHead(&Window.Children);
 
     TestReturningHitTest();
+    TestTransparentPoint();
+    TestCompositorWindow();
     TestThreadDeathInHitTest();
     return HOST_CHECK_DONE();
 }

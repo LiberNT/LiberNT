@@ -6,6 +6,8 @@
  */
 
 #include "userp.h"
+#include "dpivirt.h"
+#include <libernt/dwmframe.h>
 
 typedef struct _W32K_UPDATE_LOCK_SESSION
 {
@@ -47,11 +49,24 @@ W32kFreeWindowRegion(
 {
     ASSERT(W32kIsUserLockedExclusive());
 
+    Window->MonitorRegion = FALSE;
     if (Window->WindowRegion == NULL)
         return;
     W32kRgnFree(Window->WindowRegion);
     ExFreePoolWithTag(Window->WindowRegion, W32K_TAG_WINDOW_REGION);
     Window->WindowRegion = NULL;
+}
+
+/* The window owns the region from here on */
+VOID
+W32kReplaceWindowRegion(
+    _Inout_ PW32K_WINDOW Window,
+    _In_opt_ PW32K_RGN Region)
+{
+    W32kFreeWindowRegion(Window);
+    Window->WindowRegion = Region;
+    W32kInvalidateDces();
+    W32kCompositionWindowChanged(Window);
 }
 
 INT
@@ -61,10 +76,13 @@ NtUserSetWindowRgn(
     _In_opt_ HRGN RegionHandle,
     _In_ BOOL Redraw)
 {
+    static const POINT Origin = { 0, 0 };
     W32K_THREAD_LOCK Lock;
     PW32K_WINDOW Window;
     PW32K_RGN Region = NULL;
     W32K_RGN Captured;
+    BOOLEAN Refresh;
+    ULONG Dpi;
     UINT Flags;
 
     PAGED_CODE();
@@ -82,6 +100,14 @@ NtUserSetWindowRgn(
         if (!W32kCaptureRegion(RegionHandle, &Captured))
         {
             W32kLeaveUser();
+            return 0;
+        }
+        Dpi = W32kCallerVirtualDpi();
+        if (Dpi != 0 && !W32kDpiConvertRegion(&Captured, Origin, Dpi, FALSE))
+        {
+            W32kRgnFree(&Captured);
+            W32kLeaveUser();
+            W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
             return 0;
         }
         Region = ExAllocatePoolZero(PagedPool, sizeof(*Region), W32K_TAG_WINDOW_REGION);
@@ -108,17 +134,21 @@ NtUserSetWindowRgn(
         W32kRgnFree(&Captured);
     }
 
-    W32kFreeWindowRegion(Window);
-    Window->WindowRegion = Region;
-    W32kInvalidateDces();
-    W32kCompositionWindowChanged(Window);
+    /* The themed frame returns with the region gone: it is calculated and painted a second time */
+    Refresh = Region == NULL && Window->WindowRegion != NULL && (Window->Style & WS_CAPTION) == WS_CAPTION &&
+              Window->Parent != NULL && (Window->Parent->Flags & W32K_WINDOW_DESKTOP) && W32kIsCompositorAttached() &&
+              W32kGetPropertyByName(Window, DWM_PROP_THEMED_FRAME) != NULL;
+    W32kReplaceWindowRegion(Window, Region);
 
     Flags = SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED | W32K_SWP_NOCLIENTSIZE |
             W32K_SWP_NOCLIENTMOVE;
     if (!Redraw)
         Flags |= SWP_NOREDRAW;
     W32kThreadLock(Window, &Lock);
-    W32kSetWindowPos(Window, NULL, 0, 0, 0, 0, Flags);
+    W32kReframeWindow(Window, Flags, Refresh);
+    if (Refresh && W32kWindowAlive(Window))
+        W32kReframeWindow(Window, Flags, W32kGetPropertyByName(Window, DWM_PROP_NC_RENDERING_POLICY) !=
+                                             (HANDLE)(ULONG_PTR)DWM_NC_RENDERING_DISABLED);
     W32kThreadUnlock(&Lock);
     W32kLeaveUser();
 
@@ -135,9 +165,11 @@ NtUserGetWindowRgnEx(
     _In_ HRGN RegionHandle,
     _In_ UINT Unknown)
 {
+    static const POINT Origin = { 0, 0 };
     PW32K_WINDOW Window;
     W32K_RGN Mirrored;
     INT Result = ERROR;
+    ULONG Dpi;
 
     PAGED_CODE();
     UNREFERENCED_PARAMETER(Unknown);
@@ -150,13 +182,17 @@ NtUserGetWindowRgnEx(
         W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return ERROR;
     }
-    if (Window->WindowRegion != NULL)
+    if (Window->WindowRegion != NULL && !Window->MonitorRegion)
     {
-        if (Window->ExStyle & WS_EX_LAYOUTRTL)
+        Dpi = W32kCallerVirtualDpi();
+        if ((Window->ExStyle & WS_EX_LAYOUTRTL) || Dpi != 0)
         {
             W32kRgnInitialize(&Mirrored);
-            if (W32kMirrorRegion(Window->WindowRect.right - Window->WindowRect.left, Window->WindowRegion,
-                                 &Mirrored) &&
+            if (((Window->ExStyle & WS_EX_LAYOUTRTL)
+                     ? W32kMirrorRegion(Window->WindowRect.right - Window->WindowRect.left, Window->WindowRegion,
+                                        &Mirrored)
+                     : W32kRgnCopy(&Mirrored, Window->WindowRegion)) &&
+                (Dpi == 0 || W32kDpiConvertRegion(&Mirrored, Origin, Dpi, TRUE)) &&
                 W32kStoreRegion(RegionHandle, &Mirrored))
                 Result = W32kRgnComplexity(&Mirrored);
             W32kRgnFree(&Mirrored);
@@ -260,9 +296,15 @@ NtUserSetLayeredWindowAttributes(
         Window->LayeredAlpha = 0;
     Window->LayeredKey = Key;
     Window->LayeredFlags = Flags;
+    Window->LayeredPixelAlpha = FALSE;
     Window->Flags |= W32K_WINDOW_LAYERED_INFO;
-    Window->Flags &= ~W32K_WINDOW_LAYERED_DRAWN;
-    /* TODO: blend the layered window with its alpha and color key once windows have redirection surfaces */
+    if (Window->Flags & W32K_WINDOW_LAYERED_DRAWN)
+    {
+        Window->Flags &= ~W32K_WINDOW_LAYERED_DRAWN;
+        W32kInvalidateDces();
+    }
+    /* TODO: blend a child window, and any window without a compositor, with its alpha and color key */
+    W32kCompositionWindowChanged(Window);
     if (!WasLayered)
         W32kRedrawWindow(Window, NULL, RDW_ALLCHILDREN | RDW_INVALIDATE | RDW_ERASE | RDW_FRAME);
     W32kLeaveUser();
@@ -652,9 +694,18 @@ NtUserSetWindowDisplayAffinity(
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    /* TODO: fail with ERROR_NOT_ENOUGH_MEMORY, WDA_NONE included, while no compositor runs */
-    Window->DisplayAffinity = Affinity;
-    /* TODO: hand the affinity to the compositor so capture paths black out or skip the window */
+    if (!W32kIsCompositorAttached())
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+    if (Window->DisplayAffinity != Affinity)
+    {
+        Window->DisplayAffinity = Affinity;
+        W32kProtectWindowPicture(Window);
+        W32kCaptureChanged(Window);
+    }
     W32kLeaveUser();
     return TRUE;
 }
@@ -666,10 +717,12 @@ W32kFlashWindowStep(
     _Inout_ PW32K_WINDOW Window,
     _In_ DWORD Flags)
 {
+    BOOLEAN Shown = Window->FlashShown || (Window->Flags & W32K_WINDOW_NCACTIVATED);
     WPARAM Active;
 
     ASSERT(W32kIsUserLockedExclusive());
 
+    Window->FlashShown = Flags != 0 && !(Flags & FLASHW_CAPTION) && !Shown;
     if ((Flags & FLASHW_TRAY) && W32kIsTaskWindow(Window))
         W32kShellNotifyWindow(Window, HSHELL_REDRAW, TRUE, TRUE);
     if (Window->Style & WS_MINIMIZE)
@@ -690,10 +743,9 @@ W32kFlashWindowStep(
         Active = !(Window->Flags & W32K_WINDOW_NCACTIVATED);
     else
         Active = (W32kGetForegroundWindow() == Window);
-    /* FIXME: Windows returns FALSE for a FLASHW_TIMER flash of a hidden window, which this state does not give */
     if (Flags == 0 || (Flags & FLASHW_CAPTION))
         W32kSendNotifyMessage(W32kWindowHandle(Window), WM_NCACTIVATE, Active, 0);
-    return (BOOL)Active;
+    return Shown;
 }
 
 /* FLASHW_STOP, the end of uCount flashes and the foreground reached by a FLASHW_TIMERNOFG window */
@@ -958,6 +1010,7 @@ NtUserDragDetect(
 {
     PW32K_THREAD W32Thread;
     PW32K_INPUT_QUEUE Input;
+    W32K_POOL_LOCK InputLock;
     W32K_THREAD_LOCK Lock;
     PW32K_WINDOW Window;
     BOOL Result = FALSE;
@@ -967,6 +1020,7 @@ NtUserDragDetect(
     POINT Point;
     MSG Message;
     LONG Status;
+    ULONG Dpi;
 
     PAGED_CODE();
 
@@ -981,20 +1035,27 @@ NtUserDragDetect(
             W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
     }
-    if (!(W32kGetKeyState(Input, VK_LBUTTON) & 0x8000))
+    /* Only a window of this queue can take the capture, and the desktop window has none */
+    if (W32kWindowInput(Window) != Input || !(W32kReadKeyState(Input, VK_LBUTTON) & 0x8000))
     {
         W32kLeaveUser();
         return FALSE;
     }
 
     /* The point is in the client coordinates of the window */
+    Point.x = X;
+    Point.y = Y;
+    Dpi = W32kCallerVirtualDpi();
+    if (Dpi != 0)
+        W32kDpiConvertClientPoint(Window, &Point, Dpi, FALSE);
     Width = W32kGetSystemMetric(SM_CXDRAG);
     Height = W32kGetSystemMetric(SM_CYDRAG);
-    Rect.left = X - Width;
-    Rect.top = Y - Height;
-    Rect.right = X + Width;
-    Rect.bottom = Y + Height;
+    Rect.left = Point.x - Width;
+    Rect.top = Point.y - Height;
+    Rect.right = Point.x + Width;
+    Rect.bottom = Point.y + Height;
 
+    W32kLockInputQueue(Input, &InputLock);
     W32kThreadLock(Window, &Lock);
     W32kSetCaptureLocked(Input, Window);
     for (;;)
@@ -1017,8 +1078,39 @@ NtUserDragDetect(
     if ((PW32K_WINDOW)Input->Capture == Window)
         W32kSetCaptureLocked(Input, NULL);
     W32kThreadUnlock(&Lock);
+    W32kUnlockInputQueue(&InputLock);
     W32kLeaveUser();
     return Result;
+}
+
+static
+VOID
+W32kSetLayerAttributes(
+    _Inout_ PW32K_WINDOW Window,
+    _In_ COLORREF Key,
+    _In_ const BLENDFUNCTION *Blend,
+    _In_ DWORD Flags)
+{
+    BYTE Alpha = (Flags & ULW_ALPHA) ? Blend->SourceConstantAlpha : 0xFF;
+    BOOLEAN PixelAlpha = (Flags & ULW_ALPHA) && (Blend->AlphaFormat & AC_SRC_ALPHA);
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Window->Flags & W32K_WINDOW_LAYERED_DRAWN);
+    ASSERT(!(Window->Flags & W32K_WINDOW_LAYERED_INFO));
+    C_ASSERT(ULW_ALPHA == LWA_ALPHA);
+    C_ASSERT(ULW_COLORKEY == LWA_COLORKEY);
+
+    Flags &= ULW_ALPHA | ULW_COLORKEY;
+    if (Window->LayeredKey == Key && Window->LayeredAlpha == Alpha && Window->LayeredPixelAlpha == PixelAlpha &&
+        Window->LayeredFlags == Flags)
+    {
+        return;
+    }
+    Window->LayeredKey = Key;
+    Window->LayeredAlpha = Alpha;
+    Window->LayeredPixelAlpha = PixelAlpha;
+    Window->LayeredFlags = Flags;
+    W32kCompositionWindowChanged(Window);
 }
 
 BOOL
@@ -1035,15 +1127,17 @@ NtUserUpdateLayeredWindow(
     _In_ DWORD Flags,
     _In_opt_ RECT *UserDirty)
 {
-    UINT Swp = SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW;
     BLENDFUNCTION Blend = { AC_SRC_OVER, 0, 0xFF, 0 };
     POINT Target = { 0 }, Source = { 0 };
     W32K_THREAD_LOCK WindowLock;
     RECT Rect, Dirty = { 0 };
     PW32K_WINDOW Window;
     NTSTATUS Status = STATUS_SUCCESS;
-    BOOLEAN HasDirty = FALSE, Moved;
+    BOOLEAN HasDirty = FALSE, Composed, Protected;
     SIZE Size = { 0 };
+    PVOID Surface = NULL;
+    RECT Place;
+    ULONG Dpi;
     HDC WindowDc;
     BOOL Result = TRUE;
 
@@ -1109,12 +1203,15 @@ NtUserUpdateLayeredWindow(
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
+    /* The picture and the place are in the pixels of the window, logical ones for an unaware window */
+    Dpi = W32kWindowVirtualDpi(Window);
     Rect = Window->WindowRect;
     W32kScreenToParentRect(Window, &Rect);
+    if (Dpi != 0)
+        W32kDpiRectToLogical(&Rect, Dpi);
     if (UserTarget != NULL)
     {
         W32kOffsetRect(&Rect, Target.x - Rect.left, Target.y - Rect.top);
-        Swp &= ~SWP_NOMOVE;
     }
     if (UserSize != NULL)
     {
@@ -1133,15 +1230,32 @@ NtUserUpdateLayeredWindow(
         }
         Rect.right = Rect.left + Size.cx;
         Rect.bottom = Rect.top + Size.cy;
-        Swp &= ~SWP_NOSIZE;
+    }
+    if (SourceDc != NULL && Window->Parent != NULL && (Window->Parent->Flags & W32K_WINDOW_DESKTOP) &&
+        W32kIsComposedTopLevel(Window) && !W32kSurfaceHoldsSize(Rect.right - Rect.left, Rect.bottom - Rect.top))
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_GEN_FAILURE);
+        return FALSE;
     }
     W32kThreadLock(Window, &WindowLock);
-    if (SourceDc != NULL)
+    if (SourceDc != NULL && !(Window->Flags & W32K_WINDOW_LAYERED_DRAWN))
+    {
         Window->Flags |= W32K_WINDOW_LAYERED_DRAWN;
-    Moved = (Swp & (SWP_NOMOVE | SWP_NOSIZE)) != (SWP_NOMOVE | SWP_NOSIZE);
-    if (Moved)
-        Result = W32kSetWindowPos(Window, NULL, Rect.left, Rect.top, Rect.right - Rect.left, Rect.bottom - Rect.top,
-                                  Swp);
+        W32kInvalidateDces();
+    }
+    Place = Rect;
+    if (Dpi != 0)
+        W32kDpiRectToPhysical(&Place, Dpi);
+    if (UserTarget != NULL || UserSize != NULL)
+        W32kPlaceLayeredWindow(Window, &Place);
+    Result = W32kWindowAlive(Window);
+    if (Result && SourceDc != NULL)
+        Surface = W32kReferenceLayerSurface(Window);
+    else if (Result && (Window->Flags & W32K_WINDOW_LAYERED_DRAWN))
+        W32kSetLayerAttributes(Window, Key, &Blend, Flags);
+    Composed = W32kIsCompositorAttached();
+    Protected = Result && Window->DisplayAffinity != WDA_NONE;
     W32kThreadUnlock(&WindowLock);
     W32kLeaveUser();
     if (!Result || SourceDc == NULL)
@@ -1154,10 +1268,26 @@ NtUserUpdateLayeredWindow(
         Rect.top = max(Rect.top, Dirty.top);
         Rect.right = min(Rect.right, Dirty.right);
         Rect.bottom = min(Rect.bottom, Dirty.bottom);
-        if (Rect.left >= Rect.right || Rect.top >= Rect.bottom)
+        if (Surface == NULL && (Rect.left >= Rect.right || Rect.top >= Rect.bottom))
             return TRUE;
     }
-    /* FIXME: the content is drawn once on the screen instead of being kept and composed with what is below it */
+    if (Surface != NULL)
+    {
+        Result = W32kUpdateLayerPicture(Surface, &Rect, SourceDc, Source);
+        if (!Result)
+            return FALSE;
+        W32kEnterUserExclusive();
+        Window = W32kValidateWindow(Handle);
+        if (Window != NULL && (Window->Flags & W32K_WINDOW_LAYERED_DRAWN))
+            W32kSetLayerAttributes(Window, Key, &Blend, Flags);
+        W32kLeaveUser();
+        if (Composed)
+            return TRUE;
+    }
+    /* Only the compositor can show a protected window without letting others read it */
+    if (!Composed && (Protected || Rect.left >= Rect.right || Rect.top >= Rect.bottom))
+        return TRUE;
+    /* FIXME: for a child window, and without a compositor, the content is drawn once on the screen instead of being kept and composed with what is below it */
     WindowDc = NtUserGetDCEx(Handle, NULL, DCX_WINDOW | DCX_CACHE);
     if (WindowDc == NULL)
         return FALSE;
@@ -1171,7 +1301,7 @@ NtUserUpdateLayeredWindow(
                                      Rect.bottom - Rect.top, Key);
     else
         Result = NtGdiBitBlt(WindowDc, Rect.left, Rect.top, Rect.right - Rect.left, Rect.bottom - Rect.top, SourceDc,
-                             Rect.left + Source.x, Rect.top + Source.y, SRCCOPY, 0, 0);
+                             Rect.left + Source.x, Rect.top + Source.y, SRCCOPY, CLR_INVALID, 0);
     NtUserReleaseDC(WindowDc);
     return Result;
 }

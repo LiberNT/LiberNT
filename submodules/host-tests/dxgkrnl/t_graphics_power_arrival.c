@@ -38,6 +38,8 @@ static LONG Transactions;
 
 BOOLEAN DxgkBeginKmdTransaction(PDXGKRNL_ADAPTER Adapter) { Transactions++; return TRUE; }
 VOID DxgkEndKmdTransaction(PDXGKRNL_ADAPTER Adapter) { Transactions--; }
+VOID DxgkDisplayLoadOutputOrders(PDXGKRNL_ADAPTER Adapter) { }
+VOID DxgkDisplaySaveOutputOrders(PDXGKRNL_ADAPTER Adapter) { }
 VOID DxgkpBeginSharedSurfaceMutationLocked(PDXGKRNL_ADAPTER Adapter) { Adapter->SharedSurfaceMutationDepth++; }
 VOID DxgkpEndSharedSurfaceMutationLocked(PDXGKRNL_ADAPTER Adapter) { Adapter->SharedSurfaceMutationDepth--; }
 
@@ -57,7 +59,9 @@ DxgkpDisplayCommitVidPnCandidate(
 
 VOID DxgkpDisplayPublishInitialMode(PDXGKRNL_ADAPTER Adapter, BOOLEAN RequestedMode) { }
 VOID DxgkDisplayNotifyMonitorEvent(PDXGKRNL_ADAPTER Adapter) { }
+NTSTATUS DxgkPnpEnumerateStartedAdapter(PDXGKRNL_ADAPTER Adapter) { return STATUS_RETRY; }
 VOID DxgkDisplayPresentBootScreen(PDXGKRNL_ADAPTER Adapter) { }
+BOOLEAN DxgkPnpReleaseRebuiltMonitorsLocked(PDXGKRNL_ADAPTER Adapter) { return FALSE; }
 VOID DxgkBeginAdapterRundown(PDXGKRNL_ADAPTER Adapter) { HOST_CHECK_MSG(FALSE, "a hot-plug pass gave the adapter up"); }
 
 static PDXGKRNL_ADAPTER Tested;

@@ -39,6 +39,7 @@ BOOLEAN NTAPI W32kIsUserLocked(VOID) { return LockDepth > 0; }
 BOOLEAN NTAPI W32kIsUserLockedExclusive(VOID) { return LockDepth > 0; }
 PW32K_THREAD NTAPI W32kGetCurrentThread(VOID) { return &Thread; }
 BOOLEAN W32kWindowAlive(PW32K_WINDOW Target) { return Target == &Window; }
+BOOLEAN W32kIsWindowShown(PW32K_WINDOW Target) { HOST_CHECK(Target == &Window); return TRUE; }
 PW32K_WINDOW W32kValidateWindow(HWND Handle) { return Handle == WINDOW_HANDLE ? &Window : NULL; }
 VOID W32kScreenToClientPoint(PW32K_WINDOW Target, PPOINT Point) { (VOID)Target; (VOID)Point; }
 

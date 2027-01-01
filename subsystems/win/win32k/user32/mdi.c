@@ -86,6 +86,8 @@
 #include "user_private.h"
 #include "wownt32.h"
 #include "controls.h"
+#include <w32kshared.h>
+#include <w32kdefproc.h>
 #include "wine/debug.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(mdi);
@@ -148,7 +150,7 @@ static HWND MDI_GetChildByID(HWND hwnd, UINT id, MDICLIENTINFO *ci)
 {
     int i;
 
-    for (i = 0; ci->nActiveChildren; i++)
+    for (i = 0; i < ci->nActiveChildren; i++)
     {
         if (GetWindowLongPtrW( ci->child[i], GWLP_ID ) == id)
             return ci->child[i];
@@ -289,6 +291,7 @@ static LRESULT MDISetMenu( HWND hwnd, HMENU hmenuFrame,
 
         if (ci->hwndChildMaximized)
             MDI_RestoreFrameMenu( hwndFrame, ci->hwndChildMaximized );
+        if (get_client_info( hwnd ) != ci) return 0;
     }
 
     if( hmenuWindow && hmenuWindow != ci->hWindowMenu )
@@ -329,7 +332,7 @@ static LRESULT MDISetMenu( HWND hwnd, HMENU hmenuFrame,
         }
     }
 
-    return 0;
+    return (LRESULT)ci->hFrameMenu;
 }
 
 /**********************************************************************
@@ -467,26 +470,24 @@ static void MDI_SwitchActiveChild( MDICLIENTINFO *ci, HWND hwndTo, BOOL activate
 
     if ( hwndTo != hwndPrev )
     {
-        BOOL was_zoomed = IsZoomed(hwndPrev);
-
-        if (was_zoomed && (GetWindowLongW( hwndTo, GWL_STYLE ) & WS_MAXIMIZEBOX))
-        {
-            /* restore old MDI child */
-            SendMessageW( hwndPrev, WM_SETREDRAW, FALSE, 0 );
-            NtUserShowWindow( hwndPrev, SW_RESTORE );
-            SendMessageW( hwndPrev, WM_SETREDRAW, TRUE, 0 );
-
-            /* activate new MDI child */
-            NtUserSetWindowPos( hwndTo, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE );
-            /* maximize new MDI child */
-            NtUserShowWindow( hwndTo, SW_MAXIMIZE );
-        }
         /* activate new MDI child */
         NtUserSetWindowPos( hwndTo, HWND_TOP, 0, 0, 0, 0,
                             SWP_NOMOVE | SWP_NOSIZE | (activate ? 0 : SWP_NOACTIVATE) );
     }
 }
 
+
+/* The messages of a child's activation can activate another child or destroy one of the windows */
+static BOOL MDI_StillActive( MDICLIENTINFO *ci, HWND client, HWND child )
+{
+    return get_client_info( client ) == ci && ci->hwndActiveChild == child && GetParent( child ) == client;
+}
+
+static void MDI_RedrawFrame( HWND hwnd )
+{
+    NtUserSetWindowPos( hwnd, 0, 0, 0, 0, 0,
+                        SWP_FRAMECHANGED | SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER );
+}
 
 /**********************************************************************
  *                                      MDIDestroyChild
@@ -503,19 +504,51 @@ static LRESULT MDIDestroyChild( HWND client, MDICLIENTINFO *ci,
         HWND next = MDI_GetWindow(ci, child, TRUE, 0);
         /* flagDestroy == 0 means we were called from WM_PARENTNOTIFY handler */
         if (flagDestroy && next)
-            MDI_SwitchActiveChild(ci, next, TRUE);
+        {
+            HDWP positions = NtUserBeginDeferWindowPos( 2 );
+            BOOL redraw, positioned;
+
+            if (!positions) return 0;
+            positions = NtUserDeferWindowPosAndBand( positions, next, HWND_TOP, 0, 0, 0, 0,
+                                                     SWP_NOMOVE | SWP_NOSIZE, 0, 0 );
+            if (!positions) return 0;
+            positions = NtUserDeferWindowPosAndBand( positions, child, HWND_BOTTOM, 0, 0, 0, 0,
+                                                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE, 0, 0 );
+            if (!positions) return 0;
+            redraw = (GetWindowLongW( client, GWL_STYLE ) & WS_VISIBLE) != 0;
+            if (redraw) DefWindowProcW( client, WM_SETREDRAW, FALSE, 0 );
+            positioned = NtUserEndDeferWindowPosEx( positions, FALSE );
+            if (get_client_info( client ) != ci) return 0;
+            if (redraw)
+            {
+                NtUserShowWindow( client, SW_SHOW );
+                if (get_client_info( client ) != ci) return 0;
+                if (GetWindowLongW( client, GWL_STYLE ) & WS_VISIBLE)
+                    DefWindowProcW( client, WM_SETREDRAW, TRUE, 0 );
+                if (get_client_info( client ) != ci) return 0;
+            }
+            if (!positioned) return 0;
+        }
         else
         {
             NtUserShowWindow( child, SW_HIDE );
-            if (child == ci->hwndChildMaximized)
+            if (get_client_info( client ) != ci) return 0;
+            if (flagDestroy && child == ci->hwndChildMaximized)
             {
                 HWND frame = GetParent(client);
                 MDI_RestoreFrameMenu(frame, child);
+                if (get_client_info( client ) != ci) return 0;
                 ci->hwndChildMaximized = 0;
                 MDI_UpdateFrameText(frame, client, TRUE, NULL);
+                if (!MDI_StillActive( ci, client, child ) || GetParent( client ) != frame) return 0;
+                MDI_RedrawFrame( frame );
+                if (!MDI_StillActive( ci, client, child ) || GetParent( client ) != frame) return 0;
             }
             if (flagDestroy)
+            {
                 MDI_ChildActivate(client, 0);
+                if (get_client_info( client ) != ci || GetParent( child ) != client) return 0;
+            }
         }
     }
 
@@ -561,7 +594,7 @@ static LONG MDI_ChildActivate( HWND client, HWND child )
 
     clientInfo = get_client_info( client );
 
-    if (clientInfo->hwndActiveChild == child) return 0;
+    if (!clientInfo || clientInfo->hwndActiveChild == child) return 0;
 
     TRACE("%p\n", child);
 
@@ -570,14 +603,27 @@ static LONG MDI_ChildActivate( HWND client, HWND child )
     prevActiveWnd = clientInfo->hwndActiveChild;
 
     /* deactivate prev. active child */
-    if(prevActiveWnd)
+    if (prevActiveWnd && GetParent( prevActiveWnd ) == client)
     {
         SendMessageW( prevActiveWnd, WM_NCACTIVATE, FALSE, 0L );
+        if (!MDI_StillActive( clientInfo, client, prevActiveWnd )) return 0;
         SendMessageW( prevActiveWnd, WM_MDIACTIVATE, (WPARAM)prevActiveWnd, (LPARAM)child);
+        if (!MDI_StillActive( clientInfo, client, prevActiveWnd )) return 0;
+        if (!child && IsZoomed( prevActiveWnd ))
+        {
+            NtUserShowWindow( prevActiveWnd, SW_SHOWNORMAL );
+            if (!MDI_StillActive( clientInfo, client, prevActiveWnd )) return 0;
+        }
     }
 
-    MDI_SwitchActiveChild( clientInfo, child, FALSE );
     clientInfo->hwndActiveChild = child;
+    if (child)
+    {
+        if (IsZoomed( prevActiveWnd ) && (GetWindowLongW( child, GWL_STYLE ) & WS_MAXIMIZEBOX))
+            NtUserShowWindow( child, SW_MAXIMIZE );
+        NtUserSetWindowPos( child, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
+        if (get_client_info( client ) != clientInfo) return 0;
+    }
 
     MDI_RefreshMenu(clientInfo);
 
@@ -855,8 +901,7 @@ static BOOL MDI_AugmentFrameMenu( HWND frame, HWND hChild )
     NtUserEnableMenuItem(hSysPopup, SC_MAXIMIZE, MF_BYCOMMAND | MF_GRAYED);
     NtUserSetMenuDefaultItem(hSysPopup, SC_CLOSE, FALSE);
 
-    /* redraw menu */
-    NtUserDrawMenuBar(frame);
+    MDI_RedrawFrame( hChild );
 
     return TRUE;
 }
@@ -887,20 +932,15 @@ static BOOL MDI_RestoreFrameMenu( HWND frame, HWND hChild )
      */
     memset(&menuInfo, 0, sizeof(menuInfo));
     menuInfo.cbSize = sizeof(menuInfo);
-    menuInfo.fMask  = MIIM_DATA | MIIM_TYPE;
+    menuInfo.fMask  = MIIM_BITMAP;
 
-    GetMenuItemInfoW(menu,
-		     0,
-		     TRUE,
-		     &menuInfo);
+    if (!GetMenuItemInfoW( menu, 0, TRUE, &menuInfo )) return FALSE;
+    if (!NtUserRemoveMenu( menu, 0, MF_BYPOSITION )) return FALSE;
 
-    NtUserRemoveMenu( menu, 0, MF_BYPOSITION );
-
-    if ( (menuInfo.fType & MFT_BITMAP)           &&
-	 (LOWORD(menuInfo.dwTypeData)!=0)        &&
-	 (LOWORD(menuInfo.dwTypeData)!=HBITMAP_16(hBmpClose)) )
+    if (menuInfo.hbmpItem != hBmpClose && menuInfo.hbmpItem != HBMMENU_CALLBACK &&
+        (ULONG_PTR)menuInfo.hbmpItem > (ULONG_PTR)HBMMENU_POPUP_MINIMIZE)
     {
-        DeleteObject(HBITMAP_32(LOWORD(menuInfo.dwTypeData)));
+        DeleteObject( menuInfo.hbmpItem );
     }
 
     /* close */
@@ -910,7 +950,7 @@ static BOOL MDI_RestoreFrameMenu( HWND frame, HWND hChild )
     /* minimize */
     NtUserDeleteMenu( menu, SC_MINIMIZE, MF_BYCOMMAND );
 
-    NtUserDrawMenuBar(frame);
+    MDI_RedrawFrame( hChild );
 
     return TRUE;
 }
@@ -973,11 +1013,27 @@ static void MDI_UpdateFrameText( HWND frame, HWND hClient, BOOL repaint, LPCWSTR
     else
 	lpBuffer[0] = '\0';
 
-    DefWindowProcW( frame, WM_SETTEXT, 0, (LPARAM)lpBuffer );
+    DefWindowProcW( frame, WM_SETTEXT, repaint ? W32K_SETTEXT_QUIET : 0, (LPARAM)lpBuffer );
 
     if (repaint)
-        NtUserSetWindowPos( frame, 0,0,0,0,0, SWP_FRAMECHANGED |
-                            SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER );
+        NtUserDrawMenuBar( frame );
+}
+
+
+/* A child created maximized gives its title to the frame once it is the active child */
+void MDI_ChildCreated( HWND client, HWND child )
+{
+    MDICLIENTINFO *ci = get_client_info( client );
+
+    if (ci && ci->hwndChildMaximized == child)
+    {
+        HWND frame = GetParent( client );
+
+        if (GetWindowLongW( child, GWL_STYLE ) & WS_VISIBLE)
+            MDI_AugmentFrameMenu( frame, child );
+        if (get_client_info( client ) != ci) return;
+        MDI_UpdateFrameText( frame, client, TRUE, NULL );
+    }
 }
 
 
@@ -1036,6 +1092,7 @@ LRESULT MDIClientWndProc_common( HWND hwnd, UINT message, WPARAM wParam, LPARAM 
       {
           if( ci->hwndChildMaximized )
               MDI_RestoreFrameMenu(GetParent(hwnd), ci->hwndChildMaximized);
+          if (get_client_info( hwnd ) != ci) return 0;
 
           ci->nActiveChildren = 0;
           MDI_RefreshMenu(ci);
@@ -1187,20 +1244,23 @@ LRESULT MDIClientWndProc_common( HWND hwnd, UINT message, WPARAM wParam, LPARAM 
         return 0;
 
       case WM_SIZE:
-        if( ci->hwndActiveChild && IsZoomed(ci->hwndActiveChild) )
+      {
+        HWND child = ci->hwndChildMaximized;
+
+        if (!child) child = ci->hwndActiveChild;
+        if (child && GetParent( child ) == hwnd && IsZoomed( child ))
 	{
 	    RECT	rect;
 
             SetRect(&rect, 0, 0, LOWORD(lParam), HIWORD(lParam));
-	    AdjustWindowRectEx(&rect, GetWindowLongA(ci->hwndActiveChild, GWL_STYLE),
-                               0, GetWindowLongA(ci->hwndActiveChild, GWL_EXSTYLE) );
-	    NtUserMoveWindow( ci->hwndActiveChild, rect.left, rect.top,
-                              rect.right - rect.left, rect.bottom - rect.top, 1 );
+            AdjustWindowRectEx( &rect, GetWindowLongW( child, GWL_STYLE ), 0, GetWindowLongW( child, GWL_EXSTYLE ));
+            NtUserMoveWindow( child, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top, 1 );
 	}
 	else
             MDI_PostUpdate(hwnd, ci, SB_BOTH+1);
 
 	break;
+      }
 
       case WM_MDICALCCHILDSCROLL:
 	if( (ci->mdiFlags & MDIF_NEEDUPDATE) && ci->sbRecalc )
@@ -1221,6 +1281,8 @@ LRESULT MDIClientWndProc_common( HWND hwnd, UINT message, WPARAM wParam, LPARAM 
 LRESULT WINAPI DefFrameProcA( HWND hwnd, HWND hwndMDIClient,
                                 UINT message, WPARAM wParam, LPARAM lParam)
 {
+    if (hwndMDIClient && !IsWindow( hwndMDIClient )) return 0;
+
     if (hwndMDIClient)
     {
 	switch (message)
@@ -1256,6 +1318,8 @@ LRESULT WINAPI DefFrameProcW( HWND hwnd, HWND hwndMDIClient,
     MDICLIENTINFO *ci = get_client_info( hwndMDIClient );
 
     TRACE("%p %p %04x (%s) %08Ix %08Ix\n", hwnd, hwndMDIClient, message, SPY_GetMsgName(message, hwnd), wParam, lParam);
+
+    if (hwndMDIClient && !IsWindow( hwndMDIClient )) return 0;
 
     if (ci)
     {
@@ -1466,12 +1530,16 @@ LRESULT WINAPI DefMDIChildProcW( HWND hwnd, UINT message,
 
             frame = GetParent(client);
             MDI_RestoreFrameMenu( frame, hwnd );
+            if (get_client_info( client ) != ci) return 0;
             MDI_UpdateFrameText( frame, client, TRUE, NULL );
+            if (get_client_info( client ) != ci) return 0;
         }
 
         if( wParam == SIZE_MAXIMIZED )
         {
             HWND frame, hMaxChild = ci->hwndChildMaximized;
+            BOOL augment;
+            UINT i;
 
             if( hMaxChild == hwnd ) break;
 
@@ -1480,7 +1548,9 @@ LRESULT WINAPI DefMDIChildProcW( HWND hwnd, UINT message,
                 SendMessageW( hMaxChild, WM_SETREDRAW, FALSE, 0 );
 
                 MDI_RestoreFrameMenu( GetParent(client), hMaxChild );
-                NtUserShowWindow( hMaxChild, SW_SHOWNOACTIVATE );
+                if (get_client_info( client ) != ci) return 0;
+                ci->hwndChildMaximized = 0;
+                NtUserMinMaximize( hMaxChild, SW_NORMALNA, FALSE );
 
                 SendMessageW( hMaxChild, WM_SETREDRAW, TRUE, 0 );
             }
@@ -1491,13 +1561,23 @@ LRESULT WINAPI DefMDIChildProcW( HWND hwnd, UINT message,
             ci->hwndChildMaximized = hwnd; /* !!! */
 
             frame = GetParent(client);
-            MDI_AugmentFrameMenu( frame, hwnd );
+            augment = (GetWindowLongW( hwnd, GWL_STYLE ) & WS_VISIBLE) != 0;
+            for (i = 0; !augment && i < ci->nActiveChildren; i++)
+                augment = (ci->child[i] == hwnd);
+            if (augment)
+                MDI_AugmentFrameMenu( frame, hwnd );
+            if (get_client_info( client ) != ci) return 0;
+            if (ci->hwndChildMaximized != hwnd || GetParent( hwnd ) != client) return 0;
             MDI_UpdateFrameText( frame, client, TRUE, NULL );
+            if (get_client_info( client ) != ci) return 0;
         }
 
         if( wParam == SIZE_MINIMIZED )
         {
-            HWND switchTo = MDI_GetWindow( ci, hwnd, TRUE, WS_MINIMIZE );
+            HWND switchTo = 0;
+
+            if (GetActiveWindow() == GetParent( client ))
+                switchTo = MDI_GetWindow( ci, hwnd, TRUE, WS_MINIMIZE );
 
             if (!switchTo) switchTo = hwnd;
             SendMessageW( switchTo, WM_CHILDACTIVATE, 0, 0 );
@@ -1677,7 +1757,7 @@ void WINAPI CalcChildScroll( HWND hwnd, INT scroll )
 
     /* set common info values */
     info.cbSize = sizeof(info);
-    info.fMask = SIF_POS | SIF_RANGE;
+    info.fMask = SIF_POS | SIF_RANGE | SIF_PAGE;
 
     /* set the specific values and apply but only if window style allows */
     style = GetWindowLongW( hwnd, GWL_STYLE );
@@ -1688,9 +1768,10 @@ void WINAPI CalcChildScroll( HWND hwnd, INT scroll )
                         if (style & (WS_HSCROLL | WS_VSCROLL))
                         {
                             info.nMin = childRect.left;
-                            info.nMax = childRect.right - clientRect.right;
-                            info.nPos = clientRect.left - childRect.left;
-                            NtUserSetScrollInfo(hwnd, SB_HORZ, &info, TRUE);
+                            info.nMax = childRect.right - 1;
+                            info.nPage = clientRect.right - clientRect.left;
+                            info.nPos = clientRect.left;
+                            SetScrollInfo(hwnd, SB_HORZ, &info, TRUE);
                         }
 			if (scroll == SB_HORZ) break;
 			/* fall through */
@@ -1698,9 +1779,10 @@ void WINAPI CalcChildScroll( HWND hwnd, INT scroll )
                         if (style & (WS_HSCROLL | WS_VSCROLL))
                         {
                             info.nMin = childRect.top;
-                            info.nMax = childRect.bottom - clientRect.bottom;
-                            info.nPos = clientRect.top - childRect.top;
-                            NtUserSetScrollInfo(hwnd, SB_VERT, &info, TRUE);
+                            info.nMax = childRect.bottom - 1;
+                            info.nPage = clientRect.bottom - clientRect.top;
+                            info.nPos = clientRect.top;
+                            SetScrollInfo(hwnd, SB_VERT, &info, TRUE);
                         }
 			break;
     }
@@ -1719,6 +1801,7 @@ void WINAPI ScrollChildren(HWND hWnd, UINT uMsg, WPARAM wParam,
     DPI_AWARENESS_CONTEXT context;
     INT newPos = -1;
     INT curPos, length, minPos, maxPos, shift;
+    SCROLLINFO info;
     RECT rect;
 
     context = SetThreadDpiAwarenessContext( GetWindowDpiAwarenessContext( hWnd ));
@@ -1741,6 +1824,11 @@ void WINAPI ScrollChildren(HWND hWnd, UINT uMsg, WPARAM wParam,
     default:
         goto done;
     }
+
+    info.cbSize = sizeof(info);
+    info.fMask = SIF_PAGE;
+    if (GetScrollInfo( hWnd, uMsg == WM_VSCROLL ? SB_VERT : SB_HORZ, &info ) && info.nPage)
+        maxPos = max( minPos, maxPos - (INT)info.nPage + 1 );
 
     switch( wParam )
     {

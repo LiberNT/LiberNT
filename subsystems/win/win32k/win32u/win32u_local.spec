@@ -30,7 +30,9 @@
 @ stdcall NtUserWOWModuleUnload(ptr) Win32uRetiredService1
 @ stdcall NtUserWaitForMsgAndEvent(ptr) Win32uRetiredService1
 @ stdcall NtUserYieldTask() Win32uRetiredService0
-@ stdcall ABI_Get_apfnClientWorkerNtDll()
-@ stdcall ABI_Get_currentMonitorTopologyId()
+@ stdcall ABI_Get_ForegroundWindow(ptr)
+@ stdcall ABI_Get_apfnClientWorkerNtDll(ptr)
+@ stdcall ABI_Get_currentMonitorTopologyId(ptr)
 @ stdcall ABI_Get_tooltipStrings(ptr)
 @ extern gDispatchTableValues
+@ stdcall NtUserForceMaxTouchpadSensitivityForCurrentProcess(long) NtUserSetMaxTouchpadSensitivity

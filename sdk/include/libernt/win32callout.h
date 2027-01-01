@@ -69,8 +69,22 @@ typedef struct _W32_ATOM_TABLE_CALLOUT
     PVOID Table;
 } W32_ATOM_TABLE_CALLOUT, *PW32_ATOM_TABLE_CALLOUT;
 
-#define W32_POWER_EVENT_TIME_CHANGE 3
-#define W32_POWER_EVENT_TIME_CHANGE_ARGUMENT 4
+/* An event block names the event in Argument and carries its value in Code */
+#define W32_POWER_EVENT 3
+#define W32_POWER_EVENT_SHUTDOWN 1
+#define W32_POWER_EVENT_SYSTEM_TIME 4
+#define W32_POWER_EVENT_DISPLAY_STATE 5
+
+/* FIXME: only the system time event was seen on Windows; this block, which the caller waits for, is private to LiberNT */
+#define W32_POWER_TASK 0x100
+#define W32_POWER_TASK_LOCK_CONSOLE 1
+#define W32_POWER_TASK_SUSPEND_APPS 2
+#define W32_POWER_TASK_RESUME_APPS 3
+#define W32_POWER_TASK_DISPLAY_OFF 4
+
+/* The value of W32_POWER_EVENT_SHUTDOWN */
+#define W32_POWER_SHUTDOWN_RESTART 0x00000001
+#define W32_POWER_SHUTDOWN_FORCE 0x00000002
 
 typedef struct _W32_POWER_EVENT_CALLOUT
 {
@@ -78,6 +92,8 @@ typedef struct _W32_POWER_EVENT_CALLOUT
     ULONG Event;
     ULONG_PTR Code;
     ULONG_PTR Argument;
+    /* Set by the window manager of LiberNT; it stays FALSE when the session has none */
+    BOOLEAN Taken;
 } W32_POWER_EVENT_CALLOUT, *PW32_POWER_EVENT_CALLOUT;
 
 #define W32_JOB_SET_UI_RESTRICTIONS 0

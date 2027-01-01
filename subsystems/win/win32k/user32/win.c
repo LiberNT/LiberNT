@@ -26,6 +26,7 @@
 #include "wine/asm.h"
 #include "wine/exception.h"
 #include "wine/debug.h"
+#include <w32kshared.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(win);
 
@@ -37,7 +38,21 @@ static const char *debugstr_us( const UNICODE_STRING *us )
     return debugstr_wn( us->Buffer, us->Length / sizeof(WCHAR) );
 }
 
-#ifdef __i386__
+#if defined(__i386__) && defined(_MSC_VER) && !defined(__clang__)
+static __declspec(naked) LRESULT enum_callback_wrapper( WNDENUMPROC proc, HWND hwnd, LPARAM lparam )
+{
+    __asm
+    {
+        push ebp
+        mov ebp, esp
+        push [ebp+16]
+        push [ebp+12]
+        call [ebp+8]
+        leave
+        ret
+    }
+}
+#elif defined(__i386__)
 /* Some apps pass a non-stdcall proc to EnumChildWindows,
  * so we need a small assembly wrapper to call the proc.
  */
@@ -79,7 +94,7 @@ static BOOL enum_windows( HDESK desktop, HWND hwnd, DWORD tid, BOOL children,
         status = NtUserBuildHwndList( desktop, hwnd, children, TRUE, tid, size, list, &size );
         if (!status) break;
         HeapFree( GetProcessHeap(), 0, list );
-        if (status != STATUS_BUFFER_TOO_SMALL) return ret;
+        if (status != STATUS_BUFFER_TOO_SMALL) return desktop ? FALSE : ret;
     }
     for (i = 0; i < size && list[i] != HWND_BOTTOM; i++)
     {
@@ -279,7 +294,7 @@ static BOOL is_default_coord( int x )
 HWND WIN_CreateWindowEx( CREATESTRUCTW *cs, LPCWSTR className, HINSTANCE module, BOOL unicode )
 {
     WCHAR nameW[MAX_ATOM_LEN + 1];
-    UNICODE_STRING class = RTL_CONSTANT_STRING(nameW), version, window_name = {0};
+    UNICODE_STRING class = RTL_CONSTANT_STRING(nameW), version, base, window_name = {0};
     HWND hwnd, top_child = 0;
     MDICREATESTRUCTW mdi_cs;
     WNDCLASSEXW info;
@@ -292,7 +307,7 @@ HWND WIN_CreateWindowEx( CREATESTRUCTW *cs, LPCWSTR className, HINSTANCE module,
     if (!NtUserGetClassInfoEx( module, &class, &info, NULL, FALSE ))
     {
         TRACE( "%s %p -> not found\n", debugstr_us(&class), module );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         SetLastError( ERROR_CANNOT_FIND_WND_CLASS );
 #else
         SetLastError( ERROR_CLASS_DOES_NOT_EXIST );
@@ -366,7 +381,7 @@ HWND WIN_CreateWindowEx( CREATESTRUCTW *cs, LPCWSTR className, HINSTANCE module,
                 {
                     /* if the new window is maximized don't bother repainting */
                     SendMessageW( top_child, WM_SETREDRAW, FALSE, 0 );
-                    NtUserShowWindow( top_child, SW_SHOWNORMAL );
+                    NtUserMinMaximize( top_child, SW_SHOWNORMAL, TRUE );
                     SendMessageW( top_child, WM_SETREDRAW, TRUE, 0 );
                 }
                 else NtUserShowWindow( top_child, SW_SHOWNORMAL );
@@ -410,11 +425,14 @@ HWND WIN_CreateWindowEx( CREATESTRUCTW *cs, LPCWSTR className, HINSTANCE module,
     if (!menu && info.lpszMenuName && (cs->style & (WS_CHILD | WS_POPUP)) != WS_CHILD)
         menu = LoadMenuW( cs->hInstance, info.lpszMenuName );
 
-    hwnd = NtUserCreateWindowEx( cs->dwExStyle, &class, NULL, &window_name, cs->style,
+    base = get_class_base_name( &class, &version );
+    hwnd = NtUserCreateWindowEx( cs->dwExStyle, &base, &class, &window_name, cs->style,
                                  cs->x, cs->y, cs->cx, cs->cy, cs->hwndParent, menu, module,
                                  cs->lpCreateParams, 0, cs->hInstance, className, !unicode );
     if (!hwnd && menu && menu != cs->hMenu) NtUserDestroyMenu( menu );
     if (!unicode && window_name.Buffer != name_buf) RtlFreeUnicodeString( &window_name );
+    if (hwnd && (cs->dwExStyle & WS_EX_MDICHILD) && (cs->style & WS_VISIBLE))
+        MDI_ChildCreated( cs->hwndParent, hwnd );
     return hwnd;
 }
 
@@ -489,8 +507,13 @@ HWND WINAPI DECLSPEC_HOTPATCH CreateWindowExW( DWORD exStyle, LPCWSTR className,
  */
 BOOL WINAPI CloseWindow( HWND hwnd )
 {
+    if (!IsWindow( hwnd ))
+    {
+        SetLastError( ERROR_INVALID_WINDOW_HANDLE );
+        return FALSE;
+    }
     if (GetWindowLongW( hwnd, GWL_STYLE ) & WS_CHILD) return FALSE;
-    NtUserShowWindow( hwnd, SW_MINIMIZE );
+    NtUserShowWindow( hwnd, SW_SHOWMINIMIZED );
     return TRUE;
 }
 
@@ -613,16 +636,6 @@ DPI_AWARENESS_CONTEXT WINAPI GetDpiAwarenessContextForProcess(HANDLE process)
     return LongToHandle( NtUserGetProcessDpiAwarenessContext( process ) );
 }
 
-/***********************************************************************
- *		GetWindowDpiHostingBehavior  (USER32.@)
- */
-DPI_HOSTING_BEHAVIOR WINAPI GetWindowDpiHostingBehavior( HWND hwnd )
-{
-    FIXME("(%p): stub\n", hwnd);
-    return DPI_HOSTING_BEHAVIOR_DEFAULT;
-}
-
-
 static LONG_PTR get_window_long_ptr( HWND hwnd, int offset, LONG_PTR ret, BOOL ansi )
 {
     if (offset == DWLP_DLGPROC && NtUserGetDialogInfo( hwnd ))
@@ -659,8 +672,7 @@ UINT WINAPI GetDpiForWindow( HWND hwnd )
  */
 BOOL WINAPI GetWindowRect( HWND hwnd, RECT *rect )
 {
-    UINT dpi = NTUSER_DPI_CONTEXT_GET_DPI( (UINT_PTR)GetThreadDpiAwarenessContext() );
-    BOOL ret = NtUserGetWindowRect( hwnd, rect, dpi );
+    BOOL ret = NtUserGetWindowRect( hwnd, rect, 0 );
     if (ret) TRACE( "hwnd %p %s\n", hwnd, wine_dbgstr_rect(rect) );
     return ret;
 }
@@ -702,8 +714,7 @@ int WINAPI GetWindowRgnBox( HWND hwnd, RECT *rect )
  */
 BOOL WINAPI GetClientRect( HWND hwnd, RECT *rect )
 {
-    UINT dpi = NTUSER_DPI_CONTEXT_GET_DPI( (UINT_PTR)GetThreadDpiAwarenessContext() );
-    return NtUserGetClientRect( hwnd, rect, dpi );
+    return NtUserGetClientRect( hwnd, rect, 0 );
 }
 
 
@@ -746,8 +757,7 @@ HWND WINAPI ChildWindowFromPointEx( HWND parent, POINT pt, UINT flags )
  */
 INT WINAPI MapWindowPoints( HWND hwnd_from, HWND hwnd_to, POINT *points, UINT count )
 {
-    UINT dpi = NTUSER_DPI_CONTEXT_GET_DPI( (UINT_PTR)GetThreadDpiAwarenessContext() );
-    return NtUserMapWindowPoints( hwnd_from, hwnd_to, points, count, dpi );
+    return NtUserMapWindowPoints( hwnd_from, hwnd_to, points, count, 0 );
 }
 
 
@@ -848,7 +858,7 @@ WORD WINAPI GetWindowWord( HWND hwnd, INT offset )
  *		GetWindowLongA (USER32.@)
  */
 
-#ifdef __i386__
+#if defined(__i386__) && !defined(_MSC_VER)
 
 /* This wrapper is here to workaround a ntlea quirk. First of all, ntlea
  * checks whether GetWindowLongA starts with the Win32 hotpatchable prologue,
@@ -924,6 +934,11 @@ LONG WINAPI GetWindowLongW( HWND hwnd, INT offset )
  */
 LONG WINAPI DECLSPEC_HOTPATCH SetWindowLongA( HWND hwnd, INT offset, LONG newval )
 {
+    if (W32K_IS_CONTROL_DATA_OFFSET( offset ))
+    {
+        SetLastError( ERROR_INVALID_INDEX );
+        return 0;
+    }
     switch (offset)
     {
 #ifdef _WIN64
@@ -1016,6 +1031,11 @@ LONG WINAPI DECLSPEC_HOTPATCH SetWindowLongW(
     LONG newval /* [in] new value of location */
 )
 {
+    if (W32K_IS_CONTROL_DATA_OFFSET( offset ))
+    {
+        SetLastError( ERROR_INVALID_INDEX );
+        return 0;
+    }
     switch (offset)
     {
 #ifdef _WIN64
@@ -1121,7 +1141,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH SetWindowTextA( HWND hwnd, LPCSTR lpString )
     if (!WIN_IsCurrentProcess( hwnd ))
         WARN( "setting text %s of other process window %p should not use SendMessage\n",
                debugstr_a(lpString), hwnd );
-    return (BOOL)SendMessageA( hwnd, WM_SETTEXT, 0, (LPARAM)lpString );
+    return IsWindow( hwnd ) && SendMessageA( hwnd, WM_SETTEXT, 0, (LPARAM)lpString ) >= 0;
 }
 
 
@@ -1138,7 +1158,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH SetWindowTextW( HWND hwnd, LPCWSTR lpString )
     if (!WIN_IsCurrentProcess( hwnd ))
         WARN( "setting text %s of other process window %p should not use SendMessage\n",
                debugstr_w(lpString), hwnd );
-    return (BOOL)SendMessageW( hwnd, WM_SETTEXT, 0, (LPARAM)lpString );
+    return IsWindow( hwnd ) && SendMessageW( hwnd, WM_SETTEXT, 0, (LPARAM)lpString ) >= 0;
 }
 
 
@@ -1218,9 +1238,12 @@ BOOL WINAPI IsWindowVisible( HWND hwnd )
  */
 BOOL WINAPI IsWindowArranged( HWND hwnd )
 {
-    FIXME( "hwnd %p stub.\n", hwnd );
-
-    return FALSE;
+    if (!IsWindow( hwnd ))
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    return NtUserCallHwnd( hwnd, NtUserCallHwnd_IsWindowArranged );
 }
 
 
@@ -1548,6 +1571,11 @@ LONG_PTR WINAPI GetWindowLongPtrA( HWND hwnd, INT offset )
  */
 LONG_PTR WINAPI SetWindowLongPtrW( HWND hwnd, INT offset, LONG_PTR newval )
 {
+    if (W32K_IS_CONTROL_DATA_OFFSET( offset ))
+    {
+        SetLastError( ERROR_INVALID_INDEX );
+        return 0;
+    }
     if (offset == DWLP_DLGPROC && NtUserGetDialogInfo( hwnd ))
         return set_dialog_proc( hwnd, newval, FALSE );
 
@@ -1559,6 +1587,11 @@ LONG_PTR WINAPI SetWindowLongPtrW( HWND hwnd, INT offset, LONG_PTR newval )
  */
 LONG_PTR WINAPI SetWindowLongPtrA( HWND hwnd, INT offset, LONG_PTR newval )
 {
+    if (W32K_IS_CONTROL_DATA_OFFSET( offset ))
+    {
+        SetLastError( ERROR_INVALID_INDEX );
+        return 0;
+    }
     if (offset == DWLP_DLGPROC && NtUserGetDialogInfo( hwnd ))
         return set_dialog_proc( hwnd, newval, TRUE );
 
@@ -1566,23 +1599,6 @@ LONG_PTR WINAPI SetWindowLongPtrA( HWND hwnd, INT offset, LONG_PTR newval )
 }
 
 #endif /* _WIN64 */
-
-/*****************************************************************************
- *              SetWindowDisplayAffinity (USER32.@)
- */
-BOOL WINAPI SetWindowDisplayAffinity(HWND hwnd, DWORD affinity)
-{
-    FIXME("(%p, %lu): stub\n", hwnd, affinity);
-
-    if (!hwnd)
-    {
-        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
-        return FALSE;
-    }
-
-    SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-    return FALSE;
-}
 
 static BOOL should_move_window( HWND window, HWND parent, DWORD flags )
 {
@@ -1719,7 +1735,7 @@ WORD WINAPI TileWindows( HWND parent, UINT flags, const RECT *rect, UINT count, 
             ++tile_count;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!tile_count)
     {
         HeapFree( GetProcessHeap(), 0, children );

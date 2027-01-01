@@ -60,9 +60,9 @@ W32kClockFrameStarted(
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
 
-    if (State->ClockTargetPdev != Pdev)
+    if (State->ClockTargetDisplay != Pdev->DeviceNumber + 1)
     {
-        State->ClockTargetPdev = Pdev;
+        State->ClockTargetDisplay = Pdev->DeviceNumber + 1;
         State->ClockTargetKnown = FALSE;
         if (NT_SUCCESS(RtlStringCbPrintfW(Device, sizeof(Device), L"\\\\.\\DISPLAY%lu", Pdev->DeviceNumber + 1)) &&
             NT_SUCCESS(W32kQueryDisplaySource(Device, &Luid, &Source)))

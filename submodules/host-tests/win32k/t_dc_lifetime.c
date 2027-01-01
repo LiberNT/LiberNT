@@ -1,12 +1,13 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     DC services read the DC only while they hold their own reference to it
+ * PURPOSE:     DC services hold their own reference to the DC, and a display DC follows the mode of its display
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "subsystems/win/win32k/win32kfull/gdi/dc.c"
 #include <hostrt.h>
+#include "unscaled.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -130,7 +131,55 @@ INT NTAPI W32kRgnComplexity(const W32K_RGN *Rgn)
 
 KPROCESSOR_MODE NTAPI ExGetPreviousMode(VOID) { return KernelMode; }
 VOID NTAPI W32kSetLastError(ULONG Error) { (VOID)Error; }
+VOID NTAPI W32kSelectGdiObject(PVOID Object) { (VOID)Object; }
+VOID NTAPI W32kUnselectGdiObject(PVOID Object) { (VOID)Object; }
+VOID W32kFontReleaseDc(PW32K_DC Dc) { (VOID)Dc; }
 VOID W32kResetDcBounds(PRECT Bounds) { RtlZeroMemory(Bounds, sizeof(*Bounds)); }
+
+static W32K_SURFACE Primary;
+static W32K_PDEV Display;
+static ULONG ModeLocks;
+
+VOID NTAPI W32kAcquireDynamicModeChangeLockShared(VOID) { ModeLocks++; }
+VOID NTAPI W32kReleaseDynamicModeChangeLockShared(VOID)
+{
+    HOST_CHECK(ModeLocks != 0);
+    ModeLocks--;
+}
+PW32K_PDEV NTAPI W32kGetPrimaryPdev(VOID) { return &Display; }
+VOID NTAPI W32kReferencePdev(PW32K_PDEV Pdev) { HOST_CHECK(Pdev == &Display); }
+VOID NTAPI W32kDereferencePdev(PW32K_PDEV Pdev) { HOST_CHECK(Pdev == &Display); }
+
+BOOLEAN NTAPI W32kRgnCombineRect(PW32K_RGN Dst, const W32K_RGN *A, const RECT *B, INT Mode)
+{
+    W32K_RGN Other;
+
+    W32kRgnSetRect(&Other, B->left, B->top, B->right, B->bottom);
+    return W32kRgnCombine(Dst, A, &Other, Mode);
+}
+
+static VOID SetMode(LONG Width, LONG Height)
+{
+    Primary.SurfObj.sizlBitmap.cx = Width;
+    Primary.SurfObj.sizlBitmap.cy = Height;
+    Display.PrimarySurface = Width != 0 ? &Primary : NULL;
+    Display.Enabled = Width != 0;
+    Display.ModeGeneration++;
+}
+
+static VOID CheckClipBoxAt(int Line, HDC Handle, LONG Left, LONG Top, LONG Right, LONG Bottom)
+{
+    INT Complexity;
+    RECT Box;
+
+    Complexity = NtGdiGetAppClipBox(Handle, &Box);
+    HOST_CHECK_MSG(Complexity == (Left < Right ? SIMPLEREGION : NULLREGION), "line %d: complexity %d", Line, Complexity);
+    HOST_CHECK_MSG(Box.left == Left && Box.top == Top && Box.right == Right && Box.bottom == Bottom,
+                   "line %d: box %ld,%ld-%ld,%ld, wanted %ld,%ld-%ld,%ld", Line, (long)Box.left, (long)Box.top,
+                   (long)Box.right, (long)Box.bottom, (long)Left, (long)Top, (long)Right, (long)Bottom);
+    HOST_CHECK(ModeLocks == 0);
+}
+#define CheckClipBox(...) CheckClipBoxAt(__LINE__, __VA_ARGS__)
 
 static HDC CreateDisplayDc(VOID)
 {
@@ -142,7 +191,7 @@ static HDC CreateDisplayDc(VOID)
 
     FakeObject = NULL;
     FakeDeleted = FALSE;
-    Dc = W32kCreateDc(W32kDcDisplay, NULL, TRUE, &Handle);
+    Dc = W32kCreateDc(W32kDcDisplay, NULL, 0, TRUE, &Handle);
     HOST_CHECK(Dc != NULL);
     W32kRgnSetRect(&Vis, 100, 50, 300, 250);
     W32kSetDcVisibleRegion(Dc, &Vis, &Device);
@@ -201,9 +250,50 @@ static VOID TestDisabledDc(VOID)
     HOST_CHECK(NtGdiGetAppClipBox(Handle, &Box) == SIMPLEREGION);
 }
 
+static VOID TestModeChange(VOID)
+{
+    static const RECT Window = { 100, 50, 1300, 850 };
+    W32K_RGN Vis;
+    PW32K_DC Dc;
+    HDC Handle;
+
+    SetMode(1280, 800);
+    FakeObject = NULL;
+    FakeDeleted = FALSE;
+    Dc = W32kCreateDc(W32kDcDisplay, &Display, 0, TRUE, &Handle);
+    HOST_CHECK(Dc != NULL);
+    CheckClipBox(Handle, 0, 0, 1280, 800);
+    SetMode(1024, 768);
+    CheckClipBox(Handle, 0, 0, 1024, 768);
+    SetMode(1920, 1080);
+    CheckClipBox(Handle, 0, 0, 1920, 1080);
+    HOST_CHECK(NtGdiGetDeviceWidth(Handle) == 1920);
+    SetMode(1080, 1920);
+    CheckClipBox(Handle, 0, 0, 1080, 1920);
+    HOST_CHECK(NtGdiGetDeviceWidth(Handle) == 1080);
+    SetMode(0, 0);
+    CheckClipBox(Handle, 0, 0, 0, 0);
+    SetMode(1280, 800);
+    CheckClipBox(Handle, 0, 0, 1280, 800);
+
+    /* The window manager gives the DC of a window its new region */
+    Dc->Dce = (struct _W32K_DCE *)&Window;
+    W32kRgnSetRect(&Vis, Window.left, Window.top, 1280, 800);
+    W32kSetDcVisibleRegion(Dc, &Vis, &Window);
+    CheckClipBox(Handle, 0, 0, 1180, 750);
+    SetMode(1024, 768);
+    CheckClipBox(Handle, 0, 0, 924, 718);
+    SetMode(1920, 1080);
+    CheckClipBox(Handle, 0, 0, 924, 718);
+    W32kRgnSetRect(&Vis, Window.left, Window.top, Window.right, Window.bottom);
+    W32kSetDcVisibleRegion(Dc, &Vis, &Window);
+    CheckClipBox(Handle, 0, 0, 1200, 800);
+}
+
 int main(void)
 {
     TestAppClipBox();
+    TestModeChange();
     TestDisabledDc();
     return HOST_CHECK_DONE();
 }

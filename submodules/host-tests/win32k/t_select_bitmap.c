@@ -61,6 +61,17 @@ VOID NTAPI W32kDereferenceGdiObject(PVOID Object)
     Header->References--;
 }
 
+VOID NTAPI W32kSelectGdiObject(PVOID Object)
+{
+    HOST_CHECK(InterlockedIncrement(&((PW32K_GDI_OBJECT)Object)->Selections) > 0);
+}
+
+VOID NTAPI W32kUnselectGdiObject(PVOID Object)
+{
+    HOST_CHECK(InterlockedDecrement(&((PW32K_GDI_OBJECT)Object)->Selections) >= 0);
+    W32kDereferenceGdiObject(Object);
+}
+
 PVOID NTAPI W32kGetStockGdiObject(ULONG Index)
 {
     if (Index == W32K_DEFAULT_BITMAP)
@@ -123,28 +134,28 @@ TestStockBitmapIsCountedPerDc(VOID)
     HBITMAP BitmapHandle;
     HGDIOBJ Previous;
 
-    First = W32kCreateDc(W32kDcMemory, NULL, TRUE, &FirstHandle);
-    Second = W32kCreateDc(W32kDcMemory, NULL, TRUE, &SecondHandle);
+    First = W32kCreateDc(W32kDcMemory, NULL, 0, TRUE, &FirstHandle);
+    Second = W32kCreateDc(W32kDcMemory, NULL, 0, TRUE, &SecondHandle);
     HOST_CHECK(First != NULL && Second != NULL);
-    HOST_CHECK(StockBitmap.SelectCount == 2);
+    HOST_CHECK(StockBitmap.Surface.Header.Selections == 2);
     Bitmap = NewBitmap(&BitmapHandle);
 
     Previous = NtGdiSelectBitmap(SecondHandle, BitmapHandle);
     HOST_CHECK(Previous == (HGDIOBJ)((ULONG_PTR)StockBitmap.Surface.Header.Handle | W32K_GDI_HANDLE_STOCK));
-    HOST_CHECK(Bitmap->SelectCount == 1);
-    HOST_CHECK(StockBitmap.SelectCount == 1);
+    HOST_CHECK(Bitmap->Surface.Header.Selections == 1);
+    HOST_CHECK(StockBitmap.Surface.Header.Selections == 1);
     HOST_CHECK_MSG(NtGdiSelectBitmap(FirstHandle, BitmapHandle) == NULL, "a bitmap went into two DCs");
 
     HOST_CHECK(NtGdiSelectBitmap(SecondHandle, Previous) == BitmapHandle);
-    HOST_CHECK(Bitmap->SelectCount == 0);
-    HOST_CHECK_MSG(StockBitmap.SelectCount == 2,
-                   "the stock bitmap held by one other DC is counted %ld times after going back into a second one",
-                   StockBitmap.SelectCount);
+    HOST_CHECK(Bitmap->Surface.Header.Selections == 0);
+    HOST_CHECK_MSG(StockBitmap.Surface.Header.Selections == 2,
+                   "the stock bitmap held by one other DC is counted %d times after going back into a second one",
+                   (int)StockBitmap.Surface.Header.Selections);
 
     W32kCleanupDc(&Second->Header);
-    HOST_CHECK(StockBitmap.SelectCount == 1);
+    HOST_CHECK(StockBitmap.Surface.Header.Selections == 1);
     W32kCleanupDc(&First->Header);
-    HOST_CHECK(StockBitmap.SelectCount == 0);
+    HOST_CHECK(StockBitmap.Surface.Header.Selections == 0);
 }
 
 static
@@ -156,15 +167,15 @@ TestStockBitmapFromNoOtherDc(VOID)
     HBITMAP BitmapHandle;
     HGDIOBJ Previous;
 
-    Dc = W32kCreateDc(W32kDcMemory, NULL, TRUE, &Handle);
-    HOST_CHECK(StockBitmap.SelectCount == 1);
+    Dc = W32kCreateDc(W32kDcMemory, NULL, 0, TRUE, &Handle);
+    HOST_CHECK(StockBitmap.Surface.Header.Selections == 1);
     NewBitmap(&BitmapHandle);
     Previous = NtGdiSelectBitmap(Handle, BitmapHandle);
-    HOST_CHECK(StockBitmap.SelectCount == 0);
+    HOST_CHECK(StockBitmap.Surface.Header.Selections == 0);
     HOST_CHECK(NtGdiSelectBitmap(Handle, Previous) == BitmapHandle);
-    HOST_CHECK(StockBitmap.SelectCount == 1);
+    HOST_CHECK(StockBitmap.Surface.Header.Selections == 1);
     W32kCleanupDc(&Dc->Header);
-    HOST_CHECK(StockBitmap.SelectCount == 0);
+    HOST_CHECK(StockBitmap.Surface.Header.Selections == 0);
 }
 
 int main(void)

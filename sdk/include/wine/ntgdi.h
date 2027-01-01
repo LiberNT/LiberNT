@@ -20,7 +20,7 @@
 #define _NTGDI_
 
 #include <wingdi.h>
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <wine/winternl.h>
 #else
 #include <winternl.h>
@@ -29,7 +29,7 @@
 #include <ddk/d3dkmthk.h>
 
 #ifndef W32KAPI
-# if defined(__REACTOS__) && (defined(_GDI32_) || defined(_W32KCLIENT_))
+# if defined(__LIBERNT__) && (defined(_GDI32_) || defined(_W32KCLIENT_))
 #  define W32KAPI
 # elif defined(_WIN32U_) || defined(WINE_UNIX_LIB)
 #  define W32KAPI DECLSPEC_EXPORT
@@ -574,7 +574,7 @@ W32KAPI BOOL     WINAPI NtGdiHLSurfSetInformation( HANDLE surface, ULONG info_cl
 W32KAPI NTSTATUS WINAPI NtGdiDdCreateFullscreenSprite( HDC hdc, COLORREF key, HANDLE * sprite, HDC * sprite_dc );
 W32KAPI NTSTATUS WINAPI NtGdiDdDestroyFullscreenSprite( HDC hdc, HANDLE sprite );
 W32KAPI NTSTATUS WINAPI NtGdiDdNotifyFullscreenSpriteUpdate( HDC hdc, HANDLE sprite );
-W32KAPI NTSTATUS WINAPI NtGdiGetPhysicalMonitorFromTarget( void );
+W32KAPI NTSTATUS WINAPI NtGdiGetPhysicalMonitorFromTarget( void *reserved1, void *reserved2, void *reserved3, void *reserved4 );
 W32KAPI BOOL     WINAPI NtGdiBRUSHOBJ_DeleteRbrush( void * pbo, void * pboB );
 W32KAPI HANDLE   WINAPI NtGdiBRUSHOBJ_hGetColorTransform( void * pbo );
 W32KAPI void *   WINAPI NtGdiBRUSHOBJ_pvAllocRbrush( void * pbo, ULONG cj );

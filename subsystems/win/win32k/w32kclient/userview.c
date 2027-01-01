@@ -36,7 +36,26 @@ static
 const W32K_CLIENT_INFO *
 W32kClientInfo(VOID)
 {
-    return (const W32K_CLIENT_INFO *)((const UCHAR *)NtUserGetThreadInfo() + W32K_CLIENT_INFO_OFFSET);
+    const W32K_CLIENT_INFO *Info =
+        (const W32K_CLIENT_INFO *)((const UCHAR *)NtUserGetThreadInfo() + W32K_CLIENT_INFO_OFFSET);
+
+    /* The first call of a thread connects it to its desktop */
+    if (Info->Version == 0)
+        NtUserGetThreadState(0);
+    return Info;
+}
+
+static
+BOOLEAN
+W32kClientMayUseHandle(
+    HANDLE Handle)
+{
+    const UCHAR *Header = (const UCHAR *)NtUserGetThreadInfo();
+    ULONG Offset = FIELD_OFFSET(W32K_CLIENT_HEADER, ThreadFlags);
+
+    if (Header != (const UCHAR *)NtCurrentTeb()->Win32ClientInfo)
+        Offset = W32K_CLIENT_THREAD_FLAGS_OFFSET64;
+    return !(*(const ULONG *)(Header + Offset) & W32K_CLIENT_JOB_RESTRICTED) || NtUserValidateHandleSecure(Handle);
 }
 
 static
@@ -57,7 +76,9 @@ W32kClientHandleEntry(
     Entry = &Shared->Handles[Index];
     if (Entry->Type != Type || (Entry->Flags & W32K_USER_HANDLE_DESTROYED))
         return NULL;
-    if (Unique != 0 && Unique != 0xFFFF && Unique != Entry->Unique)
+    if (Unique != Entry->Unique && Unique != 0xFFFF && (Unique != 0 || sizeof(PVOID) != sizeof(ULONG)))
+        return NULL;
+    if (!W32kClientMayUseHandle(Handle))
         return NULL;
     return Entry;
 }
@@ -242,6 +263,151 @@ W32kClientOwnedWindowHandle(
     return (HWND)W32K_MAKE_USER_HANDLE(W32K_USER_HANDLE_INDEX(Window), Entry->Unique);
 }
 
+static
+BOOL
+W32kClientReadExtra(
+    const VOID *Base,
+    LONG Extra,
+    INT Offset,
+    SIZE_T Size,
+    PULONG_PTR Value)
+{
+    *Value = 0;
+    if (Offset < 0 || Offset > Extra || (SIZE_T)(Extra - Offset) < Size)
+    {
+        SetLastError(ERROR_INVALID_INDEX);
+        return FALSE;
+    }
+    memcpy(Value, (const UCHAR *)Base + Offset, Size);
+    return TRUE;
+}
+
+/* What a builtin control lets programs see of its own extra bytes */
+static
+ULONG_PTR
+W32kClientReadControlExtra(
+    const W32K_WINDOW_VIEW *View,
+    INT Offset,
+    SIZE_T Size)
+{
+    if (Offset == 0)
+    {
+        if (View->Fnid == (W32K_FNID_BUILTIN | W32kProcButton) && Size == sizeof(WORD))
+            return (WORD)View->ControlData[0];
+        if (View->Fnid == (W32K_FNID_BUILTIN | W32kProcEdit) && Size == sizeof(ULONG_PTR))
+            return (ULONG_PTR)View->ControlData[0];
+        if (View->Fnid == (W32K_FNID_BUILTIN | W32kProcEdit) && Size == sizeof(ULONG))
+            return (ULONG)View->ControlData[0];
+        if (View->Fnid == (W32K_FNID_BUILTIN | W32kProcMDIClient))
+            return 0;
+    }
+    SetLastError(ERROR_INVALID_INDEX);
+    return 0;
+}
+
+/* The state user32 keeps for a builtin control in one of its windows */
+ULONG_PTR
+W32kClientGetControlData(
+    HWND Window,
+    ULONG Index)
+{
+    const W32K_WINDOW_VIEW *View = W32kClientWindowView(Window);
+
+    return View != NULL ? (ULONG_PTR)View->ControlData[Index] : 0;
+}
+
+BOOL
+W32kClientIsListBox(
+    HWND Window)
+{
+    const W32K_WINDOW_VIEW *View = W32kClientWindowView(Window);
+
+    return View != NULL && View->Fnid == (W32K_FNID_BUILTIN | W32kProcListBox);
+}
+
+ULONG_PTR
+W32kClientSetControlData(
+    HWND Window,
+    ULONG Index,
+    ULONG_PTR Value)
+{
+    return NtUserSetWindowLongPtr(Window, W32K_GWLP_CONTROL_DATA + (INT)Index, Value, FALSE);
+}
+
+static
+ULONG_PTR
+W32kClientGetWindowLong(
+    HWND Window,
+    INT Offset,
+    SIZE_T Size,
+    BOOL Ansi)
+{
+    const W32K_WINDOW_VIEW *View = W32kClientValidView(Window);
+    const W32K_WINDOW_VIEW *Parent;
+    ULONG_PTR Value;
+
+    if (View == NULL)
+        return 0;
+    if (Offset >= 0)
+    {
+        if (Offset < W32kControlExtraBytes(View->Fnid))
+            return W32kClientReadControlExtra(View, Offset, Size);
+        W32kClientReadExtra(View + 1, View->WindowExtra, Offset, Size, &Value);
+        return Value;
+    }
+
+    switch (Offset)
+    {
+    case GWL_STYLE:
+        return View->Style;
+    case GWL_EXSTYLE:
+        return View->ExStyle;
+    case GWLP_ID:
+        return (ULONG_PTR)View->Id;
+    case GWLP_HINSTANCE:
+        return (ULONG_PTR)View->Instance;
+    case GWLP_USERDATA:
+        return (ULONG_PTR)View->UserData;
+    case GWLP_HWNDPARENT:
+        Parent = W32kClientWindowView(UlongToHandle(View->Parent));
+        return (Parent != NULL && !(Parent->Flags & W32K_WINDOW_DESKTOP)) ? View->Parent : View->Owner;
+    case GWLP_WNDPROC:
+        if (View->ProcIndex < 0 && !(View->Flags & W32K_WINDOW_UNICODE) == !!Ansi &&
+            W32kClientOwnedWindowHandle(Window, FALSE) != NULL)
+        {
+            return (ULONG_PTR)View->WindowProc;
+        }
+        return NtUserGetCPD(Window, W32K_CPD_WINDOW | (Ansi ? W32K_CPD_ANSI : 0), 0);
+    default:
+        SetLastError(ERROR_INVALID_INDEX);
+        return 0;
+    }
+}
+
+/* An MDI client's state is marked by its handle, so that no other control's state is taken for it */
+#define W32K_CLIENT_MDI_MARK(Window) ((ULONG_PTR)0x4D444900 ^ HandleToUlong(Window))
+
+static
+ULONG_PTR
+W32kClientMdiInfo(
+    HWND Window,
+    const W32K_WINDOW_VIEW *View)
+{
+    if ((ULONG_PTR)View->ControlData[1] != W32K_CLIENT_MDI_MARK(Window))
+        return 0;
+    return (ULONG_PTR)View->ControlData[0];
+}
+
+ULONG_PTR
+W32kClientSetMdiInfo(
+    HWND Window,
+    ULONG_PTR Info)
+{
+    W32kClientSetControlData(Window, 0, Info);
+    W32kClientSetControlData(Window, 1, Info != 0 ? W32K_CLIENT_MDI_MARK(Window) : 0);
+    return W32kClientGetControlData(Window, 0) == Info;
+}
+
 ULONG_PTR
 W32kClientCallHwnd(
     HWND Window,
@@ -277,6 +443,8 @@ W32kClientCallHwnd(
         return (View->Flags & W32K_WINDOW_UNICODE) != 0;
     case NtUserCallHwnd_IsWindowVisible:
         return W32kClientIsVisible(Window);
+    case NtUserCallHwnd_IsWindowArranged:
+        return (View->Flags & W32K_WINDOW_VIEW_ARRANGED) != 0;
     case NtUserCallHwnd_GetWindowTextLength:
         return View->TextLength;
     case NtUserCallHwnd_GetDpiForWindow:
@@ -292,73 +460,11 @@ W32kClientCallHwnd(
     case NtUserCallHwnd_GetDialogInfo:
         return (ULONG_PTR)View->DialogInfo;
     case NtUserCallHwnd_GetMDIClientInfo:
-        return (ULONG_PTR)View->MDIClientInfo;
+        return W32kClientMdiInfo(Window, View);
     case NtUserCallHwnd_GetWindowSysSubMenu:
         return View->SystemSubMenu;
     default:
         *Handled = FALSE;
-        return 0;
-    }
-}
-
-static
-BOOL
-W32kClientReadExtra(
-    const VOID *Base,
-    LONG Extra,
-    INT Offset,
-    SIZE_T Size,
-    PULONG_PTR Value)
-{
-    *Value = 0;
-    if (Offset < 0 || Offset > Extra || (SIZE_T)(Extra - Offset) < Size)
-    {
-        SetLastError(ERROR_INVALID_INDEX);
-        return FALSE;
-    }
-    memcpy(Value, (const UCHAR *)Base + Offset, Size);
-    return TRUE;
-}
-
-static
-ULONG_PTR
-W32kClientGetWindowLong(
-    HWND Window,
-    INT Offset,
-    SIZE_T Size)
-{
-    const W32K_WINDOW_VIEW *View = W32kClientValidView(Window);
-    ULONG_PTR Value;
-
-    if (View == NULL)
-        return 0;
-    if (Offset >= 0)
-    {
-        /* FIXME: the extra bytes a builtin control keeps its state in stay readable once its procedure has run; Windows refuses them with ERROR_INVALID_INDEX */
-        W32kClientReadExtra(View + 1, View->WindowExtra, Offset, Size, &Value);
-        return Value;
-    }
-
-    switch (Offset)
-    {
-    case GWL_STYLE:
-        return View->Style;
-    case GWL_EXSTYLE:
-        return View->ExStyle;
-    case GWLP_ID:
-        return (ULONG_PTR)View->Id;
-    case GWLP_HINSTANCE:
-        return (ULONG_PTR)View->Instance;
-    case GWLP_USERDATA:
-        return (ULONG_PTR)View->UserData;
-    case GWLP_HWNDPARENT:
-        return (View->Style & WS_CHILD) ? View->Parent : View->Owner;
-    case GWLP_WNDPROC:
-        /* FIXME: a builtin procedure is returned as its handle, and a procedure of the other character set as it is */
-        return View->ProcIndex >= 0 ? (ULONG_PTR)(View->ProcIndex | (W32K_WINPROC_HANDLE << 16)) :
-                                      (ULONG_PTR)View->WindowProc;
-    default:
-        SetLastError(ERROR_INVALID_INDEX);
         return 0;
     }
 }
@@ -412,16 +518,36 @@ W32kClientGetClassLong(
     case GCLP_MENUNAME:
         return (ULONG_PTR)(Ansi ? Class->MenuNameA : Class->MenuNameW);
     case GCLP_WNDPROC:
-        /* FIXME: as GWLP_WNDPROC, builtin procedures come back as their handles */
-        return Class->ProcIndex >= 0 ? (ULONG_PTR)(Class->ProcIndex | (W32K_WINPROC_HANDLE << 16)) :
-                                       (ULONG_PTR)Class->WindowProc;
+        if (Class->ProcIndex < 0 && !(Class->Flags & W32K_CLASS_ANSI) == !Ansi &&
+            W32kClientOwnedWindowHandle(Window, FALSE) != NULL)
+        {
+            return (ULONG_PTR)Class->WindowProc;
+        }
+        return NtUserGetCPD(Window, W32K_CPD_CLASS | (Ansi ? W32K_CPD_ANSI : 0), 0);
     default:
         SetLastError(ERROR_INVALID_INDEX);
         return 0;
     }
 }
 
-/* GW_ENABLEDPOPUP: the first enabled popup the window owns, in GW_HWNDNEXT order from the top, else the window */
+static
+BOOL
+W32kClientOwns(
+    HWND Window,
+    const W32K_WINDOW_VIEW *Owned)
+{
+    ULONG Depth = 0;
+
+    while (Owned != NULL && Owned->Owner != 0 && Depth++ < 0x100)
+    {
+        if (UlongToHandle(Owned->Owner) == Window)
+            return TRUE;
+        Owned = W32kClientWindowView(UlongToHandle(Owned->Owner));
+    }
+    return FALSE;
+}
+
+/* GW_ENABLEDPOPUP: the first enabled popup that the window owns, itself or through an owned window, from the top */
 static
 HWND
 W32kClientEnabledPopup(
@@ -433,11 +559,11 @@ W32kClientEnabledPopup(
     HWND Handle;
     ULONG Depth = 0;
 
-    if (View->Style & WS_CHILD)
-        return Window;
+    if ((View->Style & (WS_POPUP | WS_CHILD)) == WS_CHILD)
+        return NULL;
     Desktop = W32kClientWindowView(UlongToHandle(View->Parent));
     if (Desktop == NULL)
-        return Window;
+        return NULL;
     /* FIXME: hidden popups are passed over, which the GetWindow documentation does not say */
     for (Handle = UlongToHandle(Desktop->FirstChild); Handle != NULL && Depth++ < 0x10000;
          Handle = UlongToHandle(Popup->Next))
@@ -445,11 +571,14 @@ W32kClientEnabledPopup(
         Popup = W32kClientWindowView(Handle);
         if (Popup == NULL)
             break;
-        if (UlongToHandle(Popup->Owner) == Window && (Popup->Style & WS_POPUP) &&
-            (Popup->Style & (WS_VISIBLE | WS_DISABLED)) == WS_VISIBLE)
+        if ((Popup->Style & (WS_POPUP | WS_CHILD)) != WS_CHILD &&
+            (Popup->Style & (WS_VISIBLE | WS_DISABLED)) == WS_VISIBLE &&
+            W32kClientOwns(Window, Popup))
+        {
             return Handle;
+        }
     }
-    return Window;
+    return NULL;
 }
 
 static
@@ -480,6 +609,7 @@ W32kClientGetRelative(
     case GW_ENABLEDPOPUP:
         return W32kClientEnabledPopup(Window, View);
     default:
+        SetLastError(ERROR_INVALID_GW_COMMAND);
         return NULL;
     }
 }
@@ -510,6 +640,7 @@ W32kClientOrigin(
     PBOOL Mirrored)
 {
     const W32K_WINDOW_VIEW *View;
+    ULONG VirtualDpi = W32kClientVirtualDpi();
 
     Origin->x = 0;
     Origin->y = 0;
@@ -523,6 +654,8 @@ W32kClientOrigin(
     *Mirrored = (View->ExStyle & WS_EX_LAYOUTRTL) != 0;
     Origin->x = *Mirrored ? View->ScreenClientRect.right : View->ScreenClientRect.left;
     Origin->y = View->ScreenClientRect.top;
+    if (VirtualDpi != 0)
+        W32kDpiPointToLogical(Origin, VirtualDpi);
     return TRUE;
 }
 
@@ -608,6 +741,7 @@ W32kClientCallHwndParam(
     POINT Offset;
     BOOL MirroredFrom;
     BOOL MirroredTo;
+    ULONG VirtualDpi;
     LONG Swap;
     UINT Index;
 
@@ -633,14 +767,30 @@ W32kClientCallHwndParam(
         return W32kClientGetScrollInfo(Window, (const struct get_scroll_info_params *)Parameter);
     case NtUserCallHwndParam_GetWindowLongA:
     case NtUserCallHwndParam_GetWindowLongW:
-        return (LONG)W32kClientGetWindowLong(Window, (INT)Parameter, sizeof(LONG));
+        /* A 64-bit program cannot read a pointer through 32 bits */
+        if (sizeof(LONG_PTR) != sizeof(LONG) && ((INT)Parameter == GWLP_WNDPROC || (INT)Parameter == GWLP_HINSTANCE ||
+                                                 (INT)Parameter == GWLP_HWNDPARENT))
+        {
+            if (W32kClientValidView(Window) != NULL)
+                SetLastError(ERROR_INVALID_INDEX);
+            return 0;
+        }
+        return (LONG)W32kClientGetWindowLong(Window, (INT)Parameter, sizeof(LONG),
+                                             Code == NtUserCallHwndParam_GetWindowLongA);
     case NtUserCallHwndParam_GetWindowLongPtrA:
     case NtUserCallHwndParam_GetWindowLongPtrW:
-        return W32kClientGetWindowLong(Window, (INT)Parameter, sizeof(LONG_PTR));
+        return W32kClientGetWindowLong(Window, (INT)Parameter, sizeof(LONG_PTR),
+                                       Code == NtUserCallHwndParam_GetWindowLongPtrA);
     case NtUserCallHwndParam_GetWindowWord:
+        if ((INT)Parameter < 0 && (INT)Parameter != GWLP_USERDATA)
+        {
+            if (W32kClientValidView(Window) != NULL)
+                SetLastError(ERROR_INVALID_INDEX);
+            return 0;
+        }
         if ((INT)Parameter < 0)
-            return (WORD)W32kClientGetWindowLong(Window, (INT)Parameter, sizeof(LONG_PTR));
-        return (WORD)W32kClientGetWindowLong(Window, (INT)Parameter, sizeof(WORD));
+            return (WORD)W32kClientGetWindowLong(Window, (INT)Parameter, sizeof(LONG_PTR), FALSE);
+        return (WORD)W32kClientGetWindowLong(Window, (INT)Parameter, sizeof(WORD), FALSE);
     case NtUserCallHwndParam_GetClassLongA:
     case NtUserCallHwndParam_GetClassLongW:
         return (DWORD)W32kClientGetClassLong(Window, (INT)Parameter, sizeof(DWORD),
@@ -658,18 +808,12 @@ W32kClientCallHwndParam(
         View = W32kClientValidView(Window);
         if (View == NULL || Rects == NULL || Rects->rect == NULL)
             return FALSE;
-        /* TODO: DPI scaling of the rectangles for Rects->dpi */
-        if (Code == NtUserCallHwndParam_GetWindowRect)
-        {
-            *Rects->rect = View->ScreenWindowRect;
-        }
-        else
-        {
-            Rects->rect->left = 0;
-            Rects->rect->top = 0;
-            Rects->rect->right = View->ScreenClientRect.right - View->ScreenClientRect.left;
-            Rects->rect->bottom = View->ScreenClientRect.bottom - View->ScreenClientRect.top;
-        }
+        *Rects->rect = Code == NtUserCallHwndParam_GetWindowRect ? View->ScreenWindowRect : View->ScreenClientRect;
+        VirtualDpi = W32kClientVirtualDpi();
+        if (VirtualDpi != 0)
+            W32kDpiRectToLogical(Rects->rect, VirtualDpi);
+        if (Code == NtUserCallHwndParam_GetClientRect)
+            OffsetRect(Rects->rect, -Rects->rect->left, -Rects->rect->top);
         return TRUE;
 
     case NtUserCallHwndParam_GetChildRect:
@@ -677,15 +821,22 @@ W32kClientCallHwndParam(
         if (View == NULL || Parameter == 0)
             return FALSE;
         *(RECT *)Parameter = View->WindowRect;
+        VirtualDpi = W32kClientVirtualDpi();
+        if (VirtualDpi != 0)
+            W32kDpiRectToLogical((RECT *)Parameter, VirtualDpi);
         return TRUE;
 
     case NtUserCallHwndParam_GetWindowThread:
         Entry = W32kClientWindowEntry(Window);
-        if (Entry == NULL)
+        if (Entry == NULL || W32K_USER_HANDLE_UNIQUE(Window) != Entry->Unique)
         {
             SetLastError(ERROR_INVALID_WINDOW_HANDLE);
             return 0;
         }
+        /* A desktop window has no thread in the table */
+        if (Entry->OwnerThreadId == 0 ||
+            ((Entry->Flags & W32K_USER_HANDLE_CONSOLE_OWNER) && Entry->OwnerProcessId != GetCurrentProcessId()))
+            return NtUserGetWindowThreadProcessId(Window, (DWORD *)Parameter);
         if (Parameter != 0)
             *(DWORD *)Parameter = Entry->OwnerProcessId;
         return Entry->OwnerThreadId;
@@ -702,7 +853,12 @@ W32kClientCallHwndParam(
     case NtUserCallHwndParam_ClientToScreen:
     case NtUserCallHwndParam_ScreenToClient:
         Point = (POINT *)Parameter;
-        if (Point == NULL || Window == NULL || !W32kClientOrigin(Window, &From, &MirroredFrom))
+        if (Window == NULL)
+        {
+            SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+            return FALSE;
+        }
+        if (Point == NULL || !W32kClientOrigin(Window, &From, &MirroredFrom))
             return FALSE;
         if (MirroredFrom)
             Point->x = From.x - Point->x;
@@ -747,11 +903,19 @@ W32kClientCallHwndParam(
         Class = W32kClientClassView(View);
         WindowInfo->rcWindow = View->ScreenWindowRect;
         WindowInfo->rcClient = View->ScreenClientRect;
+        VirtualDpi = W32kClientVirtualDpi();
+        if (VirtualDpi != 0)
+        {
+            W32kDpiRectToLogical(&WindowInfo->rcWindow, VirtualDpi);
+            W32kDpiRectToLogical(&WindowInfo->rcClient, VirtualDpi);
+        }
         WindowInfo->dwStyle = View->Style;
         WindowInfo->dwExStyle = View->ExStyle;
-        WindowInfo->dwWindowStatus = (View->Flags & W32K_WINDOW_VIEW_NCACTIVE) ? WS_ACTIVECAPTION : 0;
-        WindowInfo->cxWindowBorders = View->ScreenClientRect.left - View->ScreenWindowRect.left;
-        WindowInfo->cyWindowBorders = View->ScreenWindowRect.bottom - View->ScreenClientRect.bottom;
+        WindowInfo->dwWindowStatus = ((View->Flags & W32K_WINDOW_VIEW_NCACTIVE) ||
+                                      (HWND)NtUserGetThreadState(UserThreadStateActiveWindow) == Window) ?
+                                     WS_ACTIVECAPTION : 0;
+        WindowInfo->cxWindowBorders = WindowInfo->rcClient.left - WindowInfo->rcWindow.left;
+        WindowInfo->cyWindowBorders = WindowInfo->rcWindow.bottom - WindowInfo->rcClient.bottom;
         WindowInfo->atomWindowType = Class != NULL ? Class->Atom : 0;
         /* FIXME: the creator version is not recorded; 0x0400 is reported for every window */
         WindowInfo->wCreatorVersion = 0x0400;
@@ -763,6 +927,31 @@ W32kClientCallHwndParam(
     }
 }
 
+BOOL
+WINAPI
+IsWindowInDestroy(
+    HWND Window)
+{
+    const W32K_WINDOW_VIEW *View = W32kClientWindowView(Window);
+
+    return View != NULL && (View->Flags & W32K_WINDOW_DESTROYING);
+}
+
+DPI_HOSTING_BEHAVIOR
+WINAPI
+GetWindowDpiHostingBehavior(
+    HWND Window)
+{
+    const W32K_WINDOW_VIEW *View = W32kClientWindowView(Window);
+
+    if (View == NULL)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return DPI_HOSTING_BEHAVIOR_INVALID;
+    }
+    return (DPI_HOSTING_BEHAVIOR)View->DpiHosting;
+}
+
 DIALOG_CONTROL_DPI_CHANGE_BEHAVIORS
 WINAPI
 GetDialogControlDpiChangeBehavior(
@@ -772,7 +961,7 @@ GetDialogControlDpiChangeBehavior(
 
     if (View == NULL)
     {
-        SetLastError(ERROR_INVALID_HANDLE);
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return DCDC_DEFAULT;
     }
     return (DIALOG_CONTROL_DPI_CHANGE_BEHAVIORS)View->DialogControlDpiBehavior;

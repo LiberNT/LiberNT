@@ -204,6 +204,10 @@ PW32K_BITMAP W32kReferenceBitmap(HBITMAP Handle)
     return FakeBitmap;
 }
 
+PW32K_BITMAP W32kReferenceBitmapBits(HBITMAP Handle) { return W32kReferenceBitmap(Handle); }
+PW32K_BITMAP W32kReferenceBitmapInfo(HBITMAP Handle) { return W32kReferenceBitmap(Handle); }
+VOID W32kCompositionSurfaceDrawn(SURFOBJ *Surface, const RECTL *Drawn) { (VOID)Surface; (VOID)Drawn; }
+
 HBITMAP APIENTRY NtGdiCreateBitmap(INT Width, INT Height, UINT Planes, UINT BitsPerPixel, PBYTE Bits)
 {
     (VOID)Width;
@@ -213,6 +217,8 @@ HBITMAP APIENTRY NtGdiCreateBitmap(INT Width, INT Height, UINT Planes, UINT Bits
     (VOID)Bits;
     return NULL;
 }
+
+VOID NTAPI W32kSetLastError(ULONG Error) { (VOID)Error; }
 
 static
 VOID
@@ -251,6 +257,22 @@ FillHeader(
 }
 
 static
+HBITMAP
+CreateDibSection(
+    _In_opt_ HANDLE Section,
+    _In_ DWORD Offset,
+    _In_ const BITMAPINFO *Info,
+    _In_ UINT Usage,
+    _Out_opt_ PVOID *Bits)
+{
+    ULONG HeaderSize;
+
+    if (!NT_SUCCESS(W32kDibInfoBytes(Info, Usage, &HeaderSize)))
+        HeaderSize = 0;
+    return NtGdiCreateDIBSection(NULL, Section, Offset, Info, Usage, HeaderSize, 0, 0, Bits);
+}
+
+static
 VOID
 TestTopDownCompositorSurface(VOID)
 {
@@ -261,7 +283,7 @@ TestTopDownCompositorSurface(VOID)
 
     Reset();
     FillHeader(&Info.bmiHeader, 640, -480, 32, BI_RGB);
-    Bitmap = NtGdiCreateDIBSection(NULL, NULL, 0, &Info, DIB_RGB_COLORS, 0, 0, 0, &Bits);
+    Bitmap = CreateDibSection(NULL, 0, &Info, DIB_RGB_COLORS, &Bits);
     HOST_CHECK_MSG(Bitmap == (HBITMAP)FAKE_BITMAP_HANDLE, "a 32 bpp top-down BI_RGB DIB section is created");
     if (Bitmap == NULL)
         return;
@@ -300,7 +322,7 @@ TestBottomUpRows(VOID)
 
     Reset();
     FillHeader(&Info.bmiHeader, 3, 5, 24, BI_RGB);
-    Bitmap = NtGdiCreateDIBSection(NULL, NULL, 0, &Info, DIB_RGB_COLORS, 0, 0, 0, &Bits);
+    Bitmap = CreateDibSection(NULL, 0, &Info, DIB_RGB_COLORS, &Bits);
     HOST_CHECK(Bitmap != NULL);
     if (Bitmap == NULL)
         return;
@@ -321,7 +343,7 @@ TestSixteenBitsIsFiveFiveFive(VOID)
 
     Reset();
     FillHeader(&Info.bmiHeader, 4, 4, 16, BI_RGB);
-    Bitmap = NtGdiCreateDIBSection(NULL, NULL, 0, &Info, DIB_RGB_COLORS, 0, 0, 0, &Bits);
+    Bitmap = CreateDibSection(NULL, 0, &Info, DIB_RGB_COLORS, &Bits);
     HOST_CHECK(Bitmap != NULL);
     if (Bitmap == NULL)
         return;
@@ -347,7 +369,7 @@ TestIndexedColorTable(VOID)
     FillHeader(&Info.Header, 8, 8, 1, BI_RGB);
     Info.Colors[0] = (RGBQUAD){ 0x10, 0x20, 0x30, 0 };
     Info.Colors[1] = (RGBQUAD){ 0xF0, 0xE0, 0xD0, 0 };
-    Bitmap = NtGdiCreateDIBSection(NULL, NULL, 0, (PBITMAPINFO)&Info, DIB_RGB_COLORS, 0, 0, 0, &Bits);
+    Bitmap = CreateDibSection(NULL, 0, (PBITMAPINFO)&Info, DIB_RGB_COLORS, &Bits);
     HOST_CHECK(Bitmap != NULL);
     if (Bitmap == NULL)
         return;
@@ -373,17 +395,17 @@ TestRejectedHeaders(VOID)
     Info.Masks[0] = 0xFF0000;
     Info.Masks[1] = 0x00FF00;
     Info.Masks[2] = 0x0000FF;
-    HOST_CHECK_MSG(NtGdiCreateDIBSection(NULL, NULL, 0, (PBITMAPINFO)&Info, DIB_PAL_COLORS, 0, 0, 0, &Bits) == NULL,
+    HOST_CHECK_MSG(CreateDibSection(NULL, 0, (PBITMAPINFO)&Info, DIB_PAL_COLORS, &Bits) == NULL,
                    "bitfields cannot be palette indices");
-    HOST_CHECK(Bits == NULL);
-    HOST_CHECK(NtGdiCreateDIBSection(NULL, NULL, 0, (PBITMAPINFO)&Info, 3, 0, 0, 0, NULL) == NULL);
+    HOST_CHECK_MSG(Bits == (PVOID)(ULONG_PTR)1, "a refused DIB section changes the bits pointer");
+    HOST_CHECK(CreateDibSection(NULL, 0, (PBITMAPINFO)&Info, 3, NULL) == NULL);
     Info.Masks[1] = 0;
-    HOST_CHECK(NtGdiCreateDIBSection(NULL, NULL, 0, (PBITMAPINFO)&Info, DIB_RGB_COLORS, 0, 0, 0, NULL) == NULL);
+    HOST_CHECK(CreateDibSection(NULL, 0, (PBITMAPINFO)&Info, DIB_RGB_COLORS, NULL) == NULL);
     FillHeader(&Info.Header, 0, 4, 32, BI_RGB);
-    HOST_CHECK(NtGdiCreateDIBSection(NULL, NULL, 0, (PBITMAPINFO)&Info, DIB_RGB_COLORS, 0, 0, 0, NULL) == NULL);
+    HOST_CHECK(CreateDibSection(NULL, 0, (PBITMAPINFO)&Info, DIB_RGB_COLORS, NULL) == NULL);
     FillHeader(&Info.Header, 4, 4, 8, BI_RLE8);
     Info.Header.biSizeImage = 16;
-    HOST_CHECK(NtGdiCreateDIBSection(NULL, NULL, 0, (PBITMAPINFO)&Info, DIB_RGB_COLORS, 0, 0, 0, NULL) == NULL);
+    HOST_CHECK(CreateDibSection(NULL, 0, (PBITMAPINFO)&Info, DIB_RGB_COLORS, NULL) == NULL);
     HOST_CHECK_MSG(BitmapsCreated == 0 && Allocations == 0, "a rejected header creates nothing");
 }
 
@@ -397,8 +419,8 @@ TestSecureFailureCleansUp(VOID)
     Reset();
     FailSecure = TRUE;
     FillHeader(&Info.bmiHeader, 16, 16, 32, BI_RGB);
-    HOST_CHECK(NtGdiCreateDIBSection(NULL, NULL, 0, &Info, DIB_RGB_COLORS, 0, 0, 0, &Bits) == NULL);
-    HOST_CHECK(Bits == NULL);
+    HOST_CHECK(CreateDibSection(NULL, 0, &Info, DIB_RGB_COLORS, &Bits) == NULL);
+    HOST_CHECK_MSG(Bits == (PVOID)(ULONG_PTR)1, "a failed DIB section changes the bits pointer");
     HOST_CHECK_MSG(Allocations == 1 && Frees == 1, "the bits are released when they cannot be secured");
     HOST_CHECK(HandlesDeleted == 1 && PalettesDeleted == 1);
     HOST_CHECK(FakeBitmap->Surface.Header.References == 0);
@@ -415,7 +437,7 @@ TestSectionOffset(VOID)
 
     Reset();
     FillHeader(&Info.bmiHeader, 8, -8, 32, BI_RGB);
-    Bitmap = NtGdiCreateDIBSection(NULL, FAKE_SECTION, 0x10010, &Info, DIB_RGB_COLORS, 0, 0, 0, &Bits);
+    Bitmap = CreateDibSection(FAKE_SECTION, 0x10010, &Info, DIB_RGB_COLORS, &Bits);
     HOST_CHECK(Bitmap != NULL);
     if (Bitmap == NULL)
         return;
@@ -441,7 +463,7 @@ TestBitmapBitsAreTopDownWordRows(VOID)
 
     Reset();
     FillHeader(&Info.bmiHeader, 3, 2, 24, BI_RGB);
-    Bitmap = NtGdiCreateDIBSection(NULL, NULL, 0, &Info, DIB_RGB_COLORS, 0, 0, 0, &Bits);
+    Bitmap = CreateDibSection(NULL, 0, &Info, DIB_RGB_COLORS, &Bits);
     HOST_CHECK(Bitmap != NULL);
     if (Bitmap == NULL)
         return;

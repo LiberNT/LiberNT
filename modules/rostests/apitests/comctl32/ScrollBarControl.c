@@ -10,6 +10,7 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <oleacc.h>
+#include <libernt/lntspi.h>
 
 static WNDPROC OldProc;
 static UINT Seen[16];
@@ -132,9 +133,75 @@ TestScrollApis(void)
     DestroyWindow(hParent);
 }
 
+static WNDPROC OldParentProc;
+static UINT ScrollCodes[16];
+static UINT ScrollCount;
+
+static LRESULT CALLBACK
+ParentProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
+{
+    if ((Msg == WM_HSCROLL || Msg == WM_VSCROLL) && ScrollCount < ARRAYSIZE(ScrollCodes))
+        ScrollCodes[ScrollCount++] = LOWORD(wParam);
+    return CallWindowProcW(OldParentProc, hWnd, Msg, wParam, lParam);
+}
+
+/* The button is up again before the control waits for it */
+static UINT
+FirstScrollCode(HWND hWnd, INT x, INT y)
+{
+    ScrollCount = 0;
+    PostMessageW(hWnd, WM_LBUTTONUP, 0, MAKELPARAM(x, y));
+    SendMessageW(hWnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(x, y));
+    return ScrollCount ? ScrollCodes[0] : ~0u;
+}
+
+static void
+TestNoArrows(void)
+{
+    LNTSCROLLMETRICS Saved = { sizeof(Saved) }, Metrics = { sizeof(Metrics), TRUE, 0 };
+    SCROLLINFO Info = { sizeof(Info), SIF_RANGE | SIF_PAGE | SIF_POS, 0, 99, 50, 0 };
+    HWND hParent, hWnd;
+    INT Vertical;
+
+    if (!SystemParametersInfoW(SPI_GETLNTSCROLLMETRICS, 0, &Saved, 0))
+    {
+        skip("No LiberNT scroll metrics\n");
+        return;
+    }
+    ok(SystemParametersInfoW(SPI_SETLNTSCROLLMETRICS, 0, &Metrics, 0), "SPI_SETLNTSCROLLMETRICS failed, error %lu\n",
+       GetLastError());
+
+    hParent = CreateWindowExW(0, L"Static", NULL, WS_POPUP | WS_VISIBLE, 10, 10, 250, 250, NULL, NULL, NULL, NULL);
+    ok(hParent != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
+    OldParentProc = (WNDPROC)SetWindowLongPtrW(hParent, GWLP_WNDPROC, (LONG_PTR)ParentProc);
+
+    for (Vertical = 0; Vertical < 2; Vertical++)
+    {
+        hWnd = CreateWindowExW(0, L"ScrollBar", NULL, WS_CHILD | WS_VISIBLE | (Vertical ? SBS_VERT : SBS_HORZ), 0, 0,
+                               Vertical ? 20 : 200, Vertical ? 200 : 20, hParent, NULL, NULL, NULL);
+        ok(hWnd != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
+
+        /* Without arrows the thumb of a bar at its start is at 0 */
+        Info.nPos = 0;
+        SetScrollInfo(hWnd, SB_CTL, &Info, TRUE);
+        ok_int(FirstScrollCode(hWnd, Vertical ? 10 : 50, Vertical ? 50 : 10), SB_THUMBTRACK);
+        ok_int(FirstScrollCode(hWnd, Vertical ? 10 : 150, Vertical ? 150 : 10), SB_PAGEDOWN);
+
+        Info.nPos = 50;
+        SetScrollInfo(hWnd, SB_CTL, &Info, TRUE);
+        ok_int(FirstScrollCode(hWnd, Vertical ? 10 : 50, Vertical ? 50 : 10), SB_PAGEUP);
+        ok_int(FirstScrollCode(hWnd, Vertical ? 10 : 150, Vertical ? 150 : 10), SB_THUMBTRACK);
+        DestroyWindow(hWnd);
+    }
+
+    DestroyWindow(hParent);
+    SystemParametersInfoW(SPI_SETLNTSCROLLMETRICS, 0, &Saved, 0);
+}
+
 START_TEST(ScrollBarControl)
 {
     InitCommonControls();
     TestClass();
     TestScrollApis();
+    TestNoArrows();
 }

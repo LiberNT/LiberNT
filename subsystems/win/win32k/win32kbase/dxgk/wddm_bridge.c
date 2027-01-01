@@ -34,6 +34,7 @@
 #include <ndk/rtlfuncs.h>
 #include <libernt/rddm/rxgkinterface.h>
 #include <libernt/rddm/rxgkioctl.h>
+#include <libernt/rddm/flipgrant.h>
 #include "wddm_bridge.h"
 #define NDEBUG
 #include <debug.h>
@@ -631,7 +632,7 @@ WddmBridgeInit(VOID)
 
     ExchangeIn.Version = DXGKRNL_INTERFACE_VERSION_CURRENT;
     ExchangeIn.Size = DXGKRNL_INTERFACE_VERSION_CURRENT_SIZE;
-    ExchangeIn.ConfiguredWddmLevel = REACTOS_WDDM_TARGET_LEVEL;
+    ExchangeIn.ConfiguredWddmLevel = LIBERNT_WDDM_TARGET_LEVEL;
     RtlZeroMemory(&ExchangeOut, sizeof(ExchangeOut));
     Status = WddmBridgeSendIoctlToDevice(DeviceObject, IOCTL_DXGKRNL_EXCHANGE_INTERFACE, &ExchangeIn, sizeof(ExchangeIn), &ExchangeOut, sizeof(ExchangeOut), &Information);
 
@@ -651,7 +652,7 @@ WddmBridgeInit(VOID)
         Status = STATUS_INVALID_DEVICE_STATE;
     }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     if (NT_SUCCESS(Status) &&
         (ExchangeOut.W32kPfnMakeResident == NULL ||
          ExchangeOut.W32kPfnEvict == NULL ||
@@ -684,7 +685,7 @@ WddmBridgeInit(VOID)
     }
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
     if (NT_SUCCESS(Status) &&
         (ExchangeOut.W32kPfnGetDwmVerticalBlankEvent == NULL ||
          ExchangeOut.W32kPfnSetSyncRefreshCountWaitTarget == NULL))
@@ -693,7 +694,7 @@ WddmBridgeInit(VOID)
     }
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1105)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1105)
     if (NT_SUCCESS(Status) &&
         ExchangeOut.W32kPfnCreateAllocation2 == NULL)
     {
@@ -707,7 +708,7 @@ WddmBridgeInit(VOID)
     }
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
     if (NT_SUCCESS(Status) &&
         ExchangeOut.W32kPfnGetAllocationPriority == NULL)
     {
@@ -729,44 +730,6 @@ WddmBridgeInit(VOID)
         return Status;
     }
 
-    {
-        DXGKRNL_WIN32K_CDD_INTERFACE CddInterface;
-
-        RtlZeroMemory(&CddInterface, sizeof(CddInterface));
-        CddInterface.Size = sizeof(CddInterface);
-        CddInterface.Version =
-            DXGKRNL_WIN32K_CDD_INTERFACE_VERSION_CURRENT;
-        CddInterface.AddRedirectionDirtyRegion =
-            DxgkEngAddRedirBitmapD3DDirtyRgn;
-        CddInterface.AdmitRedirectedBltPresent =
-            DxgkEngAdmitRedirectedBltPresent;
-        CddInterface.CompleteRedirectedBltPresent =
-            DxgkEngCompleteRedirectedBltPresent;
-        CddInterface.CancelRedirectedBltPresent =
-            DxgkEngCancelRedirectedBltPresent;
-        CddInterface.DispatchNtGdi = DxgkEngDispatchNtGdiDdDDI;
-        CddInterface.QueryWindowPresentState = DxgkEngQueryWindowPresentState;
-        CddInterface.RefreshComposition = DxgkEngRefreshComposition;
-        CddInterface.IssueWindowBltTarget = DxgkEngIssueWindowBltTarget;
-        CddInterface.CancelWindowBltTarget = DxgkEngCancelWindowBltTarget;
-        CddInterface.QueryRedirectedBltClient = DxgkEngQueryRedirectedBltClient;
-        Status = WddmBridgeSendIoctlToDevice(
-                     DeviceObject,
-                     IOCTL_DXGKRNL_REGISTER_WIN32K_CDD_INTERFACE,
-                     &CddInterface,
-                     sizeof(CddInterface),
-                     NULL,
-                     0,
-                     NULL);
-        if (!NT_SUCCESS(Status))
-        {
-            ObDereferenceObject(FileObject);
-            g_WddmBridgeStatus = Status;
-            WddmBridgeReleaseLock();
-            return Status;
-        }
-    }
-
     if (g_WddmBridgeRundownInitialized)
         ExReInitializeRundownProtection(&g_WddmBridgeRundown);
     else
@@ -784,6 +747,30 @@ WddmBridgeInit(VOID)
     DPRINT("WddmBridgeInit: interface exchange v%lu succeeded, direct dxgkrnl callbacks cached\n", g_DxgkrnlInterfaceVersion);
     WddmBridgeReleaseLock();
     return STATUS_SUCCESS;
+}
+
+/* The graphics kernel finds the window manager of a caller by its session, so every session registers once */
+NTSTATUS
+WddmBridgeRegisterSession(VOID)
+{
+    DXGKRNL_WIN32K_CDD_INTERFACE CddInterface;
+
+    PAGED_CODE();
+
+    RtlZeroMemory(&CddInterface, sizeof(CddInterface));
+    CddInterface.Size = sizeof(CddInterface);
+    CddInterface.Version = DXGKRNL_WIN32K_CDD_INTERFACE_VERSION_CURRENT;
+    CddInterface.AddRedirectionDirtyRegion = DxgkEngAddRedirBitmapD3DDirtyRgn;
+    CddInterface.AdmitRedirectedBltPresent = DxgkEngAdmitRedirectedBltPresent;
+    CddInterface.CompleteRedirectedBltPresent = DxgkEngCompleteRedirectedBltPresent;
+    CddInterface.CancelRedirectedBltPresent = DxgkEngCancelRedirectedBltPresent;
+    CddInterface.DispatchNtGdi = DxgkEngDispatchNtGdiDdDDI;
+    CddInterface.QueryWindowPresentState = DxgkEngQueryWindowPresentState;
+    CddInterface.RefreshComposition = DxgkEngRefreshComposition;
+    CddInterface.IssueWindowBltTarget = DxgkEngIssueWindowBltTarget;
+    CddInterface.CancelWindowBltTarget = DxgkEngCancelWindowBltTarget;
+    CddInterface.QueryRedirectedBltClient = DxgkEngQueryRedirectedBltClient;
+    return WddmBridgeSendIoctl(IOCTL_DXGKRNL_REGISTER_WIN32K_CDD_INTERFACE, &CddInterface, sizeof(CddInterface), NULL, 0);
 }
 
 /*
@@ -835,6 +822,33 @@ WddmBridgeValidateSharedResourceOwner(
 }
 
 NTSTATUS
+WddmBridgeResolveSharedResourceNtHandle(
+    _In_ HANDLE NtHandle,
+    _Out_ PULONG GlobalShare)
+{
+    RXGK_RESOLVESHAREDRESOURCENTHANDLE_PACKET Packet;
+    ULONG_PTR Information = 0;
+    NTSTATUS Status;
+
+    ASSERT(GlobalShare != NULL);
+    *GlobalShare = 0;
+    if (NtHandle == NULL)
+        return STATUS_INVALID_HANDLE;
+    RtlZeroMemory(&Packet, sizeof(Packet));
+    Packet.Size = RXGK_RESOLVESHAREDRESOURCENTHANDLE_PACKET_V1_SIZE;
+    Packet.Version = RXGK_WDDM_PACKET_VERSION_1;
+    Packet.NtHandle = (ULONGLONG)(ULONG_PTR)NtHandle;
+    Status = WddmBridgeSendIoctlWithInformation(IOCTL_RXGK_RESOLVESHAREDRESOURCENTHANDLE,
+                                                &Packet, sizeof(Packet), &Packet, sizeof(Packet), &Information);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Information != sizeof(Packet) || Packet.GlobalShareHandle == 0)
+        return STATUS_INVALID_HANDLE;
+    *GlobalShare = Packet.GlobalShareHandle;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
 NTAPI
 W32kValidateDxShareOwner(
     _In_ const LUID *AdapterLuid,
@@ -843,6 +857,18 @@ W32kValidateDxShareOwner(
     PAGED_CODE();
 
     return WddmBridgeValidateSharedResourceOwner(AdapterLuid, GlobalShare);
+}
+
+NTSTATUS
+NTAPI
+W32kResolveDxShare(
+    _In_ HANDLE Handle,
+    _Out_ PULONG GlobalShare)
+{
+    PAGED_CODE();
+
+    *GlobalShare = 0;
+    return WddmBridgeResolveSharedResourceNtHandle(Handle, GlobalShare);
 }
 
 NTSTATUS
@@ -909,6 +935,18 @@ W32kSetCompositorSourceOwner(
 
     return WddmBridgeSetCompositorSourceOwner(AdapterLuid, VidPnSourceId, ProcessId, Window, Generation, Width, Height,
                                               Claim);
+}
+
+NTSTATUS
+NTAPI
+W32kSendFlipRequest(
+    _In_ RXGK_FLIP_REQUEST *Request)
+{
+    PAGED_CODE();
+    ASSERT(Request->Action >= RXGK_FLIP_GRANT);
+    ASSERT(Request->Action <= RXGK_FLIP_SUBMIT);
+
+    return WddmBridgeSendIoctl(IOCTL_RXGK_FLIPGRANT, Request, sizeof(*Request), NULL, 0);
 }
 
 NTSTATUS
@@ -1034,7 +1072,7 @@ WddmBridgeIsExpectedControlStatus(
         return TRUE;
     if (IoControlCode == IOCTL_D3DKMT_PUBLIC_OPERATION && (Status == STATUS_INVALID_HANDLE || Status == STATUS_INVALID_PARAMETER || Status == STATUS_GRAPHICS_VAIL_STATE_CHANGED))
         return TRUE;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
     if (Status == STATUS_NOT_IMPLEMENTED &&
         (IoControlCode == IOCTL_D3DKMT_CREATEHWCONTEXT ||
          IoControlCode == IOCTL_D3DKMT_DESTROYHWCONTEXT))

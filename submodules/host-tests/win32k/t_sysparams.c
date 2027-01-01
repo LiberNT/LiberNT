@@ -22,6 +22,8 @@ static RECT PrimaryRect = { 0, 0, 1280, 720 };
 static RECT PrimaryWork = { 0, 0, 1280, 720 };
 static ULONG ColorCallbacks;
 static COLORREF CallbackWindowColor;
+static COLORREF CallbackLightColor;
+static W32K_PROCESS TestProcess;
 static BOOLEAN JobRestricted;
 static UINT PrivateAction;
 static ULONG PrivateSize;
@@ -40,8 +42,15 @@ VOID NTAPI W32kLeaveUser(VOID)
 }
 BOOLEAN NTAPI W32kIsUserLockedExclusive(VOID) { return LockDepth > 0; }
 BOOLEAN NTAPI W32kIsUserLocked(VOID) { return LockDepth > 0; }
+PW32K_PROCESS NTAPI W32kGetCurrentProcess(VOID) { return &TestProcess; }
 VOID NTAPI W32kSetLastError(ULONG Error) { LastError = Error; }
 VOID NTAPI W32kSetLastNtError(NTSTATUS Status) { (VOID)Status; }
+PW32K_THREAD NTAPI W32kGetCurrentThread(VOID) { return NULL; }
+VOID W32kLoadMonitorScales(BOOLEAN DefaultUser)
+{
+    HOST_CHECK(!DefaultUser);
+    HOST_CHECK_MSG(LockDepth == 0, "the monitor scales are read with the user lock held");
+}
 PW32K_USER_SYSTEM_INFO W32kGetSharedSystemInfo(VOID) { return &Shared; }
 ULONG W32kGetMonitorCountLocked(VOID) { return 1; }
 BOOLEAN W32kGetPrimaryMonitorLocked(PRECT Monitor, PRECT Work)
@@ -240,12 +249,13 @@ NTSTATUS NTAPI ZwSetValueKey(HANDLE Key, PUNICODE_STRING Name, ULONG TitleIndex,
     return STATUS_SUCCESS;
 }
 
-static VOID NTAPI ColorsChanged(const COLORREF *Colors, ULONG Count)
+static VOID NTAPI ColorsChanged(const COLORREF *Colors, const COLORREF *LightColors, ULONG Count)
 {
     HOST_CHECK_MSG(LockDepth > 0, "the colour callback runs without the user lock");
     HOST_CHECK(Count == W32K_SYSTEM_COLOR_COUNT);
     ColorCallbacks++;
     CallbackWindowColor = Colors[COLOR_WINDOW];
+    CallbackLightColor = LightColors[COLOR_WINDOW];
 }
 
 static const FAKE_VALUE *Lookup(const WCHAR *Key, const WCHAR *Name)
@@ -310,9 +320,13 @@ static VOID TestNonClientMetrics(VOID)
     HOST_CHECK(Spi(SPI_GETNONCLIENTMETRICS, 0, &Nc, 0));
     HOST_CHECK_MSG(Nc.cbSize == sizeof(Nc), "cbSize %u", Nc.cbSize);
     HOST_CHECK_MSG(Nc.iBorderWidth == 1, "iBorderWidth %d from -15 twips", Nc.iBorderWidth);
+    HOST_CHECK_MSG(Nc.iPaddedBorderWidth == 0, "iPaddedBorderWidth %d without a visual style", Nc.iPaddedBorderWidth);
+    W32kThemeActive = TRUE;
+    HOST_CHECK(Spi(SPI_GETNONCLIENTMETRICS, 0, &Nc, 0));
     HOST_CHECK_MSG(Nc.iPaddedBorderWidth == 4, "iPaddedBorderWidth %d from -60 twips", Nc.iPaddedBorderWidth);
+    W32kThemeActive = FALSE;
     HOST_CHECK_MSG(Nc.iCaptionHeight == 22, "iCaptionHeight %d from -330 twips", Nc.iCaptionHeight);
-    HOST_CHECK_MSG(Nc.iCaptionWidth == 22, "iCaptionWidth %d", Nc.iCaptionWidth);
+    HOST_CHECK_MSG(Nc.iCaptionWidth == W32kCaptionButtonWidth(Nc.iCaptionHeight), "iCaptionWidth %d", Nc.iCaptionWidth);
     HOST_CHECK_MSG(Nc.iMenuHeight == 19, "iMenuHeight %d from -285 twips", Nc.iMenuHeight);
     HOST_CHECK_MSG(Nc.iScrollWidth == 17, "iScrollWidth %d from 17 pixels", Nc.iScrollWidth);
     HOST_CHECK_MSG(Nc.iScrollHeight == 17, "iScrollHeight %d from -255 twips", Nc.iScrollHeight);
@@ -408,8 +422,8 @@ static VOID TestValueSources(VOID)
     Value = Lookup(L"Control Panel\\Sound", L"Beep");
     HOST_CHECK_MSG(Value != NULL && wcscmp((const WCHAR *)Value->Data, L"Yes") == 0, "Beep is not stored as Yes");
 
-    HOST_CHECK_MSG(!Spi(0xFFFF, 0, &Result, 0) && LastError == ERROR_INVALID_SPI_VALUE,
-                   "an unknown action does not fail with ERROR_INVALID_SPI_VALUE");
+    HOST_CHECK_MSG(!Spi(0xFFFF, 0, &Result, 0) && LastError == ERROR_INVALID_PARAMETER,
+                   "an unknown action does not fail with ERROR_INVALID_PARAMETER");
     HOST_CHECK_MSG(!Spi(SPI_GETBEEP, 0, NULL, 0), "a get into NULL succeeds");
 }
 
@@ -467,7 +481,7 @@ static VOID TestColors(VOID)
     HOST_CHECK(LockDepth == 0);
     HOST_CHECK(Shared.Colors[COLOR_WINDOW] == RGB(1, 2, 3));
     HOST_CHECK(ColorCallbacks == Before + 1 && CallbackWindowColor == RGB(1, 2, 3));
-    HOST_CHECK_MSG(!NtUserSetSysColors(0, &Index, &Color, 0), "a count of 0 succeeds");
+    HOST_CHECK_MSG(NtUserSetSysColors(0, &Index, &Color, 0), "a count of 0 fails");
     Index = 99;
     HOST_CHECK_MSG(NtUserSetSysColors(1, &Index, &Color, 0), "an index outside the colours fails the call");
     HOST_CHECK(Shared.Colors[COLOR_WINDOW] == RGB(1, 2, 3));
@@ -490,6 +504,53 @@ static BOOLEAN NTAPI PrivateParameter(UINT Action, PVOID Buffer, ULONG Size)
     else if (Action == SPI_GETLNTWINDOWSHADOW)
         RtlCopyMemory(Buffer, &PrivateShadow, sizeof(PrivateShadow));
     return TRUE;
+}
+
+static COLORREF SysColor(INT Index)
+{
+    COLORREF Color;
+
+    LockDepth++;
+    Color = W32kGetSysColor(Index);
+    LockDepth--;
+    return Color;
+}
+
+static VOID TestLightColors(VOID)
+{
+    LNTSYSTEMCOLORS Table;
+    LNTSWITCH Switch;
+    COLORREF Dark = Shared.Colors[COLOR_WINDOW];
+    COLORREF Caption = Shared.Colors[COLOR_ACTIVECAPTION];
+    ULONG Before = ColorCallbacks;
+
+    memset(&Table, 0, sizeof(Table));
+    Table.cbSize = sizeof(Table);
+    Table.uMask = (1u << COLOR_WINDOW) | (1u << COLOR_ACTIVECAPTION);
+    Table.crColors[COLOR_WINDOW] = RGB(9, 8, 7);
+    Table.crColors[COLOR_ACTIVECAPTION] = RGB(6, 5, 4);
+    HOST_CHECK(Spi(SPI_SETLNTLIGHTCOLORS, 0, &Table, 0));
+    HOST_CHECK(ColorCallbacks == Before + 1 && CallbackLightColor == RGB(9, 8, 7) && CallbackWindowColor == Dark);
+    HOST_CHECK(Shared.LightColors[COLOR_WINDOW] == RGB(9, 8, 7));
+    HOST_CHECK_MSG(SysColor(COLOR_WINDOW) == Dark, "a process that did not ask gets the light colours");
+
+    Switch.cbSize = sizeof(Switch);
+    Switch.fOn = TRUE;
+    HOST_CHECK(Spi(SPI_SETLNTUSESLIGHTCOLORS, 0, &Switch, 0));
+    HOST_CHECK_MSG(SysColor(COLOR_WINDOW) == Dark, "the light colours are used without a theme");
+    HOST_CHECK(Spi(SPI_SETLNTTHEMEACTIVE, 0, &Switch, 0));
+    HOST_CHECK(W32kIsThemeActive() && Shared.ThemeActive);
+    HOST_CHECK(SysColor(COLOR_WINDOW) == RGB(9, 8, 7));
+    HOST_CHECK_MSG(SysColor(COLOR_ACTIVECAPTION) == Caption, "a frame colour follows the light table");
+
+    Table.uMask = 1u << W32K_SYSTEM_COLOR_COUNT;
+    HOST_CHECK_MSG(!Spi(SPI_SETLNTLIGHTCOLORS, 0, &Table, 0), "a colour past the table is accepted");
+    Switch.cbSize--;
+    Switch.fOn = FALSE;
+    HOST_CHECK(!Spi(SPI_SETLNTTHEMEACTIVE, 0, &Switch, 0) && W32kIsThemeActive());
+    Switch.cbSize++;
+    HOST_CHECK(Spi(SPI_SETLNTTHEMEACTIVE, 0, &Switch, 0) && !W32kIsThemeActive());
+    HOST_CHECK(SysColor(COLOR_WINDOW) == Dark);
 }
 
 static VOID TestPrivateRange(VOID)
@@ -559,6 +620,16 @@ static VOID TestPrivateRange(VOID)
     W32kFullCallbacks.PrivateSystemParameter = NULL;
 }
 
+static BOOLEAN MbCodePage;
+BOOLEAN *NlsMbCodePageTag = &MbCodePage;
+
+VOID W32kReleaseDisplayDesktops(PW32K_DESKTOP *Desktops, ULONG Count, PW32K_DESKTOP *Fallback)
+{
+    UNREFERENCED_PARAMETER(Desktops);
+    UNREFERENCED_PARAMETER(Fallback);
+    HOST_CHECK(Count == 0);
+}
+
 int main(void)
 {
     HostSessionState.UserState = HOST_SESSION_AREA(HostBaseParts);
@@ -573,6 +644,7 @@ int main(void)
     TestValueSources();
     TestStructures();
     TestColors();
+    TestLightColors();
     TestPrivateRange();
     return HOST_CHECK_DONE();
 }

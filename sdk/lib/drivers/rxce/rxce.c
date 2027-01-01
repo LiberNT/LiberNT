@@ -5980,17 +5980,13 @@ RxpDereferenceAndFinalizeNetFcb(
 
             if (!RxAcquireFcbTableLockExclusive(&NetRoot->FcbTable, FALSE))
             {
-                if (RxContext != NULL && RxContext != CHANGE_BUFFERING_STATE_CONTEXT &&
-                    RxContext != CHANGE_BUFFERING_STATE_CONTEXT_WAIT)
-                {
-                    RxContext->Flags |= RX_CONTEXT_FLAG_BYPASS_VALIDOP_CHECK;
-                }
-
-                RxReleaseFcb(RxContext, ThisFcb);
+                /* The caller keeps its lock whatever happens to its request, so the request has no say in this */
+                RxReleaseFcb(NULL, ThisFcb);
 
                 RxAcquireFcbTableLockExclusive(&NetRoot->FcbTable, TRUE);
 
-                Status = RxAcquireExclusiveFcb(RxContext, ThisFcb);
+                Status = RxAcquireExclusiveFcb(NULL, ThisFcb);
+                ASSERT(Status == STATUS_SUCCESS);
             }
 
             References = RxDereferenceNetFcb(ThisFcb);
@@ -6017,6 +6013,7 @@ RxpDereferenceAndFinalizeNetFcb(
         RxDereferenceNetRoot(NetRoot, LHS_LockNotHeld);
     }
 
+    ASSERT(Freed || RxIsFcbAcquiredExclusive(ThisFcb));
     return Freed;
 }
 
@@ -7624,7 +7621,7 @@ RxRemoveNameNetFcb(
     ASSERT(RxIsFcbTableLockExclusive(&NetRoot->FcbTable));
     ASSERT(RxIsFcbAcquiredExclusive(ThisFcb));
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!BooleanFlagOn(ThisFcb->FcbState, FCB_STATE_NAME_ALREADY_REMOVED))
     {
 #endif
@@ -7632,7 +7629,7 @@ RxRemoveNameNetFcb(
         DPRINT("FCB (%p) %wZ removed\n", ThisFcb, &ThisFcb->FcbTableEntry.Path);
         /* Mark, so that we don't try to do it twice */
         SetFlag(ThisFcb->FcbState, FCB_STATE_NAME_ALREADY_REMOVED);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     }
 #endif
 }

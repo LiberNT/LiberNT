@@ -283,7 +283,7 @@ static void HEADER_GetHotDividerRect(const HEADER_INFO *infoPtr, RECT *r)
     }
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #if __WINE_COMCTL32_VERSION == 6
 static int
 HEADER_GetThemeItemState(HTHEME theme, const HEADER_ITEM *item, BOOL hottrack)
@@ -332,7 +332,7 @@ HEADER_FillItemFrame(HEADER_INFO *infoPtr, HDC hdc, RECT *r, const HEADER_ITEM *
     HTHEME theme = GetWindowTheme (infoPtr->hwndSelf);
 
     if (theme) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         int state = HEADER_GetThemeItemState(theme, item, hottrack);
 #else
         int state = (item->bDown) ? HIS_PRESSED : (hottrack ? HIS_HOT : HIS_NORMAL);
@@ -415,7 +415,7 @@ static void HEADER_GetItemTextRect(const HEADER_ITEM *item, HWND hwnd, HDC hdc, 
 
     if (theme)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         int state = HEADER_GetThemeItemState(theme, item, hot_track);
 #else
         int state = item->bDown ? HIS_PRESSED : (hot_track ? HIS_HOT : HIS_NORMAL);
@@ -436,7 +436,7 @@ static void HEADER_DrawItemText(const HEADER_ITEM *item, HWND hwnd, HDC hdc, BOO
 
     if (theme)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         int state = HEADER_GetThemeItemState(theme, item, hot_track);
 #else
         int state = item->bDown ? HIS_PRESSED : (hot_track ? HIS_HOT : HIS_NORMAL);
@@ -621,7 +621,7 @@ HEADER_DrawItem (HEADER_INFO *infoPtr, HDC hdc, INT iItem, BOOL bHotTrack, LRESU
 	    SelectClipRgn(hClipDC, hClipRgn);
 	    
             if (sort_w) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (!HEADER_DrawThemeSortArrow(infoPtr, hClipDC, &r, phdi))
 #endif
                 {
@@ -1385,7 +1385,7 @@ HEADER_GetOrderArray(const HEADER_INFO *infoPtr, INT size, LPINT order)
     return TRUE;
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 /* Returns index of first duplicate 'value' from [0,to) range,
    or -1 if there isn't any */
 static INT has_duplicate(const INT *array, INT to, INT value)
@@ -1423,7 +1423,7 @@ HEADER_SetOrderArray(HEADER_INFO *infoPtr, INT size, const INT *order)
         TRACE("\n");
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     for (i = 0; i < size; i++)
     {
         if (order[i] >= 0 && order[i] < size)
@@ -2038,7 +2038,7 @@ HEADER_MouseMove (HEADER_INFO *infoPtr, LPARAM lParam)
                     
                     if (nWidth < 0) nWidth = 0;
                     infoPtr->items[infoPtr->iMoveItem].cxy = nWidth;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                     InvalidateRect(infoPtr->hwndSelf, &lpItem->rect, FALSE);
 #endif
                     HEADER_SetItemBounds(infoPtr);
@@ -2046,7 +2046,7 @@ HEADER_MouseMove (HEADER_INFO *infoPtr, LPARAM lParam)
                     GetClientRect(infoPtr->hwndSelf, &rcClient);
                     rcScroll = rcClient;
                     rcScroll.left = lpItem->rect.left + nOldWidth;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                     ScrollWindowEx(infoPtr->hwndSelf, nWidth - nOldWidth, 0, &rcScroll, &rcClient,
                                    NULL, NULL, SW_INVALIDATE);
 #else
@@ -2200,7 +2200,7 @@ static INT HEADER_StyleChanged(HEADER_INFO *infoPtr, WPARAM wStyleType,
     if (wStyleType != GWL_STYLE) return 0;
 
     infoPtr->dwStyle = lpss->styleNew;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     InvalidateRect(infoPtr->hwndSelf, NULL, TRUE);
 #endif
 
@@ -2311,7 +2311,7 @@ HEADER_WindowProc (HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         case WM_GETFONT:
             return HEADER_GetFont (infoPtr);
 
-#if defined(__REACTOS__) && __WINE_COMCTL32_VERSION != 6
+#if defined(__LIBERNT__) && __WINE_COMCTL32_VERSION != 6
         case WM_GETOBJECT:
             if ((LONG)lParam == OBJID_QUERYCLASSNAMEIDX)
                 return 0x10011;

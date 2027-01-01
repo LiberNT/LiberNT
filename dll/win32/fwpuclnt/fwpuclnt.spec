@@ -4,13 +4,13 @@
 @ stdcall FwpmCalloutDeleteByKey0(ptr ptr)
 @ stub FwpmCalloutDestroyEnumHandle0
 @ stub FwpmCalloutEnum0
-@ stub FwpmCalloutGetById0
-@ stub FwpmCalloutGetByKey0
+@ stdcall FwpmCalloutGetById0(ptr long ptr)
+@ stdcall FwpmCalloutGetByKey0(ptr ptr ptr)
 @ stub FwpmCalloutGetSecurityInfoByKey0
 @ stub FwpmCalloutSetSecurityInfoByKey0
-@ stub FwpmCalloutSubscribeChanges0
+@ stdcall FwpmCalloutSubscribeChanges0(ptr ptr ptr ptr ptr)
 @ stub FwpmCalloutSubscriptionsGet0
-@ stub FwpmCalloutUnsubscribeChanges0
+@ stdcall FwpmCalloutUnsubscribeChanges0(ptr ptr)
 @ stub FwpmDiagnoseNetFailure0
 @ stdcall FwpmEngineClose0(ptr)
 @ stub FwpmEngineGetOption0
@@ -55,7 +55,7 @@
 @ stub FwpmProviderContextAdd0
 @ stub FwpmProviderContextCreateEnumHandle0
 @ stub FwpmProviderContextDeleteById0
-@ stub FwpmProviderContextDeleteByKey0
+@ stdcall FwpmProviderContextDeleteByKey0(ptr ptr)
 @ stub FwpmProviderContextDestroyEnumHandle0
 @ stub FwpmProviderContextEnum0
 @ stub FwpmProviderContextGetById0
@@ -69,7 +69,7 @@
 @ stdcall FwpmProviderDeleteByKey0(ptr ptr)
 @ stub FwpmProviderDestroyEnumHandle0
 @ stub FwpmProviderEnum0
-@ stub FwpmProviderGetByKey0
+@ stdcall FwpmProviderGetByKey0(ptr ptr ptr)
 @ stub FwpmProviderGetSecurityInfoByKey0
 @ stub FwpmProviderSetSecurityInfoByKey0
 @ stub FwpmProviderSubscribeChanges0
@@ -144,3 +144,5 @@
 @ stub WfpFilterListIpsecTransportV6Create
 @ stub WfpGetV4TransportSaSelectors
 @ stub wfpdiagW
+@ stdcall FwpmProviderContextAdd2(ptr ptr ptr ptr)
+@ stdcall FwpmProviderContextGetByKey2(ptr ptr ptr)

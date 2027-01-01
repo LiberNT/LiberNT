@@ -6,13 +6,19 @@
  */
 
 #include "userp.h"
+#include <w32kdefproc.h>
+#include "dpivirt.h"
 #include <dde.h>
 
 #define W32K_HWND_BROADCAST ((HWND)(ULONG_PTR)0xFFFF)
 #define W32K_HWND_TOPMOST ((HWND)(LONG_PTR)-1)
 #define W32K_FIRST_THREAD_TIMER 0x7FFF
 #define W32K_LAST_THREAD_TIMER 0x0100
-#define W32K_QS_SMRESULT 0x8000
+#define W32K_QS_PUBLIC (QS_ALLINPUT | QS_ALLPOSTMESSAGE)
+#define W32K_QS_STATUS_ONLY 0x4000
+#define W32K_WAIT_FLAGS 0x1f
+/* The boost a thread gets that waited for the answer to its message */
+#define W32K_MESSAGE_INCREMENT 2
 #define W32K_ISMEX_SEND 0x00000001UL
 #define W32K_ISMEX_NOTIFY 0x00000002UL
 #define W32K_ISMEX_CALLBACK 0x00000004UL
@@ -29,7 +35,8 @@ static const ULONG W32kPointerMessages[] =
     W32K_POINTER_BIT(WM_WINDOWPOSCHANGING) | W32K_POINTER_BIT(WM_WINDOWPOSCHANGED) | W32K_POINTER_BIT(WM_COPYDATA) |
         W32K_POINTER_BIT(WM_HELP),
     W32K_POINTER_BIT(WM_STYLECHANGING) | W32K_POINTER_BIT(WM_STYLECHANGED),
-    W32K_POINTER_BIT(WM_NCCREATE) | W32K_POINTER_BIT(WM_NCCALCSIZE) | W32K_POINTER_BIT(WM_GETDLGCODE),
+    W32K_POINTER_BIT(WM_NCCREATE) | W32K_POINTER_BIT(WM_NCCALCSIZE) | W32K_POINTER_BIT(WM_GETDLGCODE) |
+        W32K_POINTER_BIT(W32K_WM_KLUDGEMINRECT),
     W32K_POINTER_BIT(EM_GETSEL) | W32K_POINTER_BIT(EM_GETRECT) | W32K_POINTER_BIT(EM_SETRECT) |
         W32K_POINTER_BIT(EM_SETRECTNP),
     W32K_POINTER_BIT(EM_REPLACESEL) | W32K_POINTER_BIT(EM_GETLINE) | W32K_POINTER_BIT(EM_SETTABSTOPS),
@@ -50,7 +57,7 @@ static const ULONG W32kPointerMessages[] =
     0,
     0,
     W32K_POINTER_BIT(WM_NEXTMENU) | W32K_POINTER_BIT(WM_SIZING) | W32K_POINTER_BIT(WM_MOVING) |
-        W32K_POINTER_BIT(WM_DEVICECHANGE),
+        W32K_POINTER_BIT(WM_POWERBROADCAST) | W32K_POINTER_BIT(WM_DEVICECHANGE),
     W32K_POINTER_BIT(WM_MDICREATE) | W32K_POINTER_BIT(WM_MDIGETACTIVE) | W32K_POINTER_BIT(0x022A) |
         W32K_POINTER_BIT(0x022B) | W32K_POINTER_BIT(0x022D) | W32K_POINTER_BIT(0x022E) | W32K_POINTER_BIT(0x022F),
     0,
@@ -59,7 +66,8 @@ static const ULONG W32kPointerMessages[] =
     0,
     0,
     0,
-    W32K_POINTER_BIT(WM_ASKCBFORMATNAME)
+    W32K_POINTER_BIT(WM_ASKCBFORMATNAME),
+    W32K_POINTER_BIT(WM_GETTITLEBARINFOEX)
 };
 
 typedef struct _W32K_SEND_REQUEST
@@ -67,6 +75,9 @@ typedef struct _W32K_SEND_REQUEST
     W32K_SENT_KIND Kind;
     BOOLEAN Ansi;
     BOOLEAN KernelLParam;
+    BOOLEAN FollowDpi;
+    /* The message is one of the calling thread, whose coordinates are those of its own view of the screen */
+    BOOLEAN FromCaller;
     ULONG Flags;
     ULONG Timeout;
     ULONG Mapping;
@@ -83,6 +94,8 @@ typedef struct _W32K_MESSAGE_FILTER
     UINT First;
     UINT Last;
     UINT Flags;
+    PW32K_LOOP_IS_OVER IsOver;
+    PVOID Context;
 } W32K_MESSAGE_FILTER, *PW32K_MESSAGE_FILTER;
 
 BOOLEAN
@@ -93,6 +106,8 @@ W32kIsPointerMessage(
     if (Message >= 32 * RTL_NUMBER_OF(W32kPointerMessages))
         return FALSE;
     if (Message == WM_DEVICECHANGE && !(WParam & 0x8000))
+        return FALSE;
+    if (Message == WM_POWERBROADCAST && WParam != PBT_POWERSETTINGCHANGE)
         return FALSE;
     return (W32kPointerMessages[Message / 32] & W32K_POINTER_BIT(Message)) != 0;
 }
@@ -186,19 +201,24 @@ W32kCurrentMessageSource(VOID)
     return Source;
 }
 
-static
 VOID
 W32kPublishMessageState(
     _In_ PW32K_QUEUE Queue)
 {
     PW32K_THREAD_INFO Info = W32kCurrentThreadInfo();
+    ULONG Position = Queue->MessagePos;
+    ULONG Dpi;
 
     if (Info == NULL)
         return;
+    Dpi = W32kCallerVirtualDpi();
+    if (Dpi != 0)
+        Position = MAKELONG((WORD)W32kDpiToLogical((SHORT)LOWORD(Position), Dpi),
+                            (WORD)W32kDpiToLogical((SHORT)HIWORD(Position), Dpi));
     _SEH2_TRY
     {
         Info->MessageTime = Queue->MessageTime;
-        Info->MessagePos = Queue->MessagePos;
+        Info->MessagePos = Position;
         Info->MessageExtra = (ULONGLONG)Queue->MessageExtra;
         Info->MessageSourceDeviceType = Queue->MessageSource.deviceType;
         Info->MessageSourceOriginId = Queue->MessageSource.originId;
@@ -220,17 +240,45 @@ W32kCallSentWindowProc(
     _In_ BOOLEAN Ansi,
     _In_ BOOLEAN KernelLParam,
     _In_ ULONG Mapping,
-    _In_ BOOLEAN OtherThread)
+    _In_ BOOLEAN OtherThread,
+    _In_ ULONG VirtualDpi)
 {
-    LRESULT Result;
+    PW32K_DPI_MESSAGE Convert = NULL;
+    W32K_POOL_LOCK ConvertLock;
+    LRESULT Result = 0;
+    SIZE_T Packed = 0;
+    SIZE_T ReplySize;
 
     ASSERT(W32kIsUserLockedExclusive());
 
-    W32kCallWndProcHooks(WH_CALLWNDPROC, Window, Message, WParam, LParam, KernelLParam, OtherThread, 0);
-    if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
-        return 0;
-    Result = W32kCallWindowProc(Window, Message, WParam, LParam, Ansi, KernelLParam, Mapping);
-    W32kCallWndProcHooks(WH_CALLWNDPROCRET, Window, Message, WParam, LParam, KernelLParam, OtherThread, Result);
+    if (VirtualDpi != 0)
+    {
+        W32kDpiConvertMessageValue(Window, Message, &WParam, &LParam, VirtualDpi, TRUE);
+        if (KernelLParam && LParam != 0 && W32kDpiMessageHasRects(Message))
+        {
+            Convert = ExAllocatePoolWithTag(PagedPool, sizeof(*Convert), W32K_TAG_MESSAGE);
+            if (Convert == NULL)
+                return 0;
+            LParam = W32kDpiBeginMessage(Window, Message, WParam, (PVOID)LParam, Convert, VirtualDpi, TRUE);
+            W32kPushPoolLock(Convert, W32K_TAG_MESSAGE, &ConvertLock);
+        }
+    }
+
+    /* What the window procedure writes can no longer tell how long the data is */
+    if (KernelLParam && LParam != 0)
+        Packed = W32kPackedSize(Message, WParam, LParam, &ReplySize);
+    W32kCallWndProcHooks(WH_CALLWNDPROC, Window, Message, WParam, LParam, Packed, OtherThread, 0);
+    if (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
+    {
+        Result = W32kCallWindowProc(Window, Message, WParam, LParam, Ansi, KernelLParam, Mapping);
+        W32kCallWndProcHooks(WH_CALLWNDPROCRET, Window, Message, WParam, LParam, Packed, OtherThread, Result);
+    }
+
+    if (Convert != NULL)
+    {
+        W32kDpiEndMessage(Convert);
+        W32kPopAndFreePoolLock(&ConvertLock);
+    }
     return Result;
 }
 
@@ -260,6 +308,7 @@ W32kWakeQueue(
 
     Queue->WakeBits |= Bits;
     Queue->ChangedBits |= Bits;
+    Queue->Arrivals++;
     if ((Bits & Queue->WakeMask) || (Bits & Queue->ChangedMask))
         KeSetEvent(Queue->Event, IO_NO_INCREMENT, FALSE);
 }
@@ -273,6 +322,17 @@ W32kClearQueueBits(
 
     Queue->WakeBits &= ~Bits;
     Queue->ChangedBits &= ~Bits;
+}
+
+static
+ULONGLONG
+W32kTimerDue(
+    _In_ ULONG Rate)
+{
+    ULONGLONG Due = KeQueryInterruptTime();
+
+    Due = Due - Due % W32K_USER_TIMER_TICK + (ULONGLONG)Rate * 10000 + W32K_USER_TIMER_TICK - 1;
+    return Due - Due % W32K_USER_TIMER_TICK;
 }
 
 static
@@ -293,7 +353,6 @@ W32kTimerExpired(
     return FALSE;
 }
 
-static
 VOID
 W32kRefreshQueueBits(
     _Inout_ PW32K_QUEUE Queue)
@@ -303,15 +362,15 @@ W32kRefreshQueueBits(
 
     ASSERT(W32kIsUserLockedExclusive());
 
-    if (IsListEmpty(&Queue->Posted) && !Queue->QuitPosted)
+    if (IsListEmpty(&Queue->Posted) && !Queue->QuitPosted && !Queue->QuitTaken)
         Queue->WakeBits &= ~(QS_POSTMESSAGE | QS_ALLPOSTMESSAGE);
     for (Entry = Queue->Posted.Flink; Entry != &Queue->Posted && !HotKey; Entry = Entry->Flink)
         HotKey = CONTAINING_RECORD(Entry, W32K_POSTED_MESSAGE, Link)->Message.message == WM_HOTKEY;
     if (!HotKey)
         Queue->WakeBits &= ~QS_HOTKEY;
-    if (IsListEmpty(&Queue->Sent) && IsListEmpty(&Queue->Results))
+    if (IsListEmpty(&Queue->Sent) && IsListEmpty(&Queue->Results) && IsListEmpty(&Queue->WinEvents))
         Queue->WakeBits &= ~QS_SENDMESSAGE;
-    if (W32kTimerExpired(Queue, W32kGetTickCount64()))
+    if (W32kTimerExpired(Queue, KeQueryInterruptTime()))
     {
         if (!(Queue->WakeBits & QS_TIMER))
             Queue->ChangedBits |= QS_TIMER;
@@ -323,8 +382,8 @@ W32kRefreshQueueBits(
     }
     if (Queue->PaintCount == 0)
         Queue->WakeBits &= ~QS_PAINT;
-    Queue->WakeBits &= ~((QS_KEY | QS_MOUSEMOVE | QS_MOUSEBUTTON | QS_RAWINPUT) & ~W32kInputMessageBits(Queue));
-    if (IsListEmpty(&Queue->Events))
+    Queue->WakeBits &= ~(W32K_QS_INPUT_MESSAGES & ~W32kInputMessageBits(Queue));
+    if (IsListEmpty(&Queue->Events) && Queue->LeftWindow == NULL)
         Queue->WakeBits &= ~W32K_QS_EVENT;
 }
 
@@ -343,7 +402,60 @@ W32kReleaseSent(
         W32kReleaseHookRequest(Sent->Hook);
     if (Sent->Copy != NULL)
         ExFreePoolWithTag(Sent->Copy, W32K_TAG_MESSAGE);
+    if (Sent->SenderThread != NULL)
+        ObDereferenceObject(Sent->SenderThread);
     ExFreePoolWithTag(Sent, W32K_TAG_MESSAGE);
+}
+
+/* What InSendMessageEx tells about the message that a thread is receiving */
+static
+ULONG
+W32kSentFlags(
+    _In_ const W32K_SENT_MESSAGE *Sent)
+{
+    ASSERT(W32kIsUserLocked());
+
+    switch (Sent->Kind)
+    {
+        case W32kSentNotify:
+            return W32K_ISMEX_NOTIFY;
+        case W32kSentCallback:
+            return (Sent->Callback != 0 ? W32K_ISMEX_CALLBACK : W32K_ISMEX_NOTIFY) |
+                   (Sent->Replied ? W32K_ISMEX_REPLIED : 0);
+        default:
+            /* Nobody waits for the answer once the sender has ended */
+            return (Sent->SenderThread != NULL && PsIsThreadTerminating(Sent->SenderThread) ? W32K_ISMEX_NOTIFY
+                                                                                           : W32K_ISMEX_SEND) |
+                   (Sent->Replied ? W32K_ISMEX_REPLIED : 0);
+    }
+}
+
+ULONG
+W32kReceivedMessageFlags(
+    _In_ PW32K_QUEUE Queue)
+{
+    ASSERT(W32kIsUserLocked());
+
+    if (IsListEmpty(&Queue->Receiving))
+        return 0;
+    return W32kSentFlags(CONTAINING_RECORD(Queue->Receiving.Flink, W32K_SENT_MESSAGE, Link));
+}
+
+/* The answer to a message sent with a callback goes to the sender as soon as there is one */
+static
+VOID
+W32kPassResult(
+    _Inout_ PW32K_SENT_MESSAGE Sent)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Sent->Kind == W32kSentCallback);
+    ASSERT(Sent->Replied);
+    ASSERT(IsListEmpty(&Sent->ResultLink));
+
+    if (Sent->Sender == NULL)
+        return;
+    InsertTailList(&Sent->Sender->Results, &Sent->ResultLink);
+    W32kWakeQueue(Sent->Sender, QS_SENDMESSAGE);
 }
 
 static
@@ -367,10 +479,11 @@ W32kCompleteSent(
     _Inout_ PW32K_SENT_MESSAGE Sent,
     _In_ LRESULT Result)
 {
-    PW32K_QUEUE Sender = Sent->Sender;
+    BOOLEAN Answered = Sent->Replied;
 
     ASSERT(W32kIsUserLockedExclusive());
-    ASSERT(Sent->State == W32kSentReceiving || Sent->State == W32kSentQueued);
+    ASSERT(Sent->State == W32kSentReceiving);
+    ASSERT(Sent->Kind != W32kSentWinEvent || Sent->Receiver->Exiting);
 
     RemoveEntryList(&Sent->Link);
     InitializeListHead(&Sent->Link);
@@ -380,31 +493,12 @@ W32kCompleteSent(
         Sent->Result = Result;
     }
 
-    switch (Sent->Kind)
-    {
-        case W32kSentSync:
-            Sent->State = W32kSentReplied;
-            KeSetEvent(&Sent->Done, IO_NO_INCREMENT, FALSE);
-            W32kReleaseSent(Sent);
-            break;
-        case W32kSentCallback:
-            if (Sender != NULL)
-            {
-                Sent->State = W32kSentResult;
-                InsertTailList(&Sender->Results, &Sent->Link);
-                W32kWakeQueue(Sender, QS_SENDMESSAGE);
-            }
-            else
-            {
-                Sent->State = W32kSentReplied;
-                W32kReleaseSent(Sent);
-            }
-            break;
-        default:
-            Sent->State = W32kSentReplied;
-            W32kReleaseSent(Sent);
-            break;
-    }
+    Sent->State = W32kSentReplied;
+    if (Sent->Kind == W32kSentSync)
+        KeSetEvent(&Sent->Done, W32K_MESSAGE_INCREMENT, FALSE);
+    else if (Sent->Kind == W32kSentCallback && !Answered)
+        W32kPassResult(Sent);
+    W32kReleaseSent(Sent);
 }
 
 static
@@ -414,6 +508,8 @@ W32kCallSendAsyncCallback(
 {
     W32K_SEND_ASYNC_PARAMS Params;
 
+    if (Sent->Callback == 0)
+        return;
     Params.Callback = Sent->Callback;
     Params.Window = Sent->Window;
     Params.Message = Sent->Message;
@@ -434,17 +530,32 @@ W32kDispatchCallbackResult(
     if (IsListEmpty(&Queue->Results))
         return FALSE;
 
-    Sent = CONTAINING_RECORD(RemoveHeadList(&Queue->Results), W32K_SENT_MESSAGE, Link);
-    InitializeListHead(&Sent->Link);
+    Sent = CONTAINING_RECORD(RemoveHeadList(&Queue->Results), W32K_SENT_MESSAGE, ResultLink);
+    InitializeListHead(&Sent->ResultLink);
     ASSERT(Sent->Kind == W32kSentCallback);
-    ASSERT(Sent->State == W32kSentResult);
+    ASSERT(Sent->Replied);
     ASSERT(Sent->Sender == Queue);
     W32kDetachSender(Sent);
-    Sent->State = W32kSentReplied;
     W32kCallSendAsyncCallback(Sent);
     W32kReleaseSent(Sent);
-    W32kReleaseSent(Sent);
     return TRUE;
+}
+
+static
+VOID
+NTAPI
+W32kReleaseSentWinEvent(
+    _In_ PVOID Object)
+{
+    PW32K_SENT_MESSAGE Sent = Object;
+
+    ASSERT(Sent->Kind == W32kSentWinEvent);
+    ASSERT(Sent->State == W32kSentReceiving);
+    ASSERT(IsListEmpty(&Sent->Link));
+    ASSERT(Sent->References == 1);
+
+    Sent->State = W32kSentReplied;
+    W32kReleaseSent(Sent);
 }
 
 static
@@ -459,7 +570,6 @@ W32kDispatchOneSentMessage(
     ULONG PreviousFlags;
     INPUT_MESSAGE_SOURCE PreviousSource, PreviousSendSource;
     static const INPUT_MESSAGE_SOURCE Unavailable = { IMDT_UNAVAILABLE, IMO_UNAVAILABLE };
-    ULONG Flags;
 
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(Queue->Thread == W32kGetCurrentThread());
@@ -470,41 +580,22 @@ W32kDispatchOneSentMessage(
     Sent = CONTAINING_RECORD(RemoveHeadList(&Queue->Sent), W32K_SENT_MESSAGE, Link);
     ASSERT(Sent->State == W32kSentQueued);
     ASSERT(Sent->Receiver == Queue);
+    ASSERT(Sent->Kind != W32kSentWinEvent);
     Sent->State = W32kSentReceiving;
-    InsertHeadList(&Queue->Receiving, &Sent->Link);
-    if (IsListEmpty(&Queue->Sent) && IsListEmpty(&Queue->Results))
+    if (IsListEmpty(&Queue->Sent) && IsListEmpty(&Queue->Results) && IsListEmpty(&Queue->WinEvents))
         W32kClearQueueBits(Queue, QS_SENDMESSAGE);
 
-    if (Sent->Kind == W32kSentWinEvent)
-    {
-        RemoveEntryList(&Sent->Link);
-        InitializeListHead(&Sent->Link);
-        W32kRunWinEventRequest(Sent->Hook, Sent->Copy, (ULONG)Sent->CopySize);
-        Sent->State = W32kSentQueued;
-        W32kCompleteSent(Sent, 0);
-        return TRUE;
-    }
+    InsertHeadList(&Queue->Receiving, &Sent->Link);
 
-    switch (Sent->Kind)
-    {
-        case W32kSentNotify:
-            Flags = W32K_ISMEX_NOTIFY;
-            break;
-        case W32kSentCallback:
-            Flags = W32K_ISMEX_CALLBACK;
-            break;
-        default:
-            Flags = W32K_ISMEX_SEND;
-            break;
-    }
-    PreviousFlags = W32kExchangeReceiveFlags(Flags);
+    PreviousFlags = W32kExchangeReceiveFlags(W32kSentFlags(Sent));
     PreviousSource = W32kExchangeMessageSource(Unavailable);
     PreviousSendSource = Queue->SendMessageSource;
     Queue->SendMessageSource = Sent->SenderSource;
 
     if (Sent->Hook != NULL)
     {
-        Result = W32kRunHookRequest(Sent->Hook, (INT)Sent->Message, Sent->WParam, Sent->Copy, (ULONG)Sent->CopySize);
+        Result = W32kRunHookRequest(Sent->Hook, (INT)Sent->Message, Sent->WParam, Sent->LParam, Sent->Copy,
+                                    (ULONG)Sent->CopySize);
     }
     else
     {
@@ -512,10 +603,13 @@ W32kDispatchOneSentMessage(
         if (Window != NULL && W32kWindowQueue(Window) == Queue)
         {
             W32kThreadLock(Window, &WindowLock);
-            Result = W32kCallSentWindowProc(Window, Sent->Message, Sent->WParam,
-                                            Sent->Copy != NULL ? (LPARAM)Sent->Copy : Sent->LParam,
-                                            Sent->Copy != NULL ? FALSE : Sent->Ansi, Sent->Copy != NULL,
-                                            W32K_WMCHAR_MAP_RECVMESSAGE, TRUE);
+            if (Sent->FollowDpi)
+                W32kFollowMonitorDpi(Window);
+            else
+                Result = W32kCallSentWindowProc(Window, Sent->Message, Sent->WParam,
+                                                Sent->Copy != NULL ? (LPARAM)Sent->Copy : Sent->LParam,
+                                                Sent->Copy != NULL ? FALSE : Sent->Ansi, Sent->Copy != NULL,
+                                                W32K_WMCHAR_MAP_RECVMESSAGE, TRUE, W32kWindowVirtualDpi(Window));
             W32kThreadUnlock(&WindowLock);
         }
     }
@@ -535,6 +629,34 @@ W32kDispatchSentMessages(
 {
     while (W32kDispatchOneSentMessage(Queue))
         NOTHING;
+}
+
+static
+VOID
+W32kDispatchWinEvents(
+    _Inout_ PW32K_QUEUE Queue)
+{
+    W32K_POOL_LOCK EventLock;
+    PW32K_SENT_MESSAGE Sent;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Queue->Thread == W32kGetCurrentThread());
+
+    while (!IsListEmpty(&Queue->WinEvents))
+    {
+        Sent = CONTAINING_RECORD(RemoveHeadList(&Queue->WinEvents), W32K_SENT_MESSAGE, Link);
+        ASSERT(Sent->Kind == W32kSentWinEvent);
+        ASSERT(Sent->State == W32kSentQueued);
+        ASSERT(Sent->Receiver == Queue);
+        InitializeListHead(&Sent->Link);
+        Sent->State = W32kSentReceiving;
+        if (IsListEmpty(&Queue->Sent) && IsListEmpty(&Queue->Results) && IsListEmpty(&Queue->WinEvents))
+            W32kClearQueueBits(Queue, QS_SENDMESSAGE);
+        W32kPushReleaseLock(Sent, W32kReleaseSentWinEvent, &EventLock);
+        W32kRunWinEventRequest(Sent->Hook, Sent->Copy, (ULONG)Sent->CopySize);
+        W32kPopAndFreePoolLock(&EventLock);
+        W32kDispatchSentMessages(Queue);
+    }
 }
 
 static
@@ -572,24 +694,72 @@ W32kWaitQueue(
 }
 
 static
+BOOLEAN
+W32kMessageInRange(
+    _In_ UINT Message,
+    _In_ PW32K_MESSAGE_FILTER Filter)
+{
+    if (Filter->First == 0 && Filter->Last == 0)
+        return TRUE;
+    if (Filter->First <= Filter->Last)
+        return Message >= Filter->First && Message <= Filter->Last;
+    return Message >= Filter->First || Message <= Filter->Last;
+}
+
+static
+BOOLEAN
+W32kWindowMatchesFilter(
+    _In_opt_ HWND Handle,
+    _In_ PW32K_MESSAGE_FILTER Filter)
+{
+    PW32K_WINDOW Window;
+    PW32K_WINDOW Wanted;
+
+    if (Filter->Window == NULL)
+        return TRUE;
+    if (Filter->Window == W32K_HWND_TOPMOST)
+        return Handle == NULL;
+    if (Handle == Filter->Window)
+        return TRUE;
+    if (Handle == NULL)
+        return FALSE;
+    Window = W32kValidateWindow(Handle);
+    Wanted = W32kValidateWindow(Filter->Window);
+    return Window != NULL && Wanted != NULL && W32kIsChildOf(Window, Wanted);
+}
+
+/*
+ * The time until a timer can end the wait: with a filter only a timer whose message it accepts, and without one only the
+ * timers that are not reported yet. -1 when there is none.
+ */
+static
 LONGLONG
 W32kNextTimerDelay(
-    _In_ PW32K_QUEUE Queue)
+    _In_ PW32K_QUEUE Queue,
+    _In_opt_ PW32K_MESSAGE_FILTER Filter)
 {
     PW32K_TIMER Timer;
     PLIST_ENTRY Entry;
-    ULONGLONG Now = W32kGetTickCount64();
+    ULONGLONG Performance;
+    ULONGLONG Now = KeQueryInterruptTimePrecise(&Performance);
     ULONGLONG Next = MAXULONGLONG;
+    BOOLEAN Reported = Filter == NULL && (Queue->WakeBits & QS_TIMER) != 0;
+
+    ASSERT(W32kIsUserLockedExclusive());
 
     for (Entry = Queue->Timers.Flink; Entry != &Queue->Timers; Entry = Entry->Flink)
     {
         Timer = CONTAINING_RECORD(Entry, W32K_TIMER, Link);
+        if (Reported && Timer->Due <= Now)
+            continue;
+        if (Filter != NULL && (!W32kMessageInRange(Timer->Message, Filter) || !W32kWindowMatchesFilter(Timer->Window, Filter)))
+            continue;
         if (Timer->Due < Next)
             Next = Timer->Due;
     }
     if (Next == MAXULONGLONG)
         return -1;
-    return (Next <= Now) ? 0 : (LONGLONG)(Next - Now);
+    return (Next <= Now) ? 1 : (LONGLONG)(Next - Now);
 }
 
 /* Waits for the receiver to answer; any status but STATUS_SUCCESS means the message was given up and released */
@@ -614,8 +784,9 @@ W32kAwaitSentReply(
     ASSERT(Sent->Sender == Sender);
 
     Deadline.QuadPart = 0;
+    /* The time-out counts as signed: INFINITE is over at once */
     if (Timeout != 0)
-        Deadline.QuadPart = (LONGLONG)W32kGetTickCount64() + Timeout;
+        Deadline.QuadPart = (LONGLONG)W32kGetTickCount64() + (LONG)Timeout;
 
     while (!Sent->Replied)
     {
@@ -685,6 +856,8 @@ W32kAwaitSentReply(
                 InitializeListHead(&Sent->Link);
                 W32kReleaseSent(Sent);
             }
+            /* Nobody waits for the answer any more, which the receiver sees as a message already replied to */
+            Sent->Replied = TRUE;
             W32kDetachSender(Sent);
             W32kReleaseSent(Sent);
             return (Status == STATUS_TIMEOUT) ? STATUS_TIMEOUT : Status;
@@ -699,7 +872,8 @@ W32kSendHookRequest(
     _In_ PVOID Hook,
     _In_ INT Code,
     _In_ WPARAM WParam,
-    _In_reads_bytes_(Size) PVOID Data,
+    _In_ LPARAM LParam,
+    _In_reads_bytes_opt_(Size) PVOID Data,
     _In_ ULONG Size,
     _In_ ULONG Timeout,
     _Out_ LRESULT *Result)
@@ -712,20 +886,23 @@ W32kSendHookRequest(
     ASSERT(Sender != NULL);
     ASSERT(Receiver != Sender);
     ASSERT(!Receiver->Exiting);
-    ASSERT(Size != 0);
+    ASSERT((Data != NULL) == (Size != 0));
 
     *Result = 0;
     Sent = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*Sent), W32K_TAG_MESSAGE);
     if (Sent == NULL)
         return STATUS_NO_MEMORY;
-    Sent->Copy = ExAllocatePoolWithTag(PagedPool, Size, W32K_TAG_MESSAGE);
-    if (Sent->Copy == NULL)
+    if (Data != NULL)
     {
-        ExFreePoolWithTag(Sent, W32K_TAG_MESSAGE);
-        return STATUS_NO_MEMORY;
+        Sent->Copy = ExAllocatePoolWithTag(PagedPool, Size, W32K_TAG_MESSAGE);
+        if (Sent->Copy == NULL)
+        {
+            ExFreePoolWithTag(Sent, W32K_TAG_MESSAGE);
+            return STATUS_NO_MEMORY;
+        }
+        RtlCopyMemory(Sent->Copy, Data, Size);
+        Sent->CopySize = Size;
     }
-    RtlCopyMemory(Sent->Copy, Data, Size);
-    Sent->CopySize = Size;
 
     InitializeListHead(&Sent->SenderLink);
     KeInitializeEvent(&Sent->Done, NotificationEvent, FALSE);
@@ -735,6 +912,7 @@ W32kSendHookRequest(
     Sent->Receiver = Receiver;
     Sent->Message = (UINT)Code;
     Sent->WParam = WParam;
+    Sent->LParam = LParam;
     W32kReferenceUserObject(Hook);
     Sent->Hook = Hook;
     Sent->Sender = Sender;
@@ -749,6 +927,87 @@ W32kSendHookRequest(
     W32kDetachSender(Sent);
     W32kReleaseSent(Sent);
     return STATUS_SUCCESS;
+}
+
+/* The WINDOWPOS that WM_NCCALCSIZE points to is checked too. A message without one is dropped, with no error. */
+static
+BOOLEAN
+W32kHasCalcSizePosition(
+    _In_ LPARAM LParam)
+{
+    const NCCALCSIZE_PARAMS *Params = (const NCCALCSIZE_PARAMS *)LParam;
+    const WINDOWPOS *Position;
+    WINDOWPOS Probe;
+    BOOLEAN Readable = TRUE;
+
+    _SEH2_TRY
+    {
+        ProbeForRead(Params, sizeof(*Params), sizeof(ULONG));
+        Position = ReadPointerNoFence((PVOID volatile *)&Params->lppos);
+        ProbeForRead(Position, sizeof(*Position), sizeof(ULONG));
+        RtlCopyMemory(&Probe, Position, sizeof(Probe));
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Readable = FALSE;
+    }
+    _SEH2_END;
+    return Readable;
+}
+
+/* The captured copy of a message in place: between the view of the calling thread and the pixels of the displays */
+static
+VOID
+W32kDpiConvertCopy(
+    _In_ PW32K_WINDOW Window,
+    _In_ UINT Message,
+    _In_ WPARAM WParam,
+    _Inout_ PVOID Copy,
+    _Out_ PW32K_DPI_MESSAGE Convert,
+    _In_ ULONG Dpi,
+    _In_ BOOLEAN ToLogical)
+{
+    NCCALCSIZE_PARAMS *Params = Copy;
+    WINDOWPOS *Position;
+
+    ASSERT(Copy != NULL);
+
+    W32kDpiBeginMessage(Window, Message, WParam, Copy, Convert, Dpi, ToLogical);
+    switch (Message)
+    {
+        case WM_WINDOWPOSCHANGING:
+        case WM_WINDOWPOSCHANGED:
+            *(WINDOWPOS *)Copy = Convert->Data.Position;
+            break;
+        case WM_GETMINMAXINFO:
+            *(MINMAXINFO *)Copy = Convert->Data.MinMax;
+            break;
+        case WM_SIZING:
+        case WM_MOVING:
+            *(RECT *)Copy = Convert->Data.Rect;
+            break;
+        case WM_NCCALCSIZE:
+            if (!WParam)
+            {
+                *(RECT *)Copy = Convert->Data.Rect;
+                break;
+            }
+            Position = Params->lppos;
+            *Params = Convert->Data.Calc.Params;
+            Params->lppos = Position;
+            *Position = Convert->Data.Calc.Position;
+            break;
+        case WM_NCCREATE:
+        case WM_CREATE:
+            *(CREATESTRUCTW *)Copy = Convert->Data.Create;
+            break;
+        case WM_GETTITLEBARINFOEX:
+            if (ToLogical)
+                W32kDpiConvertTitleBar(Copy, Dpi);
+            break;
+        default:
+            break;
+    }
 }
 
 static
@@ -769,8 +1028,17 @@ W32kSendToOtherThread(
     BOOLEAN Gone;
     LRESULT Result;
     NTSTATUS Status;
+    W32K_DPI_MESSAGE Convert;
+    ULONG CallerDpi = Request->FromCaller ? W32kCallerVirtualDpi() : 0;
 
     ASSERT(W32kIsUserLockedExclusive());
+
+    if (CallerDpi != 0)
+        W32kDpiConvertMessageValue(Window, Message, &WParam, &LParam, CallerDpi, FALSE);
+
+    /* A thread may send before it has a queue of its own */
+    if (Sender == NULL && W32kGetCurrentThread() != NULL && NT_SUCCESS(W32kEnsureThreadState(W32kGetCurrentThread())))
+        Sender = W32kCurrentQueue();
 
     if (Request->Kind == W32kSentSync && Sender != NULL && W32kCompletionsActive(Sender))
     {
@@ -785,10 +1053,11 @@ W32kSendToOtherThread(
         }
     }
 
-    if (!Request->KernelLParam && W32kIsPointerMessage(Message, WParam) &&
-        Window->Thread->Process != W32kGetCurrentProcess())
+    if (!Request->KernelLParam && W32kIsPointerMessage(Message, WParam))
     {
         ASSERT(Request->Kind == W32kSentSync);
+        if (!W32kIsMessageDataReadable(Message, WParam, LParam, Request->Ansi))
+            return 0;
         W32kThreadLock(Window, &WindowLock);
         Status = W32kCaptureMessage(Window, Message, WParam, LParam, Request->Ansi, &Copy, &CopySize);
         Gone = (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED) != 0;
@@ -798,7 +1067,7 @@ W32kSendToOtherThread(
             W32kFreeCapturedMessage(Copy);
             if (Gone)
                 W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
-            else
+            else if (Status != STATUS_ACCESS_VIOLATION)
                 W32kSetLastNtError(Status);
             return 0;
         }
@@ -836,8 +1105,10 @@ W32kSendToOtherThread(
         ASSERT(!Request->KernelLParam);
         Sent->Copy = Copy;
         Sent->CopySize = CopySize;
+        if (CallerDpi != 0 && W32kDpiMessageHasRects(Message))
+            W32kDpiConvertCopy(Window, Message, WParam, Copy, &Convert, CallerDpi, FALSE);
     }
-    else if (Request->KernelLParam && LParam != 0)
+    else if (Request->KernelLParam && LParam != 0 && Message != WM_DISPLAYCHANGE)
     {
         Sent->CopySize = W32kKernelLParamSize(Message, WParam, LParam);
         if (Sent->CopySize == 0)
@@ -858,7 +1129,10 @@ W32kSendToOtherThread(
     }
 
     InitializeListHead(&Sent->SenderLink);
+    InitializeListHead(&Sent->ResultLink);
     KeInitializeEvent(&Sent->Done, NotificationEvent, FALSE);
+    Sent->SenderThread = PsGetCurrentThread();
+    ObReferenceObject(Sent->SenderThread);
     Sent->Kind = Request->Kind;
     Sent->State = W32kSentQueued;
     Sent->References = (Request->Kind == W32kSentNotify) ? 1 : 2;
@@ -870,6 +1144,7 @@ W32kSendToOtherThread(
     Sent->Ansi = Request->Ansi;
     Sent->Callback = Request->Callback;
     Sent->CallbackData = Request->CallbackData;
+    Sent->FollowDpi = Request->FollowDpi;
     Sent->SenderSource = W32kCurrentMessageSource();
     if (Request->Kind != W32kSentNotify)
     {
@@ -898,7 +1173,11 @@ W32kSendToOtherThread(
     if (Copy != NULL)
     {
         ASSERT(Sent->Copy == Copy);
-        Result = W32kReturnMessage(Message, WParam, LParam, Request->Ansi, Sent->Copy, Sent->CopySize, Result);
+        if (CallerDpi != 0 && W32kDpiMessageHasRects(Message) && W32kWindowAlive(Window))
+            W32kDpiConvertCopy(Window, Message, WParam, Copy, &Convert, CallerDpi, TRUE);
+        Result = W32kReturnMessage(Message, WParam, LParam, Request->Ansi,
+                                   !Request->Ansi && Request->Mapping == W32K_WMCHAR_MAP_SENDMESSAGE, Sent->Copy,
+                                   Sent->CopySize, Result);
     }
     else if (Sent->Copy != NULL)
     {
@@ -950,11 +1229,55 @@ W32kSendMessageRequest(
     PW32K_THREAD Current = W32kGetCurrentThread();
     LRESULT Result;
     W32K_SENT_MESSAGE Local;
+    INPUT_MESSAGE_SOURCE Unavailable = { IMDT_UNAVAILABLE, IMO_UNAVAILABLE };
+    INPUT_MESSAGE_SOURCE PreviousSource;
+    W32K_POOL_LOCK CopyLock;
+    HWND Handle = W32kWindowHandle(Window);
+    PVOID Copy = NULL;
+    SIZE_T CopySize = 0;
+    ULONG VirtualDpi;
+    NTSTATUS Status;
 
     ASSERT(W32kIsUserLockedExclusive());
 
-    if (Window->Thread != NULL && Window->Thread != Current)
+    if (Message == WM_NCCALCSIZE && WParam != 0 && !Request->KernelLParam && Request->ClientParams == NULL &&
+        !W32kHasCalcSizePosition(LParam))
+    {
+        Request->Success = FALSE;
+        return 0;
+    }
+
+    if (Message == WM_DRAWITEM && !Request->KernelLParam && Request->Kind == W32kSentSync && LParam != 0 &&
+        (Window->Thread != Current || Request->ClientParams == NULL || W32kIsHooked(WH_CALLWNDPROC) || W32kIsHooked(WH_CALLWNDPROCRET)) &&
+        !W32kIsDrawItemSendable(LParam))
+    {
+        Request->Success = TRUE;
+        return 0;
+    }
+
+    /* No callback with 1 as its data asks to queue the message even to a window of the calling thread */
+    if (Window->Thread != NULL &&
+        (Window->Thread != Current ||
+         (Request->Kind == W32kSentCallback && Request->Callback == 0 && Request->CallbackData == 1)))
+    {
         return W32kSendToOtherThread(Window, Message, WParam, LParam, Request);
+    }
+
+    /* FIXME: rectangles that a thread sends to a window of its own with the other scale arrive as they are */
+    VirtualDpi = W32kWindowVirtualDpi(Window);
+    if (Request->FromCaller && (W32kCallerVirtualDpi() != 0) == (VirtualDpi != 0))
+    {
+        VirtualDpi = 0;
+    }
+    else if (Request->FromCaller && VirtualDpi == 0)
+    {
+        W32kDpiConvertMessageValue(Window, Message, &WParam, &LParam, W32kCallerVirtualDpi(), FALSE);
+    }
+    else if (Request->FromCaller)
+    {
+        W32kDpiConvertMessageValue(Window, Message, &WParam, &LParam, VirtualDpi, TRUE);
+        VirtualDpi = 0;
+    }
 
     Request->Success = TRUE;
     if (Request->ClientParams != NULL && Window->ServerProc == NULL && Request->Kind == W32kSentSync &&
@@ -963,10 +1286,47 @@ W32kSendMessageRequest(
         Request->ClientDispatch = W32kFillClientParams(Window, Message, WParam, LParam, Request);
         return 0;
     }
+    if (!Request->KernelLParam && W32kIsPointerMessage(Message, WParam))
+    {
+        Request->Success = W32kIsMessageDataReadable(Message, WParam, LParam, Request->Ansi);
+        if (!Request->Success || !W32kIsLateMessageDataReadable(Message, WParam, LParam))
+            return 0;
+    }
 
     W32kThreadLock(Window, &WindowLock);
-    Result = W32kCallSentWindowProc(Window, Message, WParam, LParam, Request->KernelLParam ? FALSE : Request->Ansi,
-                                    Request->KernelLParam, Request->Mapping, FALSE);
+    if (Request->FromCaller && !Request->KernelLParam && Request->Kind == W32kSentSync && Window->ServerProc == NULL &&
+        W32kIsCopiedForOwnWindow(Message, WParam, LParam))
+    {
+        ASSERT(VirtualDpi == 0);
+        Status = W32kCaptureMessage(Window, Message, WParam, LParam, Request->Ansi, &Copy, &CopySize);
+        if (!NT_SUCCESS(Status) || (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
+        {
+            W32kFreeCapturedMessage(Copy);
+            W32kThreadUnlock(&WindowLock);
+            if (!NT_SUCCESS(Status) && Status != STATUS_ACCESS_VIOLATION)
+                W32kSetLastNtError(Status);
+            return 0;
+        }
+        ASSERT(Copy != NULL);
+        ASSERT(CopySize != 0);
+        W32kPushPoolLock(Copy, W32K_TAG_MESSAGE, &CopyLock);
+    }
+    PreviousSource = W32kExchangeMessageSource(Unavailable);
+    if (Copy != NULL)
+        Result = W32kCallSentWindowProc(Window, Message, WParam, (LPARAM)Copy, FALSE, TRUE, Request->Mapping, FALSE, 0);
+    else
+        Result = W32kCallSentWindowProc(Window, Message, WParam, LParam, Request->KernelLParam ? FALSE : Request->Ansi,
+                                        Request->KernelLParam, Request->Mapping, FALSE, VirtualDpi);
+    W32kExchangeMessageSource(PreviousSource);
+    if (Copy != NULL)
+    {
+        Result = W32kReturnOwnMessage(Message, WParam, LParam, Request->Ansi, Copy, CopySize, Result);
+        W32kPopAndFreePoolLock(&CopyLock);
+    }
+    else if (!Request->KernelLParam)
+    {
+        W32kCheckReturnedNumber(Message, LParam);
+    }
     W32kThreadUnlock(&WindowLock);
 
     if (Request->Kind == W32kSentCallback)
@@ -974,7 +1334,7 @@ W32kSendMessageRequest(
         RtlZeroMemory(&Local, sizeof(Local));
         Local.Callback = Request->Callback;
         Local.CallbackData = Request->CallbackData;
-        Local.Window = W32kWindowHandle(Window);
+        Local.Window = Handle;
         Local.Message = Message;
         Local.Result = Result;
         W32kCallSendAsyncCallback(&Local);
@@ -1030,6 +1390,52 @@ W32kSnapshotChildren(
         return 0;
     for (Entry = Parent->Children.Flink; Entry != &Parent->Children; Entry = Entry->Flink)
         (*Handles)[Index++] = W32kWindowHandle(CONTAINING_RECORD(Entry, W32K_WINDOW, SiblingLink));
+    ASSERT(Index == Count);
+    W32kPushPoolLock(*Handles, W32K_TAG_MESSAGE, Lock);
+    return Count;
+}
+
+static
+PW32K_WINDOW
+W32kNextDescendant(
+    _In_ PW32K_WINDOW Parent,
+    _In_ PW32K_WINDOW Window)
+{
+    if (!IsListEmpty(&Window->Children))
+        return CONTAINING_RECORD(Window->Children.Flink, W32K_WINDOW, SiblingLink);
+    while (Window != Parent)
+    {
+        ASSERT(Window->Parent != NULL);
+        if (Window->SiblingLink.Flink != &Window->Parent->Children)
+            return CONTAINING_RECORD(Window->SiblingLink.Flink, W32K_WINDOW, SiblingLink);
+        Window = Window->Parent;
+    }
+    return NULL;
+}
+
+/* The windows below a window, each one before its own children */
+ULONG
+W32kSnapshotDescendants(
+    _In_ PW32K_WINDOW Parent,
+    _Outptr_result_maybenull_ HWND **Handles,
+    _Out_ PW32K_POOL_LOCK Lock)
+{
+    PW32K_WINDOW Window;
+    ULONG Count = 0;
+    ULONG Index = 0;
+
+    ASSERT(W32kIsUserLocked());
+
+    *Handles = NULL;
+    for (Window = W32kNextDescendant(Parent, Parent); Window != NULL; Window = W32kNextDescendant(Parent, Window))
+        Count++;
+    if (Count == 0)
+        return 0;
+    *Handles = ExAllocatePoolWithTag(PagedPool, Count * sizeof(HWND), W32K_TAG_MESSAGE);
+    if (*Handles == NULL)
+        return 0;
+    for (Window = W32kNextDescendant(Parent, Parent); Window != NULL; Window = W32kNextDescendant(Parent, Window))
+        (*Handles)[Index++] = W32kWindowHandle(Window);
     ASSERT(Index == Count);
     W32kPushPoolLock(*Handles, W32K_TAG_MESSAGE, Lock);
     return Count;
@@ -1096,6 +1502,67 @@ W32kBroadcastSend(
     return 1;
 }
 
+/* The meaning of these messages is up to each window class, so a broadcast of one reaches nobody */
+static
+BOOLEAN
+W32kIsPrivateMessage(
+    _In_ UINT Message)
+{
+    return Message >= WM_USER && Message < 0xC000;
+}
+
+/* A message whose lParam has to point to a structure is not delivered without one */
+static
+BOOLEAN
+W32kMessageLacksData(
+    _In_ UINT Message,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam)
+{
+    if (LParam != 0)
+        return FALSE;
+    switch (Message)
+    {
+        case WM_GETTEXT:
+        case LB_GETSELITEMS:
+            return WParam != 0;
+        case WM_DEVICECHANGE:
+            return (WParam & 0x8000) != 0;
+        case WM_GETMINMAXINFO:
+        case W32K_WM_KLUDGEMINRECT:
+        case WM_NCCALCSIZE:
+        case WM_NCCREATE:
+        case WM_STYLECHANGED:
+        case WM_STYLECHANGING:
+        case WM_COPYDATA:
+        case W32K_WM_COPYGLOBALDATA:
+        case WM_WINDOWPOSCHANGED:
+        case WM_WINDOWPOSCHANGING:
+        case WM_SIZING:
+        case WM_MOVING:
+        case WM_MEASUREITEM:
+        case WM_DELETEITEM:
+        case WM_COMPAREITEM:
+        case WM_DRAWITEM:
+        case WM_HELP:
+        case WM_GETTITLEBARINFOEX:
+        case WM_NEXTMENU:
+        case WM_ASKCBFORMATNAME:
+        case WM_MDICREATE:
+        case EM_SETRECT:
+        case EM_SETRECTNP:
+        case EM_GETLINE:
+        case SBM_SETSCROLLINFO:
+        case SBM_GETSCROLLINFO:
+        case SBM_GETSCROLLBARINFO:
+        case CB_GETCOMBOBOXINFO:
+        case LB_GETITEMRECT:
+            return TRUE;
+        default:
+            return FALSE;
+    }
+}
+
 static
 LRESULT
 W32kSendMessageService(
@@ -1109,12 +1576,19 @@ W32kSendMessageService(
 
     ASSERT(W32kIsUserLockedExclusive());
 
-    if (Request->Kind != W32kSentSync && W32kIsPointerMessage(Message, WParam))
+    /* A notice of the kernel carries a copy of its data */
+    if (Request->Kind != W32kSentSync && !(Request->KernelLParam && Request->Kind == W32kSentNotify) &&
+        W32kIsPointerMessage(Message, WParam))
     {
         W32kSetLastError(ERROR_MESSAGE_SYNC_ONLY);
         return FALSE;
     }
 
+    if ((Handle == W32K_HWND_BROADCAST || Handle == W32K_HWND_TOPMOST) && W32kIsPrivateMessage(Message))
+    {
+        Request->Success = TRUE;
+        return TRUE;
+    }
     if (Handle == W32K_HWND_BROADCAST || Handle == W32K_HWND_TOPMOST)
         return W32kBroadcastSend(W32kGetCurrentThread() != NULL ? W32kGetCurrentThread()->Desktop : NULL, Message,
                                  WParam, LParam, Request);
@@ -1130,6 +1604,8 @@ W32kSendMessageService(
         W32kSetLastError(ERROR_ACCESS_DENIED);
         return 0;
     }
+    if (W32kMessageLacksData(Message, WParam, LParam))
+        return 0;
     return W32kSendMessageRequest(Window, Message, WParam, LParam, Request);
 }
 
@@ -1152,6 +1628,49 @@ W32kSendNotifyMessage(
     Request.Mapping = W32K_WMCHAR_MAP_SENDMESSAGETIMEOUT;
     Result = W32kSendMessageService(Handle, Message, WParam, LParam, &Request);
     return Result != 0;
+}
+
+/* A notice of the system waits in the queue of the window's thread, also when that is the calling thread */
+static
+VOID
+W32kQueueSystemRequest(
+    _In_ PW32K_WINDOW Window,
+    _In_ UINT Message,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam,
+    _In_ BOOLEAN FollowDpi)
+{
+    W32K_SEND_REQUEST Request;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (!W32kWindowAlive(Window) || Window->Thread == NULL || W32kWindowQueue(Window) == NULL)
+        return;
+    RtlZeroMemory(&Request, sizeof(Request));
+    Request.Kind = W32kSentNotify;
+    Request.KernelLParam = TRUE;
+    Request.FollowDpi = FollowDpi;
+    Request.Mapping = W32K_WMCHAR_MAP_SENDMESSAGETIMEOUT;
+    W32kSendToOtherThread(Window, Message, WParam, LParam, &Request);
+}
+
+VOID
+W32kQueueSystemMessage(
+    _In_ PW32K_WINDOW Window,
+    _In_ UINT Message,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam)
+{
+    PAGED_CODE();
+    W32kQueueSystemRequest(Window, Message, WParam, LParam, FALSE);
+}
+
+VOID
+W32kQueueDpiFollow(
+    _In_ PW32K_WINDOW Window)
+{
+    PAGED_CODE();
+    W32kQueueSystemRequest(Window, WM_NULL, 0, 0, TRUE);
 }
 
 /* A notice of the system to the top-level windows of a desktop, as HWND_BROADCAST gives it on the caller's own */
@@ -1202,6 +1721,33 @@ W32kSendMessageTimeout(
     return Result;
 }
 
+static
+VOID
+W32kLinkPosted(
+    _Inout_ PW32K_QUEUE Queue,
+    _Inout_ PW32K_POSTED_MESSAGE Posted)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    InsertTailList(&Queue->Posted, &Posted->Link);
+    Queue->PostedCount++;
+    ASSERT(Queue->PostedCount != 0);
+}
+
+static
+VOID
+W32kUnlinkPosted(
+    _Inout_ PW32K_QUEUE Queue,
+    _Inout_ PW32K_POSTED_MESSAGE Posted)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Queue->PostedCount != 0);
+
+    RemoveEntryList(&Posted->Link);
+    Queue->PostedCount--;
+    ASSERT((Queue->PostedCount == 0) == (IsListEmpty(&Queue->Posted) != FALSE));
+}
+
 BOOLEAN
 W32kPostMessage(
     _In_ PW32K_QUEUE Queue,
@@ -1214,7 +1760,7 @@ W32kPostMessage(
 
     ASSERT(W32kIsUserLockedExclusive());
 
-    if (Queue->Exiting)
+    if (Queue->Exiting || Queue->PostedCount >= W32K_MAX_POSTED_MESSAGES)
         return FALSE;
 
     Posted = ExAllocatePoolZero(PagedPool, sizeof(*Posted), W32K_TAG_MESSAGE);
@@ -1227,8 +1773,8 @@ W32kPostMessage(
     Posted->Message.time = W32kGetTickCount();
     Posted->Message.pt.x = (SHORT)LOWORD(W32kGetMessagePos());
     Posted->Message.pt.y = (SHORT)HIWORD(W32kGetMessagePos());
-    InsertTailList(&Queue->Posted, &Posted->Link);
-    W32kWakeQueue(Queue, QS_POSTMESSAGE | QS_ALLPOSTMESSAGE);
+    W32kLinkPosted(Queue, Posted);
+    W32kWakeQueue(Queue, QS_POSTMESSAGE | QS_ALLPOSTMESSAGE | (Message == WM_HOTKEY ? QS_HOTKEY : 0));
     return TRUE;
 }
 
@@ -1250,6 +1796,8 @@ W32kPostDdeMessage(
 
     if (Queue->Exiting)
         return STATUS_SUCCESS;
+    if (Queue->PostedCount >= W32K_MAX_POSTED_MESSAGES)
+        return STATUS_QUOTA_EXCEEDED;
     if (Size != 0 && UserData == NULL)
         return STATUS_INVALID_PARAMETER;
     if (Size > MAXULONG - sizeof(*Posted))
@@ -1286,7 +1834,7 @@ W32kPostDdeMessage(
     Posted->Message.time = W32kGetTickCount();
     Posted->Message.pt.x = (SHORT)LOWORD(W32kGetMessagePos());
     Posted->Message.pt.y = (SHORT)HIWORD(W32kGetMessagePos());
-    InsertTailList(&Queue->Posted, &Posted->Link);
+    W32kLinkPosted(Queue, Posted);
     W32kWakeQueue(Queue, QS_POSTMESSAGE | QS_ALLPOSTMESSAGE);
     return STATUS_SUCCESS;
 }
@@ -1319,6 +1867,19 @@ W32kPostDdeThroughClient(
     return Status == STATUS_SUCCESS;
 }
 
+static
+VOID
+W32kRemoveTimer(
+    _Inout_ PW32K_TIMER Timer)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(!IsListEmpty(&Timer->Link));
+
+    RemoveEntryList(&Timer->Link);
+    InitializeListHead(&Timer->Link);
+    W32kDestroyUserObject(Timer);
+}
+
 VOID
 W32kRemoveWindowMessages(
     _In_ PW32K_WINDOW Window)
@@ -1344,9 +1905,20 @@ W32kRemoveWindowMessages(
         {
             Posted->Dropped = TRUE;
         }
+        else if (Posted->Message.hwnd == Handle && Posted->Message.message == WM_QUIT)
+        {
+            /* It ends the message loop of the thread also without its window; the first one counts */
+            if (!Queue->QuitPosted)
+            {
+                Queue->QuitPosted = TRUE;
+                Queue->QuitCode = (INT)Posted->Message.wParam;
+            }
+            W32kUnlinkPosted(Queue, Posted);
+            ExFreePoolWithTag(Posted, W32K_TAG_MESSAGE);
+        }
         else if (Posted->Message.hwnd == Handle)
         {
-            RemoveEntryList(Entry);
+            W32kUnlinkPosted(Queue, Posted);
             ExFreePoolWithTag(Posted, W32K_TAG_MESSAGE);
         }
     }
@@ -1356,8 +1928,7 @@ W32kRemoveWindowMessages(
         Timer = CONTAINING_RECORD(Entry, W32K_TIMER, Link);
         if (Timer->Window == Handle)
         {
-            RemoveEntryList(Entry);
-            ExFreePoolWithTag(Timer, W32K_TAG_TIMER);
+            W32kRemoveTimer(Timer);
         }
     }
     W32kRefreshQueueBits(Queue);
@@ -1385,19 +1956,25 @@ W32kCreateQueue(
         return STATUS_NO_MEMORY;
     }
 
-    InitializeObjectAttributes(&Attributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
-    Status = ZwCreateEvent(&Queue->EventHandle, EVENT_ALL_ACCESS, &Attributes, SynchronizationEvent, FALSE);
+    InitializeObjectAttributes(&Attributes, NULL, 0, NULL, NULL);
+    Status = ZwCreateEvent(&Queue->EventHandle, SYNCHRONIZE, &Attributes, SynchronizationEvent, FALSE);
     if (!NT_SUCCESS(Status))
     {
         W32kReleaseInputQueue(Queue->Input);
         ExFreePoolWithTag(Queue, W32K_TAG_QUEUE);
         return Status;
     }
-    Status = ObReferenceObjectByHandle(Queue->EventHandle, EVENT_ALL_ACCESS, *ExEventObjectType, KernelMode,
+    Status = ObReferenceObjectByHandle(Queue->EventHandle, SYNCHRONIZE, *ExEventObjectType, UserMode,
                                        (PVOID *)&Queue->Event, NULL);
+    if (NT_SUCCESS(Status))
+    {
+        Status = W32kProtectClientHandle(Queue->EventHandle);
+        if (!NT_SUCCESS(Status))
+            ObDereferenceObject(Queue->Event);
+    }
     if (!NT_SUCCESS(Status))
     {
-        ZwClose(Queue->EventHandle);
+        ObCloseHandle(Queue->EventHandle, UserMode);
         W32kReleaseInputQueue(Queue->Input);
         ExFreePoolWithTag(Queue, W32K_TAG_QUEUE);
         return Status;
@@ -1406,6 +1983,7 @@ W32kCreateQueue(
     Queue->Thread = W32Thread;
     InitializeListHead(&Queue->Posted);
     InitializeListHead(&Queue->Sent);
+    InitializeListHead(&Queue->WinEvents);
     InitializeListHead(&Queue->Receiving);
     InitializeListHead(&Queue->Outstanding);
     InitializeListHead(&Queue->Results);
@@ -1417,10 +1995,11 @@ W32kCreateQueue(
     Queue->NextTimerId = W32K_FIRST_THREAD_TIMER;
     Queue->LastReadTime = W32kGetTickCount();
     W32Thread->FullState = Queue;
+    Queue->ForegroundRight = W32kStartsInForeground(W32Thread);
     return STATUS_SUCCESS;
 }
 
-/* Not hung: a thread waiting for input, one of a process still starting up, or one that read its queue lately */
+/* Not hung: a thread waiting for input, one of a GUI process still starting up, or one that read its queue lately */
 BOOLEAN
 W32kIsThreadHung(
     _In_ PW32K_THREAD W32Thread)
@@ -1437,7 +2016,7 @@ W32kIsThreadHung(
     if ((Queue->WakeMask & ~QS_SENDMESSAGE) != 0)
         return FALSE;
     FullProcess = W32kFullProcess(W32Thread->Process);
-    if (FullProcess != NULL && FullProcess->Idle != NULL && !KeReadStateEvent(&FullProcess->Idle->Event))
+    if (FullProcess != NULL && FullProcess->GuiImage && !FullProcess->StartedUp)
         return FALSE;
     return W32kGetTickCount() - Queue->LastReadTime > W32K_HUNG_APP_TIMEOUT;
 }
@@ -1449,7 +2028,6 @@ W32kDestroyQueue(
     PW32K_QUEUE Queue = W32kThreadQueue(W32Thread);
     PW32K_SENT_MESSAGE Sent;
     PW32K_POSTED_MESSAGE Posted;
-    PW32K_TIMER Timer;
 
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
@@ -1470,13 +2048,17 @@ W32kDestroyQueue(
         Sent->State = W32kSentReceiving;
         W32kCompleteSent(Sent, 0);
     }
+    while (!IsListEmpty(&Queue->WinEvents))
+    {
+        Sent = CONTAINING_RECORD(Queue->WinEvents.Flink, W32K_SENT_MESSAGE, Link);
+        Sent->State = W32kSentReceiving;
+        W32kCompleteSent(Sent, 0);
+    }
     while (!IsListEmpty(&Queue->Results))
     {
-        Sent = CONTAINING_RECORD(RemoveHeadList(&Queue->Results), W32K_SENT_MESSAGE, Link);
-        InitializeListHead(&Sent->Link);
-        Sent->State = W32kSentReplied;
+        Sent = CONTAINING_RECORD(RemoveHeadList(&Queue->Results), W32K_SENT_MESSAGE, ResultLink);
+        InitializeListHead(&Sent->ResultLink);
         W32kDetachSender(Sent);
-        W32kReleaseSent(Sent);
         W32kReleaseSent(Sent);
     }
     while (!IsListEmpty(&Queue->Outstanding))
@@ -1495,8 +2077,9 @@ W32kDestroyQueue(
     }
     while (!IsListEmpty(&Queue->Posted))
     {
-        Posted = CONTAINING_RECORD(RemoveHeadList(&Queue->Posted), W32K_POSTED_MESSAGE, Link);
+        Posted = CONTAINING_RECORD(Queue->Posted.Flink, W32K_POSTED_MESSAGE, Link);
         ASSERT(!Posted->Busy);
+        W32kUnlinkPosted(Queue, Posted);
         ExFreePoolWithTag(Posted, W32K_TAG_MESSAGE);
     }
     W32kRemoveInputMessages(Queue, NULL);
@@ -1505,52 +2088,17 @@ W32kDestroyQueue(
     W32kFreeQueueEvents(Queue);
     while (!IsListEmpty(&Queue->Timers))
     {
-        Timer = CONTAINING_RECORD(RemoveHeadList(&Queue->Timers), W32K_TIMER, Link);
-        ExFreePoolWithTag(Timer, W32K_TAG_TIMER);
+        W32kRemoveTimer(CONTAINING_RECORD(Queue->Timers.Flink, W32K_TIMER, Link));
     }
 
     W32kCloseCompletions(Queue);
+    W32kCloseClientHandle(Queue->EventHandle, Queue->Event);
     ObDereferenceObject(Queue->Event);
-    ZwClose(Queue->EventHandle);
     W32kDetachExitingThread(W32Thread);
+    W32kAddCursorLevel(Queue, -Queue->CursorLevel);
     W32kReleaseInputQueue(Queue->Input);
     W32Thread->FullState = NULL;
     ExFreePoolWithTag(Queue, W32K_TAG_QUEUE);
-}
-
-static
-BOOLEAN
-W32kMessageInRange(
-    _In_ UINT Message,
-    _In_ PW32K_MESSAGE_FILTER Filter)
-{
-    if (Filter->First == 0 && Filter->Last == 0)
-        return TRUE;
-    if (Filter->First <= Filter->Last)
-        return Message >= Filter->First && Message <= Filter->Last;
-    return Message >= Filter->First || Message <= Filter->Last;
-}
-
-static
-BOOLEAN
-W32kWindowMatchesFilter(
-    _In_opt_ HWND Handle,
-    _In_ PW32K_MESSAGE_FILTER Filter)
-{
-    PW32K_WINDOW Window;
-    PW32K_WINDOW Wanted;
-
-    if (Filter->Window == NULL)
-        return TRUE;
-    if (Filter->Window == W32K_HWND_TOPMOST)
-        return Handle == NULL;
-    if (Handle == Filter->Window)
-        return TRUE;
-    if (Handle == NULL)
-        return FALSE;
-    Window = W32kValidateWindow(Handle);
-    Wanted = W32kValidateWindow(Filter->Window);
-    return Window != NULL && Wanted != NULL && W32kIsChildOf(Window, Wanted);
 }
 
 static
@@ -1571,6 +2119,7 @@ W32kReleaseUnpackingDde(
 static
 BOOLEAN
 W32kUnpackPostedDde(
+    _Inout_ PW32K_QUEUE Queue,
     _Inout_ PW32K_POSTED_MESSAGE Posted)
 {
     W32K_UNPACK_DDE_RESULT Result;
@@ -1621,7 +2170,7 @@ W32kUnpackPostedDde(
     }
     if (!Unpacked || Posted->Dropped)
     {
-        RemoveEntryList(&Posted->Link);
+        W32kUnlinkPosted(Queue, Posted);
         ExFreePoolWithTag(Posted, W32K_TAG_MESSAGE);
         return FALSE;
     }
@@ -1647,7 +2196,7 @@ W32kPeekPosted(
         if (Posted->Busy || !W32kMessageInRange(Posted->Message.message, Filter) ||
             !W32kWindowMatchesFilter(Posted->Message.hwnd, Filter))
             continue;
-        if (Posted->DdePacked && !W32kUnpackPostedDde(Posted))
+        if (Posted->DdePacked && !W32kUnpackPostedDde(Queue, Posted))
         {
             Entry = &Queue->Posted;
             continue;
@@ -1658,7 +2207,7 @@ W32kPeekPosted(
         RtlZeroMemory(&Queue->MessageSource, sizeof(Queue->MessageSource));
         if (Filter->Flags & PM_REMOVE)
         {
-            RemoveEntryList(Entry);
+            W32kUnlinkPosted(Queue, Posted);
             ExFreePoolWithTag(Posted, W32K_TAG_MESSAGE);
             W32kSetCurrentRawInput(Queue, NULL);
         }
@@ -1688,6 +2237,36 @@ W32kMouseFilterInRange(
 }
 
 static
+BOOLEAN
+W32kKeyFilterInRange(
+    _In_ PW32K_MESSAGE_FILTER Filter)
+{
+    UINT Message;
+
+    for (Message = WM_KEYFIRST; Message <= WM_KEYLAST; Message++)
+    {
+        if (W32kMessageInRange(Message, Filter))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static
+BOOLEAN
+W32kPointerFilterInRange(
+    _In_ PW32K_MESSAGE_FILTER Filter)
+{
+    UINT Message;
+
+    for (Message = WM_NCPOINTERUPDATE; Message <= WM_POINTERHWHEEL; Message++)
+    {
+        if (W32kMessageInRange(Message, Filter))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static
 VOID
 NTAPI
 W32kReleaseHookedInput(
@@ -1699,6 +2278,19 @@ W32kReleaseHookedInput(
     ASSERT(Entry->Busy);
 
     Entry->Busy = FALSE;
+}
+
+VOID
+NTAPI
+W32kReleaseInputViewer(
+    _In_ PVOID Object)
+{
+    PW32K_INPUT_MESSAGE Entry = Object;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Entry->Viewers > 0);
+
+    Entry->Viewers--;
 }
 
 static
@@ -1713,6 +2305,7 @@ W32kInputHookDiscards(
     PW32K_INPUT_QUEUE Input = Queue->Input;
     INT Code = (Flags & PM_REMOVE) ? HC_ACTION : HC_NOREMOVE;
     MOUSEHOOKSTRUCTEX Mouse;
+    ULONG Dpi;
     UINT Message = Entry->Message.message;
     LRESULT Result;
     LPARAM KeyParam;
@@ -1728,9 +2321,17 @@ W32kInputHookDiscards(
     if (!W32kIsHooked((Entry->WakeBit == QS_KEY) ? WH_KEYBOARD : WH_MOUSE))
         return FALSE;
 
-    Entry->Busy = TRUE;
     W32kLockInputQueue(Input, &InputLock);
-    W32kPushReleaseLock(Entry, W32kReleaseHookedInput, &EntryLock);
+    if (Entry->WakeBit == QS_KEY)
+    {
+        Entry->Busy = TRUE;
+        W32kPushReleaseLock(Entry, W32kReleaseHookedInput, &EntryLock);
+    }
+    else
+    {
+        Entry->Viewers++;
+        W32kPushReleaseLock(Entry, W32kReleaseInputViewer, &EntryLock);
+    }
     if (Entry->WakeBit == QS_KEY)
     {
         Result = W32kCallHooks(WH_KEYBOARD, Code, Entry->Message.wParam, Entry->Message.lParam, NULL, 0, NULL, 0);
@@ -1739,6 +2340,9 @@ W32kInputHookDiscards(
     {
         RtlZeroMemory(&Mouse, sizeof(Mouse));
         Mouse.pt = Entry->Message.pt;
+        Dpi = W32kCallerVirtualDpi();
+        if (Dpi != 0)
+            W32kDpiPointToLogical(&Mouse.pt, Dpi);
         Mouse.hwnd = Entry->Message.hwnd;
         Mouse.dwExtraInfo = (ULONG_PTR)Entry->ExtraInfo;
         if (Message >= WM_NCMOUSEMOVE && Message <= WM_NCXBUTTONDBLCLK)
@@ -1753,6 +2357,13 @@ W32kInputHookDiscards(
         Result = W32kCallHooks(WH_MOUSE, Code, Message, (LPARAM)&Mouse, &Mouse, sizeof(Mouse), NULL, 0);
     }
     W32kPopAndFreePoolLock(&EntryLock);
+    if (Result != 0 && !Entry->ToSink)
+    {
+        W32kFollowLostButton(Input, Entry);
+        /* A click the hook takes is not the first half of a double click */
+        if (!Entry->Dead && W32kIsButtonDown(Entry->RawMessage))
+            Queue->LastClick.message = 0;
+    }
     W32kUnlockInputQueue(&InputLock);
 
     if (!Entry->Dead && Result == 0)
@@ -1773,6 +2384,59 @@ W32kInputHookDiscards(
     return TRUE;
 }
 
+/* imm32 shows a removed key to the IME of the window first; one it takes reaches the program as VK_PROCESSKEY */
+static
+BOOLEAN
+W32kImeTakesKey(
+    _Inout_ PW32K_QUEUE Queue,
+    _Inout_ PW32K_INPUT_MESSAGE Entry)
+{
+    W32K_IME_KEY_PARAMS Params;
+    W32K_POOL_LOCK InputLock;
+    W32K_POOL_LOCK EntryLock;
+    NTSTATUS Status;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Entry->WakeBit == QS_KEY);
+    ASSERT(!Entry->Busy);
+    ASSERT(!Entry->Dead);
+
+    if (Entry->Message.message < WM_KEYDOWN || Entry->Message.message > WM_SYSKEYUP || Entry->Message.message == WM_CHAR ||
+        Entry->Message.message == WM_DEADCHAR || Entry->Message.wParam == VK_PACKET || Entry->Message.hwnd == NULL)
+    {
+        return FALSE;
+    }
+    RtlZeroMemory(&Params, sizeof(Params));
+    Params.Window = Entry->Message.hwnd;
+    Params.Layout = W32kThreadLayoutHandle(W32kGetCurrentThread());
+    Params.VirtualKey = LOWORD(Entry->Message.wParam);
+    Params.KeyData = Entry->Message.lParam;
+    Entry->Busy = TRUE;
+    W32kLockInputQueue(Queue->Input, &InputLock);
+    W32kPushReleaseLock(Entry, W32kReleaseHookedInput, &EntryLock);
+    Status = W32kCallClient(W32kCallbackImmProcessKey, &Params, sizeof(Params), NULL, NULL);
+    W32kPopAndFreePoolLock(&EntryLock);
+    W32kUnlockInputQueue(&InputLock);
+    return NT_SUCCESS(Status);
+}
+
+/* Retrieving the help key or the menu key also posts what it asks for; a menu handles both keys itself */
+static
+VOID
+W32kPostKeyCommand(
+    _Inout_ PW32K_QUEUE Queue,
+    _In_ const MSG *Message)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (W32kThreadInMenuLoop(Queue->Thread))
+        return;
+    if (Message->message == WM_KEYDOWN && Message->wParam == VK_F1)
+        W32kPostMessage(Queue, Message->hwnd, W32K_WM_KEYF1, 0, 0);
+    else if (Message->message == WM_KEYUP && Message->wParam == VK_APPS)
+        W32kPostMessage(Queue, Message->hwnd, WM_CONTEXTMENU, (WPARAM)Message->hwnd, -1);
+}
+
 static
 BOOLEAN
 W32kPeekInput(
@@ -1782,9 +2446,11 @@ W32kPeekInput(
     _Out_ PMSG Message)
 {
     BOOLEAN MouseInRange = W32kMouseFilterInRange(Filter);
+    BOOLEAN PointerInRange = W32kPointerFilterInRange(Filter);
     PW32K_INPUT_QUEUE Input;
     PW32K_INPUT_MESSAGE Entry;
     BOOLEAN Translated;
+    BOOLEAN ImeKey;
     PLIST_ENTRY Link;
 
     ASSERT(W32kIsUserLockedExclusive());
@@ -1803,24 +2469,93 @@ W32kPeekInput(
                 continue;
             if (!Entry->Translated)
             {
-                if (!MouseInRange)
+                if (Entry->WakeBit == QS_POINTER ? !PointerInRange : !MouseInRange)
                     continue;
-                W32kTranslateMouseInput(Queue, Entry);
+                if (Entry->WakeBit == QS_POINTER)
+                    W32kTranslatePointerInput(Queue, Entry);
+                else
+                    W32kTranslateMouseInput(Queue, Entry);
                 Translated = TRUE;
                 break;
             }
             if (!W32kMessageInRange(Entry->Message.message, Filter))
                 continue;
-            if (Entry->WakeBit != QS_RAWINPUT && W32kInputHookDiscards(Queue, Entry, Filter->Flags))
+            if (Entry->Delegated == W32kInputDelegated)
+            {
+                if (W32kRetrieveDelegated(Queue, Entry, (Filter->Flags & PM_REMOVE) != 0))
+                {
+                    *Message = Entry->Message;
+                    return TRUE;
+                }
+                Translated = TRUE;
+                break;
+            }
+            if (Entry->Delegated == W32kInputPassed && !W32kPointerSeenByWindow(Entry, (Filter->Flags & PM_REMOVE) != 0))
+            {
+                MSG Lost = Entry->Message;
+
+                W32kFreeInputMessage(Entry);
+                W32kClickForLostPointer(&Lost);
+                Translated = TRUE;
+                break;
+            }
+            if (Entry->Silent)
+            {
+                ASSERT(Entry->WakeBit == QS_KEY);
+                W32kUpdateKeyStateForMessage(Input, Entry->Message.message, Entry->Message.wParam, Entry->SpecificKey,
+                                             &Entry->KeyChange);
+                W32kFreeInputMessage(Entry);
+                Translated = TRUE;
+                break;
+            }
+            if (Entry->WakeBit == QS_KEY && Entry->Message.wParam <= 0xff)
+                W32kMarkPreviousKeyState(Input, &Entry->Message);
+            /* The keyboard hook already sees the state that the key leaves */
+            if (Entry->WakeBit == QS_KEY && (Filter->Flags & PM_REMOVE))
+            {
+                W32kUpdateKeyStateForMessage(Input, Entry->Message.message, Entry->Message.wParam, Entry->SpecificKey,
+                                             &Entry->KeyChange);
+                if (Entry->ModeEnds)
+                    W32kEndKeyMode(Input, (UCHAR)Entry->Message.wParam);
+            }
+            if ((Entry->WakeBit == QS_MOUSEMOVE || Entry->WakeBit == QS_MOUSEBUTTON) && !Entry->ToSink &&
+                (Filter->Flags & PM_REMOVE))
+                W32kTrackRetrievedMouse(Queue, Entry);
+            if (Entry->WakeBit != QS_RAWINPUT && Entry->WakeBit != QS_POINTER && !Entry->ToSink &&
+                W32kInputHookDiscards(Queue, Entry, Filter->Flags))
             {
                 Translated = TRUE;
                 break;
             }
+            if ((Entry->WakeBit == QS_MOUSEMOVE || Entry->WakeBit == QS_MOUSEBUTTON) && !Entry->ToSink &&
+                !W32kDeliverMouseInput(Queue, Entry, (Filter->Flags & PM_REMOVE) != 0))
+            {
+                Translated = TRUE;
+                break;
+            }
+            ImeKey = FALSE;
+            if (Entry->WakeBit == QS_KEY && (Filter->Flags & PM_REMOVE))
+            {
+                ImeKey = W32kImeTakesKey(Queue, Entry);
+                if (Entry->Dead)
+                {
+                    W32kFreeInputMessage(Entry);
+                    Translated = TRUE;
+                    break;
+                }
+            }
             Input = Queue->Input;
 
             *Message = Entry->Message;
+            if (ImeKey)
+                Message->wParam = VK_PROCESSKEY;
             Queue->MessageExtra = Entry->ExtraInfo;
             Queue->MessageSource = Entry->Source;
+            if (Entry->WakeBit == QS_POINTER)
+            {
+                Queue->PointerFrameId = Entry->ExtraInfo;
+                Queue->MessageExtra = W32kPointerExtraInfo(Entry->ExtraInfo);
+            }
             if ((Filter->Flags & PM_REMOVE) && Entry->WakeBit == QS_RAWINPUT)
             {
                 ASSERT(Entry->RawInput != NULL);
@@ -1831,10 +2566,16 @@ W32kPeekInput(
             else if (Filter->Flags & PM_REMOVE)
             {
                 W32kSetCurrentRawInput(Queue, NULL);
-                W32kUpdateKeyStateForMessage(Input, Entry->Message.message, Entry->Message.wParam,
-                                             Entry->Message.lParam);
+                if ((Entry->WakeBit == QS_MOUSEMOVE || Entry->WakeBit == QS_MOUSEBUTTON) && !Entry->ToSink)
+                    W32kRecordMousePointer(Queue, Entry);
+                if (Entry->WakeBit != QS_KEY && Entry->WakeBit != QS_POINTER)
+                {
+                    W32kUpdateKeyStateForMessage(Input, Entry->Message.message, Entry->Message.wParam, 0, &Entry->KeyChange);
+                }
                 if (Entry->WakeBit == QS_KEY && Entry->Message.wParam == VK_PACKET)
                     Queue->PacketChar = Entry->Packet;
+                if (Entry->WakeBit == QS_KEY && !ImeKey)
+                    W32kPostKeyCommand(Queue, &Entry->Message);
                 W32kFreeInputMessage(Entry);
             }
             return TRUE;
@@ -1869,6 +2610,36 @@ W32kPeekPaint(
     return TRUE;
 }
 
+/* A timer that a peek has seen keeps its place among the messages posted before and after that peek */
+static
+BOOLEAN
+W32kPostSeenTimer(
+    _Inout_ PW32K_QUEUE Queue,
+    _Inout_ PW32K_TIMER Timer,
+    _In_ const MSG *Message)
+{
+    PW32K_POSTED_MESSAGE Posted;
+    PLIST_ENTRY Entry;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Message->message == WM_TIMER);
+
+    for (Entry = Queue->Posted.Flink; Entry != &Queue->Posted; Entry = Entry->Flink)
+    {
+        Posted = CONTAINING_RECORD(Entry, W32K_POSTED_MESSAGE, Link);
+        if (Posted->Message.message == WM_TIMER && Posted->Message.hwnd == Message->hwnd &&
+            Posted->Message.wParam == Message->wParam)
+            return TRUE;
+    }
+    Posted = ExAllocatePoolZero(PagedPool, sizeof(*Posted), W32K_TAG_MESSAGE);
+    if (Posted == NULL)
+        return FALSE;
+    Posted->Message = *Message;
+    W32kLinkPosted(Queue, Posted);
+    Queue->WakeBits |= QS_POSTMESSAGE | QS_ALLPOSTMESSAGE;
+    return TRUE;
+}
+
 static
 BOOLEAN
 W32kPeekTimer(
@@ -1876,7 +2647,7 @@ W32kPeekTimer(
     _In_ PW32K_MESSAGE_FILTER Filter,
     _Out_ PMSG Message)
 {
-    ULONGLONG Now = W32kGetTickCount64();
+    ULONGLONG Now = KeQueryInterruptTime();
     PW32K_TIMER Timer;
     PLIST_ENTRY Entry;
 
@@ -1897,15 +2668,60 @@ W32kPeekTimer(
         Message->pt.y = (SHORT)HIWORD(W32kGetMessagePos());
         Queue->MessageExtra = 0;
         RtlZeroMemory(&Queue->MessageSource, sizeof(Queue->MessageSource));
-        if (Filter->Flags & PM_REMOVE)
+        if ((Filter->Flags & PM_REMOVE) ||
+            (Timer->Message == WM_TIMER && W32kPostSeenTimer(Queue, Timer, Message)))
         {
-            Timer->Due = Now + Timer->Rate;
+            Timer->Due = W32kTimerDue(Timer->Rate);
             RemoveEntryList(Entry);
             InsertTailList(&Queue->Timers, Entry);
         }
         return TRUE;
     }
     return FALSE;
+}
+
+/* A peek takes back only the wake bits of the kinds it looked at; QS_ALLPOSTMESSAGE goes only with an unfiltered one */
+static
+ULONG
+W32kPeekedBits(
+    _In_ PW32K_MESSAGE_FILTER Filter)
+{
+    ULONG Types = HIWORD(Filter->Flags);
+    BOOLEAN Ranged = Filter->First != 0 || (Filter->Last != 0 && Filter->Last != MAXULONG);
+    BOOLEAN PostedAndSent;
+
+    if (Types == 0 && !Ranged)
+        return MAXULONG;
+    if (Types == 0)
+        Types = QS_ALLINPUT;
+    PostedAndSent = (Types & (QS_SENDMESSAGE | QS_POSTMESSAGE)) == (QS_SENDMESSAGE | QS_POSTMESSAGE) && !Ranged;
+    /* A peek for one kind of input looks at all of it, and one for hot keys or timers at everything posted */
+    if (Types & QS_INPUT)
+        Types |= QS_INPUT;
+    if (Types & (QS_POSTMESSAGE | QS_HOTKEY | QS_TIMER))
+        Types |= QS_POSTMESSAGE | QS_HOTKEY | QS_TIMER;
+    Types |= QS_SENDMESSAGE | W32K_QS_EVENT;
+    /* Only a peek for sent and posted messages together has seen all posted messages */
+    if (PostedAndSent)
+        Types |= QS_ALLPOSTMESSAGE;
+    else
+        Types &= ~QS_ALLPOSTMESSAGE;
+    if (!Ranged)
+        return Types;
+
+    if (!W32kMessageInRange(WM_TIMER, Filter) && !W32kMessageInRange(WM_SYSTIMER, Filter))
+        Types &= ~QS_TIMER;
+    if (!W32kMessageInRange(WM_PAINT, Filter))
+        Types &= ~QS_PAINT;
+    if (!W32kKeyFilterInRange(Filter))
+        Types &= ~QS_KEY;
+    if (!W32kMouseFilterInRange(Filter))
+        Types &= ~(QS_MOUSEMOVE | QS_MOUSEBUTTON);
+    if (!W32kPointerFilterInRange(Filter))
+        Types &= ~QS_POINTER;
+    if (!W32kMessageInRange(WM_INPUT, Filter))
+        Types &= ~QS_RAWINPUT;
+    return Types;
 }
 
 static
@@ -1917,15 +2733,68 @@ W32kPeekMessageLocked(
     _Out_ PMSG Message)
 {
     ULONG Types = HIWORD(Filter->Flags);
+    ULONG KeptBits = 0;
+    BOOLEAN OnlySent = FALSE;
+    BOOLEAN RunsEvents;
 
     ASSERT(W32kIsUserLockedExclusive());
 
     if (Types == 0)
         Types = QS_ALLINPUT;
+    if (Types & QS_INPUT)
+        Types |= QS_INPUT;
 
     Queue->LastReadTime = W32kGetTickCount();
-    W32kDispatchSentMessages(Queue);
-    W32kProcessQueueEvents(Queue);
+    if (!(Types & QS_SENDMESSAGE) && !IsListEmpty(&Queue->Sent))
+    {
+        /* A peek that does not ask for sent messages takes them only when what it asks for waits too, and nothing else then */
+        W32kRefreshQueueBits(Queue);
+        OnlySent = Filter->Window != NULL ||
+                   (Queue->WakeBits & W32kPeekedBits(Filter) & ~(QS_SENDMESSAGE | W32K_QS_EVENT)) != 0;
+    }
+    if (OnlySent)
+    {
+        W32kDispatchSentMessages(Queue);
+        if (!IsListEmpty(&Queue->Sent) || !IsListEmpty(&Queue->Results) || !IsListEmpty(&Queue->WinEvents))
+            KeptBits = QS_SENDMESSAGE;
+        if (!IsListEmpty(&Queue->Events))
+            KeptBits |= W32K_QS_EVENT;
+        Queue->ChangedBits &= KeptBits | ~W32kPeekedBits(Filter);
+        W32kRefreshQueueBits(Queue);
+        return FALSE;
+    }
+    if (Filter->Window != NULL || (Types & QS_SENDMESSAGE))
+        W32kDispatchSentMessages(Queue);
+    else if (!IsListEmpty(&Queue->Sent) || !IsListEmpty(&Queue->Results))
+        KeptBits = QS_SENDMESSAGE;
+    RunsEvents = Filter->Window != W32K_HWND_TOPMOST && (Get || ((Types & QS_SENDMESSAGE) && (Types & QS_INPUT)));
+    if (RunsEvents)
+    {
+        W32kDispatchWinEvents(Queue);
+        /* What is sent while an event runs its callbacks is received by the same peek */
+        do
+        {
+            W32kProcessQueueEvents(Queue);
+            W32kDispatchSentMessages(Queue);
+        } while (!IsListEmpty(&Queue->Events));
+    }
+    else
+    {
+        /* A peek that runs neither WinEvents nor queue events still stops them from waking the thread, unless it asks for neither */
+        if (Filter->Window == NULL && !(Types & (QS_INPUT | QS_SENDMESSAGE)))
+        {
+            if (!IsListEmpty(&Queue->WinEvents))
+                KeptBits |= QS_SENDMESSAGE;
+            if (!IsListEmpty(&Queue->Events))
+                KeptBits |= W32K_QS_EVENT;
+        }
+        else
+        {
+            if (!IsListEmpty(&Queue->WinEvents) && KeptBits == 0)
+                W32kClearQueueBits(Queue, QS_SENDMESSAGE);
+            W32kClearQueueBits(Queue, W32K_QS_EVENT);
+        }
+    }
     if (W32kCompletionsActive(Queue))
     {
         W32kRefreshQueueBits(Queue);
@@ -1933,7 +2802,14 @@ W32kPeekMessageLocked(
                   (Filter->Window != NULL || Queue->WakeBits != 0 || W32kHasDispatcherRecord()))
             W32kDrainCompletions(Queue);
     }
-    Queue->ChangedBits = 0;
+    /* What arrived while the callbacks above ran has not been seen by anyone and still ends the next wait */
+    if (!IsListEmpty(&Queue->Sent) || !IsListEmpty(&Queue->Results) || (RunsEvents && !IsListEmpty(&Queue->WinEvents)))
+        KeptBits |= QS_SENDMESSAGE;
+    if (RunsEvents && !IsListEmpty(&Queue->Events))
+        KeptBits |= W32K_QS_EVENT;
+    Queue->ChangedBits &= KeptBits | ~W32kPeekedBits(Filter);
+    if (Types & QS_POSTMESSAGE)
+        Queue->QuitTaken = FALSE;
 
     if ((Types & QS_POSTMESSAGE) && W32kPeekPosted(Queue, Filter, Message))
     {
@@ -1945,20 +2821,27 @@ W32kPeekMessageLocked(
         return TRUE;
     }
 
-    if ((Types & QS_POSTMESSAGE) && Queue->QuitPosted && W32kMessageInRange(WM_QUIT, Filter))
+    if ((Types & QS_POSTMESSAGE) && Queue->QuitPosted)
     {
         RtlZeroMemory(Message, sizeof(*Message));
         Message->message = WM_QUIT;
         Message->wParam = (WPARAM)Queue->QuitCode;
         Message->time = W32kGetTickCount();
         if (Filter->Flags & PM_REMOVE)
+        {
+            /* GetQueueStatus reports the quit message until the next look at the posted messages */
             Queue->QuitPosted = FALSE;
+            Queue->QuitTaken = TRUE;
+        }
         Queue->MessageTime = Message->time;
         W32kRefreshQueueBits(Queue);
         return TRUE;
     }
 
-    if ((Types & (QS_KEY | QS_MOUSEMOVE | QS_MOUSEBUTTON | QS_RAWINPUT)) && W32kPeekInput(Queue, Filter, Types, Message))
+    if (RunsEvents)
+        W32kPostPendingMouseLeave(Queue);
+
+    if ((Types & W32K_QS_INPUT_MESSAGES) && W32kPeekInput(Queue, Filter, Types, Message))
     {
         Queue->MessageTime = Message->time;
         Queue->MessagePos = MAKELONG(Message->pt.x, Message->pt.y);
@@ -2005,6 +2888,27 @@ W32kEnterInputIdle(
         W32kCallHooks(WH_FOREGROUNDIDLE, HC_ACTION, 0, 0, NULL, 0, NULL, 0);
 }
 
+/* What arrived while callbacks ran set no event, so the caller looks again; the idle hook runs once for each wait */
+static
+BOOLEAN
+W32kArrivedBeforeWait(
+    _In_ PW32K_QUEUE Queue,
+    _In_ ULONG Arrivals,
+    _Inout_ PBOOLEAN Idle)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Queue->WakeMask == 0);
+    ASSERT(Queue->ChangedMask == 0);
+
+    if (Queue->Arrivals != Arrivals)
+        return TRUE;
+    if (*Idle)
+        return FALSE;
+    *Idle = TRUE;
+    W32kEnterInputIdle(Queue->Thread);
+    return Queue->Arrivals != Arrivals;
+}
+
 static
 INT
 W32kGetMessageLocked(
@@ -2015,7 +2919,11 @@ W32kGetMessageLocked(
 {
     PW32K_QUEUE Queue;
     LARGE_INTEGER Timeout;
+    MSG Given;
+    MSG Seen;
+    BOOLEAN Idle = FALSE;
     LONGLONG Delay;
+    ULONG Arrivals;
     NTSTATUS Status;
 
     ASSERT(W32kIsUserLockedExclusive());
@@ -2027,9 +2935,11 @@ W32kGetMessageLocked(
         return -1;
     }
     W32kLoadUserApiHook(W32Thread);
+    if (W32kOwnsKeyboardInput(W32Thread))
+        W32kSyncForegroundLayout(W32Thread);
     Queue = W32kThreadQueue(W32Thread);
 
-    if (Filter->Window == (HWND)(ULONG_PTR)0xFFFF)
+    if (Filter->Window == W32K_HWND_BROADCAST || Filter->Window == HWND_BOTTOM)
         Filter->Window = W32K_HWND_TOPMOST;
     if (Filter->Window != NULL && Filter->Window != W32K_HWND_TOPMOST && W32kValidateWindow(Filter->Window) == NULL)
     {
@@ -2040,21 +2950,28 @@ W32kGetMessageLocked(
     for (;;)
     {
         KeClearEvent(Queue->Event);
+        Arrivals = Queue->Arrivals;
         if (W32kPeekMessageLocked(Queue, Filter, Wait, Message))
             break;
         if (!Wait)
         {
             if (Filter->Window == W32K_HWND_TOPMOST)
                 W32kSetThreadIdle(W32Thread);
+            else if (!(Filter->Flags & PM_NOYIELD))
+                W32kPulseThreadIdle(W32Thread);
             return 0;
         }
 
-        W32kEnterInputIdle(W32Thread);
+        if (Filter->IsOver != NULL && Filter->IsOver(Filter->Context))
+            return 0;
+        if (W32kArrivedBeforeWait(Queue, Arrivals, &Idle))
+            continue;
+        Idle = FALSE;
         Queue->WakeMask = QS_ALLINPUT | QS_ALLPOSTMESSAGE | W32K_QS_EVENT;
-        Delay = W32kNextTimerDelay(Queue);
+        Delay = W32kNextTimerDelay(Queue, Filter);
         if (Delay >= 0)
         {
-            Timeout.QuadPart = -Delay * 10000;
+            Timeout.QuadPart = -Delay;
             Status = W32kWaitQueue(Queue, W32kCompletionWaitObject(Queue), &Timeout);
         }
         else
@@ -2062,6 +2979,7 @@ W32kGetMessageLocked(
             Status = W32kWaitQueue(Queue, W32kCompletionWaitObject(Queue), NULL);
         }
         Queue->WakeMask = 0;
+        W32kClearThreadIdle(W32Thread);
         if (!NT_SUCCESS(Status))
         {
             W32kSetLastNtError(Status);
@@ -2071,9 +2989,13 @@ W32kGetMessageLocked(
 
     if (W32kIsHooked(WH_GETMESSAGE))
     {
-        W32kCallHooks(WH_GETMESSAGE, HC_ACTION, Filter->Flags & PM_REMOVE, (LPARAM)Message, Message, sizeof(*Message),
-                      Message, sizeof(*Message));
+        Given = *Message;
+        W32kDpiConvertRetrievedMessage(&Given);
+        Seen = Given;
+        W32kCallHooks(WH_GETMESSAGE, HC_ACTION, Filter->Flags & PM_REMOVE, (LPARAM)&Seen, &Seen, sizeof(Seen), &Seen,
+                      sizeof(Seen));
         ASSERT(W32kThreadQueue(W32Thread) == Queue);
+        W32kDpiReturnRetrievedMessage(Message, &Given, &Seen);
     }
     W32kPublishMessageState(Queue);
     return 1;
@@ -2110,7 +3032,7 @@ NtUserPeekMessage(
     _In_ UINT Flags,
     _In_ ULONG_PTR Argument6)
 {
-    W32K_MESSAGE_FILTER Filter;
+    W32K_MESSAGE_FILTER Filter = { 0 };
     PW32K_THREAD W32Thread;
     MSG Message;
     INT Result;
@@ -2133,6 +3055,8 @@ NtUserPeekMessage(
     Filter.Flags = Flags;
     W32kEnterUserExclusive();
     Result = W32kGetMessageLocked(W32Thread, &Filter, FALSE, &Message);
+    if (Result > 0)
+        W32kDpiConvertRetrievedMessage(&Message);
     W32kLeaveUser();
     if (Result <= 0)
         return FALSE;
@@ -2154,7 +3078,7 @@ NtUserGetMessage(
     _In_ UINT First,
     _In_ UINT Last)
 {
-    W32K_MESSAGE_FILTER Filter;
+    W32K_MESSAGE_FILTER Filter = { 0 };
     PW32K_THREAD W32Thread;
     MSG Message;
     INT Result;
@@ -2175,6 +3099,8 @@ NtUserGetMessage(
     Filter.Flags = PM_REMOVE;
     W32kEnterUserExclusive();
     Result = W32kGetMessageLocked(W32Thread, &Filter, TRUE, &Message);
+    if (Result > 0)
+        W32kDpiConvertRetrievedMessage(&Message);
     W32kLeaveUser();
     if (Result < 0)
         return -1;
@@ -2197,7 +3123,7 @@ W32kGetLoopMessage(
     _In_ BOOLEAN Wait,
     _Out_ PMSG Message)
 {
-    W32K_MESSAGE_FILTER Filter;
+    W32K_MESSAGE_FILTER Filter = { 0 };
 
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(W32Thread == W32kGetCurrentThread());
@@ -2209,6 +3135,28 @@ W32kGetLoopMessage(
     return W32kGetMessageLocked(W32Thread, &Filter, Wait, Message);
 }
 
+/* Waits for the next message of a loop that a sent message can end: 0 when it is over, and the message stays in the queue */
+INT
+W32kPeekLoopMessage(
+    _In_ PW32K_THREAD W32Thread,
+    _In_ PW32K_LOOP_IS_OVER IsOver,
+    _In_ PVOID Context,
+    _Out_ PMSG Message)
+{
+    W32K_MESSAGE_FILTER Filter = { 0 };
+    INT Result;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(W32Thread == W32kGetCurrentThread());
+    ASSERT(IsOver != NULL);
+
+    Filter.Flags = PM_NOREMOVE;
+    Filter.IsOver = IsOver;
+    Filter.Context = Context;
+    Result = W32kGetMessageLocked(W32Thread, &Filter, TRUE, Message);
+    return (Result > 0 && IsOver(Context)) ? 0 : Result;
+}
+
 BOOL
 NTAPI
 NtUserWaitMessage(VOID)
@@ -2216,7 +3164,9 @@ NtUserWaitMessage(VOID)
     PW32K_THREAD W32Thread;
     PW32K_QUEUE Queue;
     LARGE_INTEGER Timeout;
+    BOOLEAN Idle = FALSE;
     LONGLONG Delay;
+    ULONG Arrivals;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -2238,6 +3188,11 @@ NtUserWaitMessage(VOID)
     for (;;)
     {
         KeClearEvent(Queue->Event);
+        Arrivals = Queue->Arrivals;
+        /* New input ends the wait and stays for the caller, sent messages included */
+        W32kRefreshQueueBits(Queue);
+        if (Queue->ChangedBits & (QS_ALLINPUT | QS_ALLPOSTMESSAGE | W32K_QS_EVENT))
+            break;
         W32kDispatchSentMessages(Queue);
         if (W32kDrainCompletions(Queue))
             break;
@@ -2245,16 +3200,18 @@ NtUserWaitMessage(VOID)
         if (Queue->ChangedBits & (QS_ALLINPUT | QS_ALLPOSTMESSAGE | W32K_QS_EVENT))
             break;
 
-        W32kEnterInputIdle(W32Thread);
+        if (W32kArrivedBeforeWait(Queue, Arrivals, &Idle))
+            continue;
+        Idle = FALSE;
         Queue->ChangedMask = QS_ALLINPUT | QS_ALLPOSTMESSAGE | W32K_QS_EVENT;
-        Delay = W32kNextTimerDelay(Queue);
-        Timeout.QuadPart = -Delay * 10000;
+        Delay = W32kNextTimerDelay(Queue, NULL);
+        Timeout.QuadPart = -Delay;
         Status = W32kWaitQueue(Queue, W32kCompletionWaitObject(Queue), Delay >= 0 ? &Timeout : NULL);
         Queue->ChangedMask = 0;
+        W32kClearThreadIdle(W32Thread);
         if (!NT_SUCCESS(Status))
             break;
     }
-    Queue->ChangedBits = 0;
     W32kLeaveUser();
     return TRUE;
 }
@@ -2270,6 +3227,22 @@ W32kQueueSatisfies(
     if (Flags & MWMO_INPUTAVAILABLE)
         return (Queue->WakeBits & Mask) != 0;
     return (Queue->ChangedBits & Mask) != 0;
+}
+
+/* A queued WinEvent or queue event wakes only a wait that asked for QS_SENDMESSAGE; a sent message wakes every wait */
+static
+BOOLEAN
+W32kWaitIsSatisfied(
+    _Inout_ PW32K_QUEUE Queue,
+    _In_ ULONG Mask,
+    _In_ BOOLEAN SeesWinEvents,
+    _In_ ULONG Flags)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (!SeesWinEvents && IsListEmpty(&Queue->Sent) && IsListEmpty(&Queue->Results))
+        Mask &= ~QS_SENDMESSAGE;
+    return W32kQueueSatisfies(Queue, Mask, Flags);
 }
 
 DWORD
@@ -2292,17 +3265,20 @@ NtUserMsgWaitForMultipleObjectsEx(
     ULONG Depth;
     ULONG WaitCount;
     PVOID Object;
+    ULONG Arrivals;
+    BOOLEAN SeesWinEvents;
+    BOOLEAN Idle = FALSE;
     NTSTATUS Status = STATUS_SUCCESS;
 
     PAGED_CODE();
 
     W32Thread = W32kGetCurrentThread();
-    if (W32Thread == NULL || Count >= MAXIMUM_WAIT_OBJECTS ||
-        (Mask & ~(QS_ALLINPUT | QS_ALLPOSTMESSAGE)) != 0)
+    if (W32Thread == NULL || Count >= MAXIMUM_WAIT_OBJECTS || (Flags & ~W32K_WAIT_FLAGS) != 0)
     {
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return WAIT_FAILED;
     }
+    Mask &= W32K_QS_PUBLIC | W32K_QS_EVENT;
 
     if (Count != 0)
     {
@@ -2343,17 +3319,25 @@ NtUserMsgWaitForMultipleObjectsEx(
     }
     Queue = W32kThreadQueue(W32Thread);
     Handles[Count] = Queue->EventHandle;
-    Mask |= QS_SENDMESSAGE | W32K_QS_EVENT;
+    SeesWinEvents = (Mask & QS_SENDMESSAGE) != 0;
+    if (SeesWinEvents)
+        Mask |= W32K_QS_EVENT;
+    Mask |= QS_SENDMESSAGE;
     if (Milliseconds != INFINITE)
         Deadline = W32kGetTickCount64() + Milliseconds;
 
     for (;;)
     {
         KeClearEvent(Queue->Event);
-        if (W32kQueueSatisfies(Queue, Mask, Flags))
+        Arrivals = Queue->Arrivals;
+        if (W32kWaitIsSatisfied(Queue, Mask, SeesWinEvents, Flags))
         {
-            Status = (NTSTATUS)(STATUS_WAIT_0 + Count);
-            break;
+            if (!(Flags & MWMO_WAITALL) || Count == 0)
+            {
+                Status = (NTSTATUS)(STATUS_WAIT_0 + Count);
+                break;
+            }
+            KeSetEvent(Queue->Event, IO_NO_INCREMENT, FALSE);
         }
 
         WaitCount = Count + 1;
@@ -2362,7 +3346,7 @@ NtUserMsgWaitForMultipleObjectsEx(
             if (Count != 0)
             {
                 NoWait.QuadPart = 0;
-                Status = ZwWaitForMultipleObjects(Count, Handles, WaitAny, FALSE, &NoWait);
+                Status = ObWaitForMultipleObjects(Count, Handles, WaitAny, WrUserRequest, UserMode, FALSE, &NoWait);
                 if (Status != STATUS_TIMEOUT)
                     break;
             }
@@ -2372,33 +3356,41 @@ NtUserMsgWaitForMultipleObjectsEx(
                 Handles[WaitCount++] = W32kCompletionWaitHandle(Queue);
         }
 
+        if (W32kArrivedBeforeWait(Queue, Arrivals, &Idle))
+            continue;
+        Idle = FALSE;
         if (Flags & MWMO_INPUTAVAILABLE)
             Queue->WakeMask = Mask;
         else
             Queue->ChangedMask = Mask;
 
-        Delay = (Mask & QS_TIMER) ? W32kNextTimerDelay(Queue) : -1;
+        Delay = (Mask & QS_TIMER) ? W32kNextTimerDelay(Queue, NULL) : -1;
         if (Milliseconds != INFINITE)
         {
             LONGLONG Left = (LONGLONG)Deadline - (LONGLONG)W32kGetTickCount64();
             if (Left < 0)
                 Left = 0;
-            if (Delay < 0 || Left < Delay)
-                Delay = Left;
+            if (Delay < 0 || Left * 10000 < Delay)
+                Delay = Left * 10000;
         }
-        Timeout.QuadPart = -Delay * 10000;
+        Timeout.QuadPart = -Delay;
 
-        W32kEnterInputIdle(Queue->Thread);
-        /* FIXME: MWMO_ALERTABLE waits in kernel mode, so user APCs are not delivered during it */
         Depth = W32kLeaveUserForCallout();
-        Status = ZwWaitForMultipleObjects(WaitCount, Handles, (Flags & MWMO_WAITALL) ? WaitAll : WaitAny,
-                                          (Flags & MWMO_ALERTABLE) != 0, Delay >= 0 ? &Timeout : NULL);
+        Status = ObWaitForMultipleObjects(WaitCount, Handles, (Flags & MWMO_WAITALL) ? WaitAll : WaitAny, WrUserRequest,
+                                          UserMode, (Flags & MWMO_ALERTABLE) != 0, Delay >= 0 ? &Timeout : NULL);
         W32kEnterUserAfterCallout(Depth);
         Queue->WakeMask = 0;
         Queue->ChangedMask = 0;
 
-        if (Status == (NTSTATUS)(STATUS_WAIT_0 + Count))
+        if ((Flags & MWMO_WAITALL) && Count != 0)
+        {
+            if (Status == STATUS_WAIT_0 && !W32kWaitIsSatisfied(Queue, Mask, SeesWinEvents, Flags))
+                continue;
+        }
+        else if (Status == (NTSTATUS)(STATUS_WAIT_0 + Count))
+        {
             continue;
+        }
         if (WaitCount > Count + 1 && Status == (NTSTATUS)(STATUS_WAIT_0 + Count + 1))
             continue;
         if (Status == STATUS_TIMEOUT && (Milliseconds == INFINITE || W32kGetTickCount64() < Deadline))
@@ -2406,8 +3398,6 @@ NtUserMsgWaitForMultipleObjectsEx(
         break;
     }
 
-    if (Status == (NTSTATUS)(STATUS_WAIT_0 + Count) && !(Flags & MWMO_INPUTAVAILABLE))
-        Queue->ChangedBits &= ~Mask;
     W32kLeaveUser();
 
     if (!NT_SUCCESS(Status))
@@ -2431,7 +3421,7 @@ NtUserGetQueueStatus(
 
     PAGED_CODE();
 
-    if (Flags & ~(QS_ALLINPUT | QS_ALLPOSTMESSAGE | W32K_QS_SMRESULT))
+    if (Flags & ~(W32K_QS_PUBLIC | W32K_QS_STATUS_ONLY))
     {
         W32kSetLastError(ERROR_INVALID_FLAGS);
         return 0;
@@ -2472,10 +3462,16 @@ NtUserPostMessage(
     HWND *Handles;
     ULONG Count;
     ULONG Index;
+    ULONG Dpi;
     BOOLEAN Posted = FALSE;
 
     PAGED_CODE();
 
+    if (Message > W32K_WM_MAXIMUM)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
     if (W32kIsPointerMessage(Message, WParam))
     {
         W32kSetLastError(ERROR_MESSAGE_SYNC_ONLY);
@@ -2488,6 +3484,10 @@ NtUserPostMessage(
     {
         if (W32Thread != NULL && NT_SUCCESS(W32kEnsureThreadState(W32Thread)))
             Posted = W32kPostMessage(W32kThreadQueue(W32Thread), NULL, Message, WParam, LParam);
+    }
+    else if ((Handle == W32K_HWND_BROADCAST || Handle == W32K_HWND_TOPMOST) && W32kIsPrivateMessage(Message))
+    {
+        Posted = TRUE;
     }
     else if (Handle == W32K_HWND_BROADCAST || Handle == W32K_HWND_TOPMOST)
     {
@@ -2519,6 +3519,9 @@ NtUserPostMessage(
             return FALSE;
         }
         Queue = W32kWindowQueue(Window);
+        Dpi = W32kCallerVirtualDpi();
+        if (Dpi != 0)
+            W32kDpiConvertMessageValue(Window, Message, &WParam, &LParam, Dpi, FALSE);
         if (Queue == NULL)
         {
             /* FIXME: posting to the desktop or message window drops the message */
@@ -2559,6 +3562,11 @@ NtUserPostThreadMessage(
 
     PAGED_CODE();
 
+    if (Message > W32K_WM_MAXIMUM)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
     if (W32kIsPointerMessage(Message, WParam))
     {
         W32kSetLastError(ERROR_MESSAGE_SYNC_ONLY);
@@ -2577,9 +3585,15 @@ NtUserPostThreadMessage(
     if (W32Thread != NULL && !PsIsThreadTerminating(Thread) && W32kThreadQueue(W32Thread) != NULL)
     {
         if (W32kThreadMessageFilterAllows(W32kGetCurrentThread(), W32Thread, Message))
+        {
             Posted = W32kPostMessage(W32kThreadQueue(W32Thread), NULL, Message, WParam, LParam);
+            if (!W32kThreadQueue(W32Thread)->Exiting)
+                Error = ERROR_NOT_ENOUGH_QUOTA;
+        }
         else
+        {
             Error = ERROR_ACCESS_DENIED;
+        }
     }
     W32kLeaveUser();
     ObDereferenceObject(Thread);
@@ -2633,14 +3647,21 @@ NtUserReplyMessage(
     if (Queue != NULL && !IsListEmpty(&Queue->Receiving))
     {
         Sent = CONTAINING_RECORD(Queue->Receiving.Flink, W32K_SENT_MESSAGE, Link);
-        if (Sent->Kind != W32kSentNotify && !Sent->Replied)
+        if (Sent->Kind == W32kSentNotify)
         {
+            Replied = TRUE;
+        }
+        else if (!Sent->Replied)
+        {
+            /* A sender that gave up waiting gets no answer, yet the message counts as answered */
+            Replied = Sent->Kind != W32kSentSync || Sent->Sender != NULL;
             Sent->Replied = TRUE;
             Sent->Result = Result;
             if (Sent->Kind == W32kSentSync)
-                KeSetEvent(&Sent->Done, IO_NO_INCREMENT, FALSE);
-            W32kExchangeReceiveFlags(W32K_ISMEX_SEND | W32K_ISMEX_REPLIED);
-            Replied = TRUE;
+                KeSetEvent(&Sent->Done, W32K_MESSAGE_INCREMENT, FALSE);
+            else if (Sent->Kind == W32kSentCallback)
+                W32kPassResult(Sent);
+            W32kExchangeReceiveFlags(W32kSentFlags(Sent));
         }
     }
     W32kLeaveUser();
@@ -2663,8 +3684,8 @@ W32kTimerQueue(
         W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return NULL;
     }
-    /* Only the kernel's own system timers may run on the queue of another thread's window */
-    if (!AnyThread && (*Window)->Thread != W32kGetCurrentThread())
+    /* Only the kernel's own system timers may run for the window of another process */
+    if (!AnyThread && ((*Window)->Thread == NULL || (*Window)->Thread->Process != W32kGetCurrentProcess()))
     {
         W32kSetLastError(ERROR_ACCESS_DENIED);
         return NULL;
@@ -2706,6 +3727,7 @@ W32kSetTimerLocked(
     PW32K_WINDOW Window;
     PW32K_QUEUE Queue;
     PW32K_TIMER Timer;
+    HANDLE Object;
     NTSTATUS Status;
 
     ASSERT(W32kIsUserLockedExclusive());
@@ -2741,12 +3763,9 @@ W32kSetTimerLocked(
 
     if (Timer == NULL)
     {
-        Timer = ExAllocatePoolZero(PagedPool, sizeof(*Timer), W32K_TAG_TIMER);
+        Timer = W32kCreateUserObject(W32kUserTimer, sizeof(*Timer), Queue->Thread, &Object);
         if (Timer == NULL)
-        {
-            W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
             return 0;
-        }
         Timer->Window = Handle;
         Timer->Id = Id;
         Timer->Message = Message;
@@ -2755,7 +3774,7 @@ W32kSetTimerLocked(
 
     Timer->Rate = min(max(Elapse, W32K_USER_TIMER_MINIMUM), W32K_USER_TIMER_MAXIMUM);
     Timer->Proc = Proc;
-    Timer->Due = W32kGetTickCount64() + Timer->Rate;
+    Timer->Due = W32kTimerDue(Timer->Rate);
     KeSetEvent(Queue->Event, IO_NO_INCREMENT, FALSE);
     return Id != 0 ? Id : 1;
 }
@@ -2833,8 +3852,7 @@ W32kKillTimerLocked(
         Timer = W32kFindTimer(Queue, Handle, Id, Message);
     if (Timer != NULL)
     {
-        RemoveEntryList(&Timer->Link);
-        ExFreePoolWithTag(Timer, W32K_TAG_TIMER);
+        W32kRemoveTimer(Timer);
         W32kRefreshQueueBits(Queue);
     }
     else if (Queue != NULL && !Kernel)
@@ -2939,6 +3957,26 @@ NtUserValidateTimerCallback(
     return Found;
 }
 
+/* The key the IME took becomes the messages of the IME */
+static
+BOOLEAN
+W32kImeTranslatesKey(
+    _In_ const MSG *Message)
+{
+    W32K_IME_TRANSLATE_PARAMS Params;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Message->wParam == VK_PROCESSKEY);
+
+    RtlZeroMemory(&Params, sizeof(Params));
+    Params.Window = Message->hwnd;
+    Params.Message = Message->message;
+    Params.WParam = Message->wParam;
+    Params.KeyData = Message->lParam;
+    return NT_SUCCESS(W32kCallClient(W32kCallbackImmTranslateMessage, &Params, sizeof(Params), NULL, NULL));
+}
+
 BOOL
 NTAPI
 NtUserTranslateMessage(
@@ -2972,7 +4010,9 @@ NtUserTranslateMessage(
         case WM_KEYUP:
         case WM_SYSKEYUP:
             W32kEnterUserExclusive();
-            Posted = W32kTranslateKeyMessage(&Message);
+            Posted = Message.wParam == VK_PROCESSKEY && W32kImeTranslatesKey(&Message);
+            if (!Posted)
+                Posted = W32kTranslateKeyMessage(&Message);
             W32kLeaveUser();
             return Posted;
         default:
@@ -2987,6 +4027,8 @@ W32kDispatchMessageLocked(
     W32K_THREAD_LOCK WindowLock;
     PW32K_WINDOW Window;
     LRESULT Result;
+    WPARAM WParam;
+    LPARAM LParam;
 
     ASSERT(W32kIsUserLockedExclusive());
 
@@ -2995,8 +4037,8 @@ W32kDispatchMessageLocked(
     {
         if (!W32kIsThreadTimerProc(W32kGetCurrentThread(), (ULONG_PTR)Message->lParam))
             return 0;
-        return W32kCallClientProc((ULONG_PTR)Message->lParam, Message->hwnd, WM_TIMER, Message->wParam,
-                                  (LPARAM)W32kGetTickCount());
+        return W32kCallTimerProc((ULONG_PTR)Message->lParam, Message->hwnd, WM_TIMER, Message->wParam,
+                                 (LPARAM)W32kGetTickCount());
     }
     if (Message->hwnd == NULL)
         return 0;
@@ -3029,8 +4071,12 @@ W32kDispatchMessageLocked(
     }
     /* TODO: the menu scrolling system timer */
 
+    WParam = Message->wParam;
+    LParam = Message->lParam;
+    if (W32kWindowVirtualDpi(Window) != 0 && W32kCallerVirtualDpi() == 0)
+        W32kDpiConvertMessageValue(Window, Message->message, &WParam, &LParam, W32kWindowVirtualDpi(Window), TRUE);
     W32kThreadLock(Window, &WindowLock);
-    Result = W32kCallWindowProc(Window, Message->message, Message->wParam, Message->lParam, FALSE, FALSE,
+    Result = W32kCallWindowProc(Window, Message->message, WParam, LParam, FALSE, FALSE,
                                 W32K_WMCHAR_MAP_DISPATCHMESSAGE);
     if (Message->message == WM_PAINT)
         W32kPaintAfterDispatch(Window);
@@ -3082,9 +4128,10 @@ W32kCallWindowProcParams(
     _In_ BOOLEAN Ansi)
 {
     W32K_WIN_PROC_PARAMS Params;
-    BOOLEAN Both;
+    BOOLEAN AnsiProc = Ansi != FALSE;
     NTSTATUS Status = STATUS_SUCCESS;
 
+    RtlZeroMemory(&Params, sizeof(Params));
     _SEH2_TRY
     {
         ProbeForWrite(UserParams, sizeof(*UserParams), sizeof(ULONG_PTR));
@@ -3105,9 +4152,8 @@ W32kCallWindowProcParams(
     Params.Ansi = Ansi;
     Params.Mapping = W32K_WMCHAR_MAP_CALLWINDOWPROC;
     Params.DpiContext = W32kWindowDpiContext(W32kValidateWindow(Handle));
-    Both = W32kResolveProc(Params.Func, &Params.ProcA, &Params.ProcW);
-    UNREFERENCED_PARAMETER(Both);
-    Params.AnsiDst = Ansi;
+    W32kResolveProc(Params.Func, &Params.ProcA, &Params.ProcW, &AnsiProc);
+    Params.AnsiDst = AnsiProc;
 
     _SEH2_TRY
     {
@@ -3158,6 +4204,111 @@ W32kGetDispatchParams(
 }
 
 static
+NTSTATUS
+W32kExchangeUserRects(
+    _In_ UINT Message,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam,
+    _Inout_ W32K_DPI_MESSAGE_DATA *Data,
+    _In_ BOOLEAN Write)
+{
+    NCCALCSIZE_PARAMS *Params = (NCCALCSIZE_PARAMS *)LParam;
+    NTSTATUS Status = STATUS_SUCCESS;
+    ULONG Size = sizeof(RECT);
+
+    ASSERT(Message == WM_NCCALCSIZE || Message == WM_WINDOWPOSCHANGING || Message == WM_WINDOWPOSCHANGED);
+
+    if (Message != WM_NCCALCSIZE)
+        Size = sizeof(WINDOWPOS);
+    _SEH2_TRY
+    {
+        if (Message == WM_NCCALCSIZE && WParam)
+        {
+            ProbeForWrite(Params, sizeof(*Params), sizeof(ULONG));
+            if (Write)
+            {
+                RtlCopyMemory(Params->rgrc, Data->Calc.Params.rgrc, sizeof(Params->rgrc));
+            }
+            else
+            {
+                Data->Calc.Params = *Params;
+                ProbeForRead(Data->Calc.Params.lppos, sizeof(WINDOWPOS), sizeof(ULONG));
+                Data->Calc.Position = *Data->Calc.Params.lppos;
+                Data->Calc.Params.lppos = &Data->Calc.Position;
+            }
+        }
+        else
+        {
+            ProbeForWrite((PVOID)LParam, Size, sizeof(ULONG));
+            if (Write)
+                RtlCopyMemory((PVOID)LParam, Data, Size);
+            else
+                RtlCopyMemory(Data, (PVOID)LParam, Size);
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    return Status;
+}
+
+typedef struct _W32K_CALLER_RECTS
+{
+    W32K_DPI_MESSAGE Convert;
+    W32K_DPI_MESSAGE_DATA Data;
+} W32K_CALLER_RECTS, *PW32K_CALLER_RECTS;
+
+/* The default handling of a message whose coordinates are those of the calling thread */
+static
+LRESULT
+W32kCallerDefWindowProc(
+    _Inout_ PW32K_WINDOW Window,
+    _In_ UINT Message,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam,
+    _In_ BOOLEAN Ansi)
+{
+    PW32K_CALLER_RECTS Rects;
+    W32K_POOL_LOCK RectsLock;
+    ULONG Dpi = W32kCallerVirtualDpi();
+    LRESULT Result;
+    LPARAM Converted;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Dpi == 0)
+        return W32kDefWindowProc(Window, Message, WParam, LParam, Ansi, FALSE);
+    if (LParam == 0 ||
+        (Message != WM_NCCALCSIZE && Message != WM_WINDOWPOSCHANGING && Message != WM_WINDOWPOSCHANGED))
+    {
+        W32kDpiConvertMessageValue(Window, Message, &WParam, &LParam, Dpi, FALSE);
+        Result = W32kDefWindowProc(Window, Message, WParam, LParam, Ansi, FALSE);
+        if (Message == WM_GETTITLEBARINFOEX && LParam != 0)
+            W32kDpiConvertUserTitleBar((TITLEBARINFOEX *)LParam, Dpi);
+        return Result;
+    }
+
+    Rects = ExAllocatePoolWithTag(PagedPool, sizeof(*Rects), W32K_TAG_MESSAGE);
+    if (Rects == NULL)
+        return 0;
+    if (!NT_SUCCESS(W32kExchangeUserRects(Message, WParam, LParam, &Rects->Data, FALSE)))
+    {
+        ExFreePoolWithTag(Rects, W32K_TAG_MESSAGE);
+        return 0;
+    }
+    Converted = W32kDpiBeginMessage(Window, Message, WParam, &Rects->Data, &Rects->Convert, Dpi, FALSE);
+    W32kPushPoolLock(Rects, W32K_TAG_MESSAGE, &RectsLock);
+    Result = W32kDefWindowProc(Window, Message, WParam, Converted, Ansi, TRUE);
+    W32kDpiEndMessage(&Rects->Convert);
+    if (Message != WM_WINDOWPOSCHANGED)
+        W32kExchangeUserRects(Message, WParam, LParam, &Rects->Data, TRUE);
+    W32kPopAndFreePoolLock(&RectsLock);
+    return Result;
+}
+
+static
 LRESULT
 W32kMessageCallLocked(
     _In_ HWND Handle,
@@ -3174,12 +4325,14 @@ W32kMessageCallLocked(
     W32K_SEND_REQUEST Request;
     PW32K_WINDOW Window;
     LRESULT Result;
+    ULONG Dpi;
     NTSTATUS Status = STATUS_SUCCESS;
 
     ASSERT(W32kIsUserLockedExclusive());
 
     RtlZeroMemory(&Request, sizeof(Request));
     Request.Ansi = Ansi;
+    Request.FromCaller = TRUE;
 
     switch (Type)
     {
@@ -3191,10 +4344,12 @@ W32kMessageCallLocked(
                 W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
                 return 0;
             }
+            if (Type == W32K_MESSAGE_CALL_DESKTOP_PROC && !(Window->Flags & W32K_WINDOW_DESKTOP))
+                return 0;
             W32kThreadLock(Window, &WindowLock);
             Result = (Type == W32K_MESSAGE_CALL_DESKTOP_PROC) ?
                          W32kDesktopServerProc(Window, Message, WParam, LParam, FALSE) :
-                         W32kDefWindowProc(Window, Message, WParam, LParam, Ansi, FALSE);
+                         W32kCallerDefWindowProc(Window, Message, WParam, LParam, Ansi);
             W32kThreadUnlock(&WindowLock);
             return Result;
 
@@ -3204,13 +4359,18 @@ W32kMessageCallLocked(
             return W32kCallWindowProcParams(Handle, Message, WParam, LParam, ResultInfo, Ansi);
 
         case W32K_MESSAGE_CALL_SEND_MESSAGE:
+            if (Message > W32K_WM_MAXIMUM)
+            {
+                W32kSetLastError(ERROR_INVALID_PARAMETER);
+                return 0;
+            }
             Request.Kind = W32kSentSync;
             Request.Mapping = W32K_WMCHAR_MAP_SENDMESSAGE;
             Request.ClientParams = ResultInfo;
             return W32kSendMessageService(Handle, Message, WParam, LParam, &Request);
 
         case W32K_MESSAGE_CALL_SEND_MESSAGE_TIMEOUT:
-            if (ResultInfo == NULL)
+            if (ResultInfo == NULL || Message > W32K_WM_MAXIMUM)
                 return 0;
             _SEH2_TRY
             {
@@ -3244,13 +4404,20 @@ W32kMessageCallLocked(
             return Result;
 
         case W32K_MESSAGE_CALL_SEND_NOTIFY_MESSAGE:
+            if (Message > W32K_WM_MAXIMUM)
+            {
+                W32kSetLastError(ERROR_INVALID_PARAMETER);
+                return FALSE;
+            }
             Request.Kind = W32kSentNotify;
             Request.Mapping = W32K_WMCHAR_MAP_SENDMESSAGETIMEOUT;
             Result = W32kSendMessageService(Handle, Message, WParam, LParam, &Request);
             return Request.Success ? TRUE : Result;
 
         case W32K_MESSAGE_CALL_SEND_MESSAGE_CALLBACK:
-            if (ResultInfo == NULL)
+            if (Message > W32K_WM_MAXIMUM)
+                W32kSetLastError(ERROR_INVALID_PARAMETER);
+            if (ResultInfo == NULL || Message > W32K_WM_MAXIMUM)
                 return FALSE;
             _SEH2_TRY
             {
@@ -3292,6 +4459,9 @@ W32kMessageCallLocked(
                 return 0;
             }
             W32kThreadLock(Window, &WindowLock);
+            Dpi = W32kCallerVirtualDpi();
+            if (Dpi != 0)
+                W32kDpiConvertMessageValue(Window, Message, &WParam, &LParam, Dpi, FALSE);
             Result = W32kScrollBarProc(Window, Message, WParam, LParam, Ansi);
             W32kThreadUnlock(&WindowLock);
             return Result;
@@ -3304,6 +4474,9 @@ W32kMessageCallLocked(
                 return 0;
             }
             W32kThreadLock(Window, &WindowLock);
+            Dpi = W32kCallerVirtualDpi();
+            if (Dpi != 0)
+                W32kDpiConvertMessageValue(Window, Message, &WParam, &LParam, Dpi, FALSE);
             Result = W32kPopupMenuProc(Window, Message, WParam, LParam, Ansi);
             W32kThreadUnlock(&WindowLock);
             return Result;
@@ -3421,19 +4594,26 @@ NtUserWaitForInputIdle(
     W32kEnterUserExclusive();
     Status = W32kEnsureThreadState(W32Thread);
     FullProcess = W32kLookupFullProcess(Process);
-    if (!NT_SUCCESS(Status) || FullProcess == NULL)
+    Idle = NULL;
+    if (NT_SUCCESS(Status) && FullProcess != NULL)
     {
-        /* FIXME: a process gets its idle event at its first win32k call, Windows gives one to every GUI process when it is created */
+        Idle = FullProcess->Idle;
+        ASSERT(Idle != NULL);
+        References = InterlockedIncrement(&Idle->References);
+        ASSERT(References > 1);
+    }
+    else if (NT_SUCCESS(Status))
+    {
+        Idle = W32kReferencePendingIdle(Process);
+    }
+    if (Idle == NULL)
+    {
         W32kLeaveUser();
         ObDereferenceObject(Process);
         if (!NT_SUCCESS(Status))
             W32kSetLastNtError(Status);
         return WAIT_FAILED;
     }
-    Idle = FullProcess->Idle;
-    ASSERT(Idle != NULL);
-    References = InterlockedIncrement(&Idle->References);
-    ASSERT(References > 1);
     Queue = W32kThreadQueue(W32Thread);
 
     Objects[0] = &Idle->Event;
@@ -3483,7 +4663,7 @@ NtUserWaitForInputIdle(
         }
     }
 
-    W32kReleaseProcessIdle(Idle);
+    W32kReleasePendingIdle(Idle);
     W32kLeaveUser();
     ObDereferenceObject(Process);
     return Result;
@@ -3624,11 +4804,7 @@ NtUserGetQueueStatusReadonly(
 
     PAGED_CODE();
 
-    if (Flags & ~(QS_ALLINPUT | QS_ALLPOSTMESSAGE | W32K_QS_SMRESULT))
-    {
-        W32kSetLastError(ERROR_INVALID_FLAGS);
-        return 0;
-    }
+    Flags &= W32K_QS_PUBLIC;
     W32Thread = W32kGetCurrentThread();
     if (W32Thread == NULL)
         return 0;

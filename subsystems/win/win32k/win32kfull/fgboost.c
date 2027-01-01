@@ -144,6 +144,7 @@ VOID
 W32kUpdateForegroundBoost(VOID)
 {
     W32kApplyForegroundBoost(NULL);
+    W32kCompositionForegroundChanged();
 }
 
 VOID

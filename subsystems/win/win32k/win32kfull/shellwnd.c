@@ -21,6 +21,7 @@
 #include "userp.h"
 
 #define W32K_TAG_SHELL_HOOK 'hS3W'
+#define W32K_SHELL_HOOKS_ASKED 8
 
 typedef struct _W32K_SHELL_HOOK_WINDOW
 {
@@ -165,6 +166,46 @@ W32kShellNotify(
     W32kThreadUnlock(&Lock);
 }
 
+/* The first shell window that knows the button of the window answers */
+BOOLEAN
+W32kAskShellMinimizeRect(
+    _In_ PW32K_WINDOW Window,
+    _In_ UINT Timeout,
+    _Out_ PRECT Rect)
+{
+    HWND Asked[W32K_SHELL_HOOKS_ASKED];
+    HWND Handle = W32kWindowHandle(Window);
+    PW32K_SHELL_HOOK_WINDOW Hook;
+    PLIST_ENTRY Entry;
+    BOOLEAN Success;
+    ULONG Count = 0;
+    ULONG Index;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    for (Entry = W32kShellHookWindows.Flink; Entry != &W32kShellHookWindows && Count < ARRAYSIZE(Asked);
+         Entry = Entry->Flink)
+    {
+        Hook = CONTAINING_RECORD(Entry, W32K_SHELL_HOOK_WINDOW, Link);
+        ASSERT(Hook->Window != NULL);
+        if (Hook->Window->Desktop == Window->Desktop && Hook->Window != Window)
+            Asked[Count++] = W32kWindowHandle(Hook->Window);
+    }
+    for (Index = 0; Index < Count; Index++)
+    {
+        RtlZeroMemory(Rect, sizeof(*Rect));
+        if (W32kSendMessageTimeout(Asked[Index], W32K_WM_KLUDGEMINRECT, (WPARAM)Handle, (LPARAM)Rect, SMTO_ABORTIFHUNG,
+                                   Timeout, &Success) != 0 && Success)
+        {
+            return TRUE;
+        }
+    }
+    RtlZeroMemory(Rect, sizeof(*Rect));
+    return FALSE;
+}
+
+/* The focus window of the input queue hears of the change, whichever attached thread selected the layout */
 static
 PW32K_WINDOW
 W32kLayoutChangeWindow(
@@ -179,12 +220,60 @@ W32kLayoutChangeWindow(
     if (Input == NULL)
         return NULL;
     Window = (PW32K_WINDOW)Input->Focus;
-    if (W32kWindowAlive(Window) && Window->Thread == W32Thread)
+    if (W32kWindowAlive(Window))
         return Window;
     Window = (PW32K_WINDOW)Input->Active;
-    if (W32kWindowAlive(Window) && Window->Thread == W32Thread)
-        return Window;
-    return NULL;
+    return W32kWindowAlive(Window) ? Window : NULL;
+}
+
+/* Threads that share the foreground input: only the owner of the focus or active window reads the keyboard */
+BOOLEAN
+W32kOwnsKeyboardInput(
+    _In_ PW32K_THREAD W32Thread)
+{
+    PW32K_INPUT_QUEUE Input = W32kThreadInput(W32Thread);
+    PW32K_WINDOW Window;
+
+    ASSERT(W32kIsUserLocked());
+
+    if (Input == NULL || Input != W32kGetForegroundInputQueue())
+        return FALSE;
+    Window = (PW32K_WINDOW)(Input->Focus != NULL ? Input->Focus : Input->Active);
+    return Window == NULL || Window->Thread == W32Thread;
+}
+
+/* A layout with an identifier of its own names its language in the low word */
+static
+ULONG
+W32kLayoutCodePage(
+    _In_ HKL Layout)
+{
+    W32K_LANGUAGE_PARAMS Params;
+    ULONG CodePage = 0;
+    ULONG OutputLength;
+    NTSTATUS Status;
+    PVOID Output;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Params.Language = (HIWORD((ULONG_PTR)Layout) & 0x8000) ? LOWORD((ULONG_PTR)Layout) : HIWORD((ULONG_PTR)Layout);
+    Status = W32kCallClient(W32kCallbackLanguageCodePage, &Params, sizeof(Params), &Output, &OutputLength);
+    ASSERT(W32kIsUserLockedExclusive());
+    if (NT_SUCCESS(Status) && Output != NULL && OutputLength == sizeof(ULONG))
+    {
+        _SEH2_TRY
+        {
+            ProbeForRead(Output, sizeof(ULONG), sizeof(UCHAR));
+            RtlCopyMemory(&CodePage, Output, sizeof(CodePage));
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            CodePage = 0;
+        }
+        _SEH2_END;
+    }
+    return CodePage != 0 ? CodePage : NlsAnsiCodePage;
 }
 
 /* FIXME: the shell hook reports the window that gets WM_INPUTLANGCHANGE; which window Windows reports is not measured */
@@ -197,6 +286,7 @@ W32kKeyboardLayoutChanged(
     _In_ BOOLEAN TellShell)
 {
     W32K_THREAD_LOCK Lock;
+    PW32K_WINDOW Foreground = W32kGetForegroundWindow();
     PW32K_WINDOW Window;
     CHARSETINFO Charset;
 
@@ -204,6 +294,10 @@ W32kKeyboardLayoutChanged(
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(W32Thread != NULL);
 
+    if (Activated && W32kOwnsKeyboardInput(W32Thread))
+        W32kSetForegroundLayout(Layout);
+    if (Activated && Foreground != NULL && Foreground->Thread != NULL && Foreground->Thread->Process == W32Thread->Process)
+        W32kSetNewThreadLayout(Layout);
     Window = W32kLayoutChangeWindow(W32Thread);
     if (Window != NULL)
         W32kThreadLock(Window, &Lock);
@@ -212,9 +306,9 @@ W32kKeyboardLayoutChanged(
     if (Activated && Window != NULL && W32kWindowAlive(Window) && W32Thread == W32kGetCurrentThread())
     {
         RtlZeroMemory(&Charset, sizeof(Charset));
-        /* FIXME: the charset of the system ANSI code page stands in for the one of the layout's language */
-        translate_charset_info((DWORD *)(ULONG_PTR)NlsAnsiCodePage, &Charset, TCI_SRCCODEPAGE);
-        W32kSendMessage(Window, WM_INPUTLANGCHANGE, Charset.ciCharset, (LPARAM)Layout, FALSE);
+        translate_charset_info((DWORD *)(ULONG_PTR)W32kLayoutCodePage(Layout), &Charset, TCI_SRCCODEPAGE);
+        if (W32kWindowAlive(Window))
+            W32kSendMessage(Window, WM_INPUTLANGCHANGE, Charset.ciCharset, (LPARAM)Layout, FALSE);
     }
     if (TellShell)
     {
@@ -407,6 +501,7 @@ NtUserSetShellWindowEx(
     _In_opt_ HWND ListViewHandle)
 {
     W32K_THREAD_LOCK ShellLock;
+    W32K_THREAD_LOCK ListViewLock;
     PW32K_DESKTOP_INFO Info;
     PW32K_WINDOW ListView = NULL;
     PW32K_WINDOW Shell;
@@ -433,12 +528,16 @@ NtUserSetShellWindowEx(
     }
 
     W32kThreadLock(Shell, &ShellLock);
+    if (ListView != NULL)
+        W32kThreadLock(ListView, &ListViewLock);
     if (ListView != NULL && ListView != Shell)
         W32kMoveToBottom(ListView);
     if (W32kWindowAlive(Shell))
         W32kMoveToBottom(Shell);
     if (!W32kWindowAlive(Shell) || Info->ShellWindow != 0)
     {
+        if (ListView != NULL)
+            W32kThreadUnlock(&ListViewLock);
         W32kThreadUnlock(&ShellLock);
         W32kLeaveUser();
         return FALSE;
@@ -446,6 +545,10 @@ NtUserSetShellWindowEx(
     WriteULongRelease(&Info->ShellListView,
                       (ListView != NULL && W32kWindowAlive(ListView)) ? HandleToULong(W32kWindowHandle(ListView)) : 0);
     WriteULongRelease(&Info->ShellWindow, HandleToULong(W32kWindowHandle(Shell)));
+    if (W32kGetInputDesktop() != NULL && Shell->Desktop->WindowStation == W32kGetInputDesktop()->WindowStation)
+        W32kReleaseBootDisplay();
+    if (ListView != NULL)
+        W32kThreadUnlock(&ListViewLock);
     W32kThreadUnlock(&ShellLock);
     W32kLeaveUser();
     return TRUE;

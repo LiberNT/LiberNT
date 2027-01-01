@@ -104,14 +104,48 @@ W32kInitializeCompletions(
     Queue->CompletionObject = NULL;
 }
 
+/* A handle a program waits on belongs to its process; the program cannot close it */
+NTSTATUS
+W32kProtectClientHandle(
+    _In_ HANDLE Handle)
+{
+    OBJECT_HANDLE_ATTRIBUTE_INFORMATION Attributes;
+
+    PAGED_CODE();
+
+    Attributes.Inherit = FALSE;
+    Attributes.ProtectFromClose = TRUE;
+    return ObSetHandleAttributes(Handle, &Attributes, UserMode);
+}
+
+/* The program may have taken the protection away and reused the value for another object */
+VOID
+W32kCloseClientHandle(
+    _In_ HANDLE Handle,
+    _In_ PVOID Expected)
+{
+    OBJECT_HANDLE_ATTRIBUTE_INFORMATION Attributes;
+    PVOID Object;
+
+    PAGED_CODE();
+    ASSERT(Expected != NULL);
+
+    if (!NT_SUCCESS(ObReferenceObjectByHandle(Handle, 0, NULL, UserMode, &Object, NULL)))
+        return;
+    if (Object == Expected)
+    {
+        Attributes.Inherit = FALSE;
+        Attributes.ProtectFromClose = FALSE;
+        ObSetHandleAttributes(Handle, &Attributes, UserMode);
+        ObCloseHandle(Handle, UserMode);
+    }
+    ObDereferenceObject(Object);
+}
+
 VOID
 W32kCloseCompletions(
     _Inout_ PW32K_QUEUE Queue)
 {
-    OBJECT_HANDLE_ATTRIBUTE_INFORMATION Attributes;
-    PVOID Object;
-    NTSTATUS Status;
-
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
 
@@ -125,18 +159,7 @@ W32kCloseCompletions(
     }
     ASSERT(Queue->Thread->Thread == PsGetCurrentThread());
 
-    Status = ObReferenceObjectByHandle(Queue->CompletionPortClient, 0, NULL, UserMode, &Object, NULL);
-    if (NT_SUCCESS(Status))
-    {
-        if (Object == Queue->CompletionObject)
-        {
-            Attributes.Inherit = FALSE;
-            Attributes.ProtectFromClose = FALSE;
-            ObSetHandleAttributes(Queue->CompletionPortClient, &Attributes, UserMode);
-            ObCloseHandle(Queue->CompletionPortClient, UserMode);
-        }
-        ObDereferenceObject(Object);
-    }
+    W32kCloseClientHandle(Queue->CompletionPortClient, Queue->CompletionObject);
     ObCloseHandle(Queue->CompletionPort, KernelMode);
     ObDereferenceObject(Queue->CompletionObject);
     Queue->CompletionPortClient = NULL;
@@ -185,7 +208,7 @@ HANDLE
 W32kCompletionWaitHandle(
     _In_ PW32K_QUEUE Queue)
 {
-    return W32kCompletionsActive(Queue) ? Queue->CompletionPort : NULL;
+    return W32kCompletionsActive(Queue) ? Queue->CompletionPortClient : NULL;
 }
 
 /* The record a message thread keeps in the last slot of TEB.Win32ClientInfo */
@@ -369,7 +392,6 @@ NTSTATUS
 W32kCreateCompletionPort(
     _Inout_ PW32K_QUEUE Queue)
 {
-    OBJECT_HANDLE_ATTRIBUTE_INFORMATION Attributes;
     OBJECT_ATTRIBUTES ObjectAttributes;
     HANDLE Port;
     HANDLE Client;
@@ -400,9 +422,7 @@ W32kCreateCompletionPort(
         return Status;
     }
 
-    Attributes.Inherit = FALSE;
-    Attributes.ProtectFromClose = TRUE;
-    Status = ObSetHandleAttributes(Client, &Attributes, UserMode);
+    Status = W32kProtectClientHandle(Client);
     if (!NT_SUCCESS(Status))
     {
         ObCloseHandle(Client, UserMode);
@@ -506,20 +526,15 @@ NtUserInitThreadCoreMessagingIocp2(
     return Result;
 }
 
-/* FIXME: Context and Count change nothing that a run showed; they are taken without effect until measured */
 BOOL
 NTAPI
 NtUserDrainThreadCoreMessagingCompletions2(
-    _In_ HWND Handle,
-    _In_opt_ PVOID Context,
-    _In_ DWORD Count)
+    _In_ HWND Handle)
 {
     PW32K_THREAD W32Thread;
     PW32K_QUEUE Queue;
 
     PAGED_CODE();
-    UNREFERENCED_PARAMETER(Context);
-    UNREFERENCED_PARAMETER(Count);
 
     W32Thread = W32kGetCurrentThread();
     if (W32Thread == NULL)
@@ -641,10 +656,31 @@ NtUserInitThreadCoreMessagingIocp(
 
 BOOL
 NTAPI
-NtUserDrainThreadCoreMessagingCompletions(
-    _In_ HWND Handle)
+NtUserDrainThreadCoreMessagingCompletions(VOID)
 {
-    return NtUserDrainThreadCoreMessagingCompletions2(Handle, NULL, 0);
+    PW32K_THREAD W32Thread;
+    PW32K_QUEUE Queue;
+
+    PAGED_CODE();
+
+    W32Thread = W32kGetCurrentThread();
+    if (W32Thread == NULL)
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+
+    W32kEnterUserExclusive();
+    Queue = W32kThreadQueue(W32Thread);
+    if (Queue == NULL || Queue->CompletionObject == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    W32kDrainPort(Queue, FALSE);
+    W32kLeaveUser();
+    return TRUE;
 }
 
 BOOL

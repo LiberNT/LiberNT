@@ -1,5 +1,5 @@
 
-include_directories(${REACTOS_SOURCE_DIR}/subsystems/win/win32k ../gditools)
+include_directories(${LIBERNT_SOURCE_DIR}/subsystems/win/win32k ../gditools)
 
 list(APPEND SOURCE
     AdapterPopulationUniqueness.c
@@ -7,13 +7,17 @@ list(APPEND SOURCE
     AddFontResource.c
     AddFontResourceEx.c
     AlphaBlend.c
+    BadDcHandles.c
     BeginPath.c
     BrushOrgState.c
     CjkFaceNames.c
+    ClearTypeBlend.c
     ClearTypeStrikes.c
     ColorSpaceObject.c
     CombineRgn.c
     CombineTransform.c
+    CharWidthOrder.c
+    ControlCharacters.c
     CreateDC.c
     CreateBitmap.c
     CreateBitmapIndirect.c
@@ -29,6 +33,7 @@ list(APPEND SOURCE
     CreatePolygonRgn.c
     CreateRectRgn.c
     DPtoLP.c
+    DrawTextShortcut.c
     EngAcquireSemaphore.c
     EngCreateSemaphore.c
     EngReleaseSemaphore.c
@@ -36,14 +41,15 @@ list(APPEND SOURCE
     FontFolder.c
     FontLinkBaseline.c
     FontRealizeAfterDelete.c
+    FontSmoothingType.c
     ExcludeClipRect.c
     ExtCreatePen.c
     ExtCreateRegion.c
     ExtEscape.c
     ExtTextOut.c
     GdiApiSetHost.c
-    GdiBatch.c
     GdiHandleExtension.c
+    GdiExports.c
     GdiSharedHandleTable.c
     FrameRgn.c
     GdiConvertBitmap.c
@@ -81,22 +87,30 @@ list(APPEND SOURCE
     GetTextExtentExPoint.c
     GetTextFace.c
     GetTextMetrics.c
+    GlyphRangeWidths.c
+    ItemizeOverride.c
+    ItemizeSpaces.c
     LongFamilyName.c
     LPtoDP.c
     MarlettGlyphs.c
     MaskBlt.c
+    MirroredMapping.c
     NtGdiAddFontResource.c
     OffsetClipRgn.c
     OffsetRgn.c
     PaintRgn.c
     PatBlt.c
     PolyDraw.c
+    PrivateGdiExports.c
     PenDelete.c
     PlayDamagedMetaFile.c
     PlayDamagedWinMetaFile.c
     PlgBlt.c
+    PolygonFill.c
     Rectangle.c
     RealizePalette.c
+    RoundRectOutline.c
+    RoundRegion.c
     RegionLockRace.c
     ScreenRows.c
     SelectObject.c
@@ -111,14 +125,20 @@ list(APPEND SOURCE
     SetPixel.c
     SetSysColors.c
     SetWindowExtEx.c
+    SoftHyphen.c
     SetWorldTransform.c
+    TextReadingOrder.c
+    LayoutTextAlign.c
     StretchBlt.c
     StretchDIBitsLimits.c
     StretchDIBitsRle.c
+    TextAdvance.c
     StretchDIBitsRows.c
     SystemBitmapFonts.c
     TextOutRows.c
     SymbolFont.c
+    TextAxes.c
+    TextSmoothing.c
     TextTransform.c
     TransparentBlt.c
     TypoMetrics.c
@@ -126,11 +146,15 @@ list(APPEND SOURCE
 
 list(APPEND PCH_SKIP_SOURCE
     ArabicJoining.c
+    ExtremeValues.c
+    FontFallback.c
+    FontFallbackModes.c
     FontLinkCjk.c
     ScriptGetFontTags.c
     ScriptGetLogicalWidths.c
     ScriptIsComplex.c
     ScriptShapeCache.c
+    ScriptStringTabs.c
     testlist.c)
 
 add_executable(gdi32_apitest

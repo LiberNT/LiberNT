@@ -791,7 +791,7 @@
                  FT_Bool    is_composite )
   {
     TT_GlyphZone  zone = &loader->zone;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     FT_Pos        advance_before_hinting = 0;
 #endif
 
@@ -835,7 +835,7 @@
     zone->cur[zone->n_points - 1].y =
       FT_PIX_ROUND( zone->cur[zone->n_points - 1].y );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ( loader->load_flags & FT_LOAD_TT_HINT_ADVANCE_DELTA )
       advance_before_hinting = SUB_LONG( zone->cur[zone->n_points - 3].x,
                                          zone->cur[zone->n_points - 4].x );
@@ -878,7 +878,7 @@
     loader->pp3 = zone->cur[zone->n_points - 2];
     loader->pp4 = zone->cur[zone->n_points - 1];
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ( loader->load_flags & FT_LOAD_TT_HINT_ADVANCE_DELTA )
       loader->hint_advance_delta = ADD_LONG(
         loader->hint_advance_delta,
@@ -1109,7 +1109,7 @@
       if ( !x && !y )
         return FT_Err_Ok;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       if ( have_scale && ( subglyph->flags & SCALED_COMPONENT_OFFSET ) &&
            ( loader->load_flags & FT_LOAD_TT_FRACTIONAL_OFFSETS ) &&
            !( loader->load_flags & FT_LOAD_NO_SCALE ) )
@@ -1513,7 +1513,7 @@
 #endif
 
     loader->glyph_index = glyph_index;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     loader->hint_advance_delta = 0;
 #endif
 
@@ -1896,7 +1896,7 @@
 
         FT_Stream    old_stream     = loader->stream;
         FT_UInt      old_byte_len   = loader->byte_len;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         FT_Bool      use_component_metrics = FALSE;
 #endif
 
@@ -1910,7 +1910,7 @@
 
           FT_Int  linear_hadvance;
           FT_Int  linear_vadvance;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
           FT_Pos  hint_advance_delta = loader->hint_advance_delta;
 #endif
 
@@ -1947,17 +1947,17 @@
             loader->pp1 = pp[0];
             loader->pp2 = pp[1];
             loader->linear = linear_hadvance;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             loader->hint_advance_delta = hint_advance_delta;
 #endif
           }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
           else
             use_component_metrics = TRUE;
 #endif
 
           if ( !( subglyph->flags & USE_MY_METRICS )
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                || ( loader->load_flags & FT_LOAD_TT_PARENT_VERTICAL_METRICS )
 #endif
              )
@@ -2000,7 +2000,7 @@
 #endif
              num_points > start_point )
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
           FT_Pos  hint_advance_delta = loader->hint_advance_delta;
 #endif
 
@@ -2009,7 +2009,7 @@
                                               start_contour );
           if ( error )
             goto Exit;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
           if ( use_component_metrics )
             loader->hint_advance_delta = hint_advance_delta;
 #endif
@@ -2801,7 +2801,7 @@
 #endif /* TT_USE_BYTECODE_INTERPRETER */
 
       error = compute_glyph_metrics( &loader, glyph_index );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       if ( !error && ( load_flags & FT_LOAD_TT_HINT_ADVANCE_DELTA ) )
         glyph->metrics.horiAdvance = loader.hint_advance_delta;
 #endif

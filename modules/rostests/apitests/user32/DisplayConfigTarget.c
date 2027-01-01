@@ -6,10 +6,12 @@
  */
 
 #include "precomp.h"
+#include <d3dkmthk.h>
 #include <winreg.h>
 #include <initguid.h>
 #include <devpropdef.h>
 #include <setupapi.h>
+#include <math.h>
 
 DEFINE_DEVPROPKEY(TestMonitorGpuLuid, 0xca085853, 0x16ce, 0x48aa, 0xb1, 0x14, 0xde, 0x9c, 0x72, 0x33, 0x42, 0x23, 1);
 DEFINE_DEVPROPKEY(TestMonitorOutputId, 0xca085853, 0x16ce, 0x48aa, 0xb1, 0x14, 0xde, 0x9c, 0x72, 0x33, 0x42, 0x23, 2);
@@ -64,6 +66,28 @@ CheckPreferredTiming(const DISPLAYCONFIG_PATH_INFO *Path, const DISPLAYCONFIG_MO
     ok(Signal->activeSize.cx == Width && Signal->activeSize.cy == Height,
        "target %u drives %ux%u, its monitor's preferred timing is %ux%u\n", Path->targetInfo.id,
        Signal->activeSize.cx, Signal->activeSize.cy, Width, Height);
+}
+
+/* The pixels of a second fill the lines of a second, and the lines of a second fill its frames */
+static void
+CheckSyncRates(const char *What, const DISPLAYCONFIG_VIDEO_SIGNAL_INFO *Signal)
+{
+    double Lines, Frames;
+
+    if (Signal->totalSize.cx == 0 || Signal->totalSize.cx == ~0u || Signal->totalSize.cy == 0 || Signal->totalSize.cy == ~0u ||
+        Signal->hSyncFreq.Denominator == 0 || Signal->vSyncFreq.Denominator == 0 ||
+        Signal->hSyncFreq.Numerator == D3DKMDT_FREQUENCY_NOTSPECIFIED ||
+        Signal->vSyncFreq.Numerator == D3DKMDT_FREQUENCY_NOTSPECIFIED)
+    {
+        skip("%s: no total size or no rates\n", What);
+        return;
+    }
+    Lines = (double)Signal->hSyncFreq.Numerator / Signal->hSyncFreq.Denominator;
+    Frames = (double)Signal->vSyncFreq.Numerator / Signal->vSyncFreq.Denominator;
+    ok(fabs(Lines * Signal->totalSize.cx / Signal->pixelRate - 1) < 0.02, "%s: %f lines of %u pixels a second, pixel rate %I64u\n",
+       What, Lines, Signal->totalSize.cx, Signal->pixelRate);
+    ok(fabs(Frames * Signal->totalSize.cy / Lines - 1) < 0.02, "%s: %f frames of %u lines a second, %f lines\n", What, Frames,
+       Signal->totalSize.cy, Lines);
 }
 
 static void
@@ -146,6 +170,7 @@ CheckPath(const DISPLAYCONFIG_PATH_INFO *Path, const DISPLAYCONFIG_MODE_INFO *Mo
     DISPLAYCONFIG_SOURCE_DEVICE_NAME Source;
     DISPLAYCONFIG_TARGET_DEVICE_NAME Name;
     DISPLAYCONFIG_TARGET_BASE_TYPE Base;
+    DISPLAYCONFIG_TARGET_PREFERRED_MODE Preferred;
     DISPLAY_DEVICEW Monitor;
     LONG Status;
 
@@ -153,6 +178,17 @@ CheckPath(const DISPLAYCONFIG_PATH_INFO *Path, const DISPLAYCONFIG_MODE_INFO *Mo
     if (Path->targetInfo.modeInfoIdx < ModeCount)
         ok(Modes[Path->targetInfo.modeInfoIdx].id == Path->targetInfo.id, "target mode id %u, path target %u\n",
            Modes[Path->targetInfo.modeInfoIdx].id, Path->targetInfo.id);
+    if (Path->targetInfo.modeInfoIdx < ModeCount)
+        CheckSyncRates("active mode", &Modes[Path->targetInfo.modeInfoIdx].targetMode.targetVideoSignalInfo);
+    memset(&Preferred, 0, sizeof(Preferred));
+    Preferred.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_PREFERRED_MODE;
+    Preferred.header.size = sizeof(Preferred);
+    Preferred.header.adapterId = Path->targetInfo.adapterId;
+    Preferred.header.id = Path->targetInfo.id;
+    Status = pDisplayConfigGetDeviceInfo(&Preferred.header);
+    ok(Status == ERROR_SUCCESS, "preferred mode: %ld\n", Status);
+    if (Status == ERROR_SUCCESS)
+        CheckSyncRates("preferred mode", &Preferred.targetMode.targetVideoSignalInfo);
 
     memset(&Source, 0, sizeof(Source));
     Source.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;

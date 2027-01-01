@@ -136,6 +136,8 @@ W32kMoveThreadInput(
         RemoveEntryList(Link);
         InsertTailList(&To->Messages, Link);
     }
+    From->CursorLevel -= Queue->CursorLevel;
+    To->CursorLevel += Queue->CursorLevel;
     To->Threads++;
     Queue->Input = To;
     W32kReleaseInputQueue(From);
@@ -202,6 +204,12 @@ W32kJoinInputs(
     W32kSetQueueWindow(&Gone->MenuOwner, NULL);
     W32kSetQueueWindow(&Gone->MoveSize, NULL);
     W32kResetQueueCaret(Gone);
+    if (Keep->Cursor == NULL)
+    {
+        W32kSetQueueCursor(Keep, Gone->Cursor);
+        if (W32kGetPointerQueue() == Keep)
+            W32kRefreshScreenPointer(FALSE);
+    }
     for (Index = 0; Index < Count; Index++)
     {
         ASSERT(W32kAttachedInput(Threads[Index]) == Gone);
@@ -319,16 +327,13 @@ W32kAttachThreads(
 }
 
 static
-BOOLEAN
-W32kDetachThreads(
+PW32K_ATTACH
+W32kFindAttach(
     _In_ PW32K_THREAD From,
     _In_ PW32K_THREAD To)
 {
-    PW32K_ATTACH Attach = NULL;
-    PW32K_THREAD *Group;
+    PW32K_ATTACH Attach;
     PLIST_ENTRY Link;
-    ULONG Capacity;
-    ULONG Count;
 
     ASSERT(W32kIsUserLockedExclusive());
 
@@ -336,9 +341,24 @@ W32kDetachThreads(
     {
         Attach = CONTAINING_RECORD(Link, W32K_ATTACH, Link);
         if ((Attach->From == From && Attach->To == To) || (Attach->From == To && Attach->To == From))
-            break;
-        Attach = NULL;
+            return Attach;
     }
+    return NULL;
+}
+
+static
+BOOLEAN
+W32kDetachThreads(
+    _In_ PW32K_THREAD From,
+    _In_ PW32K_THREAD To)
+{
+    PW32K_ATTACH Attach = W32kFindAttach(From, To);
+    PW32K_THREAD *Group;
+    ULONG Capacity;
+    ULONG Count;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
     if (Attach == NULL)
     {
         W32kSetLastError(ERROR_INVALID_PARAMETER);
@@ -363,10 +383,10 @@ W32kDetachThreads(
     return TRUE;
 }
 
-/* A child of a window of another thread shares the input of that thread, as Wine's server joins them */
+/* A child or an owned window of another thread's window shares the input of that thread for as long as it has it */
 BOOLEAN
 W32kJoinChildInput(
-    _In_ PW32K_WINDOW Window,
+    _Inout_ PW32K_WINDOW Window,
     _In_ PW32K_WINDOW Parent)
 {
     PW32K_THREAD From = Window->Thread;
@@ -375,19 +395,55 @@ W32kJoinChildInput(
     PW32K_QUEUE ToQueue;
 
     ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Window != Parent);
 
-    if (!(Window->Style & WS_CHILD) || (Parent->Flags & (W32K_WINDOW_DESKTOP | W32K_WINDOW_MESSAGE)))
+    if ((!(Window->Style & WS_CHILD) && Window->Owner != Parent) ||
+        (Parent->Flags & (W32K_WINDOW_DESKTOP | W32K_WINDOW_MESSAGE)))
+    {
         return TRUE;
+    }
     if (From == NULL || To == NULL || From == To || From->Desktop != To->Desktop)
         return TRUE;
     FromQueue = W32kThreadQueue(From);
     ToQueue = W32kThreadQueue(To);
     if (FromQueue == NULL || ToQueue == NULL || FromQueue->Exiting || ToQueue->Exiting)
         return TRUE;
-    if (FromQueue->Input == ToQueue->Input)
-        return TRUE;
-    /* FIXME: the join lasts until AttachThreadInput undoes it or a thread ends; when Windows ends it is not measured */
-    return W32kAttachThreads(From, To);
+    if (!W32kAttachThreads(From, To))
+        return FALSE;
+    if (Window->Owner == Parent)
+        Window->OwnerJoined = TRUE;
+    else
+        Window->ParentJoined = TRUE;
+    return TRUE;
+}
+
+/* AttachThreadInput may have ended the join before the window goes */
+VOID
+W32kLeaveChildInput(
+    _Inout_ PW32K_WINDOW Window,
+    _In_opt_ PW32K_WINDOW Parent)
+{
+    BOOLEAN Joined;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Parent == NULL)
+        return;
+    if (Window->Owner == Parent)
+    {
+        Joined = Window->OwnerJoined;
+        Window->OwnerJoined = FALSE;
+    }
+    else
+    {
+        Joined = Window->ParentJoined;
+        Window->ParentJoined = FALSE;
+    }
+    if (Joined && Window->Thread != NULL && Parent->Thread != NULL &&
+        W32kFindAttach(Window->Thread, Parent->Thread) != NULL)
+    {
+        W32kDetachThreads(Window->Thread, Parent->Thread);
+    }
 }
 
 VOID

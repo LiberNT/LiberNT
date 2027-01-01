@@ -36,6 +36,7 @@ add_library(win32kfull MODULE
     procset.c
     ptrtarget.c
     touch.c
+    ptrinput.c
     touchinj.c
     coremsg.c
     restrict.c
@@ -55,6 +56,7 @@ add_library(win32kfull MODULE
     hook.c
     keyboard.c
     mouse.c
+    mousesink.c
     rawinput.c
     rit.c
     remote.c
@@ -62,29 +64,42 @@ add_library(win32kfull MODULE
     sysreg.c
     syscursor.c
     hotkey.c
+    syskeys.c
+    taskswitch.c
     message.c
     marshal.c
     screen.c
     spi.c
+    bootdisplay.c
     wallpaper.c
     window.c
     dce.c
+    departed.c
     redirect.c
     compclock.c
     compose.c
+    motion.c
     dxpub.c
+    directflip.c
     dwmattr.c
     gpuout.c
     frameattr.c
     dwmread.c
+    winread.c
+    childframe.c
     lntspi.c
+    menutheme.c
     screenptr.c
     apihook.c
     paint.c
     winpos.c
+    arrange.c
+    winproc.c
+    ownertree.c
     winevent.c
     shellwnd.c
     dpi.c
+    dpivirt.c
     imc.c
     iam.c
     imehotkey.c
@@ -97,16 +112,21 @@ add_library(win32kfull MODULE
     gdi/bitmap.c
     gdi/blt.c
     gdi/bltcoords.c
+    gdi/capture.c
     gdi/dc.c
     gdi/dcmemory.c
     gdi/dibinfo.c
     gdi/dibits.c
+    gdi/dither.c
     gdi/draw.c
+    gdi/emfbounds.c
     gdi/gdiobj.c
     gdi/icm.c
     gdi/kgdi.c
+    gdi/layer.c
     gdi/palette.c
     gdi/path.c
+    gdi/penregion.c
     gdi/print.c
     gdi/shapes.c
     gdi/xform.c
@@ -120,11 +140,14 @@ add_library(win32kfull MODULE
     font/fontnls.c
     font/fontsvc.c
     font/fonttext.c
+    font/glyphcache.c
+    font/type1.c
     font/umfd.c
     font/vertical.c
     ${CMAKE_CURRENT_BINARY_DIR}/win32kfull.def)
 
+target_compile_definitions(win32kfull PRIVATE _ENGINE_EXPORT_)
 set_module_type(win32kfull kernelmodedriver)
 target_link_libraries(win32kfull ${PSEH_LIB} libcntpr)
 add_importlibs(win32kfull win32kbase win32k hidparse ntoskrnl hal)
-add_cd_file(TARGET win32kfull DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET win32kfull DESTINATION libernt/system32 FOR all)

@@ -13,5 +13,5 @@ else()
 endif()
 
 add_importlibs(pciide pciidex ntoskrnl)
-add_cd_file(TARGET pciide DESTINATION reactos/system32/drivers NO_CAB FOR all)
+add_cd_file(TARGET pciide DESTINATION libernt/system32/drivers NO_CAB FOR all)
 add_registry_inf(pciide_reg.inf)

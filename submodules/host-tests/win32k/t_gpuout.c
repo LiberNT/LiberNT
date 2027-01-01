@@ -8,6 +8,7 @@
 #include "subsystems/win/win32k/win32kfull/gpuout.c"
 #include <hostrt.h>
 #include <string.h>
+#include "flipcalls.h"
 
 #define DWM_PID ((HANDLE)(ULONG_PTR)0x40)
 #define NEW_DWM_PID ((HANDLE)(ULONG_PTR)0x44)
@@ -73,6 +74,14 @@ PW32K_WINDOW W32kValidateWindow(HWND Handle)
             return (AllWindows[Index]->Flags & W32K_WINDOW_KERNEL_DESTROYED) ? NULL : AllWindows[Index];
     }
     return NULL;
+}
+
+static ULONG DisplayTurn;
+
+ULONG NTAPI W32kGetDisplayTurnLocked(PCWSTR Device)
+{
+    HOST_CHECK(LockDepth == 1 && Device[0] == L'\\');
+    return DisplayTurn;
 }
 
 static VOID BridgeCall(VOID)
@@ -268,7 +277,14 @@ static VOID TestClaims(VOID)
     Request = Output(0, &Out2, 1920, 1080, L"\\\\.\\DISPLAY1");
     CheckRefused(&Request, STATUS_DEVICE_BUSY, "same output for another window");
 
+    DisplayTurn = DMDO_90;
+    Request = Output(0, &Out1, 1920, 1080, L"\\\\.\\DISPLAY1");
+    CheckRefused(&Request, STATUS_DEVICE_BUSY, "same output of a display that turned");
+    HOST_CHECK(First->Turn == DMDO_DEFAULT);
+
     HOST_CHECK(Register(1, &Out2, 1280, 1024, L"\\\\.\\DISPLAY2") == STATUS_SUCCESS);
+    HOST_CHECK(Second->Turn == DMDO_90);
+    DisplayTurn = DMDO_DEFAULT;
     HOST_CHECK(OwnerCalls == 2 && OwnerIs(TRUE, 1, DWM_PID, &Out2, 2, 1280, 1024));
     HOST_CHECK(Second->Owner.Generation == 2 && Second->Owner.VidPnSourceId == 1);
 
@@ -280,6 +296,7 @@ static VOID TestClaims(VOID)
 
     ReleaseStatus = STATUS_UNSUCCESSFUL;
     HOST_CHECK(Unregister(1) == STATUS_UNSUCCESSFUL);
+    HOST_CHECK(Second->Turn == DMDO_DEFAULT);
     HOST_CHECK_MSG(Second->Window == 0 && Second->Owner.Generation == 2, "a refused release forgets its owner");
     ReleaseStatus = STATUS_SUCCESS;
     HOST_CHECK(Register(1, &Out2, 1280, 1024, L"\\\\.\\DISPLAY2") == STATUS_SUCCESS);

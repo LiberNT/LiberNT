@@ -20,6 +20,7 @@
  */
 
 #include "userp.h"
+#include "dpivirt.h"
 #include "gdi/gdip.h"
 
 #define W32K_SCROLL_MIN_RECT 4
@@ -75,6 +76,10 @@ UINT
 W32kScrollDpi(
     _In_ PW32K_WINDOW Window)
 {
+    ULONG VirtualDpi = W32kWindowVirtualDpi(Window);
+
+    if (VirtualDpi != 0)
+        return VirtualDpi;
     if (Window->View != NULL && Window->View->Dpi != 0)
         return Window->View->Dpi;
     return USER_DEFAULT_SCREEN_DPI;
@@ -167,8 +172,8 @@ W32kScrollInfo(
             return (Bar == SB_HORZ) ? &Scroll->Horizontal : &Scroll->Vertical;
 
         case SB_CTL:
-            if (Window->Class == NULL || Window->View == NULL ||
-                Window->Class->WindowExtra < (LONG)sizeof(W32K_SCROLL_BAR_DATA))
+            if (Window->View == NULL ||
+                Window->WindowExtra < (LONG)sizeof(W32K_SCROLL_BAR_DATA))
                 return NULL;
             Data = (PW32K_SCROLL_BAR_DATA)(Window->View + 1);
             return (Data->Magic == W32K_SCROLL_BAR_MAGIC) ? &Data->Info : NULL;
@@ -251,9 +256,32 @@ W32kShowScrollBarLocked(
 /* A theme without scroll arrows gives the whole bar to the track */
 static
 INT
-W32kScrollArrowSize(VOID)
+W32kScrollArrowSize(
+    _In_ PW32K_WINDOW Window)
 {
-    return W32kLntScrollMetrics()->bNoArrows ? 0 : W32kGetSystemMetric(SM_CXVSCROLL);
+    return W32kLntScrollMetrics()->bNoArrows ? 0 : W32kWindowMetric(Window, SM_CXVSCROLL);
+}
+
+/* The extent of a range wraps at 32 bits and counts the distance of its ends in either direction */
+static
+UINT
+W32kScrollMaxPage(
+    _In_ INT Minimum,
+    _In_ INT Maximum)
+{
+    UINT Extent = (UINT)Maximum - (UINT)Minimum;
+
+    return (Extent > MAXLONG ? 0 - Extent : Extent) + 1;
+}
+
+static
+INT
+W32kScrollMaxPosition(
+    _In_ PW32K_SCROLL_INFO Info)
+{
+    UINT Page = (UINT)Info->Page;
+
+    return (INT)((UINT)Info->Maximum - (Page != 0 ? Page - 1 : 0));
 }
 
 static
@@ -276,12 +304,30 @@ W32kScrollThumbSize(
     }
     else
     {
-        Size = W32kGetSystemMetric(SM_CXVSCROLL);
+        Size = W32kWindowMetric(Window, SM_CXVSCROLL);
     }
     return max(Size, MinThumb);
 }
 
 /* The rectangle of the bar in window coordinates for SB_HORZ and SB_VERT, client coordinates for SB_CTL */
+/* The client area in the coordinates of the window DC, which run leftwards in a WS_EX_LAYOUTRTL window */
+static
+VOID
+W32kClientInWindow(
+    _In_ PW32K_WINDOW Window,
+    _Out_ PRECT Rect)
+{
+    *Rect = Window->ClientRect;
+    if (Window->ExStyle & WS_EX_LAYOUTRTL)
+    {
+        Rect->left = Window->WindowRect.right - Window->ClientRect.right;
+        Rect->right = Window->WindowRect.right - Window->ClientRect.left;
+        W32kOffsetRect(Rect, 0, -Window->WindowRect.top);
+        return;
+    }
+    W32kOffsetRect(Rect, -Window->WindowRect.left, -Window->WindowRect.top);
+}
+
 static
 BOOLEAN
 W32kGetScrollBarRect(
@@ -294,11 +340,13 @@ W32kGetScrollBarRect(
 {
     PW32K_SCROLL_INFO Info;
     BOOLEAN Vertical;
-    INT Arrow = W32kScrollArrowSize();
+    INT Arrow = W32kScrollArrowSize(Window);
+    INT MinRect = W32kScrollMulDiv(W32K_SCROLL_MIN_RECT, (INT)W32kScrollDpi(Window), USER_DEFAULT_SCREEN_DPI);
     INT Pixels;
     INT Max;
 
     ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(MinRect > 0);
 
     RtlZeroMemory(Rect, sizeof(*Rect));
     *ArrowSize = 0;
@@ -310,25 +358,23 @@ W32kGetScrollBarRect(
     switch (Bar)
     {
         case SB_HORZ:
-            *Rect = Window->ClientRect;
-            W32kOffsetRect(Rect, -Window->WindowRect.left, -Window->WindowRect.top);
+            W32kClientInWindow(Window, Rect);
             Rect->top = Rect->bottom;
-            Rect->bottom += W32kGetSystemMetric(SM_CYHSCROLL);
+            Rect->bottom += W32kWindowMetric(Window, SM_CYHSCROLL);
             Vertical = FALSE;
             break;
 
         case SB_VERT:
-            *Rect = Window->ClientRect;
-            W32kOffsetRect(Rect, -Window->WindowRect.left, -Window->WindowRect.top);
+            W32kClientInWindow(Window, Rect);
             if (Window->ExStyle & WS_EX_LEFTSCROLLBAR)
             {
                 Rect->right = Rect->left;
-                Rect->left -= W32kGetSystemMetric(SM_CXVSCROLL);
+                Rect->left -= W32kWindowMetric(Window, SM_CXVSCROLL);
             }
             else
             {
                 Rect->left = Rect->right;
-                Rect->right += W32kGetSystemMetric(SM_CXVSCROLL);
+                Rect->right += W32kWindowMetric(Window, SM_CXVSCROLL);
             }
             Vertical = TRUE;
             break;
@@ -344,9 +390,9 @@ W32kGetScrollBarRect(
     }
 
     Pixels = Vertical ? Rect->bottom - Rect->top : Rect->right - Rect->left;
-    if (Pixels <= 2 * Arrow + W32K_SCROLL_MIN_RECT)
+    if (Pixels <= 2 * Arrow + MinRect)
     {
-        *ArrowSize = (Pixels > W32K_SCROLL_MIN_RECT) ? (Pixels - W32K_SCROLL_MIN_RECT) / 2 : 0;
+        *ArrowSize = (Pixels > MinRect) ? (Pixels - MinRect) / 2 : 0;
         return Vertical;
     }
 
@@ -366,7 +412,7 @@ W32kGetScrollBarRect(
         return Vertical;
     }
 
-    Max = Info->Maximum - max(Info->Page - 1, 0);
+    Max = W32kScrollMaxPosition(Info);
     *ThumbPosition = *ArrowSize - W32K_SCROLL_ARROW_THUMB_OVERLAP;
     if (Info->Minimum < Max)
         *ThumbPosition += W32kScrollMulDiv(Pixels, Info->Position - Info->Minimum, Max - Info->Minimum);
@@ -429,6 +475,8 @@ W32kDrawScrollBar(
     PW32K_SCROLL_TRACK Track;
     PW32K_SCROLL_INFO Info;
     RECT Clip;
+    ULONG Dpi;
+    INT Level = 0;
     INT MaxSize;
     INT Position;
 
@@ -479,7 +527,11 @@ W32kDrawScrollBar(
     Params.Tracking = Track->Info;
     Params.Arrows = Arrows;
     Params.Interior = Interior;
+    Dpi = Bar == SB_CTL ? W32kWindowVirtualDpi(Window) : 0;
+    if (Dpi != 0)
+        Level = W32kDpiBeginScale(Dc, Dpi, W32K_DEFAULT_DPI);
     W32kCallClient(W32kCallbackDrawScrollBar, &Params, sizeof(Params), NULL, NULL);
+    W32kDpiEndScale(Dc, Level);
 
     if ((Bar == SB_HORZ || Bar == SB_VERT) && W32kWindowAlive(Window) &&
         W32kGetAppClipBox(Dc, &Clip, NULL) != ERROR &&
@@ -582,7 +634,7 @@ W32kScrollHitTest(
             return W32K_SCROLL_TOP_ARROW;
         if (Point.y >= Rect.bottom - ArrowSize)
             return W32K_SCROLL_BOTTOM_ARROW;
-        if (ThumbPosition == 0)
+        if (ThumbSize == 0)
             return W32K_SCROLL_TOP_RECT;
         Point.y -= Rect.top;
         if (Point.y < ThumbPosition)
@@ -596,7 +648,7 @@ W32kScrollHitTest(
             return W32K_SCROLL_TOP_ARROW;
         if (Point.x >= Rect.right - ArrowSize)
             return W32K_SCROLL_BOTTOM_ARROW;
-        if (ThumbPosition == 0)
+        if (ThumbSize == 0)
             return W32K_SCROLL_TOP_RECT;
         Point.x -= Rect.left;
         if (Point.x < ThumbPosition)
@@ -617,7 +669,7 @@ W32kGetThumbValue(
     _In_ INT Position)
 {
     PW32K_SCROLL_INFO Info;
-    INT Arrow = W32kScrollArrowSize();
+    INT Arrow = W32kScrollArrowSize(Window);
     INT ThumbSize;
     INT Pixels;
     INT Range;
@@ -973,8 +1025,9 @@ W32kScrollEvent(
 }
 
 /* Point is in client coordinates for SB_CTL and in window coordinates for SB_HORZ and SB_VERT */
+static
 VOID
-W32kHandleScrollEvent(
+W32kHandleScrollEventLocked(
     _Inout_ PW32K_WINDOW Window,
     _In_ INT Bar,
     _In_ UINT Message,
@@ -1019,9 +1072,31 @@ W32kHandleScrollEvent(
     W32kThreadUnlock(&WindowLock);
 }
 
-/* Point is in screen coordinates for SB_HORZ and SB_VERT and in client coordinates for SB_CTL */
 VOID
-W32kTrackScrollBar(
+W32kHandleScrollEvent(
+    _Inout_ PW32K_WINDOW Window,
+    _In_ INT Bar,
+    _In_ UINT Message,
+    _In_ POINT Point)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_INPUT_QUEUE Input = (W32Thread != NULL) ? W32kThreadInput(W32Thread) : NULL;
+    W32K_POOL_LOCK InputLock;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Input == NULL)
+        return;
+    /* AttachThreadInput during a callback takes the thread to another queue */
+    W32kLockInputQueue(Input, &InputLock);
+    W32kHandleScrollEventLocked(Window, Bar, Message, Point);
+    W32kUnlockInputQueue(&InputLock);
+}
+
+/* Point is in screen coordinates for SB_HORZ and SB_VERT and in client coordinates for SB_CTL */
+static
+VOID
+W32kTrackScrollBarLocked(
     _Inout_ PW32K_WINDOW Window,
     _In_ INT Bar,
     _In_ POINT Point)
@@ -1087,12 +1162,32 @@ W32kTrackScrollBar(
     W32kThreadUnlock(&Lock);
 }
 
+VOID
+W32kTrackScrollBar(
+    _Inout_ PW32K_WINDOW Window,
+    _In_ INT Bar,
+    _In_ POINT Point)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_INPUT_QUEUE Input = (W32Thread != NULL) ? W32kThreadInput(W32Thread) : NULL;
+    W32K_POOL_LOCK InputLock;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Input == NULL)
+        return;
+    /* AttachThreadInput during a callback takes the thread to another queue */
+    W32kLockInputQueue(Input, &InputLock);
+    W32kTrackScrollBarLocked(Window, Bar, Point);
+    W32kUnlockInputQueue(&InputLock);
+}
+
 static
 BOOLEAN
 W32kValidScrollInfo(
     _In_ const SCROLLINFO *Info)
 {
-    if (Info->fMask & ~(SIF_ALL | SIF_DISABLENOSCROLL | SIF_RETURNPREV))
+    if (Info->fMask & ~(SIF_ALL | SIF_DISABLENOSCROLL | SIF_RETURNPREV | SIF_THEMED))
         return FALSE;
     return Info->cbSize == sizeof(*Info) || Info->cbSize == sizeof(*Info) - sizeof(Info->nTrackPos);
 }
@@ -1142,9 +1237,14 @@ W32kSetScrollInfoLocked(
     _In_ BOOL Redraw)
 {
     PW32K_SCROLL_INFO Scroll;
+    PBOOL RangeSet = NULL;
+    /* The theme code draws the bars of a themed window itself */
+    BOOLEAN Themed = (Info->fMask & SIF_THEMED) != 0;
+    BOOLEAN Show;
     UINT NewFlags;
     ULONG Action = 0;
     INT Result = 0;
+    INT Maximum;
 
     ASSERT(W32kIsUserLockedExclusive());
 
@@ -1153,6 +1253,14 @@ W32kSetScrollInfoLocked(
     Scroll = W32kScrollInfo(Window, Bar, TRUE);
     if (Scroll == NULL)
         return 0;
+    if (Bar != SB_CTL)
+    {
+        ASSERT(Bar == SB_HORZ || Bar == SB_VERT);
+        ASSERT(Window->Scroll != NULL);
+        RangeSet = &Window->Scroll->RangeSet[Bar];
+    }
+    /* The first range of a bar shows it even when it repeats the defaults, as the theme code does every time */
+    Show = Themed || (RangeSet != NULL && !*RangeSet);
 
     /* SIF_RETURNPREV is not in the documentation: the call returns the position it replaces */
     if (Info->fMask & SIF_RETURNPREV)
@@ -1170,29 +1278,24 @@ W32kSetScrollInfoLocked(
     }
     if (Info->fMask & SIF_RANGE)
     {
-        if (Info->nMin > Info->nMax || (UINT)(Info->nMax - Info->nMin) >= 0x80000000)
-        {
-            Action |= W32K_SA_SSI_REFRESH;
-            Scroll->Minimum = 0;
-            Scroll->Maximum = 0;
-        }
-        else if (Scroll->Minimum != Info->nMin || Scroll->Maximum != Info->nMax)
+        if (RangeSet != NULL)
+            *RangeSet = TRUE;
+        Maximum = max(Info->nMin, Info->nMax);
+        if (Scroll->Minimum != Info->nMin || Scroll->Maximum != Maximum)
         {
             Action |= W32K_SA_SSI_REFRESH;
             Scroll->Minimum = Info->nMin;
-            Scroll->Maximum = Info->nMax;
+            Scroll->Maximum = Maximum;
         }
     }
 
-    if (Scroll->Page < 0)
-        Scroll->Page = 0;
-    else if (Scroll->Page > Scroll->Maximum - Scroll->Minimum + 1)
-        Scroll->Page = Scroll->Maximum - Scroll->Minimum + 1;
+    if ((UINT)Scroll->Page > W32kScrollMaxPage(Scroll->Minimum, Scroll->Maximum))
+        Scroll->Page = (INT)W32kScrollMaxPage(Scroll->Minimum, Scroll->Maximum);
 
     if (Scroll->Position < Scroll->Minimum)
         Scroll->Position = Scroll->Minimum;
-    else if (Scroll->Position > Scroll->Maximum - max(Scroll->Page - 1, 0))
-        Scroll->Position = Scroll->Maximum - max(Scroll->Page - 1, 0);
+    else if (Scroll->Position > W32kScrollMaxPosition(Scroll))
+        Scroll->Position = W32kScrollMaxPosition(Scroll);
 
     /* SIF_DISABLENOSCROLL alone leaves the state of the bar as it is */
     if (Info->fMask & SIF_ALL)
@@ -1200,7 +1303,7 @@ W32kSetScrollInfoLocked(
         if (Info->fMask & (SIF_RANGE | SIF_PAGE | SIF_DISABLENOSCROLL))
         {
             NewFlags = Scroll->Flags;
-            if (Scroll->Minimum >= Scroll->Maximum - max(Scroll->Page - 1, 0))
+            if (Scroll->Minimum >= W32kScrollMaxPosition(Scroll))
             {
                 if (Info->fMask & SIF_DISABLENOSCROLL)
                 {
@@ -1212,10 +1315,10 @@ W32kSetScrollInfoLocked(
                     Action = W32K_SA_SSI_HIDE;
                 }
             }
-            else if (Info->fMask != SIF_PAGE)
+            else if ((Info->fMask & ~SIF_THEMED) != SIF_PAGE)
             {
                 NewFlags = ESB_ENABLE_BOTH;
-                if (Bar != SB_CTL && (Action & W32K_SA_SSI_REFRESH))
+                if (Bar != SB_CTL && (Show || (Action & W32K_SA_SSI_REFRESH)))
                     Action |= W32K_SA_SSI_SHOW;
             }
 
@@ -1246,12 +1349,13 @@ W32kSetScrollInfoLocked(
         W32kShowScrollBarLocked(Window, Bar, FALSE, FALSE);
         return Result;
     }
-    if ((Action & W32K_SA_SSI_SHOW) && W32kShowScrollBarLocked(Window, Bar, TRUE, TRUE))
-        return Result;
-    if (Redraw)
-        W32kRefreshScrollBar(Window, Bar, TRUE, TRUE);
-    else if (Action & W32K_SA_SSI_REPAINT_ARROWS)
-        W32kRefreshScrollBar(Window, Bar, TRUE, FALSE);
+    if (!(Action & W32K_SA_SSI_SHOW) || !W32kShowScrollBarLocked(Window, Bar, TRUE, TRUE))
+    {
+        if (Redraw && !Themed)
+            W32kRefreshScrollBar(Window, Bar, TRUE, TRUE);
+        else if ((Action & W32K_SA_SSI_REPAINT_ARROWS) && !Themed)
+            W32kRefreshScrollBar(Window, Bar, TRUE, FALSE);
+    }
     if (Redraw && W32kWindowAlive(Window))
     {
         if (Bar == SB_CTL)
@@ -1275,7 +1379,8 @@ W32kGetScrollBarInfoLocked(
     PW32K_SCROLL_INFO Scroll;
     PW32K_INPUT_QUEUE Input;
     BOOLEAN Pressed;
-    INT Dummy;
+    LONG Left;
+    INT ThumbSize;
     INT Bar;
 
     ASSERT(W32kIsUserLockedExclusive());
@@ -1297,9 +1402,15 @@ W32kGetScrollBarInfoLocked(
     if (Info->cbSize != sizeof(*Info))
         return FALSE;
 
-    W32kGetScrollBarRect(Window, Bar, &Info->rcScrollBar, &Dummy, &Info->dxyLineButton, &Info->xyThumbTop);
+    W32kGetScrollBarRect(Window, Bar, &Info->rcScrollBar, &Info->dxyLineButton, &ThumbSize, &Info->xyThumbTop);
+    if (Bar != SB_CTL && (Window->ExStyle & WS_EX_LAYOUTRTL))
+    {
+        Left = Info->rcScrollBar.left;
+        Info->rcScrollBar.left = Window->WindowRect.right - Window->WindowRect.left - Info->rcScrollBar.right;
+        Info->rcScrollBar.right = Window->WindowRect.right - Window->WindowRect.left - Left;
+    }
     W32kOffsetRect(&Info->rcScrollBar, Window->WindowRect.left, Window->WindowRect.top);
-    Info->xyThumbBottom = Info->xyThumbTop + Info->dxyLineButton;
+    Info->xyThumbBottom = Info->xyThumbTop + ThumbSize;
 
     Scroll = W32kScrollInfo(Window, Bar, TRUE);
     if (Scroll == NULL)
@@ -1308,15 +1419,18 @@ W32kGetScrollBarInfoLocked(
     Info->rgstate[0] = 0;
     if ((Bar == SB_HORZ && !(Window->Style & WS_HSCROLL)) || (Bar == SB_VERT && !(Window->Style & WS_VSCROLL)))
         Info->rgstate[0] |= STATE_SYSTEM_INVISIBLE;
-    if (Scroll->Minimum >= Scroll->Maximum - max(Scroll->Page - 1, 0))
+    if (Scroll->Minimum >= W32kScrollMaxPosition(Scroll))
     {
         if (!(Info->rgstate[0] & STATE_SYSTEM_INVISIBLE))
             Info->rgstate[0] |= STATE_SYSTEM_UNAVAILABLE;
         else
             Info->rgstate[0] |= STATE_SYSTEM_OFFSCREEN;
     }
-    if (Bar == SB_CTL && (Window->Style & WS_DISABLED))
+    if ((Bar == SB_CTL && (Window->Style & WS_DISABLED)) ||
+        (Scroll->Flags == ESB_DISABLE_BOTH && !(Info->rgstate[0] & STATE_SYSTEM_INVISIBLE)))
+    {
         Info->rgstate[0] |= STATE_SYSTEM_UNAVAILABLE;
+    }
 
     Track = W32kScrollTrack();
     Input = W32kThreadInput(W32kGetCurrentThread());
@@ -1428,17 +1542,9 @@ VOID
 W32kInitWindowScrollBars(
     _Inout_ PW32K_WINDOW Window)
 {
-    SCROLLINFO Info;
-
     ASSERT(W32kIsUserLockedExclusive());
 
-    RtlZeroMemory(&Info, sizeof(Info));
-    Info.cbSize = sizeof(Info);
-    Info.fMask = SIF_ALL;
-    Info.nMax = 100;
-    W32kSetScrollInfoLocked(Window, SB_HORZ, &Info, FALSE);
-    if (W32kWindowAlive(Window))
-        W32kSetScrollInfoLocked(Window, SB_VERT, &Info, FALSE);
+    (VOID)W32kWindowScrollView(Window, TRUE);
 }
 
 VOID
@@ -1482,12 +1588,12 @@ W32kCreateScrollBar(
     _In_ const CREATESTRUCTW *Create)
 {
     PW32K_SCROLL_BAR_DATA Data;
-    INT Width = W32kGetSystemMetric(SM_CXVSCROLL) + 1;
-    INT Height = W32kGetSystemMetric(SM_CYHSCROLL) + 1;
+    INT Width = W32kWindowMetric(Window, SM_CXVSCROLL) + W32kWindowMetric(Window, SM_CXBORDER);
+    INT Height = W32kWindowMetric(Window, SM_CYHSCROLL) + W32kWindowMetric(Window, SM_CYBORDER);
     UINT Flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW;
 
-    if (Window->Class == NULL || Window->View == NULL ||
-        Window->Class->WindowExtra < (LONG)sizeof(W32K_SCROLL_BAR_DATA))
+    if (Window->View == NULL ||
+        Window->WindowExtra < (LONG)sizeof(W32K_SCROLL_BAR_DATA))
         return;
     Data = (PW32K_SCROLL_BAR_DATA)(Window->View + 1);
     Data->Magic = W32K_SCROLL_BAR_MAGIC;
@@ -1573,11 +1679,21 @@ W32kScrollBarFocus(
     INT ThumbSize;
     INT ThumbPosition;
     BOOLEAN Vertical;
+    ULONG Dpi;
     RECT Rect;
 
     Vertical = W32kGetScrollBarRect(Window, SB_CTL, &Rect, &ArrowSize, &ThumbSize, &ThumbPosition);
+    Dpi = W32kWindowVirtualDpi(Window);
     if (Set)
     {
+        /* The caret is in the pixels of the window */
+        if (Dpi != 0)
+        {
+            Rect.right = W32kDpiToLogical(Rect.right, Dpi);
+            Rect.bottom = W32kDpiToLogical(Rect.bottom, Dpi);
+            ThumbSize = W32kDpiToLogical(ThumbSize, Dpi);
+            ThumbPosition = W32kDpiToLogical(ThumbPosition, Dpi);
+        }
         if (!Vertical)
         {
             NtUserCreateCaret(Handle, W32K_SCROLL_GRAY_CARET, ThumbSize - 2, Rect.bottom - Rect.top - 2);
@@ -1755,6 +1871,9 @@ W32kScrollBarProc(
         case WM_CREATE:
             if (LParam == 0 || !NT_SUCCESS(W32kScrollCopyIn(&Create, LParam, sizeof(Create))))
                 return 0;
+            /* The bar keeps its state in the extra bytes, which the class of a superclass may be short of */
+            if (Window->WindowExtra < W32K_SCROLL_BAR_EXTRA)
+                return -1;
             W32kSetWindowFnidLocked(Window, W32K_FNID_BUILTIN | W32kProcScrollBar);
             W32kCreateScrollBar(Window, &Create);
             return 0;
@@ -1962,6 +2081,7 @@ NtUserGetScrollBarInfo(
     PW32K_WINDOW Window;
     SCROLLBARINFO Info;
     NTSTATUS Status;
+    ULONG Dpi;
     BOOL Result;
 
     PAGED_CODE();
@@ -1988,6 +2108,14 @@ NtUserGetScrollBarInfo(
     else
         Result = W32kGetScrollBarInfoLocked(Window, Id, &Info);
     W32kThreadUnlock(&Lock);
+    Dpi = W32kCallerVirtualDpi();
+    if (Result && Dpi != 0)
+    {
+        W32kDpiRectToLogical(&Info.rcScrollBar, Dpi);
+        Info.dxyLineButton = W32kDpiToLogical(Info.dxyLineButton, Dpi);
+        Info.xyThumbTop = W32kDpiToLogical(Info.xyThumbTop, Dpi);
+        Info.xyThumbBottom = W32kDpiToLogical(Info.xyThumbBottom, Dpi);
+    }
     W32kLeaveUser();
 
     if (!Result)
@@ -2001,6 +2129,14 @@ NtUserGetScrollBarInfo(
     return TRUE;
 }
 
+typedef struct _W32K_SCROLL_DATA
+{
+    INT Minimum;
+    INT Maximum;
+    INT Page;
+    INT Position;
+} W32K_SCROLL_DATA;
+
 /* FIXME: the scroll data the caller read from its mapped copy is not used; the window's own scroll info answers */
 BOOL
 NTAPI
@@ -2010,14 +2146,13 @@ NtUserSBGetParms(
     _In_opt_ PVOID ScrollData,
     _Inout_ LPSCROLLINFO UserInfo)
 {
+    W32K_SCROLL_DATA Data;
+    PW32K_SCROLL_TRACK Track;
     PW32K_WINDOW Window;
     SCROLLINFO Info;
     NTSTATUS Status;
-    BOOL Result;
 
     PAGED_CODE();
-
-    UNREFERENCED_PARAMETER(ScrollData);
 
     if (Bar != SB_HORZ && Bar != SB_VERT && Bar != SB_CTL)
     {
@@ -2025,24 +2160,51 @@ NtUserSBGetParms(
         return FALSE;
     }
     Status = W32kCaptureScrollInfo(&Info, (LPARAM)UserInfo);
+    if (NT_SUCCESS(Status))
+    {
+        _SEH2_TRY
+        {
+            ProbeForRead(ScrollData, sizeof(Data), sizeof(ULONG));
+            Data = *(volatile W32K_SCROLL_DATA *)ScrollData;
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Status = _SEH2_GetExceptionCode();
+        }
+        _SEH2_END;
+    }
     if (!NT_SUCCESS(Status))
     {
         W32kSetLastNtError(Status);
         return FALSE;
     }
+    if (!W32kValidScrollInfo(&Info) || !(Info.fMask & SIF_ALL))
+        return FALSE;
 
-    W32kEnterUserExclusive();
+    W32kEnterUserShared();
     Window = W32kScrollServiceWindow(Handle);
     if (Window == NULL)
     {
         W32kLeaveUser();
         return FALSE;
     }
-    Result = W32kGetScrollInfoLocked(Window, Bar, &Info);
+    if (Info.fMask & SIF_PAGE)
+        Info.nPage = (UINT)Data.Page;
+    if (Info.fMask & SIF_POS)
+        Info.nPos = Data.Position;
+    if ((Info.fMask & SIF_TRACKPOS) && Info.cbSize == sizeof(Info))
+    {
+        Track = W32kScrollTrack();
+        Info.nTrackPos = (Track != NULL && Track->Info.Window == W32kWindowHandle(Window)) ?
+                         Track->Info.ThumbValue : Data.Position;
+    }
+    if (Info.fMask & SIF_RANGE)
+    {
+        Info.nMin = Data.Minimum;
+        Info.nMax = Data.Maximum;
+    }
     W32kLeaveUser();
 
-    if (!Result)
-        return FALSE;
     Status = W32kScrollCopyOut((LPARAM)UserInfo, &Info, (Info.cbSize == sizeof(Info)) ? sizeof(Info) :
                                sizeof(Info) - sizeof(Info.nTrackPos));
     if (!NT_SUCCESS(Status))

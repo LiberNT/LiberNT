@@ -21,7 +21,7 @@
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdlib.h>
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include <pthread.h>
 #endif
 
@@ -32,7 +32,7 @@
 #include "winternl.h"
 #include "wingdi.h"
 #include "ntgdi.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "wglpthread.h"
 #include "liberntgl.h"
 #endif
@@ -54,7 +54,7 @@ extern struct opengl_funcs null_opengl_funcs;
 
 static inline const struct opengl_funcs *get_dc_funcs( HDC hdc )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     const struct opengl_funcs *funcs;
 
     if ((funcs = liberntgl_get_dc_funcs( hdc ))) return funcs;
@@ -69,7 +69,7 @@ static inline const struct opengl_funcs *get_dc_funcs( HDC hdc )
     return &null_opengl_funcs;
 }
 
-#if defined(_WIN64) && !defined(__REACTOS__)
+#if defined(_WIN64) && !defined(__LIBERNT__)
 
 static inline void *copy_wow64_ptr32s( UINT_PTR address, ULONG count )
 {

@@ -947,7 +947,8 @@ DwmDxIssueGdiSurface(HWND Window,
                      const LUID *Luid,
                      UINT *Format,
                      HANDLE *SharedSurface,
-                     ULONGLONG *UpdateId)
+                     ULONGLONG *UpdateId,
+                     BOOL *BltViaGdi)
 {
     DWM_DX_SHARED_SURFACE_INFO RuntimeInfo;
     DWM_DX_SURFACE_EXCHANGE Exchange;
@@ -962,6 +963,11 @@ DwmDxIssueGdiSurface(HWND Window,
     Status = (NTSTATUS)DwmKmDxSurface((DWORD_PTR)&Exchange);
     if (!NT_SUCCESS(Status))
         return Status;
+    if ((Exchange.Flags & DWM_DX_ISSUE_GDI_SYSTEM_MEMORY) != 0)
+    {
+        *BltViaGdi = TRUE;
+        return STATUS_SUCCESS;
+    }
 
     Status = DwmDxGetDevice(Luid, &DeviceIndex);
     if (NT_SUCCESS(Status))
@@ -1184,10 +1190,16 @@ DwmpDxGetWindowSharedSurface(HWND Window,
 
     if ((Flags & DWM_DX_REDIRECTION_GDI_SURFACE) != 0)
     {
+        BOOL BltViaGdi = FALSE;
+
+        /* TODO: a GDI redirection surface on another adapter is also answered with DWM_S_GDI_REDIRECTION_SURFACE_BLT_VIA_GDI */
         EnterCriticalSection(&g_DxLock);
         Status = DwmDxIssueGdiSurface(Window, &AdapterLuid,
-                                      Format, SharedSurface, UpdateId);
+                                      Format, SharedSurface, UpdateId,
+                                      &BltViaGdi);
         LeaveCriticalSection(&g_DxLock);
+        if (NT_SUCCESS(Status) && BltViaGdi)
+            return DWM_S_GDI_REDIRECTION_SURFACE_BLT_VIA_GDI;
         if (NT_SUCCESS(Status))
             return DWM_S_GDI_REDIRECTION_SURFACE;
         if (Status == STATUS_DEVICE_BUSY)
@@ -1811,6 +1823,18 @@ DwmpDxGetWindowGpuSurface(HWND Window,
     }
 
     return E_PENDING;
+}
+
+/* S_OK when the caller has to draw the next frame into the window with GDI */
+HRESULT WINAPI
+DwmpDxBeginDirectPresent(HWND Window)
+{
+    DWM_DX_SURFACE_EXCHANGE Exchange = {0};
+
+    Exchange.StructSize = sizeof(Exchange);
+    Exchange.Action = DWM_DX_SURFACE_DIRECT;
+    Exchange.Window = (ULONG_PTR)Window;
+    return NT_SUCCESS((NTSTATUS)DwmKmDxSurface((DWORD_PTR)&Exchange)) ? S_OK : S_FALSE;
 }
 
 HRESULT WINAPI

@@ -15,5 +15,5 @@ add_idl_reg_scripts(mlang registry mlang_classes.idl)
 target_link_libraries(mlang uuid wine wine_dll_canunload wine_dll_register oldnames)
 add_delay_importlibs(mlang oleaut32)
 add_importlibs(mlang gdi32 advapi32 msvcrt kernel32 ntdll)
-add_cd_file(TARGET mlang DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET mlang DESTINATION libernt/system32 FOR all)
 set_wine_module_FIXME(mlang) # CORE-5743: No ARRAY_SIZE and CONST_VTABLE

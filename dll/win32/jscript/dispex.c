@@ -86,7 +86,7 @@ static inline DISPID prop_to_id(jsdisp_t *This, dispex_prop_t *prop)
 
 static inline dispex_prop_t *get_prop(jsdisp_t *This, DISPID id)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD idx = (DWORD)id - 1;
 #else
     DWORD idx = id - 1;
@@ -2213,7 +2213,7 @@ static HRESULT WINAPI DispatchEx_InvokeEx(IWineJSDispatch *iface, DISPID id, LCI
         if(FAILED(hres))
             break;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if(wFlags == DISPATCH_PROPERTYPUT && is_object_instance(val) && !to_jsdisp(get_object(val))) {
             jsval_t value;
 
@@ -2698,7 +2698,7 @@ static HRESULT disp_invoke(script_ctx_t *ctx, IDispatch *disp, DISPID id, WORD f
 
     if(hres == DISP_E_EXCEPTION)
         handle_dispatch_exception(ctx, &ei);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if(FAILED(hres))
         hres = throw_host_error(ctx, hres);
 #endif
@@ -2822,7 +2822,7 @@ HRESULT disp_call_value_with_caller(script_ctx_t *ctx, IDispatch *disp, jsval_t 
 
     jsdisp = iface_to_jsdisp(disp);
     if(jsdisp && jsdisp->ctx == ctx) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         hres = jsdisp_call_value(jsdisp, vthis, flags & ~DISPATCH_JSCRIPT_NOPROPERTYGET, argc, argv, r);
 #else
         hres = jsdisp_call_value(jsdisp, vthis, flags, argc, argv, r);
@@ -2839,7 +2839,7 @@ HRESULT disp_call_value_with_caller(script_ctx_t *ctx, IDispatch *disp, jsval_t 
     else
         jsthis = NULL;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(r && argc && (flags & ~DISPATCH_JSCRIPT_CALLEREXECSSOURCE) == DISPATCH_METHOD)
         flags |= DISPATCH_PROPERTYGET;
     flags &= ~DISPATCH_JSCRIPT_INTERNAL_MASK;
@@ -3588,7 +3588,7 @@ static HRESULT HostObject_prop_get(jsdisp_t *jsdisp, unsigned idx, jsval_t *r)
                                            &jsdisp->ctx->jscaller->IServiceProvider_iface);
     if(hres == DISP_E_EXCEPTION)
         handle_dispatch_exception(jsdisp->ctx, &ei);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if(FAILED(hres))
         hres = throw_host_object_error(jsdisp->ctx, This->host_iface, hres);
 #endif
@@ -3615,7 +3615,7 @@ static HRESULT HostObject_prop_put(jsdisp_t *jsdisp, unsigned idx, jsval_t v)
                                            &jsdisp->ctx->jscaller->IServiceProvider_iface);
     if(hres == DISP_E_EXCEPTION)
         handle_dispatch_exception(jsdisp->ctx, &ei);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if(FAILED(hres))
         hres = throw_host_object_error(jsdisp->ctx, This->host_iface, hres);
 #endif

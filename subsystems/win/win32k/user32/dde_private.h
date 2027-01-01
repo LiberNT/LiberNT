@@ -242,6 +242,7 @@ static inline void WDML_ExtractAck(WORD status, DDEACK* da)
     *da = *((DDEACK*)&status);
 }
 
+extern void WDML_SetAllLastError(DWORD lastError);
 extern const WCHAR WDML_szEventClass[]; /* class of window for events (aka instance) */
 extern const char WDML_szServerConvClassA[]; /* ANSI class of window for server side conv */
 extern const WCHAR WDML_szServerConvClassW[]; /* unicode class of window for server side conv */

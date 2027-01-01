@@ -59,21 +59,29 @@ static BOOL w32k_intersect_rect( RECT *dst, const RECT *src1, const RECT *src2 )
 void W32kBltBoundingRect( RECT *rect, int x, int y, int width, int height )
 {
     rect->left   = x;
-    rect->right  = x + width;
+    rect->right  = (LONG)((ULONG)x + (ULONG)width);
     rect->top    = y;
-    rect->bottom = y + height;
+    rect->bottom = (LONG)((ULONG)y + (ULONG)height);
     if (rect->left > rect->right)
     {
         int tmp = rect->left;
-        rect->left = rect->right + 1;
-        rect->right = tmp + 1;
+        rect->left = (LONG)((ULONG)rect->right + 1);
+        rect->right = (LONG)((ULONG)tmp + 1);
     }
     if (rect->top > rect->bottom)
     {
         int tmp = rect->top;
-        rect->top = rect->bottom + 1;
-        rect->bottom = tmp + 1;
+        rect->top = (LONG)((ULONG)rect->bottom + 1);
+        rect->bottom = (LONG)((ULONG)tmp + 1);
     }
+}
+
+/* A span can be as small as one pixel and the other one as large as the coordinates allow */
+static LONG w32k_scale( LONG value, LONG target, LONG source )
+{
+    LONGLONG scaled = (LONGLONG)value * target / source;
+
+    return (LONG)max( min( scaled, MAXLONG / 4 ), -(MAXLONG / 4) );
 }
 
 BOOL W32kBltIntersectVisRectangles( W32K_BLT_COORDS *dst, W32K_BLT_COORDS *src )
@@ -93,10 +101,10 @@ BOOL W32kBltIntersectVisRectangles( W32K_BLT_COORDS *dst, W32K_BLT_COORDS *src )
         w32k_offset_rect( &rect,
                           -src->x - (src->width < 0 ? 1 : 0),
                           -src->y - (src->height < 0 ? 1 : 0) );
-        rect.left   = rect.left * dst->width / src->width;
-        rect.top    = rect.top * dst->height / src->height;
-        rect.right  = rect.right * dst->width / src->width;
-        rect.bottom = rect.bottom * dst->height / src->height;
+        rect.left   = w32k_scale( rect.left, dst->width, src->width );
+        rect.top    = w32k_scale( rect.top, dst->height, src->height );
+        rect.right  = w32k_scale( rect.right, dst->width, src->width );
+        rect.bottom = w32k_scale( rect.bottom, dst->height, src->height );
         w32k_order_rect( &rect );
 
         if (src->width < 0 && dst->width > 0 &&
@@ -125,10 +133,10 @@ BOOL W32kBltIntersectVisRectangles( W32K_BLT_COORDS *dst, W32K_BLT_COORDS *src )
         w32k_offset_rect( &rect,
                           -dst->x - (dst->width < 0 ? 1 : 0),
                           -dst->y - (dst->height < 0 ? 1 : 0) );
-        rect.left   = src->x + rect.left * src->width / dst->width;
-        rect.top    = src->y + rect.top * src->height / dst->height;
-        rect.right  = src->x + rect.right * src->width / dst->width;
-        rect.bottom = src->y + rect.bottom * src->height / dst->height;
+        rect.left   = src->x + w32k_scale( rect.left, src->width, dst->width );
+        rect.top    = src->y + w32k_scale( rect.top, src->height, dst->height );
+        rect.right  = src->x + w32k_scale( rect.right, src->width, dst->width );
+        rect.bottom = src->y + w32k_scale( rect.bottom, src->height, dst->height );
         w32k_order_rect( &rect );
 
         rect.left--;

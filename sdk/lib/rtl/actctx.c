@@ -13,7 +13,7 @@
  */
 
 /* Based on Wine 3.2-37c98396 */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <stdlib.h>
 
 #include <rtl.h>
@@ -45,7 +45,7 @@ extern LPCSTR debugstr_us( const UNICODE_STRING *str ) DECLSPEC_HIDDEN;
 
 BOOLEAN RtlpNotAllowingMultipleActivation;
 
-#endif // __REACTOS__
+#endif // __LIBERNT__
 
 #define ACTCTX_FLAGS_ALL (\
  ACTCTX_FLAG_PROCESSOR_ARCHITECTURE_VALID |\
@@ -67,7 +67,7 @@ BOOLEAN RtlpNotAllowingMultipleActivation;
 #define RT_MANIFEST                        ((ULONG_PTR)24)
 #define CREATEPROCESS_MANIFEST_RESOURCE_ID ((ULONG_PTR)1)
 
-#ifndef __REACTOS__ // defined in oaidl.h
+#ifndef __LIBERNT__ // defined in oaidl.h
 /* from oaidl.h */
 typedef enum tagLIBFLAGS {
     LIBFLAG_FRESTRICTED   = 0x1,
@@ -102,7 +102,7 @@ typedef enum tagOLEMISC
     OLEMISC_WANTSTOMENUMERGE             = 0x100000,
     OLEMISC_SUPPORTSMULTILEVELUNDO       = 0x200000
 } OLEMISC;
-#endif // !__REACTOS__
+#endif // !__LIBERNT__
 
 #define MAX_NAMESPACES 64
 
@@ -155,6 +155,9 @@ struct assembly_identity
     WCHAR                *public_key;
     WCHAR                *language;
     WCHAR                *type;
+#ifdef __LIBERNT__
+    WCHAR                *version_text;
+#endif
     struct assembly_version version;
     BOOL                  optional;
     BOOL                  delayed;
@@ -563,7 +566,7 @@ struct assembly
     ULONG                          num_compat_contexts;
     ACTCTX_REQUESTED_RUN_LEVEL     run_level;
     ULONG                          ui_access;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     LARGE_INTEGER                  manifest_time;
 #endif
 };
@@ -580,7 +583,7 @@ enum context_sections
     ACTIVATABLE_CLASS_SECTION = 128,
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 typedef struct _ASSEMBLY_STORAGE_MAP_ENTRY
 {
     ULONG Flags;
@@ -594,13 +597,13 @@ typedef struct _ASSEMBLY_STORAGE_MAP
     ULONG AssemblyCount;
     PASSEMBLY_STORAGE_MAP_ENTRY *AssemblyArray;
 } ASSEMBLY_STORAGE_MAP, *PASSEMBLY_STORAGE_MAP;
-#endif // __REACTOS__
+#endif // __LIBERNT__
 
 typedef struct _ACTIVATION_CONTEXT
 {
     ULONG               magic;
     LONG                ref_count;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ULONG Flags;
     LIST_ENTRY Links;
     PACTIVATION_CONTEXT_DATA ActivationContextData;
@@ -612,7 +615,7 @@ typedef struct _ACTIVATION_CONTEXT
     PASSEMBLY_STORAGE_MAP_ENTRY InlineStorageMapEntries;
     ULONG StackTraceIndex;
     PVOID StackTraces[4][4];
-#endif // __REACTOS__
+#endif // __LIBERNT__
     struct file_info    config;
     struct file_info    appdir;
     struct assembly    *assemblies;
@@ -622,8 +625,9 @@ typedef struct _ACTIVATION_CONTEXT
     DWORD               sections;
     struct strsection_header  *wndclass_section;
     struct strsection_header  *dllredirect_section;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct strsection_header  *assemblyinfo_section;
+    ULONG               manifest_resource;
 #endif
     struct strsection_header  *progid_section;
     struct strsection_header  *activatable_class_section;
@@ -666,7 +670,7 @@ static const WCHAR winrtv1W[] = L"urn:schemas-microsoft-com:winrt.v1";
 static const WCHAR compatibilityNSW[] = L"urn:schemas-microsoft-com:compatibility.v1";
 static const WCHAR windowsSettings2005NSW[] = L"http://schemas.microsoft.com/SMI/2005/WindowsSettings";
 static const WCHAR windowsSettings2011NSW[] = L"http://schemas.microsoft.com/SMI/2011/WindowsSettings";
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static const WCHAR windowsSettings2013NSW[] = L"http://schemas.microsoft.com/SMI/2013/WindowsSettings";
 static const WCHAR windowsSettings2024NSW[] = L"http://schemas.microsoft.com/SMI/2024/WindowsSettings";
 #endif
@@ -720,14 +724,79 @@ static WCHAR *strdupW(const WCHAR* str)
     return wcscpy(ptr, str);
 }
 
+#ifdef __LIBERNT__
+static const struct
+{
+    const WCHAR *text;
+    WCHAR        value;
+} xml_entities[] =
+{
+    { L"&amp;", '&' }, { L"&lt;", '<' }, { L"&gt;", '>' }, { L"&quot;", '"' }, { L"&apos;", '\'' }
+};
+
+/* The text has passed RtlpValidateSxsManifest */
+static const WCHAR *decode_xml_reference( const WCHAR *ptr, const WCHAR *end, WCHAR *value )
+{
+    unsigned int i, base = 10, digit;
+    ULONG number = 0;
+    SIZE_T len;
+
+    for (i = 0; i < ARRAY_SIZE(xml_entities); i++)
+    {
+        len = wcslen( xml_entities[i].text );
+        if (len > (SIZE_T)(end - ptr) || wcsncmp( ptr, xml_entities[i].text, len )) continue;
+        *value = xml_entities[i].value;
+        return ptr + len;
+    }
+
+    if (end - ptr < 3 || ptr[1] != '#') return NULL;
+    ptr += 2;
+    if (*ptr == 'x')
+    {
+        base = 16;
+        ptr++;
+    }
+    for ( ; ptr < end && *ptr != ';'; ptr++)
+    {
+        if (*ptr >= '0' && *ptr <= '9') digit = *ptr - '0';
+        else if (*ptr >= 'a' && *ptr <= 'f') digit = *ptr - 'a' + 10;
+        else if (*ptr >= 'A' && *ptr <= 'F') digit = *ptr - 'A' + 10;
+        else return NULL;
+        if (digit >= base) return NULL;
+        number = number * base + digit;
+        if (number > 0xffff) return NULL;
+    }
+    if (ptr == end || !number) return NULL;
+    *value = number;
+    return ptr + 1;
+}
+#endif
+
 static WCHAR *xmlstrdupW(const xmlstr_t* str)
 {
     WCHAR *strW;
 
     if ((strW = RtlAllocateHeap(GetProcessHeap(), 0, (str->len + 1) * sizeof(WCHAR))))
     {
+#ifdef __LIBERNT__
+        const WCHAR *ptr = str->ptr, *end = ptr + str->len, *next;
+        WCHAR *dst = strW;
+
+        while (ptr < end)
+        {
+            if (*ptr == '&' && (next = decode_xml_reference( ptr, end, dst )))
+            {
+                ptr = next;
+                dst++;
+            }
+            else *dst++ = *ptr++;
+        }
+        ASSERT(dst <= strW + str->len);
+        *dst = 0;
+#else
         memcpy( strW, str->ptr, str->len * sizeof(WCHAR) );
         strW[str->len] = 0;
+#endif
     }
     return strW;
 }
@@ -904,6 +973,9 @@ static void free_assembly_identity(struct assembly_identity *ai)
     RtlFreeHeap( GetProcessHeap(), 0, ai->public_key );
     RtlFreeHeap( GetProcessHeap(), 0, ai->language );
     RtlFreeHeap( GetProcessHeap(), 0, ai->type );
+#ifdef __LIBERNT__
+    RtlFreeHeap( GetProcessHeap(), 0, ai->version_text );
+#endif
 }
 
 static struct entity* add_entity(struct entity_array *array, DWORD kind)
@@ -1012,7 +1084,7 @@ static BOOL is_matching_identity( const struct assembly_identity *id1,
     return TRUE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL is_neutral_language( const WCHAR *language )
 {
     return !language || !language[0] || !wcscmp( language, L"*" ) || !wcsicmp( language, L"neutral" );
@@ -1036,7 +1108,7 @@ static BOOL add_dependent_assembly_id(struct actctx_loader* acl,
 
     /* check if we already have that assembly */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     for (i = 1; i < acl->actctx->num_assemblies; i++)
 #else
     for (i = 0; i < acl->actctx->num_assemblies; i++)
@@ -1118,6 +1190,77 @@ static WCHAR *build_assembly_dir(struct assembly_identity* ai)
     return ret;
 }
 
+#ifdef __LIBERNT__
+#define ENCODED_CHAR_LENGTH 8 /* &#xffff; */
+
+static WCHAR *append_encoded_string( WCHAR *dst, const WCHAR *str )
+{
+    unsigned int i;
+
+    for ( ; *str; str++)
+    {
+        if ((*str >= '0' && *str <= '9') || (*str >= 'A' && *str <= 'Z') || (*str >= 'a' && *str <= 'z') ||
+            *str == '-' || *str == '.' || *str == '_')
+        {
+            *dst++ = *str;
+            continue;
+        }
+        for (i = 0; i < ARRAY_SIZE(xml_entities); i++)
+            if (xml_entities[i].value == *str) break;
+        if (i < ARRAY_SIZE(xml_entities))
+        {
+            wcscpy( dst, xml_entities[i].text );
+            dst += wcslen( dst );
+        }
+        else dst += swprintf( dst, ENCODED_CHAR_LENGTH + 1, L"&#x%x;", *str );
+    }
+    *dst = 0;
+    return dst;
+}
+
+/* An assembly without an identity has an empty one */
+static WCHAR *build_assembly_id( const struct assembly_identity *ai )
+{
+    const struct
+    {
+        const WCHAR *prefix, *value;
+    } attributes[] =
+    {
+        { L",language=\"", is_neutral_language( ai->language ) ? NULL : ai->language },
+        { L",processorArchitecture=\"", ai->arch },
+        { L",publicKeyToken=\"", ai->public_key },
+        { L",type=\"", ai->type },
+        { L",version=\"", ai->version_text }
+    };
+    SIZE_T size = 1;
+    unsigned int i;
+    WCHAR *ret, *ptr;
+
+    if (ai->name)
+    {
+        size += wcslen( ai->name ) * ENCODED_CHAR_LENGTH;
+        for (i = 0; i < ARRAY_SIZE(attributes); i++)
+            if (attributes[i].value)
+                size += wcslen( attributes[i].prefix ) + wcslen( attributes[i].value ) * ENCODED_CHAR_LENGTH + 1;
+    }
+
+    if (!(ret = RtlAllocateHeap( GetProcessHeap(), 0, size * sizeof(WCHAR) ))) return NULL;
+    *ret = 0;
+    if (!ai->name) return ret;
+
+    ptr = append_encoded_string( ret, ai->name );
+    for (i = 0; i < ARRAY_SIZE(attributes); i++)
+    {
+        if (!attributes[i].value) continue;
+        wcscpy( ptr, attributes[i].prefix );
+        ptr = append_encoded_string( ptr + wcslen( ptr ), attributes[i].value );
+        *ptr++ = '"';
+        *ptr = 0;
+    }
+    ASSERT((SIZE_T)(ptr - ret) < size);
+    return ret;
+}
+#else
 static inline void append_string( WCHAR *buffer, const WCHAR *prefix, const WCHAR *str )
 {
     WCHAR *p = buffer;
@@ -1156,6 +1299,7 @@ static WCHAR *build_assembly_id( const struct assembly_identity *ai )
     append_string( ret, L",version=", version );
     return ret;
 }
+#endif
 
 static ACTIVATION_CONTEXT *check_actctx( ACTIVATION_CONTEXT *actctx )
 {
@@ -1207,7 +1351,7 @@ static void actctx_release( ACTIVATION_CONTEXT *actctx )
         RtlFreeHeap( GetProcessHeap(), 0, actctx->appdir.info );
         RtlFreeHeap( GetProcessHeap(), 0, actctx->assemblies );
         RtlFreeHeap( GetProcessHeap(), 0, actctx->dllredirect_section );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         RtlFreeHeap( GetProcessHeap(), 0, actctx->assemblyinfo_section );
 #endif
         RtlFreeHeap( GetProcessHeap(), 0, actctx->wndclass_section );
@@ -1392,7 +1536,7 @@ static BOOL next_xml_elem( xmlbuf_t *xmlbuf, struct xml_elem *elem, const struct
             }
             xmlbuf->ptr = ptr + 3;
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         else if (ptr + 8 <= xmlbuf->end && !wcsncmp( ptr, L"![CDATA[", 8 ))
         {
             for (ptr += 8; ptr + 3 <= xmlbuf->end; ptr++)
@@ -1529,7 +1673,7 @@ static void parse_expect_no_attr(xmlbuf_t* xmlbuf, BOOL* end)
     }
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void parse_unknown_elem(xmlbuf_t *xmlbuf, const struct xml_elem *parent);
 #endif
 
@@ -1537,7 +1681,7 @@ static void parse_expect_end_elem( xmlbuf_t *xmlbuf, const struct xml_elem *pare
 {
     struct xml_elem elem;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     while (next_xml_elem(xmlbuf, &elem, parent))
         parse_unknown_elem(xmlbuf, &elem);
 #else
@@ -1581,6 +1725,9 @@ static void parse_assembly_identity_elem(xmlbuf_t *xmlbuf, ACTIVATION_CONTEXT *a
         else if (xml_attr_cmp(&attr, L"version"))
         {
             if (!parse_version(&attr.value, &ai->version)) set_error( xmlbuf );
+#ifdef __LIBERNT__
+            if (!(ai->version_text = xmlstrdupW(&attr.value))) set_error( xmlbuf );
+#endif
         }
         else if (xml_attr_cmp(&attr, L"processorArchitecture"))
         {
@@ -1701,7 +1848,7 @@ static void parse_com_class_progid(xmlbuf_t *xmlbuf, struct entity *entity, cons
     BOOL end = FALSE;
 
     parse_expect_no_attr(xmlbuf, &end);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (end) return;
 #else
     if (end) set_error( xmlbuf );
@@ -1953,7 +2100,7 @@ static BOOL parse_typelib_version(const xmlstr_t *str, struct entity *entity)
         if (*curr >= '0' && *curr <= '9')
         {
             ver[pos] = ver[pos] * 10 + *curr - '0';
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
             if (ver[pos] >= 0x10000) goto error;
 #endif
         }
@@ -2046,7 +2193,7 @@ static void parse_window_class_elem( xmlbuf_t *xmlbuf, struct dll_redirect *dll,
     {
         if (xml_attr_cmp(&attr, L"versioned"))
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (xmlstr_cmpi(&attr.value, L"no") || xmlstr_cmpi(&attr.value, L"false"))
                 entity->u.class.versioned = FALSE;
             else if (!xmlstr_cmpi(&attr.value, L"yes") && !xmlstr_cmpi(&attr.value, L"true"))
@@ -2346,7 +2493,7 @@ static void parse_dependency_elem( xmlbuf_t *xmlbuf, struct actctx_loader *acl,
         if (xml_attr_cmp(&attr, L"optional"))
         {
             optional = xmlstr_cmpi( &attr.value, L"yes" );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (xmlstr_cmpi( &attr.value, L"true" )) optional = TRUE;
 #endif
             TRACE("optional=%s\n", debugstr_xmlstr(&attr.value));
@@ -2596,7 +2743,7 @@ static void parse_compatibility_application_elem(xmlbuf_t *xmlbuf, struct assemb
                                                  struct actctx_loader* acl, const struct xml_elem *parent)
 {
     struct xml_elem elem;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL end = FALSE;
 
     parse_expect_no_attr(xmlbuf, &end);
@@ -2627,7 +2774,7 @@ static void parse_compatibility_elem(xmlbuf_t *xmlbuf, struct assembly *assembly
                                      struct actctx_loader* acl, const struct xml_elem *parent)
 {
     struct xml_elem elem;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL end = FALSE;
 
     parse_expect_no_attr(xmlbuf, &end);
@@ -2688,7 +2835,7 @@ static void parse_windows_settings_elem( xmlbuf_t *xmlbuf, struct assembly *asse
                                          struct actctx_loader *acl, const struct xml_elem *parent )
 {
     struct xml_elem elem;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL end = FALSE;
 
     parse_expect_no_attr(xmlbuf, &end);
@@ -2705,7 +2852,7 @@ static void parse_windows_settings_elem( xmlbuf_t *xmlbuf, struct assembly *asse
             xml_elem_cmp( &elem, L"dpiAwareness", windowsSettings2016NSW ) ||
             xml_elem_cmp( &elem, L"gdiScaling", windowsSettings2017NSW ) ||
             xml_elem_cmp( &elem, L"heapType", windowsSettings2020NSW ) ||
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             xml_elem_cmp( &elem, L"highResolutionScrollingAware", windowsSettings2013NSW ) ||
             xml_elem_cmp( &elem, L"longPathAware", windowsSettings2016NSW ) ||
             xml_elem_cmp( &elem, L"printerDriverIsolation", windowsSettings2011NSW ) ||
@@ -2806,7 +2953,7 @@ static void parse_requested_privileges_elem( xmlbuf_t *xmlbuf, struct assembly *
                                              struct actctx_loader *acl, const struct xml_elem *parent )
 {
     struct xml_elem elem;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL end = FALSE;
 
     parse_expect_no_attr(xmlbuf, &end);
@@ -2831,7 +2978,7 @@ static void parse_security_elem( xmlbuf_t *xmlbuf, struct assembly *assembly,
                                  struct actctx_loader *acl, const struct xml_elem *parent )
 {
     struct xml_elem elem;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL end = FALSE;
 
     parse_expect_no_attr(xmlbuf, &end);
@@ -2856,7 +3003,7 @@ static void parse_trust_info_elem( xmlbuf_t *xmlbuf, struct assembly *assembly,
                                    struct actctx_loader *acl, const struct xml_elem *parent )
 {
     struct xml_elem elem;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL end = FALSE;
 
     parse_expect_no_attr(xmlbuf, &end);
@@ -2958,7 +3105,7 @@ static void parse_assembly_elem( xmlbuf_t *xmlbuf, struct assembly* assembly,
 
             if (!xmlbuf->error && expected_ai)
             {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (!is_expected_identity( expected_ai, &assembly->id )) set_error( xmlbuf );
                 else
 #endif
@@ -3049,7 +3196,7 @@ static NTSTATUS parse_manifest_buffer( struct actctx_loader* acl, struct assembl
     return STATUS_SUCCESS;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL is_structural_utf8( const void *buffer, SIZE_T size )
 {
     const BYTE *bytes = buffer;
@@ -3088,7 +3235,7 @@ static NTSTATUS parse_manifest( struct actctx_loader* acl, struct assembly_ident
 
     TRACE( "parsing manifest loaded from %s base dir %s\n", debugstr_w(filename), debugstr_w(directory) );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (size < 5) return STATUS_INVALID_PARAMETER;
 #endif
 
@@ -3109,7 +3256,7 @@ static NTSTATUS parse_manifest( struct actctx_loader* acl, struct assembly_ident
     assembly->manifest.type = assembly->manifest.info ? ACTIVATION_CONTEXT_PATH_TYPE_WIN32_FILE
                                                       : ACTIVATION_CONTEXT_PATH_TYPE_NONE;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (assembly->manifest.info)
     {
         FILE_NETWORK_OPEN_INFORMATION file_info;
@@ -3131,7 +3278,7 @@ static NTSTATUS parse_manifest( struct actctx_loader* acl, struct assembly_ident
     {
         xmlbuf.ptr = buffer;
         xmlbuf.end = xmlbuf.ptr + size / sizeof(WCHAR);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         status = validate_manifest( &xmlbuf, size, TRUE, !ai );
         if (NT_SUCCESS(status))
 #endif
@@ -3149,7 +3296,7 @@ static NTSTATUS parse_manifest( struct actctx_loader* acl, struct assembly_ident
             new_buff[i] = RtlUshortByteSwap( buf[i] );
         xmlbuf.ptr = new_buff;
         xmlbuf.end = xmlbuf.ptr + size / sizeof(WCHAR);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         status = validate_manifest( &xmlbuf, size, TRUE, !ai );
         if (NT_SUCCESS(status))
 #endif
@@ -3161,7 +3308,7 @@ static NTSTATUS parse_manifest( struct actctx_loader* acl, struct assembly_ident
         DWORD len;
         WCHAR *new_buff;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!is_structural_utf8( buffer, size )) return STATUS_SXS_CANT_GEN_ACTCTX;
 #endif
         /* let's assume utf-8 for now */
@@ -3182,7 +3329,7 @@ static NTSTATUS parse_manifest( struct actctx_loader* acl, struct assembly_ident
 
         xmlbuf.ptr = new_buff;
         xmlbuf.end = xmlbuf.ptr + len / sizeof(WCHAR);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         status = validate_manifest( &xmlbuf, 0, FALSE, !ai );
         if (NT_SUCCESS(status))
 #endif
@@ -3198,7 +3345,7 @@ static NTSTATUS open_nt_file( HANDLE *handle, UNICODE_STRING *name )
     IO_STATUS_BLOCK io;
 
     InitializeObjectAttributes( &attr, name, OBJ_CASE_INSENSITIVE, 0, NULL );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return NtOpenFile( handle, GENERIC_READ | SYNCHRONIZE, &attr, &io,
                        FILE_SHARE_READ | FILE_SHARE_DELETE, FILE_SYNCHRONOUS_IO_ALERT | FILE_NON_DIRECTORY_FILE );
 #else
@@ -3207,7 +3354,7 @@ static NTSTATUS open_nt_file( HANDLE *handle, UNICODE_STRING *name )
 #endif
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL is_pe_file( HANDLE file )
 {
     IMAGE_DOS_HEADER dos;
@@ -3347,13 +3494,20 @@ static NTSTATUS get_manifest_in_module( struct actctx_loader* acl, struct assemb
     return status;
 }
 
-#ifdef __REACTOS__
-IMAGE_RESOURCE_DIRECTORY *find_entry_by_name( IMAGE_RESOURCE_DIRECTORY *dir,
-                                             LPCWSTR name, void *root,
-                                             int want_dir );
+#ifdef __LIBERNT__
+static IMAGE_RESOURCE_DIRECTORY *find_first_entry( IMAGE_RESOURCE_DIRECTORY *dir,
+                                            void *root, int want_dir )
+{
+    const IMAGE_RESOURCE_DIRECTORY_ENTRY *entry = (const IMAGE_RESOURCE_DIRECTORY_ENTRY *)(dir + 1);
+    int pos;
 
-IMAGE_RESOURCE_DIRECTORY *find_first_entry( IMAGE_RESOURCE_DIRECTORY *dir,
-                                            void *root, int want_dir );
+    for (pos = 0; pos < dir->NumberOfNamedEntries + dir->NumberOfIdEntries; pos++)
+    {
+        if (!entry[pos].DataIsDirectory == !want_dir)
+            return (IMAGE_RESOURCE_DIRECTORY *)((char *)root + entry[pos].OffsetToDirectory);
+    }
+    return NULL;
+}
 
 
 static IMAGE_RESOURCE_DIRECTORY *find_first_id_entry( IMAGE_RESOURCE_DIRECTORY *dir,
@@ -3379,17 +3533,17 @@ static NTSTATUS search_manifest_in_module( struct actctx_loader* acl, struct ass
     PVOID root, ptr;
     IMAGE_RESOURCE_DIRECTORY *resdirptr;
     IMAGE_RESOURCE_DATA_ENTRY *entry;
+    LDR_RESOURCE_INFO info;
     NTSTATUS status;
 
     root = RtlImageDirectoryEntryToData(hModule, TRUE, IMAGE_DIRECTORY_ENTRY_RESOURCE, &size);
     if (!root) return STATUS_RESOURCE_DATA_NOT_FOUND;
     if (size < sizeof(*resdirptr)) return STATUS_RESOURCE_DATA_NOT_FOUND;
-    resdirptr = root;
 
-    if (!(ptr = find_entry_by_name(resdirptr, (LPCWSTR)RT_MANIFEST, root, 1)))
-        return STATUS_RESOURCE_TYPE_NOT_FOUND;
+    info.Type = (ULONG_PTR)RT_MANIFEST;
+    status = LdrFindResourceDirectory_U(hModule, &info, 1, &resdirptr);
+    if (status != STATUS_SUCCESS) return status;
 
-    resdirptr = ptr;
     if (!(ptr = find_first_id_entry(resdirptr, root, 1)))
         return STATUS_RESOURCE_TYPE_NOT_FOUND;
 
@@ -3405,7 +3559,7 @@ static NTSTATUS search_manifest_in_module( struct actctx_loader* acl, struct ass
 
     return status;
 }
-#endif // __REACTOS__
+#endif // __LIBERNT__
 
 /* FIXME: Windows builds the process activation context in the creating process; the new process reads the files itself */
 static NTSTATUS read_manifest_source( HANDLE file, void **data, SIZE_T *size )
@@ -3746,7 +3900,7 @@ static NTSTATUS open_manifest_file( struct actctx_loader *acl, struct assembly_i
     nameW.Buffer = NULL;
     if (*lang) p += swprintf( p, len - (p - buffer), L"%s\\", lang );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     swprintf( p, len - (p - buffer), L"%s.DLL", ai->name );
 #else
     swprintf( p, len - (p - buffer), L"%s.dll", ai->name );
@@ -3763,7 +3917,7 @@ static NTSTATUS open_manifest_file( struct actctx_loader *acl, struct assembly_i
         RtlFreeUnicodeString( &nameW );
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     swprintf( p, len - (p - buffer), L"%s.MANIFEST", ai->name );
 #else
     swprintf( p, len - (p - buffer), L"%s.manifest", ai->name );
@@ -3829,7 +3983,7 @@ static NTSTATUS lookup_assembly(struct actctx_loader* acl,
 
     swprintf( buffer, total, L"%s%s\\", acl->actctx->appdir.info, ai->name );
     status = open_manifest_file( acl, ai, lang, directory, buffer, total );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     goto done;
 #endif
     if (status != STATUS_SXS_ASSEMBLY_NOT_FOUND) goto done;
@@ -3857,7 +4011,7 @@ static NTSTATUS parse_depend_manifests(struct actctx_loader* acl)
 
     for (i = 0; i < acl->num_dependencies; i++)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         NTSTATUS lookup_status = lookup_assembly(acl, &acl->dependencies[i]);
 
         if (lookup_status != STATUS_SUCCESS)
@@ -3902,10 +4056,6 @@ static NTSTATUS find_query_actctx( ACTIVATION_CONTEXT **actctx, DWORD flags, ULO
         if (*actctx) return STATUS_INVALID_PARAMETER;
 
         *actctx = get_current_actctx_no_addref();
-#ifdef __REACTOS__
-        if (!*actctx && (class != ActivationContextBasicInformation))
-            *actctx = process_actctx;
-#endif
     }
     else if (flags & (RTL_QUERY_ACTIVATION_CONTEXT_FLAG_IS_ADDRESS | RTL_QUERY_ACTIVATION_CONTEXT_FLAG_IS_HMODULE))
     {
@@ -3925,8 +4075,13 @@ static NTSTATUS find_query_actctx( ACTIVATION_CONTEXT **actctx, DWORD flags, ULO
         else status = STATUS_DLL_NOT_FOUND;
         LdrUnlockLoaderLock( 0, magic );
     }
+#ifdef __LIBERNT__
+    if (!status && !*actctx && class != ActivationContextBasicInformation)
+        *actctx = process_actctx;
+#else
     else if (!*actctx && (class != ActivationContextBasicInformation))
         *actctx = process_actctx;
+#endif
 
     return status;
 }
@@ -4150,7 +4305,7 @@ static NTSTATUS find_dll_redirection(ACTIVATION_CONTEXT* actctx, const UNICODE_S
     return STATUS_SUCCESS;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 C_ASSERT(sizeof(ACTIVATION_CONTEXT_DATA_ASSEMBLY_INFORMATION) == 0x6c);
 C_ASSERT(sizeof(ACTIVATION_CONTEXT_DATA_ASSEMBLY_GLOBAL_INFORMATION) == 0x38);
 C_ASSERT(sizeof(struct strsection_header) == 0x2c);
@@ -4371,6 +4526,7 @@ static NTSTATUS fill_assembly_metadata(ACTIVATION_CONTEXT *actctx, PACTCTX_SECTI
     data->AssemblyMetadata.lpInformation = (BYTE *)section + index->data_offset;
     data->AssemblyMetadata.lpSectionBase = section;
     data->AssemblyMetadata.ulSectionLength = RtlSizeHeap(GetProcessHeap(), 0, section);
+    data->AssemblyMetadata.lpSectionGlobalDataBase = (BYTE *)section + data->AssemblyMetadata.ulSectionLength;
     return STATUS_SUCCESS;
 }
 #endif
@@ -4731,7 +4887,7 @@ static NTSTATUS find_activatable_class(ACTIVATION_CONTEXT* actctx, const UNICODE
     ULONG hash;
     int i;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!(actctx->sections & ACTIVATABLE_CLASS_SECTION)) return STATUS_SXS_SECTION_NOT_FOUND;
 #else
     if (!(actctx->sections & ACTIVATABLE_CLASS_SECTION)) return STATUS_SXS_KEY_NOT_FOUND;
@@ -5924,11 +6080,11 @@ static NTSTATUS find_string(ACTIVATION_CONTEXT* actctx, ULONG section_kind,
 
     switch (section_kind)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case ACTIVATION_CONTEXT_SECTION_ASSEMBLY_INFORMATION:
         status = find_assembly_information(actctx, section_name, data);
         break;
-#endif // __REACTOS__
+#endif // __LIBERNT__
     case ACTIVATION_CONTEXT_SECTION_DLL_REDIRECTION:
         status = find_dll_redirection(actctx, section_name, data);
         break;
@@ -5944,7 +6100,7 @@ static NTSTATUS find_string(ACTIVATION_CONTEXT* actctx, ULONG section_kind,
     case ACTIVATION_CONTEXT_SECTION_WINRT_ACTIVATABLE_CLASSES:
         status = find_activatable_class(actctx, section_name, data);
         break;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case ACTIVATION_CONTEXT_SECTION_COM_SERVER_REDIRECTION:
     case ACTIVATION_CONTEXT_SECTION_COM_INTERFACE_REDIRECTION:
     case ACTIVATION_CONTEXT_SECTION_COM_TYPE_LIBRARY_REDIRECTION:
@@ -5958,7 +6114,7 @@ static NTSTATUS find_string(ACTIVATION_CONTEXT* actctx, ULONG section_kind,
 
     if (status != STATUS_SUCCESS) return status;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (data && (flags & FIND_ACTCTX_SECTION_KEY_RETURN_ASSEMBLY_METADATA))
     {
         status = fill_assembly_metadata(actctx, data);
@@ -6001,6 +6157,14 @@ static NTSTATUS find_guid(ACTIVATION_CONTEXT* actctx, ULONG section_kind,
     }
 
     if (status != STATUS_SUCCESS) return status;
+
+#ifdef __LIBERNT__
+    if (data && (flags & FIND_ACTCTX_SECTION_KEY_RETURN_ASSEMBLY_METADATA))
+    {
+        status = fill_assembly_metadata(actctx, data);
+        if (status != STATUS_SUCCESS) return status;
+    }
+#endif
 
     if (flags & FIND_ACTCTX_SECTION_KEY_RETURN_HACTCTX)
     {
@@ -6046,13 +6210,104 @@ void actctx_init(void)
         process_actctx = check_actctx(handle);
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     NtCurrentTeb()->ProcessEnvironmentBlock->ActivationContextData = process_actctx->ActivationContextData;
 #else
     NtCurrentTeb()->Peb->ActivationContextData = process_actctx;
-#endif // __REACTOS__
+#endif // __LIBERNT__
 }
 
+
+#ifdef __LIBERNT__
+/* The text of an identity: the name, then each of the attributes below once as name="value", with commas between them */
+static NTSTATUS parse_assembly_reference( const WCHAR *reference, struct assembly_identity *ai )
+{
+    static const WCHAR * const names[] = { L"type", L"publicKeyToken", L"processorArchitecture", L"version" };
+    WCHAR *values[ARRAY_SIZE(names)] = { NULL };
+    const WCHAR *p, *end;
+    NTSTATUS status = STATUS_SXS_CANT_GEN_ACTCTX;
+    unsigned int i;
+    xmlstr_t version;
+    SIZE_T len;
+
+    memset( ai, 0, sizeof(*ai) );
+    if (!reference || !(p = wcschr( reference, ',' )) || p == reference) return status;
+    if (!(ai->name = RtlAllocateHeap( GetProcessHeap(), HEAP_ZERO_MEMORY, (p - reference + 1) * sizeof(WCHAR) )))
+        return STATUS_NO_MEMORY;
+    memcpy( ai->name, reference, (p - reference) * sizeof(WCHAR) );
+
+    while (*p == ',')
+    {
+        p++;
+        for (i = 0; i < ARRAY_SIZE(names); i++)
+        {
+            len = wcslen( names[i] );
+            if (!wcsncmp( p, names[i], len ) && p[len] == '=' && p[len + 1] == '"') break;
+        }
+        if (i == ARRAY_SIZE(names) || values[i]) goto done;
+        p += len + 2;
+        if (!(end = wcschr( p, '"' ))) goto done;
+        if (!(values[i] = RtlAllocateHeap( GetProcessHeap(), HEAP_ZERO_MEMORY, (end - p + 1) * sizeof(WCHAR) )))
+        {
+            status = STATUS_NO_MEMORY;
+            goto done;
+        }
+        memcpy( values[i], p, (end - p) * sizeof(WCHAR) );
+        p = end + 1;
+    }
+    if (*p || !values[0] || !values[1] || !values[2] || !values[3]) goto done;
+    version.ptr = values[3];
+    version.len = wcslen( values[3] );
+    if (parse_version( &version, &ai->version )) status = STATUS_SUCCESS;
+
+done:
+    ai->type = values[0];
+    ai->public_key = values[1];
+    ai->arch = values[2];
+    RtlFreeHeap( GetProcessHeap(), 0, values[3] );
+    return status;
+}
+
+/* A context whose root is an assembly of the side-by-side store */
+static NTSTATUS create_assembly_reference_context( const WCHAR *reference, ACTIVATION_CONTEXT **ret )
+{
+    struct assembly_identity ai;
+    struct actctx_loader acl;
+    ACTIVATION_CONTEXT *actctx;
+    NTSTATUS status;
+
+    if (!(actctx = RtlAllocateHeap( GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*actctx) ))) return STATUS_NO_MEMORY;
+    actctx->magic = ACTCTX_MAGIC;
+    actctx->ref_count = 1;
+    actctx->config.type = ACTIVATION_CONTEXT_PATH_TYPE_NONE;
+    actctx->appdir.type = ACTIVATION_CONTEXT_PATH_TYPE_WIN32_FILE;
+    acl.actctx = actctx;
+    acl.dependencies = NULL;
+    acl.num_dependencies = 0;
+    acl.allocated_dependencies = 0;
+
+    status = parse_assembly_reference( reference, &ai );
+    if (!status)
+    {
+        actctx->appdir.info = RtlAllocateHeap( GetProcessHeap(), 0, wcslen( windows_dir ) * sizeof(WCHAR) + sizeof(L"\\WinSxS\\") );
+        if (actctx->appdir.info)
+        {
+            wcscpy( actctx->appdir.info, windows_dir );
+            wcscat( actctx->appdir.info, L"\\WinSxS\\" );
+            status = lookup_winsxs( &acl, &ai );
+            if (status == STATUS_NO_SUCH_FILE) status = STATUS_SXS_CANT_GEN_ACTCTX;
+        }
+        else status = STATUS_NO_MEMORY;
+    }
+    if (!status) status = parse_depend_manifests( &acl );
+    free_depend_manifests( &acl );
+    free_assembly_identity( &ai );
+
+    if (!status) *ret = actctx;
+    else actctx_release( actctx );
+    return status;
+}
+#endif
 
 /***********************************************************************
  * RtlCreateActivationContext (NTDLL.@)
@@ -6076,7 +6331,7 @@ RtlCreateActivationContext(IN ULONG Flags,
     NTSTATUS status = STATUS_NO_MEMORY;
     HANDLE file = 0;
     struct actctx_loader acl;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HMODULE source_module;
 #endif
 
@@ -6096,8 +6351,14 @@ RtlCreateActivationContext(IN ULONG Flags,
 
     if ((pActCtx->dwFlags & ACTCTX_FLAG_RESOURCE_NAME_VALID) && !pActCtx->lpResourceName)
         return STATUS_INVALID_PARAMETER;
+#ifdef __LIBERNT__
+    if (!ActCtx || ((pActCtx->dwFlags & ACTCTX_FLAG_ASSEMBLY_DIRECTORY_VALID) && !pActCtx->lpAssemblyDirectory))
+        return STATUS_INVALID_PARAMETER;
+    if (pActCtx->dwFlags & ACTCTX_FLAG_SOURCE_IS_ASSEMBLYREF)
+        return create_assembly_reference_context( pActCtx->lpSource, (ACTIVATION_CONTEXT **)ActCtx );
+#endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     source_module = NtCurrentTeb()->ProcessEnvironmentBlock->ImageBaseAddress;
     if ((pActCtx->dwFlags & ACTCTX_FLAG_HMODULE_VALID) && pActCtx->hModule) source_module = pActCtx->hModule;
 #endif
@@ -6110,7 +6371,9 @@ RtlCreateActivationContext(IN ULONG Flags,
     actctx->config.type = ACTIVATION_CONTEXT_PATH_TYPE_NONE;
     actctx->config.info = NULL;
     actctx->appdir.type = ACTIVATION_CONTEXT_PATH_TYPE_WIN32_FILE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
+    if ((pActCtx->dwFlags & ACTCTX_FLAG_RESOURCE_NAME_VALID) && IS_INTRESOURCE( pActCtx->lpResourceName ))
+        actctx->manifest_resource = (ULONG)(ULONG_PTR)pActCtx->lpResourceName;
     if (pActCtx->dwFlags & ACTCTX_FLAG_HMODULE_VALID)
     {
         UNICODE_STRING module_name;
@@ -6183,7 +6446,7 @@ RtlCreateActivationContext(IN ULONG Flags,
         }
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     status = set_application_directory( actctx, pActCtx, nameW.Buffer, source_module );
     if (!NT_SUCCESS(status))
     {
@@ -6198,14 +6461,14 @@ RtlCreateActivationContext(IN ULONG Flags,
     acl.allocated_dependencies = 0;
 
     if (pActCtx->dwFlags & ACTCTX_FLAG_LANGID_VALID) lang = pActCtx->wLangId;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     if (pActCtx->dwFlags & ACTCTX_FLAG_ASSEMBLY_DIRECTORY_VALID) directory = pActCtx->lpAssemblyDirectory;
 #endif
 
     if (pActCtx->dwFlags & ACTCTX_FLAG_RESOURCE_NAME_VALID)
     {
         /* if we have a resource it's a PE file */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         NTSTATUS resource_status;
 
         if (pActCtx->dwFlags & ACTCTX_FLAG_HMODULE_VALID)
@@ -6343,6 +6606,10 @@ NTSTATUS WINAPI RtlActivateActivationContextEx( ULONG flags, TEB *teb, HANDLE ha
     ACTIVATION_CONTEXT_STACK *actctx_stack = teb->ActivationContextStackPointer;
     RTL_ACTIVATION_CONTEXT_STACK_FRAME *frame;
 
+#ifdef __LIBERNT__
+    if (!cookie || handle == INVALID_HANDLE_VALUE) return STATUS_INVALID_PARAMETER;
+#endif
+
     frame = RtlAllocateHeap( GetProcessHeap(), HEAP_GENERATE_EXCEPTIONS, sizeof(*frame) );
     frame->Previous = actctx_stack->ActiveFrame;
     frame->ActivationContext = handle;
@@ -6369,6 +6636,11 @@ void WINAPI RtlDeactivateActivationContext( ULONG flags, ULONG_PTR cookie )
     RTL_ACTIVATION_CONTEXT_STACK_FRAME *frame, *top;
 
     TRACE( "%lx cookie=%Ix\n", flags, cookie );
+
+#ifdef __LIBERNT__
+    /* An activation that failed left no cookie */
+    if (!cookie) return;
+#endif
 
     /* find the right frame */
     top = actctx_stack->ActiveFrame;
@@ -6415,7 +6687,7 @@ void WINAPI RtlFreeActivationContextStack( ACTIVATION_CONTEXT_STACK *actctx_stac
 {
     RTL_ACTIVATION_CONTEXT_STACK_FRAME *frame;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* Nothing to do if there is no stack */
     if (!actctx_stack) return;
 #endif // __REACTOS_
@@ -6438,6 +6710,9 @@ void WINAPI RtlFreeActivationContextStack( ACTIVATION_CONTEXT_STACK *actctx_stac
  */
 NTSTATUS WINAPI RtlGetActiveActivationContext( HANDLE *handle )
 {
+#ifdef __LIBERNT__
+    if (!handle) return STATUS_INVALID_PARAMETER;
+#endif
     RtlAddRefActivationContext( *handle = get_current_actctx_no_addref() );
     return STATUS_SUCCESS;
 }
@@ -6457,6 +6732,44 @@ BOOLEAN WINAPI RtlIsActivationContextActive( HANDLE handle )
 }
 
 
+#ifdef __LIBERNT__
+/* What a context without the wanted data answers: a small buffer does not learn the size */
+static NTSTATUS get_empty_information( void *buffer, SIZE_T bufsize, SIZE_T size, SIZE_T *retlen )
+{
+    if (!buffer || bufsize < size) return STATUS_BUFFER_TOO_SMALL;
+    RtlZeroMemory( buffer, size );
+    if (retlen) *retlen = size;
+    return STATUS_SUCCESS;
+}
+
+/* Windows 11 names the parameter that is wrong */
+static NTSTATUS check_query_parameters( ULONG flags, HANDLE handle, ULONG class, const void *buffer,
+                                        SIZE_T bufsize, const SIZE_T *retlen )
+{
+    ULONG lookup = flags & 0xffff;
+
+    if ((flags & RTL_QUERY_ACTIVATION_CONTEXT_FLAG_NO_ADDREF) && class != ActivationContextBasicInformation &&
+        class != RunlevelInformationInActivationContext && class != CompatibilityInformationInActivationContext)
+        return STATUS_INVALID_PARAMETER_1;
+    if (class < ActivationContextBasicInformation || class > ActivationContextManifestResourceName)
+        return STATUS_INVALID_PARAMETER_3;
+    if (!buffer && bufsize) return STATUS_INVALID_PARAMETER_4;
+    if (!buffer && !retlen) return STATUS_INVALID_PARAMETER_6;
+    switch (lookup)
+    {
+    case 0:
+        return STATUS_SUCCESS;
+    case RTL_QUERY_ACTIVATION_CONTEXT_FLAG_USE_ACTIVE_ACTIVATION_CONTEXT:
+        return handle ? STATUS_INVALID_PARAMETER_2 : STATUS_SUCCESS;
+    case RTL_QUERY_ACTIVATION_CONTEXT_FLAG_IS_HMODULE:
+    case RTL_QUERY_ACTIVATION_CONTEXT_FLAG_IS_ADDRESS:
+        return handle ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER_2;
+    default:
+        return STATUS_INVALID_PARAMETER_1;
+    }
+}
+#endif
+
 /***********************************************************************
  *		RtlQueryInformationActivationContext (NTDLL.@)
  *
@@ -6474,10 +6787,22 @@ NTSTATUS WINAPI RtlQueryInformationActivationContext( ULONG flags, HANDLE handle
           subinst, class, buffer, bufsize, retlen);
 
     if (retlen) *retlen = 0;
+#ifdef __LIBERNT__
+    if ((status = check_query_parameters( flags, handle, class, buffer, bufsize, retlen ))) return status;
+#endif
     if ((status = find_query_actctx( &actctx, flags, class ))) return status;
 
     switch (class)
     {
+#ifdef __LIBERNT__
+    case ActivationContextManifestResourceName:
+        if (!check_actctx( actctx )) return STATUS_INVALID_PARAMETER;
+        if (retlen) *retlen = sizeof(ULONG);
+        if (!buffer || bufsize < sizeof(ULONG)) return STATUS_BUFFER_TOO_SMALL;
+        *(ULONG *)buffer = actctx->manifest_resource;
+        break;
+#endif
+
     case ActivationContextBasicInformation:
         {
             ACTIVATION_CONTEXT_BASIC_INFORMATION *info = buffer;
@@ -6508,6 +6833,9 @@ NTSTATUS WINAPI RtlQueryInformationActivationContext( ULONG flags, HANDLE handle
             if (actctx->appdir.info) appdir_len = wcslen(actctx->appdir.info) + 1;
             len = sizeof(*acdi) + (manifest_len + config_len + appdir_len) * sizeof(WCHAR);
 
+#ifdef __LIBERNT__
+            if (!assembly) return get_empty_information( buffer, bufsize, sizeof(*acdi), retlen );
+#endif
             if (retlen) *retlen = len;
             if (!buffer || bufsize < len) return STATUS_BUFFER_TOO_SMALL;
 
@@ -6557,9 +6885,10 @@ NTSTATUS WINAPI RtlQueryInformationActivationContext( ULONG flags, HANDLE handle
             if (!subinst) return STATUS_INVALID_PARAMETER;
 
             index = *(DWORD*)subinst;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (!index)
             {
+                if (!actctx->num_assemblies) return get_empty_information( buffer, bufsize, sizeof(*afdi), retlen );
                 if (retlen) *retlen = sizeof(*afdi);
                 if (!buffer || bufsize < sizeof(*afdi)) return STATUS_BUFFER_TOO_SMALL;
                 RtlZeroMemory(afdi, sizeof(*afdi));
@@ -6573,6 +6902,9 @@ NTSTATUS WINAPI RtlQueryInformationActivationContext( ULONG flags, HANDLE handle
             assembly = &actctx->assemblies[index - 1];
 
             if (!(assembly_id = build_assembly_id( &assembly->id ))) return STATUS_NO_MEMORY;
+#ifdef __LIBERNT__
+            if (*assembly_id)
+#endif
             id_len = wcslen(assembly_id) + 1;
             if (assembly->directory) ad_len = wcslen(assembly->directory) + 1;
 
@@ -6589,24 +6921,29 @@ NTSTATUS WINAPI RtlQueryInformationActivationContext( ULONG flags, HANDLE handle
                 return STATUS_BUFFER_TOO_SMALL;
             }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             afdi->ulFlags = index == 1 ? ACTIVATION_CONTEXT_DATA_ASSEMBLY_INFORMATION_ROOT_ASSEMBLY : 0;
             if (assembly->type != ASSEMBLY_SHARED_MANIFEST)
                 afdi->ulFlags |= ACTIVATION_CONTEXT_DATA_ASSEMBLY_INFORMATION_PRIVATE_ASSEMBLY;
 #else
             afdi->ulFlags = 0;  /* FIXME */
 #endif
-            afdi->ulEncodedAssemblyIdentityLength = (id_len - 1) * sizeof(WCHAR);
+            afdi->ulEncodedAssemblyIdentityLength = id_len ? (id_len - 1) * sizeof(WCHAR) : 0;
             afdi->ulManifestPathType = assembly->manifest.type;
             afdi->ulManifestPathLength = assembly->manifest.info ? (path_len - 1) * sizeof(WCHAR) : 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             afdi->liManifestLastWriteTime = assembly->manifest_time;
 #else
             /* FIXME afdi->liManifestLastWriteTime = 0; */
 #endif
             afdi->ulPolicyPathType = ACTIVATION_CONTEXT_PATH_TYPE_NONE; /* FIXME */
             afdi->ulPolicyPathLength = 0;
+#ifdef __LIBERNT__
+            afdi->liPolicyLastWriteTime.QuadPart = 0;
+            afdi->ulFileCount = 0;
+#else
             /* FIXME afdi->liPolicyLastWriteTime = 0; */
+#endif
             afdi->ulMetadataSatelliteRosterIndex = 0; /* FIXME */
             afdi->ulManifestVersionMajor = 1;
             afdi->ulManifestVersionMinor = 0;
@@ -6614,7 +6951,7 @@ NTSTATUS WINAPI RtlQueryInformationActivationContext( ULONG flags, HANDLE handle
             afdi->ulPolicyVersionMinor = 0; /* FIXME */
             afdi->ulAssemblyDirectoryNameLength = ad_len ? (ad_len - 1) * sizeof(WCHAR) : 0;
             ptr = (LPWSTR)(afdi + 1);
-            afdi->lpAssemblyEncodedAssemblyIdentity = ptr;
+            afdi->lpAssemblyEncodedAssemblyIdentity = id_len ? ptr : NULL;
             memcpy( ptr, assembly_id, id_len * sizeof(WCHAR) );
             ptr += id_len;
             if (path_len)
@@ -6642,6 +6979,9 @@ NTSTATUS WINAPI RtlQueryInformationActivationContext( ULONG flags, HANDLE handle
             struct dll_redirect *dll;
             SIZE_T len, dll_len = 0;
             LPWSTR ptr;
+#ifdef __LIBERNT__
+            unsigned int i, num_dlls;
+#endif
 
             if (!check_actctx(actctx)) return STATUS_INVALID_PARAMETER;
             if (!acqi) return STATUS_INVALID_PARAMETER;
@@ -6650,8 +6990,17 @@ NTSTATUS WINAPI RtlQueryInformationActivationContext( ULONG flags, HANDLE handle
                 return STATUS_INVALID_PARAMETER;
             assembly = &actctx->assemblies[acqi->ulAssemblyIndex];
 
+#ifdef __LIBERNT__
+            num_dlls = 0;
+            for (i = 0; i < actctx->num_assemblies; i++) num_dlls += actctx->assemblies[i].num_dlls;
+            if (!num_dlls)
+                return get_empty_information( buffer, bufsize, sizeof(ACTIVATION_CONTEXT_ASSEMBLY_DETAILED_INFORMATION), retlen );
+            if (acqi->ulFileIndexInAssembly >= num_dlls) return STATUS_INVALID_PARAMETER;
+            if (acqi->ulFileIndexInAssembly >= assembly->num_dlls) return STATUS_SXS_CORRUPTION;
+#else
             if (acqi->ulFileIndexInAssembly >= assembly->num_dlls)
                 return STATUS_INVALID_PARAMETER;
+#endif
             dll = &assembly->dlls[acqi->ulFileIndexInAssembly];
 
             if (dll->name) dll_len = wcslen(dll->name) + 1;
@@ -6693,11 +7042,17 @@ NTSTATUS WINAPI RtlQueryInformationActivationContext( ULONG flags, HANDLE handle
 
             if (assembly)
                 num_compat_contexts = assembly->num_compat_contexts;
+#ifdef __LIBERNT__
+            else return STATUS_SUCCESS;
+#endif
             len = offsetof( struct acci, Elements[num_compat_contexts] );
 
             if (retlen) *retlen = len;
             if (!buffer || bufsize < len) return STATUS_BUFFER_TOO_SMALL;
 
+#ifdef __LIBERNT__
+            RtlZeroMemory( acci, offsetof( struct acci, Elements ));
+#endif
             acci->ElementCount = num_compat_contexts;
             for (n = 0; n < num_compat_contexts; ++n)
             {
@@ -6734,7 +7089,7 @@ NTSTATUS WINAPI RtlQueryInformationActivationContext( ULONG flags, HANDLE handle
     return STATUS_SUCCESS;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 NTSTATUS
 NTAPI
 RtlQueryInformationActiveActivationContext(ULONG ulInfoClass,
@@ -6755,31 +7110,19 @@ RtlQueryInformationActiveActivationContext(ULONG ulInfoClass,
 #define FIND_ACTCTX_RETURN_ASSEMBLY_METADATA 0x00000004
 #define FIND_ACTCTX_VALID_MASK (FIND_ACTCTX_SECTION_KEY_RETURN_HACTCTX | FIND_ACTCTX_RETURN_FLAGS | FIND_ACTCTX_RETURN_ASSEMBLY_METADATA)
 
-NTSTATUS
-NTAPI
-RtlpFindActivationContextSection_CheckParameters( ULONG flags, const GUID *guid, ULONG section_kind,
-                                                  const UNICODE_STRING *section_name, PACTCTX_SECTION_KEYED_DATA data )
+static NTSTATUS check_find_parameters( ULONG flags, const GUID *extension, const void *key, const ACTCTX_SECTION_KEYED_DATA *data )
 {
-    /* Check general parameter combinations */
-    if (!section_name ||  !section_name->Buffer ||
-        (flags & ~FIND_ACTCTX_VALID_MASK) ||
-        ((flags & FIND_ACTCTX_VALID_MASK) && !data) ||
-        (data && data->cbSize < offsetof(ACTCTX_SECTION_KEYED_DATA, ulAssemblyRosterIndex)))
-    {
-        DPRINT1("invalid parameter\n");
-        return STATUS_INVALID_PARAMETER;
-    }
+    ULONG size = offsetof( ACTCTX_SECTION_KEYED_DATA, ulAssemblyRosterIndex );
 
-    /* TODO */
-    if (flags & FIND_ACTCTX_RETURN_FLAGS)
-    {
-        DPRINT1("unknown flags %08x\n", flags);
-        return STATUS_INVALID_PARAMETER;
-    }
+    if (flags & FIND_ACTCTX_RETURN_FLAGS) size = RTL_SIZEOF_THROUGH_FIELD( ACTCTX_SECTION_KEYED_DATA, ulFlags );
+    if (flags & FIND_ACTCTX_RETURN_ASSEMBLY_METADATA) size = RTL_SIZEOF_THROUGH_FIELD( ACTCTX_SECTION_KEYED_DATA, AssemblyMetadata );
 
-    return STATUS_SUCCESS;
+    if (!key || (flags & ~FIND_ACTCTX_VALID_MASK) || (flags && !data) || (data && data->cbSize < size))
+        return STATUS_INVALID_PARAMETER;
+    /* No section has an extension */
+    return extension ? STATUS_SXS_SECTION_NOT_FOUND : STATUS_SUCCESS;
 }
-#endif // __REACTOS__
+#endif // __LIBERNT__
 
 /***********************************************************************
  *		RtlFindActivationContextSectionString (NTDLL.@)
@@ -6793,20 +7136,17 @@ NTSTATUS WINAPI RtlFindActivationContextSectionString( ULONG flags, const GUID *
     PACTCTX_SECTION_KEYED_DATA data = ptr;
     NTSTATUS status = STATUS_SXS_KEY_NOT_FOUND;
     ACTIVATION_CONTEXT *actctx;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
+    static const UNICODE_STRING empty_name = RTL_CONSTANT_STRING( L"" );
     BOOLEAN key_not_found = FALSE;
 #endif
 
     TRACE("%08lx %s %lu %s %p\n", flags, debugstr_guid(guid), section_kind,
           debugstr_us(section_name), data);
 
-#ifdef __REACTOS__
-    status = RtlpFindActivationContextSection_CheckParameters(flags, guid, section_kind, section_name, data);
-    if (!NT_SUCCESS(status))
-    {
-        DPRINT1("RtlFindActivationContextSectionString() failed with status %x\n", status);
-        return status;
-    }
+#ifdef __LIBERNT__
+    if ((status = check_find_parameters( flags, guid, section_name, data ))) return status;
+    if (!section_name->Buffer) section_name = &empty_name;
 
     status = STATUS_SXS_KEY_NOT_FOUND;
 #else
@@ -6826,30 +7166,42 @@ NTSTATUS WINAPI RtlFindActivationContextSectionString( ULONG flags, const GUID *
         WARN("invalid parameter\n");
         return STATUS_INVALID_PARAMETER;
     }
-#endif // __REACTOS__
+#endif // __LIBERNT__
 
     actctx = check_actctx( get_current_actctx_no_addref() );
     if (actctx) status = find_string( actctx, section_kind, section_name, flags, data );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (status == STATUS_SXS_KEY_NOT_FOUND && actctx) key_not_found = TRUE;
 #endif
 
     DPRINT("status %x\n", status);
     if (status != STATUS_SUCCESS)
         status = find_string( process_actctx, section_kind, section_name, flags, data );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (status == STATUS_SXS_KEY_NOT_FOUND) key_not_found = TRUE;
 #endif
 
     if (status != STATUS_SUCCESS)
         status = find_string( implicit_actctx, section_kind, section_name, flags, data );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (status == STATUS_SXS_SECTION_NOT_FOUND && key_not_found) status = STATUS_SXS_KEY_NOT_FOUND;
+#endif
+
+#ifdef __LIBERNT__
+    if (!status && (flags & FIND_ACTCTX_RETURN_FLAGS)) data->ulFlags = 0;
 #endif
 
     DPRINT("RtlFindActivationContextSectionString() returns status %x\n", status);
     return status;
 }
+
+#ifdef __LIBERNT__
+NTSTATUS RtlpFindSystemDllRedirection( const UNICODE_STRING *name, PACTCTX_SECTION_KEYED_DATA data )
+{
+    return find_string( implicit_actctx, ACTIVATION_CONTEXT_SECTION_DLL_REDIRECTION, name,
+                        FIND_ACTCTX_SECTION_KEY_RETURN_ASSEMBLY_METADATA, data );
+}
+#endif
 
 /***********************************************************************
  *		RtlFindActivationContextSectionGuid (NTDLL.@)
@@ -6863,9 +7215,22 @@ NTSTATUS WINAPI RtlFindActivationContextSectionGuid( ULONG flags, const GUID *ex
     ACTCTX_SECTION_KEYED_DATA *data = ptr;
     NTSTATUS status = STATUS_SXS_KEY_NOT_FOUND;
     ACTIVATION_CONTEXT *actctx;
+#ifdef __LIBERNT__
+    ACTCTX_SECTION_KEYED_DATA ignored;
+#endif
 
     TRACE("%08lx %s %lu %s %p\n", flags, debugstr_guid(extguid), section_kind, debugstr_guid(guid), data);
 
+#ifdef __LIBERNT__
+    if ((status = check_find_parameters( flags, extguid, guid, data ))) return status;
+    if (!data)
+    {
+        /* Only asks whether there is one */
+        ignored.cbSize = sizeof(ignored);
+        data = &ignored;
+    }
+    status = STATUS_SXS_KEY_NOT_FOUND;
+#else
     if (extguid)
     {
         FIXME("expected extguid == NULL\n");
@@ -6880,6 +7245,7 @@ NTSTATUS WINAPI RtlFindActivationContextSectionGuid( ULONG flags, const GUID *ex
 
     if (!data || data->cbSize < FIELD_OFFSET(ACTCTX_SECTION_KEYED_DATA, ulAssemblyRosterIndex) || !guid)
         return STATUS_INVALID_PARAMETER;
+#endif
 
     actctx = check_actctx( get_current_actctx_no_addref() );
     if (actctx) status = find_guid( actctx, section_kind, guid, flags, data );
@@ -6890,6 +7256,9 @@ NTSTATUS WINAPI RtlFindActivationContextSectionGuid( ULONG flags, const GUID *ex
     if (status != STATUS_SUCCESS)
         status = find_guid( implicit_actctx, section_kind, guid, flags, data );
 
+#ifdef __LIBERNT__
+    if (!status && (flags & FIND_ACTCTX_RETURN_FLAGS)) data->ulFlags = 0;
+#endif
     return status;
 }
 
@@ -6904,11 +7273,15 @@ NTSTATUS WINAPI RtlQueryActivationContextApplicationSettings( DWORD flags, HANDL
     ACTIVATION_CONTEXT *actctx = handle;
     const WCHAR *res;
 
+#ifdef __LIBERNT__
+    if (!settings) return STATUS_SXS_KEY_NOT_FOUND;
+#else
     if (flags)
     {
         WARN( "unknown flags %08lx\n", flags );
         return STATUS_INVALID_PARAMETER;
     }
+#endif
 
     if (ns)
     {
@@ -6918,7 +7291,11 @@ NTSTATUS WINAPI RtlQueryActivationContextApplicationSettings( DWORD flags, HANDL
             wcscmp( ns, windowsSettings2017NSW ) &&
             wcscmp( ns, windowsSettings2019NSW ) &&
             wcscmp( ns, windowsSettings2020NSW ))
+#ifdef __LIBERNT__
+            return STATUS_SXS_KEY_NOT_FOUND;
+#else
             return STATUS_INVALID_PARAMETER;
+#endif
     }
     else ns = windowsSettings2005NSW;
 
@@ -6933,7 +7310,7 @@ NTSTATUS WINAPI RtlQueryActivationContextApplicationSettings( DWORD flags, HANDL
     return STATUS_SUCCESS;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* Stubs */
 
 NTSTATUS
@@ -7046,4 +7423,4 @@ RtlpFindSystemDefaultActivationContextSectionString(IN ULONG Flags,
     return find_string(implicit_actctx, SectionKind, SectionName, Flags, Data);
 }
 
-#endif // __REACTOS__
+#endif // __LIBERNT__

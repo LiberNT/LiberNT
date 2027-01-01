@@ -411,7 +411,7 @@ Notes:
 
             if (IsVolumeMounted(DeviceExtension->DeviceObject))
             {
-                SET_FLAG(DeviceExtension->DeviceObject->Flags, DO_VERIFY_VOLUME);
+                InterlockedOr((PLONG)&DeviceExtension->DeviceObject->Flags, DO_VERIFY_VOLUME);
             }
 
             // Call error handler with
@@ -501,7 +501,7 @@ Notes:
 
             if (IsVolumeMounted(DeviceExtension->DeviceObject))
             {
-                SET_FLAG(DeviceExtension->DeviceObject->Flags, DO_VERIFY_VOLUME);
+                InterlockedOr((PLONG)&DeviceExtension->DeviceObject->Flags, DO_VERIFY_VOLUME);
             }
             DeviceSetMediaChangeStateEx(DeviceExtension,
                                         MediaPresent,
@@ -2216,7 +2216,7 @@ Return Value:
 
     if(!NT_SUCCESS(status))
     {
-        // NT_ASSERT(FALSE); __REACTOS__ : allow to fail (for 1st stage setup)
+        // NT_ASSERT(FALSE); __LIBERNT__ : allow to fail (for 1st stage setup)
 
         // always take the safe path.  if we can't open the service key, disable autorun
         return TRUE;

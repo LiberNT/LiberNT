@@ -126,7 +126,7 @@ NtUserModifyWindowTouchCapability(
 
     if (((Set | Clear) & ~(W32K_TOUCH_CAPABLE | W32K_TOUCH_FLAGS)) != 0 || (Set & Clear) != 0)
     {
-        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        W32kSetLastError(ERROR_INVALID_FLAGS);
         return FALSE;
     }
 

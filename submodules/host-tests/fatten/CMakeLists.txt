@@ -3,8 +3,8 @@
 # PURPOSE:     FAT image creator host-test build configuration
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 
-set(FATTEN_SOURCE_DIR ${REACTOS_HOST_SOURCE_ROOT}/sdk/tools/fatten)
-set(FATTEN_FATFS_DIR ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/fatfs)
+set(FATTEN_SOURCE_DIR ${LIBERNT_HOST_SOURCE_ROOT}/sdk/tools/fatten)
+set(FATTEN_FATFS_DIR ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/fatfs)
 
 add_executable(fatten_tool
     ${FATTEN_SOURCE_DIR}/fatten.c
@@ -12,7 +12,7 @@ add_executable(fatten_tool
     ${FATTEN_FATFS_DIR}/ff.c
     ${FATTEN_FATFS_DIR}/ffunicode.c)
 target_include_directories(fatten_tool PRIVATE ${FATTEN_SOURCE_DIR} ${FATTEN_FATFS_DIR})
-target_compile_definitions(fatten_tool PRIVATE __REACTOS__ _FILE_OFFSET_BITS=64 _POSIX_C_SOURCE=200809L)
+target_compile_definitions(fatten_tool PRIVATE __LIBERNT__ _FILE_OFFSET_BITS=64 _POSIX_C_SOURCE=200809L)
 target_compile_options(fatten_tool PRIVATE -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer)
 target_link_options(fatten_tool PRIVATE -fsanitize=address,undefined)
 

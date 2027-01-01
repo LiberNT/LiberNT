@@ -19,6 +19,6 @@ if((ARCH STREQUAL "arm64") AND APPLE_SILICON_SUPPORT)
     target_link_libraries(stornvme applertkit fdtdrv)
 endif()
 
-add_cd_file(TARGET stornvme DESTINATION reactos/system32/drivers NO_CAB FOR all)
+add_cd_file(TARGET stornvme DESTINATION libernt/system32/drivers NO_CAB FOR all)
 
 add_driver_inf(stornvme stornvme.inf)

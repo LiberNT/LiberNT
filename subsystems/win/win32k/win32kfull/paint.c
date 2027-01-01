@@ -6,11 +6,14 @@
  */
 
 #include "gdi/gdip.h"
+#include "dpivirt.h"
 
 #define W32K_PAINT_INTERNAL 0x0001UL
 #define W32K_PAINT_ERASE 0x0002UL
 #define W32K_PAINT_DELAYED_ERASE 0x0004UL
 #define W32K_PAINT_NONCLIENT 0x0008UL
+#define W32K_PAINT_PRINTING 0x0010UL
+#define W32K_PAINT_BORDER_ONLY 0x0020UL
 
 #define W32K_UPDATE_NONCLIENT 0x0001UL
 #define W32K_UPDATE_ERASE 0x0002UL
@@ -21,6 +24,7 @@
 #define W32K_UPDATE_NOREGION 0x0040UL
 #define W32K_UPDATE_DELAYED_ERASE 0x0080UL
 #define W32K_UPDATE_CLIPCHILDREN 0x0100UL
+#define W32K_UPDATE_DISPATCHED 0x0200UL
 
 static
 BOOLEAN
@@ -150,9 +154,11 @@ W32kSetUpdateRegion(
     }
 
     W32kRgnFree(&Window->Update);
+    W32kRgnFree(&Window->ParentUpdate);
     if (Had)
         W32kAdjustPaintCount(Window, FALSE);
-    Window->PaintFlags &= ~(W32K_PAINT_ERASE | W32K_PAINT_DELAYED_ERASE | W32K_PAINT_NONCLIENT);
+    /* The frame stays to be painted along with the next part of the window that is, until RDW_NOFRAME or a paint */
+    Window->PaintFlags &= ~(W32K_PAINT_ERASE | W32K_PAINT_DELAYED_ERASE | W32K_PAINT_BORDER_ONLY);
     if (Region != NULL)
         W32kRgnFree(Region);
     ASSERT(!W32kHasUpdate(Window));
@@ -174,34 +180,74 @@ W32kAddUpdateRegion(
 }
 
 static
+VOID
+W32kAddParentUpdate(
+    _Inout_ PW32K_WINDOW Window,
+    _In_ const W32K_RGN *Region)
+{
+    W32K_RGN Mapped;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Window->Class == NULL || !(Window->Class->Style & CS_PARENTDC) ||
+        (Window->Style & (WS_CHILD | WS_POPUP)) != WS_CHILD)
+    {
+        return;
+    }
+    W32kRgnInitialize(&Mapped);
+    if (W32kRgnCopy(&Mapped, Region))
+    {
+        W32kRgnOffset(&Mapped, Window->ClientRect.left - Window->WindowRect.left,
+                      Window->ClientRect.top - Window->WindowRect.top);
+        W32kRgnCombine(&Window->ParentUpdate, &Window->ParentUpdate, &Mapped, RGN_OR);
+    }
+    W32kRgnFree(&Mapped);
+}
+
+/* Cuts a screen rectangle to what the windows above this one in the tree show of it */
+static
+BOOLEAN
+W32kClipToParents(
+    _In_ PW32K_WINDOW Window,
+    _Inout_ PRECT Visible)
+{
+    PW32K_WINDOW Parent;
+
+    ASSERT(W32kIsUserLocked());
+
+    if (Window->PaintFlags & W32K_PAINT_PRINTING)
+        return TRUE;
+    if (!(Window->Style & WS_VISIBLE) || (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
+        return FALSE;
+    if (W32kIsDesktopWindow(Window))
+        return TRUE;
+    for (Parent = Window->Parent;; Parent = Parent->Parent)
+    {
+        if (Parent == NULL || (Parent->Flags & W32K_WINDOW_MESSAGE))
+            return FALSE;
+        if (W32kIsDesktopWindow(Parent))
+            return TRUE;
+        if (!(Parent->Style & WS_VISIBLE) || (Parent->Style & WS_MINIMIZE))
+            return FALSE;
+        if (!W32kIntersectPaintRect(Visible, Visible, &Parent->ClientRect))
+            return FALSE;
+        if (!W32kIntersectPaintRect(Visible, Visible, &Parent->WindowRect))
+            return FALSE;
+    }
+}
+
+static
 BOOLEAN
 W32kPaintVisibleRect(
     _In_ PW32K_WINDOW Window,
     _In_ BOOLEAN Frame,
     _Out_ PRECT Rect)
 {
-    PW32K_WINDOW Parent;
     RECT Visible = Frame ? Window->WindowRect : Window->ClientRect;
 
     RtlZeroMemory(Rect, sizeof(*Rect));
-    if (!(Window->Style & WS_VISIBLE) || (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
+    if (!W32kClipToParents(Window, &Visible))
         return FALSE;
-    if (!W32kIsDesktopWindow(Window))
-    {
-        for (Parent = Window->Parent;; Parent = Parent->Parent)
-        {
-            if (Parent == NULL || (Parent->Flags & W32K_WINDOW_MESSAGE))
-                return FALSE;
-            if (W32kIsDesktopWindow(Parent))
-                break;
-            if (!(Parent->Style & WS_VISIBLE) || (Parent->Style & WS_MINIMIZE))
-                return FALSE;
-            if (!W32kIntersectPaintRect(&Visible, &Visible, &Parent->ClientRect))
-                return FALSE;
-            if (!W32kIntersectPaintRect(&Visible, &Visible, &Parent->WindowRect))
-                return FALSE;
-        }
-    }
     W32kOffsetRect(&Visible, -Window->WindowRect.left, -Window->WindowRect.top);
     *Rect = Visible;
     return TRUE;
@@ -245,21 +291,39 @@ W32kCropRegionToWindow(
 }
 
 static
+BOOLEAN
+W32kIsClientEmpty(
+    _In_ PW32K_WINDOW Window)
+{
+    return Window->ClientRect.left >= Window->ClientRect.right || Window->ClientRect.top >= Window->ClientRect.bottom;
+}
+
+static
 VOID
 W32kValidateNonClient(
     _Inout_ PW32K_WINDOW Window)
 {
     W32K_RGN Client;
+    RECT Whole;
     RECT Rect;
 
     if (!W32kHasUpdate(Window))
         return;
     Rect = Window->ClientRect;
     W32kOffsetRect(&Rect, -Window->WindowRect.left, -Window->WindowRect.top);
+    Whole = Window->WindowRect;
+    W32kOffsetRect(&Whole, -Window->WindowRect.left, -Window->WindowRect.top);
+    Window->PaintFlags &= ~W32K_PAINT_NONCLIENT;
+    /* A window without a client area still gets WM_PAINT when all of it is invalid */
+    if (W32kIsClientEmpty(Window) && !(Window->PaintFlags & W32K_PAINT_BORDER_ONLY) &&
+        W32kRgnComplexity(&Window->Update) == SIMPLEREGION &&
+        RtlEqualMemory(&Window->Update.Extents, &Whole, sizeof(Whole)))
+    {
+        return;
+    }
     W32kRgnInitialize(&Client);
     if (W32kRgnCombineRect(&Client, &Window->Update, &Rect, RGN_AND))
         W32kSetUpdateRegion(Window, &Client);
-    Window->PaintFlags &= ~W32K_PAINT_NONCLIENT;
 }
 
 static
@@ -269,6 +333,7 @@ W32kValidateWholeWindow(
 {
     W32kSetUpdateRegion(Window, NULL);
     W32kSetInternalPaint(Window, FALSE);
+    Window->PaintFlags &= ~W32K_PAINT_NONCLIENT;
 }
 
 static
@@ -365,15 +430,24 @@ W32kRedrawWindowLocked(
     W32K_RGN Crop;
     W32K_RGN ChildRegion;
     RECT ChildRect;
+    BOOLEAN TopLevel;
 
     ASSERT(W32kIsUserLockedExclusive());
 
     if (Flags & RDW_INVALIDATE)
     {
-        if (!W32kCropRegionToWindow(Window, Region, (Flags & RDW_FRAME) != 0, &Crop))
+        /* A region may lie in the border of a top-level window, and of a child window only with RDW_FRAME */
+        TopLevel = Window->Parent == NULL || W32kIsDesktopWindow(Window->Parent);
+        if (!W32kCropRegionToWindow(Window, Region,
+                                    (Flags & RDW_FRAME) || (TopLevel && (Region != NULL || W32kIsClientEmpty(Window))), &Crop))
+        {
             return;
+        }
         if (!W32kAddUpdateRegion(Window, &Crop))
             return;
+        Window->PaintFlags &= ~W32K_PAINT_BORDER_ONLY;
+        if (Nested && Region != NULL)
+            W32kAddParentUpdate(Window, Region);
         if (Flags & RDW_FRAME)
             Window->PaintFlags |= W32K_PAINT_NONCLIENT;
         if (Flags & RDW_ERASE)
@@ -384,10 +458,18 @@ W32kRedrawWindowLocked(
         if (Region == NULL && (Flags & RDW_NOFRAME))
         {
             W32kSetUpdateRegion(Window, NULL);
+            Window->PaintFlags &= ~W32K_PAINT_NONCLIENT;
         }
         else if (W32kHasUpdate(Window))
         {
-            if (W32kCropRegionToWindow(Window, Region, Nested, &Crop))
+            if (Region == NULL && W32kIsClientEmpty(Window))
+            {
+                if (Window->PaintFlags & W32K_PAINT_NONCLIENT)
+                    Window->PaintFlags |= W32K_PAINT_BORDER_ONLY;
+                else
+                    W32kSetUpdateRegion(Window, NULL);
+            }
+            else if (W32kCropRegionToWindow(Window, Region, Nested, &Crop))
             {
                 if (!W32kRgnCombine(&Crop, &Window->Update, &Crop, RGN_DIFF))
                 {
@@ -395,12 +477,15 @@ W32kRedrawWindowLocked(
                     return;
                 }
                 W32kSetUpdateRegion(Window, &Crop);
+                W32kRgnFree(&Window->ParentUpdate);
             }
             if (Flags & RDW_NOFRAME)
                 W32kValidateNonClient(Window);
             if (Flags & RDW_NOERASE)
                 Window->PaintFlags &= ~(W32K_PAINT_ERASE | W32K_PAINT_DELAYED_ERASE);
         }
+        if (Flags & RDW_NOFRAME)
+            Window->PaintFlags &= ~W32K_PAINT_NONCLIENT;
     }
 
     if (Flags & RDW_INTERNALPAINT)
@@ -521,7 +606,7 @@ W32kGetWindowUpdateFlags(
     PW32K_WINDOW FromSibling = NULL;
     ULONG Result;
 
-    if (!W32kIsPaintVisible(Window))
+    if (!W32kIsPaintVisible(Window) && !(Window->PaintFlags & W32K_PAINT_PRINTING))
         return 0;
     for (Current = FromChild; Current != NULL; Current = Current->Parent)
     {
@@ -531,7 +616,7 @@ W32kGetWindowUpdateFlags(
             break;
     }
 
-    if ((Flags & W32K_UPDATE_NONCLIENT) && !(Flags & (W32K_UPDATE_PAINT | W32K_UPDATE_INTERNALPAINT)))
+    if ((Flags & W32K_UPDATE_NONCLIENT) && !(Flags & (W32K_UPDATE_PAINT | W32K_UPDATE_INTERNALPAINT | W32K_UPDATE_DISPATCHED)))
     {
         for (Current = Window->Parent; Current != NULL; Current = Current->Parent)
         {
@@ -650,8 +735,12 @@ W32kGetUpdateRegion(
     }
     else
     {
-        if (*Flags & W32K_UPDATE_NONCLIENT)
+        /* After an ignored WM_PAINT what is invalid outside the client area stays, unless the frame was to be painted */
+        if ((*Flags & W32K_UPDATE_NONCLIENT) &&
+            (!(Requested & W32K_UPDATE_DISPATCHED) || (Found->PaintFlags & W32K_PAINT_NONCLIENT)))
+        {
             W32kValidateNonClient(Found);
+        }
         if (*Flags & W32K_UPDATE_ERASE)
         {
             Found->PaintFlags &= ~(W32K_PAINT_ERASE | W32K_PAINT_DELAYED_ERASE);
@@ -706,6 +795,7 @@ W32kSendNcPaint(
     PW32K_WINDOW Target;
     W32K_RGN Whole;
     RECT Box;
+    RECT Visible;
     HRGN Handle = NULL;
     WPARAM Wparam = 0;
     BOOLEAN NonClient = FALSE;
@@ -737,7 +827,10 @@ W32kSendNcPaint(
             return FALSE;
         }
         NonClient = TRUE;
-        if (Type == SIMPLEREGION && RtlEqualMemory(&Box, &Window->WindowRect, sizeof(Box)))
+        /* The region of a window that shrank can reach past the window, and the part outside the parents does not count */
+        Visible = Window->WindowRect;
+        if (Type == SIMPLEREGION && W32kClipToParents(Window, &Visible) && Box.left <= Visible.left &&
+            Box.top <= Visible.top && Box.right >= Visible.right && Box.bottom >= Visible.bottom)
             Wparam = 1;
     }
     else
@@ -765,18 +858,58 @@ W32kSendNcPaint(
 
 static
 BOOLEAN
+W32kIsWholeClientArea(
+    _In_ PW32K_WINDOW Window,
+    _In_ const W32K_RGN *Region)
+{
+    BOOLEAN Whole;
+    W32K_RGN Area;
+    RECT Rect;
+
+    ASSERT(W32kIsUserLocked());
+
+    W32kClientAreaRect(Window, &Rect);
+    if (Rect.left >= Rect.right || Rect.top >= Rect.bottom)
+        return FALSE;
+    W32kRgnInitialize(&Area);
+    W32kRgnSetRect(&Area, Rect.left, Rect.top, Rect.right, Rect.bottom);
+    Whole = W32kRgnEqual(&Area, Region);
+    W32kRgnFree(&Area);
+    return Whole;
+}
+
+static
+VOID
+W32kLogicalClientSize(
+    _In_ PW32K_WINDOW Window,
+    _Out_ PRECT Area)
+{
+    ULONG Dpi = W32kWindowVirtualDpi(Window);
+
+    *Area = Window->ClientRect;
+    if (Dpi != 0)
+        W32kDpiRectToLogical(Area, Dpi);
+    W32kOffsetRect(Area, -Area->left, -Area->top);
+}
+
+static
+BOOLEAN
 W32kSendErase(
     _In_ PW32K_WINDOW Window,
     _In_ ULONG Flags,
     _Inout_ PW32K_RGN Client,
+    _In_opt_ const W32K_RGN *Outer,
     _Out_opt_ PRECT ClipRect,
     _Out_opt_ HDC *DcResult)
 {
     BOOLEAN NeedErase = (Flags & W32K_UPDATE_DELAYED_ERASE) != 0;
     HRGN Handle = NULL;
     HDC Dc = NULL;
+    BOOLEAN Whole = FALSE;
+    BOOLEAN Reaches = FALSE;
     ULONG DcxFlags;
     RECT Dummy;
+    RECT Area;
     INT Type;
 
     if (ClipRect == NULL)
@@ -790,14 +923,45 @@ W32kSendErase(
         DcxFlags = DCX_INTERSECTRGN | W32K_DCX_USESTYLE;
         if (Window->Style & WS_MINIMIZE)
             DcxFlags |= DCX_WINDOW;
-        Handle = W32kCreatePaintRegion(Client);
-        if (Handle != NULL)
-            Dc = W32kGetDcEx(Window, Handle, DcxFlags);
+        /* The DC of a window that paints all of its client area has no clip: it follows the size of the window, and
+         * the DC of a CS_PARENTDC window reaches the client area of the parent */
+        /* FIXME: an update rectangle past the client area is cut off when it is added, so it cannot grow back */
+        Whole = DcResult != NULL && !(DcxFlags & DCX_WINDOW) && W32kIsWholeClientArea(Window, Client);
+        if (Whole)
+        {
+            Dc = W32kGetDcEx(Window, NULL, DcxFlags & ~DCX_INTERSECTRGN);
+        }
+        else
+        {
+            Reaches = Outer != NULL && Outer->Count != 0 && Client->Count != 0 && !(DcxFlags & DCX_WINDOW) &&
+                      W32kRgnCombine(Client, Client, Outer, RGN_OR);
+            Handle = W32kCreatePaintRegion(Client);
+            if (Handle != NULL)
+                Dc = W32kGetDcEx(Window, Handle, DcxFlags);
+        }
         if (Dc != NULL)
         {
             Type = W32kGetAppClipBox(Dc, ClipRect, NULL);
-            if ((Flags & W32K_UPDATE_ERASE) && Type != NULLREGION && Type != ERROR)
+            if ((Whole || Reaches) && Type != ERROR && (Window->Class->Style & CS_PARENTDC))
+            {
+                W32kLogicalClientSize(Window, &Area);
+                ClipRect->left = max(ClipRect->left, Area.left);
+                ClipRect->top = max(ClipRect->top, Area.top);
+                ClipRect->right = min(ClipRect->right, Area.right);
+                ClipRect->bottom = min(ClipRect->bottom, Area.bottom);
+                if (ClipRect->left >= ClipRect->right || ClipRect->top >= ClipRect->bottom)
+                {
+                    RtlZeroMemory(ClipRect, sizeof(*ClipRect));
+                    Type = NULLREGION;
+                }
+            }
+            /* Outside of BeginPaint a window is told to erase also when only its frame changed or its children cover it,
+             * except for a minimized one */
+            if ((Flags & W32K_UPDATE_ERASE) && Type != ERROR &&
+                (Type != NULLREGION || (DcResult == NULL && !(Window->Style & WS_MINIMIZE))))
+            {
                 NeedErase = W32kSendMessage(Window, WM_ERASEBKGND, (WPARAM)Dc, 0, FALSE) == 0;
+            }
             if (DcResult == NULL)
                 W32kReleaseDc(Dc, TRUE);
         }
@@ -810,7 +974,6 @@ W32kSendErase(
     return NeedErase;
 }
 
-static
 VOID
 W32kEraseNow(
     _In_ PW32K_WINDOW Window,
@@ -821,6 +984,7 @@ W32kEraseNow(
     PW32K_WINDOW Child = NULL;
     PW32K_WINDOW Probe;
     BOOLEAN NeedErase = FALSE;
+    BOOLEAN Gone;
     W32K_RGN Client;
     ULONG Flags;
     ULONG ProbeFlags;
@@ -853,9 +1017,10 @@ W32kEraseNow(
         if (!W32kSendNcPaint(Window, &Child, &Flags, &Client))
             break;
         W32kThreadLock(Child, &ChildLock);
-        NeedErase = W32kSendErase(Child, Flags, &Client, NULL, NULL);
+        NeedErase = W32kSendErase(Child, Flags, &Client, NULL, NULL, NULL);
+        Gone = !W32kWindowAlive(Child);
         W32kThreadUnlock(&ChildLock);
-        if (Child->Flags & W32K_WINDOW_KERNEL_DESTROYED)
+        if (Gone)
             break;
         if (Flags == 0)
             break;
@@ -874,6 +1039,7 @@ W32kUpdateNow(
     W32K_THREAD_LOCK WindowLock;
     W32K_THREAD_LOCK ChildLock;
     PW32K_WINDOW Child = NULL;
+    BOOLEAN Gone;
     ULONG Flags;
 
     ASSERT(W32kIsUserLockedExclusive());
@@ -885,19 +1051,53 @@ W32kUpdateNow(
     while (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
     {
         Flags = W32K_UPDATE_PAINT | W32K_UPDATE_INTERNALPAINT | W32K_UPDATE_NOREGION;
-        if (RdwFlags & RDW_NOCHILDREN)
-            Flags |= W32K_UPDATE_NOCHILDREN;
-        else if (RdwFlags & RDW_ALLCHILDREN)
-            Flags |= W32K_UPDATE_ALLCHILDREN;
+        Flags |= (RdwFlags & RDW_NOCHILDREN) ? W32K_UPDATE_NOCHILDREN : W32K_UPDATE_ALLCHILDREN;
         if (!W32kGetUpdateRegion(Window, Child, &Flags, &Child, NULL) || Flags == 0)
             break;
         W32kThreadLock(Child, &ChildLock);
         W32kSendMessage(Child, WM_PAINT, 0, 0, FALSE);
+        if (W32kIsPaintThread(Child))
+            W32kPaintAfterDispatch(Child);
+        Gone = !W32kWindowAlive(Child);
         W32kThreadUnlock(&ChildLock);
-        if ((RdwFlags & RDW_NOCHILDREN) || (Child->Flags & W32K_WINDOW_KERNEL_DESTROYED))
+        if ((RdwFlags & RDW_NOCHILDREN) || Gone)
             break;
     }
     W32kThreadUnlock(&WindowLock);
+}
+
+static
+VOID
+W32kAnnounceDisplayChange(
+    _In_ PW32K_DESKTOP Desktop,
+    _In_ ULONG BitsPerPixel,
+    _In_ ULONG Width,
+    _In_ ULONG Height)
+{
+    PW32K_WINDOW Window;
+    W32K_POOL_LOCK HandlesLock;
+    HWND *Handles;
+    ULONG Count;
+    ULONG Index;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Desktop == W32kGetInputDesktop());
+    ASSERT(Width <= MAXUSHORT);
+    ASSERT(Height <= MAXUSHORT);
+
+    Count = W32kSnapshotTopLevel(Desktop, &Handles, &HandlesLock);
+    for (Index = 0; Index < Count; Index++)
+    {
+        Window = W32kValidateWindow(Handles[Index]);
+        if (Window == NULL || Window->Thread == NULL || (Window->BehaviorFlags & W32K_BEHAVIOR_DISPLAY_CHANGE_SUPPRESSED))
+            continue;
+        /* FIXME: the message is sent without waiting for each window to handle it */
+        W32kQueueDpiFollow(Window);
+        W32kSendNotifyMessage(Handles[Index], WM_DISPLAYCHANGE, BitsPerPixel, MAKELPARAM((WORD)Width, (WORD)Height));
+    }
+    if (Handles != NULL)
+        W32kFreeSnapshot(Handles, &HandlesLock);
 }
 
 /* SwitchDesktop shows the desktop: everything on it repaints, and the windows of the other desktops leave the screen */
@@ -906,6 +1106,7 @@ NTAPI
 W32kInputDesktopSwitched(
     _In_ PW32K_DESKTOP Desktop)
 {
+    PW32K_FULL_DESKTOP FullDesktop;
     PW32K_WINDOW Window;
 
     PAGED_CODE();
@@ -913,11 +1114,19 @@ W32kInputDesktopSwitched(
     ASSERT(Desktop == W32kGetInputDesktop());
 
     W32kInvalidateDces();
+    W32kDesktopSwitchRight();
     if (Desktop->FullState == NULL)
         return;
     Window = W32kGetDesktopWindow(Desktop);
     if (Window != NULL)
         W32kRedrawWindow(Window, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+    W32kMoveForegroundToDesktop(Desktop);
+    /* The calls above can drop the lock, and the input can have left again */
+    FullDesktop = Desktop->FullState;
+    if (Desktop != W32kGetInputDesktop() || FullDesktop == NULL || !FullDesktop->DisplayChangePending)
+        return;
+    FullDesktop->DisplayChangePending = FALSE;
+    W32kAnnounceDisplayChange(Desktop, FullDesktop->ChangedBitsPerPixel, FullDesktop->ChangedWidth, FullDesktop->ChangedHeight);
 }
 
 /* SetSysColors sends WM_SYSCOLORCHANGE to the top-level windows of each desktop; the shown one repaints, the others when switched to */
@@ -940,21 +1149,55 @@ W32kSysColorsSet(
         W32kRedrawWindow(DesktopWindow, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
 }
 
+/* The compositor keeps the pictures of the windows across a mode change of the same depth: only what has none is drawn again */
+static
+VOID
+W32kRedrawChangedScreen(
+    _In_ PW32K_DESKTOP Desktop,
+    _In_ PW32K_WINDOW DesktopWindow,
+    _In_ BOOLEAN DepthChanged)
+{
+    W32K_POOL_LOCK HandlesLock;
+    PW32K_WINDOW Window;
+    HWND *Handles;
+    ULONG Count;
+    ULONG Index;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(DesktopWindow->Flags & W32K_WINDOW_DESKTOP);
+
+    if (DepthChanged || !W32kIsCompositorAttached())
+    {
+        W32kRedrawWindow(DesktopWindow, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+        return;
+    }
+    W32kCompositionDisplayChanged();
+    W32kRedrawWindow(DesktopWindow, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_NOCHILDREN);
+    Count = W32kSnapshotTopLevel(Desktop, &Handles, &HandlesLock);
+    for (Index = 0; Index < Count; Index++)
+    {
+        Window = W32kValidateWindow(Handles[Index]);
+        if (Window != NULL && (Window->Style & WS_VISIBLE) && Window->Redirection == NULL && W32kIsRedirectedTopLevel(Window))
+            W32kRedrawWindow(Window, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+    }
+    if (Handles != NULL)
+        W32kFreeSnapshot(Handles, &HandlesLock);
+}
+
 /* A display mode change: the desktop window takes the new screen and its top-level windows hear of it */
 VOID
 NTAPI
 W32kDesktopDisplayChanged(
     _In_ PW32K_DESKTOP Desktop,
     _In_ ULONG BitsPerPixel,
+    _In_ BOOLEAN DepthChanged,
     _In_ ULONG Width,
-    _In_ ULONG Height)
+    _In_ ULONG Height,
+    _In_opt_ const W32K_OLD_MONITORS *Old)
 {
+    PW32K_FULL_DESKTOP FullDesktop;
     PW32K_WINDOW DesktopWindow;
-    PW32K_WINDOW Window;
-    W32K_POOL_LOCK HandlesLock;
-    HWND *Handles;
-    ULONG Count;
-    ULONG Index;
     RECT Screen;
 
     PAGED_CODE();
@@ -967,26 +1210,28 @@ W32kDesktopDisplayChanged(
     DesktopWindow = W32kGetDesktopWindow(Desktop);
     if (DesktopWindow == NULL)
         return;
+    W32kFlipDisplayChanged();
     W32kGetScreenRect(&Screen);
     DesktopWindow->WindowRect = Screen;
     DesktopWindow->ClientRect = Screen;
     W32kUpdateWindowView(DesktopWindow);
     W32kInvalidateDces();
-    W32kRefitMaximizedWindows(Desktop);
-    Count = W32kSnapshotTopLevel(Desktop, &Handles, &HandlesLock);
-    for (Index = 0; Index < Count; Index++)
+    W32kMoveWindowsWithDisplays(Desktop, Old);
+    FullDesktop = Desktop->FullState;
+    if (FullDesktop == NULL)
+        return;
+    if (Desktop != W32kGetInputDesktop())
     {
-        Window = W32kValidateWindow(Handles[Index]);
-        if (Window == NULL || Window->Thread == NULL || (Window->BehaviorFlags & W32K_BEHAVIOR_DISPLAY_CHANGE_SUPPRESSED))
-            continue;
-        /* FIXME: the message is sent without waiting for each window to handle it */
-        W32kSendNotifyMessage(Handles[Index], WM_DISPLAYCHANGE, BitsPerPixel, MAKELPARAM((WORD)Width, (WORD)Height));
+        FullDesktop->ChangedBitsPerPixel = BitsPerPixel;
+        FullDesktop->ChangedWidth = Width;
+        FullDesktop->ChangedHeight = Height;
+        FullDesktop->DisplayChangePending = TRUE;
+        return;
     }
-    if (Handles != NULL)
-        W32kFreeSnapshot(Handles, &HandlesLock);
+    W32kAnnounceDisplayChange(Desktop, BitsPerPixel, Width, Height);
     DesktopWindow = W32kGetDesktopWindow(Desktop);
     if (DesktopWindow != NULL && Desktop == W32kGetInputDesktop())
-        W32kRedrawWindow(DesktopWindow, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+        W32kRedrawChangedScreen(Desktop, DesktopWindow, DepthChanged);
 }
 
 VOID
@@ -1005,6 +1250,28 @@ W32kRedrawWindow(
         W32kUpdateNow(Window, Flags);
     else if (Flags & RDW_ERASENOW)
         W32kEraseNow(Window, Flags);
+}
+
+/* The desktop thread owns the windows of every desktop, not only of the one it is on */
+static
+PW32K_WINDOW
+W32kFindDesktopToRepaint(
+    _In_ PW32K_THREAD W32Thread)
+{
+    PW32K_DESKTOP Desktop;
+    PW32K_WINDOW Window;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    for (Desktop = W32kNextDesktop(W32Thread->Desktop); Desktop != W32Thread->Desktop; Desktop = W32kNextDesktop(Desktop))
+    {
+        if (Desktop->FullState == NULL)
+            continue;
+        Window = W32kGetDesktopWindow(Desktop);
+        if (Window != NULL && Window->Thread == W32Thread && W32kNeedsRepaint(Window))
+            return Window;
+    }
+    return NULL;
 }
 
 PW32K_WINDOW
@@ -1027,6 +1294,8 @@ W32kFindWindowToRepaint(
         Found = Desktop;
     else
         Found = W32kFindChildToRepaint(Desktop, W32Thread);
+    if (Found == NULL && W32kThreadQueue(W32Thread)->PaintCount != 0)
+        Found = W32kFindDesktopToRepaint(W32Thread);
 
     if (Found != NULL && Parent != NULL)
     {
@@ -1093,12 +1362,52 @@ W32kShowPaintCaret(
     W32kShowWindowCaret(Window);
 }
 
+/* A visible window of the tree has pixels its program has not painted yet */
+BOOLEAN
+W32kTreeAwaitsPaint(
+    _In_ PW32K_WINDOW Window)
+{
+    PW32K_WINDOW Current = Window;
+    PLIST_ENTRY Next;
+
+    ASSERT(W32kIsUserLocked());
+
+    for (;;)
+    {
+        ASSERT(Current != NULL);
+        if (Current->Style & WS_VISIBLE)
+        {
+            if (W32kHasUpdate(Current))
+                return TRUE;
+            if (!IsListEmpty(&Current->Children))
+            {
+                Current = CONTAINING_RECORD(Current->Children.Flink, W32K_WINDOW, SiblingLink);
+                continue;
+            }
+        }
+        while (Current != Window)
+        {
+            Next = Current->SiblingLink.Flink;
+            if (Next != &Current->Parent->Children)
+            {
+                Current = CONTAINING_RECORD(Next, W32K_WINDOW, SiblingLink);
+                break;
+            }
+            Current = Current->Parent;
+        }
+        if (Current == Window)
+            return FALSE;
+    }
+}
+
 HDC
 W32kBeginPaint(
     _Inout_ PW32K_WINDOW Window,
     _Out_ PPAINTSTRUCT Paint)
 {
     W32K_RGN Client;
+    W32K_RGN Outer;
+    W32K_RGN Added;
     ULONG Flags = W32K_UPDATE_NONCLIENT | W32K_UPDATE_ERASE | W32K_UPDATE_PAINT | W32K_UPDATE_INTERNALPAINT |
                   W32K_UPDATE_NOCHILDREN;
     HDC Dc;
@@ -1110,20 +1419,43 @@ W32kBeginPaint(
     /* The caret of the window stays hidden while it paints; EndPaint shows it again */
     if (!(Window->Flags & W32K_WINDOW_PAINT_HID_CARET) && W32kHideWindowCaret(Window))
         Window->Flags |= W32K_WINDOW_PAINT_HID_CARET;
+    W32kRgnInitialize(&Outer);
+    if (W32kRgnCopy(&Outer, &Window->ParentUpdate))
+        W32kRgnOffset(&Outer, Window->WindowRect.left, Window->WindowRect.top);
     if (!W32kSendNcPaint(Window, NULL, &Flags, &Client))
     {
+        W32kRgnFree(&Outer);
         W32kShowPaintCaret(Window);
         return NULL;
     }
     if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
     {
+        W32kRgnFree(&Outer);
         W32kRgnFree(&Client);
         W32kShowPaintCaret(Window);
         W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return NULL;
     }
-    Paint->fErase = W32kSendErase(Window, Flags, &Client, &Paint->rcPaint, &Dc);
+    /* What the frame's own paint invalidates belongs to this paint, or a window that redraws there would never be done */
+    if ((Flags & W32K_UPDATE_NONCLIENT) && W32kHasUpdate(Window))
+    {
+        W32kRgnInitialize(&Added);
+        if (W32kRgnCopy(&Added, &Window->Update))
+        {
+            W32kRgnOffset(&Added, Window->WindowRect.left, Window->WindowRect.top);
+            if (W32kRgnCombineRect(&Added, &Added, &Window->ClientRect, RGN_AND))
+                W32kRgnCombine(&Client, &Client, &Added, RGN_OR);
+        }
+        W32kRgnFree(&Added);
+        if (Window->PaintFlags & W32K_PAINT_ERASE)
+            Flags |= W32K_UPDATE_ERASE;
+        W32kValidateWholeWindow(Window);
+    }
+    Paint->fErase = W32kSendErase(Window, Flags, &Client, &Outer, &Paint->rcPaint, &Dc);
+    W32kRgnFree(&Outer);
     Paint->hdc = Dc;
+    if (Dc != NULL && !(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
+        W32kCompositionPaintOpened(Window);
     return Dc;
 }
 
@@ -1138,14 +1470,33 @@ W32kEndPaint(
 
     if (Dc != NULL)
         W32kReleaseDc(Dc, TRUE);
+    W32kCompositionPaintClosed(Window);
     W32kShowPaintCaret(Window);
+}
+
+/* A window whose update region lies outside its client area still erases, with nothing to draw on */
+static
+VOID
+W32kEraseOutside(
+    _In_ PW32K_WINDOW Window)
+{
+    HDC Dc;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Dc = W32kGetDcEx(Window, NULL, DCX_CACHE | W32K_DCX_USESTYLE);
+    if (Dc == NULL)
+        return;
+    W32kSendMessage(Window, WM_ERASEBKGND, (WPARAM)Dc, 0, FALSE);
+    W32kReleaseDc(Dc, TRUE);
 }
 
 VOID
 W32kPaintAfterDispatch(
     _Inout_ PW32K_WINDOW Window)
 {
-    ULONG Flags = W32K_UPDATE_NOCHILDREN | W32K_UPDATE_NONCLIENT | W32K_UPDATE_ERASE;
+    ULONG Flags = W32K_UPDATE_NOCHILDREN | W32K_UPDATE_NONCLIENT | W32K_UPDATE_ERASE | W32K_UPDATE_DISPATCHED;
+    BOOLEAN Erase;
     W32K_RGN Client;
 
     PAGED_CODE();
@@ -1153,6 +1504,12 @@ W32kPaintAfterDispatch(
 
     if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
         return;
+    /* A frame that waits to be painted is forgotten once the window has validated all of itself */
+    if (!W32kHasUpdate(Window))
+    {
+        Window->PaintFlags &= ~W32K_PAINT_NONCLIENT;
+        return;
+    }
     if (!W32kSendNcPaint(Window, NULL, &Flags, &Client))
         return;
     if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
@@ -1160,11 +1517,26 @@ W32kPaintAfterDispatch(
         W32kRgnFree(&Client);
         return;
     }
-    if (W32kSendErase(Window, Flags, &Client, NULL, NULL) && !(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
+    Erase = (Flags & W32K_UPDATE_ERASE) != 0;
+    if (Erase && Client.Count == 0 && Window->ClientRect.left < Window->ClientRect.right &&
+        Window->ClientRect.top < Window->ClientRect.bottom)
+    {
+        W32kEraseOutside(Window);
+        Flags &= ~W32K_UPDATE_ERASE;
+        if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
+        {
+            W32kRgnFree(&Client);
+            return;
+        }
+    }
+    if (W32kSendErase(Window, Flags, &Client, NULL, NULL, NULL) && !(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
     {
         Flags = W32K_UPDATE_DELAYED_ERASE | W32K_UPDATE_NOREGION;
         W32kGetUpdateRegion(Window, NULL, &Flags, &Window, NULL);
     }
+    /* Once the window was erased, the part of the update region outside its client area is gone */
+    if (Erase && !(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
+        W32kValidateNonClient(Window);
 }
 
 VOID
@@ -1188,17 +1560,158 @@ W32kValidateWindowTree(
     W32kValidateChildren(Window);
 }
 
+/* Moves the pixels of the window that stay valid to their new place, and returns where they are, in screen coordinates.
+ * Valid[0] is the new place, Valid[1] the old one, of the same size */
+static
+VOID
+W32kKeepWindowBits(
+    _In_ PW32K_WINDOW Window,
+    _In_ const RECT *OldWindow,
+    _In_ const W32K_RGN *OldVisible,
+    _In_ const W32K_RGN *NewVisible,
+    _In_reads_(2) const RECT *Valid,
+    _Inout_ PW32K_RGN Kept)
+{
+    PW32K_WINDOW TopLevel = W32kRedirectionTopLevel(Window);
+    PW32K_WINDOW Holder = Window->Parent;
+    W32K_RGN Clip;
+    RECT Source = Valid[1];
+    LONG Dx = Valid[0].left - Valid[1].left;
+    LONG Dy = Valid[0].top - Valid[1].top;
+    LONG SurfaceDx = Dx;
+    LONG SurfaceDy = Dy;
+    BOOL Copied;
+    HDC Dc;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Kept->Count == 0);
+    ASSERT(Valid[0].right - Valid[0].left == Valid[1].right - Valid[1].left);
+    ASSERT(Valid[0].bottom - Valid[0].top == Valid[1].bottom - Valid[1].top);
+
+    if (TopLevel == Window && W32kIsRedirectedTopLevel(Window))
+    {
+        /* The new bitmap of a window starts with the top left part of the old one that fits into it */
+        Holder = Window;
+        SurfaceDx -= Window->WindowRect.left - OldWindow->left;
+        SurfaceDy -= Window->WindowRect.top - OldWindow->top;
+        Source.right = min(Source.right, OldWindow->left + (Window->WindowRect.right - Window->WindowRect.left));
+        Source.bottom = min(Source.bottom, OldWindow->top + (Window->WindowRect.bottom - Window->WindowRect.top));
+    }
+    if (Holder == NULL || Source.left >= Source.right || Source.top >= Source.bottom)
+        return;
+    /* FIXME: a mirrored window repaints as a whole */
+    if (W32kIsMirroredWindow(Window) || W32kIsMirroredWindow(Holder))
+        return;
+    /* The pixels of a transparent window are those of the windows below it */
+    if ((Window->ExStyle & WS_EX_TRANSPARENT) && Holder != Window && (Dx != 0 || Dy != 0))
+        return;
+
+    if (!W32kRgnCombineRect(Kept, OldVisible, &Source, RGN_AND))
+    {
+        W32kRgnFree(Kept);
+        return;
+    }
+    W32kRgnOffset(Kept, Dx, Dy);
+    if (!W32kRgnCombineRect(Kept, Kept, &Valid[0], RGN_AND) || !W32kRgnCombine(Kept, Kept, NewVisible, RGN_AND))
+    {
+        W32kRgnFree(Kept);
+        return;
+    }
+    if (Kept->Count == 0 || (SurfaceDx == 0 && SurfaceDy == 0))
+        return;
+
+    Copied = FALSE;
+    Dc = W32kGetDcEx(Holder, NULL, DCX_WINDOW | DCX_CACHE);
+    if (Dc != NULL)
+    {
+        W32kRgnInitialize(&Clip);
+        if (W32kRgnCopy(&Clip, Kept))
+        {
+            W32kRgnOffset(&Clip, -Holder->WindowRect.left, -Holder->WindowRect.top);
+            W32kSelectDcClipRegion(Dc, &Clip, RGN_COPY);
+            Copied = NtGdiBitBlt(Dc, Clip.Extents.left, Clip.Extents.top, Clip.Extents.right - Clip.Extents.left,
+                                 Clip.Extents.bottom - Clip.Extents.top, Dc, Clip.Extents.left - SurfaceDx,
+                                 Clip.Extents.top - SurfaceDy, SRCCOPY, CLR_INVALID, 0);
+            W32kSelectDcClipRegion(Dc, NULL, RGN_COPY);
+        }
+        W32kRgnFree(&Clip);
+        W32kReleaseDc(Dc, FALSE);
+    }
+    if (!Copied)
+        W32kRgnFree(Kept);
+}
+
+/* The pixels a window keeps take their share of the update region along when they move inside the window */
+static
+VOID
+W32kMoveClientUpdate(
+    _Inout_ PW32K_WINDOW Window,
+    _In_ const RECT *OldWindow,
+    _In_reads_(2) const RECT *Valid)
+{
+    LONG Dx = (Valid[0].left - Window->WindowRect.left) - (Valid[1].left - OldWindow->left);
+    LONG Dy = (Valid[0].top - Window->WindowRect.top) - (Valid[1].top - OldWindow->top);
+    RECT Source = Valid[1];
+    W32K_RGN Moved, Rest;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(W32kHasUpdate(Window));
+
+    if (Dx == 0 && Dy == 0)
+        return;
+    W32kOffsetRect(&Source, -OldWindow->left, -OldWindow->top);
+    W32kRgnInitialize(&Moved);
+    W32kRgnInitialize(&Rest);
+    if (W32kRgnCombineRect(&Moved, &Window->Update, &Source, RGN_AND) &&
+        W32kRgnCombineRect(&Rest, &Window->Update, &Source, RGN_DIFF))
+    {
+        W32kRgnOffset(&Moved, Dx, Dy);
+        if (W32kRgnCombine(&Rest, &Rest, &Moved, RGN_OR))
+        {
+            W32kSetUpdateRegion(Window, &Rest);
+            W32kRgnInitialize(&Rest);
+        }
+    }
+    W32kRgnFree(&Moved);
+    W32kRgnFree(&Rest);
+}
+
+/* A window with WS_EX_COMPOSITED draws all of its children again when one of them moves or changes its place in the
+ * Z order; a child window of a CS_PARENTDC class has no bitmap of its own and does not */
+BOOLEAN
+W32kIsInCompositedWindow(
+    _In_ PW32K_WINDOW Window)
+{
+    PW32K_WINDOW Parent;
+
+    ASSERT(W32kIsUserLocked());
+
+    for (Parent = Window->Parent; Parent != NULL && !(Parent->Flags & (W32K_WINDOW_DESKTOP | W32K_WINDOW_MESSAGE));
+         Parent = Parent->Parent)
+    {
+        if ((Parent->ExStyle & WS_EX_COMPOSITED) &&
+            ((Parent->Style & (WS_CHILD | WS_POPUP)) != WS_CHILD || !(Parent->Class->Style & CS_PARENTDC)))
+        {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 VOID
 W32kExposeWindowPos(
     _Inout_ PW32K_WINDOW Window,
     _In_ const RECT *OldWindow,
     _In_ const RECT *OldClient,
     _In_ const W32K_RGN *OldVisible,
-    _In_ UINT SwpFlags)
+    _In_ UINT SwpFlags,
+    _In_reads_opt_(2) const RECT *Valid)
 {
     W32K_RGN NewVisible;
     W32K_RGN Exposed;
     W32K_RGN Uncovered;
+    W32K_RGN Kept;
     PW32K_WINDOW Parent = Window->Parent;
     BOOLEAN RectChanged;
     BOOLEAN Composed;
@@ -1211,7 +1724,7 @@ W32kExposeWindowPos(
     RectChanged = (SwpFlags & SWP_FRAMECHANGED) || !RtlEqualMemory(OldWindow, &Window->WindowRect, sizeof(RECT)) ||
                   !RtlEqualMemory(OldClient, &Window->ClientRect, sizeof(RECT));
     Composed = Parent != NULL && W32kIsDesktopWindow(Parent) && W32kIsComposedTopLevel(Window);
-    Moved = Composed && !(SwpFlags & SWP_FRAMECHANGED) &&
+    Moved = Composed && !(SwpFlags & (SWP_FRAMECHANGED | SWP_SHOWWINDOW)) &&
             OldWindow->right - OldWindow->left == Window->WindowRect.right - Window->WindowRect.left &&
             OldWindow->bottom - OldWindow->top == Window->WindowRect.bottom - Window->WindowRect.top &&
             OldClient->left - OldWindow->left == Window->ClientRect.left - Window->WindowRect.left &&
@@ -1242,18 +1755,29 @@ W32kExposeWindowPos(
         return;
     }
 
+    if (Valid != NULL && W32kHasUpdate(Window))
+        W32kMoveClientUpdate(Window, OldWindow, Valid);
     if (W32kHasUpdate(Window))
     {
-        if (W32kPaintVisibleRect(Window, TRUE, &Rect))
+        /* A window that shrinks keeps the part of its update region that is now outside of it, but not of its parents */
+        W32kRgnInitialize(&Kept);
+        if (W32kRgnCopy(&Kept, &Window->Update))
         {
-            W32kRgnInitialize(&Exposed);
-            if (W32kRgnCombineRect(&Exposed, &Window->Update, &Rect, RGN_AND))
-                W32kSetUpdateRegion(Window, &Exposed);
+            W32kRgnOffset(&Kept, Window->WindowRect.left, Window->WindowRect.top);
+            Rect = Kept.Extents;
+            if (!W32kIsPaintVisible(Window) || !W32kClipToParents(Window, &Rect))
+            {
+                W32kSetUpdateRegion(Window, NULL);
+            }
+            else if (!RtlEqualMemory(&Rect, &Kept.Extents, sizeof(Rect)) &&
+                     W32kRgnCombineRect(&Kept, &Kept, &Rect, RGN_AND))
+            {
+                W32kRgnOffset(&Kept, -Window->WindowRect.left, -Window->WindowRect.top);
+                W32kSetUpdateRegion(Window, &Kept);
+                W32kRgnInitialize(&Kept);
+            }
         }
-        else
-        {
-            W32kSetUpdateRegion(Window, NULL);
-        }
+        W32kRgnFree(&Kept);
     }
     if (W32kPaintVisibleRect(Window, FALSE, &Rect))
     {
@@ -1265,14 +1789,47 @@ W32kExposeWindowPos(
         W32kCropChildrenUpdate(Window, NULL);
     }
 
-    if (!(SwpFlags & SWP_NOREDRAW) && !(Window->Flags & W32K_WINDOW_LAYERED_DRAWN))
+    /* The compositor shows no minimized window: it paints when it is restored */
+    if (!(SwpFlags & SWP_NOREDRAW) && !(Window->Flags & W32K_WINDOW_LAYERED_DRAWN) &&
+        !(Composed && (Window->Style & WS_MINIMIZE)))
     {
         W32kRgnInitialize(&Exposed);
         if (RectChanged && !Moved)
         {
-            /* FIXME: no window bits move with the window, so all of it repaints, as with SWP_NOCOPYBITS */
             W32kRgnSetRect(&Exposed, Window->WindowRect.left, Window->WindowRect.top, Window->WindowRect.right,
                            Window->WindowRect.bottom);
+            W32kRgnInitialize(&Kept);
+            if (Valid != NULL)
+                W32kKeepWindowBits(Window, OldWindow, OldVisible, &NewVisible, Valid, &Kept);
+            /* What still waits to be painted is not worth keeping: it is erased again with the rest */
+            if (Kept.Count != 0 && W32kHasUpdate(Window))
+            {
+                W32kRgnInitialize(&Uncovered);
+                if (!W32kRgnCopy(&Uncovered, &Window->Update))
+                {
+                    W32kRgnFree(&Kept);
+                }
+                else
+                {
+                    W32kRgnOffset(&Uncovered, Window->WindowRect.left, Window->WindowRect.top);
+                    if (!W32kRgnCombine(&Kept, &Kept, &Uncovered, RGN_DIFF))
+                        W32kRgnFree(&Kept);
+                    /* A parent that clips its children repaints with the unpainted area its child moved */
+                    if ((Window->Style & WS_CHILD) && Parent != NULL && !W32kIsDesktopWindow(Parent) &&
+                        (Parent->Style & WS_CLIPCHILDREN) && W32kIsPaintVisible(Parent))
+                    {
+                        W32kRgnOffset(&Uncovered, -Parent->ClientRect.left, -Parent->ClientRect.top);
+                        W32kRedrawWindowLocked(Parent, &Uncovered, RDW_INVALIDATE | RDW_ERASE | RDW_NOCHILDREN, FALSE);
+                    }
+                }
+                W32kRgnFree(&Uncovered);
+            }
+            if (Kept.Count != 0 && !W32kRgnCombine(&Exposed, &Exposed, &Kept, RGN_DIFF))
+            {
+                W32kRgnSetRect(&Exposed, Window->WindowRect.left, Window->WindowRect.top, Window->WindowRect.right,
+                               Window->WindowRect.bottom);
+            }
+            W32kRgnFree(&Kept);
         }
         else if (!RectChanged && !W32kRgnCombine(&Exposed, &NewVisible, OldVisible, RGN_DIFF))
         {
@@ -1280,6 +1837,16 @@ W32kExposeWindowPos(
         }
         if (Exposed.Count != 0)
         {
+            /* A parent that does not clip its children draws below them first */
+            if ((Window->Style & WS_CHILD) && Parent != NULL && !W32kIsDesktopWindow(Parent) &&
+                (!(Parent->Style & WS_CLIPCHILDREN) || (Window->ExStyle & WS_EX_TRANSPARENT) ||
+                 W32kIsInCompositedWindow(Window)) &&
+                W32kIsPaintVisible(Parent))
+            {
+                W32kRgnOffset(&Exposed, -Parent->ClientRect.left, -Parent->ClientRect.top);
+                W32kRedrawWindowLocked(Parent, &Exposed, RDW_INVALIDATE | RDW_ERASE | RDW_NOCHILDREN, FALSE);
+                W32kRgnOffset(&Exposed, Parent->ClientRect.left, Parent->ClientRect.top);
+            }
             W32kRgnOffset(&Exposed, -Window->ClientRect.left, -Window->ClientRect.top);
             W32kRedrawWindowLocked(Window, &Exposed, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN, FALSE);
         }
@@ -1394,6 +1961,7 @@ W32kRedrawWindowService(
     PW32K_WINDOW Window;
     W32K_RGN Region;
     BOOLEAN HasRegion = FALSE;
+    ULONG Dpi;
 
     PAGED_CODE();
 
@@ -1420,6 +1988,9 @@ W32kRedrawWindowService(
     }
     if (Handle != NULL && W32kIsDesktopWindow(Window))
         Flags &= ~RDW_ALLCHILDREN;
+    Dpi = W32kCallerVirtualDpi();
+    if (HasRegion && Dpi != 0 && !W32kDpiConvertClientRegion(Window, &Region, Dpi, FALSE))
+        HasRegion = FALSE;
     if (HasRegion)
         W32kMirrorClientRgn(Window, &Region);
     W32kThreadLock(Window, &WindowLock);
@@ -1473,7 +2044,29 @@ NtUserInvalidateRect(
     _In_ BOOL Erase)
 {
     UINT Flags = RDW_INVALIDATE | (Erase ? RDW_ERASE : 0);
+    NTSTATUS Status = STATUS_SUCCESS;
+    BOOLEAN Empty = FALSE;
 
+    if (Handle == NULL && UserRect != NULL)
+    {
+        _SEH2_TRY
+        {
+            ProbeForRead(UserRect, sizeof(*UserRect), sizeof(ULONG));
+            Empty = UserRect->left >= UserRect->right || UserRect->top >= UserRect->bottom;
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Status = _SEH2_GetExceptionCode();
+        }
+        _SEH2_END;
+        if (!NT_SUCCESS(Status))
+        {
+            W32kSetLastNtError(Status);
+            return FALSE;
+        }
+        if (Empty)
+            return TRUE;
+    }
     if (Handle == NULL)
         return NtUserRedrawWindow(NULL, NULL, NULL,
                                   RDW_ALLCHILDREN | RDW_INVALIDATE | RDW_FRAME | RDW_ERASE | RDW_ERASENOW);
@@ -1542,7 +2135,7 @@ W32kGetUpdateRgnLocked(
         return ERROR;
     }
     Complexity = W32kRgnComplexity(Result);
-    if (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED) && W32kSendErase(Window, Flags, &Update, NULL, NULL) &&
+    if (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED) && W32kSendErase(Window, Flags, &Update, NULL, NULL, NULL) &&
         !(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
     {
         Flags = W32K_UPDATE_DELAYED_ERASE | W32K_UPDATE_NOREGION;
@@ -1563,6 +2156,7 @@ NtUserGetUpdateRgn(
     W32K_THREAD_LOCK WindowLock;
     PW32K_WINDOW Window;
     W32K_RGN Region;
+    ULONG Dpi;
     INT Result;
 
     PAGED_CODE();
@@ -1575,11 +2169,13 @@ NtUserGetUpdateRgn(
         W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return ERROR;
     }
-    /* TODO: map the region to the DPI awareness of the calling thread */
     W32kThreadLock(Window, &WindowLock);
     Result = W32kGetUpdateRgnLocked(Window, &Region, Erase);
     if (Result != ERROR)
         W32kMirrorClientRgn(Window, &Region);
+    Dpi = W32kCallerVirtualDpi();
+    if (Result != ERROR && Dpi != 0 && !W32kDpiConvertClientRegion(Window, &Region, Dpi, TRUE))
+        Result = ERROR;
     W32kThreadUnlock(&WindowLock);
     W32kLeaveUser();
     if (Result != ERROR && !W32kStoreRegion(RegionHandle, &Region))
@@ -1602,7 +2198,7 @@ W32kUpdateRectToLogical(
     HDC Handle;
 
     ASSERT(W32kIsUserLockedExclusive());
-    ASSERT(Window->Dce != NULL);
+    ASSERT(W32kGetWindowDce(Window, TRUE) != NULL);
 
     Handle = W32kGetDcEx(Window, NULL, W32K_DCX_USESTYLE);
     if (Handle == NULL)
@@ -1642,6 +2238,7 @@ NtUserGetUpdateRect(
     W32K_RGN Update;
     ULONG Flags = W32K_UPDATE_NOCHILDREN;
     BOOLEAN NeedErase;
+    ULONG Dpi;
     BOOL Result;
     RECT Rect;
 
@@ -1669,12 +2266,20 @@ NtUserGetUpdateRect(
     {
         W32kOffsetRect(&Rect, -Window->ClientRect.left, -Window->ClientRect.top);
         W32kMirrorClientRect(Window, &Rect);
-        if (Window->Dce != NULL)
+        Dpi = W32kCallerVirtualDpi();
+        if (Dpi != 0)
+            W32kDpiConvertClientRect(Window, &Rect, Dpi, TRUE);
+        if (W32kGetWindowDce(Window, TRUE) != NULL)
             W32kUpdateRectToLogical(Window, &Rect);
+    }
+    else if (W32kHasUpdate(Window) && Window->Parent != NULL && W32kIsDesktopWindow(Window->Parent))
+    {
+        /* Only the frame is invalid: a top-level window gets an empty rectangle at the origin of the screen */
+        W32kOffsetRect(&Rect, -Window->ClientRect.left, -Window->ClientRect.top);
     }
     else
         RtlZeroMemory(&Rect, sizeof(Rect));
-    NeedErase = !(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED) && W32kSendErase(Window, Flags, &Update, NULL, NULL);
+    NeedErase = !(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED) && W32kSendErase(Window, Flags, &Update, NULL, NULL, NULL);
     W32kRgnFree(&Update);
     Flags = W32K_UPDATE_PAINT | W32K_UPDATE_NOCHILDREN | W32K_UPDATE_NOREGION;
     if (NeedErase)
@@ -1698,7 +2303,9 @@ NtUserExcludeUpdateRgn(
     PW32K_WINDOW Window;
     W32K_RGN Region;
     POINT Origin;
+    RECT Client;
     RECT Clip;
+    ULONG Dpi;
     INT Result;
 
     PAGED_CODE();
@@ -1715,7 +2322,14 @@ NtUserExcludeUpdateRgn(
     Result = W32kGetUpdateRgnLocked(Window, &Region, FALSE);
     if (Result != ERROR && W32kGetDcEnumClip(Dc, &Origin, &Clip))
     {
-        W32kRgnOffset(&Region, Window->ClientRect.left - Origin.x, Window->ClientRect.top - Origin.y);
+        Client = Window->ClientRect;
+        Dpi = W32kWindowVirtualDpi(Window);
+        if (Dpi != 0)
+        {
+            W32kDpiConvertClientRegion(Window, &Region, Dpi, TRUE);
+            W32kDpiRectToLogical(&Client, Dpi);
+        }
+        W32kRgnOffset(&Region, Client.left - Origin.x, Client.top - Origin.y);
         Result = W32kSelectDcClipRegion(Dc, &Region, RGN_DIFF);
     }
     else
@@ -1805,6 +2419,73 @@ NtUserEndPaint(
     return UserPaint != NULL;
 }
 
+/* The full content of a window that is shown ignores the coordinates and the clip region of the target */
+/* PrintWindow has a hidden window paint its frame and client area too, into a DC that shows nothing */
+static
+VOID
+W32kPaintHiddenWindow(
+    _Inout_ PW32K_WINDOW Window)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(!W32kIsWindowShown(Window));
+
+    if (Window->PaintFlags & W32K_PAINT_PRINTING)
+        return;
+    Window->PaintFlags |= W32K_PAINT_PRINTING;
+    W32kRedrawWindowLocked(Window, NULL, RDW_INVALIDATE | RDW_FRAME | RDW_ERASE | RDW_NOCHILDREN, FALSE);
+    W32kSendMessage(Window, WM_PAINT, 0, 0, FALSE);
+    Window->PaintFlags &= ~W32K_PAINT_PRINTING;
+    if (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED) && !W32kIsWindowShown(Window))
+        W32kValidateWholeWindow(Window);
+}
+
+static
+BOOL
+W32kPrintWindowContent(
+    _In_ PW32K_WINDOW Window,
+    _In_ HDC Target,
+    _In_ BOOLEAN ClientOnly,
+    _In_ BOOLEAN Full,
+    _In_ BOOLEAN Readable,
+    _In_ BOOLEAN Bare)
+{
+    const RECT *Area = ClientOnly ? &Window->ClientRect : &Window->WindowRect;
+    LONG Width = Area->right - Area->left;
+    LONG Height = Area->bottom - Area->top;
+    ULONG Dpi = W32kWindowVirtualDpi(Window);
+    PW32K_WINDOW Root;
+    RECT Logical;
+    HDC WindowDc;
+    BOOL Result;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    if (Dpi != 0)
+    {
+        Logical = *Area;
+        W32kDpiRectToLogical(&Logical, Dpi);
+        Width = Logical.right - Logical.left;
+        Height = Logical.bottom - Logical.top;
+    }
+    Width = max(Width, 0);
+    Height = max(Height, 0);
+
+    if (!NtGdiPatBlt(Target, 0, 0, Width, Height, BLACKNESS))
+        return FALSE;
+    if (!Readable || (Full && W32kPrintComposedWindow(Window, Target, ClientOnly)))
+        return TRUE;
+    /* The lock was released: the window can be protected or closed now */
+    Root = W32kWindowAlive(Window) ? W32kRedirectionTopLevel(Window) : NULL;
+    if (Bare || !W32kWindowAlive(Window) || (Full && Root != NULL && Root->DisplayAffinity != WDA_NONE))
+        return TRUE;
+    WindowDc = W32kGetDcEx(Window, NULL, ClientOnly ? DCX_CACHE : (DCX_CACHE | DCX_WINDOW));
+    if (WindowDc == NULL)
+        return FALSE;
+    /* FIXME: without a compositor the parts of the window that other windows cover are copied from the screen */
+    Result = NtGdiBitBlt(Target, 0, 0, Width, Height, WindowDc, 0, 0, SRCCOPY | NOMIRRORBITMAP, CLR_INVALID, 0);
+    W32kReleaseDc(WindowDc, FALSE);
+    return Result;
+}
+
 BOOL
 NTAPI
 NtUserPrintWindow(
@@ -1814,9 +2495,15 @@ NtUserPrintWindow(
 {
     W32K_THREAD_LOCK WindowLock;
     PW32K_WINDOW Window;
+    PW32K_WINDOW Root;
     const RECT *Area;
     LONG Width, Height;
-    HDC WindowDc;
+    BOOLEAN Full = (Flags & PW_RENDERFULLCONTENT) != 0;
+    BOOLEAN Shown;
+    BOOLEAN Protected;
+    BOOLEAN Bare;
+    BOOLEAN Separate = FALSE;
+    BOOL Result = TRUE;
 
     PAGED_CODE();
 
@@ -1835,38 +2522,68 @@ NtUserPrintWindow(
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    W32kThreadLock(Window, &WindowLock);
-    if ((Flags & PW_RENDERFULLCONTENT) && W32kPrintComposedWindow(Window, Dc, (Flags & PW_CLIENTONLY) != 0))
+    if (Window->Flags & W32K_WINDOW_DESKTOP)
     {
+        W32kLeaveUser();
+        return FALSE;
+    }
+    W32kThreadLock(Window, &WindowLock);
+    Area = (Flags & PW_CLIENTONLY) ? &Window->ClientRect : &Window->WindowRect;
+    /* The program answers WM_NCCALCSIZE, so its client area can be turned around */
+    Width = max(Area->right - Area->left, 0);
+    Height = max(Area->bottom - Area->top, 0);
+    Root = W32kRedirectionTopLevel(Window);
+    Shown = W32kIsWindowShown(Window);
+    Protected = Root != NULL && Root->DisplayAffinity != WDA_NONE;
+    Bare = Root != NULL && W32kIsComposedTopLevel(Root) && (Root->ExStyle & WS_EX_NOREDIRECTIONBITMAP);
+    if (Protected && !Bare && !Full && Shown && Window->Thread->Process != W32kGetCurrentProcess())
+    {
+        /* Another process gets a target nobody touched */
         W32kThreadUnlock(&WindowLock);
         W32kLeaveUser();
         return TRUE;
     }
-    Area = (Flags & PW_CLIENTONLY) ? &Window->ClientRect : &Window->WindowRect;
-    Width = Area->right - Area->left;
-    Height = Area->bottom - Area->top;
-    ASSERT(Width >= 0);
-    ASSERT(Height >= 0);
-    /* The window paints itself and its image is copied: it never gets WM_PRINT, and a hidden window prints black */
-    if (W32kIsWindowShown(Window))
+    if (Full && Shown && (Width == 0 || Height == 0))
     {
+        W32kThreadUnlock(&WindowLock);
+        W32kLeaveUser();
+        return FALSE;
+    }
+    /* The window paints itself and its image is copied: it never gets WM_PRINT, and a hidden window prints black */
+    if (!Shown)
+        W32kPaintHiddenWindow(Window);
+    if (Shown)
+    {
+        Separate = !Full && Root == Window && W32kBeginWindowPrint(Window);
         W32kRedrawWindow(Window, NULL, RDW_INVALIDATE | RDW_FRAME | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
-        WindowDc = W32kWindowAlive(Window) ?
-            W32kGetDcEx(Window, NULL, (Flags & PW_CLIENTONLY) ? W32K_DCX_USESTYLE : (W32K_DCX_USESTYLE | DCX_WINDOW)) : NULL;
-        if (WindowDc != NULL)
+        if (Separate)
+            W32kFinishWindowPaint(Window);
+    }
+    if (W32kWindowAlive(Window))
+    {
+        Root = W32kRedirectionTopLevel(Window);
+        Shown = W32kIsWindowShown(Window);
+        Protected = Root != NULL && Root->DisplayAffinity != WDA_NONE;
+        Full = Full && Shown;
+        if (Full && (NtGdiSaveDC(Dc) == 0 || !W32kResetDcSpace(Dc)))
         {
-            /* FIXME: without a compositor the parts of the window that other windows cover are copied from the screen */
-            NtGdiBitBlt(Dc, 0, 0, Width, Height, WindowDc, 0, 0, SRCCOPY, 0, 0);
-            W32kReleaseDc(WindowDc, FALSE);
+            Result = FALSE;
+        }
+        else
+        {
+            Result = W32kPrintWindowContent(Window, Dc, (Flags & PW_CLIENTONLY) != 0, Full,
+                                            Shown && !(Protected && (Bare || Full)), Bare);
+            if (Full)
+                NtGdiRestoreDC(Dc, -1);
+            else
+                Result = TRUE;
         }
     }
-    else
-    {
-        NtGdiPatBlt(Dc, 0, 0, Width, Height, BLACKNESS);
-    }
+    if (Separate)
+        W32kEndWindowPrint(Window);
     W32kThreadUnlock(&WindowLock);
     W32kLeaveUser();
-    return TRUE;
+    return Result;
 }
 
 BOOL
@@ -1895,9 +2612,7 @@ NtUserPaintDesktop(
 
     W32kEnterUserShared();
     /* TODO: the desktop pattern */
-    Result = W32kFillDcBackground(Dc, NULL, COLOR_BACKGROUND + 1);
-    if (Result)
-        Result = W32kPaintWallpaperLocked(Dc);
+    Result = W32kPaintWallpaperLocked(Dc);
     W32kLeaveUser();
     return Result;
 }

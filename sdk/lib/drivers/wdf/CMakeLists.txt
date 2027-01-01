@@ -188,7 +188,7 @@ add_library(wdf01000 SHARED ${SOURCE_SHARED} ${SOURCE_KM} wdf01000.rc)
 
 set_module_type(wdf01000 kernelmodedriver)
 
-add_cd_file(TARGET wdf01000 DESTINATION reactos/system32/drivers NO_CAB FOR all)
+add_cd_file(TARGET wdf01000 DESTINATION libernt/system32/drivers NO_CAB FOR all)
 add_registry_inf(wdf01000_reg.inf)
 
 target_compile_definitions(wdf01000
@@ -198,9 +198,9 @@ target_compile_definitions(wdf01000
     # wdf01000 is primarily 3rd party code, and we cannot control what crap vendor drivers do
     PRIVATE NO_KERNEL_LIST_ENTRY_CHECKS)
 target_include_directories(wdf01000
-    PUBLIC ${REACTOS_SOURCE_DIR}/sdk/include/wdf/kmdf/1.33
+    PUBLIC ${LIBERNT_SOURCE_DIR}/sdk/include/wdf/kmdf/1.33
     PRIVATE
-        ${REACTOS_SOURCE_DIR}/sdk/lib/drivers/wdf/wdfldr
+        ${LIBERNT_SOURCE_DIR}/sdk/lib/drivers/wdf/wdfldr
         shared/inc/primitives/common
         shared/inc/primitives/km
         shared/inc/private/common

@@ -6,6 +6,7 @@
  */
 
 #include "userp.h"
+#include "dpivirt.h"
 
 typedef struct _W32K_ATOM_TABLE_SESSION
 {
@@ -73,6 +74,9 @@ W32kCopyUnicodeStringFromUser(
         Captured->Buffer = Local.Buffer;
         return STATUS_SUCCESS;
     }
+
+    if (Local.Buffer == NULL && Local.Length == 0)
+        return STATUS_SUCCESS;
 
     if ((Local.Length & 1) != 0 || (Local.Length != 0 && Local.Buffer == NULL))
         return STATUS_INVALID_PARAMETER;
@@ -162,12 +166,14 @@ W32kPublishThreadWindows(
 typedef struct _W32K_FULL_PROCESS_SESSION
 {
     LIST_ENTRY W32kFullProcesses;
+    LIST_ENTRY W32kPendingIdles;
 } W32K_FULL_PROCESS_SESSION;
 
 W32K_DEFINE_SESSION_PART(W32kFullProcessSession, W32K_FULL_PROCESS_SESSION, NULL);
 
 #define W32kFullProcessSessionOf() W32K_FULL_SESSION(W32kFullProcessSession, W32K_FULL_PROCESS_SESSION)
 #define W32kFullProcesses (W32kFullProcessSessionOf()->W32kFullProcesses)
+#define W32kPendingIdles (W32kFullProcessSessionOf()->W32kPendingIdles)
 
 /* Another process's W32K_PROCESS is freed outside the user lock: reach it only through a state still on this list */
 PW32K_FULL_PROCESS
@@ -214,6 +220,117 @@ W32kReleaseProcessIdle(
         ExFreePoolWithTag(Idle, W32K_TAG_FULL);
 }
 
+static
+BOOLEAN
+W32kIsGuiImage(
+    _In_ PEPROCESS Process)
+{
+    PPEB Peb = PsGetProcessPeb(Process);
+    BOOLEAN Attached = Process != PsGetCurrentProcess();
+    KAPC_STATE ApcState;
+    ULONG Subsystem = IMAGE_SUBSYSTEM_UNKNOWN;
+
+    if (Peb == NULL)
+        return FALSE;
+    if (Attached)
+        KeStackAttachProcess(&Process->Pcb, &ApcState);
+    _SEH2_TRY
+    {
+        Subsystem = *(volatile ULONG *)&Peb->ImageSubsystem;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Subsystem = IMAGE_SUBSYSTEM_UNKNOWN;
+    }
+    _SEH2_END;
+    if (Attached)
+        KeUnstackDetachProcess(&ApcState);
+    return Subsystem == IMAGE_SUBSYSTEM_WINDOWS_GUI;
+}
+
+static
+PW32K_PROCESS_IDLE
+W32kCreateProcessIdle(VOID)
+{
+    PW32K_PROCESS_IDLE Idle = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*Idle), W32K_TAG_FULL);
+
+    if (Idle == NULL)
+        return NULL;
+    Idle->References = 1;
+    KeInitializeEvent(&Idle->Event, NotificationEvent, FALSE);
+    InitializeListHead(&Idle->PendingLink);
+    return Idle;
+}
+
+static
+PW32K_PROCESS_IDLE
+W32kFindPendingIdle(
+    _In_ PEPROCESS Process)
+{
+    PW32K_PROCESS_IDLE Idle;
+    PLIST_ENTRY Entry;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    for (Entry = W32kPendingIdles.Flink; Entry != &W32kPendingIdles; Entry = Entry->Flink)
+    {
+        Idle = CONTAINING_RECORD(Entry, W32K_PROCESS_IDLE, PendingLink);
+        ASSERT(Idle->PendingProcess != NULL);
+        if (Idle->PendingProcess == Process)
+            return Idle;
+    }
+    return NULL;
+}
+
+static
+VOID
+W32kUnlinkPendingIdle(
+    _Inout_ PW32K_PROCESS_IDLE Idle)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Idle->PendingProcess != NULL);
+
+    RemoveEntryList(&Idle->PendingLink);
+    InitializeListHead(&Idle->PendingLink);
+    ObDereferenceObject(Idle->PendingProcess);
+    Idle->PendingProcess = NULL;
+}
+
+/* The idle event of a GUI process that has not reached win32k yet: its first call takes the event over */
+PW32K_PROCESS_IDLE
+W32kReferencePendingIdle(
+    _In_ PEPROCESS Process)
+{
+    PW32K_PROCESS_IDLE Idle = W32kFindPendingIdle(Process);
+
+    if (Idle != NULL)
+    {
+        InterlockedIncrement(&Idle->References);
+        return Idle;
+    }
+    if (!W32kIsGuiImage(Process))
+        return NULL;
+    Idle = W32kCreateProcessIdle();
+    if (Idle == NULL)
+        return NULL;
+    ObReferenceObject(Process);
+    Idle->PendingProcess = Process;
+    InsertTailList(&W32kPendingIdles, &Idle->PendingLink);
+    return Idle;
+}
+
+VOID
+W32kReleasePendingIdle(
+    _In_ PW32K_PROCESS_IDLE Idle)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    /* Only waiters hold the event of a process that never came */
+    if (Idle->PendingProcess != NULL && ReadAcquire(&Idle->References) == 1)
+        W32kUnlinkPendingIdle(Idle);
+    W32kReleaseProcessIdle(Idle);
+}
+
 VOID
 W32kSetThreadIdle(
     _In_ PW32K_THREAD W32Thread)
@@ -222,8 +339,38 @@ W32kSetThreadIdle(
 
     ASSERT(W32kIsUserLocked());
 
+    if (FullProcess == NULL || FullProcess->Idle == NULL)
+        return;
+    FullProcess->StartedUp = TRUE;
+    KeSetEvent(&FullProcess->Idle->Event, IO_NO_INCREMENT, FALSE);
+}
+
+/* A PeekMessage that finds nothing lets go who waits now, but the process does not stay idle */
+VOID
+W32kPulseThreadIdle(
+    _In_ PW32K_THREAD W32Thread)
+{
+    PW32K_FULL_PROCESS FullProcess = W32kFullProcess(W32Thread->Process);
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (FullProcess == NULL || FullProcess->Idle == NULL)
+        return;
+    FullProcess->StartedUp = TRUE;
+    if (!KeReadStateEvent(&FullProcess->Idle->Event))
+        KePulseEvent(&FullProcess->Idle->Event, IO_NO_INCREMENT, FALSE);
+}
+
+VOID
+W32kClearThreadIdle(
+    _In_ PW32K_THREAD W32Thread)
+{
+    PW32K_FULL_PROCESS FullProcess = W32kFullProcess(W32Thread->Process);
+
+    ASSERT(W32kIsUserLockedExclusive());
+
     if (FullProcess != NULL && FullProcess->Idle != NULL)
-        KeSetEvent(&FullProcess->Idle->Event, IO_NO_INCREMENT, FALSE);
+        KeClearEvent(&FullProcess->Idle->Event);
 }
 
 ULONG
@@ -253,6 +400,8 @@ W32kCaptureStartupInfo(
     _SEH2_TRY
     {
         ProbeForRead(Peb, sizeof(*Peb), sizeof(ULONG_PTR));
+        if (Peb->ImageSubsystemMajorVersion < 6)
+            FullProcess->Process->Flags |= W32K_PROCESS_LEGACY_IMAGE;
         Parameters = Peb->ProcessParameters;
         if (Parameters != NULL)
         {
@@ -288,14 +437,22 @@ W32kEnsureThreadState(
         FullProcess = ExAllocatePoolZero(PagedPool, sizeof(*FullProcess), W32K_TAG_FULL);
         if (FullProcess == NULL)
             return STATUS_NO_MEMORY;
-        FullProcess->Idle = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*FullProcess->Idle), W32K_TAG_FULL);
+        FullProcess->Idle = W32kFindPendingIdle(W32Thread->Process->Process);
+        if (FullProcess->Idle != NULL)
+        {
+            InterlockedIncrement(&FullProcess->Idle->References);
+            W32kUnlinkPendingIdle(FullProcess->Idle);
+        }
+        else
+        {
+            FullProcess->Idle = W32kCreateProcessIdle();
+        }
         if (FullProcess->Idle == NULL)
         {
             ExFreePoolWithTag(FullProcess, W32K_TAG_FULL);
             return STATUS_NO_MEMORY;
         }
-        FullProcess->Idle->References = 1;
-        KeInitializeEvent(&FullProcess->Idle->Event, NotificationEvent, FALSE);
+        FullProcess->GuiImage = W32kIsGuiImage(W32Thread->Process->Process);
         FullProcess->Process = W32Thread->Process;
         FullProcess->IntegrityLevel = W32kQueryProcessIntegrity(W32Thread->Process->Process);
         InsertTailList(&W32kFullProcesses, &FullProcess->Link);
@@ -317,6 +474,8 @@ W32kEnsureThreadState(
         Status = W32kCreateQueue(W32Thread);
         if (!NT_SUCCESS(Status))
             return Status;
+        if (W32Thread == W32kGetCurrentThread() && PsGetCurrentThreadTeb() != NULL)
+            W32kDefaultInputContext(W32Thread);
     }
     if (!W32kThreadQueue(W32Thread)->WindowsPublished)
         W32kPublishThreadWindows(W32Thread);
@@ -339,6 +498,9 @@ W32kFullThreadExit(
     W32kFreeThreadWinEvents(W32Thread);
     W32kClipboardThreadExit(W32Thread);
     W32kBlockInputThreadExit(W32Thread);
+    W32kRawInputThreadExit(W32Thread);
+    W32kMouseThreadExit(W32Thread);
+    W32kDelegateThreadExit(W32Thread);
     if (W32Thread->FullState == NULL)
         return;
 
@@ -365,6 +527,7 @@ W32kFullProcessExit(
     W32kApiHookProcessExit(W32Process);
     W32kRimProcessExit(W32Process);
     W32kRawInjectionProcessExit(W32Process);
+    W32kPowerProcessExit(W32Process);
     if (FullProcess == NULL)
         return;
 
@@ -376,6 +539,7 @@ W32kFullProcessExit(
     ASSERT(IsListEmpty(&FullProcess->ClipboardCache));
     ASSERT(IsListEmpty(&FullProcess->ClipboardStale));
     W32kFreeUipiFilter(&FullProcess->MessageFilter);
+    W32kFreeClientProcs(FullProcess);
     W32kFreeTouchInjection(FullProcess);
     ASSERT(FullProcess->TouchInjection == NULL);
     RemoveEntryList(&FullProcess->Link);
@@ -449,6 +613,7 @@ static const W32K_FULL_CALLBACKS W32kCallbacks =
     W32kKeyboardLayoutLeaving,
     W32kWallpaperChanged,
     W32kCursorSchemeChanged,
+    W32kImeHotKeysChanged,
     W32kSysColorsSet,
     W32kSettingChanged,
     W32kKeyboardIndicatorsChanged,
@@ -456,16 +621,29 @@ static const W32K_FULL_CALLBACKS W32kCallbacks =
     W32kThreadDesktopChanged,
     W32kInputDesktopSwitched,
     W32kDesktopDisplayChanged,
-    W32kRefitMaximizedWindows,
     W32kWindowScreenRect,
     W32kPrivateSystemParameter,
-    W32kScreenPointerMoved
+    W32kScreenPointerMoved,
+    W32kMeasureFont,
+    W32kFrameMetricsChanged,
+    W32kDesktopScaleChanged,
+    W32kCompositionTargetChanged,
+    W32kCompositionContentTaken,
+    W32kDcPdev,
+    W32kWindowPresentState,
+    W32kRefreshCompositionFrame,
+    W32kCallerVirtualDpi,
+    W32kGpuOutputPresent
 };
 
 #define W32K_TAG_FULL_SESSION 'SF3W'
 
 W32K_DECLARE_SESSION_PART(W32kUpdateLockSession);
+W32K_DECLARE_SESSION_PART(W32kPowerSession);
 W32K_DECLARE_SESSION_PART(W32kRawInputSession);
+W32K_DECLARE_SESSION_PART(W32kPointerSession);
+W32K_DECLARE_SESSION_PART(W32kMouseSinkSession);
+W32K_DECLARE_SESSION_PART(W32kDelegateSession);
 W32K_DECLARE_SESSION_PART(W32kImeHotKeySession);
 W32K_DECLARE_SESSION_PART(W32kCursorHistorySession);
 W32K_DECLARE_SESSION_PART(W32kDceSession);
@@ -491,6 +669,7 @@ W32K_DECLARE_SESSION_PART(W32kHookSession);
 W32K_DECLARE_SESSION_PART(W32kUmfdSession);
 W32K_DECLARE_SESSION_PART(W32kFontSettingSession);
 W32K_DECLARE_SESSION_PART(W32kWallpaperSession);
+W32K_DECLARE_SESSION_PART(W32kBootDisplaySession);
 W32K_DECLARE_SESSION_PART(W32kFontLoadSession);
 W32K_DECLARE_SESSION_PART(W32kSystemObjectSession);
 W32K_DECLARE_SESSION_PART(W32kFontKeySession);
@@ -502,12 +681,15 @@ W32K_DECLARE_SESSION_PART(W32kFontLinkSession);
 W32K_DECLARE_SESSION_PART(W32kFontHandleSession);
 W32K_DECLARE_SESSION_PART(W32kFontCacheSession);
 W32K_DECLARE_SESSION_PART(W32kFontCookieSession);
+W32K_DECLARE_SESSION_PART(W32kType1Session);
 W32K_DECLARE_SESSION_PART(W32kRotationSession);
 W32K_DECLARE_SESSION_PART(W32kComposeSession);
 W32K_DECLARE_SESSION_PART(W32kSystemIconSession);
 W32K_DECLARE_SESSION_PART(W32kLntSettingsSession);
 W32K_DECLARE_SESSION_PART(W32kScreenPointerSession);
 W32K_DECLARE_SESSION_PART(W32kApiHookSession);
+W32K_DECLARE_SESSION_PART(W32kMouseButtonSession);
+W32K_DECLARE_SESSION_PART(W32kSystemKeySession);
 W32K_DECLARE_SESSION_PART(W32kRemoteSession);
 W32K_DECLARE_SESSION_PART(W32kIamSession);
 W32K_DECLARE_SESSION_PART(W32kMagSession);
@@ -515,11 +697,15 @@ W32K_DECLARE_SESSION_PART(W32kVisualIdSession);
 W32K_DECLARE_SESSION_PART(W32kPalmSession);
 W32K_DECLARE_SESSION_PART(W32kInputServiceSession);
 W32K_DECLARE_SESSION_PART(W32kSystemServiceSession);
+W32K_DECLARE_SESSION_PART(W32kDepartedSession);
 
 static const PCW32K_SESSION_PART W32kFullSessionParts[] =
 {
     &W32kUpdateLockSessionPart,
     &W32kRawInputSessionPart,
+    &W32kPointerSessionPart,
+    &W32kMouseSinkSessionPart,
+    &W32kDelegateSessionPart,
     &W32kImeHotKeySessionPart,
     &W32kCursorHistorySessionPart,
     &W32kDceSessionPart,
@@ -545,6 +731,7 @@ static const PCW32K_SESSION_PART W32kFullSessionParts[] =
     &W32kUmfdSessionPart,
     &W32kFontSettingSessionPart,
     &W32kWallpaperSessionPart,
+    &W32kBootDisplaySessionPart,
     &W32kFontLoadSessionPart,
     &W32kSystemObjectSessionPart,
     &W32kFontKeySessionPart,
@@ -556,22 +743,39 @@ static const PCW32K_SESSION_PART W32kFullSessionParts[] =
     &W32kFontHandleSessionPart,
     &W32kFontCacheSessionPart,
     &W32kFontCookieSessionPart,
+    &W32kType1SessionPart,
     &W32kRotationSessionPart,
     &W32kComposeSessionPart,
     &W32kSystemIconSessionPart,
     &W32kLntSettingsSessionPart,
     &W32kScreenPointerSessionPart,
     &W32kApiHookSessionPart,
+    &W32kMouseButtonSessionPart,
+    &W32kSystemKeySessionPart,
     &W32kRemoteSessionPart,
     &W32kIamSessionPart,
     &W32kMagSessionPart,
+    &W32kPowerSessionPart,
     &W32kVisualIdSessionPart,
     &W32kPalmSessionPart,
     &W32kInputServiceSessionPart,
     &W32kSystemServiceSessionPart,
+    &W32kDepartedSessionPart,
 };
 
 static ULONG W32kFullSessionSize;
+
+/* The atoms of the system classes follow each other in this order */
+static const PCWSTR W32kFixedUserAtoms[] =
+{
+    L"USER32", L"ObjectLink", L"OwnerLink", L"Native", L"Binary", L"FileName", L"FileNameW", L"NetworkName",
+    L"DataObject", L"Embedded Object", L"Embed Source", L"Custom Link Source", L"Link Source", L"Object Descriptor",
+    L"Link Source Descriptor", L"OleDraw", L"PBrush", L"MSDraw", L"Ole Private Data", L"Screen Picture",
+    L"OleClipboardPersistOnFlush", L"MoreOlePrivateData", L"AdditionalFGBoostProp",
+    L"Button", L"Edit", L"Static", L"ListBox", L"ScrollBar", L"ComboBox", L"MDIClient", L"ComboLBox", L"DDEMLEvent",
+    L"DDEMLMom", L"DMGClass", L"DDEMLAnsiClient", L"DDEMLUnicodeClient", L"DDEMLAnsiServer", L"DDEMLUnicodeServer",
+    L"IME", L"Ghost"
+};
 
 NTSTATUS
 NTAPI
@@ -600,8 +804,12 @@ W32kFullInitialize(
     ASSERT(W32kUserAtomTable == NULL);
 
     InitializeListHead(&W32kFullProcesses);
+    InitializeListHead(&W32kPendingIdles);
 
     Status = RtlCreateAtomTable(0, &W32kUserAtomTable);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = W32kAddFixedAtoms(W32kUserAtomTable, W32kFixedUserAtoms, RTL_NUMBER_OF(W32kFixedUserAtoms));
     if (!NT_SUCCESS(Status))
         return Status;
 
@@ -642,7 +850,8 @@ W32kFullInitialize(
     W32kEnterUserExclusive();
     W32kFontSmoothingChanged(W32kGetSystemParameterLocked(SPI_GETFONTSMOOTHING),
                              W32kGetSystemParameterLocked(SPI_GETFONTSMOOTHINGTYPE),
-                             W32kGetSystemParameterLocked(SPI_GETFONTSMOOTHINGORIENTATION));
+                             W32kGetSystemParameterLocked(SPI_GETFONTSMOOTHINGORIENTATION),
+                             W32kGetSystemParameterLocked(SPI_GETFONTSMOOTHINGCONTRAST));
     W32kLeaveUser();
     return W32kCreateSystemColorObjects();
 }

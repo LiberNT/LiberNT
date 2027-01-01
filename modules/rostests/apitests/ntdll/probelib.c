@@ -598,7 +598,7 @@ QuerySetThreadValidator(
                  * ReactOS supports this class, so don't exclude it */
                 case ThreadNameInformation:
                 {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
                     if (GetNTVersion() < _WIN32_WINNT_WIN10)
                         SpecialStatus = STATUS_INVALID_INFO_CLASS;
 #else
@@ -702,7 +702,7 @@ QuerySetThreadValidator(
                  * ReactOS supports this class, so don't exclude it */
                 case ThreadNameInformation:
                 {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
                     if (GetNTVersion() < _WIN32_WINNT_WIN10)
                         SpecialStatus = STATUS_INVALID_INFO_CLASS;
 #endif

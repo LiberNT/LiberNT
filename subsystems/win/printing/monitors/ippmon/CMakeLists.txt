@@ -12,8 +12,8 @@ add_library(ippmon MODULE
     ${CMAKE_CURRENT_BINARY_DIR}/ippmon.def)
 
 set_module_type(ippmon win32dll UNICODE)
-target_include_directories(ippmon PRIVATE ../pclm ${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/zlib)
+target_include_directories(ippmon PRIVATE ../pclm ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs/zlib)
 target_link_libraries(ippmon wine zlib)
 add_importlibs(ippmon advapi32 spoolss winhttp msvcrt kernel32 ntdll)
 add_pch(ippmon precomp.h SOURCE)
-add_cd_file(TARGET ippmon DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET ippmon DESTINATION libernt/system32 FOR all)

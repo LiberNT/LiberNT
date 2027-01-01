@@ -314,13 +314,23 @@ EngGetLastError(VOID)
 {
     PTEB Teb = PsGetCurrentThreadTeb();
     ULONG Error = ERROR_SUCCESS;
+    struct _TEB32 *Teb32;
 
     if (Teb == NULL || PsIsSystemThread(PsGetCurrentThread()))
         return ERROR_SUCCESS;
 
     _SEH2_TRY
     {
-        Error = Teb->LastErrorValue;
+        if (PsGetCurrentProcessWow64Process() != NULL)
+        {
+            Teb32 = (struct _TEB32 *)((PUCHAR)Teb + Teb->WowTebOffset);
+            ProbeForRead(&Teb32->LastErrorValue, sizeof(Teb32->LastErrorValue), sizeof(ULONG));
+            Error = *(volatile ULONG *)&Teb32->LastErrorValue;
+        }
+        else
+        {
+            Error = Teb->LastErrorValue;
+        }
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {

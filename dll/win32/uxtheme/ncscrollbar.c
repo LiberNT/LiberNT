@@ -57,11 +57,11 @@ static VOID SbScreenToWindow(HWND Window, POINT *Point)
 
     if (!GetWindowRect(Window, &Frame))
         return;
-    Point->x -= Frame.left;
+    Point->x = (GetWindowLongW(Window, GWL_EXSTYLE) & WS_EX_LAYOUTRTL) ? Frame.right - 1 - Point->x : Point->x - Frame.left;
     Point->y -= Frame.top;
 }
 
-static BOOL SbQuery(HWND Window, INT Bar, const RECT *Frame, PSB_BAR Result)
+static BOOL SbQuery(HWND Window, INT Bar, const WINDOWINFO *Info, PSB_BAR Result)
 {
     ZeroMemory(Result, sizeof(*Result));
     Result->Values.cbSize = sizeof(Result->Values);
@@ -71,7 +71,7 @@ static BOOL SbQuery(HWND Window, INT Bar, const RECT *Frame, PSB_BAR Result)
         return FALSE;
     GetScrollInfo(Window, Bar, &Result->Values);
     Result->Vertical = SbIsVertical(Window, Bar);
-    OffsetRect(&Result->Info.rcScrollBar, -Frame->left, -Frame->top);
+    ThemeScreenRectToWindow(Info, &Result->Info.rcScrollBar);
     return TRUE;
 }
 
@@ -180,8 +180,10 @@ static BOOL SbInGlassBand(PDRAW_CONTEXT Context, const RECT *Rect)
     return FALSE;
 }
 
-static VOID SbDrawBeneath(PDRAW_CONTEXT Context, const RECT *Rect)
+static VOID SbDrawBeneath(PDRAW_CONTEXT Context, INT Part, INT State, const RECT *Rect)
 {
+    BOOL Transparent;
+
     /* On the window's glass the transparent parts show the material: the part blends onto transparent black */
     if (SbInGlassBand(Context, Rect))
     {
@@ -189,16 +191,19 @@ static VOID SbDrawBeneath(PDRAW_CONTEXT Context, const RECT *Rect)
     }
     else if (Context->wi.dwStyle & WS_CHILD)
     {
-        LONG Dx = Context->wi.rcClient.left - Context->wi.rcWindow.left;
-        LONG Dy = Context->wi.rcClient.top - Context->wi.rcWindow.top;
-        RECT Client = *Rect;
-        POINT Origin;
-
         FillRect(Context->hDC, Rect, GetSysColorBrush(COLOR_WINDOW));
-        OffsetRect(&Client, -Dx, -Dy);
-        OffsetViewportOrgEx(Context->hDC, Dx, Dy, &Origin);
-        DrawThemeParentBackground(Context->hWnd, Context->hDC, &Client);
-        SetViewportOrgEx(Context->hDC, Origin.x, Origin.y, NULL);
+        if (UXTHEME_IsWidgetPartTransparent((PTHEME_CLASS)Context->scrolltheme, Part, State, &Transparent))
+        {
+            LONG Dx = Context->wi.rcClient.left - Context->wi.rcWindow.left;
+            LONG Dy = Context->wi.rcClient.top - Context->wi.rcWindow.top;
+            RECT Client = *Rect;
+            POINT Origin;
+
+            OffsetRect(&Client, -Dx, -Dy);
+            OffsetViewportOrgEx(Context->hDC, Dx, Dy, &Origin);
+            DrawThemeParentBackground(Context->hWnd, Context->hDC, &Client);
+            SetViewportOrgEx(Context->hDC, Origin.x, Origin.y, NULL);
+        }
     }
     else
     {
@@ -210,7 +215,7 @@ static VOID SbDrawBeneath(PDRAW_CONTEXT Context, const RECT *Rect)
 void ThemeDrawScrollBarCorner(PDRAW_CONTEXT pcontext, const RECT *r)
 {
     if (IsThemeBackgroundPartiallyTransparent(pcontext->scrolltheme, SBP_UPPERTRACKVERT, SCRBS_NORMAL))
-        SbDrawBeneath(pcontext, r);
+        SbDrawBeneath(pcontext, SBP_UPPERTRACKVERT, SCRBS_NORMAL, r);
     else
         FillRect(pcontext->hDC, r, GetSysColorBrush(COLOR_BTNFACE));
 }
@@ -245,7 +250,7 @@ static VOID SbDrawPart(PDRAW_CONTEXT Context, INT Part, INT State, const SCROLLB
     /* A bar shows its parent through its transparent parts, not under its gripper */
     if (Part != SBP_GRIPPERHORZ && Part != SBP_GRIPPERVERT &&
         IsThemeBackgroundPartiallyTransparent(Context->scrolltheme, Part, State))
-        SbDrawBeneath(Context, Rect);
+        SbDrawBeneath(Context, Part, State, Rect);
     DrawThemeBackground(Context->scrolltheme, Context->hDC, Part, State, Rect, NULL);
 }
 
@@ -332,7 +337,7 @@ void ThemeDrawScrollBarEx(PDRAW_CONTEXT pcontext, INT nBar, PSCROLLBARINFO psbi,
     Vertical = SbIsVertical(pcontext->hWnd, nBar);
     if (SbArrowsDisabled(psbi))
         psbi->xyThumbTop = psbi->xyThumbBottom = 0;
-    OffsetRect(&psbi->rcScrollBar, -pcontext->wi.rcWindow.left, -pcontext->wi.rcWindow.top);
+    ThemeScreenRectToWindow(&pcontext->wi, &psbi->rcScrollBar);
     if (pt != NULL)
     {
         Point = *pt;
@@ -408,7 +413,7 @@ static VOID SbDrawRepeatPart(PSB_TRACK Track, enum SCROLL_HITTEST Pressed)
     SB_BAR Bar;
 
     ThemeInitDrawContext(&Context, Track->Window, 0);
-    if (SbQuery(Track->Window, Track->Bar, &Context.wi.rcWindow, &Bar))
+    if (SbQuery(Track->Window, Track->Bar, &Context.wi, &Bar))
     {
         if (Track->Part == SCROLL_TOP_ARROW || Track->Part == SCROLL_BOTTOM_ARROW)
             SbDrawArrows(&Context, &Bar.Info, Bar.Vertical, Pressed, SCROLL_NOWHERE);
@@ -449,7 +454,7 @@ static BOOL SbBeginTrack(PSB_TRACK Track, PWND_DATA WndData, POINT Point)
     BOOL Ready;
 
     ThemeInitDrawContext(&Context, Track->Window, 0);
-    Ready = SbQuery(Track->Window, Track->Bar, &Context.wi.rcWindow, &Bar) && !SbArrowsDisabled(&Bar.Info);
+    Ready = SbQuery(Track->Window, Track->Bar, &Context.wi, &Bar) && !SbArrowsDisabled(&Bar.Info);
     if (!Ready)
     {
         ThemeCleanupDrawContext(&Context);
@@ -489,7 +494,7 @@ static VOID SbTrackMove(PSB_TRACK Track, POINT Point)
 
     Track->Point = Point;
     ThemeInitDrawContext(&Context, Track->Window, 0);
-    if (!SbQuery(Track->Window, Track->Bar, &Context.wi.rcWindow, &Bar))
+    if (!SbQuery(Track->Window, Track->Bar, &Context.wi, &Bar))
     {
         ThemeCleanupDrawContext(&Context);
         return;
@@ -546,7 +551,7 @@ static VOID SbTrackTimer(PSB_TRACK Track)
         return;
 
     ThemeInitDrawContext(&Context, Track->Window, 0);
-    Inside = SbQuery(Track->Window, Track->Bar, &Context.wi.rcWindow, &Bar) &&
+    Inside = SbQuery(Track->Window, Track->Bar, &Context.wi, &Bar) &&
              SbHitTest(&Bar.Info, Bar.Vertical, Track->Point) == Track->Part;
     ThemeCleanupDrawContext(&Context);
     if (Inside)
@@ -573,7 +578,7 @@ static VOID SbEndTrack(PSB_TRACK Track, PWND_DATA WndData)
         return;
 
     ThemeInitDrawContext(&Context, Track->Window, 0);
-    Known = SbQuery(Track->Window, Track->Bar, &Context.wi.rcWindow, &Bar);
+    Known = SbQuery(Track->Window, Track->Bar, &Context.wi, &Bar);
     ThemeCleanupDrawContext(&Context);
     if (!Known)
         Bar.Vertical = SbIsVertical(Track->Window, Track->Bar);

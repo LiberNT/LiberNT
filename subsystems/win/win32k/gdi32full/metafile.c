@@ -158,6 +158,67 @@ static POINT *convert_points( UINT count, const POINTS *pts )
  *  Delete a memory-based metafile.
  */
 
+struct kept_file
+{
+    struct kept_file *next;
+    HMETAFILE         metafile;
+    HANDLE            file;
+};
+
+static struct kept_file *kept_files;
+
+/* A metafile recorded to disk keeps its file open for reading until it is deleted */
+void MF_KeepFile( HMETAFILE hmf, HANDLE file )
+{
+    struct kept_file *kept = HeapAlloc( GetProcessHeap(), 0, sizeof(*kept) );
+
+    if (!kept)
+    {
+        CloseHandle( file );
+        return;
+    }
+    kept->metafile = hmf;
+    kept->file = file;
+    EnterCriticalSection( &metafile_cs );
+    kept->next = kept_files;
+    kept_files = kept;
+    LeaveCriticalSection( &metafile_cs );
+}
+
+static void MF_CloseKeptFile( HMETAFILE hmf )
+{
+    struct kept_file **link, *kept;
+
+    for (link = &kept_files; (kept = *link); link = &kept->next)
+    {
+        if (kept->metafile != hmf) continue;
+        *link = kept->next;
+        CloseHandle( kept->file );
+        HeapFree( GetProcessHeap(), 0, kept );
+        return;
+    }
+}
+
+HANDLE MF_ReopenForReading( HANDLE file )
+{
+    DWORD len = GetFinalPathNameByHandleW( file, NULL, 0, 0 );
+    WCHAR *path = len ? HeapAlloc( GetProcessHeap(), 0, len * sizeof(WCHAR) ) : NULL;
+    HANDLE ret = INVALID_HANDLE_VALUE;
+
+    if (path && !GetFinalPathNameByHandleW( file, path, len, 0 ))
+    {
+        HeapFree( GetProcessHeap(), 0, path );
+        path = NULL;
+    }
+    CloseHandle( file );
+    if (path)
+    {
+        ret = CreateFileW( path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, 0 );
+        HeapFree( GetProcessHeap(), 0, path );
+    }
+    return ret == INVALID_HANDLE_VALUE ? NULL : ret;
+}
+
 BOOL WINAPI DeleteMetaFile( HMETAFILE hmf )
 {
     METAHEADER *data;
@@ -167,7 +228,11 @@ BOOL WINAPI DeleteMetaFile( HMETAFILE hmf )
     if ((data = get_gdi_client_ptr( hmf, NTGDI_OBJ_METAFILE )))
     {
         ret = NtGdiDeleteClientObj( hmf );
-        if (ret) HeapFree( GetProcessHeap(), 0, data );
+        if (ret)
+        {
+            MF_CloseKeptFile( hmf );
+            HeapFree( GetProcessHeap(), 0, data );
+        }
     }
     LeaveCriticalSection( &metafile_cs );
 
@@ -1544,6 +1609,7 @@ static BOOL MF_Play_MetaExtTextOut(HDC hdc, METARECORD *mr)
     DWORD len;
     WORD s1;
     RECT rect;
+    RECT *rect_ptr = NULL;
     BOOL isrect = mr->rdParm[3] & (ETO_OPAQUE | ETO_CLIPPED);
 
     s1 = mr->rdParm[2];                              /* String length */
@@ -1558,6 +1624,7 @@ static BOOL MF_Play_MetaExtTextOut(HDC hdc, METARECORD *mr)
         rect.top    = (SHORT)mr->rdParm[5];
         rect.right  = (SHORT)mr->rdParm[6];
         rect.bottom = (SHORT)mr->rdParm[7];
+        rect_ptr = &rect;
         sot += 4 * sizeof(SHORT);  /* there is a rectangle, so add offset */
     }
 
@@ -1580,7 +1647,7 @@ static BOOL MF_Play_MetaExtTextOut(HDC hdc, METARECORD *mr)
                  (SHORT)mr->rdParm[1],       /* X position */
                  (SHORT)mr->rdParm[0],       /* Y position */
                  mr->rdParm[3],              /* options */
-                 &rect,                      /* rectangle */
+                 rect_ptr,                   /* rectangle */
                  sot,                        /* string */
                  s1, dx);                    /* length, dx array */
     if (dx)

@@ -181,9 +181,17 @@ typedef struct {
     SIZE_T language_count;
 } LoadedScript;
 
+/* A cached glyph carries this bit, so a character that maps to glyph 0 is cached too. */
+#define CACHE_GLYPH_KNOWN 0x10000
+
 typedef struct {
-    WORD *glyphs[GLYPH_MAX / GLYPH_BLOCK_SIZE];
+    DWORD *glyphs[GLYPH_MAX / GLYPH_BLOCK_SIZE];
 } CacheGlyphPage;
+
+typedef struct {
+    ABC abc;
+    BOOL known;
+} CacheGlyphWidth;
 
 typedef struct {
     struct list entry;
@@ -194,12 +202,13 @@ typedef struct {
     SCRIPT_FONTPROPERTIES sfp;
     BOOL sfnt;
     CacheGlyphPage *page[NUM_PAGES];
-    ABC *widths[GLYPH_MAX / GLYPH_BLOCK_SIZE];
+    CacheGlyphWidth *widths[GLYPH_MAX / GLYPH_BLOCK_SIZE];
     void *GSUB_Table;
     void *GDEF_Table;
     void *CMAP_Table;
     void *CMAP_format12_Table;
     void *GPOS_Table;
+    BOOL ot_tables_loaded;
     BOOL scripts_initialized;
     LoadedScript *scripts;
     SIZE_T scripts_size;
@@ -258,6 +267,19 @@ BOOL BIDI_DetermineLevels(const WCHAR *string, unsigned int count, const SCRIPT_
         const SCRIPT_CONTROL *c, WORD *levels, WORD *overrides);
 BOOL BIDI_GetStrengths(const WCHAR *string, unsigned int count,
         const SCRIPT_CONTROL *c, WORD *strength);
+#ifdef __LIBERNT__
+BOOL BIDI_IsNeutral(WCHAR ch);
+#endif
+#ifdef __LIBERNT__
+typedef struct {
+    INT count;
+    INT max_glyphs;
+    INT depth;
+    BOOL full;
+    INT limit;
+    BOOL failed;
+} GLYPH_RUN;
+#endif
 INT BIDI_ReorderV2lLevel(int level, int *pIndices, const BYTE* plevel, int cch, BOOL fReverse);
 INT BIDI_ReorderL2vLevel(int level, int *pIndices, const BYTE* plevel, int cch, BOOL fReverse);
 HRESULT SHAPE_ContextualShaping(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars,
@@ -269,7 +291,11 @@ void SHAPE_ApplyDefaultOpentypeFeatures(HDC hdc, ScriptCache *psc, SCRIPT_ANALYS
 void SHAPE_ApplyOpenTypePositions(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa,
                                   const WORD *glyphs, INT cGlyphs, int *piAdvance, GOFFSET *goffset );
 HRESULT SHAPE_CheckFontForRequiredFeatures(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa);
+#ifdef __LIBERNT__
+HRESULT SHAPE_CharGlyphProp(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR *pwcChars,
+#else
 void SHAPE_CharGlyphProp(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WCHAR *pwcChars,
+#endif
                          const INT cChars, const WORD* pwGlyphs, const INT cGlyphs, WORD *pwLogClust,
                          SCRIPT_CHARPROP *pCharProp, SCRIPT_GLYPHPROP *pGlyphProp);
 INT SHAPE_does_GSUB_feature_apply_to_chars(HDC hdc, SCRIPT_ANALYSIS *psa, ScriptCache *psc,
@@ -291,7 +317,11 @@ void Indic_ParseSyllables(HDC hdc, SCRIPT_ANALYSIS *psa, ScriptCache *psc, const
                           unsigned int cChar, IndicSyllable **syllables, int *syllable_count,
                           lexical_function lex, BOOL modern);
 
+#ifdef __LIBERNT__
+HRESULT BREAK_line(const WCHAR *chars, int count, const SCRIPT_ANALYSIS *sa, SCRIPT_LOGATTR *la);
+#else
 void BREAK_line(const WCHAR *chars, int count, const SCRIPT_ANALYSIS *sa, SCRIPT_LOGATTR *la);
+#endif
 
 DWORD OpenType_CMAP_GetGlyphIndex(HDC hdc, ScriptCache *psc, DWORD utf32c, LPWORD pgi, DWORD flags);
 void OpenType_GDEF_UpdateGlyphProps(ScriptCache *psc, const WORD *pwGlyphs, const WORD cGlyphs,
@@ -301,6 +331,15 @@ int OpenType_apply_GSUB_lookup(const void *table, unsigned int lookup_index, WOR
 unsigned int OpenType_apply_GPOS_lookup(const ScriptCache *psc, const OUTLINETEXTMETRICW *otm,
         const LOGFONTW *logfont, const SCRIPT_ANALYSIS *analysis, int *advance, unsigned int lookup_index,
         const WORD *glyphs, unsigned int glyph_index, unsigned int glyph_count, GOFFSET *goffset);
+#ifdef __LIBERNT__
+void OpenType_GSUB_SubstituteSingleGlyph(const void *table, const LoadedFeature *feature, LONG param, WORD *glyph);
+void OpenType_GPOS_PositionSingleGlyph(const ScriptCache *script_cache, const LoadedFeature *feature, WORD glyph,
+                                       int *advance, GOFFSET *goffset);
+void SHAPE_SubstituteSingleGlyph(HDC hdc, ScriptCache *psc, OPENTYPE_TAG script, OPENTYPE_TAG language,
+                                 OPENTYPE_TAG tag, LONG param, WORD *glyph);
+void SHAPE_PositionSingleGlyph(HDC hdc, ScriptCache *psc, OPENTYPE_TAG script, OPENTYPE_TAG language,
+                               OPENTYPE_TAG tag, WORD glyph, int *advance, GOFFSET *goffset);
+#endif
 HRESULT OpenType_GetFontScriptTags(ScriptCache *psc, OPENTYPE_TAG searchingFor, int cMaxTags,
                                    OPENTYPE_TAG *pScriptTags, int *pcTags);
 HRESULT OpenType_GetFontLanguageTags(ScriptCache *psc, OPENTYPE_TAG script_tag, OPENTYPE_TAG searchingFor,

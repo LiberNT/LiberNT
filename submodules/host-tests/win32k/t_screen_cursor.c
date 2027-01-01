@@ -21,6 +21,7 @@ static ULONG Moves;
 static ULONG DisplayMoves;
 
 BOOLEAN NTAPI W32kIsUserLocked(VOID) { return LockDepth > 0; }
+VOID W32kMovePointToMonitorLocked(PPOINT Point) { (VOID)Point; }
 BOOLEAN NTAPI W32kIsUserLockedExclusive(VOID) { return LockDepth > 0; }
 VOID NTAPI W32kReferenceUserObject(PVOID Object) { ((PW32K_USER_OBJECT)Object)->References++; }
 
@@ -109,7 +110,7 @@ static VOID TestOwnerQueue(VOID)
     Second->CursorLevel = -1;
     HOST_CHECK_MSG(W32kUpdateScreenCursor() && W32kGetDrawnCursor() == NULL && Flags(&Cursor) == 0,
                    "a queue that hides the cursor leaves it on the screen");
-    HOST_CHECK(Cursor == BeamCursor.Handle);
+    HOST_CHECK(Cursor == NULL);
     Second->CursorLevel = 0;
     HOST_CHECK(W32kUpdateScreenCursor() && Flags(&Cursor) == CURSOR_SHOWING);
 

@@ -178,10 +178,13 @@ void WINAPI USER_ScrollBarDraw( HWND hwnd, HDC hdc, INT nBar, enum SCROLL_HITTES
         if (style & SBS_SIZEGRIP)
         {
             RECT rc = *rect;
+            UINT dpi = GetDpiForWindow( hwnd );
 
             FillRect( hdc, &rc, GetSysColorBrush( COLOR_BTNFACE ) );
-            rc.left = max( rc.left, rc.right - GetSystemMetrics( SM_CXVSCROLL ) - 1 );
-            rc.top = max( rc.top, rc.bottom - GetSystemMetrics( SM_CYHSCROLL ) - 1 );
+            rc.left = max( rc.left, rc.right - GetSystemMetricsForDpi( SM_CXVSCROLL, dpi ) -
+                           GetSystemMetricsForDpi( SM_CXBORDER, dpi ));
+            rc.top = max( rc.top, rc.bottom - GetSystemMetricsForDpi( SM_CYHSCROLL, dpi ) -
+                          GetSystemMetricsForDpi( SM_CYBORDER, dpi ));
             DrawFrameControl( hdc, &rc, DFC_SCROLL, DFCS_SCROLLSIZEGRIP );
             return;
         }
@@ -350,7 +353,7 @@ int WINAPI DECLSPEC_HOTPATCH SetScrollPos( HWND hwnd, int bar, int pos, BOOL red
     info.cbSize = sizeof(info);
     info.nPos   = pos;
     info.fMask  = SIF_POS | SIF_RETURNPREV;
-    return NtUserSetScrollInfo( hwnd, bar, &info, redraw );
+    return SetScrollInfo( hwnd, bar, &info, redraw );
 }
 
 
@@ -411,11 +414,16 @@ BOOL WINAPI DECLSPEC_HOTPATCH SetScrollRange(HWND hwnd, INT nBar, INT minVal, IN
  
     TRACE("hwnd=%p nBar=%d min=%d max=%d, bRedraw=%d\n", hwnd, nBar, minVal, maxVal, bRedraw);
 
+    if ((UINT)maxVal - (UINT)minVal > MAXLONG)
+    {
+        SetLastError( ERROR_INVALID_SCROLLBAR_RANGE );
+        return FALSE;
+    }
     info.cbSize = sizeof(info);
     info.fMask  = SIF_RANGE;
     info.nMin   = minVal;
     info.nMax   = maxVal;
-    NtUserSetScrollInfo( hwnd, nBar, &info, bRedraw );
+    SetScrollInfo( hwnd, nBar, &info, bRedraw );
     return TRUE;
 }
 

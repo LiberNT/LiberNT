@@ -7,6 +7,7 @@
 
 #include "subsystems/win/win32k/win32kfull/winpos.c"
 #include <hostrt.h>
+#include "unscaled.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -37,6 +38,38 @@ VOID NTAPI W32kLeaveUser(VOID)
     LockDepth--;
 }
 BOOLEAN NTAPI W32kIsUserLockedExclusive(VOID) { return LockDepth > 0; }
+VOID W32kCompositionPlacementChanged(PW32K_WINDOW Window, const RECT *OldWindow, const RECT *OldClient, BOOLEAN WasShown)
+{
+    (VOID)Window; (VOID)OldWindow; (VOID)OldClient; (VOID)WasShown;
+}
+VOID W32kCompositionWindowHiding(PW32K_WINDOW Window) { (VOID)Window; }
+BOOLEAN W32kIsInCompositedWindow(PW32K_WINDOW Window) { (VOID)Window; return FALSE; }
+VOID W32kReleaseBootDisplayToWindow(PW32K_WINDOW Window) { (VOID)Window; }
+VOID W32kShowWindowCaret(PW32K_WINDOW Window) { (VOID)Window; }
+VOID W32kImeFollowsPlacement(PW32K_WINDOW Window) { (VOID)Window; }
+VOID W32kFollowRestoredDpi(PW32K_WINDOW Window) { (VOID)Window; }
+BOOLEAN W32kHideWindowCaret(PW32K_WINDOW Window)
+{
+    (VOID)Window;
+    return FALSE;
+}
+BOOLEAN W32kIsTaskWindow(PW32K_WINDOW Window)
+{
+    (VOID)Window;
+    return FALSE;
+}
+VOID W32kEraseNow(PW32K_WINDOW Window, ULONG RdwFlags)
+{
+    (VOID)Window;
+    (VOID)RdwFlags;
+}
+VOID W32kNotifyStillMouse(PW32K_DESKTOP Desktop) { (VOID)Desktop; }
+ULONG W32kPlacementDpi(PW32K_WINDOW Window, const RECT *Rect)
+{
+    (VOID)Window;
+    (VOID)Rect;
+    return 0;
+}
 VOID NTAPI W32kSetLastError(ULONG Error) { LastError = Error; }
 VOID W32kNotifyWinEvent(DWORD Event, PW32K_WINDOW Window, LONG Object, LONG Child)
 {
@@ -187,8 +220,9 @@ BOOLEAN W32kGetWindowVisibleRegion(PW32K_WINDOW Window, ULONG Flags, PW32K_RGN R
 }
 
 VOID W32kExposeWindowPos(PW32K_WINDOW Window, const RECT *OldWindow, const RECT *OldClient, const W32K_RGN *OldVisible,
-                         UINT Flags)
+                         UINT Flags, const RECT *Valid)
 {
+    (VOID)Valid;
     (VOID)Window;
     (VOID)OldWindow;
     (VOID)OldClient;

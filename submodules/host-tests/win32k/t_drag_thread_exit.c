@@ -15,7 +15,7 @@ W32K_DECLARE_SESSION_PART(W32kInputSession);
 static const PCW32K_SESSION_PART HostBaseParts[] = { &W32kInputSessionPart };
 
 static LONG LockDepth;
-static LONG References[3];
+static LONG References[4];
 static ULONG Sends;
 static ULONG CaptureSets;
 static BOOLEAN Dying;
@@ -23,6 +23,7 @@ static jmp_buf ThreadDeath;
 
 static W32K_THREAD Thread;
 static W32K_INPUT_QUEUE Input;
+static W32K_QUEUE Queue;
 static W32K_WINDOW Scope;
 static W32K_WINDOW Window;
 static W32K_USER_OBJECT OldCursor;
@@ -43,6 +44,7 @@ BOOLEAN NTAPI W32kIsUserLocked(VOID) { return LockDepth > 0; }
 BOOLEAN NTAPI W32kIsUserLockedExclusive(VOID) { return LockDepth > 0; }
 PW32K_THREAD NTAPI W32kGetCurrentThread(VOID) { return &Thread; }
 PW32K_INPUT_QUEUE W32kThreadInput(PW32K_THREAD Target) { HOST_CHECK(Target == &Thread); return &Input; }
+PW32K_INPUT_QUEUE W32kWindowInput(PW32K_WINDOW Target) { HOST_CHECK(Target == &Window); return &Input; }
 BOOLEAN W32kWindowAlive(PW32K_WINDOW Target) { return Target == &Window || Target == &Scope; }
 BOOLEAN NTAPI PsIsThreadTerminating(PETHREAD Target) { (VOID)Target; return Dying; }
 VOID W32kScreenToClientPoint(PW32K_WINDOW Target, PPOINT Point) { (VOID)Target; (VOID)Point; }
@@ -59,12 +61,6 @@ PW32K_WINDOW W32kValidateWindow(HWND Handle)
     return Handle == WINDOW_HANDLE ? &Window : NULL;
 }
 
-PVOID NTAPI W32kGetSystemCursor(W32K_SYSTEM_CURSOR Index)
-{
-    HOST_CHECK(Index == W32kSystemCursorNo);
-    return &NoCursor;
-}
-
 PVOID NTAPI W32kValidateUserHandle(HANDLE Handle, W32K_USER_TYPE Type)
 {
     return (Handle == (HANDLE)CURSOR_HANDLE && Type == W32kUserCursor) ? &DragCursor : NULL;
@@ -74,6 +70,12 @@ VOID W32kSetCursorObjectLocked(PW32K_INPUT_QUEUE Queue, PVOID Cursor)
 {
     HOST_CHECK(Queue == &Input);
     Input.Cursor = Cursor;
+}
+
+LONG W32kAddCursorLevel(PW32K_QUEUE Target, LONG Change)
+{
+    HOST_CHECK(Target == &Queue && Queue.Input == &Input);
+    return Input.CursorLevel += Change;
 }
 
 HWND W32kSetCaptureLocked(PW32K_INPUT_QUEUE Queue, PW32K_WINDOW Target)
@@ -101,9 +103,12 @@ static LONG *ReferencesOf(PVOID Object)
         return &References[0];
     if (Object == &Scope)
         return &References[1];
+    if (Object == &NoCursor)
+        return &References[3];
     HOST_CHECK_MSG(Object == &OldCursor, "an unexpected object is referenced");
     return &References[2];
 }
+
 
 VOID NTAPI W32kReferenceUserObject(PVOID Object) { (*ReferencesOf(Object))++; }
 
@@ -139,12 +144,18 @@ int main(void)
 {
     HostSessionState.UserState = HOST_SESSION_AREA(HostBaseParts);
     Input.Threads = 1;
+    Queue.Input = &Input;
+    Thread.FullState = &Queue;
     InitializeListHead(&Input.Messages);
     Input.Cursor = &OldCursor;
     Scope.Header.Handle = (HANDLE)SCOPE_HANDLE;
     Scope.Thread = &Thread;
     Window.Header.Handle = (HANDLE)WINDOW_HANDLE;
     Window.Thread = &Thread;
+
+    W32kEnterUserExclusive();
+    HOST_CHECK(W32kInstallSystemCursor(W32kSystemCursorNo, &NoCursor));
+    W32kLeaveUser();
 
     if (!setjmp(ThreadDeath))
         DragBelowPad();
@@ -164,5 +175,6 @@ int main(void)
     HOST_CHECK_MSG(References[2] == 0, "a thread that dies in the drag loop keeps %ld references to the cursor it replaced",
                    (long)References[2]);
     HOST_CHECK(References[0] == 0 && References[1] == 0);
+    HOST_CHECK_MSG(References[3] == 1, "the system keeps %ld references to its drag cursor", (long)References[3]);
     return HOST_CHECK_DONE();
 }

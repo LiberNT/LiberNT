@@ -77,6 +77,10 @@ typedef struct _W32K_RAW_SIGNALS
     LONG Shutdown;
 } W32K_RAW_SIGNALS;
 
+/* Pause sends E1 1D 45, and Num Lock 45 alone */
+#define W32K_SCAN_PAUSE_LEAD 0x1D
+#define W32K_SCAN_NUMLOCK 0x45
+
 typedef struct _W32K_RAW_DEVICE_SESSION
 {
     PDRIVER_OBJECT W32kRawDriverObject;
@@ -85,6 +89,7 @@ typedef struct _W32K_RAW_DEVICE_SESSION
     ULONG W32kRawDeviceCount;
     PW32K_RAW_SIGNALS W32kRawSignals;
     LONG W32kRawThreadStarted;
+    PW32K_THREAD W32kRawThread;
 } W32K_RAW_DEVICE_SESSION;
 
 W32K_DEFINE_SESSION_PART(W32kRawDeviceSession, W32K_RAW_DEVICE_SESSION, NULL);
@@ -95,6 +100,7 @@ W32K_DEFINE_SESSION_PART(W32kRawDeviceSession, W32K_RAW_DEVICE_SESSION, NULL);
 #define W32kRawDeviceCount (W32kRawDeviceSessionOf()->W32kRawDeviceCount)
 #define W32kRawSignals (W32kRawDeviceSessionOf()->W32kRawSignals)
 #define W32kRawThreadStarted (W32kRawDeviceSessionOf()->W32kRawThreadStarted)
+#define W32kRawThread (W32kRawDeviceSessionOf()->W32kRawThread)
 
 static
 VOID
@@ -707,11 +713,17 @@ W32kRawKeyboardRecord(
     if (Data->MakeCode == KEYBOARD_OVERRUN_MAKE_CODE)
         return;
     if (Data->Flags & KEY_E1)
-        /* TODO: the E1 sequences of the Pause key */
+    {
+        Device->PauseLead = Data->MakeCode == W32K_SCAN_PAUSE_LEAD;
         return;
+    }
     RtlZeroMemory(&Key, sizeof(Key));
     Key.wScan = Data->MakeCode;
-    Key.dwFlags = KEYEVENTF_SCANCODE;
+    if (Device->PauseLead && Data->MakeCode == W32K_SCAN_NUMLOCK)
+        Key.wVk = VK_PAUSE;
+    else
+        Key.dwFlags = KEYEVENTF_SCANCODE;
+    Device->PauseLead = FALSE;
     if (Data->Flags & KEY_E0)
         Key.dwFlags |= KEYEVENTF_EXTENDEDKEY;
     if (Data->Flags & KEY_BREAK)
@@ -1009,6 +1021,23 @@ W32kRawRegisterClass(
                                           W32kRawDriverObject, W32kRawInterfaceChange, Class, Entry);
 }
 
+/* The desktop windows have no thread here; to programs they belong to the raw input thread of the session */
+PW32K_THREAD
+W32kDesktopWindowThread(VOID)
+{
+    ASSERT(W32kIsUserLocked());
+    return W32kRawThread;
+}
+
+VOID
+W32kRawInputThreadExit(
+    _In_ PW32K_THREAD W32Thread)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    if (W32kRawThread == W32Thread)
+        W32kRawThread = NULL;
+}
+
 static
 VOID
 W32kRawInputThread(
@@ -1033,7 +1062,9 @@ W32kRawInputThread(
         Waiting[0] = NULL;
         Objects[1] = W32kScreenPointerTimer();
         Waiting[1] = NULL;
-        Count = 2;
+        Objects[2] = W32kDisplayChangeEvent();
+        Waiting[2] = NULL;
+        Count = 3;
         for (Link = Readers.Flink; Link != &Readers && Count < MAXIMUM_WAIT_OBJECTS; Link = Link->Flink)
         {
             Reader = CONTAINING_RECORD(Link, W32K_RAW_READER, Link);
@@ -1056,7 +1087,12 @@ W32kRawInputThread(
             W32kLeaveUser();
             continue;
         }
-        if (Status > STATUS_WAIT_1 && Status < STATUS_WAIT_0 + Count)
+        if (Status == STATUS_WAIT_2)
+        {
+            W32kProcessDisplayChanges();
+            continue;
+        }
+        if (Status > STATUS_WAIT_2 && Status < STATUS_WAIT_0 + Count)
         {
             Reader = Waiting[Status - STATUS_WAIT_0];
             ASSERT(Reader != NULL);
@@ -1107,8 +1143,15 @@ NtUserCreateSystemThreads(VOID)
 
     W32kEnterUserExclusive();
     Status = W32kEnsureThreadState(W32Thread);
+    W32kRawThread = W32Thread;
     InterlockedExchange(&Signals->Indicators, W32kGetKeyboardIndicators());
     W32kLeaveUser();
+    /* A device gives each report to one reader: a second session that reads it takes keys and clicks from the console */
+    if (NT_SUCCESS(Status) && !W32kSessionOwnsConsole())
+    {
+        W32kRawInputThread(W32Thread, WaitBlocks);
+        return STATUS_SUCCESS;
+    }
     if (NT_SUCCESS(Status))
         Status = W32kRawRegisterClass(&GUID_DEVINTERFACE_KEYBOARD, &Signals->Keyboard, RIM_TYPEKEYBOARD, &KeyboardEntry);
     if (NT_SUCCESS(Status))
@@ -1251,6 +1294,11 @@ NtUserGetRawInputDeviceInfo(
 
     PAGED_CODE();
 
+    if (Size == NULL)
+    {
+        W32kSetLastError(ERROR_NOACCESS);
+        return (UINT)-1;
+    }
     W32kEnterUserShared();
     Device = W32kValidateUserHandle(Handle, W32kUserRawDevice);
     if (Device != NULL)

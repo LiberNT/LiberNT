@@ -7,7 +7,7 @@
 
 #include "userp.h"
 
-/* TODO: WM_POINTER input and the contact visualization of the feedback mode; the primary contact is promoted to the mouse until then */
+/* TODO: WM_POINTER input of a pen, which is promoted to the mouse until then, and the contact visualization of the feedback mode */
 /* TODO: cancelling the active contacts on a display change */
 /* FIXME: the last errors of refused frames, other than those the documentation names, stand in until measured */
 
@@ -44,6 +44,9 @@ typedef struct _W32K_TOUCH_INJECTION
     BOOLEAN PrimaryDown;
     UINT32 PrimaryId;
     ULONGLONG LastTime;
+    /* The contacts of touch input and room for one frame of them; a pen has neither */
+    PW32K_TOUCH_SOURCE Source;
+    PW32K_TOUCH_CONTACT Frame;
     W32K_TOUCH_POINT Points[ANYSIZE_ARRAY];
 } W32K_TOUCH_INJECTION, *PW32K_TOUCH_INJECTION;
 
@@ -133,7 +136,25 @@ W32kCancelTouchInjection(
     Injection->TimeKind = W32K_TOUCH_TIME_NONE;
 
     if (PrimaryDown)
-        W32kPromotedTouchEvent(Location, FALSE, MOUSEEVENTF_LEFTUP, W32kGetTickCount());
+        W32kPromotedTouchEvent(Location, FALSE, MOUSEEVENTF_LEFTUP, 0, W32kGetTickCount(), W32K_TOUCH_PROMOTED_EXTRA_INFO);
+    else if (Injection->Source != NULL)
+        W32kEndTouchContacts(Injection->Source);
+}
+
+static
+VOID
+W32kFreeInjection(
+    _In_ _Post_invalid_ PW32K_TOUCH_INJECTION Injection)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    ASSERT((Injection->Source != NULL) == (Injection->Frame != NULL));
+    if (Injection->Source != NULL)
+    {
+        W32kDestroyTouchSource(Injection->Source);
+        ExFreePoolWithTag(Injection->Frame, W32K_TAG_FULL);
+    }
+    ExFreePoolWithTag(Injection, W32K_TAG_FULL);
 }
 
 /* FIXME: a promoted button still down when the process exits stays down */
@@ -150,12 +171,12 @@ W32kFreeTouchInjection(
     {
         Device = FullProcess->SyntheticPointers;
         FullProcess->SyntheticPointers = Device->Next;
-        ExFreePoolWithTag(Device->Injection, W32K_TAG_FULL);
+        W32kFreeInjection(Device->Injection);
         ExFreePoolWithTag(Device, W32K_TAG_FULL);
     }
     if (FullProcess->TouchInjection == NULL)
         return;
-    ExFreePoolWithTag(FullProcess->TouchInjection, W32K_TAG_FULL);
+    W32kFreeInjection(FullProcess->TouchInjection);
     FullProcess->TouchInjection = NULL;
 }
 
@@ -189,6 +210,19 @@ W32kAllocTouchInjection(
     Injection->Type = Type;
     Injection->MaxCount = MaxCount;
     Injection->Mode = Mode;
+    if (Type != PT_TOUCH)
+        return Injection;
+    Injection->Source = W32kCreateTouchSource(MaxCount, IMO_INJECTED);
+    Injection->Frame = ExAllocatePoolZero(PagedPool, MaxCount * sizeof(*Injection->Frame), W32K_TAG_FULL);
+    if (Injection->Source == NULL || Injection->Frame == NULL)
+    {
+        if (Injection->Frame != NULL)
+            ExFreePoolWithTag(Injection->Frame, W32K_TAG_FULL);
+        if (Injection->Source != NULL)
+            ExFreePoolWithTag(Injection->Source, W32K_TAG_FULL);
+        ExFreePoolWithTag(Injection, W32K_TAG_FULL);
+        return NULL;
+    }
     return Injection;
 }
 
@@ -222,8 +256,8 @@ NtUserInitializeTouchInjection(
     FullProcess = W32kFullProcess(W32kGetCurrentProcess());
     if (FullProcess == NULL)
     {
+        W32kFreeInjection(Injection);
         W32kLeaveUser();
-        ExFreePoolWithTag(Injection, W32K_TAG_FULL);
         W32kSetLastError(ERROR_ACCESS_DENIED);
         return FALSE;
     }
@@ -232,7 +266,7 @@ NtUserInitializeTouchInjection(
     if (Previous != NULL)
     {
         W32kCancelTouchInjection(Previous);
-        ExFreePoolWithTag(Previous, W32K_TAG_FULL);
+        W32kFreeInjection(Previous);
     }
     W32kLeaveUser();
     return TRUE;
@@ -326,8 +360,7 @@ W32kCheckTouchFrame(
             Info->ptPixelLocation.y < Desktop.top || Info->ptPixelLocation.y >= Desktop.bottom)
             return ERROR_INVALID_PARAMETER;
         if ((Contacts[Index].touchMask & ~W32K_TOUCH_MASKS) != 0 ||
-            ((Contacts[Index].touchMask & TOUCH_MASK_ORIENTATION) && Contacts[Index].orientation > W32K_TOUCH_MAX_ORIENTATION) ||
-            ((Contacts[Index].touchMask & TOUCH_MASK_PRESSURE) && Contacts[Index].pressure > W32K_TOUCH_MAX_PRESSURE))
+            ((Contacts[Index].touchMask & TOUCH_MASK_ORIENTATION) && Contacts[Index].orientation > W32K_TOUCH_MAX_ORIENTATION))
             return ERROR_INVALID_PARAMETER;
         for (Other = 0; Other < Index; Other++)
         {
@@ -454,6 +487,50 @@ W32kApplyTouchFrame(
     }
 }
 
+/* A contact that a frame leaves out has ended */
+static
+VOID
+W32kApplyTouchContacts(
+    _Inout_ PW32K_TOUCH_INJECTION Injection,
+    _In_reads_(Count) const POINTER_TOUCH_INFO *Contacts,
+    _In_ UINT32 Count,
+    _In_reads_(Count) const UCHAR *NextStates)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_TOUCH_CONTACT Frame = Injection->Frame;
+    const POINTER_TOUCH_INFO *Info;
+    ULONG Index;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Injection->Source != NULL);
+    ASSERT(Frame != NULL);
+    ASSERT(Count <= Injection->MaxCount);
+
+    for (Index = 0; Index < Injection->MaxCount; Index++)
+        Injection->Points[Index].State = W32K_TOUCH_NONE;
+    Injection->ActiveCount = 0;
+    for (Index = 0; Index < Count; Index++)
+    {
+        Info = &Contacts[Index];
+        ASSERT(Info->pointerInfo.pointerId < Injection->MaxCount);
+        ASSERT(NextStates[Index] != W32K_TOUCH_INVALID);
+        Injection->Points[Info->pointerInfo.pointerId].State = NextStates[Index];
+        Injection->Points[Info->pointerInfo.pointerId].Location = Info->pointerInfo.ptPixelLocation;
+        if (NextStates[Index] != W32K_TOUCH_NONE)
+            Injection->ActiveCount++;
+
+        Frame[Index].ContactId = Info->pointerInfo.pointerId;
+        Frame[Index].Point = Info->pointerInfo.ptPixelLocation;
+        Frame[Index].InContact = NextStates[Index] == W32K_TOUCH_CONTACT;
+        Frame[Index].Confidence = TRUE;
+        Frame[Index].Mask = Info->touchMask;
+        Frame[Index].Area = Info->rcContact;
+        Frame[Index].Orientation = Info->orientation;
+        Frame[Index].Pressure = Info->pressure;
+    }
+    W32kProcessTouchFrame(Injection->Source, W32Thread != NULL ? W32Thread->Desktop : W32kGetInputDesktop(), Frame, Count);
+}
+
 /* One frame of an injection context: checked whole, then applied and promoted; a refused frame changes nothing */
 static
 ULONG
@@ -485,7 +562,12 @@ W32kInjectTouchFrame(
         return ERROR_INVALID_PARAMETER;
     }
 
-    W32kApplyTouchFrame(Injection, Contacts, Count, NextStates, Promotions, &PromotionCount);
+    W32kSetCursorSuppressed(TRUE);
+    W32kRefreshScreenPointer(FALSE);
+    if (Injection->Source != NULL)
+        W32kApplyTouchContacts(Injection, Contacts, Count, NextStates);
+    else
+        W32kApplyTouchFrame(Injection, Contacts, Count, NextStates, Promotions, &PromotionCount);
     if (Injection->ActiveCount == 0)
     {
         Injection->TimeKind = W32K_TOUCH_TIME_NONE;
@@ -498,7 +580,8 @@ W32kInjectTouchFrame(
 
     Time = TimeKind == W32K_TOUCH_TIME_TICK ? (DWORD)FrameTime : W32kGetTickCount();
     for (Index = 0; Index < PromotionCount; Index++)
-        W32kPromotedTouchEvent(Promotions[Index].Location, Promotions[Index].Move, Promotions[Index].Buttons, Time);
+        W32kPromotedTouchEvent(Promotions[Index].Location, Promotions[Index].Move, Promotions[Index].Buttons, 0, Time,
+                               W32K_TOUCH_PROMOTED_EXTRA_INFO);
     return ERROR_SUCCESS;
 }
 
@@ -549,7 +632,11 @@ NtUserInjectTouchInput(
 
     FullProcess = W32kFullProcess(W32kGetCurrentProcess());
     Injection = FullProcess != NULL ? FullProcess->TouchInjection : NULL;
-    if (Injection == NULL || Count > Injection->MaxCount)
+    if (Injection == NULL)
+    {
+        Error = ERROR_ACCESS_DENIED;
+    }
+    else if (Count > Injection->MaxCount)
     {
         Error = ERROR_INVALID_PARAMETER;
     }
@@ -626,7 +713,8 @@ W32kCheckSyntheticParams(
 HSYNTHETICPOINTERDEVICE
 APIENTRY
 NtUserCreateSyntheticPointerDevice2(
-    _In_ const SYNTHETIC_DEVICE_CREATION_PARAMS *UserParams)
+    _In_ const SYNTHETIC_DEVICE_CREATION_PARAMS *UserParams,
+    _In_opt_ PVOID Reserved)
 {
     SYNTHETIC_DEVICE_CREATION_PARAMS Params;
     PW32K_SYNTHETIC_POINTER Device;
@@ -636,6 +724,7 @@ NtUserCreateSyntheticPointerDevice2(
 
     PAGED_CODE();
 
+    UNREFERENCED_PARAMETER(Reserved);
     if (UserParams == NULL)
     {
         W32kSetLastError(ERROR_INVALID_PARAMETER);
@@ -733,8 +822,8 @@ NtUserRemoveInjectionDevice(
     }
     *Slot = Device->Next;
     W32kCancelTouchInjection(Device->Injection);
+    W32kFreeInjection(Device->Injection);
     W32kLeaveUser();
-    ExFreePoolWithTag(Device->Injection, W32K_TAG_FULL);
     ExFreePoolWithTag(Device, W32K_TAG_FULL);
     return TRUE;
 }

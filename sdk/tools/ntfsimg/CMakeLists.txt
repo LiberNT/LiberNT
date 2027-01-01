@@ -1,4 +1,4 @@
-set(NTFSLIB_ROOT ${REACTOS_SOURCE_DIR}/sdk/lib/fslib/ntfslib_new)
+set(NTFSLIB_ROOT ${LIBERNT_SOURCE_DIR}/sdk/lib/fslib/ntfslib_new)
 
 add_library(ntfslib_host STATIC
     ${NTFSLIB_ROOT}/env/linux/linux.cpp
@@ -6,6 +6,7 @@ add_library(ntfslib_host STATIC
     ${NTFSLIB_ROOT}/src/btree/directory/editdir.cpp
     ${NTFSLIB_ROOT}/src/btree/directory/find.cpp
     ${NTFSLIB_ROOT}/src/btree/directory/get.cpp
+    ${NTFSLIB_ROOT}/src/btree/directory/store.cpp
     ${NTFSLIB_ROOT}/src/btree/btree.cpp
     ${NTFSLIB_ROOT}/src/check/check.cpp
     ${NTFSLIB_ROOT}/src/capi/btree.cpp
@@ -14,6 +15,7 @@ add_library(ntfslib_host STATIC
     ${NTFSLIB_ROOT}/src/capi/mft.cpp
     ${NTFSLIB_ROOT}/src/capi/volume.cpp
     ${NTFSLIB_ROOT}/src/filerecord/attributes/addattr.cpp
+    ${NTFSLIB_ROOT}/src/filerecord/attributes/attributelist.cpp
     ${NTFSLIB_ROOT}/src/filerecord/attributes/findattr.cpp
     ${NTFSLIB_ROOT}/src/filerecord/read/allocation.cpp
     ${NTFSLIB_ROOT}/src/filerecord/read/compression.cpp
@@ -31,6 +33,7 @@ add_library(ntfslib_host STATIC
     ${NTFSLIB_ROOT}/src/filerecord/write/move.cpp
     ${NTFSLIB_ROOT}/src/filerecord/write/objectid.cpp
     ${NTFSLIB_ROOT}/src/filerecord/write/reparse.cpp
+    ${NTFSLIB_ROOT}/src/filerecord/write/streamdelete.cpp
     ${NTFSLIB_ROOT}/src/filerecord/write/streamrename.cpp
     ${NTFSLIB_ROOT}/src/filerecord/filerecord.cpp
     ${NTFSLIB_ROOT}/src/filerecord/fixup.cpp
@@ -82,9 +85,9 @@ target_include_directories(ntfslib_format_host
 
 add_host_tool(ntfsimg
     ${NTFSLIB_ROOT}/linux/fuse/ntfslib_fuse.cpp
-    ${REACTOS_SOURCE_DIR}/base/applications/cmdutils/lntexpandstorage/expandcore.c)
+    ${LIBERNT_SOURCE_DIR}/base/applications/cmdutils/lntexpandstorage/expandcore.c)
 target_compile_definitions(ntfsimg PRIVATE NTFSLIB_HAVE_FUSE=0)
-target_include_directories(ntfsimg PRIVATE ${REACTOS_SOURCE_DIR}/base/applications/cmdutils/lntexpandstorage)
-set_source_files_properties(${REACTOS_SOURCE_DIR}/base/applications/cmdutils/lntexpandstorage/expandcore.c
+target_include_directories(ntfsimg PRIVATE ${LIBERNT_SOURCE_DIR}/base/applications/cmdutils/lntexpandstorage)
+set_source_files_properties(${LIBERNT_SOURCE_DIR}/base/applications/cmdutils/lntexpandstorage/expandcore.c
     PROPERTIES COMPILE_DEFINITIONS EXPAND_VOLUME_ONLY)
 target_link_libraries(ntfsimg PRIVATE ntfslib_host ntfslib_format_host libwimcorehost)

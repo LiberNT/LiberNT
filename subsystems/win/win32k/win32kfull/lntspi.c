@@ -28,7 +28,24 @@ W32kLntSettings(VOID)
     return W32kLntSettingsSessionOf();
 }
 
-/* TODO: the menus read the menu metrics, glass and arrow once uxtheme draws them through the user API hook */
+const LNTMENUMETRICS *
+W32kLntMenuMetrics(VOID)
+{
+    return &W32kLntSettings()->Menu;
+}
+
+const LNTMENUGLASS *
+W32kLntMenuGlass(VOID)
+{
+    return &W32kLntSettings()->Glass;
+}
+
+const LNTMENUARROW *
+W32kLntMenuArrow(VOID)
+{
+    return &W32kLntSettings()->Arrow;
+}
+
 const LNTSCROLLMETRICS *
 W32kLntScrollMetrics(VOID)
 {
@@ -211,6 +228,12 @@ W32kPrivateSystemParameter(
     Settings = W32kLntSettings();
     switch (Action)
     {
+        case SPI_LNTREGISTERPOWERNOTIFY:
+            ASSERT(Size == sizeof(LNTPOWERNOTIFY));
+            return W32kRegisterPowerNotify(Buffer);
+        case SPI_LNTUNREGISTERPOWERNOTIFY:
+            ASSERT(Size == sizeof(LNTPOWERNOTIFY));
+            return W32kUnregisterPowerNotify(Buffer);
         case SPI_GETLNTMENUMETRICS:
             ASSERT(Size == sizeof(Settings->Menu));
             W32kGetLntSetting(Buffer, &Settings->Menu, Size);

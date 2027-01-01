@@ -440,3 +440,299 @@ D3DKMTGetMultiPlaneOverlayCaps(
     Captured.MaxShrinkFactor = Packet.MaxShrinkFactor;
     return W32kMpoWrite(pData, &Captured, sizeof(Captured));
 }
+
+typedef struct _W32K_MPO_PRESENT
+{
+    D3DKMT_HANDLE hContext;
+    ULONG BroadcastContextCount;
+    D3DKMT_HANDLE BroadcastContext[D3DDDI_MAX_BROADCAST_CONTEXT];
+    D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId;
+    UINT PresentCount;
+    BOOLEAN PresentCountValid;
+    BOOLEAN FlipDoNotWait;
+    BOOLEAN FlipRestart;
+    D3DDDI_FLIPINTERVAL_TYPE FlipInterval;
+    BOOLEAN HaveBase;
+    D3DKMT_HANDLE hBase;
+    RECT BaseSrcRect;
+    RECT BaseDstRect;
+    RXGK_PRESENT_OVERLAYS Overlays;
+} W32K_MPO_PRESENT;
+
+static
+NTSTATUS
+W32kMpoAddPlane(
+    _Inout_ W32K_MPO_PRESENT *Request, _In_ UINT LayerIndex, _In_ D3DKMT_HANDLE hAllocation,
+    _In_ const RXGK_PRESENT_OVERLAY *Attributes)
+{
+    RXGK_PRESENT_OVERLAY *Overlay;
+
+    if (LayerIndex == 0)
+    {
+        if (Request->HaveBase)
+            return STATUS_INVALID_PARAMETER;
+        Request->HaveBase = TRUE;
+        Request->hBase = hAllocation;
+        Request->BaseSrcRect = Attributes->SrcRect;
+        Request->BaseDstRect = Attributes->DstRect;
+        return STATUS_SUCCESS;
+    }
+    if (Request->Overlays.OverlayCount == RXGK_PRESENT_MAX_OVERLAYS)
+        return STATUS_INVALID_PARAMETER;
+    Overlay = &Request->Overlays.Overlays[Request->Overlays.OverlayCount++];
+    *Overlay = *Attributes;
+    Overlay->hAllocation = hAllocation;
+    Overlay->LayerIndex = LayerIndex;
+    return STATUS_SUCCESS;
+}
+
+/* The compositor presents its whole output with overlay planes above it: the layer 0 plane is that output, and dxgkrnl asks the miniport whether it can show the others before the flip is queued */
+static
+NTSTATUS
+W32kMpoPresent(
+    _In_ const W32K_MPO_PRESENT *Request)
+{
+    D3DKMT_PRESENT Present;
+    HWND Window = NULL;
+    ULONG Source;
+
+    if (!Request->HaveBase || Request->Overlays.OverlayCount == 0 ||
+        Request->VidPnSourceId != 0 ||
+        Request->BroadcastContextCount > D3DDDI_MAX_BROADCAST_CONTEXT ||
+        !W32kIsCompositorOutputPresent(&Window, &Request->BaseSrcRect, &Request->BaseDstRect, &Source))
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    RtlZeroMemory(&Present, sizeof(Present));
+    Present.hContext = Request->hContext;
+    Present.BroadcastContextCount = Request->BroadcastContextCount;
+    RtlCopyMemory(Present.BroadcastContext, Request->BroadcastContext,
+                  Request->BroadcastContextCount * sizeof(Present.BroadcastContext[0]));
+    Present.hWindow = Window;
+    Present.hSource = Request->hBase;
+    Present.SrcRect = Request->BaseSrcRect;
+    Present.DstRect = Request->BaseDstRect;
+    Present.FlipInterval = Request->FlipInterval;
+    Present.PresentCount = Request->PresentCount;
+    Present.Flags.Flip = 1;
+    Present.Flags.RestrictVidPnSource = 1;
+    Present.Flags.SrcRectValid = 1;
+    Present.Flags.DstRectValid = 1;
+    Present.Flags.PresentCountValid = Request->PresentCountValid;
+    Present.Flags.FlipDoNotWait = Request->FlipDoNotWait;
+    Present.Flags.FlipRestart = Request->FlipRestart;
+    Present.VidPnSourceId = 0;
+    return D3DKMTPresentWithOverlays(&Request->Overlays, &Present);
+}
+
+NTSTATUS
+APIENTRY
+D3DKMTPresentMultiPlaneOverlay(
+    _In_ CONST D3DKMT_PRESENT_MULTIPLANE_OVERLAY *pData)
+{
+    D3DKMT_PRESENT_MULTIPLANE_OVERLAY Captured;
+    D3DKMT_MULTIPLANE_OVERLAY Planes[1 + RXGK_PRESENT_MAX_OVERLAYS];
+    W32K_MPO_PRESENT Request;
+    RXGK_PRESENT_OVERLAY Attributes;
+    NTSTATUS Status;
+    UINT Index;
+
+    Status = W32kMpoCapture(pData, sizeof(Captured), &Captured);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Captured.PresentPlaneCount < 2 || Captured.PresentPlaneCount > RTL_NUMBER_OF(Planes) ||
+        Captured.pPresentPlanes == NULL || Captured.BroadcastContextCount > D3DDDI_MAX_BROADCAST_CONTEXT)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+    Status = W32kMpoCapture(Captured.pPresentPlanes, Captured.PresentPlaneCount * sizeof(Planes[0]), Planes);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    RtlZeroMemory(&Request, sizeof(Request));
+    for (Index = 0; Index < Captured.PresentPlaneCount; Index++)
+    {
+        if (!Planes[Index].Enabled)
+            continue;
+        if (!W32kMpoFromAttributes(&Planes[Index].PlaneAttributes, &Attributes))
+            return STATUS_NOT_SUPPORTED;
+        Status = W32kMpoAddPlane(&Request, Planes[Index].LayerIndex, Planes[Index].hAllocation, &Attributes);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+    Request.hContext = Captured.hContext;
+    Request.BroadcastContextCount = Captured.BroadcastContextCount;
+    RtlCopyMemory(Request.BroadcastContext, Captured.BroadcastContext,
+                  Captured.BroadcastContextCount * sizeof(Request.BroadcastContext[0]));
+    Request.VidPnSourceId = Captured.VidPnSourceId;
+    Request.PresentCount = Captured.PresentCount;
+    Request.PresentCountValid = Captured.Flags.PresentCountValid;
+    Request.FlipDoNotWait = Captured.Flags.FlipDoNotWait;
+    Request.FlipRestart = Captured.Flags.FlipRestart;
+    Request.FlipInterval = Captured.FlipInterval;
+    return W32kMpoPresent(&Request);
+}
+
+NTSTATUS
+APIENTRY
+D3DKMTPresentMultiPlaneOverlay2(
+    _In_ CONST D3DKMT_PRESENT_MULTIPLANE_OVERLAY2 *pData)
+{
+    D3DKMT_PRESENT_MULTIPLANE_OVERLAY2 Captured;
+    D3DKMT_MULTIPLANE_OVERLAY2 Planes[1 + RXGK_PRESENT_MAX_OVERLAYS];
+    W32K_MPO_PRESENT Request;
+    RXGK_PRESENT_OVERLAY Attributes;
+    NTSTATUS Status;
+    UINT Index;
+
+    Status = W32kMpoCapture(pData, sizeof(Captured), &Captured);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Captured.PresentPlaneCount < 2 || Captured.PresentPlaneCount > RTL_NUMBER_OF(Planes) ||
+        Captured.pPresentPlanes == NULL ||
+        Captured.BroadcastContextCount > D3DDDI_MAX_BROADCAST_CONTEXT)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+    Status = W32kMpoCapture(Captured.pPresentPlanes, Captured.PresentPlaneCount * sizeof(Planes[0]), Planes);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    RtlZeroMemory(&Request, sizeof(Request));
+    for (Index = 0; Index < Captured.PresentPlaneCount; Index++)
+    {
+        if (!Planes[Index].Enabled)
+            continue;
+        if (!W32kMpoFromAttributes2(&Planes[Index].PlaneAttributes, &Attributes))
+            return STATUS_NOT_SUPPORTED;
+        Status = W32kMpoAddPlane(&Request, Planes[Index].LayerIndex, Planes[Index].hAllocation, &Attributes);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+    Request.hContext = Captured.hContext;
+    Request.BroadcastContextCount = Captured.BroadcastContextCount;
+    RtlCopyMemory(Request.BroadcastContext, Captured.BroadcastContext,
+                  Captured.BroadcastContextCount * sizeof(Request.BroadcastContext[0]));
+    Request.VidPnSourceId = Captured.VidPnSourceId;
+    Request.PresentCount = Captured.PresentCount;
+    Request.PresentCountValid = Captured.Flags.PresentCountValid;
+    Request.FlipDoNotWait = Captured.Flags.FlipDoNotWait;
+    Request.FlipRestart = Captured.Flags.FlipRestart;
+    Request.FlipInterval = Captured.FlipInterval;
+    return W32kMpoPresent(&Request);
+}
+
+/* One allocation per plane and one interval for all planes; a present that asks for flip fences, driver data or a post-composition transform is refused, so the compositor composes instead */
+NTSTATUS
+APIENTRY
+D3DKMTPresentMultiPlaneOverlay3(
+    _In_ CONST D3DKMT_PRESENT_MULTIPLANE_OVERLAY3 *pData)
+{
+    D3DKMT_PRESENT_MULTIPLANE_OVERLAY3 Captured;
+    D3DKMT_MULTIPLANE_OVERLAY3 Planes[1 + RXGK_PRESENT_MAX_OVERLAYS];
+    D3DKMT_MULTIPLANE_OVERLAY_ATTRIBUTES3 PlaneAttributes;
+    D3DKMT_HANDLE Contexts[1 + D3DDDI_MAX_BROADCAST_CONTEXT];
+    W32K_MPO_PRESENT Request;
+    RXGK_PRESENT_OVERLAY Attributes;
+    D3DKMT_HANDLE Allocation;
+    PVOID Pointer;
+    NTSTATUS Status;
+    UINT Index;
+    BOOLEAN HaveInterval = FALSE;
+
+    Status = W32kMpoCapture(pData, sizeof(Captured), &Captured);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Captured.PresentPlaneCount < 2 || Captured.PresentPlaneCount > RTL_NUMBER_OF(Planes) ||
+        Captured.ppPresentPlanes == NULL ||
+        Captured.ContextCount == 0 || Captured.ContextCount > RTL_NUMBER_OF(Contexts) ||
+        Captured.pContextList == NULL)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+    if (Captured.Flags.FlipStereo || Captured.Flags.FlipStereoTemporaryMono ||
+        Captured.Flags.FlipStereoPreferRight || Captured.Flags.FlipDoNotFlip ||
+        Captured.Flags.HMD || Captured.Flags.TrueImmediate ||
+        Captured.Flags.FromDDisplay || Captured.Flags.IndirectDisplay ||
+        Captured.pPostComposition != NULL ||
+        (Captured.Flags.HDRMetaDataValid &&
+         Captured.HDRMetaDataType != D3DDDI_HDR_METADATA_TYPE_NONE &&
+         Captured.HDRMetaDataType != D3DDDI_HDR_METADATA_TYPE_HDR10))
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+    Status = W32kMpoCapture(Captured.pContextList, Captured.ContextCount * sizeof(Contexts[0]), Contexts);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    RtlZeroMemory(&Request, sizeof(Request));
+    /* Without the flag the output keeps the HDR metadata it had */
+    if (Captured.Flags.HDRMetaDataValid)
+    {
+        if (Captured.HDRMetaDataType == D3DDDI_HDR_METADATA_TYPE_HDR10)
+        {
+            if (Captured.HDRMetaDataSize != sizeof(D3DDDI_HDR_METADATA_HDR10) ||
+                Captured.pHDRMetaData == NULL)
+            {
+                return STATUS_INVALID_PARAMETER;
+            }
+            Status = W32kMpoCapture((PVOID)Captured.pHDRMetaData, sizeof(Request.Overlays.Hdr10), &Request.Overlays.Hdr10);
+            if (!NT_SUCCESS(Status))
+                return Status;
+            Request.Overlays.HdrMetadata = RXGK_PRESENT_HDR_METADATA_HDR10;
+        }
+        else
+        {
+            Request.Overlays.HdrMetadata = RXGK_PRESENT_HDR_METADATA_NONE;
+        }
+    }
+    for (Index = 0; Index < Captured.PresentPlaneCount; Index++)
+    {
+        Status = W32kMpoCapturePointer((VOID *const *)Captured.ppPresentPlanes, Index, &Pointer);
+        if (NT_SUCCESS(Status))
+            Status = W32kMpoCapture(Pointer, sizeof(Planes[Index]), &Planes[Index]);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+    for (Index = 0; Index < Captured.PresentPlaneCount; Index++)
+    {
+        const D3DKMT_MULTIPLANE_OVERLAY3 *Plane = &Planes[Index];
+
+        if (!Plane->InputFlags.Enabled)
+            continue;
+        if (Plane->AllocationCount != 1 || Plane->pAllocationList == NULL ||
+            Plane->pPlaneAttributes == NULL)
+        {
+            return STATUS_INVALID_PARAMETER;
+        }
+        if (Plane->DriverPrivateDataSize != 0 ||
+            Plane->hFlipToFence != 0 || Plane->hFlipAwayFence != 0 ||
+            (HaveInterval && Plane->FlipInterval != Request.FlipInterval))
+        {
+            return STATUS_NOT_SUPPORTED;
+        }
+        Request.FlipInterval = Plane->FlipInterval;
+        HaveInterval = TRUE;
+        Status = W32kMpoCapture(Plane->pAllocationList, sizeof(Allocation), &Allocation);
+        if (NT_SUCCESS(Status))
+            Status = W32kMpoCapture(Plane->pPlaneAttributes, sizeof(PlaneAttributes), &PlaneAttributes);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        if (!W32kMpoFromAttributes3(&PlaneAttributes, &Attributes))
+            return STATUS_NOT_SUPPORTED;
+        Status = W32kMpoAddPlane(&Request, Plane->LayerIndex, Allocation, &Attributes);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+    Request.hContext = Contexts[0];
+    Request.BroadcastContextCount = Captured.ContextCount - 1;
+    RtlCopyMemory(Request.BroadcastContext, &Contexts[1],
+                  Request.BroadcastContextCount * sizeof(Request.BroadcastContext[0]));
+    Request.VidPnSourceId = Captured.VidPnSourceId;
+    Request.PresentCount = Captured.PresentCount;
+    Request.PresentCountValid = Captured.PresentCount != 0;
+    Request.FlipDoNotWait = Captured.Flags.FlipDoNotWait;
+    Request.FlipRestart = Captured.Flags.FlipRestart;
+    return W32kMpoPresent(&Request);
+}
