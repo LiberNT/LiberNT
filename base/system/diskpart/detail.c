@@ -104,9 +104,21 @@ DetailDisk(
                 IDS_STATUS_ONLINE,
                 szBuffer, ARRAYSIZE(szBuffer));
     ConResPrintf(StdOut, IDS_DETAIL_DISK_STATUS, szBuffer);
-    ConResPrintf(StdOut, IDS_DETAIL_INFO_PATH, CurrentDisk->PathId);
-    ConResPrintf(StdOut, IDS_DETAIL_INFO_TARGET, CurrentDisk->TargetId);
-    ConResPrintf(StdOut, IDS_DETAIL_INFO_LUN_ID, CurrentDisk->Lun);
+    /* An SD or eMMC disk has no SCSI address to report; never print zeroes
+     * that could be read as a real one. */
+    if (!CurrentDisk->HasScsiAddress)
+    {
+        ASSERT(CurrentDisk->Port == 0);
+        ASSERT(CurrentDisk->PathId == 0);
+        ASSERT(CurrentDisk->TargetId == 0);
+        ASSERT(CurrentDisk->Lun == 0);
+    }
+    if (CurrentDisk->HasScsiAddress)
+    {
+        ConResPrintf(StdOut, IDS_DETAIL_INFO_PATH, CurrentDisk->PathId);
+        ConResPrintf(StdOut, IDS_DETAIL_INFO_TARGET, CurrentDisk->TargetId);
+        ConResPrintf(StdOut, IDS_DETAIL_INFO_LUN_ID, CurrentDisk->Lun);
+    }
 
     LoadStringW(GetModuleHandle(NULL),
                 CurrentDisk->IsBoot ? IDS_STATUS_YES : IDS_STATUS_NO,
