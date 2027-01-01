@@ -1271,8 +1271,9 @@ SeQueryInformationToken(
                                  0,
                                  0,
                                  &Needed);
-    if (Status != STATUS_BUFFER_TOO_SMALL && !NT_SUCCESS(Status))
+    if (Status != STATUS_BUFFER_TOO_SMALL && Status != STATUS_INFO_LENGTH_MISMATCH)
     {
+        ASSERT(!NT_SUCCESS(Status));
         SepReleaseTokenLock(Real);
         return Status;
     }
@@ -1311,9 +1312,14 @@ SeQueryInformationToken(
         Label = ((PTOKEN_MANDATORY_LABEL)Answer)->Label.Sid;
         Value = *RtlSubAuthoritySid(Label, *RtlSubAuthorityCountSid(Label) - 1);
     }
+    else if (Needed == sizeof(BOOLEAN))
+    {
+        ASSERT(Form == SepKernelAnswerByte);
+        Value = *(PBOOLEAN)Answer;
+    }
     else
     {
-        ASSERT(Needed >= sizeof(ULONG));
+        ASSERT(Needed == sizeof(ULONG));
         Value = *(PULONG)Answer;
     }
     ExFreePoolWithTag(Answer, TAG_SE);
