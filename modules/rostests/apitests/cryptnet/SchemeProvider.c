@@ -60,6 +60,7 @@ START_TEST(SchemeProvider)
     {
         { "lntx", (void *)FirstProvider },
         { "lntxy", (void *)SecondProvider },
+        { "fil", (void *)SecondProvider },
     };
     BOOL Ret;
 
@@ -76,4 +77,6 @@ START_TEST(SchemeProvider)
     CheckProvider(L"lntxyz://host/object", 0, 0, ERROR_FILE_NOT_FOUND);
     CheckProvider(L"lnt://host/object", 0, 0, ERROR_FILE_NOT_FOUND);
     CheckProvider(L"lntz://host/object", 0, 0, ERROR_FILE_NOT_FOUND);
+    CheckProvider(L"fil://host/object", 0, 1, ERROR_CANCELLED);
+    CheckProvider(L"fi://host/object", 0, 0, ERROR_FILE_NOT_FOUND);
 }

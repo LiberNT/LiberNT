@@ -14,6 +14,7 @@ extern void func_QueryNumber(void);
 extern void func_RequestFragment(void);
 extern void func_StatusCodeSize(void);
 extern void func_UrlCacheSyncTime(void);
+extern void func_UrlScheme(void);
 const struct test winetest_testlist[] =
 {
     { "FtpListing", func_FtpListing },
@@ -28,5 +29,6 @@ const struct test winetest_testlist[] =
     { "RequestFragment", func_RequestFragment },
     { "StatusCodeSize", func_StatusCodeSize },
     { "UrlCacheSyncTime", func_UrlCacheSyncTime },
+    { "UrlScheme", func_UrlScheme },
     { 0, 0 }
 };
