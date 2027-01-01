@@ -54,10 +54,13 @@ list(APPEND SOURCE
     rtl/capability.c
     dbg/dbgui.c
     ldr/dllname.c
+    ldr/ldrattach.c
     ldr/ldrcall.c
     ldr/ldrchecksum.c
     ldr/ldrcfg.c
     ldr/ldrcompat.c
+    ldr/ldrcookie.c
+    ldr/ldrcor.c
     ldr/ldrdelay.c
     ldr/ldrdll.c
     ldr/ldremul.c
@@ -65,21 +68,28 @@ list(APPEND SOURCE
     ldr/ldrfind.c
     ldr/ldrguard.c
     ldr/ldrimgidx.c
-    ldr/ldrinit.c
     ldr/ldrload.c
     ldr/ldrlock.c
     ldr/ldrmap.c
     ldr/ldrname.c
     ldr/ldrnotify.c
     ldr/ldrmui.c
+    ldr/ldroptions.c
+    ldr/ldrparams.c
     ldr/ldrpath.c
     ldr/ldrpe.c
     ldr/ldrproc.c
+    ldr/ldrprocess.c
     ldr/ldrquery.c
     ldr/ldrrelease.c
     ldr/ldrddag.c
     ldr/ldrunload.c
     ldr/ldrshim.c
+    ldr/ldrshimdata.c
+    ldr/ldrstart.c
+    ldr/ldrthread.c
+    ldr/ldrtls.c
+    ldr/ldrwow64.c
     ldr/verifier.c
     rtl/barrier.c
     rtl/exit.c

@@ -193,6 +193,17 @@ PspIsProcessAffinityAllowed(
 
 VOID
 NTAPI
+PspUpdatePebAffinity(
+    _In_ PEPROCESS Process);
+
+VOID
+NTAPI
+PspSetProcessAffinity(
+    _In_ PEPROCESS Process,
+    _In_ KAFFINITY Affinity);
+
+VOID
+NTAPI
 PspApplyThreadAttributes(
     _In_ PETHREAD Thread,
     _In_ const PSP_CREATE_ATTRIBUTES *Attributes);

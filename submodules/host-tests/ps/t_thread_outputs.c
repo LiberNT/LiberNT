@@ -52,6 +52,8 @@ ExAcquireResourceExclusiveLite(PERESOURCE Resource, BOOLEAN Wait)
     return TRUE;
 }
 
+VOID NTAPI PspUpdatePebAffinity(PEPROCESS Process) { HOST_CHECK(Process == &First); }
+
 static NTSTATUS
 SetJobLimit(PEJOB Object, KAFFINITY Limit)
 {

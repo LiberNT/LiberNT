@@ -941,6 +941,7 @@ PspCreateProcessFromOperands(
     _In_ SIZE_T HandleCount)
 {
     INITIAL_PEB InitialPeb;
+    KAFFINITY ImageAffinity;
     PEPROCESS Process;
     NTSTATUS Status;
     PPEB Peb;
@@ -993,9 +994,11 @@ PspCreateProcessFromOperands(
         InitialPeb.ImageUsesLargePages =
             ((Flags & PROCESS_CREATE_FLAGS_LARGE_PAGES) != 0);
 
-        Status = MmCreatePeb(Process, &InitialPeb, &Peb);
+        Status = MmCreatePeb(Process, &InitialPeb, &Peb, &ImageAffinity);
         if (NT_SUCCESS(Status)) Process->Peb = Peb;
         if (NT_SUCCESS(Status)) Status = PspCreateWow64Process(Process, Operands->Section, &InitialPeb);
+        if (NT_SUCCESS(Status) && ImageAffinity != 0) PspSetProcessAffinity(Process, ImageAffinity);
+        if (NT_SUCCESS(Status)) PspUpdatePebAffinity(Process);
         if (NT_SUCCESS(Status)) Status = PspMapApiSetSchema(Process);
     }
 

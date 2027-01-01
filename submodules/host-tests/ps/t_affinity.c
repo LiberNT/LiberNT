@@ -5,6 +5,16 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#include <ntoskrnl.h>
+
+/* Going to the process for its PEB is watched here, the kernel's own way needs a scheduler */
+static VOID NTAPI AttachToChild(PKPROCESS Process, PKAPC_STATE ApcState);
+static VOID NTAPI DetachFromChild(PKAPC_STATE ApcState);
+#define KeStackAttachProcess   AttachToChild
+#define KeUnstackDetachProcess DetachFromChild
+#include "ntos/ps/psaffinity.c"
+#undef KeStackAttachProcess
+#undef KeUnstackDetachProcess
 #include "ntos/ps/psjob.c"
 #include "ntos/ps/psinfoprocess.c"
 #include "ntos/ps/psinfoprocessset.c"
@@ -14,6 +24,7 @@
 #include <hostrt.h>
 #include <pthread.h>
 #include <sched.h>
+#include <signal.h>
 
 #define ALL        ((KAFFINITY)0xF)
 #define NO_SUCH_PROCESSOR ((KAFFINITY)1 << 63)
@@ -40,12 +51,20 @@ static EJOB Jobs[JOBS];
 static ULONG JobCount;
 /* Every job the process is in is held once, by the process or by the job nested in it */
 static LONG References, Joined;
+static PEB ChildPeb;
+static PEB32 ChildPeb32;
+static EWOW64PROCESS ChildWow64 = { .Peb = (struct _PEB32 *)&ChildPeb32 };
+/* What the program was told last, and whether its process is being deleted */
+static KAFFINITY Told;
+static BOOLEAN Deleting;
 
 /* THE REST OF THE KERNEL *****************************************************/
 
 /* The job locks, of which several callers can hold one for reading */
 static pthread_mutex_t Locks = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t Released = PTHREAD_COND_INITIALIZER;
+
+static __thread LONG Held;
 
 static BOOLEAN IsMine(PERESOURCE Resource)
 {
@@ -60,6 +79,7 @@ BOOLEAN ExAcquireResourceExclusiveLite(PERESOURCE Resource, BOOLEAN Wait)
     Resource->ActiveCount++;
     Resource->Flag |= 0x80;
     Resource->OwnerEntry.OwnerThread = (ERESOURCE_THREAD)KeGetCurrentThread();
+    Held++;
     pthread_mutex_unlock(&Locks);
     return TRUE;
 }
@@ -70,6 +90,7 @@ BOOLEAN ExAcquireResourceSharedLite(PERESOURCE Resource, BOOLEAN Wait)
     while ((Resource->Flag & 0x80) != 0 && !IsMine(Resource))
         pthread_cond_wait(&Released, &Locks);
     Resource->ActiveCount++;
+    Held++;
     pthread_mutex_unlock(&Locks);
     return TRUE;
 }
@@ -79,6 +100,7 @@ VOID ExReleaseResourceLite(PERESOURCE Resource)
     pthread_mutex_lock(&Locks);
     if (Resource->ActiveCount <= 0)
         HostFail("a lock is released that is not held");
+    Held--;
     if (--Resource->ActiveCount == 0)
         Resource->Flag &= ~0x80;
     pthread_cond_broadcast(&Released);
@@ -156,6 +178,35 @@ ObReferenceObjectByHandle(HANDLE Handle, ACCESS_MASK Access, POBJECT_TYPE Type, 
 LONG_PTR FASTCALL ObfReferenceObject(PVOID Object) { return __atomic_add_fetch(&References, 1, __ATOMIC_SEQ_CST); }
 LONG_PTR FASTCALL ObfDereferenceObject(PVOID Object) { return __atomic_sub_fetch(&References, 1, __ATOMIC_SEQ_CST); }
 
+BOOLEAN ObReferenceObjectSafe(PVOID Object)
+{
+    HOST_CHECK(Object == Child);
+    if (!Deleting)
+        ObfReferenceObject(Object);
+    return !Deleting;
+}
+
+/* The PEB can be paged out, and nobody who waits for a page may hold a lock of a job */
+static __thread PKPROCESS Attached;
+
+static VOID NTAPI
+AttachToChild(PKPROCESS Process, PKAPC_STATE ApcState)
+{
+    if (Held != 0 || Attached != NULL || Process != &Child->Pcb || (Child->RundownProtect.Count & EX_RUNDOWN_ACTIVE) != 0)
+        HostFail("a process is attached to with %d locks", (int)Held);
+    Attached = Process;
+}
+
+static VOID NTAPI
+DetachFromChild(PKAPC_STATE ApcState)
+{
+    if (Attached != &Child->Pcb)
+        HostFail("a process is left that was not attached to");
+    Attached = NULL;
+}
+
+struct _PEB32 *NTAPI PsGetProcessPeb32(PEPROCESS Process) { return Process->WoW64Process != NULL ? Process->WoW64Process->Peb : NULL; }
+
 NTSTATUS NTAPI
 ObCreateObject(KPROCESSOR_MODE ProbeMode, POBJECT_TYPE Type, POBJECT_ATTRIBUTES Attributes, KPROCESSOR_MODE Mode,
                PVOID Context, ULONG Size, ULONG Paged, ULONG NonPaged, PVOID *Object)
@@ -221,8 +272,10 @@ KiSetAffinityThread(PKTHREAD Thread, const KAFFINITY *Affinity)
 
 VOID FASTCALL KiExitDispatcher(KIRQL OldIrql) { HostIrql = OldIrql; }
 
-/* The kernel looks at the count before it exchanges it */
-const char *__tsan_default_suppressions(void) { return "race:_ExAcquireRundownProtection\nrace:_ExReleaseRundownProtection\n"; }
+/* The kernel looks at the count before it exchanges it, and two callers may write the PEB at once */
+const char *__tsan_default_suppressions(void) { return "race:_ExAcquireRundownProtection\nrace:_ExReleaseRundownProtection\nrace:PspUpdatePebAffinity\n"; }
+/* A guarded block leaves the handler of a fault with a jump, and the sanitizer takes all that follows for a part of the handler */
+const char *__tsan_default_options(void) { return "report_signal_unsafe=0"; }
 
 /* THE CALLS ******************************************************************/
 
@@ -250,6 +303,13 @@ Reset(void)
     KiCopyProcessorSet(KiThreadAffinity(Thread), KeActiveProcessors.Bitmap);
     KiCopyProcessorSet(KiThreadUserAffinity(Thread), KeActiveProcessors.Bitmap);
     InsertTailList(&Child->Pcb.ThreadListHead, &Thread->ThreadListEntry);
+
+    memset(&ChildPeb, 0, sizeof(ChildPeb));
+    memset(&ChildPeb32, 0, sizeof(ChildPeb32));
+    Child->Peb = &ChildPeb;
+    Child->WoW64Process = &ChildWow64;
+    PspUpdatePebAffinity(Child);
+    Told = ALL;
 }
 
 static HANDLE
@@ -317,8 +377,14 @@ static KAFFINITY ThreadMask(void) { return KiThreadAffinity(&ChildThread->Tcb)[0
 
 /* The status of a change, and the processors the process and its thread have after it */
 static void
-Check(int Line, NTSTATUS Status, NTSTATUS Expected, KAFFINITY Process, KAFFINITY Thread)
+Check(int Line, const char *Change, NTSTATUS Status, NTSTATUS Expected, KAFFINITY Process, KAFFINITY Thread)
 {
+    /* The process learns of every change but the one a thread makes that goes to other processors */
+    if (NT_SUCCESS(Status) && strncmp(Change, "SetThread", 9) != 0)
+        Told = Process;
+    HOST_CHECK_MSG(ChildPeb.ActiveProcessAffinityMask == Told && ChildPeb32.ActiveProcessAffinityMask == Told,
+                   "line %d: the PEB has %#zx, the 32-bit one %#x, not %#zx", Line, (size_t)ChildPeb.ActiveProcessAffinityMask,
+                   (unsigned)ChildPeb32.ActiveProcessAffinityMask, (size_t)Told);
     HOST_CHECK_MSG(Status == Expected, "line %d: %#x, not %#x", Line, (unsigned)Status, (unsigned)Expected);
     HOST_CHECK_MSG(ProcessMask() == Process && ThreadMask() == Thread, "line %d: process %#zx, thread %#zx, not %#zx and %#zx",
                    Line, (size_t)ProcessMask(), (size_t)ThreadMask(), (size_t)Process, (size_t)Thread);
@@ -326,7 +392,7 @@ Check(int Line, NTSTATUS Status, NTSTATUS Expected, KAFFINITY Process, KAFFINITY
                    ChildThread->Tcb.ThreadLock == 0 && KeGetCurrentIrql() == PASSIVE_LEVEL,
                    "line %d: a lock or a reference stays", Line);
 }
-#define CHECK(Change, Status, Process, Thread) Check(__LINE__, Change, Status, Process, Thread)
+#define CHECK(Change, Status, Process, Thread) Check(__LINE__, #Change, Change, Status, Process, Thread)
 
 /* The job decides alone unless it lets its processes take a part */
 static void
@@ -651,6 +717,55 @@ CheckPriorityPrivilege(void)
     }
 }
 
+/* A process that has no PEB, one whose PEB cannot be written, one that is being deleted, and a machine with many processors */
+static void
+CheckPeb(void)
+{
+    const KAFFINITY Active = KeActiveProcessors.Bitmap[0], Many = 0x8000000300000000;
+    sigset_t Faults;
+    HANDLE Job;
+
+    Reset();
+    Child->Peb = NULL;
+    HOST_CHECK(SetProcessMask(2) == STATUS_SUCCESS && ProcessMask() == 2);
+    HOST_CHECK(ChildPeb.ActiveProcessAffinityMask == ALL);
+    Child->Peb = (PPEB)(ULONG_PTR)0x10000;
+    HOST_CHECK(SetProcessMask(1) == STATUS_SUCCESS && ProcessMask() == 1 && Attached == NULL);
+
+    /* The sanitizer takes a fault with every signal blocked, and a guarded block does not give them back */
+    sigemptyset(&Faults);
+    sigaddset(&Faults, SIGSEGV);
+    pthread_sigmask(SIG_UNBLOCK, &Faults, NULL);
+
+    Reset();
+    Job = CreateJob();
+    HOST_CHECK(Assign(Job) == STATUS_SUCCESS);
+    Deleting = TRUE;
+    HOST_CHECK(Limit(Job, AFFINITY, 1) == STATUS_SUCCESS && ChildPeb.ActiveProcessAffinityMask == ALL);
+    Deleting = FALSE;
+    HOST_CHECK(Limit(Job, AFFINITY, 2) == STATUS_SUCCESS && ChildPeb.ActiveProcessAffinityMask == 2);
+
+    /* Without memory the job keeps the limits it has */
+    HostPoolFailAfter = 0;
+    HOST_CHECK(Limit(Job, AFFINITY, 1) == STATUS_INSUFFICIENT_RESOURCES && ProcessMask() == 2);
+    HOST_CHECK(Limit(Job, AFFINITY, 1) == STATUS_SUCCESS && ProcessMask() == 1);
+    HostPoolFailAfter = 0;
+    HOST_CHECK(Limit(Job, 0, 0) == STATUS_INSUFFICIENT_RESOURCES);
+    HOST_CHECK(Limit(Job, 0, 0) == STATUS_SUCCESS);
+    HostPoolFailAfter = 0;
+    HOST_CHECK(LimitAll(Job, PRIORITY, 0, PROCESS_PRIORITY_CLASS_IDLE, 0) == STATUS_SUCCESS);
+    HOST_CHECK(Child->PriorityClass == PROCESS_PRIORITY_CLASS_IDLE);
+    HostPoolFailAfter = -1;
+    HOST_CHECK(References == Joined && Held == 0);
+
+    Reset();
+    KeActiveProcessors.Bitmap[0] = MAXULONG_PTR;
+    KiProcessAffinity(&Child->Pcb)[0] = Many;
+    PspUpdatePebAffinity(Child);
+    HOST_CHECK(ChildPeb.ActiveProcessAffinityMask == Many && ChildPeb32.ActiveProcessAffinityMask == 0x80000003);
+    KeActiveProcessors.Bitmap[0] = Active;
+}
+
 /* TWO CALLERS ****************************************************************/
 
 typedef NTSTATUS (*CHANGE)(KAFFINITY Mask);
@@ -714,7 +829,7 @@ CheckOrder(const char *What, CHANGE Change)
             Interruptible = TRUE;
             HOST_CHECK(Change(First) == STATUS_SUCCESS && Interruptions == 1);
             pthread_join(Thread, NULL);
-            HOST_CHECK(ProcessMask() == Mask);
+            HOST_CHECK(ProcessMask() == Mask && ChildPeb.ActiveProcessAffinityMask == Mask);
             CheckAgreement(What);
         }
     }
@@ -743,9 +858,9 @@ Repeat(void *Context)
 }
 
 static void
-CheckTogether(void)
+CheckTogether(BOOLEAN WithGroups)
 {
-    static const CHANGE Changes[] = { SetProcessMask, SetThreadMask, SetThreadGroupMask, ChangeJob };
+    const CHANGE Changes[] = { SetProcessMask, SetThreadMask, WithGroups ? SetThreadGroupMask : SetProcessGroupMask, ChangeJob };
     pthread_t Threads[RTL_NUMBER_OF(Changes)];
     ULONG i;
 
@@ -761,6 +876,10 @@ CheckTogether(void)
         pthread_barrier_wait(&Start);
         pthread_barrier_wait(&End);
         CheckAgreement("four callers");
+        HOST_CHECK_MSG(WithGroups || (ChildPeb.ActiveProcessAffinityMask == ProcessMask() &&
+                                      ChildPeb32.ActiveProcessAffinityMask == ProcessMask()),
+                       "four callers: the PEB has %#zx, the process %#zx", (size_t)ChildPeb.ActiveProcessAffinityMask,
+                       (size_t)ProcessMask());
     }
     for (i = 0; i < RTL_NUMBER_OF(Changes); i++)
         pthread_join(Threads[i], NULL);
@@ -780,8 +899,10 @@ main(void)
     CheckSet();
     CheckBasicClass();
     CheckPriorityPrivilege();
+    CheckPeb();
     CheckOrder("mask", SetThreadMask);
     CheckOrder("group mask", SetThreadGroupMask);
-    CheckTogether();
+    CheckTogether(FALSE);
+    CheckTogether(TRUE);
     return HOST_CHECK_DONE();
 }

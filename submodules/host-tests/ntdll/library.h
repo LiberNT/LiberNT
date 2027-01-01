@@ -75,7 +75,7 @@ static struct
     BOOLEAN NoMemory;
     LONG FailAfter;
     ULONG Queries, HardErrors, LoaderLocks, PebLocks;
-    NTSTATUS HardError;
+    NTSTATUS HardError, HardErrorStatus;
     WCHAR HardErrorName[64], HardErrorPath[64];
     ULONG ProtectCalls, Protections[16];
     BOOLEAN Relocated;
@@ -99,9 +99,13 @@ static struct
     NTSTATUS SnapStatus;
     ULONG Snaps, LookupSnaps, CfgExports;
     BOOLEAN SnapRaises;
+    /* The address of an export, NULL when there is none */
+    PVOID (*FindExport)(PVOID Base, PCSTR Name);
+    void (*WalkingImports)(PLDR_DATA_TABLE_ENTRY Entry);
     PLDR_DATA_TABLE_ENTRY Ranges[MAX_VIEWS];
 } World;
 
+#ifndef HOST_REAL_START
 RTL_CRITICAL_SECTION LdrpLoaderLock;
 RTL_SRWLOCK LdrpModuleDatatableLock;
 BOOLEAN LdrpInLdrInit, ShowSnaps, LdrpLdrDatabaseIsSetup, LdrpShutdownInProgress;
@@ -113,11 +117,22 @@ ULONG LdrpNumberOfProcessors = 1, LdrpFatalHardErrorCount;
 PLDR_DATA_TABLE_ENTRY LdrpNtDllDataTableEntry, LdrpCurrentDllInitializer;
 PUNICODE_STRING LdrpTopLevelDllBeingLoaded;
 ULONG LdrpActiveUnloadCount;
+#endif
 PLDR_MANIFEST_PROBER_ROUTINE LdrpManifestProberRoutine;
+
+#ifdef HOST_REAL_START
+/* The thread that runs when it is not the first one */
+static PTEB CurrentTeb;
+static BOOLEAN CloseOther(HANDLE Handle);
+#endif
 
 ULONG64 __readgsqword(ULONG Offset)
 {
     HOST_CHECK(Offset == 0x30 || Offset == 0x60);
+#ifdef HOST_REAL_START
+    if (Offset == 0x30 && CurrentTeb)
+        return (ULONG64)(ULONG_PTR)CurrentTeb;
+#endif
     return (ULONG64)(ULONG_PTR)(Offset == 0x30 ? (PVOID)&World.Teb : (PVOID)&World.Peb);
 }
 
@@ -165,7 +180,7 @@ NTSTATUS NTAPI RtlEnterCriticalSection(PRTL_CRITICAL_SECTION Lock)
     if (Lock == &World.PebLock)
         World.PebLocks++;
     Lock->RecursionCount++;
-    Lock->OwningThread = World.Teb.ClientId.UniqueThread;
+    Lock->OwningThread = NtCurrentTeb()->ClientId.UniqueThread;
     return STATUS_SUCCESS;
 }
 NTSTATUS NTAPI RtlLeaveCriticalSection(PRTL_CRITICAL_SECTION Lock)
@@ -179,7 +194,7 @@ NTSTATUS NTAPI RtlLeaveCriticalSection(PRTL_CRITICAL_SECTION Lock)
 }
 LOGICAL NTAPI RtlTryEnterCriticalSection(PRTL_CRITICAL_SECTION Lock)
 {
-    if (Lock->OwningThread && Lock->OwningThread != World.Teb.ClientId.UniqueThread)
+    if (Lock->OwningThread && Lock->OwningThread != NtCurrentTeb()->ClientId.UniqueThread)
         return FALSE;
     RtlEnterCriticalSection(Lock);
     return TRUE;
@@ -213,7 +228,9 @@ VOID NTAPI RtlAcquireSRWLockExclusive(PRTL_SRWLOCK Lock) { TakeTable(); }
 VOID NTAPI RtlAcquireSRWLockShared(PRTL_SRWLOCK Lock) { TakeTable(); }
 VOID NTAPI RtlReleaseSRWLockExclusive(PRTL_SRWLOCK Lock) { LeaveTable(); }
 VOID NTAPI RtlReleaseSRWLockShared(PRTL_SRWLOCK Lock) { LeaveTable(); }
+#ifndef HOST_REAL_START
 VOID NTAPI LdrpEnsureLoaderLockIsHeld(VOID) { HOST_CHECK(LdrpInLdrInit || LdrpOwnsLoaderLock()); }
+#endif
 
 /* PATHS *********************************************************************/
 
@@ -369,6 +386,10 @@ NTSTATUS NTAPI NtOpenFile(PHANDLE Handle, ACCESS_MASK Access, POBJECT_ATTRIBUTES
 }
 NTSTATUS NTAPI NtClose(HANDLE Handle)
 {
+#ifdef HOST_REAL_START
+    if (CloseOther(Handle))
+        return STATUS_SUCCESS;
+#endif
     HOST_CHECK((ULONG_PTR)Handle >= FILE_HANDLES && (ULONG_PTR)Handle < SECTION_HANDLES + 8 * MAX_FILES);
     World.Handles--;
     return STATUS_SUCCESS;
@@ -440,7 +461,7 @@ NTSTATUS NTAPI NtMapViewOfSection(HANDLE Section, HANDLE Process, PVOID *Base, U
         return File->MapStatus;
     for (i = 0; World.Views[i].Base; i++);
     HOST_CHECK(i < MAX_VIEWS);
-    World.Views[i].Base = mmap(NULL, IMAGE_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    World.Views[i].Base = mmap(NULL, IMAGE_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     World.Views[i].File = File;
     World.Views[i].AsImage = AsImage;
     memcpy(World.Views[i].Base, File->Image, IMAGE_SIZE);
@@ -485,26 +506,30 @@ NTSTATUS NTAPI NtQueryInformationFile(HANDLE File, PIO_STATUS_BLOCK Iosb, PVOID 
     ((PFILE_STANDARD_INFORMATION)Buffer)->EndOfFile.QuadPart = World.FileSize;
     return World.Files[INDEX_OF(FILE_HANDLES, File)].QueryStatus;
 }
-static NTSTATUS RaiseHardError(NTSTATUS Error, ULONG Count, PULONG_PTR Parameters)
+static NTSTATUS RaiseHardError(NTSTATUS Error, ULONG Count, ULONG Mask, PULONG_PTR Parameters)
 {
-    PUNICODE_STRING Name = (PUNICODE_STRING)Parameters[0], Path = Count > 1 ? (PUNICODE_STRING)Parameters[1] : NULL;
+    PUNICODE_STRING Name = Mask & 1 ? (PUNICODE_STRING)Parameters[0] : NULL, Path = Mask & 2 ? (PUNICODE_STRING)Parameters[1] : NULL;
+
+    HOST_CHECK(!(Mask >> Count));
+    World.HardErrorStatus = Mask & 1 ? STATUS_SUCCESS : (NTSTATUS)Parameters[0];
 
     World.HardErrors++;
     World.HardError = Error;
     memset(World.HardErrorName, 0, sizeof(World.HardErrorName));
     memset(World.HardErrorPath, 0, sizeof(World.HardErrorPath));
-    memcpy(World.HardErrorName, Name->Buffer, min(Name->Length, sizeof(World.HardErrorName) - sizeof(WCHAR)));
+    if (Name)
+        memcpy(World.HardErrorName, Name->Buffer, min(Name->Length, sizeof(World.HardErrorName) - sizeof(WCHAR)));
     if (Path)
         memcpy(World.HardErrorPath, Path->Buffer, min(Path->Length, sizeof(World.HardErrorPath) - sizeof(WCHAR)));
     return STATUS_SUCCESS;
 }
 NTSTATUS NTAPI NtRaiseHardError(NTSTATUS Error, ULONG Count, ULONG Mask, PULONG_PTR Parameters, ULONG Options, PULONG Response)
 {
-    return RaiseHardError(Error, Count, Parameters);
+    return RaiseHardError(Error, Count, Mask, Parameters);
 }
 NTSTATUS NTAPI ZwRaiseHardError(NTSTATUS Error, ULONG Count, ULONG Mask, PULONG_PTR Parameters, ULONG Options, PULONG Response)
 {
-    return RaiseHardError(Error, Count, Parameters);
+    return RaiseHardError(Error, Count, Mask, Parameters);
 }
 NTSTATUS NTAPI ZwProtectVirtualMemory(HANDLE Process, PVOID *Base, PSIZE_T Size, ULONG Protection, PULONG Old)
 {
@@ -610,7 +635,9 @@ NTSTATUS LdrpArchApplyImageView(PVOID Base)
 }
 VOID LdrpArchUnregisterScp(PLDR_DATA_TABLE_ENTRY Entry) { }
 VOID LdrpArchSnapExport(PVOID ExportBase, PVOID ImportBase, PULONG_PTR Function) { }
+#ifndef HOST_REAL_START
 VOID NTAPI LdrpReleaseTlsData(PLDR_DATA_TABLE_ENTRY Entry) { AddEvent('t', Entry); }
+#endif
 VOID NTAPI AVrfDllUnloadNotification(PLDR_DATA_TABLE_ENTRY Entry) { AddEvent('v', Entry); }
 VOID NTAPI LdrpRecordUnloadEvent(PLDR_DATA_TABLE_ENTRY Entry)
 {
@@ -641,7 +668,9 @@ VOID FASTCALL RtlDeactivateActivationContextUnsafeFast(PRTL_CALLER_ALLOCATED_ACT
     World.ActiveContext = NULL;
 }
 VOID LdrpGuardInvalidateModuleCache(VOID) { }
+#ifndef HOST_REAL_START
 VOID NTAPI LdrpValidateImageForMp(PLDR_DATA_TABLE_ENTRY Entry) { }
+#endif
 NTSTATUS NTAPI LdrpProcessLoadConfig(PLDR_DATA_TABLE_ENTRY Entry) { return World.LoadConfigStatus; }
 VOID NTAPI LdrpSendDllNotifications(PLDR_DATA_TABLE_ENTRY Entry, ULONG Reason)
 {
@@ -665,9 +694,12 @@ NTSTATUS LdrpEnableAddressTakenImports(PLDR_DATA_TABLE_ENTRY Entry) { return STA
 NTSTATUS NTAPI LdrpWalkImportDescriptor(LPWSTR DllPath, PLDR_DATA_TABLE_ENTRY Entry)
 {
     World.ImportWalks++;
+    if (World.WalkingImports)
+        World.WalkingImports(Entry);
     return World.ImportStatus;
 }
 #endif
+#ifndef HOST_REAL_START
 NTSTATUS NTAPI LdrpRunInitializeRoutines(PCONTEXT Context)
 {
     PLIST_ENTRY Head = &World.Ldr.InInitializationOrderModuleList, Link;
@@ -684,6 +716,7 @@ NTSTATUS NTAPI LdrpRunInitializeRoutines(PCONTEXT Context)
     return World.InitStatus;
 }
 NTSTATUS LdrpInitializePendingModule(PLDR_DATA_TABLE_ENTRY Entry) { return World.InitStatus; }
+#endif
 NTSTATUS LdrpEnableCfgExport(PVOID Address)
 {
     World.CfgExports++;
@@ -706,6 +739,11 @@ NTSTATUS NTAPI LdrpSnapThunk(PVOID ExportBase, PVOID ImportBase, PIMAGE_THUNK_DA
     }
     if (World.SnapStatus != STATUS_SUCCESS && World.SnapStatus != STATUS_RETRY)
         return World.SnapStatus;
+    if (World.FindExport)
+    {
+        Thunk->u1.Function = (ULONG_PTR)World.FindExport(ExportBase, (PCSTR)((PIMAGE_IMPORT_BY_NAME)((PUCHAR)ImportBase + Original->u1.AddressOfData))->Name);
+        return Thunk->u1.Function ? STATUS_SUCCESS : STATUS_ENTRYPOINT_NOT_FOUND;
+    }
     Thunk->u1.Function = (ULONG_PTR)ExportBase + 0x1020;
     return STATUS_SUCCESS;
 }

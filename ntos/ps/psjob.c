@@ -371,6 +371,87 @@ PspAddProcessToJobLimits(
     return STATUS_SUCCESS;
 }
 
+/* The processes of a job and of the jobs nested in it, each with a reference */
+typedef struct _PSP_JOB_MEMBERS
+{
+    ULONG Count;
+    ULONG Capacity;
+    PEPROCESS Processes[ANYSIZE_ARRAY];
+} PSP_JOB_MEMBERS, *PPSP_JOB_MEMBERS;
+
+static
+NTSTATUS
+NTAPI
+PspCountJobMember(
+    _In_ PEPROCESS Process,
+    _In_opt_ PVOID Context)
+{
+    PULONG Count = Context;
+
+    UNREFERENCED_PARAMETER(Process);
+
+    (*Count)++;
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+NTAPI
+PspReferenceJobMember(
+    _In_ PEPROCESS Process,
+    _In_opt_ PVOID Context)
+{
+    PPSP_JOB_MEMBERS Members = Context;
+
+    ASSERT(Members->Count < Members->Capacity);
+
+    /* Nobody asks a process that is being deleted for its processors */
+    if (ObReferenceObjectSafe(Process))
+        Members->Processes[Members->Count++] = Process;
+    return STATUS_SUCCESS;
+}
+
+/* Room for every process that is in the tree now. Entered with the job hierarchy lock held exclusive, so that none can join. */
+static
+PPSP_JOB_MEMBERS
+PspAllocateJobMembers(
+    _In_ PEJOB Job)
+{
+    PPSP_JOB_MEMBERS Members;
+    ULONG Capacity = 0;
+
+    PspEnumerateJobTree(Job, PspCountJobMember, &Capacity);
+    Members = ExAllocatePoolWithTag(PagedPool,
+                                    FIELD_OFFSET(PSP_JOB_MEMBERS, Processes) + Capacity * sizeof(PEPROCESS),
+                                    TAG_EJOB);
+    if (Members != NULL)
+    {
+        Members->Count = 0;
+        Members->Capacity = Capacity;
+    }
+    return Members;
+}
+
+/*
+ * Tells the processes of their new processors, once no job lock is held: the
+ * write can wait for a page, and the commit charge of that page can wait for
+ * the job hierarchy lock.
+ */
+static
+VOID
+PspUpdateJobMembers(
+    _In_ __drv_freesMem(Mem) PPSP_JOB_MEMBERS Members)
+{
+    ULONG i;
+
+    for (i = 0; i < Members->Count; i++)
+    {
+        PspUpdatePebAffinity(Members->Processes[i]);
+        ObDereferenceObject(Members->Processes[i]);
+    }
+    ExFreePoolWithTag(Members, TAG_EJOB);
+}
+
 /*
  * Brings the job and the jobs nested in it up to date, from the outside in,
  * and applies the given limits to every process in them. Entered with the job
@@ -740,6 +821,8 @@ PspAssignProcessToJob(
 
     ExReleaseResourceLite(&PspJobListLock);
     KeLeaveCriticalRegion();
+
+    if (NT_SUCCESS(Status)) PspUpdatePebAffinity(Process);
 
     ExReleaseRundownProtection(&Process->RundownProtect);
 
@@ -2151,6 +2234,7 @@ NtSetInformationJobObject(
     JOBOBJECT_ASSOCIATE_COMPLETION_PORT Port;
     JOBOBJECT_BASIC_UI_RESTRICTIONS Restrictions;
     JOBOBJECT_END_OF_JOB_TIME_INFORMATION EndOfJob;
+    PPSP_JOB_MEMBERS Members = NULL;
     LARGE_INTEGER RunningKernelTime;
     BOOLEAN IsNewJobTime;
     ULONG Valid;
@@ -2223,6 +2307,19 @@ NtSetInformationJobObject(
 
             KeEnterCriticalRegion();
             ExAcquireResourceExclusiveLite(&PspJobListLock, TRUE);
+
+            if (((Job->LimitFlags | Extended.BasicLimitInformation.LimitFlags) & JOB_OBJECT_LIMIT_AFFINITY) != 0)
+            {
+                Members = PspAllocateJobMembers(Job);
+                if (Members == NULL)
+                {
+                    ExReleaseResourceLite(&PspJobListLock);
+                    KeLeaveCriticalRegion();
+                    Status = STATUS_INSUFFICIENT_RESOURCES;
+                    break;
+                }
+            }
+
             ExAcquireResourceExclusiveLite(&Job->JobLock, TRUE);
             ExAcquirePushLockExclusive(&Job->MemoryLimitsLock);
 
@@ -2281,10 +2378,12 @@ NtSetInformationJobObject(
 
             /* The limits reach the processes already in, and those of the jobs nested in this one */
             PspApplyJobTreeLimits(Job, Changed);
+            if (Members != NULL) PspEnumerateJobTree(Job, PspReferenceJobMember, Members);
 
             ExReleaseResourceLite(&PspJobListLock);
             KeLeaveCriticalRegion();
 
+            if (Members != NULL) PspUpdateJobMembers(Members);
             Status = STATUS_SUCCESS;
             break;
 

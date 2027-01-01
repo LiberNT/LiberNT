@@ -26,6 +26,9 @@ static USHORT Machine;
 static struct { SIZE_T TotalLength; PS_ATTRIBUTE Attributes[3]; } List;
 static WCHAR ImageName[] = L"\\??\\C:\\a.exe";
 static GROUP_AFFINITY Nowhere;
+/* The processors the image asks for, those the process got, and how often both PEBs were written after that */
+static KAFFINITY ImageMask, GivenMask;
+static ULONG PebWrites;
 
 typedef struct _OUTPUTS
 {
@@ -106,9 +109,10 @@ ObInitProcess(PEPROCESS Parent, PEPROCESS Process, const HANDLE *HandleList, SIZ
 }
 
 NTSTATUS NTAPI
-MmCreatePeb(PEPROCESS Process, PINITIAL_PEB InitialPeb, PPEB *Base)
+MmCreatePeb(PEPROCESS Process, PINITIAL_PEB InitialPeb, PPEB *Base, PKAFFINITY ImageAffinity)
 {
     *Base = &Peb;
+    *ImageAffinity = ImageMask;
     return STATUS_SUCCESS;
 }
 
@@ -126,6 +130,23 @@ PspMapWow64SystemDll(PEPROCESS Process, PULONG ThreadStart)
     return STATUS_SUCCESS;
 }
 
+VOID NTAPI
+PspSetProcessAffinity(PEPROCESS Process, KAFFINITY Affinity)
+{
+    HOST_CHECK(Process->Peb == &Peb && Affinity == ImageMask && Affinity != 0);
+    GivenMask = Affinity;
+}
+
+VOID NTAPI
+PspUpdatePebAffinity(PEPROCESS Process)
+{
+    if (Process->Peb == NULL)
+        return;
+    HOST_CHECK(Process->Peb == &Peb && (Process->WoW64Process != NULL) == (Machine == IMAGE_FILE_MACHINE_I386));
+    HOST_CHECK(GivenMask == ImageMask);
+    PebWrites++;
+}
+
 struct _PEB32 *NTAPI PsGetProcessPeb32(PEPROCESS Process) { return Process->WoW64Process != NULL ? Peb32 : NULL; }
 LOGICAL NTAPI PsIsProtectedProcess(PEPROCESS Process) { return FALSE; }
 
@@ -139,6 +160,8 @@ Reset(void)
     InitializeListHead(&PsActiveProcessHead);
     Swapped = &MadeHandles[0][ProcessKind];
     Creator.Tcb.Teb = NULL;
+    GivenMask = 0;
+    PebWrites = 0;
     memset(&Local, 0, sizeof(Local));
     if (mprotect(Page, PAGE_SIZE, PROT_READ | PROT_WRITE) != 0)
         HostFail("mprotect");
@@ -196,6 +219,8 @@ Works(const char *What, ACCESS_MASK Access)
     Status = CreateUser(Access, &Local, &Local, &Local, &Local, NULL);
     HOST_CHECK_MSG(Status == STATUS_SUCCESS, "%s: %#x", What, (unsigned)Status);
     CheckLeft(What, TRUE, TRUE);
+    HOST_CHECK_MSG(PebWrites != 0 && GivenMask == ImageMask, "%s: the process has %#zx, the image wants %#zx", What,
+                   (size_t)GivenMask, (size_t)ImageMask);
     HOST_CHECK(Local.Process != NULL && Local.Process == MadeHandles[0][ProcessKind].Value);
     HOST_CHECK(Local.Thread != NULL && Local.Thread == MadeHandles[0][ThreadKind].Value);
     HOST_CHECK(MadeHandles[0][ProcessKind].Object == &Child.Process && MadeHandles[0][ProcessKind].Access == Access);
@@ -328,6 +353,9 @@ main(void)
         {
             Creator.Tcb.PreviousMode = (CHAR)Mode;
             Works("all access", PROCESS_ALL_ACCESS);
+            ImageMask = 2;
+            Works("an image that asks for processors", PROCESS_ALL_ACCESS);
+            ImageMask = 0;
             Works("limited access", PROCESS_QUERY_LIMITED_INFORMATION);
             Refused("driver", STATUS_ACCESS_DENIED, STATUS_SUCCESS, STATUS_SUCCESS, NULL, STATUS_ACCESS_DENIED, TRUE);
             Refused("insertion", STATUS_SUCCESS, STATUS_NO_MEMORY, STATUS_SUCCESS, NULL, STATUS_NO_MEMORY, FALSE);
