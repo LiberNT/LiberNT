@@ -339,6 +339,14 @@ PrintEnumJobsState(HANDLE hPrinter, PCSTR pszTag, PDWORD pcJobs)
     printf("%s EnumJobs result=%d error=%lu first-error=%lu needed=%lu returned=%lu\n",
            pszTag, bResult, dwError, dwFirstError, cbNeeded, cReturned);
 
+    if (bResult && pJobs)
+    {
+        PJOB_INFO_1W pInfo = (PJOB_INFO_1W)pJobs;
+        DWORD i;
+
+        for (i = 0; i < cReturned; ++i)
+            printf("%s EnumJobs id=%lu status=0x%lx\n", pszTag, pInfo[i].JobId, pInfo[i].Status);
+    }
     if (pcJobs)
         *pcJobs = cReturned;
     if (pJobs)
@@ -641,7 +649,14 @@ Test_DeletePrinterWithPausedJob(void)
     ok(lKeyStatus == ERROR_SUCCESS, "printer key disappeared while one job remained pinned: %ld\n", lKeyStatus);
     dwError = PrintPrinterInfoState(hPrinter, "after-close-second-job-handle", &dwPrinterStatus, &cJobs);
     ok(dwError == ERROR_SUCCESS && cJobs == 1,
-       "closing the second unique job handle did not reduce the visible job count to 1 (got %lu)\n", cJobs);
+       "expected one job after closing second handle, error=%lu status=0x%lx jobs=%lu\n",
+       dwError, dwPrinterStatus, cJobs);
+    if (dwError == ERROR_SUCCESS && cJobs == 0)
+    {
+        PrintEnumJobsState(hPrinter, "after-close-second-job-handle", NULL);
+        printf("after-close-second-job-handle expected job id=%lu\n", dwCancelBeforeJob);
+        PrintJobState(hPrinter, dwCancelBeforeJob, "after-close-second-job-handle", NULL);
+    }
 
     SetLastError(ERROR_SUCCESS);
     hRecreated = AddProbePrinter();
