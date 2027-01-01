@@ -7,10 +7,6 @@
 
 #include "menuworld.h"
 
-/* The messages by which the hooks of the menus speak to a button bar */
-#define IS_TRACKED      (WM_APP + 41)
-#define CHANGE_TRACKED  (WM_APP + 42)
-
 /* Items 1 and 3 are folders */
 static void SetFolder(HOST_BAND &Menu, HKEY Key = NULL)
 {
@@ -36,15 +32,34 @@ static void SetMenu(HOST_BAND &Menu, DWORD Flags = 0)
     HOST_CHECK(Menu.Band->SetMenu((HMENU)Entries, (HWND)0x50, Flags) == S_OK);
 }
 
-static LRESULT Hover(HOST_BAND &Menu, int Index, BOOL Tracking = FALSE, UINT Bar = 0, BOOL Mouse = TRUE)
+/* The middle of a button, or a place outside */
+static LPARAM PlaceOf(HOST_BAND &Menu, int Index, UINT Bar = 0)
 {
-    return SendMessageW(Menu.Bar(Bar), CHANGE_TRACKED, Index, MAKELPARAM(Tracking, Mouse));
+    const HOST_WINDOW *Window = Menu.Buttons(Bar);
+    RECT Rect = { -40, -40, -20, -20 };
+
+    if (Window && Index >= 0 && Index < (int)Window->Count)
+        Rect = HostButtonRect(Window, Index);
+    return MAKELPARAM((Rect.left + Rect.right) / 2, (Rect.top + Rect.bottom) / 2);
 }
-static BOOL IsTracked(HOST_BAND &Menu, int Index, UINT Bar = 0)
+static void Hover(HOST_BAND &Menu, int Index, UINT Bar = 0)
 {
-    return SendMessageW(Menu.Bar(Bar), IS_TRACKED, Index, 0) == S_OK;
+    SendMessageW(Menu.Bar(Bar), WM_MOUSEMOVE, 0, PlaceOf(Menu, Index, Bar));
 }
-static BOOL IsChecked(HOST_BAND &Menu, UINT Index) { return !!(Menu.Buttons()->Buttons[Index].Info.fsState & TBSTATE_CHECKED); }
+static void Press(HOST_BAND &Menu, int Index, BOOL Left = TRUE)
+{
+    SendMessageW(Menu.Bar(), Left ? WM_LBUTTONDOWN : WM_RBUTTONDOWN, 0, PlaceOf(Menu, Index));
+}
+static void Release(HOST_BAND &Menu, int Index, BOOL Left = TRUE)
+{
+    SendMessageW(Menu.Bar(), Left ? WM_LBUTTONUP : WM_RBUTTONUP, 0, PlaceOf(Menu, Index));
+}
+static void Click(HOST_BAND &Menu, int Index, BOOL Left = TRUE)
+{
+    Press(Menu, Index, Left);
+    Release(Menu, Index, Left);
+}
+static BOOL IsMarked(HOST_BAND &Menu, int Index, UINT Bar = 0) { return Menu.Buttons(Bar)->Hot == Index; }
 static void Wait(HOST_BAND &Menu, UINT Bar = 0)
 {
     HOST_CHECK(Menu.Buttons(Bar)->Timer);
@@ -55,88 +70,217 @@ static void Wait(HOST_BAND &Menu, UINT Bar = 0)
 static void TestHover()
 {
     CComPtr<IShellMenuCallback> Owner;
+    CComHeapPtr<ITEMIDLIST> Location;
     CComPtr<IShellFolder> Folder;
     CComPtr<IShellMenu> Child;
-    UINT Id = 1, Ancestor = 1;
+    UINT Id = 1, Ancestor = 1, Item = 0;
     DWORD Flags = 0;
     HOST_BAND Menu;
 
     SetFolder(Menu);
+    HOST_CHECK(Menu.SetFolder(4, NULL, SMSET_TOP, 3) == S_OK);
     Menu.Open();
-    HOST_CHECK(!IsTracked(Menu, 0));
-    HOST_CHECK(Hover(Menu, 0) == S_OK);
-    HOST_CHECK(IsTracked(Menu, 0) && !IsTracked(Menu, 1) && !IsTracked(Menu, -1));
-    HOST_CHECK(SendMessageW(Menu.Bar(), IS_TRACKED, 9, 0) == E_FAIL && Hover(Menu, 9) == E_FAIL);
-    HOST_CHECK(Menu.Buttons()->Delay == HostMenuDelay && !HostPopups);
-    HOST_CHECK(Hover(Menu, 0) == S_FALSE);
-    /* Another timer is not ours */
-    SendMessageW(Menu.Bar(), WM_TIMER, Menu.Buttons()->Timer + 1, 0);
+    HOST_CHECK(!IsMarked(Menu, 0));
+    Hover(Menu, 0);
+    HOST_CHECK(IsMarked(Menu, 0));
+    SendMessageW(Menu.Bar(), WM_OPEN_ENTRY, 9, 0);
+    HOST_CHECK(IsMarked(Menu, 0) && Menu.Buttons()->Delay == HostMenuDelay && !HostPopups);
+    Hover(Menu, 0);
     HOST_CHECK(Menu.Buttons()->Timer && !HostPopups);
     Wait(Menu);
-    HOST_CHECK(!Menu.Buttons()->Timer && HostPopups == 1 && HostPopupFlags == MPPF_RIGHT && IsChecked(Menu, 0));
-    HOST_CHECK_MSG(HostPopupPoint.x == 1000 + 97 && HostPopupPoint.y == 500 - 3, "%d, %d", HostPopupPoint.x, HostPopupPoint.y);
-    HOST_CHECK(HostPopupExclude.left == 1000 && HostPopupExclude.top == 500 && HostPopupExclude.right == 1100 && HostPopupExclude.bottom == 520);
-    HOST_CHECK(HostPopupBand && HostPopupBand->QueryInterface(IID_PPV_ARG(IShellMenu, &Child)) == S_OK);
+    HOST_CHECK(!Menu.Buttons()->Timer && HostPopups == 1 && HostPopupFlags == MPPF_RIGHT && Menu.Band->HasOpenMenu());
+    HOST_CHECK_MSG(HostPopupPoint.x == 1300 && HostPopupPoint.y == 500, "%d, %d", (int)HostPopupPoint.x, (int)HostPopupPoint.y);
+    HOST_CHECK(HostPopupExclude.left == 1000 && HostPopupExclude.top == 500 && HostPopupExclude.right == 1300 && HostPopupExclude.bottom == 520);
+    /* The owner could have given a menu of its own. The one that opens shows the folder, and has its whole place */
+    HOST_CHECK(HostCallsOf(SMC_GETSFOBJECT, NULL, &Item) == 6 && Item == 1);
+    HOST_CHECK(HostPopupBand && HostPopupBand->QueryInterface(IID_PPV_ARGS(&Child)) == S_OK);
     HOST_CHECK(Child->GetMenuInfo(&Owner, &Id, &Ancestor, &Flags) == S_OK);
-    HOST_CHECK(Owner == Menu.Owner && !Id && Ancestor == 7 && Flags == SMINIT_VERTICAL);
-    HOST_CHECK(Child->GetShellFolder(&Flags, NULL, IID_PPV_ARG(IShellFolder, &Folder)) == S_OK);
-    HOST_CHECK(static_cast<HostFolder *>(Folder.p)->Number == 41 && Flags == SMSET_TOP);
+    HOST_CHECK_MSG(Owner == Menu.Owner && Id == ANCESTORDEFAULT && Ancestor == 8 && Flags == SMINIT_VERTICAL, "%x, %x, %x", Id, Ancestor, Flags);
+    HOST_CHECK(Child->GetShellFolder(&Flags, &Location, IID_PPV_ARGS(&Folder)) == S_OK);
+    HOST_CHECK(static_cast<HostFolder *>(Folder.p)->Number == 41 && Flags == SMSET_TOP && HostNumber(Location) == 31);
+    Location.Free();
     Child.Release();
     Folder.Release();
     Owner.Release();
     /* The mouse stays on it, or comes back */
-    HOST_CHECK(Hover(Menu, 0) == S_FALSE && !Menu.Buttons()->Timer);
+    Hover(Menu, 0);
+    HOST_CHECK(!Menu.Buttons()->Timer);
     /* An item without a menu closes the open one */
-    HOST_CHECK(Hover(Menu, 1) == S_OK && !HostSelects);
+    Hover(Menu, 1);
+    HOST_CHECK(!HostSelects);
     Wait(Menu);
     HOST_CHECK(HostSelects == 1 && HostPopups == 1);
     /* Another folder closes it and opens its own */
-    HOST_CHECK(Hover(Menu, 2) == S_OK);
+    Hover(Menu, 2);
     Wait(Menu);
-    HOST_CHECK(HostSelects == 2 && HostPopups == 2 && IsChecked(Menu, 2));
-    HOST_CHECK(HostPopupPoint.y == 500 + 40 - 3);
-    HOST_CHECK(Hover(Menu, -1) == S_OK && !IsTracked(Menu, 2));
+    HOST_CHECK(HostSelects == 2 && HostPopups == 2 && HostPopupPoint.y == 500 + 40);
+    /* As long as it is open, the mark does not go */
+    Hover(Menu, -1);
+    HOST_CHECK(IsMarked(Menu, 2));
     Menu.Finish();
 }
 
-/* The menu of a themed desktop stands closer */
-static void TestThemed()
+/* The owner gives the menu of an item in a folder */
+static void TestOwnFolderMenu()
 {
+    HOST_BAND Child;
     HOST_BAND Menu;
+    UINT Item = 0;
 
-    HostThemed = TRUE;
+    Menu.Owner->Child = static_cast<IShellMenu2 *>(Child.Band);
     SetFolder(Menu);
     Menu.Open();
-    Hover(Menu, 0);
+    Hover(Menu, 2);
     Wait(Menu);
-    HOST_CHECK(HostPopupPoint.x == 1000 + 99 && HostPopupPoint.y == 500 - 1);
+    HOST_CHECK(HostPopups == 1 && HostPopupBand == static_cast<IShellMenu2 *>(Child.Band) && HostCallsOf(SMC_GETSFOBJECT, NULL, &Item) == 3 && Item == 3);
+    HostPopupBand.Release();
+    Menu.Owner->Child.Release();
     Menu.Finish();
+    HostCurrent = &Child;
+    Child.Finish();
 }
 
-/* The mouse leaves before the time is over */
+/* The mark goes before the time is over. A menu bar hears from the system that the mouse has left */
 static void TestLeft()
 {
     HOST_BAND Menu;
+    HOST_BAND Bar(MENU_BAR);
     UINT_PTR Timer;
 
     SetFolder(Menu);
     Menu.Open();
     Hover(Menu, 0);
     Timer = Menu.Buttons()->Timer;
-    HOST_CHECK(Hover(Menu, -1) == S_OK && !Menu.Buttons()->Timer);
+    Hover(Menu, -1);
+    HOST_CHECK(Menu.Buttons()->Timer && IsMarked(Menu, 0) && !HostLeaves);
+    Menu.Band->LoseMark();
+    HOST_CHECK(!Menu.Buttons()->Timer && IsMarked(Menu, -1));
     SendMessageW(Menu.Bar(), WM_TIMER, Timer, 0);
     HOST_CHECK(!HostPopups);
-    Hover(Menu, 0);
-    HOST_CHECK(Menu.Band->_KillPopupTimers() == S_OK && !Menu.Buttons()->Timer);
-    HOST_CHECK(Menu.Band->_KillPopupTimers() == S_FALSE);
-    /* While another menu has the mouse, this one does not follow it. A click does nothing */
-    Menu.Band->_DisableMouseTrack(TRUE);
+    Menu.Finish();
+
+    SetMenu(Bar);
+    Bar.Open();
+    Hover(Bar, 1);
+    HOST_CHECK(IsMarked(Bar, 1) && HostLeaves == 1);
+    SendMessageW(Bar.Bar(), WM_MOUSELEAVE, 0, 0);
+    HOST_CHECK(IsMarked(Bar, -1));
+    /* No entry lies on the line */
+    Hover(Bar, 1);
+    Hover(Bar, 2);
+    HOST_CHECK(IsMarked(Bar, -1) && !Bar.Buttons()->Timer);
+    Bar.Finish();
+}
+
+/* A grey entry has no mark, does not run and opens nothing, but the mouse on it closes the menu of another one */
+static void TestGrey()
+{
+    UINT Id = 0;
+
+    HostOddFlags = SMIF_DISABLED;
+    for (UINT i = 0; i < 2; i++)
+    {
+        HOST_BAND Menu;
+
+        HostPopups = HostSelects = HostCallCount = 0;
+        HostOddItem = i ? 14 : 13;
+        SetMenu(Menu);
+        Menu.Open();
+        HOST_CHECK(!(Menu.Buttons()->Buttons[i + 3].Info.fsState & TBSTATE_ENABLED) && (Menu.Buttons()->Buttons[1].Info.fsState & TBSTATE_ENABLED));
+        Hover(Menu, 1);
+        Wait(Menu);
+        HOST_CHECK(HostPopups == 1);
+        Hover(Menu, i + 3);
+        HOST_CHECK(IsMarked(Menu, -1) && !HostSelects);
+        Wait(Menu);
+        HOST_CHECK(HostSelects == 1 && HostPopups == 1);
+        Click(Menu, i + 3);
+        Menu.Band->TakeKey(VK_RETURN);
+        HOST_CHECK(HostPopups == 1 && !HostCallsOf(SMC_EXEC, &Id));
+        /* The keys begin at the start again, and go past it */
+        Menu.Band->TakeKey(VK_DOWN);
+        HOST_CHECK(IsMarked(Menu, 0));
+        Menu.Band->TakeKey(VK_UP);
+        HOST_CHECK_MSG(IsMarked(Menu, i ? 3 : 4), "%u: %d", i, Menu.Buttons()->Hot);
+        Menu.Finish();
+    }
+}
+
+/* The arrow keys go past a hidden entry. A letter does not */
+static void TestHidden()
+{
+    HOST_BAND Menu;
+
+    HostOddFlags = SMIF_HIDDEN;
+    HostOddItem = 13;
+    SetMenu(Menu);
+    Menu.Open();
+    HOST_CHECK((Menu.Buttons()->Buttons[3].Info.fsState & (TBSTATE_ENABLED | TBSTATE_HIDDEN)) == (TBSTATE_ENABLED | TBSTATE_HIDDEN));
+    Menu.Band->TakeKey(VK_DOWN);
+    Menu.Band->TakeKey(VK_DOWN);
+    HOST_CHECK(IsMarked(Menu, 1));
+    Menu.Band->TakeKey(VK_DOWN);
+    HOST_CHECK(IsMarked(Menu, 4));
+    Menu.Band->TakeKey(VK_UP);
+    HOST_CHECK(IsMarked(Menu, 1));
+    Menu.Finish();
+}
+
+/* The owner names the menu of an entry once. After a refresh it is asked again */
+static void TestKeptMenu()
+{
+    SMDATA Data = { SMDM_HMENU };
+    HOST_BAND Child;
+    HOST_BAND Menu;
+    UINT Id = 0;
+
+    Menu.Owner->Child = static_cast<IShellMenu2 *>(Child.Band);
+    SetMenu(Menu);
+    Menu.Open();
+    for (UINT i = 0; i < 3; i++)
+    {
+        Hover(Menu, 1);
+        Wait(Menu);
+        HOST_CHECK(HostPopups == i + 1 && HostCallsOf(SMC_GETOBJECT, &Id) == 1 && Id == 12);
+        Hover(Menu, 0);
+        Wait(Menu);
+        Menu.Band->ForgetOpenMenu();
+    }
+    /* Only that entry */
+    HostCallCount = 0;
+    Data.uId = 12;
+    HOST_CHECK(Menu.Band->InvalidateItem(&Data, 0) == S_FALSE && Menu.Band->InvalidateItem(&Data, SMINV_ID) == S_FALSE && !HostCallCount);
+    Data.dwMask = SMDM_SHELLFOLDER;
+    HOST_CHECK(Menu.Band->InvalidateItem(&Data, SMINV_REFRESH | SMINV_ID) == S_FALSE && !HostCallCount);
+    Data.dwMask = SMDM_HMENU;
+    Data.uId = 77;
+    HOST_CHECK(Menu.Band->InvalidateItem(&Data, SMINV_REFRESH | SMINV_ID) == S_FALSE && !HostCallCount);
+    Data.uId = 12;
+    HostOddItem = 12;
+    HostOddFlags = SMIF_DISABLED;
     Hover(Menu, 1);
-    HOST_CHECK(!Menu.Buttons()->Timer && !IsTracked(Menu, 1));
-    HOST_CHECK(Menu.Band->_MenuBarMouseUp(Menu.Bar(), 1, TRUE) == S_OK && !HostCallsOf(SMC_SFEXEC));
-    Menu.Band->_DisableMouseTrack(FALSE);
-    Hover(Menu, 2);
-    HOST_CHECK(Menu.Buttons()->Timer && IsTracked(Menu, 2));
+    HOST_CHECK(IsMarked(Menu, 1) && HostCallsOf(0x0B, &Id) == 1 && Id == 12);
+    HostCallCount = 0;
+    HOST_CHECK(Menu.Band->InvalidateItem(&Data, SMINV_REFRESH | SMINV_ID) == S_OK);
+    HOST_CHECK(HostCallsOf(SMC_GETINFO, &Id) == 1 && Id == 12 && HostCallCount == 1 && IsMarked(Menu, -1));
+    HOST_CHECK(Menu.Buttons()->Count == 5 && Menu.Buttons()->Buttons[1].Info.idCommand == 12 && !wcscmp(Menu.Buttons()->Buttons[1].Text, L"More"));
+    HOST_CHECK(!(Menu.Buttons()->Buttons[1].Info.fsState & TBSTATE_ENABLED) && (Menu.Buttons()->Buttons[1].Info.fsState & TBSTATE_WRAP));
+    HostOddItem = 0;
+    HOST_CHECK(Menu.Band->InvalidateItem(&Data, SMINV_REFRESH | SMINV_ID) == S_OK);
+    Hover(Menu, 1);
+    Wait(Menu);
+    HOST_CHECK(HostPopups == 4 && HostCallsOf(SMC_GETOBJECT, &Id) == 1 && Id == 12);
+    Menu.Band->ForgetOpenMenu();
+    /* All entries, without a word to the owner */
+    HostCallCount = 0;
+    HOST_CHECK(Menu.Band->InvalidateItem(&Data, SMINV_REFRESH) == S_FALSE && HostCallsOf(SMC_GETINFO) == 5 && !HostCallsOf(SMC_REFRESH));
+    Menu.Owner->Child.Release();
+    HostPopupBand.Release();
+    HostCurrent = &Child;
+    Child.Band->CloseDW(0);
+    Child.Band->Release();
+    Child.Band = NULL;
+    HostCurrent = &Menu;
     Menu.Finish();
 }
 
@@ -172,8 +316,8 @@ static void TestKeys()
     Menu.Open();
     for (UINT i = 0; i < _countof(Steps); i++)
     {
-        HOST_CHECK(Menu.Band->_MenuItemSelect(Steps[i].Key) == S_OK);
-        HOST_CHECK_MSG(Menu.Buttons()->Hot == (int)Steps[i].Hot && IsTracked(Menu, Steps[i].Hot), "step %u: %d", i, Menu.Buttons()->Hot);
+        HOST_CHECK(Menu.Band->TakeKey(Steps[i].Key));
+        HOST_CHECK_MSG(Menu.Buttons()->Hot == (int)Steps[i].Hot && IsMarked(Menu, Steps[i].Hot), "step %u: %d", i, Menu.Buttons()->Hot);
         HOST_CHECK(!Menu.Buttons()->Timer);
     }
     /* The window around the menu asks for the first or for the last item */
@@ -182,9 +326,9 @@ static void TestKeys()
     HOST_CHECK(Menu.Band->Exec(&CLSID_MenuBand, 5, -2, None, None) == S_OK && Menu.Buttons()->Hot == 4);
     HOST_CHECK(Menu.Band->Exec(&CLSID_MenuBand, 5, -1, None, None) == S_OK && Menu.Buttons()->Hot == -1);
     /* Closing the level takes the mark away */
-    Menu.Band->_MenuItemSelect(VK_UP);
+    Menu.Band->TakeKey(VK_UP);
     HOST_CHECK(Menu.Band->OnSelect(MPOS_CANCELLEVEL) == S_OK && Menu.Buttons()->Hot == -1);
-    HOST_CHECK(Menu.Band->_MenuItemSelect(VK_UP) == S_OK && Menu.Buttons()->Hot == 4);
+    HOST_CHECK(Menu.Band->TakeKey(VK_UP) && Menu.Buttons()->Hot == 4);
     Menu.Finish();
 }
 
@@ -200,10 +344,10 @@ static void TestKeysBoth()
     Folder = HostWindow(GetParent(Menu.Bar(0)))->Class == HostPager ? 0 : 1;
     Entries = !Folder;
     for (UINT i = 0; i < 3; i++)
-        HOST_CHECK(Menu.Band->_MenuItemSelect(VK_DOWN) == S_OK && Menu.Buttons(Folder)->Hot == (int)i);
-    HOST_CHECK(Menu.Band->_MenuItemSelect(VK_DOWN) == S_OK && Menu.Buttons(Folder)->Hot == -1 && !Menu.Buttons(Entries)->Hot);
-    HOST_CHECK(IsTracked(Menu, 0, Entries) && !IsTracked(Menu, 2, Folder));
-    HOST_CHECK(Menu.Band->_MenuItemSelect(VK_UP) == S_OK && Menu.Buttons(Folder)->Hot == 2 && Menu.Buttons(Entries)->Hot == -1);
+        HOST_CHECK(Menu.Band->TakeKey(VK_DOWN) && Menu.Buttons(Folder)->Hot == (int)i);
+    HOST_CHECK(Menu.Band->TakeKey(VK_DOWN) && Menu.Buttons(Folder)->Hot == -1 && !Menu.Buttons(Entries)->Hot);
+    HOST_CHECK(IsMarked(Menu, 0, Entries) && !IsMarked(Menu, 2, Folder));
+    HOST_CHECK(Menu.Band->TakeKey(VK_UP) && Menu.Buttons(Folder)->Hot == 2 && Menu.Buttons(Entries)->Hot == -1);
     Menu.Finish();
 
     /* The keys follow the places, whatever came first */
@@ -213,8 +357,8 @@ static void TestKeysBoth()
     SetMenu(Other, SMSET_TOP);
     Other.Open();
     Folder = HostWindow(GetParent(Other.Bar(0)))->Class == HostPager ? 0 : 1;
-    HOST_CHECK(Other.Band->_MenuItemSelect(VK_DOWN) == S_OK && Other.Buttons(!Folder)->Hot == 0 && Other.Buttons(Folder)->Hot == -1);
-    HOST_CHECK(Other.Band->_MenuItemSelect(VK_UP) == S_OK && Other.Buttons(!Folder)->Hot == -1 && Other.Buttons(Folder)->Hot == 2);
+    HOST_CHECK(Other.Band->TakeKey(VK_DOWN) && Other.Buttons(!Folder)->Hot == 0 && Other.Buttons(Folder)->Hot == -1);
+    HOST_CHECK(Other.Band->TakeKey(VK_UP) && Other.Buttons(!Folder)->Hot == -1 && Other.Buttons(Folder)->Hot == 2);
     Other.Finish();
 }
 
@@ -229,7 +373,7 @@ static void TestNothingMarked()
         HOST_BAND Menu;
 
         Menu.Open();
-        HOST_CHECK_MSG(Menu.Band->_MenuItemSelect(Types[i]) == S_FALSE, "type %u", Types[i]);
+        HOST_CHECK_MSG(!Menu.Band->TakeKey(Types[i]), "type %u", Types[i]);
         HOST_CHECK(!HostParentSelects);
         Menu.Finish();
     }
@@ -239,7 +383,7 @@ static void TestNothingMarked()
     SetMenu(Menu);
     Menu.Open();
     HostParentSelects = 0;
-    HOST_CHECK(Menu.Band->_MenuItemSelect(MPOS_EXECUTE) == S_FALSE);
+    HOST_CHECK(!Menu.Band->TakeKey(VK_RETURN));
     HOST_CHECK(!HostParentSelects && !HostCallsOf(SMC_EXEC) && Menu.Buttons()->Hot == -1);
     Menu.Finish();
 }
@@ -254,12 +398,12 @@ static void TestEnter()
     SetFolder(Menu);
     Menu.Open();
     HostParentSelects = 0;
-    Menu.Band->_MenuItemSelect(VK_DOWN);
+    Menu.Band->TakeKey(VK_DOWN);
     HostParentSelects = 0;
-    HOST_CHECK(Menu.Band->_MenuItemSelect(MPOS_EXECUTE) == S_OK && HostPopups == 1 && HostPopupFlags == (MPPF_RIGHT | MPPF_INITIALSELECT));
+    HOST_CHECK(Menu.Band->TakeKey(VK_RETURN) && HostPopups == 1 && HostPopupFlags == (MPPF_RIGHT | MPPF_INITIALSELECT));
     HOST_CHECK(!HostCallsOf(SMC_SFEXEC) && (!HostParentSelects || HostParentSelect == MPOS_CHILDTRACKING));
-    Menu.Band->_MenuItemSelect(VK_DOWN);
-    HOST_CHECK(Menu.Band->_MenuItemSelect(MPOS_EXECUTE) == S_OK && HostCallsOf(SMC_SFEXEC, NULL, &Id) == 1 && Id == 2);
+    Menu.Band->TakeKey(VK_DOWN);
+    HOST_CHECK(Menu.Band->TakeKey(VK_RETURN) && HostCallsOf(SMC_SFEXEC, NULL, &Id) == 1 && Id == 2);
     HOST_CHECK(HostParentSelect == MPOS_EXECUTE);
     Menu.Finish();
 }
@@ -267,15 +411,14 @@ static void TestEnter()
 /* The window that owns what the menu opens is known as long as the menu has a site */
 static void TestTopLevel()
 {
-    HWND Window = NULL;
     HOST_BAND Menu;
 
-    SetMenu(Menu);
+    SetFolder(Menu);
     Menu.Open();
     HOST_CHECK(Menu.Band->UIActivateIO(TRUE, NULL) == S_FALSE);
-    HOST_CHECK(Menu.Band->_GetTopLevelWindow(&Window) == S_OK && Window == Menu.Site->Window);
+    HOST_CHECK(Menu.Band->OwnerWindow() == Menu.Site->Window);
     HOST_CHECK(Menu.Band->UIActivateIO(FALSE, NULL) == S_FALSE);
-    HOST_CHECK(Menu.Band->_GetTopLevelWindow(&Window) == S_OK && Window == Menu.Site->Window);
+    HOST_CHECK(Menu.Band->OwnerWindow() == Menu.Site->Window);
     Menu.Finish();
 }
 
@@ -290,12 +433,12 @@ static void TestNoBar()
     HostBarResult = E_OUTOFMEMORY;
     Hover(Menu, 0);
     Wait(Menu);
-    HOST_CHECK(!HostPopups && !IsChecked(Menu, 0) && Menu.Band->_HasSubMenu() == S_FALSE);
+    HOST_CHECK(!HostPopups && !Menu.Band->HasOpenMenu() && !Menu.Band->HasOpenMenu());
     HostBarResult = S_OK;
-    Menu.Band->_MenuItemSelect(VK_RIGHT);
-    HOST_CHECK(HostPopups == 1 && IsChecked(Menu, 0) && Menu.Band->_HasSubMenu() == S_OK);
+    Menu.Band->TakeKey(VK_RIGHT);
+    HOST_CHECK(HostPopups == 1 && Menu.Band->HasOpenMenu() && Menu.Band->HasOpenMenu());
     HOST_CHECK(Menu.Band->Exec(&CLSID_MenuBand, 19, 0, None, None) == S_OK);
-    Menu.Band->_ChangePopupItem(NULL, -1);
+    Menu.Band->ForgetOpenMenu();
     HOST_CHECK(Menu.Band->Exec(&CLSID_MenuBand, 19, 0, None, None) == S_FALSE);
     Menu.Finish();
 }
@@ -307,34 +450,37 @@ static void TestSameNumbers()
     HOST_BAND Menu;
     UINT Folder;
 
-    HostAddItem(Entries, 3, L"Three");
-    HostAddItem(Entries, 1, L"One");
+    HostAddItem(Entries, 2, L"Two");
+    HostAddItem(Entries, 0, L"None");
     SetFolder(Menu);
     Menu.Band->SetMenu((HMENU)Entries, NULL, SMSET_BOTTOM);
     Menu.Open();
     Folder = HostWindow(GetParent(Menu.Bar(0)))->Class == HostPager ? 0 : 1;
     for (UINT i = 0; i < 3; i++)
-        Menu.Band->_MenuItemSelect(VK_DOWN);
-    HOST_CHECK(Menu.Band->_MenuItemSelect(VK_DOWN) == S_OK && Menu.Buttons(Folder)->Hot == -1 && !Menu.Buttons(!Folder)->Hot);
+        Menu.Band->TakeKey(VK_DOWN);
+    HOST_CHECK(Menu.Band->TakeKey(VK_DOWN) && Menu.Buttons(Folder)->Hot == -1 && !Menu.Buttons(!Folder)->Hot);
     /* The menu of the first item is open. The entry with the same number is not under the mouse */
-    Hover(Menu, 0, FALSE, Folder);
+    Hover(Menu, 0, Folder);
     Wait(Menu, Folder);
     HOST_CHECK(HostPopups == 1);
-    Hover(Menu, 0, FALSE, !Folder);
-    HOST_CHECK(IsTracked(Menu, 0, !Folder) && !IsTracked(Menu, 1, !Folder));
+    Hover(Menu, 0, !Folder);
+    HOST_CHECK(IsMarked(Menu, 0, !Folder) && !IsMarked(Menu, 1, !Folder));
     Menu.Finish();
 }
 
-/* An empty folder has nothing to select */
+/* The text of an empty folder can have the mark, but it starts nothing */
 static void TestKeysEmpty()
 {
     HOST_BAND Menu;
 
+    HostHasParent = TRUE;
     HostCurrent = &Menu;
     Menu.SetFolder(1);
     Menu.Open();
-    HOST_CHECK(Menu.Band->_MenuItemSelect(VK_DOWN) == S_FALSE && Menu.Buttons()->Hot == -1);
-    HOST_CHECK(Menu.Band->_MenuItemSelect(VK_UP) == S_FALSE && Menu.Buttons()->Hot == -1);
+    for (UINT i = 0; i < 2; i++)
+        HOST_CHECK(Menu.Band->TakeKey(i ? VK_UP : VK_DOWN) && IsMarked(Menu, 0));
+    HOST_CHECK(HostParentSelects == 1 && HostParentSelect == MPOS_CHILDTRACKING);
+    HOST_CHECK(Menu.Band->TakeKey(VK_RETURN) && HostParentSelect == MPOS_EXECUTE && !HostCallsOf(SMC_SFEXEC) && !HostPopups);
     Menu.Finish();
 }
 
@@ -346,12 +492,12 @@ static void TestKeyOpens()
     HostHasParent = TRUE;
     SetFolder(Menu);
     Menu.Open();
-    Menu.Band->_MenuItemSelect(VK_DOWN);
-    HOST_CHECK(Menu.Band->_MenuItemSelect(VK_RIGHT) == S_FALSE);
+    Menu.Band->TakeKey(VK_DOWN);
+    HOST_CHECK(Menu.Band->TakeKey(VK_RIGHT));
     HOST_CHECK(HostPopups == 1 && HostPopupFlags == (MPPF_RIGHT | MPPF_INITIALSELECT));
     HostParentSelects = 0;
-    Menu.Band->_MenuItemSelect(VK_DOWN);
-    HOST_CHECK(Menu.Band->_MenuItemSelect(VK_RIGHT) == S_OK && HostPopups == 1);
+    Menu.Band->TakeKey(VK_DOWN);
+    HOST_CHECK(Menu.Band->TakeKey(VK_RIGHT) && HostPopups == 1);
     HOST_CHECK(HostParentSelect == MPOS_SELECTRIGHT);
     Menu.Finish();
 }
@@ -360,8 +506,6 @@ static void TestKeyOpens()
 static void TestClick()
 {
     HOST_BAND Menu;
-    NMTOOLBARW Header = {};
-    HRESULT hr;
     UINT Item = 0;
 
     HostHasParent = TRUE;
@@ -369,21 +513,15 @@ static void TestClick()
     Menu.Open();
     Hover(Menu, 1);
     HostParentSelects = 0;
-    HOST_CHECK(Menu.Band->_MenuBarMouseDown(Menu.Bar(), 1, TRUE) == S_OK && !HostCallsOf(SMC_SFEXEC));
-    HOST_CHECK(Menu.Band->_MenuBarMouseUp(Menu.Bar(), 1, TRUE) == S_OK);
+    Press(Menu, 1);
+    HOST_CHECK(!HostCallsOf(SMC_SFEXEC));
+    Click(Menu, 1);
     HOST_CHECK(HostCallsOf(SMC_SFEXEC, NULL, &Item) == 1 && Item == 2);
     HOST_CHECK(HostParentSelects == 1 && HostParentSelect == MPOS_EXECUTE && !Menu.Buttons()->Timer);
     Hover(Menu, 0);
-    HOST_CHECK(Menu.Band->_MenuBarMouseUp(Menu.Bar(), 0, TRUE) == S_OK && HostPopups == 1 && HostPopupFlags == MPPF_RIGHT);
+    Click(Menu, 0);
+    HOST_CHECK(HostPopups == 1 && HostPopupFlags == MPPF_RIGHT);
     HOST_CHECK(HostCallsOf(SMC_SFEXEC) == 1);
-    /* The arrow of a button does the same */
-    Header.iItem = 3;
-    Menu.Notify(Menu.Bar(), &Header.hdr, TBN_DROPDOWN, &hr);
-    HOST_CHECK(hr == S_FALSE && HostPopups == 2);
-    Header.iItem = 2;
-    Hover(Menu, 1);
-    Menu.Notify(Menu.Bar(), &Header.hdr, TBN_DROPDOWN, &hr);
-    HOST_CHECK(hr == S_OK && HostCallsOf(SMC_SFEXEC) == 2);
     Menu.Finish();
 }
 
@@ -395,9 +533,11 @@ static void TestClickUnmarked()
 
     SetMenu(Menu);
     Menu.Open();
-    HOST_CHECK(Menu.Band->_MenuBarMouseUp(Menu.Bar(), 4, TRUE) == S_OK && HostCallsOf(SMC_EXEC, &Id) == 1 && Id == 14);
+    Click(Menu, 4);
+    HOST_CHECK(HostCallsOf(SMC_EXEC, &Id) == 1 && Id == 14);
     Hover(Menu, 4);
-    HOST_CHECK(Menu.Band->_MenuBarMouseUp(Menu.Bar(), 0, TRUE) == S_OK && HostCallsOf(SMC_EXEC, &Id) == 2 && Id == 11);
+    Click(Menu, 0);
+    HOST_CHECK(HostCallsOf(SMC_EXEC, &Id) == 2 && Id == 11);
     Menu.Finish();
 }
 
@@ -412,7 +552,7 @@ static void TestClickCloses()
     Menu.Open();
     HostClosing = Menu.Band;
     Hover(Menu, 1);
-    HOST_CHECK(Menu.Band->_MenuBarMouseUp(Menu.Bar(), 1, TRUE) == S_OK);
+    Click(Menu, 1);
     HOST_CHECK(HostCallsOf(SMC_SFEXEC, NULL, &Item) == 1 && Item == 2);
     HOST_CHECK(!HostAliveWindows(HostButtons));
     Menu.Finish();
@@ -427,7 +567,8 @@ static void TestClickMenu()
     SetMenu(Menu);
     Menu.Open();
     Hover(Menu, 4);
-    HOST_CHECK(Menu.Band->_MenuBarMouseUp(Menu.Bar(), 4, TRUE) == S_OK && HostCallsOf(SMC_EXEC, &Id) == 1 && Id == 14);
+    Click(Menu, 4);
+    HOST_CHECK(HostCallsOf(SMC_EXEC, &Id) == 1 && Id == 14);
     Menu.Finish();
 }
 
@@ -446,9 +587,9 @@ static void TestClickNothing()
         {
             HostCallCount = 0;
             Hover(Menu, 0);
-            Menu.Band->_MenuBarMouseDown(Menu.Bar(), Places[i], TRUE);
-            Menu.Band->_MenuBarMouseUp(Menu.Bar(), Places[i], TRUE);
-            Menu.Band->_MenuBarMouseUp(Menu.Bar(), Places[i], FALSE);
+            Press(Menu, Places[i]);
+            Click(Menu, Places[i]);
+            Click(Menu, Places[i], FALSE);
             HOST_CHECK_MSG(!HostCallsOf(SMC_EXEC) && !HostCallsOf(SMC_GETOBJECT) && !HostPopups && !HostTracks, "flags %u, place %d", Flags, Places[i]);
         }
         Menu.Finish();
@@ -460,34 +601,41 @@ static void TestClickNothing()
     HostCurrent = &Empty;
     Empty.SetFolder(1);
     Empty.Open();
-    Empty.Band->_MenuBarMouseUp(Empty.Bar(), 0, TRUE);
-    Empty.Band->_MenuBarMouseUp(Empty.Bar(), 0, FALSE);
+    Click(Empty, 0);
+    Click(Empty, 0, FALSE);
     HOST_CHECK(!HostCallsOf(SMC_SFEXEC) && !HostTracks);
     Empty.Finish();
 }
 
-/* The right button asks for the context menu of an item */
+/* The right button asks for the context menu of an entry. It hears what its own menus need, and the menu of the shell stays open */
 static UINT HostAnswersTracked;
 
 static void AskWhileTracked()
 {
+    static const UINT Messages[] = { WM_INITMENUPOPUP, WM_MEASUREITEM, WM_DRAWITEM, WM_MENUCHAR };
+    const HWND Bar = HostCurrent->Bar();
     VARIANT *None = NULL;
 
     if (HostCurrent->Band->Exec(&CLSID_MenuBand, 19, 0, None, None) == S_OK)
         HostAnswersTracked++;
+    for (UINT i = 0; i < _countof(Messages); i++)
+        HOST_CHECK(SendMessageW(Bar, Messages[i], 0, 0) == 55 && HostForwarded == Messages[i]);
+    HostForwarded = 0;
+    HOST_CHECK(!SendMessageW(Bar, WM_PAINT, 0, 0) && !HostForwarded);
 }
 
 static void TestContextMenu()
 {
+    static const struct { INT Key; DWORD Mask; } Keys[] = { { 0, 0 }, { VK_SHIFT, CMIC_MASK_SHIFT_DOWN }, { VK_CONTROL, CMIC_MASK_CONTROL_DOWN } };
     VARIANT *None = NULL;
 
     HostHasParent = TRUE;
-    HostPosition = MAKELONG(-5, 30);
+    HostSitePlace = { -200, 100 };
     for (UINT Case = 0; Case < 2; Case++)
     {
         HOST_BAND Menu;
 
-        HostTracks = HostInvoked = HostParentSelects = HostAnswersTracked = 0;
+        HostTracks = HostInvoked = HostAnswersTracked = 0;
         HostWhileTracked = AskWhileTracked;
         if (Case)
             SetMenu(Menu);
@@ -495,30 +643,43 @@ static void TestContextMenu()
             SetFolder(Menu);
         Menu.Open();
         Hover(Menu, 1);
-        HOST_CHECK(Menu.Band->_MenuBarMouseDown(Menu.Bar(), 1, FALSE) == S_OK && !HostTracks);
+        HostParentSelects = 0;
+        Press(Menu, 1, FALSE);
+        HOST_CHECK(!HostTracks);
         HostChoice = 0;
-        HOST_CHECK(Menu.Band->_MenuBarMouseUp(Menu.Bar(), 1, FALSE) == S_OK && HostTracks == 1 && !HostInvoked);
+        Click(Menu, 1, FALSE);
+        HOST_CHECK(HostTracks == 1 && !HostInvoked);
         HOST_CHECK(HostAnswersTracked == 1 && Menu.Band->Exec(&CLSID_MenuBand, 19, 0, None, None) == S_FALSE);
-        HOST_CHECK(HostTrackPoint.x == -5 && HostTrackPoint.y == 30 && !Menu.Buttons()->Timer);
+        HOST_CHECK(HostTrackPoint.x == -50 && HostTrackPoint.y == 130 && !Menu.Buttons()->Timer);
         HostChoice = 105;
-        Menu.Band->_MenuBarMouseUp(Menu.Bar(), 1, FALSE);
-        HOST_CHECK(HostTracks == 2 && HostInvoked == 6 && HostParentSelect == MPOS_FULLCANCEL);
-        /* No context menu, nothing to show */
+        for (UINT i = 0; i < _countof(Keys); i++)
+        {
+            HostKeyDown = Keys[i].Key;
+            Click(Menu, 1, FALSE);
+            HOST_CHECK_MSG(HostTracks == i + 2 && HostInvoked == 104 && HostInvokeMask == Keys[i].Mask, "key %u: %u, %x", i, HostInvoked, HostInvokeMask);
+        }
+        HostKeyDown = 0;
+        HOST_CHECK(!HostParentSelects && IsMarked(Menu, 1));
+        /* No context menu, or one without commands: nothing to show */
         HostContextResult = HostObjectResult = E_NOINTERFACE;
-        Menu.Band->_MenuBarMouseUp(Menu.Bar(), 1, FALSE);
-        HOST_CHECK(HostTracks == 2);
+        Click(Menu, 1, FALSE);
         HostContextResult = HostObjectResult = S_OK;
+        HostQueryResult = E_FAIL;
+        Click(Menu, 1, FALSE);
+        HostQueryResult = S_OK;
+        HOST_CHECK(HostTracks == 4);
         /* An open menu is closed first */
         if (!Case)
         {
             HostSelects = 0;
             Hover(Menu, 0);
             Wait(Menu);
-            Menu.Band->_MenuBarMouseUp(Menu.Bar(), 1, FALSE);
-            HOST_CHECK(HostTracks == 3 && HostSelects == 1);
+            Click(Menu, 1, FALSE);
+            HOST_CHECK(HostTracks == 5 && HostSelects == 1);
         }
         HostWhileTracked = NULL;
         Menu.Finish();
+        HOST_CHECK(!HostForwarded);
     }
 }
 
@@ -534,7 +695,7 @@ static void TestMenuOpens()
     Menu.Open();
     Hover(Menu, 1);
     Wait(Menu);
-    HOST_CHECK(HostPopups == 1 && HostPopupPoint.x == 1097 && HostPopupPoint.y == 517 && IsChecked(Menu, 1));
+    HOST_CHECK(HostPopups == 1 && HostPopupPoint.x == 1300 && HostPopupPoint.y == 520 && Menu.Band->HasOpenMenu());
     HostPopupBand.Release();
     Menu.Owner->Child.Release();
     Menu.Finish();
@@ -549,9 +710,9 @@ static void TestMenuOpens()
     System.Band->GetMenu(&Entries, NULL, NULL);
     Hover(System, 1);
     Wait(System);
-    HOST_CHECK(HostTracks == 1 && HostTrackedMenu == GetSubMenu(Entries, 1) && HostTrackPoint.x == 1100 && HostTrackPoint.y == 520);
-    HOST_CHECK(HostTrackExclude.left == 1000 && HostTrackExclude.top == 520 && HostTrackExclude.right == 1100 && HostTrackExclude.bottom == 540);
-    HOST_CHECK(!IsChecked(System, 1) && System.Band->_HasSubMenu() == S_FALSE);
+    HOST_CHECK(HostTracks == 1 && HostTrackedMenu == GetSubMenu(Entries, 1) && HostTrackPoint.x == 1300 && HostTrackPoint.y == 520);
+    HOST_CHECK(HostTrackExclude.left == 1000 && HostTrackExclude.top == 520 && HostTrackExclude.right == 1300 && HostTrackExclude.bottom == 540);
+    HOST_CHECK(!System.Band->HasOpenMenu());
     System.Finish();
 }
 
@@ -579,9 +740,10 @@ static void TestNoSubMenu()
         Menu.Open();
         Hover(Menu, 1);
         Wait(Menu);
-        HOST_CHECK_MSG(HostPopups == 1 && HostPopupBand && IsChecked(Menu, 1), "case %u: %u menus", i, HostPopups);
-        HOST_CHECK(Menu.Band->_MenuBarMouseUp(Menu.Bar(), 1, TRUE) == S_OK && !HostCallsOf(SMC_EXEC) && HostPopups == 1);
-        if (HostPopupBand && HostPopupBand->QueryInterface(IID_PPV_ARG(IShellMenu, &Child)) == S_OK)
+        HOST_CHECK_MSG(HostPopups == 1 && HostPopupBand && Menu.Band->HasOpenMenu(), "case %u: %u menus", i, HostPopups);
+        Click(Menu, 1);
+    HOST_CHECK(!HostCallsOf(SMC_EXEC) && HostPopups == 1);
+        if (HostPopupBand && HostPopupBand->QueryInterface(IID_PPV_ARGS(&Child)) == S_OK)
         {
             HOST_CHECK(Child->GetMenuInfo(&Owner, &Id, &Ancestor, &Flags) == S_OK && Owner == Menu.Owner);
             HOST_CHECK_MSG(Id == 12 && Ancestor == Cases[i].Expected && Flags == SMINIT_VERTICAL, "case %u: %u, %u, %x", i, Id, Ancestor, Flags);
@@ -591,7 +753,7 @@ static void TestNoSubMenu()
             Owner.Release();
             Child.Release();
             HostPopupBand.Release();
-            Menu.Band->_ForgetSubMenu();
+            Menu.Band->ForgetOpenMenu();
             HOST_CHECK_MSG(HostMenus == 3, "case %u: %u menus", i, HostMenus);
         }
         Menu.Finish();
@@ -624,10 +786,8 @@ static void TestAfterPicture()
 /* A menu bar opens a menu on a press, and follows the mouse from then on */
 static void TestMenuBar()
 {
-    NMTOOLBARW Header = {};
     HOST_BAND Child;
     HOST_BAND Menu(MENU_BAR);
-    HRESULT hr;
     UINT Id = 0;
 
     Menu.Owner->Child = static_cast<IShellMenu2 *>(Child.Band);
@@ -635,29 +795,38 @@ static void TestMenuBar()
     Menu.Open();
     Hover(Menu, 1);
     HOST_CHECK(!Menu.Buttons()->Timer && !HostPopups);
-    HOST_CHECK(Menu.Band->_MenuBarMouseDown(Menu.Bar(), 1, TRUE) == S_OK && HostPopups == 1 && HostPopupFlags == MPPF_RIGHT);
-    HOST_CHECK(HostPopupPoint.x == 1100 && HostPopupPoint.y == 520 && HostPopupExclude.left == 1100 && HostPopupExclude.bottom == 520);
-    HOST_CHECK(IsChecked(Menu, 1));
-    /* A second press on it does nothing, and neither does the arrow */
-    HOST_CHECK(Menu.Band->_MenuBarMouseDown(Menu.Bar(), 1, TRUE) == S_OK && HostPopups == 1);
-    Header.iItem = 12;
-    Menu.Notify(Menu.Bar(), &Header.hdr, TBN_DROPDOWN, &hr);
-    HOST_CHECK(hr == S_FALSE && HostPopups == 1);
-    Hover(Menu, 3, TRUE);
-    HOST_CHECK(HostPopups == 2 && HostSelects == 1 && HostPopupPoint.x == 1300 && IsChecked(Menu, 3));
+    Press(Menu, 1);
+    HOST_CHECK(HostPopups == 1 && HostPopupFlags == MPPF_BOTTOM);
+    HOST_CHECK(HostPopupPoint.x == 1066 && HostPopupPoint.y == 520 && HostPopupExclude.left == 1066 && HostPopupExclude.bottom == 520);
+    HOST_CHECK(Menu.Band->HasOpenMenu());
+    /* A second press on it does nothing by itself */
+    Press(Menu, 1);
+    HOST_CHECK(HostPopups == 1);
+    Hover(Menu, 3);
+    HOST_CHECK(HostPopups == 2 && HostSelects == 1 && HostPopupPoint.x == 1144 && Menu.Band->HasOpenMenu());
     /* The press that closes a menu does not open it again */
-    Menu.Band->_ForgetSubMenu();
-    Menu.Band->_ChangePopupItem(NULL, -1);
-    HOST_CHECK(!IsChecked(Menu, 3));
-    Menu.Band->_BeforeCancelPopup();
-    HOST_CHECK(Menu.Band->_MenuBarMouseDown(Menu.Bar(), 1, TRUE) == S_OK && HostPopups == 2);
-    HOST_CHECK(Menu.Band->_MenuBarMouseDown(Menu.Bar(), 1, TRUE) == S_OK && HostPopups == 3);
-    Menu.Band->_ForgetSubMenu();
-    Menu.Band->_ChangePopupItem(NULL, -1);
-    /* Letting go starts nothing. A press on an entry without a menu does */
+    Menu.Band->ForgetOpenMenu();
+    HOST_CHECK(!Menu.Band->HasOpenMenu());
+    Menu.Band->ExpectClosingPress();
+    Press(Menu, 1);
+    HOST_CHECK(HostPopups == 2);
+    Press(Menu, 1);
+    HOST_CHECK(HostPopups == 3);
+    Menu.Band->ForgetOpenMenu();
+    Press(Menu, 1, FALSE);
+    HOST_CHECK(HostPopups == 3);
+    Release(Menu, 1);
+    HOST_CHECK(HostPopups == 3 && !HostCallsOf(SMC_EXEC));
+    /* An entry without a menu runs when the button comes up over it */
     Hover(Menu, 0);
-    HOST_CHECK(Menu.Band->_MenuBarMouseUp(Menu.Bar(), 0, TRUE) == S_OK && !HostCallsOf(SMC_EXEC));
-    HOST_CHECK(Menu.Band->_MenuBarMouseDown(Menu.Bar(), 0, TRUE) == S_OK && HostCallsOf(SMC_EXEC, &Id) == 1 && Id == 11);
+    Release(Menu, 0);
+    Press(Menu, 0);
+    HOST_CHECK(!HostCallsOf(SMC_EXEC));
+    Release(Menu, 1);
+    HOST_CHECK(!HostCallsOf(SMC_EXEC));
+    Press(Menu, 0);
+    Release(Menu, 0);
+    HOST_CHECK(HostCallsOf(SMC_EXEC, &Id) == 1 && Id == 11);
     HostPopupBand.Release();
     Menu.Owner->Child.Release();
     Menu.Finish();
@@ -674,12 +843,14 @@ static void TestSystemMenuBar()
     SetMenu(Menu);
     Menu.Open();
     Hover(Menu, 1);
-    HOST_CHECK(Menu.Band->_MenuBarMouseDown(Menu.Bar(), 1, TRUE) == S_OK && HostTracks == 1);
-    HOST_CHECK(HostTrackPoint.x == 1100 && HostTrackPoint.y == 520 && !IsChecked(Menu, 1));
+    Press(Menu, 1);
+    HOST_CHECK(HostTracks == 1);
+    HOST_CHECK(HostTrackPoint.x == 1066 && HostTrackPoint.y == 520 && !Menu.Band->HasOpenMenu());
     /* It is over when the call comes back */
     Hover(Menu, 3);
     HOST_CHECK(HostTracks == 1);
-    HOST_CHECK(Hover(Menu, 1, TRUE) == S_OK && HostTracks == 2);
+    SendMessageW(Menu.Bar(), WM_OPEN_ENTRY, 1, 0);
+    HOST_CHECK(HostTracks == 2);
     Menu.Finish();
 }
 
@@ -692,14 +863,14 @@ static void TestMenuBarKeys()
     Menu.Owner->Child = static_cast<IShellMenu2 *>(Child.Band);
     SetMenu(Menu);
     Menu.Open();
-    HOST_CHECK(Menu.Band->_MenuItemSelect(VK_RIGHT) == S_OK && Menu.Buttons()->Hot == 0);
-    HOST_CHECK(Menu.Band->_MenuItemSelect(VK_RIGHT) == S_OK && Menu.Buttons()->Hot == 1);
-    HOST_CHECK(Menu.Band->_MenuBarMouseDown(Menu.Bar(), 1, TRUE) == S_OK && HostPopups == 1);
-    HOST_CHECK(Menu.Band->_MenuItemSelect(VK_RIGHT) == S_OK && HostPostCount == 1 && HostCancels == 1 && IsTracked(Menu, 1));
-    HOST_CHECK(HostPosts[0].Window == Menu.Bar() && HostPosts[0].Message == CHANGE_TRACKED && HostPosts[0].wParam == 3 &&
-               HostPosts[0].lParam == MAKELPARAM(TRUE, FALSE));
+    HOST_CHECK(Menu.Band->TakeKey(VK_RIGHT) && Menu.Buttons()->Hot == 0);
+    HOST_CHECK(Menu.Band->TakeKey(VK_RIGHT) && Menu.Buttons()->Hot == 1);
+    Press(Menu, 1);
+    HOST_CHECK(HostPopups == 1);
+    HOST_CHECK(Menu.Band->TakeKey(VK_RIGHT) && HostPostCount == 1 && HostSelects == 1);
+    HOST_CHECK(HostPosts[0].Window == Menu.Bar() && HostPosts[0].Message == WM_OPEN_ENTRY && HostPosts[0].wParam == 3);
     HostPump();
-    HOST_CHECK(IsTracked(Menu, 3) && HostPopups == 2);
+    HOST_CHECK(Menu.Band->HasOpenMenu() && HostPopups == 2);
     HostPopupBand.Release();
     Menu.Owner->Child.Release();
     Menu.Finish();
@@ -707,19 +878,23 @@ static void TestMenuBarKeys()
     Child.Finish();
 }
 
-/* What the band says to the messages of its button bars */
+/* What the band says to the messages of its windows, and to those of others */
 static void TestMessages()
 {
-    static const struct { UINT Code; HRESULT Answer; } Codes[] =
+    static const UINT Codes[] =
     {
-        { (UINT)TBN_HOTITEMCHANGE, S_OK }, { (UINT)RBN_CHILDSIZE, S_OK }, { (UINT)TTN_GETDISPINFO, S_OK }, { (UINT)NM_RELEASEDCAPTURE, S_FALSE },
-        { (UINT)NM_CLICK, S_FALSE }, { (UINT)NM_RDOWN, S_FALSE }, { (UINT)NM_LDOWN, S_FALSE }, { (UINT)TBN_GETDISPINFO, S_FALSE },
-        { (UINT)TBN_BEGINDRAG, S_FALSE }, { (UINT)TBN_ENDDRAG, S_FALSE }, { (UINT)NM_TOOLTIPSCREATED, S_FALSE }, { (UINT)TBN_DRAGOUT, S_FALSE },
-        { (UINT)NM_SETFOCUS, S_OK }, { (UINT)TBN_GETINFOTIP, E_NOTIMPL },
+        (UINT)TBN_HOTITEMCHANGE, (UINT)RBN_CHILDSIZE, (UINT)TTN_GETDISPINFO, (UINT)NM_RELEASEDCAPTURE, (UINT)NM_CLICK, (UINT)NM_RDOWN, (UINT)NM_LDOWN,
+        (UINT)TBN_GETDISPINFO, (UINT)TBN_BEGINDRAG, (UINT)TBN_ENDDRAG, (UINT)NM_TOOLTIPSCREATED, (UINT)TBN_DRAGOUT, (UINT)NM_SETFOCUS, (UINT)TBN_DROPDOWN,
+    };
+    static const struct { UINT Message; HRESULT Own; BOOL Answers; } Messages[] =
+    {
+        { WM_COMMAND, S_FALSE, FALSE }, { WM_PAINT, S_FALSE, FALSE }, { WM_MENUCHAR, S_FALSE, FALSE }, { WM_DRAWITEM, S_FALSE, FALSE },
+        { WM_NULL, S_FALSE, FALSE }, { WM_SETTINGCHANGE, S_OK, FALSE }, { WM_SYSCOLORCHANGE, S_OK, FALSE }, { WM_PALETTECHANGED, S_OK, FALSE },
+        { WM_CONTEXTMENU, S_OK, TRUE },
     };
     NMTBGETINFOTIPW Tip = {};
     WCHAR Text[4] = L"";
-    LRESULT Answer = 5;
+    LRESULT Answer;
     HOST_BAND Menu;
     HRESULT hr;
 
@@ -730,20 +905,32 @@ static void TestMessages()
     Tip.cchTextMax = _countof(Text);
     for (UINT i = 0; i < _countof(Codes); i++)
     {
-        Answer = Menu.Notify(Menu.Bar(), &Tip.hdr, Codes[i].Code, &hr);
-        HOST_CHECK_MSG(!Answer && hr == Codes[i].Answer, "code %d: %x", (int)Codes[i].Code, hr);
+        Answer = Menu.Notify(Menu.Bar(), &Tip.hdr, Codes[i], &hr);
+        HOST_CHECK_MSG(!Answer && hr == S_OK && !HostPopups, "code %d: %x", (int)Codes[i], hr);
     }
-    HOST_CHECK(Menu.Band->OnWinEvent(Menu.Bar(), WM_COMMAND, 0, 0, &Answer) == S_OK && !Answer);
-    HOST_CHECK(Menu.Band->OnWinEvent(Menu.Bar(), WM_PAINT, 0, 0, NULL) == S_FALSE);
-    HOST_CHECK(Menu.Band->OnWinEvent(Menu.Site->Window, WM_COMMAND, 0, 0, &Answer) == S_FALSE);
+    HOST_CHECK(Menu.Notify(Menu.Bar(), &Tip.hdr, TBN_GETINFOTIPW, &hr) == TRUE && hr == S_OK && !Text[0]);
+    for (UINT i = 0; i < _countof(Messages); i++)
+    {
+        for (UINT Own = 0; Own < 2; Own++)
+        {
+            Answer = 5;
+            hr = Menu.Band->OnWinEvent(Own ? Menu.Bar() : Menu.Site->Window, Messages[i].Message, 0, 0, &Answer);
+            HOST_CHECK_MSG(hr == (Own ? Messages[i].Own : S_OK) && Answer == (Own && Messages[i].Answers ? 0 : 5), "message %x.%u: %x, %d",
+                           Messages[i].Message, Own, hr, (int)Answer);
+        }
+    }
+    HOST_CHECK(Menu.Band->OnWinEvent(Menu.Bar(), WM_CONTEXTMENU, 0, 0, NULL) == S_OK);
     Menu.Finish();
 }
 
 int main()
 {
     HOST_RUN(TestHover);
-    HOST_RUN(TestThemed);
+    HOST_RUN(TestOwnFolderMenu);
     HOST_RUN(TestLeft);
+    HOST_RUN(TestGrey);
+    HOST_RUN(TestHidden);
+    HOST_RUN(TestKeptMenu);
     HOST_RUN(TestNoFolder);
     HOST_RUN(TestKeys);
     HOST_RUN(TestKeysBoth);
