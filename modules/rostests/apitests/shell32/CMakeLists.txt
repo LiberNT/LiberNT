@@ -28,6 +28,7 @@ list(APPEND SOURCE
     CopyMoveToMenu.cpp
     CShellDesktop.cpp
     DesktopWallpaper.cpp
+    CascadeVerbs.cpp
     DefaultContextMenu.cpp
     DesktopBackgroundMenu.cpp
     CShellDispatch.cpp

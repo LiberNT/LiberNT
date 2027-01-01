@@ -273,6 +273,9 @@ FormatExCallback(
             return ConfirmForceDismount();
 
         case DONEWITHSTRUCTURE:
+        case STRUCTUREPROGRESS:
+            break;
+
         case UNKNOWN2:
         case UNKNOWN3:
         case UNKNOWN4:
@@ -283,7 +286,6 @@ FormatExCallback(
         case UNKNOWNA:
         case UNKNOWNC:
         case UNKNOWND:
-        case STRUCTUREPROGRESS:
         case CLUSTERSIZETOOSMALL:
             ConResPuts(StdOut, STRING_NO_SUPPORT);
             return FALSE;
@@ -571,7 +573,7 @@ int wmain(int argc, WCHAR *argv[])
     //
     // Make sure they want to do this
     //
-    if (driveType == DRIVE_FIXED)
+    if (driveType == DRIVE_FIXED && !NoPrompt)
     {
         if (volumeName[0])
         {

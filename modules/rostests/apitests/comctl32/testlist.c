@@ -13,6 +13,7 @@ extern void func_ComboCloseSelect(void);
 extern void func_ControlBackground(void);
 extern void func_EditCreateNotify(void);
 extern void func_ButtonImeContext(void);
+extern void func_ButtonThemeHandle(void);
 extern void func_EditImeContext(void);
 extern void func_ImageListApi(void);
 extern void func_ImageListOverlay(void);
@@ -25,6 +26,7 @@ extern void func_ListViewEmptyMarkup(void);
 extern void func_ListViewArrangeScroll(void);
 extern void func_ListViewFirstPaint(void);
 extern void func_ListViewFocusCues(void);
+extern void func_MonthCalGridInfo(void);
 extern void func_StatusBarHeight(void);
 extern void func_ListViewGroupCells(void);
 extern void func_ListViewGroups(void);
@@ -91,6 +93,7 @@ const struct test winetest_testlist[] =
     { "ControlBackground", func_ControlBackground },
     { "EditCreateNotify", func_EditCreateNotify },
     { "ButtonImeContext", func_ButtonImeContext },
+    { "ButtonThemeHandle", func_ButtonThemeHandle },
     { "EditImeContext", func_EditImeContext },
     { "ImageListApi", func_ImageListApi },
     { "ImageListOverlay", func_ImageListOverlay },
@@ -103,6 +106,7 @@ const struct test winetest_testlist[] =
     { "ListViewArrangeScroll", func_ListViewArrangeScroll },
     { "ListViewFirstPaint", func_ListViewFirstPaint },
     { "ListViewFocusCues", func_ListViewFocusCues },
+    { "MonthCalGridInfo", func_MonthCalGridInfo },
     { "StatusBarHeight", func_StatusBarHeight },
     { "ListViewGroupCells", func_ListViewGroupCells },
     { "ListViewGroups", func_ListViewGroups },
