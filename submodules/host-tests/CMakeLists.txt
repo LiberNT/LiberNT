@@ -178,6 +178,7 @@ option(HOST_TEST_WININET "Build native Internet client library tests" ON)
 option(HOST_TEST_PO "Build native power manager tests" ON)
 option(HOST_TEST_WINDOWSCODECS "Build native imaging library tests" ON)
 option(HOST_TEST_USRMGR "Build native user manager tests" ON)
+option(HOST_TEST_EXPLORERFRAME "Build native explorer frame tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_EVENTLOG)
     add_subdirectory(eventlog)
@@ -783,4 +784,8 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_USRMGR)
     add_subdirectory(usrmgr)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_EXPLORERFRAME)
+    add_subdirectory(explorerframe)
 endif()
