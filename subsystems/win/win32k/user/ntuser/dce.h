@@ -23,7 +23,7 @@ typedef struct tagDCE
     PWND         pwndClip;
     PWND         pwndRedirect;
     HRGN         hrgnClip;
-    HRGN         hrgnClipPublic;
+    struct _REGION *prgnClip;
     HRGN         hrgnSavedVis;
     DWORD        DCXFlags;
     UCHAR        CompositionDcState;
