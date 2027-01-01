@@ -35,16 +35,12 @@ START_TEST(lowio_pipe_binary)
         return;
     }
 
-    /* Close and check the writer before the dependent reads: with the write
-     * end closed a regressed write reports through the assertions below
-     * instead of blocking the reads. */
     errno = 7;
     Result = _close(Fds[1]);
     ok(Result == 0, "write close failed\n");
     ok(errno == 7, "write close errno %d\n", errno);
     if (Result != 0)
     {
-        /* With the write end still open the reads below would block. */
         _close(Fds[0]);
         return;
     }
