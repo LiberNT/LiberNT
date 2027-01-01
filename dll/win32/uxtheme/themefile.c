@@ -482,6 +482,9 @@ FindListedClass(PTHEME_FILE ThemeFile, LPCWSTR AppName, LPCWSTR DefaultAppName, 
     if (AppName || *QualifiedSeen)
         return FALSE;
     *QualifiedSeen = TRUE;
+    DarkModeAppName = UXTHEME_DarkModeAppName(EntryApp);
+    if (DarkModeAppName && UXTHEME_IsDarkModeClass(DarkModeAppName, FoundClass))
+        DefaultAppName = DarkModeAppName;
     return FindAppClass(ThemeFile, EntryApp[0] ? EntryApp : NULL, DefaultAppName, FoundClass, FoundApp);
 }
 

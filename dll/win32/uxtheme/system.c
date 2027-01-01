@@ -954,7 +954,7 @@ BOOL UXTHEME_IsDarkModeClass(LPCWSTR App, LPCWSTR ClassName)
     return FALSE;
 }
 
-static LPCWSTR UXTHEME_DarkModeAppName(LPCWSTR AppName)
+LPCWSTR UXTHEME_DarkModeAppName(LPCWSTR AppName)
 {
     static const WCHAR DarkModePrefix[] = L"DarkMode_";
     const SIZE_T PrefixLength = ARRAY_SIZE(DarkModePrefix) - 1;
