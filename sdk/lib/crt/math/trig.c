@@ -41,7 +41,6 @@ static __inline double TrigClearLowWord(double x)
     return t.d;
 }
 
-/* Keep the measured tiny-input flag operations even though the results are exact. */
 static void TrigRaiseInexact(void)
 {
     volatile double one = 1.0;

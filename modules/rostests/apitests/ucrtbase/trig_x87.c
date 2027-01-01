@@ -427,8 +427,6 @@ START_TEST(trig_x87)
         ok_eq_int(fesetround(FE_TONEAREST), 0);
     }
 
-    /* Tiny inputs split between the nearest composition and directed x87 evaluation;
-       the nearest composition raises MXCSR PE even for exact tiny results. */
     {
         static const uint64_t TinyInputs[] = {
             0x0010000000000000ULL,  /* minnorm */
@@ -483,26 +481,20 @@ START_TEST(trig_x87)
         ok_eq_int(fesetround(FE_TONEAREST), 0);
     }
 
-    /* Windows 11 WoW64 x407 rows: tiny subnormal inputs report MXCSR DE+PE,
-       with UE additionally reported by sin and tan. The call boundary helper
-       passes the raw input words, clears the status flags, calls the imported
-       function, and captures both status registers before storing the result:
-       returning the input sets the x87 denormal bit for sin and tan, while
-       the constant cosine result leaves it clear. */
     {
         static const struct { int fn; uint64_t x; unsigned int xsw; unsigned int mx; } SMxRows[] = {
-            { 0, 0x0000000000000001ULL, 0x0002, 0x0032 },  /* sin(minsub): DE+UE+PE */
-            { 1, 0x0000000000000001ULL, 0x0000, 0x0022 },  /* cos(minsub): DE+PE */
-            { 2, 0x0000000000000001ULL, 0x0002, 0x0032 },  /* tan(minsub): DE+UE+PE */
-            { 0, 0x0000000000000100ULL, 0x0002, 0x0032 },  /* sin(sub-low) */
-            { 1, 0x0000000000000100ULL, 0x0000, 0x0022 },  /* cos(sub-low) */
-            { 2, 0x0000000000000100ULL, 0x0002, 0x0032 },  /* tan(sub-low) */
-            { 0, 0x000fffffffffffffULL, 0x0002, 0x0032 },  /* sin(maxsub) */
-            { 1, 0x000fffffffffffffULL, 0x0000, 0x0022 },  /* cos(maxsub) */
-            { 2, 0x000fffffffffffffULL, 0x0002, 0x0032 },  /* tan(maxsub) */
-            { 0, 0x8000000000000001ULL, 0x0002, 0x0032 },  /* sin(tiny-negsub) */
-            { 1, 0x8000000000000001ULL, 0x0000, 0x0022 },  /* cos(tiny-negsub) */
-            { 2, 0x8000000000000001ULL, 0x0002, 0x0032 },  /* tan(tiny-negsub) */
+            { 0, 0x0000000000000001ULL, 0x0002, 0x0032 },
+            { 1, 0x0000000000000001ULL, 0x0000, 0x0022 },
+            { 2, 0x0000000000000001ULL, 0x0002, 0x0032 },
+            { 0, 0x0000000000000100ULL, 0x0002, 0x0032 },
+            { 1, 0x0000000000000100ULL, 0x0000, 0x0022 },
+            { 2, 0x0000000000000100ULL, 0x0002, 0x0032 },
+            { 0, 0x000fffffffffffffULL, 0x0002, 0x0032 },
+            { 1, 0x000fffffffffffffULL, 0x0000, 0x0022 },
+            { 2, 0x000fffffffffffffULL, 0x0002, 0x0032 },
+            { 0, 0x8000000000000001ULL, 0x0002, 0x0032 },
+            { 1, 0x8000000000000001ULL, 0x0000, 0x0022 },
+            { 2, 0x8000000000000001ULL, 0x0002, 0x0032 },
         };
         size_t smi;
 
