@@ -178,13 +178,19 @@ LdrpReadImageOptions(
 }
 
 static
-VOID
+NTSTATUS
 LdrpInitializeLocksAndSlots(
     _In_ const LDRP_PROCESS_START *Start)
 {
     PPEB Peb = Start->Peb;
+    NTSTATUS Status;
 
+    /* Setting an event does not wait for a thread that takes it: a waiting thread can be terminated */
     RtlInitializeCriticalSection(&LdrpLoaderLock);
+    Status = NtCreateEvent(&LdrpLoaderLock.LockSemaphore, EVENT_ALL_ACCESS, NULL, SynchronizationEvent, FALSE);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
     RtlInitializeCriticalSection(&FastPebLock);
     Peb->FastPebLock = &FastPebLock;
     /* TODO: the stack trace database of FLG_USER_STACK_TRACE_DB */
@@ -196,6 +202,7 @@ LdrpInitializeLocksAndSlots(
     RtlInitializeBitMap(&LdrpTlsExpansionBitmap, Peb->TlsExpansionBitmapBits, TLS_EXPANSION_SLOTS);
     Peb->TlsBitmap = &LdrpTlsBitmap;
     Peb->TlsExpansionBitmap = &LdrpTlsExpansionBitmap;
+    return STATUS_SUCCESS;
 }
 
 static
@@ -738,8 +745,9 @@ LdrpInitializeProcess(
         Status = LdrpReadImageOptions(&Start);
     if (!NT_SUCCESS(Status))
         return Status;
-    LdrpInitializeLocksAndSlots(&Start);
-    Status = LdrpInitializeProcessHeap(&Start);
+    Status = LdrpInitializeLocksAndSlots(&Start);
+    if (NT_SUCCESS(Status))
+        Status = LdrpInitializeProcessHeap(&Start);
     if (NT_SUCCESS(Status))
         Status = LdrpInitializeParameters(&Start);
     if (NT_SUCCESS(Status))
