@@ -1,3 +1,9 @@
+#[[
+PROJECT:     LiberNT API tests
+LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+PURPOSE:     Build the API tests of twinapi.dll
+COPYRIGHT:   Copyright 2027 LiberNT
+]]
 
 add_executable(twinapi_apitest
     FrameworkInputPane.c
