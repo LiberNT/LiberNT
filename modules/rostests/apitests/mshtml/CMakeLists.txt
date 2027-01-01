@@ -21,6 +21,7 @@ list(APPEND SOURCE
     NestedScriptTurn.c
     ListenerMethods.c
     PageResources.c
+    PageStructure.c
     ScriptTypes.c
     ScriptTimeLimit.c
     WindowMembers.c

@@ -26,6 +26,7 @@ extern void func_InterfaceCounts(void);
 extern void func_NestedScriptTurn(void);
 extern void func_ListenerMethods(void);
 extern void func_PageResources(void);
+extern void func_PageStructure(void);
 extern void func_ScriptTypes(void);
 extern void func_ScriptTimeLimit(void);
 extern void func_WindowMembers(void);
@@ -135,6 +136,7 @@ const struct test winetest_testlist[] =
     { "NestedScriptTurn", func_NestedScriptTurn },
     { "ListenerMethods", func_ListenerMethods },
     { "PageResources", func_PageResources },
+    { "PageStructure", func_PageStructure },
     { "ScriptTypes", func_ScriptTypes },
     { "ScriptTimeLimit", func_ScriptTimeLimit },
     { "WindowMembers", func_WindowMembers },
