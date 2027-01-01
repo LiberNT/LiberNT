@@ -3505,16 +3505,20 @@ DxgkpBuildHotPlugCandidate(
     if (Snapshot->EdidValid)
     {
         NTSTATUS Status = DxgkpAddEdidPreferredModes(VidPn, Snapshot->TargetId, Snapshot->Edid);
+        UINT PinnedSourceMode;
         ULONG Extra;
 
         if (!NT_SUCCESS(Status))
             return Status;
+        /* The first source drives this monitor, so the sizes of the others do not pin it */
+        PinnedSourceMode = VidPn->SourceModeSets[0]->PinnedModeId;
         for (Extra = 0; Extra < Snapshot->ExtraCount; Extra++)
         {
             if (Snapshot->Extra[Extra].EdidValid)
                 (VOID)DxgkpAddEdidPreferredModes(VidPn, Snapshot->Extra[Extra].ChildUid,
                                                  Snapshot->Extra[Extra].Edid);
         }
+        VidPn->SourceModeSets[0]->PinnedModeId = PinnedSourceMode;
     }
     return STATUS_SUCCESS;
 }
@@ -8893,8 +8897,8 @@ DxgkpInitializeDisplayMode(
     Mode->Width = Width;
     Mode->Height = Height;
     Mode->Format = D3DDDIFMT_X8R8G8B8;
-    Mode->IntegerRefreshRate = 60;
-    Mode->RefreshRate.Numerator = 60000;
+    Mode->IntegerRefreshRate = DXGKP_UNSPECIFIED_REFRESH_RATE;
+    Mode->RefreshRate.Numerator = DXGKP_UNSPECIFIED_REFRESH_RATE * 1000;
     Mode->RefreshRate.Denominator = 1000;
     Mode->ScanLineOrdering = D3DDDI_VSSLO_PROGRESSIVE;
     Mode->DisplayOrientation = D3DDDI_ROTATION_IDENTITY;
@@ -8989,7 +8993,8 @@ DxgkVidPnQueryMonitorPreferredMode(
             Signal->VSyncFreq.Denominator != 0)
         {
             PDXGKP_VIDPN_TARGET_MODESET TargetSet = VidPn->TargetModeSets[TargetIndex];
-            ULONG OfferedRate = 0;
+            ULONG OfferedRate = 0, OfferedRank = 0;
+            BOOLEAN HasUnspecifiedRate = FALSE;
 
             *Width = Signal->ActiveSize.cx;
             *Height = Signal->ActiveSize.cy;
@@ -8999,21 +9004,32 @@ DxgkVidPnQueryMonitorPreferredMode(
             for (Index = 0; TargetSet != NULL && Index < TargetSet->NumModes; Index++)
             {
                 CONST D3DKMDT_VIDEO_SIGNAL_INFO *Offered = &TargetSet->Modes[Index].VideoSignalInfo;
-                ULONG Rate;
+                ULONG Rate, Rank;
 
-                if (Offered->ActiveSize.cx != Signal->ActiveSize.cx ||
-                    Offered->ActiveSize.cy != Signal->ActiveSize.cy ||
-                    !DxgkpIsRefreshRateSpecified(&Offered->VSyncFreq))
-                    continue;
-                Rate = Offered->VSyncFreq.Numerator / Offered->VSyncFreq.Denominator;
-                if (Rate == *RefreshRate)
+                if (!DxgkpIsRefreshRateSpecified(&Offered->VSyncFreq))
                 {
-                    OfferedRate = 0;
-                    break;
+                    HasUnspecifiedRate = TRUE;
+                    continue;
                 }
-                if (OfferedRate == 0)
+                if (Offered->ActiveSize.cx != Signal->ActiveSize.cx ||
+                    Offered->ActiveSize.cy != Signal->ActiveSize.cy)
+                    continue;
+                /* Windows 11 takes the mode the driver prefers, else the rate the monitor asks for, else the highest rate */
+                Rate = Offered->VSyncFreq.Numerator / Offered->VSyncFreq.Denominator;
+                if (TargetSet->Modes[Index].Preference == D3DKMDT_MP_PREFERRED)
+                    Rank = 2;
+                else
+                    Rank = ((ULONGLONG)Offered->VSyncFreq.Numerator + Offered->VSyncFreq.Denominator / 2) /
+                           Offered->VSyncFreq.Denominator == *RefreshRate;
+                if (OfferedRate == 0 || Rank > OfferedRank || (Rank == OfferedRank && Rate > OfferedRate))
+                {
                     OfferedRate = Rate;
+                    OfferedRank = Rank;
+                }
             }
+            /* A driver that specifies no rates may list the size in use alone, and specifies none for another size either */
+            if (OfferedRate == 0 && HasUnspecifiedRate)
+                OfferedRate = DXGKP_UNSPECIFIED_REFRESH_RATE;
             if (OfferedRate != 0)
                 *RefreshRate = OfferedRate;
         }
@@ -9042,10 +9058,11 @@ DxgkpTurnDisplayMode(
     Mode->DisplayOrientation = (D3DDDI_ROTATION)(D3DDDI_ROTATION_IDENTITY + Orientation);
 }
 
-NTSTATUS
-DxgkVidPnQueryCurrentDisplayMode(
+static NTSTATUS
+DxgkpQueryCurrentDisplayMode(
     _In_ PDXGKRNL_ADAPTER Adapter,
-    _Inout_ D3DKMT_CURRENTDISPLAYMODE *CurrentMode)
+    _Inout_ D3DKMT_CURRENTDISPLAYMODE *CurrentMode,
+    _In_ BOOLEAN KeepUnspecifiedRate)
 {
     D3DKMT_DISPLAYMODE Mode;
     D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId;
@@ -9137,7 +9154,7 @@ DxgkVidPnQueryCurrentDisplayMode(
         TargetMode->VideoSignalInfo.VSyncFreq.Numerator != 0 &&
         TargetMode->VideoSignalInfo.VSyncFreq.Denominator != 0)
     {
-        if (DxgkpIsRefreshRateSpecified(&TargetMode->VideoSignalInfo.VSyncFreq))
+        if (KeepUnspecifiedRate || DxgkpIsRefreshRateSpecified(&TargetMode->VideoSignalInfo.VSyncFreq))
         {
             Mode.RefreshRate = TargetMode->VideoSignalInfo.VSyncFreq;
             Mode.IntegerRefreshRate = Mode.RefreshRate.Numerator / Mode.RefreshRate.Denominator;
@@ -9153,6 +9170,24 @@ DxgkVidPnQueryCurrentDisplayMode(
 Cleanup:
     KeReleaseMutex(&Adapter->VidPnMutex, FALSE);
     return Status;
+}
+
+/* The mode in use as the mode list has it, with a rate even if the driver specifies none */
+NTSTATUS
+DxgkVidPnQueryCurrentDisplayMode(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_ D3DKMT_CURRENTDISPLAYMODE *CurrentMode)
+{
+    return DxgkpQueryCurrentDisplayMode(Adapter, CurrentMode, FALSE);
+}
+
+/* The mode in use as D3DKMTQueryAdapterInfo reports it: a rate the driver does not specify stays D3DKMDT_FREQUENCY_NOTSPECIFIED */
+NTSTATUS
+DxgkVidPnQueryReportedDisplayMode(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_ D3DKMT_CURRENTDISPLAYMODE *CurrentMode)
+{
+    return DxgkpQueryCurrentDisplayMode(Adapter, CurrentMode, TRUE);
 }
 
 typedef struct _DXGKP_DISPLAY_MODE_ENTRY

@@ -29,7 +29,9 @@ typedef enum _DRIVER_KIND
     PinnedOnly,            /* with several outputs, times pinned sources only */
     AnySource,             /* times every output at once */
     OneOutput,             /* the same, but accepts one output only */
-    FailsForSeveral        /* fails for several outputs */
+    FailsForSeveral,       /* fails for several outputs */
+    NamesNoRates,          /* viogpudo: times a pinned source in its own size, without a refresh rate */
+    ListsNoTimings         /* lists source modes alone */
 } DRIVER_KIND;
 
 /* Which of two rasters of the same size and rate the driver lists first, or that it lists the blanked one alone */
@@ -50,9 +52,12 @@ typedef enum _SET_FAILURE { SetWorks, DriverRefuses, DriverFails, NoPrimary, NoS
 
 static const D3DKMDT_2DREGION MonitorSize[CARD_OUTPUTS] = { { 1024, 600 }, { 3840, 2160 }, { 1920, 1200 } };
 static ULONG Outputs = OUTPUTS, TimingCalls, Enumerations;
+static UINT MonitorRate = 60;
 static BOOLEAN RefusesQueries, FailsAfterListing, ChecksImportance;
 static NTSTATUS QueryFailure;
 static DRIVER_KIND Kind;
+/* The rates of the two modes of the monitor's own size, and which of them the driver prefers: 1 or 2, 0 for none */
+static UINT OwnRates[2], PreferredOwnRate;
 static RASTERS Rasters;
 static BOOLEAN Portrait, TurnsOver, TurnsSideways, RefusesSmall;
 static SET_FAILURE Failure;
@@ -69,7 +74,7 @@ static LONG Calls, Transactions;
 static DXGKRNL_ADAPTER Adapter;
 static DXGKRNL_MINIPORT_CONTEXT Miniport;
 
-static BOOLEAN RemovesAdapter;
+static BOOLEAN RemovesAdapter, DisplayOnly, BasicDisplay;
 
 BOOLEAN
 DxgkBeginKmdTransaction(PDXGKRNL_ADAPTER a)
@@ -302,8 +307,27 @@ ListTimings(PDXGKP_VIDPN_TARGET_MODESET Set, D3DKMDT_2DREGION Native)
             Mode->VideoSignalInfo.TotalSize.cy += 31;
         }
         Mode->Preference = i == 4 && Kind != PinnedPathOnly ? D3DKMDT_MP_PREFERRED : D3DKMDT_MP_NOTPREFERRED;
+        if (OwnRates[0] != 0 && i / 2 != 1)
+        {
+            Mode->VideoSignalInfo.VSyncFreq.Numerator = OwnRates[i / 4];
+            Mode->Preference = i % 2 == 0 && PreferredOwnRate == i / 4 + 1 ? D3DKMDT_MP_PREFERRED : D3DKMDT_MP_NOTPREFERRED;
+        }
     }
     Set->NumModes = Set->NextModeId = 6;
+}
+
+static VOID
+TimeWithoutRate(PDXGKP_VIDPN_TARGET_MODESET Set, D3DKMDT_2DREGION Size)
+{
+    D3DKMDT_VIDPN_TARGET_MODE *Mode = &Set->Modes[0];
+
+    if (Set->NumModes != 0)
+        return;
+    RtlZeroMemory(Mode, sizeof(*Mode));
+    SetTiming(&Mode->VideoSignalInfo, Size, D3DKMDT_FREQUENCY_NOTSPECIFIED);
+    Mode->VideoSignalInfo.VSyncFreq.Denominator = D3DKMDT_FREQUENCY_NOTSPECIFIED;
+    Mode->Preference = D3DKMDT_MP_PREFERRED;
+    Set->NumModes = Set->NextModeId = 1;
 }
 
 static NTSTATUS APIENTRY
@@ -351,7 +375,11 @@ DriverEnumerate(IN_CONST_HANDLE Context, IN_CONST_PDXGKARG_ENUMVIDPNCOFUNCMODALI
         Path->ContentTransformation.RotationSupport.Rotate90 = Portrait || TurnsSideways;
         Path->ContentTransformation.RotationSupport.Rotate270 = TurnsSideways;
         Path->ContentTransformation.RotationSupport.Rotate180 = TurnsOver;
-        if (PinnedTarget(v, t) == NULL)
+        if (Kind == NamesNoRates && SourcePinned)
+        {
+            TimeWithoutRate(v->TargetModeSets[t], PinnedSource(v, Path->VidPnSourceId)->Format.Graphics.PrimSurfSize);
+        }
+        else if (Kind != NamesNoRates && Kind != ListsNoTimings && PinnedTarget(v, t) == NULL)
         {
             v->TargetModeSets[t]->NumModes = v->TargetModeSets[t]->NextModeId = 0;
             if (DriverTimes(v, Path, t))
@@ -441,6 +469,8 @@ StartAdapter(BOOLEAN Committed)
     Adapter.NumberOfVideoPresentSources = SOURCES;
     KeInitializeMutex(&Adapter.VidPnMutex, 0);
     KeInitializeMutex(&Adapter.SharedPrimaryMutex, 0);
+    Miniport.IsDisplayOnlyDriver = DisplayOnly;
+    Miniport.IsBasicDisplayFallback = BasicDisplay;
     Miniport.InitData.s.DxgkDdiGetStandardAllocationDriverData = DriverStandardAllocation;
     Miniport.InitData.s.DxgkDdiEnumVidPnCofuncModality = DriverEnumerate;
     Miniport.InitData.s.DxgkDdiIsSupportedVidPn = DriverSupports;
@@ -474,7 +504,7 @@ NewVidPn(ULONG Paths, const ULONG *PathOutputs, BOOLEAN KnownMonitors, BOOLEAN P
         Set->NumModes = 1;
         Set->Modes[0].Preference = D3DKMDT_MP_PREFERRED;
         Set->Modes[0].Origin = D3DKMDT_MCO_MONITORDESCRIPTOR;
-        SetTiming(&Set->Modes[0].VideoSignalInfo, MonitorSize[i], 60);
+        SetTiming(&Set->Modes[0].VideoSignalInfo, MonitorSize[i], MonitorRate);
     }
     for (i = 0; i < Paths; i++)
     {
@@ -1242,6 +1272,29 @@ Connect(ULONG Output, BOOLEAN Connected)
         Child[Output].ConnectSequence = Adapter.HotPlugGeneration;
 }
 
+/* The EDID of a monitor that asks for a rate no driver here names: 74.996 Hz, and 72.05 Hz for the larger one */
+static VOID
+DescribeMonitor(ULONG Output)
+{
+    DXGK_CHILD_PDO_EXTENSION *Monitor = &Child[Output];
+    const ULONG Width = MonitorSize[Output].cx, Height = MonitorSize[Output].cy, Clock = Output == 0 ? 5603 : 63148;
+    static const UCHAR Header[8] = { 0, 255, 255, 255, 255, 255, 255, 0 };
+    const UCHAR Timing[18] = { (UCHAR)Clock, (UCHAR)(Clock >> 8), (UCHAR)Width, 160, (UCHAR)(Width >> 8 << 4),
+                               (UCHAR)Height, 31, (UCHAR)(Height >> 8 << 4), 48, 32, 0x36, 0, 0, 0, 0, 0, 0, 0x18 };
+    ULONG i;
+    UCHAR Sum = 0;
+
+    RtlZeroMemory(Monitor->Edid, sizeof(Monitor->Edid));
+    RtlCopyMemory(Monitor->Edid, Header, sizeof(Header));
+    Monitor->Edid[18] = 1;
+    Monitor->Edid[19] = 3;
+    RtlCopyMemory(&Monitor->Edid[54], Timing, sizeof(Timing));
+    for (i = 0; i < 127; i++)
+        Sum += Monitor->Edid[i];
+    Monitor->Edid[127] = (UCHAR)-Sum;
+    Monitor->EdidValid = TRUE;
+}
+
 /* An adapter starts; First is connected before the other output, and OffDesktop are the sources off the desktop */
 static VOID
 StartCard(ULONG First, BOOLEAN Both, LONG OffDesktop)
@@ -1263,6 +1316,14 @@ StartCard(ULONG First, BOOLEAN Both, LONG OffDesktop)
         Child[i].Descriptor.ChildDeviceType = TypeVideoOutput;
         Child[i].Descriptor.ChildUid = TARGET_BASE + i;
         InsertTailList(&Adapter.ChildListHead, &Child[i].ListEntry);
+    }
+    for (i = 0; DisplayOnly && i < Outputs; i++)
+        DescribeMonitor(i);
+    if (DisplayOnly)
+    {
+        /* The firmware left another size than the one of the monitor */
+        Adapter.PostDisplayWidth = 800;
+        Adapter.PostDisplayHeight = 600;
     }
     Connect(First, TRUE);
     if (Both)
@@ -2347,10 +2408,204 @@ QueryOffDesktopParts(VOID)
     Outputs = OUTPUTS;
 }
 
+/* The rate of the desktop in use, and the ones listed for its size */
+static VOID
+CheckRates(PCSTR Case, D3DKMDT_2DREGION Size, ULONG Rate)
+{
+    VIDEO_MODE_INFORMATION Modes[64];
+    D3DKMT_CURRENTDISPLAYMODE Current;
+    ULONG i, Count = 0, Own = 0;
+
+    RtlZeroMemory(&Current, sizeof(Current));
+    HOST_CHECK(DxgkVidPnQueryCurrentDisplayMode(&Adapter, &Current) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Current.DisplayMode.Width == Size.cx && Current.DisplayMode.Height == Size.cy &&
+                   Current.DisplayMode.IntegerRefreshRate == Rate, "%s, driver %d: %ux%u at %u is in use, expected %ux%u at %u",
+                   Case, Kind, Current.DisplayMode.Width, Current.DisplayMode.Height, Current.DisplayMode.IntegerRefreshRate,
+                   Size.cx, Size.cy, Rate);
+    HOST_CHECK(DxgkVidPnQueryVideoModes(&Adapter, 0, Modes, RTL_NUMBER_OF(Modes), &Count, FALSE) == STATUS_SUCCESS);
+    for (i = 0; i < Count && i < RTL_NUMBER_OF(Modes); i++)
+    {
+        if (Modes[i].VisScreenWidth != Size.cx || Modes[i].VisScreenHeight != Size.cy)
+            continue;
+        Own++;
+        HOST_CHECK_MSG(Modes[i].Frequency == Rate, "%s, driver %d: %ux%u is listed at %u, expected %u", Case, Kind, Size.cx, Size.cy,
+                       Modes[i].Frequency, Rate);
+    }
+    HOST_CHECK_MSG(Own != 0, "%s, driver %d: the size in use is not listed", Case, Kind);
+}
+
+/* The output has the timing of its monitor alone, as before the driver is asked */
+static VOID
+SeedMonitorMode(VOID)
+{
+    PDXGKP_VIDPN_TARGET_MODESET Set = ((PDXGKP_VIDPN)Adapter.VidPn)->TargetModeSets[0];
+
+    RtlZeroMemory(&Set->Modes[0], sizeof(Set->Modes[0]));
+    SetTiming(&Set->Modes[0].VideoSignalInfo, MonitorSize[0], 75);
+    Set->NumModes = Set->NextModeId = 1;
+    Set->PinnedModeId = (UINT)-1;
+}
+
+static NTSTATUS
+CommitDesktop(VOID)
+{
+    NTSTATUS Status;
+
+    (VOID)KeWaitForSingleObject(&Adapter.SharedPrimaryMutex, Executive, KernelMode, FALSE, NULL);
+    Status = DxgkpDisplayCommitVidPnWhileSharedPrimaryLocked(&Adapter);
+    KeReleaseMutex(&Adapter.SharedPrimaryMutex, FALSE);
+    return Status;
+}
+
+/* What D3DKMTQueryAdapterInfo reports for the mode in use */
+static VOID
+CheckReportedRate(PCSTR Case, UINT Numerator, UINT Denominator, UINT Integer)
+{
+    D3DKMT_CURRENTDISPLAYMODE Current;
+
+    RtlZeroMemory(&Current, sizeof(Current));
+    HOST_CHECK(DxgkVidPnQueryReportedDisplayMode(&Adapter, &Current) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Current.DisplayMode.RefreshRate.Numerator == Numerator && Current.DisplayMode.RefreshRate.Denominator == Denominator &&
+                   Current.DisplayMode.IntegerRefreshRate == Integer, "%s: %u/%u, %u is reported", Case,
+                   Current.DisplayMode.RefreshRate.Numerator, Current.DisplayMode.RefreshRate.Denominator,
+                   Current.DisplayMode.IntegerRefreshRate);
+}
+
+/* The rate saved for a monitor that arrives for the first time, as measured on Windows 11 */
+static VOID
+NewMonitorRates(VOID)
+{
+    static const struct { UINT Wanted, First, Second, Preferred, Saved; } Cases[] =
+    {
+        { 75, 60, 90, 0, 90 }, { 75, 90, 60, 0, 90 }, { 75, 60, 89, 0, 89 }, { 75, 60, 76, 0, 76 }, { 75, 76, 60, 0, 76 },
+        { 75, 70, 80, 0, 80 }, { 75, 80, 70, 0, 80 }, { 75, 100, 120, 0, 120 }, { 75, 30, 50, 0, 50 },
+        { 75, 75, 90, 0, 75 }, { 75, 90, 75, 0, 75 },
+        { 75, 60, 90, 1, 60 }, { 75, 90, 60, 2, 60 }, { 75, 60, 75, 1, 60 }, { 75, 90, 60, 1, 90 },
+    };
+    ULONG Width, Height, Rate, i;
+
+    Kind = AnySource;
+    for (i = 0; i < RTL_NUMBER_OF(Cases); i++)
+    {
+        MonitorRate = Cases[i].Wanted;
+        OwnRates[0] = Cases[i].First;
+        OwnRates[1] = Cases[i].Second;
+        PreferredOwnRate = Cases[i].Preferred;
+        StartCard(0, FALSE, 0);
+        HOST_CHECK(DxgkVidPnQueryMonitorPreferredMode(&Adapter, &Width, &Height, &Rate));
+        HOST_CHECK_MSG(Width == MonitorSize[0].cx && Height == MonitorSize[0].cy && Rate == Cases[i].Saved,
+                       "for %u Hz, with %u and %u Hz and mode %u preferred, %ux%u at %u is saved, expected %u", Cases[i].Wanted,
+                       Cases[i].First, Cases[i].Second, Cases[i].Preferred, Width, Height, Rate, Cases[i].Saved);
+        StopCard("a new monitor");
+    }
+    OwnRates[0] = OwnRates[1] = PreferredOwnRate = 0;
+}
+
+/* A display-only driver that names no refresh rate decides that none is known, whatever the monitor asks for */
+static VOID
+DisplayOnlyRates(VOID)
+{
+    const D3DKMDT_2DREGION Small = { 640, 480 };
+    D3DKMT_CURRENTDISPLAYMODE Current;
+    VIDEO_MODE_INFORMATION Mode;
+    ULONG Width, Height, Rate, Count, i;
+
+    MonitorRate = 75;
+    Outputs = 1;
+    DisplayOnly = TRUE;
+
+    Kind = NamesNoRates;
+    StartCard(0, FALSE, 0);
+    CheckRates("the start", MonitorSize[0], 64);
+    CheckReportedRate("the start", D3DKMDT_FREQUENCY_NOTSPECIFIED, D3DKMDT_FREQUENCY_NOTSPECIFIED, 1);
+    HOST_CHECK(DxgkVidPnQueryMonitorPreferredMode(&Adapter, &Width, &Height, &Rate));
+    HOST_CHECK_MSG(Width == MonitorSize[0].cx && Height == MonitorSize[0].cy && Rate == 64, "%ux%u at %u is saved", Width, Height, Rate);
+
+    /* The driver times the size in use alone */
+    HOST_CHECK(SetMode(0, Small.cx, 64) == STATUS_SUCCESS);
+    CheckRates("a smaller size", Small, 64);
+    HOST_CHECK(DxgkVidPnQueryMonitorPreferredMode(&Adapter, &Width, &Height, &Rate));
+    HOST_CHECK_MSG(Width == MonitorSize[0].cx && Height == MonitorSize[0].cy && Rate == 64, "from a smaller size, %ux%u at %u is saved",
+                   Width, Height, Rate);
+    HOST_CHECK(SetMode(0, MonitorSize[0].cx, 64) == STATUS_SUCCESS);
+    CheckRates("the way back", MonitorSize[0], 64);
+    StopCard("a driver without rates");
+
+    /* A query that fails leaves the modes for the next one */
+    StartCard(0, FALSE, 0);
+    Kind = ListsNoTimings;
+    QueryFailure = STATUS_NO_MEMORY;
+    Adapter.VidPnCommitted = FALSE;
+    SeedMonitorMode();
+    HOST_CHECK(CommitDesktop() == STATUS_NO_MEMORY);
+    QueryFailure = STATUS_SUCCESS;
+    HOST_CHECK(CommitDesktop() == STATUS_SUCCESS);
+    RtlZeroMemory(&Current, sizeof(Current));
+    HOST_CHECK(DxgkVidPnQueryCurrentDisplayMode(&Adapter, &Current) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Current.DisplayMode.IntegerRefreshRate == 75, "after a failed query, the rate %u is in use",
+                   Current.DisplayMode.IntegerRefreshRate);
+    StopCard("a failed query");
+
+    /* The rate that a driver names is not replaced */
+    Kind = AnySource;
+    StartCard(0, FALSE, 0);
+    RtlZeroMemory(&Current, sizeof(Current));
+    HOST_CHECK(DxgkVidPnQueryCurrentDisplayMode(&Adapter, &Current) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Current.DisplayMode.Width == MonitorSize[0].cx && Current.DisplayMode.IntegerRefreshRate == 60,
+                   "with named rates, %u wide at %u is in use", Current.DisplayMode.Width, Current.DisplayMode.IntegerRefreshRate);
+    HOST_CHECK(DxgkVidPnQueryMonitorPreferredMode(&Adapter, &Width, &Height, &Rate));
+    HOST_CHECK_MSG(Rate == 60, "with named rates, %u is saved", Rate);
+    CheckReportedRate("with named rates", 60, 1, 60);
+    StopCard("a driver with rates");
+    NewMonitorRates();
+    MonitorRate = 75;
+    Kind = NamesNoRates;
+
+    /* With two monitors of different sizes, each output gets what the driver lists for it */
+    Outputs = OUTPUTS;
+    StartCard(0, TRUE, 0);
+    HOST_CHECK(OutputOf(0) < OUTPUTS && OutputOf(1) == (OutputOf(0) ^ 1));
+    CheckRates("two monitors", MonitorSize[OutputOf(0)], 64);
+    for (i = 0; i < OUTPUTS; i++)
+    {
+        HOST_CHECK(DxgkVidPnQueryVideoModes(&Adapter, i, &Mode, 1, &Count, TRUE) == STATUS_SUCCESS && Count == 1);
+        HOST_CHECK_MSG(Mode.VisScreenWidth == MonitorSize[OutputOf(i)].cx && Mode.VisScreenHeight == MonitorSize[OutputOf(i)].cy &&
+                       Mode.Frequency == 64, "source %u of two is in use as %ux%u at %u", i, Mode.VisScreenWidth, Mode.VisScreenHeight, Mode.Frequency);
+    }
+    StopCard("two monitors without rates");
+    Outputs = 1;
+
+    /* A driver that lists no timing at all gets the one of the monitor */
+    Kind = ListsNoTimings;
+    StartCard(0, FALSE, 0);
+    RtlZeroMemory(&Current, sizeof(Current));
+    HOST_CHECK(DxgkVidPnQueryCurrentDisplayMode(&Adapter, &Current) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Current.DisplayMode.IntegerRefreshRate == 74, "without timings, the rate %u is in use",
+                   Current.DisplayMode.IntegerRefreshRate);
+    StopCard("a driver without timings");
+
+    /* The firmware set the mode of a basic display */
+    BasicDisplay = TRUE;
+    StartCard(0, FALSE, 0);
+    RtlZeroMemory(&Current, sizeof(Current));
+    HOST_CHECK(DxgkVidPnQueryCurrentDisplayMode(&Adapter, &Current) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Current.DisplayMode.IntegerRefreshRate == 64, "on a basic display, the rate %u is in use",
+                   Current.DisplayMode.IntegerRefreshRate);
+    StopCard("a basic display");
+    BasicDisplay = FALSE;
+
+    Kind = AnySource;
+    DisplayOnly = FALSE;
+    Outputs = OUTPUTS;
+    MonitorRate = 60;
+}
+
 int
 main(void)
 {
     ULONG First;
+
+    DisplayOnlyRates();
 
     PinFitting();
     ListDisplayModes();

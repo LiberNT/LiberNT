@@ -3688,7 +3688,7 @@ DxgkpQueryCurrentDisplayModeForAdapter(
     ULONG Index;
     NTSTATUS Status;
 
-    Status = DxgkVidPnQueryCurrentDisplayMode(Adapter, CurrentMode);
+    Status = DxgkVidPnQueryReportedDisplayMode(Adapter, CurrentMode);
     if (NT_SUCCESS(Status) ||
         Adapter->MiniportContext == NULL ||
         Adapter->MiniportContext->IsBasicDisplayFallback)
@@ -3738,7 +3738,7 @@ DxgkpQueryCurrentDisplayModeForAdapter(
     if (DisplayPair != NULL &&
         RenderPair == Adapter)
     {
-        Status = DxgkVidPnQueryCurrentDisplayMode(DisplayPair, CurrentMode);
+        Status = DxgkVidPnQueryReportedDisplayMode(DisplayPair, CurrentMode);
     }
     DxgkpDereferenceAdapterSnapshot(Snapshot, Count);
     return Status;

@@ -43,6 +43,7 @@ NtUserSetDisplayConfig(
 
 #define DISPLAYCONFIG_MAX_PATHS 16
 #define DISPLAYCONFIG_MAX_ALL_PATHS 256
+#define DISPLAYCONFIG_RATE_UNSPECIFIED ((UINT32)~1) /* D3DKMDT_FREQUENCY_NOTSPECIFIED */
 
 #ifndef ARRAY_SIZE
 #define ARRAY_SIZE(array) (sizeof(array) / sizeof((array)[0]))
@@ -60,6 +61,7 @@ typedef struct _DISPLAYCONFIG_LOCAL_PATH
     UINT32 TargetFlags;
     BYTE Edid[128];
     DEVMODEW Mode;
+    BOOL RateUnspecified; /* the driver names no refresh rate, and Mode has the one that Windows lists for it */
     BOOL Active;
 } DISPLAYCONFIG_LOCAL_PATH;
 
@@ -70,6 +72,8 @@ DisplayConfigResolveAdapter(
     D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME Open;
     D3DKMT_CLOSEADAPTER Close;
     D3DKMT_ESCAPE Escape;
+    D3DKMT_CURRENTDISPLAYMODE Current;
+    D3DKMT_QUERYADAPTERINFO Query;
     RXGK_TARGET_INFO_PACKET Target;
 
     memset(&Open, 0, sizeof(Open));
@@ -102,6 +106,15 @@ DisplayConfigResolveAdapter(
         Path->TargetId = Open.VidPnSourceId;
         Path->OutputTechnology = DISPLAYCONFIG_OUTPUT_TECHNOLOGY_OTHER;
     }
+
+    memset(&Current, 0, sizeof(Current));
+    Current.VidPnSourceId = Open.VidPnSourceId;
+    Query.hAdapter = Open.hAdapter;
+    Query.Type = KMTQAITYPE_CURRENTDISPLAYMODE;
+    Query.pPrivateDriverData = &Current;
+    Query.PrivateDriverDataSize = sizeof(Current);
+    Path->RateUnspecified = NT_SUCCESS(D3DKMTQueryAdapterInfo(&Query)) &&
+                            Current.DisplayMode.RefreshRate.Numerator == DISPLAYCONFIG_RATE_UNSPECIFIED;
 
     Close.hAdapter = Open.hAdapter;
     D3DKMTCloseAdapter(&Close);
@@ -545,6 +558,14 @@ QueryDisplayConfig(
         TargetMode->id = Local->TargetId;
         TargetMode->adapterId = Local->AdapterId;
         DisplayConfigFillSignal(&Local->Mode, &TargetMode->targetMode.targetVideoSignalInfo);
+        if (Local->RateUnspecified)
+        {
+            DISPLAYCONFIG_VIDEO_SIGNAL_INFO *Signal = &TargetMode->targetMode.targetVideoSignalInfo;
+
+            Signal->pixelRate = DISPLAYCONFIG_RATE_UNSPECIFIED;
+            Signal->hSyncFreq.Numerator = Signal->hSyncFreq.Denominator = DISPLAYCONFIG_RATE_UNSPECIFIED;
+            Signal->vSyncFreq.Numerator = Signal->vSyncFreq.Denominator = DISPLAYCONFIG_RATE_UNSPECIFIED;
+        }
         if (flags & QDC_DATABASE_CURRENT)
         {
             TargetMode->targetMode.targetVideoSignalInfo.totalSize.cx = 0;

@@ -115,7 +115,7 @@ int main(void)
         Repaired.FailWrite = 0;
         HOST_CHECK(DxgkpDisplaySeedDesktopSettings(&Adapter, &Repaired, TRUE) == STATUS_SUCCESS);
         HOST_CHECK_MSG(Repaired.Count == 12 && Repaired.Writes == 13, "failure at write %u: %u values after %u writes", Failure, Repaired.Count, Repaired.Writes);
-        HOST_CHECK(FindValue(&Repaired, L"DefaultSettings.VRefresh")->Data == 60);
+        HOST_CHECK(FindValue(&Repaired, L"DefaultSettings.VRefresh")->Data == 64);
         HOST_CHECK(FindValue(&Repaired, L"Attach.ToDesktop")->Data == 1);
     }
 

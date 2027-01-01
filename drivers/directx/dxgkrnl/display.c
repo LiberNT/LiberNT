@@ -418,7 +418,7 @@ DxgkpDisplaySeedDesktopSettings(
         {L"DefaultSettings.XResolution", 0},
         {L"DefaultSettings.YResolution", 0},
         {L"DefaultSettings.BitsPerPel", 32},
-        {L"DefaultSettings.VRefresh", 60},
+        {L"DefaultSettings.VRefresh", DXGKP_UNSPECIFIED_REFRESH_RATE},
         {L"DefaultSettings.Flags", 0},
         {L"DefaultSettings.XPanning", 0},
         {L"DefaultSettings.YPanning", 0},
@@ -1871,6 +1871,29 @@ DxgkpOutputLacksTimings(
             return TRUE;
     }
     return FALSE;
+}
+
+/* Gives every output that the miniport left without a timing the modes it had; Saved holds one set for each path */
+static VOID
+DxgkpRestoreUntimedOutputs(
+    _Inout_ PDXGKP_VIDPN VidPn,
+    _In_ CONST DXGKP_VIDPN_TARGET_MODESET *Saved)
+{
+    SIZE_T Index;
+
+    ASSERT(VidPn->NumPaths <= DXGKP_MAX_PATHS);
+    for (Index = 0; Index < VidPn->NumPaths; Index++)
+    {
+        ULONG Slot = DxgkVidPnTargetIndexFromId(VidPn, VidPn->Paths[Index].VidPnTargetId);
+        PDXGKP_VIDPN_TARGET_MODESET Set = Slot != MAXULONG ? VidPn->TargetModeSets[Slot] : NULL;
+
+        if (Set == NULL || Set->NumModes != 0)
+            continue;
+        RtlCopyMemory(Set->Modes, Saved[Index].Modes, Saved[Index].NumModes * sizeof(Set->Modes[0]));
+        Set->NumModes = Saved[Index].NumModes;
+        Set->PinnedModeId = Saved[Index].PinnedModeId;
+        Set->NextModeId = Saved[Index].NextModeId;
+    }
 }
 
 static BOOLEAN
@@ -3496,6 +3519,8 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
     BOOLEAN DesktopEnumeratedAlone = FALSE;
     BOOLEAN VidPnAccepted = TRUE;
     BOOLEAN FullMiniportNegotiatesModes;
+    PDXGKP_VIDPN_TARGET_MODESET SeededTargets = NULL;   /* One for each path */
+    BOOLEAN DisplayOnlyTimesSource = FALSE;   /* The display-only miniport answered with timings of its own */
 
     PAGED_CODE();
 
@@ -3662,10 +3687,30 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
          * enumerate the target timings that can drive it.  The target mode is
          * then pinned below from the driver's own list.
          *
-         * Display-only and basic-display adapters keep the pre-seeded modes:
-         * they have no timing tables of their own to enumerate from.
+         * Basic-display adapters keep the pre-seeded modes: they have no
+         * timing tables of their own to enumerate from.  A display-only
+         * miniport gets them back if it lists no timing.
          */
-        if (!TopologyEmpty && FullMiniportNegotiatesModes &&
+        if (!TopologyEmpty && !FullMiniportNegotiatesModes && RequestedTarget == NULL &&
+            Adapter->MiniportContext != NULL && Adapter->MiniportContext->IsDisplayOnlyDriver &&
+            !Adapter->MiniportContext->IsBasicDisplayFallback &&
+            VidPn->TargetModeSets[ActiveTargetIndex] != NULL && VidPn->TargetModeSets[ActiveTargetIndex]->NumModes != 0)
+        {
+            SeededTargets = ExAllocatePoolZero(NonPagedPool, VidPn->NumPaths * sizeof(*SeededTargets), TAG_DXGK_MODESET);
+            if (SeededTargets == NULL)
+            {
+                Status = STATUS_INSUFFICIENT_RESOURCES;
+                goto Cleanup;
+            }
+            for (i = 0; i < VidPn->NumPaths; i++)
+            {
+                ULONG Slot = DxgkVidPnTargetIndexFromId(VidPn, VidPn->Paths[i].VidPnTargetId);
+
+                if (Slot != MAXULONG && VidPn->TargetModeSets[Slot] != NULL)
+                    SeededTargets[i] = *VidPn->TargetModeSets[Slot];
+            }
+        }
+        if (!TopologyEmpty && (FullMiniportNegotiatesModes || SeededTargets != NULL) &&
             VidPn->TargetModeSets[ActiveTargetIndex] != NULL)
         {
             PDXGKP_VIDPN_TARGET_MODESET TgtSet = VidPn->TargetModeSets[ActiveTargetIndex];
@@ -3767,6 +3812,18 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
             {
                 DXGKRNL_WARN("DxgkpCommitVidPnToMiniport: EnumCofuncModality failed 0x%08lX\n", Status);
                 goto Cleanup;
+            }
+            if (SeededTargets != NULL)
+            {
+                if (VidPn->NumPaths > 1 && DxgkpOutputLacksTimings(VidPn))
+                {
+                    Status = DxgkpEnumeratePinnedSources(Adapter, VidPn);
+                    if (Status == STATUS_DELETE_PENDING || Status == STATUS_DEVICE_REMOVED)
+                        goto Cleanup;
+                }
+                DisplayOnlyTimesSource = VidPn->TargetModeSets[ActiveTargetIndex] != NULL &&
+                                         VidPn->TargetModeSets[ActiveTargetIndex]->NumModes != 0;
+                DxgkpRestoreUntimedOutputs(VidPn, SeededTargets);
             }
             if (FullMiniportNegotiatesModes && DxgkpOutputLacksTimings(VidPn))
             {
@@ -3988,6 +4045,7 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
          */
         if (Adapter->MiniportContext != NULL &&
             Adapter->MiniportContext->IsDisplayOnlyDriver &&
+            !DisplayOnlyTimesSource &&
             DxgkVidPnCoreDisplayOnlyTakesLargestSource(
                 VidPn->TargetModeSets[ActiveTargetIndex] != NULL ?
                     VidPn->TargetModeSets[ActiveTargetIndex]->NumModes : 0) &&
@@ -4073,9 +4131,21 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
                          Adapter->PostDisplayWidth, Adapter->PostDisplayHeight);
         }
 
+        /* The firmware set the mode of a basic display, and nothing tells its refresh rate */
+        if (Adapter->MiniportContext != NULL && Adapter->MiniportContext->IsBasicDisplayFallback &&
+            !FullMiniportNegotiatesModes && VidPn->TargetModeSets[ActiveTargetIndex] != NULL)
+        {
+            for (i = 0; i < VidPn->TargetModeSets[ActiveTargetIndex]->NumModes; i++)
+            {
+                D3DDDI_RATIONAL *VSync = &VidPn->TargetModeSets[ActiveTargetIndex]->Modes[i].VideoSignalInfo.VSyncFreq;
+
+                VSync->Numerator = VSync->Denominator = D3DKMDT_FREQUENCY_NOTSPECIFIED;
+            }
+        }
+
         /* POST is a fallback for adapters without full mode negotiation.
          * It must not replace an EDID source mode already used as a pivot. */
-        if (!FullMiniportNegotiatesModes && DodDesktopW == 0 &&
+        if (!FullMiniportNegotiatesModes && !DisplayOnlyTimesSource && DodDesktopW == 0 &&
             Adapter->PostDisplayWidth > 0 &&
             Adapter->PostDisplayHeight > 0 &&
             VidPn->SourceModeSets[ActiveSourceId] != NULL)
@@ -4802,6 +4872,13 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
     Status = STATUS_SUCCESS;
 
 Cleanup:
+    if (SeededTargets != NULL)
+    {
+        /* The next commit starts from these modes again */
+        if (!NT_SUCCESS(Status))
+            DxgkpRestoreUntimedOutputs(VidPn, SeededTargets);
+        ExFreePoolWithTag(SeededTargets, TAG_DXGK_MODESET);
+    }
     if (KmdTransaction)
         DxgkEndKmdTransaction(Adapter);
     if (MiniportModeSetFailed)
@@ -6629,7 +6706,7 @@ DxgkpDisplayDispatch(
                 ModeInfo->ScreenStride = ModeInfo->VisScreenWidth * 4;
                 ModeInfo->NumberOfPlanes = 1;
                 ModeInfo->BitsPerPlane = 32;
-                ModeInfo->Frequency = 60;
+                ModeInfo->Frequency = DXGKP_UNSPECIFIED_REFRESH_RATE;
                 ModeInfo->XMillimeter = 320;
                 ModeInfo->YMillimeter = 240;
                 ModeInfo->NumberRedBits = 8;
@@ -7613,7 +7690,7 @@ DxgkpFillSourceDisplayMode(
     ModeInfo->NumberOfPlanes = 1;
     ModeInfo->BitsPerPlane = 32;
     /* TODO: the refresh rate of the pinned target mode */
-    ModeInfo->Frequency = 60;
+    ModeInfo->Frequency = DXGKP_UNSPECIFIED_REFRESH_RATE;
     ModeInfo->XMillimeter = 320;
     ModeInfo->YMillimeter = 240;
     ModeInfo->NumberRedBits = 8;
@@ -8276,7 +8353,7 @@ DxgkpSourceDisplayPublish(
         (VOID)DxgkpRegWriteDword(hDriverKey, L"DefaultSettings.XResolution", 0);
         (VOID)DxgkpRegWriteDword(hDriverKey, L"DefaultSettings.YResolution", 0);
         (VOID)DxgkpRegWriteDword(hDriverKey, L"DefaultSettings.BitsPerPel", 32);
-        (VOID)DxgkpRegWriteDword(hDriverKey, L"DefaultSettings.VRefresh", 60);
+        (VOID)DxgkpRegWriteDword(hDriverKey, L"DefaultSettings.VRefresh", DXGKP_UNSPECIFIED_REFRESH_RATE);
         (VOID)DxgkpRegWriteDword(hDriverKey, L"DefaultSettings.Flags", 0);
         (VOID)DxgkpRegWriteDword(hDriverKey, L"DefaultSettings.XPanning", 0);
         (VOID)DxgkpRegWriteDword(hDriverKey, L"DefaultSettings.YPanning", 0);
