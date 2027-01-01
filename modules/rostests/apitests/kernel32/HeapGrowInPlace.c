@@ -8,92 +8,92 @@
 #include "precomp.h"
 
 static
-PCHAR
-UncommittedAfter(
-    _In_ HANDLE Heap,
-    _In_ PVOID Block,
-    _Out_ PBOOL Adjacent)
-{
-    PROCESS_HEAP_ENTRY Entry;
-    PCHAR Next = NULL;
-
-    *Adjacent = FALSE;
-    Entry.lpData = NULL;
-    while (HeapWalk(Heap, &Entry))
-    {
-        if ((Entry.wFlags & PROCESS_HEAP_REGION) || (PCHAR)Entry.lpData <= (PCHAR)Block)
-            continue;
-        if (!Next)
-            *Adjacent = (Entry.wFlags & PROCESS_HEAP_UNCOMMITTED_RANGE) != 0;
-        if (Entry.wFlags & PROCESS_HEAP_UNCOMMITTED_RANGE)
-            return (PCHAR)Entry.lpData;
-        Next = (PCHAR)Entry.lpData;
-    }
-    return NULL;
-}
-
-static
 VOID
-TestGrowthStopsAtCommittedEnd(VOID)
+TestDefaultHeapBlocks(VOID)
 {
-    static const SIZE_T Beyond[] = { 0x10, 0x1000, 0x8000 };
-    HANDLE Heap = HeapCreate(0, 0, 0);
-    PCHAR Block, CommitEnd;
-    BOOL Adjacent = FALSE;
+    static const struct
+    {
+        SIZE_T Size;
+        SIZE_T Largest;
+        BOOLEAN Shrinks;
+    } Blocks[] =
+    {
+        { 0x18, 0x20, FALSE },
+        { 0x40, 0x40, FALSE },
+        { 0x3E8, 0x3F0, FALSE },
+        { 0x4000, 0x4000, FALSE },
+        { 0x9C40, 0x9C40, FALSE },
+        { 0x20000, 0x20000, FALSE },
+        { 0x20001, 0x21000, TRUE },
+        { 0x493E0, 0x4A000, TRUE },
+        { 0x7F000, 0x7F000, TRUE },
+        { 0x927C0, 0xA0000, TRUE },
+        { 0x200000, 0x200000, TRUE },
+    };
+    PVOID Block, Next;
+    HANDLE Heap;
     ULONG Index;
 
-    ok(Heap != NULL, "HeapCreate failed: %lu\n", GetLastError());
-    if (!Heap)
-        return;
-    Block = HeapAlloc(Heap, 0, 0x100);
-    ok(Block != NULL, "HeapAlloc failed\n");
-    CommitEnd = Block ? UncommittedAfter(Heap, Block, &Adjacent) : NULL;
-    ok(CommitEnd != NULL, "no reserved range follows the first block\n");
-    ok(!Adjacent, "the first block ends the committed range\n");
-    if (!CommitEnd)
+    for (Index = 0; Index < ARRAYSIZE(Blocks); Index++)
     {
-        HeapDestroy(Heap);
-        return;
-    }
-
-    ok(HeapReAlloc(Heap, HEAP_REALLOC_IN_PLACE_ONLY, Block, CommitEnd - Block - 0x100) == Block,
-       "growing within the committed pages failed\n");
-    for (Index = 0; Index < ARRAYSIZE(Beyond); Index++)
-    {
-        ok(HeapReAlloc(Heap, HEAP_REALLOC_IN_PLACE_ONLY, Block, CommitEnd - Block + Beyond[Index]) == NULL,
-           "growing %#Ix past the committed pages succeeded\n", (size_t)Beyond[Index]);
-        ok(UncommittedAfter(Heap, Block, &Adjacent) == CommitEnd, "growing %#Ix moved the committed end\n",
-           (size_t)Beyond[Index]);
-    }
-    HeapDestroy(Heap);
-}
-
-static
-VOID
-TestLastCommittedBlockDoesNotGrow(VOID)
-{
-    SIZE_T Size;
-    BOOL Found = FALSE;
-
-    for (Size = 0x100; Size <= 0x4000 && !Found; Size += 0x10)
-    {
-        HANDLE Heap = HeapCreate(0, 0, 0);
-        PCHAR Block;
-        BOOL Adjacent;
-
+        Heap = HeapCreate(0, 0, 0);
         ok(Heap != NULL, "HeapCreate failed: %lu\n", GetLastError());
-        if (!Heap)
-            return;
-        Block = HeapAlloc(Heap, 0, Size);
-        if (Block && UncommittedAfter(Heap, Block, &Adjacent) && Adjacent)
+        Block = HeapAlloc(Heap, 0, Blocks[Index].Size);
+        ok(Block != NULL, "Size %Ix: HeapAlloc failed\n", (size_t)Blocks[Index].Size);
+        Next = HeapAlloc(Heap, 0, Blocks[Index].Size);
+        ok(Next != NULL, "Size %Ix: the second HeapAlloc failed\n", (size_t)Blocks[Index].Size);
+
+        SetLastError(0xDEADBEEF);
+        ok(HeapReAlloc(Heap, HEAP_REALLOC_IN_PLACE_ONLY, Block, Blocks[Index].Largest + 1) == NULL,
+           "Size %Ix: grew past %Ix bytes\n", (size_t)Blocks[Index].Size, (size_t)Blocks[Index].Largest);
+        ok(GetLastError() == ERROR_NOT_ENOUGH_MEMORY, "Size %Ix: error %lu\n", (size_t)Blocks[Index].Size, GetLastError());
+        ok(HeapSize(Heap, 0, Block) == Blocks[Index].Size, "Size %Ix: size %Ix after a refused growth\n",
+           (size_t)Blocks[Index].Size, (size_t)HeapSize(Heap, 0, Block));
+
+        Next = HeapReAlloc(Heap, HEAP_REALLOC_IN_PLACE_ONLY, Block, Blocks[Index].Size / 2);
+        ok(Next == (Blocks[Index].Shrinks ? Block : NULL), "Size %Ix: shrinking in place returned %p for %p\n",
+           (size_t)Blocks[Index].Size, Next, Block);
+        if (Blocks[Index].Shrinks)
         {
-            Found = TRUE;
-            ok(HeapReAlloc(Heap, HEAP_REALLOC_IN_PLACE_ONLY, Block, Size + 0x1000) == NULL,
-               "a %#Ix block that ends the committed range grew in place\n", (size_t)Size);
+            ok(HeapReAlloc(Heap, HEAP_REALLOC_IN_PLACE_ONLY, Block, Blocks[Index].Size) == NULL,
+               "Size %Ix: grew back in place\n", (size_t)Blocks[Index].Size);
+        }
+        else
+        {
+            Next = HeapReAlloc(Heap, 0, Block, Blocks[Index].Size / 2);
+            ok(Next != NULL && Next != Block, "Size %Ix: shrinking returned %p for %p\n", (size_t)Blocks[Index].Size,
+               Next, Block);
         }
         HeapDestroy(Heap);
     }
-    ok(Found, "no block size ends the committed range of a fresh heap\n");
+}
+
+static
+VOID
+TestFixedHeapBlocks(VOID)
+{
+    static const SIZE_T Sizes[] = { 0x100, 0x20000, 0x40000, 0x90000 };
+    HANDLE Heap;
+    PVOID Block;
+    ULONG Index;
+
+    for (Index = 0; Index < ARRAYSIZE(Sizes); Index++)
+    {
+        Heap = HeapCreate(0, 0, 0x1000000);
+        ok(Heap != NULL, "HeapCreate failed: %lu\n", GetLastError());
+        Block = HeapAlloc(Heap, 0, Sizes[Index]);
+        ok(Block != NULL, "Size %Ix: HeapAlloc failed\n", (size_t)Sizes[Index]);
+        ok(HeapReAlloc(Heap, HEAP_REALLOC_IN_PLACE_ONLY, Block, Sizes[Index] / 4) == Block,
+           "Size %Ix: did not shrink in place\n", (size_t)Sizes[Index]);
+        ok(HeapReAlloc(Heap, HEAP_REALLOC_IN_PLACE_ONLY, Block, Sizes[Index] / 2) == Block,
+           "Size %Ix: did not grow to half the size in place\n", (size_t)Sizes[Index]);
+        ok(HeapReAlloc(Heap, HEAP_REALLOC_IN_PLACE_ONLY, Block, Sizes[Index]) == Block,
+           "Size %Ix: did not grow back in place\n", (size_t)Sizes[Index]);
+        ok(HeapReAlloc(Heap, HEAP_REALLOC_IN_PLACE_ONLY, Block, Sizes[Index] + 0x10000) == NULL,
+           "Size %Ix: grew past the committed pages\n", (size_t)Sizes[Index]);
+        ok(HeapValidate(Heap, 0, NULL), "Size %Ix: the heap is damaged\n", (size_t)Sizes[Index]);
+        HeapDestroy(Heap);
+    }
 }
 
 static
@@ -130,7 +130,7 @@ TestLowFragmentationActivation(VOID)
         if (!Heap)
             continue;
         First = FirstLowFragmentationBlock(Heap, Sizes[Index]);
-        ok(First == 17, "size %Iu: the first block not next to the one before is number %lu, expected 17\n",
+        ok(First == 16, "size %Iu: the first block not next to the one before is number %lu, expected 16\n",
            (size_t)Sizes[Index], First);
         HeapDestroy(Heap);
     }
@@ -138,17 +138,11 @@ TestLowFragmentationActivation(VOID)
 
 static
 VOID
-TestTinyFreeChargesItsBlock(VOID)
+TestFreedBlocksDoNotCount(VOID)
 {
     HANDLE Heap;
     ULONG Cycle, First;
 
-    /* A 4-byte request counts in the smallest size class, its 32-byte block is released from the next one */
-    if (sizeof(PVOID) != sizeof(ULONG64))
-    {
-        skip("With 8-byte heap granularity a 4-byte request and its block share one size class\n");
-        return;
-    }
     Heap = HeapCreate(0, 0, 0);
     ok(Heap != NULL, "HeapCreate failed: %lu\n", GetLastError());
     if (!Heap)
@@ -156,7 +150,7 @@ TestTinyFreeChargesItsBlock(VOID)
     for (Cycle = 0; Cycle < 10; Cycle++)
         HeapFree(Heap, 0, HeapAlloc(Heap, 0, 4));
     First = FirstLowFragmentationBlock(Heap, 4);
-    ok(First == 7, "after 10 cycles of 4 bytes the first block from the low fragmentation heap is number %lu, expected 7\n", First);
+    ok(First == 16, "after 10 cycles of 4 bytes the first block from the low fragmentation heap is number %lu, expected 16\n", First);
     HeapDestroy(Heap);
 
     Heap = HeapCreate(0, 0, 0);
@@ -168,14 +162,14 @@ TestTinyFreeChargesItsBlock(VOID)
     for (Cycle = 0; Cycle < 3; Cycle++)
         HeapFree(Heap, 0, HeapAlloc(Heap, 0, 4));
     First = FirstLowFragmentationBlock(Heap, 12);
-    ok(First == 15, "after 3 cycles of 4 bytes the first 12-byte block from the low fragmentation heap is number %lu, expected 15\n", First);
+    ok(First == 11, "after 3 cycles of 4 bytes the first 12-byte block from the low fragmentation heap is number %lu, expected 11\n", First);
     HeapDestroy(Heap);
 }
 
 START_TEST(HeapGrowInPlace)
 {
-    TestGrowthStopsAtCommittedEnd();
-    TestLastCommittedBlockDoesNotGrow();
+    TestDefaultHeapBlocks();
+    TestFixedHeapBlocks();
     TestLowFragmentationActivation();
-    TestTinyFreeChargesItsBlock();
+    TestFreedBlocksDoNotCount();
 }

@@ -5,16 +5,74 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "hostwin.h"
 #include <sys/wait.h>
-#include <unistd.h>
-#include "chm_lib.h"
-#include "HelpFile.h"
-#include "HelpFileCases.h"
+#include <hostcrt.h>
+#include "dll/win32/itss/chm_lib.c"
+#undef EI
+#include "dll/win32/itss/lzx.c"
+#include <hostkernel32.h>
+#include "modules/rostests/apitests/itss/HelpFile.h"
+#include "modules/rostests/apitests/itss/HelpFileCases.h"
 
-PUCHAR HostFile;
-ULONG HostFileSize;
-LONGLONG HostPosition;
+pid_t fork(void);
+void _exit(int) __attribute__((noreturn));
+
+static PUCHAR HostFile;
+static ULONG HostFileSize;
+static LONGLONG HostPosition;
+
+HANDLE WINAPI
+CreateFileW(LPCWSTR Name, DWORD Access, DWORD Share, LPSECURITY_ATTRIBUTES Security, DWORD Disposition, DWORD Attributes, HANDLE Template)
+{
+    HostPosition = 0;
+    return HostFile;
+}
+
+BOOL WINAPI CloseHandle(HANDLE Handle) { return TRUE; }
+
+BOOL WINAPI
+DuplicateHandle(HANDLE From, HANDLE Handle, HANDLE To, LPHANDLE Result, DWORD Access, BOOL Inherit, DWORD Options)
+{
+    *Result = Handle;
+    return TRUE;
+}
+
+BOOL WINAPI
+SetFilePointerEx(HANDLE File, LARGE_INTEGER Distance, PLARGE_INTEGER Position, DWORD Method)
+{
+    LONGLONG Target = Distance.QuadPart + (Method == FILE_CURRENT ? HostPosition : 0);
+
+    if (Target < 0)
+        return FALSE;
+    HostPosition = Target;
+    if (Position)
+        Position->QuadPart = Target;
+    return TRUE;
+}
+
+BOOL WINAPI
+ReadFile(HANDLE File, LPVOID Buffer, DWORD Length, LPDWORD Done, LPOVERLAPPED Overlapped)
+{
+    ULONGLONG Left = HostPosition < HostFileSize ? HostFileSize - HostPosition : 0;
+
+    *Done = Length < Left ? Length : (DWORD)Left;
+    memcpy(Buffer, HostFile + HostPosition, *Done);
+    HostPosition += *Done;
+    return TRUE;
+}
+
+BOOL WINAPI
+InitializeCriticalSectionEx(LPCRITICAL_SECTION Section, DWORD Spin, DWORD Flags)
+{
+    static RTL_CRITICAL_SECTION_DEBUG Debug;
+
+    Section->DebugInfo = &Debug;
+    return TRUE;
+}
+
+VOID WINAPI DeleteCriticalSection(LPCRITICAL_SECTION Section) { Section->DebugInfo = NULL; }
+VOID WINAPI EnterCriticalSection(LPCRITICAL_SECTION Section) { }
+VOID WINAPI LeaveCriticalSection(LPCRITICAL_SECTION Section) { }
 
 static int
 RunCase(const HELP_FILE_CASE *Case)
@@ -78,6 +136,6 @@ main(void)
             Failures++;
         }
     }
-    printf("%u cases, %u failures\n", i, Failures);
-    return Failures != 0;
+    HOST_CHECK_MSG(i != 0 && !Failures, "%u of %u help files read wrong", Failures, i);
+    return HOST_CHECK_DONE();
 }

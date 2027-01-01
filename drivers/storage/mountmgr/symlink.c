@@ -120,6 +120,7 @@ NTSTATUS
 GlobalCreateSymbolicLink(IN PUNICODE_STRING DosName,
                          IN PUNICODE_STRING DeviceName)
 {
+    IO_SYMBOLIC_LINK_PARAMETERS Parameters;
     NTSTATUS Status;
     UNICODE_STRING GlobalName;
 
@@ -131,7 +132,9 @@ GlobalCreateSymbolicLink(IN PUNICODE_STRING DosName,
     }
 
     /* Then, create the symlink */
-    Status = IoCreateSymbolicLink(&GlobalName, DeviceName);
+    Parameters.Flags = IO_SYMBOLIC_LINK_KEEP_DEVICE;
+    Parameters.DeviceName = *DeviceName;
+    Status = IoCreateSymbolicLink2(&GlobalName, &Parameters);
 
     FreePool(GlobalName.Buffer);
 

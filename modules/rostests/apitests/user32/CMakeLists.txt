@@ -11,6 +11,9 @@ list(APPEND SOURCE
     PointerData.c
     ThreadCompletions.c
     TouchProximity.c
+    AcceleratorAlignment.c
+    ForeignObjectOwner.c
+    PositionListOwner.c
     AltTabHook.c
     AnimatedCursor.c
     AttachThreadInput.c
@@ -149,6 +152,9 @@ list(APPEND SOURCE
     HiddenTopmostActivation.c
     ImeWindow.c
     ImeWindowZOrder.c
+    HookChainNested.c
+    HookChainRemoval.c
+    HookThreadEnds.c
     HookEntry.c
     InitializeLpkHooks.c
     KeyboardAttachedThread.c
@@ -180,6 +186,9 @@ list(APPEND SOURCE
     MenuKeyboardCues.c
     MenuUI.c
     MenuItemData.c
+    MenuAfterEndedThread.c
+    MenuDestroyedWhileOpen.c
+    MenuOfEndedThread.c
     MenuBarBackground.c
     MenuWindowBarInfo.c
     SystemMenuBarInfo.c
@@ -193,6 +202,7 @@ list(APPEND SOURCE
     SnapZones.c
     PointerRect.c
     MinimizedPosition.c
+    ModeChangePicture.c
     ModernUser32.c
     MonitorFromRect.c
     MonitorMany.c
@@ -225,6 +235,7 @@ list(APPEND SOURCE
     RealGetWindowClass.c
     RedrawWindow.c
     RemoveSubMenu.c
+    RemoveTwice.c
     RegisterClassEx.c
     RegisterDeviceNotification.c
     RegisterHotKey.c
@@ -288,6 +299,7 @@ list(APPEND SOURCE
     UpdateRegion.c
     UserHandleCount.c
     UserHandleGrantAccess.c
+    UserObjectQuota.c
     VirtualKey.c
     WaitForInputIdle.c
     WaitMessage.c

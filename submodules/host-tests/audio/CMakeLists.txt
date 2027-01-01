@@ -1,12 +1,11 @@
-add_executable(rpi_hdmi_platform_test rpi-hdmi-platform-test.c)
-add_test(NAME audio.rpi_hdmi_platform COMMAND rpi_hdmi_platform_test)
-add_executable(rpi_hdmi_resources_test rpi-hdmi-resources-test.c)
-add_test(NAME audio.rpi_hdmi_resources COMMAND rpi_hdmi_resources_test)
 enable_language(CXX)
-add_executable(rpi_pwm_clock_test rpi-pwm-clock-test.cpp)
-add_test(NAME audio.rpi_pwm_clock COMMAND rpi_pwm_clock_test)
-add_executable(wavert_refill_test wavert-refill-test.cpp)
-add_test(NAME audio.wavert_refill COMMAND wavert_refill_test)
+set(Pi ${LIBERNT_HOST_SOURCE_ROOT}/drivers/platform/rpi3winsync)
+host_c_test(NAME audio.rpi_hdmi_platform SOURCE rpi-hdmi-platform-test.c COMPONENT ufx01000
+    INCLUDES ${Pi}/reactos-compat/mailbox ${Pi}/reactos-compat ${Pi}/drivers/mailbox/bcm2836)
+host_c_test(NAME audio.rpi_hdmi_resources SOURCE rpi-hdmi-resources-test.c)
+host_c_test(NAME audio.rpi_pwm_clock SOURCE rpi-pwm-clock-test.cpp COMPONENT ufx01000
+    INCLUDES ${Pi}/reactos-compat/pwm ${Pi}/reactos-compat ${Pi}/drivers/pwm/bcm2836)
+host_c_test(NAME audio.wavert_refill SOURCE wavert-refill-test.cpp COMPONENT audioses)
 foreach(MMDEVAPI_TEST client_capture client_clock early_position idle_event late_data limiter mute_channels oem_format padding render_gap reset_timer session_read software_volume)
     host_c_test(NAME audio.mmdevapi_${MMDEVAPI_TEST} SOURCE t_mmdevapi_${MMDEVAPI_TEST}.c COMPONENT audioses
         DEFINES _WINSOCK2API_ _WINSOCKAPI_ LIBS m pthread)

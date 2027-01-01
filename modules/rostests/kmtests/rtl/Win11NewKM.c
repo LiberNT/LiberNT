@@ -154,7 +154,7 @@ VOID
 TestStringFromGUIDEx(VOID)
 {
     static const GUID g = { 0x12345678, 0x9ABC, 0xDEF0, { 0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE, 0xF0 } };
-    WCHAR buf[40];
+    WCHAR buf[43];
     UNICODE_STRING us, expected;
     NTSTATUS status;
 
@@ -167,6 +167,33 @@ TestStringFromGUIDEx(VOID)
     ok_eq_ulong((ULONG)us.Length, 38UL * sizeof(WCHAR));
     RtlInitUnicodeString(&expected, L"{12345678-9abc-def0-1234-56789abcdef0}");
     ok(RtlEqualUnicodeString(&us, &expected, FALSE), "GUIDEx(no-alloc) = %wZ\n", &us);
+
+    /* The terminating NUL has to fit too */
+    RtlFillMemory(buf, sizeof(buf), 0x55);
+    us.Length = 2;
+    us.MaximumLength = expected.Length + sizeof(WCHAR) - 1;
+    status = RtlStringFromGUIDEx(&g, &us, FALSE);
+    ok_eq_hex(status, STATUS_BUFFER_TOO_SMALL);
+    ok_eq_ulong(us.Length, 2);
+    ok_eq_ulong(us.MaximumLength, expected.Length + sizeof(WCHAR) - 1);
+    ok_eq_ulong(buf[0], 0x5555);
+
+    us.MaximumLength = expected.Length + sizeof(WCHAR);
+    status = RtlStringFromGUIDEx(&g, &us, FALSE);
+    ok_eq_hex(status, STATUS_SUCCESS);
+    ok_eq_ulong(us.Length, expected.Length);
+    ok(RtlEqualUnicodeString(&us, &expected, FALSE), "GUIDEx(exact) = %wZ\n", &us);
+    ok_eq_ulong(buf[38], 0);
+    ok_eq_ulong(buf[39], 0x5555);
+
+    /* The last character of a longer buffer is a NUL as well */
+    RtlFillMemory(buf, sizeof(buf), 0x55);
+    us.MaximumLength = 43 * sizeof(WCHAR);
+    status = RtlStringFromGUIDEx(&g, &us, FALSE);
+    ok_eq_hex(status, STATUS_SUCCESS);
+    ok_eq_ulong(buf[38], 0);
+    ok_eq_ulong(buf[41], 0x5555);
+    ok_eq_ulong(buf[42], 0);
 
     /* Allocate=FALSE with too-small buffer -> STATUS_BUFFER_TOO_SMALL */
     us.Buffer = buf;
@@ -291,8 +318,27 @@ TestHalProc(VOID)
            "HalIsHyperThreadingEnabled should be FALSE with one active processor\n");
 }
 
+static VOID
+TestExtendedDivide(VOID)
+{
+    LARGE_INTEGER Value, Quotient;
+    ULONG Remainder = 0xaaaaaaaa;
+
+    Value.QuadPart = -1;
+    Quotient = RtlExtendedLargeIntegerDivide(Value, 3, &Remainder);
+    ok_eq_ulong(Quotient.HighPart, 0x55555555);
+    ok_eq_ulong(Quotient.LowPart, 0x55555555);
+    ok_eq_ulong(Remainder, 0);
+    Value.QuadPart = (LONGLONG)0x8000000000000000ULL;
+    Quotient = RtlExtendedLargeIntegerDivide(Value, 3, &Remainder);
+    ok_eq_ulong(Quotient.HighPart, 0x2aaaaaaa);
+    ok_eq_ulong(Quotient.LowPart, 0xaaaaaaaa);
+    ok_eq_ulong(Remainder, 2);
+}
+
 START_TEST(Win11NewKM)
 {
+    TestExtendedDivide();
     TestCompareUnicodeStrings();
     TestNumberOfSetBits();
     TestSuffixUnicodeString();

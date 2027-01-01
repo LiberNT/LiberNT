@@ -953,6 +953,88 @@ UserUpdateFullscreen(
         gpFullscreen = NULL;
 }
 
+static VOID
+UserModeRect(
+    _In_ const DEVMODEW *pdm,
+    _Out_ PRECTL prcl)
+{
+    prcl->left = pdm->dmPosition.x;
+    prcl->top = pdm->dmPosition.y;
+    prcl->right = prcl->left + (LONG)pdm->dmPelsWidth;
+    prcl->bottom = prcl->top + (LONG)pdm->dmPelsHeight;
+}
+
+/* The settings of a display that is saved as on, if they have a place */
+static BOOL
+UserSavedDisplayMode(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _Out_ PDEVMODEW pdm)
+{
+    UNICODE_STRING ustrName;
+
+    RtlInitUnicodeString(&ustrName, pGraphicsDevice->szWinDeviceName);
+    return EngpHasSavedDisplayAttach(pGraphicsDevice) && !EngpIsSavedOffDesktop(pGraphicsDevice) &&
+           NT_SUCCESS(UserEnumRegistryDisplaySettings(&ustrName, pdm)) && (pdm->dmFields & DM_POSITION);
+}
+
+/* A display was saved at a place where one is saved whose monitor is away. That one comes back to the right of all others,
+ * unless both were saved at one place before: they are duplicates */
+static VOID
+UserStoreAwayDisplaysApart(
+    _In_ PGRAPHICS_DEVICE pgdSaved,
+    _In_ const DEVMODEW *pdm,
+    _In_opt_ const DEVMODEW *pdmOld)
+{
+    PGRAPHICS_DEVICE pGraphicsDevice;
+    RECTL rclNew, rclOther;
+    UNICODE_STRING ustrName;
+    ULONG iDevNum, iPass;
+    DEVMODEW dm;
+    HKEY hkey;
+    LONG lRight;
+
+    if (gpmdev == NULL)
+        return;
+    UserModeRect(pdm, &rclNew);
+    lRight = rclNew.right;
+    for (iDevNum = 0; iDevNum < gpmdev->cDev; iDevNum++)
+    {
+        MultiDisplayRect(gpmdev->dev[iDevNum].ppdev, &rclOther);
+        lRight = max(lRight, rclOther.right);
+    }
+    /* The first pass finds the right edge of all saved places */
+    for (iPass = 0; iPass < 2; iPass++)
+    {
+        for (iDevNum = 0; (pGraphicsDevice = EngpFindGraphicsDevice(NULL, iDevNum)) != NULL; iDevNum++)
+        {
+            /* A removed device can still be listed beside the one that came back with its settings */
+            if (wcscmp(pGraphicsDevice->szNtDeviceName, pgdSaved->szNtDeviceName) == 0 ||
+                (pGraphicsDevice->StateFlags & DISPLAY_DEVICE_MIRRORING_DRIVER) ||
+                !UserSavedDisplayMode(pGraphicsDevice, &dm))
+            {
+                continue;
+            }
+            UserModeRect(&dm, &rclOther);
+            if (iPass == 0)
+            {
+                lRight = max(lRight, rclOther.right);
+                continue;
+            }
+            RtlInitUnicodeString(&ustrName, pGraphicsDevice->szWinDeviceName);
+            if ((pGraphicsDevice->StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) || !EngpDisplayLostMonitor(pGraphicsDevice, NULL) ||
+                rclOther.left != rclNew.left || rclOther.top != rclNew.top ||
+                (pdmOld != NULL && pdmOld->dmPosition.x == dm.dmPosition.x && pdmOld->dmPosition.y == dm.dmPosition.y) ||
+                !NT_SUCCESS(UserOpenDisplaySettingsKey(&hkey, &ustrName, 0)))
+            {
+                continue;
+            }
+            RegWriteDWORD(hkey, L"Attach.RelativeX", (DWORD)lRight);
+            RegWriteDWORD(hkey, L"Attach.RelativeY", 0);
+            ZwClose(hkey);
+        }
+    }
+}
+
 static LONG
 UserStoreDisplayTopology(
     _In_ PUNICODE_STRING pustrDevice,
@@ -960,15 +1042,20 @@ UserStoreDisplayTopology(
     _In_ BOOL bAttached,
     _In_ DWORD flags)
 {
+    PGRAPHICS_DEVICE pGraphicsDevice = EngpFindGraphicsDevice(pustrDevice, 0);
+    DEVMODEW dmOld;
     HKEY hkey;
-    NTSTATUS Status = UserOpenDisplaySettingsKey(&hkey, pustrDevice, flags & CDS_GLOBAL);
+    const BOOL bPlace = pdm != NULL && bAttached && pGraphicsDevice != NULL;
+    const BOOL bOld = bPlace && UserSavedDisplayMode(pGraphicsDevice, &dmOld);
 
-    if (!NT_SUCCESS(Status))
+    if (!NT_SUCCESS(UserOpenDisplaySettingsKey(&hkey, pustrDevice, flags & CDS_GLOBAL)))
         return DISP_CHANGE_NOTUPDATED;
     if (pdm != NULL)
         RegWriteDisplaySettings(hkey, pdm);
     RegWriteDWORD(hkey, L"Attach.ToDesktop", bAttached ? 1 : 0);
     ZwClose(hkey);
+    if (bPlace)
+        UserStoreAwayDisplaysApart(pGraphicsDevice, pdm, bOld ? &dmOld : NULL);
     return DISP_CHANGE_SUCCESSFUL;
 }
 
@@ -1024,6 +1111,10 @@ static VOID
 UserNotifyDisplayChange(
     _In_ WORD OrigBC,
     _In_ DWORD flags);
+
+static VOID
+UserUpdateColorDepth(
+    _In_ PPDEVOBJ ppdev);
 
 #define DISPLAY_UPDATE_EVENT 1
 #define DISPLAY_UPDATE_JOIN 2
@@ -1571,7 +1662,7 @@ UserDetachDisplay(
     pvOldCursor = UserSetCursor(NULL, TRUE);
     IntCompositionOnDisplayChangeBegin();
     bSuccess = PDEVOBJ_bDetachDisplay(&gpmdev, ppdevDisplay, &ppdevRemaining);
-    IntCompositionOnDisplayChangeEnd();
+    IntCompositionOnDisplayChangeEnd(bSuccess);
     pvOldCursor = UserSetCursor(pvOldCursor, TRUE);
     ASSERT(pvOldCursor == NULL);
     IntRestorePointerShape();
@@ -1659,6 +1750,7 @@ UserDisplayChangeDone(
     PUSER_WINDOW_MONITOR pWindows;
     PPDEVOBJ ppdevPrimary;
     RECTL rclPrimary;
+    WORD OrigBC = gpsi->BitCount;
     ULONG i;
 
     ASSERT(gpmdev != NULL);
@@ -1692,6 +1784,7 @@ UserDisplayChangeDone(
         }
     }
     InitMetrics();
+    UserUpdateColorDepth(gpmdev->ppdevGlobal);
     if (gDisplayBatch != DisplayBatchNone)
     {
         ASSERT(pWindows == NULL);
@@ -1699,7 +1792,7 @@ UserDisplayChangeDone(
         return;
     }
     UserEndDisplayJoin();
-    UserShowChangedDesktop(pWindows, gpsi->BitCount);
+    UserShowChangedDesktop(pWindows, OrigBC);
 }
 
 static BOOL
@@ -1717,7 +1810,7 @@ UserSwitchMultiDisplayMode(
     pvOldCursor = UserSetCursor(NULL, TRUE);
     IntCompositionOnDisplayChangeBegin();
     bSuccess = PDEVOBJ_bSwitchMultiDisplayMode(gpmdev, cDisplays, appdev, apdm);
-    IntCompositionOnDisplayChangeEnd();
+    IntCompositionOnDisplayChangeEnd(bSuccess);
     pvOldCursor = UserSetCursor(pvOldCursor, TRUE);
     ASSERT(pvOldCursor == NULL);
     IntRestorePointerShape();
@@ -1742,7 +1835,7 @@ UserAttachDisplay(
     pvOldCursor = UserSetCursor(NULL, TRUE);
     IntCompositionOnDisplayChangeBegin();
     bSuccess = PDEVOBJ_bAttachDisplay(&gpmdev, pGraphicsDevice, pdm, &ppdevDisplay);
-    IntCompositionOnDisplayChangeEnd();
+    IntCompositionOnDisplayChangeEnd(bSuccess);
     pvOldCursor = UserSetCursor(pvOldCursor, TRUE);
     ASSERT(pvOldCursor == NULL);
     IntRestorePointerShape();
@@ -1758,6 +1851,17 @@ UserAttachDisplay(
     UserAttachMonitor((HDEV)ppdevDisplay);
     UserDisplayChangeDone(NULL);
     return TRUE;
+}
+
+/* A mode that names no orientation takes the stored one, or any the display has the size in */
+static VOID
+UserKeepOrientation(
+    _Inout_ PDEVMODEW pdm,
+    _In_ const DEVMODEW *pdmShown)
+{
+    pdm->dmDisplayOrientation = (pdmShown->dmFields & DM_DISPLAYORIENTATION) ? pdmShown->dmDisplayOrientation : DMDO_DEFAULT;
+    pdm->dmFields |= DM_DISPLAYORIENTATION;
+    ASSERT(pdm->dmDisplayOrientation <= DMDO_270);
 }
 
 static BOOL
@@ -1883,6 +1987,14 @@ UserCaptureDisplayMode(
     }
     if (!bDuplicate)
         return UserCaptureOwnMode(pGraphicsDevice, pdm, ppdm);
+    dm = *pdm;
+    if ((dm.dmFields & DM_DISPLAYORIENTATION) && dm.dmDisplayOrientation != DMDO_DEFAULT)
+    {
+        /* This display cannot be turned as the one it duplicates */
+        dm.dmDisplayOrientation = DMDO_DEFAULT;
+        if (LDEVOBJ_bProbeAndCaptureDevmode(pGraphicsDevice, &dm, ppdm, FALSE))
+            return TRUE;
+    }
     RtlInitUnicodeString(&ustrName, pGraphicsDevice->szWinDeviceName);
     ppdev = EngpGetPDEV(&ustrName);
     if (ppdev != NULL)
@@ -1891,7 +2003,6 @@ UserCaptureDisplayMode(
             UserRememberOwnSize(pGraphicsDevice, ppdev->pdmwDev);
         PDEVOBJ_vRelease(ppdev);
     }
-    dm = *pdm;
     if (!(dm.dmFields & DM_BITSPERPEL) || dm.dmBitsPerPel == 0)
         dm.dmBitsPerPel = gpmdev->ppdevGlobal->gdiinfo.cBitsPixel * gpmdev->ppdevGlobal->gdiinfo.cPlanes;
     if (!(dm.dmFields & DM_DISPLAYFREQUENCY))
@@ -1945,6 +2056,7 @@ UserSwitchDuplicatedDisplays(
         dm.dmPelsHeight = pdm->dmPelsHeight;
         dm.dmBitsPerPel = pdm->dmBitsPerPel;
         dm.dmPosition = pdm->dmPosition;
+        UserKeepOrientation(&dm, pdm);
         if (!UserCaptureDisplayMode(ppdevOther->pGraphicsDevice, &dm, TRUE, &apdm[cDisplays]))
             continue;
         RtlCopyMemory(aszName[cDisplays], ppdevOther->pGraphicsDevice->szWinDeviceName, sizeof(aszName[0]));
@@ -2199,6 +2311,8 @@ typedef struct _STORED_DISPLAY
     PGRAPHICS_DEVICE pGraphicsDevice;
     BOOL bAttach;
     BOOL bNew;
+    BOOL bWasOn;
+    POINTL ptWas;
     DEVMODEW dm;
 } STORED_DISPLAY;
 
@@ -2355,6 +2469,190 @@ UserCloseStoredLayout(
     }
 }
 
+/* Whether two displays showed the same part of the desktop before the change, or were asked to */
+static BOOL
+UserDuplicatesByChoice(
+    _In_reads_(cStored) const STORED_DISPLAY *aStored,
+    _In_ ULONG cStored,
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ PGRAPHICS_DEVICE pgdOther)
+{
+    const STORED_DISPLAY *pDisplay, *pOther;
+    ULONG i, j;
+
+    for (i = 0; i < cStored && aStored[i].pGraphicsDevice != pGraphicsDevice; i++);
+    for (j = 0; j < cStored && aStored[j].pGraphicsDevice != pgdOther; j++);
+    if (i == cStored || j == cStored)
+        return TRUE;
+    pDisplay = &aStored[i];
+    pOther = &aStored[j];
+    return (pDisplay->bWasOn && pOther->bWasOn && pDisplay->ptWas.x == pOther->ptWas.x && pDisplay->ptWas.y == pOther->ptWas.y) ||
+           (pDisplay->bAttach && pOther->bAttach && pDisplay->dm.dmPosition.x == pOther->dm.dmPosition.x &&
+            pDisplay->dm.dmPosition.y == pOther->dm.dmPosition.y);
+}
+
+/* A change that stopped halfway can leave two displays at one place, a gap, or none at the origin. The main display stays */
+static BOOL
+UserSeparateDesktopDisplays(
+    _In_reads_(cStored) const STORED_DISPLAY *aStored,
+    _In_ ULONG cStored)
+{
+    PPDEVOBJ appdev[MULTI_LAYOUT_MAX_DISPLAYS], ppdev;
+    PDEVMODEW apdm[MULTI_LAYOUT_MAX_DISPLAYS];
+    RECTL arcl[MULTI_LAYOUT_MAX_DISPLAYS];
+    ULONG cDev, cChanged = 0, i, j;
+    LONG lRight = 0;
+    BOOL bMoved = FALSE, bSuccess = TRUE;
+
+    ASSERT(gpmdev != NULL);
+    ASSERT(gDisplayBatch != DisplayBatchNone);
+    cDev = gpmdev->cDev;
+    if (cDev < 2 || cDev > MULTI_LAYOUT_MAX_DISPLAYS)
+        return TRUE;
+    for (i = 0; i < cDev; i++)
+    {
+        appdev[i] = gpmdev->dev[i].ppdev;
+        if (appdev[i]->pGraphicsDevice == NULL || appdev[i]->pdmwDev == NULL)
+            return TRUE;
+        if (appdev[i]->pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE)
+        {
+            ppdev = appdev[0];
+            appdev[0] = appdev[i];
+            appdev[i] = ppdev;
+        }
+    }
+    for (i = 0; i < cDev; i++)
+    {
+        MultiDisplayRect(appdev[i], &arcl[i]);
+        lRight = max(lRight, arcl[i].right);
+    }
+    for (i = 1; i < cDev; i++)
+    {
+        for (j = 0; j < i; j++)
+        {
+            if (!MultiLayoutSame(&arcl[i], &arcl[j]) ||
+                UserDuplicatesByChoice(aStored, cStored, appdev[i]->pGraphicsDevice, appdev[j]->pGraphicsDevice))
+            {
+                continue;
+            }
+            MultiLayoutMoveTo(&arcl[i], lRight, arcl[i].top);
+            lRight = arcl[i].right;
+            bMoved = TRUE;
+            break;
+        }
+    }
+    if (!bMoved && MultiLayoutValid(arcl, cDev))
+        return TRUE;
+    MultiLayoutClose(arcl, cDev);
+    ASSERT(MultiLayoutValid(arcl, cDev));
+    for (i = 0; bSuccess && i < cDev; i++)
+    {
+        const DEVMODEW *pdmOld = appdev[i]->pdmwDev;
+        const ULONG cbMode = pdmOld->dmSize + pdmOld->dmDriverExtra;
+
+        if (pdmOld->dmPosition.x == arcl[i].left && pdmOld->dmPosition.y == arcl[i].top)
+            continue;
+        apdm[cChanged] = ExAllocatePoolWithTag(PagedPool, cbMode, GDITAG_DEVMODE);
+        bSuccess = apdm[cChanged] != NULL;
+        if (!bSuccess)
+            break;
+        RtlCopyMemory(apdm[cChanged], pdmOld, cbMode);
+        apdm[cChanged]->dmPosition.x = arcl[i].left;
+        apdm[cChanged]->dmPosition.y = arcl[i].top;
+        apdm[cChanged]->dmFields |= DM_POSITION;
+        appdev[cChanged++] = appdev[i];
+    }
+    if (bSuccess && cChanged != 0)
+        bSuccess = UserSwitchMultiDisplayMode(cChanged, appdev, apdm, NULL);
+    while (cChanged-- > 0)
+        ExFreePoolWithTag(apdm[cChanged], GDITAG_DEVMODE);
+    if (!bSuccess)
+        ERR("Could not separate the displays after a change that failed\n");
+    return bSuccess;
+}
+
+/* The settings of all displays are saved once the whole change is done. bCheckOnly tells whether they can be */
+static LONG
+UserStoreAppliedDisplays(
+    _In_reads_(cStored) const STORED_DISPLAY *aStored,
+    _In_ ULONG cStored,
+    _In_ DWORD flags,
+    _In_ BOOL bCheckOnly)
+{
+    UNICODE_STRING ustrName;
+    PPDEVOBJ ppdev;
+    HKEY hkey;
+    LONG lResult = DISP_CHANGE_SUCCESSFUL;
+    ULONG i;
+
+    for (i = 0; lResult == DISP_CHANGE_SUCCESSFUL && i < cStored; i++)
+    {
+        RtlInitUnicodeString(&ustrName, aStored[i].pGraphicsDevice->szWinDeviceName);
+        if (bCheckOnly)
+        {
+            if (!NT_SUCCESS(UserOpenDisplaySettingsKey(&hkey, &ustrName, flags & CDS_GLOBAL)))
+                return DISP_CHANGE_NOTUPDATED;
+            ZwClose(hkey);
+            continue;
+        }
+        ppdev = EngpGetPDEV(&ustrName);
+        /* Its device was removed meanwhile */
+        if (ppdev == NULL && aStored[i].bAttach)
+            continue;
+        lResult = UserStoreDisplayTopology(&ustrName, ppdev != NULL ? ppdev->pdmwDev : NULL, ppdev != NULL, flags);
+        if (ppdev != NULL)
+            PDEVOBJ_vRelease(ppdev);
+    }
+    return lResult;
+}
+
+static LONG
+UserStoreFinishedChange(
+    _In_reads_(cStored) const STORED_DISPLAY *aStored,
+    _In_ ULONG cStored,
+    _In_ DWORD flags,
+    _In_ LONG lResult)
+{
+    if (lResult == DISP_CHANGE_SUCCESSFUL)
+        return UserStoreAppliedDisplays(aStored, cStored, flags, FALSE);
+    /* Nothing is saved that a restart would apply */
+    return lResult == DISP_CHANGE_RESTART ? DISP_CHANGE_FAILED : lResult;
+}
+
+/* When displays leave one after the other, those that stay can be moved around one that leaves later */
+static LONG
+UserRestoreRequestedPlaces(
+    _Inout_updates_(cStored) STORED_DISPLAY *aStored,
+    _In_ ULONG cStored,
+    _In_ DWORD flags,
+    _In_opt_ PGRAPHICS_DEVICE pgdMain)
+{
+    STORED_DISPLAY Swap;
+    UNICODE_STRING ustrName;
+    PPDEVOBJ ppdev;
+    LONG lResult;
+    ULONG cOn = 0, i;
+    BOOL bMoved = FALSE;
+
+    for (i = 0; i < cStored; i++)
+    {
+        if (!aStored[i].bAttach)
+            continue;
+        RtlInitUnicodeString(&ustrName, aStored[i].pGraphicsDevice->szWinDeviceName);
+        ppdev = EngpGetPDEV(&ustrName);
+        if (ppdev != NULL)
+        {
+            bMoved |= ppdev->pdmwDev != NULL && (ppdev->pdmwDev->dmPosition.x != aStored[i].dm.dmPosition.x ||
+                                                 ppdev->pdmwDev->dmPosition.y != aStored[i].dm.dmPosition.y);
+            PDEVOBJ_vRelease(ppdev);
+        }
+        Swap = aStored[cOn];
+        aStored[cOn++] = aStored[i];
+        aStored[i] = Swap;
+    }
+    return bMoved && UserSwitchDesktopDisplays(aStored, cOn, flags, pgdMain, &lResult) ? lResult : DISP_CHANGE_SUCCESSFUL;
+}
+
 /* Displays that stay on the desktop change together; a display that joins or leaves does so on its own */
 static LONG
 UserApplyDisplayChanges(
@@ -2369,6 +2667,9 @@ UserApplyDisplayChanges(
     LONG lResult = DISP_CHANGE_SUCCESSFUL, lJoined = DISP_CHANGE_SUCCESSFUL;
     LONG lDisplay;
     ULONG i, iPass;
+    PPDEVOBJ ppdev;
+    BOOL bLeaving = FALSE;
+    const BOOL bApply = !(flags & (CDS_TEST | CDS_NORESET)), bStore = bApply && (flags & CDS_UPDATEREGISTRY);
 
     ASSERT(gpmdev != NULL);
     ASSERT(cStored <= MULTI_LAYOUT_MAX_DISPLAYS);
@@ -2385,14 +2686,29 @@ UserApplyDisplayChanges(
         ExFreePoolWithTag(pdmOwn, GDITAG_DEVMODE);
     }
     UserCloseStoredLayout(aStored, cStored);
+    if (bStore)
+    {
+        lResult = UserStoreAppliedDisplays(aStored, cStored, flags, TRUE);
+        if (lResult != DISP_CHANGE_SUCCESSFUL)
+            return lResult;
+        flags &= ~CDS_UPDATEREGISTRY;
+    }
     if (UserSwitchDesktopDisplays(aStored, cStored, flags, pgdMain, &lResult))
-        return lResult;
+        return bStore ? UserStoreFinishedChange(aStored, cStored, flags, lResult) : lResult;
 
     /* Displays join the desktop before the others move or leave, so that the main display can hand over to them */
     for (i = 0; i < cStored; i++)
     {
         aPass[i] = !aStored[i].bAttach ? 2 :
                    (aStored[i].pGraphicsDevice->StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) ? 1 : 0;
+        RtlInitUnicodeString(&ustrName, aStored[i].pGraphicsDevice->szWinDeviceName);
+        ppdev = EngpGetPDEV(&ustrName);
+        aStored[i].bWasOn = ppdev != NULL && ppdev->pdmwDev != NULL;
+        if (aStored[i].bWasOn)
+            aStored[i].ptWas = ppdev->pdmwDev->dmPosition;
+        if (ppdev != NULL)
+            PDEVOBJ_vRelease(ppdev);
+        bLeaving |= aPass[i] == 2 && aStored[i].bWasOn;
     }
     for (i = 0; i < cStored; i++)
     {
@@ -2407,13 +2723,13 @@ UserApplyDisplayChanges(
     }
     if (lJoined != DISP_CHANGE_SUCCESSFUL)
     {
-        /* The others stay and close up for now, and what is stored for them still counts on the one that failed */
-        if (flags & (CDS_TEST | CDS_NORESET))
+        /* The others stay and close up for now. When one was to leave, all stay where they are */
+        if (!bApply)
             return lJoined;
-        flags &= ~CDS_UPDATEREGISTRY;
-        UserCloseStoredLayout(aStored, cStored);
+        if (!bLeaving)
+            UserCloseStoredLayout(aStored, cStored);
         for (i = 0; i < cStored; i++)
-            aPass[i] = aStored[i].bAttach ? 1 : 3;
+            aPass[i] = aStored[i].bAttach && !bLeaving ? 1 : 3;
     }
     for (iPass = 1; iPass < 3; iPass++)
     {
@@ -2426,11 +2742,20 @@ UserApplyDisplayChanges(
                 lResult = lDisplay;
         }
     }
+    if (bApply && bLeaving && lResult == DISP_CHANGE_SUCCESSFUL && lJoined == DISP_CHANGE_SUCCESSFUL)
+        lResult = UserRestoreRequestedPlaces(aStored, cStored, flags, pgdMain);
+    if (bApply && !UserSeparateDesktopDisplays(aStored, cStored) && lResult == DISP_CHANGE_SUCCESSFUL)
+        lResult = DISP_CHANGE_FAILED;
     if (lJoined != DISP_CHANGE_SUCCESSFUL)
-        return lJoined;
+        lResult = lJoined;
     if (lResult == DISP_CHANGE_SUCCESSFUL)
         UserKeepMainDisplay(pgdMain, flags);
-    return lResult;
+    if (!bStore)
+        return lResult;
+    /* What is saved decides about the displays that left, not this session */
+    for (i = 0; i < cStored; i++)
+        aStored[i].pGraphicsDevice->bLeftThisSession = FALSE;
+    return UserStoreFinishedChange(aStored, cStored, flags, lResult);
 }
 
 static LONG
@@ -2503,6 +2828,8 @@ UserStoreDuplicatesOfMain(
         aStored[cResult].dm.dmPelsWidth = pdmMain->dmPelsWidth;
         aStored[cResult].dm.dmPelsHeight = pdmMain->dmPelsHeight;
         aStored[cResult].dm.dmBitsPerPel = gpmdev->dev[i].ppdev->pdmwDev->dmBitsPerPel;
+        if (pdmMain->dmFields & DM_DISPLAYORIENTATION)
+            UserKeepOrientation(&aStored[cResult].dm, pdmMain);
         if (pdmMain->dmFields & DM_POSITION)
             aStored[cResult].dm.dmPosition = pdmMain->dmPosition;
         cResult++;
@@ -2542,6 +2869,7 @@ UserStoreUnarrangedDisplays(
         pdm->dmDisplayFrequency = ppdev->pdmwDev->dmDisplayFrequency;
         pdm->dmPosition.x = rcl.left;
         pdm->dmPosition.y = rcl.top;
+        UserKeepOrientation(pdm, ppdev->pdmwDev);
         /* Two displays that share a place since a move failed do not duplicate each other */
         for (j = 0; gbDisplayMoveFailed && j < cStored; j++)
         {
@@ -3006,6 +3334,7 @@ UserFitJoiningMode(
     pStored->dm.dmPelsWidth = pdm->dmPelsWidth;
     pStored->dm.dmPelsHeight = pdm->dmPelsHeight;
     pStored->dm.dmDisplayFrequency = pdm->dmDisplayFrequency;
+    UserKeepOrientation(&pStored->dm, pdm);
     ExFreePoolWithTag(pdm, GDITAG_DEVMODE);
 }
 
@@ -3247,6 +3576,7 @@ UserRestoreDisplayLayout(VOID)
             aStored[i].dm.dmPelsHeight = pdm->dmPelsHeight;
             aStored[i].dm.dmBitsPerPel = pdm->dmBitsPerPel;
             aStored[i].dm.dmDisplayFrequency = pdm->dmDisplayFrequency;
+            UserKeepOrientation(&aStored[i].dm, pdm);
             ExFreePoolWithTag(pdm, GDITAG_DEVMODE);
         }
     }
@@ -3272,6 +3602,19 @@ UserRestoreDisplayLayout(VOID)
     return TRUE;
 }
 
+static VOID
+UserUpdateColorDepth(
+    _In_ PPDEVOBJ ppdev)
+{
+    gpsi->Planes    = ppdev->gdiinfo.cPlanes;
+    gpsi->BitsPixel = ppdev->gdiinfo.cBitsPixel;
+    gpsi->BitCount  = gpsi->Planes * gpsi->BitsPixel;
+    if (ppdev->gdiinfo.flRaster & RC_PALETTE)
+        gpsi->PUSIFlags |= PUSIF_PALETTEDISPLAY;
+    else
+        gpsi->PUSIFlags &= ~PUSIF_PALETTEDISPLAY;
+}
+
 static
 VOID
 UserUpdateDisplayInfo(
@@ -3287,19 +3630,9 @@ UserUpdateDisplayInfo(
 
     /* Update the SERVERINFO */
     gpsi->dmLogPixels = ppdev->gdiinfo.ulLogPixelsY;
-    gpsi->Planes      = ppdev->gdiinfo.cPlanes;
-    gpsi->BitsPixel   = ppdev->gdiinfo.cBitsPixel;
-    gpsi->BitCount    = gpsi->Planes * gpsi->BitsPixel;
+    UserUpdateColorDepth(ppdev);
     gpsi->aiSysMet[SM_CXSCREEN] = ppdev->gdiinfo.ulHorzRes;
     gpsi->aiSysMet[SM_CYSCREEN] = ppdev->gdiinfo.ulVertRes;
-    if (ppdev->gdiinfo.flRaster & RC_PALETTE)
-    {
-        gpsi->PUSIFlags |= PUSIF_PALETTEDISPLAY;
-    }
-    else
-    {
-        gpsi->PUSIFlags &= ~PUSIF_PALETTEDISPLAY;
-    }
     // Font is realized and this dc was previously set to internal DC_ATTR.
     gpsi->cxSysFontChar = IntGetCharDimensions(hSystemBM, &tmw, (DWORD*)&gpsi->cySysFontChar);
     gpsi->tmSysFont     = tmw;
@@ -3397,7 +3730,8 @@ UserNotifyDisplayChange(
 
     //co_IntShowDesktop(pdesk, ppdev->gdiinfo.ulHorzRes, ppdev->gdiinfo.ulVertRes);
 
-    UserRedrawDesktop();
+    if (!IntCompositionRedrawLostPictures() || gpsi->BitCount != OrigBC)
+        UserRedrawDesktop();
 }
 
 /* A display whose new size or place would leave a gap or an overlap changes together with the displays around it */
@@ -3463,7 +3797,7 @@ UserChangeDisplayRearranged(
             continue;
         }
         if (pdmStored->dmPelsWidth != pdm->dmPelsWidth || pdmStored->dmPelsHeight != pdm->dmPelsHeight)
-            pdmStored->dmFields &= ~DM_DISPLAYFREQUENCY;
+            pdmStored->dmFields &= ~(DM_DISPLAYFREQUENCY | DM_DISPLAYORIENTATION);
         pdmStored->dmPelsWidth = pdm->dmPelsWidth;
         pdmStored->dmPelsHeight = pdm->dmPelsHeight;
         if ((pdm->dmFields & DM_BITSPERPEL) && pdm->dmBitsPerPel != 0)
@@ -3473,7 +3807,7 @@ UserChangeDisplayRearranged(
             pdmStored->dmFields |= DM_DISPLAYFREQUENCY;
             pdmStored->dmDisplayFrequency = pdm->dmDisplayFrequency;
         }
-        if (bChanged && (pdm->dmFields & DM_DISPLAYORIENTATION))
+        if (pdm->dmFields & DM_DISPLAYORIENTATION)
         {
             pdmStored->dmFields |= DM_DISPLAYORIENTATION;
             pdmStored->dmDisplayOrientation = pdm->dmDisplayOrientation;
@@ -3519,6 +3853,8 @@ UserKeepCurrentMode(
             pdm->dmBitsPerPel = ppdev->pdmwDev->dmBitsPerPel;
         if (!(pdm->dmFields & DM_DISPLAYFREQUENCY))
             pdm->dmDisplayFrequency = ppdev->pdmwDev->dmDisplayFrequency;
+        if (!(pdm->dmFields & DM_DISPLAYORIENTATION))
+            UserKeepOrientation(pdm, ppdev->pdmwDev);
         pdm->dmFields |= DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_DISPLAYFREQUENCY;
     }
     PDEVOBJ_vRelease(ppdev);
@@ -3558,6 +3894,8 @@ UserCompletePartialDisplayMode(
 
     if (ppdev->pdmwDev != NULL)
     {
+        if (!(pdm->dmFields & (ResolutionFields | DM_DISPLAYORIENTATION)))
+            UserKeepOrientation(pdm, ppdev->pdmwDev);
         if (!(pdm->dmFields & DM_PELSWIDTH))
             pdm->dmPelsWidth = ppdev->pdmwDev->dmPelsWidth;
         if (!(pdm->dmFields & DM_PELSHEIGHT))
@@ -3578,7 +3916,7 @@ IntChangeDisplaySettings(
    DWORD flags,
    BOOL bReenableSurface)
 {
-    DEVMODEW dm;
+    DEVMODEW dm, dmOld;
     LONG lResult = DISP_CHANGE_SUCCESSFUL;
     HKEY hkey;
     NTSTATUS Status;
@@ -3587,7 +3925,7 @@ IntChangeDisplaySettings(
     WORD OrigBC;
     //PDESKTOP pdesk;
     PDEVMODEW newDevMode = NULL;
-    BOOL bSameMode, bChanged;
+    BOOL bSameMode, bChanged, bOld;
 
     /* If no DEVMODE is given, use registry settings */
     if (!pdm)
@@ -3694,11 +4032,15 @@ IntChangeDisplaySettings(
         Status = UserOpenDisplaySettingsKey(&hkey, pustrDevice, flags & CDS_GLOBAL);
         if (NT_SUCCESS(Status))
         {
+            bOld = ppdev->pGraphicsDevice != NULL && UserSavedDisplayMode(ppdev->pGraphicsDevice, &dmOld);
+
             /* Store the settings */
             RegWriteDisplaySettings(hkey, newDevMode);
 
             /* Close the registry key */
             ZwClose(hkey);
+            if (ppdev->pGraphicsDevice != NULL && !EngpIsSavedOffDesktop(ppdev->pGraphicsDevice))
+                UserStoreAwayDisplaysApart(ppdev->pGraphicsDevice, newDevMode, bOld ? &dmOld : NULL);
         }
         else
         {
@@ -3750,7 +4092,7 @@ IntChangeDisplaySettings(
         /* Do the mode switch */
         ulResult = PDEVOBJ_bSwitchMode(ppdev, newDevMode);
 
-        IntCompositionOnDisplayChangeEnd();
+        IntCompositionOnDisplayChangeEnd(TRUE);
 
         /* Restore mouse pointer, no hooks called */
         pvOldCursor = UserSetCursor(pvOldCursor, TRUE);
@@ -3887,7 +4229,7 @@ UserSwitchDesktopDisplay(
     {
         bRet = PDEVOBJ_bReturnToDetachedDisplay(ppdev);
     }
-    IntCompositionOnDisplayChangeEnd();
+    IntCompositionOnDisplayChangeEnd(bRet);
     pvOldCursor = UserSetCursor(pvOldCursor, TRUE);
     ASSERT(pvOldCursor == NULL);
     IntRestorePointerShape();
@@ -3955,10 +4297,12 @@ static LONG
 UserStoreUnchangedDisplays(
     _In_opt_ PCWSTR pszOn,
     _In_reads_(cOff) WCHAR (*paszOff)[CCHDEVICENAME / 2],
-    _In_ ULONG cOff)
+    _In_ ULONG cOff,
+    _In_ BOOL bCheckOnly)
 {
     UNICODE_STRING ustrName;
     PPDEVOBJ ppdev;
+    HKEY hkey;
     LONG lResult = DISP_CHANGE_SUCCESSFUL;
     ULONG i;
 
@@ -3970,6 +4314,13 @@ UserStoreUnchangedDisplays(
         /* The change gave up the user lock, and the device can have gone meanwhile */
         if (EngpFindGraphicsDevice(&ustrName, 0) == NULL)
             continue;
+        if (bCheckOnly)
+        {
+            if (!NT_SUCCESS(UserOpenDisplaySettingsKey(&hkey, &ustrName, 0)))
+                return DISP_CHANGE_NOTUPDATED;
+            ZwClose(hkey);
+            continue;
+        }
         ppdev = i == cOff ? EngpGetPDEV(&ustrName) : NULL;
         lResult = UserStoreDisplayTopology(&ustrName, ppdev != NULL ? ppdev->pdmwDev : NULL, i == cOff, 0);
         if (ppdev != NULL)
@@ -3993,6 +4344,8 @@ UserSetSpanningTopology(
     PPDEVOBJ ppdev, ppdevMain;
     ULONG i, cx, cy, cStored = 0, cOff = 0, iInternal = MAXULONG, iExternal = 1;
     LONG lRet = ERROR_SUCCESS, lResult, x = 0;
+    /* Winlogon moves the desktop to one display before the session gives the console away */
+    const BOOL bOneExternal = UserIsLogonProcess(PsGetCurrentProcessId());
 
     ASSERT(gpmdev != NULL);
     ASSERT(bApply || !bStore);
@@ -4013,7 +4366,8 @@ UserSetSpanningTopology(
             RtlCopyMemory(&aStored[cStored].dm, ppdev->pdmwDev, min(ppdev->pdmwDev->dmSize, sizeof(aStored[cStored].dm)));
         }
         else if (ppdev == NULL && (Topology == SDC_TOPOLOGY_INTERNAL ? iInternal != MAXULONG :
-                                   Topology == SDC_TOPOLOGY_EXTERNAL && (cStored > iExternal || (iExternal == 1 && cStored == 0))))
+                                   Topology == SDC_TOPOLOGY_EXTERNAL &&
+                                   ((bOneExternal && cStored > iExternal) || (iExternal == 1 && cStored == 0))))
         {
             /* It stays off, which takes no mode */
             if (UserIsExternalDisplay(pGraphicsDevice, ppdevMain) && !EngpDisplayLostMonitor(pGraphicsDevice, NULL))
@@ -4036,7 +4390,8 @@ UserSetSpanningTopology(
             continue;
         aStored[cStored].dm.dmSize = sizeof(aStored[cStored].dm);
         aStored[cStored].dm.dmDriverExtra = 0;
-        aStored[cStored].dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_POSITION;
+        aStored[cStored].dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_POSITION |
+                                       (Topology != SDC_TOPOLOGY_CLONE ? aStored[cStored].dm.dmFields & DM_DISPLAYORIENTATION : 0);
         if (iInternal == MAXULONG && !EngpGraphicsDeviceRemoved(pGraphicsDevice))
             iInternal = cStored;
         aStored[cStored++].pGraphicsDevice = pGraphicsDevice;
@@ -4052,7 +4407,8 @@ UserSetSpanningTopology(
     }
     for (i = 0; i < cStored; i++)
     {
-        aStored[i].bAttach = Topology == SDC_TOPOLOGY_INTERNAL ? i == iInternal : Topology == SDC_TOPOLOGY_EXTERNAL ? i == iExternal : TRUE;
+        aStored[i].bAttach = Topology == SDC_TOPOLOGY_INTERNAL ? i == iInternal :
+                             Topology == SDC_TOPOLOGY_EXTERNAL ? (bOneExternal ? i == iExternal : i >= iExternal) : TRUE;
         if (Topology == SDC_TOPOLOGY_CLONE)
         {
             UserRememberOwnSize(aStored[i].pGraphicsDevice, &aStored[i].dm);
@@ -4063,7 +4419,7 @@ UserSetSpanningTopology(
             aStored[i].dm.dmPelsWidth = aStored[i].dm.dmPelsHeight = 0;
         aStored[i].dm.dmPosition.x = x;
         aStored[i].dm.dmPosition.y = 0;
-        if (Topology == SDC_TOPOLOGY_EXTEND)
+        if (Topology == SDC_TOPOLOGY_EXTEND || Topology == SDC_TOPOLOGY_EXTERNAL)
             x += (LONG)aStored[i].dm.dmPelsWidth;
     }
     pgdMain = aStored[Topology == SDC_TOPOLOGY_EXTERNAL ? iExternal : Topology == SDC_TOPOLOGY_INTERNAL ? iInternal : 0].pGraphicsDevice;
@@ -4083,9 +4439,11 @@ UserSetSpanningTopology(
         }
     }
     RtlCopyMemory(szMain, pgdMain->szWinDeviceName, sizeof(szMain));
-    lResult = UserApplyDisplaySettings(aStored, cStored, !bApply ? CDS_TEST : bStore ? CDS_UPDATEREGISTRY : 0, pgdMain);
+    lResult = bStore ? UserStoreUnchangedDisplays(szMain, aszOff, cOff, TRUE) : DISP_CHANGE_SUCCESSFUL;
+    if (lResult == DISP_CHANGE_SUCCESSFUL)
+        lResult = UserApplyDisplaySettings(aStored, cStored, !bApply ? CDS_TEST : bStore ? CDS_UPDATEREGISTRY : 0, pgdMain);
     if (bStore && lResult == DISP_CHANGE_SUCCESSFUL)
-        lResult = UserStoreUnchangedDisplays(szMain, aszOff, cOff);
+        lResult = UserStoreUnchangedDisplays(szMain, aszOff, cOff, FALSE);
     if (lResult != DISP_CHANGE_SUCCESSFUL)
         lRet = lResult == DISP_CHANGE_BADMODE ? ERROR_BAD_CONFIGURATION : ERROR_GEN_FAILURE;
     ExFreePoolWithTag(aStored, USERTAG_DISPLAYINFO);
@@ -4364,6 +4722,7 @@ UserSetSuppliedDisplayConfig(
     ULONG VidPnSourceId, i, cStored = 0, cOff = 0;
     UINT32 iPath, iMode, cActive = 0, cMatched = 0, iMainPath = MAXUINT32;
     LONG lRet = ERROR_SUCCESS, lResult;
+    const BOOL bStore = (flags & SDC_SAVE_TO_DATABASE) && !(flags & SDC_VALIDATE);
 
     ASSERT(gpmdev != NULL);
     ppdevMain = gpmdev->cDev > 1 ? MultiPrimaryDisplay(gpmdev) : gpmdev->ppdevGlobal;
@@ -4433,6 +4792,7 @@ UserSetSuppliedDisplayConfig(
                         pStored->dm.dmPelsWidth = pdm->dmPelsWidth;
                         pStored->dm.dmPelsHeight = pdm->dmPelsHeight;
                         pStored->dm.dmBitsPerPel = pdm->dmBitsPerPel;
+                        UserKeepOrientation(&pStored->dm, pdm);
                         ExFreePoolWithTag(pdm, GDITAG_DEVMODE);
                     }
                 }
@@ -4447,6 +4807,7 @@ UserSetSuppliedDisplayConfig(
                     pStored->dm.dmPelsHeight = ppdev->pdmwDev->dmPelsHeight;
                     pStored->dm.dmBitsPerPel = ppdev->pdmwDev->dmBitsPerPel;
                     pStored->dm.dmPosition = ppdev->pdmwDev->dmPosition;
+                    UserKeepOrientation(&pStored->dm, ppdev->pdmwDev);
                 }
             }
             else if (iMode >= cModes || aModes[iMode].infoType != DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE)
@@ -4456,6 +4817,18 @@ UserSetSuppliedDisplayConfig(
             else
             {
                 UserSourceModeToDevmode(&aModes[iMode].sourceMode, &pStored->dm);
+                C_ASSERT(DISPLAYCONFIG_ROTATION_ROTATE270 - DISPLAYCONFIG_ROTATION_IDENTITY == DMDO_270);
+                if (pPath->targetInfo.rotation >= DISPLAYCONFIG_ROTATION_IDENTITY &&
+                    pPath->targetInfo.rotation <= DISPLAYCONFIG_ROTATION_ROTATE270)
+                {
+                    pStored->dm.dmDisplayOrientation = pPath->targetInfo.rotation - DISPLAYCONFIG_ROTATION_IDENTITY;
+                    pStored->dm.dmFields |= DM_DISPLAYORIENTATION;
+                    if (pStored->dm.dmDisplayOrientation == DMDO_90 || pStored->dm.dmDisplayOrientation == DMDO_270)
+                    {
+                        pStored->dm.dmPelsWidth = aModes[iMode].sourceMode.height;
+                        pStored->dm.dmPelsHeight = aModes[iMode].sourceMode.width;
+                    }
+                }
             }
             if ((pStored->dm.dmFields & DM_POSITION) && pStored->dm.dmPosition.x == 0 && pStored->dm.dmPosition.y == 0 &&
                 (UINT32)(pPath - aPaths) < iMainPath)
@@ -4483,11 +4856,11 @@ UserSetSuppliedDisplayConfig(
     {
         if (!(flags & SDC_VALIDATE))
             UserForgetConnectedLayout();
-        lResult = UserApplyDisplaySettings(aStored, cStored, (flags & SDC_VALIDATE) ? CDS_TEST :
-                                                             (flags & SDC_SAVE_TO_DATABASE) ? CDS_UPDATEREGISTRY : 0,
-                                           pgdMain);
-        if (lResult == DISP_CHANGE_SUCCESSFUL && (flags & SDC_SAVE_TO_DATABASE) && !(flags & SDC_VALIDATE))
-            lResult = UserStoreUnchangedDisplays(cMatched == 1 ? szOnly : NULL, aszOff, cOff);
+        lResult = bStore ? UserStoreUnchangedDisplays(cMatched == 1 ? szOnly : NULL, aszOff, cOff, TRUE) : DISP_CHANGE_SUCCESSFUL;
+        if (lResult == DISP_CHANGE_SUCCESSFUL)
+            lResult = UserApplyDisplaySettings(aStored, cStored, (flags & SDC_VALIDATE) ? CDS_TEST : bStore ? CDS_UPDATEREGISTRY : 0, pgdMain);
+        if (bStore && lResult == DISP_CHANGE_SUCCESSFUL)
+            lResult = UserStoreUnchangedDisplays(cMatched == 1 ? szOnly : NULL, aszOff, cOff, FALSE);
         if (lResult == DISP_CHANGE_BADMODE)
             lRet = ERROR_BAD_CONFIGURATION;
         else if (lResult != DISP_CHANGE_SUCCESSFUL)
@@ -4734,6 +5107,7 @@ UserDetachDisplaysRearranged(
             dm.dmDisplayFrequency = appdev[i]->pdmwDev->dmDisplayFrequency;
             dm.dmPosition.x = arcl[i].left;
             dm.dmPosition.y = arcl[i].top;
+            UserKeepOrientation(&dm, appdev[i]->pdmwDev);
             RtlInitUnicodeString(&ustrName, appdev[i]->pGraphicsDevice->szWinDeviceName);
             if (!UserChangeDisplayTopology(&ustrName, &dm, 0, &lResult) || lResult == DISP_CHANGE_SUCCESSFUL)
                 continue;
@@ -5148,6 +5522,8 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
             dm.dmFields |= DM_DISPLAYFREQUENCY;
             dm.dmDisplayFrequency = ModeInfo.Frequency;
         }
+        if (dm.dmPelsWidth == ppdev->pdmwDev->dmPelsWidth && dm.dmPelsHeight == ppdev->pdmwDev->dmPelsHeight)
+            UserKeepOrientation(&dm, ppdev->pdmwDev);
         PDEVOBJ_vRefreshModeList(ppdev);
         PDEVOBJ_vRelease(ppdev);
 

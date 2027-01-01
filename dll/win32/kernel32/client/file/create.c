@@ -5,19 +5,6 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-/*
- * COPYRIGHT:       See COPYING in the top level directory
- * PROJECT:         ReactOS system libraries
- * FILE:            dll/win32/kernel32/client/file/create.c
- * PURPOSE:         Directory functions
- * PROGRAMMER:      Ariadne ( ariadne@xs4all.nl)
- * UPDATE HISTORY:
- *                  Created 01/11/98
- *                  Removed use of SearchPath (not used by Windows)
- *                  18/08/2002: CreateFileW mess cleaned up (KJK::Hyperion)
- *                  24/08/2002: removed superfluous DPRINTs (KJK::Hyperion)
- */
-
 #include <k32.h>
 
 #define NDEBUG
@@ -273,16 +260,19 @@ CreateFileA(
     _In_ DWORD dwFlagsAndAttributes,
     _In_opt_ HANDLE hTemplateFile)
 {
-    PWCHAR Name = NULL;
+    PWSTR Name = NULL;
+    HANDLE Handle;
 
     if (lpFileName)
     {
-        Name = FilenameA2W(lpFileName, FALSE);
+        Name = FilenameA2W(lpFileName);
         if (!Name)
             return INVALID_HANDLE_VALUE;
     }
-    return CreateFileW(Name, dwDesiredAccess, dwShareMode, lpSecurityAttributes, dwCreationDisposition,
-                       dwFlagsAndAttributes, hTemplateFile);
+    Handle = CreateFileW(Name, dwDesiredAccess, dwShareMode, lpSecurityAttributes, dwCreationDisposition,
+                         dwFlagsAndAttributes, hTemplateFile);
+    RtlFreeHeap(RtlGetProcessHeap(), 0, Name);
+    return Handle;
 }
 
 static DWORD

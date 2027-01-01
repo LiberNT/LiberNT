@@ -5,102 +5,81 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <strings.h>
+#include "bootloader/winload/registry.c"
+#include <hostcheck.h>
 
-#define _In_
-#define _Inout_
-#define TRUE 1
-#define FALSE 0
-#define MAXULONG UINT32_MAX
-#define MM_PAGE_SIZE 4096u
-#define OSL_PATH_CHARS 260
-#define ALIGN_UP_BY(n, a) (((n) + (a) - 1) & ~((a) - 1))
-#define RtlCopyMemory memcpy
-#define RtlZeroMemory(p, n) memset(p, 0, n)
-#define _stricmp strcasecmp
-#define FwPrint(...) ((void)0)
-#define PaToVa(p) (p)
-#define CHECK(expr) do { if (!(expr)) { fprintf(stderr, "Failed at %d: %s\n", __LINE__, #expr); exit(1); } } while (0)
+enum { ControlKey = 1, NlsKey, CodePageKey, LanguageKey };
 
-typedef int BOOLEAN;
-typedef char CHAR;
-typedef const char *PCSTR;
-typedef uint32_t ULONG;
-typedef unsigned char *PUCHAR;
-typedef void *PVOID, *PDK_DEVICE;
-typedef struct { PVOID AnsiCodePageData, OemCodePageData, UnicodeCodePageData; } NLS_DATA_BLOCK, *PNLS_DATA_BLOCK;
-typedef struct { PNLS_DATA_BLOCK NlsData; } LOADER_PARAMETER_BLOCK, *PLOADER_PARAMETER_BLOCK;
-enum { LoaderNlsData };
-
-static unsigned char Pages[MM_PAGE_SIZE * 4], Files[3][MM_PAGE_SIZE + 1];
-static ULONG Sizes[3], Reads, Frees, Allocations, Requested;
+static UCHAR Pages[MM_PAGE_SIZE * 4], Files[OSL_NLS_FILES][MM_PAGE_SIZE + 1];
+static ULONG Sizes[OSL_NLS_FILES], Reads, Frees, Allocations;
+static SIZE_T Requested;
 static BOOLEAN Shared, FailAllocation;
 
-static BOOLEAN
-OslQueryNlsFile(const wchar_t *Group, const wchar_t *Selector, CHAR *Name, size_t Size)
+HCELL_INDEX BlRegSubKey(PHHIVE Hive, HCELL_INDEX Key, PCWSTR Name)
 {
-    CHECK(Size >= 2);
-    Name[0] = Group[0] == L'L' ? '2' : (Shared || Selector[0] == L'A' ? '0' : '1');
-    Name[1] = 0;
-    return TRUE;
+    if (!wcscmp(Name, L"Control") && Key == OslControlSet)
+        return ControlKey;
+    if (!wcscmp(Name, L"NLS") && Key == ControlKey)
+        return NlsKey;
+    HOST_CHECK(Key == NlsKey);
+    return !wcscmp(Name, L"CodePage") ? CodePageKey : LanguageKey;
 }
 
-static int
-RtlStringCbPrintfA(CHAR *Output, size_t Size, PCSTR Format, PCSTR Root, PCSTR File)
+/* A selector names a value, and that value the file: 0 for ANSI, 1 for OEM, 2 for the case table */
+PUCHAR BlRegValue(PHHIVE Hive, HCELL_INDEX Key, PCWSTR Name, PULONG Type, PULONG Length)
 {
-    int Length = snprintf(Output, Size, Format, Root, File);
-    return Length >= 0 && (size_t)Length < Size ? 0 : -1;
+    PCWSTR Value = Name;
+
+    if (!wcscmp(Name, L"ACP"))
+        Value = L"0";
+    else if (!wcscmp(Name, L"OEMCP"))
+        Value = Shared ? L"0" : L"1";
+    else if (!wcscmp(Name, L"Default"))
+        Value = L"2";
+    HOST_CHECK(Key == (Value[0] == L'2' ? LanguageKey : CodePageKey));
+    *Type = REG_SZ;
+    *Length = 2 * sizeof(WCHAR);
+    return (PUCHAR)Value;
 }
 
-static PVOID
-FsReadFileA(PDK_DEVICE Device, PCSTR Path, ULONG *Size)
+PVOID FsReadFileA(PDK_DEVICE Device, PCSTR Path, PULONG Size)
 {
-    ULONG Index = Path[0] - '0';
+    static const CHAR Prefix[] = "root\\system32\\";
+    ULONG Index = Path[sizeof(Prefix) - 1] - '0';
 
-    CHECK(!Device && Index < 3 && !Path[1]);
-    CHECK(!(Reads & (1u << Index)));
+    HOST_CHECK(!Device && !strncmp(Path, Prefix, sizeof(Prefix) - 1) && Index < OSL_NLS_FILES);
+    HOST_CHECK(!(Reads & (1u << Index)));
     Reads |= 1u << Index;
     *Size = Sizes[Index];
     return Files[Index];
 }
 
-static void
-FwFreePages(PVOID Address, size_t Size)
+VOID FwFreePages(PVOID Memory, SIZE_T Size)
 {
-    for (ULONG Index = 0; Index < 3; ++Index)
-    {
-        if (Address == Files[Index])
-        {
-            CHECK(Size == Sizes[Index] && !(Frees & (1u << Index)));
-            Frees |= 1u << Index;
-            return;
-        }
-    }
-    CHECK(FALSE);
+    ULONG Index = (ULONG)(((PUCHAR)Memory - Files[0]) / sizeof(Files[0]));
+
+    HOST_CHECK(Index < OSL_NLS_FILES && Memory == Files[Index] && Size == Sizes[Index] && !(Frees & (1u << Index)));
+    Frees |= 1u << Index;
 }
 
-static PUCHAR
-MmAllocateMemoryWithType(size_t Size, int Type)
+PVOID MmAllocateMemoryWithType(SIZE_T Size, TYPE_OF_MEMORY Type)
 {
-    CHECK(Type == LoaderNlsData);
+    HOST_CHECK(Type == LoaderNlsData);
     ++Allocations;
     Requested = Size;
     return FailAllocation ? NULL : Pages;
 }
 
-#include "nls.inc"
+VOID FwPrint(PCWSTR Format, ...) { }
+PVOID PaToVa(PVOID Pa) { return (PUCHAR)Pa + 0x100000000ULL; }
 
-static void
-TestTables(BOOLEAN SameCodePage)
+static VOID TestTables(BOOLEAN SameCodePage)
 {
     NLS_DATA_BLOCK Tables = {0};
-    LOADER_PARAMETER_BLOCK Block = {&Tables};
+    LOADER_PARAMETER_BLOCK Block = { .NlsData = &Tables };
     ULONG CasePage = SameCodePage ? 1 : 2;
     ULONG Bytes = (CasePage + 2) * MM_PAGE_SIZE;
+    ULONG Index, Offset;
 
     Shared = SameCodePage;
     Sizes[0] = 1;
@@ -108,26 +87,27 @@ TestTables(BOOLEAN SameCodePage)
     Sizes[2] = MM_PAGE_SIZE + 1;
     Reads = Frees = Allocations = 0;
     memset(Pages, 0xa5, sizeof(Pages));
-    for (ULONG Index = 0; Index < 3; ++Index)
+    for (Index = 0; Index < OSL_NLS_FILES; ++Index)
         memset(Files[Index], 0x55 + Index, sizeof(Files[Index]));
-    CHECK(OslLoadNlsData(&Block, NULL, ""));
-    CHECK(Reads == (Shared ? 5 : 7) && Frees == Reads && Allocations == 1 && Requested == Bytes);
-    CHECK(Tables.AnsiCodePageData == Pages);
-    CHECK(Tables.OemCodePageData == Pages + (Shared ? 0 : MM_PAGE_SIZE));
-    CHECK(Tables.UnicodeCodePageData == Pages + CasePage * MM_PAGE_SIZE);
-    for (ULONG Offset = 0; Offset < sizeof(Pages); ++Offset)
+    HOST_CHECK(OslLoadNlsData(&Block, NULL, "root\\"));
+    HOST_CHECK(Reads == (Shared ? 5 : 7) && Frees == Reads && Allocations == 1 && Requested == Bytes);
+    HOST_CHECK(Tables.AnsiCodePageData == PaToVa(Pages));
+    HOST_CHECK(Tables.OemCodePageData == PaToVa(Pages + (Shared ? 0 : MM_PAGE_SIZE)));
+    HOST_CHECK(Tables.UnicodeCodePageData == PaToVa(Pages + CasePage * MM_PAGE_SIZE));
+    for (Offset = 0; Offset < sizeof(Pages); ++Offset)
     {
-        ULONG Index = Offset < MM_PAGE_SIZE ? 0 : (Offset < CasePage * MM_PAGE_SIZE ? 1 : 2);
-        ULONG Start = Index == 2 ? CasePage * MM_PAGE_SIZE : Index * MM_PAGE_SIZE;
-        CHECK(Pages[Offset] == (Offset >= Bytes ? 0xa5 : (Offset - Start < Sizes[Index] ? 0x55 + Index : 0)));
+        ULONG Start;
+
+        Index = Offset < MM_PAGE_SIZE ? 0 : (Offset < CasePage * MM_PAGE_SIZE ? 1 : 2);
+        Start = Index == 2 ? CasePage * MM_PAGE_SIZE : Index * MM_PAGE_SIZE;
+        HOST_CHECK(Pages[Offset] == (Offset >= Bytes ? 0xa5 : (Offset - Start < Sizes[Index] ? 0x55 + Index : 0)));
     }
 }
 
-static void
-TestFailure(ULONG First, ULONG Second, ULONG ExpectedReads, ULONG ExpectedAllocations)
+static VOID TestFailure(ULONG First, ULONG Second, ULONG ExpectedReads, ULONG ExpectedAllocations)
 {
     NLS_DATA_BLOCK Tables = {0};
-    LOADER_PARAMETER_BLOCK Block = {&Tables};
+    LOADER_PARAMETER_BLOCK Block = { .NlsData = &Tables };
 
     Shared = FALSE;
     FailAllocation = TRUE;
@@ -135,13 +115,12 @@ TestFailure(ULONG First, ULONG Second, ULONG ExpectedReads, ULONG ExpectedAlloca
     Sizes[1] = Second;
     Sizes[2] = 1;
     Reads = Frees = Allocations = 0;
-    CHECK(!OslLoadNlsData(&Block, NULL, ""));
-    CHECK(Reads == ExpectedReads && Frees == Reads && Allocations == ExpectedAllocations);
-    CHECK(!Tables.AnsiCodePageData && !Tables.OemCodePageData && !Tables.UnicodeCodePageData);
+    HOST_CHECK(!OslLoadNlsData(&Block, NULL, "root\\"));
+    HOST_CHECK(Reads == ExpectedReads && Frees == Reads && Allocations == ExpectedAllocations);
+    HOST_CHECK(!Tables.AnsiCodePageData && !Tables.OemCodePageData && !Tables.UnicodeCodePageData);
 }
 
-int
-main(int argc, char **argv)
+int main(int argc, char **argv)
 {
     if (argc == 1 || !strcmp(argv[1], "pages"))
     {
@@ -155,5 +134,5 @@ main(int argc, char **argv)
         TestFailure(MAXULONG - MM_PAGE_SIZE + 1, 1, 3, 0);
         TestFailure(0, 1, 1, 0);
     }
-    return 0;
+    return HOST_CHECK_DONE();
 }

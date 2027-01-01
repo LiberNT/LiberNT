@@ -10,7 +10,8 @@
 #include <hostatomic.h>
 #include "drivers/storage/class/classpnp/autorun.c"
 #include <hostrt.h>
-#include "classpnp_create_code.h"
+
+VOID ClasspCleanupDisableMcn(PFILE_OBJECT_EXTENSION FsContext);
 
 static DEVICE_OBJECT Device;
 

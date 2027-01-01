@@ -182,6 +182,12 @@ DxgkVidMmReapRetiredBackings(PDXGKRNL_ADAPTER ReapAdapter, BOOLEAN Force)
 }
 
 VOID
+DxgkVidMmTrackedWorkEnded(PDXGKRNL_ADAPTER WorkAdapter, PDXGKVMM_ALLOCATION *Allocations, UINT Count)
+{
+    HOST_CHECK(Count == 0);
+}
+
+VOID
 DxgkSyncObjectReleaseTrackedSignal(PVOID SyncObject, BOOLEAN Cancelled, ULONG64 Value)
 {
 }
@@ -315,6 +321,8 @@ Submit(
     Status = DxgkPrepareTrackedDmaBuffer(&Adapter, &Args, &Entry);
     if (!NT_SUCCESS(Status))
         HostFail("submission not tracked 0x%08x", (unsigned)Status);
+    if (Picture != NULL)
+        DxgkTakeTrackedSurface(&Adapter, Entry);
     DxgkCommitTrackedDmaBuffer(&Adapter, Entry);
     return Entry;
 }

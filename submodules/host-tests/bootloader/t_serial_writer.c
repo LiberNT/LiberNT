@@ -5,9 +5,9 @@
  * COPYRIGHT:   Copyright 2026 LiberNT contributors
  */
 
-#include <blefi.h>
-#include <cportlib/cportlib.h>
-#include <cportlib/uartinfo.h>
+#include "bootloader/uefi/serial.c"
+#include "bootloader/arch/x86/comport.c"
+#include <hostcheck.h>
 
 #define RECORD_CAPACITY 512
 
@@ -149,7 +149,7 @@ static EFI_SERIAL_IO_PROTOCOL SerialProtocol =
 static EFI_STATUS
 EFIAPI
 MockLocateHandleBuffer(
-    UINTN SearchType,
+    EFI_LOCATE_SEARCH_TYPE SearchType,
     EFI_GUID* Protocol,
     VOID* SearchKey,
     UINTN* NoHandles,
@@ -233,24 +233,13 @@ MockLocateProtocol(
 
 static EFI_BOOT_SERVICES BootServices =
 {
-    MockLocateHandleBuffer,
-    MockHandleProtocol,
-    MockFreePool,
-    MockLocateProtocol
+    .LocateHandleBuffer = MockLocateHandleBuffer,
+    .HandleProtocol = MockHandleProtocol,
+    .FreePool = MockFreePool,
+    .LocateProtocol = MockLocateProtocol
 };
 
-static EFI_SYSTEM_TABLE SystemTable =
-{
-    {0, 0, 0, 0, 0},
-    FirmwareVendor,
-    0,
-    NULL,
-    NULL,
-    NULL,
-    NULL,
-    NULL,
-    &BootServices
-};
+static EFI_SYSTEM_TABLE SystemTable = { .FirmwareVendor = FirmwareVendor, .BootServices = &BootServices };
 
 EFI_HANDLE GlobalImageHandle;
 EFI_SYSTEM_TABLE* GlobalSystemTable = &SystemTable;
@@ -298,7 +287,7 @@ CheckBytes(
     if (Length == ExpectedLength && memcmp(Bytes, Expected, Length) == 0)
         return 0;
 
-    fprintf(stderr, "%s length got %zu want %zu\n", Name, Length, ExpectedLength);
+    fprintf(stderr, "%s length got %zu want %zu\n", Name, (size_t)Length, (size_t)ExpectedLength);
     fprintf(stderr, "%s got", Name);
     for (i = 0; i < Length; i++)
         fprintf(stderr, " %02x", Bytes[i]);
@@ -434,7 +423,7 @@ main(
         Failed |= CheckBytes("direct bytes", DirectBytes, DirectLength, Expected, sizeof(Expected) - 1);
         if (FirmwareLength != 0 || FirmwareWriteCalls != 0)
         {
-            fprintf(stderr, "firmware writes got %lu calls %zu bytes want none\n", (unsigned long)FirmwareWriteCalls, FirmwareLength);
+            fprintf(stderr, "firmware writes got %lu calls %zu bytes want none\n", (unsigned long)FirmwareWriteCalls, (size_t)FirmwareLength);
             Failed = 1;
         }
     }
@@ -443,7 +432,7 @@ main(
         Failed |= CheckBytes("firmware bytes", FirmwareBytes, FirmwareLength, Expected, sizeof(Expected) - 1);
         if (DirectLength != 0 || CpPutByteCalls != 0)
         {
-            fprintf(stderr, "direct writes got %lu calls %zu bytes want none\n", (unsigned long)CpPutByteCalls, DirectLength);
+            fprintf(stderr, "direct writes got %lu calls %zu bytes want none\n", (unsigned long)CpPutByteCalls, (size_t)DirectLength);
             Failed = 1;
         }
         if (FirmwareWriteCalls == 0)
@@ -464,7 +453,7 @@ main(
         if (FirmwareWriteCalls != 0 || FirmwareLength != 0)
         {
             fprintf(stderr, "announcement wrote to firmware COM1: %lu calls %zu bytes want none\n",
-                    (unsigned long)FirmwareWriteCalls, FirmwareLength);
+                    (unsigned long)FirmwareWriteCalls, (size_t)FirmwareLength);
             Failed = 1;
         }
         if (PortCount == 2 && Mirror && !ContainsBytes(SecondBytes, SecondLength, "Serial port"))

@@ -1024,18 +1024,18 @@ CreateWindowStationAndDesktops(
     }
 
     /*
-     * Create the application desktop
+     * Create the screen saver desktop
      */
-    Session->ApplicationDesktop = CreateDesktopW(
-        L"Default",
+    Session->ScreenSaverDesktop = CreateDesktopW(
+        L"Screen-Saver",
         NULL,
         NULL,
-        0, /* FIXME: Add DF_ALLOWOTHERACCOUNTHOOK flag? */
+        0,
         MAXIMUM_ALLOWED,
-        &ApplicationDesktopSecurity);
-    if (!Session->ApplicationDesktop)
+        &ScreenSaverDesktopSecurity);
+    if(!Session->ScreenSaverDesktop)
     {
-        ERR("WL: Failed to create Default desktop (%lu)\n", GetLastError());
+        ERR("WL: Failed to create Screen-Saver desktop (%lu)\n", GetLastError());
         goto cleanup;
     }
 
@@ -1056,18 +1056,19 @@ CreateWindowStationAndDesktops(
     }
 
     /*
-     * Create the screen saver desktop
+     * Create the application desktop last: the input returns to the newest
+     * desktop when the desktop that has it is closed
      */
-    Session->ScreenSaverDesktop = CreateDesktopW(
-        L"Screen-Saver",
+    Session->ApplicationDesktop = CreateDesktopW(
+        L"Default",
         NULL,
         NULL,
-        0,
+        0, /* FIXME: Add DF_ALLOWOTHERACCOUNTHOOK flag? */
         MAXIMUM_ALLOWED,
-        &ScreenSaverDesktopSecurity);
-    if(!Session->ScreenSaverDesktop)
+        &ApplicationDesktopSecurity);
+    if (!Session->ApplicationDesktop)
     {
-        ERR("WL: Failed to create Screen-Saver desktop (%lu)\n", GetLastError());
+        ERR("WL: Failed to create Default desktop (%lu)\n", GetLastError());
         goto cleanup;
     }
 

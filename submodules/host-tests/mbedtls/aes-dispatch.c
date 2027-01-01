@@ -23,7 +23,7 @@
 static int CryptoSupported;
 static unsigned int FeatureQueries, HardwareKeys;
 
-int IsProcessorFeaturePresent(uint32_t Feature)
+BOOL WINAPI IsProcessorFeaturePresent(DWORD Feature)
 {
     CHECK(Feature == PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE);
     ++FeatureQueries;
