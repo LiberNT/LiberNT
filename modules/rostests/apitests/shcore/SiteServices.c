@@ -36,6 +36,35 @@ static HRESULT Refusal;
 static LONG References;
 static const GUID *Wanted = &IID_IStream;
 static UINT Asked;
+static BOOL ReturnObject;
+static LONG ResultReferences;
+
+static ULONG WINAPI ResultAddRef(IUnknown *Object) { return ++ResultReferences; }
+static ULONG WINAPI ResultRelease(IUnknown *Object) { return --ResultReferences; }
+
+static HRESULT WINAPI ResultQueryInterface(IUnknown *Object, REFIID Interface, void **Result)
+{
+    *Result = NULL;
+    if (!IsEqualIID(Interface, &IID_IUnknown))
+        return E_NOINTERFACE;
+    *Result = Object;
+    IUnknown_AddRef(Object);
+    return S_OK;
+}
+
+static IUnknownVtbl ResultTable = { ResultQueryInterface, ResultAddRef, ResultRelease };
+static IUnknown ResultObject = { &ResultTable };
+
+static HRESULT Reply(REFIID Interface, void **Result)
+{
+    *Result = NULL;
+    if (!ReturnObject)
+        return ANSWER;
+    ok(Interface && IsEqualIID(Interface, &IID_IUnknown), "Unexpected result interface\n");
+    if (!Interface)
+        return E_NOINTERFACE;
+    return IUnknown_QueryInterface(&ResultObject, Interface, Result);
+}
 
 static HRESULT WINAPI QueryInterface(IUnknown *Object, REFIID Interface, void **Result)
 {
@@ -52,9 +81,8 @@ static ULONG WINAPI Release(IUnknown *Object) { return --References; }
 static HRESULT WINAPI QueryService(IServiceProvider *Object, REFGUID Service, REFIID Interface, void **Result)
 {
     Asked++;
-    ok(IsEqualGUID(Service, Wanted), "%u: another service\n", Asked);
-    *Result = NULL;
-    return ANSWER;
+    ok(Service && IsEqualGUID(Service, Wanted), "%u: another service\n", Asked);
+    return Reply(Interface, Result);
 }
 static HRESULT WINAPI SetSite(IObjectWithSite *Object, IUnknown *Site)
 {
@@ -64,8 +92,7 @@ static HRESULT WINAPI SetSite(IObjectWithSite *Object, IUnknown *Site)
 static HRESULT WINAPI GetSite(IObjectWithSite *Object, REFIID Interface, void **Result)
 {
     Asked++;
-    *Result = NULL;
-    return ANSWER;
+    return Reply(Interface, Result);
 }
 
 static HRESULT WINAPI UIActivateIO(IInputObject *Object, BOOL Activate, MSG *Message)
@@ -109,6 +136,12 @@ static void TestInput(HMODULE Module)
     MSG Key = { NULL, WM_KEYDOWN, VK_TAB };
     UINT i;
 
+    ok(Translate != NULL, "Missing IUnknown_TranslateAcceleratorIO (478)\n");
+    ok(Activate != NULL, "Missing IUnknown_UIActivateIO (479)\n");
+    ok(HasFocus != NULL, "Missing IUnknown_HasFocusIO (481)\n");
+    if (!Translate || !Activate || !HasFocus)
+        return;
+
     ok_hex(Translate(NULL, &Key), E_FAIL);
     ok_hex(Activate(NULL, TRUE, NULL), E_FAIL);
     ok_hex(HasFocus(NULL), E_FAIL);
@@ -128,10 +161,21 @@ static void TestInput(HMODULE Module)
     ok(References == 1, "%ld references\n", References);
 }
 
-START_TEST(SiteServices)
+static void CheckResult(HRESULT hr, void *Result)
+{
+    ok_hex(hr, S_OK);
+    ok(Asked == 1, "%u calls\n", Asked);
+    ok(Result == &ResultObject, "Got %p, expected %p\n", Result, &ResultObject);
+    ok(References == 1, "Source has %ld references\n", References);
+    ok(ResultReferences == 2, "Result has %ld references\n", ResultReferences);
+    if (Result == &ResultObject)
+        IUnknown_Release((IUnknown *)Result);
+    ok(ResultReferences == 1, "Result has %ld references after release\n", ResultReferences);
+}
+
+static void TestServices(HMODULE Module)
 {
     static const HRESULT Errors[] = { E_NOINTERFACE, E_ACCESSDENIED, E_NOTIMPL };
-    HMODULE Module = LoadLibraryW(L"shlwapi.dll");
     QUERY_SERVICE Service = (QUERY_SERVICE)(PVOID)GetProcAddress(Module, MAKEINTRESOURCEA(176));
     QUERY_SERVICE_EXEC Exec = (QUERY_SERVICE_EXEC)(PVOID)GetProcAddress(Module, MAKEINTRESOURCEA(484));
     PROFFER Proffer = (PROFFER)(PVOID)GetProcAddress(Module, MAKEINTRESOURCEA(514));
@@ -143,6 +187,15 @@ START_TEST(SiteServices)
     void *Result;
     HRESULT hr;
     UINT i;
+
+    ok(Service != NULL, "Missing IUnknown_QueryService (176)\n");
+    ok(Exec != NULL, "Missing IUnknown_QueryServiceExec (484)\n");
+    ok(Proffer != NULL, "Missing IUnknown_ProfferService (514)\n");
+    ok(Browser != NULL, "Missing IUnknown_QueryServiceForWebBrowserApp (538)\n");
+    ok(Set != NULL, "Missing IUnknown_SetSite (174)\n");
+    ok(Get != NULL, "Missing IUnknown_GetSite\n");
+    if (!Service || !Exec || !Proffer || !Browser || !Set || !Get)
+        return;
 
     Result = (void *)1;
     hr = Service(NULL, &IID_IStream, &IID_IUnknown, &Result);
@@ -204,5 +257,29 @@ START_TEST(SiteServices)
     ok(hr == ANSWER && Asked == 2, "new site: %#lx, %u calls\n", hr, Asked);
     ok(References == 1, "%ld references\n", References);
 
+    ReturnObject = TRUE;
+    ResultReferences = 1;
+    Wanted = &IID_IStream;
+    Offer(&IID_IServiceProvider, E_NOINTERFACE);
+    Result = NULL;
+    hr = Service(Object, Wanted, &IID_IUnknown, &Result);
+    CheckResult(hr, Result);
+
+    Offer(&IID_IObjectWithSite, E_NOINTERFACE);
+    Result = NULL;
+    hr = Get(WithSite, &IID_IUnknown, &Result);
+    CheckResult(hr, Result);
+    ReturnObject = FALSE;
+}
+
+START_TEST(SiteServices)
+{
+    HMODULE Module = LoadLibraryW(L"shlwapi.dll");
+
+    ok(Module != NULL, "Cannot load shlwapi.dll, error %lu\n", GetLastError());
+    if (!Module)
+        return;
+    TestServices(Module);
     TestInput(Module);
+    FreeLibrary(Module);
 }
