@@ -23,8 +23,8 @@ class DepcheckPaths(unittest.TestCase):
             "cmake_ninja_workdir = " + workdir + "\n"
             "rule generate\n"
             "  command = generate\n"
-            "build generated.h: generate\n"
-            "build consumer.o: phony | ${cmake_ninja_workdir}generated.h\n"
+            "build generated.h | ${cmake_ninja_workdir}generated.h: generate\n"
+            "build consumer.o | ${cmake_ninja_workdir}consumer.o: phony | ${cmake_ninja_workdir}generated.h\n"
             "default $cmake_ninja_workdir/consumer.o\n",
             encoding="utf-8")
         self.graph = Graph(str(self.build))
