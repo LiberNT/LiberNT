@@ -66,6 +66,9 @@ elseif(MSVC AND ARCH STREQUAL "arm64")
     list(APPEND SOURCE_STATIC ${kernelbase_static_asm})
 endif()
 
+set_property(SOURCE memory.c APPEND PROPERTY COMPILE_DEFINITIONS
+    "KERNEL_MANAGES_CFG_TARGETS=$<STREQUAL:${ARCH},amd64>")
+
 add_library(kernelbase_static ${SOURCE_STATIC})
 target_compile_definitions(kernelbase_static PRIVATE WINSHLWAPI= WINPATHCCHAPI= PATHCCH_NO_DEPRECATE=)
 target_link_libraries(kernelbase_static psapi_static ${PSEH_LIB})

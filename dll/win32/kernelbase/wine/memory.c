@@ -194,7 +194,7 @@ static void *virtual_alloc( HANDLE process, void *addr, SIZE_T size, DWORD type,
     else status = NtAllocateVirtualMemory( process, &ret, 0, &size, type, protect );
     if (!set_ntstatus( status )) return NULL;
 
-    if ((protect & PAGE_TARGETS_INVALID) && process == GetCurrentProcess())
+    if (!KERNEL_MANAGES_CFG_TARGETS && (protect & PAGE_TARGETS_INVALID) && process == GetCurrentProcess())
     {
         status = RtlRegisterCfgTargetRange( ret, size );
         if (!set_ntstatus( status ))
@@ -265,7 +265,8 @@ BOOL WINAPI DECLSPEC_HOTPATCH VirtualFreeEx( HANDLE process, void *addr, SIZE_T 
         region = size;
         status = NtFreeVirtualMemory( process, &base, &region, type );
     }
-    if (!status && (type & MEM_RELEASE) && process == GetCurrentProcess()) RtlUnregisterCfgTargetRange( addr );
+    if (!KERNEL_MANAGES_CFG_TARGETS && !status && (type & MEM_RELEASE) && process == GetCurrentProcess())
+        RtlUnregisterCfgTargetRange( addr );
     return set_ntstatus( status );
 }
 
