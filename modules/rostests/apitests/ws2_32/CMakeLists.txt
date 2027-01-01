@@ -65,6 +65,7 @@ list(APPEND SOURCE
     udp_queue.c
     udp_quic.c
     WSAAsync.c
+    WSAAsyncSelectOrder.c
     WSAIoctl.c
     WSARecv.c
     WSASendMsg.c

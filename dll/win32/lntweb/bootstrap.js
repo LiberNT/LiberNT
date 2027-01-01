@@ -71,7 +71,7 @@
     };
 
     const OP = { call: 0, get: 1, put: 2, describe: 3, enumerate: 4, next: 5, release: 6, object: 7, callThis: 8, xmlDocument: 9, windowClosing: 10, sink: 11, callEx: 12,
-                 plugin: 13, pluginEvents: 14, pluginActivate: 15, pluginAmbient: 16, pluginObject: 17, foreignScript: 18, foreignGlobal: 19, storageEvent: 20, parentWindow: 21, className: 22 };
+                 plugin: 13, pluginEvents: 14, pluginActivate: 15, pluginAmbient: 16, pluginObject: 17, foreignScript: 18, foreignGlobal: 19, storageEvent: 20, parentWindow: 21, className: 22, activeX: 23 };
     let foreignUsed = false, pageScripts = 0;
     const runForeign = (...args) => {
         foreignUsed = true;
@@ -456,8 +456,12 @@
         Object.defineProperty(VBArray.prototype, name, { configurable: true, writable: true,
             value: { [name]() { throw scriptError(g.TypeError, 0x1395); } }[name] });
     globalFunction("VBArray", VBArray);
-    /* FIXME: ActiveXObject never creates the object; it always fails as a blocked creation does */
-    globalFunction("ActiveXObject", function ActiveXObject(progid) { throw scriptError(g.Error, 0x1ad); });
+    globalFunction("ActiveXObject", function ActiveXObject(progid) {
+        const object = N.external(OP.activeX, 0, String(progid));
+        if (object === null)
+            throw scriptError(g.Error, 0x1ad);
+        return object;
+    });
 
     const EVENTS = {
         abort: 0, activate: 1, afterprint: 0, afterupdate: 1, beforeactivate: 3, beforecopy: 3, beforecut: 3,
@@ -1260,7 +1264,7 @@
             g.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
 
         const location = {
-            get href() { return pageUrl.href; }, set href(v) { go(v); },
+            get href() { return rawHref(pageUrl.href); }, set href(v) { go(v); },
             get protocol() { return pageUrl.protocol; }, set protocol(v) { goPart("protocol", v); },
             get host() {
                 const p = locationPort(pageUrl);
@@ -1272,7 +1276,7 @@
             get search() { return pageUrl.search; }, set search(v) { goPart("search", v); },
             get hash() { return pageUrl.hash; }, set hash(v) { setHash(String(v)); },
             get origin() { return pageUrl.origin; },
-            assign(v) { go(v); }, replace(v) { go(v); }, reload() { N.state("reload"); }, toString() { return pageUrl.href; },
+            assign(v) { go(v); }, replace(v) { go(v); }, reload() { N.state("reload"); }, toString() { return rawHref(pageUrl.href); },
         };
         Object.defineProperty(g, "location", { configurable: true, get: () => location, set: v => go(v) });
         try { Object.defineProperty(document, "location", { configurable: true, get: () => location, set: v => go(v) }); } catch (e) {}
@@ -13135,6 +13139,8 @@
                     stateAttr(el, "value", String(el.value));
             }
         }
+        if (documentMode(document) === 7)
+            stateAttr(document.documentElement, "data-lnt-scroll", "");
         const html = "<!DOCTYPE html>" + document.documentElement.outerHTML.replace(
             /<(script|style)\b[^]*?<\/\1>|(<noscript\b[^>]*>)[^]*?(<\/noscript>)/gi, (all, raw, begin, end) => {
                 if (!raw)

@@ -5,13 +5,21 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#include "sdk/lib/rtl/rtl.h"
+#include <hosttsan.h>
+
+static PTEB HostCurrentTeb(VOID);
+#undef NtCurrentTeb
+#define NtCurrentTeb() HostCurrentTeb()
+
+#include "sdk/lib/rtl/fls.c"
+#include <hostcheck.h>
 #include <pthread.h>
-#include <string.h>
-#include "../../../sdk/lib/rtl/fls.c"
 
 typedef struct _THREAD
 {
     TEB Teb;
+    PEB Peb;
     pthread_t Handle;
     void (*Run)(void);
     unsigned long Sleeps;
@@ -24,16 +32,14 @@ typedef struct _THREAD
 
 enum { MAIN, T1, T2, T3, T4, THREADS };
 
-/* A thread sleeps only until the next Change, so when all threads sleep nothing can wake them */
+/* A thread waits only until the next Change, so when all threads wait nothing can wake them */
 static pthread_mutex_t Mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t Changed = PTHREAD_COND_INITIALIZER;
 static unsigned long Changes, Asleep, Live = 1;
 static THREAD Threads[THREADS];
 static __thread THREAD *Current;
-__thread HOST_FRAME *HostFrame;
 static THREAD *ShutdownThread;
 static const char *Case;
-static unsigned long Checks, Failures;
 
 static int Calls[THREADS], Returns[THREADS];
 static BOOLEAN Released[THREADS + 1];
@@ -42,18 +48,9 @@ static NTSTATUS Outer[THREADS], Inner[THREADS];
 
 #define STATUS_NOT_SET 1
 
-static void Check(BOOLEAN Condition, int Line, const char *Text)
-{
-    __atomic_fetch_add(&Checks, 1, __ATOMIC_RELAXED);
-    if (Condition)
-        return;
-    __atomic_fetch_add(&Failures, 1, __ATOMIC_RELAXED);
-    fprintf(stderr, "FAIL %s:%d %s: %s\n", __FILE__, Line, Case, Text);
-}
+#define CHECK(Condition) HOST_CHECK_MSG(Condition, "%s", Case)
 
-#define CHECK(Condition) Check((Condition) != 0, __LINE__, #Condition)
-
-static void Sleep(void)
+static void AwaitChange(void)
 {
     unsigned long Seen = Changes;
 
@@ -73,12 +70,27 @@ static void Change(void)
     pthread_cond_broadcast(&Changed);
 }
 
-PTEB NtCurrentTeb(VOID)
+static PTEB HostCurrentTeb(VOID)
 {
     return &Current->Teb;
 }
 
-BOOLEAN RtlpWaitCouldDeadlock(VOID)
+PVOID NTAPI RtlAllocateHeap(PVOID Heap, ULONG Flags, SIZE_T Size)
+{
+    PVOID Memory = malloc(Size);
+
+    if (Memory)
+        memset(Memory, (Flags & HEAP_ZERO_MEMORY) ? 0 : 0xA5, Size);
+    return Memory;
+}
+
+LOGICAL NTAPI RtlFreeHeap(PVOID Heap, ULONG Flags, PVOID Memory)
+{
+    free(Memory);
+    return TRUE;
+}
+
+BOOLEAN NTAPI RtlpWaitCouldDeadlock(VOID)
 {
     return ShutdownThread == Current;
 }
@@ -91,7 +103,7 @@ static void Acquire(PRTL_CRITICAL_SECTION Lock)
     {
         Current->Queued = TRUE;
         Change();
-        Sleep();
+        AwaitChange();
     }
     Current->Queued = FALSE;
     Lock->OwningThread = Self;
@@ -107,7 +119,7 @@ static void Drop(PRTL_CRITICAL_SECTION Lock)
     Change();
 }
 
-NTSTATUS RtlEnterCriticalSection(PRTL_CRITICAL_SECTION Lock)
+NTSTATUS NTAPI RtlEnterCriticalSection(PRTL_CRITICAL_SECTION Lock)
 {
     pthread_mutex_lock(&Mutex);
     Acquire(Lock);
@@ -115,7 +127,7 @@ NTSTATUS RtlEnterCriticalSection(PRTL_CRITICAL_SECTION Lock)
     return STATUS_SUCCESS;
 }
 
-NTSTATUS RtlLeaveCriticalSection(PRTL_CRITICAL_SECTION Lock)
+NTSTATUS NTAPI RtlLeaveCriticalSection(PRTL_CRITICAL_SECTION Lock)
 {
     pthread_mutex_lock(&Mutex);
     Drop(Lock);
@@ -123,9 +135,9 @@ NTSTATUS RtlLeaveCriticalSection(PRTL_CRITICAL_SECTION Lock)
     return STATUS_SUCCESS;
 }
 
-NTSTATUS RtlSleepConditionVariableCS(PRTL_CONDITION_VARIABLE Variable, PRTL_CRITICAL_SECTION Lock, PVOID TimeOut)
+NTSTATUS NTAPI RtlSleepConditionVariableCS(PRTL_CONDITION_VARIABLE Variable, PRTL_CRITICAL_SECTION Lock, PLARGE_INTEGER TimeOut)
 {
-    ULONG_PTR Wakes = Variable->Wakes;
+    PVOID Wakes = Variable->Ptr;
     THREAD *First;
 
     ASSERT(!TimeOut && Lock->RecursionCount == 1);
@@ -133,20 +145,20 @@ NTSTATUS RtlSleepConditionVariableCS(PRTL_CONDITION_VARIABLE Variable, PRTL_CRIT
     Current->Blocked = TRUE;
     Current->Sleeps++;
     Drop(Lock);
-    while (Wakes == Variable->Wakes)
-        Sleep();
+    while (Wakes == Variable->Ptr)
+        AwaitChange();
     if (Current->RunsAfter)
     {
         First = &Threads[Current->RunsAfter];
         while (First->Sleeps == First->SleepsAtWake && !First->Done)
-            Sleep();
+            AwaitChange();
     }
     Acquire(Lock);
     pthread_mutex_unlock(&Mutex);
     return STATUS_SUCCESS;
 }
 
-VOID RtlWakeAllConditionVariable(PRTL_CONDITION_VARIABLE Variable)
+VOID NTAPI RtlWakeAllConditionVariable(PRTL_CONDITION_VARIABLE Variable)
 {
     int i;
 
@@ -156,7 +168,7 @@ VOID RtlWakeAllConditionVariable(PRTL_CONDITION_VARIABLE Variable)
         Threads[i].SleepsAtWake = Threads[i].Sleeps;
         Threads[i].Blocked = FALSE;
     }
-    Variable->Wakes++;
+    Variable->Ptr = (PUCHAR)Variable->Ptr + 1;
     Change();
     pthread_mutex_unlock(&Mutex);
 }
@@ -184,6 +196,7 @@ static void Create(int Thread, void (*Run)(void))
 {
     memset(&Threads[Thread], 0, sizeof(Threads[Thread]));
     Threads[Thread].Teb.ClientId.UniqueThread = &Threads[Thread];
+    Threads[Thread].Teb.ProcessEnvironmentBlock = &Threads[Thread].Peb;
     Threads[Thread].Run = Run;
     pthread_mutex_lock(&Mutex);
     Live++;
@@ -196,7 +209,7 @@ static void Join(int Thread)
 {
     pthread_mutex_lock(&Mutex);
     while (!Threads[Thread].Done)
-        Sleep();
+        AwaitChange();
     pthread_mutex_unlock(&Mutex);
     pthread_join(Threads[Thread].Handle, NULL);
 }
@@ -207,7 +220,7 @@ static BOOLEAN AwaitStop(int Thread, BOOLEAN OrQueued)
 
     pthread_mutex_lock(&Mutex);
     while (!Threads[Thread].Blocked && !(OrQueued && Threads[Thread].Queued) && !Threads[Thread].Done)
-        Sleep();
+        AwaitChange();
     Stopped = !Threads[Thread].Done;
     pthread_mutex_unlock(&Mutex);
     return Stopped;
@@ -236,7 +249,7 @@ static void AwaitRelease(int Thread)
 {
     pthread_mutex_lock(&Mutex);
     while (!Released[Thread])
-        Sleep();
+        AwaitChange();
     pthread_mutex_unlock(&Mutex);
 }
 
@@ -845,20 +858,23 @@ static VOID NTAPI RaiseInNestedFree(PVOID Data)
     (void)Data;
     if (Count(&Calls[T1]) == 1)
         RtlFlsFree(Indexes[T1]);
-    longjmp(HostFrame->Context, 1);
+    RtlRaiseStatus(STATUS_ACCESS_VIOLATION);
 }
 
 static void CatchInFree(void)
 {
-    HOST_FRAME Frame = { .Previous = HostFrame };
+    volatile BOOLEAN Raised = FALSE;
 
-    HostFrame = &Frame;
-    if (!setjmp(Frame.Context))
+    _SEH2_TRY
     {
         RtlFlsFree(Indexes[T1]);
-        CHECK(FALSE);
     }
-    HostFrame = Frame.Previous;
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Raised = TRUE;
+    }
+    _SEH2_END;
+    CHECK(Raised);
 }
 
 static void SetThenCatch(void)
@@ -884,7 +900,7 @@ static void TestExceptionInNestedFree(void)
 static VOID NTAPI RaiseWaitOrStay(PVOID Data)
 {
     if (Self() == T1)
-        longjmp(HostFrame->Context, 1);
+        RtlRaiseStatus(STATUS_ACCESS_VIOLATION);
     if (Self() == T2)
         Inner[T2] = RtlFlsFree(Indexes[T2]);
     else
@@ -1193,6 +1209,7 @@ int main(int argc, char **argv)
 
     Current = &Threads[MAIN];
     Current->Teb.ClientId.UniqueThread = Current;
+    Current->Teb.ProcessEnvironmentBlock = &Current->Peb;
     for (i = 0; i < RTL_NUMBER_OF(Cases); i++)
     {
         if (argc > 1 && strcmp(argv[1], Cases[i].Name))
@@ -1208,6 +1225,5 @@ int main(int argc, char **argv)
     RtlProcessFlsData(Current->Teb.FlsData, 3);
     for (i = 0; i < RTL_NUMBER_OF(RtlpFlsData.FlsCallbackChunks); i++)
         free(RtlpFlsData.FlsCallbackChunks[i]);
-    printf("%lu checks, %lu failures\n", Checks, Failures);
-    return Failures != 0;
+    return HOST_CHECK_DONE();
 }

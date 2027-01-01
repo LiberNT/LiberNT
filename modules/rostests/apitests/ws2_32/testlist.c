@@ -66,6 +66,7 @@ extern void func_udp_firstsend(void);
 extern void func_udp_queue(void);
 extern void func_udp_quic(void);
 extern void func_WSAAsync(void);
+extern void func_WSAAsyncSelectOrder(void);
 extern void func_loopback_fast_path(void);
 extern void func_WSAIoctl(void);
 extern void func_tcp_initial_rto(void);
@@ -138,6 +139,7 @@ const struct test winetest_testlist[] =
     { "udp_queue", func_udp_queue },
     { "udp_quic", func_udp_quic },
     { "WSAAsync", func_WSAAsync },
+    { "WSAAsyncSelectOrder", func_WSAAsyncSelectOrder },
     { "loopback_fast_path", func_loopback_fast_path },
     { "WSAIoctl", func_WSAIoctl },
     { "tcp_initial_rto", func_tcp_initial_rto },

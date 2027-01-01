@@ -5,10 +5,8 @@
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
-#include "precomp.h"
-#include <string.h>
-
-int HostTestFailures;
+#include "drivers/bus/acpi/busmgr/acpi_pci_routing.c"
+#include <hostrt.h>
 
 typedef struct _FAKE_NODE
 {
@@ -64,12 +62,7 @@ static int NodeIndex(ACPI_HANDLE Handle)
     return Handle ? (int)((const FAKE_NODE *)Handle - Nodes) : -1;
 }
 
-KIRQL KeGetCurrentIrql(VOID)
-{
-    return PASSIVE_LEVEL;
-}
-
-PVOID ExAllocatePoolWithTag(int PoolType, size_t Size, ULONG Tag)
+PVOID NTAPI ExAllocatePoolWithTag(POOL_TYPE PoolType, SIZE_T Size, ULONG Tag)
 {
     UNREFERENCED_PARAMETER(PoolType);
     UNREFERENCED_PARAMETER(Tag);
@@ -77,7 +70,7 @@ PVOID ExAllocatePoolWithTag(int PoolType, size_t Size, ULONG Tag)
     return malloc(Size);
 }
 
-VOID ExFreePoolWithTag(PVOID Block, ULONG Tag)
+VOID NTAPI ExFreePoolWithTag(PVOID Block, ULONG Tag)
 {
     UNREFERENCED_PARAMETER(Tag);
     Allocations--;
@@ -248,13 +241,10 @@ static void CheckRoute(UCHAR Bus, UCHAR Device, UCHAR Function, UCHAR Pin, ULONG
     UCHAR Trigger = 0xFF;
     BOOLEAN Found = Provider(0, Bus, Device, Function, Pin, &Gsi, &Polarity, &Trigger);
 
-    if (Expected == 0 ? Found : (!Found || Gsi != Expected ||
-                                 Polarity != HAL_ACPI_POLARITY_LOW || Trigger != HAL_ACPI_TRIGGER_LEVEL))
-    {
-        printf("FAIL %02x:%02x.%u INT%c#: found %d GSI 0x%x, expected %s0x%lx\n", Bus, Device, Function,
-               'A' + Pin - 1, Found, Gsi, Expected ? "" : "no entry ", (unsigned long)Expected);
-        HostTestFailures++;
-    }
+    HOST_CHECK_MSG(Expected == 0 ? !Found : (Found && Gsi == Expected && Polarity == HAL_ACPI_POLARITY_LOW &&
+                                             Trigger == HAL_ACPI_TRIGGER_LEVEL),
+                   "%02x:%02x.%u INT%c#: found %d GSI 0x%x, expected 0x%x", Bus, Device, Function, 'A' + Pin - 1, Found,
+                   (unsigned)Gsi, (unsigned)Expected);
 }
 
 int main(void)
@@ -280,12 +270,7 @@ int main(void)
     CheckRoute(0, 20, 0, 1, 0);
 
     acpi_pci_link_exit();
-    if (Provider != NULL || Allocations != 0)
-    {
-        printf("FAIL exit left provider %p, %d allocation(s)\n", (void *)Provider, Allocations);
-        HostTestFailures++;
-    }
-
-    printf("%s: %d failure(s)\n", HostTestFailures ? "FAIL" : "PASS", HostTestFailures);
-    return HostTestFailures != 0;
+    HOST_CHECK_MSG(Provider == NULL && Allocations == 0, "exit left provider %p, %d allocation(s)", (void *)Provider,
+                   Allocations);
+    return HOST_CHECK_DONE();
 }

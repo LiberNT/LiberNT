@@ -109,7 +109,7 @@ Severity=Success
 Facility=System
 SymbolicName=NERR_ShareMem
 Language=English
-An internal error occurred. The network cannot access a shared memory segment.
+An internal error occurred.  The network cannot access a shared memory segment.
 .
 Language=Polish
 Wystąpił błąd wewnętrzny. Sieć nie ma dostępu do wspólnego segmentu pamięci.
@@ -138,22 +138,22 @@ Severity=Success
 Facility=System
 SymbolicName=NERR_NoNetworkResource
 Language=English
-A network resource shortage occurred.
+A network resource shortage occurred .
 .
 Language=Polish
 Wystąpił niedobór zasobów sieciowych.
 .
 Language=Romanian
-A network resource shortage occurred.
+A network resource shortage occurred .
 .
 Language=Russian
-A network resource shortage occurred.
+A network resource shortage occurred .
 .
 Language=Spanish
-A network resource shortage occurred.
+A network resource shortage occurred .
 .
 Language=Turkish
-A network resource shortage occurred.
+A network resource shortage occurred .
 .
 Language=Chinese
 出现网络资源短缺。
@@ -660,22 +660,22 @@ Severity=Success
 Facility=System
 SymbolicName=NERR_InternalError
 Language=English
-An internal error occurred.
+An internal LiberNT error occurred.
 .
 Language=Polish
 Wystąpił wewnętrzny błąd systemu LiberNT.
 .
 Language=Romanian
-An internal error occurred.
+An internal LiberNT error occurred.
 .
 Language=Russian
-An internal error occurred.
+An internal LiberNT error occurred.
 .
 Language=Spanish
-An internal error occurred.
+An internal LiberNT error occurred.
 .
 Language=Turkish
-An internal error occurred.
+An internal LiberNT error occurred.
 .
 Language=Chinese
 发生内部错误。
@@ -3323,6 +3323,34 @@ Language=Taiwanese
 目前正在共用此裝置。
 .
 
+MessageId=2253
+Severity=Success
+Facility=System
+Language=English
+The user name may not be same as computer name.
+.
+Language=Polish
+The user name may not be same as computer name.
+.
+Language=Romanian
+The user name may not be same as computer name.
+.
+Language=Russian
+The user name may not be same as computer name.
+.
+Language=Spanish
+The user name may not be same as computer name.
+.
+Language=Turkish
+The user name may not be same as computer name.
+.
+Language=Chinese
+The user name may not be same as computer name.
+.
+Language=Taiwanese
+The user name may not be same as computer name.
+.
+
 MessageId=2270
 Severity=Success
 Facility=System
@@ -5648,22 +5676,27 @@ Severity=Success
 Facility=System
 SymbolicName=NERR_AcctLimitExceeded
 Language=English
-A user's session with this server has been deleted\nbecause the user's logon hours are no longer valid.
+A user's session with this server has been deleted
+because the user's logon hours are no longer valid.
 .
 Language=Polish
 Sesja użytkownika na tym serwerze została usunięta,\nponieważ nie są to już godziny logowania dozwolone dla tego użytkownika.
 .
 Language=Romanian
-A user's session with this server has been deleted\nbecause the user's logon hours are no longer valid.
+A user's session with this server has been deleted
+because the user's logon hours are no longer valid.
 .
 Language=Russian
-A user's session with this server has been deleted\nbecause the user's logon hours are no longer valid.
+A user's session with this server has been deleted
+because the user's logon hours are no longer valid.
 .
 Language=Spanish
-A user's session with this server has been deleted\nbecause the user's logon hours are no longer valid.
+A user's session with this server has been deleted
+because the user's logon hours are no longer valid.
 .
 Language=Turkish
-A user's session with this server has been deleted\nbecause the user's logon hours are no longer valid.
+A user's session with this server has been deleted
+because the user's logon hours are no longer valid.
 .
 Language=Chinese
 用户与此服务器的会话已被删除，\n因为用户的登录时间已不再有效。
@@ -6373,22 +6406,22 @@ Severity=Success
 Facility=System
 SymbolicName=NERR_BadDosRetCode
 Language=English
-The program below returned a DOS error code:
+The program below returned an MS-DOS error code:
 .
 Language=Polish
 Poniższy program zwrócił kod błędu DOS:
 .
 Language=Romanian
-The program below returned a DOS error code:
+The program below returned an MS-DOS error code:
 .
 Language=Russian
-The program below returned a DOS error code:
+The program below returned an MS-DOS error code:
 .
 Language=Spanish
-The program below returned a DOS error code:
+The program below returned an MS-DOS error code:
 .
 Language=Turkish
-The program below returned a DOS error code:
+The program below returned an MS-DOS error code:
 .
 Language=Chinese
 以下程序返回了 DOS 错误代码：
@@ -6431,22 +6464,22 @@ Severity=Success
 Facility=System
 SymbolicName=NERR_BadDosFunction
 Language=English
-The program below called an unsupported DOS function:
+The program below called an unsupported MS-DOS function:
 .
 Language=Polish
 Poniższy program wywołał nieobsługiwaną funkcję systemu DOS:
 .
 Language=Romanian
-The program below called an unsupported DOS function:
+The program below called an unsupported MS-DOS function:
 .
 Language=Russian
-The program below called an unsupported DOS function:
+The program below called an unsupported MS-DOS function:
 .
 Language=Spanish
-The program below called an unsupported DOS function:
+The program below called an unsupported MS-DOS function:
 .
 Language=Turkish
-The program below called an unsupported DOS function:
+The program below called an unsupported MS-DOS function:
 .
 Language=Chinese
 以下程序调用了不受支持的 DOS 函数：
@@ -6663,22 +6696,22 @@ Severity=Success
 Facility=System
 SymbolicName=NERR_NonDosFloppyUsed
 Language=English
-The image was not generated from a DOS diskette formatted with /S.
+The image was not generated from an MS-DOS diskette formatted with /S.
 .
 Language=Polish
 Obraz nie został wygenerowany z dyskietki DOS sformatowanej z opcją /S.
 .
 Language=Romanian
-The image was not generated from a DOS diskette formatted with /S.
+The image was not generated from an MS-DOS diskette formatted with /S.
 .
 Language=Russian
-The image was not generated from a DOS diskette formatted with /S.
+The image was not generated from an MS-DOS diskette formatted with /S.
 .
 Language=Spanish
-The image was not generated from a DOS diskette formatted with /S.
+The image was not generated from an MS-DOS diskette formatted with /S.
 .
 Language=Turkish
-The image was not generated from a DOS diskette formatted with /S.
+The image was not generated from an MS-DOS diskette formatted with /S.
 .
 Language=Chinese
 该映像不是从使用 /S 格式化的 DOS 软盘生成的。
@@ -8809,22 +8842,22 @@ Severity=Success
 Facility=System
 SymbolicName=NERR_ComputerAccountNotFound
 Language=English
-The specified computer account could not be found.
+The specified computer account could not be found. Contact an administrator to verify the account is in the domain. If the account has been deleted unjoin, reboot, and rejoin the domain.
 .
 Language=Polish
 Odnalezienie określonego konta komputera było niemożliwe.
 .
 Language=Romanian
-The specified computer account could not be found.
+The specified computer account could not be found. Contact an administrator to verify the account is in the domain. If the account has been deleted unjoin, reboot, and rejoin the domain.
 .
 Language=Russian
-The specified computer account could not be found.
+The specified computer account could not be found. Contact an administrator to verify the account is in the domain. If the account has been deleted unjoin, reboot, and rejoin the domain.
 .
 Language=Spanish
-The specified computer account could not be found.
+The specified computer account could not be found. Contact an administrator to verify the account is in the domain. If the account has been deleted unjoin, reboot, and rejoin the domain.
 .
 Language=Turkish
-The specified computer account could not be found.
+The specified computer account could not be found. Contact an administrator to verify the account is in the domain. If the account has been deleted unjoin, reboot, and rejoin the domain.
 .
 Language=Chinese
 找不到指定的计算机帐户。
@@ -8838,28 +8871,84 @@ Severity=Success
 Facility=System
 SymbolicName=NERR_PersonalSku
 Language=English
-This version of the operating system cannot be joined to a domain.
+This version of LiberNT cannot be joined to a domain.
 .
 Language=Polish
 Tej wersji systemu LiberNT nie można przyłączyć do domeny.
 .
 Language=Romanian
-This version of the operating system cannot be joined to a domain.
+This version of LiberNT cannot be joined to a domain.
 .
 Language=Russian
-This version of the operating system cannot be joined to a domain.
+This version of LiberNT cannot be joined to a domain.
 .
 Language=Spanish
-This version of the operating system cannot be joined to a domain.
+This version of LiberNT cannot be joined to a domain.
 .
 Language=Turkish
-This version of the operating system cannot be joined to a domain.
+This version of LiberNT cannot be joined to a domain.
 .
 Language=Chinese
 此版本的操作系统无法加入域。
 .
 Language=Taiwanese
 這個版本的作業系統無法加入網域。
+.
+
+MessageId=2699
+Severity=Success
+Facility=System
+Language=English
+An attempt to resolve the DNS name of a domain controller in the domain being joined has failed.  Please verify this client is configured to reach a DNS server that can resolve DNS names in the target domain. For information about network troubleshooting, see Windows Help.
+.
+Language=Polish
+An attempt to resolve the DNS name of a domain controller in the domain being joined has failed.  Please verify this client is configured to reach a DNS server that can resolve DNS names in the target domain. For information about network troubleshooting, see Windows Help.
+.
+Language=Romanian
+An attempt to resolve the DNS name of a domain controller in the domain being joined has failed.  Please verify this client is configured to reach a DNS server that can resolve DNS names in the target domain. For information about network troubleshooting, see Windows Help.
+.
+Language=Russian
+An attempt to resolve the DNS name of a domain controller in the domain being joined has failed.  Please verify this client is configured to reach a DNS server that can resolve DNS names in the target domain. For information about network troubleshooting, see Windows Help.
+.
+Language=Spanish
+An attempt to resolve the DNS name of a domain controller in the domain being joined has failed.  Please verify this client is configured to reach a DNS server that can resolve DNS names in the target domain. For information about network troubleshooting, see Windows Help.
+.
+Language=Turkish
+An attempt to resolve the DNS name of a domain controller in the domain being joined has failed.  Please verify this client is configured to reach a DNS server that can resolve DNS names in the target domain. For information about network troubleshooting, see Windows Help.
+.
+Language=Chinese
+An attempt to resolve the DNS name of a domain controller in the domain being joined has failed.  Please verify this client is configured to reach a DNS server that can resolve DNS names in the target domain. For information about network troubleshooting, see Windows Help.
+.
+Language=Taiwanese
+An attempt to resolve the DNS name of a domain controller in the domain being joined has failed.  Please verify this client is configured to reach a DNS server that can resolve DNS names in the target domain. For information about network troubleshooting, see Windows Help.
+.
+
+MessageId=2700
+Severity=Success
+Facility=System
+Language=English
+This device is joined to Azure AD. To join an Active Directory domain, you must first go to settings and choose to disconnect your device from your work or school.
+.
+Language=Polish
+This device is joined to Azure AD. To join an Active Directory domain, you must first go to settings and choose to disconnect your device from your work or school.
+.
+Language=Romanian
+This device is joined to Azure AD. To join an Active Directory domain, you must first go to settings and choose to disconnect your device from your work or school.
+.
+Language=Russian
+This device is joined to Azure AD. To join an Active Directory domain, you must first go to settings and choose to disconnect your device from your work or school.
+.
+Language=Spanish
+This device is joined to Azure AD. To join an Active Directory domain, you must first go to settings and choose to disconnect your device from your work or school.
+.
+Language=Turkish
+This device is joined to Azure AD. To join an Active Directory domain, you must first go to settings and choose to disconnect your device from your work or school.
+.
+Language=Chinese
+This device is joined to Azure AD. To join an Active Directory domain, you must first go to settings and choose to disconnect your device from your work or school.
+.
+Language=Taiwanese
+This device is joined to Azure AD. To join an Active Directory domain, you must first go to settings and choose to disconnect your device from your work or school.
 .
 
 MessageId=2701
@@ -9005,6 +9094,678 @@ Language=Chinese
 .
 Language=Taiwanese
 密碼不符合篩選器 DLL 的需求
+.
+
+MessageId=2709
+Severity=Success
+Facility=System
+Language=English
+Offline join completion information was not found.
+.
+Language=Polish
+Offline join completion information was not found.
+.
+Language=Romanian
+Offline join completion information was not found.
+.
+Language=Russian
+Offline join completion information was not found.
+.
+Language=Spanish
+Offline join completion information was not found.
+.
+Language=Turkish
+Offline join completion information was not found.
+.
+Language=Chinese
+Offline join completion information was not found.
+.
+Language=Taiwanese
+Offline join completion information was not found.
+.
+
+MessageId=2710
+Severity=Success
+Facility=System
+Language=English
+The offline join completion information was bad.
+.
+Language=Polish
+The offline join completion information was bad.
+.
+Language=Romanian
+The offline join completion information was bad.
+.
+Language=Russian
+The offline join completion information was bad.
+.
+Language=Spanish
+The offline join completion information was bad.
+.
+Language=Turkish
+The offline join completion information was bad.
+.
+Language=Chinese
+The offline join completion information was bad.
+.
+Language=Taiwanese
+The offline join completion information was bad.
+.
+
+MessageId=2711
+Severity=Success
+Facility=System
+Language=English
+Unable to create offline join information. Please ensure you have access to the specified path location and permissions to modify its contents. Running as an elevated administrator may be required.
+.
+Language=Polish
+Unable to create offline join information. Please ensure you have access to the specified path location and permissions to modify its contents. Running as an elevated administrator may be required.
+.
+Language=Romanian
+Unable to create offline join information. Please ensure you have access to the specified path location and permissions to modify its contents. Running as an elevated administrator may be required.
+.
+Language=Russian
+Unable to create offline join information. Please ensure you have access to the specified path location and permissions to modify its contents. Running as an elevated administrator may be required.
+.
+Language=Spanish
+Unable to create offline join information. Please ensure you have access to the specified path location and permissions to modify its contents. Running as an elevated administrator may be required.
+.
+Language=Turkish
+Unable to create offline join information. Please ensure you have access to the specified path location and permissions to modify its contents. Running as an elevated administrator may be required.
+.
+Language=Chinese
+Unable to create offline join information. Please ensure you have access to the specified path location and permissions to modify its contents. Running as an elevated administrator may be required.
+.
+Language=Taiwanese
+Unable to create offline join information. Please ensure you have access to the specified path location and permissions to modify its contents. Running as an elevated administrator may be required.
+.
+
+MessageId=2712
+Severity=Success
+Facility=System
+Language=English
+The domain join info being saved was incomplete or bad.
+.
+Language=Polish
+The domain join info being saved was incomplete or bad.
+.
+Language=Romanian
+The domain join info being saved was incomplete or bad.
+.
+Language=Russian
+The domain join info being saved was incomplete or bad.
+.
+Language=Spanish
+The domain join info being saved was incomplete or bad.
+.
+Language=Turkish
+The domain join info being saved was incomplete or bad.
+.
+Language=Chinese
+The domain join info being saved was incomplete or bad.
+.
+Language=Taiwanese
+The domain join info being saved was incomplete or bad.
+.
+
+MessageId=2713
+Severity=Success
+Facility=System
+Language=English
+Offline join operation successfully completed but a restart is needed.
+.
+Language=Polish
+Offline join operation successfully completed but a restart is needed.
+.
+Language=Romanian
+Offline join operation successfully completed but a restart is needed.
+.
+Language=Russian
+Offline join operation successfully completed but a restart is needed.
+.
+Language=Spanish
+Offline join operation successfully completed but a restart is needed.
+.
+Language=Turkish
+Offline join operation successfully completed but a restart is needed.
+.
+Language=Chinese
+Offline join operation successfully completed but a restart is needed.
+.
+Language=Taiwanese
+Offline join operation successfully completed but a restart is needed.
+.
+
+MessageId=2714
+Severity=Success
+Facility=System
+Language=English
+There was no offline join operation pending.
+.
+Language=Polish
+There was no offline join operation pending.
+.
+Language=Romanian
+There was no offline join operation pending.
+.
+Language=Russian
+There was no offline join operation pending.
+.
+Language=Spanish
+There was no offline join operation pending.
+.
+Language=Turkish
+There was no offline join operation pending.
+.
+Language=Chinese
+There was no offline join operation pending.
+.
+Language=Taiwanese
+There was no offline join operation pending.
+.
+
+MessageId=2715
+Severity=Success
+Facility=System
+Language=English
+Unable to set one or more requested machine or domain name values on the local computer.
+.
+Language=Polish
+Unable to set one or more requested machine or domain name values on the local computer.
+.
+Language=Romanian
+Unable to set one or more requested machine or domain name values on the local computer.
+.
+Language=Russian
+Unable to set one or more requested machine or domain name values on the local computer.
+.
+Language=Spanish
+Unable to set one or more requested machine or domain name values on the local computer.
+.
+Language=Turkish
+Unable to set one or more requested machine or domain name values on the local computer.
+.
+Language=Chinese
+Unable to set one or more requested machine or domain name values on the local computer.
+.
+Language=Taiwanese
+Unable to set one or more requested machine or domain name values on the local computer.
+.
+
+MessageId=2716
+Severity=Success
+Facility=System
+Language=English
+Could not verify the current machine's hostname against the saved value in the join completion information.
+.
+Language=Polish
+Could not verify the current machine's hostname against the saved value in the join completion information.
+.
+Language=Romanian
+Could not verify the current machine's hostname against the saved value in the join completion information.
+.
+Language=Russian
+Could not verify the current machine's hostname against the saved value in the join completion information.
+.
+Language=Spanish
+Could not verify the current machine's hostname against the saved value in the join completion information.
+.
+Language=Turkish
+Could not verify the current machine's hostname against the saved value in the join completion information.
+.
+Language=Chinese
+Could not verify the current machine's hostname against the saved value in the join completion information.
+.
+Language=Taiwanese
+Could not verify the current machine's hostname against the saved value in the join completion information.
+.
+
+MessageId=2717
+Severity=Success
+Facility=System
+Language=English
+Unable to load the specified offline registry hive. Please ensure you have access to the specified path location and permissions to modify its contents. Running as an elevated administrator may be required.
+.
+Language=Polish
+Unable to load the specified offline registry hive. Please ensure you have access to the specified path location and permissions to modify its contents. Running as an elevated administrator may be required.
+.
+Language=Romanian
+Unable to load the specified offline registry hive. Please ensure you have access to the specified path location and permissions to modify its contents. Running as an elevated administrator may be required.
+.
+Language=Russian
+Unable to load the specified offline registry hive. Please ensure you have access to the specified path location and permissions to modify its contents. Running as an elevated administrator may be required.
+.
+Language=Spanish
+Unable to load the specified offline registry hive. Please ensure you have access to the specified path location and permissions to modify its contents. Running as an elevated administrator may be required.
+.
+Language=Turkish
+Unable to load the specified offline registry hive. Please ensure you have access to the specified path location and permissions to modify its contents. Running as an elevated administrator may be required.
+.
+Language=Chinese
+Unable to load the specified offline registry hive. Please ensure you have access to the specified path location and permissions to modify its contents. Running as an elevated administrator may be required.
+.
+Language=Taiwanese
+Unable to load the specified offline registry hive. Please ensure you have access to the specified path location and permissions to modify its contents. Running as an elevated administrator may be required.
+.
+
+MessageId=2718
+Severity=Success
+Facility=System
+Language=English
+The minimum session security requirements for this operation were not met.
+.
+Language=Polish
+The minimum session security requirements for this operation were not met.
+.
+Language=Romanian
+The minimum session security requirements for this operation were not met.
+.
+Language=Russian
+The minimum session security requirements for this operation were not met.
+.
+Language=Spanish
+The minimum session security requirements for this operation were not met.
+.
+Language=Turkish
+The minimum session security requirements for this operation were not met.
+.
+Language=Chinese
+The minimum session security requirements for this operation were not met.
+.
+Language=Taiwanese
+The minimum session security requirements for this operation were not met.
+.
+
+MessageId=2719
+Severity=Success
+Facility=System
+Language=English
+Computer account provisioning blob version is not supported.
+.
+Language=Polish
+Computer account provisioning blob version is not supported.
+.
+Language=Romanian
+Computer account provisioning blob version is not supported.
+.
+Language=Russian
+Computer account provisioning blob version is not supported.
+.
+Language=Spanish
+Computer account provisioning blob version is not supported.
+.
+Language=Turkish
+Computer account provisioning blob version is not supported.
+.
+Language=Chinese
+Computer account provisioning blob version is not supported.
+.
+Language=Taiwanese
+Computer account provisioning blob version is not supported.
+.
+
+MessageId=2720
+Severity=Success
+Facility=System
+Language=English
+The specified domain controller does not meet the version requirement for this operation. Please select a domain controller capable of issuing claims.
+.
+Language=Polish
+The specified domain controller does not meet the version requirement for this operation. Please select a domain controller capable of issuing claims.
+.
+Language=Romanian
+The specified domain controller does not meet the version requirement for this operation. Please select a domain controller capable of issuing claims.
+.
+Language=Russian
+The specified domain controller does not meet the version requirement for this operation. Please select a domain controller capable of issuing claims.
+.
+Language=Spanish
+The specified domain controller does not meet the version requirement for this operation. Please select a domain controller capable of issuing claims.
+.
+Language=Turkish
+The specified domain controller does not meet the version requirement for this operation. Please select a domain controller capable of issuing claims.
+.
+Language=Chinese
+The specified domain controller does not meet the version requirement for this operation. Please select a domain controller capable of issuing claims.
+.
+Language=Taiwanese
+The specified domain controller does not meet the version requirement for this operation. Please select a domain controller capable of issuing claims.
+.
+
+MessageId=2721
+Severity=Success
+Facility=System
+Language=English
+This operation requires a domain controller which supports LDAP. Please select an LDAP-capable domain controller.
+.
+Language=Polish
+This operation requires a domain controller which supports LDAP. Please select an LDAP-capable domain controller.
+.
+Language=Romanian
+This operation requires a domain controller which supports LDAP. Please select an LDAP-capable domain controller.
+.
+Language=Russian
+This operation requires a domain controller which supports LDAP. Please select an LDAP-capable domain controller.
+.
+Language=Spanish
+This operation requires a domain controller which supports LDAP. Please select an LDAP-capable domain controller.
+.
+Language=Turkish
+This operation requires a domain controller which supports LDAP. Please select an LDAP-capable domain controller.
+.
+Language=Chinese
+This operation requires a domain controller which supports LDAP. Please select an LDAP-capable domain controller.
+.
+Language=Taiwanese
+This operation requires a domain controller which supports LDAP. Please select an LDAP-capable domain controller.
+.
+
+MessageId=2722
+Severity=Success
+Facility=System
+Language=English
+A domain controller which meets the version requirement for this operation could not be located. Please ensure that a domain controller capable of issuing claims is available.
+.
+Language=Polish
+A domain controller which meets the version requirement for this operation could not be located. Please ensure that a domain controller capable of issuing claims is available.
+.
+Language=Romanian
+A domain controller which meets the version requirement for this operation could not be located. Please ensure that a domain controller capable of issuing claims is available.
+.
+Language=Russian
+A domain controller which meets the version requirement for this operation could not be located. Please ensure that a domain controller capable of issuing claims is available.
+.
+Language=Spanish
+A domain controller which meets the version requirement for this operation could not be located. Please ensure that a domain controller capable of issuing claims is available.
+.
+Language=Turkish
+A domain controller which meets the version requirement for this operation could not be located. Please ensure that a domain controller capable of issuing claims is available.
+.
+Language=Chinese
+A domain controller which meets the version requirement for this operation could not be located. Please ensure that a domain controller capable of issuing claims is available.
+.
+Language=Taiwanese
+A domain controller which meets the version requirement for this operation could not be located. Please ensure that a domain controller capable of issuing claims is available.
+.
+
+MessageId=2723
+Severity=Success
+Facility=System
+Language=English
+The Windows version of the specified image does not support provisioning.
+.
+Language=Polish
+The Windows version of the specified image does not support provisioning.
+.
+Language=Romanian
+The Windows version of the specified image does not support provisioning.
+.
+Language=Russian
+The Windows version of the specified image does not support provisioning.
+.
+Language=Spanish
+The Windows version of the specified image does not support provisioning.
+.
+Language=Turkish
+The Windows version of the specified image does not support provisioning.
+.
+Language=Chinese
+The Windows version of the specified image does not support provisioning.
+.
+Language=Taiwanese
+The Windows version of the specified image does not support provisioning.
+.
+
+MessageId=2724
+Severity=Success
+Facility=System
+Language=English
+The machine name is blocked from joining the domain.
+.
+Language=Polish
+The machine name is blocked from joining the domain.
+.
+Language=Romanian
+The machine name is blocked from joining the domain.
+.
+Language=Russian
+The machine name is blocked from joining the domain.
+.
+Language=Spanish
+The machine name is blocked from joining the domain.
+.
+Language=Turkish
+The machine name is blocked from joining the domain.
+.
+Language=Chinese
+The machine name is blocked from joining the domain.
+.
+Language=Taiwanese
+The machine name is blocked from joining the domain.
+.
+
+MessageId=2725
+Severity=Success
+Facility=System
+Language=English
+The domain controller does not meet the version requirement for this operation. See http://go.microsoft.com/fwlink/?LinkId=294288 for more information.
+.
+Language=Polish
+The domain controller does not meet the version requirement for this operation. See http://go.microsoft.com/fwlink/?LinkId=294288 for more information.
+.
+Language=Romanian
+The domain controller does not meet the version requirement for this operation. See http://go.microsoft.com/fwlink/?LinkId=294288 for more information.
+.
+Language=Russian
+The domain controller does not meet the version requirement for this operation. See http://go.microsoft.com/fwlink/?LinkId=294288 for more information.
+.
+Language=Spanish
+The domain controller does not meet the version requirement for this operation. See http://go.microsoft.com/fwlink/?LinkId=294288 for more information.
+.
+Language=Turkish
+The domain controller does not meet the version requirement for this operation. See http://go.microsoft.com/fwlink/?LinkId=294288 for more information.
+.
+Language=Chinese
+The domain controller does not meet the version requirement for this operation. See http://go.microsoft.com/fwlink/?LinkId=294288 for more information.
+.
+Language=Taiwanese
+The domain controller does not meet the version requirement for this operation. See http://go.microsoft.com/fwlink/?LinkId=294288 for more information.
+.
+
+MessageId=2726
+Severity=Success
+Facility=System
+Language=English
+The local machine does not allow querying of LSA secrets in plain-text.
+.
+Language=Polish
+The local machine does not allow querying of LSA secrets in plain-text.
+.
+Language=Romanian
+The local machine does not allow querying of LSA secrets in plain-text.
+.
+Language=Russian
+The local machine does not allow querying of LSA secrets in plain-text.
+.
+Language=Spanish
+The local machine does not allow querying of LSA secrets in plain-text.
+.
+Language=Turkish
+The local machine does not allow querying of LSA secrets in plain-text.
+.
+Language=Chinese
+The local machine does not allow querying of LSA secrets in plain-text.
+.
+Language=Taiwanese
+The local machine does not allow querying of LSA secrets in plain-text.
+.
+
+MessageId=2727
+Severity=Success
+Facility=System
+Language=English
+Unable to leave the Azure AD domain that this machine is joined to. Check the event log for detailed error information.
+.
+Language=Polish
+Unable to leave the Azure AD domain that this machine is joined to. Check the event log for detailed error information.
+.
+Language=Romanian
+Unable to leave the Azure AD domain that this machine is joined to. Check the event log for detailed error information.
+.
+Language=Russian
+Unable to leave the Azure AD domain that this machine is joined to. Check the event log for detailed error information.
+.
+Language=Spanish
+Unable to leave the Azure AD domain that this machine is joined to. Check the event log for detailed error information.
+.
+Language=Turkish
+Unable to leave the Azure AD domain that this machine is joined to. Check the event log for detailed error information.
+.
+Language=Chinese
+Unable to leave the Azure AD domain that this machine is joined to. Check the event log for detailed error information.
+.
+Language=Taiwanese
+Unable to leave the Azure AD domain that this machine is joined to. Check the event log for detailed error information.
+.
+
+MessageId=2728
+Severity=Success
+Facility=System
+Language=English
+The host name could not be updated in the cloud directory. The event log has the details.
+.
+Language=Polish
+Unable to update hostname in Azure AD. Check the event log for detailed error information.
+.
+Language=Romanian
+Unable to update hostname in Azure AD. Check the event log for detailed error information.
+.
+Language=Russian
+Unable to update hostname in Azure AD. Check the event log for detailed error information.
+.
+Language=Spanish
+Unable to update hostname in Azure AD. Check the event log for detailed error information.
+.
+Language=Turkish
+Unable to update hostname in Azure AD. Check the event log for detailed error information.
+.
+Language=Chinese
+Unable to update hostname in Azure AD. Check the event log for detailed error information.
+.
+Language=Taiwanese
+Unable to update hostname in Azure AD. Check the event log for detailed error information.
+.
+
+MessageId=2729
+Severity=Success
+Facility=System
+Language=English
+Another device already uses this host name.
+.
+Language=Polish
+The hostname is already taken by another device.
+.
+Language=Romanian
+The hostname is already taken by another device.
+.
+Language=Russian
+The hostname is already taken by another device.
+.
+Language=Spanish
+The hostname is already taken by another device.
+.
+Language=Turkish
+The hostname is already taken by another device.
+.
+Language=Chinese
+The hostname is already taken by another device.
+.
+Language=Taiwanese
+The hostname is already taken by another device.
+.
+
+MessageId=2730
+Severity=Success
+Facility=System
+Language=English
+The host name has too many characters.
+.
+Language=Polish
+The hostname is too long.
+.
+Language=Romanian
+The hostname is too long.
+.
+Language=Russian
+The hostname is too long.
+.
+Language=Spanish
+The hostname is too long.
+.
+Language=Turkish
+The hostname is too long.
+.
+Language=Chinese
+The hostname is too long.
+.
+Language=Taiwanese
+The hostname is too long.
+.
+
+MessageId=2731
+Severity=Success
+Facility=System
+Language=English
+The device was given more host names than it can have.
+.
+Language=Polish
+Too many hostnames specified for the device.
+.
+Language=Romanian
+Too many hostnames specified for the device.
+.
+Language=Russian
+Too many hostnames specified for the device.
+.
+Language=Spanish
+Too many hostnames specified for the device.
+.
+Language=Turkish
+Too many hostnames specified for the device.
+.
+Language=Chinese
+Too many hostnames specified for the device.
+.
+Language=Taiwanese
+Too many hostnames specified for the device.
+.
+
+MessageId=2732
+Severity=Success
+Facility=System
+Language=English
+The directory already has an account with this name, and a security policy forbids using it again.
+.
+Language=Polish
+An account with the same name exists in Active Directory. Re-using the account was blocked by security policy.
+.
+Language=Romanian
+An account with the same name exists in Active Directory. Re-using the account was blocked by security policy.
+.
+Language=Russian
+An account with the same name exists in Active Directory. Re-using the account was blocked by security policy.
+.
+Language=Spanish
+An account with the same name exists in Active Directory. Re-using the account was blocked by security policy.
+.
+Language=Turkish
+An account with the same name exists in Active Directory. Re-using the account was blocked by security policy.
+.
+Language=Chinese
+An account with the same name exists in Active Directory. Re-using the account was blocked by security policy.
+.
+Language=Taiwanese
+An account with the same name exists in Active Directory. Re-using the account was blocked by security policy.
 .
 
 MessageId=2999
@@ -9671,7 +10432,7 @@ Severity=Success
 Facility=System
 SymbolicName=ALERT_3026
 Language=English
-A disk error occurred on the HPFS volume in drive %1.\n
+A disk error occurred on the HPFS volume in drive %1.
 The error occurred while processing a remote request.
 .
 Language=Polish
@@ -9679,19 +10440,19 @@ Na woluminie HPFS w stacji %1 wystąpił błąd.\n
 Błąd wystąpił podczas przetwarzania zdalnego żądania.
 .
 Language=Romanian
-A disk error occurred on the HPFS volume in drive %1.\n
+A disk error occurred on the HPFS volume in drive %1.
 The error occurred while processing a remote request.
 .
 Language=Russian
-A disk error occurred on the HPFS volume in drive %1.\n
+A disk error occurred on the HPFS volume in drive %1.
 The error occurred while processing a remote request.
 .
 Language=Spanish
-A disk error occurred on the HPFS volume in drive %1.\n
+A disk error occurred on the HPFS volume in drive %1.
 The error occurred while processing a remote request.
 .
 Language=Turkish
-A disk error occurred on the HPFS volume in drive %1.\n
+A disk error occurred on the HPFS volume in drive %1.
 The error occurred while processing a remote request.
 .
 Language=Chinese
@@ -9710,10 +10471,11 @@ Severity=Success
 Facility=System
 SymbolicName=ALERT_3027
 Language=English
-The user accounts database (NET.ACC) is corrupted.  The local security\n
-system is replacing the corrupted NET.ACC with the backup\n
-made on %1 at %2.\n
-Any updates made to the database after this time are lost.\n
+The user accounts database (NET.ACC) is corrupted.  The local security
+system is replacing the corrupted NET.ACC with the backup
+made on %1 at %2.
+Any updates made to the database after this time are lost.
+
 .
 Language=Polish
 Baza danych o kontach użytkowników (NET.ACC) jest uszkodzona. Lokalny system\n
@@ -9722,28 +10484,32 @@ wykonaną w dniu %1 o godzinie %2.\n
 Wszelkie zmiany aktualizujące dokonane później w bazie danych zostaną utracone.\n
 .
 Language=Romanian
-The user accounts database (NET.ACC) is corrupted.  The local security\n
-system is replacing the corrupted NET.ACC with the backup\n
-made on %1 at %2.\n
-Any updates made to the database after this time are lost.\n
+The user accounts database (NET.ACC) is corrupted.  The local security
+system is replacing the corrupted NET.ACC with the backup
+made on %1 at %2.
+Any updates made to the database after this time are lost.
+
 .
 Language=Russian
-The user accounts database (NET.ACC) is corrupted.  The local security\n
-system is replacing the corrupted NET.ACC with the backup\n
-made on %1 at %2.\n
-Any updates made to the database after this time are lost.\n
+The user accounts database (NET.ACC) is corrupted.  The local security
+system is replacing the corrupted NET.ACC with the backup
+made on %1 at %2.
+Any updates made to the database after this time are lost.
+
 .
 Language=Spanish
-The user accounts database (NET.ACC) is corrupted.  The local security\n
-system is replacing the corrupted NET.ACC with the backup\n
-made on %1 at %2.\n
-Any updates made to the database after this time are lost.\n
+The user accounts database (NET.ACC) is corrupted.  The local security
+system is replacing the corrupted NET.ACC with the backup
+made on %1 at %2.
+Any updates made to the database after this time are lost.
+
 .
 Language=Turkish
-The user accounts database (NET.ACC) is corrupted.  The local security\n
-system is replacing the corrupted NET.ACC with the backup\n
-made on %1 at %2.\n
-Any updates made to the database after this time are lost.\n
+The user accounts database (NET.ACC) is corrupted.  The local security
+system is replacing the corrupted NET.ACC with the backup
+made on %1 at %2.
+Any updates made to the database after this time are lost.
+
 .
 Language=Chinese
 用户帐户数据库（NET.ACC）已损坏。本地安全
@@ -9771,10 +10537,11 @@ Severity=Success
 Facility=System
 SymbolicName=ALERT_3028
 Language=English
-The user accounts database (NET.ACC) is missing. The local\n
-security system is restoring the backup database\n
-made on %1 at %2.\n
-Any updates made to the database after this time are lost.\n
+The user accounts database (NET.ACC) is missing. The local
+security system is restoring the backup database
+made on %1 at %2.
+Any updates made to the database after this time are lost.
+
 .
 Language=Polish
 Brak bazy danych o kontach użytkowników (NET.ACC). Lokalny system\n
@@ -9783,28 +10550,32 @@ wykonaną w dniu %1 o godzinie %2.\n
 Wszelkie zmiany aktualizujące dokonane później w bazie danych zostaną utracone.\n
 .
 Language=Romanian
-The user accounts database (NET.ACC) is missing. The local\n
-security system is restoring the backup database\n
-made on %1 at %2.\n
-Any updates made to the database after this time are lost.\n
+The user accounts database (NET.ACC) is missing. The local
+security system is restoring the backup database
+made on %1 at %2.
+Any updates made to the database after this time are lost.
+
 .
 Language=Russian
-The user accounts database (NET.ACC) is missing. The local\n
-security system is restoring the backup database\n
-made on %1 at %2.\n
-Any updates made to the database after this time are lost.\n
+The user accounts database (NET.ACC) is missing. The local
+security system is restoring the backup database
+made on %1 at %2.
+Any updates made to the database after this time are lost.
+
 .
 Language=Spanish
-The user accounts database (NET.ACC) is missing. The local\n
-security system is restoring the backup database\n
-made on %1 at %2.\n
-Any updates made to the database after this time are lost.\n
+The user accounts database (NET.ACC) is missing. The local
+security system is restoring the backup database
+made on %1 at %2.
+Any updates made to the database after this time are lost.
+
 .
 Language=Turkish
-The user accounts database (NET.ACC) is missing. The local\n
-security system is restoring the backup database\n
-made on %1 at %2.\n
-Any updates made to the database after this time are lost.\n
+The user accounts database (NET.ACC) is missing. The local
+security system is restoring the backup database
+made on %1 at %2.
+Any updates made to the database after this time are lost.
+
 .
 Language=Chinese
 找不到用户帐户数据库（NET.ACC）。本地
@@ -9832,10 +10603,12 @@ Severity=Success
 Facility=System
 SymbolicName=ALERT_3029
 Language=English
-Local security could not be started because the user accounts database\n
-(NET.ACC) was missing or corrupted, and no usable backup\n
-database was present.\n\n
-THE SYSTEM IS NOT SECURE.\n"
+Local security could not be started because the user accounts database
+(NET.ACC) was missing or corrupted, and no usable backup
+database was present.
+
+THE SYSTEM IS NOT SECURE.
+
 .
 Language=Polish
 Nie można uruchomić lokalnego systemu zabezpieczeń, ponieważ brak\n
@@ -9844,28 +10617,36 @@ a nie ma zdatnej do użytku kopii zapasowej.\n\n
 SYSTEM NIE JEST BEZPIECZNY.\n"
 .
 Language=Romanian
-Local security could not be started because the user accounts database\n
-(NET.ACC) was missing or corrupted, and no usable backup\n
-database was present.\n\n
-THE SYSTEM IS NOT SECURE.\n"
+Local security could not be started because the user accounts database
+(NET.ACC) was missing or corrupted, and no usable backup
+database was present.
+
+THE SYSTEM IS NOT SECURE.
+
 .
 Language=Russian
-Local security could not be started because the user accounts database\n
-(NET.ACC) was missing or corrupted, and no usable backup\n
-database was present.\n\n
-THE SYSTEM IS NOT SECURE.\n"
+Local security could not be started because the user accounts database
+(NET.ACC) was missing or corrupted, and no usable backup
+database was present.
+
+THE SYSTEM IS NOT SECURE.
+
 .
 Language=Spanish
-Local security could not be started because the user accounts database\n
-(NET.ACC) was missing or corrupted, and no usable backup\n
-database was present.\n\n
-THE SYSTEM IS NOT SECURE.\n"
+Local security could not be started because the user accounts database
+(NET.ACC) was missing or corrupted, and no usable backup
+database was present.
+
+THE SYSTEM IS NOT SECURE.
+
 .
 Language=Turkish
-Local security could not be started because the user accounts database\n
-(NET.ACC) was missing or corrupted, and no usable backup\n
-database was present.\n\n
-THE SYSTEM IS NOT SECURE.\n"
+Local security could not be started because the user accounts database
+(NET.ACC) was missing or corrupted, and no usable backup
+database was present.
+
+THE SYSTEM IS NOT SECURE.
+
 .
 Language=Chinese
 无法启动本地安全，因为用户帐户数据库
@@ -9895,7 +10676,7 @@ Severity=Success
 Facility=System
 SymbolicName=ALERT_3030
 Language=English
-The server cannot export directory %1, to client %2.\n
+The server cannot export directory %1, to client %2.
 It is exported from another server.
 .
 Language=Polish
@@ -9903,19 +10684,19 @@ Serwer nie może wyeksportować katalogu %1 do klienta %2.\n
 Katalog ten jest eksportowany z innego serwera.
 .
 Language=Romanian
-The server cannot export directory %1, to client %2.\n
+The server cannot export directory %1, to client %2.
 It is exported from another server.
 .
 Language=Russian
-The server cannot export directory %1, to client %2.\n
+The server cannot export directory %1, to client %2.
 It is exported from another server.
 .
 Language=Spanish
-The server cannot export directory %1, to client %2.\n
+The server cannot export directory %1, to client %2.
 It is exported from another server.
 .
 Language=Turkish
-The server cannot export directory %1, to client %2.\n
+The server cannot export directory %1, to client %2.
 It is exported from another server.
 .
 Language=Chinese
@@ -9934,7 +10715,7 @@ Severity=Success
 Facility=System
 SymbolicName=ALERT_3031
 Language=English
-The replication server could not update directory %2 from the source\n
+The replication server could not update directory %2 from the source
 on %3 due to error %1.
 .
 Language=Polish
@@ -9942,19 +10723,19 @@ Serwer replikacji nie mógł zaktualizować katalogu %2 ze źródła\n
 na %3 z powodu błędu %1.
 .
 Language=Romanian
-The replication server could not update directory %2 from the source\n
+The replication server could not update directory %2 from the source
 on %3 due to error %1.
 .
 Language=Russian
-The replication server could not update directory %2 from the source\n
+The replication server could not update directory %2 from the source
 on %3 due to error %1.
 .
 Language=Spanish
-The replication server could not update directory %2 from the source\n
+The replication server could not update directory %2 from the source
 on %3 due to error %1.
 .
 Language=Turkish
-The replication server could not update directory %2 from the source\n
+The replication server could not update directory %2 from the source
 on %3 due to error %1.
 .
 Language=Chinese
@@ -9973,7 +10754,7 @@ Severity=Success
 Facility=System
 SymbolicName=ALERT_3032
 Language=English
-Master %1 did not send an update notice for directory %2 at the expected\n
+Master %1 did not send an update notice for directory %2 at the expected
 time.
 .
 Language=Polish
@@ -9981,19 +10762,19 @@ Serwer główny %1 nie wysłał powiadomienia aktualizującego dla katalogu %2\n
 w oczekiwanym czasie.
 .
 Language=Romanian
-Master %1 did not send an update notice for directory %2 at the expected\n
+Master %1 did not send an update notice for directory %2 at the expected
 time.
 .
 Language=Russian
-Master %1 did not send an update notice for directory %2 at the expected\n
+Master %1 did not send an update notice for directory %2 at the expected
 time.
 .
 Language=Spanish
-Master %1 did not send an update notice for directory %2 at the expected\n
+Master %1 did not send an update notice for directory %2 at the expected
 time.
 .
 Language=Turkish
-Master %1 did not send an update notice for directory %2 at the expected\n
+Master %1 did not send an update notice for directory %2 at the expected
 time.
 .
 Language=Chinese
@@ -10070,7 +10851,7 @@ Severity=Success
 Facility=System
 SymbolicName=ALERT_3035
 Language=English
-Failed to authenticate with %2, a Windows NT or Windows 2000 Domain Controller for\n
+Failed to authenticate with %2, a Windows Domain Controller for
 domain %1.
 .
 Language=Polish
@@ -10078,19 +10859,19 @@ Nie powiodło się uwierzytelnienie przez %2 - kontroler domeny Windows NT lub W
 dla domeny %1.
 .
 Language=Romanian
-Failed to authenticate with %2, a Windows NT or Windows 2000 Domain Controller for\n
+Failed to authenticate with %2, a Windows Domain Controller for
 domain %1.
 .
 Language=Russian
-Failed to authenticate with %2, a Windows NT or Windows 2000 Domain Controller for\n
+Failed to authenticate with %2, a Windows Domain Controller for
 domain %1.
 .
 Language=Spanish
-Failed to authenticate with %2, a Windows NT or Windows 2000 Domain Controller for\n
+Failed to authenticate with %2, a Windows Domain Controller for
 domain %1.
 .
 Language=Turkish
-Failed to authenticate with %2, a Windows NT or Windows 2000 Domain Controller for\n
+Failed to authenticate with %2, a Windows Domain Controller for
 domain %1.
 .
 Language=Chinese
@@ -10167,7 +10948,7 @@ Severity=Success
 Facility=System
 SymbolicName=ALERT_3038
 Language=English
-Replicator could not access %2\n
+Replicator could not access %2
 on %3 due to system error %1.
 .
 Language=Polish
@@ -10175,19 +10956,19 @@ Replikator nie uzyskał dostępu do %2\n
 na %3 z powodu błędu systemu %1.
 .
 Language=Romanian
-Replicator could not access %2\n
+Replicator could not access %2
 on %3 due to system error %1.
 .
 Language=Russian
-Replicator could not access %2\n
+Replicator could not access %2
 on %3 due to system error %1.
 .
 Language=Spanish
-Replicator could not access %2\n
+Replicator could not access %2
 on %3 due to system error %1.
 .
 Language=Turkish
-Replicator could not access %2\n
+Replicator could not access %2
 on %3 due to system error %1.
 .
 Language=Chinese
@@ -10264,7 +11045,7 @@ Severity=Success
 Facility=System
 SymbolicName=ALERT_3041
 Language=English
-The replicator cannot update directory %1. It has tree integrity\n
+The replicator cannot update directory %1. It has tree integrity
 and is the current directory for some process.
 .
 Language=Polish
@@ -10272,19 +11053,19 @@ Replikator nie może zaktualizować katalogu %1. Ma on integralność drzewa\n
 i jest katalogiem bieżącym dla pewnego procesu.
 .
 Language=Romanian
-The replicator cannot update directory %1. It has tree integrity\n
+The replicator cannot update directory %1. It has tree integrity
 and is the current directory for some process.
 .
 Language=Russian
-The replicator cannot update directory %1. It has tree integrity\n
+The replicator cannot update directory %1. It has tree integrity
 and is the current directory for some process.
 .
 Language=Spanish
-The replicator cannot update directory %1. It has tree integrity\n
+The replicator cannot update directory %1. It has tree integrity
 and is the current directory for some process.
 .
 Language=Turkish
-The replicator cannot update directory %1. It has tree integrity\n
+The replicator cannot update directory %1. It has tree integrity
 and is the current directory for some process.
 .
 Language=Chinese
@@ -10361,7 +11142,7 @@ Severity=Success
 Facility=System
 SymbolicName=ALERT_3046
 Language=English
-Cannot log on. User is currently logged on and argument TRYUSER\n
+Cannot log on. User is currently logged on and argument TRYUSER
 is set to NO.
 .
 Language=Polish
@@ -10369,19 +11150,19 @@ Nie można się zalogować. Użytkownik jest obecnie zalogowany, a argument TRYU
 ma wartość NO.
 .
 Language=Romanian
-Cannot log on. User is currently logged on and argument TRYUSER\n
+Cannot log on. User is currently logged on and argument TRYUSER
 is set to NO.
 .
 Language=Russian
-Cannot log on. User is currently logged on and argument TRYUSER\n
+Cannot log on. User is currently logged on and argument TRYUSER
 is set to NO.
 .
 Language=Spanish
-Cannot log on. User is currently logged on and argument TRYUSER\n
+Cannot log on. User is currently logged on and argument TRYUSER
 is set to NO.
 .
 Language=Turkish
-Cannot log on. User is currently logged on and argument TRYUSER\n
+Cannot log on. User is currently logged on and argument TRYUSER
 is set to NO.
 .
 Language=Chinese
@@ -10531,28 +11312,28 @@ Severity=Success
 Facility=System
 SymbolicName=SERVICE_UIC_BADPARMVAL
 Language=English
-The Registry or the information you just typed includes an illegal\n
-value for \"%1\".
+The Registry or the information you just typed includes an illegal
+value for "%1".
 .
 Language=Polish
 Rejestr albo wpisane właśnie dane zawierają niedozwoloną\n
 wartość dla \"%1\".
 .
 Language=Romanian
-The Registry or the information you just typed includes an illegal\n
-value for \"%1\".
+The Registry or the information you just typed includes an illegal
+value for "%1".
 .
 Language=Russian
-The Registry or the information you just typed includes an illegal\n
-value for \"%1\".
+The Registry or the information you just typed includes an illegal
+value for "%1".
 .
 Language=Spanish
-The Registry or the information you just typed includes an illegal\n
-value for \"%1\".
+The Registry or the information you just typed includes an illegal
+value for "%1".
 .
 Language=Turkish
-The Registry or the information you just typed includes an illegal\n
-value for \"%1\".
+The Registry or the information you just typed includes an illegal
+value for "%1".
 .
 Language=Chinese
 注册表或您刚键入的信息中包含 \"%1\" 的
@@ -10570,22 +11351,27 @@ Severity=Success
 Facility=System
 SymbolicName=SERVICE_UIC_MISSPARM
 Language=English
-The required parameter was not provided on the command\nline or in the configuration file.
+The required parameter was not provided on the command
+line or in the configuration file.
 .
 Language=Polish
 Nie podano wymaganego parametru w wierszu polecenia\nani w pliku konfiguracyjnym.
 .
 Language=Romanian
-The required parameter was not provided on the command\nline or in the configuration file.
+The required parameter was not provided on the command
+line or in the configuration file.
 .
 Language=Russian
-The required parameter was not provided on the command\nline or in the configuration file.
+The required parameter was not provided on the command
+line or in the configuration file.
 .
 Language=Spanish
-The required parameter was not provided on the command\nline or in the configuration file.
+The required parameter was not provided on the command
+line or in the configuration file.
 .
 Language=Turkish
-The required parameter was not provided on the command\nline or in the configuration file.
+The required parameter was not provided on the command
+line or in the configuration file.
 .
 Language=Chinese
 未在命令行或配置文件中\n提供所需的参数。
@@ -10599,22 +11385,22 @@ Severity=Success
 Facility=System
 SymbolicName=SERVICE_UIC_UNKPARM
 Language=English
-LAN Manager does not recognize \"%1\" as a valid option.
+LAN Manager does not recognize "%1" as a valid option.
 .
 Language=Polish
 LAN Manager nie rozpoznaje \"%1\" jako prawidłowej opcji.
 .
 Language=Romanian
-LAN Manager does not recognize \"%1\" as a valid option.
+LAN Manager does not recognize "%1" as a valid option.
 .
 Language=Russian
-LAN Manager does not recognize \"%1\" as a valid option.
+LAN Manager does not recognize "%1" as a valid option.
 .
 Language=Spanish
-LAN Manager does not recognize \"%1\" as a valid option.
+LAN Manager does not recognize "%1" as a valid option.
 .
 Language=Turkish
-LAN Manager does not recognize \"%1\" as a valid option.
+LAN Manager does not recognize "%1" as a valid option.
 .
 Language=Chinese
 LAN Manager 无法将 \"%1\" 识别为有效选项。
@@ -11498,7 +12284,7 @@ Severity=Success
 Facility=System
 SymbolicName=SERVICE_UIC_M_ADDPAK
 Language=English
-ADDPAK file is corrupted.  Delete LANMAN\\NETPROG\\ADDPAK.SER\n
+ADDPAK file is corrupted.  Delete LANMAN\NETPROG\ADDPAK.SER
 and reapply all ADDPAKs.
 .
 Language=Polish
@@ -11506,19 +12292,19 @@ Plik ADDPAK jest uszkodzony. Usuń plik LANMAN\\NETPROG\\ADDPAK.SER\n
 i ponownie zastosuj wszystkie elementy ADDPAK.
 .
 Language=Romanian
-ADDPAK file is corrupted.  Delete LANMAN\\NETPROG\\ADDPAK.SER\n
+ADDPAK file is corrupted.  Delete LANMAN\NETPROG\ADDPAK.SER
 and reapply all ADDPAKs.
 .
 Language=Russian
-ADDPAK file is corrupted.  Delete LANMAN\\NETPROG\\ADDPAK.SER\n
+ADDPAK file is corrupted.  Delete LANMAN\NETPROG\ADDPAK.SER
 and reapply all ADDPAKs.
 .
 Language=Spanish
-ADDPAK file is corrupted.  Delete LANMAN\\NETPROG\\ADDPAK.SER\n
+ADDPAK file is corrupted.  Delete LANMAN\NETPROG\ADDPAK.SER
 and reapply all ADDPAKs.
 .
 Language=Turkish
-ADDPAK file is corrupted.  Delete LANMAN\\NETPROG\\ADDPAK.SER\n
+ADDPAK file is corrupted.  Delete LANMAN\NETPROG\ADDPAK.SER
 and reapply all ADDPAKs.
 .
 Language=Chinese
@@ -11653,8 +12439,8 @@ Severity=Success
 Facility=System
 SymbolicName=SERVICE_UIC_M_UAS_INVALID_ROLE
 Language=English
-This computer is configured as a member of a workgroup, not as\n
-a member of a domain. The Netlogon service does not need to run in this\n
+This computer is configured as a member of a workgroup, not as
+a member of a domain. The Netlogon service does not need to run in this
 configuration.
 .
 Language=Polish
@@ -11663,23 +12449,23 @@ domeny. W tej konfiguracji usługa Netlogon nie musi być\n
 uruchamiana.
 .
 Language=Romanian
-This computer is configured as a member of a workgroup, not as\n
-a member of a domain. The Netlogon service does not need to run in this\n
+This computer is configured as a member of a workgroup, not as
+a member of a domain. The Netlogon service does not need to run in this
 configuration.
 .
 Language=Russian
-This computer is configured as a member of a workgroup, not as\n
-a member of a domain. The Netlogon service does not need to run in this\n
+This computer is configured as a member of a workgroup, not as
+a member of a domain. The Netlogon service does not need to run in this
 configuration.
 .
 Language=Spanish
-This computer is configured as a member of a workgroup, not as\n
-a member of a domain. The Netlogon service does not need to run in this\n
+This computer is configured as a member of a workgroup, not as
+a member of a domain. The Netlogon service does not need to run in this
 configuration.
 .
 Language=Turkish
-This computer is configured as a member of a workgroup, not as\n
-a member of a domain. The Netlogon service does not need to run in this\n
+This computer is configured as a member of a workgroup, not as
+a member of a domain. The Netlogon service does not need to run in this
 configuration.
 .
 Language=Chinese
@@ -11731,8 +12517,8 @@ Severity=Success
 Facility=System
 SymbolicName=SERVICE_UIC_M_NETLOGON_DC_CFLCT
 Language=English
-This computer is configured to be the primary domain controller of its domain.\n
-However, the computer %1 is currently claiming to be the primary domain controller\n
+This computer is configured to be the primary domain controller of its domain.
+However, the computer %1 is currently claiming to be the primary domain controller
 of the domain.
 .
 Language=Polish
@@ -11741,23 +12527,23 @@ w swojej własnej domenie. Jednakże obecnie komputer %1 jest zatwierdzony jako 
 w domenie.
 .
 Language=Romanian
-This computer is configured to be the primary domain controller of its domain.\n
-However, the computer %1 is currently claiming to be the primary domain controller\n
+This computer is configured to be the primary domain controller of its domain.
+However, the computer %1 is currently claiming to be the primary domain controller
 of the domain.
 .
 Language=Russian
-This computer is configured to be the primary domain controller of its domain.\n
-However, the computer %1 is currently claiming to be the primary domain controller\n
+This computer is configured to be the primary domain controller of its domain.
+However, the computer %1 is currently claiming to be the primary domain controller
 of the domain.
 .
 Language=Spanish
-This computer is configured to be the primary domain controller of its domain.\n
-However, the computer %1 is currently claiming to be the primary domain controller\n
+This computer is configured to be the primary domain controller of its domain.
+However, the computer %1 is currently claiming to be the primary domain controller
 of the domain.
 .
 Language=Turkish
-This computer is configured to be the primary domain controller of its domain.\n
-However, the computer %1 is currently claiming to be the primary domain controller\n
+This computer is configured to be the primary domain controller of its domain.
+However, the computer %1 is currently claiming to be the primary domain controller
 of the domain.
 .
 Language=Chinese
@@ -11901,22 +12687,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Unable_To_Lock_Segment
 Language=English
-The service failed to obtain a long-term lock on the\nsegment for network control blocks (NCBs). The error code is the data.
+The service failed to obtain a long-term lock on the
+segment for network control blocks (NCBs). The error code is the data.
 .
 Language=Polish
 Nie powiodło się uzyskanie przez usługę długoterminowej blokady\nsegmentu dla bloków sterowania siecią (NCB). Przedstawione dane to kod błędu.
 .
 Language=Romanian
-The service failed to obtain a long-term lock on the\nsegment for network control blocks (NCBs). The error code is the data.
+The service failed to obtain a long-term lock on the
+segment for network control blocks (NCBs). The error code is the data.
 .
 Language=Russian
-The service failed to obtain a long-term lock on the\nsegment for network control blocks (NCBs). The error code is the data.
+The service failed to obtain a long-term lock on the
+segment for network control blocks (NCBs). The error code is the data.
 .
 Language=Spanish
-The service failed to obtain a long-term lock on the\nsegment for network control blocks (NCBs). The error code is the data.
+The service failed to obtain a long-term lock on the
+segment for network control blocks (NCBs). The error code is the data.
 .
 Language=Turkish
-The service failed to obtain a long-term lock on the\nsegment for network control blocks (NCBs). The error code is the data.
+The service failed to obtain a long-term lock on the
+segment for network control blocks (NCBs). The error code is the data.
 .
 Language=Chinese
 服务无法获取网络控制块 (NCB) \n段的长期锁定。数据即为错误代码。
@@ -11930,22 +12721,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Unable_To_Unlock_Segment
 Language=English
-The service failed to release the long-term lock on the\nsegment for network control blocks (NCBs). The error code is the data.
+The service failed to release the long-term lock on the
+segment for network control blocks (NCBs). The error code is the data.
 .
 Language=Polish
 Nie powiodło się zwolnienie przez usługę długoterminowej blokady\nsegmentu dla bloków sterowania siecią (NCB). Przedstawione dane to kod błędu.
 .
 Language=Romanian
-The service failed to release the long-term lock on the\nsegment for network control blocks (NCBs). The error code is the data.
+The service failed to release the long-term lock on the
+segment for network control blocks (NCBs). The error code is the data.
 .
 Language=Russian
-The service failed to release the long-term lock on the\nsegment for network control blocks (NCBs). The error code is the data.
+The service failed to release the long-term lock on the
+segment for network control blocks (NCBs). The error code is the data.
 .
 Language=Spanish
-The service failed to release the long-term lock on the\nsegment for network control blocks (NCBs). The error code is the data.
+The service failed to release the long-term lock on the
+segment for network control blocks (NCBs). The error code is the data.
 .
 Language=Turkish
-The service failed to release the long-term lock on the\nsegment for network control blocks (NCBs). The error code is the data.
+The service failed to release the long-term lock on the
+segment for network control blocks (NCBs). The error code is the data.
 .
 Language=Chinese
 服务无法释放网络控制块 (NCB) \n段的长期锁定。数据即为错误代码。
@@ -11959,22 +12755,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Uninstall_Service
 Language=English
-There was an error stopping service %1.\nThe error code from NetServiceControl is the data.
+There was an error stopping service %1.
+The error code from NetServiceControl is the data.
 .
 Language=Polish
 Podczas zatrzymywania usługi %1 wystąpił błąd.\nPrzedstawione dane to kod błędu z NetServiceControl.
 .
 Language=Romanian
-There was an error stopping service %1.\nThe error code from NetServiceControl is the data.
+There was an error stopping service %1.
+The error code from NetServiceControl is the data.
 .
 Language=Russian
-There was an error stopping service %1.\nThe error code from NetServiceControl is the data.
+There was an error stopping service %1.
+The error code from NetServiceControl is the data.
 .
 Language=Spanish
-There was an error stopping service %1.\nThe error code from NetServiceControl is the data.
+There was an error stopping service %1.
+The error code from NetServiceControl is the data.
 .
 Language=Turkish
-There was an error stopping service %1.\nThe error code from NetServiceControl is the data.
+There was an error stopping service %1.
+The error code from NetServiceControl is the data.
 .
 Language=Chinese
 停止服务 %1 时出错。\n数据即为来自 NetServiceControl 的错误代码。
@@ -11988,22 +12789,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Init_Exec_Fail
 Language=English
-Initialization failed because of a system execution failure on\npath %1. The system error code is the data.
+Initialization failed because of a system execution failure on
+path %1. The system error code is the data.
 .
 Language=Polish
 Zainicjowanie nie powiodło się, ponieważ wystąpił systemowy błąd wykonywania na\nścieżce %1. Przedstawione dane to kod błędu systemowego.
 .
 Language=Romanian
-Initialization failed because of a system execution failure on\npath %1. The system error code is the data.
+Initialization failed because of a system execution failure on
+path %1. The system error code is the data.
 .
 Language=Russian
-Initialization failed because of a system execution failure on\npath %1. The system error code is the data.
+Initialization failed because of a system execution failure on
+path %1. The system error code is the data.
 .
 Language=Spanish
-Initialization failed because of a system execution failure on\npath %1. The system error code is the data.
+Initialization failed because of a system execution failure on
+path %1. The system error code is the data.
 .
 Language=Turkish
-Initialization failed because of a system execution failure on\npath %1. The system error code is the data.
+Initialization failed because of a system execution failure on
+path %1. The system error code is the data.
 .
 Language=Chinese
 初始化失败，因为在路径 %1 上发生\n系统执行失败。数据即为系统错误代码。
@@ -12075,22 +12881,42 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Ioctl_Error
 Language=English
-A DosDevIoctl or DosFsCtl to NETWKSTA.SYS failed.\nThe data shown is in this format:\nDWORD  approx CS:IP of call to ioctl or fsctl\nWORD   error code\nWORD   ioctl or fsctl number
+A DosDevIoctl or DosFsCtl to NETWKSTA.SYS failed.
+The data shown is in this format:
+DWORD  approx CS:IP of call to ioctl or fsctl
+WORD   error code
+WORD   ioctl or fsctl number
 .
 Language=Polish
 Operacja DosDevIoctl lub DosFsCtl na NETWKSTA.SYS nie powiodła się.\nDane są przedstawiane w następującym formacie:\nDWORD  w przybliżeniu CS:IP wywołania do ioctl lub fsctl\nWORD   kod błędu\nWORD   numer ioctl lub fsctl
 .
 Language=Romanian
-A DosDevIoctl or DosFsCtl to NETWKSTA.SYS failed.\nThe data shown is in this format:\nDWORD  approx CS:IP of call to ioctl or fsctl\nWORD   error code\nWORD   ioctl or fsctl number
+A DosDevIoctl or DosFsCtl to NETWKSTA.SYS failed.
+The data shown is in this format:
+DWORD  approx CS:IP of call to ioctl or fsctl
+WORD   error code
+WORD   ioctl or fsctl number
 .
 Language=Russian
-A DosDevIoctl or DosFsCtl to NETWKSTA.SYS failed.\nThe data shown is in this format:\nDWORD  approx CS:IP of call to ioctl or fsctl\nWORD   error code\nWORD   ioctl or fsctl number
+A DosDevIoctl or DosFsCtl to NETWKSTA.SYS failed.
+The data shown is in this format:
+DWORD  approx CS:IP of call to ioctl or fsctl
+WORD   error code
+WORD   ioctl or fsctl number
 .
 Language=Spanish
-A DosDevIoctl or DosFsCtl to NETWKSTA.SYS failed.\nThe data shown is in this format:\nDWORD  approx CS:IP of call to ioctl or fsctl\nWORD   error code\nWORD   ioctl or fsctl number
+A DosDevIoctl or DosFsCtl to NETWKSTA.SYS failed.
+The data shown is in this format:
+DWORD  approx CS:IP of call to ioctl or fsctl
+WORD   error code
+WORD   ioctl or fsctl number
 .
 Language=Turkish
-A DosDevIoctl or DosFsCtl to NETWKSTA.SYS failed.\nThe data shown is in this format:\nDWORD  approx CS:IP of call to ioctl or fsctl\nWORD   error code\nWORD   ioctl or fsctl number
+A DosDevIoctl or DosFsCtl to NETWKSTA.SYS failed.
+The data shown is in this format:
+DWORD  approx CS:IP of call to ioctl or fsctl
+WORD   error code
+WORD   ioctl or fsctl number
 .
 Language=Chinese
 向 NETWKSTA.SYS 发出的 DosDevIoctl 或 DosFsCtl 失败。\n显示的数据采用以下格式：\nDWORD  调用 ioctl 或 fsctl 的近似 CS:IP\nWORD   错误代码\nWORD   ioctl 或 fsctl 编号
@@ -12104,22 +12930,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_System_Semaphore
 Language=English
-Unable to create or open system semaphore %1.\nThe error code is the data.
+Unable to create or open system semaphore %1.
+The error code is the data.
 .
 Language=Polish
 Nie można utworzyć lub otworzyć semafora systemowego %1.\nPrzedstawione dane to kod błędu.
 .
 Language=Romanian
-Unable to create or open system semaphore %1.\nThe error code is the data.
+Unable to create or open system semaphore %1.
+The error code is the data.
 .
 Language=Russian
-Unable to create or open system semaphore %1.\nThe error code is the data.
+Unable to create or open system semaphore %1.
+The error code is the data.
 .
 Language=Spanish
-Unable to create or open system semaphore %1.\nThe error code is the data.
+Unable to create or open system semaphore %1.
+The error code is the data.
 .
 Language=Turkish
-Unable to create or open system semaphore %1.\nThe error code is the data.
+Unable to create or open system semaphore %1.
+The error code is the data.
 .
 Language=Chinese
 无法创建或打开系统信号量 %1。\n数据即为错误代码。
@@ -12133,22 +12964,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Init_OpenCreate_Err
 Language=English
-Initialization failed because of an open/create error on the\nfile %1. The system error code is the data.
+Initialization failed because of an open/create error on the
+file %1. The system error code is the data.
 .
 Language=Polish
 Zainicjowanie nie powiodło się z powodu błędu otwarcia/utworzenia\npliku %1. Przedstawione dane to kod błędu systemu.
 .
 Language=Romanian
-Initialization failed because of an open/create error on the\nfile %1. The system error code is the data.
+Initialization failed because of an open/create error on the
+file %1. The system error code is the data.
 .
 Language=Russian
-Initialization failed because of an open/create error on the\nfile %1. The system error code is the data.
+Initialization failed because of an open/create error on the
+file %1. The system error code is the data.
 .
 Language=Spanish
-Initialization failed because of an open/create error on the\nfile %1. The system error code is the data.
+Initialization failed because of an open/create error on the
+file %1. The system error code is the data.
 .
 Language=Turkish
-Initialization failed because of an open/create error on the\nfile %1. The system error code is the data.
+Initialization failed because of an open/create error on the
+file %1. The system error code is the data.
 .
 Language=Chinese
 初始化失败，因为在文件 %1 上发生\n打开/创建错误。数据即为系统错误代码。
@@ -12162,22 +12998,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetBios
 Language=English
-An unexpected NetBIOS error occurred.\nThe error code is the data.
+An unexpected NetBIOS error occurred.
+The error code is the data.
 .
 Language=Polish
 Wystąpił nieoczekiwany błąd NetBIOS.\nPrzedstawione dane to kod błędu.
 .
 Language=Romanian
-An unexpected NetBIOS error occurred.\nThe error code is the data.
+An unexpected NetBIOS error occurred.
+The error code is the data.
 .
 Language=Russian
-An unexpected NetBIOS error occurred.\nThe error code is the data.
+An unexpected NetBIOS error occurred.
+The error code is the data.
 .
 Language=Spanish
-An unexpected NetBIOS error occurred.\nThe error code is the data.
+An unexpected NetBIOS error occurred.
+The error code is the data.
 .
 Language=Turkish
-An unexpected NetBIOS error occurred.\nThe error code is the data.
+An unexpected NetBIOS error occurred.
+The error code is the data.
 .
 Language=Chinese
 发生意外的 NetBIOS 错误。\n数据即为错误代码。
@@ -12191,22 +13032,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_SMB_Illegal
 Language=English
-An illegal server message block (SMB) was received.\nThe SMB is the data.
+An illegal server message block (SMB) was received.
+The SMB is the data.
 .
 Language=Polish
 Odebrano niedozwolony blok komunikatów serwera (SMB).\nPrzedstawione dane to ten blok SMB.
 .
 Language=Romanian
-An illegal server message block (SMB) was received.\nThe SMB is the data.
+An illegal server message block (SMB) was received.
+The SMB is the data.
 .
 Language=Russian
-An illegal server message block (SMB) was received.\nThe SMB is the data.
+An illegal server message block (SMB) was received.
+The SMB is the data.
 .
 Language=Spanish
-An illegal server message block (SMB) was received.\nThe SMB is the data.
+An illegal server message block (SMB) was received.
+The SMB is the data.
 .
 Language=Turkish
-An illegal server message block (SMB) was received.\nThe SMB is the data.
+An illegal server message block (SMB) was received.
+The SMB is the data.
 .
 Language=Chinese
 收到非法的服务器消息块 (SMB)。\n数据即为该 SMB。
@@ -12220,22 +13066,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Service_Fail
 Language=English
-Initialization failed because the requested service %1\ncould not be started.
+Initialization failed because the requested service %1
+could not be started.
 .
 Language=Polish
 Nie powiodło się inicjowanie, ponieważ nie można uruchomić\nżądanej usługi %1.
 .
 Language=Romanian
-Initialization failed because the requested service %1\ncould not be started.
+Initialization failed because the requested service %1
+could not be started.
 .
 Language=Russian
-Initialization failed because the requested service %1\ncould not be started.
+Initialization failed because the requested service %1
+could not be started.
 .
 Language=Spanish
-Initialization failed because the requested service %1\ncould not be started.
+Initialization failed because the requested service %1
+could not be started.
 .
 Language=Turkish
-Initialization failed because the requested service %1\ncould not be started.
+Initialization failed because the requested service %1
+could not be started.
 .
 Language=Chinese
 初始化失败，因为无法启动请求的\n服务 %1。
@@ -12249,22 +13100,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Entries_Lost
 Language=English
-Some entries in the error log were lost because of a buffer\noverflow.
+Some entries in the error log were lost because of a buffer
+overflow.
 .
 Language=Polish
 Utracono niektóre wpisy dziennika błędów z powodu przepełnienia\nbuforu.
 .
 Language=Romanian
-Some entries in the error log were lost because of a buffer\noverflow.
+Some entries in the error log were lost because of a buffer
+overflow.
 .
 Language=Russian
-Some entries in the error log were lost because of a buffer\noverflow.
+Some entries in the error log were lost because of a buffer
+overflow.
 .
 Language=Spanish
-Some entries in the error log were lost because of a buffer\noverflow.
+Some entries in the error log were lost because of a buffer
+overflow.
 .
 Language=Turkish
-Some entries in the error log were lost because of a buffer\noverflow.
+Some entries in the error log were lost because of a buffer
+overflow.
 .
 Language=Chinese
 由于缓冲区溢出，错误日志中的部分条目\n已丢失。
@@ -12278,22 +13134,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Init_Seg_Overflow
 Language=English
-Initialization parameters controlling resource usage other\nthan net buffers are sized so that too much memory is needed.
+Initialization parameters controlling resource usage other
+than net buffers are sized so that too much memory is needed.
 .
 Language=Polish
 Parametry inicjowania kontrolujące wykorzystanie zasobów inne\nniż bufory sieci są skonfigurowane tak, że potrzebne jest za dużo pamięci.
 .
 Language=Romanian
-Initialization parameters controlling resource usage other\nthan net buffers are sized so that too much memory is needed.
+Initialization parameters controlling resource usage other
+than net buffers are sized so that too much memory is needed.
 .
 Language=Russian
-Initialization parameters controlling resource usage other\nthan net buffers are sized so that too much memory is needed.
+Initialization parameters controlling resource usage other
+than net buffers are sized so that too much memory is needed.
 .
 Language=Spanish
-Initialization parameters controlling resource usage other\nthan net buffers are sized so that too much memory is needed.
+Initialization parameters controlling resource usage other
+than net buffers are sized so that too much memory is needed.
 .
 Language=Turkish
-Initialization parameters controlling resource usage other\nthan net buffers are sized so that too much memory is needed.
+Initialization parameters controlling resource usage other
+than net buffers are sized so that too much memory is needed.
 .
 Language=Chinese
 控制网络缓冲区以外的资源使用情况的\n初始化参数设置过大，导致需要过多内存。
@@ -12336,22 +13197,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Access_File_Bad
 Language=English
-Initialization failed because account file %1 is either incorrect\nor not present.
+Initialization failed because account file %1 is either incorrect
+or not present.
 .
 Language=Polish
 Zainicjowanie nie powiodło się, ponieważ plik konta %1 jest niepoprawny\nlub nieobecny.
 .
 Language=Romanian
-Initialization failed because account file %1 is either incorrect\nor not present.
+Initialization failed because account file %1 is either incorrect
+or not present.
 .
 Language=Russian
-Initialization failed because account file %1 is either incorrect\nor not present.
+Initialization failed because account file %1 is either incorrect
+or not present.
 .
 Language=Spanish
-Initialization failed because account file %1 is either incorrect\nor not present.
+Initialization failed because account file %1 is either incorrect
+or not present.
 .
 Language=Turkish
-Initialization failed because account file %1 is either incorrect\nor not present.
+Initialization failed because account file %1 is either incorrect
+or not present.
 .
 Language=Chinese
 初始化失败，因为帐户文件 %1 不正确\n或不存在。
@@ -12394,22 +13260,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Init_Chardev_Err
 Language=English
-The server failed to start. Either all three chdev\nparameters must be zero or all three must be nonzero.
+The server failed to start. Either all three chdev
+parameters must be zero or all three must be nonzero.
 .
 Language=Polish
 Uruchomienie serwera nie powiodło się. Trzy parametry chdev muszą\nbyć albo wszystkie równe zero, albo wszystkie różne od zera.
 .
 Language=Romanian
-The server failed to start. Either all three chdev\nparameters must be zero or all three must be nonzero.
+The server failed to start. Either all three chdev
+parameters must be zero or all three must be nonzero.
 .
 Language=Russian
-The server failed to start. Either all three chdev\nparameters must be zero or all three must be nonzero.
+The server failed to start. Either all three chdev
+parameters must be zero or all three must be nonzero.
 .
 Language=Spanish
-The server failed to start. Either all three chdev\nparameters must be zero or all three must be nonzero.
+The server failed to start. Either all three chdev
+parameters must be zero or all three must be nonzero.
 .
 Language=Turkish
-The server failed to start. Either all three chdev\nparameters must be zero or all three must be nonzero.
+The server failed to start. Either all three chdev
+parameters must be zero or all three must be nonzero.
 .
 Language=Chinese
 服务器启动失败。所有三个 chdev 参数\n必须全为零或全为非零。
@@ -12423,22 +13294,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Remote_API
 Language=English
-A remote API request was halted due to the following\ninvalid description string: %1.
+A remote API request was halted due to the following
+invalid description string: %1.
 .
 Language=Polish
 Zatrzymano zdalne żądanie API z powodu następującego\nnieprawidłowego ciągu opisu:: %1.
 .
 Language=Romanian
-A remote API request was halted due to the following\ninvalid description string: %1.
+A remote API request was halted due to the following
+invalid description string: %1.
 .
 Language=Russian
-A remote API request was halted due to the following\ninvalid description string: %1.
+A remote API request was halted due to the following
+invalid description string: %1.
 .
 Language=Spanish
-A remote API request was halted due to the following\ninvalid description string: %1.
+A remote API request was halted due to the following
+invalid description string: %1.
 .
 Language=Turkish
-A remote API request was halted due to the following\ninvalid description string: %1.
+A remote API request was halted due to the following
+invalid description string: %1.
 .
 Language=Chinese
 由于以下无效的描述字符串，远程 API 请求\n已停止：%1。
@@ -12452,22 +13328,32 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Ncb_TooManyErr
 Language=English
-The network %1 ran out of network control blocks (NCBs).  You may need to increase NCBs\nfor this network.  The following information includes the\nnumber of NCBs submitted by the server when this error occurred:
+The network %1 ran out of network control blocks (NCBs).  You may need to increase NCBs
+for this network.  The following information includes the
+number of NCBs submitted by the server when this error occurred:
 .
 Language=Polish
 W sieci %1 wyczerpały się bloki sterowania siecią (NCB).  Może okazać się\nkonieczne zwiększenie liczby bloków NCB dla tej sieci. Przedstawione informacje\nzawierają liczbę bloków NCB zgłoszonych przez serwer po wystąpieniu tego błędu:
 .
 Language=Romanian
-The network %1 ran out of network control blocks (NCBs).  You may need to increase NCBs\nfor this network.  The following information includes the\nnumber of NCBs submitted by the server when this error occurred:
+The network %1 ran out of network control blocks (NCBs).  You may need to increase NCBs
+for this network.  The following information includes the
+number of NCBs submitted by the server when this error occurred:
 .
 Language=Russian
-The network %1 ran out of network control blocks (NCBs).  You may need to increase NCBs\nfor this network.  The following information includes the\nnumber of NCBs submitted by the server when this error occurred:
+The network %1 ran out of network control blocks (NCBs).  You may need to increase NCBs
+for this network.  The following information includes the
+number of NCBs submitted by the server when this error occurred:
 .
 Language=Spanish
-The network %1 ran out of network control blocks (NCBs).  You may need to increase NCBs\nfor this network.  The following information includes the\nnumber of NCBs submitted by the server when this error occurred:
+The network %1 ran out of network control blocks (NCBs).  You may need to increase NCBs
+for this network.  The following information includes the
+number of NCBs submitted by the server when this error occurred:
 .
 Language=Turkish
-The network %1 ran out of network control blocks (NCBs).  You may need to increase NCBs\nfor this network.  The following information includes the\nnumber of NCBs submitted by the server when this error occurred:
+The network %1 ran out of network control blocks (NCBs).  You may need to increase NCBs
+for this network.  The following information includes the
+number of NCBs submitted by the server when this error occurred:
 .
 Language=Chinese
 网络 %1 的网络控制块（NCB）已耗尽。您可能需要增加此网络的\nNCB 数量。以下信息包含发生此错误时\n服务器提交的 NCB 数量：
@@ -12481,22 +13367,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Mailslot_err
 Language=English
-The server cannot create the %1 mailslot needed to send\nthe ReleaseMemory alert message.  The error received is:
+The server cannot create the %1 mailslot needed to send
+the ReleaseMemory alert message.  The error received is:
 .
 Language=Polish
 Serwer nie może utworzyć skrzynki mailslot %1 niezbędnej do wysłania\nkomunikatu alertu ReleaseMemory. Odebrany błąd to:
 .
 Language=Romanian
-The server cannot create the %1 mailslot needed to send\nthe ReleaseMemory alert message.  The error received is:
+The server cannot create the %1 mailslot needed to send
+the ReleaseMemory alert message.  The error received is:
 .
 Language=Russian
-The server cannot create the %1 mailslot needed to send\nthe ReleaseMemory alert message.  The error received is:
+The server cannot create the %1 mailslot needed to send
+the ReleaseMemory alert message.  The error received is:
 .
 Language=Spanish
-The server cannot create the %1 mailslot needed to send\nthe ReleaseMemory alert message.  The error received is:
+The server cannot create the %1 mailslot needed to send
+the ReleaseMemory alert message.  The error received is:
 .
 Language=Turkish
-The server cannot create the %1 mailslot needed to send\nthe ReleaseMemory alert message.  The error received is:
+The server cannot create the %1 mailslot needed to send
+the ReleaseMemory alert message.  The error received is:
 .
 Language=Chinese
 服务器无法创建发送 ReleaseMemory 警报消息\n所需的 %1 邮槽。收到的错误为：
@@ -12510,22 +13401,32 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_ReleaseMem_Alert
 Language=English
-The server failed to register for the ReleaseMemory alert,\nwith recipient %1. The error code from\nNetAlertStart is the data.
+The server failed to register for the ReleaseMemory alert,
+with recipient %1. The error code from
+NetAlertStart is the data.
 .
 Language=Polish
 Nie powiodło się zarejestrowanie przez serwer do stosowania alarmu,\nReleaseMemory, dla odbiorcy %1.\nPrzedstawione dane to kod błędu z NetAlertStart.
 .
 Language=Romanian
-The server failed to register for the ReleaseMemory alert,\nwith recipient %1. The error code from\nNetAlertStart is the data.
+The server failed to register for the ReleaseMemory alert,
+with recipient %1. The error code from
+NetAlertStart is the data.
 .
 Language=Russian
-The server failed to register for the ReleaseMemory alert,\nwith recipient %1. The error code from\nNetAlertStart is the data.
+The server failed to register for the ReleaseMemory alert,
+with recipient %1. The error code from
+NetAlertStart is the data.
 .
 Language=Spanish
-The server failed to register for the ReleaseMemory alert,\nwith recipient %1. The error code from\nNetAlertStart is the data.
+The server failed to register for the ReleaseMemory alert,
+with recipient %1. The error code from
+NetAlertStart is the data.
 .
 Language=Turkish
-The server failed to register for the ReleaseMemory alert,\nwith recipient %1. The error code from\nNetAlertStart is the data.
+The server failed to register for the ReleaseMemory alert,
+with recipient %1. The error code from
+NetAlertStart is the data.
 .
 Language=Chinese
 服务器为收件人 %1 注册 ReleaseMemory 警报\n失败。来自 NetAlertStart 的错误代码\n即为数据。
@@ -12539,22 +13440,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_AT_cannot_write
 Language=English
-The server cannot update the AT schedule file. The file\nis corrupted.
+The server cannot update the AT schedule file. The file
+is corrupted.
 .
 Language=Polish
 Serwer nie może zaktualizować pliku harmonogramu AT.\nPlik jest uszkodzony.
 .
 Language=Romanian
-The server cannot update the AT schedule file. The file\nis corrupted.
+The server cannot update the AT schedule file. The file
+is corrupted.
 .
 Language=Russian
-The server cannot update the AT schedule file. The file\nis corrupted.
+The server cannot update the AT schedule file. The file
+is corrupted.
 .
 Language=Spanish
-The server cannot update the AT schedule file. The file\nis corrupted.
+The server cannot update the AT schedule file. The file
+is corrupted.
 .
 Language=Turkish
-The server cannot update the AT schedule file. The file\nis corrupted.
+The server cannot update the AT schedule file. The file
+is corrupted.
 .
 Language=Chinese
 服务器无法更新 AT 计划文件。该文件\n已损坏。
@@ -12568,22 +13474,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Cant_Make_Msg_File
 Language=English
-The server encountered an error when calling\nNetIMakeLMFileName. The error code is the data.
+The server encountered an error when calling
+NetIMakeLMFileName. The error code is the data.
 .
 Language=Polish
 Serwer napotkał błąd podczas wywoływania funkcji NetIMakeLMFileName.\nPrzedstawione dane to kod błędu.
 .
 Language=Romanian
-The server encountered an error when calling\nNetIMakeLMFileName. The error code is the data.
+The server encountered an error when calling
+NetIMakeLMFileName. The error code is the data.
 .
 Language=Russian
-The server encountered an error when calling\nNetIMakeLMFileName. The error code is the data.
+The server encountered an error when calling
+NetIMakeLMFileName. The error code is the data.
 .
 Language=Spanish
-The server encountered an error when calling\nNetIMakeLMFileName. The error code is the data.
+The server encountered an error when calling
+NetIMakeLMFileName. The error code is the data.
 .
 Language=Turkish
-The server encountered an error when calling\nNetIMakeLMFileName. The error code is the data.
+The server encountered an error when calling
+NetIMakeLMFileName. The error code is the data.
 .
 Language=Chinese
 服务器在调用 NetIMakeLMFileName 时遇到错误。\n错误代码即为数据。
@@ -12597,22 +13508,32 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Exec_Netservr_NoMem
 Language=English
-Initialization failed because of a system execution failure on\npath %1. There is not enough memory to start the process.\nThe system error code is the data.
+Initialization failed because of a system execution failure on
+path %1. There is not enough memory to start the process.
+The system error code is the data.
 .
 Language=Polish
 Zainicjowanie nie powiodło się z powodu systemowego błędu wykonywania na\nścieżce %1. Za mało pamięci do uruchomienia tego procesu.\nPrzedstawione dane to kod błędu systemu.
 .
 Language=Romanian
-Initialization failed because of a system execution failure on\npath %1. There is not enough memory to start the process.\nThe system error code is the data.
+Initialization failed because of a system execution failure on
+path %1. There is not enough memory to start the process.
+The system error code is the data.
 .
 Language=Russian
-Initialization failed because of a system execution failure on\npath %1. There is not enough memory to start the process.\nThe system error code is the data.
+Initialization failed because of a system execution failure on
+path %1. There is not enough memory to start the process.
+The system error code is the data.
 .
 Language=Spanish
-Initialization failed because of a system execution failure on\npath %1. There is not enough memory to start the process.\nThe system error code is the data.
+Initialization failed because of a system execution failure on
+path %1. There is not enough memory to start the process.
+The system error code is the data.
 .
 Language=Turkish
-Initialization failed because of a system execution failure on\npath %1. There is not enough memory to start the process.\nThe system error code is the data.
+Initialization failed because of a system execution failure on
+path %1. There is not enough memory to start the process.
+The system error code is the data.
 .
 Language=Chinese
 由于路径 %1 上的系统执行失败，\n初始化失败。没有足够的内存来启动该进程。\n系统错误代码即为数据。
@@ -12626,22 +13547,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Server_Lock_Failure
 Language=English
-Longterm lock of the server buffers failed.\nCheck swap disk's free space and restart the system to start the server.
+Longterm lock of the server buffers failed.
+Check swap disk's free space and restart the system to start the server.
 .
 Language=Polish
 Długoterminowa blokada buforów serwera nie powiodła się.\nSprawdź, jaka jest ilość wolnego miejsca na dysku wymiany i ponownie uruchom system, aby uruchomić serwer.
 .
 Language=Romanian
-Longterm lock of the server buffers failed.\nCheck swap disk's free space and restart the system to start the server.
+Longterm lock of the server buffers failed.
+Check swap disk's free space and restart the system to start the server.
 .
 Language=Russian
-Longterm lock of the server buffers failed.\nCheck swap disk's free space and restart the system to start the server.
+Longterm lock of the server buffers failed.
+Check swap disk's free space and restart the system to start the server.
 .
 Language=Spanish
-Longterm lock of the server buffers failed.\nCheck swap disk's free space and restart the system to start the server.
+Longterm lock of the server buffers failed.
+Check swap disk's free space and restart the system to start the server.
 .
 Language=Turkish
-Longterm lock of the server buffers failed.\nCheck swap disk's free space and restart the system to start the server.
+Longterm lock of the server buffers failed.
+Check swap disk's free space and restart the system to start the server.
 .
 Language=Chinese
 长期锁定服务器缓冲区失败。\n请检查交换磁盘的可用空间，并重启系统以启动服务器。
@@ -12655,22 +13581,32 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Msg_Shutdown
 Language=English
-The service has stopped due to repeated consecutive\noccurrences of a network control block (NCB) error.  The last bad NCB follows\nin raw data.
+The service has stopped due to repeated consecutive
+occurrences of a network control block (NCB) error.  The last bad NCB follows
+in raw data.
 .
 Language=Polish
 Usługa została zatrzymana z powodu powtarzających się wystąpień błędu\nbloków sterowania siecią (NCB). Dalej przedstawiono nieprzetworzone dane\nostatniego złego bloku NCB.
 .
 Language=Romanian
-The service has stopped due to repeated consecutive\noccurrences of a network control block (NCB) error.  The last bad NCB follows\nin raw data.
+The service has stopped due to repeated consecutive
+occurrences of a network control block (NCB) error.  The last bad NCB follows
+in raw data.
 .
 Language=Russian
-The service has stopped due to repeated consecutive\noccurrences of a network control block (NCB) error.  The last bad NCB follows\nin raw data.
+The service has stopped due to repeated consecutive
+occurrences of a network control block (NCB) error.  The last bad NCB follows
+in raw data.
 .
 Language=Spanish
-The service has stopped due to repeated consecutive\noccurrences of a network control block (NCB) error.  The last bad NCB follows\nin raw data.
+The service has stopped due to repeated consecutive
+occurrences of a network control block (NCB) error.  The last bad NCB follows
+in raw data.
 .
 Language=Turkish
-The service has stopped due to repeated consecutive\noccurrences of a network control block (NCB) error.  The last bad NCB follows\nin raw data.
+The service has stopped due to repeated consecutive
+occurrences of a network control block (NCB) error.  The last bad NCB follows
+in raw data.
 .
 Language=Chinese
 由于连续多次发生网络控制块（NCB）错误，\n服务已停止。最后一个错误的 NCB 随附于\n原始数据中。
@@ -12684,22 +13620,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Msg_Sem_Shutdown
 Language=English
-The Message server has stopped due to a lock on the\nMessage server shared data segment.
+The Message server has stopped due to a lock on the
+Message server shared data segment.
 .
 Language=Polish
 Serwer komunikatów został zatrzymany z powodu blokady na segmencie\nudostępnionych danych tego serwera.
 .
 Language=Romanian
-The Message server has stopped due to a lock on the\nMessage server shared data segment.
+The Message server has stopped due to a lock on the
+Message server shared data segment.
 .
 Language=Russian
-The Message server has stopped due to a lock on the\nMessage server shared data segment.
+The Message server has stopped due to a lock on the
+Message server shared data segment.
 .
 Language=Spanish
-The Message server has stopped due to a lock on the\nMessage server shared data segment.
+The Message server has stopped due to a lock on the
+Message server shared data segment.
 .
 Language=Turkish
-The Message server has stopped due to a lock on the\nMessage server shared data segment.
+The Message server has stopped due to a lock on the
+Message server shared data segment.
 .
 Language=Chinese
 由于消息服务器共享数据段被锁定，\n消息服务器已停止。
@@ -12713,22 +13654,32 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Msg_Log_Err
 Language=English
-A file system error occurred while opening or writing to the\nsystem message log file %1. Message logging has been\nswitched off due to the error. The error code is the data.
+A file system error occurred while opening or writing to the
+system message log file %1. Message logging has been
+switched off due to the error. The error code is the data.
 .
 Language=Polish
 Podczas otwierania lub zapisywania w pliku\nsystemowego dziennika komunikatów %1 wystąpił błąd systemu plików. Z powodu tego błędu wyłączono\nrejestrowanie komunikatów. Przedstawione dane to kod błędu.
 .
 Language=Romanian
-A file system error occurred while opening or writing to the\nsystem message log file %1. Message logging has been\nswitched off due to the error. The error code is the data.
+A file system error occurred while opening or writing to the
+system message log file %1. Message logging has been
+switched off due to the error. The error code is the data.
 .
 Language=Russian
-A file system error occurred while opening or writing to the\nsystem message log file %1. Message logging has been\nswitched off due to the error. The error code is the data.
+A file system error occurred while opening or writing to the
+system message log file %1. Message logging has been
+switched off due to the error. The error code is the data.
 .
 Language=Spanish
-A file system error occurred while opening or writing to the\nsystem message log file %1. Message logging has been\nswitched off due to the error. The error code is the data.
+A file system error occurred while opening or writing to the
+system message log file %1. Message logging has been
+switched off due to the error. The error code is the data.
 .
 Language=Turkish
-A file system error occurred while opening or writing to the\nsystem message log file %1. Message logging has been\nswitched off due to the error. The error code is the data.
+A file system error occurred while opening or writing to the
+system message log file %1. Message logging has been
+switched off due to the error. The error code is the data.
 .
 Language=Chinese
 打开或写入系统消息日志文件 %1 时发生\n文件系统错误。由于此错误，消息日志记录\n已关闭。错误代码即为数据。
@@ -12742,22 +13693,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_VIO_POPUP_ERR
 Language=English
-Unable to display message POPUP due to system VIO call error.\nThe error code is the data.
+Unable to display message POPUP due to system VIO call error.
+The error code is the data.
 .
 Language=Polish
 Nie można wyświetlić komunikatu POPUP z powodu błędu systemowego wywołania VIO.\nPrzedstawione dane to kod błędu.
 .
 Language=Romanian
-Unable to display message POPUP due to system VIO call error.\nThe error code is the data.
+Unable to display message POPUP due to system VIO call error.
+The error code is the data.
 .
 Language=Russian
-Unable to display message POPUP due to system VIO call error.\nThe error code is the data.
+Unable to display message POPUP due to system VIO call error.
+The error code is the data.
 .
 Language=Spanish
-Unable to display message POPUP due to system VIO call error.\nThe error code is the data.
+Unable to display message POPUP due to system VIO call error.
+The error code is the data.
 .
 Language=Turkish
-Unable to display message POPUP due to system VIO call error.\nThe error code is the data.
+Unable to display message POPUP due to system VIO call error.
+The error code is the data.
 .
 Language=Chinese
 由于系统 VIO 调用错误，无法显示消息弹出窗口。\n错误代码即为数据。
@@ -12800,22 +13756,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Wksta_Infoseg
 Language=English
-The workstation information segment is bigger than 64K.\nThe size follows, in DWORD format:
+The workstation information segment is bigger than 64K.
+The size follows, in DWORD format:
 .
 Language=Polish
 Segment informacji stacji roboczej jest większy niż 64 KB.\nDalej jest przedstawiony rozmiar w formacie DWORD:
 .
 Language=Romanian
-The workstation information segment is bigger than 64K.\nThe size follows, in DWORD format:
+The workstation information segment is bigger than 64K.
+The size follows, in DWORD format:
 .
 Language=Russian
-The workstation information segment is bigger than 64K.\nThe size follows, in DWORD format:
+The workstation information segment is bigger than 64K.
+The size follows, in DWORD format:
 .
 Language=Spanish
-The workstation information segment is bigger than 64K.\nThe size follows, in DWORD format:
+The workstation information segment is bigger than 64K.
+The size follows, in DWORD format:
 .
 Language=Turkish
-The workstation information segment is bigger than 64K.\nThe size follows, in DWORD format:
+The workstation information segment is bigger than 64K.
+The size follows, in DWORD format:
 .
 Language=Chinese
 工作站信息段大于 64K。\n大小如下所示（DWORD 格式）：
@@ -12858,22 +13819,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Wksta_BiosThreadFailure
 Language=English
-The workstation could not initialize the Async NetBIOS Thread.\nThe error code is the data.
+The workstation could not initialize the Async NetBIOS Thread.
+The error code is the data.
 .
 Language=Polish
 Stacja robocza nie może zainicjować asynchronicznego wątku NetBIOS.\nPrzedstawione dane to kod błędu.
 .
 Language=Romanian
-The workstation could not initialize the Async NetBIOS Thread.\nThe error code is the data.
+The workstation could not initialize the Async NetBIOS Thread.
+The error code is the data.
 .
 Language=Russian
-The workstation could not initialize the Async NetBIOS Thread.\nThe error code is the data.
+The workstation could not initialize the Async NetBIOS Thread.
+The error code is the data.
 .
 Language=Spanish
-The workstation could not initialize the Async NetBIOS Thread.\nThe error code is the data.
+The workstation could not initialize the Async NetBIOS Thread.
+The error code is the data.
 .
 Language=Turkish
-The workstation could not initialize the Async NetBIOS Thread.\nThe error code is the data.
+The workstation could not initialize the Async NetBIOS Thread.
+The error code is the data.
 .
 Language=Chinese
 工作站无法初始化异步 NetBIOS 线程。\n错误代码即为数据。
@@ -12887,22 +13853,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Wksta_IniSeg
 Language=English
-The workstation could not open the initial shared segment.\nThe error code is the data.
+The workstation could not open the initial shared segment.
+The error code is the data.
 .
 Language=Polish
 Stacja robocza nie może otworzyć początkowego segmentu współużytkowanego.\nPrzedstawione dane to kod błędu.
 .
 Language=Romanian
-The workstation could not open the initial shared segment.\nThe error code is the data.
+The workstation could not open the initial shared segment.
+The error code is the data.
 .
 Language=Russian
-The workstation could not open the initial shared segment.\nThe error code is the data.
+The workstation could not open the initial shared segment.
+The error code is the data.
 .
 Language=Spanish
-The workstation could not open the initial shared segment.\nThe error code is the data.
+The workstation could not open the initial shared segment.
+The error code is the data.
 .
 Language=Turkish
-The workstation could not open the initial shared segment.\nThe error code is the data.
+The workstation could not open the initial shared segment.
+The error code is the data.
 .
 Language=Chinese
 工作站无法打开初始共享段。\n错误代码即为数据。
@@ -12974,22 +13945,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Wksta_UASInit
 Language=English
-The workstation encountered an error while trying to start the user accounts database.\nThe error code is the data.
+The workstation encountered an error while trying to start the user accounts database.
+The error code is the data.
 .
 Language=Polish
 W stacji roboczej wystąpił błąd podczas próby uruchomienia bazy danych o kontach użytkowników.\nPrzedstawione dane to kod błędu.
 .
 Language=Romanian
-The workstation encountered an error while trying to start the user accounts database.\nThe error code is the data.
+The workstation encountered an error while trying to start the user accounts database.
+The error code is the data.
 .
 Language=Russian
-The workstation encountered an error while trying to start the user accounts database.\nThe error code is the data.
+The workstation encountered an error while trying to start the user accounts database.
+The error code is the data.
 .
 Language=Spanish
-The workstation encountered an error while trying to start the user accounts database.\nThe error code is the data.
+The workstation encountered an error while trying to start the user accounts database.
+The error code is the data.
 .
 Language=Turkish
-The workstation encountered an error while trying to start the user accounts database.\nThe error code is the data.
+The workstation encountered an error while trying to start the user accounts database.
+The error code is the data.
 .
 Language=Chinese
 工作站在尝试启动用户帐户数据库时遇到错误。\n错误代码在数据中。
@@ -13003,22 +13979,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Wksta_SSIRelogon
 Language=English
-The workstation encountered an error while responding to an SSI revalidation request.\nThe function code and the error codes are the data.
+The workstation encountered an error while responding to an SSI revalidation request.
+The function code and the error codes are the data.
 .
 Language=Polish
 W stacji roboczej wystąpił błąd podczas odpowiedzi na żądanie ponownego sprawdzania\npoprawności SSI. Przedstawione dane to kod funkcji i kody błędów.
 .
 Language=Romanian
-The workstation encountered an error while responding to an SSI revalidation request.\nThe function code and the error codes are the data.
+The workstation encountered an error while responding to an SSI revalidation request.
+The function code and the error codes are the data.
 .
 Language=Russian
-The workstation encountered an error while responding to an SSI revalidation request.\nThe function code and the error codes are the data.
+The workstation encountered an error while responding to an SSI revalidation request.
+The function code and the error codes are the data.
 .
 Language=Spanish
-The workstation encountered an error while responding to an SSI revalidation request.\nThe function code and the error codes are the data.
+The workstation encountered an error while responding to an SSI revalidation request.
+The function code and the error codes are the data.
 .
 Language=Turkish
-The workstation encountered an error while responding to an SSI revalidation request.\nThe function code and the error codes are the data.
+The workstation encountered an error while responding to an SSI revalidation request.
+The function code and the error codes are the data.
 .
 Language=Chinese
 工作站在响应 SSI 重新验证请求时遇到错误。\n功能代码和错误代码在数据中。
@@ -13032,22 +14013,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Build_Name
 Language=English
-The Alerter service had a problem creating the list of\nalert recipients.  The error code is %1.
+The Alerter service had a problem creating the list of
+alert recipients.  The error code is %1.
 .
 Language=Polish
 Usługa alarmowania Alerter napotkała na problem przy tworzeniu\nlisty odbiorców alertu. Kod błędu to %1.
 .
 Language=Romanian
-The Alerter service had a problem creating the list of\nalert recipients.  The error code is %1.
+The Alerter service had a problem creating the list of
+alert recipients.  The error code is %1.
 .
 Language=Russian
-The Alerter service had a problem creating the list of\nalert recipients.  The error code is %1.
+The Alerter service had a problem creating the list of
+alert recipients.  The error code is %1.
 .
 Language=Spanish
-The Alerter service had a problem creating the list of\nalert recipients.  The error code is %1.
+The Alerter service had a problem creating the list of
+alert recipients.  The error code is %1.
 .
 Language=Turkish
-The Alerter service had a problem creating the list of\nalert recipients.  The error code is %1.
+The Alerter service had a problem creating the list of
+alert recipients.  The error code is %1.
 .
 Language=Chinese
 Alerter 服务在创建\n警报收件人列表时出现问题。错误代码为 %1。
@@ -13061,22 +14047,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Name_Expansion
 Language=English
-There was an error expanding %1 as a group name. Try\nsplitting the group into two or more smaller groups.
+There was an error expanding %1 as a group name. Try
+splitting the group into two or more smaller groups.
 .
 Language=Polish
 Wystąpił błąd podczas rozwijania %1 jako nazwy grupy.\nSpróbuj podzielić tę grupę na mniejsze grupy.
 .
 Language=Romanian
-There was an error expanding %1 as a group name. Try\nsplitting the group into two or more smaller groups.
+There was an error expanding %1 as a group name. Try
+splitting the group into two or more smaller groups.
 .
 Language=Russian
-There was an error expanding %1 as a group name. Try\nsplitting the group into two or more smaller groups.
+There was an error expanding %1 as a group name. Try
+splitting the group into two or more smaller groups.
 .
 Language=Spanish
-There was an error expanding %1 as a group name. Try\nsplitting the group into two or more smaller groups.
+There was an error expanding %1 as a group name. Try
+splitting the group into two or more smaller groups.
 .
 Language=Turkish
-There was an error expanding %1 as a group name. Try\nsplitting the group into two or more smaller groups.
+There was an error expanding %1 as a group name. Try
+splitting the group into two or more smaller groups.
 .
 Language=Chinese
 将 %1 作为组名展开时出错。请尝试\n将该组拆分为两个或更多较小的组。
@@ -13090,22 +14081,37 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Message_Send
 Language=English
-There was an error sending %2 the alert message -\n(\n%3 )\nThe error code is %1.
+There was an error sending %2 the alert message -
+(
+%3 )
+The error code is %1.
 .
 Language=Polish
 Wystąpił błąd przy wysyłaniu komunikatu alertu %2 -\n(\n%3 )\nKod błędu to %1.
 .
 Language=Romanian
-There was an error sending %2 the alert message -\n(\n%3 )\nThe error code is %1.
+There was an error sending %2 the alert message -
+(
+%3 )
+The error code is %1.
 .
 Language=Russian
-There was an error sending %2 the alert message -\n(\n%3 )\nThe error code is %1.
+There was an error sending %2 the alert message -
+(
+%3 )
+The error code is %1.
 .
 Language=Spanish
-There was an error sending %2 the alert message -\n(\n%3 )\nThe error code is %1.
+There was an error sending %2 the alert message -
+(
+%3 )
+The error code is %1.
 .
 Language=Turkish
-There was an error sending %2 the alert message -\n(\n%3 )\nThe error code is %1.
+There was an error sending %2 the alert message -
+(
+%3 )
+The error code is %1.
 .
 Language=Chinese
 向 %2 发送警报消息时出错 -\n(\n%3 )\n错误代码为 %1。
@@ -13119,22 +14125,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Mail_Slt_Err
 Language=English
-There was an error in creating or reading the alerter mailslot.\nThe error code is %1.
+There was an error in creating or reading the alerter mailslot.
+The error code is %1.
 .
 Language=Polish
 Wystąpił błąd podczas tworzenia lub odczytywania skrzynki mailslot\nurządzenia alarmowego. Kod błędu to %1.
 .
 Language=Romanian
-There was an error in creating or reading the alerter mailslot.\nThe error code is %1.
+There was an error in creating or reading the alerter mailslot.
+The error code is %1.
 .
 Language=Russian
-There was an error in creating or reading the alerter mailslot.\nThe error code is %1.
+There was an error in creating or reading the alerter mailslot.
+The error code is %1.
 .
 Language=Spanish
-There was an error in creating or reading the alerter mailslot.\nThe error code is %1.
+There was an error in creating or reading the alerter mailslot.
+The error code is %1.
 .
 Language=Turkish
-There was an error in creating or reading the alerter mailslot.\nThe error code is %1.
+There was an error in creating or reading the alerter mailslot.
+The error code is %1.
 .
 Language=Chinese
 创建或读取警报器邮槽时出错。\n错误代码为 %1。
@@ -13293,22 +14304,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Lazy_Write_Err
 Language=English
-WARNING:  Because of a lazy-write error, drive %1 now\ncontains some corrupted data.  The cache is stopped.
+WARNING:  Because of a lazy-write error, drive %1 now
+contains some corrupted data.  The cache is stopped.
 .
 Language=Polish
 OSTRZEŻENIE:  Z powodu błędu powolnego zapisu dysk %1 zawiera obecnie\nuszkodzone dane.  Buforowanie zostało zatrzymane.
 .
 Language=Romanian
-WARNING:  Because of a lazy-write error, drive %1 now\ncontains some corrupted data.  The cache is stopped.
+WARNING:  Because of a lazy-write error, drive %1 now
+contains some corrupted data.  The cache is stopped.
 .
 Language=Russian
-WARNING:  Because of a lazy-write error, drive %1 now\ncontains some corrupted data.  The cache is stopped.
+WARNING:  Because of a lazy-write error, drive %1 now
+contains some corrupted data.  The cache is stopped.
 .
 Language=Spanish
-WARNING:  Because of a lazy-write error, drive %1 now\ncontains some corrupted data.  The cache is stopped.
+WARNING:  Because of a lazy-write error, drive %1 now
+contains some corrupted data.  The cache is stopped.
 .
 Language=Turkish
-WARNING:  Because of a lazy-write error, drive %1 now\ncontains some corrupted data.  The cache is stopped.
+WARNING:  Because of a lazy-write error, drive %1 now
+contains some corrupted data.  The cache is stopped.
 .
 Language=Chinese
 警告：由于延迟写入错误，驱动器 %1 现在\n包含某些损坏的数据。缓存已停止。
@@ -13322,22 +14338,42 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_HotFix
 Language=English
-A defective sector on drive %1 has been replaced (hotfixed).\nNo data was lost.  You should run CHKDSK soon to restore full\nperformance and replenish the volume's spare sector pool.\n\nThe hotfix occurred while processing a remote request.
+A defective sector on drive %1 has been replaced (hotfixed).
+No data was lost.  You should run CHKDSK soon to restore full
+performance and replenish the volume's spare sector pool.
+
+The hotfix occurred while processing a remote request.
 .
 Language=Polish
 Uszkodzony sektor na dysku %1 został zamieniony (naprawiony). Nie utracono żadnych danych.\nNależy wkrótce uruchomić program CHKDSK, aby przywrócić pełną wydajność\ni uzupełnić pulę sektorów zapasowych tego woluminu.\n\nNaprawy (hotfix) dokonano podczas przetwarzania zdalnego żądania.
 .
 Language=Romanian
-A defective sector on drive %1 has been replaced (hotfixed).\nNo data was lost.  You should run CHKDSK soon to restore full\nperformance and replenish the volume's spare sector pool.\n\nThe hotfix occurred while processing a remote request.
+A defective sector on drive %1 has been replaced (hotfixed).
+No data was lost.  You should run CHKDSK soon to restore full
+performance and replenish the volume's spare sector pool.
+
+The hotfix occurred while processing a remote request.
 .
 Language=Russian
-A defective sector on drive %1 has been replaced (hotfixed).\nNo data was lost.  You should run CHKDSK soon to restore full\nperformance and replenish the volume's spare sector pool.\n\nThe hotfix occurred while processing a remote request.
+A defective sector on drive %1 has been replaced (hotfixed).
+No data was lost.  You should run CHKDSK soon to restore full
+performance and replenish the volume's spare sector pool.
+
+The hotfix occurred while processing a remote request.
 .
 Language=Spanish
-A defective sector on drive %1 has been replaced (hotfixed).\nNo data was lost.  You should run CHKDSK soon to restore full\nperformance and replenish the volume's spare sector pool.\n\nThe hotfix occurred while processing a remote request.
+A defective sector on drive %1 has been replaced (hotfixed).
+No data was lost.  You should run CHKDSK soon to restore full
+performance and replenish the volume's spare sector pool.
+
+The hotfix occurred while processing a remote request.
 .
 Language=Turkish
-A defective sector on drive %1 has been replaced (hotfixed).\nNo data was lost.  You should run CHKDSK soon to restore full\nperformance and replenish the volume's spare sector pool.\n\nThe hotfix occurred while processing a remote request.
+A defective sector on drive %1 has been replaced (hotfixed).
+No data was lost.  You should run CHKDSK soon to restore full
+performance and replenish the volume's spare sector pool.
+
+The hotfix occurred while processing a remote request.
 .
 Language=Chinese
 已替换（热修复）驱动器 %1 上的缺陷扇区。\n未丢失任何数据。应尽快运行 CHKDSK 以恢复全部\n性能并补充该卷的备用扇区池。\n\n该热修复是在处理远程请求时发生的。
@@ -13351,22 +14387,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_HardErr_From_Server
 Language=English
-A disk error occurred on the HPFS volume in drive %1.\nThe error occurred while processing a remote request.
+A disk error occurred on the HPFS volume in drive %1.
+The error occurred while processing a remote request.
 .
 Language=Polish
 Na woluminie HPFS w stacji %1 wystąpił błąd.\nBłąd wystąpił podczas przetwarzania zdalnego żądania.
 .
 Language=Romanian
-A disk error occurred on the HPFS volume in drive %1.\nThe error occurred while processing a remote request.
+A disk error occurred on the HPFS volume in drive %1.
+The error occurred while processing a remote request.
 .
 Language=Russian
-A disk error occurred on the HPFS volume in drive %1.\nThe error occurred while processing a remote request.
+A disk error occurred on the HPFS volume in drive %1.
+The error occurred while processing a remote request.
 .
 Language=Spanish
-A disk error occurred on the HPFS volume in drive %1.\nThe error occurred while processing a remote request.
+A disk error occurred on the HPFS volume in drive %1.
+The error occurred while processing a remote request.
 .
 Language=Turkish
-A disk error occurred on the HPFS volume in drive %1.\nThe error occurred while processing a remote request.
+A disk error occurred on the HPFS volume in drive %1.
+The error occurred while processing a remote request.
 .
 Language=Chinese
 驱动器 %1 中的 HPFS 卷上发生磁盘错误。\n该错误是在处理远程请求时发生的。
@@ -13380,22 +14421,42 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_LocalSecFail1
 Language=English
-The user accounts database (NET.ACC) is corrupted.  The local security\nsystem is replacing the corrupted NET.ACC with the backup\nmade at %1.\nAny updates made to the database after this time are lost.\n
+The user accounts database (NET.ACC) is corrupted.  The local security
+system is replacing the corrupted NET.ACC with the backup
+made at %1.
+Any updates made to the database after this time are lost.
+
 .
 Language=Polish
 Baza danych o kontach użytkowników (NET.ACC) jest uszkodzona.  Lokalny system\nzabezpieczeń zastępuje uszkodzoną bazę (NET.ACC) kopią zapasową\nwykonaną o godzinie %1.\nWszelkie zmiany aktualizujące dokonane w bazie danych później zostaną utracone.\n
 .
 Language=Romanian
-The user accounts database (NET.ACC) is corrupted.  The local security\nsystem is replacing the corrupted NET.ACC with the backup\nmade at %1.\nAny updates made to the database after this time are lost.\n
+The user accounts database (NET.ACC) is corrupted.  The local security
+system is replacing the corrupted NET.ACC with the backup
+made at %1.
+Any updates made to the database after this time are lost.
+
 .
 Language=Russian
-The user accounts database (NET.ACC) is corrupted.  The local security\nsystem is replacing the corrupted NET.ACC with the backup\nmade at %1.\nAny updates made to the database after this time are lost.\n
+The user accounts database (NET.ACC) is corrupted.  The local security
+system is replacing the corrupted NET.ACC with the backup
+made at %1.
+Any updates made to the database after this time are lost.
+
 .
 Language=Spanish
-The user accounts database (NET.ACC) is corrupted.  The local security\nsystem is replacing the corrupted NET.ACC with the backup\nmade at %1.\nAny updates made to the database after this time are lost.\n
+The user accounts database (NET.ACC) is corrupted.  The local security
+system is replacing the corrupted NET.ACC with the backup
+made at %1.
+Any updates made to the database after this time are lost.
+
 .
 Language=Turkish
-The user accounts database (NET.ACC) is corrupted.  The local security\nsystem is replacing the corrupted NET.ACC with the backup\nmade at %1.\nAny updates made to the database after this time are lost.\n
+The user accounts database (NET.ACC) is corrupted.  The local security
+system is replacing the corrupted NET.ACC with the backup
+made at %1.
+Any updates made to the database after this time are lost.
+
 .
 Language=Chinese
 用户帐户数据库（NET.ACC）已损坏。本地安全\n系统正在使用在 %1 创建的备份替换\n损坏的 NET.ACC。\n在此时间之后对该数据库所做的任何更新都将丢失。\n
@@ -13409,22 +14470,42 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_LocalSecFail2
 Language=English
-The user accounts database (NET.ACC) is missing.  The local\nsecurity system is restoring the backup database\nmade at %1.\nAny updates made to the database made after this time are lost.\n
+The user accounts database (NET.ACC) is missing.  The local
+security system is restoring the backup database
+made at %1.
+Any updates made to the database made after this time are lost.
+
 .
 Language=Polish
 Brak bazy danych o kontach użytkowników (NET.ACC).  Lokalny system\nzabezpieczeń przywraca bazę danych używając kopii zapasowej\nwykonanej o godzinie %1.\nWszelkie zmiany aktualizujące dokonane w bazie danych później zostaną utracone.\n
 .
 Language=Romanian
-The user accounts database (NET.ACC) is missing.  The local\nsecurity system is restoring the backup database\nmade at %1.\nAny updates made to the database made after this time are lost.\n
+The user accounts database (NET.ACC) is missing.  The local
+security system is restoring the backup database
+made at %1.
+Any updates made to the database made after this time are lost.
+
 .
 Language=Russian
-The user accounts database (NET.ACC) is missing.  The local\nsecurity system is restoring the backup database\nmade at %1.\nAny updates made to the database made after this time are lost.\n
+The user accounts database (NET.ACC) is missing.  The local
+security system is restoring the backup database
+made at %1.
+Any updates made to the database made after this time are lost.
+
 .
 Language=Spanish
-The user accounts database (NET.ACC) is missing.  The local\nsecurity system is restoring the backup database\nmade at %1.\nAny updates made to the database made after this time are lost.\n
+The user accounts database (NET.ACC) is missing.  The local
+security system is restoring the backup database
+made at %1.
+Any updates made to the database made after this time are lost.
+
 .
 Language=Turkish
-The user accounts database (NET.ACC) is missing.  The local\nsecurity system is restoring the backup database\nmade at %1.\nAny updates made to the database made after this time are lost.\n
+The user accounts database (NET.ACC) is missing.  The local
+security system is restoring the backup database
+made at %1.
+Any updates made to the database made after this time are lost.
+
 .
 Language=Chinese
 找不到用户帐户数据库（NET.ACC）。本地\n安全系统正在还原在 %1 创建的\n备份数据库。\n在此时间之后对该数据库所做的任何更新都将丢失。\n
@@ -13438,22 +14519,42 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_LocalSecFail3
 Language=English
-Local security could not be started because the user accounts database\n(NET.ACC) was missing or corrupted, and no usable backup\ndatabase was present.\n\nTHE SYSTEM IS NOT SECURE.
+Local security could not be started because the user accounts database
+(NET.ACC) was missing or corrupted, and no usable backup
+database was present.
+
+THE SYSTEM IS NOT SECURE.
 .
 Language=Polish
 Nie można uruchomić lokalnego systemu zabezpieczeń, ponieważ brak\nbazy danych o kontach użytkowników (NET.ACC) lub jest ona uszkodzona\na nie ma zdatnej do użytku kopii zapasowej.\n\nSYSTEM NIE JEST BEZPIECZNY.
 .
 Language=Romanian
-Local security could not be started because the user accounts database\n(NET.ACC) was missing or corrupted, and no usable backup\ndatabase was present.\n\nTHE SYSTEM IS NOT SECURE.
+Local security could not be started because the user accounts database
+(NET.ACC) was missing or corrupted, and no usable backup
+database was present.
+
+THE SYSTEM IS NOT SECURE.
 .
 Language=Russian
-Local security could not be started because the user accounts database\n(NET.ACC) was missing or corrupted, and no usable backup\ndatabase was present.\n\nTHE SYSTEM IS NOT SECURE.
+Local security could not be started because the user accounts database
+(NET.ACC) was missing or corrupted, and no usable backup
+database was present.
+
+THE SYSTEM IS NOT SECURE.
 .
 Language=Spanish
-Local security could not be started because the user accounts database\n(NET.ACC) was missing or corrupted, and no usable backup\ndatabase was present.\n\nTHE SYSTEM IS NOT SECURE.
+Local security could not be started because the user accounts database
+(NET.ACC) was missing or corrupted, and no usable backup
+database was present.
+
+THE SYSTEM IS NOT SECURE.
 .
 Language=Turkish
-Local security could not be started because the user accounts database\n(NET.ACC) was missing or corrupted, and no usable backup\ndatabase was present.\n\nTHE SYSTEM IS NOT SECURE.
+Local security could not be started because the user accounts database
+(NET.ACC) was missing or corrupted, and no usable backup
+database was present.
+
+THE SYSTEM IS NOT SECURE.
 .
 Language=Chinese
 无法启动本地安全，因为用户帐户数据库\n（NET.ACC）丢失或已损坏，且没有可用的\n备份数据库。\n\n系统不安全。
@@ -13467,22 +14568,42 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_LocalSecGeneralFail
 Language=English
-Local security could not be started because an error\noccurred during initialization. The error code returned is %1.\n\nTHE SYSTEM IS NOT SECURE.\n
+Local security could not be started because an error
+occurred during initialization. The error code returned is %1.
+
+THE SYSTEM IS NOT SECURE.
+
 .
 Language=Polish
 Nie można uruchomić lokalnego systemu zabezpieczeń, ponieważ\npodczas inicjowania wystąpił błąd. Zwrócony kod błędu to %1.\n\nSYSTEM NIE JEST BEZPIECZNY.\n
 .
 Language=Romanian
-Local security could not be started because an error\noccurred during initialization. The error code returned is %1.\n\nTHE SYSTEM IS NOT SECURE.\n
+Local security could not be started because an error
+occurred during initialization. The error code returned is %1.
+
+THE SYSTEM IS NOT SECURE.
+
 .
 Language=Russian
-Local security could not be started because an error\noccurred during initialization. The error code returned is %1.\n\nTHE SYSTEM IS NOT SECURE.\n
+Local security could not be started because an error
+occurred during initialization. The error code returned is %1.
+
+THE SYSTEM IS NOT SECURE.
+
 .
 Language=Spanish
-Local security could not be started because an error\noccurred during initialization. The error code returned is %1.\n\nTHE SYSTEM IS NOT SECURE.\n
+Local security could not be started because an error
+occurred during initialization. The error code returned is %1.
+
+THE SYSTEM IS NOT SECURE.
+
 .
 Language=Turkish
-Local security could not be started because an error\noccurred during initialization. The error code returned is %1.\n\nTHE SYSTEM IS NOT SECURE.\n
+Local security could not be started because an error
+occurred during initialization. The error code returned is %1.
+
+THE SYSTEM IS NOT SECURE.
+
 .
 Language=Chinese
 无法启动本地安全，因为在初始化期间\n发生错误。返回的错误代码为 %1。\n\n系统不安全。\n
@@ -13757,22 +14878,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Srv_Thread_Failure
 Language=English
-The server could not create a thread.\nThe THREADS parameter in the CONFIG.SYS file should be increased.
+The server could not create a thread.
+The THREADS parameter in the CONFIG.SYS file should be increased.
 .
 Language=Polish
 Serwer nie może utworzyć wątku.\nNależy zwiększyć wartość parametru THREADS w pliku CONFIG.SYS.
 .
 Language=Romanian
-The server could not create a thread.\nThe THREADS parameter in the CONFIG.SYS file should be increased.
+The server could not create a thread.
+The THREADS parameter in the CONFIG.SYS file should be increased.
 .
 Language=Russian
-The server could not create a thread.\nThe THREADS parameter in the CONFIG.SYS file should be increased.
+The server could not create a thread.
+The THREADS parameter in the CONFIG.SYS file should be increased.
 .
 Language=Spanish
-The server could not create a thread.\nThe THREADS parameter in the CONFIG.SYS file should be increased.
+The server could not create a thread.
+The THREADS parameter in the CONFIG.SYS file should be increased.
 .
 Language=Turkish
-The server could not create a thread.\nThe THREADS parameter in the CONFIG.SYS file should be increased.
+The server could not create a thread.
+The THREADS parameter in the CONFIG.SYS file should be increased.
 .
 Language=Chinese
 服务器无法创建线程。\n应增大 CONFIG.SYS 文件中的 THREADS 参数。
@@ -13786,22 +14912,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Srv_Close_Failure
 Language=English
-The server could not close %1.\nThe file is probably corrupted.
+The server could not close %1.
+The file is probably corrupted.
 .
 Language=Polish
 Serwer nie może zamknąć %1.\nPlik jest prawdopodobnie uszkodzony.
 .
 Language=Romanian
-The server could not close %1.\nThe file is probably corrupted.
+The server could not close %1.
+The file is probably corrupted.
 .
 Language=Russian
-The server could not close %1.\nThe file is probably corrupted.
+The server could not close %1.
+The file is probably corrupted.
 .
 Language=Spanish
-The server could not close %1.\nThe file is probably corrupted.
+The server could not close %1.
+The file is probably corrupted.
 .
 Language=Turkish
-The server could not close %1.\nThe file is probably corrupted.
+The server could not close %1.
+The file is probably corrupted.
 .
 Language=Chinese
 服务器无法关闭 %1。\n该文件可能已损坏。
@@ -13815,22 +14946,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_ReplUserCurDir
 Language=English
-The replicator cannot update directory %1. It has tree integrity\nand is the current directory for some process.
+The replicator cannot update directory %1. It has tree integrity
+and is the current directory for some process.
 .
 Language=Polish
 Replikator nie może zaktualizować katalogu %1. Ma on\nintegralność drzewa i jest katalogiem bieżącym dla pewnego procesu.
 .
 Language=Romanian
-The replicator cannot update directory %1. It has tree integrity\nand is the current directory for some process.
+The replicator cannot update directory %1. It has tree integrity
+and is the current directory for some process.
 .
 Language=Russian
-The replicator cannot update directory %1. It has tree integrity\nand is the current directory for some process.
+The replicator cannot update directory %1. It has tree integrity
+and is the current directory for some process.
 .
 Language=Spanish
-The replicator cannot update directory %1. It has tree integrity\nand is the current directory for some process.
+The replicator cannot update directory %1. It has tree integrity
+and is the current directory for some process.
 .
 Language=Turkish
-The replicator cannot update directory %1. It has tree integrity\nand is the current directory for some process.
+The replicator cannot update directory %1. It has tree integrity
+and is the current directory for some process.
 .
 Language=Chinese
 复制器无法更新目录 %1。它具有树完整性，\n并且是某个进程的当前目录。
@@ -13844,22 +14980,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_ReplCannotMasterDir
 Language=English
-The server cannot export directory %1 to client %2.\nIt is exported from another server.
+The server cannot export directory %1 to client %2.
+It is exported from another server.
 .
 Language=Polish
 Serwer nie może wyeksportować katalogu %1 do klienta %2.\nKatalog ten jest eksportowany z innego serwera.
 .
 Language=Romanian
-The server cannot export directory %1 to client %2.\nIt is exported from another server.
+The server cannot export directory %1 to client %2.
+It is exported from another server.
 .
 Language=Russian
-The server cannot export directory %1 to client %2.\nIt is exported from another server.
+The server cannot export directory %1 to client %2.
+It is exported from another server.
 .
 Language=Spanish
-The server cannot export directory %1 to client %2.\nIt is exported from another server.
+The server cannot export directory %1 to client %2.
+It is exported from another server.
 .
 Language=Turkish
-The server cannot export directory %1 to client %2.\nIt is exported from another server.
+The server cannot export directory %1 to client %2.
+It is exported from another server.
 .
 Language=Chinese
 服务器无法将目录 %1 导出到客户端 %2。\n该目录是从另一台服务器导出的。
@@ -13873,22 +15014,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_ReplUpdateError
 Language=English
-The replication server could not update directory %2 from the source\non %3 due to error %1.
+The replication server could not update directory %2 from the source
+on %3 due to error %1.
 .
 Language=Polish
 Serwer replikacji nie mógł zaktualizować katalogu %2 ze źródła\nna %3 z powodu błędu %1.
 .
 Language=Romanian
-The replication server could not update directory %2 from the source\non %3 due to error %1.
+The replication server could not update directory %2 from the source
+on %3 due to error %1.
 .
 Language=Russian
-The replication server could not update directory %2 from the source\non %3 due to error %1.
+The replication server could not update directory %2 from the source
+on %3 due to error %1.
 .
 Language=Spanish
-The replication server could not update directory %2 from the source\non %3 due to error %1.
+The replication server could not update directory %2 from the source
+on %3 due to error %1.
 .
 Language=Turkish
-The replication server could not update directory %2 from the source\non %3 due to error %1.
+The replication server could not update directory %2 from the source
+on %3 due to error %1.
 .
 Language=Chinese
 由于错误 %1，复制服务器无法从 %3 上的源\n更新目录 %2。
@@ -13902,22 +15048,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_ReplLostMaster
 Language=English
-Master %1 did not send an update notice for directory %2 at the expected\ntime.
+Master %1 did not send an update notice for directory %2 at the expected
+time.
 .
 Language=Polish
 Serwer główny %1 nie wysłał powiadomienia aktualizującego dla katalogu %2\nw oczekiwanym czasie.
 .
 Language=Romanian
-Master %1 did not send an update notice for directory %2 at the expected\ntime.
+Master %1 did not send an update notice for directory %2 at the expected
+time.
 .
 Language=Russian
-Master %1 did not send an update notice for directory %2 at the expected\ntime.
+Master %1 did not send an update notice for directory %2 at the expected
+time.
 .
 Language=Spanish
-Master %1 did not send an update notice for directory %2 at the expected\ntime.
+Master %1 did not send an update notice for directory %2 at the expected
+time.
 .
 Language=Turkish
-Master %1 did not send an update notice for directory %2 at the expected\ntime.
+Master %1 did not send an update notice for directory %2 at the expected
+time.
 .
 Language=Chinese
 主服务器 %1 未在预期时间发送目录 %2 的\n更新通知。
@@ -13931,11 +15082,11 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonAuthDCFail
 Language=English
-This computer could not authenticate with %2, a domain controller\n
-for domain %1, and therefore this computer might deny logon requests.\n
-This inability to authenticate might be caused by another computer on the\n
-same network using the same name or the password for this computer account\n
-is not recognized. If this message appears again, contact your system\n
+This computer could not authenticate with %2, a Windows domain controller
+for domain %1, and therefore this computer might deny logon requests.
+This inability to authenticate might be caused by another computer on the
+same network using the same name or the password for this computer account
+is not recognized. If this message appears again, contact your system
 administrator.
 .
 Language=Polish
@@ -13947,35 +15098,35 @@ hasła dla konta tego komputera. Jeśli ten komunikat będzie się powtarzał\n
 skontaktuj się z administratorem.
 .
 Language=Romanian
-This computer could not authenticate with %2, a domain controller\n
-for domain %1, and therefore this computer might deny logon requests.\n
-This inability to authenticate might be caused by another computer on the\n
-same network using the same name or the password for this computer account\n
-is not recognized. If this message appears again, contact your system\n
+This computer could not authenticate with %2, a Windows domain controller
+for domain %1, and therefore this computer might deny logon requests.
+This inability to authenticate might be caused by another computer on the
+same network using the same name or the password for this computer account
+is not recognized. If this message appears again, contact your system
 administrator.
 .
 Language=Russian
-This computer could not authenticate with %2, a domain controller\n
-for domain %1, and therefore this computer might deny logon requests.\n
-This inability to authenticate might be caused by another computer on the\n
-same network using the same name or the password for this computer account\n
-is not recognized. If this message appears again, contact your system\n
+This computer could not authenticate with %2, a Windows domain controller
+for domain %1, and therefore this computer might deny logon requests.
+This inability to authenticate might be caused by another computer on the
+same network using the same name or the password for this computer account
+is not recognized. If this message appears again, contact your system
 administrator.
 .
 Language=Spanish
-This computer could not authenticate with %2, a domain controller\n
-for domain %1, and therefore this computer might deny logon requests.\n
-This inability to authenticate might be caused by another computer on the\n
-same network using the same name or the password for this computer account\n
-is not recognized. If this message appears again, contact your system\n
+This computer could not authenticate with %2, a Windows domain controller
+for domain %1, and therefore this computer might deny logon requests.
+This inability to authenticate might be caused by another computer on the
+same network using the same name or the password for this computer account
+is not recognized. If this message appears again, contact your system
 administrator.
 .
 Language=Turkish
-This computer could not authenticate with %2, a domain controller\n
-for domain %1, and therefore this computer might deny logon requests.\n
-This inability to authenticate might be caused by another computer on the\n
-same network using the same name or the password for this computer account\n
-is not recognized. If this message appears again, contact your system\n
+This computer could not authenticate with %2, a Windows domain controller
+for domain %1, and therefore this computer might deny logon requests.
+This inability to authenticate might be caused by another computer on the
+same network using the same name or the password for this computer account
+is not recognized. If this message appears again, contact your system
 administrator.
 .
 Language=Chinese
@@ -14184,22 +15335,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_ReplUserLoged
 Language=English
-Cannot log on. User is currently logged on and argument TRYUSER\nis set to NO.
+Cannot log on. User is currently logged on and argument TRYUSER
+is set to NO.
 .
 Language=Polish
 Nie można się zalogować. Użytkownik jest obecnie zalogowany,\na argument TRYUSER ma wartość NO.
 .
 Language=Romanian
-Cannot log on. User is currently logged on and argument TRYUSER\nis set to NO.
+Cannot log on. User is currently logged on and argument TRYUSER
+is set to NO.
 .
 Language=Russian
-Cannot log on. User is currently logged on and argument TRYUSER\nis set to NO.
+Cannot log on. User is currently logged on and argument TRYUSER
+is set to NO.
 .
 Language=Spanish
-Cannot log on. User is currently logged on and argument TRYUSER\nis set to NO.
+Cannot log on. User is currently logged on and argument TRYUSER
+is set to NO.
 .
 Language=Turkish
-Cannot log on. User is currently logged on and argument TRYUSER\nis set to NO.
+Cannot log on. User is currently logged on and argument TRYUSER
+is set to NO.
 .
 Language=Chinese
 无法登录。用户当前已登录，且参数 TRYUSER\n设置为 NO。
@@ -14271,22 +15427,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_ReplSignalFileErr
 Language=English
-Replicator failed to update signal file in directory %2 due to\n%1 system error.
+Replicator failed to update signal file in directory %2 due to
+%1 system error.
 .
 Language=Polish
 Replikator nie może zaktualizować pliku sygnału w katalogu %2\nz powodu błędu systemu %1.
 .
 Language=Romanian
-Replicator failed to update signal file in directory %2 due to\n%1 system error.
+Replicator failed to update signal file in directory %2 due to
+%1 system error.
 .
 Language=Russian
-Replicator failed to update signal file in directory %2 due to\n%1 system error.
+Replicator failed to update signal file in directory %2 due to
+%1 system error.
 .
 Language=Spanish
-Replicator failed to update signal file in directory %2 due to\n%1 system error.
+Replicator failed to update signal file in directory %2 due to
+%1 system error.
 .
 Language=Turkish
-Replicator failed to update signal file in directory %2 due to\n%1 system error.
+Replicator failed to update signal file in directory %2 due to
+%1 system error.
 .
 Language=Chinese
 由于系统错误 %1，复制器未能更新\n目录 %2 中的信号文件。
@@ -14300,22 +15461,32 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_DiskFT
 Language=English
-Disk Fault Tolerance Error\n\n%1
+Disk Fault Tolerance Error
+
+%1
 .
 Language=Polish
 Błąd odporności na awarie dysku\n\n%1
 .
 Language=Romanian
-Disk Fault Tolerance Error\n\n%1
+Disk Fault Tolerance Error
+
+%1
 .
 Language=Russian
-Disk Fault Tolerance Error\n\n%1
+Disk Fault Tolerance Error
+
+%1
 .
 Language=Spanish
-Disk Fault Tolerance Error\n\n%1
+Disk Fault Tolerance Error
+
+%1
 .
 Language=Turkish
-Disk Fault Tolerance Error\n\n%1
+Disk Fault Tolerance Error
+
+%1
 .
 Language=Chinese
 磁盘容错错误\n\n%1
@@ -14329,22 +15500,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_ReplAccessDenied
 Language=English
-Replicator could not access %2\non %3 due to system error %1.
+Replicator could not access %2
+on %3 due to system error %1.
 .
 Language=Polish
 Replikator nie uzyskał dostępu do %2\nna %3 z powodu błędu systemu %1.
 .
 Language=Romanian
-Replicator could not access %2\non %3 due to system error %1.
+Replicator could not access %2
+on %3 due to system error %1.
 .
 Language=Russian
-Replicator could not access %2\non %3 due to system error %1.
+Replicator could not access %2
+on %3 due to system error %1.
 .
 Language=Spanish
-Replicator could not access %2\non %3 due to system error %1.
+Replicator could not access %2
+on %3 due to system error %1.
 .
 Language=Turkish
-Replicator could not access %2\non %3 due to system error %1.
+Replicator could not access %2
+on %3 due to system error %1.
 .
 Language=Chinese
 由于系统错误 %1，复制器无法访问\n%3 上的 %2。
@@ -14387,22 +15563,32 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonPasswdSetFailed
 Language=English
-Changing machine account password for account %1 failed with\nthe following error: %n%2
+Changing machine account password for account %1 failed with
+the following error: 
+%2
 .
 Language=Polish
 Zmiana hasła konta komputera dla konta %1 nie powiodła się z powodu następującego błędu: %n%2
 .
 Language=Romanian
-Changing machine account password for account %1 failed with\nthe following error: %n%2
+Changing machine account password for account %1 failed with
+the following error: 
+%2
 .
 Language=Russian
-Changing machine account password for account %1 failed with\nthe following error: %n%2
+Changing machine account password for account %1 failed with
+the following error: 
+%2
 .
 Language=Spanish
-Changing machine account password for account %1 failed with\nthe following error: %n%2
+Changing machine account password for account %1 failed with
+the following error: 
+%2
 .
 Language=Turkish
-Changing machine account password for account %1 failed with\nthe following error: %n%2
+Changing machine account password for account %1 failed with
+the following error: 
+%2
 .
 Language=Chinese
 更改帐户 %1 的计算机帐户密码失败，\n出现以下错误：%n%2
@@ -14474,9 +15660,11 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonRequireSignOrSealError
 Language=English
-The session setup to the Domain Controller %1 for the domain %2 failed\n
-because %1 does not support signing or sealing the Netlogon session.\n\n
-Either upgrade the Domain Controller or set the RequireSignOrSeal\n
+The session setup to the Windows Domain Controller %1 for the domain %2
+failed because %1 does not support signing or sealing the Netlogon
+session.
+
+Either upgrade the Domain controller or set the RequireSignOrSeal
 registry entry on this machine to 0.
 .
 Language=Polish
@@ -14486,27 +15674,35 @@ Uaktualnij kontroler domeny albo ustaw wpis rejestru\n
 RequireSignOrSeal na tym komputerze na 0.
 .
 Language=Romanian
-The session setup to the Domain Controller %1 for the domain %2 failed\n
-because %1 does not support signing or sealing the Netlogon session.\n\n
-Either upgrade the Domain Controller or set the RequireSignOrSeal\n
+The session setup to the Windows Domain Controller %1 for the domain %2
+failed because %1 does not support signing or sealing the Netlogon
+session.
+
+Either upgrade the Domain controller or set the RequireSignOrSeal
 registry entry on this machine to 0.
 .
 Language=Russian
-The session setup to the Domain Controller %1 for the domain %2 failed\n
-because %1 does not support signing or sealing the Netlogon session.\n\n
-Either upgrade the Domain Controller or set the RequireSignOrSeal\n
+The session setup to the Windows Domain Controller %1 for the domain %2
+failed because %1 does not support signing or sealing the Netlogon
+session.
+
+Either upgrade the Domain controller or set the RequireSignOrSeal
 registry entry on this machine to 0.
 .
 Language=Spanish
-The session setup to the Domain Controller %1 for the domain %2 failed\n
-because %1 does not support signing or sealing the Netlogon session.\n\n
-Either upgrade the Domain Controller or set the RequireSignOrSeal\n
+The session setup to the Windows Domain Controller %1 for the domain %2
+failed because %1 does not support signing or sealing the Netlogon
+session.
+
+Either upgrade the Domain controller or set the RequireSignOrSeal
 registry entry on this machine to 0.
 .
 Language=Turkish
-The session setup to the Domain Controller %1 for the domain %2 failed\n
-because %1 does not support signing or sealing the Netlogon session.\n\n
-Either upgrade the Domain Controller or set the RequireSignOrSeal\n
+The session setup to the Windows Domain Controller %1 for the domain %2
+failed because %1 does not support signing or sealing the Netlogon
+session.
+
+Either upgrade the Domain controller or set the RequireSignOrSeal
 registry entry on this machine to 0.
 .
 Language=Chinese
@@ -14593,22 +15789,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_UPS_CmdFileError
 Language=English
-The UPS service did not complete execution of the\nuser specified shut down command file.
+The UPS service did not complete execution of the
+user specified shut down command file.
 .
 Language=Polish
 Usługa UPS nie zakończyła wykonywania określonego przez użytkownika\npliku poleceń zamykania systemu.
 .
 Language=Romanian
-The UPS service did not complete execution of the\nuser specified shut down command file.
+The UPS service did not complete execution of the
+user specified shut down command file.
 .
 Language=Russian
-The UPS service did not complete execution of the\nuser specified shut down command file.
+The UPS service did not complete execution of the
+user specified shut down command file.
 .
 Language=Spanish
-The UPS service did not complete execution of the\nuser specified shut down command file.
+The UPS service did not complete execution of the
+user specified shut down command file.
 .
 Language=Turkish
-The UPS service did not complete execution of the\nuser specified shut down command file.
+The UPS service did not complete execution of the
+user specified shut down command file.
 .
 Language=Chinese
 UPS 服务未能完成执行\n用户指定的关机命令文件。
@@ -14622,22 +15823,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_UPS_CannotOpenDriver
 Language=English
-The UPS driver could not be opened.  The error code is\nthe data.
+The UPS driver could not be opened.  The error code is
+the data.
 .
 Language=Polish
 Nie można otworzyć sterownika UPS.  Przedstawione dane to\nkod błędu.
 .
 Language=Romanian
-The UPS driver could not be opened.  The error code is\nthe data.
+The UPS driver could not be opened.  The error code is
+the data.
 .
 Language=Russian
-The UPS driver could not be opened.  The error code is\nthe data.
+The UPS driver could not be opened.  The error code is
+the data.
 .
 Language=Spanish
-The UPS driver could not be opened.  The error code is\nthe data.
+The UPS driver could not be opened.  The error code is
+the data.
 .
 Language=Turkish
-The UPS driver could not be opened.  The error code is\nthe data.
+The UPS driver could not be opened.  The error code is
+the data.
 .
 Language=Chinese
 无法打开 UPS 驱动程序。错误代码在\n数据中。
@@ -14680,22 +15886,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_UPS_CmdFileConfig
 Language=English
-There is a problem with a configuration of user specified\nshut down command file.
+There is a problem with a configuration of user specified
+shut down command file.
 .
 Language=Polish
 Wystąpił problem z konfiguracją określonego przez użytkownika pliku\npoleceń zamykania systemu.
 .
 Language=Romanian
-There is a problem with a configuration of user specified\nshut down command file.
+There is a problem with a configuration of user specified
+shut down command file.
 .
 Language=Russian
-There is a problem with a configuration of user specified\nshut down command file.
+There is a problem with a configuration of user specified
+shut down command file.
 .
 Language=Spanish
-There is a problem with a configuration of user specified\nshut down command file.
+There is a problem with a configuration of user specified
+shut down command file.
 .
 Language=Turkish
-There is a problem with a configuration of user specified\nshut down command file.
+There is a problem with a configuration of user specified
+shut down command file.
 .
 Language=Chinese
 用户指定的关机命令文件的\n配置存在问题。
@@ -14709,22 +15920,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_UPS_CmdFileExec
 Language=English
-The UPS service failed to execute a user specified shutdown\ncommand file %1.  The error code is the data.
+The UPS service failed to execute a user specified shutdown
+command file %1.  The error code is the data.
 .
 Language=Polish
 Usługa UPS: nie powiodło się wykonanie określonego przez użytkownika\npliku poleceń zamykania systemu %1.  Przedstawione dane to kod błędu.
 .
 Language=Romanian
-The UPS service failed to execute a user specified shutdown\ncommand file %1.  The error code is the data.
+The UPS service failed to execute a user specified shutdown
+command file %1.  The error code is the data.
 .
 Language=Russian
-The UPS service failed to execute a user specified shutdown\ncommand file %1.  The error code is the data.
+The UPS service failed to execute a user specified shutdown
+command file %1.  The error code is the data.
 .
 Language=Spanish
-The UPS service failed to execute a user specified shutdown\ncommand file %1.  The error code is the data.
+The UPS service failed to execute a user specified shutdown
+command file %1.  The error code is the data.
 .
 Language=Turkish
-The UPS service failed to execute a user specified shutdown\ncommand file %1.  The error code is the data.
+The UPS service failed to execute a user specified shutdown
+command file %1.  The error code is the data.
 .
 Language=Chinese
 UPS 服务无法执行用户指定的关机\n命令文件 %1。错误代码在数据中。
@@ -14738,22 +15954,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Missing_Parameter
 Language=English
-Initialization failed because of an invalid or missing\nparameter in the configuration file %1.
+Initialization failed because of an invalid or missing
+parameter in the configuration file %1.
 .
 Language=Polish
 Zainicjowanie nie powiodło się z powodu nieprawidłowego lub nieobecnego\nparametru w pliku konfiguracyjnym %1.
 .
 Language=Romanian
-Initialization failed because of an invalid or missing\nparameter in the configuration file %1.
+Initialization failed because of an invalid or missing
+parameter in the configuration file %1.
 .
 Language=Russian
-Initialization failed because of an invalid or missing\nparameter in the configuration file %1.
+Initialization failed because of an invalid or missing
+parameter in the configuration file %1.
 .
 Language=Spanish
-Initialization failed because of an invalid or missing\nparameter in the configuration file %1.
+Initialization failed because of an invalid or missing
+parameter in the configuration file %1.
 .
 Language=Turkish
-Initialization failed because of an invalid or missing\nparameter in the configuration file %1.
+Initialization failed because of an invalid or missing
+parameter in the configuration file %1.
 .
 Language=Chinese
 由于配置文件 %1 中的参数无效或\n缺失，初始化失败。
@@ -14767,22 +15988,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Invalid_Config_Line
 Language=English
-Initialization failed because of an invalid line in the\nconfiguration file %1. The invalid line is the data.
+Initialization failed because of an invalid line in the
+configuration file %1. The invalid line is the data.
 .
 Language=Polish
 Zainicjowanie nie powiodło się z powodu nieprawidłowego wiersza w pliku\nkonfiguracyjnym %1.  Przedstawione dane to nieprawidłowy wiersz.
 .
 Language=Romanian
-Initialization failed because of an invalid line in the\nconfiguration file %1. The invalid line is the data.
+Initialization failed because of an invalid line in the
+configuration file %1. The invalid line is the data.
 .
 Language=Russian
-Initialization failed because of an invalid line in the\nconfiguration file %1. The invalid line is the data.
+Initialization failed because of an invalid line in the
+configuration file %1. The invalid line is the data.
 .
 Language=Spanish
-Initialization failed because of an invalid line in the\nconfiguration file %1. The invalid line is the data.
+Initialization failed because of an invalid line in the
+configuration file %1. The invalid line is the data.
 .
 Language=Turkish
-Initialization failed because of an invalid line in the\nconfiguration file %1. The invalid line is the data.
+Initialization failed because of an invalid line in the
+configuration file %1. The invalid line is the data.
 .
 Language=Chinese
 由于配置文件 %1 中存在无效行，\n初始化失败。该无效行在数据中。
@@ -14796,22 +16022,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Invalid_Config_File
 Language=English
-Initialization failed because of an error in the configuration\nfile %1.
+Initialization failed because of an error in the configuration
+file %1.
 .
 Language=Polish
 Zainicjowanie nie powiodło się z powodu błędu\nw pliku konfiguracyjnym %1.
 .
 Language=Romanian
-Initialization failed because of an error in the configuration\nfile %1.
+Initialization failed because of an error in the configuration
+file %1.
 .
 Language=Russian
-Initialization failed because of an error in the configuration\nfile %1.
+Initialization failed because of an error in the configuration
+file %1.
 .
 Language=Spanish
-Initialization failed because of an error in the configuration\nfile %1.
+Initialization failed because of an error in the configuration
+file %1.
 .
 Language=Turkish
-Initialization failed because of an error in the configuration\nfile %1.
+Initialization failed because of an error in the configuration
+file %1.
 .
 Language=Chinese
 由于配置文件 %1 中存在错误，\n初始化失败。
@@ -14825,22 +16056,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_File_Changed
 Language=English
-The file %1 has been changed after initialization.\nThe boot-block loading was temporarily terminated.
+The file %1 has been changed after initialization.
+The boot-block loading was temporarily terminated.
 .
 Language=Polish
 Plik %1 został zmieniony po zainicjowaniu.\nŁadowanie bloku rozruchu zostało tymczasowo zakończone.
 .
 Language=Romanian
-The file %1 has been changed after initialization.\nThe boot-block loading was temporarily terminated.
+The file %1 has been changed after initialization.
+The boot-block loading was temporarily terminated.
 .
 Language=Russian
-The file %1 has been changed after initialization.\nThe boot-block loading was temporarily terminated.
+The file %1 has been changed after initialization.
+The boot-block loading was temporarily terminated.
 .
 Language=Spanish
-The file %1 has been changed after initialization.\nThe boot-block loading was temporarily terminated.
+The file %1 has been changed after initialization.
+The boot-block loading was temporarily terminated.
 .
 Language=Turkish
-The file %1 has been changed after initialization.\nThe boot-block loading was temporarily terminated.
+The file %1 has been changed after initialization.
+The boot-block loading was temporarily terminated.
 .
 Language=Chinese
 文件 %1 在初始化后已被更改。\n引导块加载已暂时终止。
@@ -14854,22 +16090,32 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Files_Dont_Fit
 Language=English
-The files do not fit to the boot-block configuration\nfile %1. Change the BASE and ORG definitions or the order\nof the files.
+The files do not fit to the boot-block configuration
+file %1. Change the BASE and ORG definitions or the order
+of the files.
 .
 Language=Polish
 Te pliki nie pasują do pliku konfiguracyjnego bloku rozruchu %1.\nZmień definicje BASE i ORG albo kolejność tych plików.
 .
 Language=Romanian
-The files do not fit to the boot-block configuration\nfile %1. Change the BASE and ORG definitions or the order\nof the files.
+The files do not fit to the boot-block configuration
+file %1. Change the BASE and ORG definitions or the order
+of the files.
 .
 Language=Russian
-The files do not fit to the boot-block configuration\nfile %1. Change the BASE and ORG definitions or the order\nof the files.
+The files do not fit to the boot-block configuration
+file %1. Change the BASE and ORG definitions or the order
+of the files.
 .
 Language=Spanish
-The files do not fit to the boot-block configuration\nfile %1. Change the BASE and ORG definitions or the order\nof the files.
+The files do not fit to the boot-block configuration
+file %1. Change the BASE and ORG definitions or the order
+of the files.
 .
 Language=Turkish
-The files do not fit to the boot-block configuration\nfile %1. Change the BASE and ORG definitions or the order\nof the files.
+The files do not fit to the boot-block configuration
+file %1. Change the BASE and ORG definitions or the order
+of the files.
 .
 Language=Chinese
 这些文件不符合引导块配置\n文件 %1。请更改 BASE 和 ORG 定义或\n文件的顺序。
@@ -14883,22 +16129,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Wrong_DLL_Version
 Language=English
-Initialization failed because the dynamic-link\nlibrary %1 returned an incorrect version number.
+Initialization failed because the dynamic-link
+library %1 returned an incorrect version number.
 .
 Language=Polish
 Zainicjowanie nie powiodło się, ponieważ biblioteka dołączana\ndynamicznie %1 zwróciła nieprawidłowy numer wersji.
 .
 Language=Romanian
-Initialization failed because the dynamic-link\nlibrary %1 returned an incorrect version number.
+Initialization failed because the dynamic-link
+library %1 returned an incorrect version number.
 .
 Language=Russian
-Initialization failed because the dynamic-link\nlibrary %1 returned an incorrect version number.
+Initialization failed because the dynamic-link
+library %1 returned an incorrect version number.
 .
 Language=Spanish
-Initialization failed because the dynamic-link\nlibrary %1 returned an incorrect version number.
+Initialization failed because the dynamic-link
+library %1 returned an incorrect version number.
 .
 Language=Turkish
-Initialization failed because the dynamic-link\nlibrary %1 returned an incorrect version number.
+Initialization failed because the dynamic-link
+library %1 returned an incorrect version number.
 .
 Language=Chinese
 由于动态链接库 %1 返回了\n不正确的版本号，初始化失败。
@@ -14912,22 +16163,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_Error_in_DLL
 Language=English
-There was an unrecoverable error in the dynamic-\nlink library of the service.
+There was an unrecoverable error in the dynamic-
+link library of the service.
 .
 Language=Polish
 W dynamicznie dołączanej bibliotece (DLL) tej usługi\nwystąpił nieodwracalny błąd.
 .
 Language=Romanian
-There was an unrecoverable error in the dynamic-\nlink library of the service.
+There was an unrecoverable error in the dynamic-
+link library of the service.
 .
 Language=Russian
-There was an unrecoverable error in the dynamic-\nlink library of the service.
+There was an unrecoverable error in the dynamic-
+link library of the service.
 .
 Language=Spanish
-There was an unrecoverable error in the dynamic-\nlink library of the service.
+There was an unrecoverable error in the dynamic-
+link library of the service.
 .
 Language=Turkish
-There was an unrecoverable error in the dynamic-\nlink library of the service.
+There was an unrecoverable error in the dynamic-
+link library of the service.
 .
 Language=Chinese
 服务的动态链接库中发生\n不可恢复的错误。
@@ -14941,22 +16197,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_System_Error
 Language=English
-The system returned an unexpected error code.\nThe error code is the data.
+The system returned an unexpected error code.
+The error code is the data.
 .
 Language=Polish
 System zwrócił nieoczekiwany kod błędu.\nPrzedstawione dane to kod błędu.
 .
 Language=Romanian
-The system returned an unexpected error code.\nThe error code is the data.
+The system returned an unexpected error code.
+The error code is the data.
 .
 Language=Russian
-The system returned an unexpected error code.\nThe error code is the data.
+The system returned an unexpected error code.
+The error code is the data.
 .
 Language=Spanish
-The system returned an unexpected error code.\nThe error code is the data.
+The system returned an unexpected error code.
+The error code is the data.
 .
 Language=Turkish
-The system returned an unexpected error code.\nThe error code is the data.
+The system returned an unexpected error code.
+The error code is the data.
 .
 Language=Chinese
 系统返回了意外的错误代码。\n错误代码在数据中。
@@ -14970,22 +16231,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_FT_ErrLog_Too_Large
 Language=English
-The fault-tolerance error log file, LANROOT\\LOGS\\FT.LOG,\nis more than 64K.
+The fault-tolerance error log file, LANROOT\LOGS\FT.LOG,
+is more than 64K.
 .
 Language=Polish
 Plik dziennika odporności na awarie, LANROOT\\LOGS\\FT.LOG,\njest większy niż 64 KB.
 .
 Language=Romanian
-The fault-tolerance error log file, LANROOT\\LOGS\\FT.LOG,\nis more than 64K.
+The fault-tolerance error log file, LANROOT\LOGS\FT.LOG,
+is more than 64K.
 .
 Language=Russian
-The fault-tolerance error log file, LANROOT\\LOGS\\FT.LOG,\nis more than 64K.
+The fault-tolerance error log file, LANROOT\LOGS\FT.LOG,
+is more than 64K.
 .
 Language=Spanish
-The fault-tolerance error log file, LANROOT\\LOGS\\FT.LOG,\nis more than 64K.
+The fault-tolerance error log file, LANROOT\LOGS\FT.LOG,
+is more than 64K.
 .
 Language=Turkish
-The fault-tolerance error log file, LANROOT\\LOGS\\FT.LOG,\nis more than 64K.
+The fault-tolerance error log file, LANROOT\LOGS\FT.LOG,
+is more than 64K.
 .
 Language=Chinese
 容错错误日志文件 LANROOT\\LOGS\\FT.LOG\n已超过 64K。
@@ -14999,8 +16265,8 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_FT_Update_In_Progress
 Language=English
-The fault-tolerance error-log file, LANROOT\\LOGS\\FT.LOG, had the\n
-update in progress bit set upon opening, which means that the\n
+The fault-tolerance error-log file, LANROOT\LOGS\FT.LOG, had the
+update in progress bit set upon opening, which means that the
 system crashed while working on the error log.
 .
 Language=Polish
@@ -15009,23 +16275,23 @@ miał w chwili otwarcia ustawiony bit trwającej aktualizacji, co oznacza\n
 że podczas operacji na dzienniku błędów nastąpiła awaria systemu.
 .
 Language=Romanian
-The fault-tolerance error-log file, LANROOT\\LOGS\\FT.LOG, had the\n
-update in progress bit set upon opening, which means that the\n
+The fault-tolerance error-log file, LANROOT\LOGS\FT.LOG, had the
+update in progress bit set upon opening, which means that the
 system crashed while working on the error log.
 .
 Language=Russian
-The fault-tolerance error-log file, LANROOT\\LOGS\\FT.LOG, had the\n
-update in progress bit set upon opening, which means that the\n
+The fault-tolerance error-log file, LANROOT\LOGS\FT.LOG, had the
+update in progress bit set upon opening, which means that the
 system crashed while working on the error log.
 .
 Language=Spanish
-The fault-tolerance error-log file, LANROOT\\LOGS\\FT.LOG, had the\n
-update in progress bit set upon opening, which means that the\n
+The fault-tolerance error-log file, LANROOT\LOGS\FT.LOG, had the
+update in progress bit set upon opening, which means that the
 system crashed while working on the error log.
 .
 Language=Turkish
-The fault-tolerance error-log file, LANROOT\\LOGS\\FT.LOG, had the\n
-update in progress bit set upon opening, which means that the\n
+The fault-tolerance error-log file, LANROOT\LOGS\FT.LOG, had the
+update in progress bit set upon opening, which means that the
 system crashed while working on the error log.
 .
 Language=Chinese
@@ -15343,22 +16609,27 @@ Severity=Success
 Facility=System
 SymbolicName=MTXT_3403
 Language=English
-The %1 NETWORKS entry in the LANMAN.INI file has a\nsyntax error and will be ignored.
+The %1 NETWORKS entry in the LANMAN.INI file has a
+syntax error and will be ignored.
 .
 Language=Polish
 We wpisie %1 NETWORKS w pliku LANMAN.INI występuje\nbłąd składniowy; wpis ten zostanie zignorowany.
 .
 Language=Romanian
-The %1 NETWORKS entry in the LANMAN.INI file has a\nsyntax error and will be ignored.
+The %1 NETWORKS entry in the LANMAN.INI file has a
+syntax error and will be ignored.
 .
 Language=Russian
-The %1 NETWORKS entry in the LANMAN.INI file has a\nsyntax error and will be ignored.
+The %1 NETWORKS entry in the LANMAN.INI file has a
+syntax error and will be ignored.
 .
 Language=Spanish
-The %1 NETWORKS entry in the LANMAN.INI file has a\nsyntax error and will be ignored.
+The %1 NETWORKS entry in the LANMAN.INI file has a
+syntax error and will be ignored.
 .
 Language=Turkish
-The %1 NETWORKS entry in the LANMAN.INI file has a\nsyntax error and will be ignored.
+The %1 NETWORKS entry in the LANMAN.INI file has a
+syntax error and will be ignored.
 .
 Language=Chinese
 LANMAN.INI 文件中的 %1 NETWORKS 项存在\n语法错误，将被忽略。
@@ -15401,22 +16672,27 @@ Severity=Success
 Facility=System
 SymbolicName=MTXT_3406
 Language=English
-An error occurred when opening network\ndevice driver %1 = %2.
+An error occurred when opening network
+device driver %1 = %2.
 .
 Language=Polish
 Wystąpił błąd podczas otwierania\nsterownika urządzenia sieciowego %1 = %2.
 .
 Language=Romanian
-An error occurred when opening network\ndevice driver %1 = %2.
+An error occurred when opening network
+device driver %1 = %2.
 .
 Language=Russian
-An error occurred when opening network\ndevice driver %1 = %2.
+An error occurred when opening network
+device driver %1 = %2.
 .
 Language=Spanish
-An error occurred when opening network\ndevice driver %1 = %2.
+An error occurred when opening network
+device driver %1 = %2.
 .
 Language=Turkish
-An error occurred when opening network\ndevice driver %1 = %2.
+An error occurred when opening network
+device driver %1 = %2.
 .
 Language=Chinese
 打开网络设备驱动程序\n%1 = %2 时出错。
@@ -15517,22 +16793,27 @@ Severity=Success
 Facility=System
 SymbolicName=MTXT_3410
 Language=English
-Installing NETWKSTA.SYS Version %1.%2.%3  (%4)\n
+Installing NETWKSTA.SYS Version %1.%2.%3  (%4)
+
 .
 Language=Polish
 Instalowanie NETWKSTA.SYS wersja %1.%2.%3  (%4)\n
 .
 Language=Romanian
-Installing NETWKSTA.SYS Version %1.%2.%3  (%4)\n
+Installing NETWKSTA.SYS Version %1.%2.%3  (%4)
+
 .
 Language=Russian
-Installing NETWKSTA.SYS Version %1.%2.%3  (%4)\n
+Installing NETWKSTA.SYS Version %1.%2.%3  (%4)
+
 .
 Language=Spanish
-Installing NETWKSTA.SYS Version %1.%2.%3  (%4)\n
+Installing NETWKSTA.SYS Version %1.%2.%3  (%4)
+
 .
 Language=Turkish
-Installing NETWKSTA.SYS Version %1.%2.%3  (%4)\n
+Installing NETWKSTA.SYS Version %1.%2.%3  (%4)
+
 .
 Language=Chinese
 正在安装 NETWKSTA.SYS 版本 %1.%2.%3  (%4)\n
@@ -15546,7 +16827,8 @@ Severity=Success
 Facility=System
 SymbolicName=MTXT_3411
 Language=English
-There was an error installing NETWKSTA.SYS.\n\n
+There was an error installing NETWKSTA.SYS.
+
 Press ENTER to continue.
 .
 Language=Polish
@@ -15554,19 +16836,23 @@ Wystąpił błąd podczas instalowania pliku NETWKSTA.SYS.\n\n
 Naciśnij klawisz ENTER, aby kontynuować.
 .
 Language=Romanian
-There was an error installing NETWKSTA.SYS.\n\n
+There was an error installing NETWKSTA.SYS.
+
 Press ENTER to continue.
 .
 Language=Russian
-There was an error installing NETWKSTA.SYS.\n\n
+There was an error installing NETWKSTA.SYS.
+
 Press ENTER to continue.
 .
 Language=Spanish
-There was an error installing NETWKSTA.SYS.\n\n
+There was an error installing NETWKSTA.SYS.
+
 Press ENTER to continue.
 .
 Language=Turkish
-There was an error installing NETWKSTA.SYS.\n\n
+There was an error installing NETWKSTA.SYS.
+
 Press ENTER to continue.
 .
 Language=Chinese
@@ -15616,7 +16902,7 @@ Severity=Success
 Facility=System
 SymbolicName=MTXT_3413
 Language=English
-Your logon time at %1 ends at %2.\n
+Your logon time at %1 ends at %2.
 Please clean up and log off.
 .
 Language=Polish
@@ -15624,19 +16910,19 @@ Czas logowania na %1 kończy się o %2.\n
 Zakończ pracę programów i wyloguj się.
 .
 Language=Romanian
-Your logon time at %1 ends at %2.\n
+Your logon time at %1 ends at %2.
 Please clean up and log off.
 .
 Language=Russian
-Your logon time at %1 ends at %2.\n
+Your logon time at %1 ends at %2.
 Please clean up and log off.
 .
 Language=Spanish
-Your logon time at %1 ends at %2.\n
+Your logon time at %1 ends at %2.
 Please clean up and log off.
 .
 Language=Turkish
-Your logon time at %1 ends at %2.\n
+Your logon time at %1 ends at %2.
 Please clean up and log off.
 .
 Language=Chinese
@@ -15742,9 +17028,9 @@ Severity=Success
 Facility=System
 SymbolicName=MTXT_3417
 Language=English
-WARNING: You have until %1 to logoff. If you\n
-have not logged off at this time, your session will be\n
-disconnected, and any open files or devices you\n
+WARNING: You have until %1 to logoff. If you
+have not logged off at this time, your session will be
+disconnected, and any open files or devices you
 have open may lose data.
 .
 Language=Polish
@@ -15753,27 +17039,27 @@ nie zrobisz, sesja zostanie odłączona, a dane we wszystkich\n
 otwartych plikach i urządzeniach mogą być utracone.
 .
 Language=Romanian
-WARNING: You have until %1 to logoff. If you\n
-have not logged off at this time, your session will be\n
-disconnected, and any open files or devices you\n
+WARNING: You have until %1 to logoff. If you
+have not logged off at this time, your session will be
+disconnected, and any open files or devices you
 have open may lose data.
 .
 Language=Russian
-WARNING: You have until %1 to logoff. If you\n
-have not logged off at this time, your session will be\n
-disconnected, and any open files or devices you\n
+WARNING: You have until %1 to logoff. If you
+have not logged off at this time, your session will be
+disconnected, and any open files or devices you
 have open may lose data.
 .
 Language=Spanish
-WARNING: You have until %1 to logoff. If you\n
-have not logged off at this time, your session will be\n
-disconnected, and any open files or devices you\n
+WARNING: You have until %1 to logoff. If you
+have not logged off at this time, your session will be
+disconnected, and any open files or devices you
 have open may lose data.
 .
 Language=Turkish
-WARNING: You have until %1 to logoff. If you\n
-have not logged off at this time, your session will be\n
-disconnected, and any open files or devices you\n
+WARNING: You have until %1 to logoff. If you
+have not logged off at this time, your session will be
+disconnected, and any open files or devices you
 have open may lose data.
 .
 Language=Chinese
@@ -15800,7 +17086,7 @@ Severity=Success
 Facility=System
 SymbolicName=MTXT_3418
 Language=English
-WARNING: You must log off at %1 now.  You have\n
+WARNING: You must log off at %1 now.  You have
 two minutes to log off, or you will be disconnected.
 .
 Language=Polish
@@ -15808,19 +17094,19 @@ OSTRZEŻENIE: Musisz wylogować się o %1. Masz na to jeszcze\n
 dwie minuty, w przeciwnym razie odłączenie nastąpi samoczynnie.
 .
 Language=Romanian
-WARNING: You must log off at %1 now.  You have\n
+WARNING: You must log off at %1 now.  You have
 two minutes to log off, or you will be disconnected.
 .
 Language=Russian
-WARNING: You must log off at %1 now.  You have\n
+WARNING: You must log off at %1 now.  You have
 two minutes to log off, or you will be disconnected.
 .
 Language=Spanish
-WARNING: You must log off at %1 now.  You have\n
+WARNING: You must log off at %1 now.  You have
 two minutes to log off, or you will be disconnected.
 .
 Language=Turkish
-WARNING: You must log off at %1 now.  You have\n
+WARNING: You must log off at %1 now.  You have
 two minutes to log off, or you will be disconnected.
 .
 Language=Chinese
@@ -15839,7 +17125,7 @@ Severity=Success
 Facility=System
 SymbolicName=MTXT_3419
 Language=English
-You have open files or devices, and a forced\n
+You have open files or devices, and a forced
 disconnection may cause you to lose data.
 .
 Language=Polish
@@ -15847,19 +17133,19 @@ Masz otwarte pliki lub urządzenia, a wymuszone odłączenie\n
 może spowodować utratę danych.
 .
 Language=Romanian
-You have open files or devices, and a forced\n
+You have open files or devices, and a forced
 disconnection may cause you to lose data.
 .
 Language=Russian
-You have open files or devices, and a forced\n
+You have open files or devices, and a forced
 disconnection may cause you to lose data.
 .
 Language=Spanish
-You have open files or devices, and a forced\n
+You have open files or devices, and a forced
 disconnection may cause you to lose data.
 .
 Language=Turkish
-You have open files or devices, and a forced\n
+You have open files or devices, and a forced
 disconnection may cause you to lose data.
 .
 Language=Chinese
@@ -16231,22 +17517,27 @@ Severity=Success
 Facility=System
 SymbolicName=APPERR_3512
 Language=English
-The software requires a newer version of the operating\nsystem.
+The software requires a newer version of the operating
+system.
 .
 Language=Polish
 To oprogramowanie wymaga nowszej wersji systemu\noperacyjnego.
 .
 Language=Romanian
-The software requires a newer version of the operating\nsystem.
+The software requires a newer version of the operating
+system.
 .
 Language=Russian
-The software requires a newer version of the operating\nsystem.
+The software requires a newer version of the operating
+system.
 .
 Language=Spanish
-The software requires a newer version of the operating\nsystem.
+The software requires a newer version of the operating
+system.
 .
 Language=Turkish
-The software requires a newer version of the operating\nsystem.
+The software requires a newer version of the operating
+system.
 .
 Language=Chinese
 该软件需要更高版本的\n操作系统。
@@ -16260,22 +17551,22 @@ Severity=Success
 Facility=System
 SymbolicName=APPERR_3513
 Language=English
-More data is available than can be returned by the operating\nsystem.
+More data is available than can be returned by LiberNT.
 .
 Language=Polish
 Dostępnych jest więcej danych niż może zwrócić system LiberNT.
 .
 Language=Romanian
-More data is available than can be returned by the operating\nsystem.
+More data is available than can be returned by LiberNT.
 .
 Language=Russian
-More data is available than can be returned by the operating\nsystem.
+More data is available than can be returned by LiberNT.
 .
 Language=Spanish
-More data is available than can be returned by the operating\nsystem.
+More data is available than can be returned by LiberNT.
 .
 Language=Turkish
-More data is available than can be returned by the operating\nsystem.
+More data is available than can be returned by LiberNT.
 .
 Language=Chinese
 可用数据超出了操作系统可\n返回的范围。
@@ -16318,22 +17609,22 @@ Severity=Success
 Facility=System
 SymbolicName=APPERR_3515
 Language=English
-The command can be used only on a Domain Controller.
+This command can be used only on a Windows Domain Controller.
 .
 Language=Polish
 Tego polecenia można używać tylko na kontrolerze domeny systemu LiberNT.
 .
 Language=Romanian
-The command can be used only on a Domain Controller.
+This command can be used only on a Windows Domain Controller.
 .
 Language=Russian
-The command can be used only on a Domain Controller.
+This command can be used only on a Windows Domain Controller.
 .
 Language=Spanish
-The command can be used only on a Domain Controller.
+This command can be used only on a Windows Domain Controller.
 .
 Language=Turkish
-The command can be used only on a Domain Controller.
+This command can be used only on a Windows Domain Controller.
 .
 Language=Chinese
 此命令只能在域控制器上使用。
@@ -16347,22 +17638,22 @@ Severity=Success
 Facility=System
 SymbolicName=APPERR_3516
 Language=English
-This command cannot be used on a Domain Controller.
+This command cannot be used on a Windows Domain Controller.
 .
 Language=Polish
 Tego polecenia nie można używać na kontrolerze domeny systemu LiberNT.
 .
 Language=Romanian
-This command cannot be used on a Domain Controller.
+This command cannot be used on a Windows Domain Controller.
 .
 Language=Russian
-This command cannot be used on a Domain Controller.
+This command cannot be used on a Windows Domain Controller.
 .
 Language=Spanish
-This command cannot be used on a Domain Controller.
+This command cannot be used on a Windows Domain Controller.
 .
 Language=Turkish
-This command cannot be used on a Domain Controller.
+This command cannot be used on a Windows Domain Controller.
 .
 Language=Chinese
 此命令不能用于域控制器。
@@ -16376,22 +17667,22 @@ Severity=Success
 Facility=System
 SymbolicName=APPERR_3520
 Language=English
-These services are started:
+These LiberNT services are started:
 .
 Language=Polish
 Uruchomiono następujące usługi systemu LiberNT:
 .
 Language=Romanian
-These services are started:
+These LiberNT services are started:
 .
 Language=Russian
-These services are started:
+These LiberNT services are started:
 .
 Language=Spanish
-These services are started:
+These LiberNT services are started:
 .
 Language=Turkish
-These services are started:
+These LiberNT services are started:
 .
 Language=Chinese
 这些服务已经启动：
@@ -16666,22 +17957,27 @@ Severity=Success
 Facility=System
 SymbolicName=APPERR_3530
 Language=English
-The following services are dependent on the %1 service.\nStopping the %1 service will also stop these services.
+The following services are dependent on the %1 service.
+Stopping the %1 service will also stop these services.
 .
 Language=Polish
 Następujące usługi są zależne od usługi %1.\nZatrzymanie usługi %1 spowoduje także zatrzymanie tych usług.
 .
 Language=Romanian
-The following services are dependent on the %1 service.\nStopping the %1 service will also stop these services.
+The following services are dependent on the %1 service.
+Stopping the %1 service will also stop these services.
 .
 Language=Russian
-The following services are dependent on the %1 service.\nStopping the %1 service will also stop these services.
+The following services are dependent on the %1 service.
+Stopping the %1 service will also stop these services.
 .
 Language=Spanish
-The following services are dependent on the %1 service.\nStopping the %1 service will also stop these services.
+The following services are dependent on the %1 service.
+Stopping the %1 service will also stop these services.
 .
 Language=Turkish
-The following services are dependent on the %1 service.\nStopping the %1 service will also stop these services.
+The following services are dependent on the %1 service.
+Stopping the %1 service will also stop these services.
 .
 Language=Chinese
 以下服务依赖于 %1 服务。\n停止 %1 服务也会停止这些服务。
@@ -17305,22 +18601,22 @@ Severity=Success
 Facility=System
 SymbolicName=APPERR_3678
 Language=English
-An error occurred while saving your profile. The state of your remembered connections has not changed.
+An error occurred while saving your profile : Access Denied. The state of your remembered connections has not changed.
 .
 Language=Polish
 Wystąpił błąd podczas zapisywania profilu. Stan zapamiętanych połączeń nie zmienił się.
 .
 Language=Romanian
-An error occurred while saving your profile. The state of your remembered connections has not changed.
+An error occurred while saving your profile : Access Denied. The state of your remembered connections has not changed.
 .
 Language=Russian
-An error occurred while saving your profile. The state of your remembered connections has not changed.
+An error occurred while saving your profile : Access Denied. The state of your remembered connections has not changed.
 .
 Language=Spanish
-An error occurred while saving your profile. The state of your remembered connections has not changed.
+An error occurred while saving your profile : Access Denied. The state of your remembered connections has not changed.
 .
 Language=Turkish
-An error occurred while saving your profile. The state of your remembered connections has not changed.
+An error occurred while saving your profile : Access Denied. The state of your remembered connections has not changed.
 .
 Language=Chinese
 保存您的配置文件时发生错误。已记住的连接状态未更改。
@@ -17479,22 +18775,22 @@ Severity=Success
 Facility=System
 SymbolicName=APPERR_3689
 Language=English
-The Workstation service is already running. The operating system will ignore command options for the workstation.
+The Workstation service is already running. LiberNT will ignore command options for the workstation.
 .
 Language=Polish
 Usługa Stacja robocza jest już uruchomiona.  System LiberNT będzie ignorował opcje poleceń dla stacji roboczej.
 .
 Language=Romanian
-The Workstation service is already running. The operating system will ignore command options for the workstation.
+The Workstation service is already running. LiberNT will ignore command options for the workstation.
 .
 Language=Russian
-The Workstation service is already running. The operating system will ignore command options for the workstation.
+The Workstation service is already running. LiberNT will ignore command options for the workstation.
 .
 Language=Spanish
-The Workstation service is already running. The operating system will ignore command options for the workstation.
+The Workstation service is already running. LiberNT will ignore command options for the workstation.
 .
 Language=Turkish
-The Workstation service is already running. The operating system will ignore command options for the workstation.
+The Workstation service is already running. LiberNT will ignore command options for the workstation.
 .
 Language=Chinese
 Workstation 服务已在运行。操作系统将忽略工作站的命令选项。
@@ -17740,22 +19036,27 @@ Severity=Success
 Facility=System
 SymbolicName=APPERR_3714
 Language=English
-This operation is privileged on systems with earlier\nversions of the software.
+This operation is privileged on systems with earlier
+versions of the software.
 .
 Language=Polish
 Ta operacja jest uprzywilejowana na komputerach z wcześniejszymi\nwersjami tego oprogramowania.
 .
 Language=Romanian
-This operation is privileged on systems with earlier\nversions of the software.
+This operation is privileged on systems with earlier
+versions of the software.
 .
 Language=Russian
-This operation is privileged on systems with earlier\nversions of the software.
+This operation is privileged on systems with earlier
+versions of the software.
 .
 Language=Spanish
-This operation is privileged on systems with earlier\nversions of the software.
+This operation is privileged on systems with earlier
+versions of the software.
 .
 Language=Turkish
-This operation is privileged on systems with earlier\nversions of the software.
+This operation is privileged on systems with earlier
+versions of the software.
 .
 Language=Chinese
 在装有该软件较早版本的系统上，\n此操作需要特权。
@@ -18929,7 +20230,7 @@ Severity=Success
 Facility=System
 SymbolicName=APPERR_3770
 Language=English
-Arguments to NET USER are invalid. Check the minimum password\n
+Arguments to NET USER are invalid. Check the minimum password
 length and/or arguments supplied.
 .
 Language=Polish
@@ -18937,19 +20238,19 @@ Argumenty przekazane do NET USER są nieprawidłowe. Sprawdź, jakie są\n
 minimalna długość hasła i/lub podane argumenty.
 .
 Language=Romanian
-Arguments to NET USER are invalid. Check the minimum password\n
+Arguments to NET USER are invalid. Check the minimum password
 length and/or arguments supplied.
 .
 Language=Russian
-Arguments to NET USER are invalid. Check the minimum password\n
+Arguments to NET USER are invalid. Check the minimum password
 length and/or arguments supplied.
 .
 Language=Spanish
-Arguments to NET USER are invalid. Check the minimum password\n
+Arguments to NET USER are invalid. Check the minimum password
 length and/or arguments supplied.
 .
 Language=Turkish
-Arguments to NET USER are invalid. Check the minimum password\n
+Arguments to NET USER are invalid. Check the minimum password
 length and/or arguments supplied.
 .
 Language=Chinese
@@ -18997,22 +20298,22 @@ Severity=Success
 Facility=System
 SymbolicName=APPERR_3773
 Language=English
-An illegal country code has been supplied.
+An illegal country/region code has been supplied.
 .
 Language=Polish
 Podano niedozwolony kod kraju.
 .
 Language=Romanian
-An illegal country code has been supplied.
+An illegal country/region code has been supplied.
 .
 Language=Russian
-An illegal country code has been supplied.
+An illegal country/region code has been supplied.
 .
 Language=Spanish
-An illegal country code has been supplied.
+An illegal country/region code has been supplied.
 .
 Language=Turkish
-An illegal country code has been supplied.
+An illegal country/region code has been supplied.
 .
 Language=Chinese
 提供了非法的国家/地区代码。
@@ -19026,7 +20327,7 @@ Severity=Success
 Facility=System
 SymbolicName=APPERR_3774
 Language=English
-The user was successfully created but could not be added\n
+The user was successfully created but could not be added
 to the USERS local group.
 .
 Language=Polish
@@ -19034,19 +20335,19 @@ Użytkownik został utworzony pomyślnie, ale nie można dodać go\n
 do grupy lokalnej UŻYTKOWNICY.
 .
 Language=Romanian
-The user was successfully created but could not be added\n
+The user was successfully created but could not be added
 to the USERS local group.
 .
 Language=Russian
-The user was successfully created but could not be added\n
+The user was successfully created but could not be added
 to the USERS local group.
 .
 Language=Spanish
-The user was successfully created but could not be added\n
+The user was successfully created but could not be added
 to the USERS local group.
 .
 Language=Turkish
-The user was successfully created but could not be added\n
+The user was successfully created but could not be added
 to the USERS local group.
 .
 Language=Chinese
@@ -19094,7 +20395,7 @@ Severity=Success
 Facility=System
 SymbolicName=APPERR_3776
 Language=English
-The dynamic-link library %1 could not be loaded, or an error\n
+The dynamic-link library %1 could not be loaded, or an error
 occurred while trying to use it.
 .
 Language=Polish
@@ -19102,19 +20403,19 @@ Załadowanie biblioteki dołączanej dynamicznie (DLL) %1 nie powiodło się lub
 błąd przy próbie jej użycia.
 .
 Language=Romanian
-The dynamic-link library %1 could not be loaded, or an error\n
+The dynamic-link library %1 could not be loaded, or an error
 occurred while trying to use it.
 .
 Language=Russian
-The dynamic-link library %1 could not be loaded, or an error\n
+The dynamic-link library %1 could not be loaded, or an error
 occurred while trying to use it.
 .
 Language=Spanish
-The dynamic-link library %1 could not be loaded, or an error\n
+The dynamic-link library %1 could not be loaded, or an error
 occurred while trying to use it.
 .
 Language=Turkish
-The dynamic-link library %1 could not be loaded, or an error\n
+The dynamic-link library %1 could not be loaded, or an error
 occurred while trying to use it.
 .
 Language=Chinese
@@ -19713,14 +21014,18 @@ Severity=Success
 Facility=System
 SymbolicName=APPERR_3814
 Language=English
-The syntax of this command is:\n\n
-AT [id] [/DELETE]\n
-AT time [/EVERY:date | /NEXT:date] command\n\n
-The AT command schedules a program command to run at a\n
-later date and time on a server.  It also displays the\n
-list of programs and commands scheduled to be run.\n\n
-You can specify the date as M,T,W,Th,F,Sa,Su or 1-31\n
-for the day of the month.\n\n
+The syntax of this command is:
+
+AT [id] [/DELETE]
+AT time [/EVERY:date | /NEXT:date] command
+
+The AT command schedules a program command to run at a
+later date and time on a server.  It also displays the
+list of programs and commands scheduled to be run.
+
+You can specify the date as M,T,W,Th,F,Sa,Su or 1-31
+for the day of the month.
+
 You can specify the time in the 24 hour HH:MM format.
 .
 Language=Polish
@@ -19735,47 +21040,63 @@ Datę można określić jako Pn,Wt,Sr,Cz,Pt,So,N lub 1-31\n
 Godzinę można określić w formacie 24-godzinnym: HH:MM.
 .
 Language=Romanian
-The syntax of this command is:\n\n
-AT [id] [/DELETE]\n
-AT time [/EVERY:date | /NEXT:date] command\n\n
-The AT command schedules a program command to run at a\n
-later date and time on a server.  It also displays the\n
-list of programs and commands scheduled to be run.\n\n
-You can specify the date as M,T,W,Th,F,Sa,Su or 1-31\n
-for the day of the month.\n\n
+The syntax of this command is:
+
+AT [id] [/DELETE]
+AT time [/EVERY:date | /NEXT:date] command
+
+The AT command schedules a program command to run at a
+later date and time on a server.  It also displays the
+list of programs and commands scheduled to be run.
+
+You can specify the date as M,T,W,Th,F,Sa,Su or 1-31
+for the day of the month.
+
 You can specify the time in the 24 hour HH:MM format.
 .
 Language=Russian
-The syntax of this command is:\n\n
-AT [id] [/DELETE]\n
-AT time [/EVERY:date | /NEXT:date] command\n\n
-The AT command schedules a program command to run at a\n
-later date and time on a server.  It also displays the\n
-list of programs and commands scheduled to be run.\n\n
-You can specify the date as M,T,W,Th,F,Sa,Su or 1-31\n
-for the day of the month.\n\n
+The syntax of this command is:
+
+AT [id] [/DELETE]
+AT time [/EVERY:date | /NEXT:date] command
+
+The AT command schedules a program command to run at a
+later date and time on a server.  It also displays the
+list of programs and commands scheduled to be run.
+
+You can specify the date as M,T,W,Th,F,Sa,Su or 1-31
+for the day of the month.
+
 You can specify the time in the 24 hour HH:MM format.
 .
 Language=Spanish
-The syntax of this command is:\n\n
-AT [id] [/DELETE]\n
-AT time [/EVERY:date | /NEXT:date] command\n\n
-The AT command schedules a program command to run at a\n
-later date and time on a server.  It also displays the\n
-list of programs and commands scheduled to be run.\n\n
-You can specify the date as M,T,W,Th,F,Sa,Su or 1-31\n
-for the day of the month.\n\n
+The syntax of this command is:
+
+AT [id] [/DELETE]
+AT time [/EVERY:date | /NEXT:date] command
+
+The AT command schedules a program command to run at a
+later date and time on a server.  It also displays the
+list of programs and commands scheduled to be run.
+
+You can specify the date as M,T,W,Th,F,Sa,Su or 1-31
+for the day of the month.
+
 You can specify the time in the 24 hour HH:MM format.
 .
 Language=Turkish
-The syntax of this command is:\n\n
-AT [id] [/DELETE]\n
-AT time [/EVERY:date | /NEXT:date] command\n\n
-The AT command schedules a program command to run at a\n
-later date and time on a server.  It also displays the\n
-list of programs and commands scheduled to be run.\n\n
-You can specify the date as M,T,W,Th,F,Sa,Su or 1-31\n
-for the day of the month.\n\n
+The syntax of this command is:
+
+AT [id] [/DELETE]
+AT time [/EVERY:date | /NEXT:date] command
+
+The AT command schedules a program command to run at a
+later date and time on a server.  It also displays the
+list of programs and commands scheduled to be run.
+
+You can specify the date as M,T,W,Th,F,Sa,Su or 1-31
+for the day of the month.
+
 You can specify the time in the 24 hour HH:MM format.
 .
 Language=Chinese
@@ -19830,7 +21151,7 @@ Severity=Success
 Facility=System
 SymbolicName=APPERR_3815
 Language=English
-The AT command has timed-out.\n
+The AT command has timed-out.
 Please try again later.
 .
 Language=Polish
@@ -19838,19 +21159,19 @@ Upłynął limit czasu polecenia AT.\n
 Spróbuj ponownie później.
 .
 Language=Romanian
-The AT command has timed-out.\n
+The AT command has timed-out.
 Please try again later.
 .
 Language=Russian
-The AT command has timed-out.\n
+The AT command has timed-out.
 Please try again later.
 .
 Language=Spanish
-The AT command has timed-out.\n
+The AT command has timed-out.
 Please try again later.
 .
 Language=Turkish
-The AT command has timed-out.\n
+The AT command has timed-out.
 Please try again later.
 .
 Language=Chinese
@@ -19869,7 +21190,7 @@ Severity=Success
 Facility=System
 SymbolicName=APPERR_3816
 Language=English
-The minimum password age for user accounts cannot be greater\n
+The minimum password age for user accounts cannot be greater
 than the maximum password age.
 .
 Language=Polish
@@ -19877,19 +21198,19 @@ Minimalny okres ważności hasła dla kont użytkowników nie może być większ
 maksymalny okres ważności hasła.
 .
 Language=Romanian
-The minimum password age for user accounts cannot be greater\n
+The minimum password age for user accounts cannot be greater
 than the maximum password age.
 .
 Language=Russian
-The minimum password age for user accounts cannot be greater\n
+The minimum password age for user accounts cannot be greater
 than the maximum password age.
 .
 Language=Spanish
-The minimum password age for user accounts cannot be greater\n
+The minimum password age for user accounts cannot be greater
 than the maximum password age.
 .
 Language=Turkish
-The minimum password age for user accounts cannot be greater\n
+The minimum password age for user accounts cannot be greater
 than the maximum password age.
 .
 Language=Chinese
@@ -19908,7 +21229,7 @@ Severity=Success
 Facility=System
 SymbolicName=APPERR_3817
 Language=English
-You have specified a value that is incompatible\n
+You have specified a value that is incompatible
 with servers with down-level software. Please specify a lower value.
 .
 Language=Polish
@@ -19916,19 +21237,19 @@ Określono wartość, która nie jest zgodna z serwerami wyposażonymi\n
 w oprogramowanie niskiego poziomu. Określ mniejszą wartość.
 .
 Language=Romanian
-You have specified a value that is incompatible\n
+You have specified a value that is incompatible
 with servers with down-level software. Please specify a lower value.
 .
 Language=Russian
-You have specified a value that is incompatible\n
+You have specified a value that is incompatible
 with servers with down-level software. Please specify a lower value.
 .
 Language=Spanish
-You have specified a value that is incompatible\n
+You have specified a value that is incompatible
 with servers with down-level software. Please specify a lower value.
 .
 Language=Turkish
-You have specified a value that is incompatible\n
+You have specified a value that is incompatible
 with servers with down-level software. Please specify a lower value.
 .
 Language=Chinese
@@ -20179,8 +21500,8 @@ Severity=Success
 Facility=System
 SymbolicName=APPERR_3911
 Language=English
-The current local clock is %1\n
-Do you want to set the local computer's time to match the\n
+The current local clock is %1
+Do you want to set the local computer's time to match the
 time at %2? %3: %0
 .
 Language=Polish
@@ -20189,8 +21510,8 @@ Czy chcesz ustawić czas lokalnego komputera, aby zgadzał się\n
 z czasem na %2? %3: %0
 .
 Language=Romanian
-The current local clock is %1\n
-Do you want to set the local computer's time to match the\n
+The current local clock is %1
+Do you want to set the local computer's time to match the
 time at %2? %3: %0
 .
 Language=Russian
@@ -20198,13 +21519,13 @@ Do you want to set the local computer's time to match the\n
 time at %2? %3: %0
 .
 Language=Spanish
-The current local clock is %1\n
-Do you want to set the local computer's time to match the\n
+The current local clock is %1
+Do you want to set the local computer's time to match the
 time at %2? %3: %0
 .
 Language=Turkish
-The current local clock is %1\n
-Do you want to set the local computer's time to match the\n
+The current local clock is %1
+Do you want to set the local computer's time to match the
 time at %2? %3: %0
 .
 Language=Chinese
@@ -20401,22 +21722,22 @@ Severity=Success
 Facility=System
 SymbolicName=APPERR_3918
 Language=English
-Drive %1 is now connected to %2. Your home directory is %3\\%4.
+Drive %1 is now connected to %2. Your home directory is %3\%4.
 .
 Language=Polish
 Dysk %1 jest obecnie podłączony do %2. Katalog macierzysty użytkownika to %3\\%4.
 .
 Language=Romanian
-Drive %1 is now connected to %2. Your home directory is %3\\%4.
+Drive %1 is now connected to %2. Your home directory is %3\%4.
 .
 Language=Russian
-Drive %1 is now connected to %2. Your home directory is %3\\%4.
+Drive %1 is now connected to %2. Your home directory is %3\%4.
 .
 Language=Spanish
-Drive %1 is now connected to %2. Your home directory is %3\\%4.
+Drive %1 is now connected to %2. Your home directory is %3\%4.
 .
 Language=Turkish
-Drive %1 is now connected to %2. Your home directory is %3\\%4.
+Drive %1 is now connected to %2. Your home directory is %3\%4.
 .
 Language=Chinese
 驱动器 %1 现在已连接到 %2。您的主目录是 %3\\%4。
@@ -20782,7 +22103,7 @@ Severity=Success
 Facility=System
 SymbolicName=APPERR_3965
 Language=English
-The user was added but could not be enabled for File and Print\n
+The user was added but could not be enabled for File and Print
 Services for NetWare.
 .
 Language=Polish
@@ -20790,19 +22111,19 @@ Dodano użytkownika, ale nie można włączyć dla niego obsługi plików\n
 i drukowania w systemie NetWare.
 .
 Language=Romanian
-The user was added but could not be enabled for File and Print\n
+The user was added but could not be enabled for File and Print
 Services for NetWare.
 .
 Language=Russian
-The user was added but could not be enabled for File and Print\n
+The user was added but could not be enabled for File and Print
 Services for NetWare.
 .
 Language=Spanish
-The user was added but could not be enabled for File and Print\n
+The user was added but could not be enabled for File and Print
 Services for NetWare.
 .
 Language=Turkish
-The user was added but could not be enabled for File and Print\n
+The user was added but could not be enabled for File and Print
 Services for NetWare.
 .
 Language=Chinese
@@ -22885,28 +24206,28 @@ Severity=Success
 Facility=System
 SymbolicName=APPERR2_4367
 Language=English
-Type the domain or server where you want to change a password, or\n
-press ENTER if it is for domain %1: %0.
+Type the domain or server where you want to change a password, or
+press ENTER if it is for domain %1: %0
 .
 Language=Polish
 Wpisz nazwę domeny lub serwera, na którym chcesz zmienić hasło, albo\n
 naciśnij klawisz ENTER, jeśli jest to hasło dla domeny %1: %0.
 .
 Language=Romanian
-Type the domain or server where you want to change a password, or\n
-press ENTER if it is for domain %1: %0.
+Type the domain or server where you want to change a password, or
+press ENTER if it is for domain %1: %0
 .
 Language=Russian
-Type the domain or server where you want to change a password, or\n
-press ENTER if it is for domain %1: %0.
+Type the domain or server where you want to change a password, or
+press ENTER if it is for domain %1: %0
 .
 Language=Spanish
-Type the domain or server where you want to change a password, or\n
-press ENTER if it is for domain %1: %0.
+Type the domain or server where you want to change a password, or
+press ENTER if it is for domain %1: %0
 .
 Language=Turkish
-Type the domain or server where you want to change a password, or\n
-press ENTER if it is for domain %1: %0.
+Type the domain or server where you want to change a password, or
+press ENTER if it is for domain %1: %0
 .
 Language=Chinese
 请键入要更改密码的域或服务器，\
@@ -23388,7 +24709,7 @@ Severity=Success
 Facility=System
 SymbolicName=APPERR2_4384
 Language=English
-The string you have entered is too long. The maximum\n
+The string you have entered is too long. The maximum
 is %1, please reenter. %0
 .
 Language=Polish
@@ -23396,19 +24717,19 @@ Wpisany ciąg jest za długi. Maksymalna długość\n
 to %1, wpisz ciąg jeszcze raz. %0
 .
 Language=Romanian
-The string you have entered is too long. The maximum\n
+The string you have entered is too long. The maximum
 is %1, please reenter. %0
 .
 Language=Russian
-The string you have entered is too long. The maximum\n
+The string you have entered is too long. The maximum
 is %1, please reenter. %0
 .
 Language=Spanish
-The string you have entered is too long. The maximum\n
+The string you have entered is too long. The maximum
 is %1, please reenter. %0
 .
 Language=Turkish
-The string you have entered is too long. The maximum\n
+The string you have entered is too long. The maximum
 is %1, please reenter. %0
 .
 Language=Chinese
@@ -24268,7 +25589,7 @@ Severity=Success
 Facility=System
 SymbolicName=APPERR2_4416
 Language=English
-Country code%0
+Country/region code%0
 .
 Language=Polish
 Kod kraju%0
@@ -26414,22 +27735,22 @@ Severity=Success
 Facility=System
 SymbolicName=APPERR2_4577
 Language=English
-Primary Domain controller for workstation domain:%0.
+Primary Domain controller for workstation domain:%0
 .
 Language=Polish
 Podstawowy kontroler domeny dla domeny stacji roboczej:%0.
 .
 Language=Romanian
-Primary Domain controller for workstation domain:%0.
+Primary Domain controller for workstation domain:%0
 .
 Language=Russian
-Primary Domain controller for workstation domain:%0.
+Primary Domain controller for workstation domain:%0
 .
 Language=Spanish
-Primary Domain controller for workstation domain:%0.
+Primary Domain controller for workstation domain:%0
 .
 Language=Turkish
-Primary Domain controller for workstation domain:%0.
+Primary Domain controller for workstation domain:%0
 .
 Language=Chinese
 工作站域的主域控制器：%0。
@@ -28125,7 +29446,7 @@ Severity=Success
 Facility=System
 SymbolicName=APPERR2_4659
 Language=English
-%1 was successfully removed from the list of shares the Server creates\n
+%1 was successfully removed from the list of shares the Server creates
 on startup.
 .
 Language=Polish
@@ -28133,19 +29454,19 @@ Pomyślnie usunięto %1 z listy udziałów tworzonych przez serwer\n
 przy uruchamianiu.
 .
 Language=Romanian
-%1 was successfully removed from the list of shares the Server creates\n
+%1 was successfully removed from the list of shares the Server creates
 on startup.
 .
 Language=Russian
-%1 was successfully removed from the list of shares the Server creates\n
+%1 was successfully removed from the list of shares the Server creates
 on startup.
 .
 Language=Spanish
-%1 was successfully removed from the list of shares the Server creates\n
+%1 was successfully removed from the list of shares the Server creates
 on startup.
 .
 Language=Turkish
-%1 was successfully removed from the list of shares the Server creates\n
+%1 was successfully removed from the list of shares the Server creates
 on startup.
 .
 Language=Chinese
@@ -28534,6 +29855,34 @@ Language=Chinese
 .
 Language=Taiwanese
 伺服器名稱             註解
+.
+
+MessageId=4701
+Severity=Success
+Facility=System
+Language=English
+Servers can be listed only in the default compartment.
+.
+Language=Polish
+Cannot enumerate servers in non-default compartment.
+.
+Language=Romanian
+Cannot enumerate servers in non-default compartment.
+.
+Language=Russian
+Cannot enumerate servers in non-default compartment.
+.
+Language=Spanish
+Cannot enumerate servers in non-default compartment.
+.
+Language=Turkish
+Cannot enumerate servers in non-default compartment.
+.
+Language=Chinese
+Cannot enumerate servers in non-default compartment.
+.
+Language=Taiwanese
+Cannot enumerate servers in non-default compartment.
 .
 
 MessageId=4702
@@ -29469,7 +30818,7 @@ Severity=Success
 Facility=System
 SymbolicName=APPERR2_4738
 Language=English
-The share name entered may not be accessible from some MS-DOS workstations.\n
+The share name entered may not be accessible from some MS-DOS workstations.
 Are you sure you want to use this share name? %1: %0
 .
 Language=Polish
@@ -29477,19 +30826,19 @@ Wpisana nazwa udziału może nie być dostępna z niektórych stacji roboczych M
 Czy na pewno chcesz użyć tej nazwy udziału? %1: %0
 .
 Language=Romanian
-The share name entered may not be accessible from some MS-DOS workstations.\n
+The share name entered may not be accessible from some MS-DOS workstations.
 Are you sure you want to use this share name? %1: %0
 .
 Language=Russian
-The share name entered may not be accessible from some MS-DOS workstations.\n
+The share name entered may not be accessible from some MS-DOS workstations.
 Are you sure you want to use this share name? %1: %0
 .
 Language=Spanish
-The share name entered may not be accessible from some MS-DOS workstations.\n
+The share name entered may not be accessible from some MS-DOS workstations.
 Are you sure you want to use this share name? %1: %0
 .
 Language=Turkish
-The share name entered may not be accessible from some MS-DOS workstations.\n
+The share name entered may not be accessible from some MS-DOS workstations.
 Are you sure you want to use this share name? %1: %0
 .
 Language=Chinese
@@ -30059,6 +31408,35 @@ Severity=Success
 Facility=System
 SymbolicName=APPERR2_4773
 Language=English
+Manual caching of documents with BranchCache enabled%0
+.
+Language=Polish
+Manual caching of documents with BranchCache enabled%0
+.
+Language=Romanian
+Manual caching of documents with BranchCache enabled%0
+.
+Language=Russian
+Manual caching of documents with BranchCache enabled%0
+.
+Language=Spanish
+Manual caching of documents with BranchCache enabled%0
+.
+Language=Turkish
+Manual caching of documents with BranchCache enabled%0
+.
+Language=Chinese
+Manual caching of documents with BranchCache enabled%0
+.
+Language=Taiwanese
+Manual caching of documents with BranchCache enabled%0
+.
+
+MessageId=4774
+Severity=Success
+Facility=System
+SymbolicName=APPERR2_4774
+Language=English
 Caching disabled%0
 .
 Language=Polish
@@ -30083,10 +31461,10 @@ Language=Taiwanese
 已停用快取%0
 .
 
-MessageId=4774
+MessageId=4775
 Severity=Success
 Facility=System
-SymbolicName=APPERR2_4774
+SymbolicName=APPERR2_4775
 Language=English
 Automatic%0
 .
@@ -30112,10 +31490,10 @@ Language=Taiwanese
 自動%0
 .
 
-MessageId=4775
+MessageId=4776
 Severity=Success
 Facility=System
-SymbolicName=APPERR2_4775
+SymbolicName=APPERR2_4776
 Language=English
 Manual%0
 .
@@ -30141,10 +31519,10 @@ Language=Taiwanese
 手動%0
 .
 
-MessageId=4776
+MessageId=4777
 Severity=Success
 Facility=System
-SymbolicName=APPERR2_4776
+SymbolicName=APPERR2_4777
 Language=English
 Documents%0
 .
@@ -30170,10 +31548,10 @@ Language=Taiwanese
 文件%0
 .
 
-MessageId=4777
+MessageId=4778
 Severity=Success
 Facility=System
-SymbolicName=APPERR2_4777
+SymbolicName=APPERR2_4778
 Language=English
 Programs%0
 .
@@ -30199,10 +31577,37 @@ Language=Taiwanese
 程式%0
 .
 
-MessageId=4778
+MessageId=4779
 Severity=Success
 Facility=System
-SymbolicName=APPERR2_4778
+Language=English
+BranchCache%0
+.
+Language=Polish
+BranchCache%0
+.
+Language=Romanian
+BranchCache%0
+.
+Language=Russian
+BranchCache%0
+.
+Language=Spanish
+BranchCache%0
+.
+Language=Turkish
+BranchCache%0
+.
+Language=Chinese
+BranchCache%0
+.
+Language=Taiwanese
+BranchCache%0
+.
+
+MessageId=4780
+Severity=Success
+Facility=System
 Language=English
 None%0
 .
@@ -30222,10 +31627,10 @@ Language=Turkish
 None%0
 .
 Language=Chinese
-无%0
+None%0
 .
 Language=Taiwanese
-無%0
+None%0
 .
 
 MessageId=4800
@@ -36430,13 +37835,41 @@ Language=Taiwanese
 預設共用%0
 .
 
+MessageId=5178
+Severity=Success
+Facility=System
+Language=English
+User Profiles%0
+.
+Language=Polish
+User Profiles%0
+.
+Language=Romanian
+User Profiles%0
+.
+Language=Russian
+User Profiles%0
+.
+Language=Spanish
+User Profiles%0
+.
+Language=Turkish
+User Profiles%0
+.
+Language=Chinese
+User Profiles%0
+.
+Language=Taiwanese
+User Profiles%0
+.
+
 MessageId=5280
 Severity=Success
 Facility=System
 SymbolicName=APPERR2_5280
 Language=English
-The password entered is longer than 14 characters.  Computers\n
-with Windows prior to Windows 2000 will not be able to use\n
+The password entered is longer than 14 characters.  Computers
+with Windows prior to Windows 2000 will not be able to use
 this account. Do you want to continue this operation? %1: %0
 .
 Language=Polish
@@ -36445,23 +37878,23 @@ z systemem Windows wcześniejszym niż Windows 2000 nie będą mogły używać\n
 tego konta. Czy chcesz kontynuować tę operację? %1: %0
 .
 Language=Romanian
-The password entered is longer than 14 characters.  Computers\n
-with Windows prior to Windows 2000 will not be able to use\n
+The password entered is longer than 14 characters.  Computers
+with Windows prior to Windows 2000 will not be able to use
 this account. Do you want to continue this operation? %1: %0
 .
 Language=Russian
-The password entered is longer than 14 characters.  Computers\n
-with Windows prior to Windows 2000 will not be able to use\n
+The password entered is longer than 14 characters.  Computers
+with Windows prior to Windows 2000 will not be able to use
 this account. Do you want to continue this operation? %1: %0
 .
 Language=Spanish
-The password entered is longer than 14 characters.  Computers\n
-with Windows prior to Windows 2000 will not be able to use\n
+The password entered is longer than 14 characters.  Computers
+with Windows prior to Windows 2000 will not be able to use
 this account. Do you want to continue this operation? %1: %0
 .
 Language=Turkish
-The password entered is longer than 14 characters.  Computers\n
-with Windows prior to Windows 2000 will not be able to use\n
+The password entered is longer than 14 characters.  Computers
+with Windows prior to Windows 2000 will not be able to use
 this account. Do you want to continue this operation? %1: %0
 .
 Language=Chinese
@@ -36484,7 +37917,7 @@ Severity=Success
 Facility=System
 SymbolicName=APPERR2_5281
 Language=English
-%1 has a remembered connection to %2. Do you\n
+%1 has a remembered connection to %2. Do you
 want to overwrite the remembered connection? %3: %0
 .
 Language=Polish
@@ -36492,19 +37925,19 @@ Language=Polish
 zastąpić zapamiętane połączenie? %3: %0
 .
 Language=Romanian
-%1 has a remembered connection to %2. Do you\n
+%1 has a remembered connection to %2. Do you
 want to overwrite the remembered connection? %3: %0
 .
 Language=Russian
-%1 has a remembered connection to %2. Do you\n
+%1 has a remembered connection to %2. Do you
 want to overwrite the remembered connection? %3: %0
 .
 Language=Spanish
-%1 has a remembered connection to %2. Do you\n
+%1 has a remembered connection to %2. Do you
 want to overwrite the remembered connection? %3: %0
 .
 Language=Turkish
-%1 has a remembered connection to %2. Do you\n
+%1 has a remembered connection to %2. Do you
 want to overwrite the remembered connection? %3: %0
 .
 Language=Chinese
@@ -36523,7 +37956,7 @@ Severity=Success
 Facility=System
 SymbolicName=APPERR2_5282
 Language=English
-Do you want to resume loading the profile?  The command which\n
+Do you want to resume loading the profile?  The command which
 caused the error will be ignored. %1: %0
 .
 Language=Polish
@@ -36531,19 +37964,19 @@ Czy chcesz wznowić ładowanie profilu? Polecenie, które\n
 spowodowało błąd, zostanie zignorowane. %1: %0
 .
 Language=Romanian
-Do you want to resume loading the profile?  The command which\n
+Do you want to resume loading the profile?  The command which
 caused the error will be ignored. %1: %0
 .
 Language=Russian
-Do you want to resume loading the profile?  The command which\n
+Do you want to resume loading the profile?  The command which
 caused the error will be ignored. %1: %0
 .
 Language=Spanish
-Do you want to resume loading the profile?  The command which\n
+Do you want to resume loading the profile?  The command which
 caused the error will be ignored. %1: %0
 .
 Language=Turkish
-Do you want to resume loading the profile?  The command which\n
+Do you want to resume loading the profile?  The command which
 caused the error will be ignored. %1: %0
 .
 Language=Chinese
@@ -36911,12 +38344,40 @@ NET.HLP%0
 ; ncberr.h (non-public) message definitions (5300 - 5499 NRCERR_BASE)
 ;
 
+MessageId=5297
+Severity=Success
+Facility=System
+Language=English
+Deny%0
+.
+Language=Polish
+Deny%0
+.
+Language=Romanian
+Deny%0
+.
+Language=Russian
+Deny%0
+.
+Language=Spanish
+Deny%0
+.
+Language=Turkish
+Deny%0
+.
+Language=Chinese
+Deny%0
+.
+Language=Taiwanese
+Deny%0
+.
+
 MessageId=5300
 Severity=Success
 Facility=System
 SymbolicName=NRCERR_5300
 Language=English
-The network control block (NCB) request completed successfully.\n
+The network control block (NCB) request completed successfully.
 The NCB is the data.
 .
 Language=Polish
@@ -36924,19 +38385,19 @@ Pomyślnie zakończono żądanie bloku sterowania siecią (NCB).\n
 Przedstawione dane to blok NCB.
 .
 Language=Romanian
-The network control block (NCB) request completed successfully.\n
+The network control block (NCB) request completed successfully.
 The NCB is the data.
 .
 Language=Russian
-The network control block (NCB) request completed successfully.\n
+The network control block (NCB) request completed successfully.
 The NCB is the data.
 .
 Language=Spanish
-The network control block (NCB) request completed successfully.\n
+The network control block (NCB) request completed successfully.
 The NCB is the data.
 .
 Language=Turkish
-The network control block (NCB) request completed successfully.\n
+The network control block (NCB) request completed successfully.
 The NCB is the data.
 .
 Language=Chinese
@@ -36955,8 +38416,8 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5301
 Language=English
-Illegal network control block (NCB) buffer length on SEND DATAGRAM,\n
-SEND BROADCAST, ADAPTER STATUS, or SESSION STATUS.\n
+Illegal network control block (NCB) buffer length on SEND DATAGRAM,
+SEND BROADCAST, ADAPTER STATUS, or SESSION STATUS.
 The NCB is the data.
 .
 Language=Polish
@@ -36965,23 +38426,23 @@ SEND BROADCAST, ADAPTER STATUS, lub SESSION STATUS.\n
 Przedstawione dane to blok NCB.
 .
 Language=Romanian
-Illegal network control block (NCB) buffer length on SEND DATAGRAM,\n
-SEND BROADCAST, ADAPTER STATUS, or SESSION STATUS.\n
+Illegal network control block (NCB) buffer length on SEND DATAGRAM,
+SEND BROADCAST, ADAPTER STATUS, or SESSION STATUS.
 The NCB is the data.
 .
 Language=Russian
-Illegal network control block (NCB) buffer length on SEND DATAGRAM,\n
-SEND BROADCAST, ADAPTER STATUS, or SESSION STATUS.\n
+Illegal network control block (NCB) buffer length on SEND DATAGRAM,
+SEND BROADCAST, ADAPTER STATUS, or SESSION STATUS.
 The NCB is the data.
 .
 Language=Spanish
-Illegal network control block (NCB) buffer length on SEND DATAGRAM,\n
-SEND BROADCAST, ADAPTER STATUS, or SESSION STATUS.\n
+Illegal network control block (NCB) buffer length on SEND DATAGRAM,
+SEND BROADCAST, ADAPTER STATUS, or SESSION STATUS.
 The NCB is the data.
 .
 Language=Turkish
-Illegal network control block (NCB) buffer length on SEND DATAGRAM,\n
-SEND BROADCAST, ADAPTER STATUS, or SESSION STATUS.\n
+Illegal network control block (NCB) buffer length on SEND DATAGRAM,
+SEND BROADCAST, ADAPTER STATUS, or SESSION STATUS.
 The NCB is the data.
 .
 Language=Chinese
@@ -37004,7 +38465,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5302
 Language=English
-The data descriptor array specified in the network control block (NCB) is\n
+The data descriptor array specified in the network control block (NCB) is
 invalid.  The NCB is the data.
 .
 Language=Polish
@@ -37012,19 +38473,19 @@ Tablica deskryptorów danych określona w bloku sterowania siecią (NCB)\n
 jest nieprawidłowa.  Przedstawione dane to blok NCB.
 .
 Language=Romanian
-The data descriptor array specified in the network control block (NCB) is\n
+The data descriptor array specified in the network control block (NCB) is
 invalid.  The NCB is the data.
 .
 Language=Russian
-The data descriptor array specified in the network control block (NCB) is\n
+The data descriptor array specified in the network control block (NCB) is
 invalid.  The NCB is the data.
 .
 Language=Spanish
-The data descriptor array specified in the network control block (NCB) is\n
+The data descriptor array specified in the network control block (NCB) is
 invalid.  The NCB is the data.
 .
 Language=Turkish
-The data descriptor array specified in the network control block (NCB) is\n
+The data descriptor array specified in the network control block (NCB) is
 invalid.  The NCB is the data.
 .
 Language=Chinese
@@ -37043,7 +38504,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5303
 Language=English
-The command specified in the network control block (NCB) is illegal.\n
+The command specified in the network control block (NCB) is illegal.
 The NCB is the data.
 .
 Language=Polish
@@ -37051,19 +38512,19 @@ Polecenie określone w bloku sterowania siecią (NCB) jest niedozwolone.\n
 Przedstawione dane to blok NCB.
 .
 Language=Romanian
-The command specified in the network control block (NCB) is illegal.\n
+The command specified in the network control block (NCB) is illegal.
 The NCB is the data.
 .
 Language=Russian
-The command specified in the network control block (NCB) is illegal.\n
+The command specified in the network control block (NCB) is illegal.
 The NCB is the data.
 .
 Language=Spanish
-The command specified in the network control block (NCB) is illegal.\n
+The command specified in the network control block (NCB) is illegal.
 The NCB is the data.
 .
 Language=Turkish
-The command specified in the network control block (NCB) is illegal.\n
+The command specified in the network control block (NCB) is illegal.
 The NCB is the data.
 .
 Language=Chinese
@@ -37082,7 +38543,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5304
 Language=English
-The message correlator specified in the network control block (NCB) is\n
+The message correlator specified in the network control block (NCB) is
 invalid.  The NCB is the data.
 .
 Language=Polish
@@ -37090,19 +38551,19 @@ Korelator komunikatów określony w bloku sterowania siecią (NCB) jest\n
 nieprawidłowy.  Przedstawione dane to blok NCB.
 .
 Language=Romanian
-The message correlator specified in the network control block (NCB) is\n
+The message correlator specified in the network control block (NCB) is
 invalid.  The NCB is the data.
 .
 Language=Russian
-The message correlator specified in the network control block (NCB) is\n
+The message correlator specified in the network control block (NCB) is
 invalid.  The NCB is the data.
 .
 Language=Spanish
-The message correlator specified in the network control block (NCB) is\n
+The message correlator specified in the network control block (NCB) is
 invalid.  The NCB is the data.
 .
 Language=Turkish
-The message correlator specified in the network control block (NCB) is\n
+The message correlator specified in the network control block (NCB) is
 invalid.  The NCB is the data.
 .
 Language=Chinese
@@ -37121,7 +38582,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5305
 Language=English
-A network control block (NCB) command timed-out.  The session may have\n
+A network control block (NCB) command timed-out.  The session may have
 terminated abnormally.  The NCB is the data.
 .
 Language=Polish
@@ -37129,19 +38590,19 @@ Upłynął limit czasu bloku sterowania siecią (NCB). Być może sesja\n
 została zakończona w sposób niestandardowy.  Przedstawione dane to blok NCB
 .
 Language=Romanian
-A network control block (NCB) command timed-out.  The session may have\n
+A network control block (NCB) command timed-out.  The session may have
 terminated abnormally.  The NCB is the data.
 .
 Language=Russian
-A network control block (NCB) command timed-out.  The session may have\n
+A network control block (NCB) command timed-out.  The session may have
 terminated abnormally.  The NCB is the data.
 .
 Language=Spanish
-A network control block (NCB) command timed-out.  The session may have\n
+A network control block (NCB) command timed-out.  The session may have
 terminated abnormally.  The NCB is the data.
 .
 Language=Turkish
-A network control block (NCB) command timed-out.  The session may have\n
+A network control block (NCB) command timed-out.  The session may have
 terminated abnormally.  The NCB is the data.
 .
 Language=Chinese
@@ -37160,7 +38621,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5306
 Language=English
-An incomplete network control block (NCB) message was received.\n
+An incomplete network control block (NCB) message was received.
 The NCB is the data.
 .
 Language=Polish
@@ -37168,19 +38629,19 @@ Odebrano niepełny komunikat bloku sterowania siecią (NCB).\n
 Przedstawione dane to blok NCB.
 .
 Language=Romanian
-An incomplete network control block (NCB) message was received.\n
+An incomplete network control block (NCB) message was received.
 The NCB is the data.
 .
 Language=Russian
-An incomplete network control block (NCB) message was received.\n
+An incomplete network control block (NCB) message was received.
 The NCB is the data.
 .
 Language=Spanish
-An incomplete network control block (NCB) message was received.\n
+An incomplete network control block (NCB) message was received.
 The NCB is the data.
 .
 Language=Turkish
-An incomplete network control block (NCB) message was received.\n
+An incomplete network control block (NCB) message was received.
 The NCB is the data.
 .
 Language=Chinese
@@ -37199,7 +38660,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5307
 Language=English
-The buffer address specified in the network control block (NCB) is illegal.\n
+The buffer address specified in the network control block (NCB) is illegal.
 The NCB is the data.
 .
 Language=Polish
@@ -37207,19 +38668,19 @@ Adres buforu określony w bloku sterowania siecią (NCB) jest niedozwolony.\n
 Przedstawione dane to blok NCB.
 .
 Language=Romanian
-The buffer address specified in the network control block (NCB) is illegal.\n
+The buffer address specified in the network control block (NCB) is illegal.
 The NCB is the data.
 .
 Language=Russian
-The buffer address specified in the network control block (NCB) is illegal.\n
+The buffer address specified in the network control block (NCB) is illegal.
 The NCB is the data.
 .
 Language=Spanish
-The buffer address specified in the network control block (NCB) is illegal.\n
+The buffer address specified in the network control block (NCB) is illegal.
 The NCB is the data.
 .
 Language=Turkish
-The buffer address specified in the network control block (NCB) is illegal.\n
+The buffer address specified in the network control block (NCB) is illegal.
 The NCB is the data.
 .
 Language=Chinese
@@ -37238,7 +38699,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5308
 Language=English
-The session number specified in the network control block (NCB) is not active.\n
+The session number specified in the network control block (NCB) is not active.
 The NCB is the data.
 .
 Language=Polish
@@ -37246,19 +38707,19 @@ Numer sesji określony w bloku sterowania siecią (NCB) nie jest aktywny.\n
 Przedstawione dane to blok NCB.
 .
 Language=Romanian
-The session number specified in the network control block (NCB) is not active.\n
+The session number specified in the network control block (NCB) is not active.
 The NCB is the data.
 .
 Language=Russian
-The session number specified in the network control block (NCB) is not active.\n
+The session number specified in the network control block (NCB) is not active.
 The NCB is the data.
 .
 Language=Spanish
-The session number specified in the network control block (NCB) is not active.\n
+The session number specified in the network control block (NCB) is not active.
 The NCB is the data.
 .
 Language=Turkish
-The session number specified in the network control block (NCB) is not active.\n
+The session number specified in the network control block (NCB) is not active.
 The NCB is the data.
 .
 Language=Chinese
@@ -37277,7 +38738,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5309
 Language=English
-No resource was available in the network adapter.\n
+No resource was available in the network adapter.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Polish
@@ -37285,19 +38746,19 @@ Na karcie sieciowej nie były dostępne żadne zasoby.\n
 Odmówiono realizacji żądania bloku sterowania siecią (NCB).  Przedstawione dane to blok NCB.
 .
 Language=Romanian
-No resource was available in the network adapter.\n
+No resource was available in the network adapter.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Russian
-No resource was available in the network adapter.\n
+No resource was available in the network adapter.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Spanish
-No resource was available in the network adapter.\n
+No resource was available in the network adapter.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Turkish
-No resource was available in the network adapter.\n
+No resource was available in the network adapter.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Chinese
@@ -37316,7 +38777,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5310
 Language=English
-The session specified in the network control block (NCB) was closed.\n
+The session specified in the network control block (NCB) was closed.
 The NCB is the data.
 .
 Language=Polish
@@ -37324,19 +38785,19 @@ Sesja określona w bloku sterowania siecią (NCB) została zamknięta.\n
 Przedstawione dane to blok NCB.
 .
 Language=Romanian
-The session specified in the network control block (NCB) was closed.\n
+The session specified in the network control block (NCB) was closed.
 The NCB is the data.
 .
 Language=Russian
-The session specified in the network control block (NCB) was closed.\n
+The session specified in the network control block (NCB) was closed.
 The NCB is the data.
 .
 Language=Spanish
-The session specified in the network control block (NCB) was closed.\n
+The session specified in the network control block (NCB) was closed.
 The NCB is the data.
 .
 Language=Turkish
-The session specified in the network control block (NCB) was closed.\n
+The session specified in the network control block (NCB) was closed.
 The NCB is the data.
 .
 Language=Chinese
@@ -37355,7 +38816,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5311
 Language=English
-The network control block (NCB) command was canceled.\n
+The network control block (NCB) command was canceled.
 The NCB is the data.
 .
 Language=Polish
@@ -37363,19 +38824,19 @@ Anulowano polecenie bloku sterowania siecią (NCB).\n
 Przedstawione dane to blok NCB.
 .
 Language=Romanian
-The network control block (NCB) command was canceled.\n
+The network control block (NCB) command was canceled.
 The NCB is the data.
 .
 Language=Russian
-The network control block (NCB) command was canceled.\n
+The network control block (NCB) command was canceled.
 The NCB is the data.
 .
 Language=Spanish
-The network control block (NCB) command was canceled.\n
+The network control block (NCB) command was canceled.
 The NCB is the data.
 .
 Language=Turkish
-The network control block (NCB) command was canceled.\n
+The network control block (NCB) command was canceled.
 The NCB is the data.
 .
 Language=Chinese
@@ -37394,7 +38855,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5312
 Language=English
-The message segment specified in the network control block (NCB) is\n
+The message segment specified in the network control block (NCB) is
 illogical.  The NCB is the data.
 .
 Language=Polish
@@ -37402,19 +38863,19 @@ Segment komunikatów określony w bloku sterowania siecią (NCB) jest\n
 nielogiczny.  Przedstawione dane to blok NCB.
 .
 Language=Romanian
-The message segment specified in the network control block (NCB) is\n
+The message segment specified in the network control block (NCB) is
 illogical.  The NCB is the data.
 .
 Language=Russian
-The message segment specified in the network control block (NCB) is\n
+The message segment specified in the network control block (NCB) is
 illogical.  The NCB is the data.
 .
 Language=Spanish
-The message segment specified in the network control block (NCB) is\n
+The message segment specified in the network control block (NCB) is
 illogical.  The NCB is the data.
 .
 Language=Turkish
-The message segment specified in the network control block (NCB) is\n
+The message segment specified in the network control block (NCB) is
 illogical.  The NCB is the data.
 .
 Language=Chinese
@@ -37433,7 +38894,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5313
 Language=English
-The name already exists in the local adapter name table.\n
+The name already exists in the local adapter name table.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Polish
@@ -37441,19 +38902,19 @@ Ta nazwa istnieje już w tabeli nazw karty lokalnej.\n
 Odmówiono realizacji żądania bloku sterowania siecią (NCB).  Przedstawione dane to blok NCB.
 .
 Language=Romanian
-The name already exists in the local adapter name table.\n
+The name already exists in the local adapter name table.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Russian
-The name already exists in the local adapter name table.\n
+The name already exists in the local adapter name table.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Spanish
-The name already exists in the local adapter name table.\n
+The name already exists in the local adapter name table.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Turkish
-The name already exists in the local adapter name table.\n
+The name already exists in the local adapter name table.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Chinese
@@ -37472,7 +38933,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5314
 Language=English
-The network adapter name table is full.\n
+The network adapter name table is full.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Polish
@@ -37480,19 +38941,19 @@ Tabela nazw karty sieciowej jest zapełniona.\n
 Odmówiono realizacji żądania bloku sterowania siecią (NCB).  Przedstawione dane to blok NCB.
 .
 Language=Romanian
-The network adapter name table is full.\n
+The network adapter name table is full.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Russian
-The network adapter name table is full.\n
+The network adapter name table is full.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Spanish
-The network adapter name table is full.\n
+The network adapter name table is full.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Turkish
-The network adapter name table is full.\n
+The network adapter name table is full.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Chinese
@@ -37511,7 +38972,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5315
 Language=English
-The network name has active sessions and is now de-registered.\n
+The network name has active sessions and is now de-registered.
 The network control block (NCB) command completed.  The NCB is the data.
 .
 Language=Polish
@@ -37519,19 +38980,19 @@ Nazwa sieciowa ma aktywne sesje i jest obecnie wyrejestrowywana.\n
 Zakończono realizację polecenia bloku sterowania siecią (NCB). Przedstawione dane to blok NCB.
 .
 Language=Romanian
-The network name has active sessions and is now de-registered.\n
+The network name has active sessions and is now de-registered.
 The network control block (NCB) command completed.  The NCB is the data.
 .
 Language=Russian
-The network name has active sessions and is now de-registered.\n
+The network name has active sessions and is now de-registered.
 The network control block (NCB) command completed.  The NCB is the data.
 .
 Language=Spanish
-The network name has active sessions and is now de-registered.\n
+The network name has active sessions and is now de-registered.
 The network control block (NCB) command completed.  The NCB is the data.
 .
 Language=Turkish
-The network name has active sessions and is now de-registered.\n
+The network name has active sessions and is now de-registered.
 The network control block (NCB) command completed.  The NCB is the data.
 .
 Language=Chinese
@@ -37550,8 +39011,8 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5316
 Language=English
-A previously issued Receive Lookahead command is active\n
-for this session.  The network control block (NCB) command was rejected.\n
+A previously issued Receive Lookahead command is active
+for this session.  The network control block (NCB) command was rejected.
 The NCB is the data.
 .
 Language=Polish
@@ -37560,23 +39021,23 @@ Odrzucono polecenie bloku sterowania siecią (NCB).\n
 Przedstawione dane to blok NCB.
 .
 Language=Romanian
-A previously issued Receive Lookahead command is active\n
-for this session.  The network control block (NCB) command was rejected.\n
+A previously issued Receive Lookahead command is active
+for this session.  The network control block (NCB) command was rejected.
 The NCB is the data.
 .
 Language=Russian
-A previously issued Receive Lookahead command is active\n
-for this session.  The network control block (NCB) command was rejected.\n
+A previously issued Receive Lookahead command is active
+for this session.  The network control block (NCB) command was rejected.
 The NCB is the data.
 .
 Language=Spanish
-A previously issued Receive Lookahead command is active\n
-for this session.  The network control block (NCB) command was rejected.\n
+A previously issued Receive Lookahead command is active
+for this session.  The network control block (NCB) command was rejected.
 The NCB is the data.
 .
 Language=Turkish
-A previously issued Receive Lookahead command is active\n
-for this session.  The network control block (NCB) command was rejected.\n
+A previously issued Receive Lookahead command is active
+for this session.  The network control block (NCB) command was rejected.
 The NCB is the data.
 .
 Language=Chinese
@@ -37599,7 +39060,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5317
 Language=English
-The local session table is full. The network control block (NCB) request was refused.\n
+The local session table is full. The network control block (NCB) request was refused.
 The NCB is the data.
 .
 Language=Polish
@@ -37607,19 +39068,19 @@ Tabela sesji lokalnej jest zapełniona. Odmówiono realizacji żądania bloku st
 Przedstawione dane to blok NCB.
 .
 Language=Romanian
-The local session table is full. The network control block (NCB) request was refused.\n
+The local session table is full. The network control block (NCB) request was refused.
 The NCB is the data.
 .
 Language=Russian
-The local session table is full. The network control block (NCB) request was refused.\n
+The local session table is full. The network control block (NCB) request was refused.
 The NCB is the data.
 .
 Language=Spanish
-The local session table is full. The network control block (NCB) request was refused.\n
+The local session table is full. The network control block (NCB) request was refused.
 The NCB is the data.
 .
 Language=Turkish
-The local session table is full. The network control block (NCB) request was refused.\n
+The local session table is full. The network control block (NCB) request was refused.
 The NCB is the data.
 .
 Language=Chinese
@@ -37638,7 +39099,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5318
 Language=English
-A network control block (NCB) session open was rejected.  No LISTEN is outstanding\n
+A network control block (NCB) session open was rejected.  No LISTEN is outstanding
 on the remote computer.  The NCB is the data.
 .
 Language=Polish
@@ -37646,19 +39107,19 @@ Odrzucono otwarcie sesji bloku sterowania siecią (NCB). Na zdalnym komputerze\n
 nie pozostała żadna zaległa operacja LISTEN. Przedstawione dane to blok NCB.
 .
 Language=Romanian
-A network control block (NCB) session open was rejected.  No LISTEN is outstanding\n
+A network control block (NCB) session open was rejected.  No LISTEN is outstanding
 on the remote computer.  The NCB is the data.
 .
 Language=Russian
-A network control block (NCB) session open was rejected.  No LISTEN is outstanding\n
+A network control block (NCB) session open was rejected.  No LISTEN is outstanding
 on the remote computer.  The NCB is the data.
 .
 Language=Spanish
-A network control block (NCB) session open was rejected.  No LISTEN is outstanding\n
+A network control block (NCB) session open was rejected.  No LISTEN is outstanding
 on the remote computer.  The NCB is the data.
 .
 Language=Turkish
-A network control block (NCB) session open was rejected.  No LISTEN is outstanding\n
+A network control block (NCB) session open was rejected.  No LISTEN is outstanding
 on the remote computer.  The NCB is the data.
 .
 Language=Chinese
@@ -37677,7 +39138,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5319
 Language=English
-The name number specified in the network control block (NCB) is illegal.\n
+The name number specified in the network control block (NCB) is illegal.
 The NCB is the data.
 .
 Language=Polish
@@ -37685,19 +39146,19 @@ Numer nazwy określony w bloku sterowania siecią (NCB) jest niedozwolony.\n
 Przedstawione dane to blok NCB.
 .
 Language=Romanian
-The name number specified in the network control block (NCB) is illegal.\n
+The name number specified in the network control block (NCB) is illegal.
 The NCB is the data.
 .
 Language=Russian
-The name number specified in the network control block (NCB) is illegal.\n
+The name number specified in the network control block (NCB) is illegal.
 The NCB is the data.
 .
 Language=Spanish
-The name number specified in the network control block (NCB) is illegal.\n
+The name number specified in the network control block (NCB) is illegal.
 The NCB is the data.
 .
 Language=Turkish
-The name number specified in the network control block (NCB) is illegal.\n
+The name number specified in the network control block (NCB) is illegal.
 The NCB is the data.
 .
 Language=Chinese
@@ -37716,7 +39177,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5320
 Language=English
-The call name specified in the network control block (NCB) cannot be found or\n
+The call name specified in the network control block (NCB) cannot be found or
 did not answer.  The NCB is the data.
 .
 Language=Polish
@@ -37724,19 +39185,19 @@ Nie można znaleźć nazwy wywołania określonej w bloku sterowania siecią (NC
 lub wywołanie pozostało bez odpowiedzi.  Przedstawione dane to blok NCB.
 .
 Language=Romanian
-The call name specified in the network control block (NCB) cannot be found or\n
+The call name specified in the network control block (NCB) cannot be found or
 did not answer.  The NCB is the data.
 .
 Language=Russian
-The call name specified in the network control block (NCB) cannot be found or\n
+The call name specified in the network control block (NCB) cannot be found or
 did not answer.  The NCB is the data.
 .
 Language=Spanish
-The call name specified in the network control block (NCB) cannot be found or\n
+The call name specified in the network control block (NCB) cannot be found or
 did not answer.  The NCB is the data.
 .
 Language=Turkish
-The call name specified in the network control block (NCB) cannot be found or\n
+The call name specified in the network control block (NCB) cannot be found or
 did not answer.  The NCB is the data.
 .
 Language=Chinese
@@ -37755,7 +39216,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5321
 Language=English
-The name specified in the network control block (NCB) was not found.  Cannot put '*' or\n
+The name specified in the network control block (NCB) was not found.  Cannot put '*' or
 00h in the NCB name.  The NCB is the data.
 .
 Language=Polish
@@ -37763,19 +39224,19 @@ Nie znaleziono nazwy określonej w bloku sterowania siecią (NCB).\n
 Nie można umieścić '*' lub 00h w nazwie NCB.  Przedstawione dane to blok NCB.
 .
 Language=Romanian
-The name specified in the network control block (NCB) was not found.  Cannot put '*' or\n
+The name specified in the network control block (NCB) was not found.  Cannot put '*' or
 00h in the NCB name.  The NCB is the data.
 .
 Language=Russian
-The name specified in the network control block (NCB) was not found.  Cannot put '*' or\n
+The name specified in the network control block (NCB) was not found.  Cannot put '*' or
 00h in the NCB name.  The NCB is the data.
 .
 Language=Spanish
-The name specified in the network control block (NCB) was not found.  Cannot put '*' or\n
+The name specified in the network control block (NCB) was not found.  Cannot put '*' or
 00h in the NCB name.  The NCB is the data.
 .
 Language=Turkish
-The name specified in the network control block (NCB) was not found.  Cannot put '*' or\n
+The name specified in the network control block (NCB) was not found.  Cannot put '*' or
 00h in the NCB name.  The NCB is the data.
 .
 Language=Chinese
@@ -37794,7 +39255,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5322
 Language=English
-The name specified in the network control block (NCB) is in use on a remote adapter.\n
+The name specified in the network control block (NCB) is in use on a remote adapter.
 The NCB is the data.
 .
 Language=Polish
@@ -37802,19 +39263,19 @@ Nazwa określona w bloku sterowania siecią (NCB) jest używana na karcie zdalne
 Przedstawione dane to blok NCB.
 .
 Language=Romanian
-The name specified in the network control block (NCB) is in use on a remote adapter.\n
+The name specified in the network control block (NCB) is in use on a remote adapter.
 The NCB is the data.
 .
 Language=Russian
-The name specified in the network control block (NCB) is in use on a remote adapter.\n
+The name specified in the network control block (NCB) is in use on a remote adapter.
 The NCB is the data.
 .
 Language=Spanish
-The name specified in the network control block (NCB) is in use on a remote adapter.\n
+The name specified in the network control block (NCB) is in use on a remote adapter.
 The NCB is the data.
 .
 Language=Turkish
-The name specified in the network control block (NCB) is in use on a remote adapter.\n
+The name specified in the network control block (NCB) is in use on a remote adapter.
 The NCB is the data.
 .
 Language=Chinese
@@ -37833,7 +39294,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5323
 Language=English
-The name specified in the network control block (NCB) has been deleted.\n
+The name specified in the network control block (NCB) has been deleted.
 The NCB is the data.
 .
 Language=Polish
@@ -37841,19 +39302,19 @@ Nazwa określona w bloku sterowania siecią (NCB) została usunięta.\n
 Przedstawione dane to blok NCB.
 .
 Language=Romanian
-The name specified in the network control block (NCB) has been deleted.\n
+The name specified in the network control block (NCB) has been deleted.
 The NCB is the data.
 .
 Language=Russian
-The name specified in the network control block (NCB) has been deleted.\n
+The name specified in the network control block (NCB) has been deleted.
 The NCB is the data.
 .
 Language=Spanish
-The name specified in the network control block (NCB) has been deleted.\n
+The name specified in the network control block (NCB) has been deleted.
 The NCB is the data.
 .
 Language=Turkish
-The name specified in the network control block (NCB) has been deleted.\n
+The name specified in the network control block (NCB) has been deleted.
 The NCB is the data.
 .
 Language=Chinese
@@ -37872,7 +39333,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5324
 Language=English
-The session specified in the network control block (NCB) ended abnormally.\n
+The session specified in the network control block (NCB) ended abnormally.
 The NCB is the data.
 .
 Language=Polish
@@ -37880,19 +39341,19 @@ Sesja określona w bloku sterowania siecią (NCB) została zakończona w sposób
 Przedstawione dane to blok sterowania siecią (NCB).
 .
 Language=Romanian
-The session specified in the network control block (NCB) ended abnormally.\n
+The session specified in the network control block (NCB) ended abnormally.
 The NCB is the data.
 .
 Language=Russian
-The session specified in the network control block (NCB) ended abnormally.\n
+The session specified in the network control block (NCB) ended abnormally.
 The NCB is the data.
 .
 Language=Spanish
-The session specified in the network control block (NCB) ended abnormally.\n
+The session specified in the network control block (NCB) ended abnormally.
 The NCB is the data.
 .
 Language=Turkish
-The session specified in the network control block (NCB) ended abnormally.\n
+The session specified in the network control block (NCB) ended abnormally.
 The NCB is the data.
 .
 Language=Chinese
@@ -37911,28 +39372,28 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5325
 Language=English
-The network protocol has detected two or more identical\n
-names on the network.\tThe network control block (NCB) is the data.
+The network protocol has detected two or more identical
+names on the network.	The network control block (NCB) is the data.
 .
 Language=Polish
 Protokół sieciowy wykrył w sieci przynajmniej dwie identyczne nazwy.\n
 Przedstawione dane to blok sterowania siecią (NCB).
 .
 Language=Romanian
-The network protocol has detected two or more identical\n
-names on the network.\tThe network control block (NCB) is the data.
+The network protocol has detected two or more identical
+names on the network.	The network control block (NCB) is the data.
 .
 Language=Russian
-The network protocol has detected two or more identical\n
-names on the network.\tThe network control block (NCB) is the data.
+The network protocol has detected two or more identical
+names on the network.	The network control block (NCB) is the data.
 .
 Language=Spanish
-The network protocol has detected two or more identical\n
-names on the network.\tThe network control block (NCB) is the data.
+The network protocol has detected two or more identical
+names on the network.	The network control block (NCB) is the data.
 .
 Language=Turkish
-The network protocol has detected two or more identical\n
-names on the network.\tThe network control block (NCB) is the data.
+The network protocol has detected two or more identical
+names on the network.	The network control block (NCB) is the data.
 .
 Language=Chinese
 网络协议在网络上检测到两个或更多
@@ -37950,7 +39411,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5326
 Language=English
-An unexpected protocol packet was received.  There may be an\n
+An unexpected protocol packet was received.  There may be an
 incompatible remote device.  The network control block (NCB) is the data.
 .
 Language=Polish
@@ -37958,19 +39419,19 @@ Odebrano nieoczekiwany pakiet protokołu. Może to oznaczać niezgodne urządzen
 zdalne.  Przedstawione dane to blok sterowania siecią (NCB).
 .
 Language=Romanian
-An unexpected protocol packet was received.  There may be an\n
+An unexpected protocol packet was received.  There may be an
 incompatible remote device.  The network control block (NCB) is the data.
 .
 Language=Russian
-An unexpected protocol packet was received.  There may be an\n
+An unexpected protocol packet was received.  There may be an
 incompatible remote device.  The network control block (NCB) is the data.
 .
 Language=Spanish
-An unexpected protocol packet was received.  There may be an\n
+An unexpected protocol packet was received.  There may be an
 incompatible remote device.  The network control block (NCB) is the data.
 .
 Language=Turkish
-An unexpected protocol packet was received.  There may be an\n
+An unexpected protocol packet was received.  There may be an
 incompatible remote device.  The network control block (NCB) is the data.
 .
 Language=Chinese
@@ -37989,7 +39450,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5333
 Language=English
-The NetBIOS interface is busy.\n
+The NetBIOS interface is busy.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Polish
@@ -37997,19 +39458,19 @@ Interfejs NetBIOS jest zajęty.\n
 Odmówiono realizacji żądania bloku sterowania siecią (NCB).  Przedstawione dane to blok NCB.
 .
 Language=Romanian
-The NetBIOS interface is busy.\n
+The NetBIOS interface is busy.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Russian
-The NetBIOS interface is busy.\n
+The NetBIOS interface is busy.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Spanish
-The NetBIOS interface is busy.\n
+The NetBIOS interface is busy.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Turkish
-The NetBIOS interface is busy.\n
+The NetBIOS interface is busy.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Chinese
@@ -38028,7 +39489,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5334
 Language=English
-There are too many network control block (NCB) commands outstanding.\n
+There are too many network control block (NCB) commands outstanding.
 The NCB request was refused.  The NCB is the data.
 .
 Language=Polish
@@ -38036,19 +39497,19 @@ Jest za dużo zaległych poleceń bloków sterowania siecią (NCB).\n
 Odmówiono realizacji żądania bloku sterowania siecią (NCB). Przedstawione dane to blok NCB.
 .
 Language=Romanian
-There are too many network control block (NCB) commands outstanding.\n
+There are too many network control block (NCB) commands outstanding.
 The NCB request was refused.  The NCB is the data.
 .
 Language=Russian
-There are too many network control block (NCB) commands outstanding.\n
+There are too many network control block (NCB) commands outstanding.
 The NCB request was refused.  The NCB is the data.
 .
 Language=Spanish
-There are too many network control block (NCB) commands outstanding.\n
+There are too many network control block (NCB) commands outstanding.
 The NCB request was refused.  The NCB is the data.
 .
 Language=Turkish
-There are too many network control block (NCB) commands outstanding.\n
+There are too many network control block (NCB) commands outstanding.
 The NCB request was refused.  The NCB is the data.
 .
 Language=Chinese
@@ -38067,7 +39528,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5335
 Language=English
-The adapter number specified in the network control block (NCB) is illegal.\n
+The adapter number specified in the network control block (NCB) is illegal.
 The NCB is the data.
 .
 Language=Polish
@@ -38075,19 +39536,19 @@ Numer karty określony w bloku sterowania siecią (NCB) jest niedozwolony.\n
 Przedstawione dane to blok NCB.
 .
 Language=Romanian
-The adapter number specified in the network control block (NCB) is illegal.\n
+The adapter number specified in the network control block (NCB) is illegal.
 The NCB is the data.
 .
 Language=Russian
-The adapter number specified in the network control block (NCB) is illegal.\n
+The adapter number specified in the network control block (NCB) is illegal.
 The NCB is the data.
 .
 Language=Spanish
-The adapter number specified in the network control block (NCB) is illegal.\n
+The adapter number specified in the network control block (NCB) is illegal.
 The NCB is the data.
 .
 Language=Turkish
-The adapter number specified in the network control block (NCB) is illegal.\n
+The adapter number specified in the network control block (NCB) is illegal.
 The NCB is the data.
 .
 Language=Chinese
@@ -38106,7 +39567,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5336
 Language=English
-The network control block (NCB) command completed while a cancel was occurring.\n
+The network control block (NCB) command completed while a cancel was occurring.
 The NCB is the data.
 .
 Language=Polish
@@ -38114,19 +39575,19 @@ Kończono wykonywanie polecenia bloku sterowania siecią (NCB), gdy nastąpiło 
 Przedstawione dane to blok NCB.
 .
 Language=Romanian
-The network control block (NCB) command completed while a cancel was occurring.\n
+The network control block (NCB) command completed while a cancel was occurring.
 The NCB is the data.
 .
 Language=Russian
-The network control block (NCB) command completed while a cancel was occurring.\n
+The network control block (NCB) command completed while a cancel was occurring.
 The NCB is the data.
 .
 Language=Spanish
-The network control block (NCB) command completed while a cancel was occurring.\n
+The network control block (NCB) command completed while a cancel was occurring.
 The NCB is the data.
 .
 Language=Turkish
-The network control block (NCB) command completed while a cancel was occurring.\n
+The network control block (NCB) command completed while a cancel was occurring.
 The NCB is the data.
 .
 Language=Chinese
@@ -38145,7 +39606,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5337
 Language=English
-The name specified in the network control block (NCB) is reserved.\n
+The name specified in the network control block (NCB) is reserved.
 The NCB is the data.
 .
 Language=Polish
@@ -38153,19 +39614,19 @@ Nazwa określona w bloku sterowania siecią (NCB) jest zastrzeżona.\n
 Przedstawione dane to blok NCB.
 .
 Language=Romanian
-The name specified in the network control block (NCB) is reserved.\n
+The name specified in the network control block (NCB) is reserved.
 The NCB is the data.
 .
 Language=Russian
-The name specified in the network control block (NCB) is reserved.\n
+The name specified in the network control block (NCB) is reserved.
 The NCB is the data.
 .
 Language=Spanish
-The name specified in the network control block (NCB) is reserved.\n
+The name specified in the network control block (NCB) is reserved.
 The NCB is the data.
 .
 Language=Turkish
-The name specified in the network control block (NCB) is reserved.\n
+The name specified in the network control block (NCB) is reserved.
 The NCB is the data.
 .
 Language=Chinese
@@ -38184,7 +39645,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5338
 Language=English
-The network control block (NCB) command is not valid to cancel.\n
+The network control block (NCB) command is not valid to cancel.
 The NCB is the data.
 .
 Language=Polish
@@ -38192,19 +39653,19 @@ Tego polecenia bloku sterowania siecią (NCB) nie można anulować.\n
 Przedstawione dane to blok NCB.
 .
 Language=Romanian
-The network control block (NCB) command is not valid to cancel.\n
+The network control block (NCB) command is not valid to cancel.
 The NCB is the data.
 .
 Language=Russian
-The network control block (NCB) command is not valid to cancel.\n
+The network control block (NCB) command is not valid to cancel.
 The NCB is the data.
 .
 Language=Spanish
-The network control block (NCB) command is not valid to cancel.\n
+The network control block (NCB) command is not valid to cancel.
 The NCB is the data.
 .
 Language=Turkish
-The network control block (NCB) command is not valid to cancel.\n
+The network control block (NCB) command is not valid to cancel.
 The NCB is the data.
 .
 Language=Chinese
@@ -38223,7 +39684,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5351
 Language=English
-There are multiple network control block (NCB) requests for the same session.\n
+There are multiple network control block (NCB) requests for the same session.
 The NCB request was refused.  The NCB is the data.
 .
 Language=Polish
@@ -38231,19 +39692,19 @@ Istnieje wiele żądań bloku sterowania siecią (NCB) dla tej samej sesji.\n
 Odmówiono realizacji żądania NCB.  Przedstawione dane to blok NCB.
 .
 Language=Romanian
-There are multiple network control block (NCB) requests for the same session.\n
+There are multiple network control block (NCB) requests for the same session.
 The NCB request was refused.  The NCB is the data.
 .
 Language=Russian
-There are multiple network control block (NCB) requests for the same session.\n
+There are multiple network control block (NCB) requests for the same session.
 The NCB request was refused.  The NCB is the data.
 .
 Language=Spanish
-There are multiple network control block (NCB) requests for the same session.\n
+There are multiple network control block (NCB) requests for the same session.
 The NCB request was refused.  The NCB is the data.
 .
 Language=Turkish
-There are multiple network control block (NCB) requests for the same session.\n
+There are multiple network control block (NCB) requests for the same session.
 The NCB request was refused.  The NCB is the data.
 .
 Language=Chinese
@@ -38262,8 +39723,8 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5352
 Language=English
-There has been a network adapter error. The only NetBIOS\n
-command that may be issued is an NCB RESET. The network control block (NCB) is\n
+There has been a network adapter error. The only NetBIOS
+command that may be issued is an NCB RESET. The network control block (NCB) is
 the data.
 .
 Language=Polish
@@ -38272,23 +39733,23 @@ wydać, to polecenie NCB RESET. Przedstawione dane to\n
 blok sterowania siecią (NCB).
 .
 Language=Romanian
-There has been a network adapter error. The only NetBIOS\n
-command that may be issued is an NCB RESET. The network control block (NCB) is\n
+There has been a network adapter error. The only NetBIOS
+command that may be issued is an NCB RESET. The network control block (NCB) is
 the data.
 .
 Language=Russian
-There has been a network adapter error. The only NetBIOS\n
-command that may be issued is an NCB RESET. The network control block (NCB) is\n
+There has been a network adapter error. The only NetBIOS
+command that may be issued is an NCB RESET. The network control block (NCB) is
 the data.
 .
 Language=Spanish
-There has been a network adapter error. The only NetBIOS\n
-command that may be issued is an NCB RESET. The network control block (NCB) is\n
+There has been a network adapter error. The only NetBIOS
+command that may be issued is an NCB RESET. The network control block (NCB) is
 the data.
 .
 Language=Turkish
-There has been a network adapter error. The only NetBIOS\n
-command that may be issued is an NCB RESET. The network control block (NCB) is\n
+There has been a network adapter error. The only NetBIOS
+command that may be issued is an NCB RESET. The network control block (NCB) is
 the data.
 .
 Language=Chinese
@@ -38311,7 +39772,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5354
 Language=English
-The maximum number of applications was exceeded.\n
+The maximum number of applications was exceeded.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Polish
@@ -38319,19 +39780,19 @@ Przekroczono maksymalną liczbę aplikacji.\n
 Odmówiono realizacji żądania bloku sterowania siecią (NCB). Przedstawione dane to blok NCB.
 .
 Language=Romanian
-The maximum number of applications was exceeded.\n
+The maximum number of applications was exceeded.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Russian
-The maximum number of applications was exceeded.\n
+The maximum number of applications was exceeded.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Spanish
-The maximum number of applications was exceeded.\n
+The maximum number of applications was exceeded.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Turkish
-The maximum number of applications was exceeded.\n
+The maximum number of applications was exceeded.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Chinese
@@ -38350,7 +39811,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5356
 Language=English
-The requested resources are not available.\n
+The requested resources are not available.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Polish
@@ -38358,19 +39819,19 @@ Language=Polish
 Odmówiono realizacji żądania bloku sterowania siecią (NCB).  Przedstawione dane to blok NCB.
 .
 Language=Romanian
-The requested resources are not available.\n
+The requested resources are not available.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Russian
-The requested resources are not available.\n
+The requested resources are not available.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Spanish
-The requested resources are not available.\n
+The requested resources are not available.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Turkish
-The requested resources are not available.\n
+The requested resources are not available.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Chinese
@@ -38389,7 +39850,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5364
 Language=English
-A system error has occurred.\n
+A system error has occurred.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Polish
@@ -38397,19 +39858,19 @@ Wystąpił błąd systemu.\n
 Odmówiono realizacji żądania bloku sterowania siecią (NCB).  Przedstawione dane to blok NCB.
 .
 Language=Romanian
-A system error has occurred.\n
+A system error has occurred.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Russian
-A system error has occurred.\n
+A system error has occurred.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Spanish
-A system error has occurred.\n
+A system error has occurred.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Turkish
-A system error has occurred.\n
+A system error has occurred.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Chinese
@@ -38428,7 +39889,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5365
 Language=English
-A ROM checksum failure has occurred.\n
+A ROM checksum failure has occurred.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Polish
@@ -38436,19 +39897,19 @@ Wystąpił błąd sumy kontrolnej ROM.\n
 Odmówiono realizacji żądania bloku sterowania siecią (NCB).  Przedstawione dane to blok NCB.
 .
 Language=Romanian
-A ROM checksum failure has occurred.\n
+A ROM checksum failure has occurred.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Russian
-A ROM checksum failure has occurred.\n
+A ROM checksum failure has occurred.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Spanish
-A ROM checksum failure has occurred.\n
+A ROM checksum failure has occurred.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Turkish
-A ROM checksum failure has occurred.\n
+A ROM checksum failure has occurred.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Chinese
@@ -38467,7 +39928,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5366
 Language=English
-A RAM test failure has occurred.\n
+A RAM test failure has occurred.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Polish
@@ -38475,19 +39936,19 @@ Wystąpiła awaria testu pamięci RAM.\n
 Odmówiono realizacji żądania bloku sterowania siecią (NCB).  Przedstawione dane to blok NCB.
 .
 Language=Romanian
-A RAM test failure has occurred.\n
+A RAM test failure has occurred.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Russian
-A RAM test failure has occurred.\n
+A RAM test failure has occurred.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Spanish
-A RAM test failure has occurred.\n
+A RAM test failure has occurred.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Turkish
-A RAM test failure has occurred.\n
+A RAM test failure has occurred.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Chinese
@@ -38506,7 +39967,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5367
 Language=English
-A digital loopback failure has occurred.\n
+A digital loopback failure has occurred.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Polish
@@ -38514,19 +39975,19 @@ Wystąpiła awaria cyfrowego sprzężenia zwrotnego.\n
 Odmówiono realizacji żądania bloku sterowania siecią (NCB).  Przedstawione dane to blok NCB.
 .
 Language=Romanian
-A digital loopback failure has occurred.\n
+A digital loopback failure has occurred.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Russian
-A digital loopback failure has occurred.\n
+A digital loopback failure has occurred.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Spanish
-A digital loopback failure has occurred.\n
+A digital loopback failure has occurred.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Turkish
-A digital loopback failure has occurred.\n
+A digital loopback failure has occurred.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Chinese
@@ -38545,7 +40006,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5368
 Language=English
-An analog loopback failure has occurred.\n
+An analog loopback failure has occurred.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Polish
@@ -38553,19 +40014,19 @@ Wystąpiła awaria analogowego sprzężenia zwrotnego.\n
 Odmówiono realizacji żądania bloku sterowania siecią (NCB). Przedstawione dane to blok NCB.
 .
 Language=Romanian
-An analog loopback failure has occurred.\n
+An analog loopback failure has occurred.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Russian
-An analog loopback failure has occurred.\n
+An analog loopback failure has occurred.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Spanish
-An analog loopback failure has occurred.\n
+An analog loopback failure has occurred.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Turkish
-An analog loopback failure has occurred.\n
+An analog loopback failure has occurred.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Chinese
@@ -38584,7 +40045,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5369
 Language=English
-An interface failure has occurred.\n
+An interface failure has occurred.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Polish
@@ -38592,19 +40053,19 @@ Wystąpiła awaria interfejsu.\n
 Odmówiono realizacji żądania bloku sterowania siecią (NCB).  Przedstawione dane to blok NCB.
 .
 Language=Romanian
-An interface failure has occurred.\n
+An interface failure has occurred.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Russian
-An interface failure has occurred.\n
+An interface failure has occurred.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Spanish
-An interface failure has occurred.\n
+An interface failure has occurred.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Turkish
-An interface failure has occurred.\n
+An interface failure has occurred.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Chinese
@@ -38623,7 +40084,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5370
 Language=English
-An unrecognized network control block (NCB) return code was received.\n
+An unrecognized network control block (NCB) return code was received.
 The NCB is the data.
 .
 Language=Polish
@@ -38631,19 +40092,19 @@ Odebrano nierozpoznany blok sterowania siecią (NCB).\n
 Przedstawione dane to blok NCB.
 .
 Language=Romanian
-An unrecognized network control block (NCB) return code was received.\n
+An unrecognized network control block (NCB) return code was received.
 The NCB is the data.
 .
 Language=Russian
-An unrecognized network control block (NCB) return code was received.\n
+An unrecognized network control block (NCB) return code was received.
 The NCB is the data.
 .
 Language=Spanish
-An unrecognized network control block (NCB) return code was received.\n
+An unrecognized network control block (NCB) return code was received.
 The NCB is the data.
 .
 Language=Turkish
-An unrecognized network control block (NCB) return code was received.\n
+An unrecognized network control block (NCB) return code was received.
 The NCB is the data.
 .
 Language=Chinese
@@ -38662,7 +40123,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5380
 Language=English
-A network adapter malfunction has occurred.\n
+A network adapter malfunction has occurred.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Polish
@@ -38670,19 +40131,19 @@ Wystąpiła usterka karty sieciowej.\n
 Odmówiono realizacji żądania bloku sterowania siecią (NCB).  Przedstawione dane to blok NCB.
 .
 Language=Romanian
-A network adapter malfunction has occurred.\n
+A network adapter malfunction has occurred.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Russian
-A network adapter malfunction has occurred.\n
+A network adapter malfunction has occurred.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Spanish
-A network adapter malfunction has occurred.\n
+A network adapter malfunction has occurred.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Turkish
-A network adapter malfunction has occurred.\n
+A network adapter malfunction has occurred.
 The network control block (NCB) request was refused.  The NCB is the data.
 .
 Language=Chinese
@@ -38701,7 +40162,7 @@ Severity=Success
 Facility=System
 SymbolicName=NRCERR_5381
 Language=English
-The network control block (NCB) command is still pending.\n
+The network control block (NCB) command is still pending.
 The NCB is the data.
 .
 Language=Polish
@@ -38709,19 +40170,19 @@ Polecenie bloku sterowania siecią (NCB) nadal oczekuje na wykonanie.\n
 Przedstawione dane to blok NCB.
 .
 Language=Romanian
-The network control block (NCB) command is still pending.\n
+The network control block (NCB) command is still pending.
 The NCB is the data.
 .
 Language=Russian
-The network control block (NCB) command is still pending.\n
+The network control block (NCB) command is still pending.
 The NCB is the data.
 .
 Language=Spanish
-The network control block (NCB) command is still pending.\n
+The network control block (NCB) command is still pending.
 The NCB is the data.
 .
 Language=Turkish
-The network control block (NCB) command is still pending.\n
+The network control block (NCB) command is still pending.
 The NCB is the data.
 .
 Language=Chinese
@@ -38745,7 +40206,7 @@ Severity=Success
 Facility=System
 SymbolicName=ALERT2_5500
 Language=English
-The update log on %1 is over 80%% capacity. The primary\n
+The update log on %1 is over 80%% capacity. The primary
 domain controller %2 is not retrieving the updates.
 .
 Language=Polish
@@ -38753,19 +40214,19 @@ Dziennik aktualizacji na %1 jest zapełniony w ponad 80%%. Podstawowy kontroler\
 domeny %2 nie wczytuje aktualizacji.
 .
 Language=Romanian
-The update log on %1 is over 80%% capacity. The primary\n
+The update log on %1 is over 80%% capacity. The primary
 domain controller %2 is not retrieving the updates.
 .
 Language=Russian
-The update log on %1 is over 80%% capacity. The primary\n
+The update log on %1 is over 80%% capacity. The primary
 domain controller %2 is not retrieving the updates.
 .
 Language=Spanish
-The update log on %1 is over 80%% capacity. The primary\n
+The update log on %1 is over 80%% capacity. The primary
 domain controller %2 is not retrieving the updates.
 .
 Language=Turkish
-The update log on %1 is over 80%% capacity. The primary\n
+The update log on %1 is over 80%% capacity. The primary
 domain controller %2 is not retrieving the updates.
 .
 Language=Chinese
@@ -38784,8 +40245,8 @@ Severity=Success
 Facility=System
 SymbolicName=ALERT2_5501
 Language=English
-The update log on %1 is full, and no further updates\n
-can be added until the primary domain controller %2\n
+The update log on %1 is full, and no further updates
+can be added until the primary domain controller %2
 retrieves the updates.
 .
 Language=Polish
@@ -38794,23 +40255,23 @@ dopóki podstawowy kontroler domeny %2\n
 nie pobierze aktualizacji.
 .
 Language=Romanian
-The update log on %1 is full, and no further updates\n
-can be added until the primary domain controller %2\n
+The update log on %1 is full, and no further updates
+can be added until the primary domain controller %2
 retrieves the updates.
 .
 Language=Russian
-The update log on %1 is full, and no further updates\n
-can be added until the primary domain controller %2\n
+The update log on %1 is full, and no further updates
+can be added until the primary domain controller %2
 retrieves the updates.
 .
 Language=Spanish
-The update log on %1 is full, and no further updates\n
-can be added until the primary domain controller %2\n
+The update log on %1 is full, and no further updates
+can be added until the primary domain controller %2
 retrieves the updates.
 .
 Language=Turkish
-The update log on %1 is full, and no further updates\n
-can be added until the primary domain controller %2\n
+The update log on %1 is full, and no further updates
+can be added until the primary domain controller %2
 retrieves the updates.
 .
 Language=Chinese
@@ -38833,7 +40294,7 @@ Severity=Success
 Facility=System
 SymbolicName=ALERT2_5502
 Language=English
-The time difference with the primary domain controller %1\n
+The time difference with the primary domain controller %1
 exceeds the maximum allowed skew of %2 seconds.
 .
 Language=Polish
@@ -38841,19 +40302,19 @@ Różnica czasu w stosunku do podstawowego kontrolera domeny %1\n
 przekracza dozwolone maksimum %2 sekund.
 .
 Language=Romanian
-The time difference with the primary domain controller %1\n
+The time difference with the primary domain controller %1
 exceeds the maximum allowed skew of %2 seconds.
 .
 Language=Russian
-The time difference with the primary domain controller %1\n
+The time difference with the primary domain controller %1
 exceeds the maximum allowed skew of %2 seconds.
 .
 Language=Spanish
-The time difference with the primary domain controller %1\n
+The time difference with the primary domain controller %1
 exceeds the maximum allowed skew of %2 seconds.
 .
 Language=Turkish
-The time difference with the primary domain controller %1\n
+The time difference with the primary domain controller %1
 exceeds the maximum allowed skew of %2 seconds.
 .
 Language=Chinese
@@ -38872,7 +40333,7 @@ Severity=Success
 Facility=System
 SymbolicName=ALERT2_5503
 Language=English
-The account of user %1 has been locked out on %2\n
+The account of user %1 has been locked out on %2
 due to %3 bad password attempts.
 .
 Language=Polish
@@ -38880,19 +40341,19 @@ Konto użytkownika %1 zostało zablokowane na %2\n
 z powodu %3 prób użycia złego hasła.
 .
 Language=Romanian
-The account of user %1 has been locked out on %2\n
+The account of user %1 has been locked out on %2
 due to %3 bad password attempts.
 .
 Language=Russian
-The account of user %1 has been locked out on %2\n
+The account of user %1 has been locked out on %2
 due to %3 bad password attempts.
 .
 Language=Spanish
-The account of user %1 has been locked out on %2\n
+The account of user %1 has been locked out on %2
 due to %3 bad password attempts.
 .
 Language=Turkish
-The account of user %1 has been locked out on %2\n
+The account of user %1 has been locked out on %2
 due to %3 bad password attempts.
 .
 Language=Chinese
@@ -38969,7 +40430,7 @@ Severity=Success
 Facility=System
 SymbolicName=ALERT2_5506
 Language=English
-The Application log file could not be opened.  %1 will be used as the\n
+The Application log file could not be opened.  %1 will be used as the
 default log file.
 .
 Language=Polish
@@ -38977,19 +40438,19 @@ Nie można otworzyć pliku dziennika aplikacji. Jako domyślny plik\n
 dziennika zostanie użyty plik %1.
 .
 Language=Romanian
-The Application log file could not be opened.  %1 will be used as the\n
+The Application log file could not be opened.  %1 will be used as the
 default log file.
 .
 Language=Russian
-The Application log file could not be opened.  %1 will be used as the\n
+The Application log file could not be opened.  %1 will be used as the
 default log file.
 .
 Language=Spanish
-The Application log file could not be opened.  %1 will be used as the\n
+The Application log file could not be opened.  %1 will be used as the
 default log file.
 .
 Language=Turkish
-The Application log file could not be opened.  %1 will be used as the\n
+The Application log file could not be opened.  %1 will be used as the
 default log file.
 .
 Language=Chinese
@@ -39008,10 +40469,14 @@ Severity=Success
 Facility=System
 SymbolicName=ALERT2_5507
 Language=English
-The %1 Log is full.  If this is the first time you have seen this\n
-message, take the following steps:%n\n
-1. Click Start, click Run, type \"eventvwr\", and then click OK.%n\n
-2. Click %1, click the Action menu, click Clear All Events, and then click No.\n%n\n
+The %1 Log is full.  If this is the first time you have seen this
+message, take the following steps:
+
+1. Click Start, click Run, type "eventvwr", and then click OK.
+
+2. Click %1, click the Action menu, click Clear All Events, and then click No.
+
+
 If this dialog reappears, contact your helpdesk or system administrator.
 .
 Language=Polish
@@ -39023,31 +40488,47 @@ a następnie kliknij przycisk OK.%n\n
 Jeśli to okno dialogowe pojawi się ponownie, skontaktuj się z pomocą techniczną lub administratorem systemu.
 .
 Language=Romanian
-The %1 Log is full.  If this is the first time you have seen this\n
-message, take the following steps:%n\n
-1. Click Start, click Run, type \"eventvwr\", and then click OK.%n\n
-2. Click %1, click the Action menu, click Clear All Events, and then click No.\n%n\n
+The %1 Log is full.  If this is the first time you have seen this
+message, take the following steps:
+
+1. Click Start, click Run, type "eventvwr", and then click OK.
+
+2. Click %1, click the Action menu, click Clear All Events, and then click No.
+
+
 If this dialog reappears, contact your helpdesk or system administrator.
 .
 Language=Russian
-The %1 Log is full.  If this is the first time you have seen this\n
-message, take the following steps:%n\n
-1. Click Start, click Run, type \"eventvwr\", and then click OK.%n\n
-2. Click %1, click the Action menu, click Clear All Events, and then click No.\n%n\n
+The %1 Log is full.  If this is the first time you have seen this
+message, take the following steps:
+
+1. Click Start, click Run, type "eventvwr", and then click OK.
+
+2. Click %1, click the Action menu, click Clear All Events, and then click No.
+
+
 If this dialog reappears, contact your helpdesk or system administrator.
 .
 Language=Spanish
-The %1 Log is full.  If this is the first time you have seen this\n
-message, take the following steps:%n\n
-1. Click Start, click Run, type \"eventvwr\", and then click OK.%n\n
-2. Click %1, click the Action menu, click Clear All Events, and then click No.\n%n\n
+The %1 Log is full.  If this is the first time you have seen this
+message, take the following steps:
+
+1. Click Start, click Run, type "eventvwr", and then click OK.
+
+2. Click %1, click the Action menu, click Clear All Events, and then click No.
+
+
 If this dialog reappears, contact your helpdesk or system administrator.
 .
 Language=Turkish
-The %1 Log is full.  If this is the first time you have seen this\n
-message, take the following steps:%n\n
-1. Click Start, click Run, type \"eventvwr\", and then click OK.%n\n
-2. Click %1, click the Action menu, click Clear All Events, and then click No.\n%n\n
+The %1 Log is full.  If this is the first time you have seen this
+message, take the following steps:
+
+1. Click Start, click Run, type "eventvwr", and then click OK.
+
+2. Click %1, click the Action menu, click Clear All Events, and then click No.
+
+
 If this dialog reappears, contact your helpdesk or system administrator.
 .
 Language=Chinese
@@ -39109,7 +40590,7 @@ Severity=Success
 Facility=System
 SymbolicName=ALERT2_5509
 Language=English
-The operating system could not be started as configured.\n
+LiberNT could not be started as configured.
 A previous working configuration was used instead.
 .
 Language=Polish
@@ -39117,19 +40598,19 @@ Nie można uruchomić systemu LiberNT zgodnie z aktualną konfiguracją.\n
 Zamiast niej użyto poprzedniej działającej konfiguracji.
 .
 Language=Romanian
-The operating system could not be started as configured.\n
+LiberNT could not be started as configured.
 A previous working configuration was used instead.
 .
 Language=Russian
-The operating system could not be started as configured.\n
+LiberNT could not be started as configured.
 A previous working configuration was used instead.
 .
 Language=Spanish
-The operating system could not be started as configured.\n
+LiberNT could not be started as configured.
 A previous working configuration was used instead.
 .
 Language=Turkish
-The operating system could not be started as configured.\n
+LiberNT could not be started as configured.
 A previous working configuration was used instead.
 .
 Language=Chinese
@@ -39177,9 +40658,9 @@ Severity=Success
 Facility=System
 SymbolicName=ALERT2_5511
 Language=English
-The servers %1 and  %3 both claim to be an NT Domain Controller for\n
-the %2 domain. One of the servers should be removed from the\n
-domain because the servers have different security identifiers\n
+The servers %1 and  %3 both claim to be an NT Domain Controller for
+the %2 domain. One of the servers should be removed from the
+domain because the servers have different security identifiers
 (SID).
 .
 Language=Polish
@@ -39189,27 +40670,27 @@ z domeny, ponieważ mają one różne identyfikatory zabezpieczeń\n
 (SID).
 .
 Language=Romanian
-The servers %1 and  %3 both claim to be an NT Domain Controller for\n
-the %2 domain. One of the servers should be removed from the\n
-domain because the servers have different security identifiers\n
+The servers %1 and  %3 both claim to be an NT Domain Controller for
+the %2 domain. One of the servers should be removed from the
+domain because the servers have different security identifiers
 (SID).
 .
 Language=Russian
-The servers %1 and  %3 both claim to be an NT Domain Controller for\n
-the %2 domain. One of the servers should be removed from the\n
-domain because the servers have different security identifiers\n
+The servers %1 and  %3 both claim to be an NT Domain Controller for
+the %2 domain. One of the servers should be removed from the
+domain because the servers have different security identifiers
 (SID).
 .
 Language=Spanish
-The servers %1 and  %3 both claim to be an NT Domain Controller for\n
-the %2 domain. One of the servers should be removed from the\n
-domain because the servers have different security identifiers\n
+The servers %1 and  %3 both claim to be an NT Domain Controller for
+the %2 domain. One of the servers should be removed from the
+domain because the servers have different security identifiers
 (SID).
 .
 Language=Turkish
-The servers %1 and  %3 both claim to be an NT Domain Controller for\n
-the %2 domain. One of the servers should be removed from the\n
-domain because the servers have different security identifiers\n
+The servers %1 and  %3 both claim to be an NT Domain Controller for
+the %2 domain. One of the servers should be removed from the
+domain because the servers have different security identifiers
 (SID).
 .
 Language=Chinese
@@ -39236,8 +40717,8 @@ Severity=Success
 Facility=System
 SymbolicName=ALERT2_5512
 Language=English
-The server %1 and %2 both claim to be the primary domain\n
-controller for the %3 domain. One of the servers should be\n
+The server %1 and %2 both claim to be the primary domain
+controller for the %3 domain. One of the servers should be
 demoted or removed from the domain.
 .
 Language=Polish
@@ -39246,23 +40727,23 @@ domeny %3. Jeden z tych serwerów należy\n
 usunąć z domeny albo zdegradować.
 .
 Language=Romanian
-The server %1 and %2 both claim to be the primary domain\n
-controller for the %3 domain. One of the servers should be\n
+The server %1 and %2 both claim to be the primary domain
+controller for the %3 domain. One of the servers should be
 demoted or removed from the domain.
 .
 Language=Russian
-The server %1 and %2 both claim to be the primary domain\n
-controller for the %3 domain. One of the servers should be\n
+The server %1 and %2 both claim to be the primary domain
+controller for the %3 domain. One of the servers should be
 demoted or removed from the domain.
 .
 Language=Spanish
-The server %1 and %2 both claim to be the primary domain\n
-controller for the %3 domain. One of the servers should be\n
+The server %1 and %2 both claim to be the primary domain
+controller for the %3 domain. One of the servers should be
 demoted or removed from the domain.
 .
 Language=Turkish
-The server %1 and %2 both claim to be the primary domain\n
-controller for the %3 domain. One of the servers should be\n
+The server %1 and %2 both claim to be the primary domain
+controller for the %3 domain. One of the servers should be
 demoted or removed from the domain.
 .
 Language=Chinese
@@ -39285,10 +40766,10 @@ Severity=Success
 Facility=System
 SymbolicName=ALERT2_5513
 Language=English
-The computer %1 tried to connect to the server %2 using\n
-the trust relationship established by the %3 domain. However, the\n
-computer lost the correct security identifier (SID)\n
-when the domain was reconfigured. Reestablish the trust\n
+The computer %1 tried to connect to the server %2 using
+the trust relationship established by the %3 domain. However, the
+computer lost the correct security identifier (SID)
+when the domain was reconfigured. Reestablish the trust
 relationship.
 .
 Language=Polish
@@ -39299,31 +40780,31 @@ podczas zmiany konfiguracji domeny\n
 Należy na nowo ustanowić relację zaufania.
 .
 Language=Romanian
-The computer %1 tried to connect to the server %2 using\n
-the trust relationship established by the %3 domain. However, the\n
-computer lost the correct security identifier (SID)\n
-when the domain was reconfigured. Reestablish the trust\n
+The computer %1 tried to connect to the server %2 using
+the trust relationship established by the %3 domain. However, the
+computer lost the correct security identifier (SID)
+when the domain was reconfigured. Reestablish the trust
 relationship.
 .
 Language=Russian
-The computer %1 tried to connect to the server %2 using\n
-the trust relationship established by the %3 domain. However, the\n
-computer lost the correct security identifier (SID)\n
-when the domain was reconfigured. Reestablish the trust\n
+The computer %1 tried to connect to the server %2 using
+the trust relationship established by the %3 domain. However, the
+computer lost the correct security identifier (SID)
+when the domain was reconfigured. Reestablish the trust
 relationship.
 .
 Language=Spanish
-The computer %1 tried to connect to the server %2 using\n
-the trust relationship established by the %3 domain. However, the\n
-computer lost the correct security identifier (SID)\n
-when the domain was reconfigured. Reestablish the trust\n
+The computer %1 tried to connect to the server %2 using
+the trust relationship established by the %3 domain. However, the
+computer lost the correct security identifier (SID)
+when the domain was reconfigured. Reestablish the trust
 relationship.
 .
 Language=Turkish
-The computer %1 tried to connect to the server %2 using\n
-the trust relationship established by the %3 domain. However, the\n
-computer lost the correct security identifier (SID)\n
-when the domain was reconfigured. Reestablish the trust\n
+The computer %1 tried to connect to the server %2 using
+the trust relationship established by the %3 domain. However, the
+computer lost the correct security identifier (SID)
+when the domain was reconfigured. Reestablish the trust
 relationship.
 .
 Language=Chinese
@@ -39354,9 +40835,9 @@ Severity=Success
 Facility=System
 SymbolicName=ALERT2_5514
 Language=English
-The computer has rebooted from a bugcheck.  The bugcheck was:\n
-%1.\n
-%2\n
+The computer has rebooted from a bugcheck.  The bugcheck was:
+%1.
+%2
 A full dump was not saved.
 .
 Language=Polish
@@ -39366,27 +40847,27 @@ Nastąpił ponowny rozruch komputera po operacji wykrywania błędów.  Wyniki t
 Nie zapisano pełnego zrzutu.
 .
 Language=Romanian
-The computer has rebooted from a bugcheck.  The bugcheck was:\n
-%1.\n
-%2\n
+The computer has rebooted from a bugcheck.  The bugcheck was:
+%1.
+%2
 A full dump was not saved.
 .
 Language=Russian
-The computer has rebooted from a bugcheck.  The bugcheck was:\n
-%1.\n
-%2\n
+The computer has rebooted from a bugcheck.  The bugcheck was:
+%1.
+%2
 A full dump was not saved.
 .
 Language=Spanish
-The computer has rebooted from a bugcheck.  The bugcheck was:\n
-%1.\n
-%2\n
+The computer has rebooted from a bugcheck.  The bugcheck was:
+%1.
+%2
 A full dump was not saved.
 .
 Language=Turkish
-The computer has rebooted from a bugcheck.  The bugcheck was:\n
-%1.\n
-%2\n
+The computer has rebooted from a bugcheck.  The bugcheck was:
+%1.
+%2
 A full dump was not saved.
 .
 Language=Chinese
@@ -39413,9 +40894,9 @@ Severity=Success
 Facility=System
 SymbolicName=ALERT2_5515
 Language=English
-The computer has rebooted from a bugcheck.  The bugcheck was:\n
-%1.\n
-%2\n
+The computer has rebooted from a bugcheck.  The bugcheck was:
+%1.
+%2
 A dump was saved in: %3.
 .
 Language=Polish
@@ -39425,27 +40906,27 @@ Nastąpił ponowny rozruch komputera po operacji wykrywania błędów.  Wyniki t
 Zrzut zapisano w: %3.
 .
 Language=Romanian
-The computer has rebooted from a bugcheck.  The bugcheck was:\n
-%1.\n
-%2\n
+The computer has rebooted from a bugcheck.  The bugcheck was:
+%1.
+%2
 A dump was saved in: %3.
 .
 Language=Russian
-The computer has rebooted from a bugcheck.  The bugcheck was:\n
-%1.\n
-%2\n
+The computer has rebooted from a bugcheck.  The bugcheck was:
+%1.
+%2
 A dump was saved in: %3.
 .
 Language=Spanish
-The computer has rebooted from a bugcheck.  The bugcheck was:\n
-%1.\n
-%2\n
+The computer has rebooted from a bugcheck.  The bugcheck was:
+%1.
+%2
 A dump was saved in: %3.
 .
 Language=Turkish
-The computer has rebooted from a bugcheck.  The bugcheck was:\n
-%1.\n
-%2\n
+The computer has rebooted from a bugcheck.  The bugcheck was:
+%1.
+%2
 A dump was saved in: %3.
 .
 Language=Chinese
@@ -39472,9 +40953,9 @@ Severity=Success
 Facility=System
 SymbolicName=ALERT2_5516
 Language=English
-The computer or domain %1 trusts domain %2.  (This may be an indirect\n
-trust.)  However, %1 and %2 have the same machine security identifier\n
-(SID).  The operating system should be re-installed on either %1 or %2.
+The computer or domain %1 trusts domain %2.  (This may be an indirect
+trust.)  However, %1 and %2 have the same machine security identifier
+(SID).  NT should be re-installed on either %1 or %2.
 .
 Language=Polish
 Komputer lub domena %1 ufa domenie %2. (Może to być relacja pośrednia)\n
@@ -39482,24 +40963,24 @@ Komputer lub domena %1 ufa domenie %2. (Może to być relacja pośrednia)\n
 Należy ponownie zainstalować system NT na %1 lub na %2.
 .
 Language=Romanian
-The computer or domain %1 trusts domain %2.  (This may be an indirect\n
-trust.)  However, %1 and %2 have the same machine security identifier\n
-(SID).  The operating system should be re-installed on either %1 or %2.
+The computer or domain %1 trusts domain %2.  (This may be an indirect
+trust.)  However, %1 and %2 have the same machine security identifier
+(SID).  NT should be re-installed on either %1 or %2.
 .
 Language=Russian
-The computer or domain %1 trusts domain %2.  (This may be an indirect\n
-trust.)  However, %1 and %2 have the same machine security identifier\n
-(SID).  The operating system should be re-installed on either %1 or %2.
+The computer or domain %1 trusts domain %2.  (This may be an indirect
+trust.)  However, %1 and %2 have the same machine security identifier
+(SID).  NT should be re-installed on either %1 or %2.
 .
 Language=Spanish
-The computer or domain %1 trusts domain %2.  (This may be an indirect\n
-trust.)  However, %1 and %2 have the same machine security identifier\n
-(SID).  The operating system should be re-installed on either %1 or %2.
+The computer or domain %1 trusts domain %2.  (This may be an indirect
+trust.)  However, %1 and %2 have the same machine security identifier
+(SID).  NT should be re-installed on either %1 or %2.
 .
 Language=Turkish
-The computer or domain %1 trusts domain %2.  (This may be an indirect\n
-trust.)  However, %1 and %2 have the same machine security identifier\n
-(SID).  The operating system should be re-installed on either %1 or %2.
+The computer or domain %1 trusts domain %2.  (This may be an indirect
+trust.)  However, %1 and %2 have the same machine security identifier
+(SID).  NT should be re-installed on either %1 or %2.
 .
 Language=Chinese
 计算机或域 %1 信任域 %2。（这可能是间接
@@ -39521,8 +41002,8 @@ Severity=Success
 Facility=System
 SymbolicName=ALERT2_5517
 Language=English
-The computer or domain %1 trusts domain %2.  (This may be an indirect\n
-trust.)  However, %2 is not a valid name for a trusted domain.\n
+The computer or domain %1 trusts domain %2.  (This may be an indirect
+trust.)  However, %2 is not a valid name for a trusted domain.
 The name of the trusted domain should be changed to a valid name.
 .
 Language=Polish
@@ -39531,23 +41012,23 @@ Jednak %2 jest nieprawidłową nazwą zaufanej domeny.\n
 Należy zmienić nazwę zaufanej domeny na prawidłową nazwę.
 .
 Language=Romanian
-The computer or domain %1 trusts domain %2.  (This may be an indirect\n
-trust.)  However, %2 is not a valid name for a trusted domain.\n
+The computer or domain %1 trusts domain %2.  (This may be an indirect
+trust.)  However, %2 is not a valid name for a trusted domain.
 The name of the trusted domain should be changed to a valid name.
 .
 Language=Russian
-The computer or domain %1 trusts domain %2.  (This may be an indirect\n
-trust.)  However, %2 is not a valid name for a trusted domain.\n
+The computer or domain %1 trusts domain %2.  (This may be an indirect
+trust.)  However, %2 is not a valid name for a trusted domain.
 The name of the trusted domain should be changed to a valid name.
 .
 Language=Spanish
-The computer or domain %1 trusts domain %2.  (This may be an indirect\n
-trust.)  However, %2 is not a valid name for a trusted domain.\n
+The computer or domain %1 trusts domain %2.  (This may be an indirect
+trust.)  However, %2 is not a valid name for a trusted domain.
 The name of the trusted domain should be changed to a valid name.
 .
 Language=Turkish
-The computer or domain %1 trusts domain %2.  (This may be an indirect\n
-trust.)  However, %2 is not a valid name for a trusted domain.\n
+The computer or domain %1 trusts domain %2.  (This may be an indirect
+trust.)  However, %2 is not a valid name for a trusted domain.
 The name of the trusted domain should be changed to a valid name.
 .
 Language=Chinese
@@ -39604,22 +41085,27 @@ Severity=Success
 Facility=System
 SymbolicName=SERVICE_UIC_M_LSA_MACHINE_ACCT
 Language=English
-The password for this computer is not found in the local security\ndatabase.
+The password for this computer is not found in the local security
+database.
 .
 Language=Polish
 W lokalnej bazie danych zabezpieczeń nie znaleziono\nhasła użytkownika.
 .
 Language=Romanian
-The password for this computer is not found in the local security\ndatabase.
+The password for this computer is not found in the local security
+database.
 .
 Language=Russian
-The password for this computer is not found in the local security\ndatabase.
+The password for this computer is not found in the local security
+database.
 .
 Language=Spanish
-The password for this computer is not found in the local security\ndatabase.
+The password for this computer is not found in the local security
+database.
 .
 Language=Turkish
-The password for this computer is not found in the local security\ndatabase.
+The password for this computer is not found in the local security
+database.
 .
 Language=Chinese
 在本地安全数据库中找不到\n此计算机的密码。
@@ -39633,22 +41119,27 @@ Severity=Success
 Facility=System
 SymbolicName=SERVICE_UIC_M_DATABASE_ERROR
 Language=English
-An internal error occurred while accessing the computer's\nlocal or network security database.
+An internal error occurred while accessing the computer's
+local or network security database.
 .
 Language=Polish
 Wystąpił błąd wewnętrzny przy korzystaniu z lokalnej lub sieciowej\nbazy danych zabezpieczeń komputera.
 .
 Language=Romanian
-An internal error occurred while accessing the computer's\nlocal or network security database.
+An internal error occurred while accessing the computer's
+local or network security database.
 .
 Language=Russian
-An internal error occurred while accessing the computer's\nlocal or network security database.
+An internal error occurred while accessing the computer's
+local or network security database.
 .
 Language=Spanish
-An internal error occurred while accessing the computer's\nlocal or network security database.
+An internal error occurred while accessing the computer's
+local or network security database.
 .
 Language=Turkish
-An internal error occurred while accessing the computer's\nlocal or network security database.
+An internal error occurred while accessing the computer's
+local or network security database.
 .
 Language=Chinese
 访问计算机的本地或网络安全数据库时\n发生内部错误。
@@ -39667,9 +41158,10 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonSSIInitError
 Language=English
-The Netlogon service could not initialize the replication data\n
-structures successfully. The service was terminated.  The following\n
-error occurred: %n%1
+The Netlogon service could not initialize the replication data
+structures successfully. The service was terminated.  The following
+error occurred: 
+%1
 .
 Language=Polish
 Usługa Netlogon nie może pomyślnie zainicjować\n
@@ -39677,24 +41169,28 @@ struktur danych replikacji. Zakończono działanie usługi\n
 Wystąpił następujący błąd: %n%1
 .
 Language=Romanian
-The Netlogon service could not initialize the replication data\n
-structures successfully. The service was terminated.  The following\n
-error occurred: %n%1
+The Netlogon service could not initialize the replication data
+structures successfully. The service was terminated.  The following
+error occurred: 
+%1
 .
 Language=Russian
-The Netlogon service could not initialize the replication data\n
-structures successfully. The service was terminated.  The following\n
-error occurred: %n%1
+The Netlogon service could not initialize the replication data
+structures successfully. The service was terminated.  The following
+error occurred: 
+%1
 .
 Language=Spanish
-The Netlogon service could not initialize the replication data\n
-structures successfully. The service was terminated.  The following\n
-error occurred: %n%1
+The Netlogon service could not initialize the replication data
+structures successfully. The service was terminated.  The following
+error occurred: 
+%1
 .
 Language=Turkish
-The Netlogon service could not initialize the replication data\n
-structures successfully. The service was terminated.  The following\n
-error occurred: %n%1
+The Netlogon service could not initialize the replication data
+structures successfully. The service was terminated.  The following
+error occurred: 
+%1
 .
 Language=Chinese
 Netlogon 服务无法成功初始化复制数据结构。
@@ -39712,28 +41208,33 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonFailedToUpdateTrustList
 Language=English
-The Netlogon service failed to update the domain trust list.  The\n
-following error occurred: %n%1
+The Netlogon service failed to update the domain trust list.  The
+following error occurred: 
+%1
 .
 Language=Polish
 Aktualizacja listy zaufań domeny przez usługę Netlogon nie powiodła się\n
 Wystąpił następujący błąd: %n%1
 .
 Language=Romanian
-The Netlogon service failed to update the domain trust list.  The\n
-following error occurred: %n%1
+The Netlogon service failed to update the domain trust list.  The
+following error occurred: 
+%1
 .
 Language=Russian
-The Netlogon service failed to update the domain trust list.  The\n
-following error occurred: %n%1
+The Netlogon service failed to update the domain trust list.  The
+following error occurred: 
+%1
 .
 Language=Spanish
-The Netlogon service failed to update the domain trust list.  The\n
-following error occurred: %n%1
+The Netlogon service failed to update the domain trust list.  The
+following error occurred: 
+%1
 .
 Language=Turkish
-The Netlogon service failed to update the domain trust list.  The\n
-following error occurred: %n%1
+The Netlogon service failed to update the domain trust list.  The
+following error occurred: 
+%1
 .
 Language=Chinese
 Netlogon 服务未能更新域信任列表。
@@ -39751,28 +41252,33 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonFailedToAddRpcInterface
 Language=English
-The Netlogon service could not add the RPC interface.  The\n
-service was terminated. The following error occurred: %n%1
+The Netlogon service could not add the RPC interface.  The
+service was terminated. The following error occurred: 
+%1
 .
 Language=Polish
 Usługa Netlogon nie mogła dodać interfejsu RPC. Zakończono\n
 działanie usługi. Wystąpił następujący błąd: %n%1
 .
 Language=Romanian
-The Netlogon service could not add the RPC interface.  The\n
-service was terminated. The following error occurred: %n%1
+The Netlogon service could not add the RPC interface.  The
+service was terminated. The following error occurred: 
+%1
 .
 Language=Russian
-The Netlogon service could not add the RPC interface.  The\n
-service was terminated. The following error occurred: %n%1
+The Netlogon service could not add the RPC interface.  The
+service was terminated. The following error occurred: 
+%1
 .
 Language=Spanish
-The Netlogon service could not add the RPC interface.  The\n
-service was terminated. The following error occurred: %n%1
+The Netlogon service could not add the RPC interface.  The
+service was terminated. The following error occurred: 
+%1
 .
 Language=Turkish
-The Netlogon service could not add the RPC interface.  The\n
-service was terminated. The following error occurred: %n%1
+The Netlogon service could not add the RPC interface.  The
+service was terminated. The following error occurred: 
+%1
 .
 Language=Chinese
 Netlogon 服务无法添加 RPC 接口。
@@ -39790,28 +41296,33 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonFailedToReadMailslot
 Language=English
-The Netlogon service could not read a mailslot message from %1 due\n
-to the following error: %n%2
+The Netlogon service could not read a mailslot message from %1 due
+to the following error: 
+%2
 .
 Language=Polish
 Usługa Netlogon nie może odczytać komunikatu ze skrzynki mailslot\n
 z %1 z powodu następującego błędu: %n%2
 .
 Language=Romanian
-The Netlogon service could not read a mailslot message from %1 due\n
-to the following error: %n%2
+The Netlogon service could not read a mailslot message from %1 due
+to the following error: 
+%2
 .
 Language=Russian
-The Netlogon service could not read a mailslot message from %1 due\n
-to the following error: %n%2
+The Netlogon service could not read a mailslot message from %1 due
+to the following error: 
+%2
 .
 Language=Spanish
-The Netlogon service could not read a mailslot message from %1 due\n
-to the following error: %n%2
+The Netlogon service could not read a mailslot message from %1 due
+to the following error: 
+%2
 .
 Language=Turkish
-The Netlogon service could not read a mailslot message from %1 due\n
-to the following error: %n%2
+The Netlogon service could not read a mailslot message from %1 due
+to the following error: 
+%2
 .
 Language=Chinese
 由于以下错误，Netlogon 服务无法读取来自 %1 的
@@ -39829,9 +41340,10 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonFailedToRegisterSC
 Language=English
-The Netlogon service failed to register the service with the\n
-service controller. The service was terminated. The following\n
-error occurred: %n%1
+The Netlogon service failed to register the service with the
+service controller. The service was terminated. The following
+error occurred: 
+%1
 .
 Language=Polish
 Zarejestrowanie usługi na kontrolerze usług przez usługę Netlogon\n
@@ -39839,24 +41351,28 @@ nie powiodło się. Usługa została zakończona.\n
 Wystąpił następujący błąd: %n%1
 .
 Language=Romanian
-The Netlogon service failed to register the service with the\n
-service controller. The service was terminated. The following\n
-error occurred: %n%1
+The Netlogon service failed to register the service with the
+service controller. The service was terminated. The following
+error occurred: 
+%1
 .
 Language=Russian
-The Netlogon service failed to register the service with the\n
-service controller. The service was terminated. The following\n
-error occurred: %n%1
+The Netlogon service failed to register the service with the
+service controller. The service was terminated. The following
+error occurred: 
+%1
 .
 Language=Spanish
-The Netlogon service failed to register the service with the\n
-service controller. The service was terminated. The following\n
-error occurred: %n%1
+The Netlogon service failed to register the service with the
+service controller. The service was terminated. The following
+error occurred: 
+%1
 .
 Language=Turkish
-The Netlogon service failed to register the service with the\n
-service controller. The service was terminated. The following\n
-error occurred: %n%1
+The Netlogon service failed to register the service with the
+service controller. The service was terminated. The following
+error occurred: 
+%1
 .
 Language=Chinese
 Netlogon 服务未能在服务控制器中注册该服务。
@@ -39874,8 +41390,8 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonChangeLogCorrupt
 Language=English
-The change log cache maintained by the Netlogon service for %1\n
-database changes is inconsistent. The Netlogon service is resetting\n
+The change log cache maintained by the Netlogon service for %1
+database changes is inconsistent. The Netlogon service is resetting
 the change log.
 .
 Language=Polish
@@ -39884,23 +41400,23 @@ dla %1 zmian w bazie danych jest niespójny.\n
 Usługa Netlogon resetuje dziennik zmian.
 .
 Language=Romanian
-The change log cache maintained by the Netlogon service for %1\n
-database changes is inconsistent. The Netlogon service is resetting\n
+The change log cache maintained by the Netlogon service for %1
+database changes is inconsistent. The Netlogon service is resetting
 the change log.
 .
 Language=Russian
-The change log cache maintained by the Netlogon service for %1\n
-database changes is inconsistent. The Netlogon service is resetting\n
+The change log cache maintained by the Netlogon service for %1
+database changes is inconsistent. The Netlogon service is resetting
 the change log.
 .
 Language=Spanish
-The change log cache maintained by the Netlogon service for %1\n
-database changes is inconsistent. The Netlogon service is resetting\n
+The change log cache maintained by the Netlogon service for %1
+database changes is inconsistent. The Netlogon service is resetting
 the change log.
 .
 Language=Turkish
-The change log cache maintained by the Netlogon service for %1\n
-database changes is inconsistent. The Netlogon service is resetting\n
+The change log cache maintained by the Netlogon service for %1
+database changes is inconsistent. The Netlogon service is resetting
 the change log.
 .
 Language=Chinese
@@ -39923,28 +41439,33 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonFailedToCreateShare
 Language=English
-The Netlogon service could not create server share %1.  The following\n
-error occurred: %n%2
+The Netlogon service could not create server share %1.  The following
+error occurred: 
+%2
 .
 Language=Polish
 Usługa Netlogon nie może utworzyć udziału serwera %1. Wystąpił\n
 następujący błąd: %n%2
 .
 Language=Romanian
-The Netlogon service could not create server share %1.  The following\n
-error occurred: %n%2
+The Netlogon service could not create server share %1.  The following
+error occurred: 
+%2
 .
 Language=Russian
-The Netlogon service could not create server share %1.  The following\n
-error occurred: %n%2
+The Netlogon service could not create server share %1.  The following
+error occurred: 
+%2
 .
 Language=Spanish
-The Netlogon service could not create server share %1.  The following\n
-error occurred: %n%2
+The Netlogon service could not create server share %1.  The following
+error occurred: 
+%2
 .
 Language=Turkish
-The Netlogon service could not create server share %1.  The following\n
-error occurred: %n%2
+The Netlogon service could not create server share %1.  The following
+error occurred: 
+%2
 .
 Language=Chinese
 Netlogon 服务无法创建服务器共享 %1。
@@ -40020,7 +41541,7 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonNTLogonFailed
 Language=English
-The Windows NT or Windows 2000 %1 logon request for the user %2\\%3 from %4 (via %5)\n
+The Windows NT or Windows 2000 %1 logon request for the user %2\%3 from %4 (via %5)
 failed.
 .
 Language=Polish
@@ -40028,19 +41549,19 @@ Nie powiodło się żądanie zalogowania (%1) w systemie Windows NT lub Windows 
 dla użytkownika %2\\%3 z %4 (przez %5).
 .
 Language=Romanian
-The Windows NT or Windows 2000 %1 logon request for the user %2\\%3 from %4 (via %5)\n
+The Windows NT or Windows 2000 %1 logon request for the user %2\%3 from %4 (via %5)
 failed.
 .
 Language=Russian
-The Windows NT or Windows 2000 %1 logon request for the user %2\\%3 from %4 (via %5)\n
+The Windows NT or Windows 2000 %1 logon request for the user %2\%3 from %4 (via %5)
 failed.
 .
 Language=Spanish
-The Windows NT or Windows 2000 %1 logon request for the user %2\\%3 from %4 (via %5)\n
+The Windows NT or Windows 2000 %1 logon request for the user %2\%3 from %4 (via %5)
 failed.
 .
 Language=Turkish
-The Windows NT or Windows 2000 %1 logon request for the user %2\\%3 from %4 (via %5)\n
+The Windows NT or Windows 2000 %1 logon request for the user %2\%3 from %4 (via %5)
 failed.
 .
 Language=Chinese
@@ -40059,7 +41580,7 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonNTLogoffFailed
 Language=English
-The Windows NT or Windows 2000 %1 logoff request for the user %2\\%3 from %4\n
+The Windows NT or Windows 2000 %1 logoff request for the user %2\%3 from %4
 failed.
 .
 Language=Polish
@@ -40067,19 +41588,19 @@ Nie powiodło się żądanie wylogowania %1 z systemu Windows NT lub Windows 200
 dla użytkownika %2\\%3 z %4.
 .
 Language=Romanian
-The Windows NT or Windows 2000 %1 logoff request for the user %2\\%3 from %4\n
+The Windows NT or Windows 2000 %1 logoff request for the user %2\%3 from %4
 failed.
 .
 Language=Russian
-The Windows NT or Windows 2000 %1 logoff request for the user %2\\%3 from %4\n
+The Windows NT or Windows 2000 %1 logoff request for the user %2\%3 from %4
 failed.
 .
 Language=Spanish
-The Windows NT or Windows 2000 %1 logoff request for the user %2\\%3 from %4\n
+The Windows NT or Windows 2000 %1 logoff request for the user %2\%3 from %4
 failed.
 .
 Language=Turkish
-The Windows NT or Windows 2000 %1 logoff request for the user %2\\%3 from %4\n
+The Windows NT or Windows 2000 %1 logoff request for the user %2\%3 from %4
 failed.
 .
 Language=Chinese
@@ -40098,8 +41619,8 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonPartialSyncCallSuccess
 Language=English
-The partial synchronization request from the server %1 completed\n
-successfully. %2 changes(s) has(have) been returned to the\n
+The partial synchronization request from the server %1 completed
+successfully. %2 changes(s) has(have) been returned to the
 caller.
 .
 Language=Polish
@@ -40108,23 +41629,23 @@ zostało zrealizowane pomyślnie\n
 Liczba zmian zwróconych wywołującemu: %2.
 .
 Language=Romanian
-The partial synchronization request from the server %1 completed\n
-successfully. %2 changes(s) has(have) been returned to the\n
+The partial synchronization request from the server %1 completed
+successfully. %2 changes(s) has(have) been returned to the
 caller.
 .
 Language=Russian
-The partial synchronization request from the server %1 completed\n
-successfully. %2 changes(s) has(have) been returned to the\n
+The partial synchronization request from the server %1 completed
+successfully. %2 changes(s) has(have) been returned to the
 caller.
 .
 Language=Spanish
-The partial synchronization request from the server %1 completed\n
-successfully. %2 changes(s) has(have) been returned to the\n
+The partial synchronization request from the server %1 completed
+successfully. %2 changes(s) has(have) been returned to the
 caller.
 .
 Language=Turkish
-The partial synchronization request from the server %1 completed\n
-successfully. %2 changes(s) has(have) been returned to the\n
+The partial synchronization request from the server %1 completed
+successfully. %2 changes(s) has(have) been returned to the
 caller.
 .
 Language=Chinese
@@ -40147,28 +41668,33 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonPartialSyncCallFailed
 Language=English
-The partial synchronization request from the server %1 failed with\n
-the following error: %n%2
+The partial synchronization request from the server %1 failed with
+the following error: 
+%2
 .
 Language=Polish
 Żądanie częściowej synchronizacji z serwera %1 nie powiodło się\n
 z powodu następującego błędu: %n%2
 .
 Language=Romanian
-The partial synchronization request from the server %1 failed with\n
-the following error: %n%2
+The partial synchronization request from the server %1 failed with
+the following error: 
+%2
 .
 Language=Russian
-The partial synchronization request from the server %1 failed with\n
-the following error: %n%2
+The partial synchronization request from the server %1 failed with
+the following error: 
+%2
 .
 Language=Spanish
-The partial synchronization request from the server %1 failed with\n
-the following error: %n%2
+The partial synchronization request from the server %1 failed with
+the following error: 
+%2
 .
 Language=Turkish
-The partial synchronization request from the server %1 failed with\n
-the following error: %n%2
+The partial synchronization request from the server %1 failed with
+the following error: 
+%2
 .
 Language=Chinese
 来自服务器 %1 的部分同步请求失败，
@@ -40186,8 +41712,8 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonFullSyncCallSuccess
 Language=English
-The full synchronization request from the server %1 completed\n
-successfully. %2 object(s) has(have) been returned to\n
+The full synchronization request from the server %1 completed
+successfully. %2 object(s) has(have) been returned to
 the caller.
 .
 Language=Polish
@@ -40196,23 +41722,23 @@ zostało zrealizowane pomyślnie\n
 Liczba obiektów zwróconych wywołującemu: %2.
 .
 Language=Romanian
-The full synchronization request from the server %1 completed\n
-successfully. %2 object(s) has(have) been returned to\n
+The full synchronization request from the server %1 completed
+successfully. %2 object(s) has(have) been returned to
 the caller.
 .
 Language=Russian
-The full synchronization request from the server %1 completed\n
-successfully. %2 object(s) has(have) been returned to\n
+The full synchronization request from the server %1 completed
+successfully. %2 object(s) has(have) been returned to
 the caller.
 .
 Language=Spanish
-The full synchronization request from the server %1 completed\n
-successfully. %2 object(s) has(have) been returned to\n
+The full synchronization request from the server %1 completed
+successfully. %2 object(s) has(have) been returned to
 the caller.
 .
 Language=Turkish
-The full synchronization request from the server %1 completed\n
-successfully. %2 object(s) has(have) been returned to\n
+The full synchronization request from the server %1 completed
+successfully. %2 object(s) has(have) been returned to
 the caller.
 .
 Language=Chinese
@@ -40235,28 +41761,33 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonFullSyncCallFailed
 Language=English
-The full synchronization request from the server %1 failed with\n
-the following error: %n%2
+The full synchronization request from the server %1 failed with
+the following error: 
+%2
 .
 Language=Polish
 Żądanie pełnej synchronizacji z serwera %1 nie powiodło się\n
 Wystąpił następujący błąd: %n%2
 .
 Language=Romanian
-The full synchronization request from the server %1 failed with\n
-the following error: %n%2
+The full synchronization request from the server %1 failed with
+the following error: 
+%2
 .
 Language=Russian
-The full synchronization request from the server %1 failed with\n
-the following error: %n%2
+The full synchronization request from the server %1 failed with
+the following error: 
+%2
 .
 Language=Spanish
-The full synchronization request from the server %1 failed with\n
-the following error: %n%2
+The full synchronization request from the server %1 failed with
+the following error: 
+%2
 .
 Language=Turkish
-The full synchronization request from the server %1 failed with\n
-the following error: %n%2
+The full synchronization request from the server %1 failed with
+the following error: 
+%2
 .
 Language=Chinese
 来自服务器 %1 的完全同步请求失败，
@@ -40274,8 +41805,8 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonPartialSyncSuccess
 Language=English
-The partial synchronization replication of the %1 database from the\n
-primary domain controller %2 completed successfully. %3 change(s) is(are)\n
+The partial synchronization replication of the %1 database from the
+primary domain controller %2 completed successfully. %3 change(s) is(are)
 applied to the database.
 .
 Language=Polish
@@ -40284,23 +41815,23 @@ z podstawowego kontrolera domeny %2 została zakończona pomyślnie\n
 Liczba zmian zastosowanych w bazie danych: %3.
 .
 Language=Romanian
-The partial synchronization replication of the %1 database from the\n
-primary domain controller %2 completed successfully. %3 change(s) is(are)\n
+The partial synchronization replication of the %1 database from the
+primary domain controller %2 completed successfully. %3 change(s) is(are)
 applied to the database.
 .
 Language=Russian
-The partial synchronization replication of the %1 database from the\n
-primary domain controller %2 completed successfully. %3 change(s) is(are)\n
+The partial synchronization replication of the %1 database from the
+primary domain controller %2 completed successfully. %3 change(s) is(are)
 applied to the database.
 .
 Language=Spanish
-The partial synchronization replication of the %1 database from the\n
-primary domain controller %2 completed successfully. %3 change(s) is(are)\n
+The partial synchronization replication of the %1 database from the
+primary domain controller %2 completed successfully. %3 change(s) is(are)
 applied to the database.
 .
 Language=Turkish
-The partial synchronization replication of the %1 database from the\n
-primary domain controller %2 completed successfully. %3 change(s) is(are)\n
+The partial synchronization replication of the %1 database from the
+primary domain controller %2 completed successfully. %3 change(s) is(are)
 applied to the database.
 .
 Language=Chinese
@@ -40323,28 +41854,33 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonPartialSyncFailed
 Language=English
-The partial synchronization replication of the %1 database from the\n
-primary domain controller %2 failed with the following error: %n%3
+The partial synchronization replication of the %1 database from the
+primary domain controller %2 failed with the following error: 
+%3
 .
 Language=Polish
 Replikacja częściowej synchronizacji bazy danych %1 z podstawowego kontrolera domeny %2\n
 nie powiodła się z powodu następującego błędu: %n%3
 .
 Language=Romanian
-The partial synchronization replication of the %1 database from the\n
-primary domain controller %2 failed with the following error: %n%3
+The partial synchronization replication of the %1 database from the
+primary domain controller %2 failed with the following error: 
+%3
 .
 Language=Russian
-The partial synchronization replication of the %1 database from the\n
-primary domain controller %2 failed with the following error: %n%3
+The partial synchronization replication of the %1 database from the
+primary domain controller %2 failed with the following error: 
+%3
 .
 Language=Spanish
-The partial synchronization replication of the %1 database from the\n
-primary domain controller %2 failed with the following error: %n%3
+The partial synchronization replication of the %1 database from the
+primary domain controller %2 failed with the following error: 
+%3
 .
 Language=Turkish
-The partial synchronization replication of the %1 database from the\n
-primary domain controller %2 failed with the following error: %n%3
+The partial synchronization replication of the %1 database from the
+primary domain controller %2 failed with the following error: 
+%3
 .
 Language=Chinese
 从主域控制器 %2 部分同步复制 %1 数据库
@@ -40362,7 +41898,7 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonFullSyncSuccess
 Language=English
-The full synchronization replication of the %1 database from the\n
+The full synchronization replication of the %1 database from the
 primary domain controller %2 completed successfully.
 .
 Language=Polish
@@ -40370,19 +41906,19 @@ Replikacja pełnej synchronizacji bazy danych %1\n
 z podstawowego kontrolera domeny %2 została zakończona pomyślnie.
 .
 Language=Romanian
-The full synchronization replication of the %1 database from the\n
+The full synchronization replication of the %1 database from the
 primary domain controller %2 completed successfully.
 .
 Language=Russian
-The full synchronization replication of the %1 database from the\n
+The full synchronization replication of the %1 database from the
 primary domain controller %2 completed successfully.
 .
 Language=Spanish
-The full synchronization replication of the %1 database from the\n
+The full synchronization replication of the %1 database from the
 primary domain controller %2 completed successfully.
 .
 Language=Turkish
-The full synchronization replication of the %1 database from the\n
+The full synchronization replication of the %1 database from the
 primary domain controller %2 completed successfully.
 .
 Language=Chinese
@@ -40401,28 +41937,33 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonFullSyncFailed
 Language=English
-The full synchronization replication of the %1 database from the\n
-primary domain controller %2 failed with the following error: %n%3
+The full synchronization replication of the %1 database from the
+primary domain controller %2 failed with the following error: 
+%3
 .
 Language=Polish
 Replikacja pełnej synchronizacji bazy danych %1 z podstawowego kontrolera domeny %2\n
 nie powiodła się z powodu następującego błędu: %n%3
 .
 Language=Romanian
-The full synchronization replication of the %1 database from the\n
-primary domain controller %2 failed with the following error: %n%3
+The full synchronization replication of the %1 database from the
+primary domain controller %2 failed with the following error: 
+%3
 .
 Language=Russian
-The full synchronization replication of the %1 database from the\n
-primary domain controller %2 failed with the following error: %n%3
+The full synchronization replication of the %1 database from the
+primary domain controller %2 failed with the following error: 
+%3
 .
 Language=Spanish
-The full synchronization replication of the %1 database from the\n
-primary domain controller %2 failed with the following error: %n%3
+The full synchronization replication of the %1 database from the
+primary domain controller %2 failed with the following error: 
+%3
 .
 Language=Turkish
-The full synchronization replication of the %1 database from the\n
-primary domain controller %2 failed with the following error: %n%3
+The full synchronization replication of the %1 database from the
+primary domain controller %2 failed with the following error: 
+%3
 .
 Language=Chinese
 从主域控制器 %2 完全同步复制 %1 数据库
@@ -40440,15 +41981,21 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonAuthNoDomainController
 Language=English
-This computer was not able to set up a secure session with a domain\n
-controller in domain %1 due to the following: %n%2\n
-%nThis may lead to authentication problems. Make sure that this\n
-computer is connected to the network. If the problem persists,\n
-please contact your domain administrator.\n\n
-%n%nADDITIONAL INFO\n
-%nIf this computer is a domain controller for the specified domain, it\n
-sets up the secure session to the primary domain controller emulator in the specified\n
-domain. Otherwise, this computer sets up the secure session to any domain controller\n
+This computer was not able to set up a secure session with a domain
+controller in domain %1 due to the following: 
+%2
+
+This may lead to authentication problems. Make sure that this
+computer is connected to the network. If the problem persists,
+please contact your domain administrator.
+
+
+
+ADDITIONAL INFO
+
+If this computer is a domain controller for the specified domain, it
+sets up the secure session to the primary domain controller emulator in the specified
+domain. Otherwise, this computer sets up the secure session to any domain controller
 in the specified domain.
 .
 Language=Polish
@@ -40464,51 +42011,75 @@ domenie. W przeciwnym przypadku komputer może skonfigurować zabezpieczoną ses
 w określonej domenie.
 .
 Language=Romanian
-This computer was not able to set up a secure session with a domain\n
-controller in domain %1 due to the following: %n%2\n
-%nThis may lead to authentication problems. Make sure that this\n
-computer is connected to the network. If the problem persists,\n
-please contact your domain administrator.\n\n
-%n%nADDITIONAL INFO\n
-%nIf this computer is a domain controller for the specified domain, it\n
-sets up the secure session to the primary domain controller emulator in the specified\n
-domain. Otherwise, this computer sets up the secure session to any domain controller\n
+This computer was not able to set up a secure session with a domain
+controller in domain %1 due to the following: 
+%2
+
+This may lead to authentication problems. Make sure that this
+computer is connected to the network. If the problem persists,
+please contact your domain administrator.
+
+
+
+ADDITIONAL INFO
+
+If this computer is a domain controller for the specified domain, it
+sets up the secure session to the primary domain controller emulator in the specified
+domain. Otherwise, this computer sets up the secure session to any domain controller
 in the specified domain.
 .
 Language=Russian
-This computer was not able to set up a secure session with a domain\n
-controller in domain %1 due to the following: %n%2\n
-%nThis may lead to authentication problems. Make sure that this\n
-computer is connected to the network. If the problem persists,\n
-please contact your domain administrator.\n\n
-%n%nADDITIONAL INFO\n
-%nIf this computer is a domain controller for the specified domain, it\n
-sets up the secure session to the primary domain controller emulator in the specified\n
-domain. Otherwise, this computer sets up the secure session to any domain controller\n
+This computer was not able to set up a secure session with a domain
+controller in domain %1 due to the following: 
+%2
+
+This may lead to authentication problems. Make sure that this
+computer is connected to the network. If the problem persists,
+please contact your domain administrator.
+
+
+
+ADDITIONAL INFO
+
+If this computer is a domain controller for the specified domain, it
+sets up the secure session to the primary domain controller emulator in the specified
+domain. Otherwise, this computer sets up the secure session to any domain controller
 in the specified domain.
 .
 Language=Spanish
-This computer was not able to set up a secure session with a domain\n
-controller in domain %1 due to the following: %n%2\n
-%nThis may lead to authentication problems. Make sure that this\n
-computer is connected to the network. If the problem persists,\n
-please contact your domain administrator.\n\n
-%n%nADDITIONAL INFO\n
-%nIf this computer is a domain controller for the specified domain, it\n
-sets up the secure session to the primary domain controller emulator in the specified\n
-domain. Otherwise, this computer sets up the secure session to any domain controller\n
+This computer was not able to set up a secure session with a domain
+controller in domain %1 due to the following: 
+%2
+
+This may lead to authentication problems. Make sure that this
+computer is connected to the network. If the problem persists,
+please contact your domain administrator.
+
+
+
+ADDITIONAL INFO
+
+If this computer is a domain controller for the specified domain, it
+sets up the secure session to the primary domain controller emulator in the specified
+domain. Otherwise, this computer sets up the secure session to any domain controller
 in the specified domain.
 .
 Language=Turkish
-This computer was not able to set up a secure session with a domain\n
-controller in domain %1 due to the following: %n%2\n
-%nThis may lead to authentication problems. Make sure that this\n
-computer is connected to the network. If the problem persists,\n
-please contact your domain administrator.\n\n
-%n%nADDITIONAL INFO\n
-%nIf this computer is a domain controller for the specified domain, it\n
-sets up the secure session to the primary domain controller emulator in the specified\n
-domain. Otherwise, this computer sets up the secure session to any domain controller\n
+This computer was not able to set up a secure session with a domain
+controller in domain %1 due to the following: 
+%2
+
+This may lead to authentication problems. Make sure that this
+computer is connected to the network. If the problem persists,
+please contact your domain administrator.
+
+
+
+ADDITIONAL INFO
+
+If this computer is a domain controller for the specified domain, it
+sets up the secure session to the primary domain controller emulator in the specified
+domain. Otherwise, this computer sets up the secure session to any domain controller
 in the specified domain.
 .
 Language=Chinese
@@ -40561,7 +42132,7 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonAuthNoTrustLsaSecret
 Language=English
-The session setup to the Domain Controller %1 for the domain %2\n
+The session setup to the Windows Domain Controller %1 for the domain %2
 failed because the computer %3 does not have a local security database account.
 .
 Language=Polish
@@ -40569,19 +42140,19 @@ Nie powiodło się ustawienie sesji kontrolera %1 domeny Windows NT lub Windows 
 dla domeny %2, ponieważ komputer %3 nie ma konta lokalnej bazy danych zabezpieczeń.
 .
 Language=Romanian
-The session setup to the Domain Controller %1 for the domain %2\n
+The session setup to the Windows Domain Controller %1 for the domain %2
 failed because the computer %3 does not have a local security database account.
 .
 Language=Russian
-The session setup to the Domain Controller %1 for the domain %2\n
+The session setup to the Windows Domain Controller %1 for the domain %2
 failed because the computer %3 does not have a local security database account.
 .
 Language=Spanish
-The session setup to the Domain Controller %1 for the domain %2\n
+The session setup to the Windows Domain Controller %1 for the domain %2
 failed because the computer %3 does not have a local security database account.
 .
 Language=Turkish
-The session setup to the Domain Controller %1 for the domain %2\n
+The session setup to the Windows Domain Controller %1 for the domain %2
 failed because the computer %3 does not have a local security database account.
 .
 Language=Chinese
@@ -40600,11 +42171,16 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonAuthNoTrustSamAccount
 Language=English
-The session setup to the Domain Controller %1 for the domain %2\n
-failed because the Domain Controller did not have an account %4\n
-needed to set up the session by this computer %3.\n\n%n%nADDITIONAL DATA\n
-%nIf this computer is a member of or a Domain Controller in the specified domain, the\n
-aforementioned account is a computer account for this computer in the specified domain.\n
+The session setup to the Windows Domain Controller %1 for the domain %2
+failed because the Domain Controller did not have an account %4
+needed to set up the session by this computer %3.
+
+
+
+ADDITIONAL DATA
+
+If this computer is a member of or a Domain Controller in the specified domain, the
+aforementioned account is a computer account for this computer in the specified domain.
 Otherwise, the account is an interdomain trust account with the specified domain.
 .
 Language=Polish
@@ -40616,35 +42192,55 @@ wyżej wymienione konto jest kontem komputera dla tego komputera w określonej d
 W przeciwnym wypadku konto jest międzydomenowym kontem zaufania z określonej domeny.
 .
 Language=Romanian
-The session setup to the Domain Controller %1 for the domain %2\n
-failed because the Domain Controller did not have an account %4\n
-needed to set up the session by this computer %3.\n\n%n%nADDITIONAL DATA\n
-%nIf this computer is a member of or a Domain Controller in the specified domain, the\n
-aforementioned account is a computer account for this computer in the specified domain.\n
+The session setup to the Windows Domain Controller %1 for the domain %2
+failed because the Domain Controller did not have an account %4
+needed to set up the session by this computer %3.
+
+
+
+ADDITIONAL DATA
+
+If this computer is a member of or a Domain Controller in the specified domain, the
+aforementioned account is a computer account for this computer in the specified domain.
 Otherwise, the account is an interdomain trust account with the specified domain.
 .
 Language=Russian
-The session setup to the Domain Controller %1 for the domain %2\n
-failed because the Domain Controller did not have an account %4\n
-needed to set up the session by this computer %3.\n\n%n%nADDITIONAL DATA\n
-%nIf this computer is a member of or a Domain Controller in the specified domain, the\n
-aforementioned account is a computer account for this computer in the specified domain.\n
+The session setup to the Windows Domain Controller %1 for the domain %2
+failed because the Domain Controller did not have an account %4
+needed to set up the session by this computer %3.
+
+
+
+ADDITIONAL DATA
+
+If this computer is a member of or a Domain Controller in the specified domain, the
+aforementioned account is a computer account for this computer in the specified domain.
 Otherwise, the account is an interdomain trust account with the specified domain.
 .
 Language=Spanish
-The session setup to the Domain Controller %1 for the domain %2\n
-failed because the Domain Controller did not have an account %4\n
-needed to set up the session by this computer %3.\n\n%n%nADDITIONAL DATA\n
-%nIf this computer is a member of or a Domain Controller in the specified domain, the\n
-aforementioned account is a computer account for this computer in the specified domain.\n
+The session setup to the Windows Domain Controller %1 for the domain %2
+failed because the Domain Controller did not have an account %4
+needed to set up the session by this computer %3.
+
+
+
+ADDITIONAL DATA
+
+If this computer is a member of or a Domain Controller in the specified domain, the
+aforementioned account is a computer account for this computer in the specified domain.
 Otherwise, the account is an interdomain trust account with the specified domain.
 .
 Language=Turkish
-The session setup to the Domain Controller %1 for the domain %2\n
-failed because the Domain Controller did not have an account %4\n
-needed to set up the session by this computer %3.\n\n%n%nADDITIONAL DATA\n
-%nIf this computer is a member of or a Domain Controller in the specified domain, the\n
-aforementioned account is a computer account for this computer in the specified domain.\n
+The session setup to the Windows Domain Controller %1 for the domain %2
+failed because the Domain Controller did not have an account %4
+needed to set up the session by this computer %3.
+
+
+
+ADDITIONAL DATA
+
+If this computer is a member of or a Domain Controller in the specified domain, the
+aforementioned account is a computer account for this computer in the specified domain.
 Otherwise, the account is an interdomain trust account with the specified domain.
 .
 Language=Chinese
@@ -40683,9 +42279,10 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonServerAuthFailed
 Language=English
-The session setup from the computer %1 failed to authenticate.\n
-The name(s) of the account(s) referenced in the security database is\n
-%2.  The following error occurred: %n%3
+The session setup from the computer %1 failed to authenticate.
+The name(s) of the account(s) referenced in the security database is
+%2.  The following error occurred: 
+%3
 .
 Language=Polish
 Nie powiodło się uwierzytelnienie instalacji sesji z komputera %1.\n
@@ -40693,24 +42290,28 @@ Nazwy kont, do których odwołania występują w bazie danych, to %2\n
 Wystąpił następujący błąd: %n%3
 .
 Language=Romanian
-The session setup from the computer %1 failed to authenticate.\n
-The name(s) of the account(s) referenced in the security database is\n
-%2.  The following error occurred: %n%3
+The session setup from the computer %1 failed to authenticate.
+The name(s) of the account(s) referenced in the security database is
+%2.  The following error occurred: 
+%3
 .
 Language=Russian
-The session setup from the computer %1 failed to authenticate.\n
-The name(s) of the account(s) referenced in the security database is\n
-%2.  The following error occurred: %n%3
+The session setup from the computer %1 failed to authenticate.
+The name(s) of the account(s) referenced in the security database is
+%2.  The following error occurred: 
+%3
 .
 Language=Spanish
-The session setup from the computer %1 failed to authenticate.\n
-The name(s) of the account(s) referenced in the security database is\n
-%2.  The following error occurred: %n%3
+The session setup from the computer %1 failed to authenticate.
+The name(s) of the account(s) referenced in the security database is
+%2.  The following error occurred: 
+%3
 .
 Language=Turkish
-The session setup from the computer %1 failed to authenticate.\n
-The name(s) of the account(s) referenced in the security database is\n
-%2.  The following error occurred: %n%3
+The session setup from the computer %1 failed to authenticate.
+The name(s) of the account(s) referenced in the security database is
+%2.  The following error occurred: 
+%3
 .
 Language=Chinese
 来自计算机 %1 的会话建立未能通过身份验证。
@@ -40732,20 +42333,47 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonServerAuthNoTrustSamAccount
 Language=English
-The session setup from computer '%1' failed because the security database\n
-does not contain a trust account '%2' referenced by the specified computer.\n\n
-%n%nUSER ACTION\n\n
-%nIf this is the first occurrence of this event for the specified computer\n
-and account, this may be a transient issue that doesn't require any action\n
-at this time. Otherwise, the following steps may be taken to resolve this problem:\n\n
-%n%nIf '%2' is a legitimate machine account for the computer '%1', then '%1'\n
-should be rejoined to the domain.\n\n
-%n%nIf '%2' is a legitimate interdomain trust account, then the trust should\n
-be recreated.\n\n
-%n%nOtherwise, assuming that '%2' is not a legitimate account, the following\n
-action should be taken on '%1':\n\n
-%n%nIf '%1' is a Domain Controller, then the trust associated with '%2' should be deleted.\n\n
-%n%nIf '%1' is not a Domain Controller, it should be disjoined from the domain.
+The session setup from computer '%1' failed because the security database
+does not contain a trust account '%2' referenced by the specified computer.
+
+
+
+USER ACTION
+
+
+If this is the first occurrence of this event for the specified computer
+and account, this may be a transient issue that doesn't require any action
+at this time.
+
+If this is a Read-Only Domain Controller and '%2' is a legitimate machine
+account for the computer '%1' then '%1' should be marked cacheable for this
+location if appropriate or otherwise ensure connectivity to a domain controller
+capable of servicing the request (for example a writable domain controller).
+
+Otherwise, the following steps may be taken to resolve this problem:
+
+
+
+If '%2' is a legitimate machine account for the computer '%1', then '%1'
+should be rejoined to the domain.
+
+
+
+If '%2' is a legitimate interdomain trust account, then the trust should
+be recreated.
+
+
+
+Otherwise, assuming that '%2' is not a legitimate account, the following
+action should be taken on '%1':
+
+
+
+If '%1' is a Domain Controller, then the trust associated with '%2' should be deleted.
+
+
+
+If '%1' is not a Domain Controller, it should be disjoined from the domain.
 .
 Language=Polish
 Sesja skonfigurowana z komputera '%1' nie powiodła się, ponieważ baza danych zabezpieczeń\n
@@ -40764,68 +42392,176 @@ następującą akcję na komputerze '%1':\n\n
 %n%nJeżeli komputer '%1' nie jest kontrolerem domeny, powinien zostać odłączony od domeny.
 .
 Language=Romanian
-The session setup from computer '%1' failed because the security database\n
-does not contain a trust account '%2' referenced by the specified computer.\n\n
-%n%nUSER ACTION\n\n
-%nIf this is the first occurrence of this event for the specified computer\n
-and account, this may be a transient issue that doesn't require any action\n
-at this time. Otherwise, the following steps may be taken to resolve this problem:\n\n
-%n%nIf '%2' is a legitimate machine account for the computer '%1', then '%1'\n
-should be rejoined to the domain.\n\n
-%n%nIf '%2' is a legitimate interdomain trust account, then the trust should\n
-be recreated.\n\n
-%n%nOtherwise, assuming that '%2' is not a legitimate account, the following\n
-action should be taken on '%1':\n\n
-%n%nIf '%1' is a Domain Controller, then the trust associated with '%2' should be deleted.\n\n
-%n%nIf '%1' is not a Domain Controller, it should be disjoined from the domain.
+The session setup from computer '%1' failed because the security database
+does not contain a trust account '%2' referenced by the specified computer.
+
+
+
+USER ACTION
+
+
+If this is the first occurrence of this event for the specified computer
+and account, this may be a transient issue that doesn't require any action
+at this time.
+
+If this is a Read-Only Domain Controller and '%2' is a legitimate machine
+account for the computer '%1' then '%1' should be marked cacheable for this
+location if appropriate or otherwise ensure connectivity to a domain controller
+capable of servicing the request (for example a writable domain controller).
+
+Otherwise, the following steps may be taken to resolve this problem:
+
+
+
+If '%2' is a legitimate machine account for the computer '%1', then '%1'
+should be rejoined to the domain.
+
+
+
+If '%2' is a legitimate interdomain trust account, then the trust should
+be recreated.
+
+
+
+Otherwise, assuming that '%2' is not a legitimate account, the following
+action should be taken on '%1':
+
+
+
+If '%1' is a Domain Controller, then the trust associated with '%2' should be deleted.
+
+
+
+If '%1' is not a Domain Controller, it should be disjoined from the domain.
 .
 Language=Russian
-The session setup from computer '%1' failed because the security database\n
-does not contain a trust account '%2' referenced by the specified computer.\n\n
-%n%nUSER ACTION\n\n
-%nIf this is the first occurrence of this event for the specified computer\n
-and account, this may be a transient issue that doesn't require any action\n
-at this time. Otherwise, the following steps may be taken to resolve this problem:\n\n
-%n%nIf '%2' is a legitimate machine account for the computer '%1', then '%1'\n
-should be rejoined to the domain.\n\n
-%n%nIf '%2' is a legitimate interdomain trust account, then the trust should\n
-be recreated.\n\n
-%n%nOtherwise, assuming that '%2' is not a legitimate account, the following\n
-action should be taken on '%1':\n\n
-%n%nIf '%1' is a Domain Controller, then the trust associated with '%2' should be deleted.\n\n
-%n%nIf '%1' is not a Domain Controller, it should be disjoined from the domain.
+The session setup from computer '%1' failed because the security database
+does not contain a trust account '%2' referenced by the specified computer.
+
+
+
+USER ACTION
+
+
+If this is the first occurrence of this event for the specified computer
+and account, this may be a transient issue that doesn't require any action
+at this time.
+
+If this is a Read-Only Domain Controller and '%2' is a legitimate machine
+account for the computer '%1' then '%1' should be marked cacheable for this
+location if appropriate or otherwise ensure connectivity to a domain controller
+capable of servicing the request (for example a writable domain controller).
+
+Otherwise, the following steps may be taken to resolve this problem:
+
+
+
+If '%2' is a legitimate machine account for the computer '%1', then '%1'
+should be rejoined to the domain.
+
+
+
+If '%2' is a legitimate interdomain trust account, then the trust should
+be recreated.
+
+
+
+Otherwise, assuming that '%2' is not a legitimate account, the following
+action should be taken on '%1':
+
+
+
+If '%1' is a Domain Controller, then the trust associated with '%2' should be deleted.
+
+
+
+If '%1' is not a Domain Controller, it should be disjoined from the domain.
 .
 Language=Spanish
-The session setup from computer '%1' failed because the security database\n
-does not contain a trust account '%2' referenced by the specified computer.\n\n
-%n%nUSER ACTION\n\n
-%nIf this is the first occurrence of this event for the specified computer\n
-and account, this may be a transient issue that doesn't require any action\n
-at this time. Otherwise, the following steps may be taken to resolve this problem:\n\n
-%n%nIf '%2' is a legitimate machine account for the computer '%1', then '%1'\n
-should be rejoined to the domain.\n\n
-%n%nIf '%2' is a legitimate interdomain trust account, then the trust should\n
-be recreated.\n\n
-%n%nOtherwise, assuming that '%2' is not a legitimate account, the following\n
-action should be taken on '%1':\n\n
-%n%nIf '%1' is a Domain Controller, then the trust associated with '%2' should be deleted.\n\n
-%n%nIf '%1' is not a Domain Controller, it should be disjoined from the domain.
+The session setup from computer '%1' failed because the security database
+does not contain a trust account '%2' referenced by the specified computer.
+
+
+
+USER ACTION
+
+
+If this is the first occurrence of this event for the specified computer
+and account, this may be a transient issue that doesn't require any action
+at this time.
+
+If this is a Read-Only Domain Controller and '%2' is a legitimate machine
+account for the computer '%1' then '%1' should be marked cacheable for this
+location if appropriate or otherwise ensure connectivity to a domain controller
+capable of servicing the request (for example a writable domain controller).
+
+Otherwise, the following steps may be taken to resolve this problem:
+
+
+
+If '%2' is a legitimate machine account for the computer '%1', then '%1'
+should be rejoined to the domain.
+
+
+
+If '%2' is a legitimate interdomain trust account, then the trust should
+be recreated.
+
+
+
+Otherwise, assuming that '%2' is not a legitimate account, the following
+action should be taken on '%1':
+
+
+
+If '%1' is a Domain Controller, then the trust associated with '%2' should be deleted.
+
+
+
+If '%1' is not a Domain Controller, it should be disjoined from the domain.
 .
 Language=Turkish
-The session setup from computer '%1' failed because the security database\n
-does not contain a trust account '%2' referenced by the specified computer.\n\n
-%n%nUSER ACTION\n\n
-%nIf this is the first occurrence of this event for the specified computer\n
-and account, this may be a transient issue that doesn't require any action\n
-at this time. Otherwise, the following steps may be taken to resolve this problem:\n\n
-%n%nIf '%2' is a legitimate machine account for the computer '%1', then '%1'\n
-should be rejoined to the domain.\n\n
-%n%nIf '%2' is a legitimate interdomain trust account, then the trust should\n
-be recreated.\n\n
-%n%nOtherwise, assuming that '%2' is not a legitimate account, the following\n
-action should be taken on '%1':\n\n
-%n%nIf '%1' is a Domain Controller, then the trust associated with '%2' should be deleted.\n\n
-%n%nIf '%1' is not a Domain Controller, it should be disjoined from the domain.
+The session setup from computer '%1' failed because the security database
+does not contain a trust account '%2' referenced by the specified computer.
+
+
+
+USER ACTION
+
+
+If this is the first occurrence of this event for the specified computer
+and account, this may be a transient issue that doesn't require any action
+at this time.
+
+If this is a Read-Only Domain Controller and '%2' is a legitimate machine
+account for the computer '%1' then '%1' should be marked cacheable for this
+location if appropriate or otherwise ensure connectivity to a domain controller
+capable of servicing the request (for example a writable domain controller).
+
+Otherwise, the following steps may be taken to resolve this problem:
+
+
+
+If '%2' is a legitimate machine account for the computer '%1', then '%1'
+should be rejoined to the domain.
+
+
+
+If '%2' is a legitimate interdomain trust account, then the trust should
+be recreated.
+
+
+
+Otherwise, assuming that '%2' is not a legitimate account, the following
+action should be taken on '%1':
+
+
+
+If '%1' is a Domain Controller, then the trust associated with '%2' should be deleted.
+
+
+
+If '%1' is not a Domain Controller, it should be disjoined from the domain.
 .
 Language=Chinese
 来自计算机 '%1' 的会话建立失败，因为安全数据库
@@ -41050,28 +42786,33 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonFailedDomainDelta
 Language=English
-Replication of the %1 Domain Object \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 Domain Object "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Polish
 Replikacja obiektu domeny %1: \"%2\" z podstawowego kontrolera domeny %3\n
 nie powiodła się z powodu następującego błędu: %n%4
 .
 Language=Romanian
-Replication of the %1 Domain Object \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 Domain Object "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Russian
-Replication of the %1 Domain Object \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 Domain Object "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Spanish
-Replication of the %1 Domain Object \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 Domain Object "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Turkish
-Replication of the %1 Domain Object \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 Domain Object "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Chinese
 从主域控制器
@@ -41089,28 +42830,33 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonFailedGlobalGroupDelta
 Language=English
-Replication of the %1 Global Group \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 Global Group "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Polish
 Replikacja grupy globalnej %1: \"%2\" z podstawowego kontrolera domeny %3\n
 nie powiodła się z powodu następującego błędu: %n%4
 .
 Language=Romanian
-Replication of the %1 Global Group \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 Global Group "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Russian
-Replication of the %1 Global Group \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 Global Group "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Spanish
-Replication of the %1 Global Group \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 Global Group "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Turkish
-Replication of the %1 Global Group \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 Global Group "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Chinese
 从主域控制器
@@ -41128,28 +42874,33 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonFailedLocalGroupDelta
 Language=English
-Replication of the %1 Local Group \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 Local Group "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Polish
 Replikacja grupy lokalnej %1: \"%2\" z podstawowego kontrolera domeny %3\n
 nie powiodła się z powodu następującego błędu: %n%4
 .
 Language=Romanian
-Replication of the %1 Local Group \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 Local Group "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Russian
-Replication of the %1 Local Group \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 Local Group "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Spanish
-Replication of the %1 Local Group \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 Local Group "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Turkish
-Replication of the %1 Local Group \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 Local Group "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Chinese
 从主域控制器
@@ -41167,28 +42918,33 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonFailedUserDelta
 Language=English
-Replication of the %1 User \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 User "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Polish
 Replikacja użytkownika %1: \"%2\" z podstawowego kontrolera domeny %3\n
 nie powiodła się z powodu następującego błędu: %n%4
 .
 Language=Romanian
-Replication of the %1 User \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 User "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Russian
-Replication of the %1 User \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 User "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Spanish
-Replication of the %1 User \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 User "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Turkish
-Replication of the %1 User \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 User "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Chinese
 从主域控制器
@@ -41206,28 +42962,33 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonFailedPolicyDelta
 Language=English
-Replication of the %1 Policy Object \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 Policy Object "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Polish
 Replikacja obiektu zasad %1: \"%2\" z podstawowego kontrolera domeny %3\n
 nie powiodła się z powodu następującego błędu: %n%4
 .
 Language=Romanian
-Replication of the %1 Policy Object \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 Policy Object "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Russian
-Replication of the %1 Policy Object \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 Policy Object "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Spanish
-Replication of the %1 Policy Object \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 Policy Object "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Turkish
-Replication of the %1 Policy Object \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 Policy Object "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Chinese
 从主域控制器
@@ -41245,28 +43006,33 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonFailedTrustedDomainDelta
 Language=English
-Replication of the %1 Trusted Domain Object \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 Trusted Domain Object "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Polish
 Replikacja obiektu domeny zaufanej %1: \"%2\" z podstawowego kontrolera domeny %3\n
 nie powiodła się z powodu następującego błędu: %n%4
 .
 Language=Romanian
-Replication of the %1 Trusted Domain Object \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 Trusted Domain Object "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Russian
-Replication of the %1 Trusted Domain Object \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 Trusted Domain Object "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Spanish
-Replication of the %1 Trusted Domain Object \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 Trusted Domain Object "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Turkish
-Replication of the %1 Trusted Domain Object \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 Trusted Domain Object "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Chinese
 从主域控制器
@@ -41284,28 +43050,33 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonFailedAccountDelta
 Language=English
-Replication of the %1 Account Object \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 Account Object "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Polish
 Replikacja obiektu konta %1: \"%2\" z podstawowego kontrolera domeny %3\n
 nie powiodła się z powodu następującego błędu: %n%4
 .
 Language=Romanian
-Replication of the %1 Account Object \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 Account Object "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Russian
-Replication of the %1 Account Object \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 Account Object "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Spanish
-Replication of the %1 Account Object \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 Account Object "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Turkish
-Replication of the %1 Account Object \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 Account Object "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Chinese
 从主域控制器
@@ -41323,28 +43094,33 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonFailedSecretDelta
 Language=English
-Replication of the %1 Secret \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 Secret "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Polish
 Replikacja sekretu %1: \"%2\" z podstawowego kontrolera domeny %3\n
 nie powiodła się z powodu następującego błędu: %n%4
 .
 Language=Romanian
-Replication of the %1 Secret \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 Secret "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Russian
-Replication of the %1 Secret \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 Secret "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Spanish
-Replication of the %1 Secret \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 Secret "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Turkish
-Replication of the %1 Secret \"%2\" from primary domain controller\n
-%3 failed with the following error: %n%4
+Replication of the %1 Secret "%2" from primary domain controller
+%3 failed with the following error: 
+%4
 .
 Language=Chinese
 从主域控制器
@@ -41362,22 +43138,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonSystemError
 Language=English
-The system returned the following unexpected error code: %n%1
+The system returned the following unexpected error code: 
+%1
 .
 Language=Polish
 System zwrócił następujący nieoczekiwany kod błędu: %n%1
 .
 Language=Romanian
-The system returned the following unexpected error code: %n%1
+The system returned the following unexpected error code: 
+%1
 .
 Language=Russian
-The system returned the following unexpected error code: %n%1
+The system returned the following unexpected error code: 
+%1
 .
 Language=Spanish
-The system returned the following unexpected error code: %n%1
+The system returned the following unexpected error code: 
+%1
 .
 Language=Turkish
-The system returned the following unexpected error code: %n%1
+The system returned the following unexpected error code: 
+%1
 .
 Language=Chinese
 系统返回了以下意外错误代码：%n%1
@@ -41391,9 +43172,9 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonDuplicateMachineAccounts
 Language=English
-Netlogon has detected two machine accounts for server \"%1\".\n
-The server can be either a Windows 2000 Server that is a member of the\n
-domain or the server can be a LAN Manager server with an account in the\n
+Netlogon has detected two machine accounts for server "%1".
+The server can be either a Windows 2000 Server that is a member of the
+domain or the server can be a LAN Manager server with an account in the
 SERVERS global group.  It cannot be both.
 .
 Language=Polish
@@ -41403,27 +43184,27 @@ albo serwerem LAN Manager z kontem w grupie globalnej SERVERS\n
 Nie może być jednocześnie jednym i drugim.
 .
 Language=Romanian
-Netlogon has detected two machine accounts for server \"%1\".\n
-The server can be either a Windows 2000 Server that is a member of the\n
-domain or the server can be a LAN Manager server with an account in the\n
+Netlogon has detected two machine accounts for server "%1".
+The server can be either a Windows 2000 Server that is a member of the
+domain or the server can be a LAN Manager server with an account in the
 SERVERS global group.  It cannot be both.
 .
 Language=Russian
-Netlogon has detected two machine accounts for server \"%1\".\n
-The server can be either a Windows 2000 Server that is a member of the\n
-domain or the server can be a LAN Manager server with an account in the\n
+Netlogon has detected two machine accounts for server "%1".
+The server can be either a Windows 2000 Server that is a member of the
+domain or the server can be a LAN Manager server with an account in the
 SERVERS global group.  It cannot be both.
 .
 Language=Spanish
-Netlogon has detected two machine accounts for server \"%1\".\n
-The server can be either a Windows 2000 Server that is a member of the\n
-domain or the server can be a LAN Manager server with an account in the\n
+Netlogon has detected two machine accounts for server "%1".
+The server can be either a Windows 2000 Server that is a member of the
+domain or the server can be a LAN Manager server with an account in the
 SERVERS global group.  It cannot be both.
 .
 Language=Turkish
-Netlogon has detected two machine accounts for server \"%1\".\n
-The server can be either a Windows 2000 Server that is a member of the\n
-domain or the server can be a LAN Manager server with an account in the\n
+Netlogon has detected two machine accounts for server "%1".
+The server can be either a Windows 2000 Server that is a member of the
+domain or the server can be a LAN Manager server with an account in the
 SERVERS global group.  It cannot be both.
 .
 Language=Chinese
@@ -41450,8 +43231,8 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonTooManyGlobalGroups
 Language=English
-This domain has more global groups than can be replicated to a LanMan\n
-BDC.  Either delete some of your global groups or remove the LanMan\n
+This domain has more global groups than can be replicated to a LanMan
+BDC.  Either delete some of your global groups or remove the LanMan
 BDCs from the domain.
 .
 Language=Polish
@@ -41459,23 +43240,23 @@ Ta domena ma więcej grup globalnych niż można zreplikować dla LanMan BDC\n
 Usuń część grup globalnych lub usuń LanMan BDC z domeny.
 .
 Language=Romanian
-This domain has more global groups than can be replicated to a LanMan\n
-BDC.  Either delete some of your global groups or remove the LanMan\n
+This domain has more global groups than can be replicated to a LanMan
+BDC.  Either delete some of your global groups or remove the LanMan
 BDCs from the domain.
 .
 Language=Russian
-This domain has more global groups than can be replicated to a LanMan\n
-BDC.  Either delete some of your global groups or remove the LanMan\n
+This domain has more global groups than can be replicated to a LanMan
+BDC.  Either delete some of your global groups or remove the LanMan
 BDCs from the domain.
 .
 Language=Spanish
-This domain has more global groups than can be replicated to a LanMan\n
-BDC.  Either delete some of your global groups or remove the LanMan\n
+This domain has more global groups than can be replicated to a LanMan
+BDC.  Either delete some of your global groups or remove the LanMan
 BDCs from the domain.
 .
 Language=Turkish
-This domain has more global groups than can be replicated to a LanMan\n
-BDC.  Either delete some of your global groups or remove the LanMan\n
+This domain has more global groups than can be replicated to a LanMan
+BDC.  Either delete some of your global groups or remove the LanMan
 BDCs from the domain.
 .
 Language=Chinese
@@ -41498,22 +43279,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonBrowserDriver
 Language=English
-The Browser driver returned the following error to Netlogon: %n%1
+The Browser driver returned the following error to Netlogon: 
+%1
 .
 Language=Polish
 Sterownik przeglądarki zwrócił do usługi Netlogon następujący błąd: %n%1
 .
 Language=Romanian
-The Browser driver returned the following error to Netlogon: %n%1
+The Browser driver returned the following error to Netlogon: 
+%1
 .
 Language=Russian
-The Browser driver returned the following error to Netlogon: %n%1
+The Browser driver returned the following error to Netlogon: 
+%1
 .
 Language=Spanish
-The Browser driver returned the following error to Netlogon: %n%1
+The Browser driver returned the following error to Netlogon: 
+%1
 .
 Language=Turkish
-The Browser driver returned the following error to Netlogon: %n%1
+The Browser driver returned the following error to Netlogon: 
+%1
 .
 Language=Chinese
 Browser 驱动程序向 Netlogon 返回了以下错误：%n%1
@@ -41527,22 +43313,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonAddNameFailure
 Language=English
-Netlogon could not register the %1<1B> name for the following reason: %n%2
+Netlogon could not register the %1<1B> name for the following reason: 
+%2
 .
 Language=Polish
 Usługa Netlogon nie mogła zarejestrować nazwy %1<1B> z następującego powodu: %n%2
 .
 Language=Romanian
-Netlogon could not register the %1<1B> name for the following reason: %n%2
+Netlogon could not register the %1<1B> name for the following reason: 
+%2
 .
 Language=Russian
-Netlogon could not register the %1<1B> name for the following reason: %n%2
+Netlogon could not register the %1<1B> name for the following reason: 
+%2
 .
 Language=Spanish
-Netlogon could not register the %1<1B> name for the following reason: %n%2
+Netlogon could not register the %1<1B> name for the following reason: 
+%2
 .
 Language=Turkish
-Netlogon could not register the %1<1B> name for the following reason: %n%2
+Netlogon could not register the %1<1B> name for the following reason: 
+%2
 .
 Language=Chinese
 Netlogon 无法注册 %1<1B> 名称，原因如下：%n%2
@@ -41585,7 +43376,7 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_RplXnsBoot
 Language=English
-Service experienced a severe error and can no longer provide remote boot\n
+Service experienced a severe error and can no longer provide remote boot
 for 3Com 3Start remote boot clients.
 .
 Language=Polish
@@ -41593,19 +43384,19 @@ Usługa napotkała poważny błąd i nie może już zapewniać rozruchu zdalnego
 klientom rozruchu zdalnego 3Com 3Start.
 .
 Language=Romanian
-Service experienced a severe error and can no longer provide remote boot\n
+Service experienced a severe error and can no longer provide remote boot
 for 3Com 3Start remote boot clients.
 .
 Language=Russian
-Service experienced a severe error and can no longer provide remote boot\n
+Service experienced a severe error and can no longer provide remote boot
 for 3Com 3Start remote boot clients.
 .
 Language=Spanish
-Service experienced a severe error and can no longer provide remote boot\n
+Service experienced a severe error and can no longer provide remote boot
 for 3Com 3Start remote boot clients.
 .
 Language=Turkish
-Service experienced a severe error and can no longer provide remote boot\n
+Service experienced a severe error and can no longer provide remote boot
 for 3Com 3Start remote boot clients.
 .
 Language=Chinese
@@ -41653,7 +43444,7 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_RplWkstaTimeout
 Language=English
-Client with computer name %1 failed to acknowledge receipt of the\n
+Client with computer name %1 failed to acknowledge receipt of the
 boot data.  Remote boot of this client was not completed.
 .
 Language=Polish
@@ -41661,19 +43452,19 @@ Klient o nazwie komputera %1 nie potwierdził odbioru danych rozruchowych\n
 Zdalny rozruch tego klienta nie został zakończony.
 .
 Language=Romanian
-Client with computer name %1 failed to acknowledge receipt of the\n
+Client with computer name %1 failed to acknowledge receipt of the
 boot data.  Remote boot of this client was not completed.
 .
 Language=Russian
-Client with computer name %1 failed to acknowledge receipt of the\n
+Client with computer name %1 failed to acknowledge receipt of the
 boot data.  Remote boot of this client was not completed.
 .
 Language=Spanish
-Client with computer name %1 failed to acknowledge receipt of the\n
+Client with computer name %1 failed to acknowledge receipt of the
 boot data.  Remote boot of this client was not completed.
 .
 Language=Turkish
-Client with computer name %1 failed to acknowledge receipt of the\n
+Client with computer name %1 failed to acknowledge receipt of the
 boot data.  Remote boot of this client was not completed.
 .
 Language=Chinese
@@ -41692,7 +43483,7 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_RplWkstaFileOpen
 Language=English
-Client with computer name %1 was not booted due to an error in opening\n
+Client with computer name %1 was not booted due to an error in opening
 file %2.
 .
 Language=Polish
@@ -41700,19 +43491,19 @@ Rozruch klienta o nazwie komputera %1 nie powiódł się z powodu wystąpienia b
 podczas otwierania pliku %2.
 .
 Language=Romanian
-Client with computer name %1 was not booted due to an error in opening\n
+Client with computer name %1 was not booted due to an error in opening
 file %2.
 .
 Language=Russian
-Client with computer name %1 was not booted due to an error in opening\n
+Client with computer name %1 was not booted due to an error in opening
 file %2.
 .
 Language=Spanish
-Client with computer name %1 was not booted due to an error in opening\n
+Client with computer name %1 was not booted due to an error in opening
 file %2.
 .
 Language=Turkish
-Client with computer name %1 was not booted due to an error in opening\n
+Client with computer name %1 was not booted due to an error in opening
 file %2.
 .
 Language=Chinese
@@ -41731,7 +43522,7 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_RplWkstaFileRead
 Language=English
-Client with computer name %1 was not booted due to an error in reading\n
+Client with computer name %1 was not booted due to an error in reading
 file %2.
 .
 Language=Polish
@@ -41739,19 +43530,19 @@ Rozruch klienta o nazwie komputera %1 nie powiódł się z powodu wystąpienia b
 podczas odczytywania pliku %2.
 .
 Language=Romanian
-Client with computer name %1 was not booted due to an error in reading\n
+Client with computer name %1 was not booted due to an error in reading
 file %2.
 .
 Language=Russian
-Client with computer name %1 was not booted due to an error in reading\n
+Client with computer name %1 was not booted due to an error in reading
 file %2.
 .
 Language=Spanish
-Client with computer name %1 was not booted due to an error in reading\n
+Client with computer name %1 was not booted due to an error in reading
 file %2.
 .
 Language=Turkish
-Client with computer name %1 was not booted due to an error in reading\n
+Client with computer name %1 was not booted due to an error in reading
 file %2.
 .
 Language=Chinese
@@ -41770,7 +43561,7 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_RplWkstaMemory
 Language=English
-Client with computer name %1 was not booted due to insufficient memory\n
+Client with computer name %1 was not booted due to insufficient memory
 at the remote boot server.
 .
 Language=Polish
@@ -41778,19 +43569,19 @@ Rozruch klienta o nazwie komputera %1 nie powiódł się z powodu niewystarczaj�
 ilości pamięci na serwerze rozruchu zdalnego.
 .
 Language=Romanian
-Client with computer name %1 was not booted due to insufficient memory\n
+Client with computer name %1 was not booted due to insufficient memory
 at the remote boot server.
 .
 Language=Russian
-Client with computer name %1 was not booted due to insufficient memory\n
+Client with computer name %1 was not booted due to insufficient memory
 at the remote boot server.
 .
 Language=Spanish
-Client with computer name %1 was not booted due to insufficient memory\n
+Client with computer name %1 was not booted due to insufficient memory
 at the remote boot server.
 .
 Language=Turkish
-Client with computer name %1 was not booted due to insufficient memory\n
+Client with computer name %1 was not booted due to insufficient memory
 at the remote boot server.
 .
 Language=Chinese
@@ -41809,7 +43600,7 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_RplWkstaFileChecksum
 Language=English
-Client with computer name %1 will be booted without using checksums\n
+Client with computer name %1 will be booted without using checksums
 because checksum for file %2 could not be calculated.
 .
 Language=Polish
@@ -41817,19 +43608,19 @@ Rozruch klienta o nazwie komputera %1 będzie przeprowadzony bez używania\n
 sum kontrolnych, ponieważ nie można obliczyć sumy kontrolnej dla pliku %2.
 .
 Language=Romanian
-Client with computer name %1 will be booted without using checksums\n
+Client with computer name %1 will be booted without using checksums
 because checksum for file %2 could not be calculated.
 .
 Language=Russian
-Client with computer name %1 will be booted without using checksums\n
+Client with computer name %1 will be booted without using checksums
 because checksum for file %2 could not be calculated.
 .
 Language=Spanish
-Client with computer name %1 will be booted without using checksums\n
+Client with computer name %1 will be booted without using checksums
 because checksum for file %2 could not be calculated.
 .
 Language=Turkish
-Client with computer name %1 will be booted without using checksums\n
+Client with computer name %1 will be booted without using checksums
 because checksum for file %2 could not be calculated.
 .
 Language=Chinese
@@ -41848,7 +43639,7 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_RplWkstaFileLineCount
 Language=English
-Client with computer name %1 was not booted due to too many lines in\n
+Client with computer name %1 was not booted due to too many lines in
 file %2.
 .
 Language=Polish
@@ -41856,19 +43647,19 @@ Rozruch klienta o nazwie komputera %1 nie powiódł się z powodu\n
 zbyt dużej liczby wierszy w pliku %2.
 .
 Language=Romanian
-Client with computer name %1 was not booted due to too many lines in\n
+Client with computer name %1 was not booted due to too many lines in
 file %2.
 .
 Language=Russian
-Client with computer name %1 was not booted due to too many lines in\n
+Client with computer name %1 was not booted due to too many lines in
 file %2.
 .
 Language=Spanish
-Client with computer name %1 was not booted due to too many lines in\n
+Client with computer name %1 was not booted due to too many lines in
 file %2.
 .
 Language=Turkish
-Client with computer name %1 was not booted due to too many lines in\n
+Client with computer name %1 was not booted due to too many lines in
 file %2.
 .
 Language=Chinese
@@ -41887,8 +43678,8 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_RplWkstaBbcFile
 Language=English
-Client with computer name %1 was not booted because the boot block\n
-configuration file %2 for this client does not contain boot block\n
+Client with computer name %1 was not booted because the boot block
+configuration file %2 for this client does not contain boot block
 line and/or loader line.
 .
 Language=Polish
@@ -41897,23 +43688,23 @@ plik konfiguracyjny %2 dla tego klienta nie zawiera wiersza bloku rozruchowego\n
 i/lub wiersza programu ładującego.
 .
 Language=Romanian
-Client with computer name %1 was not booted because the boot block\n
-configuration file %2 for this client does not contain boot block\n
+Client with computer name %1 was not booted because the boot block
+configuration file %2 for this client does not contain boot block
 line and/or loader line.
 .
 Language=Russian
-Client with computer name %1 was not booted because the boot block\n
-configuration file %2 for this client does not contain boot block\n
+Client with computer name %1 was not booted because the boot block
+configuration file %2 for this client does not contain boot block
 line and/or loader line.
 .
 Language=Spanish
-Client with computer name %1 was not booted because the boot block\n
-configuration file %2 for this client does not contain boot block\n
+Client with computer name %1 was not booted because the boot block
+configuration file %2 for this client does not contain boot block
 line and/or loader line.
 .
 Language=Turkish
-Client with computer name %1 was not booted because the boot block\n
-configuration file %2 for this client does not contain boot block\n
+Client with computer name %1 was not booted because the boot block
+configuration file %2 for this client does not contain boot block
 line and/or loader line.
 .
 Language=Chinese
@@ -41936,7 +43727,7 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_RplWkstaFileSize
 Language=English
-Client with computer name %1 was not booted due to a bad size of\n
+Client with computer name %1 was not booted due to a bad size of
 file %2.
 .
 Language=Polish
@@ -41944,19 +43735,19 @@ Rozruch klienta o nazwie komputera %1 nie powiódł się z powodu\n
 złego rozmiaru pliku %2.
 .
 Language=Romanian
-Client with computer name %1 was not booted due to a bad size of\n
+Client with computer name %1 was not booted due to a bad size of
 file %2.
 .
 Language=Russian
-Client with computer name %1 was not booted due to a bad size of\n
+Client with computer name %1 was not booted due to a bad size of
 file %2.
 .
 Language=Spanish
-Client with computer name %1 was not booted due to a bad size of\n
+Client with computer name %1 was not booted due to a bad size of
 file %2.
 .
 Language=Turkish
-Client with computer name %1 was not booted due to a bad size of\n
+Client with computer name %1 was not booted due to a bad size of
 file %2.
 .
 Language=Chinese
@@ -41975,7 +43766,7 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_RplWkstaInternal
 Language=English
-Client with computer name %1 was not booted due to remote boot\n
+Client with computer name %1 was not booted due to remote boot
 service internal error.
 .
 Language=Polish
@@ -41983,19 +43774,19 @@ Rozruch klienta o nazwie komputera %1 nie powiódł się z powodu\n
 wewnętrznego błędu usługi rozruchu zdalnego.
 .
 Language=Romanian
-Client with computer name %1 was not booted due to remote boot\n
+Client with computer name %1 was not booted due to remote boot
 service internal error.
 .
 Language=Russian
-Client with computer name %1 was not booted due to remote boot\n
+Client with computer name %1 was not booted due to remote boot
 service internal error.
 .
 Language=Spanish
-Client with computer name %1 was not booted due to remote boot\n
+Client with computer name %1 was not booted due to remote boot
 service internal error.
 .
 Language=Turkish
-Client with computer name %1 was not booted due to remote boot\n
+Client with computer name %1 was not booted due to remote boot
 service internal error.
 .
 Language=Chinese
@@ -42014,7 +43805,7 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_RplWkstaWrongVersion
 Language=English
-Client with computer name %1 was not booted because file %2 has an\n
+Client with computer name %1 was not booted because file %2 has an
 invalid boot header.
 .
 Language=Polish
@@ -42022,19 +43813,19 @@ Rozruch klienta o nazwie komputera %1 nie powiódł się, ponieważ\n
 plik %2 ma nieprawidłowy nagłówek rozruchu.
 .
 Language=Romanian
-Client with computer name %1 was not booted because file %2 has an\n
+Client with computer name %1 was not booted because file %2 has an
 invalid boot header.
 .
 Language=Russian
-Client with computer name %1 was not booted because file %2 has an\n
+Client with computer name %1 was not booted because file %2 has an
 invalid boot header.
 .
 Language=Spanish
-Client with computer name %1 was not booted because file %2 has an\n
+Client with computer name %1 was not booted because file %2 has an
 invalid boot header.
 .
 Language=Turkish
-Client with computer name %1 was not booted because file %2 has an\n
+Client with computer name %1 was not booted because file %2 has an
 invalid boot header.
 .
 Language=Chinese
@@ -42314,8 +44105,8 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_RplCheckSecurity
 Language=English
-Service experienced error adding security accounts or setting\n
-file permissions.  These accounts are the RPLUSER local group\n
+Service experienced error adding security accounts or setting
+file permissions.  These accounts are the RPLUSER local group
 and the user accounts for the individual RPL workstations.
 .
 Language=Polish
@@ -42324,23 +44115,23 @@ uprawnień dla plików. Konta te są grupą lokalną RPLUSER, a konta użytkowni
 są przeznaczone dla indywidualnych stacji roboczych RPL.
 .
 Language=Romanian
-Service experienced error adding security accounts or setting\n
-file permissions.  These accounts are the RPLUSER local group\n
+Service experienced error adding security accounts or setting
+file permissions.  These accounts are the RPLUSER local group
 and the user accounts for the individual RPL workstations.
 .
 Language=Russian
-Service experienced error adding security accounts or setting\n
-file permissions.  These accounts are the RPLUSER local group\n
+Service experienced error adding security accounts or setting
+file permissions.  These accounts are the RPLUSER local group
 and the user accounts for the individual RPL workstations.
 .
 Language=Spanish
-Service experienced error adding security accounts or setting\n
-file permissions.  These accounts are the RPLUSER local group\n
+Service experienced error adding security accounts or setting
+file permissions.  These accounts are the RPLUSER local group
 and the user accounts for the individual RPL workstations.
 .
 Language=Turkish
-Service experienced error adding security accounts or setting\n
-file permissions.  These accounts are the RPLUSER local group\n
+Service experienced error adding security accounts or setting
+file permissions.  These accounts are the RPLUSER local group
 and the user accounts for the individual RPL workstations.
 .
 Language=Chinese
@@ -42392,8 +44183,8 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_RplInitDatabase
 Language=English
-Service failed to initialize from its database.  The database may be\n
-missing or corrupted.  Service will attempt restoring the database\n
+Service failed to initialize from its database.  The database may be
+missing or corrupted.  Service will attempt restoring the database
 from the backup.
 .
 Language=Polish
@@ -42402,23 +44193,23 @@ może być nieobecna lub uszkodzona. Usługa podejmie próbę przywrócenia\n
 bazy danych z kopii zapasowej.
 .
 Language=Romanian
-Service failed to initialize from its database.  The database may be\n
-missing or corrupted.  Service will attempt restoring the database\n
+Service failed to initialize from its database.  The database may be
+missing or corrupted.  Service will attempt restoring the database
 from the backup.
 .
 Language=Russian
-Service failed to initialize from its database.  The database may be\n
-missing or corrupted.  Service will attempt restoring the database\n
+Service failed to initialize from its database.  The database may be
+missing or corrupted.  Service will attempt restoring the database
 from the backup.
 .
 Language=Spanish
-Service failed to initialize from its database.  The database may be\n
-missing or corrupted.  Service will attempt restoring the database\n
+Service failed to initialize from its database.  The database may be
+missing or corrupted.  Service will attempt restoring the database
 from the backup.
 .
 Language=Turkish
-Service failed to initialize from its database.  The database may be\n
-missing or corrupted.  Service will attempt restoring the database\n
+Service failed to initialize from its database.  The database may be
+missing or corrupted.  Service will attempt restoring the database
 from the backup.
 .
 Language=Chinese
@@ -42441,7 +44232,7 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_RplRestoreDatabaseFailure
 Language=English
-Service failed to restore its database from the backup.  Service\n
+Service failed to restore its database from the backup.  Service
 will not start.
 .
 Language=Polish
@@ -42449,19 +44240,19 @@ Przywrócenie bazy danych usługi z jej kopii zapasowej\n
 nie powiodło się. Usługa nie zostanie uruchomiona.
 .
 Language=Romanian
-Service failed to restore its database from the backup.  Service\n
+Service failed to restore its database from the backup.  Service
 will not start.
 .
 Language=Russian
-Service failed to restore its database from the backup.  Service\n
+Service failed to restore its database from the backup.  Service
 will not start.
 .
 Language=Spanish
-Service failed to restore its database from the backup.  Service\n
+Service failed to restore its database from the backup.  Service
 will not start.
 .
 Language=Turkish
-Service failed to restore its database from the backup.  Service\n
+Service failed to restore its database from the backup.  Service
 will not start.
 .
 Language=Chinese
@@ -42509,7 +44300,7 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_RplInitRestoredDatabase
 Language=English
-Service failed to initialize from its restored database.  Service\n
+Service failed to initialize from its restored database.  Service
 will not start.
 .
 Language=Polish
@@ -42517,19 +44308,19 @@ Zainicjowanie usługi z przywróconej bazy danych nie powiodło się\n
 Usługa nie zostanie uruchomiona.
 .
 Language=Romanian
-Service failed to initialize from its restored database.  Service\n
+Service failed to initialize from its restored database.  Service
 will not start.
 .
 Language=Russian
-Service failed to initialize from its restored database.  Service\n
+Service failed to initialize from its restored database.  Service
 will not start.
 .
 Language=Spanish
-Service failed to initialize from its restored database.  Service\n
+Service failed to initialize from its restored database.  Service
 will not start.
 .
 Language=Turkish
-Service failed to initialize from its restored database.  Service\n
+Service failed to initialize from its restored database.  Service
 will not start.
 .
 Language=Chinese
@@ -42548,10 +44339,10 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonSessionTypeWrong
 Language=English
-The session setup to the Windows NT or Windows 2000 Domain Controller %1 from computer\n
-%2 using account %4 failed.  %2 is declared to be a BDC in domain %3.\n
-However, %2 tried to connect as either a DC in a trusted domain,\n
-a member workstation in domain %3, or as a server in domain %3.\n
+The session setup to the Windows Domain Controller %1 from computer
+%2 using account %4 failed.  %2 is declared to be a BDC in domain %3.
+However, %2 tried to connect as either a DC in a trusted domain,
+a member workstation in domain %3, or as a server in domain %3.
 Use the Active Directory Users and Computers tool or Server Manager to remove the BDC account for %2.
 .
 Language=Polish
@@ -42563,31 +44354,31 @@ Użyj narzędzia Użytkownicy i komputery usługi Active Directory lub Menedżer
 serwerów, aby usunąć konto BDC dla %2.
 .
 Language=Romanian
-The session setup to the Windows NT or Windows 2000 Domain Controller %1 from computer\n
-%2 using account %4 failed.  %2 is declared to be a BDC in domain %3.\n
-However, %2 tried to connect as either a DC in a trusted domain,\n
-a member workstation in domain %3, or as a server in domain %3.\n
+The session setup to the Windows Domain Controller %1 from computer
+%2 using account %4 failed.  %2 is declared to be a BDC in domain %3.
+However, %2 tried to connect as either a DC in a trusted domain,
+a member workstation in domain %3, or as a server in domain %3.
 Use the Active Directory Users and Computers tool or Server Manager to remove the BDC account for %2.
 .
 Language=Russian
-The session setup to the Windows NT or Windows 2000 Domain Controller %1 from computer\n
-%2 using account %4 failed.  %2 is declared to be a BDC in domain %3.\n
-However, %2 tried to connect as either a DC in a trusted domain,\n
-a member workstation in domain %3, or as a server in domain %3.\n
+The session setup to the Windows Domain Controller %1 from computer
+%2 using account %4 failed.  %2 is declared to be a BDC in domain %3.
+However, %2 tried to connect as either a DC in a trusted domain,
+a member workstation in domain %3, or as a server in domain %3.
 Use the Active Directory Users and Computers tool or Server Manager to remove the BDC account for %2.
 .
 Language=Spanish
-The session setup to the Windows NT or Windows 2000 Domain Controller %1 from computer\n
-%2 using account %4 failed.  %2 is declared to be a BDC in domain %3.\n
-However, %2 tried to connect as either a DC in a trusted domain,\n
-a member workstation in domain %3, or as a server in domain %3.\n
+The session setup to the Windows Domain Controller %1 from computer
+%2 using account %4 failed.  %2 is declared to be a BDC in domain %3.
+However, %2 tried to connect as either a DC in a trusted domain,
+a member workstation in domain %3, or as a server in domain %3.
 Use the Active Directory Users and Computers tool or Server Manager to remove the BDC account for %2.
 .
 Language=Turkish
-The session setup to the Windows NT or Windows 2000 Domain Controller %1 from computer\n
-%2 using account %4 failed.  %2 is declared to be a BDC in domain %3.\n
-However, %2 tried to connect as either a DC in a trusted domain,\n
-a member workstation in domain %3, or as a server in domain %3.\n
+The session setup to the Windows Domain Controller %1 from computer
+%2 using account %4 failed.  %2 is declared to be a BDC in domain %3.
+However, %2 tried to connect as either a DC in a trusted domain,
+a member workstation in domain %3, or as a server in domain %3.
 Use the Active Directory Users and Computers tool or Server Manager to remove the BDC account for %2.
 .
 Language=Chinese
@@ -42618,8 +44409,8 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_RplUpgradeDBTo40
 Language=English
-The Remoteboot database was in NT 3.5 / NT 3.51 format and NT is\n
-attempting to convert it to NT 4.0 format. The JETCONV converter\n
+The Remoteboot database was in NT 3.5 / NT 3.51 format and NT is
+attempting to convert it to NT 4.0 format. The JETCONV converter
 will write to the Application event log when it is finished.
 .
 Language=Polish
@@ -42628,23 +44419,23 @@ próbuje konwersji tej bazy na format NT 4.0. Konwerter JETCONV dokona\n
 zapisu do dziennika zdarzeń Aplikacje po zakończeniu konwersji.
 .
 Language=Romanian
-The Remoteboot database was in NT 3.5 / NT 3.51 format and NT is\n
-attempting to convert it to NT 4.0 format. The JETCONV converter\n
+The Remoteboot database was in NT 3.5 / NT 3.51 format and NT is
+attempting to convert it to NT 4.0 format. The JETCONV converter
 will write to the Application event log when it is finished.
 .
 Language=Russian
-The Remoteboot database was in NT 3.5 / NT 3.51 format and NT is\n
-attempting to convert it to NT 4.0 format. The JETCONV converter\n
+The Remoteboot database was in NT 3.5 / NT 3.51 format and NT is
+attempting to convert it to NT 4.0 format. The JETCONV converter
 will write to the Application event log when it is finished.
 .
 Language=Spanish
-The Remoteboot database was in NT 3.5 / NT 3.51 format and NT is\n
-attempting to convert it to NT 4.0 format. The JETCONV converter\n
+The Remoteboot database was in NT 3.5 / NT 3.51 format and NT is
+attempting to convert it to NT 4.0 format. The JETCONV converter
 will write to the Application event log when it is finished.
 .
 Language=Turkish
-The Remoteboot database was in NT 3.5 / NT 3.51 format and NT is\n
-attempting to convert it to NT 4.0 format. The JETCONV converter\n
+The Remoteboot database was in NT 3.5 / NT 3.51 format and NT is
+attempting to convert it to NT 4.0 format. The JETCONV converter
 will write to the Application event log when it is finished.
 .
 Language=Chinese
@@ -42667,8 +44458,8 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonLanmanBdcsNotAllowed
 Language=English
-Global group SERVERS exists in domain %1 and has members.\n
-This group defines Lan Manager BDCs in the domain.\n
+Global group SERVERS exists in domain %1 and has members.
+This group defines Lan Manager BDCs in the domain.
 Lan Manager BDCs are not permitted in NT domains.
 .
 Language=Polish
@@ -42677,23 +44468,23 @@ Grupa ta definiuje w domenie zapasowe kontrolery domeny sieci Lan Manager.\n
 Zapasowe kontrolery domeny sieci Lan Manager nie są dozwolone w domenach NT.
 .
 Language=Romanian
-Global group SERVERS exists in domain %1 and has members.\n
-This group defines Lan Manager BDCs in the domain.\n
+Global group SERVERS exists in domain %1 and has members.
+This group defines Lan Manager BDCs in the domain.
 Lan Manager BDCs are not permitted in NT domains.
 .
 Language=Russian
-Global group SERVERS exists in domain %1 and has members.\n
-This group defines Lan Manager BDCs in the domain.\n
+Global group SERVERS exists in domain %1 and has members.
+This group defines Lan Manager BDCs in the domain.
 Lan Manager BDCs are not permitted in NT domains.
 .
 Language=Spanish
-Global group SERVERS exists in domain %1 and has members.\n
-This group defines Lan Manager BDCs in the domain.\n
+Global group SERVERS exists in domain %1 and has members.
+This group defines Lan Manager BDCs in the domain.
 Lan Manager BDCs are not permitted in NT domains.
 .
 Language=Turkish
-Global group SERVERS exists in domain %1 and has members.\n
-This group defines Lan Manager BDCs in the domain.\n
+Global group SERVERS exists in domain %1 and has members.
+This group defines Lan Manager BDCs in the domain.
 Lan Manager BDCs are not permitted in NT domains.
 .
 Language=Chinese
@@ -42716,14 +44507,24 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonNoDynamicDns
 Language=English
-The following DNS server that is authoritative for the DNS domain controller\n
-locator records of this domain controller does not support dynamic DNS updates:\n\n
-%n%nDNS server IP address: %1\n
-%nReturned Response Code (RCODE): %2\n
-%nReturned Status Code: %3\n\n
-%n%nUSER ACTION\n\n
-%nConfigure the DNS server to allow dynamic DNS updates or manually add the DNS\n
-records from the file '%SystemRoot%\\System32\\Config\\Netlogon.dns' to the DNS database.
+The following DNS server that is authoritative for the DNS domain controller
+locator records of this domain controller does not support dynamic DNS updates:
+
+
+
+DNS server IP address: %1
+
+Returned Response Code (RCODE): %2
+
+Returned Status Code: %3
+
+
+
+USER ACTION
+
+
+Configure the DNS server to allow dynamic DNS updates or manually add the DNS
+records from the file '%SystemRoot%\System32\Config\Netlogon.dns' to the DNS database.
 .
 Language=Polish
 Następujący serwer DNS autorytatywny dla rekordów lokalizatora kontrolera\n
@@ -42736,44 +44537,84 @@ domeny DNS tego kontrolera domeny nie obsługuje dynamicznych aktualizacji DNS:\
 rekordy DNS z pliku '%SystemRoot%\\System32\\Config\\Netlogon.dns' do bazy danych DNS.
 .
 Language=Romanian
-The following DNS server that is authoritative for the DNS domain controller\n
-locator records of this domain controller does not support dynamic DNS updates:\n\n
-%n%nDNS server IP address: %1\n
-%nReturned Response Code (RCODE): %2\n
-%nReturned Status Code: %3\n\n
-%n%nUSER ACTION\n\n
-%nConfigure the DNS server to allow dynamic DNS updates or manually add the DNS\n
-records from the file '%SystemRoot%\\System32\\Config\\Netlogon.dns' to the DNS database.
+The following DNS server that is authoritative for the DNS domain controller
+locator records of this domain controller does not support dynamic DNS updates:
+
+
+
+DNS server IP address: %1
+
+Returned Response Code (RCODE): %2
+
+Returned Status Code: %3
+
+
+
+USER ACTION
+
+
+Configure the DNS server to allow dynamic DNS updates or manually add the DNS
+records from the file '%SystemRoot%\System32\Config\Netlogon.dns' to the DNS database.
 .
 Language=Russian
-The following DNS server that is authoritative for the DNS domain controller\n
-locator records of this domain controller does not support dynamic DNS updates:\n\n
-%n%nDNS server IP address: %1\n
-%nReturned Response Code (RCODE): %2\n
-%nReturned Status Code: %3\n\n
-%n%nUSER ACTION\n\n
-%nConfigure the DNS server to allow dynamic DNS updates or manually add the DNS\n
-records from the file '%SystemRoot%\\System32\\Config\\Netlogon.dns' to the DNS database.
+The following DNS server that is authoritative for the DNS domain controller
+locator records of this domain controller does not support dynamic DNS updates:
+
+
+
+DNS server IP address: %1
+
+Returned Response Code (RCODE): %2
+
+Returned Status Code: %3
+
+
+
+USER ACTION
+
+
+Configure the DNS server to allow dynamic DNS updates or manually add the DNS
+records from the file '%SystemRoot%\System32\Config\Netlogon.dns' to the DNS database.
 .
 Language=Spanish
-The following DNS server that is authoritative for the DNS domain controller\n
-locator records of this domain controller does not support dynamic DNS updates:\n\n
-%n%nDNS server IP address: %1\n
-%nReturned Response Code (RCODE): %2\n
-%nReturned Status Code: %3\n\n
-%n%nUSER ACTION\n\n
-%nConfigure the DNS server to allow dynamic DNS updates or manually add the DNS\n
-records from the file '%SystemRoot%\\System32\\Config\\Netlogon.dns' to the DNS database.
+The following DNS server that is authoritative for the DNS domain controller
+locator records of this domain controller does not support dynamic DNS updates:
+
+
+
+DNS server IP address: %1
+
+Returned Response Code (RCODE): %2
+
+Returned Status Code: %3
+
+
+
+USER ACTION
+
+
+Configure the DNS server to allow dynamic DNS updates or manually add the DNS
+records from the file '%SystemRoot%\System32\Config\Netlogon.dns' to the DNS database.
 .
 Language=Turkish
-The following DNS server that is authoritative for the DNS domain controller\n
-locator records of this domain controller does not support dynamic DNS updates:\n\n
-%n%nDNS server IP address: %1\n
-%nReturned Response Code (RCODE): %2\n
-%nReturned Status Code: %3\n\n
-%n%nUSER ACTION\n\n
-%nConfigure the DNS server to allow dynamic DNS updates or manually add the DNS\n
-records from the file '%SystemRoot%\\System32\\Config\\Netlogon.dns' to the DNS database.
+The following DNS server that is authoritative for the DNS domain controller
+locator records of this domain controller does not support dynamic DNS updates:
+
+
+
+DNS server IP address: %1
+
+Returned Response Code (RCODE): %2
+
+Returned Status Code: %3
+
+
+
+USER ACTION
+
+
+Configure the DNS server to allow dynamic DNS updates or manually add the DNS
+records from the file '%SystemRoot%\System32\Config\Netlogon.dns' to the DNS database.
 .
 Language=Chinese
 负责此域控制器的 DNS 域控制器定位器记录的
@@ -42821,24 +44662,40 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonDynamicDnsRegisterFailure
 Language=English
-The dynamic registration of the DNS record '%1' failed on the following DNS server:\n\n
-%n%nDNS server IP address: %3\n
-%nReturned Response Code (RCODE): %4\n
-%nReturned Status Code: %5\n\n
-%n%nFor computers and users to locate this domain controller, this record must be\n
-registered in DNS.\n\n
-%n%nUSER ACTION\n\n
-%nDetermine what might have caused this failure, resolve the problem, and initiate\n
-registration of the DNS records by the domain controller. To determine what might\n
-have caused this failure, run DCDiag.exe. You can find this program on the LiberNT\n
-Server installation CD in Support\\Tools\\support.cab. To learn more about\n
-DCDiag.exe, see Help and Support Center. To initiate registration of the DNS records by\n
-this domain controller, run 'nltest.exe /dsregdns' from the command prompt on the domain\n
-controller or restart Net Logon service. Nltest.exe is available in the LiberNT Server\n
-Resource Kit CD. %n  Or, you can manually add this record to DNS, but it is not\n
-recommended.\n\n
-%n%nADDITIONAL DATA\n
-%nError Value: %2
+The dynamic registration of the DNS record '%1' failed on the following DNS server:
+
+
+
+DNS server IP address: %3
+
+Returned Response Code (RCODE): %4
+
+Returned Status Code: %5
+
+
+
+For computers and users to locate this domain controller, this record must be
+registered in DNS.
+
+
+
+USER ACTION
+
+
+Determine what might have caused this failure, resolve the problem, and initiate
+registration of the DNS records by the domain controller. To determine what might
+have caused this failure, run DCDiag.exe. To learn more about DCDiag.exe, see Help
+and Support Center. To initiate registration of the DNS records by this domain
+controller, run 'nltest.exe /dsregdns' from the command prompt on the domain controller
+or restart Net Logon service. 
+  Or, you can manually add this record to DNS, but it
+is not recommended.
+
+
+
+ADDITIONAL DATA
+
+Error Value: %2
 .
 Language=Polish
 Dynamiczna rejestracja rekordu DNS '%1' nie powiodła się na następującym serwerze DNS:\n\n
@@ -42862,84 +44719,148 @@ zalecane.\n\n
 %nWartość błędu: %2
 .
 Language=Romanian
-The dynamic registration of the DNS record '%1' failed on the following DNS server:\n\n
-%n%nDNS server IP address: %3\n
-%nReturned Response Code (RCODE): %4\n
-%nReturned Status Code: %5\n\n
-%n%nFor computers and users to locate this domain controller, this record must be\n
-registered in DNS.\n\n
-%n%nUSER ACTION\n\n
-%nDetermine what might have caused this failure, resolve the problem, and initiate\n
-registration of the DNS records by the domain controller. To determine what might\n
-have caused this failure, run DCDiag.exe. You can find this program on the LiberNT\n
-Server installation CD in Support\\Tools\\support.cab. To learn more about\n
-DCDiag.exe, see Help and Support Center. To initiate registration of the DNS records by\n
-this domain controller, run 'nltest.exe /dsregdns' from the command prompt on the domain\n
-controller or restart Net Logon service. Nltest.exe is available in the LiberNT Server\n
-Resource Kit CD. %n  Or, you can manually add this record to DNS, but it is not\n
-recommended.\n\n
-%n%nADDITIONAL DATA\n
-%nError Value: %2
+The dynamic registration of the DNS record '%1' failed on the following DNS server:
+
+
+
+DNS server IP address: %3
+
+Returned Response Code (RCODE): %4
+
+Returned Status Code: %5
+
+
+
+For computers and users to locate this domain controller, this record must be
+registered in DNS.
+
+
+
+USER ACTION
+
+
+Determine what might have caused this failure, resolve the problem, and initiate
+registration of the DNS records by the domain controller. To determine what might
+have caused this failure, run DCDiag.exe. To learn more about DCDiag.exe, see Help
+and Support Center. To initiate registration of the DNS records by this domain
+controller, run 'nltest.exe /dsregdns' from the command prompt on the domain controller
+or restart Net Logon service. 
+  Or, you can manually add this record to DNS, but it
+is not recommended.
+
+
+
+ADDITIONAL DATA
+
+Error Value: %2
 .
 Language=Russian
-The dynamic registration of the DNS record '%1' failed on the following DNS server:\n\n
-%n%nDNS server IP address: %3\n
-%nReturned Response Code (RCODE): %4\n
-%nReturned Status Code: %5\n\n
-%n%nFor computers and users to locate this domain controller, this record must be\n
-registered in DNS.\n\n
-%n%nUSER ACTION\n\n
-%nDetermine what might have caused this failure, resolve the problem, and initiate\n
-registration of the DNS records by the domain controller. To determine what might\n
-have caused this failure, run DCDiag.exe. You can find this program on the LiberNT\n
-Server installation CD in Support\\Tools\\support.cab. To learn more about\n
-DCDiag.exe, see Help and Support Center. To initiate registration of the DNS records by\n
-this domain controller, run 'nltest.exe /dsregdns' from the command prompt on the domain\n
-controller or restart Net Logon service. Nltest.exe is available in the LiberNT Server\n
-Resource Kit CD. %n  Or, you can manually add this record to DNS, but it is not\n
-recommended.\n\n
-%n%nADDITIONAL DATA\n
-%nError Value: %2
+The dynamic registration of the DNS record '%1' failed on the following DNS server:
+
+
+
+DNS server IP address: %3
+
+Returned Response Code (RCODE): %4
+
+Returned Status Code: %5
+
+
+
+For computers and users to locate this domain controller, this record must be
+registered in DNS.
+
+
+
+USER ACTION
+
+
+Determine what might have caused this failure, resolve the problem, and initiate
+registration of the DNS records by the domain controller. To determine what might
+have caused this failure, run DCDiag.exe. To learn more about DCDiag.exe, see Help
+and Support Center. To initiate registration of the DNS records by this domain
+controller, run 'nltest.exe /dsregdns' from the command prompt on the domain controller
+or restart Net Logon service. 
+  Or, you can manually add this record to DNS, but it
+is not recommended.
+
+
+
+ADDITIONAL DATA
+
+Error Value: %2
 .
 Language=Spanish
-The dynamic registration of the DNS record '%1' failed on the following DNS server:\n\n
-%n%nDNS server IP address: %3\n
-%nReturned Response Code (RCODE): %4\n
-%nReturned Status Code: %5\n\n
-%n%nFor computers and users to locate this domain controller, this record must be\n
-registered in DNS.\n\n
-%n%nUSER ACTION\n\n
-%nDetermine what might have caused this failure, resolve the problem, and initiate\n
-registration of the DNS records by the domain controller. To determine what might\n
-have caused this failure, run DCDiag.exe. You can find this program on the LiberNT\n
-Server installation CD in Support\\Tools\\support.cab. To learn more about\n
-DCDiag.exe, see Help and Support Center. To initiate registration of the DNS records by\n
-this domain controller, run 'nltest.exe /dsregdns' from the command prompt on the domain\n
-controller or restart Net Logon service. Nltest.exe is available in the LiberNT Server\n
-Resource Kit CD. %n  Or, you can manually add this record to DNS, but it is not\n
-recommended.\n\n
-%n%nADDITIONAL DATA\n
-%nError Value: %2
+The dynamic registration of the DNS record '%1' failed on the following DNS server:
+
+
+
+DNS server IP address: %3
+
+Returned Response Code (RCODE): %4
+
+Returned Status Code: %5
+
+
+
+For computers and users to locate this domain controller, this record must be
+registered in DNS.
+
+
+
+USER ACTION
+
+
+Determine what might have caused this failure, resolve the problem, and initiate
+registration of the DNS records by the domain controller. To determine what might
+have caused this failure, run DCDiag.exe. To learn more about DCDiag.exe, see Help
+and Support Center. To initiate registration of the DNS records by this domain
+controller, run 'nltest.exe /dsregdns' from the command prompt on the domain controller
+or restart Net Logon service. 
+  Or, you can manually add this record to DNS, but it
+is not recommended.
+
+
+
+ADDITIONAL DATA
+
+Error Value: %2
 .
 Language=Turkish
-The dynamic registration of the DNS record '%1' failed on the following DNS server:\n\n
-%n%nDNS server IP address: %3\n
-%nReturned Response Code (RCODE): %4\n
-%nReturned Status Code: %5\n\n
-%n%nFor computers and users to locate this domain controller, this record must be\n
-registered in DNS.\n\n
-%n%nUSER ACTION\n\n
-%nDetermine what might have caused this failure, resolve the problem, and initiate\n
-registration of the DNS records by the domain controller. To determine what might\n
-have caused this failure, run DCDiag.exe. You can find this program on the LiberNT\n
-Server installation CD in Support\\Tools\\support.cab. To learn more about\n
-DCDiag.exe, see Help and Support Center. To initiate registration of the DNS records by\n
-this domain controller, run 'nltest.exe /dsregdns' from the command prompt on the domain\n
-controller or restart Net Logon service. Nltest.exe is available in the LiberNT Server\n
-Resource Kit CD. %n  Or, you can manually add this record to DNS, but it is not\n
-recommended.\n\n
-%n%nADDITIONAL DATA\n
-%nError Value: %2
+The dynamic registration of the DNS record '%1' failed on the following DNS server:
+
+
+
+DNS server IP address: %3
+
+Returned Response Code (RCODE): %4
+
+Returned Status Code: %5
+
+
+
+For computers and users to locate this domain controller, this record must be
+registered in DNS.
+
+
+
+USER ACTION
+
+
+Determine what might have caused this failure, resolve the problem, and initiate
+registration of the DNS records by the domain controller. To determine what might
+have caused this failure, run DCDiag.exe. To learn more about DCDiag.exe, see Help
+and Support Center. To initiate registration of the DNS records by this domain
+controller, run 'nltest.exe /dsregdns' from the command prompt on the domain controller
+or restart Net Logon service. 
+  Or, you can manually add this record to DNS, but it
+is not recommended.
+
+
+
+ADDITIONAL DATA
+
+Error Value: %2
 .
 Language=Chinese
 DNS 记录 '%1' 在以下 DNS 服务器上的动态注册失败：
@@ -43027,15 +44948,30 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonDynamicDnsDeregisterFailure
 Language=English
-The dynamic deletion of the DNS record '%1' failed on the following DNS server:\n\n
-%n%nDNS server IP address: %3\n%nReturned Response Code (RCODE): %4\n
-%nReturned Status Code: %5\n\n
-%n%nUSER ACTION\n\n
-%nTo prevent remote computers from connecting unnecessarily to the domain controller,\n
-delete the record manually or troubleshoot the failure to dynamically delete the\n
-record. To learn more about debugging DNS, see Help and Support Center.\n\n
-%n%nADDITIONAL DATA\n
-%nError Value: %2
+The dynamic deletion of the DNS record '%1' failed on the following DNS server:
+
+
+
+DNS server IP address: %3
+
+Returned Response Code (RCODE): %4
+
+Returned Status Code: %5
+
+
+
+USER ACTION
+
+
+To prevent remote computers from connecting unnecessarily to the domain controller,
+delete the record manually or troubleshoot the failure to dynamically delete the
+record. To learn more about debugging DNS, see Help and Support Center.
+
+
+
+ADDITIONAL DATA
+
+Error Value: %2
 .
 Language=Polish
 Dynamiczne usuwanie rekordu DNS '%1' nie powiodło się na następującym serwerze DNS:\n\n
@@ -43049,48 +44985,108 @@ rekord. Aby dowiedzieć się więcej o debugowaniu systemu DNS, zajrzyj do Centr
 %nWartość błędu: %2
 .
 Language=Romanian
-The dynamic deletion of the DNS record '%1' failed on the following DNS server:\n\n
-%n%nDNS server IP address: %3\n%nReturned Response Code (RCODE): %4\n
-%nReturned Status Code: %5\n\n
-%n%nUSER ACTION\n\n
-%nTo prevent remote computers from connecting unnecessarily to the domain controller,\n
-delete the record manually or troubleshoot the failure to dynamically delete the\n
-record. To learn more about debugging DNS, see Help and Support Center.\n\n
-%n%nADDITIONAL DATA\n
-%nError Value: %2
+The dynamic deletion of the DNS record '%1' failed on the following DNS server:
+
+
+
+DNS server IP address: %3
+
+Returned Response Code (RCODE): %4
+
+Returned Status Code: %5
+
+
+
+USER ACTION
+
+
+To prevent remote computers from connecting unnecessarily to the domain controller,
+delete the record manually or troubleshoot the failure to dynamically delete the
+record. To learn more about debugging DNS, see Help and Support Center.
+
+
+
+ADDITIONAL DATA
+
+Error Value: %2
 .
 Language=Russian
-The dynamic deletion of the DNS record '%1' failed on the following DNS server:\n\n
-%n%nDNS server IP address: %3\n%nReturned Response Code (RCODE): %4\n
-%nReturned Status Code: %5\n\n
-%n%nUSER ACTION\n\n
-%nTo prevent remote computers from connecting unnecessarily to the domain controller,\n
-delete the record manually or troubleshoot the failure to dynamically delete the\n
-record. To learn more about debugging DNS, see Help and Support Center.\n\n
-%n%nADDITIONAL DATA\n
-%nError Value: %2
+The dynamic deletion of the DNS record '%1' failed on the following DNS server:
+
+
+
+DNS server IP address: %3
+
+Returned Response Code (RCODE): %4
+
+Returned Status Code: %5
+
+
+
+USER ACTION
+
+
+To prevent remote computers from connecting unnecessarily to the domain controller,
+delete the record manually or troubleshoot the failure to dynamically delete the
+record. To learn more about debugging DNS, see Help and Support Center.
+
+
+
+ADDITIONAL DATA
+
+Error Value: %2
 .
 Language=Spanish
-The dynamic deletion of the DNS record '%1' failed on the following DNS server:\n\n
-%n%nDNS server IP address: %3\n%nReturned Response Code (RCODE): %4\n
-%nReturned Status Code: %5\n\n
-%n%nUSER ACTION\n\n
-%nTo prevent remote computers from connecting unnecessarily to the domain controller,\n
-delete the record manually or troubleshoot the failure to dynamically delete the\n
-record. To learn more about debugging DNS, see Help and Support Center.\n\n
-%n%nADDITIONAL DATA\n
-%nError Value: %2
+The dynamic deletion of the DNS record '%1' failed on the following DNS server:
+
+
+
+DNS server IP address: %3
+
+Returned Response Code (RCODE): %4
+
+Returned Status Code: %5
+
+
+
+USER ACTION
+
+
+To prevent remote computers from connecting unnecessarily to the domain controller,
+delete the record manually or troubleshoot the failure to dynamically delete the
+record. To learn more about debugging DNS, see Help and Support Center.
+
+
+
+ADDITIONAL DATA
+
+Error Value: %2
 .
 Language=Turkish
-The dynamic deletion of the DNS record '%1' failed on the following DNS server:\n\n
-%n%nDNS server IP address: %3\n%nReturned Response Code (RCODE): %4\n
-%nReturned Status Code: %5\n\n
-%n%nUSER ACTION\n\n
-%nTo prevent remote computers from connecting unnecessarily to the domain controller,\n
-delete the record manually or troubleshoot the failure to dynamically delete the\n
-record. To learn more about debugging DNS, see Help and Support Center.\n\n
-%n%nADDITIONAL DATA\n
-%nError Value: %2
+The dynamic deletion of the DNS record '%1' failed on the following DNS server:
+
+
+
+DNS server IP address: %3
+
+Returned Response Code (RCODE): %4
+
+Returned Status Code: %5
+
+
+
+USER ACTION
+
+
+To prevent remote computers from connecting unnecessarily to the domain controller,
+delete the record manually or troubleshoot the failure to dynamically delete the
+record. To learn more about debugging DNS, see Help and Support Center.
+
+
+
+ADDITIONAL DATA
+
+Error Value: %2
 .
 Language=Chinese
 DNS 记录 '%1' 在以下 DNS 服务器上的动态删除失败：
@@ -43148,22 +45144,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonFailedFileCreate
 Language=English
-Failed to create/open file %1 with the following error: %n%2
+Failed to create/open file %1 with the following error: 
+%2
 .
 Language=Polish
 Nie powiodło się utworzenie/otwarcie pliku %1 z następującym błędem: %n%2
 .
 Language=Romanian
-Failed to create/open file %1 with the following error: %n%2
+Failed to create/open file %1 with the following error: 
+%2
 .
 Language=Russian
-Failed to create/open file %1 with the following error: %n%2
+Failed to create/open file %1 with the following error: 
+%2
 .
 Language=Spanish
-Failed to create/open file %1 with the following error: %n%2
+Failed to create/open file %1 with the following error: 
+%2
 .
 Language=Turkish
-Failed to create/open file %1 with the following error: %n%2
+Failed to create/open file %1 with the following error: 
+%2
 .
 Language=Chinese
 创建/打开文件 %1 失败，出现以下错误：%n%2
@@ -43177,28 +45178,33 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonGetSubnetToSite
 Language=English
-Netlogon got the following error while trying to get the subnet to site\n
-mapping information from the DS: %n%1
+Netlogon got the following error while trying to get the subnet to site
+mapping information from the DS: 
+%1
 .
 Language=Polish
 Netlogon: uzyskano następujący błąd przy próbie uzyskania informacji\n
 o mapowaniu podsieci do lokacji z DS: %n%1
 .
 Language=Romanian
-Netlogon got the following error while trying to get the subnet to site\n
-mapping information from the DS: %n%1
+Netlogon got the following error while trying to get the subnet to site
+mapping information from the DS: 
+%1
 .
 Language=Russian
-Netlogon got the following error while trying to get the subnet to site\n
-mapping information from the DS: %n%1
+Netlogon got the following error while trying to get the subnet to site
+mapping information from the DS: 
+%1
 .
 Language=Spanish
-Netlogon got the following error while trying to get the subnet to site\n
-mapping information from the DS: %n%1
+Netlogon got the following error while trying to get the subnet to site
+mapping information from the DS: 
+%1
 .
 Language=Turkish
-Netlogon got the following error while trying to get the subnet to site\n
-mapping information from the DS: %n%1
+Netlogon got the following error while trying to get the subnet to site
+mapping information from the DS: 
+%1
 .
 Language=Chinese
 Netlogon 在尝试从 DS 获取子网到站点的
@@ -43216,8 +45222,8 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonNoSiteForClient
 Language=English
-'%1' tried to determine its site by looking up its IP address ('%2')\n
-in the Configuration\\Sites\\Subnets container in the DS.  No subnet matched\n
+'%1' tried to determine its site by looking up its IP address ('%2')
+in the Configuration\Sites\Subnets container in the DS.  No subnet matched
 the IP address.  Consider adding a subnet object for this IP address.
 .
 Language=Polish
@@ -43226,23 +45232,23 @@ w kontenerze usługi katalogowej Konfiguracja\Lokacje\Podsieci. Nie odnaleziono\
 podsieci pasującej do adresu IP. Rozważ możliwość dodania obiektu podsieci dla tego adresu IP.
 .
 Language=Romanian
-'%1' tried to determine its site by looking up its IP address ('%2')\n
-in the Configuration\\Sites\\Subnets container in the DS.  No subnet matched\n
+'%1' tried to determine its site by looking up its IP address ('%2')
+in the Configuration\Sites\Subnets container in the DS.  No subnet matched
 the IP address.  Consider adding a subnet object for this IP address.
 .
 Language=Russian
-'%1' tried to determine its site by looking up its IP address ('%2')\n
-in the Configuration\\Sites\\Subnets container in the DS.  No subnet matched\n
+'%1' tried to determine its site by looking up its IP address ('%2')
+in the Configuration\Sites\Subnets container in the DS.  No subnet matched
 the IP address.  Consider adding a subnet object for this IP address.
 .
 Language=Spanish
-'%1' tried to determine its site by looking up its IP address ('%2')\n
-in the Configuration\\Sites\\Subnets container in the DS.  No subnet matched\n
+'%1' tried to determine its site by looking up its IP address ('%2')
+in the Configuration\Sites\Subnets container in the DS.  No subnet matched
 the IP address.  Consider adding a subnet object for this IP address.
 .
 Language=Turkish
-'%1' tried to determine its site by looking up its IP address ('%2')\n
-in the Configuration\\Sites\\Subnets container in the DS.  No subnet matched\n
+'%1' tried to determine its site by looking up its IP address ('%2')
+in the Configuration\Sites\Subnets container in the DS.  No subnet matched
 the IP address.  Consider adding a subnet object for this IP address.
 .
 Language=Chinese
@@ -43265,8 +45271,8 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonBadSiteName
 Language=English
-The site name for this computer is '%1'.  That site name is not a valid\n
-site name.  A site name must be a valid DNS label.\n
+The site name for this computer is '%1'.  That site name is not a valid
+site name.  A site name must be a valid DNS label.
 Rename the site to be a valid name.
 .
 Language=Polish
@@ -43275,23 +45281,23 @@ nazwą. Nazwa lokacji musi być prawidłową etykietą DNS.\n
 Zmień nazwę lokacji na prawidłową nazwę.
 .
 Language=Romanian
-The site name for this computer is '%1'.  That site name is not a valid\n
-site name.  A site name must be a valid DNS label.\n
+The site name for this computer is '%1'.  That site name is not a valid
+site name.  A site name must be a valid DNS label.
 Rename the site to be a valid name.
 .
 Language=Russian
-The site name for this computer is '%1'.  That site name is not a valid\n
-site name.  A site name must be a valid DNS label.\n
+The site name for this computer is '%1'.  That site name is not a valid
+site name.  A site name must be a valid DNS label.
 Rename the site to be a valid name.
 .
 Language=Spanish
-The site name for this computer is '%1'.  That site name is not a valid\n
-site name.  A site name must be a valid DNS label.\n
+The site name for this computer is '%1'.  That site name is not a valid
+site name.  A site name must be a valid DNS label.
 Rename the site to be a valid name.
 .
 Language=Turkish
-The site name for this computer is '%1'.  That site name is not a valid\n
-site name.  A site name must be a valid DNS label.\n
+The site name for this computer is '%1'.  That site name is not a valid
+site name.  A site name must be a valid DNS label.
 Rename the site to be a valid name.
 .
 Language=Chinese
@@ -43314,10 +45320,11 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonBadSubnetName
 Language=English
-The subnet object '%1' appears in the Configuration\\Sites\\Subnets\n
-container in the DS.  The name is not syntactically valid.  The valid\n
-syntax is xx.xx.xx.xx/yy where xx.xx.xx.xx is a valid IP subnet number\n
-and yy is the number of bits in the subnet mask.\n\n
+The subnet object '%1' appears in the Configuration\Sites\Subnets
+container in the DS.  The name is not syntactically valid.  The valid
+syntax is xx.xx.xx.xx/yy where xx.xx.xx.xx is a valid IP subnet number
+and yy is the number of bits in the subnet mask.
+
 Correct the name of the subnet object.
 .
 Language=Polish
@@ -43328,31 +45335,35 @@ a yy jest liczbą bitów w masce podsieci.\n\n
 Popraw nazwę obiektu podsieci.
 .
 Language=Romanian
-The subnet object '%1' appears in the Configuration\\Sites\\Subnets\n
-container in the DS.  The name is not syntactically valid.  The valid\n
-syntax is xx.xx.xx.xx/yy where xx.xx.xx.xx is a valid IP subnet number\n
-and yy is the number of bits in the subnet mask.\n\n
+The subnet object '%1' appears in the Configuration\Sites\Subnets
+container in the DS.  The name is not syntactically valid.  The valid
+syntax is xx.xx.xx.xx/yy where xx.xx.xx.xx is a valid IP subnet number
+and yy is the number of bits in the subnet mask.
+
 Correct the name of the subnet object.
 .
 Language=Russian
-The subnet object '%1' appears in the Configuration\\Sites\\Subnets\n
-container in the DS.  The name is not syntactically valid.  The valid\n
-syntax is xx.xx.xx.xx/yy where xx.xx.xx.xx is a valid IP subnet number\n
-and yy is the number of bits in the subnet mask.\n\n
+The subnet object '%1' appears in the Configuration\Sites\Subnets
+container in the DS.  The name is not syntactically valid.  The valid
+syntax is xx.xx.xx.xx/yy where xx.xx.xx.xx is a valid IP subnet number
+and yy is the number of bits in the subnet mask.
+
 Correct the name of the subnet object.
 .
 Language=Spanish
-The subnet object '%1' appears in the Configuration\\Sites\\Subnets\n
-container in the DS.  The name is not syntactically valid.  The valid\n
-syntax is xx.xx.xx.xx/yy where xx.xx.xx.xx is a valid IP subnet number\n
-and yy is the number of bits in the subnet mask.\n\n
+The subnet object '%1' appears in the Configuration\Sites\Subnets
+container in the DS.  The name is not syntactically valid.  The valid
+syntax is xx.xx.xx.xx/yy where xx.xx.xx.xx is a valid IP subnet number
+and yy is the number of bits in the subnet mask.
+
 Correct the name of the subnet object.
 .
 Language=Turkish
-The subnet object '%1' appears in the Configuration\\Sites\\Subnets\n
-container in the DS.  The name is not syntactically valid.  The valid\n
-syntax is xx.xx.xx.xx/yy where xx.xx.xx.xx is a valid IP subnet number\n
-and yy is the number of bits in the subnet mask.\n\n
+The subnet object '%1' appears in the Configuration\Sites\Subnets
+container in the DS.  The name is not syntactically valid.  The valid
+syntax is xx.xx.xx.xx/yy where xx.xx.xx.xx is a valid IP subnet number
+and yy is the number of bits in the subnet mask.
+
 Correct the name of the subnet object.
 .
 Language=Chinese
@@ -43385,20 +45396,34 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonDynamicDnsServerFailure
 Language=English
-Dynamic registration or deletion of one or more DNS records associated with DNS\n
-domain '%1' failed.  These records are used by other computers to locate this\n
-server as a domain controller (if the specified domain is an Active Directory\n
-domain) or as an LDAP server (if the specified domain is an application partition).\n\n
-%n%nPossible causes of failure include:\n\n
-%n- TCP/IP properties of the network connections of this computer contain wrong IP address(es) of the preferred and alternate DNS servers\n
-%n- Specified preferred and alternate DNS servers are not running\n
-%n- DNS server(s) primary for the records to be registered is not running\n
-%n- Preferred or alternate DNS servers are configured with wrong root hints\n
-%n- Parent DNS zone contains incorrect delegation to the child zone authoritative for the DNS records that failed registration\n\n
-%n%nUSER ACTION\n\n
-%nFix possible misconfiguration(s) specified above and initiate registration or deletion of\n
-the DNS records by running 'nltest.exe /dsregdns' from the command prompt or by restarting\n
-Net Logon service. Nltest.exe is available in the LiberNT Server Resource Kit CD.
+Dynamic registration or deletion of one or more DNS records associated with DNS
+domain '%1' failed.  These records are used by other computers to locate this
+server as a domain controller (if the specified domain is an Active Directory
+domain) or as an LDAP server (if the specified domain is an application partition).
+
+
+
+Possible causes of failure include:
+
+
+- TCP/IP properties of the network connections of this computer contain wrong IP address(es) of the preferred and alternate DNS servers
+
+- Specified preferred and alternate DNS servers are not running
+
+- DNS server(s) primary for the records to be registered is not running
+
+- Preferred or alternate DNS servers are configured with wrong root hints
+
+- Parent DNS zone contains incorrect delegation to the child zone authoritative for the DNS records that failed registration
+
+
+
+USER ACTION
+
+
+Fix possible misconfiguration(s) specified above and initiate registration or deletion of
+the DNS records by running 'nltest.exe /dsregdns' from the command prompt on the domain
+controller or by restarting Net Logon service on the domain controller.
 .
 Language=Polish
 Nie można dynamicznie zarejestrować lub usunąć co najmniej jednego rekordu DNS\n
@@ -43417,68 +45442,124 @@ rekordów DNS, uruchamiając polecenie 'nltest.exe /dsregdns' z wiersza poleceni
 usługę Net Logon. Program Nltest.exe jest dostępny na dysku CD LiberNT Server Resource Kit.
 .
 Language=Romanian
-Dynamic registration or deletion of one or more DNS records associated with DNS\n
-domain '%1' failed.  These records are used by other computers to locate this\n
-server as a domain controller (if the specified domain is an Active Directory\n
-domain) or as an LDAP server (if the specified domain is an application partition).\n\n
-%n%nPossible causes of failure include:\n\n
-%n- TCP/IP properties of the network connections of this computer contain wrong IP address(es) of the preferred and alternate DNS servers\n
-%n- Specified preferred and alternate DNS servers are not running\n
-%n- DNS server(s) primary for the records to be registered is not running\n
-%n- Preferred or alternate DNS servers are configured with wrong root hints\n
-%n- Parent DNS zone contains incorrect delegation to the child zone authoritative for the DNS records that failed registration\n\n
-%n%nUSER ACTION\n\n
-%nFix possible misconfiguration(s) specified above and initiate registration or deletion of\n
-the DNS records by running 'nltest.exe /dsregdns' from the command prompt or by restarting\n
-Net Logon service. Nltest.exe is available in the LiberNT Server Resource Kit CD.
+Dynamic registration or deletion of one or more DNS records associated with DNS
+domain '%1' failed.  These records are used by other computers to locate this
+server as a domain controller (if the specified domain is an Active Directory
+domain) or as an LDAP server (if the specified domain is an application partition).
+
+
+
+Possible causes of failure include:
+
+
+- TCP/IP properties of the network connections of this computer contain wrong IP address(es) of the preferred and alternate DNS servers
+
+- Specified preferred and alternate DNS servers are not running
+
+- DNS server(s) primary for the records to be registered is not running
+
+- Preferred or alternate DNS servers are configured with wrong root hints
+
+- Parent DNS zone contains incorrect delegation to the child zone authoritative for the DNS records that failed registration
+
+
+
+USER ACTION
+
+
+Fix possible misconfiguration(s) specified above and initiate registration or deletion of
+the DNS records by running 'nltest.exe /dsregdns' from the command prompt on the domain
+controller or by restarting Net Logon service on the domain controller.
 .
 Language=Russian
-Dynamic registration or deletion of one or more DNS records associated with DNS\n
-domain '%1' failed.  These records are used by other computers to locate this\n
-server as a domain controller (if the specified domain is an Active Directory\n
-domain) or as an LDAP server (if the specified domain is an application partition).\n\n
-%n%nPossible causes of failure include:\n\n
-%n- TCP/IP properties of the network connections of this computer contain wrong IP address(es) of the preferred and alternate DNS servers\n
-%n- Specified preferred and alternate DNS servers are not running\n
-%n- DNS server(s) primary for the records to be registered is not running\n
-%n- Preferred or alternate DNS servers are configured with wrong root hints\n
-%n- Parent DNS zone contains incorrect delegation to the child zone authoritative for the DNS records that failed registration\n\n
-%n%nUSER ACTION\n\n
-%nFix possible misconfiguration(s) specified above and initiate registration or deletion of\n
-the DNS records by running 'nltest.exe /dsregdns' from the command prompt or by restarting\n
-Net Logon service. Nltest.exe is available in the LiberNT Server Resource Kit CD.
+Dynamic registration or deletion of one or more DNS records associated with DNS
+domain '%1' failed.  These records are used by other computers to locate this
+server as a domain controller (if the specified domain is an Active Directory
+domain) or as an LDAP server (if the specified domain is an application partition).
+
+
+
+Possible causes of failure include:
+
+
+- TCP/IP properties of the network connections of this computer contain wrong IP address(es) of the preferred and alternate DNS servers
+
+- Specified preferred and alternate DNS servers are not running
+
+- DNS server(s) primary for the records to be registered is not running
+
+- Preferred or alternate DNS servers are configured with wrong root hints
+
+- Parent DNS zone contains incorrect delegation to the child zone authoritative for the DNS records that failed registration
+
+
+
+USER ACTION
+
+
+Fix possible misconfiguration(s) specified above and initiate registration or deletion of
+the DNS records by running 'nltest.exe /dsregdns' from the command prompt on the domain
+controller or by restarting Net Logon service on the domain controller.
 .
 Language=Spanish
-Dynamic registration or deletion of one or more DNS records associated with DNS\n
-domain '%1' failed.  These records are used by other computers to locate this\n
-server as a domain controller (if the specified domain is an Active Directory\n
-domain) or as an LDAP server (if the specified domain is an application partition).\n\n
-%n%nPossible causes of failure include:\n\n
-%n- TCP/IP properties of the network connections of this computer contain wrong IP address(es) of the preferred and alternate DNS servers\n
-%n- Specified preferred and alternate DNS servers are not running\n
-%n- DNS server(s) primary for the records to be registered is not running\n
-%n- Preferred or alternate DNS servers are configured with wrong root hints\n
-%n- Parent DNS zone contains incorrect delegation to the child zone authoritative for the DNS records that failed registration\n\n
-%n%nUSER ACTION\n\n
-%nFix possible misconfiguration(s) specified above and initiate registration or deletion of\n
-the DNS records by running 'nltest.exe /dsregdns' from the command prompt or by restarting\n
-Net Logon service. Nltest.exe is available in the LiberNT Server Resource Kit CD.
+Dynamic registration or deletion of one or more DNS records associated with DNS
+domain '%1' failed.  These records are used by other computers to locate this
+server as a domain controller (if the specified domain is an Active Directory
+domain) or as an LDAP server (if the specified domain is an application partition).
+
+
+
+Possible causes of failure include:
+
+
+- TCP/IP properties of the network connections of this computer contain wrong IP address(es) of the preferred and alternate DNS servers
+
+- Specified preferred and alternate DNS servers are not running
+
+- DNS server(s) primary for the records to be registered is not running
+
+- Preferred or alternate DNS servers are configured with wrong root hints
+
+- Parent DNS zone contains incorrect delegation to the child zone authoritative for the DNS records that failed registration
+
+
+
+USER ACTION
+
+
+Fix possible misconfiguration(s) specified above and initiate registration or deletion of
+the DNS records by running 'nltest.exe /dsregdns' from the command prompt on the domain
+controller or by restarting Net Logon service on the domain controller.
 .
 Language=Turkish
-Dynamic registration or deletion of one or more DNS records associated with DNS\n
-domain '%1' failed.  These records are used by other computers to locate this\n
-server as a domain controller (if the specified domain is an Active Directory\n
-domain) or as an LDAP server (if the specified domain is an application partition).\n\n
-%n%nPossible causes of failure include:\n\n
-%n- TCP/IP properties of the network connections of this computer contain wrong IP address(es) of the preferred and alternate DNS servers\n
-%n- Specified preferred and alternate DNS servers are not running\n
-%n- DNS server(s) primary for the records to be registered is not running\n
-%n- Preferred or alternate DNS servers are configured with wrong root hints\n
-%n- Parent DNS zone contains incorrect delegation to the child zone authoritative for the DNS records that failed registration\n\n
-%n%nUSER ACTION\n\n
-%nFix possible misconfiguration(s) specified above and initiate registration or deletion of\n
-the DNS records by running 'nltest.exe /dsregdns' from the command prompt or by restarting\n
-Net Logon service. Nltest.exe is available in the LiberNT Server Resource Kit CD.
+Dynamic registration or deletion of one or more DNS records associated with DNS
+domain '%1' failed.  These records are used by other computers to locate this
+server as a domain controller (if the specified domain is an Active Directory
+domain) or as an LDAP server (if the specified domain is an application partition).
+
+
+
+Possible causes of failure include:
+
+
+- TCP/IP properties of the network connections of this computer contain wrong IP address(es) of the preferred and alternate DNS servers
+
+- Specified preferred and alternate DNS servers are not running
+
+- DNS server(s) primary for the records to be registered is not running
+
+- Preferred or alternate DNS servers are configured with wrong root hints
+
+- Parent DNS zone contains incorrect delegation to the child zone authoritative for the DNS records that failed registration
+
+
+
+USER ACTION
+
+
+Fix possible misconfiguration(s) specified above and initiate registration or deletion of
+the DNS records by running 'nltest.exe /dsregdns' from the command prompt on the domain
+controller or by restarting Net Logon service on the domain controller.
 .
 Language=Chinese
 与 DNS 域 '%1' 关联的一个或多个 DNS 记录的动态注册或
@@ -43552,22 +45633,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonDynamicDnsFailure
 Language=English
-Dynamic registration or deregistration of one or more DNS records failed with the following error: %n%1
+Dynamic registration or deregistration of one or more DNS records failed with the following error: 
+%1
 .
 Language=Polish
 Nie można dynamiczne zarejestrować lub wyrejestrować co najmniej jednego rekordu DNS z powodu następującego błędu: %n%1
 .
 Language=Romanian
-Dynamic registration or deregistration of one or more DNS records failed with the following error: %n%1
+Dynamic registration or deregistration of one or more DNS records failed with the following error: 
+%1
 .
 Language=Russian
-Dynamic registration or deregistration of one or more DNS records failed with the following error: %n%1
+Dynamic registration or deregistration of one or more DNS records failed with the following error: 
+%1
 .
 Language=Spanish
-Dynamic registration or deregistration of one or more DNS records failed with the following error: %n%1
+Dynamic registration or deregistration of one or more DNS records failed with the following error: 
+%1
 .
 Language=Turkish
-Dynamic registration or deregistration of one or more DNS records failed with the following error: %n%1
+Dynamic registration or deregistration of one or more DNS records failed with the following error: 
+%1
 .
 Language=Chinese
 动态注册或注销一个或多个 DNS 记录失败，出现以下错误：%n%1
@@ -43581,7 +45667,7 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonRpcCallCancelled
 Language=English
-The session setup to the Windows NT or Windows 2000 Domain Controller %1 for the domain %2\n
+The session setup to the Windows Domain Controller %1 for the domain %2
 is not responsive.  The current RPC call from Netlogon on \\%3 to %1 has been cancelled.
 .
 Language=Polish
@@ -43589,19 +45675,19 @@ Ustawienie sesji kontrolera %1 domeny Windows NT lub Windows 2000 dla domeny %2\
 nie reaguje. Bieżące wywołanie RPC z usługi Netlogon na \\%3 do %1 zostało anulowane.
 .
 Language=Romanian
-The session setup to the Windows NT or Windows 2000 Domain Controller %1 for the domain %2\n
+The session setup to the Windows Domain Controller %1 for the domain %2
 is not responsive.  The current RPC call from Netlogon on \\%3 to %1 has been cancelled.
 .
 Language=Russian
-The session setup to the Windows NT or Windows 2000 Domain Controller %1 for the domain %2\n
+The session setup to the Windows Domain Controller %1 for the domain %2
 is not responsive.  The current RPC call from Netlogon on \\%3 to %1 has been cancelled.
 .
 Language=Spanish
-The session setup to the Windows NT or Windows 2000 Domain Controller %1 for the domain %2\n
+The session setup to the Windows Domain Controller %1 for the domain %2
 is not responsive.  The current RPC call from Netlogon on \\%3 to %1 has been cancelled.
 .
 Language=Turkish
-The session setup to the Windows NT or Windows 2000 Domain Controller %1 for the domain %2\n
+The session setup to the Windows Domain Controller %1 for the domain %2
 is not responsive.  The current RPC call from Netlogon on \\%3 to %1 has been cancelled.
 .
 Language=Chinese
@@ -43620,9 +45706,9 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonDcSiteCovered
 Language=English
-Site '%2' does not have any Domain Controllers for domain '%3'.\n
-Domain Controllers in site '%1' have been automatically\n
-selected to cover site '%2' for domain '%3' based on configured\n
+Site '%2' does not have any Domain Controllers for domain '%3'.
+Domain Controllers in site '%1' have been automatically
+selected to cover site '%2' for domain '%3' based on configured
 Directory Server replication costs.
 .
 Language=Polish
@@ -43632,27 +45718,27 @@ wybrany do obsługi lokacji '%2' dla domeny '%3' na podstawie\n
 skonfigurowanych kosztów replikacji Serwera katalogów.
 .
 Language=Romanian
-Site '%2' does not have any Domain Controllers for domain '%3'.\n
-Domain Controllers in site '%1' have been automatically\n
-selected to cover site '%2' for domain '%3' based on configured\n
+Site '%2' does not have any Domain Controllers for domain '%3'.
+Domain Controllers in site '%1' have been automatically
+selected to cover site '%2' for domain '%3' based on configured
 Directory Server replication costs.
 .
 Language=Russian
-Site '%2' does not have any Domain Controllers for domain '%3'.\n
-Domain Controllers in site '%1' have been automatically\n
-selected to cover site '%2' for domain '%3' based on configured\n
+Site '%2' does not have any Domain Controllers for domain '%3'.
+Domain Controllers in site '%1' have been automatically
+selected to cover site '%2' for domain '%3' based on configured
 Directory Server replication costs.
 .
 Language=Spanish
-Site '%2' does not have any Domain Controllers for domain '%3'.\n
-Domain Controllers in site '%1' have been automatically\n
-selected to cover site '%2' for domain '%3' based on configured\n
+Site '%2' does not have any Domain Controllers for domain '%3'.
+Domain Controllers in site '%1' have been automatically
+selected to cover site '%2' for domain '%3' based on configured
 Directory Server replication costs.
 .
 Language=Turkish
-Site '%2' does not have any Domain Controllers for domain '%3'.\n
-Domain Controllers in site '%1' have been automatically\n
-selected to cover site '%2' for domain '%3' based on configured\n
+Site '%2' does not have any Domain Controllers for domain '%3'.
+Domain Controllers in site '%1' have been automatically
+selected to cover site '%2' for domain '%3' based on configured
 Directory Server replication costs.
 .
 Language=Chinese
@@ -43708,9 +45794,9 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonGcSiteCovered
 Language=English
-Site '%2' does not have any Global Catalog servers for forest '%3'.\n
-Global Catalog servers in site '%1' have been automatically\n
-selected to cover site '%2' for forest '%3' based on configured\n
+Site '%2' does not have any Global Catalog servers for forest '%3'.
+Global Catalog servers in site '%1' have been automatically
+selected to cover site '%2' for forest '%3' based on configured
 Directory Server replication costs.
 .
 Language=Polish
@@ -43720,27 +45806,27 @@ wybrane do obsługi lokacji '%2' dla lasu '%3' na podstawie skonfigurowanych\n
 kosztów replikacji Serwera katalogów.
 .
 Language=Romanian
-Site '%2' does not have any Global Catalog servers for forest '%3'.\n
-Global Catalog servers in site '%1' have been automatically\n
-selected to cover site '%2' for forest '%3' based on configured\n
+Site '%2' does not have any Global Catalog servers for forest '%3'.
+Global Catalog servers in site '%1' have been automatically
+selected to cover site '%2' for forest '%3' based on configured
 Directory Server replication costs.
 .
 Language=Russian
-Site '%2' does not have any Global Catalog servers for forest '%3'.\n
-Global Catalog servers in site '%1' have been automatically\n
-selected to cover site '%2' for forest '%3' based on configured\n
+Site '%2' does not have any Global Catalog servers for forest '%3'.
+Global Catalog servers in site '%1' have been automatically
+selected to cover site '%2' for forest '%3' based on configured
 Directory Server replication costs.
 .
 Language=Spanish
-Site '%2' does not have any Global Catalog servers for forest '%3'.\n
-Global Catalog servers in site '%1' have been automatically\n
-selected to cover site '%2' for forest '%3' based on configured\n
+Site '%2' does not have any Global Catalog servers for forest '%3'.
+Global Catalog servers in site '%1' have been automatically
+selected to cover site '%2' for forest '%3' based on configured
 Directory Server replication costs.
 .
 Language=Turkish
-Site '%2' does not have any Global Catalog servers for forest '%3'.\n
-Global Catalog servers in site '%1' have been automatically\n
-selected to cover site '%2' for forest '%3' based on configured\n
+Site '%2' does not have any Global Catalog servers for forest '%3'.
+Global Catalog servers in site '%1' have been automatically
+selected to cover site '%2' for forest '%3' based on configured
 Directory Server replication costs.
 .
 Language=Chinese
@@ -43796,9 +45882,10 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonFailedSpnUpdate
 Language=English
-Attempt to update HOST Service Principal Names (SPNs) of the computer\n
-object in Active Directory failed. The updated values were '%1' and '%2'.\n
-The following error occurred: %n%3
+Attempt to update HOST Service Principal Names (SPNs) of the computer
+object in Active Directory failed. The updated values were '%1' and '%2'.
+The following error occurred: 
+%3
 .
 Language=Polish
 Próba aktualizacji nazw głównych usługi (SPN) HOST obiektu\n
@@ -43806,24 +45893,28 @@ komputera w usłudze Active Directory nie udała się. Zaktualizowanymi wartośc
 Wystąpił następujący błąd: %n%3
 .
 Language=Romanian
-Attempt to update HOST Service Principal Names (SPNs) of the computer\n
-object in Active Directory failed. The updated values were '%1' and '%2'.\n
-The following error occurred: %n%3
+Attempt to update HOST Service Principal Names (SPNs) of the computer
+object in Active Directory failed. The updated values were '%1' and '%2'.
+The following error occurred: 
+%3
 .
 Language=Russian
-Attempt to update HOST Service Principal Names (SPNs) of the computer\n
-object in Active Directory failed. The updated values were '%1' and '%2'.\n
-The following error occurred: %n%3
+Attempt to update HOST Service Principal Names (SPNs) of the computer
+object in Active Directory failed. The updated values were '%1' and '%2'.
+The following error occurred: 
+%3
 .
 Language=Spanish
-Attempt to update HOST Service Principal Names (SPNs) of the computer\n
-object in Active Directory failed. The updated values were '%1' and '%2'.\n
-The following error occurred: %n%3
+Attempt to update HOST Service Principal Names (SPNs) of the computer
+object in Active Directory failed. The updated values were '%1' and '%2'.
+The following error occurred: 
+%3
 .
 Language=Turkish
-Attempt to update HOST Service Principal Names (SPNs) of the computer\n
-object in Active Directory failed. The updated values were '%1' and '%2'.\n
-The following error occurred: %n%3
+Attempt to update HOST Service Principal Names (SPNs) of the computer
+object in Active Directory failed. The updated values were '%1' and '%2'.
+The following error occurred: 
+%3
 .
 Language=Chinese
 尝试更新 Active Directory 中计算机对象的 HOST 服务主体名称（SPN）失败。
@@ -43845,9 +45936,10 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonFailedDnsHostNameUpdate
 Language=English
-Attempt to update DNS Host Name of the computer object\n
-in Active Directory failed. The updated value was '%1'.\n
-The following error occurred: %n%2
+Attempt to update DNS Host Name of the computer object
+in Active Directory failed. The updated value was '%1'.
+The following error occurred: 
+%2
 .
 Language=Polish
 Próba aktualizacji nazwy hosta DNS obiektu komputera\n
@@ -43855,24 +45947,28 @@ w usłudze Active Directory nie udała się. Zaktualizowaną wartością było '
 Wystąpił następujący błąd: %n%2
 .
 Language=Romanian
-Attempt to update DNS Host Name of the computer object\n
-in Active Directory failed. The updated value was '%1'.\n
-The following error occurred: %n%2
+Attempt to update DNS Host Name of the computer object
+in Active Directory failed. The updated value was '%1'.
+The following error occurred: 
+%2
 .
 Language=Russian
-Attempt to update DNS Host Name of the computer object\n
-in Active Directory failed. The updated value was '%1'.\n
-The following error occurred: %n%2
+Attempt to update DNS Host Name of the computer object
+in Active Directory failed. The updated value was '%1'.
+The following error occurred: 
+%2
 .
 Language=Spanish
-Attempt to update DNS Host Name of the computer object\n
-in Active Directory failed. The updated value was '%1'.\n
-The following error occurred: %n%2
+Attempt to update DNS Host Name of the computer object
+in Active Directory failed. The updated value was '%1'.
+The following error occurred: 
+%2
 .
 Language=Turkish
-Attempt to update DNS Host Name of the computer object\n
-in Active Directory failed. The updated value was '%1'.\n
-The following error occurred: %n%2
+Attempt to update DNS Host Name of the computer object
+in Active Directory failed. The updated value was '%1'.
+The following error occurred: 
+%2
 .
 Language=Chinese
 尝试更新 Active Directory 中计算机对象的 DNS 主机名失败。
@@ -43894,11 +45990,12 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonAuthNoUplevelDomainController
 Language=English
-No suitable Domain Controller is available for domain %1.\n
-An NT4 or older domain controller is available but it cannot\n
-be used for authentication purposes in the Windows 2000 or newer\n
-domain that this computer is a member of.\n
-The following error occurred:%n%2
+No suitable Domain Controller is available for domain %1.
+An NT4 or older domain controller is available but it cannot
+be used for authentication purposes in the Windows 2000 or newer
+domain that this computer is a member of.
+The following error occurred:
+%2
 .
 Language=Polish
 Brak odpowiedniego kontrolera domeny dostępnego dla domeny %1.\n
@@ -43908,32 +46005,36 @@ Windows 2000 lub nowszego, której członkiem jest ten komputer.\n
 Wystąpił następujący błąd:%n%2
 .
 Language=Romanian
-No suitable Domain Controller is available for domain %1.\n
-An NT4 or older domain controller is available but it cannot\n
-be used for authentication purposes in the Windows 2000 or newer\n
-domain that this computer is a member of.\n
-The following error occurred:%n%2
+No suitable Domain Controller is available for domain %1.
+An NT4 or older domain controller is available but it cannot
+be used for authentication purposes in the Windows 2000 or newer
+domain that this computer is a member of.
+The following error occurred:
+%2
 .
 Language=Russian
-No suitable Domain Controller is available for domain %1.\n
-An NT4 or older domain controller is available but it cannot\n
-be used for authentication purposes in the Windows 2000 or newer\n
-domain that this computer is a member of.\n
-The following error occurred:%n%2
+No suitable Domain Controller is available for domain %1.
+An NT4 or older domain controller is available but it cannot
+be used for authentication purposes in the Windows 2000 or newer
+domain that this computer is a member of.
+The following error occurred:
+%2
 .
 Language=Spanish
-No suitable Domain Controller is available for domain %1.\n
-An NT4 or older domain controller is available but it cannot\n
-be used for authentication purposes in the Windows 2000 or newer\n
-domain that this computer is a member of.\n
-The following error occurred:%n%2
+No suitable Domain Controller is available for domain %1.
+An NT4 or older domain controller is available but it cannot
+be used for authentication purposes in the Windows 2000 or newer
+domain that this computer is a member of.
+The following error occurred:
+%2
 .
 Language=Turkish
-No suitable Domain Controller is available for domain %1.\n
-An NT4 or older domain controller is available but it cannot\n
-be used for authentication purposes in the Windows 2000 or newer\n
-domain that this computer is a member of.\n
-The following error occurred:%n%2
+No suitable Domain Controller is available for domain %1.
+An NT4 or older domain controller is available but it cannot
+be used for authentication purposes in the Windows 2000 or newer
+domain that this computer is a member of.
+The following error occurred:
+%2
 .
 Language=Chinese
 域 %1 没有可用的合适域控制器。
@@ -43959,11 +46060,12 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonAuthDomainDowngraded
 Language=English
-The domain of this computer, %1 has been downgraded from Windows 2000\n
-or newer to Windows NT4 or older. The computer cannot function properly\n
-in this case for authentication purposes. This computer needs to rejoin\n
-the domain.\n
-The following error occurred:%n%2
+The domain of this computer, %1 has been downgraded from Windows 2000
+or newer to Windows NT4 or older. The computer cannot function properly
+in this case for authentication purposes. This computer needs to rejoin
+the domain.
+The following error occurred:
+%2
 .
 Language=Polish
 Domena tego komputera, %1, została obniżona z systemu Windows 2000\n
@@ -43973,32 +46075,36 @@ przyłączenie tego komputera do domeny.\n
 Wystąpił następujący błąd:%n%2
 .
 Language=Romanian
-The domain of this computer, %1 has been downgraded from Windows 2000\n
-or newer to Windows NT4 or older. The computer cannot function properly\n
-in this case for authentication purposes. This computer needs to rejoin\n
-the domain.\n
-The following error occurred:%n%2
+The domain of this computer, %1 has been downgraded from Windows 2000
+or newer to Windows NT4 or older. The computer cannot function properly
+in this case for authentication purposes. This computer needs to rejoin
+the domain.
+The following error occurred:
+%2
 .
 Language=Russian
-The domain of this computer, %1 has been downgraded from Windows 2000\n
-or newer to Windows NT4 or older. The computer cannot function properly\n
-in this case for authentication purposes. This computer needs to rejoin\n
-the domain.\n
-The following error occurred:%n%2
+The domain of this computer, %1 has been downgraded from Windows 2000
+or newer to Windows NT4 or older. The computer cannot function properly
+in this case for authentication purposes. This computer needs to rejoin
+the domain.
+The following error occurred:
+%2
 .
 Language=Spanish
-The domain of this computer, %1 has been downgraded from Windows 2000\n
-or newer to Windows NT4 or older. The computer cannot function properly\n
-in this case for authentication purposes. This computer needs to rejoin\n
-the domain.\n
-The following error occurred:%n%2
+The domain of this computer, %1 has been downgraded from Windows 2000
+or newer to Windows NT4 or older. The computer cannot function properly
+in this case for authentication purposes. This computer needs to rejoin
+the domain.
+The following error occurred:
+%2
 .
 Language=Turkish
-The domain of this computer, %1 has been downgraded from Windows 2000\n
-or newer to Windows NT4 or older. The computer cannot function properly\n
-in this case for authentication purposes. This computer needs to rejoin\n
-the domain.\n
-The following error occurred:%n%2
+The domain of this computer, %1 has been downgraded from Windows 2000
+or newer to Windows NT4 or older. The computer cannot function properly
+in this case for authentication purposes. This computer needs to rejoin
+the domain.
+The following error occurred:
+%2
 .
 Language=Chinese
 此计算机所在的域 %1 已从 Windows 2000 或更高版本降级为 Windows NT4 或更早版本。
@@ -44024,9 +46130,9 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonNdncSiteCovered
 Language=English
-Site '%2' does not have any LDAP servers for non-domain NC '%3'.\n
-LDAP servers in site '%1' have been automatically selected to\n
-cover site '%2' for non-domain NC '%3' based on configured\n
+Site '%2' does not have any LDAP servers for non-domain NC '%3'.
+LDAP servers in site '%1' have been automatically selected to
+cover site '%2' for non-domain NC '%3' based on configured
 Directory Server replication costs.
 .
 Language=Polish
@@ -44036,27 +46142,27 @@ obejmowania lokacji '%2' dla NC niedomeny '%3' w oparciu\n
 o koszty replikacji skonfigurowanego serwera katalogu.
 .
 Language=Romanian
-Site '%2' does not have any LDAP servers for non-domain NC '%3'.\n
-LDAP servers in site '%1' have been automatically selected to\n
-cover site '%2' for non-domain NC '%3' based on configured\n
+Site '%2' does not have any LDAP servers for non-domain NC '%3'.
+LDAP servers in site '%1' have been automatically selected to
+cover site '%2' for non-domain NC '%3' based on configured
 Directory Server replication costs.
 .
 Language=Russian
-Site '%2' does not have any LDAP servers for non-domain NC '%3'.\n
-LDAP servers in site '%1' have been automatically selected to\n
-cover site '%2' for non-domain NC '%3' based on configured\n
+Site '%2' does not have any LDAP servers for non-domain NC '%3'.
+LDAP servers in site '%1' have been automatically selected to
+cover site '%2' for non-domain NC '%3' based on configured
 Directory Server replication costs.
 .
 Language=Spanish
-Site '%2' does not have any LDAP servers for non-domain NC '%3'.\n
-LDAP servers in site '%1' have been automatically selected to\n
-cover site '%2' for non-domain NC '%3' based on configured\n
+Site '%2' does not have any LDAP servers for non-domain NC '%3'.
+LDAP servers in site '%1' have been automatically selected to
+cover site '%2' for non-domain NC '%3' based on configured
 Directory Server replication costs.
 .
 Language=Turkish
-Site '%2' does not have any LDAP servers for non-domain NC '%3'.\n
-LDAP servers in site '%1' have been automatically selected to\n
-cover site '%2' for non-domain NC '%3' based on configured\n
+Site '%2' does not have any LDAP servers for non-domain NC '%3'.
+LDAP servers in site '%1' have been automatically selected to
+cover site '%2' for non-domain NC '%3' based on configured
 Directory Server replication costs.
 .
 Language=Chinese
@@ -44108,11 +46214,11 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonDcOldSiteCovered
 Language=English
-Site '%2' is no longer manually configured in the registry as\n
-covered by this Domain Controller for domain '%3'. As a result,\n
-site '%2' does not have any Domain Controllers for domain '%3'.\n
-Domain Controllers in site '%1' have been automatically\n
-selected to cover site '%2' for domain '%3' based on configured\n
+Site '%2' is no longer manually configured in the registry as
+covered by this Domain Controller for domain '%3'. As a result,
+site '%2' does not have any Domain Controllers for domain '%3'.
+Domain Controllers in site '%1' have been automatically
+selected to cover site '%2' for domain '%3' based on configured
 Directory Server replication costs.
 .
 Language=Polish
@@ -44124,35 +46230,35 @@ wybrane do obejmowania lokacji '%2' dla domeny '%3' w oparciu\n
 o koszty replikacji skonfigurowanego serwera katalogu.
 .
 Language=Romanian
-Site '%2' is no longer manually configured in the registry as\n
-covered by this Domain Controller for domain '%3'. As a result,\n
-site '%2' does not have any Domain Controllers for domain '%3'.\n
-Domain Controllers in site '%1' have been automatically\n
-selected to cover site '%2' for domain '%3' based on configured\n
+Site '%2' is no longer manually configured in the registry as
+covered by this Domain Controller for domain '%3'. As a result,
+site '%2' does not have any Domain Controllers for domain '%3'.
+Domain Controllers in site '%1' have been automatically
+selected to cover site '%2' for domain '%3' based on configured
 Directory Server replication costs.
 .
 Language=Russian
-Site '%2' is no longer manually configured in the registry as\n
-covered by this Domain Controller for domain '%3'. As a result,\n
-site '%2' does not have any Domain Controllers for domain '%3'.\n
-Domain Controllers in site '%1' have been automatically\n
-selected to cover site '%2' for domain '%3' based on configured\n
+Site '%2' is no longer manually configured in the registry as
+covered by this Domain Controller for domain '%3'. As a result,
+site '%2' does not have any Domain Controllers for domain '%3'.
+Domain Controllers in site '%1' have been automatically
+selected to cover site '%2' for domain '%3' based on configured
 Directory Server replication costs.
 .
 Language=Spanish
-Site '%2' is no longer manually configured in the registry as\n
-covered by this Domain Controller for domain '%3'. As a result,\n
-site '%2' does not have any Domain Controllers for domain '%3'.\n
-Domain Controllers in site '%1' have been automatically\n
-selected to cover site '%2' for domain '%3' based on configured\n
+Site '%2' is no longer manually configured in the registry as
+covered by this Domain Controller for domain '%3'. As a result,
+site '%2' does not have any Domain Controllers for domain '%3'.
+Domain Controllers in site '%1' have been automatically
+selected to cover site '%2' for domain '%3' based on configured
 Directory Server replication costs.
 .
 Language=Turkish
-Site '%2' is no longer manually configured in the registry as\n
-covered by this Domain Controller for domain '%3'. As a result,\n
-site '%2' does not have any Domain Controllers for domain '%3'.\n
-Domain Controllers in site '%1' have been automatically\n
-selected to cover site '%2' for domain '%3' based on configured\n
+Site '%2' is no longer manually configured in the registry as
+covered by this Domain Controller for domain '%3'. As a result,
+site '%2' does not have any Domain Controllers for domain '%3'.
+Domain Controllers in site '%1' have been automatically
+selected to cover site '%2' for domain '%3' based on configured
 Directory Server replication costs.
 .
 Language=Chinese
@@ -44179,8 +46285,8 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonDcSiteNotCoveredAuto
 Language=English
-This Domain Controller no longer automatically covers site '%1' for domain '%2'.\n
-However, site '%1' is still (manually) covered by this Domain Controller for\n
+This Domain Controller no longer automatically covers site '%1' for domain '%2'.
+However, site '%1' is still (manually) covered by this Domain Controller for
 domain '%2' since this site has been manually configured in the registry.
 .
 Language=Polish
@@ -44189,23 +46295,23 @@ Lokacja '%1' jest jednak nadal (ręcznie) objęta tym kontrolerem domeny dla\n
 domeny '%2' ponieważ tę lokację skonfigurowano ręcznie w rejestrze.
 .
 Language=Romanian
-This Domain Controller no longer automatically covers site '%1' for domain '%2'.\n
-However, site '%1' is still (manually) covered by this Domain Controller for\n
+This Domain Controller no longer automatically covers site '%1' for domain '%2'.
+However, site '%1' is still (manually) covered by this Domain Controller for
 domain '%2' since this site has been manually configured in the registry.
 .
 Language=Russian
-This Domain Controller no longer automatically covers site '%1' for domain '%2'.\n
-However, site '%1' is still (manually) covered by this Domain Controller for\n
+This Domain Controller no longer automatically covers site '%1' for domain '%2'.
+However, site '%1' is still (manually) covered by this Domain Controller for
 domain '%2' since this site has been manually configured in the registry.
 .
 Language=Spanish
-This Domain Controller no longer automatically covers site '%1' for domain '%2'.\n
-However, site '%1' is still (manually) covered by this Domain Controller for\n
+This Domain Controller no longer automatically covers site '%1' for domain '%2'.
+However, site '%1' is still (manually) covered by this Domain Controller for
 domain '%2' since this site has been manually configured in the registry.
 .
 Language=Turkish
-This Domain Controller no longer automatically covers site '%1' for domain '%2'.\n
-However, site '%1' is still (manually) covered by this Domain Controller for\n
+This Domain Controller no longer automatically covers site '%1' for domain '%2'.
+However, site '%1' is still (manually) covered by this Domain Controller for
 domain '%2' since this site has been manually configured in the registry.
 .
 Language=Chinese
@@ -44228,11 +46334,11 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonGcOldSiteCovered
 Language=English
-Site '%2' is no longer manually configured in the registry as\n
-covered by this Global Catalog server for forest '%3'. As a result,\n
-site '%2' does not have any Global Catalog servers for forest '%3'.\n
-Global Catalog servers in site '%1' have been automatically\n
-selected to cover site '%2' for forest '%3' based on configured\n
+Site '%2' is no longer manually configured in the registry as
+covered by this Global Catalog server for forest '%3'. As a result,
+site '%2' does not have any Global Catalog servers for forest '%3'.
+Global Catalog servers in site '%1' have been automatically
+selected to cover site '%2' for forest '%3' based on configured
 Directory Server replication costs.
 .
 Language=Polish
@@ -44244,35 +46350,35 @@ wybrane do obejmowania lokacji '%2' dla lasu '%3' w oparciu\n
 o koszty replikacji skonfigurowanego serwera katalogu.
 .
 Language=Romanian
-Site '%2' is no longer manually configured in the registry as\n
-covered by this Global Catalog server for forest '%3'. As a result,\n
-site '%2' does not have any Global Catalog servers for forest '%3'.\n
-Global Catalog servers in site '%1' have been automatically\n
-selected to cover site '%2' for forest '%3' based on configured\n
+Site '%2' is no longer manually configured in the registry as
+covered by this Global Catalog server for forest '%3'. As a result,
+site '%2' does not have any Global Catalog servers for forest '%3'.
+Global Catalog servers in site '%1' have been automatically
+selected to cover site '%2' for forest '%3' based on configured
 Directory Server replication costs.
 .
 Language=Russian
-Site '%2' is no longer manually configured in the registry as\n
-covered by this Global Catalog server for forest '%3'. As a result,\n
-site '%2' does not have any Global Catalog servers for forest '%3'.\n
-Global Catalog servers in site '%1' have been automatically\n
-selected to cover site '%2' for forest '%3' based on configured\n
+Site '%2' is no longer manually configured in the registry as
+covered by this Global Catalog server for forest '%3'. As a result,
+site '%2' does not have any Global Catalog servers for forest '%3'.
+Global Catalog servers in site '%1' have been automatically
+selected to cover site '%2' for forest '%3' based on configured
 Directory Server replication costs.
 .
 Language=Spanish
-Site '%2' is no longer manually configured in the registry as\n
-covered by this Global Catalog server for forest '%3'. As a result,\n
-site '%2' does not have any Global Catalog servers for forest '%3'.\n
-Global Catalog servers in site '%1' have been automatically\n
-selected to cover site '%2' for forest '%3' based on configured\n
+Site '%2' is no longer manually configured in the registry as
+covered by this Global Catalog server for forest '%3'. As a result,
+site '%2' does not have any Global Catalog servers for forest '%3'.
+Global Catalog servers in site '%1' have been automatically
+selected to cover site '%2' for forest '%3' based on configured
 Directory Server replication costs.
 .
 Language=Turkish
-Site '%2' is no longer manually configured in the registry as\n
-covered by this Global Catalog server for forest '%3'. As a result,\n
-site '%2' does not have any Global Catalog servers for forest '%3'.\n
-Global Catalog servers in site '%1' have been automatically\n
-selected to cover site '%2' for forest '%3' based on configured\n
+Site '%2' is no longer manually configured in the registry as
+covered by this Global Catalog server for forest '%3'. As a result,
+site '%2' does not have any Global Catalog servers for forest '%3'.
+Global Catalog servers in site '%1' have been automatically
+selected to cover site '%2' for forest '%3' based on configured
 Directory Server replication costs.
 .
 Language=Chinese
@@ -44299,8 +46405,8 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonGcSiteNotCoveredAuto
 Language=English
-This Global Catalog server no longer automatically covers site '%1' for forest '%2'.\n
-However, site '%1' is still (manually) covered by this Global catalog for\n
+This Global Catalog server no longer automatically covers site '%1' for forest '%2'.
+However, site '%1' is still (manually) covered by this Global catalog for
 forest '%2' since this site has been manually configured in the registry.
 .
 Language=Polish
@@ -44309,23 +46415,23 @@ Lokacja '%1' jest jednak nadal (ręcznie) objęta tym Wykazem globalnym dla\n
 lasu '%2' ponieważ tę lokację skonfigurowano ręcznie w rejestrze.
 .
 Language=Romanian
-This Global Catalog server no longer automatically covers site '%1' for forest '%2'.\n
-However, site '%1' is still (manually) covered by this Global catalog for\n
+This Global Catalog server no longer automatically covers site '%1' for forest '%2'.
+However, site '%1' is still (manually) covered by this Global catalog for
 forest '%2' since this site has been manually configured in the registry.
 .
 Language=Russian
-This Global Catalog server no longer automatically covers site '%1' for forest '%2'.\n
-However, site '%1' is still (manually) covered by this Global catalog for\n
+This Global Catalog server no longer automatically covers site '%1' for forest '%2'.
+However, site '%1' is still (manually) covered by this Global catalog for
 forest '%2' since this site has been manually configured in the registry.
 .
 Language=Spanish
-This Global Catalog server no longer automatically covers site '%1' for forest '%2'.\n
-However, site '%1' is still (manually) covered by this Global catalog for\n
+This Global Catalog server no longer automatically covers site '%1' for forest '%2'.
+However, site '%1' is still (manually) covered by this Global catalog for
 forest '%2' since this site has been manually configured in the registry.
 .
 Language=Turkish
-This Global Catalog server no longer automatically covers site '%1' for forest '%2'.\n
-However, site '%1' is still (manually) covered by this Global catalog for\n
+This Global Catalog server no longer automatically covers site '%1' for forest '%2'.
+However, site '%1' is still (manually) covered by this Global catalog for
 forest '%2' since this site has been manually configured in the registry.
 .
 Language=Chinese
@@ -44344,11 +46450,11 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonNdncOldSiteCovered
 Language=English
-Site '%2' is no longer manually configured in the registry as\n
-covered by this LDAP server for non-domain NC '%3'. As a result,\n
-site '%2' does not have any LDAP servers for non-domain NC '%3'.\n
-LDAP servers in site '%1' have been automatically\n
-selected to cover site '%2' for non-domain NC '%3' based on\n
+Site '%2' is no longer manually configured in the registry as
+covered by this LDAP server for non-domain NC '%3'. As a result,
+site '%2' does not have any LDAP servers for non-domain NC '%3'.
+LDAP servers in site '%1' have been automatically
+selected to cover site '%2' for non-domain NC '%3' based on
 configured Directory Server replication costs.
 .
 Language=Polish
@@ -44360,35 +46466,35 @@ wybrane do obejmowania lokacji '%2' dla NC niedomeny '%3' w oparciu\n
 o koszty replikacji skonfigurowanego serwera katalogu.
 .
 Language=Romanian
-Site '%2' is no longer manually configured in the registry as\n
-covered by this LDAP server for non-domain NC '%3'. As a result,\n
-site '%2' does not have any LDAP servers for non-domain NC '%3'.\n
-LDAP servers in site '%1' have been automatically\n
-selected to cover site '%2' for non-domain NC '%3' based on\n
+Site '%2' is no longer manually configured in the registry as
+covered by this LDAP server for non-domain NC '%3'. As a result,
+site '%2' does not have any LDAP servers for non-domain NC '%3'.
+LDAP servers in site '%1' have been automatically
+selected to cover site '%2' for non-domain NC '%3' based on
 configured Directory Server replication costs.
 .
 Language=Russian
-Site '%2' is no longer manually configured in the registry as\n
-covered by this LDAP server for non-domain NC '%3'. As a result,\n
-site '%2' does not have any LDAP servers for non-domain NC '%3'.\n
-LDAP servers in site '%1' have been automatically\n
-selected to cover site '%2' for non-domain NC '%3' based on\n
+Site '%2' is no longer manually configured in the registry as
+covered by this LDAP server for non-domain NC '%3'. As a result,
+site '%2' does not have any LDAP servers for non-domain NC '%3'.
+LDAP servers in site '%1' have been automatically
+selected to cover site '%2' for non-domain NC '%3' based on
 configured Directory Server replication costs.
 .
 Language=Spanish
-Site '%2' is no longer manually configured in the registry as\n
-covered by this LDAP server for non-domain NC '%3'. As a result,\n
-site '%2' does not have any LDAP servers for non-domain NC '%3'.\n
-LDAP servers in site '%1' have been automatically\n
-selected to cover site '%2' for non-domain NC '%3' based on\n
+Site '%2' is no longer manually configured in the registry as
+covered by this LDAP server for non-domain NC '%3'. As a result,
+site '%2' does not have any LDAP servers for non-domain NC '%3'.
+LDAP servers in site '%1' have been automatically
+selected to cover site '%2' for non-domain NC '%3' based on
 configured Directory Server replication costs.
 .
 Language=Turkish
-Site '%2' is no longer manually configured in the registry as\n
-covered by this LDAP server for non-domain NC '%3'. As a result,\n
-site '%2' does not have any LDAP servers for non-domain NC '%3'.\n
-LDAP servers in site '%1' have been automatically\n
-selected to cover site '%2' for non-domain NC '%3' based on\n
+Site '%2' is no longer manually configured in the registry as
+covered by this LDAP server for non-domain NC '%3'. As a result,
+site '%2' does not have any LDAP servers for non-domain NC '%3'.
+LDAP servers in site '%1' have been automatically
+selected to cover site '%2' for non-domain NC '%3' based on
 configured Directory Server replication costs.
 .
 Language=Chinese
@@ -44411,8 +46517,8 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonNdncSiteNotCoveredAuto
 Language=English
-This LDAP server no longer automatically covers site '%1' for non-domain NC '%2'.\n
-However, site '%1' is still (manually) covered by this LDAP server for\n
+This LDAP server no longer automatically covers site '%1' for non-domain NC '%2'.
+However, site '%1' is still (manually) covered by this LDAP server for
 non-domain NC '%2' since this site has been manually configured in the registry.
 .
 Language=Polish
@@ -44421,23 +46527,23 @@ Lokacjia '%1' jest jednak nadal (ręcznie) obejmowana przez ten serwer LDAP dla\
 NC '%2' nie należącego do domeny, ponieważ lokację tę skonfigurowano ręcznie w rejestrze.
 .
 Language=Romanian
-This LDAP server no longer automatically covers site '%1' for non-domain NC '%2'.\n
-However, site '%1' is still (manually) covered by this LDAP server for\n
+This LDAP server no longer automatically covers site '%1' for non-domain NC '%2'.
+However, site '%1' is still (manually) covered by this LDAP server for
 non-domain NC '%2' since this site has been manually configured in the registry.
 .
 Language=Russian
-This LDAP server no longer automatically covers site '%1' for non-domain NC '%2'.\n
-However, site '%1' is still (manually) covered by this LDAP server for\n
+This LDAP server no longer automatically covers site '%1' for non-domain NC '%2'.
+However, site '%1' is still (manually) covered by this LDAP server for
 non-domain NC '%2' since this site has been manually configured in the registry.
 .
 Language=Spanish
-This LDAP server no longer automatically covers site '%1' for non-domain NC '%2'.\n
-However, site '%1' is still (manually) covered by this LDAP server for\n
+This LDAP server no longer automatically covers site '%1' for non-domain NC '%2'.
+However, site '%1' is still (manually) covered by this LDAP server for
 non-domain NC '%2' since this site has been manually configured in the registry.
 .
 Language=Turkish
-This LDAP server no longer automatically covers site '%1' for non-domain NC '%2'.\n
-However, site '%1' is still (manually) covered by this LDAP server for\n
+This LDAP server no longer automatically covers site '%1' for non-domain NC '%2'.
+However, site '%1' is still (manually) covered by this LDAP server for
 non-domain NC '%2' since this site has been manually configured in the registry.
 .
 Language=Chinese
@@ -44456,11 +46562,11 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonSpnMultipleSamAccountNames
 Language=English
-Attempt to update DnsHostName and HOST Service Principal Name (SPN) attributes\n
-of the computer object in Active Directory failed because the Domain Controller\n
-'%1' had more than one account with the name '%2' corresponding to this computer.\n
-Not having SPNs registered may result in authentication failures for this computer.\n
-Contact your domain administrator who may need to manually resolve the account name\n
+Attempt to update DnsHostName and HOST Service Principal Name (SPN) attributes
+of the computer object in Active Directory failed because the Domain Controller
+'%1' had more than one account with the name '%2' corresponding to this computer.
+Not having SPNs registered may result in authentication failures for this computer.
+Contact your domain administrator who may need to manually resolve the account name
 collision.
 .
 Language=Polish
@@ -44472,35 +46578,35 @@ Skontaktuj się z administratorem domeny, który być może będzie musiał ręc
 rozwiązać kolizję nazw kont.
 .
 Language=Romanian
-Attempt to update DnsHostName and HOST Service Principal Name (SPN) attributes\n
-of the computer object in Active Directory failed because the Domain Controller\n
-'%1' had more than one account with the name '%2' corresponding to this computer.\n
-Not having SPNs registered may result in authentication failures for this computer.\n
-Contact your domain administrator who may need to manually resolve the account name\n
+Attempt to update DnsHostName and HOST Service Principal Name (SPN) attributes
+of the computer object in Active Directory failed because the Domain Controller
+'%1' had more than one account with the name '%2' corresponding to this computer.
+Not having SPNs registered may result in authentication failures for this computer.
+Contact your domain administrator who may need to manually resolve the account name
 collision.
 .
 Language=Russian
-Attempt to update DnsHostName and HOST Service Principal Name (SPN) attributes\n
-of the computer object in Active Directory failed because the Domain Controller\n
-'%1' had more than one account with the name '%2' corresponding to this computer.\n
-Not having SPNs registered may result in authentication failures for this computer.\n
-Contact your domain administrator who may need to manually resolve the account name\n
+Attempt to update DnsHostName and HOST Service Principal Name (SPN) attributes
+of the computer object in Active Directory failed because the Domain Controller
+'%1' had more than one account with the name '%2' corresponding to this computer.
+Not having SPNs registered may result in authentication failures for this computer.
+Contact your domain administrator who may need to manually resolve the account name
 collision.
 .
 Language=Spanish
-Attempt to update DnsHostName and HOST Service Principal Name (SPN) attributes\n
-of the computer object in Active Directory failed because the Domain Controller\n
-'%1' had more than one account with the name '%2' corresponding to this computer.\n
-Not having SPNs registered may result in authentication failures for this computer.\n
-Contact your domain administrator who may need to manually resolve the account name\n
+Attempt to update DnsHostName and HOST Service Principal Name (SPN) attributes
+of the computer object in Active Directory failed because the Domain Controller
+'%1' had more than one account with the name '%2' corresponding to this computer.
+Not having SPNs registered may result in authentication failures for this computer.
+Contact your domain administrator who may need to manually resolve the account name
 collision.
 .
 Language=Turkish
-Attempt to update DnsHostName and HOST Service Principal Name (SPN) attributes\n
-of the computer object in Active Directory failed because the Domain Controller\n
-'%1' had more than one account with the name '%2' corresponding to this computer.\n
-Not having SPNs registered may result in authentication failures for this computer.\n
-Contact your domain administrator who may need to manually resolve the account name\n
+Attempt to update DnsHostName and HOST Service Principal Name (SPN) attributes
+of the computer object in Active Directory failed because the Domain Controller
+'%1' had more than one account with the name '%2' corresponding to this computer.
+Not having SPNs registered may result in authentication failures for this computer.
+Contact your domain administrator who may need to manually resolve the account name
 collision.
 .
 Language=Chinese
@@ -44523,12 +46629,13 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonSpnCrackNamesFailure
 Language=English
-Attempt to update DnsHostName and HOST Service Principal Name (SPN) attributes\n
-of the computer object in Active Directory failed because this computer account\n
-name, '%2' could not be mapped to the computer object on Domain Controller '%1'.\n
-Not having SPNs registered may result in authentication failures for this computer.\n
-Contact your domain administrator. The following technical information may be\n
-useful for the resolution of this failure:%n\n
+Attempt to update DnsHostName and HOST Service Principal Name (SPN) attributes
+of the computer object in Active Directory failed because this computer account
+name, '%2' could not be mapped to the computer object on Domain Controller '%1'.
+Not having SPNs registered may result in authentication failures for this computer.
+Contact your domain administrator. The following technical information may be
+useful for the resolution of this failure:
+
 DsCrackNames status = 0x%3, crack error = 0x%4.
 .
 Language=Polish
@@ -44540,39 +46647,43 @@ Skontaktuj się z administratorem domeny. Do rozwiązania tego błędu mogą by�
 Stan DsCrackNames = 0x%3, błąd złamania = 0x%4.
 .
 Language=Romanian
-Attempt to update DnsHostName and HOST Service Principal Name (SPN) attributes\n
-of the computer object in Active Directory failed because this computer account\n
-name, '%2' could not be mapped to the computer object on Domain Controller '%1'.\n
-Not having SPNs registered may result in authentication failures for this computer.\n
-Contact your domain administrator. The following technical information may be\n
-useful for the resolution of this failure:%n\n
+Attempt to update DnsHostName and HOST Service Principal Name (SPN) attributes
+of the computer object in Active Directory failed because this computer account
+name, '%2' could not be mapped to the computer object on Domain Controller '%1'.
+Not having SPNs registered may result in authentication failures for this computer.
+Contact your domain administrator. The following technical information may be
+useful for the resolution of this failure:
+
 DsCrackNames status = 0x%3, crack error = 0x%4.
 .
 Language=Russian
-Attempt to update DnsHostName and HOST Service Principal Name (SPN) attributes\n
-of the computer object in Active Directory failed because this computer account\n
-name, '%2' could not be mapped to the computer object on Domain Controller '%1'.\n
-Not having SPNs registered may result in authentication failures for this computer.\n
-Contact your domain administrator. The following technical information may be\n
-useful for the resolution of this failure:%n\n
+Attempt to update DnsHostName and HOST Service Principal Name (SPN) attributes
+of the computer object in Active Directory failed because this computer account
+name, '%2' could not be mapped to the computer object on Domain Controller '%1'.
+Not having SPNs registered may result in authentication failures for this computer.
+Contact your domain administrator. The following technical information may be
+useful for the resolution of this failure:
+
 DsCrackNames status = 0x%3, crack error = 0x%4.
 .
 Language=Spanish
-Attempt to update DnsHostName and HOST Service Principal Name (SPN) attributes\n
-of the computer object in Active Directory failed because this computer account\n
-name, '%2' could not be mapped to the computer object on Domain Controller '%1'.\n
-Not having SPNs registered may result in authentication failures for this computer.\n
-Contact your domain administrator. The following technical information may be\n
-useful for the resolution of this failure:%n\n
+Attempt to update DnsHostName and HOST Service Principal Name (SPN) attributes
+of the computer object in Active Directory failed because this computer account
+name, '%2' could not be mapped to the computer object on Domain Controller '%1'.
+Not having SPNs registered may result in authentication failures for this computer.
+Contact your domain administrator. The following technical information may be
+useful for the resolution of this failure:
+
 DsCrackNames status = 0x%3, crack error = 0x%4.
 .
 Language=Turkish
-Attempt to update DnsHostName and HOST Service Principal Name (SPN) attributes\n
-of the computer object in Active Directory failed because this computer account\n
-name, '%2' could not be mapped to the computer object on Domain Controller '%1'.\n
-Not having SPNs registered may result in authentication failures for this computer.\n
-Contact your domain administrator. The following technical information may be\n
-useful for the resolution of this failure:%n\n
+Attempt to update DnsHostName and HOST Service Principal Name (SPN) attributes
+of the computer object in Active Directory failed because this computer account
+name, '%2' could not be mapped to the computer object on Domain Controller '%1'.
+Not having SPNs registered may result in authentication failures for this computer.
+Contact your domain administrator. The following technical information may be
+useful for the resolution of this failure:
+
 DsCrackNames status = 0x%3, crack error = 0x%4.
 .
 Language=Chinese
@@ -44599,13 +46710,13 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonNoAddressToSiteMapping
 Language=English
-None of the IP addresses (%2) of this Domain Controller map to the configured site '%1'.\n
-While this may be a temporary situation due to IP address changes, it is generally\n
-recommended that the IP address of the Domain Controller (accessible to machines in\n
-its domain) maps to the Site which it services. If the above list of IP addresses is\n
-stable, consider moving this server to a site (or create one if it does not already\n
-exist) such that the above IP address maps to the selected site. This may require the\n
-creation of a new subnet object (whose range includes the above IP address) which maps\n
+None of the IP addresses (%2) of this Domain Controller map to the configured site '%1'.
+While this may be a temporary situation due to IP address changes, it is generally
+recommended that the IP address of the Domain Controller (accessible to machines in
+its domain) maps to the Site which it services. If the above list of IP addresses is
+stable, consider moving this server to a site (or create one if it does not already
+exist) such that the above IP address maps to the selected site. This may require the
+creation of a new subnet object (whose range includes the above IP address) which maps
 to the selected site object.
 .
 Language=Polish
@@ -44619,43 +46730,43 @@ do wybranej lokacji. Może to wymagać utworzenia nowego obiektu podsieci (któr
 zakres zawiera powyższy adres IP), mapowanego do wybranego obiektu lokacji.
 .
 Language=Romanian
-None of the IP addresses (%2) of this Domain Controller map to the configured site '%1'.\n
-While this may be a temporary situation due to IP address changes, it is generally\n
-recommended that the IP address of the Domain Controller (accessible to machines in\n
-its domain) maps to the Site which it services. If the above list of IP addresses is\n
-stable, consider moving this server to a site (or create one if it does not already\n
-exist) such that the above IP address maps to the selected site. This may require the\n
-creation of a new subnet object (whose range includes the above IP address) which maps\n
+None of the IP addresses (%2) of this Domain Controller map to the configured site '%1'.
+While this may be a temporary situation due to IP address changes, it is generally
+recommended that the IP address of the Domain Controller (accessible to machines in
+its domain) maps to the Site which it services. If the above list of IP addresses is
+stable, consider moving this server to a site (or create one if it does not already
+exist) such that the above IP address maps to the selected site. This may require the
+creation of a new subnet object (whose range includes the above IP address) which maps
 to the selected site object.
 .
 Language=Russian
-None of the IP addresses (%2) of this Domain Controller map to the configured site '%1'.\n
-While this may be a temporary situation due to IP address changes, it is generally\n
-recommended that the IP address of the Domain Controller (accessible to machines in\n
-its domain) maps to the Site which it services. If the above list of IP addresses is\n
-stable, consider moving this server to a site (or create one if it does not already\n
-exist) such that the above IP address maps to the selected site. This may require the\n
-creation of a new subnet object (whose range includes the above IP address) which maps\n
+None of the IP addresses (%2) of this Domain Controller map to the configured site '%1'.
+While this may be a temporary situation due to IP address changes, it is generally
+recommended that the IP address of the Domain Controller (accessible to machines in
+its domain) maps to the Site which it services. If the above list of IP addresses is
+stable, consider moving this server to a site (or create one if it does not already
+exist) such that the above IP address maps to the selected site. This may require the
+creation of a new subnet object (whose range includes the above IP address) which maps
 to the selected site object.
 .
 Language=Spanish
-None of the IP addresses (%2) of this Domain Controller map to the configured site '%1'.\n
-While this may be a temporary situation due to IP address changes, it is generally\n
-recommended that the IP address of the Domain Controller (accessible to machines in\n
-its domain) maps to the Site which it services. If the above list of IP addresses is\n
-stable, consider moving this server to a site (or create one if it does not already\n
-exist) such that the above IP address maps to the selected site. This may require the\n
-creation of a new subnet object (whose range includes the above IP address) which maps\n
+None of the IP addresses (%2) of this Domain Controller map to the configured site '%1'.
+While this may be a temporary situation due to IP address changes, it is generally
+recommended that the IP address of the Domain Controller (accessible to machines in
+its domain) maps to the Site which it services. If the above list of IP addresses is
+stable, consider moving this server to a site (or create one if it does not already
+exist) such that the above IP address maps to the selected site. This may require the
+creation of a new subnet object (whose range includes the above IP address) which maps
 to the selected site object.
 .
 Language=Turkish
-None of the IP addresses (%2) of this Domain Controller map to the configured site '%1'.\n
-While this may be a temporary situation due to IP address changes, it is generally\n
-recommended that the IP address of the Domain Controller (accessible to machines in\n
-its domain) maps to the Site which it services. If the above list of IP addresses is\n
-stable, consider moving this server to a site (or create one if it does not already\n
-exist) such that the above IP address maps to the selected site. This may require the\n
-creation of a new subnet object (whose range includes the above IP address) which maps\n
+None of the IP addresses (%2) of this Domain Controller map to the configured site '%1'.
+While this may be a temporary situation due to IP address changes, it is generally
+recommended that the IP address of the Domain Controller (accessible to machines in
+its domain) maps to the Site which it services. If the above list of IP addresses is
+stable, consider moving this server to a site (or create one if it does not already
+exist) such that the above IP address maps to the selected site. This may require the
+creation of a new subnet object (whose range includes the above IP address) which maps
 to the selected site object.
 .
 Language=Chinese
@@ -44674,28 +46785,33 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonInvalidGenericParameterValue
 Language=English
-The following error occurred while reading a parameter '%2' in the\n
-Netlogon %1 registry section:%n%3
+The following error occurred while reading a parameter '%2' in the
+Netlogon %1 registry section:
+%3
 .
 Language=Polish
 Wystąpił następujący błąd podczas odczytu parametru '%2'\n
 w sekcji rejestru %1 polecenia Netlogon:%n%3
 .
 Language=Romanian
-The following error occurred while reading a parameter '%2' in the\n
-Netlogon %1 registry section:%n%3
+The following error occurred while reading a parameter '%2' in the
+Netlogon %1 registry section:
+%3
 .
 Language=Russian
-The following error occurred while reading a parameter '%2' in the\n
-Netlogon %1 registry section:%n%3
+The following error occurred while reading a parameter '%2' in the
+Netlogon %1 registry section:
+%3
 .
 Language=Spanish
-The following error occurred while reading a parameter '%2' in the\n
-Netlogon %1 registry section:%n%3
+The following error occurred while reading a parameter '%2' in the
+Netlogon %1 registry section:
+%3
 .
 Language=Turkish
-The following error occurred while reading a parameter '%2' in the\n
-Netlogon %1 registry section:%n%3
+The following error occurred while reading a parameter '%2' in the
+Netlogon %1 registry section:
+%3
 .
 Language=Chinese
 在读取 Netlogon %1 注册表节中的参数 '%2' 时发生以下错误：%n%3
@@ -44709,8 +46825,8 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonInvalidDwordParameterValue
 Language=English
-The Netlogon %1 registry key contains an invalid value 0x%2 for parameter '%3'.\n
-The minimum and maximum values allowed for this parameter are 0x%4 and 0x%5, respectively.\n
+The Netlogon %1 registry key contains an invalid value 0x%2 for parameter '%3'.
+The minimum and maximum values allowed for this parameter are 0x%4 and 0x%5, respectively.
 The value of 0x%6 has been assigned to this parameter.
 .
 Language=Polish
@@ -44719,23 +46835,23 @@ Wartości minimalna i maksymalna dozwolone dla tego parametru to, odpowiednio 0x
 Temu parametrowi przypisano wartość 0x%6.
 .
 Language=Romanian
-The Netlogon %1 registry key contains an invalid value 0x%2 for parameter '%3'.\n
-The minimum and maximum values allowed for this parameter are 0x%4 and 0x%5, respectively.\n
+The Netlogon %1 registry key contains an invalid value 0x%2 for parameter '%3'.
+The minimum and maximum values allowed for this parameter are 0x%4 and 0x%5, respectively.
 The value of 0x%6 has been assigned to this parameter.
 .
 Language=Russian
-The Netlogon %1 registry key contains an invalid value 0x%2 for parameter '%3'.\n
-The minimum and maximum values allowed for this parameter are 0x%4 and 0x%5, respectively.\n
+The Netlogon %1 registry key contains an invalid value 0x%2 for parameter '%3'.
+The minimum and maximum values allowed for this parameter are 0x%4 and 0x%5, respectively.
 The value of 0x%6 has been assigned to this parameter.
 .
 Language=Spanish
-The Netlogon %1 registry key contains an invalid value 0x%2 for parameter '%3'.\n
-The minimum and maximum values allowed for this parameter are 0x%4 and 0x%5, respectively.\n
+The Netlogon %1 registry key contains an invalid value 0x%2 for parameter '%3'.
+The minimum and maximum values allowed for this parameter are 0x%4 and 0x%5, respectively.
 The value of 0x%6 has been assigned to this parameter.
 .
 Language=Turkish
-The Netlogon %1 registry key contains an invalid value 0x%2 for parameter '%3'.\n
-The minimum and maximum values allowed for this parameter are 0x%4 and 0x%5, respectively.\n
+The Netlogon %1 registry key contains an invalid value 0x%2 for parameter '%3'.
+The minimum and maximum values allowed for this parameter are 0x%4 and 0x%5, respectively.
 The value of 0x%6 has been assigned to this parameter.
 .
 Language=Chinese
@@ -44758,28 +46874,33 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonServerAuthFailedNoAccount
 Language=English
-The session setup from the computer %1 failed to authenticate.\n
-The following error occurred: %n%2
+The session setup from the computer %1 failed to authenticate.
+The following error occurred: 
+%2
 .
 Language=Polish
 Nie powiodło się uwierzytelnienie konfiguracji sesji z komputera %1.\n
 Wystąpił następujący błąd: %n%2
 .
 Language=Romanian
-The session setup from the computer %1 failed to authenticate.\n
-The following error occurred: %n%2
+The session setup from the computer %1 failed to authenticate.
+The following error occurred: 
+%2
 .
 Language=Russian
-The session setup from the computer %1 failed to authenticate.\n
-The following error occurred: %n%2
+The session setup from the computer %1 failed to authenticate.
+The following error occurred: 
+%2
 .
 Language=Spanish
-The session setup from the computer %1 failed to authenticate.\n
-The following error occurred: %n%2
+The session setup from the computer %1 failed to authenticate.
+The following error occurred: 
+%2
 .
 Language=Turkish
-The session setup from the computer %1 failed to authenticate.\n
-The following error occurred: %n%2
+The session setup from the computer %1 failed to authenticate.
+The following error occurred: 
+%2
 .
 Language=Chinese
 来自计算机 %1 的会话设置未能进行身份验证。
@@ -44797,10 +46918,15 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonNoDynamicDnsManual
 Language=English
-Dynamic DNS updates have been manually disabled on this domain controller.\n\n
-%n%nUSER ACTION\n\n
-%nReconfigure this domain controller to use dynamic DNS updates or manually add the DNS\n
-records from the file '%SystemRoot%\\System32\\Config\\Netlogon.dns' to the DNS database.
+Dynamic DNS updates have been manually disabled on this domain controller.
+
+
+
+USER ACTION
+
+
+Reconfigure this domain controller to use dynamic DNS updates or manually add the DNS
+records from the file '%SystemRoot%\System32\Config\Netlogon.dns' to the DNS database.
 .
 Language=Polish
 Dynamiczne aktualizacje DNS zostały ręcznie wyłączone w tym kontrolerze domeny.\n\n
@@ -44809,28 +46935,48 @@ Dynamiczne aktualizacje DNS zostały ręcznie wyłączone w tym kontrolerze dome
 z pliku '%SystemRoot%\\System32\\Config\\Netlogon.dns' do bazy danych DNS.
 .
 Language=Romanian
-Dynamic DNS updates have been manually disabled on this domain controller.\n\n
-%n%nUSER ACTION\n\n
-%nReconfigure this domain controller to use dynamic DNS updates or manually add the DNS\n
-records from the file '%SystemRoot%\\System32\\Config\\Netlogon.dns' to the DNS database.
+Dynamic DNS updates have been manually disabled on this domain controller.
+
+
+
+USER ACTION
+
+
+Reconfigure this domain controller to use dynamic DNS updates or manually add the DNS
+records from the file '%SystemRoot%\System32\Config\Netlogon.dns' to the DNS database.
 .
 Language=Russian
-Dynamic DNS updates have been manually disabled on this domain controller.\n\n
-%n%nUSER ACTION\n\n
-%nReconfigure this domain controller to use dynamic DNS updates or manually add the DNS\n
-records from the file '%SystemRoot%\\System32\\Config\\Netlogon.dns' to the DNS database.
+Dynamic DNS updates have been manually disabled on this domain controller.
+
+
+
+USER ACTION
+
+
+Reconfigure this domain controller to use dynamic DNS updates or manually add the DNS
+records from the file '%SystemRoot%\System32\Config\Netlogon.dns' to the DNS database.
 .
 Language=Spanish
-Dynamic DNS updates have been manually disabled on this domain controller.\n\n
-%n%nUSER ACTION\n\n
-%nReconfigure this domain controller to use dynamic DNS updates or manually add the DNS\n
-records from the file '%SystemRoot%\\System32\\Config\\Netlogon.dns' to the DNS database.
+Dynamic DNS updates have been manually disabled on this domain controller.
+
+
+
+USER ACTION
+
+
+Reconfigure this domain controller to use dynamic DNS updates or manually add the DNS
+records from the file '%SystemRoot%\System32\Config\Netlogon.dns' to the DNS database.
 .
 Language=Turkish
-Dynamic DNS updates have been manually disabled on this domain controller.\n\n
-%n%nUSER ACTION\n\n
-%nReconfigure this domain controller to use dynamic DNS updates or manually add the DNS\n
-records from the file '%SystemRoot%\\System32\\Config\\Netlogon.dns' to the DNS database.
+Dynamic DNS updates have been manually disabled on this domain controller.
+
+
+
+USER ACTION
+
+
+Reconfigure this domain controller to use dynamic DNS updates or manually add the DNS
+records from the file '%SystemRoot%\System32\Config\Netlogon.dns' to the DNS database.
 .
 Language=Chinese
 此域控制器上的动态 DNS 更新已被手动禁用。
@@ -44860,26 +47006,26 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonNoSiteForClients
 Language=English
-During the past %1 hours there have been %2 connections to this Domain\n
-Controller from client machines whose IP addresses don't map to any of\n
-the existing sites in the enterprise. Those clients, therefore, have\n
-undefined sites and may connect to any Domain Controller including\n
-those that are in far distant locations from the clients. A client's site\n
-is determined by the mapping of its subnet to one of the existing sites.\n
-To move the above clients to one of the sites, please consider creating\n
-subnet object(s) covering the above IP addresses with mapping to one of the\n
-existing sites.  The names and IP addresses of the clients in question have\n
-been logged on this computer in the following log file\n
-'%SystemRoot%\\debug\\netlogon.log' and, potentially, in the log file\n
-'%SystemRoot%\\debug\\netlogon.bak' created if the former log becomes full.\n
-The log(s) may contain additional unrelated debugging information. To filter\n
-out the needed information, please search for lines which contain text\n
-'NO_CLIENT_SITE:'. The first word after this string is the client name and\n
-the second word is the client IP address. The maximum size of the log(s) is\n
-controlled by the following registry DWORD value\n
-'HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\Netlogon\\Parameters\\LogFileMaxSize';\n
-the default is %3 bytes.  The current maximum size is %4 bytes.  To set a\n
-different maximum size, create the above registry value and set the desired\n
+During the past %1 hours there have been %2 connections to this Domain
+Controller from client machines whose IP addresses don't map to any of
+the existing sites in the enterprise. Those clients, therefore, have
+undefined sites and may connect to any Domain Controller including
+those that are in far distant locations from the clients. A client's site
+is determined by the mapping of its subnet to one of the existing sites.
+To move the above clients to one of the sites, please consider creating
+subnet object(s) covering the above IP addresses with mapping to one of the
+existing sites.  The names and IP addresses of the clients in question have
+been logged on this computer in the following log file
+'%SystemRoot%\debug\netlogon.log' and, potentially, in the log file
+'%SystemRoot%\debug\netlogon.bak' created if the former log becomes full.
+The log(s) may contain additional unrelated debugging information. To filter
+out the needed information, please search for lines which contain text
+'NO_CLIENT_SITE:'. The first word after this string is the client name and
+the second word is the client IP address. The maximum size of the log(s) is
+controlled by the following registry DWORD value
+'HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters\LogFileMaxSize';
+the default is %3 bytes.  The current maximum size is %4 bytes.  To set a
+different maximum size, create the above registry value and set the desired
 maximum size in bytes.
 .
 Language=Polish
@@ -44906,95 +47052,95 @@ inny rozmiar maksymalny, utwórz powyższą wartość rejestru,\n
 a potem ustaw potrzebny rozmiar maksymalny w bajtach.
 .
 Language=Romanian
-During the past %1 hours there have been %2 connections to this Domain\n
-Controller from client machines whose IP addresses don't map to any of\n
-the existing sites in the enterprise. Those clients, therefore, have\n
-undefined sites and may connect to any Domain Controller including\n
-those that are in far distant locations from the clients. A client's site\n
-is determined by the mapping of its subnet to one of the existing sites.\n
-To move the above clients to one of the sites, please consider creating\n
-subnet object(s) covering the above IP addresses with mapping to one of the\n
-existing sites.  The names and IP addresses of the clients in question have\n
-been logged on this computer in the following log file\n
-'%SystemRoot%\\debug\\netlogon.log' and, potentially, in the log file\n
-'%SystemRoot%\\debug\\netlogon.bak' created if the former log becomes full.\n
-The log(s) may contain additional unrelated debugging information. To filter\n
-out the needed information, please search for lines which contain text\n
-'NO_CLIENT_SITE:'. The first word after this string is the client name and\n
-the second word is the client IP address. The maximum size of the log(s) is\n
-controlled by the following registry DWORD value\n
-'HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\Netlogon\\Parameters\\LogFileMaxSize';\n
-the default is %3 bytes.  The current maximum size is %4 bytes.  To set a\n
-different maximum size, create the above registry value and set the desired\n
+During the past %1 hours there have been %2 connections to this Domain
+Controller from client machines whose IP addresses don't map to any of
+the existing sites in the enterprise. Those clients, therefore, have
+undefined sites and may connect to any Domain Controller including
+those that are in far distant locations from the clients. A client's site
+is determined by the mapping of its subnet to one of the existing sites.
+To move the above clients to one of the sites, please consider creating
+subnet object(s) covering the above IP addresses with mapping to one of the
+existing sites.  The names and IP addresses of the clients in question have
+been logged on this computer in the following log file
+'%SystemRoot%\debug\netlogon.log' and, potentially, in the log file
+'%SystemRoot%\debug\netlogon.bak' created if the former log becomes full.
+The log(s) may contain additional unrelated debugging information. To filter
+out the needed information, please search for lines which contain text
+'NO_CLIENT_SITE:'. The first word after this string is the client name and
+the second word is the client IP address. The maximum size of the log(s) is
+controlled by the following registry DWORD value
+'HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters\LogFileMaxSize';
+the default is %3 bytes.  The current maximum size is %4 bytes.  To set a
+different maximum size, create the above registry value and set the desired
 maximum size in bytes.
 .
 Language=Russian
-During the past %1 hours there have been %2 connections to this Domain\n
-Controller from client machines whose IP addresses don't map to any of\n
-the existing sites in the enterprise. Those clients, therefore, have\n
-undefined sites and may connect to any Domain Controller including\n
-those that are in far distant locations from the clients. A client's site\n
-is determined by the mapping of its subnet to one of the existing sites.\n
-To move the above clients to one of the sites, please consider creating\n
-subnet object(s) covering the above IP addresses with mapping to one of the\n
-existing sites.  The names and IP addresses of the clients in question have\n
-been logged on this computer in the following log file\n
-'%SystemRoot%\\debug\\netlogon.log' and, potentially, in the log file\n
-'%SystemRoot%\\debug\\netlogon.bak' created if the former log becomes full.\n
-The log(s) may contain additional unrelated debugging information. To filter\n
-out the needed information, please search for lines which contain text\n
-'NO_CLIENT_SITE:'. The first word after this string is the client name and\n
-the second word is the client IP address. The maximum size of the log(s) is\n
-controlled by the following registry DWORD value\n
-'HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\Netlogon\\Parameters\\LogFileMaxSize';\n
-the default is %3 bytes.  The current maximum size is %4 bytes.  To set a\n
-different maximum size, create the above registry value and set the desired\n
+During the past %1 hours there have been %2 connections to this Domain
+Controller from client machines whose IP addresses don't map to any of
+the existing sites in the enterprise. Those clients, therefore, have
+undefined sites and may connect to any Domain Controller including
+those that are in far distant locations from the clients. A client's site
+is determined by the mapping of its subnet to one of the existing sites.
+To move the above clients to one of the sites, please consider creating
+subnet object(s) covering the above IP addresses with mapping to one of the
+existing sites.  The names and IP addresses of the clients in question have
+been logged on this computer in the following log file
+'%SystemRoot%\debug\netlogon.log' and, potentially, in the log file
+'%SystemRoot%\debug\netlogon.bak' created if the former log becomes full.
+The log(s) may contain additional unrelated debugging information. To filter
+out the needed information, please search for lines which contain text
+'NO_CLIENT_SITE:'. The first word after this string is the client name and
+the second word is the client IP address. The maximum size of the log(s) is
+controlled by the following registry DWORD value
+'HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters\LogFileMaxSize';
+the default is %3 bytes.  The current maximum size is %4 bytes.  To set a
+different maximum size, create the above registry value and set the desired
 maximum size in bytes.
 .
 Language=Spanish
-During the past %1 hours there have been %2 connections to this Domain\n
-Controller from client machines whose IP addresses don't map to any of\n
-the existing sites in the enterprise. Those clients, therefore, have\n
-undefined sites and may connect to any Domain Controller including\n
-those that are in far distant locations from the clients. A client's site\n
-is determined by the mapping of its subnet to one of the existing sites.\n
-To move the above clients to one of the sites, please consider creating\n
-subnet object(s) covering the above IP addresses with mapping to one of the\n
-existing sites.  The names and IP addresses of the clients in question have\n
-been logged on this computer in the following log file\n
-'%SystemRoot%\\debug\\netlogon.log' and, potentially, in the log file\n
-'%SystemRoot%\\debug\\netlogon.bak' created if the former log becomes full.\n
-The log(s) may contain additional unrelated debugging information. To filter\n
-out the needed information, please search for lines which contain text\n
-'NO_CLIENT_SITE:'. The first word after this string is the client name and\n
-the second word is the client IP address. The maximum size of the log(s) is\n
-controlled by the following registry DWORD value\n
-'HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\Netlogon\\Parameters\\LogFileMaxSize';\n
-the default is %3 bytes.  The current maximum size is %4 bytes.  To set a\n
-different maximum size, create the above registry value and set the desired\n
+During the past %1 hours there have been %2 connections to this Domain
+Controller from client machines whose IP addresses don't map to any of
+the existing sites in the enterprise. Those clients, therefore, have
+undefined sites and may connect to any Domain Controller including
+those that are in far distant locations from the clients. A client's site
+is determined by the mapping of its subnet to one of the existing sites.
+To move the above clients to one of the sites, please consider creating
+subnet object(s) covering the above IP addresses with mapping to one of the
+existing sites.  The names and IP addresses of the clients in question have
+been logged on this computer in the following log file
+'%SystemRoot%\debug\netlogon.log' and, potentially, in the log file
+'%SystemRoot%\debug\netlogon.bak' created if the former log becomes full.
+The log(s) may contain additional unrelated debugging information. To filter
+out the needed information, please search for lines which contain text
+'NO_CLIENT_SITE:'. The first word after this string is the client name and
+the second word is the client IP address. The maximum size of the log(s) is
+controlled by the following registry DWORD value
+'HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters\LogFileMaxSize';
+the default is %3 bytes.  The current maximum size is %4 bytes.  To set a
+different maximum size, create the above registry value and set the desired
 maximum size in bytes.
 .
 Language=Turkish
-During the past %1 hours there have been %2 connections to this Domain\n
-Controller from client machines whose IP addresses don't map to any of\n
-the existing sites in the enterprise. Those clients, therefore, have\n
-undefined sites and may connect to any Domain Controller including\n
-those that are in far distant locations from the clients. A client's site\n
-is determined by the mapping of its subnet to one of the existing sites.\n
-To move the above clients to one of the sites, please consider creating\n
-subnet object(s) covering the above IP addresses with mapping to one of the\n
-existing sites.  The names and IP addresses of the clients in question have\n
-been logged on this computer in the following log file\n
-'%SystemRoot%\\debug\\netlogon.log' and, potentially, in the log file\n
-'%SystemRoot%\\debug\\netlogon.bak' created if the former log becomes full.\n
-The log(s) may contain additional unrelated debugging information. To filter\n
-out the needed information, please search for lines which contain text\n
-'NO_CLIENT_SITE:'. The first word after this string is the client name and\n
-the second word is the client IP address. The maximum size of the log(s) is\n
-controlled by the following registry DWORD value\n
-'HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\Netlogon\\Parameters\\LogFileMaxSize';\n
-the default is %3 bytes.  The current maximum size is %4 bytes.  To set a\n
-different maximum size, create the above registry value and set the desired\n
+During the past %1 hours there have been %2 connections to this Domain
+Controller from client machines whose IP addresses don't map to any of
+the existing sites in the enterprise. Those clients, therefore, have
+undefined sites and may connect to any Domain Controller including
+those that are in far distant locations from the clients. A client's site
+is determined by the mapping of its subnet to one of the existing sites.
+To move the above clients to one of the sites, please consider creating
+subnet object(s) covering the above IP addresses with mapping to one of the
+existing sites.  The names and IP addresses of the clients in question have
+been logged on this computer in the following log file
+'%SystemRoot%\debug\netlogon.log' and, potentially, in the log file
+'%SystemRoot%\debug\netlogon.bak' created if the former log becomes full.
+The log(s) may contain additional unrelated debugging information. To filter
+out the needed information, please search for lines which contain text
+'NO_CLIENT_SITE:'. The first word after this string is the client name and
+the second word is the client IP address. The maximum size of the log(s) is
+controlled by the following registry DWORD value
+'HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters\LogFileMaxSize';
+the default is %3 bytes.  The current maximum size is %4 bytes.  To set a
+different maximum size, create the above registry value and set the desired
 maximum size in bytes.
 .
 Language=Chinese
@@ -45069,12 +47215,17 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonDnsDeregAborted
 Language=English
-The deregistration of some DNS domain controller locator records was aborted\n
-at the time of this domain controller demotion because the DNS deregistrations\n
-took too long.\n\n
-%n%nUSER ACTION\n\n
-%nManually delete the DNS records listed in the file\n
-'%SystemRoot%\\System32\\Config\\Netlogon.dns' from the DNS database.
+The deregistration of some DNS domain controller locator records was aborted
+at the time of this domain controller demotion because the DNS deregistrations
+took too long.
+
+
+
+USER ACTION
+
+
+Manually delete the DNS records listed in the file
+'%SystemRoot%\System32\Config\Netlogon.dns' from the DNS database.
 .
 Language=Polish
 Wyrejestrowanie pewnych rekordów lokalizatora kontrolera domeny DNS zostało przerwane\n
@@ -45085,36 +47236,56 @@ zabierały zbyt dużo czasu.\n\n
 '%SystemRoot%\\System32\\Config\\Netlogon.dns' z bazy danych DNS.
 .
 Language=Romanian
-The deregistration of some DNS domain controller locator records was aborted\n
-at the time of this domain controller demotion because the DNS deregistrations\n
-took too long.\n\n
-%n%nUSER ACTION\n\n
-%nManually delete the DNS records listed in the file\n
-'%SystemRoot%\\System32\\Config\\Netlogon.dns' from the DNS database.
+The deregistration of some DNS domain controller locator records was aborted
+at the time of this domain controller demotion because the DNS deregistrations
+took too long.
+
+
+
+USER ACTION
+
+
+Manually delete the DNS records listed in the file
+'%SystemRoot%\System32\Config\Netlogon.dns' from the DNS database.
 .
 Language=Russian
-The deregistration of some DNS domain controller locator records was aborted\n
-at the time of this domain controller demotion because the DNS deregistrations\n
-took too long.\n\n
-%n%nUSER ACTION\n\n
-%nManually delete the DNS records listed in the file\n
-'%SystemRoot%\\System32\\Config\\Netlogon.dns' from the DNS database.
+The deregistration of some DNS domain controller locator records was aborted
+at the time of this domain controller demotion because the DNS deregistrations
+took too long.
+
+
+
+USER ACTION
+
+
+Manually delete the DNS records listed in the file
+'%SystemRoot%\System32\Config\Netlogon.dns' from the DNS database.
 .
 Language=Spanish
-The deregistration of some DNS domain controller locator records was aborted\n
-at the time of this domain controller demotion because the DNS deregistrations\n
-took too long.\n\n
-%n%nUSER ACTION\n\n
-%nManually delete the DNS records listed in the file\n
-'%SystemRoot%\\System32\\Config\\Netlogon.dns' from the DNS database.
+The deregistration of some DNS domain controller locator records was aborted
+at the time of this domain controller demotion because the DNS deregistrations
+took too long.
+
+
+
+USER ACTION
+
+
+Manually delete the DNS records listed in the file
+'%SystemRoot%\System32\Config\Netlogon.dns' from the DNS database.
 .
 Language=Turkish
-The deregistration of some DNS domain controller locator records was aborted\n
-at the time of this domain controller demotion because the DNS deregistrations\n
-took too long.\n\n
-%n%nUSER ACTION\n\n
-%nManually delete the DNS records listed in the file\n
-'%SystemRoot%\\System32\\Config\\Netlogon.dns' from the DNS database.
+The deregistration of some DNS domain controller locator records was aborted
+at the time of this domain controller demotion because the DNS deregistrations
+took too long.
+
+
+
+USER ACTION
+
+
+Manually delete the DNS records listed in the file
+'%SystemRoot%\System32\Config\Netlogon.dns' from the DNS database.
 .
 Language=Chinese
 在此域控制器降级时，由于 DNS 注销花费时间过长，部分 DNS 域控制器定位器记录的
@@ -45148,20 +47319,27 @@ Severity=Success
 Facility=System
 SymbolicName=NELOG_NetlogonRpcPortRequestFailure
 Language=English
-The NetLogon service on this domain controller has been configured to use port %1\n
-for incoming RPC connections over TCP/IP from remote machines. However, the\n
-following error occurred when Netlogon attempted to register this port with the RPC\n
-endpoint mapper service: %n%2 %nThis will prevent the NetLogon service on remote\n
-machines from connecting to this domain controller over TCP/IP that may result in\n
-authentication problems.\n\n
-%n%nUSER ACTION\n\n
-%nThe specified port is configured via the Group Policy or via a registry value 'DcTcpipPort'\n
-under the 'HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\Netlogon\\Parameters'\n
-registry key; the value configured through the Group Policy takes precedence. If the\n
-port specified is in error, reset it to a correct value. You can also remove this\n
-configuration for the port in which case the port will be assigned dynamically by\n
-the endpoint mapper at the time the NetLogon service on remote machines makes RPC connections\n
-to this domain controller. After the misconfiguration is corrected, restart the NetLogon\n
+The NetLogon service on this domain controller has been configured to use port %1
+for incoming RPC connections over TCP/IP from remote machines. However, the
+following error occurred when Netlogon attempted to register this port with the RPC
+endpoint mapper service: 
+%2 
+This will prevent the NetLogon service on remote
+machines from connecting to this domain controller over TCP/IP that may result in
+authentication problems.
+
+
+
+USER ACTION
+
+
+The specified port is configured via the Group Policy or via a registry value 'DcTcpipPort'
+under the 'HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters'
+registry key; the value configured through the Group Policy takes precedence. If the
+port specified is in error, reset it to a correct value. You can also remove this
+configuration for the port in which case the port will be assigned dynamically by
+the endpoint mapper at the time the NetLogon service on remote machines makes RPC connections
+to this domain controller. After the misconfiguration is corrected, restart the NetLogon
 service on this machine and verify that this event log no longer appears.
 .
 Language=Polish
@@ -45182,71 +47360,99 @@ do tego kontrolera domeny. Po poprawieniu błędu konfiguracji, uruchom ponownie
 na tym komputerze i zweryfikuj, że ten dziennika zdarzeń już się nie pojawia.
 .
 Language=Romanian
-The NetLogon service on this domain controller has been configured to use port %1\n
-for incoming RPC connections over TCP/IP from remote machines. However, the\n
-following error occurred when Netlogon attempted to register this port with the RPC\n
-endpoint mapper service: %n%2 %nThis will prevent the NetLogon service on remote\n
-machines from connecting to this domain controller over TCP/IP that may result in\n
-authentication problems.\n\n
-%n%nUSER ACTION\n\n
-%nThe specified port is configured via the Group Policy or via a registry value 'DcTcpipPort'\n
-under the 'HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\Netlogon\\Parameters'\n
-registry key; the value configured through the Group Policy takes precedence. If the\n
-port specified is in error, reset it to a correct value. You can also remove this\n
-configuration for the port in which case the port will be assigned dynamically by\n
-the endpoint mapper at the time the NetLogon service on remote machines makes RPC connections\n
-to this domain controller. After the misconfiguration is corrected, restart the NetLogon\n
+The NetLogon service on this domain controller has been configured to use port %1
+for incoming RPC connections over TCP/IP from remote machines. However, the
+following error occurred when Netlogon attempted to register this port with the RPC
+endpoint mapper service: 
+%2 
+This will prevent the NetLogon service on remote
+machines from connecting to this domain controller over TCP/IP that may result in
+authentication problems.
+
+
+
+USER ACTION
+
+
+The specified port is configured via the Group Policy or via a registry value 'DcTcpipPort'
+under the 'HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters'
+registry key; the value configured through the Group Policy takes precedence. If the
+port specified is in error, reset it to a correct value. You can also remove this
+configuration for the port in which case the port will be assigned dynamically by
+the endpoint mapper at the time the NetLogon service on remote machines makes RPC connections
+to this domain controller. After the misconfiguration is corrected, restart the NetLogon
 service on this machine and verify that this event log no longer appears.
 .
 Language=Russian
-The NetLogon service on this domain controller has been configured to use port %1\n
-for incoming RPC connections over TCP/IP from remote machines. However, the\n
-following error occurred when Netlogon attempted to register this port with the RPC\n
-endpoint mapper service: %n%2 %nThis will prevent the NetLogon service on remote\n
-machines from connecting to this domain controller over TCP/IP that may result in\n
-authentication problems.\n\n
-%n%nUSER ACTION\n\n
-%nThe specified port is configured via the Group Policy or via a registry value 'DcTcpipPort'\n
-under the 'HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\Netlogon\\Parameters'\n
-registry key; the value configured through the Group Policy takes precedence. If the\n
-port specified is in error, reset it to a correct value. You can also remove this\n
-configuration for the port in which case the port will be assigned dynamically by\n
-the endpoint mapper at the time the NetLogon service on remote machines makes RPC connections\n
-to this domain controller. After the misconfiguration is corrected, restart the NetLogon\n
+The NetLogon service on this domain controller has been configured to use port %1
+for incoming RPC connections over TCP/IP from remote machines. However, the
+following error occurred when Netlogon attempted to register this port with the RPC
+endpoint mapper service: 
+%2 
+This will prevent the NetLogon service on remote
+machines from connecting to this domain controller over TCP/IP that may result in
+authentication problems.
+
+
+
+USER ACTION
+
+
+The specified port is configured via the Group Policy or via a registry value 'DcTcpipPort'
+under the 'HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters'
+registry key; the value configured through the Group Policy takes precedence. If the
+port specified is in error, reset it to a correct value. You can also remove this
+configuration for the port in which case the port will be assigned dynamically by
+the endpoint mapper at the time the NetLogon service on remote machines makes RPC connections
+to this domain controller. After the misconfiguration is corrected, restart the NetLogon
 service on this machine and verify that this event log no longer appears.
 .
 Language=Spanish
-The NetLogon service on this domain controller has been configured to use port %1\n
-for incoming RPC connections over TCP/IP from remote machines. However, the\n
-following error occurred when Netlogon attempted to register this port with the RPC\n
-endpoint mapper service: %n%2 %nThis will prevent the NetLogon service on remote\n
-machines from connecting to this domain controller over TCP/IP that may result in\n
-authentication problems.\n\n
-%n%nUSER ACTION\n\n
-%nThe specified port is configured via the Group Policy or via a registry value 'DcTcpipPort'\n
-under the 'HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\Netlogon\\Parameters'\n
-registry key; the value configured through the Group Policy takes precedence. If the\n
-port specified is in error, reset it to a correct value. You can also remove this\n
-configuration for the port in which case the port will be assigned dynamically by\n
-the endpoint mapper at the time the NetLogon service on remote machines makes RPC connections\n
-to this domain controller. After the misconfiguration is corrected, restart the NetLogon\n
+The NetLogon service on this domain controller has been configured to use port %1
+for incoming RPC connections over TCP/IP from remote machines. However, the
+following error occurred when Netlogon attempted to register this port with the RPC
+endpoint mapper service: 
+%2 
+This will prevent the NetLogon service on remote
+machines from connecting to this domain controller over TCP/IP that may result in
+authentication problems.
+
+
+
+USER ACTION
+
+
+The specified port is configured via the Group Policy or via a registry value 'DcTcpipPort'
+under the 'HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters'
+registry key; the value configured through the Group Policy takes precedence. If the
+port specified is in error, reset it to a correct value. You can also remove this
+configuration for the port in which case the port will be assigned dynamically by
+the endpoint mapper at the time the NetLogon service on remote machines makes RPC connections
+to this domain controller. After the misconfiguration is corrected, restart the NetLogon
 service on this machine and verify that this event log no longer appears.
 .
 Language=Turkish
-The NetLogon service on this domain controller has been configured to use port %1\n
-for incoming RPC connections over TCP/IP from remote machines. However, the\n
-following error occurred when Netlogon attempted to register this port with the RPC\n
-endpoint mapper service: %n%2 %nThis will prevent the NetLogon service on remote\n
-machines from connecting to this domain controller over TCP/IP that may result in\n
-authentication problems.\n\n
-%n%nUSER ACTION\n\n
-%nThe specified port is configured via the Group Policy or via a registry value 'DcTcpipPort'\n
-under the 'HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\Netlogon\\Parameters'\n
-registry key; the value configured through the Group Policy takes precedence. If the\n
-port specified is in error, reset it to a correct value. You can also remove this\n
-configuration for the port in which case the port will be assigned dynamically by\n
-the endpoint mapper at the time the NetLogon service on remote machines makes RPC connections\n
-to this domain controller. After the misconfiguration is corrected, restart the NetLogon\n
+The NetLogon service on this domain controller has been configured to use port %1
+for incoming RPC connections over TCP/IP from remote machines. However, the
+following error occurred when Netlogon attempted to register this port with the RPC
+endpoint mapper service: 
+%2 
+This will prevent the NetLogon service on remote
+machines from connecting to this domain controller over TCP/IP that may result in
+authentication problems.
+
+
+
+USER ACTION
+
+
+The specified port is configured via the Group Policy or via a registry value 'DcTcpipPort'
+under the 'HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters'
+registry key; the value configured through the Group Policy takes precedence. If the
+port specified is in error, reset it to a correct value. You can also remove this
+configuration for the port in which case the port will be assigned dynamically by
+the endpoint mapper at the time the NetLogon service on remote machines makes RPC connections
+to this domain controller. After the misconfiguration is corrected, restart the NetLogon
 service on this machine and verify that this event log no longer appears.
 .
 Language=Chinese
@@ -45298,4 +47504,2288 @@ Language=Taiwanese
 當遠端電腦上的 NetLogon 服務對此網域控制站進行 RPC 連線時，端點對應程式將會動態指派連接埠。
 
 更正錯誤設定之後，請重新啟動此電腦上的 NetLogon 服務，並確認此事件記錄不再出現。
+.
+
+MessageId=5816
+Severity=Success
+Facility=System
+Language=English
+Netlogon has failed an authentication request of account %1 in domain %2. The request timed out before it
+could be sent to domain controller %3 in domain %4. This is the first failure. If the problem continues,
+consolidated events will be logged about every %5 minutes.
+Please see http://support.microsoft.com/kb/2654097 for more information.
+.
+Language=Polish
+Netlogon has failed an authentication request of account %1 in domain %2. The request timed out before it
+could be sent to domain controller %3 in domain %4. This is the first failure. If the problem continues,
+consolidated events will be logged about every %5 minutes.
+Please see http://support.microsoft.com/kb/2654097 for more information.
+.
+Language=Romanian
+Netlogon has failed an authentication request of account %1 in domain %2. The request timed out before it
+could be sent to domain controller %3 in domain %4. This is the first failure. If the problem continues,
+consolidated events will be logged about every %5 minutes.
+Please see http://support.microsoft.com/kb/2654097 for more information.
+.
+Language=Russian
+Netlogon has failed an authentication request of account %1 in domain %2. The request timed out before it
+could be sent to domain controller %3 in domain %4. This is the first failure. If the problem continues,
+consolidated events will be logged about every %5 minutes.
+Please see http://support.microsoft.com/kb/2654097 for more information.
+.
+Language=Spanish
+Netlogon has failed an authentication request of account %1 in domain %2. The request timed out before it
+could be sent to domain controller %3 in domain %4. This is the first failure. If the problem continues,
+consolidated events will be logged about every %5 minutes.
+Please see http://support.microsoft.com/kb/2654097 for more information.
+.
+Language=Turkish
+Netlogon has failed an authentication request of account %1 in domain %2. The request timed out before it
+could be sent to domain controller %3 in domain %4. This is the first failure. If the problem continues,
+consolidated events will be logged about every %5 minutes.
+Please see http://support.microsoft.com/kb/2654097 for more information.
+.
+Language=Chinese
+Netlogon has failed an authentication request of account %1 in domain %2. The request timed out before it
+could be sent to domain controller %3 in domain %4. This is the first failure. If the problem continues,
+consolidated events will be logged about every %5 minutes.
+Please see http://support.microsoft.com/kb/2654097 for more information.
+.
+Language=Taiwanese
+Netlogon has failed an authentication request of account %1 in domain %2. The request timed out before it
+could be sent to domain controller %3 in domain %4. This is the first failure. If the problem continues,
+consolidated events will be logged about every %5 minutes.
+Please see http://support.microsoft.com/kb/2654097 for more information.
+.
+
+
+MessageId=5817
+Severity=Success
+Facility=System
+Language=English
+Netlogon has failed an additional %1 authentication requests in the last %2 minutes.
+The requests timed out before they could be sent to domain controller %3 in domain %4.
+Please see http://support.microsoft.com/kb/2654097 for more information.
+.
+Language=Polish
+Netlogon has failed an additional %1 authentication requests in the last %2 minutes.
+The requests timed out before they could be sent to domain controller %3 in domain %4.
+Please see http://support.microsoft.com/kb/2654097 for more information.
+.
+Language=Romanian
+Netlogon has failed an additional %1 authentication requests in the last %2 minutes.
+The requests timed out before they could be sent to domain controller %3 in domain %4.
+Please see http://support.microsoft.com/kb/2654097 for more information.
+.
+Language=Russian
+Netlogon has failed an additional %1 authentication requests in the last %2 minutes.
+The requests timed out before they could be sent to domain controller %3 in domain %4.
+Please see http://support.microsoft.com/kb/2654097 for more information.
+.
+Language=Spanish
+Netlogon has failed an additional %1 authentication requests in the last %2 minutes.
+The requests timed out before they could be sent to domain controller %3 in domain %4.
+Please see http://support.microsoft.com/kb/2654097 for more information.
+.
+Language=Turkish
+Netlogon has failed an additional %1 authentication requests in the last %2 minutes.
+The requests timed out before they could be sent to domain controller %3 in domain %4.
+Please see http://support.microsoft.com/kb/2654097 for more information.
+.
+Language=Chinese
+Netlogon has failed an additional %1 authentication requests in the last %2 minutes.
+The requests timed out before they could be sent to domain controller %3 in domain %4.
+Please see http://support.microsoft.com/kb/2654097 for more information.
+.
+Language=Taiwanese
+Netlogon has failed an additional %1 authentication requests in the last %2 minutes.
+The requests timed out before they could be sent to domain controller %3 in domain %4.
+Please see http://support.microsoft.com/kb/2654097 for more information.
+.
+
+
+MessageId=5818
+Severity=Success
+Facility=System
+Language=English
+Netlogon took more than %1 seconds for an authentication request of account %2 in domain %3, through
+domain controller %4 in domain %5. This is the first warning. If the problem persists, a recurring event will be logged
+every %6 minutes.
+Please see http://support.microsoft.com/kb/2654097 for more information on this error.
+.
+Language=Polish
+Netlogon took more than %1 seconds for an authentication request of account %2 in domain %3, through
+domain controller %4 in domain %5. This is the first warning. If the problem persists, a recurring event will be logged
+every %6 minutes.
+Please see http://support.microsoft.com/kb/2654097 for more information on this error.
+.
+Language=Romanian
+Netlogon took more than %1 seconds for an authentication request of account %2 in domain %3, through
+domain controller %4 in domain %5. This is the first warning. If the problem persists, a recurring event will be logged
+every %6 minutes.
+Please see http://support.microsoft.com/kb/2654097 for more information on this error.
+.
+Language=Russian
+Netlogon took more than %1 seconds for an authentication request of account %2 in domain %3, through
+domain controller %4 in domain %5. This is the first warning. If the problem persists, a recurring event will be logged
+every %6 minutes.
+Please see http://support.microsoft.com/kb/2654097 for more information on this error.
+.
+Language=Spanish
+Netlogon took more than %1 seconds for an authentication request of account %2 in domain %3, through
+domain controller %4 in domain %5. This is the first warning. If the problem persists, a recurring event will be logged
+every %6 minutes.
+Please see http://support.microsoft.com/kb/2654097 for more information on this error.
+.
+Language=Turkish
+Netlogon took more than %1 seconds for an authentication request of account %2 in domain %3, through
+domain controller %4 in domain %5. This is the first warning. If the problem persists, a recurring event will be logged
+every %6 minutes.
+Please see http://support.microsoft.com/kb/2654097 for more information on this error.
+.
+Language=Chinese
+Netlogon took more than %1 seconds for an authentication request of account %2 in domain %3, through
+domain controller %4 in domain %5. This is the first warning. If the problem persists, a recurring event will be logged
+every %6 minutes.
+Please see http://support.microsoft.com/kb/2654097 for more information on this error.
+.
+Language=Taiwanese
+Netlogon took more than %1 seconds for an authentication request of account %2 in domain %3, through
+domain controller %4 in domain %5. This is the first warning. If the problem persists, a recurring event will be logged
+every %6 minutes.
+Please see http://support.microsoft.com/kb/2654097 for more information on this error.
+.
+
+
+MessageId=5819
+Severity=Success
+Facility=System
+Language=English
+Netlogon took more than %1 seconds for %2 authentication requests through domain controller %3 in domain %4 in the last %5 minutes.
+Please see http://support.microsoft.com/kb/2654097 for more information.
+.
+Language=Polish
+Netlogon took more than %1 seconds for %2 authentication requests through domain controller %3 in domain %4 in the last %5 minutes.
+Please see http://support.microsoft.com/kb/2654097 for more information.
+.
+Language=Romanian
+Netlogon took more than %1 seconds for %2 authentication requests through domain controller %3 in domain %4 in the last %5 minutes.
+Please see http://support.microsoft.com/kb/2654097 for more information.
+.
+Language=Russian
+Netlogon took more than %1 seconds for %2 authentication requests through domain controller %3 in domain %4 in the last %5 minutes.
+Please see http://support.microsoft.com/kb/2654097 for more information.
+.
+Language=Spanish
+Netlogon took more than %1 seconds for %2 authentication requests through domain controller %3 in domain %4 in the last %5 minutes.
+Please see http://support.microsoft.com/kb/2654097 for more information.
+.
+Language=Turkish
+Netlogon took more than %1 seconds for %2 authentication requests through domain controller %3 in domain %4 in the last %5 minutes.
+Please see http://support.microsoft.com/kb/2654097 for more information.
+.
+Language=Chinese
+Netlogon took more than %1 seconds for %2 authentication requests through domain controller %3 in domain %4 in the last %5 minutes.
+Please see http://support.microsoft.com/kb/2654097 for more information.
+.
+Language=Taiwanese
+Netlogon took more than %1 seconds for %2 authentication requests through domain controller %3 in domain %4 in the last %5 minutes.
+Please see http://support.microsoft.com/kb/2654097 for more information.
+.
+
+
+MessageId=5820
+Severity=Success
+Facility=System
+Language=English
+The Netlogon service could not add the AuthZ RPC interface.  The
+service was terminated. The following error occurred: '%1'
+.
+Language=Polish
+The Netlogon service could not add the AuthZ RPC interface.  The
+service was terminated. The following error occurred: '%1'
+.
+Language=Romanian
+The Netlogon service could not add the AuthZ RPC interface.  The
+service was terminated. The following error occurred: '%1'
+.
+Language=Russian
+The Netlogon service could not add the AuthZ RPC interface.  The
+service was terminated. The following error occurred: '%1'
+.
+Language=Spanish
+The Netlogon service could not add the AuthZ RPC interface.  The
+service was terminated. The following error occurred: '%1'
+.
+Language=Turkish
+The Netlogon service could not add the AuthZ RPC interface.  The
+service was terminated. The following error occurred: '%1'
+.
+Language=Chinese
+The Netlogon service could not add the AuthZ RPC interface.  The
+service was terminated. The following error occurred: '%1'
+.
+Language=Taiwanese
+The Netlogon service could not add the AuthZ RPC interface.  The
+service was terminated. The following error occurred: '%1'
+.
+
+
+MessageId=5821
+Severity=Success
+Facility=System
+Language=English
+The Netlogon service failed to initialize the AuthZ resource manager.
+The service was terminated. The following error occurred: '%1'.
+.
+Language=Polish
+The Netlogon service failed to initialize the AuthZ resource manager.
+The service was terminated. The following error occurred: '%1'.
+.
+Language=Romanian
+The Netlogon service failed to initialize the AuthZ resource manager.
+The service was terminated. The following error occurred: '%1'.
+.
+Language=Russian
+The Netlogon service failed to initialize the AuthZ resource manager.
+The service was terminated. The following error occurred: '%1'.
+.
+Language=Spanish
+The Netlogon service failed to initialize the AuthZ resource manager.
+The service was terminated. The following error occurred: '%1'.
+.
+Language=Turkish
+The Netlogon service failed to initialize the AuthZ resource manager.
+The service was terminated. The following error occurred: '%1'.
+.
+Language=Chinese
+The Netlogon service failed to initialize the AuthZ resource manager.
+The service was terminated. The following error occurred: '%1'.
+.
+Language=Taiwanese
+The Netlogon service failed to initialize the AuthZ resource manager.
+The service was terminated. The following error occurred: '%1'.
+.
+
+
+MessageId=5822
+Severity=Success
+Facility=System
+Language=English
+The Netlogon service failed to initialize the security descriptor
+for the Netlogon RPC interface.   The service was terminated. The
+following error occurred: '%1'.
+.
+Language=Polish
+The Netlogon service failed to initialize the security descriptor
+for the Netlogon RPC interface.   The service was terminated. The
+following error occurred: '%1'.
+.
+Language=Romanian
+The Netlogon service failed to initialize the security descriptor
+for the Netlogon RPC interface.   The service was terminated. The
+following error occurred: '%1'.
+.
+Language=Russian
+The Netlogon service failed to initialize the security descriptor
+for the Netlogon RPC interface.   The service was terminated. The
+following error occurred: '%1'.
+.
+Language=Spanish
+The Netlogon service failed to initialize the security descriptor
+for the Netlogon RPC interface.   The service was terminated. The
+following error occurred: '%1'.
+.
+Language=Turkish
+The Netlogon service failed to initialize the security descriptor
+for the Netlogon RPC interface.   The service was terminated. The
+following error occurred: '%1'.
+.
+Language=Chinese
+The Netlogon service failed to initialize the security descriptor
+for the Netlogon RPC interface.   The service was terminated. The
+following error occurred: '%1'.
+.
+Language=Taiwanese
+The Netlogon service failed to initialize the security descriptor
+for the Netlogon RPC interface.   The service was terminated. The
+following error occurred: '%1'.
+.
+
+
+MessageId=5823
+Severity=Success
+Facility=System
+Language=English
+The system successfully changed its password on the domain controller %1.
+
+This event is logged when the password for the computer account is
+changed by the system. It is logged on the computer that changed the
+password.
+.
+Language=Polish
+The system successfully changed its password on the domain controller %1.
+
+This event is logged when the password for the computer account is
+changed by the system. It is logged on the computer that changed the
+password.
+.
+Language=Romanian
+The system successfully changed its password on the domain controller %1.
+
+This event is logged when the password for the computer account is
+changed by the system. It is logged on the computer that changed the
+password.
+.
+Language=Russian
+The system successfully changed its password on the domain controller %1.
+
+This event is logged when the password for the computer account is
+changed by the system. It is logged on the computer that changed the
+password.
+.
+Language=Spanish
+The system successfully changed its password on the domain controller %1.
+
+This event is logged when the password for the computer account is
+changed by the system. It is logged on the computer that changed the
+password.
+.
+Language=Turkish
+The system successfully changed its password on the domain controller %1.
+
+This event is logged when the password for the computer account is
+changed by the system. It is logged on the computer that changed the
+password.
+.
+Language=Chinese
+The system successfully changed its password on the domain controller %1.
+
+This event is logged when the password for the computer account is
+changed by the system. It is logged on the computer that changed the
+password.
+.
+Language=Taiwanese
+The system successfully changed its password on the domain controller %1.
+
+This event is logged when the password for the computer account is
+changed by the system. It is logged on the computer that changed the
+password.
+.
+
+
+MessageId=5824
+Severity=Success
+Facility=System
+Language=English
+The system successfully changed the password for managed service account %1
+on the domain controller %2.
+
+This event is logged when the password for a standalone managed service
+account is changed by the system. It is logged on the computer that
+changed the password.
+.
+Language=Polish
+The system successfully changed the password for managed service account %1
+on the domain controller %2.
+
+This event is logged when the password for a standalone managed service
+account is changed by the system. It is logged on the computer that
+changed the password.
+.
+Language=Romanian
+The system successfully changed the password for managed service account %1
+on the domain controller %2.
+
+This event is logged when the password for a standalone managed service
+account is changed by the system. It is logged on the computer that
+changed the password.
+.
+Language=Russian
+The system successfully changed the password for managed service account %1
+on the domain controller %2.
+
+This event is logged when the password for a standalone managed service
+account is changed by the system. It is logged on the computer that
+changed the password.
+.
+Language=Spanish
+The system successfully changed the password for managed service account %1
+on the domain controller %2.
+
+This event is logged when the password for a standalone managed service
+account is changed by the system. It is logged on the computer that
+changed the password.
+.
+Language=Turkish
+The system successfully changed the password for managed service account %1
+on the domain controller %2.
+
+This event is logged when the password for a standalone managed service
+account is changed by the system. It is logged on the computer that
+changed the password.
+.
+Language=Chinese
+The system successfully changed the password for managed service account %1
+on the domain controller %2.
+
+This event is logged when the password for a standalone managed service
+account is changed by the system. It is logged on the computer that
+changed the password.
+.
+Language=Taiwanese
+The system successfully changed the password for managed service account %1
+on the domain controller %2.
+
+This event is logged when the password for a standalone managed service
+account is changed by the system. It is logged on the computer that
+changed the password.
+.
+
+
+MessageId=5825
+Severity=Success
+Facility=System
+Language=English
+The host name of this computer could not be converted to lower case. Other computers may not find its domain services.
+
+Error: %1
+.
+Language=Polish
+The system failed to lowercase the currently configured host name. This
+conversion failed with the error code below. This may affect the system's
+ability to register SRV records, potentially affecting clients' ability
+to locate domain controllers.
+
+Error code: %1
+
+More information is available at https://aka.ms/lowercasehostnamesrvrecord
+.
+Language=Romanian
+The system failed to lowercase the currently configured host name. This
+conversion failed with the error code below. This may affect the system's
+ability to register SRV records, potentially affecting clients' ability
+to locate domain controllers.
+
+Error code: %1
+
+More information is available at https://aka.ms/lowercasehostnamesrvrecord
+.
+Language=Russian
+The system failed to lowercase the currently configured host name. This
+conversion failed with the error code below. This may affect the system's
+ability to register SRV records, potentially affecting clients' ability
+to locate domain controllers.
+
+Error code: %1
+
+More information is available at https://aka.ms/lowercasehostnamesrvrecord
+.
+Language=Spanish
+The system failed to lowercase the currently configured host name. This
+conversion failed with the error code below. This may affect the system's
+ability to register SRV records, potentially affecting clients' ability
+to locate domain controllers.
+
+Error code: %1
+
+More information is available at https://aka.ms/lowercasehostnamesrvrecord
+.
+Language=Turkish
+The system failed to lowercase the currently configured host name. This
+conversion failed with the error code below. This may affect the system's
+ability to register SRV records, potentially affecting clients' ability
+to locate domain controllers.
+
+Error code: %1
+
+More information is available at https://aka.ms/lowercasehostnamesrvrecord
+.
+Language=Chinese
+The system failed to lowercase the currently configured host name. This
+conversion failed with the error code below. This may affect the system's
+ability to register SRV records, potentially affecting clients' ability
+to locate domain controllers.
+
+Error code: %1
+
+More information is available at https://aka.ms/lowercasehostnamesrvrecord
+.
+Language=Taiwanese
+The system failed to lowercase the currently configured host name. This
+conversion failed with the error code below. This may affect the system's
+ability to register SRV records, potentially affecting clients' ability
+to locate domain controllers.
+
+Error code: %1
+
+More information is available at https://aka.ms/lowercasehostnamesrvrecord
+.
+
+
+MessageId=5826
+Severity=Success
+Facility=System
+Language=English
+Netlogon saw a secure channel from an account that does not belong to Windows.
+
+Account: %1
+Domain: %2
+Type: %3
+System: %4
+Build: %5
+Service pack: %6
+.
+Language=Polish
+The Netlogon service detected a non-windows account using secure RPC.
+
+
+
+ Machine SamAccountName: %1
+
+ Domain: %2
+
+ Account Type: %3
+
+ Machine Os: %4
+
+ Machine Os Build Version: %5
+
+ Machine Os Service Pack: %6
+.
+Language=Romanian
+The Netlogon service detected a non-windows account using secure RPC.
+
+
+
+ Machine SamAccountName: %1
+
+ Domain: %2
+
+ Account Type: %3
+
+ Machine Os: %4
+
+ Machine Os Build Version: %5
+
+ Machine Os Service Pack: %6
+.
+Language=Russian
+The Netlogon service detected a non-windows account using secure RPC.
+
+
+
+ Machine SamAccountName: %1
+
+ Domain: %2
+
+ Account Type: %3
+
+ Machine Os: %4
+
+ Machine Os Build Version: %5
+
+ Machine Os Service Pack: %6
+.
+Language=Spanish
+The Netlogon service detected a non-windows account using secure RPC.
+
+
+
+ Machine SamAccountName: %1
+
+ Domain: %2
+
+ Account Type: %3
+
+ Machine Os: %4
+
+ Machine Os Build Version: %5
+
+ Machine Os Service Pack: %6
+.
+Language=Turkish
+The Netlogon service detected a non-windows account using secure RPC.
+
+
+
+ Machine SamAccountName: %1
+
+ Domain: %2
+
+ Account Type: %3
+
+ Machine Os: %4
+
+ Machine Os Build Version: %5
+
+ Machine Os Service Pack: %6
+.
+Language=Chinese
+The Netlogon service detected a non-windows account using secure RPC.
+
+
+
+ Machine SamAccountName: %1
+
+ Domain: %2
+
+ Account Type: %3
+
+ Machine Os: %4
+
+ Machine Os Build Version: %5
+
+ Machine Os Service Pack: %6
+.
+Language=Taiwanese
+The Netlogon service detected a non-windows account using secure RPC.
+
+
+
+ Machine SamAccountName: %1
+
+ Domain: %2
+
+ Account Type: %3
+
+ Machine Os: %4
+
+ Machine Os Build Version: %5
+
+ Machine Os Service Pack: %6
+.
+
+
+MessageId=5827
+Severity=Success
+Facility=System
+Language=English
+Netlogon refused an insecure channel from a computer account.
+
+Account: %1
+Domain: %2
+Type: %3
+System: %4
+Build: %5
+Service pack: %6
+.
+Language=Polish
+The Netlogon service denied a vulnerable Netlogon secure channel connection from a machine account.
+
+
+
+ Machine SamAccountName: %1
+
+ Domain: %2
+
+ Account Type: %3
+
+ Machine Operating System: %4
+
+ Machine Operating System Build: %5
+
+ Machine Operating System Service Pack: %6
+
+
+
+For more information about why this was denied, please visit  https://go.microsoft.com/fwlink/?linkid=2133485.
+.
+Language=Romanian
+The Netlogon service denied a vulnerable Netlogon secure channel connection from a machine account.
+
+
+
+ Machine SamAccountName: %1
+
+ Domain: %2
+
+ Account Type: %3
+
+ Machine Operating System: %4
+
+ Machine Operating System Build: %5
+
+ Machine Operating System Service Pack: %6
+
+
+
+For more information about why this was denied, please visit  https://go.microsoft.com/fwlink/?linkid=2133485.
+.
+Language=Russian
+The Netlogon service denied a vulnerable Netlogon secure channel connection from a machine account.
+
+
+
+ Machine SamAccountName: %1
+
+ Domain: %2
+
+ Account Type: %3
+
+ Machine Operating System: %4
+
+ Machine Operating System Build: %5
+
+ Machine Operating System Service Pack: %6
+
+
+
+For more information about why this was denied, please visit  https://go.microsoft.com/fwlink/?linkid=2133485.
+.
+Language=Spanish
+The Netlogon service denied a vulnerable Netlogon secure channel connection from a machine account.
+
+
+
+ Machine SamAccountName: %1
+
+ Domain: %2
+
+ Account Type: %3
+
+ Machine Operating System: %4
+
+ Machine Operating System Build: %5
+
+ Machine Operating System Service Pack: %6
+
+
+
+For more information about why this was denied, please visit  https://go.microsoft.com/fwlink/?linkid=2133485.
+.
+Language=Turkish
+The Netlogon service denied a vulnerable Netlogon secure channel connection from a machine account.
+
+
+
+ Machine SamAccountName: %1
+
+ Domain: %2
+
+ Account Type: %3
+
+ Machine Operating System: %4
+
+ Machine Operating System Build: %5
+
+ Machine Operating System Service Pack: %6
+
+
+
+For more information about why this was denied, please visit  https://go.microsoft.com/fwlink/?linkid=2133485.
+.
+Language=Chinese
+The Netlogon service denied a vulnerable Netlogon secure channel connection from a machine account.
+
+
+
+ Machine SamAccountName: %1
+
+ Domain: %2
+
+ Account Type: %3
+
+ Machine Operating System: %4
+
+ Machine Operating System Build: %5
+
+ Machine Operating System Service Pack: %6
+
+
+
+For more information about why this was denied, please visit  https://go.microsoft.com/fwlink/?linkid=2133485.
+.
+Language=Taiwanese
+The Netlogon service denied a vulnerable Netlogon secure channel connection from a machine account.
+
+
+
+ Machine SamAccountName: %1
+
+ Domain: %2
+
+ Account Type: %3
+
+ Machine Operating System: %4
+
+ Machine Operating System Build: %5
+
+ Machine Operating System Service Pack: %6
+
+
+
+For more information about why this was denied, please visit  https://go.microsoft.com/fwlink/?linkid=2133485.
+.
+
+
+MessageId=5828
+Severity=Success
+Facility=System
+Language=English
+Netlogon refused an insecure channel from a trust account.
+
+Type: %1
+Trust: %2
+Target: %3
+Address: %4
+.
+Language=Polish
+The Netlogon service denied a vulnerable Netlogon secure channel connection using a trust account.
+
+
+
+ Account Type: %1
+
+ Trust Name: %2
+
+ Trust Target: %3
+
+ Client IP Address: %4
+
+
+
+For more information about why this was denied, please visit  https://go.microsoft.com/fwlink/?linkid=2133485.
+.
+Language=Romanian
+The Netlogon service denied a vulnerable Netlogon secure channel connection using a trust account.
+
+
+
+ Account Type: %1
+
+ Trust Name: %2
+
+ Trust Target: %3
+
+ Client IP Address: %4
+
+
+
+For more information about why this was denied, please visit  https://go.microsoft.com/fwlink/?linkid=2133485.
+.
+Language=Russian
+The Netlogon service denied a vulnerable Netlogon secure channel connection using a trust account.
+
+
+
+ Account Type: %1
+
+ Trust Name: %2
+
+ Trust Target: %3
+
+ Client IP Address: %4
+
+
+
+For more information about why this was denied, please visit  https://go.microsoft.com/fwlink/?linkid=2133485.
+.
+Language=Spanish
+The Netlogon service denied a vulnerable Netlogon secure channel connection using a trust account.
+
+
+
+ Account Type: %1
+
+ Trust Name: %2
+
+ Trust Target: %3
+
+ Client IP Address: %4
+
+
+
+For more information about why this was denied, please visit  https://go.microsoft.com/fwlink/?linkid=2133485.
+.
+Language=Turkish
+The Netlogon service denied a vulnerable Netlogon secure channel connection using a trust account.
+
+
+
+ Account Type: %1
+
+ Trust Name: %2
+
+ Trust Target: %3
+
+ Client IP Address: %4
+
+
+
+For more information about why this was denied, please visit  https://go.microsoft.com/fwlink/?linkid=2133485.
+.
+Language=Chinese
+The Netlogon service denied a vulnerable Netlogon secure channel connection using a trust account.
+
+
+
+ Account Type: %1
+
+ Trust Name: %2
+
+ Trust Target: %3
+
+ Client IP Address: %4
+
+
+
+For more information about why this was denied, please visit  https://go.microsoft.com/fwlink/?linkid=2133485.
+.
+Language=Taiwanese
+The Netlogon service denied a vulnerable Netlogon secure channel connection using a trust account.
+
+
+
+ Account Type: %1
+
+ Trust Name: %2
+
+ Trust Target: %3
+
+ Client IP Address: %4
+
+
+
+For more information about why this was denied, please visit  https://go.microsoft.com/fwlink/?linkid=2133485.
+.
+
+
+MessageId=5829
+Severity=Success
+Facility=System
+Language=English
+Netlogon accepted an insecure channel. It will be refused once enforcement is on.
+
+Account: %1
+Domain: %2
+Type: %3
+System: %4
+Build: %5
+Service pack: %6
+.
+Language=Polish
+The Netlogon service allowed a vulnerable Netlogon secure channel connection.
+
+
+
+Warning: This connection will be denied once the enforcement phase is released. To better understand the enforcement phase,
+please visit  https://go.microsoft.com/fwlink/?linkid=2133485.
+
+
+
+ Machine SamAccountName: %1
+
+ Domain: %2
+
+ Account Type: %3
+
+ Machine Operating System: %4
+
+ Machine Operating System Build: %5
+
+ Machine Operating System Service Pack: %6
+
+.
+Language=Romanian
+The Netlogon service allowed a vulnerable Netlogon secure channel connection.
+
+
+
+Warning: This connection will be denied once the enforcement phase is released. To better understand the enforcement phase,
+please visit  https://go.microsoft.com/fwlink/?linkid=2133485.
+
+
+
+ Machine SamAccountName: %1
+
+ Domain: %2
+
+ Account Type: %3
+
+ Machine Operating System: %4
+
+ Machine Operating System Build: %5
+
+ Machine Operating System Service Pack: %6
+
+.
+Language=Russian
+The Netlogon service allowed a vulnerable Netlogon secure channel connection.
+
+
+
+Warning: This connection will be denied once the enforcement phase is released. To better understand the enforcement phase,
+please visit  https://go.microsoft.com/fwlink/?linkid=2133485.
+
+
+
+ Machine SamAccountName: %1
+
+ Domain: %2
+
+ Account Type: %3
+
+ Machine Operating System: %4
+
+ Machine Operating System Build: %5
+
+ Machine Operating System Service Pack: %6
+
+.
+Language=Spanish
+The Netlogon service allowed a vulnerable Netlogon secure channel connection.
+
+
+
+Warning: This connection will be denied once the enforcement phase is released. To better understand the enforcement phase,
+please visit  https://go.microsoft.com/fwlink/?linkid=2133485.
+
+
+
+ Machine SamAccountName: %1
+
+ Domain: %2
+
+ Account Type: %3
+
+ Machine Operating System: %4
+
+ Machine Operating System Build: %5
+
+ Machine Operating System Service Pack: %6
+
+.
+Language=Turkish
+The Netlogon service allowed a vulnerable Netlogon secure channel connection.
+
+
+
+Warning: This connection will be denied once the enforcement phase is released. To better understand the enforcement phase,
+please visit  https://go.microsoft.com/fwlink/?linkid=2133485.
+
+
+
+ Machine SamAccountName: %1
+
+ Domain: %2
+
+ Account Type: %3
+
+ Machine Operating System: %4
+
+ Machine Operating System Build: %5
+
+ Machine Operating System Service Pack: %6
+
+.
+Language=Chinese
+The Netlogon service allowed a vulnerable Netlogon secure channel connection.
+
+
+
+Warning: This connection will be denied once the enforcement phase is released. To better understand the enforcement phase,
+please visit  https://go.microsoft.com/fwlink/?linkid=2133485.
+
+
+
+ Machine SamAccountName: %1
+
+ Domain: %2
+
+ Account Type: %3
+
+ Machine Operating System: %4
+
+ Machine Operating System Build: %5
+
+ Machine Operating System Service Pack: %6
+
+.
+Language=Taiwanese
+The Netlogon service allowed a vulnerable Netlogon secure channel connection.
+
+
+
+Warning: This connection will be denied once the enforcement phase is released. To better understand the enforcement phase,
+please visit  https://go.microsoft.com/fwlink/?linkid=2133485.
+
+
+
+ Machine SamAccountName: %1
+
+ Domain: %2
+
+ Account Type: %3
+
+ Machine Operating System: %4
+
+ Machine Operating System Build: %5
+
+ Machine Operating System Service Pack: %6
+
+.
+
+
+MessageId=5830
+Severity=Success
+Facility=System
+Language=English
+Netlogon accepted an insecure channel because group policy allows it for this computer account.
+
+Account: %1
+Domain: %2
+Type: %3
+System: %4
+Build: %5
+Service pack: %6
+.
+Language=Polish
+The Netlogon service allowed a vulnerable Netlogon secure channel connection because the machine account is allowed in the
+"Domain controller: Allow vulnerable Netlogon secure channel connections" group policy.
+
+
+
+Warning: Using vulnerable Netlogon secure channels will expose the domain-joined devices to attack. To protect your device from attack,
+remove a machine account from "Domain controller: Allow vulnerable Netlogon secure channel connections" group policy after the third-party
+Netlogon client has been updated. To better understand the risk of configuring machine accounts to be allowed to use vulnerable Netlogon
+secure channel connections, please visit  https://go.microsoft.com/fwlink/?linkid=2133485.
+
+
+
+ Machine SamAccountName: %1
+
+ Domain: %2
+
+ Account Type: %3
+
+ Machine Os: %4
+
+ Machine Os Build Version: %5
+
+ Machine Os Service Pack: %6
+.
+Language=Romanian
+The Netlogon service allowed a vulnerable Netlogon secure channel connection because the machine account is allowed in the
+"Domain controller: Allow vulnerable Netlogon secure channel connections" group policy.
+
+
+
+Warning: Using vulnerable Netlogon secure channels will expose the domain-joined devices to attack. To protect your device from attack,
+remove a machine account from "Domain controller: Allow vulnerable Netlogon secure channel connections" group policy after the third-party
+Netlogon client has been updated. To better understand the risk of configuring machine accounts to be allowed to use vulnerable Netlogon
+secure channel connections, please visit  https://go.microsoft.com/fwlink/?linkid=2133485.
+
+
+
+ Machine SamAccountName: %1
+
+ Domain: %2
+
+ Account Type: %3
+
+ Machine Os: %4
+
+ Machine Os Build Version: %5
+
+ Machine Os Service Pack: %6
+.
+Language=Russian
+The Netlogon service allowed a vulnerable Netlogon secure channel connection because the machine account is allowed in the
+"Domain controller: Allow vulnerable Netlogon secure channel connections" group policy.
+
+
+
+Warning: Using vulnerable Netlogon secure channels will expose the domain-joined devices to attack. To protect your device from attack,
+remove a machine account from "Domain controller: Allow vulnerable Netlogon secure channel connections" group policy after the third-party
+Netlogon client has been updated. To better understand the risk of configuring machine accounts to be allowed to use vulnerable Netlogon
+secure channel connections, please visit  https://go.microsoft.com/fwlink/?linkid=2133485.
+
+
+
+ Machine SamAccountName: %1
+
+ Domain: %2
+
+ Account Type: %3
+
+ Machine Os: %4
+
+ Machine Os Build Version: %5
+
+ Machine Os Service Pack: %6
+.
+Language=Spanish
+The Netlogon service allowed a vulnerable Netlogon secure channel connection because the machine account is allowed in the
+"Domain controller: Allow vulnerable Netlogon secure channel connections" group policy.
+
+
+
+Warning: Using vulnerable Netlogon secure channels will expose the domain-joined devices to attack. To protect your device from attack,
+remove a machine account from "Domain controller: Allow vulnerable Netlogon secure channel connections" group policy after the third-party
+Netlogon client has been updated. To better understand the risk of configuring machine accounts to be allowed to use vulnerable Netlogon
+secure channel connections, please visit  https://go.microsoft.com/fwlink/?linkid=2133485.
+
+
+
+ Machine SamAccountName: %1
+
+ Domain: %2
+
+ Account Type: %3
+
+ Machine Os: %4
+
+ Machine Os Build Version: %5
+
+ Machine Os Service Pack: %6
+.
+Language=Turkish
+The Netlogon service allowed a vulnerable Netlogon secure channel connection because the machine account is allowed in the
+"Domain controller: Allow vulnerable Netlogon secure channel connections" group policy.
+
+
+
+Warning: Using vulnerable Netlogon secure channels will expose the domain-joined devices to attack. To protect your device from attack,
+remove a machine account from "Domain controller: Allow vulnerable Netlogon secure channel connections" group policy after the third-party
+Netlogon client has been updated. To better understand the risk of configuring machine accounts to be allowed to use vulnerable Netlogon
+secure channel connections, please visit  https://go.microsoft.com/fwlink/?linkid=2133485.
+
+
+
+ Machine SamAccountName: %1
+
+ Domain: %2
+
+ Account Type: %3
+
+ Machine Os: %4
+
+ Machine Os Build Version: %5
+
+ Machine Os Service Pack: %6
+.
+Language=Chinese
+The Netlogon service allowed a vulnerable Netlogon secure channel connection because the machine account is allowed in the
+"Domain controller: Allow vulnerable Netlogon secure channel connections" group policy.
+
+
+
+Warning: Using vulnerable Netlogon secure channels will expose the domain-joined devices to attack. To protect your device from attack,
+remove a machine account from "Domain controller: Allow vulnerable Netlogon secure channel connections" group policy after the third-party
+Netlogon client has been updated. To better understand the risk of configuring machine accounts to be allowed to use vulnerable Netlogon
+secure channel connections, please visit  https://go.microsoft.com/fwlink/?linkid=2133485.
+
+
+
+ Machine SamAccountName: %1
+
+ Domain: %2
+
+ Account Type: %3
+
+ Machine Os: %4
+
+ Machine Os Build Version: %5
+
+ Machine Os Service Pack: %6
+.
+Language=Taiwanese
+The Netlogon service allowed a vulnerable Netlogon secure channel connection because the machine account is allowed in the
+"Domain controller: Allow vulnerable Netlogon secure channel connections" group policy.
+
+
+
+Warning: Using vulnerable Netlogon secure channels will expose the domain-joined devices to attack. To protect your device from attack,
+remove a machine account from "Domain controller: Allow vulnerable Netlogon secure channel connections" group policy after the third-party
+Netlogon client has been updated. To better understand the risk of configuring machine accounts to be allowed to use vulnerable Netlogon
+secure channel connections, please visit  https://go.microsoft.com/fwlink/?linkid=2133485.
+
+
+
+ Machine SamAccountName: %1
+
+ Domain: %2
+
+ Account Type: %3
+
+ Machine Os: %4
+
+ Machine Os Build Version: %5
+
+ Machine Os Service Pack: %6
+.
+
+
+MessageId=5831
+Severity=Success
+Facility=System
+Language=English
+Netlogon accepted an insecure channel because group policy allows it for this trust account.
+
+Type: %1
+Trust: %2
+Target: %3
+Address: %4
+.
+Language=Polish
+The Netlogon service allowed a vulnerable Netlogon secure channel connection because the trust account is allowed in the
+"Domain controller: Allow vulnerable Netlogon secure channel connections" group policy.
+
+
+
+Warning: Using vulnerable Netlogon secure channels will expose Active Directory forests to attack. To protect your
+Active Directory forests from attack, all trusts must use secure RPC with Netlogon secure channel. Remove a trust account from
+"Domain controller: Allow vulnerable Netlogon secure channel connections" group policy after the third-party Netlogon client on the domain controllers
+have been updated. To better understand the risk of configuring trust accounts to be allowed to use vulnerable Netlogon secure channel connections,
+please visit  https://go.microsoft.com/fwlink/?linkid=2133485.
+
+
+
+ Account Type: %1
+
+ Trust Name: %2
+
+ Trust Target: %3
+
+ Client IP Address: %4
+.
+Language=Romanian
+The Netlogon service allowed a vulnerable Netlogon secure channel connection because the trust account is allowed in the
+"Domain controller: Allow vulnerable Netlogon secure channel connections" group policy.
+
+
+
+Warning: Using vulnerable Netlogon secure channels will expose Active Directory forests to attack. To protect your
+Active Directory forests from attack, all trusts must use secure RPC with Netlogon secure channel. Remove a trust account from
+"Domain controller: Allow vulnerable Netlogon secure channel connections" group policy after the third-party Netlogon client on the domain controllers
+have been updated. To better understand the risk of configuring trust accounts to be allowed to use vulnerable Netlogon secure channel connections,
+please visit  https://go.microsoft.com/fwlink/?linkid=2133485.
+
+
+
+ Account Type: %1
+
+ Trust Name: %2
+
+ Trust Target: %3
+
+ Client IP Address: %4
+.
+Language=Russian
+The Netlogon service allowed a vulnerable Netlogon secure channel connection because the trust account is allowed in the
+"Domain controller: Allow vulnerable Netlogon secure channel connections" group policy.
+
+
+
+Warning: Using vulnerable Netlogon secure channels will expose Active Directory forests to attack. To protect your
+Active Directory forests from attack, all trusts must use secure RPC with Netlogon secure channel. Remove a trust account from
+"Domain controller: Allow vulnerable Netlogon secure channel connections" group policy after the third-party Netlogon client on the domain controllers
+have been updated. To better understand the risk of configuring trust accounts to be allowed to use vulnerable Netlogon secure channel connections,
+please visit  https://go.microsoft.com/fwlink/?linkid=2133485.
+
+
+
+ Account Type: %1
+
+ Trust Name: %2
+
+ Trust Target: %3
+
+ Client IP Address: %4
+.
+Language=Spanish
+The Netlogon service allowed a vulnerable Netlogon secure channel connection because the trust account is allowed in the
+"Domain controller: Allow vulnerable Netlogon secure channel connections" group policy.
+
+
+
+Warning: Using vulnerable Netlogon secure channels will expose Active Directory forests to attack. To protect your
+Active Directory forests from attack, all trusts must use secure RPC with Netlogon secure channel. Remove a trust account from
+"Domain controller: Allow vulnerable Netlogon secure channel connections" group policy after the third-party Netlogon client on the domain controllers
+have been updated. To better understand the risk of configuring trust accounts to be allowed to use vulnerable Netlogon secure channel connections,
+please visit  https://go.microsoft.com/fwlink/?linkid=2133485.
+
+
+
+ Account Type: %1
+
+ Trust Name: %2
+
+ Trust Target: %3
+
+ Client IP Address: %4
+.
+Language=Turkish
+The Netlogon service allowed a vulnerable Netlogon secure channel connection because the trust account is allowed in the
+"Domain controller: Allow vulnerable Netlogon secure channel connections" group policy.
+
+
+
+Warning: Using vulnerable Netlogon secure channels will expose Active Directory forests to attack. To protect your
+Active Directory forests from attack, all trusts must use secure RPC with Netlogon secure channel. Remove a trust account from
+"Domain controller: Allow vulnerable Netlogon secure channel connections" group policy after the third-party Netlogon client on the domain controllers
+have been updated. To better understand the risk of configuring trust accounts to be allowed to use vulnerable Netlogon secure channel connections,
+please visit  https://go.microsoft.com/fwlink/?linkid=2133485.
+
+
+
+ Account Type: %1
+
+ Trust Name: %2
+
+ Trust Target: %3
+
+ Client IP Address: %4
+.
+Language=Chinese
+The Netlogon service allowed a vulnerable Netlogon secure channel connection because the trust account is allowed in the
+"Domain controller: Allow vulnerable Netlogon secure channel connections" group policy.
+
+
+
+Warning: Using vulnerable Netlogon secure channels will expose Active Directory forests to attack. To protect your
+Active Directory forests from attack, all trusts must use secure RPC with Netlogon secure channel. Remove a trust account from
+"Domain controller: Allow vulnerable Netlogon secure channel connections" group policy after the third-party Netlogon client on the domain controllers
+have been updated. To better understand the risk of configuring trust accounts to be allowed to use vulnerable Netlogon secure channel connections,
+please visit  https://go.microsoft.com/fwlink/?linkid=2133485.
+
+
+
+ Account Type: %1
+
+ Trust Name: %2
+
+ Trust Target: %3
+
+ Client IP Address: %4
+.
+Language=Taiwanese
+The Netlogon service allowed a vulnerable Netlogon secure channel connection because the trust account is allowed in the
+"Domain controller: Allow vulnerable Netlogon secure channel connections" group policy.
+
+
+
+Warning: Using vulnerable Netlogon secure channels will expose Active Directory forests to attack. To protect your
+Active Directory forests from attack, all trusts must use secure RPC with Netlogon secure channel. Remove a trust account from
+"Domain controller: Allow vulnerable Netlogon secure channel connections" group policy after the third-party Netlogon client on the domain controllers
+have been updated. To better understand the risk of configuring trust accounts to be allowed to use vulnerable Netlogon secure channel connections,
+please visit  https://go.microsoft.com/fwlink/?linkid=2133485.
+
+
+
+ Account Type: %1
+
+ Trust Name: %2
+
+ Trust Target: %3
+
+ Client IP Address: %4
+.
+
+
+MessageId=5832
+Severity=Success
+Facility=System
+Language=English
+Netlogon accepted insecure NTLM requests from trusted domains because an administrator allows them. This exposes the directory to attacks.
+
+Requests accepted: %1
+.
+Language=Polish
+The Netlogon service allowed one or more unsecure pass-through NTLM authentication requests from trusted domains and/or forests
+during the most recent event throttling window. These unsecure requests would normally be blocked but were allowed to proceed
+due to the current trust configuration.
+
+
+
+
+
+Warning: Allowing unsecure pass-through authentication requests will expose your Active Directory forest to attack.
+For more information about this issue please visit https://go.microsoft.com/fwlink/?linkid=276811&.
+
+
+
+
+
+Count of unsecure requests allowed due to administrative override: %1
+
+.
+Language=Romanian
+The Netlogon service allowed one or more unsecure pass-through NTLM authentication requests from trusted domains and/or forests
+during the most recent event throttling window. These unsecure requests would normally be blocked but were allowed to proceed
+due to the current trust configuration.
+
+
+
+
+
+Warning: Allowing unsecure pass-through authentication requests will expose your Active Directory forest to attack.
+For more information about this issue please visit https://go.microsoft.com/fwlink/?linkid=276811&.
+
+
+
+
+
+Count of unsecure requests allowed due to administrative override: %1
+
+.
+Language=Russian
+The Netlogon service allowed one or more unsecure pass-through NTLM authentication requests from trusted domains and/or forests
+during the most recent event throttling window. These unsecure requests would normally be blocked but were allowed to proceed
+due to the current trust configuration.
+
+
+
+
+
+Warning: Allowing unsecure pass-through authentication requests will expose your Active Directory forest to attack.
+For more information about this issue please visit https://go.microsoft.com/fwlink/?linkid=276811&.
+
+
+
+
+
+Count of unsecure requests allowed due to administrative override: %1
+
+.
+Language=Spanish
+The Netlogon service allowed one or more unsecure pass-through NTLM authentication requests from trusted domains and/or forests
+during the most recent event throttling window. These unsecure requests would normally be blocked but were allowed to proceed
+due to the current trust configuration.
+
+
+
+
+
+Warning: Allowing unsecure pass-through authentication requests will expose your Active Directory forest to attack.
+For more information about this issue please visit https://go.microsoft.com/fwlink/?linkid=276811&.
+
+
+
+
+
+Count of unsecure requests allowed due to administrative override: %1
+
+.
+Language=Turkish
+The Netlogon service allowed one or more unsecure pass-through NTLM authentication requests from trusted domains and/or forests
+during the most recent event throttling window. These unsecure requests would normally be blocked but were allowed to proceed
+due to the current trust configuration.
+
+
+
+
+
+Warning: Allowing unsecure pass-through authentication requests will expose your Active Directory forest to attack.
+For more information about this issue please visit https://go.microsoft.com/fwlink/?linkid=276811&.
+
+
+
+
+
+Count of unsecure requests allowed due to administrative override: %1
+
+.
+Language=Chinese
+The Netlogon service allowed one or more unsecure pass-through NTLM authentication requests from trusted domains and/or forests
+during the most recent event throttling window. These unsecure requests would normally be blocked but were allowed to proceed
+due to the current trust configuration.
+
+
+
+
+
+Warning: Allowing unsecure pass-through authentication requests will expose your Active Directory forest to attack.
+For more information about this issue please visit https://go.microsoft.com/fwlink/?linkid=276811&.
+
+
+
+
+
+Count of unsecure requests allowed due to administrative override: %1
+
+.
+Language=Taiwanese
+The Netlogon service allowed one or more unsecure pass-through NTLM authentication requests from trusted domains and/or forests
+during the most recent event throttling window. These unsecure requests would normally be blocked but were allowed to proceed
+due to the current trust configuration.
+
+
+
+
+
+Warning: Allowing unsecure pass-through authentication requests will expose your Active Directory forest to attack.
+For more information about this issue please visit https://go.microsoft.com/fwlink/?linkid=276811&.
+
+
+
+
+
+Count of unsecure requests allowed due to administrative override: %1
+
+.
+
+
+MessageId=5833
+Severity=Success
+Facility=System
+Language=English
+Netlogon refused insecure NTLM requests from trusted clients or domains.
+
+Requests refused: %1
+.
+Language=Polish
+The Netlogon service blocked one or more unsecure pass-through NTLM authentication requests from trusted clients, domains,
+and/or forests during the most recent event throttling window. For more information about this issue, including how to enable
+more verbose logging, please visit https://go.microsoft.com/fwlink/?linkid=276811&.
+
+
+
+
+
+Count of unsecure requests blocked: %1
+
+.
+Language=Romanian
+The Netlogon service blocked one or more unsecure pass-through NTLM authentication requests from trusted clients, domains,
+and/or forests during the most recent event throttling window. For more information about this issue, including how to enable
+more verbose logging, please visit https://go.microsoft.com/fwlink/?linkid=276811&.
+
+
+
+
+
+Count of unsecure requests blocked: %1
+
+.
+Language=Russian
+The Netlogon service blocked one or more unsecure pass-through NTLM authentication requests from trusted clients, domains,
+and/or forests during the most recent event throttling window. For more information about this issue, including how to enable
+more verbose logging, please visit https://go.microsoft.com/fwlink/?linkid=276811&.
+
+
+
+
+
+Count of unsecure requests blocked: %1
+
+.
+Language=Spanish
+The Netlogon service blocked one or more unsecure pass-through NTLM authentication requests from trusted clients, domains,
+and/or forests during the most recent event throttling window. For more information about this issue, including how to enable
+more verbose logging, please visit https://go.microsoft.com/fwlink/?linkid=276811&.
+
+
+
+
+
+Count of unsecure requests blocked: %1
+
+.
+Language=Turkish
+The Netlogon service blocked one or more unsecure pass-through NTLM authentication requests from trusted clients, domains,
+and/or forests during the most recent event throttling window. For more information about this issue, including how to enable
+more verbose logging, please visit https://go.microsoft.com/fwlink/?linkid=276811&.
+
+
+
+
+
+Count of unsecure requests blocked: %1
+
+.
+Language=Chinese
+The Netlogon service blocked one or more unsecure pass-through NTLM authentication requests from trusted clients, domains,
+and/or forests during the most recent event throttling window. For more information about this issue, including how to enable
+more verbose logging, please visit https://go.microsoft.com/fwlink/?linkid=276811&.
+
+
+
+
+
+Count of unsecure requests blocked: %1
+
+.
+Language=Taiwanese
+The Netlogon service blocked one or more unsecure pass-through NTLM authentication requests from trusted clients, domains,
+and/or forests during the most recent event throttling window. For more information about this issue, including how to enable
+more verbose logging, please visit https://go.microsoft.com/fwlink/?linkid=276811&.
+
+
+
+
+
+Count of unsecure requests blocked: %1
+
+.
+
+
+MessageId=5834
+Severity=Success
+Facility=System
+Language=English
+Netlogon accepted an insecure NTLM request from a trusted client or domain because the settings of the trust allow it. This exposes the directory to attacks.
+
+Account: %1
+Trust: %2
+Type: %3
+Address: %4
+Reason: %5
+Server: %6
+Server in DNS: %7
+Domain: %8
+Domain in DNS: %9
+.
+Language=Polish
+The Netlogon service allowed an unsecure pass-through NTLM authentication request from a trusted client, domain,
+or forest. This unsecure request would normally be blocked but was allowed to proceed due to the current trust
+configuration.
+
+
+
+
+
+Warning: Allowing unsecure pass-through authentication requests will expose your Active Directory forest to attack.
+For more information about this issue please visit https://go.microsoft.com/fwlink/?linkid=276811&.
+
+
+
+
+
+Account name: %1
+
+Trust name: %2
+
+Trust type: %3
+
+Client IP Address: %4
+
+Block reason: %5
+
+Resource server Netbios name: %6
+
+Resource server DNS name: %7
+
+Resource domain Netbios name: %8
+
+Resource domain DNS name: %9
+
+.
+Language=Romanian
+The Netlogon service allowed an unsecure pass-through NTLM authentication request from a trusted client, domain,
+or forest. This unsecure request would normally be blocked but was allowed to proceed due to the current trust
+configuration.
+
+
+
+
+
+Warning: Allowing unsecure pass-through authentication requests will expose your Active Directory forest to attack.
+For more information about this issue please visit https://go.microsoft.com/fwlink/?linkid=276811&.
+
+
+
+
+
+Account name: %1
+
+Trust name: %2
+
+Trust type: %3
+
+Client IP Address: %4
+
+Block reason: %5
+
+Resource server Netbios name: %6
+
+Resource server DNS name: %7
+
+Resource domain Netbios name: %8
+
+Resource domain DNS name: %9
+
+.
+Language=Russian
+The Netlogon service allowed an unsecure pass-through NTLM authentication request from a trusted client, domain,
+or forest. This unsecure request would normally be blocked but was allowed to proceed due to the current trust
+configuration.
+
+
+
+
+
+Warning: Allowing unsecure pass-through authentication requests will expose your Active Directory forest to attack.
+For more information about this issue please visit https://go.microsoft.com/fwlink/?linkid=276811&.
+
+
+
+
+
+Account name: %1
+
+Trust name: %2
+
+Trust type: %3
+
+Client IP Address: %4
+
+Block reason: %5
+
+Resource server Netbios name: %6
+
+Resource server DNS name: %7
+
+Resource domain Netbios name: %8
+
+Resource domain DNS name: %9
+
+.
+Language=Spanish
+The Netlogon service allowed an unsecure pass-through NTLM authentication request from a trusted client, domain,
+or forest. This unsecure request would normally be blocked but was allowed to proceed due to the current trust
+configuration.
+
+
+
+
+
+Warning: Allowing unsecure pass-through authentication requests will expose your Active Directory forest to attack.
+For more information about this issue please visit https://go.microsoft.com/fwlink/?linkid=276811&.
+
+
+
+
+
+Account name: %1
+
+Trust name: %2
+
+Trust type: %3
+
+Client IP Address: %4
+
+Block reason: %5
+
+Resource server Netbios name: %6
+
+Resource server DNS name: %7
+
+Resource domain Netbios name: %8
+
+Resource domain DNS name: %9
+
+.
+Language=Turkish
+The Netlogon service allowed an unsecure pass-through NTLM authentication request from a trusted client, domain,
+or forest. This unsecure request would normally be blocked but was allowed to proceed due to the current trust
+configuration.
+
+
+
+
+
+Warning: Allowing unsecure pass-through authentication requests will expose your Active Directory forest to attack.
+For more information about this issue please visit https://go.microsoft.com/fwlink/?linkid=276811&.
+
+
+
+
+
+Account name: %1
+
+Trust name: %2
+
+Trust type: %3
+
+Client IP Address: %4
+
+Block reason: %5
+
+Resource server Netbios name: %6
+
+Resource server DNS name: %7
+
+Resource domain Netbios name: %8
+
+Resource domain DNS name: %9
+
+.
+Language=Chinese
+The Netlogon service allowed an unsecure pass-through NTLM authentication request from a trusted client, domain,
+or forest. This unsecure request would normally be blocked but was allowed to proceed due to the current trust
+configuration.
+
+
+
+
+
+Warning: Allowing unsecure pass-through authentication requests will expose your Active Directory forest to attack.
+For more information about this issue please visit https://go.microsoft.com/fwlink/?linkid=276811&.
+
+
+
+
+
+Account name: %1
+
+Trust name: %2
+
+Trust type: %3
+
+Client IP Address: %4
+
+Block reason: %5
+
+Resource server Netbios name: %6
+
+Resource server DNS name: %7
+
+Resource domain Netbios name: %8
+
+Resource domain DNS name: %9
+
+.
+Language=Taiwanese
+The Netlogon service allowed an unsecure pass-through NTLM authentication request from a trusted client, domain,
+or forest. This unsecure request would normally be blocked but was allowed to proceed due to the current trust
+configuration.
+
+
+
+
+
+Warning: Allowing unsecure pass-through authentication requests will expose your Active Directory forest to attack.
+For more information about this issue please visit https://go.microsoft.com/fwlink/?linkid=276811&.
+
+
+
+
+
+Account name: %1
+
+Trust name: %2
+
+Trust type: %3
+
+Client IP Address: %4
+
+Block reason: %5
+
+Resource server Netbios name: %6
+
+Resource server DNS name: %7
+
+Resource domain Netbios name: %8
+
+Resource domain DNS name: %9
+
+.
+
+
+MessageId=5835
+Severity=Success
+Facility=System
+Language=English
+Netlogon refused an insecure NTLM request from a trusted client or domain.
+
+Account: %1
+Trust: %2
+Type: %3
+Address: %4
+Reason: %5
+Server: %6
+Server in DNS: %7
+Domain: %8
+Domain in DNS: %9
+.
+Language=Polish
+The Netlogon service blocked an unsecure pass-through NTLM authentication requests from a trusted client, domain,
+or forest. For more information, please visit https://go.microsoft.com/fwlink/?linkid=276811&.
+
+
+
+
+
+Account name: %1
+
+Trust name: %2
+
+Trust type: %3
+
+Client IP Address: %4
+
+Block reason: %5
+
+Resource server Netbios name: %6
+
+Resource server DNS name: %7
+
+Resource domain Netbios name: %8
+
+Resource domain DNS name: %9
+
+.
+Language=Romanian
+The Netlogon service blocked an unsecure pass-through NTLM authentication requests from a trusted client, domain,
+or forest. For more information, please visit https://go.microsoft.com/fwlink/?linkid=276811&.
+
+
+
+
+
+Account name: %1
+
+Trust name: %2
+
+Trust type: %3
+
+Client IP Address: %4
+
+Block reason: %5
+
+Resource server Netbios name: %6
+
+Resource server DNS name: %7
+
+Resource domain Netbios name: %8
+
+Resource domain DNS name: %9
+
+.
+Language=Russian
+The Netlogon service blocked an unsecure pass-through NTLM authentication requests from a trusted client, domain,
+or forest. For more information, please visit https://go.microsoft.com/fwlink/?linkid=276811&.
+
+
+
+
+
+Account name: %1
+
+Trust name: %2
+
+Trust type: %3
+
+Client IP Address: %4
+
+Block reason: %5
+
+Resource server Netbios name: %6
+
+Resource server DNS name: %7
+
+Resource domain Netbios name: %8
+
+Resource domain DNS name: %9
+
+.
+Language=Spanish
+The Netlogon service blocked an unsecure pass-through NTLM authentication requests from a trusted client, domain,
+or forest. For more information, please visit https://go.microsoft.com/fwlink/?linkid=276811&.
+
+
+
+
+
+Account name: %1
+
+Trust name: %2
+
+Trust type: %3
+
+Client IP Address: %4
+
+Block reason: %5
+
+Resource server Netbios name: %6
+
+Resource server DNS name: %7
+
+Resource domain Netbios name: %8
+
+Resource domain DNS name: %9
+
+.
+Language=Turkish
+The Netlogon service blocked an unsecure pass-through NTLM authentication requests from a trusted client, domain,
+or forest. For more information, please visit https://go.microsoft.com/fwlink/?linkid=276811&.
+
+
+
+
+
+Account name: %1
+
+Trust name: %2
+
+Trust type: %3
+
+Client IP Address: %4
+
+Block reason: %5
+
+Resource server Netbios name: %6
+
+Resource server DNS name: %7
+
+Resource domain Netbios name: %8
+
+Resource domain DNS name: %9
+
+.
+Language=Chinese
+The Netlogon service blocked an unsecure pass-through NTLM authentication requests from a trusted client, domain,
+or forest. For more information, please visit https://go.microsoft.com/fwlink/?linkid=276811&.
+
+
+
+
+
+Account name: %1
+
+Trust name: %2
+
+Trust type: %3
+
+Client IP Address: %4
+
+Block reason: %5
+
+Resource server Netbios name: %6
+
+Resource server DNS name: %7
+
+Resource domain Netbios name: %8
+
+Resource domain DNS name: %9
+
+.
+Language=Taiwanese
+The Netlogon service blocked an unsecure pass-through NTLM authentication requests from a trusted client, domain,
+or forest. For more information, please visit https://go.microsoft.com/fwlink/?linkid=276811&.
+
+
+
+
+
+Account name: %1
+
+Trust name: %2
+
+Trust type: %3
+
+Client IP Address: %4
+
+Block reason: %5
+
+Resource server Netbios name: %6
+
+Resource server DNS name: %7
+
+Resource domain Netbios name: %8
+
+Resource domain DNS name: %9
+
+.
+
+
+MessageId=5836
+Severity=Success
+Facility=System
+Language=English
+Netlogon opened its TCP port with the backlog of %1 that is configured.
+.
+Language=Polish
+The Netlogon service was able to bind to a TCP/IP port with the configured backlog size of %1.
+.
+Language=Romanian
+The Netlogon service was able to bind to a TCP/IP port with the configured backlog size of %1.
+.
+Language=Russian
+The Netlogon service was able to bind to a TCP/IP port with the configured backlog size of %1.
+.
+Language=Spanish
+The Netlogon service was able to bind to a TCP/IP port with the configured backlog size of %1.
+.
+Language=Turkish
+The Netlogon service was able to bind to a TCP/IP port with the configured backlog size of %1.
+.
+Language=Chinese
+The Netlogon service was able to bind to a TCP/IP port with the configured backlog size of %1.
+.
+Language=Taiwanese
+The Netlogon service was able to bind to a TCP/IP port with the configured backlog size of %1.
+.
+
+
+MessageId=5837
+Severity=Success
+Facility=System
+Language=English
+Netlogon could not open its TCP port with the backlog of %1 that is configured. The Netlogon log has the details.
+.
+Language=Polish
+The Netlogon service tried to bind to a TCP/IP port with the configured backlog size of %1 but failed. 
+
+
+
+More information can be found in the following log file '%SystemRoot%\debug\netlogon.log' and, potentially, in the log file
+'%SystemRoot%\debug\netlogon.bak' created if the former log becomes full. For steps in enabling the log, please visit
+https://go.microsoft.com/fwlink/?linkid=2163327
+.
+Language=Romanian
+The Netlogon service tried to bind to a TCP/IP port with the configured backlog size of %1 but failed. 
+
+
+
+More information can be found in the following log file '%SystemRoot%\debug\netlogon.log' and, potentially, in the log file
+'%SystemRoot%\debug\netlogon.bak' created if the former log becomes full. For steps in enabling the log, please visit
+https://go.microsoft.com/fwlink/?linkid=2163327
+.
+Language=Russian
+The Netlogon service tried to bind to a TCP/IP port with the configured backlog size of %1 but failed. 
+
+
+
+More information can be found in the following log file '%SystemRoot%\debug\netlogon.log' and, potentially, in the log file
+'%SystemRoot%\debug\netlogon.bak' created if the former log becomes full. For steps in enabling the log, please visit
+https://go.microsoft.com/fwlink/?linkid=2163327
+.
+Language=Spanish
+The Netlogon service tried to bind to a TCP/IP port with the configured backlog size of %1 but failed. 
+
+
+
+More information can be found in the following log file '%SystemRoot%\debug\netlogon.log' and, potentially, in the log file
+'%SystemRoot%\debug\netlogon.bak' created if the former log becomes full. For steps in enabling the log, please visit
+https://go.microsoft.com/fwlink/?linkid=2163327
+.
+Language=Turkish
+The Netlogon service tried to bind to a TCP/IP port with the configured backlog size of %1 but failed. 
+
+
+
+More information can be found in the following log file '%SystemRoot%\debug\netlogon.log' and, potentially, in the log file
+'%SystemRoot%\debug\netlogon.bak' created if the former log becomes full. For steps in enabling the log, please visit
+https://go.microsoft.com/fwlink/?linkid=2163327
+.
+Language=Chinese
+The Netlogon service tried to bind to a TCP/IP port with the configured backlog size of %1 but failed. 
+
+
+
+More information can be found in the following log file '%SystemRoot%\debug\netlogon.log' and, potentially, in the log file
+'%SystemRoot%\debug\netlogon.bak' created if the former log becomes full. For steps in enabling the log, please visit
+https://go.microsoft.com/fwlink/?linkid=2163327
+.
+Language=Taiwanese
+The Netlogon service tried to bind to a TCP/IP port with the configured backlog size of %1 but failed. 
+
+
+
+More information can be found in the following log file '%SystemRoot%\debug\netlogon.log' and, potentially, in the log file
+'%SystemRoot%\debug\netlogon.bak' created if the former log becomes full. For steps in enabling the log, please visit
+https://go.microsoft.com/fwlink/?linkid=2163327
 .

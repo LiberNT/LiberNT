@@ -5,12 +5,10 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#include "bootloader/lib/ntfsread.c"
+#include <hostcheck.h>
 #include <signal.h>
-#include <stdio.h>
 #include <unistd.h>
-
-#include <bl.h>
-#include "ntfsread.h"
 
 #define IMAGE_SIZE     (512 * 1024)
 #define MFT_CLUSTER    4
@@ -271,7 +269,7 @@ static void Seal(void)
 
 static PNR_VOLUME Mount(void)
 {
-    DK_DEVICE Device = {Image, 0, IMAGE_SIZE, 512};
+    DK_DEVICE Device = { .Memory = Image, .Length = IMAGE_SIZE, .BlockSize = 512 };
 
     return NrMountVolume(&Device);
 }

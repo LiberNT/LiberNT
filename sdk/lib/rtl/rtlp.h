@@ -8,7 +8,9 @@
 
 /* INCLUDES ******************************************************************/
 
-#if defined(_M_AMD64)
+#if defined(_M_IX86)
+#include "i386/raise.h"
+#elif defined(_M_AMD64)
 #include "amd64/raise.h"
 #elif defined(_M_ARM64)
 #include "arm64/raise.h"
@@ -86,18 +88,6 @@ VOID
 NTAPI
 RtlpGetStackLimits(PULONG_PTR LowLimit,
                    PULONG_PTR HighLimit);
-
-#ifdef _M_IX86
-
-PEXCEPTION_REGISTRATION_RECORD
-NTAPI
-RtlpGetExceptionList(VOID);
-
-VOID
-NTAPI
-RtlpSetExceptionList(PEXCEPTION_REGISTRATION_RECORD NewExceptionList);
-
-#endif /* _M_IX86 */
 
 /* For heap.c */
 VOID
@@ -179,6 +169,64 @@ RtlWakeAddressAll(
 KPROCESSOR_MODE
 NTAPI
 RtlpGetMode(VOID);
+
+ULONG
+NTAPI
+RtlpGetRandomSeed(VOID);
+
+ULONG
+NTAPI
+RtlpTraceTableOffset(VOID);
+
+ULONG
+NTAPI
+RtlpTraceDatabaseFlags(
+    _In_ ULONG Flags);
+
+PVOID
+NTAPI
+RtlpAllocateTraceMemory(
+    _In_ ULONG Flags,
+    _In_ ULONG Tag,
+    _Inout_ PSIZE_T Size);
+
+VOID
+NTAPI
+RtlpFreeTraceMemory(
+    _In_ PVOID Memory,
+    _In_ ULONG Tag);
+
+BOOLEAN
+NTAPI
+RtlpInitializeTraceLock(
+    _Inout_ PRTL_TRACE_DATABASE Database);
+
+VOID
+NTAPI
+RtlpDeleteTraceLock(
+    _Inout_ PRTL_TRACE_DATABASE Database);
+
+VOID
+NTAPI
+RtlpAcquireTraceLock(
+    _Inout_ PRTL_TRACE_DATABASE Database);
+
+VOID
+NTAPI
+RtlpReleaseTraceLock(
+    _Inout_ PRTL_TRACE_DATABASE Database);
+
+NTSTATUS
+NTAPI
+RtlpBuildRegistryPath(
+    _In_ ULONG RelativeTo,
+    _In_opt_ PCWSTR Path,
+    _Out_ PUNICODE_STRING FullPath);
+
+VOID
+NTAPI
+RtlpFreeRegistryPath(
+    _Inout_ PUNICODE_STRING FullPath);
 
 NTSTATUS
 NTAPI
@@ -268,23 +316,23 @@ NTAPI
 RtlGetTickCount(VOID);
 #define NtGetTickCount RtlGetTickCount
 
-BOOLEAN
+/* debugprint.c */
+#define RTL_DEBUG_PRINT_UNFILTERED MAXULONG
+
+NTSTATUS
 NTAPI
-RtlpSetInDbgPrint(
-    VOID
+RtlpPrintDebugMessage(
+    _In_z_ PCCH Prefix,
+    _In_ ULONG ComponentId,
+    _In_ ULONG Level,
+    _In_z_ PCCH Format,
+    _In_ va_list Arguments,
+    _In_ BOOLEAN BreakOnControlC
 );
 
-VOID
-NTAPI
-RtlpClearInDbgPrint(
-    VOID
-);
-
 BOOLEAN
 NTAPI
-RtlpDebugPrintWanted(
-    _Out_ PNTSTATUS Status
-);
+RtlpDebugPrintWanted(VOID);
 
 NTSTATUS
 NTAPI
@@ -294,42 +342,14 @@ RtlpDebugPrint(
     _In_ ULONG Level
 );
 
-ULONG
-NTAPI
-DebugPrint(
-    IN PSTRING DebugString,
-    IN ULONG ComponentId,
-    IN ULONG Level
-);
+/* <arch>/: calling a handler, and the handlers of those calls */
 
-/* i386/except.S */
-
-#ifdef _M_IX86
-EXCEPTION_DISPOSITION
-NTAPI
-RtlpExecuteHandlerForException(PEXCEPTION_RECORD ExceptionRecord,
-                               PEXCEPTION_REGISTRATION_RECORD RegistrationFrame,
-                               PCONTEXT Context,
-                               PVOID DispatcherContext,
-                               PEXCEPTION_ROUTINE ExceptionHandler);
-
-EXCEPTION_DISPOSITION
-NTAPI
-RtlpExecuteHandlerForUnwind(PEXCEPTION_RECORD ExceptionRecord,
-                            PEXCEPTION_REGISTRATION_RECORD RegistrationFrame,
-                            PCONTEXT Context,
-                            PVOID DispatcherContext,
-                            PEXCEPTION_ROUTINE ExceptionHandler);
-#elif !defined(RTLP_EXECUTE_HANDLER_TAKES_ROUTINE)
+#ifndef RTLP_EXECUTE_HANDLER_TAKES_ROUTINE
 EXCEPTION_DISPOSITION
 NTAPI
 RtlpExecuteHandlerForUnwind(_Inout_ struct _EXCEPTION_RECORD *ExceptionRecord, _In_ PVOID EstablisherFrame, _Inout_ struct _CONTEXT *ContextRecord, _In_ PVOID DispatcherContext);
 
-#endif
-
-/* <arch>/except_asm.S */
-
-#ifdef RTLP_EXECUTE_HANDLER_TAKES_ROUTINE
+#else
 EXCEPTION_DISPOSITION
 NTAPI
 RtlpExecuteHandlerForException(_Inout_ struct _EXCEPTION_RECORD *ExceptionRecord, _In_ PVOID EstablisherFrame, _Inout_ struct _CONTEXT *ContextRecord, _Inout_ PDISPATCHER_CONTEXT DispatcherContext, _In_ PEXCEPTION_ROUTINE ExceptionRoutine);
@@ -338,12 +358,6 @@ EXCEPTION_DISPOSITION
 NTAPI
 RtlpExecuteHandlerForUnwind(_Inout_ struct _EXCEPTION_RECORD *ExceptionRecord, _In_ PVOID EstablisherFrame, _Inout_ struct _CONTEXT *ContextRecord, _Inout_ PDISPATCHER_CONTEXT DispatcherContext, _In_ PEXCEPTION_ROUTINE ExceptionRoutine);
 
-#endif
-
-#ifdef _M_ARM64
-
-/* arm64/except.c */
-
 EXCEPTION_DISPOSITION
 NTAPI
 RtlpExceptionHandler(_In_ struct _EXCEPTION_RECORD *ExceptionRecord, _In_ PVOID EstablisherFrame, _Inout_ struct _CONTEXT *ContextRecord, _Inout_ PVOID DispatcherContext);
@@ -351,6 +365,10 @@ RtlpExceptionHandler(_In_ struct _EXCEPTION_RECORD *ExceptionRecord, _In_ PVOID 
 EXCEPTION_DISPOSITION
 NTAPI
 RtlpUnwindHandler(_In_ struct _EXCEPTION_RECORD *ExceptionRecord, _In_ PVOID EstablisherFrame, _Inout_ struct _CONTEXT *ContextRecord, _Inout_ PVOID DispatcherContext);
+
+#endif
+
+#ifdef _M_ARM64
 
 VOID
 NTAPI
@@ -362,20 +380,12 @@ RtlpArm64RestoreCollidedFrame(_Inout_ PDISPATCHER_CONTEXT DispatcherContext, _Ou
 #define RTLP_RAISE_CONTEXT_FLAGS CONTEXT_FULL
 #endif
 
-#ifndef RTLP_RAISE_DEBUG_CONTEXT_FLAGS
-#define RTLP_RAISE_DEBUG_CONTEXT_FLAGS (CONTEXT_DEBUG_REGISTERS & ~CONTEXT_FULL)
-#endif
-
 VOID
 NTAPI
 RtlpCheckLogException(IN PEXCEPTION_RECORD ExceptionRecord,
                       IN PCONTEXT ContextRecord,
                       IN PVOID ContextData,
                       IN ULONG Size);
-
-VOID
-NTAPI
-RtlpCaptureContext(OUT PCONTEXT ContextRecord);
 
 //
 // Debug Service calls
@@ -398,12 +408,6 @@ DebugService2(
     IN ULONG Service
 );
 
-/* Timer Queue */
-extern HANDLE TimerThreadHandle;
-
-NTSTATUS
-RtlpInitializeTimerThread(VOID);
-
 #endif /* !_BLDR_ */
 
 /* bitset64.c */
@@ -424,7 +428,14 @@ typedef struct _RTL_BITMAP_RUN64
 #define TAG_ASTR        'RTSA'
 #define TAG_OSTR        'RTSO'
 
-/* nls.c */
+/* codepagetable.c */
+VOID
+NTAPI
+RtlpSetNlsTables(
+    _In_ PUSHORT AnsiTableBase,
+    _In_ PUSHORT OemTableBase,
+    _In_ PUSHORT CaseTableBase);
+
 WCHAR
 NTAPI
 RtlpUpcaseUnicodeChar(IN WCHAR Source);
@@ -466,6 +477,46 @@ NTAPI
 RtlpSecurityValidateOwner(
     _In_opt_ HANDLE Token,
     _In_ PSID Owner);
+
+/* imageresource.c */
+#define RTLP_MAX_RESOURCE_LANGUAGES 20
+
+ULONG
+RtlpAddResourceLanguage(
+    _Inout_updates_(RTLP_MAX_RESOURCE_LANGUAGES) PUSHORT Languages,
+    _In_ ULONG Count,
+    _In_ USHORT Language);
+
+NTSTATUS
+LdrpFindModuleResourceEntry(
+    _In_ PVOID BaseAddress,
+    _In_ PLDR_RESOURCE_INFO Info,
+    _In_ ULONG Level,
+    _Out_ PVOID *Resource,
+    _In_ BOOLEAN WantDirectory,
+    _Out_opt_ PULONG Language);
+
+/* Provided by the environment */
+ULONG
+RtlpAddDefaultResourceLanguages(
+    _Inout_updates_(RTLP_MAX_RESOURCE_LANGUAGES) PUSHORT Languages,
+    _In_ ULONG Count,
+    _In_ USHORT Language);
+
+NTSTATUS
+RtlpFindResourceEntry(
+    _In_ PVOID BaseAddress,
+    _In_ PLDR_RESOURCE_INFO Info,
+    _In_ ULONG Level,
+    _Out_ PVOID *Resource,
+    _In_ BOOLEAN WantDirectory,
+    _Out_opt_ PULONG Language);
+
+PVOID
+NTAPI
+RtlpGetResourceModuleForEntry(
+    _In_ PVOID BaseAddress,
+    _In_ PVOID Entry);
 
 /* ReactOS only */
 VOID

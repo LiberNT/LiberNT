@@ -2322,6 +2322,7 @@ ChpeValidateImportThunk(PVOID ImportBase,
                         BOOLEAN IsOrdinal)
 {
     PLDR_DATA_TABLE_ENTRY LdrEntry;
+    MEMORY_BASIC_INFORMATION MemoryInfo;
     USHORT ExportMachine;
 
     if (!ChpeIsChpeProcess() || !ChpepIsPureAmd64Image(ImportBase))
@@ -2333,6 +2334,12 @@ ChpeValidateImportThunk(PVOID ImportBase,
     ExportMachine = ChpepGetImageMachine(ExportBase);
     if (ChpepIsX64CallableImageMachine(ExportMachine))
         return STATUS_SUCCESS;
+
+    if (NT_SUCCESS(ZwQueryVirtualMemory(NtCurrentProcess(), (PVOID)Function, MemoryBasicInformation, &MemoryInfo, sizeof(MemoryInfo), NULL)) &&
+        !(MemoryInfo.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)))
+    {
+        return STATUS_SUCCESS;
+    }
 
     if (IsOrdinal)
     {

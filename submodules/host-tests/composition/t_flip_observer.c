@@ -346,6 +346,35 @@ Place(ULONG Output, ULONG Source, LONG X)
     g_DwmGpuOutputs[Output].Owner.VidPnSourceId = Source;
 }
 
+/* A rotated monitor takes no direct picture, and covers the turned size of its mode */
+static VOID
+TestTurnedMonitor(VOID)
+{
+    for (ULONG Turn = DMDO_DEFAULT; Turn <= DMDO_270; ++Turn)
+    {
+        const LONG Width = Turn % 2 ? 480 : 640, Height = Turn % 2 ? 640 : 480;
+
+        for (ULONG Output = 0; Output < 2; ++Output)
+        {
+            RtlZeroMemory(g_DwmGpuOutputs, sizeof(g_DwmGpuOutputs));
+            Prepare();
+            Place(0, 1, 0);
+            Place(1, 0, Width);
+            g_DwmGpuOutputs[0].Orientation = Turn;
+            Other.style = 0;
+            Window.rcWindow.left = Output ? Width : 0;
+            Window.rcWindow.right = Window.rcWindow.left + (Output ? 640 : Width);
+            Window.rcWindow.bottom = Output ? 480 : Height;
+            Frame.Count = Frame.Displays = 2;
+            Choose();
+            HOST_CHECK_MSG((Frame.FlipWindow == 1) == (Output == 1 || Turn == DMDO_DEFAULT), "turn %u, monitor %u: window %u is nominated", Turn, Output,
+                           Frame.FlipWindow);
+            HOST_CHECK(!Frame.FlipWindow || (Frame.FlipL == Window.rcWindow.left && Frame.FlipR == Window.rcWindow.right));
+        }
+    }
+    RtlZeroMemory(g_DwmGpuOutputs, sizeof(g_DwmGpuOutputs));
+}
+
 static ULONG Newer, Age;
 
 /* The game delivers a picture dwm has not read yet, in its next buffer */
@@ -859,6 +888,7 @@ int main(void)
     TestStoppedGame();
     TestPointer();
     TestTwoMonitors();
+    TestTurnedMonitor();
     TestNewWindow();
     RtlZeroMemory(&g_Flip, sizeof(g_Flip));
     RtlZeroMemory(g_DwmGpuOutputs, sizeof(g_DwmGpuOutputs));

@@ -118,6 +118,7 @@ list(APPEND SOURCE
     ForegroundRetake.c
     ForegroundRight.c
     ForegroundStartup.c
+    FrenchLayouts.c
     GetClassInfo.c
     GetDCEx.c
     GetProp.c

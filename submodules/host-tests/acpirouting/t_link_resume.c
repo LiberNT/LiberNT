@@ -5,25 +5,8 @@
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
-#include "precomp.h"
-#include <string.h>
-
-int HostTestFailures;
-static int HostTestChecks;
-
-#define CHECK(Condition, ...) \
-    do \
-    { \
-        HostTestChecks++; \
-        if (!(Condition)) \
-        { \
-            HostTestFailures++; \
-            printf("FAIL line %d: ", __LINE__); \
-            printf(__VA_ARGS__); \
-            printf("\n"); \
-        } \
-    } while (0)
-
+#include "drivers/bus/acpi/busmgr/acpi_pci_routing.c"
+#include <hostrt.h>
 /* ACPI 6.5, 6.2.13 and 6.2.16: _CRS tells the setting in use and _SRS makes one. A link that is off reports interrupt 0. */
 typedef struct _FAKE_LINK
 {
@@ -71,12 +54,7 @@ static FAKE_LINK *FindLink(ACPI_HANDLE Handle)
     return NULL;
 }
 
-KIRQL KeGetCurrentIrql(VOID)
-{
-    return PASSIVE_LEVEL;
-}
-
-PVOID ExAllocatePoolWithTag(int PoolType, size_t Size, ULONG Tag)
+PVOID NTAPI ExAllocatePoolWithTag(POOL_TYPE PoolType, SIZE_T Size, ULONG Tag)
 {
     UNREFERENCED_PARAMETER(PoolType);
     UNREFERENCED_PARAMETER(Tag);
@@ -84,7 +62,7 @@ PVOID ExAllocatePoolWithTag(int PoolType, size_t Size, ULONG Tag)
     return malloc(Size);
 }
 
-VOID ExFreePoolWithTag(PVOID Block, ULONG Tag)
+VOID NTAPI ExFreePoolWithTag(PVOID Block, ULONG Tag)
 {
     UNREFERENCED_PARAMETER(Tag);
     Allocations--;
@@ -142,8 +120,8 @@ ACPI_STATUS BuspSetCurrentResources(ACPI_HANDLE Handle, ACPI_BUFFER *Buffer)
     FAKE_LINK *Link = FindLink(Handle);
     UINT32 Interrupt;
 
-    CHECK(Link != NULL, "_SRS of something that is no link");
-    CHECK(Resource != NULL && Buffer->Length == 2 * sizeof(*Resource), "%s: %u bytes of resources",
+    HOST_CHECK_MSG(Link != NULL, "_SRS of something that is no link");
+    HOST_CHECK_MSG(Resource != NULL && Buffer->Length == 2 * sizeof(*Resource), "%s: %u bytes of resources",
           Link->Name, (unsigned)Buffer->Length);
     if (Link->Fixed)
         return AE_NOT_FOUND;
@@ -152,19 +130,19 @@ ACPI_STATUS BuspSetCurrentResources(ACPI_HANDLE Handle, ACPI_BUFFER *Buffer)
         return AE_ERROR;
     if (Link->Extended)
     {
-        CHECK(Resource->Type == ACPI_RESOURCE_TYPE_EXTENDED_IRQ && Resource->Data.ExtendedIrq.InterruptCount == 1 &&
+        HOST_CHECK_MSG(Resource->Type == ACPI_RESOURCE_TYPE_EXTENDED_IRQ && Resource->Data.ExtendedIrq.InterruptCount == 1 &&
               Resource->Data.ExtendedIrq.Polarity == Link->Polarity &&
               Resource->Data.ExtendedIrq.Triggering == Link->Triggering, "%s: another kind of interrupt", Link->Name);
         Interrupt = Resource->Data.ExtendedIrq.Interrupts[0];
     }
     else
     {
-        CHECK(Resource->Type == ACPI_RESOURCE_TYPE_IRQ && Resource->Data.Irq.InterruptCount == 1 &&
+        HOST_CHECK_MSG(Resource->Type == ACPI_RESOURCE_TYPE_IRQ && Resource->Data.Irq.InterruptCount == 1 &&
               Resource->Data.Irq.Polarity == Link->Polarity && Resource->Data.Irq.Triggering == Link->Triggering,
               "%s: another kind of interrupt", Link->Name);
         Interrupt = Resource->Data.Irq.Interrupts[0];
     }
-    CHECK(Interrupt != 0, "%s: interrupt 0 is no setting", Link->Name);
+    HOST_CHECK_MSG(Interrupt != 0, "%s: interrupt 0 is no setting", Link->Name);
     Link->Hardware = Interrupt;
     return AE_OK;
 }
@@ -308,7 +286,7 @@ static void CheckRoute(UCHAR Device, UCHAR Pin, ULONG Expected)
     ULONG Gsi = 0;
     BOOLEAN Found = Provider(0, 0, Device, 0, Pin, &Gsi, NULL, NULL);
 
-    CHECK(Expected ? Found && Gsi == Expected : !Found || Gsi == 0, "device %u pin %u: found %d, interrupt %lu, expected %lu",
+    HOST_CHECK_MSG(Expected ? Found && Gsi == Expected : !Found || Gsi == 0, "device %u pin %u: found %d, interrupt %lu, expected %lu",
           Device, Pin, Found, (unsigned long)Gsi, (unsigned long)Expected);
 }
 
@@ -332,9 +310,9 @@ static void CheckAwake(int Round)
         const FAKE_LINK *Link = &Links[Index];
         int Expected = Link->Interrupt != 0 && !Link->Fixed;
 
-        CHECK(Link->Hardware == (Link->Fail ? 0 : Link->Interrupt), "round %d: %s is at interrupt %u, not %u",
+        HOST_CHECK_MSG(Link->Hardware == (Link->Fail ? 0 : Link->Interrupt), "round %d: %s is at interrupt %u, not %u",
               Round, Link->Name, Link->Hardware, Link->Interrupt);
-        CHECK(Link->Programmed == Expected, "round %d: %s was programmed %d times, not %d",
+        HOST_CHECK_MSG(Link->Programmed == Expected, "round %d: %s was programmed %d times, not %d",
               Round, Link->Name, Link->Programmed, Expected);
     }
 }
@@ -360,7 +338,7 @@ int main(void)
         acpi_pci_link_resume();
         CheckAwake(Round);
         CheckRoutes();
-        CHECK(Allocations == Before, "round %d: %d allocations, not %d", Round, Allocations, Before);
+        HOST_CHECK_MSG(Allocations == Before, "round %d: %d allocations, not %d", Round, Allocations, Before);
     }
 
     /* A second start reads the settings again */
@@ -373,11 +351,10 @@ int main(void)
     CheckAwake(3);
 
     acpi_pci_link_exit();
-    CHECK(Provider == NULL && Allocations == 0, "exit left provider %p, %d allocations", (void *)Provider, Allocations);
+    HOST_CHECK_MSG(Provider == NULL && Allocations == 0, "exit left provider %p, %d allocations", (void *)Provider, Allocations);
     Sleep();
     acpi_pci_link_resume();
-    CHECK(Links[0].Programmed == 0 && Allocations == 0, "a link was programmed after the exit");
+    HOST_CHECK_MSG(Links[0].Programmed == 0 && Allocations == 0, "a link was programmed after the exit");
 
-    printf("%d checks, %d failures\n", HostTestChecks, HostTestFailures);
-    return HostTestFailures != 0;
+    return HOST_CHECK_DONE();
 }

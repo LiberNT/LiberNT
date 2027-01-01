@@ -191,6 +191,7 @@ set(COMPAT_RUNTIME_MODULES
     ksuser
     ktmw32
     l3codeca.acm
+    liberpy
     libjpeg
     libpng
     libtiff

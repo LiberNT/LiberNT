@@ -22,6 +22,13 @@ list(APPEND SOURCE
     internettoolbar.cpp
     parsecmdline.cpp
     settings.cpp
+    toolbarbands.cpp
+    toolbarcommands.cpp
+    toolbardraw.cpp
+    toolbarfavorites.cpp
+    toolbarmenus.cpp
+    toolbarsizing.cpp
+    toolbarstate.cpp
     toolsband.cpp
     travellog.cpp)
 
