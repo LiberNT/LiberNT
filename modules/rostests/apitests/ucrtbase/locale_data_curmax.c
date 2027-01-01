@@ -46,10 +46,24 @@ static void RunLocaleDataCurmax(void)
     CheckLocale(".1252", 1, "cp1252");
     CheckLocale(".932", 2, "cp932");
 
-    ok(setlocale(LC_CTYPE, ".932") != NULL, "set cp932 locale\n");
-    CheckCurrent(2, "current-cp932");
-    ok(setlocale(LC_CTYPE, "C") != NULL, "restore C locale\n");
-    CheckCurrent(1, "restored-c");
+    if (setlocale(LC_CTYPE, ".932") != NULL)
+    {
+        ok(1, "set cp932 locale\n");
+        CheckCurrent(2, "current-cp932");
+    }
+    else
+    {
+        ok(0, "set cp932 locale\n");
+    }
+    if (setlocale(LC_CTYPE, "C") != NULL)
+    {
+        ok(1, "restore C locale\n");
+        CheckCurrent(1, "restored-c");
+    }
+    else
+    {
+        ok(0, "restore C locale\n");
+    }
 }
 START_TEST(locale_data_curmax)
 {
@@ -59,6 +73,7 @@ START_TEST(locale_data_curmax)
     const char *CurrentLocale;
     const char *Restore;
     int PreviousConfig;
+    int EnableResult;
 
     ok(ConfigThreadLocale != NULL, "_configthreadlocale export is missing\n");
     if (!ConfigThreadLocale)
@@ -77,8 +92,11 @@ START_TEST(locale_data_curmax)
        "initial thread locale state %d\n", PreviousConfig);
     if (PreviousConfig != _ENABLE_PER_THREAD_LOCALE && PreviousConfig != _DISABLE_PER_THREAD_LOCALE)
         return;
-    ok(ConfigThreadLocale(_ENABLE_PER_THREAD_LOCALE) == PreviousConfig,
+    EnableResult = ConfigThreadLocale(_ENABLE_PER_THREAD_LOCALE);
+    ok(EnableResult == PreviousConfig,
        "enable per-thread locale failed\n");
+    if (EnableResult != PreviousConfig)
+        return;
     Restore = setlocale(LC_CTYPE, "C");
     ok(Restore != NULL, "C locale setup failed\n");
     if (Restore == NULL)

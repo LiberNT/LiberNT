@@ -63,17 +63,27 @@ static void RunLocaleDataCtype(void)
     CheckNarrowInitial(Narrow, "narrow-c");
     CheckWideInitial(Wide, "wide-c");
 
-    ok(setlocale(LC_CTYPE, ".1252") != NULL, "set cp1252 locale\n");
-    Narrow = __pctype_func();
-    ok(Narrow != NULL, "cp1252 narrow table null\n");
-    if (Narrow != NULL)
+    if (setlocale(LC_CTYPE, ".1252") != NULL)
     {
-        ok(Narrow[0xc4] == 769, "cp1252 A-umlaut %u\n", Narrow[0xc4]);
-        ok(Narrow[0xe4] == 770, "cp1252 a-umlaut %u\n", Narrow[0xe4]);
-        ok(Narrow[0xdf] == 770, "cp1252 sharp-s %u\n", Narrow[0xdf]);
-        ok(Narrow['A'] == 897, "cp1252 A %u\n", Narrow['A']);
+        ok(1, "set cp1252 locale\n");
+        Narrow = __pctype_func();
+        ok(Narrow != NULL, "cp1252 narrow table null\n");
+        if (Narrow != NULL)
+        {
+            ok(Narrow[0xc4] == 769, "cp1252 A-umlaut %u\n", Narrow[0xc4]);
+            ok(Narrow[0xe4] == 770, "cp1252 a-umlaut %u\n", Narrow[0xe4]);
+            ok(Narrow[0xdf] == 770, "cp1252 sharp-s %u\n", Narrow[0xdf]);
+            ok(Narrow['A'] == 897, "cp1252 A %u\n", Narrow['A']);
+        }
     }
-    ok(setlocale(LC_CTYPE, "C") != NULL, "restore C locale\n");
+    else
+    {
+        ok(0, "set cp1252 locale\n");
+    }
+    if (setlocale(LC_CTYPE, "C") != NULL)
+        ok(1, "restore C locale\n");
+    else
+        ok(0, "restore C locale\n");
 }
 START_TEST(locale_data_ctype)
 {
