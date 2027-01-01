@@ -1323,11 +1323,14 @@ static BOOL CRYPT_IsValidNameConstraint(const CERT_NAME_CONSTRAINTS_INFO *info)
      *  empty sequence.  That is, either the permittedSubtrees field or the
      *  excludedSubtrees MUST be present."
      */
+#ifndef __LIBERNT__
+    /* A sequence without subtrees constrains nothing */
     if (!info->cPermittedSubtree && !info->cExcludedSubtree)
     {
         WARN_(chain)("constraints contain no permitted nor excluded subtree\n");
         ret = FALSE;
     }
+#endif
     /* Check that none of the constraints specifies a minimum or a maximum.
      * See RFC 5280, section 4.2.1.10:
      * "Within this profile, the minimum and maximum fields are not used with
@@ -1381,8 +1384,14 @@ static void CRYPT_CheckChainNameConstraints(PCERT_SIMPLE_CHAIN chain)
          chain->rgpElement[i]->pCertContext->pCertInfo)))
         {
             if (!CRYPT_IsValidNameConstraint(nameConstraints))
+            {
                 chain->rgpElement[i]->TrustStatus.dwErrorStatus |=
                  CERT_TRUST_HAS_NOT_SUPPORTED_NAME_CONSTRAINT;
+#ifdef __LIBERNT__
+                CRYPT_CombineTrustStatus(&chain->TrustStatus,
+                 &chain->rgpElement[i]->TrustStatus);
+#endif
+            }
             else
             {
                 for (j = i - 1; j >= 0; j--)
