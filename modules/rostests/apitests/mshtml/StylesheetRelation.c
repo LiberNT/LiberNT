@@ -53,6 +53,22 @@ static const struct
       { L"12pt", L"12pt", L"12pt", L"12pt", L"12pt", L"12pt" } },
     { "(function(){var p=document.getElementById(\"p15\");return (p.currentStyle||getComputedStyle(p,null)).fontSize;})()",
       { L"12pt", L"12pt", L"12pt", L"12pt", L"12pt", L"12pt" } },
+    { "(function(){var p=document.getElementById(\"p16\");return (p.currentStyle||getComputedStyle(p,null)).fontSize;})()",
+      { L"12pt", L"12pt", L"12pt", L"12pt", L"12pt", L"12pt" } },
+    { "(function(){var p=document.getElementById(\"p17\");return (p.currentStyle||getComputedStyle(p,null)).fontSize;})()",
+      { L"12pt", L"12pt", L"12pt", L"12pt", L"12pt", L"12pt" } },
+    { "(function(){var p=document.getElementById(\"p18\");return (p.currentStyle||getComputedStyle(p,null)).fontSize;})()",
+      { L"12pt", L"12pt", L"12pt", L"12pt", L"12pt", L"12pt" } },
+    { "(function(){var p=document.getElementById(\"p19\");return (p.currentStyle||getComputedStyle(p,null)).fontSize;})()",
+      { L"12pt", L"12pt", L"12pt", L"12pt", L"12pt", L"12pt" } },
+    { "(function(){var p=document.getElementById(\"p20\");return (p.currentStyle||getComputedStyle(p,null)).fontSize;})()",
+      { L"12pt", L"12pt", L"33px", L"33px", L"33px", L"33px" } },
+    { "(function(){var p=document.getElementById(\"p21\");return (p.currentStyle||getComputedStyle(p,null)).fontSize;})()",
+      { L"12pt", L"12pt", L"33px", L"33px", L"33px", L"33px" } },
+    { "(function(){var p=document.getElementById(\"p22\");return (p.currentStyle||getComputedStyle(p,null)).fontSize;})()",
+      { L"12pt", L"12pt", L"33px", L"33px", L"33px", L"33px" } },
+    { "(function(){var p=document.getElementById(\"p23\");return (p.currentStyle||getComputedStyle(p,null)).fontSize;})()",
+      { L"12pt", L"12pt", L"33px", L"33px", L"33px", L"33px" } },
 };
 
 static CHAR Folder[MAX_PATH];
@@ -90,7 +106,6 @@ static BSTR LoadPage(void)
     WCHAR Url[MAX_PATH + 32];
     BSTR Result = NULL;
     MSG Message;
-    DWORD Start = GetTickCount();
 
     StringCchPrintfW(Url, _countof(Url), L"file:///%S\\p.html", Folder);
     if (SUCCEEDED(CoCreateInstance(&CLSID_HTMLDocument, NULL, CLSCTX_INPROC_SERVER, &IID_IHTMLDocument2, (VOID **)&Document)) &&
@@ -98,15 +113,15 @@ static BSTR LoadPage(void)
         SUCCEEDED(CreateURLMoniker(NULL, Url, &Moniker)) && SUCCEEDED(CreateBindCtx(0, &Context)) &&
         SUCCEEDED(IPersistMoniker_Load(Persist, FALSE, Moniker, Context, 0)))
     {
-        while (GetTickCount() - Start < 20000)
+        for (;;)
         {
-            while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
-                DispatchMessageW(&Message);
             SysFreeString(Result);
             Result = NULL;
             if (SUCCEEDED(IHTMLDocument2_get_title(Document, &Result)) && Result && !wcsncmp(Result, L"done", 4))
                 break;
-            Sleep(5);
+            if (GetMessageW(&Message, NULL, 0, 0) <= 0)
+                break;
+            DispatchMessageW(&Message);
         }
     }
     if (Context)
@@ -131,16 +146,18 @@ static void TestMode(UINT Mode)
     StringCchPrintfA(Page, _countof(Page),
                      "<!DOCTYPE html><html><head><meta http-equiv=\"X-UA-Compatible\" content=\"IE=%d\">"
                      "<link href=\"s0.css\" type=\"text/css\"><link rel=\"\" href=\"s1.css\" type=\"text/css\"><link rel=\"stylesheet\" href=\"s2.css\" type=\"text/css\"><link rel=\"STYLESHEET\" href=\"s3.css\" type=\"text/css\"><link rel=\"StyleSheet\" href=\"s4.css\" type=\"text/css\"><link rel=\" stylesheet \" href=\"s5.css\" type=\"text/css\"><link rel=\"stylesheet other\" href=\"s6.css\" type=\"text/css\"><link rel=\"other stylesheet\" href=\"s7.css\" type=\"text/css\"><link rel=\"other,stylesheet\" href=\"s8.css\" type=\"text/css\"><link rel=\"alternate stylesheet\" href=\"s9.css\" type=\"text/css\"><link rel=\"stylesheet alternate\" href=\"s10.css\" type=\"text/css\"><link rel=\"ALTERNATE StyleSheet\" href=\"s11.css\" type=\"text/css\"><link rel=\"alternate\" href=\"s12.css\" type=\"text/css\"><link rel=\"stylesheets\" href=\"s13.css\" type=\"text/css\"><link rel=\"text/css\" href=\"s14.css\" type=\"text/css\"><link rel=\"next\" href=\"s15.css\" type=\"text/css\">"
+                     "<link rel=\"x&#160;stylesheet\" href=\"s16.css\" type=\"text/css\"><link rel=\"stylesheet&#160;other\" href=\"s17.css\" type=\"text/css\"><link rel=\"x&#8195;stylesheet\" href=\"s18.css\" type=\"text/css\"><link rel=\"stylesheet&#8195;other\" href=\"s19.css\" type=\"text/css\"><link rel=\"x&#9;stylesheet\" href=\"s20.css\" type=\"text/css\"><link rel=\"stylesheet&#12;other\" href=\"s21.css\" type=\"text/css\"><link rel=\"x&#13;stylesheet\" href=\"s22.css\" type=\"text/css\"><link rel=\"stylesheet&#10;other\" href=\"s23.css\" type=\"text/css\">"
                      "</head><body>"
                      "<p id=\"p0\">x</p><p id=\"p1\">x</p><p id=\"p2\">x</p><p id=\"p3\">x</p><p id=\"p4\">x</p><p id=\"p5\">x</p><p id=\"p6\">x</p><p id=\"p7\">x</p><p id=\"p8\">x</p><p id=\"p9\">x</p><p id=\"p10\">x</p><p id=\"p11\">x</p><p id=\"p12\">x</p><p id=\"p13\">x</p><p id=\"p14\">x</p><p id=\"p15\">x</p>"
+                     "<p id=\"p16\">x</p><p id=\"p17\">x</p><p id=\"p18\">x</p><p id=\"p19\">x</p><p id=\"p20\">x</p><p id=\"p21\">x</p><p id=\"p22\">x</p><p id=\"p23\">x</p>"
                      "<script>var r=[];function ask(f){var v;try{v=f();}catch(e){v='failed';}r.push(String(v));}"
-                     "window.onload=function(){setTimeout(function(){", Modes[Mode]);
+                     "window.onload=function(){", Modes[Mode]);
     for (i = 0; i < _countof(Questions); i++)
     {
         StringCchPrintfA(Text, _countof(Text), "ask(function(){return %s;});", Questions[i].Expression);
         StringCchCatA(Page, _countof(Page), Text);
     }
-    StringCchCatA(Page, _countof(Page), "document.title='done|'+r.join('|');},20);};</script></body></html>");
+    StringCchCatA(Page, _countof(Page), "document.title='done|'+r.join('|');};</script></body></html>");
     ok(WriteFileText("p.html", Page), "The page was not written\n");
     Title = LoadPage();
     Next = Title ? wcschr(Title, L'|') : NULL;

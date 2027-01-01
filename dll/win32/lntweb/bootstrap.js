@@ -7757,7 +7757,7 @@
         return false;
     };
     const linksStyles = el => {
-        const rel = String(rawAttribute(el, "rel") || "").toLowerCase(), words = rel.split(/\s+/);
+        const rel = String(rawAttribute(el, "rel") || "").toLowerCase(), words = rel.split(/[\t\n\f\r ]+/);
         return documentMode(g.document) < 8 ? rel === "stylesheet" : words.includes("stylesheet") && !words.includes("alternate");
     };
     const loadStylesheet = el => {
