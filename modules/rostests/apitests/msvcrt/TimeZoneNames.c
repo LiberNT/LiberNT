@@ -91,28 +91,14 @@ static void Test_System(const WCHAR *Standard, const WCHAR *Summer, const char *
     ok(*Daylight == 1, "daylight %d\n", *Daylight);
 }
 
-START_TEST(TimeZoneNames)
+static VOID
+Test_Systems(VOID)
 {
     static const WCHAR Foreign[] = { 0x0E01, 0x65E5, 0x05D0, 0 };
     DYNAMIC_TIME_ZONE_INFORMATION Saved;
-    HMODULE Crt = GetModuleHandleW(L"msvcrt.dll");
     BOOL Lost = FALSE;
-    BOOLEAN Enabled;
     char Buffer[32];
 
-    TzSet = (PTZSET)GetProcAddress(Crt, "_tzset");
-    PutEnv = (PPUTENV)GetProcAddress(Crt, "_putenv");
-    Names = (char **)GetProcAddress(Crt, "_tzname");
-    Zone = (long *)GetProcAddress(Crt, "_timezone");
-    Bias = (long *)GetProcAddress(Crt, "_dstbias");
-    Daylight = (int *)GetProcAddress(Crt, "_daylight");
-    ok(TzSet && PutEnv && Names && Zone && Bias && Daylight, "An export is missing\n");
-    if (!TzSet || !PutEnv || !Names || !Zone || !Bias || !Daylight)
-        return;
-
-    Test_Variable();
-
-    RtlAdjustPrivilege(SE_TIME_ZONE_PRIVILEGE, TRUE, FALSE, &Enabled);
     if (GetDynamicTimeZoneInformation(&Saved) == TIME_ZONE_ID_INVALID)
     {
         skip("The time zone cannot be read\n");
@@ -130,4 +116,33 @@ START_TEST(TimeZoneNames)
         Test_System(Foreign, Foreign, "", "");
     }
     ok(SetDynamicTimeZoneInformation(&Saved), "The time zone is not restored, error %lu\n", GetLastError());
+}
+
+START_TEST(TimeZoneNames)
+{
+    HMODULE Crt = GetModuleHandleW(L"msvcrt.dll");
+    BOOLEAN Enabled, Ignored;
+    NTSTATUS Status;
+
+    TzSet = (PTZSET)GetProcAddress(Crt, "_tzset");
+    PutEnv = (PPUTENV)GetProcAddress(Crt, "_putenv");
+    Names = (char **)GetProcAddress(Crt, "_tzname");
+    Zone = (long *)GetProcAddress(Crt, "_timezone");
+    Bias = (long *)GetProcAddress(Crt, "_dstbias");
+    Daylight = (int *)GetProcAddress(Crt, "_daylight");
+    ok(TzSet && PutEnv && Names && Zone && Bias && Daylight, "An export is missing\n");
+    if (!TzSet || !PutEnv || !Names || !Zone || !Bias || !Daylight)
+        return;
+
+    Test_Variable();
+
+    Status = RtlAdjustPrivilege(SE_TIME_ZONE_PRIVILEGE, TRUE, FALSE, &Enabled);
+    if (!NT_SUCCESS(Status))
+    {
+        skip("The time zone may not be changed, status 0x%lx\n", Status);
+        return;
+    }
+    Test_Systems();
+    Status = RtlAdjustPrivilege(SE_TIME_ZONE_PRIVILEGE, Enabled, FALSE, &Ignored);
+    ok(NT_SUCCESS(Status), "The privilege is not restored, status 0x%lx\n", Status);
 }
