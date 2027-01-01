@@ -37,6 +37,7 @@
 #include "comctl32.h"
 #ifdef __LIBERNT__
 #include <libernt/lntspi.h>
+#include <libernt/undocuser.h>
 #endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(scroll);
@@ -834,8 +835,13 @@ static void scroll_track( SCROLLBAR_INFO *info, POINT pt )
 
 static BOOL scroll_validate_info( const SCROLLINFO *info )
 {
+#ifdef __LIBERNT__
+    return !(info->fMask & ~(SIF_ALL | SIF_DISABLENOSCROLL | SIF_PREVIOUSPOS) ||
+             (info->cbSize != sizeof(*info) && info->cbSize != sizeof(*info) - sizeof(info->nTrackPos)));
+#else
     return !(info->fMask & ~(SIF_ALL | SIF_DISABLENOSCROLL) ||
              (info->cbSize != sizeof(*info) && info->cbSize != sizeof(*info) - sizeof(info->nTrackPos)));
+#endif
 }
 
 static BOOL scroll_get_info( const SCROLLBAR_INFO *info, SCROLLINFO *si )
@@ -1224,7 +1230,11 @@ static LRESULT CALLBACK SCROLLBAR_WindowProc( HWND hwnd, UINT msg, WPARAM wparam
         si.cbSize = sizeof(si);
         si.nPos = (INT)wparam;
         si.fMask = SIF_POS;
+#ifdef __LIBERNT__
+        return scroll_set_info( info, &si, lparam, FALSE );
+#else
         return scroll_set_info( info, &si, lparam, TRUE );
+#endif
     }
 
     case SBM_GETPOS:
@@ -1255,7 +1265,11 @@ void SCROLLBAR_Register(void)
     wndClass.style = CS_PARENTDC | CS_DBLCLKS | CS_HREDRAW | CS_VREDRAW | CS_GLOBALCLASS;
     wndClass.lpfnWndProc = SCROLLBAR_WindowProc;
     wndClass.cbClsExtra = 0;
+#ifdef __LIBERNT__
+    wndClass.cbWndExtra = 448;
+#else
     wndClass.cbWndExtra = sizeof(SCROLLBAR_INFO *);
+#endif
     wndClass.hCursor = LoadCursorW( 0, (LPWSTR)IDC_ARROW );
     wndClass.hbrBackground = NULL;
     wndClass.lpszClassName = WC_SCROLLBARW;
