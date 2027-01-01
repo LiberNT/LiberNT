@@ -2035,10 +2035,13 @@ ChpeNtGetContextThread(HANDLE ThreadHandle, PCONTEXT ContextRecord)
     NTSTATUS Status;
 
     RtlZeroMemory(&ArmContext, sizeof(ArmContext));
-    ArmContext.ContextFlags = ChpepContextFlagsX64ToArm64(ContextRecord->ContextFlags);
+    ArmContext.ContextFlags = ChpepContextFlagsX64ToArm64(ContextRecord->ContextFlags) | (ContextRecord->ContextFlags & CONTEXT_EXCEPTION_REQUEST);
     Status = NtGetContextThread(ThreadHandle, (PCONTEXT)&ArmContext);
     if (NT_SUCCESS(Status))
+    {
         ChpepContextArm64ToX64((PARM64EC_NT_CONTEXT)ContextRecord, &ArmContext);
+        ContextRecord->ContextFlags |= ArmContext.ContextFlags & (CONTEXT_EXCEPTION_ACTIVE | CONTEXT_SERVICE_ACTIVE | CONTEXT_EXCEPTION_REQUEST | CONTEXT_EXCEPTION_REPORTING);
+    }
     return Status;
 }
 
