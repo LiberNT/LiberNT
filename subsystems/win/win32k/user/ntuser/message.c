@@ -2392,6 +2392,9 @@ Cleanup:
     return Ret;
 }
 
+static LRESULT FASTCALL co_IntSendMessageTimeoutBroadcast(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, UINT uFlags,
+                                                         UINT uTimeout, ULONG_PTR *uResult, PPROCESSINFO ppiSender);
+
 LRESULT FASTCALL
 co_IntSendMessageTimeout( HWND hWnd,
                           UINT Msg,
@@ -2401,14 +2404,34 @@ co_IntSendMessageTimeout( HWND hWnd,
                           UINT uTimeout,
                           ULONG_PTR *uResult )
 {
-    PWND DesktopWindow;
-    HWND *Children;
-    HWND *Child;
-
     if (hWnd != HWND_BROADCAST && hWnd != HWND_TOPMOST)
     {
         return co_IntSendMessageTimeoutSingle(hWnd, Msg, wParam, lParam, uFlags, uTimeout, uResult);
     }
+    return co_IntSendMessageTimeoutBroadcast(hWnd, Msg, wParam, lParam, uFlags, uTimeout, uResult, NULL);
+}
+
+static BOOL FASTCALL
+IntUipiBroadcastTarget(PPROCESSINFO ppiSender, PWND Window, UINT Msg)
+{
+    return !ppiSender || IntUipiIsAllowed(ppiSender, Window->head.pti->ppi, Window, Msg);
+}
+
+static LRESULT FASTCALL
+co_IntSendMessageTimeoutBroadcast( HWND hWnd,
+                                   UINT Msg,
+                                   WPARAM wParam,
+                                   LPARAM lParam,
+                                   UINT uFlags,
+                                   UINT uTimeout,
+                                   ULONG_PTR *uResult,
+                                   PPROCESSINFO ppiSender )
+{
+    PWND DesktopWindow;
+    HWND *Children;
+    HWND *Child;
+
+    ASSERT(hWnd == HWND_BROADCAST || hWnd == HWND_TOPMOST);
 
     if (!is_message_broadcastable(Msg)) return TRUE;
 
@@ -2438,6 +2461,8 @@ co_IntSendMessageTimeout( HWND hWnd,
 
         if ( pwnd->fnid == FNID_MENU ||
              pwnd->pcls->atomClassName == gpsi->atomSysClass[ICLS_SWITCH] )
+           continue;
+        if (!IntUipiBroadcastTarget(ppiSender, pwnd, Msg))
            continue;
 
         co_IntSendMessageTimeoutSingle(*Child, Msg, wParam, lParam, uFlags, uTimeout, uResult);
@@ -2841,7 +2866,21 @@ co_IntDoSendMessage( HWND hWnd,
        KernelModeMsg.lParam  = lParam;
     }
 
-    if (!dsm)
+    if (!Window)
+    {
+       ULONG_PTR Reply = 0;
+       Result = co_IntSendMessageTimeoutBroadcast( KernelModeMsg.hwnd,
+                                                   KernelModeMsg.message,
+                                                   KernelModeMsg.wParam,
+                                                   KernelModeMsg.lParam,
+                                                   dsm ? dsm->uFlags : SMTO_NORMAL,
+                                                   dsm ? dsm->uTimeout : 0,
+                                                   dsm ? &dsm->Result : &Reply,
+                                                   gptiCurrent->ppi );
+       if (!dsm)
+          Result = Result ? (LRESULT)Reply : 0;
+    }
+    else if (!dsm)
     {
        Result = co_IntSendMessage( KernelModeMsg.hwnd,
                                    KernelModeMsg.message,
@@ -2881,11 +2920,12 @@ co_IntDoSendMessage( HWND hWnd,
     return (LRESULT)Result;
 }
 
-BOOL FASTCALL
-UserSendNotifyMessageToDesktop( PWND DesktopWindow,
-                                UINT Msg,
-                                WPARAM wParam,
-                                LPARAM lParam )
+static BOOL FASTCALL
+IntSendNotifyMessageToDesktop( PWND DesktopWindow,
+                               UINT Msg,
+                               WPARAM wParam,
+                               LPARAM lParam,
+                               PPROCESSINFO ppiSender )
 {
     BOOL Ret = TRUE;
     HWND *List;
@@ -2904,6 +2944,8 @@ UserSendNotifyMessageToDesktop( PWND DesktopWindow,
            if ( pwnd->fnid == FNID_MENU ||
                 pwnd->pcls->atomClassName == gpsi->atomSysClass[ICLS_SWITCH] )
               continue;
+           if (!IntUipiBroadcastTarget(ppiSender, pwnd, Msg))
+              continue;
 
            Ret = UserSendNotifyMessage(List[i], Msg, wParam, lParam);
         }
@@ -2913,10 +2955,20 @@ UserSendNotifyMessageToDesktop( PWND DesktopWindow,
 }
 
 BOOL FASTCALL
-UserSendNotifyMessage( HWND hWnd,
-                       UINT Msg,
-                       WPARAM wParam,
-                       LPARAM lParam )
+UserSendNotifyMessageToDesktop( PWND DesktopWindow,
+                                UINT Msg,
+                                WPARAM wParam,
+                                LPARAM lParam )
+{
+    return IntSendNotifyMessageToDesktop(DesktopWindow, Msg, wParam, lParam, NULL);
+}
+
+static BOOL FASTCALL
+IntSendNotifyMessage( HWND hWnd,
+                      UINT Msg,
+                      WPARAM wParam,
+                      LPARAM lParam,
+                      PPROCESSINFO ppiSender )
 {
     BOOL Ret = TRUE;
 
@@ -2929,13 +2981,22 @@ UserSendNotifyMessage( HWND hWnd,
     // Basicly the same as IntPostOrSendMessage
     if (hWnd == HWND_BROADCAST) // Handle Broadcast
     {
-        Ret = UserSendNotifyMessageToDesktop(UserGetDesktopWindow(), Msg, wParam, lParam);
+        Ret = IntSendNotifyMessageToDesktop(UserGetDesktopWindow(), Msg, wParam, lParam, ppiSender);
     }
     else
     {
         Ret = co_IntSendMessageNoWait( hWnd, Msg, wParam, lParam);
     }
     return Ret;
+}
+
+BOOL FASTCALL
+UserSendNotifyMessage( HWND hWnd,
+                       UINT Msg,
+                       WPARAM wParam,
+                       LPARAM lParam )
+{
+    return IntSendNotifyMessage(hWnd, Msg, wParam, lParam, NULL);
 }
 
 
@@ -3125,6 +3186,30 @@ IntUipiGetTargetIntegrity(PPROCESSINFO ppiTarget, PWND Window)
         }
     }
     return IntGetProcessIntegrity(ppiTarget->peProcess);
+}
+
+BOOL FASTCALL
+IntUipiInputAllowed(PPROCESSINFO ppiSender)
+{
+    PUSER_MESSAGE_QUEUE FocusQueue = IntGetFocusMessageQueue();
+    PTHREADINFO ptiTarget;
+
+    if (!FocusQueue || !(ptiTarget = FocusQueue->ptiKeyboard) || ptiTarget->ppi == ppiSender)
+        return TRUE;
+    return IntGetProcessIntegrity(ppiSender->peProcess) >=
+           IntUipiGetTargetIntegrity(ptiTarget->ppi, FocusQueue->spwndActive);
+}
+
+BOOL FASTCALL
+IntUipiPointerAllowed(PPROCESSINFO ppiSender, PWND Window)
+{
+    PPROCESSINFO ppiTarget;
+
+    ASSERT(Window);
+    ppiTarget = Window->head.pti->ppi;
+    if (!ppiSender || ppiTarget == ppiSender)
+        return TRUE;
+    return IntGetProcessIntegrity(ppiSender->peProcess) >= IntUipiGetTargetIntegrity(ppiTarget, Window);
 }
 
 static PUSER_MSG_FILTER
@@ -4112,7 +4197,7 @@ NtUserMessageCall( HWND hWnd,
             UserDerefObjectCo(Window);
         break;
     case FNID_SENDNOTIFYMESSAGE:
-        Ret = UserSendNotifyMessage(hWnd, Msg, wParam, lParam);
+        Ret = IntSendNotifyMessage(hWnd, Msg, wParam, lParam, gptiCurrent->ppi);
         lResult = Ret;
         break;
     case FNID_BROADCASTSYSTEMMESSAGE:
