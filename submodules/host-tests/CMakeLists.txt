@@ -13,6 +13,7 @@ include(hostwdk/hostwdk.cmake)
 
 if(BUILD_TESTING)
     add_subdirectory(audio)
+    add_subdirectory(pclm)
     add_subdirectory(samsrv)
 endif()
 
