@@ -250,7 +250,7 @@ TouchInputClose(
         ExReleaseFastMutex(&gTouchInput->DeviceLock);
     }
     if (gTouchInput && Device->File.Handle)
-        InputHoldClose(&gTouchInput->Hold, &Device->File, Device->Status == STATUS_PENDING);
+        InputHoldClose(&gTouchInput->Hold, &Device->File);
     if (Device->Source)
     {
         UserEnterExclusive();

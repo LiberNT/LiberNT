@@ -60,6 +60,7 @@ extern void func_DisplayChangeMaximized(void);
 extern void func_DisplayDcAfterShrink(void);
 extern void func_DisplayDeviceAttach(void);
 extern void func_DisplayDeviceRemoval(void);
+extern void func_InputDeviceRemoval(void);
 extern void func_DisplayReturn(void);
 extern void func_DisplayOrientation(void);
 extern void func_DisplayTopology(void);
@@ -389,6 +390,7 @@ const struct test winetest_testlist[] =
     { "DisplayDcAfterShrink", func_DisplayDcAfterShrink },
     { "DisplayDeviceAttach", func_DisplayDeviceAttach },
     { "DisplayDeviceRemoval", func_DisplayDeviceRemoval },
+    { "InputDeviceRemoval", func_InputDeviceRemoval },
     { "DisplayReturn", func_DisplayReturn },
     { "DisplayOrientation", func_DisplayOrientation },
     { "DisplayTopology", func_DisplayTopology },
