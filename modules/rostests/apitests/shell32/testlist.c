@@ -36,6 +36,7 @@ extern void func_CommandTemplate(void);
 extern void func_ControlPanelItem(void);
 extern void func_CShellDesktop(void);
 extern void func_DesktopWallpaper(void);
+extern void func_CascadeVerbs(void);
 extern void func_DefaultContextMenu(void);
 extern void func_DesktopBackgroundMenu(void);
 extern void func_NewMenuRegistration(void);
@@ -248,6 +249,7 @@ const struct test winetest_testlist[] =
     { "ControlPanelItem", func_ControlPanelItem },
     { "CShellDesktop", func_CShellDesktop },
     { "DesktopWallpaper", func_DesktopWallpaper },
+    { "CascadeVerbs", func_CascadeVerbs },
     { "DefaultContextMenu", func_DefaultContextMenu },
     { "DesktopBackgroundMenu", func_DesktopBackgroundMenu },
     { "NewMenuRegistration", func_NewMenuRegistration },
