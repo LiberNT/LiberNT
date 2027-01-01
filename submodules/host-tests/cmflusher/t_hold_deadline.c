@@ -5,59 +5,59 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "fixture.h"
+#include "flusher.h"
 
 int main(void)
 {
     Scenario = "a stale enable-timer callback does not clear the newer hold";
     ResetWorld();
     CmSetLazyFlushState(FALSE);
-    CHECK(FlushWouldArm() == 0);
-    AdvanceTime(11LL * 10000000LL);
-    CHECK(EnableDpcQueued == 1);
+    CHECK(!FlushArms());
+    AdvanceTime(SECONDS(11));
+    CHECK(DpcQueued(&CmpEnableLazyFlushDpc));
 
     CmSetLazyFlushState(FALSE);
 
-    RunEnableDpc();
-    CHECK(FlushWouldArm() == 0);
+    RunDpcIfQueued(&CmpEnableLazyFlushDpc);
+    CHECK(!FlushArms());
 
-    CHECK(EnableTimerState == TIMER_ARMED);
-    AdvanceTime(11LL * 10000000LL);
-    CHECK(EnableDpcQueued == 1);
-    RunEnableDpc();
-    CHECK(FlushWouldArm() == 1);
+    CHECK(HostTimerSet(&CmpEnableLazyFlushTimer));
+    AdvanceTime(SECONDS(11));
+    CHECK(DpcQueued(&CmpEnableLazyFlushDpc));
+    RunDpcIfQueued(&CmpEnableLazyFlushDpc);
+    CHECK(FlushArms());
 
     Scenario = "a hold published while a release commit is in flight survives";
     ResetWorld();
     CmSetLazyFlushState(FALSE);
-    CHECK(FlushWouldArm() == 0);
-    AdvanceTime(11LL * 10000000LL);
-    CHECK(EnableDpcQueued == 1);
-    InjectArmed = 1;
-    RunEnableDpc();
-    CHECK(InjectFired == 1);
-    CHECK(FlushWouldArm() == 0);
+    CHECK(!FlushArms());
+    AdvanceTime(SECONDS(11));
+    CHECK(DpcQueued(&CmpEnableLazyFlushDpc));
+    HoldBeforeCommit = TRUE;
+    RunDpcIfQueued(&CmpEnableLazyFlushDpc);
+    CHECK(HoldPublished);
+    CHECK(!FlushArms());
 
-    CHECK(EnableTimerState == TIMER_ARMED);
-    AdvanceTime(11LL * 10000000LL);
-    CHECK(EnableDpcQueued == 1);
-    RunEnableDpc();
-    CHECK(FlushWouldArm() == 1);
+    CHECK(HostTimerSet(&CmpEnableLazyFlushTimer));
+    AdvanceTime(SECONDS(11));
+    CHECK(DpcQueued(&CmpEnableLazyFlushDpc));
+    RunDpcIfQueued(&CmpEnableLazyFlushDpc);
+    CHECK(FlushArms());
 
     Scenario = "a single hold is released when its timer expires";
     ResetWorld();
     CmSetLazyFlushState(FALSE);
-    CHECK(FlushWouldArm() == 0);
-    AdvanceTime(11LL * 10000000LL);
-    CHECK(EnableDpcQueued == 1);
-    RunEnableDpc();
-    CHECK(FlushWouldArm() == 1);
+    CHECK(!FlushArms());
+    AdvanceTime(SECONDS(11));
+    CHECK(DpcQueued(&CmpEnableLazyFlushDpc));
+    RunDpcIfQueued(&CmpEnableLazyFlushDpc);
+    CHECK(FlushArms());
 
     Scenario = "an explicit enable releases the hold at once";
     ResetWorld();
     CmSetLazyFlushState(FALSE);
-    CHECK(FlushWouldArm() == 0);
+    CHECK(!FlushArms());
     CmSetLazyFlushState(TRUE);
-    CHECK(FlushWouldArm() == 1);
-    return 0;
+    CHECK(FlushArms());
+    return HOST_CHECK_DONE();
 }

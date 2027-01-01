@@ -20,6 +20,7 @@
 #define LNTWEB_CLASS L"LiberNTWebView"
 #define LNTWEB_FORM_CSS \
     "[hidden], noscript { display: none }\n" \
+    "[data-lnt-scroll] { overflow: scroll; }\n" \
     "input, select, textarea { border: 1px solid #767676; border-radius: 2px; padding: 1px 2px; background-color: white; }\n" \
     "input[type=checkbox], input[type=radio] { border: none; padding: 0; margin: 3px 3px 3px 4px; background-color: transparent; }\n" \
     "input[type=submit], input[type=button], input[type=reset], input[type=image], button { border: 1px solid #767676; " \

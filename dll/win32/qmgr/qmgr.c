@@ -207,6 +207,7 @@ DWORD WINAPI fileTransfer(void *param)
                 if (now >= give_up)
                 {
                     job->state = BG_JOB_STATE_ERROR;
+                    notify_job_state(job, job->state);
                 }
                 else if (now >= retry)
                 {
@@ -218,6 +219,7 @@ DWORD WINAPI fileTransfer(void *param)
                         IBackgroundCopyFile2_Release(job->error.file);
                         job->error.file = NULL;
                     }
+                    notify_job_state(job, job->state);
                     haveJob = TRUE;
                     break;
                 }

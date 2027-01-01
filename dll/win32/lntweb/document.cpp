@@ -138,7 +138,7 @@ FetchResource(const std::wstring &Url, PSTR *Data, SIZE_T *Length)
         Type = Module.substr(Slash + 1);
         Module.resize(Slash);
     }
-    if (Module.empty() || Name.empty())
+    if (Module.empty() || Name.empty() || FAILED(UrlUnescapeW(&Module[0], nullptr, nullptr, URL_UNESCAPE_INPLACE)))
         return FALSE;
     Library = LoadLibraryExW(Module.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE);
     if (!Library)
@@ -573,45 +573,6 @@ private:
     double m_Reference;
 };
 
-BridgeSet::~BridgeSet()
-{
-    for (auto &Item : m_Items)
-        delete Item.second;
-}
-
-IUnknown *
-BridgeSet::Find(const BridgeEntry *Entry, BridgeOwner *Owner)
-{
-    BridgeBase *Found = nullptr;
-
-    if (!Entry)
-        return nullptr;
-    AcquireSRWLockExclusive(&m_Lock);
-    auto It = m_Items.find(Entry);
-    if (It != m_Items.end())
-    {
-        Found = It->second;
-    }
-    else
-    {
-        Found = Entry->Create(Owner);
-        if (Found)
-            m_Items[Entry] = Found;
-    }
-    ReleaseSRWLockExclusive(&m_Lock);
-    return Found ? Found->Unknown() : nullptr;
-}
-
-IUnknown *
-BridgeSet::Find(REFIID Iid, BridgeOwner *Owner, const std::vector<std::string> &Allowed)
-{
-    const BridgeEntry *Entry = FindBridge(Iid);
-
-    if (!Entry || std::find(Allowed.begin(), Allowed.end(), Entry->Name) == Allowed.end())
-        return nullptr;
-    return Find(Entry, Owner);
-}
-
 HRESULT
 TypedNames::Lookup(const std::vector<std::string> &Interfaces, LPOLESTR *Names, UINT Count, DISPID *Ids)
 {
@@ -846,7 +807,9 @@ ScriptObject::QueryInterface(REFIID Iid, void **Object)
         const BridgeEntry *Entry = FindBridge(Iid);
 
         if (!Entry || std::find(m_Interfaces.begin(), m_Interfaces.end(), std::string("!") + Entry->Name) == m_Interfaces.end())
-            *Object = m_Bridges.Find(Iid, this, m_Interfaces);
+            *Object = QueryBridge(Iid, this, m_Interfaces);
+        if (*Object)
+            return S_OK;
     }
     if (!*Object)
     {
@@ -1179,11 +1142,7 @@ ScriptObject::InvokeCaller(DISPID Id, WORD Flags, DISPPARAMS *Params, VARIANT *R
 
         if (Raw != S_FALSE)
             return Raw;
-        IUnknown *Typed = m_Bridges.Find(Entry, this);
-
-        if (!Typed)
-            return E_OUTOFMEMORY;
-        return BridgeInvoke(Typed, *Entry->Iid, Id, Flags, Params, Result, Exception, ArgError, Caller);
+        return NewBridgeInvoke(Entry, this, Id, Flags, Params, Result, Exception, ArgError, Caller);
     }
     if (Id == DISPID_VALUE && (Flags & DISPATCH_CONSTRUCT))
     {
@@ -1193,11 +1152,7 @@ ScriptObject::InvokeCaller(DISPID Id, WORD Flags, DISPPARAMS *Params, VARIANT *R
 
         if (FAILED(m_Typed.Lookup(m_Interfaces, Names, 1, &Create)) || !(Entry = m_Typed.Resolve(m_Interfaces, Create)))
             return DISP_E_MEMBERNOTFOUND;
-        IUnknown *Typed = m_Bridges.Find(Entry, this);
-
-        if (!Typed)
-            return E_OUTOFMEMORY;
-        return BridgeInvoke(Typed, *Entry->Iid, Create, DISPATCH_METHOD, Params, Result, Exception, ArgError, Caller);
+        return NewBridgeInvoke(Entry, this, Create, DISPATCH_METHOD, Params, Result, Exception, ArgError, Caller);
     }
     if (Id == DISPID_VALUE && (Flags & DISPATCH_PROPERTYGET) && (!Params || !Params->cArgs))
     {
@@ -1922,11 +1877,8 @@ HRESULT
 Document::NodeInterface(REFIID Iid, void **Object)
 {
     assert(Object);
-    *Object = m_Bridges.Find(Iid, static_cast<BridgeOwner *>(this), DocumentNodeBridges);
-    if (!*Object)
-        return E_NOINTERFACE;
-    AddRef();
-    return S_OK;
+    *Object = QueryBridge(Iid, static_cast<BridgeOwner *>(this), DocumentNodeBridges);
+    return *Object ? S_OK : E_NOINTERFACE;
 }
 
 HRESULT
@@ -2559,7 +2511,11 @@ Document::InnerQueryInterface(REFIID Iid, void **Object)
     else if (IsEqualIID(Iid, DIID_DispHTMLDocument))
         *Object = static_cast<IHTMLDocument2 *>(this);
     else if (!IsEqualIID(Iid, IID_IEventTarget) || !LegacyDispatchMode(this))
-        *Object = m_Bridges.Find(Iid, static_cast<BridgeOwner *>(this), DocumentBridges);
+    {
+        *Object = QueryBridge(Iid, static_cast<BridgeOwner *>(this), DocumentBridges);
+        if (*Object)
+            return S_OK;
+    }
     if (!*Object)
     {
         Trace("document QI miss " + GuidText(Iid));
@@ -2667,9 +2623,7 @@ Document::Invoke(DISPID Id, REFIID, LCID, WORD Flags, DISPPARAMS *Params, VARIAN
         else if (IsEqualIID(*Entry->Iid, IID_IHTMLDocument3))
             Typed = static_cast<IHTMLDocument3 *>(this);
         else
-            Typed = m_Bridges.Find(Entry, static_cast<BridgeOwner *>(this));
-        if (!Typed)
-            return E_OUTOFMEMORY;
+            return NewBridgeInvoke(Entry, static_cast<BridgeOwner *>(this), Id, Flags, Params, Result, Exception, ArgError);
         return BridgeInvoke(Typed, *Entry->Iid, Id, Flags, Params, Result, Exception, ArgError);
     }
     return DynamicInvoke("document", Id, Flags, Params, Result);
@@ -3162,6 +3116,8 @@ Document::LoadMoniker(IMoniker *Moniker, LPBC Bind)
     }
     std::string Url = WideToUtf8(Name);
     StopLoading();
+    m_Tentative = m_BindMode == BindMode::Navigated && !IsWebAddress(Name);
+    m_KeptInfo = m_Tentative ? m_Info : DocumentInfo();
     m_Info = DocumentInfo();
     m_Info.MimeName = MimeDisplayName(L"text/html");
     m_Info.Referrer = std::move(m_NextReferrer);
@@ -3176,7 +3132,8 @@ Document::LoadMoniker(IMoniker *Moniker, LPBC Bind)
         Moniker->AddRef();
         m_CommitMoniker = Moniker;
         m_CommitUrl = Url;
-        m_State = READYSTATE_UNINITIALIZED;
+        if (!m_Tentative)
+            m_State = READYSTATE_UNINITIALIZED;
     }
     else
     {
@@ -3205,9 +3162,12 @@ Document::LoadMoniker(IMoniker *Moniker, LPBC Bind)
             m_Url = Url;
     }
     m_AddressUrl.clear();
-    SetState(READYSTATE_LOADING);
-    LockContainer(true);
-    QueueDownload(Name, true);
+    if (!m_Tentative)
+    {
+        SetState(READYSTATE_LOADING);
+        LockContainer(true);
+        QueueDownload(Name, true);
+    }
     Callback = new (std::nothrow) LoadCallback(this, Url);
     if (!Callback)
     {
@@ -3382,6 +3342,16 @@ Document::StateChanged(const std::string &State)
         SetState(READYSTATE_INTERACTIVE);
     else if (State == "complete")
         SetState(READYSTATE_COMPLETE);
+    else if ((State == "loadfires" || State == "loadfired") && m_FrameParent)
+    {
+        IFrameAddress *Parent = nullptr;
+
+        if (m_Site && SUCCEEDED(m_Site->QueryInterface(IID_IFrameAddress, (void **)&Parent)))
+        {
+            Parent->LoadFires(State == "loadfired");
+            Parent->Release();
+        }
+    }
     else if (State == "designmode")
         PostMessageW(m_Parking, WM_LNTWEB_DESIGNMODE, 0, 0);
     else if (State == "reload")
@@ -3636,6 +3606,14 @@ OriginOf(const std::string &Url)
     size_t Scheme = Url.find("://");
     size_t End;
 
+    if (!_strnicmp(Url.c_str(), "file:", 5))
+    {
+        size_t Host = Url.find_first_not_of("/\\", 5);
+
+        if (Host == std::string::npos || (Host + 1 < Url.size() && (Url[Host + 1] == ':' || Url[Host + 1] == '|')))
+            return "file:";
+        return "file://" + Url.substr(Host, Url.find_first_of("/\\?#", Host) - Host);
+    }
     if (Scheme == std::string::npos)
         return Url.substr(0, Url.find(':'));
     End = Url.find_first_of("/?#", Scheme + 3);
@@ -3879,6 +3857,17 @@ Document::External(ExternalCall &Call)
             Call.Result.Number = RegisterHost(Window);
         if (Top)
             Top->Release();
+        goto Done;
+    }
+    if (Call.Operation == ExternalOperation::ActiveX)
+    {
+        Call.Result = ScriptValue();
+        Call.Result.Type = ScriptValue::Kind::Null;
+        if (SUCCEEDED(CreateActiveX(Call.Name, &Target)))
+        {
+            Call.Result.Type = ScriptValue::Kind::Host;
+            Call.Result.Number = RegisterHost(Target);
+        }
         goto Done;
     }
     if (Call.Operation >= ExternalOperation::Plugin && Call.Operation != ExternalOperation::ClassName)
@@ -4162,6 +4151,8 @@ Document::InvokeMember(IDispatch *Target, DISPID Id, ExternalCall &Call)
             break;
         default:
             Flags = DISPATCH_METHOD;
+            if (!Arguments.empty() && !Call.Discarded && Id != DISPID_VALUE)
+                Flags |= DISPATCH_PROPERTYGET;
             break;
     }
     VariantInit(&Result);
@@ -4406,12 +4397,17 @@ Document::NextItem(IUnknown *Object, ExternalCall &Call)
 double
 Document::RegisterHost(IUnknown *Object)
 {
+    IUnknown *Identity = nullptr;
     double Handle;
 
+    if (SUCCEEDED(Object->QueryInterface(IID_IUnknown, (void **)&Identity)) && Identity)
+        Identity->Release();
+    else
+        Identity = Object;
     AcquireSRWLockExclusive(&m_HostLock);
     for (const auto &Entry : m_Hosts)
     {
-        if (Entry.second == Object)
+        if (Entry.second.Identity == Identity)
         {
             Handle = Entry.first;
             ReleaseSRWLockExclusive(&m_HostLock);
@@ -4420,7 +4416,7 @@ Document::RegisterHost(IUnknown *Object)
     }
     Object->AddRef();
     Handle = m_NextHost++;
-    m_Hosts[Handle] = Object;
+    m_Hosts[Handle] = { Object, Identity };
     ReleaseSRWLockExclusive(&m_HostLock);
     return Handle;
 }
@@ -4434,7 +4430,7 @@ Document::FindHost(double Handle)
     auto Found = m_Hosts.find(Handle);
     if (Found != m_Hosts.end())
     {
-        Object = Found->second;
+        Object = Found->second.Object;
         Object->AddRef();
     }
     ReleaseSRWLockShared(&m_HostLock);
@@ -4450,7 +4446,7 @@ Document::ReleaseHost(double Handle)
     auto Found = m_Hosts.find(Handle);
     if (Found != m_Hosts.end())
     {
-        Object = Found->second;
+        Object = Found->second.Object;
         m_Hosts.erase(Found);
     }
     ReleaseSRWLockExclusive(&m_HostLock);
@@ -4692,13 +4688,13 @@ Document::PluginCall(ExternalCall &Call)
 void
 Document::ReleaseHosts()
 {
-    std::map<double, IUnknown *> Hosts;
+    std::map<double, HostEntry> Hosts;
 
     AcquireSRWLockExclusive(&m_HostLock);
     Hosts.swap(m_Hosts);
     ReleaseSRWLockExclusive(&m_HostLock);
     for (const auto &Entry : Hosts)
-        Entry.second->Release();
+        Entry.second.Object->Release();
     ReleaseParked();
 }
 
@@ -5473,6 +5469,62 @@ Document::HostSecurity(REFIID Iid, void **Object)
     return m_ServiceProvider.QueryService(SID_SInternetHostSecurityManager, Iid, Object);
 }
 
+HRESULT
+Document::CreateActiveX(const std::string &ProgId, IDispatch **Result)
+{
+    IInternetHostSecurityManager *Security = nullptr;
+    IUnknown *Created = nullptr;
+    IObjectWithSite *WithSite = nullptr;
+    IHTMLDocument2 *Node = nullptr;
+    CONFIRMSAFETY Safety = {};
+    DWORD Policy = URLPOLICY_DISALLOW, Size = 0;
+    BYTE *Custom = nullptr;
+    CLSID Clsid;
+    HRESULT hr;
+
+    assert(Result);
+    *Result = nullptr;
+    hr = CLSIDFromProgID(Utf8ToWide(ProgId).c_str(), &Clsid);
+    if (FAILED(hr))
+        return hr;
+    hr = HostSecurity(IID_IInternetHostSecurityManager, (void **)&Security);
+    if (FAILED(hr))
+        return hr;
+    hr = Security->ProcessUrlAction(URLACTION_ACTIVEX_RUN, (BYTE *)&Policy, sizeof(Policy), (BYTE *)&Clsid, sizeof(Clsid), 0, 0);
+    if (SUCCEEDED(hr) && Policy != URLPOLICY_ALLOW)
+        hr = E_ACCESSDENIED;
+    if (SUCCEEDED(hr))
+        hr = CoCreateInstance(Clsid, nullptr, CLSCTX_INPROC_SERVER | CLSCTX_LOCAL_SERVER, IID_IUnknown, (void **)&Created);
+    if (SUCCEEDED(hr))
+    {
+        Safety.clsid = Clsid;
+        Safety.pUnk = Created;
+        hr = Security->QueryCustomPolicy(ConfirmObjectSafetyPolicy, &Custom, &Size, (BYTE *)&Safety, sizeof(Safety), 0);
+    }
+    if (SUCCEEDED(hr))
+    {
+        if (!Custom || Size < sizeof(DWORD) || *(DWORD *)Custom != URLPOLICY_ALLOW)
+            hr = E_ACCESSDENIED;
+        CoTaskMemFree(Custom);
+    }
+    if (SUCCEEDED(hr) && SUCCEEDED(Created->QueryInterface(IID_IObjectWithSite, (void **)&WithSite)))
+    {
+        hr = GetNode(&Node);
+        if (SUCCEEDED(hr))
+        {
+            hr = WithSite->SetSite(Node);
+            Node->Release();
+        }
+        WithSite->Release();
+    }
+    if (SUCCEEDED(hr))
+        hr = Created->QueryInterface(IID_IDispatch, (void **)Result);
+    if (Created)
+        Created->Release();
+    Security->Release();
+    return hr;
+}
+
 STDMETHODIMP
 MarkupContainer::OwningDoc(IHTMLDocument2 **Document)
 {
@@ -5793,6 +5845,17 @@ Document::LoadFinished(LoadCallback *Callback, HRESULT Result, const std::string
 {
     if (Callback != m_Loading)
         return;
+    if (m_Tentative && m_CommitMoniker && (Result == INET_E_UNKNOWN_PROTOCOL || Result == MK_E_SYNTAX))
+    {
+        Trace("no protocol for " + Url);
+        m_Loading = nullptr;
+        Callback->Release();
+        DropNavigation();
+        m_Tentative = false;
+        m_Info = std::move(m_KeptInfo);
+        ReportUnknownProtocol(Url);
+        return;
+    }
     CommitNavigation(Callback);
     m_Loading = nullptr;
     Callback->Release();

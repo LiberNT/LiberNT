@@ -18,6 +18,7 @@ list(APPEND SOURCE
     StylesheetProperties.c
     StylesheetScript.c
     TextNodeValue.c
+    XPathId.c
     XsltOutput.c
     testlist.c)
 

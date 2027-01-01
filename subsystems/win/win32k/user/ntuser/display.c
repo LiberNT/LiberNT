@@ -1853,6 +1853,17 @@ UserAttachDisplay(
     return TRUE;
 }
 
+/* A mode that names no orientation takes the stored one, or any the display has the size in */
+static VOID
+UserKeepOrientation(
+    _Inout_ PDEVMODEW pdm,
+    _In_ const DEVMODEW *pdmShown)
+{
+    pdm->dmDisplayOrientation = (pdmShown->dmFields & DM_DISPLAYORIENTATION) ? pdmShown->dmDisplayOrientation : DMDO_DEFAULT;
+    pdm->dmFields |= DM_DISPLAYORIENTATION;
+    ASSERT(pdm->dmDisplayOrientation <= DMDO_270);
+}
+
 static BOOL
 UserDisplayModeCurrent(
     _In_ PPDEVOBJ ppdev,
@@ -1976,6 +1987,14 @@ UserCaptureDisplayMode(
     }
     if (!bDuplicate)
         return UserCaptureOwnMode(pGraphicsDevice, pdm, ppdm);
+    dm = *pdm;
+    if ((dm.dmFields & DM_DISPLAYORIENTATION) && dm.dmDisplayOrientation != DMDO_DEFAULT)
+    {
+        /* This display cannot be turned as the one it duplicates */
+        dm.dmDisplayOrientation = DMDO_DEFAULT;
+        if (LDEVOBJ_bProbeAndCaptureDevmode(pGraphicsDevice, &dm, ppdm, FALSE))
+            return TRUE;
+    }
     RtlInitUnicodeString(&ustrName, pGraphicsDevice->szWinDeviceName);
     ppdev = EngpGetPDEV(&ustrName);
     if (ppdev != NULL)
@@ -1984,7 +2003,6 @@ UserCaptureDisplayMode(
             UserRememberOwnSize(pGraphicsDevice, ppdev->pdmwDev);
         PDEVOBJ_vRelease(ppdev);
     }
-    dm = *pdm;
     if (!(dm.dmFields & DM_BITSPERPEL) || dm.dmBitsPerPel == 0)
         dm.dmBitsPerPel = gpmdev->ppdevGlobal->gdiinfo.cBitsPixel * gpmdev->ppdevGlobal->gdiinfo.cPlanes;
     if (!(dm.dmFields & DM_DISPLAYFREQUENCY))
@@ -2038,6 +2056,7 @@ UserSwitchDuplicatedDisplays(
         dm.dmPelsHeight = pdm->dmPelsHeight;
         dm.dmBitsPerPel = pdm->dmBitsPerPel;
         dm.dmPosition = pdm->dmPosition;
+        UserKeepOrientation(&dm, pdm);
         if (!UserCaptureDisplayMode(ppdevOther->pGraphicsDevice, &dm, TRUE, &apdm[cDisplays]))
             continue;
         RtlCopyMemory(aszName[cDisplays], ppdevOther->pGraphicsDevice->szWinDeviceName, sizeof(aszName[0]));
@@ -2809,6 +2828,8 @@ UserStoreDuplicatesOfMain(
         aStored[cResult].dm.dmPelsWidth = pdmMain->dmPelsWidth;
         aStored[cResult].dm.dmPelsHeight = pdmMain->dmPelsHeight;
         aStored[cResult].dm.dmBitsPerPel = gpmdev->dev[i].ppdev->pdmwDev->dmBitsPerPel;
+        if (pdmMain->dmFields & DM_DISPLAYORIENTATION)
+            UserKeepOrientation(&aStored[cResult].dm, pdmMain);
         if (pdmMain->dmFields & DM_POSITION)
             aStored[cResult].dm.dmPosition = pdmMain->dmPosition;
         cResult++;
@@ -2848,6 +2869,7 @@ UserStoreUnarrangedDisplays(
         pdm->dmDisplayFrequency = ppdev->pdmwDev->dmDisplayFrequency;
         pdm->dmPosition.x = rcl.left;
         pdm->dmPosition.y = rcl.top;
+        UserKeepOrientation(pdm, ppdev->pdmwDev);
         /* Two displays that share a place since a move failed do not duplicate each other */
         for (j = 0; gbDisplayMoveFailed && j < cStored; j++)
         {
@@ -3312,6 +3334,7 @@ UserFitJoiningMode(
     pStored->dm.dmPelsWidth = pdm->dmPelsWidth;
     pStored->dm.dmPelsHeight = pdm->dmPelsHeight;
     pStored->dm.dmDisplayFrequency = pdm->dmDisplayFrequency;
+    UserKeepOrientation(&pStored->dm, pdm);
     ExFreePoolWithTag(pdm, GDITAG_DEVMODE);
 }
 
@@ -3553,6 +3576,7 @@ UserRestoreDisplayLayout(VOID)
             aStored[i].dm.dmPelsHeight = pdm->dmPelsHeight;
             aStored[i].dm.dmBitsPerPel = pdm->dmBitsPerPel;
             aStored[i].dm.dmDisplayFrequency = pdm->dmDisplayFrequency;
+            UserKeepOrientation(&aStored[i].dm, pdm);
             ExFreePoolWithTag(pdm, GDITAG_DEVMODE);
         }
     }
@@ -3773,7 +3797,7 @@ UserChangeDisplayRearranged(
             continue;
         }
         if (pdmStored->dmPelsWidth != pdm->dmPelsWidth || pdmStored->dmPelsHeight != pdm->dmPelsHeight)
-            pdmStored->dmFields &= ~DM_DISPLAYFREQUENCY;
+            pdmStored->dmFields &= ~(DM_DISPLAYFREQUENCY | DM_DISPLAYORIENTATION);
         pdmStored->dmPelsWidth = pdm->dmPelsWidth;
         pdmStored->dmPelsHeight = pdm->dmPelsHeight;
         if ((pdm->dmFields & DM_BITSPERPEL) && pdm->dmBitsPerPel != 0)
@@ -3783,7 +3807,7 @@ UserChangeDisplayRearranged(
             pdmStored->dmFields |= DM_DISPLAYFREQUENCY;
             pdmStored->dmDisplayFrequency = pdm->dmDisplayFrequency;
         }
-        if (bChanged && (pdm->dmFields & DM_DISPLAYORIENTATION))
+        if (pdm->dmFields & DM_DISPLAYORIENTATION)
         {
             pdmStored->dmFields |= DM_DISPLAYORIENTATION;
             pdmStored->dmDisplayOrientation = pdm->dmDisplayOrientation;
@@ -3829,6 +3853,8 @@ UserKeepCurrentMode(
             pdm->dmBitsPerPel = ppdev->pdmwDev->dmBitsPerPel;
         if (!(pdm->dmFields & DM_DISPLAYFREQUENCY))
             pdm->dmDisplayFrequency = ppdev->pdmwDev->dmDisplayFrequency;
+        if (!(pdm->dmFields & DM_DISPLAYORIENTATION))
+            UserKeepOrientation(pdm, ppdev->pdmwDev);
         pdm->dmFields |= DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_DISPLAYFREQUENCY;
     }
     PDEVOBJ_vRelease(ppdev);
@@ -3868,6 +3894,8 @@ UserCompletePartialDisplayMode(
 
     if (ppdev->pdmwDev != NULL)
     {
+        if (!(pdm->dmFields & (ResolutionFields | DM_DISPLAYORIENTATION)))
+            UserKeepOrientation(pdm, ppdev->pdmwDev);
         if (!(pdm->dmFields & DM_PELSWIDTH))
             pdm->dmPelsWidth = ppdev->pdmwDev->dmPelsWidth;
         if (!(pdm->dmFields & DM_PELSHEIGHT))
@@ -4362,7 +4390,8 @@ UserSetSpanningTopology(
             continue;
         aStored[cStored].dm.dmSize = sizeof(aStored[cStored].dm);
         aStored[cStored].dm.dmDriverExtra = 0;
-        aStored[cStored].dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_POSITION;
+        aStored[cStored].dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_POSITION |
+                                       (Topology != SDC_TOPOLOGY_CLONE ? aStored[cStored].dm.dmFields & DM_DISPLAYORIENTATION : 0);
         if (iInternal == MAXULONG && !EngpGraphicsDeviceRemoved(pGraphicsDevice))
             iInternal = cStored;
         aStored[cStored++].pGraphicsDevice = pGraphicsDevice;
@@ -4763,6 +4792,7 @@ UserSetSuppliedDisplayConfig(
                         pStored->dm.dmPelsWidth = pdm->dmPelsWidth;
                         pStored->dm.dmPelsHeight = pdm->dmPelsHeight;
                         pStored->dm.dmBitsPerPel = pdm->dmBitsPerPel;
+                        UserKeepOrientation(&pStored->dm, pdm);
                         ExFreePoolWithTag(pdm, GDITAG_DEVMODE);
                     }
                 }
@@ -4777,6 +4807,7 @@ UserSetSuppliedDisplayConfig(
                     pStored->dm.dmPelsHeight = ppdev->pdmwDev->dmPelsHeight;
                     pStored->dm.dmBitsPerPel = ppdev->pdmwDev->dmBitsPerPel;
                     pStored->dm.dmPosition = ppdev->pdmwDev->dmPosition;
+                    UserKeepOrientation(&pStored->dm, ppdev->pdmwDev);
                 }
             }
             else if (iMode >= cModes || aModes[iMode].infoType != DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE)
@@ -4786,6 +4817,18 @@ UserSetSuppliedDisplayConfig(
             else
             {
                 UserSourceModeToDevmode(&aModes[iMode].sourceMode, &pStored->dm);
+                C_ASSERT(DISPLAYCONFIG_ROTATION_ROTATE270 - DISPLAYCONFIG_ROTATION_IDENTITY == DMDO_270);
+                if (pPath->targetInfo.rotation >= DISPLAYCONFIG_ROTATION_IDENTITY &&
+                    pPath->targetInfo.rotation <= DISPLAYCONFIG_ROTATION_ROTATE270)
+                {
+                    pStored->dm.dmDisplayOrientation = pPath->targetInfo.rotation - DISPLAYCONFIG_ROTATION_IDENTITY;
+                    pStored->dm.dmFields |= DM_DISPLAYORIENTATION;
+                    if (pStored->dm.dmDisplayOrientation == DMDO_90 || pStored->dm.dmDisplayOrientation == DMDO_270)
+                    {
+                        pStored->dm.dmPelsWidth = aModes[iMode].sourceMode.height;
+                        pStored->dm.dmPelsHeight = aModes[iMode].sourceMode.width;
+                    }
+                }
             }
             if ((pStored->dm.dmFields & DM_POSITION) && pStored->dm.dmPosition.x == 0 && pStored->dm.dmPosition.y == 0 &&
                 (UINT32)(pPath - aPaths) < iMainPath)
@@ -5064,6 +5107,7 @@ UserDetachDisplaysRearranged(
             dm.dmDisplayFrequency = appdev[i]->pdmwDev->dmDisplayFrequency;
             dm.dmPosition.x = arcl[i].left;
             dm.dmPosition.y = arcl[i].top;
+            UserKeepOrientation(&dm, appdev[i]->pdmwDev);
             RtlInitUnicodeString(&ustrName, appdev[i]->pGraphicsDevice->szWinDeviceName);
             if (!UserChangeDisplayTopology(&ustrName, &dm, 0, &lResult) || lResult == DISP_CHANGE_SUCCESSFUL)
                 continue;
@@ -5478,6 +5522,8 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
             dm.dmFields |= DM_DISPLAYFREQUENCY;
             dm.dmDisplayFrequency = ModeInfo.Frequency;
         }
+        if (dm.dmPelsWidth == ppdev->pdmwDev->dmPelsWidth && dm.dmPelsHeight == ppdev->pdmwDev->dmPelsHeight)
+            UserKeepOrientation(&dm, ppdev->pdmwDev);
         PDEVOBJ_vRefreshModeList(ppdev);
         PDEVOBJ_vRelease(ppdev);
 

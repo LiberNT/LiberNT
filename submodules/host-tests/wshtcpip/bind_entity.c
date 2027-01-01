@@ -93,7 +93,7 @@ static void Bind(INT Type, INT Protocol, DWORD Entity)
     Sent = 0;
 
     HOST_CHECK(WSHNotify(&Context, 1, (HANDLE)0x20, NULL, WSH_NOTIFY_BIND) == NO_ERROR);
-    HOST_CHECK(Context.SocketState == SocketStateBound && Context.RequestQueue == NULL);
+    HOST_CHECK(Context.IsBound && Context.RequestQueue == NULL);
     HOST_CHECK(Context.AddrFileEntityType == Entity && Context.AddrFileInstance == 0);
     HOST_CHECK(Sent == 1 && SentHandle == (HANDLE)0x20);
     HOST_CHECK(SentEntity.tei_entity == Entity && SentEntity.tei_instance == 0);

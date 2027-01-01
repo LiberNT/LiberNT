@@ -1119,82 +1119,29 @@ SepCopyImpersonationToken(
     return Status;
 }
 
-/* A token a process runs with is secured by what it says itself: its default owner, its primary group, its default DACL and its own integrity level */
+/* Secures the token of a new process as one that Subject has created */
 static
 NTSTATUS
-SepSecureTokenWithItself(
-    _In_ PTOKEN Token)
+SepSecureProcessToken(
+    _In_ PTOKEN Token,
+    _In_ PSECURITY_SUBJECT_CONTEXT Subject)
 {
-    SECURITY_DESCRIPTOR Absolute;
-    PSECURITY_DESCRIPTOR Relative;
-    PSID LabelSid = SeMediumMandatorySid;
-    ULONG SaclLength;
-    ULONG Length = 0;
+    PSECURITY_DESCRIPTOR Descriptor;
     NTSTATUS Status;
-    PACL Sacl;
 
-    if (Token->IntegrityLevelIndex != 0 &&
-        Token->IntegrityLevelIndex < Token->UserAndGroupCount)
-    {
-        LabelSid = Token->UserAndGroups[Token->IntegrityLevelIndex].Sid;
-    }
+    Status = SeAssignSecurityEx(NULL,
+                                NULL,
+                                &Descriptor,
+                                NULL,
+                                FALSE,
+                                SEF_SACL_AUTO_INHERIT | SEF_MACL_NO_WRITE_UP,
+                                Subject,
+                                &SepTokenMapping,
+                                PagedPool);
+    if (!NT_SUCCESS(Status)) return Status;
 
-    SaclLength = sizeof(ACL) +
-                 FIELD_OFFSET(SYSTEM_MANDATORY_LABEL_ACE, SidStart) +
-                 RtlLengthSid(LabelSid);
-    Sacl = ExAllocatePoolWithTag(PagedPool, SaclLength, TAG_ACL);
-    if (Sacl == NULL) return STATUS_INSUFFICIENT_RESOURCES;
-
-    Status = RtlCreateAcl(Sacl, SaclLength, ACL_REVISION);
-    if (NT_SUCCESS(Status))
-    {
-        Status = RtlAddMandatoryAce(Sacl,
-                                    ACL_REVISION,
-                                    0,
-                                    LabelSid,
-                                    SYSTEM_MANDATORY_LABEL_ACE_TYPE,
-                                    SYSTEM_MANDATORY_LABEL_NO_WRITE_UP);
-    }
-
-    if (NT_SUCCESS(Status))
-    {
-        RtlCreateSecurityDescriptor(&Absolute, SECURITY_DESCRIPTOR_REVISION);
-        RtlSetOwnerSecurityDescriptor(&Absolute,
-                                      Token->UserAndGroups[Token->DefaultOwnerIndex].Sid,
-                                      FALSE);
-        RtlSetGroupSecurityDescriptor(&Absolute, Token->PrimaryGroup, FALSE);
-        if (Token->DefaultDacl != NULL)
-            RtlSetDaclSecurityDescriptor(&Absolute, TRUE, Token->DefaultDacl, FALSE);
-        RtlSetSaclSecurityDescriptor(&Absolute, TRUE, Sacl, FALSE);
-        RtlSetControlSecurityDescriptor(&Absolute, SE_SACL_AUTO_INHERITED, SE_SACL_AUTO_INHERITED);
-
-        Status = RtlAbsoluteToSelfRelativeSD(&Absolute, NULL, &Length);
-        if (Status == STATUS_BUFFER_TOO_SMALL) Status = STATUS_SUCCESS;
-    }
-
-    if (!NT_SUCCESS(Status))
-    {
-        ExFreePoolWithTag(Sacl, TAG_ACL);
-        return Status;
-    }
-
-    Relative = ExAllocatePoolWithTag(PagedPool, Length, TAG_SD);
-    if (Relative == NULL)
-    {
-        ExFreePoolWithTag(Sacl, TAG_ACL);
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
-
-    Status = RtlAbsoluteToSelfRelativeSD(&Absolute, Relative, &Length);
-    ExFreePoolWithTag(Sacl, TAG_ACL);
-    if (!NT_SUCCESS(Status))
-    {
-        ExFreePoolWithTag(Relative, TAG_SD);
-        return Status;
-    }
-
-    Status = ObAssignObjectSecurityDescriptor(Token, Relative, PagedPool);
-    if (!NT_SUCCESS(Status)) ExFreePoolWithTag(Relative, TAG_SD);
+    Status = ObAssignObjectSecurityDescriptor(Token, Descriptor, PagedPool);
+    if (!NT_SUCCESS(Status)) SeDeassignSecurity(&Descriptor);
 
     return Status;
 }
@@ -1231,6 +1178,7 @@ SepCopyPrimaryToken(
     _In_ PACCESS_TOKEN Token,
     _Out_ PACCESS_TOKEN *NewToken)
 {
+    SECURITY_SUBJECT_CONTEXT Itself = {NULL};
     PTOKEN New = NULL;
     NTSTATUS Status;
 
@@ -1252,9 +1200,10 @@ SepCopyPrimaryToken(
 
     SepReleaseTokenHandles(New, &New->BnoIsolationHandlesEntry);
 
-    /* Every process is told apart from the one whose token it was given */
+    /* Every process is told apart from the one whose token it was given, and holds the copy as if it had made it */
+    Itself.PrimaryToken = New;
     Status = SepInheritSecurityAttributes(New);
-    if (NT_SUCCESS(Status)) Status = SepSecureTokenWithItself(New);
+    if (NT_SUCCESS(Status)) Status = SepSecureProcessToken(New, &Itself);
     if (!NT_SUCCESS(Status))
     {
         ObDereferenceObject(New);
@@ -1274,6 +1223,7 @@ SeSubProcessToken(
     _In_ BOOLEAN InUse,
     _In_ ULONG SessionId)
 {
+    SECURITY_SUBJECT_CONTEXT Creator;
     PTOKEN New = NULL;
     NTSTATUS Status;
 
@@ -1304,7 +1254,12 @@ SeSubProcessToken(
     New->TokenInUse = InUse;
     SepReleaseTokenHandles(New, &New->BnoIsolationHandlesEntry);
     Status = SepInheritSecurityAttributes(New);
-    if (NT_SUCCESS(Status)) Status = SepSecureTokenWithItself(New);
+    if (NT_SUCCESS(Status))
+    {
+        SeCaptureSubjectContext(&Creator);
+        Status = SepSecureProcessToken(New, &Creator);
+        SeReleaseSubjectContext(&Creator);
+    }
     if (!NT_SUCCESS(Status))
     {
         ObDereferenceObject(New);
@@ -1643,6 +1598,12 @@ NtDuplicateToken(
     if (!NT_SUCCESS(Status)) return Status;
 
     if (QosPresent && Qos != NULL) Level = Qos->ImpersonationLevel;
+
+    if (Level < SecurityAnonymous || Level > SecurityDelegation)
+    {
+        SepReleaseSecurityQualityOfService(Qos, PreviousMode, FALSE);
+        return STATUS_BAD_IMPERSONATION_LEVEL;
+    }
 
     Status = ObReferenceObjectByHandle(ExistingTokenHandle,
                                        TOKEN_DUPLICATE,

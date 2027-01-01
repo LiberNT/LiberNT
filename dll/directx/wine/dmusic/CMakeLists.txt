@@ -21,6 +21,7 @@ add_library(dmusic MODULE
 
 set_module_type(dmusic win32dll)
 target_link_libraries(dmusic dxguid uuid wine wine_dll_register wine_dll_canunload)
+add_delay_importlibs(dmusic msacm32)
 add_importlibs(dmusic ole32 advapi32 dsound user32 winmm msvcrt kernel32 ntdll)
 add_cd_file(TARGET dmusic DESTINATION libernt/system32 FOR all)
 set_wine_module_FIXME(dmusic) # CORE-5743: No CONST_VTABLE

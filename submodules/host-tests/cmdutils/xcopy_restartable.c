@@ -5,34 +5,20 @@
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-#include <ctype.h>
-#include <string.h>
-#include <hostcheck.h>
-#include "base/applications/cmdutils/xcopy/xcopy.h"
+#include <hostcrt.h>
+#include "base/applications/cmdutils/xcopy/xcopy.c"
+#include <hostkernel32.h>
+#include <hostwine.h>
 
 #define SOURCE_FILE L"C:\\from\\a.txt"
 #define TARGET_FILE L"C:\\to\\a.txt"
-
-typedef struct _EXCLUDELIST
-{
-    struct _EXCLUDELIST *next;
-    WCHAR *name;
-} EXCLUDELIST;
-
-static EXCLUDELIST *excludeList;
-static FILETIME dateRange;
-static WCHAR copyFrom[MAX_PATH], copyTo[MAX_PATH];
-static ULONG filesCopied, filesFound;
-static BOOL copyAborted, excludeFailed;
 
 static const WCHAR *CommandLine;
 static unsigned CopyCalls;
 static DWORD CopyFlags;
 
-static BOOL
-RecordCopy(LPCWSTR From, LPCWSTR To, LPPROGRESS_ROUTINE Progress, LPVOID Data, LPBOOL Cancel, DWORD Flags)
+BOOL WINAPI
+CopyFileExW(LPCWSTR From, LPCWSTR To, LPPROGRESS_ROUTINE Progress, LPVOID Data, LPBOOL Cancel, DWORD Flags)
 {
     ++CopyCalls;
     CopyFlags = Flags;
@@ -42,63 +28,58 @@ RecordCopy(LPCWSTR From, LPCWSTR To, LPPROGRESS_ROUTINE Progress, LPVOID Data, L
     return TRUE;
 }
 
-static HANDLE
-FindOneFile(LPCWSTR Path, WIN32_FIND_DATAW *Data)
+HANDLE WINAPI
+FindFirstFileW(LPCWSTR Path, LPWIN32_FIND_DATAW Data)
 {
+    HOST_CHECK(!wcscmp(Path, SOURCE_FILE) || !wcscmp(Path, L"C:\\from\\*"));
     memset(Data, 0, sizeof(*Data));
     Data->dwFileAttributes = FILE_ATTRIBUTE_ARCHIVE;
     wcscpy(Data->cFileName, L"a.txt");
-    return (HANDLE)1;
+    return (HANDLE)(ULONG_PTR)1;
 }
 
-static int
-ReportError(const WCHAR *Format, ...)
+BOOL WINAPI FindNextFileW(HANDLE Find, LPWIN32_FIND_DATAW Data) { return FALSE; }
+BOOL WINAPI FindClose(HANDLE Find) { return TRUE; }
+BOOL WINAPI SetFileAttributesW(LPCWSTR Path, DWORD Attributes) { return TRUE; }
+BOOL WINAPI CreateDirectoryW(LPCWSTR Path, LPSECURITY_ATTRIBUTES Security) { return TRUE; }
+LPWSTR WINAPI GetCommandLineW(void) { return (LPWSTR)CommandLine; }
+HMODULE WINAPI GetModuleHandleW(LPCWSTR Name) { return NULL; }
+HANDLE WINAPI GetStdHandle(DWORD Id) { return (HANDLE)(ULONG_PTR)Id; }
+DWORD WINAPI GetLastError(void) { return ERROR_SUCCESS; }
+
+HANDLE WINAPI
+CreateFileW(LPCWSTR Path, DWORD Access, DWORD Share, LPSECURITY_ATTRIBUTES Security, DWORD Disposition, DWORD Flags, HANDLE Template)
 {
-    HOST_CHECK_MSG(FALSE, "xcopy reported an error");
+    return INVALID_HANDLE_VALUE;
+}
+
+DWORD WINAPI
+GetFileAttributesW(LPCWSTR Path)
+{
+    return !wcscmp(Path, SOURCE_FILE) ? FILE_ATTRIBUTE_ARCHIVE : INVALID_FILE_ATTRIBUTES;
+}
+
+INT WINAPI
+LoadStringW(HINSTANCE Module, UINT Id, LPWSTR Buffer, INT Size)
+{
+    wcscpy(Buffer, L"Y");
+    return 1;
+}
+
+DWORD WINAPI
+FormatMessageW(DWORD Flags, LPCVOID Source, DWORD Id, DWORD Language, LPWSTR Buffer, DWORD Size, va_list *Arguments)
+{
+    Buffer[0] = 0;
     return 0;
 }
 
-#define GetCommandLineW() CommandLine
-#define FindFirstFileW FindOneFile
-#define FindNextFileW(h, d) FALSE
-#define FindClose(h) ((void)0)
-#define GetFileAttributesW(p) (!wcscmp((p), SOURCE_FILE) ? FILE_ATTRIBUTE_ARCHIVE : INVALID_FILE_ATTRIBUTES)
-#define SetFileAttributesW(p, a) ((void)0)
-#define CopyFileExW RecordCopy
-#define CreateFileW(...) (abort(), INVALID_HANDLE_VALUE)
-#define GetFileTime(...) abort()
-#define CompareFileTime(a, b) (abort(), 0)
-#define CloseHandle(h) abort()
-#define GetLastError() (abort(), 0)
-#define GetProcessHeap() NULL
-#define HeapAlloc(h, f, s) malloc(s)
-#define HeapFree(h, f, p) free(p)
-#define lstrcpyW wcscpy
-#define lstrcatW wcscat
-#define lstrcmpW wcscmp
-#define lstrlenW (int)wcslen
-#define CharUpperBuffW(s, n) abort()
-#define CompareStringW(...) (abort(), 0)
-#define SystemTimeToFileTime(s, f) (abort(), FALSE)
-#define FileTimeToSystemTime(f, s) abort()
-#define GetDateFormatW(...) abort()
-#define GetTimeFormatW(...) abort()
-#define towupper toupper
-#define _wtol(s) (abort(), 0)
-#define WINE_TRACE(...) ((void)0)
-#define WINE_FIXME(...) ((void)0)
-#define XCOPY_LoadMessage(id) L"Y"
-#define XCOPY_wprintf(...) ((void)0)
-#define XCOPY_ewprintf ReportError
-#define XCOPY_FailMessage(e) abort()
-#define XCOPY_ReportCopyError(e) abort()
-#define XCOPY_CreateDirectory(p) ((void)0)
-#define XCOPY_IsSameFile(a, b) FALSE
-#define XCOPY_ReadAnswer(a) (abort(), FALSE)
-#define XCOPY_ProcessExcludeList(p) (abort(), TRUE)
-#define XCOPY_ParseDate(t, d) (abort(), FALSE)
-
-#include "xcopy_restartable.h"
+BOOL WINAPI
+WriteConsoleW(HANDLE Handle, CONST VOID *Text, DWORD Length, LPDWORD Written, LPVOID Reserved)
+{
+    HOST_CHECK_MSG(Handle == (HANDLE)(ULONG_PTR)STD_OUTPUT_HANDLE, "xcopy reported an error");
+    *Written = Length;
+    return TRUE;
+}
 
 static void
 TestCopyCall(const char *Name, const WCHAR *Arguments, unsigned ExpectedCalls, DWORD ExpectedFlags)

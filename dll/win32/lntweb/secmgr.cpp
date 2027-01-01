@@ -17,8 +17,6 @@
 namespace lntweb
 {
 
-static const GUID ConfirmObjectSafetyPolicy = { 0x10200490, 0xfa38, 0x11d0, { 0xac, 0x0e, 0x00, 0xa0, 0xc9, 0x0f, 0xff, 0xc0 } };
-
 bool
 ImplementsCategory(REFCLSID Clsid, REFGUID Category)
 {

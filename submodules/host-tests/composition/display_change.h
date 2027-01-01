@@ -40,6 +40,7 @@ static BOOL RefuseBuffers, RefuseCopies, HeldDc, HeldDirect;
 static PSURFACE HeldSurface;
 static ULONG BuffersMade, DrawAfterUnlock, DrawBeforeReset;
 static LONG SyncResult;
+static VOID (*BeforeLock)(VOID);
 
 PMDEVOBJ gpmdev;
 HDC ScreenDeviceContext = (HDC)&Screen;
@@ -57,7 +58,16 @@ PGDIOBJ NTAPI GDIOBJ_LockObject(HGDIOBJ hobj, UCHAR objt) { return hobj; }
 PGDIOBJ NTAPI GDIOBJ_LockObjectAnyOwner(HGDIOBJ hobj, UCHAR objt) { return hobj; }
 VOID NTAPI GDIOBJ_vUnlockObject(POBJ pobj) { }
 VOID NTAPI PDEVOBJ_vRelease(PPDEVOBJ ppdev) { --ppdev->cPdevRefs; }
-VOID NTAPI EngAcquireSemaphore(HSEMAPHORE hsem) { }
+
+VOID NTAPI EngAcquireSemaphore(HSEMAPHORE hsem)
+{
+    VOID (*Run)(VOID) = BeforeLock;
+
+    BeforeLock = NULL;
+    if (Run != NULL)
+        Run();
+}
+
 VOID NTAPI EngReleaseSemaphore(HSEMAPHORE hsem);
 LONG NTAPI GreSynchronizeRedirectionBitmaps(PMDEVOBJ pmdev, UINT64 *puiFenceId) { return SyncResult; }
 

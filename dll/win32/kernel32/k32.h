@@ -1,97 +1,56 @@
 /*
- * COPYRIGHT:       See COPYING in the top level directory
- * PROJECT:         ReactOS System Libraries
- * FILE:            dll/win32/kernel32/k32.h
- * PURPOSE:         Win32 Kernel Library Header
- * PROGRAMMER:      Alex Ionescu (alex@relsoft.net)
+ * PROJECT:     LiberNT Win32 Base API
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     System headers and shared declarations of kernel32
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#ifndef __K32_H
-#define __K32_H
+#pragma once
 
-/* INCLUDES ******************************************************************/
-
-#include <stdio.h>
-
-/* PSDK/NDK Headers */
 #define WIN32_NO_STATUS
+#define NTOS_MODE_USER
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <wchar.h>
+
 #include <windef.h>
 #include <winbase.h>
 #include <winbase_undoc.h>
-#include <wingdi.h>
 #include <winreg.h>
 #include <wincon.h>
 #include <wincon_undoc.h>
+#include <winnls.h>
 #include <winuser.h>
-
-#undef TEXT
-#define TEXT(s) L##s
+#include <windns.h>
 #include <regstr.h>
-
 #include <tlhelp32.h>
+#undef WIN32_NO_STATUS
+#include <ntstatus.h>
 
-/* NTDDI_VERSION is set globally from LIBERNT_TARGET_NT — do not override here.
- * Forcing WS03SP1 caused SYSTEM_PERFORMANCE_INFORMATION (and other NDK structs)
- * to be the pre-Vista size, while ntoskrnl/HAL/win32k all use the configured
- * NTDDI level. The size mismatch made NtQuerySystemInformation reject calls
- * from kernel32 (e.g. GlobalMemoryStatusEx → "RAM not shown" in System
- * Properties on NT6.1). Same root-cause fix as win32ss/pch.h. */
-
-#define NTOS_MODE_USER
 #include <ndk/cmfuncs.h>
+#include <ndk/dbgkfuncs.h>
 #include <ndk/exfuncs.h>
 #include <ndk/iofuncs.h>
-#include <ndk/iotypes.h>
-#include <ndk/kdtypes.h>
 #include <ndk/kefuncs.h>
 #include <ndk/ldrfuncs.h>
 #include <ndk/mmfuncs.h>
 #include <ndk/obfuncs.h>
+#include <ndk/pofuncs.h>
 #include <ndk/psfuncs.h>
 #include <ndk/rtlfuncs.h>
-#include <ndk/setypes.h>
 #include <ndk/sefuncs.h>
+#include <ndk/setypes.h>
 #include <ndk/umfuncs.h>
-
-#include <ntstrsafe.h>
-
-/* CSRSS Headers */
-#include <csr/csr.h>
-#include <win/base.h>
-#include <win/basemsg.h>
-#include <win/vdm.h>
-
-/* DDK Driver Headers */
+#include <subsys/csr/csr.h>
 #include <mountmgr.h>
-
-/* Internal Kernel32 Header */
-#include "include/kernel32.h"
-
-/* PSEH for SEH Support */
+#include <ntstrsafe.h>
 #include <pseh/pseh2.h>
+#include <wine/unicode.h>
 
-/* Base Macros */
-#include "include/base_x.h"
+#include <subsys/win/base.h>
+#include <subsys/win/basemsg.h>
+#include <subsys/win/vdm.h>
 
-/* Console API Client Definitions */
-#include "include/console.h"
-
-/* Virtual DOS Machines (VDM) Support Definitions */
-#include "include/vdm.h"
-
-/* Undo hacks in wine/unicode.h */
-#undef tolowerW
-static inline WCHAR tolowerW( WCHAR ch )
-{
-    extern WINE_UNICODE_API const WCHAR wine_casemap_lower[];
-    return ch + wine_casemap_lower[wine_casemap_lower[ch >> 8] + (ch & 0xff)];
-}
-
-#undef toupperW
-static inline WCHAR toupperW( WCHAR ch )
-{
-    extern WINE_UNICODE_API const WCHAR wine_casemap_upper[];
-    return ch + wine_casemap_upper[wine_casemap_upper[ch >> 8] + (ch & 0xff)];
-}
-
-#endif /* __K32_H */
+#include "include/kernel32.h"

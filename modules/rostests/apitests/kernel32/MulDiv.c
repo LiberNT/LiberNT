@@ -18,6 +18,12 @@ START_TEST(MulDiv)
     } Tests[] =
     {
         { 6, 6, 6, 6 },
+        { 0, MINLONG, 0, -1 },
+        { MINLONG, 1, MINLONG, -1 },
+        { MINLONG, MINLONG, 1, -1 },
+        { 1, 1073741824, MINLONG, -1 },
+        { -1, 1073741824, MINLONG, 1 },
+        { MAXLONG, -MAXLONG, MAXLONG, -MAXLONG },
         { 3, 1, 2, 2 },
         { -3, 1, 2, -2 },
         { 3, 1, -2, -2 },

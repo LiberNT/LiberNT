@@ -40,6 +40,7 @@ WCHAR *WmiReaderGetString(WMI_READER *Reader);
 /* Objects */
 HRESULT WmiObjectCreateClass(IWbemClassObject **Object);
 BOOL WmiObjectIsOurs(IWbemClassObject *Object);
+void WmiObjectInheritQualifiers(IWbemClassObject *Object, const WCHAR *Name);
 LONG WmiObjectGenus(IWbemClassObject *Object);
 const WCHAR *WmiObjectClassName(IWbemClassObject *Object);
 const WCHAR *WmiObjectSuperclass(IWbemClassObject *Object);

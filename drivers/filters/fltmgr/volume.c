@@ -257,7 +257,7 @@ FltpTeardownVolume(
 
     KeEnterCriticalRegion();
     ExAcquireResourceExclusiveLite(&FltGlobals.Lock, TRUE);
-    Volume->Flags |= FLTP_VOLUME_DISMOUNTED;
+    InterlockedOr((PLONG)&Volume->Flags, FLTP_VOLUME_DISMOUNTED);
     RemoveEntryList(&Volume->Base.PrimaryLink);
     InitializeListHead(&Volume->Base.PrimaryLink);
     ExReleaseResourceLite(&FltGlobals.Lock);

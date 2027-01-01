@@ -45,10 +45,13 @@ struct apartment
     BOOL being_destroyed;    /* is currently being destroyed */
 #ifdef __LIBERNT__
     BOOL leaving;
+    BOOL neutral;            /* the process-wide apartment of the free-threaded objects (RO) */
 #endif
 
     /* FIXME: OIDs should be given out by RPCSS */
+#ifndef __LIBERNT__
     OID oidc;                /* object ID counter, starts at 1, zero is invalid OID (CS cs) */
+#endif
 
     /* STA-only fields */
     HWND win;                /* message window (LOCK) */
@@ -109,6 +112,8 @@ struct tlsdata
     CO_MTA_USAGE_COOKIE implicit_mta_cookie; /* mta referenced by roapi from sta thread */
 #ifdef __LIBERNT__
     BOOL              in_activation_filter;
+    BOOL              hosting;       /* runs objects for apartments of another threading model */
+    struct server_launch *launches;  /* server launches that this thread waits for, the innermost first */
 #endif
 };
 
@@ -134,6 +139,14 @@ void apartment_freeunusedlibraries(struct apartment *apt, DWORD unload_delay);
 void apartment_global_cleanup(void);
 OXID apartment_getoxid(const struct apartment *apt);
 HRESULT apartment_disconnectproxies(struct apartment *apt);
+#ifdef __LIBERNT__
+#define NEUTRAL_APARTMENT_OXID_LOW 0xcafd
+BOOL object_is_free_threaded(IUnknown *object);
+struct apartment *apartment_get_neutral(void);
+struct apartment *apartment_for_object(struct apartment *apt, IUnknown *object);
+void retire_free_threaded_proxies(void);
+void disconnect_free_threaded_proxies(void);
+#endif
 
 /* RpcSs interface */
 HRESULT rpcss_get_next_seqid(DWORD *id);
@@ -181,7 +194,11 @@ struct class_reg_data
 HRESULT enter_apartment(struct tlsdata *data, DWORD model);
 void leave_apartment(struct tlsdata *data);
 void apartment_release(struct apartment *apt);
+#ifdef __LIBERNT__
+void apartment_leave(struct apartment *apt, BOOL wait, BOOL hosting);
+#else
 void apartment_leave(struct apartment *apt, BOOL wait);
+#endif
 BOOL apartment_enter_call(struct apartment *apt);
 void apartment_leave_call(struct apartment *apt);
 BOOL apartment_attach_call_thread(struct tlsdata *data, struct apartment *apt);
@@ -214,6 +231,11 @@ struct apartment * apartment_findfromtid(DWORD tid);
  * when the proxy disconnects or is destroyed */
 #define SORFP_NOLIFETIMEMGMT SORF_OXRES2
 
+#ifdef __LIBERNT__
+struct stub_manager;
+HRESULT marshal_managed_object(struct stub_manager *manager, STDOBJREF *stdobjref, REFIID riid,
+        DWORD dest_context, void *dest_context_data, MSHLFLAGS mshlflags);
+#endif
 HRESULT marshal_object(struct apartment *apt, STDOBJREF *stdobjref, REFIID riid, IUnknown *object,
         DWORD dest_context, void *dest_context_data, MSHLFLAGS mshlflags);
 HRESULT unmarshal_object(const STDOBJREF *stdobjref, struct apartment *apt, MSHCTX dest_context,
@@ -290,6 +312,10 @@ struct stub_manager
 
     ULONG             norm_refs;  /* refcount of normal marshals (CS lock) */
     BOOL              disconnected; /* CoDisconnectObject has been called (CS lock) */
+#ifdef __LIBERNT__
+    BOOL              free_threaded; /* the object aggregates the free-threaded marshaler (RO) */
+    BOOL              apartment_ref; /* refs includes the reference of the apartment (CS apt->cs) */
+#endif
 };
 
 #ifdef __LIBERNT__
@@ -307,6 +333,9 @@ void surrogate_object_removed(void);
 ULONG stub_manager_int_release(struct stub_manager *stub_manager);
 struct stub_manager * get_stub_manager_from_object(struct apartment *apt, IUnknown *object, BOOL alloc);
 void stub_manager_disconnect(struct stub_manager *m);
+#ifdef __LIBERNT__
+void stub_manager_release_apartment_ref(struct stub_manager *m);
+#endif
 ULONG stub_manager_ext_addref(struct stub_manager *m, ULONG refs, BOOL tableweak);
 ULONG stub_manager_ext_release(struct stub_manager *m, ULONG refs, BOOL tableweak, BOOL last_unlock_releases);
 #ifdef __LIBERNT__

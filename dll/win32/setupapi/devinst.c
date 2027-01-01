@@ -322,6 +322,7 @@ CheckSectionValidEx(
     if (Fields[2] && *Fields[2])
     {
         DWORD MajorVersion, MinorVersion = 0;
+        errno = 0;
         MajorVersion = strtoulW(Fields[2], NULL, 0);
         if ((MajorVersion == 0 || MajorVersion == ULONG_MAX) &&
             (errno == ERANGE || errno == EINVAL))
@@ -331,6 +332,7 @@ CheckSectionValidEx(
         }
         if (Fields[3] && *Fields[3])
         {
+            errno = 0;
             MinorVersion = strtoulW(Fields[3], NULL, 0);
             if ((MinorVersion == 0 || MinorVersion == ULONG_MAX) &&
                 (errno == ERANGE || errno == EINVAL))
@@ -366,6 +368,7 @@ CheckSectionValidEx(
     if (Fields[4] && *Fields[4])
     {
         DWORD CurrentProductType;
+        errno = 0;
         CurrentProductType = strtoulW(Fields[4], NULL, 0);
         if ((CurrentProductType == 0 || CurrentProductType == ULONG_MAX) &&
             (errno == ERANGE || errno == EINVAL))
@@ -386,6 +389,7 @@ CheckSectionValidEx(
     if (Fields[5] && *Fields[5])
     {
         DWORD CurrentSuiteMask;
+        errno = 0;
         CurrentSuiteMask = strtoulW(Fields[5], NULL, 0);
         if ((CurrentSuiteMask == 0 || CurrentSuiteMask == ULONG_MAX) &&
             (errno == ERANGE || errno == EINVAL))
@@ -3811,6 +3815,10 @@ static DWORD get_device_reg_properties(HKEY base_key, DEVPROPKEY *buf, DWORD buf
         len = ARRAY_SIZE(guid_string);
         if ((error = RegEnumKeyExW(properties, i, guid_string, &len, NULL, NULL, NULL, NULL)))
         {
+#ifdef __LIBERNT__
+            if (error == ERROR_MORE_DATA)
+                continue;
+#endif
             if (error == ERROR_NO_MORE_ITEMS)
                 error = ERROR_SUCCESS;
             break;
@@ -3827,16 +3835,31 @@ static DWORD get_device_reg_properties(HKEY base_key, DEVPROPKEY *buf, DWORD buf
         for (j = 0; ; j++)
         {
             DEVPROPID pid;
+#ifdef __LIBERNT__
+            WCHAR key_name[9];
+
+            len = ARRAY_SIZE(key_name);
+#else
             WCHAR key_name[6];
 
             len = 5;
+#endif
             if ((error = RegEnumKeyExW(format_key, j, key_name, &len, NULL, NULL, NULL, NULL)))
             {
+#ifdef __LIBERNT__
+                if (error == ERROR_MORE_DATA)
+                    continue;
+#endif
                 if (error == ERROR_NO_MORE_ITEMS)
                     error = ERROR_SUCCESS;
                 break;
             }
+#ifdef __LIBERNT__
+            /* TODO: Leave out a key that holds no value */
+            pid = wcstoul(key_name, NULL, 16);
+#else
             swscanf(key_name, L"%04X", &pid);
+#endif
             if (++count <= buf_len)
             {
                 keys[count - 1].fmtid = guid;

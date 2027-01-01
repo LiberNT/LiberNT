@@ -498,6 +498,16 @@ MmUseSpecialPool(
 
 NTSTATUS
 NTAPI
+MmAdjustWorkingSetSizeEx(
+    _In_ SIZE_T WorkingSetMinimumInBytes,
+    _In_ SIZE_T WorkingSetMaximumInBytes,
+    _In_ ULONG SystemCache,
+    _In_ BOOLEAN IncreaseOkay,
+    _In_ ULONG HardLimits
+);
+
+NTSTATUS
+NTAPI
 MmAdjustWorkingSetSize(
     _In_ SIZE_T WorkingSetMinimumInBytes,
     _In_ SIZE_T WorkingSetMaximumInBytes,
@@ -526,7 +536,8 @@ NTAPI
 MmCreatePeb(
     _In_ PEPROCESS Process,
     _In_ PINITIAL_PEB InitialPeb,
-    _Out_ PPEB *BasePeb);
+    _Out_ PPEB *BasePeb,
+    _Out_ PKAFFINITY ImageAffinity);
 
 BOOLEAN
 NTAPI
@@ -726,6 +737,10 @@ ULONG
 NTAPI
 MmGetSessionIdEx(
     _In_ PEPROCESS Process);
+
+ULONG
+NTAPI
+MmGetNewProcessSessionId(VOID);
 
 ULONG
 NTAPI

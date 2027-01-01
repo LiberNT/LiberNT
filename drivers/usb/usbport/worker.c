@@ -1,0 +1,139 @@
+/*
+ * PROJECT:     LiberNT USB Port Driver
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     The worker thread of a controller: root hub start, visits of endpoints and the end of closed ones
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include "usbport.h"
+
+#define NDEBUG
+#include <debug.h>
+
+VOID
+NTAPI
+USBPORT_SignalWorkerThread(
+    _In_ PDEVICE_OBJECT FdoDevice)
+{
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
+
+    KeSetEvent(&FdoExtension->WorkerThreadEvent, EVENT_INCREMENT, FALSE);
+}
+
+/* Nobody else deletes endpoints, so one that was taken off the list stays until USBPORT_FlushClosedEndpointList */
+static
+PUSBPORT_ENDPOINT
+USBPORT_TakeListedEndpoint(
+    _In_ PUSBPORT_CONTROLLER FdoExtension)
+{
+    PUSBPORT_ENDPOINT Endpoint = NULL;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&FdoExtension->EndpointListLock, &OldIrql);
+
+    if (!IsListEmpty(&FdoExtension->VisitList))
+    {
+        Endpoint = CONTAINING_RECORD(USBPORT_TakeFirst(&FdoExtension->VisitList), USBPORT_ENDPOINT, VisitLink);
+    }
+
+    KeReleaseSpinLock(&FdoExtension->EndpointListLock, OldIrql);
+
+    return Endpoint;
+}
+
+VOID
+NTAPI
+USBPORT_WorkerThreadHandler(
+    _In_ PDEVICE_OBJECT FdoDevice)
+{
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_ENDPOINT Endpoint;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&FdoExtension->MiniportSpinLock, &OldIrql);
+    if (!(FdoExtension->Flags & USBPORT_HC_SUSPENDED))
+        FdoExtension->MiniPortInterface->Packet.CheckController(FdoExtension->MiniPortExt);
+    KeReleaseSpinLock(&FdoExtension->MiniportSpinLock, OldIrql);
+
+    USBPORT_FlushAllEndpoints(FdoDevice);
+
+    while ((Endpoint = USBPORT_TakeListedEndpoint(FdoExtension)) != NULL)
+    {
+        KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
+        USBPORT_EndpointWorker(Endpoint, FALSE);
+        KeLowerIrql(OldIrql);
+    }
+
+    USBPORT_FlushClosedEndpointList(FdoDevice);
+    USBPORT_FreeKeptBuffers(FdoDevice, FALSE);
+}
+
+static
+VOID
+NTAPI
+USBPORT_WorkerThread(
+    _In_ PVOID StartContext)
+{
+    PDEVICE_OBJECT FdoDevice = StartContext;
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
+
+    for (;;)
+    {
+        /* The wait resets the event, so a signal that comes from here on starts another run */
+        KeWaitForSingleObject(&FdoExtension->WorkerThreadEvent, Executive, KernelMode, FALSE, NULL);
+
+        if (FdoExtension->Flags & USBPORT_HC_THREAD_ENDS)
+            break;
+
+        if ((FdoExtension->MiniPortFlags & USBPORT_MPFLAG_INTERRUPTS_ENABLED) &&
+            (FdoExtension->Flags & USBPORT_HC_HUB_WAITS))
+        {
+            USBPORT_StartRootHub(FdoDevice);
+        }
+
+        USBPORT_WorkerThreadHandler(FdoDevice);
+    }
+
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
+NTSTATUS
+NTAPI
+USBPORT_CreateWorkerThread(
+    _In_ PDEVICE_OBJECT FdoDevice)
+{
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
+    OBJECT_ATTRIBUTES ObjectAttributes;
+
+    KeInitializeEvent(&FdoExtension->WorkerThreadEvent, SynchronizationEvent, FALSE);
+    InitializeObjectAttributes(&ObjectAttributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+
+    return PsCreateSystemThread(&FdoExtension->WorkerThreadHandle, THREAD_ALL_ACCESS, &ObjectAttributes, NULL, NULL,
+                                USBPORT_WorkerThread, FdoDevice);
+}
+
+VOID
+NTAPI
+USBPORT_StopWorkerThread(
+    _In_ PDEVICE_OBJECT FdoDevice)
+{
+    PUSBPORT_CONTROLLER FdoExtension = FdoDevice->DeviceExtension;
+    NTSTATUS Status;
+
+    /* The transfers that clear the buffers of transaction translators need the thread */
+    USBPORT_StopTtClear(FdoExtension);
+
+    if (!FdoExtension->WorkerThreadHandle)
+        return;
+
+    InterlockedOr((PLONG)&FdoExtension->Flags, USBPORT_HC_THREAD_ENDS);
+    USBPORT_SignalWorkerThread(FdoDevice);
+
+    Status = ZwWaitForSingleObject(FdoExtension->WorkerThreadHandle, FALSE, NULL);
+    ASSERT(Status == STATUS_SUCCESS);
+    DBG_UNREFERENCED_LOCAL_VARIABLE(Status);
+
+    ZwClose(FdoExtension->WorkerThreadHandle);
+    FdoExtension->WorkerThreadHandle = NULL;
+    InterlockedAnd((PLONG)&FdoExtension->Flags, ~USBPORT_HC_THREAD_ENDS);
+}

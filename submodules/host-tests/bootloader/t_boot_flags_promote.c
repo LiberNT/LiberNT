@@ -5,37 +5,11 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <wchar.h>
-#define TRUE 1
-#define FALSE 0
-#define NTAPI
-#define ASSERT(x) do { if (!(x)) { printf("ASSERT %s failed\n", #x); exit(1); } } while (0)
-#define HCELL_NIL ((HCELL_INDEX)-1)
-#define SERVICE_KERNEL_DRIVER 1
-#define SERVICE_FILE_SYSTEM_DRIVER 2
-#define SERVICE_RECOGNIZER_DRIVER 8
-#define SERVICE_WIN32_OWN_PROCESS 0x10
-#define CM_SERVICE_USB_DISK_BOOT_LOAD 0x4
-#define CM_SERVICE_USB3_DISK_BOOT_LOAD 0x10
-#define RTL_CONSTANT_STRING(s) { 0, 0, s }
-#define RtlInitUnicodeString(u, s) ((u)->Buffer = (s))
-#define _In_
-#define _In_opt_
-#define _Inout_
-#define CODE_SEG(s)
-typedef unsigned char BOOLEAN;
-typedef unsigned long ULONG, *PULONG;
-typedef ULONG HCELL_INDEX;
-typedef const wchar_t *PCWSTR;
-typedef struct { unsigned short Length, MaximumLength; PCWSTR Buffer; } UNICODE_STRING, *PCUNICODE_STRING;
-typedef struct { int Unused; } HHIVE, *PHHIVE, LIST_ENTRY, *PLIST_ENTRY;
-typedef struct { int Index; } CM_KEY_NODE, *PCM_KEY_NODE;
-typedef enum { BootLoad, SystemLoad, AutoLoad, DemandLoad, DisableLoad } SERVICE_LOAD_TYPE;
+#include "ntos/config/cmboot.c"
+#include <hostrt.h>
+#include "submodules/host-tests/config/cmhive.h"
 
-typedef struct { const wchar_t *Name; ULONG Start, Type, BootFlags; BOOLEAN HasBootFlags; } SERVICE;
+typedef struct { PCWSTR Name; ULONG Start, Type, BootFlags; BOOLEAN HasBootFlags; } SERVICE;
 static const SERVICE Services[] = {
     { L"disk", 0, SERVICE_KERNEL_DRIVER, 0, FALSE },
     { L"usbehci", 3, SERVICE_KERNEL_DRIVER, CM_SERVICE_USB_DISK_BOOT_LOAD, TRUE },
@@ -45,91 +19,123 @@ static const SERVICE Services[] = {
     { L"offusb", 4, SERVICE_KERNEL_DRIVER, CM_SERVICE_USB_DISK_BOOT_LOAD, TRUE },
     { L"usbsvc", 3, SERVICE_WIN32_OWN_PROCESS, CM_SERVICE_USB_DISK_BOOT_LOAD, TRUE },
     { L"plain", 3, SERVICE_KERNEL_DRIVER, 0, FALSE },
+    { L"bootfs", 3, SERVICE_FILE_SYSTEM_DRIVER, 0, FALSE },
 };
-#define COUNT (sizeof(Services) / sizeof(Services[0]))
-#define SERVICES_CELL 1000
-#define CONTROL_CELL 1001
-static CM_KEY_NODE Nodes[COUNT + 2];
-static BOOLEAN Listed[COUNT];
-static int Failures;
+#define COUNT ARRAYSIZE(Services)
 
-static PCM_KEY_NODE HvGetCell(PHHIVE Hive, HCELL_INDEX Cell)
+static CMHIVE CmHive;
+static PHHIVE Hive = &CmHive.Hive;
+static LONG Allocated;
+
+PVOID NTAPI CmpAllocate(SIZE_T Size, BOOLEAN Paged, ULONG Tag)
 {
-    (void)Hive;
-    if (Cell == SERVICES_CELL) return &Nodes[COUNT];
-    if (Cell == CONTROL_CELL) return &Nodes[COUNT + 1];
-    return Cell < COUNT ? &Nodes[Cell] : NULL;
+    PVOID Buffer;
+
+    Allocated++;
+    return posix_memalign(&Buffer, 16, Size) ? NULL : Buffer;
 }
-static void HvReleaseCell(PHHIVE Hive, HCELL_INDEX Cell) { (void)Hive; (void)Cell; }
-static HCELL_INDEX CmpFindSubKeyByName(PHHIVE Hive, PCM_KEY_NODE Node, PCUNICODE_STRING Name)
+VOID NTAPI CmpFree(PVOID Buffer, ULONG Quota)
 {
-    ULONG i;
-    (void)Hive;
-    if (Node == &Nodes[COUNT])
-    {
-        for (i = 0; i < COUNT; i++)
-            if (!wcscmp(Services[i].Name, Name->Buffer)) return i;
-        return HCELL_NIL;
-    }
-    return (Node == &Nodes[COUNT + 1] && !wcscmp(Name->Buffer, L"Services")) ? SERVICES_CELL : HCELL_NIL;
+    Allocated--;
+    free(Buffer);
 }
-static HCELL_INDEX CmpFindSubKeyByNumber(PHHIVE Hive, PCM_KEY_NODE Node, ULONG Number)
+BOOLEAN NTAPI CmpFileFlush(PHHIVE Hive, ULONG FileType, PLARGE_INTEGER FileOffset, ULONG Length) { return TRUE; }
+
+static HCELL_INDEX AddKey(HCELL_INDEX Parent, PCWSTR Text)
 {
-    (void)Hive; (void)Node;
-    return Number < COUNT ? Number : HCELL_NIL;
-}
-static BOOLEAN CmpReadDword(PHHIVE Hive, PCM_KEY_NODE Node, PCWSTR Name, PULONG Result)
-{
-    const SERVICE *Service = &Services[Node->Index];
-    (void)Hive;
-    *Result = 0;
-    if (!wcscmp(Name, L"Start")) *Result = Service->Start;
-    else if (!wcscmp(Name, L"Type")) *Result = Service->Type;
-    else if (!wcscmp(Name, L"BootFlags") && Service->HasBootFlags) *Result = Service->BootFlags;
-    else return FALSE;
-    return TRUE;
-}
-static BOOLEAN CmpAddDriverToList(PHHIVE Hive, HCELL_INDEX Cell, PLIST_ENTRY Head)
-{
-    (void)Hive; (void)Head;
-    if (Cell >= COUNT || Listed[Cell]) { printf("FAIL: cell %lu listed twice or out of range\n", Cell); Failures++; return FALSE; }
-    Listed[Cell] = TRUE;
-    return TRUE;
+    UNICODE_STRING Name;
+    PCM_KEY_NODE Node;
+    HCELL_INDEX Cell;
+
+    RtlInitUnicodeString(&Name, Text);
+    Cell = HvAllocateCell(Hive, FIELD_OFFSET(CM_KEY_NODE, Name) + CmpNameSize(Hive, &Name), Stable, HCELL_NIL);
+    HOST_CHECK(Cell != HCELL_NIL);
+    Node = (PCM_KEY_NODE)HvGetCell(Hive, Cell);
+    Node->Signature = CM_KEY_NODE_SIGNATURE;
+    Node->Parent = Parent;
+    Node->SubKeyLists[Stable] = Node->SubKeyLists[Volatile] = HCELL_NIL;
+    Node->ValueList.List = Node->Security = Node->Class = HCELL_NIL;
+    Node->NameLength = CmpCopyName(Hive, Node->Name, &Name);
+    if (Node->NameLength < Name.Length)
+        Node->Flags = KEY_COMP_NAME;
+    HvMarkCellDirty(Hive, Parent, FALSE);
+    HOST_CHECK(CmpAddSubKey(Hive, Parent, Cell));
+    return Cell;
 }
 
-#include "boot_flags_promote.h"
-
-static void Expect(const char *Scenario, SERVICE_LOAD_TYPE LoadType, ULONG BootFlags, const char *Want)
+static VOID AddDword(HCELL_INDEX Key, PCWSTR Text, ULONG Data)
 {
-    HHIVE Hive;
+    PCM_KEY_NODE Node = (PCM_KEY_NODE)HvGetCell(Hive, Key);
+    UNICODE_STRING Name;
+    PCM_KEY_VALUE Value;
+    HCELL_INDEX Cell;
+
+    RtlInitUnicodeString(&Name, Text);
+    Cell = HvAllocateCell(Hive, FIELD_OFFSET(CM_KEY_VALUE, Name) + CmpNameSize(Hive, &Name), Stable, HCELL_NIL);
+    HOST_CHECK(Cell != HCELL_NIL);
+    Value = (PCM_KEY_VALUE)HvGetCell(Hive, Cell);
+    Value->Signature = CM_KEY_VALUE_SIGNATURE;
+    Value->Type = REG_DWORD;
+    Value->DataLength = sizeof(Data) | CM_KEY_VALUE_SPECIAL_SIZE;
+    Value->Data = Data;
+    Value->NameLength = CmpCopyName(Hive, Value->Name, &Name);
+    Value->Flags = Value->NameLength < Name.Length ? VALUE_COMP_NAME : 0;
+    HOST_CHECK(CmpAddValueToList(Hive, Cell, Node->ValueList.Count, Stable, &Node->ValueList) == STATUS_SUCCESS);
+}
+
+/* The drivers of the list, in the order of the table */
+static VOID Expect(PCSTR Scenario, HCELL_INDEX ControlSet, SERVICE_LOAD_TYPE LoadType, ULONG BootFlags, PCWSTR FileSystem,
+                   PCSTR Want)
+{
+    LONG Before = Allocated;
+    ULONG Listed[COUNT] = { 0 }, Index;
+    PBOOT_DRIVER_NODE Driver;
+    PLIST_ENTRY Entry;
     LIST_ENTRY Head;
-    ULONG i;
 
-    memset(Listed, 0, sizeof(Listed));
-    for (i = 0; i < COUNT + 2; i++) Nodes[i].Index = (int)i;
-    if (!CmpFindDrivers(&Hive, CONTROL_CELL, LoadType, BootFlags, NULL, &Head))
+    InitializeListHead(&Head);
+    HOST_CHECK_MSG(CmpFindDrivers(Hive, ControlSet, LoadType, BootFlags, FileSystem, &Head), "%s: no driver list", Scenario);
+    for (Entry = Head.Flink; Entry != &Head; Entry = Entry->Flink)
     {
-        printf("FAIL %s: the driver list was not built\n", Scenario);
-        Failures++;
-        return;
+        Driver = CONTAINING_RECORD(Entry, BOOT_DRIVER_NODE, ListEntry.Link);
+        for (Index = 0; Index < COUNT && wcscmp(Driver->Name.Buffer, Services[Index].Name); Index++)
+            ;
+        HOST_CHECK(Index < COUNT);
+        Listed[Index]++;
     }
-    for (i = 0; i < COUNT; i++)
-    {
-        if (Listed[i] != (Want[i] == '1'))
-        {
-            printf("FAIL %s: %ls %s\n", Scenario, Services[i].Name, Listed[i] ? "was listed" : "was not listed");
-            Failures++;
-        }
-    }
+    for (Index = 0; Index < COUNT; Index++)
+        HOST_CHECK_MSG(Listed[Index] == (ULONG)(Want[Index] - '0'), "%s: service %u listed %u times", Scenario, Index, Listed[Index]);
+    CmpFreeDriverList(Hive, &Head);
+    HOST_CHECK(Allocated == Before);
 }
 
 int main(void)
 {
-    Expect("no boot flags", BootLoad, 0, "10000000");
-    Expect("USB disk boot", BootLoad, CM_SERVICE_USB_DISK_BOOT_LOAD, "11011000");
-    Expect("USB 3 disk boot", BootLoad, CM_SERVICE_USB_DISK_BOOT_LOAD | CM_SERVICE_USB3_DISK_BOOT_LOAD, "11111000");
-    Expect("system start", SystemLoad, 0, "00001000");
-    if (Failures) return 1;
-    printf("PASS\n");
-    return 0;
+    HCELL_INDEX ControlSet, Key, Service;
+    LIST_ENTRY Head;
+    ULONG Index;
+
+    if (!NT_SUCCESS(HvInitialize(Hive, HINIT_CREATE, HIVE_NOLAZYFLUSH, HFILE_TYPE_PRIMARY, 0, CmpAllocate, CmpFree,
+                                 NULL, NULL, 1, NULL)) ||
+        !CmCreateRootNode(Hive, L"SYSTEM"))
+        HostFail("no hive");
+    ControlSet = AddKey(Hive->BaseBlock->RootCell, L"ControlSet001");
+    InitializeListHead(&Head);
+    HOST_CHECK(!CmpFindDrivers(Hive, ControlSet, BootLoad, 0, NULL, &Head) && IsListEmpty(&Head));
+    Key = AddKey(ControlSet, L"Services");
+    for (Index = 0; Index < COUNT; Index++)
+    {
+        Service = AddKey(Key, Services[Index].Name);
+        AddDword(Service, L"Start", Services[Index].Start);
+        AddDword(Service, L"Type", Services[Index].Type);
+        if (Services[Index].HasBootFlags)
+            AddDword(Service, L"BootFlags", Services[Index].BootFlags);
+    }
+
+    Expect("no boot flags", ControlSet, BootLoad, 0, NULL, "100000000");
+    Expect("USB disk boot", ControlSet, BootLoad, CM_SERVICE_USB_DISK_BOOT_LOAD, NULL, "110110000");
+    Expect("USB 3 disk boot", ControlSet, BootLoad, CM_SERVICE_USB_DISK_BOOT_LOAD | CM_SERVICE_USB3_DISK_BOOT_LOAD, NULL, "111110000");
+    Expect("boot file system", ControlSet, BootLoad, CM_SERVICE_USB3_DISK_BOOT_LOAD, L"bootfs", "101100001");
+    Expect("system start", ControlSet, SystemLoad, 0, NULL, "000010000");
+    return HOST_CHECK_DONE();
 }

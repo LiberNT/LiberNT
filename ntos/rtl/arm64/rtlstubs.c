@@ -889,6 +889,9 @@ RtlUnwind(
 }
 
 #define ARM64_UNWIND_FLAG_MASK 0x3UL
+/* Entries are eight bytes long, so the RVA of one has no other low bit */
+#define ARM64_UNWIND_REFERENCE_MASK 0x7UL
+#define ARM64_REFERENCE_FUNCTION_LENGTH (3 * sizeof(ULONG))
 #define ARM64_PACKED_FUNCTION_LENGTH_SHIFT 2
 #define ARM64_PACKED_FUNCTION_LENGTH_MASK 0x7FFUL
 #define ARM64_XDATA_FUNCTION_LENGTH_MASK 0x3FFFFUL
@@ -903,6 +906,9 @@ RtlpArm64FunctionLength(
     PULONG Xdata;
 
     UnwindData = FunctionEntry->UnwindData;
+    if ((UnwindData & ARM64_UNWIND_REFERENCE_MASK) == ARM64_UNWIND_FLAG_REFERENCE)
+        return ARM64_REFERENCE_FUNCTION_LENGTH;
+
     if ((UnwindData & ARM64_UNWIND_FLAG_MASK) != 0)
     {
         return ((UnwindData >> ARM64_PACKED_FUNCTION_LENGTH_SHIFT) &
@@ -1083,13 +1089,6 @@ RtlLookupFunctionEntry(
         return NULL;
 
     FunctionEntry = &FunctionTable[IndexLow - 1];
-    if ((FunctionEntry->UnwindData & ARM64_UNWIND_FLAG_MASK) == ARM64_UNWIND_FLAG_REFERENCE)
-    {
-        if (IndexLow == TableLength || ControlRva < FunctionTable[IndexLow].BeginAddress)
-            return FunctionEntry;
-        return NULL;
-    }
-
     FunctionLength = RtlpArm64FunctionLength((ULONG_PTR)*ImageBase, FunctionEntry);
     if (ControlRva < (FunctionEntry->BeginAddress + FunctionLength))
         return FunctionEntry;
