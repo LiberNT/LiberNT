@@ -396,6 +396,8 @@ KiExceptionExit(
     _In_ PKEXCEPTION_FRAME ExceptionFrame)
 {
     KiArm64DeliverUserApcOnExceptionExit(ExceptionFrame, TrapFrame);
+    _disable();
+    KeGetCurrentThread()->TrapFrame = KiGetLinkedTrapFrame(TrapFrame);
     KiTrapReturn(TrapFrame, ExceptionFrame);
     UNREACHABLE;
 }

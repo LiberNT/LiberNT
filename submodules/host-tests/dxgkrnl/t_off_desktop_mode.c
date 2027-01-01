@@ -40,7 +40,7 @@ VOID DxgkReleaseKmdCall(PDXGKRNL_ADAPTER a) { }
 
 /* A source without an output has no size, and one off the desktop has no output */
 BOOLEAN
-DxgkVidPnGetSourcePrimarySize(PDXGKRNL_ADAPTER a, D3DDDI_VIDEO_PRESENT_SOURCE_ID Source, PULONG Width, PULONG Height)
+DxgkVidPnGetSourceDesktopSize(PDXGKRNL_ADAPTER a, D3DDDI_VIDEO_PRESENT_SOURCE_ID Source, PULONG Width, PULONG Height)
 {
     if (Source >= SOURCES || !Connected[Source] || (Adapter.OffDesktopSourceMask & (1 << Source)))
         return FALSE;

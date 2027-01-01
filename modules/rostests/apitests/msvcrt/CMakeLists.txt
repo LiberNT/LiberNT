@@ -248,6 +248,7 @@ list(APPEND SOURCE
     ProcessHeap.c
     splitpath.c
     StartupHostCheck.c
+    TimeZoneNames.c
     testlist.c)
 
 add_executable(msvcrt_apitest ${SOURCE})

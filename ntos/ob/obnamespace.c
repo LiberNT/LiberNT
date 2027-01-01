@@ -74,17 +74,65 @@ ObpTakeComponent(
 }
 
 /*
+ * A path below a drive letter goes to the device the map keeps for it. A map
+ * that defines the letter itself answers for it, and the global map for the
+ * others.
+ */
+static
+PVOID
+ObpReferenceDriveObject(
+    _In_ PDEVICE_MAP DeviceMap,
+    _In_ PUNICODE_STRING Name)
+{
+    PVOID DriveObject;
+    WCHAR Letter;
+    ULONG Index;
+
+    if (Name->Length < 3 * sizeof(WCHAR) ||
+        Name->Buffer[1] != L':' ||
+        Name->Buffer[2] != OBJ_NAME_PATH_SEPARATOR)
+    {
+        return NULL;
+    }
+
+    Letter = RtlUpcaseUnicodeChar(Name->Buffer[0]);
+    if (Letter < L'A' || Letter > L'Z') return NULL;
+
+    Index = Letter - L'A';
+    if (!(ReadULongNoFence(&DeviceMap->DriveMap) & (1u << Index)))
+    {
+        DeviceMap = DeviceMap->GlobalDeviceMap;
+        if (DeviceMap == NULL) return NULL;
+    }
+
+    DriveObject = ObFastReferenceObject(&DeviceMap->DriveObject[Index]);
+    if (DriveObject == NULL && ExGetObjectFastReference(DeviceMap->DriveObject[Index]) != NULL)
+    {
+        /* Every parked reference is lent out, so one is taken with the slot held still */
+        KeAcquireGuardedMutex(&ObpDeviceMapLock);
+        DriveObject = ObFastReferenceObjectLocked(&DeviceMap->DriveObject[Index]);
+        KeReleaseGuardedMutex(&ObpDeviceMapLock);
+    }
+
+    return DriveObject;
+}
+
+/*
  * "\??" and everything under it belong to the device map of whoever is asking,
- * so the path is cut back to the directory that map names.
+ * so the path is cut back to the directory that map names, or to the device
+ * behind the drive letter when the caller takes one.
  */
 static
 NTSTATUS
 ObpRedirectDosDevices(
     _Inout_ PUNICODE_STRING Remaining,
-    _Outptr_ POBJECT_DIRECTORY *Directory)
+    _Outptr_ POBJECT_DIRECTORY *Directory,
+    _Outptr_opt_result_maybenull_ PVOID *DriveObject)
 {
     PDEVICE_MAP DeviceMap;
     BOOLEAN Prefixed;
+
+    if (DriveObject != NULL) *DriveObject = NULL;
 
     if (Remaining->Length < ObpDosDevicesShortName.Length - sizeof(WCHAR))
         return STATUS_OBJECT_PATH_NOT_FOUND;
@@ -127,18 +175,26 @@ ObpRedirectDosDevices(
     /* Hand the directory over referenced, since the map goes back now */
     *Directory = DeviceMap->DosDevicesDirectory;
     ObReferenceObject(*Directory);
-    ObfDereferenceDeviceMap(DeviceMap);
 
     if (Prefixed)
     {
         Remaining->Buffer += ObpDosDevicesShortName.Length / sizeof(WCHAR);
         Remaining->Length -= ObpDosDevicesShortName.Length;
+
+        if (DriveObject != NULL) *DriveObject = ObpReferenceDriveObject(DeviceMap, Remaining);
+        if (DriveObject != NULL && *DriveObject != NULL)
+        {
+            Remaining->Buffer += 2;
+            Remaining->Length -= 2 * sizeof(WCHAR);
+        }
     }
     else
     {
         Remaining->Buffer += Remaining->Length / sizeof(WCHAR);
         Remaining->Length = 0;
     }
+
+    ObfDereferenceDeviceMap(DeviceMap);
 
     Remaining->MaximumLength = Remaining->Length;
     return STATUS_SUCCESS;
@@ -299,6 +355,7 @@ typedef struct _OBP_WALK
     PVOID ParseRoot;
     UNICODE_STRING Remaining;
     ULONG Reparse;
+    BOOLEAN TakeDriveObject;
 } OBP_WALK, *POBP_WALK;
 
 static
@@ -373,7 +430,11 @@ ObpBeginWalk(
     if (Walk->Remaining.Buffer[0] != OBJ_NAME_PATH_SEPARATOR)
         return STATUS_OBJECT_PATH_SYNTAX_BAD;
 
-    Status = ObpRedirectDosDevices(&Walk->Remaining, &Walk->Directory);
+    ASSERT(Walk->ParseRoot == NULL);
+
+    Status = ObpRedirectDosDevices(&Walk->Remaining,
+                                   &Walk->Directory,
+                                   Walk->TakeDriveObject ? &Walk->ParseRoot : NULL);
     if (NT_SUCCESS(Status))
     {
         Walk->Held = Walk->Directory;
@@ -560,6 +621,8 @@ ObpLookupObjectName(
     if (ObpCaseInsensitive && (ObjectType == NULL || ObjectType->TypeInfo.CaseInsensitive))
         Attributes |= OBJ_CASE_INSENSITIVE;
 
+    Walk.TakeDriveObject = (InsertObject == NULL && (Attributes & OBJ_CASE_INSENSITIVE));
+
     /* A lone separator names the root itself, which hangs from nothing: the
      * first directory created under that name becomes the root */
     if (RootHandle == NULL &&
@@ -583,39 +646,6 @@ ObpLookupObjectName(
 
     Status = ObpBeginWalk(RootHandle, ObjectName, AccessMode, &Walk);
 
-    /* A root handle that is not a directory names an object whose own parse
-     * routine takes the whole of the rest of the path */
-    if (NT_SUCCESS(Status) && Walk.ParseRoot != NULL)
-    {
-        Object = Walk.ParseRoot;
-        FoundType = ObpGetObjectTypeFromHeader(OBJECT_TO_OBJECT_HEADER(Object));
-
-        /* A symbolic link parses names that reach it, but is no root to look a name up under */
-        if ((FoundType->TypeInfo.ParseProcedure == NULL &&
-             FoundType->TypeInfo.ParseProcedureEx == NULL) ||
-            (FoundType == ObpSymbolicLinkObjectType && Walk.Remaining.Length != 0))
-        {
-            ObpEndWalk(&Walk);
-            return STATUS_OBJECT_TYPE_MISMATCH;
-        }
-
-        Status = ObpParseAt(&Walk, Object, FoundType, ObjectType, AccessState,
-                            CheckMode, Attributes, ObjectName, ParseContext,
-                            SecurityQos, LookupContext, FoundObject);
-
-        if (Status == STATUS_REPARSE) Status = ObpRestartWalk(&Walk, ObjectName);
-        else if (Status == STATUS_REPARSE_OBJECT && *FoundObject == NULL)
-            Status = STATUS_OBJECT_NAME_NOT_FOUND;
-        else if (NT_SUCCESS(Status) && *FoundObject == NULL)
-            Status = STATUS_OBJECT_NAME_NOT_FOUND;
-        else
-        {
-            if (!NT_SUCCESS(Status)) *FoundObject = NULL;
-            ObpEndWalk(&Walk);
-            return Status;
-        }
-    }
-
     /* A path that names the directory the walk starts in, and nothing under
      * it, is answered by that directory: "\??" is the common one */
     if (NT_SUCCESS(Status) && Walk.ParseRoot == NULL && InsertObject == NULL &&
@@ -631,6 +661,38 @@ ObpLookupObjectName(
 
     while (NT_SUCCESS(Status))
     {
+        /* A root handle that is not a directory, or a drive letter with its device, names an object
+         * whose own parse routine takes the whole of the rest of the path */
+        if (Walk.ParseRoot != NULL)
+        {
+            Object = Walk.ParseRoot;
+            FoundType = ObpGetObjectTypeFromHeader(OBJECT_TO_OBJECT_HEADER(Object));
+
+            /* A symbolic link parses names that reach it, but is no root to look a name up under */
+            if ((FoundType->TypeInfo.ParseProcedure == NULL &&
+                 FoundType->TypeInfo.ParseProcedureEx == NULL) ||
+                (FoundType == ObpSymbolicLinkObjectType && Walk.Remaining.Length != 0))
+            {
+                Status = STATUS_OBJECT_TYPE_MISMATCH;
+                break;
+            }
+
+            Status = ObpParseAt(&Walk, Object, FoundType, ObjectType, AccessState,
+                                CheckMode, Attributes, ObjectName, ParseContext,
+                                SecurityQos, LookupContext, FoundObject);
+
+            if (Status == STATUS_REPARSE)
+            {
+                Status = ObpRestartWalk(&Walk, ObjectName);
+                continue;
+            }
+
+            if ((Status == STATUS_REPARSE_OBJECT || NT_SUCCESS(Status)) && *FoundObject == NULL)
+                Status = STATUS_OBJECT_NAME_NOT_FOUND;
+
+            break;
+        }
+
         if (!ObpTakeComponent(&Walk.Remaining, &Component) ||
             Component.Length == 0)
         {

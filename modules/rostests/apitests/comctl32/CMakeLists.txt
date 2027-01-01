@@ -44,9 +44,11 @@ list(APPEND SOURCE
     PropSheetTitle.c
     PropSheetWizardInit.c
     RebarColors.c
+    RebarRowHeight.c
     RtlReading.c
     ScrollBarControl.c
     TabControlKeys.c
+    TabItemExtra.c
     StatusBarResize.c
     SysLinkIdealSize.c
     TaskDialogFont.c

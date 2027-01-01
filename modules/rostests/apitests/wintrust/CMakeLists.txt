@@ -2,12 +2,15 @@
 list(APPEND SOURCE
     AppxSip.c
     Asn1Codecs.c
+    BerForms.c
     CatalogFromHash.c
     CatalogV2.c
+    CutItems.c
     FindCerts.c
     Internals.c
     IssuerConfidence.c
     MsiSip.c
+    OidNumbers.c
     PowerShellSip.c
     Registration.c
     SignedCatalog.c

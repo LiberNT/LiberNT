@@ -215,8 +215,7 @@ PspCaptureAttributes(
         return STATUS_INVALID_PARAMETER;
 
     Count = (ULONG)(TotalLength / sizeof(PS_ATTRIBUTE));
-    if (Count > PSP_MAX_ATTRIBUTES) return STATUS_INVALID_PARAMETER;
-    if (Count == 0) return STATUS_SUCCESS;
+    if (Count == 0 || Count > PSP_MAX_ATTRIBUTES) return STATUS_INVALID_PARAMETER;
 
     if (PreviousMode != KernelMode)
     {
@@ -544,39 +543,83 @@ PspCaptureAttributes(
 }
 
 /*
- * Puts the new thread where the caller asked for it to run. A thread that
- * was given neither a group nor an ideal processor runs wherever its
- * process runs, which is what the scheduler would pick anyway.
+ * Works out where a new thread is to run. The mask stays empty when the caller
+ * named no processors, and the thread then runs wherever its process runs.
  */
 NTSTATUS
 NTAPI
-PspApplyThreadAttributes(
-    _In_ PETHREAD Thread,
-    _In_ PPSP_CREATE_ATTRIBUTES Attributes)
+PspCheckThreadAttributes(
+    _In_ PEPROCESS Process,
+    _In_ const PSP_CREATE_ATTRIBUTES *Attributes,
+    _Out_ PGROUP_AFFINITY Affinity)
 {
+    PROCESSOR_NUMBER Ideal = Attributes->IdealProcessor;
+
     PAGED_CODE();
+
+    RtlZeroMemory(Affinity, sizeof(*Affinity));
+    if (!Attributes->HasGroupAffinity && !Attributes->HasIdealProcessor) return STATUS_SUCCESS;
+
+    if (Attributes->HasIdealProcessor)
+    {
+        if (KeGetProcessorIndexFromNumber(&Ideal) == INVALID_PROCESSOR_INDEX) return STATUS_INVALID_PARAMETER;
+
+        Affinity->Group = Ideal.Group;
+        Affinity->Mask = KeQueryGroupAffinity(Ideal.Group);
+    }
 
     if (Attributes->HasGroupAffinity)
     {
-        if (Attributes->GroupAffinity.Group >= KeQueryActiveGroupCount()) return STATUS_INVALID_PARAMETER;
-
-        if ((Attributes->GroupAffinity.Mask & KeQueryGroupAffinity(Attributes->GroupAffinity.Group)) == 0 ||
-            (Attributes->GroupAffinity.Mask &
-             ~KeQueryGroupAffinityProcess(&THREAD_TO_PROCESS(Thread)->Pcb, Attributes->GroupAffinity.Group)) != 0)
+        *Affinity = Attributes->GroupAffinity;
+        if (Affinity->Group >= KeQueryActiveGroupCount() ||
+            (Affinity->Reserved[0] | Affinity->Reserved[1] | Affinity->Reserved[2]) != 0 ||
+            (Affinity->Mask & ~KeQueryGroupAffinity(Affinity->Group)) != 0)
         {
             return STATUS_INVALID_PARAMETER;
         }
 
-        KeSetGroupAffinityThread(&Thread->Tcb, Attributes->GroupAffinity.Group, Attributes->GroupAffinity.Mask);
+        if (Attributes->HasIdealProcessor &&
+            (Ideal.Group != Affinity->Group ||
+             (Affinity->Mask != 0 && (Affinity->Mask & ((KAFFINITY)1 << Ideal.Number)) == 0)))
+        {
+            return STATUS_INVALID_PARAMETER_MIX;
+        }
     }
+
+    if ((Affinity->Mask & ~PspQueryJobGroupAffinity(Process, Affinity->Group)) != 0) return STATUS_UNSUCCESSFUL;
+
+    return STATUS_SUCCESS;
+}
+
+/*
+ * Puts the new thread where the caller asked for it to run. A thread that
+ * was given neither a group nor an ideal processor runs wherever its
+ * process runs, which is what the scheduler would pick anyway.
+ */
+VOID
+NTAPI
+PspApplyThreadAttributes(
+    _In_ PETHREAD Thread,
+    _In_ const PSP_CREATE_ATTRIBUTES *Attributes)
+{
+    GROUP_AFFINITY Affinity;
+
+    PAGED_CODE();
+
+    PspAcquireJobLimits();
+    if (NT_SUCCESS(PspCheckThreadAttributes(THREAD_TO_PROCESS(Thread), Attributes, &Affinity)) && Affinity.Mask != 0)
+        KeSetGroupAffinityThread(&Thread->Tcb, Affinity.Group, Affinity.Mask);
+    PspReleaseJobLimits();
 
     if (Attributes->HasIdealProcessor)
     {
+        PROCESSOR_NUMBER Ideal = Attributes->IdealProcessor;
         PROCESSOR_NUMBER Previous;
         NTSTATUS Status;
 
-        Status = KeSetIdealProcessorThreadEx(&Thread->Tcb, &Attributes->IdealProcessor, &Previous);
-        if (!NT_SUCCESS(Status)) return Status;
+        Status = KeSetIdealProcessorThreadEx(&Thread->Tcb, &Ideal, &Previous);
+        ASSERT(NT_SUCCESS(Status));
+        DBG_UNREFERENCED_LOCAL_VARIABLE(Status);
     }
 
     if (Attributes->HasPreferredNode)
@@ -585,8 +628,6 @@ PspApplyThreadAttributes(
          * named, rather than wherever the memory manager would pick */
         NOTHING;
     }
-
-    return STATUS_SUCCESS;
 }
 
 static
@@ -1674,6 +1715,8 @@ NtCreateUserProcess(
     INITIAL_TEB Wow64InitialTeb;
     PINITIAL_TEB Wow64Teb = NULL;
     CONTEXT Context;
+    PSP_CREATOR_ACCESS Access;
+    HANDLE TargetHandle = NULL;
     HANDLE NewProcess = NULL;
     HANDLE NewThread = NULL;
     HANDLE FileHandle = NULL;
@@ -1842,7 +1885,8 @@ NtCreateUserProcess(
     Status = ObReferenceObjectByHandle(FileHandle, 0, IoFileObjectType, KernelMode, (PVOID *)&ImageFile, NULL);
     if (NT_SUCCESS(Status))
     {
-        Status = PspCreateImageProcess(&NewProcess,
+        Status = PspCreateImageProcess(&Process,
+                                       &Access,
                                        ProcessDesiredAccess,
                                        ProcessObjectAttributes,
                                        (Attributes.ParentProcess != NULL)
@@ -1867,12 +1911,13 @@ NtCreateUserProcess(
         return Status;
     }
 
-    Status = ObReferenceObjectByHandle(NewProcess,
-                                       PROCESS_ALL_ACCESS,
-                                       PsProcessType,
-                                       PreviousMode,
-                                       (PVOID*)&Process,
-                                       NULL);
+    Status = ObOpenObjectByPointer(Process,
+                                   OBJ_KERNEL_HANDLE,
+                                   NULL,
+                                   PROCESS_VM_OPERATION | PROCESS_VM_WRITE,
+                                   PsProcessType,
+                                   KernelMode,
+                                   &TargetHandle);
     if (NT_SUCCESS(Status))
     {
         if (Attributes.Token != NULL)
@@ -1922,7 +1967,7 @@ NtCreateUserProcess(
     if (NT_SUCCESS(Status))
     {
         Status = PspAllocateUserStack(
-                     NewProcess,
+                     TargetHandle,
                      0,
                      max(ImageInformation.MaximumStackSize, PSP_MINIMUM_INITIAL_STACK_RESERVE),
                      ImageInformation.CommittedStackSize,
@@ -1938,7 +1983,7 @@ NtCreateUserProcess(
         Status = PspMapWow64SystemDll(Process, &ThreadStart);
         if (NT_SUCCESS(Status))
         {
-            Status = PspAllocateUserStack(NewProcess,
+            Status = PspAllocateUserStack(TargetHandle,
                                           MAXLONG,
                                           max(ImageInformation.MaximumStackSize, PSP_MINIMUM_INITIAL_STACK_RESERVE),
                                           ImageInformation.CommittedStackSize,
@@ -1947,7 +1992,7 @@ NtCreateUserProcess(
         }
         if (NT_SUCCESS(Status))
         {
-            Status = PspCreateWow64CpuArea(NewProcess,
+            Status = PspCreateWow64CpuArea(TargetHandle,
                                            &InitialTeb,
                                            ThreadStart,
                                            PtrToUlong(ImageInformation.TransferAddress),
@@ -1974,8 +2019,8 @@ NtCreateUserProcess(
         Status = PspCreateThread(&NewThread,
                                  ThreadDesiredAccess,
                                  ThreadObjectAttributes,
-                                 NewProcess,
                                  NULL,
+                                 Process,
                                  Attributes.ClientId,
                                  &Context,
                                  &InitialTeb,
@@ -1985,57 +2030,18 @@ NtCreateUserProcess(
                                  NULL,
                                  NULL,
                                  ImageInformation.TransferAddress,
-                                 &Source);
+                                 &Source,
+                                 &Attributes);
     }
 
     if (KernelParameters != NULL) ExFreePoolWithTag(KernelParameters, TAG_PS_PROCESS_PARAMETERS);
     PspFreeImageName(NameBuffer);
+    if (TargetHandle != NULL) ZwClose(TargetHandle);
 
-    /*
-     * Where the thread's own block landed, and what the image asked for, are
-     * written back only once the thread exists: before that there is no
-     * block, and a caller that was told of one would read nothing.
-     */
     if (NT_SUCCESS(Status))
-    {
-        PETHREAD Created;
-
-        Status = ObReferenceObjectByHandle(NewThread,
-                                           0,
-                                           PsThreadType,
-                                           KernelMode,
-                                           (PVOID*)&Created,
-                                           NULL);
-        if (NT_SUCCESS(Status))
-        {
-            PVOID Teb = Created->Tcb.Teb;
-
-            Status = PspApplyThreadAttributes(Created, &Attributes);
-            ObDereferenceObject(Created);
-
-            if (!NT_SUCCESS(Status) || Attributes.TebAddress == NULL)
-            {
-                /* Nothing to write back, or nothing worked */
-                NOTHING;
-            }
-            else if (PreviousMode != KernelMode)
-            {
-                _SEH2_TRY
-                {
-                    *Attributes.TebAddress = Teb;
-                }
-                _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-                {
-                    Status = _SEH2_GetExceptionCode();
-                }
-                _SEH2_END;
-            }
-            else
-            {
-                *Attributes.TebAddress = Teb;
-            }
-        }
-    }
+        Status = PspOpenNewObject(Process, PsProcessType, &Access, &NewProcess);
+    else
+        SeDeleteAccessState(&Access.State);
 
     if (NT_SUCCESS(Status) && Attributes.ImageInfo != NULL)
     {
@@ -2059,14 +2065,11 @@ NtCreateUserProcess(
 
     if (!NT_SUCCESS(Status))
     {
-        if (Process != NULL)
-        {
-            PspTerminateProcess(Process, Status);
-            ObDereferenceObject(Process);
-        }
+        PspTerminateProcess(Process, Status);
+        ObDereferenceObject(Process);
 
         if (NewThread != NULL) ZwClose(NewThread);
-        ZwClose(NewProcess);
+        if (NewProcess != NULL) ZwClose(NewProcess);
         ObDereferenceObject(Section);
         ZwClose(FileHandle);
         return Status;
@@ -2111,8 +2114,6 @@ NtCreateUserProcess(
             Info.SuccessState.ProtectedProcessLight = 1;
     }
 
-    ObDereferenceObject(Process);
-
     if (PreviousMode != KernelMode)
     {
         _SEH2_TRY
@@ -2144,5 +2145,15 @@ NtCreateUserProcess(
         *ThreadHandle = NewThread;
     }
 
+    if (!NT_SUCCESS(Status))
+    {
+        PspTerminateProcess(Process, Status);
+        ZwClose(SectionHandle);
+        ZwClose(FileHandle);
+        ZwClose(NewThread);
+        ZwClose(NewProcess);
+    }
+
+    ObDereferenceObject(Process);
     return Status;
 }

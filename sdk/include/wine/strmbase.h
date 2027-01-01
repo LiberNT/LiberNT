@@ -144,6 +144,10 @@ void strmbase_sink_init(struct strmbase_sink *pin, struct strmbase_filter *filte
         const WCHAR *name, const struct strmbase_sink_ops *ops, IMemAllocator *allocator);
 void strmbase_sink_cleanup(struct strmbase_sink *pin);
 
+#ifdef __LIBERNT__
+void strmbase_pin_exchange_media_type(struct strmbase_pin *pin, AM_MEDIA_TYPE *mt);
+#endif
+
 struct strmbase_filter
 {
     IBaseFilter IBaseFilter_iface;
@@ -152,6 +156,9 @@ struct strmbase_filter
     LONG refcount;
     CRITICAL_SECTION filter_cs;
     CRITICAL_SECTION stream_cs;
+#ifdef __LIBERNT__
+    CRITICAL_SECTION type_cs;
+#endif
 
     FILTER_STATE state;
     IReferenceClock *clock;

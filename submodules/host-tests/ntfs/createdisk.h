@@ -8,9 +8,22 @@
 #pragma once
 
 #include "drivers/filesystems/ntfs_new/create.c"
+#include "drivers/filesystems/ntfs_new/createaccess.c"
+#include "drivers/filesystems/ntfs_new/createhandle.c"
+#include "drivers/filesystems/ntfs_new/createlookup.c"
+#include "drivers/filesystems/ntfs_new/createname.c"
+#include "drivers/filesystems/ntfs_new/createnew.c"
+#include "drivers/filesystems/ntfs_new/openlink.c"
+#include "drivers/filesystems/ntfs_new/overwrite.c"
+#include "drivers/filesystems/ntfs_new/queryopen.c"
+#include "drivers/filesystems/ntfs_new/streamcontext.c"
+#include "drivers/filesystems/ntfs_new/streamopen.c"
+#include "drivers/filesystems/ntfs_new/tunnel.c"
+#include "drivers/filesystems/ntfs_new/volumeopen.c"
 #include "drivers/filesystems/ntfs_new/openindex.c"
 #include "drivers/filesystems/ntfs_new/pathname.c"
 #include "drivers/filesystems/ntfs_new/fileinfo.c"
+#include "drivers/filesystems/ntfs_new/filesizes.c"
 #include "drivers/filesystems/ntfs_new/ntfsinit.c"
 #include "drivers/filesystems/ntfs_new/vol.c"
 #include <hostrt.h>
@@ -56,7 +69,7 @@ static struct
 /* What other handles do while the open waits for the oplock break, and while the data goes */
 static VOID (*AtOplock)(VOID);
 static VOID (*AtSize)(VOID);
-static BOOLEAN Overwriting, Gate;
+static BOOLEAN Overwriting, Gate, Mapped;
 static ULONG Calls[AttributeCall + 1];
 static LONG Records;
 static ULONG UsnReason;
@@ -328,8 +341,21 @@ VOID NTAPI FsRtlInitializeOplock(POPLOCK Lock) { }
 VOID NTAPI FsRtlUninitializeOplock(POPLOCK Lock) { }
 BOOLEAN NTAPI SeSinglePrivilegeCheck(LUID Privilege, KPROCESSOR_MODE Mode) { return FALSE; }
 BOOLEAN NTAPI MmFlushImageSection(PSECTION_OBJECT_POINTERS Section, MMFLUSH_TYPE Type) { return TRUE; }
-BOOLEAN NTAPI MmCanFileBeTruncated(PSECTION_OBJECT_POINTERS Section, PLARGE_INTEGER Size) { return TRUE; }
 BOOLEAN NTAPI CcPurgeCacheSection(PSECTION_OBJECT_POINTERS Section, PLARGE_INTEGER Offset, ULONG Length, ULONG Flags) { return TRUE; }
+
+/* A program maps the file behind the first look, which the open takes without locks. The one under them comes before anything of the
+   file is gone */
+BOOLEAN NTAPI MmCanFileBeTruncated(PSECTION_OBJECT_POINTERS Section, PLARGE_INTEGER Size)
+{
+    PStreamContextBlock Stream = CONTAINING_RECORD(Section, StreamContextBlock, SectionObjectPointers);
+
+    HOST_CHECK(Stream->FileReference == FILE_REFERENCE && !Size->QuadPart);
+    if (!Overwriting || !ExIsResourceAcquiredExclusiveLite(&Stream->MainResource))
+        return TRUE;
+    HOST_CHECK(!Calls[BackingCall] && !Calls[ListCall] && !Calls[DeleteCall] && !Calls[SizeCall]);
+    return !Mapped;
+}
+
 VOID NTAPI IoRemoveShareAccess(PFILE_OBJECT File, PSHARE_ACCESS Share) { Share->OpenCount--; }
 
 NTSTATUS NTAPI IoCheckShareAccess(ACCESS_MASK Access, ULONG Desired, PFILE_OBJECT File, PSHARE_ACCESS Share, BOOLEAN Update)

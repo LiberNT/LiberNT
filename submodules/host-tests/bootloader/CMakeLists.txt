@@ -85,6 +85,10 @@ host_c_test(NAME bootloader.tegrafb SOURCE t_tegrafb.c COMPONENT winload ${sanit
 host_c_test(NAME bootloader.nls SOURCE t_nls.c COMPONENT winload CASES pages sizes)
 host_c_test(NAME bootloader.install_verify SOURCE t_install_verify.c COMPONENT winload)
 host_c_test(NAME bootloader.ramdisk_medium SOURCE t_ramdisk_medium.c COMPONENT winload)
+host_c_test(NAME bootloader.virtual_disk SOURCE t_virtual_disk.c COMPONENT winload CASES usb vendor virtual nomemory badsector huge
+    SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/bootloader/lib/disk.c ${LIBERNT_HOST_SOURCE_ROOT}/bootloader/lib/gpt.c
+            ${LIBERNT_HOST_SOURCE_ROOT}/bootloader/uefi/uefi.c ${LIBERNT_HOST_SOURCE_ROOT}/bootloader/winload/lpb.c
+            ${LIBERNT_HOST_SOURCE_ROOT}/bootloader/winload/ramdisk.c)
 host_c_test(NAME bootloader.boot_menu_logo_key SOURCE t_boot_menu_logo_key.c COMPONENT winload)
 host_c_test(NAME bootloader.arm_page_tables SOURCE t_arm_page_tables.c COMPONENT winload ARCH arm)
 host_c_test(NAME bootloader.arm_acpi_place SOURCE t_arm_acpi_place.c COMPONENT winload ARCH arm)

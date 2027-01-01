@@ -94,6 +94,10 @@ static HRESULT mpeg_audio_codec_init_stream(struct strmbase_filter *iface)
         return S_OK;
 
     format = (const WAVEFORMATEX *)filter->source.pin.mt.pbFormat;
+#ifdef __LIBERNT__
+    if (!format->nBlockAlign)
+        return VFW_E_SIZENOTSET;
+#endif
 
     if (mpg123_init() != MPG123_OK || !(filter->decoder = mpg123_new(NULL, &ret)))
         return E_OUTOFMEMORY;

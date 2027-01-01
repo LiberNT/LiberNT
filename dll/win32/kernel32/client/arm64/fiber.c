@@ -2,6 +2,8 @@
  * PROJECT:     LiberNT System Libraries
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * PURPOSE:     ARM64 fiber context switch
+ * COPYRIGHT:   Copyright 1996, 2002, 2019 Alexandre Julliard (ARM64EC context switch, LGPL-2.1-or-later)
+ *              Copyright 2026 LiberNT
  *
  * The other architectures implement the fiber context switch in hand-written
  * assembly (i386/fiber.S).  On ARM64 we build it on top of the already-present

@@ -10,7 +10,7 @@
 
 static PVOID AllocateSnapshot(POOL_TYPE Pool, SIZE_T Size, ULONG Tag);
 #define ExAllocatePoolWithTag AllocateSnapshot
-#include "drivers/filesystems/ntfs_new/fsctrl.c"
+#include "drivers/filesystems/ntfs_new/flushvolume.c"
 #undef ExAllocatePoolWithTag
 #include "drivers/filesystems/ntfs_new/pnp.c"
 
