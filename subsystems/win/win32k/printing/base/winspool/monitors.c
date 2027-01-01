@@ -306,12 +306,76 @@ emA_cleanup:
 
 }
 
+static BOOL
+_UnmarshallMonitorInfo(DWORD Level, PBYTE pMonitors, DWORD cbBuf, DWORD cReturned)
+{
+    const MARSHALLING *pMarshalling = pMonitorInfoMarshalling[Level];
+    const DWORD cbStruct = pMarshalling->cbStructureSize;
+    DWORD i;
+
+    if (cReturned == 0)
+        return TRUE;
+
+    if (!pMonitors || cReturned > cbBuf / cbStruct)
+    {
+        SetLastError(ERROR_INVALID_DATA);
+        return FALSE;
+    }
+
+    if (sizeof(ULONG_PTR) > sizeof(DWORD) &&
+        (((ULONG_PTR)pMonitors & (sizeof(DWORD) - 1)) != 0))
+    {
+        SetLastError(ERROR_INVALID_DATA);
+        return FALSE;
+    }
+
+    if (sizeof(ULONG_PTR) == sizeof(DWORD) ||
+        ((ULONG_PTR)pMonitors & (sizeof(ULONG_PTR) - 1)) == 0)
+        return MarshallUpStructuresArray(cbBuf, pMonitors, cReturned, pMarshalling->pInfo, cbStruct, TRUE);
+
+    for (i = 0; i < cReturned; i++)
+    {
+        const MARSHALLING_INFO *pInfo = pMarshalling->pInfo;
+        PBYTE pElem = pMonitors + (SIZE_T)i * cbStruct;
+        DWORD cbRem = cbBuf - i * cbStruct;
+
+        for (; pInfo->dwOffset != MAXDWORD; pInfo++)
+        {
+            ULONG_PTR ulField;
+
+            if (!pInfo->bAdjustAddress)
+                continue;
+
+            CopyMemory(&ulField, pElem + pInfo->dwOffset, sizeof(ulField));
+            if (ulField)
+            {
+                if (ulField >= cbRem)
+                {
+                    SetLastError(ERROR_INVALID_DATA);
+                    return FALSE;
+                }
+
+                ulField += (ULONG_PTR)pElem;
+                CopyMemory(pElem + pInfo->dwOffset, &ulField, sizeof(ulField));
+            }
+        }
+    }
+
+    return TRUE;
+}
+
 BOOL WINAPI
 EnumMonitorsW(PWSTR pName, DWORD Level, PBYTE pMonitors, DWORD cbBuf, PDWORD pcbNeeded, PDWORD pcReturned)
 {
     DWORD dwErrorCode = 0;
 
     FIXME("EnumMonitorsW(%S, %lu, %p, %lu, %p, %p)\n", pName, Level, pMonitors, cbBuf, pcbNeeded, pcReturned);
+
+    if (!pcbNeeded || !pcReturned)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
 
     if ( Level < 1 || Level > 2 )
     {
@@ -334,9 +398,13 @@ EnumMonitorsW(PWSTR pName, DWORD Level, PBYTE pMonitors, DWORD cbBuf, PDWORD pcb
 
     if (dwErrorCode == ERROR_SUCCESS)
     {
-        // Replace relative offset addresses in the output by absolute pointers.
         ASSERT(Level >= 1 && Level <= 2);
-        MarshallUpStructuresArray(cbBuf, pMonitors, *pcReturned, pMonitorInfoMarshalling[Level]->pInfo, pMonitorInfoMarshalling[Level]->cbStructureSize, TRUE);
+        if (!_UnmarshallMonitorInfo(Level, pMonitors, cbBuf, *pcReturned))
+        {
+            dwErrorCode = GetLastError();
+            if (dwErrorCode == ERROR_SUCCESS)
+                dwErrorCode = ERROR_INVALID_DATA;
+        }
     }
 
     SetLastError(dwErrorCode);
