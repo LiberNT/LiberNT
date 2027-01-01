@@ -797,6 +797,8 @@ ResolverSameAddress(const SOCKADDR_INET *A, const SOCKADDR_INET *B)
         return FALSE;
     if (A->si_family == AF_INET)
         return A->Ipv4.sin_addr.s_addr == B->Ipv4.sin_addr.s_addr && A->Ipv4.sin_port == B->Ipv4.sin_port;
+    if (IN6_IS_ADDR_LINKLOCAL(&A->Ipv6.sin6_addr) && A->Ipv6.sin6_scope_id != B->Ipv6.sin6_scope_id)
+        return FALSE;
     return !memcmp(&A->Ipv6.sin6_addr, &B->Ipv6.sin6_addr, sizeof(IN6_ADDR)) && A->Ipv6.sin6_port == B->Ipv6.sin6_port;
 }
 

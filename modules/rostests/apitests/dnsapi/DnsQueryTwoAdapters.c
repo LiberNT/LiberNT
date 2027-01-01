@@ -10,6 +10,7 @@
 
 #include <apitest.h>
 #include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windns.h>
 #include <stdio.h>
 
@@ -19,6 +20,7 @@
 #define FIXTURE_SCRIPT_LIMIT 8
 #define FIXTURE_QUERY_LIMIT 512
 #define FIXTURE_NO_SERVER 0xffffffffUL
+#define FIXTURE_FIRST_SCOPE 11
 #define FIXTURE_RCODE_NOERROR 0
 #define FIXTURE_RCODE_SERVFAIL 2
 #define FIXTURE_RCODE_NXDOMAIN 3
@@ -66,6 +68,7 @@ static ULONG FixtureSendCounts[FIXTURE_SERVER_COUNT];
 static DWORD FixtureNow;
 static UCHAR FixtureQuery[FIXTURE_QUERY_LIMIT];
 static INT FixtureQueryLength;
+static BOOL FixtureLinkLocal;
 
 static
 VOID
@@ -91,12 +94,37 @@ FixtureServerAddress(ULONG Server)
 }
 
 static
+VOID
+FixtureLinkLocalAddress(PSOCKADDR_IN6 Address, ULONG Server)
+{
+    memset(Address, 0, sizeof(*Address));
+    Address->sin6_family = AF_INET6;
+    Address->sin6_port = htons(53);
+    Address->sin6_addr.s6_addr[0] = 0xfe;
+    Address->sin6_addr.s6_addr[1] = 0x80;
+    Address->sin6_addr.s6_addr[15] = 1;
+    Address->sin6_scope_id = FIXTURE_FIRST_SCOPE + Server;
+}
+
+static
 LONG
 FixtureServerFromAddress(const struct sockaddr FAR *Address)
 {
     const struct sockaddr_in *IPv4 = (const struct sockaddr_in *)Address;
     ULONG i;
 
+    if (FixtureLinkLocal)
+    {
+        for (i = 0; Address && i < FIXTURE_SERVER_COUNT; i++)
+        {
+            SOCKADDR_IN6 IPv6;
+
+            FixtureLinkLocalAddress(&IPv6, i);
+            if (!memcmp(Address, &IPv6, sizeof(IPv6)))
+                return (LONG)i;
+        }
+        return -1;
+    }
     if (!Address || Address->sa_family != AF_INET || IPv4->sin_port != htons(53))
         return -1;
     for (i = 0; i < FIXTURE_SERVER_COUNT; i++)
@@ -230,7 +258,7 @@ FixtureSelect(int nfds, fd_set FAR *readfds, fd_set FAR *writefds, fd_set FAR *e
         if (readfds)
         {
             FD_ZERO(readfds);
-            FD_SET((SOCKET)1, readfds);
+            FD_SET((SOCKET)(FixtureLinkLocal ? 2 : 1), readfds);
         }
         return 1;
     }
@@ -287,7 +315,12 @@ FixtureRecvFrom(SOCKET s, char FAR *buf, int len, int flags, struct sockaddr FAR
 
     Response = &FixturePending[Best];
     Response->Used = TRUE;
-    if (from && fromlen && *fromlen >= (int)sizeof(*IPv4))
+    if (FixtureLinkLocal && from && fromlen && *fromlen >= (int)sizeof(SOCKADDR_IN6))
+    {
+        FixtureLinkLocalAddress((PSOCKADDR_IN6)from, Response->Server);
+        *fromlen = sizeof(SOCKADDR_IN6);
+    }
+    else if (from && fromlen && *fromlen >= (int)sizeof(*IPv4))
     {
         memset(IPv4, 0, sizeof(*IPv4));
         IPv4->sin_family = AF_INET;
@@ -376,6 +409,7 @@ FixtureReset(VOID)
     FixtureNow = 0;
     memset(FixtureQuery, 0, sizeof(FixtureQuery));
     FixtureQueryLength = 0;
+    FixtureLinkLocal = FALSE;
 
     RtlAcquireSRWLockExclusive(&ResolverPriorityLock);
     ResolverPriorityCount = 0;
@@ -563,6 +597,55 @@ TestSharedServerKeepsPriority(VOID)
 
 static
 VOID
+FixtureLinkLocalConfig(PRESOLVER_CONFIG Config)
+{
+    FixtureReset();
+    FixtureLinkLocal = TRUE;
+    FixtureConfig(Config);
+    FixtureLinkLocalAddress(&Config->Servers[0].Address.Ipv6, 0);
+    FixtureLinkLocalAddress(&Config->Servers[1].Address.Ipv6, 1);
+}
+
+static
+VOID
+TestSameLinkLocalAddressOnTwoLinks(VOID)
+{
+    static const ULONG Rcodes[] = { FIXTURE_RCODE_NXDOMAIN, FIXTURE_RCODE_SERVFAIL };
+    RESOLVER_CONFIG Config;
+    PDNS_RECORDW Records;
+    DNS_STATUS Status;
+    ULONG i;
+
+    for (i = 0; i < ARRAYSIZE(Rcodes); i++)
+    {
+        FixtureLinkLocalConfig(&Config);
+        FixtureAddResponse(0, 1, 10, Rcodes[i]);
+        FixtureAddResponse(1, 1, 10, FIXTURE_RCODE_NOERROR);
+        Records = NULL;
+        Status = ResolverQueryName(&Config, L"links.invalid", DNS_TYPE_A, DNS_QUERY_BYPASS_CACHE, &Records);
+
+        ok(Status == ERROR_SUCCESS, "two links, rcode %lu: returned %ld\n", Rcodes[i], Status);
+        ok(Records && Records->wType == DNS_TYPE_A && Records->Data.A.IpAddress == inet_addr("198.18.0.7"),
+           "two links, rcode %lu: unexpected address\n", Rcodes[i]);
+        if (Records)
+            DnsIntFreeRecordList((PDNS_RECORD)Records);
+        ok(FixtureSendCounts[0] == 1 && FixtureSendCounts[1] == 1, "two links, rcode %lu: %lu and %lu queries, expected 1 and 1\n",
+           Rcodes[i], FixtureSendCounts[0], FixtureSendCounts[1]);
+    }
+
+    FixtureLinkLocalConfig(&Config);
+    FixtureAddResponse(0, 1, 10, FIXTURE_RCODE_NXDOMAIN);
+    Records = NULL;
+    Status = ResolverQueryName(&Config, L"links.invalid", DNS_TYPE_A, DNS_QUERY_BYPASS_CACHE, &Records);
+
+    ok(Status == DNS_ERROR_RCODE_NAME_ERROR, "two links, one silent: returned %ld\n", Status);
+    ok(FixtureSendCounts[1] != 0, "two links, one silent: the silent server was not asked\n");
+    ok(ResolverFindPriority(&Config.Servers[0].Address) < 0, "two links: the server that replied lost its priority\n");
+    ok(ResolverFindPriority(&Config.Servers[1].Address) >= 0, "two links: the silent server kept its priority\n");
+}
+
+static
+VOID
 TestLiveDualAdapterZone(VOID)
 {
     static const char *const Prefixes[] = {"ok", "missing", "first", "second"};
@@ -600,5 +683,6 @@ START_TEST(DnsQueryTwoAdapters)
     TestOutstandingAdapterKeepsWait();
     TestSharedServerReplyCountsForBothAdapters();
     TestSharedServerKeepsPriority();
+    TestSameLinkLocalAddressOnTwoLinks();
     TestLiveDualAdapterZone();
 }
