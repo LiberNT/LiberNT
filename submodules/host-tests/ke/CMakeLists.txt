@@ -104,11 +104,20 @@ host_c_test(NAME ke.apc_delivery_order SOURCE t_apc_delivery_order.c COMPONENT n
 add_test(NAME ke.apc_delivery_order_control COMMAND ke_apc_delivery_order lose-interrupts)
 set_tests_properties(ke.apc_delivery_order_control PROPERTIES WILL_FAIL TRUE)
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm64_service_leave.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/include/internal/arm64/ke.h
+# TODO: compile trapc.c and usercall.c themselves in this test
+function(ke_extract OUTPUT)
+    cmake_parse_arguments(E "" "SOURCE" "FUNCTIONS" ${ARGN})
+    add_custom_command(OUTPUT ${OUTPUT}
+        COMMAND ${CMAKE_COMMAND} "-DSOURCE=${E_SOURCE}" "-DOUTPUT=${OUTPUT}" "-DFUNCTIONS=${E_FUNCTIONS}"
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/extract.cmake
+        DEPENDS ${E_SOURCE} ${CMAKE_CURRENT_SOURCE_DIR}/extract.cmake
+        VERBATIM)
+endfunction()
+ke_extract(${CMAKE_CURRENT_BINARY_DIR}/arm64_service_leave.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/include/internal/arm64/ke.h
     FUNCTIONS KiLeaveServiceException)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm64_service_exit.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/arm64/usercall.c
+ke_extract(${CMAKE_CURRENT_BINARY_DIR}/arm64_service_exit.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/arm64/usercall.c
     FUNCTIONS KiExceptionExit)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm64_service_frame_code.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/arm64/trapc.c
+ke_extract(${CMAKE_CURRENT_BINARY_DIR}/arm64_service_frame_code.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/arm64/trapc.c
     FUNCTIONS KiArm64LinkServiceFrame? KiArm64HandleSystemService KiArm64DeliverServiceUserApc KiArm64UserServiceInstruction
               KiArm64UserServiceDispatch KiArm64UserServiceComplete)
 add_executable(ke_arm64_service_frame t_arm64_service_frame.c
