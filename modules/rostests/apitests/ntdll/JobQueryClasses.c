@@ -98,9 +98,9 @@ TestGroups(
         ok(Returned == sizeof(GROUP_AFFINITY), "affinities: returned %lu\n", Returned);
         ok(Affinity->Group == 0, "affinities: group %u\n", Affinity->Group);
         if (Limit)
-            ok(Affinity->Mask == Limit, "affinities: mask %Ix, expected %Ix\n", Affinity->Mask, Limit);
+            ok(Affinity->Mask == Limit, "affinities: mask %Ix, expected %Ix\n", (size_t)Affinity->Mask, (size_t)Limit);
         else
-            ok((Affinity->Mask & 1) != 0, "affinities: mask %Ix\n", Affinity->Mask);
+            ok((Affinity->Mask & 1) != 0, "affinities: mask %Ix\n", (size_t)Affinity->Mask);
     }
 }
 
