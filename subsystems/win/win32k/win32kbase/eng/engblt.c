@@ -169,6 +169,32 @@ W32kClipToSurface(
 
 static
 VOID
+W32kFillMonoRect(
+    _In_ SURFOBJ *Target,
+    _In_ const RECTL *Rect,
+    _In_ BOOLEAN Set)
+{
+    LONG First = Rect->left >> 3, Last = (Rect->right - 1) >> 3, Row;
+    UCHAR FirstBits = (UCHAR)(0xFF >> (Rect->left & 7));
+    UCHAR LastBits = (UCHAR)(0xFF << (7 - ((Rect->right - 1) & 7)));
+
+    if (First == Last)
+        FirstBits &= LastBits;
+    for (Row = Rect->top; Row < Rect->bottom; Row++)
+    {
+        PUCHAR Line = (PUCHAR)Target->pvScan0 + (LONG_PTR)Row * Target->lDelta;
+
+        Line[First] = Set ? (Line[First] | FirstBits) : (Line[First] & ~FirstBits);
+        if (First == Last)
+            continue;
+        if (Last - First > 1)
+            RtlFillMemory(Line + First + 1, Last - First - 1, Set ? 0xFF : 0);
+        Line[Last] = Set ? (Line[Last] | LastBits) : (Line[Last] & ~LastBits);
+    }
+}
+
+static
+VOID
 W32kBltRect(
     _In_ SURFOBJ *Target,
     _In_opt_ SURFOBJ *Source,
@@ -231,6 +257,15 @@ W32kBltRect(
             }
             return;
         }
+    }
+
+    if (Mask == NULL && Foreground == Background && Bits == 1 &&
+        (Foreground == W32K_ROP3_BLACKNESS || Foreground == W32K_ROP3_WHITENESS ||
+         (Foreground == W32K_ROP3_PATCOPY && Brush != NULL && Brush->iSolidColor != 0xFFFFFFFF)))
+    {
+        W32kFillMonoRect(Target, Rect, Foreground == W32K_ROP3_WHITENESS ||
+                                           (Foreground == W32K_ROP3_PATCOPY && (Brush->iSolidColor & 1)));
+        return;
     }
 
     for (Row = 0; Row < Height; Row++)
