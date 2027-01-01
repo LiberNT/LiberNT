@@ -302,6 +302,9 @@ share: the USER handle table, object references and the thread lock chain.
 - A frame the compositor took and never presented is lost, as after a change of
   the display mode. The next frame is then drawn in full, and who waited in
   `DwmFlush` for the lost one waits for this.
+- `DwmFlush` does not wait for an output the compositor reported as occluded. A
+  change of the display ends that: the report was about the output before, and
+  the compositor presents to the new one or reports it again.
 - Producers publish the client surfaces of their windows through the same
   escape (`win32kfull/dxpub.c`): a GPU texture shared by its global handle
   (`PUBLISH`, from the D3D and DXGI swap chains), or a linear surface they

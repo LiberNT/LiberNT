@@ -1894,9 +1894,12 @@ static VOID TestFlushAndExit(VOID)
     SetDirty(&RA, 0, 0, 1, 1);
     WaitCalls = 0;
     HOST_CHECK(DwmEscape(W32kDwmFlush, 0) == STATUS_NOT_FOUND && WaitCalls == 0);
-    CurrentProcess = (PEPROCESS)&DwmProcessObject;
-    HOST_CHECK(DwmEscape(W32kDwmPresented, DWM_PRESENTED_FRAME) == STATUS_SUCCESS);
-    CurrentProcess = (PEPROCESS)&AppProcessObject;
+    W32kEnterUserExclusive();
+    W32kCompositionDisplayChanged();
+    W32kLeaveUser();
+    HOST_CHECK(DwmEscape(W32kDwmFlush, 0) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(WaitCalls == 1, "DwmFlush does not wait for the changed display because the one before was occluded");
+    HOST_CHECK(State->Gate == NULL && State->PulledGate == NULL);
 
     SetDirty(&RA, 0, 0, 1, 1);
     WaitCalls = 0;

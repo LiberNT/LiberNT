@@ -907,6 +907,7 @@ W32kCompositionDisplayChanged(VOID)
 
     W32kDiscardScreenCopy(State);
     W32kLockDamage(State);
+    State->Occluded = FALSE;
     W32kAddDamageLocked(State, NULL, TRUE);
     W32kUnlockDamage(State);
 }
