@@ -9,9 +9,23 @@
 
 #define TEST_CODE 0xE0001234
 #define RECURSION 300
+#define GUARD_PAGE_WALKS 1000
 
 static USHORT (NTAPI *pRtlCaptureStackBackTrace)(ULONG, ULONG, PVOID *, PULONG);
 static ULONG (NTAPI *pRtlWalkFrameChain)(PVOID *, ULONG, ULONG);
+#ifdef _WIN64
+#define RAISE_FLAGS EXCEPTION_SOFTWARE_ORIGINATE
+#define SKIP_LIMIT 0xFE
+#else
+#define RAISE_FLAGS 0
+#define SKIP_LIMIT 0xFF
+#endif
+#ifdef _M_ARM64
+#define RAISE_STATUS_FLAGS (EXCEPTION_SOFTWARE_ORIGINATE | EXCEPTION_NONCONTINUABLE)
+#else
+#define RAISE_STATUS_FLAGS EXCEPTION_NONCONTINUABLE
+#endif
+
 static LONG (NTAPI *pRtlUnhandledExceptionFilter)(PEXCEPTION_POINTERS);
 static EXCEPTION_RECORD LastRecord;
 #ifdef _M_ARM64
@@ -59,7 +73,7 @@ static void TestRaise(void)
     Record.ExceptionInformation[0] = 7;
     RtlRaiseException(&Record);
     ok_hex(LastRecord.ExceptionCode, TEST_CODE);
-    ok_hex(LastRecord.ExceptionFlags, EXCEPTION_SOFTWARE_ORIGINATE);
+    ok_hex(LastRecord.ExceptionFlags, RAISE_FLAGS);
     ok_long(LastRecord.NumberParameters, 1);
     ok(!IsInNtdll(LastRecord.ExceptionAddress), "Raised at %p\n", LastRecord.ExceptionAddress);
     ok_ptr(Record.ExceptionAddress, LastRecord.ExceptionAddress);
@@ -78,7 +92,7 @@ static void TestRaise(void)
     Thread = CreateThread(NULL, 0, RaiseStatusThread, NULL, 0, NULL);
     WaitForSingleObject(Thread, INFINITE);
     CloseHandle(Thread);
-    ok_hex(LastRecord.ExceptionFlags, EXCEPTION_SOFTWARE_ORIGINATE | EXCEPTION_NONCONTINUABLE);
+    ok_hex(LastRecord.ExceptionFlags, RAISE_STATUS_FLAGS);
     ok_long(LastRecord.NumberParameters, 0);
 #ifdef _M_ARM64
     ok(IsInNtdll(LastRecord.ExceptionAddress), "Raised at %p\n", LastRecord.ExceptionAddress);
@@ -103,9 +117,9 @@ static DECLSPEC_NOINLINE void TestBackTrace(void)
     Count = pRtlCaptureStackBackTrace(10, 200, Skipped, NULL);
     ok_long(Count, 200);
     ok(RtlEqualMemory(Skipped, &Frames[10], 200 * sizeof(PVOID)), "Other frames after a skip\n");
-    ok_long(pRtlCaptureStackBackTrace(0xFD, 3, Skipped, NULL), 3);
+    ok_long(pRtlCaptureStackBackTrace(SKIP_LIMIT - 1, 3, Skipped, NULL), 3);
     Hash = 0x1234;
-    ok_long(pRtlCaptureStackBackTrace(0xFE, 3, Skipped, &Hash), 0);
+    ok_long(pRtlCaptureStackBackTrace(SKIP_LIMIT, 3, Skipped, &Hash), 0);
     ok_long(pRtlCaptureStackBackTrace(MAXULONG, 3, Skipped, &Hash), 0);
     ok_long(pRtlCaptureStackBackTrace(0, 0, Skipped, &Hash), 0);
     ok_hex(Hash, 0x1234);
@@ -118,7 +132,7 @@ static DECLSPEC_NOINLINE void TestBackTrace(void)
     ok_ptr(Skipped[6], (PVOID)(ULONG_PTR)0xCCCCCCCCCCCCCCCCULL);
     ok_long(pRtlWalkFrameChain(Skipped, _countof(Skipped), 4 << 8), Count);
     ok_long(pRtlWalkFrameChain(Skipped, _countof(Skipped), 2), 0);
-    ok_long(pRtlWalkFrameChain(Skipped, _countof(Skipped), 0xFF00), 0);
+    ok_long(pRtlWalkFrameChain(Skipped, _countof(Skipped), 0xFF00), sizeof(PVOID) == sizeof(ULONG) ? Count : 0);
     ok_long(pRtlWalkFrameChain(Skipped, _countof(Skipped), 0x10000), 0);
     ok_long(pRtlWalkFrameChain(Skipped, 0, 0), 0);
 }
@@ -130,6 +144,37 @@ static DECLSPEC_NOINLINE void Recurse(ULONG Levels)
     else
         Recurse(Levels - 1);
     InterlockedIncrement(&Depth);
+}
+
+/* Every frame takes a small part of a page, so one of the walks is the first to use the next guard page */
+static DECLSPEC_NOINLINE ULONG CountMissedWalks(ULONG Levels)
+{
+    PVOID Frames[4];
+    ULONG Missed = pRtlCaptureStackBackTrace(0, _countof(Frames), Frames, NULL) != _countof(Frames);
+
+    if (Levels != 0)
+        Missed += CountMissedWalks(Levels - 1);
+    InterlockedIncrement(&Depth);
+    return Missed;
+}
+
+static DWORD WINAPI GuardPageThread(PVOID Parameter)
+{
+    return CountMissedWalks(PtrToUlong(Parameter));
+}
+
+static void TestGuardPage(void)
+{
+    HANDLE Thread = CreateThread(NULL, 0, GuardPageThread, UlongToPtr(GUARD_PAGE_WALKS), 0, NULL);
+    DWORD Missed = MAXDWORD;
+
+    ok(Thread != NULL, "CreateThread failed: %lu\n", GetLastError());
+    if (Thread == NULL)
+        return;
+    WaitForSingleObject(Thread, INFINITE);
+    GetExitCodeThread(Thread, &Missed);
+    ok_long(Missed, 0);
+    CloseHandle(Thread);
 }
 
 static void FilterChild(PCSTR Code)
@@ -180,6 +225,7 @@ START_TEST(RtlRaiseException)
 
     TestRaise();
     Recurse(RECURSION);
+    TestGuardPage();
     GetModuleFileNameA(NULL, Program, _countof(Program));
     TestFilter(Program, STATUS_STACK_BUFFER_OVERRUN, 0x1000);
     TestFilter(Program, STATUS_POSSIBLE_DEADLOCK, 0xFFF);
