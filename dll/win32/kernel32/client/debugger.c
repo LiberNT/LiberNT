@@ -1,14 +1,11 @@
 /*
- * PROJECT:         ReactOS Win32 Base API
- * LICENSE:         GPL - See COPYING in the top level directory
- * FILE:            dll/win32/kernel32/client/debugger.c
- * PURPOSE:         Wrappers for the NT Debug Implementation
- * PROGRAMMERS:     Alex Ionescu (alex.ionescu@reactos.org)
- * COPYRIGHT:       Copyright 2026 LiberNT
+ * PROJECT:     LiberNT Win32 Base API
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Debugging of other processes and debug output
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <k32.h>
-#include <ndk/dbgkfuncs.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -90,16 +87,6 @@ BasepCloseDebugHandles(
     }
 }
 
-static BOOL
-BasepDebugResult(
-    _In_ NTSTATUS Status)
-{
-    if (NT_SUCCESS(Status))
-        return TRUE;
-    BaseSetLastNTError(Status);
-    return FALSE;
-}
-
 static HANDLE
 BasepOpenDebuggee(
     _In_ DWORD ProcessId)
@@ -123,14 +110,11 @@ CheckRemoteDebuggerPresent(HANDLE hProcess, PBOOL pbDebuggerPresent)
     NTSTATUS Status;
 
     if (!hProcess || !pbDebuggerPresent)
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_INVALID_PARAMETER);
     Status = NtQueryInformationProcess(hProcess, ProcessDebugPort, &Port, sizeof(Port), NULL);
     if (NT_SUCCESS(Status))
         *pbDebuggerPresent = Port != NULL;
-    return BasepDebugResult(Status);
+    return BasepStatusResult(Status);
 }
 
 BOOL
@@ -140,14 +124,14 @@ DebugActiveProcess(DWORD dwProcessId)
     HANDLE Process;
     NTSTATUS Status;
 
-    if (!BasepDebugResult(DbgUiConnectToDbg()))
+    if (!BasepStatusResult(DbgUiConnectToDbg()))
         return FALSE;
     Process = BasepOpenDebuggee(dwProcessId);
     if (!Process)
         return FALSE;
     Status = DbgUiDebugActiveProcess(Process);
     NtClose(Process);
-    return BasepDebugResult(Status);
+    return BasepStatusResult(Status);
 }
 
 BOOL
@@ -162,17 +146,14 @@ DebugActiveProcessStop(DWORD dwProcessId)
     BasepCloseDebugHandles(UlongToHandle(dwProcessId), FALSE);
     Status = DbgUiStopDebugging(Process);
     NtClose(Process);
-    if (NT_SUCCESS(Status))
-        return TRUE;
-    SetLastError(ERROR_ACCESS_DENIED);
-    return FALSE;
+    return NT_SUCCESS(Status) ? TRUE : BasepFailure(ERROR_ACCESS_DENIED);
 }
 
 BOOL
 WINAPI
 DebugBreakProcess(HANDLE Process)
 {
-    return BasepDebugResult(DbgUiIssueRemoteBreakin(Process));
+    return BasepStatusResult(DbgUiIssueRemoteBreakin(Process));
 }
 
 BOOL
@@ -183,8 +164,8 @@ DebugSetProcessKillOnExit(BOOL KillOnExit)
     ULONG Flags = KillOnExit ? DBGK_KILL_PROCESS_ON_EXIT : 0;
 
     if (!Object)
-        return BasepDebugResult(STATUS_INVALID_HANDLE);
-    return BasepDebugResult(NtSetInformationDebugObject(Object, DebugObjectKillProcessOnExitInformation, &Flags, sizeof(Flags), NULL));
+        return BasepStatusResult(STATUS_INVALID_HANDLE);
+    return BasepStatusResult(NtSetInformationDebugObject(Object, DebugObjectKillProcessOnExitInformation, &Flags, sizeof(Flags), NULL));
 }
 
 BOOL
@@ -196,7 +177,7 @@ ContinueDebugEvent(DWORD dwProcessId, DWORD dwThreadId, DWORD dwContinueStatus)
 
     if (NT_SUCCESS(Status))
         BasepCloseDebugHandles(ClientId.UniqueProcess, TRUE);
-    return BasepDebugResult(Status);
+    return BasepStatusResult(Status);
 }
 
 static BOOLEAN
@@ -226,12 +207,9 @@ BasepWaitForDebugEvent(
         while (Status == STATUS_ALERTED || Status == STATUS_USER_APC);
 
         if (Status == STATUS_TIMEOUT)
-        {
-            SetLastError(ERROR_SEM_TIMEOUT);
-            return FALSE;
-        }
+            return BasepFailure(ERROR_SEM_TIMEOUT);
         if (!NT_SUCCESS(Status) || Status == DBG_UNABLE_TO_PROVIDE_HANDLE)
-            return BasepDebugResult(Status);
+            return BasepStatusResult(Status);
 
         /* Unhandled, the wide text comes again as the narrow text this caller understands */
         if (WideText || !BasepIsWideDebugText(&Change))
@@ -241,7 +219,7 @@ BasepWaitForDebugEvent(
 
     Status = DbgUiConvertStateChangeStructure(&Change, Event);
     if (!NT_SUCCESS(Status))
-        return BasepDebugResult(Status);
+        return BasepStatusResult(Status);
 
     switch (Change.NewState)
     {
@@ -454,5 +432,3 @@ OutputDebugStringW(LPCWSTR lpOutputString)
     RtlFreeAnsiString(&Narrow);
     SetLastError(LastError);
 }
-
-/* EOF */

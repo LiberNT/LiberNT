@@ -1,8 +1,14 @@
 
 list(APPEND SOURCE
-    debug.c
+    companion.c
+    endpoint.c
+    interrupt.c
+    miniport.c
+    power.c
+    queue.c
     roothub.c
-    usbehci.c
+    schedule.c
+    start.c
     usbehci.h)
 
 add_library(usbehci MODULE

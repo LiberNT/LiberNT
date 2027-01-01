@@ -1,14 +1,12 @@
 /*
- * COPYRIGHT:         See COPYING in the top level directory
- * PROJECT:           ReactOS system libraries
- * FILE:              lib/rtl/priv.c
- * PURPOSE:           Security related functions and Security Objects
- * PROGRAMMER:        Eric Kohl
- *                    Pierre Schweitzer (pierre@reactos.org)
- * COPYRIGHT:         Copyright 2026 LiberNT
+ * PROJECT:     LiberNT Runtime Library
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Privileges of tokens and impersonation of the own process
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <rtl.h>
+
 #define NDEBUG
 #include <debug.h>
 
@@ -200,17 +198,15 @@ NTAPI
 RtlReleasePrivilege(
     _In_ PVOID ReturnedState)
 {
-    PRTLP_PRIVILEGE_STATE State = ReturnedState;
-    NTSTATUS Status;
+    PRTLP_PRIVILEGE_STATE Acquired = ReturnedState;
+    NTSTATUS Status = STATUS_SUCCESS;
 
     PAGED_CODE_RTL();
-    if (State->Flags & RTLP_RESTORE_PRIVILEGES)
-    {
-        Status = ZwAdjustPrivilegesToken(State->Token, FALSE, State->OldPrivileges, 0, NULL, NULL);
-        if (!NT_SUCCESS(Status))
-            RtlRaiseStatus(Status);
-    }
-    RtlpFreePrivilegeState(State);
+    if (Acquired->Flags & RTLP_RESTORE_PRIVILEGES)
+        Status = ZwAdjustPrivilegesToken(Acquired->Token, FALSE, Acquired->OldPrivileges, 0, NULL, NULL);
+    if (!NT_SUCCESS(Status))
+        RtlRaiseStatus(Status);
+    RtlpFreePrivilegeState(Acquired);
 }
 
 NTSTATUS

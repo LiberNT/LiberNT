@@ -4,1132 +4,938 @@
  * PURPOSE:         Settings property page
  * PROGRAMMERS:     Trevor McCort (lycan359@gmail.com)
  *                  Hervé Poussineau (hpoussin@reactos.org)
+ * COPYRIGHT:       Copyright 2026 LiberNT
  */
 
 #include "desk.h"
 
-typedef struct _SETTINGS_DATA
-{
-    PDISPLAY_DEVICE_ENTRY DisplayDeviceList;
-    PDISPLAY_DEVICE_ENTRY CurrentDisplayDevice;
-    HBITMAP hSpectrumBitmaps[NUM_SPECTRUM_BITMAPS];
-    int cxSource[NUM_SPECTRUM_BITMAPS];
-    int cySource[NUM_SPECTRUM_BITMAPS];
-} SETTINGS_DATA, *PSETTINGS_DATA;
+#define CONFIRM_TIMER   1
+#define CONFIRM_SECONDS 15
 
-typedef struct _TIMEOUTDATA
+#define IDS_COLOR_BASE  2900
+
+typedef struct _SPECTRUM
 {
-    TCHAR szRawBuffer[256];
-    TCHAR szCookedBuffer[256];
-    INT nTimeout;
-} TIMEOUTDATA, *PTIMEOUTDATA;
+    HBITMAP Bitmap;
+    INT Width;
+    INT Height;
+} SPECTRUM, *PSPECTRUM;
+
+typedef struct _SETTINGS_PAGE
+{
+    PDISPLAY_DEVICE_ENTRY Devices;
+    PDISPLAY_DEVICE_ENTRY Device;
+    SPECTRUM Spectrum[NUM_SPECTRUM_BITMAPS];
+} SETTINGS_PAGE, *PSETTINGS_PAGE;
+
+typedef struct _CONFIRMATION
+{
+    WCHAR Format[256];
+    INT SecondsLeft;
+} CONFIRMATION, *PCONFIRMATION;
 
 static VOID
-UpdateDisplay(IN HWND hwndDlg, PSETTINGS_DATA pData, IN BOOL bUpdateThumb)
+CopyMode(_Out_ PSETTINGS_ENTRY Entry, _In_ const DEVMODEW *Mode)
 {
-    TCHAR Buffer[64];
-    TCHAR Pixel[64];
-    DWORD index;
-    HWND hwndMonSel;
-    MONSL_MONINFO info;
-
-    LoadString(hApplet, IDS_PIXEL, Pixel, _countof(Pixel));
-    _stprintf(Buffer, Pixel, pData->CurrentDisplayDevice->CurrentSettings->dmPelsWidth, pData->CurrentDisplayDevice->CurrentSettings->dmPelsHeight, Pixel);
-    SendDlgItemMessage(hwndDlg, IDC_SETTINGS_RESOLUTION_TEXT, WM_SETTEXT, 0, (LPARAM)Buffer);
-
-    for (index = 0; index < pData->CurrentDisplayDevice->ResolutionsCount; index++)
-    {
-        if (pData->CurrentDisplayDevice->Resolutions[index].dmPelsWidth == pData->CurrentDisplayDevice->CurrentSettings->dmPelsWidth &&
-            pData->CurrentDisplayDevice->Resolutions[index].dmPelsHeight == pData->CurrentDisplayDevice->CurrentSettings->dmPelsHeight)
-        {
-            if (bUpdateThumb)
-                SendDlgItemMessage(hwndDlg, IDC_SETTINGS_RESOLUTION, TBM_SETPOS, TRUE, index);
-            break;
-        }
-    }
-    if (LoadString(hApplet, (2900 + pData->CurrentDisplayDevice->CurrentSettings->dmBitsPerPel), Buffer, _countof(Buffer)))
-        SendDlgItemMessage(hwndDlg, IDC_SETTINGS_BPP, CB_SELECTSTRING, (WPARAM)-1, (LPARAM)Buffer);
-
-    hwndMonSel = GetDlgItem(hwndDlg, IDC_SETTINGS_MONSEL);
-    index = (INT)SendMessage(hwndMonSel, MSLM_GETCURSEL, 0, 0);
-    if (index != (DWORD)-1 && SendMessage(hwndMonSel, MSLM_GETMONITORINFO, index, (LPARAM)&info))
-    {
-        info.Size.cx = pData->CurrentDisplayDevice->CurrentSettings->dmPelsWidth;
-        info.Size.cy = pData->CurrentDisplayDevice->CurrentSettings->dmPelsHeight;
-        SendMessage(hwndMonSel, MSLM_SETMONITORINFO, index, (LPARAM)&info);
-    }
-}
-
-static int
-CompareSettings(PSETTINGS_ENTRY Entry, DWORD dmPelsWidth, DWORD dmPelsHeight,
-                DWORD dmBitsPerPel, DWORD dmDisplayFrequency)
-{
-    if (Entry->dmPelsWidth  == dmPelsWidth  &&
-        Entry->dmPelsHeight == dmPelsHeight &&
-        Entry->dmBitsPerPel == dmBitsPerPel &&
-        Entry->dmDisplayFrequency == dmDisplayFrequency)
-    {
-        return 0;
-    }
-    else
-    if ((Entry->dmPelsWidth  < dmPelsWidth) ||
-        (Entry->dmPelsWidth == dmPelsWidth && Entry->dmPelsHeight < dmPelsHeight) ||
-        (Entry->dmPelsWidth == dmPelsWidth && Entry->dmPelsHeight == dmPelsHeight &&
-         Entry->dmBitsPerPel < dmBitsPerPel))
-    {
-        return 1;
-    }
-    return -1;
-}
-
-static PSETTINGS_ENTRY
-GetPossibleSettings(IN LPCTSTR DeviceName, OUT DWORD* pSettingsCount, OUT PSETTINGS_ENTRY* CurrentSettings)
-{
-    DEVMODE devmode;
-    DWORD NbSettings = 0;
-    DWORD iMode = 0;
-    DWORD dwFlags = 0;
-    PSETTINGS_ENTRY Settings = NULL;
-    HDC hDC;
-    PSETTINGS_ENTRY Current;
-    DWORD bpp, xres, yres;
-    DWORD curDispFreq;
-
-    /* Get current settings */
-    *CurrentSettings = NULL;
-    hDC = CreateIC(NULL, DeviceName, NULL, NULL);
-    bpp = GetDeviceCaps(hDC, PLANES);
-    bpp *= GetDeviceCaps(hDC, BITSPIXEL);
-    xres = GetDeviceCaps(hDC, HORZRES);
-    yres = GetDeviceCaps(hDC, VERTRES);
-    DeleteDC(hDC);
-
-    /* List all settings */
-    devmode.dmSize = (WORD)sizeof(devmode);
-    devmode.dmDriverExtra = 0;
-
-    if (!EnumDisplaySettingsEx(DeviceName, ENUM_CURRENT_SETTINGS, &devmode, dwFlags))
-        return NULL;
-
-    curDispFreq = devmode.dmDisplayFrequency;
-
-    while (EnumDisplaySettingsEx(DeviceName, iMode, &devmode, dwFlags))
-    {
-        iMode++;
-
-        if (devmode.dmPelsWidth < 640 ||
-            devmode.dmPelsHeight < 480 ||
-            devmode.dmDisplayFrequency != curDispFreq ||
-            (devmode.dmBitsPerPel != 4 &&
-             devmode.dmBitsPerPel != 8 &&
-             devmode.dmBitsPerPel != 16 &&
-             devmode.dmBitsPerPel != 24 &&
-             devmode.dmBitsPerPel != 32))
-        {
-            continue;
-        }
-
-        Current = HeapAlloc(GetProcessHeap(), 0, sizeof(SETTINGS_ENTRY));
-        if (Current != NULL)
-        {
-            /* Sort resolutions by increasing height, and BPP */
-            PSETTINGS_ENTRY Previous = NULL;
-            PSETTINGS_ENTRY Next = Settings;
-            Current->dmPelsWidth = devmode.dmPelsWidth;
-            Current->dmPelsHeight = devmode.dmPelsHeight;
-            Current->dmBitsPerPel = devmode.dmBitsPerPel;
-            Current->dmDisplayFrequency = devmode.dmDisplayFrequency;
-            while (Next != NULL &&
-                   CompareSettings(Next, devmode.dmPelsWidth,
-                                   devmode.dmPelsHeight, devmode.dmBitsPerPel,
-                                   devmode.dmDisplayFrequency) > 0)
-            {
-                Previous = Next;
-                Next = Next->Flink;
-            }
-            Current->Blink = Previous;
-            Current->Flink = Next;
-            if (Previous == NULL)
-                Settings = Current;
-            else
-                Previous->Flink = Current;
-            if (Next != NULL)
-                Next->Blink = Current;
-            if (devmode.dmPelsWidth == xres && devmode.dmPelsHeight == yres && devmode.dmBitsPerPel == bpp)
-            {
-                *CurrentSettings = Current;
-            }
-            NbSettings++;
-        }
-    }
-
-    *pSettingsCount = NbSettings;
-    return Settings;
+    Entry->dmBitsPerPel = Mode->dmBitsPerPel;
+    Entry->dmPelsWidth = Mode->dmPelsWidth;
+    Entry->dmPelsHeight = Mode->dmPelsHeight;
+    Entry->dmDisplayFrequency = Mode->dmDisplayFrequency;
 }
 
 static BOOL
-AddDisplayDevice(IN PSETTINGS_DATA pData, IN const DISPLAY_DEVICE *DisplayDevice)
+SameResolution(_In_ const SETTINGS_ENTRY *First, _In_ const SETTINGS_ENTRY *Second)
 {
-    PDISPLAY_DEVICE_ENTRY newEntry = NULL;
-    LPTSTR description = NULL;
-    LPTSTR name = NULL;
-    LPTSTR key = NULL;
-    LPTSTR devid = NULL;
-    SIZE_T descriptionSize, nameSize, keySize, devidSize;
-    PSETTINGS_ENTRY Current;
-    DWORD ResolutionsCount = 1;
-    DWORD i;
+    return First->dmPelsWidth == Second->dmPelsWidth && First->dmPelsHeight == Second->dmPelsHeight;
+}
 
-    newEntry = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(DISPLAY_DEVICE_ENTRY));
-    if (!newEntry) goto ByeBye;
+static BOOL
+SamePicture(_In_ const SETTINGS_ENTRY *First, _In_ const SETTINGS_ENTRY *Second)
+{
+    return SameResolution(First, Second) && First->dmBitsPerPel == Second->dmBitsPerPel;
+}
 
-    newEntry->Settings = GetPossibleSettings(DisplayDevice->DeviceName, &newEntry->SettingsCount, &newEntry->CurrentSettings);
-    if (!newEntry->Settings) goto ByeBye;
+static BOOL
+SortsBefore(_In_ const SETTINGS_ENTRY *First, _In_ const SETTINGS_ENTRY *Second)
+{
+    if (First->dmPelsWidth != Second->dmPelsWidth)
+        return First->dmPelsWidth < Second->dmPelsWidth;
+    if (First->dmPelsHeight != Second->dmPelsHeight)
+        return First->dmPelsHeight < Second->dmPelsHeight;
+    return First->dmBitsPerPel < Second->dmBitsPerPel;
+}
 
-    newEntry->InitialSettings.dmPelsWidth = newEntry->CurrentSettings->dmPelsWidth;
-    newEntry->InitialSettings.dmPelsHeight = newEntry->CurrentSettings->dmPelsHeight;
-    newEntry->InitialSettings.dmBitsPerPel = newEntry->CurrentSettings->dmBitsPerPel;
-    newEntry->InitialSettings.dmDisplayFrequency = newEntry->CurrentSettings->dmDisplayFrequency;
+static BOOL
+IsOfferedMode(_In_ const SETTINGS_ENTRY *Mode, _In_ const SETTINGS_ENTRY *Current)
+{
+    if (Mode->dmPelsWidth < 640 || Mode->dmPelsHeight < 480)
+        return FALSE;
 
-    /* Count different resolutions */
-    for (Current = newEntry->Settings; Current != NULL; Current = Current->Flink)
+    if (Mode->dmDisplayFrequency != Current->dmDisplayFrequency)
+        return FALSE;
+
+    switch (Mode->dmBitsPerPel)
     {
-        if (Current->Flink != NULL &&
-            ((Current->dmPelsWidth != Current->Flink->dmPelsWidth) ||
-             (Current->dmPelsHeight != Current->Flink->dmPelsHeight)))
-        {
-            ResolutionsCount++;
-        }
+        case 4:
+        case 8:
+        case 16:
+        case 24:
+        case 32:
+            return TRUE;
+        default:
+            return FALSE;
+    }
+}
+
+static VOID
+InsertMode(_Inout_ PDISPLAY_DEVICE_ENTRY Device, _Inout_ PSETTINGS_ENTRY Entry)
+{
+    PSETTINGS_ENTRY Before = NULL, Behind = Device->Settings;
+
+    while (Behind != NULL && SortsBefore(Behind, Entry))
+    {
+        Before = Behind;
+        Behind = Behind->Flink;
     }
 
-    newEntry->Resolutions = HeapAlloc(GetProcessHeap(), 0, ResolutionsCount * sizeof(RESOLUTION_INFO));
-    if (!newEntry->Resolutions) goto ByeBye;
+    Entry->Blink = Before;
+    Entry->Flink = Behind;
 
-    newEntry->ResolutionsCount = ResolutionsCount;
+    if (Before != NULL)
+        Before->Flink = Entry;
+    else
+        Device->Settings = Entry;
 
-    /* Fill resolutions infos */
-    for (Current = newEntry->Settings, i = 0; Current != NULL; Current = Current->Flink)
+    if (Behind != NULL)
+        Behind->Blink = Entry;
+
+    Device->SettingsCount++;
+}
+
+static BOOL
+ReadModes(_Inout_ PDISPLAY_DEVICE_ENTRY Device)
+{
+    PSETTINGS_ENTRY Entry, First = NULL;
+    SETTINGS_ENTRY Mode = { 0 };
+    DEVMODEW DevMode;
+    DWORD Index;
+
+    ZeroMemory(&DevMode, sizeof(DevMode));
+    DevMode.dmSize = (WORD)sizeof(DevMode);
+    if (!EnumDisplaySettingsExW(Device->DeviceName, ENUM_CURRENT_SETTINGS, &DevMode, 0))
+        return FALSE;
+
+    CopyMode(&Device->InitialSettings, &DevMode);
+
+    for (Index = 0; ; Index++)
     {
-        if (Current->Flink == NULL ||
-            (Current->Flink != NULL &&
-            ((Current->dmPelsWidth != Current->Flink->dmPelsWidth) ||
-             (Current->dmPelsHeight != Current->Flink->dmPelsHeight))))
-        {
-            newEntry->Resolutions[i].dmPelsWidth = Current->dmPelsWidth;
-            newEntry->Resolutions[i].dmPelsHeight = Current->dmPelsHeight;
-            i++;
-        }
+        DevMode.dmDriverExtra = 0;
+        if (!EnumDisplaySettingsExW(Device->DeviceName, Index, &DevMode, 0))
+            break;
+
+        CopyMode(&Mode, &DevMode);
+        if (!IsOfferedMode(&Mode, &Device->InitialSettings))
+            continue;
+
+        Entry = HeapAlloc(GetProcessHeap(), 0, sizeof(*Entry));
+        if (Entry == NULL)
+            return FALSE;
+
+        *Entry = Mode;
+        InsertMode(Device, Entry);
+
+        if (First == NULL)
+            First = Entry;
+        if (SamePicture(Entry, &Device->InitialSettings))
+            Device->CurrentSettings = Entry;
     }
-    descriptionSize = (_tcslen(DisplayDevice->DeviceString) + 1) * sizeof(TCHAR);
-    description = HeapAlloc(GetProcessHeap(), 0, descriptionSize);
-    if (!description) goto ByeBye;
 
-    nameSize = (_tcslen(DisplayDevice->DeviceName) + 1) * sizeof(TCHAR);
-    name = HeapAlloc(GetProcessHeap(), 0, nameSize);
-    if (!name) goto ByeBye;
+    if (Device->CurrentSettings == NULL)
+        Device->CurrentSettings = First;
 
-    keySize = (_tcslen(DisplayDevice->DeviceKey) + 1) * sizeof(TCHAR);
-    key = HeapAlloc(GetProcessHeap(), 0, keySize);
-    if (!key) goto ByeBye;
+    return Device->CurrentSettings != NULL;
+}
 
-    devidSize = (_tcslen(DisplayDevice->DeviceID) + 1) * sizeof(TCHAR);
-    devid = HeapAlloc(GetProcessHeap(), 0, devidSize);
-    if (!devid) goto ByeBye;
+static BOOL
+ReadResolutions(_Inout_ PDISPLAY_DEVICE_ENTRY Device)
+{
+    PSETTINGS_ENTRY Entry;
+    DWORD Count = 0;
 
-    memcpy(description, DisplayDevice->DeviceString, descriptionSize);
-    memcpy(name, DisplayDevice->DeviceName, nameSize);
-    memcpy(key, DisplayDevice->DeviceKey, keySize);
-    memcpy(devid, DisplayDevice->DeviceID, devidSize);
-    newEntry->DeviceDescription = description;
-    newEntry->DeviceName = name;
-    newEntry->DeviceKey = key;
-    newEntry->DeviceID = devid;
-    newEntry->DeviceStateFlags = DisplayDevice->StateFlags;
-    newEntry->Flink = pData->DisplayDeviceList;
-    pData->DisplayDeviceList = newEntry;
+    Device->Resolutions = HeapAlloc(GetProcessHeap(), 0, Device->SettingsCount * sizeof(*Device->Resolutions));
+    if (Device->Resolutions == NULL)
+        return FALSE;
+
+    for (Entry = Device->Settings; Entry != NULL; Entry = Entry->Flink)
+    {
+        if (Entry->Blink != NULL && SameResolution(Entry, Entry->Blink))
+            continue;
+
+        Device->Resolutions[Count].dmPelsWidth = Entry->dmPelsWidth;
+        Device->Resolutions[Count].dmPelsHeight = Entry->dmPelsHeight;
+        Count++;
+    }
+
+    Device->ResolutionsCount = Count;
     return TRUE;
+}
 
-ByeBye:
-    if (newEntry != NULL)
-    {
-        if (newEntry->Settings != NULL)
-        {
-            Current = newEntry->Settings;
-            while (Current != NULL)
-            {
-                PSETTINGS_ENTRY Next = Current->Flink;
-                HeapFree(GetProcessHeap(), 0, Current);
-                Current = Next;
-            }
-        }
-        if (newEntry->Resolutions != NULL)
-            HeapFree(GetProcessHeap(), 0, newEntry->Resolutions);
-        HeapFree(GetProcessHeap(), 0, newEntry);
-    }
-    if (description != NULL)
-        HeapFree(GetProcessHeap(), 0, description);
-    if (name != NULL)
-        HeapFree(GetProcessHeap(), 0, name);
-    if (key != NULL)
-        HeapFree(GetProcessHeap(), 0, key);
-    return FALSE;
+static PWSTR
+CopyText(_In_ PCWSTR Text)
+{
+    SIZE_T Size = (wcslen(Text) + 1) * sizeof(WCHAR);
+    PWSTR Copy = HeapAlloc(GetProcessHeap(), 0, Size);
+
+    if (Copy != NULL)
+        memcpy(Copy, Text, Size);
+
+    return Copy;
 }
 
 static VOID
-OnDisplayDeviceChanged(IN HWND hwndDlg, IN PSETTINGS_DATA pData, IN PDISPLAY_DEVICE_ENTRY pDeviceEntry)
+FreeDevice(_In_ PDISPLAY_DEVICE_ENTRY Device)
 {
-    PSETTINGS_ENTRY Current;
-    DWORD index;
+    PSETTINGS_ENTRY Entry, Next;
 
-    pData->CurrentDisplayDevice = pDeviceEntry; /* Update variable */
-
-    /* Fill color depths combo box */
-    SendDlgItemMessage(hwndDlg, IDC_SETTINGS_BPP, CB_RESETCONTENT, 0, 0);
-    for (Current = pDeviceEntry->Settings; Current != NULL; Current = Current->Flink)
+    for (Entry = Device->Settings; Entry != NULL; Entry = Next)
     {
-        TCHAR Buffer[64];
-        if (LoadString(hApplet, (2900 + Current->dmBitsPerPel), Buffer, _countof(Buffer)))
-        {
-            index = (DWORD)SendDlgItemMessage(hwndDlg, IDC_SETTINGS_BPP, CB_FINDSTRINGEXACT, (WPARAM)-1, (LPARAM)Buffer);
-            if (index == (DWORD)CB_ERR)
-            {
-                index = (DWORD)SendDlgItemMessage(hwndDlg, IDC_SETTINGS_BPP, CB_ADDSTRING, 0, (LPARAM)Buffer);
-                SendDlgItemMessage(hwndDlg, IDC_SETTINGS_BPP, CB_SETITEMDATA, index, Current->dmBitsPerPel);
-            }
-        }
+        Next = Entry->Flink;
+        HeapFree(GetProcessHeap(), 0, Entry);
     }
 
-    /* Fill device description */
-    SendDlgItemMessage(hwndDlg, IDC_SETTINGS_DEVICE, WM_SETTEXT, 0, (LPARAM)pDeviceEntry->DeviceDescription);
+    HeapFree(GetProcessHeap(), 0, Device->Resolutions);
+    HeapFree(GetProcessHeap(), 0, Device->DeviceDescription);
+    HeapFree(GetProcessHeap(), 0, Device->DeviceName);
+    HeapFree(GetProcessHeap(), 0, Device->DeviceKey);
+    HeapFree(GetProcessHeap(), 0, Device->DeviceID);
+    HeapFree(GetProcessHeap(), 0, Device);
+}
 
-    /* Fill resolutions slider */
-    SendDlgItemMessage(hwndDlg, IDC_SETTINGS_RESOLUTION, TBM_CLEARTICS, TRUE, 0);
-    SendDlgItemMessage(hwndDlg, IDC_SETTINGS_RESOLUTION, TBM_SETRANGE, TRUE, MAKELONG(0, pDeviceEntry->ResolutionsCount - 1));
+static PDISPLAY_DEVICE_ENTRY
+CreateDevice(_In_ const DISPLAY_DEVICEW *Info)
+{
+    PDISPLAY_DEVICE_ENTRY Device;
 
-    UpdateDisplay(hwndDlg, pData, TRUE);
+    Device = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Device));
+    if (Device == NULL)
+        return NULL;
+
+    Device->DeviceStateFlags = Info->StateFlags;
+    Device->DeviceDescription = CopyText(Info->DeviceString);
+    Device->DeviceName = CopyText(Info->DeviceName);
+    Device->DeviceKey = CopyText(Info->DeviceKey);
+    Device->DeviceID = CopyText(Info->DeviceID);
+
+    if (Device->DeviceDescription != NULL && Device->DeviceName != NULL &&
+        Device->DeviceKey != NULL && Device->DeviceID != NULL &&
+        ReadModes(Device) && ReadResolutions(Device))
+    {
+        return Device;
+    }
+
+    FreeDevice(Device);
+    return NULL;
+}
+
+static DWORD
+CreateDevices(_Inout_ PSETTINGS_PAGE Page)
+{
+    PDISPLAY_DEVICE_ENTRY Device;
+    DISPLAY_DEVICEW Info;
+    DWORD Index, Count = 0;
+
+    Info.cb = sizeof(Info);
+    for (Index = 0; EnumDisplayDevicesW(NULL, Index, &Info, EDD_GET_DEVICE_INTERFACE_NAME); Index++)
+    {
+        if (!(Info.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP))
+            continue;
+
+        Device = CreateDevice(&Info);
+        if (Device == NULL)
+            continue;
+
+        Device->Flink = Page->Devices;
+        Page->Devices = Device;
+        Count++;
+    }
+
+    return Count;
 }
 
 static VOID
-SettingsOnInitDialog(IN HWND hwndDlg)
+ShowMode(_In_ HWND Dialog, _In_ PSETTINGS_PAGE Page, _In_ BOOL MoveSlider)
 {
-    BITMAP bitmap;
-    DWORD Result = 0;
-    DWORD iDevNum = 0;
-    DWORD i;
-    DISPLAY_DEVICE displayDevice;
-    PSETTINGS_DATA pData;
+    PDISPLAY_DEVICE_ENTRY Device = Page->Device;
+    PSETTINGS_ENTRY Mode = Device->CurrentSettings;
+    HWND Monitors = GetDlgItem(Dialog, IDC_SETTINGS_MONSEL);
+    WCHAR Format[64], Text[64];
+    MONSL_MONINFO Monitor;
+    DWORD Position;
+    INT Index;
 
-    pData = HeapAlloc(GetProcessHeap(), 0, sizeof(SETTINGS_DATA));
-    if (pData == NULL)
+    if (LoadStringW(hApplet, IDS_PIXEL, Format, _countof(Format)) &&
+        SUCCEEDED(StringCchPrintfW(Text, _countof(Text), Format, Mode->dmPelsWidth, Mode->dmPelsHeight)))
+    {
+        SendDlgItemMessageW(Dialog, IDC_SETTINGS_RESOLUTION_TEXT, WM_SETTEXT, 0, (LPARAM)Text);
+    }
+
+    for (Position = 0; MoveSlider && Position < Device->ResolutionsCount; Position++)
+    {
+        if (Device->Resolutions[Position].dmPelsWidth == Mode->dmPelsWidth &&
+            Device->Resolutions[Position].dmPelsHeight == Mode->dmPelsHeight)
+        {
+            SendDlgItemMessageW(Dialog, IDC_SETTINGS_RESOLUTION, TBM_SETPOS, TRUE, Position);
+            break;
+        }
+    }
+
+    if (LoadStringW(hApplet, IDS_COLOR_BASE + Mode->dmBitsPerPel, Text, _countof(Text)))
+        SendDlgItemMessageW(Dialog, IDC_SETTINGS_BPP, CB_SELECTSTRING, (WPARAM)-1, (LPARAM)Text);
+
+    Index = (INT)SendMessageW(Monitors, MSLM_GETCURSEL, 0, 0);
+    if (Index >= 0 && SendMessageW(Monitors, MSLM_GETMONITORINFO, Index, (LPARAM)&Monitor))
+    {
+        Monitor.Size.cx = Mode->dmPelsWidth;
+        Monitor.Size.cy = Mode->dmPelsHeight;
+        SendMessageW(Monitors, MSLM_SETMONITORINFO, Index, (LPARAM)&Monitor);
+    }
+}
+
+static VOID
+SelectMode(_In_ HWND Dialog, _In_ PSETTINGS_PAGE Page, _In_ PSETTINGS_ENTRY Mode, _In_ BOOL MoveSlider)
+{
+    Page->Device->CurrentSettings = Mode;
+    ShowMode(Dialog, Page, MoveSlider);
+}
+
+static VOID
+SelectDevice(_In_ HWND Dialog, _Inout_ PSETTINGS_PAGE Page, _In_ PDISPLAY_DEVICE_ENTRY Device)
+{
+    PSETTINGS_ENTRY Entry;
+    WCHAR Text[64];
+    LRESULT Item;
+
+    Page->Device = Device;
+
+    SendDlgItemMessageW(Dialog, IDC_SETTINGS_BPP, CB_RESETCONTENT, 0, 0);
+    for (Entry = Device->Settings; Entry != NULL; Entry = Entry->Flink)
+    {
+        if (!LoadStringW(hApplet, IDS_COLOR_BASE + Entry->dmBitsPerPel, Text, _countof(Text)))
+            continue;
+
+        if (SendDlgItemMessageW(Dialog, IDC_SETTINGS_BPP, CB_FINDSTRINGEXACT, (WPARAM)-1, (LPARAM)Text) != CB_ERR)
+            continue;
+
+        Item = SendDlgItemMessageW(Dialog, IDC_SETTINGS_BPP, CB_ADDSTRING, 0, (LPARAM)Text);
+        if (Item >= 0)
+            SendDlgItemMessageW(Dialog, IDC_SETTINGS_BPP, CB_SETITEMDATA, Item, Entry->dmBitsPerPel);
+    }
+
+    SendDlgItemMessageW(Dialog, IDC_SETTINGS_DEVICE, WM_SETTEXT, 0, (LPARAM)Device->DeviceDescription);
+    SendDlgItemMessageW(Dialog, IDC_SETTINGS_RESOLUTION, TBM_CLEARTICS, TRUE, 0);
+    SendDlgItemMessageW(Dialog, IDC_SETTINGS_RESOLUTION, TBM_SETRANGE, TRUE,
+                        MAKELONG(0, Device->ResolutionsCount - 1));
+
+    ShowMode(Dialog, Page, TRUE);
+}
+
+static VOID
+ShowMonitors(_In_ HWND Dialog, _In_ PSETTINGS_PAGE Page, _In_ DWORD Count)
+{
+    PDISPLAY_DEVICE_ENTRY Device;
+    PMONSL_MONINFO Monitors;
+    DWORD Index = 0;
+
+    Monitors = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Count * sizeof(*Monitors));
+    if (Monitors == NULL)
         return;
 
-    SetWindowLongPtr(hwndDlg, DWLP_USER, (LONG_PTR)pData);
-
-    /* Get video cards list */
-    pData->DisplayDeviceList = NULL;
-    displayDevice.cb = sizeof(displayDevice);
-    while (EnumDisplayDevices(NULL, iDevNum, &displayDevice, EDD_GET_DEVICE_INTERFACE_NAME))
+    for (Device = Page->Devices; Device != NULL && Index < Count; Device = Device->Flink)
     {
-        if ((displayDevice.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) != 0)
+        /* FIXME: The monitors are drawn side by side, not where they are on the desktop */
+        Monitors[Index].Position.x = 1280 * Index;
+        Monitors[Index].Size.cx = Device->CurrentSettings->dmPelsWidth;
+        Monitors[Index].Size.cy = Device->CurrentSettings->dmPelsHeight;
+        Index++;
+    }
+
+    SendDlgItemMessageW(Dialog, IDC_SETTINGS_MONSEL, MSLM_SETMONITORSINFO, Index, (LPARAM)Monitors);
+    HeapFree(GetProcessHeap(), 0, Monitors);
+}
+
+static VOID
+LoadSpectrum(_Inout_ PSETTINGS_PAGE Page)
+{
+    PSPECTRUM Spectrum;
+    BITMAP Info;
+    INT Index;
+
+    for (Index = 0; Index < NUM_SPECTRUM_BITMAPS; Index++)
+    {
+        Spectrum = &Page->Spectrum[Index];
+        Spectrum->Bitmap = LoadImageW(hApplet, MAKEINTRESOURCEW(IDB_SPECTRUM_4 + Index),
+                                      IMAGE_BITMAP, 0, 0, LR_DEFAULTCOLOR);
+        if (Spectrum->Bitmap != NULL && GetObjectW(Spectrum->Bitmap, sizeof(Info), &Info) != 0)
         {
-            if (AddDisplayDevice(pData, &displayDevice))
-                Result++;
-        }
-        iDevNum++;
-    }
-
-    if (Result == 0)
-    {
-        /* No adapter found */
-        EnableWindow(GetDlgItem(hwndDlg, IDC_SETTINGS_BPP), FALSE);
-        EnableWindow(GetDlgItem(hwndDlg, IDC_SETTINGS_RESOLUTION), FALSE);
-        EnableWindow(GetDlgItem(hwndDlg, IDC_SETTINGS_RESOLUTION_TEXT), FALSE);
-        EnableWindow(GetDlgItem(hwndDlg, IDC_SETTINGS_ADVANCED), FALSE);
-        ShowWindow(GetDlgItem(hwndDlg, IDC_SETTINGS_SPECTRUM), SW_HIDE);
-
-        /* Do not initialize the color spectrum bitmaps */
-        memset(pData->hSpectrumBitmaps, 0, sizeof(pData->hSpectrumBitmaps));
-        return;
-    }
-    else if (Result == 1)
-    {
-        MONSL_MONINFO monitors;
-
-        /* Single video adapter */
-        OnDisplayDeviceChanged(hwndDlg, pData, pData->DisplayDeviceList);
-
-        ShowWindow(GetDlgItem(hwndDlg, IDC_SETTINGS_MONTEXT), SW_HIDE);
-        ShowWindow(GetDlgItem(hwndDlg, IDC_SETTINGS_MONSEL), SW_HIDE);
-
-        monitors.Position.x = monitors.Position.y = 0;
-        monitors.Size.cx = pData->CurrentDisplayDevice->CurrentSettings->dmPelsWidth;
-        monitors.Size.cy = pData->CurrentDisplayDevice->CurrentSettings->dmPelsHeight;
-        monitors.Flags = 0;
-        SendDlgItemMessage(hwndDlg,
-                   IDC_SETTINGS_MONSEL,
-                   MSLM_SETMONITORSINFO,
-                   1,
-                   (LPARAM)&monitors);
-    }
-    else /* FIXME: Incomplete! */
-    {
-        PMONSL_MONINFO pMonitors;
-        DWORD i;
-
-        OnDisplayDeviceChanged(hwndDlg, pData, pData->DisplayDeviceList);
-
-        ShowWindow(GetDlgItem(hwndDlg, IDC_RESOLUTION_PREVIEW), SW_HIDE);
-
-        pMonitors = (PMONSL_MONINFO)HeapAlloc(GetProcessHeap(), 0, sizeof(MONSL_MONINFO) * Result);
-        if (pMonitors)
-        {
-            DWORD hack = 1280;
-            for (i = 0; i < Result; i++)
-            {
-                pMonitors[i].Position.x = hack * i;
-                pMonitors[i].Position.y = 0;
-                pMonitors[i].Size.cx = pData->DisplayDeviceList->CurrentSettings->dmPelsWidth;
-                pMonitors[i].Size.cy = pData->DisplayDeviceList->CurrentSettings->dmPelsHeight;
-                pMonitors[i].Flags = 0;
-            }
-
-            SendDlgItemMessage(hwndDlg,
-                       IDC_SETTINGS_MONSEL,
-                       MSLM_SETMONITORSINFO,
-                       Result,
-                       (LPARAM)pMonitors);
-
-            HeapFree(GetProcessHeap(), 0, pMonitors);
-        }
-    }
-
-    /* Initialize the color spectrum bitmaps */
-    for (i = 0; i < NUM_SPECTRUM_BITMAPS; i++)
-    {
-        pData->hSpectrumBitmaps[i] = LoadImageW(hApplet, MAKEINTRESOURCEW(IDB_SPECTRUM_4 + i), IMAGE_BITMAP, 0, 0, LR_DEFAULTCOLOR);
-
-        if (pData->hSpectrumBitmaps[i] != NULL)
-        {
-            if (GetObjectW(pData->hSpectrumBitmaps[i], sizeof(BITMAP), &bitmap) != 0)
-            {
-                pData->cxSource[i] = bitmap.bmWidth;
-                pData->cySource[i] = bitmap.bmHeight;
-            }
-            else
-            {
-                pData->cxSource[i] = 0;
-                pData->cySource[i] = 0;
-            }
+            Spectrum->Width = Info.bmWidth;
+            Spectrum->Height = Info.bmHeight;
         }
     }
 }
 
 static VOID
-ShowResolutionPreview(IN LPDRAWITEMSTRUCT draw, IN PSETTINGS_DATA pData)
+DisablePage(_In_ HWND Dialog)
 {
-    HBRUSH hBrush;
-    HDC hDC;
-    HGDIOBJ hOldObj;
-    RECT rcItem = {
-        MONITOR_LEFT,
-        MONITOR_TOP,
-        MONITOR_RIGHT,
-        MONITOR_BOTTOM
-    };
+    EnableWindow(GetDlgItem(Dialog, IDC_SETTINGS_BPP), FALSE);
+    EnableWindow(GetDlgItem(Dialog, IDC_SETTINGS_RESOLUTION), FALSE);
+    EnableWindow(GetDlgItem(Dialog, IDC_SETTINGS_RESOLUTION_TEXT), FALSE);
+    EnableWindow(GetDlgItem(Dialog, IDC_SETTINGS_ADVANCED), FALSE);
+    ShowWindow(GetDlgItem(Dialog, IDC_SETTINGS_SPECTRUM), SW_HIDE);
+}
 
-    hDC = CreateCompatibleDC(draw->hDC);
-    hOldObj = SelectObject(hDC, g_GlobalData.hMonitorBitmap);
+static VOID
+InitializePage(_In_ HWND Dialog)
+{
+    PSETTINGS_PAGE Page;
+    DWORD Count = 0;
 
-    /* FIXME: Draw resolution preview bitmap inside monitor. */
-    hBrush = CreateSolidBrush(g_GlobalData.desktop_color);
-    FillRect(hDC, &rcItem, hBrush);
-    DeleteObject(hBrush);
+    Page = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Page));
+    SetWindowLongPtrW(Dialog, DWLP_USER, (LONG_PTR)Page);
 
-    GdiTransparentBlt(draw->hDC,
-                      draw->rcItem.left, draw->rcItem.top,
-                      draw->rcItem.right - draw->rcItem.left + 1,
-                      draw->rcItem.bottom - draw->rcItem.top + 1,
-                      hDC,
-                      0, 0,
-                      g_GlobalData.bmMonWidth, g_GlobalData.bmMonHeight,
+    if (Page != NULL)
+        Count = CreateDevices(Page);
+
+    if (Count == 0)
+    {
+        DisablePage(Dialog);
+        return;
+    }
+
+    SelectDevice(Dialog, Page, Page->Devices);
+
+    if (Count == 1)
+    {
+        ShowWindow(GetDlgItem(Dialog, IDC_SETTINGS_MONTEXT), SW_HIDE);
+        ShowWindow(GetDlgItem(Dialog, IDC_SETTINGS_MONSEL), SW_HIDE);
+    }
+    else
+    {
+        ShowWindow(GetDlgItem(Dialog, IDC_RESOLUTION_PREVIEW), SW_HIDE);
+    }
+
+    ShowMonitors(Dialog, Page, Count);
+    LoadSpectrum(Page);
+}
+
+static VOID
+DestroyPage(_In_ HWND Dialog, _In_ PSETTINGS_PAGE Page)
+{
+    PDISPLAY_DEVICE_ENTRY Device, Next;
+    INT Index;
+
+    SetWindowLongPtrW(Dialog, DWLP_USER, 0);
+
+    for (Device = Page->Devices; Device != NULL; Device = Next)
+    {
+        Next = Device->Flink;
+        FreeDevice(Device);
+    }
+
+    for (Index = 0; Index < NUM_SPECTRUM_BITMAPS; Index++)
+    {
+        if (Page->Spectrum[Index].Bitmap != NULL)
+            DeleteObject(Page->Spectrum[Index].Bitmap);
+    }
+
+    HeapFree(GetProcessHeap(), 0, Page);
+}
+
+static VOID
+DrawPreview(_In_ const DRAWITEMSTRUCT *Draw)
+{
+    RECT Screen = { MONITOR_LEFT, MONITOR_TOP, MONITOR_RIGHT, MONITOR_BOTTOM };
+    HGDIOBJ Previous;
+    HBRUSH Brush;
+    HDC Memory;
+
+    Memory = CreateCompatibleDC(Draw->hDC);
+    if (Memory == NULL)
+        return;
+
+    Previous = SelectObject(Memory, g_GlobalData.hMonitorBitmap);
+
+    /* TODO: Draw the desktop in its resolution inside the monitor */
+    Brush = CreateSolidBrush(g_GlobalData.desktop_color);
+    if (Brush != NULL)
+    {
+        FillRect(Memory, &Screen, Brush);
+        DeleteObject(Brush);
+    }
+
+    GdiTransparentBlt(Draw->hDC,
+                      Draw->rcItem.left,
+                      Draw->rcItem.top,
+                      Draw->rcItem.right - Draw->rcItem.left + 1,
+                      Draw->rcItem.bottom - Draw->rcItem.top + 1,
+                      Memory,
+                      0,
+                      0,
+                      g_GlobalData.bmMonWidth,
+                      g_GlobalData.bmMonHeight,
                       MONITOR_ALPHA);
 
-    SelectObject(hDC, hOldObj);
-    DeleteDC(hDC);
-}
-
-/* Get the ID for SETTINGS_DATA::hSpectrumBitmaps */
-static VOID
-ShowColorSpectrum(IN HDC hDC, IN LPRECT client, IN DWORD BitsPerPel, IN PSETTINGS_DATA pData)
-{
-    HDC hdcMem;
-    INT iBitmap;
-
-    hdcMem = CreateCompatibleDC(hDC);
-
-    if (!hdcMem)
-        return;
-
-    switch(BitsPerPel)
-    {
-        case 4:  iBitmap = 0; break;
-        case 8:  iBitmap = 1; break;
-        default: iBitmap = 2;
-    }
-
-    if (SelectObject(hdcMem, pData->hSpectrumBitmaps[iBitmap]))
-    {
-        StretchBlt(hDC,
-               client->left, client->top,
-               client->right - client->left,
-               client->bottom - client->top,
-               hdcMem, 0, 0,
-               pData->cxSource[iBitmap],
-               pData->cySource[iBitmap], SRCCOPY);
-    }
-
-    DeleteDC(hdcMem);
+    SelectObject(Memory, Previous);
+    DeleteDC(Memory);
 }
 
 static VOID
-OnBPPChanged(IN HWND hwndDlg, IN PSETTINGS_DATA pData)
+DrawSpectrum(_In_ HDC Target, _In_ const RECT *Area, _In_ DWORD BitsPerPel, _In_ PSETTINGS_PAGE Page)
 {
-    /* If new BPP is not compatible with resolution:
-     * 1) try to find the nearest smaller matching resolution
-     * 2) otherwise, get the nearest bigger resolution
-     */
-    PSETTINGS_ENTRY Current;
-    DWORD dmNewBitsPerPel;
-    DWORD index;
-    HDC hSpectrumDC;
-    HWND hSpectrumControl;
-    RECT client;
+    PSPECTRUM Spectrum = &Page->Spectrum[BitsPerPel == 4 ? 0 : (BitsPerPel == 8 ? 1 : 2)];
+    HGDIOBJ Previous;
+    HDC Memory;
 
-    index = (DWORD)SendDlgItemMessage(hwndDlg, IDC_SETTINGS_BPP, CB_GETCURSEL, 0, 0);
-    dmNewBitsPerPel = (DWORD)SendDlgItemMessage(hwndDlg, IDC_SETTINGS_BPP, CB_GETITEMDATA, index, 0);
-
-    /* Show a new spectrum bitmap */
-    hSpectrumControl = GetDlgItem(hwndDlg, IDC_SETTINGS_SPECTRUM);
-    hSpectrumDC = GetDC(hSpectrumControl);
-    if (hSpectrumDC == NULL)
+    if (Spectrum->Bitmap == NULL)
         return;
 
-    GetClientRect(hSpectrumControl, &client);
-    ShowColorSpectrum(hSpectrumDC, &client, dmNewBitsPerPel, pData);
-    ReleaseDC(hSpectrumControl, hSpectrumDC);
-
-    /* Find if new parameters are valid */
-    Current = pData->CurrentDisplayDevice->CurrentSettings;
-    if (dmNewBitsPerPel == Current->dmBitsPerPel)
-    {
-        /* No change */
+    Memory = CreateCompatibleDC(Target);
+    if (Memory == NULL)
         return;
+
+    Previous = SelectObject(Memory, Spectrum->Bitmap);
+    if (Previous != NULL)
+    {
+        StretchBlt(Target,
+                   Area->left,
+                   Area->top,
+                   Area->right - Area->left,
+                   Area->bottom - Area->top,
+                   Memory,
+                   0,
+                   0,
+                   Spectrum->Width,
+                   Spectrum->Height,
+                   SRCCOPY);
+        SelectObject(Memory, Previous);
     }
 
-    PropSheet_Changed(GetParent(hwndDlg), hwndDlg);
+    DeleteDC(Memory);
+}
 
-    if (dmNewBitsPerPel < Current->dmBitsPerPel)
+static PSETTINGS_ENTRY
+FindMode(_In_ PSETTINGS_ENTRY Start, _In_ BOOL Bigger, _In_ const SETTINGS_ENTRY *Wanted)
+{
+    PSETTINGS_ENTRY Entry;
+
+    for (Entry = Start; Entry != NULL; Entry = Bigger ? Entry->Flink : Entry->Blink)
     {
-        Current = Current->Blink;
-        while (Current != NULL)
+        if ((Wanted->dmPelsWidth == 0 || SameResolution(Entry, Wanted)) &&
+            (Wanted->dmBitsPerPel == 0 || Entry->dmBitsPerPel == Wanted->dmBitsPerPel))
         {
-            if (Current->dmBitsPerPel == dmNewBitsPerPel
-             && Current->dmPelsHeight == pData->CurrentDisplayDevice->CurrentSettings->dmPelsHeight
-             && Current->dmPelsWidth == pData->CurrentDisplayDevice->CurrentSettings->dmPelsWidth)
-            {
-                pData->CurrentDisplayDevice->CurrentSettings = Current;
-                UpdateDisplay(hwndDlg, pData, TRUE);
-                return;
-            }
-            Current = Current->Blink;
+            break;
         }
     }
-    else
-    {
-        Current = Current->Flink;
-        while (Current != NULL)
-        {
-            if (Current->dmBitsPerPel == dmNewBitsPerPel
-             && Current->dmPelsHeight == pData->CurrentDisplayDevice->CurrentSettings->dmPelsHeight
-             && Current->dmPelsWidth == pData->CurrentDisplayDevice->CurrentSettings->dmPelsWidth)
-            {
-                pData->CurrentDisplayDevice->CurrentSettings = Current;
-                UpdateDisplay(hwndDlg, pData, TRUE);
-                return;
-            }
-            Current = Current->Flink;
-        }
-    }
 
-    /* Search smaller resolution compatible with current color depth */
-    Current = pData->CurrentDisplayDevice->CurrentSettings->Blink;
-    while (Current != NULL)
-    {
-        if (Current->dmBitsPerPel == dmNewBitsPerPel)
-        {
-            pData->CurrentDisplayDevice->CurrentSettings = Current;
-            UpdateDisplay(hwndDlg, pData, TRUE);
-            return;
-        }
-        Current = Current->Blink;
-    }
-
-    /* Search bigger resolution compatible with current color depth */
-    Current = pData->CurrentDisplayDevice->CurrentSettings->Flink;
-    while (Current != NULL)
-    {
-        if (Current->dmBitsPerPel == dmNewBitsPerPel)
-        {
-            pData->CurrentDisplayDevice->CurrentSettings = Current;
-            UpdateDisplay(hwndDlg, pData, TRUE);
-            return;
-        }
-        Current = Current->Flink;
-    }
-
-    /* We shouldn't go there */
+    return Entry;
 }
 
 static VOID
-OnResolutionChanged(IN HWND hwndDlg, IN PSETTINGS_DATA pData, IN DWORD NewPosition,
-                    IN BOOL bUpdateThumb)
+ChangeColorDepth(_In_ HWND Dialog, _In_ PSETTINGS_PAGE Page)
 {
-    /* If new resolution is not compatible with color depth:
-     * 1) try to find the nearest bigger matching color depth
-     * 2) otherwise, get the nearest smaller color depth
-     */
-    PSETTINGS_ENTRY Current;
-    DWORD dmNewPelsHeight = pData->CurrentDisplayDevice->Resolutions[NewPosition].dmPelsHeight;
-    DWORD dmNewPelsWidth = pData->CurrentDisplayDevice->Resolutions[NewPosition].dmPelsWidth;
-    DWORD dmBitsPerPel;
-    DWORD dmDisplayFrequency;
+    PSETTINGS_ENTRY Current = Page->Device->CurrentSettings, Found;
+    HWND Control = GetDlgItem(Dialog, IDC_SETTINGS_SPECTRUM);
+    SETTINGS_ENTRY Wanted = *Current;
+    LRESULT Item;
+    RECT Area;
+    HDC Dc;
 
-    /* Find if new parameters are valid */
-    Current = pData->CurrentDisplayDevice->CurrentSettings;
-    if (dmNewPelsHeight == Current->dmPelsHeight && dmNewPelsWidth == Current->dmPelsWidth)
-    {
-        /* No change */
+    Item = SendDlgItemMessageW(Dialog, IDC_SETTINGS_BPP, CB_GETCURSEL, 0, 0);
+    if (Item == CB_ERR)
         return;
-    }
 
-    PropSheet_Changed(GetParent(hwndDlg), hwndDlg);
-    InvalidateRect(GetDlgItem(hwndDlg, IDC_RESOLUTION_PREVIEW), NULL, TRUE);
+    Wanted.dmBitsPerPel = (DWORD)SendDlgItemMessageW(Dialog, IDC_SETTINGS_BPP, CB_GETITEMDATA, Item, 0);
 
-    dmBitsPerPel = Current->dmBitsPerPel;
-    dmDisplayFrequency = Current->dmDisplayFrequency;
-
-    if (CompareSettings(Current, dmNewPelsWidth,
-                        dmNewPelsHeight, dmBitsPerPel,
-                        dmDisplayFrequency) < 0)
+    Dc = GetDC(Control);
+    if (Dc != NULL)
     {
-        Current = Current->Blink;
-        while (Current != NULL)
-        {
-            if (Current->dmPelsHeight == dmNewPelsHeight
-             && Current->dmPelsWidth  == dmNewPelsWidth
-             && Current->dmBitsPerPel == dmBitsPerPel)
-            {
-                pData->CurrentDisplayDevice->CurrentSettings = Current;
-                UpdateDisplay(hwndDlg, pData, bUpdateThumb);
-                return;
-            }
-            Current = Current->Blink;
-        }
-    }
-    else
-    {
-        Current = Current->Flink;
-        while (Current != NULL)
-        {
-            if (Current->dmPelsHeight == dmNewPelsHeight
-             && Current->dmPelsWidth  == dmNewPelsWidth
-             && Current->dmBitsPerPel == dmBitsPerPel)
-            {
-                pData->CurrentDisplayDevice->CurrentSettings = Current;
-                UpdateDisplay(hwndDlg, pData, bUpdateThumb);
-                return;
-            }
-            Current = Current->Flink;
-        }
+        GetClientRect(Control, &Area);
+        DrawSpectrum(Dc, &Area, Wanted.dmBitsPerPel, Page);
+        ReleaseDC(Control, Dc);
     }
 
-    /* Search bigger color depth compatible with current resolution */
-    Current = pData->CurrentDisplayDevice->CurrentSettings->Flink;
-    while (Current != NULL)
-    {
-        if (dmNewPelsHeight == Current->dmPelsHeight && dmNewPelsWidth == Current->dmPelsWidth)
-        {
-            pData->CurrentDisplayDevice->CurrentSettings = Current;
-            UpdateDisplay(hwndDlg, pData, bUpdateThumb);
-            return;
-        }
-        Current = Current->Flink;
-    }
+    if (Wanted.dmBitsPerPel == Current->dmBitsPerPel)
+        return;
 
-    /* Search smaller color depth compatible with current resolution */
-    Current = pData->CurrentDisplayDevice->CurrentSettings->Blink;
-    while (Current != NULL)
-    {
-        if (dmNewPelsHeight == Current->dmPelsHeight && dmNewPelsWidth == Current->dmPelsWidth)
-        {
-            pData->CurrentDisplayDevice->CurrentSettings = Current;
-            UpdateDisplay(hwndDlg, pData, bUpdateThumb);
-            return;
-        }
-        Current = Current->Blink;
-    }
+    PropSheet_Changed(GetParent(Dialog), Dialog);
 
-    /* We shouldn't go there */
+    Found = FindMode(Current, FALSE, &Wanted);
+    if (Found == NULL)
+        Found = FindMode(Current, TRUE, &Wanted);
+
+    Wanted.dmPelsWidth = 0;
+    if (Found == NULL)
+        Found = FindMode(Current, FALSE, &Wanted);
+    if (Found == NULL)
+        Found = FindMode(Current, TRUE, &Wanted);
+
+    if (Found != NULL)
+        SelectMode(Dialog, Page, Found, TRUE);
 }
 
-/* Property sheet page callback */
+static VOID
+ChangeResolution(_In_ HWND Dialog, _In_ PSETTINGS_PAGE Page, _In_ DWORD Position, _In_ BOOL MoveSlider)
+{
+    PDISPLAY_DEVICE_ENTRY Device = Page->Device;
+    PSETTINGS_ENTRY Current = Device->CurrentSettings, Found;
+    SETTINGS_ENTRY Wanted = *Current;
+
+    if (Position >= Device->ResolutionsCount)
+        return;
+
+    Wanted.dmPelsWidth = Device->Resolutions[Position].dmPelsWidth;
+    Wanted.dmPelsHeight = Device->Resolutions[Position].dmPelsHeight;
+    if (SameResolution(&Wanted, Current))
+        return;
+
+    PropSheet_Changed(GetParent(Dialog), Dialog);
+    InvalidateRect(GetDlgItem(Dialog, IDC_RESOLUTION_PREVIEW), NULL, TRUE);
+
+    Found = FindMode(Current, FALSE, &Wanted);
+    if (Found == NULL)
+        Found = FindMode(Current, TRUE, &Wanted);
+
+    Wanted.dmBitsPerPel = 0;
+    if (Found == NULL)
+        Found = FindMode(Current, TRUE, &Wanted);
+    if (Found == NULL)
+        Found = FindMode(Current, FALSE, &Wanted);
+
+    if (Found != NULL)
+        SelectMode(Dialog, Page, Found, MoveSlider);
+}
+
+static PSETTINGS_ENTRY
+FindNearestMode(_In_ PDISPLAY_DEVICE_ENTRY Device)
+{
+    const SETTINGS_ENTRY *Wanted = &Device->InitialSettings;
+    PSETTINGS_ENTRY Entry, Nearest = Device->CurrentSettings;
+    LONGLONG Distance, Smallest = MAXLONGLONG;
+
+    for (Entry = Device->Settings; Entry != NULL; Entry = Entry->Flink)
+    {
+        Distance = labs((LONG)Entry->dmPelsWidth - (LONG)Wanted->dmPelsWidth);
+        Distance += labs((LONG)Entry->dmPelsHeight - (LONG)Wanted->dmPelsHeight);
+        Distance += (LONGLONG)labs((LONG)Entry->dmBitsPerPel - (LONG)Wanted->dmBitsPerPel) << 20;
+        if (Distance < Smallest)
+        {
+            Smallest = Distance;
+            Nearest = Entry;
+        }
+    }
+
+    return Nearest;
+}
+
 UINT CALLBACK
 SettingsPageCallbackProc(HWND hwnd, UINT uMsg, LPPROPSHEETPAGE ppsp)
 {
-    UINT Ret = 0;
+    HINSTANCE Module = hApplet;
 
-    switch (uMsg)
-    {
-        case PSPCB_CREATE:
-            Ret = RegisterMonitorSelectionControl(hApplet);
-            break;
+    UNREFERENCED_PARAMETER(hwnd);
+    UNREFERENCED_PARAMETER(ppsp);
 
-        case PSPCB_RELEASE:
-            UnregisterMonitorSelectionControl(hApplet);
-            break;
-    }
+    /* The control lives as long as the page */
+    if (uMsg == PSPCB_CREATE)
+        return RegisterMonitorSelectionControl(Module);
 
-    return Ret;
+    if (uMsg == PSPCB_RELEASE)
+        UnregisterMonitorSelectionControl(Module);
+
+    return 0;
+}
+
+static VOID
+ShowSecondsLeft(_In_ HWND Dialog, _In_ PCONFIRMATION Confirmation)
+{
+    WCHAR Text[256];
+
+    if (SUCCEEDED(StringCchPrintfW(Text, _countof(Text), Confirmation->Format, Confirmation->SecondsLeft)))
+        SetDlgItemTextW(Dialog, IDC_TIMEOUTTEXT, Text);
 }
 
 static INT_PTR CALLBACK
-ConfirmDlgProc(IN HWND hwndDlg, IN UINT uMsg, IN WPARAM wParam, IN LPARAM lParam)
+ConfirmDialogProc(HWND Dialog, UINT Message, WPARAM First, LPARAM Second)
 {
-    PTIMEOUTDATA pData;
+    PCONFIRMATION Confirmation = (PCONFIRMATION)GetWindowLongPtrW(Dialog, DWLP_USER);
 
-    pData = (PTIMEOUTDATA)GetWindowLongPtr(hwndDlg, DWLP_USER);
-
-    switch(uMsg)
+    switch (Message)
     {
         case WM_INITDIALOG:
-            /* Allocate the local dialog data */
-            pData = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(TIMEOUTDATA));
-            if (pData == NULL)
-                return FALSE;
-
-            /* Link the dialog data to the dialog */
-            SetWindowLongPtr(hwndDlg, DWLP_USER, (LONG_PTR)pData);
-
-            /* Timeout in seconds */
-            pData->nTimeout = 15;
-
-            /* Load the raw timeout string */
-            LoadString(hApplet, IDS_TIMEOUTTEXT, pData->szRawBuffer, _countof(pData->szRawBuffer));
-
-            /* Cook the timeout string and show it */
-            _stprintf(pData->szCookedBuffer, pData->szRawBuffer, pData->nTimeout);
-            SetDlgItemText(hwndDlg, IDC_TIMEOUTTEXT, pData->szCookedBuffer);
-
-            /* Start the timer (ticks every second)*/
-            SetTimer(hwndDlg, 1, 1000, NULL);
+            SetWindowLongPtrW(Dialog, DWLP_USER, Second);
+            ShowSecondsLeft(Dialog, (PCONFIRMATION)Second);
+            SetTimer(Dialog, CONFIRM_TIMER, 1000, NULL);
             break;
 
         case WM_TIMER:
-            /* Update the timepout value */
-            pData->nTimeout--;
-
-            /* Update the timeout text */
-            _stprintf(pData->szCookedBuffer, pData->szRawBuffer, pData->nTimeout);
-            SetDlgItemText(hwndDlg, IDC_TIMEOUTTEXT, pData->szCookedBuffer);
-
-            /* Kill the timer and return a 'No', if we ran out of time */
-            if (pData->nTimeout == 0)
+            Confirmation->SecondsLeft--;
+            ShowSecondsLeft(Dialog, Confirmation);
+            if (Confirmation->SecondsLeft == 0)
             {
-                KillTimer(hwndDlg, 1);
-                EndDialog(hwndDlg, IDNO);
+                KillTimer(Dialog, CONFIRM_TIMER);
+                EndDialog(Dialog, IDNO);
             }
             break;
 
         case WM_COMMAND:
-            /* Kill the timer and return the clicked button id */
-            KillTimer(hwndDlg, 1);
-            EndDialog(hwndDlg, LOWORD(wParam));
+            KillTimer(Dialog, CONFIRM_TIMER);
+            EndDialog(Dialog, LOWORD(First));
             break;
 
-        case WM_DESTROY:
-            /* Free the local dialog data */
-            HeapFree(GetProcessHeap(), 0, pData);
+        default:
             break;
     }
 
     return FALSE;
+}
+
+static BOOL
+ConfirmMode(_In_ HWND Parent)
+{
+    CONFIRMATION Confirmation = { .SecondsLeft = CONFIRM_SECONDS };
+
+    LoadStringW(hApplet, IDS_TIMEOUTTEXT, Confirmation.Format, _countof(Confirmation.Format));
+
+    return DialogBoxParamW(hApplet, MAKEINTRESOURCEW(IDD_CONFIRMSETTINGS), Parent,
+                           ConfirmDialogProc, (LPARAM)&Confirmation) == IDYES;
+}
+
+static LONG
+SetMode(_In_ HWND Parent, _In_ PCWSTR DeviceName, _In_ const SETTINGS_ENTRY *Mode)
+{
+    WCHAR Title[256] = L"", Text[1024] = L"";
+    DEVMODEW DevMode;
+    BOOL Restart;
+    LONG Result;
+
+    ZeroMemory(&DevMode, sizeof(DevMode));
+    DevMode.dmSize = (WORD)sizeof(DevMode);
+    DevMode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_DISPLAYFREQUENCY;
+    DevMode.dmPelsWidth = Mode->dmPelsWidth;
+    DevMode.dmPelsHeight = Mode->dmPelsHeight;
+    DevMode.dmBitsPerPel = Mode->dmBitsPerPel;
+    DevMode.dmDisplayFrequency = Mode->dmDisplayFrequency;
+
+    Result = ChangeDisplaySettingsExW(DeviceName, &DevMode, NULL, CDS_UPDATEREGISTRY, NULL);
+    if (Result == DISP_CHANGE_SUCCESSFUL)
+        return Result;
+
+    Restart = (Result == DISP_CHANGE_RESTART);
+    LoadStringW(hApplet, IDS_DISPLAY_SETTINGS, Title, _countof(Title));
+    LoadStringW(hApplet, Restart ? IDS_APPLY_NEEDS_RESTART : IDS_APPLY_FAILED, Text, _countof(Text));
+    MessageBoxW(Parent, Text, Title, MB_OK | (Restart ? MB_ICONINFORMATION : MB_ICONSTOP));
+
+    return Result;
 }
 
 BOOL
 SwitchDisplayMode(HWND hwndDlg, PWSTR DeviceName, PSETTINGS_ENTRY seInit, PSETTINGS_ENTRY seNew, OUT PLONG rc)
 {
-    TCHAR Message[1024], Title[256];
-    DEVMODE devmode;
+    *rc = SetMode(hwndDlg, DeviceName, seNew);
+    if (*rc != DISP_CHANGE_SUCCESSFUL)
+        return FALSE;
 
-    RtlZeroMemory(&devmode, sizeof(devmode));
-    devmode.dmSize = (WORD)sizeof(devmode);
-    devmode.dmPelsWidth = seNew->dmPelsWidth;
-    devmode.dmPelsHeight = seNew->dmPelsHeight;
-    devmode.dmBitsPerPel = seNew->dmBitsPerPel;
-    devmode.dmDisplayFrequency = seNew->dmDisplayFrequency;
-    devmode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_DISPLAYFREQUENCY;
-
-    *rc = ChangeDisplaySettingsEx(DeviceName,
-                                  &devmode,
-                                  NULL,
-                                  CDS_UPDATEREGISTRY,
-                                  NULL);
-    switch (*rc)
-    {
-        case DISP_CHANGE_SUCCESSFUL:
-            break;
-
-        case DISP_CHANGE_RESTART:
-            LoadString(hApplet, IDS_DISPLAY_SETTINGS, Title, _countof(Title));
-            LoadString(hApplet, IDS_APPLY_NEEDS_RESTART, Message, _countof(Message));
-            MessageBox(hwndDlg, Message, Title, MB_OK | MB_ICONINFORMATION);
-            return FALSE;
-
-        case DISP_CHANGE_FAILED:
-        default:
-            LoadString(hApplet, IDS_DISPLAY_SETTINGS, Title, _countof(Title));
-            LoadString(hApplet, IDS_APPLY_FAILED, Message, _countof(Message));
-            MessageBox(hwndDlg, Message, Title, MB_OK | MB_ICONSTOP);
-            return FALSE;
-    }
-
-    if (DialogBox(hApplet, MAKEINTRESOURCE(IDD_CONFIRMSETTINGS), hwndDlg, ConfirmDlgProc) == IDYES)
-    {
+    if (ConfirmMode(hwndDlg))
         return TRUE;
-    }
-    else
-    {
-        devmode.dmPelsWidth = seInit->dmPelsWidth;
-        devmode.dmPelsHeight = seInit->dmPelsHeight;
-        devmode.dmBitsPerPel = seInit->dmBitsPerPel;
-        devmode.dmDisplayFrequency = seInit->dmDisplayFrequency;
 
-        *rc = ChangeDisplaySettingsEx(DeviceName,
-                                      &devmode,
-                                      NULL,
-                                      CDS_UPDATEREGISTRY,
-                                      NULL);
-        switch (*rc)
-        {
-            case DISP_CHANGE_SUCCESSFUL:
-                return FALSE;
-
-            case DISP_CHANGE_RESTART:
-                LoadString(hApplet, IDS_DISPLAY_SETTINGS, Title, _countof(Title));
-                LoadString(hApplet, IDS_APPLY_NEEDS_RESTART, Message, _countof(Message));
-                MessageBox(hwndDlg, Message, Title, MB_OK | MB_ICONINFORMATION);
-                return FALSE;
-
-            case DISP_CHANGE_FAILED:
-            default:
-                LoadString(hApplet, IDS_DISPLAY_SETTINGS, Title, _countof(Title));
-                LoadString(hApplet, IDS_APPLY_FAILED, Message, _countof(Message));
-                MessageBox(hwndDlg, Message, Title, MB_OK | MB_ICONSTOP);
-                return FALSE;
-        }
-    }
-}
-
-static
-PSETTINGS_ENTRY
-FindBestElement(
-    _In_ PDISPLAY_DEVICE_ENTRY pDevice)
-{
-    PSETTINGS_ENTRY Request = &pDevice->InitialSettings, BestEntry = NULL, Current;
-    LONG Distance, NearestDistance = MAXLONG;
-
-    /* Find the best entry in the list */
-    for (Current = pDevice->Settings; Current; Current = Current->Flink)
-    {
-        Distance = 0x100000 * labs((LONG)Current->dmBitsPerPel       - (LONG)Request->dmBitsPerPel      ) +
-                      0x100 * labs((LONG)Current->dmPelsWidth        - (LONG)Request->dmPelsWidth       ) +
-                      0x100 * labs((LONG)Current->dmPelsHeight       - (LONG)Request->dmPelsHeight      ) +
-                              labs((LONG)Current->dmDisplayFrequency - (LONG)Request->dmDisplayFrequency);
-        if (Distance == 0)
-            return Current;
-
-        if (Distance < NearestDistance)
-        {
-            BestEntry = Current;
-            NearestDistance = Distance;
-        }
-    }
-
-    return BestEntry;
+    *rc = SetMode(hwndDlg, DeviceName, seInit);
+    return FALSE;
 }
 
 static VOID
-ApplyDisplaySettings(HWND hwndDlg, PSETTINGS_DATA pData)
+ApplyMode(_In_ HWND Dialog, _In_ PSETTINGS_PAGE Page)
 {
-    BOOL Ret;
-    LONG rc;
+    PDISPLAY_DEVICE_ENTRY Device = Page->Device;
+    LONG Result;
+    BOOL Kept;
 
-    Ret = SwitchDisplayMode(hwndDlg,
-                            pData->CurrentDisplayDevice->DeviceName,
-                            &pData->CurrentDisplayDevice->InitialSettings,
-                            pData->CurrentDisplayDevice->CurrentSettings,
-                            &rc);
-
-    if (rc != DISP_CHANGE_SUCCESSFUL)
+    if (SamePicture(Device->CurrentSettings, &Device->InitialSettings))
         return;
 
-    if (Ret)
+    Kept = SwitchDisplayMode(Dialog, Device->DeviceName, &Device->InitialSettings, Device->CurrentSettings, &Result);
+    if (Result != DISP_CHANGE_SUCCESSFUL)
+        return;
+
+    if (Kept)
+        Device->InitialSettings = *Device->CurrentSettings;
+    else
+        SelectMode(Dialog, Page, FindNearestMode(Device), TRUE);
+}
+
+static VOID
+ShowAdvancedSettings(_In_ HWND Dialog, _In_ PSETTINGS_PAGE Page)
+{
+    PDISPLAY_DEVICE_ENTRY Device = Page->Device;
+    DEVMODEW DevMode;
+
+    if (!DisplayAdvancedSettings(Dialog, Device))
+        return;
+
+    ZeroMemory(&DevMode, sizeof(DevMode));
+    DevMode.dmSize = (WORD)sizeof(DevMode);
+    if (!EnumDisplaySettingsExW(Device->DeviceName, ENUM_CURRENT_SETTINGS, &DevMode, 0))
+        return;
+
+    CopyMode(&Device->InitialSettings, &DevMode);
+    SelectMode(Dialog, Page, FindNearestMode(Device), TRUE);
+}
+
+static VOID
+ChangeMonitor(_In_ HWND Dialog, _In_ PSETTINGS_PAGE Page, _In_ INT Index)
+{
+    PDISPLAY_DEVICE_ENTRY Device = Page->Devices;
+
+    if (Index < 0)
+        return;
+
+    while (Device != NULL && Index-- > 0)
+        Device = Device->Flink;
+
+    if (Device != NULL)
+        SelectDevice(Dialog, Page, Device);
+}
+
+static VOID
+ShowMonitorMenu(_In_ HWND Dialog, _In_ HWND Monitors, _In_ LPARAM Location)
+{
+    static const UINT Items[] = { ID_MENU_ATTACHED, ID_MENU_PRIMARY, ID_MENU_IDENTIFY, ID_MENU_PROPERTIES };
+    POINT Point = { (SHORT)LOWORD(Location), (SHORT)HIWORD(Location) }, Client;
+    RECT Monitor;
+    HMENU Menu;
+    INT Index;
+
+    if (Point.x == -1 && Point.y == -1)
     {
-        pData->CurrentDisplayDevice->InitialSettings.dmPelsWidth = pData->CurrentDisplayDevice->CurrentSettings->dmPelsWidth;
-        pData->CurrentDisplayDevice->InitialSettings.dmPelsHeight = pData->CurrentDisplayDevice->CurrentSettings->dmPelsHeight;
-        pData->CurrentDisplayDevice->InitialSettings.dmBitsPerPel = pData->CurrentDisplayDevice->CurrentSettings->dmBitsPerPel;
-        pData->CurrentDisplayDevice->InitialSettings.dmDisplayFrequency = pData->CurrentDisplayDevice->CurrentSettings->dmDisplayFrequency;
+        Point.x = Point.y = 0;
+        Index = (INT)SendMessageW(Monitors, MSLM_GETCURSEL, 0, 0);
+        if (Index >= 0 && (INT)SendMessageW(Monitors, MSLM_GETMONITORRECT, Index, (LPARAM)&Monitor) > 0)
+        {
+            Point.x = (Monitor.left + Monitor.right) / 2;
+            Point.y = (Monitor.top + Monitor.bottom) / 2;
+        }
+        MapWindowPoints(Monitors, NULL, &Point, 1);
     }
     else
     {
-        pData->CurrentDisplayDevice->CurrentSettings = FindBestElement(pData->CurrentDisplayDevice);
-        UpdateDisplay(hwndDlg, pData, TRUE);
+        Client = Point;
+        MapWindowPoints(NULL, Monitors, &Client, 1);
+        Index = (INT)SendMessageW(Monitors, MSLM_HITTEST, (WPARAM)&Client, 0);
+    }
+
+    if (Index < 0)
+        return;
+
+    Menu = LoadPopupMenu(hApplet, MAKEINTRESOURCEW(IDM_MONITOR_MENU));
+    if (Menu == NULL)
+        return;
+
+    /* TODO: Attach, make primary, identify and show the properties of a monitor */
+    for (Index = 0; Index < (INT)_countof(Items); Index++)
+        EnableMenuItem(Menu, Items[Index], MF_BYCOMMAND | MF_DISABLED | MF_GRAYED);
+
+    TrackPopupMenu(Menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, Point.x, Point.y, 0, Dialog, NULL);
+    DestroyMenu(Menu);
+}
+
+static VOID
+OnDrawItem(_In_ PSETTINGS_PAGE Page, _In_ const DRAWITEMSTRUCT *Draw)
+{
+    if (Draw->CtlID == IDC_RESOLUTION_PREVIEW)
+        DrawPreview(Draw);
+    else if (Draw->CtlID == IDC_SETTINGS_SPECTRUM && Page->Device != NULL)
+        DrawSpectrum(Draw->hDC, &Draw->rcItem, Page->Device->CurrentSettings->dmBitsPerPel, Page);
+}
+
+static VOID
+OnSlider(_In_ HWND Dialog, _In_ PSETTINGS_PAGE Page, _In_ WPARAM Request)
+{
+    switch (LOWORD(Request))
+    {
+        case TB_LINEUP:
+        case TB_LINEDOWN:
+        case TB_PAGEUP:
+        case TB_PAGEDOWN:
+        case TB_TOP:
+        case TB_BOTTOM:
+        case TB_ENDTRACK:
+            ChangeResolution(Dialog, Page,
+                             (DWORD)SendDlgItemMessageW(Dialog, IDC_SETTINGS_RESOLUTION, TBM_GETPOS, 0, 0), TRUE);
+            break;
+
+        case TB_THUMBTRACK:
+            ChangeResolution(Dialog, Page, HIWORD(Request), FALSE);
+            break;
+
+        default:
+            break;
     }
 }
 
-/* Property page dialog callback */
 INT_PTR CALLBACK
-SettingsPageProc(IN HWND hwndDlg, IN UINT uMsg, IN WPARAM wParam, IN LPARAM lParam)
+SettingsPageProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
-    PSETTINGS_DATA pData;
+    PSETTINGS_PAGE Page;
 
-    pData = (PSETTINGS_DATA)GetWindowLongPtr(hwndDlg, DWLP_USER);
-
-    switch(uMsg)
+    if (uMsg == WM_INITDIALOG)
     {
-        case WM_INITDIALOG:
-        {
-            SettingsOnInitDialog(hwndDlg);
-            break;
-        }
+        InitializePage(hwndDlg);
+        return FALSE;
+    }
+
+    Page = (PSETTINGS_PAGE)GetWindowLongPtrW(hwndDlg, DWLP_USER);
+    if (Page == NULL)
+        return FALSE;
+
+    switch (uMsg)
+    {
         case WM_DRAWITEM:
-        {
-            LPDRAWITEMSTRUCT lpDrawItem;
-            lpDrawItem = (LPDRAWITEMSTRUCT)lParam;
-
-            switch (lpDrawItem->CtlID)
-            {
-                case IDC_RESOLUTION_PREVIEW:
-                {
-                    ShowResolutionPreview(lpDrawItem, pData);
-                    break;
-                }
-                case IDC_SETTINGS_SPECTRUM:
-                {
-                    ShowColorSpectrum(lpDrawItem->hDC, &lpDrawItem->rcItem, pData->CurrentDisplayDevice->CurrentSettings->dmBitsPerPel, pData);
-                    break;
-                }
-            }
+            OnDrawItem(Page, (const DRAWITEMSTRUCT *)lParam);
             break;
-        }
+
         case WM_COMMAND:
-        {
-            DWORD controlId = LOWORD(wParam);
-            DWORD command   = HIWORD(wParam);
-
-            if (controlId == IDC_SETTINGS_ADVANCED && command == BN_CLICKED)
-            {
-                if (DisplayAdvancedSettings(hwndDlg, pData->CurrentDisplayDevice))
-                {
-                    DEVMODE devmode;
-                    ZeroMemory(&devmode, sizeof(devmode));
-                    devmode.dmSize = (WORD)sizeof(devmode);
-                    if (EnumDisplaySettingsExW(pData->CurrentDisplayDevice->DeviceName,
-                                               ENUM_CURRENT_SETTINGS, &devmode, 0))
-                    {
-                        PSETTINGS_ENTRY pInitialSettings = &pData->CurrentDisplayDevice->InitialSettings;
-                        pInitialSettings->dmPelsWidth = devmode.dmPelsWidth;
-                        pInitialSettings->dmPelsHeight = devmode.dmPelsHeight;
-                        pInitialSettings->dmBitsPerPel = devmode.dmBitsPerPel;
-                        pInitialSettings->dmDisplayFrequency = devmode.dmDisplayFrequency;
-                        pData->CurrentDisplayDevice->CurrentSettings =
-                            FindBestElement(pData->CurrentDisplayDevice);
-                        UpdateDisplay(hwndDlg, pData, TRUE);
-                    }
-                }
-            }
-            else if (controlId == IDC_SETTINGS_BPP && command == CBN_SELCHANGE)
-                OnBPPChanged(hwndDlg, pData);
+            if (Page->Device == NULL)
+                break;
+            if (LOWORD(wParam) == IDC_SETTINGS_ADVANCED && HIWORD(wParam) == BN_CLICKED)
+                ShowAdvancedSettings(hwndDlg, Page);
+            else if (LOWORD(wParam) == IDC_SETTINGS_BPP && HIWORD(wParam) == CBN_SELCHANGE)
+                ChangeColorDepth(hwndDlg, Page);
             break;
-        }
+
         case WM_HSCROLL:
-        {
-            switch (LOWORD(wParam))
-            {
-                case TB_LINEUP:
-                case TB_LINEDOWN:
-                case TB_PAGEUP:
-                case TB_PAGEDOWN:
-                case TB_TOP:
-                case TB_BOTTOM:
-                case TB_ENDTRACK:
-                {
-                    DWORD newPosition = (DWORD)SendDlgItemMessage(hwndDlg, IDC_SETTINGS_RESOLUTION, TBM_GETPOS, 0, 0);
-                    OnResolutionChanged(hwndDlg, pData, newPosition, TRUE);
-                    break;
-                }
+            if (Page->Device != NULL)
+                OnSlider(hwndDlg, Page, wParam);
+            break;
 
-                case TB_THUMBTRACK:
-                    OnResolutionChanged(hwndDlg, pData, HIWORD(wParam), FALSE);
-                    break;
-            }
-            break;
-        }
         case WM_NOTIFY:
-        {
-            LPNMHDR lpnm = (LPNMHDR)lParam;
-            if (lpnm->code == (UINT)PSN_APPLY)
-            {
-                if (pData->CurrentDisplayDevice->CurrentSettings->dmPelsWidth != pData->CurrentDisplayDevice->InitialSettings.dmPelsWidth
-                 || pData->CurrentDisplayDevice->CurrentSettings->dmPelsHeight != pData->CurrentDisplayDevice->InitialSettings.dmPelsHeight
-                 || pData->CurrentDisplayDevice->CurrentSettings->dmBitsPerPel != pData->CurrentDisplayDevice->InitialSettings.dmBitsPerPel)
-                {
-                    /* Apply new settings */
-                    ApplyDisplaySettings(hwndDlg, pData);
-                }
-            }
-            else if (lpnm->code == MSLN_MONITORCHANGED)
-            {
-                PMONSL_MONNMMONITORCHANGING lpnmi = (PMONSL_MONNMMONITORCHANGING)lParam;
-                PDISPLAY_DEVICE_ENTRY Current = pData->DisplayDeviceList;
-                ULONG i;
-                for (i = 0; i < lpnmi->hdr.Index; i++)
-                    Current = Current->Flink;
-                OnDisplayDeviceChanged(hwndDlg, pData, Current);
-            }
+            if (Page->Device == NULL)
+                break;
+            if (((LPNMHDR)lParam)->code == (UINT)PSN_APPLY)
+                ApplyMode(hwndDlg, Page);
+            else if (((LPNMHDR)lParam)->code == MSLN_MONITORCHANGED)
+                ChangeMonitor(hwndDlg, Page, ((PMONSL_MONNMHDR)lParam)->Index);
             break;
-        }
 
         case WM_CONTEXTMENU:
-        {
-            HWND hwndMonSel;
-            HMENU hPopup;
-            UINT uiCmd;
-            POINT pt, ptClient;
-            INT Index;
-
-            pt.x = (SHORT)LOWORD(lParam);
-            pt.y = (SHORT)HIWORD(lParam);
-
-            hwndMonSel = GetDlgItem(hwndDlg, IDC_SETTINGS_MONSEL);
-            if ((HWND)wParam == hwndMonSel)
-            {
-                if (pt.x == -1 && pt.y == -1)
-                {
-                    RECT rcMon;
-
-                    Index = (INT)SendMessage(hwndMonSel,
-                                             MSLM_GETCURSEL,
-                                             0,
-                                             0);
-
-                    if (Index >= 0 &&
-                        (INT)SendMessage(hwndMonSel,
-                                         MSLM_GETMONITORRECT,
-                                         Index,
-                                         (LPARAM)&rcMon) > 0)
-                    {
-                        pt.x = rcMon.left + ((rcMon.right - rcMon.left) / 2);
-                        pt.y = rcMon.top + ((rcMon.bottom - rcMon.top) / 2);
-                    }
-                    else
-                        pt.x = pt.y = 0;
-
-                    MapWindowPoints(hwndMonSel, NULL, &pt, 1);
-                }
-                else
-                {
-                    ptClient = pt;
-                    MapWindowPoints(NULL, hwndMonSel, &ptClient, 1);
-
-                    Index = (INT)SendMessage(hwndMonSel,
-                                             MSLM_HITTEST,
-                                             (WPARAM)&ptClient,
-                                             0);
-                }
-
-                if (Index >= 0)
-                {
-                    hPopup = LoadPopupMenu(hApplet,
-                                           MAKEINTRESOURCE(IDM_MONITOR_MENU));
-                    if (hPopup != NULL)
-                    {
-                        /* FIXME: Enable/Disable menu items */
-                        EnableMenuItem(hPopup,
-                                       ID_MENU_ATTACHED,
-                                       MF_BYCOMMAND | MF_DISABLED | MF_GRAYED);
-                        EnableMenuItem(hPopup,
-                                       ID_MENU_PRIMARY,
-                                       MF_BYCOMMAND | MF_DISABLED | MF_GRAYED);
-                        EnableMenuItem(hPopup,
-                                       ID_MENU_IDENTIFY,
-                                       MF_BYCOMMAND | MF_DISABLED | MF_GRAYED);
-                        EnableMenuItem(hPopup,
-                                       ID_MENU_PROPERTIES,
-                                       MF_BYCOMMAND | MF_DISABLED | MF_GRAYED);
-
-                        uiCmd = (UINT)TrackPopupMenu(hPopup,
-                                                     TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                                                     pt.x,
-                                                     pt.y,
-                                                     0,
-                                                     hwndDlg,
-                                                     NULL);
-
-                        switch (uiCmd)
-                        {
-                            case ID_MENU_ATTACHED:
-                            case ID_MENU_PRIMARY:
-                            case ID_MENU_IDENTIFY:
-                            case ID_MENU_PROPERTIES:
-                                /* FIXME: Implement */
-                                break;
-                        }
-
-                        DestroyMenu(hPopup);
-                    }
-                }
-            }
+            if ((HWND)wParam == GetDlgItem(hwndDlg, IDC_SETTINGS_MONSEL))
+                ShowMonitorMenu(hwndDlg, (HWND)wParam, lParam);
             break;
-        }
 
         case WM_DESTROY:
-        {
-            DWORD i;
-            PDISPLAY_DEVICE_ENTRY Current = pData->DisplayDeviceList;
+            DestroyPage(hwndDlg, Page);
+            break;
 
-            while (Current != NULL)
-            {
-                PDISPLAY_DEVICE_ENTRY Next = Current->Flink;
-                PSETTINGS_ENTRY CurrentSettings = Current->Settings;
-                while (CurrentSettings != NULL)
-                {
-                    PSETTINGS_ENTRY NextSettings = CurrentSettings->Flink;
-                    HeapFree(GetProcessHeap(), 0, CurrentSettings);
-                    CurrentSettings = NextSettings;
-                }
-                HeapFree(GetProcessHeap(), 0, Current);
-                Current = Next;
-            }
-
-            for (i = 0; i < NUM_SPECTRUM_BITMAPS; i++)
-            {
-                if (pData->hSpectrumBitmaps[i])
-                    DeleteObject(pData->hSpectrumBitmaps[i]);
-            }
-
-            HeapFree(GetProcessHeap(), 0, pData);
-        }
+        default:
+            break;
     }
+
     return FALSE;
 }
