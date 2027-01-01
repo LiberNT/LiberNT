@@ -2485,8 +2485,14 @@
         const ranScripts = new WeakSet();
         let scriptsStarted = false;
         const boundScripts = [];
-        const JS_LANGUAGE = /^(javascript|jscript|ecmascript|livescript)[\d.]*$/i;
+        const JS_LANGUAGE = /^(javascript|jscript|ecmascript|livescript)([\d.]*|\.encode|\.compact)$/i;
         let defaultLanguage = null;
+        const isPageScript = (type, language) => {
+            const name = (type || (language ? "text/" + language : "text/javascript")).toLowerCase();
+            const more = documentMode(document) < 9 ? /^text\/jscript\.(encode|compact)$/ :
+                                                      /^(text\/x-javascript|application\/((x-)?javascript|ecmascript))$/;
+            return /^text\/(javascript(1\.[1-3])?|jscript|ecmascript|livescript)$/.test(name) || more.test(name);
+        };
         const runScriptBody = (script, afterParse) => {
             ranScripts.add(script);
             if (script.hasAttribute("for") && script.hasAttribute("event")) {
@@ -2501,7 +2507,8 @@
                 defaultLanguage = type === "text/vbscript" ? "VBScript" : !type && language ? language : "JavaScript";
             else if (!type && !language && !JS_LANGUAGE.test(defaultLanguage))
                 language = defaultLanguage;
-            if (!type && language && !JS_LANGUAGE.test(language)) {
+            const own = isPageScript(script.getAttribute("type"), language);
+            if (!own && !type && language && !JS_LANGUAGE.test(language)) {
                 current = script;
                 runForeign(0, language, script.textContent, 0);
                 return;
@@ -2511,7 +2518,7 @@
                 runForeign(0, "VBScript", script.textContent, 0);
                 return;
             }
-            if (type && !/^(text|application)\/(x-)?(javascript|ecmascript)$/.test(type))
+            if (!own)
                 return;
             const src = script.getAttribute("src");
             const name = src ? resolve(src) : pageUrl.href;
@@ -2602,11 +2609,7 @@
         const asyncScript = script => {
             if (script.hasAttribute("for") && script.hasAttribute("event"))
                 return false;
-            const type = (script.getAttribute("type") || "").trim().toLowerCase();
-            const language = (script.getAttribute("language") || "").trim();
-            if (type)
-                return /^(text|application)\/(x-)?(javascript|ecmascript)$/.test(type);
-            return !language || JS_LANGUAGE.test(language);
+            return isPageScript(script.getAttribute("type"), (script.getAttribute("language") || "").trim());
         };
         const executeText = (script, code, name) => {
             ranScripts.add(script);

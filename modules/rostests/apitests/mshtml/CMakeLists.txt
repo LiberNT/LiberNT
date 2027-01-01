@@ -19,6 +19,7 @@ list(APPEND SOURCE
     InterfaceCounts.c
     NestedScriptTurn.c
     PageResources.c
+    ScriptTypes.c
     ScriptTimeLimit.c
     WindowMembers.c
     DocumentCaller.c
