@@ -66,19 +66,27 @@ static void CheckNullNtStrings(void)
     HOST_CHECK(!strcmp(Text, "(null)|(null)"));
     HOST_CHECK(WideLength == (int)wcslen(L"(null)|(null)"));
     HOST_CHECK(!wcscmp(WideText, L"(null)|(null)"));
+}
 
-    Text[3] = 'X';
-    Length = _snprintf(Text, 3, "%lu", 119);
-    HOST_CHECK(Length == 3);
-    HOST_CHECK(!memcmp(Text, "119", 3));
-    HOST_CHECK(Text[3] == 'X');
+static void CheckBufferLimits(void)
+{
+    static const char Expected[][5] = {"XXXXX", "1XXXX", "11XXX", "119XX", "119\0X"};
+    char Text[5];
+    size_t Count;
+    int Length;
 
-    Length = _snprintf(Text, 2, "%lu", 119);
-    HOST_CHECK(Length == -1);
-    HOST_CHECK(!memcmp(Text, "11", 2));
+    for (Count = 0; Count < ARRAYSIZE(Expected); Count++)
+    {
+        memset(Text, 'X', sizeof(Text));
+        Length = _snprintf(Text, Count, "%lu", (ULONG)119);
+        HOST_CHECK(Length == (Count < 3 ? -1 : 3));
+        HOST_CHECK(!memcmp(Text, Expected[Count], sizeof(Text)));
 
-    Length = _snprintf(Text, 0, "%lu", 119);
-    HOST_CHECK(Length == 3);
+        memset(Text, 'X', sizeof(Text));
+        Length = _snprintf(Text, Count, "%ls", L"119");
+        HOST_CHECK(Length == (Count < 3 ? -1 : 3));
+        HOST_CHECK(!memcmp(Text, Expected[Count], sizeof(Text)));
+    }
 }
 
 int main(void)
@@ -87,5 +95,6 @@ int main(void)
     CheckStrings();
     CheckFormatting();
     CheckNullNtStrings();
+    CheckBufferLimits();
     return HOST_CHECK_DONE();
 }
