@@ -34,9 +34,10 @@ static void TEST_GUIDFromStringA(void)
     }
     _SEH2_END;
 
-    ok(ret == FALSE ||             // Win8+
-       ret == (int)(0xDEADBEEF),   // Win2k3-Win7
-       "Wrong value for ret (0x%X)\n", ret);
+    if (IsWindows8OrGreater())
+        ok_int(ret, FALSE);
+    else
+        ok(ret == (int)(0xDEADBEEF), "Wrong value for ret (0x%X)\n", ret);
     ok_int(memcmp(&guid, &invalid_guid, sizeof(guid)) == 0, TRUE);
 
     guid = invalid_guid;
@@ -46,6 +47,20 @@ static void TEST_GUIDFromStringA(void)
     guid = invalid_guid;
     ok_int(GUIDFromStringA("{", &guid), FALSE);
     ok_int(memcmp(&guid, &invalid_guid, sizeof(guid)) == 0, TRUE);
+
+    static const BYTE fill_tail[sizeof(GUID) - sizeof(DWORD)] = {
+        0xDD, 0xDD, 0xDD, 0xDD, 0xDD, 0xDD, 0xDD, 0xDD, 0xDD, 0xDD, 0xDD, 0xDD
+    };
+
+    memset(&guid, 0xDD, sizeof(guid));
+    ok_int(GUIDFromStringA("{000214F", &guid), FALSE);
+    ok_hex(guid.Data1, 0xDDDDDDDD);
+    ok_int(memcmp((const BYTE *)&guid + sizeof(DWORD), fill_tail, sizeof(fill_tail)), 0);
+
+    memset(&guid, 0xDD, sizeof(guid));
+    ok_int(GUIDFromStringA("{000214F9", &guid), FALSE);
+    ok_hex(guid.Data1, 0x000214F9);
+    ok_int(memcmp((const BYTE *)&guid + sizeof(DWORD), fill_tail, sizeof(fill_tail)), 0);
 
     guid = invalid_guid;
     ok_int(GUIDFromStringA("{000214F9-0000-0000-C000-000000000046", &guid), FALSE);
@@ -92,6 +107,20 @@ static void TEST_GUIDFromStringW(void)
     guid = invalid_guid;
     ok_int(GUIDFromStringW(L"{", &guid), FALSE);
     ok_int(memcmp(&guid, &invalid_guid, sizeof(guid)) == 0, TRUE);
+
+    static const BYTE fill_tail[sizeof(GUID) - sizeof(DWORD)] = {
+        0xDD, 0xDD, 0xDD, 0xDD, 0xDD, 0xDD, 0xDD, 0xDD, 0xDD, 0xDD, 0xDD, 0xDD
+    };
+
+    memset(&guid, 0xDD, sizeof(guid));
+    ok_int(GUIDFromStringW(L"{000214F", &guid), FALSE);
+    ok_hex(guid.Data1, 0xDDDDDDDD);
+    ok_int(memcmp((const BYTE *)&guid + sizeof(DWORD), fill_tail, sizeof(fill_tail)), 0);
+
+    memset(&guid, 0xDD, sizeof(guid));
+    ok_int(GUIDFromStringW(L"{000214F9", &guid), FALSE);
+    ok_hex(guid.Data1, 0x000214F9);
+    ok_int(memcmp((const BYTE *)&guid + sizeof(DWORD), fill_tail, sizeof(fill_tail)), 0);
 
     guid = invalid_guid;
     ok_int(GUIDFromStringW(L"{000214F9-0000-0000-C000-000000000046", &guid), FALSE);
