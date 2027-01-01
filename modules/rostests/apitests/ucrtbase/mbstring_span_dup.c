@@ -119,14 +119,9 @@ static void TestMbstringSpanDup(void)
     LeaveMbstringLegacyState(&State, "mbstring_span_dup");
 }
 
-START_TEST(mbstring_span_dup_child)
-{
-    if (getenv("UCRTBASE_MBSTRING_LEGACY_ISOLATED") == NULL)
-        return;
-    TestMbstringSpanDup();
-}
-
 START_TEST(mbstring_span_dup)
 {
-    RunMbstringLegacyIsolated("mbstring_span_dup", "mbstring_span_dup_child");
+    if (RunMbstringLegacyChildIfRequested("mbstring_span_dup", TestMbstringSpanDup))
+        return;
+    RunMbstringLegacyIsolated("mbstring_span_dup");
 }

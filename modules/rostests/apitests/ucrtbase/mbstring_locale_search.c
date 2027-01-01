@@ -149,14 +149,9 @@ static void TestMbstringLocaleSearch(void)
     LeaveMbstringLegacyState(&State, "mbstring_locale_search");
 }
 
-START_TEST(mbstring_locale_search_child)
-{
-    if (getenv("UCRTBASE_MBSTRING_LEGACY_ISOLATED") == NULL)
-        return;
-    TestMbstringLocaleSearch();
-}
-
 START_TEST(mbstring_locale_search)
 {
-    RunMbstringLegacyIsolated("mbstring_locale_search", "mbstring_locale_search_child");
+    if (RunMbstringLegacyChildIfRequested("mbstring_locale_search", TestMbstringLocaleSearch))
+        return;
+    RunMbstringLegacyIsolated("mbstring_locale_search");
 }

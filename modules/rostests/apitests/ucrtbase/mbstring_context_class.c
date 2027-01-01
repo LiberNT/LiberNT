@@ -140,14 +140,9 @@ static void TestMbstringContextClass(void)
     LeaveMbstringLegacyState(&State, "mbstring_context_class");
 }
 
-START_TEST(mbstring_context_class_child)
-{
-    if (getenv("UCRTBASE_MBSTRING_LEGACY_ISOLATED") == NULL)
-        return;
-    TestMbstringContextClass();
-}
-
 START_TEST(mbstring_context_class)
 {
-    RunMbstringLegacyIsolated("mbstring_context_class", "mbstring_context_class_child");
+    if (RunMbstringLegacyChildIfRequested("mbstring_context_class", TestMbstringContextClass))
+        return;
+    RunMbstringLegacyIsolated("mbstring_context_class");
 }

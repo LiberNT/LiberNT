@@ -9,6 +9,8 @@
 #define UCRTBASE_MBSTRING_LEGACY_TESTLIB_H
 
 #include <apitest.h>
+#include <winternl.h>
+#include <ntstatus.h>
 #include <locale.h>
 #include <mbctype.h>
 #include <process.h>
@@ -119,12 +121,70 @@ static void LeaveMbstringLegacyState(MBSTRING_LEGACY_STATE *State, const char *N
     memset(State, 0, sizeof(*State));
 }
 
-static void RunMbstringLegacyIsolated(const char *TestName, const char *ChildName)
+static void WriteMbstringLegacyCompletion(const char *TestName, const char *Path, const char *Text)
+{
+    FILE *File = fopen(Path, "wb");
+    size_t Written = 0;
+    int Closed = -1;
+
+    ok(File != NULL, "%s completion file open failed\n", TestName);
+    if (!File)
+        return;
+    Written = fwrite(Text, 1, strlen(Text), File);
+    Closed = fclose(File);
+    ok(Written == strlen(Text) && Closed == 0,
+       "%s completion file write failed\n", TestName);
+}
+
+static int ReadMbstringLegacyCompletion(const char *Path)
+{
+    char Buffer[16];
+    FILE *File = fopen(Path, "rb");
+    size_t Length;
+
+    if (!File)
+        return 0;
+    Length = fread(Buffer, 1, sizeof(Buffer) - 1, File);
+    fclose(File);
+    Buffer[Length] = '\0';
+    return strcmp(Buffer, "COMPLETE\n") == 0;
+}
+
+static int RunMbstringLegacyChildIfRequested(const char *TestName,
+                                             void (*Body)(void))
+{
+    char **Argv;
+    int Argc = winetest_get_mainargs(&Argv);
+
+    if (Argc < 3 || strcmp(Argv[2], "child") != 0)
+        return 0;
+    ok(Argv[1] != NULL && strcmp(Argv[1], TestName) == 0,
+       "%s child invoked through wrong selector\n", TestName);
+    ok(Argc >= 4 && Argv[3] != NULL && Argv[3][0] != '\0',
+       "%s child completion argument missing\n", TestName);
+    if (Argv[1] == NULL || strcmp(Argv[1], TestName) != 0 || Argc < 4 || !Argv[3] || !Argv[3][0])
+        return 1;
+    Body();
+    WriteMbstringLegacyCompletion(TestName, Argv[3], "COMPLETE\n");
+    return 1;
+}
+
+static void RunMbstringLegacyIsolated(const char *TestName)
 {
     char ExePath[MAX_PATH];
-    char CommandLine[MAX_PATH + 64];
-    intptr_t Result;
+    char CompletionPath[MAX_PATH];
+    char TempDir[MAX_PATH];
+    char CommandLine[MAX_PATH * 2 + 64];
+    STARTUPINFOA Startup;
+    PROCESS_INFORMATION Process;
     DWORD Length;
+    DWORD TempLength;
+    DWORD Wait = WAIT_FAILED;
+    DWORD ExitCode = STILL_ACTIVE;
+    UINT Unique;
+    BOOL Created;
+    BOOL GotExit = FALSE;
+    int CompletionSeen = 0;
     int IncomingMbcp;
     int IncomingLowerC4;
     int IncomingLower8E;
@@ -134,20 +194,50 @@ static void RunMbstringLegacyIsolated(const char *TestName, const char *ChildNam
        "%s executable path query failed\n", TestName);
     if (!Length || Length >= ARRAY_SIZE(ExePath))
         return;
-    snprintf(CommandLine, sizeof(CommandLine), "\"%s\" %s", ExePath, ChildName);
+    TempLength = GetTempPathA(ARRAY_SIZE(TempDir), TempDir);
+    ok(TempLength != 0 && TempLength < ARRAY_SIZE(TempDir),
+       "%s temporary path query failed\n", TestName);
+    if (!TempLength || TempLength >= ARRAY_SIZE(TempDir))
+        return;
+    Unique = GetTempFileNameA(TempDir, "mbc", 0, CompletionPath);
+    ok(Unique != 0, "%s completion path creation failed\n", TestName);
+    if (!Unique)
+        return;
+    WriteMbstringLegacyCompletion(TestName, CompletionPath, "PENDING\n");
+
+    memset(&Startup, 0, sizeof(Startup));
+    Startup.cb = sizeof(Startup);
+    memset(&Process, 0, sizeof(Process));
+    snprintf(CommandLine, sizeof(CommandLine), "\"%s\" %s child \"%s\"",
+             ExePath, TestName, CompletionPath);
     IncomingMbcp = _getmbcp();
     IncomingLowerC4 = _mbctolower(0xc4);
     IncomingLower8E = _mbctolower(0x8e);
-    if (!SetEnvironmentVariableA("UCRTBASE_MBSTRING_LEGACY_ISOLATED", "1"))
+    Created = CreateProcessA(NULL, CommandLine, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Process);
+    ok(Created, "%s isolated child CreateProcess failed\n", TestName);
+    if (Created)
     {
-        ok(0, "%s isolation environment setup failed\n", TestName);
-        return;
+        Wait = WaitForSingleObject(Process.hProcess, 10000);
+        ok(Wait == WAIT_OBJECT_0, "%s isolated child wait result %lu\n", TestName, Wait);
+        if (Wait != WAIT_OBJECT_0)
+        {
+            TerminateProcess(Process.hProcess, 1);
+            WaitForSingleObject(Process.hProcess, 5000);
+        }
+        GotExit = GetExitCodeProcess(Process.hProcess, &ExitCode);
+        ok(GotExit, "%s isolated child exit code query failed\n", TestName);
+        if (GotExit && Wait == WAIT_OBJECT_0)
+        {
+            ok(ExitCode != STILL_ACTIVE, "%s isolated child still active\n", TestName);
+            ok(ExitCode == 0, "%s isolated child exit %lu\n", TestName, ExitCode);
+        }
+        CloseHandle(Process.hThread);
+        CloseHandle(Process.hProcess);
     }
-    Result = _spawnl(_P_WAIT, ExePath, CommandLine, NULL);
-    SetEnvironmentVariableA("UCRTBASE_MBSTRING_LEGACY_ISOLATED", NULL);
-    ok(Result != -1, "%s isolated child spawn failed with errno %d\n", TestName, errno);
-    if (Result != -1)
-        ok_int((int)Result, 0);
+
+    CompletionSeen = ReadMbstringLegacyCompletion(CompletionPath);
+    ok(CompletionSeen, "%s isolated child completion signal missing\n", TestName);
+    DeleteFileA(CompletionPath);
     ok(_getmbcp() == IncomingMbcp,
        "%s parent code page changed from %d to %d\n", TestName, IncomingMbcp, _getmbcp());
     ok(_mbctolower(0xc4) == IncomingLowerC4,

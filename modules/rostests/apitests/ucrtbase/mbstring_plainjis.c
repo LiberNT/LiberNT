@@ -249,14 +249,9 @@ static void TestMbstringPlainjis(void)
     LeaveMbstringLegacyState(&State, "mbstring_plainjis");
 }
 
-START_TEST(mbstring_plainjis_child)
-{
-    if (getenv("UCRTBASE_MBSTRING_LEGACY_ISOLATED") == NULL)
-        return;
-    TestMbstringPlainjis();
-}
-
 START_TEST(mbstring_plainjis)
 {
-    RunMbstringLegacyIsolated("mbstring_plainjis", "mbstring_plainjis_child");
+    if (RunMbstringLegacyChildIfRequested("mbstring_plainjis", TestMbstringPlainjis))
+        return;
+    RunMbstringLegacyIsolated("mbstring_plainjis");
 }

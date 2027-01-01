@@ -168,14 +168,9 @@ static void TestMbstringDirectOps(void)
     LeaveMbstringLegacyState(&State, "mbstring_direct_ops");
 }
 
-START_TEST(mbstring_direct_ops_child)
-{
-    if (getenv("UCRTBASE_MBSTRING_LEGACY_ISOLATED") == NULL)
-        return;
-    TestMbstringDirectOps();
-}
-
 START_TEST(mbstring_direct_ops)
 {
-    RunMbstringLegacyIsolated("mbstring_direct_ops", "mbstring_direct_ops_child");
+    if (RunMbstringLegacyChildIfRequested("mbstring_direct_ops", TestMbstringDirectOps))
+        return;
+    RunMbstringLegacyIsolated("mbstring_direct_ops");
 }
