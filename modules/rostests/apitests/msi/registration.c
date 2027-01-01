@@ -54,8 +54,8 @@ static const WCHAR *const Statements[] =
     STEP(L"ProcessComponents", L"600"),
     STEP(L"RegisterProduct", L"700"),
     STEP(L"PublishFeatures", L"800"),
-    STEP(L"PublishProduct", L"900"),
-    /* Abort before InstallFinalize executes the scheduled actions. */
+    L"INSERT INTO `InstallExecuteSequence` (`Action`, `Condition`, `Sequence`) VALUES ('PublishProduct', 'NOT REGISTERONLY', 900)",
+    L"INSERT INTO `InstallExecuteSequence` (`Action`, `Condition`, `Sequence`) VALUES ('InstallExecute', 'EXECUTENOW', 1000)",
     L"INSERT INTO `InstallExecuteSequence` (`Action`, `Condition`, `Sequence`) VALUES ('AbortTest', 'ABORTTEST', 1100)",
     STEP(L"InstallFinalize", L"1200")
 };
@@ -95,34 +95,64 @@ CreateDatabase(MSIHANDLE Database)
 }
 
 static void
-CheckRegistration(PCWSTR Path)
+CheckRollback(PCWSTR Path, const char *Name, PCWSTR Options, BOOL Existing)
 {
+    INSTALLSTATE Before, After;
     UINT Error;
+
+    if (Existing)
+    {
+        Error = MsiInstallProductW(Path, L"REBOOT=ReallySuppress");
+        ok(Error == ERROR_SUCCESS, "%s setup returned %u\n", Name, Error);
+        if (Error != ERROR_SUCCESS)
+            return;
+    }
+
+    Before = MsiQueryProductStateW(PRODUCT);
+    ok(Before == (Existing ? INSTALLSTATE_DEFAULT : INSTALLSTATE_UNKNOWN),
+       "%s initial state %d\n", Name, Before);
+    if (Before != (Existing ? INSTALLSTATE_DEFAULT : INSTALLSTATE_UNKNOWN))
+        return;
+
+    Error = MsiInstallProductW(Path, Options);
+    ok(Error == ERROR_INSTALL_FAILURE, "%s returned %u\n", Name, Error);
+    After = MsiQueryProductStateW(PRODUCT);
+    ok(After == Before, "%s changed state from %d to %d\n", Name, Before, After);
+}
+
+static BOOL
+RemoveTestProduct(PCWSTR Path)
+{
     INSTALLSTATE State;
+    UINT Error;
 
-    /* A first installation has no registration to preserve. */
-    Error = MsiInstallProductW(Path, L"ABORTTEST=1 REBOOT=ReallySuppress");
-    ok(Error == ERROR_INSTALL_FAILURE, "Failed install returned %u\n", Error);
+    if (MsiQueryProductStateW(PRODUCT) != INSTALLSTATE_UNKNOWN)
+    {
+        Error = MsiInstallProductW(Path, L"REMOVE=ALL REBOOT=ReallySuppress");
+        ok(Error == ERROR_SUCCESS, "Cleanup returned %u\n", Error);
+    }
     State = MsiQueryProductStateW(PRODUCT);
-    ok(State == INSTALLSTATE_UNKNOWN, "Failed install left state %d\n", State);
-    if (Error != ERROR_INSTALL_FAILURE || State != INSTALLSTATE_UNKNOWN)
-        return;
-
-    Error = MsiInstallProductW(Path, L"REBOOT=ReallySuppress");
-    ok(Error == ERROR_SUCCESS, "Install returned %u\n", Error);
-    State = MsiQueryProductStateW(PRODUCT);
-    ok(State == INSTALLSTATE_DEFAULT, "Installed state %d\n", State);
-    if (Error != ERROR_SUCCESS || State != INSTALLSTATE_DEFAULT)
-        return;
-
-    Error = MsiInstallProductW(Path, L"REMOVE=ALL ABORTTEST=1 REBOOT=ReallySuppress");
-    ok(Error == ERROR_INSTALL_FAILURE, "Failed uninstall returned %u\n", Error);
-    State = MsiQueryProductStateW(PRODUCT);
-    ok(State == INSTALLSTATE_DEFAULT, "Failed uninstall left state %d\n", State);
+    ok(State == INSTALLSTATE_UNKNOWN, "Product still registered, state %d\n", State);
+    return State == INSTALLSTATE_UNKNOWN;
 }
 
 START_TEST(registration)
 {
+    static const struct
+    {
+        const char *Name;
+        PCWSTR Options;
+        BOOL Existing;
+    } Cases[] =
+    {
+        { "Early install", L"ABORTTEST=1 REBOOT=ReallySuppress", FALSE },
+        { "Early uninstall", L"REMOVE=ALL ABORTTEST=1 REBOOT=ReallySuppress", TRUE },
+        { "Late install", L"EXECUTENOW=1 ABORTTEST=1 REBOOT=ReallySuppress", FALSE },
+        { "Late register only", L"REGISTERONLY=1 EXECUTENOW=1 ABORTTEST=1 REBOOT=ReallySuppress", FALSE },
+        { "Late uninstall", L"REMOVE=ALL EXECUTENOW=1 ABORTTEST=1 REBOOT=ReallySuppress", TRUE },
+        { "Late repair", L"REINSTALL=ALL REINSTALLMODE=omus EXECUTENOW=1 ABORTTEST=1 REBOOT=ReallySuppress", TRUE },
+    };
+    UINT i;
     WCHAR Temp[MAX_PATH], Directory[MAX_PATH], Path[MAX_PATH];
     MSIHANDLE Database;
     INSTALLUILEVEL Previous;
@@ -157,13 +187,12 @@ START_TEST(registration)
     if (Error == ERROR_SUCCESS)
     {
         Previous = MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
-        CheckRegistration(Path);
-        if (MsiQueryProductStateW(PRODUCT) != INSTALLSTATE_UNKNOWN)
+        for (i = 0; i < ARRAYSIZE(Cases); ++i)
         {
-            Error = MsiInstallProductW(Path, L"REMOVE=ALL REBOOT=ReallySuppress");
-            ok(Error == ERROR_SUCCESS, "Cleanup returned %u\n", Error);
+            CheckRollback(Path, Cases[i].Name, Cases[i].Options, Cases[i].Existing);
+            if (!RemoveTestProduct(Path))
+                break;
         }
-        ok(MsiQueryProductStateW(PRODUCT) == INSTALLSTATE_UNKNOWN, "Product still registered\n");
         MsiSetInternalUI(Previous, NULL);
     }
     DeleteFileW(Path);

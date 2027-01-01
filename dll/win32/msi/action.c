@@ -4484,6 +4484,26 @@ done:
     return r;
 }
 
+#ifdef __LIBERNT__
+/* RegisterProduct and PublishProduct can execute separately, or in different
+ * InstallExecute passes. Undo only registration started by this transaction. */
+static UINT schedule_product_rollback( MSIPACKAGE *package )
+{
+    UINT i;
+
+    if (package->script != SCRIPT_INSTALL || package->need_rollback ||
+        msi_get_property_int( package->db, L"Installed", 0 ) ||
+        msi_get_property_int( package->db, L"ProductState", INSTALLSTATE_UNKNOWN ) != INSTALLSTATE_UNKNOWN)
+        return ERROR_SUCCESS;
+
+    for (i = 0; i < package->script_actions_count[SCRIPT_ROLLBACK]; ++i)
+        if (!wcscmp( package->script_actions[SCRIPT_ROLLBACK][i], L"UnpublishProduct" ))
+            return ERROR_SUCCESS;
+
+    return msi_schedule_action( package, SCRIPT_ROLLBACK, L"UnpublishProduct" );
+}
+#endif
+
 static UINT ACTION_PublishProduct(MSIPACKAGE *package)
 {
     UINT rc;
@@ -4537,6 +4557,10 @@ static UINT ACTION_PublishProduct(MSIPACKAGE *package)
         return ERROR_SUCCESS;
     }
 
+#ifdef __LIBERNT__
+    if ((rc = schedule_product_rollback( package )) != ERROR_SUCCESS)
+        goto end;
+#endif
     if (!hukey)
     {
         rc = MSIREG_OpenProductKey(package->ProductCode, NULL, package->Context,
@@ -5297,6 +5321,10 @@ static UINT ACTION_RegisterProduct(MSIPACKAGE *package)
     if (!msi_get_property_int( package->db, L"ProductToBeRegistered", 0 ) && !check_publish(package))
         return ERROR_SUCCESS;
 
+#ifdef __LIBERNT__
+    if ((rc = schedule_product_rollback( package )) != ERROR_SUCCESS)
+        return rc;
+#endif
     rc = MSIREG_OpenUninstallKey(package->ProductCode, package->platform, &hkey, TRUE);
     if (rc != ERROR_SUCCESS)
         return rc;
@@ -5422,11 +5450,6 @@ static UINT ACTION_UnpublishProduct(MSIPACKAGE *package)
 {
     MSIPATCHINFO *patch;
 
-#ifdef __LIBERNT__
-    /* A failed uninstall must not unpublish a product that predates this transaction. */
-    if (package->script == SCRIPT_ROLLBACK && msi_get_property_int( package->db, L"Installed", 0 ))
-        return ERROR_SUCCESS;
-#endif
     MSIREG_DeleteProductKey(package->ProductCode);
     MSIREG_DeleteUserDataProductKey(package->ProductCode, package->Context);
     MSIREG_DeleteUninstallKey(package->ProductCode, package->platform);
@@ -8113,7 +8136,11 @@ StandardActions[] =
     { L"ProcessComponents", IDS_DESC_PROCESSCOMPONENTS, 0, ACTION_ProcessComponents, L"ProcessComponents" },
     { L"PublishComponents", IDS_DESC_PUBLISHCOMPONENTS, IDS_TEMP_PUBLISHCOMPONENTS, ACTION_PublishComponents, L"UnpublishComponents" },
     { L"PublishFeatures", IDS_DESC_PUBLISHFEATURES, IDS_TEMP_PUBLISHFEATURES, ACTION_PublishFeatures, L"UnpublishFeatures" },
+#ifdef __LIBERNT__
+    { L"PublishProduct", IDS_DESC_PUBLISHPRODUCT, 0, ACTION_PublishProduct, NULL },
+#else
     { L"PublishProduct", IDS_DESC_PUBLISHPRODUCT, 0, ACTION_PublishProduct, L"UnpublishProduct" },
+#endif
     { L"RegisterClassInfo", IDS_DESC_REGISTERCLASSINFO, IDS_TEMP_REGISTERCLASSINFO, ACTION_RegisterClassInfo, L"UnregisterClassInfo" },
     { L"RegisterComPlus", IDS_DESC_REGISTERCOMPLUS, IDS_TEMP_REGISTERCOMPLUS, ACTION_RegisterComPlus, L"UnregisterComPlus" },
     { L"RegisterExtensionInfo", IDS_DESC_REGISTEREXTENSIONINFO, 0, ACTION_RegisterExtensionInfo, L"UnregisterExtensionInfo" },
