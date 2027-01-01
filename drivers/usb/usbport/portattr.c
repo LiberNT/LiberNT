@@ -52,7 +52,8 @@ USBPORT_CallAcpi(
     _Out_writes_bytes_(OutputLength) PVOID Output,
     _In_ ULONG OutputLength)
 {
-    IO_STATUS_BLOCK IoStatus = { 0 };
+    IO_STATUS_BLOCK IoStatus;
+    NTSTATUS Status;
     KEVENT Done;
     PIRP Irp;
 
@@ -63,10 +64,14 @@ USBPORT_CallAcpi(
     if (!Irp)
         return STATUS_INSUFFICIENT_RESOURCES;
 
-    if (IoCallDriver(AcpiDevice, Irp) == STATUS_PENDING)
+    Status = IoCallDriver(AcpiDevice, Irp);
+    if (Status == STATUS_PENDING)
+    {
         KeWaitForSingleObject(&Done, Executive, KernelMode, FALSE, NULL);
+        Status = IoStatus.Status;
+    }
 
-    return IoStatus.Status;
+    return Status;
 }
 
 /* The elements of a package that a method returns are the arguments of the output */
