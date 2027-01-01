@@ -17,6 +17,7 @@ extern void func_FilterGraphPosition(void);
 extern void func_MpegAudioChannels(void);
 extern void func_StreamMediaType(void);
 extern void func_StreamSampleFormat(void);
+extern void func_VideoWindowPosition(void);
 
 const struct test winetest_testlist[] =
 {
@@ -29,5 +30,6 @@ const struct test winetest_testlist[] =
     { "MpegAudioChannels", func_MpegAudioChannels },
     { "StreamMediaType", func_StreamMediaType },
     { "StreamSampleFormat", func_StreamSampleFormat },
+    { "VideoWindowPosition", func_VideoWindowPosition },
     { 0, 0 }
 };
