@@ -2990,7 +2990,7 @@ ChpeNotifyMapViewOfSection(PVOID Unk1, PVOID Address, PVOID Unk2,
     NtHeader = ChpepGetImageNtHeader(Address);
     if (!NtHeader)
     {
-        if (ChpepIsExecutableProtection(Prot))
+        if (Address && Size && ChpepIsExecutableProtection(Prot))
         {
             ChpeNotifyMemoryProtect(Address, Size, Prot, FALSE, STATUS_SUCCESS);
             ChpeNotifyMemoryProtect(Address, Size, Prot, TRUE, STATUS_SUCCESS);

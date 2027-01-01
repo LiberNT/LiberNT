@@ -363,20 +363,10 @@ static const std::vector<std::string> WindowBridges = {
 bool
 SameObject(IUnknown *First, IUnknown *Second);
 
-class BridgeSet
+struct HostEntry
 {
-public:
-    BridgeSet() = default;
-    BridgeSet(const BridgeSet &) = delete;
-    BridgeSet &operator=(const BridgeSet &) = delete;
-    ~BridgeSet();
-
-    IUnknown *Find(REFIID Iid, BridgeOwner *Owner, const std::vector<std::string> &Allowed);
-    IUnknown *Find(const BridgeEntry *Entry, BridgeOwner *Owner);
-
-private:
-    SRWLOCK m_Lock = SRWLOCK_INIT;
-    std::map<const BridgeEntry *, BridgeBase *> m_Items;
+    IUnknown *Object;
+    IUnknown *Identity;
 };
 
 class TypedNames
@@ -454,7 +444,6 @@ private:
     Document *m_Owner;
     double m_Handle;
     std::vector<std::string> m_Interfaces;
-    BridgeSet m_Bridges;
     TypedNames m_Typed;
     std::vector<DISPID> m_PluginIds;
     std::vector<DISPID> m_Builtins;
@@ -1010,7 +999,6 @@ private:
     LONG m_Refs = 1;
     Document *m_Owner;
     ScriptSite *m_ScriptSite = nullptr;
-    BridgeSet m_Bridges;
     TypedNames m_Typed;
     ConnectionPoint m_EventsPoint{ static_cast<IHTMLWindow2 *>(this), DIID_HTMLWindowEvents };
     ConnectionPoint m_Events2Point{ static_cast<IHTMLWindow2 *>(this), DIID_HTMLWindowEvents2 };
@@ -1870,12 +1858,11 @@ private:
     MonikerProp m_MonikerProp{ this };
     HlinkTarget m_HlinkTarget{ this };
     DispatchEx m_DispatchEx{ this };
-    BridgeSet m_Bridges;
     TypedNames m_Typed;
     std::map<double, ScriptObject *> m_Objects;
     bool m_CustomUI = false;
     SRWLOCK m_HostLock = SRWLOCK_INIT;
-    std::map<double, IUnknown *> m_Hosts;
+    std::map<double, HostEntry> m_Hosts;
     double m_NextHost = 1;
     LONG m_DownloadControl = 0;
     IOleAdviseHolder *m_AdviseHolder = nullptr;
