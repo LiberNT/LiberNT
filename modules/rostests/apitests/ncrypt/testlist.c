@@ -3,6 +3,7 @@
 
 extern void func_Claims(void);
 extern void func_CustomProperty(void);
+extern void func_KeyAlgorithms(void);
 extern void func_KeyStorage(void);
 extern void func_LegacyCiphers(void);
 extern void func_ProtectSecret(void);
@@ -14,6 +15,7 @@ const struct test winetest_testlist[] =
 {
     { "Claims", func_Claims },
     { "CustomProperty", func_CustomProperty },
+    { "KeyAlgorithms", func_KeyAlgorithms },
     { "KeyStorage", func_KeyStorage },
     { "KeyStorageChild", func_KeyStorageChild },
     { "LegacyCiphers", func_LegacyCiphers },
