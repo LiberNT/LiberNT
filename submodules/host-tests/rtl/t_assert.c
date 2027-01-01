@@ -31,7 +31,7 @@ static ULONG RecordPrint(const char *Format, va_list Arguments)
     if (strncmp(Format, "\n*** Assertion failed", 21) == 0)
     {
         Reports++;
-        vsnprintf(LastReport, sizeof(LastReport), Format, Arguments);
+        _vsnprintf(LastReport, sizeof(LastReport), Format, Arguments);
     }
     else if (strncmp(Format, "Execute '.cxr", 13) == 0)
     {

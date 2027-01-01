@@ -8,12 +8,66 @@
 get_filename_component(HOST_TEST_SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}" ABSOLUTE)
 set(HOST_TEST_BUILD_DIR "${LIBERNT_BINARY_DIR}/host-tests" CACHE PATH "Native host test build directory")
 set(HOST_TEST_JOBS 4 CACHE STRING "Parallel jobs for native host tests")
+function(host_test_probe_compiler Compiler Extension Result)
+    set(ProbeSource "${CMAKE_BINARY_DIR}/host-test-compiler-probe.${Extension}")
+    set(ProbeBinary "${CMAKE_BINARY_DIR}/host-test-compiler-probe")
+    file(WRITE "${ProbeSource}" "int main(void) { return 0; }\n")
+    execute_process(COMMAND "${Compiler}" -fms-extensions -fsanitize=address,undefined "${ProbeSource}" -o "${ProbeBinary}"
+                    RESULT_VARIABLE ProbeCompile OUTPUT_QUIET ERROR_QUIET)
+    set(ProbeValid OFF)
+    if(ProbeCompile EQUAL 0)
+        execute_process(COMMAND "${ProbeBinary}" RESULT_VARIABLE ProbeRun OUTPUT_QUIET ERROR_QUIET)
+        if(ProbeRun EQUAL 0)
+            set(ProbeValid ON)
+        endif()
+    endif()
+    file(REMOVE "${ProbeSource}" "${ProbeBinary}")
+    set(${Result} ${ProbeValid} PARENT_SCOPE)
+endfunction()
+
+function(host_test_select_compiler Language Extension Variable)
+    set(Candidates "")
+    string(REPLACE ":" ";" HostTestPath "$ENV{PATH}")
+    foreach(Dir IN LISTS HostTestPath)
+        foreach(Name IN LISTS ARGN)
+            if(EXISTS "${Dir}/${Name}" AND NOT IS_DIRECTORY "${Dir}/${Name}")
+                list(APPEND Candidates "${Dir}/${Name}")
+            endif()
+        endforeach()
+    endforeach()
+    if(Candidates)
+        list(REMOVE_DUPLICATES Candidates)
+    endif()
+
+    foreach(Candidate IN LISTS Candidates)
+        host_test_probe_compiler("${Candidate}" "${Extension}" HostTestCompilerValid)
+        if(HostTestCompilerValid)
+            set(${Variable} "${Candidate}" CACHE FILEPATH "Native host test ${Language} compiler" FORCE)
+            return()
+        endif()
+    endforeach()
+    # No candidate builds the probe: fall back to the first one, so a platform without a
+    # host-test toolchain configures exactly as before and only the host-test build fails.
+    if(Candidates)
+        list(GET Candidates 0 HostTestFirstCandidate)
+        set(${Variable} "${HostTestFirstCandidate}" CACHE FILEPATH "Native host test ${Language} compiler" FORCE)
+    endif()
+endfunction()
+
 if(NOT HOST_TEST_C_COMPILER AND HOST_TOOLS_C_COMPILER)
-    set(HOST_TEST_C_COMPILER "${HOST_TOOLS_C_COMPILER}" CACHE FILEPATH "Native host test C compiler")
+    host_test_probe_compiler("${HOST_TOOLS_C_COMPILER}" c HostTestCompilerValid)
+    if(HostTestCompilerValid)
+        set(HOST_TEST_C_COMPILER "${HOST_TOOLS_C_COMPILER}" CACHE FILEPATH "Native host test C compiler")
+    endif()
 endif()
-find_program(HOST_TEST_C_COMPILER NAMES cc clang gcc NO_CMAKE_FIND_ROOT_PATH)
+if(NOT HOST_TEST_C_COMPILER)
+    host_test_select_compiler(C c HOST_TEST_C_COMPILER cc clang gcc)
+endif()
 if(NOT HOST_TEST_CXX_COMPILER AND HOST_TOOLS_CXX_COMPILER)
-    set(HOST_TEST_CXX_COMPILER "${HOST_TOOLS_CXX_COMPILER}" CACHE FILEPATH "Native host test C++ compiler")
+    host_test_probe_compiler("${HOST_TOOLS_CXX_COMPILER}" cpp HostTestCompilerValid)
+    if(HostTestCompilerValid)
+        set(HOST_TEST_CXX_COMPILER "${HOST_TOOLS_CXX_COMPILER}" CACHE FILEPATH "Native host test C++ compiler")
+    endif()
 endif()
 if(NOT HOST_TEST_CXX_COMPILER)
     # A plain c++ is the distro default whatever the C compiler is; follow the flavor of the
@@ -22,15 +76,12 @@ if(NOT HOST_TEST_CXX_COMPILER)
                     OUTPUT_VARIABLE HOST_TEST_C_VERSION
                     ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE)
     if(HOST_TEST_C_VERSION MATCHES "clang")
-        set(HOST_TEST_CXX_NAMES clang++ g++)
+        set(HOST_TEST_CXX_NAMES clang++ c++ g++)
     else()
-        set(HOST_TEST_CXX_NAMES g++ clang++)
+        set(HOST_TEST_CXX_NAMES g++ c++ clang++)
     endif()
-    # Objects of two Clang builds do not link together with the sanitizers: prefer the directory of the C compiler
-    get_filename_component(HOST_TEST_C_DIR "${HOST_TEST_C_COMPILER}" DIRECTORY)
-    find_program(HOST_TEST_CXX_COMPILER NAMES ${HOST_TEST_CXX_NAMES} HINTS "${HOST_TEST_C_DIR}" NO_CMAKE_FIND_ROOT_PATH)
+    host_test_select_compiler(CXX cpp HOST_TEST_CXX_COMPILER ${HOST_TEST_CXX_NAMES})
 endif()
-
 include(${HOST_TEST_SOURCE_DIR}/hostwdk/components.cmake)
 set(HOST_TEST_COMPONENT_ARGS "")
 foreach(Component IN LISTS HOSTWDK_COMPONENTS)
@@ -42,6 +93,11 @@ foreach(Component IN LISTS HOSTWDK_COMPONENTS)
 endforeach()
 
 add_custom_target(host_tests_build
+    COMMAND ${CMAKE_COMMAND}
+            -DBUILD_DIR=${HOST_TEST_BUILD_DIR}
+            -DC_COMPILER=${HOST_TEST_C_COMPILER}
+            -DCXX_COMPILER=${HOST_TEST_CXX_COMPILER}
+            -P ${HOST_TEST_SOURCE_DIR}/reset-if-compiler-changed.cmake
     COMMAND ${CMAKE_COMMAND} -E env
             --unset=CC --unset=CXX --unset=CFLAGS --unset=CXXFLAGS --unset=LDFLAGS
             --unset=CMAKE_TOOLCHAIN_FILE

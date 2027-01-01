@@ -33,6 +33,11 @@ static char *ReadText(const char *Path)
     Size = ftell(File);
     fseek(File, 0, SEEK_SET);
     Text = calloc(1, Size + 1);
+    if (!Text)
+    {
+        fclose(File);
+        return NULL;
+    }
     if (fread(Text, 1, Size, File) != (size_t)Size)
         Text[0] = 0;
     fclose(File);
