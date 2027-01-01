@@ -203,6 +203,228 @@ static VOID ClosedWithOtherHolders(VOID)
     NothingLeft();
 }
 
+/* A nonblocking connect is under way on a socket whose window waits for the events */
+static SOCKET Connecting(LONG Events, NTSTATUS Status)
+{
+    SOCKET Socket = BoundSocket();
+    INT Error = 0;
+
+    Sim.Polls = Sim.MessageCount = 0;
+    HOST_CHECK(WSPAsyncSelect(Socket, WINDOW, WM_USER + 5, Events, &Error) == 0);
+    RunQueue();
+    HOST_CHECK(Sim.Poll && Sim.Polls == 1);
+    Sim.PendCode = IOCTL_AFD_CONNECT;
+    Sim.LateStatus = Status;
+    HOST_CHECK(Connect(Socket, &Error) == SOCKET_ERROR && Error == WSAEWOULDBLOCK);
+    Sim.PendCode = 0;
+    return Socket;
+}
+
+/* The driver ends a poll when a newer one of the same socket comes */
+static VOID NextPoll(VOID)
+{
+    if (Sim.Poll && Sim.Queued)
+        EndPoll(STATUS_SUCCESS, 0, 0);
+    RunQueue();
+}
+
+static VOID Leave(SOCKET Socket)
+{
+    INT Error = 0;
+
+    HOST_CHECK(WSPAsyncSelect(Socket, WINDOW, 0, 0, &Error) == 0);
+    Finish(Socket);
+}
+
+/* The peer sends at once: the poll that is under way since the selection ends before the connect is known to have ended */
+static VOID DataWithConnect(VOID)
+{
+    static const ULONG Early[] = { AFD_EVENT_CONNECT | AFD_EVENT_SEND | AFD_EVENT_RECEIVE, AFD_EVENT_RECEIVE,
+                                   AFD_EVENT_RECEIVE | AFD_EVENT_OOB_RECEIVE | AFD_EVENT_DISCONNECT, 0 };
+    const ULONG Known = AFD_EVENT_CONNECT | AFD_EVENT_SEND | AFD_EVENT_RECEIVE | AFD_EVENT_OOB_RECEIVE | AFD_EVENT_DISCONNECT;
+    SOCKET Socket;
+    ULONG i;
+
+    for (i = 0; i < ARRAYSIZE(Early); i++)
+    {
+        Socket = Connecting(ALL_EVENTS, STATUS_SUCCESS);
+        if (Early[i])
+            EndPoll(STATUS_SUCCESS, Early[i], 0);
+        HOST_CHECK_MSG(!Sim.MessageCount, "events %#x: %u messages before the end, first %#x", Early[i], Sim.MessageCount,
+                       (ULONG)Sim.Messages[0].Parameter);
+        RunWorker();
+        HOST_CHECK(SharedOf(Socket)->State == SocketConnected && Sim.Queued == 1);
+        NextPoll();
+        HOST_CHECK_MSG(Sim.Poll && (Sim.Poll->Handles[0].Events & Known) == Known, "events %#x: polled for %#x", Early[i],
+                       Sim.Poll ? Sim.Poll->Handles[0].Events : 0);
+        EndPoll(STATUS_SUCCESS, Known, 0);
+        HOST_CHECK_MSG(Sim.MessageCount == 5, "events %#x: %u messages", Early[i], Sim.MessageCount);
+        HOST_CHECK_MSG(Message(0, Socket, FD_CONNECT, 0) && Message(1, Socket, FD_READ, 0) && Message(2, Socket, FD_OOB, 0)
+                       && Message(3, Socket, FD_WRITE, 0) && Message(4, Socket, FD_CLOSE, 0), "events %#x: first %#x, second %#x",
+                       Early[i], (ULONG)Sim.Messages[0].Parameter, (ULONG)Sim.Messages[1].Parameter);
+        Leave(Socket);
+    }
+}
+
+/* The error comes once, and nothing but the error */
+static VOID ConnectRefusedLate(VOID)
+{
+    SOCKET Socket = Connecting(ALL_EVENTS, STATUS_CONNECTION_REFUSED);
+
+    EndPoll(STATUS_SUCCESS, AFD_EVENT_CONNECT_FAIL, STATUS_CONNECTION_REFUSED);
+    HOST_CHECK_MSG(!Sim.MessageCount, "%u messages before the end", Sim.MessageCount);
+    RunWorker();
+    NextPoll();
+    EndPoll(STATUS_SUCCESS, AFD_EVENT_CONNECT_FAIL, STATUS_CONNECTION_REFUSED);
+    HOST_CHECK_MSG(Sim.MessageCount == 1 && Message(0, Socket, FD_CONNECT, WSAECONNREFUSED), "%u messages, first %#x", Sim.MessageCount,
+                   (ULONG)Sim.Messages[0].Parameter);
+    HOST_CHECK(SharedOf(Socket)->State == SocketBound && Sim.Poll && !(Sim.Poll->Handles[0].Events & AFD_EVENT_CONNECT_FAIL));
+    Leave(Socket);
+}
+
+/* The peer resets the connection at once */
+static VOID AbortedWithConnect(VOID)
+{
+    SOCKET Socket = Connecting(ALL_EVENTS, STATUS_SUCCESS);
+
+    EndPoll(STATUS_SUCCESS, AFD_EVENT_CONNECT | AFD_EVENT_ABORT, 0);
+    HOST_CHECK_MSG(!Sim.MessageCount, "%u messages before the end", Sim.MessageCount);
+    RunWorker();
+    NextPoll();
+    EndPoll(STATUS_SUCCESS, AFD_EVENT_CONNECT | AFD_EVENT_ABORT, 0);
+    HOST_CHECK_MSG(Sim.MessageCount == 2 && Message(0, Socket, FD_CONNECT, 0) && Message(1, Socket, FD_CLOSE, WSAECONNABORTED),
+                   "%u messages, first %#x, second %#x", Sim.MessageCount, (ULONG)Sim.Messages[0].Parameter,
+                   (ULONG)Sim.Messages[1].Parameter);
+    Leave(Socket);
+}
+
+/* WSAAsyncSelect during the connect: with FD_CONNECT everything still waits, and comes once */
+static VOID SelectedAgain(VOID)
+{
+    SOCKET Socket = Connecting(ALL_EVENTS, STATUS_SUCCESS);
+    INT Error = 0;
+
+    HOST_CHECK(WSPAsyncSelect(Socket, WINDOW, WM_USER + 5, FD_CONNECT | FD_READ | FD_CLOSE, &Error) == 0);
+    NextPoll();
+    if (Sim.Poll)
+        EndPoll(STATUS_SUCCESS, AFD_EVENT_CONNECT | AFD_EVENT_RECEIVE, 0);
+    HOST_CHECK_MSG(!Sim.MessageCount, "%u messages before the end, first %#x", Sim.MessageCount, (ULONG)Sim.Messages[0].Parameter);
+    RunWorker();
+    NextPoll();
+    EndPoll(STATUS_SUCCESS, AFD_EVENT_CONNECT | AFD_EVENT_RECEIVE | AFD_EVENT_SEND, 0);
+    HOST_CHECK_MSG(Sim.MessageCount == 2 && Message(0, Socket, FD_CONNECT, 0) && Message(1, Socket, FD_READ, 0), "%u messages, first %#x",
+                   Sim.MessageCount, (ULONG)Sim.Messages[0].Parameter);
+    Leave(Socket);
+
+    /* Without FD_CONNECT there is nothing to wait for */
+    Socket = Connecting(ALL_EVENTS, STATUS_SUCCESS);
+    HOST_CHECK(WSPAsyncSelect(Socket, WINDOW, WM_USER + 5, FD_READ | FD_WRITE, &Error) == 0);
+    NextPoll();
+    HOST_CHECK(Sim.Poll && Sim.Poll->Handles[0].Events == AFD_EVENT_RECEIVE);
+    EndPoll(STATUS_SUCCESS, AFD_EVENT_RECEIVE, 0);
+    HOST_CHECK(Sim.MessageCount == 1 && Message(0, Socket, FD_READ, 0));
+    RunWorker();
+    NextPoll();
+    EndPoll(STATUS_SUCCESS, AFD_EVENT_CONNECT | AFD_EVENT_RECEIVE | AFD_EVENT_SEND, 0);
+    HOST_CHECK_MSG(Sim.MessageCount == 2 && Message(1, Socket, FD_WRITE, 0), "%u messages", Sim.MessageCount);
+    Leave(Socket);
+}
+
+static VOID ConnectNotSelected(VOID)
+{
+    SOCKET Socket = Connecting(FD_READ | FD_CLOSE, STATUS_SUCCESS);
+
+    EndPoll(STATUS_SUCCESS, AFD_EVENT_CONNECT | AFD_EVENT_RECEIVE, 0);
+    HOST_CHECK_MSG(Sim.MessageCount == 1 && Message(0, Socket, FD_READ, 0), "%u messages", Sim.MessageCount);
+    RunWorker();
+    NextPoll();
+    EndPoll(STATUS_SUCCESS, AFD_EVENT_CONNECT | AFD_EVENT_RECEIVE | AFD_EVENT_DISCONNECT, 0);
+    HOST_CHECK(Sim.MessageCount == 2 && Message(1, Socket, FD_CLOSE, 0));
+    Leave(Socket);
+}
+
+/* A second connect fails at once, the first one goes on */
+static VOID ConnectTwice(VOID)
+{
+    SOCKET Socket = Connecting(ALL_EVENTS, STATUS_SUCCESS);
+    INT Error = 0;
+
+    Refuse(IOCTL_AFD_CONNECT, STATUS_ADDRESS_ALREADY_ASSOCIATED, 1);
+    HOST_CHECK(Connect(Socket, &Error) == SOCKET_ERROR && Error == WSAEALREADY);
+    NextPoll();
+    EndPoll(STATUS_SUCCESS, AFD_EVENT_CONNECT | AFD_EVENT_RECEIVE, 0);
+    HOST_CHECK_MSG(!Sim.MessageCount, "%u messages before the end, first %#x", Sim.MessageCount, (ULONG)Sim.Messages[0].Parameter);
+    RunWorker();
+    NextPoll();
+    EndPoll(STATUS_SUCCESS, AFD_EVENT_CONNECT | AFD_EVENT_RECEIVE, 0);
+    HOST_CHECK_MSG(Sim.MessageCount == 2 && Message(0, Socket, FD_CONNECT, 0) && Message(1, Socket, FD_READ, 0), "%u messages, first %#x",
+                   Sim.MessageCount, (ULONG)Sim.Messages[0].Parameter);
+    Leave(Socket);
+}
+
+/* No poll can be queued when the connect ends: a later call of the application tries again */
+static VOID NoPollAtTheEnd(VOID)
+{
+    SOCKET Socket = Connecting(FD_CONNECT | FD_READ, STATUS_SUCCESS);
+
+    EndPoll(STATUS_SUCCESS, AFD_EVENT_CONNECT | AFD_EVENT_RECEIVE, 0);
+    Sim.FailQueue = TRUE;
+    RunWorker();
+    Sim.FailQueue = FALSE;
+    HOST_CHECK(!Sim.MessageCount && !Sim.Queued && SharedOf(Socket)->State == SocketConnected);
+    SockReenableAsyncSelectEvent(GetSocketStructure(Socket), FD_READ);
+    HOST_CHECK(Sim.Queued == 1);
+    RunQueue();
+    EndPoll(STATUS_SUCCESS, AFD_EVENT_RECEIVE, 0);
+    HOST_CHECK(Sim.MessageCount == 1 && Message(0, Socket, FD_READ, 0));
+    Leave(Socket);
+}
+
+static VOID ClosedWhileConnecting(VOID)
+{
+    SOCKET Socket = Connecting(ALL_EVENTS, STATUS_SUCCESS);
+
+    Close(Socket);
+    EndPoll(STATUS_SUCCESS, AFD_EVENT_CONNECT | AFD_EVENT_RECEIVE | AFD_EVENT_CLOSE, 0);
+    RunWorker();
+    HOST_CHECK_MSG(!Sim.MessageCount && !Sim.Poll && !Sim.Queued, "%u messages", Sim.MessageCount);
+    NothingLeft();
+}
+
+/* Nobody tells the provider when a ConnectEx ends, and a datagram socket receives without a connect */
+static VOID OthersDoNotWait(VOID)
+{
+    SOCKADDR_IN Name = Address4(0x0100007F, PEER_PORT);
+    SOCKET Socket = BoundSocket();
+    OVERLAPPED Overlapped = { 0 };
+    INT Error = 0;
+    DWORD Sent;
+
+    HOST_CHECK(WSPAsyncSelect(Socket, WINDOW, WM_USER + 5, ALL_EVENTS, &Error) == 0);
+    RunQueue();
+    Overlapped.hEvent = NewHandle(EventHandle);
+    Sim.PendCode = IOCTL_AFD_SUPER_CONNECT;
+    HOST_CHECK(!WSPConnectEx(Socket, (SOCKADDR *)&Name, sizeof(Name), NULL, 0, &Sent, &Overlapped) && Sim.LastError == WSA_IO_PENDING);
+    EndPoll(STATUS_SUCCESS, AFD_EVENT_RECEIVE, 0);
+    HOST_CHECK_MSG(Sim.MessageCount == 1 && Message(0, Socket, FD_READ, 0), "ConnectEx: %u messages", Sim.MessageCount);
+    memset(Sim.Waiting, 0, sizeof(Sim.Waiting));
+    Sim.PendCode = 0;
+    NtClose(Overlapped.hEvent);
+    Leave(Socket);
+
+    Sim.MessageCount = 0;
+    Socket = NewSocketOf(AF_INET, SOCK_DGRAM, IPPROTO_UDP, WSA_FLAG_OVERLAPPED);
+    HOST_CHECK(WSPAsyncSelect(Socket, WINDOW, WM_USER + 5, FD_CONNECT | FD_READ, &Error) == 0);
+    RunQueue();
+    EndPoll(STATUS_SUCCESS, AFD_EVENT_RECEIVE, 0);
+    HOST_CHECK(Connect(Socket, &Error) == 0);
+    NextPoll();
+    EndPoll(STATUS_SUCCESS, AFD_EVENT_CONNECT | AFD_EVENT_RECEIVE, 0);
+    HOST_CHECK_MSG(Sim.MessageCount == 2 && Message(0, Socket, FD_READ, 0) && Message(1, Socket, FD_CONNECT, 0), "datagram: %u messages",
+                   Sim.MessageCount);
+    Leave(Socket);
+}
+
 int main(void)
 {
     RUN(PolledEvents);
@@ -215,5 +437,14 @@ int main(void)
     RUN(Superseded);
     RUN(ClosedMeanwhile);
     RUN(ClosedWithOtherHolders);
+    RUN(DataWithConnect);
+    RUN(ConnectRefusedLate);
+    RUN(AbortedWithConnect);
+    RUN(SelectedAgain);
+    RUN(ConnectNotSelected);
+    RUN(ConnectTwice);
+    RUN(NoPollAtTheEnd);
+    RUN(ClosedWhileConnecting);
+    RUN(OthersDoNotWait);
     return HOST_CHECK_DONE();
 }

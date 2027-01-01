@@ -10,6 +10,7 @@
 /* A nonblocking connect lives on after the call: it holds the socket and has a wait event of its own */
 typedef struct _PENDING_CONNECT
 {
+    struct _PENDING_CONNECT *Next;
     PSOCKET_INFORMATION Socket;
     MSAFD_CALL Call;
     IO_STATUS_BLOCK Iosb;
@@ -99,15 +100,52 @@ EndConnect(
     return Status == STATUS_ADDRESS_ALREADY_ASSOCIATED ? WSAEALREADY : TranslateNtStatusError(Status);
 }
 
+static VOID
+AddPendingConnect(
+    _Inout_ PPENDING_CONNECT Pending)
+{
+    PSOCKET_INFORMATION Socket = Pending->Socket;
+
+    EnterCriticalSection(&Socket->Lock);
+    Pending->Next = Socket->AsyncData;
+    Socket->AsyncData = Pending;
+    LeaveCriticalSection(&Socket->Lock);
+}
+
+/* The socket is locked */
+static VOID
+RemovePendingConnect(
+    _In_ PPENDING_CONNECT Pending)
+{
+    PPENDING_CONNECT Other = Pending->Socket->AsyncData;
+
+    if (Other == Pending)
+    {
+        Pending->Socket->AsyncData = Pending->Next;
+        return;
+    }
+    while (Other->Next != Pending)
+        Other = Other->Next;
+    Other->Next = Pending->Next;
+}
+
+/* The result is stored before the first message about the connection */
 static INT
 EndPendingConnect(
     _In_ PPENDING_CONNECT Pending,
     _In_ NTSTATUS Status)
 {
-    INT Error = EndConnect(&Pending->Call, Pending->Socket, SocketConnected, Status);
+    PSOCKET_INFORMATION Socket = Pending->Socket;
+    INT Error;
+
+    EnterCriticalSection(&Socket->Lock);
+    Error = EndConnect(&Pending->Call, Socket, SocketConnected, Status);
+    RemovePendingConnect(Pending);
+    MsafdResumeWindowEvents(Socket);
+    LeaveCriticalSection(&Socket->Lock);
 
     MsafdEndCall(&Pending->Call);
-    SockDereferenceSocket(Pending->Socket);
+    SockDereferenceSocket(Socket);
     HeapFree(GlobalHeap, 0, Pending);
     return Error;
 }
@@ -146,6 +184,7 @@ StartPendingConnect(
     }
     InterlockedIncrement(&Socket->RefCount);
     Pending->Socket = Socket;
+    AddPendingConnect(Pending);
 
     /* The driver forgets the last refusal with the new connect; SO_ERROR keeps it until that one has ended */
     if (Shared->NonBlockingConnect && Shared->State != SocketConnected && MsafdGetConnectResult(Call, Socket, &Error)

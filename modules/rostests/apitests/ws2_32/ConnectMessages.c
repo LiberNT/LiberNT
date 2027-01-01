@@ -8,6 +8,8 @@
 #include "loopback.h"
 #include <winuser.h>
 
+#define ROUNDS 20
+
 static HWND Window;
 
 static BOOL
@@ -60,6 +62,44 @@ Connected(VOID)
     closesocket(Listener);
 }
 
+/* The peer sends as soon as it has the connection: the news of the data comes behind that of the connection */
+static VOID
+DataAtOnce(VOID)
+{
+    ULONG Round, Connects = 0, Reads = 0, Received = 0;
+    INT Event, Error, Other = 0;
+    struct sockaddr_in Name;
+    SOCKET Listener = LoopbackListener(&Name), Client, Server;
+    CHAR Data[8];
+
+    for (Round = 0; Round < ROUNDS; Round++)
+    {
+        Client = TcpSocket();
+        ok(!WSAAsyncSelect(Client, Window, WM_USER, FD_CONNECT | FD_READ), "error %d\n", WSAGetLastError());
+        Error = connect(Client, (struct sockaddr *)&Name, sizeof(Name)) ? WSAGetLastError() : 0;
+        ok(Error == WSAEWOULDBLOCK, "connect: error %d\n", Error);
+        Server = accept(Listener, NULL, NULL);
+        ok(send(Server, "data", 4, 0) == 4, "send failed %d\n", WSAGetLastError());
+
+        NextMessage(5000, &Event, &Error);
+        if (Event == FD_CONNECT && !Error)
+            Connects++;
+        else
+            Other = Event;
+        NextMessage(5000, &Event, &Error);
+        if (Event == FD_READ && !Error)
+            Reads++;
+        if (recv(Client, Data, sizeof(Data), 0) == 4 && !memcmp(Data, "data", 4))
+            Received++;
+        closesocket(Client);
+        closesocket(Server);
+    }
+    ok(Connects == ROUNDS, "%lu of %u connections begin with FD_CONNECT, another one with event %#x\n", Connects, ROUNDS, Other);
+    ok(Reads == ROUNDS, "%lu of %u connections go on with FD_READ\n", Reads, ROUNDS);
+    ok(Received == ROUNDS, "%lu of %u connections have the data\n", Received, ROUNDS);
+    closesocket(Listener);
+}
+
 static VOID
 Refused(VOID)
 {
@@ -88,6 +128,7 @@ START_TEST(ConnectMessages)
     if (Window)
     {
         Connected();
+        DataAtOnce();
         Refused();
         DestroyWindow(Window);
     }
