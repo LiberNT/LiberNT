@@ -955,6 +955,59 @@ static void AppendTiledTiff(BUFFER *Image, ULONG Width, ULONG Height, USHORT Bit
     }
 }
 
+static void Test_TiffSubByteTile(void)
+{
+    static const struct
+    {
+        USHORT Bits;
+        ULONG Width, Height, TileWidth, TileHeight, Tiles;
+        HRESULT Result;
+        BYTE Row[8];
+    } Cases[] =
+    {
+        { 1, 32, 16, 16, 16, 2, S_OK, { 0xff, 0xff, 0x00, 0x00 } },
+        { 4, 32, 16, 16, 16, 2, S_OK, { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff } },
+        { 1, 12, 16, 12, 16, 1, S_OK, { 0xff, 0xff } },
+        { 1, 48, 16, 12, 16, 4, WINCODEC_ERR_BADIMAGE },
+        { 1, 48, 2, 12, 2, 4, WINCODEC_ERR_BADIMAGE },
+        { 1, 40, 16, 20, 16, 2, WINCODEC_ERR_BADIMAGE },
+        { 4, 34, 16, 17, 16, 2, WINCODEC_ERR_BADIMAGE },
+    };
+    IWICBitmapFrameDecode *Frame;
+    HRESULT hr;
+    BUFFER Image = { 0 };
+    BYTE Pixels[1024];
+    ULONG i, j, Tile, TileStride, Stride, Size;
+
+    for (i = 0; i < ARRAY_SIZE(Cases); i++)
+    {
+        TileStride = (Cases[i].Bits * Cases[i].TileWidth + 7) / 8;
+        Stride = (Cases[i].Bits * Cases[i].Width + 7) / 8;
+        Size = Stride * Cases[i].Height;
+        AppendTiledTiff(&Image, Cases[i].Width, Cases[i].Height, Cases[i].Bits, 1, 1, Cases[i].TileWidth,
+                        Cases[i].TileHeight, Cases[i].Tiles, TileStride * Cases[i].TileHeight);
+        for (Tile = 0; Tile < Cases[i].Tiles; Tile++)
+            for (j = 0; j < TileStride * Cases[i].TileHeight; j++)
+                AppendByte(&Image, Tile & 1 ? 0x00 : 0xff);
+        hr = OpenFrame(&Image, &Frame);
+        ok(hr == Cases[i].Result, "%lu: returned %#lx\n", i, hr);
+        if (hr == S_OK)
+        {
+            if (Cases[i].Result == S_OK)
+            {
+                memset(Pixels, FILL, sizeof(Pixels));
+                hr = IWICBitmapFrameDecode_CopyPixels(Frame, NULL, Stride, Size, Pixels);
+                ok(hr == S_OK, "%lu: returned %#lx\n", i, hr);
+                ok(!memcmp(Pixels, Cases[i].Row, min(Stride, sizeof(Cases[i].Row))), "%lu: wrong first row\n", i);
+                ok(Pixels[Size] == FILL, "%lu: wrote past the buffer\n", i);
+            }
+            IWICBitmapFrameDecode_Release(Frame);
+        }
+        FreeBuffer(&Image);
+        CheckHeaps();
+    }
+}
+
 static void Test_TiffRgb4Tile(void)
 {
     /* RGB with 4 bits per sample; every byte of the tile is 0x21 */
@@ -1415,6 +1468,7 @@ static const struct
     { "DdsSize", Test_DdsSize },
     { "DdsBlocks", Test_DdsBlocks },
     { "TiffTile", Test_TiffTile },
+    { "TiffSubByteTile", Test_TiffSubByteTile },
     { "TiffRgb4Tile", Test_TiffRgb4Tile },
     { "GifFailure", Test_GifFailure },
     { "BmpRow", Test_BmpRow },
