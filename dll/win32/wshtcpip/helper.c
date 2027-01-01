@@ -1,44 +1,48 @@
 /*
- * COPYRIGHT:   See COPYING in the top level directory
- * PROJECT:     ReactOS WinSock Helper DLL for TCP/IP
- * FILE:        wshtcpip.c
- * PURPOSE:     DLL entry
- * PROGRAMMERS: Casper S. Hornstrup (chorns@users.sourceforge.net)
- *              Ahmed ARIF (arif.ing@outlook.com)
- * REVISIONS:
- *   CSH 01/09-2000 Created
- * COPYRIGHT:   Copyright 2026 LiberNT
+ * PROJECT:     LiberNT Winsock helper for TCP/IP
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     What Winsock asks of TCP/IP: its protocols and the options, control codes and groups of a socket
+ * COPYRIGHT:   Copyright 2026-2027 LiberNT
  */
 
-#include "wshtcpip.h"
-#include <netioapi.h>
-#include <mswsock.h>
-#include <nspapi.h>
-#include <iofuncs.h>
-#include <obfuncs.h>
-#include <tcpip_undoc.h>
-#include <libernt/ws2mptcp.h>
-#include <pseh/pseh2.h>
+#define WIN32_NO_STATUS
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
-
-#define NDEBUG
-#include <debug.h>
+#include <windef.h>
+#include <winbase.h>
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <iphlpapi.h>
+#include <netioapi.h>
+#include <mstcpip.h>
+#include <mswsock.h>
+#include <nspapi.h>
+#include <wsahelp.h>
+#include <iofuncs.h>
+#include <obfuncs.h>
+#include <rtlfuncs.h>
+#include <tdiinfo.h>
+#include <tcpioctl.h>
+#include <tcpip_undoc.h>
+#include <libernt/drivers/tcpsettings.h>
+#include <libernt/ws2mptcp.h>
+#include <pseh/pseh2.h>
+#include "interfaces.h"
 
 #define FIRST_ORDINARY_PORT 2000
-#define FIRST_SELECTOR_ADDRESS 0x01000000
 #define SMALLEST_IP_MTU 576
 #define SMALLEST_IPV6_MTU 1280
 #define PROTOCOL_NAME_ROOM 7
 #define DEVICE_NAME_ROOM 32
-#define TRANSPORT_INSTANCE 0
+#define MAX_SOCKET_OPTIONS 56
 
 #ifndef TCP_FAIL_CONNECT_ON_ICMP_ERROR
 #define TCP_FAIL_CONNECT_ON_ICMP_ERROR 18
 #endif
 #ifndef IP_USER_MTU
 #define IP_USER_MTU 76
-#define IP_UNSPECIFIED_USER_MTU MAXULONG
+#define IP_UNSPECIFIED_USER_MTU MAXDWORD
 #endif
 
 /* The handles of the transport that the provider passes with each call */
@@ -50,6 +54,32 @@ typedef struct _SOCKET_HANDLES
 
 typedef const SOCKET_HANDLES *PCSOCKET_HANDLES;
 
+/* What the transport is to be told. The largest request names a group of IPv6 */
+typedef struct _TRANSPORT_REQUEST
+{
+    ULONG Type;
+    ULONG Id;
+    ULONG Size;
+    UCHAR Data[sizeof(struct ipv6_mreq)];
+} TRANSPORT_REQUEST, *PTRANSPORT_REQUEST;
+
+typedef const TRANSPORT_REQUEST *PCTRANSPORT_REQUEST;
+
+typedef struct _TCPIP_SOCKET
+{
+    BOOLEAN HasAddress;
+    /* A socket for both families keeps the IP options of each apart: IPv4 first, then IPv6 */
+    BOOLEAN FragmentRuleSet[2];
+    INT Type;
+    INT TransportProtocol;
+    INT Family;
+    /* Holds the groups and the requests until the socket has an address */
+    HANDLE GroupHandle;
+    PTRANSPORT_REQUEST Deferred;
+    ULONG DeferredCount;
+    ULONG Values[2][MAX_SOCKET_OPTIONS];
+} TCPIP_SOCKET, *PTCPIP_SOCKET;
+
 /* Addresses */
 
 static BOOLEAN
@@ -59,6 +89,28 @@ IsLoopback4(
     return Address->S_un.S_un_b.s_b1 == 127;
 }
 
+static DWORD
+LengthOfFamily(
+    _In_ INT Family)
+{
+    return Family == AF_INET ? sizeof(SOCKADDR_IN) : Family == AF_INET6 ? sizeof(SOCKADDR_IN6) : 0;
+}
+
+static SOCKADDR_ADDRESS_INFO
+KindOfAddress(
+    _In_ const SOCKADDR_INET *Address)
+{
+    const IN6_ADDR *Long = &Address->Ipv6.sin6_addr;
+    const IN_ADDR *Short = &Address->Ipv4.sin_addr;
+
+    if (Address->si_family == AF_INET6 ? IN6_IS_ADDR_LOOPBACK(Long) : IsLoopback4(Short))
+        return SockaddrAddressInfoLoopback;
+    if (Address->si_family == AF_INET6 ? IN6_IS_ADDR_UNSPECIFIED(Long) : Short->s_addr == INADDR_ANY)
+        return SockaddrAddressInfoWildcard;
+    return Address->si_family == AF_INET && Short->s_addr == INADDR_BROADCAST ? SockaddrAddressInfoBroadcast
+                                                                             : SockaddrAddressInfoNormal;
+}
+
 INT
 WINAPI
 WSHGetSockaddrType(
@@ -66,43 +118,39 @@ WSHGetSockaddrType(
     _In_ DWORD SockaddrLength,
     _Out_ PSOCKADDR_INFO SockaddrInfo)
 {
-    const SOCKADDR_IN *Address4 = (const SOCKADDR_IN *)Sockaddr;
-    const SOCKADDR_IN6 *Address6 = (const SOCKADDR_IN6 *)Sockaddr;
+    const SOCKADDR_INET *Address = (const SOCKADDR_INET *)Sockaddr;
+    DWORD Length;
     USHORT Port;
 
-    if (!Sockaddr || !SockaddrInfo || SockaddrLength < sizeof(*Address4))
+    if (!Address || !SockaddrInfo || SockaddrLength < LengthOfFamily(AF_INET))
         return WSAEFAULT;
-
-    SockaddrInfo->AddressInfo = SockaddrAddressInfoNormal;
-    if (Sockaddr->sa_family == AF_INET)
-    {
-        if (Address4->sin_addr.s_addr == INADDR_ANY)
-            SockaddrInfo->AddressInfo = SockaddrAddressInfoWildcard;
-        else if (Address4->sin_addr.s_addr == INADDR_BROADCAST)
-            SockaddrInfo->AddressInfo = SockaddrAddressInfoBroadcast;
-        else if (IsLoopback4(&Address4->sin_addr))
-            SockaddrInfo->AddressInfo = SockaddrAddressInfoLoopback;
-    }
-    else if (Sockaddr->sa_family == AF_INET6)
-    {
-        if (SockaddrLength < sizeof(*Address6))
-            return WSAEFAULT;
-        if (IN6_IS_ADDR_UNSPECIFIED(&Address6->sin6_addr))
-            SockaddrInfo->AddressInfo = SockaddrAddressInfoWildcard;
-        else if (IN6_IS_ADDR_LOOPBACK(&Address6->sin6_addr))
-            SockaddrInfo->AddressInfo = SockaddrAddressInfoLoopback;
-    }
-    else
-    {
-        return WSAEAFNOSUPPORT;
-    }
+    Length = LengthOfFamily(Address->si_family);
+    if (!Length || SockaddrLength < Length)
+        return Length ? WSAEFAULT : WSAEAFNOSUPPORT;
 
     /* The port is at the same place in both */
-    Port = ntohs(Address4->sin_port);
-    if (!Port)
-        SockaddrInfo->EndpointInfo = SockaddrEndpointInfoWildcard;
-    else
-        SockaddrInfo->EndpointInfo = Port < FIRST_ORDINARY_PORT ? SockaddrEndpointInfoReserved : SockaddrEndpointInfoNormal;
+    Port = ntohs(Address->Ipv4.sin_port);
+    SockaddrInfo->AddressInfo = KindOfAddress(Address);
+    SockaddrInfo->EndpointInfo = Port >= FIRST_ORDINARY_PORT ? SockaddrEndpointInfoNormal
+                                 : Port                      ? SockaddrEndpointInfoReserved
+                                                             : SockaddrEndpointInfoWildcard;
+    return NO_ERROR;
+}
+
+/* An address of the family with nothing else in it */
+static INT
+StartAddress(
+    _In_ INT Family,
+    _Out_writes_bytes_to_(*Length, *Length) PSOCKADDR Address,
+    _Inout_ PINT Length)
+{
+    INT Needed = LengthOfFamily(Family);
+
+    if (!Address || !Length || *Length < Needed)
+        return WSAEFAULT;
+    *Length = Needed;
+    RtlZeroMemory(Address, Needed);
+    Address->sa_family = (ADDRESS_FAMILY)Family;
     return NO_ERROR;
 }
 
@@ -113,16 +161,9 @@ WSHGetWildcardSockaddr(
     _Out_writes_bytes_to_(*SockaddrLength, *SockaddrLength) PSOCKADDR Sockaddr,
     _Inout_ PINT SockaddrLength)
 {
-    PSOCKET_CONTEXT Context = HelperDllSocketContext;
-    BOOLEAN Is6 = Context && Context->AddressFamily == AF_INET6;
-    INT Length = Is6 ? sizeof(SOCKADDR_IN6) : sizeof(SOCKADDR_IN);
+    const TCPIP_SOCKET *Socket = HelperDllSocketContext;
 
-    if (!Sockaddr || !SockaddrLength || *SockaddrLength < Length)
-        return WSAEFAULT;
-    RtlZeroMemory(Sockaddr, Length);
-    Sockaddr->sa_family = Is6 ? AF_INET6 : AF_INET;
-    *SockaddrLength = Length;
-    return NO_ERROR;
+    return StartAddress(Socket ? Socket->Family : AF_INET, Sockaddr, SockaddrLength);
 }
 
 INT
@@ -132,18 +173,15 @@ WSHGetBroadcastSockaddr(
     _Out_writes_bytes_to_(*SockaddrLength, *SockaddrLength) PSOCKADDR Sockaddr,
     _Inout_ PINT SockaddrLength)
 {
-    PSOCKET_CONTEXT Context = HelperDllSocketContext;
-    PSOCKADDR_IN Address = (PSOCKADDR_IN)Sockaddr;
+    const TCPIP_SOCKET *Socket = HelperDllSocketContext;
+    INT Error;
 
-    if (Context && Context->AddressFamily == AF_INET6)
+    if (Socket && Socket->Family == AF_INET6)
         return WSAENOPROTOOPT;
-    if (!Sockaddr || !SockaddrLength || *SockaddrLength < (INT)sizeof(*Address))
-        return WSAEFAULT;
-    RtlZeroMemory(Address, sizeof(*Address));
-    Address->sin_family = AF_INET;
-    Address->sin_addr.s_addr = INADDR_BROADCAST;
-    *SockaddrLength = sizeof(*Address);
-    return NO_ERROR;
+    Error = StartAddress(AF_INET, Sockaddr, SockaddrLength);
+    if (Error == NO_ERROR)
+        ((PSOCKADDR_IN)Sockaddr)->sin_addr.s_addr = INADDR_BROADCAST;
+    return Error;
 }
 
 INT
@@ -388,103 +426,114 @@ WSHGetWinsockMapping(
 
 /* Requests to the transport */
 
-static INT
-SendRequest(
-    _In_opt_ HANDLE Handle,
-    _In_ PTCP_REQUEST_SET_INFORMATION_EX Info)
+static ULONG
+TransportOf(
+    _In_ const TCPIP_SOCKET *Socket)
 {
+    if (Socket->Type == SOCK_STREAM)
+        return CO_TL_ENTITY;
+    return Socket->Type == SOCK_RAW && Socket->TransportProtocol == IPPROTO_ICMP ? ER_ENTITY : CL_TL_ENTITY;
+}
+
+static INT
+TellTransport(
+    _In_ const TCPIP_SOCKET *Socket,
+    _In_opt_ HANDLE Object,
+    _In_ PCTRANSPORT_REQUEST Request)
+{
+    const ULONG Header = FIELD_OFFSET(TCP_REQUEST_SET_INFORMATION_EX, Buffer);
+    UCHAR Packet[FIELD_OFFSET(TCP_REQUEST_SET_INFORMATION_EX, Buffer) + sizeof(Request->Data)];
+    TCP_REQUEST_SET_INFORMATION_EX Start = { 0 };
     DWORD Returned;
 
-    if (!Handle || !DeviceIoControl(Handle, IOCTL_TCP_SET_INFORMATION_EX, Info, sizeof(*Info) + Info->BufferSize, NULL, 0,
-                                    &Returned, NULL))
+    if (!Object)
         return WSAEINVAL;
+    Start.ID.toi_entity.tei_entity = TransportOf(Socket);
+    Start.ID.toi_class = INFO_CLASS_PROTOCOL;
+    Start.ID.toi_type = Request->Type;
+    Start.ID.toi_id = Request->Id;
+    Start.BufferSize = Request->Size;
+    RtlCopyMemory(Packet, &Start, Header);
+    RtlCopyMemory(Packet + Header, Request->Data, Request->Size);
+    if (DeviceIoControl(Object, IOCTL_TCP_SET_INFORMATION_EX, Packet, Header + Request->Size, NULL, 0, &Returned, NULL))
+        return NO_ERROR;
+    return GetLastError() == ERROR_NOT_ENOUGH_MEMORY ? WSAENOBUFS : WSAEINVAL;
+}
+
+/* A later value takes the place of an earlier one; a group never does */
+static INT
+DeferRequest(
+    _Inout_ PTCPIP_SOCKET Socket,
+    _In_ PCTRANSPORT_REQUEST Request)
+{
+    BOOLEAN IsGroup = Request->Type == INFO_TYPE_ADDRESS_OBJECT && Request->Id == AO_OPTION_ADD_MCAST;
+    SIZE_T Size = (Socket->DeferredCount + 1) * sizeof(*Request);
+    PTRANSPORT_REQUEST Longer;
+    ULONG i;
+
+    for (i = 0; i < Socket->DeferredCount && !IsGroup; i++)
+    {
+        if (Socket->Deferred[i].Type == Request->Type && Socket->Deferred[i].Id == Request->Id)
+        {
+            Socket->Deferred[i] = *Request;
+            return NO_ERROR;
+        }
+    }
+    Longer = Socket->Deferred ? HeapReAlloc(GetProcessHeap(), 0, Socket->Deferred, Size) : HeapAlloc(GetProcessHeap(), 0, Size);
+    if (!Longer)
+        return WSAENOBUFS;
+    Longer[Socket->DeferredCount++] = *Request;
+    Socket->Deferred = Longer;
     return NO_ERROR;
 }
 
 static VOID
-FreeQueued(
-    _In_ PQUEUED_REQUEST Queued)
+ForgetGroup(
+    _Inout_ PTCPIP_SOCKET Socket,
+    _In_reads_bytes_(Size) const VOID *Group,
+    _In_ ULONG Size)
 {
-    HeapFree(GetProcessHeap(), 0, Queued->Info);
-    HeapFree(GetProcessHeap(), 0, Queued);
-}
+    PTRANSPORT_REQUEST Request;
+    ULONG i;
 
-static BOOLEAN
-IsMembershipRequest(
-    _In_ PTCP_REQUEST_SET_INFORMATION_EX Info)
-{
-    return Info->ID.toi_type == INFO_TYPE_ADDRESS_OBJECT &&
-           (Info->ID.toi_id == AO_OPTION_ADD_MCAST || Info->ID.toi_id == AO_OPTION_DEL_MCAST);
-}
-
-/* A later value takes the place of an earlier one; each group counts for itself */
-static INT
-QueueRequest(
-    _Inout_ PSOCKET_CONTEXT Context,
-    _In_ PTCP_REQUEST_SET_INFORMATION_EX Info)
-{
-    PQUEUED_REQUEST *Link = &Context->RequestQueue, Queued, New;
-
-    New = HeapAlloc(GetProcessHeap(), 0, sizeof(*New));
-    if (!New)
-        return WSAENOBUFS;
-    New->Info = Info;
-    New->Next = NULL;
-    while ((Queued = *Link) != NULL)
+    for (i = 0; i < Socket->DeferredCount; i++)
     {
-        if (!IsMembershipRequest(Info) && Queued->Info->ID.toi_type == Info->ID.toi_type &&
-            Queued->Info->ID.toi_id == Info->ID.toi_id)
-        {
-            *Link = Queued->Next;
-            FreeQueued(Queued);
+        Request = &Socket->Deferred[i];
+        if (Request->Type != INFO_TYPE_ADDRESS_OBJECT || Request->Id != AO_OPTION_ADD_MCAST || Request->Size != Size ||
+            !RtlEqualMemory(Request->Data, Group, Size))
             continue;
-        }
-        Link = &Queued->Next;
+        Socket->DeferredCount--;
+        RtlMoveMemory(Request, Request + 1, (Socket->DeferredCount - i) * sizeof(*Request));
+        return;
     }
-    *Link = New;
-    return NO_ERROR;
+}
+
+static VOID
+DropDeferred(
+    _Inout_ PTCPIP_SOCKET Socket)
+{
+    if (Socket->Deferred)
+        HeapFree(GetProcessHeap(), 0, Socket->Deferred);
+    Socket->Deferred = NULL;
+    Socket->DeferredCount = 0;
 }
 
 /* What belongs to a connection goes to the connection of the socket when it has one; the address only knows its first */
 static INT
-SubmitRequest(
-    _Inout_ PSOCKET_CONTEXT Context,
+ChangeTransport(
+    _Inout_ PTCPIP_SOCKET Socket,
     _In_ PCSOCKET_HANDLES Handles,
     _In_ ULONG Type,
     _In_ ULONG Id,
     _In_reads_bytes_(Size) const VOID *Data,
-    _In_ ULONG Size)
+    _In_range_(1, sizeof(struct ipv6_mreq)) ULONG Size)
 {
-    const TDIObjectID Object =
-    {
-        .toi_entity = { .tei_entity = Context->AddrFileEntityType, .tei_instance = Context->AddrFileInstance },
-        .toi_class = INFO_CLASS_PROTOCOL,
-        .toi_type = Type,
-        .toi_id = Id,
-    };
-    BOOLEAN ToConnection = Type == INFO_TYPE_CONNECTION && Handles->Connection;
-    PTCP_REQUEST_SET_INFORMATION_EX Info;
-    INT Error;
+    TRANSPORT_REQUEST Request = { .Type = Type, .Id = Id, .Size = Size };
 
-    Info = HeapAlloc(GetProcessHeap(), 0, sizeof(*Info) + Size);
-    if (!Info)
-        return WSAENOBUFS;
-    Info->ID = Object;
-    Info->BufferSize = Size;
-    RtlCopyMemory(Info->Buffer, Data, Size);
-
-    if (!Context->IsBound && !ToConnection)
-    {
-        Error = QueueRequest(Context, Info);
-        if (Error == NO_ERROR)
-            return NO_ERROR;
-    }
-    else
-    {
-        Error = SendRequest(ToConnection ? Handles->Connection : Handles->Address, Info);
-    }
-    HeapFree(GetProcessHeap(), 0, Info);
-    return Error;
+    RtlCopyMemory(Request.Data, Data, Size);
+    if (Type == INFO_TYPE_CONNECTION && Handles->Connection)
+        return TellTransport(Socket, Handles->Connection, &Request);
+    return Socket->HasAddress ? TellTransport(Socket, Handles->Address, &Request) : DeferRequest(Socket, &Request);
 }
 
 /* Options with a value: which sockets have them, how the value is passed, and what the transport is told */
@@ -525,91 +574,91 @@ typedef const SOCKET_OPTION *PCSOCKET_OPTION;
 /* TODO: options without a request are kept and read back, but the transport does not act on them */
 static const SOCKET_OPTION Options[] =
 {
-    { SOL_SOCKET, SO_KEEPALIVE, STREAM, ValueByteFlag, FALSE, 0, MAXULONG, { TCP_SOCKET_KEEPALIVE } },
-    { SOL_SOCKET, SO_DONTROUTE, ANY, ValueByteFlag, FALSE, 0, MAXULONG },
+    { SOL_SOCKET, SO_KEEPALIVE, STREAM, ValueByteFlag, FALSE, 0, MAXDWORD, { TCP_SET_PROBING } },
+    { SOL_SOCKET, SO_DONTROUTE, ANY, ValueByteFlag, FALSE, 0, MAXDWORD },
 
-    { IPPROTO_IP, IP_HDRINCL, RAW, ValueFlag, FALSE, 0, MAXULONG, { AO_OPTION_IP_HDRINCL } },
-    { IPPROTO_IP, IP_TOS, ANY, ValueShortNumber, 0, 0, MAXUCHAR },
-    { IPPROTO_IP, IP_TTL, ANY, ValueHops, 128, 0, MAXUCHAR, { AO_OPTION_TTL } },
-    { IPPROTO_IP, IP_MULTICAST_IF, PACKET, ValueNumber, 0, 0, MAXULONG, { AO_OPTION_MCASTIF } },
-    { IPPROTO_IP, IP_MULTICAST_TTL, PACKET, ValueHops, 1, 0, MAXUCHAR, { AO_OPTION_MCASTTTL } },
-    { IPPROTO_IP, IP_MULTICAST_LOOP, PACKET, ValueShortFlag, TRUE, 0, MAXULONG, { AO_OPTION_MCASTLOOP } },
+    { IPPROTO_IP, IP_HDRINCL, RAW, ValueFlag, FALSE, 0, MAXDWORD, { AO_OPTION_IP_HDRINCL } },
+    { IPPROTO_IP, IP_TOS, ANY, ValueShortNumber, 0, 0, MAXBYTE },
+    { IPPROTO_IP, IP_TTL, ANY, ValueHops, 128, 0, MAXBYTE, { AO_OPTION_TTL } },
+    { IPPROTO_IP, IP_MULTICAST_IF, PACKET, ValueNumber, 0, 0, MAXDWORD, { AO_OPTION_MCASTIF } },
+    { IPPROTO_IP, IP_MULTICAST_TTL, PACKET, ValueHops, 1, 0, MAXBYTE, { AO_OPTION_MCASTTTL } },
+    { IPPROTO_IP, IP_MULTICAST_LOOP, PACKET, ValueShortFlag, TRUE, 0, MAXDWORD, { AO_OPTION_MCASTLOOP } },
     /* FIXME: the transport has one rule for both families of a socket */
-    { IPPROTO_IP, IP_DONTFRAGMENT, STREAM, ValueShortFlag, TRUE, 0, MAXULONG,
+    { IPPROTO_IP, IP_DONTFRAGMENT, STREAM, ValueShortFlag, TRUE, 0, MAXDWORD,
       { AO_OPTION_IP_DONTFRAGMENT, AO_OPTION_IP_DONTFRAGMENT } },
-    { IPPROTO_IP, IP_DONTFRAGMENT, PACKET, ValueShortFlag, FALSE, 0, MAXULONG,
+    { IPPROTO_IP, IP_DONTFRAGMENT, PACKET, ValueShortFlag, FALSE, 0, MAXDWORD,
       { AO_OPTION_IP_DONTFRAGMENT, AO_OPTION_IP_DONTFRAGMENT } },
-    { IPPROTO_IP, IP_PKTINFO, PACKET, ValueFlag, FALSE, 0, MAXULONG, { AO_OPTION_IP_PKTINFO, AO_OPTION_IPV6_PKTINFO } },
-    { IPPROTO_IP, IP_RECVTTL, PACKET, ValueFlag, FALSE, 0, MAXULONG, { AO_OPTION_IP_RECVTTL, AO_OPTION_IPV6_RECVHOPLIMIT } },
-    { IPPROTO_IP, IP_RECEIVE_BROADCAST, PACKET, ValueFlag, TRUE, 0, MAXULONG },
-    { IPPROTO_IP, IPV6_PROTECTION_LEVEL, ANY, ValueNumber, PROTECTION_LEVEL_UNRESTRICTED, 0, MAXULONG },
-    { IPPROTO_IP, IP_RECVIF, PACKET, ValueFlag, FALSE, 0, MAXULONG },
-    { IPPROTO_IP, IP_RECVDSTADDR, PACKET, ValueFlag, FALSE, 0, MAXULONG, { AO_OPTION_IP_RECVDSTADDR } },
-    { IPPROTO_IP, IP_IFLIST, ANY, ValueFlag, FALSE, 0, MAXULONG },
-    { IPPROTO_IP, IP_UNICAST_IF, ANY, ValueNumber, 0, 0, MAXULONG, { AO_OPTION_IP_UCASTIF } },
-    { IPPROTO_IP, IP_RECVRTHDR, PACKET, ValueFlag, FALSE, 0, MAXULONG },
-    { IPPROTO_IP, IP_RECVTOS, PACKET, ValueFlag, FALSE, 0, MAXULONG, { AO_OPTION_IP_RECVTOS, AO_OPTION_IPV6_RECVTCLASS } },
-    { IPPROTO_IP, IP_ORIGINAL_ARRIVAL_IF, PACKET, ValueFlag, FALSE, 0, MAXULONG },
-    { IPPROTO_IP, IP_RECVECN, PACKET, ValueFlag, FALSE, 0, MAXULONG, { AO_OPTION_IP_RECVECN, AO_OPTION_IPV6_RECVECN } },
-    { IPPROTO_IP, IP_PKTINFO_EX, PACKET, ValueFlag, FALSE, 0, MAXULONG },
-    { IPPROTO_IP, IP_WFP_REDIRECT_RECORDS, PACKET, ValueFlag, FALSE, 0, MAXULONG },
-    { IPPROTO_IP, IP_WFP_REDIRECT_CONTEXT, PACKET, ValueFlag, FALSE, 0, MAXULONG },
-    { IPPROTO_IP, IP_RECVERR, DATAGRAM, ValueFlag, FALSE, 0, MAXULONG },
+    { IPPROTO_IP, IP_PKTINFO, PACKET, ValueFlag, FALSE, 0, MAXDWORD, { AO_OPTION_IP_PKTINFO, AO_OPTION_IPV6_PKTINFO } },
+    { IPPROTO_IP, IP_RECVTTL, PACKET, ValueFlag, FALSE, 0, MAXDWORD, { AO_OPTION_IP_RECVTTL, AO_OPTION_IPV6_RECVHOPLIMIT } },
+    { IPPROTO_IP, IP_RECEIVE_BROADCAST, PACKET, ValueFlag, TRUE, 0, MAXDWORD },
+    { IPPROTO_IP, IPV6_PROTECTION_LEVEL, ANY, ValueNumber, PROTECTION_LEVEL_UNRESTRICTED, 0, MAXDWORD },
+    { IPPROTO_IP, IP_RECVIF, PACKET, ValueFlag, FALSE, 0, MAXDWORD },
+    { IPPROTO_IP, IP_RECVDSTADDR, PACKET, ValueFlag, FALSE, 0, MAXDWORD, { AO_OPTION_IP_RECVDSTADDR } },
+    { IPPROTO_IP, IP_IFLIST, ANY, ValueFlag, FALSE, 0, MAXDWORD },
+    { IPPROTO_IP, IP_UNICAST_IF, ANY, ValueNumber, 0, 0, MAXDWORD, { AO_OPTION_IP_UCASTIF } },
+    { IPPROTO_IP, IP_RECVRTHDR, PACKET, ValueFlag, FALSE, 0, MAXDWORD },
+    { IPPROTO_IP, IP_RECVTOS, PACKET, ValueFlag, FALSE, 0, MAXDWORD, { AO_OPTION_IP_RECVTOS, AO_OPTION_IPV6_RECVTCLASS } },
+    { IPPROTO_IP, IP_ORIGINAL_ARRIVAL_IF, PACKET, ValueFlag, FALSE, 0, MAXDWORD },
+    { IPPROTO_IP, IP_RECVECN, PACKET, ValueFlag, FALSE, 0, MAXDWORD, { AO_OPTION_IP_RECVECN, AO_OPTION_IPV6_RECVECN } },
+    { IPPROTO_IP, IP_PKTINFO_EX, PACKET, ValueFlag, FALSE, 0, MAXDWORD },
+    { IPPROTO_IP, IP_WFP_REDIRECT_RECORDS, PACKET, ValueFlag, FALSE, 0, MAXDWORD },
+    { IPPROTO_IP, IP_WFP_REDIRECT_CONTEXT, PACKET, ValueFlag, FALSE, 0, MAXDWORD },
+    { IPPROTO_IP, IP_RECVERR, DATAGRAM, ValueFlag, FALSE, 0, MAXDWORD },
     { IPPROTO_IP, IP_MTU_DISCOVER, ANY, ValueFirstByte, IP_PMTUDISC_NOT_SET, 0, IP_PMTUDISC_PROBE },
-    { IPPROTO_IP, IP_USER_MTU, ANY, ValueNumber, IP_UNSPECIFIED_USER_MTU, SMALLEST_IP_MTU, MAXULONG },
+    { IPPROTO_IP, IP_USER_MTU, ANY, ValueNumber, IP_UNSPECIFIED_USER_MTU, SMALLEST_IP_MTU, MAXDWORD },
 
-    { IPPROTO_IPV6, IPV6_V6ONLY, STREAM, ValueFlag, TRUE, 0, MAXULONG },
-    { IPPROTO_IPV6, IPV6_V6ONLY, DATAGRAM, ValueByteFlag, TRUE, 0, MAXULONG },
-    { IPPROTO_IPV6, IPV6_V6ONLY, RAW, ValueByteFlag, FALSE, 0, MAXULONG },
+    { IPPROTO_IPV6, IPV6_V6ONLY, STREAM, ValueFlag, TRUE, 0, MAXDWORD },
+    { IPPROTO_IPV6, IPV6_V6ONLY, DATAGRAM, ValueByteFlag, TRUE, 0, MAXDWORD },
+    { IPPROTO_IPV6, IPV6_V6ONLY, RAW, ValueByteFlag, FALSE, 0, MAXDWORD },
 
-    { IPPROTO_TCP, TCP_NODELAY, STREAM, ValueByteFlag, FALSE, 0, MAXULONG, { TCP_SOCKET_NODELAY } },
-    { IPPROTO_TCP, TCP_EXPEDITED_1122, STREAM, ValueByteFlag, FALSE, 0, MAXULONG },
-    { IPPROTO_TCP, TCP_KEEPALIVE, STREAM, ValueSeconds, 7200 * 1000, 1, MAXULONG, { TCP_SOCKET_KEEPALIVEVALS } },
+    { IPPROTO_TCP, TCP_NODELAY, STREAM, ValueByteFlag, FALSE, 0, MAXDWORD, { TCP_SOCKET_NODELAY } },
+    { IPPROTO_TCP, TCP_EXPEDITED_1122, STREAM, ValueByteFlag, FALSE, 0, MAXDWORD },
+    { IPPROTO_TCP, TCP_KEEPALIVE, STREAM, ValueSeconds, 7200 * 1000, 1, MAXDWORD, { TCP_SET_PROBE_TIMES } },
     /* TODO: TCP_ATMARK */
     /* FIXME: the limit in seconds and the one in milliseconds should change each other */
-    { IPPROTO_TCP, TCP_MAXRT, STREAM, ValueNumber, 0, 0, MAXULONG },
-    { IPPROTO_TCP, TCP_MAXRTMS, STREAM, ValueNumber, 0, 100, MAXULONG },
-    { IPPROTO_TCP, TCP_STDURG, STREAM, ValueByteFlag, FALSE, 0, MAXULONG },
-    { IPPROTO_TCP, TCP_NOURG, STREAM, ValueByteFlag, FALSE, 0, MAXULONG },
-    { IPPROTO_TCP, TCP_NOSYNRETRIES, STREAM, ValueByteFlag, FALSE, 0, MAXULONG },
-    { IPPROTO_TCP, TCP_TIMESTAMPS, STREAM, ValueByteFlag, FALSE, 0, MAXULONG },
+    { IPPROTO_TCP, TCP_MAXRT, STREAM, ValueNumber, 0, 0, MAXDWORD },
+    { IPPROTO_TCP, TCP_MAXRTMS, STREAM, ValueNumber, 0, 100, MAXDWORD },
+    { IPPROTO_TCP, TCP_STDURG, STREAM, ValueByteFlag, FALSE, 0, MAXDWORD },
+    { IPPROTO_TCP, TCP_NOURG, STREAM, ValueByteFlag, FALSE, 0, MAXDWORD },
+    { IPPROTO_TCP, TCP_NOSYNRETRIES, STREAM, ValueByteFlag, FALSE, 0, MAXDWORD },
+    { IPPROTO_TCP, TCP_TIMESTAMPS, STREAM, ValueByteFlag, FALSE, 0, MAXDWORD },
     { IPPROTO_TCP, TCP_CONGESTION_ALGORITHM, STREAM, ValueNumber, 0, 0, 6 },
-    { IPPROTO_TCP, TCP_DELAY_FIN_ACK, STREAM, ValueByteFlag, FALSE, 0, MAXULONG },
-    { IPPROTO_TCP, TCP_FASTOPEN, STREAM, ValueByteFlag, FALSE, 0, MAXULONG },
-    { IPPROTO_TCP, TCP_KEEPCNT, STREAM, ValueNumber, 10, 0, MAXUCHAR, { TCP_SOCKET_KEEPALIVECOUNT } },
-    { IPPROTO_TCP, TCP_KEEPINTVL, STREAM, ValueSeconds, 1000, 1, MAXULONG, { TCP_SOCKET_KEEPALIVEVALS } },
-    { IPPROTO_TCP, TCP_FAIL_CONNECT_ON_ICMP_ERROR, STREAM, ValueByteFlag, FALSE, 0, MAXULONG },
+    { IPPROTO_TCP, TCP_DELAY_FIN_ACK, STREAM, ValueByteFlag, FALSE, 0, MAXDWORD },
+    { IPPROTO_TCP, TCP_FASTOPEN, STREAM, ValueByteFlag, FALSE, 0, MAXDWORD },
+    { IPPROTO_TCP, TCP_KEEPCNT, STREAM, ValueNumber, 10, 0, MAXBYTE, { TCP_SET_PROBE_COUNT } },
+    { IPPROTO_TCP, TCP_KEEPINTVL, STREAM, ValueSeconds, 1000, 1, MAXDWORD, { TCP_SET_PROBE_TIMES } },
+    { IPPROTO_TCP, TCP_FAIL_CONNECT_ON_ICMP_ERROR, STREAM, ValueByteFlag, FALSE, 0, MAXDWORD },
 
-    { IPPROTO_UDP, UDP_NOCHECKSUM, DATAGRAM, ValueByteFlag, FALSE, 0, MAXULONG, { AO_OPTION_XSUM } },
-    { IPPROTO_UDP, UDP_SEND_MSG_SIZE, DATAGRAM, ValueNumber, 0, 0, MAXULONG, { AO_OPTION_UDP_SEND_MSG_SIZE } },
-    { IPPROTO_UDP, UDP_RECV_MAX_COALESCED_SIZE, DATAGRAM, ValueNumber, 0, 0, MAXULONG }
+    { IPPROTO_UDP, UDP_NOCHECKSUM, DATAGRAM, ValueByteFlag, FALSE, 0, MAXDWORD, { AO_OPTION_XSUM } },
+    { IPPROTO_UDP, UDP_SEND_MSG_SIZE, DATAGRAM, ValueNumber, 0, 0, MAXDWORD, { AO_OPTION_UDP_SEND_MSG_SIZE } },
+    { IPPROTO_UDP, UDP_RECV_MAX_COALESCED_SIZE, DATAGRAM, ValueNumber, 0, 0, MAXDWORD }
 };
 
 C_ASSERT(ARRAYSIZE(Options) <= MAX_SOCKET_OPTIONS);
 
 static UCHAR
 KindOfSocket(
-    _In_ const SOCKET_CONTEXT *Context)
+    _In_ const TCPIP_SOCKET *Socket)
 {
-    return Context->SocketType == SOCK_STREAM ? STREAM : Context->SocketType == SOCK_DGRAM ? DATAGRAM : RAW;
+    return Socket->Type == SOCK_STREAM ? STREAM : Socket->Type == SOCK_DGRAM ? DATAGRAM : RAW;
 }
 
 /* An option of another kind of socket is told from one that there is not */
 static INT
 FindOption(
-    _In_ const SOCKET_CONTEXT *Context,
+    _In_ const TCPIP_SOCKET *Socket,
     _In_ INT Level,
     _In_ INT Name,
     _Out_ PCSOCKET_OPTION *Option)
 {
-    INT Error = Level == IPPROTO_UDP || (Level == SOL_SOCKET && Context->SocketType != SOCK_STREAM) ? WSAEINVAL : WSAENOPROTOOPT;
+    INT Error = Level == IPPROTO_UDP || (Level == SOL_SOCKET && Socket->Type != SOCK_STREAM) ? WSAEINVAL : WSAENOPROTOOPT;
     ULONG i;
 
     for (i = 0; i < ARRAYSIZE(Options); i++)
     {
         if (Options[i].Level != Level || Options[i].Name != Name)
             continue;
-        if (Options[i].Sockets & KindOfSocket(Context))
+        if (Options[i].Sockets & KindOfSocket(Socket))
         {
             *Option = &Options[i];
             return NO_ERROR;
@@ -621,44 +670,44 @@ FindOption(
 
 static PULONG
 ValueOf(
-    _In_ PSOCKET_CONTEXT Context,
+    _In_ PTCPIP_SOCKET Socket,
     _In_ ULONG Side,
     _In_ INT Level,
     _In_ INT Name)
 {
     PCSOCKET_OPTION Option;
 
-    if (FindOption(Context, Level, Name, &Option) != NO_ERROR)
+    if (FindOption(Socket, Level, Name, &Option) != NO_ERROR)
         return NULL;
-    return &Context->Values[Side][Option - Options];
+    return &Socket->Values[Side][Option - Options];
 }
 
 static VOID
 SetDefaults(
-    _Out_ PSOCKET_CONTEXT Context)
+    _Out_ PTCPIP_SOCKET Socket)
 {
     ULONG i;
 
     for (i = 0; i < ARRAYSIZE(Options); i++)
-        Context->Values[0][i] = Context->Values[1][i] = Options[i].Default;
+        Socket->Values[0][i] = Socket->Values[1][i] = Options[i].Default;
 }
 
 static BOOLEAN
 IsOnlyIpv6(
-    _In_ PSOCKET_CONTEXT Context)
+    _In_ PTCPIP_SOCKET Socket)
 {
-    PULONG Value = ValueOf(Context, 0, IPPROTO_IPV6, IPV6_V6ONLY);
+    PULONG Value = ValueOf(Socket, 0, IPPROTO_IPV6, IPV6_V6ONLY);
 
-    return Context->AddressFamily == AF_INET6 && Value && *Value;
+    return Socket->Family == AF_INET6 && Value && *Value;
 }
 
 /* An IPv4 socket has one side, whichever level is named. The IPv4 side of an IPv6 socket opens when it takes both families */
 static ULONG
 SideOfLevel(
-    _In_ PSOCKET_CONTEXT Context,
+    _In_ PTCPIP_SOCKET Socket,
     _In_ INT Level)
 {
-    return Context->AddressFamily == AF_INET6 && (Level == IPPROTO_IPV6 || IsOnlyIpv6(Context));
+    return Socket->Family == AF_INET6 && (Level == IPPROTO_IPV6 || IsOnlyIpv6(Socket));
 }
 
 static BOOLEAN
@@ -671,15 +720,15 @@ IsIpLevel(
 /* The IPv6 options have the numbers of the IPv4 ones, but for the one that chooses between the two */
 static INT
 FindOptionOfLevel(
-    _In_ const SOCKET_CONTEXT *Context,
+    _In_ const TCPIP_SOCKET *Socket,
     _In_ INT Level,
     _In_ INT Name,
     _Out_ PCSOCKET_OPTION *Option)
 {
-    if ((Level == IPPROTO_TCP && Context->SocketType != SOCK_STREAM) ||
+    if ((Level == IPPROTO_TCP && Socket->Type != SOCK_STREAM) ||
         (Level != SOL_SOCKET && Level != IPPROTO_TCP && Level != IPPROTO_UDP && !IsIpLevel(Level)))
         return WSAEINVAL;
-    return FindOption(Context, Level == IPPROTO_IPV6 && Name != IPV6_V6ONLY ? IPPROTO_IP : Level, Name, Option);
+    return FindOption(Socket, Level == IPPROTO_IPV6 && Name != IPV6_V6ONLY ? IPPROTO_IP : Level, Name, Option);
 }
 
 static INT
@@ -703,12 +752,12 @@ ReadValue(
 
     if (Option->Kind == ValueByteFlag || Option->Kind == ValueFlag || Option->Kind == ValueShortFlag)
         *Value = *Value != 0;
-    if (Option->Kind == ValueHops && *Value == MAXULONG)
+    if (Option->Kind == ValueHops && *Value == MAXDWORD)
         *Value = Option->Maximum;
     if (*Value < Option->Minimum || *Value > Option->Maximum)
         return WSAEINVAL;
     if (Option->Kind == ValueSeconds)
-        *Value = (ULONG)min((ULONGLONG)*Value * 1000, MAXULONG);
+        *Value = (ULONG)min((ULONGLONG)*Value * 1000, MAXDWORD);
     return NO_ERROR;
 }
 
@@ -743,20 +792,20 @@ ReturnValue(
 
 static INT
 SubmitKeepAlive(
-    _Inout_ PSOCKET_CONTEXT Context,
+    _Inout_ PTCPIP_SOCKET Socket,
     _In_ PCSOCKET_HANDLES Handles)
 {
     struct tcp_keepalive Values;
 
-    Values.onoff = *ValueOf(Context, 0, SOL_SOCKET, SO_KEEPALIVE);
-    Values.keepalivetime = *ValueOf(Context, 0, IPPROTO_TCP, TCP_KEEPALIVE);
-    Values.keepaliveinterval = *ValueOf(Context, 0, IPPROTO_TCP, TCP_KEEPINTVL);
-    return SubmitRequest(Context, Handles, INFO_TYPE_CONNECTION, TCP_SOCKET_KEEPALIVEVALS, &Values, sizeof(Values));
+    Values.onoff = *ValueOf(Socket, 0, SOL_SOCKET, SO_KEEPALIVE);
+    Values.keepalivetime = *ValueOf(Socket, 0, IPPROTO_TCP, TCP_KEEPALIVE);
+    Values.keepaliveinterval = *ValueOf(Socket, 0, IPPROTO_TCP, TCP_KEEPINTVL);
+    return ChangeTransport(Socket, Handles, INFO_TYPE_CONNECTION, TCP_SET_PROBE_TIMES, &Values, sizeof(Values));
 }
 
 static INT
 SubmitValue(
-    _Inout_ PSOCKET_CONTEXT Context,
+    _Inout_ PTCPIP_SOCKET Socket,
     _In_ PCSOCKET_HANDLES Handles,
     _In_ PCSOCKET_OPTION Option,
     _In_ ULONG Side,
@@ -767,8 +816,8 @@ SubmitValue(
 
     if (!Id)
         return NO_ERROR;
-    if (OfConnection && Id == TCP_SOCKET_KEEPALIVEVALS)
-        return SubmitKeepAlive(Context, Handles);
+    if (OfConnection && Id == TCP_SET_PROBE_TIMES)
+        return SubmitKeepAlive(Socket, Handles);
     if (!OfConnection && Id == AO_OPTION_XSUM)
         Value = !Value;
     if (!OfConnection && Id == AO_OPTION_IP_UCASTIF)
@@ -776,77 +825,33 @@ SubmitValue(
     /* FIXME: the transport refuses to send with no hops at all and goes on with its last number */
     if (!OfConnection && Id == AO_OPTION_TTL && !Value)
         return NO_ERROR;
-    return SubmitRequest(Context, Handles, OfConnection ? INFO_TYPE_CONNECTION : INFO_TYPE_ADDRESS_OBJECT, Id, &Value, sizeof(Value));
+    return ChangeTransport(Socket, Handles, OfConnection ? INFO_TYPE_CONNECTION : INFO_TYPE_ADDRESS_OBJECT, Id, &Value, sizeof(Value));
 }
 
 /* The value stays as it was when the transport does not take the new one */
 static INT
 ChangeValue(
-    _Inout_ PSOCKET_CONTEXT Context,
+    _Inout_ PTCPIP_SOCKET Socket,
     _In_ PCSOCKET_HANDLES Handles,
     _In_ PCSOCKET_OPTION Option,
     _In_ ULONG Side,
     _In_ ULONG Value)
 {
-    PULONG Kept = &Context->Values[Side][Option - Options];
+    PULONG Kept = &Socket->Values[Side][Option - Options];
     ULONG Old = *Kept;
     INT Error;
 
     *Kept = Value;
-    Error = SubmitValue(Context, Handles, Option, Side, Value);
+    Error = SubmitValue(Socket, Handles, Option, Side, Value);
     if (Error != NO_ERROR)
         *Kept = Old;
-    return Error;
-}
-
-/* A selector is an address of the interface or, below 1.0.0.0, its index; both are in network order */
-static INT
-FindInterface(
-    _In_ ULONG Selector,
-    _Out_ PULONG Index)
-{
-    ULONG Host = ntohl(Selector), Count, AddressCount, i, j;
-    BOOLEAN IsIndex = Host < FIRST_SELECTOR_ADDRESS;
-    INT Error = IsIndex ? WSAEINVAL : WSAEADDRNOTAVAIL;
-    TDIEntityID *Entities;
-    IPAddrEntry *Addresses;
-    HANDLE File;
-
-    *Index = 0;
-    if (!Selector)
-        return NO_ERROR;
-    if (!NT_SUCCESS(openTcpFile(&File, 0)))
-        return WSAENETDOWN;
-    if (!NT_SUCCESS(tdiGetEntityIDSet(File, &Entities, &Count)))
-    {
-        closeTcpFile(File);
-        return WSAENETDOWN;
-    }
-    for (i = 0; i < Count && Error != NO_ERROR; i++)
-    {
-        if (Entities[i].tei_entity != CL_NL_ENTITY ||
-            !NT_SUCCESS(tdiGetSetOfThings(File, INFO_CLASS_PROTOCOL, INFO_TYPE_PROVIDER, IP_MIB_ADDRTABLE_ENTRY_ID,
-                                          Entities[i].tei_entity, Entities[i].tei_instance, 0, sizeof(*Addresses),
-                                          (PVOID *)&Addresses, &AddressCount)))
-            continue;
-        for (j = 0; j < AddressCount && Error != NO_ERROR; j++)
-        {
-            if (IsIndex ? Addresses[j].iae_index != Host : Addresses[j].iae_addr != Selector)
-                continue;
-            *Index = Addresses[j].iae_index;
-            Error = NO_ERROR;
-        }
-        tdiFreeThingSet(Addresses);
-    }
-    tdiFreeThingSet(Entities);
-    closeTcpFile(File);
     return Error;
 }
 
 /* The rules that go beyond the range of a value */
 static INT
 CheckValue(
-    _In_ PSOCKET_CONTEXT Context,
+    _In_ PTCPIP_SOCKET Socket,
     _In_ PCSOCKET_OPTION Option,
     _In_ ULONG Side,
     _Inout_ PULONG Value)
@@ -855,27 +860,27 @@ CheckValue(
     INT Error;
 
     if (Option->Level == IPPROTO_IPV6)
-        return !Context->IsBound ? NO_ERROR : WSAEINVAL;
+        return !Socket->HasAddress ? NO_ERROR : WSAEINVAL;
     if (Option->Level != IPPROTO_IP)
         return NO_ERROR;
     switch (Option->Name)
     {
         case IPV6_PROTECTION_LEVEL:
-            if (*Value == MAXULONG)
+            if (*Value == MAXDWORD)
                 *Value = Option->Default;
             return *Value == PROTECTION_LEVEL_UNRESTRICTED || *Value == PROTECTION_LEVEL_EDGERESTRICTED ||
                    *Value == PROTECTION_LEVEL_RESTRICTED ? NO_ERROR : WSAEINVAL;
         case IP_USER_MTU:
             return Side && *Value < SMALLEST_IPV6_MTU ? WSAEINVAL : NO_ERROR;
         case IP_MTU_DISCOVER:
-            return Context->FragmentRuleSet[Side] ? WSAEINVAL : NO_ERROR;
+            return Socket->FragmentRuleSet[Side] ? WSAEINVAL : NO_ERROR;
         case IP_MULTICAST_IF:
         case IP_UNICAST_IF:
             /* FIXME: an index that no interface has is taken for IPv6 */
             if (Side)
                 return NO_ERROR;
             /* TODO: INADDR_BROADCAST as the selector */
-            Error = FindInterface(*Value, &Index);
+            Error = SelectInterface(*Value, &Index);
             if (Error == NO_ERROR && Option->Name == IP_UNICAST_IF)
                 *Value = Index;
             return Error;
@@ -886,7 +891,7 @@ CheckValue(
 /* The older option names the rule, the newer one also how the path is explored */
 static INT
 FollowDiscoveryRule(
-    _Inout_ PSOCKET_CONTEXT Context,
+    _Inout_ PTCPIP_SOCKET Socket,
     _In_ PCSOCKET_HANDLES Handles,
     _In_ ULONG Side,
     _In_ ULONG Rule)
@@ -894,14 +899,14 @@ FollowDiscoveryRule(
     PCSOCKET_OPTION Option;
     ULONG Value;
 
-    FindOption(Context, IPPROTO_IP, IP_DONTFRAGMENT, &Option);
+    FindOption(Socket, IPPROTO_IP, IP_DONTFRAGMENT, &Option);
     Value = Rule == IP_PMTUDISC_NOT_SET ? Option->Default : Rule != IP_PMTUDISC_DONT;
-    return ChangeValue(Context, Handles, Option, Side, Value);
+    return ChangeValue(Socket, Handles, Option, Side, Value);
 }
 
 static INT
 SetOption(
-    _Inout_ PSOCKET_CONTEXT Context,
+    _Inout_ PTCPIP_SOCKET Socket,
     _In_ PCSOCKET_HANDLES Handles,
     _In_ PCSOCKET_OPTION Option,
     _In_ ULONG Side,
@@ -915,13 +920,13 @@ SetOption(
     if (Error == WSAEFAULT && Option->Level == IPPROTO_IP && Option->Name == IPV6_PROTECTION_LEVEL)
         Error = WSAEINVAL;
     if (Error == NO_ERROR)
-        Error = CheckValue(Context, Option, Side, &Value);
+        Error = CheckValue(Socket, Option, Side, &Value);
     if (Error == NO_ERROR && Option->Level == IPPROTO_IP && Option->Name == IP_MTU_DISCOVER)
-        Error = FollowDiscoveryRule(Context, Handles, Side, Value);
+        Error = FollowDiscoveryRule(Socket, Handles, Side, Value);
     if (Error == NO_ERROR)
-        Error = ChangeValue(Context, Handles, Option, Side, Value);
+        Error = ChangeValue(Socket, Handles, Option, Side, Value);
     if (Error == NO_ERROR && Option->Level == IPPROTO_IP && Option->Name == IP_DONTFRAGMENT)
-        Context->FragmentRuleSet[Side] = TRUE;
+        Socket->FragmentRuleSet[Side] = TRUE;
     return Error;
 }
 
@@ -930,7 +935,7 @@ SetOption(
 /* A socket that is not bound has no address in the transport yet; until then a handle of its own holds the group */
 static INT
 ChangeUnboundMembership(
-    _Inout_ PSOCKET_CONTEXT Context,
+    _Inout_ PTCPIP_SOCKET Socket,
     _In_ ULONG Side,
     _In_ BOOLEAN Join,
     _In_ const VOID *Buffer)
@@ -943,13 +948,13 @@ ChangeUnboundMembership(
     IO_STATUS_BLOCK Iosb;
     DWORD Returned;
 
-    if (!Context->MembershipHandle)
+    if (!Socket->GroupHandle)
     {
         InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE, NULL, NULL);
-        if (!NT_SUCCESS(NtOpenFile(&Context->MembershipHandle, SYNCHRONIZE, &Attributes, &Iosb, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        if (!NT_SUCCESS(NtOpenFile(&Socket->GroupHandle, SYNCHRONIZE, &Attributes, &Iosb, FILE_SHARE_READ | FILE_SHARE_WRITE,
                                    FILE_SYNCHRONOUS_IO_NONALERT)))
         {
-            Context->MembershipHandle = NULL;
+            Socket->GroupHandle = NULL;
             return WSAENOBUFS;
         }
     }
@@ -967,42 +972,22 @@ ChangeUnboundMembership(
         Request.Interface = Group4->imr_interface.s_addr;
         RtlCopyMemory(Request.Group, &Group4->imr_multiaddr, sizeof(Group4->imr_multiaddr));
     }
-    return DeviceIoControl(Context->MembershipHandle, IOCTL_IP_CHANGE_MEMBERSHIP, &Request, sizeof(Request), NULL, 0, &Returned,
+    return DeviceIoControl(Socket->GroupHandle, IOCTL_IP_CHANGE_MEMBERSHIP, &Request, sizeof(Request), NULL, 0, &Returned,
                            NULL) ? NO_ERROR : WSAEINVAL;
 }
 
 static VOID
-DropQueuedMembership(
-    _Inout_ PSOCKET_CONTEXT Context,
-    _In_reads_bytes_(Size) const VOID *Group,
-    _In_ ULONG Size)
+CloseGroupHandle(
+    _Inout_ PTCPIP_SOCKET Socket)
 {
-    PQUEUED_REQUEST *Link, Queued;
-
-    for (Link = &Context->RequestQueue; (Queued = *Link) != NULL; Link = &Queued->Next)
-    {
-        if (IsMembershipRequest(Queued->Info) && Queued->Info->BufferSize == Size &&
-            RtlEqualMemory(Queued->Info->Buffer, Group, Size))
-        {
-            *Link = Queued->Next;
-            FreeQueued(Queued);
-            return;
-        }
-    }
-}
-
-static VOID
-CloseMembershipHandle(
-    _Inout_ PSOCKET_CONTEXT Context)
-{
-    if (Context->MembershipHandle)
-        CloseHandle(Context->MembershipHandle);
-    Context->MembershipHandle = NULL;
+    if (Socket->GroupHandle)
+        CloseHandle(Socket->GroupHandle);
+    Socket->GroupHandle = NULL;
 }
 
 static INT
 ChangeMembership(
-    _Inout_ PSOCKET_CONTEXT Context,
+    _Inout_ PTCPIP_SOCKET Socket,
     _In_ PCSOCKET_HANDLES Handles,
     _In_ ULONG Side,
     _In_ BOOLEAN Join,
@@ -1014,24 +999,24 @@ ChangeMembership(
 
     if (Length < (INT)Size)
         return WSAEFAULT;
-    if (!Context->IsBound)
+    if (!Socket->HasAddress)
     {
-        Error = ChangeUnboundMembership(Context, Side, Join, Buffer);
+        Error = ChangeUnboundMembership(Socket, Side, Join, Buffer);
         if (Error != NO_ERROR)
             return Error;
         if (!Join)
         {
-            DropQueuedMembership(Context, Buffer, Size);
+            ForgetGroup(Socket, Buffer, Size);
             return NO_ERROR;
         }
     }
-    return SubmitRequest(Context, Handles, INFO_TYPE_ADDRESS_OBJECT, Join ? AO_OPTION_ADD_MCAST : AO_OPTION_DEL_MCAST, Buffer, Size);
+    return ChangeTransport(Socket, Handles, INFO_TYPE_ADDRESS_OBJECT, Join ? AO_OPTION_ADD_MCAST : AO_OPTION_DEL_MCAST, Buffer, Size);
 }
 
 /* The options that are no plain value. Returns FALSE for the others */
 static BOOLEAN
 SetSpecialIpOption(
-    _Inout_ PSOCKET_CONTEXT Context,
+    _Inout_ PTCPIP_SOCKET Socket,
     _In_ PCSOCKET_HANDLES Handles,
     _In_ INT Level,
     _In_ INT Name,
@@ -1039,7 +1024,7 @@ SetSpecialIpOption(
     _In_ INT Length,
     _Out_ PINT Error)
 {
-    ULONG Side = SideOfLevel(Context, Level);
+    ULONG Side = SideOfLevel(Socket, Level);
 
     *Error = WSAEINVAL;
     switch (Name)
@@ -1060,14 +1045,14 @@ SetSpecialIpOption(
             return TRUE;
         case IP_ADD_MEMBERSHIP:
         case IP_DROP_MEMBERSHIP:
-            if (Context->SocketType != SOCK_STREAM)
-                *Error = ChangeMembership(Context, Handles, Side, Name == IP_ADD_MEMBERSHIP, Buffer, Length);
+            if (Socket->Type != SOCK_STREAM)
+                *Error = ChangeMembership(Socket, Handles, Side, Name == IP_ADD_MEMBERSHIP, Buffer, Length);
             return TRUE;
         case IP_ADD_SOURCE_MEMBERSHIP:
         case IP_DROP_SOURCE_MEMBERSHIP:
         case IP_BLOCK_SOURCE:
         case IP_UNBLOCK_SOURCE:
-            if (Context->SocketType == SOCK_STREAM || Level == IPPROTO_IPV6)
+            if (Socket->Type == SOCK_STREAM || Level == IPPROTO_IPV6)
                 return TRUE;
             if (Length < (INT)sizeof(struct ip_mreq_source))
                 *Error = WSAEFAULT;
@@ -1082,7 +1067,7 @@ SetSpecialIpOption(
         case MCAST_JOIN_SOURCE_GROUP:
         case MCAST_LEAVE_SOURCE_GROUP:
             /* TODO: the requests that do not depend on the family */
-            if (Context->SocketType != SOCK_STREAM)
+            if (Socket->Type != SOCK_STREAM)
                 *Error = Length < (INT)sizeof(struct group_req) ? WSAEFAULT : WSAENOPROTOOPT;
             return TRUE;
     }
@@ -1102,7 +1087,7 @@ WSHSetSocketInformation(
     _In_ INT OptionLength)
 {
     const SOCKET_HANDLES Handles = { TdiAddressObjectHandle, TdiConnectionObjectHandle };
-    PSOCKET_CONTEXT Context = HelperDllSocketContext;
+    PTCPIP_SOCKET Socket = HelperDllSocketContext;
     PCSOCKET_OPTION Option;
     INT Error;
 
@@ -1111,20 +1096,20 @@ WSHSetSocketInformation(
         return OptionName == SO_CONTEXT ? NO_ERROR : WSAEINVAL;
     if (!OptionValue)
         return WSAEFAULT;
-    if (Level == IPPROTO_IP && IsOnlyIpv6(Context))
+    if (Level == IPPROTO_IP && IsOnlyIpv6(Socket))
         return WSAEINVAL;
-    if (IsIpLevel(Level) && SetSpecialIpOption(Context, &Handles, Level, OptionName, OptionValue, OptionLength, &Error))
+    if (IsIpLevel(Level) && SetSpecialIpOption(Socket, &Handles, Level, OptionName, OptionValue, OptionLength, &Error))
         return Error;
-    Error = FindOptionOfLevel(Context, Level, OptionName, &Option);
+    Error = FindOptionOfLevel(Socket, Level, OptionName, &Option);
     if (Error != NO_ERROR)
         return Error;
-    return SetOption(Context, &Handles, Option, IsIpLevel(Option->Level) && OptionName != IPV6_V6ONLY ? SideOfLevel(Context, Level) : 0,
+    return SetOption(Socket, &Handles, Option, IsIpLevel(Option->Level) && OptionName != IPV6_V6ONLY ? SideOfLevel(Socket, Level) : 0,
                      OptionValue, OptionLength);
 }
 
 static INT
 GetLargestMessage(
-    _In_ const SOCKET_CONTEXT *Context,
+    _In_ const TCPIP_SOCKET *Socket,
     _Out_writes_bytes_to_(*Length, *Length) PCHAR Buffer,
     _Inout_ PINT Length)
 {
@@ -1132,10 +1117,10 @@ GetLargestMessage(
 
     if (*Length < (INT)sizeof(Size))
         return WSAEFAULT;
-    if (Context->SocketType != SOCK_STREAM)
+    if (Socket->Type != SOCK_STREAM)
     {
-        Size = Context->AddressFamily == AF_INET6 ? 65535 : 65535 - 20;
-        if (Context->SocketType == SOCK_DGRAM)
+        Size = Socket->Family == AF_INET6 ? 65535 : 65535 - 20;
+        if (Socket->Type == SOCK_DGRAM)
             Size -= 8;
     }
     RtlCopyMemory(Buffer, &Size, sizeof(Size));
@@ -1145,7 +1130,7 @@ GetLargestMessage(
 
 static INT
 IsMultipath(
-    _In_ const SOCKET_CONTEXT *Context,
+    _In_ const TCPIP_SOCKET *Socket,
     _In_ PCSOCKET_HANDLES Handles,
     _Out_writes_bytes_to_(*Length, *Length) PCHAR Buffer,
     _Inout_ PINT Length)
@@ -1153,7 +1138,7 @@ IsMultipath(
     INT Active = 0;
     DWORD Returned;
 
-    if (Context->SocketType != SOCK_STREAM)
+    if (Socket->Type != SOCK_STREAM)
         return WSAENOPROTOOPT;
     if (*Length < (INT)sizeof(Active))
         return WSAEFAULT;
@@ -1179,7 +1164,7 @@ WSHGetSocketInformation(
     _Inout_ LPINT OptionLength)
 {
     const SOCKET_HANDLES Handles = { TdiAddressObjectHandle, TdiConnectionObjectHandle };
-    SOCKET_CONTEXT *Context = HelperDllSocketContext;
+    TCPIP_SOCKET *Socket = HelperDllSocketContext;
     PCSOCKET_OPTION Option;
     ULONG Side = 0;
     INT Error;
@@ -1191,19 +1176,19 @@ WSHGetSocketInformation(
     {
         if (OptionName != SO_CONTEXT)
             return WSAENOPROTOOPT;
-        if (OptionValue && *OptionLength < (INT)sizeof(Context))
+        if (OptionValue && *OptionLength < (INT)sizeof(Socket))
             return WSAEFAULT;
         if (OptionValue)
-            RtlCopyMemory(OptionValue, &Context, sizeof(Context));
-        *OptionLength = sizeof(Context);
+            RtlCopyMemory(OptionValue, &Socket, sizeof(Socket));
+        *OptionLength = sizeof(Socket);
         return NO_ERROR;
     }
     if (!OptionValue)
         return WSAEFAULT;
     if (Level == SOL_SOCKET && OptionName == SO_MAX_MSG_SIZE)
-        return GetLargestMessage(Context, OptionValue, OptionLength);
+        return GetLargestMessage(Socket, OptionValue, OptionLength);
     if (Level == IPPROTO_TCP && OptionName == TCP_IS_MPTCP)
-        return IsMultipath(Context, &Handles, OptionValue, OptionLength);
+        return IsMultipath(Socket, &Handles, OptionValue, OptionLength);
     if (IsIpLevel(Level))
     {
         if (OptionName == IP_OPTIONS || OptionName == IP_RTHDR)
@@ -1216,55 +1201,35 @@ WSHGetSocketInformation(
         /* TODO: the largest packet of the path of a connected socket */
         if (OptionName == (Level == IPPROTO_IP ? IP_MTU : IPV6_MTU))
             return WSAENOTCONN;
-        Side = OptionName == IPV6_V6ONLY ? 0 : SideOfLevel(Context, Level);
+        Side = OptionName == IPV6_V6ONLY ? 0 : SideOfLevel(Socket, Level);
     }
-    Error = FindOptionOfLevel(Context, Level, OptionName, &Option);
+    Error = FindOptionOfLevel(Socket, Level, OptionName, &Option);
     if (Error != NO_ERROR)
         return Error;
-    return ReturnValue(Option, Context->Values[Side][Option - Options], OptionValue, OptionLength);
+    return ReturnValue(Option, Socket->Values[Side][Option - Options], OptionValue, OptionLength);
 }
 
 /* Destinations and the way to them */
 
-typedef DWORD
-(WINAPI *PGET_BEST_ROUTE2)(NET_LUID *, NET_IFINDEX, const SOCKADDR_INET *, const SOCKADDR_INET *, ULONG, PMIB_IPFORWARD_ROW2,
-                           SOCKADDR_INET *);
-
-static PGET_BEST_ROUTE2
-LoadBestRoute(VOID)
-{
-    static PGET_BEST_ROUTE2 GetBestRoute;
-    HMODULE Library;
-
-    if (!GetBestRoute)
-    {
-        Library = LoadLibraryW(L"iphlpapi.dll");
-        if (Library)
-            GetBestRoute = (PGET_BEST_ROUTE2)GetProcAddress(Library, "GetBestRoute2");
-    }
-    return GetBestRoute;
-}
-
 /* The address that the socket would send from to reach the destination */
 static INT
 QueryRoute(
-    _In_ const SOCKET_CONTEXT *Context,
+    _In_ const TCPIP_SOCKET *Socket,
     _In_reads_bytes_opt_(InputLength) const VOID *Input,
     _In_ DWORD InputLength,
     _Out_writes_bytes_opt_(OutputLength) PVOID Output,
     _In_ DWORD OutputLength,
     _Out_ PDWORD Returned)
 {
-    BOOLEAN Is6 = Context->AddressFamily == AF_INET6;
+    BOOLEAN Is6 = Socket->Family == AF_INET6;
     DWORD Length = Is6 ? sizeof(SOCKADDR_IN6) : sizeof(SOCKADDR_IN);
     SOCKADDR_INET Destination = { 0 }, Source = { 0 };
-    PGET_BEST_ROUTE2 GetBestRoute;
     MIB_IPFORWARD_ROW2 Route;
 
     if (!Input || InputLength < Length)
         return WSAEINVAL;
     RtlCopyMemory(&Destination, Input, Length);
-    if (Destination.si_family != Context->AddressFamily)
+    if (Destination.si_family != Socket->Family)
         return WSAEAFNOSUPPORT;
     if (Is6 ? IN6_IS_ADDR_UNSPECIFIED(&Destination.Ipv6.sin6_addr) : Destination.Ipv4.sin_addr.s_addr == INADDR_ANY)
         return WSAEINVAL;
@@ -1272,8 +1237,7 @@ QueryRoute(
     if (!Output || OutputLength < Length)
         return WSAEFAULT;
 
-    GetBestRoute = LoadBestRoute();
-    if (!GetBestRoute || GetBestRoute(NULL, 0, NULL, &Destination, 0, &Route, &Source) != NO_ERROR)
+    if (GetBestRoute2(NULL, 0, NULL, &Destination, 0, &Route, &Source) != NO_ERROR)
     {
         *Returned = 0;
         return WSAENETUNREACH;
@@ -1517,7 +1481,7 @@ CollectDestinations(
 
 /* The answer names the addresses of the caller in their new order. It may take the place of the list itself */
 static INT
-WSHIoctl_AddressListSort(
+SortDestinations(
     _In_reads_bytes_(InputLength) PVOID InputBuffer,
     _In_ DWORD InputLength,
     _Out_writes_bytes_(OutputLength) PVOID OutputBuffer,
@@ -1590,7 +1554,7 @@ CopyInput(
 
 static INT
 SetKeepAlive(
-    _Inout_ PSOCKET_CONTEXT Context,
+    _Inout_ PTCPIP_SOCKET Socket,
     _In_ PCSOCKET_HANDLES Handles,
     _In_reads_bytes_opt_(Length) const VOID *Input,
     _In_ DWORD Length)
@@ -1601,7 +1565,7 @@ SetKeepAlive(
     Error = CopyInput(&Values, sizeof(Values), Input, Length);
     if (Error != NO_ERROR)
         return Error;
-    if (Context->SocketType != SOCK_STREAM)
+    if (Socket->Type != SOCK_STREAM)
         return WSAEOPNOTSUPP;
     if (Length < sizeof(Values))
         return WSAEFAULT;
@@ -1610,21 +1574,21 @@ SetKeepAlive(
     if (Values.onoff != 1)
     {
         Values.onoff = FALSE;
-        Values.keepalivetime = *ValueOf(Context, 0, IPPROTO_TCP, TCP_KEEPALIVE);
-        Values.keepaliveinterval = *ValueOf(Context, 0, IPPROTO_TCP, TCP_KEEPINTVL);
+        Values.keepalivetime = *ValueOf(Socket, 0, IPPROTO_TCP, TCP_KEEPALIVE);
+        Values.keepaliveinterval = *ValueOf(Socket, 0, IPPROTO_TCP, TCP_KEEPINTVL);
     }
-    Error = SubmitRequest(Context, Handles, INFO_TYPE_CONNECTION, TCP_SOCKET_KEEPALIVEVALS, &Values, sizeof(Values));
+    Error = ChangeTransport(Socket, Handles, INFO_TYPE_CONNECTION, TCP_SET_PROBE_TIMES, &Values, sizeof(Values));
     if (Error != NO_ERROR)
         return Error;
-    *ValueOf(Context, 0, SOL_SOCKET, SO_KEEPALIVE) = Values.onoff;
-    *ValueOf(Context, 0, IPPROTO_TCP, TCP_KEEPALIVE) = Values.keepalivetime;
-    *ValueOf(Context, 0, IPPROTO_TCP, TCP_KEEPINTVL) = Values.keepaliveinterval;
+    *ValueOf(Socket, 0, SOL_SOCKET, SO_KEEPALIVE) = Values.onoff;
+    *ValueOf(Socket, 0, IPPROTO_TCP, TCP_KEEPALIVE) = Values.keepalivetime;
+    *ValueOf(Socket, 0, IPPROTO_TCP, TCP_KEEPINTVL) = Values.keepaliveinterval;
     return NO_ERROR;
 }
 
 static INT
 SetInitialRto(
-    _Inout_ PSOCKET_CONTEXT Context,
+    _Inout_ PTCPIP_SOCKET Socket,
     _In_ PCSOCKET_HANDLES Handles,
     _In_reads_bytes_opt_(Length) const VOID *Input,
     _In_ DWORD Length)
@@ -1639,7 +1603,7 @@ SetInitialRto(
     Error = CopyInput(&Parameters, sizeof(Parameters), Input, Length);
     if (Error != NO_ERROR)
         return Error;
-    if (Context->SocketType != SOCK_STREAM)
+    if (Socket->Type != SOCK_STREAM)
         return WSAEOPNOTSUPP;
     if (Length < sizeof(Parameters))
         return WSAEFAULT;
@@ -1653,7 +1617,7 @@ SetInitialRto(
         Attempts = Parameters.MaxSynRetransmissions + 1;
 
     Value = MAKELONG(Parameters.Rtt, Attempts);
-    Error = SubmitRequest(Context, &OfAddress, INFO_TYPE_CONNECTION, TCP_SOCKET_INITIAL_RTO, &Value, sizeof(Value));
+    Error = ChangeTransport(Socket, &OfAddress, INFO_TYPE_CONNECTION, TCP_SET_INITIAL_RTO, &Value, sizeof(Value));
     if (Error == NO_ERROR)
         SetLastError(NO_ERROR);
     return Error;
@@ -1662,7 +1626,7 @@ SetInitialRto(
 /* Whether an answer that nobody listens to makes the next receive fail. Only the first byte counts */
 static INT
 SetUdpReports(
-    _Inout_ PSOCKET_CONTEXT Context,
+    _Inout_ PTCPIP_SOCKET Socket,
     _In_ PCSOCKET_HANDLES Handles,
     _In_ DWORD Code,
     _In_reads_bytes_opt_(Length) const VOID *Input,
@@ -1674,18 +1638,18 @@ SetUdpReports(
     if (!Length || CopyInput(&Byte, sizeof(Byte), Input, Length) != NO_ERROR)
         return WSAEFAULT;
     Report = Byte != 0;
-    if (Context->SocketType == SOCK_STREAM)
+    if (Socket->Type == SOCK_STREAM)
         return WSAEINVAL;
     /* TODO: SIO_UDP_NETRESET, the transport does not report an expired packet */
     if (Code == SIO_UDP_NETRESET)
         return NO_ERROR;
-    return SubmitRequest(Context, Handles, INFO_TYPE_ADDRESS_OBJECT, AO_OPTION_UDP_CONNRESET, &Report, sizeof(Report));
+    return ChangeTransport(Socket, Handles, INFO_TYPE_ADDRESS_OBJECT, AO_OPTION_UDP_CONNRESET, &Report, sizeof(Report));
 }
 
 /* These two are other names for options of the family of the socket */
 static INT
 SetMulticastOption(
-    _Inout_ PSOCKET_CONTEXT Context,
+    _Inout_ PTCPIP_SOCKET Socket,
     _In_ PCSOCKET_HANDLES Handles,
     _In_ INT Name,
     _In_reads_bytes_opt_(Length) const VOID *Input,
@@ -1695,26 +1659,26 @@ SetMulticastOption(
     ULONG Value;
     INT Error;
 
-    Error = FindOption(Context, IPPROTO_IP, Name, &Option);
+    Error = FindOption(Socket, IPPROTO_IP, Name, &Option);
     if (Error == NO_ERROR)
         Error = CopyInput(&Value, sizeof(Value), Input, Length);
     if (Error != NO_ERROR)
         return Error;
-    return SetOption(Context, Handles, Option, Context->AddressFamily == AF_INET6, &Value, min(Length, sizeof(Value)));
+    return SetOption(Socket, Handles, Option, Socket->Family == AF_INET6, &Value, min(Length, sizeof(Value)));
 }
 
 static INT
 GetBroadcastAddress(
-    _In_ PSOCKET_CONTEXT Context,
+    _In_ PTCPIP_SOCKET Socket,
     _Out_writes_bytes_opt_(Length) PVOID Output,
     _In_ DWORD Length,
     _Out_ PDWORD Returned)
 {
     INT Size = min(Length, MAXLONG), Error;
 
-    if (Context->SocketType == SOCK_STREAM)
+    if (Socket->Type == SOCK_STREAM)
         return WSAEINVAL;
-    Error = WSHGetBroadcastSockaddr(Context, Output, &Size);
+    Error = WSHGetBroadcastSockaddr(Socket, Output, &Size);
     if (Error == NO_ERROR)
         *Returned = Size;
     return Error;
@@ -1722,44 +1686,43 @@ GetBroadcastAddress(
 
 static INT
 Control(
-    _Inout_ PSOCKET_CONTEXT Context,
+    _Inout_ PTCPIP_SOCKET Socket,
     _In_ PCSOCKET_HANDLES Handles,
     _In_ DWORD Code,
     _In_reads_bytes_opt_(InputLength) PVOID Input,
     _In_ DWORD InputLength,
     _Out_writes_bytes_opt_(OutputLength) PVOID Output,
     _In_ DWORD OutputLength,
-    _Inout_ PDWORD Returned,
-    _Out_ PBOOL NeedsCompletion)
+    _Inout_ PDWORD Returned)
 {
     switch (Code)
     {
         case SIO_GET_INTERFACE_LIST:
-            if (Context->AddressFamily != AF_INET)
+            if (Socket->Family != AF_INET)
                 return WSAEINVAL;
-            return WSHIoctl_GetInterfaceList(Output, OutputLength, Returned, NeedsCompletion);
+            return ListInterfaces(Output, OutputLength, Returned);
         case SIO_ROUTING_INTERFACE_QUERY:
-            return QueryRoute(Context, Input, InputLength, Output, OutputLength, Returned);
+            return QueryRoute(Socket, Input, InputLength, Output, OutputLength, Returned);
         case SIO_ADDRESS_LIST_SORT:
-            if (Context->AddressFamily != AF_INET6)
+            if (Socket->Family != AF_INET6)
                 return Input ? WSAEINVAL : WSAEFAULT;
-            return WSHIoctl_AddressListSort(Input, InputLength, Output, OutputLength, Returned);
+            return SortDestinations(Input, InputLength, Output, OutputLength, Returned);
         case SIO_GET_BROADCAST_ADDRESS:
-            return GetBroadcastAddress(Context, Output, OutputLength, Returned);
+            return GetBroadcastAddress(Socket, Output, OutputLength, Returned);
         case SIO_KEEPALIVE_VALS:
-            return SetKeepAlive(Context, Handles, Input, InputLength);
+            return SetKeepAlive(Socket, Handles, Input, InputLength);
         case SIO_TCP_INITIAL_RTO:
-            return SetInitialRto(Context, Handles, Input, InputLength);
+            return SetInitialRto(Socket, Handles, Input, InputLength);
         case SIO_UDP_CONNRESET:
         case SIO_UDP_NETRESET:
-            return SetUdpReports(Context, Handles, Code, Input, InputLength);
+            return SetUdpReports(Socket, Handles, Code, Input, InputLength);
         case SIO_MULTIPOINT_LOOPBACK:
-            return SetMulticastOption(Context, Handles, IP_MULTICAST_LOOP, Input, InputLength);
+            return SetMulticastOption(Socket, Handles, IP_MULTICAST_LOOP, Input, InputLength);
         case SIO_MULTICAST_SCOPE:
-            return SetMulticastOption(Context, Handles, IP_MULTICAST_TTL, Input, InputLength);
+            return SetMulticastOption(Socket, Handles, IP_MULTICAST_TTL, Input, InputLength);
         case SIO_ENABLE_CIRCULAR_QUEUEING:
             /* FIXME: a full queue still drops the newest datagram */
-            return Context->SocketType == SOCK_STREAM ? WSAEINVAL : NO_ERROR;
+            return Socket->Type == SOCK_STREAM ? WSAEINVAL : NO_ERROR;
         case SIO_RCVALL:
         case SIO_RCVALL_MCAST:
         case SIO_RCVALL_IGMPMCAST:
@@ -1800,7 +1763,7 @@ WSHIoctl(
     _SEH2_TRY
     {
         Error = Control(HelperDllSocketContext, &Handles, IoControlCode, InputBuffer, InputBufferLength, OutputBuffer,
-                        OutputBufferLength, NumberOfBytesReturned, NeedsCompletion);
+                        OutputBufferLength, NumberOfBytesReturned);
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
@@ -1812,61 +1775,75 @@ WSHIoctl(
 
 /* The life of a socket */
 
-INT
-WINAPI
-WSHOpenSocket2(
-    _Inout_ PINT AddressFamily,
-    _Inout_ PINT SocketType,
+/* Fills in what the caller left open. The device of a raw socket and of one over several paths names the protocol */
+static INT
+FindDevice(
+    _In_ INT Family,
+    _Inout_ PINT Type,
     _Inout_ PINT Protocol,
-    _In_ GROUP Group,
-    _In_ DWORD Flags,
-    _Out_ PUNICODE_STRING TransportDeviceName,
-    _Outptr_ PVOID *HelperDllSocketContext,
-    _Out_ PDWORD NotificationEvents)
+    _Out_writes_z_(DEVICE_NAME_ROOM) PWSTR Name)
 {
-    BOOLEAN Is6 = *AddressFamily == AF_INET6;
-    INT Type = *SocketType, Number = *Protocol;
-    WCHAR Name[DEVICE_NAME_ROOM];
-    PSOCKET_CONTEXT Context;
+    PCWSTR Suffix = Family == AF_INET6 ? L"6" : L"";
 
-    UNREFERENCED_PARAMETER(Group);
-    UNREFERENCED_PARAMETER(Flags);
-    if (*AddressFamily != AF_INET && !Is6)
+    if (Family != AF_INET && Family != AF_INET6)
         return WSAEINVAL;
-    if (!Type)
-        Type = Number == IPPROTO_TCP ? SOCK_STREAM : Number == IPPROTO_UDP ? SOCK_DGRAM : 0;
-    if (!Number)
-        Number = Type == SOCK_STREAM ? IPPROTO_TCP : Type == SOCK_DGRAM ? IPPROTO_UDP : 0;
+    if (!*Type)
+        *Type = *Protocol == IPPROTO_TCP ? SOCK_STREAM : *Protocol == IPPROTO_UDP ? SOCK_DGRAM : 0;
+    if (!*Protocol)
+        *Protocol = *Type == SOCK_STREAM ? IPPROTO_TCP : *Type == SOCK_DGRAM ? IPPROTO_UDP : 0;
 
-    if (Type == SOCK_STREAM && Number == IPPROTO_TCP)
-        wcscpy(Name, Is6 ? L"\\Device\\Tcp6" : L"\\Device\\Tcp");
-    else if (Type == SOCK_STREAM && Number == IPPROTO_MPTCP)
-        _snwprintf(Name, ARRAYSIZE(Name), Is6 ? L"\\Device\\Tcp6\\%d" : L"\\Device\\Tcp\\%d", Number);
-    else if (Type == SOCK_DGRAM && Number == IPPROTO_UDP)
-        wcscpy(Name, Is6 ? L"\\Device\\Udp6" : L"\\Device\\Udp");
-    else if (Type == SOCK_RAW && Number >= 0 && Number <= MAXUCHAR && !Is6)
-        _snwprintf(Name, ARRAYSIZE(Name), L"\\Device\\RawIp\\%d", Number);
-    else
-        /* TODO: raw IPv6 sockets, the transport has no device for them */
-        return Is6 && Type != SOCK_STREAM && Type != SOCK_DGRAM ? WSAESOCKTNOSUPPORT : WSAEINVAL;
-
-    Context = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Context));
-    if (!Context)
-        return WSAENOBUFS;
-    if (!RtlCreateUnicodeString(TransportDeviceName, Name))
+    switch (*Type)
     {
-        HeapFree(GetProcessHeap(), 0, Context);
+        case SOCK_STREAM:
+            if (*Protocol != IPPROTO_TCP && *Protocol != IPPROTO_MPTCP)
+                return WSAEINVAL;
+            _snwprintf(Name, DEVICE_NAME_ROOM, *Protocol == IPPROTO_TCP ? L"\\Device\\Tcp%s" : L"\\Device\\Tcp%s\\%d", Suffix, *Protocol);
+            return NO_ERROR;
+        case SOCK_DGRAM:
+            if (*Protocol != IPPROTO_UDP)
+                return WSAEINVAL;
+            _snwprintf(Name, DEVICE_NAME_ROOM, L"\\Device\\Udp%s", Suffix);
+            return NO_ERROR;
+    }
+    /* TODO: raw IPv6 sockets, the transport has no device for them */
+    if (Family == AF_INET6)
+        return WSAESOCKTNOSUPPORT;
+    if (*Type != SOCK_RAW || *Protocol < 0 || *Protocol > MAXBYTE)
+        return WSAEINVAL;
+    _snwprintf(Name, DEVICE_NAME_ROOM, L"\\Device\\RawIp\\%d", *Protocol);
+    return NO_ERROR;
+}
+
+static INT
+CreateSocket(
+    _In_ INT Family,
+    _Inout_ PINT SocketType,
+    _Inout_ PINT SocketProtocol,
+    _Out_ PUNICODE_STRING Device,
+    _Outptr_ PVOID *Created,
+    _Out_ PDWORD Events)
+{
+    INT Type = *SocketType, Protocol = *SocketProtocol, Error;
+    WCHAR Name[DEVICE_NAME_ROOM];
+    PTCPIP_SOCKET Socket;
+
+    Error = FindDevice(Family, &Type, &Protocol, Name);
+    if (Error != NO_ERROR)
+        return Error;
+    Socket = HeapAlloc(GetProcessHeap(), 0, sizeof(*Socket));
+    if (!Socket || !RtlCreateUnicodeString(Device, Name))
+    {
+        if (Socket)
+            HeapFree(GetProcessHeap(), 0, Socket);
         return WSAENOBUFS;
     }
-    Context->AddressFamily = *AddressFamily;
-    Context->SocketType = Type;
-    Context->Protocol = Number;
-    SetDefaults(Context);
+    *Socket = (TCPIP_SOCKET){ .Family = Family, .Type = Type, .TransportProtocol = Protocol };
+    SetDefaults(Socket);
 
     *SocketType = Type;
-    *Protocol = Number;
-    *HelperDllSocketContext = Context;
-    *NotificationEvents = WSH_NOTIFY_CLOSE | WSH_NOTIFY_BIND;
+    *SocketProtocol = Protocol;
+    *Events = WSH_NOTIFY_BIND | WSH_NOTIFY_CLOSE;
+    *Created = Socket;
     return NO_ERROR;
 }
 
@@ -1880,28 +1857,24 @@ WSHOpenSocket(
     _Out_ PVOID HelperDllSocketContext,
     _Out_ PDWORD NotificationEvents)
 {
-    return WSHOpenSocket2(AddressFamily, SocketType, Protocol, 0, 0, TransportDeviceName, HelperDllSocketContext, NotificationEvents);
+    return CreateSocket(*AddressFamily, SocketType, Protocol, TransportDeviceName, HelperDllSocketContext, NotificationEvents);
 }
 
-/* What was asked for before the socket had an address goes out in the order it came. No caller waits for an answer */
-static VOID
-EmptyQueue(
-    _Inout_ PSOCKET_CONTEXT Context,
-    _In_opt_ HANDLE Address)
+INT
+WINAPI
+WSHOpenSocket2(
+    _Inout_ PINT AddressFamily,
+    _Inout_ PINT SocketType,
+    _Inout_ PINT Protocol,
+    _In_ GROUP Group,
+    _In_ DWORD Flags,
+    _Out_ PUNICODE_STRING TransportDeviceName,
+    _Outptr_ PVOID *HelperDllSocketContext,
+    _Out_ PDWORD NotificationEvents)
 {
-    PQUEUED_REQUEST Queued;
-
-    while ((Queued = Context->RequestQueue) != NULL)
-    {
-        Context->RequestQueue = Queued->Next;
-        if (Address)
-        {
-            Queued->Info->ID.toi_entity.tei_entity = Context->AddrFileEntityType;
-            Queued->Info->ID.toi_entity.tei_instance = Context->AddrFileInstance;
-            SendRequest(Address, Queued->Info);
-        }
-        FreeQueued(Queued);
-    }
+    UNREFERENCED_PARAMETER(Group);
+    UNREFERENCED_PARAMETER(Flags);
+    return CreateSocket(*AddressFamily, SocketType, Protocol, TransportDeviceName, HelperDllSocketContext, NotificationEvents);
 }
 
 INT
@@ -1913,29 +1886,26 @@ WSHNotify(
     _In_opt_ HANDLE TdiConnectionObjectHandle,
     _In_ DWORD NotifyEvent)
 {
-    PSOCKET_CONTEXT Context = HelperDllSocketContext;
+    PTCPIP_SOCKET Socket = HelperDllSocketContext;
+    ULONG i;
 
     UNREFERENCED_PARAMETER(SocketHandle);
     UNREFERENCED_PARAMETER(TdiConnectionObjectHandle);
-    if (NotifyEvent == WSH_NOTIFY_CLOSE)
+    switch (NotifyEvent)
     {
-        EmptyQueue(Context, NULL);
-        CloseMembershipHandle(Context);
-        HeapFree(GetProcessHeap(), 0, Context);
-    }
-    else if (NotifyEvent == WSH_NOTIFY_BIND)
-    {
-        if (Context->SocketType == SOCK_STREAM)
-            Context->AddrFileEntityType = CO_TL_ENTITY;
-        else if (Context->SocketType == SOCK_RAW && Context->Protocol == IPPROTO_ICMP)
-            Context->AddrFileEntityType = ER_ENTITY;
-        else
-            Context->AddrFileEntityType = CL_TL_ENTITY;
-        Context->AddrFileInstance = TRANSPORT_INSTANCE;
-        Context->IsBound = TRUE;
-        /* The address joins the groups before the handle that held them lets go */
-        EmptyQueue(Context, TdiAddressObjectHandle);
-        CloseMembershipHandle(Context);
+        case WSH_NOTIFY_BIND:
+            Socket->HasAddress = TRUE;
+            /* No caller waits for an answer. The address joins the groups before the handle that held them lets go */
+            for (i = 0; i < Socket->DeferredCount; i++)
+                TellTransport(Socket, TdiAddressObjectHandle, &Socket->Deferred[i]);
+            DropDeferred(Socket);
+            CloseGroupHandle(Socket);
+            break;
+        case WSH_NOTIFY_CLOSE:
+            DropDeferred(Socket);
+            CloseGroupHandle(Socket);
+            HeapFree(GetProcessHeap(), 0, Socket);
+            break;
     }
     return NO_ERROR;
 }
@@ -1958,25 +1928,25 @@ WSHJoinLeaf(
     _In_ DWORD Flags)
 {
     const SOCKET_HANDLES Handles = { TdiAddressObjectHandle, TdiConnectionObjectHandle };
-    PSOCKET_CONTEXT Context = HelperDllSocketContext;
-    BOOLEAN Is6 = Context->AddressFamily == AF_INET6;
+    PTCPIP_SOCKET Socket = HelperDllSocketContext;
+    BOOLEAN Is6 = Socket->Family == AF_INET6;
     struct ipv6_mreq Group6 = { 0 };
     struct ip_mreq Group4 = { 0 };
 
     UNREFERENCED_PARAMETER(SocketHandle);
     UNREFERENCED_PARAMETER(Flags);
-    if (Context->SocketType == SOCK_STREAM || LeafHelperDllSocketContext || LeafSocketHandle != INVALID_SOCKET || !Sockaddr ||
-        SockaddrLength < (Is6 ? sizeof(SOCKADDR_IN6) : sizeof(SOCKADDR_IN)) || Sockaddr->sa_family != Context->AddressFamily ||
+    if (Socket->Type == SOCK_STREAM || LeafHelperDllSocketContext || LeafSocketHandle != INVALID_SOCKET || !Sockaddr ||
+        SockaddrLength < (Is6 ? sizeof(SOCKADDR_IN6) : sizeof(SOCKADDR_IN)) || Sockaddr->sa_family != Socket->Family ||
         (CallerData && CallerData->len) || (CalleeData && CalleeData->len) || SocketQOS || GroupQOS)
         return WSAEINVAL;
 
     if (Is6)
     {
         Group6.ipv6mr_multiaddr = ((PSOCKADDR_IN6)Sockaddr)->sin6_addr;
-        return ChangeMembership(Context, &Handles, 1, TRUE, &Group6, sizeof(Group6));
+        return ChangeMembership(Socket, &Handles, 1, TRUE, &Group6, sizeof(Group6));
     }
     Group4.imr_multiaddr = ((PSOCKADDR_IN)Sockaddr)->sin_addr;
-    return ChangeMembership(Context, &Handles, 0, TRUE, &Group4, sizeof(Group4));
+    return ChangeMembership(Socket, &Handles, 0, TRUE, &Group4, sizeof(Group4));
 }
 
 BOOL

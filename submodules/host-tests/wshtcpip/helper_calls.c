@@ -247,7 +247,7 @@ static void CheckOpen(void)
     {
         INT Family = Rows[i].Family, Type = Rows[i].Type, Protocol = Rows[i].Protocol;
         UNICODE_STRING Name = { 0 };
-        PSOCKET_CONTEXT Context = NULL;
+        PTCPIP_SOCKET Context = NULL;
         DWORD Events = 0;
 
         HOST_CHECK_MSG(WSHOpenSocket(&Family, &Type, &Protocol, &Name, &Context, &Events) == Rows[i].Error, "row %u", i);
