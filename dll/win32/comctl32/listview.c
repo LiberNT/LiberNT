@@ -14771,6 +14771,13 @@ LISTVIEW_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
   case LVM_GETNEXTITEM:
     return LISTVIEW_GetNextItem(infoPtr, (INT)wParam, LOWORD(lParam));
 
+#ifdef __LIBERNT__
+  case LVM_GETITEMINDEXRECT:
+    /* TODO: an owner data item that is in several groups has one rectangle per group */
+    if (!wParam) return FALSE;
+    return LISTVIEW_GetSubItemRect(infoPtr, ((const LVITEMINDEX *)wParam)->iItem, (LPRECT)lParam);
+
+#endif
   case LVM_GETNEXTITEMINDEX:
     return LISTVIEW_GetNextItemIndex(infoPtr, (LVITEMINDEX *)wParam, lParam);
 
@@ -15059,6 +15066,12 @@ LISTVIEW_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
   case LVM_SETITEMSTATE:
     return LISTVIEW_SetItemState(infoPtr, (INT)wParam, (LPLVITEMW)lParam);
 
+#ifdef __LIBERNT__
+  case LVM_SETITEMINDEXSTATE:
+    if (!wParam) return FALSE;
+    return LISTVIEW_SetItemState(infoPtr, ((const LVITEMINDEX *)wParam)->iItem, (LPLVITEMW)lParam);
+
+#endif
   case LVM_SETITEMTEXTA:
   case LVM_SETITEMTEXTW:
     return LISTVIEW_SetItemTextT(infoPtr, (INT)wParam, (LPLVITEMW)lParam,

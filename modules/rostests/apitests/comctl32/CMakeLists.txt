@@ -29,6 +29,7 @@ list(APPEND SOURCE
     ListViewHover.c
     ListViewIconLabel.c
     ListViewTextMetrics.c
+    ListViewItemIndex.c
     ListViewLabelEdit.c
     ListViewRename.c
     ListViewListMode.c
