@@ -53,21 +53,33 @@ list(APPEND SOURCE
     alpc.c
     rtl/capability.c
     dbg/dbgui.c
-    ldr/ldrapi.c
+    ldr/dllname.c
+    ldr/ldrcall.c
     ldr/ldrchecksum.c
     ldr/ldrcfg.c
+    ldr/ldrcompat.c
+    ldr/ldrdelay.c
+    ldr/ldrdll.c
     ldr/ldremul.c
+    ldr/ldrentry.c
     ldr/ldrfind.c
     ldr/ldrguard.c
     ldr/ldrimgidx.c
     ldr/ldrinit.c
+    ldr/ldrload.c
+    ldr/ldrlock.c
+    ldr/ldrmap.c
+    ldr/ldrname.c
     ldr/ldrnotify.c
     ldr/ldrmui.c
     ldr/ldrpath.c
     ldr/ldrpe.c
+    ldr/ldrproc.c
+    ldr/ldrquery.c
+    ldr/ldrrelease.c
     ldr/ldrddag.c
     ldr/ldrunload.c
-    ldr/ldrutils.c
+    ldr/ldrshim.c
     ldr/verifier.c
     rtl/barrier.c
     rtl/exit.c
