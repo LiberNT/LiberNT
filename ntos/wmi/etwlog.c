@@ -127,7 +127,6 @@ static const struct
     DOMAIN_ALIAS_RID_LOGGING_USERS
 };
 
-static
 NTSTATUS
 EtwpCheckControlAccess(
     _In_ KPROCESSOR_MODE PreviousMode,
@@ -141,6 +140,12 @@ EtwpCheckControlAccess(
         return STATUS_SUCCESS;
 
     SeCaptureSubjectContext(&SubjectContext);
+    if (!SepCanActForClient(&SubjectContext))
+    {
+        SeReleaseSubjectContext(&SubjectContext);
+        return STATUS_BAD_IMPERSONATION_LEVEL;
+    }
+
     SeLockSubjectContext(&SubjectContext);
     Token = SeQuerySubjectContextToken(&SubjectContext);
     Allowed = SepSidInToken(Token, SeLocalSystemSid) ||
@@ -426,6 +431,33 @@ EtwpReferenceLoggerByName(
     KeLeaveCriticalRegion();
 
     return Logger;
+}
+
+/* A session is named, or numbered by the low word of its handle, the last number being the kernel logger's */
+static
+NTSTATUS
+EtwpFindLogger(
+    _In_ PWMI_LOGGER_INFORMATION Info,
+    _In_ PCUNICODE_STRING LoggerName,
+    _Out_ PETWP_LOGGER *Logger)
+{
+    USHORT LoggerId = (USHORT)Info->Wnode.HistoricalContext;
+
+    *Logger = NULL;
+    if (LoggerName->Length)
+    {
+        *Logger = EtwpReferenceLoggerByName(LoggerName);
+    }
+    else
+    {
+        if (LoggerId == MAXUSHORT)
+            LoggerId = (USHORT)ReadAcquire(&EtwpKernelLoggerId);
+        if (LoggerId >= MAXLOGGERS)
+            return STATUS_INVALID_HANDLE;
+        *Logger = EtwpReferenceLoggerById(LoggerId);
+    }
+
+    return *Logger ? STATUS_SUCCESS : STATUS_WMI_INSTANCE_NOT_FOUND;
 }
 
 static
@@ -997,6 +1029,12 @@ EtwpRealtimeConnect(
     {
         EtwpDereferenceLogger(Logger);
         return STATUS_WMI_INSTANCE_NOT_FOUND;
+    }
+    Status = EtwpCheckControlAccess(PreviousMode, FALSE);
+    if (!NT_SUCCESS(Status))
+    {
+        EtwpDereferenceLogger(Logger);
+        return Status;
     }
 
     Status = ObCreateObject(PreviousMode,
@@ -1646,11 +1684,13 @@ EtwpStartLogger(
         return STATUS_OBJECT_PATH_INVALID;
     if (KernelLogger != RtlEqualUnicodeString(LoggerName, &KernelLoggerName, TRUE))
         return STATUS_INVALID_PARAMETER;
+    if (NT_SUCCESS(EtwpFindLoggerByName(LoggerName, &i)))
+        return STATUS_OBJECT_NAME_COLLISION;
+    Status = EtwpCheckControlAccess(PreviousMode, KernelLogger);
+    if (!NT_SUCCESS(Status))
+        return Status;
     if (KernelLogger)
     {
-        Status = EtwpCheckControlAccess(PreviousMode, TRUE);
-        if (!NT_SUCCESS(Status))
-            return Status;
         if (!(Mode & EVENT_TRACE_FILE_MODE_CIRCULAR) ||
             (Mode & (EVENT_TRACE_REAL_TIME_MODE | EVENT_TRACE_USE_PAGED_MEMORY)) ||
             !Info->EnableFlags || (Info->EnableFlags & ~ETWP_KERNEL_FLAGS))
@@ -2561,22 +2601,12 @@ NtTraceControl(
         return EtwpAckRegistrationState(InBuffer, InBufferLen, PreviousMode);
     if (FunctionCode == EtwQueryProfileSourcesCode)
         return EtwpQueryProfileSources(OutBuffer, OutBufferLen, ReturnSize, PreviousMode);
-    if (FunctionCode == EtwEnableGuidCode || FunctionCode == EtwSetPeriodicCaptureCode)
-    {
-        Status = EtwpCheckControlAccess(PreviousMode, FALSE);
-        if (!NT_SUCCESS(Status))
-            return Status;
-        return (FunctionCode == EtwEnableGuidCode) ? EtwpEnableGuid(InBuffer, InBufferLen, PreviousMode) :
-                                                     EtwpSetPeriodicCapture(InBuffer, InBufferLen, PreviousMode);
-    }
-
+    if (FunctionCode == EtwEnableGuidCode)
+        return EtwpEnableGuid(InBuffer, InBufferLen, PreviousMode);
+    if (FunctionCode == EtwSetPeriodicCaptureCode)
+        return EtwpSetPeriodicCapture(InBuffer, InBufferLen, PreviousMode);
     if (FunctionCode == EtwRealtimeConnectCode)
-    {
-        Status = EtwpCheckControlAccess(PreviousMode, FALSE);
-        if (!NT_SUCCESS(Status))
-            return Status;
         return EtwpRealtimeConnect(InBuffer, InBufferLen, OutBuffer, OutBufferLen, ReturnSize, PreviousMode);
-    }
     if (FunctionCode == EtwRealtimeReceiveCode)
         return EtwpRealtimeReceive(InBuffer, InBufferLen, OutBuffer, OutBufferLen, ReturnSize, PreviousMode);
     if (FunctionCode == EtwRealtimeCancelCode)
@@ -2590,10 +2620,6 @@ NtTraceControl(
 
     if (!InBuffer || InBufferLen < sizeof(Info) || !OutBuffer || OutBufferLen < sizeof(Info))
         return STATUS_INVALID_PARAMETER;
-
-    Status = EtwpCheckControlAccess(PreviousMode, FALSE);
-    if (!NT_SUCCESS(Status))
-        return Status;
 
     _SEH2_TRY
     {
@@ -2629,15 +2655,12 @@ NtTraceControl(
     }
     else
     {
-        if (LoggerName.Length)
-            Logger = EtwpReferenceLoggerByName(&LoggerName);
-        else
-            Logger = EtwpReferenceLoggerById((USHORT)Info.Wnode.HistoricalContext);
+        Status = EtwpFindLogger(&Info, &LoggerName, &Logger);
+        if (NT_SUCCESS(Status))
+            Status = EtwpCheckControlAccess(PreviousMode, Logger->EnableFlags != 0);
 
-        if (!Logger)
-            Status = STATUS_WMI_INSTANCE_NOT_FOUND;
-        else if (Logger->EnableFlags && !NT_SUCCESS(EtwpCheckControlAccess(PreviousMode, TRUE)))
-            Status = STATUS_ACCESS_DENIED;
+        if (!NT_SUCCESS(Status))
+            NOTHING;
         else if (Logger->EnableFlags && FunctionCode == EtwUpdateLoggerCode)
             Status = STATUS_NOT_SUPPORTED;
         else if (FunctionCode == EtwStopLoggerCode)

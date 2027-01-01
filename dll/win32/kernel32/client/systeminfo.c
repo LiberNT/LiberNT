@@ -220,17 +220,9 @@ GetLogicalProcessorInformation(PSYSTEM_LOGICAL_PROCESSOR_INFORMATION Buffer, PDW
     NTSTATUS Status;
 
     if (!ReturnLength)
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_INVALID_PARAMETER);
     Status = NtQuerySystemInformation(SystemLogicalProcessorInformation, Buffer, *ReturnLength, ReturnLength);
-    if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status == STATUS_INFO_LENGTH_MISMATCH ? STATUS_BUFFER_TOO_SMALL : Status);
-        return FALSE;
-    }
-    return TRUE;
+    return BasepStatusResult(Status == STATUS_INFO_LENGTH_MISMATCH ? STATUS_BUFFER_TOO_SMALL : Status);
 }
 
 BOOL

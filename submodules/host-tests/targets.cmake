@@ -60,6 +60,10 @@ add_custom_target(host_tests_build
 
 if(TARGET msado15_idlheader)
     add_dependencies(host_tests_build msado15_idlheader)
+
+if(TARGET combase_idlheader)
+    add_dependencies(host_tests_build combase_idlheader wineheaders)
+endif()
 endif()
 
 if(TARGET wshom_idlheader)

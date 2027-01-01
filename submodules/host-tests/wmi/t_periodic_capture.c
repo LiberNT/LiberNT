@@ -24,6 +24,7 @@ static ULONG Waits, Captures, Cancels, Queues;
 
 ULONG EtwpLoggerIdFromTraceHandle(ULONG64 TraceHandle) { return (ULONG)TraceHandle; }
 NTSTATUS EtwpQueryLoggerById(ULONG LoggerId, struct _WMI_LOGGER_INFORMATION *Information, PULONG EventsLogged) { return STATUS_SUCCESS; }
+NTSTATUS EtwpCheckControlAccess(KPROCESSOR_MODE PreviousMode, BOOLEAN KernelLogger) { return STATUS_SUCCESS; }
 VOID NTAPI EtwpEnableProvider(LPCGUID ProviderId, LPCGUID SourceId, ULONG ControlCode, ULONG LoggerId, UCHAR Level,
                               ULONGLONG MatchAnyKeyword, ULONGLONG MatchAllKeyword, PEVENT_FILTER_DESCRIPTOR FilterData) { }
 NTSTATUS EtwpWaitForRegistrations(LPCGUID ProviderId, ULONG Timeout, KPROCESSOR_MODE PreviousMode) { return STATUS_SUCCESS; }

@@ -1,16 +1,8 @@
 /*
- * COPYRIGHT:       See COPYING in the top level directory
- * PROJECT:         ReactOS system libraries
- * FILE:            dll/win32/kernel32/client/file/volume.c
- * PURPOSE:         File volume functions
- * PROGRAMMER:      Ariadne ( ariadne@xs4all.nl)
- *                  Erik Bos, Alexandre Julliard :
- *                      GetLogicalDriveStringsA,
- *                      GetLogicalDriveStringsW, GetLogicalDrives
- *                  Pierre Schweitzer (pierre@reactos.org)
- * UPDATE HISTORY:
- *                  Created 01/11/98
- * COPYRIGHT:       Copyright 2026 LiberNT
+ * PROJECT:     LiberNT Win32 Base API
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Volume information, volume names and volume paths
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <k32.h>
@@ -104,10 +96,7 @@ BasepOpenVolumeRoot(
     NTSTATUS Status;
 
     if (!RtlDosPathNameToNtPathName_U(Path ? Path : L"\\", NtPath, NULL, NULL))
-    {
-        SetLastError(ERROR_PATH_NOT_FOUND);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_PATH_NOT_FOUND);
     ASSERT(NtPath->Length);
 
     Status = STATUS_OBJECT_NAME_INVALID;
@@ -122,13 +111,11 @@ BasepOpenVolumeRoot(
                 return TRUE;
             NtClose(*Volume);
             RtlFreeUnicodeString(NtPath);
-            SetLastError(ERROR_DIR_NOT_ROOT);
-            return FALSE;
+            return BasepFailure(ERROR_DIR_NOT_ROOT);
         }
     }
     RtlFreeUnicodeString(NtPath);
-    BaseSetLastNTError(Status);
-    return FALSE;
+    return BasepStatusResult(Status);
 }
 
 static VOID
@@ -207,10 +194,7 @@ BasepCopyVolumeText(
     _In_ ULONG Length)
 {
     if (Length >= TextSize)
-    {
-        SetLastError(ERROR_BAD_LENGTH);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_BAD_LENGTH);
     RtlCopyMemory(Text, Source, Length);
     Text[Length / sizeof(WCHAR)] = UNICODE_NULL;
     return TRUE;
@@ -274,10 +258,7 @@ BasepCopyVolumeTextA(
     Ansi.Length = 0;
     Ansi.MaximumLength = (USHORT)(TextSize + 1);
     Status = RtlUnicodeStringToAnsiString(&Ansi, &String, FALSE);
-    if (NT_SUCCESS(Status))
-        return TRUE;
-    BaseSetLastNTError(Status);
-    return FALSE;
+    return BasepStatusResult(Status);
 }
 
 BOOL
@@ -385,10 +366,7 @@ SetVolumeLabelW(
         NtClose(Volume);
     }
     if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
+        return BasepStatusResult(Status);
 
     /* Callers see the last error of this lookup after a success */
     if (lpRootPathName)
@@ -442,8 +420,7 @@ BasepTakeVolume(
         Find->Next++;
         return TRUE;
     }
-    SetLastError(ERROR_NO_MORE_FILES);
-    return FALSE;
+    return BasepFailure(ERROR_NO_MORE_FILES);
 }
 
 HANDLE
@@ -480,10 +457,7 @@ FindNextVolumeW(
     DWORD cchBufferLength)
 {
     if (!hFindVolume || hFindVolume == INVALID_HANDLE_VALUE)
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_INVALID_PARAMETER);
     return BasepTakeVolume(hFindVolume, lpszVolumeName, cchBufferLength);
 }
 
@@ -495,10 +469,7 @@ FindVolumeClose(
     PFIND_VOLUME Find = hFindVolume;
 
     if (!hFindVolume || hFindVolume == INVALID_HANDLE_VALUE)
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_INVALID_PARAMETER);
     if (Find->Points)
         RtlFreeHeap(RtlGetProcessHeap(), 0, Find->Points);
     RtlFreeHeap(RtlGetProcessHeap(), 0, Find);
@@ -658,10 +629,7 @@ GetVolumePathNameW(
     BOOL Result;
 
     if (!lpszFileName || !lpszVolumePathName || !cchBufferLength)
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_INVALID_PARAMETER);
     *lpszVolumePathName = UNICODE_NULL;
 
     Size = RtlGetFullPathName_U(lpszFileName, 0, NULL, NULL);
@@ -672,10 +640,7 @@ GetVolumePathNameW(
     }
     Path = RtlAllocateHeap(RtlGetProcessHeap(), 0, Size + sizeof(L"\\"));
     if (!Path)
-    {
-        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_NOT_ENOUGH_MEMORY);
     Length = RtlGetFullPathName_U(lpszFileName, Size, Path, NULL) / sizeof(WCHAR);
     if (!Length || Length * sizeof(WCHAR) >= Size)
     {
@@ -726,10 +691,7 @@ GetVolumePathNameA(
     BOOL Result;
 
     if (!lpszVolumePathName || !cchBufferLength)
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_INVALID_PARAMETER);
     if (!lpszFileName)
     {
         SetLastError(ERROR_INVALID_NAME);
@@ -744,8 +706,7 @@ GetVolumePathNameA(
     if (!Path.Buffer)
     {
         RtlFreeHeap(RtlGetProcessHeap(), 0, FileName);
-        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-        return FALSE;
+        return BasepFailure(ERROR_NOT_ENOUGH_MEMORY);
     }
     Result = GetVolumePathNameW(FileName, Path.Buffer, Size);
     RtlFreeHeap(RtlGetProcessHeap(), 0, FileName);
@@ -806,10 +767,7 @@ GetVolumePathNamesForVolumeNameW(
         return FALSE;
     }
     if (!lpszVolumeName || (cchBufferLength && !lpszVolumePathNames) || !MOUNTMGR_IS_DOS_VOLUME_NAME_WB(&Name))
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+        return BasepFailure(ERROR_INVALID_PARAMETER);
 
     Input.Target.DeviceNameLength = Name.Length - sizeof(WCHAR);
     RtlCopyMemory(Input.Target.DeviceName, Name.Buffer, Input.Target.DeviceNameLength);
@@ -838,8 +796,7 @@ GetVolumePathNamesForVolumeNameW(
         *lpcchReturnLength = Used + Extra;
     if (Used <= cchBufferLength)
         return TRUE;
-    SetLastError(ERROR_MORE_DATA);
-    return FALSE;
+    return BasepFailure(ERROR_MORE_DATA);
 }
 
 BOOL
@@ -864,8 +821,7 @@ GetVolumePathNamesForVolumeNameA(
         if (!Names)
         {
             RtlFreeHeap(RtlGetProcessHeap(), 0, VolumeName);
-            SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-            return FALSE;
+            return BasepFailure(ERROR_NOT_ENOUGH_MEMORY);
         }
     }
 
