@@ -104,7 +104,8 @@ static int __cdecl common_open(
         {
             if (error_code)
             {
-                _osfile(fh) &= ~FOPEN;
+                int const handle = fh;
+                _osfile(handle) &= ~FOPEN;
             }
 
             __acrt_lowio_unlock_fh(fh);

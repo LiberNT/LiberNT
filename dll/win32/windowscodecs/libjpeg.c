@@ -721,18 +721,17 @@ static HRESULT CDECL jpeg_encoder_write_lines(struct encoder* iface, BYTE *data,
         {
             UINT x;
 
-            memcpy(swapped_data, data + (stride * line), row_size);
+            current_row = swapped_data;
+            memcpy(current_row, data + (stride * line), row_size);
 
             for (x=0; x < This->encoder_frame.width; x++)
             {
                 BYTE b;
 
-                b = swapped_data[x*3];
-                swapped_data[x*3] = swapped_data[x*3+2];
-                swapped_data[x*3+2] = b;
+                b = current_row[x*3];
+                current_row[x*3] = current_row[x*3+2];
+                current_row[x*3+2] = b;
             }
-
-            current_row = swapped_data;
         }
         else
             current_row = data + (stride * line);

@@ -246,6 +246,7 @@ static void* WINAPI call_catch_block(EXCEPTION_RECORD *rec)
     int *unwind_help = (int *)(frame + descr->unwind_help);
     EXCEPTION_POINTERS ep = { prev_rec, context };
     cxx_catch_ctx ctx;
+    cxx_catch_ctx *const filter_ctx = &ctx;
     void *ret_addr = NULL;
 
     ctx.rethrow = FALSE;
@@ -258,7 +259,7 @@ static void* WINAPI call_catch_block(EXCEPTION_RECORD *rec)
         {
             ret_addr = call_catch_handler( rec );
         }
-        __EXCEPT_CTX(cxx_rethrow_filter, &ctx)
+        __EXCEPT_CTX(cxx_rethrow_filter, filter_ctx)
         {
             TRACE("detect rethrow: exception code: %lx\n", prev_rec->ExceptionCode);
             ctx.rethrow = TRUE;
@@ -493,6 +494,7 @@ static DWORD cxx_frame_handler(EXCEPTION_RECORD *rec, ULONG_PTR frame,
         if (data->se_translator) {
             EXCEPTION_POINTERS except_ptrs;
             se_translator_ctx ctx;
+            se_translator_ctx *const filter_ctx = &ctx;
 
             ctx.dest_frame = frame;
             ctx.orig_frame = orig_frame;
@@ -505,7 +507,7 @@ static DWORD cxx_frame_handler(EXCEPTION_RECORD *rec, ULONG_PTR frame,
                 except_ptrs.ContextRecord = context;
                 data->se_translator(rec->ExceptionCode, &except_ptrs);
             }
-            __EXCEPT_CTX(se_translation_filter, &ctx)
+            __EXCEPT_CTX(se_translation_filter, filter_ctx)
             {
             }
             __ENDTRY
@@ -1105,7 +1107,7 @@ int* CDECL __processing_throw(void)
 
 #endif /* _MSVCR_VER>=140 */
 
-#ifndef __i386__
+#if defined(__aarch64__) || defined(__arm64ec__) || defined(__arm__) || defined(__x86_64__)
 #define DUMP_SCOPE_TABLE(base,table) do { \
     for (unsigned int i = 0; i < table->Count; i++) \
         TRACE_(unwind)( "  %u: %p-%p handler %p target %p\n", i, \
