@@ -41,11 +41,14 @@ UCHAR IopQueryOperationLength[FileMaximumInformation] =
         sizeof(FILE_IO_COMPLETION_NOTIFICATION_INFORMATION),
     [FileIoPriorityHintInformation] =
         sizeof(FILE_IO_PRIORITY_HINT_INFORMATION),
+    [FileSfioReserveInformation] = sizeof(FILE_SFIO_RESERVE_INFORMATION),
+    [FileSfioVolumeInformation] = sizeof(FILE_SFIO_VOLUME_INFORMATION),
     [FileHardLinkInformation] = sizeof(FILE_LINKS_INFORMATION),
     [FileProcessIdsUsingFileInformation] =
         sizeof(FILE_PROCESS_IDS_USING_FILE_INFORMATION),
     [FileNormalizedNameInformation] = sizeof(FILE_NAME_INFORMATION),
     [FileNumaNodeInformation] = sizeof(FILE_NUMA_NODE_INFORMATION),
+    [FileRemoteProtocolInformation] = sizeof(FILE_REMOTE_PROTOCOL_INFORMATION),
     [FileIdInformation] = sizeof(FILE_ID_INFORMATION),
     [FileStatInformation] = sizeof(FILE_STAT_INFORMATION),
     [FileStatLxInformation] = sizeof(FILE_STAT_LX_INFORMATION),
@@ -71,13 +74,14 @@ UCHAR IopSetOperationLength[FileMaximumInformation] =
     [FileTrackingInformation] = sizeof(FILE_TRACKING_INFORMATION),
     [FileValidDataLengthInformation] =
         sizeof(FILE_VALID_DATA_LENGTH_INFORMATION),
-    [FileShortNameInformation] = sizeof(UNICODE_STRING),
+    [FileShortNameInformation] = sizeof(FILE_NAME_INFORMATION),
     [FileIoCompletionNotificationInformation] =
         sizeof(FILE_IO_COMPLETION_NOTIFICATION_INFORMATION),
     [FileIoStatusBlockRangeInformation] =
         sizeof(FILE_IOSTATUSBLOCK_RANGE_INFORMATION),
     [FileIoPriorityHintInformation] =
         sizeof(FILE_IO_PRIORITY_HINT_INFORMATION),
+    [FileSfioReserveInformation] = sizeof(FILE_SFIO_RESERVE_INFORMATION),
     [FileDispositionInformationEx] = sizeof(FILE_DISPOSITION_INFORMATION_EX),
     [FileRenameInformationEx] = sizeof(FILE_RENAME_INFORMATION),
     [FileLinkInformationEx] = sizeof(FILE_LINK_INFORMATION),
@@ -115,7 +119,8 @@ ACCESS_MASK IopQueryOperationAccess[FileMaximumInformation] =
     [FileProcessIdsUsingFileInformation] = FILE_READ_ATTRIBUTES,
     [FileStatInformation] = FILE_READ_ATTRIBUTES,
     [FileStatLxInformation] = FILE_READ_ATTRIBUTES | FILE_READ_EA,
-    [FileCaseSensitiveInformation] = FILE_READ_ATTRIBUTES
+    [FileCaseSensitiveInformation] = FILE_READ_ATTRIBUTES,
+    [FileSfioReserveInformation] = FILE_READ_DATA
 };
 
 ACCESS_MASK IopSetOperationAccess[FileMaximumInformation] =

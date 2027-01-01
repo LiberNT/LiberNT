@@ -21,7 +21,7 @@ USBPORT_CompleteRequest(PIRP Irp, NTSTATUS Status)
 NTSTATUS NTAPI
 USBPORT_Dispatch(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
-    PUSBPORT_COMMON_DEVICE_EXTENSION Extension = DeviceObject->DeviceExtension;
+    PUSBPORT_PNP_OBJECT Extension = DeviceObject->DeviceExtension;
     UCHAR Major = IoGetCurrentIrpStackLocation(Irp)->MajorFunction;
     BOOLEAN RootHub = Extension->IsPDO;
 
@@ -32,7 +32,7 @@ USBPORT_Dispatch(PDEVICE_OBJECT DeviceObject, PIRP Irp)
         return RootHub ? USBPORT_PdoPnP(DeviceObject, Irp) : USBPORT_FdoPnP(DeviceObject, Irp);
     if (Major == IRP_MJ_CLOSE)
         return USBPORT_CompleteRequest(Irp, STATUS_SUCCESS);
-    if (Extension->PnpStateFlags & USBPORT_PNP_STATE_FAILED)
+    if (Extension->PnpStateFlags & USBPORT_PNP_FAILED)
     {
         DPRINT1("USBPORT: %p is gone, request %x refused\n", DeviceObject, Major);
         return USBPORT_CompleteRequest(Irp, STATUS_DEVICE_NOT_CONNECTED);

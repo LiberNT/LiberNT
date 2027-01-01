@@ -234,6 +234,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ex/ExResourceExtra.c
     ntos_ex/ExResourceStress.c
     ntos_ex/ExRundown.c
+    ntos_ex/ExInterlockedPopLost.c
     ntos_ex/ExSequencedList.c
     ntos_ex/ExTimeZone.c
     ntos_ex/ExSingleList.c
@@ -470,6 +471,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_mm/ZwMapViewOfSection.c
     ntos_ob/ObCallbacks.c
     ntos_ob/ObTagged.c
+    ntos_ob/ObDriveLink.c
     ntos_ob/ObHandle.c
     ntos_ob/ObOpenByPointer.c
     ntos_ob/ObQuery.c
@@ -573,10 +575,21 @@ list(APPEND KMTEST_DRV_SOURCE
     rtl/RtlIsValidOemCharacter.c
     rtl/RtlModern.c
     rtl/RtlTokenMembership.c
+    rtl/RtlChunksKM.c
+    rtl/RtlImageResourcesKM.c
     rtl/RtlRandomKM.c
     rtl/RtlRangeList.c
     rtl/RtlCmResource.c
     rtl/RtlNameTablesKM.c
+    rtl/RtlGenerate8dot3NameKM.c
+    rtl/RtlUnicodePrefixKM.c
+    rtl/RtlHeapKM.c
+    rtl/RtlOemCharacterKM.c
+    rtl/RtlBootStatusKM.c
+    rtl/RtlAvlRemoveKM.c
+    rtl/RtlFrameChainKM.c
+    rtl/RtlTraceDatabaseKM.c
+    rtl/RtlRangeSetKM.c
     rtl/RtlStringSupportKM.c
     win32ss/CddDisplay.c
     ${COMMON_SOURCE}
@@ -921,6 +934,7 @@ list(APPEND KMTEST_SOURCE
     tcpip/TcpIp_user.c
     netio/wskdatagram/wskdatagram_user.c
     netio/wskname/wskname_user.c
+    wfp/wfp_context/wfp_context_user.c
     wfp/wfp_listen/wfp_listen_user.c
     wfp/wfp_state/wfp_state_user.c
     wfp/wfp_tcp/wfp_tcp_user.c

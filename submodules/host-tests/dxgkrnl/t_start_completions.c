@@ -8,7 +8,8 @@
 #include "adapter_power.h"
 #include "drivers/directx/dxgkrnl/adapter_start_core.c"
 
-static ULONG PoolsPrepared, IdentityResets;
+static ULONG PoolsPrepared, IdentityResets, Links, Removals;
+static NTSTATUS LinkStatus;
 
 VOID DxgkPnpDisableHotPlugDetection(PDXGKRNL_ADAPTER Adapter) { }
 VOID DxgkPresentRetireScanout(struct _DXGKRNL_ADAPTER *Adapter) { }
@@ -32,12 +33,30 @@ NTSTATUS DxgkPnpCacheInitialChildRelations(PDXGKRNL_ADAPTER Target) { return STA
 static NTSTATUS APIENTRY StartMiniport(const PVOID Context, PDXGK_START_INFO StartInfo, PDXGKRNL_INTERFACE Interface,
                                        PULONG Sources, PULONG Children)
 {
+    HOST_CHECK_MSG(Links == 1, "the miniport starts after %u calls of its DxgkDdiLinkDevice", (unsigned)Links);
     *Sources = 0;
     *Children = 0;
     return STATUS_SUCCESS;
 }
 
 static NTSTATUS APIENTRY StopMiniport(const PVOID Context) { return STATUS_SUCCESS; }
+
+static NTSTATUS APIENTRY LinkMiniport(const PDEVICE_OBJECT PhysicalDeviceObject, const PVOID Context, PLINKED_DEVICE LinkedDevice)
+{
+    HOST_CHECK(PhysicalDeviceObject == &Pdo && Context == &Miniport);
+    HOST_CHECK(!LinkedDevice->ChainUid && !LinkedDevice->NumberOfLinksInChain && !LinkedDevice->LeadLink);
+    Links++;
+    return LinkStatus;
+}
+
+static NTSTATUS APIENTRY RemoveMiniport(const PVOID Context)
+{
+    HOST_CHECK(Context == &Miniport);
+    Removals++;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS DxgkpMms2DestroyAdapter(DXGMMS2_ADAPTER_HANDLE Mms2Adapter) { return STATUS_SUCCESS; }
 
 NTSTATUS DxgkPnpEnableHotPlugDetection(PDXGKRNL_ADAPTER Target) { return STATUS_SUCCESS; }
 NTSTATUS DxgkVidMmInitializeAdapter(PDXGKRNL_ADAPTER Target) { return STATUS_SUCCESS; }
@@ -103,6 +122,8 @@ int main(void)
     PsInitialSystemProcess = PsGetCurrentProcess();
     Miniport.InitData.s.DxgkDdiStartDevice = StartMiniport;
     Miniport.InitData.s.DxgkDdiStopDevice = StopMiniport;
+    Miniport.InitData.s.DxgkDdiLinkDevice = LinkMiniport;
+    Miniport.InitData.s.DxgkDdiRemoveDevice = RemoveMiniport;
     Miniport.InitData.s.DxgkDdiQueryAdapterInfo = QueryAdapterInfo;
     Start();
     Adapter->State = DxgkAdapterStateStopped;
@@ -113,5 +134,11 @@ int main(void)
     HOST_CHECK_MSG(IdentityResets == 1, "the start reset the submission identities %u times", (unsigned)IdentityResets);
     HOST_CHECK_MSG(Status == STATUS_SUCCESS && Adapter->State == DxgkAdapterStateStarted, "the adapter did not start, 0x%08x", (unsigned)Status);
     HOST_CHECK_MSG(PoolsPrepared == 1, "the start prepared the page tables %u times", (unsigned)PoolsPrepared);
+
+    LinkStatus = STATUS_UNSUCCESSFUL;
+    Status = DxgkpAddDevice(&GraphicsDriver, &Pdo);
+    HOST_CHECK_MSG(Status == STATUS_UNSUCCESSFUL && Miniport.AdapterCount == 1, "a failed DxgkDdiLinkDevice left the adapter, 0x%08x",
+                   (unsigned)Status);
+    HOST_CHECK_MSG(Links == 2 && Removals == 1, "a failed DxgkDdiLinkDevice removed the device %u times", (unsigned)Removals);
     return HOST_CHECK_DONE();
 }

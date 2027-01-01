@@ -7,12 +7,19 @@
 
 #include <sys/mman.h>
 #include <sys/wait.h>
-#include <unistd.h>
+#include <hostcrt.h>
 
 #define main nslookup_main
-#include "nslookup.c"
-#include "utility.c"
+#include "base/applications/network/nslookup/nslookup.c"
+#include "base/applications/network/nslookup/utility.c"
 #undef main
+#include <hostkernel32.h>
+
+int dup(int);
+int dup2(int, int);
+pid_t fork(void);
+unsigned int alarm(unsigned int);
+void _exit(int) __attribute__((noreturn));
 
 #define CHECK(condition) do { results->checks++; if (!(condition)) { results->failures++; \
     printf("%s:%d: %s\n", __FILE__, __LINE__, #condition); } } while (0)
@@ -31,14 +38,24 @@ static UCHAR query[600];
 static int query_length;
 static char output[0x20000];
 
-int host_sendto(SOCKET s, const char *data, int length, int flags, const SOCKADDR *to, int to_length)
+int WSAAPI WSAStartup(WORD version, LPWSADATA data) { return 0; }
+int WSAAPI WSACleanup(void) { return 0; }
+int WSAAPI WSAGetLastError(void) { return WSAETIMEDOUT; }
+SOCKET WSAAPI socket(int family, int type, int protocol) { return 3; }
+int WSAAPI closesocket(SOCKET s) { return 0; }
+int WSAAPI bind(SOCKET s, const struct sockaddr *address, int length) { return 0; }
+int WSAAPI setsockopt(SOCKET s, int level, int option, const char *value, int length) { return 0; }
+
+int WSAAPI
+sendto(SOCKET s, const char *data, int length, int flags, const struct sockaddr *to, int to_length)
 {
     memcpy(query, data, length);
     query_length = length;
     return length;
 }
 
-int host_recvfrom(SOCKET s, char *data, int length, int flags, SOCKADDR *from, int *from_length)
+int WSAAPI
+recvfrom(SOCKET s, char *data, int length, int flags, struct sockaddr *from, int *from_length)
 {
     REPLY *reply;
 
@@ -50,7 +67,14 @@ int host_recvfrom(SOCKET s, char *data, int length, int flags, SOCKADDR *from, i
     return length;
 }
 
-ULONG GetNetworkParams(PFIXED_INFO info, PULONG length)
+ULONG WINAPI
+GetAdaptersAddresses(ULONG family, ULONG flags, PVOID reserved, PIP_ADAPTER_ADDRESSES list, PULONG size)
+{
+    return ERROR_NOT_SUPPORTED;
+}
+
+DWORD WINAPI
+GetNetworkParams(PFIXED_INFO info, PULONG length)
 {
     if (!info)
     {

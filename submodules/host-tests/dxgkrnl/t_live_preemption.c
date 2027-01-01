@@ -791,11 +791,16 @@ static VOID CheckDeferred(ULONG Window)
     if (Window)
     {
         if (Window == 1)
+        {
             VidSchpAcquireSubmissionOrder(&Adapter);
+            /* Another thread is the one that holds it */
+            SubmissionBusy = TRUE;
+        }
         else
             Notify(1, 0, FALSE);
         HOST_CHECK(!VidSchIsContextOrderPacketDispatchable(&Packets[3]));
         HOST_CHECK(!Attempts);
+        SubmissionBusy = FALSE;
         if (Window == 1)
             VidSchpReleaseSubmissionOrder(&Adapter);
         else
@@ -1020,6 +1025,8 @@ __typeof__(DxgkRetireCompletedDmaBuffers) AdapterRetireCompletedDmaBuffers;
 #define DxgkNotifySubmissionFenceCompletion AdapterNotifySubmissionFenceCompletion
 #define DxgkNotifySubmissionFenceTermination AdapterNotifySubmissionFenceTermination
 #include "drivers/directx/dxgkrnl/adapter.c"
+
+VOID DxgkPresentSubmissionsOpened(PDXGKRNL_ADAPTER Target) { }
 
 static VOID EnableTimeline(VOID)
 {

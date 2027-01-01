@@ -4,104 +4,89 @@
  * PURPOSE:     Missing ACPI measurements give an unknown battery time
  */
 
-#include <stdint.h>
-#include <stdio.h>
-#include <string.h>
+#include "drivers/acpi/cmbatt/cmbatt.c"
+#include <hostrt.h>
 
-#include "cmbatt_time_constants.h"
-#include "cmbatt_time_limits.h"
+#define TAG 1
 
-typedef int32_t NTSTATUS, LONG;
-typedef uint32_t ULONG;
-typedef struct
-{
-    uint64_t InterruptTime;
-    ULONG Tag;
-    ULONG Rate;
-    ULONG RemainingCapacity;
-    struct { ULONG State; } BstData;
-} BATTERY;
-
-#define STATUS_SUCCESS 0
-#define STATUS_INVALID_DEVICE_REQUEST ((NTSTATUS)0xc0000010)
-#define STATUS_BUFFER_TOO_SMALL ((NTSTATUS)0xc0000023)
-#define NT_SUCCESS(Status) ((Status) >= 0)
-#define ExFreePoolWithTag(Pool, Tag) ((void)0)
-#define RtlCopyMemory memcpy
-#define DbgPrint(...) ((void)0)
-#define CmBattDebug 0
-#define C_ASSERT(Condition) _Static_assert(Condition, #Condition)
-#define MAXULONG UINT32_MAX
-#define KeQueryInterruptTime() (CMBATT_DISCHARGE_TIME + 1ULL)
+static ACPI_BST_DATA Measured;
 static NTSTATUS ReadStatus;
-static NTSTATUS CmBattGetBatteryStatus(BATTERY *Device, ULONG Tag)
+
+NTSTATUS CmBattGetBstData(PCMBATT_DEVICE_EXTENSION DeviceExtension, PACPI_BST_DATA BstData)
 {
-    return Device->Tag == Tag ? ReadStatus : STATUS_INVALID_DEVICE_REQUEST;
+    if (NT_SUCCESS(ReadStatus))
+        *BstData = Measured;
+    return ReadStatus;
 }
 
-static NTSTATUS Query(BATTERY *FdoExtension, LONG AtRate, ULONG *Buffer, ULONG BufferLength, ULONG *ReturnedLength)
-{
-    NTSTATUS Status = STATUS_SUCCESS;
-    ULONG RemainingTime, RemainingCapacity, QueryLength = 0;
-    LONG Rate;
-    void *QueryData = NULL;
-    enum { BatteryEstimatedTime };
-    const ULONG Tag = FdoExtension->Tag;
+static CMBATT_DEVICE_EXTENSION Battery;
 
-    switch (BatteryEstimatedTime)
-    {
-#include "cmbatt_time_query.h"
-    }
-#include "cmbatt_time_return.h"
+static void Insert(void)
+{
+    RtlZeroMemory(&Battery, sizeof(Battery));
+    KeInitializeMutex(&Battery.StaticInfoMutex, 0);
+    Battery.FdoType = CmBattBattery;
+    Battery.Tag = Battery.CachedInfoTag = TAG;
+    Battery.BattInfo.BifData.PowerUnit = ACPI_BATT_POWER_UNIT_WATTS;
+    Battery.BattInfo.BifData.DesignVoltage = BATTERY_UNKNOWN_VOLTAGE;
+}
+
+static void Query(LONG AtRate, ULONG BufferLength, NTSTATUS ExpectedStatus, ULONG ExpectedLength, ULONG Expected, const char *What)
+{
+    ULONG Value = 42, Length = 7;
+    NTSTATUS Status;
+
+    Status = CmBattQueryInformation(&Battery, TAG, BatteryEstimatedTime, AtRate, &Value, BufferLength, &Length);
+    HOST_CHECK_MSG(Status == ExpectedStatus, "%s: status %08x", What, (unsigned)Status);
+    HOST_CHECK_MSG(Length == ExpectedLength, "%s: length %u", What, (unsigned)Length);
+    HOST_CHECK_MSG(Value == Expected, "%s: time %u, expected %u", What, (unsigned)Value, (unsigned)Expected);
+    HOST_CHECK(HostPoolAllocations == HostPoolFrees);
 }
 
 int main(void)
 {
-    BATTERY Battery = { 0, 1, 0, 0, { ACPI_BATT_STAT_DISCHARG } };
     static const struct
     {
-        LONG Rate, AtRate;
+        const char *What;
+        ULONG State, Rate;
+        LONG AtRate;
         ULONG Capacity, Expected;
-    } Cases[] = {
-        { (LONG)BATTERY_UNKNOWN_RATE, 0, 5000, BATTERY_UNKNOWN_TIME },
-        { -2500, 0, BATTERY_UNKNOWN_CAPACITY, BATTERY_UNKNOWN_TIME },
-        { (LONG)BATTERY_UNKNOWN_RATE, -2500, 5000, 7200 },
-        { -2500, 0, 5000, 7200 },
-        { 0, 0, 5000, BATTERY_UNKNOWN_TIME },
-        { 2500, 0, 5000, BATTERY_UNKNOWN_TIME },
-        { -2500, (LONG)BATTERY_UNKNOWN_RATE, 5000, BATTERY_UNKNOWN_TIME },
-        { -1, 0, CMBATT_CAPACITY_BOGUS, CMBATT_CAPACITY_BOGUS * 3600U },
-        { -1, 0, CMBATT_CAPACITY_BOGUS + 1, BATTERY_UNKNOWN_TIME },
-        { -2500, 0, 0, 0 }
+    } Cases[] =
+    {
+        { "unknown rate", ACPI_BATT_STAT_DISCHARG, CM_UNKNOWN_VALUE, 0, 5000, BATTERY_UNKNOWN_TIME },
+        { "unknown capacity", ACPI_BATT_STAT_DISCHARG, 2500, 0, CM_UNKNOWN_VALUE, BATTERY_UNKNOWN_TIME },
+        { "unknown rate, caller's rate", ACPI_BATT_STAT_DISCHARG, CM_UNKNOWN_VALUE, -2500, 5000, 7200 },
+        { "discharging", ACPI_BATT_STAT_DISCHARG, 2500, 0, 5000, 7200 },
+        { "discharging at no rate", ACPI_BATT_STAT_DISCHARG, 0, 0, 5000, BATTERY_UNKNOWN_TIME },
+        { "charging", ACPI_BATT_STAT_CHARGING, 2500, 0, 5000, BATTERY_UNKNOWN_TIME },
+        { "caller's rate unknown", ACPI_BATT_STAT_DISCHARG, 2500, (LONG)BATTERY_UNKNOWN_RATE, 5000, BATTERY_UNKNOWN_TIME },
+        { "largest capacity", ACPI_BATT_STAT_DISCHARG, 1, 0, CMBATT_CAPACITY_BOGUS, CMBATT_CAPACITY_BOGUS * 3600U },
+        { "capacity too large", ACPI_BATT_STAT_DISCHARG, 1, 0, CMBATT_CAPACITY_BOGUS + 1, BATTERY_UNKNOWN_TIME },
+        { "empty", ACPI_BATT_STAT_DISCHARG, 2500, 0, 0, 0 },
     };
-    ULONG Value, Length;
-    NTSTATUS Status;
-    unsigned Failures = 0;
-    for (unsigned i = 0; i < sizeof(Cases) / sizeof(Cases[0]); ++i)
+
+    CmBattDebug = 0;
+    HostSetInterruptTime(CMBATT_DISCHARGE_TIME + 1);
+    for (ULONG i = 0; i < RTL_NUMBER_OF(Cases); i++)
     {
-        Battery.Rate = Cases[i].Rate;
-        Battery.RemainingCapacity = Cases[i].Capacity;
-        Value = 42;
-        Length = 0;
-        Status = Query(&Battery, Cases[i].AtRate, &Value, sizeof(Value), &Length);
-        if (Status != STATUS_SUCCESS || Length != sizeof(Value) || Value != Cases[i].Expected)
-        {
-            printf("Case %u: status %08x, length %u, time %u, expected %u\n",
-                   i, (unsigned)Status, Length, Value, Cases[i].Expected);
-            ++Failures;
-        }
+        Insert();
+        Measured.State = Cases[i].State;
+        Measured.PresentRate = Cases[i].Rate;
+        Measured.RemainingCapacity = Cases[i].Capacity;
+        Query(Cases[i].AtRate, sizeof(ULONG), STATUS_SUCCESS, sizeof(ULONG), Cases[i].Expected, Cases[i].What);
     }
-    Value = 42;
-    Status = Query(&Battery, 0, &Value, sizeof(Value) - 1, &Length);
-    if (Status != STATUS_BUFFER_TOO_SMALL || Length != sizeof(Value) || Value != 42)
-        ++Failures;
-    Battery.RemainingCapacity = 5000;
+
+    Query(0, sizeof(ULONG) - 1, STATUS_BUFFER_TOO_SMALL, sizeof(ULONG), 42, "short buffer");
+
+    Measured.RemainingCapacity = 5000;
+    Insert();
     ReadStatus = STATUS_INVALID_DEVICE_REQUEST;
-    Status = Query(&Battery, 0, &Value, sizeof(Value), &Length);
-    if (Status != ReadStatus || Length != 0 || Value != 42)
-    {
-        printf("Failed refresh: status %08x, length %u, time %u\n", (unsigned)Status, Length, Value);
-        ++Failures;
-    }
-    return Failures != 0;
+    Query(0, sizeof(ULONG), STATUS_INVALID_DEVICE_REQUEST, 0, 42, "failed refresh");
+    ReadStatus = STATUS_SUCCESS;
+
+    Query(0, sizeof(ULONG), STATUS_SUCCESS, sizeof(ULONG), 7200, "discharging starts");
+    Query(0, sizeof(ULONG), STATUS_SUCCESS, sizeof(ULONG), BATTERY_UNKNOWN_TIME, "just started discharging");
+    HostSetInterruptTime(2 * (CMBATT_DISCHARGE_TIME + 1ULL));
+    Query(0, sizeof(ULONG), STATUS_SUCCESS, sizeof(ULONG), 7200, "discharging for long enough");
+    return HOST_CHECK_DONE();
 }

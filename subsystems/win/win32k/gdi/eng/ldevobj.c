@@ -1056,7 +1056,7 @@ LDEVOBJ_bProbeAndCaptureDevmode(
 
     /* Now, search the exact mode to return to caller */
     pdmSelected = LDEVOBJ_pdmFindExactMode(pGraphicsDevice, &dmSearch, TRUE);
-    if (!pdmSelected && !bOrientation)
+    if (!pdmSelected && (!bOrientation || bSearchClosestMode))
         pdmSelected = LDEVOBJ_pdmFindExactMode(pGraphicsDevice, &dmSearch, FALSE);
 
     if (!pdmSelected)

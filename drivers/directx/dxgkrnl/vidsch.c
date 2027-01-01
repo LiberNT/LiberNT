@@ -3040,8 +3040,14 @@ VidSchpSubmitVirtualPacket(
         }
         ASSERT(Packet->SubmissionFenceId == Fence);
         KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
+        if (Reservation && Reservation->UsesSharedSurface)
+            DxgkTakeTrackedSurface(Adapter, Reservation);
         if (Packet->PresentDispatch)
-            DxgkpPublishPresentDispatch(Packet->PresentDispatch, Packet->NodeOrdinal, Fence);
+        {
+            ASSERT(Reservation);
+            DxgkpPublishPresentDispatch(Packet->PresentDispatch, Packet->NodeOrdinal, Fence,
+                                        !Reservation->UsesSharedSurface || Reservation->SharedSurfaceRundownHeld);
+        }
         if (Sched != NULL)
         {
             (VOID)Sched->PublishDispatch(Sched->SchedulerHandle, Engine->SchedulerOrdinal, Packet->SchedulerClaimToken);
@@ -3481,6 +3487,8 @@ VidSchpKickEngine(
         SubmitArgs.Flags.Value = Packet->SubmitFlags;
         if (Packet->IsPresent)
             SubmitArgs.Flags.Present = 1;
+        if (KmdCallAcquired && Packet->TrackerReservation != NULL && Packet->TrackerReservation->UsesSharedSurface)
+            DxgkTakeTrackedSurface(Adapter, Packet->TrackerReservation);
         KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
 
         if (KmdCallAcquired)

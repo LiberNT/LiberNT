@@ -58,6 +58,7 @@ AddReg=Classes
 11,,sendmail.dll,1
 11,,shell32.dll,1
 11,,zipfldr.dll,1
+11,,liberpy.dll,1
 
 [Wow64Registration]
 RegisterDlls = Wow64RegisterDlls
@@ -96,6 +97,7 @@ RegisterDlls = Wow64RegisterDlls
 11,,wininet.dll,2
 11,,wintrust.dll,1
 11,,zipfldr.dll,1
+11,,liberpy.dll,1
 
 [OleControlDlls]
 11,,activeds.dll,1
@@ -267,6 +269,7 @@ RegisterDlls = Wow64RegisterDlls
 11,,xaudio2_6.dll,1
 11,,xaudio2_7.dll,1
 11,,zipfldr.dll,1
+11,,liberpy.dll,1
 
 [OleControlDllsCode]
 11,,cryptdlg.dll,1
@@ -303,6 +306,7 @@ RegisterDlls = Wow64RegisterDlls
 11,,wininet.dll,2
 11,,wintrust.dll,1
 11,,zipfldr.dll,1
+11,,liberpy.dll,1
 
 [TypeLibraries]
 activeds.tlb

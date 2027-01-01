@@ -628,6 +628,12 @@ NtfsReadRecordSecurityDescriptor(
     _In_ PNtfsFileRecord File,
     _Outptr_ PSECURITY_DESCRIPTOR *Descriptor);
 
+NTSTATUS
+NtfsSetInternalFileSecurity(_In_ PVolumeContextBlock VolCB,
+                            _In_ HANDLE FileHandle,
+                            _In_ SECURITY_INFORMATION SecurityInformation,
+                            _In_ PSECURITY_DESCRIPTOR SecurityDescriptor);
+
 BOOLEAN
 NtfsSplitParentName(
     _In_ PUNICODE_STRING Name,

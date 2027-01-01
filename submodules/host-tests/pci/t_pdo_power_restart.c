@@ -21,20 +21,19 @@
  * delays the driver itself performs, and the harness scripts exactly when the
  * pending transition applies relative to the driver sequence under test.
  */
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <stdint.h>
-#include "ntifs.h"
-#include "../../../drivers/bus/pci/pci.h"
+#include "drivers/bus/pci/pdopower.c"
+#include <hostrt.h>
 
 /* ---------- virtual clock (microseconds), advanced only by driver delays ---------- */
 
-static uint64_t g_VtimeUs;
-
-static ULONGLONG KeQueryInterruptTime(void)
+static uint64_t Now(void)
 {
-    return g_VtimeUs * 10;
+    return HostGetInterruptTime() / 10;
+}
+
+static void SetTime(uint64_t Us)
+{
+    HostSetInterruptTime(Us * 10);
 }
 
 /* ---------- emulated PCI configuration space ---------- */
@@ -82,7 +81,7 @@ static void PmcsrWrite(uint16_t Value)
         if (g_PendingDState < 0)
         {
             g_PendingDState = EMU_D3;
-            g_PendingApplyTimeUs = g_VtimeUs + g_EntryTimeUs;
+            g_PendingApplyTimeUs = Now() + g_EntryTimeUs;
         }
         return;
     }
@@ -102,13 +101,13 @@ static void PmcsrWrite(uint16_t Value)
         g_PendingDState = EMU_D0;
         /* Leaving D3 becomes visible after the transition completes inside;
          * slow silicon can take tens of milliseconds. */
-        g_PendingApplyTimeUs = g_VtimeUs + (g_CurrentDState == EMU_D3 ? g_ExitTimeUs : 0);
+        g_PendingApplyTimeUs = Now() + (g_CurrentDState == EMU_D3 ? g_ExitTimeUs : 0);
     }
 }
 
 static void EmuAdvance(void)
 {
-    if (g_PendingDState >= 0 && g_VtimeUs >= g_PendingApplyTimeUs)
+    if (g_PendingDState >= 0 && Now() >= g_PendingApplyTimeUs)
     {
         g_CurrentDState = g_PendingDState;
         g_PendingDState = -1;
@@ -130,7 +129,7 @@ PciReadDeviceConfig(
     EmuAdvance();
     if (Offset + Length > sizeof(g_Config))
         return 0;
-    if (g_PowerCut && g_VtimeUs >= g_CutAtUs)
+    if (g_PowerCut && Now() >= g_CutAtUs)
         return 0;
     if (g_ShortRead && Offset == PM_CAP_OFFSET + 4 && Length == sizeof(USHORT))
     {
@@ -172,33 +171,6 @@ PciWriteDeviceConfig(
 
 /* ---------- kernel stubs used by the power sequencing unit ---------- */
 
-KIRQL
-KeGetCurrentIrql(void)
-{
-    return PASSIVE_LEVEL;
-}
-
-NTSTATUS
-KeDelayExecutionThread(
-    KPROCESSOR_MODE WaitMode,
-    BOOLEAN Alertable,
-    PLARGE_INTEGER Interval)
-{
-    (void)WaitMode;
-    (void)Alertable;
-    /* Negative relative 100 ns units. */
-    g_VtimeUs += (uint64_t)(-Interval->QuadPart) / 10;
-    EmuAdvance();
-    return STATUS_SUCCESS;
-}
-
-void
-KeStallExecutionProcessor(ULONG MicroSeconds)
-{
-    g_VtimeUs += MicroSeconds;
-    EmuAdvance();
-}
-
 static int g_PlatformWakes;
 static int g_AcpiCalls;
 static int g_StateAtAcpi;
@@ -212,6 +184,7 @@ PciAcpiSetPower(ULONG Segment, ULONG Bus, ULONG Device, ULONG Function,
     if (Segment != 0 || Bus != 3 || Device != 0 || Function != 3 || State != 0)
         abort();
 
+    EmuAdvance();
     g_AcpiCalls++;
     g_StateAtAcpi = g_CurrentDState;
     g_AcpiFlags = Flags;
@@ -223,10 +196,6 @@ PciAcpiSetPower(ULONG Segment, ULONG Bus, ULONG Device, ULONG Function,
     g_PendingDState = -1;
     return STATUS_SUCCESS;
 }
-
-/* ---------- pull in the unit under test ---------- */
-
-#include "../../../drivers/bus/pci/pdopower.c"
 
 /* ---------- emulation setup ---------- */
 
@@ -256,7 +225,7 @@ static void EmuReset(void)
     g_AcpiCalls = 0;
     g_StateAtAcpi = -1;
     g_AcpiFlags = 0;
-    g_VtimeUs = 0;
+    SetTime(0);
 }
 
 static PCI_DEVICE g_Dev;
@@ -282,14 +251,7 @@ static int EmuHwDState(void)
 
 /* ---------- checks ---------- */
 
-static int g_Checks;
-static int g_Failures;
-
-#define CHECK(cond, msg) do { \
-    g_Checks++; \
-    if (!(cond)) { g_Failures++; printf("not ok %d - %s\n", g_Checks, msg); } \
-    else printf("ok %d - %s\n", g_Checks, msg); \
-} while (0)
+#define CHECK HOST_CHECK_MSG
 
 static BOOLEAN CheckedWake(DEVICE_POWER_STATE TrackedState)
 {
@@ -321,7 +283,7 @@ static void TestInFlightPowerDown(void)
 
     /* The start arrives 1 ms later: the entry is still in flight, the
      * hardware readout is still D0. */
-    g_VtimeUs = 1000;
+    SetTime(1000);
     EmuAdvance();
     CHECK(EmuHwDState() == EMU_D0, "PMCSR still reads D0 while the D3 entry is in flight");
 
@@ -334,7 +296,7 @@ static void TestInFlightPowerDown(void)
 
     /* Let every transition settle; the device must end in D0, never in the
      * low-power state the remove tried to reach. */
-    g_VtimeUs += 40000;
+    SetTime(Now() + 40000);
     EmuAdvance();
     CHECK(EmuHwDState() == EMU_D0, "device settles in D0 after the restart");
 }
@@ -353,7 +315,7 @@ static void TestInFlightEntryBeatsFirstD0Write(void)
     g_EatD0DuringEntry = 1;
 
     PciSetPowerLevel(&g_Dev, PowerDeviceD3);
-    g_VtimeUs = 1000;
+    SetTime(1000);
     EmuAdvance();
 
     {
@@ -365,7 +327,7 @@ static void TestInFlightEntryBeatsFirstD0Write(void)
         CHECK(g_EatenD0Writes == 0, "no write ever races the in-flight entry");
     }
 
-    g_VtimeUs += 40000;
+    SetTime(Now() + 40000);
     EmuAdvance();
     CHECK(EmuHwDState() == EMU_D0, "device settles in D0 after the restart");
 }
@@ -381,7 +343,7 @@ static void TestSettledPowerDown(void)
     EmuSetupDevice();
 
     PciSetPowerLevel(&g_Dev, PowerDeviceD3);
-    g_VtimeUs = 10000;
+    SetTime(10000);
     EmuAdvance();
     CHECK(EmuHwDState() == EMU_D3, "device reached D3 before the start");
 
@@ -452,7 +414,7 @@ static void TestSlowEntryOutlivesVerification(void)
     g_EntryTimeUs = 15000;
 
     PciSetPowerLevel(&g_Dev, PowerDeviceD3);
-    g_VtimeUs = 1000;
+    SetTime(1000);
     EmuAdvance();
     CHECK(EmuHwDState() == EMU_D0, "PMCSR still reads D0 while the slow D3 entry is in flight");
 
@@ -463,7 +425,7 @@ static void TestSlowEntryOutlivesVerification(void)
         CHECK(EmuHwDState() == EMU_D0, "device is in D0 when the start programs its BARs");
     }
 
-    g_VtimeUs += 40000;
+    SetTime(Now() + 40000);
     EmuAdvance();
     CHECK(EmuHwDState() == EMU_D0, "device settles in D0, the eaten write did not doom it");
 }
@@ -483,7 +445,7 @@ static void TestSlowExitOutlivesRecoveryDelay(void)
     g_ExitTimeUs = 25000;
 
     PciSetPowerLevel(&g_Dev, PowerDeviceD3);
-    g_VtimeUs = 10000;
+    SetTime(10000);
     EmuAdvance();
     CHECK(EmuHwDState() == EMU_D3, "device reached D3 before the start");
 
@@ -493,7 +455,7 @@ static void TestSlowExitOutlivesRecoveryDelay(void)
         CHECK(Woke == TRUE, "start wakes the settled D3 device");
     }
 
-    g_VtimeUs += 40000;
+    SetTime(Now() + 40000);
     EmuAdvance();
     CHECK(EmuHwDState() == EMU_D0, "device reaches D0 once the slow transition completes");
 }
@@ -506,7 +468,7 @@ static void TestUnresponsiveD3Device(void)
     EmuSetupDevice();
     g_IgnoreD0Writes = 1;
     PciSetPowerLevel(&g_Dev, PowerDeviceD3);
-    g_VtimeUs = 10000;
+    SetTime(10000);
 
     CHECK(PciPdoEnsureD0ForStart(&g_Dev, PowerDeviceD3, &Woke) == STATUS_DEVICE_POWER_FAILURE,
           "start fails before resource programming if D0 never becomes visible");
@@ -524,14 +486,14 @@ static void TestEntryExceedsWaitBound(void)
     g_EntryTimeUs = 40000;
     g_EatD0DuringEntry = 1;
     PciSetPowerLevel(&g_Dev, PowerDeviceD3);
-    g_VtimeUs = 1000;
+    SetTime(1000);
 
     CHECK(PciPdoEnsureD0ForStart(&g_Dev, PowerDeviceD3, &Woke) == STATUS_DEVICE_POWER_FAILURE,
           "start fails if entry into D3 is still pending at the limit");
     CHECK(!g_AcpiCalls, "no platform wake races an unfinished D3 entry");
     CHECK(!Woke, "a transient D0 readout does not confirm a wake");
     CHECK(g_D0WriteCount == 0, "no D0 write races the pending D3 entry");
-    CHECK(g_VtimeUs == 26000, "the entry wait is bounded to 25 ms");
+    CHECK(Now() == 26000, "the entry wait is bounded to 25 ms");
 }
 
 static void TestPlatformWake(uint64_t StartUs)
@@ -542,7 +504,7 @@ static void TestPlatformWake(uint64_t StartUs)
     EmuSetupDevice();
     g_PlatformWakes = 1;
     PciSetPowerLevel(&g_Dev, PowerDeviceD3);
-    g_VtimeUs = StartUs;
+    SetTime(StartUs);
     EmuAdvance();
 
     Woke = CheckedWake(PowerDeviceD3);
@@ -550,7 +512,7 @@ static void TestPlatformWake(uint64_t StartUs)
     CHECK(g_AcpiFlags == ACPI_PCI_SET_POWER_FLAG_FORCE, "force platform power for tracked D3");
     CHECK(Woke, "refresh cached configuration after platform wake");
     CHECK(!g_D0WriteCount, "platform already restored D0");
-    CHECK(g_VtimeUs == (StartUs < g_EntryTimeUs ? g_EntryTimeUs : StartUs),
+    CHECK(Now() == (StartUs < g_EntryTimeUs ? g_EntryTimeUs : StartUs),
           "wait only for pending D3 entry, never for D3 after platform wake");
 }
 
@@ -563,17 +525,17 @@ static void TestResumeInD0(uint64_t AgeUs)
 
     EmuReset();
     EmuSetupDevice();
-    g_VtimeUs = 500000000;
+    SetTime(500000000);
     PciSetPowerLevel(&g_Dev, PowerDeviceD3);
-    g_VtimeUs += AgeUs;
+    SetTime(Now() + AgeUs);
     EmuAdvance();
     CHECK(EmuHwDState() == EMU_D3 && g_PendingDState == -1, "D3 completed before resume");
     g_CurrentDState = EMU_D0;
-    StartUs = g_VtimeUs;
+    StartUs = Now();
 
     Woke = CheckedWake(PowerDeviceD3);
     CHECK(Woke, "refresh configuration after a reset during sleep");
-    CHECK(g_VtimeUs == StartUs, "do not wait for stale D3 after resume");
+    CHECK(Now() == StartUs, "do not wait for stale D3 after resume");
     CHECK(g_AcpiCalls == 1 && g_AcpiFlags == ACPI_PCI_SET_POWER_FLAG_FORCE,
           "restore platform power despite the D0 readout");
     CHECK(!g_D0WriteCount, "no redundant D0 write after resume");
@@ -586,14 +548,14 @@ static void TestRecentPowerDownAfterResume(void)
     EmuReset();
     EmuSetupDevice();
     PciSetPowerLevel(&g_Dev, PowerDeviceD3);
-    g_VtimeUs += 60000000;
+    SetTime(Now() + 60000000);
     EmuAdvance();
     CHECK(CheckedWake(PowerDeviceD3), "old D3 still needs a wake when hardware remains low");
     CHECK(g_D0WriteCount == 1, "wake settled D3 through PMCSR");
 
     g_EntryTimeUs = 150000;
     PciSetPowerLevel(&g_Dev, PowerDeviceD3);
-    g_VtimeUs += 99000;
+    SetTime(Now() + 99000);
     EmuAdvance();
     CHECK(PciPdoEnsureD0ForStart(&g_Dev, PowerDeviceD3, &Woke) == STATUS_DEVICE_POWER_FAILURE,
           "a new power-down renews the entry guard even at high uptime");
@@ -622,7 +584,7 @@ static void TestShortPmcsrRead(void)
     g_ShortRead = 1;
     CHECK(PciPdoEnsureD0ForStart(&g_Dev, PowerDeviceD3, &Woke) == STATUS_DEVICE_POWER_FAILURE,
           "a partial read cannot confirm a recent D3 entry");
-    CHECK(!Woke && g_AcpiCalls == 1 && !g_D0WriteCount && g_VtimeUs == 0,
+    CHECK(!Woke && g_AcpiCalls == 1 && !g_D0WriteCount && Now() == 0,
           "fail after platform wake if PMCSR stays unreadable");
 }
 
@@ -636,14 +598,14 @@ static void TestPlatformPowerCut(uint64_t StartUs)
     PciSetPowerLevel(&g_Dev, PowerDeviceD3);
     g_PowerCut = 1;
     g_CutAtUs = g_EntryTimeUs;
-    g_VtimeUs = StartUs;
+    SetTime(StartUs);
     EmuAdvance();
 
     Woke = CheckedWake(PowerDeviceD3);
     CHECK(Woke, "refresh the header when platform power restores access");
     CHECK(g_AcpiCalls == 1 && g_AcpiFlags == ACPI_PCI_SET_POWER_FLAG_FORCE,
           "force platform wake once when configuration space goes away");
-    CHECK(!g_D0WriteCount && g_VtimeUs == g_CutAtUs,
+    CHECK(!g_D0WriteCount && Now() == g_CutAtUs,
           "wait only while the device still reports transient D0");
 }
 
@@ -667,6 +629,5 @@ int main(void)
     TestUnresponsiveD3Device();
     TestEntryExceedsWaitBound();
 
-    printf("# %d checks, %d failures\n", g_Checks, g_Failures);
-    return g_Failures ? 1 : 0;
+    return HOST_CHECK_DONE();
 }

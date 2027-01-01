@@ -1,0 +1,29 @@
+/*
+ * PROJECT:     LiberNT KernelBase
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Names of language groups, pt-PT
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_PORTUGUESE, SUBLANG_PORTUGUESE
+
+STRINGTABLE
+BEGIN
+    1 "Europa Ocidental e Estados Unidos"
+    2 "Europa Central"
+    3 "Báltico"
+    4 "Grego"
+    5 "Cirílico"
+    6 "Turco"
+    7 "Japonês"
+    8 "Coreano"
+    9 "Chinês Tradicional"
+    10 "Chinês Simplificado"
+    11 "Tailandês"
+    12 "Hebraico"
+    13 "Árabe"
+    14 "Vietnamita"
+    15 "Indiano"
+    16 "Georgiano"
+    17 "Arménio"
+END

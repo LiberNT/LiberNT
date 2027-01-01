@@ -110,16 +110,6 @@ LdrGetProcedureAddressEx(
     _Out_ PVOID *ProcedureAddress,
     _In_ ULONG Flags);
 
-ULONG
-NTAPI
-LdrRelocateImage(
-    _In_ PVOID BaseAddress,
-    _In_opt_ PCSTR LoaderName,
-    _In_ ULONG Success,
-    _In_ ULONG Conflict,
-    _In_ ULONG Invalid
-);
-
 NTSTATUS
 NTAPI
 LdrLockLoaderLock(
@@ -133,14 +123,6 @@ NTAPI
 LdrUnlockLoaderLock(
     _In_ ULONG Flags,
     _In_opt_ ULONG_PTR Cookie
-);
-
-BOOLEAN
-NTAPI
-LdrVerifyMappedImageMatchesChecksum(
-    _In_ PVOID BaseAddress,
-    _In_ SIZE_T NumberOfBytes,
-    _In_ ULONG FileLength
 );
 
 PIMAGE_BASE_RELOCATION

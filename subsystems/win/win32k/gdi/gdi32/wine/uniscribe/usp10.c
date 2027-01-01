@@ -2697,11 +2697,23 @@ HRESULT WINAPI ScriptStringAnalyse(HDC hdc, const void *pString, int cString,
 
                 hr = ScriptShape(hdc, sc, &pStr[analysis->pItem[i].iCharPos], cChar, numGlyphs,
                                  &analysis->pItem[i].a, glyphs, pwLogClust, psva, &numGlyphsReturned);
+#ifdef __LIBERNT__
+                if ((hr == E_FAIL || hr == USP_E_SCRIPT_NOT_IN_FONT || (hr == E_OUTOFMEMORY && multiplier == 8)) &&
+                    !analysis->pItem[i].a.fNoGlyphIndex)
+                {
+                    analysis->pItem[i].a.fNoGlyphIndex = TRUE;
+                    continue;
+                }
+#endif
                 if (hr == E_OUTOFMEMORY)
                 {
                     multiplier *= 2;
                     continue;
                 }
+#ifdef __LIBERNT__
+                if (FAILED(hr))
+                    break;
+#endif
 
                 hr = ScriptPlace(hdc, sc, glyphs, numGlyphsReturned, psva, &analysis->pItem[i].a,
                                  piAdvance, pGoffset, &analysis->glyphs[i].abc);
@@ -2775,11 +2787,15 @@ HRESULT WINAPI ScriptStringAnalyse(HDC hdc, const void *pString, int cString,
 error:
     free(iString);
     free(BidiLevel);
+#ifdef __LIBERNT__
+    ScriptStringFree((SCRIPT_STRING_ANALYSIS *)&analysis);
+#else
     free(analysis->glyphs);
     free(analysis->logattrs);
     free(analysis->pItem);
     free(analysis->logical2visual);
     free(analysis);
+#endif
     return hr;
 }
 
@@ -3818,6 +3834,9 @@ HRESULT WINAPI ScriptShapeOpenType( HDC hdc, SCRIPT_CACHE *psc,
     BOOL rtl;
     int cluster;
     static int once = 0;
+#ifdef __LIBERNT__
+    GLYPH_RUN run = { 0, cMaxGlyphs, 0, FALSE, cChars > (MAXLONG - 64) / 8 ? MAXLONG : 8 * cChars + 64 };
+#endif
 
     TRACE("(%p, %p, %p, %s, %s, %p, %p, %d, %s, %d, %d, %p, %p, %p, %p, %p )\n",
      hdc, psc, psa,
@@ -3919,6 +3938,27 @@ HRESULT WINAPI ScriptShapeOpenType( HDC hdc, SCRIPT_CACHE *psc,
                     pwLogClust[k]--;
             }
         }
+#ifdef __LIBERNT__
+        run.count = g;
+        hr = SHAPE_ContextualShaping(hdc, (ScriptCache *)*psc, psa, rChars, cChars, pwOutGlyphs, &run.count, cMaxGlyphs, pwLogClust);
+        if (SUCCEEDED(hr))
+            SHAPE_ApplyDefaultOpentypeFeatures(hdc, (ScriptCache *)*psc, psa, pwOutGlyphs, &run.count, cMaxGlyphs, cChars, pwLogClust);
+        if (SUCCEEDED(hr) && run.failed)
+            hr = E_FAIL;
+        else if (SUCCEEDED(hr) && run.full)
+            hr = E_OUTOFMEMORY;
+        *pcGlyphs = run.count;
+        if (FAILED(hr))
+        {
+            free(rChars);
+            return hr;
+        }
+        for (i = 0; i < cChars; i++)
+        {
+            if (pwLogClust[i] >= run.count)
+                pwLogClust[i] = max(run.count, 1) - 1;
+        }
+#else
         *pcGlyphs = g;
 
         hr = SHAPE_ContextualShaping(hdc, (ScriptCache *)*psc, psa, rChars, cChars, pwOutGlyphs, pcGlyphs, cMaxGlyphs, pwLogClust);
@@ -3928,6 +3968,7 @@ HRESULT WINAPI ScriptShapeOpenType( HDC hdc, SCRIPT_CACHE *psc,
             return hr;
         }
         SHAPE_ApplyDefaultOpentypeFeatures(hdc, (ScriptCache *)*psc, psa, pwOutGlyphs, pcGlyphs, cMaxGlyphs, cChars, pwLogClust);
+#endif
 #ifdef __LIBERNT__
         hr = SHAPE_CharGlyphProp(hdc, (ScriptCache *)*psc, psa, pwcChars, cChars, pwOutGlyphs, *pcGlyphs, pwLogClust, pCharProps, pOutGlyphProps);
         if (FAILED(hr))

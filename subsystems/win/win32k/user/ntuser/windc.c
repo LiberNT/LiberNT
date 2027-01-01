@@ -1116,7 +1116,7 @@ DceUnredirectAllDCs(VOID)
  * ones (the SW OpenGL implementation keeps its window DC across frames) —
  * into the owning window's backing surface. Inverse of DceUnredirectAllDCs. */
 VOID FASTCALL
-DceRedirectAllDCs(VOID)
+DceRedirectDCs(_In_opt_ PWND Window)
 {
    PDCE pDCE;
    PWND pWnd;
@@ -1132,7 +1132,7 @@ DceRedirectAllDCs(VOID)
       if (!pDCE->hwndCurrent || !GreIsHandleValid(pDCE->hDC))
          continue;
       pWnd = UserGetWindowObject(pDCE->hwndCurrent);
-      if (pWnd == NULL)
+      if (pWnd == NULL || (Window != NULL && Window != pWnd && !IntIsChildWindow(Window, pWnd)))
          continue;
       IntCompositionRedirectDC(pWnd, pDCE->hDC, pDCE->DCXFlags, pDCE->hrgnClip, TRUE);
       IntGdiSetHookFlags(pDCE->hDC, DCHF_VALIDATEVISRGN);

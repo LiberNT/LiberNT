@@ -9,6 +9,8 @@
 #include <apitest.h>
 #define WIN32_NO_STATUS
 #include <ndk/ntndk.h>
+#else
+#include "sdk/lib/drivers/applertkit/agxfw.c"
 #endif
 #include <stdint.h>
 #include <stdio.h>

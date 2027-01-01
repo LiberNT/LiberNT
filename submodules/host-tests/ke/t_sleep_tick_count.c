@@ -102,7 +102,7 @@ static void CheckTimerScan(void)
     ULONG Index;
     KIRQL Irql;
 
-    Pcr.Self = (PKPCR)&Pcr;
+    Pcr.Self = (PVOID)&Pcr;
     Pcr.CurrentPrcb = &Pcr.Prcb;
     HostUseProcessorBlock(&Pcr);
     KiClockOwnerPrcb = Pcr.CurrentPrcb;

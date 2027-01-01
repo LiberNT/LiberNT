@@ -5,6 +5,12 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#include <sal.h>
+#include <stdio.h>
+
+int fopen_s(FILE **File, const char *Name, const char *Mode);
+
+#include "strcodec.c"
 #include <JXRGlue.h>
 #include <stdint.h>
 

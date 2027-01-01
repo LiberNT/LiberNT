@@ -144,7 +144,11 @@ static BOOL is_drive_specA( const char *str )
 
 static BOOL is_drive_spec( const WCHAR *str )
 {
+#ifdef __LIBERNT__
+    return ((str[0] >= 'A' && str[0] <= 'Z') || (str[0] >= 'a' && str[0] <= 'z')) && str[1] == ':';
+#else
     return isalpha( str[0] ) && str[1] == ':';
+#endif
 }
 
 static BOOL is_escaped_drive_spec( const WCHAR *str )
@@ -283,6 +287,231 @@ static void canonicalize_slashes(WCHAR *out, const WCHAR *in, BOOL *strip_prefix
     *out = 0;
 }
 
+#ifdef __LIBERNT__
+/* A path while it is built. Every segment that is followed by another one ends with a backslash. */
+struct canonical_path
+{
+    WCHAR *text;
+    size_t length;
+    size_t size;
+    size_t max_segment;
+    /* Characters that a prefix will need, always or once the path is long */
+    size_t prefix, long_prefix;
+    HRESULT overflow;
+    BOOL single_slashes;
+};
+
+static HRESULT append_text(struct canonical_path *path, const WCHAR *text, size_t count)
+{
+    size_t length = path->length + count, prefix = length < MAX_PATH ? path->prefix : path->long_prefix;
+
+    if (length + prefix >= path->size) return path->overflow;
+
+    memcpy(path->text + path->length, text, count * sizeof(WCHAR));
+    path->length = length;
+    path->text[length] = 0;
+    return S_OK;
+}
+
+static void remove_last_segment(struct canonical_path *path)
+{
+    while (path->length && path->text[path->length - 1] != '\\') path->length--;
+    if (path->length) path->length--;
+    path->text[path->length] = 0;
+}
+
+static HRESULT append_segments(struct canonical_path *path, const WCHAR *in)
+{
+    const WCHAR *end;
+    BOOL parent;
+    HRESULT hr;
+
+    for (; *in; in = end)
+    {
+        for (end = in; *end && *end != '\\'; end++);
+
+        parent = end - in == 2 && in[0] == '.' && in[1] == '.';
+        if (parent || (end - in == 1 && in[0] == '.'))
+        {
+            if (!path->length || PathCchIsRoot(path->text))
+            {
+                if (*end) end++;
+                continue;
+            }
+            path->text[--path->length] = 0;
+            if (!parent) continue;
+            remove_last_segment(path);
+            if (path->single_slashes && end[0] == '\\' && end[1] == '\\') end++;
+            continue;
+        }
+
+        if ((size_t)(end - in) > path->max_segment) return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
+        if (*end) end++;
+        hr = append_text(path, in, end - in);
+        if (FAILED(hr)) return hr;
+    }
+
+    return S_OK;
+}
+
+static HRESULT finish_path(struct canonical_path *path, DWORD flags)
+{
+    if (flags & PATHCCH_ENSURE_TRAILING_SLASH)
+        return path->length && path->text[path->length - 1] == '\\' ? S_OK : append_text(path, L"\\", 1);
+
+    if (!(flags & (PATHCCH_DO_NOT_NORMALIZE_SEGMENTS | PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH)))
+    {
+        /* One dot stays behind an asterisk */
+        while (path->length && path->text[path->length - 1] == '.' && (path->length == 1 || path->text[path->length - 2] != '*'))
+            path->text[--path->length] = 0;
+    }
+
+    /* Nothing or a drive is left: this backslash is missing if there is no room */
+    if (!path->length || (path->length == 2 && path->text[1] == ':')) append_text(path, L"\\", 1);
+    return S_OK;
+}
+
+static HRESULT canonicalize_path(WCHAR *out, size_t size, const WCHAR *in, DWORD flags, BOOL strip_prefix)
+{
+    static const WCHAR unc_prefix[] = L"\\\\?\\UNC\\";
+    const BOOL extended = !!(flags & PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH);
+    const BOOL long_paths = (flags & PATHCCH_ALLOW_LONG_PATHS) && size > MAX_PATH;
+    struct canonical_path path = { out, 0, size, PATHCCH_MAX_CCH - 1, 0, 0, STRSAFE_E_INSUFFICIENT_BUFFER,
+                                   !!(flags & PATHCCH_CANONICALIZE_SLASHES) };
+    const BOOL prefixed = strip_prefix && (is_prefixed_unc(in) || is_prefixed_disk(in));
+    const BOOL unc = in[0] == '\\' && in[1] == '\\' && (in[2] != '?' || (prefixed && is_prefixed_unc(in)));
+    HRESULT hr;
+
+    *out = 0;
+
+    if (!extended && !long_paths)
+    {
+        path.max_segment = MAX_PATH - 4;
+        path.size = min(size, MAX_PATH);
+    }
+    if (path.size == MAX_PATH || (path.size == PATHCCH_MAX_CCH && !extended))
+        path.overflow = HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
+
+    if (unc)
+        in += prefixed ? 8 : 2;
+    else if (prefixed)
+        in += 4;
+
+    if (extended && (unc || is_drive_spec(in)))
+        hr = append_text(&path, unc_prefix, unc ? 8 : 4);
+    else
+    {
+        if (long_paths && !(flags & PATHCCH_FORCE_ENABLE_LONG_NAME_PROCESS) && (unc || is_drive_spec(in)))
+        {
+            path.long_prefix = unc ? 6 : 4;
+            path.prefix = prefixed ? path.long_prefix : 0;
+        }
+        hr = unc ? append_text(&path, unc_prefix, 2) : S_OK;
+    }
+
+    if (SUCCEEDED(hr)) hr = append_segments(&path, in);
+    if (SUCCEEDED(hr)) hr = finish_path(&path, flags);
+    if (FAILED(hr))
+    {
+        *out = 0;
+        return hr;
+    }
+
+    if (path.long_prefix && path.length >= MAX_PATH)
+    {
+        if (!unc && is_drive_spec(out))
+        {
+            memmove(out + 4, out, (path.length + 1) * sizeof(WCHAR));
+            memcpy(out, unc_prefix, 4 * sizeof(WCHAR));
+        }
+        else if (unc && out[0] == '\\' && out[1] == '\\' && out[2] != '?')
+        {
+            memmove(out + 8, out + 2, (path.length - 1) * sizeof(WCHAR));
+            memcpy(out, unc_prefix, 8 * sizeof(WCHAR));
+        }
+    }
+
+    return S_OK;
+}
+
+static BOOL are_canonicalize_flags_valid(DWORD flags)
+{
+    const DWORD process = flags & (PATHCCH_FORCE_ENABLE_LONG_NAME_PROCESS | PATHCCH_FORCE_DISABLE_LONG_NAME_PROCESS);
+
+    if (flags & PATHCCH_ALLOW_LONG_PATHS)
+        return !(flags & PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH)
+               && process != (PATHCCH_FORCE_ENABLE_LONG_NAME_PROCESS | PATHCCH_FORCE_DISABLE_LONG_NAME_PROCESS);
+    return !process;
+}
+
+static HRESULT canonicalize(WCHAR *out, size_t size, const WCHAR *in, DWORD flags)
+{
+    BOOL strip_prefix = TRUE;
+    WCHAR *normalized;
+    HRESULT hr;
+
+    if (!(flags & PATHCCH_CANONICALIZE_SLASHES)) return canonicalize_path(out, size, in, flags, TRUE);
+
+    *out = 0;
+    normalized = LocalAlloc(LMEM_FIXED, ((size_t)lstrlenW(in) + 1) * sizeof(WCHAR));
+    if (!normalized) return E_OUTOFMEMORY;
+
+    canonicalize_slashes(normalized, in, &strip_prefix);
+    hr = canonicalize_path(out, size, normalized, flags, strip_prefix);
+    LocalFree(normalized);
+    return hr;
+}
+
+static HRESULT allocate_canonical_path(const WCHAR *in, DWORD flags, WCHAR **out)
+{
+    const DWORD long_flags = PATHCCH_ALLOW_LONG_PATHS | PATHCCH_FORCE_ENABLE_LONG_NAME_PROCESS | PATHCCH_FORCE_DISABLE_LONG_NAME_PROCESS;
+    const BOOL add_backslash = !!(flags & PATHCCH_ENSURE_TRAILING_SLASH);
+    size_t length = lstrlenW(in), size;
+    WCHAR *buffer;
+    HRESULT hr;
+
+    *out = NULL;
+    if (!are_canonicalize_flags_valid(flags)) return E_INVALIDARG;
+    if (length >= PATHCCH_MAX_CCH) return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
+
+    /* Long paths are allowed only if the path does not fit in MAX_PATH characters */
+    if (length + add_backslash < MAX_PATH) flags &= ~long_flags;
+
+    /* Room for the longest prefix, a backslash and the terminating null */
+    size = min(length + 8, PATHCCH_MAX_CCH);
+    buffer = LocalAlloc(LMEM_FIXED, size * sizeof(WCHAR));
+    if (!buffer) return E_OUTOFMEMORY;
+
+    hr = canonicalize(buffer, size, in, flags);
+    if (FAILED(hr))
+    {
+        LocalFree(buffer);
+        return hr;
+    }
+
+    *out = buffer;
+    return S_OK;
+}
+
+HRESULT WINAPI PathAllocCanonicalize(const WCHAR *path_in, DWORD flags, WCHAR **path_out)
+{
+    HRESULT hr;
+
+    TRACE("%s %#lx %p\n", debugstr_w(path_in), flags, path_out);
+
+    if (path_out) *path_out = NULL;
+    if (!path_in || !path_out) return E_INVALIDARG;
+
+    hr = allocate_canonical_path(path_in, flags, path_out);
+
+    /* A drive alone gets no backslash here */
+    if (SUCCEEDED(hr) && is_drive_spec(path_in) && !path_in[2]
+        && !(flags & (PATHCCH_ENSURE_TRAILING_SLASH | PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH)))
+        (*path_out)[2] = 0;
+
+    return hr;
+}
+#else
 HRESULT WINAPI PathAllocCanonicalize(const WCHAR *path_in, DWORD flags, WCHAR **path_out)
 {
     static const WCHAR unc_prefix[] = L"\\\\?\\UNC\\";
@@ -512,7 +741,74 @@ HRESULT WINAPI PathAllocCanonicalize(const WCHAR *path_in, DWORD flags, WCHAR **
     *path_out = buffer;
     return S_OK;
 }
+#endif
 
+#ifdef __LIBERNT__
+/* The caller frees the path with HeapFree() */
+static HRESULT join_paths(const WCHAR *path1, const WCHAR *path2, WCHAR **out)
+{
+    size_t size;
+    WCHAR *path;
+    HRESULT hr;
+
+    *out = NULL;
+    if (!path1 && !path2) return E_INVALIDARG;
+
+    /* The second path alone counts if it is fully qualified */
+    if (!path1 || (path2 && (!*path1 || is_drive_spec(path2) || (path2[0] == '\\' && path2[1] == '\\'))))
+    {
+        path1 = path2;
+        path2 = NULL;
+    }
+
+    size = (size_t)lstrlenW(path1) + (path2 ? lstrlenW(path2) : 0) + 2;
+    path = HeapAlloc(GetProcessHeap(), 0, size * sizeof(WCHAR));
+    if (!path) return E_OUTOFMEMORY;
+
+    lstrcpyW(path, path1);
+    if (path2 && *path2)
+    {
+        if (*path2 == '\\')
+        {
+            hr = PathCchStripToRoot(path, min(size, PATHCCH_MAX_CCH));
+            if (FAILED(hr))
+            {
+                HeapFree(GetProcessHeap(), 0, path);
+                return hr;
+            }
+            path2++;
+        }
+
+        size = lstrlenW(path);
+        if (size && path[size - 1] != '\\') lstrcpyW(path + size, L"\\");
+        lstrcatW(path, path2);
+    }
+
+    *out = path;
+    return S_OK;
+}
+
+HRESULT WINAPI PathAllocCombine(const WCHAR *path1, const WCHAR *path2, DWORD flags, WCHAR **out)
+{
+    WCHAR *path;
+    HRESULT hr;
+
+    TRACE("%s %s %#lx %p\n", wine_dbgstr_w(path1), wine_dbgstr_w(path2), flags, out);
+
+    if (!out) return E_INVALIDARG;
+
+    if (path2 && (!path1 || !*path1)) return PathAllocCanonicalize(path2, flags, out);
+    if (!path2 || !*path2) return PathAllocCanonicalize(path1, flags, out);
+
+    *out = NULL;
+    hr = join_paths(path1, path2, &path);
+    if (FAILED(hr)) return hr;
+
+    hr = allocate_canonical_path(path, flags, out);
+    HeapFree(GetProcessHeap(), 0, path);
+    return hr;
+}
+#else
 HRESULT WINAPI PathAllocCombine(const WCHAR *path1, const WCHAR *path2, DWORD flags, WCHAR **out)
 {
     SIZE_T combined_length, length2;
@@ -570,6 +866,7 @@ HRESULT WINAPI PathAllocCombine(const WCHAR *path1, const WCHAR *path2, DWORD fl
     HeapFree(GetProcessHeap(), 0, combined_path);
     return hr;
 }
+#endif
 
 HRESULT WINAPI PathCchAddBackslash(WCHAR *path, SIZE_T size)
 {
@@ -689,6 +986,48 @@ HRESULT WINAPI PathCchAppendEx(WCHAR *path1, SIZE_T size, const WCHAR *path2, DW
     return hr;
 }
 
+#ifdef __LIBERNT__
+HRESULT WINAPI PathCchCanonicalize(WCHAR *out, SIZE_T size, const WCHAR *in)
+{
+    return PathCchCanonicalizeEx(out, size, in, PATHCCH_NONE);
+}
+
+HRESULT WINAPI PathCchCanonicalizeEx(WCHAR *out, SIZE_T size, const WCHAR *in, DWORD flags)
+{
+    TRACE("%p %Iu %s %#lx\n", out, size, wine_dbgstr_w(in), flags);
+
+    if (!out || !size) return E_INVALIDARG;
+
+    *out = 0;
+    if (!in || size > PATHCCH_MAX_CCH || !are_canonicalize_flags_valid(flags)) return E_INVALIDARG;
+
+    return canonicalize(out, size, in, flags);
+}
+
+HRESULT WINAPI PathCchCombine(WCHAR *out, SIZE_T size, const WCHAR *path1, const WCHAR *path2)
+{
+    return PathCchCombineEx(out, size, path1, path2, PATHCCH_NONE);
+}
+
+HRESULT WINAPI PathCchCombineEx(WCHAR *out, SIZE_T size, const WCHAR *path1, const WCHAR *path2, DWORD flags)
+{
+    WCHAR *path;
+    HRESULT hr;
+
+    TRACE("%p %s %s %#lx\n", out, wine_dbgstr_w(path1), wine_dbgstr_w(path2), flags);
+
+    if (!out || !size || size > PATHCCH_MAX_CCH) return E_INVALIDARG;
+
+    /* The paths may be in the buffer for the result */
+    hr = join_paths(path1, path2, &path);
+    *out = 0;
+    if (FAILED(hr)) return hr;
+
+    hr = PathCchCanonicalizeEx(out, size, path, flags);
+    HeapFree(GetProcessHeap(), 0, path);
+    return hr;
+}
+#else
 HRESULT WINAPI PathCchCanonicalize(WCHAR *out, SIZE_T size, const WCHAR *in)
 {
     TRACE("%p %Iu %s\n", out, size, wine_dbgstr_w(in));
@@ -777,6 +1116,7 @@ HRESULT WINAPI PathCchCombineEx(WCHAR *out, SIZE_T size, const WCHAR *path1, con
         return S_OK;
     }
 }
+#endif
 
 HRESULT WINAPI PathCchFindExtension(const WCHAR *path, SIZE_T size, const WCHAR **extension)
 {
@@ -1392,6 +1732,30 @@ BOOL WINAPI PathAddExtensionW(WCHAR *path, const WCHAR *ext)
     return TRUE;
 }
 
+#ifdef __LIBERNT__
+BOOL WINAPI PathCanonicalizeW(WCHAR *buffer, const WCHAR *path)
+{
+    HRESULT hr;
+
+    TRACE("%p, %s\n", buffer, wine_dbgstr_w(path));
+
+    if (buffer)
+        *buffer = '\0';
+
+    if (!buffer || !path)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    hr = PathCchCanonicalizeEx(buffer, MAX_PATH, path, PATHCCH_NONE);
+    if (SUCCEEDED(hr))
+        return TRUE;
+
+    SetLastError(HRESULT_FACILITY(hr) == FACILITY_WIN32 ? HRESULT_CODE(hr) : hr);
+    return FALSE;
+}
+#else
 BOOL WINAPI PathCanonicalizeW(WCHAR *buffer, const WCHAR *path)
 {
     const WCHAR *src = path;
@@ -1478,37 +1842,13 @@ BOOL WINAPI PathCanonicalizeW(WCHAR *buffer, const WCHAR *path)
             *dst++ = *src++;
     }
 
-#ifdef __LIBERNT__
-    {
-        WCHAR *seg = dst;
-        BOOL dots_only = TRUE;
-
-        while (seg > buffer && seg[-1] != '\\' && !(seg - 1 == buffer + 1 && seg[-1] == ':'))
-        {
-            if (seg[-1] != '.')
-                dots_only = FALSE;
-            seg--;
-        }
-        if (!dots_only)
-        {
-            while (dst > seg && dst[-1] == '.' && !(dst - 1 > seg && dst[-2] == '*'))
-                dst--;
-        }
-        else if (dst - seg == 1 && seg > buffer)
-        {
-            dst = seg;
-            if (dst[-1] == '\\' && dst - 1 > buffer && !(dst - 2 == buffer + 1 && buffer[1] == ':'))
-                dst--;
-        }
-    }
-#endif
-
     /* Append \ to naked drive specs */
     if (dst - buffer == 2 && dst[-1] == ':')
         *dst++ = '\\';
     *dst++ = '\0';
     return TRUE;
 }
+#endif
 
 BOOL WINAPI PathCanonicalizeA(char *buffer, const char *path)
 {
@@ -1541,6 +1881,17 @@ BOOL WINAPI PathCanonicalizeA(char *buffer, const char *path)
     return ret;
 }
 
+#ifdef __LIBERNT__
+WCHAR * WINAPI PathCombineW(WCHAR *dst, const WCHAR *dir, const WCHAR *file)
+{
+    TRACE("%p, %s, %s\n", dst, wine_dbgstr_w(dir), wine_dbgstr_w(file));
+
+    if (!dst || FAILED(PathCchCombineEx(dst, MAX_PATH, dir, file, PATHCCH_NONE)))
+        return NULL;
+
+    return dst;
+}
+#else
 WCHAR * WINAPI PathCombineW(WCHAR *dst, const WCHAR *dir, const WCHAR *file)
 {
     BOOL use_both = FALSE, strip = FALSE;
@@ -1600,6 +1951,7 @@ WCHAR * WINAPI PathCombineW(WCHAR *dst, const WCHAR *dir, const WCHAR *file)
     PathCanonicalizeW(dst, tmp);
     return dst;
 }
+#endif
 
 LPSTR WINAPI PathCombineA(char *dst, const char *dir, const char *file)
 {
@@ -1641,7 +1993,11 @@ BOOL WINAPI PathAppendA(char *path, const char *append)
 
     if (path && append)
     {
+#ifdef __LIBERNT__
+        if (append[0] != '\\' || append[1] != '\\')
+#else
         if (!PathIsUNCA(append))
+#endif
             while (*append == '\\')
                 append++;
 
@@ -1658,7 +2014,11 @@ BOOL WINAPI PathAppendW(WCHAR *path, const WCHAR *append)
 
     if (path && append)
     {
+#ifdef __LIBERNT__
+        if (append[0] != '\\' || append[1] != '\\')
+#else
         if (!PathIsUNCW(append))
+#endif
             while (*append == '\\')
                 append++;
 

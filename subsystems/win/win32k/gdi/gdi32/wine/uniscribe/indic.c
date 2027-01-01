@@ -97,7 +97,11 @@ static int consonant_header(const WCHAR *input, unsigned int cChar,
         if ((next < cChar) && is_consonant( lex(input[next]) ))
             return next;
     }
+#ifdef __LIBERNT__
+    else if ((next + 1 < cChar) && is_joiner( lex(input[next]) ) && lex(input[next+1])==lex_Halant)
+#else
     else if ((next < cChar) && is_joiner( lex(input[next]) ) && lex(input[next+1])==lex_Halant)
+#endif
     {
         next+=2;
         if ((next < cChar) && is_consonant( lex(input[next]) ))
@@ -159,12 +163,21 @@ static int parse_vowel_syllable(const WCHAR *input, unsigned int cChar,
 {
     if ((next < cChar) && lex(input[next]) == lex_Nukta)
         next++;
+#ifdef __LIBERNT__
+    if ((next + 2 < cChar) && is_joiner( lex(input[next]) ) && lex(input[next+1])==lex_Halant && is_consonant( lex(input[next+2]) ))
+        next+=3;
+    else if ((next + 1 < cChar) && lex(input[next])==lex_Halant && is_consonant( lex(input[next+1]) ))
+        next+=2;
+    else if ((next + 1 < cChar) && lex(input[next])==lex_ZWJ && is_consonant( lex(input[next+1]) ))
+        next+=2;
+#else
     if ((next < cChar) && is_joiner( lex(input[next]) ) && lex(input[next+1])==lex_Halant && is_consonant( lex(input[next+2]) ))
         next+=3;
     else if ((next < cChar) && lex(input[next])==lex_Halant && is_consonant( lex(input[next+1]) ))
         next+=2;
     else if ((next < cChar) && lex(input[next])==lex_ZWJ && is_consonant( lex(input[next+1]) ))
         next+=2;
+#endif
 
     if ((next < cChar) && is_matra( lex(input[next]) ))
     {
@@ -311,6 +324,10 @@ static int FindBaseConsonant(HDC hdc, SCRIPT_ANALYSIS *psa, ScriptCache *psc,
                 s->base = i;
                 break;
             }
+#ifdef __LIBERNT__
+        if (i < s->start)
+            break;
+#endif
     }
 
     if (s->ralf >= 0)

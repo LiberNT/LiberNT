@@ -68,6 +68,7 @@ extern void func_stdio_fdopen(void);
 extern void func_stdio_fdopen_append(void);
 extern void func_stdio_fdopen_translation(void);
 extern void func_printfa(void);
+extern void func_localepin(void);
 extern void func_stdio_wformat_out(void);
 extern void func_stdio_wformat_in(void);
 extern void func_stdio_vformat_in(void);
@@ -1144,6 +1145,7 @@ const struct test winetest_testlist[] =
     { "stdio_format_out", func_stdio_format_out },
     { "stdio_format_in", func_stdio_format_in },
     { "printfa", func_printfa },
+    { "localepin", func_localepin },
     { "stdio_wformat_out", func_stdio_wformat_out },
     { "stdio_wformat_in", func_stdio_wformat_in },
     { "stdio_vformat_in", func_stdio_vformat_in },

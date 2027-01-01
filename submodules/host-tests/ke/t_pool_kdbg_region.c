@@ -23,7 +23,7 @@ VOID KdbpPrint(_In_ PSTR Format, ...)
     va_list Args;
 
     va_start(Args, Format);
-    vsnprintf(Printed + Used, sizeof(Printed) - Used, Format, Args);
+    _vsnprintf(Printed + Used, sizeof(Printed) - Used, Format, Args);
     va_end(Args);
 }
 

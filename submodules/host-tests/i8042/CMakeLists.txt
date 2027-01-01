@@ -3,12 +3,7 @@
 # PURPOSE:     PS/2 controller host regression test
 # COPYRIGHT:   Copyright 2026 LiberNT contributors
 
-add_executable(i8042_port port.c ${LIBERNT_HOST_SOURCE_ROOT}/drivers/input/i8042prt/readwrite.c
-    ${LIBERNT_HOST_SOURCE_ROOT}/drivers/input/i8042prt/packet.c
-    ${LIBERNT_HOST_SOURCE_ROOT}/drivers/input/i8042prt/sync_core.c)
-target_include_directories(i8042_port PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_compile_options(i8042_port PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/shim.h -Wall -Wextra)
-add_test(NAME i8042.port COMMAND i8042_port)
+host_c_test(NAME i8042.port SOURCE port.c)
 host_c_test(NAME i8042.keyboard_overflow SOURCE t_keyboard_overflow.c)
 host_c_test(NAME i8042.button_event SOURCE t_button_event.c)
 host_c_test(NAME i8042.keyboard_transfer SOURCE t_keyboard_transfer.c TIMEOUT 20)

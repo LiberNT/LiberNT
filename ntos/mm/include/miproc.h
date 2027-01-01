@@ -91,6 +91,8 @@ NTSTATUS MiProcessSetWorkingSetLimits(_Inout_ PMI_PROCESS Process, _In_ ULONG64 
                                       _In_ BOOLEAN HardMaximum);
 VOID MiProcessQueryCounters(_Inout_ PMI_PROCESS Process, _Out_ PMI_PROCESS_COUNTERS Counters);
 VOID MiProcessQueryVirtualSize(_Inout_ PMI_PROCESS Process, _Out_ PULONG64 Size, _Out_ PULONG64 Peak);
+VOID MiProcessSetLowEnd(_Inout_ PMI_PROCESS Process, _In_ ULONG64 LowEnd);
+VOID MiProcessQueryLowVirtualSize(_Inout_ PMI_PROCESS Process, _Out_ PULONG64 Size, _Out_ PULONG64 Peak);
 VOID MiProcessSetForeground(_Inout_ PMI_PROCESS Process, _In_ BOOLEAN Foreground);
 VOID MiProcessSetCritical(_Inout_ PMI_PROCESS Process, _In_ BOOLEAN Critical);
 MI_TRIM_CLASS MiProcessTrimClass(_In_ PMI_PROCESS Process);

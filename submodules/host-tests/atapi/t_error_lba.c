@@ -6,8 +6,8 @@
  */
 
 #include "drivers/storage/ide/atapi/satl.c"
+#include "drivers/storage/ide/atapi/reqcomplete.c"
 #include <hostrt.h>
-#include "scsi_sense.h"
 
 #define ATA_STATUS_SENSE_LENGTH \
     (FIELD_OFFSET(DESCRIPTOR_SENSE_DATA, DescriptorBuffer) + sizeof(SCSI_SENSE_DESCRIPTOR_ATA_STATUS_RETURN))

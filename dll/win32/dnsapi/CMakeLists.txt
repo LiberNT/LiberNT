@@ -6,6 +6,7 @@ include_directories(
     ${LIBERNT_SOURCE_DIR}/sdk/lib/3rdparty/adns/adns_win32)
 
 add_rpc_files(client ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/dnsrslvr.idl)
+add_custom_target(dnsapi_dnsrslvr_c_header DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/dnsrslvr_c.h)
 
 add_definitions(-DADNS_JGAA_WIN32 -D_CRT_NO_POSIX_ERROR_CODES)
 spec2def(dnsapi.dll dnsapi.spec ADD_IMPORTLIB)

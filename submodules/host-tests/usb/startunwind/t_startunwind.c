@@ -1,18 +1,14 @@
 /*
  * Host-native test: usbxhci XHCI_StartController failure-path unwind.
  *
- * Compiles the real driver translation unit against a kernel-type shim and
- * drives StartController/StopController against an emulated xHC register
+ * Compiles the real driver translation unit and drives StartController/StopController against an emulated xHC register
  * file, injecting allocation failures at every ordinal and scripting
  * hardware failure modes. Asserts that no allocation, contiguous buffer or
  * callback object survives any failure exit, and that a successful
  * start/stop cycle is leak-free.
  */
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <stdint.h>
-#include "ntddk.h"
+#include "drivers/usb/usbxhci/usbxhci.c"
+#include <hostrt.h>
 
 /* ---------- allocation / object tracking ---------- */
 
@@ -87,9 +83,6 @@ PVOID NTAPI ExAllocatePoolWithTag(POOL_TYPE Type, SIZE_T Size, ULONG Tag) {
     TrackAlloc(P, Size, TRK_POOL, Ord);
     return P;
 }
-PVOID NTAPI ExAllocatePoolZero(POOL_TYPE Type, SIZE_T Size, ULONG Tag) {
-    return ExAllocatePoolWithTag(Type, Size, Tag);
-}
 VOID NTAPI ExFreePoolWithTag(PVOID Ptr, ULONG Tag) {
     (void)Tag;
     if (!Ptr) return;
@@ -105,32 +98,11 @@ NTSTATUS NTAPI ExCreateCallback(PCALLBACK_OBJECT *Out, POBJECT_ATTRIBUTES Attr, 
     *Out = P;
     return STATUS_SUCCESS;
 }
-VOID NTAPI ObfDereferenceObject(PVOID Ptr) {
-    if (!Ptr) return;
+LONG_PTR FASTCALL ObfDereferenceObject(PVOID Ptr) {
     if (TrackFree(Ptr, TRK_CALLBACK) == 0) free(Ptr);
+    return 0;
 }
 
-static KIRQL g_Irql = PASSIVE_LEVEL;
-KIRQL NTAPI KeGetCurrentIrql(VOID) { return g_Irql; }
-VOID NTAPI KeRaiseIrql(KIRQL New, PKIRQL Old) { *Old = g_Irql; g_Irql = New; }
-VOID NTAPI KeLowerIrql(KIRQL New) { g_Irql = New; }
-VOID NTAPI KeAcquireSpinLock(PKSPIN_LOCK L, PKIRQL Old) { (void)L; *Old = g_Irql; g_Irql = DISPATCH_LEVEL; }
-VOID NTAPI KeReleaseSpinLock(PKSPIN_LOCK L, KIRQL Old) { (void)L; g_Irql = Old; }
-VOID NTAPI KeAcquireSpinLockAtDpcLevel(PKSPIN_LOCK L) { (void)L; }
-VOID NTAPI KeReleaseSpinLockFromDpcLevel(PKSPIN_LOCK L) { (void)L; }
-VOID NTAPI KeInitializeSpinLock(PKSPIN_LOCK L) { *L = 0; }
-
-VOID NTAPI KeInitializeEvent(PKEVENT E, EVENT_TYPE T, BOOLEAN S) { E->Type = T; E->Signaled = S; }
-VOID NTAPI KeClearEvent(PKEVENT E) { E->Signaled = 0; }
-LONG NTAPI KeSetEvent(PKEVENT E, LONG Inc, BOOLEAN Wait) { (void)Inc; (void)Wait; LONG p = E->Signaled; E->Signaled = 1; return p; }
-LONG NTAPI KeReadStateEvent(PKEVENT E) { return E->Signaled; }
-NTSTATUS NTAPI KeWaitForSingleObject(PVOID Obj, int Reason, KPROCESSOR_MODE Mode, BOOLEAN Alertable, PLARGE_INTEGER Timeout) {
-    (void)Reason; (void)Mode; (void)Alertable; (void)Timeout;
-    KEVENT *E = (KEVENT *)Obj;
-    /* events in this harness are always already signaled unless a worker is
-     * in flight, and workers never run; a nonzero timeout means "poll" */
-    return E->Signaled ? STATUS_SUCCESS : STATUS_SUCCESS;
-}
 NTSTATUS NTAPI KeDelayExecutionThread(KPROCESSOR_MODE Mode, BOOLEAN Alertable, PLARGE_INTEGER Timeout) {
     (void)Mode; (void)Alertable; (void)Timeout;
     extern void MmioModelStep(int);
@@ -138,40 +110,12 @@ NTSTATUS NTAPI KeDelayExecutionThread(KPROCESSOR_MODE Mode, BOOLEAN Alertable, P
     return STATUS_SUCCESS;
 }
 
-VOID NTAPI KeInitializeDpc(PKDPC D, PVOID Routine, PVOID Context) { D->Routine = Routine; D->Context = Context; D->Queued = 0; }
-BOOLEAN NTAPI KeInsertQueueDpc(PKDPC D, PVOID A, PVOID B) { (void)A; (void)B; D->Queued = 1; return 1; }
-BOOLEAN NTAPI KeRemoveQueueDpc(PKDPC D) { BOOLEAN w = (BOOLEAN)D->Queued; D->Queued = 0; return w; }
-VOID NTAPI KeFlushQueuedDpcs(VOID) { }
-VOID NTAPI KeInitializeTimerEx(PKTIMER T, TIMER_TYPE Ty) { T->Type = Ty; T->Signaled = 0; }
-BOOLEAN NTAPI KeSetTimer(PKTIMER T, LARGE_INTEGER Due, PKDPC D) { (void)Due; (void)D; T->Signaled = 0; return 0; }
-BOOLEAN NTAPI KeCancelTimer(PKTIMER T) { (void)T; return 0; }
-VOID NTAPI KeMemoryBarrier(VOID) { __sync_synchronize(); }
-
-ULONG NTAPI KeQueryMaximumProcessorCountEx(USHORT Group) { (void)Group; return 1; }
-ULONG NTAPI KeGetCurrentProcessorNumberEx(PVOID P) { (void)P; return 0; }
-static uint64_t g_PerfCounter = 1000000;
-LARGE_INTEGER NTAPI KeQueryPerformanceCounter(PLARGE_INTEGER Freq) {
-    LARGE_INTEGER R;
-    g_PerfCounter += 100;
-    R.QuadPart = (int64_t)g_PerfCounter;
-    if (Freq) Freq->QuadPart = 10000000;
-    return R;
-}
-ULONG NTAPI ExSetTimerResolution(ULONG R, BOOLEAN Set) { (void)R; (void)Set; return 10000; }
-VOID NTAPI ExInitializeWorkItem(PVOID Item, PVOID Routine, PVOID Context) { (void)Item; (void)Routine; (void)Context; }
-VOID NTAPI ExQueueWorkItem(PVOID Item, WORK_QUEUE_TYPE Q) { (void)Item; (void)Q; g_WorkItemQueued++; }
-VOID NTAPI ExNotifyCallback(PVOID Cb, PVOID A1, PVOID A2) { (void)Cb; (void)A1; (void)A2; }
+VOID NTAPI ExQueueWorkItem(PWORK_QUEUE_ITEM Item, WORK_QUEUE_TYPE Q) { (void)Item; (void)Q; g_WorkItemQueued++; }
 
 NTSTATUS NTAPI ZwOpenKey(PHANDLE H, ACCESS_MASK A, POBJECT_ATTRIBUTES O) {
     (void)H; (void)A; (void)O;
     return STATUS_UNSUCCESSFUL;
 }
-NTSTATUS NTAPI ZwClose(HANDLE H) { (void)H; return STATUS_SUCCESS; }
-NTSTATUS NTAPI ZwQueryValueKey(HANDLE H, PUNICODE_STRING N, int C, PVOID B, ULONG L, PULONG R) {
-    (void)H; (void)N; (void)C; (void)B; (void)L; (void)R;
-    return STATUS_UNSUCCESSFUL;
-}
-BOOLEAN NTAPI MmIsAddressValid(PVOID P) { return P != NULL; }
 
 /* contiguous memory: page-aligned, tracked, low fake PA */
 static void *g_PaMapPtr[TRACK_MAX];
@@ -225,7 +169,7 @@ VOID NTAPI KeStallExecutionProcessor(ULONG Microseconds) {
  * every stall/delay the driver performs while polling. */
 
 #define MMIO_SIZE 0x10000
-static uint8_t g_Mmio[MMIO_SIZE];
+static DECLSPEC_ALIGN(4096) uint8_t g_Mmio[MMIO_SIZE];
 
 /* model scripting */
 static int g_ModelSteps = 0;
@@ -322,37 +266,6 @@ static void MmioPreset(unsigned HciVersion, unsigned MaxSlots, unsigned MaxPorts
 
 
 
-/* ---------- link-time stubs for symbols outside start/stop paths ---------- */
-#ifndef min
-#define min(a, b) ((a) < (b) ? (a) : (b))
-#endif
-#ifndef max
-#define max(a, b) ((a) > (b) ? (a) : (b))
-#endif
-
-/* ---------- the driver under test ---------- */
-
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wmultichar"
-#include "../../../../drivers/usb/usbxhci/usbxhci.c"
-#pragma GCC diagnostic pop
-
-
-/* min/max as functions too: the driver uses them unqualified in places where
- * the macro forms above already apply; these cover any residual references. */
-static int g_StubTtUsed = 0;
-
-BOOLEAN XHCI_EndpointNeedsTt(_In_ PUSBPORT_ENDPOINT_PROPERTIES EndpointProperties) {
-    (void)EndpointProperties;
-    g_StubTtUsed++;
-    return FALSE;
-}
-VOID XHCI_ApplyTtInfo(_In_ PUSBPORT_ENDPOINT_PROPERTIES EndpointProperties,
-                      _In_opt_ PXHCI_DEVICE_SLOT HubSlot,
-                      _Inout_ PXHCI_SLOT_CONTEXT SlotContext) {
-    (void)EndpointProperties; (void)HubSlot; (void)SlotContext;
-    g_StubTtUsed++;
-}
 ULONG NTAPI USBPORT_GetHciMn(VOID) { return USBPORT_HCI_MN; }
 NTSTATUS NTAPI USBPORT_RegisterUSBPortDriver(PDRIVER_OBJECT D, ULONG V, PUSBPORT_REGISTRATION_PACKET P) {
     (void)D; (void)V; (void)P;
@@ -376,13 +289,7 @@ typedef struct {
     int ExpectSuccess;   /* -1 = don't care */
 } SCENARIO;
 
-static int g_Failures = 0;
-static int g_Checks = 0;
-
-#define CHECK(cond, ...) do { \
-    g_Checks++; \
-    if (!(cond)) { g_Failures++; printf("  FAIL: "); printf(__VA_ARGS__); printf("\n"); } \
-} while (0)
+#define CHECK HOST_CHECK_MSG
 
 static void SetupResources(USBPORT_RESOURCES *Res) {
     memset(Res, 0, sizeof(*Res));
@@ -589,12 +496,9 @@ int main(void) {
             }
             printf("    -- cycle %d start --\n", Cycle);
             MPSTATUS Ms = XHCI_StartController(Extension, &Res);
-            g_Checks++;
-            if (Ms != MP_STATUS_SUCCESS) {
-                g_Failures++;
-                printf("  FAIL: cycle %d start failed (0x%lx)\n", Cycle, (unsigned long)Ms);
+            CHECK(Ms == MP_STATUS_SUCCESS, "cycle %d start failed (0x%lx)", Cycle, (unsigned long)Ms);
+            if (Ms != MP_STATUS_SUCCESS)
                 break;
-            }
             printf("    -- cycle %d stop --\n", Cycle);
             XHCI_StopController(Extension, FALSE);
         }
@@ -608,7 +512,6 @@ int main(void) {
         (void)CycleLeaks;
     }
 
-    printf("== %d checks, %d failures ==\n", g_Checks, g_Failures);
     free(g_SharedBuffer);
-    return g_Failures ? 1 : 0;
+    return HOST_CHECK_DONE();
 }
