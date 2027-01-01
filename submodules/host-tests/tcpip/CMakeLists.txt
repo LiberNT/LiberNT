@@ -15,11 +15,11 @@ list(REMOVE_ITEM join_wire "${core}/tcp_out.c")
 
 host_c_test(NAME tcpip.initial_rto SOURCE initial-rto.c COMPONENT ip SOURCES ${wire})
 
+host_c_test(NAME tcpip.loopback_ack SOURCE loopback-ack.c COMPONENT ip SOURCES ${wire})
+
 host_c_test(NAME tcpip.join_wire SOURCE join-wire.c COMPONENT ip SOURCES ${join_wire})
 
 host_c_test(NAME tcpip.connect_refused SOURCE connect-refused.c COMPONENT ip SOURCES ${wire})
-
-host_c_test(NAME tcpip.loopback_ack SOURCE loopback-ack.c COMPONENT ip SOURCES ${wire})
 
 host_c_test(NAME tcpip.timers SOURCE t_timers.c COMPONENT ip SOURCES "${core}/mem.c" "${core}/memp.c" "${core}/def.c")
 
