@@ -14,6 +14,7 @@ set(COMPAT_RUNTIME_MODULES
     actxprxy
     advapi32
     advpack
+    amsi
     amstream
     apphelp
     appxalluserstore

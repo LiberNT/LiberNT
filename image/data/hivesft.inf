@@ -145,6 +145,10 @@ HKLM,"SOFTWARE\Clients\StartMenuInternet\IEXPLORE.EXE\shell\open\command","",0x0
 HKLM,"SOFTWARE\Policies",,0x00000012
 HKLM,"SOFTWARE\RegisteredApplications",,0x00000012
 
+; Antimalware Scan Interface
+HKLM,"SOFTWARE\Microsoft\AMSI\Providers",,0x00000012
+HKLM,"SOFTWARE\Microsoft\AMSI\Providers2",,0x00000012
+
 ; CTF
 HKLM,"SOFTWARE\Microsoft\CTF\SystemShared",,0x00000012
 HKLM,"SOFTWARE\Microsoft\CTF\SystemShared","CUAS",0x00010001,1

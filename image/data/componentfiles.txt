@@ -121,6 +121,7 @@ windows/system32/actxprxy.dll
 windows/system32/adsnt.dll
 windows/system32/advapi32.dll
 windows/system32/advpack.dll
+windows/system32/amsi.dll
 windows/system32/amstream.dll
 windows/system32/apphelp.dll
 windows/system32/appwiz.cpl
@@ -1081,6 +1082,7 @@ windows/syswow64/activeds.tlb
 windows/syswow64/actxprxy.dll
 windows/syswow64/advapi32.dll
 windows/syswow64/advpack.dll
+windows/syswow64/amsi.dll
 windows/syswow64/amstream.dll
 windows/syswow64/apphelp.dll
 windows/syswow64/appxalluserstore.dll
