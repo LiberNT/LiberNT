@@ -25,6 +25,7 @@ typedef HRESULT (WINAPI *SET_ATTRIBUTE)(HWND, DWORD, const void *, DWORD);
 static FLUSH Flush;
 static SET_ATTRIBUTE SetAttribute;
 static BOOL Build9974;
+static BOOL InChild;
 
 /* Draws with D3D11 or D3D12 */
 struct RENDERER
@@ -106,6 +107,20 @@ static HWND MakeWindow(int Width, int Height)
     SetAttribute(Window, DWMWA_TRANSITIONS_FORCEDISABLED, &Disable, sizeof(Disable));
     ShowWindow(Window, SW_SHOWNOACTIVATE);
     UpdateWindow(Window);
+    if (InChild)
+    {
+        HWND Parent = Window;
+
+        SetWindowPos(Parent, NULL, 0, 0, 2 * Width, 4 * Height, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        Window = CreateWindowExW(0, L"PresentOptions", L"", WS_CHILD | WS_VISIBLE, 0, 0, Width, Height, Parent, NULL, NULL, NULL);
+        ok(Window != NULL, "CreateWindow for the child: %lu\n", GetLastError());
+        if (!Window)
+        {
+            DestroyWindow(Parent);
+            return NULL;
+        }
+        UpdateWindow(Window);
+    }
     Settle();
     return Window;
 }
@@ -148,7 +163,7 @@ static void CloseChain(RENDERER *R, IDXGISwapChain3 *Chain, HWND Window)
         Chain->Release();
     if (R->Device11)
         R->Context->Flush();
-    DestroyWindow(Window);
+    DestroyWindow(GetAncestor(Window, GA_ROOT));
     Settle();
 }
 
@@ -581,6 +596,13 @@ static void TestAll(RENDERER *R)
     /* A Direct3D 12 chain shows its buffers without a copy, so the whole buffer has to be right */
     if (R->Device11)
         TestDirty(R);
+
+    InChild = TRUE;
+    R->Name = R->Device11 ? "D3D11 in a child window" : "D3D12 in a child window";
+    TestRotation(R);
+    TestColorSpaces(R);
+    TestScaling(R);
+    InChild = FALSE;
 }
 
 static BOOL Open11(RENDERER *R)
