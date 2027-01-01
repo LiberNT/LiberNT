@@ -336,7 +336,11 @@ _Check_return_ long __cdecl lrintl(_In_ long double x);
 _Check_return_ float __cdecl exp2f(_In_ float x);
 _Check_return_ __CRT_INLINE double __CRTDECL round(_In_ double x)
 {
-    const double magnitude = fabs(x), whole = floor(magnitude);
+    const double magnitude = fabs(x);
+    double whole;
+
+    if (!(magnitude < 4503599627370496.0)) return x;
+    whole = floor(magnitude);
     return _copysign(magnitude - whole >= 0.5 ? whole + 1.0 : whole, x);
 }
 _Check_return_ __CRT_INLINE float __CRTDECL roundf(_In_ float x) { return (float)round(x); }

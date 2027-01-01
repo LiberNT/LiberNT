@@ -61,6 +61,19 @@ static void CheckFloat(const char *Name, FARPROC Export, FLOAT_ROUTINE Inline, i
     ok(Bits(Result) == Bits(Expected), "%s(%.9g) in mode %#x gave %.9g, not %.9g\n", Name, x, Mode, Result, Expected);
 }
 
+static void CheckInfinity(double x)
+{
+    volatile DOUBLE_ROUTINE Round = InlineRound;
+    double Result;
+    unsigned int Status;
+
+    _clearfp();
+    Result = Round(x);
+    Status = _statusfp();
+    ok(Bits(Result) == Bits(x), "round(%g) returned %g\n", x, Result);
+    ok(!(Status & _SW_INVALID), "round(%g) raised invalid, status %#x\n", x, Status);
+}
+
 START_TEST(RoundingInlines)
 {
     static const int Modes[] = { 0, 0x100, 0x200, 0x300 };
@@ -114,5 +127,7 @@ START_TEST(RoundingInlines)
         }
     }
     SetMode(0);
+    CheckInfinity(HUGE_VAL);
+    CheckInfinity(-HUGE_VAL);
     FreeLibrary(Module);
 }
