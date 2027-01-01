@@ -73,6 +73,7 @@ NTSTATUS FASTCALL IofCallDriver(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 int main(void)
 {
     pthread_t Thread;
+    int Error;
 
     AdapterObject.DeviceExtension = &Adapter;
     Adapter.Common.DeviceObject = &AdapterObject;
@@ -90,7 +91,10 @@ int main(void)
     KeInitializeDeviceQueue(&Unit.DeviceQueue);
     InitializeListHead(&Unit.SrbInfo.Requests);
 
-    pthread_create(&Thread, NULL, DiskDriver, NULL);
+    Error = pthread_create(&Thread, NULL, DiskDriver, NULL);
+    HOST_CHECK_MSG(!Error, "the thread of the disk driver did not start, error %d", Error);
+    if (Error)
+        return HOST_CHECK_DONE();
     FdoScanAdapter(&Adapter);
     HOST_CHECK(Inquiries == 1 && !(Unit.Flags & LUNEX_FROZEN_QUEUE));
     pthread_join(Thread, NULL);
