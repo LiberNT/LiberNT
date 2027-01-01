@@ -64,6 +64,22 @@ typedef struct _AFD_TDI_HANDLE_DATA32
 } AFD_TDI_HANDLE_DATA32;
 C_ASSERT(sizeof(AFD_TDI_HANDLE_DATA32) == 8);
 
+typedef struct _SOCK_SHARED_INFO32
+{
+    UCHAR Common[RTL_SIZEOF_THROUGH_FIELD(SOCK_SHARED_INFO, SocketLastError)];
+    ULONG hWnd;
+    LONG Unknown;
+    DWORD SequenceNumber;
+    UINT wMsg;
+    LONG AsyncEvents;
+    LONG AsyncDisabledEvents;
+    DWORD CatalogEntryId;
+    SOCKADDR_STORAGE WSLocalAddress;
+    SOCKADDR_STORAGE WSRemoteAddress;
+} SOCK_SHARED_INFO32;
+C_ASSERT(sizeof(SOCK_SHARED_INFO32) == 368);
+C_ASSERT(sizeof(PVOID) == 8 || sizeof(SOCK_SHARED_INFO32) == sizeof(SOCK_SHARED_INFO));
+
 /* The length, the level and the type of a control message, without the gap that the header has for 64-bit programs */
 #define AFD_CMSG32_HEADER_LENGTH (3 * sizeof(ULONG))
 

@@ -88,6 +88,7 @@ Shared(VOID)
 {
     PTEST_SOCKET Socket = NewSocket(0), Bound = BoundSocket(TDI_ADDRESS_TYPE_IP), Connected = ConnectedSocket(0);
     SOCK_SHARED_INFO Info;
+    SOCK_SHARED_INFO32 Info32;
     ULONG_PTR Information;
 
     HOST_CHECK(Set(Bound, Contents[0], sizeof(Contents[0])) == STATUS_SUCCESS);
@@ -97,6 +98,11 @@ Shared(VOID)
     HOST_CHECK(Information == sizeof(Info) && Info.State == AFD_STATE_BOUND);
     HOST_CHECK(Read(Connected, IOCTL_AFD_GET_CONTEXT, &Info, sizeof(Info), &Information) == STATUS_SUCCESS);
     HOST_CHECK(Information == sizeof(Info) && Info.State == AFD_STATE_CONNECTED);
+    Caller32 = TRUE;
+    HOST_CHECK(Read(Connected, IOCTL_AFD_GET_CONTEXT, &Info32, sizeof(Info32), &Information) == STATUS_SUCCESS);
+    HOST_CHECK(Information == sizeof(Info32) && *(PULONG)&Info32 == AFD_STATE_CONNECTED);
+    HOST_CHECK(Kept(Bound, sizeof(Info), Contents[0], sizeof(Contents[0])) == STATUS_BUFFER_OVERFLOW);
+    Caller32 = FALSE;
     CloseSocket(Connected);
     CloseSocket(Bound);
     CloseSocket(Socket);
