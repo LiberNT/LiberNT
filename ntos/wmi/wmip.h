@@ -62,6 +62,11 @@ EtwpQueryLoggerById(
     _Out_opt_ PULONG EventsLogged);
 
 NTSTATUS
+EtwpCheckControlAccess(
+    _In_ KPROCESSOR_MODE PreviousMode,
+    _In_ BOOLEAN KernelLogger);
+
+NTSTATUS
 EtwpTraceClassicEvent(
     _In_opt_ HANDLE TraceHandle,
     _In_ ULONG FieldSize,

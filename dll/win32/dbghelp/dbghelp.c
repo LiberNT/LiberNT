@@ -502,10 +502,26 @@ static BOOL check_live_target(struct process* pcs, BOOL wow64, BOOL child_wow64)
 BOOL WINAPI SymInitializeW(HANDLE hProcess, PCWSTR UserSearchPath, BOOL fInvadeProcess)
 {
     struct process*     pcs;
+#ifdef __LIBERNT__
+    BOOL wow64, child_wow64 = FALSE;
+#else
     BOOL wow64, child_wow64;
+#endif
 
     TRACE("(%p %s %u)\n", hProcess, debugstr_w(UserSearchPath), fInvadeProcess);
 
+#ifdef __LIBERNT__
+    if ((pcs = process_find_by_handle(hProcess)))
+    {
+        if (fInvadeProcess)
+        {
+            SetLastError(ERROR_INVALID_PARAMETER);
+            return FALSE;
+        }
+        pcs->sessions++;
+        return TRUE;
+    }
+#else
     if (process_find_by_handle(hProcess))
     {
         WARN("the symbols for this process have already been initialized!\n");
@@ -515,6 +531,7 @@ BOOL WINAPI SymInitializeW(HANDLE hProcess, PCWSTR UserSearchPath, BOOL fInvadeP
            Native still returns TRUE even if the process has already been initialized. */
         return TRUE;
     }
+#endif
 
     IsWow64Process(GetCurrentProcess(), &wow64);
 
@@ -545,6 +562,7 @@ BOOL WINAPI SymInitializeW(HANDLE hProcess, PCWSTR UserSearchPath, BOOL fInvadeP
     process_first = pcs;
     
 #ifdef __LIBERNT__
+    pcs->sessions = 1;
     pcs->loader = &empty_loader_ops;
     if (fInvadeProcess && !module_refresh_list(pcs))
     {
@@ -610,6 +628,9 @@ BOOL WINAPI SymCleanup(HANDLE hProcess)
     {
         if ((*ppcs)->handle == hProcess)
         {
+#ifdef __LIBERNT__
+            if (--(*ppcs)->sessions) return TRUE;
+#endif
             while ((*ppcs)->lmodules) module_remove(*ppcs, (*ppcs)->lmodules);
 
             HeapFree(GetProcessHeap(), 0, (*ppcs)->search_path);
@@ -622,6 +643,9 @@ BOOL WINAPI SymCleanup(HANDLE hProcess)
     }
 
     ERR("this process has not had SymInitialize() called for it!\n");
+#ifdef __LIBERNT__
+    SetLastError(ERROR_INVALID_HANDLE);
+#endif
     return FALSE;
 }
 

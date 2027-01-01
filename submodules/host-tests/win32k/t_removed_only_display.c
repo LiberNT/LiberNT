@@ -493,7 +493,10 @@ static VOID StartTopology(ULONG Displays, ULONG Only)
     StartDesktop(Displays);
     Devices[DISCONNECTED].DeviceObject = NULL;
     Devices[DISCONNECTED].szWinDeviceName[0] = 0;
+    /* Of three displays, only winlogon gets the second one alone */
+    LogonProcess = TRUE;
     HOST_CHECK(UserSetDisplayTopology(Only == 0 ? SDC_TOPOLOGY_INTERNAL : SDC_TOPOLOGY_EXTERNAL, TRUE, FALSE) == ERROR_SUCCESS);
+    LogonProcess = FALSE;
     HOST_CHECK(RunPasses() <= 4);
     CheckOn("one display only", Only);
     HOST_CHECK(gppdevDetached == NULL);

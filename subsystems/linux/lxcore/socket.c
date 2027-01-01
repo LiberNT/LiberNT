@@ -23,6 +23,14 @@
 #define LX_UNIX_LISTENING       1
 #define LX_UNIX_CONNECTED       2
 
+typedef struct _LX_UNIX_SENDER
+{
+    LIST_ENTRY Link;
+    PLX_INSTANCE Instance;
+    ULONG Uid;
+    ULONG Files;
+} LX_UNIX_SENDER, *PLX_UNIX_SENDER;
+
 typedef struct _LX_UNIX_MSG
 {
     LIST_ENTRY Link;
@@ -31,6 +39,7 @@ typedef struct _LX_UNIX_MSG
     PLX_FILE *Fds;
     ULONG FdCount;
     LX_UCRED Cred;
+    PLX_UNIX_SENDER Sender;
     USHORT AddressLength;
     UCHAR Address[110];
     UCHAR Data[1];
@@ -42,6 +51,8 @@ struct _LX_UNIX_SOCKET
 {
     volatile LONG RefCount;
     KEVENT Lock;
+    KEVENT BindLock;
+    KEVENT ReceiveLock; /* Taken before Lock, and not held while a receiver waits for data */
     ULONG Type;
     ULONG State;
     PLX_UNIX_SOCKET Peer;
@@ -77,12 +88,24 @@ struct _LX_UNIX_SOCKET
     LONG64 SendTimeout;
     ULONG64 Ino;
     LIST_ENTRY AllLink;
+    PLX_FILE File;
+    LIST_ENTRY PassedLink;
+    LIST_ENTRY ReachLink;
+    LONG Held;
+    BOOLEAN Unreachable;
 };
 
 static LIST_ENTRY LxUnixBound = { &LxUnixBound, &LxUnixBound };
 static FAST_MUTEX LxUnixBindLock;
 static LIST_ENTRY LxUnixAll = { &LxUnixAll, &LxUnixAll };
 static FAST_MUTEX LxUnixAllLock;
+static LIST_ENTRY LxUnixPassed = { &LxUnixPassed, &LxUnixPassed };
+static LIST_ENTRY LxUnixSenders = { &LxUnixSenders, &LxUnixSenders };
+static LIST_ENTRY LxUnixDiscarded = { &LxUnixDiscarded, &LxUnixDiscarded };
+static FAST_MUTEX LxUnixPassLock;
+static BOOLEAN LxUnixSettling;
+static BOOLEAN LxUnixUnsettled;
+static const LX_FILE_OPS LxUnixOps;
 static volatile LONG64 LxSocketInode = 0x300000;
 
 static
@@ -102,19 +125,268 @@ LxUnixUnlock(
 }
 
 static
+PLX_UNIX_SOCKET
+LxUnixFromFile(
+    _In_ PLX_FILE File)
+{
+    return (File->Ops == &LxUnixOps) ? File->Object : NULL;
+}
+
+_Requires_lock_held_(LxUnixPassLock)
+static
+PLX_UNIX_SENDER
+LxUnixFindSender(
+    _In_ PLX_PROCESS Process)
+{
+    ULONG Uid = LxProcessCred(Process)->Uid[0];
+    PLX_UNIX_SENDER Sender;
+    PLIST_ENTRY Entry;
+
+    for (Entry = LxUnixSenders.Flink; Entry != &LxUnixSenders; Entry = Entry->Flink)
+    {
+        Sender = CONTAINING_RECORD(Entry, LX_UNIX_SENDER, Link);
+        if ((Sender->Instance == Process->Instance) && (Sender->Uid == Uid))
+            return Sender;
+    }
+    Sender = LxAlloc(sizeof(*Sender));
+    if (Sender != NULL)
+    {
+        Sender->Instance = Process->Instance;
+        Sender->Uid = Uid;
+        InsertTailList(&LxUnixSenders, &Sender->Link);
+    }
+    return Sender;
+}
+
+_Requires_lock_held_(LxUnixPassLock)
+static
+LONG64
+LxUnixPassFiles(
+    _In_ PLX_PROCESS Process,
+    _Inout_ PLX_UNIX_MSG Message,
+    _Inout_ PBOOLEAN Alone)
+{
+    PLX_UNIX_SENDER Sender = LxUnixFindSender(Process);
+    ULONG Index;
+
+    if (Sender == NULL)
+        return -LX_ENOMEM;
+    if ((Sender->Files > Process->Limits[LX_RLIMIT_NOFILE].Cur) && !LxCapable(Process, LX_CAP_SYS_RESOURCE))
+        return -LX_ETOOMANYREFS;
+    Sender->Files += Message->FdCount;
+    Message->Sender = Sender;
+    for (Index = 0; Index < Message->FdCount; Index++)
+    {
+        PLX_FILE File = Message->Fds[Index];
+        PLX_UNIX_SOCKET Socket = LxUnixFromFile(File);
+
+        if (Socket == NULL)
+            continue;
+        if (InterlockedIncrement(&File->Passed) == 1)
+            InsertTailList(&LxUnixPassed, &Socket->PassedLink);
+        if (File->RefCount == File->Passed)
+            *Alone = TRUE;
+    }
+    return 0;
+}
+
+_Requires_lock_held_(LxUnixPassLock)
+static
+VOID
+LxUnixLandFiles(
+    _Inout_ PLX_UNIX_MSG Message)
+{
+    ULONG Index;
+
+    if (Message->Sender == NULL)
+        return;
+    for (Index = 0; Index < Message->FdCount; Index++)
+    {
+        PLX_FILE File = Message->Fds[Index];
+        PLX_UNIX_SOCKET Socket = LxUnixFromFile(File);
+
+        if ((Socket != NULL) && (InterlockedDecrement(&File->Passed) == 0))
+            RemoveEntryList(&Socket->PassedLink);
+    }
+    Message->Sender->Files -= Message->FdCount;
+    if (Message->Sender->Files == 0)
+    {
+        RemoveEntryList(&Message->Sender->Link);
+        LxFree(Message->Sender);
+    }
+    Message->Sender = NULL;
+}
+
+static
+VOID
+LxUnixReleaseFiles(
+    _Inout_ PLX_UNIX_MSG Message)
+{
+    ULONG Index;
+
+    if (Message->FdCount == 0)
+        return;
+    ExAcquireFastMutex(&LxUnixPassLock);
+    LxUnixLandFiles(Message);
+    ExReleaseFastMutex(&LxUnixPassLock);
+    for (Index = 0; Index < Message->FdCount; Index++)
+        LxFileDereference(Message->Fds[Index]);
+    Message->FdCount = 0;
+}
+
+static
 VOID
 LxUnixFreeMessage(
     _In_ PLX_UNIX_MSG Message)
 {
-    ULONG Index;
-
-    for (Index = 0; Index < Message->FdCount; Index++)
-    {
-        if (Message->Fds[Index] != NULL)
-            LxFileDereference(Message->Fds[Index]);
-    }
+    LxUnixReleaseFiles(Message);
     LxFree(Message->Fds);
     LxFree(Message);
+}
+
+_Requires_lock_held_(LxUnixPassLock)
+static
+VOID
+LxUnixDiscardQueue(
+    _Inout_ PLX_UNIX_SOCKET Socket)
+{
+    PLIST_ENTRY Entry;
+
+    LxUnixLock(Socket);
+    while (!IsListEmpty(&Socket->RecvQueue))
+    {
+        Entry = RemoveHeadList(&Socket->RecvQueue);
+        LxUnixLandFiles(CONTAINING_RECORD(Entry, LX_UNIX_MSG, Link));
+        InsertTailList(&LxUnixDiscarded, Entry);
+    }
+    Socket->RecvBytes = 0;
+    Socket->RecvCount = 0;
+    for (Entry = Socket->Backlog.Flink; Entry != &Socket->Backlog; Entry = Entry->Flink)
+        LxUnixDiscardQueue(CONTAINING_RECORD(Entry, LX_UNIX_SOCKET, BacklogLink));
+    LxUnixUnlock(Socket);
+}
+
+typedef VOID (*PLX_UNIX_VISIT)(_Inout_ PLX_UNIX_SOCKET Socket, _Inout_ PLIST_ENTRY Reached);
+
+static
+VOID
+LxUnixCountHeld(
+    _Inout_ PLX_UNIX_SOCKET Socket,
+    _Inout_ PLIST_ENTRY Reached)
+{
+    UNREFERENCED_PARAMETER(Reached);
+    Socket->Held++;
+}
+
+static
+VOID
+LxUnixMarkReached(
+    _Inout_ PLX_UNIX_SOCKET Socket,
+    _Inout_ PLIST_ENTRY Reached)
+{
+    if (!Socket->Unreachable)
+        return;
+    Socket->Unreachable = FALSE;
+    InsertTailList(Reached, &Socket->ReachLink);
+}
+
+_Requires_lock_held_(LxUnixPassLock)
+static
+VOID
+LxUnixVisitHeld(
+    _In_ PLX_UNIX_SOCKET Socket,
+    _In_ PLX_UNIX_VISIT Visit,
+    _Inout_ PLIST_ENTRY Reached)
+{
+    PLIST_ENTRY Entry;
+
+    LxUnixLock(Socket);
+    for (Entry = Socket->RecvQueue.Flink; Entry != &Socket->RecvQueue; Entry = Entry->Flink)
+    {
+        PLX_UNIX_MSG Message = CONTAINING_RECORD(Entry, LX_UNIX_MSG, Link);
+        ULONG Index;
+
+        for (Index = 0; Index < Message->FdCount; Index++)
+        {
+            PLX_UNIX_SOCKET Held = LxUnixFromFile(Message->Fds[Index]);
+
+            if (Held != NULL)
+                Visit(Held, Reached);
+        }
+    }
+    for (Entry = Socket->Backlog.Flink; Entry != &Socket->Backlog; Entry = Entry->Flink)
+        LxUnixVisitHeld(CONTAINING_RECORD(Entry, LX_UNIX_SOCKET, BacklogLink), Visit, Reached);
+    LxUnixUnlock(Socket);
+}
+
+_Requires_lock_held_(LxUnixPassLock)
+static
+VOID
+LxUnixDiscardUnreachable(VOID)
+{
+    PLX_UNIX_SOCKET Socket;
+    PLIST_ENTRY Entry;
+    LIST_ENTRY List;
+
+    InitializeListHead(&List);
+    for (Entry = LxUnixPassed.Flink; Entry != &LxUnixPassed; Entry = Entry->Flink)
+    {
+        Socket = CONTAINING_RECORD(Entry, LX_UNIX_SOCKET, PassedLink);
+        Socket->Held = 0;
+        Socket->Unreachable = (Socket->File->RefCount == Socket->File->Passed);
+    }
+    for (Entry = LxUnixPassed.Flink; Entry != &LxUnixPassed; Entry = Entry->Flink)
+    {
+        Socket = CONTAINING_RECORD(Entry, LX_UNIX_SOCKET, PassedLink);
+        if (Socket->Unreachable)
+            LxUnixVisitHeld(Socket, LxUnixCountHeld, &List);
+    }
+    for (Entry = LxUnixPassed.Flink; Entry != &LxUnixPassed; Entry = Entry->Flink)
+    {
+        Socket = CONTAINING_RECORD(Entry, LX_UNIX_SOCKET, PassedLink);
+        if (Socket->Held != Socket->File->Passed)
+            LxUnixMarkReached(Socket, &List);
+    }
+    while (!IsListEmpty(&List))
+        LxUnixVisitHeld(CONTAINING_RECORD(RemoveHeadList(&List), LX_UNIX_SOCKET, ReachLink), LxUnixMarkReached, &List);
+
+    for (Entry = LxUnixPassed.Flink; Entry != &LxUnixPassed; Entry = Entry->Flink)
+    {
+        Socket = CONTAINING_RECORD(Entry, LX_UNIX_SOCKET, PassedLink);
+        if (Socket->Unreachable)
+            InsertTailList(&List, &Socket->ReachLink);
+    }
+    while (!IsListEmpty(&List))
+        LxUnixDiscardQueue(CONTAINING_RECORD(RemoveHeadList(&List), LX_UNIX_SOCKET, ReachLink));
+}
+
+VOID
+LxSocketSettle(VOID)
+{
+    ExAcquireFastMutex(&LxUnixPassLock);
+    LxUnixUnsettled = TRUE;
+    if (LxUnixSettling)
+    {
+        ExReleaseFastMutex(&LxUnixPassLock);
+        return;
+    }
+
+    LxUnixSettling = TRUE;
+    while (LxUnixUnsettled)
+    {
+        LxUnixUnsettled = FALSE;
+        LxUnixDiscardUnreachable();
+        while (!IsListEmpty(&LxUnixDiscarded))
+        {
+            PLX_UNIX_MSG Message = CONTAINING_RECORD(RemoveHeadList(&LxUnixDiscarded), LX_UNIX_MSG, Link);
+
+            ExReleaseFastMutex(&LxUnixPassLock);
+            LxUnixFreeMessage(Message);
+            ExAcquireFastMutex(&LxUnixPassLock);
+        }
+    }
+    LxUnixSettling = FALSE;
+    ExReleaseFastMutex(&LxUnixPassLock);
 }
 
 static
@@ -147,9 +419,8 @@ LxUnixDereference(
     if (InterlockedDecrement(&Socket->RefCount) != 0)
         return;
 
+    ASSERT(IsListEmpty(&Socket->RecvQueue));
     LxUnixUnlist(Socket);
-    while (!IsListEmpty(&Socket->RecvQueue))
-        LxUnixFreeMessage(CONTAINING_RECORD(RemoveHeadList(&Socket->RecvQueue), LX_UNIX_MSG, Link));
     if (Socket->Peer != NULL)
         LxUnixDereference(Socket->Peer);
     if (Socket->NetNs != NULL)
@@ -171,6 +442,8 @@ LxUnixCreate(
         return NULL;
     Socket->RefCount = 1;
     KeInitializeEvent(&Socket->Lock, SynchronizationEvent, TRUE);
+    KeInitializeEvent(&Socket->BindLock, SynchronizationEvent, TRUE);
+    KeInitializeEvent(&Socket->ReceiveLock, SynchronizationEvent, TRUE);
     Socket->Type = Type;
     InitializeListHead(&Socket->RecvQueue);
     InitializeListHead(&Socket->Backlog);
@@ -289,6 +562,24 @@ LxUnixDisconnect(
 
 static
 VOID
+LxUnixAbandon(
+    _In_ PLX_UNIX_SOCKET Socket)
+{
+    BOOLEAN Discarded;
+
+    LxUnixDisconnect(Socket);
+    LxPollWake(&Socket->Poll, LX_POLLOUT | LX_POLLWRNORM);
+    ExAcquireFastMutex(&LxUnixPassLock);
+    LxUnixDiscardQueue(Socket);
+    Discarded = !IsListEmpty(&LxUnixDiscarded);
+    ExReleaseFastMutex(&LxUnixPassLock);
+    if (Discarded)
+        LxSocketSettle();
+    LxUnixDereference(Socket);
+}
+
+static
+VOID
 LxUnixRelease(
     _In_ PLX_FILE File)
 {
@@ -304,13 +595,11 @@ LxUnixRelease(
 
         InitializeListHead(&Pending->BacklogLink);
         LxUnixUnlock(Socket);
-        LxUnixDisconnect(Pending);
-        LxUnixDereference(Pending);
+        LxUnixAbandon(Pending);
         LxUnixLock(Socket);
     }
     LxUnixUnlock(Socket);
-    LxUnixDisconnect(Socket);
-    LxUnixDereference(Socket);
+    LxUnixAbandon(Socket);
     File->Object = NULL;
 }
 
@@ -452,6 +741,7 @@ LxUnixFileCreate(
     if (File == NULL)
         return NULL;
     File->Object = Socket;
+    Socket->File = File;
     File->Ino = Socket->Ino;
     File->Path = LxStrPrintf("socket:[%llu]", Socket->Ino);
     return File;
@@ -549,9 +839,40 @@ LxSocketFromFd(
 
 LONG64
 LxSocketTimeout(
-    _In_ PLX_TIMEVAL Timeval)
+    _In_ PLX_TIMEVAL Timeval,
+    _Out_ PLONG64 Timeout)
 {
-    return (Timeval->Seconds >= LX_KTIME_SEC_MAX) ? 0 : LxTimevalTo100ns(Timeval);
+    if ((Timeval->Microseconds < 0) || (Timeval->Microseconds >= 1000000))
+        return -LX_EDOM;
+    if (Timeval->Seconds < 0)
+        *Timeout = LX_SOCKET_NO_WAIT;
+    else
+        *Timeout = (Timeval->Seconds >= LX_KTIME_SEC_MAX) ? 0 : LxTimevalTo100ns(Timeval);
+    return 0;
+}
+
+LONG64
+LxSocketDeadline(
+    _In_ LONG64 Timeout)
+{
+    return (Timeout == 0) ? LX_SOCKET_NO_DEADLINE : (LONG64)KeQueryInterruptTime() + Timeout;
+}
+
+LONG64
+LxSocketWaitHead(
+    _In_ PLX_POLL_HEAD Head,
+    _In_ BOOLEAN (*Ready)(_In_ PVOID Context),
+    _In_ PVOID Context,
+    _In_ LONG64 Deadline)
+{
+    LARGE_INTEGER Timeout;
+
+    if (Deadline == LX_SOCKET_NO_DEADLINE)
+        return LxWaitHead(Head, Ready, Context, NULL);
+    Timeout.QuadPart = (LONG64)KeQueryInterruptTime() - Deadline;
+    if (Timeout.QuadPart >= 0)
+        return -LX_EAGAIN;
+    return LxWaitHead(Head, Ready, Context, &Timeout);
 }
 
 LX_SYSCALL(LxSysSocket)
@@ -950,11 +1271,9 @@ LX_SYSCALL(LxSysBind)
     Result = LxUnixParseAddress(Call->Args[1], (ULONG)Call->Args[2], &Address);
     if (Result == 0)
     {
-        LxUnixLock(Socket);
-        Result = (Socket->Bound) ? -LX_EINVAL : 0;
-        LxUnixUnlock(Socket);
-        if (Result == 0)
-            Result = LxUnixBindAddress(Call->Process, Socket, &Address);
+        KeWaitForSingleObject(&Socket->BindLock, Executive, KernelMode, FALSE, NULL);
+        Result = LxUnixBindAddress(Call->Process, Socket, &Address);
+        KeSetEvent(&Socket->BindLock, IO_NO_INCREMENT, FALSE);
     }
     LxFileDereference(File);
     return Result;
@@ -1029,6 +1348,7 @@ LxUnixConnectStream(
     _In_ PLX_UNIX_SOCKET Socket,
     _In_ PLX_UNIX_SOCKET Listener)
 {
+    LONG64 Deadline = LxSocketDeadline(Socket->SendTimeout);
     PLX_UNIX_SOCKET Server;
     LONG64 Result;
 
@@ -1045,8 +1365,8 @@ LxUnixConnectStream(
         LxUnixUnlock(Listener);
         if (File->Flags & LX_O_NONBLOCK)
             return -LX_EAGAIN;
-        Result = LxWaitHead(&Listener->Poll, LxUnixBacklogReady, Listener, NULL);
-        if (Result == -LX_EINTR)
+        Result = LxSocketWaitHead(&Listener->Poll, LxUnixBacklogReady, Listener, Deadline);
+        if (Result != 0)
             return Result;
     }
 
@@ -1210,7 +1530,7 @@ LxUnixAccept(
 {
     PLX_UNIX_SOCKET Listener, Server = NULL;
     PLX_FILE File, NewFile;
-    LONG64 Result;
+    LONG64 Result, Deadline;
     LONG Fd;
 
     if (Flags & ~(LX_SOCK_NONBLOCK | LX_SOCK_CLOEXEC))
@@ -1224,6 +1544,7 @@ LxUnixAccept(
         return (Listener->Type == LX_SOCK_DGRAM) ? -LX_EOPNOTSUPP : -LX_EINVAL;
     }
 
+    Deadline = LxSocketDeadline(Listener->RecvTimeout);
     for (;;)
     {
         LxUnixLock(Listener);
@@ -1241,8 +1562,8 @@ LxUnixAccept(
             LxFileDereference(File);
             return -LX_EAGAIN;
         }
-        Result = LxWaitHead(&Listener->Poll, LxUnixAcceptReady, Listener, NULL);
-        if (Result == -LX_EINTR)
+        Result = LxSocketWaitHead(&Listener->Poll, LxUnixAcceptReady, Listener, Deadline);
+        if (Result != 0)
         {
             LxFileDereference(File);
             return Result;
@@ -1253,8 +1574,7 @@ LxUnixAccept(
     NewFile = LxUnixFileCreate(Server, Flags);
     if (NewFile == NULL)
     {
-        LxUnixDisconnect(Server);
-        LxUnixDereference(Server);
+        LxUnixAbandon(Server);
         LxFileDereference(File);
         return -LX_ENOMEM;
     }
@@ -1732,12 +2052,14 @@ LxUnixSendInternal(
     do
     {
         ULONG Chunk = (Socket->Type == LX_SOCK_STREAM) ? (ULONG)min(Total - Sent, LX_UNIX_STREAM_CHUNK) : (ULONG)Total;
+        LONG64 Deadline = LxSocketDeadline(Socket->SendTimeout);
+        BOOLEAN Dead, Passes = FALSE, Alone = FALSE;
         PLX_UNIX_MSG Message;
         LX_UNIX_SPACE Space;
 
         for (;;)
         {
-            BOOLEAN Ready, Dead;
+            BOOLEAN Ready;
 
             LxUnixLock(Target);
             Dead = Target->Closed || Target->ShutRead;
@@ -1761,8 +2083,8 @@ LxUnixSendInternal(
             }
             Space.Target = Target;
             Space.Needed = Chunk;
-            Result = LxWaitHead(&Target->Poll, LxUnixSpaceReady, &Space, NULL);
-            if (Result == -LX_EINTR)
+            Result = LxSocketWaitHead(&Target->Poll, LxUnixSpaceReady, &Space, Deadline);
+            if (Result != 0)
                 goto Exit;
         }
 
@@ -1790,12 +2112,33 @@ LxUnixSendInternal(
             FdCount = 0;
         }
 
+        Passes = Message->FdCount != 0;
+        if (Passes)
+        {
+            ExAcquireFastMutex(&LxUnixPassLock);
+            Result = LxUnixPassFiles(Process, Message, &Alone);
+        }
         LxUnixLock(Target);
-        InsertTailList(&Target->RecvQueue, &Message->Link);
-        Target->RecvBytes += Chunk;
-        Target->RecvCount++;
+        Dead = Target->Closed;
+        if (!Dead && (Result == 0))
+        {
+            InsertTailList(&Target->RecvQueue, &Message->Link);
+            Target->RecvBytes += Chunk;
+            Target->RecvCount++;
+        }
         LxUnixUnlock(Target);
+        if (Passes)
+            ExReleaseFastMutex(&LxUnixPassLock);
+        if (Dead || (Result != 0))
+        {
+            LxUnixFreeMessage(Message);
+            if (Dead)
+                Result = (Socket->Type == LX_SOCK_DGRAM) ? -LX_ECONNREFUSED : -LX_EPIPE;
+            goto Exit;
+        }
         LxPollWake(&Target->Poll, LX_POLLIN | LX_POLLRDNORM);
+        if (Alone)
+            LxSocketSettle();
 
         Sent += Chunk;
     } while (Sent < Total);
@@ -1901,6 +2244,7 @@ LxUnixDeliverControl(
         {
             ULONG Installed = 0;
 
+            ExAcquireFastMutex(&LxUnixPassLock);
             for (Index = 0; Index < Fit; Index++)
             {
                 LONG Fd = LxFdInstall(Process, Message->Fds[Index], 0,
@@ -1913,8 +2257,10 @@ LxUnixDeliverControl(
                 }
                 Values[Installed++] = Fd;
             }
+            ExReleaseFastMutex(&LxUnixPassLock);
             if (Installed != 0)
             {
+                Values[Installed] = 0;
                 Cmsg->Length = sizeof(LX_CMSGHDR) + Installed * sizeof(LONG);
                 Cmsg->Level = LX_SOL_SOCKET;
                 Cmsg->Type = LX_SCM_RIGHTS;
@@ -1971,8 +2317,7 @@ LxUnixRecvInternal(
     PLX_IOVEC Vectors;
     ULONG64 Total, Done = 0;
     ULONG OutFlags = 0;
-    LONG64 Result;
-    LARGE_INTEGER Timeout;
+    LONG64 Result, Deadline;
 
     Result = LxSocketGatherIov(Header, KernelIov, &Vectors, &Total);
     if (Result != 0)
@@ -1984,6 +2329,8 @@ LxUnixRecvInternal(
         return -LX_ENOTCONN;
     }
 
+    Deadline = LxSocketDeadline(Socket->RecvTimeout);
+    KeWaitForSingleObject(&Socket->ReceiveLock, Executive, KernelMode, FALSE, NULL);
     for (;;)
     {
         PLX_UNIX_MSG Message = NULL, Consumed = NULL;
@@ -2004,27 +2351,18 @@ LxUnixRecvInternal(
                     LxUnixUnlock(Socket);
                     break;
                 }
+                LxUnixUnlock(Socket);
                 Result = LxSocketCopyOut(Vectors, Header->IovLength, Done, Message->Data + Message->Offset, Chunk);
                 if (Result != 0)
-                {
-                    LxUnixUnlock(Socket);
                     break;
-                }
                 if (Done == 0)
                 {
-                    LxUnixUnlock(Socket);
                     ControlDelivered = TRUE;
                     Result = LxUnixDeliverControl(Process, Socket, Message, Header, Flags, &OutFlags);
-                    LxUnixLock(Socket);
                     if (!Peek)
-                    {
-                        ULONG Index;
-
-                        for (Index = 0; Index < Message->FdCount; Index++)
-                            LxFileDereference(Message->Fds[Index]);
-                        Message->FdCount = 0;
-                    }
+                        LxUnixReleaseFiles(Message);
                 }
+                LxUnixLock(Socket);
                 Done += Chunk;
                 if (!Peek)
                 {
@@ -2103,18 +2441,20 @@ LxUnixRecvInternal(
         }
         LxUnixUnlock(Socket);
 
-        if (Eof || (Done != 0))
+        if (Eof || ((Done != 0) && !(Options & LX_MSG_WAITALL)))
             break;
         if (NonBlock)
         {
             Result = -LX_EAGAIN;
             break;
         }
-        Timeout.QuadPart = -Socket->RecvTimeout;
-        Result = LxWaitHead(&Socket->Poll, LxUnixRecvReady, Socket, (Socket->RecvTimeout != 0) ? &Timeout : NULL);
+        KeSetEvent(&Socket->ReceiveLock, IO_NO_INCREMENT, FALSE);
+        Result = LxSocketWaitHead(&Socket->Poll, LxUnixRecvReady, Socket, Deadline);
+        KeWaitForSingleObject(&Socket->ReceiveLock, Executive, KernelMode, FALSE, NULL);
         if (Result != 0)
             break;
     }
+    KeSetEvent(&Socket->ReceiveLock, IO_NO_INCREMENT, FALSE);
 
     LxFree(Vectors);
     Header->Flags = OutFlags;
@@ -2452,9 +2792,9 @@ LX_SYSCALL(LxSysSetsockopt)
             if (Result != 0)
                 break;
             if ((Name == LX_SO_RCVTIMEO_OLD) || (Name == LX_SO_RCVTIMEO_NEW))
-                Socket->RecvTimeout = LxSocketTimeout(&Timeval);
+                Result = LxSocketTimeout(&Timeval, &Socket->RecvTimeout);
             else
-                Socket->SendTimeout = LxSocketTimeout(&Timeval);
+                Result = LxSocketTimeout(&Timeval, &Socket->SendTimeout);
             break;
         }
 
@@ -2627,6 +2967,7 @@ LxSocketInitialize(VOID)
 {
     ExInitializeFastMutex(&LxUnixBindLock);
     ExInitializeFastMutex(&LxUnixAllLock);
+    ExInitializeFastMutex(&LxUnixPassLock);
 }
 
 #define LX_TCP_ESTABLISHED  1

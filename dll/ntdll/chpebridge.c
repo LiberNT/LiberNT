@@ -17,6 +17,7 @@
 #include <ndk/dbgkfuncs.h>
 #include <ndk/pofuncs.h>
 #include <libernt/subsys/csr/csr.h>
+#include <libernt/subsys/sm/smmsg.h>
 #include <delayloadhandler.h>
 #include <evntprov.h>
 #include <math.h>
@@ -1070,7 +1071,7 @@ ChpeNtAlertThreadByThreadId(HANDLE ThreadId)
 NTSTATUS NTAPI
 ChpeNtClose(HANDLE Handle)
 {
-    return NtClose(Handle);
+    return ZwClose(Handle);
 }
 
 NTSTATUS NTAPI
@@ -2034,10 +2035,13 @@ ChpeNtGetContextThread(HANDLE ThreadHandle, PCONTEXT ContextRecord)
     NTSTATUS Status;
 
     RtlZeroMemory(&ArmContext, sizeof(ArmContext));
-    ArmContext.ContextFlags = ChpepContextFlagsX64ToArm64(ContextRecord->ContextFlags);
+    ArmContext.ContextFlags = ChpepContextFlagsX64ToArm64(ContextRecord->ContextFlags) | (ContextRecord->ContextFlags & CONTEXT_EXCEPTION_REQUEST);
     Status = NtGetContextThread(ThreadHandle, (PCONTEXT)&ArmContext);
     if (NT_SUCCESS(Status))
+    {
         ChpepContextArm64ToX64((PARM64EC_NT_CONTEXT)ContextRecord, &ArmContext);
+        ContextRecord->ContextFlags |= ArmContext.ContextFlags & (CONTEXT_EXCEPTION_ACTIVE | CONTEXT_SERVICE_ACTIVE | CONTEXT_EXCEPTION_REQUEST | CONTEXT_EXCEPTION_REPORTING);
+    }
     return Status;
 }
 
@@ -2140,8 +2144,15 @@ ChpeNtMapViewOfSectionEx(HANDLE SectionHandle, HANDLE ProcessHandle, PVOID *Base
 NTSTATUS NTAPI
 ChpeNtOpenFile(PHANDLE FileHandle, ACCESS_MASK DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes, PIO_STATUS_BLOCK IoStatusBlock, ULONG ShareAccess, ULONG OpenOptions)
 {
-    return NtOpenFile(FileHandle, DesiredAccess, ObjectAttributes, IoStatusBlock, ShareAccess, OpenOptions);
+    return ZwOpenFile(FileHandle, DesiredAccess, ObjectAttributes, IoStatusBlock, ShareAccess, OpenOptions);
 }
+
+NTSTATUS NTAPI
+ChpeNtQueryAttributesFile(POBJECT_ATTRIBUTES ObjectAttributes, PFILE_BASIC_INFORMATION FileInformation)
+{
+    return ZwQueryAttributesFile(ObjectAttributes, FileInformation);
+}
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeNtQueryAttributesFile), __typeof__(&NtQueryAttributesFile)), "NtQueryAttributesFile bridge signature mismatch");
 
 NTSTATUS NTAPI
 ChpeNtProtectVirtualMemory(HANDLE ProcessHandle, PVOID *BaseAddress, PSIZE_T RegionSize, ULONG NewProtect, PULONG OldProtect)
@@ -2817,6 +2828,35 @@ ChpeRtlVirtualUnwind(ULONG HandlerType, ULONG_PTR ImageBase, ULONG_PTR ControlPc
     return Handler;
 }
 
+NTSTATUS NTAPI
+ChpeRtlVirtualUnwind2(ULONG HandlerType, ULONG_PTR ImageBase, ULONG_PTR ControlPc, PRUNTIME_FUNCTION FunctionEntry, PCONTEXT ContextRecord, PBOOLEAN MachineFrameUnwound, PVOID *HandlerData, PULONG_PTR EstablisherFrame, PKNONVOLATILE_CONTEXT_POINTERS ContextPointers, PULONG_PTR LowLimit, PULONG_PTR HighLimit, PEXCEPTION_ROUTINE *HandlerRoutine, ULONG UnwindFlags)
+{
+    PEXCEPTION_ROUTINE Handler;
+    PVOID LocalHandlerData = NULL;
+    ULONG_PTR LocalEstablisherFrame = 0;
+
+    if (FunctionEntry == NULL || ContextRecord == NULL || UnwindFlags != 0)
+        return STATUS_INVALID_PARAMETER;
+
+    Handler = ChpeRtlVirtualUnwind(HandlerType, ImageBase, ControlPc, FunctionEntry, ContextRecord, &LocalHandlerData, &LocalEstablisherFrame, ContextPointers);
+
+    if (MachineFrameUnwound != NULL)
+        *MachineFrameUnwound = FALSE;
+    if (HandlerData != NULL && Handler != NULL)
+        *HandlerData = LocalHandlerData;
+    if (EstablisherFrame != NULL)
+        *EstablisherFrame = LocalEstablisherFrame;
+    if (LowLimit != NULL)
+        *LowLimit = (ULONG_PTR)NtCurrentTeb()->NtTib.StackLimit;
+    if (HighLimit != NULL)
+        *HighLimit = (ULONG_PTR)NtCurrentTeb()->NtTib.StackBase;
+    if (HandlerRoutine != NULL)
+        *HandlerRoutine = Handler;
+
+    return STATUS_SUCCESS;
+}
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeRtlVirtualUnwind2), __typeof__(&RtlVirtualUnwind2)), "RtlVirtualUnwind2 bridge signature mismatch");
+
 VOID NTAPI
 ChpeRtlUnwindEx(PVOID TargetFrame, PVOID TargetIp, PEXCEPTION_RECORD ExceptionRecord, PVOID ReturnValue, PCONTEXT ContextRecord, PUNWIND_HISTORY_TABLE HistoryTable)
 {
@@ -3036,6 +3076,89 @@ NTSTATUS NTAPI
 ChpeRtlRunOnceExecuteOnce(PRTL_RUN_ONCE RunOnce, PRTL_RUN_ONCE_INIT_FN InitFn, PVOID Parameter, PVOID *Context)
 {
     return RtlRunOnceExecuteOnce(RunOnce, InitFn, Parameter, Context);
+}
+
+NTSTATUS CDECL
+ChpeRtlInitializeSidEx(PSID Sid, PSID_IDENTIFIER_AUTHORITY IdentifierAuthority, UCHAR SubAuthorityCount, ...)
+{
+    va_list Arguments;
+    NTSTATUS Status;
+    ULONG Index;
+
+    Status = RtlInitializeSid(Sid, IdentifierAuthority, SubAuthorityCount);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+#ifdef __clang__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wvarargs"
+#endif
+    va_start(Arguments, SubAuthorityCount);
+#ifdef __clang__
+#pragma clang diagnostic pop
+#endif
+    for (Index = 0; Index < SubAuthorityCount; Index++)
+        *RtlSubAuthoritySid(Sid, Index) = va_arg(Arguments, ULONG);
+    va_end(Arguments);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI RtlConnectToSm(PUNICODE_STRING SbApiPortName, HANDLE SbApiPort, ULONG ImageType, PHANDLE SmApiPort);
+NTSTATUS NTAPI RtlSendMsgToSm(HANDLE SmApiPort, PSM_API_MSG SmApiMsg);
+
+NTSTATUS NTAPI
+ChpeRtlConnectToSm(PUNICODE_STRING SbApiPortName, HANDLE SbApiPort, ULONG ImageType, PHANDLE SmApiPort)
+{
+    return RtlConnectToSm(SbApiPortName, SbApiPort, ImageType, SmApiPort);
+}
+
+NTSTATUS NTAPI
+ChpeRtlSendMsgToSm(HANDLE SmApiPort, PSM_API_MSG SmApiMsg)
+{
+    return RtlSendMsgToSm(SmApiPort, SmApiMsg);
+}
+
+#define CHPE_USER_PFN_DEFWINDOWPROC 4
+#define CHPE_USER_PFN_DIALOGWNDPROC 10
+
+/* The procedures belong to ARM64EC user32, which native code cannot call through a checked pointer. */
+static LRESULT
+ChpepCallUserProcedure(BOOLEAN Unicode, ULONG Index, HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    const VOID *ClientA;
+    const VOID *ClientW;
+    const VOID *ClientWorker;
+    WNDPROC Procedure;
+
+    if (!NT_SUCCESS(RtlRetrieveNtUserPfn(&ClientA, &ClientW, &ClientWorker)))
+        return 0;
+
+    Procedure = (WNDPROC)(ULONG_PTR)((const ULONG64 *)(Unicode ? ClientW : ClientA))[Index];
+    return Procedure ? Procedure(Window, Message, wParam, lParam) : 0;
+}
+
+LRESULT NTAPI
+ChpeNtdllDefWindowProc_A(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    return ChpepCallUserProcedure(FALSE, CHPE_USER_PFN_DEFWINDOWPROC, Window, Message, wParam, lParam);
+}
+
+LRESULT NTAPI
+ChpeNtdllDefWindowProc_W(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    return ChpepCallUserProcedure(TRUE, CHPE_USER_PFN_DEFWINDOWPROC, Window, Message, wParam, lParam);
+}
+
+LRESULT NTAPI
+ChpeNtdllDialogWndProc_A(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    return ChpepCallUserProcedure(FALSE, CHPE_USER_PFN_DIALOGWNDPROC, Window, Message, wParam, lParam);
+}
+
+LRESULT NTAPI
+ChpeNtdllDialogWndProc_W(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    return ChpepCallUserProcedure(TRUE, CHPE_USER_PFN_DIALOGWNDPROC, Window, Message, wParam, lParam);
 }
 
 NTSTATUS NTAPI
@@ -3484,6 +3607,7 @@ CHPE_AUTO_NATIVE_ALIAS(MapViewOfSection)
 CHPE_AUTO_NATIVE_ALIAS(NotifyChangeKey)
 CHPE_AUTO_NATIVE_ALIAS(NotifyChangeMultipleKeys)
 CHPE_AUTO_NATIVE_ALIAS(OpenFile)
+CHPE_AUTO_NATIVE_ALIAS(QueryAttributesFile)
 CHPE_AUTO_NATIVE_ALIAS(ProtectVirtualMemory)
 CHPE_AUTO_NATIVE_ALIAS(QueryDirectoryFile)
 CHPE_AUTO_NATIVE_ALIAS(QueryInformationFile)
@@ -3524,86 +3648,6 @@ CHPE_AUTO_NATIVE_ALIAS(SetTimer)
 
 #include "chpebridge_generated.inc"
 
-ULONG NTAPI ChpeRtlReleaseMemoryStream(struct IStream *This);
-
-static struct IStreamVtbl ChpeRtlMemoryStreamVtbl =
-{
-    ChpeAutoRtlQueryInterfaceMemoryStream,
-    ChpeAutoRtlAddRefMemoryStream,
-    ChpeRtlReleaseMemoryStream,
-    ChpeAutoRtlReadMemoryStream,
-    ChpeAutoRtlWriteMemoryStream,
-    ChpeAutoRtlSeekMemoryStream,
-    ChpeAutoRtlSetMemoryStreamSize,
-    ChpeAutoRtlCopyMemoryStreamTo,
-    ChpeAutoRtlCommitMemoryStream,
-    ChpeAutoRtlRevertMemoryStream,
-    ChpeAutoRtlLockMemoryStreamRegion,
-    ChpeAutoRtlUnlockMemoryStreamRegion,
-    ChpeAutoRtlStatMemoryStream,
-    ChpeAutoRtlCloneMemoryStream,
-};
-
-static struct IStreamVtbl ChpeRtlOutOfProcessMemoryStreamVtbl =
-{
-    ChpeAutoRtlQueryInterfaceMemoryStream,
-    ChpeAutoRtlAddRefMemoryStream,
-    ChpeRtlReleaseMemoryStream,
-    ChpeAutoRtlReadOutOfProcessMemoryStream,
-    ChpeAutoRtlWriteMemoryStream,
-    ChpeAutoRtlSeekMemoryStream,
-    ChpeAutoRtlSetMemoryStreamSize,
-    ChpeAutoRtlCopyMemoryStreamTo,
-    ChpeAutoRtlCommitMemoryStream,
-    ChpeAutoRtlRevertMemoryStream,
-    ChpeAutoRtlLockMemoryStreamRegion,
-    ChpeAutoRtlUnlockMemoryStreamRegion,
-    ChpeAutoRtlStatMemoryStream,
-    ChpeAutoRtlCloneMemoryStream,
-};
-
-VOID NTAPI
-ChpeRtlInitMemoryStream(PRTL_MEMORY_STREAM Stream)
-{
-    RtlInitMemoryStream(Stream);
-    Stream->Vtbl = &ChpeRtlMemoryStreamVtbl;
-}
-
-VOID NTAPI
-ChpeRtlInitOutOfProcessMemoryStream(PRTL_MEMORY_STREAM Stream)
-{
-    static PVOID FinalRelease;
-    ANSI_STRING Name = RTL_CONSTANT_STRING("RtlFinalReleaseOutOfProcessMemoryStream");
-    PVOID BridgeBase = NULL;
-    PVOID Export = NULL;
-
-    RtlInitOutOfProcessMemoryStream(Stream);
-    Stream->Vtbl = &ChpeRtlOutOfProcessMemoryStreamVtbl;
-
-    if (FinalRelease == NULL &&
-        NT_SUCCESS(LdrGetDllHandle(NULL, NULL, (PUNICODE_STRING)&ChpeBridgeNtdllName, &BridgeBase)) &&
-        NT_SUCCESS(LdrGetProcedureAddress(BridgeBase, &Name, 0, &Export)))
-    {
-        FinalRelease = Export;
-    }
-
-    Stream->FinalRelease = FinalRelease ? (PRTL_MEMORY_STREAM_FINAL_RELEASE_ROUTINE)FinalRelease :
-                                          ChpeAutoRtlFinalReleaseOutOfProcessMemoryStream;
-}
-
-ULONG NTAPI
-ChpeRtlReleaseMemoryStream(struct IStream *This)
-{
-    PRTL_MEMORY_STREAM Stream = CONTAINING_RECORD(This, RTL_MEMORY_STREAM, Vtbl);
-    LONG Result;
-
-    Result = InterlockedDecrement(&Stream->RefCount);
-    if (Result == 0 && Stream->FinalRelease)
-        Stream->FinalRelease(Stream);
-
-    return Result;
-}
-
 #define CHPE_PARAMS_0 VOID
 #define CHPE_PARAMS_1 ULONG_PTR a0
 #define CHPE_PARAMS_2 CHPE_PARAMS_1, ULONG_PTR a1
@@ -3631,7 +3675,14 @@ ChpeRtlReleaseMemoryStream(struct IStream *This)
         __asm__("b \"#Nt" #name "\""); \
     }
 #define SVC_WRAP_(name, argcount) SVC_(name, argcount)
+/* The native Nt entry of these calls goes back to the patched code */
+#define SVC_PATCHABLE_(name, argcount) \
+    __attribute__((naked)) NTSTATUS NTAPI ChpeSyscall##name(CHPE_PARAMS(argcount)) \
+    { \
+        __asm__("b \"#Zw" #name "\""); \
+    }
 #include <sysfuncs.h>
+#undef SVC_PATCHABLE_
 #undef SVC_WRAP_
 #undef SVC_
 

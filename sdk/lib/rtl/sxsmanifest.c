@@ -633,7 +633,7 @@ SxmParseVersion(
     _In_ const SXM_STRING *String,
     _Out_writes_(4) USHORT *Version)
 {
-    ULONG i, Part = 0, Value = 0, Digits = 0;
+    ULONG i, Part = 0, Value = 0;
 
     for (i = 0; i <= String->Length; i++)
     {
@@ -642,16 +642,14 @@ SxmParseVersion(
             Value = Value * 10 + (String->Buffer[i] - L'0');
             if (Value > 0xFFFF)
                 return FALSE;
-            Digits++;
             continue;
         }
         if (i != String->Length && String->Buffer[i] != L'.')
             return FALSE;
-        if (!Digits || Part >= 4)
+        if (Part >= 4)
             return FALSE;
         Version[Part++] = (USHORT)Value;
         Value = 0;
-        Digits = 0;
     }
     return Part == 4;
 }
@@ -832,10 +830,9 @@ SxmIsValidValue(
 
 static
 BOOLEAN
-SxmIsXmlChar(_In_ ULONG Char)
+SxmIsReferenceChar(_In_ ULONG Char)
 {
-    return Char == 0x9 || Char == 0xA || Char == 0xD || (Char >= 0x20 && Char <= 0xD7FF) ||
-           (Char >= 0xE000 && Char <= 0xFFFD) || (Char >= 0x10000 && Char <= 0x10FFFF);
+    return Char >= 0x1 && Char <= 0xFFEF;
 }
 
 static
@@ -866,7 +863,7 @@ SxmValidReferences(
 
             Name.Buffer += Hex ? 2 : 1;
             Name.Length -= Hex ? 2 : 1;
-            if (!SxmIsNumber(&Name, Hex, &Value) || !SxmIsXmlChar(Value))
+            if (!SxmIsNumber(&Name, Hex, &Value) || !SxmIsReferenceChar(Value))
                 return FALSE;
         }
         else if (!SxmInList(&Name, Entities, FALSE))

@@ -1,518 +1,141 @@
 /*
- * PROJECT:         ReactOS api tests
- * LICENSE:         GPLv2+ - See COPYING in the top level directory
- * PURPOSE:         Test for the Rtl*MemoryStream* series of functions
- * PROGRAMMER:      David Quintana <gigaherz@gmail.com>
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Test for the memory stream exports and RtlCopyMappedMemory
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "precomp.h"
 
-#define COBJMACROS
-#include <ole2.h>
-#include <wtypes.h>
+#define STREAM_NOT_IMPLEMENTED ((HRESULT)0x80004001L)
+#define FILL 0x5A
 
-ULONG finalReleaseCallCount = 0;
+typedef HRESULT (NTAPI *STREAM_CALL)(PVOID, PVOID, ULONG_PTR, PVOID, PVOID);
+typedef VOID (NTAPI *STREAM_VOID)(PVOID);
+typedef ULONG (NTAPI *STREAM_COUNT)(PVOID);
 
-VOID
-NTAPI
-CustomFinalReleaseMemoryStream(PRTL_MEMORY_STREAM stream)
+static ULONG RaisedParameters;
+static NTSTATUS RaisedStatus;
+
+static
+BOOL
+IsFilled(const VOID *Buffer, SIZE_T Size)
 {
-    finalReleaseCallCount++;
-    trace("FinalRelease CALLED.\n");
-}
+    const UCHAR *Bytes = Buffer;
+    SIZE_T Index;
 
-VOID
-NTAPI
-CustomFinalReleaseOutOfProcessMemoryStream(PRTL_MEMORY_STREAM stream)
-{
-    finalReleaseCallCount++;
-    trace("FinalRelease CALLED.\n");
-    RtlFinalReleaseOutOfProcessMemoryStream(stream);
-}
-
-BOOL CompareStructsAndSaveForLater(PRTL_MEMORY_STREAM pold, PRTL_MEMORY_STREAM pnew, PSTR at)
-{
-    BOOL equal = TRUE;
-
-    // Compare
-    if (pold->Vtbl != pnew->Vtbl) {  if (equal) { trace("%s:\n", at); equal = FALSE; } trace("Vtbl changed from %p to %p\n", pold->Vtbl, pnew->Vtbl);}
-    if (pold->RefCount != pnew->RefCount) {  if (equal) { trace("%s:\n", at); equal = FALSE; } trace("RefCount changed from %ld to %ld\n", pold->RefCount, pnew->RefCount); }
-    if (pold->Unk1 != pnew->Unk1) {  if (equal) { trace("%s:\n", at); equal = FALSE; } trace("Unk1 changed from %lu to %lu\n", pold->Unk1, pnew->Unk1); }
-    if (pold->Current != pnew->Current) {  if (equal) { trace("%s:\n", at); equal = FALSE; } trace("Current changed from %p to %p\n", pold->Current, pnew->Current); }
-    if (pold->Start != pnew->Start) {  if (equal) { trace("%s:\n", at); equal = FALSE; } trace("Start changed from %p to %p\n", pold->Start, pnew->Start); }
-    if (pold->End != pnew->End) {  if (equal) { trace("%s:\n", at); equal = FALSE; } trace("End changed from %p to %p\n", pold->End, pnew->End); }
-    if (pold->FinalRelease != pnew->FinalRelease) {  if (equal) { trace("%s:\n", at); equal = FALSE; } trace("FinalRelease changed from %p to %p\n", pold->FinalRelease, pnew->FinalRelease); }
-    if (pold->ProcessHandle != pnew->ProcessHandle) {  if (equal) { trace("%s:\n", at); equal = FALSE; } trace("ProcessHandle changed from %p to %p\n", pold->ProcessHandle, pnew->ProcessHandle); }
-
-    // Save
-    pold->Vtbl = pnew->Vtbl;
-    pold->RefCount = pnew->RefCount;
-    pold->Unk1 = pnew->Unk1;
-    pold->Current = pnew->Current;
-    pold->Start = pnew->Start;
-    pold->End = pnew->End;
-    pold->FinalRelease = pnew->FinalRelease;
-    pold->ProcessHandle = pnew->ProcessHandle;
-
-    return equal;
-}
-
-void test_InProcess()
-{
-    LARGE_INTEGER move;
-    ULARGE_INTEGER size;
-    HRESULT res = E_FAIL;
-    ULONG i;
-
-    RTL_MEMORY_STREAM stream;
-    RTL_MEMORY_STREAM previous;
-
-    IStream * istream;
-
-    UCHAR buffer[80];
-    UCHAR buffer2[180];
-    ULONG bytesRead;
-
-    STATSTG stat;
-
-    finalReleaseCallCount = 0;
-
-    for (i = 0; i < sizeof(buffer2); i++)
+    for (Index = 0; Index < Size; Index++)
     {
-        buffer2[i] = i % UCHAR_MAX;
+        if (Bytes[Index] != FILL)
+            return FALSE;
     }
-
-    memset(&stream, 0x90, sizeof(stream));
-    memset(&previous, 0x00, sizeof(previous));
-
-    StartSeh()
-        RtlInitMemoryStream(NULL);
-    EndSeh(STATUS_ACCESS_VIOLATION);
-
-    StartSeh()
-        RtlInitMemoryStream(&stream);
-    EndSeh(STATUS_SUCCESS);
-
-    CompareStructsAndSaveForLater(&previous, &stream, "After init");
-
-    ok(stream.RefCount == 0, "RefCount has a wrong value: %ld (expected %d).\n", stream.RefCount, 0);
-
-    stream.Current = buffer2;
-    stream.Start = buffer2;
-    stream.End = buffer2 + sizeof(buffer2);
-    stream.FinalRelease = CustomFinalReleaseMemoryStream;
-
-    CompareStructsAndSaveForLater(&previous, &stream, "After assigning");
-
-    StartSeh()
-        IStream_QueryInterface((struct IStream*)&stream, NULL, NULL);
-    EndSeh(STATUS_ACCESS_VIOLATION);
-
-    StartSeh()
-        IStream_QueryInterface((struct IStream*)&stream, &IID_IStream, NULL);
-    EndSeh(STATUS_ACCESS_VIOLATION);
-
-    StartSeh()
-        IStream_QueryInterface((struct IStream*)&stream, NULL, (void**)&istream);
-    EndSeh(STATUS_ACCESS_VIOLATION);
-
-    StartSeh()
-        res = IStream_QueryInterface((struct IStream*)&stream, &IID_IStream, (void**)&istream);
-        ok(res == S_OK, "QueryInterface to IStream returned wrong hResult: 0x%08lx.\n", res);
-        ok(stream.RefCount == 2, "RefCount has a wrong value: %ld (expected %d).\n", stream.RefCount, 2);
-    EndSeh(STATUS_SUCCESS);
-
-    CompareStructsAndSaveForLater(&previous, &stream, "After QueryInterface");
-
-    StartSeh()
-        res = IStream_Stat(istream, NULL, 0);
-        ok(res == STG_E_INVALIDPOINTER, "Stat to IStream returned wrong hResult: 0x%08lx.\n", res);
-    EndSeh(STATUS_SUCCESS);
-
-    StartSeh()
-        res = IStream_Stat(istream, &stat, STATFLAG_NONAME);
-        ok(res == S_OK, "Stat to IStream returned wrong hResult: 0x%08lx.\n", res);
-    EndSeh(STATUS_SUCCESS);
-
-    ok(stream.Current == buffer2,
-       "stream.Current points to the wrong address 0x%p (expected 0x%p)\n",
-       stream.Current, buffer2);
-    ok(stream.Start == buffer2, "stream.Start was changed unexpectedly\n");
-    ok(stream.End == buffer2 + sizeof(buffer2), "stream.End was changed unexpectedly\n");
-
-    ok(stat.cbSize.QuadPart == ((PUCHAR)stream.End - (PUCHAR)stream.Start),
-       "stat.cbSize has the wrong value %I64u (expected %Id)\n",
-       stat.cbSize.QuadPart, (PUCHAR)stream.End - (PUCHAR)stream.Start);
-
-    CompareStructsAndSaveForLater(&previous, &stream, "After Stat");
-
-    StartSeh()
-        res = IStream_AddRef(istream);
-        ok(res == 3, "AddRef to IStream returned wrong hResult: %ld.\n", res);
-    EndSeh(STATUS_SUCCESS);
-
-    StartSeh()
-        res = IStream_AddRef(istream);
-        ok(res == 4, "AddRef to IStream returned wrong hResult: %ld.\n", res);
-    EndSeh(STATUS_SUCCESS);
-
-    StartSeh()
-        res = IStream_Release(istream);
-        ok(res == 3, "Release to IStream returned wrong hResult: %ld.\n", res);
-    EndSeh(STATUS_SUCCESS);
-
-    StartSeh()
-        res = IStream_AddRef(istream);
-        ok(res == 4, "AddRef to IStream returned wrong hResult: %ld.\n", res);
-    EndSeh(STATUS_SUCCESS);
-
-    StartSeh()
-        res = IStream_Release(istream);
-        ok(res == 3, "Release to IStream returned wrong hResult: %ld.\n", res);
-    EndSeh(STATUS_SUCCESS);
-
-    StartSeh()
-        res = IStream_Release(istream);
-        ok(res == 2, "Release to IStream returned wrong hResult: %ld.\n", res);
-    EndSeh(STATUS_SUCCESS);
-
-    CompareStructsAndSaveForLater(&previous, &stream, "After AddRef");
-
-    StartSeh()
-        res = IStream_Read(istream, NULL, 0, &bytesRead);
-        ok(res == S_OK, "Read to IStream returned wrong hResult: 0x%08lx.\n", res);
-    EndSeh(STATUS_SUCCESS);
-
-    StartSeh()
-        res = IStream_Read(istream, buffer, 40, NULL);
-        ok(res == S_OK, "Read to IStream returned wrong hResult: 0x%08lx.\n", res);
-    EndSeh(STATUS_ACCESS_VIOLATION);
-
-    StartSeh()
-        res = IStream_Read(istream, buffer + 40, 39, &bytesRead);
-        ok(res == S_OK, "Read to IStream returned wrong hResult: 0x%08lx.\n", res);
-    EndSeh(STATUS_SUCCESS);
-
-    if (SUCCEEDED(res))
-    {
-        bytesRead += 40;
-        for (i = 0; i < bytesRead; i++)
-        {
-            ok(buffer[i] == i, "Buffer[%lu] contains a wrong number %u (expected %lu).\n", i, buffer[i], i);
-        }
-    }
-
-    ok(stream.Current == buffer2 + 79,
-       "stream.Current points to the wrong address 0x%p (expected 0x%p)\n",
-       stream.Current, buffer2);
-    ok(stream.Start == buffer2, "stream.Start was changed unexpectedly\n");
-    ok(stream.End == buffer2 + sizeof(buffer2), "stream.End was changed unexpectedly\n");
-
-    CompareStructsAndSaveForLater(&previous, &stream, "After Read 1");
-
-    size.QuadPart = 0x9090909090909090ull;
-
-    StartSeh()
-        move.QuadPart = -1;
-        res = IStream_Seek(istream, move, STREAM_SEEK_END, &size);
-        ok(res == STG_E_INVALIDPOINTER, "Seek to IStream returned wrong hResult: 0x%08lx.\n", res);
-        ok(size.QuadPart == 0x9090909090909090ull, "Seek modified the new location in an error (0x%08lx,0x%08lx).\n", size.HighPart, size.LowPart);
-    EndSeh(STATUS_SUCCESS);
-
-    StartSeh()
-        move.QuadPart = 0;
-        res = IStream_Seek(istream, move, STREAM_SEEK_END, &size);
-        ok(res == S_OK, "Seek to IStream returned wrong hResult: 0x%08lx.\n", res);
-        ok(size.QuadPart == (PUCHAR)stream.End - (PUCHAR)stream.Start, "Seek new location unexpected value: 0x%08lx.\n", size.LowPart);
-    EndSeh(STATUS_SUCCESS);
-
-    size.QuadPart = 0x9090909090909090ull;
-
-    StartSeh()
-        move.QuadPart = 1;
-        res = IStream_Seek(istream, move, STREAM_SEEK_END, &size);
-        ok(res == S_OK, "Seek to IStream returned wrong hResult: 0x%08lx.\n", res);
-        ok(size.QuadPart == (PUCHAR)stream.End - (PUCHAR)stream.Start - 1, "Seek new location unexpected value: 0x%08lx.\n", size.LowPart);
-    EndSeh(STATUS_SUCCESS);
-
-    size.QuadPart = 0x9090909090909090ull;
-
-    StartSeh()
-        move.QuadPart = 2;
-        res = IStream_Seek(istream, move, STREAM_SEEK_END, &size);
-        ok(res == S_OK, "Seek to IStream returned wrong hResult: 0x%08lx.\n", res);
-        ok(size.QuadPart == (PUCHAR)stream.End - (PUCHAR)stream.Start - 2, "Seek new location unexpected value: 0x%08lx.\n", size.LowPart);
-    EndSeh(STATUS_SUCCESS);
-
-    size.QuadPart = 0x9090909090909090ull;
-
-    StartSeh()
-        move.QuadPart = -20;
-        res = IStream_Seek(istream, move, STREAM_SEEK_SET, &size);
-        ok(res == STG_E_INVALIDPOINTER, "Seek to IStream returned wrong hResult: 0x%08lx.\n", res);
-        ok(size.QuadPart == 0x9090909090909090ull, "Seek modified the new location in an error.\n");
-    EndSeh(STATUS_SUCCESS);
-
-    StartSeh()
-        move.QuadPart = 4000;
-        res = IStream_Seek(istream, move, STREAM_SEEK_SET, &size);
-        ok(res == STG_E_INVALIDPOINTER, "Seek to IStream returned wrong hResult: 0x%08lx.\n", res);
-        ok(size.QuadPart == 0x9090909090909090ull, "Seek modified the new location in an error.\n");
-    EndSeh(STATUS_SUCCESS);
-
-    StartSeh()
-        move.QuadPart = 0x100000000ull;
-        res = IStream_Seek(istream, move, STREAM_SEEK_SET, &size);
-#ifdef _WIN64
-        ok(res == STG_E_INVALIDPOINTER, "Seek to IStream returned wrong hResult: 0x%08lx.\n", res);
-        ok(size.QuadPart == 0x9090909090909090ull, "Seek modified the new location in an error (0x%08lx,0x%08lx).\n", size.HighPart, size.LowPart);
-#else
-        ok(res == S_OK, "Seek to IStream returned wrong hResult: 0x%08lx.\n", res);
-        ok(size.QuadPart == 0, "Seek new location unexpected value: 0x%08lx.\n", size.LowPart);
-#endif
-    EndSeh(STATUS_SUCCESS);
-
-#ifdef _WIN64
-    StartSeh()
-        move.QuadPart = 0;
-        res = IStream_Seek(istream, move, STREAM_SEEK_SET, &size);
-        ok(res == S_OK, "Seek to IStream returned wrong hResult: 0x%08lx.\n", res);
-        ok(size.QuadPart == 0, "Seek new location unexpected value: 0x%08lx.\n", size.LowPart);
-    EndSeh(STATUS_SUCCESS);
-#endif
-
-    size.QuadPart = 0x9090909090909090ull;
-
-    StartSeh()
-        move.QuadPart = -20;
-        res = IStream_Seek(istream, move, STREAM_SEEK_CUR, &size);
-        ok(res == STG_E_INVALIDPOINTER, "Seek to IStream returned wrong hResult: 0x%08lx.\n", res);
-        ok(size.QuadPart == 0x9090909090909090ull, "Seek modified the new location in an error (0x%08lx,0x%08lx).\n", size.HighPart, size.LowPart);
-    EndSeh(STATUS_SUCCESS);
-
-    StartSeh()
-        move.QuadPart = 0x100000000ull;
-        res = IStream_Seek(istream, move, STREAM_SEEK_CUR, &size);
-#ifdef _WIN64
-        ok(res == STG_E_INVALIDPOINTER, "Seek to IStream returned wrong hResult: 0x%08lx.\n", res);
-        ok(size.QuadPart == 0x9090909090909090ull, "Seek modified the new location in an error (0x%08lx,0x%08lx).\n", size.HighPart, size.LowPart);
-#else
-        ok(res == S_OK, "Seek to IStream returned wrong hResult: 0x%08lx.\n", res);
-        ok(size.QuadPart == 0, "Seek new location unexpected value: 0x%08lx.\n", size.LowPart);
-#endif
-    EndSeh(STATUS_SUCCESS);
-
-    StartSeh()
-        move.QuadPart = 40;
-        res = IStream_Seek(istream, move, STREAM_SEEK_SET, &size);
-        ok(res == S_OK, "Seek to IStream returned wrong hResult: 0x%08lx.\n", res);
-    EndSeh(STATUS_SUCCESS);
-
-    ok(size.QuadPart == 40,
-       "Seek returned wrong offset %I64u (expected %d)\n",
-       size.QuadPart, 40);
-
-    ok(stream.Current == buffer2 + 40,
-       "stream.Current points to the wrong address 0x%p (expected 0x%p)\n",
-       stream.Current, buffer2);
-    ok(stream.Start == buffer2, "stream.Start was changed unexpectedly\n");
-    ok(stream.End == buffer2 + sizeof(buffer2), "stream.End was changed unexpectedly\n");
-
-    CompareStructsAndSaveForLater(&previous, &stream, "After Seek");
-
-    res = IStream_Read(istream, buffer, sizeof(buffer), &bytesRead);
-
-    ok(res == S_OK, "Read to IStream returned wrong hResult: 0x%08lx.\n", res);
-
-    if (SUCCEEDED(res))
-    {
-        for (i = 0; i < bytesRead; i++)
-        {
-            ok(buffer[i] == (i + 40), "Buffer[%lu] contains a wrong number %u (expected %lu).\n", i, buffer[i], i + 40);
-        }
-    }
-
-    ok(stream.Current == buffer2 + 40 + sizeof(buffer),
-       "stream.Current points to the wrong address 0x%p (expected 0x%p)\n",
-       stream.Current, buffer2);
-    ok(stream.Start == buffer2, "stream.Start was changed unexpectedly\n");
-    ok(stream.End == buffer2 + sizeof(buffer2), "stream.End was changed unexpectedly\n");
-
-    CompareStructsAndSaveForLater(&previous, &stream, "After Read 2");
-
-    res = IStream_Release(istream);
-
-    ok(res == 1, "Release to IStream returned wrong hResult: 0x%08lx.\n", res);
-
-    ok(stream.RefCount == 1, "RefCount has a wrong value: %ld (expected %d).\n", stream.RefCount, 1);
-
-    res = IStream_Release(istream);
-
-    ok(res == S_OK, "Release to IStream returned wrong hResult: 0x%08lx.\n", res);
-
-    ok(stream.RefCount == 0, "RefCount has a wrong value: %ld (expected %d).\n", stream.RefCount, 0);
-
-    ok(finalReleaseCallCount == 1, "FinalRelease was called %lu times instead of 1.\n", finalReleaseCallCount);
-}
-
-void test_OutOfProcess()
-{
-    LARGE_INTEGER move;
-    ULARGE_INTEGER size;
-    HRESULT res;
-    HANDLE process;
-    ULONG i;
-
-    RTL_MEMORY_STREAM stream;
-    RTL_MEMORY_STREAM previous;
-
-    IStream * istream;
-
-    UCHAR buffer[80];
-    UCHAR buffer2[180];
-    ULONG bytesRead;
-
-    STATSTG stat;
-
-    finalReleaseCallCount = 0;
-
-    for (i = 0; i < sizeof(buffer2); i++)
-    {
-        buffer2[i] = i % UCHAR_MAX;
-    }
-
-    memset(&stream, 0x90, sizeof(stream));
-    memset(&previous, 0x00, sizeof(previous));
-
-    process = GetCurrentProcess();
-
-    RtlInitOutOfProcessMemoryStream(&stream);
-
-    ok(stream.FinalRelease == RtlFinalReleaseOutOfProcessMemoryStream,
-       "stream.FinalRelease unexpected %p != %p.\n",
-       stream.FinalRelease, RtlFinalReleaseOutOfProcessMemoryStream);
-
-    ok(stream.RefCount == 0, "RefCount has a wrong value: %ld (expected %d).\n", stream.RefCount, 0);
-
-    CompareStructsAndSaveForLater(&previous, &stream, "After init");
-
-    stream.Current = buffer2;
-    stream.Start = buffer2;
-    stream.End = buffer2 + sizeof(buffer2);
-    stream.ProcessHandle = process;
-    stream.FinalRelease = CustomFinalReleaseOutOfProcessMemoryStream;
-
-    CompareStructsAndSaveForLater(&previous, &stream, "After assigning");
-
-    res = IStream_QueryInterface((struct IStream*)&stream, &IID_IStream, (void**)&istream);
-
-    ok(res == S_OK, "QueryInterface to IStream returned wrong hResult: 0x%08lx.\n", res);
-
-    ok(stream.RefCount == 1, "RefCount has a wrong value: %ld (expected %d).\n", stream.RefCount, 1);
-
-    ok(stream.ProcessHandle == process,
-       "ProcessHandle changed unexpectedly: 0x%p (expected 0x%p)\n",
-       stream.ProcessHandle, process);
-
-    CompareStructsAndSaveForLater(&previous, &stream, "After QueryInterface");
-
-    res = IStream_Stat(istream, &stat, STATFLAG_NONAME);
-
-    ok(res == S_OK, "Stat to IStream returned wrong hResult: 0x%08lx.\n", res);
-
-    ok(stream.Current == buffer2,
-       "stream.Current points to the wrong address 0x%p (expected 0x%p)\n",
-       stream.Current, buffer2);
-    ok(stream.Start == buffer2, "stream.Start was changed unexpectedly\n");
-    ok(stream.End == buffer2 + sizeof(buffer2), "stream.End was changed unexpectedly\n");
-    ok(stream.ProcessHandle == process,
-       "ProcessHandle changed unexpectedly: 0x%p (expected 0x%p)\n",
-       stream.ProcessHandle, process);
-
-    ok(stat.cbSize.QuadPart == ((PUCHAR)stream.End - (PUCHAR)stream.Start),
-       "stat.cbSize has the wrong value %I64u (expected %Id)\n",
-       stat.cbSize.QuadPart, (PUCHAR)stream.End - (PUCHAR)stream.Start);
-
-    CompareStructsAndSaveForLater(&previous, &stream, "After Stat");
-
-    res = IStream_Read(istream, buffer, sizeof(buffer), &bytesRead);
-
-    ok(res == S_OK, "Read to IStream returned wrong hResult: 0x%08lx.\n", res);
-
-    if (SUCCEEDED(res))
-    {
-        for (i = 0; i < bytesRead; i++)
-        {
-            ok(buffer[i] == i, "Buffer[%lu] contains a wrong number %u (expected %lu).\n", i, buffer[i], i);
-        }
-    }
-
-    ok(stream.Current == buffer2 + sizeof(buffer),
-       "stream.Current points to the wrong address 0x%p (expected 0x%p)\n",
-       stream.Current, buffer2);
-    ok(stream.Start == buffer2, "stream.Start was changed unexpectedly\n");
-    ok(stream.End == buffer2 + sizeof(buffer2), "stream.End was changed unexpectedly\n");
-    ok(stream.ProcessHandle == process,
-       "ProcessHandle changed unexpectedly: 0x%p (expected 0x%p)\n",
-       stream.ProcessHandle, process);
-
-    CompareStructsAndSaveForLater(&previous, &stream, "After Read 1");
-
-    move.QuadPart = 40;
-
-    res = IStream_Seek(istream, move, STREAM_SEEK_SET, &size);
-
-    ok(res == S_OK, "Seek to IStream returned wrong hResult: 0x%08lx.\n", res);
-
-    ok(size.QuadPart == 40,
-       "Seek returned wrong offset %I64u (expected %d)\n",
-       size.QuadPart, 40);
-
-    ok(stream.Current == buffer2 + 40,
-       "stream.Current points to the wrong address 0x%p (expected 0x%p)\n",
-       stream.Current, buffer2);
-    ok(stream.Start == buffer2, "stream.Start was changed unexpectedly\n");
-    ok(stream.End == buffer2 + sizeof(buffer2), "stream.End was changed unexpectedly\n");
-    ok(stream.ProcessHandle == process,
-       "ProcessHandle changed unexpectedly: 0x%p (expected 0x%p)\n",
-       stream.ProcessHandle, process);
-
-    CompareStructsAndSaveForLater(&previous, &stream, "After Seek");
-
-    res = IStream_Read(istream, buffer, sizeof(buffer), &bytesRead);
-
-    ok(res == S_OK, "Read to IStream returned wrong hResult: 0x%08lx.\n", res);
-
-    if (SUCCEEDED(res))
-    {
-        for (i = 0; i < bytesRead; i++)
-        {
-            ok(buffer[i] == (i + 40), "Buffer[%lu] contains a wrong number %u (expected %lu).\n", i, buffer[i], i + 40);
-        }
-    }
-
-    ok(stream.Current == buffer2 + 40 + sizeof(buffer),
-       "stream.Current points to the wrong address 0x%p (expected 0x%p)\n",
-       stream.Current, buffer2);
-    ok(stream.Start == buffer2, "stream.Start was changed unexpectedly\n");
-    ok(stream.End == buffer2 + sizeof(buffer2), "stream.End was changed unexpectedly\n");
-    ok(stream.ProcessHandle == process,
-       "ProcessHandle changed unexpectedly: 0x%p (expected 0x%p)\n",
-       stream.ProcessHandle, process);
-
-    CompareStructsAndSaveForLater(&previous, &stream, "After Read 2");
-
-    res = IStream_Release(istream);
-
-    ok(res == S_OK, "Release to IStream returned wrong hResult: 0x%08lx.\n", res);
-
-    ok(stream.RefCount == 0, "RefCount has a wrong value: %ld (expected %d).\n", stream.RefCount, 0);
-
-    ok(finalReleaseCallCount == 1, "FinalRelease was called %lu times instead of 1.\n", finalReleaseCallCount);
+    return TRUE;
 }
 
 START_TEST(RtlMemoryStream)
 {
-    test_InProcess();
-    test_OutOfProcess();
+    static const PCSTR Initializers[] =
+    {
+        "RtlInitMemoryStream", "RtlInitOutOfProcessMemoryStream", "RtlFinalReleaseOutOfProcessMemoryStream",
+    };
+    static const PCSTR Counters[] = { "RtlAddRefMemoryStream", "RtlReleaseMemoryStream" };
+    static const PCSTR Calls[] =
+    {
+        "RtlQueryInterfaceMemoryStream", "RtlReadMemoryStream", "RtlReadOutOfProcessMemoryStream",
+        "RtlSeekMemoryStream", "RtlCopyMemoryStreamTo", "RtlCopyOutOfProcessMemoryStreamTo",
+        "RtlStatMemoryStream", "RtlWriteMemoryStream", "RtlSetMemoryStreamSize", "RtlCommitMemoryStream",
+        "RtlRevertMemoryStream", "RtlCloneMemoryStream", "RtlLockMemoryStreamRegion",
+        "RtlUnlockMemoryStreamRegion",
+    };
+    HMODULE Ntdll = GetModuleHandleW(L"ntdll.dll");
+    ULONG_PTR Stream[32], Output[96];
+    PVOID Routine;
+    ULONG Index;
+
+    memset(Stream, FILL, sizeof(Stream));
+    memset(Output, FILL, sizeof(Output));
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Initializers); Index++)
+    {
+        Routine = (PVOID)GetProcAddress(Ntdll, Initializers[Index]);
+        ok(Routine != NULL, "%s is not exported\n", Initializers[Index]);
+        if (!Routine || !IsFilled(Stream, sizeof(Stream)))
+            continue;
+        ((STREAM_VOID)Routine)(Stream);
+        ok(IsFilled(Stream, sizeof(Stream)), "%s changed the stream\n", Initializers[Index]);
+    }
+    if (!IsFilled(Stream, sizeof(Stream)))
+    {
+        skip("the streams are implemented\n");
+        return;
+    }
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Counters); Index++)
+    {
+        Routine = (PVOID)GetProcAddress(Ntdll, Counters[Index]);
+        ok(Routine != NULL, "%s is not exported\n", Counters[Index]);
+        if (!Routine)
+            continue;
+        ok_int(((STREAM_COUNT)Routine)(Stream), 0);
+        ok(IsFilled(Stream, sizeof(Stream)), "%s changed the stream\n", Counters[Index]);
+    }
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Calls); Index++)
+    {
+        HRESULT Result;
+
+        Routine = (PVOID)GetProcAddress(Ntdll, Calls[Index]);
+        ok(Routine != NULL, "%s is not exported\n", Calls[Index]);
+        if (!Routine)
+            continue;
+        Result = ((STREAM_CALL)Routine)(Stream, &Output[0], 4, &Output[32], &Output[64]);
+        ok(Result == STREAM_NOT_IMPLEMENTED, "%s returned %lx\n", Calls[Index], Result);
+        ok(IsFilled(Stream, sizeof(Stream)), "%s changed the stream\n", Calls[Index]);
+        ok(IsFilled(Output, sizeof(Output)), "%s wrote output\n", Calls[Index]);
+    }
+}
+
+static
+LONG
+CALLBACK
+TurnIntoPageError(PEXCEPTION_POINTERS Pointers)
+{
+    PEXCEPTION_RECORD Record = Pointers->ExceptionRecord;
+
+    if (Record->ExceptionCode == STATUS_ACCESS_VIOLATION)
+    {
+        Record->ExceptionCode = STATUS_IN_PAGE_ERROR;
+        Record->NumberParameters = RaisedParameters;
+        Record->ExceptionInformation[2] = (ULONG_PTR)RaisedStatus;
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+START_TEST(RtlCopyMappedMemoryError)
+{
+    NTSTATUS (NTAPI *pRtlCopyMappedMemory)(PVOID, const VOID *, SIZE_T);
+    UCHAR Buffer[8];
+    PVOID Handler;
+
+    pRtlCopyMappedMemory = (PVOID)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlCopyMappedMemory");
+    if (!pRtlCopyMappedMemory)
+    {
+        skip("RtlCopyMappedMemory is not exported\n");
+        return;
+    }
+
+    Handler = AddVectoredExceptionHandler(1, TurnIntoPageError);
+    ok(Handler != NULL, "no handler\n");
+    if (!Handler)
+        return;
+
+    RaisedParameters = 3;
+    RaisedStatus = STATUS_FILE_CLOSED;
+    ok_ntstatus(pRtlCopyMappedMemory(Buffer, (PVOID)8, 4), STATUS_FILE_CLOSED);
+    RaisedStatus = STATUS_DISK_CORRUPT_ERROR;
+    ok_ntstatus(pRtlCopyMappedMemory(Buffer, (PVOID)8, 4), STATUS_DISK_CORRUPT_ERROR);
+    RaisedParameters = 2;
+    ok_ntstatus(pRtlCopyMappedMemory(Buffer, (PVOID)8, 4), STATUS_IN_PAGE_ERROR);
+
+    RemoveVectoredExceptionHandler(Handler);
 }

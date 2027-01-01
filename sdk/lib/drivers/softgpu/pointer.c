@@ -45,11 +45,6 @@ SoftGpuPointerSprite(
 {
     ASSERT(X < Device->PointerWidth);
     ASSERT(Y < Device->PointerHeight);
-    if (Device->PointerRotation == D3DKMDT_VPPR_ROTATE180)
-    {
-        X = Device->PointerWidth - 1 - X;
-        Y = Device->PointerHeight - 1 - Y;
-    }
     return Device->PointerPixels[Y * SOFTGPU_POINTER_MAX_WIDTH + X];
 }
 
@@ -67,11 +62,6 @@ SoftGpuPointerClip(
     LONGLONG OriginX;
     LONGLONG OriginY;
 
-    if (Device->PointerRotation == D3DKMDT_VPPR_ROTATE180)
-    {
-        Left = (LONGLONG)Device->Width - Left - Device->PointerWidth;
-        Top = (LONGLONG)Device->Height - Top - Device->PointerHeight;
-    }
     OriginX = Left;
     OriginY = Top;
     Right = Left + Device->PointerWidth;

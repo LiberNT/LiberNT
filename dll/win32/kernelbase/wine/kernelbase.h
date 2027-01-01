@@ -52,6 +52,50 @@ extern BOOL is_wow64;
 #ifdef __LIBERNT__
 BOOL WINAPI GetWindowsAccountDomainSid( PSID sid, PSID domain_sid, DWORD *size );
 void WINAPI RtlMapGenericMask( ACCESS_MASK *access, const GENERIC_MAPPING *mapping );
+
+#ifndef NT_ERROR
+#define NT_ERROR(status) ((((ULONG)(status)) >> 30) == 3)
+#endif
+
+#ifndef EX_TIMER_HIGH_RESOLUTION
+#define EX_TIMER_HIGH_RESOLUTION 0x4
+#define EX_TIMER_NOTIFICATION (1UL << 31)
+#endif
+
+#ifndef RTL_BARRIER_FLAGS_SPIN_ONLY
+#define RTL_BARRIER_FLAGS_SPIN_ONLY   0x00000001
+#define RTL_BARRIER_FLAGS_BLOCK_ONLY  0x00000002
+#define RTL_BARRIER_FLAGS_DELETE_SAFE 0x00010000
+#endif
+
+#ifndef FILE_PIPE_BYTE_STREAM_TYPE
+#define FILE_PIPE_BYTE_STREAM_TYPE 0
+#endif
+
+typedef struct _FILE_PIPE_REMOTE_INFORMATION
+{
+    LARGE_INTEGER CollectDataTime;
+    ULONG MaximumCollectionCount;
+} FILE_PIPE_REMOTE_INFORMATION;
+
+#ifndef HEAP_CLASS_1
+#define HEAP_CLASS_1 0x00001000
+#endif
+
+NTSTATUS WINAPI BaseGetNamedObjectDirectory( HANDLE *dir );
+BOOL WINAPI GetNumaHighestNodeNumber( ULONG *node );
+NTSTATUS WINAPI NtAllocateUserPhysicalPages( HANDLE process, ULONG_PTR *count, ULONG_PTR *frames );
+NTSTATUS WINAPI NtFreeUserPhysicalPages( HANDLE process, ULONG_PTR *count, ULONG_PTR *frames );
+NTSTATUS WINAPI NtMapUserPhysicalPages( void *addr, ULONG_PTR count, ULONG_PTR *frames );
+NTSTATUS WINAPI RtlRegisterCfgTargetRange( void *base, SIZE_T size );
+void WINAPI RtlUnregisterCfgTargetRange( void *base );
+void WINAPI BasepAdjustObjectAttributesForPrivateNamespace( OBJECT_ATTRIBUTES *attr );
+NTSTATUS WINAPI NtCreateTimer2( HANDLE *handle, void *reserved, OBJECT_ATTRIBUTES *attr,
+                                ULONG attributes, ACCESS_MASK access );
+BOOLEAN WINAPI RtlBarrier( RTL_BARRIER *barrier, ULONG flags );
+void WINAPI RtlDeleteBarrier( RTL_BARRIER *barrier );
+BOOLEAN WINAPI RtlFlushSecureMemoryCache( void *addr, SIZE_T size );
+NTSTATUS WINAPI RtlInitBarrier( RTL_BARRIER *barrier, LONG count, LONG spin_count );
 #endif
 
 static inline BOOL set_ntstatus( NTSTATUS status )

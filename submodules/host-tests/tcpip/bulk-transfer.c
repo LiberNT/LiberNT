@@ -4,24 +4,13 @@
  * PURPOSE:     Exercise bulk TDI transfers with scaled TCP windows
  */
 
+#define REAL_STREAM_DATA
 #include "wfp-glue.h"
 #include <lwip/inet_chksum.h>
 #include <lwip/prot/ip4.h>
 
 static UCHAR Data[TCP_SND_BUF + 1];
 
-u32_t sys_now(void) { return 0; }
-
-typedef UCHAR *PUCHAR;
-typedef struct { PUCHAR Data; ULONG Size; } MDL, *PMDL;
-#define MmGetMdlByteCount(m) ((m)->Size)
-#define MmGetSystemAddressForMdlSafe(m,p) ((m)->Data)
-#define MAXUSHORT UINT16_MAX
-#include "input-join.h"
-#define TDI_RECEIVE_PEEK 0x80
-#define STATUS_RECEIVE_EXPEDITED ((NTSTATUS)0x40000010)
-#define STATUS_DATA_ERROR ((NTSTATUS)0xC000003E)
-#define STATUS_INVALID_BUFFER_SIZE ((NTSTATUS)0xC0000206)
 static ULONG Credited, Updates;
 static int CopiesBeforeFailure = -1;
 
@@ -44,16 +33,34 @@ static u16_t Copy(const struct pbuf *Buffer, void *Output, u16_t Length, u16_t O
 
 #define pbuf_copy_partial Copy
 #define tcp_recved ReturnCredit
-#include "stream-read.h"
+/* The events are what this test counts */
+#define StreamDrainReadsLocked DriverDrainReads
+#define TCPRecvEventHandler DriverReceiveEvent
+#define TCPSendEventHandler DriverSendEvent
+#include "drivers/network/tcpip/ip/stream/data.c"
+#undef StreamDrainReadsLocked
+#undef TCPRecvEventHandler
+#undef TCPSendEventHandler
 #undef tcp_recved
 #undef pbuf_copy_partial
+#include "drivers/network/tcpip/ip/lwip_glue/input.c"
+
+static MDL Describe(void *Buffer, ULONG Size)
+{
+    MDL Mdl = {0};
+
+    Mdl.MdlFlags = MDL_MAPPED_TO_SYSTEM_VA;
+    Mdl.MappedSystemVa = Buffer;
+    Mdl.ByteCount = Size;
+    return Mdl;
+}
 
 static void CheckRead(void)
 {
     CONNECTION_ENDPOINT Connection;
     PTCP_PCB Pcb = Open(&Connection, ESTABLISHED);
     static UCHAR Output[6 * 16384];
-    MDL Mdl = {Output, sizeof(Output)};
+    MDL Mdl = Describe(Output, sizeof(Output));
     ULONG Count;
     NTSTATUS Status;
 
@@ -99,7 +106,7 @@ static void CheckReadFailure(void)
     CONNECTION_ENDPOINT Connection;
     PTCP_PCB Pcb = Open(&Connection, ESTABLISHED);
     UCHAR Output[10] = {0};
-    MDL Mdl = {Output, sizeof(Output)};
+    MDL Mdl = Describe(Output, sizeof(Output));
     PLIST_ENTRY Last;
     NTSTATUS Status;
     ULONG Count;
@@ -185,7 +192,7 @@ CheckLocalDelivery(unsigned Case)
     struct tcp_pcb *Tx = Open(&Sender, ESTABLISHED);
     struct tcp_pcb *Rx = Open(&Receiver, ESTABLISHED);
     static UCHAR Output[256 * 1024];
-    MDL Mdl = {Output, sizeof(Output)};
+    MDL Mdl = Describe(Output, sizeof(Output));
     ULONG Count = 0, Size = sizeof(Output);
     u32_t Start = UINT32_MAX - 100000;
     NTSTATUS Status;
@@ -224,7 +231,7 @@ CheckLocalDelivery(unsigned Case)
     UnlockObject(&Sender);
     tcp_input_pcb = NULL;
     AllocationsLeft = -1;
-    HOST_CHECK(!Receiver.Locked && !Sender.Locked);
+    HOST_CHECK(!IsLocked(&Receiver) && !IsLocked(&Sender));
     if (!Case)
     {
         HOST_CHECK(Status == STATUS_SUCCESS && Count == Size);

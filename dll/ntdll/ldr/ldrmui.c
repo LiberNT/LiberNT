@@ -104,7 +104,7 @@ LdrpGetMuiConfig(
     Info.Type = (ULONG_PTR)MuiType;
     Info.Name = 1;
     Info.Language = 0;
-    if (!NT_SUCCESS(LdrpFindModuleResourceEntry(BaseAddress, &Info, 3, (PVOID *)&Entry, FALSE)) ||
+    if (!NT_SUCCESS(LdrpFindModuleResourceEntry(BaseAddress, &Info, 3, (PVOID *)&Entry, FALSE, NULL)) ||
         !NT_SUCCESS(LdrAccessResource(BaseAddress, Entry, (PVOID *)&Data, &Size)))
     {
         return FALSE;

@@ -14,7 +14,6 @@
 #define EXP_SYSSET_TAG 'teSE'
 
 extern ULONG ExpRegistryQuotaAllowed;
-extern ULONG ExpRegistryQuotaUsed;
 
 extern EX_PUSH_LOCK ExpFileCacheLock;
 extern BOOLEAN ExpFileCacheLimitsSet;
@@ -220,16 +219,16 @@ ExpSetTimeAdjustment(
 
     Captured = *Information;
 
-    /* Enable carries SetSystemTimeAdjustment's bTimeAdjustmentDisabled: TRUE puts the clock back on its own step */
+    /* Enable carries SetSystemTimeAdjustment's bTimeAdjustmentDisabled, which a query returns unchanged */
     if (Captured.Enable)
     {
-        KiSetTimeAdjustment(KeMaximumIncrement, FALSE);
+        KiSetTimeAdjustment(KeMaximumIncrement, Captured.Enable);
         return STATUS_SUCCESS;
     }
 
     if (Captured.TimeAdjustment == 0) return STATUS_INTEGER_DIVIDE_BY_ZERO;
 
-    KiSetTimeAdjustment(Captured.TimeAdjustment, TRUE);
+    KiSetTimeAdjustment(Captured.TimeAdjustment, FALSE);
 
     return STATUS_SUCCESS;
 }

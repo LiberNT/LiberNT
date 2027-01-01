@@ -8,21 +8,26 @@
 #include "btrfsp.h"
 
 static
-VOID
+NTSTATUS
 BtrfsBasicInformation(
     _In_ PBTRFS_FCB Fcb,
     _Out_ PFILE_BASIC_INFORMATION Info)
 {
-    const BTRFS_INODE_ITEM *Inode = &Fcb->InodeItem;
+    BTRFS_INODE_ITEM Inode;
+    NTSTATUS Status;
 
     RtlZeroMemory(Info, sizeof(*Info));
-    if (Fcb->Volume) return;
+    if (Fcb->Volume) return STATUS_SUCCESS;
 
-    Info->CreationTime = BtrfsTime(Inode->CreateTime.Seconds ? &Inode->CreateTime : &Inode->ChangeTime);
-    Info->LastAccessTime = BtrfsTime(&Inode->AccessTime);
-    Info->LastWriteTime = BtrfsTime(&Inode->ModifyTime);
-    Info->ChangeTime = BtrfsTime(&Inode->ChangeTime);
+    Status = BtrfsCurrentInode(Fcb, &Inode);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    Info->CreationTime = BtrfsTime(Inode.CreateTime.Seconds ? &Inode.CreateTime : &Inode.ChangeTime);
+    Info->LastAccessTime = BtrfsTime(&Inode.AccessTime);
+    Info->LastWriteTime = BtrfsTime(&Inode.ModifyTime);
+    Info->ChangeTime = BtrfsTime(&Inode.ChangeTime);
     Info->FileAttributes = Fcb->Attributes ? Fcb->Attributes : FILE_ATTRIBUTE_NORMAL;
+    return STATUS_SUCCESS;
 }
 
 static
@@ -82,7 +87,8 @@ BtrfsQueryInformationWorker(
     {
         case FileBasicInformation:
             BTRFS_NEED(FILE_BASIC_INFORMATION);
-            BtrfsBasicInformation(Fcb, Buffer);
+            Status = BtrfsBasicInformation(Fcb, Buffer);
+            if (!NT_SUCCESS(Status)) return Status;
             break;
 
         case FileStandardInformation:
@@ -120,7 +126,8 @@ BtrfsQueryInformationWorker(
 
             if (Length < Fixed + FIELD_OFFSET(FILE_NAME_INFORMATION, FileName)) return STATUS_INFO_LENGTH_MISMATCH;
             RtlZeroMemory(All, Fixed);
-            BtrfsBasicInformation(Fcb, &All->BasicInformation);
+            Status = BtrfsBasicInformation(Fcb, &All->BasicInformation);
+            if (!NT_SUCCESS(Status)) return Status;
             BtrfsStandardInformation(Fcb, &All->StandardInformation);
             All->InternalInformation.IndexNumber.QuadPart = Fcb->Volume ? 0 : (LONGLONG)BtrfsFileId(&Fcb->Root, Fcb->Inode);
             All->EaInformation.EaSize = 0;
@@ -137,7 +144,8 @@ BtrfsQueryInformationWorker(
 
             BTRFS_NEED(FILE_NETWORK_OPEN_INFORMATION);
             RtlZeroMemory(Info, sizeof(*Info));
-            BtrfsBasicInformation(Fcb, &Basic);
+            Status = BtrfsBasicInformation(Fcb, &Basic);
+            if (!NT_SUCCESS(Status)) return Status;
             Info->CreationTime = Basic.CreationTime;
             Info->LastAccessTime = Basic.LastAccessTime;
             Info->LastWriteTime = Basic.LastWriteTime;
@@ -312,12 +320,25 @@ BtrfsMarkDeletePending(
 }
 
 static
+BOOLEAN
+BtrfsKeepsTime(
+    _In_ LARGE_INTEGER Time,
+    _In_ BOOLEAN Keeps)
+{
+    if (Time.QuadPart == -2) return FALSE;
+    return Keeps || Time.QuadPart == -1 || Time.QuadPart > 0;
+}
+
+static
 NTSTATUS
 BtrfsSetBasicInformation(
     _In_ PBTRFS_FCB Fcb,
+    _Inout_ PBTRFS_CCB Ccb,
     _In_ const FILE_BASIC_INFORMATION *Info)
 {
     PBTRFS_VCB Vcb = Fcb->Vcb;
+    BOOLEAN KeepWriteTime = BtrfsKeepsTime(Info->LastWriteTime, Ccb->KeepWriteTime);
+    BOOLEAN KeepChangeTime = BtrfsKeepsTime(Info->ChangeTime, Ccb->KeepChangeTime);
     BTRFS_INODE_ITEM Item;
     ULONG Sequence;
     NTSTATUS Status;
@@ -329,14 +350,19 @@ BtrfsSetBasicInformation(
     if ((Info->FileAttributes & FILE_ATTRIBUTE_TEMPORARY) && Fcb->Directory) return STATUS_INVALID_PARAMETER;
     if (Info->FileAttributes == 0 && Info->CreationTime.QuadPart <= 0 &&
         Info->LastAccessTime.QuadPart <= 0 && Info->LastWriteTime.QuadPart <= 0 &&
-        Info->ChangeTime.QuadPart <= 0) return STATUS_SUCCESS;
+        Info->ChangeTime.QuadPart <= 0)
+    {
+        Ccb->KeepWriteTime = KeepWriteTime;
+        Ccb->KeepChangeTime = KeepChangeTime;
+        return STATUS_SUCCESS;
+    }
     if (!Vcb->Writable) return STATUS_MEDIA_WRITE_PROTECTED;
     if (Fcb->Removed) return STATUS_FILE_DELETED;
 
     BtrfsAcquireTreeExclusive(Vcb);
     Sequence = Vcb->ChangeSequence;
     Status = BtrfsStartTransaction(Vcb);
-    if (NT_SUCCESS(Status)) Status = BtrfsLoadInode(Vcb, &Fcb->Root, Fcb->Inode, &Item);
+    if (NT_SUCCESS(Status)) Status = BtrfsLoadOpenInode(Fcb, &Item);
     if (NT_SUCCESS(Status) && Info->FileAttributes &&
         ((Info->FileAttributes ^ Fcb->Attributes) & BTRFS_DOS_ATTRIBUTES))
         Status = BtrfsWriteDosAttributes(Fcb, Info->FileAttributes);
@@ -345,21 +371,27 @@ BtrfsSetBasicInformation(
         if (Info->CreationTime.QuadPart > 0) Item.CreateTime = BtrfsFromNtTime(Info->CreationTime);
         if (Info->LastAccessTime.QuadPart > 0) Item.AccessTime = BtrfsFromNtTime(Info->LastAccessTime);
         if (Info->LastWriteTime.QuadPart > 0) Item.ModifyTime = BtrfsFromNtTime(Info->LastWriteTime);
-        Item.ChangeTime = (Info->ChangeTime.QuadPart > 0) ? BtrfsFromNtTime(Info->ChangeTime) : BtrfsNow();
+        if (Info->ChangeTime.QuadPart > 0) Item.ChangeTime = BtrfsFromNtTime(Info->ChangeTime);
+        else if (!KeepChangeTime) Item.ChangeTime = BtrfsNow();
         Item.TransId = Vcb->TransId;
         Item.Sequence++;
         Status = BtrfsWriteInode(Vcb, &Fcb->Root, Fcb->Inode, &Item);
     }
     Status = BtrfsFinishChange(Vcb, Status, Sequence);
+    if (NT_SUCCESS(Status))
+    {
+        Fcb->InodeItem = Item;
+        Fcb->TimesPending = FALSE;
+    }
     BtrfsReleaseTree(Vcb);
 
     if (NT_SUCCESS(Status))
     {
-        Fcb->InodeItem = Item;
         if (Info->FileAttributes)
             Fcb->Attributes = (Fcb->Attributes & ~BTRFS_DOS_ATTRIBUTES) |
                               (Info->FileAttributes & BTRFS_DOS_ATTRIBUTES);
-        if (Info->LastWriteTime.QuadPart > 0) Fcb->Modified = FALSE;
+        Ccb->KeepWriteTime = KeepWriteTime;
+        Ccb->KeepChangeTime = KeepChangeTime;
     }
     return Status;
 }
@@ -409,7 +441,7 @@ BtrfsSetFileSize(
     ExAcquireResourceExclusiveLite(&Fcb->PagingIoResource, TRUE);
     BtrfsAcquireTreeExclusive(Vcb);
     Sequence = Vcb->ChangeSequence;
-    Status = BtrfsTruncate(Fcb, NewSize);
+    Status = BtrfsTruncate(Fcb, FileObject->FsContext2, NewSize);
     Status = BtrfsFinishChange(Vcb, Status, Sequence);
     BtrfsReleaseTree(Vcb);
     if (NT_SUCCESS(Status))
@@ -417,15 +449,13 @@ BtrfsSetFileSize(
         Fcb->Header.FileSize.QuadPart = (LONGLONG)NewSize;
         Fcb->Header.ValidDataLength.QuadPart = (LONGLONG)NewSize;
         Fcb->Header.AllocationSize.QuadPart = (LONGLONG)((NewSize + Vcb->SectorSize - 1) & ~((ULONGLONG)Vcb->SectorSize - 1));
-        Fcb->Modified = TRUE;
     }
     ExReleaseResourceLite(&Fcb->PagingIoResource);
 
     if (NT_SUCCESS(Status))
     {
         FileObject->Flags |= FO_FILE_SIZE_CHANGED;
-        if (Fcb->SectionObjectPointers.SharedCacheMap != NULL)
-            CcSetFileSizes(FileObject, (PCC_FILE_SIZES)&Fcb->Header.AllocationSize);
+        CcSetFileSizes(FileObject, (PCC_FILE_SIZES)&Fcb->Header.AllocationSize);
     }
     return Status;
 }
@@ -504,6 +534,19 @@ BtrfsRenamePeers(
         Peer->FullName = *FullName;
         Peer->ParentInode = NewParent;
     }
+}
+
+static
+VOID
+BtrfsTakeNameChange(
+    _Inout_ PBTRFS_FCB Fcb,
+    _In_ const BTRFS_INODE_ITEM *Item)
+{
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&Fcb->Vcb->TreeLock));
+    Fcb->InodeItem.LinkCount = Item->LinkCount;
+    Fcb->InodeItem.ChangeTime = Item->ChangeTime;
+    Fcb->InodeItem.TransId = Item->TransId;
+    Fcb->InodeItem.Sequence = Item->Sequence;
 }
 
 static
@@ -652,7 +695,7 @@ BtrfsRenameOrLink(
             BtrfsReleaseRenameName(Storage);
             return STATUS_ACCESS_DENIED;
         }
-        CcPurgeCacheSection(&Victim->SectionObjectPointers, NULL, 0, FALSE);
+        if (Victim->InodeItem.LinkCount <= 1) CcPurgeCacheSection(&Victim->SectionObjectPointers, NULL, 0, FALSE);
     }
 
     BtrfsAcquireTreeExclusive(Vcb);
@@ -665,7 +708,7 @@ BtrfsRenameOrLink(
     }
     if (NT_SUCCESS(Status) && !Link) Status = BtrfsUnlinkEntry(Vcb, &Fcb->Root, Ccb->ParentInode, &OldName, Fcb->Inode);
     if (NT_SUCCESS(Status)) Status = BtrfsLinkEntry(Vcb, &Fcb->Root, NewParent, &NewName, Fcb->Inode, BtrfsFileType(Fcb->InodeItem.Mode));
-    if (NT_SUCCESS(Status)) Status = BtrfsLoadInode(Vcb, &Fcb->Root, Fcb->Inode, &Item);
+    if (NT_SUCCESS(Status)) Status = BtrfsLoadOpenInode(Fcb, &Item);
     if (NT_SUCCESS(Status))
     {
         if (Link) Item.LinkCount++;
@@ -675,6 +718,11 @@ BtrfsRenameOrLink(
         Status = BtrfsWriteInode(Vcb, &Fcb->Root, Fcb->Inode, &Item);
     }
     Status = BtrfsFinishChange(Vcb, Status, Sequence);
+    if (NT_SUCCESS(Status))
+    {
+        BtrfsTakeNameChange(Fcb, &Item);
+        if (Victim != NULL) BtrfsTakeNameChange(Victim, &VictimItem);
+    }
     BtrfsReleaseTree(Vcb);
 
     if (!NT_SUCCESS(Status))
@@ -684,10 +732,6 @@ BtrfsRenameOrLink(
         return Status;
     }
 
-    Fcb->InodeItem.LinkCount = Item.LinkCount;
-    Fcb->InodeItem.ChangeTime = Item.ChangeTime;
-    Fcb->InodeItem.TransId = Item.TransId;
-    Fcb->InodeItem.Sequence = Item.Sequence;
     if (Victim != NULL)
     {
         if (VictimItem.LinkCount == 0)
@@ -811,7 +855,7 @@ BtrfsDispatchSetInformation(
     switch (Class)
     {
         case FileBasicInformation:
-            Status = BtrfsSetBasicInformation(Fcb, Buffer);
+            Status = BtrfsSetBasicInformation(Fcb, Ccb, Buffer);
             if (NT_SUCCESS(Status))
                 BtrfsNotifyChange(Vcb, &Ccb->FullName, FILE_NOTIFY_CHANGE_ATTRIBUTES | FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_ACTION_MODIFIED);
             break;

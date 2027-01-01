@@ -5,50 +5,34 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <assert.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-
-typedef void VOID;
-typedef int BOOL, HANDLE;
-typedef uint32_t DWORD;
-typedef char CHAR;
-typedef const wchar_t *PCWSTR;
-
-#define CP_ACP 0
-#define INVALID_HANDLE_VALUE (-1)
-#define CHECK(x) do { if (!(x)) { fprintf(stderr, "line %d: %s\n", __LINE__, #x); exit(1); } } while (0)
+#include "base/applications/cmdutils/fc/fc.c"
+#include <hostcheck.h>
 
 enum { Complete, Partial, Fail, Zero, PartialFail, PartialZero };
 static const CHAR Encoded[] = "a\x81\x40z\r\n";
 static DWORD Stream, Calls, Sent;
 static int Case;
 
-#define GetStdHandle(id) ((HANDLE)(id))
-#define GetConsoleMode(handle, mode) ((void)(mode), 0)
-#define WriteConsoleW(handle, text, length, written, reserved) abort()
+HANDLE WINAPI GetStdHandle(DWORD Id) { return (HANDLE)(ULONG_PTR)Id; }
+BOOL WINAPI GetConsoleMode(HANDLE Handle, LPDWORD Mode) { return FALSE; }
 
-static int
-WideCharToMultiByte(unsigned Page, DWORD Flags, PCWSTR Text, int Length, CHAR *Buffer,
-                    size_t Capacity, const CHAR *Default, BOOL *Used)
+INT WINAPI
+WideCharToMultiByte(UINT Page, DWORD Flags, LPCWSTR Text, INT Length, LPSTR Buffer, INT Capacity, LPCSTR Default, LPBOOL Used)
 {
-    CHECK(Page == CP_ACP && !Flags && !Default && !Used);
-    CHECK(Length == 5 && !memcmp(Text, L"a\x3000z\r\n", 5 * sizeof(*Text)));
-    CHECK(Capacity >= sizeof(Encoded) - 1);
+    HOST_CHECK(Page == CP_ACP && !Flags && !Default && !Used);
+    HOST_CHECK(Length == 5 && !memcmp(Text, L"a\x3000z\r\n", 5 * sizeof(*Text)));
+    HOST_CHECK(Capacity >= (INT)sizeof(Encoded) - 1);
     memcpy(Buffer, Encoded, sizeof(Encoded) - 1);
     return sizeof(Encoded) - 1;
 }
 
-static BOOL
-WriteFile(HANDLE Handle, const VOID *Data, DWORD Size, DWORD *Written, VOID *Overlapped)
+BOOL WINAPI
+WriteFile(HANDLE Handle, LPCVOID Data, DWORD Size, LPDWORD Written, LPOVERLAPPED Overlapped)
 {
-    CHECK(Handle == (HANDLE)Stream && !Overlapped && Size);
-    CHECK(Size == sizeof(Encoded) - 1 - Sent);
-    CHECK(memcmp(Data, Encoded + Sent, Size) == 0);
+    HOST_CHECK(Handle == (HANDLE)(ULONG_PTR)Stream && !Overlapped && Size);
+    HOST_CHECK(Size == sizeof(Encoded) - 1 - Sent && !memcmp(Data, Encoded + Sent, Size));
     ++Calls;
-    CHECK(Calls <= 3);
+    HOST_CHECK(Calls <= 3);
     if (Case == Fail || Case == Zero || (Case >= PartialFail && Calls == 2))
     {
         *Written = 0;
@@ -56,17 +40,14 @@ WriteFile(HANDLE Handle, const VOID *Data, DWORD Size, DWORD *Written, VOID *Ove
     }
     *Written = Case == Complete || Size <= 2 ? Size : 2;
     Sent += *Written;
-    return 1;
+    return TRUE;
 }
-
-#include "fc_output.h"
 
 int
 main(void)
 {
     static const DWORD ExpectedBytes[] = { 6, 6, 0, 0, 2, 2 };
     static const DWORD ExpectedCalls[] = { 1, 3, 1, 1, 2, 2 };
-    int Failures = 0;
 
     for (Stream = 1; Stream <= 2; ++Stream)
     {
@@ -74,12 +55,9 @@ main(void)
         {
             Calls = Sent = 0;
             WriteText(Stream, L"a\x3000z\r\n", 5);
-            if (Sent != ExpectedBytes[Case] || Calls != ExpectedCalls[Case])
-            {
-                fprintf(stderr, "stream %u case %d wrote %u bytes in %u calls\n", Stream, Case, Sent, Calls);
-                ++Failures;
-            }
+            HOST_CHECK_MSG(Sent == ExpectedBytes[Case] && Calls == ExpectedCalls[Case], "stream %u case %d: %u bytes in %u calls",
+                           (unsigned)Stream, Case, (unsigned)Sent, (unsigned)Calls);
         }
     }
-    return Failures != 0;
+    return HOST_CHECK_DONE();
 }

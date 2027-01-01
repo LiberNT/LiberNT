@@ -51,16 +51,6 @@ NxDmaTransfer::NxDmaTransfer(
     Other.m_valid = false;
 }
 
-NxDmaTransfer::~NxDmaTransfer(
-    void
-)
-{
-    if ((m_valid) && (this->GetTransferContext().ScatterGatherList))
-    {
-        m_dmaAdapter.FreeAdapterObject();
-    }
-}
-
 NxDmaTransfer::operator bool(
     void
 ) const
@@ -268,6 +258,11 @@ NxDmaAdapter::BuildScatterGatherListEx(
         nullptr, // DmaCompletionRoutine
         nullptr, // CompletionContext
         ScatterGatherList);
+
+    if (ntStatus == STATUS_SUCCESS)
+    {
+        FreeAdapterObject();
+    }
 
     KeLowerIrql(oldIrql);
     return ntStatus;

@@ -10,4 +10,4 @@ add_library(verifier MODULE ${SOURCE})
 set_module_type(verifier win32dll UNICODE ENTRYPOINT DllMain 12)
 add_dependencies(verifier xdk)
 add_importlibs(verifier ntdll)  # Only ntdll!
-add_cd_file(TARGET verifier DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET verifier DESTINATION libernt/system32 FOR all)

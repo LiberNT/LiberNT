@@ -39,8 +39,11 @@
  * Limits
  * ====================================================================== */
 
-/* Maximum modes per mode set. */
+/* Maximum modes per target or monitor mode set. */
 #define DXGKP_MAX_MODES     256
+
+/* A source mode set holds one entry per resolution and pixel format. */
+#define DXGKP_MAX_SOURCE_MODES 1024
 
 /* Maximum VidPN sources (display heads). */
 #define DXGKP_MAX_SOURCES   16
@@ -70,7 +73,7 @@ typedef struct _DXGKP_VIDPN_SOURCE_MODESET
     SIZE_T                          NumModes;
 
     /* Mode entries.  Entries [0..NumModes-1] are valid. */
-    D3DKMDT_VIDPN_SOURCE_MODE       Modes[DXGKP_MAX_MODES];
+    D3DKMDT_VIDPN_SOURCE_MODE       Modes[DXGKP_MAX_SOURCE_MODES];
 
     /* ID of the pinned mode, or (UINT)-1 if no mode is pinned. */
     D3DKMDT_VIDEO_PRESENT_SOURCE_MODE_ID PinnedModeId;
@@ -240,7 +243,7 @@ NTSTATUS
 DxgkVidPnReleaseProcessOwners(
     _In_ PEPROCESS Process);
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 NTSTATUS
 DxgkVidPnQueryExclusiveOwnership(
     _In_ HANDLE ProcessId,

@@ -552,15 +552,6 @@ UnloadHandler(
     IN PDRIVER_OBJECT DriverObject
 );
 
-//
-// Initialization and shutdown routines
-//
-VOID
-NTAPI
-FreeGlobalData(
-    VOID
-);
-
 VOID
 NTAPI
 FreeDeviceData(
@@ -1298,30 +1289,6 @@ SacInitializeMutexLock(VOID)
 {
     KeInitializeMutex(&CurrentChannelLock, 0);
     CurrentChannelRefCount = 0;
-}
-
-//
-// Function to acquire the SAC Mutex Lock
-//
-FORCEINLINE
-VOID
-SacAcquireMutexLock(VOID)
-{
-    KeWaitForSingleObject(&CurrentChannelLock, Executive, KernelMode, FALSE, NULL);
-    ASSERT(CurrentChannelRefCount == 0);
-    _InterlockedIncrement(&CurrentChannelRefCount);
-}
-
-//
-// Function to release the SAC Mutex Lock
-//
-FORCEINLINE
-VOID
-SacReleaseMutexLock(VOID)
-{
-    ASSERT(CurrentChannelRefCount == 1);
-    _InterlockedDecrement(&CurrentChannelRefCount);
-    KeReleaseMutex(&CurrentChannelLock, FALSE);
 }
 
 //

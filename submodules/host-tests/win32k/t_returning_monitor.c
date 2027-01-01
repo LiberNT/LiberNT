@@ -527,7 +527,10 @@ static VOID StartOnly(ULONG Displays, ULONG Only)
         Lost[2] = TRUE;
         SourceOn[2] = FALSE;
     }
+    /* Of three displays, only winlogon gets the second one alone */
+    LogonProcess = TRUE;
     HOST_CHECK(UserSetDisplayTopology(Only == 0 ? SDC_TOPOLOGY_INTERNAL : SDC_TOPOLOGY_EXTERNAL, TRUE, FALSE) == ERROR_SUCCESS);
+    LogonProcess = FALSE;
     HOST_CHECK(gpmdev->cDev == 1 && DesktopDisplay(Only) != NULL && SourceOn[Only]);
     HOST_CHECK(!SourceOn[1 - Only] && (Displays < 3 || !SourceOn[2]));
     AnnounceSwitches = TRUE;
@@ -581,12 +584,14 @@ static VOID TestTopology(VOID)
     {
         StartOnly(2 + i / 2, i % 2);
         Changes = SourceSwitches[1 - i % 2];
+        LogonProcess = TRUE;
         HOST_CHECK(UserSetDisplayTopology(i % 2 == 0 ? SDC_TOPOLOGY_INTERNAL : SDC_TOPOLOGY_EXTERNAL, TRUE, FALSE) == ERROR_SUCCESS);
         CheckOnly("the topology that is set already", i % 2);
         HOST_CHECK_MSG(SourceSwitches[1 - i % 2] == Changes, "display %u of %u stays alone: the other source was switched %u times",
                        i % 2, 2 + i / 2, SourceSwitches[1 - i % 2] - Changes);
         HOST_CHECK(UserSetDisplayTopology(i % 2 == 0 ? SDC_TOPOLOGY_INTERNAL : SDC_TOPOLOGY_EXTERNAL, FALSE, FALSE) == ERROR_SUCCESS);
         CheckOnly("a trial of the topology that is set already", i % 2);
+        LogonProcess = FALSE;
     }
 
     /* The second connected display is the external one, also when the first two are both off */
@@ -597,7 +602,9 @@ static VOID TestTopology(VOID)
     Lost[0] = FALSE;
     Changes = SourceSwitches[0];
     HOST_CHECK(UserSetDisplayTopology(SDC_TOPOLOGY_EXTERNAL, TRUE, FALSE) == ERROR_SUCCESS);
-    CheckOnly("the second is the external one again", 1);
+    FinishUpdates("the second is an external one again");
+    HOST_CHECK(gpmdev->cDev == 2 && DesktopDisplay(0) == NULL && DesktopDisplay(1) != NULL && DesktopDisplay(2) != NULL);
+    HOST_CHECK(DesktopDisplay(1) == NULL || (Devices[1].StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE));
     HOST_CHECK(SourceSwitches[0] == Changes);
 
     for (i = 0; i < 2; i++)
@@ -641,6 +648,7 @@ static VOID TestTopology(VOID)
 /* A stored topology keeps every display it does not use off at the next start, and leaves one without a monitor alone */
 static VOID TestStoredTopology(ULONG Only, BOOL ThirdSourceOn, BOOL ThirdLost)
 {
+    const BOOL Third = Only == 1 && !ThirdLost;
     ULONG Switches, i;
 
     StartOnly(3, 1 - Only);
@@ -655,11 +663,11 @@ static VOID TestStoredTopology(ULONG Only, BOOL ThirdSourceOn, BOOL ThirdLost)
     HOST_CHECK(UserSetDisplayTopology(Only == 0 ? SDC_TOPOLOGY_INTERNAL : SDC_TOPOLOGY_EXTERNAL, TRUE, TRUE) == ERROR_SUCCESS);
     Writable = FALSE;
     FinishUpdates("a stored topology");
-    HOST_CHECK(gpmdev->cDev == 1 && DesktopDisplay(Only) != NULL);
+    HOST_CHECK(gpmdev->cDev == (Third ? 2 : 1) && DesktopDisplay(Only) != NULL && (DesktopDisplay(2) != NULL) == Third);
     HOST_CHECK_MSG(StoredAttach[Only] == 1 && StoredAttach[1 - Only] == 0, "display %u only: stored %u and %u", Only,
                    StoredAttach[0], StoredAttach[1]);
-    HOST_CHECK_MSG(StoredAttach[2] == (ThirdLost ? MAXULONG : 0), "display %u only: the third is stored as %u", Only, StoredAttach[2]);
-    HOST_CHECK_MSG(SourceSwitches[2] == Switches, "display %u only: the source of the third was switched", Only);
+    HOST_CHECK_MSG(StoredAttach[2] == (ThirdLost ? MAXULONG : (ULONG)Third), "display %u only: the third is stored as %u", Only, StoredAttach[2]);
+    HOST_CHECK_MSG(SourceSwitches[2] == Switches + (Third && !ThirdSourceOn), "display %u only: the source of the third was switched", Only);
     CheckNoOperation();
     CheckNothingHeld();
 }
@@ -1043,6 +1051,28 @@ static VOID TestMainAwayFromOrigin(VOID)
     UserDisplayChangeDone(NULL);
     HOST_CHECK((Devices[2].StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) && !(Devices[1].StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE));
     Pdevs[0].pGraphicsDevice = &Devices[0];
+}
+
+static VOID TestColorDepth(VOID)
+{
+    static const ULONG Depths[] = { 16, 16, 32 };
+    static const ULONG ExpectedRedraws[] = { 1, 0, 1 };
+    ULONG i;
+
+    StartDesktop(2);
+    PicturesKept = TRUE;
+    for (i = 0; i < 3; i++)
+    {
+        GlobalPdev.gdiinfo.cBitsPixel = Depths[i];
+        Redraws = PictureRedraws = 0;
+        UserDisplayChangeDone(NULL);
+        HOST_CHECK_MSG(PictureRedraws == 1, "%u: the lost pictures were painted %u times", i, PictureRedraws);
+        HOST_CHECK_MSG(Redraws == ExpectedRedraws[i], "%u: the desktop was painted %u times", i, Redraws);
+        HOST_CHECK_MSG(BroadcastDepth == Depths[i], "%u: the windows were told %u bits", i, BroadcastDepth);
+        HOST_CHECK(ServerInfo.BitCount == Depths[i] && ServerInfo.BitsPixel == Depths[i] && ServerInfo.Planes == 1);
+    }
+    PicturesKept = FALSE;
+    CheckNothingHeld();
 }
 
 /* A change that is refused before anything moved leaves the layout as arranged as it was, and a try repairs nothing */
@@ -1435,6 +1465,7 @@ int main(void)
     TestSharedMainPlace(TRUE);
     TestDuplicateFollows();
     TestMainAwayFromOrigin();
+    TestColorDepth();
     TestNothingMoved();
     for (i = 0; i < 4; i++)
         TestSeededPlace((i & 1) != 0, (i & 2) != 0);

@@ -5,58 +5,40 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#include "ntos/hal/armcommon/halarm64.c"
 #include <setjmp.h>
-#include <stdio.h>
-#include <string.h>
-typedef unsigned char BOOLEAN;
-typedef unsigned long ULONG;
-typedef const char *PCSTR;
-typedef void VOID;
-#define NTAPI
-#define _In_
-#define TRUE 1
-#define FALSE 0
-#define CHECK(x) do { if (!(x)) { printf("FAIL line %d: %s\n", __LINE__, #x); Failures++; } } while (0)
-#define DPRINT1(...) ((void)0)
-#include "firmware_reset_types.h"
-#include "firmware_reset_extension.h"
+#include <hostrt.h>
 
-/* EFI_RESET_TYPE, UEFI 2.10 section 8.5.1 */
-#define HALP_EFI_RESET_COLD 0
-#define HALP_EFI_RESET_SHUTDOWN 2
-
-static int Failures;
+HALP_ARM64_PSCI_INFO HalpArm64PsciInfo;
+const HAL_ARM64_SYSTEM_RESET *HalpArm64SystemReset;
 static jmp_buf Halted;
 static BOOLEAN InterruptsOff;
-static struct { BOOLEAN Present; } HalpArm64PsciInfo;
-static const HAL_ARM64_SYSTEM_RESET *HalpArm64SystemReset;
 static char Calls[16];
 static ULONG CallCount;
 
-static void Record(char Call)
+static VOID Record(char Call)
 {
     if (CallCount < sizeof(Calls) - 1)
         Calls[CallCount++] = Call;
 }
 
-static void _disable(void) { InterruptsOff = TRUE; }
-static void DbgBreakPoint(void) { Record('B'); }
-static void HalpPsciSystemOff(void) { Record('O'); }
-static void HalpPsciSystemReset(void) { Record('R'); }
-static void ExtensionRestart(void) { Record('X'); }
+VOID _disable(VOID) { InterruptsOff = TRUE; }
+VOID __wfi(VOID) { longjmp(Halted, 1); }
+VOID NTAPI DbgBreakPoint(VOID) { Record('B'); }
+LONG HalpPsciCallSmc(ULONGLONG FunctionId, ULONGLONG Arg0, ULONGLONG Arg1, ULONGLONG Arg2)
+{
+    HOST_CHECK(InterruptsOff);
+    Record(FunctionId == PSCI_FN_SYSTEM_OFF ? 'O' : FunctionId == PSCI_FN_SYSTEM_RESET ? 'R' : '?');
+    return PSCI_SUCCESS;
+}
+static VOID ExtensionRestart(VOID) { Record('X'); }
 static const HAL_ARM64_SYSTEM_RESET Extension = { "test", ExtensionRestart };
 
-static VOID NTAPI HalpEfiResetSystem(_In_ ULONG ResetType)
+VOID NTAPI HalpEfiResetSystem(_In_ ULONG ResetType)
 {
-    CHECK(InterruptsOff);
+    HOST_CHECK(InterruptsOff);
     Record(ResetType == HALP_EFI_RESET_SHUTDOWN ? 'S' : ResetType == HALP_EFI_RESET_COLD ? 'C' : '?');
 }
-
-#define ARM64_DSB(x) ((void)0)
-#define ARM64_ISB() ((void)0)
-#define ARM64_WFI() longjmp(Halted, 1)
-
-#include "firmware_reset_code.h"
 
 static const char *Run(FIRMWARE_REENTRY Action, BOOLEAN Psci, const HAL_ARM64_SYSTEM_RESET *Reset)
 {
@@ -72,7 +54,7 @@ static const char *Run(FIRMWARE_REENTRY Action, BOOLEAN Psci, const HAL_ARM64_SY
 
 #define CHECK_RUN(Action, Psci, Reset, Expected) \
     do { const char *Got = Run(Action, Psci, Reset); \
-         if (strcmp(Got, Expected)) { printf("FAIL line %d: %s gave \"%s\", expected \"%s\"\n", __LINE__, #Action, Got, Expected); Failures++; } \
+         HOST_CHECK_MSG(!strcmp(Got, Expected), "%s gave \"%s\", expected \"%s\"", #Action, Got, Expected); \
     } while (0)
 
 int main(void)
@@ -94,7 +76,5 @@ int main(void)
 
     CHECK_RUN(HalInteractiveModeRoutine, FALSE, NULL, "B");
 
-    if (!Failures)
-        printf("firmware reset: without PSCI the HAL powers off and restarts through UEFI ResetSystem\n");
-    return Failures != 0;
+    return HOST_CHECK_DONE();
 }

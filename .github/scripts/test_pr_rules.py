@@ -27,7 +27,7 @@ def ai(body):
 
 
 def table(body, files=CODE):
-    return pr_rules.check_table(body, pr_rules.needs_table(files, CONFIG))
+    return pr_rules.check_table(body, pr_rules.needs_table(files, CONFIG), pr_rules.changed_dll(files, CONFIG))
 
 
 def commit(message, parents=1):
@@ -104,6 +104,31 @@ class Table(unittest.TestCase):
         self.assertEqual(table("Fix.", [{"filename": "README.md", "additions": 3}])[0], [])
         self.assertEqual(table("Fix.", [{"filename": "ntos/mm/foo.c", "additions": 0}])[0], [])
         self.assertEqual(table("Fix.", [{"filename": "submodules/host-tests/mm/t.c", "additions": 9}])[0], [])
+
+    def test_dll_needs_a_windows_result(self):
+        dll = [{"filename": "dll/win32/foo/foo.c", "additions": 3}]
+        host = TABLE.replace("12 / 0 | 12 / 3", "n/a (host-native) | 12 / 3")
+        self.assertEqual(table(host, dll)[0], [("table_dll", "dll/win32/foo/foo.c")])
+        self.assertEqual(table(host)[0], [])
+        self.assertEqual(table(TABLE, dll)[0], [])
+        self.assertEqual(table(host + "| `foo_apitest Bar` | **3 / 0** | 3 / 1 | 3 / 0 |\n", dll)[0], [])
+        self.assertEqual(table(host + "\n" + TABLE, dll)[0], [])
+        self.assertEqual(table(host + "\nNo Windows 11 test: the DLL is not part of Windows.\n", dll)[0], [])
+        self.assertEqual(table(host + "\nNo Windows 11 test:\n", dll)[0], [("table_dll", "dll/win32/foo/foo.c")])
+
+    def test_dll_rule_starts_with_new_pull_requests(self):
+        host = TABLE.replace("12 / 0 | 12 / 3", "n/a (host-native) | 12 / 3")
+        dll = [{"filename": "dll/win32/foo/foo.c", "additions": 3}]
+        last = CONFIG["table"]["dll_after"]
+        for number, wanted in ((last, []), (last + 1, [("table_dll", "dll/win32/foo/foo.c")])):
+            pr = {"number": number, "title": "[FOO] Fix", "body": host}
+            self.assertEqual(pr_rules.evaluate(pr, dll, [], CONFIG)["table"], wanted)
+
+    def test_dll_without_code_needs_no_windows_result(self):
+        host = TABLE.replace("12 / 0 | 12 / 3", "n/a (host-native) | 12 / 3")
+        for name, additions in (("dll/win32/foo/lang/de-DE.rc", 3), ("dll/win32/foo/CMakeLists.txt", 3), ("dll/win32/foo/foo.c", 0)):
+            files = CODE + [{"filename": name, "additions": additions}]
+            self.assertEqual(table(host, files)[0], [], name)
 
     def test_exempt(self):
         self.assertEqual(table("No test table: the change only removes a driver."),

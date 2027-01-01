@@ -1,5 +1,10 @@
 
 include_directories(libm_sse2)
+if(ARCH STREQUAL "i386")
+    include_directories(math/i386)
+else()
+    include_directories(math/generic)
+endif()
 
 list(APPEND LIBCNTPR_MATH_SOURCE
     math/_chgsignf.c

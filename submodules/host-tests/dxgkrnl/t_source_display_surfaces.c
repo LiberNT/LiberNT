@@ -51,7 +51,7 @@ DxgkSynchronizeRedirectionSurfaces(PDXGKRNL_ADAPTER a, PDXGK_REDIRECTION_SURFACE
 }
 
 BOOLEAN
-DxgkVidPnGetSourcePrimarySize(PDXGKRNL_ADAPTER a, D3DDDI_VIDEO_PRESENT_SOURCE_ID Source, PULONG Width, PULONG Height)
+DxgkVidPnGetSourceDesktopSize(PDXGKRNL_ADAPTER a, D3DDDI_VIDEO_PRESENT_SOURCE_ID Source, PULONG Width, PULONG Height)
 {
     HOST_CHECK(KeReadStateMutex(&Display.Mutex) == 0);
     SizeQueries++;

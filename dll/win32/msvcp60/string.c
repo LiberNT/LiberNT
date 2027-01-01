@@ -28,7 +28,9 @@
 WINE_DEFAULT_DEBUG_CHANNEL(msvcp);
 
 #define FROZEN '\xff'
-#define FROZENW L'\xff'
+#define FROZENW 0xff
+#define REFCNTW(ptr) (((unsigned char*)(ptr))[-1])
+#define MIN_RES 31
 
 /* _String_iterator<char> and _String_const_iterator<char> class */
 typedef struct {
@@ -291,47 +293,24 @@ void __thiscall basic_string_char__Tidy(basic_string_char *this, bool built)
     memset(this, 0, sizeof(*this));
 }
 
+void __thiscall basic_string_char__Copy(basic_string_char*, size_t);
+
 /* ?_Grow@?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@AAE_NI_N@Z */
 /* ?_Grow@?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@AEAA_N_K_N@Z */
 DEFINE_THISCALL_WRAPPER(basic_string_char__Grow, 12)
 bool __thiscall basic_string_char__Grow(basic_string_char *this, size_t new_size, bool trim)
 {
+    bool shared = this->ptr && this->ptr[-1] && this->ptr[-1]!=FROZEN;
+
     if(!new_size) {
-        if(trim)
+        if(trim || shared)
             basic_string_char__Tidy(this, TRUE);
         else if(this->ptr)
             basic_string_char__Eos(this, 0);
-    } else if(this->res<new_size || trim ||
-            (this->ptr && this->ptr[-1] && this->ptr[-1]!=FROZEN)) {
-        size_t new_res = new_size, len = this->size;
-        char *ptr;
-
-        if(!trim && this->ptr && !this->ptr[-1]) {
-            new_res |= 0xf;
-            if(new_res/3 < this->res/2)
-                new_res = this->res + this->res/2;
-        }
-
-        ptr = MSVCP_allocator_char_allocate(this->allocator, new_res+2);
-        if(!ptr) {
-            new_res = new_size;
-            ptr = MSVCP_allocator_char_allocate(this->allocator, new_size+2);
-        }
-        if(!ptr) {
-            ERR("Out of memory\n");
-            return FALSE;
-        }
-
-        if(len > new_res)
-            len = new_res;
-
-        *ptr = 0;
-        if(this->ptr)
-            MSVCP_char_traits_char__Copy_s(ptr+1, new_size, this->ptr, len);
-        basic_string_char__Tidy(this, TRUE);
-        this->ptr = ptr+1;
-        this->res = new_res;
-        basic_string_char__Eos(this, len);
+    } else if(shared || this->res<new_size || (trim && this->res>MIN_RES)) {
+        if(trim && !shared)
+            basic_string_char__Tidy(this, TRUE);
+        basic_string_char__Copy(this, new_size);
     }
 
     return new_size>0;
@@ -376,10 +355,25 @@ void __thiscall basic_string_char__Freeze(basic_string_char *this)
 DEFINE_THISCALL_WRAPPER(basic_string_char__Copy, 8)
 void __thiscall basic_string_char__Copy(basic_string_char *this, size_t copy_len)
 {
+    size_t new_res = copy_len | MIN_RES, len = this->size;
+    char *ptr;
+
     TRACE("%p %Iu\n", this, copy_len);
 
-    if(!basic_string_char__Grow(this, copy_len, TRUE))
-        return;
+    if(new_res == MSVCP_basic_string_char_npos)
+        new_res = copy_len;
+
+    ptr = MSVCP_allocator_char_allocate(this->allocator, new_res+2);
+    if(len > new_res)
+        len = new_res;
+
+    *ptr = 0;
+    if(this->ptr)
+        MSVCP_char_traits_char__Copy_s(ptr+1, new_res, this->ptr, len);
+    basic_string_char__Tidy(this, TRUE);
+    this->ptr = ptr+1;
+    this->res = new_res;
+    basic_string_char__Eos(this, len);
 }
 
 /* ?_Psum@?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@CAPADPADI@Z */
@@ -1781,10 +1775,10 @@ const wchar_t* __cdecl basic_string_wchar__Nullstr(void)
 /* ?_Refcnt@?$basic_string@GU?$char_traits@G@std@@V?$allocator@G@2@@std@@AAEAAEPBG@Z */
 /* ?_Refcnt@?$basic_string@GU?$char_traits@G@std@@V?$allocator@G@2@@std@@AEAAAEAEPEBG@Z */
 DEFINE_THISCALL_WRAPPER(basic_string_wchar__Refcnt, 8)
-unsigned short* __thiscall basic_string_wchar__Refcnt(basic_string_wchar *this, const wchar_t *ptr)
+unsigned char* __thiscall basic_string_wchar__Refcnt(basic_string_wchar *this, const wchar_t *ptr)
 {
     TRACE("(%p %p)\n", this, ptr);
-    return (unsigned short*)ptr-1;
+    return (unsigned char*)ptr-1;
 }
 
 /* ?_Eos@?$basic_string@GU?$char_traits@G@std@@V?$allocator@G@2@@std@@AAEXI@Z */
@@ -1815,55 +1809,32 @@ void __thiscall basic_string_wchar__Tidy(basic_string_wchar *this, bool built)
     TRACE("(%p %d)\n", this, built);
 
     if(!built || !this->ptr);
-    else if(!this->ptr[-1] || this->ptr[-1]==FROZENW)
+    else if(!REFCNTW(this->ptr) || REFCNTW(this->ptr)==FROZENW)
         MSVCP_allocator_wchar_deallocate(NULL, this->ptr-1, this->res+2);
     else
-        this->ptr[-1]--;
+        REFCNTW(this->ptr)--;
 
     memset(this, 0, sizeof(*this));
 }
+
+void __thiscall basic_string_wchar__Copy(basic_string_wchar*, size_t);
 
 /* ?_Grow@?$basic_string@GU?$char_traits@G@std@@V?$allocator@G@2@@std@@AAE_NI_N@Z */
 /* ?_Grow@?$basic_string@GU?$char_traits@G@std@@V?$allocator@G@2@@std@@AEAA_N_K_N@Z */
 DEFINE_THISCALL_WRAPPER(basic_string_wchar__Grow, 12)
 bool __thiscall basic_string_wchar__Grow(basic_string_wchar *this, size_t new_size, bool trim)
 {
+    bool shared = this->ptr && REFCNTW(this->ptr) && REFCNTW(this->ptr)!=FROZENW;
+
     if(!new_size) {
-        if(trim)
+        if(trim || shared)
             basic_string_wchar__Tidy(this, TRUE);
         else if(this->ptr)
             basic_string_wchar__Eos(this, 0);
-    } else if(this->res<new_size || trim ||
-            (this->ptr && this->ptr[-1] && this->ptr[-1]!=FROZENW)) {
-        size_t new_res = new_size, len = this->size;
-        wchar_t *ptr;
-
-        if(!trim && this->ptr && !this->ptr[-1]) {
-            new_res |= 0xf;
-            if(new_res/3 < this->res/2)
-                new_res = this->res + this->res/2;
-        }
-
-        ptr = MSVCP_allocator_wchar_allocate(this->allocator, new_res+2);
-        if(!ptr) {
-            new_res = new_size;
-            ptr = MSVCP_allocator_wchar_allocate(this->allocator, new_size+2);
-        }
-        if(!ptr) {
-            ERR("Out of memory\n");
-            return FALSE;
-        }
-
-        if(len > new_res)
-            len = new_res;
-
-        *ptr = 0;
-        if(this->ptr)
-            MSVCP_char_traits_wchar__Copy_s(ptr+1, new_size, this->ptr, len);
-        basic_string_wchar__Tidy(this, TRUE);
-        this->ptr = ptr+1;
-        this->res = new_res;
-        basic_string_wchar__Eos(this, len);
+    } else if(shared || this->res<new_size || (trim && this->res>MIN_RES)) {
+        if(trim && !shared)
+            basic_string_wchar__Tidy(this, TRUE);
+        basic_string_wchar__Copy(this, new_size);
     }
 
     return new_size>0;
@@ -1879,7 +1850,7 @@ void __thiscall basic_string_wchar__Split(basic_string_wchar *this)
 
     TRACE("(%p)\n", this);
 
-    if(!this->ptr || !this->ptr[-1] || this->ptr[-1]==FROZENW)
+    if(!this->ptr || !REFCNTW(this->ptr) || REFCNTW(this->ptr)==FROZENW)
         return;
 
     ptr = this->ptr;
@@ -1900,7 +1871,7 @@ void __thiscall basic_string_wchar__Freeze(basic_string_wchar *this)
     TRACE("(%p)\n", this);
     basic_string_wchar__Split(this);
     if(this->ptr)
-        this->ptr[-1] = FROZENW;
+        REFCNTW(this->ptr) = FROZENW;
 }
 
 /* ?_Copy@?$basic_string@GU?$char_traits@G@std@@V?$allocator@G@2@@std@@AAEXI@Z */
@@ -1908,10 +1879,25 @@ void __thiscall basic_string_wchar__Freeze(basic_string_wchar *this)
 DEFINE_THISCALL_WRAPPER(basic_string_wchar__Copy, 8)
 void __thiscall basic_string_wchar__Copy(basic_string_wchar *this, size_t copy_len)
 {
+    size_t new_res = copy_len | MIN_RES, len = this->size;
+    wchar_t *ptr;
+
     TRACE("%p %Iu\n", this, copy_len);
 
-    if(!basic_string_wchar__Grow(this, copy_len, TRUE))
-        return;
+    if(new_res == MSVCP_basic_string_wchar_npos)
+        new_res = copy_len;
+
+    ptr = MSVCP_allocator_wchar_allocate(this->allocator, new_res+2);
+    if(len > new_res)
+        len = new_res;
+
+    *ptr = 0;
+    if(this->ptr)
+        MSVCP_char_traits_wchar__Copy_s(ptr+1, new_res, this->ptr, len);
+    basic_string_wchar__Tidy(this, TRUE);
+    this->ptr = ptr+1;
+    this->res = new_res;
+    basic_string_wchar__Eos(this, len);
 }
 
 /* ?_Psum@?$basic_string@GU?$char_traits@G@std@@V?$allocator@G@2@@std@@CAPAGPAGI@Z */

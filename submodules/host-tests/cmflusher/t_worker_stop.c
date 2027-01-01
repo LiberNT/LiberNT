@@ -5,38 +5,40 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "fixture.h"
+#include "flusher.h"
 
 int main(void)
 {
     Scenario = "a worker queued before shutdown writes nothing after the last flush";
     ResetWorld();
-    AddHive(0, 1, 0);
+    AddHive(0, 1, FALSE);
+    CmpQueueSelfHeal(&Hives[0], CM_CHECK_REGISTRY_GOOD);
     CmpLazyFlush();
-    AdvanceTime(50000000LL);
-    RunLazyDpc();
-    CHECK(WorkItemQueued);
+    AdvanceTime(SECONDS(5));
+    RunDpcIfQueued(&CmpLazyFlushDpc);
+    CHECK(HostQueuedWorkItems() == 1);
     CmpShutdownWorkers();
-    WriteOutcome[0] = 1;
+    WriteFails[0] = TRUE;
     CHECK(!CmpDoFlushAll(TRUE));
     HvShutdownComplete = TRUE;
-    WriteOutcome[0] = 0;
-    RunWorkerIfQueued();
-    CHECK(LazyAttempts[0] == 0 && SelfHealRuns == 0);
+    WriteFails[0] = FALSE;
+    HostRunWorkItems();
+    CHECK(LazyAttempts[0] == 0 && !IsListEmpty(&CmpSelfHealQueueListHead));
     CHECK(FlushAttempts[0] == 1 && Hives[0].Hive.DirtyCount == 1);
-    CHECK(!CmpLazyFlushPending && !CmpLazyWorkItemActive && !WorkItemQueued);
+    CHECK(!CmpLazyFlushPending && !CmpLazyWorkItemActive && HostQueuedWorkItems() == 0);
 
     Scenario = "a worker begun before shutdown writes nothing after the last flush";
     ResetWorld();
-    AddHive(0, 1, 0);
+    AddHive(0, 1, FALSE);
     CmpLazyFlush();
-    AdvanceTime(50000000LL);
-    RunLazyDpc();
-    ShutdownInsideWorker = 1;
-    RunWorkerIfQueued();
-    CHECK(LazyAttempts[0] == 0 && SelfHealRuns == 1);
-    CHECK(Hives[0].Hive.DirtyCount == 1);
-    CHECK(!CmpLazyFlushPending && !CmpLazyWorkItemActive && !WorkItemQueued);
-    CHECK(LazyTimerState != TIMER_ARMED);
-    return 0;
+    AdvanceTime(SECONDS(5));
+    RunDpcIfQueued(&CmpLazyFlushDpc);
+    WriteFails[0] = TRUE;
+    ShutdownBeforeLock = 2;
+    HostRunWorkItems();
+    CHECK(HvShutdownComplete && LazyAttempts[0] == 0);
+    CHECK(FlushAttempts[0] == 1 && Hives[0].Hive.DirtyCount == 1);
+    CHECK(!CmpLazyFlushPending && !CmpLazyWorkItemActive && HostQueuedWorkItems() == 0);
+    CHECK(!HostTimerSet(&CmpLazyFlushTimer));
+    return HOST_CHECK_DONE();
 }
