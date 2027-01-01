@@ -34,6 +34,9 @@
 #include "softpub.h"
 #include "winnls.h"
 #include "wine/debug.h"
+#ifdef __LIBERNT__
+#include <libernt/capialgid.h>
+#endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(wintrust);
 
@@ -392,7 +395,7 @@ static DWORD SOFTPUB_VerifyImageHash(CRYPT_PROVIDER_DATA *data, HANDLE file)
     }
 
 #ifdef __LIBERNT__
-    algID = CertOIDToAlgId(indirect->DigestAlgorithm.pszObjId);
+    algID = CapiAlgIdFromOid(indirect->DigestAlgorithm.pszObjId);
     if (GET_ALG_CLASS(algID) != ALG_CLASS_HASH)
         return TRUST_E_BAD_DIGEST;
 #else
