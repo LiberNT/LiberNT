@@ -154,7 +154,6 @@ static BSTR LoadPage(void)
     WCHAR Url[MAX_PATH + 32];
     BSTR Title = NULL;
     MSG Message;
-    DWORD Start = GetTickCount();
 
     StringCchPrintfW(Url, _countof(Url), L"file:///%S\\p.html", Folder);
     if (SUCCEEDED(CoCreateInstance(&CLSID_HTMLDocument, NULL, CLSCTX_INPROC_SERVER, &IID_IHTMLDocument2, (VOID **)&Document)) &&
@@ -162,15 +161,15 @@ static BSTR LoadPage(void)
         SUCCEEDED(CreateURLMoniker(NULL, Url, &Moniker)) && SUCCEEDED(CreateBindCtx(0, &Context)) &&
         SUCCEEDED(IPersistMoniker_Load(Persist, FALSE, Moniker, Context, 0)))
     {
-        while (GetTickCount() - Start < 20000)
+        for (;;)
         {
-            while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
-                DispatchMessageW(&Message);
             SysFreeString(Title);
             Title = NULL;
             if (SUCCEEDED(IHTMLDocument2_get_title(Document, &Title)) && Title && !wcsncmp(Title, L"done", 4))
                 break;
-            Sleep(5);
+            if (GetMessageW(&Message, NULL, 0, 0) <= 0)
+                break;
+            DispatchMessageW(&Message);
         }
     }
     if (Context)
@@ -197,7 +196,7 @@ static void TestMode(INT Mode, SOURCE Source)
             "<script>var r=',',inserts=[];function ran(i){r+=i+',';}</script></head><body>", Mode);
     for (i = 0; i < _countof(Scripts); i++)
         AddScript(Source, i);
-    AddText("<script>window.onload=function(){for(var i=0;i<inserts.length;i++)inserts[i]();setTimeout(function(){document.title='done'+document.documentMode+r;},200);};"
+    AddText("<script>window.onload=function(){for(var i=0;i<inserts.length;i++)inserts[i]();document.title='done'+document.documentMode+r;};"
             "</script></body></html>");
     ok(WriteFileText("p.html", Page), "The page was not written\n");
     Title = LoadPage();
