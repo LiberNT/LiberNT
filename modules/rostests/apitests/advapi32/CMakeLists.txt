@@ -100,6 +100,7 @@ list(APPEND SOURCE
     SaferLevels.c
     SaferRules.c
     SddlNullAcl.c
+    SddlObjectAce.c
     SeclogonCaller.c
     SetSecurityClosedFolder.c
     SecurityInheritance.c
