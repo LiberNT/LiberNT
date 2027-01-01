@@ -223,16 +223,16 @@ IppMonOpenPort(HANDLE hMonitor, PWSTR pName, PHANDLE pHandle)
     else
     {
         PCWSTR Format;
-        Port->ProbePclm = FALSE;
+        Port->ProbeRaster = FALSE;
         for (Format = Endpoint->DocumentFormats; Format && *Format; Format += wcslen(Format) + 1)
         {
             if (!_wcsicmp(Format, L"application/pdf"))
             {
-                Port->ProbePclm = FALSE;
+                Port->ProbeRaster = FALSE;
                 break;
             }
-            if (!_wcsicmp(Format, L"application/PCLm"))
-                Port->ProbePclm = TRUE;
+            if (!_wcsicmp(Format, L"application/PCLm") || !_wcsicmp(Format, L"image/pwg-raster"))
+                Port->ProbeRaster = TRUE;
         }
         Port->PortName = IppMonCopyString(Endpoint->PortName);
         Port->PrinterUri = IppMonCopyString(Endpoint->PrinterUri);

@@ -112,7 +112,7 @@ typedef struct _IPPMON_PORT
     PIPPMON_HANDLE Monitor;
     PWSTR PortName;
     PWSTR PrinterUri;
-    BOOL ProbePclm;
+    BOOL ProbeRaster;
     IPPMON_ENDPOINT_ADDRESS Address;
     CRITICAL_SECTION Section;
     IPPMON_PORT_STATE State;
@@ -149,6 +149,9 @@ typedef struct _IPPMON_RESPONSE
     BOOL Pclm600;
     BOOL Pclm64;
     BOOL Pclm128;
+    BOOL Pwg300, PwgGray, PwgRgb;
+    BOOL Simplex, LongEdge, ShortEdge, HaveBack;
+    DWORD Back;
     CHAR DefaultMedia[128];
     PSTR PrinterStateReasons;
     DWORD PrinterStateReasonCount;
