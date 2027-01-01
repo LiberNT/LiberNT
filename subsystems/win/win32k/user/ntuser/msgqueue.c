@@ -1453,7 +1453,10 @@ co_MsqSendMessage(PTHREADINFO ptirec,
                    if (uResult) *uResult = -1;
                    ERR("Running across the border without a passport!\n");
                    EngSetLastError(ERROR_ACCESS_DENIED);
-                   return STATUS_UNSUCCESSFUL;
+                   /* STATUS_ACCESS_DENIED converts to ERROR_ACCESS_DENIED in the
+                      SetLastNtError path of the caller, matching Windows 11;
+                      STATUS_UNSUCCESSFUL would surface as ERROR_GEN_FAILURE. */
+                   return STATUS_ACCESS_DENIED;
                 }
                 break;
              case WM_NOTIFY:
