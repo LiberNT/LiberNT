@@ -317,6 +317,28 @@ WfpQueryFilter(
     _Out_ FWPM_FILTER0 **Result,
     _Out_ PSIZE_T Size);
 
+NTSTATUS
+WfpSubscribeCallouts(
+    _In_ PVOID Owner,
+    _In_ const WFP_IOCTL_CALLOUT_SUBSCRIPTION *Input,
+    _Out_ PULONG Id);
+
+NTSTATUS
+WfpUnsubscribeCallouts(
+    _In_ PVOID Owner,
+    _In_ ULONG Id);
+
+NTSTATUS
+WfpReadCalloutChange(
+    _In_ PVOID Owner,
+    _In_ ULONG Id,
+    _Out_ PWFP_IOCTL_CALLOUT_CHANGE Change);
+
+VOID
+WfpQueueCalloutChangeLocked(
+    _In_ PWFP_CALLOUT Callout,
+    _In_ FWPM_CHANGE_TYPE Type);
+
 VOID
 WfpSetServiceState(
     _In_ FWPM_SERVICE_STATE NewState);

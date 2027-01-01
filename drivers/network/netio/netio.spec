@@ -38,6 +38,8 @@
 @ stdcall FwpmCalloutAdd0(ptr ptr ptr ptr)
 @ stdcall FwpmCalloutDeleteByKey0(ptr ptr)
 @ stdcall FwpmCalloutDeleteById0(ptr long)
+@ stdcall FwpmCalloutGetById0(ptr long ptr)
+@ stdcall FwpmCalloutGetByKey0(ptr ptr ptr)
 @ stdcall FwpmProviderAdd0(ptr ptr ptr)
 @ stdcall FwpmProviderDeleteByKey0(ptr ptr)
 @ stdcall FwpmFreeMemory0(ptr)

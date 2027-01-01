@@ -549,6 +549,10 @@ WfpCommit(VOID)
         Callout = CONTAINING_RECORD(Entry, WFP_CALLOUT, Link);
         if (Callout->State & WFP_STATE_DELETE_PENDING)
         {
+            if (!(Callout->State & WFP_STATE_UNCOMMITTED))
+            {
+                WfpQueueCalloutChangeLocked(Callout, FWPM_CHANGE_DELETE);
+            }
             Callout->State = 0;
             Callout->Added = FALSE;
             Callout->Owner = NULL;
@@ -562,6 +566,10 @@ WfpCommit(VOID)
         }
         else
         {
+            if (Callout->State & WFP_STATE_UNCOMMITTED)
+            {
+                WfpQueueCalloutChangeLocked(Callout, FWPM_CHANGE_ADD);
+            }
             Callout->State = 0;
         }
     }
@@ -3074,6 +3082,83 @@ WfpBuildEnumEntryLocked(
                           &SubLayerCopy->providerData, &Cursor);
     }
     ASSERT(Cursor == (PUCHAR)Copy + Size);
+}
+
+static
+NTSTATUS
+WfpGetCallout(
+    _In_ HANDLE EngineHandle,
+    _In_opt_ const GUID *Key,
+    _In_ UINT32 Id,
+    _Out_ FWPM_CALLOUT0 **Result)
+{
+    FWPM_CALLOUT0 *Copy = NULL;
+    PWFP_CALLOUT Callout;
+    NTSTATUS Status = STATUS_SUCCESS;
+    SIZE_T Size;
+    KIRQL OldIrql;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    if (Result == NULL)
+    {
+        return STATUS_FWP_NULL_POINTER;
+    }
+    *Result = NULL;
+
+    WfpInitialize();
+    if (WfpFindSession(EngineHandle) == NULL)
+    {
+        return STATUS_INVALID_HANDLE;
+    }
+
+    KeAcquireSpinLock(&WfpLock, &OldIrql);
+    Callout = Key != NULL ? WfpFindCalloutByKeyLocked(Key) : WfpFindCalloutById(Id);
+    if (Callout == NULL || !Callout->Added || (Callout->State & WFP_STATE_DELETE_PENDING))
+    {
+        Status = STATUS_FWP_CALLOUT_NOT_FOUND;
+    }
+    else
+    {
+        Size = WfpEnumEntrySizeLocked(WfpEnumCallout, Callout);
+        Copy = ExAllocatePoolWithTag(NonPagedPoolNx, Size, WFP_TAG);
+        if (Copy == NULL)
+        {
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+        }
+        else
+        {
+            WfpBuildEnumEntryLocked(WfpEnumCallout, Callout, Copy, Size);
+        }
+    }
+    KeReleaseSpinLock(&WfpLock, OldIrql);
+
+    *Result = Copy;
+    return Status;
+}
+
+NTSTATUS
+NTAPI
+FwpmCalloutGetByKey0(
+    _In_ HANDLE engineHandle,
+    _In_ const GUID *key,
+    _Outptr_ FWPM_CALLOUT0 **callout)
+{
+    if (key == NULL)
+    {
+        return STATUS_FWP_NULL_POINTER;
+    }
+    return WfpGetCallout(engineHandle, key, 0, callout);
+}
+
+NTSTATUS
+NTAPI
+FwpmCalloutGetById0(
+    _In_ HANDLE engineHandle,
+    _In_ UINT32 id,
+    _Outptr_ FWPM_CALLOUT0 **callout)
+{
+    return WfpGetCallout(engineHandle, NULL, id, callout);
 }
 
 static
