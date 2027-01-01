@@ -199,6 +199,7 @@ option(HOST_TEST_WINTRUST "Build native trust provider tests" ON)
 option(HOST_TEST_MCICDA "Build native CD audio driver tests" ON)
 option(HOST_TEST_MCIAVI32 "Build native video player tests" ON)
 option(HOST_TEST_MCIWAVE "Build native wave player tests" ON)
+option(HOST_TEST_HHCTRL "Build native HTML Help viewer tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_EVENTLOG)
     add_subdirectory(eventlog)
@@ -888,4 +889,8 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_MCIWAVE)
     add_subdirectory(mciwave)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_HHCTRL)
+    add_subdirectory(hhctrl)
 endif()
