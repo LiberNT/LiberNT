@@ -747,7 +747,7 @@ TestVirtualDosMachine(void)
         SetLastError(KEPT);
         Result = Function(Calls[i].First, Calls[i].Second);
         ok(Result == Calls[i].Result && GetLastError() == Calls[i].Error, "%s(%Ix): %lx, error %lu\n", Calls[i].Name,
-           Calls[i].First, Result, GetLastError());
+           (size_t)Calls[i].First, Result, GetLastError());
     }
     Register = (PVOID)GetProcAddress(Module, "RegisterConsoleVDM");
     SetLastError(KEPT);

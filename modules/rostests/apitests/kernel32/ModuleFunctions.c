@@ -12,7 +12,7 @@
 
 #define EXPECT(Call, Result, Error) \
     do { ULONG_PTR Got; DWORD Last; SetLastError(KEPT); Got = (ULONG_PTR)(Call); Last = GetLastError(); \
-         ok(Got == (ULONG_PTR)(Result), "%s: result %Ix, expected %Ix\n", #Call, Got, (ULONG_PTR)(Result)); \
+         ok(Got == (ULONG_PTR)(Result), "%s: result %Ix, expected %Ix\n", #Call, (size_t)Got, (size_t)(ULONG_PTR)(Result)); \
          ok(Last == (DWORD)(Error), "%s: error %lu, expected %lu\n", #Call, Last, (DWORD)(Error)); } while (0)
 
 static WCHAR SystemDll[MAX_PATH];

@@ -68,7 +68,7 @@ OnGroup(LGRPID Group, PWSTR Number, PWSTR Name, DWORD Flags, LONG_PTR Param)
     ok(!wcscmp(Number, Expected), "group %lu: number %S\n", Group, Number);
     ok(Group <= RTL_NUMBER_OF(Groups) && !wcscmp(Name, Groups[Group - 1]), "group %lu: name %S\n", Group, Name);
     ok_long(Flags, LGRPID_INSTALLED);
-    ok(Param == 123, "parameter %Id\n", Param);
+    ok(Param == 123, "parameter %Id\n", (ptrdiff_t)Param);
     return Count != Stop;
 }
 
@@ -91,7 +91,7 @@ OnGroupLocale(LGRPID Group, LCID Locale, PWSTR Name, LONG_PTR Param)
 {
     Count++;
     SkipMissing();
-    ok(Param == (LONG_PTR)Group, "group %lu, parameter %Id\n", Group, Param);
+    ok(Param == (LONG_PTR)Group, "group %lu, parameter %Id\n", Group, (ptrdiff_t)Param);
     ok(Locale == *NextLocale, "group %lu, locale %lu: %lx, expected %lx\n", Group, Count, Locale, *NextLocale);
     if (*NextLocale)
         NextLocale++;

@@ -79,7 +79,7 @@ TestQuery(HANDLE Context)
 
         winetest_push_context("flags %lx", Flags);
         ok_hex(Query(Flags, NULL, NULL, 1, Buffer, sizeof(Buffer), &Size), Lookups[Row].None);
-        ok(Size == (Lookups[Row].None ? 0 : sizeof(ACTIVATION_CONTEXT_BASIC_INFORMATION)), "size %Iu\n", Size);
+        ok(Size == (Lookups[Row].None ? 0 : sizeof(ACTIVATION_CONTEXT_BASIC_INFORMATION)), "size %Iu\n", (size_t)Size);
         ok_hex(Query(Flags, Context, NULL, 1, Buffer, sizeof(Buffer), &Size), Lookups[Row].Other);
         ok_hex(Query(Flags, Module, NULL, 1, Buffer, sizeof(Buffer), &Size), Lookups[Row].Image);
         ok_hex(Query(Flags, Address, NULL, 1, Buffer, sizeof(Buffer), &Size), Lookups[Row].Inside);
@@ -94,7 +94,7 @@ TestQuery(HANDLE Context)
         ok_hex(Query(KEEP, Context, Class == 3 ? &Index : NULL, Class, Buffer, sizeof(Buffer), &Size),
                (Class == 1 || Class == 5 || Class == 6) ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER_1);
         ok_hex(Query(0, Context, &Index, Class, NULL, 64, &Size), Known ? STATUS_INVALID_PARAMETER_4 : STATUS_INVALID_PARAMETER_3);
-        ok(Size == 0, "size %Iu\n", Size);
+        ok(Size == 0, "size %Iu\n", (size_t)Size);
         ok_hex(Query(0, Context, &Index, Class, NULL, 0, NULL), Known ? STATUS_INVALID_PARAMETER_6 : STATUS_INVALID_PARAMETER_3);
         ok_hex(Query(1, Context, NULL, Class, Buffer, sizeof(Buffer), &Size),
                Known ? STATUS_INVALID_PARAMETER_2 : STATUS_INVALID_PARAMETER_3);
@@ -109,7 +109,7 @@ TestQuery(HANDLE Context)
 
     *(PULONG)Buffer = 0xcccccccc;
     ok_hex(Query(0, Context, NULL, 7, Buffer, sizeof(ULONG), &Size), STATUS_SUCCESS);
-    ok(Size == sizeof(ULONG), "size %Iu\n", Size);
+    ok(Size == sizeof(ULONG), "size %Iu\n", (size_t)Size);
     ok_long(*(PULONG)Buffer, 0);
 }
 
@@ -200,7 +200,7 @@ TestSettings(HANDLE Context)
                 Size = 99;
                 ok_hex(pSettings(Flags, Context, Spaces[Space], Names[Name], Value, RTL_NUMBER_OF(Value), &Size),
                        Found ? STATUS_SUCCESS : STATUS_SXS_KEY_NOT_FOUND);
-                ok(Size == (Found ? 5 : 99), "size %Iu\n", Size);
+                ok(Size == (Found ? 5 : 99), "size %Iu\n", (size_t)Size);
                 if (Found)
                     ok(!wcscmp(Value, L"true"), "value %S\n", Value);
 
@@ -209,13 +209,13 @@ TestSettings(HANDLE Context)
                 SetLastError(0xdead);
                 ok_int(QueryActCtxSettingsW(Flags, Context, Spaces[Space], Names[Name], Value, RTL_NUMBER_OF(Value), &Size), Valid && Found);
                 ok_long(GetLastError(), !Valid ? ERROR_INVALID_PARAMETER : Found ? 0xdead : ERROR_SXS_KEY_NOT_FOUND);
-                ok(Size == (Valid && Found ? 5 : 0), "size %Iu\n", Size);
+                ok(Size == (Valid && Found ? 5 : 0), "size %Iu\n", (size_t)Size);
                 winetest_pop_context();
             }
         }
     }
     ok_hex(pSettings(0, Context, NULL, L"dpiAware", NULL, 0, &Size), STATUS_BUFFER_TOO_SMALL);
-    ok(Size == 5, "size %Iu\n", Size);
+    ok(Size == 5, "size %Iu\n", (size_t)Size);
     ok_hex(pSettings(0, Context, NULL, L"dpiAware", Value, RTL_NUMBER_OF(Value), NULL), STATUS_SUCCESS);
 }
 
