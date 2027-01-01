@@ -1799,7 +1799,10 @@ tcp_receive(struct tcp_pcb *pcb)
 
         /* Acknowledge the segment(s). */
 #ifdef __LIBERNT__
-        if (pcb->quickack) {
+        if (ip_addr_isloopback(&pcb->remote_ip) || ip_addr_eq(&pcb->remote_ip, &pcb->local_ip)) {
+          /* The sender on this machine may hold its next segment for this ACK. */
+          tcp_ack_now(pcb);
+        } else if (pcb->quickack) {
           pcb->quickack--;
           tcp_ack_now(pcb);
         } else
