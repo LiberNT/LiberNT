@@ -446,6 +446,7 @@ W32kCopyPackedResult(
             break;
         case WM_SIZING:
         case WM_MOVING:
+        case WM_DPICHANGED:
         case W32K_WM_KLUDGEMINRECT:
         case EM_GETRECT:
         case EM_SETRECT:

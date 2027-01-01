@@ -1955,7 +1955,8 @@ W32kRedrawWindowService(
     _In_opt_ HWND Handle,
     _In_opt_ const RECT *Rect,
     _In_opt_ HRGN RegionHandle,
-    _In_ UINT Flags)
+    _In_ UINT Flags,
+    _In_ BOOL RefusedResult)
 {
     W32K_THREAD_LOCK WindowLock;
     PW32K_WINDOW Window;
@@ -1980,6 +1981,12 @@ W32kRedrawWindowService(
 
     W32kEnterUserExclusive();
     Window = W32kPaintWindowOrDesktop(Handle);
+    if (Window != NULL && Handle != NULL && W32kValidateWindowToChange(Handle) == NULL)
+    {
+        W32kLeaveUser();
+        W32kRgnFree(&Region);
+        return RefusedResult;
+    }
     if (Window == NULL)
     {
         W32kLeaveUser();
@@ -2001,13 +2008,14 @@ W32kRedrawWindowService(
     return TRUE;
 }
 
+static
 BOOL
-NTAPI
-NtUserRedrawWindow(
+W32kRedrawCapturedRect(
     _In_opt_ HWND Handle,
     _In_opt_ const RECT *UserRect,
     _In_opt_ HRGN RegionHandle,
-    _In_ UINT Flags)
+    _In_ UINT Flags,
+    _In_ BOOL RefusedResult)
 {
     NTSTATUS Status = STATUS_SUCCESS;
     RECT Rect;
@@ -2033,7 +2041,18 @@ NtUserRedrawWindow(
         }
     }
     return W32kRedrawWindowService(Handle, (UserRect != NULL && RegionHandle == NULL) ? &Rect : NULL, RegionHandle,
-                                   Flags);
+                                   Flags, RefusedResult);
+}
+
+BOOL
+NTAPI
+NtUserRedrawWindow(
+    _In_opt_ HWND Handle,
+    _In_opt_ const RECT *UserRect,
+    _In_opt_ HRGN RegionHandle,
+    _In_ UINT Flags)
+{
+    return W32kRedrawCapturedRect(Handle, UserRect, RegionHandle, Flags, FALSE);
 }
 
 BOOL
@@ -2070,7 +2089,7 @@ NtUserInvalidateRect(
     if (Handle == NULL)
         return NtUserRedrawWindow(NULL, NULL, NULL,
                                   RDW_ALLCHILDREN | RDW_INVALIDATE | RDW_FRAME | RDW_ERASE | RDW_ERASENOW);
-    return NtUserRedrawWindow(Handle, UserRect, NULL, Flags);
+    return W32kRedrawCapturedRect(Handle, UserRect, NULL, Flags, TRUE);
 }
 
 BOOL
@@ -2085,7 +2104,7 @@ NtUserInvalidateRgn(
         W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
     }
-    return W32kRedrawWindowService(Handle, NULL, Region, RDW_INVALIDATE | (Erase ? RDW_ERASE : 0));
+    return W32kRedrawWindowService(Handle, NULL, Region, RDW_INVALIDATE | (Erase ? RDW_ERASE : 0), FALSE);
 }
 
 BOOL
@@ -2111,7 +2130,7 @@ NtUserValidateRgn(
         W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
     }
-    return W32kRedrawWindowService(Handle, NULL, Region, RDW_VALIDATE);
+    return W32kRedrawWindowService(Handle, NULL, Region, RDW_VALIDATE, FALSE);
 }
 
 INT
@@ -2598,7 +2617,7 @@ NtUserUpdateWindow(
         W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
     }
-    return W32kRedrawWindowService(Handle, NULL, NULL, RDW_UPDATENOW | RDW_ALLCHILDREN);
+    return W32kRedrawWindowService(Handle, NULL, NULL, RDW_UPDATENOW | RDW_ALLCHILDREN, FALSE);
 }
 
 BOOL

@@ -812,8 +812,7 @@ NtUserSetWindowsHookEx(
         Error = W32kResolveHookTarget(ThreadId, &Target);
     if (Error == ERROR_SUCCESS && Instance == NULL && !W32kIsLowLevelHook(Id) &&
         (Target == NULL || Target->Process != W32Thread->Process))
-        Error = ERROR_HOOK_NEEDS_HMOD;
-    /* FIXME: the last error of a thread hook refused by UIPI is not measured yet; ERROR_ACCESS_DENIED stands in */
+        Error = (Target == NULL) ? ERROR_HOOK_NEEDS_HMOD : ERROR_ACCESS_DENIED;
     if (Error == ERROR_SUCCESS && Target != NULL && W32kIsLowerIntegrity(W32Thread, Target))
         Error = ERROR_ACCESS_DENIED;
     /* TODO: a hook for a thread of another desktop */

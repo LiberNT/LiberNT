@@ -61,6 +61,20 @@ W32kValidateMenu(
     return W32kValidateUserHandle(Handle, W32kUserMenu);
 }
 
+/* A handle that names no menu is left to the caller, which has its own error for it */
+static
+BOOLEAN
+W32kMayChangeMenu(
+    _In_opt_ HMENU Handle)
+{
+    PW32K_MENU Menu = W32kValidateMenu(Handle);
+
+    if (Menu == NULL || W32kMayChangeOwned(Menu->Header.Owner))
+        return TRUE;
+    W32kSetLastError(ERROR_INVALID_MENU_HANDLE);
+    return FALSE;
+}
+
 /* A menu, or a destroyed one that an item or a window still uses: only its handle is gone for programs */
 static
 PW32K_MENU
@@ -513,6 +527,9 @@ W32kInsertMenuSlot(
     Menu->Items = Items;
     Menu->ItemCount++;
     Menu->Height = 0;
+    if (Menu->FocusedItem != W32K_NO_SELECTED_ITEM && Position <= Menu->FocusedItem)
+        Menu->FocusedItem++;
+    ASSERT(Menu->FocusedItem == W32K_NO_SELECTED_ITEM || Menu->FocusedItem < Menu->ItemCount);
     W32kUpdateMenuView(Menu);
     *Inserted = Position;
     return Menu;
@@ -533,6 +550,10 @@ W32kRemoveMenuSlot(
     if (Menu->Items[Position].Text != NULL)
         ExFreePoolWithTag(Menu->Items[Position].Text, W32K_TAG_MENU);
     Menu->ItemCount--;
+    if (Menu->FocusedItem == Position)
+        Menu->FocusedItem = W32K_NO_SELECTED_ITEM;
+    else if (Menu->FocusedItem != W32K_NO_SELECTED_ITEM && Position < Menu->FocusedItem)
+        Menu->FocusedItem--;
     if (Menu->ItemCount == 0)
     {
         ExFreePoolWithTag(Menu->Items, W32K_TAG_MENU);
@@ -5545,6 +5566,12 @@ W32kTrackPopupMenu(
         W32kSetLastError(ERROR_POPUP_ALREADY_ACTIVE);
         return FALSE;
     }
+    Owner = W32kValidateWindow(OwnerHandle);
+    if (Owner == NULL || Owner->Thread != W32kGetCurrentThread())
+    {
+        W32kSetLastError(Owner == NULL ? ERROR_INVALID_WINDOW_HANDLE : ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
     if (W32kCurrentMenuState() == NULL || !W32kInitPopup(OwnerHandle, Handle, Flags))
         return FALSE;
 
@@ -5950,6 +5977,11 @@ NtUserDestroyMenu(
     PAGED_CODE();
 
     W32kEnterUserExclusive();
+    if (!W32kMayChangeMenu(Handle))
+    {
+        W32kLeaveUser();
+        return FALSE;
+    }
     Done = W32kDestroyOwnedMenu(Handle, W32kGetCurrentProcess());
     W32kLeaveUser();
     return Done;
@@ -5971,11 +6003,10 @@ NtUserSetMenu(
     UNREFERENCED_PARAMETER(Argument3);
 
     W32kEnterUserExclusive();
-    Window = W32kValidateWindow(Handle);
+    Window = W32kValidateWindowToChange(Handle);
     if (Window == NULL)
     {
         W32kLeaveUser();
-        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
     }
     W32kThreadLock(Window, &Lock);
@@ -6003,6 +6034,11 @@ NtUserCheckMenuItem(
     PAGED_CODE();
 
     W32kEnterUserExclusive();
+    if (!W32kMayChangeMenu(Handle))
+    {
+        W32kLeaveUser();
+        return ~0u;
+    }
     Menu = W32kFindMenuItem(Handle, Id, Flags, &Position);
     if (Menu == NULL)
     {
@@ -6031,6 +6067,11 @@ NtUserEnableMenuItem(
     PAGED_CODE();
 
     W32kEnterUserExclusive();
+    if (!W32kMayChangeMenu(Handle))
+    {
+        W32kLeaveUser();
+        return ~0u;
+    }
     Previous = W32kEnableMenuItemLocked(Handle, Id, Flags);
     W32kLeaveUser();
     return Previous;
@@ -6049,11 +6090,10 @@ NtUserDrawMenuBar(
     PAGED_CODE();
 
     W32kEnterUserExclusive();
-    Window = W32kValidateWindow(Handle);
+    Window = W32kValidateWindowToChange(Handle);
     if (Window == NULL)
     {
         W32kLeaveUser();
-        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
     }
     if (W32kIsMenuDisallowed(Window))
@@ -6158,6 +6198,11 @@ NtUserThunkedMenuInfo(
     }
 
     W32kEnterUserExclusive();
+    if (!W32kMayChangeMenu(Handle))
+    {
+        W32kLeaveUser();
+        return FALSE;
+    }
     Done = W32kSetMenuInfo(Handle, &Info, InterlockedIncrement64(&W32kMenuWalks), 0);
     W32kLeaveUser();
     if (!Done)
@@ -6260,6 +6305,11 @@ W32kSetMenuItemInfoService(
     }
 
     W32kEnterUserExclusive();
+    if (!W32kMayChangeMenu(Handle))
+    {
+        W32kLeaveUser();
+        return FALSE;
+    }
     if (Method == W32K_MENU_INSERT_ITEM)
         Done = W32kInsertMenuItem(Handle, Position, Flags, &Info, Text);
     else
@@ -6311,6 +6361,11 @@ NtUserThunkedMenuItemInfo(
             return FALSE;
         }
         W32kEnterUserExclusive();
+        if (!W32kMayChangeMenu(Handle))
+        {
+            W32kLeaveUser();
+            return TRUE;
+        }
         Result = W32kCheckMenuRadioItem(Handle, Position, Info.cch, Info.fMask, Flags);
         W32kLeaveUser();
         return Result;
@@ -6362,6 +6417,11 @@ NtUserRemoveMenu(
     PAGED_CODE();
 
     W32kEnterUserExclusive();
+    if (!W32kMayChangeMenu(Handle))
+    {
+        W32kLeaveUser();
+        return FALSE;
+    }
     Done = W32kRemoveMenu(Handle, Id, Flags);
     W32kLeaveUser();
     return Done;
@@ -6379,6 +6439,11 @@ NtUserDeleteMenu(
     PAGED_CODE();
 
     W32kEnterUserExclusive();
+    if (!W32kMayChangeMenu(Handle))
+    {
+        W32kLeaveUser();
+        return FALSE;
+    }
     Done = W32kDeleteMenu(Handle, Id, Flags);
     W32kLeaveUser();
     return Done;
@@ -6395,6 +6460,11 @@ NtUserSetMenuContextHelpId(
     PAGED_CODE();
 
     W32kEnterUserExclusive();
+    if (!W32kMayChangeMenu(Handle))
+    {
+        W32kLeaveUser();
+        return FALSE;
+    }
     Menu = W32kValidateMenu(Handle);
     if (Menu == NULL)
     {
@@ -6520,6 +6590,11 @@ NtUserSetMenuDefaultItem(
     PAGED_CODE();
 
     W32kEnterUserExclusive();
+    if (!W32kMayChangeMenu(Handle))
+    {
+        W32kLeaveUser();
+        return FALSE;
+    }
     Done = W32kSetMenuDefaultItem(Handle, Id, ByPosition);
     W32kLeaveUser();
     return Done;
@@ -6915,16 +6990,17 @@ NtUserHiliteMenuItem(
     _In_ UINT Item,
     _In_ UINT Hilite)
 {
+    W32K_THREAD_LOCK WindowLock, MenuLock;
+    PW32K_WINDOW Window;
     PW32K_MENU Menu;
     UINT Position;
 
     PAGED_CODE();
 
     W32kEnterUserExclusive();
-    if (W32kValidateWindow(Handle) == NULL)
+    if (W32kValidateWindowToChange(Handle) == NULL)
     {
         W32kLeaveUser();
-        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
     }
     if (W32kValidateMenu(MenuHandle) == NULL)
@@ -6945,6 +7021,16 @@ NtUserHiliteMenuItem(
     {
         Menu->Items[Position].State ^= MF_HILITE;
         W32kRedrawMenuItem(Menu, Position);
+        Window = W32kValidateWindow(Handle);
+        Menu = W32kFindMenuItem(MenuHandle, Item, Hilite, &Position);
+        if ((Hilite & MF_HILITE) && Window != NULL && Menu != NULL)
+        {
+            W32kThreadLock(Window, &WindowLock);
+            W32kThreadLock(Menu, &MenuLock);
+            W32kSendItemSelect(Window, Menu, W32kMenuHandle(Menu), Position);
+            W32kThreadUnlock(&MenuLock);
+            W32kThreadUnlock(&WindowLock);
+        }
     }
     W32kLeaveUser();
     return TRUE;
@@ -7255,6 +7341,11 @@ NtUserSetMenuFlagRtoL(
     PAGED_CODE();
 
     W32kEnterUserExclusive();
+    if (!W32kMayChangeMenu(Handle))
+    {
+        W32kLeaveUser();
+        return FALSE;
+    }
     Menu = W32kValidateMenu(Handle);
     if (Menu == NULL)
     {

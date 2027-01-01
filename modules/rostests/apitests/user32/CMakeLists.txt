@@ -10,7 +10,11 @@ list(APPEND SOURCE
     LayeredHitTest.c
     LayeredNoAttributes.c
     LayeredWindowAlpha.c
+    ClipboardStations.c
+    LowerIntegrity.c
+    MenuItemsWhileOpen.c
     OtherProcess.c
+    PointerMessages.c
     PasswordText.c
     PointerData.c
     PointerDeviceRects.c

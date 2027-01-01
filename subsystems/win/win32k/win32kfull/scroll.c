@@ -2057,7 +2057,7 @@ NtUserSetScrollInfo(
     }
 
     W32kEnterUserExclusive();
-    Window = W32kScrollServiceWindow(Handle);
+    Window = W32kValidateWindowToChange(Handle);
     if (Window == NULL)
     {
         W32kLeaveUser();
@@ -2231,7 +2231,7 @@ NtUserShowScrollBar(
         return FALSE;
 
     W32kEnterUserExclusive();
-    Window = W32kScrollServiceWindow(Handle);
+    Window = W32kValidateWindowToChange(Handle);
     if (Window == NULL)
     {
         W32kLeaveUser();
@@ -2259,7 +2259,7 @@ NtUserEnableScrollBar(
     PAGED_CODE();
 
     W32kEnterUserExclusive();
-    Window = W32kScrollServiceWindow(Handle);
+    Window = W32kValidateWindowToChange(Handle);
     if (Window == NULL)
     {
         W32kLeaveUser();

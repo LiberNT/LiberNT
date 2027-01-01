@@ -2136,11 +2136,10 @@ NtUserSetFocus(
         return NULL;
     if (Handle != NULL)
     {
-        Window = W32kValidateWindow(Handle);
+        Window = W32kValidateWindowToChange(Handle);
         if (Window == NULL)
         {
             W32kLeaveUser();
-            W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
             return NULL;
         }
     }
@@ -2163,11 +2162,10 @@ NtUserEnableWindow(
     PAGED_CODE();
 
     W32kEnterUserExclusive();
-    Window = W32kValidateWindow(Handle);
+    Window = W32kValidateWindowToChange(Handle);
     if (Window == NULL)
     {
         W32kLeaveUser();
-        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
     }
     W32kThreadLock(Window, &WindowLock);
@@ -2245,11 +2243,10 @@ NtUserSetActiveWindow(
     Input = W32kEnterCurrentInput(&W32Thread);
     if (Input == NULL)
         return NULL;
-    Window = W32kValidateWindow(Handle);
+    Window = W32kValidateWindowToChange(Handle);
     if (Window == NULL)
     {
         W32kLeaveUser();
-        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return NULL;
     }
     if ((Window->Style & (WS_POPUP | WS_CHILD)) == WS_CHILD)
@@ -2431,11 +2428,10 @@ NtUserSetCapture(
         return NULL;
     if (Handle != NULL)
     {
-        Window = W32kValidateWindow(Handle);
+        Window = W32kValidateWindowToChange(Handle);
         if (Window == NULL)
         {
             W32kLeaveUser();
-            W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
             return NULL;
         }
     }

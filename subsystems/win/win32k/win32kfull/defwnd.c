@@ -1473,6 +1473,7 @@ W32kDefSysCommand(
     _In_ WPARAM WParam,
     _In_ LPARAM LParam)
 {
+    BOOLEAN Own = Window->Thread == W32kGetCurrentThread();
     W32K_THREAD_LOCK Lock;
     LRESULT Result = 0;
 
@@ -1498,17 +1499,23 @@ W32kDefSysCommand(
             Result = W32kSendMessage(Window, WM_CLOSE, 0, 0, FALSE);
             break;
 
+        /* The loops of a menu and of a move take their input from the queue of the window */
         case SC_MOUSEMENU:
-            W32kTrackMouseMenuBar(Window, (INT)(WParam & 0x000F), (SHORT)LOWORD(LParam), (SHORT)HIWORD(LParam));
+            if (Own)
+                W32kTrackMouseMenuBar(Window, (INT)(WParam & 0x000F), (SHORT)LOWORD(LParam), (SHORT)HIWORD(LParam));
             break;
 
         case SC_KEYMENU:
-            W32kTrackKeyboardMenuBar(Window, WParam, (WCHAR)LParam);
+            if (Own)
+                W32kTrackKeyboardMenuBar(Window, WParam, (WCHAR)LParam);
+            else if (Window->Thread != NULL)
+                W32kPostMessage(W32kThreadQueue(Window->Thread), W32kWindowHandle(Window), WM_SYSCOMMAND, WParam, LParam);
             break;
 
         case SC_SIZE:
         case SC_MOVE:
-            W32kDefSizeMove(Window, WParam);
+            if (Own)
+                W32kDefSizeMove(Window, WParam);
             break;
 
         case SC_MINIMIZE:
@@ -2164,11 +2171,15 @@ W32kDefWindowProc(
             return W32kDefSetText(Window, (LPCVOID)LParam, Ansi, KernelLParam, WParam == W32K_SETTEXT_QUIET);
 
         case WM_NCDESTROY:
-            W32kSetWindowText(Window, NULL);
+            if (Window->Thread == W32kGetCurrentThread())
+                W32kSetWindowText(Window, NULL);
             return 0;
 
         case WM_CLOSE:
-            W32kDestroyWindow(Window);
+            if (Window->Thread == W32kGetCurrentThread())
+                W32kDestroyWindow(Window);
+            else
+                W32kSetLastError(ERROR_ACCESS_DENIED);
             return 0;
 
         case WM_SYSCOMMAND:

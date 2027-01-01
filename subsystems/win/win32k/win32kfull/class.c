@@ -1421,11 +1421,10 @@ W32kSetClassLongService(
     }
 
     W32kEnterUserExclusive();
-    Window = W32kValidateWindow(Handle);
+    Window = W32kValidateWindowToChange(Handle);
     if (Window == NULL)
     {
         W32kLeaveUser();
-        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return 0;
     }
     if (Window->Class->Owner != W32kGetCurrentProcess())

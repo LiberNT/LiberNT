@@ -233,6 +233,7 @@ typedef struct _W32K_FULL_CALLBACKS
     VOID (NTAPI *CompositionRefresh)(VOID);
     ULONG (NTAPI *CallerVirtualDpi)(VOID);
     BOOLEAN (NTAPI *GpuOutputPresent)(_Inout_ HWND *Window, _In_ const RECT *Source, _In_ const RECT *Destination, _Out_ PULONG VidPnSourceId);
+    VOID (NTAPI *WindowStationLeaving)(_In_ PW32K_PROCESS W32Process);
 } W32K_FULL_CALLBACKS, *PW32K_FULL_CALLBACKS;
 
 W32KBASEAPI NTSTATUS NTAPI W32kBaseInitialize(_In_ PDRIVER_OBJECT DriverObject);

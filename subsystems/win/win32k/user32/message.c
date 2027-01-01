@@ -1207,7 +1207,7 @@ LONG WINAPI BroadcastSystemMessageExW( DWORD flags, LPDWORD recipients, UINT msg
     TRACE("Flags: %08lx, recipients: %p(0x%lx), msg: %04x, wparam: %08Ix, lparam: %08Ix\n", flags, recipients,
          (recipients ? *recipients : recips), msg, wp, lp);
 
-    if (flags & ~all_flags)
+    if ((flags & ~all_flags) || msg > 0x1ffff)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return 0;

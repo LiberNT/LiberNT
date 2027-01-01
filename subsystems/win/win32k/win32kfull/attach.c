@@ -526,7 +526,9 @@ NtUserAttachThreadInput(
     if (From == NULL || To == NULL || From == To || !NT_SUCCESS(W32kEnsureThreadState(From)) ||
         !NT_SUCCESS(W32kEnsureThreadState(To)) || W32kThreadQueue(From)->Exiting || W32kThreadQueue(To)->Exiting)
         W32kSetLastError(ERROR_INVALID_PARAMETER);
-    else if (From->Desktop != To->Desktop)
+    else if (From->Desktop != To->Desktop ||
+             (Attach && (W32kIsLowerIntegrity(W32kGetCurrentThread(), From) || W32kIsLowerIntegrity(W32kGetCurrentThread(), To)) &&
+              !W32kProcessHasUIAccess(PsGetCurrentProcess())))
         W32kSetLastError(ERROR_ACCESS_DENIED);
     else if (Attach)
         Result = W32kAttachThreads(From, To);

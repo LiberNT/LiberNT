@@ -523,8 +523,12 @@ BOOL WINAPI CloseWindow( HWND hwnd )
  */
 BOOL WINAPI OpenIcon( HWND hwnd )
 {
-    if (!IsIconic( hwnd )) return FALSE;
-    NtUserShowWindow( hwnd, SW_SHOWNORMAL );
+    if (!IsWindow( hwnd ))
+    {
+        SetLastError( ERROR_INVALID_WINDOW_HANDLE );
+        return FALSE;
+    }
+    if (IsIconic( hwnd )) NtUserShowWindow( hwnd, SW_SHOWNORMAL );
     return TRUE;
 }
 
@@ -813,16 +817,21 @@ BOOL WINAPI AnimateWindow( HWND hwnd, DWORD time, DWORD flags )
 {
     FIXME( "partial stub\n" );
 
-    /* If trying to show/hide and it's already shown/hidden or invalid window,
-     * fail with invalid parameter. */
-    if (!IsWindow( hwnd ) || (!(flags & AW_HIDE)) == IsWindowVisible( hwnd ))
+    if (!IsWindow( hwnd ))
+    {
+        SetLastError( ERROR_INVALID_WINDOW_HANDLE );
+        return FALSE;
+    }
+    /* If trying to show/hide and it's already shown/hidden, fail with invalid parameter. */
+    if ((!(flags & AW_HIDE)) == IsWindowVisible( hwnd ))
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
 
     NtUserShowWindow( hwnd, (flags & AW_HIDE) ? SW_HIDE : ((flags & AW_ACTIVATE) ? SW_SHOW : SW_SHOWNA) );
-    return TRUE;
+    /* The window of another process is shown or hidden all the same */
+    return WIN_IsCurrentProcess( hwnd ) != NULL;
 }
 
 

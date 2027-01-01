@@ -18,7 +18,11 @@ extern void func_CallWndProcHookThread(void);
 extern void func_MinimizeSizeMessage(void);
 extern void func_MaximizedFrameChange(void);
 extern void func_MinimizeZOrder(void);
+extern void func_ClipboardStations(void);
+extern void func_LowerIntegrity(void);
+extern void func_MenuItemsWhileOpen(void);
 extern void func_OtherProcess(void);
+extern void func_PointerMessages(void);
 extern void func_PasswordText(void);
 extern void func_PointerData(void);
 extern void func_PointerDeviceRects(void);
@@ -422,7 +426,11 @@ const struct test winetest_testlist[] =
     { "MinimizeSizeMessage", func_MinimizeSizeMessage },
     { "MaximizedFrameChange", func_MaximizedFrameChange },
     { "MinimizeZOrder", func_MinimizeZOrder },
+    { "ClipboardStations", func_ClipboardStations },
+    { "LowerIntegrity", func_LowerIntegrity },
+    { "MenuItemsWhileOpen", func_MenuItemsWhileOpen },
     { "OtherProcess", func_OtherProcess },
+    { "PointerMessages", func_PointerMessages },
     { "PasswordText", func_PasswordText },
     { "PointerData", func_PointerData },
     { "PointerDeviceRects", func_PointerDeviceRects },

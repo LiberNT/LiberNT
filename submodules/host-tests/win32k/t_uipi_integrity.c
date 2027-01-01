@@ -1,11 +1,12 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     The integrity level of a process comes from the label group of its primary token
+ * PURPOSE:     The integrity level and the UI access of a process come from its primary token
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "subsystems/win/win32k/win32kfull/msgfilter.c"
+#include "subsystems/win/win32k/win32kfull/ptrtarget.c"
 #include <hostrt.h>
 #include <string.h>
 
@@ -13,6 +14,7 @@ static int FakeToken;
 static int FakeProcess;
 static ULONG LabelRid;
 static ULONG UndocumentedQueries;
+static ULONG UiAccess;
 static SID EveryoneSid = { SID_REVISION, 1, SECURITY_WORLD_SID_AUTHORITY, { SECURITY_WORLD_RID } };
 static SID LabelSid = { SID_REVISION, 1, SECURITY_MANDATORY_LABEL_AUTHORITY, { 0 } };
 
@@ -32,6 +34,12 @@ NTSTATUS NTAPI SeQueryInformationToken(PACCESS_TOKEN Token, TOKEN_INFORMATION_CL
     PTOKEN_GROUPS Groups;
 
     HOST_CHECK(Token == &FakeToken);
+    /* A flag comes back in place of the pointer, only as wide as it is */
+    if (Class == TokenUIAccess)
+    {
+        *(PULONG)Information = UiAccess;
+        return STATUS_SUCCESS;
+    }
     *Information = NULL;
     if (Class != TokenGroups)
     {
@@ -81,5 +89,9 @@ int main(void)
     TestLabelGroup(SECURITY_MANDATORY_SYSTEM_RID);
     TestLabelGroup(SECURITY_MANDATORY_HIGH_RID);
     TestLabelGroup(SECURITY_MANDATORY_LOW_RID);
+    UiAccess = 0;
+    HOST_CHECK(!W32kProcessHasUIAccess((PEPROCESS)&FakeProcess));
+    UiAccess = 1;
+    HOST_CHECK(W32kProcessHasUIAccess((PEPROCESS)&FakeProcess));
     return HOST_CHECK_DONE();
 }

@@ -3378,11 +3378,63 @@ static LRESULT WINAPI ime_ImeEscape( HIMC himc, UINT escape, void *data )
     return TRUE;
 }
 
+#ifdef __LIBERNT__
+static struct
+{
+    DWORD answer; /* items the IME says it has */
+    DWORD calls;
+    DWORD size;
+    BOOL has_parent;
+} menu_items;
+
+static void fill_menu_item( void *item, DWORD i )
+{
+    IMEMENUITEMINFOW *itemW = item;
+    IMEMENUITEMINFOA *itemA = item;
+    BOOL unicode = !!(ime_info.fdwProperty & IME_PROP_UNICODE);
+
+    memset( item, 0, unicode ? sizeof(*itemW) : sizeof(*itemA) );
+    itemA->cbSize = unicode ? sizeof(*itemW) : sizeof(*itemA);
+    itemA->fType = 0x10 + i;
+    itemA->fState = 0x20 + i;
+    itemA->wID = 0x30 + i;
+    itemA->hbmpChecked = UlongToHandle( 0x40 + i );
+    itemA->hbmpUnchecked = UlongToHandle( 0x50 + i );
+    itemA->dwItemData = 0x60 + i;
+    if (unicode)
+    {
+        swprintf( itemW->szString, IMEMENUITEM_STRING_SIZE, L"Item %u", i );
+        itemW->hbmpItem = UlongToHandle( 0x70 + i );
+    }
+    else
+    {
+        sprintf( itemA->szString, "Item %lu", i );
+        itemA->hbmpItem = UlongToHandle( 0x70 + i );
+    }
+}
+
+static DWORD fill_menu_items( void *parent, void *menu, DWORD size )
+{
+    DWORD i, item_size = ime_info.fdwProperty & IME_PROP_UNICODE ? sizeof(IMEMENUITEMINFOW) : sizeof(IMEMENUITEMINFOA);
+
+    menu_items.calls++;
+    menu_items.size = size;
+    menu_items.has_parent = !!parent;
+    if (parent) fill_menu_item( parent, 9 );
+    for (i = 0; menu && i < min( menu_items.answer, size / item_size ); i++)
+        fill_menu_item( (char *)menu + i * item_size, i );
+    return menu_items.answer;
+}
+#endif
+
 static DWORD WINAPI ime_ImeGetImeMenuItems( HIMC himc, DWORD flags, DWORD type, IMEMENUITEMINFOW *parent,
                                             IMEMENUITEMINFOW *menu, DWORD size )
 {
     ime_trace( "himc %p, flags %#lx, type %lu, parent %p, menu %p, size %#lx\n",
                himc, flags, type, parent, menu, size );
+#ifdef __LIBERNT__
+    if (menu_items.answer) return fill_menu_items( parent, menu, size );
+#endif
     ok( 0, "unexpected call\n" );
     return 0;
 }
@@ -3739,6 +3791,7 @@ static struct ime_functions ime_functions =
 
 static HKL ime_install(void)
 {
+    WCHAR system_dir[MAX_PATH], wrapper_path[MAX_PATH];
     WCHAR buffer[MAX_PATH];
     HMODULE module;
     DWORD len, ret;
@@ -3751,10 +3804,12 @@ static HKL ime_install(void)
      * gets loaded, read the function pointers from the separately loaded DLL.
      */
 
+    GetSystemDirectoryW( system_dir, ARRAY_SIZE(system_dir) );
+    swprintf( wrapper_path, ARRAY_SIZE(wrapper_path), L"%s\\winetest_ime.dll", system_dir );
     load_resource( L"ime_wrapper.dll", buffer );
 
     SetLastError( 0xdeadbeef );
-    ret = MoveFileW( buffer, L"c:\\windows\\system32\\winetest_ime.dll" );
+    ret = MoveFileW( buffer, wrapper_path );
     if (!ret)
     {
         ok( GetLastError() == ERROR_ACCESS_DENIED, "got error %lu\n", GetLastError() );
@@ -3762,7 +3817,7 @@ static HKL ime_install(void)
         return 0;
     }
 
-    module = LoadLibraryW( L"c:\\windows\\system32\\winetest_ime.dll" );
+    module = LoadLibraryW( wrapper_path );
     ok( !!module, "LoadLibraryW failed, error %lu\n", GetLastError() );
     *(struct ime_functions *)GetProcAddress( module, "ime_functions" ) = ime_functions;
 
@@ -3770,7 +3825,7 @@ static HKL ime_install(void)
     load_resource( L"ime_wrapper.dll", buffer );
 
     SetLastError( 0xdeadbeef );
-    swprintf( ime_path, ARRAY_SIZE(ime_path), L"c:\\windows\\system32\\wine%04x.ime", ime_count++ );
+    swprintf( ime_path, ARRAY_SIZE(ime_path), L"%s\\wine%04x.ime", system_dir, ime_count++ );
     ret = MoveFileW( buffer, ime_path );
     todo_wine_if( GetLastError() == ERROR_ALREADY_EXISTS )
     ok( ret || broken( !ret ) /* sometimes still in use */,
@@ -3851,7 +3906,9 @@ static void ime_cleanup( HKL hkl, BOOL free )
     ret = FreeLibrary( module );
     ok( ret, "FreeLibrary failed, error %lu\n", GetLastError() );
 
-    ret = DeleteFileW( L"c:\\windows\\system32\\winetest_ime.dll" );
+    GetSystemDirectoryW( value, ARRAY_SIZE(value) );
+    swprintf( buffer, ARRAY_SIZE(buffer), L"%s\\winetest_ime.dll", value );
+    ret = DeleteFileW( buffer );
     ok( ret, "DeleteFileW failed, error %lu\n", GetLastError() );
 }
 
@@ -5884,6 +5941,123 @@ static void test_ImmRequestMessage(void)
     memset( ime_calls, 0, sizeof(ime_calls) );
     ime_call_count = 0;
 }
+
+#ifdef __LIBERNT__
+#define check_menu_item( item, i, str ) \
+    do { \
+        ok( (item)->fType == 0x10 + (i) && (item)->fState == 0x20 + (i) && (item)->wID == 0x30 + (i), \
+            "got type %#x, state %#x, id %#x\n", (item)->fType, (item)->fState, (item)->wID ); \
+        ok( (item)->hbmpChecked == UlongToHandle( 0x40 + (i) ) && (item)->hbmpUnchecked == UlongToHandle( 0x50 + (i) ) && \
+            (item)->hbmpItem == UlongToHandle( 0x70 + (i) ), "got bitmaps %p, %p, %p\n", (item)->hbmpChecked, \
+            (item)->hbmpUnchecked, (item)->hbmpItem ); \
+        ok( (item)->dwItemData == 0x60 + (i), "got data %#lx\n", (item)->dwItemData ); \
+        str( (item)->szString, i ); \
+    } while (0)
+#define check_textA( text, i ) do { char name[16]; sprintf( name, "Item %lu", (DWORD)(i) ); ok_str( name, text ); } while (0)
+#define check_textW( text, i ) do { WCHAR name[16]; swprintf( name, 16, L"Item %u", (DWORD)(i) ); ok_wcs( name, text ); } while (0)
+
+static BOOL is_untouched( const void *data, SIZE_T size )
+{
+    const BYTE *bytes = data;
+
+    while (size) if (bytes[--size] != 0xcd) return FALSE;
+    return TRUE;
+}
+
+static void test_ImmGetImeMenuItems( BOOL unicode )
+{
+    DWORD item_size = unicode ? sizeof(IMEMENUITEMINFOW) : sizeof(IMEMENUITEMINFOA);
+    IMEMENUITEMINFOW itemsW[6], parentW;
+    IMEMENUITEMINFOA itemsA[6], parentA;
+    DWORD i, count;
+    INPUTCONTEXT *ctx;
+    HIMC himc;
+    HKL hkl;
+    HWND hwnd;
+
+    winetest_push_context( unicode ? "unicode" : "ansi" );
+
+    ime_info.fdwProperty = IME_PROP_END_UNLOAD;
+    if (unicode) ime_info.fdwProperty |= IME_PROP_UNICODE;
+    if (!(hkl = wineime_hkl)) goto cleanup;
+
+    hwnd = CreateWindowW( test_class.lpszClassName, NULL, WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                          100, 100, 100, 100, NULL, NULL, NULL, NULL );
+    ok_ret( 1, ImmActivateLayout( hkl ) );
+    ok_ret( 1, ImmLoadIME( hkl ) );
+    himc = ImmCreateContext();
+    ctx = ImmLockIMC( himc );
+    ok_ne( NULL, ctx, INPUTCONTEXT *, "%p" );
+    process_messages();
+
+    for (count = 1; count <= 3; count++)
+    {
+        winetest_push_context( "%lu items", count );
+        menu_items.answer = count;
+
+        menu_items.calls = 0;
+        memset( itemsW, 0xcd, sizeof(itemsW) );
+        ok_ret( unicode ? count : 0, ImmGetImeMenuItemsW( himc, 1, 2, NULL, itemsW, 3 * sizeof(itemsW[0]) ) );
+        ok_eq( unicode, menu_items.calls, UINT, "%u" );
+        if (unicode)
+        {
+            ok_eq( 3 * item_size, menu_items.size, UINT, "%u" );
+            for (i = 0; i < count; i++) check_menu_item( &itemsW[i], i, check_textW );
+        }
+        i = unicode ? count : 0;
+        ok( is_untouched( &itemsW[i], (6 - i) * sizeof(itemsW[0]) ), "other items changed\n" );
+
+        menu_items.calls = 0;
+        memset( itemsA, 0xcd, sizeof(itemsA) );
+        ok_ret( count, ImmGetImeMenuItemsA( himc, 1, 2, NULL, itemsA, 3 * sizeof(itemsA[0]) ) );
+        ok_eq( 1, menu_items.calls, UINT, "%u" );
+        ok_eq( 3 * item_size, menu_items.size, UINT, "%u" );
+        for (i = 0; i < count; i++) check_menu_item( &itemsA[i], i, check_textA );
+        ok( is_untouched( &itemsA[count], (6 - count) * sizeof(itemsA[0]) ), "other items changed\n" );
+
+        menu_items.calls = 0;
+        memset( itemsA, 0xcd, sizeof(itemsA) );
+        memset( &parentA, 0, sizeof(parentA) );
+        strcpy( parentA.szString, "Parent" );
+        ok_ret( count, ImmGetImeMenuItemsA( himc, 1, 2, &parentA, itemsA, 3 * sizeof(itemsA[0]) ) );
+        ok_eq( 1, menu_items.calls, UINT, "%u" );
+        ok_eq( 1, menu_items.has_parent, UINT, "%u" );
+        if (unicode) ok( !parentA.fType && !strcmp( parentA.szString, "Parent" ), "the parent changed\n" );
+        else check_menu_item( &parentA, 9, check_textA );
+        for (i = 0; i < count; i++) check_menu_item( &itemsA[i], i, check_textA );
+
+        menu_items.calls = 0;
+        memset( &parentW, 0, sizeof(parentW) );
+        wcscpy( parentW.szString, L"Parent" );
+        ok_ret( count, ImmGetImeMenuItemsW( himc, 1, 2, &parentW, NULL, 0 ) );
+        ok_eq( 1, menu_items.calls, UINT, "%u" );
+        ok_eq( 1, menu_items.has_parent, UINT, "%u" );
+        if (!unicode) ok( !parentW.fType && !wcscmp( parentW.szString, L"Parent" ), "the parent changed\n" );
+        else check_menu_item( &parentW, 9, check_textW );
+
+        menu_items.calls = 0;
+        ok_ret( count, ImmGetImeMenuItemsW( himc, 1, 2, NULL, NULL, 0 ) );
+        ok_eq( 1, menu_items.calls, UINT, "%u" );
+        menu_items.calls = 0;
+        ok_ret( count, ImmGetImeMenuItemsA( himc, 1, 2, NULL, NULL, 0 ) );
+        ok_eq( 1, menu_items.calls, UINT, "%u" );
+        winetest_pop_context();
+    }
+    menu_items.answer = 0;
+
+    ok_ret( 1, ImmUnlockIMC( himc ) );
+    ok_ret( 1, ImmDestroyContext( himc ) );
+    ok_ret( 1, ImmActivateLayout( default_hkl ) );
+    ok_ret( 1, DestroyWindow( hwnd ) );
+    process_messages();
+    ok_ret( 1, ImmFreeLayout( hkl ) );
+    memset( ime_calls, 0, sizeof(ime_calls) );
+    ime_call_count = 0;
+
+cleanup:
+    winetest_pop_context();
+}
+#endif
 
 static void test_ImmGetCandidateList( BOOL unicode )
 {
@@ -8499,6 +8673,10 @@ START_TEST(imm32)
     test_ImmSetActiveContext();
     test_ImmRequestMessage();
 
+#ifdef __LIBERNT__
+    test_ImmGetImeMenuItems( TRUE );
+    test_ImmGetImeMenuItems( FALSE );
+#endif
     test_ImmGetCandidateList( TRUE );
     test_ImmGetCandidateList( FALSE );
     test_ImmGetCandidateListCount( TRUE );

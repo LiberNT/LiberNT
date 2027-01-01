@@ -633,7 +633,8 @@ static const W32K_FULL_CALLBACKS W32kCallbacks =
     W32kWindowPresentState,
     W32kRefreshCompositionFrame,
     W32kCallerVirtualDpi,
-    W32kGpuOutputPresent
+    W32kGpuOutputPresent,
+    W32kClipboardStationLeaving
 };
 
 #define W32K_TAG_FULL_SESSION 'SF3W'

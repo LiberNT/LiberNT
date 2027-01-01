@@ -1144,6 +1144,10 @@ W32kAdoptWindowStation(
 
     ObReferenceObject(WindowStation);
     W32kEnterUserExclusive();
+    if (W32Process->WindowStation != NULL && W32Process->WindowStation != WindowStation &&
+        W32kFullCallbacks.WindowStationLeaving != NULL)
+        W32kFullCallbacks.WindowStationLeaving(W32Process);
+    ASSERT(W32kIsUserLockedExclusive());
     Previous = W32Process->WindowStation;
     PreviousDuplicate = W32Process->WindowStationDuplicate;
     W32Process->WindowStation = WindowStation;

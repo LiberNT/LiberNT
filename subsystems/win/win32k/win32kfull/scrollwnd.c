@@ -691,11 +691,10 @@ NtUserScrollWindowEx(
 
     W32kMergeFramesInWindow(Handle);
     W32kEnterUserExclusive();
-    Window = W32kValidateWindow(Handle);
+    Window = W32kValidateWindowToChange(Handle);
     if (Window == NULL)
     {
         W32kLeaveUser();
-        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return ERROR;
     }
     RtlZeroMemory(&UpdateRect, sizeof(UpdateRect));

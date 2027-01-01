@@ -31,7 +31,6 @@
 #define SWP_NOCLIENTMOVE  0x1000
 #define SWP_STATECHANGED  0x8000
 
-WINE_DEFAULT_DEBUG_CHANNEL(win);
 
 static void default_ime_compositionW( HWND hwnd, WPARAM wparam, LPARAM lparam )
 {
@@ -127,11 +126,6 @@ static void default_window_pos_changed( HWND hwnd, const WINDOWPOS *winpos )
 }
 
 
-static BOOL is_system_key_message( UINT msg )
-{
-    return msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP || msg == WM_KEYDOWN || msg == WM_KEYUP;
-}
-
 /***********************************************************************
  *              DefWindowProcA (USER32.@)
  *
@@ -142,22 +136,15 @@ LRESULT WINAPI RealDefWindowProcA( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
     LRESULT result = 0;
     HWND full_handle;
 
-    if (!(full_handle = WIN_IsCurrentProcess( hwnd )))
+    if ((full_handle = WIN_IsCurrentProcess( hwnd )))
     {
-        if (!IsWindow( hwnd ))
-        {
-            SetLastError( ERROR_INVALID_WINDOW_HANDLE );
-            return 0;
-        }
-        /* The system keys act on the windows of the caller, whatever window got them */
-        if (!is_system_key_message( msg ))
-        {
-            ERR( "called for other process window %p\n", hwnd );
-            return 0;
-        }
-        full_handle = hwnd;
+        hwnd = full_handle;
     }
-    hwnd = full_handle;
+    else if (!IsWindow( hwnd ))
+    {
+        SetLastError( ERROR_INVALID_WINDOW_HANDLE );
+        return 0;
+    }
 
     SPY_EnterMessage( SPY_DEFWNDPROC, hwnd, msg, wParam, lParam );
 
@@ -194,7 +181,8 @@ LRESULT WINAPI RealDefWindowProcA( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
     }
 
     default:
-        if (!W32kDefWindowProcActs( msg )) break;
+        /* Only the kernel knows whether the window of another process takes the message */
+        if (full_handle && !W32kDefWindowProcActs( msg )) break;
         result = NtUserMessageCall( hwnd, msg, wParam, lParam, 0, NtUserDefWindowProc, TRUE );
         break;
     }
@@ -222,22 +210,15 @@ LRESULT WINAPI RealDefWindowProcW(
     LRESULT result = 0;
     HWND full_handle;
 
-    if (!(full_handle = WIN_IsCurrentProcess( hwnd )))
+    if ((full_handle = WIN_IsCurrentProcess( hwnd )))
     {
-        if (!IsWindow( hwnd ))
-        {
-            SetLastError( ERROR_INVALID_WINDOW_HANDLE );
-            return 0;
-        }
-        /* The system keys act on the windows of the caller, whatever window got them */
-        if (!is_system_key_message( msg ))
-        {
-            ERR( "called for other process window %p\n", hwnd );
-            return 0;
-        }
-        full_handle = hwnd;
+        hwnd = full_handle;
     }
-    hwnd = full_handle;
+    else if (!IsWindow( hwnd ))
+    {
+        SetLastError( ERROR_INVALID_WINDOW_HANDLE );
+        return 0;
+    }
     SPY_EnterMessage( SPY_DEFWNDPROC, hwnd, msg, wParam, lParam );
 
     switch(msg)
@@ -272,7 +253,8 @@ LRESULT WINAPI RealDefWindowProcW(
     }
 
     default:
-        if (!W32kDefWindowProcActs( msg )) break;
+        /* Only the kernel knows whether the window of another process takes the message */
+        if (full_handle && !W32kDefWindowProcActs( msg )) break;
         result = NtUserMessageCall( hwnd, msg, wParam, lParam, 0, NtUserDefWindowProc, FALSE );
         break;
     }

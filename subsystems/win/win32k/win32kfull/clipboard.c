@@ -1295,6 +1295,63 @@ W32kReleaseClipboardOwner(
     W32kNotifyViewer(Viewer, Clipboard->Owner);
 }
 
+/*
+ * A process that changes to another window station leaves nothing of its own on the clipboard of the one it leaves: its
+ * owner may still render, then its open clipboard closes and its viewer and its listeners are forgotten.
+ */
+VOID
+NTAPI
+W32kClipboardStationLeaving(
+    _In_ PW32K_PROCESS W32Process)
+{
+    PW32K_CLIPBOARD Clipboard;
+    PW32K_WINDOW Owner;
+    HWND Viewer = NULL;
+    UINT Seqno;
+    UINT Index;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(W32Process == W32kGetCurrentProcess());
+
+    if (W32Process->WindowStation == NULL)
+        return;
+    Clipboard = W32kFindClipboard(W32Process->WindowStation);
+    if (Clipboard == NULL)
+        return;
+    Seqno = Clipboard->Seqno;
+    Owner = W32kIsProcessWindow(Clipboard->Owner) ? W32kValidateWindow(Clipboard->Owner) : NULL;
+    if (Owner != NULL)
+        W32kReleaseClipboardOwner(Owner);
+
+    /* The owner ran meanwhile */
+    Clipboard = (W32Process->WindowStation != NULL) ? W32kFindClipboard(W32Process->WindowStation) : NULL;
+    if (Clipboard == NULL)
+        return;
+    if (Clipboard->OpenThread != NULL && Clipboard->OpenThread->Process == W32Process)
+    {
+        if (Clipboard->Seqno == Seqno)
+        {
+            Viewer = W32kCloseClipboardState(Clipboard);
+        }
+        else
+        {
+            Clipboard->OpenWindow = NULL;
+            Clipboard->OpenThread = NULL;
+            W32kSynthesizeFormats(Clipboard);
+        }
+    }
+    ASSERT(Clipboard->OpenThread == NULL || Clipboard->OpenThread->Process != W32Process);
+    if (W32kIsProcessWindow(Clipboard->Viewer))
+        Clipboard->Viewer = NULL;
+    for (Index = Clipboard->ListenCount; Index-- > 0;)
+    {
+        if (W32kIsProcessWindow(Clipboard->Listeners[Index]))
+            W32kRemoveListener(Clipboard, Clipboard->Listeners[Index]);
+    }
+    W32kNotifyViewer(Viewer, Clipboard->Owner);
+}
+
 NTSTATUS
 NTAPI
 NtUserSetClipboardData(

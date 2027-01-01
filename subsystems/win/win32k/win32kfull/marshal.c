@@ -603,9 +603,12 @@ W32kFixedMessageSize(
         case WM_SIZING:
         case WM_MOVING:
         case W32K_WM_KLUDGEMINRECT:
+        case WM_DPICHANGED:
         case EM_SETRECT:
         case EM_SETRECTNP:
             return sizeof(RECT);
+        case WM_GETDPISCALEDSIZE:
+            return sizeof(SIZE);
         case WM_GETDLGCODE:
             return sizeof(MSG);
         case SBM_SETSCROLLINFO:
@@ -1097,12 +1100,14 @@ W32kReturnMessage(
             case WM_SIZING:
             case WM_MOVING:
             case W32K_WM_KLUDGEMINRECT:
+            case WM_DPICHANGED:
                 W32kWriteUser(LParam, Copy, sizeof(RECT));
                 break;
             case WM_MDIGETACTIVE:
                 W32kWriteUser(LParam, Copy, sizeof(BOOL));
                 break;
             case WM_GETMINMAXINFO:
+            case WM_GETDPISCALEDSIZE:
             case WM_MEASUREITEM:
             case WM_WINDOWPOSCHANGING:
             case WM_STYLECHANGING:

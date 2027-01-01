@@ -65,9 +65,18 @@ static const ULONG W32kPointerMessages[] =
     0,
     0,
     0,
-    0,
+    W32K_POINTER_BIT(WM_DPICHANGED) | W32K_POINTER_BIT(WM_GETDPISCALEDSIZE),
     W32K_POINTER_BIT(WM_ASKCBFORMATNAME),
     W32K_POINTER_BIT(WM_GETTITLEBARINFOEX)
+};
+
+/* The messages below WM_USER that only a sender who waits may use, whether their data is copied to another thread or not */
+static const ULONG W32kSyncOnlyMessages[] =
+{
+    0x0c107002, 0x13023890, 0x060806c0, 0x30010000, 0x003f18aa, 0x001d0000, 0x00000814, 0x00000e08,
+    0x14010500, 0x01fc0010, 0x01043709, 0x00000010, 0x01469603, 0x00043c04, 0x00000000, 0x00000800,
+    0x00590000, 0x0000ee01, 0x00002000, 0x00000000, 0x0000010a, 0x00000000, 0x00000000, 0x0400007f,
+    0x00101a00, 0x80001000, 0x00000012
 };
 
 typedef struct _W32K_SEND_REQUEST
@@ -110,6 +119,54 @@ W32kIsPointerMessage(
     if (Message == WM_POWERBROADCAST && WParam != PBT_POWERSETTINGCHANGE)
         return FALSE;
     return (W32kPointerMessages[Message / 32] & W32K_POINTER_BIT(Message)) != 0;
+}
+
+static
+BOOLEAN
+W32kIsSyncOnlyMessage(
+    _In_ UINT Message,
+    _In_ WPARAM WParam)
+{
+    if (Message == WM_DEVICECHANGE || Message == WM_POWERBROADCAST)
+        return W32kIsPointerMessage(Message, WParam);
+    return Message < 32 * RTL_NUMBER_OF(W32kSyncOnlyMessages) &&
+           (W32kSyncOnlyMessages[Message / 32] & W32K_POINTER_BIT(Message)) != 0;
+}
+
+/* Touch and pointer input comes from the system only */
+static
+BOOLEAN
+W32kIsPointerInputMessage(
+    _In_ UINT Message)
+{
+    return Message == 0x0119 || (Message >= 0x0240 && Message <= 0x0257 && Message != 0x024D);
+}
+
+/* Why no program may post the message to a window, its own windows included */
+static
+DWORD
+W32kWindowPostError(
+    _In_ UINT Message)
+{
+    if (Message == 0x0119 || Message == 0x0240)
+        return ERROR_INVALID_PARAMETER;
+    if (Message == 0x011B || W32kIsPointerInputMessage(Message))
+        return ERROR_INVALID_MESSAGE;
+    switch (Message)
+    {
+        case 0x003C:
+        case 0x02E6:
+        case 0x02ED:
+        case 0x02EE:
+        case 0x02FB:
+        case 0x032C:
+        case 0x032D:
+        case 0x032E:
+        case 0x032F:
+            return ERROR_ACCESS_DENIED;
+        default:
+            return (Message >= 0x0341 && Message <= 0x0349) ? ERROR_ACCESS_DENIED : ERROR_SUCCESS;
+    }
 }
 
 ULONGLONG
@@ -1540,6 +1597,8 @@ W32kMessageLacksData(
         case WM_WINDOWPOSCHANGING:
         case WM_SIZING:
         case WM_MOVING:
+        case WM_DPICHANGED:
+        case WM_GETDPISCALEDSIZE:
         case WM_MEASUREITEM:
         case WM_DELETEITEM:
         case WM_COMPAREITEM:
@@ -1578,7 +1637,7 @@ W32kSendMessageService(
 
     /* A notice of the kernel carries a copy of its data */
     if (Request->Kind != W32kSentSync && !(Request->KernelLParam && Request->Kind == W32kSentNotify) &&
-        W32kIsPointerMessage(Message, WParam))
+        W32kIsSyncOnlyMessage(Message, WParam))
     {
         W32kSetLastError(ERROR_MESSAGE_SYNC_ONLY);
         return FALSE;
@@ -3463,7 +3522,9 @@ NtUserPostMessage(
     ULONG Count;
     ULONG Index;
     ULONG Dpi;
+    BOOLEAN SyncOnly;
     BOOLEAN Posted = FALSE;
+    DWORD Error;
 
     PAGED_CODE();
 
@@ -3472,7 +3533,8 @@ NtUserPostMessage(
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    if (W32kIsPointerMessage(Message, WParam))
+    SyncOnly = W32kIsSyncOnlyMessage(Message, WParam);
+    if (SyncOnly && (Handle == NULL || Handle == W32K_HWND_BROADCAST || Handle == W32K_HWND_TOPMOST))
     {
         W32kSetLastError(ERROR_MESSAGE_SYNC_ONLY);
         return FALSE;
@@ -3509,13 +3571,18 @@ NtUserPostMessage(
         if (Window == NULL)
         {
             W32kLeaveUser();
-            W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+            W32kSetLastError(SyncOnly ? ERROR_MESSAGE_SYNC_ONLY : ERROR_INVALID_WINDOW_HANDLE);
             return FALSE;
         }
-        if (!W32kMessageFilterAllows(W32Thread, Window, Message))
+        Error = W32kWindowPostError(Message);
+        if (Error == ERROR_SUCCESS && !W32kMessageFilterAllows(W32Thread, Window, Message))
+            Error = ERROR_ACCESS_DENIED;
+        if (Error == ERROR_SUCCESS && SyncOnly)
+            Error = ERROR_MESSAGE_SYNC_ONLY;
+        if (Error != ERROR_SUCCESS)
         {
             W32kLeaveUser();
-            W32kSetLastError(ERROR_ACCESS_DENIED);
+            W32kSetLastError(Error);
             return FALSE;
         }
         Queue = W32kWindowQueue(Window);
@@ -3556,6 +3623,7 @@ NtUserPostThreadMessage(
 {
     PETHREAD Thread;
     PW32K_THREAD W32Thread;
+    BOOLEAN SyncOnly;
     BOOLEAN Posted = FALSE;
     DWORD Error = ERROR_INVALID_THREAD_ID;
     NTSTATUS Status;
@@ -3567,16 +3635,17 @@ NtUserPostThreadMessage(
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    if (W32kIsPointerMessage(Message, WParam))
+    if (Message == 0x0119 || Message == 0x0240)
     {
-        W32kSetLastError(ERROR_MESSAGE_SYNC_ONLY);
+        W32kSetLastError(ERROR_INVALID_MESSAGE);
         return FALSE;
     }
+    SyncOnly = W32kIsSyncOnlyMessage(Message, WParam);
 
     Status = W32kLookupSessionThread(ThreadId, &Thread);
     if (!NT_SUCCESS(Status))
     {
-        W32kSetLastError(ERROR_INVALID_THREAD_ID);
+        W32kSetLastError(SyncOnly ? ERROR_MESSAGE_SYNC_ONLY : ERROR_INVALID_THREAD_ID);
         return FALSE;
     }
 
@@ -3584,16 +3653,24 @@ NtUserPostThreadMessage(
     W32Thread = PsGetThreadWin32Thread(Thread);
     if (W32Thread != NULL && !PsIsThreadTerminating(Thread) && W32kThreadQueue(W32Thread) != NULL)
     {
-        if (W32kThreadMessageFilterAllows(W32kGetCurrentThread(), W32Thread, Message))
+        if (!W32kThreadMessageFilterAllows(W32kGetCurrentThread(), W32Thread, Message))
+        {
+            Error = ERROR_ACCESS_DENIED;
+        }
+        else if (SyncOnly || W32kIsPointerInputMessage(Message))
+        {
+            Error = SyncOnly ? ERROR_MESSAGE_SYNC_ONLY : ERROR_INVALID_MESSAGE;
+        }
+        else
         {
             Posted = W32kPostMessage(W32kThreadQueue(W32Thread), NULL, Message, WParam, LParam);
             if (!W32kThreadQueue(W32Thread)->Exiting)
                 Error = ERROR_NOT_ENOUGH_QUOTA;
         }
-        else
-        {
-            Error = ERROR_ACCESS_DENIED;
-        }
+    }
+    else if (SyncOnly)
+    {
+        Error = ERROR_MESSAGE_SYNC_ONLY;
     }
     W32kLeaveUser();
     ObDereferenceObject(Thread);
@@ -4346,6 +4423,11 @@ W32kMessageCallLocked(
             }
             if (Type == W32K_MESSAGE_CALL_DESKTOP_PROC && !(Window->Flags & W32K_WINDOW_DESKTOP))
                 return 0;
+            if (Type == W32K_MESSAGE_CALL_DEF_WINDOW_PROC && !W32kDefaultProcAllows(Window, Message))
+            {
+                W32kSetLastError(ERROR_ACCESS_DENIED);
+                return 0;
+            }
             W32kThreadLock(Window, &WindowLock);
             Result = (Type == W32K_MESSAGE_CALL_DESKTOP_PROC) ?
                          W32kDesktopServerProc(Window, Message, WParam, LParam, FALSE) :

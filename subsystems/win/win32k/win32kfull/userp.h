@@ -1350,6 +1350,9 @@ BOOLEAN W32kMenuDragHitTest(_In_ POINT Point, _Out_ HMENU *MenuHandle, _Out_ PUI
 BOOLEAN W32kGuardsPassword(_In_ PW32K_WINDOW Window, _In_opt_ PW32K_PROCESS Caller);
 BOOLEAN W32kMessageFilterAllows(_In_opt_ PW32K_THREAD Sender, _In_ PW32K_WINDOW Window, _In_ UINT Message);
 BOOLEAN W32kIsLowerIntegrity(_In_ PW32K_THREAD W32Thread, _In_ PW32K_THREAD Other);
+BOOLEAN W32kMayChangeOwned(_In_opt_ PW32K_PROCESS Owner);
+PW32K_WINDOW W32kValidateWindowToChange(_In_ HWND Handle);
+BOOLEAN W32kDefaultProcAllows(_In_ PW32K_WINDOW Window, _In_ UINT Message);
 BOOLEAN W32kThreadMessageFilterAllows(_In_opt_ PW32K_THREAD Sender, _In_ PW32K_THREAD Receiver, _In_ UINT Message);
 BOOLEAN W32kInjectedInputAllowed(_In_ PW32K_WINDOW Window);
 VOID W32kFreeUipiFilter(_Inout_ PW32K_UIPI_FILTER *Filter);
@@ -1392,6 +1395,7 @@ VOID W32kMoveQueueCaret(_Inout_ PW32K_INPUT_QUEUE From, _Inout_ PW32K_INPUT_QUEU
 
 /* clipboard.c */
 VOID NTAPI W32kClipboardWindowStationDelete(_Inout_ PW32K_WINSTA WindowStation);
+VOID NTAPI W32kClipboardStationLeaving(_In_ PW32K_PROCESS W32Process);
 VOID W32kClipboardThreadExit(_In_ PW32K_THREAD W32Thread);
 VOID W32kClipboardProcessExit(_Inout_ PW32K_FULL_PROCESS FullProcess);
 VOID W32kReleaseClipboardOwner(_In_ PW32K_WINDOW Window);

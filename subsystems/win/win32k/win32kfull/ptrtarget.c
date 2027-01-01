@@ -14,8 +14,7 @@ W32kProcessHasUIAccess(
     _In_ PEPROCESS Process)
 {
     PACCESS_TOKEN Token;
-    PULONG UIAccess = NULL;
-    BOOLEAN Granted;
+    PVOID UIAccess = NULL;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -23,14 +22,10 @@ W32kProcessHasUIAccess(
     Token = PsReferencePrimaryToken(Process);
     if (Token == NULL)
         return FALSE;
-    Status = SeQueryInformationToken(Token, TokenUIAccess, (PVOID *)&UIAccess);
+    /* The flag itself takes the place of the pointer */
+    Status = SeQueryInformationToken(Token, TokenUIAccess, &UIAccess);
     PsDereferencePrimaryToken(Token);
-    if (!NT_SUCCESS(Status))
-        return FALSE;
-    ASSERT(UIAccess != NULL);
-    Granted = *UIAccess != 0;
-    ExFreePool(UIAccess);
-    return Granted;
+    return NT_SUCCESS(Status) && UIAccess != NULL;
 }
 
 VOID

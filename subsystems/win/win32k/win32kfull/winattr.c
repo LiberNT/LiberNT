@@ -88,11 +88,10 @@ NtUserSetWindowRgn(
     PAGED_CODE();
 
     W32kEnterUserExclusive();
-    Window = W32kValidateWindow(Handle);
+    Window = W32kValidateWindowToChange(Handle);
     if (Window == NULL)
     {
         W32kLeaveUser();
-        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return 0;
     }
     if (RegionHandle != NULL)
@@ -281,11 +280,12 @@ NtUserSetLayeredWindowAttributes(
     PAGED_CODE();
 
     W32kEnterUserExclusive();
-    Window = W32kValidateWindow(Handle);
+    Window = W32kValidateWindowToChange(Handle);
     if (Window == NULL || !(Window->ExStyle & WS_EX_LAYERED))
     {
         W32kLeaveUser();
-        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        if (Window != NULL)
+            W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
     }
     WasLayered = (Window->Flags & W32K_WINDOW_LAYERED_INFO) != 0;
@@ -342,11 +342,10 @@ NtUserSetWindowContextHelpId(
     PAGED_CODE();
 
     W32kEnterUserExclusive();
-    Window = W32kValidateWindow(Handle);
+    Window = W32kValidateWindowToChange(Handle);
     if (Window == NULL)
     {
         W32kLeaveUser();
-        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
     }
     Window->ContextHelpId = Id;
@@ -669,11 +668,10 @@ NtUserSetWindowDisplayAffinity(
     PAGED_CODE();
 
     W32kEnterUserExclusive();
-    Window = W32kValidateWindow(Handle);
+    Window = W32kValidateWindowToChange(Handle);
     if (Window == NULL)
     {
         W32kLeaveUser();
-        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
     }
     if ((Window->Style & (WS_CHILD | WS_POPUP)) == WS_CHILD)
@@ -908,7 +906,7 @@ NtUserFlashWindowEx(
     }
 
     W32kEnterUserExclusive();
-    Window = (Info.hwnd != NULL && Info.cbSize == sizeof(FLASHWINFO)) ? W32kValidateWindow(Info.hwnd) : NULL;
+    Window = (Info.hwnd != NULL && Info.cbSize == sizeof(FLASHWINFO)) ? W32kValidateWindowToChange(Info.hwnd) : NULL;
     if (Window == NULL)
     {
         W32kLeaveUser();
@@ -1190,11 +1188,10 @@ NtUserUpdateLayeredWindow(
     }
 
     W32kEnterUserExclusive();
-    Window = W32kValidateWindow(Handle);
+    Window = W32kValidateWindowToChange(Handle);
     if (Window == NULL)
     {
         W32kLeaveUser();
-        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
     }
     if (!(Window->ExStyle & WS_EX_LAYERED) || (Window->Flags & W32K_WINDOW_LAYERED_INFO))

@@ -2651,11 +2651,10 @@ W32kSetWindowPosService(
     }
 
     W32kEnterUserExclusive();
-    Window = W32kValidateWindow(Handle);
+    Window = W32kValidateWindowToChange(Handle);
     if (Window == NULL)
     {
         W32kLeaveUser();
-        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
     }
     if (Window->Flags & (W32K_WINDOW_DESKTOP | W32K_WINDOW_MESSAGE))
@@ -2731,11 +2730,10 @@ NtUserShowWindow(
     }
 
     W32kEnterUserExclusive();
-    Window = W32kValidateWindow(Handle);
+    Window = W32kValidateWindowToChange(Handle);
     if (Window == NULL)
     {
         W32kLeaveUser();
-        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
     }
     if (Window->Flags & (W32K_WINDOW_DESKTOP | W32K_WINDOW_MESSAGE))
@@ -3216,11 +3214,10 @@ NtUserShowWindowAsync(
     }
 
     W32kEnterUserExclusive();
-    Window = W32kValidateWindow(Handle);
+    Window = W32kValidateWindowToChange(Handle);
     if (Window == NULL)
     {
         W32kLeaveUser();
-        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
     }
     if (Window->Flags & (W32K_WINDOW_DESKTOP | W32K_WINDOW_MESSAGE))
@@ -3310,11 +3307,10 @@ W32kSetWindowPlacementService(
     ULONG Dpi;
 
     W32kEnterUserExclusive();
-    Window = W32kValidateWindow(Handle);
+    Window = W32kValidateWindowToChange(Handle);
     if (Window == NULL)
     {
         W32kLeaveUser();
-        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
     }
     Dpi = W32kCallerVirtualDpi();
@@ -3479,11 +3475,10 @@ NtUserShowOwnedPopups(
     }
     if (OwnerHandle != NULL)
     {
-        Owner = W32kValidateWindow(OwnerHandle);
+        Owner = W32kValidateWindowToChange(OwnerHandle);
         if (Owner == NULL)
         {
             W32kLeaveUser();
-            W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
             return FALSE;
         }
     }

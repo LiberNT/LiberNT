@@ -60,6 +60,8 @@ PVOID NTAPI W32kValidateUserHandle(HANDLE Handle, W32K_USER_TYPE Type)
     return Handle == Window.Header.Handle ? &Window : NULL;
 }
 
+PW32K_WINDOW W32kValidateWindowToChange(HWND Handle) { return W32kValidateUserHandle(Handle, W32kUserWindow); }
+
 PVOID NTAPI W32kWindowStationAtomTable(PW32K_WINSTA Station)
 {
     HOST_CHECK(Station == (PW32K_WINSTA)&StationObject);

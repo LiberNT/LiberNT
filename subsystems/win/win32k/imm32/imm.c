@@ -3087,35 +3087,32 @@ DWORD WINAPI ImmGetImeMenuItemsA( HIMC himc, DWORD flags, DWORD type, IMEMENUITE
         ret = ime->pImeGetImeMenuItems( himc, flags, type, parentA, menuA, size );
     else
     {
-        IMEMENUITEMINFOW tmpW, *menuW, *parentW = parentA ? &tmpW : NULL;
-
-        if (!menuA) menuW = NULL;
-        else
-        {
-            int count = size / sizeof(LPIMEMENUITEMINFOA);
-            size = count * sizeof(IMEMENUITEMINFOW);
-            menuW = malloc( size );
-        }
-
-        ret = ime->pImeGetImeMenuItems( himc, flags, type, parentW, menuW, size );
+        IMEMENUITEMINFOW parent, *menuW = NULL, *parentW = NULL;
+        DWORD i, count = menuA ? size / sizeof(*menuA) : 0;
 
         if (parentA)
         {
-            memcpy( parentA, parentW, sizeof(IMEMENUITEMINFOA) );
-            parentA->hbmpItem = parentW->hbmpItem;
-            WideCharToMultiByte( CP_ACP, 0, parentW->szString, -1, parentA->szString,
-                                 IMEMENUITEM_STRING_SIZE, NULL, NULL );
+            memcpy( &parent, parentA, offsetof(IMEMENUITEMINFOA, szString) );
+            parent.cbSize = sizeof(parent);
+            MultiByteToWideChar( CP_ACP, 0, parentA->szString, -1, parent.szString, IMEMENUITEM_STRING_SIZE );
+            parent.hbmpItem = parentA->hbmpItem;
+            parentW = &parent;
         }
-        if (menuA && ret)
+        if (menuA && !(menuW = calloc( max( count, 1 ), sizeof(*menuW) )))
         {
-            unsigned int i;
-            for (i = 0; i < ret; i++)
-            {
-                memcpy( &menuA[i], &menuW[1], sizeof(IMEMENUITEMINFOA) );
-                menuA[i].hbmpItem = menuW[i].hbmpItem;
-                WideCharToMultiByte( CP_ACP, 0, menuW[i].szString, -1, menuA[i].szString,
-                                     IMEMENUITEM_STRING_SIZE, NULL, NULL );
-            }
+            SetLastError( ERROR_NOT_ENOUGH_MEMORY );
+            return 0;
+        }
+
+        ret = ime->pImeGetImeMenuItems( himc, flags, type, parentW, menuW, count * sizeof(*menuW) );
+
+        for (i = 0; i < min( ret, count ); i++)
+        {
+            memcpy( &menuA[i], &menuW[i], offsetof(IMEMENUITEMINFOA, szString) );
+            menuA[i].cbSize = sizeof(menuA[i]);
+            menuA[i].hbmpItem = menuW[i].hbmpItem;
+            WideCharToMultiByte( CP_ACP, 0, menuW[i].szString, -1, menuA[i].szString,
+                                 IMEMENUITEM_STRING_SIZE, NULL, NULL );
         }
         free( menuW );
     }
@@ -3145,37 +3142,18 @@ DWORD WINAPI ImmGetImeMenuItemsW( HIMC himc, DWORD flags, DWORD type, IMEMENUITE
     if (!(ime = imc_select_ime( data ))) return 0;
     if (ime_is_unicode( ime ) || (!parentW && !menuW))
         ret = ime->pImeGetImeMenuItems( himc, flags, type, parentW, menuW, size );
+    else if (menuW) /* the items of an ANSI IME are not converted */
+        ret = 0;
     else
     {
-        IMEMENUITEMINFOA tmpA, *menuA, *parentA = parentW ? &tmpA : NULL;
+        IMEMENUITEMINFOA parent;
 
-        if (!menuW) menuA = NULL;
-        else
-        {
-            int count = size / sizeof(LPIMEMENUITEMINFOW);
-            size = count * sizeof(IMEMENUITEMINFOA);
-            menuA = malloc( size );
-        }
-
-        ret = ime->pImeGetImeMenuItems( himc, flags, type, parentA, menuA, size );
-
-        if (parentW)
-        {
-            memcpy( parentW, parentA, sizeof(IMEMENUITEMINFOA) );
-            parentW->hbmpItem = parentA->hbmpItem;
-            MultiByteToWideChar( CP_ACP, 0, parentA->szString, -1, parentW->szString, IMEMENUITEM_STRING_SIZE );
-        }
-        if (menuW && ret)
-        {
-            unsigned int i;
-            for (i = 0; i < ret; i++)
-            {
-                memcpy( &menuW[i], &menuA[1], sizeof(IMEMENUITEMINFOA) );
-                menuW[i].hbmpItem = menuA[i].hbmpItem;
-                MultiByteToWideChar( CP_ACP, 0, menuA[i].szString, -1, menuW[i].szString, IMEMENUITEM_STRING_SIZE );
-            }
-        }
-        free( menuA );
+        memcpy( &parent, parentW, offsetof(IMEMENUITEMINFOA, szString) );
+        parent.cbSize = sizeof(parent);
+        parent.hbmpItem = parentW->hbmpItem;
+        if (!WideCharToMultiByte( CP_ACP, 0, parentW->szString, -1, parent.szString, IMEMENUITEM_STRING_SIZE, NULL, NULL ))
+            return 0;
+        ret = ime->pImeGetImeMenuItems( himc, flags, type, &parent, NULL, size );
     }
 
     return ret;

@@ -1948,11 +1948,10 @@ NtUserDestroyWindow(
     PAGED_CODE();
 
     W32kEnterUserExclusive();
-    Window = W32kValidateWindow(Handle);
+    Window = W32kValidateWindowToChange(Handle);
     if (Window == NULL)
     {
         W32kLeaveUser();
-        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
     }
     if (Window->Thread != W32kGetCurrentThread())
@@ -2185,11 +2184,12 @@ W32kSetWindowLongService(
     PAGED_CODE();
 
     W32kEnterUserExclusive();
-    Window = W32kValidateWindow(Handle);
+    Window = W32kValidateWindowToChange(Handle);
     if (Window == NULL || (Window->Flags & (W32K_WINDOW_DESKTOP | W32K_WINDOW_MESSAGE)))
     {
         W32kLeaveUser();
-        W32kSetLastError(Window == NULL ? ERROR_INVALID_WINDOW_HANDLE : ERROR_ACCESS_DENIED);
+        if (Window != NULL)
+            W32kSetLastError(ERROR_ACCESS_DENIED);
         return 0;
     }
     /* FIXME: a window of another process is changed directly, without the messages its own thread would send */
@@ -3050,11 +3050,10 @@ NtUserSetProp(
     }
 
     W32kEnterUserExclusive();
-    Window = W32kValidateWindow(Handle);
+    Window = W32kValidateWindowToChange(Handle);
     if (Window == NULL)
     {
         W32kLeaveUser();
-        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
     }
     Status = W32kSetPropertyLocked(Window, Name, Atom, Data);
@@ -3128,7 +3127,7 @@ NtUserRemoveProp(
         return NULL;
 
     W32kEnterUserExclusive();
-    Window = W32kValidateWindow(Handle);
+    Window = W32kValidateWindowToChange(Handle);
     if (Window != NULL && NT_SUCCESS(W32kPropertyAtom(Window, Name, FALSE, &Atom)))
     {
         Property = W32kFindProperty(Window, Atom);
@@ -3269,11 +3268,10 @@ NtUserSetParent(
     }
 
     W32kEnterUserExclusive();
-    Window = W32kValidateWindow(Handle);
+    Window = W32kValidateWindowToChange(Handle);
     if (Window == NULL)
     {
         W32kLeaveUser();
-        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return NULL;
     }
     OldParent = W32kSetParentLocked(Window, ParentHandle);

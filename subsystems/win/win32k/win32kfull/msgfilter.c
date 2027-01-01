@@ -9,6 +9,7 @@
 
 #define W32K_TAG_UIPI_FILTER 'fM3W'
 #define W32K_UIPI_FILTER_GROWTH 8
+#define W32K_UIPI_LAST_MESSAGE 0xFFFF
 
 struct _W32K_UIPI_FILTER
 {
@@ -114,7 +115,7 @@ W32kFilterAdd(
 }
 
 static
-VOID
+BOOLEAN
 W32kFilterRemove(
     _In_opt_ PW32K_UIPI_FILTER Filter,
     _In_ UINT Message)
@@ -124,15 +125,16 @@ W32kFilterRemove(
     ASSERT(W32kIsUserLockedExclusive());
 
     if (Filter == NULL)
-        return;
+        return FALSE;
     for (Index = 0; Index < Filter->Count; Index++)
     {
         if (Filter->Messages[Index] == Message)
         {
             Filter->Messages[Index] = Filter->Messages[--Filter->Count];
-            return;
+            return TRUE;
         }
     }
+    return FALSE;
 }
 
 VOID
@@ -160,6 +162,36 @@ W32kThreadIntegrity(
     return W32kQueryProcessIntegrity(W32Thread->Process->Process);
 }
 
+/* The messages below WM_USER a process may send to a window of higher integrity without a filter that allows them */
+static
+BOOLEAN
+W32kPassesIntegrityLevels(
+    _In_ UINT Message)
+{
+    switch (Message)
+    {
+        case WM_NULL:
+        case WM_MOVE:
+        case WM_SIZE:
+        case WM_GETTEXT:
+        case WM_GETTEXTLENGTH:
+        case WM_GETHOTKEY:
+        case WM_GETICON:
+        /* FIXME: the receiver never sees this one, although the sender gets no error */
+        case 0x02CD:
+        case WM_RENDERFORMAT:
+        case WM_DRAWCLIPBOARD:
+        case WM_CHANGECBCHAIN:
+        case 0x0313:
+        case WM_THEMECHANGED:
+        case 0x031B:
+        case WM_DWMNCRENDERINGCHANGED:
+            return TRUE;
+        default:
+            return FALSE;
+    }
+}
+
 /*
  * A message from a process of lower integrity than the window's reaches it only through the process or window filter,
  * and a password field keeps its text from every other process.
@@ -183,8 +215,7 @@ W32kMessageFilterAllows(
     Receiver = W32kFullProcess(Window->Thread->Process);
     if (Receiver == NULL || W32kThreadIntegrity(Sender) >= Receiver->IntegrityLevel)
         return TRUE;
-    /* FIXME: every message below WM_USER passes, not only the system messages that must */
-    if (Message < WM_USER)
+    if (W32kPassesIntegrityLevels(Message))
         return TRUE;
     return W32kFilterContains(Receiver->MessageFilter, Message) || W32kFilterContains(Window->MessageFilter, Message);
 }
@@ -202,6 +233,82 @@ W32kIsLowerIntegrity(
     return W32kThreadIntegrity(W32Thread) < W32kThreadIntegrity(Other);
 }
 
+/* Nothing a process of lower integrity does changes the window; the desktop and message windows have rules of their own */
+BOOLEAN
+W32kMayChangeOwned(
+    _In_opt_ PW32K_PROCESS Owner)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_FULL_PROCESS FullOwner;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLocked());
+
+    if (W32Thread == NULL || Owner == NULL || W32Thread->Process == Owner)
+        return TRUE;
+    FullOwner = W32kFullProcess(Owner);
+    return FullOwner == NULL || W32kThreadIntegrity(W32Thread) >= FullOwner->IntegrityLevel;
+}
+
+static
+BOOLEAN
+W32kMayChangeWindow(
+    _In_ PW32K_WINDOW Window)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+
+    ASSERT(Window != NULL);
+    if (W32Thread == NULL || Window->Thread == NULL || (Window->Flags & (W32K_WINDOW_DESKTOP | W32K_WINDOW_MESSAGE)))
+        return TRUE;
+    return !W32kIsLowerIntegrity(W32Thread, Window->Thread);
+}
+
+/* The window for a service that changes it, or NULL with the last error set */
+PW32K_WINDOW
+W32kValidateWindowToChange(
+    _In_ HWND Handle)
+{
+    PW32K_WINDOW Window;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLocked());
+
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return NULL;
+    }
+    if (!W32kMayChangeWindow(Window))
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return NULL;
+    }
+    return Window;
+}
+
+/* The messages the default window procedure does not handle for a window of higher integrity */
+BOOLEAN
+W32kDefaultProcAllows(
+    _In_ PW32K_WINDOW Window,
+    _In_ UINT Message)
+{
+    static const ULONG Refused[] =
+    {
+        0x81119800, 0x082408c1, 0x00032040, 0x08000000, 0x0000096b, 0x0000c03f, 0x00000000, 0x00000000,
+        0x00040072, 0x00000100, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+        0x00000020, 0x00000800, 0x0000c000, 0x00000000, 0x000300c2, 0x00000000, 0x00000000, 0x00000040,
+        0x02800000
+    };
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLocked());
+
+    if (Message >= 32 * RTL_NUMBER_OF(Refused) || !(Refused[Message / 32] & (1UL << (Message % 32))))
+        return TRUE;
+    return W32kMayChangeWindow(Window);
+}
+
 /* A message a lower integrity process posts to a thread reaches it only through the filter of the thread's process */
 BOOLEAN
 W32kThreadMessageFilterAllows(
@@ -216,8 +323,7 @@ W32kThreadMessageFilterAllows(
 
     if (Sender == NULL || !W32kIsLowerIntegrity(Sender, Receiver))
         return TRUE;
-    /* FIXME: every message below WM_USER passes, not only the system messages that must */
-    if (Message < WM_USER)
+    if (W32kPassesIntegrityLevels(Message))
         return TRUE;
     FullProcess = W32kFullProcess(Receiver->Process);
     return FullProcess != NULL && W32kFilterContains(FullProcess->MessageFilter, Message);
@@ -262,7 +368,7 @@ NtUserChangeWindowMessageFilter(
 
     PAGED_CODE();
 
-    if (Flag != MSGFLT_ADD && Flag != MSGFLT_REMOVE)
+    if ((Flag != MSGFLT_ADD && Flag != MSGFLT_REMOVE) || Message > W32K_UIPI_LAST_MESSAGE)
     {
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
@@ -285,11 +391,7 @@ NtUserChangeWindowMessageFilter(
     }
     FullProcess = W32kFullProcess(W32Thread->Process);
     ASSERT(FullProcess != NULL);
-    if (Message < WM_USER)
-    {
-        Result = TRUE;
-    }
-    else if (Flag == MSGFLT_ADD)
+    if (Flag == MSGFLT_ADD)
     {
         Result = W32kFilterAdd(&FullProcess->MessageFilter, Message);
         if (!Result)
@@ -297,8 +399,9 @@ NtUserChangeWindowMessageFilter(
     }
     else
     {
-        W32kFilterRemove(FullProcess->MessageFilter, Message);
-        Result = TRUE;
+        Result = W32kFilterRemove(FullProcess->MessageFilter, Message);
+        if (!Result)
+            W32kSetLastError(ERROR_INVALID_PARAMETER);
     }
     W32kLeaveUser();
     return Result;
@@ -346,7 +449,9 @@ NtUserChangeWindowMessageFilterEx(
             return FALSE;
         }
     }
-    if (Action != MSGFLT_RESET && Action != MSGFLT_ALLOW && Action != MSGFLT_DISALLOW)
+    /* A reset takes back every message and names none */
+    if ((Action != MSGFLT_RESET && Action != MSGFLT_ALLOW && Action != MSGFLT_DISALLOW) ||
+        (Action == MSGFLT_RESET) != (Message == WM_NULL) || Message > W32K_UIPI_LAST_MESSAGE)
     {
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
@@ -378,15 +483,14 @@ NtUserChangeWindowMessageFilterEx(
     FullProcess = W32kFullProcess(W32Thread->Process);
     ASSERT(FullProcess != NULL);
 
-    /* FIXME: every message below WM_USER counts as allowed above the window, not only the system messages that must pass */
-    Higher = Message < WM_USER || W32kFilterContains(FullProcess->MessageFilter, Message);
-    Allowed = Message >= WM_USER && W32kFilterContains(Window->MessageFilter, Message);
+    Higher = W32kPassesIntegrityLevels(Message) || W32kFilterContains(FullProcess->MessageFilter, Message);
+    Allowed = W32kFilterContains(Window->MessageFilter, Message);
     switch (Action)
     {
         case MSGFLT_ALLOW:
             if (Allowed)
                 ExtStatus = MSGFLTINFO_ALREADYALLOWED_FORWND;
-            else if (Message >= WM_USER)
+            else
                 Result = W32kFilterAdd(&Window->MessageFilter, Message);
             break;
         case MSGFLT_DISALLOW:

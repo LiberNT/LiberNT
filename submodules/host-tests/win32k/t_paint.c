@@ -130,6 +130,8 @@ PW32K_WINDOW W32kValidateWindow(HWND Handle)
     return NULL;
 }
 
+PW32K_WINDOW W32kValidateWindowToChange(HWND Handle) { return W32kValidateWindow(Handle); }
+
 static PFAKE_REGION Lookup(HANDLE Handle)
 {
     ULONG Index = W32K_GDI_HANDLE_INDEX(Handle);

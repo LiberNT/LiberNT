@@ -49,6 +49,8 @@ HFONT W32kKCreateSessionFont(const LOGFONTW *Logical) { (VOID)Logical; return (H
 VOID NTAPI W32kGetNonClientMetricsLocked(struct tagNONCLIENTMETRICSW *Metrics, ULONG Dpi) { (VOID)Dpi; RtlZeroMemory(Metrics, sizeof(*Metrics)); }
 
 
+BOOLEAN W32kMayChangeOwned(PW32K_PROCESS Owner) { (VOID)Owner; return TRUE; }
+
 PVOID NTAPI W32kValidateUserHandle(HANDLE Handle, W32K_USER_TYPE Type)
 {
     return (Handle == (HANDLE)MENU_HANDLE && Type == W32kUserMenu) ? &Menu : NULL;
