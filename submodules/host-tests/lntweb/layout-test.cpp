@@ -312,6 +312,43 @@ TestOpacity(void)
 }
 
 static void
+TestCalculatedColors(void)
+{
+    /* The expected values are those of Chromium 159 */
+    static const struct { const char *Color; litehtml::web_color Expected; } Cases[] =
+    {
+        { "hsl(0deg, 0%, calc(var(--s) * 100%))", { 255, 255, 255 } },
+        { "hsl(0deg, 0%, calc((1 - var(--s)) * 100%))", { 0, 0, 0 } },
+        { "hsl(calc(60*2),100%,50%)", { 0, 255, 0 } },
+        { "hsla(240,calc(1*100%),calc((75 - 25)*1%),calc(1/2))", { 0, 0, 255, 128 } },
+        { "rgb(calc(250 + 5),calc(2*10),0)", { 255, 20, 0 } },
+        { "rgba(1,2,3,min(.5,1))", { 1, 2, 3, 128 } },
+        { "rgb(calc(50%*2),0%,0%)", { 255, 0, 0 } },
+        { "rgb(calc(100*1) 20 30 / calc(50%))", { 100, 20, 30, 128 } },
+        { "hsl(calc(120) calc(100%) calc(50%))", { 0, 255, 0 } },
+        { "rgb(calc(300),calc(-5),0)", { 255, 0, 0 } },
+        { "rgb(calc(1px*3),0,0)", { 18, 52, 86 } },
+        { "rgb(calc(10%),0,0)", { 18, 52, 86 } },
+        { "hsl(0,calc(5),50%)", { 18, 52, 86 } },
+    };
+
+    for (const auto &Case : Cases)
+    {
+        TestContainer Container;
+        litehtml::document::ptr Document = Load(Container, std::string(
+            "<!DOCTYPE html><style>p{--r:192;--g:38;--b:211;--p:calc(((var(--r)*.2126) + (var(--g)*.7152) + (var(--b)*.0722))/255);"
+            "--s:max(0,min(calc((1/(.453 - var(--p)))),1));color:#123456}</style><p style='color:") + Case.Color + "'>a</p>");
+        litehtml::web_color Color = Document->root()->select_one("p")->css().get_color();
+
+        if (!(Color == Case.Expected))
+        {
+            printf("%s gave %d,%d,%d,%d\n", Case.Color, Color.red, Color.green, Color.blue, Color.alpha);
+            Failures++;
+        }
+    }
+}
+
+static void
 TestPrefixedMask()
 {
     static const char *const Styles[] =
@@ -2079,6 +2116,7 @@ main(int argc, char **argv)
     TestInlineBlocks();
     TestNoScript();
     TestOpacity();
+    TestCalculatedColors();
     TestPrefixedMask();
     TestClearFields();
     TestGenericFaces();

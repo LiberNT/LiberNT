@@ -247,7 +247,7 @@ namespace litehtml
         {
             // [<hue> | none] [<number> | <percentage> | none]{2} [ / [<alpha-value> | none] ]?
             // <hue> = <number> | <angle>
-            if(!x.from_token(tokens[0], f_number, none_val))
+            if(!x.from_component(tokens[0], f_number, none_val))
             {
                 float hue;
                 if(!parse_angle(tokens[0], hue))
@@ -256,15 +256,15 @@ namespace litehtml
                 }
                 x.set_value(hue, css_units_none);
             }
-        } else if(!x.from_token(tokens[0], f_number | f_percentage, none_val))
+        } else if(!x.from_component(tokens[0], f_number | f_percentage, none_val))
         {
             return false;
         }
-        if(!y.from_token(tokens[1], f_number | f_percentage, none_val))
+        if(!y.from_component(tokens[1], f_number | f_percentage, none_val))
         {
             return false;
         }
-        if(!z.from_token(tokens[2], f_number | f_percentage, none_val))
+        if(!z.from_component(tokens[2], f_number | f_percentage, none_val))
         {
             return false;
         }
@@ -275,7 +275,7 @@ namespace litehtml
                 return false;
             }
             // <alpha-value> = <number> | <percentage>
-            if(!a.from_token(tokens[4], f_number | f_percentage, none_val))
+            if(!a.from_component(tokens[4], f_number | f_percentage, none_val))
             {
                 return false;
             }
@@ -332,26 +332,16 @@ namespace litehtml
                     return false;
                 }
             }
-            auto type = list[0][0].type;
-            if(!is_one_of(type, PERCENTAGE, NUMBER))
-            {
-                return false;
-            }
-            int options = type == PERCENTAGE ? f_percentage : f_number;
-            if(!r.from_token(list[0][0], options))
-            {
-                return false;
-            }
-            if(!g.from_token(list[1][0], options))
-            {
-                return false;
-            }
-            if(!b.from_token(list[2][0], options))
+            auto all = [&](int options) {
+                return r.from_component(list[0][0], options) && g.from_component(list[1][0], options) &&
+                       b.from_component(list[2][0], options);
+            };
+            if(!all(f_percentage) && !all(f_number))
             {
                 return false;
             }
             // <alpha-value> = <number> | <percentage>
-            if(n == 4 && !a.from_token(list[3][0], f_number | f_percentage))
+            if(n == 4 && !a.from_component(list[3][0], f_number | f_percentage))
             {
                 return false;
             }
@@ -421,24 +411,24 @@ namespace litehtml
             float       hue;
             // <hue> = <number> | <angle>
             // number is interpreted as a number of degrees  https://drafts.csswg.org/css-color-4/#typedef-hue
-            if(tok0.type == NUMBER)
+            if(!h.from_component(tok0, f_number))
             {
-                hue = tok0.n.number;
-            } else if(!parse_angle(tok0, hue))
-            {
-                return false;
+                if(!parse_angle(tok0, hue))
+                {
+                    return false;
+                }
+                h.set_value(hue, css_units_none);
             }
-            h.set_value(hue, css_units_none);
 
-            if(!s.from_token(list[1][0], f_percentage))
+            if(!s.from_component(list[1][0], f_percentage))
             {
                 return false;
             }
-            if(!l.from_token(list[2][0], f_percentage))
+            if(!l.from_component(list[2][0], f_percentage))
             {
                 return false;
             }
-            if(n == 4 && !a.from_token(list[3][0], f_number | f_percentage))
+            if(n == 4 && !a.from_component(list[3][0], f_number | f_percentage))
             {
                 return false;
             }

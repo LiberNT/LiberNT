@@ -51,6 +51,8 @@ namespace litehtml
         css_units         units() const;
         pixel_t           calc_percent(pixel_t width) const;
         bool              from_token(const css_token& token, int options, css_values predefined_keywords = {});
+        // Like from_token() for a number or percentage that is needed at once, as in a color; calculations are evaluated.
+        bool              from_component(const css_token& token, int options, css_values predefined_keywords = {});
         std::string       to_string() const;
         bool              is_intrinsic_sizing() const;
         bool              is_auto_or_none() const;

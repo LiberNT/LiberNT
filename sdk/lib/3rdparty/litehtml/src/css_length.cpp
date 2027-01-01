@@ -613,6 +613,30 @@ namespace litehtml
         return false;
     }
 
+    bool css_length::from_component(const css_token& token, int options, css_values keywords)
+    {
+        if(token.type != CV_FUNCTION)
+        {
+            return from_token(token, options, keywords);
+        }
+        const auto expr = math_parser::function(token, options);
+        if(!expr || expr->length_power != 0)
+        {
+            return false;
+        }
+        if(expr->percentage_power == 1 && (options & f_percentage))
+        {
+            set_value(calculation_value(expr->evaluate(0) * 100, false, css_units_percentage), css_units_percentage);
+            return true;
+        }
+        if(expr->percentage_power == 0 && (options & f_number))
+        {
+            set_value(calculation_value(expr->evaluate(0), false, css_units_none), css_units_none);
+            return true;
+        }
+        return false;
+    }
+
     std::string css_length::to_string() const
     {
         if(m_fit_content_argument)
