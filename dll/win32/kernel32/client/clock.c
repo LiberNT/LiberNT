@@ -276,7 +276,7 @@ BOOL
 WINAPI
 SetSystemTimeAdjustment(DWORD Adjustment, BOOL Disabled)
 {
-    SYSTEM_SET_TIME_ADJUST_INFORMATION Request = { .TimeAdjustment = Adjustment, .Enable = Disabled != FALSE };
+    SYSTEM_SET_TIME_ADJUST_INFORMATION Request = { .TimeAdjustment = Adjustment, .Enable = (BOOLEAN)Disabled };
 
     return BasepStatusResult(NtSetSystemInformation(SystemTimeAdjustmentInformation, &Request, sizeof(Request)));
 }

@@ -135,6 +135,8 @@ SetStdHandleEx(
             Slot = &Parameters->hStdError;
             break;
         default:
+            if (phPrevValue)
+                *phPrevValue = NULL;
             SetLastError(ERROR_INVALID_HANDLE);
             return FALSE;
     }

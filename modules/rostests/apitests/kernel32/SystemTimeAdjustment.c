@@ -11,8 +11,10 @@
 
 START_TEST(SystemTimeAdjustment)
 {
+    static const BOOL Values[] = { 1, 2, 0x80, 0x100, 0x101 };
     DWORD Adjustment = 0, Increment = 0, New, Other;
     BOOL Disabled = 0x55, State;
+    ULONG i;
     BOOLEAN Enabled;
     NTSTATUS Status;
 
@@ -36,9 +38,12 @@ START_TEST(SystemTimeAdjustment)
     ok_err(0xdeadbeef);
     ok(GetSystemTimeAdjustment(&New, &Other, &State), "Error %lu\n", GetLastError());
     ok(New == Increment + 1 && Other == Increment && !State, "Got %lu, %lu and %d\n", New, Other, State);
-    ok(SetSystemTimeAdjustment(Increment, 2), "Error %lu\n", GetLastError());
-    ok(GetSystemTimeAdjustment(&New, &Other, &State), "Error %lu\n", GetLastError());
-    ok(Other == Increment && State == TRUE, "Got %lu and %d\n", Other, State);
+    for (i = 0; i < RTL_NUMBER_OF(Values); i++)
+    {
+        ok(SetSystemTimeAdjustment(Increment, Values[i]), "%x: error %lu\n", Values[i], GetLastError());
+        ok(GetSystemTimeAdjustment(&New, &Other, &State), "%x: error %lu\n", Values[i], GetLastError());
+        ok(Other == Increment && State == (BOOLEAN)Values[i], "%x: got %lu and %x\n", Values[i], Other, State);
+    }
     SetSystemTimeAdjustment(Adjustment, Disabled);
     RtlAdjustPrivilege(SYSTEMTIME_PRIVILEGE, FALSE, FALSE, &Enabled);
 }

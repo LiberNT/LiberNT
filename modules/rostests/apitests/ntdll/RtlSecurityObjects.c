@@ -323,28 +323,37 @@ static
 VOID
 TestObjectType(VOID)
 {
-    static GUID Type = { 0x12345678, 1, 2, { 3, 4, 5, 6, 7, 8, 9, 10 } };
+    static GUID Types[] = { { 0x12345678, 1, 2, { 3, 4, 5, 6, 7, 8, 9, 10 } }, { 0x87654321, 1, 2, { 3, 4, 5, 6, 7, 8, 9, 10 } } };
     NTSTATUS (NTAPI *NewObject)(PSECURITY_DESCRIPTOR, PSECURITY_DESCRIPTOR, PSECURITY_DESCRIPTOR *, GUID *, BOOLEAN, ULONG,
                                 HANDLE, PGENERIC_MAPPING) = (PVOID)Find("RtlNewSecurityObjectEx");
-    PCWSTR ParentText = L"O:SYG:SYD:(OA;CIOI;FR;12345678-0001-0002-0304-05060708090a;;WD)(A;CIOI;FA;;;SY)";
-    PSECURITY_DESCRIPTOR Parent, Result;
+    ULONG Buffer[64];
+    PACL Inherited = (PACL)Buffer, Dacl;
+    SECURITY_DESCRIPTOR Parent;
+    PSECURITY_DESCRIPTOR Result;
     ACL_SIZE_INFORMATION Sizes;
     BOOLEAN Present, Defaulted;
     NTSTATUS Status;
     HANDLE Token;
     ULONG Index;
-    PACL Dacl;
 
     if (!NewObject)
         return;
-    ok(ConvertStringSecurityDescriptorToSecurityDescriptorW(ParentText, SDDL_REVISION_1, &Parent, NULL), "Error %lu\n",
-       GetLastError());
+    RtlCreateAcl(Inherited, sizeof(Buffer), ACL_REVISION_DS);
+    Status = RtlAddAccessAllowedObjectAce(Inherited, ACL_REVISION_DS, OBJECT_INHERIT_ACE, FILE_GENERIC_READ, NULL, &Types[0], &World);
+    ok(Status == STATUS_SUCCESS, "Got %lx\n", Status);
+    Status = RtlAddAccessAllowedAceEx(Inherited, ACL_REVISION_DS, OBJECT_INHERIT_ACE, FILE_ALL_ACCESS, &System);
+    ok(Status == STATUS_SUCCESS, "Got %lx\n", Status);
+    RtlCreateSecurityDescriptor(&Parent, SECURITY_DESCRIPTOR_REVISION);
+    RtlSetOwnerSecurityDescriptor(&Parent, &System, FALSE);
+    RtlSetGroupSecurityDescriptor(&Parent, &System, FALSE);
+    RtlSetDaclSecurityDescriptor(&Parent, TRUE, Inherited, FALSE);
+
     Status = NtOpenProcessToken(NtCurrentProcess(), TOKEN_QUERY, &Token);
     ok(Status == STATUS_SUCCESS, "Got %lx\n", Status);
-    for (Index = 0; Index < 2; Index++)
+    for (Index = 0; Index < 3; Index++)
     {
         Result = NULL;
-        Status = NewObject(Parent, NULL, &Result, Index ? &Type : NULL, FALSE, SEF_DACL_AUTO_INHERIT, Token, &Mapping);
+        Status = NewObject(&Parent, NULL, &Result, Index ? &Types[Index - 1] : NULL, FALSE, SEF_DACL_AUTO_INHERIT, Token, &Mapping);
         ok(Status == STATUS_SUCCESS && Result, "Type %lu: %lx\n", Index, Status);
         if (!NT_SUCCESS(Status))
             continue;
@@ -354,12 +363,11 @@ TestObjectType(VOID)
         if (Dacl)
         {
             RtlQueryInformationAcl(Dacl, &Sizes, sizeof(Sizes), AclSizeInformation);
-            ok(Sizes.AceCount == (Index ? 2 : 1), "Type %lu: %lu entries\n", Index, Sizes.AceCount);
+            ok(Sizes.AceCount == (Index == 1 ? 2 : 1), "Type %lu: %lu entries\n", Index, Sizes.AceCount);
         }
         RtlDeleteSecurityObject(&Result);
     }
     NtClose(Token);
-    LocalFree(Parent);
 }
 
 START_TEST(RtlSecurityObjects)

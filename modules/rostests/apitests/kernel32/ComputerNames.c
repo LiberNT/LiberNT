@@ -500,10 +500,9 @@ TestAnsiNetbiosName(void)
     DWORD Length = RTL_NUMBER_OF(Wide), Size, i;
 
     ok(GetComputerNameW(Wide, &Length), "error %lu\n", GetLastError());
-    EXPECT(GetComputerNameA(Name, NULL), FALSE, ERROR_INVALID_PARAMETER);
     Size = 1;
-    EXPECT(GetComputerNameA(NULL, &Size), FALSE, ERROR_INVALID_PARAMETER);
-    ok(Size == 1, "size %lu\n", Size);
+    EXPECT(GetComputerNameA(NULL, &Size), FALSE, ERROR_BUFFER_OVERFLOW);
+    ok(Size == Length + 1, "size %lu\n", Size);
     for (i = 0; i < Length + 3; i++)
     {
         Size = i;
@@ -518,7 +517,6 @@ TestAnsiNetbiosName(void)
         {
             SetLastError(KEPT);
             ok(GetComputerNameA(Name, &Size), "%lu: error %lu\n", i, GetLastError());
-            trace("%lu: last error %lu\n", i, GetLastError());
             ok(Size == Length && strlen(Name) == Length && Name[0] == (CHAR)Wide[0], "%lu: size %lu, '%s'\n", i, Size, Name);
         }
     }

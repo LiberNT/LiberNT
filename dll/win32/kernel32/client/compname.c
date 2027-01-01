@@ -373,7 +373,7 @@ BOOL
 WINAPI
 GetComputerNameA(LPSTR lpBuffer, LPDWORD lpnSize)
 {
-    if (!lpnSize || (*lpnSize && !lpBuffer))
+    if (!lpnSize)
         return BasepFailure(ERROR_INVALID_PARAMETER);
     return BasepGetAnsiName(BasepGetNetBiosName, 0, lpBuffer, lpnSize, ERROR_BUFFER_OVERFLOW);
 }
