@@ -175,7 +175,9 @@ void *get_gdi_client_ptr( HGDIOBJ obj, DWORD type )
 
     if (!entry || (type && entry->ExtType << NTGDI_HANDLE_TYPE_SHIFT != type))
         return NULL;
-    if (entry->UserPointer) return (void *)(UINT_PTR)entry->UserPointer;
+    /* the attributes are in the memory of the process that owns the DC */
+    if (entry->UserPointer)
+        return entry->Owner.Value == GetCurrentProcessId() ? (void *)(UINT_PTR)entry->UserPointer : NULL;
     EnterCriticalSection( &obj_map_cs );
     if ((client = find_gdi_client_ptr( entry_to_handle( entry ) ))) ptr = client->ptr;
     LeaveCriticalSection( &obj_map_cs );

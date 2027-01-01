@@ -10,6 +10,7 @@ list(APPEND SOURCE
     LayeredHitTest.c
     LayeredNoAttributes.c
     LayeredWindowAlpha.c
+    OtherProcess.c
     PasswordText.c
     PointerData.c
     PointerDeviceRects.c

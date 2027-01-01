@@ -449,8 +449,11 @@ W32kCheckRegistration(
         return ERROR_INVALID_PARAMETER;
     /* The desktop window has no thread that could take the input */
     Target = W32kValidateWindow(Device->hwndTarget);
-    if (Device->hwndTarget != NULL && (Target == NULL || Target->Thread == NULL))
+    if (Device->hwndTarget != NULL &&
+        (Target == NULL || Target->Thread == NULL || Target->Thread->Process != W32kGetCurrentProcess()))
+    {
         return ERROR_INVALID_PARAMETER;
+    }
     /* FIXME: the last error of the combinations the RAWINPUTDEVICE documentation forbids stands in until measured */
     if ((Device->dwFlags & RIDEV_EXMODEMASK) == RIDEV_PAGEONLY && Device->usUsage != 0)
         return ERROR_INVALID_PARAMETER;
@@ -465,7 +468,6 @@ W32kCheckRegistration(
     {
         return ERROR_INVALID_PARAMETER;
     }
-    /* TODO: a target window of another process */
     return ERROR_SUCCESS;
 }
 
