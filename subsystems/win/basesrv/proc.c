@@ -236,6 +236,8 @@ CSR_API(BaseSrvCreateProcess)
     {
         PVDM_CONSOLE_RECORD ConsoleRecord;
 
+        RtlEnterCriticalSection(&DosCriticalSection);
+
         if (CreateProcessRequest->VdmTask != 0)
         {
             /* Get the console record using the task ID */
@@ -249,11 +251,11 @@ CSR_API(BaseSrvCreateProcess)
                                              &ConsoleRecord);
         }
 
-        /* Check if it failed */
-        if (!NT_SUCCESS(Status)) return Status;
-
         /* Store the process ID of the VDM in the console record */
-        ConsoleRecord->ProcessId = HandleToUlong(CreateProcessRequest->ClientId.UniqueProcess);
+        if (NT_SUCCESS(Status))
+            ConsoleRecord->ProcessId = HandleToUlong(CreateProcessRequest->ClientId.UniqueProcess);
+
+        RtlLeaveCriticalSection(&DosCriticalSection);
     }
 
     /* Return the result of this operation */
