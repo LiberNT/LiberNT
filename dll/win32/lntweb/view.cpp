@@ -526,7 +526,7 @@ ShowsCover(View *Self, const Control *Field)
 
     if (!Self->Document || (Placeholder && *Placeholder) || GetWindowTextLengthW(Field->Window))
         return false;
-    litehtml::element::ptr Top = Self->Document->root_render()->get_element_by_point(X, Y, X, Y - Self->ScrollY, nullptr);
+    litehtml::element::ptr Top = Self->Document->root_render()->get_element_by_point(X, Y, X, Y - Self->ScrollY, X, Y, nullptr);
     if (!Top || Top.get() == Field)
         return false;
     for (litehtml::element::ptr Parent = Field->parent(); Parent; Parent = Parent->parent())
